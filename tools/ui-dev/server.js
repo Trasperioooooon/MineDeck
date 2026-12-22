@@ -482,13 +482,20 @@ const ADOPT_SCAN = {
   worlds: [{ name: "world", folder: "world", sizeBytes: 420 * 1024 * 1024 }],
 };
 
-// 操作记录（同 GET /api/ops/log：新的在前，Key、密码、凭据写成 ***）
+// 操作记录（同 GET /api/ops/log：新的在前，Key、密码、凭据写成 ***）；每条带 title（操作的中文名，界面优先显示）
 const OPLOG = [
-  { t: "2026-10-26T04:00:12+08:00", op: "instance.backup.create", src: "schedule", actor: "定时任务", inst: "生存服 · 朋友", args: { at: "04:00", label: "定时" }, ok: true, ms: 8120 },
-  { t: "2026-10-25T22:10:03+08:00", op: "instance.whitelist.add", src: "lan", actor: "192.168.1.23", inst: "生存服 · 朋友", args: { player: "Alex" }, ok: true, ms: 4 },
-  { t: "2026-10-25T21:58:40+08:00", op: "instance.props.set", src: "ui", actor: "本机", inst: "生存服 · 朋友", args: { pairs: [{ key: "max-players", value: "10" }] }, ok: true, ms: 3 },
-  { t: "2026-10-25T21:30:00+08:00", op: "instance.start", src: "schedule", actor: "崩溃自动重启", inst: "机械动力整合包", args: { attempt: 1 }, ok: false, err: "Java 运行时缺失", ms: 1 },
-  { t: "2026-10-25T20:02:11+08:00", op: "app.config.set", src: "ui", actor: "本机", args: { cfApiKey: "***" }, ok: true, ms: 2 },
+  { t: "2026-10-26T04:00:12+08:00", op: "instance.backup.create", title: "创建备份", src: "schedule", actor: "定时任务", inst: "生存服 · 朋友", args: { at: "04:00", label: "定时" }, ok: true, ms: 8120 },
+  { t: "2026-10-25T22:10:03+08:00", op: "instance.whitelist.add", title: "加入白名单", src: "lan", actor: "192.168.1.23", inst: "生存服 · 朋友", args: { player: "Alex" }, ok: true, ms: 4 },
+  { t: "2026-10-25T21:58:40+08:00", op: "instance.props.set", title: "修改服务器配置", src: "ui", actor: "本机", inst: "生存服 · 朋友", args: { pairs: [{ key: "max-players", value: "10" }] }, ok: true, ms: 3 },
+  { t: "2026-10-25T21:30:00+08:00", op: "instance.start", title: "启动服务器", src: "schedule", actor: "崩溃自动重启", inst: "机械动力整合包", args: { attempt: 1 }, ok: false, err: "Java 运行时缺失", ms: 1 },
+  { t: "2026-10-25T20:02:11+08:00", op: "app.config.set", title: "修改设置", src: "ui", actor: "本机", args: { cfApiKey: "***" }, ok: true, ms: 2 },
+  // 外部 AI（MCP）来源的记录：src 为 mcp，「设置 → AI → 外部 AI 工具」的最近操作取这一批；event 为 propose 的不列
+  { t: "2026-10-26T10:42:00+08:00", op: "instance.start", title: "启动服务器", src: "mcp", actor: "Claude Desktop", inst: "生存服 · 朋友", ok: true, ms: 8120 },
+  { t: "2026-10-26T10:40:00+08:00", op: "instance.backup.create", title: "创建备份", src: "mcp", actor: "Claude Desktop", inst: "生存服 · 朋友", ok: true, ms: 8120 },
+  { t: "2026-10-26T10:31:00+08:00", op: "instance.backup.delete", title: "删除备份", src: "mcp", actor: "Claude Desktop", inst: "原版快照测试", ok: false, err: "已拒绝" },
+  { t: "2026-10-26T09:15:00+08:00", op: "instance.mod.install", title: "安装模组", src: "mcp", actor: "Cherry Studio", inst: "机械动力整合包", ok: false, err: "下载失败" },
+  { t: "2026-10-26T09:12:00+08:00", op: "instance.modcart.add", title: "加入待装清单", src: "mcp", actor: "Cherry Studio", inst: "机械动力整合包", ok: true, ms: 2 },
+  { t: "2026-10-26T09:10:00+08:00", op: "instance.props.set", title: "修改服务器配置", src: "mcp", actor: "Cherry Studio", inst: "生存服 · 朋友", ok: true, ms: 3, event: "propose" },
 ];
 
 // ---- AI 接入层（同 GET/PUT /api/ai/*）----
@@ -676,30 +683,116 @@ const AI_MODEL_PRICES = {
   "gpt-5": { input: 1.25, output: 10, cacheRead: 0.125 },
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 };
+// 模型的能力（tools：能不能调用工具；vision：能不能看图），模拟 LiteLLM 数据里的 supports_function_calling；
+// 查不到的写 null（界面显示「能力未知」）。本机模型工具能力按条目给。
+const AI_MODEL_ABILITIES = {
+  deepseek: { "deepseek-v4-flash": { tools: true, vision: false }, "deepseek-v4-pro": { tools: true, vision: false } },
+  qwen: { "qwen-plus": { tools: true, vision: true }, "qwen-flash": { tools: true, vision: false }, "qwen3-max": { tools: true, vision: false } },
+  kimi: { "kimi-k2.6": { tools: true, vision: true }, "kimi-k3": { tools: true, vision: true } },
+  zhipu: { "glm-4.5": { tools: true, vision: false }, "glm-5.3": { tools: true, vision: true } },
+  openai: { "gpt-5": { tools: true, vision: true }, "gpt-5.5": { tools: true, vision: true } },
+  ollama: { "qwen3:8b": { tools: false, vision: false }, "llama3.1": { tools: true, vision: false } },
+  mimo: { "mimo-v2.6-pro": { tools: true, vision: true }, "mimo-v2.6-flash": { tools: true, vision: true } },
+  claude: { "claude-opus-5-5": { tools: true, vision: true }, "claude-sonnet-5-5": { tools: true, vision: true }, "claude-haiku-5-5": { tools: true, vision: true } },
+};
 const AI_MODELS = {
   deepseek: ["deepseek-v4-flash", "deepseek-v4-pro"], qwen: ["qwen-flash", "qwen-plus", "qwen3-max"], kimi: ["kimi-k2.6", "kimi-k3"],
-  zhipu: ["glm-4.5", "glm-5.3"], openai: ["gpt-5", "gpt-5.5"], ollama: ["qwen3:8b", "llama3.1"], custom: ["my-model"], mimo: ["mimo-v2.6-pro", "mimo-v2.6-flash"],
+  zhipu: ["glm-4.5", "glm-5.3"], openai: ["gpt-5", "gpt-5.5", "gpt-5-mini", "gpt-5-nano", "gpt-4.1", "gpt-4.1-mini", "o4-mini", "o3", "o3-mini", "chatgpt-4o-latest"], ollama: ["qwen3:8b", "llama3.1"], custom: ["my-model"], mimo: ["mimo-v2.6-pro", "mimo-v2.6-flash"],
   claude: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5", maxOutput: 128000 }, { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", maxOutput: 128000 }, { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", maxOutput: 128000 }],
 };
 const AI_LOCAL_MSG = "AI 设置仅支持在本机修改（含 Key 和接口地址）";
 const AI_DISABLED = "AI 未启用：先在「设置 → AI」里选择服务商，填好 Key 和模型";
+// AI 状态：同时存多家服务商（profiles，各存各的 Key），active 是「使用中」那一家的 id（没有为 ""）。
+// 旧用例和仿真内部不少地方还读写 state.ai.preset / key / model 这些老字段：这里用 getter/setter 把老字段代理到
+// 「使用中」那一家（没有使用中的就代理到 id 为 main 的那一份；写的时候没有就建一份并设为使用中），
+// 让老字段继续能摆出「只有一家、正在使用」的场景，不用逐条改那些用例。
+const AI_PROFILE_FIELDS = ["preset", "protocol", "baseUrl", "model", "maxOutput", "effort", "auth", "echo", "key", "keyBroken", "toolCapability"];
+const AI_FIELD_DEFAULT = f => (f === "keyBroken" ? false : f === "maxOutput" ? 0 : "");
+function activeProfileOf(a) {
+  return (a.profiles || []).find(x => x.id === a.active) || null;
+}
+function mainProfileOf(a, create) {
+  let p = (a.profiles || []).find(x => x.id === "main");
+  if (!p && create) {
+    p = { id: "main", preset: "", protocol: "", baseUrl: "", model: "", maxOutput: 0, effort: "", auth: "", echo: "", key: "", keyBroken: false, toolCapability: "" };
+    a.profiles.push(p);
+  }
+  return p || null;
+}
 function newAIState() {
-  return {
-    preset: "", protocol: "", baseUrl: "", model: "", maxOutput: 0, effort: "", key: "", keyBroken: false, auth: "", echo: "",
-    quota: {}, prices: [], priceUpdated: "", local: true, testFail: false,
+  const a = {
+    profiles: [], active: "",
+    disabled: false, // 显式的「停用」标记（/api/app 的 aiDisabled 取它）：没配置不算停用，胶囊里的 AI 助手照常在、点开是引导门页
+    quota: {}, prices: [], priceUpdated: "", local: true, testFail: false, modelsMode: "", modelsWarning: "",
     today: { assistant: { requests: 12, tokens: 123456, estimated: 1, cost: { USD: 0.0312 } }, gamechat: { requests: 3, tokens: 5600, cost: { USD: 0.002 } },
       companion: { requests: 2, tokens: 2400, cost: { USD: 0.0008 } } },
     month: { assistant: { requests: 80, tokens: 1234567, estimated: 2, unpriced: 1, cost: { USD: 0.42, CNY: 1.3 } }, gamechat: { requests: 20, tokens: 45000, cost: { USD: 0.01 } },
       companion: { requests: 9, tokens: 10800, cost: { USD: 0.0036 } } },
   };
+  for (const f of AI_PROFILE_FIELDS) {
+    Object.defineProperty(a, f, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        const p = activeProfileOf(a) || mainProfileOf(a, false);
+        if (!p) return AI_FIELD_DEFAULT(f);
+        const v = p[f];
+        return v === undefined || v === null ? AI_FIELD_DEFAULT(f) : v;
+      },
+      set(v) {
+        const p = activeProfileOf(a) || mainProfileOf(a, true);
+        p[f] = v;
+        if (!a.active) a.active = p.id; // 老字段一写就是「只有一家、正在使用」
+      },
+    });
+  }
+  return a;
 }
-function aiMissing(a) {
-  const p = AI_PRESETS.find(x => x.id === a.preset);
-  if (!p) return "选择服务商";
-  if (!a.baseUrl) return "填写接口地址";
-  if (!p.noKey && p.id !== "custom") { if (a.keyBroken) return "重新填写 Key（原来的 Key 解不开，可能换了电脑或 Windows 用户）"; if (!a.key) return "填写 Key"; }
-  if (!a.model) return "选择模型";
+function aiMissingOf(p) {
+  if (!p || !p.preset) return "选择服务商";
+  const preset = AI_PRESETS.find(x => x.id === p.preset);
+  if (!preset) return "选择服务商";
+  if (!p.baseUrl) return "填写接口地址";
+  if (!preset.noKey && preset.id !== "custom") {
+    if (p.keyBroken) return "重新填写 Key（原来的 Key 解不开，可能换了电脑或 Windows 用户）";
+    if (!p.key) return "填写 Key";
+  }
+  if (!p.model) return "选择模型";
   return "";
+}
+// 老调用处还传 state.ai：按「使用中」那一家算
+function aiMissing(a) {
+  return aiMissingOf(activeProfileOf(a));
+}
+
+// /__mock/state 的 ai 块：新旧两种写法都认。
+//   新：{ reset, profiles: [{id?, preset, baseUrl, model, key, keyBroken, toolCapability, testFail, …}], active,
+//         quota, prices, priceUpdated, local, testFail, today, month }
+//   旧：{ reset, preset, protocol, baseUrl, model, key, keyBroken, auth, echo, effort, maxOutput, disabled, quota, today, … }
+//       老字段合成「只有一家（id 为 main）、正在使用」的场景，顶层的额度/用量/价格照旧
+function aiMockState(state, b) {
+  if (!b || typeof b !== "object") return;
+  if (b.reset) state.ai = newAIState(); // reset 只清空，同一次调用里的其它字段照旧接着写（旧用例这么摆）
+  const a = state.ai;
+  if (Array.isArray(b.profiles)) {
+    a.profiles = b.profiles.map(x => ({
+      id: x.id || aiNewProfileId(a), preset: x.preset || "", protocol: x.protocol || "", baseUrl: x.baseUrl || "",
+      model: x.model || "", maxOutput: x.maxOutput || 0, effort: x.effort || "", auth: x.auth || "", echo: x.echo || "auto",
+      key: x.key || "", keyBroken: !!x.keyBroken, toolCapability: x.toolCapability || "", ...x,
+    }));
+  }
+  if ("active" in b) a.active = b.active || "";
+  for (const k of ["quota", "prices", "priceUpdated", "local", "testFail", "modelsMode", "modelsWarning", "today", "month"]) {
+    if (k in b) a[k] = b[k];
+  }
+  const legacy = AI_PROFILE_FIELDS.filter(f => f in b);
+  if (legacy.length || "disabled" in b) {
+    const p = mainProfileOf(a, true);
+    for (const f of legacy) p[f] = b[f];
+    if ("disabled" in b) a.disabled = !!b.disabled;
+    if (b.preset === "" || b.disabled === true) a.active = "";
+    else a.active = p.id;
+  }
 }
 // 同后端 Preset.matchURL：协议、主机、路径都一样（末尾斜杠不算）
 function aiMatchURL(p, base) {
@@ -736,18 +829,43 @@ function forceJvm(i, args) {
   return { list, note };
 }
 
-function aiSuggested(p) { return [...new Set([p.model, ...(p.models || [])].filter(Boolean))].map(id => ({ id })); }
+function aiSuggested(p) {
+  return [...new Set([p.model, ...(p.models || [])].filter(Boolean))].map(id => aiModelEntry(p.id, id));
+}
+// 模型列表里的一条：带工具调用、看图能力与单价（同 POST /api/ai/models 的返回）
+function aiModelEntry(presetId, id) {
+  const preset = AI_PRESETS.find(x => x.id === presetId);
+  const known = (AI_MODEL_ABILITIES[presetId] || {})[id];
+  const price = AI_MODEL_PRICES[id] ? { input: AI_MODEL_PRICES[id].input, output: AI_MODEL_PRICES[id].output, currency: "USD" } : null;
+  return {
+    id,
+    tools: known ? known.tools : preset && preset.local ? false : null,
+    vision: known ? known.vision : null,
+    price: preset && preset.local ? null : price,
+  };
+}
+function aiProfileView(a, p) {
+  return {
+    id: p.id, preset: p.preset || "", protocol: p.protocol || "", baseUrl: p.baseUrl || "", model: p.model || "",
+    effort: p.effort || "", auth: p.auth || "", echo: p.echo || "auto",
+    keySet: !!p.key && !p.keyBroken, keyBroken: !!p.key && !!p.keyBroken,
+    toolCapability: p.toolCapability || "",
+    missing: aiMissingOf(p),
+    rev: aiRevOf(p),
+  };
+}
 function aiView(a, req, state) {
   const auth = req && state ? authOf(state, req) : { local: true, remoteAdmin: false, canManage: true };
   const effLocal = (a.local !== false) && auth.local;
   const canManage = Boolean((a.local !== false) && auth.canManage);
-  const p = AI_PRESETS.find(x => x.id === a.preset);
-  const missing = aiMissing(a);
-  const official = a.protocol === "anthropic" && /^https:\/\/api\.anthropic\.com\/?(v1\/?)?$/.test(a.baseUrl);
+  const cur = activeProfileOf(a);
+  const p = cur ? AI_PRESETS.find(x => x.id === cur.preset) : null;
+  const missing = aiMissingOf(cur);
+  const official = !!cur && cur.protocol === "anthropic" && /^https:\/\/api\.anthropic\.com\/?(v1\/?)?$/.test(cur.baseUrl || "");
   let modelPrice;
-  if (p && a.model) {
-    const cp = a.prices.find(c => c.model === a.model);
-    const pub = AI_MODEL_PRICES[a.model];
+  if (p && cur && cur.model) {
+    const cp = a.prices.find(c => c.model === cur.model);
+    const pub = AI_MODEL_PRICES[cur.model];
     if (p.local) modelPrice = { found: true, local: true };
     else if (cp) modelPrice = { found: true, source: "custom", currency: cp.currency, input: cp.input, output: cp.output, cacheRead: cp.cacheRead };
     else if (pub && a.priceUpdated) modelPrice = { found: true, source: "litellm", currency: "USD", ...pub, ...(p.domestic ? { note: "按国际站美元价估算，国内站按人民币计费，会有出入" } : {}) };
@@ -755,51 +873,92 @@ function aiView(a, req, state) {
   }
   const priceNeeded = !missing && !(p && p.local);
   return {
-    presets: AI_PRESETS, provider: { preset: a.preset, protocol: a.protocol, baseUrl: a.baseUrl, model: a.model, maxOutput: a.maxOutput, effort: a.effort, eager: official, fallback: official,
-      ...(a.preset === "custom" ? { ...(a.auth ? { auth: a.auth } : {}), echo: a.echo || "auto" } : {}), rev: aiRev(a) },
-    keySet: !!a.key && !a.keyBroken, keyBroken: !!a.key && a.keyBroken, enabled: !missing, disabled: !!a.disabled, missing, quota: a.quota, today: a.today, month: a.month,
-    priceNeeded, prices: { source: "LiteLLM 公开价格", updated: priceNeeded ? a.priceUpdated : a.priceUpdated, count: a.priceUpdated ? 3203 : 0 },
+    presets: AI_PRESETS,
+    // 旧字段保留，含义是「使用中」那一家（没有就是空的）
+    provider: { preset: cur ? cur.preset || "" : "", protocol: cur ? cur.protocol || "" : "", baseUrl: cur ? cur.baseUrl || "" : "", model: cur ? cur.model || "" : "",
+      maxOutput: cur ? cur.maxOutput || 0 : 0, effort: cur ? cur.effort || "" : "", eager: official, fallback: official,
+      ...(cur && cur.preset === "custom" ? { ...(cur.auth ? { auth: cur.auth } : {}), echo: cur.echo || "auto" } : {}), rev: cur ? aiRevOf(cur) : "" },
+    keySet: !!cur && !!cur.key && !cur.keyBroken, keyBroken: !!cur && !!cur.key && !!cur.keyBroken,
+    enabled: !missing, disabled: !!a.disabled, missing,
+    quota: a.quota, today: a.today, month: a.month,
+    priceNeeded, prices: { source: "LiteLLM 公开价格", updated: a.priceUpdated, count: a.priceUpdated ? 3203 : 0 },
     modelPrice, customPrices: a.prices, local: effLocal, canManage,
+    lanAssistant: state && state.asst ? !!state.asst.lan : true,
+    readFiles: (state && state.stage5 && state.stage5.readFiles) || "ask",
+    // 新字段：多家服务商与「使用中」
+    active: a.active || "",
+    profiles: (a.profiles || []).map(x => aiProfileView(a, x)),
   };
 }
-// 服务商设置的版本（同后端 ProviderView.rev）：界面提交的那七项的指纹。Key、额度、单价、测试连接记下的那些不算在里面
-function aiRev(a) {
+// 服务商设置的版本（同后端 ProviderView.rev）：这一家的几项设置的指纹。Key、额度、单价、测试连接记下的那些不算在里面
+function aiRevOf(p) {
   return require("crypto").createHash("sha256")
-    .update(JSON.stringify([a.preset, a.protocol, a.baseUrl, a.model, a.effort, a.auth || "", a.echo || ""])).digest("hex").slice(0, 16);
+    .update(JSON.stringify([p.preset, p.protocol, p.baseUrl, p.model, p.effort, p.auth || "", p.echo || ""])).digest("hex").slice(0, 16);
 }
-// 同 ai.Service.SetProvider：只改传了的字段；改了服务商、协议或地址，旧 Key 清掉（同一次请求给了新 Key 就用新的）。
-// 带了 rev 而且和现在的不一样（别的窗口这期间存过）：整次不改，回 409（返回 { code, msg }）
-function aiSetProvider(a, b) {
-  if (typeof b.rev === "string" && b.rev !== aiRev(a)) return { code: 409, msg: "AI 设置刚在别的窗口改过，这一页显示的还是旧的。重新读取以后再改" };
-  if ("preset" in b && b.preset === "") { Object.assign(a, { preset: "", protocol: "", baseUrl: "", model: "", maxOutput: 0, effort: "", key: "", keyBroken: false, auth: "", echo: "", disabled: true }); return null; }
-  const id = "preset" in b ? b.preset : a.preset;
-  const p = AI_PRESETS.find(x => x.id === id);
-  if (!p) return id ? `未知的服务商："${id}"` : "先选择服务商";
-  const changed = id !== a.preset;
-  const n = { ...a, preset: id, disabled: false };
-  if ("baseUrl" in b) n.baseUrl = String(b.baseUrl).trim(); else if (changed) n.baseUrl = p.baseUrl;
-  if (!n.baseUrl && p.id !== "custom") n.baseUrl = p.baseUrl;
-  if (!/^https?:\/\/[^/?#\s]+/.test(n.baseUrl) || /[?#]/.test(n.baseUrl)) return "接口地址要以 http:// 或 https:// 开头";
+let aiProfileSeq = 0;
+// 新建一份的 id：程序随机生成、唯一、不复用，只允许 [a-z0-9]{1,16}（main 留给老配置转换来的那一份）
+function aiNewProfileId(a) {
+  for (;;) {
+    const id = "p" + (++aiProfileSeq).toString(36) + Math.floor(Math.random() * 1296).toString(36);
+    if (id.length <= 16 && !(a.profiles || []).some(x => x.id === id)) return id;
+  }
+}
+const aiSiteOf = u => { try { return new URL(u).origin; } catch { return ""; } };
+// PUT /api/ai/profiles：不带 id 新建（preset 必填，内置服务商已存在返回 409），带 id 只改传了的字段。
+// 接口地址换到别的网站而没有给新 Key 时清除旧 Key（同后端 ai.SameSite）；rev 不符返回 409；activate 为真同时设为使用中。
+// 返回 null 表示成功，返回字符串是 400 的说法，返回 {code, msg} 是那个状态码。
+function aiPutProfile(a, b) {
+  let p;
+  if (b.id) {
+    p = (a.profiles || []).find(x => x.id === b.id);
+    if (!p) return { code: 404, msg: "没有这一家服务商，可能已经被移除了" };
+    if (typeof b.rev === "string" && b.rev && b.rev !== aiRevOf(p)) return { code: 409, msg: "AI 设置刚在别的窗口改过，这一页显示的还是旧的。重新读取以后再改" };
+  } else {
+    const presetId = String(b.preset || "");
+    const preset = AI_PRESETS.find(x => x.id === presetId);
+    if (!preset) return presetId ? `未知的服务商："${presetId}"` : "先选择服务商";
+    // 内置服务商每家一份：已存在返回 409；自定义接口可以有多份
+    if (presetId !== "custom" && (a.profiles || []).some(x => x.preset === presetId)) {
+      return { code: 409, msg: "这一家已经连接过了，在列表里点「更换 API Key」或「更换模型」" };
+    }
+    p = { id: aiNewProfileId(a), preset: presetId, protocol: preset.protocol || "openai", baseUrl: preset.baseUrl || "",
+      model: preset.model || "", maxOutput: 0, effort: "", auth: "", echo: preset.echo || "auto", key: "", keyBroken: false, toolCapability: "" };
+  }
+  const preset = AI_PRESETS.find(x => x.id === p.preset);
+  if (!preset) return `未知的服务商："${p.preset}"`;
+  const n = { ...p };
+  if ("baseUrl" in b) n.baseUrl = String(b.baseUrl).trim();
+  if (!n.baseUrl && preset.id !== "custom") n.baseUrl = preset.baseUrl;
+  const bad = aiBadBase(n.baseUrl);
+  if (bad) return bad;
   // 同后端：预设的协议看地址是不是声明了另一种协议的可选地址（MiMo 的 /anthropic）；自定义看传来的
-  n.protocol = p.id !== "custom" ? aiMatchURL(p, n.baseUrl).protocol : (b.protocol || (changed ? "openai" : a.protocol) || "openai");
-  if (p.id !== "custom") { n.auth = ""; n.echo = ""; }
+  n.protocol = preset.id !== "custom" ? aiMatchURL(preset, n.baseUrl).protocol : (b.protocol || n.protocol || "openai");
+  if (preset.id !== "custom") { n.auth = ""; n.echo = ""; }
   else {
-    if ("auth" in b) n.auth = b.auth; else if (changed) n.auth = "";
-    if ("echo" in b) n.echo = b.echo; else if (changed) n.echo = "auto";
+    if ("auth" in b) n.auth = b.auth;
+    if ("echo" in b) n.echo = b.echo;
     if (!n.echo) n.echo = "auto";
     if (!["", "bearer", "api-key", "both"].includes(n.auth || "")) return "鉴权只能是默认（留空）、bearer、api-key 或 both";
     if (!["auto", "on", "off"].includes(n.echo)) return "思考回传只能是 auto、on 或 off";
   }
-  if ("model" in b) n.model = String(b.model).trim(); else if (changed) n.model = p.model || "";
+  if ("model" in b) n.model = String(b.model).trim();
+  if ("maxOutput" in b) n.maxOutput = Number(b.maxOutput) || 0;
   if ("effort" in b) n.effort = b.effort;
   if (n.protocol !== "anthropic") n.effort = "";
   let key = "key" in b ? String(b.key).trim() : null;
   if (key !== null && /\s/.test(key)) return "Key 的格式不对（不能有空格，最长 4096 个字符）";
-  // 和后端 ai.SameSite 一致：换了服务商、或者地址换到了别的网站，旧 Key 清掉；同一网站只改路径或协议，Key 照旧
-  const site = u => { try { return new URL(u).origin; } catch { return ""; } };
-  if (changed || !site(n.baseUrl) || site(n.baseUrl) !== site(a.baseUrl)) { if (key === null) key = ""; }
+  // 地址换到了别的网站而没有给新 Key：旧 Key 清掉（不会把旧 Key 发给新地址）
+  if (key === null && aiSiteOf(n.baseUrl) && p.baseUrl && aiSiteOf(n.baseUrl) !== aiSiteOf(p.baseUrl)) key = "";
   if (key !== null) { n.key = key; n.keyBroken = false; }
-  Object.assign(a, n);
+  // 换了模型、Key、地址、协议、鉴权或思考回传以后清掉已测得的能力标记（同后端 saveProfileLocked）
+  if (n.model !== p.model || n.baseUrl !== p.baseUrl || n.protocol !== p.protocol
+      || n.auth !== p.auth || n.echo !== p.echo || key !== null) {
+    n.toolCapability = "";
+  }
+  Object.assign(p, n);
+  if (!b.id) a.profiles.push(p); // 前面哪一项不对都不留下半份
+  if (b.activate) a.active = p.id;
+  a.disabled = false; // 配好了就不算停用
   return null;
 }
 // 同后端 ai.ParseBaseURL：只认 http / https，不能带账号密码、问号或井号后面的部分，端口在 0 到 65535 之间（浏览器的 URL 自己会拦）
@@ -821,32 +980,100 @@ async function aiHandler(state, req, res, p, m) {
   const auth = authOf(state, req);
   const canManage = (a.local !== false) && auth.canManage;
   if (p === "/api/ai/settings" && m === "GET") return ok(res, aiView(a, req, state));
+  // 用 / 用删放在读 body 之前：路径里带 id，和旧的 PUT /api/ai/provider（已删除）不同
+  const useMatch = p.match(/^\/api\/ai\/profiles\/([^/]+)\/use$/);
+  if (useMatch && m === "POST") {
+    if (!canManage) return err(res, 403, AI_LOCAL_MSG);
+    const id = decodeURIComponent(useMatch[1]);
+    const prof = (a.profiles || []).find(x => x.id === id);
+    if (!prof) return err(res, 404, "没有这一家服务商，可能已经被移除了");
+    a.active = id;
+    a.disabled = false;
+    return ok(res, aiView(a, req, state));
+  }
+  const delMatch = p.match(/^\/api\/ai\/profiles\/([^/]+)$/);
+  if (delMatch && m === "DELETE") {
+    if (!canManage) return err(res, 403, AI_LOCAL_MSG);
+    const id = decodeURIComponent(delMatch[1]);
+    const idx = (a.profiles || []).findIndex(x => x.id === id);
+    if (idx < 0) return err(res, 404, "没有这一家服务商，可能已经被移除了");
+    const rev = new URL(req.url, "http://x").searchParams.get("rev");
+    if (rev && rev !== aiRevOf(a.profiles[idx])) return err(res, 409, "AI 设置刚在别的窗口改过，这一页显示的还是旧的。重新读取以后再改");
+    a.profiles.splice(idx, 1);
+    // 删的是使用中的那一家：改用后面第一家配置齐全的（绕回开头）；都不齐全就用紧跟着的那一家
+    if (a.active === id) {
+      const rest = [...a.profiles.slice(idx), ...a.profiles.slice(0, idx)];
+      a.active = ((rest.find(x => !aiMissingOf(x)) || rest[0]) || { id: "" }).id;
+    }
+    if (!a.profiles.length) a.disabled = true; // 最后一家移除了：AI 停用，胶囊里的 AI 助手跟着藏起来
+    return ok(res, aiView(a, req, state));
+  }
   if (!canManage) return err(res, 403, AI_LOCAL_MSG); // 修改类的需本机或远程管理员
   const b = await readBody(req);
-  if (p === "/api/ai/provider" && m === "PUT") {
-    const e = aiSetProvider(a, b);
+  if (p === "/api/ai/profiles" && m === "PUT") {
+    const e = aiPutProfile(a, b);
     return !e ? ok(res, aiView(a, req, state)) : typeof e === "object" ? err(res, e.code, e.msg) : err(res, 400, e);
   }
   if (p === "/api/ai/models" && m === "POST") {
-    const pr = AI_PRESETS.find(x => x.id === b.preset);
-    if (!pr) return err(res, 400, "先选择服务商");
-    const base = (b.baseUrl || pr.baseUrl).trim();
+    // 带 id 的用这一家已存的设置与 Key（未传 Key 时仍要求同一网站）；不带 id 的按传来的 preset/baseUrl/key
+    let pr, base, storedKey = "";
+    if (b.id) {
+      const prof = (a.profiles || []).find(x => x.id === b.id);
+      if (!prof) return err(res, 404, "没有这一家服务商，可能已经被移除了");
+      pr = AI_PRESETS.find(x => x.id === prof.preset);
+      if (!pr) return err(res, 400, "先选择服务商");
+      base = String(b.baseUrl || prof.baseUrl || pr.baseUrl || "").trim();
+      storedKey = prof.key || "";
+    } else {
+      pr = AI_PRESETS.find(x => x.id === b.preset);
+      if (!pr) return err(res, 400, "先选择服务商");
+      base = String(b.baseUrl || pr.baseUrl || "").trim();
+    }
     const bad = aiBadBase(base); // 同后端：先按 ai.ParseBaseURL 校验地址，再决定发不发、用不用已存的 Key
     if (bad) return err(res, 400, bad);
     // 同后端：文档写明没有模型列表的地址不发请求，直接给预设里的建议（返回 {models, source, warning}）
     if (aiMatchURL(pr, base).noModels) return ok(res, { models: aiSuggested(pr), source: "preset", warning: "这个地址的官方文档没有模型列表，下面是预设里的建议，也可以直接填写模型名。" });
-    // 同后端 ai.SameSite：服务商没换、地址还是同一个网站（只改了路径也算）才用已存的 Key
-    const site = u => { try { return new URL(u).origin; } catch { return ""; } };
-    const key = (b.key || "").trim() || (a.preset === pr.id && site(base) && site(base) === site(a.baseUrl) ? a.key : "");
+    // 同后端 ai.SameSite：地址还是同一个网站（只改了路径也算）才用已存的 Key
+    const key = String(b.key || "").trim() || (b.id && aiSiteOf(base) && aiSiteOf(base) === aiSiteOf((a.profiles || []).find(x => x.id === b.id)?.baseUrl || "") ? storedKey : "");
     if (!key && !pr.noKey && pr.id !== "custom") return err(res, 400, "先填写 Key");
-    return ok(res, { models: (AI_MODELS[pr.id] || []).map(x => (typeof x === "string" ? { id: x } : x)), source: "live" });
+    // 仿真开关：可摆出鉴权失败、空列表、preset 建议加提示三种情形
+    if (a.modelsMode === "auth") {
+      return err(res, 401, "Key 不对或已失效（HTTP 401，authentication_error）：invalid x-api-key", "Key 不对或已失效");
+    }
+    if (a.modelsMode === "empty") {
+      return ok(res, { models: [], source: "live", ...(a.modelsWarning ? { warning: a.modelsWarning } : {}) });
+    }
+    if (a.modelsMode === "preset") {
+      const sug = aiSuggested(pr);
+      const list = sug.length ? sug : (AI_MODELS[pr.id] || []).slice(0, 3).map(x => (typeof x === "string" ? aiModelEntry(pr.id, x) : { tools: null, vision: null, price: null, ...x }));
+      return ok(res, { models: list, source: "preset", warning: a.modelsWarning || "这个地址没有模型列表，下面是预设里的建议，也可以直接填写模型名。" });
+    }
+    const ids = AI_MODELS[pr.id] || [];
+    return ok(res, { models: ids.map(x => (typeof x === "string" ? aiModelEntry(pr.id, x) : { tools: null, vision: null, price: null, ...x })), source: "live" });
   }
   if (p === "/api/ai/test" && m === "POST") {
-    if (aiMissing(a)) return err(res, 400, AI_DISABLED);
-    if (a.testFail) return ok(res, { ok: false, tools: "unknown", error: "Key 不对或已失效（HTTP 401，authentication_error）：invalid x-api-key", hint: "Key 不对或已失效", latencyMs: 0, totalMs: 0, usage: { input: 0, output: 0 } });
-    const pr = AI_PRESETS.find(x => x.id === a.preset);
-    return ok(res, { ok: true, latencyMs: 820, totalMs: 1310, model: a.model, tools: "yes", rounds: 2, stop: "end_turn", usage: { input: 156, output: 12 },
-      cost: pr.local ? { amount: 0, currency: "USD", source: "local" } : { amount: 0.0001, currency: "USD", source: "litellm" } });
+    // 增加可选的 {id}，默认测试使用中的那一家；结果记到那一家的 toolCapability 上
+    const prof = b.id ? (a.profiles || []).find(x => x.id === b.id) : activeProfileOf(a);
+    if (!prof) return err(res, 400, AI_DISABLED);
+    if (aiMissingOf(prof)) return err(res, 400, AI_DISABLED);
+    if (a.testFail || prof.testFail) {
+      prof.toolCapability = "";
+      return ok(res, { ok: false, tools: "unknown", toolCapability: "", error: "Key 不对或已失效（HTTP 401，authentication_error）：invalid x-api-key", hint: "Key 不对或已失效", latencyMs: 0, totalMs: 0, usage: { input: 0, output: 0 } });
+    }
+    const pr = AI_PRESETS.find(x => x.id === prof.preset);
+    // 能力默认按模型列表里这一条的 tools 字段来；prof.toolCapability 设过的（用例摆的）照摆的返回
+    const entry = (AI_MODELS[prof.preset] || []).map(x => (typeof x === "string" ? aiModelEntry(prof.preset, x) : x)).find(x => x.id === prof.model);
+    const cap = prof.toolCapability || (entry && entry.tools === false ? "none" : entry && entry.tools === null ? "" : "multi");
+    prof.toolCapability = cap;
+    // 同后端 TestProfile：第二轮交回工具结果后失败（single）返回 ok: false 与 hint
+    if (cap === "single") {
+      let hint = "工具结果交回之后被拒：多半是思考内容没有原样传回";
+      if (pr && pr.id === "custom" && prof.echo !== "on") hint += "。可以把「思考回传」改成「总是回传」";
+      return ok(res, { ok: false, tools: "yes", toolCapability: "single", rounds: 2,
+        error: "工具结果交回后的第二轮失败：HTTP 400: missing reasoning_content", hint, latencyMs: 0, totalMs: 0, usage: { input: 0, output: 0 } });
+    }
+    return ok(res, { ok: true, latencyMs: 820, totalMs: 1310, model: prof.model, tools: cap === "none" ? "no" : "yes", toolCapability: cap, rounds: 2, stop: "end_turn", usage: { input: 156, output: 12 },
+      cost: pr && pr.local ? { amount: 0, currency: "USD", source: "local" } : { amount: 0.0001, currency: "USD", source: "litellm" } });
   }
   if (p === "/api/ai/quota" && m === "PUT") {
     for (const [k, v] of Object.entries(b)) {
@@ -1373,7 +1600,10 @@ async function asstHandler(state, req, res, p, m, u) {
   const pending = () => vis.flatMap(s => s.items.flatMap(it => (it.tools || []).filter(t => t.status === "pending").map(t => ({ s, t }))));
   if (p === "/api/ops/proposals" && m === "GET") {
     const sid = u.searchParams.get("session");
-    return ok(res, pending().filter(x => !sid || x.s.id === sid).map(x => ({ ...x.t.proposal, caller: { src: "assistant", actor: x.s.actor, session: x.s.id } }))), true;
+    const asstList = pending().filter(x => !sid || x.s.id === sid).map(x => ({ ...x.t.proposal, caller: { src: "assistant", actor: x.s.actor, session: x.s.id } }));
+    // 外部 AI（MCP）提的也在这一起返回，照 ops.Proposal + ops.Caller 形状不带顶层 actor；确认、拒绝走 mcpHandler 那边的同名接口
+    const mcpList = (state.mcp.pending || []).map(({ actor, ...rest }) => ({ ...rest, caller: { src: "mcp", actor } }));
+    return ok(res, [...mcpList, ...asstList]), true;
   }
   const pm = p.match(/^\/api\/ops\/proposals\/([^/]+)\/(confirm|reject)$/);
   if (pm && m === "POST") {
@@ -1473,18 +1703,18 @@ async function asstHandler(state, req, res, p, m, u) {
 // 响应里的 mcp.executed / mcp.rejected 是确认、拒绝过的提案。
 const MCP_LOCAL_MSG = "MCP 接口的设置仅支持在本机修改";
 function newMcpState() {
-  return { enabled: false, token: "", port: 27333, portChanged: false, clients: [], pending: [], executed: [], rejected: [], subs: new Set(), seq: 0 };
+  return { enabled: false, token: "", tokenBroken: false, port: 27333, portChanged: false, clients: [], pending: [], executed: [], rejected: [], opened: [], subs: new Set(), seq: 0 };
 }
 function mcpView(state) {
   const M = state.mcp;
   return { enabled: M.enabled, local: state.ai.local, url: `http://127.0.0.1:${M.port}/mcp`, port: M.port, portChanged: M.portChanged || undefined,
-    tokenSet: !!M.token, clients: M.clients, pending: M.pending.length, tools: 54, versions: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] };
+    tokenSet: !!M.token && !M.tokenBroken, tokenBroken: !!M.tokenBroken, clients: M.clients, pending: M.pending.length, tools: 54, versions: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] };
 }
 function mcpEmit(state) {
   const d = `data: ${JSON.stringify({ type: "pending", items: state.mcp.pending })}\n\n`;
   for (const r of state.mcp.subs) r.write(d);
 }
-function mcpNewToken(state) { state.mcp.token = (++state.mcp.seq).toString(16).padStart(8, "0") + "9f2c41d07be3a5c8e61f0d24b7a93c58e1d6f4a2b0c97e35d8a1f6c2"; }
+function mcpNewToken(state) { state.mcp.token = (++state.mcp.seq).toString(16).padStart(8, "0") + "9f2c41d07be3a5c8e61f0d24b7a93c58e1d6f4a2b0c97e35d8a1f6c2"; state.mcp.tokenBroken = false; }
 function mcpPropose(state, x) {
   const now = Date.now();
   const p = { id: "p_" + (0xe000 + ++state.mcp.seq).toString(16).padStart(12, "0"), op: x.op || "instance.props.set", title: x.title || "修改 server.properties",
@@ -1495,15 +1725,20 @@ function mcpPropose(state, x) {
 }
 function mcpConfig(state) {
   const M = state.mcp, url = `http://127.0.0.1:${M.port}/mcp`, exe = "D:\\MineDeck\\MineDeck.exe";
-  const auth = { Authorization: "Bearer " + M.token };
   const wrap = (key, v) => JSON.stringify({ [key]: { minedeck: v } }, null, 2);
+  const headers = { Authorization: "Bearer " + M.token };
+  // snippets[].kind 决定界面上那颗键的动作：link 调 POST /api/mcp/open 由程序打开该工具并添加（打不开时改给 text 里的配置），
+  // command 直接复制命令，config 打开配置预览弹窗。安装链接本身不下发给页面。
   return { url, token: M.token, exe, snippets: [
-    { id: "claude", name: "Claude Desktop", transport: "stdio", where: "Claude Desktop：「设置 → 开发者 → 编辑配置」打开 claude_desktop_config.json，把 minedeck 这一项合并进 mcpServers，保存后完全退出 Claude Desktop 再打开。stdio 方式不用填令牌，MineDeck 换了端口也不受影响。", text: wrap("mcpServers", { command: exe, args: ["-mcp"] }) },
-    { id: "cherry", name: "Cherry Studio", transport: "http", where: "Cherry Studio：「设置 → MCP 服务器 → 添加 → 从 JSON 导入」，粘贴后确定。", text: wrap("mcpServers", { type: "streamableHttp", url, headers: auth }) },
-    { id: "cursor", name: "Cursor", transport: "http", where: "Cursor：在 Cursor 的设置里打开 MCP，添加服务器会打开 mcp.json（全局的在用户文件夹下的 .cursor\\mcp.json），把 minedeck 合并进 mcpServers。", text: wrap("mcpServers", { url, headers: auth }) },
-    { id: "vscode", name: "VS Code", transport: "http", where: "VS Code：命令面板里运行「MCP: Open User Configuration」打开 mcp.json，把 minedeck 合并进 servers。", text: wrap("servers", { type: "http", url, headers: auth }) },
-    { id: "http", name: "其他（HTTP）", transport: "http", where: "其他支持 Streamable HTTP 的客户端：按下面填地址和请求头。", text: `地址：${url}\n请求头：Authorization: Bearer ${M.token}` },
-    { id: "stdio", name: "其他（stdio）", transport: "stdio", where: "其他支持 stdio 的客户端：命令填 MineDeck.exe 的完整路径，参数填 -mcp。", text: `命令：${exe}\n参数：-mcp` },
+    { id: "claude", name: "Claude Desktop", transport: "stdio", kind: "config", where: "Claude Desktop：「设置 → 开发者 → 编辑配置」打开 claude_desktop_config.json，把 minedeck 这一项合并进 mcpServers，保存后完全退出 Claude Desktop 再打开。stdio 方式不用填令牌，MineDeck 换了端口也不受影响。", text: wrap("mcpServers", { command: exe, args: ["-mcp"] }) },
+    { id: "cherry", name: "Cherry Studio", transport: "http", kind: "link", where: "Cherry Studio：「设置 → MCP 服务器 → 添加 → 从 JSON 导入」，粘贴后确定。", text: wrap("mcpServers", { type: "streamableHttp", url, headers }) },
+    { id: "cursor", name: "Grok Build（原 Cursor）", transport: "http", kind: "link", where: "Cursor：在 Cursor 的设置里打开 MCP，添加服务器会打开 mcp.json，把 minedeck 合并进 mcpServers。", text: wrap("mcpServers", { url, headers }) },
+    { id: "vscode", name: "VS Code", transport: "http", kind: "link", where: "VS Code：命令面板里运行「MCP: Open User Configuration」打开 mcp.json，把 minedeck 合并进 servers。", text: wrap("servers", { type: "http", url, headers }) },
+    { id: "trae", name: "Trae", transport: "stdio", kind: "link", where: "Trae：在 MCP 设置中选择手动配置，粘贴后保存。", text: wrap("mcpServers", { command: exe, args: ["-mcp"] }) },
+    { id: "claude-code", name: "Claude Code", transport: "stdio", kind: "command", where: "Claude Code：在终端中运行一次。", text: "claude mcp add --scope user minedeck -- \"" + exe + "\" -mcp" },
+    { id: "codex", name: "Codex", transport: "stdio", kind: "command", where: "Codex：在终端中运行一次。", text: "codex mcp add minedeck -- \"" + exe + "\" -mcp" },
+    { id: "http", name: "其他（HTTP）", transport: "http", kind: "config", where: "其他支持 Streamable HTTP 的客户端：按下面填地址和请求头。", text: `地址：${url}\n请求头：Authorization: Bearer ${M.token}` },
+    { id: "stdio", name: "其他（stdio）", transport: "stdio", kind: "config", where: "其他支持 stdio 的客户端：命令填 MineDeck.exe 的完整路径，参数填 -mcp。", text: `命令：${exe}\n参数：-mcp` },
   ] };
 }
 function mcpMockState(state, b) {
@@ -1511,6 +1746,8 @@ function mcpMockState(state, b) {
   if ("enabled" in b) { state.mcp.enabled = !!b.enabled; if (b.enabled && !state.mcp.token) mcpNewToken(state); }
   if ("portChanged" in b) { state.mcp.portChanged = !!b.portChanged; state.mcp.port = b.portChanged ? 51234 : 27333; }
   if (b.clients) state.mcp.clients = b.clients;
+  if ("openFail" in b) state.mcp.openFail = !!b.openFail; // 安装链接打不开
+  if ("tokenBroken" in b) state.mcp.tokenBroken = !!b.tokenBroken; // 令牌解不开：界面显示「无法解密，请重置」
   if (b.propose) for (const x of [].concat(b.propose)) mcpPropose(state, x);
   mcpEmit(state);
 }
@@ -1551,8 +1788,18 @@ async function mcpHandler(state, req, res, p, m) {
     return ok(res, mcpView(state)), true;
   }
   if (p === "/api/mcp/token" && m === "POST") { mcpNewToken(state); return ok(res, mcpView(state)), true; }
+  if (p === "/api/mcp/open" && m === "POST") { // link 类型的安装链接：仅本机，由宿主打开；记下点过哪一个
+    if (!M.enabled) return err(res, 400, "先打开 MCP 接口"), true;
+    const b = await readBody(req), id = String(b.id || "");
+    const snip = mcpConfig(state).snippets.find(s => s.id === id);
+    if (!snip || snip.kind !== "link" || M.openFail) return err(res, 400, "没有找到这个 AI 工具，请先安装，或复制配置后手动添加"), true;
+    M.opened.push(id);
+    return ok(res, {}), true;
+  }
   if (p === "/api/mcp/config" && m === "GET") {
     if (!M.enabled) return err(res, 400, "先打开 MCP 接口"), true;
+    if (M.tokenBroken) return err(res, 400, "MCP 令牌解不开（可能换了电脑或 Windows 用户），请先重置令牌"), true;
+    if (!M.token) return err(res, 400, "还没有 MCP 令牌：关掉 MCP 接口再打开一次，或者重置令牌"), true;
     return ok(res, mcpConfig(state)), true;
   }
   return err(res, 404, "not found"), true;
@@ -4492,7 +4739,7 @@ function handler(state, ui, portOf) {
       }
       if (Array.isArray(b.cloudOps)) state.cloudOps = b.cloudOps;
       if (b.tunnel) { const t = state.tunnels.find(x => x.id === b.tunnel.id); if (t) Object.assign(t, b.tunnel); }
-      if (b.ai) { if (b.ai.reset) state.ai = newAIState(); const { reset, ...rest } = b.ai; Object.assign(state.ai, rest); }
+      if (b.ai) aiMockState(state, b.ai);
       if (b.music) musicMockState(state, b.music); // 第五阶段
       if (b.gc) gcMockState(state, b.gc); // 第四阶段
       if (b.cp) cpMockState(state, b.cp); // 第七阶段

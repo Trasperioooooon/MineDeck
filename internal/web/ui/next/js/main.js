@@ -113,7 +113,7 @@ function startApp() {
       { path: "/inst/:name/:tab/:sub?", page: () => import("./pages/inst/index.js") },
       // ---- 阶段 4 结束 ----
       // ---- 阶段 5：全局设置、引导页、下载与更新 ----
-      { path: "/settings/:sec?", page: () => import("./pages/settings/index.js") },
+      { path: "/settings/:sec/:sub?", page: () => import("./pages/settings/index.js") },
       // ---- 阶段 5 结束 ----
       // ---- 阶段 6：工具箱（AI 助手抽屉不是地址，在上面跟胶囊一起装） ----
       { path: "/toolbox/:tool?", page: () => import("./pages/toolbox/index.js") },
@@ -151,6 +151,7 @@ function startApp() {
       { from: "/inst/:name/cart", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
       // ---- 阶段 4 结束 ----
       // ---- 阶段 5 ----
+      { from: "/settings", to: "/settings/tunnels" }, // 裸 #/settings 落到第一个分类（路由改成 :sec/:sub? 后 :sec 必填）
       { from: "/tunnels", to: "/settings/tunnels" },
       { from: "/settings/startup", to: "/settings/about" },
       { from: "/settings/notify", to: "/settings/about" },
