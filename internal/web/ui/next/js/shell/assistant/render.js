@@ -250,7 +250,7 @@ function renderOutcomeRow(t) {
   );
 }
 
-/** 正在跑的 R 级查询：单独一行「正在…」 */
+/** 正在跑的：单独一行「正在…」 */
 function renderRunningRow(t) {
   return h("div", { class: "as-tr running", "data-t": t.id },
     h("span", { html: icon("spinner", "as-spin") }).firstElementChild,
@@ -326,7 +326,7 @@ function renderReadRow(t, itemId, { onSent }) {
   const [icName, lead, st] = READ_ROW[t.status] || READ_ROW.canceled;
   const ok = t.status === "once" || t.status === "always" || t.status === "auto";
   const tipParts = [p.path || ""];
-  if (t.status === "auto") tipParts.push("已在「设置 → AI」中设为总是允许读取本机其他文件");
+  if (t.status === "auto") tipParts.push("已在「设置 → AI → 用量与权限」中设为总是允许读取本机其他文件");
   else if (t.status === "secret") tipParts.push(SECRET_TIP);
   const tip = tipParts.filter(Boolean).join("\n");
 
@@ -355,7 +355,7 @@ function renderReadRow(t, itemId, { onSent }) {
 
   if (t.status === "blocked") {
     row.appendChild(h("div", { class: "as-rdn" },
-      h("a", { class: "as-lk", href: "#/settings/ai", text: "可在「设置 → AI」更改" }),
+      h("a", { class: "as-lk", href: "#/settings/ai/usage", text: "可在「设置 → AI → 用量与权限」更改" }),
     ));
   }
 
@@ -377,7 +377,8 @@ function renderReadRow(t, itemId, { onSent }) {
 // 仅按固定页面编号拼内部地址。说明、参数里的路径和网址都不能成为跳转目标。
 const guidePages = new Set([
   "new", "import.modpack", "import.map", "import.transfer", "import.adopt",
-  "settings.tunnels", "settings.download", "settings.java", "settings.storage", "settings.ai",
+  "settings.tunnels", "settings.download", "settings.java", "settings.storage",
+  "settings.ai", "settings.ai.tools", "settings.ai.usage",
   "settings.remote", "settings.cloud", "settings.appearance", "settings.about",
   "instance.console", "instance.players", "instance.net", "instance.world.backups", "instance.world.map",
   "instance.addons", "instance.tasks", "instance.files", "instance.settings.common", "instance.settings.jvm",
@@ -447,6 +448,11 @@ function renderTools(tools, itemId, handlers) {
       i++;
       continue;
     }
+    if (t.status === "running") { // 暂存类也是直接执行的，同样会有「正在」
+      frag.appendChild(renderRunningRow(t));
+      i++;
+      continue;
+    }
     if (isDoneR(t)) {
       // 连续的已完成 R 级查询合成一组
       let j = i;
@@ -457,8 +463,7 @@ function renderTools(tools, itemId, handlers) {
       continue;
     }
     if (!t.proposal && t.level === "R") {
-      if (t.status === "running") frag.appendChild(renderRunningRow(t));
-      else if (t.status === "error" || t.status === "skipped") frag.appendChild(renderFailedRow(t));
+      if (t.status === "error" || t.status === "skipped") frag.appendChild(renderFailedRow(t));
       else frag.appendChild(renderOutcomeRow(t));
       i++;
       continue;

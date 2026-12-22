@@ -1365,8 +1365,17 @@ function asstEstTokens(s) {
 }
 // 对话历史里每一轮都会照发的图片张数（同后端）：没撤回的用户消息里的图片附件
 const asstImages = s => s.items.reduce((n, it) => n + (it.kind === "user" && !it.withdrawn ? (it.files || []).filter(f => f.kind === "image").length : 0), 0);
-// 会话用不了的原因（同后端的 stale）：仿真后端只模拟「换成不支持图片的模型」这一条（/__mock/state 的 { stage6: { vision: false } }）
-const asstStale = (state, s) => (state.stage6 && state.stage6.vision === false && asstImages(s) > 0 ? "这个会话里有图片，当前模型不支持图片，请开新会话" : "");
+// 会话用不了的原因（同后端的 staleFor）：换了一家、改了地址、Claude 换了模型、工具能力变了、有图而模型不支持图片
+// （最后一条用 /__mock/state 的 { stage6: { vision: false } } 摆）
+function asstStale(state, s) {
+  const cur = activeProfileOf(state.ai), a = s.ai;
+  if (!cur) return "AI 已停用";
+  if (cur.id !== a.id || cur.preset !== a.preset || cur.protocol !== a.protocol || cur.baseUrl !== a.baseUrl) return "AI 的服务商或接口地址改过了，这个会话不能接着用，请开新会话";
+  if (cur.protocol === "anthropic" && cur.model !== a.model) return "Claude 的模型换过了，这个会话不能接着用，请开新会话";
+  if (!s.adviceOnly && cur.toolCapability === "none") return "当前模型只能提供建议，可在「设置 → AI」更换模型。请新建会话继续。";
+  if (s.adviceOnly && cur.toolCapability !== "none") return "模型或工具能力已变化，请新建会话使用当前设置。";
+  return state.stage6 && state.stage6.vision === false && asstImages(s) > 0 ? "这个会话里有图片，当前模型不支持图片，请开新会话" : "";
+}
 // 发送前按今日额度拦（同后端）：上限 > 0、还没用完、估算超出剩余时回 429 的文案，不拦回 ""。
 // 估算 = 文字 + 这次附上的排错资料 + 每个文本附件的块 +（这次的图片 + 对话历史里每轮都重发的图片）× 1600
 function asstOverQuota(state, s, { text = "", attach = false, blocks = [], imgs = 0 }) {
@@ -1384,7 +1393,7 @@ function asstCannotStart(state, s) {
   const stale = asstStale(state, s);
   if (stale) return [409, stale];
   const q = asstQuota(state);
-  if (q.limit > 0 && q.used >= q.limit) return [429, `AI 助手今天的额度已用完（已用 ${q.used} / ${q.limit} token），明天 0 点恢复；可以在「设置 → AI」里调高额度`];
+  if (q.limit > 0 && q.used >= q.limit) return [429, `AI 助手今天的额度已用完（已用 ${q.used} / ${q.limit} token），明天 0 点恢复；可以在「设置 → AI（可选）→ 用量与权限」里调高额度`];
   return null;
 }
 // 仿真后端的玩具脱敏：用户名路径和局域网 IP
@@ -1421,7 +1430,7 @@ const asstSlim = it => JSON.parse(JSON.stringify({ ...it, sent: undefined, tools
 // images（历史里每轮重发的图片张数）、attachTokens（打包好还没发的排错资料估的 token 数）为 0 时不带，同后端
 function asstView(state, s) {
   return { id: s.id, title: s.title, inst: s.inst, created: s.created, updated: s.updated, origin: s.origin, actor: s.actor,
-    model: state.ai.model, preset: state.ai.preset, items: s.items.map(asstSlim), busy: s.busy, waiting: s.waiting, needReply: s.needReply,
+    model: state.ai.model, preset: s.ai.preset, profile: s.ai.id, sessionModel: s.ai.model, adviceOnly: s.adviceOnly || undefined, items: s.items.map(asstSlim), busy: s.busy, waiting: s.waiting, needReply: s.needReply,
     stale: asstStale(state, s), long: false, attach: s.attachText ? s.attachText.length : 0,
     images: asstImages(s) || undefined, attachTokens: asstEstTokens(s.attachText) || undefined,
     vision: !(state.stage6 && state.stage6.vision === false), quota: asstQuota(state) };
@@ -1628,7 +1637,8 @@ async function asstHandler(state, req, res, p, m, u) {
       const b = await readBody(req);
       const now = new Date().toISOString();
       const s = { id: "s_" + (++S.seq).toString(16).padStart(12, "0"), title: b.inst ? "新会话 · " + b.inst : "新会话", inst: b.inst || "", created: now, updated: now,
-        origin: st.local ? "local" : "lan", actor: who, items: [], busy: false, waiting: false, needReply: false, next: 0, subs: new Set(), attachText: "" };
+        origin: st.local ? "local" : "lan", actor: who, items: [], busy: false, waiting: false, needReply: false, next: 0, subs: new Set(), attachText: "",
+        ai: { ...activeProfileOf(state.ai) }, adviceOnly: activeProfileOf(state.ai).toolCapability === "none" };
       S.sessions.push(s);
       return ok(res, asstView(state, s)), true;
     }

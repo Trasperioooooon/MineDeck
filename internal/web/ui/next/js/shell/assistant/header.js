@@ -27,7 +27,7 @@ function sessionUsage(cur) {
     if (it.kind !== "assistant") continue;
     const u = it.usage;
     if (u) {
-      tokens += (u.input || 0) + (u.output || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
+      tokens += (u.input || 0) + (u.output || 0); // 缓存不算，和下一行的今日已用同一个算法
       if (u.estimated) estimated = true;
     }
     const c = it.cost;

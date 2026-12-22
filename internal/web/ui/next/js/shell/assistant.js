@@ -231,6 +231,7 @@ export function mountAssistant(shell) {
       if (state.view === "chat") ctx.ui.renderBody();
       syncDockBadge();
       ctx.ui.syncFoot();
+      session.renewStaleEmpty();
       return;
     }
     if (!state.cur) return;
@@ -444,7 +445,8 @@ export function mountAssistant(shell) {
   });
 
   // ---- ctx 装配：各块经这里调用外壳与彼此的动作 ----
-  ctx.isConnected = () => !!esSess;
+  // 连着的是不是当前这个会话：只看有没有连接的话，换了会话还当作连着旧的，新会话的内容不出来
+  ctx.isConnected = () => !!esSess && esSessId === state.curId;
   ctx.connectSession = connectSession;
   ctx.disconnectSession = disconnectSession;
   ctx.ui = {

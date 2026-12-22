@@ -27,6 +27,11 @@ const BUSY_TIP = "AI 正在回复，请先停止或等待完成";
 
 // 模型列表缓存：profile id → { rev, keySet, models, error }。整页期间留着；rev 或 keySet 变了作废
 const modelCache = new Map();
+// 取失败的不算：下次打开再试一次
+const isFresh = prof => {
+  const c = modelCache.get(prof.id);
+  return !!c && !c.error && c.rev === prof.rev && c.keySet === !!prof.keySet;
+};
 let popSeq = 0; // 每次打开浮层递增：关掉、重开以后，前一次请求回来的一律作废
 
 // ---- 浮层（挂 #menus，定位照 menu.js：zoomK 换算、下方放不下往上开、左右不出窗口）----
@@ -142,6 +147,7 @@ export function createModels(ctx) {
     openAiConnect({
       api,
       settings: s,
+      onChange: view => { state.settings = view; },
       onDone: view => {
         if (view) state.settings = view;
         act.afterConnect();
@@ -155,6 +161,7 @@ export function createModels(ctx) {
     if (!info.canManage) return; // 局域网设备只读：芯片上悬停已经说明，点 不开
     if (info.busy) return; // 忙着时芯片是 hold 态，点由 hold 弹原因，这里不开
     const mySeq = ++popSeq;
+    const loading = new Set(); // 正在取列表的几家
 
     const input = h("input", {
       type: "text",
@@ -183,21 +190,12 @@ export function createModels(ctx) {
     if (!p) return;
 
     // 打开时才取每家的模型列表；缓存命中（rev 和 keySet 都没变）就直接用
-    const list = profiles();
-    for (const prof of list) {
-      const cached = modelCache.get(prof.id);
-      if (cached && cached.rev === prof.rev && cached.keySet === !!prof.keySet) continue;
-      fetchModels(prof, mySeq);
-    }
+    for (const prof of profiles()) if (!isFresh(prof) && !prof.missing) fetchModels(prof, mySeq);
     // 设置本身也重读一次（别处可能刚改过），回来只重画列表，不碰搜索框
     api.get("/api/ai/settings").then(fresh => {
       if (mySeq !== popSeq || !pop) return;
       state.settings = fresh;
-      for (const prof of profiles()) {
-        const cached = modelCache.get(prof.id);
-        if (cached && cached.rev === prof.rev && cached.keySet === !!prof.keySet) continue;
-        fetchModels(prof, mySeq);
-      }
+      for (const prof of profiles()) if (!isFresh(prof) && !prof.missing && !loading.has(prof.id)) fetchModels(prof, mySeq);
       paintList();
     }).catch(() => {});
 
@@ -205,14 +203,16 @@ export function createModels(ctx) {
     requestAnimationFrame(() => input.focus({ preventScroll: true }));
 
     async function fetchModels(prof, seq) {
+      loading.add(prof.id);
       try {
         const res = await api.post("/api/ai/models", { id: prof.id });
         if (seq !== popSeq || !pop) return; // 迟到的结果不覆盖新的
         modelCache.set(prof.id, { rev: prof.rev, keySet: !!prof.keySet, models: Array.isArray(res && res.models) ? res.models : [], error: "" });
       } catch (e) {
         if (seq !== popSeq || !pop) return;
-        modelCache.set(prof.id, { rev: prof.rev, keySet: !!prof.keySet, models: null, error: (e && (e.hint || e.message)) || "模型列表取失败" });
+        modelCache.set(prof.id, { rev: prof.rev, keySet: !!prof.keySet, models: null, error: (e && (e.hint || e.message)) || "请求失败" });
       }
+      loading.delete(prof.id);
       if (seq === popSeq && pop) paintList();
     }
 
@@ -231,7 +231,7 @@ export function createModels(ctx) {
         const shown = (models || (prof.model ? [{ id: prof.model, tools: null, vision: null }] : []))
           .filter(m => !q || String(m.id).toLowerCase().includes(q));
         const failed = cached && cached.error;
-        if (!shown.length && !failed) continue;
+        if (!shown.length && !failed && !loading.has(prof.id)) continue;
         rows.push(h("div", { class: "as-pop-gp" },
           providerLogo(prof.preset, "s"),
           h("span", { text: providerName(prof, presets()) || prof.preset }),
@@ -249,8 +249,9 @@ export function createModels(ctx) {
             on ? h("span", { class: "as-pop-ck", html: icon("check") }) : null,
           ));
         }
+        if (loading.has(prof.id)) rows.push(h("div", { class: "as-pop-gp", text: "正在获取模型列表…" }));
         if (failed) {
-          rows.push(h("div", { class: "as-pop-err", text: `模型列表取失败：${cached.error}，先列出这一家现在用的模型` }));
+          rows.push(h("div", { class: "as-pop-err", text: `模型列表获取失败：${cached.error}` }));
         }
       }
       if (!rows.length) rows.push(h("div", { class: "as-pop-gp", text: q ? "没有匹配的模型" : "还没有连接服务商" }));
@@ -265,11 +266,11 @@ export function createModels(ctx) {
     if (!prof) return;
     const cur = state.cur;
     if (cur && cur.busy) return; // 芯片 hold 着，这里再兜一道
-    const activeId = settings().active || "";
     const empty = !cur || !(cur.items || []).length;
-    // 换了以后还能不能接着用（只决定要不要先问；最终以后端的 stale 为准）
-    const sameHome = prof.id === activeId || (cur && prof.preset && prof.preset === cur.preset);
-    const claude = prof.protocol === "anthropic";
+    // 换了以后还能不能接着用（只决定要不要先问；最终以后端的 stale 为准）。认会话开的时候那一份配置的编号：
+    // 自定义接口可以有几份，服务商种类一样不等于同一家；换回原来那家的，旧会话又能接着用，不用新建
+    const sameHome = !!cur && prof.id === cur.profile;
+    const claude = prof.protocol === "anthropic" && !!model && model.id !== cur?.sessionModel;
     const capOk = !model || model.tools !== false;
     const visionOk = !(cur && cur.images > 0) || !model || model.vision !== false;
     const direct = empty || (sameHome && !claude && capOk && visionOk);
@@ -290,7 +291,7 @@ export function createModels(ctx) {
       if (view) state.settings = view;
       if (!direct) {
         // 确认过的：切换并用同一台服务器新建会话
-        await act.createNewSession((cur && cur.inst) || "");
+        await act.createNewSession((cur && cur.inst) || "", { keepDraft: true });
       } else {
         await act.refreshCurState();
       }
@@ -331,11 +332,11 @@ export function createModels(ctx) {
         cancelText: "取消",
       });
       if (ans !== "ok") return;
-      await act.createNewSession(inst);
+      await act.createNewSession(inst, { keepDraft: true });
       return;
     }
     // 空会话直接换：用新服务器重建这个空会话，再删掉旧的，不留下多余的空会话
-    await act.switchEmptySessionServer(inst);
+    await act.replaceEmptySession(inst);
   }
 
   // ---- 思考深度浮层（只有走 Claude 协议的那一家才有）----

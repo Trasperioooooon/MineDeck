@@ -572,23 +572,26 @@ func (s *Service) Clear(who ops.Caller) (int, error) {
 
 // View 一个会话的完整内容（工具交还给 AI 的原文不在里面，要看时用 Sent 取）。
 type View struct {
-	ID         string    `json:"id"`
-	Title      string    `json:"title"`
-	Inst       string    `json:"inst,omitempty"`
-	Created    time.Time `json:"created"`
-	Updated    time.Time `json:"updated"`
-	Origin     string    `json:"origin"`
-	Actor      string    `json:"actor"`
-	Model      string    `json:"model"`
-	Preset     string    `json:"preset"`
-	Items      []*Item   `json:"items"`
-	Busy       bool      `json:"busy"`
-	Waiting    bool      `json:"waiting"`         // 有确认卡片还没处理
-	NeedReply  bool      `json:"needReply"`       // 上一次回复没完成（停止、出错），可以「继续回复」
-	Stale      string    `json:"stale,omitempty"` // AI 设置改过了，这个会话不能接着用（写明原因）
-	AdviceOnly bool      `json:"adviceOnly,omitempty"`
-	Long       bool      `json:"long,omitempty"`   // 会话很长了，建议开新会话
-	Attach     int       `json:"attach,omitempty"` // 打包好的排错资料有多少字（发送时会附上）
+	ID      string    `json:"id"`
+	Title   string    `json:"title"`
+	Inst    string    `json:"inst,omitempty"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
+	Origin  string    `json:"origin"`
+	Actor   string    `json:"actor"`
+	Model   string    `json:"model"`
+	Preset  string    `json:"preset"`
+	// Profile、SessionModel 会话开的时候用的那一家和模型：界面换模型之前判断要不要先问「换了要开新会话」
+	Profile      string  `json:"profile"`
+	SessionModel string  `json:"sessionModel"`
+	Items        []*Item `json:"items"`
+	Busy         bool    `json:"busy"`
+	Waiting      bool    `json:"waiting"`         // 有确认卡片还没处理
+	NeedReply    bool    `json:"needReply"`       // 上一次回复没完成（停止、出错），可以「继续回复」
+	Stale        string  `json:"stale,omitempty"` // AI 设置改过了，这个会话不能接着用（写明原因）
+	AdviceOnly   bool    `json:"adviceOnly,omitempty"`
+	Long         bool    `json:"long,omitempty"`   // 会话很长了，建议开新会话
+	Attach       int     `json:"attach,omitempty"` // 打包好的排错资料有多少字（发送时会附上）
 	// AttachTokens 排错资料大约多少 token、Images 对话历史里每一轮都会照发的图片张数：界面发送前估额度时用，和后端拦的时候
 	// 同一个算法（estimateSend）
 	AttachTokens int   `json:"attachTokens,omitempty"`
@@ -650,6 +653,10 @@ func (s *Service) viewLocked(sess *Session) *View {
 		Stale: s.stale(sess), AdviceOnly: sess.AdviceOnly, Long: sess.Long, Vision: s.ai.SupportsVision(), Quota: s.quota()}
 	if v.Model == "" {
 		v.Model = sess.AI.Model
+	}
+	v.Profile, v.SessionModel = sess.AI.ID, sess.AI.Model
+	if v.Profile == "" { // 同 staleFor：以前的会话没有编号，算原来那一家的
+		v.Profile = "main"
 	}
 	v.NeedReply = sess.Wait == nil && !sess.busy && sess.conv != nil && sess.conv.NeedsReply()
 	v.Images = historyImages(sess)

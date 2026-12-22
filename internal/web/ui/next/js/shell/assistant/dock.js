@@ -21,7 +21,7 @@ import { fmtExpires } from "./attachments.js";
 import { renderKv } from "./render.js";
 
 const READ_TIP = "MineDeck 文件夹以外的文件，需经你允许后才会读取；MineDeck 文件夹里的服务器日志与配置无需询问。读取的内容发送前同样会替换 Windows 用户名、局域网 IP、API Key 与令牌。存放密钥与密码的文件始终不读取。";
-const ALWAYS_TIP = "以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外），可在「设置 → AI」改回";
+const ALWAYS_TIP = "以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外），可在「设置 → AI → 用量与权限」改回";
 
 function baseNameOf(p) {
   return String(p || "").split(/[\\/]/).pop() || String(p || "");
@@ -44,7 +44,6 @@ export function createDock(ctx) {
 
   let currentKey = ""; // 正在显示的那一件的 key
   const dismissed = new Set(); // 本地已经过期、先挪走的（等后端推送真正的结局）
-  let busy = false;
   let timer = 0;
   let vsList = null;
 
@@ -74,7 +73,7 @@ export function createDock(ctx) {
         out.push({ key: p.id, src: "mcp", p, time: p.created || p.expires || "" });
       }
     }
-    out.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+    out.sort((a, b) => (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0));
     return out;
   }
 
@@ -90,16 +89,20 @@ export function createDock(ctx) {
   async function confirmProposal(pid, { ack, consent }) {
     try {
       await api.post(`/api/ops/proposals/${encodeURIComponent(pid)}/confirm`, { ack: !!ack, consent: !!consent });
+      return true;
     } catch (e) {
       toastErr("确认执行失败", e);
+      return false;
     }
   }
 
   async function rejectProposal(pid, reason) {
     try {
       await api.post(`/api/ops/proposals/${encodeURIComponent(pid)}/reject`, { reason: reason || "" });
+      return true;
     } catch (e) {
       toastErr("拒绝操作失败", e);
+      return false;
     }
   }
 
@@ -108,7 +111,7 @@ export function createDock(ctx) {
     if (decision === "always") {
       const ans = await confirm({
         title: "总是允许 AI 读取本机文件？",
-        body: "以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外）。可在「设置 → AI」改回「每次询问」。",
+        body: "以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外）。可在「设置 → AI → 用量与权限」改回「每次询问」。",
         danger: true,
         okText: "总是允许读取",
         cancelText: "取消",
@@ -125,9 +128,20 @@ export function createDock(ctx) {
   }
 
   // ---- 渲染 ----
-  function setBusy(on) {
-    busy = !!on;
-    el.querySelectorAll("button").forEach(b => { b.disabled = busy; });
+  /** 提交一件：途中这一件的键都不能点。做成了就一直锁着，等推送换成下一件；没成的放开再试。
+   *  锁只管这一件：执行可能要几分钟，这期间换上来的下一件照常能处理 */
+  async function submit(box, fn, btn = null, doing = "") {
+    if (box.dataset.busy) return;
+    const lock = on => {
+      if (on) box.dataset.busy = "1"; else delete box.dataset.busy;
+      box.querySelectorAll("button, input").forEach(b => { b.disabled = on; });
+    };
+    const old = btn && btn.textContent;
+    lock(true);
+    if (btn && doing) btn.textContent = doing;
+    if (await fn()) return;
+    lock(false);
+    if (btn && doing) btn.textContent = old;
   }
 
   /** 改动清单：完整显示，换行、不截断、不用省略号；长了在框里自己滚 */
@@ -187,7 +201,7 @@ export function createDock(ctx) {
   }
 
   /** 普通提案（会话内的或外部 AI 的） */
-  function renderProposal(item, total, index) {
+  function renderProposal(item, total) {
     const p = item.p;
     const danger = p.level === "D";
     const external = item.src === "mcp";
@@ -207,7 +221,7 @@ export function createDock(ctx) {
         html: icon("doc"),
         onclick: () => openParams(p),
       }),
-      total > 1 ? h("small", { class: "as-dk-pos", text: `${index + 1} / ${total}` }) : null,
+      total > 1 ? h("small", { class: "as-dk-pos", text: `1 / ${total}` }) : null,
     );
 
     const expEl = p.expires ? h("span", { class: "as-exp", "data-exp": p.expires, hidden: true }) : null;
@@ -272,7 +286,7 @@ export function createDock(ctx) {
     let rejecting = false;
 
     rejBtn.addEventListener("click", async () => {
-      if (busy) return;
+      if (box.dataset.busy) return;
       if (!rejecting) {
         rejecting = true;
         rsBox.hidden = false;
@@ -283,15 +297,9 @@ export function createDock(ctx) {
         rsInput.focus({ preventScroll: true });
         return;
       }
-      setBusy(true);
-      try {
-        await rejectProposal(p.id, rsInput.value.trim());
-      } finally {
-        if (el.isConnected) setBusy(false);
-      }
+      await submit(box, () => rejectProposal(p.id, rsInput.value.trim()));
     });
     cancelRejBtn.addEventListener("click", () => {
-      if (busy) return;
       rejecting = false;
       rsBox.hidden = true;
       cancelRejBtn.hidden = true;
@@ -304,15 +312,8 @@ export function createDock(ctx) {
       else if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); rejBtn.click(); }
     });
 
-    okBtn.addEventListener("click", async () => {
-      if (busy) return;
-      setBusy(true);
-      try {
-        await confirmProposal(p.id, { ack: danger ? ack : false, consent: p.consent ? consent : false });
-      } finally {
-        if (el.isConnected) setBusy(false);
-      }
-    });
+    okBtn.addEventListener("click", () => submit(box,
+      () => confirmProposal(p.id, { ack: danger ? ack : false, consent: p.consent ? consent : false }), okBtn, "正在执行…"));
 
     syncHold();
     box.append(...swRows, rsBox, h("div", { class: "as-dk-ft" },
@@ -322,14 +323,14 @@ export function createDock(ctx) {
   }
 
   /** 读取本机文件：拒绝、总是允许（先确认一次）、允许本次 */
-  function renderRead(item, total, index) {
+  function renderRead(item, total) {
     const p = item.p;
     const name = p.label || baseNameOf(p.path);
     const head = h("div", { class: "as-dk-hd" },
       h("span", { class: "as-dk-ic", html: icon("doc") }),
       h("span", { class: "as-dk-title", text: p.title || "读取本机文件", "data-tip": READ_TIP }),
       h("span", { class: "as-tag is-neu", text: "只读" }),
-      total > 1 ? h("small", { class: "as-dk-pos", text: `${index + 1} / ${total}` }) : null,
+      total > 1 ? h("small", { class: "as-dk-pos", text: `1 / ${total}` }) : null,
     );
     const pathEl = h("div", { class: "as-rdf" });
     appendPathWithWbr(pathEl, p.path || "");
@@ -348,15 +349,7 @@ export function createDock(ctx) {
     const noBtn = h("button", { type: "button", class: "k-btn k-btn-ghost", "data-act": "rdno", "aria-label": `拒绝读取 ${name}`, text: "拒绝" });
     const allBtn = h("button", { type: "button", class: "k-btn", "data-act": "rdall", "data-tip": ALWAYS_TIP, text: "总是允许" });
     const okBtn = h("button", { type: "button", class: "k-btn k-btn-pri", "data-act": "rdok", "aria-label": `允许本次读取 ${name}`, text: "允许本次" });
-    const run = async decision => {
-      if (busy) return;
-      setBusy(true);
-      try {
-        await decideFileRead(p.id, decision);
-      } finally {
-        if (el.isConnected) setBusy(false);
-      }
-    };
+    const run = decision => submit(box, () => decideFileRead(p.id, decision));
     noBtn.addEventListener("click", () => run("reject"));
     allBtn.addEventListener("click", () => run("always"));
     okBtn.addEventListener("click", () => run("once"));
@@ -371,8 +364,19 @@ export function createDock(ctx) {
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   }
 
+  /** 队列变了：第一件还是原来那件就只改「1 / 2」，不重画——正在填的拒绝理由、打开了的开关不能丢 */
+  function update(q) {
+    const box = el.firstElementChild;
+    if (!q.length || !box || q[0].key !== currentKey) { render(q); return; }
+    const pos = box.querySelector(".as-dk-pos");
+    if (q.length < 2) { if (pos) pos.remove(); return; }
+    const text = `1 / ${q.length}`;
+    if (pos) pos.textContent = text;
+    else box.querySelector(".as-dk-hd").append(h("small", { class: "as-dk-pos", text }));
+  }
+
   /** 画队列里的第一件；currentKey 不在队列里了（处理掉、过期、被作废）就换成下一件 */
-  function render(q = queue()) {
+  function render(q) {
     if (vsList) { vsList.destroy(); vsList = null; }
     if (!q.length) {
       currentKey = "";
@@ -382,8 +386,8 @@ export function createDock(ctx) {
     const item = q[0];
     currentKey = item.key;
     const node = item.p.kind === "read"
-      ? renderRead(item, q.length, 0)
-      : renderProposal(item, q.length, 0);
+      ? renderRead(item, q.length)
+      : renderProposal(item, q.length);
     el.replaceChildren(node);
     tickExpiry(); // 倒计时：剩一分钟以内才显示
   }
@@ -420,5 +424,5 @@ export function createDock(ctx) {
     timer = 0;
   }
 
-  return { el, queue, render, startTimer, stopTimer, get currentKey() { return currentKey; } };
+  return { el, queue, update, startTimer, stopTimer };
 }

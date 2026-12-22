@@ -74,11 +74,11 @@ export function createViews(ctx) {
     if (show) {
       if (sig !== lastDockSig) {
         lastDockSig = sig;
-        ctx.dock.render(q);
+        ctx.dock.update(q);
       }
     } else if (lastDockSig) {
       lastDockSig = "";
-      ctx.dock.render([]);
+      ctx.dock.update([]);
     }
   }
 
@@ -142,12 +142,12 @@ export function createViews(ctx) {
       if (canManage) {
         // 直接写设置页上那个开关的名字，照着能找到
         t1 = "已关闭「局域网可用 AI 助手」";
-        t2 = "已在「设置 → AI」里关闭了「局域网可用 AI 助手」，打开后即可使用";
+        t2 = "已在「设置 → AI → 用量与权限」里关闭了「局域网可用 AI 助手」，打开后即可使用";
         actBtn = h("button", {
           type: "button",
           class: "k-btn k-btn-pri",
           text: "前往设置 AI",
-          onclick: () => { act.close(); router.go("/settings/ai"); },
+          onclick: () => { act.close(); router.go("/settings/ai/usage"); },
         });
       } else {
         t1 = "局域网 AI 助手未开启";
@@ -200,7 +200,8 @@ export function createViews(ctx) {
     mainEl.appendChild(msgsEl);
     vsChat = attachVScroll(msgsEl);
     ctx.composer.build();
-    footEl.replaceChildren(ctx.composer.el, ctx.dock.el);
+    // 已经在的不重新插：重新插入会让输入框失去焦点
+    if (footEl.firstChild !== ctx.composer.el || footEl.lastChild !== ctx.dock.el) footEl.replaceChildren(ctx.composer.el, ctx.dock.el);
     syncFoot();
     requestAnimationFrame(() => scrollChatBottom(true));
   }

@@ -102,6 +102,7 @@ export function createSession(ctx) {
       applyStatusToCur(st);
       syncCurStale();
       if (!state.open) return;
+      await renewStaleEmpty();
       if (state.view === "chat") {
         if (!ctx.header.isRenaming()) ctx.header.render();
         ctx.composer.sync();
@@ -148,13 +149,15 @@ export function createSession(ctx) {
     ui().syncFoot();
   }
 
-  async function createNewSession(inst = "") {
+  // keepDraft：换服务器、换模型带来的新会话，把打了一半的字和附件带过去；自己点「新会话」的从空的开始
+  async function createNewSession(inst = "", { keepDraft = false } = {}) {
     try {
       const created = await api.post("/api/assistant/sessions", { inst });
       state.cur = created;
       state.curId = created.id;
       state.view = "chat";
-      state.pendingFiles = [];
+      if (keepDraft) ctx.composer.carryDraft();
+      else state.pendingFiles = [];
       state.sessions = [
         { id: created.id, title: created.title, inst: created.inst, updated: created.updated, origin: created.origin, actor: created.actor },
         ...state.sessions.filter(x => x.id !== created.id),
@@ -168,15 +171,15 @@ export function createSession(ctx) {
     }
   }
 
-  /** 空会话里直接换服务器：用新服务器重建这个空会话，再删掉旧的，不留下多余的空会话 */
-  async function switchEmptySessionServer(inst) {
+  /** 会话开的时候就定下用哪一家、关联哪台服务器，之后改不了。空会话换这两样时重建一个，再删掉旧的，不留下多余的空会话 */
+  async function replaceEmptySession(inst) {
     const oldId = state.curId;
     try {
       const created = await api.post("/api/assistant/sessions", { inst });
       state.cur = created;
       state.curId = created.id;
       state.view = "chat";
-      state.pendingFiles = [];
+      ctx.composer.carryDraft();
       state.sessions = [
         { id: created.id, title: created.title, inst: created.inst, updated: created.updated, origin: created.origin, actor: created.actor },
         ...state.sessions.filter(x => x.id !== created.id && x.id !== oldId),
@@ -190,8 +193,18 @@ export function createSession(ctx) {
       }
       requestAnimationFrame(() => ctx.composer.focus());
     } catch (e) {
-      toastErr("切换服务器失败", e);
+      toastErr("新建会话失败", e);
     }
+  }
+
+  // 换了服务商以后，空会话按旧的那一家算「不能接着用」。里面什么都没有，直接换一个新的，不用让人去点「开启新对话」
+  let renewed = ""; // 刚换上的那个：万一它也不能用，不反复重建
+  async function renewStaleEmpty() {
+    const cur = state.cur;
+    if (!cur || !cur.stale || (cur.items || []).length || cur.attach || cur.id === renewed || !(state.status && state.status.allowed)) return;
+    renewed = cur.id;
+    await replaceEmptySession(cur.inst || "");
+    renewed = state.curId;
   }
 
   function openSession(id) {
@@ -331,7 +344,7 @@ export function createSession(ctx) {
 
   return {
     applyStatusToCur, syncCurStale, refreshCurState, loadStatusAndSessions,
-    createNewSession, switchEmptySessionServer, openSession, openNewSessionMenu,
+    createNewSession, replaceEmptySession, renewStaleEmpty, openSession, openNewSessionMenu,
     renameSession, deleteSession, afterClearAll, openSentPreview, decideGuide, analyze, afterConnect,
   };
 }

@@ -180,7 +180,7 @@ export function createComposer(ctx) {
     // 额度判断
     const q = currentQuota();
     if (q.limit > 0 && q.used >= q.limit) {
-      addLine("warn", "今日 AI 助手额度已用完，请在「设置 → AI」调整上限或明日再用", { warn: true });
+      addLine("warn", "今日 AI 助手额度已用完，请在「设置 → AI → 用量与权限」调整上限或明日再用", { warn: true });
     } else if (q.limit > 0 && taEl) {
       const est = estimateThisSend(s);
       const rem = Math.max(0, q.limit - q.used);
@@ -397,8 +397,21 @@ export function createComposer(ctx) {
     sync();
   }
 
-  /** 每次进入对话视图时重建内部 DOM（确认框顶替时不走这里，DOM 留着） */
+  let builtFor = null; // 输入框里的字是给哪个会话打的
+  let carry = false;
+
+  /** 进入对话视图时调用。DOM 只建一次：重连、回复推来时整块重画对话，打了一半的字不能丢；换到别的会话才清空 */
   function build() {
+    if (!taEl) create();
+    if (builtFor !== null && builtFor !== state.curId && !carry) taEl.value = "";
+    builtFor = state.curId;
+    carry = false;
+    renderPendingFiles();
+    sync();
+    requestAnimationFrame(autoGrowTa); // 挂进页面以后才量得出高度
+  }
+
+  function create() {
     statusLinesEl = h("div", { class: "as-stl" });
     attachChipWrap = h("div");
     filesRowEl = h("div", { class: "as-fl", role: "list", "aria-label": "待发送附件" });
@@ -495,14 +508,13 @@ export function createComposer(ctx) {
     );
 
     el.replaceChildren(statusLinesEl, attachChipWrap, filesRowEl, box, imgPicker, filePicker);
-    renderPendingFiles();
-    sync();
-    autoGrowTa();
   }
 
   return {
     el,
     build,
+    /** 接下来换会话是换服务器、换模型带来的：字留着 */
+    carryDraft() { carry = true; },
     sync,
     syncChips,
     addFiles,

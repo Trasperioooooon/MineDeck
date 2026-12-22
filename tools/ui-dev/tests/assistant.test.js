@@ -663,17 +663,17 @@ module.exports = {
     t.eq(await page.locator(".as-dock:not([hidden])").count(), 0, "敏感文件不应弹出确认框");
     await waitIdle();
 
-    // 5. never 档：直接拦截为 blocked，带「可在「设置 → AI」更改」链接指向 #/settings/ai
+    // 5. never 档：直接拦截为 blocked，带链接指向「用量与权限」
     await t.state({ stage5: { readFiles: "never" } });
     await page.fill(".as-ta", "再读取本机客户端日志看看");
     await page.keyboard.press("Enter");
     await t.until(() => page.locator('.as-tr.blocked:has-text("设置为不允许")').isVisible(), "never 档应显示设置为不允许");
     await waitIdle();
-    const setLink = page.locator('.as-tr.blocked a:has-text("可在「设置 → AI」更改")');
+    const setLink = page.locator('.as-tr.blocked a:has-text("用量与权限")');
     t.ok(await setLink.isVisible(), "never 档下方应显示前往设置的链接");
-    t.eq(await setLink.getAttribute("href"), "#/settings/ai", "设置链接应指向 #/settings/ai");
+    t.eq(await setLink.getAttribute("href"), "#/settings/ai/usage", "设置链接应指向「用量与权限」");
     await setLink.click();
-    await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "点链接应跳到「设置 → AI」");
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/ai/usage"), "点链接应跳到「用量与权限」");
     await t.until(() => page.locator(".as-dw").isHidden(), "跳到设置页的同时应收起抽屉，免得盖住右栏");
   },
 
@@ -776,7 +776,7 @@ module.exports = {
     const goBtn2 = page.locator('.as-gt button:has-text("前往设置 AI")');
     t.ok(await goBtn2.isVisible(), "远程管理员看到关闭门页时应有「前往设置 AI」入口按钮");
     await goBtn2.click();
-    await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "点击入口按钮应跳转到 #/settings/ai");
+    await t.until(() => page.evaluate(() => location.hash === "#/settings/ai/usage"), "点击入口按钮应跳转到「用量与权限」");
 
     // 3. Linux 远程管理员 + 未配置 AI + lan=false：先说 AI 没配，不先说开关关着
     await t.state({
@@ -984,12 +984,14 @@ module.exports = {
     await openDrawer(t);
     await t.until(() => page.locator(".as-ta").isVisible(), "应自动建好首条空会话");
     t.eq(t.mock.state.asst.sessions.length, 1, "初始只有一个空会话");
+    await page.fill(".as-ta", "打了一半的问题");
     await page.click(".as-ch-srv");
     await t.until(() => page.locator("#menus .k-menu").isVisible(), "服务器菜单应打开");
     await page.click('#menus .k-menu .k-menu-it:has-text("机械动力整合包")');
     await t.until(() => t.mock.state.asst.sessions.length === 1 && t.mock.state.asst.sessions[0].inst === "机械动力整合包",
       "应只留下一个关联新服务器的会话");
     await t.until(async () => ((await page.locator(".as-ch-srv .as-ch-n").textContent()) || "").includes("机械动力整合包"), "服务器芯片应更新");
+    t.eq(await page.inputValue(".as-ta"), "打了一半的问题", "换服务器不能丢掉打了一半的字");
     await page.click('.as-hd button[aria-label="会话记录"]');
     await t.until(async () => (await page.locator(".as-sr").count()) === 1, "会话记录里不留下多余的空会话");
   },
@@ -1088,16 +1090,18 @@ module.exports = {
     const page = await t.open("#/");
     await openDrawer(t);
     await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
-    // 1. 空会话：直接切换，不问、不新建会话
-    const curId1 = t.mock.state.asst.sessions[0].id;
+    // 1. 空会话：直接切换，不问；会话跟着换成新的一家，仍只有一个
+    await page.fill(".as-ta", "先打了字");
     await page.click(".as-ch-model");
     await t.until(() => page.locator(".as-pop").isVisible(), "应打开选模型浮层");
     await t.until(async () => (await page.locator(".as-pop-gp").count()) >= 2, "应按服务商分组");
     await page.locator(".as-pop-it", { hasText: "qwen-plus" }).first().click();
     await t.until(() => t.mock.state.ai.active === "p2", "空会话应直接切换使用中的服务商");
-    t.eq(t.mock.state.asst.sessions[0].id, curId1, "空会话直接切换不新建会话");
+    await t.until(() => t.mock.state.asst.sessions.length === 1 && t.mock.state.asst.sessions[0].ai.id === "p2", "空会话应换成新的一家，不多留一个");
     t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "空会话不弹确认框");
     await t.until(async () => ((await page.locator(".as-ch-model .as-ch-n").textContent()) || "") === "qwen-plus", "模型芯片应更新");
+
+    t.eq(await page.inputValue(".as-ta"), "先打了字", "换模型不能丢掉打了一半的字");
 
     // 2. 会话有内容、同家换模型（非 Claude 协议、能力和图片不冲突）：直接切换
     await page.fill(".as-ta", "你好");
@@ -1135,6 +1139,7 @@ module.exports = {
     await page.click('#dialogs .k-dlg button:has-text("取消")');
     await t.until(() => page.locator("#dialogs .k-dlg").isHidden(), "取消后确认框关闭");
     t.eq(t.mock.state.ai.active, "main", "取消后不切换");
+    await page.fill(".as-ta", "接着问");
 
     await page.click(".as-ch-model");
     await t.until(() => page.locator(".as-pop").isVisible(), "应打开选模型浮层");
@@ -1146,6 +1151,121 @@ module.exports = {
     const fresh = t.mock.state.asst.sessions.find(s => s.id !== oldCurId && s.inst === "生存服 · 朋友");
     t.ok(fresh, "新会话应沿用同一台服务器");
     t.ok(t.mock.state.asst.sessions.some(s => s.id === oldCurId), "旧会话保留在会话记录中");
+    t.eq(await page.inputValue(".as-ta"), "接着问", "打了一半的字带到新会话");
+
+    // 回到旧会话：说明不能接着用；换回原来那家的模型后直接能用，不用再新建
+    await page.click('.as-hd button[aria-label="会话记录"]');
+    await page.click(`.as-sr[data-sid="${oldCurId}"]`);
+    await t.until(async () => ((await page.locator(".as-stl").textContent()) || "").includes("不能接着用"), "旧会话应说明不能接着用");
+    t.eq(await page.inputValue(".as-ta"), "", "字是给新会话打的，不带进旧会话");
+    await page.click(".as-ch-model");
+    await page.locator(".as-pop-it", { hasText: "deepseek-v4-flash" }).first().click();
+    await t.until(() => t.mock.state.ai.active === "main", "应直接换回原来那家");
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "换回原来那家不用先问");
+    await t.until(async () => !((await page.locator(".as-stl").textContent()) || "").includes("不能接着用"), "旧会话又能接着用");
+    t.eq(t.mock.state.asst.sessions.length, oldCount + 1, "没有多建会话");
+  },
+
+  "选模型：两份自定义接口是两家，换 Claude 模型也接不上，都要先问；取失败的列表下次打开再试": async t => {
+    const custom = (id, port, model, more) => ({ id, preset: "custom", protocol: "openai", baseUrl: `http://127.0.0.1:${port}/v1`, model, key: "sk-" + id, ...more });
+    await t.state({ ai: { reset: true, profiles: [custom("c1", 7001, "one"), custom("c2", 7002, "two"),
+      { id: "cl", preset: "claude", protocol: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-opus-5-5", key: "sk-cl" }], active: "c1" }, asst: { reset: true } });
+    const page = await t.open("#/");
+    let fails = 0;
+    await page.route("**/api/ai/models", async route => {
+      const { id } = JSON.parse(route.request().postData());
+      if (id !== "c2") return route.continue();
+      fails++;
+      return route.fulfill({ status: 502, json: { ok: false, error: "连不上" } });
+    });
+    t.allowErrors = true; // 故意让一家取不到
+    await openDrawer(t);
+    const say = async text => {
+      await page.fill(".as-ta", text);
+      await page.keyboard.press("Enter");
+      await t.until(() => page.locator(".as-a").count(), "应有回复");
+      await t.until(() => page.locator(".as-snd:not(.is-stop)").isVisible(), "回复完", 8000);
+    };
+    const pick = async name => {
+      await page.click(".as-ch-model");
+      await page.locator(".as-pop-it", { hasText: name }).first().click();
+    };
+    const asked = page.locator('#dialogs .k-dlg:has-text("切换服务商并新建会话")');
+    await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
+    await say("你好");
+    await page.click(".as-ch-model");
+    await page.waitForSelector(".as-pop-err");
+    t.eq(fails, 1, "第一次打开取一次");
+    await page.locator(".as-pop-it", { hasText: "two" }).first().click();
+    await asked.waitFor();
+    await page.click('#dialogs .k-dlg button:has-text("取消")');
+    await asked.waitFor({ state: "detached" });
+    await page.click(".as-ch-model");
+    await t.until(() => fails === 2, "取失败的下次打开应再试");
+    await page.locator(".as-pop-it", { hasText: "claude-opus-5-5" }).first().click();
+    await asked.waitFor();
+    await page.click('#dialogs .k-dlg button:has-text("切换并新建")');
+    await t.until(() => t.mock.state.ai.active === "cl", "切到 Claude");
+    await t.until(() => page.locator(".as-a").count().then(n => n === 0), "应是新会话");
+    await say("你好");
+    await pick("claude-sonnet-5-5");
+    await asked.waitFor();
+  },
+
+  "在设置页换了服务商再打开助手：停着的空会话换成新的一家，直接能用": async t => {
+    await t.state({ ai: TWO_PROVIDERS, asst: { reset: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
+    await page.click('.as-hd button[aria-label="关闭 AI 助手"]');
+    await t.until(() => page.locator(".as-dw").isHidden(), "收起抽屉");
+    await page.evaluate(() => fetch("/api/ai/profiles/p2/use", { method: "POST", headers: { "X-Token": "mock", "Content-Type": "application/json" }, body: "{}" }));
+    await page.reload();
+    await openDrawer(t);
+    await t.until(() => t.mock.state.asst.sessions.length === 1 && t.mock.state.asst.sessions[0].ai.id === "p2", "空会话应换成新的一家");
+    await t.until(() => page.locator(".as-ta").isEnabled(), "输入框应能用");
+    t.ok(!((await page.locator(".as-stl").textContent()) || "").includes("不能接着用"), "不该让人再去点开启新对话");
+  },
+
+  "确认框：第一件还在执行时能处理下一件；后面又来新的，正在填的拒绝理由还在": async t => {
+    await t.state({ ai: AI_ON, asst: { reset: true }, mcp: { reset: true, enabled: true, propose: [
+      { op: "instance.backup.create", title: "创建备份", actor: "Codex", args: { inst: "生存服 · 朋友" } },
+      { op: "instance.props.set", title: "修改服务器配置", actor: "Codex", args: { inst: "生存服 · 朋友" } }] } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await waitDock(t, page, "创建备份");
+    t.eq(await page.innerText(".as-dk-pos"), "1 / 2", "两件排队");
+    // 确认第一件：请求一直不回来（像备份那样要几分钟），后端已经把它移出队列
+    let release;
+    await page.route("**/confirm", async route => { await new Promise(r => { release = r; }); await route.continue(); });
+    await page.click('.as-dk button:has-text("确认执行")');
+    await t.until(() => page.locator('.as-dk button:has-text("正在执行…")').isDisabled(), "执行途中键不能再点");
+    const first = t.mock.state.mcp.pending.shift();
+    await t.state({ mcp: {} });
+    await waitDock(t, page, "修改服务器配置");
+    t.eq(await page.locator(".as-dk-pos").count(), 0, "只剩一件不写位置");
+    // 第二件照常能点；填理由时又来一件，字还在
+    await page.click('.as-dk button:has-text("拒绝")');
+    await page.fill(".as-rs input", "先不改");
+    await t.state({ mcp: { propose: { op: "instance.start", title: "启动服务器", actor: "Codex", args: { inst: "生存服 · 朋友" } } } });
+    await t.until(() => page.locator(".as-dk-pos").innerText().then(x => x === "1 / 2").catch(() => false), "位置应更新");
+    t.eq(await page.inputValue(".as-rs input"), "先不改", "正在填的拒绝理由不能丢");
+    await page.click('.as-dk button:has-text("确认拒绝")');
+    await t.until(() => t.mock.state.mcp.rejected.some(x => x.reason === "先不改"), "拒绝应带上理由");
+    await waitDock(t, page, "启动服务器");
+    t.mock.state.mcp.pending.push(first); // 放行前放回去，让那次确认照常走完
+    release();
+  },
+
+  "对话整块重画时，打了一半的字和焦点都在": async t => {
+    await t.state({ ai: AI_ON, asst: { reset: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
+    await page.fill(".as-ta", "打了一半");
+    await pushSession(t, { items: [{ id: "x1", kind: "assistant", text: "重连后补上的回答" }] });
+    await t.until(() => page.locator('.as-a:has-text("重连后补上的回答")').isVisible(), "应整块重画");
+    t.eq(await page.evaluate(() => [document.querySelector(".as-ta").value, document.activeElement === document.querySelector(".as-ta")]), ["打了一半", true], "字和焦点都在");
   },
 
   "选模型：正在回复时模型芯片灰着，点了说「AI 正在回复，请先停止或等待完成」": async t => {
