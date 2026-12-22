@@ -172,7 +172,7 @@ func TestCrossPackageRemoteAdminFullChain(t *testing.T) {
 		},
 	})
 	asst := catalog.NewAssistant(reg, aiSvc, tok1)
-	mcpSvc := catalog.NewMCP(reg, tok1)
+	mcpSvc := catalog.NewMCP(reg, tok1, aiSvc)
 	mcpSvc.Start(localPort, localPort)
 	defer mcpSvc.Stop()
 
@@ -506,7 +506,7 @@ func TestCrossPackageRemoteAdminFullChain(t *testing.T) {
 	}
 
 	// 5. local.sock 执行 token-reset 后，NewRedactor（含 MCP 脱敏器）立即脱敏轮换后的新令牌
-	redactor := catalog.NewRedactor(tok1)
+	redactor := catalog.NewRedactor(tok1, aiSvc)
 	resetReq, _ := http.NewRequest("POST", "http://localhost/_local/token-reset", bytes.NewReader(nil))
 	resetReq = resetReq.WithContext(mcp.WithLocalSocket(resetReq.Context()))
 	resetReq.RemoteAddr = "@"

@@ -26,6 +26,10 @@ func (s *Server) handleAIModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength == 0 { // 不带请求体：测使用中的那一家
+		s.do(w, r, "ai.test", nil)
+		return
+	}
 	s.do(w, r, "ai.test", bodyArgs(r))
 }
 

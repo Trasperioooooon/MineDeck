@@ -23,11 +23,11 @@ func TestAIProfilesHTTP(t *testing.T) {
 			t.Error("未使用指定配置的密钥")
 		}
 		if strings.HasSuffix(r.URL.Path, "/models") {
-			fmt.Fprintf(w, `{"data":[{"id":"%s"}]}`, otherKey)
+			fmt.Fprint(w, `{"data":[{"id":"relay-model"}]}`)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, "data: "+`{"choices":[{"index":0,"delta":{"content":"%s"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n", otherKey)
+		fmt.Fprint(w, "data: "+`{"choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
 	}))
 	defer upstream.Close()
 	nd := &noDial{allow: strings.TrimPrefix(upstream.URL, "http://")}
@@ -78,8 +78,8 @@ func TestAIProfilesHTTP(t *testing.T) {
 			t.Fatalf("缺少 %s", f)
 		}
 	}
-	if !strings.Contains(call("POST", "test", body, 200), `"reply":"***"`) || svc.Current().ID != first.Active {
-		t.Fatal("测试没有脱敏或改变了使用中项")
+	if !strings.Contains(call("POST", "test", body, 200), `"reply":"pong"`) || svc.Current().ID != first.Active {
+		t.Fatal("测试的不是指定的那一家，或改变了使用中项")
 	}
 	if v := view("POST", "profiles/"+id+"/use", ""); v.Active != id || !v.KeySet {
 		t.Fatal("切换失败")

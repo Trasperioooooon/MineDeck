@@ -43,12 +43,8 @@ func protectedFiles() []string {
 
 // NewRedactor 发给 AI 之前的脱敏（设计文档 §5.3、§10.1），应用内助手、游戏内 AI 和 MCP 接口共用：路径里的 Windows 用户名、
 // 程序目录、用户目录、计算机名和本机各网卡的地址换成占位符；MineDeck 的令牌（token）、CurseForge 和 AI 的 Key、
-// MCP 令牌、访问密码的哈希原样出现就换成 ***。
-func NewRedactor(token string, services ...*ai.Service) *assistant.Redactor {
-	var svc *ai.Service
-	if len(services) > 0 {
-		svc = services[0]
-	}
+// MCP 令牌、访问密码的哈希原样出现就换成 ***。AI 的 Key 每次都从 aiSvc 取，一家不漏；aiSvc 为 nil 时没有 AI 的 Key 可遮。
+func NewRedactor(token string, aiSvc *ai.Service) *assistant.Redactor {
 	home, _ := os.UserHomeDir()
 	user, computer := redactIdentity(runtime.GOOS, os.Getenv, os.Hostname)
 	return &assistant.Redactor{Base: app.Base, Home: home, User: user, Computer: computer, IPs: allIPs(),
@@ -60,15 +56,10 @@ func NewRedactor(token string, services ...*ai.Service) *assistant.Redactor {
 			if k, err := app.Secrets().Get(mcp.KeyName); err == nil {
 				out = append(out, k)
 			}
-			return out
-		},
-		AIKeys: func() []string {
-			// 独立构造脱敏器时也要读取最新列表，不能缓存创建时的密钥。
-			current := svc
-			if current == nil {
-				current = NewAI()
+			if aiSvc != nil {
+				out = append(out, aiSvc.StoredKeys()...)
 			}
-			return current.StoredKeys()
+			return out
 		}}
 }
 

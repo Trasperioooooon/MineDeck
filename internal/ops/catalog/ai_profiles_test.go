@@ -50,11 +50,19 @@ func TestProfileRedaction(t *testing.T) {
 	if got := redactor.Text(strings.Join(secrets, " ")); got != "*** *** ***" {
 		t.Fatal("没有遮蔽每家服务商的 Key")
 	}
-	changed := "abc12"
+	changed := "changed-private-value"
 	if _, err := svc.SaveProfile(ai.ProfilePatch{ID: svc.View().Profiles[2].ID, Key: &changed}); err != nil {
 		t.Fatal(err)
 	}
 	if redactor.Text(changed) != "***" {
 		t.Fatal("脱敏器未读取最新密钥")
+	}
+	// 自建中转常把 Key 填成 1、test 这类短词：按 Key 遮的话，日志里每个 1 都会变成 ***
+	short := "1"
+	if _, err := svc.SaveProfile(ai.ProfilePatch{ID: svc.View().Profiles[2].ID, Key: &short}); err != nil {
+		t.Fatal(err)
+	}
+	if s := "[12:01:11] 1 player online"; redactor.Text(s) != s {
+		t.Fatalf("短 Key 不该把正文遮坏：%s", redactor.Text(s))
 	}
 }

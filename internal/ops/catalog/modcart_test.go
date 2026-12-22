@@ -372,7 +372,7 @@ func TestDepsViewForAI(t *testing.T) {
 	if got := len(mustJSONList(small["files"])); got != 20 {
 		t.Fatalf("10 项应逐个列出 20 个文件：%d", got)
 	}
-	red := NewRedactor("tok")
+	red := NewRedactor("tok", nil)
 	fitsTool := func(v any) bool {
 		out := assistant.FormatResult(red, v)
 		return len(out) <= 64<<10 && !strings.Contains(out, "已截断")
@@ -412,7 +412,7 @@ func TestCartViewForAI(t *testing.T) {
 		locals = append(locals, modcart.LocalFile{SHA1: strings.Repeat("b", 40), FileName: fmt.Sprintf("some-client-mod-%03d-1.20.1-fabric-4.2.1+build.77.jar", i),
 			Size: 3 << 20, Title: fmt.Sprintf("Some Client Mod %03d", i), ModID: fmt.Sprintf("someclientmod%03d", i), Version: "4.2.1+build.77", Loader: "fabric", AddedAt: time.Now()})
 	}
-	red := NewRedactor("tok")
+	red := NewRedactor("tok", nil)
 	tool := func(v any) int {
 		out := assistant.FormatResult(red, v)
 		if strings.Contains(out, "已截断") {

@@ -172,7 +172,7 @@ func attackSeedEnv(t *testing.T, listenMode string, trustedProxies, allowedHosts
 	})
 	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: 27333})
 	asst := catalog.NewAssistant(reg, aiSvc, localTok)
-	mcpSvc := catalog.NewMCP(reg, localTok)
+	mcpSvc := catalog.NewMCP(reg, localTok, aiSvc)
 	mcpSvc.Start(27333, 27333)
 	t.Cleanup(func() { mcpSvc.Stop() })
 

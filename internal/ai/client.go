@@ -263,8 +263,6 @@ func (c *Client) Chat(ctx context.Context, conv *Conversation, onEvent func(Even
 	if onEvent == nil {
 		onEvent = func(Event) {}
 	}
-	onEvent, flush := maskReplyEvents(c.cfg.Key, onEvent)
-	defer flush()
 	for attempt := 0; ; attempt++ {
 		var res *Result
 		var err error
@@ -282,7 +280,6 @@ func (c *Client) Chat(ctx context.Context, conv *Conversation, onEvent func(Even
 		}
 		if res != nil {
 			res.source = c.source
-			res.maskReplyKey(c.cfg.Key)
 		}
 		if err == nil {
 			return res, nil

@@ -29,7 +29,7 @@ type globalSettings struct {
 	Quota  map[Feature]int64 `json:"quota,omitempty"` // 每日 token 上限，0 或没有 = 不限
 	Prices []CustomPrice     `json:"prices,omitempty"`
 
-	// LANAssistant 局域网登录的设备能不能用应用内助手（`10.3）；没有 = 默认开
+	// LANAssistant 局域网登录的设备能不能用应用内助手（§10.3）；没有 = 默认开
 	LANAssistant *bool `json:"lanAssistant,omitempty"`
 
 	// ReadFiles 应用内 AI 助手读取 MineDeck 文件夹以外本机文件的权限档位（v3.3.0 B6-05）；空 = 默认 ask（每次询问）
@@ -253,7 +253,7 @@ func sanitizeGlobals(st globalSettings) globalSettings {
 }
 
 // ProfilePatch 修改服务商设置：只改传了的字段（指针为 nil 表示没传）。
-// Key 只写：非空保存，空串清除，不传不动。换了服务商、或者接口地址换到了别的网站，旧 Key 自动清掉、必须重填（`4.5：
+// Key 只写：非空保存，空串清除，不传不动。换了服务商、或者接口地址换到了别的网站，旧 Key 自动清掉、必须重填（§4.5：
 // 防止有人把地址改成自己的服务器，把 Key 骗过去）；同一个网站只改路径或协议，Key 照旧（见 SameSite）。
 type ProfilePatch struct {
 	ID        string    `json:"id"`
@@ -375,7 +375,8 @@ func (s *Service) UseProfile(id string) (View, error) {
 	})
 }
 
-// RemoveProfile 先清密钥再删除配置。删除末尾的使用中项时回到列表开头。
+// RemoveProfile 先清密钥再删除配置。删掉的是使用中的那一家时，从它后面开始找一家配置齐全的接上（到末尾就回到开头）；
+// 一家齐全的都没有，就用紧挨着的下一家，界面会写明还缺什么。
 func (s *Service) RemoveProfile(id string, rev *string) (View, error) {
 	return s.changeProfile(func() error {
 		f := s.file
@@ -390,7 +391,14 @@ func (s *Service) RemoveProfile(id string, rev *string) (View, error) {
 		if len(f.Profiles) == 0 {
 			f.Active, f.Disabled = "", true
 		} else if f.Active == id {
-			f.Active = f.Profiles[i%len(f.Profiles)].ID
+			n := len(f.Profiles)
+			f.Active = f.Profiles[i%n].ID
+			for k := range n {
+				if p := f.Profiles[(i+k)%n]; s.missing(p) == "" {
+					f.Active = p.ID
+					break
+				}
+			}
 		}
 		empty := ""
 		return s.commitLocked(f, id, &empty, false)

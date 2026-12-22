@@ -330,7 +330,7 @@ var keyLike = regexp.MustCompile(`\b(?:sk|tp|ttp|ak)-[A-Za-z0-9_\-]{8,}`)
 
 // scrub 把错误信息里的 Key 换成 ***（有的服务商会在报错里回显 Key）。
 func scrub(s, key string) string {
-	if key != "" {
+	if len(key) >= 6 {
 		s = strings.ReplaceAll(s, key, "***")
 	}
 	return keyLike.ReplaceAllString(s, "***")

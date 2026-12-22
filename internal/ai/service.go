@@ -187,6 +187,7 @@ func (s *Service) snapshot() Settings {
 	return s.snapshotOfLocked(*s.st)
 }
 
+// current 使用中那一家的设置和与它配对的 Key，在锁里一起取（见 selected）。要发请求的都从这里取。
 func (s *Service) current() (Settings, string) {
 	st, key, _ := s.selected("")
 	return st, key
@@ -877,10 +878,6 @@ func (s *Service) Models(ctx context.Context, req ModelsRequest) (ModelList, err
 		}
 		return ModelList{}, err
 	}
-	for i := range ms {
-		ms[i].ID = scrub(ms[i].ID, key)
-		ms[i].Name = scrub(ms[i].Name, key)
-	}
 	if len(ms) == 0 {
 		if sug := suggestedModels(p); len(sug) > 0 {
 			return ModelList{Models: s.modelDetails(p, sug), Source: "preset",
@@ -1083,7 +1080,7 @@ func (s *Service) probe(ctx context.Context, cfg Config, tools []Tool) (*probeRe
 		first = total
 	}
 	pr := &probeResult{result: res, client: cl, out: TestResult{LatencyMs: first.Milliseconds(), TotalMs: total.Milliseconds(),
-		Model: scrub(res.Model, cfg.Key), Reply: truncate(scrub(strings.TrimSpace(res.Text), cfg.Key), 200), Usage: res.Usage, Stop: string(res.Stop), Rounds: 1}}
+		Model: res.Model, Reply: truncate(strings.TrimSpace(res.Text), 200), Usage: res.Usage, Stop: string(res.Stop), Rounds: 1}}
 	for _, tc := range res.ToolCalls {
 		pr.called = pr.called || tc.Name == pingTool.Name
 	}
@@ -1118,7 +1115,7 @@ func (s *Service) probe(ctx context.Context, cfg Config, tools []Tool) (*probeRe
 		}
 		pr.result = &cost
 		if t := strings.TrimSpace(res2.Text); t != "" {
-			pr.out.Reply = truncate(scrub(t, cfg.Key), 200)
+			pr.out.Reply = truncate(t, 200)
 		}
 		pr.out.TotalMs = time.Since(start).Milliseconds()
 	}

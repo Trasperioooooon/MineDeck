@@ -36,7 +36,7 @@ import (
 
 func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 	reg, _ := newCatalog(t)
-	NewMCP(reg, "test-token")
+	NewMCP(reg, "test-token", nil)
 	ctx := context.Background()
 
 	wantAllowed := []string{

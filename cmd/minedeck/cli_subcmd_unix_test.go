@@ -159,7 +159,7 @@ func TestRuntimeCLISubcommandsOverLocalSockInPublicMode(t *testing.T) {
 
 	// 4. public 运行态下 minedeck token-reset 经 /_local/token-reset 轮换后，既有 Redactor 立即脱敏新令牌
 	origTok := web.CurrentLocalToken()
-	redactor := catalog.NewRedactor(origTok)
+	redactor := catalog.NewRedactor(origTok, nil)
 	handled, code, tokOut := runSubcmdWithIO(t, "", "token-reset", "--datadir", dir)
 	if !handled || code != 0 {
 		t.Fatalf("runtime token-reset failed: handled=%v code=%d out=%s", handled, code, tokOut)

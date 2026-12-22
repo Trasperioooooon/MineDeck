@@ -21,8 +21,7 @@ type Redactor struct {
 	User     string          // 当前用户名：只在读文件时把占位符换回去，不参与正文替换（正文里路径中的用户名靠 Home 和 userPathRe、homePathRe）
 	Computer string          // 计算机名
 	IPs      []string        // 本机各网卡的地址
-	Secrets  func() []string // MineDeck 令牌、CurseForge 的 Key 等
-	AIKeys   func() []string // 自定义接口也允许短密钥，不能按普通令牌的最小长度过滤
+	Secrets  func() []string // 已知的密钥（MineDeck 令牌、AI 和 CurseForge 的 Key 等），原样出现就换成 ***
 }
 
 // 占位符。
@@ -73,21 +72,10 @@ func (r *Redactor) Text(s string) string {
 
 // secrets 取一次已知的密钥（Secrets 每次都要读 secrets.json、解密：处理一整个 JSON 时只取一次）。
 func (r *Redactor) secrets() []string {
-	if r == nil {
+	if r == nil || r.Secrets == nil {
 		return nil
 	}
-	var out []string
-	if r.Secrets != nil {
-		for _, value := range r.Secrets() {
-			if len(value) >= 6 {
-				out = append(out, value)
-			}
-		}
-	}
-	if r.AIKeys != nil {
-		out = append(out, r.AIKeys()...)
-	}
-	return out
+	return r.Secrets()
 }
 
 func (r *Redactor) text(s string, secrets []string) string {
@@ -95,7 +83,7 @@ func (r *Redactor) text(s string, secrets []string) string {
 		return s
 	}
 	for _, sec := range secrets {
-		if sec != "" {
+		if len(sec) >= 6 {
 			s = strings.ReplaceAll(s, sec, "***")
 		}
 	}

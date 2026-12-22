@@ -318,3 +318,29 @@ func TestProfileInFlight(t *testing.T) {
 		})
 	}
 }
+
+// 删掉使用中的那一家：接上后面第一家配置齐全的，到末尾就回到开头；都不齐全时用紧挨着的下一家；删到一家不剩就停用。
+func TestRemoveActivePicksUsableNext(t *testing.T) {
+	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: (&noDial{}).client()})
+	first := addCustom(t, s, "https://first.example", commitOldKey, false)
+	active := addCustom(t, s, "https://active.example", commitOldKey, true)
+	noKey := func(preset string) string {
+		v, err := s.SaveProfile(ProfilePatch{Preset: strp(preset), Model: strp("m")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Profiles[len(v.Profiles)-1].ID
+	}
+	deepseek, openai := noKey("deepseek"), noKey("openai")
+	for _, step := range []struct{ remove, active string }{
+		{active, first},    // 后面两家没填 Key，跳过，绕回开头
+		{first, deepseek},  // 剩下的都不齐全：紧挨着的下一家
+		{deepseek, openai}, // 同上
+		{openai, ""},
+	} {
+		v, err := s.RemoveProfile(step.remove, nil)
+		if err != nil || v.Active != step.active || v.Disabled != (step.active == "") {
+			t.Fatalf("删掉 %s 以后应改用 %q：%q（停用=%v）%v", step.remove, step.active, v.Active, v.Disabled, err)
+		}
+	}
+}
