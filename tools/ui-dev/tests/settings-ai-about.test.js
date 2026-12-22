@@ -2,6 +2,50 @@
 "use strict";
 
 module.exports = {
+  "连接测试区分连续调用、第二轮失败和只提供建议": async t => {
+    await t.state({ ai: { preset: "custom", protocol: "openai", baseUrl: "https://example.invalid/v1", model: "示例" } });
+    const page = await t.open("#/settings/ai");
+    const results = [
+      { ok: true, toolCapability: "multi", tools: "yes" },
+      { ok: false, toolCapability: "single", tools: "yes", hint: "请检查设置" },
+      { ok: true, toolCapability: "none", tools: "no" },
+    ];
+    await page.route("**/api/ai/test", route => route.fulfill({ json: { ok: true, data: results.shift() } }));
+    for (const expected of ["支持连续调用工具", "第二轮失败", "只能提供建议"]) {
+      await page.click('[data-sai="test"]');
+      await t.until(async () => (await page.locator(".sai-tr").innerText()).includes(expected), `应显示${expected}`);
+    }
+    await page.click('.sai-f[data-k="preset"] .k-select');
+    await page.click('.k-menu .k-menu-it:has-text("DeepSeek")');
+    await t.until(() => page.locator(".sai .k-sbar.is-dirty").isVisible(), "新服务商尚未保存");
+    t.eq(await page.locator(".sai-tr").innerText(), "", "换服务商后不显示刚才的测试结论");
+    await page.click(".sai .k-sbar-discard");
+    await t.until(async () => (await page.locator(".sai-tr").innerText()).includes("只能提供建议"), "放弃修改后恢复原结论");
+  },
+
+  "测试途中换模型并保存，迟到的旧结论不能显示": async t => {
+    await t.state({ ai: { preset: "custom", protocol: "openai", baseUrl: "https://example.invalid/v1", model: "原模型" } });
+    const page = await t.open("#/settings/ai");
+    let pending;
+    await page.route("**/api/ai/test", route => { pending = route; });
+    await page.click('[data-sai="test"]');
+    await t.until(() => !!pending, "旧模型的测试已经发出");
+    await page.fill('input[data-in="model"]', "新模型");
+    await page.click(".sai .k-sbar-save");
+    await t.until(() => page.locator(".sai .k-sbar:not(.is-dirty)").isVisible(), "新模型已保存");
+    // 旧的那次还没回来，新配置就能测
+    const old = pending;
+    pending = null;
+    await t.until(() => page.locator('[data-sai="test"]:not([aria-disabled="true"]):not(:disabled)').isVisible(), "旧测试没回来也能测新模型");
+    await page.click('[data-sai="test"]');
+    await t.until(() => !!pending, "新模型的测试已经发出");
+    await old.fulfill({ json: { ok: true, data: { ok: true, toolCapability: "none" } } });
+    await page.waitForTimeout(200);
+    t.eq((await page.locator(".sai-tr").innerText()).trim(), "测试中…", "旧结论回来不显示，也不结束新的这次");
+    await pending.fulfill({ json: { ok: true, data: { ok: true, toolCapability: "multi", tools: "yes" } } });
+    await t.until(async () => (await page.locator(".sai-tr").innerText()).includes("支持连续调用工具"), "显示新模型的结论");
+  },
+
   "Linux：AI Key 的说法写数据目录里的 secret.key，不出现 Windows（Windows 照旧说换 Windows 用户）": async t => {
     const keyTip = p => p.getAttribute('.sai-f[data-k="key"] .sai-lt', "data-tip");
     await t.state({ ai: { preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-test" } });

@@ -3,7 +3,7 @@
 //
 // 一轮对话：用户的话 → AI 回复（流式）→ AI 调用工具：读操作自动执行，写操作和危险操作在操作层生成提案、
 // 等人在确认卡片上确认（确认、拒绝、过期、作废都由操作层通知回来）→ 全部处理完一起交回给 AI → 直到 AI 不再调用工具。
-// 一轮最多 8 次工具调用；单个工具结果超过 64 KB 截断。会话在后台跑，界面经事件订阅收流式输出，关掉面板不影响。
+// 每次人工确认后重新计算工具和请求次数，等待任务单独计数。单个工具结果超过 64 KB 截断。
 //
 // 用 ai 接入层的顺序（见 docs/日志/2026-10-28-工作分支pensive-pascal-阶段一到四.md「第二阶段」）：Begin → Client → NewConversation → Chat → Record → AddResult / AddToolResults，
 // 出错、拒答、空回复、用户停止时 UndoUser；会话用 Save / LoadConversation 存盘读回。
@@ -83,18 +83,19 @@ type Origin struct {
 
 // Session 一个会话。存盘的字段带 json 标签；会话历史（ai.Conversation）原样存在 Conv 里。
 type Session struct {
-	ID      string            `json:"id"`
-	Title   string            `json:"title"`
-	Inst    string            `json:"inst,omitempty"`
-	Created time.Time         `json:"created"`
-	Updated time.Time         `json:"updated"`
-	Origin  Origin            `json:"origin"`
-	AI      ai.Current        `json:"ai"`    // 开会话时的服务商和模型：换了就要开新会话
-	Tools   map[string]string `json:"tools"` // 工具名 → 操作名（创建时定下来，之后不增不减）
-	Items   []*Item           `json:"items"`
-	Wait    *Wait             `json:"wait,omitempty"` // 在等确认卡片
-	Long    bool              `json:"long,omitempty"` // 会话已经很长了，建议开新会话
-	Conv    json.RawMessage   `json:"conv"`
+	ID         string            `json:"id"`
+	Title      string            `json:"title"`
+	Inst       string            `json:"inst,omitempty"`
+	Created    time.Time         `json:"created"`
+	Updated    time.Time         `json:"updated"`
+	Origin     Origin            `json:"origin"`
+	AI         ai.Current        `json:"ai"`                   // 开会话时的服务商和模型：换了就要开新会话
+	Tools      map[string]string `json:"tools"`                // 工具名 → 操作名（创建时定下来，之后不增不减）
+	AdviceOnly bool              `json:"adviceOnly,omitempty"` // 建会话时固定，不能改写已发送的系统提示和工具清单
+	Items      []*Item           `json:"items"`
+	Wait       *Wait             `json:"wait,omitempty"` // 在等确认卡片
+	Long       bool              `json:"long,omitempty"` // 会话已经很长了，建议开新会话
+	Conv       json.RawMessage   `json:"conv"`
 
 	mu     sync.Mutex
 	conv   *ai.Conversation
@@ -104,8 +105,6 @@ type Session struct {
 	attach *attachment
 	early  map[string]ops.Resolution // 提案在记下对照之前就处理完了（极快的确认）：先存着
 	nextID int
-	rounds int // 这一轮已经请求了 AI 几次
-	used   int // 这一轮已经用了几次工具
 }
 
 // Item 会话里的一条（界面显示用）。
@@ -135,7 +134,7 @@ type ToolItem struct {
 	Name     string          `json:"name"`
 	Op       string          `json:"op,omitempty"`
 	Title    string          `json:"title,omitempty"`
-	Level    string          `json:"level,omitempty"` // R / W / D
+	Level    string          `json:"level,omitempty"` // R / S / W / D
 	Args     json.RawMessage `json:"args,omitempty"`
 	Status   string          `json:"status"` // running / done / error / skipped / pending（等确认）/ confirmed / failed / rejected / expired / invalid / canceled
 	Error    string          `json:"error,omitempty"`
@@ -146,7 +145,8 @@ type ToolItem struct {
 // ProposalView 确认卡片上要显示的提案（含 B6-04 读取本机文件确认卡片）。
 type ProposalView struct {
 	ID      string       `json:"id"`
-	Kind    string       `json:"kind,omitempty"` // "read" 表示读取本机文件；空为普通操作提案
+	Kind    string       `json:"kind,omitempty"` // read 为读取本机文件，guide 为手动引导，空为普通操作提案
+	Guide   *Guide       `json:"guide,omitempty"`
 	Op      string       `json:"op"`
 	Title   string       `json:"title"`
 	Level   string       `json:"level"`
@@ -178,16 +178,33 @@ type PendingRead struct {
 	deciding bool
 }
 
+// turnBudget 从用户发消息或上次确认提案起累计。回复字节上限和每日用量不随确认重置。
+type turnBudget struct {
+	Tools  int `json:"tools"`
+	Waits  int `json:"waits,omitempty"`
+	Rounds int `json:"rounds"`
+}
+
 // Wait 等确认卡片时存下的这一轮：工具调用、已有的结果、提案与文件读取对照。
 type Wait struct {
+	turnBudget
 	Item          string                   `json:"item"`
 	Calls         []ai.ToolCall            `json:"calls"`
 	Results       map[string]ai.ToolResult `json:"results"`
-	Props         map[string]string        `json:"props"`           // 提案编号 → 工具调用编号
-	Reads         map[string]*PendingRead  `json:"reads,omitempty"` // 文件读取编号 → 待确认读取
-	Tools         int                      `json:"tools"`           // 这一轮已经用了几次工具
-	Rounds        int                      `json:"rounds"`
+	Props         map[string]string        `json:"props"`                   // 提案编号 → 工具调用编号
+	Reads         map[string]*PendingRead  `json:"reads,omitempty"`         // 文件读取编号 → 待确认读取
+	Guides        map[string]string        `json:"guides,omitempty"`        // 引导卡编号 → 工具调用编号
+	Confirmed     bool                     `json:"confirmed,omitempty"`     // 本批有提案经人确认并执行（包括执行失败）
 	ResponseBytes int64                    `json:"responseBytes,omitempty"` // 同一轮跨确认卡片的回复额度
+	resumePending bool                     // 最后一张卡片在后台准备暂停时已处理
+}
+
+// 同批调用全部收齐后才换额度，避免快速确认给本批余下的调用追加额度。
+func (w *Wait) nextBudget() turnBudget {
+	if w.Confirmed {
+		return turnBudget{}
+	}
+	return w.turnBudget
 }
 
 // attachment 「让 AI 分析」打包好、用户看过预览的排错资料：发送时原样附在用户的话后面。
@@ -407,14 +424,14 @@ func (s *Service) Create(who ops.Caller, inst string) (*View, error) {
 	if len([]rune(inst)) > 100 {
 		return nil, ops.Errorf(400, "服务器名称太长")
 	}
-	cl, err := s.ai.Client(true)
+	cl, cur, err := s.ai.ClientWithCurrent(true)
 	if err != nil {
 		return nil, ops.Wrap(400, err)
 	}
 	now := s.now()
 	sess := &Session{ID: newID("s_"), Inst: inst, Created: now, Updated: now,
 		Origin: Origin{Local: who.Local, RemoteAdmin: !who.Local && who.RemoteAdmin, Actor: who.Actor},
-		AI:     s.ai.Current(), Items: []*Item{}}
+		AI:     cur, AdviceOnly: cur.ToolCapability == ai.ToolsNone, Items: []*Item{}}
 	if sess.Origin.Actor == "" {
 		sess.Origin.Actor = "本机"
 	}
@@ -422,9 +439,15 @@ func (s *Service) Create(who ops.Caller, inst string) (*View, error) {
 	if inst != "" {
 		sess.Title = "新会话 · " + inst
 	}
-	tl, names := tools(s.reg, sess.caller())
-	sess.Tools = names
-	conv, err := cl.NewConversation(sessionPrompt(inst, who.Local), tl)
+	var tl []ai.Tool
+	var prompt string
+	if sess.AdviceOnly {
+		prompt = advicePrompt(s.redact.Text(inst))
+	} else {
+		tl, sess.Tools = tools(s.reg, sess.caller())
+		prompt = sessionPrompt(s.redact.Text(inst), who.Local)
+	}
+	conv, err := cl.NewConversation(prompt, tl)
 	if err != nil {
 		return nil, ops.Wrap(500, err)
 	}
@@ -549,22 +572,23 @@ func (s *Service) Clear(who ops.Caller) (int, error) {
 
 // View 一个会话的完整内容（工具交还给 AI 的原文不在里面，要看时用 Sent 取）。
 type View struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Inst      string    `json:"inst,omitempty"`
-	Created   time.Time `json:"created"`
-	Updated   time.Time `json:"updated"`
-	Origin    string    `json:"origin"`
-	Actor     string    `json:"actor"`
-	Model     string    `json:"model"`
-	Preset    string    `json:"preset"`
-	Items     []*Item   `json:"items"`
-	Busy      bool      `json:"busy"`
-	Waiting   bool      `json:"waiting"`          // 有确认卡片还没处理
-	NeedReply bool      `json:"needReply"`        // 上一次回复没完成（停止、出错），可以「继续回复」
-	Stale     string    `json:"stale,omitempty"`  // AI 设置改过了，这个会话不能接着用（写明原因）
-	Long      bool      `json:"long,omitempty"`   // 会话很长了，建议开新会话
-	Attach    int       `json:"attach,omitempty"` // 打包好的排错资料有多少字（发送时会附上）
+	ID         string    `json:"id"`
+	Title      string    `json:"title"`
+	Inst       string    `json:"inst,omitempty"`
+	Created    time.Time `json:"created"`
+	Updated    time.Time `json:"updated"`
+	Origin     string    `json:"origin"`
+	Actor      string    `json:"actor"`
+	Model      string    `json:"model"`
+	Preset     string    `json:"preset"`
+	Items      []*Item   `json:"items"`
+	Busy       bool      `json:"busy"`
+	Waiting    bool      `json:"waiting"`         // 有确认卡片还没处理
+	NeedReply  bool      `json:"needReply"`       // 上一次回复没完成（停止、出错），可以「继续回复」
+	Stale      string    `json:"stale,omitempty"` // AI 设置改过了，这个会话不能接着用（写明原因）
+	AdviceOnly bool      `json:"adviceOnly,omitempty"`
+	Long       bool      `json:"long,omitempty"`   // 会话很长了，建议开新会话
+	Attach     int       `json:"attach,omitempty"` // 打包好的排错资料有多少字（发送时会附上）
 	// AttachTokens 排错资料大约多少 token、Images 对话历史里每一轮都会照发的图片张数：界面发送前估额度时用，和后端拦的时候
 	// 同一个算法（estimateSend）
 	AttachTokens int   `json:"attachTokens,omitempty"`
@@ -594,7 +618,10 @@ func historyImages(sess *Session) int {
 // 换成了不支持图片的模型、对话里又有图也不行（历史里的图每一轮都照发，服务商会报错，以后每一条都发不出去）。
 // 调用方持有 sess.mu。
 func (s *Service) stale(sess *Session) string {
-	cur := s.ai.Current()
+	return s.staleFor(sess, s.ai.Current())
+}
+
+func (s *Service) staleFor(sess *Session, cur ai.Current) string {
 	a := sess.AI
 	switch {
 	case cur.Preset == "":
@@ -603,6 +630,10 @@ func (s *Service) stale(sess *Session) string {
 		return "AI 的服务商或接口地址改过了，这个会话不能接着用，请开新会话"
 	case cur.Protocol == ai.Anthropic && cur.Model != a.Model:
 		return "Claude 的模型换过了，这个会话不能接着用，请开新会话"
+	case !sess.AdviceOnly && cur.ToolCapability == ai.ToolsNone:
+		return adviceNotice + "请新建会话继续。"
+	case sess.AdviceOnly && cur.ToolCapability != ai.ToolsNone:
+		return "模型或工具能力已变化，请新建会话使用当前设置。"
 	case !s.ai.SupportsVision() && historyImages(sess) > 0:
 		return "这个会话里有图片，当前模型不支持图片，请开新会话"
 	}
@@ -612,7 +643,7 @@ func (s *Service) stale(sess *Session) string {
 func (s *Service) viewLocked(sess *Session) *View {
 	v := &View{ID: sess.ID, Title: sess.Title, Inst: sess.Inst, Created: sess.Created, Updated: sess.Updated, Origin: origin(sess.Origin),
 		Actor: sess.Origin.Actor, Model: s.ai.Current().Model, Preset: sess.AI.Preset, Busy: sess.busy, Waiting: sess.Wait != nil,
-		Stale: s.stale(sess), Long: sess.Long, Vision: s.ai.SupportsVision(), Quota: s.quota()}
+		Stale: s.stale(sess), AdviceOnly: sess.AdviceOnly, Long: sess.Long, Vision: s.ai.SupportsVision(), Quota: s.quota()}
 	if v.Model == "" {
 		v.Model = sess.AI.Model
 	}
@@ -638,6 +669,10 @@ func slim(it *Item) *Item {
 		for i, t := range it.Tools {
 			tc := *t
 			tc.Sent = ""
+			if t.Proposal != nil {
+				p := *t.Proposal // 快照发出后，用户可能已经处理卡片并改了结局
+				tc.Proposal = &p
+			}
 			c.Tools[i] = &tc
 		}
 	}
@@ -773,16 +808,59 @@ func loadSession(path string) (*Session, error) {
 	if sess.Items == nil {
 		sess.Items = []*Item{}
 	}
-	if w := sess.Wait; w != nil { // 程序重启过：操作层提案都不在了；file.read 卡片不过期、随会话保留
-		if w.Results == nil {
-			w.Results = map[string]ai.ToolResult{}
+	sess.settleRestart()
+	return sess, nil
+}
+
+// interruptedText 工具执行到一半程序退出了，交还给 AI 的说明。
+const interruptedText = "程序重启过，这次调用中断了，没有拿到结果。需要的话请重新查看最新情况。"
+
+// settleRestart 程序重启过：操作层的提案都不在了，执行到一半的工具（多半是在等后台任务）也断了。给它们补上结果，
+// 会话才能接着用；不补的话，对话停在「工具调用还没交回结果」，再也发不出话。文件读取和手动引导卡随会话保留。
+func (sess *Session) settleRestart() {
+	w := sess.Wait
+	if w == nil { // 这批工具还没跑完就退出，盘上没有 Wait，只有对话里等着结果的调用
+		calls := sess.conv.Pending()
+		if len(calls) == 0 {
+			return
 		}
-		for pid, callID := range w.Props {
-			if _, ok := w.Results[callID]; !ok {
-				w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(string(ops.OutExpired), "", "")}
-				setOutcome(sess, pid, string(ops.OutExpired), "", "", "程序重启过，这张确认卡片已失效")
+		w = &Wait{Calls: calls}
+	}
+	if w.Results == nil {
+		w.Results = map[string]ai.ToolResult{}
+	}
+	for pid, callID := range w.Props {
+		if _, ok := w.Results[callID]; !ok {
+			w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(string(ops.OutExpired), "")}
+			setOutcome(sess, pid, string(ops.OutExpired), "", "", "程序重启过，这张确认卡片已失效")
+		}
+	}
+	pending := map[string]bool{}
+	for _, pr := range w.Reads {
+		pending[pr.CallID] = true
+	}
+	for id, callID := range w.Guides {
+		if _, ti := sess.guideItem(id); ti != nil && ti.Status == "pending" {
+			pending[callID] = true
+		}
+	}
+	for _, c := range w.Calls {
+		if _, ok := w.Results[c.ID]; ok || pending[c.ID] {
+			continue
+		}
+		w.Results[c.ID] = ai.ToolResult{ID: c.ID, IsError: true, Content: interruptedText}
+		for _, it := range sess.Items {
+			for _, ti := range it.Tools {
+				if ti.ID == c.ID && ti.Status == "running" {
+					ti.Status, ti.Error, ti.Sent = "error", interruptedText, interruptedText
+				}
 			}
 		}
 	}
-	return sess, nil
+	if len(w.Results) < len(w.Calls) {
+		return // 还有文件读取或引导卡等用户处理
+	}
+	if err := sess.conv.AddToolResults(orderedResults(w)); err == nil {
+		sess.Wait = nil
+	}
 }

@@ -1218,6 +1218,14 @@
   font-family: var(--font);
   color: var(--danger-text);
 }
+/* 后端跟着参数回的提醒（日志漏洞防护没套上这类） */
+.st-pvn {
+  padding: var(--sp-6) var(--sp-8) 0;
+  font-size: var(--fs-small);
+  line-height: var(--lh-text);
+  color: var(--warning-text);
+  overflow-wrap: anywhere;
+}
 .st-pvt .st-a {
   display: inline-block;
   max-width: 100%;
@@ -1378,3 +1386,100 @@
   width: 14px;
   height: 14px;
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 常用、全部配置、启动与内存、代理配置四页都改成一栏往下排、整页自己滚：原来面板里自己滚的
+   列表不再限高。保存条吸在底部胶囊上面（kit.css），这里只允许条里的提示、开关和键折成两行不叠在一起。
+   注意 .px-edw / .px-acts 也被「文件」页共用（inst-files.css 没窄屏段），所以代理配置的规则都挂在 .px 下，
+   不波及文件页；文件页的编辑框窄屏怎么排，留给 inst-files.css 的主人。 */
+
+/* 四页共有：根不再占满面板高（保存条怎么折行、什么时候吸底见 kit.css） */
+html[data-narrow] .st-cm,
+html[data-narrow] .rw,
+html[data-narrow] .st-jv,
+html[data-narrow] .px { flex: none; }
+html[data-narrow] .st-state { min-height: 60vh; }
+
+/* ---- 常用设置 ---- */
+/* 顶栏：分组片放进横着滑的条（选中的片由 slide.js 跟着滚），搜索框另起一行铺满 */
+html[data-narrow] .st-tb { height: auto; flex-wrap: wrap; row-gap: var(--sp-8); padding-left: 0; }
+html[data-narrow] .st-chips { flex: 1 1 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+html[data-narrow] .st-tb .st-sp { display: none; }
+html[data-narrow] .st-search { width: auto; flex: 1 1 100%; }
+/* 点分组片时整页滚到那一组（脚本里 env.isNarrow 分支），标题别藏在吸顶标签条下面 */
+html[data-narrow] .st-g { scroll-margin-top: calc(var(--h-btn) + var(--sp-16)); }
+/* 面板和列表不限高；空结果留一行高，把「没有匹配的配置项」居中显示 */
+html[data-narrow] .st-box { flex: none; min-height: var(--h-bar); }
+html[data-narrow] .st-scroll { flex: none; }
+html[data-narrow] .st-list { flex: none; max-height: none; }
+/* 空态遮罩没轮到它时连 visibility 也藏起来（只用 opacity:0 的话，整页滚以后它居中盖在列表
+   中间，看不见的字还是会和下面的行量出「叠字」）；轮到时照旧淡入 */
+html[data-narrow] .st-none { visibility: hidden; }
+html[data-narrow] .st-box.is-none .st-none { visibility: visible; }
+/* 「谁能进」两张卡上下排铺满；四列网格改一列，跨两列四列的项也恢复一列 */
+html[data-narrow] .st-who { grid-auto-flow: row; width: auto; }
+html[data-narrow] .st-wb { min-width: 0; }
+html[data-narrow] .st-grid,
+html[data-narrow] .st-bgrid { grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .st-f.is-span-2,
+html[data-narrow] .st-f.is-span-4 { grid-column: auto; }
+/* MOTD 编辑框和预览上下排 */
+html[data-narrow] .st-motd { grid-template-columns: minmax(0, 1fr); }
+/* 调色板浮层加宽到屏幕允许的最大，色格不小于手指按得到的大小 */
+html[data-narrow] .st-palp { width: min(340px, calc(100vw - var(--sp-16))); }
+
+/* ---- 全部配置（server.properties） ---- */
+/* 顶栏搜索框另起一行铺满 */
+html[data-narrow] .rw-tb { height: auto; flex-wrap: wrap; row-gap: var(--sp-8); padding-left: 0; }
+html[data-narrow] .rw-tb .st-sp { display: none; }
+html[data-narrow] .rw-search { width: auto; flex: 1 1 100%; }
+/* 面板和列表不限高；空结果留一行高 */
+html[data-narrow] .rw-box { flex: none; min-height: var(--h-bar); }
+html[data-narrow] .rw-scroll { flex: none; }
+html[data-narrow] .rw-list { flex: none; max-height: none; }
+html[data-narrow] .rw-none { visibility: hidden; }
+html[data-narrow] .rw-box.is-none .rw-none { visibility: visible; }
+/* 每行折成两行：上面是键名、中文名和未保存小点（键名太长用省略号），下面是输入框、
+   分段或下拉铺满一行（原来的负 margin 是为了和桌面三栏对齐的，窄屏不用） */
+html[data-narrow] .rw-row {
+  flex-wrap: wrap; height: auto; min-height: var(--h-field); row-gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-6) var(--sp-4) var(--sp-12);
+}
+html[data-narrow] .rw-k { order: 1; width: auto; flex: 0 1 auto; }
+html[data-narrow] .rw-cn { order: 2; width: auto; flex: none; }
+html[data-narrow] .rw-row > .st-dot { order: 3; }
+html[data-narrow] .rw-row.is-motd-row > .st-dot { margin-top: 0; }
+html[data-narrow] .rw-row > .rw-v,
+html[data-narrow] .rw-row > .rw-seg-wrap,
+html[data-narrow] .rw-row > .rw-sel-wrap { order: 4; flex: 1 1 100%; margin-left: 0; }
+
+/* ---- 启动与内存 ---- */
+/* 左右两栏改成上下一栏（内存与 Java 在上，自定义 JVM 参数在下）；Java/构建、文件夹/端口各自上下排 */
+html[data-narrow] .st-jv-grid { flex: none; grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .st-jv-left { overflow: visible; }
+html[data-narrow] .st-r2 { grid-template-columns: minmax(0, 1fr); }
+/* 参数清单的头一行放不下就折行，套用 Aikar 的胶囊和两颗图标键换到下一行靠右 */
+html[data-narrow] .st-jh { height: auto; min-height: var(--h-chip); flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .st-jh .st-aik { margin-left: auto; }
+/* 参数列表不限高跟着整页滚；空时留一行高，把「暂无自定义参数」居中显示 */
+html[data-narrow] .st-jlw { flex: none; }
+html[data-narrow] .st-jlw.is-none { min-height: var(--h-bar); }
+html[data-narrow] .st-jlist { flex: none; max-height: none; }
+html[data-narrow] .st-jnone { visibility: hidden; }
+html[data-narrow] .st-jlw.is-none .st-jnone { visibility: visible; }
+/* 行尾删除键原来只在悬停时出现且压在文字上：窄屏里一直显示、回到文档流里不盖字 */
+html[data-narrow] .st-jx { position: static; flex: none; opacity: 1; width: var(--h-chip); height: var(--h-chip); }
+html[data-narrow] .st-jv-hint { flex-wrap: wrap; row-gap: var(--sp-4); }
+/* Java 下拉和启动参数预览浮层：别比屏幕宽，里面的列表在自己里面滚 */
+html[data-narrow] .st-jmenu { max-width: calc(100vw - var(--sp-16)); }
+html[data-narrow] .st-jmenu-list { max-height: min(280px, 50vh); }
+html[data-narrow] .st-pvw { max-height: min(240px, 40vh); }
+
+/* ---- 代理端「代理配置」（规则都挂 .px 下，不波及共用 .px-edw 的「文件」页） ---- */
+/* 文件那一排改成横着滑的条（原来折行，配置一多要占好几行） */
+html[data-narrow] .px-files { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
+html[data-narrow] .px-box { flex: none; }
+/* 编辑框限高半屏、在自己里面滚：配置动辄上千行，不能把整页撑开，打字时键盘顶上来也还看得到上下文 */
+html[data-narrow] .px .px-edw { flex: none; height: 50vh; height: 50dvh; }
+html[data-narrow] .px .px-remote { flex: none; }
+html[data-narrow] .px .px-acts { flex-wrap: wrap; row-gap: var(--sp-4); }

@@ -11,7 +11,8 @@ import { copyText } from "../../kit/copy.js";
 import { formDialog } from "../../kit/form-dialog.js";
 import { setHold, setIdle } from "../../kit/hold.js";
 import { closeMenu, createSelect, openMenu } from "../../kit/menu.js";
-import { createSavebar } from "../../kit/savebar.js";
+import { keepPlaced, placeBox } from "../../kit/place.js";
+import { createSavebar, keepEdits } from "../../kit/savebar.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
@@ -181,6 +182,9 @@ export function mount(ctx) {
     sessionCount: 0,
     mcp: { enabled: false, local: true, url: "", tokenSet: false, clients: [] },
   };
+  let modelPop = null; // 开着的模型列表浮层：{ el, anchor, src, cleanup }
+  let modelsSeq = 0; // 第几次拉模型列表
+  let providerSeq = 0; // 保存的配置换过后，旧测试即使迟到也不能覆盖当前结论
 
   const presetOf = id => st.presets.find(p => p.id === (id ?? st.cur.preset)) || null;
   const isCustom = () => st.cur.preset === "custom";
@@ -241,7 +245,8 @@ export function mount(ctx) {
 
   const PV_FIELDS = ["preset", "model", "baseUrl", "key", "protocol", "auth", "echo", "effort"];
   const dirtyProviderCount = () => PV_FIELDS.filter(modOf).length;
-  const dirtyQuotaIds = () => FEATS.map(f => f.id).filter(id => st.quotaDraft[id] !== undefined && st.quotaDraft[id] !== st.quota[id]);
+  const quotaRuns = new Map(); // 正在存的那几项：id → 那一次的结果。同一项排着队存，正在存的也算没保存
+  const dirtyQuotaIds = () => FEATS.map(f => f.id).filter(id => quotaRuns.has(id) || (st.quotaDraft[id] !== undefined && st.quotaDraft[id] !== st.quota[id]));
 
   // =========================================================================
   // 左栏：AI 服务商表单 + 测试连接 + 保存条
@@ -563,6 +568,13 @@ export function mount(ctx) {
   }
 
   async function saveQuota(id) {
+    while (quotaRuns.has(id)) await quotaRuns.get(id);
+    const run = putQuota(id);
+    quotaRuns.set(id, run);
+    try { return await run; } finally { quotaRuns.delete(id); }
+  }
+
+  async function putQuota(id) {
     if (!st.canManage) return false;
     const ref = quotaRefs.get(id);
     if (!ref) return true;
@@ -581,9 +593,10 @@ export function mount(ctx) {
     try {
       const data = await ctx.api.put("/api/ai/quota", { [id]: tokens });
       if (!alive) return true;
-      delete st.quotaDraft[id];
+      const same = ref.inp.value.trim() === raw; // 途中又改了数的留着，仍算没保存、不打勾
+      if (same) delete st.quotaDraft[id];
       ingestSettings(data);
-      tickQuota(id);
+      if (same) tickQuota(id);
       return true;
     } catch (e) {
       if (!isLeft(e)) toastErr("保存每日额度失败", e);
@@ -753,6 +766,8 @@ export function mount(ctx) {
   }
 
   function paintForm() {
+    // 模型列表开着时服务商、地址、协议、Key 变了：列的、正在拉的都不是现在这一家的了
+    if (modelPop && modelPop.src !== modelsSrc()) closeModelsPop();
     const p = presetOf();
     const custom = isCustom();
     const effProto = protoOf(st.cur);
@@ -863,15 +878,22 @@ export function mount(ctx) {
       setTip(testBtn, "按已保存的配置发送轻量测试请求，检测延迟及工具调用能力（消耗少量 token，不计入每日额度）");
     }
 
-    if (!st.testResult) {
+    const capability = {
+      multi: "支持连续调用工具",
+      single: "能调用工具，交回结果后第二轮失败",
+      none: "不支持工具调用，只能提供建议",
+    };
+    if (dirty || !st.enabled) {
       testResultEl.replaceChildren();
+    } else if (!st.testResult) {
+      testResultEl.textContent = capability[st.toolCapability] || "";
     } else if (st.testResult.ok) {
       const r = st.testResult;
       const totTok = (r.usage && ((Number(r.usage.input) || 0) + (Number(r.usage.output) || 0))) || 0;
       const parts = [
         "连接正常",
         r.latencyMs ? `首次响应 ${Number(r.latencyMs).toLocaleString("en-US")} ms` : "",
-        r.tools === "yes" ? "支持工具调用" : r.tools === "no" ? "不支持工具调用" : "",
+        capability[r.toolCapability] || (r.tools === "yes" ? "支持工具调用" : r.tools === "no" ? "不支持工具调用" : "工具能力未确认"),
         totTok ? `消耗 ${totTok.toLocaleString("en-US")} token` : "",
       ].filter(Boolean);
       const costStr = r.cost && r.cost.source === "local"
@@ -880,10 +902,11 @@ export function mount(ctx) {
           ? `（约 ${fmtMoney(r.cost.amount, r.cost.currency || "USD")}）`
           : "";
       testResultEl.replaceChildren(
-        h("span", { class: "sai-tok", "data-tip": "测试包含一轮工具调用" }, makeIcon("check"), parts.join(" · ") + costStr),
+        h("span", { class: "sai-tok" }, makeIcon("check"), parts.join(" · ") + costStr),
       );
     } else {
-      const msg = st.testResult.hint || st.testResult.error || "连接测试失败";
+      const label = capability[st.testResult.toolCapability];
+      const msg = (label ? label + "。 " : "") + (st.testResult.hint || st.testResult.error || "连接测试失败");
       testResultEl.replaceChildren(
         h("span", { class: "sai-terr", "data-tip": st.testResult.error || msg, text: msg }),
       );
@@ -1067,7 +1090,13 @@ export function mount(ctx) {
     st.canManage = Boolean((v.canManage ?? appInfo.value?.canManage) ?? st.local);
     st.headless = Boolean(appInfo.value?.headless || appInfo.value?.platform === "linux");
     const pv = v.provider || {};
+    if (st.rev !== (pv.rev || "") || st.keySet !== !!v.keySet) {
+      providerSeq++;
+      st.testResult = null;
+      st.testing = false; // 还没回来的那次测的是旧配置：不等它，新配置马上能测
+    }
     st.rev = pv.rev || "";
+    st.toolCapability = pv.toolCapability || "";
     const wasClean = dirtyProviderCount() === 0;
     st.saved = {
       preset: pv.preset || "",
@@ -1176,11 +1205,19 @@ export function mount(ctx) {
     }
     if (typedKey) body.key = typedKey;
 
+    const sent = { ...st.cur };
     try {
       const data = await ctx.api.put("/api/ai/provider", body);
       if (!alive) return true;
       st.testResult = null;
+      if (typedKey) { providerSeq++; st.testing = false; } // 只换了 Key 时版本号不变，在途的那次测的是旧 Key
+      if (typedKey || !data.keySet) st.modelsCache.clear(); // 换了 Key、清了 Key：以前那个 Key 拉到的不算了
+      const now = { ...st.cur };
       ingestSettings(data, { resetDraft: true });
+      st.cur = keepEdits(now, sent, st.cur); // 途中又改的几项（含新填的 Key）留着，仍算没保存
+      keyIn.value = st.cur.key;
+      paintForm();
+      paintBar();
       await appInfo.refresh().catch(() => {});
       return true;
     } catch (e) {
@@ -1210,7 +1247,7 @@ export function mount(ctx) {
       const ok = await saveQuota(id);
       if (!ok) return false;
     }
-    if (dirtyProviderCount() > 0) return savebar.save();
+    if (savebar.dirty() > 0) return savebar.save();
     return true;
   }
 
@@ -1222,17 +1259,21 @@ export function mount(ctx) {
   }
 
   ctx.guard({
-    dirty: () => dirtyProviderCount() + dirtyQuotaIds().length,
+    dirty: () => savebar.dirty() + dirtyQuotaIds().length,
     save: saveAll,
     discard: discardAll,
   });
 
   // ---- 模型列表搜索浮层 ----
-  let modelPop = null;
+  const modelsProto = () => (isCustom() ? (st.cur.protocol || "openai") : protoOf(st.cur));
+  // 这份列表是照哪些设置拉的：缓存用它当键（不带 Key，见 fetchModels），开着的浮层拿它看还对不对得上
+  const modelsKey = () => [st.cur.preset, st.cur.baseUrl.trim(), modelsProto(), isCustom() ? st.cur.auth || "" : ""].join("|");
+  const modelsSrc = () => `${modelsKey()}|${st.cur.key.trim()}`;
   function closeModelsPop() {
     if (!modelPop) return;
     const p = modelPop;
     modelPop = null;
+    modelsSeq++; // 还没回来的不要了
     p.cleanup();
     p.anchor.classList.remove("is-open");
     p.el.remove();
@@ -1247,6 +1288,7 @@ export function mount(ctx) {
     const hgt = el.offsetHeight;
     const up = box.bottom + 4 + hgt > viewH() - 8 && box.top - 4 - hgt >= 8;
     el.style.left = Math.round(Math.max(8, Math.min(box.left, viewW() - w - 8))) + "px";
+    if (env.isNarrow) { placeBox(el, anchorBox, el.querySelector(".sai-ml")); return; }
     el.style.top = Math.round(up ? box.top - hgt - 4 : box.bottom + 4) + "px";
   }
 
@@ -1274,6 +1316,7 @@ export function mount(ctx) {
 
     let items = [];
     let warning = "";
+    let loading = false;
 
     const renderList = () => {
       const q = qIn.value.trim().toLowerCase();
@@ -1290,23 +1333,25 @@ export function mount(ctx) {
           modelIn.focus();
         },
       }, makeIcon("check"), h("span", { text: m.id }))));
-      msgEl.textContent = warning || (!items.length ? "未获取到模型列表，请直接输入模型名" : !rows.length ? "无匹配模型，可直接在输入框填写" : `共 ${items.length} 个模型，也可直接输入`);
+      msgEl.textContent = loading ? "正在获取模型列表…" : warning || (!items.length ? "未获取到模型列表，请直接输入模型名" : !rows.length ? "无匹配模型，可直接在输入框填写" : `共 ${items.length} 个模型，也可直接输入`);
       placeModelsPop(popEl, modelBox);
     };
 
     const fetchModels = async force => {
-      const protoKey = isCustom() ? (st.cur.protocol || "openai") : protoOf(st.cur);
-      const cacheKey = `${st.cur.preset}|${st.cur.baseUrl.trim()}|${protoKey}`;
-      if (!force && st.modelsCache.has(cacheKey)) {
+      const seq = ++modelsSeq; // 连点「重新获取」时只认最后一次，先发的晚到了不算
+      const cacheKey = modelsKey();
+      const typedKey = st.cur.key.trim(); // 框里还没存的 Key 拉到的不进缓存，也不拿已存的 Key 拉到的充数
+      if (!force && !typedKey && st.modelsCache.has(cacheKey)) {
         const cached = st.modelsCache.get(cacheKey);
         items = cached.items;
         warning = cached.warning;
         renderList();
         return;
       }
+      items = [];
       warning = "";
-      listEl.replaceChildren();
-      msgEl.textContent = "正在获取模型列表…";
+      loading = true;
+      renderList();
       const ico = reloadBtn.querySelector(".ico");
       if (ico) ico.classList.add("k-spin");
       try {
@@ -1316,21 +1361,22 @@ export function mount(ctx) {
           body.auth = st.cur.auth || "";
           body.echo = st.cur.echo || "auto";
         }
-        if (st.cur.key.trim()) body.key = st.cur.key.trim();
+        if (typedKey) body.key = typedKey;
         const res = await ctx.api.post("/api/ai/models", body);
-        if (!alive || !modelPop || modelPop.el !== popEl) return;
+        if (!alive || seq !== modelsSeq) return;
+        loading = false;
         items = Array.isArray(res && res.models) ? res.models.map(x => (typeof x === "string" ? { id: x } : x)) : [];
         warning = (res && res.warning) || "";
-        st.modelsCache.set(cacheKey, { items, warning });
+        if (!typedKey) st.modelsCache.set(cacheKey, { items, warning });
         renderList();
       } catch (e) {
-        if (!isLeft(e) && modelPop && modelPop.el === popEl) {
-          items = [];
+        if (!isLeft(e) && seq === modelsSeq) {
+          loading = false;
           warning = (e && e.message) || "获取模型列表失败，可直接输入模型名";
           renderList();
         }
       } finally {
-        if (ico) ico.classList.remove("k-spin");
+        if (ico && seq === modelsSeq) ico.classList.remove("k-spin");
       }
     };
 
@@ -1350,13 +1396,15 @@ export function mount(ctx) {
     const onKey = e => { if (e.key === "Escape") closeModelsPop(); };
     document.addEventListener("pointerdown", onDocDown, true);
     document.addEventListener("keydown", onKey, true);
+    const offPlace = env.isNarrow ? keepPlaced(() => placeModelsPop(popEl, modelBox)) : () => {};
     const cleanup = () => {
+      offPlace();
       document.removeEventListener("pointerdown", onDocDown, true);
       document.removeEventListener("keydown", onKey, true);
     };
-    modelPop = { el: popEl, anchor: modelsBtn, cleanup };
+    modelPop = { el: popEl, anchor: modelsBtn, src: modelsSrc(), cleanup };
     placeModelsPop(popEl, modelBox);
-    qIn.focus();
+    if (!env.isNarrow) qIn.focus(); // 手机上一聚焦就弹键盘、挡掉半屏，让人先看清单，要搜再点
     ctx.run(() => fetchModels(false));
   }
 
@@ -1407,6 +1455,7 @@ export function mount(ctx) {
         const data = await ctx.api.put("/api/ai/provider", { key: "", rev: st.rev });
         if (!alive) return;
         st.testResult = null;
+        st.modelsCache.clear();
         ingestSettings(data, { resetDraft: false });
       } catch (e) {
         if (!isLeft(e)) {
@@ -1422,19 +1471,22 @@ export function mount(ctx) {
 
   testBtn.addEventListener("click", () => {
     if (!st.canManage || st.testing || !st.enabled || dirtyProviderCount() > 0) return;
+    const seq = providerSeq;
     st.testing = true;
     st.testResult = null;
     paintTest();
     ctx.run(async () => {
       try {
         const res = await ctx.api.post("/api/ai/test", {});
-        if (!alive) return;
+        if (!alive || seq !== providerSeq) return;
         st.testResult = res || { ok: false, error: "无返回结果" };
       } catch (e) {
-        if (!isLeft(e)) st.testResult = { ok: false, error: (e && e.message) || "连接测试失败" };
+        if (!isLeft(e) && seq === providerSeq) st.testResult = { ok: false, error: (e && e.message) || "连接测试失败" };
       } finally {
-        st.testing = false;
-        if (alive) paintTest();
+        if (seq === providerSeq) {
+          st.testing = false;
+          if (alive) paintTest();
+        }
       }
     });
   });
@@ -1722,7 +1774,9 @@ export function mount(ctx) {
             label: snipLabel(s),
             icon: s.transport === "stdio" ? "monitor" : "globe",
             onSelect: () => {
-              const pre = h("pre", { class: "sai-pre", text: s.text || "" });
+              // 令牌不摆在屏幕上，复制的才是全文
+              const text = s.text || "";
+              const pre = h("pre", { class: "sai-pre", text: cfg.token ? text.replaceAll(cfg.token, "<令牌，复制时自动带上>") : text });
               openModal({
                 title: `${s.name}${String(s.name || "").endsWith("）") ? "" : " "}配置`,
                 body: s.where || "",
@@ -1735,7 +1789,7 @@ export function mount(ctx) {
                     label: "复制配置",
                     tone: "primary",
                     onClick: async () => {
-                      await copyText(s.text || "", { trigger: mcpSnipsBtn });
+                      await copyText(text, { trigger: mcpSnipsBtn });
                       return true;
                     },
                   },

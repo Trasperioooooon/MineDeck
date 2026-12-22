@@ -2,7 +2,7 @@
 // 支持 .mrpack / CurseForge .zip / 现成服务端 .zip（A6：hasServerProps 时 allowFlight 与 onlineMode 置灰）。
 // 切换文件或未提交离开时调用 POST /api/import/modpack/discard 清理服务端暂存。
 
-import { isLeft } from "../../core/api.js";
+import { api as rawApi, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
@@ -15,26 +15,27 @@ import { setHold } from "../../kit/hold.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
 import { createSwitch } from "../../kit/switch.js";
-import { setTip, showTip } from "../../kit/tip.js";
+import { showTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { createMemGrid } from "../../parts/mem-grid.js";
 import { createNetPanel } from "../../parts/net-panel.js";
 import { coreLabel, isProxyCore } from "../stage3-shared/core-picker.js";
 import { createCoverCard } from "../stage3-shared/cover-card.js";
 import { consumePendingDraft, saveFormDraft, saveTaskMeta } from "../stage3-shared/handoff.js";
+import { createPortField, validPortNum } from "../stage3-shared/port-field.js";
 import {
   renderPathDisplay,
   resolveServersRoot,
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
+import { submitTask } from "../stage3-shared/submit.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 import {
   bindArchiveDrop,
   createUploadProgress,
   memInfoFromApp,
   readFrpsFromInfo,
-  validPortNum,
 } from "./index.js";
 
 const EULA_URL = "https://aka.ms/MinecraftEULA";
@@ -83,9 +84,7 @@ export function mountModpack(ctx) {
   let netPanel = null;
   let whoBar = null;
   let listScroll = null;
-  let portInp = null;
-  let portStEl = null;
-  let portNoteEl = null;
+  let portField = null;
   let pathTxtEl = null;
   let pathBtnEl = null;
   let pathNoteEl = null;
@@ -149,7 +148,7 @@ export function mountModpack(ctx) {
     }
     if (portRes.status === "fulfilled" && portRes.value && !st.port) {
       st.port = String(portRes.value.port || 25565);
-      if (portInp) { portInp.value = st.port; paintPortStatus(); }
+      if (portField) portField.setValue(st.port);
     }
   });
 
@@ -160,8 +159,8 @@ export function mountModpack(ctx) {
 
   function discardStaged(uploadId) {
     if (!uploadId) return;
-    // keepalive 确保切换页面时也能发到后端
-    ctx.api.post("/api/import/modpack/discard", { uploadId }, { keepalive: true }).catch(() => {});
+    // keepalive 确保切换页面时也能发到后端；离开以后才收拾的也走这里（导入请求失败），所以不用 ctx.api
+    rawApi.post("/api/import/modpack/discard", { uploadId }, { keepalive: true }).catch(() => {});
   }
 
   function endStepCtx() {
@@ -169,7 +168,7 @@ export function mountModpack(ctx) {
     if (netPanel) { netPanel.destroy(); netPanel = null; }
     if (whoBar) { whoBar.destroy(); whoBar = null; }
     if (listScroll) { listScroll.destroy(); listScroll = null; }
-    coverCard = portInp = portStEl = portNoteEl = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = null;
+    coverCard = portField = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = null;
     if (stepCtx) { stepCtx.end(); stepCtx = null; }
   }
 
@@ -510,31 +509,6 @@ export function mountModpack(ctx) {
     });
   }
 
-  function paintPortStatus() {
-    if (!portInp || !portStEl || !portNoteEl) return;
-    const n = validPortNum(st.port);
-    if (!n) {
-      portInp.classList.add("is-bad");
-      portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1～65535";
-      portNoteEl.textContent = "";
-      return;
-    }
-    if (st.portBusyMsg) {
-      portInp.classList.add("is-bad");
-      portStEl.className = "s3-ist is-bad";
-      portStEl.innerHTML = icon("warn");
-      portNoteEl.textContent = st.portBusyMsg;
-      portNoteEl.className = "s3-fld-note is-bad";
-      return;
-    }
-    portInp.classList.remove("is-bad");
-    portStEl.className = "s3-ist";
-    portStEl.innerHTML = icon("check");
-    portNoteEl.textContent = "";
-    portNoteEl.className = "s3-fld-note";
-  }
-
   function validateStep1() {
     const nameErr = validateServerName(st.name, servers.value);
     if (nameErr) {
@@ -542,8 +516,7 @@ export function mountModpack(ctx) {
       return false;
     }
     if (!isProxyCore(st.scan?.core) && !validPortNum(st.port)) {
-      paintPortStatus();
-      if (portInp) { shake(portInp); portInp.focus(); }
+      if (portField) portField.reject();
       return false;
     }
     if (needEula() && !st.eula) {
@@ -605,25 +578,14 @@ export function mountModpack(ctx) {
       },
     }, h("span", { html: icon("folder") }), pathTxtEl);
 
-    let portFld = null;
     if (!proxy) {
-      portInp = h("input", {
-        type: "text",
+      portField = createPortField({
+        ctx: stepCtx,
         id: "imp-port",
-        class: "s3-inp",
-        inputmode: "numeric",
         value: st.port,
-        "aria-label": "端口配置",
-        oninput: () => { st.port = portInp.value.trim(); st.portBusyMsg = ""; paintPortStatus(); syncNav(); },
+        busy: st.portBusyMsg,
+        onInput: raw => { st.port = raw; st.portBusyMsg = ""; syncNav(); },
       });
-      portStEl = h("span", { class: "s3-ist" });
-      portNoteEl = h("div", { class: "s3-fld-note" });
-      portFld = h("div", { class: "s3-fld s3-g-port" },
-        h("label", { class: "s3-fld-lb", for: "imp-port", text: "端口配置" }),
-        h("div", { class: "s3-iwrap" }, portInp, portStEl),
-        portNoteEl,
-      );
-      paintPortStatus();
     }
 
     const leftCol = h("div", { class: "s3-col" },
@@ -631,7 +593,7 @@ export function mountModpack(ctx) {
       h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") },
         h("div", { class: "s3-g-mem" }, memGrid.el),
         h("div", { class: "s3-fld s3-g-path" }, h("span", { class: "s3-fld-lb", text: "存储路径" }), pathBtnEl, pathNoteEl),
-        portFld,
+        portField && portField.el,
       ),
     );
 
@@ -799,16 +761,20 @@ export function mountModpack(ctx) {
         ...(st.icon ? { icon: st.icon } : {}),
         ...(st.tunnel ? { tunnel: st.tunnel } : {}),
       };
-      const res = await ctx.api.post("/api/import/modpack/create", body);
-      const taskId = res && res.taskId;
-      if (!taskId) throw new Error("未返回导入任务编号");
-      st.created = true;
-      saveFormDraft(taskId, {
-        route: "/import/modpack",
-        flow: "modpack",
-        state: { ...st, scan: null, submitting: false, restoredDraft: true },
+      const taskId = await submitTask(ctx, {
+        send: api => api.post("/api/import/modpack/create", body),
+        record: id => {
+          st.created = true;
+          saveFormDraft(id, {
+            route: "/import/modpack",
+            flow: "modpack",
+            state: { ...st, scan: null, submitting: false, restoredDraft: true },
+          });
+          saveTaskMeta(id, { name, core: s.core, mc: s.mc, file: st.fileName, icon: st.icon, from: "new" });
+        },
+        failTitle: "导入整合包失败",
+        onLeftFail: () => { if (!st.created) discardStaged(s.uploadId); },
       });
-      saveTaskMeta(taskId, { name, core: s.core, mc: s.mc, file: st.fileName, icon: st.icon, from: "new" });
       go(`/task/${encodeURIComponent(taskId)}`);
     } catch (e) {
       if (isLeft(e)) return;
@@ -817,7 +783,7 @@ export function mountModpack(ctx) {
         st.portBusyMsg = e.raw || `端口 ${st.port} 已被占用`;
         st.step = 1;
         renderStep();
-        if (portInp) { shake(portInp); portInp.focus(); }
+        if (portField) portField.reject();
         return;
       }
       toastErr("导入整合包失败", e);
@@ -830,7 +796,8 @@ export function mountModpack(ctx) {
   return {
     unmount() {
       if (uploadAc) uploadAc.abort();
-      if (!st.created && st.scan?.uploadId) discardStaged(st.scan.uploadId);
+      // 正在建的那一份不能丢：点了创建、请求还没回来就切走，后端正要用它
+      if (!st.created && !st.submitting && st.scan?.uploadId) discardStaged(st.scan.uploadId);
       endStepCtx();
     },
   };

@@ -114,7 +114,7 @@ func checkSSHPublic(t *testing.T, id, want string, v any, hidden ...string) {
 	raw, err := json.Marshal(v)
 	var data map[string]string
 	if err != nil || json.Unmarshal(raw, &data) != nil || data["id"] != id || data["state"] != want || data["message"] == "" {
-		t.Fatalf("%s 状态的公共字段不符", want)
+		t.Fatalf("%s 状态的公共字段不符，实际 %s", want, data["state"])
 	}
 	if at, err := time.Parse(time.RFC3339Nano, data["changedAt"]); err != nil || at.IsZero() {
 		t.Fatal("状态缺少有效的 changedAt")

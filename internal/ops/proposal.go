@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -28,9 +29,21 @@ type Proposal struct {
 
 const maxPending = 100 // 同时等确认的提案上限，超出时挤掉最早的
 
+const maxReason = 300 // 拒绝理由最多几个字，和界面输入框的 maxlength 一样
+
 func (p *Proposal) clone() *Proposal {
 	c := *p
 	c.Args = bytes.Clone(p.Args)
+	if p.Plan != nil {
+		plan := *p.Plan
+		plan.Pre = maps.Clone(p.Plan.Pre)
+		plan.Changes = slices.Clone(p.Plan.Changes)
+		c.Plan = &plan
+	}
+	if p.Consent != nil {
+		consent := *p.Consent
+		c.Consent = &consent
+	}
 	return &c
 }
 
@@ -77,20 +90,34 @@ func (r *Registry) notify(res Resolution) {
 	}
 }
 
+// preview 不修改共享的操作定义。提案、复查和直接调用都从同一份预览取等级。
+func (op *Op) preview(ctx context.Context, c Caller, args Args) (*Plan, Level, error) {
+	level := op.Level
+	var plan *Plan
+	var err error
+	if op.RiskPreview != nil {
+		var danger bool
+		plan, danger, err = op.RiskPreview(ctx, c, args)
+		if danger && level == Write {
+			level = Danger
+		}
+	} else if op.Preview != nil {
+		plan, err = op.Preview(ctx, c, args)
+	}
+	if plan == nil {
+		plan = &Plan{Summary: op.Title}
+	}
+	return plan, level, err
+}
+
 // propose 调用预览函数生成提案并存起来，不执行；记一条操作记录（event 为 propose）。
 func (r *Registry) propose(ctx context.Context, c Caller, op *Op, args Args) (*Proposal, error) {
-	plan := &Plan{Summary: op.Title}
-	if op.Preview != nil {
-		p, err := op.Preview(ctx, c, args)
-		if err != nil {
-			return nil, err
-		}
-		if p != nil {
-			plan = p
-		}
+	plan, level, err := op.preview(ctx, c, args)
+	if err != nil {
+		return nil, err
 	}
 	now := r.now()
-	p := &Proposal{ID: newID(), Op: op.Name, Title: op.Title, Level: op.Level, Args: bytes.Clone(args),
+	p := &Proposal{ID: newID(), Op: op.Name, Title: op.Title, Level: level, Args: bytes.Clone(args),
 		Plan: plan, Caller: c, Created: now, Expires: now.Add(r.TTL)}
 	if op.Consent != nil && (op.Consent.Need == nil || op.Consent.Need(args)) {
 		cs := *op.Consent
@@ -110,7 +137,7 @@ func (r *Registry) propose(ctx context.Context, c Caller, op *Op, args Args) (*P
 	}
 	r.proposals[p.ID] = p
 	r.mu.Unlock()
-	r.record(c, op.Name, args, EvPropose, p.ID, "", nil, 0)
+	r.record(c, op.Name, p.Level, args, EvPropose, p.ID, "", nil, 0)
 	return p.clone(), nil
 }
 
@@ -179,7 +206,7 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 	case op.LocalOnly && !approver.allowLocalOnly(op):
 		r.mu.Unlock()
 		return nil, Errorf(403, "「%s」仅支持在本机确认", op.Title)
-	case op.Level == Danger && !in.Ack:
+	case p.Level == Danger && !in.Ack:
 		r.mu.Unlock()
 		return nil, Errorf(400, "这是危险操作，需要再确认一次")
 	case p.Consent != nil && !in.Consent:
@@ -190,22 +217,22 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 	r.mu.Unlock()
 
 	void := func(out Outcome, err error) (any, error) {
-		r.record(p.Caller, op.Name, p.Args, EvVoid, p.ID, approver.Actor, err, 0)
+		r.record(p.Caller, op.Name, p.Level, p.Args, EvVoid, p.ID, approver.Actor, err, 0)
 		r.notify(Resolution{Proposal: p.clone(), Outcome: out, Err: err, By: approver})
 		return nil, err
 	}
 	if r.now().After(p.Expires) {
 		return void(OutExpired, Errorf(410, "提案已过期，请让 AI 重新提出"))
 	}
-	if op.Preview != nil {
-		plan, err := op.Preview(ctx, p.Caller, p.Args)
+	if op.Preview != nil || op.RiskPreview != nil {
+		plan, level, err := op.preview(ctx, p.Caller, p.Args)
 		if err != nil {
-			return void(OutInvalid, Errorf(409, "提案作废：%v。请让 AI 重新预览", err))
+			return void(OutInvalid, Errorf(409, "提案作废：%w。请让 AI 重新预览", err))
 		}
-		var pre map[string]string
-		if plan != nil {
-			pre = plan.Pre
+		if level != p.Level {
+			return void(OutInvalid, Errorf(409, "提案作废：风险等级已变化，请重新预览并确认"))
 		}
+		pre := plan.Pre
 		if changed := diffPre(p.Plan.Pre, pre); len(changed) > 0 {
 			return void(OutInvalid, Errorf(409, "提案作废：预览之后%s变了，请让 AI 重新预览", strings.Join(changed, "、")))
 		}
@@ -225,7 +252,7 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 		execCaller.Local = false
 		execCaller.RemoteAdmin = approver.RemoteAdmin
 	}
-	res, err := r.exec(ctx, execCaller, op, args, p.ID, approver.Actor)
+	res, err := r.exec(ctx, execCaller, op, p.Level, args, p.ID, approver.Actor)
 	out := OutDone
 	if err != nil {
 		out = OutFailed
@@ -264,13 +291,14 @@ func (r *Registry) Reject(approver Caller, id, reason string) error {
 	r.mu.Unlock()
 	if r.now().After(p.Expires) {
 		err := Errorf(410, "提案已过期")
-		r.record(p.Caller, p.Op, p.Args, EvVoid, p.ID, approver.Actor, err, 0)
+		r.record(p.Caller, p.Op, p.Level, p.Args, EvVoid, p.ID, approver.Actor, err, 0)
 		r.notify(Resolution{Proposal: p.clone(), Outcome: OutExpired, Err: err, By: approver})
 		return err
 	}
-	reason = truncateRunes(strings.TrimSpace(reason), 200)
+	// 和界面输入框的上限一致：截在这里会把跨过边界的密钥切成半截，后面按整串脱敏就认不出来了
+	reason = truncateRunes(strings.TrimSpace(reason), maxReason)
 	if r.Log != nil {
-		rec := Record{T: r.now().Format(time.RFC3339), Op: p.Op, Src: p.Caller.Source, Actor: p.Caller.Actor, Session: p.Caller.Session,
+		rec := Record{T: r.now().Format(time.RFC3339), Op: p.Op, Level: p.Level.String(), Src: p.Caller.Source, Actor: p.Caller.Actor, Session: p.Caller.Session,
 			Event: EvReject, Proposal: p.ID, ApprovedBy: approver.Actor, Reason: reason, OK: true}
 		rec.Inst, rec.Args = splitArgs(p.Args)
 		r.Log.Write(rec)

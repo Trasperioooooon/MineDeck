@@ -1,6 +1,6 @@
 // 窗口版关窗确认（commons.html M_closeask、前端结构第八节）。
 // 收到宿主 __mdCloseAsk 后依次过未保存修改检查与关窗确认，不叠第二个弹窗；框真弹出来了才回 host.closeAck()
-// （同旧界面、后端改动清单 B2-14：宿主据此知道页面活着，3 秒等不到回音，下一次关窗直接退出，不把窗口困住）。
+// （后端改动清单 B2-14：宿主据此知道页面活着，3 秒等不到回音，下一次关窗直接退出，不把窗口困住）。
 
 import { api } from "../core/api.js";
 import { appInfo } from "../core/data.js";

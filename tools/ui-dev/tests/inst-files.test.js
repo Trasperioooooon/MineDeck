@@ -340,7 +340,8 @@ module.exports = {
     await t.until(async () => (await page.textContent("#dialogs .fm-to")).includes("config/"), "点哪个文件夹复制到哪");
     t.ok(await page.locator('#dialogs .fm-nd[data-p="config/minedeck"]').count() === 1, "选中以后展开下一层");
     await page.click('#dialogs .fm-nd[data-p="config/minedeck"]');
-    t.ok((await page.getAttribute('#dialogs [data-key="ok"]', "data-hold")).includes("不能放入文件"), "MineDeck 的内部文件夹放不进去");
+    // 键上的说明要等后台核对回来才写上：等它出现，不在点完的同一刻读（12-20 起本机上常读到空）
+    await t.until(async () => ((await page.getAttribute('#dialogs [data-key="ok"]', "data-hold")) || "").includes("不能放入文件"), "MineDeck 的内部文件夹放不进去");
     await page.click('#dialogs .fm-nd[data-p="config"]');
     await t.until(async () => !(await page.getAttribute('#dialogs [data-key="ok"]', "aria-disabled")), "换回能放的");
     await page.click('#dialogs [data-key="ok"]');
@@ -475,7 +476,8 @@ module.exports = {
     t.eq(up.mode, "skip", "同名的按选的跳过");
     t.eq(node(t.mock.state, FORGE, "eula.txt").text.includes("eula=true"), true, "跳过的那份没被盖掉");
     await t.until(async () => (await foot(page)).includes("已上传 1 个文件"), "底下说一句");
-    // 超过上限：上传键灰着，单子上那一句标红
+    // 超过上限：上传键灰着，单子上那一句标红。上一张单子还在淡出时标题一样，等它真没了再选文件
+    await page.waitForSelector("#dialogs .k-dlg", { state: "detached" });
     await t.state({ files: { uploadLimit: 4 } });
     await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", [{ name: "big.txt", mimeType: "text/plain", buffer: Buffer.from("0123456789") }]);
     await waitDlg(page, "上传文件");
@@ -796,7 +798,8 @@ module.exports = {
     t.ok(await menuItem(page, "打开").count() === 1 && await menuItem(page, "重命名").count() === 1, "和「···」同一张");
     await page.keyboard.press("Escape");
     await t.until(async () => (await page.locator(".k-menu:not(.is-leave)").count()) === 0, "Esc 收起");
-    t.eq(await page.locator(".fm-ptr").count(), 0, "落点那个小东西收掉");
+    // 落点的小东西随菜单的收起动画一起去掉：等它没了，不在菜单刚标成收起的同一刻数（12-20 起本机上常数到 1）
+    await t.until(async () => (await page.locator(".fm-ptr").count()) === 0, "落点那个小东西收掉");
     // 点表头「大小」：文件夹照旧在前，文件从小到大；再点一次从大到小
     const fileOrder = async () => page.evaluate(() => [...document.querySelectorAll('.fm-list .fm-row[data-k="file"]')].map(r => r.dataset.n));
     await page.click('.fm-hd .fm-hb[data-k="s"]');

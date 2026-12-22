@@ -3,6 +3,7 @@ package cloudconn
 import (
 	"context"
 	"errors"
+	"net/url"
 
 	"minedeck/internal/cloudrelay"
 	"minedeck/internal/secret"
@@ -105,6 +106,7 @@ func (m *Manager) startLocked(c *connection, session *cloudrelay.Session) State 
 	relay, err := cloudrelay.Start(c.target, session, cloudrelay.Options{
 		ParentOrigin:   m.parentOrigin,
 		OnUnauthorized: func() { m.unauthorized(c, renewed) },
+		DisplayHost:    urlHost(c.target.BaseURL),
 	})
 	if err != nil {
 		return m.failureLocked(c, err, "")
@@ -140,4 +142,13 @@ func (m *Manager) unauthorized(c *connection, renewed bool) {
 			m.loginLocked(context.Background(), c, "")
 		}
 	}()
+}
+
+// urlHost 访问地址里的主机名（不带端口和方括号），解析不了给空串；只用来告诉远端界面这台的公网地址。
+func urlHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }

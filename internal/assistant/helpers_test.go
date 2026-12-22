@@ -231,6 +231,7 @@ func newFixture(t *testing.T) *fixture {
 	f.as = New(Options{Ops: f.reg, AI: svc, Dir: filepath.Join(f.dir, "sessions"),
 		Redact: &Redactor{Base: base, Home: `C:\Users\alice`, User: winUser, Computer: "DESKTOP-ALICE7", IPs: []string{lanIP},
 			Secrets: func() []string { return []string{aiSecret} }}})
+	f.reg.Register(DiagnosticPackOp(f.reg, f.as.redact))
 	t.Cleanup(f.idle) // 测试结束前等后台的回复跑完（先于临时目录的清理执行）
 	return f
 }
@@ -281,6 +282,7 @@ func (f *fixture) lastArgs(name string) string {
 
 func (f *fixture) register() {
 	inst := ops.Object(map[string]*ops.Schema{"inst": ops.String("实例名称")}, "inst")
+	f.reg.Register(GuideOp(func(name string) bool { return name == "生存服" }))
 	ok := func(v any) func(context.Context, ops.Caller, ops.Args) (any, error) {
 		return func(context.Context, ops.Caller, ops.Args) (any, error) { return v, nil }
 	}

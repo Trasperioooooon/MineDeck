@@ -142,7 +142,7 @@ func cartDo(t *testing.T, reg *ops.Registry, c ops.Caller, name string, args map
 	return m, nil
 }
 
-// 购物车的读操作：搜索可以只给核心和版本（实例还没建）；加进草稿车；查前置；参数不对时说清楚。
+// 购物车查询与暂存：搜索可以只给核心和版本（实例还没建）；加进草稿车；查前置；参数不对时说清楚。
 func TestModCartReadOps(t *testing.T) {
 	reg, _, _, _ := newCartCatalog(t)
 	m, err := cartDo(t, reg, cartUI, "modcart.search", map[string]any{"q": "alpha", "core": "fabric", "mc": "1.20.1"})
@@ -320,7 +320,7 @@ func TestModCartInstallProposal(t *testing.T) {
 	reg, _, _, _ := newCartCatalog(t)
 	ai := ops.Caller{Source: ops.SrcAssistant, Session: "s1", Local: true}
 	if _, err := cartDo(t, reg, ai, "modcart.add", map[string]any{"inst": "模组服", "projectIds": []string{"alpha"}}); err != nil {
-		t.Fatalf("AI 能直接加进车（读操作）：%v", err)
+		t.Fatalf("AI 能直接加进车（暂存操作）：%v", err)
 	}
 	res, err := reg.Do(context.Background(), ai, "modcart.install", ops.ArgsOf(map[string]any{"inst": "模组服"}))
 	if err != nil {

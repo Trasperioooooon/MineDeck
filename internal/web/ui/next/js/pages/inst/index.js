@@ -338,6 +338,20 @@ export function mount(ctx) {
     }
   }
 
+  // 去一个标签；focus 是到了以后要落光标的那一项，已经在那一页上就当场落
+  async function goTab(t, s = "", { focus = "" } = {}) {
+    if (focus) {
+      if (activeTabKey === (s ? `${t}/${s}` : t) && activeTabHandle && typeof activeTabHandle.focusField === "function") {
+        activeTabHandle.focusField(focus);
+        return true;
+      }
+      if (!await router.confirmLeave()) return false;
+      pendingFocus = focus;
+    }
+    router.go(instPath(t, s));
+    return true;
+  }
+
   // ---- 常驻提示计算（决策 A3：importPending 全核心生效） ----
   function computeNotices() {
     if (!inst) return [];
@@ -351,7 +365,7 @@ export function mount(ctx) {
       const onFix = nextPort
         ? () => ctx.run(() => fixPortAndStart(nextPort))
         : (busy && busy.port > 0 && inst.kind !== "proxy"
-            ? () => { closeNtp({ instant: true }); router.go(instPath("settings", "common")); }
+            ? () => { closeNtp({ instant: true }); ctx.run(() => goTab("settings", "common", { focus: "server-port" })); }
             : null);
       list.push({
         id: "start-error",
@@ -467,11 +481,11 @@ export function mount(ctx) {
   function ensureShell() {
     if (shellNodes) return shellNodes;
     const head = h("section", { class: "in-head" });
-    const snav = h("aside", { class: "in-snav", "aria-label": "服务器功能导航" });
+    const snav = h("aside", { class: "in-snav k-side", "aria-label": "服务器功能导航" });
     const cp = h("div", { class: "in-cp" });
     const body = h("div", { class: "in-body" }, snav, cp);
     page.replaceChildren(head, body);
-    navSlider = createSlider(snav, { itemSelector: ".in-tab.is-on", axis: "y" });
+    navSlider = createSlider(snav, { itemSelector: ".in-tab.is-on", axis: "y", narrowAxis: "x", narrowFollow: ".in-sub.is-on" });
     shellNodes = { head, snav, cp };
     return shellNodes;
   }
@@ -826,15 +840,7 @@ export function mount(ctx) {
       // 不在控制台冒一条没人接的 PageLeft；别的错照旧冒出来。它不返回 Promise，要等就用 refresh()。
       refresh: () => fetchAll(),
       refreshNoWait: () => { ctx.run(fetchAll); },
-      goTab: async (t, s = "", opts = {}) => {
-        if (opts && opts.focus) {
-          const ok = await router.confirmLeave();
-          if (!ok) return false;
-          pendingFocus = String(opts.focus);
-        }
-        router.go(instPath(t, s));
-        return true;
-      },
+      goTab,
       consumeFocus: () => {
         const f = pendingFocus;
         pendingFocus = "";
@@ -941,12 +947,11 @@ export function mount(ctx) {
     paintNavAndTab({ animateSlide: false });
   }
 
+  // 程序信息变了就重算页头的联机地址：局域网 IP 变了要换，Linux 无界面版的公网地址（publicHost、headless，见
+  // core/public-host.js）变了或比页面晚到也要换。paintHeader 自己按签名比对，地址没变什么都不动。
   ctx.sub(appInfo, info => {
-    const nextIP = pickLanIP(info && info.ips);
-    if (nextIP !== lanIP) {
-      lanIP = nextIP;
-      if (inst) paintHeader();
-    }
+    lanIP = pickLanIP(info && info.ips);
+    if (inst) paintHeader();
   });
 
   ctx.on(document, "click", e => {

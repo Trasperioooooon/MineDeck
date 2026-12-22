@@ -59,6 +59,10 @@ type Settings struct {
 	Eager    *bool `json:"eager,omitempty"`
 	Fallback *bool `json:"fallback,omitempty"`
 
+	ToolCapability ToolCapability `json:"toolCapability,omitempty"`
+	ToolScope      string         `json:"toolScope,omitempty"` // 仅服务商、地址、协议和模型的指纹
+	toolRevision   uint64         // 防止切换配置又切回后，旧请求迟到的结论生效
+
 	Quota  map[Feature]int64 `json:"quota,omitempty"` // 每日 token 上限，0 或没有 = 不限
 	Prices []CustomPrice     `json:"prices,omitempty"`
 
@@ -199,6 +203,9 @@ func sanitize(st Settings) Settings {
 	if !st.ReadFiles.valid() {
 		st.ReadFiles = ""
 	}
+	if !st.ToolCapability.known() || st.Preset == "" || st.ToolScope != st.target().scope() {
+		st.ToolCapability, st.ToolScope = ToolsUnknown, ""
+	}
 	q := map[Feature]int64{}
 	for _, f := range QuotaFeatures {
 		if v := st.Quota[f]; v > 0 {
@@ -334,10 +341,17 @@ func (s *Service) SetReadFiles(mode ReadFilesMode) error {
 
 // Current 当前的服务商、协议、地址和模型（会话据此判断设置是不是改过了：改了就要开新会话）。
 type Current struct {
-	Preset   string   `json:"preset"`
-	Protocol Protocol `json:"protocol"`
-	BaseURL  string   `json:"baseUrl"`
-	Model    string   `json:"model"`
+	Preset         string         `json:"preset"`
+	Protocol       Protocol       `json:"protocol"`
+	BaseURL        string         `json:"baseUrl"`
+	Model          string         `json:"model"`
+	ToolCapability ToolCapability `json:"-"`
+	revision       uint64
+}
+
+func (st Settings) target() Current {
+	return Current{Preset: st.Preset, Protocol: st.Protocol, BaseURL: st.BaseURL, Model: st.Model,
+		ToolCapability: st.ToolCapability, revision: st.toolRevision}
 }
 
 // Current 见 Current 类型；没配置时为空。
@@ -346,7 +360,7 @@ func (s *Service) Current() Current {
 	if s.missing(st) != "" {
 		return Current{}
 	}
-	return Current{Preset: st.Preset, Protocol: st.Protocol, BaseURL: st.BaseURL, Model: st.Model}
+	return st.target()
 }
 
 // Usage 某项功能今天的用量和每日额度（0 表示不限）。不联网。
@@ -443,15 +457,22 @@ func (s *Service) key() string {
 
 // Client 按当前设置建一个客户端（第三、四阶段用）。没配置 AI 返回 ErrDisabled。
 func (s *Service) Client(stream bool) (*Client, error) {
+	cl, _, err := s.ClientWithCurrent(stream)
+	return cl, err
+}
+
+// ClientWithCurrent 客户端和能力结论取自同一次快照。请求返回后也只更新这个配置。
+func (s *Service) ClientWithCurrent(stream bool) (*Client, Current, error) {
 	st, key := s.current()
 	if missingWithKey(st, key) != "" {
-		return nil, ErrDisabled
+		return nil, Current{}, ErrDisabled
 	}
 	p, _ := PresetByID(st.Preset)
 	if err := validateOutboundTarget(p, st.BaseURL, s.customHTTP); err != nil {
-		return nil, err
+		return nil, Current{}, err
 	}
-	return NewClient(s.config(st, key, stream))
+	cl, err := NewClient(s.config(st, key, stream))
+	return cl, st.target(), err
 }
 
 // Begin 用 AI 之前先调：没配置报 ErrDisabled，今天的额度用完了报 *QuotaError。
@@ -763,6 +784,14 @@ func (s *Service) setProvider(pt ProviderPatch, saved *Settings) (err error) {
 // 现在 Key 要变时先清掉旧 Key，再写设置，最后存新 Key；退回时先写回旧设置，写回成功了才放回旧 Key。
 // 哪一步失败、退回时又失败，最坏也只是「某个地址 + 没有 Key」（要重填），不会是「新地址 + 旧 Key」。
 func (s *Service) commitLocked(st Settings, newKey *string) error {
+	// 换了 Key（可能是另一档套餐）、改了思考回传或鉴权方式，原来测的结论也不作数：第二轮失败时提示的就是去改「思考回传」
+	if st.target().scope() != s.st.target().scope() || newKey != nil || st.Echo != s.st.Echo || st.Auth != s.st.Auth {
+		st.ToolCapability, st.ToolScope = ToolsUnknown, ""
+		st.toolRevision++
+		s.echoMu.Lock()
+		s.noEcho = nil // 不认 reasoning_content 也是旧配置试出来的，换了就重新试
+		s.echoMu.Unlock()
+	}
 	if newKey == nil {
 		if err := s.save(st); err != nil {
 			return fmt.Errorf("保存设置失败：%w", err)
@@ -925,17 +954,18 @@ func (s *Service) RefreshPrices(ctx context.Context) error {
 
 // ProviderView 服务商设置（不含 Key）。
 type ProviderView struct {
-	Preset    string   `json:"preset"`
-	Protocol  Protocol `json:"protocol"`
-	BaseURL   string   `json:"baseUrl"`
-	Model     string   `json:"model"`
-	MaxOutput int      `json:"maxOutput,omitempty"`
-	Effort    string   `json:"effort"`
-	Eager     bool     `json:"eager"`    // Claude：工具参数边生成边推（中转默认不开，测试连接后确定）
-	Fallback  bool     `json:"fallback"` // Claude：服务端回退
-	Auth      string   `json:"auth,omitempty"`
-	Echo      string   `json:"echo,omitempty"`
-	Rev       string   `json:"rev"` // 服务商设置的指纹（见 providerRev），保存时带回来，别的窗口改过就拒绝
+	Preset         string         `json:"preset"`
+	Protocol       Protocol       `json:"protocol"`
+	BaseURL        string         `json:"baseUrl"`
+	Model          string         `json:"model"`
+	MaxOutput      int            `json:"maxOutput,omitempty"`
+	Effort         string         `json:"effort"`
+	Eager          bool           `json:"eager"`    // Claude：工具参数边生成边推（中转默认不开，测试连接后确定）
+	Fallback       bool           `json:"fallback"` // Claude：服务端回退
+	Auth           string         `json:"auth,omitempty"`
+	Echo           string         `json:"echo,omitempty"`
+	Rev            string         `json:"rev"` // 服务商设置的指纹（见 providerRev），保存时带回来，别的窗口改过就拒绝
+	ToolCapability ToolCapability `json:"toolCapability,omitempty"`
 }
 
 // ModelPrice 当前模型的单价（每百万 token），给设置页显示。
@@ -997,7 +1027,8 @@ func (s *Service) viewOf(st Settings) View {
 	v.PriceNeeded = s.paid(st)
 	cfg := s.config(st, "", true)
 	v.Provider = ProviderView{Preset: st.Preset, Protocol: st.Protocol, BaseURL: st.BaseURL, Model: st.Model, MaxOutput: st.MaxOutput,
-		Effort: st.Effort, Eager: cfg.Eager, Fallback: cfg.Fallback, Auth: string(cfg.Auth), Echo: string(cfg.Echo), Rev: providerRev(st)}
+		Effort: st.Effort, Eager: cfg.Eager, Fallback: cfg.Fallback, Auth: string(cfg.Auth), Echo: string(cfg.Echo), Rev: providerRev(st),
+		ToolCapability: st.ToolCapability}
 	for _, f := range []Feature{FeatAssistant, FeatGameChat, FeatCompanion} {
 		v.Today[f] = s.ledger.Today(f)
 		v.Month[f] = s.ledger.Month(f)
@@ -1149,21 +1180,22 @@ func (s *Service) Models(ctx context.Context, req ModelsRequest) (ModelList, err
 
 // TestResult 测试连接的结果。
 type TestResult struct {
-	OK        bool   `json:"ok"`
-	LatencyMs int64  `json:"latencyMs"` // 发出请求到收到第一个事件
-	TotalMs   int64  `json:"totalMs"`
-	Model     string `json:"model,omitempty"`
-	Tools     string `json:"tools"` // yes：能调用工具；no：服务商说不支持；unknown：模型没调用
-	Reply     string `json:"reply,omitempty"`
-	Usage     Usage  `json:"usage"`
-	Cost      *Cost  `json:"cost,omitempty"`
-	Eager     *bool  `json:"eager,omitempty"`    // Claude：eager_input_streaming 能不能用
-	Fallback  *bool  `json:"fallback,omitempty"` // Claude：服务端回退能不能用
-	Error     string `json:"error,omitempty"`
-	Hint      string `json:"hint,omitempty"` // 失败原因里给人看的那一句（见 APIError.Hint），界面的正文接它；完整原文是 Error
-	Stop      string `json:"stop,omitempty"`
-	Warn      string `json:"warn,omitempty"`   // Key 前缀和地址对不上（不拦截，测试照样发）
-	Rounds    int    `json:"rounds,omitempty"` // 实际请求了几轮（调用了工具就会有第二轮）
+	OK             bool           `json:"ok"`
+	LatencyMs      int64          `json:"latencyMs"` // 发出请求到收到第一个事件
+	TotalMs        int64          `json:"totalMs"`
+	Model          string         `json:"model,omitempty"`
+	Tools          string         `json:"tools"` // yes：能调用工具；no：服务商说不支持；unknown：模型没调用
+	ToolCapability ToolCapability `json:"toolCapability,omitempty"`
+	Reply          string         `json:"reply,omitempty"`
+	Usage          Usage          `json:"usage"`
+	Cost           *Cost          `json:"cost,omitempty"`
+	Eager          *bool          `json:"eager,omitempty"`    // Claude：eager_input_streaming 能不能用
+	Fallback       *bool          `json:"fallback,omitempty"` // Claude：服务端回退能不能用
+	Error          string         `json:"error,omitempty"`
+	Hint           string         `json:"hint,omitempty"` // 失败原因里给人看的那一句（见 APIError.Hint），界面的正文接它；完整原文是 Error
+	Stop           string         `json:"stop,omitempty"`
+	Warn           string         `json:"warn,omitempty"`   // Key 前缀和地址对不上（不拦截，测试照样发）
+	Rounds         int            `json:"rounds,omitempty"` // 实际请求了几轮（调用了工具就会有第二轮）
 }
 
 var pingTool = Tool{Name: "minedeck_ping", Description: "连接测试用的工具。收到连接测试的请求时调用它。",
@@ -1197,7 +1229,7 @@ func (s *Service) Test(ctx context.Context) (*TestResult, error) {
 	tools := "yes"
 	var ae *APIError
 	var r2 *secondRoundError
-	if err != nil && !errors.As(err, &r2) && errors.As(err, &ae) && ae.Status == 400 && strings.Contains(strings.ToLower(ae.Message), "tool") {
+	if err != nil && !errors.As(err, &r2) && ToolsUnsupported(err) {
 		// 第一轮就说不支持工具（服务商或本机模型）：去掉工具再试一次，看基本的对话通不通。
 		// 第二轮（工具结果交回之后）失败不走这里：那时已经证明能调用工具，要把第二轮的问题照实报出来。
 		res, err = s.probe(ctx, cfg, nil)
@@ -1207,34 +1239,46 @@ func (s *Service) Test(ctx context.Context) (*TestResult, error) {
 		tr := &TestResult{Error: err.Error(), Hint: hintOf(err), Tools: "unknown", Warn: warn}
 		if errors.As(err, &r2) {
 			tr.Tools, tr.Rounds = "yes", 2
+			tr.ToolCapability = ToolsSingle
 			if p.ID == CustomID && cfg.Echo != EchoOn && r2.rejected() {
 				tr.Hint += "。可以把「思考回传」改成「总是回传」"
 			}
+		} else if tools == "no" {
+			tr.Tools, tr.ToolCapability = "no", ToolsNone
 		}
 		if errors.As(err, &ae) && ae.Status == 401 && warn != "" {
 			// Key 前缀和地址对不上：这比「Key 不对」更说到点子上。界面正文只接 60 字以内的一句，
 			// 长的那段说明（warn）另外显示在这一行下面
 			tr.Hint = "Key 和地址对不上：按量付费和套餐的 Key 不能混用"
 		}
+		if ctx.Err() == nil && tr.ToolCapability.known() {
+			if err := s.saveCapability(st.target(), tr.ToolCapability, false, nil, nil); err != nil {
+				return nil, err
+			}
+		}
 		return tr, nil
 	}
 	out := res.out
 	out.OK, out.Tools, out.Warn = true, tools, warn
-	if tools == "yes" && !res.called {
+	switch {
+	case tools == "no":
+		out.ToolCapability = ToolsNone
+	case res.called:
+		out.ToolCapability = ToolsMulti
+	default:
 		out.Tools = "unknown"
 	}
+	var saveEager, saveFallback *bool
 	if cfg.Protocol == Anthropic {
 		eager, fb := res.client.Features()
 		out.Eager, out.Fallback = &eager, &fb
 		// 中转：试出来能用的才打开，存进设置。官方地址不存：每个会话的第一次请求被拒时客户端自己会关掉
 		if !cfg.Official {
-			s.mu.Lock()
-			if s.st.Preset == st.Preset && s.st.BaseURL == st.BaseURL {
-				s.st.Eager, s.st.Fallback = &eager, &fb
-				_ = s.saveLocked()
-			}
-			s.mu.Unlock()
+			saveEager, saveFallback = &eager, &fb
 		}
+	}
+	if err := s.saveCapability(st.target(), out.ToolCapability, true, saveEager, saveFallback); err != nil {
+		return nil, err
 	}
 	out.Cost = s.estimate(st, res.result)
 	return &out, nil

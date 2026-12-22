@@ -109,7 +109,6 @@ export function mount(ctx) {
     ips: [],
     ipIdx: 0,
     draft: "",
-    saving: false,
     lastUnderState: "",
     lastQrUrl: "",
     https: false,
@@ -814,11 +813,31 @@ export function mount(ctx) {
   }
 
   // ---- 交互：开关 / 保存密码 / 放弃 ----
+  // 密码存上了就把框清空、保存键打勾；请求还没回来时框里又改过的不清，留着让人接着存（清了会以为存的是后来打的那个），
+  // 也不打勾：框里现在这个还没存
+  function clearSavedPw(saved) {
+    if (pwInput.value !== saved) return;
+    st.draft = "";
+    pwInput.value = "";
+    tickSave();
+  }
+
+  // 拨开关、存密码排成一队。上一次存完还要重新读程序信息和登录记录，这一会儿点保存不能没反应：等它收完尾再存
+  let running = null;
+  async function inLine(job) {
+    running = job();
+    try { return await running; } finally { running = null; }
+  }
+
   async function handleToggle(turnOn) {
-    if (st.saving || isSwitchLocked()) {
+    if (running || isSwitchLocked()) {
       sw.setChecked(st.on, { silent: true });
       return;
     }
+    await inLine(() => doToggle(turnOn));
+  }
+
+  async function doToggle(turnOn) {
     const v = pwInput.value;
     if (turnOn && !st.set && !v) {
       sw.setChecked(false, { silent: true });
@@ -848,17 +867,14 @@ export function mount(ctx) {
       }
       body.currentPassword = curInput.value;
     }
-    st.saving = true;
     try {
       await ctx.api.put("/api/config", body);
       if (!alive) return;
       if (body.lanPassword) {
         st.set = true;
-        st.draft = "";
-        pwInput.value = "";
+        clearSavedPw(body.lanPassword);
         st.weakPassword = false;
         clearBad();
-        tickSave();
       }
       if (body.currentPassword) {
         curInput.value = "";
@@ -886,13 +902,19 @@ export function mount(ctx) {
           toastErr("保存手机远程管理设置失败", e);
         }
       }
-    } finally {
-      st.saving = false;
     }
   }
 
   async function savePw() {
-    if (st.saving) return false;
+    if (running) {
+      await running;
+      if (!alive || !pwInput.value) return true; // 等的时候框清空了（连点了两下，或者离开时等上一次存完）：没有要存的了
+      if (running) return savePw();
+    }
+    return inLine(doSavePw);
+  }
+
+  async function doSavePw() {
     const v = pwInput.value;
     if (!v) {
       showBad(pwNeed());
@@ -915,18 +937,15 @@ export function mount(ctx) {
       }
       body.currentPassword = curInput.value;
     }
-    st.saving = true;
     try {
       await ctx.api.put("/api/config", body);
       if (!alive) return true;
       st.set = true;
-      st.draft = "";
-      pwInput.value = "";
+      clearSavedPw(v);
       st.weakPassword = false;
       curInput.value = "";
       clearBad();
       clearCurBad();
-      tickSave();
       if (st.want) {
         st.on = true;
         st.want = false;
@@ -946,8 +965,6 @@ export function mount(ctx) {
         }
       }
       return false;
-    } finally {
-      st.saving = false;
     }
   }
 

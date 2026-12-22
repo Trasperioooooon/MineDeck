@@ -80,6 +80,7 @@ export function mount(ctx, shell) {
       return h("button", {
         type: "button",
         class: "wd-now",
+        "data-tip-tap": true,
         "data-tip": `在导出交接包的设备上从该备份还原${labelPart}；该备份不在此设备的备份列表中`,
       },
         h("span", { html: icon("map") }).firstElementChild,
@@ -90,6 +91,7 @@ export function mount(ctx, shell) {
     return h("button", {
       type: "button",
       class: "wd-now",
+      "data-tip-tap": true,
       "data-tip": `还原于 ${wf.at || ""}；该备份已不在列表中`,
     },
       h("span", { html: icon("map") }).firstElementChild,
@@ -289,6 +291,7 @@ export function mount(ctx, shell) {
       tags.appendChild(h(env.isLinux ? "span" : "button", {
         type: env.isLinux ? undefined : "button",
         class: "wd-tag",
+        "data-tip-tap": !local, // 别的设备上点了也打不开文件夹，点一下就说明
         "data-tip": `更改备份位置前创建，位于原文件夹，可正常还原或删除${b.dir ? `\n${b.dir}` : ""}`,
         text: "位于原文件夹",
         onclick: env.isLinux ? undefined : () => {

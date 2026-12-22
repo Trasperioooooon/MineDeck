@@ -6,7 +6,7 @@ import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { confirm } from "../kit/confirm.js";
 import { createField } from "../kit/field.js";
-import { errDetail, errSummary, toast } from "../kit/toast.js";
+import { errDetail, errSummary, toastErr } from "../kit/toast.js";
 import { icon } from "../lib/icons.js";
 import { removePin } from "./inst-util.js";
 
@@ -98,7 +98,8 @@ export async function openDeleteDialog(ctx, inst, onDeleted) {
     try {
       const res = await ctx.api.del(`/api/instances/${encodeURIComponent(name)}?files=1`);
       removePin(name);
-      if (res && typeof res === "object" && res.note) toast(res.note);
+      // 服务器删了、待装清单里它的东西没清掉（下次建同名的会带上）：要让人看到原因，不能一闪就没
+      if (res && typeof res === "object" && res.note) toastErr("服务器已删除，但待装清单未能清除", res.note);
       if (typeof onDeleted === "function") {
         try { await onDeleted(); } catch (err) { if (isLeft(err)) throw err; }
       }

@@ -22,7 +22,111 @@ async function openDrawer(t) {
   await t.until(() => page.locator(".as-dw:not([hidden])").isVisible(), "AI 助手抽屉应打开");
 }
 
+// 只给新界面推送测试会话，沿用抽屉实际订阅的事件流。
+async function pushSession(t, patch) {
+  await t.until(() => t.mock.state.asst.sessions[0]?.subs.size > 0, "会话事件流应就绪");
+  const s = t.mock.state.asst.sessions[0];
+  const r = await fetch(t.url(`/api/assistant/sessions/${s.id}`), { headers: { "X-Token": "mock" } });
+  const session = { ...(await r.json()).data, ...patch };
+  for (const stream of s.subs) stream.write(`data: ${JSON.stringify({ type: "session", session })}\n\n`);
+  return s.id;
+}
+
 module.exports = {
+  "定时命令提案不截断命令与执行时间，必须额外确认": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    const posted = [];
+    await page.route("**/api/ops/proposals/p_timer/confirm", route => {
+      posted.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, data: "ok" } });
+    });
+    const command = "say  " + "内容".repeat(340) + "<b>结束</b>";
+    const after = `09:05 命令：${command}；每隔 45 分钟 命令：say 提示`;
+    await pushSession(t, { waiting: true, items: [{ id: "i1", kind: "assistant", tools: [{
+      id: "timer", name: "instance_policies_set", status: "pending", level: "D",
+      proposal: { id: "p_timer", op: "instance.policies.set", level: "D", title: "修改崩溃重启与定时任务",
+        args: { addSchedules: [{ type: "command", at: "9:05", args: command }] },
+        plan: { changes: [{ what: "定时任务", after }], warning: "请核对命令全文与执行时间。" } },
+    }] }] });
+    const card = page.locator('[data-pid="p_timer"].is-danger');
+    const ok = card.getByText("确认执行", { exact: true });
+    await t.until(() => card.isVisible(), "定时命令应显示危险卡片");
+    t.eq(await card.locator(".as-dsc").getAttribute("aria-expanded"), "false", "无需展开参数");
+    t.eq(await card.locator(".as-cdc ins").textContent(), after, "命令与时间按原文完整显示");
+    t.eq(await card.locator(".as-cdc ins").innerText(), after, "命令中的连续空格不能合并");
+    t.eq(await ok.getAttribute("aria-disabled"), "true", "未复核不能提交");
+    await ok.click({ force: true });
+    t.eq(posted.length, 0, "未确认不得发送");
+    await card.locator(".k-sw").click();
+    await ok.click();
+    await t.until(() => posted.length === 1, "确认后才可执行");
+    t.eq(posted[0], { ack: true, consent: false }, "危险确认不是条款同意");
+  },
+
+  "仅建议模式在抽屉中说明限制，不锁定对话": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await pushSession(t, { adviceOnly: true });
+    const line = page.locator(".as-stl .as-sl").filter({ hasText: "当前模型只能提供建议" });
+    await t.until(() => line.isVisible(), "抽屉应显示建议模式");
+    t.ok((await line.innerText()).includes("设置 → AI"), "提示应说明如何更换模型");
+    await page.fill(".as-ta", "如何建服？");
+    t.eq(await page.locator(".as-snd").getAttribute("aria-disabled"), null, "仍可发送普通消息");
+    await pushSession(t, { adviceOnly: false });
+    await t.until(() => line.isHidden(), "切回普通会话时清除提示");
+  },
+
+  "手动引导卡只跳白名单页面，已完成与跳过都不触发提案确认": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    const decisions = [], confirms = [];
+    page.on("request", req => {
+      if (/\/api\/ops\/proposals\/.*\/confirm/.test(req.url())) confirms.push(req.url());
+    });
+    await page.route("**/api/assistant/sessions/*/guide", route => {
+      decisions.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true, data: "ok" } });
+    });
+    const inst = "生存服 · 朋友";
+    const show = (target, name, status = "pending") => pushSession(t, {
+      waiting: status === "pending",
+      items: [{ id: "i1", kind: "assistant", tools: [{
+        id: "g", name: "ui_guide", op: "ui.guide", status, level: "R",
+        proposal: { id: "gd_1", kind: "guide", guide: { target, inst: name, label: "手动设置",
+          instruction: "核对 <b>设置</b>。", path: "https://example.invalid" } },
+      }] }],
+    });
+    await show("instance.console", inst);
+    const card = page.locator('[data-pid="gd_1"]');
+    const link = card.locator('a:has-text("前往")');
+    await t.until(() => link.isVisible(), "应显示引导卡");
+    t.ok((await card.innerText()).includes("<b>设置</b>"), "说明只能按文字显示");
+    t.eq(await card.locator(".k-sw").count(), 0, "不能用引导卡确认提案或条款");
+    await link.click();
+    await t.until(() => decodeURIComponent(new URL(page.url()).hash) === `#/inst/${inst}/console`, "应进入指定服务器的控制台");
+    t.eq(decisions.length, 0, "前往不等于完成");
+    await card.getByText("已完成", { exact: true }).click();
+    await t.until(() => decisions.length === 1, "应回报完成");
+    await show("instance.console", inst, "done");
+    await t.until(async () => (await card.innerText()).includes("尚未核实"), "完成只是自述");
+    for (const [target, href] of [["settings.tunnels", "#/settings/tunnels"], ["new", "#/new"], ["import.modpack", "#/import/modpack"]]) {
+      await show(target);
+      await t.until(async () => (await link.getAttribute("href")) === href, `应拼出内部地址 ${href}`);
+    }
+    for (const [target, name] of [["https://example.invalid", ""], ["instance.files", "../new"], ["settings.unknown", ""]]) {
+      await show(target, name);
+      await t.until(() => link.isHidden(), "非白名单目标不应有可点击的地址");
+    }
+    await card.getByText("跳过", { exact: true }).click();
+    await t.until(() => decisions.length === 2, "不可用的目标也能跳过");
+    t.eq(decisions, [{ id: "gd_1", decision: "done" }, { id: "gd_1", decision: "skip" }], "只能发送卡片编号和结果");
+    t.eq(confirms, [], "不能走提案确认接口");
+  },
+
   "抽屉开关、非模态穿透、跨路由常驻与左边缘拖宽记忆": async t => {
     await t.state({ ai: AI_ON });
     const page = await t.open("#/");
@@ -89,7 +193,7 @@ module.exports = {
     await t.until(async () => (await page.locator(".as-g1").textContent() || "").includes("局域网 AI 助手未开启"), "局域网禁用时应显示锁定门页");
     t.eq(await page.locator(".as-ta").count(), 0, "门页不应渲染对话输入框");
 
-    // 3. 局域网访问、AI 没配且局域网助手也关着：先说主机没配（同旧界面），不说开关关着
+    // 3. 局域网访问、AI 没配且局域网助手也关着：先说主机没配，不说开关关着
     await t.state({ local: false, ai: { reset: true, local: false }, asst: { lan: false } });
     page = await t.open("#/");
     await openDrawer(t);
@@ -224,12 +328,45 @@ module.exports = {
     await page.keyboard.press("Enter");
     const cardC = page.locator('.as-cd.is-pending:has-text("新建服务器")');
     await t.until(() => cardC.isVisible(), "应出现 EULA 条款提案卡片");
+    t.eq(await cardC.locator(".as-dsc").getAttribute("aria-expanded"), "false", "具体参数仍应折叠");
+    const values = cardC.locator(".as-cdc");
+    t.ok(await values.isVisible(), "未展开具体参数时，建服实际设置应可见");
+    t.eq(await values.locator("dt, dd").allInnerTexts(), [
+      "正版验证", "开", "白名单", "关", "端口", "25565", "最大内存", "2048 MB", "局域网广播", "开",
+    ], "建服确认卡的五项设置");
+    t.ok(await values.evaluate(el => el.scrollHeight <= el.clientHeight), "五项设置应一次显示完整");
     const okC = cardC.locator('button:has-text("确认执行")');
     t.eq(await okC.getAttribute("aria-disabled"), "true", "未同意 EULA 时应灰着");
     await cardC.locator(".k-sw").click();
     await t.until(async () => (await okC.getAttribute("aria-disabled")) === null, "同意 EULA 后应解锁");
     await okC.click();
     await t.until(async () => (await page.locator(".as-out.confirmed").count()) >= 2, "EULA 提案确认后应执行成功");
+  },
+
+  "外部 MCP 建服：具体参数折叠时可见五项实际设置，仍须本人同意 EULA": async t => {
+    await t.state({ ai: AI_ON, mcp: { reset: true, enabled: true } });
+    const page = await t.open("#/");
+    await t.until(() => t.mock.state.mcp.subs.size > 0, "外部提案事件流应就绪");
+    await t.state({ mcp: { propose: {
+      actor: "外部助手", op: "instance.create", title: "新建服务器", level: "W",
+      args: { name: "新服", core: "paper", mc: "1.21.4", onlineMode: false, whitelist: true, lanBroadcast: false },
+      plan: { summary: "新建服务器「新服」（paper 1.21.4）", changes: [
+        { what: "正版验证", after: "关" }, { what: "白名单", after: "开" }, { what: "端口", after: "25565" },
+        { what: "最大内存", after: "1024 MB" }, { what: "局域网广播", after: "关" },
+      ] },
+      consent: { param: "eula", text: "我已阅读并同意 Minecraft EULA" },
+    } } });
+    await page.click('#toasts .k-toast button:has-text("去查看")');
+    const card = page.locator(".as-ext .as-cd.is-pending");
+    await t.until(() => card.locator(".as-cdc").isVisible(), "外部提案的建服设置应可见");
+    t.eq(await card.locator(".as-dsc").getAttribute("aria-expanded"), "false", "具体参数应保持折叠");
+    t.eq(await card.locator(".as-cdc dt, .as-cdc dd").allInnerTexts(), [
+      "正版验证", "关", "白名单", "开", "端口", "25565", "最大内存", "1024 MB", "局域网广播", "关",
+    ], "外部提案按实际值展示五项设置");
+    const ok = card.getByText("确认执行", { exact: true });
+    t.eq(await ok.getAttribute("aria-disabled"), "true", "未同意 EULA 不能确认建服");
+    await card.locator(".k-sw").click();
+    t.eq(await ok.getAttribute("aria-disabled"), null, "本人勾选后才能确认");
   },
 
   "外部 MCP 待确认栏、关闭态未读红点与右上角提示": async t => {
@@ -507,7 +644,7 @@ module.exports = {
     t.ok(!rows.pending.some(c => c.includes("running")), "不应留下「执行中」的旧行");
   },
 
-  "PR #43 M5c：Linux 远程管理员在未配置 AI 与关闭远程使用开关时的抽屉门页、跳转按钮与接口边界（含旧界面）": async t => {
+  "PR #43 M5c：Linux 远程管理员在未配置 AI 与关闭远程使用开关时的抽屉门页、跳转按钮与接口边界": async t => {
     t.allowErrors = true;
 
     // 1. Linux 远程管理员 + 未配置 AI + lan=true：应显示「前往设置 AI」而非提示去运行 MineDeck 的电脑上配置
@@ -568,19 +705,7 @@ module.exports = {
     await goBtn2.click();
     await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "点击入口按钮应跳转到 #/settings/ai");
 
-    // 3. 旧界面同步对齐：Linux 远程管理员在 lan=false 时打开抽屉也显示跳转设置按钮
-    await page.goto(t.url("/?classic=1#/instances"));
-    await page.waitForSelector("#ai-btn:not([hidden])");
-    await page.click("#ai-btn");
-    await page.waitForSelector("#ap-body .ap-gate");
-    const oldGateTxt = (await page.textContent("#ap-body .ap-gate")) || "";
-    t.ok(oldGateTxt.includes("设置 → AI") && !oldGateTxt.includes("可以在主机的"), "旧界面关闭门页应与远程管理员口径一致：" + oldGateTxt);
-    t.ok(oldGateTxt.includes("「局域网可用 AI 助手」") && !oldGateTxt.includes("远程浏览器"), "旧界面关闭门页也应直接点出开关的名字：" + oldGateTxt);
-    t.ok(await page.locator('#ap-body .ap-gate [data-x="setup"]').isVisible(), "旧界面关闭门页应对远程管理员提供「去设置」按钮");
-    await page.click('#ap-body .ap-gate [data-x="setup"]');
-    await t.until(() => page.evaluate(() => location.hash === "#/settings/ai"), "旧界面点击「去设置」应跳到 #/settings/ai");
-
-    // 4. Linux 远程管理员 + 未配置 AI + lan=false：新旧界面都先说 AI 没配，不先说开关关着
+    // 3. Linux 远程管理员 + 未配置 AI + lan=false：先说 AI 没配，不先说开关关着
     await t.state({
       platform: "linux",
       headless: true,
@@ -601,13 +726,6 @@ module.exports = {
     const bothTxt = ((await page.locator(".as-gt").textContent()) || "").trim();
     t.ok(!bothTxt.includes("局域网可用 AI 助手"), "AI 没配时新界面不应先说开关关着：" + bothTxt);
     t.ok(await page.locator('.as-gt button:has-text("前往设置 AI")').isVisible(), "AI 没配时新界面应提供「前往设置 AI」按钮");
-
-    await page.goto(t.url("/?classic=1#/instances"));
-    await page.waitForSelector("#ai-btn:not([hidden])");
-    await page.click("#ai-btn");
-    await page.waitForSelector("#ap-body .ap-gate");
-    const oldBothTxt = (await page.textContent("#ap-body .ap-gate")) || "";
-    t.ok(oldBothTxt.includes("AI 还没配置") && !oldBothTxt.includes("局域网可用 AI 助手"), "旧界面 AI 没配且开关关着时也应先说没配：" + oldBothTxt);
 
     const unexpected = t.errors.filter(e => !e.includes("403"));
     t.eq(unexpected, [], "除预期的 403 接口边界检查外不应有其他页面报错");

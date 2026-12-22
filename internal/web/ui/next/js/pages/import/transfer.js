@@ -12,25 +12,26 @@ import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { shake } from "../../kit/shake.js";
 import { createSwitch } from "../../kit/switch.js";
-import { setTip, showTip } from "../../kit/tip.js";
+import { showTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { createMemGrid } from "../../parts/mem-grid.js";
 import { coreLabel, isProxyCore } from "../stage3-shared/core-picker.js";
 import { createCoverCard } from "../stage3-shared/cover-card.js";
 import { consumePendingDraft, saveFormDraft, saveTaskMeta } from "../stage3-shared/handoff.js";
+import { createPortField, validPortNum } from "../stage3-shared/port-field.js";
 import {
   renderPathDisplay,
   resolveServersRoot,
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
+import { submitTask } from "../stage3-shared/submit.js";
 import {
   bindArchiveDrop,
   createJavaPicker,
   createUploadProgress,
   fmtBytes,
   memInfoFromApp,
-  validPortNum,
 } from "./index.js";
 
 const EULA_URL = "https://aka.ms/MinecraftEULA";
@@ -64,8 +65,7 @@ export function mountTransfer(ctx) {
   let memGrid = null;
   let javaPicker = null;
   let listScroll = null;
-  let portInp = null;
-  let portStEl = null;
+  let portField = null;
   let pathTxtEl = null;
   let pathBtnEl = null;
   let pathNoteEl = null;
@@ -125,7 +125,7 @@ export function mountTransfer(ctx) {
     if (memGrid) { memGrid.destroy(); memGrid = null; }
     if (javaPicker) { javaPicker.destroy(); javaPicker = null; }
     if (listScroll) { listScroll.destroy(); listScroll = null; }
-    coverCard = portInp = portStEl = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = null;
+    coverCard = portField = pathTxtEl = pathBtnEl = pathNoteEl = eulaRowEl = null;
     if (stepCtx) { stepCtx.end(); stepCtx = null; }
   }
 
@@ -390,20 +390,6 @@ export function mountTransfer(ctx) {
     });
   }
 
-  function paintPortStatus() {
-    if (!portInp || !portStEl) return;
-    const n = validPortNum(st.port);
-    if (!n) {
-      portInp.classList.add("is-bad");
-      portStEl.className = "s3-ist is-bad";
-      portStEl.textContent = "1～65535";
-    } else {
-      portInp.classList.remove("is-bad");
-      portStEl.className = "s3-ist";
-      portStEl.innerHTML = icon("check");
-    }
-  }
-
   function renderStep1() {
     qEl.textContent = "配置服务器参数";
     qEl.classList.remove("has-sub");
@@ -452,23 +438,13 @@ export function mountTransfer(ctx) {
       },
     }, h("span", { html: icon("folder") }), pathTxtEl);
 
-    let portFld = null;
     if (!proxy) {
-      portInp = h("input", {
-        type: "text",
+      portField = createPortField({
+        ctx: stepCtx,
         id: "imp-port",
-        class: "s3-inp",
-        inputmode: "numeric",
         value: st.port,
-        "aria-label": "端口配置",
-        oninput: () => { st.port = portInp.value.trim(); paintPortStatus(); syncNav(); },
+        onInput: raw => { st.port = raw; syncNav(); },
       });
-      portStEl = h("span", { class: "s3-ist" });
-      portFld = h("div", { class: "s3-fld s3-g-port" },
-        h("label", { class: "s3-fld-lb", for: "imp-port", text: "端口配置" }),
-        h("div", { class: "s3-iwrap" }, portInp, portStEl),
-      );
-      paintPortStatus();
     }
 
     const leftCol = h("div", { class: "s3-col" },
@@ -476,7 +452,7 @@ export function mountTransfer(ctx) {
       h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") },
         h("div", { class: "s3-g-mem" }, memGrid.el),
         h("div", { class: "s3-fld s3-g-path" }, h("span", { class: "s3-fld-lb", text: "存储路径" }), pathBtnEl, pathNoteEl),
-        portFld,
+        portField && portField.el,
       ),
     );
 
@@ -537,8 +513,7 @@ export function mountTransfer(ctx) {
       return;
     }
     if (!isProxyCore(st.summary.core) && !validPortNum(st.port)) {
-      paintPortStatus();
-      if (portInp) { shake(portInp); portInp.focus(); }
+      if (portField) portField.reject();
       return;
     }
     if (needEula() && !st.eula) {
@@ -559,15 +534,18 @@ export function mountTransfer(ctx) {
         ...(st.javaMajor ? { javaMajor: st.javaMajor } : {}),
         ...(st.root ? { root: st.root } : {}),
       };
-      const res = await ctx.api.post("/api/transfer/import", body);
-      const taskId = res && res.taskId;
-      if (!taskId) throw new Error("未返回导入任务编号");
-      saveFormDraft(taskId, {
-        route: "/import/transfer",
-        flow: "transfer",
-        state: { ...st, summary: null, submitting: false, restoredDraft: true },
+      const taskId = await submitTask(ctx, {
+        send: api => api.post("/api/transfer/import", body),
+        record: id => {
+          saveFormDraft(id, {
+            route: "/import/transfer",
+            flow: "transfer",
+            state: { ...st, summary: null, submitting: false, restoredDraft: true },
+          });
+          saveTaskMeta(id, { name, core: s.core, mc: s.mc, file: st.fileName, icon: s.icon, from: "new" });
+        },
+        failTitle: "导入交接包失败",
       });
-      saveTaskMeta(taskId, { name, core: s.core, mc: s.mc, file: st.fileName, icon: s.icon, from: "new" });
       go(`/task/${encodeURIComponent(taskId)}`);
     } catch (e) {
       if (isLeft(e)) return;

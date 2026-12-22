@@ -56,7 +56,7 @@ func (c *cat) tunnelOps() {
 			"隧道配置文件在却没读出来（被别的程序占着、或者内容坏了）时报错，不返回空列表：这期间不能添加、修改、删除或启动隧道。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
 			// 没读成时报 503，不拿空列表冒充「没有隧道」（AI 助手、界面都会当真）。界面认这个状态码画「读不出来」的报错框，
-			// 见 app.js 的 drawList；每次问都会先再读一次，读成了就照常返回列表
+			// 见 next/js/pages/settings/tunnels.js；每次问都会先再读一次，读成了就照常返回列表
 			if err := c.Tun.LoadErr(); err != nil {
 				return nil, ops.Wrap(http.StatusServiceUnavailable, err)
 			}

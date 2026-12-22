@@ -1,9 +1,9 @@
-// 新界面（internal/web/ui/next/，地址 /next/）的界面测试运行器：在 tools/ui-dev 下 node tests/run.js [正则] [--jobs=N]
+// 界面（internal/web/ui/next/，地址 /next/）的测试运行器：在 tools/ui-dev 下 node tests/run.js [正则] [--jobs=N]
 // 只跑「文件名 · 用例名」匹配正则的用例（如 node tests/run.js 标题栏、node tests/run.js router）。全部通过时退出码为 0。
 //
 // 一页一个文件：tests/<页面>.test.js 导出 { "用例名": async t => { … } }，t 的用法见 helpers.js 的 Case。
 // 每条用例都有自己全新的仿真后端（随机端口）和全新的浏览器上下文，互不影响；跑完统一查页面报错（t.allowErrors 关掉）。
-// 失败时把原因整段打出来，连同页面上收集到的报错。旧界面的 tests.js 不动，两套各跑各的。
+// 失败时把原因整段打出来，连同页面上收集到的报错。
 //
 // 默认分几路同时跑（--jobs=N，不给时最多 4 路、不超过核数的一半）：用例按排好的先后轮流分给各路，每一路是一个单独的 node 进程，
 // 有自己的浏览器，路与路之间什么都不共用。一条一条跑要八九分钟（2026-12-07 量的），四路两三分钟。结果谁先跑完谁先打出来，

@@ -519,3 +519,33 @@
   justify-content: center;
   padding: var(--sp-20);
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 任务列表和添加表单从左右两栏改成上下一栏，整页自己滚（改成纵向 flex 还因为保存条要吸底，
+   见 kit.css，grid 里的条吸不起来）。行尾的「更多」键原来只在悬停时出现，窄屏里一直显示 */
+html[data-narrow] .tk { display: flex; flex-direction: column; }
+html[data-narrow] .tk-box { flex: none; min-height: var(--h-bar); }
+html[data-narrow] .tk-scroll { flex: none; }
+html[data-narrow] .tk-list { flex: none; max-height: none; }
+html[data-narrow] .tk-add { flex: none; overflow: visible; }
+html[data-narrow] .tk-state { min-height: 60vh; }
+
+/* 任务行：时间宽度按内容来，把位置让给命令；命令太长用省略号截断（长按看全名，见 kit/tip.js） */
+html[data-narrow] .tk-row { height: auto; min-height: var(--h-field); }
+html[data-narrow] .tk-when { width: auto; }
+html[data-narrow] .tk-more { opacity: 1; }
+/* 空态遮罩没轮到它时连 visibility 也藏起来：整页滚以后它居中盖在列表中间，
+   只用 opacity:0 的话看不见的字还是会和下面的行量出「叠字」 */
+html[data-narrow] .tk-none { visibility: hidden; }
+html[data-narrow] .tk-box.is-none .tk-none { visibility: visible; }
+
+/* 添加表单：预设胶囊折行；时间那一行放不下时时刻框或步进另起一行铺满；添加键铺满一行好按 */
+html[data-narrow] .tk-pre { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .tk-wrow { flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .tk-wrow .k-seg { width: auto; }
+html[data-narrow] .tk-whenv { flex: 1 1 120px; }
+html[data-narrow] .tk-foot .tk-addb { width: 100%; }
+
+/* 保存条里一直放着两个开关：没有改动时照旧待在页尾，不因为它们浮着挡内容 */
+html[data-narrow] .tk > .k-sbar:not(.is-dirty) { position: static; box-shadow: var(--ring-border); }
+html[data-narrow] .tk-sws { flex-wrap: wrap; row-gap: var(--sp-4); column-gap: var(--sp-16); }

@@ -54,7 +54,12 @@ var (
 	}
 	longTokenRe = regexp.MustCompile(`[A-Za-z0-9_\-+=]{40,}`)
 	// 配置文本里像密码的那一行：「token = "…"」「"api_key": "…",」「password: …」
-	secretLineRe = regexp.MustCompile(`(?im)^(\s*["']?[\w.\-]*(?:password|passwd|passphrase|secret|token|api[_\-]?key|apikey|credential|webhook)[\w.\-]*["']?\s*[=:]\s*)(.*?)(,?)[ \t]*$`)
+	secretLineRe = regexp.MustCompile(`(?im)^(\s*["']?[\w.\-]*(?:password|passwd|passphrase|secret|token|api[_\-]?key|access[_\-]?key|credential|authorization|webhook)[\w.\-]*["']?\s*[=:]\s*)(.*?)(,?)[ \t]*$`)
+	// 一行中间紧挨着写的「token=…」：日志前缀、定时任务的时间和命令后面常见。冒号隔着空格的不认：
+	// 「Unexpected token: '}'」「Unknown registry key: minecraft:…」这类报错要原样交给 AI，遮掉就没法排错了
+	secretInlineRe = regexp.MustCompile(`(?i)(\b[\w.\-]*(?:password|passwd|passphrase|secret|token|api[_\-]?key|access[_\-]?key|credential)[\w.\-]*=)("[^"\n]*"|'[^'\n]*'|[^\s,;"']+)`)
+	// 值是数字也要遮的键：纯数字的密码。别的（token 上限、长度、端口）留着
+	secretNumberRe = regexp.MustCompile(`(?i)(?:password|passwd|passphrase|secret|credential)(?:["']?\s*[=:]\s*)$`)
 )
 
 // Text 处理一段文本。
@@ -129,17 +134,30 @@ func (r *Redactor) text(s string, secrets []string) string {
 	})
 	s = secretLineRe.ReplaceAllStringFunc(s, func(line string) string {
 		m := secretLineRe.FindStringSubmatch(line)
-		v := strings.TrimSpace(m[2])
-		if v == "" || v == `""` || v == "''" || v == "true" || v == "false" || isNumber(v) || v == "***" || v == `"***"` {
-			return line
-		}
-		q := ""
-		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
-			q = v[:1]
-		}
-		return m[1] + q + "***" + q + m[3]
+		return maskValueOf(line, m[1], m[2], m[3])
+	})
+	s = secretInlineRe.ReplaceAllStringFunc(s, func(pair string) string {
+		m := secretInlineRe.FindStringSubmatch(pair)
+		return maskValueOf(pair, m[1], m[2], "")
 	})
 	return s
+}
+
+// maskValueOf 把密钥类键后面的值换成 ***，引号留着；空的、布尔值、已经遮过的，和不像密码的数字原样返回 whole。
+func maskValueOf(whole, key, value, tail string) string {
+	v := strings.TrimSpace(value)
+	switch v {
+	case "", `""`, "''", "true", "false", "***", `"***"`, "'***'":
+		return whole
+	}
+	if isNumber(v) && !secretNumberRe.MatchString(key) {
+		return whole
+	}
+	q := ""
+	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+		q = v[:1]
+	}
+	return key + q + "***" + q + tail
 }
 
 // privateIP 局域网地址（私有网段、链路本地、运营商级 NAT、IPv6 的 ULA 和链路本地）或本机网卡的地址。

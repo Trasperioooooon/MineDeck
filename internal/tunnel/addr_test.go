@@ -425,3 +425,69 @@ func TestCustomPublicAddrIgnoresLogNoise(t *testing.T) {
 		t.Fatalf("成功后应用配置里的地址：%q", tun.PublicAddr)
 	}
 }
+
+// 卡片上的失败原因只留说明：真 frpc 的一行带着颜色码、时间、级别、源码位置和连接编号（2026-12-21 真连本机 frps 时抄下来的）。
+func TestFrpcReason(t *testing.T) {
+	for line, want := range map[string]string{
+		"\x1b[0m\x1b[1;33m2026-12-21 19:30:24.951 [W] [client/service.go:298] connect to server error: dial tcp 127.0.0.1:17000: refused\x1b[0m": "connect to server error: dial tcp 127.0.0.1:17000: refused",
+		"2026-12-21 19:30:41.930 [W] [client/service.go:298] [3ddcacd3858a78fa] connect to server error: dial tcp 127.0.0.1:17000: refused":      "connect to server error: dial tcp 127.0.0.1:17000: refused",
+		"2026/12/21 19:30:41 [E] [client/control.go:168] [3ddcacd3858a78fa] [mc] start error: port not allowed":                                  "[mc] start error: port not allowed",
+		"隧道启动失败：节点不在线":                                         "隧道启动失败：节点不在线",
+		"2026-12-21 19:30:41.930 [W] [client/service.go:298] ": "2026-12-21 19:30:41.930 [W] [client/service.go:298]",
+	} {
+		if got := frpcReason(line); got != want {
+			t.Errorf("%q\n得到 %q\n应为 %q", line, got, want)
+		}
+	}
+}
+
+// 连上以后服务端断了：frpc 自己在重连，这期间不能还算连着；重新连上再标回来。
+func TestLostServerIsNotOnline(t *testing.T) {
+	m, tun := newBareTunnel(t, "custom")
+	tun.ServerAddr, tun.ServerPort, tun.RemotePort = "frp.example.com", 7000, 25566
+	rs := &runState{}
+	ok := "[client/control.go:168] [mc] start proxy success"
+	for i, step := range []struct {
+		line   string
+		online bool
+	}{
+		{ok, true},
+		{"[W] [client/service.go:298] [3ddcacd3858a78fa] connect to server error: dial tcp: refused", false},
+		{ok, true},
+		{"[E] [client/control.go:168] [mc] connect to local service [127.0.0.1:25565] error: refused", true}, // 本机的游戏没开，隧道还连着
+	} {
+		m.handleLine(tun, rs, step.line)
+		if rs.online != step.online {
+			t.Fatalf("第 %d 步 %q：连着=%v，应为 %v", i+1, step.line, rs.online, step.online)
+		}
+	}
+	if m.lastError(tun.ID) == "" {
+		t.Fatal("连着的时候报的错也要留着")
+	}
+	// 平台的 frpc 不照这句改状态：不知道它们重连以后会不会再打一次「启动成功」
+	for _, p := range []string{"openfrp", "natfrp"} {
+		m, tun := newBareTunnel(t, p)
+		rs := &runState{online: true}
+		m.handleLine(tun, rs, "[W] [client/service.go:298] connect to server error: dial tcp: refused")
+		if !rs.online || m.lastError(tun.ID) == "" {
+			t.Fatalf("%s：连着=%v，原因 %q", p, rs.online, m.lastError(tun.ID))
+		}
+	}
+}
+
+// 自建 frps 头一次没连上、frpc 重试以后连上了：上一次的失败原因要清掉，不然卡片一边写着运行中、一边挂着连接失败。
+func TestCustomReconnectClearsLastError(t *testing.T) {
+	m, tun := newBareTunnel(t, "custom")
+	tun.ServerAddr = "frp.example.com"
+	tun.ServerPort = 7000
+	tun.RemotePort = 25566
+	rs := &runState{}
+	m.handleLine(tun, rs, "[client/service.go:295] login to server failed: dial tcp: connection refused")
+	if m.lastError(tun.ID) == "" {
+		t.Fatal("没连上时应该记下原因")
+	}
+	m.handleLine(tun, rs, "[client/control.go:168] [mc] start proxy success")
+	if got := m.lastError(tun.ID); got != "" {
+		t.Fatalf("连上以后还挂着上一次的失败原因：%q", got)
+	}
+}

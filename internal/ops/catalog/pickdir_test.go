@@ -43,7 +43,7 @@ func TestPickDirUsesTitleFromUI(t *testing.T) {
 		{"太长的截掉", ops.ArgsOf(map[string]any{"title": strings.Repeat("长", maxPickDirTitle+20)}), strings.Repeat("长", maxPickDirTitle)},
 		{"只有空白", ops.ArgsOf(map[string]any{"title": " \t "}), "选择文件夹"},
 		{"空对象", ops.ArgsOf(map[string]any{}), "选择文件夹"},
-		{"没带参数（旧界面）", nil, "选择文件夹"},
+		{"没带参数", nil, "选择文件夹"},
 	}
 	for _, c := range cases {
 		got = nil

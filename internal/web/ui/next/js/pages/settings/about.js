@@ -678,9 +678,15 @@ export function mount(ctx) {
     }
   }
 
+  let hookRun = null; // 正在存的那一次
   async function saveHook() {
-    if (st.hookSaving) return false;
+    while (hookRun) await hookRun; // 上一次还没存完：等它，途中又改了的接着存
     if (!hookDirty()) return true;
+    hookRun = putHook();
+    try { return await hookRun; } finally { hookRun = null; }
+  }
+
+  async function putHook() {
     const u = hookInput.value.trim();
     const err = hookErr(u);
     if (err) {
@@ -693,10 +699,11 @@ export function mount(ctx) {
       await ctx.api.put("/api/config", { webhookUrl: u });
       if (!alive) return true;
       st.hookSaved = !st.local ? maskOf(u) : u;
-      st.hookDraft = null;
+      const same = st.hookDraft === null || st.hookDraft.trim() === u; // 途中又改了地址的留着，仍算没保存、不打勾
+      if (same) st.hookDraft = null;
       st.hookSaving = false;
       paintHook();
-      tickHook();
+      if (same) tickHook();
       await appInfo.refresh().catch(() => {});
       return true;
     } catch (e) {
@@ -732,7 +739,7 @@ export function mount(ctx) {
   });
 
   ctx.guard({
-    dirty: () => (hookDirty() ? 1 : 0),
+    dirty: () => (hookRun || hookDirty() ? 1 : 0), // 正在存的也算：途中改回原样的，存上去的是改之前那个
     save: saveHook,
     discard: discardHook,
   });

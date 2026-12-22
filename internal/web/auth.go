@@ -23,6 +23,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/mcp"
 	"minedeck/internal/ops"
+	"minedeck/internal/ops/catalog"
 )
 
 const localMediaCookieName = "amh_local_media"
@@ -650,6 +651,7 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		AcceptTos            *bool     `json:"tosAccepted"`
 		TosVersion           *int      `json:"tosVersion"`
 		Onboarded            *bool     `json:"onboarded"`
+		PublicHost           *string   `json:"publicHost"` // minedeck config --public-host（只用来显示）
 	}
 	if err := readJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -679,8 +681,20 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	var publicHost string
+	if body.PublicHost != nil {
+		h, err := catalog.NormPublicHost(*body.PublicHost)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		publicHost = h
+	}
 	pwChanged := false
 	updated, err := app.UpdateConfigStrict(func(c *app.Config) error {
+		if body.PublicHost != nil {
+			c.PublicHost = publicHost
+		}
 		if body.ListenMode != nil {
 			m := app.NormalizeListenMode(*body.ListenMode)
 			if m == "" {

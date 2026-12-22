@@ -1173,3 +1173,99 @@
 .ex-sdot[hidden] {
   display: none;
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 三个子页都改成单栏往下排、整页自己滚：顶栏放不下就折行；并排的栏（游戏内 AI 设置的三栏、AI 伙伴各段的两栏、
+   音乐共享的左右两栏）按 DOM 先后上下排；面板里原来自己滚的列表一律不限高，内容多长就多长，空栏留 --h-bar 高把
+   「暂无…」居中显示。只在悬停才露出的键（禁挖区域的删除键）窄屏里一直显示；胶囊里的小键和芯片的叉把按的范围往外
+   扩一圈。打开 mods 文件夹只有本机能用、手机上没有意义，窄屏里不画。 */
+
+/* 根与整页状态（加载、出错、不支持）：不限高，跟着整页滚 */
+html[data-narrow] .ex { flex: none; }
+html[data-narrow] .ex-state { flex: none; min-height: 60vh; }
+
+/* 顶栏：高度放开，总开关、提示胶囊、分段选放不下一行就折行 */
+html[data-narrow] .ex-top { height: auto; flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .ex-gate { height: auto; min-height: var(--h-pill); white-space: normal; flex-wrap: wrap; row-gap: var(--sp-4); }
+/* 「去设置」这类胶囊里的键只有 24 高，手指按不到：把按的范围往外扩一圈，样子不变 */
+html[data-narrow] .ex-gbtn { position: relative; }
+html[data-narrow] .ex-gbtn::before { content: ""; position: absolute; inset: -6px -4px; }
+
+/* 并排的栏改成一栏往下排（flex 的栏改成纵向，格子栏改成单列） */
+html[data-narrow] .ex-pane { flex: none; flex-direction: column; }
+html[data-narrow] .ex-pane.is-g3,
+html[data-narrow] .ex-pane.is-g2,
+html[data-narrow] .ex-pane.is-g2.is-wide { grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .ex-pane.is-one > .ex-col,
+html[data-narrow] .ex-pane.is-stack > .ex-testc { flex: none; }
+html[data-narrow] .ex.ex-mus { grid-template-columns: minmax(0, 1fr); }
+
+/* 栏里原来靠 flex: 1 撑满、在自己里面滚的部分一律不限高；空栏留一栏高，把「暂无…」居中显示 */
+html[data-narrow] .ex-scroll,
+html[data-narrow] .ex-scroll-box,
+html[data-narrow] .ex-mid,
+html[data-narrow] .ex-denyf,
+html[data-narrow] .ex-live { flex: none; }
+html[data-narrow] .ex-scroll-box.is-none { min-height: var(--h-bar); }
+/* 空栏的「暂无…」只在真空时画：列表有内容时连占位都不留，免得看不见的字压在列表上 */
+html[data-narrow] .ex-scroll-box:not(.is-none) .ex-none { visibility: hidden; }
+html[data-narrow] .ex-side > .ex-lis { flex: none; }
+html[data-narrow] .ex-live { padding: var(--sp-16) 0; }
+
+/* 栏目头：标题、计数、右上角的键放不下就折行 */
+html[data-narrow] .ex-hd { height: auto; min-height: var(--h-chip); flex-wrap: wrap; row-gap: var(--sp-4); }
+
+/* 限流行：标签和步进器、分段选、音量条放不下一行就折行；音量条自己伸缩 */
+html[data-narrow] .ex-lim { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .ex-ll { flex: 1 1 auto; }
+html[data-narrow] .ex-lim > .k-seg { flex: 1 1 auto; }
+html[data-narrow] .ex-sl { flex: 1 1 120px; width: auto; }
+
+/* 授权玩家的行：名字、标签放不下就折行，名字照旧省略号 */
+html[data-narrow] .ex-pr { height: auto; min-height: var(--h-btn); flex-wrap: wrap; row-gap: var(--sp-2); }
+
+/* 问答记录：头一行（谁、标签、消耗、时间）放不下就折行；命令长了折行而不是横着溢出 */
+html[data-narrow] .ex-rh { flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .ex-cmd { flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .ex-cmd code { white-space: normal; overflow-wrap: anywhere; }
+
+/* 识别测试：输入框独占一行，「填入示例」「识别」两个键均分下面一行 */
+html[data-narrow] .ex-trow { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .ex-trow .ex-in { flex: 1 1 100%; }
+html[data-narrow] .ex-trow .ex-btn-big { flex: 1 1 auto; justify-content: center; }
+
+/* 高级识别那一排两个开关放不下就折行 */
+html[data-narrow] .ex-advrow { flex-wrap: wrap; gap: var(--sp-8) var(--sp-16); }
+
+/* 行里的名字、状态胶囊、主人放不下就折行；副标题（坐标、版本、命令行）整段换行而不是挤成竖条或被切掉 */
+html[data-narrow] .ex-c1 { flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .ex-c2 { flex-wrap: wrap; white-space: normal; row-gap: var(--sp-2); }
+html[data-narrow] .ex-c3 { white-space: normal; }
+
+/* 音源、禁挖区域、模组的行：高度放开，内容多高就多高 */
+html[data-narrow] .ex-src,
+html[data-narrow] .ex-zr { height: auto; min-height: 48px; }
+html[data-narrow] .ex-mr { height: auto; min-height: var(--h-bar); }
+html[data-narrow] .ex-mr.is-sm { min-height: var(--h-field); }
+
+/* 检查清单的行：标签不再写死宽度，值放不下就换行，操作键换到第二行靠右 */
+html[data-narrow] .ex-ck2 { height: auto; min-height: var(--h-btn); flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .ex-ckl { width: auto; }
+html[data-narrow] .ex-ckv { flex: 1 1 auto; flex-wrap: wrap; white-space: normal; }
+html[data-narrow] .ex-host { overflow-wrap: anywhere; white-space: normal; }
+html[data-narrow] .ex-cka { margin-left: auto; }
+
+/* 开始/停止广播那一行：原因在上、键在下铺满，原因长了折行 */
+html[data-narrow] .ex-act { flex-direction: column; align-items: stretch; height: auto; gap: var(--sp-6); }
+html[data-narrow] .ex-why { flex: 1 1 auto; white-space: normal; }
+
+/* 只在悬停才露出的键（禁挖区域的删除键）窄屏里一直显示；芯片的叉把按的范围往外扩一圈 */
+html[data-narrow] .ex-rx { opacity: 1; }
+html[data-narrow] .ex-cx { position: relative; }
+html[data-narrow] .ex-cx::before { content: ""; position: absolute; inset: -6px; }
+
+/* voice_host 浮层：别比屏幕还宽（脚本按浮层实际宽度摆位置，这里只限定宽度） */
+html[data-narrow] .ex-pop { width: min(320px, calc(100vw - var(--sp-16))); }
+
+/* 打开 mods 文件夹只有本机能用、手机上没有意义又占地方，窄屏里不画 */
+html[data-narrow] [data-act="cp-opendir"] { display: none; }

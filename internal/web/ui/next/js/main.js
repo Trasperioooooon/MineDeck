@@ -72,8 +72,8 @@ const pages = document.getElementById("pages");
 mountScale();
 // 云服务器外壳的样式（切换胶囊、框、状态卡）：只在窗口版里用得上，局域网的浏览器不加载
 if (env.isWindow) router.loadStyles(["parts/cloud-shell.css"]).catch(reportError);
-// 云服务器外壳（标题栏切换胶囊、标题栏下面的框与状态卡）：只在本机 Windows 窗口且登记了云服务器时才显示，
-// 否则标题栏和现在完全一样。页面经 ctx.shell.cloud 调它（设置里每行的「连接 / 切换」键）。
+// 云服务器外壳（标题栏切换胶囊、标题栏下面的框与状态卡）：只在本机 Windows 窗口里显示（作者 12-20 定：一台都没登记时
+// 胶囊也在，菜单里是「本机」和「添加云服务器…」），别处标题栏和原来一样。页面经 ctx.shell.cloud 调它（设置里每行的「连接 / 切换」键）。
 // needsWelcome 交进去：本机还没走完首次引导时不出胶囊，走完引导后不用刷新页面就出现（契约 12-19 第 3 条）
 // 引导页（包括同意协议以后的排除项那一页）还开着时也算没走完：那时主路由还没起，胶囊里的「管理云服务器…」会落空（12-19 Codex 审查）
 const cloud = mountCloudShell({ pages, needsWelcome: () => welcomeActive || needsWelcome(appInfo.value) });
@@ -146,7 +146,7 @@ function startApp() {
       { from: "/inst/:name/music", to: p => `/inst/${encodeURIComponent(p.name)}/ext/music` },
       { from: "/inst/:name/mods", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
       { from: "/inst/:name/plugins", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
-      // 旧界面 beta.3 以前的标签编号（旧界面 app.js 的 DETAIL_OLD_TABS 也认）：根地址宽屏分流过来的老书签落到 addons
+      // 旧界面 beta.3 以前的标签编号：老书签落到 addons
       { from: "/inst/:name/res", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
       { from: "/inst/:name/cart", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
       // ---- 阶段 4 结束 ----

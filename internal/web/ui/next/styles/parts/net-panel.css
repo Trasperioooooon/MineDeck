@@ -310,6 +310,35 @@
   margin-top: var(--sp-2);
 }
 
+/* 「直连」那块地址底下那行警告色的字（草图 detail-net.css 的 .vnone.vps，做法说明 12-19 第三节） */
+.np-vnone.np-vps {
+  color: var(--warning-text);
+}
+
+.np-vnone.np-vps > span {
+  cursor: default;
+}
+
+/* Linux 无界面版没取到公网地址时，局域网那块底下那行淡字（「设置 → 内网穿透」能点，做法说明 12-19 第二节） */
+.np-pubhint {
+  position: absolute;
+  left: var(--sp-20);
+  right: var(--sp-20);
+  bottom: var(--sp-20);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--faint);
+}
+
+/* 有这行淡字时，「未检测到虚拟局域网」那行往上让一行，免得压在一起 */
+.np-lanp.has-pubhint .np-vnone {
+  bottom: calc(var(--sp-20) + var(--lh-small) + var(--sp-4));
+}
+
 /* 自建 frps 面板状态 */
 .np-frpp .np-lbody > * {
   transition: opacity var(--dur-state) var(--ease-std);
@@ -937,3 +966,91 @@
   font-size: var(--fs-label);
   color: var(--faint);
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 整页自己滚，面板里所有限高的块放开（flex: 1; min-height: 0 一律收掉，内容多长就多长）。
+   联机方式三张卡并排改成一栏往下排：选中框由脚本按横向定位，折成多排后会错位，
+   窄屏里藏掉滑块、改用卡片自己的底色加描边表示选中（同新建向导玩法卡的办法）。
+   局域网与自建 frps 左右分栏改上下；节点卡片一列（平板竖着自动两列）；
+   筛选片放进横着滑的条；顶栏放不下就折行，搜索框独占一行 */
+
+html[data-narrow] .np-root,
+html[data-narrow] .np-vdet { flex: none; }
+
+/* 联机方式卡：三张并排改一栏往下排，每张占一行 */
+html[data-narrow] .np-vias { grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .np-vslot,
+html[data-narrow] .np-vcard { grid-column: 1; }
+html[data-narrow] .np-vslot-1,
+html[data-narrow] .np-vcard-1 { grid-row: 1; }
+html[data-narrow] .np-vslot-2,
+html[data-narrow] .np-vcard-2 { grid-row: 2; }
+html[data-narrow] .np-vslot-3,
+html[data-narrow] .np-vcard-3 { grid-row: 3; }
+html[data-narrow] .np-vhl { display: none; }
+html[data-narrow] .np-vcard.is-on { background: var(--accent-subtle); box-shadow: var(--ring-selected); }
+
+/* 局域网 / 自建 frps：左右分栏改上下排；面板不再定高 */
+html[data-narrow] .np-lan-split { flex: none; flex-direction: column; }
+html[data-narrow] .np-lanp,
+html[data-narrow] .np-lbody { flex: none; }
+/* 头一行放不下就折行；开关那整块不许被挤（标签挤成竖条就没法看了） */
+html[data-narrow] .np-lh { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .np-lh .k-sw-row { flex: none; max-width: 100%; }
+/* 大地址是给人照着填的：放不下就在里面断开，整串都看得到，不用省略号 */
+html[data-narrow] .np-bigaddr-mono { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+
+/* 块底下绝对定位的两行淡字改回文档流：面板不再定高，压在底边会盖住上面的内容；
+   检测到虚拟局域网时那行藏起来，不占位 */
+html[data-narrow] .np-vnone,
+html[data-narrow] .np-pubhint { position: static; }
+html[data-narrow] .np-vnone.is-gone { display: none; }
+
+/* 虚拟局域网列表不限高，跟着整页滚；一行放不下地址就折行，名字和地址都可以省略号 */
+html[data-narrow] .np-vlan,
+html[data-narrow] .np-vwrap { flex: none; max-height: none; }
+html[data-narrow] .np-netrow { flex-wrap: wrap; height: auto; min-height: var(--h-pill); row-gap: var(--sp-2); padding: var(--sp-2) 0; }
+html[data-narrow] .np-netrow-name { width: auto; flex: 0 1 auto; }
+html[data-narrow] .np-netrow-addr { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* 自建 frps：端口框和报错放不下就折行，报错独占一行；服务端那行地址太长允许断开；保存键铺满一行 */
+html[data-narrow] .np-frps-sec { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .np-fmsg:not(:empty) { flex: 1 1 100%; white-space: normal; }
+html[data-narrow] .np-fsrv { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .np-fsrv > span { min-width: 0; overflow-wrap: anywhere; }
+html[data-narrow] .np-frps-foot { flex-wrap: wrap; }
+html[data-narrow] .np-frps-foot .k-btn { flex: 1 1 auto; }
+
+/* 平台未连接 / 授权：整块不限高；提示虚线框不再撑满剩余高度，留一个像样的高 */
+html[data-narrow] .np-auth-wrap { flex: none; }
+html[data-narrow] .np-keyb { max-width: none; }
+html[data-narrow] .np-nph { flex: none; min-height: var(--h-head); }
+
+/* 连上平台以后：整块不限高；顶栏折行——搜索框独占一行，报错独占一行（空着时不占行） */
+html[data-narrow] .np-panel,
+html[data-narrow] .np-nbody { flex: none; }
+html[data-narrow] .np-nbar { flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .np-nsearch { order: 1; flex: 1 1 100%; width: auto; }
+html[data-narrow] .np-nmsg { order: 2; flex: 1 1 100%; white-space: normal; }
+html[data-narrow] .np-nmsg:empty { display: none; }
+
+/* 筛选片放进横着滑的条（片本身不许被挤扁）；勾选键和「公开招人」开关折到下面一行；
+   勾选键原来 26 高，手指按不到，增到和小图标键一样高 */
+html[data-narrow] .np-nfil { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .np-nfils { flex: 1 1 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+html[data-narrow] .np-nf { flex: none; }
+html[data-narrow] .np-nfil-sp { display: none; }
+html[data-narrow] .np-ck { height: var(--h-chip); }
+
+/* 节点列表不限高，跟着整页滚；卡片一列（平板竖着时自动两列），高随内容；
+   分组标题放不下就折行；卡片底下那排标签放不下就折行（原来 overflow: hidden 会裁掉） */
+html[data-narrow] .np-nwrap { flex: none; max-height: none; }
+html[data-narrow] .np-ngh { flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .np-ncards { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+html[data-narrow] .np-nd { height: auto; }
+html[data-narrow] .np-nd-r3 { flex-wrap: wrap; row-gap: var(--sp-4); overflow: visible; }
+
+/* 已有隧道的行：一行放不下就折行，节点和本地端口那句换到下面靠右，允许自己再折 */
+html[data-narrow] .np-trow { flex-wrap: wrap; height: auto; min-height: var(--h-nav); row-gap: var(--sp-2); padding-top: var(--sp-6); padding-bottom: var(--sp-6); }
+html[data-narrow] .np-trow-sp { display: none; }
+html[data-narrow] .np-trow-meta { margin-left: auto; white-space: normal; text-align: right; }

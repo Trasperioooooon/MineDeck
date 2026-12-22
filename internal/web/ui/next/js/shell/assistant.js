@@ -36,7 +36,7 @@ const MIN_W = 320;
 const MAX_W = 720;
 const DEF_W = 440;
 
-const AI_GUARANTEE_TIP = "AI 助手会先查看配置、日志与报错再给建议；所有修改都会先生成确认卡片，由你确认后才执行。\n发给 AI 前会自动替换路径用户名、局域网 IP、密钥与密码。";
+const AI_GUARANTEE_TIP = "待装项目的增减直接暂存并记录。清空清单、安装和其他写操作须由你确认，危险操作还需额外确认。\n发给 AI 前会自动替换路径用户名、局域网 IP、密钥与密码。";
 
 const PRESET_LABEL = {
   claude: "Claude",
@@ -147,9 +147,10 @@ export function mountAssistant(shell) {
   }, resizeHandle, headEl, extEl, mainEl);
   drawer.style.width = `${state.width}px`;
   root.appendChild(drawer);
-  // 抽屉里链到设置页的链接：跳过去的同时收起抽屉，不然会盖住设置页右栏
+  // 抽屉里链到设置页的链接：跳过去的同时收起抽屉，不然会盖住设置页右栏。窄屏抽屉铺满整屏，跳到哪一页都收
   drawer.addEventListener("click", e => {
-    if (e.target instanceof Element && e.target.closest('a[href^="#/settings"]')) closeAssistant();
+    const link = e.target instanceof Element && e.target.closest('a[href^="#/"]');
+    if (link && (env.isNarrow || link.getAttribute("href").startsWith("#/settings"))) closeAssistant();
   });
   document.body.appendChild(root);
 
@@ -286,6 +287,15 @@ export function mountAssistant(shell) {
       await api.post(`/api/ops/proposals/${encodeURIComponent(pid)}/reject`, { reason: reason || "" });
     } catch (e) {
       toastErr("拒绝操作失败", e);
+    }
+  }
+
+  async function decideGuide(sessionId, id, decision) {
+    if (state.curId !== sessionId) return;
+    try {
+      await api.post(`/api/assistant/sessions/${encodeURIComponent(sessionId)}/guide`, { id, decision });
+    } catch (e) {
+      toastErr("提交手动操作结果失败", e);
     }
   }
 
@@ -1020,13 +1030,18 @@ export function mountAssistant(shell) {
     }
   }
 
+  function itemHandlers() {
+    return { session: state.cur, onSent: openSentPreview, onConfirm: confirmProposal, onReject: rejectProposal,
+      onDecideRead: decideFileRead, onDecideGuide: decideGuide };
+  }
+
   function renderItemNode(it) {
     if (it.kind === "user") {
       return renderUserItem(it, { onSent: openSentPreview, onReuse: reuseWithdrawn });
     }
     if (it.kind === "notice") return renderNoticeItem(it);
     const el = h("div", { class: "as-a", "data-item": it.id });
-    syncAsstItem(el, it, { session: state.cur, onSent: openSentPreview, onConfirm: confirmProposal, onReject: rejectProposal, onDecideRead: decideFileRead });
+    syncAsstItem(el, it, itemHandlers());
     return el;
   }
 
@@ -1036,7 +1051,7 @@ export function mountAssistant(shell) {
     msgsEl.querySelector(".as-gt")?.remove();
     const existing = msgsEl.querySelector(`:scope > [data-item="${CSS.escape(it.id)}"]`);
     if (existing && it.kind === "assistant") {
-      syncAsstItem(existing, it, { session: state.cur, onSent: openSentPreview, onConfirm: confirmProposal, onReject: rejectProposal, onDecideRead: decideFileRead });
+      syncAsstItem(existing, it, itemHandlers());
     } else if (existing) {
       existing.replaceWith(renderItemNode(it));
     } else {
@@ -1122,6 +1137,10 @@ export function mountAssistant(shell) {
 
     if (retryText) addLine("spinner", retryText, { warn: true });
 
+    if (s.adviceOnly && !s.stale) {
+      addLine("info", "当前模型只能提供建议，可在「设置 → AI」更换模型。");
+    }
+
     if (s.stale) {
       addLine("warn", s.stale, {
         warn: true,
@@ -1135,9 +1154,13 @@ export function mountAssistant(shell) {
     }
 
     if (s.waiting) {
+      const hasGuide = (s.items || []).some(it =>
+        (it.tools || []).some(t => t.status === "pending" && t.proposal?.kind === "guide"));
       const hasReadPending = (s.items || []).some(it =>
         (it.tools || []).some(t => t.status === "pending" && t.proposal && t.proposal.kind === "read"));
-      addLine("clock", hasReadPending
+      addLine("clock", hasGuide
+        ? "手动操作后请回到此处反馈；发送新消息将取消未处理的卡片"
+        : hasReadPending
         ? "有读取文件或操作请求待确认；直接发新消息会让未处理的卡片作废"
         : "有操作卡片待确认；直接发新消息会让未确认的卡片作废", { warn: true });
     }
