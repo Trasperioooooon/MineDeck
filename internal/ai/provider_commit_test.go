@@ -155,7 +155,7 @@ func TestProviderSwitchAllOrNothing(t *testing.T) {
 // 以前先删旧 Key、再存新 Key 时才失败，那时旧 Key 已经读不出来、放不回去，就真没了。
 func TestSaveKeyWhileKeyStoreUnusableKeepsOldKey(t *testing.T) {
 	keys := &memKeys{m: map[string]string{}}
-	s := NewService(Options{Dir: t.TempDir(), Keys: keys})
+	s := NewService(Options{Dir: t.TempDir(), Keys: keys, HTTP: (&noDial{}).client()})
 	if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek"), Model: strp("m"), Key: strp(commitOldKey)}); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestSaveKeyWhileKeyStoreUnusableKeepsOldKey(t *testing.T) {
 // 旧 Key 真的解不开（换了电脑、主密钥没了）时，重新填写照样存得进去；上一条里的停下只管「一时读不了」。
 func TestRefillUnreadableKey(t *testing.T) {
 	keys := &memKeys{m: map[string]string{}}
-	s := NewService(Options{Dir: t.TempDir(), Keys: keys})
+	s := NewService(Options{Dir: t.TempDir(), Keys: keys, HTTP: (&noDial{}).client()})
 	if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek"), Model: strp("m"), Key: strp(commitOldKey)}); err != nil {
 		t.Fatal(err)
 	}
