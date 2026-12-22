@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["interface", "tour", "onboarding", "sidebar", "shortcuts", "themes", "tabs", "AI assistant"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -47,9 +47,9 @@ Tabs dynamically match the server core:
 6. **「设置」** (Instance Settings): **「常用」** (78 common `server.properties` fields across 7 groups), **「启动与内存」** (RAM & Java), and **「全部配置」**. Proxies have no `server.properties`; they show **「启动与内存」** and **「代理配置」** (main proxy files and one level of plugin text, backed up before save).
 7. **「扩展」** (Extensions): Appears when supported by core/version, housing **「游戏内 AI」**, **「AI 伙伴」**, and **「音乐共享」**.
 
-## Titlebar AI assistant & custom styling {#appearance}
+## AI assistant & custom styling {#appearance}
 
-- Click **「AI 助手」** on the top-right titlebar whenever you want log diagnostics or chat-driven configuration proposals (with resizable width from `320px` to `720px`). When external MCP tools queue write proposals, an indicator dot highlights this button.
+- Click **「AI 助手」** (AI Assistant) in the bottom navigation whenever you want log diagnostics or chat-driven configuration proposals (the panel width can be dragged from `320px` to `720px`). When the assistant or an external AI tool has actions waiting for your confirmation, this button shows an indicator.
 - Under Settings → Appearance (**「设置 → 外观」**), each device remembers its own Light / Dark / System mode, **7 color schemes** (Block default, Fluent, GitHub, Graphite, Nord, Catppuccin, Solarized), and **8 accent colors**.
 - Drop custom background image files into a `bg\` folder next to `MineDeck.exe` to use them as the interface backdrop.
 
