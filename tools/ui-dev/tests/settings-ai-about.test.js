@@ -846,10 +846,10 @@ module.exports = {
     await page.click(".sap-more");
     await page.click('.k-menu .k-menu-it:has-text("更换模型")');
     await presetSearch.waitFor();
-    await presetSearch.fill("v4-pr");
+    await presetSearch.fill("v4-fl");
     await presetSearch.press("Enter");
     await page.waitForSelector(".aic-dlg", { state: "detached" });
-    t.eq((await aiState(t)).profiles[0].model, "deepseek-v4-pro", "半个名字回车应选列表里对得上的第一个");
+    t.eq((await aiState(t)).profiles[0].model, "deepseek-v4-flash", "半个名字回车应选列表里对得上的第一个");
   },
 
   "连接弹窗：请求期间锁住内容区与返回键，连点自定义模型只存一次，不填 Key 也可新建": async t => {
