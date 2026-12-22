@@ -2,7 +2,7 @@
 // 每页两种手机都量（checkPage 连滚到底一起量）；向导选玩法、选核心、选版本后一路点「下一步」走到第四步并点
 // 「创建服务器」，每一步都量一遍；四条导入路各走到有内容的步骤量一遍；局域网设备上做不了的看它灰着、点了说得出原因。
 "use strict";
-const { PHONES, LANDSCAPE, openNarrow, audit, checkPage } = require("./narrow");
+const { PHONES, LANDSCAPE, openNarrow, fakeKeyboard, audit, checkPage } = require("./narrow");
 
 const rects = (page, sel) => page.$$eval(sel, els => els.map(el => {
   const r = el.getBoundingClientRect();
@@ -70,6 +70,23 @@ module.exports = {
       await page.tap("#wnav .wbtn-next");
       await t.until(() => page.evaluate(() => location.hash.startsWith("#/task/")), "点「创建服务器」进任务页" + where);
     }
+  },
+
+  "窄屏·新建向导：键盘弹出时「上一步」「下一步」不收，滚到底时最后的内容停在它们上面，点得到": async t => {
+    const page = await openNarrow(t, "#/new", { setup: fakeKeyboard });
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.tap(".s3-vfind-in");
+    await page.evaluate(() => window.__setKb(320));
+    await t.until(() => page.evaluate(() => document.documentElement.hasAttribute("data-kb")), "认出键盘开着");
+    await page.$eval("#pages > .pg:not([inert])", el => { el.scrollTop = el.scrollHeight; });
+    const m = await page.evaluate(() => {
+      const pg = document.querySelector("#pages > .pg:not([inert])");
+      const nav = document.querySelector("#wnav .wnav-in").getBoundingClientRect();
+      return { end: Math.round(pg.getBoundingClientRect().bottom - parseFloat(getComputedStyle(pg).paddingBottom)), top: Math.round(nav.top), bottom: Math.round(nav.bottom) };
+    });
+    t.ok(m.bottom <= 812 - 320, "底栏在键盘上面：" + JSON.stringify(m));
+    t.ok(m.end <= m.top, "页面的内容到底栏为止，不伸到它下面：" + JSON.stringify(m));
+    t.eq(await audit(page, { atEnd: true }), [], "滚到底以后没有点不到的");
   },
 
   "窄屏·四条导入路第一步：两种手机上都排得下": async t => {
