@@ -264,7 +264,7 @@ func newFixtureWith(t *testing.T, comps Companions) *fixture {
 	svc := ai.NewService(ai.Options{Dir: filepath.Join(dir, "ai"), Keys: memKeys{}, HTTP: f.ai.srv.Client(), PriceURL: f.ai.srv.URL + "/prices.json"})
 	p := func(s string) *string { return &s }
 	proto := ai.OpenAI
-	if err := svc.SetProvider(ai.ProviderPatch{Preset: p("custom"), Protocol: &proto, BaseURL: p(f.ai.srv.URL + "/v1"), Model: p("test-model")}); err != nil {
+	if _, err := svc.SaveProfile(ai.ProfilePatch{Activate: true, Preset: p("custom"), Protocol: &proto, BaseURL: p(f.ai.srv.URL + "/v1"), Model: p("test-model")}); err != nil {
 		t.Fatal(err)
 	}
 	f.svc = svc

@@ -29,7 +29,7 @@ import (
 
 // troubleshootOps 排错用的读操作（设计文档 §5.2、§5.3）：控制台、日志文件、崩溃报告、本地规则排错。
 func (c *cat) troubleshootOps() {
-	c.reg.Register(assistant.DiagnosticPackOp(c.reg, NewRedactor(c.Token)))
+	c.reg.Register(assistant.DiagnosticPackOp(c.reg, NewRedactor(c.Token, c.AI)))
 	c.reg.Register(assistant.GuideOp(func(name string) bool {
 		if c.Mgr == nil {
 			return false

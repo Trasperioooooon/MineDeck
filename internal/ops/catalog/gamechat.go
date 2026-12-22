@@ -29,7 +29,7 @@ import (
 // 脱敏和应用内助手共用一套（NewRedactor）。comps 是 AI 伙伴（第七阶段，可以为 nil）。
 // 不起任何后台任务：有人触发了才为那个实例起处理的协程。
 func NewGameChat(mgr *inst.Manager, reg *ops.Registry, aiSvc *ai.Service, token string, comps chatai.Companions) *chatai.Service {
-	gc := chatai.New(chatai.Options{Backend: gameBackend{mgr}, AI: aiSvc, Ops: reg, Redact: NewRedactor(token), Companions: comps})
+	gc := chatai.New(chatai.Options{Backend: gameBackend{mgr}, AI: aiSvc, Ops: reg, Redact: NewRedactor(token, aiSvc), Companions: comps})
 	mgr.SetLineHook(gc.OnLine)
 	return gc
 }

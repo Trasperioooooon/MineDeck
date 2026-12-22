@@ -247,7 +247,7 @@ func main() {
 	env.InitCloud()
 	reg := catalog.New(env)
 	asst := catalog.NewAssistant(reg, aiSvc, tok)
-	mcpSvc := catalog.NewMCP(reg, tok)
+	mcpSvc := catalog.NewMCP(reg, tok, aiSvc)
 	handler := web.New(mgr, tun, reg, asst, web.WithMCP(mcpSvc))
 
 	go func() {

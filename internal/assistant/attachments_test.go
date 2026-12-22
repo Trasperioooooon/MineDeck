@@ -362,7 +362,7 @@ func TestStaleWhenModelLosesVision(t *testing.T) {
 	plain := f.open(local)
 
 	m := "text-only-model"
-	if err := f.svc.SetProvider(ai.ProviderPatch{Model: &m}); err != nil {
+	if _, err := f.svc.SaveProfile(ai.ProfilePatch{ID: f.svc.View().Active, Model: &m}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.svc.RefreshPrices(context.Background()); err != nil {

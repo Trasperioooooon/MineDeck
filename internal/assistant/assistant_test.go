@@ -488,8 +488,7 @@ func TestLANAndDisabled(t *testing.T) {
 		t.Error("本机不受开关影响")
 	}
 	// 停用 AI：都不能用；会话标成不能接着用
-	p0 := ""
-	if err := f.svc.SetProvider(ai.ProviderPatch{Preset: &p0}); err != nil {
+	if _, err := f.svc.RemoveProfile(f.svc.View().Active, nil); err != nil {
 		t.Fatal(err)
 	}
 	if st := f.as.Status(local); st.Enabled || st.Allowed {
@@ -543,7 +542,7 @@ func TestStaleAndQuota(t *testing.T) {
 	f := newFixture(t)
 	id := f.open(local)
 	m := "other-model"
-	if err := f.svc.SetProvider(ai.ProviderPatch{Model: &m}); err != nil {
+	if _, err := f.svc.SaveProfile(ai.ProfilePatch{ID: f.svc.View().Active, Model: &m}); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := f.as.Get(local, id); v.Stale != "" {
@@ -563,7 +562,7 @@ func TestStaleAndQuota(t *testing.T) {
 	}
 	_ = f.svc.SetQuota(map[ai.Feature]int64{ai.FeatAssistant: 0})
 	u := f.ai.srv.URL + "/v2"
-	if err := f.svc.SetProvider(ai.ProviderPatch{BaseURL: &u}); err != nil {
+	if _, err := f.svc.SaveProfile(ai.ProfilePatch{ID: f.svc.View().Active, BaseURL: &u}); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := f.as.Get(local, id); v.Stale == "" {

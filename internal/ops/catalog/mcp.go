@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 
+	"minedeck/internal/ai"
 	"minedeck/internal/app"
 	"minedeck/internal/mcp"
 	"minedeck/internal/ops"
@@ -14,9 +15,9 @@ import (
 // 访问令牌：原样出现在要交给外部 AI 的内容里就换成 ***。
 //
 // 同时登记 MCP 接口的设置操作（mcp.*，都是仅人工；修改类的仅本机）：要用到 MCP 服务本身，所以不在 New 里登记。
-func NewMCP(reg *ops.Registry, token string) *mcp.Service {
+func NewMCP(reg *ops.Registry, token string, services ...*ai.Service) *mcp.Service {
 	exe, _ := os.Executable()
-	svc := mcp.New(mcp.Options{Ops: reg, Dir: mcp.DataDir(app.Base), Keys: app.Secrets(), Redact: NewRedactor(token),
+	svc := mcp.New(mcp.Options{Ops: reg, Dir: mcp.DataDir(app.Base), Keys: app.Secrets(), Redact: NewRedactor(token, services...),
 		Version: app.Version, Exe: exe})
 	mcpOps(reg, svc)
 	return svc

@@ -9,8 +9,16 @@ func (s *Server) handleAISettings(w http.ResponseWriter, r *http.Request) {
 	s.do(w, r, "ai.settings.get", nil)
 }
 
-func (s *Server) handleAIProvider(w http.ResponseWriter, r *http.Request) {
-	s.do(w, r, "ai.provider.set", bodyArgs(r))
+func (s *Server) handleAIProfileSave(w http.ResponseWriter, r *http.Request) {
+	s.do(w, r, "ai.profile.save", bodyArgs(r))
+}
+
+func (s *Server) handleAIProfileUse(w http.ResponseWriter, r *http.Request) {
+	s.do(w, r, "ai.profile.use", args(map[string]any{"id": r.PathValue("id")}))
+}
+
+func (s *Server) handleAIProfileRemove(w http.ResponseWriter, r *http.Request) {
+	s.do(w, r, "ai.profile.remove", args(map[string]any{"id": r.PathValue("id")}))
 }
 
 func (s *Server) handleAIModels(w http.ResponseWriter, r *http.Request) {
@@ -18,7 +26,7 @@ func (s *Server) handleAIModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAITest(w http.ResponseWriter, r *http.Request) {
-	s.do(w, r, "ai.test", nil)
+	s.do(w, r, "ai.test", bodyArgs(r))
 }
 
 func (s *Server) handleAIQuota(w http.ResponseWriter, r *http.Request) {

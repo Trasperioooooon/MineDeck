@@ -152,16 +152,27 @@ type Result struct {
 	Attempts  []Attempt  `json:"attempts,omitempty"` // Claude 服务端回退时每次尝试的模型和用量；没有回退时为空
 	Partial   bool       `json:"partial,omitempty"`  // 不完整（出错时返回的）
 
-	proto Protocol
-	msg   json.RawMessage // 要追加进历史的原生消息
-	calls []string        // 要交回结果的工具调用编号
+	source Current // 请求发起时的配置，仅用于记账，不存入历史
+	proto  Protocol
+	msg    json.RawMessage // 要追加进历史的原生消息
+	calls  []string        // 要交回结果的工具调用编号
+}
+
+// ListPrice 公开价格中的每百万 token 单价。
+type ListPrice struct {
+	Input    float64 `json:"input"`
+	Output   float64 `json:"output"`
+	Currency string  `json:"currency"`
 }
 
 // Model 模型列表里的一项。
 type Model struct {
-	ID        string `json:"id"`
-	Name      string `json:"name,omitempty"`
-	MaxOutput int    `json:"maxOutput,omitempty"` // 输出上限（Claude 的模型列表会给）
+	Tools     *bool      `json:"tools"`
+	Vision    *bool      `json:"vision"`
+	Price     *ListPrice `json:"price"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name,omitempty"`
+	MaxOutput int        `json:"maxOutput,omitempty"` // 输出上限（Claude 的模型列表会给）
 }
 
 // ---------- 错误 ----------
@@ -319,7 +330,7 @@ var keyLike = regexp.MustCompile(`\b(?:sk|tp|ttp|ak)-[A-Za-z0-9_\-]{8,}`)
 
 // scrub 把错误信息里的 Key 换成 ***（有的服务商会在报错里回显 Key）。
 func scrub(s, key string) string {
-	if len(key) >= 6 {
+	if key != "" {
 		s = strings.ReplaceAll(s, key, "***")
 	}
 	return keyLike.ReplaceAllString(s, "***")
