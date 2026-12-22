@@ -208,6 +208,12 @@ export function mount(ctx) {
     return (p && p.echo) || "auto";
   }
 
+  // 换了服务商或网站，又没填新 Key：保存会清掉旧 Key，要先问。读不出来的也算有旧 Key：钥匙串锁着时后端只说「解不开」，
+  // 用户解了锁、没刷新这一页再点保存，那把其实还是好的。
+  function dropsOldKey(p) {
+    return (st.keySet || st.keyBroken) && keyGone() && !st.cur.key.trim() && !(p && p.noKey);
+  }
+
   function keyGone() {
     if (!st.saved.preset) return false;
     return st.cur.preset !== st.saved.preset || !siteOf(st.cur.baseUrl) || siteOf(st.cur.baseUrl) !== siteOf(st.saved.baseUrl);
@@ -907,7 +913,7 @@ export function mount(ctx) {
   function paintBar() {
     savebar.update();
     const p = presetOf();
-    const willClear = st.keySet && keyGone() && !st.cur.key.trim() && !(p && p.noKey) && !!st.cur.preset;
+    const willClear = dropsOldKey(p) && !!st.cur.preset;
     if (willClear) {
       const tip = st.cur.preset !== st.saved.preset
         ? "已更换服务商：保存后原有 API Key 将被清除（不会发送至新地址），需重新填写；也可先在上方填入新 API Key 后保存。"
@@ -1159,7 +1165,7 @@ export function mount(ctx) {
 
     const p = presetOf();
     const typedKey = st.cur.key.trim();
-    if (st.keySet && keyGone() && !typedKey && !(p && p.noKey)) {
+    if (dropsOldKey(p)) {
       closeModelsPop();
       closeMenu({ instant: true });
       const ans = await confirm({

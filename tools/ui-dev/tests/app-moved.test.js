@@ -294,6 +294,30 @@ module.exports = {
     t.eq(tests.length, 0, "有未保存修改时不应发 /api/ai/test");
   },
 
+  "设置→AI：存着的 Key 读不出来（钥匙串锁着）时换到别的网站，保存也要先问；解锁后不刷新这一页再点保存也一样": async t => {
+    await t.state({ ai: { reset: true, preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-locked", keyBroken: true } });
+    const page = await t.open("#/settings/ai");
+    await page.waitForSelector(".sai");
+    const puts = [];
+    page.on("request", r => { if (r.method() === "PUT" && new URL(r.url()).pathname === "/api/ai/provider") puts.push(1); });
+    const dlg = ".k-mask:not(.is-leave) .k-dlg";
+
+    await page.fill('input[data-in="baseUrl"]', "https://api.example.com/v1");
+    await t.until(async () => ((await page.locator(".k-sbar").textContent()) || "").includes("保存将清除旧 API Key"), "保存条应提示将清除旧 Key");
+    t.mock.state.ai.keyBroken = false; // 用户这时解了锁：Key 其实是好的，页面还不知道
+    await page.click(".k-sbar-save");
+    await page.waitForSelector(dlg);
+    t.ok(((await page.locator(dlg).textContent()) || "").includes("清除旧 API Key"), "应弹清除旧 Key 的确认框");
+    await page.click(dlg + ' [data-key="cancel"]');
+    await page.waitForSelector(".k-mask", { state: "detached" });
+    t.eq([puts.length, t.mock.state.ai.key], [0, "sk-locked"], "取消以后不发保存请求，旧 Key 不动");
+
+    await page.click(".k-sbar-save");
+    await page.waitForSelector(dlg);
+    await page.click(dlg + ' [data-key="ok"]');
+    await t.until(() => puts.length === 1 && t.mock.state.ai.key === "", "确认以后才保存，旧 Key 清掉");
+  },
+
   // ===== 设置 → AI 局域网助手开关（部分覆盖 L1502 的差口）=====
 
   "设置→AI：拨动「局域网可用 AI 助手」开关即时发 PUT /api/ai/assistant，关掉传 lan: false、打开传 lan: true": async t => {
