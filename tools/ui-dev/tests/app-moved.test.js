@@ -218,7 +218,8 @@ module.exports = {
     });
     const sw = page.locator('.sau-sw [role="switch"]');
     await t.until(() => sw.isVisible(), "应找到局域网助手开关");
-    t.eq(await sw.getAttribute("aria-checked"), "true", "初始应是开着的（asst.lan=true）");
+    // 开关先画出来、设置后读回，读回之前是关着的样子
+    await t.until(async () => (await sw.getAttribute("aria-checked")) === "true", "初始应是开着的（asst.lan=true）");
     await sw.click();
     await t.until(() => puts.length === 1, "关掉应即时发请求");
     t.eq(puts[0], { lan: false }, "关掉传 lan: false");
