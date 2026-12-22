@@ -42,17 +42,19 @@ module.exports = {
     const page = await t.open("#/settings/ai");
     await page.waitForSelector(".sap-row");
 
-    // 列表行：行菜单里「测试连接」，结论按 toolCapability 分三种说
-    const results = [
-      { ok: true, toolCapability: "multi", tools: "yes", latencyMs: 820 },
-      { ok: true, toolCapability: "single", tools: "yes", latencyMs: 820 },
-      { ok: true, toolCapability: "none", tools: "no", latencyMs: 820 },
+    // 列表行：行菜单里「测试连接」，结论按真实后端行为区分 multi / single（ok: false + hint）/ none
+    const cases = [
+      { res: { ok: true, toolCapability: "multi", tools: "yes", latencyMs: 820 }, expected: "支持连续调用工具", isErr: false },
+      { res: { ok: false, toolCapability: "single", tools: "yes", rounds: 2, hint: "工具结果交回之后被拒：多半是思考内容没有原样传回", error: "工具结果交回后的第二轮失败：HTTP 400" }, expected: "工具结果交回之后被拒", isErr: true },
+      { res: { ok: true, toolCapability: "none", tools: "no", latencyMs: 820 }, expected: "只能提供建议", isErr: false },
     ];
-    await page.route("**/api/ai/test", route => route.fulfill({ json: { ok: true, data: results.shift() } }));
-    for (const expected of ["支持连续调用工具", "第二轮失败", "只能提供建议"]) {
+    await page.route("**/api/ai/test", route => route.fulfill({ json: { ok: true, data: cases[0].res } }));
+    for (const c of [...cases]) {
       await page.click('.sap-row[data-id="a"] .sap-more');
       await page.click('.k-menu .k-menu-it:has-text("测试连接")');
-      await t.until(async () => (await page.locator('.sap-row[data-id="a"] .sap-ts').innerText()).includes(expected), `行上应显示${expected}`);
+      await t.until(async () => (await page.locator('.sap-row[data-id="a"] .sap-ts').innerText()).includes(c.expected), `行上应显示${c.expected}`);
+      t.eq(await page.locator('.sap-row[data-id="a"] .sap-ts').evaluate(el => el.classList.contains("is-err")), c.isErr, `${c.expected} 的错误样式`);
+      cases.shift();
       await page.waitForTimeout(3600); // 结论停留 3.5 秒后清掉，等下一轮
     }
     await page.unroute("**/api/ai/test");
@@ -89,6 +91,8 @@ module.exports = {
     await t.until(() => !!heldTest, "第一次测试已经发出");
     await page.click('.aic-dlg .k-dlg-head-act button[aria-label="关闭"]'); // busy 也能关（叉键不由 openModal 拦）
     await page.waitForSelector(".aic-dlg", { state: "detached" });
+    // PUT 成功即通知外层更新列表，不用等测试通过
+    await t.until(async () => (await page.locator(".sap-row").count()) === 1, "中途关掉弹窗后已存的第一家应立刻出现在列表中");
 
     // 重新点连接，走完另一家（第一次尝试已经存下一份、没启用，所以连完是两行）
     await openConnect(t, page, "通义千问");
@@ -210,22 +214,36 @@ module.exports = {
     t.eq(s.data.active, s.data.profiles[0].id, "重试成功后启用");
   },
 
-  // 新增：测试没过时，原来使用中的那家不变
+  // 新增：测试没过时，原来使用中的那家不变；存过即同步外层列表，再连同一家不撞 409
   "测试没过时原来使用中的那家不变，新连的那家保留在列表中但不启用": async t => {
     await t.state({ ai: { profiles: [DEEPSEEK], active: "a" } });
     const page = await t.open("#/settings/ai");
     await page.waitForSelector(".sap-row");
-    await page.route("**/api/ai/test", route => route.fulfill({ json: { ok: true, data: { ok: false, hint: "Key 不对或已失效", error: "401" } } }));
+    let failTest = true;
+    await page.route("**/api/ai/test", route => (failTest
+      ? route.fulfill({ json: { ok: true, data: { ok: false, hint: "Key 不对或已失效", error: "401" } } })
+      : route.continue()));
     await openConnect(t, page, "通义千问");
     await submitKey(t, page, "sk-qwen-bad");
     await page.click('.aic-dlg .aic-r-mono:has-text("qwen-plus")');
     await t.until(async () => (await page.locator(".aic-err").count()) === 1, "新连接测试失败就地报错");
     await page.keyboard.press("Escape");
     await page.waitForSelector(".aic-dlg", { state: "detached" });
+    // 未刷新页面时外层列表应立刻反映刚保存的那家，再从「连接服务商」点进去标「已连接」且不撞 409
+    await t.until(async () => (await page.locator(".sap-row").count()) === 2, "测试失败关掉弹窗后外层列表应立即更新为两行");
     const s = await (await fetch(t.url("/api/ai/settings"))).json();
     t.eq(s.data.active, "a", "使用中的仍是原来那家");
     t.eq(s.data.profiles.length, 2, "新连的那家保留在列表中");
     t.eq(s.data.profiles.find(p => p.preset === "qwen").id === s.data.active, false, "新连的没有被启用");
+
+    failTest = false;
+    await page.click(".sap-add");
+    await page.waitForSelector(".aic-dlg .aic-r");
+    t.ok((await page.locator('.aic-dlg .aic-r:has-text("通义千问")').innerText()).includes("已连接"), "再打开列表时通义千问已标「已连接」");
+    await page.click('.aic-dlg .aic-r:has-text("通义千问")');
+    await submitKey(t, page, "sk-qwen-ok");
+    await pickModel(t, page, "qwen-plus");
+    await t.until(async () => (await page.locator('.sap-row .sap-us').count()) === 1 && (await page.locator(".sap-row").count()) === 2, "再连同一家应平滑更新并启用，不撞 409");
   },
 
   // 新增：MiMo 粘贴 tp- 开头的 Key 自动换接入点
@@ -290,11 +308,62 @@ module.exports = {
     await t.until(async () => (await page.locator('.sap-row[data-id="b"] .sap-us').count()) === 1, "下一家显示使用中");
   },
 
-  // 旧大用例拆出的「每日额度校验」迁移到用量页：就地改、改完即存，负数拦下
+  // 旧大用例拆出的「每日额度校验」迁移到用量页：就地改、改完即存，负数拦下；精确值不悄悄改写；悬停含本月用量
   "用量页：每日上限点数字就地改、改完即存，负数就地拦下": async t => {
-    await t.state({ ai: { profiles: [DEEPSEEK], active: "a" } });
+    await t.state({
+      ai: {
+        reset: true,
+        profiles: [DEEPSEEK],
+        active: "a",
+        quota: { assistant: 12345, gamechat: 300 },
+        today: {
+          assistant: { requests: 12, tokens: 123456, cost: { USD: 0.0312 } },
+          gamechat: { requests: 3, tokens: 5600, cost: { USD: 0.002 } },
+          companion: { requests: 2, tokens: 2400 },
+        },
+        month: {
+          assistant: { requests: 80, tokens: 1234567, cost: { USD: 0.42, CNY: 1.3 } },
+          gamechat: { requests: 20, tokens: 45000, cost: { USD: 0.01 } },
+          companion: { requests: 9, tokens: 10800 },
+        },
+      },
+      stage5: { readFiles: "never" },
+    });
     const page = await t.open("#/settings/ai/usage");
     await page.waitForSelector('.sau-q[data-q="assistant"] .sau-lim');
+
+    // 每个功能的用量悬停显示今日 + 本月（无费用不写括号）
+    t.eq(
+      await page.getAttribute('.sau-q[data-q="assistant"] .sau-use', "data-tip"),
+      "今日已用 12.3 万 token（$0.03） · 本月 123.5 万 token（$0.42 + ¥1.30）",
+      "有费用时悬停应含今日和本月 token 与费用",
+    );
+    t.eq(
+      await page.getAttribute('.sau-q[data-q="companion"] .sau-use', "data-tip"),
+      "今日已用 2,400 token · 本月 1.1 万 token",
+      "无费用时悬停不写括号",
+    );
+
+    // 点进 12345 和 300 不改就失焦：编辑用精确值，且不发请求、不悄悄改掉原值
+    const quotaPuts = [];
+    page.on("request", r => { if (r.method() === "PUT" && new URL(r.url()).pathname === "/api/ai/quota") quotaPuts.push(JSON.parse(r.postData() || "{}")); });
+    await page.click('.sau-q[data-q="assistant"] .sau-lim');
+    await page.waitForSelector(".sau-lim-input");
+    t.eq(await page.inputValue(".sau-lim-input"), "1.2345", "12345 编辑初值应为精确值 1.2345");
+    await page.click(".sau-cost");
+    await page.waitForSelector(".sau-lim-input", { state: "detached" });
+
+    await page.click('.sau-q[data-q="gamechat"] .sau-lim');
+    await page.waitForSelector(".sau-lim-input");
+    t.eq(await page.inputValue(".sau-lim-input"), "0.03", "300 编辑初值应为精确值 0.03");
+    await page.click(".sau-cost");
+    await page.waitForSelector(".sau-lim-input", { state: "detached" });
+    await page.waitForTimeout(150);
+    t.eq(quotaPuts, [], "没改过值不应发 PUT /api/ai/quota");
+    const st0 = await aiState(t);
+    t.eq([st0.quota.assistant, st0.quota.gamechat], [12345, 300], "原值 12345 和 300 不应被悄悄改动");
+
+    // 负数拦下、改完即存，且改额度后 readFiles 不会被响应重置回默认
     await page.click('.sau-q[data-q="assistant"] .sau-lim');
     await page.waitForSelector(".sau-lim-input");
     await page.fill(".sau-lim-input", "-5");
@@ -303,9 +372,10 @@ module.exports = {
     t.eq(await page.locator(".sau-lim-input").count(), 1, "填错不退出编辑");
     await page.fill(".sau-lim-input", "12");
     await page.press(".sau-lim-input", "Enter");
-    await t.until(async () => (await (await fetch(t.url("/__mock/state"), { method: "POST", body: "{}" })).json()).data.ai.quota.assistant === 120000, "12 万 token 应写成 120000");
+    await t.until(async () => (await aiState(t)).quota.assistant === 120000, "12 万 token 应写成 120000");
     await t.until(async () => (await page.locator(".sau-lim-input").count()) === 0, "存完退出编辑");
     t.ok((await page.locator('.sau-q[data-q="assistant"] .sau-lim').innerText()).includes("12"), "行上显示新的上限");
+    t.eq(await page.getAttribute('.sau-rd .k-seg [data-value="never"]', "aria-checked"), "true", "保存额度后 readFiles 不应变回默认");
   },
 
   // 旧大用例拆出的「自填单价」迁移到用量页的单价弹窗
@@ -320,6 +390,8 @@ module.exports = {
     });
     await page.click('button[aria-label="单价"]');
     await page.waitForSelector(".k-mask:not(.is-leave) .k-dlg");
+    // 尚无自填单价时（列表分支为 null）弹窗正文不应显示出字面「null」
+    t.ok(!(await page.locator(".k-mask:not(.is-leave) .k-dlg-extra").innerText()).includes("null"), "无自填单价时单价弹窗不应出现字面 null");
     await page.click('.k-mask:not(.is-leave) .k-dlg button:has-text("自填单价")');
     await page.waitForSelector('.k-mask:not(.is-leave) [data-pf="in"] input');
     await page.fill('.k-mask:not(.is-leave) [data-pf="in"] input', "1.5");
@@ -328,6 +400,8 @@ module.exports = {
     await t.until(() => puts.length === 1 && !!puts[0].addPrices, "应发按条增加的请求");
     t.eq(puts[0].addPrices[0], { model: "deepseek-v4-flash", currency: "CNY", input: 1.5, output: 3 }, "只发添加的那条");
     await t.until(async () => (await page.locator(".sau-pr.is-cur").count()) === 1, "列表出现并标「当前」");
+    // 已有当前模型自填单价时（mpText 分支为 null）同样不应显示出「null」
+    t.ok(!(await page.locator(".k-mask:not(.is-leave) .k-dlg-extra").innerText()).includes("null"), "有自填单价时单价弹窗不应出现字面 null");
     await page.click(".sau-pr.is-cur .k-btn-ico");
     await t.until(() => puts.length === 2 && !!puts[1].removePrices, "删除应发按条删除的请求");
     t.eq(puts[1].removePrices, ["deepseek-v4-flash"], "只发删的那条");
@@ -465,12 +539,37 @@ module.exports = {
     t.ok(text.includes(fresh) && !text.includes(old), "复制的应是新令牌");
     await page.waitForSelector(".k-mask", { state: "detached" });
 
-    t.allowErrors = true; // 故意打不开
+    // 别的窗口刚重置过令牌：点「复制配置」前应重新拉一次 /api/mcp/config，复制到最新的令牌
+    await page.unroute("**/api/mcp/config");
+    let configReqs = 0;
+    page.on("request", r => { if (r.method() === "GET" && new URL(r.url()).pathname === "/api/mcp/config") configReqs++; });
+    await fetch(t.url("/api/mcp/token"), { method: "POST" });
+    const newer = await token();
+    t.ok(newer && newer !== fresh, "另一窗口重置后令牌应再次更换");
+    const reqBefore = configReqs;
+    await page.click('.sat-tr[data-tool="other"] button');
+    await page.waitForSelector(".k-mask:not(.is-leave) .sat-pre");
+    t.ok(configReqs > reqBefore, "点 config 键前应重新请求 GET /api/mcp/config");
+    await page.click('.k-mask:not(.is-leave) .k-dlg button:has-text("复制配置")');
+    await t.until(() => page.evaluate(() => window.__copied.length === 2), "应再次写入剪贴板");
+    const text2 = await page.evaluate(() => window.__copied[1]);
+    t.ok(text2.includes(newer) && !text2.includes(fresh), "复制的应是另一窗口刚重置的新令牌");
+    await page.waitForSelector(".k-mask", { state: "detached" });
+
+    t.allowErrors = true; // 故意打不开与令牌损坏
     await t.state({ mcp: { openFail: true } });
     await page.click('.sat-tr[data-tool="vscode"] button:has-text("添加")');
     await page.waitForSelector(".k-toast.is-err");
     await page.waitForSelector(".k-mask:not(.is-leave) .sat-pre");
     t.ok((await page.locator(".k-mask:not(.is-leave) .sat-pre").innerText()).includes("servers"), "应改给这一家的配置");
+    await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="close"]');
+    await page.waitForSelector(".k-mask", { state: "detached" });
+
+    // 令牌解不开时 GET /api/mcp/config 返回 400：报错且不弹旧配置预览
+    await t.state({ mcp: { tokenBroken: true } });
+    await page.click('.sat-tr[data-tool="other"] button');
+    await t.until(() => page.locator(".k-toast.is-err").count().then(c => c > 0), "令牌解不开时应报读取配置失败");
+    t.eq(await page.locator(".k-mask:not(.is-leave) .sat-pre").count(), 0, "令牌解不开时不应打开旧预览");
   },
 
   "工具页：按客户端自己报的名字对到行上，认不出的归到其他工具": async t => {
@@ -486,17 +585,38 @@ module.exports = {
     t.eq(Object.keys(rows).length, 8, "HTTP 和 stdio 合成「其他工具」一行");
   },
 
-  "用量页：上限填错时点别处不抢回焦点，改对了照样存": async t => {
+  "用量页：上限填错时点别处不抢回焦点，改对了照样存；保存途中只读且不重复发": async t => {
     await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a", quota: { assistant: 500000 } } });
-    const page = await t.open("#/settings/ai/usage");
+    const page = await t.open("#/settings/ai/usage", { host: true });
     await page.click('.sau-q[data-q="assistant"] .sau-lim');
     await page.fill(".sau-lim-input", "abc");
     await page.click(".sau-cost");
     await t.until(() => page.locator(".sau-lim-input").evaluate(x => x.classList.contains("is-bad") && document.activeElement !== x), "标红、不抢焦点");
+
+    // 保存途中设为只读，回车 + 失焦 + 离开前保存共用同一个 Promise，只发一次 PUT
+    let releasePut = null;
+    const puts = [];
+    await page.route("**/api/ai/quota", async route => {
+      if (route.request().method() !== "PUT") return route.continue();
+      puts.push(JSON.parse(route.request().postData() || "{}"));
+      await new Promise(r => { releasePut = r; });
+      return route.continue();
+    });
     await page.fill(".sau-lim-input", "80");
     await page.keyboard.press("Enter");
-    await page.waitForSelector(".sau-lim-input", { state: "detached" });
-    t.eq((await aiState(t)).quota.assistant, 800000, "应存上");
+    await t.until(() => !!releasePut, "应发出一次 PUT /api/ai/quota");
+    t.eq(await page.locator(".sau-lim-input").evaluate(el => el.readOnly), true, "保存途中输入框应为只读");
+    // 途中再触发失焦并点胶囊离开（若弹离开前拦点「保存」），都应共用在途 Promise
+    await page.click(".sau-cost");
+    await page.click('#dock [data-dock="home"]');
+    const saveBtn = page.locator('.k-mask:not(.is-leave) .k-dlg [data-key="save"]');
+    if (await saveBtn.count()) await saveBtn.click();
+    await page.waitForTimeout(150);
+    t.eq(puts.length, 1, "回车、失焦与离开前保存只应发出一次 PUT");
+    releasePut();
+    await t.until(() => page.evaluate(() => location.hash === "#/"), "存完离开");
+    t.eq(puts.length, 1, "卸载后也不应重复发 PUT");
+    t.eq((await aiState(t)).quota.assistant, 800000, "应存上 800000");
   },
 
   // 新增：待确认数量与最近操作
@@ -511,6 +631,12 @@ module.exports = {
     await page.waitForSelector(".sat-pend button");
     t.eq(await page.locator(".sat-pend button").count(), 2, "两条待确认");
     t.ok((await page.locator(".sat-pend").innerText()).includes("修改 server.properties"), "待确认显示标题");
+    // 照真后端 ops.Proposal 形状：无顶层 actor，读 caller.actor 与 args.inst
+    const propResp = await (await fetch(t.url("/api/ops/proposals"))).json();
+    t.eq("actor" in propResp.data[0], false, "/api/ops/proposals 不应带多余顶层 actor");
+    t.eq([propResp.data[0].caller.actor, propResp.data[0].args.inst], ["claude-ai", "生存服 · 朋友"], "caller.actor 与 args.inst 应照真后端下发");
+    const subText = await page.locator(".sat-pend button small").first().innerText();
+    t.ok(subText.includes("claude-ai") && subText.includes("生存服 · 朋友"), "待确认副标题应显示提出者与服务器名：" + subText);
     // 最近操作：有 title，相对时间，不列 event 为 propose 的那条
     await page.waitForSelector(".sat-lr");
     const logText = await page.locator(".sat-loglist").innerText();
@@ -678,18 +804,354 @@ module.exports = {
     t.eq(n, 2, "每次点连接都重新拉，不拿缓存充数（请求 " + n + " 次）");
   },
 
-  // 旧 app-moved「模型列表拉的时候在搜索框打字」迁移：模型多于 8 个时列表上面加搜索框
-  "连接弹窗：模型多于 8 个时列表上面有搜索框，边打边筛": async t => {
+  // 旧 app-moved「模型列表拉的时候在搜索框打字」迁移：模型多于 8 个或 source=preset 时显示搜索框，支持手填模型名
+  "连接弹窗：模型多于 8 个时列表上面有搜索框，边打边筛；preset 与 live 均支持手填模型名": async t => {
+    // 1. source=live（模型多于 8 个）：占位「搜索模型」，完全匹配时不加「使用」行，不匹配时末尾加一行回车即用
     await t.state({ ai: { reset: true } });
     const page = await t.open("#/settings/ai");
     await page.waitForSelector(".sap-empty");
     await openConnect(t, page, "OpenAI");
     await submitKey(t, page, "sk-openai-1");
-    await page.waitForSelector('.aic-dlg input[aria-label="搜索模型"]');
+    const liveSearch = page.locator('.aic-dlg input[aria-label="搜索模型"]');
+    await liveSearch.waitFor();
+    t.eq(await liveSearch.getAttribute("placeholder"), "搜索模型", "live 时占位为「搜索模型」");
     t.eq(await page.locator(".aic-dlg .aic-r-mono").count(), 10, "OpenAI 预设返回 10 个模型");
-    await page.fill('.aic-dlg input[aria-label="搜索模型"]', "gpt-5.5");
-    await t.until(async () => (await page.locator(".aic-dlg .aic-r-mono").count()) === 1, "打字应筛到一条");
+    await liveSearch.fill("gpt-5.5");
+    await t.until(async () => (await page.locator(".aic-dlg .aic-r-mono").count()) === 1, "完全匹配时只显示匹配项，不额外加手填行");
     t.eq(await page.locator(".aic-dlg .aic-r-mono .nm").innerText(), "gpt-5.5", "筛出来的是匹配的那条");
+    await liveSearch.fill("gpt-5-custom");
+    await t.until(async () => (await page.locator(".aic-dlg .aic-r-mono .nm").last().innerText()) === "使用 gpt-5-custom", "不完全匹配时末尾应加「使用 <输入的字>」行");
+    await liveSearch.press("Enter");
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+    t.eq((await aiState(t)).profiles[0].model, "gpt-5-custom", "live 列表里回车手填的模型名应存上");
+
+    // 2. source=preset（列表少于 8 个也显示搜索框，占位「搜索或填写模型名」）：点「使用 <输入的字>」即用
+    await t.state({ ai: { reset: true, modelsMode: "preset" } });
+    await page.reload();
+    await page.waitForSelector(".sap-empty");
+    await openConnect(t, page, "DeepSeek");
+    await submitKey(t, page, "sk-ds-preset");
+    const presetSearch = page.locator('.aic-dlg input[aria-label="搜索或填写模型名"]');
+    await presetSearch.waitFor();
+    t.eq(await presetSearch.getAttribute("placeholder"), "搜索或填写模型名", "preset 时占位为「搜索或填写模型名」");
+    t.ok((await page.locator(".aic-dlg .aic-note").innerText()).includes("建议"), "preset 时应显示后端提示");
+    await presetSearch.fill("deepseek-custom-r2");
+    const useRow = page.locator('.aic-dlg .aic-r-mono:has-text("使用 deepseek-custom-r2")');
+    await useRow.waitFor();
+    await useRow.click();
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+    t.eq((await aiState(t)).profiles[0].model, "deepseek-custom-r2", "preset 列表里点「使用 <输入的字>」应存上");
+
+    // 3. 只打了半个名字就回车：选筛出来的第一个，不把半个名字当模型存下
+    await page.click(".sap-more");
+    await page.click('.k-menu .k-menu-it:has-text("更换模型")');
+    await presetSearch.waitFor();
+    await presetSearch.fill("v4-pr");
+    await presetSearch.press("Enter");
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+    t.eq((await aiState(t)).profiles[0].model, "deepseek-v4-pro", "半个名字回车应选列表里对得上的第一个");
+  },
+
+  "连接弹窗：请求期间锁住内容区与返回键，连点自定义模型只存一次，不填 Key 也可新建": async t => {
+    await t.state({ ai: { reset: true } });
+    const page = await t.open("#/settings/ai");
+    await page.waitForSelector(".sap-empty");
+    await openConnect(t, page, "自定义接口");
+    // 自定义接口新建允许不填 Key，占位「选填」
+    t.eq(await page.getAttribute('.aic-dlg input[aria-label="API Key"]', "placeholder"), "选填", "自定义接口新建 Key 占位应为「选填」");
+    await page.fill('.aic-dlg input[aria-label="接口地址"]', "https://local-relay.example.com/v1");
+
+    // 取模型期间内容区设为 inert、返回键禁用、关闭键照常可用；结束后恢复并还原焦点
+    let releaseModels = null;
+    await page.route("**/api/ai/models", async route => {
+      await new Promise(r => { releaseModels = r; });
+      return route.continue();
+    });
+    await page.click(".aic-go");
+    await t.until(() => !!releaseModels, "留空 Key 的自定义接口应直接发取模型请求");
+    const duringBusy = await page.evaluate(() => ({
+      inert: !!document.querySelector(".aic-dlg .k-dlg-extra")?.inert,
+      backDis: !!document.querySelector(".aic-dlg .aic-back")?.disabled,
+      closeDis: !!document.querySelector('.aic-dlg .k-dlg-head-act button[aria-label="关闭"]')?.disabled,
+    }));
+    t.eq(duringBusy, { inert: true, backDis: true, closeDis: false }, "取模型期间应锁住内容区与返回键，关闭键照常可用");
+    releaseModels();
+    await page.waitForSelector(".aic-dlg .aic-r-mono");
+    await page.unroute("**/api/ai/models");
+    await t.until(() => page.evaluate(() => {
+      const extra = document.querySelector(".aic-dlg .k-dlg-extra");
+      return !!extra && !extra.inert && extra.contains(document.activeElement);
+    }), "请求结束后应解除 inert 并把焦点放回内容区");
+
+    // 从选模型返回填 Key，再返回应能回到选服务商
+    await page.click(".aic-dlg .aic-back");
+    await page.waitForSelector('.aic-dlg input[aria-label="接口地址"]');
+    await page.click(".aic-dlg .aic-back");
+    await page.waitForSelector('.aic-dlg .aic-r:has-text("自定义接口")');
+
+    // 重新进入自定义接口并连点模型行：防重，只存一次，不建出两份
+    await page.click('.aic-dlg .aic-r:has-text("自定义接口")');
+    await page.fill('.aic-dlg input[aria-label="接口地址"]', "https://local-relay.example.com/v1");
+    await page.click(".aic-go");
+    await page.waitForSelector(".aic-dlg .aic-r-mono");
+    let releasePut = null;
+    let putCount = 0;
+    await page.route("**/api/ai/profiles", async route => {
+      if (route.request().method() !== "PUT") return route.continue();
+      putCount++;
+      await new Promise(r => { releasePut = r; });
+      return route.continue();
+    });
+    await page.click('.aic-dlg .aic-r-mono:has-text("my-model")');
+    await t.until(() => !!releasePut, "第一次点击模型应发出 PUT");
+    await page.evaluate(() => { document.querySelector(".aic-dlg .aic-r-mono")?.click(); });
+    releasePut();
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+    await page.unroute("**/api/ai/profiles");
+    t.eq(putCount, 1, "连点模型只应发出一次 PUT");
+    const st1 = await aiState(t);
+    t.eq(st1.profiles.length, 1, "自定义接口不该多建一份");
+    t.eq(st1.profiles[0].key, "", "自定义接口可无 Key 保存");
+
+    // 改已有的自定义接口且原来有 Key（keySet 或 keyBroken），换网站留空仍应拦下
+    for (const flag of [{ key: "sk-has-1", keyBroken: false }, { key: "sk-broken-1", keyBroken: true }]) {
+      await t.state({ ai: { reset: true, profiles: [{ id: "c1", preset: "custom", protocol: "openai", baseUrl: "https://a.example.com/v1", model: "my-model", ...flag }], active: "c1" } });
+      await page.reload();
+      await page.waitForSelector('.sap-row[data-id="c1"]');
+      await page.click('.sap-row[data-id="c1"] .sap-more');
+      await page.click('.k-menu .k-menu-it:has-text("更换 API Key")');
+      await page.waitForSelector('.aic-dlg input[aria-label="接口地址"]');
+      await page.fill('.aic-dlg input[aria-label="接口地址"]', "https://b.example.com/v1");
+      await page.click(".aic-go");
+      await t.until(() => page.evaluate(() => {
+        const f = document.querySelector('.aic-dlg input[aria-label="API Key"]')?.closest(".k-field");
+        return !!f && f.classList.contains("is-bad") && (f.textContent || "").includes("接口地址已更换");
+      }), `自定义接口换网站且原来有 Key（keyBroken=${flag.keyBroken}）时留空应拦下`);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".aic-dlg", { state: "detached" });
+    }
+  },
+
+  "连接弹窗：更换模型测试失败留在选模型并改回原模型，自定义协议与高级选项不丢失": async t => {
+    const CUSTOM_CLAUDE = {
+      id: "c1", preset: "custom", protocol: "anthropic", auth: "api-key", echo: "on",
+      baseUrl: "https://relay.example.com/anthropic", model: "claude-opus-5-5", key: "sk-ant-1",
+    };
+    await t.state({ ai: { reset: true, profiles: [CUSTOM_CLAUDE], active: "c1" } });
+    const page = await t.open("#/settings/ai");
+    await page.waitForSelector('.sap-row[data-id="c1"]');
+    await page.route("**/api/ai/models", route => route.fulfill({
+      json: { ok: true, data: { models: [{ id: "claude-opus-5-5" }, { id: "claude-bad" }, { id: "claude-sonnet-5-5" }], source: "live" } },
+    }));
+    let failTest = true;
+    await page.route("**/api/ai/test", route => (failTest
+      ? route.fulfill({ json: { ok: true, data: { ok: false, hint: "模型不存在", error: "404 model not found" } } })
+      : route.continue()));
+
+    await page.click('.sap-row[data-id="c1"] .sap-more');
+    await page.click('.k-menu .k-menu-it:has-text("更换模型")');
+    await page.waitForSelector(".aic-dlg .aic-r-mono");
+    // 选坏模型：测试失败应留在选模型一步就地报错，并把后端模型改回原来的 claude-opus-5-5
+    await page.click('.aic-dlg .aic-r-mono:has-text("claude-bad")');
+    await t.until(() => page.locator(".aic-err .aic-err-tx").innerText().then(x => x.includes("模型不存在")), "应就地显示测试失败提示");
+    t.eq(await page.locator('.aic-dlg input[aria-label="API Key"]').count(), 0, "更换模型失败应留在选模型一步，不跳到填 Key");
+    t.eq(await page.locator(".aic-dlg .aic-r-mono").count(), 3, "模型列表仍留着可重选");
+    let st = await aiState(t);
+    t.eq([st.active, st.profiles[0].model], ["c1", "claude-opus-5-5"], "测试失败后模型应已改回原值，正在用的服务商不停摆");
+
+    // 改回也失败时不再另外报错，仍显示原来的测试失败提示
+    t.allowErrors = true;
+    let putSeq = 0;
+    await page.route("**/api/ai/profiles", route => {
+      if (route.request().method() === "PUT" && ++putSeq === 2) {
+        return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: "回滚写盘失败" }) });
+      }
+      return route.continue();
+    });
+    await page.click('.aic-dlg .aic-r-mono:has-text("claude-bad")');
+    await t.until(() => page.locator(".aic-err .aic-err-tx").innerText().then(x => x.includes("模型不存在")), "回滚失败时仍应显示测试失败提示");
+    t.ok(!(await page.locator(".aic-err").innerText()).includes("回滚写盘失败"), "回滚失败不应覆盖原报错");
+    t.eq(await page.locator(".k-toast.is-err").count(), 0, "回滚失败不应另弹 toast");
+    await page.unroute("**/api/ai/profiles");
+
+    // 换选能通过的模型重试：应保存成功，且 Claude 协议、鉴权、思考回传原样保留
+    failTest = false;
+    // 把后端先同步回当前 rev（上一步故意让回滚 500 了，后端此刻停在 claude-bad，这里点 claude-sonnet-5-5 走完）
+    await page.click('.aic-dlg .aic-r-mono:has-text("claude-sonnet-5-5")');
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+    st = await aiState(t);
+    const p = st.profiles[0];
+    t.eq([p.model, p.protocol, p.auth, p.echo], ["claude-sonnet-5-5", "anthropic", "api-key", "on"], "更换模型重试后协议、鉴权、思考回传应保持原值");
+  },
+
+  "连接弹窗：409 按最新配置重填（改已有、内置已连过、更换模型、已被移除）": async t => {
+    t.allowErrors = true; // 本用例刻意触发 409
+
+    // 1. 改已有的一家撞 409：重读后用最新配置重走填 Key（草稿含 Key 全部重置）并报错
+    await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a" } });
+    const page = await t.open("#/settings/ai");
+    await page.waitForSelector('.sap-row[data-id="a"]');
+    await page.click('.sap-row[data-id="a"] .sap-more');
+    await page.click('.k-menu .k-menu-it:has-text("更换 API Key")');
+    await submitKey(t, page, "sk-stale-draft");
+    // 另一窗口改了这家地址与模型
+    await t.state({ ai: { profiles: [{ ...DEEPSEEK, baseUrl: "https://api.deepseek.com/v2", model: "deepseek-v4-pro" }], active: "a" } });
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await page.waitForSelector('.aic-dlg input[aria-label="API Key"]');
+    await t.until(() => page.locator(".aic-err").count().then(c => c === 1), "409 后应回到填 Key 并显示报错");
+    t.eq(await page.inputValue('.aic-dlg input[aria-label="API Key"]'), "", "409 后 Key 草稿应清空");
+    await page.click(".aic-adv");
+    t.eq(await page.inputValue('.aic-dlg input[aria-label="接口地址"]'), "https://api.deepseek.com/v2", "409 后接口地址应重置为最新配置");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+
+    // 2. 新建内置服务商时另一窗口已连过撞 409：重读后按最新配置走填 Key 并重置草稿
+    await t.state({ ai: { reset: true } });
+    await page.reload();
+    await page.waitForSelector(".sap-empty");
+    await openConnect(t, page, "DeepSeek");
+    await submitKey(t, page, "sk-new-draft");
+    await t.state({ ai: { profiles: [{ ...DEEPSEEK, id: "otherwin", baseUrl: "https://api.deepseek.com/v3" }], active: "otherwin" } });
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await page.waitForSelector('.aic-dlg input[aria-label="API Key"]');
+    await t.until(() => page.locator(".aic-err").count().then(c => c === 1), "内置已连过撞 409 应回到填 Key 并报错");
+    t.eq(await page.inputValue('.aic-dlg input[aria-label="API Key"]'), "", "草稿 Key 应清空");
+    t.eq(await page.getAttribute('.aic-dlg input[aria-label="API Key"]', "placeholder"), "已设置（留空不修改）", "应切换为已有配置占位");
+    await page.click(".aic-adv");
+    t.eq(await page.inputValue('.aic-dlg input[aria-label="接口地址"]'), "https://api.deepseek.com/v3", "地址应换为另一窗口已存的最新地址");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+
+    // 3. 从「更换模型」进来撞 409：留在选模型一步、高亮最新模型，再点一次按新 rev 成功
+    await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a" } });
+    await page.reload();
+    await page.waitForSelector('.sap-row[data-id="a"]');
+    await page.click('.sap-row[data-id="a"] .sap-more');
+    await page.click('.k-menu .k-menu-it:has-text("更换模型")');
+    await page.waitForSelector(".aic-dlg .aic-r-mono");
+    await t.state({ ai: { profiles: [{ ...DEEPSEEK, model: "deepseek-v4-pro" }], active: "a" } });
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await t.until(() => page.locator(".aic-err").count().then(c => c === 1), "更换模型撞 409 应就地报错");
+    t.eq(await page.locator('.aic-dlg input[aria-label="API Key"]').count(), 0, "更换模型撞 409 应留在选模型一步");
+    t.eq(await page.locator(".aic-dlg .aic-r-mono.on .nm").innerText(), "deepseek-v4-pro", "应高亮最新的当前模型");
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+    t.eq((await aiState(t)).profiles[0].model, "deepseek-v4-flash", "按新 rev 重选应保存成功");
+
+    // 4. 那一家已被移除再撞 409：回到选服务商并显示报错
+    await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a" } });
+    await page.reload();
+    await page.waitForSelector('.sap-row[data-id="a"]');
+    await page.click('.sap-row[data-id="a"] .sap-more');
+    await page.click('.k-menu .k-menu-it:has-text("更换模型")');
+    await page.waitForSelector(".aic-dlg .aic-r-mono");
+    await t.state({ ai: { reset: true } });
+    await page.route("**/api/ai/profiles", route => (route.request().method() === "PUT"
+      ? route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ ok: false, error: "AI 设置刚在别的窗口改过" }) })
+      : route.continue()));
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await t.until(() => page.locator(".aic-title-tx").innerText().then(x => x === "连接服务商"), "已被移除后应回到选服务商一步");
+    t.eq(await page.locator(".aic-err").count(), 1, "回到选服务商一步应保留报错提示");
+    await page.unroute("**/api/ai/profiles");
+  },
+
+  "服务商页：测试途中改配置丢掉旧结论，测完重读设置同步能力标记，离开页面关弹窗": async t => {
+    // 1. 测完重读 GET /api/ai/settings：能力标记以后端返回为准，不直接往本地对象上写
+    const OLLAMA = { id: "o1", preset: "ollama", protocol: "openai", baseUrl: "http://localhost:11434/v1/", model: "qwen3:8b", key: "" };
+    await t.state({ ai: { reset: true, profiles: [OLLAMA], active: "o1" } });
+    const page = await t.open("#/settings/ai", { host: true });
+    await page.waitForSelector('.sap-row[data-id="o1"]');
+    t.eq(await page.locator('.sap-row[data-id="o1"] .sap-advice').count(), 0, "未测前没有只能提供建议徽标");
+    let settingsGets = 0;
+    page.on("request", r => { if (r.method() === "GET" && new URL(r.url()).pathname === "/api/ai/settings") settingsGets++; });
+    const beforeGets = settingsGets;
+    await page.click('.sap-row[data-id="o1"] .sap-more');
+    await page.click('.k-menu .k-menu-it:has-text("测试连接")');
+    await t.until(() => page.locator('.sap-row[data-id="o1"] .sap-advice').count().then(c => c === 1), "测完重读设置后应显示后端记下的「只能提供建议」徽标");
+    t.ok(settingsGets > beforeGets, "测完应重读一次 GET /api/ai/settings");
+
+    // 1b. 若后端设置里仍无能力标记，前端不应自行往本地对象上写
+    await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a" } });
+    await page.reload();
+    await page.waitForSelector('.sap-row[data-id="a"]');
+    await page.route("**/api/ai/test", route => route.fulfill({ json: { ok: true, data: { ok: true, toolCapability: "none", tools: "no", latencyMs: 500 } } }));
+    await page.click('.sap-row[data-id="a"] .sap-more');
+    await page.click('.k-menu .k-menu-it:has-text("测试连接")');
+    await t.until(() => page.locator('.sap-row[data-id="a"] .sap-ts').innerText().then(x => x.includes("只能提供建议")), "测试结论先按本次返回值显示");
+    t.eq(await page.locator('.sap-row[data-id="a"] .sap-advice').count(), 0, "后端设置未记下时行上不应自行写上「只能提供建议」徽标");
+    await page.unroute("**/api/ai/test");
+
+    // 2. 测试途中更换模型（rev 和 model 变了）：迟到的旧测试结论应被丢掉
+    await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a" } });
+    await page.reload();
+    await page.waitForSelector('.sap-row[data-id="a"]');
+    let heldTest = null;
+    await page.route("**/api/ai/test", route => {
+      if (!heldTest) { heldTest = route; return; }
+      return route.continue();
+    });
+    await page.click('.sap-row[data-id="a"] .sap-more');
+    await page.click('.k-menu .k-menu-it:has-text("测试连接")');
+    await t.until(() => !!heldTest, "旧测试请求应已发出");
+    // 途中通过「更换模型」改成 deepseek-v4-pro（rev 和 model 变化）
+    await page.click('.sap-row[data-id="a"] .sap-more');
+    await page.click('.k-menu .k-menu-it:has-text("更换模型")');
+    await page.waitForSelector(".aic-dlg .aic-r-mono");
+    await pickModel(t, page, "deepseek-v4-pro");
+    await t.until(() => page.locator('.sap-row[data-id="a"]').innerText().then(x => x.includes("deepseek-v4-pro")), "行上已换为新模型");
+    // 放行旧测试返回报错：结论应被丢掉，行上不显示旧报错
+    await heldTest.fulfill({ json: { ok: true, data: { ok: false, hint: "旧模型的测试报错", error: "old error" } } });
+    await page.waitForTimeout(250);
+    t.ok(!(await page.locator('.sap-row[data-id="a"]').innerText()).includes("旧模型的测试报错"), "配置已变时旧测试结论应丢掉");
+    await page.unroute("**/api/ai/test");
+
+    // 3. 离开页面时自动关掉打开着的连接弹窗
+    await page.click(".sap-add");
+    await page.waitForSelector(".aic-dlg");
+    await page.evaluate(() => { location.hash = "#/settings/ai/usage"; });
+    await page.waitForSelector(".sau-q");
+    await t.until(() => page.locator(".aic-dlg").count().then(c => c === 0), "离开服务商页时连接弹窗应自动关闭");
+  },
+
+  "工具页：停留页面每 5 秒刷新最近调用，切换开关不被旧轮询盖掉，空状态跟着开关变": async t => {
+    await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a" }, mcp: { reset: true, enabled: false } });
+    const page = await t.open("#/settings/ai/tools");
+    await page.route("**/api/ops/log*", route => route.fulfill({ json: { ok: true, data: [] } }));
+    await page.reload();
+    await page.waitForSelector(".sat-m");
+
+    // 1. 空状态「未开启 / 尚无外部 AI 工具连接」跟着开关变
+    await t.until(() => page.locator(".sat-logwrap .sat-em").innerText().then(x => x.trim() === "未开启"), "MCP 关闭时日志空状态应写「未开启」");
+    await page.click('.sat-sw [role="switch"]');
+    await t.until(() => page.locator(".sat-logwrap .sat-em").innerText().then(x => x.trim() === "尚无外部 AI 工具连接"), "开启 MCP 后空状态应变为「尚无外部 AI 工具连接」");
+    await page.waitForSelector('.sat-tr[data-tool="claude"]');
+    t.eq(await page.locator('.sat-tr[data-tool="claude"] .sat-st').innerText(), "", "初始无最近调用");
+
+    // 2. 停留在页面时，5 秒那一轮一起取 GET /api/mcp 并更新最近调用
+    const twoMinAgo = new Date(Date.now() - 120 * 1000).toISOString();
+    await t.state({ mcp: { clients: [{ name: "Claude Desktop", transport: "stdio", calls: 2, last: twoMinAgo }] } });
+    await t.until(
+      () => page.locator('.sat-tr[data-tool="claude"] .sat-st').innerText().then(x => x.includes("2 分钟前")),
+      "停留页面 5 秒后应自动刷新最近调用",
+      8000,
+    );
+
+    // 3. 开关切换途中，较早发出的旧 GET /api/mcp 回来不盖掉新开关状态
+    let heldMcpGet = null;
+    await page.route("**/api/mcp", route => {
+      if (route.request().method() === "GET" && !heldMcpGet) { heldMcpGet = route; return; }
+      return route.continue();
+    });
+    await t.until(() => !!heldMcpGet, "应等到下一轮轮询发出 GET /api/mcp", 7000);
+    // 轮询在途时把开关关掉
+    await page.click('.sat-sw [role="switch"]');
+    await t.until(() => page.locator('.sat-sw [role="switch"]').getAttribute("aria-checked").then(x => x === "false"), "开关已关掉");
+    await t.until(() => page.locator(".sat-logwrap .sat-em").innerText().then(x => x.trim() === "未开启"), "关掉后空状态变回「未开启」");
+    // 旧轮询这时带着 enabled: true 回来：不应把开关改回开启
+    await heldMcpGet.fulfill({ json: { ok: true, data: { enabled: true, local: true, url: "http://127.0.0.1:27333/mcp", clients: [] } } });
+    await page.waitForTimeout(250);
+    t.eq(await page.locator('.sat-sw [role="switch"]').getAttribute("aria-checked"), "false", "旧轮询结果不应盖掉刚切换的开关状态");
+    await page.unroute("**/api/mcp");
   },
 
   // 旧 app-moved「局域网打开时只能看」迁移：三页都只能看，键灰掉、点了说明原因，不发写请求
@@ -728,6 +1190,7 @@ module.exports = {
     t.eq(await page.locator(".sau-lim-input").count(), 0, "局域网上限点不了编辑");
     t.eq(await page.locator('button[aria-label="单价"]').getAttribute("aria-disabled"), "true", "单价键应被拦下");
     t.eq(await page.locator(".sau-rd .k-seg").getAttribute("aria-disabled"), "true", "读取文件分段应禁用");
+    t.ok((await page.locator(".sau-rd .k-seg").getAttribute("data-tip") || "").includes("仅本机可改"), "读取文件分段灰掉原因应写在 data-tip 上");
 
     await page.waitForTimeout(300);
     t.eq(writes, [], "局域网打开三页、全程不该发任何写请求：" + writes.join(", "));

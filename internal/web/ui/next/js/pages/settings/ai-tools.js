@@ -42,6 +42,10 @@ export function mount(ctx) {
   let canManage = true;
   let local = true;
   let mcp = null;       // GET /api/mcp
+  let mcpLoaded = false;
+  let mcpSig = "";
+  let toggling = false;
+  let mcpMutSeq = 0;    // 开关或重置令牌变更时递增，避免在途的旧 GET /api/mcp 盖掉新状态
   let config = null;    // GET /api/mcp/config（仅本机取；局域网取不到，清单按连过的工具画）
   let configErr = null;
   let proposals = [];   // GET /api/ops/proposals 里外部 AI（MCP）提的
@@ -119,14 +123,25 @@ export function mount(ctx) {
 
   // ---- 数据 ----
   const canEdit = () => canManage && local && (!mcp || mcp.local !== false);
+  const mcpSigOf = v => (!v ? "" : JSON.stringify([
+    !!v.enabled,
+    !!v.tokenBroken,
+    !!v.portChanged,
+    v.url || "",
+    Array.isArray(v.clients) ? v.clients : [],
+  ]));
 
   function absorbMcp(v) {
     if (!v || typeof v !== "object") return;
     mcp = v;
+    mcpLoaded = true;
+    mcpSig = mcpSigOf(v);
     if (typeof v.local === "boolean") local = v.local && local;
+    if (!v.enabled) { config = null; configErr = null; }
     paintSwitch();
     paintLink();
     paintTools();
+    paintLog();
   }
 
   function paintSwitch() {
@@ -205,23 +220,31 @@ export function mount(ctx) {
     );
   }
 
-  // 点的时候按 id 取最新的配置：重置令牌以后，画这一行时的那一份已经作废
+  // 点的时候按 id 取最新的配置：config 类先重读一次，避免别的窗口刚重置过令牌
   function actionBtn(s) {
+    const kind = s.kind || "config";
     const [label, ic, tip, run] = {
       link: ["添加", "plus", "打开该工具并添加 MineDeck", openTool],
       command: ["复制命令", "copy", "复制后在终端中运行一次", async (x, btn) => { copyText(x.text, { trigger: btn }); }],
       config: ["复制配置", "copy", "查看并复制配置", previewConfig],
-    }[s.kind || "config"];
+    }[kind];
     const btn = h("button", { type: "button", class: "k-btn k-btn-chip", "data-tip": tip }, makeIcon(ic), h("span", { text: label }));
     if (!canEdit()) setHold(btn, MCP_LOCAL_ONLY());
+    let busy = false;
     btn.addEventListener("click", () => {
-      if (!canEdit()) return;
-      if (config) return run(tools().find(x => x.id === s.id) || s, btn);
+      if (!canEdit() || busy) return;
+      if (kind !== "config" && config) return run(tools().find(x => x.id === s.id) || s, btn);
+      busy = true;
       ctx.run(async () => {
-        await loadConfig();
-        const cur = tools().find(x => x.id === s.id);
-        if (cur) await run(cur, btn);
-        else toastErr("读取配置失败", configErr);
+        try {
+          const ok = await loadConfig();
+          if (!alive) return;
+          const cur = ok ? tools().find(x => x.id === s.id) : null;
+          if (cur) await run(cur, btn);
+          else toastErr("读取配置失败", configErr);
+        } finally {
+          busy = false;
+        }
       });
     });
     return btn;
@@ -236,14 +259,20 @@ export function mount(ctx) {
   // ---- 动作 ----
   async function toggleMcp(next) {
     if (!canEdit()) { mcpSw.setChecked(!!(mcp && mcp.enabled), { silent: true }); return; }
+    toggling = true;
+    mcpMutSeq++;
     try {
       const v = await ctx.api.put("/api/mcp", { enabled: next });
       if (!alive) return;
+      if (!next) { config = null; configErr = null; }
       absorbMcp(v);
-      if (next && !config && local) await loadConfig();
+      if (next && !(v && v.tokenBroken) && !config && local) await loadConfig();
     } catch (e) {
       mcpSw.setChecked(!!(mcp && mcp.enabled), { silent: true });
       if (!isLeft(e)) toastErr("切换 MCP 接口失败", e);
+    } finally {
+      toggling = false;
+      mcpMutSeq++;
     }
   }
 
@@ -256,7 +285,10 @@ export function mount(ctx) {
       } catch (e) {
         if (isLeft(e) || !alive) return;
         toastErr("打开失败", e);
-        previewConfig(s, btn);
+        const ok = await loadConfig();
+        if (!alive) return;
+        const cur = ok ? tools().find(x => x.id === s.id) : null;
+        if (cur) previewConfig(cur, btn);
       }
     });
   }
@@ -297,6 +329,7 @@ export function mount(ctx) {
       okText: "重置",
     });
     if (ans !== "ok" || !alive) return;
+    mcpMutSeq++;
     try {
       const v = await ctx.api.post("/api/mcp/token", {});
       if (!alive) return;
@@ -305,6 +338,8 @@ export function mount(ctx) {
       await loadConfig();
     } catch (e) {
       if (!isLeft(e)) toastErr("重置 MCP 令牌失败", e);
+    } finally {
+      mcpMutSeq++;
     }
   }
 
@@ -326,7 +361,7 @@ export function mount(ctx) {
   // ---- 待确认与最近操作（每 5 秒取一次，没变不重画）----
   function paintPend() {
     const list = proposals;
-    const sig = JSON.stringify(list.map(p => [p.id, p.title, p.op, p.actor, p.created]));
+    const sig = JSON.stringify(list.map(p => [p.id, p.title, p.op, p.caller && p.caller.actor, p.args && p.args.inst, p.created]));
     if (sig === pendSig) return;
     pendSig = sig;
     pendBox.hidden = !list.length;
@@ -340,7 +375,7 @@ export function mount(ctx) {
     },
       h("span", { class: "sat-pend-tx" },
         h("b", { text: p.title || p.op || "外部 AI 请求操作" }),
-        h("small", { text: [p.actor || "外部 AI", p.caller && p.caller.inst, fmtAgo(p.created)].filter(Boolean).join(" · ") }),
+        h("small", { text: [(p.caller && p.caller.actor) || "外部 AI", p.args && p.args.inst, fmtAgo(p.created)].filter(Boolean).join(" · ") }),
       ),
       makeIcon("chevronRight", "sat-pend-ico"),
     )));
@@ -348,10 +383,10 @@ export function mount(ctx) {
 
   function paintLog() {
     const list = logs;
-    const sig = JSON.stringify(list.map(r => [r.t, r.op, r.title, r.ok]));
+    const on = !!(mcp && mcp.enabled);
+    const sig = list.length ? JSON.stringify(list.map(r => [r.t, r.op, r.title, r.ok])) : (on ? "empty:on" : "empty:off");
     if (sig === logSig) return;
     logSig = sig;
-    const on = !!(mcp && mcp.enabled);
     logEmpty.hidden = list.length > 0;
     if (!list.length) {
       logEmpty.textContent = on ? "尚无外部 AI 工具连接" : "未开启";
@@ -367,6 +402,20 @@ export function mount(ctx) {
       h("time", { text: fmtAgo(r.t) }),
     )));
     logScroll.paint();
+  }
+
+  async function pollMcp() {
+    if (!mcpLoaded || toggling) return;
+    const seq = mcpMutSeq;
+    try {
+      const v = await ctx.api.get("/api/mcp");
+      if (!alive || toggling || seq !== mcpMutSeq) return;
+      if (mcpSigOf(v) === mcpSig) return;
+      absorbMcp(v);
+      if (v && v.enabled && !v.tokenBroken && !config && local) await loadConfig();
+    } catch (e) {
+      if (!isLeft(e)) throw e;
+    }
   }
 
   async function pollPend() {
@@ -394,17 +443,20 @@ export function mount(ctx) {
   }
 
   async function loadConfig() {
-    if (!local) return;
+    if (!local) return false;
     try {
       const v = await ctx.api.get("/api/mcp/config");
-      if (!alive) return;
+      if (!alive) return false;
       config = v;
       configErr = null;
       paintTools();
+      return true;
     } catch (e) {
-      if (!alive || isLeft(e)) return;
+      if (!alive || isLeft(e)) return false;
+      config = null;
       configErr = e;
       paintTools();
+      return false;
     }
   }
 
@@ -425,17 +477,21 @@ export function mount(ctx) {
       const mcpV = all[0], aiV = all[1];
       if (aiV) canManage = canManageOf(aiV);
       absorbMcp(mcpV);
-      if (mcpV && mcpV.enabled && local) await loadConfig();
+      if (mcpV && mcpV.enabled && !mcpV.tokenBroken && local) await loadConfig();
       else paintTools();
-      await Promise.all([pollPend(), pollLog()]);
     } catch (e) {
       if (!alive || isLeft(e)) return;
       toolsEl.replaceChildren(errorState("读取外部 AI 工具设置失败", e, { onRetry: () => ctx.run(reload) }));
     }
   });
-  // 两样都每 5 秒取一次；离开页面路由统一收掉
-  ctx.poll(() => pollPend(), POLL_MS);
-  ctx.poll(() => pollLog(), POLL_MS);
+  // 每 5 秒取一次待确认、最近操作与 MCP 状态；ctx.poll 登记时会立即跑第一轮（首轮跳过重复的 GET /api/mcp）
+  let firstPoll = true;
+  ctx.poll(async () => {
+    const tasks = [pollPend(), pollLog()];
+    if (firstPoll) firstPoll = false;
+    else tasks.push(pollMcp());
+    await Promise.all(tasks);
+  }, POLL_MS);
 
   async function reload() {
     toolsEl.replaceChildren(skeletonRows({ count: 4 }));
@@ -443,7 +499,7 @@ export function mount(ctx) {
       const mcpV = await ctx.api.get("/api/mcp");
       if (!alive) return;
       absorbMcp(mcpV);
-      if (mcpV && mcpV.enabled && local) await loadConfig();
+      if (mcpV && mcpV.enabled && !mcpV.tokenBroken && local) await loadConfig();
       else paintTools();
     } catch (e) {
       if (!alive || isLeft(e)) return;
@@ -454,6 +510,8 @@ export function mount(ctx) {
   return {
     unmount() {
       alive = false;
+      config = null;
+      configErr = null;
       logScroll.destroy();
       toolsScroll.destroy();
     },

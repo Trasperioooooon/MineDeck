@@ -28,8 +28,12 @@ export function mount(ctx) {
   let local = true;
   let sessionCount = 0;
   let priceBusy = false;
-  // 正在就地改的上限：{ id, input, row }，改完即存；离开页面时它照样存上
+  // 正在就地改的上限：{ id, input, initVal }，改完即存；同一项的保存共用同一个进行中的 Promise
   let editing = null;
+  const savingQuota = new Map();
+
+  // 编辑用精确值（最多四位小数，去掉末尾多余的 0），免得原样失焦把 12345 改成 12000 或把小于 500 改成不限
+  const formatEditLimit = limit => (limit ? (limit / 10000).toFixed(4).replace(/\.?0+$/, "") : "");
 
   // ---- 骨架 ----
   const costToday = h("b");
@@ -157,12 +161,16 @@ export function mount(ctx) {
   function paintQuotaRow(id) {
     const r = quotaRows.get(id);
     if (!r || !view) return;
-    const f = FEATS.find(x => x.id === id);
     const tObj = (view.today && view.today[id]) || {};
+    const mObj = (view.month && view.month[id]) || {};
     const limit = quotaOf(id);
     const used = Number(tObj.tokens) || 0;
-    r.useSpan.textContent = fmtTokens(used);
-    setTip(r.useSpan, `今日已用 ${fmtTokens(used)} token`);
+    const tTok = fmtTokens(used);
+    const mTok = fmtTokens(mObj.tokens);
+    const tCost = fmtCost(tObj.cost);
+    const mCost = fmtCost(mObj.cost);
+    r.useSpan.textContent = tTok;
+    setTip(r.useSpan, `今日已用 ${tTok} token${tCost ? `（${tCost}）` : ""} · 本月 ${mTok} token${mCost ? `（${mCost}）` : ""}`);
     if (editing && editing.id === id) return; // 正在改，不动它
     r.limSpan.textContent = limit ? `${Math.round(limit / 1000) / 10} 万` : "不限";
     r.limSpan.classList.toggle("is-off", !canManage);
@@ -178,28 +186,31 @@ export function mount(ctx) {
     const r = quotaRows.get(id);
     if (!r) return;
     const limit = quotaOf(id);
+    const initVal = formatEditLimit(limit);
     const input = h("input", {
       type: "text",
       class: "sau-lim-input",
-      value: limit ? String(Math.round(limit / 1000) / 10) : "",
+      value: initVal,
       placeholder: "不限",
       inputmode: "decimal",
       autocomplete: "off",
       "aria-label": "每日上限（万 token，留空为不限）",
     });
-    editing = { id, input };
+    editing = { id, input, initVal };
     r.limSpan.replaceChildren(input);
     r.limSpan.classList.add("is-editing");
     input.focus();
     input.select();
     let done = false;
-    let committing = false;
     const finish = async (commit, opts) => {
-      if (done || committing) return;
-      if (!commit) { done = true; cancelEdit(); return; }
-      committing = true;
+      if (done) return;
+      if (!commit) {
+        if (savingQuota.has(id)) return;
+        done = true;
+        cancelEdit();
+        return;
+      }
       const ended = await commitEdit(opts);
-      committing = false;
       if (ended !== false) done = true; // 校验没通过返回 false：留在编辑态，还能改了再试
     };
     input.addEventListener("keydown", e => {
@@ -231,10 +242,11 @@ export function mount(ctx) {
     endEdit();
   }
 
-  // 改完即存；返回 true 表示存上了（或没什么可存）。refocus：校验没过时把光标放回去，点了别处失焦的不抢
-  async function commitEdit({ refocus = true } = {}) {
-    if (!editing) return true;
-    const { id, input } = editing;
+  // 改完即存；返回 true 表示存上了（或没什么可存）。同一项的保存共用同一个进行中的 Promise
+  function commitEdit({ refocus = true } = {}) {
+    if (!editing) return Promise.resolve(true);
+    const { id, input, initVal } = editing;
+    if (savingQuota.has(id)) return savingQuota.get(id);
     const raw = input.value.trim();
     const err = quotaErr(raw);
     if (err) {
@@ -242,27 +254,35 @@ export function mount(ctx) {
       setTip(input, err[1]);
       shake(input);
       if (refocus) input.focus();
-      return false;
+      return Promise.resolve(false);
     }
     const limit = quotaOf(id);
+    if (raw === initVal) { endEdit(); return Promise.resolve(true); }
     const tokens = raw === "" ? 0 : Math.round(Number(raw) * 10000);
-    if (tokens === limit) { endEdit(); return true; }
-    if (!canManage) { endEdit(); return true; }
-    try {
-      const v = await ctx.api.put("/api/ai/quota", { [id]: tokens });
-      if (!alive) return true;
-      endEdit();
-      absorb(v);
-      return true;
-    } catch (e) {
-      if (!isLeft(e)) toastErr("保存每日额度失败", e);
-      return false;
-    }
+    if (tokens === limit || !canManage) { endEdit(); return Promise.resolve(true); }
+    input.readOnly = true;
+    const p = (async () => {
+      try {
+        const v = await ctx.api.put("/api/ai/quota", { [id]: tokens });
+        if (!alive) return true;
+        if (editing && editing.id === id) endEdit();
+        absorb(v);
+        return true;
+      } catch (e) {
+        if (alive && editing && editing.id === id) input.readOnly = false;
+        if (!isLeft(e)) toastErr("保存每日额度失败", e);
+        return false;
+      } finally {
+        if (savingQuota.get(id) === p) savingQuota.delete(id);
+      }
+    })();
+    savingQuota.set(id, p);
+    return p;
   }
 
-  // 离开前拦：正在改的上限算一项没保存；选「保存」就把它存上
+  // 离开前拦：正在改或正在存的上限算一项没保存；选「保存」就共用同一个保存流程
   ctx.guard({
-    dirty: () => (editing ? 1 : 0),
+    dirty: () => (editing && (savingQuota.has(editing.id) || editing.input.value.trim() !== editing.initVal) ? 1 : 0),
     save: () => commitEdit(),
     discard: () => { cancelEdit(); },
   });
@@ -339,7 +359,7 @@ export function mount(ctx) {
       const addBtn = h("button", { type: "button", class: "k-btn k-btn-chip" }, makeIcon("plus"), h("span", { text: "自填单价" }));
       addBtn.addEventListener("click", () => ctx.run(() => openAddPrice(() => render())));
       if (!canManage) setHold(addBtn, LOCAL_ONLY());
-      dlg.extra.replaceChildren(
+      dlg.extra.replaceChildren(...[
         h("div", { class: "sau-pd-src" },
           h("span", { class: "sau-pd-srct", "data-tip": need ? "按公开价格估算，每 7 天自动刷新一次" : "", text: srcText }),
           refreshBtn,
@@ -347,7 +367,7 @@ export function mount(ctx) {
         mpText ? h("div", { class: "sau-pd-mp", text: mpText }) : null,
         list.length ? h("div", { class: "sau-pd-list" }, list) : null,
         h("div", { class: "sau-pd-acts" }, addBtn),
-      );
+      ].filter(Boolean));
     };
     const presetLocal = p => {
       const preset = (view.presets || []).find(x => x.id === (p && p.preset));
@@ -485,7 +505,8 @@ export function mount(ctx) {
     readField.hidden = headless;
     readSeg.setValue(view.readFiles || "ask", { silent: true, animate: false });
     // 仅本机可改：局域网设备上灰掉并说明
-    readSeg.setDisabled(!local, local ? "" : "仅本机可改：局域网设备和外部 AI 工具不能读取本机其他文件");
+    readSeg.setDisabled(!local);
+    setTip(readSeg.el, local ? "" : "仅本机可改：局域网设备和外部 AI 工具不能读取本机其他文件");
     sessVal.textContent = sessionCount > 0 ? `${sessionCount} 个会话` : "暂无会话";
     if (!canManage) { setIdle(sessBtn, false); setHold(sessBtn, LOCAL_ONLY()); }
     else if (sessionCount <= 0) { setHold(sessBtn, ""); setIdle(sessBtn, true, "暂无会话记录"); }
@@ -581,19 +602,12 @@ export function mount(ctx) {
 
   return {
     unmount() {
-      alive = false;
-      // 离开页面时正在改的那一个照样存上（unmount 在请求回收之前调，写请求照样发得出去）
-      if (editing) {
-        const raw = editing.input.value.trim();
-        if (!quotaErr(raw)) {
-          const id = editing.id;
-          const tokens = raw === "" ? 0 : Math.round(Number(raw) * 10000);
-          if (tokens !== quotaOf(id) && canManage) {
-            ctx.api.put("/api/ai/quota", { [id]: tokens }).catch(e => { if (!isLeft(e)) toastErr("保存每日额度失败", e); });
-          }
-        }
-        editing = null;
+      // 离开页面时正在改且尚未开始保存的那一项补发一次；已经在途的共用原 Promise，不重复发
+      if (editing && !savingQuota.has(editing.id)) {
+        void commitEdit({ refocus: false });
       }
+      alive = false;
+      editing = null;
       readSeg.destroy();
     },
   };

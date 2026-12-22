@@ -32,8 +32,10 @@ export function mount(ctx) {
   let view = null;          // GET /api/ai/settings 的结果
   let canManage = true;
   let loadErr = null;
-  const rows = new Map();   // id → { el, refs }，换了只动变了的行
-  const testing = new Map(); // id → { text, timer }，正在测试、刚测完的那几行
+  let connectDlg = null;
+  let confirmDlg = null;
+  const rows = new Map();   // id → { el }，换了只动变了的行
+  const testing = new Map(); // id → { text, busy, isErr, rev, model, timer }，正在测试、刚测完的那几行
 
   // ---- 骨架 ----
   const addBtn = h("button", { type: "button", class: "k-btn k-btn-pri sap-add" }, makeIcon("plus"), h("span", { text: "连接服务商" }));
@@ -57,11 +59,13 @@ export function mount(ctx) {
   });
 
   function openConnect(id = "", step = "") {
-    openAiConnect({
+    if (connectDlg) connectDlg.close();
+    connectDlg = openAiConnect({
       api: ctx.api,
       settings: view,
       id,
       step,
+      onChange: v => { if (alive) absorb(v); },
       onDone: v => ctx.run(async () => {
         absorb(v);
         await appInfo.refresh().catch(() => {});
@@ -74,6 +78,14 @@ export function mount(ctx) {
     if (!v || typeof v !== "object") return;
     view = v;
     canManage = canManageOf(v);
+    // 这一家的配置已经变了或被移除了：把按旧配置挂着的测试状态收掉
+    for (const [tid, t] of [...testing]) {
+      const cur = profileOf(tid);
+      if (!cur || (cur.rev || "") !== t.rev || (cur.model || "") !== t.model) {
+        if (t.timer) clearTimeout(t.timer);
+        testing.delete(tid);
+      }
+    }
     paintHead();
     paintRows();
   }
@@ -149,13 +161,12 @@ export function mount(ctx) {
 
   function buildRow(p) {
     const el = h("div", { class: "sap-row", "data-id": p.id });
-    const refs = { el };
-    updateRow({ el, refs }, p);
-    return { el, refs };
+    const row = { el };
+    updateRow(row, p);
+    return row;
   }
 
   function updateRow(r, p) {
-    const preset = presetOf(p.preset);
     const active = view && view.active === p.id;
     const t = testing.get(p.id);
     r.el.classList.toggle("on", !!active);
@@ -201,7 +212,6 @@ export function mount(ctx) {
     rt.append(moreBtn);
 
     r.el.replaceChildren(...[logo, tx, ts, rt].filter(Boolean));
-    r.refs.moreBtn = moreBtn;
   }
 
   // ---- 行菜单 ----
@@ -235,25 +245,36 @@ export function mount(ctx) {
     if (!canManage) return;
     const p = profileOf(id);
     if (!p || (testing.get(id) || {}).busy) return;
-    setTesting(id, "正在测试…", { busy: true });
+    const startRev = p.rev || "";
+    const startModel = p.model || "";
+    const stillSame = () => {
+      const cur = profileOf(id);
+      return !!cur && (cur.rev || "") === startRev && (cur.model || "") === startModel;
+    };
+    setTesting(id, "正在测试…", { busy: true, rev: startRev, model: startModel });
     try {
       const res = await ctx.api.post("/api/ai/test", { id });
+      if (!alive || !stillSame()) return;
+      // 能力标记以后端存下的为准，测完重读一次设置，不往本地对象上直接写
+      const fresh = await ctx.api.get("/api/ai/settings").catch(() => null);
       if (!alive) return;
-      if (res && res.toolCapability && p) p.toolCapability = res.toolCapability;
+      if (fresh) absorb(fresh);
+      if (!stillSame()) return;
       if (res && res.ok === false) {
-        setTesting(id, res.hint || res.error || "连接测试失败", { isErr: true });
+        setTesting(id, res.hint || res.error || "连接测试失败", { isErr: true, rev: startRev, model: startModel });
       } else {
         const cap = CAP_TEXT[res && res.toolCapability] || (res && res.tools === "yes" ? "支持工具调用" : res && res.tools === "no" ? "不支持工具调用" : "工具能力未确认");
         const ms = res && res.latencyMs ? ` · 首次响应 ${Number(res.latencyMs).toLocaleString("en-US")} ms` : "";
-        setTesting(id, `连接正常 · ${cap}${ms}`);
+        setTesting(id, `连接正常 · ${cap}${ms}`, { rev: startRev, model: startModel });
       }
     } catch (e) {
-      if (!isLeft(e)) setTesting(id, (e && (e.hint || e.message)) || "连接测试失败", { isErr: true });
+      if (!alive || isLeft(e) || !stillSame()) return;
+      setTesting(id, (e && (e.hint || e.message)) || "连接测试失败", { isErr: true, rev: startRev, model: startModel });
     }
   }
 
   // busy 为真是还没测完，一直留着；测完的结论停留一会儿收掉
-  function setTesting(id, text, { busy = false, isErr = false } = {}) {
+  function setTesting(id, text, { busy = false, isErr = false, rev = "", model = "" } = {}) {
     const old = testing.get(id);
     if (old && old.timer) clearTimeout(old.timer);
     const repaint = () => {
@@ -265,7 +286,7 @@ export function mount(ctx) {
       testing.delete(id);
       if (alive) repaint();
     }, TEST_HOLD_MS);
-    testing.set(id, { text, busy, isErr, timer });
+    testing.set(id, { text, busy, isErr, rev, model, timer });
     repaint();
   }
 
@@ -279,13 +300,16 @@ export function mount(ctx) {
       : active
         ? "将清除该服务商的配置与 API Key，AI 功能随之停用。"
         : "将清除该服务商的配置与 API Key。";
-    const ans = await confirm({
+    const dlg = confirm({
       icon: "trash",
       danger: true,
       title: `移除 ${name}？`,
       body,
       okText: "移除",
     });
+    confirmDlg = dlg.api;
+    const ans = await dlg;
+    if (confirmDlg === dlg.api) confirmDlg = null;
     if (ans !== "ok" || !alive) return;
     try {
       const cur = profileOf(p.id) || p;
@@ -338,6 +362,8 @@ export function mount(ctx) {
   return {
     unmount() {
       alive = false;
+      if (connectDlg) { connectDlg.close(); connectDlg = null; }
+      if (confirmDlg) { confirmDlg.close(); confirmDlg = null; }
       for (const t of testing.values()) if (t.timer) clearTimeout(t.timer);
       testing.clear();
       vscroll.destroy();

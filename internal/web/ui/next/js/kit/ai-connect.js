@@ -10,12 +10,15 @@ import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { SHARED, env } from "../core/env.js";
 import { icon } from "../lib/icons.js";
+import { buildModelStep, modelAbility, normalizeModels } from "./ai-connect-model.js";
 import { openModal } from "./confirm.js";
 import { createField } from "./field.js";
 import { createSeg } from "./seg.js";
 import { shake } from "./shake.js";
 import { attachVScroll } from "./scroll.js";
 import { errDetail, toast } from "./toast.js";
+
+export { modelAbility };
 
 // 「获取 API Key」的地址（施工计划里逐个核对过的）
 const KEY_URL = {
@@ -39,21 +42,21 @@ const keyTip = () => (env.isLinux
   ? "加密保存，换机器或 secret.key 丢失后需要重填"
   : "加密存储于本机，更换电脑或 Windows 用户后需重新填写");
 
-// ---- 地址的小工具（设置各子页也从这里取，不另写一份）----
+// ---- 地址的小工具 ----
 export function hostOf(u) {
   try { return new URL(String(u || "").trim()).hostname.toLowerCase(); } catch { return ""; }
 }
-export function siteOf(u) {
+function siteOf(u) {
   try {
     const x = new URL(String(u || "").trim());
     return /^https?:$/.test(x.protocol) ? x.origin : "";
   } catch { return ""; }
 }
-export function sameUrl(a, b) {
+function sameUrl(a, b) {
   return String(a || "").trim().replace(/\/+$/, "") === String(b || "").trim().replace(/\/+$/, "");
 }
 // 同后端 ai.ParseBaseURL：只认 http/https，不带账号密码、问号和井号，端口不超过 65535
-export function badUrl(u) {
+function badUrl(u) {
   const s = String(u || "").trim();
   const m = /^https?:\/\/([^/?#]*)/i.exec(s);
   if (!m || !m[1]) return "接口地址需以 http:// 或 https:// 开头";
@@ -94,32 +97,60 @@ export function providerName(profile, presets) {
   return p ? p.name : pid;
 }
 
-/** 模型的能力一行：能调用工具（可管理服务器）、只能提供建议、能力未知，外加能不能看图。model 是 /api/ai/models 里的一条。 */
-export function modelAbility(model) {
-  const m = model || {};
-  const ab = h("span", { class: "aic-ab" });
-  if (m.tools === true) ab.append(h("span", { class: "aic-ab-ico", "data-tip": "可管理服务器", html: icon("server") }));
-  else if (m.tools === false) ab.append(h("em", { class: "w", text: "只能提供建议" }));
-  else ab.append(h("em", { text: "能力未知" }));
-  if (m.vision === true) ab.append(h("span", { class: "aic-ab-ico", "data-tip": "可查看图片", html: icon("image") }));
-  return ab;
+// 地址对应的协议：预设的可选地址里声明了 protocol 的按声明，否则用预设自己的
+function protocolOfUrl(p, url) {
+  const alt = ((p && p.altUrls) || []).find(a => sameUrl(a.url, url));
+  return (alt && alt.protocol) || (p && p.protocol) || "openai";
+}
+
+// 接入点：默认地址 + 不带协议声明的可选地址（走 Claude 协议的那些合进「高级选项」里的协议分段）
+function endpointsOf(p) {
+  if (!p || !Array.isArray(p.altUrls) || !p.altUrls.length) return [];
+  return [{ label: EP_DEFAULT[p.id] || "默认", url: p.baseUrl }, ...p.altUrls.filter(a => !a.protocol).map(a => ({ label: a.label, url: a.url }))];
+}
+
+// 同一接入点换协议时对应的地址（MiMo 选「Claude」→ 同一接入点 altUrls 里 protocol 为 anthropic 的那条）
+function urlForProtocol(p, proto, curUrl) {
+  if (!p || !Array.isArray(p.altUrls) || !p.altUrls.length) return curUrl;
+  const host = hostOf(curUrl);
+  const alt = p.altUrls.find(a => hostOf(a.url) === host && (proto === "anthropic" ? a.protocol === "anthropic" : !a.protocol));
+  if (alt) return alt.url;
+  if (proto === "anthropic") {
+    const any = p.altUrls.find(a => a.protocol === "anthropic");
+    if (any) return any.url;
+  }
+  return p.baseUrl || "";
+}
+
+// 根据已有配置或预设生成一份全新草稿（更换 Key 和直接进「更换模型」都走这里，不留旧值）
+function draftFrom(existing, p) {
+  const url = existing ? (existing.baseUrl || (p && p.baseUrl) || "") : ((p && p.baseUrl) || "");
+  return {
+    url,
+    key: "",
+    protocol: existing ? (existing.protocol || "openai") : (p && p.id === "custom" ? "openai" : protocolOfUrl(p, url)),
+    auth: existing ? (existing.auth || "") : "",
+    echo: existing ? (existing.echo || "auto") : ((p && p.echo) || "auto"),
+  };
 }
 
 let openSeq = 0; // 每次打开递增：关掉、换服务商、重新点「连接」以后，前一次请求回来的一律作废
 
 /**
  * 打开连接弹窗。
- *   api      ctx.api（绑在调用页面上的请求函数）
- *   settings GET /api/ai/settings 的结果（取 presets 与 profiles）
- *   id       不给从「选服务商」开始；给了就是更换这一家
- *   step     "key" 更换这一家的 Key 和地址；"model" 更换模型
- *   onDone(view) 保存并启用成功以后调用，view 是后端返回的设置视图；取消不调用
+ *   api           ctx.api（绑在调用页面上的请求函数）
+ *   settings      GET /api/ai/settings 的结果（取 presets 与 profiles）
+ *   id            不给从「选服务商」开始；给了就是更换这一家
+ *   step          "key" 更换这一家的 Key 和地址；"model" 更换模型
+ *   onChange(view) 每次 PUT 保存成功时调用（弹窗已关也会调，用于同步外层列表）
+ *   onDone(view)   保存并启用成功以后调用，view 是后端返回的设置视图；取消不调用
  */
-export function openAiConnect({ api, settings, id = "", step = "", onDone = null } = {}) {
+export function openAiConnect({ api, settings, id = "", step = "", onChange = null, onDone = null } = {}) {
   const myOpen = ++openSeq;
   let presets = Array.isArray(settings && settings.presets) ? settings.presets : [];
   let profiles = Array.isArray(settings && settings.profiles) ? settings.profiles : [];
-  const presetOf = pid => presets.find(p => p.id === pid) || null;
+  // 平台隐藏了某个预设时仍能继续操作，不因找不到预设报错
+  const presetOf = pid => (pid ? (presets.find(p => p.id === pid) || { id: pid, name: pid }) : null);
   const profileOf = pid => profiles.find(p => p.id === pid) || null;
 
   // 这一次要连的这一家：更换时是已有的 profile；新建时存完以后 profileId 才有值（重试不能再建一份）
@@ -131,27 +162,37 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
 
   // 从 ⋯ 菜单来改一家没在用的，改完不替换正在用的那一家；从「连接服务商」来的，连上就启用
   const activeId = (settings && settings.active) || "";
-  const useAfter = !profile || !activeId || activeId === profile.id;
-  const directModel = step === "model" && !!profile; // 打开方式就是「更换模型」：直接到选模型那一步
-  let cameFromKey = false; // 选模型这步是不是从填 Key 那步走过来的（决定有没有返回键、存的时候带不带地址与 Key）
+  let useAfter = !profile || !activeId || activeId === profile.id;
+  let directModel = step === "model" && !!profile; // 打开方式就是「更换模型」：直接到选模型那一步
+  let cameFromKey = false; // 选模型这步是不是从填 Key 那步走过来的
+  let canBackToPick = false; // 填 Key 那一步返回时能否回到选服务商
 
-  // 填 Key 那一步的草稿
   const draft = { url: "", key: "", protocol: "openai", auth: "", echo: "auto" };
   let models = [];
+  let modelsSource = "live";
   let modelsMsg = "";
   let stepNow = "pick";
   let reqSeq = 0;
   let busy = false;
   let vscroll = null;
+  let stepSegs = [];
+  let stepFields = [];
   let searchField = null;
   let manualField = null;
-  let syncEp = () => {};
+  let keyFocusEl = null;
   let keySubmit = null;
-  let errRaw = ""; // 最近一次请求报错的原文（「复制报错信息」用）
+  let errRaw = "";
 
   const alive = () => myOpen === openSeq && !dlgApi.closed;
   const isCustom = () => !!preset && preset.id === "custom";
   const shortName = () => (preset ? (SHORT[preset.id] || preset.name) : "");
+  const notifyChange = view => { if (view && typeof onChange === "function") onChange(view); };
+  // 内置服务商清空接口地址时按预设默认地址算，取模型、换网站判断与保存保持一致
+  const effectiveUrl = () => {
+    const u = draft.url.trim();
+    return u || (!isCustom() && preset ? (preset.baseUrl || "") : "");
+  };
+  const setDraft = (existing, p) => { Object.assign(draft, draftFrom(existing, p)); };
 
   // ---- 弹窗骨架（共用 openModal：Esc、焦点循环、层叠都由它管）----
   const backBtn = h("button", {
@@ -163,7 +204,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
     onclick: () => dlgApi.close(),
   });
   const goBtn = h("button", { type: "button", class: "k-btn k-btn-pri aic-go", "data-key": "go" }, h("span", { class: "k-btn-lbl", text: "连接" }));
-  const { api: dlgApi } = openModal({
+  const { promise: dlgPromise, api: dlgApi } = openModal({
     title: "",
     width: 440,
     headAction: closeBtn,
@@ -171,16 +212,55 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
     buttons: [{ key: "go", label: "连接", tone: "primary", onClick: () => { onGo(); return false; } }],
     onMount: a => { a.dlg.classList.add("aic-dlg"); },
   });
-  // 底部主键自己管（显隐与文案跟着步骤变），换掉 openModal 建的那颗
   dlgApi.acts.replaceChildren(goBtn);
   goBtn.addEventListener("click", () => { if (!busy) onGo(); });
+
+  function clearStepControls() {
+    for (const s of stepSegs) s.destroy();
+    stepSegs = [];
+    for (const f of stepFields) f.destroy();
+    stepFields = [];
+  }
+
+  dlgPromise.then(() => {
+    if (vscroll) { vscroll.destroy(); vscroll = null; }
+    clearStepControls();
+    draft.key = "";
+  });
+
+  function trackSeg(seg) { stepSegs.push(seg); return seg; }
+  function trackField(f) { stepFields.push(f); return f; }
+
+  function focusCurrent() {
+    if (dlgApi.closed || dlgApi.extra.inert) return;
+    if (stepNow === "key") {
+      if (keyFocusEl) keyFocusEl.focus();
+      else dlgApi.dlg.focus({ preventScroll: true });
+    } else if (stepNow === "model") {
+      if (manualField) manualField.focus();
+      else if (searchField) searchField.focus();
+      else {
+        const hit = dlgApi.extra.querySelector(".aic-r-mono.on, .aic-r-mono");
+        if (hit) hit.focus({ preventScroll: true });
+        else dlgApi.dlg.focus({ preventScroll: true });
+      }
+    } else {
+      const first = dlgApi.extra.querySelector(".aic-r");
+      if (first) first.focus({ preventScroll: true });
+      else dlgApi.dlg.focus({ preventScroll: true });
+    }
+  }
 
   function setBusy(on) {
     busy = !!on;
     dlgApi.setBusy(busy);
+    // 请求期间锁住内容区与返回键，防止在途修改或重复点选；关闭键留在头部外侧照常可用
+    dlgApi.extra.inert = busy;
+    backBtn.disabled = busy;
     goBtn.disabled = busy;
     const lbl = goBtn.querySelector(".k-btn-lbl");
     if (lbl) lbl.textContent = busy ? "正在连接…" : (stepNow === "model" && !models.length ? "完成" : "连接");
+    if (!busy) focusCurrent();
   }
 
   function setHead(nodes, { back = false } = {}) {
@@ -194,7 +274,6 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
     vscroll.paint();
   }
 
-  // 就地报错：正文用后端给的 hint，没有用 error；原文收进「复制报错信息」
   function errBlock(text, raw) {
     errRaw = raw || text || "";
     return h("div", { class: "aic-err", role: "alert" },
@@ -218,14 +297,13 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
   // =========================================================================
   // 第一步：选服务商
   // =========================================================================
-  function renderPick() {
+  function renderPick({ error = null } = {}) {
+    clearStepControls();
     stepNow = "pick";
-    searchField = null;
-    manualField = null;
+    searchField = manualField = keyFocusEl = null;
     setGo(false);
     setHead([h("span", { class: "aic-title-tx", text: "连接服务商" })]);
     const rows = presets.map(p => {
-      // 内置服务商连过的标「已连接」，点了进入更换 Key 那一步；自定义接口每次都是新建一份
       const existing = p.id === "custom" ? null : profiles.find(x => x.preset === p.id);
       const note = existing
         ? h("span", { class: "nt" }, iconEl("check", "aic-ok"), h("span", { text: "已连接" }))
@@ -239,388 +317,358 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
         note,
       );
     });
-    setBody(h("div", { class: "aic-list" }, rows));
-    const first = dlgApi.extra.querySelector(".aic-r");
-    if (first) first.focus({ preventScroll: true });
-    else dlgApi.dlg.focus({ preventScroll: true });
+    const list = h("div", { class: "aic-list" }, rows);
+    setBody(error ? h("div", { class: "aic-form" }, list, errBlock(error.text, error.raw)) : list);
+    focusCurrent();
   }
 
   // =========================================================================
-  // 第二步：填 API Key（含接口地址、接入点、高级选项）
+  // 第二步：填 API Key（拆为地址和协议、Key、接入点、高级选项、提交校验）
   // =========================================================================
-  function openKey(existing, p, { fromPick = false } = {}) {
+  function openKey(existing, p, { fromPick = false, error = null } = {}) {
     profile = existing || null;
     preset = p;
-    // 返回以后可能换了另一家：上一家的 id 不清掉，新填的 Key 和地址会存到上一家头上
     profileId = existing ? existing.id : "";
     rev = (existing && existing.rev) || "";
     lastUrl = (existing && existing.baseUrl) || "";
+    directModel = false;
     cameFromKey = true;
-    // 草稿初值：更换时用存着的；新建时用预设的
-    draft.url = existing ? existing.baseUrl || p.baseUrl || "" : (p.baseUrl || "");
-    draft.key = "";
-    draft.protocol = existing ? (existing.protocol || "openai") : (p.id === "custom" ? "openai" : protocolOfUrl(p, draft.url));
-    draft.auth = existing ? (existing.auth || "") : "";
-    draft.echo = existing ? (existing.echo || "auto") : (p.echo || "auto");
-    renderKey({ fromPick });
+    canBackToPick = !!fromPick;
+    setDraft(existing, p);
+    renderKey({ error });
   }
 
-  // 地址对应的协议：预设的可选地址里声明了 protocol 的按声明，否则用预设自己的
-  function protocolOfUrl(p, url) {
-    const alt = (p.altUrls || []).find(a => sameUrl(a.url, url));
-    return (alt && alt.protocol) || p.protocol || "openai";
+  function makeUrlField(onChanged) {
+    const f = trackField(createField({
+      label: "接口地址", value: draft.url, placeholder: "https://", mono: true, ariaLabel: "接口地址",
+      onInput: v => { draft.url = v; onChanged(); }, onEnter: () => onGo(),
+    }));
+    f.input.setAttribute("aria-label", "接口地址"); // createField 有可见标签时不设 aria-label，这里补上读屏名称
+    return f;
   }
 
-  // 接入点：默认地址 + 不带协议声明的可选地址（走 Claude 协议的那些合进「高级选项」里的协议分段）
-  function endpointsOf(p) {
-    if (!Array.isArray(p.altUrls) || !p.altUrls.length) return [];
-    return [{ label: EP_DEFAULT[p.id] || "默认", url: p.baseUrl }, ...p.altUrls.filter(a => !a.protocol).map(a => ({ label: a.label, url: a.url }))];
+  function makeProtoSeg(p, refs) {
+    return trackSeg(createSeg({
+      options: PROTOS, value: draft.protocol, label: "协议",
+      onChange: v => {
+        draft.protocol = v;
+        draft.url = urlForProtocol(p, v, draft.url);
+        if (refs.urlField) refs.urlField.setValue(draft.url);
+        refs.syncEp();
+      },
+    }));
   }
 
-  // 同一接入点换协议时对应的地址（MiMo 选「Claude」→ 同一接入点 altUrls 里 protocol 为 anthropic 的那条）
-  function urlForProtocol(p, proto, curUrl) {
-    if (!Array.isArray(p.altUrls) || !p.altUrls.length) return curUrl; // 没有可选地址（自定义接口）：协议切换不动地址
-    const host = hostOf(curUrl);
-    const alt = (p.altUrls || []).find(a => hostOf(a.url) === host && (proto === "anthropic" ? a.protocol === "anthropic" : !a.protocol));
-    if (alt) return alt.url;
-    if (proto === "anthropic") {
-      const any = (p.altUrls || []).find(a => a.protocol === "anthropic");
-      if (any) return any.url;
+  function buildUrlProto(p, cu, refs) {
+    const nodes = [];
+    if (cu || p.noKey) {
+      refs.urlField = makeUrlField(() => refs.syncEp());
+      nodes.push(refs.urlField.el);
     }
-    return p.baseUrl || "";
+    if (cu) {
+      refs.protoSeg = makeProtoSeg(p, refs);
+      nodes.push(h("div", { class: "aic-f" }, h("div", { class: "aic-lb", text: "协议" }), refs.protoSeg.el));
+    }
+    return nodes;
   }
 
-  function renderKey({ fromPick = false, error = null } = {}) {
+  function buildKeyInput(p, cu, onKeyInput) {
+    if (p.noKey) return null;
+    const ph = profile && profile.keyBroken ? "旧 Key 无法解密，请重新填写"
+      : profile && profile.keySet ? "已设置（留空不修改）"
+      : cu ? "选填" : "粘贴 API Key";
+    const f = trackField(createField({
+      label: "API Key", type: "password", value: draft.key, placeholder: ph, ariaLabel: "API Key",
+      onInput: v => { draft.key = v; onKeyInput(v); }, onEnter: () => onGo(),
+    }));
+    f.input.setAttribute("aria-label", "API Key");
+    const lb = f.el.querySelector(".k-field-lb");
+    if (lb) {
+      lb.append(h("span", { class: "aic-lb-act", "data-tip": keyTip(), html: icon("lock") }));
+      if (KEY_URL[p.id]) {
+        lb.append(h("a", { class: "aic-lb-link", href: KEY_URL[p.id], target: "_blank", rel: "noreferrer" },
+          h("span", { text: "获取 API Key" }), iconEl("share")));
+      }
+    }
+    return f;
+  }
+
+  function buildEndpoints(p, eps, refs) {
+    if (!eps.length) return { node: null, autoEp: () => {} };
+    const epBox = h("div", { class: "aic-ep" });
+    const paintEp = () => {
+      const curUrl = effectiveUrl();
+      epBox.replaceChildren(...eps.map(e => h("button", {
+        type: "button",
+        class: sameUrl(e.url, curUrl) ? "on" : "",
+        text: e.label,
+        onclick: () => {
+          draft.url = e.url;
+          draft.protocol = protocolOfUrl(p, e.url);
+          if (refs.urlField) refs.urlField.setValue(draft.url);
+          if (refs.protoSeg) refs.protoSeg.setValue(draft.protocol, { silent: true });
+          paintEp();
+        },
+      })));
+    };
+    refs.syncEp = paintEp;
+    paintEp();
+    const autoEp = v => {
+      const hints = Array.isArray(p.keyHints) ? p.keyHints : [];
+      const hint = hints.find(x => (x.prefixes || []).some(px => v.trim().startsWith(px)));
+      if (!hint) return;
+      const hosts = (hint.urls || hint.hosts || []).map(u => hostOf(u));
+      if (!hosts.length || hosts.includes(hostOf(effectiveUrl()))) return;
+      const ep = eps.find(e => hosts.includes(hostOf(e.url)));
+      if (!ep) return;
+      draft.url = ep.url;
+      draft.protocol = protocolOfUrl(p, ep.url);
+      if (refs.urlField) refs.urlField.setValue(draft.url);
+      if (refs.protoSeg) refs.protoSeg.setValue(draft.protocol, { silent: true });
+      paintEp();
+    };
+    return { node: h("div", { class: "aic-f" }, h("div", { class: "aic-lb", text: "接入点" }), epBox), autoEp };
+  }
+
+  function buildAdvanced(p, cu, two, refs) {
+    const advBody = h("div", { class: "aic-av", hidden: true });
+    if (!cu && !p.noKey) {
+      if (!refs.urlField) refs.urlField = makeUrlField(() => refs.syncEp());
+      advBody.append(refs.urlField.el);
+      if (two) {
+        refs.protoSeg = makeProtoSeg(p, refs);
+        advBody.append(h("div", { class: "aic-f" }, h("div", { class: "aic-lb", text: "协议" }), refs.protoSeg.el));
+      }
+    } else if (cu) {
+      const authSeg = trackSeg(createSeg({ options: AUTHS, value: draft.auth, label: "鉴权", onChange: v => { draft.auth = v; } }));
+      const echoSeg = trackSeg(createSeg({ options: ECHOS, value: draft.echo, label: "思考回传", onChange: v => { draft.echo = v; } }));
+      advBody.append(
+        h("div", { class: "aic-f" }, h("div", { class: "aic-lb", text: "鉴权" }), authSeg.el),
+        h("div", { class: "aic-f" }, h("div", { class: "aic-lb", text: "思考回传" }), echoSeg.el),
+      );
+    }
+    if (!advBody.childNodes.length) return [];
+    const advBtn = h("button", {
+      type: "button", class: "aic-adv", "aria-expanded": "false",
+      onclick: () => {
+        const open = advBody.hidden;
+        advBody.hidden = !open;
+        advBtn.setAttribute("aria-expanded", String(open));
+      },
+    }, iconEl("chevronRight"), h("span", { text: "高级选项" }));
+    return [advBtn, advBody];
+  }
+
+  function validateKeyForm(p, cu, refs) {
+    const url = effectiveUrl();
+    if (cu && !url) {
+      refs.urlField.setError("请填写接口地址");
+      shake(refs.urlField.box);
+      refs.urlField.focus();
+      return null;
+    }
+    const bad = url ? badUrl(url) : "";
+    if (bad) {
+      const av = refs.urlField.el.closest(".aic-av");
+      if (av && av.hidden) {
+        av.hidden = false;
+        const btn = av.previousElementSibling;
+        if (btn) btn.setAttribute("aria-expanded", "true");
+      }
+      refs.urlField.setError(bad);
+      shake(refs.urlField.box);
+      refs.urlField.focus();
+      return null;
+    }
+    if (refs.urlField) refs.urlField.setError("");
+    const typedKey = draft.key.trim();
+    if (!p.noKey) {
+      // 自定义接口新建允许留空 Key；内置服务商新建必填
+      if (!cu && !profileId && !typedKey) {
+        refs.keyField.setError("请填写 API Key");
+        shake(refs.keyField.box);
+        refs.keyField.focus();
+        return null;
+      }
+      // 换了网站又没填新 Key：内置服务商或原来存有 Key 的自定义接口必须重填，避免把旧 Key 清空后静默失效
+      const ref = lastUrl || (profile && profile.baseUrl) || "";
+      const hasOldKey = !!(profile && (profile.keySet || profile.keyBroken));
+      if (profileId && !typedKey && siteOf(url) && ref && siteOf(url) !== siteOf(ref) && (!cu || hasOldKey)) {
+        refs.keyField.setError("接口地址已更换，请填写新的 API Key");
+        shake(refs.keyField.box);
+        refs.keyField.focus();
+        return null;
+      }
+      refs.keyField.setError("");
+    }
+    return { url, typedKey };
+  }
+
+  async function submitKeyForm(p, cu, refs) {
+    const valid = validateKeyForm(p, cu, refs);
+    if (!valid) return;
+    const seq = ++reqSeq;
+    setBusy(true);
+    try {
+      const body = { baseUrl: valid.url };
+      if (profileId) body.id = profileId; else body.preset = p.id;
+      if (valid.typedKey) body.key = valid.typedKey;
+      if (cu) { body.protocol = draft.protocol; body.auth = draft.auth; body.echo = draft.echo; }
+      const res = await api.post("/api/ai/models", body);
+      if (!alive() || seq !== reqSeq) return;
+      models = normalizeModels(res && res.models);
+      modelsSource = (res && res.source) || "live";
+      modelsMsg = (res && res.warning) || "";
+      renderModel();
+    } catch (e) {
+      if (!alive() || seq !== reqSeq || isLeft(e)) return;
+      renderKey({ error: { text: errTextOf(e), raw: errRawOf(e) } });
+    } finally {
+      if (alive() && seq === reqSeq) setBusy(false);
+    }
+  }
+
+  function renderKey({ error = null } = {}) {
+    clearStepControls();
     stepNow = "key";
     searchField = null;
     manualField = null;
     const p = preset;
     const cu = isCustom();
     const eps = cu ? [] : endpointsOf(p);
-    const two = !cu && (p.altUrls || []).some(a => a.protocol); // 有走另一种协议的地址：协议分段收进高级选项
+    const two = !cu && (p.altUrls || []).some(a => a.protocol);
     setGo(true, "连接");
     setHead([
       providerLogo(p.id, "s"),
       h("span", { class: "aic-title-tx", text: `连接 ${cu ? "自定义接口" : shortName()}` }),
-    ], { back: fromPick });
+    ], { back: canBackToPick });
 
-    const nodes = [];
-    let urlField = null;
-    let keyField = null;
-    let protoSeg = null;
-
-    const mkUrlField = () => {
-      const f = createField({
-        label: "接口地址",
-        value: draft.url,
-        placeholder: "https://",
-        mono: true,
-        ariaLabel: "接口地址",
-        onInput: v => { draft.url = v; syncEp(); },
-        onEnter: () => onGo(),
-      });
-      f.input.setAttribute("aria-label", "接口地址"); // createField 有可见标签时不设 aria-label，这里补上读屏名称
-      return f;
-    };
-
-    // 自定义接口：地址与协议摊在外面；内置的地址收进「高级选项」（Ollama 直接摆出来）
-    if (cu || p.noKey) {
-      urlField = mkUrlField();
-      nodes.push(urlField.el);
-    }
-    if (cu) {
-      protoSeg = createSeg({
-        options: PROTOS, value: draft.protocol, label: "协议",
-        onChange: v => {
-          draft.protocol = v;
-          draft.url = urlForProtocol(p, v, draft.url);
-          if (urlField) urlField.setValue(draft.url);
-          syncEp();
-        },
-      });
-      nodes.push(h("div", { class: "aic-f" }, h("div", { class: "aic-lb", text: "协议" }), protoSeg.el));
-    }
-
-    if (!p.noKey) {
-      // Key 框的占位：连过的「已设置（留空不修改）」，解不开的「旧 Key 无法解密，请重新填写」
-      const ph = profile && profile.keyBroken ? "旧 Key 无法解密，请重新填写"
-        : (profile && profile.keySet) || (profileId && lastUrl) ? "已设置（留空不修改）" : "粘贴 API Key";
-      keyField = createField({
-        label: "API Key",
-        type: "password",
-        value: draft.key,
-        placeholder: ph,
-        ariaLabel: "API Key",
-        onInput: v => { draft.key = v; autoEp(v); },
-        onEnter: () => onGo(),
-      });
-      keyField.input.setAttribute("aria-label", "API Key");
-      // 标签行右边：锁形图标（平台相关的说法放悬停）+「获取 API Key」外链
-      const lb = keyField.el.querySelector(".k-field-lb");
-      if (lb) {
-        lb.append(h("span", { class: "aic-lb-act", "data-tip": keyTip(), html: icon("lock") }));
-        if (KEY_URL[p.id]) {
-          lb.append(h("a", {
-            class: "aic-lb-link", href: KEY_URL[p.id], target: "_blank", rel: "noreferrer",
-          }, h("span", { text: "获取 API Key" }), iconEl("share")));
-        }
-      }
-      nodes.push(keyField.el);
-    }
-
-    // 接入点：同一家的国内站、海外站、套餐合成一项，粘 Key 时按前缀自动选
-    if (eps.length) {
-      const epBox = h("div", { class: "aic-ep" });
-      const paintEp = () => {
-        epBox.replaceChildren(...eps.map(e => h("button", {
-          type: "button",
-          class: sameUrl(e.url, draft.url) ? "on" : "",
-          text: e.label,
-          onclick: () => {
-            draft.url = e.url;
-            draft.protocol = protocolOfUrl(p, e.url);
-            if (urlField) urlField.setValue(draft.url);
-            if (protoSeg) protoSeg.setValue(draft.protocol, { silent: true });
-            paintEp();
-          },
-        })));
-      };
-      paintEp();
-      syncEp = paintEp;
-      nodes.push(h("div", { class: "aic-f" }, h("div", { class: "aic-lb", text: "接入点" }), epBox));
-    } else {
-      syncEp = () => {};
-    }
-
-    // 高级选项：内置的接口地址（与协议分段），自定义的鉴权与思考回传
-    const advBody = h("div", { class: "aic-av", hidden: true });
-    if (!cu && !p.noKey) {
-      if (!urlField) urlField = mkUrlField();
-      advBody.append(urlField.el);
-      if (two) {
-        protoSeg = createSeg({
-          options: PROTOS, value: draft.protocol, label: "协议",
-          onChange: v => {
-            draft.protocol = v;
-            draft.url = urlForProtocol(p, v, draft.url);
-            if (urlField) urlField.setValue(draft.url);
-            syncEp();
-          },
-        });
-        advBody.append(h("div", { class: "aic-f" }, h("div", { class: "aic-lb", text: "协议" }), protoSeg.el));
-      }
-    } else if (cu) {
-      const authSeg = createSeg({ options: AUTHS, value: draft.auth, label: "鉴权", onChange: v => { draft.auth = v; } });
-      const echoSeg = createSeg({ options: ECHOS, value: draft.echo, label: "思考回传", onChange: v => { draft.echo = v; } });
-      advBody.append(
-        h("div", { class: "aic-f" }, h("div", { class: "aic-lb", text: "鉴权" }), authSeg.el),
-        h("div", { class: "aic-f" }, h("div", { class: "aic-lb", text: "思考回传" }), echoSeg.el),
-      );
-    }
-    if (advBody.childNodes.length) {
-      const advBtn = h("button", {
-        type: "button", class: "aic-adv", "aria-expanded": "false",
-        onclick: () => {
-          const open = advBody.hidden;
-          advBody.hidden = !open;
-          advBtn.setAttribute("aria-expanded", String(open));
-        },
-      }, iconEl("chevronRight"), h("span", { text: "高级选项" }));
-      nodes.push(advBtn, advBody);
-    }
-
+    const refs = { urlField: null, keyField: null, protoSeg: null, syncEp: () => {} };
+    const nodes = [...buildUrlProto(p, cu, refs)];
+    const { node: epNode, autoEp } = buildEndpoints(p, eps, refs);
+    refs.keyField = buildKeyInput(p, cu, autoEp);
+    if (refs.keyField) nodes.push(refs.keyField.el);
+    if (epNode) nodes.push(epNode);
+    nodes.push(...buildAdvanced(p, cu, two, refs));
     if (error) nodes.push(errBlock(error.text, error.raw));
 
+    keyFocusEl = (cu && !draft.url && refs.urlField) || refs.keyField || refs.urlField;
+    keySubmit = () => submitKeyForm(p, cu, refs);
     setBody(h("div", { class: "aic-form" }, nodes));
-    const focusEl = keyField || urlField;
-    if (focusEl) focusEl.focus();
-
-    // 粘 Key 时按前缀自动选接入点（keyHints 的 urls 与旧草图的 hosts 两种字段都认）
-    function autoEp(v) {
-      const hints = Array.isArray(p.keyHints) ? p.keyHints : [];
-      const hint = hints.find(x => (x.prefixes || []).some(px => v.trim().startsWith(px)));
-      if (!hint) return;
-      const hosts = (hint.urls || hint.hosts || []).map(u => hostOf(u));
-      if (!hosts.length || hosts.includes(hostOf(draft.url))) return;
-      const ep = eps.find(e => hosts.includes(hostOf(e.url)));
-      if (ep) {
-        draft.url = ep.url;
-        draft.protocol = protocolOfUrl(p, ep.url);
-        if (urlField) urlField.setValue(draft.url);
-        if (protoSeg) protoSeg.setValue(draft.protocol, { silent: true });
-        syncEp();
-      }
-    }
-
-    // 点「连接」：先就地校验，再发 POST /api/ai/models 验证 Key 并取模型
-    keySubmit = async () => {
-      const url = draft.url.trim();
-      if (cu && !url) {
-        urlField.setError("请填写接口地址");
-        shake(urlField.box);
-        urlField.focus();
-        return;
-      }
-      const bad = url ? badUrl(url) : "";
-      if (bad) {
-        const av = urlField.el.closest(".aic-av");
-        if (av && av.hidden) { // 地址收在高级选项里：先展开再说
-          av.hidden = false;
-          const btn = av.previousElementSibling;
-          if (btn) btn.setAttribute("aria-expanded", "true");
-        }
-        urlField.setError(bad);
-        shake(urlField.box);
-        urlField.focus();
-        return;
-      }
-      if (urlField) urlField.setError("");
-      const typedKey = draft.key.trim();
-      if (!p.noKey) {
-        if (!profileId && !typedKey) {
-          keyField.setError("请填写 API Key");
-          shake(keyField.box);
-          keyField.focus();
-          return;
-        }
-        // 地址换到别的网站又没填新 Key：拦下、标红 Key 框（同一网站只改路径可以直接存）
-        const ref = lastUrl || (profile && profile.baseUrl) || "";
-        if (profileId && !typedKey && siteOf(url) && ref && siteOf(url) !== siteOf(ref)) {
-          keyField.setError("接口地址已更换，请填写新的 API Key");
-          shake(keyField.box);
-          keyField.focus();
-          return;
-        }
-        keyField.setError("");
-      }
-      const seq = ++reqSeq;
-      setBusy(true);
-      try {
-        const body = { baseUrl: url };
-        if (profileId) body.id = profileId; else body.preset = p.id;
-        if (typedKey) body.key = typedKey;
-        if (cu) { body.protocol = draft.protocol; body.auth = draft.auth; body.echo = draft.echo; }
-        const res = await api.post("/api/ai/models", body);
-        if (!alive() || seq !== reqSeq) return;
-        models = normalizeModels(res && res.models);
-        modelsMsg = (res && res.warning) || "";
-        renderModel();
-      } catch (e) {
-        if (!alive() || seq !== reqSeq || isLeft(e)) return;
-        renderKey({ fromPick, error: { text: errTextOf(e), raw: errRawOf(e) } });
-      } finally {
-        if (alive() && seq === reqSeq) setBusy(false);
-      }
-    };
+    focusCurrent();
   }
 
   // =========================================================================
   // 第三步：选模型
   // =========================================================================
-  function normalizeModels(list) {
-    return (Array.isArray(list) ? list : []).map(x => (typeof x === "string" ? { id: x } : x)).filter(m => m && m.id);
-  }
-
-  function priceText(m) {
-    const pr = m.price;
-    if (pr && (pr.input != null || pr.output != null)) {
-      const sym = pr.currency === "CNY" ? "¥" : "$";
-      const fmt = x => String(Math.round((Number(x) || 0) * 10000) / 10000);
-      return `${sym}${fmt(pr.input)} / ${sym}${fmt(pr.output)}`;
-    }
-    return preset && preset.local ? "本机" : "单价未知";
-  }
-
-  function renderModel() {
+  function renderModel({ error = null } = {}) {
+    clearStepControls();
     stepNow = "model";
-    searchField = null;
-    manualField = null;
+    keyFocusEl = null;
     const cur = profile ? profile.model || "" : "";
     setHead([
       providerLogo(preset.id, "s"),
       h("span", { class: "aic-title-tx", text: directModel ? "更换模型" : "已连接，选择模型" }),
     ], { back: cameFromKey && !directModel });
+    setGo(!models.length, models.length ? undefined : "完成");
 
-    if (models.length) {
-      setGo(false);
-      const list = h("div", { class: "aic-list" });
-      const paint = () => {
-        const q = searchField ? searchField.value.trim().toLowerCase() : "";
-        const rows = models
-          .filter(m => !q || String(m.id).toLowerCase().includes(q))
-          .map(m => h("button", {
-            type: "button",
-            class: "aic-r aic-r-mono" + (m.id === cur ? " on" : ""),
-            onclick: () => finish(m.id),
-          },
-            h("span", { class: "nm", text: m.id }),
-            modelAbility(m),
-            h("span", { class: "pr", "data-tip": "每百万 token，输入 / 输出", text: priceText(m) }),
-          ));
-        list.replaceChildren(...rows);
-        if (vscroll) vscroll.paint();
-      };
-      const nodes = [];
-      // 模型多于 8 个，列表上面加搜索框
-      if (models.length > 8) {
-        searchField = createField({
-          variant: "search", placeholder: "搜索模型", ariaLabel: "搜索模型", debounce: 0,
-          onInput: () => paint(),
-        });
-        nodes.push(searchField.el);
-      }
-      nodes.push(list);
-      if (modelsMsg) nodes.push(h("div", { class: "aic-note", text: modelsMsg }));
-      setBody(h("div", { class: "aic-form" }, nodes));
-      paint();
-    } else {
-      // 服务商没有返回模型列表：一个输入框手填
-      setGo(true, "完成");
-      manualField = createField({
-        label: "未获取到模型列表，请填写模型名",
-        value: cur,
-        placeholder: "模型名",
-        mono: true,
-        ariaLabel: "模型名",
-        onEnter: () => onGo(),
-      });
-      manualField.input.setAttribute("aria-label", "模型名");
-      const nodes = [manualField.el];
-      if (modelsMsg) nodes.push(h("div", { class: "aic-note", text: modelsMsg }));
-      setBody(h("div", { class: "aic-form" }, nodes));
-      manualField.focus();
-    }
+    const built = buildModelStep({
+      models,
+      source: modelsSource,
+      curModel: cur,
+      preset,
+      msg: modelsMsg,
+      errNode: error ? errBlock(error.text, error.raw) : null,
+      onPick: m => finish(m),
+      onManualEnter: () => onGo(),
+      onPaint: () => { if (vscroll) vscroll.paint(); },
+    });
+    searchField = built.searchField ? trackField(built.searchField) : null;
+    manualField = built.manualField ? trackField(built.manualField) : null;
+    setBody(built.contentEl);
+    focusCurrent();
   }
 
   // =========================================================================
-  // 存 → 测 → 启用
+  // 存 → 测 → 启用（含更换模型失败回滚与 409 重读重置）
   // =========================================================================
+  async function rollbackModel(prevModel) {
+    if (!profileId) return;
+    try {
+      const rbBody = { id: profileId, model: prevModel };
+      if (rev) rbBody.rev = rev;
+      const rbView = await api.put("/api/ai/profiles", rbBody);
+      notifyChange(rbView);
+      if (!alive()) return;
+      absorbView(rbView);
+      profile = profileOf(profileId) || profile;
+      rev = (profile && profile.rev) || rev;
+      lastUrl = (profile && profile.baseUrl) || lastUrl;
+      if (profile) setDraft(profile, preset);
+    } catch { /* 改回也失败时不再另外报错，保留最初的测试失败提示 */ }
+  }
+
+  async function handleConflict(e, seq) {
+    const errObj = { text: errTextOf(e), raw: errRawOf(e) };
+    const fresh = await reloadSettings(seq);
+    if (!alive() || seq !== reqSeq) return;
+    if (!fresh) {
+      if (stepNow === "model") renderModel({ error: errObj });
+      else renderKey({ error: errObj });
+      return;
+    }
+    if (profileId) {
+      const latest = profileOf(profileId);
+      if (!latest) {
+        profile = preset = null;
+        profileId = rev = lastUrl = "";
+        directModel = cameFromKey = canBackToPick = false;
+        useAfter = true;
+        renderPick({ error: errObj });
+        return;
+      }
+      if (directModel) {
+        profile = latest;
+        preset = presetOf(latest.preset);
+        rev = latest.rev || "";
+        lastUrl = latest.baseUrl || "";
+        setDraft(latest, preset);
+        renderModel({ error: errObj });
+        return;
+      }
+      openKey(latest, presetOf(latest.preset), { fromPick: canBackToPick, error: errObj });
+      return;
+    }
+    const existing = preset && preset.id !== "custom" ? profiles.find(x => x.preset === preset.id) : null;
+    if (existing) { openKey(existing, presetOf(existing.preset), { fromPick: canBackToPick, error: errObj }); return; }
+    if (stepNow === "model") renderModel({ error: errObj });
+    else renderKey({ error: errObj });
+  }
+
   async function finish(modelId) {
+    if (busy) return;
     const seq = ++reqSeq;
+    const prevModel = (profile && profile.model) || "";
+    const url = effectiveUrl();
+    let putDone = false;
     setBusy(true);
     try {
       const body = { model: modelId };
-      if (profileId) {
-        body.id = profileId;
-        if (rev) body.rev = rev;
-        if (cameFromKey) { // 更换 Key / 地址的流程：地址与 Key 一起存
-          body.baseUrl = draft.url.trim();
-          if (draft.key.trim()) body.key = draft.key.trim();
-          if (isCustom()) { body.protocol = draft.protocol; body.auth = draft.auth; body.echo = draft.echo; }
-        }
-      } else {
-        body.preset = preset.id;
-        body.baseUrl = draft.url.trim();
+      if (profileId) { body.id = profileId; if (rev) body.rev = rev; }
+      else body.preset = preset.id;
+      if (!profileId || cameFromKey) {
+        body.baseUrl = url;
         if (draft.key.trim()) body.key = draft.key.trim();
         if (isCustom()) { body.protocol = draft.protocol; body.auth = draft.auth; body.echo = draft.echo; }
       }
       const view = await api.put("/api/ai/profiles", body);
+      putDone = true;
+      notifyChange(view);
       if (!alive() || seq !== reqSeq) return;
       absorbView(view);
       if (!profileId) {
-        // 新建的这一家：从回来的视图里找到它的 id（内置按预设，自定义按预设 + 地址）
         const list = Array.isArray(view && view.profiles) ? view.profiles : [];
-        const hits = list.filter(x => x.preset === preset.id && (preset.id !== "custom" || sameUrl(x.baseUrl, draft.url.trim())));
+        const hits = list.filter(x => x.preset === preset.id && (preset.id !== "custom" || sameUrl(x.baseUrl, url)));
         const hit = hits[hits.length - 1];
         if (hit) profileId = hit.id;
       }
@@ -631,44 +679,51 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
       const t = await api.post("/api/ai/test", { id: profileId });
       if (!alive() || seq !== reqSeq) return;
       if (!t || t.ok === false) {
-        // 测试没通过：留在弹窗里就地报错，回到填 Key 那一步能改了再试（带上刚存好的 id，不会再建一份）
-        cameFromKey = true;
-        renderKey({ fromPick: false, error: { text: (t && (t.hint || t.error)) || "连接测试失败", raw: (t && (t.error || t.hint)) || "连接测试失败" } });
+        const testErr = { text: (t && (t.hint || t.error)) || "连接测试失败", raw: (t && (t.error || t.hint)) || "连接测试失败" };
+        if (directModel) {
+          if (prevModel !== modelId) await rollbackModel(prevModel);
+          if (!alive() || seq !== reqSeq) return;
+          renderModel({ error: testErr });
+        } else {
+          cameFromKey = true;
+          renderKey({ error: testErr });
+        }
         return;
       }
       const view2 = useAfter
         ? await api.post(`/api/ai/profiles/${encodeURIComponent(profileId)}/use`, {})
-        : await api.get("/api/ai/settings"); // 测试刚记下这个模型的能力，重读一次
+        : await api.get("/api/ai/settings");
       if (!alive() || seq !== reqSeq) return;
       const cap = t.toolCapability || "";
       dlgApi.close("done");
       if (typeof onDone === "function") onDone(view2 || view);
-      // 能调用工具但第二轮失败（single）或不支持工具（none）都算连接成功；none 的说一句
+      // 不支持工具调用（none）仍算连接成功，提示只能提供建议；第二轮失败（single）后端返回 ok: false，不会走到这里
       if (cap === "none") toast("已连接，该模型不支持工具调用，只能提供建议");
     } catch (e) {
       if (!alive() || seq !== reqSeq || isLeft(e)) return;
-      if (e && e.status === 409) await reloadSettings(seq);
-      if (!alive() || seq !== reqSeq) return;
-      if (stepNow === "model") renderModel();
-      else renderKey({ fromPick: false });
-      const form = dlgApi.extra.querySelector(".aic-form");
-      if (form) form.append(errBlock(errTextOf(e), errRawOf(e)));
+      if (putDone && directModel && prevModel !== modelId) {
+        await rollbackModel(prevModel);
+        if (!alive() || seq !== reqSeq) return;
+        renderModel({ error: { text: errTextOf(e), raw: errRawOf(e) } });
+        return;
+      }
+      if (e && e.status === 409) { await handleConflict(e, seq); return; }
+      const errObj = { text: errTextOf(e), raw: errRawOf(e) };
+      if (stepNow === "model") renderModel({ error: errObj });
+      else renderKey({ error: errObj });
     } finally {
       if (alive() && seq === reqSeq) setBusy(false);
     }
   }
 
-  // 别的窗口存过：重读设置，rev 更新，报错留在弹窗里，再点一次就按新的存
   async function reloadSettings(seq) {
     try {
       const fresh = await api.get("/api/ai/settings");
-      if (!alive() || seq !== reqSeq) return;
+      if (!alive() || seq !== reqSeq) return null;
       absorbView(fresh);
-      if (profileId) {
-        profile = profileOf(profileId);
-        rev = (profile && profile.rev) || "";
-      }
-    } catch { /* 重读失败就留着旧的，报错照样显示 */ }
+      notifyChange(fresh);
+      return fresh;
+    } catch { return null; }
   }
 
   function absorbView(view) {
@@ -698,15 +753,14 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
 
   function onBack() {
     if (busy) return;
-    if (stepNow === "model" && cameFromKey) { renderKey({ fromPick: false }); return; }
-    if (stepNow === "key") { renderPick(); return; }
+    if (stepNow === "model" && cameFromKey) { renderKey(); return; }
+    if (stepNow === "key" && canBackToPick) { renderPick(); return; }
   }
 
   // ---- 起步 ----
   if (directModel) {
-    // 「更换模型」直接到选模型那一步：先用存着的 Key 拉模型列表
     cameFromKey = false;
-    draft.url = profile.baseUrl || "";
+    setDraft(profile, preset);
     stepNow = "model";
     setHead([providerLogo(preset.id, "s"), h("span", { class: "aic-title-tx", text: "更换模型" })]);
     setGo(false);
@@ -717,16 +771,16 @@ export function openAiConnect({ api, settings, id = "", step = "", onDone = null
       .then(res => {
         if (!alive() || seq !== reqSeq) return;
         models = normalizeModels(res && res.models);
+        modelsSource = (res && res.source) || "live";
         modelsMsg = (res && res.warning) || "";
         renderModel();
       })
       .catch(e => {
         if (!alive() || seq !== reqSeq || isLeft(e)) return;
         models = [];
+        modelsSource = "live";
         modelsMsg = "";
-        renderModel();
-        const form = dlgApi.extra.querySelector(".aic-form");
-        if (form) form.append(errBlock(errTextOf(e), errRawOf(e)));
+        renderModel({ error: { text: errTextOf(e), raw: errRawOf(e) } });
       })
       .finally(() => { if (alive() && seq === reqSeq) setBusy(false); });
   } else if (profile) {
