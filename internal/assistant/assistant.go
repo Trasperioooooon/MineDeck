@@ -416,7 +416,8 @@ func origin(o Origin) string {
 
 // Create 开一个新会话（可以关联一个实例）。系统提示和工具清单在这里定下来，按开会话的人取：
 // 本机开的 Caller.Local 为 true，局域网开的为 false（「仅本机」的操作由操作层据此判断）。
-func (s *Service) Create(who ops.Caller, inst string) (*View, error) {
+// replace 是要被顶替的空会话（换服务器、换服务商时用），可以不给。
+func (s *Service) Create(who ops.Caller, inst, replace string) (*View, error) {
 	if err := s.allow(who); err != nil {
 		return nil, err
 	}
@@ -462,8 +463,21 @@ func (s *Service) Create(who ops.Caller, inst string) (*View, error) {
 	s.mu.Lock()
 	s.sessions[sess.ID] = sess
 	s.mu.Unlock()
+	// 先拿掉被顶替的再数个数：反过来的话，满 20 个时会多删一个有内容的
+	if replace != "" {
+		if old, err := s.get(who, replace); err == nil && old.blank() {
+			s.remove(old)
+		}
+	}
 	s.prune()
 	return v, nil
+}
+
+// blank 会话里还什么都没有：没说过话、没有打包好的排错资料，也没在回复。
+func (sess *Session) blank() bool {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return len(sess.Items) == 0 && sess.attach == nil && sess.Wait == nil && !sess.busy
 }
 
 // prune 只留最近的 MaxSessions 个会话。

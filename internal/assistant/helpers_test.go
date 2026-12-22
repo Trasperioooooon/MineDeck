@@ -357,7 +357,7 @@ func (f *fixture) register() {
 // open 开一个本机的会话，关联「生存服」。
 func (f *fixture) open(who ops.Caller) string {
 	f.t.Helper()
-	v, err := f.as.Create(who, "生存服")
+	v, err := f.as.Create(who, "生存服", "")
 	if err != nil {
 		f.t.Fatal(err)
 	}

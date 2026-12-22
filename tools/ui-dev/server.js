@@ -1639,7 +1639,11 @@ async function asstHandler(state, req, res, p, m, u) {
       const s = { id: "s_" + (++S.seq).toString(16).padStart(12, "0"), title: b.inst ? "新会话 · " + b.inst : "新会话", inst: b.inst || "", created: now, updated: now,
         origin: st.local ? "local" : "lan", actor: who, items: [], busy: false, waiting: false, needReply: false, next: 0, subs: new Set(), attachText: "",
         ai: { ...activeProfileOf(state.ai) }, adviceOnly: activeProfileOf(state.ai).toolCapability === "none" };
+      // 同后端：先拿掉被顶替的空会话，再按 20 个的上限删最久没用的
+      const old = vis.find(x => x.id === b.replace);
+      if (old && !old.items.length && !old.attachText && !old.busy) { for (const r of old.subs) r.end(); S.sessions = S.sessions.filter(x => x !== old); }
       S.sessions.push(s);
+      if (S.sessions.length > 20) S.sessions = [...S.sessions].sort((x, y) => y.updated.localeCompare(x.updated)).slice(0, 20);
       return ok(res, asstView(state, s)), true;
     }
   }

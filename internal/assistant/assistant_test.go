@@ -494,7 +494,7 @@ func TestLANAndDisabled(t *testing.T) {
 	if st := f.as.Status(local); st.Enabled || st.Allowed {
 		t.Errorf("停用后：%+v", st)
 	}
-	if _, err := f.as.Create(local, ""); err == nil {
+	if _, err := f.as.Create(local, "", ""); err == nil {
 		t.Error("停用后不能开会话")
 	}
 	if err := f.as.Send(local, mine, "在吗", false); ops.CodeOf(err) != 400 {
@@ -692,7 +692,57 @@ func TestRemoteAdminAssistantSession(t *testing.T) {
 	if st := f.as.Status(remoteAdmin); st.Allowed || st.LAN {
 		t.Fatalf("关闭 lanAssistant 后不应允许 RemoteAdmin：%+v", st)
 	}
-	if _, err := f.as.Create(remoteAdmin, ""); ops.CodeOf(err) != 403 {
+	if _, err := f.as.Create(remoteAdmin, "", ""); ops.CodeOf(err) != 403 {
 		t.Fatalf("关闭 lanAssistant 后 RemoteAdmin 建会话应回 403：%v", err)
+	}
+}
+
+// 换服务器、换服务商时顶替空会话：满 20 个时也不会多删一个有内容的；有内容的、别人的不会被顶替。
+func TestCreateReplacesBlank(t *testing.T) {
+	f := newFixture(t)
+	full := f.open(local)
+	f.as.mu.Lock()
+	sess := f.as.sessions[full]
+	f.as.mu.Unlock()
+	sess.mu.Lock()
+	sess.Items = append(sess.Items, &Item{ID: "i1", Kind: "user", Text: "旧对话"})
+	sess.mu.Unlock()
+	for range MaxSessions - 2 {
+		f.open(local)
+	}
+	blank := f.open(local)
+	ids := func() map[string]bool {
+		out := map[string]bool{}
+		list, err := f.as.List(local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range list {
+			out[x.ID] = true
+		}
+		return out
+	}
+	v, err := f.as.Create(local, "生存服", blank)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); len(got) != MaxSessions || got[blank] || !got[full] || !got[v.ID] {
+		t.Fatalf("顶替以后：%d 个，空的还在 %v，有内容的还在 %v", len(got), got[blank], got[full])
+	}
+	if err := f.as.Delete(local, v.ID); err != nil { // 腾一个位置，免得是被数量上限挤掉的
+		t.Fatal(err)
+	}
+	if _, err := f.as.Create(local, "", full); err != nil {
+		t.Fatal(err)
+	}
+	if !ids()[full] {
+		t.Error("有内容的会话不能被顶替")
+	}
+	mine := f.open(local)
+	if _, err := f.as.Create(lan, "", mine); err != nil {
+		t.Fatal(err)
+	}
+	if !ids()[mine] {
+		t.Error("局域网设备不能顶替本机的会话")
 	}
 }

@@ -80,13 +80,14 @@ func (s *Server) handleAssistantList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAssistantCreate(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Inst string `json:"inst"`
+		Inst    string `json:"inst"`
+		Replace string `json:"replace"` // 要被顶替的空会话
 	}
 	if err := body(r, &b); err != nil {
 		reply(w, nil, err)
 		return
 	}
-	v, err := s.asst.Create(callerOf(r), b.Inst)
+	v, err := s.asst.Create(callerOf(r), b.Inst, b.Replace)
 	reply(w, v, err)
 }
 
