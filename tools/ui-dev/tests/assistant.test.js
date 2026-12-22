@@ -1345,6 +1345,8 @@ module.exports = {
     await page.click(".as-ch-model");
     await page.waitForSelector(".as-pop-err");
     t.eq(fails, 1, "第一次打开取一次");
+    await page.evaluate(() => document.querySelector(".as-msgs").dispatchEvent(new Event("scroll")));
+    t.ok(await page.locator(".as-pop").isVisible(), "对话滚动时选模型的浮层不该关掉");
     t.eq((await page.locator(".as-pop-gp").allInnerTexts()).slice(0, 2), ["自定义接口 · c1.example.com", "自定义接口 · c2.example.com"], "两份自定义接口带主机名");
     await page.locator(".as-pop-it", { hasText: "two" }).first().click();
     await asked.waitFor();
