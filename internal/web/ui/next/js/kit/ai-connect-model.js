@@ -38,7 +38,7 @@ function priceText(m, preset) {
  *   source   "live" | "preset"；preset 时即使模型很少也显示搜索框，方便直接填写模型名
  *   curModel 当前已选模型名
  *   preset   当前服务商预设（可能只有 { id, name }）
- *   msg      后端给出的 warning 说明
+ *   msg      后端给出的 warning 说明，有列表时才显示
  *   errNode  错误块节点（可为空）
  *   onPick(modelId)     点选模型或回车确认手填模型时调用
  *   onManualEnter()     空列表手填输入框回车时调用
@@ -124,8 +124,7 @@ export function buildModelStep({
     onEnter: () => { if (typeof onManualEnter === "function") onManualEnter(); },
   });
   manualField.input.setAttribute("aria-label", "模型名");
-  nodes.push(manualField.el);
-  if (msg) nodes.push(h("div", { class: "aic-note", text: msg }));
+  nodes.push(manualField.el); // 标签已经说明没有列表，后端的 msg 说的是同一件事，不再写
   if (errNode) nodes.push(errNode);
   return { contentEl: h("div", { class: "aic-form" }, nodes), searchField, manualField };
 }
