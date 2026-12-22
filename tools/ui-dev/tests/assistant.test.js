@@ -874,10 +874,14 @@ module.exports = {
   },
 
   "没有连接服务商时，外部 AI 的提案照样能在抽屉底部确认": async t => {
-    await t.state({ ai: { reset: true }, mcp: { reset: true, enabled: true } });
+    // 移除过全部服务商：底部的 AI 键平时藏着，有外部 AI 的操作等确认时要出来，处理完再收起
+    await t.state({ ai: { reset: true, disabled: true }, mcp: { reset: true, enabled: true } });
     const page = await t.open("#/");
+    const aiKey = page.locator('[data-dock="ai"]');
     await t.until(() => t.mock.state.mcp.subs.size > 0, "外部提案事件流应就绪");
+    await t.until(() => aiKey.isHidden(), "没有服务商时 AI 键藏着");
     await t.state({ mcp: { propose: MCP_PROPOSE } });
+    await t.until(() => aiKey.isVisible(), "有操作等确认时 AI 键要出来");
     await openDrawer(t);
     // 门页照旧（还没配置服务商），但底部确认框照样在
     await t.until(async () => ((await page.locator(".as-g1").textContent()) || "").includes("还没有配置 AI"), "应显示未配置门页");
@@ -886,6 +890,7 @@ module.exports = {
     await dock.getByText("确认执行", { exact: true }).click();
     await t.until(() => page.locator(".as-dock").isHidden(), "处理完确认框应收起");
     t.eq(t.mock.state.mcp.executed.length, 1, "没连服务商也应能确认外部 AI 的提案（仅本机）");
+    await t.until(() => aiKey.isHidden(), "处理完 AI 键收起");
   },
 
   "长命令和长清单在确认框里完整显示、键一直看得见": async t => {

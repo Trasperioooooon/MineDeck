@@ -136,6 +136,7 @@ export function mountAssistant(shell) {
     const mcpN = state.mcpPending.length;
     const sessN = state.sessions.filter(s => s.waiting).length + (state.cur && state.cur.waiting && !state.sessions.some(s => s.id === state.cur.id && s.waiting) ? 1 : 0);
     const total = mcpN + sessN;
+    shell.setAIPending(mcpN > 0);
     if (dockDot) dockDot.hidden = state.open || total === 0;
     if (dockAiBtn) {
       const tipEl = dockAiBtn.querySelector(".dock-tip");
