@@ -215,7 +215,7 @@
   "tzLabel": "北京时间",
   "site": {
     "title": "MineDeck · 我的世界 Windows 开服工具",
-    "description": "Windows 上的 Minecraft Java 版服务器管理工具。下载 Java 与服务端，在窗口里创建、导入并管理服务器。开源，MIT 协议。"
+    "description": "Windows 上的 Minecraft Java 版服务器管理工具。下载 Java 与服务端，在窗口里创建、导入并管理服务器。开源，AGPL-3.0 协议。"
   },
   "nav": {
     "download": "下载",

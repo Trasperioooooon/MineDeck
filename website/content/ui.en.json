@@ -215,7 +215,7 @@
   "tzLabel": "UTC+8",
   "site": {
     "title": "MineDeck · Minecraft server manager for Windows",
-    "description": "A Minecraft: Java Edition server manager for Windows. It downloads Java and the server software, and lets you create, import and manage servers in one window. Open source, MIT."
+    "description": "A Minecraft: Java Edition server manager for Windows. It downloads Java and the server software, and lets you create, import and manage servers in one window. Open source, AGPL-3.0."
   },
   "nav": {
     "download": "Download",
