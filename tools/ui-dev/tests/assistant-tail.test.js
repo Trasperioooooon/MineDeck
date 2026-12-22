@@ -44,6 +44,7 @@ function goBlock(seq, name, content, tail) {
 
 async function openDrawer(t) {
   const page = t.page;
+  await page.waitForSelector("#assistant-root", { state: "attached" }); // 助手装好以前点了没有反应
   await page.click('[data-dock="ai"]');
   await t.until(() => page.locator(".as-dw:not([hidden])").isVisible(), "AI 助手抽屉应打开");
 }
@@ -147,7 +148,7 @@ module.exports = {
     await t.until(() => page.locator(".as-ta").isVisible(), "应自动建好首条会话");
     const sid = t.mock.state.asst.sessions[0].id;
 
-    await page.click('.as-hd button[aria-label="历史对话"]');
+    await page.click('.as-hd button[aria-label="会话记录"]');
     await t.until(async () => (await page.locator(".as-sr").count()) === 1, "历史列表应有 1 条会话");
     await page.locator(".as-sr").first().locator(".as-sr-more").click();
     await page.click('#menus .k-menu .k-menu-it:has-text("改名")');
@@ -193,7 +194,7 @@ module.exports = {
     t.ok(await page.locator(".as-dw:not([hidden])").isVisible(), "取消改名的 Esc 不应关抽屉");
 
     // 列表
-    await page.click('.as-hd button[aria-label="历史对话"]');
+    await page.click('.as-hd button[aria-label="会话记录"]');
     await t.until(async () => (await page.locator(".as-sr").count()) === 1, "历史列表应有 1 条会话");
     await page.locator(".as-sr").first().locator(".as-sr-more").click();
     await page.click('#menus .k-menu .k-menu-it:has-text("改名")');
@@ -270,9 +271,9 @@ module.exports = {
     const page = await t.open("#/");
     await openDrawer(t);
     await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
-    await page.click('.as-hd button[aria-label="新建对话"]');
+    await page.click('.as-hd button[aria-label="新会话"]');
     await page.click('#menus .k-menu .k-menu-it:has-text("机械动力整合包")');
-    await t.until(async () => (await page.locator(".as-hd .as-ts").textContent() || "").includes("机械动力整合包"), "应切到关联服务器的新会话");
+    await t.until(async () => ((await page.locator(".as-ch-srv .as-ch-n").textContent()) || "").includes("机械动力整合包"), "应切到关联服务器的新会话（服务器芯片显示）");
     const sess = t.mock.state.asst.sessions.find(x => x.inst === "机械动力整合包");
     // 打包排错资料（仿真后端打包后推一条 state，带 attach 和 attachTokens）
     await page.evaluate(sid => fetch(`/api/assistant/sessions/${encodeURIComponent(sid)}/context`, { method: "POST" }), sess.id);
@@ -380,7 +381,7 @@ module.exports = {
       if (route.request().method() === "PUT") await new Promise(r => setTimeout(r, 600));
       await route.continue();
     });
-    await page.click('.as-hd button[aria-label="历史对话"]');
+    await page.click('.as-hd button[aria-label="会话记录"]');
     await t.until(async () => (await page.locator(".as-sr").count()) === 1, "历史列表应有 1 条会话");
     await page.locator(".as-sr").first().locator(".as-sr-more").click();
     await page.click('#menus .k-menu .k-menu-it:has-text("改名")');

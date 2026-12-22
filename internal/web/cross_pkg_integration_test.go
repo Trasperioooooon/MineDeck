@@ -172,7 +172,7 @@ func TestCrossPackageRemoteAdminFullChain(t *testing.T) {
 		},
 	})
 	asst := catalog.NewAssistant(reg, aiSvc, tok1)
-	mcpSvc := catalog.NewMCP(reg, tok1)
+	mcpSvc := catalog.NewMCP(reg, tok1, aiSvc, mcp.Links{})
 	mcpSvc.Start(localPort, localPort)
 	defer mcpSvc.Stop()
 
@@ -506,7 +506,7 @@ func TestCrossPackageRemoteAdminFullChain(t *testing.T) {
 	}
 
 	// 5. local.sock 执行 token-reset 后，NewRedactor（含 MCP 脱敏器）立即脱敏轮换后的新令牌
-	redactor := catalog.NewRedactor(tok1)
+	redactor := catalog.NewRedactor(tok1, aiSvc)
 	resetReq, _ := http.NewRequest("POST", "http://localhost/_local/token-reset", bytes.NewReader(nil))
 	resetReq = resetReq.WithContext(mcp.WithLocalSocket(resetReq.Context()))
 	resetReq.RemoteAddr = "@"
@@ -569,10 +569,10 @@ func TestCrossPackageRemoteAdminFullChain(t *testing.T) {
 		t.Fatal("expected app.AllowLocalAIURL() == true immediately after /_local/config")
 	}
 
-	// 验证动态放开 AllowLocalAIURL 后，远程管理员可通过真实 /api/ai/provider 选用 ollama 预设（无需重启）
+	// 验证动态放开 AllowLocalAIURL 后，远程管理员可通过真实 /api/ai/profiles 选用 ollama 预设（无需重启）
 	sessCookie3, csrf3, _ := loginTLS(newStrongPass, "198.51.100.79")
-	rOllama, bOllama := doRemoteTLS("PUT", "/api/ai/provider", `{"preset":"ollama","model":"qwen3:8b"}`, csrf3, sessCookie3, nil)
+	rOllama, bOllama := doRemoteTLS("PUT", "/api/ai/profiles", `{"activate":true,"preset":"ollama","model":"qwen3:8b"}`, csrf3, sessCookie3, nil)
 	if rOllama.StatusCode != http.StatusOK {
-		t.Fatalf("PUT /api/ai/provider ollama after AllowLocalAIURL=true expected 200, got %d body=%s", rOllama.StatusCode, bOllama)
+		t.Fatalf("PUT /api/ai/profiles ollama after AllowLocalAIURL=true expected 200, got %d body=%s", rOllama.StatusCode, bOllama)
 	}
 }

@@ -66,11 +66,11 @@ var stageLocalOnly []string
 func TestLevelsFollowDesign(t *testing.T) {
 	reg, _ := newCatalog(t)
 	want := map[ops.Level][]string{
-		ops.Read: {"app.info", "app.update.check", "instance.list", "task.get", "task.list", "instance.props.get", "instance.policies.get",
+		ops.Read: {"app.info", "app.update.check", "instance.list", "task.get", "task.list", "task.wait", "instance.verify", "instance.props.get", "instance.policies.get",
 			"instance.backups.list", "instance.players.get", "instance.resources.search", "mc.cores", "mc.versions", "mc.builds",
 			"java.list", "java.scan", "tunnel.list", "ops.log",
 			// 第三阶段：排错用的读能力
-			"instance.console.tail", "instance.logs.read", "instance.crashes", "instance.diag", "instance.mods.list", "instance.config.read", "port.check"},
+			"instance.console.tail", "instance.logs.read", "instance.crashes", "instance.diag", "instance.diag.pack", "ui.guide", "instance.mods.list", "instance.config.read", "port.check"},
 		ops.Write: {"instance.create", "instance.start", "instance.settings.set", "instance.props.set", "instance.policies.set",
 			"instance.backup.create", "instance.whitelist.add", "instance.whitelist.remove", "instance.resources.install", "tunnel.start",
 			"instance.java.set", "instance.config.write", "instance.mods.toggle"},
@@ -82,7 +82,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 			// beta.3 R10：插件 / 模组页「已安装」里的删除，同删除备份、删除服务器，只许人点
 			"instance.mods.delete",
 			// AI 设置（第二阶段）：AI 永远看不到、也改不了自己的设置和 Key（§3.3）
-			"ai.settings.get", "ai.provider.set", "ai.models.list", "ai.test", "ai.quota.set", "ai.prices.set", "ai.prices.refresh",
+			"ai.settings.get", "ai.profile.save", "ai.profile.use", "ai.profile.remove", "ai.models.list", "ai.test", "ai.quota.set", "ai.prices.set", "ai.prices.refresh",
 			"ai.assistant.set",
 			// 接管已有服务器：要读主机上任意一个文件夹，只许人在本机操作
 			"instance.adopt.scan", "instance.adopt",
@@ -121,9 +121,10 @@ func TestLevelsFollowDesign(t *testing.T) {
 	want[ops.Write] = append(want[ops.Write], "instance.transfer.export")
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "instance.transfer.import")
 	want[ops.Write] = append(want[ops.Write], "companion.install", "companion.settings.set", "companion.spawn", "companion.despawn", "companion.stop")
-	// 自选模组 + 购物车：搜索、看车、加进车、拿出来、清空、查前置都只动暂存的清单，是读；往服务器里放文件的安装是写（AI 只能提出）
-	want[ops.Read] = append(want[ops.Read], "modcart.search", "modcart.list", "modcart.add", "modcart.remove", "modcart.clear", "modcart.deps", "instance.mods.deps")
-	want[ops.Write] = append(want[ops.Write], "modcart.install")
+	// 增减项目直接暂存并记入操作记录，清空和安装都需要提案。
+	want[ops.Read] = append(want[ops.Read], "modcart.search", "modcart.list", "modcart.deps", "instance.mods.deps")
+	want[ops.Stage] = append(want[ops.Stage], "modcart.add", "modcart.remove")
+	want[ops.Write] = append(want[ops.Write], "modcart.clear", "modcart.install")
 	// 人从自己电脑上添加、移除 jar：文件是人给的，仅人工（不限本机，同整合包上传 instance.import）
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "modcart.local.add", "modcart.local.remove")
 	// 草稿清单记下是给哪台新服务器挑的：只有向导在人点了「创建」以后记，AI 记了能把详情页的提示挂到任意服务器上（A31）
@@ -179,7 +180,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 	slices.Sort(local)
 	wantLocal := strings.Split("account.disconnect,account.natfrp.connect,account.nodes,account.openfrp.authorize,account.openfrp.cancel,"+
 		"account.overview,account.tunnel.create,account.tunnel.delete,account.tunnel.import,account.tunnels,"+ // 穿透平台账户
-		"ai.assistant.set,ai.models.list,ai.prices.refresh,ai.prices.set,ai.provider.set,ai.quota.set,ai.test,"+
+		"ai.assistant.set,ai.models.list,ai.prices.refresh,ai.prices.set,ai.profile.save,ai.profile.use,ai.profile.remove,ai.quota.set,ai.test,"+
 		"gameai.set,gameai.whitelist,"+ // 第四阶段：授权名单和命令模板只能在本机改（§3.3）
 		"host.openpath,host.pickdir,instance.adopt,instance.adopt.scan,instance.creating.discard,instance.creating.list,instance.import.pending,instance.import.pending.resolve,instance.opendir,java.add,java.remove"+
 		",music.sources,music.start,music.system.confirm"+ // 第五阶段
@@ -201,10 +202,11 @@ func TestAIToolLists(t *testing.T) {
 		}
 	}
 	// +4：音乐共享（第五阶段）的读 1 + 写 3；+1：game.info（第四阶段，助手的工具清单里另外去掉了）；+6：AI 伙伴（第七阶段）的读 1 + 写 5；
-	// +2：交接包的读摘要 + 写导出（导入是仅人工）；+8：自选模组 + 购物车的读 7 + 写 1；+1：地图导入只有世界状态（读）
+	// +2：交接包的读摘要 + 写导出（导入是仅人工）；+8：自选模组 + 购物车的读 4 + 暂存 2 + 写 2；+1：地图导入只有世界状态（读）
 	// +1：远程语音（#48）只有看状态（读），开启和记「不需要」仅人工
-	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1+1 {
-		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1 + 远程语音 1", n)
+	// +4：等待任务、验收服务器、排错资料包、手动引导
+	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1+1+4 {
+		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1 + 远程语音 1 + AI 底座 4", n)
 	}
 	if l := reg.Available(ops.Caller{Source: ops.SrcGameChat, Actor: "Steve"}); len(l) != 1 || l[0].Name != "game.info" {
 		t.Errorf("游戏内 AI 只能调 game.info：%v", l)

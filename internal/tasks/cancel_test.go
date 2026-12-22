@@ -64,6 +64,31 @@ func TestNoteCancel(t *testing.T) {
 	}
 }
 
+func TestDoneNotifiesAfterCleanup(t *testing.T) {
+	m := NewManager()
+	task, _ := m.New("建服", nil)
+	first, second := task.Done(), task.Done()
+	task.EnableCancel()
+	if !m.Cancel(task.ID()) {
+		t.Fatal("应收下取消请求")
+	}
+	select {
+	case <-first:
+		t.Fatal("清理前不应发出完成通知")
+	default:
+	}
+	task.EndCancelled(errorString("已取消"))
+	failed, _ := m.New("下载", nil)
+	failed.Fail(errorString("下载失败"))
+	for _, done := range []<-chan struct{}{first, second, task.Done(), failed.Done()} {
+		select {
+		case <-done:
+		default:
+			t.Fatal("所有等待者都应收到完成通知，包括任务结束后才开始等待的调用")
+		}
+	}
+}
+
 type errorString string
 
 func (e errorString) Error() string { return string(e) }

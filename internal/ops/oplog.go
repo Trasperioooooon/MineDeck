@@ -34,6 +34,7 @@ type Record struct {
 	OK         bool            `json:"ok"`
 	Err        string          `json:"err,omitempty"`
 	MS         int64           `json:"ms"`
+	Level      string          `json:"level,omitempty"` // 本次实际等级；旧记录或未登记的事件没有此项
 }
 
 // Log 操作记录：<目录>/2026-11.jsonl，一行一条，按月一个文件；保留最近 12 个月，总共不超过 20 MB

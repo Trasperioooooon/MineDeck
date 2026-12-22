@@ -273,6 +273,52 @@ module.exports = {
     await page.waitForFunction(() => decodeURIComponent(location.hash) === "#/inst/只带本地文件的服/console");
   },
 
+  "新建向导：清单里已经有按模组核心挑好的（AI 放的），选「模组」时留着，换成合不上的核心才清，空清单不发清空": async t => {
+    const put = picked => t.state({ instReset: true, modCart: { reset: true,
+      draft: [{ projectId: "jei", slug: "jei", title: "JEI", kind: "mod", ...(picked ? { pickedCore: picked, pickedMc: "1.21.4" } : {}) }] } });
+    const clears = page => watchReqs(page, (r, path) => r.method() === "POST" && path === "/api/modcart/clear");
+    const pick = async (page, play) => {
+      const read = page.waitForResponse(r => new URL(r.url()).pathname === "/api/modcart" && r.request().method() === "GET");
+      await page.click(`.s3-play[data-play="${play}"]`);
+      await read;
+    };
+    for (const picked of ["fabric", ""]) { // 没记下核心的按 Modrinth 的类型看
+      await put(picked);
+      const page = await t.open("#/new"), sent = clears(page);
+      await page.waitForSelector(".s3-vrow.is-on");
+      await pick(page, "mod");
+      await page.click('[data-core-pick="fabric"]');
+      await page.waitForSelector(".s3-vrow.is-on");
+      await page.click("#wnav .wbtn-next");
+      await page.waitForSelector('.mc-crow[data-rk="mr:jei"]');
+      t.eq(sent.length, 0, "合得上的清单不清");
+      await page.click("#wnav .wbtn-back");
+      await page.waitForSelector('.s3-play[data-play="vanilla"]');
+      await pick(page, "vanilla");
+      await t.until(() => sent.length === 1, "换成原版：清一次");
+      await t.until(async () => (await t.state({})).modcart.draft.length === 0, "清单已经空了");
+      await page.click('.s3-play[data-play="mod"]'); // 从原版换过来没有要清的，不查清单
+      await page.waitForSelector('[data-core-pick="fabric"]');
+      await pick(page, "vanilla");
+      await page.waitForTimeout(150);
+      t.eq(sent.length, 1, "清单空着时来回换不再发清空");
+    }
+    // 点了「原版」马上又点回「模组」：清单还没读回来，前一次不算数，不清
+    await put("fabric");
+    const page = await t.open("#/new"), sent = clears(page);
+    await page.waitForSelector(".s3-vrow.is-on");
+    await pick(page, "mod");
+    let release = null;
+    await page.route("**/api/modcart", async route => { await new Promise(r => { release = r; }); await route.continue(); });
+    await page.click('.s3-play[data-play="vanilla"]');
+    await t.until(() => !!release, "正在读清单");
+    await page.click('.s3-play[data-play="mod"]');
+    await page.waitForSelector('[data-core-pick="fabric"]');
+    release();
+    await page.waitForTimeout(400);
+    t.eq(sent.length, 0, "很快换回来的不清");
+  },
+
   "新建向导草稿清单边界：回头换原版不记不装、空清单不发记号、读清单偶发失败仍记目标、记号失败照常建服并安装": async t => {
     // 1) 挑了模组后回头换成原版：没有选模组这一步，不发 draft/target，建好后不装草稿清单
     await t.state({ instReset: true, modCart: { reset: true }, taskStage: 4 });

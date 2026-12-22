@@ -435,6 +435,7 @@ module.exports = {
     await pb.fill(".tk-cmd .tk-in", "say 晚安");
     await pb.click(".tk-addb");
     await pb.click(".tk .k-sbar-save");
+    await pb.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认保存")'); // 里面有定时命令，要再确认一次
     await t.until(() => putsB.length === 1, "B 提交 PUT /policies");
     t.ok(!("schedules" in putsB[0].body), "B 不发整张 schedules 表");
     t.eq(putsB[0].body, {
@@ -480,6 +481,7 @@ module.exports = {
     await pb2.click('#menus .k-menu-it:has-text("删除")');
     await pb2.click('.tk-chip[data-pre="sweep"]');
     await pb2.click(".tk .k-sbar-save");
+    await pb2.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认保存")'); // 里面有定时命令，要再确认一次
     await t.until(() => putsB2.length === 1, "B 删除并加扫地保存");
     t.eq(putsB2[0].body, {
       removeSchedules: [{ type: "backup", every: 60, group: "存档" }],
@@ -588,6 +590,7 @@ module.exports = {
     await page.click('.tk-chip[data-pre="sweep"]');
     await page.waitForSelector('.tk-fd[data-folder="扫地"]');
     await page.click(".tk .k-sbar-save");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认保存")'); // 里面有定时命令，要再确认一次
     await t.until(() => puts.length === 1, "保存新加的两条每隔任务");
     t.eq(puts[0].body, {
       addSchedules: [
@@ -1170,7 +1173,7 @@ module.exports = {
     await pNoAi.waitForSelector(".ex-gai .ex-gate");
     t.ok((await pNoAi.textContent(".ex-gai .ex-gate")).includes("AI 未配置"), "未配置 AI 时显示提示胶囊");
     await pNoAi.click('.ex-gai .ex-gate button:has-text("去设置")');
-    await pNoAi.waitForSelector(".sai-hd");
+    await pNoAi.waitForSelector(".sap-h");
 
     // 2) 配置好 AI 且开启总开关，白名单初始关闭
     await t.state({

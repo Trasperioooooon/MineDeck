@@ -82,6 +82,7 @@ type Options struct {
 	Redact  *assistant.Redactor // 交给外部 AI 之前的脱敏（和应用内助手共用）
 	Version string              // MineDeck 的版本号（serverInfo）
 	Exe     string              // MineDeck.exe 的完整路径（stdio 方式的配置用）
+	Links   Links               // 打开别家程序的安装链接，见 Links；没有时只能复制配置
 	Now     func() time.Time
 }
 
@@ -93,6 +94,7 @@ type Service struct {
 	redact  *assistant.Redactor
 	version string
 	exe     string
+	links   Links
 	now     func() time.Time
 
 	runtimeMu sync.Mutex
@@ -124,7 +126,7 @@ func New(o Options) *Service {
 	if o.Redact == nil {
 		o.Redact = &assistant.Redactor{}
 	}
-	s := &Service{reg: o.Ops, dir: o.Dir, keys: o.Keys, redact: o.Redact, version: o.Version, exe: o.Exe, now: o.Now,
+	s := &Service{reg: o.Ops, dir: o.Dir, keys: o.Keys, redact: o.Redact, version: o.Version, exe: o.Exe, links: o.Links, now: o.Now,
 		sessions: map[string]*session{}, props: map[string]*record{}, changed: make(chan struct{}), subs: map[chan struct{}]struct{}{}}
 	if b, err := os.ReadFile(s.settingsPath()); err == nil {
 		var st settings
@@ -372,7 +374,7 @@ func (s *Service) urlLocked() string {
 
 // ---------- 给界面看的状态 ----------
 
-// View 「设置 → AI → MCP 接口」显示的内容（GET /api/mcp）。不含令牌。
+// View 「设置 → AI → 外部 AI 工具」显示的内容（GET /api/mcp）。不含令牌。
 type View struct {
 	Enabled     bool     `json:"enabled"`
 	Local       bool     `json:"local"` // 请求来自本机（局域网的设备只能看）
@@ -431,10 +433,22 @@ type identity struct {
 
 func (id identity) known() bool { return id.Name != "" }
 
+// clientTitles 有几家报的是程序内部的名字，确认卡片和操作记录里换成用户认得的。
+var clientTitles = map[string]string{
+	"claude-ai":          "Claude Desktop",
+	"claude-code":        "Claude Code",
+	"codex-mcp-client":   "Codex",
+	"cursor-vscode":      "Cursor",
+	"Visual Studio Code": "VS Code",
+}
+
 // actor 操作记录里的 actor：客户端报的名字（清理过、限长）；不知道就写「MCP 客户端」。
 func (id identity) actor() string {
 	if id.Name == "" {
 		return "MCP 客户端"
+	}
+	if t := clientTitles[id.Name]; t != "" {
+		return t
 	}
 	return id.Name
 }

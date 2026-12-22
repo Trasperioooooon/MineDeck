@@ -156,7 +156,9 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	mux.HandleFunc("GET /api/ops/log", s.handleOpLog)
 
 	mux.HandleFunc("GET /api/ai/settings", s.handleAISettings)
-	mux.HandleFunc("PUT /api/ai/provider", s.handleAIProvider)
+	mux.HandleFunc("PUT /api/ai/profiles", s.handleAIProfileSave)
+	mux.HandleFunc("POST /api/ai/profiles/{id}/use", s.handleAIProfileUse)
+	mux.HandleFunc("DELETE /api/ai/profiles/{id}", s.handleAIProfileRemove)
 	mux.HandleFunc("POST /api/ai/models", s.handleAIModels)
 	mux.HandleFunc("POST /api/ai/test", s.handleAITest)
 	mux.HandleFunc("PUT /api/ai/quota", s.handleAIQuota)

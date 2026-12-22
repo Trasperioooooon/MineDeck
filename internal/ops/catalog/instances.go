@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -155,10 +156,10 @@ var createParams = map[string]*ops.Schema{
 	"core":             ops.String("核心 id（见 mc.cores），如 paper、neoforge、forge、fabric、vanilla"),
 	"mc":               ops.String("Minecraft 版本（见 mc.versions）"),
 	"build":            ops.String("构建号或加载器版本（见 mc.builds）；空则取推荐的"),
-	"xmxMb":            ops.Integer("最大内存（MB），低于 512 按 2048 算"),
+	"xmxMb":            ops.Integer("最大内存（MB），低于 512 时取 2048 与当前可用上限中的较小值"),
 	"port":             ops.Integer("端口，不在 1–65535 内按 25565 算"),
 	"eula":             ops.Boolean("是否同意 Minecraft EULA（必须由用户本人同意）"),
-	"onlineMode":       ops.Boolean("正版验证"),
+	"onlineMode":       ops.Boolean("正版验证。AI 新建游戏服时默认开启，关闭须明确传 false"),
 	"allowFlight":      ops.Boolean("允许飞行"),
 	"motd":             ops.String("服务器列表里显示的简介"),
 	"difficulty":       ops.String("难度：peaceful、easy、normal、hard；空则用服务端默认"),
@@ -179,8 +180,55 @@ var createParams = map[string]*ops.Schema{
 	}),
 }
 
+// createRequest 预览与执行共用同一套默认值。先设置初值再解码，显式的 false 会覆盖初值，省略或 null 则不会。
+func (c *cat) createRequest(caller ops.Caller, a ops.Args) (inst.CreateReq, error) {
+	req := inst.CreateReq{OnlineMode: caller.Source.AI()}
+	if err := a.Bind(&req); err != nil {
+		return req, ops.Wrap(400, err)
+	}
+	if caller.Source.AI() {
+		// 只认参数表里的拼写，避免结构体解码时大小写不同的同名字段覆盖确认值或带入人工专属参数。
+		fields, err := bind[map[string]json.RawMessage](a)
+		if err != nil {
+			return req, err
+		}
+		for key := range fields {
+			if createParams[key] == nil {
+				return req, ops.Errorf(400, "未知建服参数：%s", key)
+			}
+		}
+		if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.MC) == "" {
+			return req, ops.Errorf(400, "服务器名称和版本不能为空")
+		}
+		if !mcsrc.ValidCore(req.Core) || req.Core == mcsrc.CoreOther {
+			return req, ops.Errorf(400, "请选择支持新建服务器的核心")
+		}
+	}
+	xmx, err := c.defaultOrCheckMem(req.XmxMB)
+	req.XmxMB = xmx
+	return req, err
+}
+
+// 确认卡直接展示变更清单。代理端不写 server.properties，不把未生效的参数当作实际设置。
+func createChanges(req inst.CreateReq) []ops.Change {
+	port, _ := inst.DefaultPort(nil, req.Port)
+	online, whitelist, listen := onOff(req.OnlineMode), onOff(req.Whitelist), strconv.Itoa(port)
+	if mcsrc.KindOf(req.Core) == mcsrc.KindProxy {
+		online, whitelist, listen = "由代理端配置", "不适用", "由代理端配置"
+	}
+	lan := inst.Settings{LanBroadcast: req.LanBroadcast}.LanBroadcastEnabled()
+	return []ops.Change{
+		{What: "正版验证", After: online},
+		{What: "白名单", After: whitelist},
+		{What: "端口", After: listen},
+		{What: "最大内存", After: fmt.Sprintf("%d MB", req.XmxMB)},
+		{What: "局域网广播", After: onOff(lan)},
+	}
+}
+
 func (c *cat) instanceOps() {
 	c.taskCancelOps()
+	c.verifyOps()
 	c.reg.Register(&ops.Op{
 		Name: "instance.list", Title: "查看服务器列表", Level: ops.Read,
 		Desc: "所有实例：核心、版本、Java、内存、端口、状态、在线人数、运行时长、MOTD；connectPort 是玩家连进来用的端口（代理端以它为准），" +
@@ -205,9 +253,9 @@ func (c *cat) instanceOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "instance.create", Title: "新建服务器", Level: ops.Write,
-		Desc: "在后台下载核心与 Java 并生成配置，返回任务编号（进度见 task.get）。Minecraft EULA 由用户在确认卡片上自己勾选同意，" +
+		Desc: "在后台下载核心与 Java 并生成配置，返回任务编号（用 task_wait 等待结果）。Minecraft EULA 由用户在确认卡片上自己勾选同意，" +
 			"不用也不能替用户传；存放目录用默认的。",
-		Params: ops.Object(createParams),
+		Params: ops.Object(createParams, "name", "core", "mc"),
 		// EULA 只能由人同意（§5.1）、存放目录 / 图标 / 内网穿透隧道只能由人指定：AI 提出时这些项去掉，确认卡片上由用户自己勾选同意
 		HumanParams: []string{"eula", "root", "worldPlan", "worldAck", "icon", "tunnel"},
 		Consent: &ops.Consent{Param: "eula", Text: "我已阅读并同意 Minecraft EULA", URL: "https://aka.ms/MinecraftEULA",
@@ -215,12 +263,9 @@ func (c *cat) instanceOps() {
 				req, _ := bind[inst.CreateReq](a)
 				return mcsrc.KindOf(req.Core) != mcsrc.KindProxy // 代理端不运行 Minecraft 本体，不用同意 EULA
 			}},
-		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
-			req, err := bind[inst.CreateReq](a)
+		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
+			req, err := c.createRequest(caller, a)
 			if err != nil {
-				return nil, err
-			}
-			if _, err := c.defaultOrCheckMem(req.XmxMB); err != nil {
 				return nil, err
 			}
 			taken := "未占用"
@@ -228,18 +273,17 @@ func (c *cat) instanceOps() {
 				taken = "已占用"
 			}
 			return &ops.Plan{Summary: fmt.Sprintf("新建服务器「%s」（%s %s）", req.Name, req.Core, req.MC),
-				Pre: map[string]string{"服务器名称": taken}}, nil
+				Changes: createChanges(req),
+				Pre:     map[string]string{"服务器名称": taken, "最大内存": strconv.Itoa(req.XmxMB)}}, nil
 		},
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
-			req, err := bind[inst.CreateReq](a)
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			req, err := c.createRequest(caller, a)
 			if err != nil {
 				return nil, err
 			}
-			xmx, err := c.defaultOrCheckMem(req.XmxMB)
-			if err != nil {
-				return nil, err
+			if pre := ops.ConfirmedPre(ctx); pre != nil && pre["最大内存"] != strconv.Itoa(req.XmxMB) {
+				return nil, ops.Errorf(409, "可分配的内存已变化，请重新确认建服参数")
 			}
-			req.XmxMB = xmx
 			if err := checkInstancePortNonLocal(c, caller, req.Port); err != nil {
 				return nil, err
 			}
@@ -266,6 +310,10 @@ func (c *cat) instanceOps() {
 				return nil, err
 			}
 			retryArgs := json.RawMessage(a)
+			if caller.Source.AI() {
+				// 重试由人发起，须保留本次已确认的正版验证和内存，不能重新套用人工默认值。
+				retryArgs = json.RawMessage(ops.ArgsOf(req))
+			}
 			if !caller.Local || caller.Source.AI() {
 				retryArgs = stripJSONFields(retryArgs, "root")
 			}
@@ -527,7 +575,7 @@ func (c *cat) instanceOps() {
 		run         func(name string) error
 		plan        func(i *inst.Instance) (summary, warning string)
 	}{
-		{"instance.start", "启动服务器", ops.Write, "启动实例；绑定在它上面、开了跟随启动的隧道会跟着拉起。",
+		{"instance.start", "启动服务器", ops.Write, "启动实例；绑定且开启跟随启动的隧道会随之启动。提交成功不表示已就绪，请用 instance_verify 验收。",
 			func(name string) error { return c.Mgr.Start(name) }, // 隧道跟随启停在 tunnel.FollowInstances 里（崩溃自动重启也算）
 			func(i *inst.Instance) (string, string) { return fmt.Sprintf("启动「%s」", i.Name), "" }},
 		{"instance.stop", "停止服务器", ops.Danger, "发送 stop 命令，保存世界后停止；30 秒没停下就强制结束。开了跟随启动的隧道随后跟着停。",
@@ -1013,6 +1061,7 @@ func (c *cat) instanceOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.policies.set", Title: "修改崩溃重启与定时任务", Level: ops.Write,
 		Desc: "只改传了的：crashRestart、autoStart 给了才改；schedules 给了就整张替换定时任务（重启、命令、备份）；" +
+			"新增或修改定时命令属于危险操作，用户须额外确认完整命令与执行时间。" +
 			"removeSchedules、addSchedules 按条删、加（删的是类型、时刻或间隔、命令、文件夹都一样的那一条，找不到不算错；" +
 			"挪文件夹就是删掉原来那条、加一条换了 group 的）。先整张替换，再删，再加。" +
 			"每条任务填 at（每天几点）或 every（每隔多少分钟）其中一个；每隔多久的备份在服务器停着时不做。" +
@@ -1026,40 +1075,50 @@ func (c *cat) instanceOps() {
 			"removeSchedules": ops.Array("要删掉的定时任务，每项删一条完全相同的", schedItem()),
 			"addSchedules":    ops.Array("要加上的定时任务", schedItem()),
 		}),
-		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
+		RiskPreview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, bool, error) {
 			p, err := bind[policiesArgs](a)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			i, err := c.get(p.Inst)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			cur := i.PoliciesSnapshot()
 			// 和真正保存用同一个合并：预览里列的「改成」就是确认以后存进去的
 			next, err := p.ApplyForCore(cur, i.Core)
 			if err != nil {
-				return nil, ops.Wrap(400, err)
+				return nil, false, ops.Wrap(400, err)
 			}
-			fp, _ := json.Marshal(cur)
-			plan := &ops.Plan{Summary: fmt.Sprintf("修改「%s」的崩溃重启与定时任务", p.Inst), Pre: map[string]string{"运维策略": string(fp)}}
+			plan := &ops.Plan{Summary: fmt.Sprintf("修改「%s」的崩溃重启与定时任务", p.Inst), Pre: map[string]string{"运维策略": cur.Fingerprint()}}
 			if cur.CrashRestart != next.CrashRestart {
 				plan.Changes = append(plan.Changes, ops.Change{What: "崩溃自动重启", Before: onOff(cur.CrashRestart), After: onOff(next.CrashRestart)})
 			}
 			if cur.AutoStart != next.AutoStart {
 				plan.Changes = append(plan.Changes, ops.Change{What: "随 MineDeck 启动", Before: onOff(cur.AutoStart), After: onOff(next.AutoStart)})
 			}
-			if before, after := schedText(cur.Schedules), schedText(next.Schedules); before != after {
-				plan.Changes = append(plan.Changes, ops.Change{What: "定时任务", Before: before, After: after})
+			if !slices.Equal(cur.Schedules, next.Schedules) {
+				plan.Changes = append(plan.Changes, ops.Change{What: "定时任务", Before: schedText(cur.Schedules), After: schedText(next.Schedules)})
 			}
-			return plan, nil
+			danger := next.ChangesCommands(cur)
+			if danger {
+				plan.Warning = "服务器将按上述时间自动执行控制台命令。请核对命令全文与执行时间。"
+			}
+			return plan, danger, nil
 		},
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[policiesArgs](a)
 			if err != nil {
 				return nil, err
 			}
-			if _, err := c.Mgr.PatchPolicies(p.Inst, p.PolicyPatch); err != nil {
+			expected := ops.ConfirmedPre(ctx)["运维策略"]
+			if caller.Source.AI() && expected == "" {
+				return nil, ops.Errorf(409, "缺少确认过的运维策略，请重新预览")
+			}
+			if _, err := c.Mgr.PatchPoliciesIf(p.Inst, p.PolicyPatch, expected); err != nil {
+				if errors.Is(err, inst.ErrPoliciesChanged) {
+					return nil, ops.Wrap(409, err)
+				}
 				return nil, err
 			}
 			return "ok", nil
@@ -1285,6 +1344,9 @@ func onOff(b bool) string {
 	return "关"
 }
 
+// 定时任务的类型在确认卡片上的叫法，同定时任务页。
+var schedTypeNames = map[string]string{"restart": "重启", "command": "命令", "backup": "备份"}
+
 func schedText(ss []inst.Schedule) string {
 	if len(ss) == 0 {
 		return "无"
@@ -1295,7 +1357,7 @@ func schedText(ss []inst.Schedule) string {
 		if every := s.Interval(); every > 0 { // 按实际怎么跑的写：手改的时刻、间隔都有的按时刻跑，间隔越界的按最短、最长跑
 			when = fmt.Sprintf("每隔 %d 分钟", every)
 		}
-		t := when + " " + s.Type
+		t := when + " " + cmp.Or(schedTypeNames[s.Type], s.Type)
 		if s.Args != "" {
 			t += "：" + s.Args
 		}

@@ -2,11 +2,36 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestRecheckKeepsCause(t *testing.T) {
+	reg := NewRegistry(nil)
+	var cause error
+	reg.Register(&Op{Name: "test.check", Level: Write,
+		Preview: func(context.Context, Caller, Args) (*Plan, error) {
+			return &Plan{Summary: "检查配置"}, cause
+		},
+		Run: func(context.Context, Caller, Args) (any, error) {
+			t.Fatal("复查失败不能执行")
+			return nil, nil
+		}})
+	var resolved Resolution
+	reg.OnResolve(func(r Resolution) { resolved = r })
+	p, err := reg.Do(t.Context(), aiLocal, "test.check", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause = Errorf(503, "无法读取配置")
+	_, err = reg.Confirm(t.Context(), ui, p.(*Proposal).ID, false)
+	if CodeOf(err) != 409 || !errors.Is(err, cause) || !errors.Is(resolved.Err, cause) || resolved.Outcome != OutInvalid {
+		t.Fatalf("复查失败应报告作废，且保留底层错误：%v", err)
+	}
+}
 
 // 只能由人决定的参数：AI 传了也去掉（工具说明里也没有）；要勾选的同意（EULA）只能在确认时由人给出，
 // 勾了才设成 true 执行，其余参数和提案完全一致。人直接调用时照常带。

@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["CLI", "flags", "nogui", "minimized", "port", "mcp", "run.bat", "headless"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -43,7 +43,7 @@ Enabling auto-start under **「设置 → 启动与托盘」** writes a `HKCU\..
 
 External AI tools supporting stdio MCP can invoke `MineDeck.exe -mcp` directly:
 
-- Requires the main `MineDeck.exe` from the **same folder** to already be running with **MCP interface** turned on;
+- Requires the main `MineDeck.exe` from the **same folder** to already be running with **「允许外部 AI 工具连接」** (Allow External AI Tools to Connect) turned on under **「设置 → AI（可选）→ 外部 AI 工具」**;
 - Reads `data\mcp\runtime.json` next to `MineDeck.exe` to locate the live HTTP `/mcp` port, so it keeps working even if MineDeck changes ports or you reset the HTTP MCP token;
 - Write actions requested over MCP remain queued as confirmation cards inside the host MineDeck window.
 

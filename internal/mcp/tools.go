@@ -78,8 +78,9 @@ func (s *Service) toolDefs(ver string) []toolDef {
 			switch op.Level {
 			case ops.Read:
 				d.Annotations = &annotations{ReadOnlyHint: boolp(true)}
-			case ops.Write:
-				d.Annotations = &annotations{ReadOnlyHint: boolp(false), DestructiveHint: boolp(false)}
+			case ops.Stage, ops.Write:
+				// 工具清单没有本次参数；可能提级的写操作按最高风险提示，实际确认看提案等级。
+				d.Annotations = &annotations{ReadOnlyHint: boolp(false), DestructiveHint: boolp(op.RiskPreview != nil)}
 			case ops.Danger:
 				d.Annotations = &annotations{ReadOnlyHint: boolp(false), DestructiveHint: boolp(true)}
 			}
@@ -112,7 +113,7 @@ func toolResult(ver, text string, isErr bool) map[string]any {
 	return res
 }
 
-// callTool 调用一个工具：读操作直接执行；写操作和危险操作由操作层生成提案，不执行；仅人工的不在清单里。
+// callTool 调用一个工具：读操作和暂存直接执行；写操作和危险操作由操作层生成提案，不执行；仅人工的不在清单里。
 // 参数不对、执行失败都按工具的错误（isError）交回，外部 AI 可以改了再试；没有这个工具才是协议错误。
 func (s *Service) callTool(ctx context.Context, id identity, ver string, params map[string]json.RawMessage) (map[string]any, *rpcError) {
 	var name string
@@ -130,10 +131,11 @@ func (s *Service) callTool(ctx context.Context, id identity, ver string, params 
 	_, byName := s.toolOps()
 	op := byName[name]
 	if op == nil {
-		return nil, &rpcError{Code: codeInvalidParams, Message: "没有这个工具：" + name}
+		return nil, &rpcError{Code: codeInvalidParams, Message: "没有这个工具：" + s.redact.Text(name)}
 	}
 	if (op.Level == ops.Write || op.Level == ops.Danger) && len(s.Pending()) >= maxPendingMCP {
-		return toolResult(ver, fmt.Sprintf("已经有 %d 个提案在等用户在 MineDeck 里确认，先等用户处理完（可以用 proposal_status 查），再提新的。", maxPendingMCP), true), nil
+		err := ops.Errorf(429, "已经有 %d 个提案在等用户在 MineDeck 里确认，先等用户处理完（可以用 proposal_status 查），再提新的。", maxPendingMCP)
+		return toolResult(ver, assistant.FormatError(s.redact, err), true), nil
 	}
 	out, err := s.reg.Do(ctx, caller(id), op.Name, ops.Args(args))
 	if p, ok := out.(*ops.Proposal); ok && p != nil && err == nil {
@@ -141,7 +143,11 @@ func (s *Service) callTool(ctx context.Context, id identity, ver string, params 
 		return toolResult(ver, s.proposalText(p), false), nil
 	}
 	if err != nil {
-		return toolResult(ver, "执行失败："+s.redact.Text(err.Error()), true), nil
+		return toolResult(ver, "执行失败：\n"+assistant.FormatError(s.redact, err), true), nil
+	}
+	if g, ok := out.(*assistant.Guide); ok {
+		text := "请转告用户：前往「" + s.redact.Text(g.Label) + "」。\n" + s.redact.Text(g.Instruction)
+		return toolResult(ver, assistant.FormatResult(s.redact, text), false), nil
 	}
 	return toolResult(ver, assistant.FormatResult(s.redact, out), false), nil
 }
@@ -151,21 +157,23 @@ func (s *Service) proposalText(p *ops.Proposal) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "已生成提案 %s，还没有执行。\n", p.ID)
 	if p.Plan != nil {
-		fmt.Fprintf(&b, "要做的事：%s\n", s.redact.Text(p.Plan.Summary))
+		var plan strings.Builder
+		fmt.Fprintf(&plan, "要做的事：%s\n", s.redact.Text(p.Plan.Summary))
 		for _, c := range p.Plan.Changes {
 			// 改之前的值是从配置里读出来的，还没经人确认：密钥类的键照读操作那样遮住（卡片上给人看的不变）
 			if ops.SecretName(c.What) {
 				c.Before, c.After = maskValue(c.Before), maskValue(c.After)
 			}
 			if c.Before == "" {
-				fmt.Fprintf(&b, "改动：%s 设成 %s\n", s.redact.Text(c.What), s.redact.Text(c.After))
+				fmt.Fprintf(&plan, "改动：%s 设成 %s\n", s.redact.Text(c.What), s.redact.Text(c.After))
 			} else {
-				fmt.Fprintf(&b, "改动：%s 从 %s 改成 %s\n", s.redact.Text(c.What), s.redact.Text(c.Before), s.redact.Text(c.After))
+				fmt.Fprintf(&plan, "改动：%s 从 %s 改成 %s\n", s.redact.Text(c.What), s.redact.Text(c.Before), s.redact.Text(c.After))
 			}
 		}
 		if p.Plan.Warning != "" {
-			fmt.Fprintf(&b, "警告：%s\n", s.redact.Text(p.Plan.Warning))
+			fmt.Fprintf(&plan, "警告：%s\n", s.redact.Text(p.Plan.Warning))
 		}
+		fmt.Fprintln(&b, assistant.FormatResult(s.redact, strings.TrimSpace(plan.String())))
 		if p.Plan.Diff != "" {
 			b.WriteString("文本文件的逐行对比显示在确认卡片上。\n")
 		}
@@ -227,27 +235,26 @@ func (s *Service) onResolve(r ops.Resolution) {
 	if p == nil || p.Caller.Source != ops.SrcMCP {
 		return
 	}
-	errText := ""
-	if r.Err != nil {
-		errText = s.redact.Text(r.Err.Error())
-	}
 	var text string
 	switch r.Outcome {
 	case ops.OutDone:
 		text = "用户确认了，已经执行。结果：\n" + assistant.FormatResult(s.redact, r.Result)
 	case ops.OutFailed:
-		text = "用户确认了，但执行失败：" + errText
+		text = "用户确认了，但执行失败："
 	case ops.OutRejected:
 		text = "用户拒绝了，没有执行。"
 		if r.Reason != "" {
-			text += "用户说：" + s.redact.Text(r.Reason)
+			text += "用户说：" + assistant.UserWords(s.redact, r.Reason)
 		}
 	case ops.OutExpired:
 		text = "在有效期内没有被确认，已经过期，没有执行。需要的话可以重新提出。"
 	case ops.OutInvalid:
-		text = "作废了，没有执行（" + errText + "）。请先重新查看最新的情况，再决定要不要重新提出。"
+		text = "提案作废了，没有执行。请先核对最新情况。"
 	default:
 		text = "没有执行。"
+	}
+	if r.Err != nil {
+		text += "\n" + assistant.FormatError(s.redact, r.Err)
 	}
 	s.mu.Lock()
 	rec := s.props[p.ID]
@@ -269,12 +276,12 @@ func (s *Service) statusTool(ctx context.Context, args json.RawMessage) (string,
 		Wait *float64 `json:"wait"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
-		return "参数不对：应为 {\"id\": \"p_…\", \"wait\": 秒数}", true
+		return assistant.FormatError(s.redact, ops.Errorf(400, "参数不对：应为 {\"id\": \"p_…\", \"wait\": 秒数}")), true
 	}
 	wait := 0.0
 	if a.Wait != nil {
 		if *a.Wait < 0 || *a.Wait > 30 {
-			return "参数 wait 应在 0 到 30 之间", true
+			return assistant.FormatError(s.redact, ops.Errorf(400, "参数 wait 应在 0 到 30 之间")), true
 		}
 		wait = *a.Wait
 	}
@@ -297,7 +304,7 @@ func (s *Service) statusTool(ctx context.Context, args json.RawMessage) (string,
 		ch = s.changed
 		s.mu.Unlock()
 		if rec == nil {
-			return "没有这个提案：编号不对、超过一小时了，或者 MineDeck 重启过（重启后没处理的提案都作废了）。", true
+			return assistant.FormatError(s.redact, ops.Errorf(404, "没有这个提案：编号不对、超过一小时了，或者 MineDeck 重启过（重启后没处理的提案都作废了）。")), true
 		}
 		if rec.outcome != "" {
 			return fmt.Sprintf("提案 %s（%s）：%s", rec.id, rec.title, rec.text), false

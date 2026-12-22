@@ -142,7 +142,7 @@ func cartDo(t *testing.T, reg *ops.Registry, c ops.Caller, name string, args map
 	return m, nil
 }
 
-// 购物车的读操作：搜索可以只给核心和版本（实例还没建）；加进草稿车；查前置；参数不对时说清楚。
+// 购物车查询与暂存：搜索可以只给核心和版本（实例还没建）；加进草稿车；查前置；参数不对时说清楚。
 func TestModCartReadOps(t *testing.T) {
 	reg, _, _, _ := newCartCatalog(t)
 	m, err := cartDo(t, reg, cartUI, "modcart.search", map[string]any{"q": "alpha", "core": "fabric", "mc": "1.20.1"})
@@ -320,7 +320,7 @@ func TestModCartInstallProposal(t *testing.T) {
 	reg, _, _, _ := newCartCatalog(t)
 	ai := ops.Caller{Source: ops.SrcAssistant, Session: "s1", Local: true}
 	if _, err := cartDo(t, reg, ai, "modcart.add", map[string]any{"inst": "模组服", "projectIds": []string{"alpha"}}); err != nil {
-		t.Fatalf("AI 能直接加进车（读操作）：%v", err)
+		t.Fatalf("AI 能直接加进车（暂存操作）：%v", err)
 	}
 	res, err := reg.Do(context.Background(), ai, "modcart.install", ops.ArgsOf(map[string]any{"inst": "模组服"}))
 	if err != nil {
@@ -372,7 +372,7 @@ func TestDepsViewForAI(t *testing.T) {
 	if got := len(mustJSONList(small["files"])); got != 20 {
 		t.Fatalf("10 项应逐个列出 20 个文件：%d", got)
 	}
-	red := NewRedactor("tok")
+	red := NewRedactor("tok", nil)
 	fitsTool := func(v any) bool {
 		out := assistant.FormatResult(red, v)
 		return len(out) <= 64<<10 && !strings.Contains(out, "已截断")
@@ -412,7 +412,7 @@ func TestCartViewForAI(t *testing.T) {
 		locals = append(locals, modcart.LocalFile{SHA1: strings.Repeat("b", 40), FileName: fmt.Sprintf("some-client-mod-%03d-1.20.1-fabric-4.2.1+build.77.jar", i),
 			Size: 3 << 20, Title: fmt.Sprintf("Some Client Mod %03d", i), ModID: fmt.Sprintf("someclientmod%03d", i), Version: "4.2.1+build.77", Loader: "fabric", AddedAt: time.Now()})
 	}
-	red := NewRedactor("tok")
+	red := NewRedactor("tok", nil)
 	tool := func(v any) int {
 		out := assistant.FormatResult(red, v)
 		if strings.Contains(out, "已截断") {

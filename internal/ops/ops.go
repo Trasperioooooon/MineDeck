@@ -22,6 +22,7 @@ type Level int
 
 const (
 	Read      Level = iota + 1 // R 读：不改任何东西
+	Stage                      // S 暂存：只增减待装项目，直接执行并记录，不安装或清空
 	Write                      // W 写：可撤销或影响小
 	Danger                     // D 危险：影响在线玩家，或很难撤销
 	HumanOnly                  // H 仅人工：AI 永远不能调用
@@ -31,6 +32,8 @@ func (l Level) String() string {
 	switch l {
 	case Read:
 		return "R"
+	case Stage:
+		return "S"
 	case Write:
 		return "W"
 	case Danger:
@@ -96,7 +99,10 @@ type Op struct {
 	// Preview 写操作：只算出会改什么，不真的去改。Plan.Pre 是前置条件，确认时重算一遍比对，变了提案作废。
 	// 没有 Preview 的写操作，提案只带标题，没有前置条件可查。
 	Preview func(ctx context.Context, c Caller, a Args) (*Plan, error)
-	Run     func(ctx context.Context, c Caller, a Args) (any, error)
+	// RiskPreview 与 Preview 二选一。根据同一份参数和现状生成预览并决定是否提级；
+	// 只允许从写提高到危险。人工直接操作也调用它，以便按实际风险记账。
+	RiskPreview func(ctx context.Context, c Caller, a Args) (plan *Plan, danger bool, err error)
+	Run         func(ctx context.Context, c Caller, a Args) (any, error)
 	// PrepareLog 写操作记录前改参数（仅执行阶段 exec 调用；提案 propose / reject / void 等不经过此处，
 	// 仍会经 splitArgs 走 redactArgs 脱敏）。nil 表示用调用时的参数（仍会走脱敏）。
 	PrepareLog func(args Args, res any, err error) Args
@@ -238,6 +244,9 @@ func (r *Registry) Register(op *Op) {
 	if op.Name == "" || op.Run == nil || op.Level < Read || op.Level > HumanOnly {
 		panic("ops: 操作定义不全：" + op.Name)
 	}
+	if op.RiskPreview != nil && (op.Preview != nil || (op.Level != Write && op.Level != Danger)) {
+		panic("ops: 风险预览只能用于写操作或危险操作，且不能与普通预览并用：" + op.Name)
+	}
 	if op.Params != nil {
 		op.Params.compile()
 	}
@@ -319,9 +328,9 @@ func allow(c Caller, op *Op) (propose bool, err error) {
 			return false, Errorf(403, "「%s」只能由人操作", op.Title)
 		}
 		return false, nil
-	case c.Source == SrcAssistant || c.Source == SrcMCP: // MCP 接口的外部 AI 和应用内助手一样：读直接执行，写和危险只生成提案
+	case c.Source == SrcAssistant || c.Source == SrcMCP: // 读和暂存直接执行，写和危险只生成提案
 		switch op.Level {
-		case Read:
+		case Read, Stage:
 			return false, nil
 		case Write, Danger:
 			return true, nil
@@ -373,7 +382,14 @@ func (r *Registry) Do(ctx context.Context, c Caller, name string, a Args) (any, 
 		}
 		return p, nil
 	}
-	return r.exec(ctx, c, op, args, "", "")
+	level := op.Level
+	if op.RiskPreview != nil {
+		_, level, err = op.preview(ctx, c, args)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return r.exec(ctx, c, op, level, args, "", "")
 }
 
 // dropParams 去掉参数里的这几项（AI 发起时只能由人决定的参数）。不是 JSON 对象就原样返回，交给校验去报错。
@@ -448,23 +464,27 @@ func encode(v any) Args {
 	return Args(bytes.TrimRight(buf.Bytes(), "\n"))
 }
 
-// exec 执行操作；写操作、危险操作和仅人工的操作写一条记录（NoLog 的除外）。
-func (r *Registry) exec(ctx context.Context, c Caller, op *Op, args Args, proposal, approvedBy string) (any, error) {
+// exec 执行操作；除只读和明确免记的操作外，按本次核定的等级记录。
+func (r *Registry) exec(ctx context.Context, c Caller, op *Op, level Level, args Args, proposal, approvedBy string) (any, error) {
 	start := time.Now()
 	res, err := op.Run(ctx, c, args)
-	if op.Level != Read && !op.NoLog {
+	if level != Read && !op.NoLog {
 		logArgs := args
 		if op.PrepareLog != nil {
 			logArgs = op.PrepareLog(args, res, err)
 		}
-		r.record(c, op.Name, logArgs, "", proposal, approvedBy, err, time.Since(start))
+		r.record(c, op.Name, level, logArgs, "", proposal, approvedBy, err, time.Since(start))
 	}
 	return res, err
 }
 
 // Record 记下一条没有经过 Do 的操作（定时任务、崩溃自动重启这类程序自己发起的事），格式和 Do 写的一样。
 func (r *Registry) Record(c Caller, name string, args Args, err error, d time.Duration) {
-	r.record(c, name, args, "", "", "", err, d)
+	var level Level
+	if op := r.Op(name); op != nil {
+		level = op.Level
+	}
+	r.record(c, name, level, args, "", "", "", err, d)
 }
 
 // 提案的几个节点也各记一条（Record.Event）：AI 提出、人拒绝、提案作废（过期或前置条件变了）。确认后执行的那一条照常记，
@@ -475,13 +495,16 @@ const (
 	EvVoid    = "void"
 )
 
-func (r *Registry) record(c Caller, name string, args Args, event, proposal, approvedBy string, err error, d time.Duration) {
+func (r *Registry) record(c Caller, name string, level Level, args Args, event, proposal, approvedBy string, err error, d time.Duration) {
 	if r.Log == nil {
 		return
 	}
 	rec := Record{
 		T: r.now().Format(time.RFC3339), Op: name, Src: c.Source, Actor: c.Actor, Session: c.Session, Event: event,
 		Proposal: proposal, ApprovedBy: approvedBy, OK: err == nil, MS: d.Milliseconds(),
+	}
+	if level != 0 {
+		rec.Level = level.String()
 	}
 	rec.Inst, rec.Args = splitArgs(args)
 	if err != nil {

@@ -103,6 +103,7 @@ type Task struct {
 	done      int64
 	total     int64
 	ended     bool
+	endedCh   chan struct{} // 首次等待时创建；收到取消请求不算结束，要等清理完成
 	err       string
 	errHint   string
 	result    string
@@ -249,6 +250,28 @@ func (mg *Manager) Cancel(id string) bool {
 }
 
 func (t *Task) ID() string { return t.id }
+
+// Done 在任务成功、失败或取消收尾后关闭。任务自己的上下文可能在清理开始前就已取消。
+func (t *Task) Done() <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.endedCh == nil {
+		t.endedCh = make(chan struct{})
+		if t.ended { // 包括从磁盘恢复的失败任务
+			close(t.endedCh)
+		}
+	}
+	return t.endedCh
+}
+
+// endLocked 终态写齐后再通知所有等待者。调用方持有 t.mu。
+func (t *Task) endLocked() {
+	if !t.ended && t.endedCh != nil {
+		close(t.endedCh)
+	}
+	t.ended = true
+	t.cancel()
+}
 
 // SetKind 标明这是哪一类任务（见 Snapshot.Kind）；不设就是部署任务。
 func (t *Task) SetKind(kind string) {
@@ -414,13 +437,13 @@ func (t *Task) Finish(result string) {
 			t.steps[j].Status = "done"
 		}
 	}
-	t.ended, t.result = true, result
+	t.result = result
 	var stash string
 	if t.retry != nil {
 		stash = t.retry.StashFile
 		t.retry = nil
 	}
-	t.cancel()
+	t.endLocked()
 	t.mu.Unlock()
 	if t.mgr != nil && stash != "" {
 		t.mgr.RemoveStash(stash)
@@ -451,8 +474,7 @@ func (t *Task) Fail(err error) {
 		t.mgr.saveFailed(t)
 	}
 	t.mu.Lock()
-	t.ended = true
-	t.cancel()
+	t.endLocked()
 	t.mu.Unlock()
 }
 
@@ -471,7 +493,7 @@ func (t *Task) EndCancelled(err error) {
 			t.steps[j].Status = "cancelled"
 		}
 	}
-	t.ended, t.endCancel = true, true
+	t.endCancel = true
 	t.err = err.Error()
 	t.appendLog(err.Error())
 	var stash string
@@ -479,7 +501,7 @@ func (t *Task) EndCancelled(err error) {
 		stash = t.retry.StashFile
 		t.retry = nil
 	}
-	t.cancel()
+	t.endLocked()
 	t.mu.Unlock()
 	if t.mgr != nil && stash != "" {
 		t.mgr.RemoveStash(stash)
