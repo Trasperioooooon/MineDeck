@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// Markdown 渲染器（ui/next/js/lib/md.js）没有单独的前端构建。这里用本机的 node 跑 testdata/md.test.mjs（Windows 的 CI 镜像带 node）。
-// 没有 node 就跳过，不因此失败。
+// 前端没有单独的构建和单元测试，其中管安全的两个独立小库（Markdown 渲染器 ui/next/js/lib/md.js、资讯外链的网站名单 news-sites.js）
+// 在这里用本机的 node 跑 testdata/ 下的用例（Windows 的 CI 镜像带 node）。没有 node 就跳过，不因此失败。
 //
 // 外面套一个宽松的超时：渲染器是同步的，真在某种输入上停不下来时，md.test.mjs 里的计时断言根本走不到，
 // 以前只能等整个 go test 超时（2026-11-14 Codex 合并复审第 9 条）。直接跑这个文件、不用 node --test：
@@ -19,15 +19,27 @@ func TestMarkdownRenderer(t *testing.T) {
 	if err != nil {
 		t.Skip("没有 node，跳过 Markdown 渲染器测试")
 	}
+	runNode(t, node, "md.test.mjs")
+}
+
+func TestNewsSites(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("没有 node，跳过资讯网站名单的测试")
+	}
+	runNode(t, node, "news-sites.test.mjs")
+}
+
+func runNode(t *testing.T, node, file string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), mdTestTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, node, filepath.Join("testdata", "md.test.mjs"))
-	out, err := cmd.CombinedOutput()
+	out, err := exec.CommandContext(ctx, node, filepath.Join("testdata", file)).CombinedOutput()
 	if ctx.Err() != nil {
-		t.Fatalf("md.test.mjs 跑了 %v 还没结束，已经停掉：渲染器多半在某种输入上卡住了\n%s", mdTestTimeout, out)
+		t.Fatalf("%s 跑了 %v 还没结束，已经停掉：多半在某种输入上卡住了\n%s", file, mdTestTimeout, out)
 	}
 	if err != nil {
-		t.Fatalf("md.test.mjs：%v\n%s", err, out)
+		t.Fatalf("%s：%v\n%s", file, err, out)
 	}
 }
 
