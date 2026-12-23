@@ -4,7 +4,7 @@
 // 「做了什么」以修复前后的差异为主（模组、核心构建、Java、内存、配置），谁动的手都看得出来；差异里看不出的几种
 // （改配置文件、还原备份）另从操作记录里取。「修好了」由程序判断，见 track.go。
 //
-// 落盘的内容已经是公开级匿名化以后的（anonymize.go）；只存在本机，分享由人在界面上看过以后自己提交，程序不发送。
+// 落盘的内容已经是公开级匿名化以后的（anonymize.go）；只存在本机，人在界面上看过、点了提交才发到官网（submit.go），没有自动发送。
 package cases
 
 import (
@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -49,23 +50,25 @@ const (
 
 // Case 一个案例。除 Inst 外，文字都已经匿名化。
 type Case struct {
-	V        int       `json:"v"`
-	ID       string    `json:"id"`
-	Inst     string    `json:"inst"` // 服务器名，只在本机用，不进报告
-	State    State     `json:"state"`
-	Opened   time.Time `json:"opened"`
-	Updated  time.Time `json:"updated"`
-	Faults   []Fault   `json:"faults"`
-	Before   Env       `json:"before"`          // 第一次出故障时
-	After    *Env      `json:"after,omitempty"` // 确认修好时
-	Steps    []Step    `json:"steps,omitempty"`
-	Cause    string    `json:"cause,omitempty"`
-	Fix      string    `json:"fix,omitempty"`
-	NotedAt  time.Time `json:"notedAt,omitzero"` // 原因和解决办法最近一次写的时间
-	FixedAt  time.Time `json:"fixedAt,omitzero"`
-	FixedBy  string    `json:"fixedBy,omitempty"`
-	SharedAt time.Time `json:"sharedAt,omitzero"`
-	Hidden   bool      `json:"hidden,omitempty"` // 控制台上的横幅收起了
+	V       int       `json:"v"`
+	ID      string    `json:"id"`
+	Inst    string    `json:"inst"` // 服务器名，只在本机用，不进报告
+	State   State     `json:"state"`
+	Opened  time.Time `json:"opened"`
+	Updated time.Time `json:"updated"`
+	Faults  []Fault   `json:"faults"`
+	Before  Env       `json:"before"`          // 第一次出故障时
+	After   *Env      `json:"after,omitempty"` // 确认修好时
+	Steps   []Step    `json:"steps,omitempty"`
+	Cause   string    `json:"cause,omitempty"`
+	Fix     string    `json:"fix,omitempty"`
+	NotedAt time.Time `json:"notedAt,omitzero"` // 原因和解决办法最近一次写的时间
+	FixedAt time.Time `json:"fixedAt,omitzero"`
+	FixedBy string    `json:"fixedBy,omitempty"`
+	// Token 提交用的凭证：发送之前先存下，没收到回应时重发一次不会变成两份，撤回也靠它
+	Token       string    `json:"token,omitempty"`
+	SubmittedAt time.Time `json:"submittedAt,omitzero"`
+	Hidden      bool      `json:"hidden,omitempty"` // 控制台上的横幅收起了
 }
 
 // Fault 一次异常退出的症状。同样的故障接连出现只加次数。
@@ -123,6 +126,9 @@ type Options struct {
 	// Subscribe 订阅服务器的启停事件；nil 用 events.Subscribe
 	Subscribe func(func(events.Event))
 	Now       func() time.Time
+	// Endpoint 报告提交到哪里；Client 发请求用
+	Endpoint string
+	Client   *http.Client
 	// AfterFunc 过一段时间执行，返回取消的函数；nil 用 time.AfterFunc
 	AfterFunc func(time.Duration, func()) (stop func())
 }
@@ -282,15 +288,16 @@ func (s *Service) lastLocked(inst string, ok func(*Case) bool) *Case {
 
 // Item 列表里的一行。
 type Item struct {
-	ID      string    `json:"id"`
-	Inst    string    `json:"inst"`
-	State   State     `json:"state"`
-	Title   string    `json:"title"`
-	Change  string    `json:"change"` // 改了什么，一句话；还没有改动时为空
-	Opened  time.Time `json:"opened"`
-	FixedAt time.Time `json:"fixedAt,omitzero"`
-	Shared  bool      `json:"shared"`
-	Hidden  bool      `json:"hidden"`
+	ID        string    `json:"id"`
+	Inst      string    `json:"inst"`
+	State     State     `json:"state"`
+	Title     string    `json:"title"`
+	Change    string    `json:"change"` // 改了什么，一句话；还没有改动时为空
+	Opened    time.Time `json:"opened"`
+	FixedAt   time.Time `json:"fixedAt,omitzero"`
+	Fix       string    `json:"fix"` // 解决办法，有就比 Change 说得清楚
+	Submitted bool      `json:"submitted"`
+	Hidden    bool      `json:"hidden"`
 	// Confirm 启动后很久才出的故障，程序短时间内判断不了好没好：服务器又开起来了、也有过改动，等人确认
 	Confirm bool `json:"confirm"`
 }
@@ -311,7 +318,7 @@ func (s *Service) List(inst string) []Item {
 	for i := range mine {
 		c := &mine[i]
 		it := Item{ID: c.ID, Inst: c.Inst, State: c.State, Title: c.title(), Opened: c.Opened, FixedAt: c.FixedAt,
-			Shared: !c.SharedAt.IsZero(), Hidden: c.Hidden}
+			Fix: oneLine(c.Fix), Submitted: !c.SubmittedAt.IsZero(), Hidden: c.Hidden}
 		after, running := c.After, false
 		if c.State == Open && s.o.Now().Sub(c.Updated) < staleAfter { // 最多一条，见 onCrash。搁了很久的不比：差的多半是日常改动
 			// 还没修好：拿现在的样子比
@@ -378,7 +385,7 @@ func (s *Service) fixLocked(c *Case, after Env, by string) {
 	s.keepLocked(c)
 }
 
-// Note 写下原因和解决办法；nil 是不改这一项，空串是清空。AI 按服务器名写（id 为空，写进最近一条还没分享的），人按编号改。
+// Note 写下原因和解决办法；nil 是不改这一项，空串是清空。AI 按服务器名写（id 为空，写进最近一条还没提交的），人按编号改。
 func (s *Service) Note(inst, id string, cause, fix *string) error {
 	s.mu.Lock()
 	c := s.pickLocked(inst, id)
@@ -412,7 +419,7 @@ func (s *Service) pickLocked(inst, id string) *Case {
 		}
 		return nil
 	}
-	return s.lastLocked(inst, func(c *Case) bool { return c.SharedAt.IsZero() })
+	return s.lastLocked(inst, func(c *Case) bool { return c.SubmittedAt.IsZero() })
 }
 
 // 多久以内还提醒写原因：再久，做验收的 AI 多半没有参与那次修复，写出来的是猜的。
@@ -458,11 +465,6 @@ func (s *Service) look(inst string) (Probe, Env, error) {
 
 // Hide 收起控制台上的横幅；记录还在。
 func (s *Service) Hide(id string) error { return s.edit(id, func(c *Case) { c.Hidden = true }) }
-
-// MarkShared 人打开了提交页。提交没提交成，程序不知道。
-func (s *Service) MarkShared(id string) error {
-	return s.edit(id, func(c *Case) { c.SharedAt, c.Hidden = s.o.Now(), true })
-}
 
 func (s *Service) edit(id string, fn func(*Case)) error {
 	s.mu.Lock()

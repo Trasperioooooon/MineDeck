@@ -128,6 +128,7 @@ var (
 	// 日志里写着玩家名的几种写法，名字在第一组
 	nameRes = []*regexp.Regexp{
 		regexp.MustCompile(`UUID of player ([^\s<>\[\]]{1,16}) is `),
+		regexp.MustCompile(`([^\s<>\[\]:]{1,16}) (?:joined|left) the game$`),
 		regexp.MustCompile(`Username '([^']{1,16})' tried to join`),
 		regexp.MustCompile(`\]: ([^\s<>\[\]:]{1,16}) moved (?:too quickly|wrongly)`),
 		regexp.MustCompile(`([^\s<>\[\]():]{1,16}) ?[\[(]/[0-9a-fA-F.:%\[\]]+:\d+[\])]`), // Steve[/1.2.3.4:5678]、Steve (/1.2.3.4:5678)
@@ -401,7 +402,7 @@ func PlayersIn(lines []string) []string {
 		}
 	}
 	for _, raw := range lines {
-		l := mclog.ParseWith(raw, mclog.ChatOptions{LooseNames: true, AnyThread: true})
+		l := parseLine(raw)
 		if l.Kind == mclog.Join || l.Kind == mclog.Leave || l.Kind == mclog.Chat {
 			add(l.Player)
 			continue
@@ -424,7 +425,14 @@ var personalRe = regexp.MustCompile(`issued server command:|Command exception: /
 
 var (
 	// 看门狗把线程的堆栈一行一行当成 ERROR 打出来
-	dumpRe = regexp.MustCompile(`^\s*(?:at )?(?:[\w.\-+@]+/{1,2})*[\w.$]+\.[\w$<>]+\([^()]*\)|^\s*(?:Current Thread: |Stack:$)`)
+	dumpRe = regexp.MustCompile(`^\s*(?:at )?(?:[\w.\-+@]+/{1,2})*[\w.$]+\.[\w$<>]+\([^()]*\)|^\s*(?:Current Thread: |PID: \d+ \||Stack:$)`)
+	// 不带时间的行，只认打头就是异常或堆栈的：中间出现「XxxException: 」的可能是认不出格式的聊天
+	traceRe = regexp.MustCompile(`^\s*(?:at |\.\.\. \d|Caused by: |Suppressed: |Exception in thread |(?:[\w$]+\.)+[\w$]*(?:Exception|Error|Throwable)\b)`)
+	// 看门狗在主线程后面还会把所有后台线程打一遍，几百上千行，和卡死无关
+	allDumpRe = regexp.MustCompile(`Entire Thread Dump:`)
+	// 几种 mclog 不认的时间写法，换成它认得的：Forge 的「[02Nov2026 12:00:00.100]」、Waterfall 的「20:15:00 [INFO] 」
+	datedRe  = regexp.MustCompile(`^\[\d{2}[A-Za-z]{3}\.?\d{4} (\d{2}:\d{2}:\d{2})[.,]\d+\]`)
+	bungeeRe = regexp.MustCompile(`^(\d{2}:\d{2}:\d{2}) \[([A-Z]+)\] `)
 )
 
 const (
@@ -435,6 +443,16 @@ const (
 	maxWarns     = 12
 	maxBlocks    = 4 // 启动完成以后的异常只留最后几段
 )
+
+// parseLine 认一行日志；几种少见的时间写法先换成认得的，Text 里仍是原来的样子。
+func parseLine(raw string) mclog.Line {
+	text := mclog.Clean(strings.TrimRight(raw, "\r\n"))
+	norm := datedRe.ReplaceAllString(text, "[$1]")
+	norm = bungeeRe.ReplaceAllString(norm, "[$1 $2]: ")
+	l := mclog.ParseWith(norm, mclog.ChatOptions{LooseNames: true, AnyThread: true})
+	l.Text = text
+	return l
+}
 
 // block 日志里的一条：带时间的那一行，加上它下面不带时间的几行（异常、堆栈、逐项说明）。
 type block struct {
@@ -459,9 +477,9 @@ func PickLog(lines, evidence []string) []string {
 	}
 	var out []block
 	var cur *block // 正在往里加后续行的那一条；nil 是这一条不要
-	ready := false
+	ready, allDump := false, false
 	for _, raw := range lines {
-		l := mclog.ParseWith(raw, mclog.ChatOptions{LooseNames: true, AnyThread: true})
+		l := parseLine(raw)
 		text := strings.TrimRight(l.Text, " \t\r")
 		switch {
 		case text == "":
@@ -477,14 +495,22 @@ func PickLog(lines, evidence []string) []string {
 			continue
 		}
 		head := l.Format != mclog.FormatNone
-		if head && (inst.ServerReady(raw) || personalRe.MatchString(text)) {
+		if inst.ServerReady(raw) || personalRe.MatchString(text) {
 			ready = true
 		}
+		if allDump = allDumpRe.MatchString(text) || allDump && head && diag.LineLevel(text) == "error"; allDump {
+			cur = nil
+			continue
+		}
 		info := head && (l.Level == "INFO" || l.Level == "DEBUG" || l.Level == "TRACE")
-		// 玩家在聊天里说到「OutOfMemoryError」也会被规则认出来：启动完成以后的 INFO 不当证据
-		isEv := ev[strings.TrimSpace(text)] && !personalRe.MatchString(text) && !(info && ready)
+		// 玩家在聊天里说到「OutOfMemoryError」也会被规则认出来：启动完成以后，INFO 和认不出格式、又不像堆栈的行不当证据
+		chat := ready && (info || !head && !traceRe.MatchString(text) && text[0] != '\t')
+		isEv := ev[strings.TrimSpace(text)] && !personalRe.MatchString(text) && !chat
 		lv := diag.LineLevel(text)
 		if !head { // 接在上一条后面
+			if lv == "error" && !traceRe.MatchString(text) {
+				lv = ""
+			}
 			detail := lv == "error" || isEv || cur != nil && !cur.late && !cur.warn && text[0] == '\t' // 用空格缩进的多半是 YAML 报错引用的配置原文
 			if !detail || personalRe.MatchString(text) {
 				continue
@@ -558,7 +584,7 @@ func PickCrash(text string) []string {
 }
 
 func isFrame(l string) bool {
-	if p := mclog.Parse(l); p.Format != mclog.FormatNone {
+	if p := parseLine(l); p.Format != mclog.FormatNone {
 		return dumpRe.MatchString(p.Body)
 	}
 	t := strings.TrimLeft(l, " \t")

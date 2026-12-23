@@ -124,8 +124,8 @@ func TestLevelsFollowDesign(t *testing.T) {
 	// 增减项目直接暂存并记入操作记录，清空和安装都需要提案。
 	want[ops.Read] = append(want[ops.Read], "modcart.search", "modcart.list", "modcart.deps", "instance.mods.deps")
 	want[ops.Stage] = append(want[ops.Stage], "modcart.add", "modcart.remove", "case.note")
-	// 故障案例：AI 只能写原因和解决办法；看报告、确认修好、分享、删除只许人来
-	want[ops.HumanOnly] = append(want[ops.HumanOnly], "case.list", "case.report", "case.resolve", "case.hide", "case.shared", "case.delete")
+	// 故障案例：AI 只能写原因和解决办法；看报告、确认修好、提交、撤回、删除只许人来
+	want[ops.HumanOnly] = append(want[ops.HumanOnly], "case.list", "case.report", "case.resolve", "case.hide", "case.submit", "case.withdraw", "case.delete")
 	want[ops.Write] = append(want[ops.Write], "modcart.clear", "modcart.install")
 	// 人从自己电脑上添加、移除 jar：文件是人给的，仅人工（不限本机，同整合包上传 instance.import）
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "modcart.local.add", "modcart.local.remove")

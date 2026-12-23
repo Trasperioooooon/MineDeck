@@ -1,11 +1,14 @@
 package cases
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+
+	"minedeck/internal/casewire"
 )
 
 // Section 报告的一段。预览时一段一行，除第一段外都能去掉。
@@ -30,20 +33,15 @@ type Report struct {
 	ID       string    `json:"id"`
 	Sections []Section `json:"sections"`
 	Masked   []Masked  `json:"masked"`
-	Text     string    `json:"text"` // 去掉 omit 以后的全文，界面复制的就是它
-	URL      string    `json:"url"`  // 预填好标题的提交页
+	Text     string    `json:"text"`   // 去掉 omit 以后的全文，界面复制的、提交的都是它
+	Digest   string    `json:"digest"` // Text 的摘要，提交时带回来核对
 }
 
-const (
-	// maxURL 提交页地址的上限。GitHub 没登录时整条约 6900 字节就报错，中文经两次编码一个字占 15 字节；
-	// 有资料说 Windows 打开网址时超过 2083 会截断。全文走剪贴板，地址里只放标题和几个短字段
-	maxURL = 1900
-	// maxText GitHub 一条 Issue 最多 65536 个字符
-	maxText = 60000
-)
+// maxText 全文最多几个字节，比接收那头的上限（casewire.MaxText）小一截，留给最后一段的收尾。
+const maxText = 60000
 
 // Report 整理成报告；omit 是要去掉的段。用现在的名单再匿名化一遍：记下以后才认得的玩家名也要换掉。
-func (s *Service) Report(id, repo string, omit []string) (*Report, error) {
+func (s *Service) Report(id string, omit []string) (*Report, error) {
 	s.mu.Lock()
 	c := s.findLocked(id)
 	if c == nil {
@@ -72,7 +70,7 @@ func (s *Service) Report(id, repo string, omit []string) (*Report, error) {
 	kept := slices.DeleteFunc(slices.Clone(r.Sections), func(x Section) bool { return !x.Lock && slices.Contains(omit, x.ID) })
 	r.Text = compose(kept)
 	r.Masked = countMasked(r.Text)
-	r.URL = issueURL(repo, pub.Text(cp.Faults[0].Print), &cp, slices.ContainsFunc(kept, func(x Section) bool { return x.ID == "env" }))
+	r.Digest = digest(r.Text)
 	return r, nil
 }
 
@@ -154,7 +152,7 @@ func (e Env) text() string {
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // compose 拼成 Markdown。清单和日志放进代码块；代码块外的字要转义，否则「<玩家>」会被当成网页标签吃掉，
-// 「@某某」会给 GitHub 上同名的人发通知。
+// 「@某某」以后转到 GitHub 上会给同名的人发通知。
 func compose(sec []Section) string {
 	var b strings.Builder
 	for _, x := range sec {
@@ -179,7 +177,7 @@ func compose(sec []Section) string {
 		}
 		fmt.Fprintf(&b, "%stext\n%s\n%s\n\n", fence, text, fence)
 	}
-	b.WriteString("<!-- minedeck.case/v1 -->\n")
+	b.WriteString(casewire.Mark + "\n")
 	return b.String()
 }
 
@@ -214,17 +212,7 @@ func countMasked(s string) []Masked {
 	return out
 }
 
-// issueURL 预填好模板和标题的提交页。env 为假时（人去掉了环境那一段）标题里也不写核心和版本。
-func issueURL(repo, print string, c *Case, env bool) string {
-	title := "[排错案例] " + print
-	if env {
-		title += strings.TrimRight(" · "+strings.TrimSpace(c.Before.Core+" "+c.Before.MC), " ·")
-	}
-	for {
-		u := "https://github.com/" + repo + "/issues/new?" + url.Values{"template": {"case.yml"}, "title": {title}}.Encode()
-		if len(u) <= maxURL || title == "" {
-			return u
-		}
-		title = clip(title, len(title)*3/4)
-	}
+func digest(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }

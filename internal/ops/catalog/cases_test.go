@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -78,8 +79,8 @@ func TestCasePermissions(t *testing.T) {
 		if n := len(reg.Pending("")); n != 0 {
 			t.Errorf("不该出确认卡：%d", n)
 		}
-		for _, op := range []string{"case.list", "case.report", "case.resolve", "case.hide", "case.shared", "case.delete"} {
-			if _, err := reg.Do(t.Context(), c, op, ops.ArgsOf(map[string]any{"inst": i.Name, "id": id})); ops.CodeOf(err) != 403 {
+		for _, op := range []string{"case.list", "case.report", "case.resolve", "case.hide", "case.submit", "case.withdraw", "case.delete"} {
+			if _, err := reg.Do(t.Context(), c, op, ops.ArgsOf(map[string]any{"inst": i.Name, "id": id, "digest": strings.Repeat("0", 64)})); ops.CodeOf(err) != 403 {
 				t.Errorf("%s 不应能调用 %s：%v", c.Source, op, err)
 			}
 		}
@@ -118,6 +119,9 @@ func TestCaseProbeAndReport(t *testing.T) {
 	write("config/minedeck/companion.properties", "x=1")
 	write("config/voicechat/voicechat-server.properties", "voice_host=")
 	write("config/big.db", "1")
+	for n := range maxVisits + 50 { // 地图插件的图再多，也不能把排在后面的插件挤掉
+		write("plugins/BlueMap/web/"+strconv.Itoa(n)+".json", "")
+	}
 	crashConsole(i, "[12:00:00] [main/ERROR]: 小红 lost items, needs mekanism 10.4.9.61 version")
 	ev("crash")
 

@@ -320,7 +320,10 @@ func (s *Server) troubleshootRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/cases/{id}/resolve", caseOp("case.resolve"))
 	mux.HandleFunc("POST /api/cases/{id}/hide", caseOp("case.hide"))
-	mux.HandleFunc("POST /api/cases/{id}/shared", caseOp("case.shared"))
+	mux.HandleFunc("POST /api/cases/{id}/submit", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "case.submit", bodyArgs(r, "id", r.PathValue("id")))
+	})
+	mux.HandleFunc("POST /api/cases/{id}/withdraw", caseOp("case.withdraw"))
 	mux.HandleFunc("DELETE /api/cases/{id}", caseOp("case.delete"))
 	mux.HandleFunc("GET /api/instances/{name}/console/tail", get("instance.console.tail", "lines", "level", "q", "since"))
 	mux.HandleFunc("GET /api/instances/{name}/logs", get("instance.logs.read", "file", "lines", "q"))

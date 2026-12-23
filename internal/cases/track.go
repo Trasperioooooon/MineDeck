@@ -40,6 +40,7 @@ func (s *Service) onEvent(e events.Event) {
 		s.mu.Lock()
 		s.endRunLocked(inst)
 		s.runs[inst] = &run{}
+		delete(s.idle, inst) // 开着以后服务端会改写自己的配置，停下时再记。「重启」来不及等停服的事件，也不能拿旧的比
 		s.mu.Unlock()
 	case "instance.stop":
 		s.mu.Lock()
@@ -105,7 +106,7 @@ func (s *Service) onCrash(inst string) {
 	}
 	pub := NewPublic(s.o.Redact(), p.Known)
 	f := newFault(pub, p, found, s.o.Now(), up)
-	if f.Print == "crash" && f.Crash == "" {
+	if f.Print == "crash" && f.Crash == "" && !slices.ContainsFunc(f.Log, isTrace) {
 		return // 规则没认出、日志里也没有异常，多半是进程被别的程序结束了：没有可分享的内容
 	}
 
@@ -125,7 +126,7 @@ func (s *Service) onCrash(inst string) {
 	if c == nil {
 		// 刚说修好又出同样的故障：没修好
 		c = s.lastLocked(inst, func(c *Case) bool {
-			return c.State == Fixed && c.SharedAt.IsZero() && now.Sub(c.FixedAt) < reopenAfter && c.Faults[len(c.Faults)-1].Print == f.Print
+			return c.State == Fixed && c.SubmittedAt.IsZero() && now.Sub(c.FixedAt) < reopenAfter && c.Faults[len(c.Faults)-1].Print == f.Print
 		})
 		if c != nil {
 			c.State, c.After, c.FixedAt, c.FixedBy, c.Hidden = Open, nil, time.Time{}, "", false
@@ -176,10 +177,13 @@ func capped(in []string, n int) []string {
 
 var (
 	excRe   = regexp.MustCompile(`(?:^|[\s:])((?:[a-z_][\w]*\.)+([A-Z][\w$]*(?:Exception|Error)))\b`)
-	frameRe = regexp.MustCompile(`^\s*at (?:[\w.\-]+/)*(?:[\w.\-]+@[\w.+\-]*/)?([\w.$]+)\.([\w$<>]+)\(`)
+	frameRe = regexp.MustCompile(`^(?:\[[^\]]*\]:? ?)*\s*(?:at )?(?:[\w.\-+@]+/{1,2})*((?:[\w$]+\.)+[\w$]+)\.([\w$<>]+)\((?:[\w$]+\.\w+:\d+|Native Method|Unknown Source|[\w$]+\.\w+)\)`)
 	jdkRe   = regexp.MustCompile(`^(?:java|javax|jdk|sun|com\.sun|net\.minecraft|com\.mojang|cpw\.mods|net\.minecraftforge|net\.neoforged|net\.fabricmc|org\.spongepowered|org\.bukkit|io\.papermc|org\.apache|io\.netty|it\.unimi|joptsimple)\b`)
 	lambdaR = regexp.MustCompile(`(?:lambda\$|\$\$Lambda|\$\d|handler\$|modify\$|redirect\$|wrapOperation\$).*$`)
 )
+
+// isTrace 这一行是异常或堆栈。
+func isTrace(l string) bool { return excRe.MatchString(l) || frameRe.MatchString(l) }
 
 // fingerprint 故障的特征，整理时按它归类。认出了具体模组的用「规则:模组」；认不出的取最里层的异常类和第一处模组代码，
 // 不带行号、版本和 lambda 的编号：带了的话，换个版本就成了另一个问题。

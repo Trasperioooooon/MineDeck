@@ -18,6 +18,7 @@ import (
 	"minedeck/internal/assistant"
 	"minedeck/internal/cases"
 	"minedeck/internal/diag"
+	"minedeck/internal/dl"
 	"minedeck/internal/inst"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/ops"
@@ -25,15 +26,20 @@ import (
 	"minedeck/internal/tunnel"
 )
 
+// caseEndpoint 报告提交到哪里。走查时用 -ldflags "-X minedeck/internal/ops/catalog.caseEndpoint=…" 换成本机的。
+var caseEndpoint = "https://minedeck.cn/api/cases"
+
 // NewCases 故障案例（见 internal/cases）：存在 <程序目录>/data/cases/。red 是发给 AI 的那套脱敏，公开前另加一层。
 func NewCases(mgr *inst.Manager, tun *tunnel.Manager, red *assistant.Redactor) *cases.Service {
 	red.SkipIPs = true
 	return cases.New(cases.Options{
-		Dir:     filepath.Join(app.Base, "data", "cases"),
-		Ready:   app.StorageReady,
-		Redact:  red.Snapshot,
-		Probe:   func(name string) (cases.Probe, error) { return probeInstance(mgr, tun, name) },
-		Configs: func(name string) map[string]string { return configStamps(mgr, name) },
+		Dir:      filepath.Join(app.Base, "data", "cases"),
+		Ready:    app.StorageReady,
+		Redact:   red.Snapshot,
+		Endpoint: caseEndpoint,
+		Client:   dl.Client,
+		Probe:    func(name string) (cases.Probe, error) { return probeInstance(mgr, tun, name) },
+		Configs:  func(name string) map[string]string { return configStamps(mgr, name) },
 	})
 }
 
@@ -152,7 +158,7 @@ func listedPlayers(dir string) []string {
 
 const (
 	maxConfigs = 5000
-	maxVisits  = 20000 // 最多看几个条目：plugins 里可能有几十万张地图瓦片，开服前要很快看完
+	maxVisits  = 2000 // 一个插件或模组的文件夹里最多看几个条目
 )
 
 // configStamps 配置文件 → 大小和修改时间。只看文件夹里的条目，不读内容，不跟着链接走。
@@ -165,7 +171,8 @@ func configStamps(mgr *inst.Manager, name string) map[string]string {
 	out := map[string]string{}
 	add := func(rel string, d fs.DirEntry) {
 		ext := strings.ToLower(filepath.Ext(rel))
-		if !d.Type().IsRegular() || !configExts[ext] && ext != ".js" && ext != ".zs" { // 后两种是 KubeJS、CraftTweaker 的脚本
+		// 开服前 MineDeck 自己会写桥接、伙伴模组的配置和语音地址，不是人改的
+		if inst.IsControlFile(rel) && rel != "user_jvm_args.txt" || d.Name() == "voicechat-server.properties" || !d.Type().IsRegular() || !configExts[ext] && ext != ".js" && ext != ".zs" { // 后两种是 KubeJS、CraftTweaker 的脚本
 			return
 		}
 		if st, err := d.Info(); err == nil {
@@ -180,21 +187,31 @@ func configStamps(mgr *inst.Manager, name string) map[string]string {
 			add(d.Name(), d)
 		}
 	}
-	visits := 0
-	for _, sub := range append(configRoots(i), "kubejs", "scripts") {
-		_ = filepath.WalkDir(filepath.Join(i.Dir, sub), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if visits++; len(out) >= maxConfigs || visits > maxVisits {
-				return fs.SkipAll
-			}
-			// 开服前 MineDeck 自己会写桥接、伙伴模组的配置和语音地址，不是人改的
-			if rel, err := filepath.Rel(i.Dir, path); err == nil && !d.IsDir() && !inst.IsControlFile(rel) && d.Name() != "voicechat-server.properties" {
+	for _, root := range append(configRoots(i), "kubejs", "scripts") {
+		root = filepath.FromSlash(root)
+		kids, _ := os.ReadDir(filepath.Join(i.Dir, root))
+		for _, d := range kids {
+			rel := filepath.Join(root, d.Name())
+			if !d.IsDir() {
 				add(rel, d)
+				continue
 			}
-			return nil
-		})
+			// 一个插件或模组一份名额：地图插件的文件夹里有几十万张图，不能把别的挤掉。一层一层往里看，浅的先看到
+			left := maxVisits
+			for queue := []string{rel}; len(queue) > 0 && left > 0 && len(out) < maxConfigs; queue = queue[1:] {
+				sub, _ := os.ReadDir(filepath.Join(i.Dir, queue[0]))
+				for _, e := range sub {
+					if left--; left < 0 {
+						break
+					}
+					if p := filepath.Join(queue[0], e.Name()); e.IsDir() {
+						queue = append(queue, p)
+					} else {
+						add(p, e)
+					}
+				}
+			}
+		}
 	}
 	return out
 }
@@ -236,19 +253,24 @@ func caseErr(err error) error {
 	if errors.Is(err, cases.ErrNoCase) {
 		return ops.Wrap(404, err)
 	}
+	if errors.Is(err, cases.ErrChanged) {
+		return ops.Wrap(409, err)
+	}
 	return err
 }
 
-// caseOps 故障案例。AI 只能写原因和解决办法（case.note）；看报告、确认修好、分享、删除都只许人来：
-// 要公开的东西，得由人看过再发。
+// caseOps 故障案例。AI 只能写原因和解决办法（case.note）；看报告、确认修好、提交、撤回、删除都只许人来：
+// 要发出去的东西，得由人看过再发。
 func (c *cat) caseOps() {
 	if c.Cases == nil {
 		return
 	}
 	id := ops.String("故障记录编号").Len(1, 32)
+	omit := ops.Array("不要的段：cause、fix、change、env、log、mods", ops.String("段的编号").Len(1, 16))
 	type idArgs struct {
-		ID   string   `json:"id"`
-		Omit []string `json:"omit"`
+		ID     string   `json:"id"`
+		Omit   []string `json:"omit"`
+		Digest string   `json:"digest"`
 	}
 	c.reg.Register(&ops.Op{
 		Name: "case.list", Title: "查看故障记录", Level: ops.HumanOnly, NoLog: true, Params: withInst(nil),
@@ -266,15 +288,14 @@ func (c *cat) caseOps() {
 	})
 	c.reg.Register(&ops.Op{
 		Name: "case.report", Title: "预览故障报告", Level: ops.HumanOnly, NoLog: true,
-		Desc: "把一条故障记录整理成可以公开的报告（已匿名化）。",
-		Params: ops.Object(map[string]*ops.Schema{"id": id,
-			"omit": ops.Array("不要的段：cause、fix、change、env、log、mods", ops.String("段的编号").Len(1, 16))}, "id"),
+		Desc:   "把一条故障记录整理成可以公开的报告（已匿名化）。",
+		Params: ops.Object(map[string]*ops.Schema{"id": id, "omit": omit}, "id"),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[idArgs](a)
 			if err != nil {
 				return nil, err
 			}
-			r, err := c.Cases.Report(p.ID, app.DefaultUpdateRepo, p.Omit)
+			r, err := c.Cases.Report(p.ID, p.Omit)
 			return r, caseErr(err)
 		},
 	})
@@ -303,25 +324,41 @@ func (c *cat) caseOps() {
 			return nil, caseErr(c.Cases.Note(p.Inst, p.ID, p.Cause, p.Fix))
 		},
 	})
+	c.reg.Register(&ops.Op{
+		Name: "case.submit", Title: "提交故障报告", Level: ops.HumanOnly,
+		Desc: "把人看过的这一份报告提交到官网。",
+		Params: ops.Object(map[string]*ops.Schema{"id": id, "omit": omit,
+			"digest": ops.String("看到的那一份的摘要（case.report 给的）").Len(64, 64)}, "id", "digest"),
+		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[idArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			return nil, caseErr(c.Cases.Submit(ctx, p.ID, p.Omit, p.Digest))
+		},
+	})
+	plain := func(fn func(string) error) func(context.Context, string) error {
+		return func(_ context.Context, id string) error { return fn(id) }
+	}
 	for _, x := range []struct {
 		name, title, desc string
 		noLog             bool
-		run               func(string) error
+		run               func(context.Context, string) error
 	}{
-		{"case.resolve", "标记故障已解决", "人确认这次故障已经修好。", false, c.Cases.Resolve},
-		{"case.hide", "收起故障提示", "收起控制台上的提示，记录还在。", true, c.Cases.Hide},
-		{"case.shared", "记下已复制故障报告", "人复制了报告并打开了提交页。", false, c.Cases.MarkShared},
-		{"case.delete", "删除故障记录", "删掉一条故障记录。", false, c.Cases.Delete},
+		{"case.resolve", "标记故障已解决", "人确认这次故障已经修好。", false, plain(c.Cases.Resolve)},
+		{"case.hide", "收起故障提示", "收起控制台上的提示，记录还在。", true, plain(c.Cases.Hide)},
+		{"case.withdraw", "撤回故障报告", "从官网撤回提交过的故障报告。", false, c.Cases.Withdraw},
+		{"case.delete", "删除故障记录", "删掉一条故障记录。", false, plain(c.Cases.Delete)},
 	} {
 		c.reg.Register(&ops.Op{
 			Name: x.name, Title: x.title, Level: ops.HumanOnly, NoLog: x.noLog, Desc: x.desc,
 			Params: ops.Object(map[string]*ops.Schema{"id": id}, "id"),
-			Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 				p, err := bind[idArgs](a)
 				if err != nil {
 					return nil, err
 				}
-				return nil, caseErr(x.run(p.ID))
+				return nil, caseErr(x.run(ctx, p.ID))
 			},
 		})
 	}

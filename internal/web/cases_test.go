@@ -54,19 +54,21 @@ func TestCaseRoutes(t *testing.T) {
 	get("POST", u+"/resolve", "", 200, nil)
 	var r cases.Report
 	get("GET", u+"/report?omit=log,mods", "", 200, &r)
-	if !strings.Contains(r.Text, "原因一") || strings.Contains(r.Text, "### 关键日志") || !strings.HasPrefix(r.URL, "https://github.com/"+app.DefaultUpdateRepo+"/issues/new?") {
+	if !strings.Contains(r.Text, "原因一") || strings.Contains(r.Text, "### 关键日志") || r.Digest == "" {
 		t.Errorf("%+v", r)
 	}
 	get("POST", u+"/hide", "", 200, nil)
-	get("POST", u+"/shared", "", 200, nil)
-	if get("GET", ip+"/cases", "", 200, &list); !list[0].Hidden || !list[0].Shared || list[0].State != cases.Fixed {
+	get("POST", u+"/submit", `{"digest":"`+strings.Repeat("0", 64)+`"}`, 409, nil) // 和看过的不一样：不发
+	get("POST", u+"/submit", `{}`, 400, nil)
+	get("POST", u+"/withdraw", "", 200, nil) // 没提交过，不用联网
+	if get("GET", ip+"/cases", "", 200, &list); !list[0].Hidden || list[0].Submitted || list[0].State != cases.Fixed {
 		t.Errorf("%+v", list[0])
 	}
 	get("DELETE", u, "", 200, nil)
 	if fs, _ := os.ReadDir(filepath.Join(app.Base, "data", "cases")); len(fs) != 0 {
 		t.Errorf("文件没删：%d", len(fs))
 	}
-	for _, x := range [][2]string{{"DELETE", u}, {"GET", u + "/report"}, {"POST", u + "/resolve"}, {"POST", u + "/hide"}, {"POST", u + "/shared"}} {
+	for _, x := range [][2]string{{"DELETE", u}, {"GET", u + "/report"}, {"POST", u + "/resolve"}, {"POST", u + "/hide"}, {"POST", u + "/withdraw"}} {
 		get(x[0], x[1], "", 404, nil)
 	}
 	get("GET", "/api/instances/none/cases", "", 404, nil)

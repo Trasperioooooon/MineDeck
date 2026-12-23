@@ -2,12 +2,15 @@ package cases
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"minedeck/internal/casewire"
 	"minedeck/internal/diag"
 	"minedeck/internal/events"
 )
@@ -318,7 +321,7 @@ func TestLimitsAndEdits(t *testing.T) {
 	if err := b.s.Hide(id); err != ErrNoCase {
 		t.Fatalf("最早的应已丢掉：%v", err)
 	}
-	for _, fn := range []func(string) error{b.s.Hide, b.s.MarkShared, b.s.Delete} {
+	for _, fn := range []func(string) error{b.s.Hide, b.s.Delete} {
 		if err := fn(b.s.cases[0].ID); err != nil {
 			t.Fatal(err)
 		}
@@ -346,7 +349,7 @@ func TestReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.probe.Known.Players = append(b.probe.Known.Players, "NewGuy") // 记下以后才认得的名字
-	r, err := b.s.Report(id, "a/b", nil)
+	r, err := b.s.Report(id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,23 +367,15 @@ func TestReport(t *testing.T) {
 	if len(r.Masked) != 2 || r.Masked[0].Count != 2 {
 		t.Errorf("换掉的处数：%+v", r.Masked)
 	}
-	r2, _ := b.s.Report(id, "a/b", []string{"problem", "env", "log", "mods"})
-	if !strings.Contains(r2.Text, "### 故障") || strings.Contains(r2.Text, "### 环境") || strings.Contains(r2.Text, "### 关键日志") || strings.Contains(r2.URL, "1.20.1") {
-		t.Errorf("去掉几段以后不对：%s\n%s", r2.URL, r2.Text)
+	r2, _ := b.s.Report(id, []string{"problem", "env", "log", "mods"})
+	if !strings.Contains(r2.Text, "### 故障") || strings.Contains(r2.Text, "### 环境") || strings.Contains(r2.Text, "### 关键日志") {
+		t.Errorf("去掉几段以后不对：%s", r2.Text)
 	}
-	if !strings.HasPrefix(r.URL, "https://github.com/a/b/issues/new?template=case.yml&title=") || !strings.Contains(r.URL, "1.20.1") {
-		t.Error(r.URL)
-	}
-	b.s.cases[0].Faults[0].Print = "crash:Foo in NewGuy.x"
-	if r, _ := b.s.Report(id, "a/b", nil); strings.Contains(r.URL, "NewGuy") {
-		t.Errorf("标题里有玩家名：%s", r.URL)
-	}
-	b.s.cases[0].Faults[0].Print = strings.Repeat("很长", 900)
-	if r, _ := b.s.Report(id, "a/b", nil); len(r.URL) > maxURL {
-		t.Errorf("地址太长：%d", len(r.URL))
+	if r.Digest == r2.Digest || len(r.Digest) != 64 {
+		t.Errorf("摘要要跟着内容变：%s", r.Digest)
 	}
 	b.s.cases[0].Faults[0].Log = []string{strings.Repeat("x", 90000), "```"}
-	if r, _ := b.s.Report(id, "a/b", nil); len(r.Text) > maxText+500 || !strings.Contains(r.Text, "````text") {
+	if r, _ := b.s.Report(id, nil); len(r.Text) > maxText+500 || !strings.Contains(r.Text, "````text") {
 		t.Errorf("全文没截住或代码块没加长：%d", len(r.Text))
 	}
 }
@@ -506,7 +501,7 @@ func TestStorage(t *testing.T) {
 	if it := b2.one(); it.ID != "c_000000000006" {
 		t.Fatalf("%+v", it)
 	}
-	if _, err := b2.s.Report("c_000000000006", "a/b", nil); err != nil {
+	if _, err := b2.s.Report("c_000000000006", nil); err != nil {
 		t.Fatal(err)
 	}
 	if fs, _ := os.ReadDir(dir); len(fs) != 6 {
@@ -533,10 +528,94 @@ func TestListWhileCrashing(t *testing.T) {
 	<-done
 }
 
+// 提交：发出去的就是看过的那一份；内容变了不发；没收到回应再发还是同一个凭证；撤回以后再提交换一个。
+func TestSubmitAndWithdraw(t *testing.T) {
+	var got []casewire.Submission
+	var gone []string
+	code, body := 200, `{"ok":true}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			gone = append(gone, r.Header.Get(casewire.TokenHeader))
+		} else {
+			var s casewire.Submission
+			_ = json.NewDecoder(r.Body).Decode(&s)
+			got = append(got, s)
+		}
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	b := newBench(t, t.TempDir())
+	b.s.o.Endpoint = srv.URL
+	b.crash("missing-deps", "缺少前置模组", "flywheel")
+	id := b.one().ID
+	if err := b.s.Resolve(id); err != nil {
+		t.Fatal(err)
+	}
+	omit := []string{"mods"}
+	r, _ := b.s.Report(id, omit)
+	if err := b.s.Submit(t.Context(), id, nil, r.Digest); err != ErrChanged || len(got) != 0 {
+		t.Fatalf("和看过的不一样，不该发：%v", err)
+	}
+	for _, x := range []struct {
+		code int
+		body string
+		want string
+	}{{429, "", "太频繁"}, {503, `{"ok":false,"error":"暂时不能接收"}`, "暂时不能接收"}, {502, "<html>", "HTTP 502"}, {200, "<html>", "HTTP 200"}} {
+		code, body = x.code, x.body
+		if err := b.s.Submit(t.Context(), id, omit, r.Digest); err == nil || !strings.Contains(err.Error(), x.want) || b.one().Submitted {
+			t.Fatalf("%d：%v", x.code, err)
+		}
+	}
+	code, body = 200, `{"ok":true}`
+	if err := b.s.Submit(t.Context(), id, omit, r.Digest); err != nil || !b.one().Submitted {
+		t.Fatal(err)
+	}
+	last := got[len(got)-1]
+	if last.Text != r.Text || last.Check() != nil || last.Token != got[0].Token {
+		t.Fatalf("%v %+v", last.Check(), last)
+	}
+	if raw, _ := json.Marshal(b.one()); strings.Contains(string(raw), last.Token) {
+		t.Error("凭证不该给界面")
+	}
+	// 重开程序以后还能撤回
+	b2 := newBench(t, b.dir)
+	b2.s.o.Endpoint = srv.URL
+	if err := b2.s.Withdraw(t.Context(), id); err != nil || b2.one().Submitted || len(gone) != 1 || gone[0] != last.Token {
+		t.Fatalf("%v %v", err, gone)
+	}
+	r, _ = b2.s.Report(id, nil)
+	if err := b2.s.Submit(t.Context(), id, nil, r.Digest); err != nil || got[len(got)-1].Token == last.Token {
+		t.Fatalf("撤回以后再提交要换凭证：%v", err)
+	}
+	srv.Close()
+	if err := b2.s.Withdraw(t.Context(), id); err == nil || !b2.one().Submitted {
+		t.Fatalf("连不上时不能当成撤回了：%v", err)
+	}
+	if err := b2.s.Submit(t.Context(), "c_none", nil, ""); err != ErrNoCase {
+		t.Fatal(err)
+	}
+}
+
+// 「重启」：停服的事件还没处理就又启动了。开着的时候服务端改写的配置不能算成人改的。
+func TestRestartIsNotAnEdit(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("mixin", "Mixin 冲突", "a")
+	b.up()
+	b.files["spigot.yml"] += "运行中又改写"
+	b.up() // 中间没有 stop 事件
+	b.wait(2 * time.Minute)
+	b.none("什么都没改")
+}
+
 func TestFingerprint(t *testing.T) {
 	log := []string{"java.lang.RuntimeException: outer", "\tat net.minecraft.Foo.a(Foo.java:1)", "Caused by: java.lang.NullPointerException: x",
 		"\tat java.base/java.util.List.of(List.java:3)", "\tat TRANSFORMER/create@0.5.1/com.simibubi.create.Foo.lambda$tick$3(Foo.java:99)", "\tat com.other.Bar.b(Bar.java:2)"}
 	if got := fingerprint(diag.Finding{Rule: "crash"}, log); got != "crash:NullPointerException in com.simibubi.create.Foo" {
+		t.Error(got)
+	}
+	paper := []string{"[12:05:00 ERROR]: Current Thread: Server thread", "[12:05:00 ERROR]: \t\tjava.base@21.0.4/java.lang.Thread.sleep0(Native Method)", "[12:05:00 ERROR]: \t\tExamplePlugin.jar//com.example.slow.Main.tick(Main.java:42)"}
+	if got := fingerprint(diag.Finding{Rule: "watchdog"}, paper); got != "watchdog in com.example.slow.Main.tick" {
 		t.Error(got)
 	}
 	if got := fingerprint(diag.Finding{Rule: "duplicate-mods", Mods: []string{"b", "a", "b"}}, nil); got != "duplicate-mods:a,b" {

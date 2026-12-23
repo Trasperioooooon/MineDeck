@@ -271,6 +271,24 @@ func TestPickLogCrashShapes(t *testing.T) {
 			t.Errorf("%s：\n%s", name, strings.Join(got, "\n"))
 		}
 	}
+	// 时间写法不一样的：Forge 带日期、Waterfall 的级别在外面。INFO 照样不收，进服照样认
+	odd := []string{"[02Nov2026 12:00:00.100] [Server thread/INFO] [net.minecraft.server.dedicated.DedicatedServer/]: Done (12.3s)!", "[02Nov2026 12:01:00.100] [Server thread/INFO] [net.minecraft.server.MinecraftServer/]: 小明同学 joined the game",
+		"[02Nov2026 12:02:00.100] [Server thread/INFO] [net.minecraft.server.MinecraftServer/]: [VIP] 小明同学: 有人遇到 java.lang.OutOfMemoryError: Java heap space 吗", "[02Nov2026 12:02:00.100] [Server thread/ERROR] [x/]: 小明同学 broke it",
+		"20:15:00 [INFO] Listening on /0.0.0.0:25577", "20:16:00 [INFO] [小红] 说了 java.lang.Error: x", "哪种格式都不是的一行 小红: java.lang.Error: x"}
+	if got := PickLog(odd, []string{odd[2], odd[5], odd[6]}); len(got) != 0 {
+		t.Errorf("不该收：%v", got)
+	}
+	if got := PlayersIn(odd); !slices.Contains(got, "小明同学") {
+		t.Errorf("没认出：%v", got)
+	}
+	// 看门狗：主线程的堆栈要在，后台线程的不要
+	dog := []string{done, "[12:05:00 ERROR]: Current Thread: Server thread", "[12:05:00 ERROR]: \tPID: 29 | Suspended: false", "[12:05:00 ERROR]: \tStack:", "[12:05:00 ERROR]: \t\tA.jar//com.example.Main.tick(Main.java:42)", "[12:05:00 ERROR]: Entire Thread Dump:"}
+	for i := range 30 {
+		dog = append(dog, "[12:05:00 ERROR]: Current Thread: Worker "+itoa(i), "[12:05:00 ERROR]: \t\tio.netty.Foo.wait(Foo.java:1)")
+	}
+	if got := strings.Join(PickLog(dog, nil), "\n"); !strings.Contains(got, "com.example.Main.tick") || strings.Contains(got, "Worker") {
+		t.Errorf("看门狗：%s", got)
+	}
 	// 有的代理端不打「Done」那一行：见到玩家就算启动完成了
 	if got := PickLog([]string{"[12:00:00 INFO]: 小明 joined the game", "[12:00:01 WARN]: 小明 lost something", "[12:00:02 ERROR]: 小明 broke it"}, nil); len(got) != 0 {
 		t.Errorf("有玩家以后的单行警告、报错不该收：%v", got)
