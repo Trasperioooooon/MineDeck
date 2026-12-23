@@ -207,7 +207,7 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 			return err
 		}
 		if b != "" {
-			build = b // Fabric 交接时没带加载器版本的：按清单选了一个
+			build = b // 清单里没写构建号的，或者 Forge 的写法不全的：记实际装的那个
 		}
 	}
 
@@ -418,7 +418,7 @@ func carriedWorldFrom(t *tasks.Task, wf *inst.WorldFrom, dir string) *inst.World
 }
 
 // downloadCore 瘦身模式：按 manifest 走创建流水线的同一条路把核心拉下来（含源切换与校验）。
-// 返回启动方式和定下来的加载器版本（Fabric 清单里没写时选的那个、Forge 补全了分支后缀的那个；别的核心是空串，用清单里的）。
+// 返回启动方式和定下来的构建号（Fabric、Paper 这类清单里没写时选的那个，Forge 补全了分支后缀的那个；空串是照清单里的）。
 func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPath string) (launch, build string, err error) {
 	t.StartStep(2)
 	core, mc := mf.Core.Core, mf.Core.MC
@@ -511,10 +511,13 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 	if err != nil {
 		return "", "", err
 	}
+	if art.Build != build {
+		t.Logf("交接包没有记录构建号，用最新的 %s", art.Build)
+	}
 	if err := inst.FetchArtifact(ctx, t, art, string(core), dir, "server.jar"); err != nil {
 		return "", "", err
 	}
-	return "jar:server.jar", "", nil
+	return "jar:server.jar", art.Build, nil
 }
 
 // runInstaller 是变量：测试里换成不跑 Java、直接放文件的。

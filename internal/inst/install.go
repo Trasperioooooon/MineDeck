@@ -436,6 +436,11 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 		if err != nil {
 			return nil, err
 		}
+		if art.Build != req.Build {
+			// 没指定构建时下的是当时最新的：记下实际是哪个，不记的话以后没法按原样重新安装（见 ReinstallBlock）
+			t.Logf("没有指定构建，用最新的 %s", art.Build)
+			inst.Build = art.Build
+		}
 		if err := fetchToInstance(ctx, t, art, string(req.Core), dir, "server.jar"); err != nil {
 			return nil, err
 		}

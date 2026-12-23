@@ -42,6 +42,9 @@ type Artifact struct {
 	MD5      string
 	FileName string
 	MinSize  int64
+	// Build 实际选中的构建号，通用 jar 型核心才填（见 GenericArtifact）。没指定构建时取的是当时最新的那个，
+	// 装的人要把它记下来，以后才能按原样重新安装；拿它再调 GenericArtifact 得到的是同一个文件
+	Build string
 	// Note 下载之前要记进任务日志的一句，比如这份校验值是从哪来的（NeoForge 安装器）；没有就是空串
 	Note string
 }
