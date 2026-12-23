@@ -111,3 +111,20 @@ func TestScanLaunchersOfficialProfilesAndIsolated(t *testing.T) {
 		t.Fatalf("合法目录应通过: %q, %v", got, err)
 	}
 }
+
+// 启动器文件夹经目录联接又加了一遍（.minecraft 挪到别的盘、原位置留个联接）：同一张存档只列一次。
+func TestScanLaunchersJunctionDedupe(t *testing.T) {
+	tmp := t.TempDir()
+	mc, link := filepath.Join(tmp, "game", ".minecraft"), filepath.Join(tmp, "link")
+	writeTestSave(t, filepath.Join(mc, "saves", "Survival"), "生存档", "1.21.4", 1730000000000, false)
+	mkJunction(t, link, mc)
+	oldDef := defaultMinecraftDir
+	defaultMinecraftDir = func() string { return "" }
+	t.Cleanup(func() { defaultMinecraftDir = oldDef })
+	if resp := ScanLaunchers([]string{mc, link}, "1.21.11", nil); len(resp.Saves) != 1 || len(resp.Roots) != 1 {
+		t.Fatalf("应只列一次：%d 个存档、%d 个文件夹", len(resp.Saves), len(resp.Roots))
+	}
+	if resp := ScanLaunchers([]string{link}, "1.21.11", nil); len(resp.Saves) != 1 {
+		t.Fatalf("只加联接的也要列得出：%d 个存档", len(resp.Saves))
+	}
+}

@@ -63,7 +63,7 @@ type source struct {
 	ctx       context.Context
 	stopClose func() bool
 	kind      string // folder | zip
-	root      string // 文件夹来源的根（真实路径）；ZIP 来源是文件路径
+	root      string // 文件夹来源的根（可能是目录联接，不能拿来比是不是同一个文件夹）；ZIP 来源是文件路径
 	files     []entry
 	dirs      map[string]bool // 出现过的目录（fold 后），含所有上级
 	zc        io.Closer       // ZIP 来源底下打开着的文件
@@ -273,19 +273,26 @@ func openFolderCtx(ctx context.Context, dir string) (*source, error) {
 	}
 	root, _ = filepath.Abs(root)
 	s := &source{kind: "folder", root: root, ctx: ctx}
-	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	// Go 1.23 起 EvalSymlinks 在 Windows 上不解目录联接，根还可能是联接：WalkDir 对它做 Lstat，拿到的不是文件夹，
+	// 一个文件都不列。末尾带上分隔符，Lstat 就跟进最后这一段（同 serverpack.StageFolder），里面的链接照旧不跟。
+	// 不换成 inst.RealPathStrict 的结果：那是系统内部的设备路径，只拿来比较，不能打开
+	walkRoot := root
+	if !strings.HasSuffix(walkRoot, string(filepath.Separator)) {
+		walkRoot += string(filepath.Separator)
+	}
+	err = filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err != nil {
-			if p == root {
+			if p == walkRoot {
 				return err
 			}
 			rel, _ := filepath.Rel(root, p)
 			return &sourceErr{Kind: KindUnknown, Code: "unreadable", Msg: "来源里有读不了的文件或文件夹，可能被别的程序占着或者没有权限",
 				Detail: filepath.ToSlash(rel) + "：" + err.Error()}
 		}
-		if p == root {
+		if p == walkRoot {
 			return nil
 		}
 		rel, _ := filepath.Rel(root, p)

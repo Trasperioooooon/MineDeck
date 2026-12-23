@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"minedeck/internal/inst"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/worldimport/nbt"
@@ -400,9 +401,10 @@ func quickDirBytes(root string) int64 {
 	return total
 }
 
+// pathFoldKey 去重用的键：同一个文件夹经目录联接、短文件名绕一圈得到同一个。查不清落点时按写法。
 func pathFoldKey(p string) string {
 	clean := filepath.Clean(p)
-	if real, err := filepath.EvalSymlinks(clean); err == nil {
+	if real, err := inst.RealPathStrict(clean); err == nil {
 		clean = real
 	}
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
