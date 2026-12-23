@@ -12,6 +12,11 @@
 //   · 点 × 收起，记录还在「···」→「故障记录…」里，能再分享、能删除。
 // 「故障」一段不能关：没有它，别人对不上号。原因和解决办法由 AI 写好或自己写，都能改；空着也能发。
 // 提交以后，「故障记录」里那一行的「查看并分享报告」换成「撤回」；删除一条已提交的记录要先确认（删了就撤不回来）。
+//
+// 反馈 MineDeck 自己的问题（2026-12-23 作者问起，第一稿，等作者定）：AI 帮忙的时候碰上是 MineDeck 的毛病，写成一份草稿，对话末尾多一行「记录了 MineDeck 的一处问题」；
+//   点开是同一个弹窗，换成「问题、复现步骤、预期结果」三段能改的，加上环境。提交到同一个地方，由作者看过、去掉重复的，再转成 GitHub issue。
+//   人自己也能写：「设置 → 关于与其他」右栏加一颗「反馈问题」，打开的是空的同一个弹窗。外部 AI（MCP）写的草稿也从这里进，键上写着几份。
+//   不自动转成 issue：AI 会认错（模组的毛病当成 MineDeck 的），几个人的 AI 会报同一件事。
 // 文案 2026-12-23 交 Gemini 审过一遍，照它改了六处。
 // 草图参数（在 detail.html 上）：diag=solved|solvedq，cs=share|open|sent|fail|list|none；助手里是 assistant2.html?st=case。内容都是示例。
 (() => {
@@ -42,12 +47,20 @@ net.minecraftforge.fml.LoadingFailedException: Loading errors encountered: [
     { n: "内存不足", s: "最大内存 4 GB → 6 GB，等待确认", t: "昨天 21:40" },
     { n: "模组不兼容", s: "停用 OptiFine 后恢复", t: "12-18", ok: 1, shared: 1 },
   ];
+  // 反馈 MineDeck 自己的问题
+  const BUG = [
+    { id: "problem", n: "问题", s: "换过 Java 以后，控制台仍提示使用旧版本", edit: 1, lock: 1 },
+    { id: "steps", n: "复现步骤", s: "在「启动与内存」里把 Java 17 换成 21，保存后启动服务器", edit: 1 },
+    { id: "expect", n: "预期结果", s: "启动日志显示 Java 21", edit: 1 },
+    { id: "env", n: "环境", s: "MineDeck 3.5.0 · Windows 11 · Forge 1.20.1", t: "MineDeck：3.5.0\n系统：Windows 11\n核心：Forge 47.4.0（Minecraft 1.20.1）" },
+  ];
+  let bug = false; const LIST = () => (bug ? BUG : SEC), NAME = () => (bug ? "反馈问题" : "分享故障报告");
   const off = new Set(), open = new Set();
   let m = null;
   function close() { if (!m) return; const x = m; m = null; x.classList.remove("enter"); x.classList.add("leave"); setTimeout(() => x.remove(), 140); }
   function show(html, w) {
     const old = m; m = document.createElement("div"); m.className = "csh-mask" + (old ? "" : " enter"); m.innerHTML = `<div class="csh" role="dialog" aria-modal="true" style="--w:${w}px">${html}</div>`;
-    document.body.appendChild(m); old?.remove(); KIT.hydrate(m); m.addEventListener("click", click); m.addEventListener("input", e => { const s = SEC.find(x => x.id === e.target.dataset.ed); if (s) { s.s = e.target.value; e.target.closest(".csh-r").querySelector(".csh-x span").textContent = s.s || "未填写"; } });
+    document.body.appendChild(m); old?.remove(); KIT.hydrate(m); m.addEventListener("click", click); m.addEventListener("input", e => { const s = LIST().find(x => x.id === e.target.dataset.ed); if (s) { s.s = e.target.value; e.target.closest(".csh-r").querySelector(".csh-x span").textContent = s.s || "未填写"; } });
   }
   const head = (t, r = "") => `<div class="csh-h"><h3>${t}</h3>${r}<button type="button" class="csh-ib" data-close aria-label="关闭">${ic("x")}</button></div>`;
   const row = s => { const o = open.has(s.id), on = !off.has(s.id);
@@ -55,11 +68,11 @@ net.minecraftforge.fml.LoadingFailedException: Loading errors encountered: [
       + (o ? `<div class="csh-c">${s.edit ? `<textarea data-ed="${s.id}" maxlength="500" aria-label="${s.n}">${esc(s.s)}</textarea>` : `<pre${s.term ? ` class="t"` : ""}>${s.term ? mk(s.t).replace(/^(.*(?:ERROR|FATAL|Exception).*)$/gm, "<em>$1</em>") : mk(s.t)}</pre>`}</div>` : "") + `</div>`; };
   let fail = false;
   function share() {
-    show(head("分享故障报告", `<small title="玩家名 2 处&#10;IP 地址 3 处&#10;服务器名 1 处&#10;文件夹路径 1 处">已隐去 7 处个人信息</small>`)
-      + `<div class="csh-w"><div class="csh-l">${SEC.map(row).join("")}</div></div>`
-      + `<div class="csh-f"><p title="作者会从中整理出通用的解决办法并公开，不含原始报告">${fail ? `<em>提交失败，可稍后重试或复制报告</em>` : "提交后仅 MineDeck 作者可见"}</p><button type="button" class="csh-b" data-copy>${ic("copy")}复制报告</button><button type="button" class="csh-b p" data-go>提交</button></div>`, 600);
+    show(head(NAME(), bug ? "" : `<small title="玩家名 2 处&#10;IP 地址 3 处&#10;服务器名 1 处&#10;文件夹路径 1 处">已隐去 7 处个人信息</small>`)
+      + `<div class="csh-w"><div class="csh-l">${LIST().map(row).join("")}</div></div>`
+      + `<div class="csh-f"><p title="${bug ? "作者核实后，可能以自己的话公开到 GitHub" : "作者会从中整理出通用的解决办法并公开，不含原始报告"}">${fail ? `<em>提交失败，可稍后重试或复制报告</em>` : "提交后仅 MineDeck 作者可见"}</p><button type="button" class="csh-b" data-copy>${ic("copy")}复制报告</button><button type="button" class="csh-b p" data-go>提交</button></div>`, 600);
   }
-  const sent = () => show(head("分享故障报告") + `<div class="csh-ok"><span class="g">${ic("check")}</span><h4>报告已提交</h4><p>可在「故障记录」中撤回</p></div><div class="csh-f"><p></p><button type="button" class="csh-b p" data-close>完成</button></div>`, 440);
+  const sent = () => show(head(NAME()) + `<div class="csh-ok"><span class="g">${ic("check")}</span><h4>${bug ? "反馈已提交" : "报告已提交"}</h4><p>${bug ? "作者核实后处理" : "可在「故障记录」中撤回"}</p></div><div class="csh-f"><p></p><button type="button" class="csh-b p" data-close>完成</button></div>`, 440);
   const list = a => show(head("故障记录") + `<div class="csh-w"><div class="csh-l">${a.length ? a.map(c => `<div class="csh-i"><span class="st${c.ok ? "" : " o"}" title="${c.ok ? "已解决" : "尚未确认解决"}">${ic(c.ok ? "check" : "clock")}</span><div class="m"><b>${c.n}</b><span>${c.s}${c.shared ? " · 已提交" : ""}</span></div><time>${c.t}</time>`
       + (c.shared ? `<button type="button" class="csh-ib" data-undo aria-label="撤回提交" title="撤回提交">${ic("archiveRestore")}</button>` : c.ok ? `<button type="button" class="csh-ib" data-share aria-label="查看并分享报告" title="查看并分享报告">${ic("share")}</button>` : `<button type="button" class="csh-ib" data-done aria-label="标记为已解决" title="标记为已解决">${ic("check")}</button>`) + `<button type="button" class="csh-ib d" data-del aria-label="删除" title="删除">${ic("trash")}</button></div>`).join("") : `<div class="csh-e">暂无故障记录</div>`}</div></div>`, 520);
   function click(e) {
@@ -70,10 +83,11 @@ net.minecraftforge.fml.LoadingFailedException: Loading errors encountered: [
     else if ("copy" in d) { const o = t.innerHTML; t.innerHTML = KIT.icon("check") + "已复制"; setTimeout(() => { t.innerHTML = o; }, 1200); }
     else if ("del" in d) { t.closest(".csh-i").animate([{}, { opacity: 0, transform: "translateX(32px)" }], { duration: 160 }).onfinish = () => t.closest(".csh-i").remove(); }
     else if ("done" in d) { const c = CASES[1]; c.ok = 1; c.s = "最大内存 4 GB → 6 GB 后恢复"; list(CASES); }
-    else if (r) { const id = r.dataset.id, s = SEC.find(x => x.id === id), set = t.classList.contains("csh-sw") ? off : open; if (set === off && s.lock) return; set.has(id) ? set.delete(id) : set.add(id);
+    else if (r) { const id = r.dataset.id, s = LIST().find(x => x.id === id), set = t.classList.contains("csh-sw") ? off : open; if (set === off && s.lock) return; set.has(id) ? set.delete(id) : set.add(id);
       const n = document.createElement("div"); n.innerHTML = row(s); KIT.hydrate(n); r.replaceWith(n.firstElementChild); }
   }
   document.addEventListener("keydown", e => { if (e.key === "Escape" && m) { e.stopPropagation(); close(); } }, true);
-  window.CASE = { share, list: () => list(CASES), start: k => { if (k === "open") { open.add("fix"); open.add("log"); } fail = k === "fail"; ({ share, open: share, sent, fail: share, list: () => list(CASES), none: () => list([]) })[k]?.(); },
+  const report = blank => { bug = true; off.clear(); open.clear(); if (blank) { BUG.forEach(x => { if (x.edit) { x.s = ""; open.add(x.id); } }); } share(); };
+  window.CASE = { share, report, bugLine: () => `<div class="csh-a n">${ic("info")}<span>记录了 MineDeck 的一处问题</span><button type="button" class="csh-b" onclick="CASE.report()">查看并提交</button></div>`, list: () => list(CASES), start: k => { if (k === "open") { open.add("fix"); open.add("log"); } fail = k === "fail"; ({ share, open: share, sent, fail: share, list: () => list(CASES), none: () => list([]) })[k]?.(); },
     chat: () => `<div class="csh-a">${ic("check")}<span>服务器已恢复运行</span><button type="button" class="csh-b" onclick="CASE.share()">查看并分享报告</button></div>` };
 })();

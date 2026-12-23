@@ -11,7 +11,7 @@
 // 草图参数：st=chat|dock|danger|eula|read|ext|run|empty|none|list|model，theme=light。对话内容、用量、花费都是示例。
 (() => {
   const Q = new URLSearchParams(location.search), $ = (s, r = document) => r.querySelector(s), ic = (n, t) => `<i data-ic="${n}"${t ? ` title="${t}"` : ""}></i>`;
-  const STATES = [["chat", "对话"], ["dock", "等你确认"], ["danger", "危险操作"], ["eula", "同意条款"], ["read", "读本机文件"], ["ext", "外部 AI"], ["run", "正在处理"], ["empty", "新会话"], ["model", "选模型"], ["list", "历史"], ["none", "没连服务商"], ["case", "修好以后"]];
+  const STATES = [["chat", "对话"], ["dock", "等你确认"], ["danger", "危险操作"], ["eula", "同意条款"], ["read", "读本机文件"], ["ext", "外部 AI"], ["run", "正在处理"], ["empty", "新会话"], ["model", "选模型"], ["list", "历史"], ["none", "没连服务商"], ["case", "修好以后"], ["bug", "MineDeck 的问题"]];
   const ST = STATES.some(x => x[0] === Q.get("st")) ? Q.get("st") : "chat";
   if (ST === "none") { AIC.S.list.length = 0; AIC.S.active = ""; }
   let srv = "生存服 · 朋友", effort = "默认", draft = "";
@@ -57,11 +57,12 @@
     if (ST === "empty" || ST === "eula") return ST === "eula" ? `<div class="a2-u">帮我开一个空岛生存服，最新的 Paper</div>` + steps(2, [["查询版本", "Paper 1.21.4"], ["检查端口", "25565 可用"]]) + `<div class="a2-m"><p>设置如下，确认后开始创建，完成后会自动启动并检查。</p></div>` : `<div class="a2-e"><h2>开始提问</h2>${EMPTYQ.map(x => `<button type="button" class="q">${x}</button>`).join("")}</div>`;
     if (ST === "danger") return `<div class="a2-u">磁盘快满了，把最旧的两个备份删掉</div>` + steps(1, [["查看备份", "12 个，共 14.6 GB"]]) + `<div class="a2-m"><p>最旧的两个备份共 2.4 GB，其余 10 个保留。</p></div>`;
     if (ST === "read") return `<div class="a2-u">启动器里也报错了，日志在 HMCL 的文件夹里</div><div class="a2-m"><p>需要读取启动器的日志才能判断。</p></div>`;
+    if (ST === "bug") return `<div class="a2-u">我把 Java 换成 21 了，怎么启动还是 17</div>` + steps(2, [["查看启动设置", "Java 21"], ["读取日志", "启动命令仍为 Java 17"]]) + `<div class="a2-m"><p>设置已经是 Java 21，启动命令却没有更新，这是 MineDeck 的问题。可以先在「启动与内存」中重新选择一次 Java 并保存。</p></div>` + CASE.bugLine();
     if (ST === "case") return `<div class="a2-u">服务器启动不了，帮我看看</div>` + steps(2, [["收集排错资料", "缺少前置模组"], ["搜索模组", "Flywheel 0.6.11"]]) + `<div class="a2-m"><p>机械动力需要 Flywheel 0.6.11，当前没有安装。安装后重新启动即可。</p></div>` + wrote("已安装模组", "Flywheel 0.6.11") + wrote("已启动服务器", "") + `<div class="a2-m"><p>服务器已正常启动，端口 25565 可以连接。</p></div>` + CASE.chat();
     return TALK + (ST === "dock" ? `<div class="a2-m"><p>将写入以下两项，随后重启服务器使其生效。</p></div>` : ST === "run" ? wrote("已修改服务器配置", "2 项") + `<span class="a2-wk">正在重启服务器</span>` : DONE);
   }
   function paint() {
-    $("#a2-s").innerHTML = body(); KIT.hydrate($("#a2-s")); $("#a2-t").textContent = none() ? "AI 助手" : { empty: "新会话", eula: "创建空岛生存服", danger: "清理旧备份", read: "启动器报错", case: "启动失败排查" }[ST] || "服务器卡顿排查"; $("#a2-rg").hidden = none() || ST === "empty"; paintFoot(); $("#a2-s").scrollTop = 1e6;
+    $("#a2-s").innerHTML = body(); KIT.hydrate($("#a2-s")); $("#a2-t").textContent = none() ? "AI 助手" : { empty: "新会话", eula: "创建空岛生存服", danger: "清理旧备份", read: "启动器报错", case: "启动失败排查", bug: "Java 版本不生效" }[ST] || "服务器卡顿排查"; $("#a2-rg").hidden = none() || ST === "empty"; paintFoot(); $("#a2-s").scrollTop = 1e6;
   }
 
   // 浮层

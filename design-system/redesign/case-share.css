@@ -47,6 +47,7 @@
 .csh-i .m { flex: 1; min-width: 0; } .csh-i .m b { display: block; font-size: 13px; line-height: 20px; font-weight: 500; } .csh-i .m span { display: block; font-size: 12px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .csh-i time { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .csh-e { height: 120px; display: grid; place-items: center; font-size: 13px; color: var(--muted); }
-/* 助手对话里的一行 */
+/* 助手对话里的一行；.n 是「记录了 MineDeck 的一处问题」：不是好消息也不是坏消息，用中性的底 */
+.csh-a.n { background: var(--surface-2); color: var(--text); } .csh-a.n > .ico { color: var(--muted); }
 .csh-a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 6px 6px 12px; border-radius: 12px; background: var(--success-subtle); color: var(--success-text); font-size: 13px; line-height: 20px; }
 .csh-a > .ico { flex: none; } .csh-a span { flex: 1; min-width: 0; } .csh-a .csh-b { height: 28px; border-radius: 14px; padding: 0 12px; font-size: 12.5px; }
