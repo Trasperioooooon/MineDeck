@@ -660,6 +660,17 @@ func TestCondense(t *testing.T) {
 	}
 }
 
+// 时间带毫秒的重复行（NeoForge 加载阶段）也合并得起来。
+func TestCondenseMillis(t *testing.T) {
+	var lines []string
+	for i := 0; i < 20; i++ {
+		lines = append(lines, fmt.Sprintf("[12:01:02.%03d] [main/WARN] [mixin/]: 同一句", i))
+	}
+	if out := Condense(lines, 0); len(out) != 1 || !strings.HasSuffix(out[0], "同一句  ×20") {
+		t.Errorf("应合并成一行：%q", out)
+	}
+}
+
 func TestCrashSummary(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("---- Minecraft Crash Report ----\n// Uh... Did I do that?\n\nTime: 2026-10-28 13:10:44\nDescription: Watching Server\n\njava.lang.Error: Watchdog\n")
@@ -887,6 +898,9 @@ func TestCoreBroken(t *testing.T) {
 			"找不到核心文件 forge-universal.jar，核心可能没有装完整，或文件已被删除"},
 		{"老模组放进新版 Forge 不算", "forge", oldMod("[12:00:01] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running"), ""},
 		{"老模组放进 NeoForge 不算", "neoforge", oldMod("[12:00:01] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running"), ""},
+		{"加载阶段已经打过日志（时间带毫秒）以后再出现的不算", "neoforge", []string{
+			"[12:00:01.264] [main/INFO] [Launcher/MODLAUNCHER]: ModLauncher running",
+			"错误: 找不到或无法加载主类 cpw.mods.bootstraplauncher.BootstrapLauncher", cnfeBoot, exit}, ""},
 		{"老模组放进 Fabric 不算", "fabric", oldMod("[12:00:01] [main/INFO]: Loading Minecraft 1.20.1 with Fabric Loader 0.16.9"), ""},
 		{"jvm.cfg 打不开归 Java", "paper", []string{"Error: could not open `D:\\MineDeck\\runtimes\\java-21\\lib\\jvm.cfg'", exit}, ""},
 		{"聊天里的同一句不算", "paper", []string{"[21:42:17 INFO]: <Steve> Error: Unable to access jarfile server.jar"}, ""},
