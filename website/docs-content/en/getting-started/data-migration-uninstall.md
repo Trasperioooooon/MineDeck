@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["folders", "data location", "migration", "uninstall", "secrets.json", "DPAPI", "AppData", "runtimes"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -20,7 +20,7 @@ When `MineDeck.exe` is placed in `D:\Games\MineDeck\`, these folders and files a
 | Path | Contents | Migration / deletion notes |
 | --- | --- | --- |
 | `servers\` | Created Minecraft server folders | Can be relocated for new servers via **「设置 → 存储位置」** (Settings → Storage). |
-| `backups\` | World save backups (`.zip`) | Stored outside `servers\` so backups remain intact after removing or deleting a server. |
+| `backups\` | World save backups (`.zip`) | Stored outside `servers\` so backups remain intact after deleting a server. |
 | `runtimes\` | Portable Java builds and `frpc` tunnel binaries | Do not delete manually; servers using portable Java fail to launch without it. |
 | `cache\` | Downloaded core installers and temporary Toolbox outputs (`cache\toolbox\`) | Safe to clear when no background tasks are active. |
 | `logs\` | Runtime logs and redacted operation logs (`logs\ops\`) | Useful for diagnostics and tracing past actions. |
