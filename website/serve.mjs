@@ -17,6 +17,13 @@ createServer(async (req, res) => {
     if (/\.[0-9a-f]{10}\.(css|js|woff2|png|ico)$/.test(f)) hdr['Cache-Control'] = 'public, max-age=31536000, immutable';
     res.writeHead(200, hdr); res.end(body);
   } catch {
-    try { res.writeHead(404, { 'Content-Type': TYPES['.html'] }); res.end(await readFile(join(root, '404.html'))); } catch { res.writeHead(404); res.end('404'); }
+    try {
+      const b404 = await readFile(join(root, '404.html'));
+      if (!res.headersSent) res.writeHead(404, { 'Content-Type': TYPES['.html'] });
+      res.end(b404);
+    } catch {
+      if (!res.headersSent) res.writeHead(404, { 'Content-Type': TYPES['.txt'] });
+      res.end('404');
+    }
   }
 }).listen(port, () => console.log(`http://localhost:${port}/  (${root})`));

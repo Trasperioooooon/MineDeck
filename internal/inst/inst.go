@@ -122,9 +122,9 @@ func (m *Manager) setWorldFromLocked(i *Instance, wf *WorldFrom) {
 }
 
 // keepWorldFrom 这几种占位做完以后，现在的世界仍是原来那个（或者服务器已经没了），不用清掉 WorldFrom：
-// 还原备份自己会记新的那一份；删除服务器、删除恢复点、删除插件或模组、重新安装核心都不动世界。其余的占位（换回旧地图、恢复地图、导入地图）
-// 都可能换掉世界，做完就清掉：宁可少一句说明，也不能把换过的地图说成是从备份来的。
-var keepWorldFrom = map[string]bool{"还原备份": true, deleteHold: true, "删除恢复点": true, modTrashWhy: true, reinstallHold: true}
+// 还原备份自己会记新的那一份；删除服务器、删除恢复点、删除插件或模组、重新安装核心、更换服务端构建都不动世界。其余的占位
+// （换回旧地图、恢复地图、导入地图）都可能换掉世界，做完就清掉：宁可少一句说明，也不能把换过的地图说成是从备份来的。
+var keepWorldFrom = map[string]bool{"还原备份": true, deleteHold: true, "删除恢复点": true, modTrashWhy: true, reinstallHold: true, switchBuildHold: true}
 
 type Instance struct {
 	Settings
@@ -287,6 +287,7 @@ type Manager struct {
 	brokenDirs  []string           // 启动加载时因为 instance.json 读不出来或损坏没列出来的文件夹
 
 	closing atomic.Bool // ShutdownAll 开始以后为真：程序正在退出，等着重试的定时备份不再动手
+	noStart atomic.Bool // 程序要退出了，不再启动任何服务器（见 ShutdownForExit）。不能用 closing：更新前的停服也会置它，更新没成时程序接着用
 }
 
 // SkippedDuplicate 启动加载服务器时，因为名字和已加载的另一台撞了而没有列出来的文件夹（A08）。
@@ -425,6 +426,7 @@ func NewManager() (*Manager, error) {
 	}
 	m.clearStaleCreatingMarkers() // 列半成品的接口只读，残留的创建记号在这里去掉（A38）
 	pruneCreatingRoots()          // 去掉记号以后再整理「正在建的位置」：只剩已登记服务器的位置也就没有半成品了
+	m.cleanLibraryDirs()          // v3.3.0 建的 Forge 服务器里多余的「{LIBRARY_DIR}」文件夹，见 librarydir_cleanup.go
 	m.startScheduler()
 	return m, nil
 }

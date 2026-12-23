@@ -664,8 +664,17 @@ var saveDefenderRecord = writeDefenderRecord
 
 // writeDefenderRecord app.UpdateConfig 写盘出错时不报（saveLocked 把错误吞了），所以写完从 config.json 读回来核对：
 // 系统里已经改了、配置却没存下的话，界面要照实说，不然以后既显示不对、也撤销不了。
+//
+// 写加入的记录时顺带把首次引导的那一页记成走过了：在那一页上加好以后直接关窗口，走不到点「开始使用」时的那次记录，
+// 以后在设置里撤销，配置里又是「还没走、也没加过」，下次打开会再出那一页。没有这一项的老用户当走过，不补写。
 func writeDefenderRecord(rec *app.DefenderExclusion) error {
-	if _, err := app.UpdateConfig(func(c *app.Config) error { c.DefenderExclusion = rec; return nil }); err != nil {
+	if _, err := app.UpdateConfig(func(c *app.Config) error {
+		c.DefenderExclusion = rec
+		if rec != nil && c.DefenderAsk == app.DefenderAskPending {
+			c.DefenderAsk = app.DefenderAskDone
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	b, err := os.ReadFile(app.ConfigFile())

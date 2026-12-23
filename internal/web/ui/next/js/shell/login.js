@@ -2,7 +2,7 @@
 // 样子照草图 commons.html 的登录框：宽 360，没有标题，栏里第一行是 48 的应用图标加「MineDeck 手机远程管理」，
 // 下面「访问密码」和输入框，输入框下一行淡字说在哪设置；只有「登录」一颗键，Esc、点遮罩都关不掉。
 
-import { getAuthMeta, setCSRFToken, setToken, syncAuthMeta } from "../core/api.js";
+import { getAuthMeta, markLoggedIn, setCSRFToken, setToken, syncAuthMeta } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
 import { createField } from "../kit/field.js";
@@ -10,6 +10,7 @@ import { formDialog } from "../kit/form-dialog.js";
 import { shake } from "../kit/shake.js";
 
 let pending = null;
+let dlg = null; // 开着的那个登录框（formDialog 的 api）
 
 function isHeadlessEnv() {
   if (getAuthMeta().headless) return true;
@@ -28,13 +29,14 @@ export function openLogin({ onSuccess } = {}) {
   if (pending) return pending;
 
   const headless = isHeadlessEnv();
+  const note = headless
+    ? "可在服务器终端执行 minedeck passwd 设置或重置密码"
+    : "在主机的「设置 → 手机远程管理」里设置";
   const pwField = createField({
     label: "访问密码",
     type: "password",
     autocomplete: "current-password",
-    note: headless
-      ? "可在服务器终端执行 minedeck passwd 设置或重置密码"
-      : "在主机的「设置 → 手机远程管理」里设置",
+    note,
     validate: v => (v ? "" : "请输入访问密码"),
   });
 
@@ -44,7 +46,7 @@ export function openLogin({ onSuccess } = {}) {
     h("span", { text: "MineDeck 手机远程管理" }),
   );
 
-  const p = formDialog({
+  const form = formDialog({
     width: 360,
     title: brand,
     content: pwField.el,
@@ -69,6 +71,9 @@ export function openLogin({ onSuccess } = {}) {
         return false;
       }
 
+      // 无界面版回 403 是现在不能用密码登录（仅限本机访问、没设密码），该怎么办写在报错里：下面那句说的是改密码，会和它矛盾，收起来
+      if (headless) pwField.setNote(res.status === 403 ? "" : note);
+
       if (res.status === 401) {
         pwField.setError((j && j.error) || "密码错误");
         pwField.focus();
@@ -86,6 +91,7 @@ export function openLogin({ onSuccess } = {}) {
         return false;
       }
 
+      markLoggedIn();
       const data = j && j.data && typeof j.data === "object" ? j.data : null;
       if (data) syncAuthMeta(data);
       const mode = (data && data.authMode) || (j && j.authMode) || "";
@@ -98,18 +104,27 @@ export function openLogin({ onSuccess } = {}) {
       }
       return true;
     },
-  }).then(
+  });
+  dlg = form.api;
+  const p = form.then(
     ok => {
-      pending = null;
+      pending = dlg = null;
       if (ok && typeof onSuccess === "function") onSuccess();
       return !!ok;
     },
     e => {
-      pending = null;
+      pending = dlg = null;
       throw e;
     },
   );
 
   pending = p;
   return p;
+}
+
+/** 没用密码也登录上了（从地址里拿到了令牌）：登录框开着就关掉，照登录成功往下走（onSuccess 照调），返回 true；没开着返回 false。 */
+export function finishLogin() {
+  if (!dlg) return false;
+  dlg.close(true);
+  return true;
 }

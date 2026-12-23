@@ -64,6 +64,23 @@ module.exports = {
     await t.until(async () => (await page.locator(".wd-row").count()) === beforeCount - 1, "删除后列表减少一行");
   },
 
+  "备份子页：「另存为」还开着时再点下载，说的是「另存为」窗口，那一行能再点": async t => {
+    t.allowStatus(409); // 故意撞一次
+    await t.state({ stage4: { active: true, saveAsPath: "busy" } });
+    const page = await t.open(instUrl("生存服 · 朋友", "world/backups"));
+    await page.waitForSelector(".wd-bk .wd-row");
+    const dl = page.locator(".wd-row").first().locator('[data-act="dl"]');
+    await page.locator(".wd-row").first().hover();
+    await dl.click();
+    await page.waitForSelector("#toasts .k-toast.is-err");
+    t.eq(await page.textContent("#toasts .k-toast.is-err .k-toast-msg"), "无法另存为备份：「另存为」窗口已经开着了，先在那个窗口里选好，或者把它关掉", "说的是「另存为」窗口");
+    await t.state({ stage4: { saveAsPath: null } });
+    t.mock.state.stage4.lastSaveAs = null;
+    await page.locator(".wd-row").first().hover();
+    await dl.click();
+    await t.until(() => !!t.mock.state.stage4.lastSaveAs, "再点一次照常另存");
+  },
+
   "备份子页：Linux 本机（经 SSH 转发打开的管理页）点下载，后端回 fallback，改走浏览器下载，不报错；悬停不说另存为": async t => {
     await t.state({ platform: "linux", headless: true, stage4: { active: true, hasWindow: true, saveAsPath: "/tmp/should-not-be-used.zip" } });
     const page = await t.open(instUrl("生存服 · 朋友", "world/backups"));

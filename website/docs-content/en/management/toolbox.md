@@ -1,6 +1,6 @@
 ---
 title: Toolbox — Offline Skin Packs and Modrinth Modpack Export
-description: Build client skin resource packs for offline-mode servers or export standard .mrpack modpacks for friends without touching any live server files.
+description: Build offline-mode skin resource packs or export .mrpack client modpacks in Toolbox without modifying any live server files.
 order: 70
 since: v3.2.0
 beta: false
@@ -11,38 +11,44 @@ aliases: []
 draft: false
 ---
 
-The **「工具箱」** (Toolbox) sidebar view (introduced in `v3.2.0`) builds shareable companion packages for friends. It currently includes **「离线皮肤包生成」** (Offline Skin Pack Generator) and **「导出 Modrinth 整合包」** (Export Modrinth Modpack).
+The sidebar **「工具箱」** (Toolbox) view (introduced in `v3.2.0`) provides **「离线皮肤包生成」** (Offline Skin Pack Generator) and **「导出 Modrinth 整合包」** (Export Modrinth Modpack) to build client packages for players.
 
 > [!NOTE]
-> **Non-destructive & human-only**:
-> Nothing in Toolbox modifies existing server files. Outputs are cached in `cache\toolbox\` (up to the 24 most recent builds) for browser download or direct local disk export (desktop only). Core Toolbox export actions are hidden from AI Assistant and MCP tools (though AI can help search mods into your export draft queue).
->
-> Generated resource packs and `.mrpack` archives still need broader real-world testing across diverse third-party launchers—test locally with your own client before distributing to a group.
+> **Non-destructive & human-only**
+> Toolbox operations never modify existing server files. Outputs are cached under `cache\toolbox\` (up to the 24 most recent builds) for browser download or direct local disk saving (host desktop only). Toolbox export actions are hidden from AI Assistant and MCP (though AI can help add mods to the export draft queue). Test exported packs locally with a game client before distributing across third-party launchers.
 
-## 1. Offline Skin Pack Generator {#skin-pack}
+## Offline Skin Pack Generator {#skin-pack}
 
-On offline-mode servers (`online-mode=false`), vanilla clients assign random default Steve/Alex skins to everyone. Toolbox packages uploaded skins into a single client resource pack (placed into `.minecraft\resourcepacks\`) so everyone sees custom skins offline:
+Build client skin resource packs for offline-mode servers (`online-mode=false`) so players see custom skins after placing the pack into `.minecraft\resourcepacks\`:
+
+> [!SHOT]
+> Capture: 「工具箱 → 离线皮肤包生成」page showing username inputs, 64×64/64×32 skin previews, and slot collision alerts
+> Recommended size: 1440×900
 
 - **Two slot assignment modes**:
-  - **By player name (recommended)**: Computes exact `OfflinePlayer:<name>` default skin slots across the 18 default skins (MC `1.19.3+`) or 2 default skins (`1.19.2` and earlier).
-  - **Sequential replacement**: Maps uploaded skins sequentially over default slots without binding specific names.
-- **Collision alerts and legacy `64×32` expansion**:
-  - Alerts you cleanly on **slot collisions** when two usernames hash to the same default skin slot so you can swap or switch to sequential mode.
-  - Accepts both modern `64×64` and **legacy `64×32` PNG skins**, automatically expanding `64×32` to `64×64` and clearing solid legacy hat layers to prevent black-head rendering bugs.
-  - Upload limits: max **2 MB** per PNG, up to **18 skins** per pack; targets Minecraft **1.8+** formats.
-- **Output format**: Emits a valid `.zip` with `pack.mcmeta` plus its SHA-1 checksum (ready for `server.properties` resource-pack enforcement if hosted on a public URL).
+  - **「按玩家名算默认槽位」** (By Player Name): Computes each player's `OfflinePlayer:<name>` default skin slot across 18 default skins (`1.19.3+`) or 2 default skins (`1.19.2` and earlier).
+  - **「按顺序替换」** (Sequential Replacement): Replaces default skin textures sequentially without binding specific usernames.
+- **Collision alerts and skin formats**:
+  - When two usernames map to the same default skin slot, the UI alerts you to keep one or switch to **「按顺序替换」** (Sequential Replacement).
+  - Accepts `64×64` and legacy `64×32` PNG files, automatically expanding `64×32` to `64×64` and clearing solid legacy hat layers.
+  - Upload limits: max **2 MB** per PNG, up to **18 skins** per build; versions earlier than Minecraft **1.8** are not supported.
+- **Output format**: Generates a `.zip` with matching `pack.mcmeta`, standard folder structure, and SHA-1 checksum.
 
-## 2. Export Modrinth Modpack (`.mrpack`) {#mrpack-export}
+## Export Modrinth Modpack (`.mrpack`) {#mrpack-export}
 
-Package a matched client mod setup for friends without bundling huge server worlds:
+Package a client `.mrpack` modpack without bundling server world saves:
 
-1. **Two sources**:
-   - **From an existing modded server**: Pick any Fabric, Forge, NeoForge, Mohist, or Taiyitist (formerly Banner) server to scan its `mods/` folder (blocked if `mods/` itself is a directory junction/symlink; MineDeck's `minedeck-voicebridge` server mod is excluded automatically).
-   - **From the Toolbox draft queue**: Build a fresh draft list (independent from the **Create Server** wizard draft), letting you include **client-only optimization, shader, or minimap mods** while resolving dependencies automatically.
-2. **Smart manifest split**:
-   - Files matching official Modrinth hashes from allowed download origins go into `modrinth.index.json` (with SHA-1/SHA-512 hashes and client/server `env` flags) so launchers fetch them directly.
-   - Custom `.jar` files unavailable on Modrinth (keeping original filenames) and selected config folders go into `overrides/`.
-3. **Optional `config/` inclusion & secret scrubbing**:
-   - `config/` is **unchecked by default**. When checked to share tuned mod settings, MineDeck scans filenames, extensions, and common secret keys to exclude likely **API Keys, database passwords, bot tokens**, and backup copies—showing **both the excluded list and every included file in the export preview** so you can double-check before finalizing.
+> [!SHOT]
+> Capture: 「工具箱 → 导出 Modrinth 整合包」page showing the「自己挑模组 / 从已有服务器导出」toggle and secret-scrubbing config preview list
+> Recommended size: 1440×900
 
-Unsure whether `.mrpack` or `.mdpack` fits your situation? Read [Sharing with Friends: Handover vs. Modpack](../networking/share-with-friends.md).
+1. **Two mod sources**:
+   - **「从已有服务器导出」** (Export from Existing Server): Select an existing Fabric, Forge, NeoForge, Mohist, or Taiyitist (formerly Banner) server to read its `mods` folder (blocked if `mods` is a symlink or directory junction; MineDeck's built-in voice bridge jar is excluded automatically).
+   - **「自己挑模组」** (Select Mods Manually): Use the Toolbox draft queue (independent from the **「新建服务器」** (Create Server) wizard draft), allowing client-only optimization, shader, or minimap mods with automatic resolution of required prerequisites.
+2. **Manifest split**:
+   - Files matching official Modrinth hashes from allowed origins are written into `modrinth.index.json` (with SHA-1/SHA-512 hashes and client/server `env` flags) for direct launcher downloads.
+   - Unmatched custom `.jar` files (keeping original filenames) and selected config folders go into `overrides/`.
+3. **Optional `config/` inclusion & secret filtering**:
+   - **「一并打包 config/ 配置」** (Include `config/`) is off by default. When enabled, MineDeck scans filenames, extensions, and common secret keys to exclude likely passwords, API Keys, bot tokens, database configs, and backups, listing both excluded and included files in the export preview for review before building.
+
+To choose between `.mrpack` modpacks and `.mdpack` handover packs, see [Sharing with Friends — Handover Pack vs. Modpack Export](../networking/share-with-friends.md).

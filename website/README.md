@@ -110,13 +110,16 @@ node scripts/check-docs-release.mjs
 
 ## 设计 token
 
-`src/tokens.json` 是唯一的取值来源，构建时生成 `@layer tokens` 里的 CSS 变量：
+`src/tokens.json` 是唯一的取值来源，构建时通过 `tokensCss()` 生成 `@layer tokens` 里的浅色默认与深色主题覆写 CSS 变量：
 
-- `palette`：原始色值，如 `--palette-grass-500`。
-- `color`：语义色，写成 `{palette.grass-500}` 引用，如 `--color-accent`、`--color-beta`、`--color-heat-0..4`。改主题只需要改这里。
-- 其余：`font`、`fs`、`lh`、`fw`、`space`、`radius`、`border`、`shadow`、`size`、`motion`、`z`、`breakpoint`，对应 `--fs-*`、`--space-*` 等。
+- `palette`：原始色板（含浅色暖沙与深色暖板岩色阶），如 `--palette-grass-500`。
+- `color`：浅色语义色，写成 `{palette.grass-500}` 引用，如 `--color-accent`、`--color-accent-btn`、`--color-accent-text`、`--color-beta`、`--color-heat-0..4`。
+- `dark.color`：深色主题语义覆写，同时输出至 `@media (prefers-color-scheme: dark)` 与 `:root[data-theme="dark"]`（默认跟随系统，顶栏提供浅色 / 深色 / 跟随系统切换按钮；无 JS 时自动跟随系统）。
+- 其余：`font`、`fs`、`lh`、`fw`（与内嵌可变字体原生字重轴 `400–600` 对齐）、`space`、`radius`、`border`、`shadow`（绑定 `--color-shadow` / `--color-shadow-soft`，深色自动联动）、`size`（门户版心 `1240px`、文档三栏容器 `1360px`、阅读正文独立行宽 `40em = 640px`、吸顶顶栏 `60px`、粘性侧栏 `top: 80px`、锚点唯一偏移 `scroll-padding-top: 84px`）、`motion`、`z`、`breakpoint`。
 
-CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一定义在 `tokens.json` 的 `breakpoint`，构建时通过 `{{bp:...}}` 注入 CSS 的 `@media` 与 `docs.js`：1100px（`lg`）收紧顶栏间距与导航内边距、把首页大标题降一级字号，并将文档正文页从三栏收为两栏（隐藏右侧粘性本页目录、改在正文上方显示折叠目录）；1000px（`nav`）在 901px–1000px 之间隐藏顶栏 GitHub 文字只留图标并进一步收窄导航内边距；900px（`md`）把顶栏收进折叠菜单、网格与两栏布局折行、版本页切为下拉跳转，同时把文档页收为单栏、左侧目录改为顶部可折叠抽屉（`docs.js` 共用同一断点在窄屏自动折叠、放宽到桌面时恢复展开）；560px（`sm`）收窄容器边距、网格折成单栏、顶栏下载按钮移入菜单，并隐藏文档搜索快捷键提示。手机上那张「这是一个 Windows 程序」的提示另外加了 `pointer:coarse`，只在窄屏的触屏设备上出现，电脑上把窗口拖窄不受影响。
+CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一定义在 `tokens.json` 的 `breakpoint`，构建时通过 `{{bp:...}}` 注入 CSS 的 `@media` 与 `docs.js`：1260px（`doc-lg`）将文档正文页从三栏收为两栏（1261px 及以上宽屏始终保留左目录 `220px` 与右本页目录 `180px`，正文净宽恒 `>= 720px`；1260px 及以下隐藏右侧粘性目录、改在正文上方显示折叠目录）；1100px（`lg`）收紧顶栏间距与导航内边距、把首页大标题降一级字号；1000px（`nav`）在 901px–1000px 之间隐藏顶栏 GitHub 文字只留图标并进一步收窄导航内边距；900px（`md`）把顶栏收进折叠菜单、网格与两栏布局折行、版本页切为下拉跳转、首页展示台切换为顶部横向标签栏（无 JS 时全部展开），同时把文档页收为单栏、左侧目录改为顶部可折叠抽屉（`docs.js` 共用同一断点在窄屏自动折叠、放宽到桌面时恢复展开）；560px（`sm`）收窄容器边距、网格折成单栏、顶栏下载按钮移入菜单，并隐藏文档搜索快捷键提示。手机上那张「这是一个 Windows 程序」的提示另外加了 `pointer:coarse`，只在窄屏的触屏设备上出现，电脑上把窗口拖窄不受影响。
+
+文档中心 Markdown 除支持 `> [!NOTE]` / `[!TIP]` / `[!IMPORTANT]`（说明）、`> [!WARNING]`（注意）、`> [!CAUTION]`（危险）三档语义提示框外，还支持 `> [!SHOT]` 统一虚线「截图待补」占位块（输出 `.doc-placeholder`，与门户 `shotPlaceholder()` 完全同构）。
 
 ## 数据与内容
 
@@ -128,7 +131,7 @@ CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一�
 - **镜像链接**：按 `mirror.template` 生成，`{tag}`、`{file}` 会被替换。`https://dl.minedeck.cn/releases/{tag}/{file}` 已经上线，和官网在同一台服务器上。`mirror.placeholder` 设为 true 时下载页会注明镜像地址是占位；把 `mirror.enabled` 设为 false，主按钮改指 GitHub。
 - **文案**：`content/*.json`。功能页的每一组有 `lead`（一句大白话）、`points`（直接显示的要点）和 `details`（折叠起来的细节）；带 `"channel": "beta"` 的条目和整组显示测试版标记，v3.1.0 正式发布后去掉这个字段即可。功能页和帮助页里的事实以仓库的 `docs/功能清单.md` 为准，程序改了行为时两边一起改。
 - **首页亮点展示台**：内容在 `content/ui.*.json` 的 `home.show.items`，一项一个面板。面板里放三种东西之一：`demo`（`src/svg/` 里的演示文件名，文字从 `text` 传进去）、`shot`（`docs/images` 里的截图文件名）、`steps`（三步文字）。现在七项用的都是 `demo`。带 `"beta": true` 的项显示测试版标记和去下载页的链接。
-- **`/data/latest.json`**：给以后客户端检查更新用，字段含 tag、时间、SHA-256、大小、镜像地址和 GitHub 地址。现有客户端代码没有改动。
+- **`/data/latest.json`**：程序内检查更新和 Linux 安装脚本读取，`stable` 与 `beta` 各一项，字段含 tag、时间、SHA-256、大小、镜像地址、GitHub 地址、发布说明原文（`notes`）和摘要。附带 Linux 压缩包的版本另有 `linux`，按架构（`amd64`、`arm64`）给出校验值、大小和两个下载地址；`deploy/linux/install.sh` 连不上 GitHub 时靠它核对安装包。键名由 `install.sh` 和 `internal/update/site.go` 决定，这里不能单独改名。
 
 ## 反馈页
 

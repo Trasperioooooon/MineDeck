@@ -438,7 +438,9 @@ func TestAdviceFollowsCase(t *testing.T) {
 		{"只有 Minecraft 的版本不对", fabric, []string{needMC}, "missing-deps", "有模组要求的版本和这台服务器的不符：minecraft", []string{mcFix}, []string{search, swap, friends, "加载器"}},
 		{"Banner 的构建不是加载器的版本", "banner", []string{needFL}, "missing-deps", "", []string{"要求 fabricloader 的模组，换成适合这台服务器的加载器和版本的那一版"}, []string{"构建"}},
 		{"NeoForge 自己的版本不对", neo, []string{neoDeps, needNeo}, "missing-deps", "有模组要求的版本和这台服务器的不符：neoforge", []string{"版本不对的是 neoforge 时", buildTo}, []string{search, friends}},
-		{"NeoForge 上装了要 Forge 的模组", neo, []string{neoDeps, noForge}, "missing-deps", "", []string{"要求 forge 的模组，换成适合这台服务器的加载器和版本的那一版"}, []string{search, "构建"}},
+		{"NeoForge 上装了要 Forge 的模组", neo, []string{neoDeps, noForge}, "wrong-loader", "有 1 个文件是给别的加载器用的：oldmod", []string{"要求 forge 的模组，换成适合这台服务器的加载器和版本的那一版"}, []string{search, "构建"}},
+		{"要别的加载器的和加载器版本不对的都有：按版本不符说", neo, []string{neoDeps, noForge, needNeo}, "missing-deps", "有模组要求的版本和这台服务器的不符：forge、neoforge", []string{"要求 forge 的模组", buildTo}, []string{search}},
+		{"混合端（按原样启动）不判装错加载器", "other", []string{neoDeps, noForge}, "missing-deps", "有模组要求的版本和这台服务器的不符：forge", nil, nil},
 
 		{"两个模组", fabric, []string{anyMod}, "incompatible-mods", "有模组声明了不能和另一个模组一起装：a 声明和 b（2.0）不兼容", []string{keepOne}, []string{"两个模组不兼容的", outRange, "minecraft"}},
 		{"写明了版本范围", fabric, []string{anyMod, oldMod}, "incompatible-mods", "", []string{keepOne, outRange}, []string{"minecraft"}},
@@ -454,10 +456,10 @@ func TestAdviceFollowsCase(t *testing.T) {
 		{"Java：要的那一版没有下载，指到能下载的", fabric, []string{java22}, "java-version", "b 需要 Java 22 或更高版本，当前使用的是 Java 21", []string{"切换为 Java 22 或更高版本", "MineDeck 下载的 Java 25"}, nil},
 		{"Java：类文件要的那一版没有下载，也一样", "paper", []string{class66}, "java-version", "com.example.Main 需要 Java 22 或更高版本，当前使用的是 Java 21", []string{"切换为 Java 22 或更高版本", "MineDeck 下载的 Java 25"}, nil},
 		{"Java：比能下载的都新", fabric, []string{java99}, "java-version", "", []string{"切换为 Java 99 或更高版本", "自行安装"}, []string{"MineDeck 下载的"}},
-		{"Java：有要更低的就不说换成哪一版", fabric, []string{java25, javaLow}, "java-version", "", []string{"按要求为此服务器切换 Java"}, []string{"切换为 Java"}},
-		{"Java：要求带小版本（英文）", fabric, []string{javaDotEN}, "java-version", javaNotDot, []string{"按要求为此服务器切换 Java"}, []string{"切换为 Java"}},
-		{"Java：要求带小版本（简体）", fabric, []string{javaDotZH}, "java-version", javaNotDot, []string{"按要求为此服务器切换 Java"}, []string{"切换为 Java"}},
-		{"Java：要求带小版本（繁体）", fabric, []string{javaDotTW}, "java-version", javaNotDot, []string{"按要求为此服务器切换 Java"}, []string{"切换为 Java"}},
+		{"Java：有要更低的就不说换成哪一版", fabric, []string{java25, javaLow}, "java-version", "", []string{"按要求为此服务器切换 Java（可在"}, []string{"切换为 Java"}},
+		{"Java：要求带小版本（英文）", fabric, []string{javaDotEN}, "java-version", javaNotDot, []string{"按要求为此服务器切换 Java"}, []string{"切换为 Java", "下载"}},
+		{"Java：要求带小版本（简体）", fabric, []string{javaDotZH}, "java-version", javaNotDot, []string{"按要求为此服务器切换 Java"}, []string{"切换为 Java", "下载"}},
+		{"Java：要求带小版本（繁体）", fabric, []string{javaDotTW}, "java-version", javaNotDot, []string{"按要求为此服务器切换 Java"}, []string{"切换为 Java", "下载"}},
 	} {
 		f := find(Analyze(Input{Core: c.core, Lines: c.lines}), c.rule)
 		if f == nil {
@@ -483,6 +485,36 @@ func TestAdviceFollowsCase(t *testing.T) {
 				t.Errorf("%s：修复建议里不该有「%s」：%q", c.name, w, f.Fixes)
 			}
 		}
+	}
+}
+
+// 依赖检查报出来的「要别的加载器」和规则 3 说的是一回事：标题、摘要一样，认得出 jar 的写文件名。
+func TestForeignLoaderIsWrongLoader(t *testing.T) {
+	rep := Analyze(Input{Core: "neoforge", Mods: []modinfo.Mod{{File: "oldmod-1.2.jar", ID: "oldmod"}}, Lines: []string{
+		"[09:30:03] [main/ERROR] [ne.ne.fm.lo.ModSorter/LOADING]: Missing or unsupported mandatory dependencies:",
+		"\tMod ID: 'forge', Requested by: 'oldmod', Expected range: '[47,)', Actual version: '[MISSING]'",
+	}})
+	if len(rep.Findings) != 1 {
+		t.Fatalf("应只有一条结论：%+v", rep.Findings)
+	}
+	f := rep.Findings[0]
+	if f.Rule != "wrong-loader" || f.Title != "装错加载器" || f.Summary != "有 1 个文件是给别的加载器用的：oldmod-1.2.jar" ||
+		!slices.Equal(f.Files, []string{"oldmod-1.2.jar"}) || !slices.Equal(f.Mods, []string{"oldmod"}) ||
+		!slices.Equal(f.Details, []string{"oldmod 需要 forge（版本 [47,)），但没有装"}) {
+		t.Errorf("%+v", f)
+	}
+	// 同时还有加载器直接认出来的（规则 3 自己的那一句）：两条结论，各列各的文件
+	rep = Analyze(Input{Core: "neoforge", Mods: []modinfo.Mod{{File: "oldmod-1.2.jar", ID: "oldmod"}}, Lines: []string{
+		"[09:30:02] [main/WARN] [ne.ne.fm.lo.mo.ModFile/LOADING]: File C:\\srv\\mods\\sodium-fabric.jar is a Fabric mod and cannot be loaded",
+		"[09:30:03] [main/ERROR] [ne.ne.fm.lo.ModSorter/LOADING]: Missing or unsupported mandatory dependencies:",
+		"\tMod ID: 'forge', Requested by: 'oldmod', Expected range: '[47,)', Actual version: '[MISSING]'",
+	}})
+	var got []string
+	for _, f := range rep.Findings {
+		got = append(got, f.Rule+"："+f.Summary)
+	}
+	if want := []string{"wrong-loader：有 1 个文件是给别的加载器用的：oldmod-1.2.jar", "wrong-loader：有 1 个文件是给别的加载器用的：sodium-fabric.jar"}; !slices.Equal(got, want) {
+		t.Errorf("%q，应为 %q", got, want)
 	}
 }
 
@@ -594,27 +626,42 @@ func TestPortInUseFixNamesTheBoundPort(t *testing.T) {
 	}
 }
 
-// 退出状态：用户停服、强杀、在控制台打 stop 都不算崩溃；自己退出、规则又没认出原因时给一条「异常退出」。
+// 退出状态：用户停服、强杀、在控制台打停服命令都不算崩溃；自己退出、规则又没认出原因时给一条「异常退出」。
 // 只看最近一次启动之后的输出。
 func TestExitState(t *testing.T) {
 	start := StartMark + " java -jar server.jar nogui"
+	const failed = "[MineDeck] 服务器进程已退出（exit status 1）"
 	cases := []struct {
+		core    string
 		lines   []string
 		crashed bool
 	}{
-		{[]string{start, "[12:00:00] [Server thread/INFO]: Done (1.0s)!"}, false},
-		{[]string{start, "[MineDeck] 正在保存世界并停止服务器...", "[MineDeck] 服务器已正常关闭"}, false},
-		{[]string{start, "[MineDeck] 正在保存存档并停止服务器…", "[MineDeck] 服务器已正常关闭"}, false},
-		{[]string{start, "[MineDeck] 强制结束进程", "[MineDeck] 服务器进程已退出（exit status 1）"}, false},
-		{[]string{start, "> stop", "[MineDeck] 服务器已正常关闭"}, false},
-		{[]string{start, "> /STOP", "[MineDeck] 服务器已正常关闭"}, false},
-		{[]string{start, "[12:00:00] [Server thread/INFO]: [Steve: Stopping the server]", "[MineDeck] 服务器正在关闭（有人执行了 stop）", "[MineDeck] 服务器已正常关闭"}, false},
-		{[]string{start, "> stopsound @a", "[MineDeck] 服务器进程已退出（退出码 0，但没人让它停）"}, true},
-		{[]string{start, "[MineDeck] 服务器进程已退出（exit status -1）"}, true},
-		{[]string{start, "[MineDeck] 服务器进程已退出（exit status 1）", start, "[12:00:00] [Server thread/INFO]: Done (1.0s)!"}, false},
+		{"", []string{start, "[12:00:00] [Server thread/INFO]: Done (1.0s)!"}, false},
+		{"", []string{start, "[MineDeck] 正在保存世界并停止服务器...", "[MineDeck] 服务器已正常关闭"}, false},
+		{"", []string{start, "[MineDeck] 正在保存存档并停止服务器…", "[MineDeck] 服务器已正常关闭"}, false},
+		{"", []string{start, "[MineDeck] 强制结束进程", "[MineDeck] 服务器进程已退出（exit status 1）"}, false},
+		{"", []string{start, "> stop", "[MineDeck] 服务器已正常关闭"}, false},
+		{"", []string{start, "> /STOP", "[MineDeck] 服务器已正常关闭"}, false},
+		{"", []string{start, "[12:00:00] [Server thread/INFO]: [Steve: Stopping the server]", "[MineDeck] 服务器正在关闭（有人执行了 stop）", "[MineDeck] 服务器已正常关闭"}, false},
+		{"", []string{start, "> stopsound @a", "[MineDeck] 服务器进程已退出（退出码 0，但没人让它停）"}, true},
+		{"", []string{start, "[MineDeck] 服务器进程已退出（exit status -1）"}, true},
+		{"", []string{start, "[MineDeck] 服务器进程已退出（exit status 1）", start, "[12:00:00] [Server thread/INFO]: Done (1.0s)!"}, false},
+		// 换地图时停服（inst 的 StopAndWait）写的是另一句
+		{"", []string{start, "[MineDeck] 换地图：正在保存世界并停止服务器（不会强制结束）...", failed}, false},
+		// 有人要停才写「服务器已正常关闭」，前面没有认得的停服也不是崩溃
+		{"", []string{start, "[MineDeck] 服务器已正常关闭"}, false},
+		// 停服命令按核心认；用退出码不是 0 的来查，正常退出的那一行自己就说明有人要停
+		{"velocity", []string{start, "> end", failed}, false},
+		{"velocity", []string{start, "> /Shutdown", failed}, false},
+		{"velocity", []string{start, "> stop", failed}, false},
+		{"waterfall", []string{start, "> END", failed}, false},
+		{"waterfall", []string{start, "> stop", failed}, true}, // Waterfall 不认 stop，只回一句 Command not found
+		{"paper", []string{start, "> stop", failed}, false},
+		{"paper", []string{start, "> end", failed}, true},
+		{"velocity", []string{start, "> endless", failed}, true},
 	}
 	for i, c := range cases {
-		rep := Analyze(Input{Lines: c.lines})
+		rep := Analyze(Input{Core: c.core, Lines: c.lines})
 		if rep.Crashed != c.crashed {
 			t.Errorf("第 %d 个：crashed=%v", i, rep.Crashed)
 		}
@@ -657,6 +704,17 @@ func TestCondense(t *testing.T) {
 		if strings.Contains(text, bad) {
 			t.Errorf("精简结果里不该有 %q", bad)
 		}
+	}
+}
+
+// 时间带毫秒的重复行（NeoForge 加载阶段）也合并得起来。
+func TestCondenseMillis(t *testing.T) {
+	var lines []string
+	for i := 0; i < 20; i++ {
+		lines = append(lines, fmt.Sprintf("[12:01:02.%03d] [main/WARN] [mixin/]: 同一句", i))
+	}
+	if out := Condense(lines, 0); len(out) != 1 || !strings.HasSuffix(out[0], "同一句  ×20") {
+		t.Errorf("应合并成一行：%q", out)
 	}
 }
 
@@ -887,6 +945,9 @@ func TestCoreBroken(t *testing.T) {
 			"找不到核心文件 forge-universal.jar，核心可能没有装完整，或文件已被删除"},
 		{"老模组放进新版 Forge 不算", "forge", oldMod("[12:00:01] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running"), ""},
 		{"老模组放进 NeoForge 不算", "neoforge", oldMod("[12:00:01] [main/INFO] [cpw.mods.modlauncher.Launcher/MODLAUNCHER]: ModLauncher running"), ""},
+		{"加载阶段已经打过日志（时间带毫秒）以后再出现的不算", "neoforge", []string{
+			"[12:00:01.264] [main/INFO] [Launcher/MODLAUNCHER]: ModLauncher running",
+			"错误: 找不到或无法加载主类 cpw.mods.bootstraplauncher.BootstrapLauncher", cnfeBoot, exit}, ""},
 		{"老模组放进 Fabric 不算", "fabric", oldMod("[12:00:01] [main/INFO]: Loading Minecraft 1.20.1 with Fabric Loader 0.16.9"), ""},
 		{"jvm.cfg 打不开归 Java", "paper", []string{"Error: could not open `D:\\MineDeck\\runtimes\\java-21\\lib\\jvm.cfg'", exit}, ""},
 		{"聊天里的同一句不算", "paper", []string{"[21:42:17 INFO]: <Steve> Error: Unable to access jarfile server.jar"}, ""},

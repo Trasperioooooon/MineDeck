@@ -196,17 +196,29 @@ writeFileSync(join(OUT, 'assets/licenses/index.html'), `<!DOCTYPE html><html lan
 
 // ---------- 6. CSS / JS ----------
 function tokensCss(t) {
-  const out = [];
+  const out = ['color-scheme:light dark'];
   const val = (v) => String(v).replace(/\{palette\.([\w-]+)\}/g, (m, k) => {
     if (!(k in t.palette)) throw new Error(`tokens.json: 未知色板 ${k}`);
     return `var(--palette-${k})`;
   });
   for (const [group, vals] of Object.entries(t)) {
-    if (group.startsWith('_') || group === 'breakpoint') continue;
+    if (group.startsWith('_') || group === 'breakpoint' || group === 'dark') continue;
     if (Array.isArray(vals)) vals.forEach((v, i) => out.push(`--${group}-${i}:${v}`));
     else for (const [k, v] of Object.entries(vals)) out.push(`--${group}-${k}:${val(v)}`);
   }
-  return `@layer tokens{:root{${out.join(';')}}}\n`;
+  const darkOut = [];
+  if (t.dark && typeof t.dark === 'object') {
+    for (const [group, vals] of Object.entries(t.dark)) {
+      if (group.startsWith('_')) continue;
+      for (const [k, v] of Object.entries(vals)) darkOut.push(`--${group}-${k}:${val(v)}`);
+    }
+  }
+  const darkCss = darkOut.length
+    ? `@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;${darkOut.join(';')}}}` +
+      `:root[data-theme="dark"]{color-scheme:dark;${darkOut.join(';')}}` +
+      `:root[data-theme="light"]{color-scheme:light}`
+    : '';
+  return `@layer tokens{:root{${out.join(';')}}${darkCss}}\n`;
 }
 // 层顺序即优先级；每个文件包进自己的 @layer。组件和页面样式里不允许颜色、硬阴影、硬编码断点或层级字面量。
 const resolveBp = (s) => s.replace(/\{\{bp:([\w-]+)(\+1)?\}\}/g, (m, k, plus) => {
@@ -251,7 +263,14 @@ json('releases.json', {
   latest_stable: pickRelease(data.latest_stable), latest_beta: pickRelease(data.latest_beta),
   releases: data.releases.map((r) => ({ tag: r.tag, name: r.name, channel: r.channel, published_at: r.published_at, summary: r.summary, url: `${site}/releases/${encodeURIComponent(r.tag)}/`, assets: r.assets.map(({ name, size, sha256, mirror_url, github_url }) => ({ name, size, sha256, mirror_url, github_url })) })),
 });
-const latestOf = (r) => r && { tag: r.tag, date: r.published_at, url: `${site}/releases/${encodeURIComponent(r.tag)}/`, sha256: r.exe?.sha256 ?? null, size: r.exe?.size ?? null, download: r.exe?.mirror_url || r.exe?.github_url || null, github: r.exe?.github_url ?? null, notes: r.notes || '', summary: r.summary || '' };
+// Linux 压缩包写在 linux 下，按架构分（amd64、arm64）。键名由读它的两处定：deploy/linux/install.sh 在连不上 GitHub 时
+// 从这里取校验值，程序内更新（internal/update/site.go）从这里取地址和校验值。没有 Linux 包的版本不写这一项。
+const linuxOf = (r) => {
+  const packs = Object.entries(r.linux);
+  if (!packs.length) return {};
+  return { linux: Object.fromEntries(packs.map(([arch, a]) => [arch, { sha256: a.sha256, size: a.size, download: a.mirror_url || a.github_url, github: a.github_url }])) };
+};
+const latestOf = (r) => r && { tag: r.tag, date: r.published_at, url: `${site}/releases/${encodeURIComponent(r.tag)}/`, sha256: r.exe?.sha256 ?? null, size: r.exe?.size ?? null, download: r.exe?.mirror_url || r.exe?.github_url || null, github: r.exe?.github_url ?? null, notes: r.notes || '', summary: r.summary || '', ...linuxOf(r) };
 json('latest.json', { generated_at: data.generated_at, stable: latestOf(data.latest_stable), beta: latestOf(data.latest_beta) });
 json('stats.json', { generated_at: data.generated_at, repo: data.repoInfo, contributors: data.contributors.list.map(({ login, contributions, html_url }) => ({ login, contributions, html_url })), activity: { source: data.activity.source, days: data.activity.days } });
 json('docs-index.zh.json', data.docs.searchIndex.zh);

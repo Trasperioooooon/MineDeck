@@ -71,9 +71,8 @@ func expandModpackURLs(urls []string) []string {
 // 可以并发调。
 func ModpackFetcher(t *tasks.Task) func(ctx context.Context, f modpack.File, dest string) error {
 	client := modpackHTTP()
-	probe := app.ProbeMods()
 	return func(ctx context.Context, f modpack.File, dest string) error {
-		return dl.Fetch(ctx, dl.Request{URLs: expandModpackURLs(f.URLs), Dest: dest, SHA1: f.SHA1, Client: client, Probe: probe,
+		return dl.Fetch(ctx, dl.Request{URLs: expandModpackURLs(f.URLs), Dest: dest, SHA1: f.SHA1, Client: client, Probe: app.ProbeMods(), // 每个文件取一次：下载途中改了线路设置，后面的文件跟着变
 			OnSwitch: SwitchLogger(t, path.Base(f.Path))}, nil)
 	}
 }

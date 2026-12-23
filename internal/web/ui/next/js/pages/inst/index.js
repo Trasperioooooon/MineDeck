@@ -22,6 +22,8 @@ import { avatar, CORE_COLORS } from "../../lib/pixel16.js";
 import { openDeleteDialog } from "../../parts/delete-dialog.js";
 import { openExportDialog } from "../../parts/export-dialog.js";
 import {
+  HYBRID_CORES,
+  PLUGIN_CORES,
   coreLabel,
   formatRelativeTime,
   formatTotalHours,
@@ -40,8 +42,6 @@ import { mountConsole } from "./console.js";
 
 export const styles = ["pages/inst.css", ...caseStyles, ...voiceStyles];
 
-const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
-const HYBRID_CORES = new Set(["mohist", "banner"]);
 const COMPANION_CORES = new Set(["forge", "neoforge"]);
 const MUSIC_CORES = new Set(["forge", "neoforge", "mohist"]);
 
@@ -594,20 +594,18 @@ export function mount(ctx) {
       );
       cover.append(playerBlk, upBlk);
     } else if (st === "starting") {
-      const worldStep = inst.startStep === "world";
+      // 步骤同首页大卡（pages/home/cards.js）：进了「启动中」时 Java 已经找好，总是打勾；「加载存档」等 startStep 是 world 才加粗；
+      // 代理端没有存档，没有这一步
       const sec = `${Math.max(0, Math.floor(Number(inst.uptimeSec) || 0))} 秒`;
       const bootSec = h("span", { class: "in-boot-sec", text: sec });
       headLiveNodes = { bootSec };
+      const dot = () => h("span", { text: "·" });
       cover.appendChild(h("div", { class: "in-cb in-boot" },
         h("div", { class: "in-boot-bar" }, h("i")),
         h("div", { class: "in-boot-steps" },
-          h("span", { class: worldStep ? "in-boot-done" : "is-cur" },
-            document.createTextNode("准备 Java"),
-            worldStep ? h("span", { html: icon("check") }).firstElementChild : null,
-          ),
-          h("span", { text: "·" }),
-          h("span", { class: worldStep ? "is-cur" : "", text: "加载存档" }),
-          h("span", { text: "·" }),
+          h("span", { class: "in-boot-done" }, "准备 Java", h("span", { html: icon("check") }).firstElementChild),
+          dot(),
+          ...(inst.kind === "proxy" ? [] : [h("span", { class: inst.startStep === "world" ? "is-cur" : "", text: "加载存档" }), dot()]),
           h("span", { text: "就绪" }),
           bootSec,
         ),

@@ -20,13 +20,12 @@ import { removeRow } from "../../kit/swap.js";
 import { hideTip, setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
-import { coreLabel } from "../../parts/inst-util.js";
+import { MOD_CORES, coreLabel } from "../../parts/inst-util.js";
 import { createMemGrid, styles as memGridStyles } from "../../parts/mem-grid.js";
 
 export const styles = [...memGridStyles, "pages/inst-settings.css"];
 
 const JAVA_DOWNLOADABLE = [8, 11, 16, 17, 21, 25];
-const MOD_CORES = new Set(["forge", "mohist", "neoforge", "fabric", "banner"]);
 const LOG4J_FIX = [
   "-Dlog4j2.formatMsgNoLookups=true",
   "-Dlog4j.configurationFile=log4j2_112-116.xml",

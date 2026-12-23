@@ -255,8 +255,12 @@ func (e *frpcKeptError) list() string {
 }
 
 func (e *frpcKeptError) Error() string {
+	todo := "请删掉它（或者换成能用的 frpc）以后再启动隧道，MineDeck 会自动下载"
+	if !frpcDownloadable || !frpcPlat.supported() { // 这台设备上不下载 frpc，删掉也不会有新的
+		todo = "请换成能用的 frpc 以后再启动隧道"
+	}
 	return fmt.Sprintf("frpc 文件夹里的 %s 不能运行，可能是下载成了网页、下载的是压缩包没有解开，或者下错了系统。MineDeck 没有动它；"+
-		"请删掉它（或者换成能用的 frpc）以后再启动隧道，MineDeck 会自动下载。它在这个文件夹：%s", e.list(), e.dir)
+		"%s。它在这个文件夹：%s", e.list(), todo, e.dir)
 }
 
 func (e *frpcKeptError) Hint() string { return frpcDamagedHint }

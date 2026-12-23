@@ -198,7 +198,7 @@ func TestProviderSettingsAndKeyRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := s.View()
-	if !v.Enabled || !v.KeySet || v.Provider.BaseURL != "https://api.deepseek.com" || v.Provider.Model != "deepseek-v4-flash" || v.Provider.Protocol != OpenAI {
+	if !v.Enabled || !v.KeySet || v.Provider.BaseURL != "https://api.deepseek.com" || v.Provider.Model != "deepseek-flash" || v.Provider.Protocol != OpenAI {
 		t.Fatalf("选了预设应填好地址和建议模型：%+v", v)
 	}
 	slot := keyName(v.Active)
@@ -446,7 +446,8 @@ func TestLedgerQuotaAndCost(t *testing.T) {
 	clock := func() time.Time { return now }
 	keys := &memKeys{m: map[string]string{}}
 	s := NewService(Options{Dir: dir, Keys: keys, HTTP: f.srv.Client(), Now: clock, PriceURL: f.srv.URL + "/m2/litellm.json"})
-	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), Key: strp("sk-1")}); err != nil {
+	// 写明模型：下面按价格样本里有的这个名字核对单价，不跟着预设的默认模型变
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), Model: strp("deepseek-v4-flash"), Key: strp("sk-1")}); err != nil {
 		t.Fatal(err)
 	}
 	s.prices.wait() // 配好之后自动取了一次价格
@@ -535,7 +536,7 @@ func TestCostWithFallbackAttempts(t *testing.T) {
 	ps := &priceServer{body: samplePrices(t)}
 	f := ps.serve(t)
 	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client(), PriceURL: f.srv.URL + "/m2/litellm.json"})
-	_ = saveActiveProfile(s, ProfilePatch{Preset: strp("claude"), Key: strp("k")})
+	_ = saveActiveProfile(s, ProfilePatch{Preset: strp("claude"), Model: strp("claude-opus-5-5"), Key: strp("k")}) // 价格样本里有的模型
 	s.prices.wait()
 	r := &Result{Model: "claude-opus-5", Usage: Usage{Input: 947, Output: 264},
 		Attempts: []Attempt{{Model: "claude-opus-5-5", Usage: Usage{Input: 535}}, {Model: "claude-opus-5", Fallback: true, Usage: Usage{Input: 412, Output: 264}}}}

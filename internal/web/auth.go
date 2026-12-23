@@ -312,6 +312,18 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleLogin 远程访问密码登录（防爆破分桶限流 + 按设备会话）。
+// errPasswordLoginOff 眼下不能用访问密码登录的原因。Linux 无界面版的 setup 在三种监听模式下都会先设密码，仅本机时
+// 密码留给以后开放访问或接同机反向代理时用，此时说「尚未设置」不对，应指向 minedeck url 给出的地址。
+func errPasswordLoginOff(cfg app.Config) error {
+	if !app.IsLinuxHeadless() {
+		return errors.New("还没有开启远程访问或尚未设置访问密码")
+	}
+	if cfg.EffectiveListenMode() == app.ListenModeLocal && len(cfg.TrustedProxies) == 0 {
+		return errors.New("当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址")
+	}
+	return errors.New("尚未设置访问密码，请在服务器终端执行 sudo minedeck passwd 设置")
+}
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, loginMaxBody)
 	var body struct {
@@ -329,7 +341,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	cfg := app.GetConfig()
 	if !remoteAccessEnabled(cfg) {
-		writeErr(w, http.StatusForbidden, fmt.Errorf("还没有开启远程访问或尚未设置访问密码"))
+		writeErr(w, http.StatusForbidden, errPasswordLoginOff(cfg))
 		return
 	}
 

@@ -28,7 +28,7 @@ func TestFrpcFoldersCoverFrpcFiles(t *testing.T) {
 	}
 	for _, p := range []string{
 		frpcDir("openfrp"), frpcDir("natfrp"), frpcDir("custom"),
-		openfrpZipCache("0.61.1-20250101"),
+		openfrpArchiveCache("0.61.1-20250101"),
 		req.Dest, req.Dest + ".part",
 		filepath.Join(frpcCacheDir(), "frp_0.61.1_windows_amd64.zip"), // frp 官方的包（customProvider 拼在 frpcCacheDir 底下）
 		filepath.Join(frpcDir("openfrp"), ".minedeck-unzip-1.part"),   // 解压的临时文件

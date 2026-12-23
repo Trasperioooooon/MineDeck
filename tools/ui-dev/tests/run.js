@@ -58,7 +58,7 @@ async function runCases(cases, report) {
         ok = false;
         failed++;
         text = "FAIL  " + c.full + "\n      " + indent((e && (e.stack || e.message)) || e);
-        const seen = t.allowErrors ? [] : t.errors.filter(x => !String(e && e.message).includes(x));
+        const seen = t.allowErrors ? [] : t.errors.filter(x => !t.isAllowedError(x) && !String(e && e.message).includes(x));
         if (seen.length) text += "\n      页面上的报错：\n      " + indent(seen.join("\n"));
       } finally {
         await t.close();

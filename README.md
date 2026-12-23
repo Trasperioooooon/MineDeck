@@ -97,7 +97,7 @@ For the complete feature breakdown and details, see the [Feature Specification](
 
 ## Beta Preview
 
-Pre-release builds (`v3.5.0-beta.x`) on [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases) preview upcoming capabilities that are not yet part of the stable release: a headless Linux daemon (`amd64` / `arm64` systemd service managed via browser), an in-app server file manager, and Windows-side Cloud Servers (`云服务器`) management for connecting to remote Linux MineDeck instances via URL + access password or an SSH tunnel. These builds are intended for testing; back up your MineDeck directory before trying them.
+Pre-release builds (`v3.5.0-beta.x`) on [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases) preview upcoming capabilities that are not yet part of the stable release: a headless Linux daemon (`amd64` / `arm64` systemd service managed via browser), an in-app server file manager, Windows-side Cloud Servers (`云服务器`) management for connecting to remote Linux MineDeck instances via URL + access password or an SSH tunnel, a narrow-screen layout for phone browsers, a reworked AI foundation (multiple AI providers, redesigned AI settings and AI Assistant, one-click setup for external AI tools), and in-app anonymous fault reports and feedback. These builds are intended for testing; back up your MineDeck directory before trying them.
 
 ## Quick Start and Installation
 

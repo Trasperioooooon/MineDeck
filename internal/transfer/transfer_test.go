@@ -4,8 +4,8 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,13 +19,13 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/dl/dltest"
 	"minedeck/internal/inst"
+	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
 
-// 测试环境：缓存目录里有版本清单和一个「本机已装」的假 Java 17。导入时准备 Java 那一步换成 testResolveJava 直接给它的路径；
-// 12-06 起这个包的用例已经没有别处会真去跑它（复审 N1 核过），复制测试程序当 java.exe、认 -version 那一段是 inst 包测试的老做法，
-// 留着没删（删之前要逐条确认没有用例要这个文件真的在，见待办）。
+// 测试环境：缓存目录里有版本清单和一个「本机已装」的假 Java 17（空文件：导入时准备 Java 那一步换成 testResolveJava 直接给它的路径，
+// 没有用例真去跑它）。
 //
 // 光这样并不是「全程不联网」：取版本清单是先试网络、取不到才用缓存，有网的机器上导入的每条用例都会真的去连
 // 镜像站，取到的是真清单，还会把缓存里这份测试用的盖掉（2026-11-16 用记拨号的办法查出来的：单跑时有五条用例
@@ -39,10 +39,6 @@ const testManifest = `{"latest":{"release":"1.20.1","snapshot":"1.20.1"},"versio
 var testJava17 string
 
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == "-version" { // B5-38/B5-35：扮演可通过 java -version 的测试 Java 17
-		fmt.Fprintln(os.Stderr, `openjdk version "17.0.1" 2021-10-19`)
-		os.Exit(0)
-	}
 	dltest.NoInternet()
 	dir, err := os.MkdirTemp("", "md-transfer-test")
 	if err != nil {
@@ -64,15 +60,8 @@ func TestMain(m *testing.M) {
 	if err := os.WriteFile(filepath.Join(dir, "javas.json"), javas, 0o644); err != nil {
 		panic(err)
 	}
-	if selfExe, err := os.Executable(); err == nil {
-		if in, oerr := os.Open(selfExe); oerr == nil {
-			out, cerr := os.OpenFile(testJava17, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-			if cerr == nil {
-				_, _ = io.Copy(out, in)
-				_ = out.Close()
-			}
-			_ = in.Close()
-		}
+	if err := os.WriteFile(testJava17, nil, 0o755); err != nil {
+		panic(err)
 	}
 	resolveJava = testResolveJava
 	code := m.Run()
@@ -108,8 +97,11 @@ func newEnv(t *testing.T) *env {
 // 不跑它的 java -version、不联网。用真的 java.Resolve 时，机器忙时那一下 java -version 可能超过 java 包的 5 秒期限，
 // 它就当这个 Java 坏了、改去下载；测试里不许联网，导入就在准备 Java 那一步失败，盖过了用例真正要测的东西
 // （12-05 全量时 TestImportDropsRuntimeSettings、12-06 全量时 TestExportModeAndPackingGuard 都这样挂过）。
-// 要的不是 Java 17 时照实报错。
-func testResolveJava(_ context.Context, major int, logf func(string, ...any), _ func(done, total int64)) (string, error) {
+// 要的不是 Java 17 时照实报错；换线路的提示（onSwitch）没接上也报错。
+func testResolveJava(_ context.Context, major int, logf func(string, ...any), _ func(done, total int64), onSwitch java.SwitchFunc) (string, error) {
+	if onSwitch == nil {
+		return "", errors.New("准备 Java 时没有接上换线路的提示")
+	}
 	if major != 17 {
 		return "", fmt.Errorf("测试里只有 Java 17，导入要的是 Java %d", major)
 	}

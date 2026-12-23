@@ -45,6 +45,14 @@ function defenderStub(targets) {
   };
 }
 
+// 缺了样式表才有的报错：浏览器记的样式表加载失败（连接出错的，不是状态码），和 router.js 的 loadStyles 报的那一句
+const LOST_SHEET_RE = /^控制台：Failed to load resource: net::.*\.css）$|样式表没加载上/;
+// 控制台的一条报错。连接出错的浏览器只说「net::ERR_…」，不说是哪个文件：补上路径（不带查询串）
+function consoleError(m) {
+  const text = m.text(), path = text.includes("net::") ? (m.location().url || "").replace(/^\w+:\/\/[^/]+/, "").replace(/[?#].*$/, "") : "";
+  return "控制台：" + text + (path ? `（${path}）` : "");
+}
+
 class Case {
   constructor(browser) {
     this.browser = browser;
@@ -53,6 +61,29 @@ class Case {
     this.page = null;
     this.errors = []; // 页面报错（没接住的异常和 Promise）和控制台的 error
     this.allowErrors = false; // 用例故意摆出 400、500 这类响应时设 true：控制台里的那几条不算；脚本自己抛出来的错照样查
+    this.allowedStatus = new Set(); // allowStatus 登记的 HTTP 状态码：只放过浏览器为这几个状态码记的那条控制台报错
+  }
+
+  /**
+   * 只放过浏览器为这几个 HTTP 状态码记的那条控制台报错（Chromium 原文形如
+   * 「Failed to load resource: the server responded with a status of 409 (Conflict)」）：
+   * 别的状态码、别的控制台报错、没接住的异常照样算失败。allowErrors 原样保留，别的用例还在用。
+   */
+  allowStatus(...codes) {
+    for (const c of codes) this.allowedStatus.add(c);
+  }
+
+  /** 这条报错是不是被放过了的：allowErrors 放过全部控制台报错；allowStatus 只放过登记状态码的「Failed to load resource」那一条。 */
+  isAllowedError(e) {
+    const s = String(e);
+    if (this.allowErrors && s.startsWith("控制台：")) return true;
+    const m = /^控制台：Failed to load resource: the server responded with a status of (\d+)\b/.exec(s);
+    return !!m && this.allowedStatus.has(+m[1]);
+  }
+
+  /** 没被放过的报错（noErrors 和运行器失败时打印都用它）。 */
+  unallowedErrors() {
+    return this.errors.filter(e => !this.isAllowedError(e));
   }
 
   /** 起这条用例自己的仿真后端（open、state 会自动起）。 */
@@ -73,8 +104,25 @@ class Case {
    *   path    默认 "/next/"；query 是查询串（"?theme=light"）
    *   setup   async (浏览器上下文) => {}：开页以前再做的事（比如用 route 托管夹具页）
    * 每次开都换一个全新的浏览器上下文。令牌和外观只在开之前写一次（页面里改了、清了再刷新，不会被刷回去）。
+   *
+   * 有样式表没请求成（不是 404，是连接出错）时重开一次：机器忙时本机的网络缓冲偶尔一时用光（net::ERR_NO_BUFFER_SPACE），
+   * 缺一份样式表页面就散了架——藏启动画面的规则在 base.css 里，缺了它整页都被盖住。第一次的报错只丢因此才有的（LOST_SHEET_RE），
+   * 别的留着照样算；第二次还缺就照常往下走，报错全算。
    */
   async open(hash = "#/", o = {}) {
+    const before = this.errors.length;
+    const lost = [];
+    const page = await this.openOnce(hash, o, lost);
+    if (!lost.length) return page;
+    console.log("样式表没请求成，重开一次：" + lost.join("，"));
+    await this.ctx.close();
+    this.ctx = null;
+    this.errors.push(...this.errors.splice(before).filter(e => !LOST_SHEET_RE.test(e)));
+    return this.openOnce(hash, o, []);
+  }
+
+  /** open 的一次；lost 里记下没请求成的样式表。 */
+  async openOnce(hash, o, lost) {
     const { theme = "dark", token = "mock", host = false, dbl = 500, defender = null, boot = "", reducedMotion = undefined, path = "/next/", query = "", setup = null, viewport = VIEWPORT, mobile = false } = o;
     await this.startMock();
     if (this.ctx) await this.ctx.close();
@@ -97,7 +145,11 @@ class Case {
     page.setDefaultTimeout(5000);
     // 报错带上出错的位置，偶发的不用复现也能定位
     page.on("pageerror", e => this.errors.push(String(e.stack || e.message)));
-    page.on("console", m => { if (m.type() === "error") this.errors.push("控制台：" + m.text()); });
+    page.on("console", m => { if (m.type() === "error") this.errors.push(consoleError(m)); });
+    page.on("requestfailed", r => {
+      const why = r.failure()?.errorText || "";
+      if (r.resourceType() === "stylesheet" && why !== "net::ERR_ABORTED") lost.push(`${new URL(r.url()).pathname} ${why}`); // ABORTED 是页面自己走开时取消的
+    });
     await page.goto(this.url(path + query + hash));
     return page;
   }
@@ -129,7 +181,7 @@ class Case {
     if (!util.isDeepStrictEqual(got, want)) throw new Error(`${msg}：是 ${util.inspect(got, { depth: 5 })}，应为 ${util.inspect(want, { depth: 5 })}`);
   }
   noErrors() {
-    const errs = this.allowErrors ? this.errors.filter(e => !e.startsWith("控制台：")) : this.errors;
+    const errs = this.unallowedErrors();
     if (errs.length) throw new Error("页面报错：\n" + errs.join("\n"));
   }
 

@@ -82,7 +82,7 @@ export default function docArticle(ctx) {
  ${side}
  <article class="doc-main">
   <header class="doc-head">
-   <h1 class="pix page-title"${zhAttr(ctx, doc.untranslated)}>${esc(doc.title)}</h1>
+   <h1 class="doc-title"${zhAttr(ctx, doc.untranslated)}>${esc(doc.title)}</h1>
    ${doc.description ? `<p class="page-lead"${zhAttr(ctx, doc.untranslated)}>${esc(doc.description)}</p>` : ''}
    ${metaLine}
   </header>

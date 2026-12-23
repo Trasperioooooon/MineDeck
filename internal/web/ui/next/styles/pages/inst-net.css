@@ -359,6 +359,10 @@
 .nt-page .np-frpp .nt-err-bar {
   pointer-events: auto;
 }
+/* 这一块也是定高的：有「语音」那一行或老服务端提示时，剩下的地方只放得下一行原因，多了会把「保存」顶出面板。全文照旧进悬停 */
+html:not([data-narrow]) .nt-frps-extra:has(> :is(.nt-fvoice, .nt-legacy-frps)) .nt-err-txt {
+  -webkit-line-clamp: 1;
+}
 .nt-frps-meta {
   display: flex;
   align-items: center;

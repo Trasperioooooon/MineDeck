@@ -102,3 +102,23 @@ func TestManifestAllTruncated(t *testing.T) {
 		t.Fatalf("旧缓存不该被坏的盖掉：%q", b)
 	}
 }
+
+// 问一个版本在不在官方清单里：本地存着的清单认得就不联网；不认得的可能是新出的，仍去问官方的。
+func TestKnownVersionAsksLocalManifestFirst(t *testing.T) {
+	asked := manifestSites(t, "auto", []string{goodManifest}, []string{goodManifest})
+	maniSnap.Store(nil) // 刚打开程序：内存里还没有，只有磁盘上那份（只认得 1.12.2）
+	const local = `{"latest":{"release":"1.12.2"},"versions":[{"id":"1.12.2","type":"release"}]}`
+	if err := os.WriteFile(manifestCachePath(), []byte(local), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if ok, err := KnownVersion(ctx, "1.12.2"); !ok || err != nil || len(*asked) != 0 {
+		t.Errorf("本地清单认得，不该联网：%v %v，问过 %v", ok, err, *asked)
+	}
+	if ok, err := KnownVersion(ctx, "1.21.10"); !ok || err != nil || len(*asked) == 0 {
+		t.Errorf("本地清单不认得，应去问官方的：%v %v，问过 %v", ok, err, *asked)
+	}
+	if ok, err := KnownVersion(ctx, "9.9"); ok || err != nil {
+		t.Errorf("官方也没有的应是 false：%v %v", ok, err)
+	}
+}

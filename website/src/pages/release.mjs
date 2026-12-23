@@ -42,7 +42,7 @@ export default function release(ctx) {
    ${r.body_html ? `<div class="notes card"${zhAttr(ctx)}>${localBody(ctx, r)}</div>` : `<p class="muted">${esc(L.log.noNotes)}</p>`}
   </section>
   <nav class="pager" aria-label="${esc(R.versions)}">${pagerItem(r.prev, R.prev, 'prev')}${pagerItem(r.next, R.next, 'next')}</nav>
-  ${r.prev_same && r.prev_same !== r.prev ? `<p class="more">${go(ctx.href('release', { tag: r.prev_same }), `${R.prevSame}：${r.prev_same}`)}</p>` : ''}
+  ${r.prev_same && r.prev_same !== r.prev ? `<p class="more">${go(ctx.href('release', { tag: r.prev_same }), `${R.prevSame}${ctx.lang === 'zh' ? '：' : ': '}${r.prev_same}`)}</p>` : ''}
   <div class="rel-acts">
    <a class="btn" href="${ctx.href('feedback')}?version=${encodeURIComponent(r.tag)}${r.prerelease ? '&amp;kind=beta' : ''}"><span>${esc(R.feedback)} →</span></a>
    ${extLink(ctx, r.html_url, R.viewGithub)}

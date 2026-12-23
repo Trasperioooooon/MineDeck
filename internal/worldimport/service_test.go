@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -223,6 +224,70 @@ func TestSourceIsTargetAndStagingLeftover(t *testing.T) {
 	}
 	if why := e.m.WorldBusy("生存服"); why != "" {
 		t.Fatalf("不该封锁：%s", why)
+	}
+}
+
+// 经目录联接选到这台服务器自己的世界，也认得出是同一个：拦下。别的地图经联接照常能导入。
+func TestJunctionSource(t *testing.T) {
+	e := newEnv(t, "")
+	world, up := filepath.Join(e.tmp, "world-link"), filepath.Join(e.tmp, "server-link")
+	mkJunction(t, world, filepath.Join(e.dir, "world"))
+	mkJunction(t, up, e.dir)
+	for _, p := range []string{world, filepath.Join(up, "world")} {
+		if pl := e.plan(p); !pl.Blocked || !slices.Contains(codes(pl.Issues), "source-is-target") {
+			t.Errorf("%s：没认出是正在用的世界：%v", filepath.Base(p), codes(pl.Issues))
+		}
+	}
+	src, link := filepath.Join(e.tmp, "map"), filepath.Join(e.tmp, "map-link")
+	if err := wt.Legacy(src, wt.WorldOpts{Level: lv("1.20.4", 3700), Tag: "NEW", Overworld: true, Nether: true}); err != nil {
+		t.Fatal(err)
+	}
+	mkJunction(t, link, src)
+	p := e.plan(link)
+	if p.Blocked {
+		t.Fatalf("issues = %v", codes(p.Issues))
+	}
+	id, err := e.s.Execute(me, ExecReq{PlanID: p.ID, Confirm: "replace", Acknowledge: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, msg := e.wait(id); msg != "" {
+		t.Fatalf("result=%q err=%q", res, msg)
+	}
+	for rel, want := range map[string]string{"world/region/r.0.0.mca": "MARK:minecraft:overworld:NEW", "world/DIM-1/region/r.0.0.mca": "MARK:minecraft:the_nether:NEW"} {
+		if got := e.marker(rel); got != want {
+			t.Errorf("%s = %q, want %q", rel, got, want)
+		}
+	}
+	if got, err := wt.ReadMarker(filepath.Join(src, "region", "r.0.0.mca")); err != nil || got != "MARK:minecraft:overworld:NEW" {
+		t.Errorf("来源被动了：%q %v", got, err)
+	}
+}
+
+// 真实落点查得清时解开联接比；都还不存在时按写法、不分大小写比。
+func TestSameOrInside(t *testing.T) {
+	tmp := t.TempDir()
+	write(t, tmp, map[string]string{"real/w/level.dat": "x", "other/level.dat": "x"})
+	real, link := filepath.Join(tmp, "real"), filepath.Join(tmp, "link")
+	mkJunction(t, link, real)
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{real, real, true},
+		{link, real, true},
+		{real, link, true},
+		{filepath.Join(link, "w"), real, true},
+		{filepath.Join(real, "w"), link, true},
+		{link, filepath.Join(real, "w"), false},
+		{filepath.Join(link, "w", "new", "deep"), filepath.Join(real, "w"), true},
+		{filepath.Join(tmp, "other"), link, false},
+		{filepath.Join(tmp, "realx"), real, false},
+		{filepath.Join(tmp, ".MINEDECK"), filepath.Join(tmp, ".minedeck"), true},
+	} {
+		if got := sameOrInside(c.a, c.b); got != c.want {
+			t.Errorf("sameOrInside(%s, %s) = %v", c.a, c.b, got)
+		}
 	}
 }
 

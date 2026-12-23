@@ -11,20 +11,20 @@ aliases: []
 draft: false
 ---
 
-If you already subscribe to or prefer desktop AI tools (such as **Cursor, VS Code, Claude Code, Codex, Claude Desktop, Cherry Studio, or Trae**), turning on the switch under **「设置 → AI（可选）→ 外部 AI 工具」** (Settings → AI (Optional) → External AI Tools) lets those clients connect directly to MineDeck running on the same PC to inspect servers, read logs, and propose config edits—using **the external client's own model and quota without configuring an API Key inside MineDeck**.
+Turning on the switch under **「设置 → AI（可选）→ 外部 AI 工具」** (Settings → AI (Optional) → External AI Tools) lets desktop AI tools such as **Cursor, VS Code, Claude Code, Codex, Claude Desktop, Cherry Studio, and Trae** connect directly to the running MineDeck app on the same PC to inspect servers, read logs, and propose config edits. Calls run on the external tool's own model and quota without configuring an API Key inside MineDeck.
 
 > [!NOTE]
-> **Off by Default, and Which Tools Have Been Tried**
-> - It is off by default and accepts connections **only from localhost** (`127.0.0.1` / `localhost` / `[::1]`), rejecting all LAN or Internet requests.
+> **Off by Default, and What Has Been Tested**
+> - It is off by default and accepts requests **only from localhost** (`127.0.0.1` / `localhost` / `[::1]`), rejecting all LAN and Internet connections.
 > - **Codex** has been connected end-to-end, and **Cursor**'s Add button has been tried in practice. Install links, commands, and configs for the other tools follow each tool's documentation or source code and **have not been individually tested on a real desktop**.
 > - This page describes the v3.5.0 interface. In v3.5.0-beta.5 and earlier, the switch is called **「开启 MCP 接口」** (Enable MCP Interface) in the lower part of the **「设置 → AI（可选）」** page, and every tool requires copying a config and pasting it yourself.
 
 ## Choosing Between the Two Transports {#transports}
 
-| Transport | How It Works | Pros & Notes |
+| Transport | How It Works | Notes |
 | --- | --- | --- |
-| **stdio** (recommended; used by both Add and Copy Command) | The client spawns `MineDeck.exe -mcp` as a local subprocess bridge | Requires **no port and no HTTP Bearer token**; if MineDeck switches ports or rotates tokens later, external tools **need no config update** (requires the main `MineDeck.exe` app to be running) |
-| **Streamable HTTP** | External clients connect directly to `http://127.0.0.1:<port>/mcp` with a `Bearer` token | No client-spawned subprocess needed; if MineDeck binds an alternate port due to conflict (shown in the UI) or you click **「重置令牌」** (Reset Token), update your HTTP client config |
+| **stdio** (recommended; used by both Add and Copy Command) | The client spawns `MineDeck.exe -mcp` as a local subprocess bridge | Requires **no port and no HTTP Bearer token**; later port switches or token resets inside MineDeck require no config changes in the external tool (the main `MineDeck.exe` app must be running) |
+| **Streamable HTTP** | External clients connect directly to `http://127.0.0.1:<port>/mcp` with a `Bearer` token | Needs no client-spawned subprocess; if MineDeck binds an alternate port due to conflict (shown in the UI) or you click **「重置令牌」** (Reset Token), update your HTTP client config |
 
 ## Turn It On and Add Your Tool {#setup}
 
@@ -33,7 +33,7 @@ If you already subscribe to or prefer desktop AI tools (such as **Cursor, VS Cod
    - **「添加」** (Add): Cursor (listed as Grok Build), VS Code, Trae, Cherry Studio. MineDeck opens the tool, and you confirm there. If the tool is not found on this PC, the button is **「复制配置」** (Copy Config) instead.
    - **「复制命令」** (Copy Command): Claude Code, Codex. Paste the command into a terminal and run it once.
    - **「复制配置」** (Copy Config): Claude Desktop and other tools. The dialog explains where to paste it. For Claude Desktop, paste into `claude_desktop_config.json` (opened from Claude's Settings → Developer → Edit Config), save, then fully quit and reopen Claude Desktop.
-3. Ask the tool "Which servers are in MineDeck?" Once connected, its row shows when it was last used (**「最近调用」**). Actions proposed by external tools are listed on the same page under **「待确认」** (Pending) and **「最近操作」** (Recent Actions).
+3. Run a test query such as listing servers in the external tool. Once connected, its row shows when it was last used (**「最近调用」**). Actions proposed by external tools are listed on the same page under **「待确认」** (Pending) and **「最近操作」** (Recent Actions).
 
 ### Sample Config Structure
 
@@ -48,9 +48,17 @@ If you already subscribe to or prefer desktop AI tools (such as **Cursor, VS Cod
 }
 ```
 
+> [!SHOT]
+> Capture: Settings → AI (Optional) → External AI Tools page showing the connection switch, the Add To list (Add, Copy Command, Copy Config), Reset Token, and the Pending and Recent Actions sections
+> Recommended size: 1280×800
+
 ## Security Boundary: Every Write Must Be Confirmed Inside MineDeck {#safety}
 
-1. **Read-only calls return immediately; writes create confirmation cards**. Server lists, logs, and config files returned to external MCP tools pass through rule-based redaction (replacing known secrets, program directories, user directories, and fixed patterns; inspect output yourself because not every sensitive string is guaranteed to be matched). Editing configs, starting/stopping servers, or adding/removing mods only produces a pending proposal (up to 10 pending proposals queued at once), which executes only when you click **「确认执行」** (Confirm) in MineDeck's **「AI 助手」** (AI Assistant). The confirmation box names the tool that proposed it. Only two writes need no confirmation: writing a cause and solution into a crash record, and saving a feedback draft. They stay on this PC, and you decide whether to submit them. See [Submit a Crash Report or Feedback](../troubleshooting/diagnostics-and-feedback.md#in-app-report).
-2. **LAN devices cannot confirm MCP proposals**: Even with Phone & LAN Remote Management enabled, write proposals raised by MCP tools can **only be confirmed or rejected while sitting at the host PC**, and every executed change logs the client name into `logs\ops\` audit logs.
-3. **Human-only operations remain hidden**: Operations like exporting modpacks, replacing worlds, adopting folders, adding local `.jar` files, or changing storage/Java/AI paths are excluded from the exposed MCP tool list entirely.
-4. **Token management**: If you suspect the HTTP token leaked—or see a token-decryption error after switching PCs or Windows accounts—click **「重置令牌」** (Reset Token) to invalidate the old token immediately. Turning off **「允许外部 AI 工具连接」** (Allow External AI Tools to Connect) stops the endpoint right away and cancels all pending proposals.
+1. **Read-only calls return immediately; writes only create proposals**: Server lists, logs, and config files returned to external tools pass through rule-based redaction (replacing known secrets, app folders, user folders, and fixed patterns; inspect output because not every sensitive string is guaranteed to match). Editing configs, starting or stopping servers, and installing or disabling mods only queue a pending proposal (up to 10 at once), which executes only after you click **「确认执行」** (Confirm) in MineDeck's **「AI 助手」** (AI Assistant); the confirmation box names the tool that proposed it. Adding or removing install-queue items, writing a cause and solution into a crash record, and saving a feedback draft do not change the server, so they need no confirmation. Crash records and feedback drafts stay on this PC, and you decide whether to submit them; see [Submit a Crash Report or Feedback](../troubleshooting/diagnostics-and-feedback.md#in-app-report).
+2. **LAN devices cannot confirm MCP proposals**: Even when Phone & LAN Remote Management is enabled, writes raised by external tools can **only be confirmed or rejected on the host PC**, and each executed action logs the client name into `logs\ops\` audit logs.
+3. **Human-only operations remain excluded**: Exporting modpacks, replacing worlds, adopting existing servers, adding local `.jar` files, deleting mods, backups, or servers, and changing storage, Java, or AI paths are excluded from the MCP tool list.
+4. **Token management**: If you suspect the HTTP token leaked—or see a token-decryption error after changing PCs or Windows user accounts—click **「重置令牌」** (Reset Token) to invalidate the old token immediately. Turning off **「允许外部 AI 工具连接」** (Allow External AI Tools to Connect) stops the service right away and cancels all pending proposals.
+
+> [!SHOT]
+> Capture: Confirmation box in the AI Assistant for an action proposed by an external tool, showing the tool name with Reject and Confirm buttons
+> Recommended size: 960×640

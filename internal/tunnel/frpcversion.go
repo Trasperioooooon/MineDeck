@@ -187,6 +187,10 @@ func (c frpcChannel) fresh(con *procutil.Console, dir string, skip []string) (st
 		return "", frpcFetchFailed(fmt.Sprintf("下载%s的 frpc 没成", c.name), err, c.manual(dir))
 	}
 	got, err := rel.install(ctx, con, dir, skip)
+	var unplaced *frpcInstallError
+	if errors.As(err, &unplaced) {
+		return "", frpcInstallFailed(fmt.Sprintf("安装%s的 frpc 没成", c.name), err, dir, c.manual(dir))
+	}
 	if err != nil {
 		return "", err
 	}
@@ -295,6 +299,19 @@ func frpcFetchFailed(step string, err error, manual string) error {
 	return errhint.Wrap(wrapErr, frpcDownloadHint)
 }
 
+// frpcInstallError 下好的 frpc 没能解开、放进文件夹（盘满、没有权限、包坏了、包里没有 frpc）。
+// 首次准备（fresh）认出它，报错里带上手动放的办法；换版本（replace）还有原来的可用，不带。
+type frpcInstallError struct{ err error }
+
+func (e *frpcInstallError) Error() string { return e.err.Error() }
+func (e *frpcInstallError) Unwrap() error { return e.err }
+
+// frpcInstallFailed 下好了却没能装进 dir 时交回去的错误，写法同 frpcFetchFailed。不带「请检查网络」那句提示：卡在本机，和网络无关。
+func frpcInstallFailed(step string, err error, dir, manual string) error {
+	_ = os.MkdirAll(dir, 0o755) // 手动放的那一句叫人把文件放进这个文件夹，先建好
+	return fmt.Errorf("%s（下次启动隧道会自动再试；一直不成的话，%s）: %w", step, manual, err)
+}
+
 // frpcVerOK 服务商给的版本号能不能拼进缓存的文件名、记进版本记录：只有字母、数字和 ._-，不全是点，不以点结尾
 // （Windows 上文件夹名末尾的点会被去掉，拼出来的路径就对不上了），不太长。
 func frpcVerOK(ver string) bool {
@@ -398,12 +415,12 @@ func spareUnsureFrpc(dir string, skip []string) ([]string, error) {
 		}
 		skip = append(skip, p)
 		if strings.EqualFold(name, frpcPlat.installName()) {
-			what := "不能运行"
-			if state == exeUnknown {
-				what = "判断不了能不能运行"
+			what, todo := "不能运行", "删掉它以后再启动隧道，就会换成新版"
+			if state == exeUnknown { // 多半是一时读不了（被占着、正被杀毒软件扫着），不叫人马上删
+				what, todo = "判断不了能不能运行", "下次启动隧道会再检查；一直这样、又确认不需要它的话，删掉它就会换成新版"
 			}
-			return skip, &frpcNameTakenError{fmt.Sprintf("frpc 文件夹里的 %s %s（%s），又占着新版要用的名字。MineDeck 没有动它；删掉它以后再启动隧道，就会换成新版",
-				name, what, why)}
+			return skip, &frpcNameTakenError{fmt.Sprintf("frpc 文件夹里的 %s %s（%s），又占着新版要用的名字。MineDeck 没有动它；%s",
+				name, what, why, todo)}
 		}
 	}
 	return skip, nil

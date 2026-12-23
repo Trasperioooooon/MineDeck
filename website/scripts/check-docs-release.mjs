@@ -82,7 +82,8 @@ for (const d of [...zhDocs, ...enDocs]) {
   if (d.fm.since && stableTag && cmpSemver(String(d.fm.since), stableTag) > 0) {
     newerThanStable.push({ file: d.rel, title: d.fm.title, since: d.fm.since });
   }
-  const shotMatches = [...d.body.matchAll(/docs\/images\/(0[1-7]-[a-z-]+\.png)/g)].map((m) => m[1]);
+  // 01 至 03 已换成新界面的截图，仍是 v2.9.0-beta.1 旧界面的只剩 04 至 07；重拍一张就从这里去掉一张
+  const shotMatches = [...d.body.matchAll(/docs\/images\/(0[4-7]-[a-z-]+\.png)/g)].map((m) => m[1]);
   if (shotMatches.length) {
     legacyShots.push({ file: d.rel, title: d.fm.title, images: [...new Set(shotMatches)] });
   }

@@ -97,6 +97,8 @@ function isValidRemoteAdoptDirMock(dir, state) {
 // hint：同后端 writeErr，报错链上另给的一句人话（没有就不带）；extra 是错误自己另带的几项（同后端 ErrorFields），
 // 比如穿透平台账户的 { alreadyOnPlatform: {…} }、{ platformDeleted: true }、{ reason: "expired" }
 const err = (res, code, msg, hint, extra) => { if (!res.headersSent) res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify({ ok: false, error: msg, ...(hint ? { hint } : {}), ...extra })); };
+// 同 hostdlg.ErrBusy：「选择文件夹」和「另存为」共用一道锁，说的都是这一句
+const HOST_DLG_BUSY = "选择文件夹的窗口已经开着了，先在那个窗口里选好，或者把它关掉";
 const readBody = req => req._bodyPromise || (req._bodyPromise = new Promise(r => { let b = ""; req.on("data", c => b += c); req.on("end", () => { try { r(JSON.parse(b || "{}")); } catch { r({}); } }); }));
 // 同 ops/catalog 的 maskWebhook：只留协议和主机（含端口），后面常带着令牌，换成 ***；解析不了的整个遮掉，空串还是空串
 const maskWebhook = u => { if (!u) return ""; try { const x = new URL(u); return x.host ? `${x.protocol}//${x.host}/***` : "***"; } catch { return "***"; } };
@@ -1120,7 +1122,42 @@ async function aiHandler(state, req, res, p, m) {
 // 数据形状照抄后端（musicshare.Status、SourcesView、InstallResult、VoiceHostChange）；广播、检查都是假的。
 // 场景用 /__mock/state 的 music 字段切换：{ reset, cap: "win11" | "win10", local, systemConfirmed, voiceTunnel, inst: { 名称: {…} } }
 // inst 里可以写 svc: false（没装 SVC，检查清单给「安装」按钮）、svcFail: "错误信息"（点安装时报这个错）
-const MUSIC_CORES = ["neoforge", "forge", "mohist"];
+// 同 musicshare.versionParts：版本号按「.」分段，每段取开头的数字；某一段开头不是数字、或数字后面还带别的（快照等后缀）就到此为止
+function mcVersionParts(v) {
+  const out = [];
+  for (const p of String(v ?? "").split(".")) {
+    const m = /^\d+/.exec(p);
+    if (!m) break;
+    out.push(parseInt(m[0], 10));
+    if (m[0].length !== p.length) break;
+  }
+  return out;
+}
+// 同 musicshare.versionLess：逐段比，缺的段按 0
+function mcVersionLess(a, b) {
+  const pa = mcVersionParts(a), pb = mcVersionParts(b);
+  for (let k = 0; k < Math.max(pa.length, pb.length); k++) {
+    const x = k < pa.length ? pa[k] : 0, y = k < pb.length ? pb[k] : 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
+// 同 musicshare.supportOf：核心和版本支不支持音乐共享（桥接模组），不支持时给原因。[能不能, 原因]，文字逐字照 Go，改这里要一起改 internal/musicshare/checks.go
+function musicSupport(core, mc) {
+  switch (core) {
+    case "neoforge":
+      if (mcVersionLess(mc, "1.20.5")) return [false, `桥接模组要 NeoForge 1.20.5 或更新（这台是 ${mc}）：更早的 NeoForge 读的是旧的 mods.toml，模组会加载失败`];
+      return [true, ""];
+    case "forge":
+    case "mohist":
+      if (mcVersionLess(mc, "1.20.1")) return [false, `桥接模组要 Forge 1.20.1 或更新（这台是 ${mc}）：更早的 Forge 没有它用的加载方式`];
+      return [true, ""];
+    case "fabric":
+    case "banner":
+      return [false, "Fabric 版的桥接模组还没做，现在只支持 NeoForge 和 Forge 服"];
+  }
+  return [false, "音乐共享要用 Simple Voice Chat 和桥接模组，只支持 NeoForge、Forge 服"];
+}
 const MUSIC_CAPS = {
   win11: { os: "Windows 11（10.0.26300）", mode: "process", warn: false },
   win10: { os: "Windows 10（10.0.19045）", mode: "system", warn: true },
@@ -1166,7 +1203,7 @@ function musicSync(state) {
 }
 function musicStatus(state, i) {
   const ms = state.music, mi = musicInst(ms, i.name), b = ms.broadcast;
-  const supported = MUSIC_CORES.includes(i.core);
+  const [supported, supportWhy] = musicSupport(i.core, i.mc);
   const vt = state.tunnels.filter(t => t.purpose === "voice" && t.boundInstance === i.name)
     .map(t => ({ id: t.id, name: t.name, provider: t.provider, running: t.running, autoStart: t.autoStart, publicAddr: t.publicAddr || undefined, lastError: t.lastError || undefined }));
   const addr = (vt.find(t => t.publicAddr) || {}).publicAddr || "";
@@ -1185,9 +1222,9 @@ function musicStatus(state, i) {
       warning: b.mode === "system" ? "整机录音：游戏声音、语音聊天也会一起播出去" : undefined, input: "float32 2 声道 48000Hz" };
   }
   return {
-    inst: i.name, supported, reason: supported ? undefined : "音乐共享要用 Simple Voice Chat 和桥接模组，只支持 NeoForge、Forge 服",
-    note: i.core === "mohist" ? "Mohist 上还没测过音乐共享" : undefined, serverStatus: i.status,
-    svc: mi.svc ? { installed: true, file: `voicechat-forge-${mi.svcVersion}.jar`, version: mi.svcVersion, loader: "forge" } : { installed: false },
+    inst: i.name, supported, reason: supported ? undefined : supportWhy,
+    note: supported && i.core === "mohist" ? "Mohist 上还没测过音乐共享" : undefined, serverStatus: i.status,
+    svc: sfSvcView(i, mi),
     bridge: { installed: !!mi.bridge, file: mi.bridge ? `minedeck-voicebridge${mi.bridge === "javafml" ? "-javafml" : ""}-0.2.0.jar` : undefined, variant: mi.bridge || undefined,
       current: !!mi.bridge, version: "0.2.0", config: mi.bridge ? { enabled: true, port: 24470, exclude: mi.exclude, selftest: false, bypassGroupIsolation: false } : undefined,
       loaded: i.status === "running" && mi.bridge && !mi.restart.includes("桥接模组") ? true : undefined },
@@ -1258,14 +1295,14 @@ async function musicHandler(state, req, res, p, m, seg) {
   const i = state.instances.find(x => x.name === name);
   if (!i) return err(res, 404, "服务器「" + name + "」不存在");
   const mi = musicInst(ms, name);
-  const supported = MUSIC_CORES.includes(i.core);
+  const [supported, supportWhy] = musicSupport(i.core, i.mc);
   const b = await readBody(req);
   if (!sub && m === "GET") return ok(res, musicStatus(state, i));
   if (sub === "start" && m === "POST") {
     if (!ms.local) return err(res, 403, MUSIC_LOCAL_START);
     if (!["process", "system"].includes(b.mode)) return err(res, 400, "参数 mode 只能是 process、system 之一");
     if (ms.broadcast) return err(res, 409, ms.broadcast.inst === name ? `已经在给「${name}」广播了` : `正在给「${ms.broadcast.inst}」广播：同一时间只能有一个广播，先停掉它`);
-    if (!supported) return err(res, 400, "音乐共享要用 Simple Voice Chat 和桥接模组，只支持 NeoForge、Forge 服");
+    if (!supported) return err(res, 400, supportWhy);
     if (i.status !== "running") return err(res, 400, "服务器没在运行：先开服，等它启动完成再开始广播");
     if (!mi.bridge) return err(res, 400, "还没装桥接模组：先在检查清单里安装，然后重启服务器");
     if (mi.restart.includes("Simple Voice Chat")) return err(res, 400, "Simple Voice Chat 装好以后还没重启服务器：重启后才能广播");
@@ -1296,7 +1333,7 @@ async function musicHandler(state, req, res, p, m, seg) {
     return ok(res, "ok");
   }
   if (sub === "install" && m === "POST") {
-    if (!supported) return err(res, 400, "音乐共享要用 Simple Voice Chat 和桥接模组，只支持 NeoForge、Forge 服");
+    if (!supported) return err(res, 400, supportWhy);
     if (!mi.svc) return err(res, 400, "先装 Simple Voice Chat：桥接模组声明了必须有它，没有的话服务器会起不来");
     const v = b.variant || "main", running = i.status !== "stopped";
     if (running && mi.bridge && mi.bridge !== v) return err(res, 409, "服务器运行中不能替换已经装着的桥接模组（文件被服务器占用）：先停服再安装");
@@ -1307,13 +1344,16 @@ async function musicHandler(state, req, res, p, m, seg) {
     return ok(res, { installed: true, file: `minedeck-voicebridge${v === "javafml" ? "-javafml" : ""}-0.2.0.jar`, variant: v, current: true, version: "0.2.0", removed, restart: running && !noop });
   }
   if (sub === "svc" && m === "POST") { // 同 music.svc.install：从 Modrinth 装 SVC（这里是假的，不联网）；svcFail 模拟下载失败
-    if (!supported) return err(res, 400, "音乐共享要用 Simple Voice Chat 和桥接模组，只支持 NeoForge、Forge 服");
-    if (mi.svc) return err(res, 400, `mods 里已经有 Simple Voice Chat ${mi.svcVersion}（voicechat-forge-${mi.svcVersion}.jar），不用再装`);
+    // 装 SVC 不看音乐共享的门槛：同 musicshare.PreviewSVC 只看 SVCCapable（Fabric、Paper 系也装得了），不满足回它给的原因
+    const [svcCap, svcWhy] = sfCapable(i);
+    if (!svcCap) return err(res, 400, svcWhy);
+    if (mi.svc) { const had = sfSvcView(i, mi); return err(res, 400, `${had.place} 里已经有 Simple Voice Chat ${had.version}（${had.file}），不用再装`); }
     if (mi.svcFail) return err(res, 502, mi.svcFail);
-    const loader = i.core === "neoforge" ? "neoforge" : "forge", running = i.status !== "stopped";
-    mi.svc = true; mi.svcVersion = `${i.mc}-2.6.27`;
+    const running = i.status !== "stopped";
+    mi.svc = true; mi.svcVersion = sfSvcVersion(i);
     if (running && !mi.restart.includes("Simple Voice Chat")) mi.restart.push("Simple Voice Chat");
-    return ok(res, { file: `voicechat-${loader}-${mi.svcVersion}.jar`, version: mi.svcVersion, name: `${loader}-${mi.svcVersion}`, restart: running });
+    const { file, place, version, loader } = sfSvcView(i, mi);
+    return ok(res, { file, place, version, name: `${loader}-${version}`, restart: running });
   }
   if (sub === "voicehost" && m === "PUT") {
     const st = musicStatus(state, i);
@@ -3457,6 +3497,8 @@ async function serverPackHandler(state, req, res, p, m) {
   if (act === "trust" && m === "POST") {
     const b = await readBody(req);
     if (!s) return err(res, 404, "这次转换已经过期或被放弃了，请重新选择整合包");
+    // 同真后端 TrustServerPackHosts，在查 hosts 之前先看会话：还没 ready（比如正在重新分析），或来源是游戏文件夹（没有压缩包可重新下载，同 SourcePath 为空），都没有需要信任的站点
+    if (s.state !== "ready" || s.source === "folder") return err(res, 400, "这次转换没有需要信任的站点");
     const hosts = Array.isArray(b.hosts) ? b.hosts : [];
     if (!hosts.length) return err(res, 400, "请选择要信任的站点");
     const known = spView(state, s).pendingHosts;
@@ -3513,6 +3555,8 @@ async function serverPackHandler(state, req, res, p, m) {
     if (!dest) return err(res, 400, "缺少参数 destDir");
     // 同真后端的 filepath.IsAbs：盘符后面要跟斜杠（"C:" 是盘符相对路径，不算），或者 \\服务器\共享
     if (!/^(?:[A-Za-z]:[\\/]|\\\\)/.test(raw)) return err(res, 400, "保存文件夹要写完整路径，或者点「浏览…」选");
+    // 同真后端接着 os.Stat：\\ 开头的只写了服务器名、没写到共享名（\\server、\\server\）时 IsAbs 虽然过、Stat 必定失败，回「文件夹不存在」；\\server\share 及更深的照旧能存
+    if (/^\\\\/.test(raw) && !/^\\\\[^\\/]+[\\/][^\\/]/.test(raw)) return err(res, 400, "指定的保存文件夹不存在");
     const name = b.form === "folder" ? s.build.fileName.replace(/\.zip$/, "") : s.build.fileName;
     const path = `${dest}\\${name}`;
     if (tb.sp.saved.includes(path.toLowerCase())) return err(res, 409, `文件夹里已经有 ${name}，换个文件夹或先挪走它`); // 同真后端：不覆盖
@@ -4951,6 +4995,11 @@ function handler(state, ui, portOf) {
       if (p === "/api/login" && m === "POST") {
         const b = await readBody(req);
         const nowIso = new Date().toISOString();
+        // 同真后端 errPasswordLoginOff：Linux 无界面版仅限本机访问（没接反代）、或者没设密码时，密码登录直接回 403
+        if (state.headless && configuredListenModeOf(state) === "local" && !(state.trustedProxies || []).length) {
+          return err(res, 403, "当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址");
+        }
+        if (state.headless && !state.lanPassword) return err(res, 403, "尚未设置访问密码，请在服务器终端执行 sudo minedeck passwd 设置");
         if (b.password !== state.lanPassword) {
           state.authAudit = [{ id: ++state.auditSeq, event: "login_failed", ts: nowIso, ip: "192.168.1.42", device: "浏览器设备", detail: "访问密码校验未通过" }, ...(state.authAudit || [])];
           return err(res, 401, "密码错误", undefined, state.headless ? { headless: true } : undefined);
@@ -5844,10 +5893,7 @@ function handler(state, ui, portOf) {
             if (/^Z:/i.test(dest)) return err(res, 400, `上一级文件夹「${dest.slice(0, dest.lastIndexOf("\\")) || dest}」不在。MineDeck 只新建最后一级，请检查路径有没有打错，或者点「浏览…」选一个已有的文件夹`);
             if (missing) { (state.madeDirs || (state.madeDirs = [])).push(dest); state.lastTransferMkdir = dest; }
           } else if (missing) return err(res, 400, "导出文件夹不可用（找不到这个文件夹）: " + dest);
-          if (remoteCache) {
-            delete b.dest;
-            delete b.mkdir;
-          }
+          // 记界面发来的原始请求体：远程管理员时 dest、mkdir 照样记下来（后端不用它们，见上面 remoteCache 那段处理），用例据此核对界面到底发了什么
           state.lastTransferExport = { inst: name, ...b };
           state.taskList = (state.taskList || []).filter(x => x.id !== "task-transfer-out");
           if (remoteCache) {
@@ -6875,7 +6921,7 @@ function stage4InitState(state, ui) {
   state.stage4 = {
     active: false,
     hasWindow: true,
-    saveAsPath: null, // null = 默认路径，"" = 取消，string = 指定保存路径
+    saveAsPath: null, // null = 默认路径，"" = 取消，"busy" = 上一个系统对话框还开着（409），string = 指定保存路径
     failTunnelMove: false,
     warnOldPlatformKept: false,
     failModUpdate: false,
@@ -7637,6 +7683,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     s4.lastSaveAs = { inst: name, file };
     if (linuxHost || s4.hasWindow === false) { ok(res, { saved: false, fallback: true }); return true; } // Linux 本机（经 SSH 转发）也改走浏览器下载
     if (s4.saveAsPath === "") { ok(res, { saved: false, cancelled: true }); return true; }
+    if (s4.saveAsPath === "busy") { err(res, 409, HOST_DLG_BUSY); return true; }
     ok(res, { saved: true, path: s4.saveAsPath || `D:\\Downloads\\${name}-${file}` });
     return true;
   }
@@ -7979,10 +8026,6 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   if (sub === "music" && !seg[5] && m === "GET") {
     musicSync(state);
     const v = musicStatus(state, i);
-    if (i.core === "forge" && /^1\.(1[0-8]|8|7)\./.test(i.mc || "")) {
-      v.supported = false;
-      v.reason = `音乐共享仅支持 1.19.4 及以上版本（当前为 Forge ${i.mc}）`;
-    }
     if (s4.musicVoicePort && name in s4.musicVoicePort) {
       v.voice = { ...(v.voice || {}), found: true, port: s4.musicVoicePort[name] };
     }
@@ -8960,6 +9003,15 @@ function sfCapable(i) {
   return [false, "这种核心暂不支持一键安装 Simple Voice Chat"];
 }
 const sfPlugin = i => ["paper", "leaves", "purpur", "folia"].includes(i.core);
+// 一键装上的版本：Paper 系的是 Bukkit 插件，版本号里不带 MC 版本
+const sfSvcVersion = i => (sfPlugin(i) ? "2.6.27" : `${i.mc}-2.6.27`);
+// 同 musicshare.SVCInfo：装没装、装在哪一层（mods 或 plugins）、文件名、从文件里认出来的加载器
+function sfSvcView(i, mi) {
+  const place = sfPlugin(i) ? "plugins" : "mods";
+  if (!mi.svc) return { installed: false, place };
+  const loader = sfPlugin(i) ? "bukkit" : SF_LOADER[i.core] || "forge";
+  return { installed: true, file: `voicechat-${loader}-${mi.svcVersion}.jar`, version: mi.svcVersion, loader, place };
+}
 // 绑定的游戏隧道（运行中的优先）、跟着它的语音隧道（只认同一家的；没有游戏隧道时第一条算数）、别家的语音隧道（同 catalog.voiceTunnelsOf）
 const sfProv = t => (t.provider === "sakura" ? "natfrp" : t.provider);
 function sfTunnels(state, name) {
@@ -9002,8 +9054,7 @@ function sfBlock(state, i, local, game, voice) {
 function sfVoiceView(state, i, req) {
   const mi = musicInst(state.music, i.name), s4 = state.stage4 || {};
   const [capable, why] = sfCapable(i);
-  const plugin = sfPlugin(i), place = plugin ? "plugins" : "mods";
-  const path = plugin ? "plugins/voicechat/voicechat-server.properties" : "config/voicechat/voicechat-server.properties";
+  const path = sfPlugin(i) ? "plugins/voicechat/voicechat-server.properties" : "config/voicechat/voicechat-server.properties";
   let found = !!mi.voiceFound, port = mi.voicePort || 24454;
   if (s4.musicVoicePort && i.name in s4.musicVoicePort) { found = true; port = s4.musicVoicePort[i.name]; }
   const ms = musicStatus(state, i);
@@ -9013,13 +9064,12 @@ function sfVoiceView(state, i, req) {
   const canManage = auth.canManage;
   const v = {
     capable, ...(why ? { why } : {}), ...(SF_LOADER[i.core] ? { loader: SF_LOADER[i.core] } : {}), mc: i.mc,
-    svc: mi.svc ? { installed: true, file: plugin ? `voicechat-bukkit-${mi.svcVersion}.jar` : `voicechat-${SF_LOADER[i.core] || "forge"}-${mi.svcVersion}.jar`,
-      version: mi.svcVersion, loader: plugin ? "bukkit" : (SF_LOADER[i.core] === "neoforge" ? "neoforge" : SF_LOADER[i.core] || "forge"), place } : { installed: false, place },
+    svc: sfSvcView(i, mi),
     config: { found, port, voiceHost: mi.voiceHost || "", path },
     port: found ? (port === -1 ? sfPort(i) : port) : 24454, portFrom: found ? "config" : "default",
     ask: sfState(state).ask[i.name] || "",
-    // 同后端 musicshare.Voice：Linux 上不开放音乐共享；装没装桥接模组另算，核心支持就照实报（Linux 上也报）
-    music: MUSIC_CORES.includes(i.core) && state.platform !== "linux", bridge: MUSIC_CORES.includes(i.core) && !!mi.bridge,
+    // 同后端 musicshare.Voice：Linux 上不开放音乐共享；装没装桥接模组另算，核心和版本支持才照实报（Linux 上也报）
+    music: musicSupport(i.core, i.mc)[0] && state.platform !== "linux", bridge: musicSupport(i.core, i.mc)[0] && !!mi.bridge,
     remote: ms.remote, local, canManage,
   };
   if (game) {
@@ -9064,7 +9114,7 @@ function sfApply(state, i, key, x, t) {
   const mi = musicInst(state.music, i.name);
   if (key === "svc") {
     if (mi.svc) { t.log.push("已经装着 Simple Voice Chat，跳过"); return; }
-    mi.svc = true; mi.svcVersion = sfPlugin(i) ? "2.6.27" : `${i.mc}-2.6.27`;
+    mi.svc = true; mi.svcVersion = sfSvcVersion(i);
     t.log.push(`已从 Modrinth 安装 Simple Voice Chat ${mi.svcVersion}（${sfPlugin(i) ? "plugins" : "mods"}）`);
     return;
   }
@@ -9179,8 +9229,8 @@ async function startflowHandler(state, req, res, p, m, seg) {
 // （config.lanFilesRead / lanFilesWrite，PUT /api/files/lan 改，仅本机）；局域网看不到 .minedeck、config/minedeck，转发密钥只能整份换；
 // 任务占着（files.busy）时写接口回 400；新起的名字过 Windows 的规矩、同一层只差大小写算重名；落点同名的加「 (2)」；最近删除留 10 次。
 // 复制、压缩、解压是后台任务（task-files-N，kind "files"）：每查一次往前走一步，第二次查完成；files.hold 为 true 时停在半路。
-// /__mock/state 的 files：{ reset: true 回到初始, lanRead, lanWrite, busy: { 服务器名: "还原备份" }（空串清掉）, hold, failNext: "copy" | "zip" | "unzip",
-//   listMax: 一层最多列几项（默认 10000，测「仅列出前 N 项」用）, uploadLimit: 单次上传上限（字节，默认 4 GB，测超限用）, saveAs: "fallback" | "cancel" | 路径（本机另存为的结果，默认存进下载文件夹）,
+// /__mock/state 的 files：{ reset: true 回到初始, lanRead, lanWrite, busy: { 服务器名: "还原备份" }（空串清掉）, hold, failNext: "copy" | "zip" | "unzip", failWhy: 那一次的报错原句（不给是磁盘满了那句）,
+//   listMax: 一层最多列几项（默认 10000，测「仅列出前 N 项」用）, uploadLimit: 单次上传上限（字节，默认 4 GB，测超限用）, saveAs: "fallback" | "cancel" | "busy"（上一个系统对话框还开着，409） | 路径（本机另存为的结果，默认存进下载文件夹）,
 //   tree: { 服务器名: [节点…] } 整棵换掉（节点 { n, d?, s?, t?, c?, text?, link?, zipOf? }，t 是毫秒）, text: { 服务器名: { 相对路径: 内容 } } 改文本 }；
 // 响应里的 files.last 是最近一次写请求 { op, inst, body }，files.downloads 是下载记录 { inst, paths, lan }，files.uploads 是收到的上传 { inst, path, mode, names }
 const FM_LIST_MAX = 10000;
@@ -9289,7 +9339,7 @@ function fmDefaultTree(i) {
 }
 
 function newFilesState() {
-  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, saveAs: "", seq: 0, trashSeq: 0,
+  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", failWhy: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, saveAs: "", seq: 0, trashSeq: 0,
     last: null, downloads: [], uploads: [] };
 }
 function filesMockState(state, b) {
@@ -9300,6 +9350,7 @@ function filesMockState(state, b) {
   if (b.busy) for (const [n, why] of Object.entries(b.busy)) { if (why) f.busy[n] = String(why); else delete f.busy[n]; }
   if ("hold" in b) f.hold = !!b.hold;
   if ("failNext" in b) f.failNext = String(b.failNext || "");
+  if ("failWhy" in b) f.failWhy = String(b.failWhy || "");
   if ("listMax" in b) f.listMax = Math.max(1, +b.listMax || FM_LIST_MAX);
   if ("saveAs" in b) f.saveAs = String(b.saveAs || "");
   if ("uploadLimit" in b) f.uploadLimit = Math.max(1, +b.uploadLimit || FM_UPLOAD_LIMIT);
@@ -9448,7 +9499,7 @@ function fmTaskPoll(state, t) {
   f.stage++;
   if (f.stage === 1) { Object.assign(t, { label: t.title, done: Math.round(t.total / 2) }); return; }
   if (f.fail) {
-    Object.assign(t, { ended: true, canCancel: false, error: "磁盘空间不足，已停止；临时文件已清理", label: "", steps: t.steps.map(s => ({ ...s, status: "error" })) });
+    Object.assign(t, { ended: true, canCancel: false, error: state.files.failWhy || "磁盘空间不足，已停止；临时文件已清理", label: "", steps: t.steps.map(s => ({ ...s, status: "error" })) });
     return;
   }
   const result = f.apply();
@@ -9854,6 +9905,7 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     f.last = { op: "saveas", inst: i.name, body: b };
     if (f.saveAs === "fallback") return ok(res, { saved: false, fallback: true }), true;
     if (f.saveAs === "cancel") return ok(res, { saved: false, cancelled: true }), true;
+    if (f.saveAs === "busy") return err(res, 409, HOST_DLG_BUSY), true;
     return ok(res, { saved: true, path: f.saveAs || `D:\\Downloads\\${i.name}-${String(paths[0] || "").split("/").pop()}` }), true;
   }
   // 最近删除

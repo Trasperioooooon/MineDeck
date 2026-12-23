@@ -64,7 +64,7 @@ module.exports = {
   },
 
   "定时任务：拨开以后另一台抢先开了（保存时后端 400）：报错带后端原因，草稿留着": async t => {
-    t.allowErrors = true; // 保存回 400，浏览器控制台记一条加载失败
+    t.allowStatus(400); // 保存回 400，浏览器控制台记一条加载失败，只放过这一条
     const page = await t.open(tasksUrl("生存服 · 朋友"));
     await page.waitForSelector(".tk .k-sbar");
     const sw = page.getByRole("switch", { name: "随 MineDeck 启动" });
@@ -94,7 +94,7 @@ module.exports = {
     await t.until(async () => ((await lbl2.getAttribute("data-tip")) || "").endsWith("当前没有服务器随 MineDeck 启动"), "一台都没有时的说法");
 
     // 仿真后端照真后端：局域网带着 autoStart 整次 403
-    t.allowErrors = true; // 下面那个 403，浏览器控制台记一条加载失败
+    t.allowStatus(403); // 下面那个 403，浏览器控制台记一条加载失败，只放过这一条
     await t.state({ local: false });
     const r = await page2.evaluate(() => fetch("/api/config", { method: "PUT", headers: { "X-Token": "mock", "Content-Type": "application/json" }, body: JSON.stringify({ autoStart: true }) }).then(x => x.json().then(j => [x.status, j.error])));
     t.eq(JSON.stringify(r), JSON.stringify([403, "开机自动启动仅支持在本机修改"]), "局域网 403");

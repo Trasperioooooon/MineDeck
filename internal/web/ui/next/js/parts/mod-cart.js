@@ -13,10 +13,10 @@ import { emptyState, errorState } from "../kit/states.js";
 import { removeRow, swapBatch } from "../kit/swap.js";
 import { setTip } from "../kit/tip.js";
 import { toastErr } from "../kit/toast.js";
+import { nounOfCore } from "./inst-util.js";
 
 export const styles = ["parts/mod-cart.css"];
 
-const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
 const PAGE_SIZE = 20;
 const CAP = 100;
 const sharedHitMeta = new Map(); // projectId -> { client_side, server_side, description, icon_url }
@@ -48,10 +48,6 @@ const PLUGIN_CATS = [
   ["worldgen", "世界生成"],
   ["library", "前置库"],
 ];
-
-function nounOf(core) {
-  return PLUGIN_CORES.has(String(core || "").toLowerCase()) ? "插件" : "模组";
-}
 
 /** 下载量：152925564 →「1.5 亿」。 */
 export function fmtDownloads(n) {
@@ -218,7 +214,7 @@ export function createModCart(opts = {}) {
   }
 
   function noun() {
-    return mode === "toolbox" ? "模组" : nounOf(st.core);
+    return mode === "toolbox" ? "模组" : nounOfCore(st.core);
   }
 
   function catsOf() {

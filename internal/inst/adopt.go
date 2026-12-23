@@ -496,6 +496,54 @@ func (m *Manager) validateAdopt(req *AdoptReq) (*AdoptScan, error) {
 	return sc, nil
 }
 
+// adoptMetaWait 接管时向官方问「这个版本要哪个 Java」最多等多久。网通时三四秒；网很差时各个源挨个重试要几分钟，这段时间界面停在
+// 第一步，到点就改用服务端自己写的、本地清单推的。是变量：测试里改短。
+var adoptMetaWait = 20 * time.Second
+
+// adoptJavaMajor 接管（在原位置、复制一份两条路共用）的第一步：这台服务器用哪个大版本的 Java。
+// known 是官方清单里有没有这个版本：有才能按版本选 Java、判断要不要加 log4shell 缓解；本地清单认得就不联网（见 mcsrc.KnownVersion）。
+func adoptJavaMajor(ctx context.Context, t *tasks.Task, req AdoptReq, sc *AdoptScan) (major int, known bool, err error) {
+	kind := mcsrc.KindOf(req.Core)
+	if kind != mcsrc.KindProxy {
+		if known, err = mcsrc.KnownVersion(ctx, req.MC); err != nil {
+			t.Logf("没拿到 Minecraft 版本清单（%v），按版本自动判断的事先跳过", err)
+		}
+	}
+	if req.JavaMajor != 0 {
+		t.Logf("按你选的用 Java %d", req.JavaMajor)
+		return req.JavaMajor, known, nil
+	}
+	if kind == mcsrc.KindProxy {
+		major, err = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf)
+		return major, false, err
+	}
+	if known {
+		mctx, cancel := context.WithTimeout(ctx, adoptMetaWait)
+		meta, err := mcsrc.GetVersionMeta(mctx, req.MC)
+		cancel()
+		if err == nil {
+			t.Logf("MC %s 需要 Java %d（来自官方元数据）", req.MC, meta.JavaMajor)
+			return meta.JavaMajor, known, nil
+		}
+		t.Logf("没拿到 MC %s 的官方元数据（%v）", req.MC, err)
+	}
+	for _, c := range sc.Targets {
+		if sameLaunchTarget(c.Target, req.LaunchTarget) && c.MC == req.MC && c.JavaMajor > 0 {
+			t.Logf("服务端自己写明需要 Java %d", c.JavaMajor)
+			major = c.JavaMajor
+		}
+	}
+	if major == 0 {
+		if major = javaFromCachedManifest(req.MC); major > 0 {
+			t.Logf("按本地的版本清单，MC %s 使用 Java %d", req.MC, major)
+		}
+	}
+	if major < 8 { // 哪条路都没定下来
+		return 0, known, fmt.Errorf("没法按版本「%s」自动选 Java（官方清单里没有这个版本，或者现在连不上网）。请返回上一步，在「Java」里手动选一个版本再试", req.MC)
+	}
+	return major, known, nil
+}
+
 func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc *AdoptScan) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
@@ -506,42 +554,9 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 	t.StartStep(0)
 	t.Logf("服务器文件夹：%s", dir)
 	t.Logf("启动方式：%s", strings.TrimPrefix(strings.TrimPrefix(req.LaunchTarget, "jar:"), "args:"))
-	known := false // 官方清单里有这个版本：有才能按版本选 Java、判断要不要加 log4shell 缓解
-	if kind != mcsrc.KindProxy {
-		var err error
-		if known, err = mcsrc.KnownVersion(ctx, req.MC); err != nil {
-			t.Logf("没拿到 Minecraft 版本清单（%v），按版本自动判断的事先跳过", err)
-		}
-	}
-	major := req.JavaMajor
-	switch {
-	case major != 0:
-		t.Logf("按你选的用 Java %d", major)
-	case kind == mcsrc.KindProxy:
-		var err error
-		if major, err = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf); err != nil {
-			return err
-		}
-	default:
-		if known {
-			if meta, err := mcsrc.GetVersionMeta(ctx, req.MC); err == nil {
-				major = meta.JavaMajor
-				t.Logf("MC %s 需要 Java %d（来自官方元数据）", req.MC, major)
-			} else {
-				t.Logf("没拿到 MC %s 的官方元数据（%v）", req.MC, err)
-			}
-		}
-		if major == 0 {
-			for _, c := range sc.Targets {
-				if sameLaunchTarget(c.Target, req.LaunchTarget) && c.MC == req.MC && c.JavaMajor > 0 {
-					major = c.JavaMajor
-					t.Logf("服务端自己写明需要 Java %d", major)
-				}
-			}
-		}
-	}
-	if major < 8 { // 哪条路都没定下来
-		return fmt.Errorf("没法按版本「%s」自动选 Java（官方清单里没有这个版本，或者现在连不上网）。请返回上一步，在「Java」里手动选一个版本再试", req.MC)
+	major, known, err := adoptJavaMajor(ctx, t, req, sc)
+	if err != nil {
+		return err
 	}
 
 	// ---- 步骤 1：准备 Java（指定的 > 本机已装 > 便携 > 下载） ----
@@ -553,7 +568,7 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 		}
 	} else {
 		var err error
-		if javaPath, err = java.Resolve(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major))); err != nil {
+		if javaPath, err = resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch); err != nil {
 			return err
 		}
 	}

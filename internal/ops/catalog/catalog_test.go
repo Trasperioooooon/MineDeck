@@ -127,7 +127,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 	// 故障案例：AI 只能写原因和解决办法；看报告、确认修好、提交、撤回、删除只许人来
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "case.list", "case.report", "case.resolve", "case.hide", "case.submit", "case.withdraw", "case.delete", "feedback.list", "feedback.save")
 	want[ops.Write] = append(want[ops.Write], "modcart.clear", "modcart.install")
-	// 人从自己电脑上添加、移除 jar：文件是人给的，仅人工（不限本机，同整合包上传 instance.import）
+	// 人从自己电脑上添加、移除 jar：文件是人给的，仅人工（不限本机）
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "modcart.local.add", "modcart.local.remove")
 	// 草稿清单记下是给哪台新服务器挑的：只有向导在人点了「创建」以后记，AI 记了能把详情页的提示挂到任意服务器上（A31）
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "modcart.draft.target")
@@ -184,7 +184,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 		"account.overview,account.tunnel.create,account.tunnel.delete,account.tunnel.import,account.tunnels,"+ // 穿透平台账户
 		"ai.assistant.set,ai.models.list,ai.prices.refresh,ai.prices.set,ai.profile.save,ai.profile.use,ai.profile.remove,ai.quota.set,ai.test,"+
 		"gameai.set,gameai.whitelist,"+ // 第四阶段：授权名单和命令模板只能在本机改（§3.3）
-		"host.openpath,host.pickdir,instance.adopt,instance.adopt.scan,instance.creating.discard,instance.creating.list,instance.import.pending,instance.import.pending.resolve,instance.opendir,java.add,java.remove"+
+		"host.openpath,host.pickdir,instance.adopt,instance.adopt.scan,instance.creating.discard,instance.creating.list,instance.import,instance.import.pending,instance.import.pending.resolve,instance.opendir,java.add,java.remove"+
 		",music.sources,music.start,music.system.confirm"+ // 第五阶段
 		",toolbox.serverpack.import,toolbox.serverpack.save,toolbox.serverpack.trust"+
 		",world.import.scanpath", ",") // 地图导入：读本机文件夹

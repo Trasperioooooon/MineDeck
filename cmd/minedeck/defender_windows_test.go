@@ -1249,6 +1249,46 @@ func TestWriteDefenderRecordDetectsFailure(t *testing.T) {
 	}
 }
 
+// 首次引导的排除项那一页：加入做成了就算走过（加好以后直接关窗口也一样），以后撤销不会让它再出来。
+// 没做成、撤销都不动它；升级上来的老用户没有这一项，也不补写。
+func TestDefenderAddMarksAskDone(t *testing.T) {
+	useTempBase(t)
+	setAsk := func(v string) {
+		t.Helper()
+		if _, err := app.UpdateConfig(func(c *app.Config) error { c.DefenderAsk = v; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := app.GetConfig().DefenderAsk
+	t.Cleanup(func() { setAsk(old) })
+	var code uint32
+	runElevated = func(uintptr, string, string) (uint32, error) { return code, nil }
+	step := func(name, action, kind, want string) {
+		t.Helper()
+		if r := runDefenderAction(action, nil, 0); r.Kind != kind {
+			t.Fatalf("%s：%+v", name, r)
+		}
+		if got := app.GetConfig().DefenderAsk; got != want {
+			t.Errorf("%s：defenderAsk 是 %q，应为 %q", name, got, want)
+		}
+	}
+
+	setAsk(app.DefenderAskPending)
+	code = psExitNoService
+	step("没加成", defenderAdd, dfUnavailable, app.DefenderAskPending)
+	code = 0
+	step("加成了", defenderAdd, dfOK, app.DefenderAskDone)
+	if b, err := os.ReadFile(app.ConfigFile()); err != nil || !strings.Contains(string(b), `"defenderAsk": "done"`) {
+		t.Errorf("应写进 config.json：%v：%s", err, b)
+	}
+	step("再撤销", defenderRemove, dfOK, app.DefenderAskDone)
+
+	setAsk("")
+	step("老用户加入", defenderAdd, dfOK, "")
+	setAsk(app.DefenderAskPending)
+	step("还没走时撤销", defenderRemove, dfOK, app.DefenderAskPending)
+}
+
 // waitExitCode：进程结束了取退出码；超时按 errDefenderTimeout；不是「结束了」的一律按出错。
 func TestWaitExitCode(t *testing.T) {
 	cmd := exec.Command("cmd", "/c", "exit 7")

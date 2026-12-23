@@ -66,10 +66,16 @@ type CreateReq struct {
 	// HaveJavaMajor、HaveJavaPath 这台服务器现在用的 Java，同样只有重新安装核心填：代理端够用就接着用，不另外准备（见 reinstallProxyJava）
 	HaveJavaMajor int    `json:"-"`
 	HaveJavaPath  string `json:"-"`
+	// neoPaths 自动选 NeoForge 构建时查到的安装器地址（见 mcsrc.DefaultLoaderBuild），下安装器时直接用；nil 是还没查过
+	neoPaths map[string]string
 }
 
 // InstallerStartLog 跑官方安装器前任务日志里的那句。依赖库已由 MineDeck 先下好（见 installer_libs.go），不再说从网络下载。
 const InstallerStartLog = "运行官方安装器..."
+
+// resolveJava 准备 Java 那一步用的（本机已装的能用就用，不能用就下载）。是变量：测试里直接给测试用的 Java，不跑它的 java -version
+// （机器忙时那一下可能超过 java 包的 5 秒期限，就会当它坏了、改去联网下载）。
+var resolveJava = java.Resolve
 
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
 var createSteps = []string{"解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本"}
@@ -300,7 +306,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	// ---- 步骤 1：准备 Java（本机已装 > 便携 > 下载） ----
 	t.StartStep(1)
 	if javaPath == "" {
-		javaPath, err = java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
+		javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)), t.NetSwitch)
 		if err != nil {
 			return nil, err
 		}
@@ -321,7 +327,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 			// 没指定构建（AI 助手、MCP、直接调接口时常见）：照界面的选法取推荐的，没有推荐就取最新的；不然安装器的文件名拼不出来。
 			// 查构建列表算「下载核心」这一步：查不到时报在这一步上，不把已经做完的「准备 Java」标成失败。
 			t.StartStep(2)
-			b, rec, err := mcsrc.DefaultLoaderBuild(ctx, req.Core, req.MC)
+			b, rec, neoPaths, err := mcsrc.DefaultLoaderBuild(ctx, req.Core, req.MC)
 			if err != nil {
 				return nil, err
 			}
@@ -330,7 +336,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 			} else {
 				t.Logf("没有指定构建，这个版本也没有推荐的，用最新的 %s", b)
 			}
-			req.Build = b
+			req.Build, req.neoPaths = b, neoPaths
 		} else if req.Core == mcsrc.CoreForge && !req.CoreOnly {
 			// 整合包清单里的 Forge 版本通常不带分支后缀（1.7.10 的 10.13.4.1614）：记进 instance.json 的用官方的完整写法，
 			// 和构建列表里的一致。重新安装核心（CoreOnly）不改记录，照原来记的装；下载地址那边两种写法都认
@@ -431,6 +437,11 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 		art, err := mcsrc.GenericArtifact(ctx, req.Core, req.MC, req.Build)
 		if err != nil {
 			return nil, err
+		}
+		if art.Build != req.Build {
+			// 没指定构建时下的是当时最新的：记下实际是哪个，不记的话以后没法按原样重新安装（见 ReinstallBlock）
+			t.Logf("没有指定构建，用最新的 %s", art.Build)
+			inst.Build = art.Build
 		}
 		if err := fetchToInstance(ctx, t, art, string(req.Core), dir, "server.jar"); err != nil {
 			return nil, err
@@ -681,9 +692,12 @@ func fetchInstaller(ctx context.Context, t *tasks.Task, req CreateReq, dir strin
 	case mcsrc.CoreForge:
 		art, cacheKey = mcsrc.ForgeInstallerArtifact(ctx, req.MC, req.Build), "forge"
 	case mcsrc.CoreNeoForge:
-		_, paths, err := mcsrc.NeoBuilds(ctx, req.MC)
-		if err != nil {
-			return "", err
+		paths := req.neoPaths
+		if paths == nil {
+			var err error
+			if _, paths, err = mcsrc.NeoBuilds(ctx, req.MC); err != nil {
+				return "", err
+			}
 		}
 		art, cacheKey = mcsrc.NeoInstallerArtifact(ctx, req.Build, paths[req.Build]), "neoforge"
 	default:
@@ -994,10 +1008,12 @@ func locateLaunchTargetForOS(dir string, core mcsrc.Core, ctx context.Context, m
 	root := os.DirFS(dir)
 	primary, fallback := preferredArgsFiles(goos)
 	// 现代 Forge / NeoForge：@参数文件（Windows 只认 win_args.txt；非 Windows 按版本目录挑 unix_args.txt，缺失时回退 win_args.txt，汇总后再按构建号挑）
-	for _, baseDir := range []string{
-		"libraries/net/minecraftforge/forge/*",
-		"libraries/net/neoforged/neoforge/*",
-	} {
+	// 当前核心的先找：以前装过另一种加载器的服务器，那一种的文件夹还留在旁边，不能先拿它们比
+	baseDirs := []string{forgeArgsRoot + "*", neoArgsRoot + "*"}
+	if core == mcsrc.CoreNeoForge {
+		slices.Reverse(baseDirs)
+	}
+	for _, baseDir := range baseDirs {
 		primaryMatches, err := fs.Glob(root, baseDir+"/"+primary)
 		if err != nil {
 			return "", err
@@ -1141,7 +1157,12 @@ func log4jPlanCached(mc string) (noLookups bool, xml string, ok bool) {
 
 // applyLog4jMitigation 依据 Mojang 官方公告为老版本添加 log4shell 缓解。
 // 官方清单里没有这个版本时和以前一样，按 1.12 ~ 1.16.5 加（接管、导入、交接包都先确认清单里有才调它）。
+// 先看本地清单，分得出版本先后就不联网（各版本的先后不会变，见 mcsrc.NewerOrEqualCached）；分不出才去问官方的。
 func applyLog4jMitigation(ctx context.Context, t *tasks.Task, i *Instance) error {
+	if noLookups, xml, ok := log4jPlanCached(i.MC); ok {
+		addLog4jFlags(ctx, t, i, noLookups, xml)
+		return nil
+	}
 	known, err := mcsrc.KnownVersion(ctx, i.MC)
 	if err != nil {
 		return err

@@ -19,6 +19,7 @@ import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import * as defender from "../../parts/defender.js";
+import { tunnelAddr } from "../../parts/inst-util.js";
 import { createNetPanel, styles as netPanelStyles } from "../../parts/net-panel.js";
 import { createVoiceSteps, failWhat, runVoiceSetup, STEP_DOING, styles as voiceStyles, voiceErrEl } from "../../parts/voice-setup.js";
 
@@ -929,8 +930,7 @@ export async function mount(ctx, shell) {
     refs.dotEl.className = `nt-dot ${st.cls}`;
     refs.stTxtEl.textContent = st.text;
 
-    // 这次没连上就报错了：上次的地址连不进来，不给人复制。刚建好、正在连的照旧显示，地址是平台已经分好的
-    const addr = t.running && !t.online && t.lastError ? "" : t.publicAddr || "";
+    const addr = tunnelAddr(t);
     refs.addrValEl.className = "nt-addr-val" + (isVoice ? " is-sm" : "") + (addr ? "" : " is-empty");
     refs.addrValEl.textContent = addr || emptyAddr;
     if (refs.addrSig !== addr) {

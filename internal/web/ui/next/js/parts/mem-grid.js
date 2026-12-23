@@ -9,6 +9,7 @@ import { env } from "../core/env.js";
 import { icon } from "../lib/icons.js";
 import { createStepper } from "../kit/stepper.js";
 import { PRESS_MS, PRESS_MOVE, hideTip, setTip } from "../kit/tip.js";
+import { MOD_CORES } from "./inst-util.js";
 
 export const styles = ["parts/mem-grid.css"];
 
@@ -182,7 +183,7 @@ export function createMemGrid(opts = {}) {
     const rec = customRecTip
       || (proxy
         ? "建议 1 GB；代理端仅负责转发，内存占用低"
-        : (kind === "mod" || ["forge", "neoforge", "fabric", "mohist", "banner"].includes(kind))
+        : (kind === "mod" || MOD_CORES.has(kind))
           ? "建议 4 GB 及以上"
           : "小型服务器建议 2～4 GB");
     if (mem.unloaded) {

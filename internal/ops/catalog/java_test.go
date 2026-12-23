@@ -79,7 +79,8 @@ func TestJavaSetReusesRunningDownload(t *testing.T) {
 	release := make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	old := ensureJava
-	ensureJava = func(ctx context.Context, _ int, _ func(string, ...any), _ dl.Progress) (string, error) {
+	ensureJava = func(ctx context.Context, _ int, _ func(string, ...any), _ dl.Progress, onSwitch java.SwitchFunc) (string, error) {
+		onSwitch("https://slow.example/a.zip", "fast.example") // 下载中换了线路
 		select {
 		case <-release:
 			return exe, nil
@@ -111,6 +112,16 @@ func TestJavaSetReusesRunningDownload(t *testing.T) {
 	}
 	if other := save("创造服"); other == first {
 		t.Fatal("别的服务器要同一个版本应有自己的任务")
+	}
+	// 下载中换了线路：任务快照里带着，任务页那条提示就靠它
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		sw := mgr.Tasks.Get(first).Snapshot().NetSwitch
+		if sw != nil && sw.From == "slow.example" && sw.Host == "fast.example" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("任务快照里应有换线路的提示：%+v", sw)
+		}
 	}
 	unblock()
 	waitJavaTasks(t, mgr)

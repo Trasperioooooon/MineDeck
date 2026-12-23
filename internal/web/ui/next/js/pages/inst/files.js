@@ -26,6 +26,7 @@ import { removeRow, swapBatch, swapItems } from "../../kit/swap.js";
 import { setTip, showTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { saveAsErr } from "../../parts/inst-util.js";
 import { createTextEditor } from "./text-editor.js";
 
 // 编辑区的样子（.px-*）在设置页那份样式表里，和「代理配置」共用
@@ -1497,7 +1498,7 @@ export function mount(ctx, shell) {
       res = await ctx.api.post(`${API}/save-as`, { paths: rels });
     } catch (e) {
       if (isLeft(e)) throw e;
-      toastErr("无法另存为", e);
+      toastErr("无法另存为", saveAsErr(e));
       return;
     }
     if (res && res.fallback) {

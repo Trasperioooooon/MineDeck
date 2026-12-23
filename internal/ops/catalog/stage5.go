@@ -193,6 +193,7 @@ func (c *cat) javaStage5Ops() {
 					func() { t.StartStep(1) },
 					t.Logf,
 					t.ProgressFn(fmt.Sprintf("重新下载 Java %d", major)),
+					t.NetSwitch,
 				)
 				redlMu.Lock()
 				delete(redlRunning, major)
@@ -242,7 +243,7 @@ func (c *cat) javaStage5Ops() {
 			major := p.Major
 			go func() {
 				t.StartStep(0)
-				exePath, err := ensureJava(tctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
+				exePath, err := ensureJava(tctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch)
 				if err == nil {
 					t.StartStep(1)
 					t.Logf("正在检查 Java %d 是否可以正常启动…", major)

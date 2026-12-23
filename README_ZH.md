@@ -95,7 +95,7 @@ MineDeck 是面向 Windows 的 Minecraft: Java Edition 本地开服与服务端�
 
 ## 测试版预览
 
-[GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases) 上标记为 `Pre-release` 的 v3.5.0 测试版系列正在预览多项尚未进入正式版的新能力，包括可作为 systemd 服务部署在 Debian / Ubuntu（`amd64` / `arm64`）上并经浏览器管理的 Linux 无界面版、服务器详情页的内置文件管理，以及 Windows 窗口版的「云服务器」管理（通过网址加访问密码，或 SSH 通道直接管理远端 Linux 版 MineDeck）。上述能力仅面向测试版试用，试用前请先备份整个 MineDeck 目录。
+[GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases) 上标记为 `Pre-release` 的 v3.5.0 测试版系列正在预览多项尚未进入正式版的新能力，包括可作为 systemd 服务部署在 Debian / Ubuntu（`amd64` / `arm64`）上并经浏览器管理的 Linux 无界面版、服务器详情页的内置文件管理、Windows 窗口版的「云服务器」管理（通过网址加访问密码，或 SSH 通道直接管理远端 Linux 版 MineDeck）、适配手机浏览器的窄屏界面、重做的 AI 功能（支持多家 AI 服务商，新的 AI 设置与 AI 助手，外部 AI 工具一键添加），以及程序内的匿名故障报告与问题反馈。上述能力仅面向测试版试用，试用前请先备份整个 MineDeck 目录。
 
 ## 快速开始与安装
 
