@@ -35,20 +35,23 @@ export async function submitTask(ctx, { send, record, failTitle, onLeftFail = nu
   }
 }
 
+/** 核心大类：待装清单按它核对。原版没有插件和模组这一步，单算一类；页面里空串只表示「还没选过」，不能拿来当原版。 */
+export const draftFamilyOf = core => (core === "vanilla" ? "原版" : nounOfCore(core));
+
 /**
  * 向导里换了核心大类：草稿清单和新选的对不上才清，合得上的留着（向导开头默认是插件核心，AI 可能刚按模组核心放好清单、
- * 再引导人来这里建服）。noun 是新选的大类（「插件」「模组」），原版没有这一步，给空。
+ * 再引导人来这里建服）。family 是新选的大类（draftFamilyOf），原版和什么都对不上。
  * 没记下挑的时候是什么核心的，按 Modrinth 的类型看；有从电脑添加的文件时照旧清掉。清单读不出来就不动它。
  * current() 说这次还算不算数：人很快又换了大类时，前一次的不清，由最后选的那个说了算。
  */
-export async function clearUnfitDraft(pageApi, noun, current) {
+export async function clearUnfitDraft(pageApi, family, current) {
   if (!current()) return;
   const cart = await pageApi.get("/api/modcart");
   if (!current()) return;
   const items = cart?.items || [], local = cart?.local || [];
   if (!items.length && !local.length) return;
   const nounOf = it => (it.pickedCore ? nounOfCore(it.pickedCore) : it.kind === "plugin" ? "插件" : "模组");
-  if (noun && !local.length && items.every(it => nounOf(it) === noun)) return;
+  if (!local.length && items.every(it => nounOf(it) === family)) return;
   await pageApi.post("/api/modcart/clear", {});
 }
 

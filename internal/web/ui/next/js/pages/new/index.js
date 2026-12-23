@@ -39,7 +39,7 @@ import {
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
-import { clearUnfitDraft, handOffCart, submitTask } from "../stage3-shared/submit.js";
+import { clearUnfitDraft, draftFamilyOf, handOffCart, submitTask } from "../stage3-shared/submit.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 
 export const styles = ["pages/new.css", ...memStyles, ...cartStyles, ...netStyles];
@@ -98,7 +98,7 @@ export function mount(ctx) {
           local: Array.isArray(restored.cartSummary.local) ? restored.cartSummary.local.slice() : [],
         }
       : { count: 0, localCount: 0, total: 0, items: [], local: [] },
-    lastAddonFamily: restored?.lastAddonFamily || "",
+    lastAddonFamily: restored?.lastAddonFamily || "", // draftFamilyOf 给的；空的是还没选过
     verLoading: false,
     submitting: false,
   };
@@ -368,10 +368,10 @@ export function mount(ctx) {
     return true;
   }
 
-  function clearDraftCart(noun) {
+  function clearDraftCart(family) {
     const seq = ++cartClearSeq;
     st.cartSummary = { count: 0, localCount: 0, total: 0, items: [], local: [] };
-    const p = (cartClearPromise || Promise.resolve()).then(() => clearUnfitDraft(ctx.api, noun, () => seq === cartClearSeq))
+    const p = (cartClearPromise || Promise.resolve()).then(() => clearUnfitDraft(ctx.api, family, () => seq === cartClearSeq))
       .catch(e => { if (!isLeft(e)) { /* 忽略清理偶发异常 */ } })
       .finally(() => {
         if (cartClearPromise === p) cartClearPromise = null;
@@ -390,20 +390,15 @@ export function mount(ctx) {
       core: st.core,
       mc: st.mc,
       onChange: info => {
-        const prevFamily = st.lastAddonFamily;
-        const nextFamily = info.core === "vanilla" ? "" : nounOfCore(info.core);
+        const family = draftFamilyOf(info.core);
         st.core = info.core;
         st.mc = info.mc;
         st.verLoading = !!info.loading;
         if (!st.nameTouched) st.name = defaultServerName();
         if (!st.memTouched) st.xmxMb = defaultMemForCore();
-        if (prevFamily && prevFamily !== nextFamily) {
-          // 切换插件系与模组系，或切回原版时清理对不上的草稿待装清单
-          clearDraftCart(nextFamily);
-        } else if (prevFamily !== nextFamily) {
-          cartClearSeq++; // 从原版换过来：还没清完的那次不算了
-        }
-        st.lastAddonFamily = nextFamily;
+        // 换了大类（插件、模组、原版）：清掉草稿待装清单里对不上的。刚打开时的第一次不算换，不去动清单
+        if (st.lastAddonFamily && st.lastAddonFamily !== family) clearDraftCart(family);
+        st.lastAddonFamily = family;
         syncNav();
       },
       onPickNext: info => {
