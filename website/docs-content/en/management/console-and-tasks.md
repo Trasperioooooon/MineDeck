@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Console", "Logs", "GBK", "UTF-8", "Tab Completion", "Background Tasks", "Audit Log", "logs/ops", "Open Folder"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -21,7 +21,7 @@ Opening any server defaults to the **「控制台」** (Console) tab—your cent
 - **Header shortcuts and error banners**:
   - Displays the server's LAN **Connect Address** (**连接地址**) in the header (click to copy; use **「···」** to switch across multiple NIC IPs).
   - The **「打开目录」** (Open Folder) dropdown (local desktop only) opens the instance root or jumps straight into `mods`, `plugins`, `world`, `logs`, or `crash-reports` in File Explorer.
-  - When a server fails to launch or crashes, a diagnostic banner appears at the top of the console with a **「让 AI 分析」** (Ask AI to Analyze) shortcut—see the [Console Error Banner Index](../troubleshooting/error-banner-index.md).
+  - When a server fails to launch or crashes, a diagnostic banner appears at the top of the console with a **「让 AI 分析」** (Ask AI to Analyze) shortcut—see the [Console Error Banner Index](../troubleshooting/error-banner-index.md). Once the server is fixed, you can share an anonymized crash report from here; past records are under **「···」→「故障记录…」** (Crash Records). See [Submit a Crash Report or Feedback](../troubleshooting/diagnostics-and-feedback.md#in-app-report).
 
 ## Graceful Shutdown, Restart Guard, and Port Checks {#safe-stop}
 

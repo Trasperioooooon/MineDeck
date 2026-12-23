@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["报错横幅", "控制台", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "端口被占", "缺少前置模组", "Java 版本不对", "JVM 参数不被支持"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -112,7 +112,7 @@ draft: false
 
 ## 11. 卡死被看门狗关掉 {#watchdog}
 
-- **原文线索**：`A single server tick took ... seconds (should be max 0.05)`、`Considering it to be crashed, server will forcibly shutdown`
+- **原文线索**：`A single server tick took ... seconds (should be max 0.05)`、`Considering it to be crashed, server will forcibly shutdown`；Paper、Spigot 为 `The server has stopped responding!`
 - **原因**：服务端主线程单个游戏刻卡住超过了看门狗上限（默认 `60000` 毫秒）。
 - **怎么办**：
   - 查看崩溃报告 `crash-reports/` 里 `Server thread` 堆栈定位卡住主线程的模组并更新或停用。
