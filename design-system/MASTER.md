@@ -500,9 +500,11 @@
 | `--term-cmd-hov` | `--term-cmd` 32% 混进 `--term-bg` | 终端发送键悬停底色 |
 | `--term-err-bg` | `--term-err` 13% 混进 `--term-bg` | 终端内报错横幅底色 |
 | `--term-warn-bg` | `--term-warn` 13% 混进 `--term-bg` | 终端内提醒横幅底色 |
+| `--term-ok-bg` | `--term-cmd` 13% 混进 `--term-bg` | 终端内「已恢复运行」横幅底色 |
 | `--term-pre-bg` | 黑 32% 混进 `--term-bg` | 终端内报错证据代码块底色 |
 | `--term-err-ring` | 内描边 `--term-err` 26% | 终端内报错横幅内描边 |
 | `--term-warn-ring` | 内描边 `--term-warn` 26% | 终端内提醒横幅内描边 |
+| `--term-ok-ring` | 内描边 `--term-cmd` 26% | 终端内「已恢复运行」横幅内描边 |
 | `--term-focus` | 内描边 1.5px `--term-cmd` 55% | 终端命令行聚焦内描边 |
 | `--term-thumb` | `--term-fg` 34% | 终端内细滚动条滑块 |
 | `--term-thumb-hov` | `--term-fg` 55% | 终端内细滚动条滑块悬停与拖拽 |

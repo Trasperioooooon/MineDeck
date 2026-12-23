@@ -55,8 +55,11 @@ func Init() {
 }
 
 // forwarded 哪些事件推给 Webhook。云服务器的连接状态（cloud.*）是本机窗口内部用的，
-// 带着台号和证书指纹，不往用户配置的地址推（2026-12-19）。
-func forwarded(typ string) bool { return !strings.HasPrefix(typ, "cloud.") }
+// 带着台号和证书指纹，不往用户配置的地址推（2026-12-19）。启动完成（instance.ready）是程序内部用的，
+// 同样不推：用户那头的脚本只认得 API.md 里列的几种。
+func forwarded(typ string) bool {
+	return !strings.HasPrefix(typ, "cloud.") && typ != "instance.ready"
+}
 
 func post(rawURL string, body []byte) bool {
 	client := dl.Client

@@ -79,6 +79,13 @@ jobs:
       # 云服务器中转口手里有远端会话，并发出错不容易发现；作者的 Windows 机器上没有 C 编译器跑不了 -race，放在这里跑
       - name: go test -race（云服务器中转口）
         run: go test -race ./internal/cloudrelay/... ./internal/cloudconn/... ./internal/cloudssh/... -count=1
+      # 故障案例由事件、计时和界面请求同时改，同样放在这里带 -race 跑
+      - name: go test -race（故障案例）
+        run: go test -race ./internal/cases/... -count=1
+      # 官网上接收故障报告的程序是单独的模块（依赖 SQLite，不进主程序），上面的 ./... 管不到
+      - name: 官网接收程序
+        working-directory: services/casebox
+        run: go vet ./... && go test ./... -count=1
 
   # 检查内置伙伴与音乐语音桥接模组 jar 与源码是否一致（需在 Linux 上跑 gradle / javac，不改动上面 windows / macos 两个任务）。
   embedded-jars:

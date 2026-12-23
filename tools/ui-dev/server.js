@@ -436,6 +436,7 @@ function newState(ui) {
   stage4InitState(state, ui);
   stage5InitState(state, ui);
   stage6InitState(state, ui);
+  casesInitState(state);
   return state;
 }
 
@@ -4792,6 +4793,7 @@ function handler(state, ui, portOf) {
       if (b.stage4) stage4MockState(state, b.stage4);
       if (b.stage5) stage5MockState(state, b.stage5);
       if (b.stage6) stage6MockState(state, b.stage6);
+      if (b.cases) casesMockState(state, b.cases);
       if (b.startflow) startflowMockState(state, b.startflow); // #47、#48
       if (b.status) for (const [n, st] of Object.entries(b.status)) { const i = state.instances.find(x => x.name === n); if (i) { i.status = st; i.uptimeSec = st === "stopped" ? 0 : st === "starting" ? 9 : Math.max(i.uptimeSec, 7980); i.onlineCount = st === "running" ? (i.onlineCount || 3) : 0; delete i.startStep; if (st === "running" || st === "starting") i.lastStartedAt = new Date().toISOString(); } }
       return ok(res, state);
@@ -5041,6 +5043,7 @@ function handler(state, ui, portOf) {
       if (await stage4Handler(state, req, res, p, m, seg, u)) return;
       if (await stage5Handler(state, req, res, p, m, seg, u)) return;
       if (await stage6Handler(state, req, res, p, m, seg, u)) return;
+      if (await casesHandler(state, req, res, p, m, u)) return;
       if (p === "/api/app") {
         const baseDir = state.base || "D:\\MineDeck";
         const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + (baseDir.startsWith("/") ? "/" : "\\"); // Linux 的数据目录（/var/lib/minedeck）用 /，同后端 filepath.Join
@@ -8444,6 +8447,98 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
   return false;
 }
 // ==================== 阶段 5 结束 ====================
+
+// ==================== 故障记录（internal/cases，接口见 API.md「故障记录」） ====================
+// /__mock/state 的 cases：{ list: { 服务器名: [记录] }, submitFail: { code, msg, unsure }, delay: 毫秒, delayOn: "只慢这一种，如 withdraw", names: ["会被隐去的名字"] }。
+// 记录可以只写要紧的几项，其余补默认。报告照 internal/cases/report.go 的样子拼；提交过的记在 state.cases.sent。
+const CASE_LOG = "[14:02:11] [main/ERROR]: Missing or unsupported mandatory dependencies:\n\tMod ID: 'flywheel', Requested by: 'create', Expected range: '[0.6.11,0.6.12)', Actual version: '[MISSING]'\n[MineDeck] 服务器进程已退出（exit status 1）";
+function casesInitState(state) { state.cases = { list: {}, submitFail: null, delay: 0, names: [], sent: [], calls: [], bugs: [] }; }
+function casesMockState(state, b) {
+  const S = state.cases;
+  if (b.list) {
+    S.list = {};
+    let n = 0;
+    for (const [inst, list] of Object.entries(b.list)) {
+      S.list[inst] = list.map(c => ({ id: `c_${String(++n).padStart(12, "0")}`, inst, state: "fixed", title: "缺少前置模组", change: "新增 flywheel 0.6.11", cause: "", fix: "", opened: new Date(Date.now() - 6e5).toISOString(),
+        ...(c.state === "open" ? {} : { fixedAt: new Date().toISOString() }), submitted: false, hidden: false, confirm: false, ...c }));
+    }
+  }
+  for (const k of ["submitFail", "delay", "delayOn", "names"]) if (k in b) S[k] = b[k];
+  if (b.bugs) S.bugs = b.bugs.map((x, i) => ({ id: `c_b${String(i).padStart(11, "0")}`, problem: "", steps: "", expect: "", by: "", session: "", opened: new Date().toISOString(), submitted: false, ...x }));
+}
+const caseMask = (S, s) => (S.names || []).reduce((t, n) => t.replaceAll(n, "<玩家>"), String(s || "")).split("\n").map(x => x.trim()).filter(Boolean).join("\n");
+function caseReport(S, c, omit) {
+  const bug = "problem" in c;
+  const all = bug ? [
+    { id: "problem", title: "问题", text: c.problem, lock: true, edit: true, max: 200 }, { id: "steps", title: "复现步骤", text: c.steps, edit: true, max: 800 }, { id: "expect", title: "预期结果", text: c.expect, edit: true, max: 300 },
+    { id: "env", title: "环境", summary: "MineDeck 3.5.0 · Windows 11", text: "MineDeck：3.5.0\n系统：Windows 11" },
+  ] : [
+    { id: "problem", title: "故障", summary: c.title, text: `特征：missing-deps:create,flywheel\n规则：missing-deps（${c.title}）\n启动过程中退出，出现 2 次`, lock: true },
+    { id: "cause", title: "原因", summary: c.cause, text: c.cause, edit: true },
+    { id: "fix", title: "解决办法", summary: c.fix, text: c.fix, edit: true },
+    { id: "change", title: "改动内容", summary: c.change, text: c.change },
+    { id: "env", title: "环境", summary: "forge 47.4.0（Minecraft 1.20.1） · Java 17 · 6144 MB", text: "核心：forge 47.4.0（Minecraft 1.20.1）\nJava：17" },
+    { id: "log", title: "关键日志", summary: "3 行", text: CASE_LOG + (c.logExtra ? "\n" + c.logExtra : ""), log: true },
+    { id: "mods", title: "模组清单", summary: "2 个", text: "create 0.5.1\njei 15.3.0.4" },
+  ].map(s => ({ ...s, text: s.edit ? s.text : (S.names || []).reduce((t, n) => t.replaceAll(n, "<玩家>"), s.text) }));
+  const text = all.filter(s => s.lock || !omit.includes(s.id)).filter(s => s.text).map(s => `### ${s.title}\n\n${s.text}\n`).join("\n") + "\n<!-- minedeck.case/v1 -->\n";
+  const n = (text.match(/<玩家>/g) || []).length;
+  return { id: c.id, sections: all, masked: n ? [{ kind: "玩家名", count: n }] : [], text, digest: crypto.createHash("sha256").update(text).digest("hex") };
+}
+async function casesHandler(state, req, res, p, m, u) {
+  const S = state.cases;
+  // 反馈 MineDeck 的问题（internal/cases/feedback.go）：空着的不列、接着用；提交过的不能再改
+  if (p === "/api/feedback" && m === "GET") {
+    return ok(res, S.bugs.filter(b => b.problem || b.steps || b.expect || b.submitted).map(b => ({ id: b.id, title: b.problem.split("\n")[0] || "未填写问题", by: b.by, session: b.session, opened: b.opened, submitted: b.submitted, unsure: b.unsure }))), true;
+  }
+  const fm = p.match(/^\/api\/feedback(?:\/([^/]+))?$/);
+  if (fm && (m === "POST" || m === "PUT")) {
+    if (S.delay && S.delayOn === "feedback") await new Promise(r => setTimeout(r, S.delay));
+    const b = await readBody(req) || {};
+    S.calls.push({ m, act: "feedback", ...b });
+    let x = fm[1] ? S.bugs.find(y => y.id === fm[1] && (!y.submitted || y.unsure)) : S.bugs.find(y => !y.problem && !y.steps && !y.expect && !y.submitted);
+    if (fm[1] && !x) return err(res, 404, "没有这条故障记录"), true;
+    if (!x) S.bugs.unshift(x = { id: `c_n${String(S.bugs.length).padStart(11, "0")}`, problem: "", steps: "", expect: "", by: "", session: "", opened: new Date().toISOString(), submitted: false });
+    for (const k of ["problem", "steps", "expect"]) if (k in b) x[k] = caseMask(S, b[k]);
+    return ok(res, { id: x.id }), true;
+  }
+  const lm = p.match(/^\/api\/instances\/([^/]+)\/cases$/);
+  if (lm && m === "GET") {
+    return ok(res, (S.list[decodeURIComponent(lm[1])] || []).map(({ cause, logExtra, ...c }) => c)), true;
+  }
+  const cm = p.match(/^\/api\/cases\/([^/]+)(?:\/(report|note|resolve|hide|submit|withdraw))?$/);
+  if (!cm) return false;
+  const b = m === "GET" || m === "DELETE" ? {} : await readBody(req) || {};
+  S.calls.push({ m, act: cm[2] || "", ...b });
+  if (S.delay && (!S.delayOn || S.delayOn === cm[2])) await new Promise(r => setTimeout(r, S.delay));
+  const inst = Object.keys(S.list).find(k => S.list[k].some(c => c.id === cm[1]));
+  const c = inst ? S.list[inst].find(x => x.id === cm[1]) : S.bugs.find(x => x.id === cm[1]);
+  if (!c) return err(res, 404, "没有这条故障记录"), true;
+  switch (`${m} ${cm[2] || ""}`) {
+    case "GET report": return ok(res, caseReport(S, c, (u.searchParams.get("omit") || "").split(","))), true;
+    case "PUT note":
+      if (b.inst !== inst) return err(res, 404, "没有这条故障记录"), true;
+      for (const k of ["cause", "fix"]) if (k in b) c[k] = caseMask(S, b[k]);
+      return ok(res, null), true;
+    case "POST resolve": Object.assign(c, { state: "fixed", confirm: false, hidden: false, fixedAt: new Date().toISOString() }); return ok(res, null), true;
+    case "POST hide": c.hidden = true; return ok(res, null), true;
+    case "POST submit": {
+      if (S.submitFail && S.submitFail.unsure) c.submitted = c.unsure = true; // 送到了、回应断在路上
+      if (S.submitFail) return err(res, S.submitFail.code, S.submitFail.msg), true;
+      const r = caseReport(S, c, b.omit || []);
+      if (r.digest !== b.digest) return err(res, 409, "报告内容已变化，请重新查看"), true;
+      if (c.problem === "") return err(res, 400, "请先填写问题"), true;
+      c.submitted = true;
+      delete c.unsure;
+      S.sent.push({ id: c.id, text: r.text });
+      return ok(res, null), true;
+    }
+    case "POST withdraw": c.submitted = false; delete c.unsure; S.sent = S.sent.filter(x => x.id !== c.id); return ok(res, null), true;
+    case "DELETE ": if (inst) S.list[inst] = S.list[inst].filter(x => x !== c); else S.bugs = S.bugs.filter(x => x !== c); return ok(res, null), true;
+  }
+  return false;
+}
+// ==================== 故障记录结束 ====================
 
 // ==================== 阶段 6：AI 助手面板、工具箱 ====================
 // 这个阶段新加的接口、默认数据、测试开关都写在这一段里（并行约定第四节）。

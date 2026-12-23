@@ -20,6 +20,8 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { errSummary, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { CASES_CHANGED } from "../../parts/case-share.js";
+import { openFeedback } from "../../parts/feedback.js";
 
 const MASK = "***";
 const CHECK_MS = 1200;
@@ -275,8 +277,32 @@ export function mount(ctx) {
     ),
   );
   const aboutLw = h("div", { class: "sab-lw" }, aboutList);
+  // 反馈 MineDeck 自己的问题；键上写着还有几份草稿没提交（外部 AI 写的只有这里看得到）
+  const fbBtn = h("button", { type: "button", class: "k-btn k-btn-sm", text: "反馈问题", onclick: () => ctx.run(async () => {
+    if (fbBusy) return;
+    fbBusy = true;
+    try {
+      await openFeedback({ wait: ctx.wait });
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("无法打开反馈", e);
+    } finally {
+      fbBusy = false;
+    }
+  }) });
+  let fbBusy = false;
+  async function countDrafts() {
+    try {
+      const n = (await ctx.api.get("/api/feedback")).filter(x => !x.submitted).length;
+      fbBtn.textContent = n ? `反馈问题（${n}）` : "反馈问题";
+    } catch (e) {
+      if (isLeft(e)) throw e; // 数不出来就不写数
+    }
+  }
+  ctx.run(countDrafts);
+  ctx.on(window, CASES_CHANGED, () => ctx.run(countDrafts));
   const rightCol = h("section", { class: "sab-col sab-ab", "aria-label": "关于" },
-    h("div", { class: "sab-gt", text: "关于" }),
+    h("div", { class: "sab-gt sab-gtf" }, h("span", { text: "关于" }), fbBtn),
     aboutLw,
   );
 

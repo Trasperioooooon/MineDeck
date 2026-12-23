@@ -57,7 +57,7 @@ module.exports = {
       await page.waitForSelector(".in-ctb");
       const where = local ? "经 SSH 转发打开（本机）" : "别的设备打开";
       t.eq(await dirBtns(page), [], `Linux ${where}：控制台不出打开文件夹的键`);
-      t.eq(await menuLabels(page), ["导出交接包…", "重新安装核心…", "删除服务器…"], `Linux ${where}：「···」里不出「打开服务器文件夹」`);
+      t.eq(await menuLabels(page), ["导出交接包…", "重新安装核心…", "故障记录…", "删除服务器…"], `Linux ${where}：「···」里不出「打开服务器文件夹」`);
     }
   },
 
@@ -503,7 +503,7 @@ module.exports = {
     await page.waitForSelector(".in-head");
     await rcOpenMore(page);
     const labels = await page.$$eval("#menus .k-menu-it .k-menu-lbl", els => els.map(e => e.textContent));
-    t.eq(labels, ["打开服务器文件夹", "导出交接包…", "重新安装核心…", "删除服务器…"], "「···」第四项是「重新安装核心…」，在导出交接包下面");
+    t.eq(labels, ["打开服务器文件夹", "导出交接包…", "重新安装核心…", "故障记录…", "删除服务器…"], "「···」第四项是「重新安装核心…」，在导出交接包下面");
     t.eq(await rcItem(page), { dis: "true", tip: "需先停止服务器" }, "开着时灰着并写明原因");
     await page.click(RC_ITEM, { force: true }); // 灰着的照样能点（aria-disabled，Playwright 默认不点）
     await t.until(() => page.evaluate(() => document.querySelector(".k-tip.is-on")?.textContent === "需先停止服务器"), "开着时点了在那一项旁边弹出原因");

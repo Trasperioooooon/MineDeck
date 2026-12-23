@@ -283,9 +283,11 @@
   --term-cmd-hov: color-mix(in srgb, var(--term-cmd) 32%, var(--term-bg));
   --term-err-bg: color-mix(in srgb, var(--term-err) 13%, var(--term-bg));
   --term-warn-bg: color-mix(in srgb, var(--term-warn) 13%, var(--term-bg));
+  --term-ok-bg: color-mix(in srgb, var(--term-cmd) 13%, var(--term-bg));
   --term-pre-bg: color-mix(in srgb, #000000 32%, var(--term-bg));
   --term-err-ring: inset 0 0 0 1px color-mix(in srgb, var(--term-err) 26%, transparent);
   --term-warn-ring: inset 0 0 0 1px color-mix(in srgb, var(--term-warn) 26%, transparent);
+  --term-ok-ring: inset 0 0 0 1px color-mix(in srgb, var(--term-cmd) 26%, transparent);
   --term-focus: inset 0 0 0 1.5px color-mix(in srgb, var(--term-cmd) 55%, transparent);
   --term-thumb: color-mix(in srgb, var(--term-fg) 34%, transparent);
   --term-thumb-hov: color-mix(in srgb, var(--term-fg) 55%, transparent);

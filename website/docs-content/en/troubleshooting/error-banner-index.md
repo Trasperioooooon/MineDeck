@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["Error Banner", "Console", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "Port Busy", "Missing Dependencies", "Wrong Java", "JVM Option"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -112,7 +112,7 @@ When a server fails to boot, crashes, or kicks a friend over mismatched mods, th
 
 ## 11. Frozen / Watchdog Shutdown {#watchdog}
 
-- **Clue**: `A single server tick took ... seconds (should be max 0.05)`, `Considering it to be crashed, server will forcibly shutdown`
+- **Clue**: `A single server tick took ... seconds (should be max 0.05)`, `Considering it to be crashed, server will forcibly shutdown`; on Paper and Spigot, `The server has stopped responding!`
 - **Cause**: A single server tick exceeded the watchdog timeout (default `60000` ms).
 - **Fix**:
   - Check the `Server thread` stack inside `crash-reports/` to locate the lagging mod and update or disable it.

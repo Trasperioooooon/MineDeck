@@ -14,6 +14,7 @@ import (
 
 	"minedeck/internal/ai"
 	"minedeck/internal/app"
+	"minedeck/internal/cases"
 	"minedeck/internal/chatai"
 	"minedeck/internal/cloudconn"
 	"minedeck/internal/companion"
@@ -51,6 +52,8 @@ type Env struct {
 	// ModCart 自选模组的购物车；nil 时按程序目录建一个（存在 <程序目录>/data/modcart/，用真的 Modrinth）。测试换成假的 Modrinth。
 	ModCart *modcart.Service
 
+	// Cases 故障案例；nil 时建一个（有 Mgr 时）
+	Cases *cases.Service
 	// World 地图导入；nil 时建一个（有 Mgr 时），建好就先处理上次没走完的换地图记录（见 worldimport.RecoverAll）。
 	World *worldimport.Service
 
@@ -112,9 +115,16 @@ func New(env Env) *ops.Registry {
 			}
 		})
 	}
-	if env.Mgr != nil { // 开服前：音乐共享写好桥接模组的配置和 voice_host，AI 伙伴补好伙伴模组的端口和令牌
+	if env.Cases == nil && env.Mgr != nil {
+		env.Cases = NewCases(env.Mgr, env.Tun, NewRedactor(env.Token, env.AI))
+	}
+	if env.Mgr != nil { // 开服前：故障案例比对停服期间改过的配置，音乐共享写好桥接模组的配置和 voice_host，AI 伙伴补好伙伴模组的端口和令牌
 		music, comp := env.Music, env.Companion
+		cs := env.Cases
 		env.Mgr.SetStartHook(func(name string) {
+			if cs != nil {
+				cs.BeforeStart(name)
+			}
 			if music != nil {
 				music.BeforeStart(name)
 			}
@@ -159,6 +169,7 @@ func New(env Env) *ops.Registry {
 	c.logOps()
 	c.aiOps()
 	c.troubleshootOps()
+	c.caseOps() // 故障案例
 	c.fileOps()
 	c.filesMgrOps() // 详情页「文件」（文件管理，2026-12-16）
 	c.cloudOps()    // 云服务器列表和网址连接

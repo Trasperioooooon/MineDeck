@@ -22,7 +22,7 @@ type Level int
 
 const (
 	Read      Level = iota + 1 // R 读：不改任何东西
-	Stage                      // S 暂存：只增减待装项目，直接执行并记录，不安装或清空
+	Stage                      // S 暂存：增减待装项目、写本机的故障记录和反馈草稿，直接执行并记录，不改动服务器
 	Write                      // W 写：可撤销或影响小
 	Danger                     // D 危险：影响在线玩家，或很难撤销
 	HumanOnly                  // H 仅人工：AI 永远不能调用
@@ -232,6 +232,7 @@ type Registry struct {
 	order     []string
 	proposals map[string]*Proposal
 	resolved  []func(Resolution)
+	executed  []func(op *Op, inst string, args json.RawMessage, res any)
 	now       func() time.Time
 }
 
@@ -474,8 +475,25 @@ func (r *Registry) exec(ctx context.Context, c Caller, op *Op, level Level, args
 			logArgs = op.PrepareLog(args, res, err)
 		}
 		r.record(c, op.Name, level, logArgs, "", proposal, approvedBy, err, time.Since(start))
+		if err == nil {
+			r.mu.Lock()
+			fns := slices.Clone(r.executed)
+			r.mu.Unlock()
+			inst, rest := splitArgs(logArgs)
+			for _, fn := range fns {
+				fn(op, inst, rest, res)
+			}
+		}
 	}
 	return res, err
+}
+
+// OnExec 登记写操作执行成功以后的回调，参数同操作记录（已脱敏）。只读和免记的操作不回调；
+// 只返回后台任务编号的操作（编号在结果 res 里），此时任务还没做完。在执行操作的那个调用里同步执行。
+func (r *Registry) OnExec(fn func(op *Op, inst string, args json.RawMessage, res any)) {
+	r.mu.Lock()
+	r.executed = append(r.executed, fn)
+	r.mu.Unlock()
 }
 
 // Record 记下一条没有经过 Do 的操作（定时任务、崩溃自动重启这类程序自己发起的事），格式和 Do 写的一样。

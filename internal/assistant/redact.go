@@ -21,6 +21,7 @@ type Redactor struct {
 	User     string          // 当前用户名：只在读文件时把占位符换回去，不参与正文替换（正文里路径中的用户名靠 Home 和 userPathRe、homePathRe）
 	Computer string          // 计算机名
 	IPs      []string        // 本机各网卡的地址
+	SkipIPs  bool            // 不管 IP 地址：公开故障报告时由 internal/cases 换，它分得清地址和「10.4.9.61」这种版本号
 	Secrets  func() []string // 已知的密钥（MineDeck 令牌、AI 和 CurseForge 的 Key 等），原样出现就换成 ***
 }
 
@@ -70,6 +71,30 @@ func (r *Redactor) Text(s string) string {
 	return r.text(s, r.secrets())
 }
 
+func (r *Redactor) maskIPs(s string) string {
+	s = ipv4Re.ReplaceAllStringFunc(s, func(ip string) string {
+		if r.privateIP(ip) {
+			return phIP
+		}
+		return ip
+	})
+	if strings.Count(s, ":") >= 2 {
+		s = ipv6Re.ReplaceAllStringFunc(s, func(cand string) string {
+			if r.privateIP(cand) {
+				return phIP
+			}
+			return cand
+		})
+	}
+	return s
+}
+
+// Snapshot 同 Text，但密钥只在这时取一次：要处理很多段小文字时用。
+func (r *Redactor) Snapshot() func(string) string {
+	secrets := r.secrets()
+	return func(s string) string { return r.text(s, secrets) }
+}
+
 // secrets 取一次已知的密钥（Secrets 每次都要读 secrets.json、解密：处理一整个 JSON 时只取一次）。
 func (r *Redactor) secrets() []string {
 	if r == nil || r.Secrets == nil {
@@ -109,19 +134,8 @@ func (r *Redactor) text(s string, secrets []string) string {
 	if len(r.Computer) >= 4 {
 		s = replaceFold(s, r.Computer, phComputer)
 	}
-	s = ipv4Re.ReplaceAllStringFunc(s, func(ip string) string {
-		if r.privateIP(ip) {
-			return phIP
-		}
-		return ip
-	})
-	if strings.Count(s, ":") >= 2 {
-		s = ipv6Re.ReplaceAllStringFunc(s, func(cand string) string {
-			if r.privateIP(cand) {
-				return phIP
-			}
-			return cand
-		})
+	if !r.SkipIPs {
+		s = r.maskIPs(s)
 	}
 	for _, re := range keyRes {
 		s = re.ReplaceAllString(s, "***")

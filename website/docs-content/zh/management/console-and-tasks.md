@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["控制台", "日志", "GBK", "UTF-8", "Tab 补全", "后台任务", "操作记录", "logs/ops", "打开目录"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -21,7 +21,7 @@ draft: false
 - **页头快捷入口与报错横幅**：
   - 页头直接展示这台服务器的局域网 **连接地址**（点击复制；通过 **「···」** 可在多网卡 IP 间切换）。
   - **「打开目录」** 下拉入口（仅本机可用）可以直接在 Windows 资源管理器打开实例根目录，或直达 `mods`、`plugins`、`world`、`logs` 与 `crash-reports`。
-  - 如果服务器没能启动或崩溃退出，控制台顶部会出现中文 **报错横幅**，自动识别常见故障并可点击 **「让 AI 分析」**，详见 [控制台报错横幅索引](../troubleshooting/error-banner-index.md)。
+  - 如果服务器没能启动或崩溃退出，控制台顶部会出现中文 **报错横幅**，自动识别常见故障并可点击 **「让 AI 分析」**，详见 [控制台报错横幅索引](../troubleshooting/error-banner-index.md)。修好以后，这里会提示可以分享匿名的故障报告，以前的记录在 **「···」→「故障记录…」** 里，详见 [提交故障报告或反馈问题](../troubleshooting/diagnostics-and-feedback.md#in-app-report)。
 
 ## 安全停服、重启与端口提示 {#safe-stop}
 

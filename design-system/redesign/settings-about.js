@@ -346,7 +346,7 @@
       + `<div class="sab-grp" role="group" aria-label="通知与集成"><div class="sab-gt">通知与集成</div>${hookHTML()}</div>`
       + `<button type="button" class="sab-btn dgr sab-quit" data-sab="quit" title="${quitTip}"><i data-ic="power"></i>退出 MineDeck</button>`
       + `</section>`
-      + `<section class="sab-col sab-ab" aria-label="关于"><div class="sab-gt">关于</div><div class="sab-lw"><div class="list">`
+      + `<section class="sab-col sab-ab" aria-label="关于"><div class="sab-gt sab-gtf">关于<button type="button" class="sab-btn" onclick="CASE.report(true)"><i data-ic="pencil"></i>反馈问题</button></div><div class="sab-lw"><div class="list">`
       + item("内网穿透基于 <b>OpenFrp OPENAPI</b> 接入", "https://www.openfrp.net")
       + item(`界面字体：Geist、Geist Mono（© The Geist Project Authors）与 Noto Sans SC（© Adobe），均为 SIL Open Font License 1.1，子集随程序内嵌，许可原文见 `
         + `<a class="sab-tx" href="../../internal/web/ui/fonts/OFL-Geist.txt" target="_blank">OFL-Geist.txt</a>、<a class="sab-tx" href="../../internal/web/ui/fonts/OFL-NotoSansSC.txt" target="_blank">OFL-NotoSansSC.txt</a>。`)
