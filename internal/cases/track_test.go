@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -636,9 +637,12 @@ func TestSubmitUnsure(t *testing.T) {
 // 提交还没回来时撤回、再提交、删除都不做：交错着来会把凭证弄丢，官网上的那份再也撤不回。
 func TestSubmitBusy(t *testing.T) {
 	in, out := make(chan bool), make(chan bool)
+	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		in <- true
-		<-out
+		if n.Add(1) == 1 { // 只拦第一个：别的真发出来了，要报错而不是卡住
+			in <- true
+			<-out
+		}
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer srv.Close()
