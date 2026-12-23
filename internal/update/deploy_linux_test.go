@@ -208,22 +208,39 @@ func TestInstallScriptArchiveCopyPreventsTOCTOU(t *testing.T) {
 	})
 }
 
-func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
-	realBash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skipf("缺少 bash，跳过 install.sh DNS drop-in 测试: %v", err)
-	}
-	if _, err := exec.LookPath("tar"); err != nil {
-		t.Skipf("缺少 tar，跳过 install.sh DNS drop-in 测试: %v", err)
-	}
-	if _, err := exec.LookPath("sha256sum"); err != nil {
-		t.Skipf("缺少 sha256sum，跳过 install.sh DNS drop-in 测试: %v", err)
-	}
-	realInstall, err := exec.LookPath("install")
-	if err != nil {
-		t.Skipf("缺少 install，跳过 install.sh DNS drop-in 测试: %v", err)
-	}
+// installHarness 在临时目录里跑真的 install.sh：各安装路径由 MINEDECK_TEST_* 指过来，要 root 或 systemd 的命令换成桩。
+type installHarness struct {
+	bash            string
+	script          string
+	tmpDir          string
+	unitDir         string
+	unitPath        string
+	dropinDir       string
+	dropinPath      string
+	dataDir         string
+	publicBin       string
+	readonlyDir     string
+	readonlyProgram string
+	resolvConf      string
+	archive         string
+	archiveSum      string
+	program         []byte // 压缩包里的 minedeck
+	chownLog        string
+	runuserLog      string
+	sysLog          string
+	env             []string
+}
 
+func newInstallHarness(t *testing.T) *installHarness {
+	t.Helper()
+	tools := map[string]string{}
+	for _, name := range []string{"bash", "tar", "sha256sum", "install"} {
+		p, err := exec.LookPath(name)
+		if err != nil {
+			t.Skipf("缺少 %s，跳过 install.sh 行为测试: %v", name, err)
+		}
+		tools[name] = p
+	}
 	scriptPath, err := filepath.Abs(filepath.Join("..", "..", "deploy", "linux", "install.sh"))
 	if err != nil {
 		t.Fatal(err)
@@ -232,111 +249,107 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	validArchive := buildTarGz(t, []tarItem{
-		{name: "minedeck", body: validFakeELF("dns-dropin-test", 64), mode: 0o755},
+	program := validFakeELF("install-harness", 64)
+	archiveRaw := buildTarGz(t, []tarItem{
+		{name: "minedeck", body: program, mode: 0o755},
 		{name: "minedeck.service", body: serviceRaw, mode: 0o644},
 		{name: "install.sh", body: []byte("#!/usr/bin/env bash\n"), mode: 0o755},
 	})
-	validSum := sha256Hex(validArchive)
 
-	type harness struct {
-		tmpDir     string
-		unitDir    string
-		unitPath   string
-		dropinDir  string
-		dropinPath string
-		dataDir    string
-		publicBin  string
-		resolvConf string
-		archive    string
-		chownLog   string
-		sysLog     string
-		env        []string
+	tmpDir := t.TempDir()
+	mockBin := filepath.Join(tmpDir, "mocks")
+	systemdRunDir := filepath.Join(tmpDir, "systemd-run")
+	osRelease := filepath.Join(tmpDir, "os-release")
+	unitDir := filepath.Join(tmpDir, "systemd-units")
+	publicDir := filepath.Join(tmpDir, "bin")
+	h := &installHarness{
+		bash:        tools["bash"],
+		script:      scriptPath,
+		tmpDir:      tmpDir,
+		unitDir:     unitDir,
+		unitPath:    filepath.Join(unitDir, "minedeck.service"),
+		dropinDir:   filepath.Join(unitDir, "minedeck.service.d"),
+		dropinPath:  filepath.Join(unitDir, "minedeck.service.d", "10-dns-allow.conf"),
+		dataDir:     filepath.Join(tmpDir, "data"),
+		publicBin:   filepath.Join(publicDir, "minedeck"),
+		readonlyDir: filepath.Join(tmpDir, "lib", "minedeck"),
+		resolvConf:  filepath.Join(tmpDir, "resolv.conf"),
+		archive:     filepath.Join(tmpDir, "minedeck-linux-amd64.tar.gz"),
+		archiveSum:  sha256Hex(archiveRaw),
+		program:     program,
+		chownLog:    filepath.Join(tmpDir, "chown.log"),
+		runuserLog:  filepath.Join(tmpDir, "runuser.log"),
+		sysLog:      filepath.Join(tmpDir, "systemctl.log"),
 	}
+	h.readonlyProgram = filepath.Join(h.readonlyDir, "minedeck")
 
-	newHarness := func(t *testing.T) *harness {
-		t.Helper()
-		tmpDir := t.TempDir()
-		mockBin := filepath.Join(tmpDir, "mocks")
-		systemdRunDir := filepath.Join(tmpDir, "systemd-run")
-		unitDir := filepath.Join(tmpDir, "systemd-units")
-		dataDir := filepath.Join(tmpDir, "data")
-		publicDir := filepath.Join(tmpDir, "bin")
-		osRelease := filepath.Join(tmpDir, "os-release")
-		resolvConf := filepath.Join(tmpDir, "resolv.conf")
-		archive := filepath.Join(tmpDir, "minedeck-linux-amd64.tar.gz")
-		chownLog := filepath.Join(tmpDir, "chown.log")
-		sysLog := filepath.Join(tmpDir, "systemctl.log")
-
-		for _, dir := range []string{mockBin, systemdRunDir, unitDir, publicDir} {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := os.WriteFile(osRelease, []byte("ID=ubuntu\n"), 0o644); err != nil {
+	for _, dir := range []string{mockBin, systemdRunDir, unitDir, publicDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(archive, validArchive, 0o644); err != nil {
+	}
+	if err := os.WriteFile(osRelease, []byte("ID=ubuntu\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.archive, archiveRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	writeMock := func(name, body string) {
+		p := filepath.Join(mockBin, name)
+		if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
-
-		writeMock := func(name, body string) {
-			p := filepath.Join(mockBin, name)
-			if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-
-		dropinPath := filepath.Join(unitDir, "minedeck.service.d", "10-dns-allow.conf")
-
-		writeMock("id", "#!/usr/bin/env bash\nif [ \"${1:-}\" = \"-u\" ]; then echo 0; exit 0; fi\nexit 0\n")
-		writeMock("getent", "#!/usr/bin/env bash\nif [ \"${1:-}\" = \"passwd\" ]; then echo \"minedeck:x:999:999::"+dataDir+":/usr/sbin/nologin\"; exit 0; fi\nif [ \"${1:-}\" = \"group\" ]; then echo \"minedeck:x:999:\"; exit 0; fi\nexit 1\n")
-		writeMock("chown", "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \""+chownLog+"\"\nexit 0\n")
-		writeMock("install", "#!/usr/bin/env bash\nargs=()\nwhile [ \"$#\" -gt 0 ]; do\n  case \"$1\" in\n    -o|-g) shift 2 ;;\n    *) args+=(\"$1\"); shift ;;\n  esac\ndone\nexec \""+realInstall+"\" \"${args[@]}\"\n")
-		writeMock("runuser", "#!/usr/bin/env bash\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--\" ]; then shift; break; fi\n  shift\ndone\nexec \"$@\"\n")
-		writeMock("systemctl", "#!/usr/bin/env bash\n"+
-			"present=no\n"+
-			"if [ -f \""+dropinPath+"\" ]; then present=yes; fi\n"+
-			"printf '%s|dropin=%s\\n' \"$*\" \"$present\" >> \""+sysLog+"\"\n"+
-			"case \"${1:-}\" in\n"+
-			"  show) echo \"ActiveState=inactive\"; exit 0 ;;\n"+
-			"  list-unit-files) exit 0 ;;\n"+
-			"esac\n"+
-			"exit 0\n")
-
-		return &harness{
-			tmpDir:     tmpDir,
-			unitDir:    unitDir,
-			unitPath:   filepath.Join(unitDir, "minedeck.service"),
-			dropinDir:  filepath.Join(unitDir, "minedeck.service.d"),
-			dropinPath: dropinPath,
-			dataDir:    dataDir,
-			publicBin:  filepath.Join(publicDir, "minedeck"),
-			resolvConf: resolvConf,
-			archive:    archive,
-			chownLog:   chownLog,
-			sysLog:     sysLog,
-			env: []string{
-				"PATH=" + mockBin + ":" + os.Getenv("PATH"),
-				"MINEDECK_TEST_SYSTEMD_RUNDIR=" + systemdRunDir,
-				"MINEDECK_TEST_SYSTEMD_DIR=" + unitDir,
-				"MINEDECK_TEST_DATA_DIR=" + dataDir,
-				"MINEDECK_TEST_PUBLIC_BIN=" + filepath.Join(publicDir, "minedeck"),
-				"MINEDECK_TEST_OS_RELEASE=" + osRelease,
-				"MINEDECK_TEST_RESOLV_CONF=" + resolvConf,
-				"LC_ALL=C",
-			},
-		}
 	}
+	writeMock("id", "#!/usr/bin/env bash\nif [ \"${1:-}\" = \"-u\" ]; then echo 0; exit 0; fi\nexit 0\n")
+	writeMock("getent", "#!/usr/bin/env bash\nif [ \"${1:-}\" = \"passwd\" ]; then echo \"minedeck:x:999:999::"+h.dataDir+":/usr/sbin/nologin\"; exit 0; fi\nif [ \"${1:-}\" = \"group\" ]; then echo \"minedeck:x:999:\"; exit 0; fi\nexit 1\n")
+	writeMock("chown", "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \""+h.chownLog+"\"\nexit 0\n")
+	writeMock("install", "#!/usr/bin/env bash\nargs=()\nwhile [ \"$#\" -gt 0 ]; do\n  case \"$1\" in\n    -o|-g) shift 2 ;;\n    *) args+=(\"$1\"); shift ;;\n  esac\ndone\nexec \""+tools["install"]+"\" \"${args[@]}\"\n")
+	writeMock("runuser", "#!/usr/bin/env bash\nprintf '%s ' \"${@:1:6}\" >> \""+h.runuserLog+"\"\nprintf '\\n' >> \""+h.runuserLog+"\"\nwhile [ \"$#\" -gt 0 ]; do\n  if [ \"$1\" = \"--\" ]; then shift; break; fi\n  shift\ndone\nexec \"$@\"\n")
+	writeMock("systemctl", "#!/usr/bin/env bash\n"+
+		"present=no\n"+
+		"if [ -f \""+h.dropinPath+"\" ]; then present=yes; fi\n"+
+		"printf '%s|dropin=%s\\n' \"$*\" \"$present\" >> \""+h.sysLog+"\"\n"+
+		"case \"${1:-}\" in\n"+
+		"  show) echo \"ActiveState=inactive\"; exit 0 ;;\n"+
+		"  list-unit-files) exit 0 ;;\n"+
+		"esac\n"+
+		"exit 0\n")
 
-	runInstall := func(h *harness, extraArgs ...string) (string, error) {
-		args := append([]string{scriptPath}, extraArgs...)
-		cmd := exec.Command(realBash, args...)
-		cmd.Env = h.env
-		out, err := cmd.CombinedOutput()
-		return string(out), err
+	h.env = []string{
+		"PATH=" + mockBin + ":" + os.Getenv("PATH"),
+		"MINEDECK_TEST_SYSTEMD_RUNDIR=" + systemdRunDir,
+		"MINEDECK_TEST_SYSTEMD_DIR=" + unitDir,
+		"MINEDECK_TEST_DATA_DIR=" + h.dataDir,
+		"MINEDECK_TEST_PUBLIC_BIN=" + h.publicBin,
+		"MINEDECK_TEST_READONLY_DIR=" + h.readonlyDir,
+		"MINEDECK_TEST_OS_RELEASE=" + osRelease,
+		"MINEDECK_TEST_RESOLV_CONF=" + h.resolvConf,
+		"LC_ALL=C",
 	}
+	return h
+}
+
+func (h *installHarness) run(args ...string) (string, error) {
+	cmd := exec.Command(h.bash, append([]string{h.script}, args...)...)
+	cmd.Env = h.env
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// mustInstall 用正确的哈希装一遍压缩包，失败就结束用例。
+func (h *installHarness) mustInstall(t *testing.T, extra ...string) string {
+	t.Helper()
+	out, err := h.run(append([]string{"--archive", h.archive, "--sha256", h.archiveSum}, extra...)...)
+	if err != nil {
+		t.Fatalf("install.sh %v 应成功，实际 err=%v\n输出:\n%s", extra, err, out)
+	}
+	return out
+}
+
+func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
+	newHarness := newInstallHarness
+	runInstall := func(h *installHarness, args ...string) (string, error) { return h.run(args...) }
 
 	extractAllowLines := func(t *testing.T, content string) []string {
 		t.Helper()
@@ -355,7 +368,7 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		out, err := runInstall(h, "--archive", h.archive, "--sha256", validSum, "--readonly-bin")
+		out, err := runInstall(h, "--archive", h.archive, "--sha256", h.archiveSum, "--readonly-bin")
 		if err != nil {
 			t.Fatalf("install.sh 应成功，实际 err=%v\n输出:\n%s", err, out)
 		}
@@ -420,7 +433,7 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		out, err := runInstall(h, "--archive", h.archive, "--sha256", validSum)
+		out, err := runInstall(h, "--archive", h.archive, "--sha256", h.archiveSum)
 		if err != nil {
 			t.Fatalf("默认模式 install.sh 应成功，实际 err=%v\n输出:\n%s", err, out)
 		}
@@ -441,7 +454,7 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		out, err := runInstall(h, "--archive", h.archive, "--sha256", validSum, "--readonly-bin")
+		out, err := runInstall(h, "--archive", h.archive, "--sha256", h.archiveSum, "--readonly-bin")
 		if err != nil {
 			t.Fatalf("常规 DNS 安装应成功: %v\n%s", err, out)
 		}
@@ -459,7 +472,7 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 		if err := os.WriteFile(h.resolvConf, []byte("nameserver 169.254.169.254\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := runInstall(h, "--archive", h.archive, "--sha256", validSum, "--readonly-bin"); err != nil {
+		if out, err := runInstall(h, "--archive", h.archive, "--sha256", h.archiveSum, "--readonly-bin"); err != nil {
 			t.Fatalf("含受阻 DNS 重装失败: %v\n%s", err, out)
 		}
 		userOverride := filepath.Join(h.dropinDir, "override.conf")
@@ -471,7 +484,7 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 		if err := os.WriteFile(h.resolvConf, []byte(normalResolv), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out, err = runInstall(h, "--archive", h.archive, "--sha256", validSum, "--readonly-bin")
+		out, err = runInstall(h, "--archive", h.archive, "--sha256", h.archiveSum, "--readonly-bin")
 		if err != nil {
 			t.Fatalf("切回常规 DNS 重装失败: %v\n%s", err, out)
 		}
@@ -492,13 +505,13 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 		if err := os.WriteFile(h.resolvConf, []byte("nameserver 169.254.169.254\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := runInstall(h, "--archive", h.archive, "--sha256", validSum, "--readonly-bin"); err != nil {
+		if out, err := runInstall(h, "--archive", h.archive, "--sha256", h.archiveSum, "--readonly-bin"); err != nil {
 			t.Fatalf("再次生成 drop-in 失败: %v\n%s", err, out)
 		}
 		if err := os.WriteFile(h.resolvConf, []byte(normalResolv), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := runInstall(h, "--archive", h.archive, "--sha256", validSum, "--readonly-bin"); err != nil {
+		if out, err := runInstall(h, "--archive", h.archive, "--sha256", h.archiveSum, "--readonly-bin"); err != nil {
 			t.Fatalf("再次清理 drop-in 失败: %v\n%s", err, out)
 		}
 		if _, err := os.Stat(h.dropinDir); !os.IsNotExist(err) {
@@ -511,7 +524,7 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 		if err := os.WriteFile(h.resolvConf, []byte("nameserver 169.254.169.254\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := runInstall(h, "--archive", h.archive, "--sha256", validSum, "--readonly-bin"); err != nil {
+		if out, err := runInstall(h, "--archive", h.archive, "--sha256", h.archiveSum, "--readonly-bin"); err != nil {
 			t.Fatalf("安装失败: %v\n%s", err, out)
 		}
 		userOverride := filepath.Join(h.dropinDir, "override.conf")
@@ -544,7 +557,7 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 		if err := os.Remove(userOverride); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := runInstall(h, "--archive", h.archive, "--sha256", validSum, "--readonly-bin"); err != nil {
+		if out, err := runInstall(h, "--archive", h.archive, "--sha256", h.archiveSum, "--readonly-bin"); err != nil {
 			t.Fatalf("重装失败: %v\n%s", err, out)
 		}
 		if out, err := runInstall(h, "--uninstall"); err != nil {
@@ -578,7 +591,7 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		out, err := runInstall(h, "--archive", h.archive, "--sha256", validSum, "--readonly-bin")
+		out, err := runInstall(h, "--archive", h.archive, "--sha256", h.archiveSum, "--readonly-bin")
 		if err != nil {
 			t.Fatalf("安装失败: %v\n%s", err, out)
 		}
@@ -618,7 +631,7 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 		if err := os.Symlink(targetDir, h1.dropinDir); err != nil {
 			t.Fatal(err)
 		}
-		out, err := runInstall(h1, "--archive", h1.archive, "--sha256", validSum, "--readonly-bin")
+		out, err := runInstall(h1, "--archive", h1.archive, "--sha256", h1.archiveSum, "--readonly-bin")
 		if err == nil || !strings.Contains(out, "安全检查失败") {
 			t.Fatalf("符号链接 drop-in 目录应被拒绝，实际 err=%v\n%s", err, out)
 		}
@@ -641,7 +654,7 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 		if err := os.Symlink(victim, h2.dropinPath); err != nil {
 			t.Fatal(err)
 		}
-		out, err = runInstall(h2, "--archive", h2.archive, "--sha256", validSum, "--readonly-bin")
+		out, err = runInstall(h2, "--archive", h2.archive, "--sha256", h2.archiveSum, "--readonly-bin")
 		if err == nil || !strings.Contains(out, "安全检查失败") {
 			t.Fatalf("符号链接 drop-in 文件在安装时应被拒绝，实际 err=%v\n%s", err, out)
 		}
@@ -658,7 +671,7 @@ func TestInstallScriptResolvConfDnsDropin(t *testing.T) {
 	t.Run("missing_resolv_conf_succeeds_without_dropin", func(t *testing.T) {
 		h := newHarness(t)
 		// 不创建 h.resolvConf，确认缺失 /etc/resolv.conf 不会导致安装失败。
-		out, err := runInstall(h, "--archive", h.archive, "--sha256", validSum, "--readonly-bin")
+		out, err := runInstall(h, "--archive", h.archive, "--sha256", h.archiveSum, "--readonly-bin")
 		if err != nil {
 			t.Fatalf("缺失 resolv.conf 不应导致安装失败: %v\n%s", err, out)
 		}
