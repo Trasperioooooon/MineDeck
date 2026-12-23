@@ -275,7 +275,7 @@ module.exports = {
   "窄屏·登录框：Linux 版和 Windows 版的局域网设备第一次打开都排得下，输对密码进得去": async t => {
     for (const linux of [true, false]) {
       const page = await openNarrow(t, "#/", { token: null, viewport: linux ? PHONES[0] : SMALL,
-        state: { platform: linux ? "linux" : "windows", headless: linux, requireLogin: true } }).catch(e => { throw e; });
+        state: { platform: linux ? "linux" : "windows", headless: linux, requireLogin: true, listenMode: "lan" } }).catch(e => { throw e; }); // 局域网设备在访问，就是开着局域网
       await page.waitForSelector(".k-dlg input[type=password]");
       await page.waitForTimeout(350);
       t.eq(await audit(page, { root: ".k-dlg" }), [], "登录框");

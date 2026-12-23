@@ -24,29 +24,39 @@ const token = () => {
 // 模块一加载就做，在第一个请求之前；用 replaceState，不多一条历史；路径和 # 后面的地址不动，别的查询参数（?theme= 这类）留着，
 // 只剩它一个时不留孤零零的 ?。?token= 只收长得像本机令牌的（32 或 64 位十六进制，同后端 isValidLocalTokenHex；
 // 同根地址 ui/index.html）：别的站点引过来的乱值不存，照样从地址里拿掉；已经有令牌时不覆盖。
+// back 是拿掉 #token= 以后回到哪个地址。# 后面真带着令牌时返回 true
 const LOCAL_TOKEN_RE = /^[0-9a-f]{32}(?:[0-9a-f]{32})?$/i;
-(function takeToken() {
-  let changed = false;
+function takeToken(back = "") {
+  let changed = false, took = false;
   let nextHash = location.hash || "";
   if (nextHash.startsWith("#token=")) {
     const hp = new URLSearchParams(nextHash.slice(1));
     const ht = hp.get("token");
-    if (ht) setToken(ht);
+    if (ht) { setToken(ht); took = true; }
     const to = hp.get("to") || ""; // 根地址 index.html 存不下令牌时放在 # 后面带过来，原来要去的地址在 to 里
-    nextHash = to.startsWith("/") ? "#" + to : "#/";
+    nextHash = to.startsWith("/") ? "#" + to : back || "#/";
     changed = true;
   }
   const q = new URLSearchParams(location.search);
-  const qt = q.get("token");
-  if (qt) {
+  if (q.has("token")) { // 空的也要拿掉
+    const qt = q.get("token");
     if (LOCAL_TOKEN_RE.test(qt) && !token()) setToken(qt);
     q.delete("token");
     changed = true;
   }
-  if (!changed) return;
+  if (!changed) return false;
   const rest = String(q);
   history.replaceState(history.state, "", location.pathname + (rest ? "?" + rest : "") + (nextHash || "#/"));
-})();
+  return took;
+}
+takeToken();
+// 在同一个标签页里粘贴带令牌的地址（minedeck url 给的那种）：只有 # 后面变了，浏览器不重新载入，上面那次不会再跑，在这里接。
+// 地址换回原来那一页，再照登录成功往下走。这一段比路由先挂上，路由看到的已经是换回来的地址；让它先处理完这一次再重装页面
+addEventListener("hashchange", e => {
+  if (!takeToken(new URL(e.oldURL).hash)) return;
+  markLoggedIn();
+  setTimeout(() => hooks.newToken(), 0);
+});
 
 let csrfToken = "";
 const authMeta = {
@@ -100,16 +110,25 @@ export function syncAuthMeta(obj) {
   if ("localPort" in obj) authMeta.localPort = Number(obj.localPort) || 0;
 }
 
-const hooks = { login: () => {}, failedAfterLeave: () => {} };
+const hooks = { login: () => {}, newToken: () => {}, failedAfterLeave: () => {} };
+
+let logins = 0; // 登录成功过几次。每个请求记下发出去时是第几次，回 401 时拿来比
+
+/** 登录成功（登录框里输对了密码、从地址里拿到了令牌）以后调：这以前发出去、还没回来的请求带的是旧的登录状态，它们再回 401 说的是登录以前的事，不再弹登录框。 */
+export function markLoggedIn() {
+  logins++;
+}
 
 /**
  * main.js 交进来的回调。
- *   login()                  回了 401（局域网里没登录或会话过期），弹登录框。
+ *   login()                  回了 401（局域网里没登录或会话过期），弹登录框。登录以前发出去的不调，见 markLoggedIn。
+ *   newToken()               页面开着的时候从地址里拿到了令牌：照登录成功往下走，登录框开着就关掉。
  *   failedAfterLeave(err)    页面已经离开了、写请求（保存这类）才回来说失败：调用的地方已经拿到「已离开」，用户看不到，
  *                            要在别处报出来（右上角的报错提示）。401 不走这里，走 login。
  */
 export function configure(o = {}) {
   if (o.login) hooks.login = o.login;
+  if (o.newToken) hooks.newToken = o.newToken;
   if (o.failedAfterLeave) hooks.failedAfterLeave = o.failedAfterLeave;
 }
 
@@ -180,6 +199,7 @@ async function request(method, path, { body, headers, signal, keepalive, full } 
   if (m !== "GET" && m !== "HEAD" && csrfToken) hdr["X-CSRF-Token"] = csrfToken;
   if (body !== undefined && !form) hdr["Content-Type"] = "application/json";
   Object.assign(hdr, headers);
+  const sentAt = logins;
   let res;
   try {
     res = await fetch(path, {
@@ -193,11 +213,11 @@ async function request(method, path, { body, headers, signal, keepalive, full } 
     if (isAbort(e)) throw e;
     throw new ApiError({ raw: (e && e.message) || String(e), offline: true }); // Failed to fetch 一类：连不上 MineDeck
   }
-  return readBody(res.status, () => res.json(), full);
+  return readBody(res.status, () => res.json(), full, sentAt);
 }
 
-// 把响应体变成数据或 ApiError（fetch 和上传的 XHR 共用）。401 先认：响应体解不解得开都弹登录框
-async function readBody(status, json, full) {
+// 把响应体变成数据或 ApiError（fetch 和上传的 XHR 共用）。401 先认：响应体解不解得开都弹登录框。sentAt 是请求发出去时的 logins
+async function readBody(status, json, full, sentAt) {
   let j, bad = null;
   try { j = await json(); } catch (e) {
     if (isAbort(e)) throw e;
@@ -208,7 +228,7 @@ async function readBody(status, json, full) {
     // 认得出是 MineDeck 自己回的 401（ok: false、error 是原文）就照这一次的记，Windows 的不带、记成 false：同一个地址先连过 Linux、
     // 后来换成 Windows 主机时，Linux 那次记下的要清掉。认不出的（前面的反代自己回的）不动
     if (j && typeof j === "object" && j.ok === false && typeof j.error === "string") syncAuthMeta({ headless: j.headless === true });
-    hooks.login();
+    if (sentAt === logins) hooks.login();
     const { ok, error, hint, ...fields } = j && typeof j === "object" ? j : {};
     throw new ApiError({ raw: error || "需要登录", hint: typeof hint === "string" ? hint : "", status, fields, needLogin: true });
   }
@@ -229,6 +249,7 @@ function upload(path, form, o = {}) {
   return new Promise((resolve, reject) => {
     if (o.signal && o.signal.aborted) { reject(abortError()); return; }
     const xhr = new XMLHttpRequest();
+    const sentAt = logins;
     const onAbort = () => xhr.abort();
     const done = () => { if (o.signal) o.signal.removeEventListener("abort", onAbort); };
     const m = String(o.method || "POST").toUpperCase();
@@ -238,7 +259,7 @@ function upload(path, form, o = {}) {
     if (m !== "GET" && m !== "HEAD" && csrfToken) xhr.setRequestHeader("X-CSRF-Token", csrfToken);
     for (const [k, v] of Object.entries(o.headers || {})) xhr.setRequestHeader(k, v);
     if (o.onProgress) xhr.upload.onprogress = e => { if (e.lengthComputable) o.onProgress(e.loaded, e.total); };
-    xhr.onload = () => { done(); readBody(xhr.status, () => JSON.parse(xhr.responseText), o.full).then(resolve, reject); };
+    xhr.onload = () => { done(); readBody(xhr.status, () => JSON.parse(xhr.responseText), o.full, sentAt).then(resolve, reject); };
     xhr.onerror = () => { done(); reject(new ApiError({ raw: "Failed to fetch", offline: true })); };
     xhr.onabort = () => { done(); reject(abortError()); };
     if (o.signal) o.signal.addEventListener("abort", onAbort, { once: true });

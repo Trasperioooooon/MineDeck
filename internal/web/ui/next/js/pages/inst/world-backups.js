@@ -17,6 +17,7 @@ import { removeRow } from "../../kit/swap.js";
 import { createSwitch } from "../../kit/switch.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { saveAsErr } from "../../parts/inst-util.js";
 import { skeepN } from "./tasks.js";
 
 export const styles = ["pages/inst-world.css"];
@@ -163,7 +164,7 @@ export function mount(ctx, shell) {
       }
     } catch (e) {
       if (isLeft(e)) throw e;
-      toastErr("无法另存为备份", e);
+      toastErr("无法另存为备份", saveAsErr(e));
     }
     dlState.delete(b.file);
     render();

@@ -9,11 +9,9 @@ import { h } from "../core/dom.js";
 import * as router from "../core/router.js";
 import { confirm } from "../kit/confirm.js";
 import { toastErr } from "../kit/toast.js";
-import { coreLabel } from "./inst-util.js";
+import { HYBRID_CORES, MOD_CORES, coreLabel } from "./inst-util.js";
 
 const INSTALLER_CORES = new Set(["forge", "neoforge"]); // 要重新运行官方安装器的
-const MOD_CORES = new Set(["forge", "neoforge", "fabric", "quilt"]);
-const HYBRID_CORES = new Set(["mohist", "banner"]);
 
 let submitting = false;
 
@@ -39,8 +37,8 @@ function keptOf(inst) {
   const core = inst.core || "";
   if (inst.kind === "proxy") return "插件、配置";
   if (core === "vanilla") return "存档、配置";
-  if (MOD_CORES.has(core)) return "存档、模组、配置";
   if (HYBRID_CORES.has(core)) return "存档、插件、模组、配置";
+  if (MOD_CORES.has(core)) return "存档、模组、配置";
   return "存档、插件、配置";
 }
 

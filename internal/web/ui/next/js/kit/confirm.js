@@ -248,7 +248,7 @@ export function openModal(opts = {}) {
       const last = list[list.length - 1];
       const cur = document.activeElement;
       if (e.shiftKey) {
-        if (cur === first || !dlg.contains(cur)) {
+        if (cur === first || cur === dlg || !dlg.contains(cur)) { // 焦点在弹窗自己身上时往回走也算到头，不然会跑到弹窗外面
           e.preventDefault();
           last.focus({ preventScroll: true });
         }

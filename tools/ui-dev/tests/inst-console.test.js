@@ -448,6 +448,14 @@ module.exports = {
     await t.until(async () => (await page.textContent(".in-out")).includes(".BedrockUser joined the game"), "收到 Floodgate 玩家加入日志");
     await page.fill(".in-cin input", "op .Be");
     await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: ".BedrockUser" }).count()) === 1, "Floodgate 玩家应进入命令补全");
+
+    // 几种前缀都认：Forge 一系带记录器名，NeoForge 有的行时间带毫秒
+    for (const [who, prefix] of [["ForgeUser", "[12:02:08] [Server thread/INFO] [minecraft/MinecraftServer]"], ["NeoUser", "[12:02:08.264] [Server thread/INFO] [minecraft/MinecraftServer]"]]) {
+      await t.state({ stage4: { consolePush: { "生存服 · 朋友": `${prefix}: ${who} joined the game` } } });
+      await t.until(async () => (await page.textContent(".in-out")).includes(`${who} joined the game`), `收到 ${who} 的加入日志`);
+      await page.fill(".in-cin input", "op " + who.slice(0, 3));
+      await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: who }).count()) === 1, `${prefix} 的行也认得出玩家`);
+    }
     await t.state({
       stage4: { consolePush: { "生存服 · 朋友": "[12:02:08 INFO]: .BedrockUser lost connection: Disconnected" } },
     });
@@ -470,6 +478,88 @@ module.exports = {
     await page.focus(".in-cin input");
     await page.press(".in-cin input", "ArrowUp");
     t.eq(await page.inputValue(".in-cin input"), "say single-echo-test", "切标签回来后命令历史仍存在");
+  },
+
+  "启动中的页头：「准备 Java」打勾，「加载存档」等后端说开始了才加粗，代理端没有这一步；代理端读不到人数上限时只写在线人数，首页大卡也是": async t => {
+    const PROXY = "群组代理", VAN = "原版快照测试";
+    const steps = page => page.$eval(".in-boot-steps", el => ({
+      text: el.textContent.replace(/\s+/g, "").replace(/\d+秒$/, "N秒"),
+      bold: [...el.querySelectorAll(".is-cur")].map(b => b.textContent),
+      ck: !!el.querySelector(".in-boot-done .ico"),
+    }));
+    await t.state({ inst: { name: PROXY, status: "starting", uptimeSec: 3 } });
+    let page = await t.open(instUrl(PROXY));
+    await page.waitForSelector(".in-boot-steps");
+    t.eq(await steps(page), { text: "准备Java·就绪N秒", bold: [], ck: true }, "代理端没有存档这一步");
+
+    // 起来以后：上限读得到写「/上限」，读不到（0）只写在线人数
+    const online = () => page.$eval(".in-head .in-kv-v.is-ok", el => el.textContent.trim());
+    await t.state({ inst: { name: PROXY, status: "running", onlineCount: 2, maxPlayers: 500 } });
+    await t.until(async () => (await page.locator(".in-head .in-kv-v.is-ok").count()) === 1 && (await online()) === "2/500", "写在线人数和上限", 8000);
+    await t.state({ inst: { name: PROXY, maxPlayers: 0 } });
+    await t.until(async () => (await online()) === "2", "读不到上限时只写在线人数", 8000);
+    await t.state({ inst: { name: PROXY, onlineCount: 0 } });
+    await t.until(async () => (await online()) === "0", "没人在线写 0，不写 0/0", 8000);
+    page = await t.open("#/");
+    await page.waitForSelector(`.hm-lc[data-inst="${PROXY}"] .hm-stats-v.is-ok`);
+    t.eq((await page.textContent(`.hm-lc[data-inst="${PROXY}"] .hm-stats-v.is-ok`)).trim(), "0", "首页大卡一样");
+
+    page = await t.open(instUrl(VAN));
+    await page.waitForSelector(".in-boot-steps");
+    t.eq(await steps(page), { text: "准备Java·加载存档·就绪N秒", bold: ["加载存档"], ck: true }, "开始加载存档以后加粗");
+    await t.state({ inst: { name: VAN, startStep: "" } });
+    await t.until(async () => (await steps(page)).bold.length === 0, "还没开始加载存档时不加粗", 8000);
+    t.eq((await steps(page)).ck, true, "进了启动中，「准备 Java」就打勾");
+  },
+
+  "控制台连得慢、历史晚到：历史里早就不在线的名字不进命令补全，之后真进来的照样进": async t => {
+    const NAME = "生存服 · 朋友";
+    await t.state({
+      stage4: {
+        active: true,
+        consoleLines: { [NAME]: ["[09:00:00 INFO]: OldGhost joined the game", "[09:00:05 INFO]: Server started"] },
+        players: { [NAME]: { online: ["Steve"], whitelist: [], ops: [], banned: [] } },
+      },
+      holdReq: { method: "GET", path: `/api/instances/${NAME}/console` }, // 按住日志流：远程打开、电脑忙的时候连得慢
+    });
+    const page = await t.open(instUrl(NAME, "console"));
+    await page.waitForSelector(".in-cin input");
+    await t.until(() => (t.mock.state.heldReqs || []).length === 1, "日志流应已按住");
+    await page.waitForTimeout(500); // 比页面判断「历史放完了」的那一小段长得多
+    await t.state({ releaseHold: true });
+    await t.until(async () => (await page.textContent(".in-out")).includes("OldGhost joined the game"), "历史到了");
+    await page.fill(".in-cin input", "op St");
+    await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: "Steve" }).count()) === 1, "在线名单里的照样补全");
+    await page.fill(".in-cin input", "op Ol");
+    t.eq(await page.locator(".in-sg .in-si").allTextContents(), [], "晚到的历史不得当成新来的行、把早就离开的 OldGhost 放进补全");
+
+    await page.waitForTimeout(300); // 历史放完、过了那一小段
+    await t.state({ stage4: { consolePush: { [NAME]: "[09:10:00 INFO]: Alex joined the game" } } });
+    await t.until(async () => (await page.textContent(".in-out")).includes("Alex joined the game"), "收到新的加入日志");
+    await page.fill(".in-cin input", "op Al");
+    await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: "Alex" }).count()) === 1, "历史放完以后真进来的玩家照样进补全");
+  },
+
+  "控制台页开着时服务器在别处启动、一两秒就报错退出：两次刷新之间状态没变，报错横幅照样出来；忽略过上一次的也一样": async t => {
+    const NAME = "机械动力整合包"; // 停着
+    const crash = (title, at) => ({
+      inst: { name: NAME, lastStartedAt: at }, // 别处启动过：上次启动的时间变了，状态还是「已停止」
+      stage4: { diag: { [NAME]: { findings: [{ rule: "crash", severity: "error", title, summary: "启动到一半退出" }], crashed: true, lines: 12 } } },
+    });
+    await t.state({ stage4: { diag: { [NAME]: { findings: [], crashed: false, lines: 0 } } } });
+    const page = await t.open(instUrl(NAME, "console"));
+    await page.waitForSelector(".in-cin.is-off");
+    await page.waitForTimeout(300);
+    t.eq(await page.locator(".in-dg").count(), 0, "一开始没有报错横幅");
+
+    await t.state(crash("缺少前置模组", "2026-12-23T10:00:00+09:00"));
+    await t.until(async () => (await page.locator(".in-dgt b").allTextContents())[0] === "缺少前置模组", "下一次刷新后出报错横幅", 6000);
+
+    // 忽略这一次以后又在别处启动、又马上退出：是新的一次，照样提示
+    await page.click(".in-dgx");
+    await t.until(async () => (await page.locator(".in-dg").count()) === 0, "忽略以后横幅收起");
+    await t.state(crash("端口被占用", "2026-12-23T10:05:00+09:00"));
+    await t.until(async () => (await page.locator(".in-dgt b").allTextContents())[0] === "端口被占用", "再启动、再退出时换成这一次的结论", 6000);
   },
 
   "报错横幅「让 AI 分析」：配好 AI 时出现并弹预览确认，未配好时不显示（二.6）": async t => {
