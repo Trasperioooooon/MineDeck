@@ -594,27 +594,42 @@ func TestPortInUseFixNamesTheBoundPort(t *testing.T) {
 	}
 }
 
-// 退出状态：用户停服、强杀、在控制台打 stop 都不算崩溃；自己退出、规则又没认出原因时给一条「异常退出」。
+// 退出状态：用户停服、强杀、在控制台打停服命令都不算崩溃；自己退出、规则又没认出原因时给一条「异常退出」。
 // 只看最近一次启动之后的输出。
 func TestExitState(t *testing.T) {
 	start := StartMark + " java -jar server.jar nogui"
+	const failed = "[MineDeck] 服务器进程已退出（exit status 1）"
 	cases := []struct {
+		core    string
 		lines   []string
 		crashed bool
 	}{
-		{[]string{start, "[12:00:00] [Server thread/INFO]: Done (1.0s)!"}, false},
-		{[]string{start, "[MineDeck] 正在保存世界并停止服务器...", "[MineDeck] 服务器已正常关闭"}, false},
-		{[]string{start, "[MineDeck] 正在保存存档并停止服务器…", "[MineDeck] 服务器已正常关闭"}, false},
-		{[]string{start, "[MineDeck] 强制结束进程", "[MineDeck] 服务器进程已退出（exit status 1）"}, false},
-		{[]string{start, "> stop", "[MineDeck] 服务器已正常关闭"}, false},
-		{[]string{start, "> /STOP", "[MineDeck] 服务器已正常关闭"}, false},
-		{[]string{start, "[12:00:00] [Server thread/INFO]: [Steve: Stopping the server]", "[MineDeck] 服务器正在关闭（有人执行了 stop）", "[MineDeck] 服务器已正常关闭"}, false},
-		{[]string{start, "> stopsound @a", "[MineDeck] 服务器进程已退出（退出码 0，但没人让它停）"}, true},
-		{[]string{start, "[MineDeck] 服务器进程已退出（exit status -1）"}, true},
-		{[]string{start, "[MineDeck] 服务器进程已退出（exit status 1）", start, "[12:00:00] [Server thread/INFO]: Done (1.0s)!"}, false},
+		{"", []string{start, "[12:00:00] [Server thread/INFO]: Done (1.0s)!"}, false},
+		{"", []string{start, "[MineDeck] 正在保存世界并停止服务器...", "[MineDeck] 服务器已正常关闭"}, false},
+		{"", []string{start, "[MineDeck] 正在保存存档并停止服务器…", "[MineDeck] 服务器已正常关闭"}, false},
+		{"", []string{start, "[MineDeck] 强制结束进程", "[MineDeck] 服务器进程已退出（exit status 1）"}, false},
+		{"", []string{start, "> stop", "[MineDeck] 服务器已正常关闭"}, false},
+		{"", []string{start, "> /STOP", "[MineDeck] 服务器已正常关闭"}, false},
+		{"", []string{start, "[12:00:00] [Server thread/INFO]: [Steve: Stopping the server]", "[MineDeck] 服务器正在关闭（有人执行了 stop）", "[MineDeck] 服务器已正常关闭"}, false},
+		{"", []string{start, "> stopsound @a", "[MineDeck] 服务器进程已退出（退出码 0，但没人让它停）"}, true},
+		{"", []string{start, "[MineDeck] 服务器进程已退出（exit status -1）"}, true},
+		{"", []string{start, "[MineDeck] 服务器进程已退出（exit status 1）", start, "[12:00:00] [Server thread/INFO]: Done (1.0s)!"}, false},
+		// 换地图时停服（inst 的 StopAndWait）写的是另一句
+		{"", []string{start, "[MineDeck] 换地图：正在保存世界并停止服务器（不会强制结束）...", failed}, false},
+		// 有人要停才写「服务器已正常关闭」，前面没有认得的停服也不是崩溃
+		{"", []string{start, "[MineDeck] 服务器已正常关闭"}, false},
+		// 停服命令按核心认；用退出码不是 0 的来查，正常退出的那一行自己就说明有人要停
+		{"velocity", []string{start, "> end", failed}, false},
+		{"velocity", []string{start, "> /Shutdown", failed}, false},
+		{"velocity", []string{start, "> stop", failed}, false},
+		{"waterfall", []string{start, "> END", failed}, false},
+		{"waterfall", []string{start, "> stop", failed}, true}, // Waterfall 不认 stop，只回一句 Command not found
+		{"paper", []string{start, "> stop", failed}, false},
+		{"paper", []string{start, "> end", failed}, true},
+		{"velocity", []string{start, "> endless", failed}, true},
 	}
 	for i, c := range cases {
-		rep := Analyze(Input{Lines: c.lines})
+		rep := Analyze(Input{Core: c.core, Lines: c.lines})
 		if rep.Crashed != c.crashed {
 			t.Errorf("第 %d 个：crashed=%v", i, rep.Crashed)
 		}
