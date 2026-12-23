@@ -121,6 +121,34 @@ module.exports = {
     t.eq(unexpected, [], "除登录前的 401 外不应有别的报错");
   },
 
+  "登录前发出的请求拖到登录成功以后才回 401：不再弹一次登录框；之后会话真的失效照样弹": async t => {
+    t.allowErrors = true;
+    await t.state({
+      platform: "linux", headless: true, requireLogin: true, local: false,
+      listenMode: "lan", listenLan: true, lanActive: true, lanSet: true, lanPassword: "remote-pass-123",
+      holdReq: { method: "GET", path: "/api/instances" }, // 向导用的服务器列表是几页共用的数据，不绑在页面上，登录以后重装页面不会把它掐掉
+    });
+    const page = await t.open("#/new", { token: null });
+    const pw = '.k-dlg input[type="password"]';
+    await page.waitForSelector(pw);
+    await t.until(() => (t.mock.state.heldReqs || []).length === 1, "登录前发出的那个请求已按住");
+    await page.fill(pw, "remote-pass-123");
+    await page.click('.k-dlg [data-key="ok"]');
+    await page.waitForSelector(pw, { state: "detached" });
+    await page.waitForSelector(".pg:not([inert]) .s3-vrow.is-on"); // 登录以后重装好了
+    const late = page.waitForResponse(r => new URL(r.url()).pathname === "/api/instances" && r.status() === 401);
+    await t.state({ releaseHold: true });
+    await late;
+    await page.waitForTimeout(400);
+    t.eq(await page.locator(pw).count(), 0, "已经登录了，登录以前的请求回的 401 不该再弹登录框");
+
+    await t.state({ authSessions: [] }); // 会话过期，或者在「在线设备」里被踢掉
+    await page.click('.s3-play[data-play="mod"]'); // 要读另一个核心的版本列表
+    await page.waitForSelector(pw);
+    const unexpected = t.errors.filter(e => !e.includes("401"));
+    t.eq(unexpected, [], "除 401 外不应有别的报错");
+  },
+
   "会话登录、X-CSRF-Token 写请求、退出当前登录与拒绝 ?token= 查询参数": async t => {
     t.allowErrors = true;
     await t.state({

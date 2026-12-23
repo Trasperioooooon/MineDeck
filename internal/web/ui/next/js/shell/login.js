@@ -2,7 +2,7 @@
 // 样子照草图 commons.html 的登录框：宽 360，没有标题，栏里第一行是 48 的应用图标加「MineDeck 手机远程管理」，
 // 下面「访问密码」和输入框，输入框下一行淡字说在哪设置；只有「登录」一颗键，Esc、点遮罩都关不掉。
 
-import { getAuthMeta, setCSRFToken, setToken, syncAuthMeta } from "../core/api.js";
+import { getAuthMeta, markLoggedIn, setCSRFToken, setToken, syncAuthMeta } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
 import { createField } from "../kit/field.js";
@@ -86,6 +86,7 @@ export function openLogin({ onSuccess } = {}) {
         return false;
       }
 
+      markLoggedIn();
       const data = j && j.data && typeof j.data === "object" ? j.data : null;
       if (data) syncAuthMeta(data);
       const mode = (data && data.authMode) || (j && j.authMode) || "";

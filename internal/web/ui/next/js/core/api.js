@@ -102,9 +102,16 @@ export function syncAuthMeta(obj) {
 
 const hooks = { login: () => {}, failedAfterLeave: () => {} };
 
+let logins = 0; // 登录成功过几次。每个请求记下发出去时是第几次，回 401 时拿来比
+
+/** 登录框登录成功以后调：这以前发出去、还没回来的请求带的是旧的登录状态，它们再回 401 说的是登录以前的事，不再弹登录框。 */
+export function markLoggedIn() {
+  logins++;
+}
+
 /**
  * main.js 交进来的回调。
- *   login()                  回了 401（局域网里没登录或会话过期），弹登录框。
+ *   login()                  回了 401（局域网里没登录或会话过期），弹登录框。登录以前发出去的不调，见 markLoggedIn。
  *   failedAfterLeave(err)    页面已经离开了、写请求（保存这类）才回来说失败：调用的地方已经拿到「已离开」，用户看不到，
  *                            要在别处报出来（右上角的报错提示）。401 不走这里，走 login。
  */
@@ -180,6 +187,7 @@ async function request(method, path, { body, headers, signal, keepalive, full } 
   if (m !== "GET" && m !== "HEAD" && csrfToken) hdr["X-CSRF-Token"] = csrfToken;
   if (body !== undefined && !form) hdr["Content-Type"] = "application/json";
   Object.assign(hdr, headers);
+  const sentAt = logins;
   let res;
   try {
     res = await fetch(path, {
@@ -193,11 +201,11 @@ async function request(method, path, { body, headers, signal, keepalive, full } 
     if (isAbort(e)) throw e;
     throw new ApiError({ raw: (e && e.message) || String(e), offline: true }); // Failed to fetch 一类：连不上 MineDeck
   }
-  return readBody(res.status, () => res.json(), full);
+  return readBody(res.status, () => res.json(), full, sentAt);
 }
 
-// 把响应体变成数据或 ApiError（fetch 和上传的 XHR 共用）。401 先认：响应体解不解得开都弹登录框
-async function readBody(status, json, full) {
+// 把响应体变成数据或 ApiError（fetch 和上传的 XHR 共用）。401 先认：响应体解不解得开都弹登录框。sentAt 是请求发出去时的 logins
+async function readBody(status, json, full, sentAt) {
   let j, bad = null;
   try { j = await json(); } catch (e) {
     if (isAbort(e)) throw e;
@@ -208,7 +216,7 @@ async function readBody(status, json, full) {
     // 认得出是 MineDeck 自己回的 401（ok: false、error 是原文）就照这一次的记，Windows 的不带、记成 false：同一个地址先连过 Linux、
     // 后来换成 Windows 主机时，Linux 那次记下的要清掉。认不出的（前面的反代自己回的）不动
     if (j && typeof j === "object" && j.ok === false && typeof j.error === "string") syncAuthMeta({ headless: j.headless === true });
-    hooks.login();
+    if (sentAt === logins) hooks.login();
     const { ok, error, hint, ...fields } = j && typeof j === "object" ? j : {};
     throw new ApiError({ raw: error || "需要登录", hint: typeof hint === "string" ? hint : "", status, fields, needLogin: true });
   }
@@ -229,6 +237,7 @@ function upload(path, form, o = {}) {
   return new Promise((resolve, reject) => {
     if (o.signal && o.signal.aborted) { reject(abortError()); return; }
     const xhr = new XMLHttpRequest();
+    const sentAt = logins;
     const onAbort = () => xhr.abort();
     const done = () => { if (o.signal) o.signal.removeEventListener("abort", onAbort); };
     const m = String(o.method || "POST").toUpperCase();
@@ -238,7 +247,7 @@ function upload(path, form, o = {}) {
     if (m !== "GET" && m !== "HEAD" && csrfToken) xhr.setRequestHeader("X-CSRF-Token", csrfToken);
     for (const [k, v] of Object.entries(o.headers || {})) xhr.setRequestHeader(k, v);
     if (o.onProgress) xhr.upload.onprogress = e => { if (e.lengthComputable) o.onProgress(e.loaded, e.total); };
-    xhr.onload = () => { done(); readBody(xhr.status, () => JSON.parse(xhr.responseText), o.full).then(resolve, reject); };
+    xhr.onload = () => { done(); readBody(xhr.status, () => JSON.parse(xhr.responseText), o.full, sentAt).then(resolve, reject); };
     xhr.onerror = () => { done(); reject(new ApiError({ raw: "Failed to fetch", offline: true })); };
     xhr.onabort = () => { done(); reject(abortError()); };
     if (o.signal) o.signal.addEventListener("abort", onAbort, { once: true });
