@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["数据位置", "文件夹结构", "搬家", "迁移", "卸载", "secrets.json", "runtimes", "DPAPI", "AppData"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -20,7 +20,7 @@ MineDeck 采用自包含（Portable）结构：**核心数据保存在 `MineDeck
 | 文件夹 / 文件 | 用途 | 搬家 / 删除说明 |
 | --- | --- | --- |
 | `servers\` | 默认新建的各台服务器文件夹 | 可通过全局设置改放到其他磁盘。 |
-| `backups\` | 世界存档备份文件（`.zip`） | 独立存放，移出列表或删除服务器后备份仍保留。 |
+| `backups\` | 世界存档备份文件（`.zip`） | 独立存放，删除服务器后备份仍保留。 |
 | `runtimes\` | MineDeck 下载的便携 Java 与 `frpc` 客户端 | 不要手动删除，否则使用便携 Java 的服务器无法启动。 |
 | `cache\` | 核心安装包下载缓存与工具箱临时产物（`cache\toolbox\`） | 无后台任务运行时可清理。 |
 | `logs\` | 运行日志与操作记录（`logs\ops\`） | 排查报错或核对历史操作时使用。 |

@@ -5,8 +5,8 @@ order: 40
 since: v3.1.0
 beta: false
 featured: false
-tags: ["Adopt Server", "Remove from List", "Delete Server Folder", "Handover Pack", "mdpack", "Export Handover", "Import Handover", "Slim Mode", "Full Mode", "Migrate"]
-updated: 2026-11-18
+tags: ["Adopt Server", "Delete Server", "Remove from List", "Handover Pack", "mdpack", "Export Handover", "Import Handover", "Slim Mode", "Full Mode", "Migrate"]
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -33,12 +33,15 @@ Open **「新建服务器 → 接管已有服务器」** (New Server → Adopt E
 - **Rollback on failure**: If adoption fails partway, newly created files revert cleanly.
 - **Removable drives**: Adopted servers on disconnected external drives hide temporarily at startup and return once the drive is reattached and MineDeck restarts.
 
-## Remove from List vs. Delete Server Folder {#remove-vs-delete}
+## Deleting a Server {#remove-vs-delete}
 
-Clicking **「··· → 删除」** (Delete) keeps **「同时删除服务器文件夹（含世界，无法恢复）」** (Also delete server folder including world — unrecoverable) **unchecked by default**:
+Stop the server, open the **「···」** menu on its card or detail header, click **「删除服务器…」** (Delete Server…), type the server name, and click **「删除服务器和文件夹」** (Delete Server and Folder).
 
-- **Unchecked (primary button **「移出列表」** / Remove from List)**: Removes the server from MineDeck's list while keeping all files intact and renaming `instance.json` to `instance.json.bak`; re-adopting that folder later restores settings.
-- **Checked (primary button **「删除服务器和文件夹」** / Delete Server & Folder)**: Requires typing the server name to confirm before deleting the server folder (`backups\` world save backups remain untouched).
+> [!CAUTION]
+> **Since `v3.3.0`, deleting a server also deletes its folder together with the world save inside, and this cannot be undone.** For a server adopted in place, the folder deleted is the original one. Existing world backups under `backups\` are not affected.
+
+- **To keep the files**: Copy the whole server folder to another location, or [export a handover pack](#export), before deleting.
+- **Remove from List in older versions**: `v3.2.9` and earlier only removed the server from the list by default and kept the folder; the current interface no longer offers this option. A folder removed from the list earlier can still be adopted again, and its name, memory, and schedules are restored automatically.
 
 ## Exporting and Importing Handover Packs (`.mdpack`) {#handover}
 

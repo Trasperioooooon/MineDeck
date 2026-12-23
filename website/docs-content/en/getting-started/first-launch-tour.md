@@ -39,7 +39,7 @@ The sidebar footer holds controls for Light/Dark toggle, **「退出 MineDeck」
 
 ## Server detail view (up to 7 tabs) {#instance-tabs}
 
-Selecting any server opens its detail view. The header shows the core, version, status, LAN connect address, **「启动」** (Start), **「停止」** (Stop), **「重启」** (Restart), **「打开文件夹」** (Open Folder), and the **「···」** menu (switch IP, export `.mdpack`, remove from list, or delete). Below the header sits the persistent notice bar for startup failures, missing Java, higher-Java hints, or unresolved modpack files.
+Selecting any server opens its detail view. The header shows the core, version, status, LAN connect address, **「启动」** (Start), **「停止」** (Stop), **「重启」** (Restart), **「打开文件夹」** (Open Folder), and the **「···」** menu (export `.mdpack`, delete server, and more). Below the header sits the persistent notice bar for startup failures, missing Java, higher-Java hints, or unresolved modpack files.
 
 Tabs adjust dynamically by server core (maximum **7 tabs**):
 

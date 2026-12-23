@@ -92,7 +92,7 @@
    "points": [
     "Performs a read-only scan to detect core, game version, launch file, memory, and port.",
     "Files remain in place; existing run.bat and user_jvm_args.txt files are backed up with .before-minedeck.* suffixes.",
-    "Deleting defaults to Remove from list (移出列表), renaming instance.json to .bak for later re-adoption; ticking Delete server folder (同时删除服务器文件夹) removes files from disk."
+    "Deleting a server also deletes its folder (since v3.3.0) after you type the server name to confirm; for a server adopted in place this is the original folder, while world backups in the backup folder are kept."
    ],
    "details": [
     "If the EULA was not yet accepted, eula.txt is written only when ticked in the form; failed adoption rolls back touched files.",
