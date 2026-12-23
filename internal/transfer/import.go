@@ -187,7 +187,7 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 		}
 		t.Logf("MC %s 需要 Java %d（来自官方元数据）", mf.Core.MC, major)
 	}
-	javaPath, err := resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
+	javaPath, err := resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch)
 	if err != nil {
 		return err
 	}

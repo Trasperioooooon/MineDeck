@@ -306,7 +306,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	// ---- 步骤 1：准备 Java（本机已装 > 便携 > 下载） ----
 	t.StartStep(1)
 	if javaPath == "" {
-		javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
+		javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)), t.NetSwitch)
 		if err != nil {
 			return nil, err
 		}

@@ -280,7 +280,10 @@ func TestReinstallProxyJavaFileGone(t *testing.T) {
 			if !c.offline { // 真的去下要几份假的官方清单，这里只换掉「装好一套便携 Java」这一步
 				old := ensurePortable
 				t.Cleanup(func() { ensurePortable = old })
-				ensurePortable = func(_ context.Context, major int, _ func(string, ...any), _ dl.Progress) (string, error) {
+				ensurePortable = func(_ context.Context, major int, _ func(string, ...any), _ dl.Progress, onSwitch java.SwitchFunc) (string, error) {
+					if onSwitch == nil {
+						return "", errors.New("补 Java 时没有接上换线路的提示")
+					}
 					refilled = append(refilled, major)
 					return putPortable(t, major), nil
 				}

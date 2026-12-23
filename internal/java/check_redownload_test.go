@@ -112,7 +112,7 @@ func TestRedownloadPortableAtomicSwapAndRollback(t *testing.T) {
 	t.Cleanup(func() { fetchRuntimeTo, runJavaVersion = oldFetch, oldRun })
 
 	// 1. 新下载的副本未通过检查时，不得动原有的 java-17 目录
-	fetchRuntimeTo = func(_ context.Context, major int, dest string, _ func(string, ...any), _ dl.Progress) error {
+	fetchRuntimeTo = func(_ context.Context, major int, dest string, _ func(string, ...any), _ dl.Progress, _ SwitchFunc) error {
 		p := homeExe(dest)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
@@ -122,7 +122,7 @@ func TestRedownloadPortableAtomicSwapAndRollback(t *testing.T) {
 	runJavaVersion = func(_ context.Context, _ string) ([]byte, error) {
 		return []byte("Error: could not find java.dll"), errors.New("exit status 1")
 	}
-	if err := RedownloadPortable(context.Background(), 17, nil, nil, func(string, ...any) {}, nil); err == nil {
+	if err := RedownloadPortable(context.Background(), 17, nil, nil, func(string, ...any) {}, nil, nil); err == nil {
 		t.Fatal("新副本检查不通过应报错")
 	}
 	if b, _ := os.ReadFile(exe17); string(b) != "old-broken" {
@@ -134,7 +134,7 @@ func TestRedownloadPortableAtomicSwapAndRollback(t *testing.T) {
 		return []byte(`openjdk version "17.0.14"`), nil
 	}
 	errBusy := errors.New("服务器正在使用 Java 17 运行")
-	if err := RedownloadPortable(context.Background(), 17, func(string) error { return errBusy }, nil, func(string, ...any) {}, nil); !errors.Is(err, errBusy) {
+	if err := RedownloadPortable(context.Background(), 17, func(string) error { return errBusy }, nil, func(string, ...any) {}, nil, nil); !errors.Is(err, errBusy) {
 		t.Fatalf("beforeSwap 拒绝应直接返回：%v", err)
 	}
 	if b, _ := os.ReadFile(exe17); string(b) != "old-broken" {
@@ -142,7 +142,7 @@ func TestRedownloadPortableAtomicSwapAndRollback(t *testing.T) {
 	}
 
 	// 3. 完整成功：同路径替换为新副本，并记录 check.ok=true
-	fetchRuntimeTo = func(_ context.Context, major int, dest string, _ func(string, ...any), _ dl.Progress) error {
+	fetchRuntimeTo = func(_ context.Context, major int, dest string, _ func(string, ...any), _ dl.Progress, _ SwitchFunc) error {
 		p := homeExe(dest)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
@@ -150,7 +150,7 @@ func TestRedownloadPortableAtomicSwapAndRollback(t *testing.T) {
 		return os.WriteFile(p, []byte("new-good"), 0o644)
 	}
 	checkStepCalled := false
-	if err := RedownloadPortable(context.Background(), 17, func(string) error { return nil }, func() { checkStepCalled = true }, func(string, ...any) {}, nil); err != nil {
+	if err := RedownloadPortable(context.Background(), 17, func(string) error { return nil }, func() { checkStepCalled = true }, func(string, ...any) {}, nil, nil); err != nil {
 		t.Fatalf("重新下载应成功：%v", err)
 	}
 	if !checkStepCalled {

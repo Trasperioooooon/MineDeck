@@ -153,7 +153,7 @@ func TestHalfInstalledRuntimeIsNotUsed(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // 三个下载来源都马上失败
-	exe, err := Ensure(ctx, major, func(string, ...any) {}, nil)
+	exe, err := Ensure(ctx, major, func(string, ...any) {}, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "全部下载源均失败") {
 		t.Fatalf("半截的运行时不该交出去用，应当去重装（这里装不成）：%q %v", exe, err)
 	}
@@ -173,7 +173,7 @@ func TestHalfInstalledRuntimeIsNotUsed(t *testing.T) {
 
 	// 从没装过的：Ensure 动手之前先放记号，装不成记号留着
 	const fresh = 17
-	if _, err := Ensure(ctx, fresh, func(string, ...any) {}, nil); err == nil {
+	if _, err := Ensure(ctx, fresh, func(string, ...any) {}, nil, nil); err == nil {
 		t.Fatal("没有网应当装不成")
 	}
 	if _, err := os.Lstat(incompleteMark(fresh)); err != nil {

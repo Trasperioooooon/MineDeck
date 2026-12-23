@@ -249,7 +249,7 @@ func AddManual(path string) (*ScannedJava, error) {
 }
 
 // Resolve 返回满足 major 的 java.exe：本机已装（需通过启动检查，否则改用 MineDeck 下载的 Java，B5-38） > 便携已装 > 自动下载。
-func Resolve(ctx context.Context, major int, logf func(string, ...any), prog func(done, total int64)) (string, error) {
+func Resolve(ctx context.Context, major int, logf func(string, ...any), prog func(done, total int64), onSwitch SwitchFunc) (string, error) {
 	for _, j := range Cached() {
 		if j.Major == major {
 			if _, err := os.Stat(j.Path); err == nil {
@@ -263,5 +263,5 @@ func Resolve(ctx context.Context, major int, logf func(string, ...any), prog fun
 			}
 		}
 	}
-	return Ensure(ctx, major, logf, prog)
+	return Ensure(ctx, major, logf, prog, onSwitch)
 }

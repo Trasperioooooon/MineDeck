@@ -3,6 +3,7 @@ package inst
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -109,9 +110,13 @@ func TestMain(m *testing.M) {
 // java -version。真的 java.Resolve 会跑，机器忙时那一下可能超过 java 包的 5 秒期限，它就当这个 Java 坏了、改去下载；
 // 测试里不许联网，用例就在准备 Java 那一步失败，盖过了真正要测的东西。别的大版本照常走 java.Ensure：
 // 代理端的用例把便携 Java 摆在 runtimes 里，要的就是它找得到、没装完整的不用。
-func testResolveJava(ctx context.Context, major int, logf func(string, ...any), prog func(done, total int64)) (string, error) {
+// 顺带看着每个调用处都把换线路的提示（onSwitch）接上了：没接的这一步就失败。
+func testResolveJava(ctx context.Context, major int, logf func(string, ...any), prog func(done, total int64), onSwitch java.SwitchFunc) (string, error) {
+	if onSwitch == nil {
+		return "", errors.New("准备 Java 时没有接上换线路的提示")
+	}
 	if major != 17 {
-		return java.Ensure(ctx, major, logf, prog)
+		return java.Ensure(ctx, major, logf, prog, onSwitch)
 	}
 	logf("使用测试用的 Java 17: %s", testJava17)
 	return testJava17, nil
