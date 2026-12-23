@@ -420,12 +420,15 @@ module.exports = {
     await page.fill(".sr-cur-in input", "brand-new-strong-pw1");
     await page.click('.sr-tg-row [role="switch"]', { force: true });
     await t.until(() => page.evaluate(() => document.querySelector('.sr-tg-row [role="switch"]')?.getAttribute("aria-checked") === "false"), "携带正确 currentPassword 应成功关闭远程管理");
+    // 开关一点就变样，存完才清空「当前密码」：清空以前再点，会带着它一起存上
+    await t.until(async () => (await page.inputValue(".sr-cur-in input")) === "", "存完以后清空当前密码");
 
     await page.click('.sr-tg-row [role="switch"]', { force: true });
     await t.until(() => page.evaluate(() => document.querySelector(".sr-cur-in")?.classList.contains("is-bad")), "Linux 非本机重新开启远程开关未填 currentPassword 应拦截报错");
     await page.fill(".sr-cur-in input", "brand-new-strong-pw1");
     await page.click('.sr-tg-row [role="switch"]', { force: true });
     await t.until(() => page.evaluate(() => document.querySelector('.sr-tg-row [role="switch"]')?.getAttribute("aria-checked") === "true"), "携带正确 currentPassword 应成功重新开启远程管理");
+    await t.until(async () => (await page.inputValue(".sr-cur-in input")) === "", "存完了再往下走");
 
     await t.state({ listenMode: "public", trustedProxies: ["127.0.0.1"] });
     await page.reload();
