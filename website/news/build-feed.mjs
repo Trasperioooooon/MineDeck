@@ -35,6 +35,7 @@ const MAX_BYTES = 512 * 1024;
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MODRINTH_RE = /^[0-9A-Za-z]{8}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 
 // README 字段表「谁要写」一列：required 是该类别必填，forbidden 是写了就报错，oneOf 二选一。
 // title/summary/updated 每个类别都必填，单独检查；表里没列的字段（order、links、minVersion、by 等）随意。
@@ -65,9 +66,9 @@ function isRealDate(s) {
   return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === s;
 }
 
-// 表格的分隔行：带 |、只有 | - : 和空白、至少一段三个以上的 -
-function isTableDelim(line) {
-  return line.includes('|') && /^[\s|:-]+$/.test(line) && /-{3,}/.test(line);
+// 下一行是不是表格的分隔行，认法同程序的渲染器（next/js/lib/md.js）
+function isTableHead(line, next) {
+  return line.includes('|') && /^[\s|:-]+$/.test(next) && /-{2,}/.test(next);
 }
 
 // 外链先过字面检查，再交给程序自己的 parseLink/isTrusted：名单外的不算错，只警告会弹确认框
@@ -95,8 +96,8 @@ function checkBody(errAt, warnAt, fm, item) {
       else if (h[1].length >= 5) errAt(at, '不能用五级以上的标题');
     }
     if (/^ {0,3}((\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/.test(line)) errAt(at, '不能用分隔线');
-    if (/^ {0,3}[-*+][ \t]+\[[ xX]\]/.test(line)) errAt(at, '不能用任务列表');
-    if (line.trim() && i + 1 < lines.length && isTableDelim(lines[i + 1])) errAt(at, '不能用表格');
+    if (/^\s*[-*+][ \t]+\[[ xX]\]/.test(line)) errAt(at, '不能用任务列表');
+    if (i + 1 < lines.length && isTableHead(line, lines[i + 1])) errAt(at, '不能用表格');
     // 行内代码里的内容不算链接、不算 HTML 和图片，先整段摘掉再查
     const s = line.replace(/(`+)(.*?)\1/g, '');
     if (/<[A-Za-z/!]/.test(s)) errAt(at, '不能用 HTML 标签');
@@ -105,14 +106,17 @@ function checkBody(errAt, warnAt, fm, item) {
       if (m.index > 0 && s[m.index - 1] === '!') continue; // 图片已经报过错，不再按链接查
       checkLink(errAt, warnAt, at, m[2], '正文里的链接');
     }
+    // 程序不认的写法（地址里有空格、带标题……）会把方括号和地址原样显示出来
+    if (/\]\(/.test(s.replace(/\[([^\]]*)\]\(([^)\s]+)\)/g, ''))) errAt(at, '链接应写成 [文字](地址)，地址里不能有空格');
   });
   // 存进 feed 的正文：parseFrontMatter 已把 \r\n 归一成 \n，这里再去行尾空格和首尾空行
   const norm = lines.map((l) => l.replace(/[ \t]+$/, ''));
   while (norm.length && norm[0] === '') norm.shift();
   while (norm.length && norm[norm.length - 1] === '') norm.pop();
   const body = norm.join('\n');
-  if (codePoints(body) > MAX_BODY) errAt(start, `正文最长 ${MAX_BODY} 字，现在 ${codePoints(body)} 字`);
-  else if (body) item.body = body;
+  if (!body) errAt(start, '正文不能为空');
+  else if (codePoints(body) > MAX_BODY) errAt(start, `正文最长 ${MAX_BODY} 字，现在 ${codePoints(body)} 字`);
+  else item.body = body;
 }
 
 function validateItem(file, id, rawSrc, errors, warnings) {
@@ -177,7 +181,9 @@ function validateItem(file, id, rawSrc, errors, warnings) {
   text('summary', { max: MAX_SUMMARY });
   text('fit', { max: MAX_FIT });
   text('by');
-  text('minVersion', { chars: false });
+  text('minVersion');
+  // 程序比版本时不认识的写法当 0，写错了等于没写
+  if (item.minVersion && !VERSION_RE.test(item.minVersion)) errAt(ln('minVersion'), 'minVersion 应写成 3.6.0 或 3.6.0-beta.1');
 
   if (applicable('updated')) {
     const v = data.updated;

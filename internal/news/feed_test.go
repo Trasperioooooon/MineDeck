@@ -1,14 +1,17 @@
 package news
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type obj = map[string]any
@@ -159,6 +162,29 @@ func TestParseRejectsFeed(t *testing.T) {
 	if _, err := Parse(feedOf(mod("ok", obj{"body": strings.Repeat("长", maxBody)})), "3.5.0"); err != nil {
 		t.Errorf("正文正好到上限应照常：%v", err)
 	}
+}
+
+// 内容的构建脚本：跑它自己的用例，再核对 items/ 和一起提交的 feed.json 对得上。GitHub 上那一份是官网连不上时直接用的，
+// 不经过官网构建，忘了重新生成只有这里拦得住。没有 node 就跳过。
+func TestFeedBuilder(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("没有 node，跳过资讯构建脚本的测试")
+	}
+	dir := filepath.Join("..", "..", "website", "news")
+	run := func(args ...string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if out, err := exec.CommandContext(ctx, node, args...).CombinedOutput(); err != nil {
+			t.Fatalf("node %s：%v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+	run(filepath.Join(dir, "build-feed.test.mjs"))
+	if _, err := os.Stat(filepath.Join(dir, "items")); os.IsNotExist(err) {
+		t.Skip("还没有 website/news/items/")
+	}
+	run(filepath.Join(dir, "build-feed.mjs"), "--check")
 }
 
 // 仓库里随官网发布的那一份，程序一条都不丢：官网脚本和这里对格式的理解要一致。

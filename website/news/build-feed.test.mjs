@@ -209,6 +209,26 @@ test('minVersion 原样进 feed', (t) => {
   assert.equal(feed.items[0].minVersion, '3.6.0');
 });
 
+test('minVersion 写得不像版本号报错：程序会当成 0，等于没写', (t) => {
+  const dir = makeNewsDir(t, {
+    'a.md': modFile(['minVersion: v3.6.0'], '正文。', 'aaaaaaaa'),
+    'b.md': modFile(['minVersion: 3.6'], '正文。', 'bbbbbbbb'),
+    'c.md': modFile(['minVersion: 3.6.0-beta.1'], '正文。', 'cccccccc'),
+  });
+  const { errors } = buildFeed(join(dir, 'items'));
+  assert.deepEqual(errors, [
+    'a.md:7: minVersion 应写成 3.6.0 或 3.6.0-beta.1',
+    'b.md:7: minVersion 应为文字',
+  ]);
+});
+
+test('正文为空报错：程序会丢掉没有正文的条目', (t) => {
+  const dir = makeNewsDir(t, { 'a.md': modFile([], '  \n\n') });
+  const { feed, errors } = buildFeed(join(dir, 'items'));
+  assert.equal(feed, null);
+  assert.deepEqual(errors, ['a.md:8: 正文不能为空']);
+});
+
 test('items/ 里只有点开头的文件时忽略它们，编出空 feed', (t) => {
   const dir = makeNewsDir(t, { '.draft.md': '不是条目', '.note': 'x' });
   const { feed, errors, warnings } = buildFeed(join(dir, 'items'));
@@ -572,6 +592,23 @@ test('正文里的链接按外链规则查，名单外只警告', (t) => {
   assert.deepEqual(errors, []);
   assert.deepEqual(warnings, ['a.md:9: 不在程序的网站名单里，点开前会先弹确认框：example.com']);
   assert.ok(feed);
+});
+
+test('程序认不出的链接写法报错，缩进的任务列表和两个短横的表格也认得出', (t) => {
+  const dir = makeNewsDir(t, {
+    'a.md': modFile([], '见 [说明](https://github.com/x "标题")', 'aaaaaaaa'),
+    'b.md': modFile([], '见 [说明]( https://github.com/x) 和 [好的](https://github.com/x)', 'bbbbbbbb'),
+    'c.md': modFile([], '- 甲\n    - [ ] 乙', 'cccccccc'),
+    'd.md': modFile([], '甲 | 乙\n-- | --\n1 | 2', 'dddddddd'),
+  });
+  const { errors, warnings } = buildFeed(join(dir, 'items'));
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(errors, [
+    'a.md:9: 链接应写成 [文字](地址)，地址里不能有空格',
+    'b.md:9: 链接应写成 [文字](地址)，地址里不能有空格',
+    'c.md:10: 不能用任务列表',
+    'd.md:9: 不能用表格',
+  ]);
 });
 
 test('正文不许有控制字符和双向文字控制符', (t) => {
