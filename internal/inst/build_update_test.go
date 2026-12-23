@@ -281,6 +281,27 @@ func TestSwitchBuildLaunchesChosenBuild(t *testing.T) {
 	}
 }
 
+// 换构建只换核心，不动世界：备份页「当前世界：从某某备份还原」那一笔不清，内存里和 instance.json 里都还在。
+func TestSwitchBuildKeepsWorldFrom(t *testing.T) {
+	m, i := switchServer(t, mcsrc.CoreForge, "1.20.1", "47.4.20", nil)
+	want := &WorldFrom{Backup: "2026-12-01_10-00-00.zip", At: "2026-12-01 10:05:00"}
+	m.setWorldFrom(i, want)
+	id, err := m.SwitchBuildAsync(i.Name, "47.4.29")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap := waitSwitch(t, m, id); snap.Err != "" {
+		t.Fatalf("任务应成功：%+v", snap)
+	}
+	saved, err := readSettings(i.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := i.WorldFromSnapshot(); got == nil || *got != *want || saved.WorldFrom == nil || *saved.WorldFrom != *want {
+		t.Errorf("更换服务端构建不该清掉世界的来源：内存 %+v，instance.json %+v", got, saved.WorldFrom)
+	}
+}
+
 // 已经中了这个毛病的服务器：记下的构建是 47.4.29，启动方式还指着 47.4.20，两个版本的文件夹都在。
 // 再换一次构建（接口上可以直接再提交 47.4.29）就对上了。
 func TestSwitchBuildRepairsStaleLaunchTarget(t *testing.T) {

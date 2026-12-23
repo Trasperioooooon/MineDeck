@@ -122,9 +122,9 @@ func (m *Manager) setWorldFromLocked(i *Instance, wf *WorldFrom) {
 }
 
 // keepWorldFrom 这几种占位做完以后，现在的世界仍是原来那个（或者服务器已经没了），不用清掉 WorldFrom：
-// 还原备份自己会记新的那一份；删除服务器、删除恢复点、删除插件或模组、重新安装核心都不动世界。其余的占位（换回旧地图、恢复地图、导入地图）
-// 都可能换掉世界，做完就清掉：宁可少一句说明，也不能把换过的地图说成是从备份来的。
-var keepWorldFrom = map[string]bool{"还原备份": true, deleteHold: true, "删除恢复点": true, modTrashWhy: true, reinstallHold: true}
+// 还原备份自己会记新的那一份；删除服务器、删除恢复点、删除插件或模组、重新安装核心、更换服务端构建都不动世界。其余的占位
+// （换回旧地图、恢复地图、导入地图）都可能换掉世界，做完就清掉：宁可少一句说明，也不能把换过的地图说成是从备份来的。
+var keepWorldFrom = map[string]bool{"还原备份": true, deleteHold: true, "删除恢复点": true, modTrashWhy: true, reinstallHold: true, switchBuildHold: true}
 
 type Instance struct {
 	Settings

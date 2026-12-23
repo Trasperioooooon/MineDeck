@@ -12,6 +12,9 @@ import (
 	"minedeck/internal/tasks"
 )
 
+// switchBuildHold 占位的原因：别的操作被拦时说「这台服务器正在更换服务端构建，请等它完成」。
+const switchBuildHold = "更换服务端构建"
+
 // CanSwitchBuild 判断某核心是否支持在「设置 → 启动与内存」指定构建（B4-20 + 决策 A6：不含原版、other 和代理端）。
 func CanSwitchBuild(core mcsrc.Core) bool {
 	if core == mcsrc.CoreVanilla || core == mcsrc.CoreOther || mcsrc.KindOf(core) == mcsrc.KindProxy {
@@ -37,7 +40,7 @@ func (m *Manager) SwitchBuildAsync(name, build string) (string, error) {
 	if i.Status() != "stopped" {
 		return "", fmt.Errorf("请先停止服务器再更换构建")
 	}
-	release, err := m.BeginWorldChangeInstance(i, "更换服务端构建")
+	release, err := m.BeginWorldChangeInstance(i, switchBuildHold)
 	if err != nil {
 		return "", err
 	}
