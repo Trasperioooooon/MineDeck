@@ -19,36 +19,27 @@ Linux 无界面版作为 systemd 服务在后台运行，没有窗口，在其�
 ## 下载并安装 {#install}
 
 1. 在 [下载页](/download/#linux) 下载对应架构的压缩包并上传到服务器：`uname -m` 输出 `x86_64` 时选 `amd64`，输出 `aarch64` 时选 `arm64`。
-2. 解压到单独的文件夹，运行其中的安装脚本：
+2. 在压缩包所在的文件夹中核对 SHA-256（与下载页列出的值对比），解压到单独的文件夹，再运行其中的安装脚本：
 
 ```bash
+sha256sum minedeck-linux-amd64.tar.gz
 mkdir minedeck-linux
 tar -xzf minedeck-linux-amd64.tar.gz -C minedeck-linux
-cd minedeck-linux
-sudo bash install.sh
+sudo bash minedeck-linux/install.sh
 ```
 
 安装脚本会创建系统用户 `minedeck` 与数据文件夹 `/var/lib/minedeck`，注册 `minedeck.service` 并设为开机自动启动，随后启动服务。
 
-也可以让脚本直接下载指定版本。该方式会从发布页下载对应架构的压缩包并核对 SHA-256，连不上 GitHub 时改用官网版本清单中的校验值。正式版尚无 Linux 压缩包，因此需要写明测试版的版本号（以下载页显示的为准）：
+### 由安装脚本下载 {#script-download}
+
+安装脚本也可以自行下载指定版本的压缩包并核对 SHA-256，不一致时中止安装。脚本可从 [GitHub 仓库](https://github.com/Trasperioooooon/MineDeck/blob/main/deploy/linux/install.sh) 单独下载，也可以使用已解压的那一份：
 
 ```bash
 sudo bash install.sh --version v3.5.0-beta.7
 ```
 
-### 核对安装包 {#verify}
-
-将以下命令的输出与下载页列出的 SHA-256 对比：
-
-```bash
-sha256sum minedeck-linux-amd64.tar.gz
-```
-
-也可以由安装脚本核对，不一致时中止安装：
-
-```bash
-sudo bash install.sh --archive minedeck-linux-amd64.tar.gz --sha256 <下载页列出的 SHA-256>
-```
+- 正式版尚无 Linux 压缩包，因此需要写明测试版的版本号，以下载页显示的为准。
+- 连不上 GitHub 时改用官网版本清单中的校验值，该清单只包含最新的正式版与测试版。
 
 ## 首次设置 {#setup}
 
@@ -65,7 +56,7 @@ sudo systemctl restart minedeck
 | `lan` | 在局域网或私有组网内直接打开，可选生成自签 HTTPS 证书 |
 | `public` | 在公网打开，必须使用 HTTPS：自有证书、HTTPS 反向代理，或由程序生成的自签证书 |
 
-选择 `public` 且没有提供证书时，按提示填写服务器的公网 IP 或域名，程序会生成自签证书并显示 SHA-256 指纹。浏览器首次打开时会提示证书不受信任，应先核对指纹是否一致；之后可用 `sudo minedeck tls-fingerprint` 再次查看。
+选择 `public` 且没有提供证书时，按提示填写服务器的公网 IP 或域名，程序会生成自签证书并显示 SHA-256 指纹。浏览器首次打开时会提示证书不受信任，应先核对指纹是否一致；之后可用 `sudo minedeck tls-fingerprint` 再次查看（`v3.5.0-beta.3` 起）。
 
 ## 打开管理页 {#open}
 
@@ -75,6 +66,8 @@ sudo systemctl restart minedeck
 ```bash
 ssh -L 27333:127.0.0.1:27333 <用户名>@<服务器地址>
 ```
+
+自己电脑上的 `27333` 端口已被占用时（例如正在运行 MineDeck），将命令中的第一个 `27333` 改为其他端口，并同样修改地址中的端口。
 
 - **在 Windows 版窗口中管理**：`v3.5.0-beta.2` 起，Windows 版的 **「设置 → 云服务器」** 可以添加这台服务器，通过网址加访问密码或 SSH 通道连接。
 
@@ -109,16 +102,22 @@ sudo firewall-cmd --reload
 
 ## 更新与卸载 {#update-uninstall}
 
-- **更新**：在管理页的 **「设置 → 关于与其他」** 检查更新，下载后由服务自动重启；也可以下载新的压缩包重新运行 `sudo bash install.sh`。更新会先停止服务，运行中的 Minecraft 服务器会保存并关闭，数据保留。
+- **更新**：在管理页的 **「设置 → 关于与其他」** 检查更新，更新后服务自动重启；也可以下载新的压缩包，重新运行其中的安装脚本。两种方式都会先保存存档并停止正在运行的 Minecraft 服务器，数据保留。
 - **卸载**：运行 `sudo bash install.sh --uninstall`。该命令只移除系统服务与程序，`/var/lib/minedeck` 中的服务器、备份与设置会保留，确认不再需要后自行删除。
 
 ## 与 Windows 版的差异 {#differences}
 
 - 不提供音乐共享、选择文件夹窗口与打开文件夹；需要填写路径的位置一律填写服务器上的完整路径。
-- 接管已有服务器时，先将服务器文件夹放入 `/var/lib/minedeck/imports`，并确保 `minedeck` 用户可以读取，再在管理页填写 `imports/<子文件夹>`。
+- 接管已有服务器时，先将服务器文件夹放入 `/var/lib/minedeck/imports`，运行 `sudo chown -R minedeck:minedeck /var/lib/minedeck/imports/<文件夹>`，再在管理页按输入框的提示填写路径。使用访问密码登录时，只能接管该文件夹中的服务器，并且会先复制一份再接管。
 - 每台服务器的启动脚本为 `run.sh`。
-- API Key 与隧道凭据使用数据文件夹中的主密钥文件 `secret.key` 加密保存；更换机器或丢失该文件后需要重新填写。
-- 服务默认在沙箱中运行，只能写入 `/var/lib/minedeck`，也无法访问 `/home`。需要将服务器或备份放到其他磁盘时，运行 `sudo systemctl edit minedeck`，加入以下内容后重启服务：
+- API Key 与隧道凭据使用数据文件夹中的主密钥文件 `secret.key` 加密保存；迁移到其他机器时需将该文件一并复制，丢失后需要重新填写。
+- 服务默认在沙箱中运行，只能写入 `/var/lib/minedeck`，也无法访问 `/home`。
+
+### 将服务器或备份放到其他磁盘 {#other-disk}
+
+1. 创建文件夹，并将所有者改为 `minedeck` 用户：`sudo chown minedeck:minedeck /你的文件夹`。
+2. 运行 `sudo minedeck config --servers-dir /你的文件夹`；存放备份时使用 `--backups-dir`。该设置只影响之后新建的服务器与备份。
+3. 运行 `sudo systemctl edit minedeck`，加入以下内容，再运行 `sudo systemctl restart minedeck` 重启服务：
 
 ```ini
 [Service]
