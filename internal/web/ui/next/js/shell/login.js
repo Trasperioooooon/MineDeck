@@ -10,6 +10,7 @@ import { formDialog } from "../kit/form-dialog.js";
 import { shake } from "../kit/shake.js";
 
 let pending = null;
+let dlg = null; // 开着的那个登录框（formDialog 的 api）
 
 function isHeadlessEnv() {
   if (getAuthMeta().headless) return true;
@@ -44,7 +45,7 @@ export function openLogin({ onSuccess } = {}) {
     h("span", { text: "MineDeck 手机远程管理" }),
   );
 
-  const p = formDialog({
+  const form = formDialog({
     width: 360,
     title: brand,
     content: pwField.el,
@@ -99,18 +100,27 @@ export function openLogin({ onSuccess } = {}) {
       }
       return true;
     },
-  }).then(
+  });
+  dlg = form.api;
+  const p = form.then(
     ok => {
-      pending = null;
+      pending = dlg = null;
       if (ok && typeof onSuccess === "function") onSuccess();
       return !!ok;
     },
     e => {
-      pending = null;
+      pending = dlg = null;
       throw e;
     },
   );
 
   pending = p;
   return p;
+}
+
+/** 没用密码也登录上了（从地址里拿到了令牌）：登录框开着就关掉，照登录成功往下走（onSuccess 照调），返回 true；没开着返回 false。 */
+export function finishLogin() {
+  if (!dlg) return false;
+  dlg.close(true);
+  return true;
 }

@@ -121,6 +121,56 @@ module.exports = {
     t.eq(unexpected, [], "除登录前的 401 外不应有别的报错");
   },
 
+  "登录框开着时在同一个标签页里粘贴 minedeck url 给的地址：令牌收下、登录框关掉、停在原来那一页；没保存的修改还在；令牌不对的照旧要登录": async t => {
+    t.allowStatus(401);
+    const linux = { platform: "linux", headless: true, requireLogin: true, local: true, listenMode: "local", lanSet: true, lanPassword: "remote-pass-123" };
+    const LOGIN = ".k-mask:not(.is-leave) .k-dlg .lg-brand";
+    // 粘贴以后回车：只有 # 后面变了，浏览器不重新载入这一页
+    const paste = (page, tok) => page.evaluate(x => { location.href = location.href.replace(/#.*$/, "") + "#token=" + x; }, tok);
+    const urlOf = page => page.evaluate(() => location.pathname + location.search + location.hash);
+
+    await t.state(linux);
+    let page = await t.open("#/settings/java", { token: null });
+    await page.waitForSelector(LOGIN);
+    await page.evaluate(() => { window.__same = true; });
+    await paste(page, "mock");
+    await t.until(async () => (await page.locator(LOGIN).count()) === 0, "登录框关掉");
+    await page.waitForSelector("#pages > .pg:not([inert]) .sj-row"); // 重装以后读得到东西了
+    t.eq(await urlOf(page), "/next/#/settings/java", "停在原来那一页，令牌不留在地址里");
+    t.eq(await page.evaluate(() => localStorage.getItem("amh_token")), "mock", "令牌记下来了");
+    t.eq(await page.evaluate(() => window.__same), true, "没有整页重新载入");
+    await page.waitForTimeout(600);
+    t.eq(await page.locator(LOGIN).count(), 0, "没有再弹登录框");
+    await paste(page, "mock"); // 已经登录着再粘贴一次：照样停在这一页，地址里不留
+    await t.until(async () => (await urlOf(page)) === "/next/#/settings/java", "地址换回来");
+    await page.waitForTimeout(400);
+    t.eq(await page.locator("#pages > .pg:not([inert]) .sj-row").first().isVisible(), true, "页面照常");
+
+    // 令牌失效时正好有没保存的修改：粘贴新的以后修改还在，接着就能存
+    page = await t.open(`#/inst/${encodeURIComponent("机械动力整合包")}/settings/common`);
+    const inp = page.locator('.st-f[data-k="server-port"] input');
+    await inp.fill("25599");
+    await inp.blur();
+    await page.waitForSelector(".k-sbar.is-dirty");
+    await page.evaluate(() => localStorage.setItem("amh_token", "expired"));
+    await page.waitForSelector(LOGIN, { timeout: 8000 });
+    await paste(page, "mock");
+    await t.until(async () => (await page.locator(LOGIN).count()) === 0, "登录框关掉");
+    await page.waitForTimeout(400);
+    t.eq(await inp.inputValue(), "25599", "没保存的修改还在");
+    t.ok((await urlOf(page)).endsWith("/settings/common"), "还在这一页");
+    await page.click('.k-sbar [data-act="save"], .k-sbar .k-btn-pri');
+    await page.waitForSelector(".k-sbar:not(.is-dirty)");
+
+    // 令牌不对（重置过、抄错了）：照旧要登录，地址里也不留
+    page = await t.open("#/settings/java", { token: null });
+    await page.waitForSelector(LOGIN);
+    await paste(page, "0".repeat(64));
+    await t.until(async () => (await urlOf(page)) === "/next/#/settings/java", "地址换回来");
+    await page.waitForTimeout(600);
+    t.eq(await page.locator(LOGIN).count(), 1, "照旧要登录，只有一个登录框");
+  },
+
   "登录前发出的请求拖到登录成功以后才回 401：不再弹一次登录框；之后会话真的失效照样弹": async t => {
     t.allowErrors = true;
     await t.state({

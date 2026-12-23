@@ -20,7 +20,7 @@ import { mountCloudShell } from "./shell/cloud.js";
 import { installCloseAsk } from "./shell/close-ask.js";
 import { mountDock } from "./shell/dock.js";
 import { askLeave } from "./shell/guard.js";
-import { openLogin } from "./shell/login.js";
+import { finishLogin, openLogin } from "./shell/login.js";
 import { mountScale } from "./shell/scale.js";
 import { mountSplash } from "./shell/splash.js";
 import { mountTitlebar } from "./shell/titlebar.js";
@@ -38,24 +38,26 @@ function needsWelcome(info) {
 
 let appStarted = false;
 let welcomeActive = false;
-const APP_INFO_WAIT = 5000; // 登录以后重装页面最多等程序信息多久（毫秒），见下面 login 的 onSuccess
+const APP_INFO_WAIT = 5000; // 登录以后重装页面最多等程序信息多久（毫秒），见 afterLogin
+
+// 登录成功以后：刷新程序信息并重装当前页（router.reload：不问离开前拦；这一页有没存的修改时不重装，修改留着，再点保存就能存上）
+function afterLogin() {
+  reloadWallpaper();
+  const info = appInfo.refresh(true); // 另发一个：登录前发出去还没回来的那个会回 401
+  info.then(i => {
+    if (!needsWelcome(i)) host.reportBg();
+  }, e => { if (!e.needLogin) reportError(e); });
+  // 旧页马上拆，新页等程序信息刷新完再装：平台（Linux 上藏掉选文件夹的键这类）、是不是本机都在里面，不能先照 Windows 画。
+  // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录（平台晚到的，各页订阅 appInfo 自己补上）。
+  // 最多等 APP_INFO_WAIT：等着的时候内容区是空的、刷新键也被路由拦着，程序信息迟迟不回（连接挂住）时到点照常装，晚到的同样由各页补上
+  router.reload(Promise.race([info.catch(() => {}), new Promise(r => setTimeout(r, APP_INFO_WAIT))]));
+}
 
 configure({
-  // 回了 401（局域网里没登录或会话过期）：弹局域网登录框，成功后刷新程序信息并重装当前页
-  // （router.reload：不问离开前拦；这一页有没存的修改时不重装，修改留着，再点保存就能存上）
-  login: () => openLogin({
-    onSuccess: () => {
-      reloadWallpaper();
-      const info = appInfo.refresh(true); // 另发一个：登录前发出去还没回来的那个会回 401
-      info.then(i => {
-        if (!needsWelcome(i)) host.reportBg();
-      }, e => { if (!e.needLogin) reportError(e); });
-      // 旧页马上拆，新页等程序信息刷新完再装：平台（Linux 上藏掉选文件夹的键这类）、是不是本机都在里面，不能先照 Windows 画。
-      // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录（平台晚到的，各页订阅 appInfo 自己补上）。
-      // 最多等 APP_INFO_WAIT：等着的时候内容区是空的、刷新键也被路由拦着，程序信息迟迟不回（连接挂住）时到点照常装，晚到的同样由各页补上
-      router.reload(Promise.race([info.catch(() => {}), new Promise(r => setTimeout(r, APP_INFO_WAIT))]));
-    },
-  }),
+  // 回了 401（局域网里没登录或会话过期）：弹局域网登录框
+  login: () => openLogin({ onSuccess: afterLogin }),
+  // 在同一个标签页里粘贴了带令牌的地址
+  newToken: () => { if (!finishLogin()) afterLogin(); },
   // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）
   failedAfterLeave: e => { toastErr("操作失败", e); },
 });
