@@ -45,6 +45,10 @@ func TestFit(t *testing.T) {
 	set("aaa", []string{"fabric", "neoforge"}, []string{"1.20.1", "1.21.1"}) // 两样各自都有，却只有 fabric 1.20.1 的版本
 	set("bbb", []string{"fabric", "paper", "bukkit"}, []string{"1.20.1"})
 	set("client", []string{"fabric"}, []string{"1.20.1"})
+	f.proj("gone", "just-gone", "Just Gone", "required", "MIT") // 查得到项目，问版本时却没有了
+	f.proj("plug", "plug-in", "Plug In", "required", "MIT")     // 没写支持哪些加载器，版本是给插件服和代理端的
+	f.ver("plug", "vp1", "1.0", "release", "2026-01-01T00:00:00Z", "1.20.1")
+	f.versions["plug"][0].Loaders = []string{"paper", "velocity"}
 	fabric, neo := []string{"fabric"}, []string{"neoforge"}
 	targets := []Target{
 		{Type: "mod", Loaders: fabric, MC: "1.20.1"},
@@ -54,7 +58,7 @@ func TestFit(t *testing.T) {
 		{Type: "plugin", Loaders: []string{"velocity"}},
 	}
 	s := New(t.TempDir(), f.srv.URL)
-	got, err := s.Fit(context.Background(), []string{"aaa", "bbb", "client", "没有", "rank", "aaa"}, targets)
+	got, err := s.Fit(context.Background(), []string{"aaa", "bbb", "client", "没有", "rank", "gone", "plug", "aaa"}, targets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +69,8 @@ func TestFit(t *testing.T) {
 		"没有":     {nil, []string{"missing", "missing", "missing", "missing", "missing"}},
 		// 项目没写支持哪些加载器：不能当作装得上，去问版本（它只有 fabric 1.20.1 的）
 		"rank": {nil, []string{"", "loader-version", "loader-version", "loader", "loader"}},
+		"plug": {nil, []string{"loader-version", "loader-version", "loader-version", "", ""}},
+		"gone": {nil, []string{"missing", "missing", "missing", "missing", "missing"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("核对结果：\n%v\n应为：\n%v", got, want)

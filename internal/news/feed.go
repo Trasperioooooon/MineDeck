@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -81,6 +82,8 @@ type Link struct {
 var (
 	idRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	modrinthRe = regexp.MustCompile(`^[0-9A-Za-z]{8}$`)
+	// 写全 https://，主机名只用字母、数字、连字符和点，端口可有可无。带账号的、少斜杠或多斜杠的、主机名里夹着转义和别的符号的都对不上
+	webRe = regexp.MustCompile(`^(?i:https)://[0-9A-Za-z.-]+(:[0-9]+)?([/?#]|$)`)
 )
 
 // loaders 认得的加载器（Modrinth 的写法）。
@@ -222,14 +225,19 @@ func goodText(s, allow string) bool {
 	})
 }
 
-// webURL 只收 https 的绝对地址：可打印的 ASCII，有主机名，不带账号。点开以前界面还要按网站名单再判一次（next/js/lib/news-sites.js）。
+// webURL 只收 https 的绝对地址（见 webRe），整串是可打印的 ASCII。点开以前界面还要按网站名单再判一次（next/js/lib/news-sites.js），
+// 两边认的地址要一样，样例在 testdata/links.json。
 func webURL(s string) bool {
-	if s == "" || len(s) > maxURL || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' || strings.ContainsRune(`"'\<>`, r) }) {
+	if !webRe.MatchString(s) || len(s) > maxURL || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' || strings.ContainsRune(`"'\<>`, r) }) {
 		return false
 	}
 	if _, err := url.PathUnescape(s); err != nil { // url.Parse 不查查询串里写坏的转义，浏览器和界面那边不认
 		return false
 	}
 	u, err := url.Parse(s)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Opaque == ""
+	if err != nil {
+		return false
+	}
+	port, _ := strconv.Atoi(u.Port()) // 没写端口是 0；太长的数字得到最大的整数
+	return port <= 65535
 }

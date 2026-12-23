@@ -33,6 +33,23 @@ test("认不认一个地址，和后端共用一份样例（internal/news/testda
   for (const u of bad) assert.equal(parseLink(u), null, "不该认：" + u);
 });
 
+test("收下的地址主机名里没有别的符号；能直接打开的，只有名单里的网站和它们的子域名", () => {
+  const forms = [x => `https://evil.test${x}.modrinth.com/`, x => `https://evil.test${x}modrinth.com/`, x => `https://modrinth.com${x}.evil.test/`, x => `https://modrinth.com${x}evil.test/`,
+    x => `https://${x}modrinth.com/`, x => `https://modrinth.com${x}/`, x => `https://modrinth.com/${x}@evil.test/`];
+  let n = 0;
+  for (let c = 0; c < 0x250; c++) {
+    for (const f of forms) {
+      const s = f(String.fromCharCode(c)), u = parseLink(s);
+      if (!u) { assert.equal(isTrusted(s), false, s); continue; }
+      n++;
+      assert.match(u.host, /^[a-z0-9.-]+(:\d+)?$/, s);
+      assert.ok(u.href.startsWith(`https://${u.host}/`), s);
+      if (isTrusted(s)) assert.ok(SITES.some(d => u.host === d.replace(/^\./, "") || (d.startsWith(".") && u.host.endsWith(d))), s);
+    }
+  }
+  assert.ok(n > 100, "样例里要有收下的：" + n);
+});
+
 test("名单的写法：小写主机名，谁都能开子域名的站不许写成带点的", () => {
   for (const s of SITES) {
     assert.match(s, /^\.?[a-z0-9-]+(\.[a-z0-9-]+)+$/, s);

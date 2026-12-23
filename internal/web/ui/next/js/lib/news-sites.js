@@ -35,11 +35,13 @@ const BAD = /[^\x21-\x7e]|["'\\<>]|%(?![0-9A-Fa-f]{2})/;
 
 /**
  * 解析一个外链，不合格给 null。规矩同后端的 webURL（internal/news/feed.go）：写全 https:// 的绝对地址，可打印的 ASCII，
- * 不收带账号密码的（「https://modrinth.com@别的站/」这种写法会让人看错去哪）。new URL 会把少斜杠、多斜杠的和写坏的转义也认下来，所以先查一遍字面。
+ * 主机名只用字母、数字、连字符和点，不带账号密码（「https://modrinth.com@别的站/」这种写法会让人看错去哪）。
+ * new URL 会把少斜杠、多斜杠的，写坏的转义，主机名里的 ; & 这些也认下来，所以先查一遍字面。
+ * 给回来的这个 URL 对象，判断看它、确认框写它、打开也用它，三处是同一个地址。
  */
 export function parseLink(href) {
   const s = String(href ?? "");
-  if (!/^https:\/\/[^/?#%]+(?:[/?#]|$)/i.test(s) || s.length > MAX_URL || BAD.test(s)) return null;
+  if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?(?:[/?#]|$)/i.test(s) || s.length > MAX_URL || BAD.test(s)) return null;
   let u;
   try { u = new URL(s); } catch { return null; }
   return u.hostname && !u.username && !u.password ? u : null;

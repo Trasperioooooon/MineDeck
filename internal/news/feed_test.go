@@ -174,6 +174,7 @@ func TestParseRejectsFeed(t *testing.T) {
 		"单条正文太长":   feedOf(mod("ok"), mod("long", obj{"body": strings.Repeat("长", maxBody+1)})),
 		"太长又有字段不对": feedOf(mod("ok"), mod("long", obj{"body": strings.Repeat("长", maxBody+1), "links": "不是数组"})),
 		"不对的字段在前面": []byte(`{"schema":1,"items":[{"id":"ok","kind":"mod","title":"好的","summary":"说明","updated":"2026-12-23","modrinth":"gvQqBUqZ","body":"正文"},{"links":{"a":[1]},"title":7,"body":"` + strings.Repeat("长", maxBody+1) + `"}]}`),
+		"键的大小写不同":  []byte(`{"schema":1,"items":[{"id":"ok","kind":"mod","title":"好的","summary":"说明","updated":"2026-12-23","modrinth":"gvQqBUqZ","body":"短的","Body":"` + strings.Repeat("长", maxBody+1) + `"}]}`),
 		"整份太大":     append(feedOf(mod("ok")), strings.Repeat(" ", maxFeed)...),
 		"items是对象": []byte(`{"schema":1,"items":{}}`),
 	} {

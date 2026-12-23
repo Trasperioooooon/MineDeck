@@ -79,7 +79,7 @@ function checkLink(errAt, warnAt, line, href, where) {
   if (!/^https:\/\/[^/]/i.test(href)) { errAt(line, `${where}：只写 https:// 开头的地址`); return; }
   const u = parseLink(href);
   if (!u) { errAt(line, `${where}：地址写坏了，或者带有账号密码`); return; }
-  if (!isTrusted(href)) warnAt(line, `不在程序的网站名单里，点开前会先弹确认框：${u.hostname}`);
+  if (!isTrusted(href)) warnAt(line, `不在程序的网站名单里，点开前会先弹确认框：${u.host}`);
 }
 
 // 正文按行检查，行号 = bodyStartLine + 行内序号，直接对应文件里的行号

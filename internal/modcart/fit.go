@@ -111,11 +111,13 @@ func (s *Service) Fit(ctx context.Context, ids []string, targets []Target) (map[
 					cancel() // 一个问不到就不接着问了：这次的结果反正不能用
 					return
 				}
-				if _, ok := pickVersion(vs, t.Loaders, t.MC); !ok {
+				switch _, ok := pickVersion(vs, t.Loaders, t.MC); {
+				case err != nil: // 刚查到这个项目，版本却说没有它：刚下架的，和加入时一样说没有这个项目
+					row[k] = "missing"
+				case !ok && t.MC == "":
+					row[k] = "loader"
+				case !ok:
 					row[k] = "loader-version"
-					if t.MC == "" {
-						row[k] = "loader"
-					}
 				}
 			}()
 		}
