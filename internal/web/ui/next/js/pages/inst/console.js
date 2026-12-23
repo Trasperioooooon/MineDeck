@@ -891,6 +891,7 @@ export function mountConsole(ctx, shell) {
     onInstUpdate(nextInst, nextLocal, nextCanManage) {
       const prevStatus = inst ? inst.status : "";
       const prevErr = inst ? inst.lastStartError : "";
+      const prevStarted = inst ? inst.lastStartedAt : "";
       inst = nextInst;
       local = nextLocal;
       canManage = typeof nextCanManage === "boolean"
@@ -901,7 +902,8 @@ export function mountConsole(ctx, shell) {
       syncStoppedState();
       syncJbBtn();
       syncRcBtn();
-      if ((inst && inst.status) !== prevStatus || (inst && inst.lastStartError) !== prevErr) {
+      // 在别处（AI 助手、定时任务、别的设备）启动、一两秒就报错退出的，两次刷新看到的都是「已停止」：上次启动的时间变了也算
+      if ((inst && inst.status) !== prevStatus || (inst && inst.lastStartError) !== prevErr || (inst && inst.lastStartedAt) !== prevStarted) {
         diagClosed = false;
         ctx.run(loadExtras);
       }

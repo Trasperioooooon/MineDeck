@@ -500,6 +500,28 @@ module.exports = {
     await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: "Alex" }).count()) === 1, "历史放完以后真进来的玩家照样进补全");
   },
 
+  "控制台页开着时服务器在别处启动、一两秒就报错退出：两次刷新之间状态没变，报错横幅照样出来；忽略过上一次的也一样": async t => {
+    const NAME = "机械动力整合包"; // 停着
+    const crash = (title, at) => ({
+      inst: { name: NAME, lastStartedAt: at }, // 别处启动过：上次启动的时间变了，状态还是「已停止」
+      stage4: { diag: { [NAME]: { findings: [{ rule: "crash", severity: "error", title, summary: "启动到一半退出" }], crashed: true, lines: 12 } } },
+    });
+    await t.state({ stage4: { diag: { [NAME]: { findings: [], crashed: false, lines: 0 } } } });
+    const page = await t.open(instUrl(NAME, "console"));
+    await page.waitForSelector(".in-cin.is-off");
+    await page.waitForTimeout(300);
+    t.eq(await page.locator(".in-dg").count(), 0, "一开始没有报错横幅");
+
+    await t.state(crash("缺少前置模组", "2026-12-23T10:00:00+09:00"));
+    await t.until(async () => (await page.locator(".in-dgt b").allTextContents())[0] === "缺少前置模组", "下一次刷新后出报错横幅", 6000);
+
+    // 忽略这一次以后又在别处启动、又马上退出：是新的一次，照样提示
+    await page.click(".in-dgx");
+    await t.until(async () => (await page.locator(".in-dg").count()) === 0, "忽略以后横幅收起");
+    await t.state(crash("端口被占用", "2026-12-23T10:05:00+09:00"));
+    await t.until(async () => (await page.locator(".in-dgt b").allTextContents())[0] === "端口被占用", "再启动、再退出时换成这一次的结论", 6000);
+  },
+
   "报错横幅「让 AI 分析」：配好 AI 时出现并弹预览确认，未配好时不显示（二.6）": async t => {
     const diagPayload = {
       "生存服 · 朋友": {
