@@ -49,6 +49,15 @@ func TestExitNoteKeepsSpecificError(t *testing.T) {
 	if strings.Contains(card, "版本") || card != "OpenFrp 没有返回可用的隧道配置。请核对用户密钥和隧道 ID 是否还在，或点「日志」看 frpc 的输出" {
 		t.Fatalf("连上过的说法：%q", card)
 	}
+	// 这次连上过、连上以后报过错、最后因为拿不到配置退出：说拿不到配置，不留着那句旧错
+	card, line = note(outdated(true), "connect to local service [127.0.0.1:25565] error: refused", "")
+	if !strings.HasPrefix(card, "OpenFrp 没有返回可用的隧道配置") || line != "frpc 意外退出："+card {
+		t.Fatalf("连上以后的旧错不该留着：卡片 %q，控制台 %q", card, line)
+	}
+	// 连上过、报过错、退出时没说拿不到配置：那句错仍是最具体的说法
+	if card, _ = note(&runState{online: true}, "[E] 隧道已被服务端关闭：error", ""); card != "[E] 隧道已被服务端关闭：error" {
+		t.Fatalf("没说拿不到配置的，应留着 frpc 自己报的错：%q", card)
+	}
 	// exe 也没了：说被杀毒软件删了，盖过 frpc 自己报的错
 	card, line = note(outdated(false), "[E] 登录失败", "frpc 不见了，多半是被杀毒软件删掉了")
 	if card != "frpc 不见了，多半是被杀毒软件删掉了" || !strings.HasSuffix(line, card) {
@@ -81,6 +90,32 @@ func TestExitNoteFromRealOpenfrpLines(t *testing.T) {
 	m.mu.Unlock()
 	if !strings.Contains(card, "多半是客户端版本旧了被拒") || line != "frpc 意外退出："+card {
 		t.Fatalf("卡片 %q，控制台 %q", card, line)
+	}
+}
+
+// 同上，从 frpc 的原文走一遍：连上、本机的游戏没开报了一次错、最后拿不到配置退出。
+func TestExitNoteAfterOnlineError(t *testing.T) {
+	tempBase(t)
+	m := NewManager()
+	tun := &Tunnel{ID: "t", Provider: "openfrp"}
+	m.tunnels = []*Tunnel{tun}
+	rs := &runState{}
+	for _, line := range []string{
+		"[mc] start proxy success",
+		"[E] [client/control.go:168] [mc] connect to local service [127.0.0.1:25565] error: refused",
+	} {
+		m.handleLine(tun, rs, line)
+	}
+	if e := m.lastError("t"); !strings.Contains(e, "connect to local service") {
+		t.Fatalf("运行着的时候照常显示这次的错：%q", e)
+	}
+	m.handleLine(tun, rs, "未能获取到任何可用配置, 程序退出")
+	m.mu.Lock()
+	m.noteExitLocked("t", rs, "", "frpc 意外退出（退出码 1）")
+	card := m.lastErr["t"]
+	m.mu.Unlock()
+	if !strings.HasPrefix(card, "OpenFrp 没有返回可用的隧道配置") {
+		t.Fatalf("退出以后应说拿不到配置：%q", card)
 	}
 }
 

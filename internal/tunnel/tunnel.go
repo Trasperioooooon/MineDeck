@@ -1630,16 +1630,18 @@ func (m *Manager) start(id, why string) error {
 
 // noteExitLocked frpc 意外退出（不是人停的）：记下卡片上的失败原因，返回控制台里那一句（不带「[MineDeck] 」）。调用方拿着 m.mu。
 //   - exe 也没了的，说被杀毒软件删了：这比 frpc 之前自己报的错要紧（不处理它，再启动也起不来；Codex 复审发现）；
-//   - frpc 运行时自己报过具体的错（handleLine 记下的带「失败」「error」的那一行），留着它：比下面猜的说法更具体；
+//   - frpc 运行时自己报过具体的错（handleLine 记下的带「失败」「error」的那一行），留着它：比下面猜的说法更具体。
+//     例外是这次连上过、最后明说拿不到配置才退出的 OpenFrp：记着的是连上以后某一刻的错（比如本机的游戏当时没开），不是退出的原因；
 //   - OpenFrp 拿不到配置退出的，用 openfrpExitReason 的说明；
 //   - 别的记「意外退出」，卡片上看得到。
 func (m *Manager) noteExitLocked(id string, rs *runState, gone, exitMsg string) string {
 	const generic = "frpc 意外退出（检查凭据/隧道 ID 是否正确，或查看上方日志）"
+	stale := rs.openfrpNoConfig && rs.online
 	switch {
 	case gone != "":
 		m.lastErr[id] = clipLastErr(gone)
 		return exitMsg + "。" + gone
-	case m.lastErr[id] != "":
+	case m.lastErr[id] != "" && !stale:
 		return generic
 	}
 	if note := openfrpExitReason(rs); note != "" {

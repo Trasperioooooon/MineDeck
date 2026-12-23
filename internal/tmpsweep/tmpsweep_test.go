@@ -20,6 +20,28 @@ func TestIsOurs(t *testing.T) {
 		".minedeck-write-99.tmp":                        true,
 		".minedeck-unzip-123.part":                      true,
 		".minedeck-backup-123456.tmp":                   true,
+		".minedeck-download-12.download.part":           true, // 下进 mods 的模组：文件本身、续传残片、残片的来源记录
+		".minedeck-download-12.download.part.etag":      true,
+		".minedeck-update-3141592653.download":          true,
+		".minedeck-update-7.download.part":              true,
+		".minedeck-update-7.download.part.etag":         true,
+		".minedeck-companion-42.download":               true,
+		".minedeck-companion-42.download.part":          true,
+		".minedeck-companion-42.download.part.etag":     true,
+		".minedeck-update-7":                            false,
+		".minedeck-update-7.part":                       false, // 少了 .download 这一段：没有哪处这样起名
+		".minedeck-update-7.tmp":                        false,
+		".minedeck-update-7.download.etag":              false,
+		".minedeck-update-7.download.part.bak":          false,
+		".minedeck-update-7.download.jar":               false,
+		".minedeck-update-007.download.part":            false,
+		".minedeck-update-0a1b2c3d4e5f0a1b2c3d4e5f.tmp": false, // Linux 版更新程序自己时起的名字，不在这里清
+		".minedeck-update-list.download":                false,
+		".minedeck-companion-.download":                 false,
+		".minedeck-companion-4294967296.download.part":  false,
+		".minedeck-companion-1.21.download":             false,
+		"minedeck-companion-42.download":                false,
+		".minedeck-copy-12.copy.part":                   false, // 本地拷贝不经 dl.Fetch，没有残片
 		".minedeck-backup-.tmp":                         false,
 		".minedeck-backup-abc.tmp":                      false,
 		".minedeck-write-00.tmp":                        false, // 前导零：CreateTemp 不会补零
@@ -518,6 +540,64 @@ func TestStartupSkipsJunctionInstanceDir(t *testing.T) {
 		if !exists(p) {
 			rel, _ := filepath.Rel(outer, p)
 			t.Errorf("穿过联接服务器文件夹误删了：%s", filepath.ToSlash(rel))
+		}
+	}
+}
+
+// 更新模组、装 AI 伙伴模组时被强杀，mods、plugins 里留下的下载残片：很久没动过的清掉；刚动过的、名字像的用户文件、
+// 同名的文件夹不动；mods 是目录联接时不顺着它清到别处（共用的模组库）。
+func TestStartupClearsKilledModDownloads(t *testing.T) {
+	base := t.TempDir()
+	srv := filepath.Join(base, "servers", "S1")
+	const old = 48 * time.Hour
+	var gone, stay []string
+	for _, dir := range []string{"mods", "plugins"} {
+		for _, n := range []string{
+			".minedeck-update-1.download", ".minedeck-update-1.download.part", ".minedeck-update-1.download.part.etag",
+			".minedeck-companion-2.download", ".minedeck-companion-2.download.part", ".minedeck-companion-2.download.part.etag",
+			".minedeck-download-3.download.part", ".minedeck-download-3.download.part.etag",
+		} {
+			gone = append(gone, filepath.Join(srv, dir, n))
+		}
+		for _, n := range []string{
+			"create-1.21.1.jar", ".minedeck-companion-install", ".minedeck-update-notes.download", ".minedeck-update-1.download.part.bak",
+		} {
+			stay = append(stay, filepath.Join(srv, dir, n))
+		}
+	}
+	for _, p := range append(append([]string{}, gone...), stay...) {
+		put(t, p, old)
+	}
+	fresh := filepath.Join(srv, "mods", ".minedeck-update-9.download.part")
+	put(t, fresh, time.Minute)
+	sameNameDir := filepath.Join(srv, "mods", ".minedeck-update-8.download")
+	putEmptyDir(t, sameNameDir, old)
+	stay = append(stay, fresh, sameNameDir)
+
+	instances := []Instance{{Dir: srv, Name: "S1"}}
+	if runtime.GOOS == "windows" {
+		shared := filepath.Join(t.TempDir(), "共用的模组库")
+		kept := filepath.Join(shared, ".minedeck-update-5.download.part")
+		put(t, kept, old)
+		linked := filepath.Join(base, "servers", "S2")
+		put(t, filepath.Join(linked, "server.jar"), old)
+		makeJunction(t, filepath.Join(linked, "mods"), shared)
+		stay = append(stay, kept)
+		instances = append(instances, Instance{Dir: linked, Name: "S2"})
+	}
+
+	res := Startup(base, filepath.Join(base, "cache"), filepath.Join(base, "runtimes"), nil, instances, time.Hour)
+	if res.Files != len(gone) {
+		t.Errorf("清了 %d 个，应为 %d 个", res.Files, len(gone))
+	}
+	for _, p := range gone {
+		if exists(p) {
+			t.Errorf("应清掉：%s", filepath.Base(p))
+		}
+	}
+	for _, p := range stay {
+		if !exists(p) {
+			t.Errorf("不该动：%s", filepath.Base(p))
 		}
 	}
 }

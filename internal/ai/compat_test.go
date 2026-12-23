@@ -4,9 +4,28 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
+
+// 取不到模型列表时的建议：默认的在最前，官方文档现在写的名字也在里面，不重复。
+func TestSuggestedModels(t *testing.T) {
+	for id, want := range map[string][]string{
+		"deepseek": {"deepseek-v4-flash", "deepseek-flash", "deepseek-v4-pro"},
+		"qwen":     {"qwen-plus", "qwen3.7-plus", "qwen3.8-flash", "qwen4-max"},
+		"claude":   {"claude-opus-5-6"},
+	} {
+		p, _ := PresetByID(id)
+		var got []string
+		for _, m := range suggestedModels(p) {
+			got = append(got, m.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s 的建议模型：%v，应为 %v", id, got, want)
+		}
+	}
+}
 
 func TestMiMoPresetAndKeyWarning(t *testing.T) {
 	p, ok := PresetByID("mimo")

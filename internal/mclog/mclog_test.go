@@ -174,6 +174,20 @@ func TestPrefixFields(t *testing.T) {
 		l.Logger != "minecraft/MinecraftServer" || l.Body != "[Not Secure] <Steve> hi" || !l.Unsigned {
 		t.Errorf("Forge 前缀拆错了：%+v", l)
 	}
+	// NeoForge 加载阶段的行时间带毫秒（真机日志里的样子）：照样拆得出来，Time 只到秒
+	l = Parse("[11:51:05.506] [main/ERROR] [common.asm.RuntimeDistCleaner/DISTXFORM]: Attempted to load class X for invalid dist DEDICATED_SERVER")
+	if l.Format != FormatForge || l.Time != "11:51:05" || l.Thread != "main" || l.Level != "ERROR" ||
+		l.Logger != "common.asm.RuntimeDistCleaner/DISTXFORM" || l.Body != "Attempted to load class X for invalid dist DEDICATED_SERVER" {
+		t.Errorf("带毫秒的 Forge 前缀拆错了：%+v", l)
+	}
+	if l = Parse("[11:51:02.264] [main/INFO]: hi"); l.Format != FormatVanilla || l.Time != "11:51:02" || l.Level != "INFO" || l.Body != "hi" {
+		t.Errorf("带毫秒的原版前缀拆错了：%+v", l)
+	}
+	for _, bad := range []string{"[11:51:02.] [main/INFO]: hi", "[11:51:02.2645] [main/INFO]: hi", "[11:51:02:264] [main/INFO]: hi"} {
+		if l := Parse(bad); l.Format != FormatNone {
+			t.Errorf("%q 不是认得的时间写法：%+v", bad, l)
+		}
+	}
 	l = Parse("[20:15:03 WARN]: Can't keep up!")
 	if l.Format != FormatPaper || l.Level != "WARN" || l.Thread != "" || l.Body != "Can't keep up!" || l.Kind != Other {
 		t.Errorf("Paper 前缀拆错了：%+v", l)

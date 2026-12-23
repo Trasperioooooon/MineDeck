@@ -80,15 +80,20 @@ const CustomID = "custom"
 var presets = []Preset{
 	{
 		ID: "deepseek", Name: "DeepSeek", Protocol: OpenAI, BaseURL: "https://api.deepseek.com", Model: "deepseek-v4-flash", Domestic: true,
-		Note: "官方文档写明 deepseek-chat、deepseek-reasoner 已于 2026-07-24 下线，换成 deepseek-v4-flash、deepseek-v4-pro" +
-			"（摘要）。思考模式下请求带工具时，每条助手消息都要把 reasoning_content 原样传回，没调用工具的那几轮也要，否则会 400" +
+		Models: []string{"deepseek-flash", "deepseek-v4-pro"},
+		Note: "官方文档现在写的模型名是 deepseek-flash 和 deepseek-v4-pro；旧名 deepseek-v4-flash 对应的模型已经下线，" +
+			"为了兼容暂时转给 deepseek-flash 应答、按同样的价格计费；deepseek-chat、deepseek-reasoner 已于 2026-07-24 下线（核实：官方更新日志，2026-12-23）。思考模式下请求带工具时，每条助手消息都要把 reasoning_content 原样传回，没调用工具的那几轮也要，否则会 400" +
 			"（核实：官方思考模式文档）；这里总是传回，没有的补空串（空串是否被接受未核实，需实测）。",
 		Verified: "摘要", litellm: "deepseek", Echo: EchoOn, echoPadAll: true,
 	},
 	{
 		ID: "qwen", Name: "通义千问（阿里云百炼）", Protocol: OpenAI, BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", Model: "qwen-plus", Domestic: true,
 		AltURLs: []AltURL{{Label: "新加坡", URL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"}},
+		Models:  []string{"qwen3.7-plus", "qwen3.8-flash", "qwen4-max"},
 		Note: "默认是北京地域；Key 只能配对应地域的地址（摘要）。官方建议改用工作空间专属域名，可以在地址里改。" +
+			"qwen-plus 仍可用，但官方文档已把它列在旧版模型里，现在推荐 qwen4-max、qwen3.7-plus、qwen3.8-flash（核实，2026-12-23）；" +
+			"默认模型没有跟着换：它们不是改名，qwen3.7-plus 默认开着思考，输入在 128K 以内时单价也更高" +
+			"（北京地域每百万 token：输入 2 元对 0.8 元，非思考输出 8 元对 2 元）。" +
 			"思考模型由 preserve_thinking 决定读不读历史里的思考内容，缺了不报错（核实），这里收到过就传回。",
 		Verified: "摘要", litellm: "dashscope", Echo: EchoAuto,
 	},
@@ -143,8 +148,10 @@ var presets = []Preset{
 		Verified: "核实",
 	},
 	{
-		ID: "claude", Name: "Claude", Protocol: Anthropic, BaseURL: "https://api.anthropic.com", Model: "claude-opus-5-5",
-		Note:     "支持地区不含中国大陆（摘要），国内一般也连不上（推断）。默认开启服务端回退（拒答时自动换模型，beta）。",
+		ID: "claude", Name: "Claude", Protocol: Anthropic, BaseURL: "https://api.anthropic.com", Model: "claude-opus-5-6",
+		Note: "支持地区不含中国大陆（摘要），国内一般也连不上（推断）。默认开启服务端回退（拒答时自动换模型，beta）。" +
+			"官方文档建议先用 claude-opus-5-6，价格、默认思考深度和 claude-opus-5-5 一样，后者仍可用；" +
+			"claude-opus-5-6 要求数据保留 30 天，签了零数据保留的组织用不了时改回 claude-opus-5-5（核实：官方迁移指南，2026-12-23）。",
 		Verified: "核实", litellm: "anthropic",
 	},
 	{
@@ -195,7 +202,8 @@ func (p Preset) matchURL(base string) (AltURL, bool) {
 }
 
 // sameEndpoint http/https、主机、端口和路径都一样。末尾斜杠不算差别，默认端口写不写都一样
-// （https://a.com:443/x 和 https://a.com/x 是同一个；浏览器的 URL 也是这样规范化的，前端 app.js 的 sameEndpoint 和这里一致）。
+// （https://a.com:443/x 和 https://a.com/x 是同一个；浏览器的 URL 也是这样规范化的）。
+// 前端 next/js/kit/ai-connect.js 的 sameUrl 只用来标出选中的接入点，去掉末尾斜杠后逐字比，不处理默认端口。
 func sameEndpoint(a, b string) bool {
 	ua, err1 := ParseBaseURL(a)
 	ub, err2 := ParseBaseURL(b)
@@ -232,7 +240,8 @@ func KeyWarning(p Preset, baseURL, key string) string {
 	return best.Note
 }
 
-// sameHost 主机名一样（不分大小写，不看协议、端口和路径）。前端 app.js 的 keyWarn 是同一条规则。
+// sameHost 主机名一样（不分大小写，不看协议、端口和路径）。前端 next/js/kit/ai-connect.js 填 Key 时按前缀换接入点
+// （buildEndpoints 的 autoEp），同样只比主机名。
 func sameHost(a, b string) bool {
 	ua, err1 := ParseBaseURL(a)
 	ub, err2 := ParseBaseURL(b)

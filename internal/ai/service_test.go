@@ -535,7 +535,7 @@ func TestCostWithFallbackAttempts(t *testing.T) {
 	ps := &priceServer{body: samplePrices(t)}
 	f := ps.serve(t)
 	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client(), PriceURL: f.srv.URL + "/m2/litellm.json"})
-	_ = saveActiveProfile(s, ProfilePatch{Preset: strp("claude"), Key: strp("k")})
+	_ = saveActiveProfile(s, ProfilePatch{Preset: strp("claude"), Model: strp("claude-opus-5-5"), Key: strp("k")}) // 价格样本里有的模型
 	s.prices.wait()
 	r := &Result{Model: "claude-opus-5", Usage: Usage{Input: 947, Output: 264},
 		Attempts: []Attempt{{Model: "claude-opus-5-5", Usage: Usage{Input: 535}}, {Model: "claude-opus-5", Fallback: true, Usage: Usage{Input: 412, Output: 264}}}}
