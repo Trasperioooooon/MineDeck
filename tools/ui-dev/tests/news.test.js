@@ -167,10 +167,13 @@ module.exports = {
     await page.click(btn);
     t.eq(await page.$eval(btn, e => [e.classList.contains("is-busy"), e.getAttribute("aria-busy")]), [true, "true"], "转圈");
     await page.$eval(".nw-md", e => { e.dataset.same = "1"; });
+    const top = await page.$eval(".nw-scroll", e => e.scrollTop);
+    t.ok(top > 0, "选的那一条在下面，列表滚下去了");
     await t.state({ news: { fetching: false } });
     await t.until(async () => (await titles(page))[2] === "Carpet", "新内容插进列表");
     t.eq(calls(t).filter(x => x === "refresh").length, 1, "连点只发一次");
     t.eq([(await cover(page))[0], await page.$eval(".nw-md", e => e.dataset.same), await page.$eval(".nw-row.is-on", e => e.dataset.id)], ["Geyser", "1", "geyser"], "看着的那一条原样");
+    t.eq(await page.$eval(".nw-scroll", e => e.scrollTop), top, "列表停在原来的地方");
     t.eq(await page.$eval(btn, e => e.classList.contains("is-busy")), false, "转完停下");
   },
 

@@ -111,9 +111,9 @@ export function mount(ctx) {
     reader.loading();
   }
 
-  // 换上一份内容：选着的那一条还在就接着看它，不在了从头
+  // 换上一份内容：选着的那一条还在就接着看它、列表也不挪，不在了从头
   function setItems(now) {
-    const old = find(sel);
+    const old = find(sel), top = box.scrollTop;
     items = now;
     const cur = find(sel) || filterItems(items, tab, query)[0] || items[0];
     if (JSON.stringify(cur) !== JSON.stringify(old)) {
@@ -122,6 +122,7 @@ export function mount(ctx) {
       reader.show(cur, { instant: true });
     }
     drawList();
+    if (old && cur.id === old.id) box.scrollTop = top;
     ctx.run(loadFacts);
   }
 
@@ -129,7 +130,8 @@ export function mount(ctx) {
   async function loadFacts() {
     let r;
     try { r = await ctx.api.get("/api/news/projects"); } catch (e) { if (isLeft(e)) throw e; return; }
-    facts = r.projects || {};
+    if (JSON.stringify(r.projects) === JSON.stringify(facts)) return;
+    facts = r.projects;
     for (const row of list.querySelectorAll(".nw-row")) {
       const it = find(row.dataset.id);
       if (it?.modrinth) row.querySelector(".mc-tile").replaceWith(tileOf(it, facts));
@@ -170,6 +172,13 @@ export function mount(ctx) {
     if (now.length && !now.some(x => x.id === sel)) select(now[0].id);
   }
 
+  function resetFilter() {
+    search.setValue("");
+    query = "";
+    tab = "all";
+    seg.setValue("all", { silent: true });
+  }
+
   function setTab(v, prev) {
     const at = k => TABS.findIndex(x => x[0] === k);
     tab = v;
@@ -200,13 +209,9 @@ export function mount(ctx) {
   // 专题的成员：不在现在这份列表里的（筛着别的类、搜着别的字），先回到「全部」
   function goMember(id) {
     if (!filterItems(items, tab, query).some(x => x.id === id)) {
-      const prev = tab;
-      search.setValue("");
-      query = "";
-      tab = "all";
-      seg.setValue("all", { silent: true });
-      sel = "";
-      swapBatch(list, drawList, { dir: prev === "all" ? 0 : -1, scrollContainer: box });
+      const dir = tab === "all" ? 0 : -1;
+      resetFilter();
+      swapBatch(list, drawList, { dir, scrollContainer: box });
     }
     select(id);
     toReader();
@@ -239,11 +244,8 @@ export function mount(ctx) {
     // 又点了一次胶囊里亮着的「资讯」：回到这一页的起点
     update(_, { again } = {}) {
       if (!again || !items.length) return;
-      search.setValue("");
-      query = "";
-      tab = "all";
-      seg.setValue("all", { silent: true });
-      sel = "";
+      resetFilter();
+      select(items[0].id);
       refilter();
     },
     unmount() {
