@@ -7,7 +7,7 @@
 // 清的规矩往保守里定：
 //   - 只认 MineDeck 自己起的那几种名字（见 IsOurs），随机的那一段必须全是数字，别的文件一概不碰；
 //     以前版本在备份文件夹里留下的 .backup-<数字>.tmp 只在备份文件夹那一层按同样严格的规则清，别的地方一概不动；
-//     Linux 版更新时留下的 .minedeck-update-<十六进制>.tmp 同样只在程序所在的文件夹那一层清；
+//     Linux 版更新时留下的 .minedeck-update-<十六进制>.tmp、.minedeck-prev-<十六进制>.tmp 同样只在程序所在的文件夹那一层清；
 //   - 只清很久没动过的（调用方给的 minAge）：正在写的文件一直在变，刚写完、等着改名的那一下也远小于这个时间；
 //   - 只清普通文件，不跟着链接、目录联接走到别处去；
 //   - 服务器文件夹往下找时不进世界存档文件夹（带 level.dat 的文件夹），并限制层数；
@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -100,15 +101,19 @@ func isLegacyBackupTemp(name string) bool {
 // updaterHexLen Linux 版更新程序自己时，临时文件名里随机那一段的长度：12 个随机字节的小写十六进制（见 update 的 randomTempPath）。
 const updaterHexLen = 24
 
-// isUpdaterTemp Linux 版更新程序自己时留下的 .minedeck-update-<24 位小写十六进制>.tmp（没换上去的新版程序，几十兆）。
-// 只在程序所在的文件夹那一层认，不放进 IsOurs：它只会出现在那里。
+// updaterPrefixes Linux 版更新程序自己时起的临时文件：没换上去的新版程序，和换之前给旧版程序留的那一份（硬链接或复制，
+// 还没改名成 .prev）。各几十兆。
+var updaterPrefixes = []string{".minedeck-update-", ".minedeck-prev-"}
+
+// isUpdaterTemp name 是不是 updaterPrefixes 里的前缀 + 24 位小写十六进制 + .tmp。
+// 只在程序所在的文件夹那一层认，不放进 IsOurs：它们只会出现在那里。
 func isUpdaterTemp(name string) bool {
-	mid, ok := strings.CutPrefix(name, ".minedeck-update-")
-	if !ok {
+	mid, ok := strings.CutSuffix(name, ".tmp")
+	if !ok || len(mid) < updaterHexLen {
 		return false
 	}
-	mid, ok = strings.CutSuffix(mid, ".tmp")
-	return ok && len(mid) == updaterHexLen && strings.Trim(mid, "0123456789abcdef") == ""
+	prefix, rnd := mid[:len(mid)-updaterHexLen], mid[len(mid)-updaterHexLen:]
+	return slices.Contains(updaterPrefixes, prefix) && strings.Trim(rnd, "0123456789abcdef") == ""
 }
 
 // programDir 程序所在的真实文件夹（和 update 换程序时取的一样）；取不到、不是 Linux 时是空串。
@@ -232,7 +237,7 @@ func backupDir(dir string, minAge time.Duration) Result {
 
 // Startup 程序启动后清一遍 MineDeck 管着的文件夹：程序文件夹这一层（设置、密钥就存在这里）、data、下载缓存、
 // 便携运行时这几棵树，每台服务器文件夹（限制层数、跳过带 level.dat 的世界文件夹），以及每台服务器在 backupRoots 下的备份文件夹这一层。
-// Linux 上另外清程序所在的文件夹这一层，只认更新时留下的那一种（见 isUpdaterTemp）。
+// Linux 上另外清程序所在的文件夹这一层，只认更新时留下的那两种（见 isUpdaterTemp）。
 // backupRoots（如 app.AllBackupRoots()）和 instances 由调用方从内存传入，这里不再读盘上的配置文件。
 func Startup(base, cacheDir, runtimesDir string, backupRoots []string, instances []Instance, minAge time.Duration) Result {
 	var res Result

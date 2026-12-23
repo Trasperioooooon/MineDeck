@@ -92,8 +92,10 @@ func TestStartupClearsUpdaterTemps(t *testing.T) {
 	programDir = func() string { return bin }
 	const day = 24 * time.Hour
 	const temp = ".minedeck-update-0a1b2c3d4e5f0a1b2c3d4e5f.tmp"
-	gone := filepath.Join(bin, temp)
-	put(t, gone, day)
+	gone := []string{filepath.Join(bin, temp), filepath.Join(bin, ".minedeck-prev-0a1b2c3d4e5f0a1b2c3d4e5f.tmp")}
+	for _, p := range gone {
+		put(t, p, day)
+	}
 	var kept []string
 	keep := func(age time.Duration, parts ...string) {
 		p := filepath.Join(parts...)
@@ -118,8 +120,8 @@ func TestStartupClearsUpdaterTemps(t *testing.T) {
 	kept = append(kept, dir)
 
 	r := Startup(base, filepath.Join(base, "cache"), filepath.Join(base, "runtimes"), nil, nil, time.Hour)
-	if exists(gone) || r.Files != 1 || r.Bytes != 10 {
-		t.Errorf("更新留下的应清掉一个：还在=%v，%+v", exists(gone), r)
+	if exists(gone[0]) || exists(gone[1]) || r.Files != 2 || r.Bytes != 20 {
+		t.Errorf("更新留下的两个都应清掉：还在=%v、%v，%+v", exists(gone[0]), exists(gone[1]), r)
 	}
 	for _, p := range kept {
 		if !exists(p) {
