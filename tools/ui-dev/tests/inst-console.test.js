@@ -448,6 +448,14 @@ module.exports = {
     await t.until(async () => (await page.textContent(".in-out")).includes(".BedrockUser joined the game"), "收到 Floodgate 玩家加入日志");
     await page.fill(".in-cin input", "op .Be");
     await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: ".BedrockUser" }).count()) === 1, "Floodgate 玩家应进入命令补全");
+
+    // 几种前缀都认：Forge 一系带记录器名，NeoForge 有的行时间带毫秒
+    for (const [who, prefix] of [["ForgeUser", "[12:02:08] [Server thread/INFO] [minecraft/MinecraftServer]"], ["NeoUser", "[12:02:08.264] [Server thread/INFO] [minecraft/MinecraftServer]"]]) {
+      await t.state({ stage4: { consolePush: { "生存服 · 朋友": `${prefix}: ${who} joined the game` } } });
+      await t.until(async () => (await page.textContent(".in-out")).includes(`${who} joined the game`), `收到 ${who} 的加入日志`);
+      await page.fill(".in-cin input", "op " + who.slice(0, 3));
+      await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: who }).count()) === 1, `${prefix} 的行也认得出玩家`);
+    }
     await t.state({
       stage4: { consolePush: { "生存服 · 朋友": "[12:02:08 INFO]: .BedrockUser lost connection: Disconnected" } },
     });

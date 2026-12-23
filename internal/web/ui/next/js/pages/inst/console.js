@@ -27,7 +27,8 @@ const FS_KEY = "amh_console_fs";
 const HIST_KEY_PREFIX = "amh_console_hist_";
 const MAX_LINES = 50000;
 const TRACK_NAME = "[^\\s<>\\[\\]]{1,16}";
-const LOG_PREFIX_RE = /^\[\d{2}:\d{2}:\d{2}(?: [A-Z]+|\] \[[^\]]+\/[A-Z]+(?:\] \[[^\]]*)?)\]: (.*)$/;
+// 时间后面的毫秒：NeoForge 加载阶段的行才有（[11:51:02.264]），同后端 internal/mclog 的几条前缀
+const LOG_PREFIX_RE = /^\[\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?: [A-Z]+|\] \[[^\]]+\/[A-Z]+(?:\] \[[^\]]*)?)\]: (.*)$/;
 const BODY_JOIN_RE = new RegExp(`^(${TRACK_NAME})(?: \\(formerly known as ${TRACK_NAME}\\))? joined the game$`);
 const BODY_LOGIN_RE = new RegExp(`^(${TRACK_NAME})\\[[^\\]]*\\] logged in with entity id \\d+ at \\(.*\\)$`);
 const BODY_LEFT_RE = new RegExp(`^(${TRACK_NAME}) left the game$`);
