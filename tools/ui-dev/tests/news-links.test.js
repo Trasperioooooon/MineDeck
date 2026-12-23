@@ -19,7 +19,7 @@ const draw = (page, src) => page.evaluate(async text => {
 const dialog = page => page.locator("#dialogs .k-dlg");
 const gone = (t, page) => t.until(async () => (await dialog(page).count()) === 0, "确认框关掉");
 const settle = page => page.waitForTimeout(150);
-const LINKS = "[好的](https://docs.papermc.io/paper/aikars-flags) [别处](https://evil.example.com/a?b=1#c) [明文](http://modrinth.com/)";
+const LINKS = "[好的](https://docs.papermc.io/paper/aikars-flags) [别处](https://evil.example.com/a?b=1#c) [冒充](https://modrınth.com:8443/) [明文](http://modrinth.com/)";
 
 module.exports = {
   "资讯·名单按解析后的主机名比，冒充的、带账号的、别的协议都不算": async t => {
@@ -29,8 +29,8 @@ module.exports = {
       const { isTrusted, parseLink } = await import("./js/lib/news-sites.js");
       const yes = ["https://modrinth.com/project/gvQqBUqZ", "https://docs.papermc.io/", "https://MineDeck.cn/docs/", "https://github.com/a/b#c"];
       const no = ["https://evilmodrinth.com/", "https://modrinth.com.evil.net/", "https://evil.net/modrinth.com", "https://evil.net/?https://modrinth.com/",
-        "https://gist.github.com/x", "https://a.github.io/", "http://modrinth.com/", "https://modrinth.com:8443/", "https://modrinth.com./", "https://modrınth.com/"];
-      const bad = ["https://modrinth.com@evil.net/", "https://u:p@modrinth.com/", "javascript:alert(1)", "data:text/html,x", "file:///c:/x", "//modrinth.com/", "/api/shutdown", "", null];
+        "https://gist.github.com/x", "https://a.github.io/", "https://modrinth.com:8443/", "https://modrinth.com./"];
+      const bad = ["https://modrinth.com@evil.net/", "https://u:p@modrinth.com/", "http://modrinth.com/", "javascript:alert(1)", "data:text/html,x", "file:///c:/x", "//modrinth.com/", "/api/shutdown", "", null];
       return { yes: yes.filter(u => !isTrusted(u)), no: no.filter(isTrusted), noParse: no.filter(u => !parseLink(u)), bad: bad.filter(u => parseLink(u) || isTrusted(u)) };
     });
     t.eq(got, { yes: [], no: [], noParse: [], bad: [] }, "判断不对的地址");
@@ -65,14 +65,20 @@ module.exports = {
     t.eq((await opened())[1], "hostOpenURL https://evil.example.com/a?b=1#c", "交的是原来的地址");
     await gone(t, page);
 
-    // 键盘：回车同点一下；http 的即使在名单里也先确认，写出协议
-    await page.locator("#fx >> text=明文").focus();
+    // 键盘：回车同点一下。形近字冒充的写成转码的样子，看得出来
+    await page.locator("#fx >> text=冒充").focus();
     await page.keyboard.press("Enter");
     await dialog(page).waitFor();
-    t.eq(await page.locator("#dialogs .nw-site-ask").textContent(), "http://modrinth.com", "http 的写出协议");
+    t.eq(await page.locator("#dialogs .nw-site-ask").textContent(), "xn--modrnth-ufb.com:8443", "转码的域名和端口都写出来");
     await page.keyboard.press("Escape");
     await settle(page);
     t.eq((await opened()).length, 2, "Esc 等于取消");
+    // http 的不成链接，点了什么都没有
+    const plain = page.locator("#fx a", { hasText: "明文" });
+    t.eq(await plain.evaluate(a => a.getAttributeNames()), [], "http 的只剩字");
+    await plain.click();
+    await settle(page);
+    t.eq([(await opened()).length, await dialog(page).count()], [2, 0], "点了没反应");
   },
 
   "资讯·嵌入模式：名单外的确认以前外层页面收不到消息，确认以后只收到一条": async t => {

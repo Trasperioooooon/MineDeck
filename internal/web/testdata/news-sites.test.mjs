@@ -12,16 +12,16 @@ test("名单里的网站和它们的子域名直接打开", () => {
 
 test("比的是解析以后的主机名：冒充的、藏在路径里的、换了端口或协议的都要先确认", () => {
   for (const u of ["https://evilmodrinth.com/", "https://modrinth.com.evil.net/", "https://evil.net/modrinth.com/", "https://evil.net/?u=https://modrinth.com/", "https://evil.net/#@modrinth.com",
-    "https://gist.github.com/x", "https://someone.github.io/", "http://modrinth.com/", "https://modrinth.com:8443/", "https://modrinth.com./", "https://modrınth.com/", "https://127.0.0.1/"]) {
+    "https://gist.github.com/x", "https://someone.github.io/", "https://modrinth.com:8443/", "https://modrinth.com./", "https://xn--modrnth-ufb.com/", "https://127.0.0.1/"]) {
     assert.equal(isTrusted(u), false, u);
     assert.ok(parseLink(u), "是正经地址，确认以后能打开：" + u);
   }
-  // 反斜杠浏览器当斜杠：真正去的就是 modrinth.com
-  assert.equal(new URL("https://modrinth.com\\@evil.net/").hostname, "modrinth.com");
 });
 
-test("带账号的、别的协议、相对地址不成链接", () => {
-  for (const u of ["https://modrinth.com@evil.net/", "https://a:b@modrinth.com/", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "ms-settings:", "//modrinth.com/", "/api/shutdown", "modrinth.com", "", null, undefined]) {
+test("带账号的、不是 https 的、相对地址、写坏的都不成链接，同后端 webURL", () => {
+  for (const u of ["https://modrinth.com@evil.net/", "https://a:b@modrinth.com/", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "ms-settings:", "//modrinth.com/", "/api/shutdown", "modrinth.com", "", null, undefined,
+    "http://modrinth.com/", "https:modrinth.com/", "https:/modrinth.com/", "https:\\\\modrinth.com/", "https://modrinth.com\\@evil.net/", " https://modrinth.com/", "https://modrinth.com/a b",
+    "https://modrinth.com/%zz", "https://modrinth.com/?q=%", "https://modrinth.com/\"x", "https://modrınth.com/", "https://", "https://modrinth.com/" + "a".repeat(500)]) {
     assert.equal(parseLink(u), null, String(u));
     assert.equal(isTrusted(u), false, String(u));
   }

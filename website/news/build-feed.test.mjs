@@ -223,18 +223,17 @@ test('minVersion 写得不像版本号报错：程序会当成 0，等于没写'
 });
 
 test('正文为空报错：程序会丢掉没有正文的条目', (t) => {
-  const dir = makeNewsDir(t, { 'a.md': modFile([], '  \n\n') });
+  const dir = makeNewsDir(t, { 'a.md': modFile([], '  \n\n'), 'b.md': modFile([], '\u3000\u3000', 'bbbbbbbb') });
   const { feed, errors } = buildFeed(join(dir, 'items'));
   assert.equal(feed, null);
-  assert.deepEqual(errors, ['a.md:8: 正文不能为空']);
+  assert.deepEqual(errors, ['a.md:8: 正文不能为空', 'b.md:8: 正文不能为空']);
 });
 
-test('items/ 里只有点开头的文件时忽略它们，编出空 feed', (t) => {
+test('点开头的文件不算条目；一条都没有时报错：程序不收空的一份', (t) => {
   const dir = makeNewsDir(t, { '.draft.md': '不是条目', '.note': 'x' });
-  const { feed, errors, warnings } = buildFeed(join(dir, 'items'));
-  assert.deepEqual(errors, []);
-  assert.deepEqual(warnings, []);
-  assert.deepEqual(feed, { schema: 1, items: [] });
+  const { feed, errors } = buildFeed(join(dir, 'items'));
+  assert.equal(feed, null);
+  assert.deepEqual(errors, ['items:1: 一条内容都没有']);
 });
 
 test('items/ 目录不存在报错', (t) => {
@@ -304,6 +303,12 @@ test('必填字段缺失报错，指不到具体行时行号用 1', (t) => {
     'b.md:1: 缺少必填字段 url',
     'c.md:1: 缺少必填字段 lang',
   ]);
+});
+
+test('只有空白的短文字算没写', (t) => {
+  const dir = makeNewsDir(t, { 'a.md': md(['kind: topic', 'title: " "', 'summary: "\u3000"', 'updated: 2026-12-23', 'fit: "  "', 'members: [b]']) });
+  const { errors } = buildFeed(join(dir, 'items'));
+  assert.deepEqual(errors, ['a.md:3: title 不能为空', 'a.md:4: summary 不能为空', 'a.md:6: fit 不能为空']);
 });
 
 test('title 写成纯数字拿到的是 Number，报「应为文字」', (t) => {
@@ -507,14 +512,18 @@ test('http://、带账号、javascript: 的链接报错', (t) => {
     'c.md': md(['kind: mod', 'title: C', 'summary: S', 'updated: 2026-12-23', 'url: http://github.com/x']),
     'd.md': md(['kind: mod', 'title: D', 'summary: S', 'updated: 2026-12-23', 'url: https://user@github.com/x']),
     'e.md': modFile([], '见 [a](javascript:x)', 'eeeeeeee'),
+    'f.md': md(['kind: mod', 'title: F', 'summary: S', 'updated: 2026-12-23', 'url: https:github.com/x']), // 浏览器认，Go 不认
+    'g.md': md(['kind: mod', 'title: G', 'summary: S', 'updated: 2026-12-23', 'url: https://github.com/%zz']),
   });
   const { feed, errors, warnings } = buildFeed(join(dir, 'items'));
   assert.equal(feed, null);
   assert.deepEqual(warnings, []);
   assert.deepEqual(errors, [
-    'c.md:6: url：只写 https://',
-    'd.md:6: url：地址无法解析、协议不是 http(s) 或带有账号密码',
-    'e.md:9: 正文里的链接：地址无法解析、协议不是 http(s) 或带有账号密码',
+    'c.md:6: url：只写 https:// 开头的地址',
+    'd.md:6: url：地址写坏了，或者带有账号密码',
+    'e.md:9: 正文里的链接：只写 https:// 开头的地址',
+    'f.md:6: url：只写 https:// 开头的地址',
+    'g.md:6: url：地址写坏了，或者带有账号密码',
   ]);
 });
 
@@ -749,13 +758,13 @@ test('import 时不执行命令行', (t) => {
   assert.equal(existsSync(join(dir, 'feed.json')), false);
 });
 
-test('writeNewsFeed：对得上时原样复制 feed.json 到 outFile，目录不存在先建', (t) => {
+test('writeNewsFeed：对得上时写到 outFile，目录不存在先建；feed.json 检出成 CRLF 也写 LF 的', (t) => {
   const dir = makeNewsDir(t, { 'a.md': modFile() });
   const crlf = writeFeedFile(dir, '\r\n');
   const outFile = join(dir, 'out', 'deep', 'news.json');
   const ret = writeNewsFeed({ newsDir: dir, outFile });
   assert.deepEqual(ret, { count: 1, warnings: [] });
-  assert.equal(readFileSync(outFile, 'utf8'), crlf);
+  assert.equal(readFileSync(outFile, 'utf8'), crlf.replace(/\r\n/g, '\n'));
 });
 
 test('writeNewsFeed：对不上时抛错，不写 outFile', (t) => {

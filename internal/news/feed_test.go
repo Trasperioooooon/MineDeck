@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -173,6 +174,15 @@ func TestFeedBuilder(t *testing.T) {
 		t.Skip("没有 node，跳过资讯构建脚本的测试")
 	}
 	dir := filepath.Join("..", "..", "website", "news")
+	// 这些文件是 node 读的。在这里也看一眼，go test 才知道它们变了，不拿上一次的结果充数
+	if err := filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
+		if err == nil {
+			_, err = os.Stat(p)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	run := func(args ...string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

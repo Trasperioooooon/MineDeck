@@ -25,22 +25,25 @@ export const SITES = [
   ".modrepo.de",
 ];
 
+const MAX_URL = 500;
+const BAD = /[^\x21-\x7e]|["'\\<>]|%(?![0-9A-Fa-f]{2})/;
+
 /**
- * 解析一个外链。只认 https 和 http 的绝对地址，不收带账号密码的（「https://modrinth.com@别的站/」这种写法会让人看错去哪）。
- * 不合格给 null。
+ * 解析一个外链，不合格给 null。规矩同后端的 webURL（internal/news/feed.go）：写全 https:// 的绝对地址，可打印的 ASCII，
+ * 不收带账号密码的（「https://modrinth.com@别的站/」这种写法会让人看错去哪）。new URL 会把缺斜杠的、写坏的转义也认下来，所以先查一遍字面。
  */
 export function parseLink(href) {
+  const s = String(href ?? "");
+  if (!/^https:\/\//i.test(s) || s.length > MAX_URL || BAD.test(s)) return null;
   let u;
-  try { u = new URL(String(href ?? "")); } catch { return null; }
-  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-  if (!u.hostname || u.username || u.password) return null;
-  return u;
+  try { u = new URL(s); } catch { return null; }
+  return u.hostname && !u.username && !u.password ? u : null;
 }
 
-/** 点了能不能直接打开：https、默认端口、主机名在名单里。比的是解析以后的主机名，不在整串地址里找字。 */
+/** 点了能不能直接打开：默认端口，主机名在名单里。比的是解析以后的主机名，不在整串地址里找字。 */
 export function isTrusted(href) {
   const u = parseLink(href);
-  if (!u || u.protocol !== "https:" || u.port) return false;
+  if (!u || u.port) return false;
   const host = u.hostname.toLowerCase();
   return SITES.some(s => (s.startsWith(".") ? host === s.slice(1) || host.endsWith(s) : host === s));
 }

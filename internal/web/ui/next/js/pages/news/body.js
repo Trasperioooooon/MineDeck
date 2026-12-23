@@ -12,14 +12,10 @@ import { confirm } from "../../kit/confirm.js";
 import { render } from "../../lib/md.js";
 import { isTrusted, parseLink } from "../../lib/news-sites.js";
 
-/** 给人看的网站：主机名，端口不是默认的、协议是 http 的也写出来。中文域名是 xn-- 开头的转码写法，拿形近字冒充的看得出来。 */
-export function siteOf(href) {
-  const u = parseLink(href);
-  if (!u) return "";
-  return u.protocol === "https:" ? u.host : u.origin;
-}
+/** 给人看的网站：主机名，端口不是默认的也写出来。中文域名是 xn-- 开头的转码写法，拿形近字冒充的看得出来。 */
+export const siteOf = href => parseLink(href)?.host || "";
 
-/** 把 a 接成指向 href 的外链。地址不合格时只剩字，点不了。返回 a。 */
+/** 把 a 接成指向 href 的外链。地址不合格（不是 https 的也算）时只剩字，点不了。返回 a。 */
 export function wireLink(ctx, a, href) {
   const u = parseLink(href);
   for (const k of ["href", "target", "rel"]) a.removeAttribute(k);

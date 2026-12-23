@@ -7,7 +7,7 @@
 // 环境变量 NEWS_DIR 可指定 items/ 和 feed.json 所在的目录——只给用例用，正式使用不要设置。
 // 被 import 时只导出 buildFeed / serializeFeed / writeNewsFeed，不执行上面的命令行。
 
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseFrontMatter } from '../lib/markdown.mjs';
@@ -76,9 +76,9 @@ function checkLink(errAt, warnAt, line, href, where) {
   if (/["'\\<> ]/.test(href)) { errAt(line, `${where}：地址不能有空格、引号、反斜杠和尖括号`); return; }
   if (/[^\x21-\x7e]/.test(href)) { errAt(line, `${where}：地址只能用可打印的 ASCII 字符`); return; }
   if (codePoints(href) > MAX_URL) { errAt(line, `${where}：地址最长 ${MAX_URL} 个字符`); return; }
+  if (!/^https:\/\//i.test(href)) { errAt(line, `${where}：只写 https:// 开头的地址`); return; }
   const u = parseLink(href);
-  if (!u) { errAt(line, `${where}：地址无法解析、协议不是 http(s) 或带有账号密码`); return; }
-  if (u.protocol !== 'https:') { errAt(line, `${where}：只写 https://`); return; }
+  if (!u) { errAt(line, `${where}：地址写坏了，或者带有账号密码`); return; }
   if (!isTrusted(href)) warnAt(line, `不在程序的网站名单里，点开前会先弹确认框：${u.hostname}`);
 }
 
@@ -114,7 +114,7 @@ function checkBody(errAt, warnAt, fm, item) {
   while (norm.length && norm[0] === '') norm.shift();
   while (norm.length && norm[norm.length - 1] === '') norm.pop();
   const body = norm.join('\n');
-  if (!body) errAt(start, '正文不能为空');
+  if (!body.trim()) errAt(start, '正文不能为空');
   else if (codePoints(body) > MAX_BODY) errAt(start, `正文最长 ${MAX_BODY} 字，现在 ${codePoints(body)} 字`);
   else item.body = body;
 }
@@ -172,7 +172,7 @@ function validateItem(file, id, rawSrc, errors, warnings) {
     const v = data[k];
     if (Array.isArray(v)) { errAt(ln(k), v.length ? `${k} 应为文字` : `${k} 不能为空`); return; }
     if (typeof v !== 'string') { errAt(ln(k), `${k} 应为文字`); return; }
-    if (v === '') { errAt(ln(k), `${k} 不能为空`); return; }
+    if (!v.trim()) { errAt(ln(k), `${k} 不能为空`); return; }
     if (chars && hasBadChar(v)) { errAt(ln(k), `${k} 不能有控制字符或双向文字控制符`); return; }
     if (max && codePoints(v) > max) { errAt(ln(k), `${k} 最长 ${max} 字，现在 ${codePoints(v)} 字`); return; }
     item[k] = v;
@@ -342,6 +342,7 @@ export function buildFeed(itemsDir) {
     const item = validateItem(e.name, id, raw, errors, warnings);
     if (item) items.push(item);
   }
+  if (!errors.length && !items.length) errors.push('items:1: 一条内容都没有'); // 程序不收空的一份
   if (errors.length) return { feed: null, errors, warnings };
   if (items.length > MAX_ITEMS) {
     errors.push(`items:1: 最多 ${MAX_ITEMS} 条，现在 ${items.length} 条`);
@@ -350,10 +351,8 @@ export function buildFeed(itemsDir) {
   crossCheck(items, errors);
   if (errors.length) return { feed: null, errors, warnings };
   items.sort(compareItems);
-  const feed = { schema: 1 };
-  // updated 取各条里最晚的一天；没有条目时没有可取的，就不写这个字段
-  if (items.length) feed.updated = items.reduce((max, it) => (it.updated > max ? it.updated : max), items[0].updated);
-  feed.items = items.map(toFeedItem);
+  // updated 取各条里最晚的一天
+  const feed = { schema: 1, updated: items.reduce((max, it) => (it.updated > max ? it.updated : max), ''), items: items.map(toFeedItem) };
   const bytes = Buffer.byteLength(serializeFeed(feed));
   if (bytes > MAX_BYTES) {
     errors.push(`feed.json:1: 编出的 feed.json 有 ${bytes} 字节，超过 ${MAX_BYTES / 1024} KB 上限`);
@@ -366,7 +365,8 @@ export function serializeFeed(feed) {
   return JSON.stringify(feed, null, 1) + '\n';
 }
 
-// 官网构建调用：核对 newsDir 里的 items/ 和已提交的 feed.json 一致，才把 feed.json 原样复制到 outFile
+// 官网构建调用：核对 newsDir 里的 items/ 和已提交的 feed.json 一致，才写到 outFile。写的是编出来的那一份，不照抄文件：
+// 检出时换行变成 \r\n 的话字节数会变多，可能超过程序的上限
 export function writeNewsFeed({ newsDir, outFile }) {
   const feedFile = join(newsDir, 'feed.json');
   const { feed, errors, warnings } = buildFeed(join(newsDir, 'items'));
@@ -378,7 +378,7 @@ export function writeNewsFeed({ newsDir, outFile }) {
     throw new Error('feed.json:1: feed.json 和 items/ 对不上，运行 node build-feed.mjs 重新生成');
   }
   mkdirSync(dirname(outFile), { recursive: true });
-  copyFileSync(feedFile, outFile);
+  writeFileSync(outFile, serializeFeed(feed));
   return { count: feed.items.length, warnings };
 }
 
