@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["内网穿透", "OpenFrp", "SakuraFrp", "樱花穿透", "frps", "frpc", "跟随服务器启动", "平台账户", "浏览器授权", "访问密钥", "杀毒软件"]
-updated: 2026-12-05
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -66,7 +66,7 @@ draft: false
 ## 常见问题：`frpc` 拦截提醒与凭据日志 {#troubleshoot}
 
 - **短凭据日志隐藏**：自定义 `frps` 的 token 等凭据少于 6 个字节时，隧道日志中含该凭据的整行会被隐藏，建议使用更长的凭据。
-- **`frpc` 无法运行或文件缺失**：卡片提示仅在 Windows 返回错误码 `225` / `226`（被拦截为恶意软件或已删除）或 `frpc.exe` 存在后随即消失时出现。该提示仅说明程序检测到拦截或缺失，不能直接当作误报；继续使用前应先核对 MineDeck 给出的下载来源与校验值，确认无误后再决定是否到 Windows 安全中心 **「保护历史记录」** 或杀毒软件隔离区还原。
+- **`frpc` 被安全软件拦截或文件消失**：隧道启动失败并提示 `frpc` 被杀毒软件拦截或文件已消失时，点击报错旁的 **「加入排除项…」**，或在 **「设置 → 存储位置」** 的 **「Windows 安全中心排除项」** 点击 **「加入…」**，再重新启动隧道；详细步骤与其他杀毒软件的处理方式见 [frpc 被安全软件拦截](../troubleshooting/port-firewall-frpc.md#frpc-blocked)。
 - **公网地址显示异常**：在隧道卡片直接查看具体错误与实时日志。
 
 进一步排查见 [端口占用、局域网连不上与 frpc 被拦](../troubleshooting/port-firewall-frpc.md) 或 [常见问题](../faq/general-faq.md)。

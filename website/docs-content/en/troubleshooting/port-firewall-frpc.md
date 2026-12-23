@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Port Busy", "FAILED TO BIND TO PORT", "Excluded Port Range", "Hyper-V", "LAN Blocked", "Firewall", "frpc", "Antivirus", "HTTP 567", "OpenFrp", "SakuraFrp"]
-updated: 2026-12-05
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -35,10 +35,13 @@ When `127.0.0.1` joins locally while friends on the same router time out, check 
 ## `frpc` Download Failures or Antivirus Interception {#frpc-blocked}
 
 > [!SHOT]
-> Capture: Tunnel card showing an `frpc` blocked/missing hint (error 225/226 or vanished binary) alongside source and checksum details
+> Capture: Error bar on a server's Online tab reporting that frpc was blocked by antivirus software, with the Add to Exclusions button on its right
 > Recommended size: 960×420
 
-- **Antivirus blocking or removing `frpc.exe`**: A card hint for error `225`/`226` (blocked or deleted as malware/PUA) or missing `frpc.exe` only reports that Windows or security software intervened—never treat it automatically as a false positive. Check the download source and checksum shown by MineDeck first; only after verifying the file is authentic should you decide whether to restore it in *Windows Security → Virus & threat protection → Protection history* or your antivirus quarantine.
+- **Antivirus blocking or removing `frpc`**: When a tunnel fails with **「frpc 被杀毒软件拦截」** (frpc was blocked by antivirus software) or **「frpc 文件已消失，可能已被杀毒软件删除」** (the frpc file has disappeared and may have been deleted by antivirus software), security software stopped `frpc` while it was being downloaded, extracted, or run. Tunneling programs such as frp are often flagged as risky; MineDeck uses the builds published by OpenFrp, SakuraFrp, and the frp project, and checks the official hash for SakuraFrp and custom `frps` clients. With other antivirus software, mark the `runtimes\frpc` and `cache\frpc` folders as trusted there and start the tunnel again. With Windows Security, follow these steps (since `v3.3.1`):
+  1. Click **「加入排除项…」** (Add to Exclusions…) next to the error (desktop window only). MineDeck opens **「Windows 安全中心排除项」** (Windows Security Exclusions) under **「设置 → 存储位置」** (Settings → Storage Locations); you can also open that setting directly.
+  2. Click **「加入…」** (Add…) and approve the Windows confirmation prompt to exclude `runtimes\frpc`, the download cache `cache\frpc`, and `MineDeck.exe`. Servers, cores, mods, and modpacks are still scanned as usual, and **「撤销…」** (Undo…) in the same place reverts the change.
+  3. Start the tunnel again. MineDeck downloads `frpc` afresh, so there is no need to restore it from Protection history.
 - **OpenFrp HTTP 567 bot block**: Since `v3.1.2`, OpenFrp binary downloads use a TLS 1.3 connection path (with a single compatible retry if TLS negotiation fails). If upstream changes still break the download, MineDeck retries automatically on the next tunnel start; if it keeps failing, the tunnel error names the exact file for this PC (`frpc_windows_amd64.zip` on Windows) and the target folder (`runtimes\frpc\openfrp\`). Extract the archive first and put the executable inside it (`frpc_windows_amd64.exe` on Windows) into that folder, not the archive itself.
 - **OpenFrp log shows 「版本不受支持」 (version not supported), then 「未能获取到任何可用配置」 (no usable config received)**: The client is most likely outdated and OpenFrp no longer hands it tunnel configs. "Version not supported" only means the client is not the latest build, not necessarily that it was refused; if the problem remains after the client has been replaced, check your user token and tunnel ID. Before every OpenFrp tunnel start, MineDeck checks OpenFrp's published client version and, if it differs, downloads the current client to replace the copy under `runtimes\frpc\openfrp\`. If the download or replacement fails, it keeps using the existing client, writes the reason to the tunnel log, and tries again on the next start. On an older MineDeck, quit the app completely, delete `frpc.exe` and `frpc_windows_amd64.exe` in that folder, and start the tunnel again so it downloads the current client.
 - **SakuraFrp `frpc` download fails**: MineDeck downloads SakuraFrp's official `frpc` for this PC's system automatically and checks it against the hash SakuraFrp publishes, so no manual download is needed; when SakuraFrp releases a new version, the next tunnel start replaces it automatically. If a download fails, the tunnel card says which step failed and the next start retries. If it keeps failing, download the exact file named in the tunnel error (`frpc_windows_amd64.exe` on Windows) from the software download page of your SakuraFrp panel and put it into `runtimes\frpc\natfrp\`. A `frpc` you placed earlier does not need to be deleted: if it matches SakuraFrp's current version it keeps being used, and an older one is replaced with the current official build.

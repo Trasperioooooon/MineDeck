@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["Tunneling", "OpenFrp", "SakuraFrp", "frps", "frpc", "Follow Server Start", "Platform Account", "Browser OAuth", "Access Key", "Antivirus"]
-updated: 2026-12-05
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -66,7 +66,7 @@ Select a target server under **「绑定服务器」** (Bound Server) and enable
 ## Troubleshooting `frpc` Alerts and Log Masking {#troubleshoot}
 
 - **Short secrets hidden**: Custom `frps` tokens shorter than 6 bytes hide matching log lines in tunnel output so keys are not leaked; use longer tokens.
-- **`frpc` blocked or missing**: This hint appears only when Windows returns error `225` / `226` (blocked or deleted as malware/PUA) or `frpc.exe` vanishes immediately after existing. It indicates detection only, not automatic proof of a false positive. Verify the download source and checksum shown by MineDeck before deciding whether to restore the file from Windows Security Protection History or antivirus quarantine.
+- **`frpc` blocked by security software or missing**: When a tunnel fails because `frpc` was blocked or has disappeared, click **「加入排除项…」** (Add to Exclusions…) next to the error, or click **「加入…」** (Add…) under **「Windows 安全中心排除项」** (Windows Security Exclusions) in **「设置 → 存储位置」** (Settings → Storage Locations), then start the tunnel again. For the full steps and other antivirus software, see [frpc blocked by security software](../troubleshooting/port-firewall-frpc.md#frpc-blocked).
 - **Public address errors**: Inspect the specific error and live logs directly on the tunnel card.
 
 For further diagnostics, see [Port Busy, LAN Connection Blocked, and frpc Alerts](../troubleshooting/port-firewall-frpc.md) or [FAQ](../faq/general-faq.md).
