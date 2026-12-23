@@ -259,13 +259,13 @@ module.exports = {
     t.ok(sideDiff.dy <= 3, `zoom=0.8 下菜单旁提示竖向居中偏差过大：${sideDiff.dy}`);
   },
 
-  "菜单项目很多时：最高 360、在里面滚，整块在屏幕里，键盘选到的滚到看得见": async t => {
+  "菜单项目很多时：最高 372、在里面滚，整块在屏幕里，键盘选到的滚到看得见": async t => {
     const page = await openHarness(t);
     for (const id of ["menu-mid", "menu-bot"]) {
       await page.evaluate(k => window.K.openMenu(document.getElementById(k), Array.from({ length: 40 }, (_, i) => ({ label: "第 " + (i + 1) + " 项" }))), id);
       await page.waitForTimeout(260);
       const m = await page.evaluate(() => { const l = document.querySelector(".k-menu-list"), r = document.querySelector(".k-menu").getBoundingClientRect(); return { list: l.clientHeight, more: l.scrollHeight > l.clientHeight + 100, top: r.top, bottom: r.bottom }; });
-      t.eq([m.list, m.more], [360, true], id + "：列表高 360，其余在里面滚");
+      t.eq([m.list, m.more], [372, true], id + "：列表高 372，其余在里面滚");
       t.ok(m.top >= 0 && m.bottom <= 800, `${id}：整块在屏幕里（${m.top} 到 ${m.bottom}）`);
       await page.keyboard.press("End");
       t.ok(await page.evaluate(() => { const b = document.querySelector(".k-menu-it.is-active").getBoundingClientRect(), r = document.querySelector(".k-menu").getBoundingClientRect(); return b.bottom <= r.bottom && b.top >= r.top; }), id + "：最后一项滚到看得见");

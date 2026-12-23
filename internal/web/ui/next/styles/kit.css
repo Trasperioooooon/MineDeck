@@ -295,9 +295,10 @@
 @keyframes k-dm-in-up { from { opacity: 0; transform: translateY(5px); } }
 @keyframes k-dm-out-up { to { opacity: 0; transform: translateY(5px); } }
 
-/* 写上 .k-menu：列表同时是滚动区（.k-scroll-body），那边的 max-height: 100% 排在后面，只写一层会被它盖掉，项目多时伸出屏幕 */
+/* 写上 .k-menu：列表同时是滚动区（.k-scroll-body），那边的 max-height: 100% 排在后面，只写一层会被它盖掉，项目多时伸出屏幕。
+   372 放得下现有最长的操作菜单（文件页的压缩包，9 项加两条分隔线，362） */
 .k-menu .k-menu-list {
-  display: flex; flex-direction: column; gap: 1px; max-height: 360px;
+  display: flex; flex-direction: column; gap: 1px; max-height: 372px;
   padding: calc(var(--sp-6) - 1px);
 }
 .k-menu-hd {
