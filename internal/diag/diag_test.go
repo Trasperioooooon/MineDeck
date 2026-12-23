@@ -503,6 +503,19 @@ func TestForeignLoaderIsWrongLoader(t *testing.T) {
 		!slices.Equal(f.Details, []string{"oldmod 需要 forge（版本 [47,)），但没有装"}) {
 		t.Errorf("%+v", f)
 	}
+	// 同时还有加载器直接认出来的（规则 3 自己的那一句）：两条结论，各列各的文件
+	rep = Analyze(Input{Core: "neoforge", Mods: []modinfo.Mod{{File: "oldmod-1.2.jar", ID: "oldmod"}}, Lines: []string{
+		"[09:30:02] [main/WARN] [ne.ne.fm.lo.mo.ModFile/LOADING]: File C:\\srv\\mods\\sodium-fabric.jar is a Fabric mod and cannot be loaded",
+		"[09:30:03] [main/ERROR] [ne.ne.fm.lo.ModSorter/LOADING]: Missing or unsupported mandatory dependencies:",
+		"\tMod ID: 'forge', Requested by: 'oldmod', Expected range: '[47,)', Actual version: '[MISSING]'",
+	}})
+	var got []string
+	for _, f := range rep.Findings {
+		got = append(got, f.Rule+"："+f.Summary)
+	}
+	if want := []string{"wrong-loader：有 1 个文件是给别的加载器用的：oldmod-1.2.jar", "wrong-loader：有 1 个文件是给别的加载器用的：sodium-fabric.jar"}; !slices.Equal(got, want) {
+		t.Errorf("%q，应为 %q", got, want)
+	}
 }
 
 // 加载器、Java 版本不对：登记了的服务器指到设置页去换；开服验证的临时服务器（Input.Temp）没有设置页，说那里走得通的办法。

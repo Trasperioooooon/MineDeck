@@ -166,7 +166,8 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 		switch {
 		case modinfo.HostID(m.dep):
 			hosts = append(hosts, m.dep)
-			if absent && c.in.Core != "other" { // 加载器自己说没有这个加载器；other 是混合端，不按加载器判错（同规则 3）
+			// 加载器自己说没有这个加载器；other 是混合端，不按加载器判错（同规则 3）
+			if absent && m.dep != "minecraft" && m.dep != "java" && c.in.Core != "other" {
 				foreign++
 				foreignFiles = append(foreignFiles, cmp.Or(c.modFile(m.by), m.by))
 			}
