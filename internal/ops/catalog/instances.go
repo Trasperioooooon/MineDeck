@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -93,8 +94,8 @@ type instSummary struct {
 }
 
 var (
-	reVelocityMaxPlayers  = regexp.MustCompile(`(?m)^[ \t]*show-max-players[ \t]*=[ \t]*(\d+)\b`)
-	reWaterfallMaxPlayers = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*max_players:[ \t]*(\d+)\b`)
+	reVelocityMaxPlayers  = regexp.MustCompile(`(?m)^[ \t]*show-max-players[ \t]*=[ \t]*(\d[\d_]*)[ \t]*(?:#.*)?\r?$`)
+	reWaterfallMaxPlayers = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*max_players:[ \t]*(\d[\d_]*)[ \t]*(?:#.*)?\r?$`)
 )
 
 // proxyMaxPlayers 代理端在服务器列表里显示的人数上限。代理端没有 server.properties，写在它自己的主配置里（文件同代理配置页那两份）：
@@ -105,15 +106,26 @@ func proxyMaxPlayers(dir string, core mcsrc.Core) int {
 	if core == mcsrc.CoreWaterfall {
 		name, re = "config.yml", reWaterfallMaxPlayers
 	}
-	b, err := readFileCappedGuard(filepath.Join(dir, name), 1<<20)
+	f, err := inst.OpenFileInside(filepath.Join(dir, name), dir)
 	if err != nil {
 		return 0
 	}
-	m := re.FindSubmatch(b)
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	if err != nil {
+		return 0
+	}
+	s := string(b)
+	if core == mcsrc.CoreWaterfall { // 只看 listeners 下面的（同读监听端口那边）
+		if _, rest, ok := strings.Cut(s, "listeners:"); ok {
+			s = rest
+		}
+	}
+	m := re.FindStringSubmatch(s)
 	if m == nil {
 		return 0
 	}
-	n, err := strconv.Atoi(string(m[1]))
+	n, err := strconv.Atoi(strings.ReplaceAll(m[1], "_", "")) // 两种配置都允许写成 1_000
 	if err != nil {
 		return 0
 	}
