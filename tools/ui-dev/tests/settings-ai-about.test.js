@@ -1359,6 +1359,33 @@ module.exports = {
     }
   },
 
+  "关于页（Linux 无界面版）：停服还没做完就按后退离开了这一页，遮罩还在，重启好了照样重新加载": async t => {
+    t.allowErrors = true;
+    await t.state({
+      platform: "linux", headless: true, base: "/var/lib/minedeck", version: "3.2.9",
+      stage5: { updateStatus: { phase: "ready", tag: "v3.3.0", done: 12582912, total: 12582912, source: "site" } },
+    });
+    const page = await t.open("#/settings/appearance");
+    await page.click('.st-nav-item[data-sec="about"]');
+    await page.waitForSelector('[data-sab="restart"]');
+    let finish = null;
+    await page.route("**/api/update/apply", async r => { await new Promise(done => { finish = done; }); return r.continue(); });
+    await page.evaluate(() => { window.__stay = 1; });
+    await page.click('[data-sab="restart"]');
+    await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
+    await page.waitForSelector(".k-page-state");
+    await t.until(() => !!finish, "应已发出更新请求");
+
+    await page.evaluate(() => history.back());
+    await page.waitForSelector(".sa", { state: "attached" });
+    await page.waitForTimeout(300);
+    t.eq(await page.evaluate(() => document.querySelector(".k-page-t1")?.textContent.trim()), "正在更新", "离开关于页后遮罩应还在");
+    finish();
+    await t.until(async () => !!(await t.state()).lastUpdateApply, "更新请求应照常做完");
+    await t.state({ version: "3.3.0" });
+    await t.until(() => page.evaluate(() => window.__stay === undefined).catch(() => false), "重启好以后应重新加载页面", 6000);
+  },
+
   "关于页（Linux 无界面版）：更新后一直等不到新进程，撤掉遮罩并报错，可以重试": async t => {
     t.allowErrors = true;
     await t.state({

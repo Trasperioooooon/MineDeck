@@ -605,12 +605,14 @@ export function mount(ctx) {
         cover = showPageState("updating", { title: "正在更新", subtitle: "程序将自动重启", spin: true });
       }
 
-      await ctx.api.post("/api/update/apply", running.length > 0 ? { stopRunning: true } : {});
-      if (!alive) {
+      // 停服、替换程序要好一会儿才回。无界面版要等到重启好再重新加载，这次请求也不绑页面：等的时候按后退离开了这一页，照样等到底
+      const post = st.headless ? api.post : ctx.api.post;
+      await post("/api/update/apply", running.length > 0 ? { stopRunning: true } : {});
+      if (!alive && !st.headless) {
         if (cover) cover.close();
         return;
       }
-      if (typeof ctx.setUpdateDot === "function") ctx.setUpdateDot(false);
+      if (alive && typeof ctx.setUpdateDot === "function") ctx.setUpdateDot(false);
       if (!cover) {
         cover = showPageState("updating", { title: "正在更新", subtitle: "程序将自动重启", spin: true });
       }
