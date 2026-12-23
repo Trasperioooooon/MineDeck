@@ -39,6 +39,9 @@ const (
 	// 到时间还没做完就不等了，免得一直关不了机。
 	sessionEndLimit = 40 * time.Second
 
+	// sessionEndAsk 看有没有服务器在运行最多花多久。用户选了「仍要关机」以后，系统只等一秒就要答复。
+	sessionEndAsk = 300 * time.Millisecond
+
 	// sessionEndLevel 系统按这个值从高到低结束各个程序，不设的都是 0x280，Java 也是。0x300 起是留给应用的「先关」一档：
 	// 排在 Java 前面，系统才不会抢在停服之前把它结束掉。子进程不继承这个值。
 	sessionEndLevel = 0x300
@@ -63,16 +66,25 @@ type sessionEnd struct {
 	quit    func()                                               // 请程序退出
 	block   func(on bool)                                        // 登记、撤掉拦截原因
 	wait    func(done <-chan struct{}, limit time.Duration) bool // 等 done，超过 limit 返回假
-	limit   time.Duration
+	limit   time.Duration                                        // 停服最多等多久
+	ask     time.Duration                                        // 数服务器最多等多久
 
+	blocked  bool          // 拦截原因登记着
 	done     chan struct{} // 开始停服以后才有，停完关掉
 	deadline time.Time     // 等到什么时候为止
+}
+
+func (s *sessionEnd) setBlocked(on bool) {
+	if s.blocked != on {
+		s.blocked = on
+		s.block(on)
+	}
 }
 
 // pending 有没有要等的：停服已经开始就看停没停完，还没开始就看有没有服务器在运行。
 func (s *sessionEnd) pending() bool {
 	if s.done == nil {
-		return s.running() > 0
+		return s.anyRunning()
 	}
 	select {
 	case <-s.done:
@@ -82,24 +94,37 @@ func (s *sessionEnd) pending() bool {
 	}
 }
 
+// anyRunning 有没有服务器在运行。看状态要拿每台服务器的锁，正在启动的那台会占上一会儿（读服务端文件、起 Java），
+// 到时间还没数完就当有：没有也不要紧，停服马上就做完了；答晚了，系统会不等停服就结束程序。
+func (s *sessionEnd) anyRunning() bool {
+	n := make(chan int, 1)
+	go func() { n <- s.running() }()
+	select {
+	case v := <-n:
+		return v > 0
+	case <-time.After(s.ask):
+		return true
+	}
+}
+
 // query 系统问能不能结束会话。只登记原因，先不停服：用户还可能取消。
 func (s *sessionEnd) query() {
 	if s.pending() {
-		s.block(true)
+		s.setBlocked(true)
 	}
 }
 
 // cancel 会话不结束了，服务器照常运行。已经在停的停不回来，原因留到停完再撤。
 func (s *sessionEnd) cancel() {
 	if s.done == nil {
-		s.block(false)
+		s.setBlocked(false)
 	}
 }
 
 // end 会话要结束了：有服务器在运行就停服，停完才返回。停服途中又收到一遍时（wait 里照样收消息），等的是同一次停服。
 func (s *sessionEnd) end() {
 	if s.pending() {
-		s.block(true) // 强制关机时可能没有先问
+		s.setBlocked(true) // 强制关机时可能没有先问
 		if s.done == nil {
 			done := make(chan struct{})
 			s.done, s.deadline = done, time.Now().Add(s.limit)
@@ -112,8 +137,8 @@ func (s *sessionEnd) end() {
 		if !s.wait(s.done, time.Until(s.deadline)) {
 			log.Printf("停服超过 %v 还没做完，不再拖住 Windows", s.limit)
 		}
-		s.block(false)
 	}
+	s.setBlocked(false)
 	s.quit() // 自己也要退出：关机可能在停服途中被取消，这时系统不会来结束我们，而服务器和别的服务都已经停了
 }
 
@@ -145,7 +170,7 @@ func startSessionEndGuard(running func() int, stop, quit func()) {
 	if err := windows.SetProcessShutdownParameters(sessionEndLevel, 0); err != nil {
 		log.Println("调整关机顺序失败，Windows 可能先结束 Java:", err)
 	}
-	s := &sessionEnd{running: running, stop: stop, quit: quit, limit: sessionEndLimit}
+	s := &sessionEnd{running: running, stop: stop, quit: quit, limit: sessionEndLimit, ask: sessionEndAsk}
 	if _, err := newSessionEndWindow(s); err != nil {
 		log.Println("建不了接收关机通知的窗口，关机时不会先停服:", err)
 	}

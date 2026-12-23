@@ -3,10 +3,12 @@ package main
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unsafe"
@@ -76,6 +78,7 @@ func newFakeSession(r *sessionRecorder, running *int, stop func()) *sessionEnd {
 			}
 		},
 		limit: 10 * time.Second,
+		ask:   10 * time.Second, // 用例里要等满的那一条自己改短
 	}
 }
 
@@ -110,7 +113,7 @@ func TestSessionEndStopsServersFirst(t *testing.T) {
 	s.query()
 	r.want(t, "登记")
 	inTime(t, "会话结束", s.end)
-	r.want(t, "登记", "登记", "停服", "停完", "撤掉", "退出")
+	r.want(t, "登记", "停服", "停完", "撤掉", "退出")
 
 	// 强制关机可能不问就来：照样登记、照样停
 	var forced sessionRecorder
@@ -130,7 +133,7 @@ func TestSessionEndCancelled(t *testing.T) {
 	r.want(t, "登记", "撤掉")
 	s.query()
 	inTime(t, "会话结束", s.end)
-	r.want(t, "登记", "撤掉", "登记", "登记", "停服", "停完", "撤掉", "退出")
+	r.want(t, "登记", "撤掉", "登记", "停服", "停完", "撤掉", "退出")
 }
 
 // 停服途中又收到询问、取消和结束：只停一遍，不会互相等死；停完以前不撤原因。
@@ -166,6 +169,45 @@ func TestSessionEndRepeatedWhileStopping(t *testing.T) {
 	if n := r.count("停服"); n != 1 || depth != 2 {
 		t.Fatalf("停完以后又收到一遍：停服 %d 遍、等了 %d 次，应为 1 遍、2 次", n, depth)
 	}
+}
+
+// 有台服务器正在启动、占着锁，状态一时数不出来：不等它，先当有服务器在运行，登记原因、马上答复；真要结束时照样去停服。
+func TestSessionEndStatusCheckBlocked(t *testing.T) {
+	var r sessionRecorder
+	unblock := make(chan struct{})
+	defer close(unblock)
+	running := 1
+	s := newFakeSession(&r, &running, func() {})
+	s.running = func() int { <-unblock; return 1 }
+	s.ask = 50 * time.Millisecond
+	t0 := time.Now()
+	inTime(t, "状态查不出来时的询问", s.query)
+	if el := time.Since(t0); el > time.Second {
+		t.Fatalf("询问过了 %v 才答，系统只给一秒", el)
+	}
+	r.want(t, "登记")
+	inTime(t, "状态查不出来时的会话结束", s.end)
+	r.want(t, "登记", "停服", "停完", "撤掉", "退出")
+	if sessionEndAsk >= time.Second {
+		t.Errorf("程序里用的时限是 %v，应比系统给的一秒短", sessionEndAsk)
+	}
+
+	// 问的时候没数出来、先登记了，真要结束时又数得出没有服务器：不停服，原因也要撤掉
+	var none sessionRecorder
+	s = newFakeSession(&none, &running, func() {})
+	var free atomic.Bool
+	s.running = func() int {
+		if !free.Load() {
+			<-unblock
+		}
+		return 0
+	}
+	s.ask = 50 * time.Millisecond
+	s.query()
+	free.Store(true)
+	s.ask = 10 * time.Second
+	s.end()
+	none.want(t, "登记", "撤掉", "退出")
 }
 
 // 停服一直做不完：到时间就不再拖着，撤掉原因并退出；再来一遍也不重新计时，更不会停第二遍。
@@ -239,16 +281,97 @@ func sendToOwnWindow(hwnd uintptr, msg uint32, wparam, lparam uintptr, timeout t
 	return ret, r != 0
 }
 
-func shutdownBlockReason(hwnd uintptr) string {
+// shutdownBlockReason 窗口上登记着的拦截原因，没有登记时是空串。按文档只能在建窗的线程上查。
+func shutdownBlockReason(t *testing.T, hwnd uintptr) string {
+	t.Helper()
 	var buf [256]uint16
 	n := uint32(len(buf))
-	if r, _, _ := user32t.NewProc("ShutdownBlockReasonQuery").Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n))); r == 0 {
+	r, _, err := user32t.NewProc("ShutdownBlockReasonQuery").Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n)))
+	if r == 0 {
+		if err == windows.ERROR_ACCESS_DENIED {
+			t.Fatal("不在建窗的线程上，查不了拦截原因")
+		}
 		return ""
 	}
 	return windows.UTF16ToString(buf[:])
 }
 
-// 在真的隐藏窗口上走一遍：询问马上答应并登记原因；会话结束的消息要等停完才返回，等的时候再问一遍也能马上答上。
+// 拦截原因真的登记到了窗口上、该撤时撤掉。窗口建在用例自己的线程上，消息也从这里发，这样才查得了。
+func TestSessionEndBlockReason(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var r sessionRecorder
+	running := 1
+	s := newFakeSession(&r, &running, func() {})
+	hwnd, err := createSessionEndWindow(s)
+	if err != nil {
+		t.Fatal("建窗口失败：", err)
+	}
+	defer pDestroyWindow.Call(hwnd)
+	want := func(when, reason string) {
+		t.Helper()
+		if got := shutdownBlockReason(t, hwnd); got != reason {
+			t.Fatalf("%s：拦截原因 = %q，应为 %q", when, got, reason)
+		}
+	}
+	query := func() {
+		t.Helper()
+		if ret, _, _ := pSendMessageW.Call(hwnd, _WM_QUERYENDSESSION, 0, 0); ret != 1 {
+			t.Fatalf("询问应答应，得到 %d", ret)
+		}
+	}
+	want("开始时", "")
+	query()
+	want("询问以后", sessionEndReason)
+	pSendMessageW.Call(hwnd, _WM_ENDSESSION, 0, 0)
+	want("取消以后", "")
+	if r.count("停服") != 0 {
+		t.Fatal("取消以后不该停服")
+	}
+	query()
+	pumping, waited := s.wait, false
+	s.wait = func(done <-chan struct{}, limit time.Duration) bool {
+		waited = true
+		want("停服途中", sessionEndReason)
+		return pumping(done, limit)
+	}
+	pSendMessageW.Call(hwnd, _WM_ENDSESSION, 1, 0)
+	if !waited || r.count("停完") != 1 {
+		t.Fatalf("应等停完才返回：%v", r.list())
+	}
+	want("停完以后", "")
+
+	running, s.done = 0, nil
+	query()
+	want("没有服务器在运行时询问", "")
+}
+
+// 真的等停服的那个函数：到时间还没停完就返回。
+func TestWaitPumpingTimeout(t *testing.T) {
+	wait := func(done <-chan struct{}, limit time.Duration) (ok bool) {
+		inTime(t, "等停服", func() {
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			ok = waitPumping(done, limit)
+		})
+		return ok
+	}
+	never, done := make(chan struct{}), make(chan struct{})
+	defer close(never)
+	close(done)
+	t0 := time.Now()
+	if wait(never, 200*time.Millisecond) {
+		t.Error("一直没停完，应返回假")
+	}
+	if el := time.Since(t0); el < 200*time.Millisecond {
+		t.Errorf("只等了 %v，没等满", el)
+	}
+	if !wait(done, time.Minute) {
+		t.Error("已经停完，应返回真")
+	}
+}
+
+// 系统是从别的线程发消息过来的，要等窗口处理完：会话结束的消息停完才返回，等的时候再问一遍也能马上答上。
 func TestSessionEndWindow(t *testing.T) {
 	var r sessionRecorder
 	running := 1
@@ -272,21 +395,6 @@ func TestSessionEndWindow(t *testing.T) {
 			t.Fatalf("%s：询问要在一秒内答应，得到 %d（回应了：%v）", when, ret, ok)
 		}
 	}
-	query("关机", 0)
-	if got := shutdownBlockReason(hwnd); got != sessionEndReason {
-		t.Fatalf("登记的拦截原因 = %q，应为 %q", got, sessionEndReason)
-	}
-	if _, ok := sendToOwnWindow(hwnd, _WM_ENDSESSION, 0, 0, time.Second); !ok {
-		t.Fatal("取消的消息没有处理")
-	}
-	if got := shutdownBlockReason(hwnd); got != "" {
-		t.Fatalf("取消以后拦截原因还在：%q", got)
-	}
-	if n := r.count("停服"); n != 0 {
-		t.Fatal("取消以后不该停服")
-	}
-
-	query("注销", _ENDSESSION_LOGOFF)
 	end := func(lparam uintptr) chan bool {
 		c := make(chan bool, 1)
 		go func() {
@@ -295,6 +403,7 @@ func TestSessionEndWindow(t *testing.T) {
 		}()
 		return c
 	}
+	query("注销", _ENDSESSION_LOGOFF)
 	first := end(_ENDSESSION_LOGOFF)
 	inTime(t, "开始停服", func() { <-started })
 	query("停服途中强制", _ENDSESSION_CRITICAL)
@@ -305,9 +414,6 @@ func TestSessionEndWindow(t *testing.T) {
 	case <-second:
 		t.Fatal("还没停完，第二遍会话结束的消息就返回了")
 	case <-time.After(300 * time.Millisecond):
-	}
-	if got := shutdownBlockReason(hwnd); got != sessionEndReason {
-		t.Fatalf("停服途中拦截原因 = %q，应为 %q", got, sessionEndReason)
 	}
 	close(release)
 	inTime(t, "停完以后返回", func() {
@@ -320,9 +426,6 @@ func TestSessionEndWindow(t *testing.T) {
 	}
 	if r.count("退出") == 0 {
 		t.Error("停完以后应请程序退出")
-	}
-	if got := shutdownBlockReason(hwnd); got != "" {
-		t.Fatalf("停完以后拦截原因还在：%q", got)
 	}
 
 	// taskkill 不带 /F 时会给每个顶层窗口发 WM_CLOSE：不能把这个窗口关掉
