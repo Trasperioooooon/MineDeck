@@ -1,6 +1,7 @@
 package inst
 
 import (
+	"bufio"
 	"fmt"
 	"net"
 	"os"
@@ -107,6 +108,68 @@ func TestConsoleStopIsUserStop(t *testing.T) {
 			i.runGen++ // 让退避中的那次崩溃重启作废，不再真的拉起进程
 			i.procMu.Unlock()
 		})
+	}
+}
+
+// fakeWaterfallEnv 和 fakeServerEnv 一起设时，测试程序扮演 Waterfall：停服只认 end，别的命令回一句 Command not found。
+const fakeWaterfallEnv = "MINEDECK_FAKE_WATERFALL"
+
+func runFakeWaterfall() int {
+	fmt.Println("[12:00:00 INFO]: Listening on /127.0.0.1:25577")
+	sc := bufio.NewScanner(os.Stdin)
+	for sc.Scan() {
+		if strings.TrimSpace(sc.Text()) == "end" {
+			fmt.Println("[12:00:01 INFO]: Closing pending connections")
+			return 0
+		}
+		fmt.Println("[12:00:01 INFO]: Command not found")
+	}
+	return 0
+}
+
+// 停 Waterfall 发的是它认得的 end：自己正常退出，不等满 30 秒被强制结束。两条停服的路（停止按钮、换地图用的 StopAndWait）都是。
+func TestStopWaterfallExitsCleanly(t *testing.T) {
+	t.Setenv(fakeServerEnv, "1")
+	t.Setenv(fakeWaterfallEnv, "1")
+	for name, stop := range map[string]func(m *Manager, name string) error{
+		"Stop":        func(m *Manager, name string) error { return m.Stop(name) },
+		"StopAndWait": func(m *Manager, name string) error { return m.StopAndWait(name, 20*time.Second) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, i := portInst(t, "停代理端-"+name, "", mcsrc.CoreWaterfall)
+			if err := m.Start(i.Name); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if i.Status() != "stopped" {
+					_ = m.Kill(i.Name)
+					waitStatus(t, i, "stopped")
+				}
+			})
+			waitStatus(t, i, "running")
+			began := time.Now()
+			if err := stop(m, i.Name); err != nil {
+				t.Fatalf("%v：%q", err, i.Console.Lines())
+			}
+			for i.Status() != "stopped" && time.Since(began) < 20*time.Second { // 20 秒：比强制结束的 30 秒短，机器忙也够它自己退
+				time.Sleep(20 * time.Millisecond)
+			}
+			if i.Status() != "stopped" || i.LastExit() != "clean" {
+				t.Errorf("应自己正常退出：状态 %s，结束方式 %q，控制台 %q", i.Status(), i.LastExit(), i.Console.Lines())
+			}
+		})
+	}
+}
+
+// 各核心停服发的命令；自己发的这一条，stopCommand 也要认得出是停服。
+func TestStopLine(t *testing.T) {
+	for core, want := range map[mcsrc.Core]string{
+		mcsrc.CoreVanilla: "stop", mcsrc.CorePaper: "stop", mcsrc.CoreForge: "stop", mcsrc.CoreOther: "stop",
+		mcsrc.CoreWaterfall: "end", mcsrc.CoreVelocity: "end",
+	} {
+		if got := stopLine(core); got != want || !stopCommand(core, got) {
+			t.Errorf("%s：停服命令是 %q，应为 %q，而且 stopCommand 要认得", core, got, want)
+		}
 	}
 }
 

@@ -473,7 +473,7 @@ func (i *Instance) LastStartPortBusy() *PortBusy {
 	return &b
 }
 
-// Stop 优雅停止：发送 stop 命令，超时 30 秒后强杀。
+// Stop 优雅停止：发送停服命令（见 stopLine），超时 30 秒后强杀。
 func (m *Manager) Stop(name string) error {
 	i, err := m.Get(name)
 	if err != nil {
@@ -490,7 +490,7 @@ func (m *Manager) Stop(name string) error {
 	i.procMu.Unlock()
 
 	i.Console.Append("[MineDeck] 正在保存存档并停止服务器…")
-	_ = writeLine(p, "stop")
+	_ = writeLine(p, stopLine(i.Core))
 	go func() {
 		deadline := time.After(30 * time.Second)
 		tick := time.NewTicker(500 * time.Millisecond)
@@ -571,6 +571,15 @@ func (m *Manager) CommandEcho(name, cmd, echo string) error {
 // stoppingLineRe 服务器执行 stop 时打的那一行：控制台「…]: Stopping the server」，
 // 游戏里的管理员或 RCON 发的是「…]: [Steve: Stopping the server]」。聊天「<Steve> Stopping the server」不算。
 var stoppingLineRe = regexp.MustCompile(`\]: (?:\[[^\[\]<>]+: )?Stopping the server\]?\s*$`)
+
+// stopLine 要服务器自己存盘退出时往控制台写哪一条。服务端是 stop；代理端是 end：Waterfall 和 BungeeCord 只认它，写 stop 只会回一句
+// Command not found，等满 30 秒被强制结束；Velocity 从 1.x 到 4.x 都认 end，stop 是 3.x 才加的别名。
+func stopLine(core mcsrc.Core) string {
+	if mcsrc.KindOf(core) == mcsrc.KindProxy {
+		return "end"
+	}
+	return "stop"
+}
 
 // stopCommand 控制台发的这条命令是不是停服：服务端是 stop；Velocity 是 shutdown（别名 end、stop），Waterfall 是 end。
 func stopCommand(core mcsrc.Core, cmd string) bool {

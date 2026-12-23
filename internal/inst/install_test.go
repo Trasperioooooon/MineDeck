@@ -61,6 +61,9 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if os.Getenv(fakeServerEnv) == "1" { // proc_test.go：测试程序自己扮演服务器进程
+		if os.Getenv(fakeWaterfallEnv) == "1" {
+			os.Exit(runFakeWaterfall())
+		}
 		os.Exit(fakeserver.Run())
 	}
 	// 端口、启动失败那几条用例拿测试程序自己当服务器的 Java、又不设 fakeServerEnv，开服前的 java -version 检查会真的跑它：扮演 Java 17

@@ -349,7 +349,7 @@ func (m *Manager) releaseWorldPlan(owner, planID string) {
 // ErrStopTimeout 停服超时：没有强杀，服务器还在自己关。
 var ErrStopTimeout = errors.New("服务器在规定时间内没有停下")
 
-// StopAndWait 换地图用的停服：发 stop，等 Java 进程自己退出；超时就返回 ErrStopTimeout，不强杀
+// StopAndWait 换地图用的停服：发停服命令，等 Java 进程自己退出；超时就返回 ErrStopTimeout，不强杀
 // （普通的「停止」按钮照旧在 30 秒后强杀，见 Stop）。服务器本来就停着时直接返回 nil。
 func (m *Manager) StopAndWait(name string, timeout time.Duration) error {
 	i, err := m.Get(name)
@@ -367,7 +367,7 @@ func (m *Manager) StopAndWait(name string, timeout time.Duration) error {
 	i.userStop = true
 	i.procMu.Unlock()
 	i.Console.Append("[MineDeck] 换地图：正在保存世界并停止服务器（不会强制结束）...")
-	if err := writeLine(p, "stop"); err != nil {
+	if err := writeLine(p, stopLine(i.Core)); err != nil {
 		// 命令没发出去，服务器还在跑：改回原来的状态，不然它之后崩了会被当成有人要停，崩溃自动重启也不会触发
 		i.procMu.Lock()
 		if i.proc == p && i.state == "stopping" {
