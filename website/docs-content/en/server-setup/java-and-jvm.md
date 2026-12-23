@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Java", "JVM", "Memory", "JVM Arguments", "runtimes", "Java 8", "Java 17", "Java 21", "Java 25", "log4shell", "JAVA_HOME"]
-updated: 2026-11-19
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -54,6 +54,7 @@ Open a server's **「设置 → 启动与内存」** (Settings → Startup & Mem
 ### Environment Isolation and Log4Shell Flags
 
 - **Stripped OS variables**: When spawning Java and `frpc`, MineDeck strips `JAVA_HOME`, `JAVA_OPTS`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, and `CLASSPATH` from subprocess environments.
-- **Log4Shell protection**: For non-proxy servers below `1.18.1`, MineDeck preserves `-Dlog4j2.formatMsgNoLookups=true` (re-adding it if deleted on save). For unpatched bundled Log4j jars, it references Mojang's `log4j2_112-116.xml` (`1.12–1.16.5`) or `log4j2_17-111.xml` (applicable when adopting legacy `1.7–1.11.2` servers) when the official file exists in the server folder, and removes redundant config references when the jar's Log4j is already patched. Because Spigot and Paper `<= 1.11.2` lose console output with Mojang's XML, MineDeck leaves them unpatched and warns on startup instead (see [v3.2.3 release notes](/releases/v3.2.3/)).
+- **Log4Shell protection**: For non-proxy servers below `1.18.1`, MineDeck preserves `-Dlog4j2.formatMsgNoLookups=true` (re-adding it if deleted on save). For `1.7–1.16.5` servers whose bundled Log4j is unpatched, it also downloads and references Mojang's logging config: `log4j2_112-116.xml` (`1.12–1.16.5`) or `log4j2_17-111.xml` (applicable when adopting legacy `1.7–1.11.2` servers). If the folder already holds a file with the same name and different contents, MineDeck neither overwrites nor references it and says so in the console; redundant config references are removed when the jar's Log4j is already patched.
+- **Logging config for Spigot and older Paper**: Spigot and Paper `1.11.2` or earlier produce no console output with Mojang's config, so MineDeck uses its own `log4j2_112-116_craftbukkit.xml` or `log4j2_17-111_craftbukkit.xml` for them, with the same protection, normal console output, and no download. Servers that still reference Mojang's config or have no config are switched automatically before launch, effective for that same launch (since `v3.3.1`; see the [v3.3.1 release notes](/releases/v3.3.1/)).
 
 For `UnsupportedClassVersionError` or `Unrecognized VM option`, see [Startup Failures and Java Version Mismatches](../troubleshooting/startup-and-java.md).

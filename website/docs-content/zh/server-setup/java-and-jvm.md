@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Java", "JVM", "内存", "启动参数", "runtimes", "Java 8", "Java 17", "Java 21", "Java 25", "log4shell", "JAVA_HOME"]
-updated: 2026-11-19
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -54,6 +54,7 @@ MineDeck 会按 Minecraft 版本自动对齐所需 Java 大版本，并在缺少
 ### 环境变量隔离与 Log4Shell 防护
 
 - **环境变量剥离**：启动 Java 与 `frpc` 进程时，MineDeck 会从子进程环境中移除外部系统的 `JAVA_HOME`、`JAVA_OPTS`、`JAVA_TOOL_OPTIONS`、`_JAVA_OPTIONS`、`JDK_JAVA_OPTIONS` 与 `CLASSPATH`，避免全局参数干扰。
-- **Log4Shell 防护参数**：对于 `1.18.1` 以下的非代理端游戏服，MineDeck 会保留 `-Dlog4j2.formatMsgNoLookups=true`（误删会在保存时补回）。针对服务端内置 Log4j 尚未修补的老版本，会在服务器文件夹存在对应官方配置时自动引用 Mojang 的 `log4j2_112-116.xml`（`1.12～1.16.5`）或 `log4j2_17-111.xml`（接管 `1.7～1.11.2` 老服时适用）；自带 Log4j 已修补的构建会自动摘除多余配置引用。因 Spigot 与 `1.11.2` 及以前 Paper 套用 Mojang 配置会导致控制台无输出，MineDeck 不会替这类服务端自动补充，启动时会在控制台提示风险（详见 [v3.2.3 发布说明](/releases/v3.2.3/)）。
+- **Log4Shell 防护参数**：对于 `1.18.1` 以下的非代理端游戏服，MineDeck 会保留 `-Dlog4j2.formatMsgNoLookups=true`（误删会在保存时补回）。`1.7～1.16.5` 且服务端内置 Log4j 尚未修补时，另外下载并引用 Mojang 的日志配置：`log4j2_112-116.xml`（`1.12～1.16.5`）或 `log4j2_17-111.xml`（接管 `1.7～1.11.2` 老服时适用）。文件夹中已有同名但内容不同的文件时，不覆盖也不引用，并在控制台说明；自带 Log4j 已修补的构建会自动摘除多余的配置引用。
+- **Spigot 与旧版 Paper 的日志配置**：Spigot 与 `1.11.2` 及以前的 Paper 套用 Mojang 的配置后控制台没有输出，MineDeck 对这类服务端改用自带的 `log4j2_112-116_craftbukkit.xml` 或 `log4j2_17-111_craftbukkit.xml`，防护效果相同，控制台输出正常，无需下载。此前引用 Mojang 配置或没有配置防护的服务器，会在开服前自动换上，当次启动即生效（自 `v3.3.1` 起，见 [v3.3.1 发布说明](/releases/v3.3.1/)）。
 
 遇到 `UnsupportedClassVersionError` 或 `Unrecognized VM option` 时，见 [启动失败与 Java 版本不匹配](../troubleshooting/startup-and-java.md)。

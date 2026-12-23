@@ -54,7 +54,7 @@
    ],
    "details": [
     "Mojang、Forge、NeoForge、Fabric 优先走 BMCLAPI 等国内镜像（可在「设置 → 下载与网络」设自动、镜像或官方）；Paper、Purpur、Leaves、Folia、Mohist、Taiyitist（原 Banner）、Velocity、Waterfall 直连各自官方地址。",
-    "低于 1.18.1 的服务器自动配置 log4shell 缓解参数与官方 log4j XML；启动前清除 JAVA_HOME 等环境变量。",
+    "低于 1.18.1 的服务器自动加上 log4shell 缓解参数，1.7 至 1.16.5 另配置日志防护文件（Spigot 与旧版 Paper 使用 MineDeck 自带的配置，控制台输出正常）；启动前清除 JAVA_HOME 等环境变量。",
     "新建与启动前均校验端口占用与 Windows 系统保留端口范围；停止时先发 stop，约 30 秒未退出再强制结束。",
     "每台服务器文件夹内生成等效 run.bat；任务日志超长保留开头 40 行，中断留下的未完成文件夹会在「服务器」页顶部列出供确认清理。"
    ],

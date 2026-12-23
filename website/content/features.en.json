@@ -54,7 +54,7 @@
    ],
    "details": [
     "Mojang, Forge, NeoForge, and Fabric prefer BMCLAPI mirrors (configurable as auto, mirror, or official under Settings → Download and network); Paper, Purpur, Leaves, Folia, Mohist, Taiyitist, Velocity, and Waterfall download directly from official endpoints.",
-    "Servers below 1.18.1 receive log4shell mitigation flags and the official log4j XML automatically; JAVA_HOME and related variables are cleared before launch.",
+    "Servers below 1.18.1 receive log4shell mitigation flags automatically, and 1.7 to 1.16.5 also get a protective logging config (Spigot and older Paper use the one bundled with MineDeck, so console output keeps working); JAVA_HOME and related variables are cleared before launch.",
     "Port conflicts and Windows excluded port ranges are checked at creation and before startup; stopping sends stop and forces termination after roughly 30 seconds if unresponsive.",
     "Each server folder contains an equivalent run.bat; long task logs keep the first 40 lines, and interrupted setup folders appear above the server list for explicit cleanup."
    ],
