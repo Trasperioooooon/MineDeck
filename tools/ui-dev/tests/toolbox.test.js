@@ -125,6 +125,33 @@ module.exports = {
     await t.until(async () => (await page.locator(".tb-msg").textContent() || "").includes("第 3 行的 PNG 文件无效"), "点 hold 生成键应在底条说明原因");
   },
 
+  "皮肤包、导出整合包空闲时的底条：保存框靠左，报错贴着底条右边（草图 .ostrip 的空位是撑开的）": async t => {
+    const at = page => page.evaluate(() => {
+      const strip = document.querySelector(".tb-strip"), s = strip.getBoundingClientRect(), cs = getComputedStyle(strip);
+      const box = strip.querySelector(".tb-pathf").getBoundingClientRect(), msg = strip.querySelector(".tb-msg").getBoundingClientRect();
+      return { left: Math.round(box.left - s.left - parseFloat(cs.paddingLeft)), right: Math.round(s.right - parseFloat(cs.paddingRight) - msg.right), apart: msg.left - box.right > 100 };
+    });
+    const want = { left: 0, right: 0, apart: true };
+
+    let page = await t.open("#/toolbox/skin");
+    await page.locator('.tb-page input[type="file"][multiple]').setInputFiles([{ name: "hd128.png", mimeType: "image/png", buffer: PNG_128X128 }]);
+    await t.until(() => page.locator(".tb-srow .tb-sth.is-bad").isVisible(), "尺寸不符的皮肤应标红");
+    await page.locator(".tb-nav .wbtn-next").click({ force: true });
+    await t.until(async () => ((await page.locator(".tb-msg").textContent()) || "").includes("PNG 文件无效"), "底条说明原因");
+    t.eq(await at(page), want, "皮肤包的底条");
+
+    await t.state({ inst: { name: "机械动力整合包", mods: [] } }); // 一个模组都没有：没有可打包的文件
+    page = await t.open("#/toolbox/mrpack");
+    await t.until(() => page.locator(".tb-mp1").isVisible(), "第 1 步");
+    await page.click('.k-seg-opt[data-value="instance"]');
+    await page.click('#mp-srv .tb-srow-srv[data-srv="机械动力整合包"]');
+    await page.click(".tb-nav .wbtn-next");
+    await t.until(() => page.locator('.tb-mp3 .tb-rnone:has-text("无在线下载项")').isVisible(), "确认清单那一步");
+    await page.locator(".tb-nav .wbtn-next").click({ force: true });
+    await t.until(async () => ((await page.locator(".tb-msg").textContent()) || "").includes("没有可打包的文件"), "底条说明原因");
+    t.eq(await at(page), want, "导出整合包的底条");
+  },
+
   "按玩家名撞槽（lisi/xiaohong）点保留解冲突、生成皮肤包、SHA-1 复制与下载": async t => {
     const page = await t.open("#/toolbox/skin");
     await t.until(() => page.locator(".tb-srow").count().then(n => n === 1), "初始应有 1 行");
