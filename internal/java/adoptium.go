@@ -90,7 +90,7 @@ func fromAdoptium(ctx context.Context, major int, dest string, logf func(string,
 		if !app.OfficialOnly() {
 			lists = mirrorListings(ctx, major, tgt, imageType)
 		}
-		return installAdoptium(ctx, planAdoptium(pkgs, lists, major, tgt, imageType), dest, tgt.archiveExt, logf, prog, onSwitch)
+		return installAdoptium(ctx, planAdoptium(pkgs, lists, major, tgt, imageType, app.MirrorOnly()), dest, tgt.archiveExt, logf, prog, onSwitch)
 	}
 	if lastErr != nil {
 		return fmt.Errorf("Adoptium 没有给出 Java %d 的 %s 版本：%w", major, tgt.label, lastErr)
@@ -172,7 +172,7 @@ func adoptiumViaGitHub(ctx context.Context, major int, tgt javaTarget, imageType
 		return nil, fmt.Errorf("GitHub 官方发布里 %s 的校验文件内容不对", pkg.name)
 	}
 	pkg.sha256 = strings.ToLower(f[0])
-	return planAdoptium([]adoptiumPkg{pkg}, lists, major, tgt, imageType), nil
+	return planAdoptium([]adoptiumPkg{pkg}, lists, major, tgt, imageType, app.MirrorOnly()), nil
 }
 
 var (
@@ -221,7 +221,10 @@ type adoptiumTry struct {
 // lists 是各镜像站的目录（见 mirrorListings），线路选「仅官方源」时是 nil。
 //
 // 先下 pickAdoptium 选的那一份；它不是最新的、又没下成时，再下最新的那一份。每一份用自己的校验值，不混在一次里。
-func planAdoptium(pkgs []adoptiumPkg, lists []map[string]bool, major int, tgt javaTarget, imageType string) []adoptiumTry {
+//
+// 官方地址平时和镜像站放在同一次里。线路选「仅国内镜像」（mirrorOnly）时不行：下载中变慢，dl.Fetch 会在同一次的候选里
+// 挑快的换过去，不看 Request.Probe，国内镜像还能用就可能换到官方地址。所以前面几次只给国内镜像，都没成才单独用官方地址下一次。
+func planAdoptium(pkgs []adoptiumPkg, lists []map[string]bool, major int, tgt javaTarget, imageType string, mirrorOnly bool) []adoptiumTry {
 	mirrors := func(p adoptiumPkg) (urls []string) {
 		var unread []string
 		for i, names := range lists {
@@ -235,11 +238,27 @@ func planAdoptium(pkgs []adoptiumPkg, lists []map[string]bool, major int, tgt ja
 		}
 		return append(urls, unread...)
 	}
+	var tries []adoptiumTry
+	add := func(p adoptiumPkg, note string) {
+		urls := mirrors(p)
+		if !mirrorOnly {
+			urls = append(urls, p.link)
+		}
+		if len(urls) > 0 {
+			tries = append(tries, adoptiumTry{pkg: p, urls: urls, note: note})
+		}
+	}
 	best, latest := pickAdoptium(pkgs, lists), pkgs[0]
-	tries := []adoptiumTry{{pkg: best, urls: append(mirrors(best), best.link)}}
+	add(best, "")
 	if latest.name != best.name {
-		tries = append(tries, adoptiumTry{pkg: latest, urls: append(mirrors(latest), latest.link),
-			note: fmt.Sprintf("%s 没有下载成功，改为下载官方最新的 %s", best.name, latest.name)})
+		add(latest, fmt.Sprintf("%s 没有下载成功，改为下载官方最新的 %s", best.name, latest.name))
+	}
+	if mirrorOnly {
+		note := "国内镜像站都没有下载成功，最后改用 Adoptium 官方地址"
+		if len(tries) == 0 {
+			note = fmt.Sprintf("国内镜像站没有 %s，改用 Adoptium 官方地址", latest.name)
+		}
+		tries = append(tries, adoptiumTry{pkg: latest, urls: []string{latest.link}, note: note})
 	}
 	return tries
 }

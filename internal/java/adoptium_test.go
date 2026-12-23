@@ -325,32 +325,46 @@ func TestPlanAdoptium(t *testing.T) {
 	for name, tc := range map[string]struct {
 		lists []map[string]bool // nil 的一项是目录页没读到
 		want  []urls            // 依次试的几次，每次的候选
+		// 线路选「仅国内镜像」时依次试的几次：官方地址单独放在最后，不和镜像站同一次
+		mirrorOnly []urls
 	}{
 		"都同步到最新": {[]map[string]bool{has(newest), has(newest), has(newest, prev)},
-			[]urls{{a + newest, b + newest, c + newest, "https://gh/new"}}},
+			[]urls{{a + newest, b + newest, c + newest, "https://gh/new"}},
+			[]urls{{a + newest, b + newest, c + newest}, {"https://gh/new"}}},
 		"只有一家同步到最新：先下两家都有的，没成再下最新的": {[]map[string]bool{has(prev), has(prev), has(newest, prev)},
-			[]urls{{a + prev, b + prev, c + prev, "https://gh/prev"}, {c + newest, "https://gh/new"}}},
+			[]urls{{a + prev, b + prev, c + prev, "https://gh/prev"}, {c + newest, "https://gh/new"}},
+			[]urls{{a + prev, b + prev, c + prev}, {c + newest}, {"https://gh/new"}}},
 		"一家没读到、一家落后很多：没读到的排在确认有的后面": {[]map[string]bool{nil, has(older), has(newest)},
-			[]urls{{c + newest, a + newest, "https://gh/new"}}},
+			[]urls{{c + newest, a + newest, "https://gh/new"}},
+			[]urls{{c + newest, a + newest}, {"https://gh/new"}}},
 		"只读到一家，有新旧两份": {[]map[string]bool{nil, nil, has(older, prev)},
-			[]urls{{c + prev, a + prev, b + prev, "https://gh/prev"}, {a + newest, b + newest, "https://gh/new"}}},
+			[]urls{{c + prev, a + prev, b + prev, "https://gh/prev"}, {a + newest, b + newest, "https://gh/new"}},
+			[]urls{{c + prev, a + prev, b + prev}, {a + newest, b + newest}, {"https://gh/new"}}},
 		"镜像上的都不在官方清单里": {[]map[string]bool{has("OpenJDK21U-jre_x64_windows_hotspot_99.0.0_1.zip"), has(), has()},
-			[]urls{{"https://gh/new"}}},
-		"目录页都没读到":       {[]map[string]bool{nil, nil, nil}, []urls{{a + newest, b + newest, c + newest, "https://gh/new"}}},
-		"线路选「仅官方源」，没去读": {nil, []urls{{"https://gh/new"}}},
+			[]urls{{"https://gh/new"}}, []urls{{"https://gh/new"}}},
+		"目录页都没读到": {[]map[string]bool{nil, nil, nil}, []urls{{a + newest, b + newest, c + newest, "https://gh/new"}},
+			[]urls{{a + newest, b + newest, c + newest}, {"https://gh/new"}}},
+		"线路选「仅官方源」，没去读": {nil, []urls{{"https://gh/new"}}, nil},
 	} {
-		tries := planAdoptium(pkgs, tc.lists, 21, tgt, "jre")
-		got := []urls{}
-		for _, try := range tries {
-			got = append(got, try.urls)
-			for _, u := range try.urls[:len(try.urls)-1] { // 每一次里只能是同一个文件：校验值只有一个
-				if !strings.HasSuffix(u, "/"+try.pkg.name) {
-					t.Errorf("%s：%s 的候选里混进了别的文件 %s", name, try.pkg.name, u)
+		for _, mirrorOnly := range []bool{false, true} {
+			want := tc.want
+			if mirrorOnly {
+				if want = tc.mirrorOnly; want == nil {
+					continue
 				}
 			}
-		}
-		if !slices.EqualFunc(got, tc.want, slices.Equal[urls]) {
-			t.Errorf("%s：\n%v\n应为\n%v", name, got, tc.want)
+			got := []urls{}
+			for _, try := range planAdoptium(pkgs, tc.lists, 21, tgt, "jre", mirrorOnly) {
+				got = append(got, try.urls)
+				for _, u := range try.urls { // 每一次里只能是同一个文件：校验值只有一个
+					if u != try.pkg.link && !strings.HasSuffix(u, "/"+try.pkg.name) {
+						t.Errorf("%s：%s 的候选里混进了别的文件 %s", name, try.pkg.name, u)
+					}
+				}
+			}
+			if !slices.EqualFunc(got, want, slices.Equal[urls]) {
+				t.Errorf("%s（仅国内镜像：%v）：\n%v\n应为\n%v", name, mirrorOnly, got, want)
+			}
 		}
 	}
 }
@@ -488,6 +502,7 @@ func TestAdoptiumChecksumFromGitHubWhenAPIDown(t *testing.T) {
 	}{
 		"镜像是官方那一份":       {sha + "  " + zip17New + "\n", good, "auto", "jvm-good", ""},
 		"镜像被换过":          {sha + "  " + zip17New + "\n", bad, "auto", "jvm-good", ""}, // 换到 GitHub 上的官方文件
+		"「仅国内镜像」":        {sha + "  " + zip17New + "\n", good, "mirror", "jvm-good", ""},
 		"没有校验文件":         {"", good, "auto", "", "取不到 GitHub 官方发布里的校验值"},
 		"校验文件写的是另一个文件":   {sha + "  " + zip17Old + "\n", good, "auto", "", "校验文件内容不对"},
 		"回的是网页":          {"<html>" + sha + " " + zip17New + "</html>", good, "auto", "", "校验文件内容不对"},
@@ -526,6 +541,9 @@ func TestAdoptiumChecksumFromGitHubWhenAPIDown(t *testing.T) {
 			}
 			if len(mirror.downloads()) != 1 {
 				t.Errorf("应先从镜像下一次：%v", mirror.downloads())
+			}
+			if tc.source == "mirror" && !strings.Contains(logs.String(), "（下载源："+mirror.host()+"）") {
+				t.Errorf("「仅国内镜像」时先只从镜像站下，GitHub 只给校验值：\n%s", logs.String())
 			}
 			ghZip := slices.DeleteFunc(gh.downloads(), func(p string) bool { return strings.HasSuffix(p, ".sha256.txt") })
 			swapped := bytes.Equal(tc.mirror, bad)
