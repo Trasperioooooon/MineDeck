@@ -33,10 +33,6 @@ The left sidebar holds five top-level views. Press number keys `1`–`5` when no
 
 The sidebar footer holds controls for Light/Dark toggle, **「退出 MineDeck」** (Quit MineDeck — saves world saves and stops running servers and tunnels before exiting), and the app version.
 
-> [!SHOT]
-> Capture: Full v3.2.9 Servers window showing all 5 sidebar tabs (including Toolbox), Quit MineDeck in the footer, and card LAN connect addresses
-> Recommended size: 1440×900
-
 ## Server detail view (up to 7 tabs) {#instance-tabs}
 
 Selecting any server opens its detail view. The header shows the core, version, status, LAN connect address, **「启动」** (Start), **「停止」** (Stop), **「重启」** (Restart), **「打开文件夹」** (Open Folder), and the **「···」** menu (export `.mdpack`, delete server, and more). Below the header sits the persistent notice bar for startup failures, missing Java, higher-Java hints, or unresolved modpack files.
@@ -52,7 +48,7 @@ Tabs adjust dynamically by server core (maximum **7 tabs**):
 7. **「扩展」** (Extensions): Shown when core and version qualify, housing **「游戏内 AI」** (In-Game AI), **「AI 伙伴」** (AI Companions), and **「音乐共享」** (Music Sharing).
 
 > [!SHOT]
-> Capture: v3.2.9 non-Vanilla server detail view showing header buttons (Start, Stop, Restart, Open Folder, More), LAN connect address, persistent notice bar, and all 7 tabs
+> Capture: Full detail view of a non-Vanilla server showing the start and stop controls in the header, the connect address, the persistent notice, and the tabs on the left
 > Recommended size: 1440×900
 
 ## AI Assistant Entry {#titlebar-ai}

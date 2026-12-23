@@ -15,10 +15,6 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
 
 ![Console top error banner and recovery actions](../../../../docs/images/02-console-banner.png)
 
-> [!SHOT]
-> Capture: v3.2.9 console error banner expanded ("View details & fixes"), showing the "Ask AI to Analyze" button, 7 detail tabs, and header "Open Folder" button
-> Recommended size: 1440×900
-
 > [!NOTE]
 > With a global AI provider configured, banners show **「让 AI 分析」** (Ask AI to Analyze). Clicking it bundles redacted context (~120 tail console lines trimmed by size) and opens **「发送预览」** (Send Preview), which lists the diagnostic data to be attached; after sending, **「实际发送给 AI 的内容」** (What was actually sent to AI) can be viewed from the conversation.
 >
