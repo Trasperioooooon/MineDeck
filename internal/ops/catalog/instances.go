@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,6 +93,45 @@ type instSummary struct {
 	MCDRNoticeDismissed bool `json:"mcdrNoticeDismissed,omitempty"`
 }
 
+var (
+	reVelocityMaxPlayers  = regexp.MustCompile(`(?m)^[ \t]*show-max-players[ \t]*=[ \t]*(\d[\d_]*)[ \t]*(?:#.*)?\r?$`)
+	reWaterfallMaxPlayers = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*max_players:[ \t]*(\d[\d_]*)[ \t]*(?:#.*)?\r?$`)
+)
+
+// proxyMaxPlayers 代理端在服务器列表里显示的人数上限。代理端没有 server.properties，写在它自己的主配置里（文件同代理配置页那两份）：
+// Velocity 是 velocity.toml 的 show-max-players，Waterfall 是 config.yml 里 listeners 的 max_players。
+// 还没启动过、读不出来、没写时返回 0，界面只显示在线人数，不拿一个猜的数冒充（同 inst 的 ConnectPort）。
+func proxyMaxPlayers(dir string, core mcsrc.Core) int {
+	name, re := "velocity.toml", reVelocityMaxPlayers
+	if core == mcsrc.CoreWaterfall {
+		name, re = "config.yml", reWaterfallMaxPlayers
+	}
+	f, err := inst.OpenFileInside(filepath.Join(dir, name), dir)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	if err != nil {
+		return 0
+	}
+	s := string(b)
+	if core == mcsrc.CoreWaterfall { // 只看 listeners 下面的（同读监听端口那边）
+		if _, rest, ok := strings.Cut(s, "listeners:"); ok {
+			s = rest
+		}
+	}
+	m := re.FindStringSubmatch(s)
+	if m == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(m[1], "_", "")) // 两种配置都允许写成 1_000
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
 func summarize(i *inst.Instance) instSummary {
 	return summarizeWith(nil, nil, i)
 }
@@ -105,6 +146,9 @@ func summarizeWith(mgr *inst.Manager, mcdrCache *mcdr.Cache, i *inst.Instance) i
 				maxP = n
 			}
 		}
+	}
+	if mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
+		maxP = proxyMaxPlayers(i.Dir, i.Core)
 	}
 	xmx, xms, enc := i.MemSnapshot() // 加锁快照，避免与并发的 UpdateSettings 写入构成数据竞争
 	javaMajor, javaPath := i.JavaSnapshot()
