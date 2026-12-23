@@ -1,0 +1,921 @@
+// 服务器详情页 →「文件」（2026-12-16）。仿真后端的文件树和规矩见 server.js 末尾「文件管理」那一段。
+"use strict";
+
+const instUrl = (name, tail = "") => `#/inst/${encodeURIComponent(name)}${tail ? "/" + tail : ""}`;
+const PAPER = "生存服 · 朋友"; // 运行中
+const FORGE = "机械动力整合包"; // 已停止
+const PROXY = "群组代理"; // Velocity，已停止
+
+const row = name => `.fm-row[data-n="${name}"]`;
+const names = page => page.evaluate(() => [...document.querySelectorAll(".fm-list .fm-row[data-n]:not(.is-gone)")].map(r => r.dataset.n));
+const tipOf = (page, sel) => page.getAttribute(sel, "data-tip");
+const tipShown = page => page.evaluate(() => { const t = document.querySelector(".k-tip.is-on"); return t ? t.textContent : ""; });
+const foot = page => page.evaluate(() => (document.querySelector(".fm-foot") || {}).textContent || "");
+const node = (state, inst, rel) => {
+  let list = state.files.trees[inst];
+  let n = null;
+  for (const s of rel.split("/")) { n = (list || []).find(x => x.n === s); if (!n) return null; list = n.c; }
+  return n;
+};
+async function openFiles(t, name, o) {
+  const page = await t.open(instUrl(name, "files"), o);
+  await page.waitForSelector(".fm-list .fm-row[data-n]");
+  await settle(page);
+  return page;
+}
+const settle = page => page.waitForTimeout(400); // 等整栏换完（换文件夹、换视图的动效）
+// 打开一行的「···」菜单：先把那一行滚进来（Playwright 自己滚列表时发的 scroll 会把刚打开的菜单收掉）
+async function menuOf(page, name) {
+  await page.locator(row(name)).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(120);
+  await page.hover(row(name));
+  await page.click(`${row(name)} .fm-more`);
+  await page.waitForSelector(".k-menu");
+  await page.waitForTimeout(150);
+}
+const menuItem = (page, label) => page.locator(`.k-menu .k-menu-it:has(.k-menu-lbl:text-is("${label}"))`);
+async function waitDlg(page, text) {
+  await page.waitForSelector("#dialogs .k-dlg");
+  if (text) await page.waitForFunction(s => document.querySelector("#dialogs .k-dlg").textContent.includes(s), text);
+}
+
+module.exports = {
+  "列出一层，点文件夹进去，路径点哪一段回到哪一层": async t => {
+    const page = await openFiles(t, PAPER);
+    const top = await names(page);
+    t.ok(top.indexOf("plugins") >= 0 && top.indexOf("bukkit.yml") > top.indexOf("world_the_end"), `文件夹排在文件前面：${top.join(",")}`);
+    await t.until(async () => (await foot(page)).includes("26 项"), "最底下一行说这一层有几项");
+    await page.click(`${row("plugins")} .fm-nm`);
+    await t.until(async () => (await names(page)).includes("voicechat-bukkit-2.6.25.jar"), "进到 plugins");
+    await page.click(`${row("voicechat")} .fm-nm`);
+    await t.until(async () => (await names(page)).includes("voicechat-server.properties"), "再进一层");
+    const crumbs = await page.evaluate(() => [...document.querySelectorAll(".fm-crumb .fm-cg:not(.is-gone)")].map(g => g.textContent.trim()));
+    t.eq(crumbs, ["服务器文件夹", "plugins", "voicechat"], "路径三段");
+    await page.click('.fm-crumb .fm-cs[data-i="1"]');
+    await t.until(async () => (await names(page)).includes("bStats"), "点 plugins 回到那一层");
+    await page.click(".fm-crumb .fm-cs.is-root");
+    await t.until(async () => (await names(page)).includes("world"), "点服务器文件夹回到最上面");
+    // jar、存档这类不是文本：名字不是链接，悬停说只能下载
+    await page.click(`${row("plugins")} .fm-nm`);
+    await page.waitForSelector(row("voicechat-bukkit-2.6.25.jar"));
+    t.eq(await tipOf(page, `${row("voicechat-bukkit-2.6.25.jar")} .fm-nm`), "无法在此查看，可下载", "jar 不能在这里打开");
+    t.eq(await page.locator(`${row("voicechat-bukkit-2.6.25.jar")} .fm-nm.is-go`).count(), 0, "jar 的名字不是链接");
+  },
+
+  "服务器开着时存档和插件 jar 上锁，MineDeck 自己的文件也上锁，悬停说原因": async t => {
+    const page = await openFiles(t, PAPER);
+    t.eq(await tipOf(page, `${row("world")} .fm-lk`), "服务器运行中，存档仅可查看和下载", "存档上锁");
+    t.eq(await tipOf(page, `${row("server.jar")} .fm-lk`), "服务器运行中，核心文件被占用，停止后方可修改", "核心 jar 上锁");
+    t.ok((await tipOf(page, `${row("instance.json")} .fm-lk`)).includes("仅可查看和下载"), "instance.json 只读");
+    t.ok((await tipOf(page, `${row(".minedeck")} .fm-lk`)).includes("最近删除"), ".minedeck 只读，已删除的去「最近删除」");
+    t.eq(await page.locator(`${row("bukkit.yml")} .fm-lk`).count(), 0, "配置照常能改");
+    // 菜单里改名、移动、删除灰着，点了弹原因
+    await menuOf(page, "world");
+    const del = menuItem(page, "删除");
+    t.eq(await del.getAttribute("aria-disabled"), "true", "删除灰着");
+    await del.click({ force: true });
+    await t.until(async () => (await tipShown(page)).includes("存档仅可查看和下载"), "点了弹原因");
+    t.eq(await menuItem(page, "下载（打包为 zip）").getAttribute("aria-disabled"), null, "存档照样能下载");
+    // 停了服就不锁了
+    await page.keyboard.press("Escape");
+    await t.state({ status: { [PAPER]: "stopped" } });
+    await t.until(async () => (await page.locator(`${row("world")} .fm-lk`).count()) === 0, "停服以后存档不再上锁", 6000);
+    t.eq(await page.locator(`${row("instance.json")} .fm-lk`).count(), 1, "MineDeck 自己的文件照旧只读");
+  },
+
+  "点行是选中，选了以后右边换成批量的几样，全选和取消选择": async t => {
+    const page = await openFiles(t, FORGE);
+    await page.click(`${row("ops.json")} .fm-sz`);
+    await page.waitForSelector(".fm-seln");
+    t.eq(await page.textContent(".fm-seln"), "已选 1 项", "已选 1 项");
+    t.eq(await page.locator(".fm-q").count(), 0, "筛选框让给批量的按钮");
+    await page.click(`${row("whitelist.json")} .fm-cb`);
+    await t.until(async () => (await page.textContent(".fm-seln")) === "已选 2 项", "勾选框也能选");
+    t.eq(await page.getAttribute(row("whitelist.json"), "aria-selected"), "true", "行标成选中");
+    // 选了 instance.json（MineDeck 自己的）：删除、移动灰着
+    await page.click(`${row("instance.json")} .fm-sz`);
+    t.ok((await page.getAttribute('.fm-acts [aria-label="删除"]', "data-hold")).includes("仅可查看和下载"), "选了只读的，删除灰着说原因");
+    await page.click(".fm-hd .fm-cb");
+    await t.until(async () => /已选 \d+ 项/.test(await page.textContent(".fm-seln")) && (await page.textContent(".fm-seln")) !== "已选 3 项", "表头的勾选框全选");
+    await page.click('.fm-acts [aria-label="取消选择"]');
+    await page.waitForSelector(".fm-q");
+    t.eq(await page.locator(".fm-row.is-on").count(), 0, "取消选择以后一行都不选");
+  },
+
+  "新建文件夹：名字不能用就描红、后面一句原因；能用就加进列表": async t => {
+    const page = await openFiles(t, FORGE);
+    await page.click('.fm-acts [aria-label="新建文件夹"]');
+    await page.waitForSelector(".fm-row.is-edit .fm-in");
+    await page.fill(".fm-in", "CON");
+    await page.press(".fm-in", "Enter");
+    await t.until(async () => (await page.textContent(".fm-row.is-edit .fm-err")) === "不能使用 Windows 设备名", "设备名不能用");
+    t.ok((await tipOf(page, ".fm-row.is-edit .fm-err")).includes("LPT1"), "悬停看全");
+    t.ok(await page.evaluate(() => document.querySelector(".fm-row.is-edit").classList.contains("is-bad")), "描红");
+    await page.fill(".fm-in", "Config");
+    await page.press(".fm-in", "Enter");
+    await t.until(async () => (await page.textContent(".fm-row.is-edit .fm-err")) === "已存在仅大小写不同的同名项", "只差大小写算重名");
+    await page.fill(".fm-in", "worlds.");
+    await page.press(".fm-in", "Enter");
+    await t.until(async () => (await page.textContent(".fm-row.is-edit .fm-err")) === "不能以点或空格结尾", "结尾是点");
+    t.eq(t.mock.state.files.last, null, "前面几次都没发请求");
+    await page.fill(".fm-in", "backups");
+    await page.press(".fm-in", "Enter");
+    await t.until(async () => (await names(page)).includes("backups"), "新的文件夹加进列表");
+    t.ok(node(t.mock.state, FORGE, "backups") && node(t.mock.state, FORGE, "backups").d, "后端建了文件夹");
+    t.eq(await page.locator(".fm-row.is-edit").count(), 0, "行里的框收掉");
+    await t.until(async () => (await foot(page)).includes("已新建文件夹 backups"), "底下一行说一句");
+    // 新建文件，Esc 放弃
+    await page.click('.fm-acts [aria-label="新建文件"]');
+    await page.waitForSelector(".fm-row.is-edit .fm-in");
+    await page.fill(".fm-in", "notes.txt");
+    await page.press(".fm-in", "Escape");
+    await t.until(async () => (await page.locator(".fm-row.is-edit").count()) === 0, "Esc 放弃");
+    t.eq(node(t.mock.state, FORGE, "notes.txt"), null, "放弃了不建");
+  },
+
+  "改名在行里改，回车确定；服务器说不能用时原话放进同一格": async t => {
+    const page = await openFiles(t, FORGE);
+    await menuOf(page, "run.sh");
+    await menuItem(page, "重命名").click();
+    await page.waitForSelector(".fm-row.is-edit .fm-in");
+    t.eq(await page.evaluate(() => { const i = document.querySelector(".fm-in"); return [i.value, i.selectionStart, i.selectionEnd]; }), ["run.sh", 0, 3], "选中扩展名前面那段");
+    await page.fill(".fm-in", "start.sh");
+    await page.press(".fm-in", "Enter");
+    await t.until(async () => (await names(page)).includes("start.sh") && !(await names(page)).includes("run.sh"), "改好了");
+    t.ok(node(t.mock.state, FORGE, "start.sh"), "后端改了名");
+    // 服务器那边拒了（这里摆成任务占着）：原话放进那一格
+    await menuOf(page, "start.sh");
+    await menuItem(page, "重命名").click();
+    await page.waitForSelector(".fm-row.is-edit .fm-in");
+    t.allowErrors = true; // 400 在控制台记一条
+    await t.state({ files: { busy: { [FORGE]: "还原备份" } } });
+    await page.fill(".fm-in", "start2.sh");
+    await page.press(".fm-in", "Enter");
+    await t.until(async () => (await page.textContent(".fm-row.is-edit .fm-err")) === "正在还原备份，完成后方可修改文件", "服务器的原话");
+    const other = t.errors.filter(e => !String(e).includes("400"));
+    t.eq(other, [], "除了 400 没有别的报错");
+  },
+
+  "删除先问一句，移进「最近删除」；最近删除里能恢复、彻底删除": async t => {
+    const page = await openFiles(t, FORGE);
+    await page.click(`${row("ops.json")} .fm-sz`);
+    await page.click(`${row("usercache.json")} .fm-sz`);
+    await page.click('.fm-acts [aria-label="删除"]');
+    await waitDlg(page, "删除 2 项？");
+    t.ok((await page.textContent("#dialogs .k-dlg")).includes("将移入「最近删除」"), "说移进最近删除");
+    t.eq(await page.evaluate(() => document.activeElement && document.activeElement.textContent), "取消", "默认聚焦取消");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("删除")');
+    await t.until(async () => !(await names(page)).includes("ops.json") && !(await names(page)).includes("usercache.json"), "两行划掉");
+    t.eq(node(t.mock.state, FORGE, "ops.json"), null, "后端删了");
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr");
+    t.ok((await page.textContent(".fm-thd")).includes("保留最近 10 次删除"), "说留几次");
+    t.ok((await page.textContent(".fm-tr")).includes("ops.json"), "这一次删了什么");
+    t.ok((await page.textContent(".fm-crumb")).includes("最近删除"), "路径上写最近删除");
+    await page.click('.fm-tr .fm-rst');
+    await t.until(async () => (await page.locator(".fm-tr").count()) === 0, "恢复以后这一次划掉");
+    t.ok(node(t.mock.state, FORGE, "ops.json"), "放回原来的位置");
+    await page.click('.fm-acts [aria-label="关闭最近删除"]');
+    await t.until(async () => (await names(page)).includes("ops.json"), "回到列表，恢复的那一项在");
+    await settle(page);
+    // 再删一个，彻底删除
+    await menuOf(page, "run.sh");
+    await menuItem(page, "删除").click();
+    await waitDlg(page, "删除「run.sh」？");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("删除")');
+    await t.until(async () => !(await names(page)).includes("run.sh"), "删掉了");
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr");
+    await page.click('.fm-tr [aria-label="彻底删除"]');
+    await waitDlg(page, "彻底删除此次删除的 1 项？");
+    t.ok((await page.textContent("#dialogs .k-dlg")).includes("删除后无法找回"), "说找不回来");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("彻底删除")');
+    await t.until(async () => (await page.locator(".fm-tr").count()) === 0, "彻底删除以后这一次划掉");
+    await page.waitForSelector('.fm-col .k-state-t1:has-text("暂无已删除的文件")');
+    t.eq((t.mock.state.files.trash[FORGE] || []).length, 0, "后端那一次也没了");
+  },
+  "最近删除里点了恢复、彻底删除马上关掉：不报错，回到列表": async t => {
+    const page = await openFiles(t, FORGE);
+    for (const n of ["ops.json", "run.sh"]) {
+      await menuOf(page, n);
+      await menuItem(page, "删除").click();
+      await waitDlg(page, `删除「${n}」？`);
+      await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("删除")');
+      await t.until(async () => !(await names(page)).includes(n), `删掉 ${n}`);
+      await settle(page);
+    }
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr");
+    // 恢复的请求、划掉那一行的动画都还没完就关掉
+    await page.click(".fm-tr .fm-rst");
+    await page.click('.fm-acts [aria-label="关闭最近删除"]');
+    await t.until(async () => (await names(page)).includes("run.sh"), "回到列表，恢复的那一项在");
+    await settle(page);
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr");
+    await page.click('.fm-tr [aria-label="彻底删除"]');
+    await waitDlg(page, "彻底删除此次删除的 1 项？");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("彻底删除")');
+    await page.click('.fm-acts [aria-label="关闭最近删除"]');
+    await t.until(async () => (t.mock.state.files.trash[FORGE] || []).length === 0, "后端那一批删了");
+    await settle(page);
+    await page.waitForTimeout(600);
+  },
+  "代理端：转发密钥删掉、原处又有了一份时，恢复回 409、不加编号，这一批留着、列表重取": async t => {
+    t.allowErrors = true; // 恢复回 409，控制台记一条
+    const page = await openFiles(t, PROXY);
+    await page.click(`${row("forwarding.secret")} .fm-sz`);
+    await page.click('.fm-acts [aria-label="删除"]');
+    await waitDlg(page, "删除「forwarding.secret」？");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("删除")');
+    await t.until(async () => !(await names(page)).includes("forwarding.secret"), "删掉了");
+    await settle(page);
+    await page.click('.fm-acts [aria-label="新建文件"]');
+    await page.waitForSelector(".fm-row.is-edit .fm-in");
+    await page.fill(".fm-in", "forwarding.secret");
+    await page.press(".fm-in", "Enter");
+    await t.until(async () => !!node(t.mock.state, PROXY, "forwarding.secret"), "原处新建了一份");
+    await settle(page);
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr");
+    t.ok(((await tipOf(page, ".fm-tr .fm-rst")) || "").includes("转发密钥与主配置除外"), "恢复键的提示说了例外");
+    await page.click(".fm-tr .fm-rst");
+    await t.until(async () => (await page.evaluate(() => document.body.innerText)).includes("原位置已有 forwarding.secret"), "报原位置已有");
+    await t.until(async () => (await page.locator(".fm-tr").count()) === 1, "这一批还在列表里");
+    t.eq((t.mock.state.files.trash[PROXY] || []).length, 1, "后端这一批没动");
+    const top = (t.mock.state.files.trees[PROXY] || []).map(x => x.n);
+    t.ok(!top.some(n => /^forwarding \(\d+\)\.secret$/.test(n)), "没放出加编号的转发密钥");
+    const errs = t.errors.filter(e => !e.includes("409"));
+    t.eq(errs.length, 0, "除了那一条 409 没有别的报错：" + errs.join(" | "));
+  },
+  "上传时没列出同名的：按保留两份提交，核对以后才冒出来的同名项不会被不声不响地覆盖": async t => {
+    const page = await openFiles(t, FORGE);
+    const modes = [];
+    page.on("request", r => { const u = r.url(); if (/\/files\/upload\?/.test(u)) modes.push(new URL(u).searchParams.get("mode")); });
+    await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", [{ name: "fresh.txt", mimeType: "text/plain", buffer: Buffer.from("new\n") }]);
+    await waitDlg(page, "上传文件");
+    t.ok(!(await page.textContent("#dialogs .k-dlg")).includes("同名"), "单子上没有同名的");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await names(page)).includes("fresh.txt"), "传上去了");
+    t.eq(modes, ["rename"], "没列出同名的时按保留两份提交");
+  },
+  "编辑区重问能不能写：先发的晚回来不能把后发的盖回去": async t => {
+    const page = await openFiles(t, FORGE);
+    let n = -1; // 打开以后才开始数
+    await page.route("**/files/text?*", async route => {
+      if (n < 0) { await route.continue(); return; }
+      n++;
+      if (n === 1) { // 第一次重问：晚一秒回来，说能写
+        const resp = await route.fetch();
+        await new Promise(r => setTimeout(r, 1200));
+        await route.fulfill({ response: resp });
+      } else if (n === 2) { // 第二次重问：马上回来，说只读
+        const resp = await route.fetch();
+        const body = await resp.json();
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...body, data: { ...body.data, lock: "服务器运行中，仅可查看和下载" } }) });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.click(`${row("ops.json")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    await settle(page);
+    await page.waitForTimeout(300);
+    n = 0;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForTimeout(400);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await t.until(async () => n >= 2, "重问了两次");
+    await page.waitForTimeout(1600);
+    t.eq(await page.getAttribute(".px-ed", "readonly"), "", "照后发的那一次只读");
+  },
+  "最近删除重取的时候又彻底删除了一批：晚回来的旧清单不再把那一批列回来": async t => {
+    t.allowErrors = true; // 恢复回 409，控制台记一条
+    const page = await openFiles(t, PROXY);
+    for (const n of ["forwarding.secret", "lang"]) {
+      await page.click(`${row(n)} .fm-tm`);
+      await page.click('.fm-acts [aria-label="删除"]');
+      await page.waitForSelector("#dialogs .k-dlg");
+      await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("删除")');
+      await t.until(async () => !(await names(page)).includes(n), `删掉 ${n}`);
+      await settle(page);
+    }
+    await page.click('.fm-acts [aria-label="新建文件"]');
+    await page.waitForSelector(".fm-row.is-edit .fm-in");
+    await page.fill(".fm-in", "forwarding.secret");
+    await page.press(".fm-in", "Enter");
+    await t.until(async () => !!node(t.mock.state, PROXY, "forwarding.secret"), "原处新建了一份");
+    await settle(page);
+    let n = 0;
+    await page.route("**/files/trash", async route => {
+      n++;
+      if (n === 2) { // 恢复回 409 以后的那次重取：拿的是彻底删除之前的清单，晚回来
+        const resp = await route.fetch();
+        await new Promise(r => setTimeout(r, 1500));
+        await route.fulfill({ response: resp });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr");
+    const [secretBatch, langBatch] = (t.mock.state.files.trash[PROXY] || []).slice().sort((a, b) => (a.items[0] === "forwarding.secret" ? -1 : 1));
+    await page.click(`.fm-tr[data-id="${secretBatch.id}"] .fm-rst`);
+    await t.until(async () => n >= 2, "回 409 以后重取清单");
+    await page.click(`.fm-tr[data-id="${langBatch.id}"] [aria-label="彻底删除"]`);
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("彻底删除")');
+    await t.until(async () => !(t.mock.state.files.trash[PROXY] || []).some(b => b.id === langBatch.id), "后端那一批删了");
+    await page.waitForTimeout(2000);
+    t.eq(await page.locator(`.fm-tr[data-id="${langBatch.id}"]`).count(), 0, "旧清单晚回来也不再列出彻底删除的那一批");
+    t.eq(await page.locator(`.fm-tr[data-id="${secretBatch.id}"]`).count(), 1, "恢复不了的那一批还在");
+  },
+  "复制到：选文件夹的框，后台复制完新的一行淡进来；同一层同名的加编号": async t => {
+    const page = await openFiles(t, FORGE);
+    await page.click(`${row("ops.json")} .fm-sz`);
+    await page.click('.fm-acts [aria-label="复制到…"]');
+    await waitDlg(page, "复制「ops.json」到…");
+    t.ok((await page.textContent("#dialogs .fm-to")).includes("服务器文件夹"), "先落在现在这一层");
+    await page.click('#dialogs .fm-nd[data-p="config"]');
+    await t.until(async () => (await page.textContent("#dialogs .fm-to")).includes("config/"), "点哪个文件夹复制到哪");
+    t.ok(await page.locator('#dialogs .fm-nd[data-p="config/minedeck"]').count() === 1, "选中以后展开下一层");
+    await page.click('#dialogs .fm-nd[data-p="config/minedeck"]');
+    // 键上的说明要等后台核对回来才写上：等它出现，不在点完的同一刻读（12-20 起本机上常读到空）
+    await t.until(async () => ((await page.getAttribute('#dialogs [data-key="ok"]', "data-hold")) || "").includes("不能放入文件"), "MineDeck 的内部文件夹放不进去");
+    await page.click('#dialogs .fm-nd[data-p="config"]');
+    await t.until(async () => !(await page.getAttribute('#dialogs [data-key="ok"]', "aria-disabled")), "换回能放的");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await foot(page)).includes("已复制 1 项到 config"), "做完底下说一句", 5000);
+    t.ok(node(t.mock.state, FORGE, "config/ops.json"), "后端复制了");
+    // 复制到现在这一层：加编号，新的一行淡进来
+    await menuOf(page, "eula.txt");
+    await menuItem(page, "复制到…").click();
+    await waitDlg(page, "复制「eula.txt」到…");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await names(page)).includes("eula (2).txt"), "同名的加编号", 5000);
+  },
+
+  "移动到：已在此文件夹、移进自己里面不行；移走的行划掉": async t => {
+    const page = await openFiles(t, FORGE);
+    await page.click(`${row("config")} .fm-tm`);
+    t.ok((await page.getAttribute('.fm-acts [aria-label="移动到…"]', "data-hold")).includes("config/minedeck"), "里面有 MineDeck 的内部文件的整个文件夹不能移走");
+    await page.click(`${row("config")} .fm-tm`);
+    await page.click(`${row("logs")} .fm-tm`);
+    await page.click(`${row("run.sh")} .fm-sz`);
+    await page.click('.fm-acts [aria-label="移动到…"]');
+    await waitDlg(page, "移动 2 项到…");
+    t.eq(await page.getAttribute('#dialogs [data-key="ok"]', "data-hold"), "已在此文件夹中", "现在这一层灰着");
+    t.eq(await page.getAttribute('#dialogs .fm-nd[data-p="logs"]', "data-tip"), "不能移入自身", "移进自己里面不行");
+    await page.click('#dialogs .fm-nd[data-p="logs"]', { force: true });
+    await t.until(async () => (await tipShown(page)) === "不能移入自身", "点了说原因");
+    t.eq(await page.getAttribute('#dialogs [data-key="ok"]', "data-hold"), "已在此文件夹中", "没选上");
+    await page.focus('#dialogs .fm-nd[data-p="defaultconfigs"]'); // 键盘也能选：回车
+    await page.keyboard.press("Enter");
+    await t.until(async () => !(await page.getAttribute('#dialogs [data-key="ok"]', "aria-disabled")), "别的文件夹可以");
+    t.eq(await page.evaluate(() => document.activeElement && document.activeElement.dataset.p), "defaultconfigs", "重画以后焦点还在这一行");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => !(await names(page)).includes("run.sh") && !(await names(page)).includes("logs"), "移走的两行划掉");
+    t.ok(node(t.mock.state, FORGE, "defaultconfigs/run.sh") && node(t.mock.state, FORGE, "defaultconfigs/logs"), "后端移过去了");
+    await t.until(async () => (await foot(page)).includes("已移动 2 项到 defaultconfigs"), "底下说一句");
+  },
+
+  "压缩、解压是后台任务：进度在栏底下，解压先核对再弹单子，同名的选保留两份": async t => {
+    const page = await openFiles(t, FORGE);
+    await menuOf(page, "eula.txt");
+    await menuItem(page, "压缩为 zip").click();
+    await t.until(async () => (await names(page)).includes("eula.zip"), "压出来 eula.zip", 5000);
+    await t.until(async () => (await foot(page)).includes("已压缩为 eula.zip"), "底下说一句");
+    t.ok(t.mock.state.taskList.some(x => x.kind === "files" && x.inst === FORGE && x.ended), "是一个后台任务");
+    await settle(page);
+    await menuOf(page, "eula.zip");
+    t.ok(await menuItem(page, "解压到此处").count() === 1 && await menuItem(page, "解压到…").count() === 1, "zip 上才有解压");
+    await menuItem(page, "解压到此处").click();
+    await waitDlg(page, "解压「eula.zip」");
+    const txt = await page.textContent("#dialogs .k-dlg");
+    t.ok(txt.includes("解压到 服务器文件夹：1 项") && txt.includes("1 个同名") && txt.includes("10 万个文件"), `单子上写清楚：${txt}`);
+    await page.click('#dialogs .k-seg-opt[data-value="rename"]');
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await names(page)).includes("eula (2).txt"), "保留两份：解出来的加编号", 5000);
+    t.eq(t.mock.state.files.last.body.mode, "rename", "按选的同名处理");
+    // 再解一次、同名的选跳过：一个都没解出来，那一句照任务结果说，不退回核对时的个数
+    await settle(page);
+    await menuOf(page, "eula.zip");
+    await menuItem(page, "解压到此处").click();
+    await waitDlg(page, "解压「eula.zip」");
+    await page.click('#dialogs .k-seg-opt[data-value="skip"]');
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await foot(page)).includes("没有解出文件"), "跳过了全部：说没有解出文件", 5000);
+    // 压缩包里的文件和已有的文件夹同名、MineDeck 自己的文件：列在不能解的里面，不拿文件盖文件夹
+    await settle(page);
+    await menuOf(page, "config");
+    await menuItem(page, "压缩为 zip").click();
+    await t.until(async () => (await names(page)).includes("config.zip"), "压出来 config.zip", 5000);
+    t.mock.state.files.trees[FORGE].find(x => x.n === "config.zip").zipOf.push({ n: "mods", s: 4, text: "x" });
+    await settle(page);
+    await menuOf(page, "config.zip");
+    await menuItem(page, "解压到此处").click();
+    await waitDlg(page, "解压「config.zip」");
+    const txt2 = await page.textContent("#dialogs .k-dlg");
+    t.ok(txt2.includes("已有同名的文件夹，不能用文件覆盖") && txt2.includes("MineDeck 的内部文件") && txt2.includes("2 项不能解出"), `不能解的列出来：${txt2}`);
+    await page.click('#dialogs [data-key="cancel"]');
+  },
+
+  "任务半路可以取消；任务占着这台服务器时改动的按钮灰着、底下说正在做什么": async t => {
+    await t.state({ files: { hold: true } });
+    const page = await openFiles(t, FORGE);
+    await menuOf(page, "logs");
+    await menuItem(page, "压缩为 zip").click();
+    await page.waitForSelector(".fm-prog .fm-bar");
+    await t.until(async () => (await foot(page)).includes("正在压缩"), "底下一条进度");
+    t.ok((await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold")).includes("正在压缩"), "压着的时候别的长操作灰着");
+    await page.click('.fm-prog [aria-label="取消压缩"]');
+    await t.until(async () => (await foot(page)).includes("已取消压缩"), "取消了", 5000);
+    t.eq(await page.locator('.fm-row[data-n="logs.zip"]').count(), 0, "没压出东西");
+    // 任务占着
+    await t.state({ files: { hold: false, busy: { [FORGE]: "还原备份" } } });
+    await page.click('.fm-acts [aria-label="刷新"]');
+    await t.until(async () => (await foot(page)).includes("正在还原备份，完成后方可修改文件"), "底下说正在做什么");
+    t.eq(await page.getAttribute('.fm-acts [aria-label="新建文件夹"]', "data-hold"), "正在还原备份，完成后方可修改文件", "新建灰着");
+    await page.click('.fm-acts [aria-label="新建文件夹"]', { force: true });
+    await t.until(async () => (await tipShown(page)).includes("正在还原备份"), "点了弹原因");
+    t.eq(await page.locator(".fm-row.is-edit").count(), 0, "没出新建的框");
+    await page.click(`${row("eula.txt")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    t.eq(await page.getAttribute(".fm-ed .px-ed", "readonly"), "", "浏览照常，编辑区只读");
+    t.ok(!(await page.isHidden(".fm-ed .px-ro")), "左下写只读");
+  },
+
+  "上传：先核对、弹单子（同名的怎么办、不能传的原因、单次上限），再传；传完新的几行淡进来": async t => {
+    const page = await openFiles(t, FORGE);
+    const [fc] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      (async () => { await page.click('.fm-acts [aria-label="上传…"]'); await page.waitForSelector(".k-menu"); await page.waitForTimeout(150); await menuItem(page, "上传文件…").click(); })(),
+    ]);
+    await fc.setFiles([
+      { name: "eula.txt", mimeType: "text/plain", buffer: Buffer.from("eula=false\n") },
+      { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello\n") },
+      { name: "instance.json", mimeType: "application/json", buffer: Buffer.from("{}") },
+      { name: "CON.yml", mimeType: "text/plain", buffer: Buffer.from("x: 1\n") },
+      { name: "mods", mimeType: "text/plain", buffer: Buffer.from("x") },
+    ]);
+    await waitDlg(page, "上传文件");
+    const txt = await page.textContent("#dialogs .k-dlg");
+    t.ok(txt.includes("上传到 服务器文件夹：2 个文件"), `传到哪、几个：${txt}`);
+    t.ok(txt.includes("1 个同名文件") && txt.includes("3 项不能上传") && txt.includes("MineDeck 的内部文件") && txt.includes("不能使用 Windows 设备名")
+      && txt.includes("已有同名的文件夹，不能用文件覆盖"), `同名的、不能传的都列出来：${txt}`);
+    // 上传文件夹时路径中间那一段已经是个文件：也不能传（接口直接问）
+    const chk = await page.evaluate(async n => (await (await fetch(`/api/instances/${encodeURIComponent(n)}/files/upload/check`, { method: "POST", headers: { "X-Token": "mock" },
+      body: JSON.stringify({ path: "", files: [{ name: "eula.txt/a.yml", size: 1 }] }) })).json()).data, FORGE);
+    t.eq(chk.refused, [{ name: "eula.txt/a.yml", why: "已有同名的文件「eula.txt」，不能当文件夹用" }], "中间那一段是文件");
+    t.ok(txt.includes("单次最多 4 GB"), "上限这一句看得见");
+    await page.click('#dialogs .k-seg-opt[data-value="skip"]');
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await names(page)).includes("notes.txt"), "新的一行淡进来", 5000);
+    const up = t.mock.state.files.uploads[t.mock.state.files.uploads.length - 1];
+    t.eq(up.names.sort(), ["eula.txt", "notes.txt"], "不能传的没发出去");
+    t.eq(up.mode, "skip", "同名的按选的跳过");
+    t.eq(node(t.mock.state, FORGE, "eula.txt").text.includes("eula=true"), true, "跳过的那份没被盖掉");
+    await t.until(async () => (await foot(page)).includes("已上传 1 个文件"), "底下说一句");
+    // 超过上限：上传键灰着，单子上那一句标红。上一张单子还在淡出时标题一样，等它真没了再选文件
+    await page.waitForSelector("#dialogs .k-dlg", { state: "detached" });
+    await t.state({ files: { uploadLimit: 4 } });
+    await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", [{ name: "big.txt", mimeType: "text/plain", buffer: Buffer.from("0123456789") }]);
+    await waitDlg(page, "上传文件");
+    t.ok((await page.textContent("#dialogs .fm-lim.is-bad")).includes("超过单次"), "超限那一句标红");
+    t.ok((await page.getAttribute('#dialogs [data-key="ok"]', "data-hold")).includes("超过单次"), "上传键灰着说原因");
+  },
+
+  "从资源管理器拖进来：整栏出虚线框写传到哪，松手弹单子（窗口版也接得住）": async t => {
+    const page = await openFiles(t, FORGE, { host: true });
+    await page.click(`${row("mods")} .fm-nm`);
+    await page.waitForSelector(row("voicechat-forge-1.20.1-2.6.22.jar"));
+    await settle(page);
+    await page.evaluate(() => {
+      window.__dt = new DataTransfer();
+      window.__dt.items.add(new File(["PK"], "jei-1.20.1.jar", { type: "application/java-archive" }));
+      const col = document.querySelector(".fm-col");
+      for (const type of ["dragenter", "dragover"]) col.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: window.__dt }));
+    });
+    await page.waitForSelector(".fm-drop.is-on");
+    t.ok((await page.textContent(".fm-drop")).includes("松开以上传到 mods/") && (await page.textContent(".fm-drop")).includes("单次最多 4 GB"), "虚线框写传到哪");
+    const prevented = await page.evaluate(() => {
+      const e = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: window.__dt });
+      document.querySelector(".fm-col").dispatchEvent(e);
+      return e.defaultPrevented;
+    });
+    t.ok(prevented, "接住了，不让窗口打开文件");
+    await waitDlg(page, "上传文件");
+    t.ok((await page.textContent("#dialogs .k-dlg")).includes("上传到 mods/：1 个文件"), "单子上是拖进来的文件");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await names(page)).includes("jei-1.20.1.jar"), "传上去了", 5000);
+    t.eq(await page.locator(".fm-drop.is-on").count(), 0, "虚线框收掉");
+  },
+
+  "下载：本机走另存为，不是窗口版时退回浏览器下载；局域网直接下载": async t => {
+    const page = await openFiles(t, FORGE);
+    await page.click(`${row("eula.txt")} .fm-sz`);
+    await page.click('.fm-acts [aria-label="下载"]');
+    await t.until(() => t.mock.state.files.last && t.mock.state.files.last.op === "saveas", "本机先问另存为");
+    t.eq(t.mock.state.files.last.body.paths, ["eula.txt"], "另存的是选的那一项");
+    await t.until(async () => (await page.locator('.fm-acts [aria-label="下载"].is-copied').count()) === 1, "存好了图标换成勾");
+    await t.state({ files: { saveAs: "fallback" } });
+    const [dl] = await Promise.all([page.waitForEvent("download"), menuOf(page, "logs").then(() => menuItem(page, "下载（打包为 zip）").click())]);
+    t.ok(dl.url().includes("/files/download?path=logs"), `退回浏览器下载：${dl.url()}`);
+    t.eq(dl.suggestedFilename(), `${FORGE}-logs.zip`, "文件夹打成 zip，名字带服务器名");
+    // 局域网：直接下载，不问另存为
+    await t.state({ local: false, files: { lanRead: true } });
+    const p2 = await openFiles(t, FORGE);
+    t.mock.state.files.last = null;
+    await p2.click(`${row("eula.txt")} .fm-sz`);
+    const [dl2] = await Promise.all([p2.waitForEvent("download"), p2.click('.fm-acts [aria-label="下载"]')]);
+    t.ok(dl2.url().includes("path=eula.txt"), "局域网直接下载");
+    t.eq(t.mock.state.files.last, null, "局域网不问另存为");
+    t.ok(t.mock.state.files.downloads.some(x => x.lan && x.paths[0] === "eula.txt"), "局域网的下载记一条");
+  },
+
+  "编辑文本：保存、放弃、恢复上一份，服务器开着时提示重启": async t => {
+    const page = await openFiles(t, PAPER);
+    await page.click(`${row("bukkit.yml")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    t.ok((await page.inputValue(".px-ed")).includes("monsters: 70"), "读进来了");
+    t.ok((await page.textContent(".fm-crumb")).includes("bukkit.yml"), "路径上加了文件名");
+    t.eq(await page.locator(".fm-foot").count(), 0, "底下那一行换成保存条");
+    await page.waitForSelector(".k-sbar");
+    t.eq(await page.getAttribute(".px-undo", "aria-disabled"), "true", "还没有备份：恢复上一份灰着");
+    t.eq(await page.getAttribute(".px-undo", "title"), null, "不用浏览器的 title");
+    const orig = await page.inputValue(".px-ed");
+    await page.fill(".px-ed", orig.replace("monsters: 70", "monsters: 50"));
+    await page.waitForSelector(".k-sbar.is-dirty");
+    await t.until(async () => (await page.textContent(".k-sbar-note")).includes("保存后需重启生效"), "开着服：保存后需重启生效");
+    await page.click(".k-sbar-discard");
+    await t.until(async () => (await page.inputValue(".px-ed")) === orig, "放弃修改回到原样");
+    await page.fill(".px-ed", orig.replace("monsters: 70", "monsters: 50"));
+    await page.click(".k-sbar-save");
+    await t.until(() => t.mock.state.files.last && t.mock.state.files.last.op === "write", "存了");
+    t.ok(t.mock.state.files.last.body.content.includes("monsters: 50") && t.mock.state.files.last.body.base, "带着打开时的指纹");
+    await t.until(async () => (await page.textContent(".k-sbar-note")).includes("已保存，重启服务器后生效"), "存完提示重启");
+    await t.until(async () => (await page.getAttribute(".px-undo", "aria-disabled")) === null, "有备份了");
+    await page.click(".px-undo");
+    await waitDlg(page, "恢复上一份 bukkit.yml？");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认恢复")');
+    await t.until(async () => (await page.inputValue(".px-ed")) === orig, "恢复成上一份");
+    await page.click('.fm-acts [aria-label="关闭文件"]');
+    await t.until(async () => (await names(page)).includes("bukkit.yml"), "关掉回到列表");
+    await page.waitForSelector(".fm-foot");
+  },
+
+  "编辑区改了没存：点路径、关闭、换标签都先问": async t => {
+    const page = await openFiles(t, FORGE);
+    await page.click(`${row("eula.txt")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    await page.fill(".px-ed", "eula=true\n# 改了\n");
+    await page.waitForSelector(".k-sbar.is-dirty");
+    await page.click(".fm-crumb .fm-cs.is-root");
+    await waitDlg(page, "有未保存的修改");
+    await page.click('#dialogs .k-dlg button:has-text("取消")');
+    await t.until(async () => (await page.locator("#dialogs .k-dlg").count()) === 0, "取消");
+    t.eq(await page.inputValue(".px-ed"), "eula=true\n# 改了\n", "留在编辑区，改的还在");
+    await page.click('.in-snav .in-tab[data-tab="console"]');
+    await waitDlg(page, "有未保存的修改");
+    await page.click('#dialogs .k-dlg button:has-text("取消")');
+    await t.until(async () => (await page.locator("#dialogs .k-dlg").count()) === 0, "换标签也问");
+    await page.click('.fm-acts [aria-label="关闭文件"]');
+    await waitDlg(page, "有未保存的修改");
+    await page.click('#dialogs .k-dlg [data-key="save"]');
+    await t.until(async () => (await names(page)).includes("eula.txt"), "存完关掉");
+    t.ok(node(t.mock.state, FORGE, "eula.txt").text.includes("# 改了"), "选保存就存了");
+  },
+
+  "打开以后别处改过了：保存时不覆盖，问重新读还是留着": async t => {
+    t.allowErrors = true;
+    const page = await openFiles(t, FORGE);
+    await page.click(`${row("server.properties")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    await t.state({ files: { text: { [FORGE]: { "server.properties": "server-port=25599\n" } } } });
+    await page.fill(".px-ed", "server-port=25570\n");
+    await page.click(".k-sbar-save");
+    await waitDlg(page, "这份文件在别处改过了");
+    await page.click('#dialogs .k-dlg button:has-text("保留当前修改")');
+    t.eq(await page.inputValue(".px-ed"), "server-port=25570\n", "留着自己改的");
+    t.eq(node(t.mock.state, FORGE, "server.properties").text, "server-port=25599\n", "没盖掉别处改的");
+    await page.click(".k-sbar-save");
+    await waitDlg(page, "这份文件在别处改过了");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("重新读取")');
+    await t.until(async () => (await page.inputValue(".px-ed")) === "server-port=25599\n", "重新读进来");
+    t.eq(t.errors.filter(e => !String(e).includes("409")), [], "除了 409 没有别的报错");
+  },
+
+  "MineDeck 自己的文件打开是只读，左下写只读、悬停说原因": async t => {
+    const page = await openFiles(t, FORGE);
+    await page.click(`${row("user_jvm_args.txt")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    t.eq(await page.getAttribute(".px-ed", "readonly"), "", "编辑框只读");
+    t.ok((await page.getAttribute(".px-ro", "data-tip")).includes("启动与内存"), "悬停说去哪改");
+    t.ok((await page.getAttribute(".px-undo", "data-hold")).includes("启动与内存"), "恢复上一份也灰着");
+  },
+
+  "局域网没开：栏里是空状态两句，不去列目录": async t => {
+    await t.state({ local: false });
+    const asked = [];
+    const page = await t.open(instUrl(FORGE, "files"), { setup: ctx => ctx.on("request", r => { if (/\/files\?path=/.test(r.url())) asked.push(r.url()); }) });
+    await page.waitForSelector('.fm-col .k-state-t1:has-text("开服电脑未允许局域网设备浏览文件")');
+    t.ok((await page.textContent(".fm-col")).includes("可在开服电脑的「设置 → 手机远程管理」中开启"), "下面一句说去哪开");
+    t.eq(asked, [], "没去列目录");
+    t.eq(await page.getAttribute('.fm-acts [aria-label="打开服务器文件夹"]', "data-hold"), "仅可在开服电脑上打开文件夹", "打开文件夹灰着");
+    t.eq(await page.getAttribute('.fm-acts [aria-label="新建文件夹"]', "data-hold"), "开服电脑未允许局域网设备浏览文件", "新建灰着");
+  },
+
+  "局域网只读：改动的按钮灰着，MineDeck 的内部文件看不到，转发密钥上的是钥匙": async t => {
+    t.allowErrors = true; // 最后把开关关掉以后列目录回 403，控制台记一条
+    await t.state({ local: false, files: { lanRead: true } });
+    const page = await openFiles(t, PROXY);
+    t.eq(await page.getAttribute('.fm-acts [aria-label="新建文件夹"]', "data-hold"), "开服电脑未允许局域网设备修改文件", "新建灰着");
+    t.eq(await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold"), "开服电脑未允许局域网设备修改文件", "上传灰着");
+    t.ok((await tipOf(page, `${row(".minedeck")} .fm-nm`)).includes("局域网设备不能查看 MineDeck 的内部文件"), ".minedeck 点不进去");
+    t.eq(await page.locator(`${row("forwarding.secret")} .fm-lk.is-key`).count(), 1, "转发密钥上是钥匙");
+    t.ok(!(await foot(page)).includes("未允许"), "底下照常写几项，不当成任务占着");
+    await page.click(`${row("velocity.toml")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    t.eq(await page.getAttribute(".px-ed", "readonly"), "", "只开了浏览：编辑区只读");
+    t.eq(await page.getAttribute(".px-ro", "data-tip"), "开服电脑未允许局域网设备修改文件", "左下说为什么");
+    // 开服电脑上把「浏览」也关了：再取的时候 403，重问开关以后换成没开的空状态
+    await page.click('.fm-acts [aria-label="关闭文件"]');
+    await page.waitForSelector(row("velocity.toml"));
+    await t.state({ files: { lanRead: false } });
+    await page.click('.fm-acts [aria-label="刷新"]');
+    await page.waitForSelector('.fm-col .k-state-t1:has-text("开服电脑未允许局域网设备浏览文件")');
+    t.eq(t.errors.filter(e => !String(e).includes("403")), [], "除了 403 没有别的报错");
+  },
+
+  "局域网打开转发密钥：只能整份换，保存先问、带上确认": async t => {
+    await t.state({ local: false, files: { lanRead: true, lanWrite: true } });
+    const page = await openFiles(t, PROXY);
+    await page.click(`${row("forwarding.secret")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-new");
+    t.eq(await page.inputValue(".px-new"), "", "看不到现在的密钥");
+    t.ok(!(await page.textContent(".fm")).includes("secret-from-velocity"), "页面上没有原文");
+    t.eq(await page.getAttribute('.fm-acts [aria-label="下载"]', "aria-disabled"), "true", "不能下载");
+    await page.fill(".px-new", "new-secret-123");
+    await page.click(".k-sbar-save");
+    await waitDlg(page, "保存转发密钥？");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认保存")');
+    await t.until(() => t.mock.state.files.last && t.mock.state.files.last.op === "write", "存了");
+    t.eq(t.mock.state.files.last.body.ack, true, "带上 ack");
+    t.eq(node(t.mock.state, PROXY, "forwarding.secret").text, "new-secret-123", "整份换了");
+    await t.until(async () => (await page.inputValue(".px-new")) === "", "存完输入框清空");
+    // 恢复上一份：同样先问，确认以后带上 ack
+    await t.until(async () => (await page.getAttribute(".px-undo", "aria-disabled")) === null, "存过以后有备份");
+    await page.click(".px-undo");
+    await waitDlg(page, "恢复上一份转发密钥？");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("确认恢复")');
+    await t.until(() => t.mock.state.files.last && t.mock.state.files.last.op === "undo", "恢复了");
+    t.eq(t.mock.state.files.last.body.ack, true, "恢复也带上 ack");
+    t.eq(node(t.mock.state, PROXY, "forwarding.secret").text, "secret-from-velocity\n", "换回上一份");
+  },
+
+  "往 MineDeck 的内部文件夹里放不进东西；一层太多只列前面的、末尾说一句": async t => {
+    await t.state({ files: { listMax: 6 } });
+    const page = await openFiles(t, PAPER);
+    t.eq((await names(page)).length, 6, "只列了 6 项");
+    await t.until(async () => (await page.textContent(".fm-list .fm-tail")).includes("仅列出前 6 项，可用筛选查找"), "末尾一句");
+    await page.click(`${row(".minedeck")} .fm-nm`);
+    await page.waitForSelector(row("config-backups"));
+    t.eq(await page.getAttribute('.fm-acts [aria-label="新建文件夹"]', "data-hold"), "此处为 MineDeck 的内部文件夹，不能放入文件", "不能新建");
+    t.eq(await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold"), "此处为 MineDeck 的内部文件夹，不能放入文件", "不能上传");
+  },
+
+  "一层很多时先画一批，往下滚自动接着画；筛选只筛这一层": async t => {
+    const many = Array.from({ length: 450 }, (_, k) => ({ n: `file-${String(k).padStart(3, "0")}.txt`, s: 10 + k, t: Date.parse("2026-12-10T10:00:00+08:00") }));
+    await t.state({ files: { tree: { [FORGE]: [{ n: "big", d: true, c: many }, { n: "eula.txt", s: 10, text: "eula=true\n" }] } } });
+    const page = await openFiles(t, FORGE);
+    await page.click(`${row("big")} .fm-nm`);
+    await page.waitForSelector(row("file-000.txt"));
+    await settle(page);
+    t.eq((await names(page)).length, 200, "先画 200 行");
+    await page.evaluate(() => { const l = document.querySelector(".fm-list"); l.scrollTop = l.scrollHeight; });
+    await t.until(async () => (await names(page)).length === 400, "滚到底接着画");
+    await page.fill(".fm-q input", "file-44");
+    await t.until(async () => (await names(page)).length === 10, "边打边筛");
+    await page.fill(".fm-q input", "zzz");
+    await t.until(async () => (await page.textContent(".fm-list")).includes("未找到名称包含「zzz」的项"), "没找到说一句");
+  },
+
+  "1280×800 下不出竖向滚动条；深浅两色都没有报错": async t => {
+    for (const theme of ["dark", "light"]) {
+      const page = await openFiles(t, PAPER, { theme });
+      const m = await page.evaluate(() => ({ sh: document.documentElement.scrollHeight, ch: document.documentElement.clientHeight }));
+      t.ok(m.sh <= m.ch, `${theme}：整页不滚（${m.sh} / ${m.ch}）`);
+      const sb = await page.evaluate(() => getComputedStyle(document.querySelector(".fm-list")).scrollbarWidth);
+      t.eq(sb, "none", `${theme}：列表不出系统滚动条`);
+      t.eq(await page.locator(".fm-lw > .k-thumb").count(), 1, `${theme}：用自己画的细条`);
+    }
+  },
+
+  "手机远程管理：局域网设备的文件权限两个开关联动，局域网打开时灰着": async t => {
+    const page = await t.open("#/settings/remote");
+    await page.waitForSelector('[data-sr-act="fread"] [role="switch"]');
+    const on = sel => page.getAttribute(`[data-sr-act="${sel}"] [role="switch"]`, "aria-checked");
+    t.eq([await on("fread"), await on("fwrite")], ["false", "false"], "默认都关");
+    await page.click('[data-sr-act="fwrite"] [role="switch"]');
+    await t.until(async () => (await on("fread")) === "true" && (await on("fwrite")) === "true", "开「修改」时「浏览」一起开");
+    await t.until(() => t.mock.state.config.lanFilesRead === true && t.mock.state.config.lanFilesWrite === true, "存进配置");
+    t.eq(t.mock.state.files.last.body, { write: true }, "只传改的那个键");
+    await page.click('[data-sr-act="fread"] [role="switch"]');
+    await t.until(async () => (await on("fread")) === "false" && (await on("fwrite")) === "false", "关「浏览」时「修改」一起关");
+    await t.until(() => !t.mock.state.config.lanFilesRead && !t.mock.state.config.lanFilesWrite, "配置里也关了");
+    t.ok((await page.getAttribute('[data-sr-act="fwrite"] [role="switch"]', "data-tip")).includes("开服时运行"), "悬停写明上传插件等于让它运行");
+    await t.state({ local: false });
+    const p2 = await t.open("#/settings/remote");
+    await p2.waitForSelector('[data-sr-act="fread"] [role="switch"]');
+    await t.until(async () => (await p2.getAttribute('[data-sr-act="fread"] [role="switch"]', "data-hold")) === "仅可在开服电脑上修改", "局域网打开时灰着说原因");
+    await p2.click('[data-sr-act="fread"] [role="switch"]', { force: true });
+    await t.until(async () => (await tipShown(p2)) === "仅可在开服电脑上修改", "点了弹原因");
+    t.eq(await p2.getAttribute('[data-sr-act="fread"] [role="switch"]', "aria-checked"), "false", "没拨动");
+  },
+  "把行拖到列表里的文件夹上就移过去；锁着的拖不动、说原因": async t => {
+    const page = await openFiles(t, FORGE);
+    const drag = (from, to) => page.evaluate(([a, b]) => {
+      const dt = new DataTransfer();
+      const src = document.querySelector(`.fm-row[data-n="${a}"]`), dst = document.querySelector(`.fm-row[data-n="${b}"]`);
+      const start = new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt });
+      src.dispatchEvent(start);
+      if (start.defaultPrevented) return "refused";
+      const over = new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt });
+      dst.dispatchEvent(over);
+      const marked = dst.classList.contains("is-drop");
+      dst.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      src.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: dt }));
+      return over.defaultPrevented && marked ? "moved" : "not-target";
+    }, [from, to]);
+    t.eq(await drag("run.sh", "defaultconfigs"), "moved", "拖到文件夹上接得住");
+    await t.until(async () => !(await names(page)).includes("run.sh"), "那一行划掉");
+    t.ok(node(t.mock.state, FORGE, "defaultconfigs/run.sh"), "后端移过去了");
+    t.eq(await page.locator(".fm-row.is-drop").count(), 0, "放下以后不留标记");
+    t.eq(await drag("eula.txt", "banned-ips.json"), "not-target", "拖到文件上不算");
+    t.eq(await drag("instance.json", "defaultconfigs"), "refused", "MineDeck 自己的文件拖不动");
+    await t.until(async () => (await tipShown(page)).includes("仅可查看和下载"), "说原因");
+  },
+
+  "打开服务器文件夹（只有本机能用）；链接标出来，指到外面的点不进去；读不出来的文件夹写原因、能重试": async t => {
+    t.allowErrors = true; // 文件夹被别处删掉以后列目录回 404，控制台会记一条
+    const now = Date.parse("2026-12-15T10:00:00+08:00");
+    await t.state({ files: { tree: { [FORGE]: [
+      { n: "inner", d: true, t: now, c: [{ n: "a.txt", s: 3, t: now, text: "a\n" }] },
+      { n: "shared", d: true, t: now, link: "inside", c: [] },
+      { n: "elsewhere", d: true, t: now, link: "outside", c: [] },
+      { n: "eula.txt", s: 10, t: now, text: "eula=true\n" },
+    ] } } });
+    const page = await openFiles(t, FORGE);
+    await page.click('.fm-acts [aria-label="打开服务器文件夹"]');
+    await t.until(() => t.mock.state.lastOpenDir && t.mock.state.lastOpenDir.inst === FORGE, "本机打开文件夹");
+    t.eq(await page.locator(`${row("shared")} .fm-lnk`).count(), 1, "链接标一个记号");
+    t.eq(await tipOf(page, `${row("elsewhere")} .fm-nm`), "链接指向服务器文件夹以外，不能打开", "指到外面的点不进去");
+    t.eq(await page.locator(`${row("shared")} .fm-nm.is-go`).count(), 1, "指到里面的能点进去");
+    await menuOf(page, "shared");
+    t.eq(await menuItem(page, "删除").getAttribute("data-tip"), "链接请在资源管理器里处理", "链接本身不能在这里删");
+    await page.keyboard.press("Escape");
+    await page.click(`${row("inner")} .fm-nm`);
+    await page.waitForSelector(row("a.txt"));
+    t.mock.state.files.trees[FORGE] = t.mock.state.files.trees[FORGE].filter(x => x.n !== "inner"); // 别处把这个文件夹删了
+    await page.click('.fm-acts [aria-label="刷新"]');
+    await page.waitForSelector('.fm-list .k-state-t1:has-text("无法读取这个文件夹")');
+    t.mock.state.files.trees[FORGE].push({ n: "inner", d: true, t: now, c: [{ n: "b.txt", s: 3, t: now, text: "b\n" }] });
+    await page.click('.fm-list .k-state button:has-text("重试")');
+    await t.until(async () => (await names(page)).includes("b.txt"), "重试以后读出来");
+    t.eq(t.errors.filter(e => !String(e).includes("404")), [], "除了 404 没有别的报错");
+  },
+  "右键出同一张菜单、落在指针处；点表头换排序；空文件夹是空状态": async t => {
+    const page = await openFiles(t, PAPER);
+    await page.locator(row("bukkit.yml")).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+    const box = await page.locator(`${row("bukkit.yml")} .fm-tm`).boundingBox();
+    const x = Math.round(box.x + 10), y = Math.round(box.y + box.height / 2);
+    await page.mouse.click(x, y, { button: "right" });
+    await page.waitForSelector(".k-menu");
+    await page.waitForTimeout(200);
+    const mb = await page.locator(".k-menu").boundingBox();
+    t.ok(Math.abs(mb.x - x) <= 2 && mb.y >= y && mb.y - y <= 8, `菜单落在指针处：菜单 ${mb.x},${mb.y}，指针 ${x},${y}`);
+    t.ok(await menuItem(page, "打开").count() === 1 && await menuItem(page, "重命名").count() === 1, "和「···」同一张");
+    await page.keyboard.press("Escape");
+    await t.until(async () => (await page.locator(".k-menu:not(.is-leave)").count()) === 0, "Esc 收起");
+    // 落点的小东西随菜单的收起动画一起去掉：等它没了，不在菜单刚标成收起的同一刻数（12-20 起本机上常数到 1）
+    await t.until(async () => (await page.locator(".fm-ptr").count()) === 0, "落点那个小东西收掉");
+    // 点表头「大小」：文件夹照旧在前，文件从小到大；再点一次从大到小
+    const fileOrder = async () => page.evaluate(() => [...document.querySelectorAll('.fm-list .fm-row[data-k="file"]')].map(r => r.dataset.n));
+    await page.click('.fm-hd .fm-hb[data-k="s"]');
+    await t.until(async () => (await fileOrder())[0] !== "banned-ips.json" || (await fileOrder()).slice(-1)[0] === "server.jar", "按大小排");
+    await settle(page);
+    t.eq((await fileOrder()).slice(-1)[0], "server.jar", "最大的在最后");
+    t.eq((await names(page))[0], ".minedeck", "文件夹照旧排在前面");
+    await page.click('.fm-hd .fm-hb[data-k="s"]');
+    await t.until(async () => (await fileOrder())[0] === "server.jar", "再点一次倒过来");
+    t.eq(await page.locator('.fm-hd .fm-hb[data-k="s"].is-on').count(), 1, "表头标着按哪一列排");
+    // 空文件夹
+    await page.click(`${row("world")} .fm-nm`);
+    await page.waitForSelector(row("datapacks"));
+    await page.click(`${row("datapacks")} .fm-nm`);
+    await page.waitForSelector('.fm-col .k-state-t1:has-text("文件夹为空")');
+    t.eq(await names(page), [], "一行都没有");
+  },
+  "上传文件夹：同名按最上面一层认，单子上列出同名的文件夹，覆盖时合并、旧的文件进最近删除": async t => {
+    const os = require("node:os"), fs = require("node:fs"), path = require("node:path");
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "md-files-"));
+    try {
+      fs.mkdirSync(path.join(tmp, "config", "extra"), { recursive: true });
+      fs.writeFileSync(path.join(tmp, "config", "fml.toml"), "# new fml\n");
+      fs.writeFileSync(path.join(tmp, "config", "extra", "new.toml"), "a = 1\n");
+      const page = await openFiles(t, FORGE);
+      await page.setInputFiles(".fm > input[type=file][webkitdirectory]", path.join(tmp, "config"));
+      await waitDlg(page, "上传文件");
+      const txt = await page.textContent("#dialogs .k-dlg");
+      t.ok(txt.includes("上传到 服务器文件夹：2 个文件") && txt.includes("1 个同名文件夹") && txt.includes("config/") && txt.includes("文件夹 · 2 个文件"), `同名的文件夹列出来：${txt}`);
+      t.eq(await page.locator("#dialogs .k-seg").count(), 1, "能选同名的怎么办");
+      const chk = t.mock.state.files.last; // 核对不记 last：直接问一遍接口看 conflicts 的样子
+      void chk;
+      const conflicts = await page.evaluate(async n => (await (await fetch(`/api/instances/${encodeURIComponent(n)}/files/upload/check`, { method: "POST", headers: { "X-Token": "mock" },
+        body: JSON.stringify({ path: "", files: [{ name: "config/fml.toml", size: 1 }, { name: "config/extra/new.toml", size: 1 }] }) })).json()).data.conflicts, FORGE);
+      t.eq(conflicts, ["config"], "后端的同名是最上面一层的名字");
+      await page.click('#dialogs [data-key="ok"]'); // 默认覆盖：文件夹合并
+      await t.until(() => node(t.mock.state, FORGE, "config/extra/new.toml"), "新文件放进去了", 5000);
+      t.eq(node(t.mock.state, FORGE, "config/fml.toml").text, "# new fml\n", "同名的文件盖上了");
+      t.ok(node(t.mock.state, FORGE, "config/voicechat"), "文件夹是合并，原来别的东西还在");
+      t.ok((t.mock.state.files.trash[FORGE] || []).some(b => b.items.includes("config/fml.toml")), "旧的那份进了最近删除");
+      t.eq(t.mock.state.files.uploads.slice(-1)[0].mode, "overwrite", "按覆盖传的");
+      // 再传一次选「保留两份」：最上面一层加编号
+      await page.setInputFiles(".fm > input[type=file][webkitdirectory]", path.join(tmp, "config"));
+      await waitDlg(page, "上传文件");
+      await page.click('#dialogs .k-seg-opt[data-value="rename"]');
+      await page.click('#dialogs [data-key="ok"]');
+      await t.until(async () => (await names(page)).includes("config (2)"), "保留两份：新的一份文件夹加编号", 5000);
+      t.ok(node(t.mock.state, FORGE, "config (2)/extra/new.toml"), "整个文件夹放成 config (2)");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+
+  "局域网开了修改：代理端主配置列表上锁着（不能改名、移动、删除），编辑区里能改": async t => {
+    await t.state({ local: false, files: { lanRead: true, lanWrite: true } });
+    const page = await openFiles(t, PROXY);
+    t.ok((await tipOf(page, `${row("velocity.toml")} .fm-lk`)).includes("只能在编辑区修改"), "列表上锁着");
+    await page.click(`${row("velocity.toml")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    t.eq(await page.getAttribute(".px-ed", "readonly"), null, "编辑区能改（以读文本回的 lock 为准）");
+    t.ok(await page.isHidden(".fm-ed .px-ro"), "不写只读");
+    const v = await page.inputValue(".px-ed");
+    await page.fill(".px-ed", v.replace("show-max-players = 500", "show-max-players = 200"));
+    await page.click(".k-sbar-save");
+    await t.until(() => node(t.mock.state, PROXY, "velocity.toml").text.includes("show-max-players = 200"), "存进去了");
+    // 列表刷新（关掉再回来）不把它盖成只读
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForTimeout(500);
+    t.eq(await page.getAttribute(".px-ed", "readonly"), null, "回到眼前重取以后照旧能改");
+    // 局域网压缩：带行内密钥的主配置照样打进去（真后端把那一行遮成 ***），没有整份跳过的就不说「未包含转发密钥」
+    await page.click('.fm-acts [aria-label="关闭文件"]');
+    await page.waitForSelector(row("lang"));
+    await settle(page);
+    await page.click(`${row("velocity.toml")} .fm-sz`);
+    await page.click(`${row("run.bat")} .fm-sz`);
+    await page.click('.fm-acts [aria-label="压缩为 zip"]');
+    await t.until(async () => /已压缩为/.test(await foot(page)), "压缩完了", 5000);
+    t.ok(!(await foot(page)).includes("未包含转发密钥"), "没有整份跳过的，不说没带转发密钥");
+    const made = (t.mock.state.files.trees[PROXY] || []).find(x => /\.zip$/.test(x.n) && x.zipOf);
+    t.ok(made && made.zipOf.some(x => x.n === "velocity.toml"), "velocity.toml 在压缩包里");
+  },
+
+  "别的窗口开始了占着服务器的任务：回到眼前时重取，按钮、最近删除和编辑区跟着灰": async t => {
+    const page = await openFiles(t, FORGE);
+    t.eq(await page.getAttribute('.fm-acts [aria-label="新建文件夹"]', "aria-disabled"), null, "一开始能新建");
+    await t.state({ files: { busy: { [FORGE]: "打包交接包" } } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="新建文件夹"]', "data-hold")) === "正在打包交接包，完成后方可修改文件", "回到眼前以后灰着说原因");
+    await t.until(async () => (await foot(page)).includes("正在打包交接包"), "底下说正在做什么");
+    t.ok((await names(page)).includes("eula.txt"), "列表不动");
+    // 最近删除
+    await t.state({ files: { busy: { [FORGE]: "" } } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="新建文件夹"]', "aria-disabled")) === null, "任务做完、再回到眼前：又能改了");
+    await page.click(`${row("ops.json")} .fm-sz`);
+    await page.click('.fm-acts [aria-label="删除"]');
+    await waitDlg(page, "删除「ops.json」？");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => !(await names(page)).includes("ops.json"), "删掉了");
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr .fm-rst");
+    t.eq(await page.getAttribute(".fm-tr .fm-rst", "aria-disabled"), null, "恢复能点");
+    await t.state({ files: { busy: { [FORGE]: "还原备份" } } });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await t.until(async () => (await page.getAttribute(".fm-tr .fm-rst", "data-hold")) === "正在还原备份，完成后方可修改文件", "最近删除里的恢复也灰着");
+    // 编辑区
+    await t.state({ files: { busy: { [FORGE]: "" } } });
+    await page.click('.fm-acts [aria-label="关闭最近删除"]');
+    await page.waitForSelector(row("eula.txt"));
+    await settle(page);
+    await page.click(`${row("eula.txt")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    t.eq(await page.getAttribute(".px-ed", "readonly"), null, "能改");
+    await t.state({ files: { busy: { [FORGE]: "还原备份" } } });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await t.until(async () => (await page.getAttribute(".px-ed", "readonly")) === "", "编辑区变成只读");
+    t.eq(await page.getAttribute(".px-ro", "data-tip"), "正在还原备份，完成后方可修改文件", "左下说为什么");
+  },
+};

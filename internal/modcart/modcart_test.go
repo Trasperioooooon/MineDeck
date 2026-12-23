@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"minedeck/internal/dl/dltest"
 )
 
 var fabric = []string{"fabric"}
@@ -78,7 +80,7 @@ func TestAddChecksWithModrinth(t *testing.T) {
 	}
 }
 
-// 每辆车最多 50 项。
+// 每辆车最多 MaxItems 项。
 func TestCartLimit(t *testing.T) {
 	mr := newFakeMR(t)
 	for i := range MaxItems {
@@ -310,6 +312,7 @@ func TestSearchPagesAndCategories(t *testing.T) {
 
 // 下载：核对 SHA-1 后才改成正式文件名，同名文件已经在了就跳过；文件名、哈希、（真的 Modrinth 时）地址不对的不下。
 func TestDownload(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	mr := newFakeMR(t)
 	s := New(t.TempDir(), mr.srv.URL)
 	items, _, _ := s.Add(context.Background(), Draft, []string{"aaa"})
@@ -320,20 +323,20 @@ func TestDownload(t *testing.T) {
 	f := plan.Files[0]
 	mods := filepath.Join(t.TempDir(), "mods")
 	var last int64
-	path, skipped, err := s.Download(context.Background(), f, mods, func(done, _ int64) { last = done })
+	path, skipped, err := s.Download(context.Background(), f, mods, func(done, _ int64) { last = done }, nil)
 	if err != nil || skipped || filepath.Base(path) != f.FileName || last == 0 {
 		t.Fatalf("下载：%s %v %v %d", path, skipped, err, last)
 	}
 	if b, _ := os.ReadFile(path); sha1Hex(b) != f.SHA1 {
 		t.Fatal("内容不对")
 	}
-	if _, skipped, err := s.Download(context.Background(), f, mods, nil); err != nil || !skipped {
+	if _, skipped, err := s.Download(context.Background(), f, mods, nil, nil); err != nil || !skipped {
 		t.Fatalf("同名文件已在应跳过：%v %v", skipped, err)
 	}
 	// 哈希对不上：不留下任何文件
 	g := f
 	g.FileName, g.SHA1 = "other.jar", strings.Repeat("0", 40)
-	if _, _, err := s.Download(context.Background(), g, mods, nil); err == nil {
+	if _, _, err := s.Download(context.Background(), g, mods, nil, nil); err == nil {
 		t.Fatal("哈希对不上应失败")
 	}
 	ents, _ := os.ReadDir(mods)
@@ -344,19 +347,19 @@ func TestDownload(t *testing.T) {
 	for _, name := range []string{"../evil.jar", "a/b.jar", ".hidden.jar", "x.zip", "con:.jar", "", "nul.jar", "COM1.jar", "lpt³.jar"} {
 		h := f
 		h.FileName = name
-		if _, _, err := s.Download(context.Background(), h, mods, nil); err == nil {
+		if _, _, err := s.Download(context.Background(), h, mods, nil, nil); err == nil {
 			t.Errorf("文件名 %q 应拒绝", name)
 		}
 	}
 	h := f
 	h.SHA1 = ""
-	if _, _, err := s.Download(context.Background(), h, mods, nil); err == nil {
+	if _, _, err := s.Download(context.Background(), h, mods, nil, nil); err == nil {
 		t.Error("没有 SHA-1 应拒绝")
 	}
 	official := New(t.TempDir(), "")
 	h = f
 	h.FileName = "fresh.jar"
-	if _, _, err := official.Download(context.Background(), h, mods, nil); err == nil || !strings.Contains(err.Error(), "地址") {
+	if _, _, err := official.Download(context.Background(), h, mods, nil, nil); err == nil || !strings.Contains(err.Error(), "地址") {
 		t.Errorf("真的 Modrinth 时只认它的 CDN：%v", err)
 	}
 }
@@ -399,7 +402,8 @@ func TestScanLocal(t *testing.T) {
 }
 
 // A32：扫描 mods 目录算 jar 的 SHA-1 时按「完整路径 + 大小 + 修改时间」做进程内缓存。
-// 同一个文件三样没变时第二次不再读文件内容，但联网查 /version_files 不缓存；修改时间或大小变化则重算；超出上限清掉最旧的且并发安全。
+// 同一个文件三样没变时第二次不再读文件内容；修改时间或大小变化则重算；超出上限清掉最旧的且并发安全。
+// 联网查 /version_files 的结果另有几分钟的缓存（#45，cache.go）：第二次扫描不再联网，Fresh（安装、重新检查）时照常联网。
 func TestScanLocalCachesFileSHA1(t *testing.T) {
 	mr := newFakeMR(t)
 	s := New(t.TempDir(), mr.srv.URL)
@@ -439,7 +443,7 @@ func TestScanLocalCachesFileSHA1(t *testing.T) {
 		t.Fatalf("第一次扫描应请求 1 次 /version_files，实际 %d", got)
 	}
 
-	// 第二次扫描（路径、大小、修改时间都没变）：命中缓存不再读文件内容，但照常联网查 /version_files
+	// 第二次扫描（路径、大小、修改时间都没变）：命中缓存不再读文件内容，/version_files 的结果也还记着
 	l2 := s.ScanLocal(context.Background(), dir)
 	if l2.Projects["fapi"] != "fabric-api.jar" {
 		t.Fatalf("第二次扫描未认出 fapi：%+v", l2.Projects)
@@ -447,8 +451,11 @@ func TestScanLocalCachesFileSHA1(t *testing.T) {
 	if got := readCount(jarPath); got != 1 {
 		t.Fatalf("文件未变时第二次扫描不应再读文件内容，实际读了 %d 次", got)
 	}
-	if got := mr.count("/version_files") - beforeNet; got != 2 {
-		t.Fatalf("联网查 /version_files 不缓存，第二次扫描后应累计请求 2 次，实际 %d", got)
+	if got := mr.count("/version_files") - beforeNet; got != 1 {
+		t.Fatalf("几分钟之内再扫描不该再问 /version_files，累计应是 1 次，实际 %d", got)
+	}
+	if l := s.ScanLocal(Fresh(context.Background()), dir); l.Projects["fapi"] != "fabric-api.jar" || mr.count("/version_files")-beforeNet != 2 {
+		t.Fatalf("Fresh 时要照常联网：%+v，累计 %d 次", l.Projects, mr.count("/version_files")-beforeNet)
 	}
 
 	// 改了修改时间（内容和大小不变）：必须重算

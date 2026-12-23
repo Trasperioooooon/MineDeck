@@ -1,10 +1,14 @@
 package inst
 
 import (
+	"fmt"
 	"minedeck/internal/atomicfile"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // 按 Minecraft 服务端的读法读 server.properties。
@@ -40,6 +44,17 @@ func splitNaturalLines(s string) []string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	return strings.Split(s, "\n")
+}
+
+// HasContinuation 按服务端的读法，data 里有没有一行以没成对的反斜杠结尾、把下一行接了上去（注释行结尾的反斜杠不续行，不算）。
+func HasContinuation(data []byte) bool {
+	for _, line := range splitNaturalLines(string(data)) {
+		line = strings.TrimLeft(line, " \t\f")
+		if line != "" && line[0] != '#' && line[0] != '!' && endsWithOddBackslashes(line) {
+			return true // 前面的行都没续，所以这一行一定是一条的开头
+		}
+	}
+	return false
 }
 
 func endsWithOddBackslashes(s string) bool {
@@ -109,6 +124,18 @@ func unescapeJava(s string) string {
 		case 'u':
 			if i+4 < len(s) {
 				if code, err := strconv.ParseUint(s[i+1:i+5], 16, 16); err == nil {
+					// 超出 BMP 的字（Emoji、扩展区汉字）存成两个 \uXXXX（UTF-16 代理对），服务端读出来是一个字，这里也合成一个。
+					// 原来一个一个写，Go 把单个代理写成替换字符：世界名带 Emoji 的服务器，MineDeck 改写过一次 server.properties
+					// （它也存成代理对）以后，备份、还原、换地图按世界名找到的就是另一个不存在的文件夹（2026-12-06 Carbon 复核 N4-2）
+					if i+10 < len(s) && s[i+5] == '\\' && s[i+6] == 'u' {
+						if lo, err := strconv.ParseUint(s[i+7:i+11], 16, 16); err == nil {
+							if r := utf16.DecodeRune(rune(code), rune(lo)); r != utf8.RuneError {
+								sb.WriteRune(r)
+								i += 10
+								continue
+							}
+						}
+					}
 					sb.WriteRune(rune(code))
 					i += 4
 					continue
@@ -136,26 +163,42 @@ func javaPropsOf(path string) map[string]string {
 // 在文件末尾再补一行（Java 认最后一行）。文件不存在时新建。
 func ForceProp(path, key, value string) error {
 	defer atomicfile.LockPath(path)() // 和 UpdateProps、别的 ForceProp 排队：这里也是读、改、写
-	p, err := LoadProps(path)
-	if err != nil {
-		return err
-	}
-	p.Set(key, value)
-	if err := p.Save(path); err != nil {
-		return err
-	}
-	if javaPropsOf(path)[key] == value {
-		return nil
-	}
 	b, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	s := string(b)
-	if s != "" && !strings.HasSuffix(s, "\n") {
-		s += "\n"
+	return writeFileAtomic(path, ForcePropData(b, key, value))
+}
+
+// ForcePropData 同 ForceProp，改的是一段还没落盘的内容（整合包转服务端包时要写进产物的 server.properties），返回改好的。
+// 改出来的没有续行：ParseProps 把续行并成了一条，写回时每条一行、行尾不留落单的反斜杠，补的这一行也不会被上一行接走。
+func ForcePropData(data []byte, key, value string) []byte {
+	p := ParseProps(data)
+	p.Set(key, value)
+	out := p.bytes()
+	if JavaProps(out)[key] == value {
+		return out
 	}
-	// 上一行要是以反斜杠结尾，会把补的这一行接成它的续行：先垫一个空行隔开
-	s += "\n" + key + "=" + escapeUnicode(value) + "\n"
-	return writeFileAtomic(path, []byte(s))
+	return append(out, key+"="+escapeUnicode(value)+"\n"...)
+}
+
+// ForceProps 把几项一起改成给的值（每项同 ForceProp）。改完按服务端的读法全部核一遍，对不上的再改一轮，几轮还对不上就报错。
+// 原来一项一项改会让别的项的读法跟着变（行尾的反斜杠把下一行接走，这一行改掉以后被接走的那行又露出来）；
+// 现在 ForceProp 按服务端的读法把续行整条换掉，碰不上了，这里的核对留着兜底。
+func ForceProps(path string, kvs [][2]string) error {
+	for round := 0; round < 3; round++ {
+		for _, kv := range kvs {
+			if err := ForceProp(path, kv[0], kv[1]); err != nil {
+				return err
+			}
+		}
+		got, ok := javaPropsOf(path), true
+		for _, kv := range kvs {
+			ok = ok && got[kv[0]] == kv[1]
+		}
+		if ok {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s 的写法有歧义，改不成要的值", filepath.Base(path))
 }

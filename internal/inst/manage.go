@@ -68,7 +68,7 @@ func (m *Manager) SetJava(name string, major int, path string) error {
 	if err := m.saveInstance(i); err != nil {
 		return err
 	}
-	return writeRunBat(i)
+	return writeRunScript(i)
 }
 
 // Restart 重启：先保存世界并停止（最多等 40 秒），停下来之后再启动。

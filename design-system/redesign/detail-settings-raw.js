@@ -29,10 +29,10 @@
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const setTip = (el, text) => { if (text) el.title = text; else el.removeAttribute("title"); delete el.dataset.tip; };
 
-  // ---- 程序的中文目录：读 props-catalog.js 原文（它写的是 window.PROPS_CATALOG = [...]，这里给它一个自己的 window，不往全局放） ----
+  // ---- 程序的中文目录：用程序的 props-catalog.js ----
   let CAT = null;
-  const CAT_READY = fetch("../../internal/web/ui/props-catalog.js").then(r => r.text())
-    .then(src => { const w = {}; new Function("window", src)(w); CAT = w.PROPS_CATALOG || []; })
+  const CAT_READY = import("../../internal/web/ui/next/js/lib/props-catalog.js")
+    .then(m => { CAT = m.PROPS_CATALOG; })
     .catch(e => { console.warn("没取到 props-catalog.js", e); CAT = []; });
   const ver = v => String(v).split(".").map(Number);
   const cmpVer = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };

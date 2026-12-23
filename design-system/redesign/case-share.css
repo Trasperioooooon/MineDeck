@@ -1,0 +1,53 @@
+/* 分享故障案例（说明在 case-share.js 开头）。弹窗外 26 / 8，行 44 高、圆角 10，键 36 高胶囊，同规范和 ai-connect.css。 */
+.csh-mask { position: fixed; left: 0; right: 0; top: 40px; bottom: 0; z-index: 900; display: grid; place-items: center; background: rgb(var(--shadow-rgb) / .32); backdrop-filter: blur(2px); }
+[data-theme="dark"] .csh-mask { background: rgb(0 0 0 / .56); }
+.csh-mask.enter { animation: csh-in .22s cubic-bezier(.2, .7, .2, 1) both; } .csh-mask.leave { animation: csh-out .14s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
+@keyframes csh-in { from { opacity: 0; } } @keyframes csh-out { to { opacity: 0; } }
+.csh [hidden] { display: none !important; }
+.csh { width: var(--w, 600px); max-width: calc(100vw - 32px); max-height: calc(100vh - 88px); padding: 8px; border-radius: 26px; background: var(--surface); box-shadow: var(--elev-3); display: flex; flex-direction: column; gap: 8px; }
+.csh-h { flex: none; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 12px; }
+.csh-h h3 { flex: 1; min-width: 0; margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.csh-h small { font-size: 12px; line-height: 20px; color: var(--muted); cursor: default; }
+.csh-ib { width: 28px; height: 28px; border: 0; padding: 0; border-radius: 4px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; flex: none; }
+.csh-ib:hover { background: var(--hover); color: var(--text); } .csh-ib.d:hover { color: var(--danger-text); } .csh-h .csh-ib { width: 36px; height: 36px; border-radius: 18px; }
+/* 一段一行；展开看这一段要发出去的原文 */
+.csh-w { position: relative; min-height: 0; display: flex; flex-direction: column; }
+.csh-l { min-height: 0; overflow-y: auto; scrollbar-width: none; border-radius: 18px; padding: 8px; background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); display: flex; flex-direction: column; gap: 2px; }
+.csh-l::-webkit-scrollbar { display: none; }
+.csh-r { flex: none; border-radius: 10px; }
+.csh-rh { height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 12px; border-radius: 10px; }
+.csh-rh:hover { background: var(--hover); }
+.csh-sw { width: 36px; height: 20px; border-radius: 10px; border: 0; padding: 0; flex: none; position: relative; background: var(--control-act); cursor: pointer; transition: background-color .2s; }
+.csh-sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; corner-shape: round; background: var(--muted); transition: transform .2s, background-color .2s; }
+.csh-sw[aria-checked="true"] { background: var(--accent-solid); } .csh-sw[aria-checked="true"]::after { transform: translateX(16px); background: var(--on-accent); }
+.csh-sw[aria-disabled="true"] { opacity: .45; cursor: default; }
+.csh-x { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 12px; border: 0; padding: 0; background: none; text-align: left; font: inherit; cursor: pointer; }
+.csh-x b { flex: none; width: 72px; font-size: 13px; font-weight: 500; }
+.csh-x span { flex: 1; min-width: 0; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.csh-x .ico { width: 14px; height: 14px; color: var(--muted); transition: transform .2s; } .csh-x[aria-expanded="true"] .ico { transform: rotate(90deg); }
+.csh-r.off .csh-x b, .csh-r.off .csh-x span { opacity: .45; }
+.csh-c { padding: 2px 8px 10px 60px; }
+.csh-c pre, .csh-c textarea { width: 100%; margin: 0; padding: 8px 12px; border-radius: 10px; }
+.csh-c pre { max-height: 184px; overflow: auto; scrollbar-width: none; background: var(--field); color: var(--muted); font: 11.5px/18px var(--mono); white-space: pre-wrap; word-break: break-word; }
+.csh-c pre.t { background: var(--term-bg); color: var(--term-fg); } .csh-c pre.t em { font-style: normal; color: var(--term-err); } .csh-c mark { background: color-mix(in srgb, var(--accent) 22%, transparent); color: inherit; border-radius: 4px; padding: 0 3px; }
+.csh-c textarea { display: block; min-height: 58px; resize: none; border: 1px solid var(--border); outline: 0; background: var(--field); color: var(--text); font: 13px/20px var(--font); }
+.csh-c textarea:focus { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.csh-f { flex: none; display: flex; align-items: center; gap: 8px; }
+.csh-f p { flex: 1; min-width: 0; margin: 0; padding-left: 12px; font-size: 12.5px; line-height: 20px; color: var(--muted); } .csh-f p em { font-style: normal; color: var(--danger-text); }
+.csh-b { height: 36px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--border); background: var(--control); color: var(--text); font: 500 13px/20px var(--font); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+.csh-b:hover { background: var(--control-hov); } .csh-b .ico { width: 15px; height: 15px; }
+.csh-b.p { background: var(--accent-solid); color: var(--on-accent); border-color: transparent; font-weight: 600; } .csh-b.p:hover { background: var(--accent-solid-hov); }
+/* 已提交 */
+.csh-ok { border-radius: 18px; padding: 28px 24px; background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.csh-ok .g { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--success-subtle); color: var(--success-text); } .csh-ok .g .ico { width: 20px; height: 20px; }
+.csh-ok h4 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; } .csh-ok p { margin: 0; font-size: 13px; line-height: 21px; color: var(--muted); }
+/* 故障记录 */
+.csh-i { flex: none; min-height: 52px; display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 12px; border-radius: 10px; } .csh-i:hover { background: var(--hover); }
+.csh-i .st { flex: none; width: 16px; display: grid; place-items: center; color: var(--success-text); } .csh-i .st.o { color: var(--warning-text); }
+.csh-i .m { flex: 1; min-width: 0; } .csh-i .m b { display: block; font-size: 13px; line-height: 20px; font-weight: 500; } .csh-i .m span { display: block; font-size: 12px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.csh-i time { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.csh-e { height: 120px; display: grid; place-items: center; font-size: 13px; color: var(--muted); }
+/* 助手对话里的一行；.n 是「记录了 MineDeck 的一处问题」：不是好消息也不是坏消息，用中性的底 */
+.csh-a.n { background: var(--surface-2); color: var(--text); } .csh-a.n > .ico { color: var(--muted); }
+.csh-a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 6px 6px 12px; border-radius: 12px; background: var(--success-subtle); color: var(--success-text); font-size: 13px; line-height: 20px; }
+.csh-a > .ico { flex: none; } .csh-a span { flex: 1; min-width: 0; } .csh-a .csh-b { height: 28px; border-radius: 14px; padding: 0 12px; font-size: 12.5px; }

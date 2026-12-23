@@ -11,7 +11,7 @@ type CoreKind string
 const (
 	KindGame   CoreKind = "game"   // 普通游戏服（eula + server.properties）
 	KindHybrid CoreKind = "hybrid" // Forge+Bukkit 混合服（流程同 game）
-	KindProxy  CoreKind = "proxy"  // 群组代理端（无 eula/server.properties，Java 版本固定）
+	KindProxy  CoreKind = "proxy"  // 群组代理端（无 eula/server.properties，Java 不按 MC 版本定，见 proxyjava.go）
 )
 
 type CoreInfo struct {
@@ -26,7 +26,7 @@ type CoreInfo struct {
 // （vanilla/fabric/forge/neoforge），否则走"下载 jar 即服务端"的通用流程。
 type coreImpl struct {
 	Info      CoreInfo
-	FixedJava int // KindProxy 使用的固定 Java major；0 = 按 MC 版本元数据
+	FixedJava int // KindProxy 起码用这个 Java major，版本要更高的照版本来（见 proxyjava.go）；0 = 按 MC 版本元数据
 	Versions  func(ctx context.Context, snapshots bool) ([]MCVersion, error)
 	Builds    func(ctx context.Context, mc string) ([]BuildInfo, error)
 	Artifact  func(ctx context.Context, mc, build string) (Artifact, error)
@@ -74,7 +74,7 @@ func KindOf(c Core) CoreKind {
 	return KindGame
 }
 
-// FixedJavaOf 返回代理类核心的固定 Java major（非代理类返回 0）。
+// FixedJavaOf 返回代理类核心登记的 Java major（非代理类返回 0）。某个版本该用哪个要问 ProxyJava，它可能更高。
 func FixedJavaOf(c Core) int {
 	if i, ok := registryIx[c]; ok {
 		return i.FixedJava
@@ -197,6 +197,13 @@ func init() {
 		Builds:    WaterfallBuilds,
 		Artifact:  WaterfallArtifact,
 	})
+	// ---- 其他（按原样启动，仅用于接管已有服务器或导入现成服务端，见 B3-16 / C5） ----
+	register(&coreImpl{
+		Info: CoreInfo{CoreOther, "其他（按原样启动）", "按原样", "只管理启停、内存与 Java，按原启动文件运行；插件和模组页不提供推荐与安装", KindGame},
+		Versions: func(ctx context.Context, snapshots bool) ([]MCVersion, error) {
+			return vanillaVersions(ctx, snapshots)
+		},
+	})
 }
 
 // wrapIDVersions 将 []string 版本列表适配为 []MCVersion。
@@ -211,10 +218,20 @@ func wrapIDVersions(fn func(ctx context.Context) ([]string, error)) func(context
 }
 
 func wrapIDs(ctx context.Context, ids []string) []MCVersion {
-	latest, _ := LatestRelease(ctx)
+	m, idx, err := getManifest(ctx)
+	latest := ""
+	if err == nil && m != nil {
+		latest = m.Latest.Release
+	}
 	out := make([]MCVersion, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, MCVersion{ID: id, Type: "release", Latest: id == latest})
+		order := 0
+		if idx != nil {
+			if pos, ok := idx[id]; ok {
+				order = pos + 1
+			}
+		}
+		out = append(out, MCVersion{ID: id, Type: "release", Latest: id == latest, Order: order})
 	}
 	return out
 }

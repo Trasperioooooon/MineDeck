@@ -1,0 +1,382 @@
+/* 服务器详情页 · 插件 / 模组标签（pages/inst/addons.js，复用 parts/mod-cart.css） */
+
+.ad-page {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ad-page > .mc-root {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 左栏视图切换：已安装模式隐藏 Modrinth 搜索/分类/卡片，添加模式隐藏已安装控件和列表 */
+.ad-mode-installed .mc-browse > .mc-head .mc-findin,
+.ad-mode-installed .mc-browse > .mc-chips-wrap,
+.ad-mode-installed .mc-browse > .mc-lwrap {
+  display: none;
+}
+.ad-mode-add .ad-head-acts,
+.ad-mode-add .ad-list-wrap {
+  display: none;
+}
+
+.ad-head-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+.ad-allup-slot {
+  display: inline-flex;
+  align-items: center;
+}
+.ad-chk-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  font-size: var(--fs-mini);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ad-chk-hint .ico {
+  width: 14px;
+  height: 14px;
+}
+.ad-allup-btn {
+  gap: var(--sp-4);
+  white-space: nowrap;
+}
+.ad-allup-btn .ico {
+  width: 14px;
+  height: 14px;
+}
+.ad-filter {
+  width: 184px;
+  flex: none;
+}
+
+.ad-list-wrap {
+  flex: 1;
+  min-height: 0;
+}
+.ad-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.ad-notice-slot,
+.ad-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  flex: none;
+}
+.ad-tile-slot {
+  display: inline-flex;
+  flex: none;
+}
+.ad-tags-slot {
+  display: contents;
+}
+
+/* 顶部提示条（整合包未装上 / Java 要求） */
+.ad-notice-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-10);
+  border-radius: var(--r-block);
+  background: var(--accent-subtle);
+  color: var(--text);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.ad-notice-row.is-warn {
+  background: var(--warning-subtle);
+}
+.ad-notice-row > span > .ico {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+.ad-notice-row.is-warn > span > .ico {
+  color: var(--warning-text);
+}
+.ad-notice-txt {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 已安装单行（44px 紧凑行） */
+.ad-row {
+  flex: none;
+  min-height: var(--h-nav);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  padding: var(--sp-6) var(--sp-10);
+  border-radius: var(--r-block);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-sizing: border-box;
+  transition: background-color var(--dur-hover) var(--ease-std), opacity var(--dur-state) var(--ease-std), border-color var(--dur-state) var(--ease-std);
+}
+.ad-row:hover {
+  background: var(--hover);
+}
+.ad-row.is-off .ad-tile,
+.ad-row.is-off .ad-info {
+  opacity: var(--op-dim);
+}
+.ad-row.is-just-up {
+  border-color: var(--success);
+  background: var(--success-subtle);
+}
+
+.ad-tile {
+  width: var(--h-pill);
+  height: var(--h-pill);
+  border-radius: var(--r-chip);
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-bold);
+  color: var(--on-mod-tile);
+  background: var(--mod-hue-0);
+}
+.ad-tile[data-hue="1"] { background: var(--mod-hue-1); }
+.ad-tile[data-hue="2"] { background: var(--mod-hue-2); }
+.ad-tile[data-hue="3"] { background: var(--mod-hue-3); }
+.ad-tile[data-hue="4"] { background: var(--mod-hue-4); }
+.ad-tile[data-hue="5"] { background: var(--mod-hue-5); }
+.ad-tile[data-hue="6"] { background: var(--mod-hue-6); }
+.ad-tile[data-hue="7"] { background: var(--mod-hue-7); }
+.ad-tile[data-hue="8"] { background: var(--mod-hue-8); }
+.ad-tile[data-hue="9"] { background: var(--mod-hue-9); }
+.ad-tile.is-img { background: transparent; }
+.ad-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ad-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.ad-name-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+.ad-name {
+  font-size: var(--fs-text);
+  line-height: var(--lh-tight);
+  font-weight: var(--fw-medium);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ad-sub-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  font-size: var(--fs-mini);
+  line-height: var(--lh-tight);
+  color: var(--faint);
+  min-width: 0;
+}
+.ad-file {
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ad-ver {
+  font-family: var(--mono);
+  flex: none;
+}
+
+.ad-tag {
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-tag);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  flex: none;
+}
+.ad-tag.is-muted { background: var(--surface-2); color: var(--muted); }
+.ad-tag.is-ok { background: var(--success-subtle); color: var(--success-text); }
+.ad-tag.is-warn { background: var(--warning-subtle); color: var(--warning-text); }
+.ad-tag.is-err { background: var(--danger-subtle); color: var(--danger-text); }
+.ad-tag.is-acc { background: var(--accent-subtle); color: var(--accent); }
+
+.ad-dep-chip {
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--warning-text);
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+  font-family: inherit;
+  font-size: var(--fs-tag);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.ad-dep-chip:hover {
+  background: var(--hover);
+}
+
+.ad-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex: none;
+}
+.ad-up-btn {
+  gap: var(--sp-4);
+}
+.ad-up-btn .ico {
+  width: 14px;
+  height: 14px;
+}
+
+/* A31 新建未装完提示块（右栏待装清单顶部） */
+.ad-draft-slot {
+  flex: none;
+}
+.ad-draft-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  padding: var(--sp-10);
+  border-radius: var(--r-block);
+  background: var(--warning-subtle);
+  border: 1px solid var(--border);
+}
+.ad-draft-top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-small);
+  font-weight: var(--fw-bold);
+  color: var(--warning-text);
+}
+.ad-draft-top .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+/* 有哪些全列出来（「一并安装」装的就是这些），多了在框里滚 */
+.ad-draft-sub {
+  font-size: var(--fs-mini);
+  line-height: var(--lh-small);
+  color: var(--muted);
+  max-height: calc(var(--lh-small) * 4);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.ad-draft-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+
+/* C5：other 核心单栏布局 */
+.ad-other-col {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10);
+  padding: var(--pad-col);
+  border-radius: var(--r-col);
+  background: var(--col);
+}
+.ad-other-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-height: var(--h-pill);
+  flex: none;
+}
+.ad-other-title {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+}
+.ad-other-tip {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  flex: none;
+}
+.ad-other-tip .ico {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+  flex: none;
+}
+
+.ad-empty,
+.ad-err-box {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-24);
+}
+
+.ad-page [hidden],
+.ad-notice-slot[hidden],
+.ad-row[hidden],
+.ad-empty[hidden],
+.ad-ver[hidden] {
+  display: none;
+}
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 整页自己滚：页面和已安装列表都不限高。顶部操作区跟着栏目头折行（两栏变一栏见 mod-cart.css），
+   过滤框独占一行。已安装的行开关和图标、名字占满第一行，操作键换到第二行靠右；提示条放不下就折行。
+   「打开文件夹」只有本机能用、手机上没有意义又占地方，窄屏里不画（做法文档第二节） */
+html[data-narrow] .ad-page { height: auto; }
+html[data-narrow] .ad-head-acts { flex: 1 1 100%; flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .ad-filter { flex: 1 1 100%; width: auto; }
+html[data-narrow] .ad-list-wrap { flex: none; }
+html[data-narrow] .ad-notice-row { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .ad-row { flex-wrap: wrap; row-gap: var(--sp-4); padding: var(--sp-8) var(--sp-10); }
+html[data-narrow] .ad-acts { flex: 1 1 100%; justify-content: flex-end; }
+/* 「缺前置」标签是个键，只有 20 高，手指按不到：窄屏里把按的范围往外扩一圈，样子不变 */
+html[data-narrow] .ad-dep-chip { position: relative; }
+html[data-narrow] .ad-dep-chip::before { content: ""; position: absolute; inset: -6px -4px; }
+/* 版本号可以很长（带游戏版本、加载器、构建号），没认出来的插件名字就是文件名：都折行显示全，不裁、不省略 */
+html[data-narrow] .ad-name { overflow-wrap: anywhere; white-space: normal; }
+html[data-narrow] .ad-sub-line { flex-wrap: wrap; row-gap: 0; }
+html[data-narrow] .ad-ver { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+html[data-narrow] .ad-tag,
+html[data-narrow] .ad-dep-chip { flex: 0 1 auto; min-width: 0; border-radius: var(--r-tip); overflow-wrap: anywhere; white-space: normal; text-align: left; }
+html[data-narrow] .ad-page .mc-cart > .mc-head > .k-btn-ico { display: none; }
+html[data-narrow] .ad-other-col { flex: none; }
+html[data-narrow] .ad-other-head { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .ad-other-head > .k-btn-ico { display: none; }

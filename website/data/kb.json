@@ -1,0 +1,51 @@
+{
+ "schema": "minedeck.kb/v1",
+ "updated": "",
+ "categories": [
+  {
+   "id": "deps",
+   "name": "缺少前置"
+  },
+  {
+   "id": "conflict",
+   "name": "模组冲突"
+  },
+  {
+   "id": "wrong-mod",
+   "name": "装错模组"
+  },
+  {
+   "id": "java",
+   "name": "Java 和启动参数"
+  },
+  {
+   "id": "memory",
+   "name": "内存"
+  },
+  {
+   "id": "hang",
+   "name": "卡死"
+  },
+  {
+   "id": "config",
+   "name": "配置文件"
+  },
+  {
+   "id": "core",
+   "name": "服务端核心"
+  },
+  {
+   "id": "crash",
+   "name": "未识别的崩溃"
+  },
+  {
+   "id": "app",
+   "name": "MineDeck 自身"
+  },
+  {
+   "id": "other",
+   "name": "其他"
+  }
+ ],
+ "entries": []
+}

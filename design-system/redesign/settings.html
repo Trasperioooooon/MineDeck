@@ -25,6 +25,9 @@ window.EXTRA_ICONS = {
   toolbox: '<path d="M5.5 4V2.8A.8.8 0 016.3 2h3.4a.8.8 0 01.8.8V4"/><rect x="2" y="4" width="12" height="9.5" rx="1.6"/><path d="M2 8h12M6.5 8v1.6h3V8"/>',
   winMin: '<path d="M4 8h8"/>', winMax: '<rect x="4" y="4" width="8" height="8" rx="1"/>', winClose: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
   minus: '<path d="M4 8h8"/>',
+  shield: '<path d="M8 2.2l5 1.8v3.7c0 2.9-2.1 5.2-5 6.1-2.9-.9-5-3.2-5-6.1V4z"/><path d="M5.9 8.1l1.5 1.5 2.8-3"/>',
+  kick: '<path d="M9.3 2.8H4.1a1.3 1.3 0 00-1.3 1.3v7.8a1.3 1.3 0 001.3 1.3h5.2"/><path d="M10.9 5.4L13.5 8l-2.6 2.6M13.3 8H6.6"/>',
+  lock: '<rect x="3.2" y="7" width="9.6" height="6.8" rx="1.5"/><path d="M5.2 7V5.2a2.8 2.8 0 015.6 0V7"/>',
 };
 </script>
 <script src="kit.js"></script>
@@ -36,7 +39,14 @@ window.EXTRA_ICONS = {
 <script src="settings-tunnels.js"></script><link rel="stylesheet" href="settings-tunnels.css">
 <script src="settings-remote.js"></script><link rel="stylesheet" href="settings-remote.css">
 <script src="settings-ai.js"></script><link rel="stylesheet" href="settings-ai.css">
+<script src="case-share.js"></script><link rel="stylesheet" href="case-share.css"><!-- 反馈问题（12-23） -->
 <script src="settings-about.js"></script><link rel="stylesheet" href="settings-about.css">
+<!-- 12-15「云服务器」草图：地址带 cloud=1 才多出这一类（见 settings-cloud.js 开头）；不带时这一页和原来一样 -->
+<script src="cloud-data.js"></script>
+<script src="settings-cloud.js"></script><link rel="stylesheet" href="settings-cloud.css">
+<!-- 12-22「AI」拆成三个子页的草图：地址带 ai2=1 才换成新的（见 settings-ai2.js 开头）；不带时这一页和原来一样 -->
+<script src="ai-connect.js"></script><link rel="stylesheet" href="ai-connect.css">
+<script src="settings-ai2.js"></script><link rel="stylesheet" href="settings-ai2.css">
 <style>
   body { background: var(--bg); overflow: hidden; }
   /* 标题栏：同首页、详情页 */
@@ -69,6 +79,13 @@ window.EXTRA_ICONS = {
   .snav button:hover { color: var(--text); }
   .snav button.on { color: var(--accent-text); }
   .snav button .ico { width: 16px; height: 16px; }
+  /* 子页：做法同详情页的标签（缩进列在分类下面，32 高，只展开选中的那一个） */
+  .snav .subs { display: flex; flex-direction: column; gap: 2px; }
+  .snav .subs button { height: 32px; padding-left: 40px; font-size: 12.5px; color: var(--faint); }
+  .snav .subs button.on { color: var(--text); font-weight: 600; }
+  .snav .subs button.on::before { content: ""; position: absolute; left: 22px; top: 13px; width: 6px; height: 6px; border-radius: 2px; background: var(--accent); }
+  .snav .subs .cnt { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; box-sizing: border-box; font-size: 11px; line-height: 18px; font-weight: 600; text-align: center;
+                     background: var(--warning-subtle); color: var(--warning-text); }
   /* 有新版本时「关于与其他」后面一个小点（程序的 nav-dot，挂在「更新与关于」上） */
   .snav button .dot { width: 6px; height: 6px; border-radius: 3px; background: var(--accent); margin-left: auto; }
 
@@ -125,6 +142,14 @@ const SECS = [ // 按重要程度排（11-28 作者定），见文件开头
   { id: "appearance", label: "外观", ic: "palette" },
   { id: "about", label: "关于与其他", ic: "info" },
 ];
+// 12-15「云服务器」草图：带 cloud=1 时排在「手机远程管理」后面（放不放、放哪要作者定，见 docs/计划/2026-12-15-云服务器连接-草图说明.md）
+if (QS.get("cloud") === "1") SECS.splice(SECS.findIndex(s => s.id === "remote") + 1, 0, { id: "cloud", label: "云服务器", ic: "cloud" });
+// 12-22「AI」草图：带 ai2=1 时「AI（可选）」分成三个子页，做法同详情页的标签
+const AI2 = QS.get("ai2") === "1";
+if (AI2) SECS.find(s => s.id === "ai").subs = [["svc", "服务商"], ["mcp", "外部 AI 工具"], ["pref", "用量与权限"]];
+const subsOf = id => SECS.find(s => s.id === id)?.subs || null;
+let sub = ["mcp", "pref"].includes(QS.get("sub")) ? QS.get("sub") : "svc";
+const viewKey = () => (subsOf(sec) ? sec + "/" + sub : sec);
 const SEC_ALIAS = { startup: "about", notify: "about" }; // 合并以前的两个分类：老地址落到「关于与其他」
 const secOf = id => (Object.hasOwn(SEC_ALIAS, id) ? SEC_ALIAS[id] : id);
 let sec = SECS.some(s => s.id === secOf(QS.get("sec"))) ? secOf(QS.get("sec")) : SECS[0].id;
@@ -172,10 +197,47 @@ function setAIOff(off) { CAP_AI.off = !!off; paintCapAI(); }
 // ---- 草图切换条 ----
 function skBar() {
   const link = (k, v, label, on, title) => { const q = new URLSearchParams(location.search); if (v === null) q.delete(k); else q.set(k, v); return `<a href="?${q}" class="${on ? "on" : ""}"${title ? ` title="${title}"` : ""}>${label}</a>`; };
+  const multi = (pairs, label, on, title) => { const q = new URLSearchParams(location.search); for (const [k, v] of Object.entries(pairs)) { if (v === null) q.delete(k); else q.set(k, v); } return `<a href="?${q}" class="${on ? "on" : ""}"${title ? ` title="${title}"` : ""}>${label}</a>`; };
+  const q0 = new URLSearchParams(location.search);
   const th = document.documentElement.dataset.theme;
+  const host = q0.get("host") === "linux" ? "linux" : "win";
+  const remote = q0.get("local") === "0";
+  let extra = "";
+  if (sec === "remote") {
+    const weak = q0.get("weak") === "1";
+    if (host === "linux") {
+      const mode = q0.get("mode") || (q0.get("lan") === "live" ? "lan" : "public");
+      const https = q0.get("https") === "1" || (mode === "public" && q0.get("https") !== "0");
+      const lp = q0.get("localport") === "1";
+      const proxy = q0.get("proxy") === "1";
+      const selfCert = q0.get("cert") === "self";
+      const keyerr = q0.get("keyerr") === "1";
+      extra = `<i></i><b>监听</b>`
+        + multi({ sec: "remote", host: "linux", mode: "local", lan: null, https: null }, "仅本机", mode === "local")
+        + multi({ sec: "remote", host: "linux", mode: "lan", lan: "live", https: "0" }, "局域网", mode === "lan" && !https)
+        + multi({ sec: "remote", host: "linux", mode: "public", lan: "live", https: "1" }, "公网 HTTPS", mode === "public" && https)
+        + `<i></i><b>状态</b>`
+        + link("weak", weak ? null : "1", "弱密码", weak)
+        + link("proxy", proxy ? null : "1", "反代", proxy)
+        + link("localport", lp ? null : "1", "回环分口", lp)
+        + (https && !lp ? link("cert", selfCert ? null : "self", "自签证书", selfCert) : "")
+        + link("keyerr", keyerr ? null : "1", "密钥异常", keyerr);
+    } else {
+      const lan = q0.get("lan") || "";
+      extra = `<i></i><b>远程</b>`
+        + multi({ sec: "remote", lan: null, weak: null, https: null }, "未设密码", !lan && !weak)
+        + multi({ sec: "remote", lan: "off", weak: null }, "已设未开", lan === "off")
+        + multi({ sec: "remote", lan: "restart", weak: null }, "待重启", lan === "restart")
+        + multi({ sec: "remote", lan: "live", weak: null }, "局域网", lan === "live" && !weak)
+        + multi({ sec: "remote", lan: "noip", weak: null }, "无 IP", lan === "noip")
+        + multi({ sec: "remote", lan: "live", weak: "1" }, "弱密码", weak);
+    }
+  }
   $("#sk").innerHTML = `<b>草图</b><b>主题</b>${link("theme", null, "深", th === "dark")}${link("theme", "light", "浅", th === "light")}<i></i>`
-    + `<b>更新</b>${link("update", null, "没有", !UPDATE)}${link("update", "1", "有新版本", UPDATE)}<i></i>`
-    + `<span title="分类在左边（同详情页）；各分类 11-27 夜里都画了第一稿（各在 settings-<分类>.js / .css；11-28 三个合成「关于与其他」，现在八个），要作者敲定的记在 docs/计划/2026-11-27-界面重构-待作者审.md">各分类第一稿</span>`;
+    + (sec === "ai" && AI2 ? "" : `<b>更新</b>${link("update", null, "没有", !UPDATE)}${link("update", "1", "有新版本", UPDATE)}<i></i>`
+    + `<b>平台</b>${link("host", null, "桌面", host !== "linux")}${link("host", "linux", "Linux 无界面", host === "linux")}<i></i>`
+    + `<b>身份</b>${link("local", null, "本机", !remote)}${link("local", "0", "远程", remote)}`)
+    + (sec === "ai" && AI2 ? AI2_SK(sub, link, q0).replace("<i></i>", "") : extra || `<i></i><span title="分类在左边（同详情页）；切到「手机远程管理」「关于与其他」可切换无界面模式与各连接安全状态">各分类草图</span>`);
 }
 
 // 各分类的内容在各自的文件里，登记在 window.SETTINGS_SECS[分类] = { html(ctx), mount(ctx) }。
@@ -183,11 +245,12 @@ function skBar() {
 window.SETTINGS_SECS = window.SETTINGS_SECS || {};
 const secCtx = () => ({ sec, QS, $, $$, esc, thinBar, KIT, servers: SERVERS, update: UPDATE, setTheme, setCapAI, setAIOff, goSec, go: href => GUARD.go(href) }); // go：用脚本跳到别的页时走它，有没保存的改动先问
 function content() {
-  const v = SETTINGS_SECS[sec];
+  const v = SETTINGS_SECS[viewKey()];
   return v ? v.html(secCtx()) : `<div class="empty"></div>`;
 }
-function mountSec() { SETTINGS_SECS[sec]?.mount?.(secCtx()); }
-const navItems = () => SECS.map(s => `<button data-sec="${s.id}" class="${s.id === sec ? "on" : ""}"><i data-ic="${s.ic}"></i>${s.label}${s.id === "about" && UPDATE ? `<span class="dot" title="有新版本"></span>` : ""}</button>`).join("");
+function mountSec() { SETTINGS_SECS[viewKey()]?.mount?.(secCtx()); }
+const navItems = () => SECS.map(s => `<button data-sec="${s.id}" class="${s.id === sec ? "on" : ""}"><i data-ic="${s.ic}"></i>${s.label}${s.id === "about" && UPDATE ? `<span class="dot" title="有新版本"></span>` : ""}</button>`
+  + (s.subs && s.id === sec ? `<div class="subs">${s.subs.map(([id, l]) => `<button data-sub="${id}" class="${id === sub ? "on" : ""}">${l}${id === "mcp" ? AI2_CNT() : ""}</button>`).join("")}</div>` : "")).join("");
 function placeNav(instant) {
   const hl = $("#snav .hl"), on = $("#snav > button.on"); if (!hl || !on) return;
   if (instant) hl.style.transition = "none";
@@ -201,17 +264,34 @@ function swapContent() {
   swapT = setTimeout(() => { cp.innerHTML = content(); KIT.hydrate(cp); mountSec(); [...cp.children].forEach(c => c.classList.add("fade-in")); }, 90);
 }
 // 换分类、刷新、点胶囊上的链接跳走之前，先问这一类有没有没保存的改动（kit.js 第 6 条；作者 11-28 定所有要点保存的页面都这样）
-const GUARD = KIT.guardPage(() => SETTINGS_SECS[sec]);
+const GUARD = KIT.guardPage(() => SETTINGS_SECS[viewKey()]);
 async function goSec(id) {
   id = secOf(id);
   if (id === sec || !SECS.some(s => s.id === id)) return;
-  if (!(await KIT.leave(SETTINGS_SECS[sec]))) return;
+  if (!(await KIT.leave(SETTINGS_SECS[viewKey()]))) return;
+  const redraw = subsOf(sec) || subsOf(id); // 有子页的分类要展开、收起：左栏重画，选中块从原来的位置滑过去
   sec = id;
   const q = new URLSearchParams(location.search); q.set("sec", sec); history.replaceState(null, "", "?" + q);
+  skBar();
+  if (redraw) {
+    const y = $("#snav .hl").style.transform;
+    $("#snav").innerHTML = `<span class="hl" style="transform:${y}"></span>${navItems()}`; KIT.hydrate($("#snav")); void $("#snav .hl").offsetWidth;
+  }
   $$("#snav > button").forEach(b => b.classList.toggle("on", b.dataset.sec === id)); placeNav();
   swapContent();
 }
-document.addEventListener("click", e => { const b = e.target.closest("#snav [data-sec]"); if (b) goSec(b.dataset.sec); });
+async function goSub(id) {
+  if (id === sub || !(await KIT.leave(SETTINGS_SECS[viewKey()]))) return;
+  sub = id;
+  const q = new URLSearchParams(location.search); q.set("sub", sub); history.replaceState(null, "", "?" + q);
+  skBar();
+  $$("#snav [data-sub]").forEach(b => b.classList.toggle("on", b.dataset.sub === id));
+  swapContent();
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("#snav [data-sec]"); if (b) goSec(b.dataset.sec);
+  const u = e.target.closest("#snav [data-sub]"); if (u) goSub(u.dataset.sub);
+});
 
 KIT_READY.then(() => {
   skBar();

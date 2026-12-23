@@ -3,6 +3,7 @@ package tunnel
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/procutil"
 )
 
@@ -218,7 +220,7 @@ func TestExtractZipFlatStaleCleanupStaysInFolder(t *testing.T) {
 	}
 }
 
-// frpcFake 假的 OpenFrp 接口和下载源。所有请求经 rewrite 指到它（地址里的主机名留着，方便看请求的是哪儿）。
+// frpcFake 假的 OpenFrp、樱花接口和下载源。所有请求经 rewrite 指到它（地址里的主机名留着，方便看请求的是哪儿）。
 type frpcFake struct {
 	mu      sync.Mutex
 	full    string            // 接口返回的 latest_full
@@ -227,15 +229,63 @@ type frpcFake struct {
 	redir   map[string]string // 路径 → 跳到哪儿（302）
 	hits    []string
 	srv     *httptest.Server
+	// queryHook 查版本的请求回之前先调它（不拿着 mu）：测试拿它让接口挂住、或者等几个请求到齐了再一起回
+	queryHook func(r *http.Request)
+	// 樱花的 /system/clients：frpc 的版本和各平台的下载信息（键是「系统_架构」）；auths 记下每次查询带的 Authorization（应一直是空的）
+	sakuraVer   string
+	sakuraArchs map[string]map[string]any
+	auths       []string
 }
 
+// sakuraQuery 樱花查客户端下载信息的路径（natfrpClientsAPI 的路径部分）。
+const sakuraQuery = "/v4/system/clients"
+
+// sakura 让樱花接口给这台设备（frpcPlat）发 ver 这一版，内容是 body：大小、MD5 照实算，下载地址在 nya.test 下。
+func (f *frpcFake) sakura(ver string, body []byte) string {
+	path := "/natfrp/client/frpc/" + ver + "/" + frpcPlat.installName()
+	sum := md5.Sum(body)
+	f.set(func(f *frpcFake) {
+		f.sakuraVer = ver
+		f.sakuraArchs = map[string]map[string]any{frpcPlat.key(): {"title": "测试", "url": "https://nya.test" + path,
+			"hash": hex.EncodeToString(sum[:]), "size": len(body)}}
+		f.files[path] = body
+	})
+	return path
+}
+
+// newFrpcFake 起假服务器，把 runtimes、cache 指到临时文件夹。
+// 已经放着的 frpc 问版本（openfrpReadVersion）一律报接口眼下的 latest_full：用例里的假 exe 不能运行，
+// 没有版本记录的会被当成旧的去换；测问版本、换版本的用例自己再换掉它。
 func newFrpcFake(t *testing.T) *frpcFake {
 	t.Helper()
+	resetFrpcMemo(t)
 	f := &frpcFake{full: "OF_t1", sources: []string{"https://frpc.test/client"}, files: map[string][]byte{}, redir: map[string]string{}}
+	oldRead := openfrpReadVersion
+	openfrpReadVersion = func(string) (string, error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.full, nil
+	}
+	t.Cleanup(func() { openfrpReadVersion = oldRead })
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		hook := f.queryHook
+		f.mu.Unlock()
+		if hook != nil && (r.URL.Path == "/commonQuery/get" || r.URL.Path == sakuraQuery) {
+			hook(r)
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.hits = append(f.hits, r.Host+r.URL.Path)
+		if r.URL.Path == sakuraQuery {
+			f.auths = append(f.auths, r.Header.Get("Authorization"))
+			b, _ := json.Marshal(map[string]any{
+				"windows": map[string]any{"ver": "3.2.0.2", "time": 1, "archs": map[string]any{}}, // 别的分类：不该被拿来当 frpc
+				"frpc":    map[string]any{"ver": f.sakuraVer, "time": 1, "archs": f.sakuraArchs},
+			})
+			_, _ = w.Write(b)
+			return
+		}
 		if r.URL.Path == "/commonQuery/get" {
 			src := make([]map[string]string, 0, len(f.sources))
 			for _, s := range f.sources {
@@ -309,7 +359,7 @@ func TestOpenfrpBadZipIsDroppedAndRedownloaded(t *testing.T) {
 	f := newFrpcFake(t)
 	exe := string(fakeFrpcExe()) + "一号" // 解压后要过结构检查（inspectExe），随手写的几个字会被当成坏的
 	good := openfrpZip(t, exe)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.files[zipURL] = breakEntry(t, good, frpPad) })
 	if _, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err == nil || !errors.Is(err, zip.ErrChecksum) {
 		t.Fatalf("坏 zip 应解压失败：%v", err)
@@ -318,7 +368,7 @@ func TestOpenfrpBadZipIsDroppedAndRedownloaded(t *testing.T) {
 	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
 		t.Fatalf("解压失败后 frpc 文件夹里不该留东西：%v", ents)
 	}
-	if _, err := os.Stat(filepath.Join(app.CacheDir, "frpc", "openfrp-frpc-OF_t1.zip")); !os.IsNotExist(err) {
+	if _, err := os.Stat(openfrpZipCache("OF_t1")); !os.IsNotExist(err) {
 		t.Fatalf("解压失败的 zip 应删掉，不然下次照样复用：%v", err)
 	}
 
@@ -336,10 +386,10 @@ func TestOpenfrpBadZipIsDroppedAndRedownloaded(t *testing.T) {
 // 再从这个 zip 解压出同样坏的一份，一直循环。现在解压出来的坏了，连同缓存的 zip 一起删掉，重新下载一次，下好的照常用（A56）。
 func TestOpenfrpCachedZipWithBrokenExeIsRedownloaded(t *testing.T) {
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	good := string(fakeFrpcExe()) + "重新下的"
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, good) })
-	writeFile(t, filepath.Join(app.CacheDir, "frpc", "openfrp-frpc-OF_t1.zip"), openfrpZip(t, string(fakeFrpcExe()[:700])))
+	writeFile(t, openfrpZipCache("OF_t1"), openfrpZip(t, string(fakeFrpcExe()[:700])))
 	dir := frpcDir("openfrp")
 	exe := filepath.Join(dir, "frpc_windows_amd64.exe")
 	writeFile(t, exe, fakeFrpcExe()[:700]) // 上次从那个 zip 解压出来的
@@ -360,12 +410,12 @@ func TestOpenfrpCachedZipWithBrokenExeIsRedownloaded(t *testing.T) {
 // 坏的 frpc 和缓存的 zip 都不留，下次启动不会拿它们再来一遍（A56）。
 func TestOpenfrpBrokenExeInDownloadStopsAfterOneRetry(t *testing.T) {
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, "<html>下载站的报错页</html>") })
 	got, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole())
 	dir := frpcDir("openfrp")
 	if got != "" || err == nil || !strings.Contains(err.Error(), "下载到的 frpc 是坏的：frpc_windows_amd64.exe") ||
-		!strings.Contains(err.Error(), "手动从 OpenFrp 下载") || !strings.HasSuffix(err.Error(), dir+" 文件夹后重试") {
+		!strings.HasSuffix(err.Error(), openfrpManual(dir)) || !strings.HasSuffix(err.Error(), dir+" 文件夹") {
 		t.Fatalf("第二次还是坏的应停下报错：%q %v", got, err)
 	}
 	if n := f.hitCount(zipURL); n != 2 {
@@ -374,7 +424,7 @@ func TestOpenfrpBrokenExeInDownloadStopsAfterOneRetry(t *testing.T) {
 	if exe := findExe(dir); exe != "" {
 		t.Fatalf("坏的 frpc 不该留下：%s", exe)
 	}
-	if _, err := os.Stat(filepath.Join(app.CacheDir, "frpc", "openfrp-frpc-OF_t1.zip")); !os.IsNotExist(err) {
+	if _, err := os.Stat(openfrpZipCache("OF_t1")); !os.IsNotExist(err) {
 		t.Fatalf("缓存的 zip 应删掉：%v", err)
 	}
 }
@@ -383,7 +433,7 @@ func TestOpenfrpBrokenExeInDownloadStopsAfterOneRetry(t *testing.T) {
 func TestOpenfrpNewVersionDoesNotReuseOldZip(t *testing.T) {
 	f := newFrpcFake(t)
 	f.set(func(f *frpcFake) {
-		f.files["/client/OF_t1/"+openfrpFrpcZip] = openfrpZip(t, string(fakeFrpcExe())+"旧版")
+		f.files["/client/OF_t1/"+openfrpArchive()] = openfrpZip(t, string(fakeFrpcExe())+"旧版")
 	})
 	if _, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil {
 		t.Fatal(err)
@@ -393,14 +443,14 @@ func TestOpenfrpNewVersionDoesNotReuseOldZip(t *testing.T) {
 	}
 	f.set(func(f *frpcFake) {
 		f.full = "OF_t2"
-		f.files["/client/OF_t2/"+openfrpFrpcZip] = openfrpZip(t, string(fakeFrpcExe())+"新版")
+		f.files["/client/OF_t2/"+openfrpArchive()] = openfrpZip(t, string(fakeFrpcExe())+"新版")
 	})
 	got, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole())
 	if err != nil || readFile(t, got) != string(fakeFrpcExe())+"新版" {
 		t.Fatalf("换了版本应下新的：%v", err)
 	}
-	for _, n := range []string{"openfrp-frpc-OF_t1.zip", "openfrp-frpc-OF_t2.zip"} {
-		if _, err := os.Stat(filepath.Join(app.CacheDir, "frpc", n)); err != nil {
+	for _, n := range []string{openfrpZipCache("OF_t1"), openfrpZipCache("OF_t2")} {
+		if _, err := os.Stat(n); err != nil {
 			t.Errorf("缓存里应有 %s：%v", n, err)
 		}
 	}
@@ -420,7 +470,7 @@ func TestOpenfrpFrpcURLsOnlyHTTPS(t *testing.T) {
 		return m
 	}
 	got, err := openfrpFrpcURLs(meta("OF_1", "http://plain.test/client", "https://ok.test/client", "ftp://x.test/c", "https:///nohost"))
-	if err != nil || !slices.Equal(got, []string{"https://ok.test/client/OF_1/" + openfrpFrpcZip}) {
+	if err != nil || !slices.Equal(got, []string{"https://ok.test/client/OF_1/" + openfrpArchive()}) {
 		t.Fatalf("只该留 https 的：%v %v", got, err)
 	}
 	if _, err := openfrpFrpcURLs(meta("OF_1", "http://plain.test/client", "HTTP://b.test/c")); err == nil || !strings.Contains(err.Error(), "不是 https") {
@@ -438,8 +488,9 @@ func TestOpenfrpFrpcURLsOnlyHTTPS(t *testing.T) {
 
 // 下 frpc 时被跳转到 http 的地址：不跟，下载失败，那个地址一次都没请求；跳到 https 的照常跟。
 func TestOpenfrpRefusesRedirectToHTTP(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.redir[zipURL] = "http://evil.test/frpc.zip" })
 	_, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole())
 	if err == nil || !strings.Contains(err.Error(), "重定向到不允许的地址") {
@@ -469,9 +520,7 @@ func TestCustomFrpcExtractFailureLeavesNothing(t *testing.T) {
 		frpEntry{"frp_x/pad", frpPad})
 	bad := breakEntry(t, good, frpsBody)
 	sum := sha256.Sum256(bad)
-	old := frpSHA256
-	t.Cleanup(func() { frpSHA256 = old })
-	frpSHA256 = hex.EncodeToString(sum[:])
+	useFrpSHA256(t, hex.EncodeToString(sum[:]))
 	file := "/fatedier/frp/releases/download/v" + frpVersion + "/frp_" + frpVersion + "_windows_amd64.zip"
 	f.set(func(f *frpcFake) {
 		f.files[file] = bad

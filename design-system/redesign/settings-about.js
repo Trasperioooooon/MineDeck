@@ -47,6 +47,9 @@
 // 草图专用：外壳的 &update=1 是启动时查到新版本；&up=downloading 一打开就在下载，&up=ready 一打开就是下载好了等重启；
 // &fail=1 让「开机自动启动」打开时写注册表失败（看拦下来的样子）；&from=lan 看从局域网打开时的 Webhook（地址是 https://example.com/***，点进框全选，悬停多一句）。
 // 外链在草图里不跳转（悬停看地址），两份许可原文能打开。没画的：Webhook 读取失败。
+// 12-09 作者定（#47 自动开服）：开关名改成「开机自动启动 MineDeck」，悬停里写清它只启动 MineDeck、不启动服务器，指路到详情页「定时任务」的
+//   「随 MineDeck 启动」，最后一段列出眼下开着这一项的服务器（程序从服务器列表的 autoStart 取；一个值只在详情页那一处改，这里只在悬停里说）。
+//   草图里列的是详情页草图那台开着的「生存服 · 朋友」；&autosrv=0 看一台都没有时的说法。
 (() => {
   window.SETTINGS_SECS = window.SETTINGS_SECS || {};
   const EASE_IN = "cubic-bezier(.4, 0, 1, 1)", EASE_OUT = "cubic-bezier(.2, .7, .2, 1)", SLIDE = "cubic-bezier(.3, .7, .2, 1)";
@@ -81,10 +84,14 @@
     { k: "tray", label: "关闭窗口时最小化到托盘（不退出）",
       tip: "开启后，点击关闭按钮将最小化至系统托盘，程序与服务器继续运行；点击托盘图标可恢复窗口（首次最小化时将发送一次系统通知）。"
         + "如需退出，可右键托盘图标，或在本页底部点击「退出 MineDeck」。关闭后，点击关闭按钮将停止服务器并退出程序（有运行中的服务器时会先确认）。" },
-    { k: "auto", label: "开机自动启动",
-      tip: "登录 Windows 后自动在系统托盘静默启动，无需管理员权限（若移动过程序文件夹，需重新切换此开关以更新启动路径）。" },
+    { k: "auto", label: "开机自动启动 MineDeck",
+      tip: "登录 Windows 后在系统托盘中静默启动 MineDeck，无需管理员权限（若移动过程序文件夹，需重新切换此开关以更新启动路径）。"
+        + "此项不会启动服务器；需要随 MineDeck 启动的服务器，请在其详情页「定时任务」中开启「随 MineDeck 启动」。" },
   ];
-  const swHTML = r => `<button type="button" class="sab-swr${r.sep ? " sep" : ""}${W[r.k] ? " on" : ""}" data-sab="sw" data-k="${r.k}" role="switch" aria-checked="${W[r.k]}" title="${esc(r.tip)}">`
+  // 「开机自动启动 MineDeck」悬停的最后一段：眼下随 MineDeck 启动的服务器（草图：&autosrv=0 一台都没有）
+  const autoList = () => C?.QS.get("autosrv") === "0" ? "当前没有服务器随 MineDeck 启动" : "当前随 MineDeck 启动：生存服 · 朋友";
+  const swTip = r => r.k === "auto" ? `${r.tip}\n${autoList()}` : r.tip;
+  const swHTML = r => `<button type="button" class="sab-swr${r.sep ? " sep" : ""}${W[r.k] ? " on" : ""}" data-sab="sw" data-k="${r.k}" role="switch" aria-checked="${W[r.k]}" title="${esc(swTip(r))}">`
     + `<span class="sab-sw"></span><span class="sab-sl">${esc(r.label)}</span><span class="sab-sm"></span></button>`;
   const paintSw = el => { const on = W[el.dataset.k]; el.classList.toggle("on", on); el.setAttribute("aria-checked", on); };
   function toggleSw(el) {
@@ -229,10 +236,52 @@
   }
 
   // ---- 确认框用共用的 KIT.confirm（规范第九节，11-28 换掉了这页自己那一套）；整窗口一层（同共用件页的整页状态）挂在 body 上 ----
+  const isHeadless = () => C?.QS?.get("host") === "linux";
+  const isRemote = () => C?.QS?.get("local") === "0";
   const ask = async ({ ic, title, body, ok, onOk }) => {
     const k = await C.KIT.confirm({ ic, tone: "dgr", title, body, btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: ok, tone: "dgr" }] });
     if (k === "ok") onOk();
   };
+  // 远程（无界面）关闭后台服务时，确认框里需要填写当前访问密码（与 PR #43 about.js formDialog 对齐）
+  function askQuitPassword({ title, body, ok, onOk }) {
+    const mk = Object.assign(document.createElement("div"), { className: "kit-mask enter" });
+    mk.innerHTML = `<div class="kit-md" role="dialog" aria-modal="true" style="--w:420px"><div class="kit-mc">`
+      + `<div class="kit-mh"><span class="kit-mi dgr"><i data-ic="power"></i></span><h3>${title}</h3></div>`
+      + `<div class="kit-mb">${body}</div>`
+      + `<div class="sab-qfld"><div class="sab-qlb"><span>当前访问密码</span><span class="sab-qmsg"></span></div>`
+      + `<label class="sab-qin"><input type="password" autocomplete="current-password" spellcheck="false" placeholder="输入当前访问密码以确认" aria-label="当前访问密码"></label></div>`
+      + `</div><div class="kit-ma"><button type="button" class="kit-b fk" data-k="cancel">取消</button>`
+      + `<button type="button" class="kit-b dgr" data-k="ok" aria-disabled="true" title="请输入当前访问密码">${ok}</button></div></div>`;
+    document.body.appendChild(mk); C.KIT.hydrate(mk);
+    const prev = document.activeElement, inp = mk.querySelector("input"), box = mk.querySelector(".sab-qin");
+    const msg = mk.querySelector(".sab-qmsg"), okBtn = mk.querySelector('[data-k="ok"]');
+    const end = pass => {
+      if (mk.classList.contains("leave")) return;
+      mk.classList.remove("enter"); mk.classList.add("leave"); setTimeout(() => mk.remove(), 140);
+      prev?.focus?.({ preventScroll: true }); if (pass) onOk();
+    };
+    const submit = () => {
+      if (!inp.value) {
+        box.classList.add("bad"); msg.textContent = "请输入当前访问密码";
+        box.animate([{ transform: "none" }, { transform: "translateX(-6px)" }, { transform: "translateX(5px)" }, { transform: "translateX(-3px)" }, { transform: "none" }],
+          { duration: 360, easing: "cubic-bezier(.3, .7, .2, 1)" });
+        inp.focus(); return;
+      }
+      end(true);
+    };
+    inp.addEventListener("input", () => {
+      box.classList.remove("bad"); msg.textContent = "";
+      if (inp.value) { okBtn.removeAttribute("aria-disabled"); okBtn.removeAttribute("title"); }
+      else { okBtn.setAttribute("aria-disabled", "true"); okBtn.title = "请输入当前访问密码"; }
+    });
+    inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); submit(); } });
+    mk.addEventListener("click", e => {
+      if (e.target.closest('[data-k="cancel"]') || e.target === mk) end(false);
+      else if (e.target.closest('[data-k="ok"]')) submit();
+    });
+    mk.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); end(false); } });
+    setTimeout(() => inp.focus(), 20);
+  }
   // 草图里装作等了一会儿就回来（真程序这时已经退出或重启了）
   function cover(t1, t2, spin, then) {
     const ov = Object.assign(document.createElement("div"), { className: "sab-ov enter" });
@@ -250,8 +299,28 @@
     ask({ ic: "arrowUp", title: "停止服务器并更新？", ok: "停止服务器并更新", onOk: go,
       body: `更新前需先停止正在运行的 ${run.length} 台服务器：${run.map(s => `<b>${esc(s.name)}</b>`).join("、")}。将先保存存档，随后重启 MineDeck 并更新至 v${NEW}。` });
   }
-  const quit = () => ask({ ic: "power", title: "退出 MineDeck？", ok: "退出", body: "将先保存存档并停止正在运行的服务器，随后退出程序。",
-    onOk: () => cover("正在停止服务器并退出", "可以关闭此页面", false) });
+  function quit() {
+    if (isHeadless() && isRemote()) {
+      askQuitPassword({
+        title: "退出 MineDeck？",
+        ok: "退出",
+        body: "将先保存存档并停止正在运行的服务器，随后退出后台服务。停止后需通过服务器命令行或主机管理台重新启动，请输入当前访问密码以确认。",
+        onOk: () => cover("正在停止服务器并退出", "可以关闭此页面", false),
+      });
+      return;
+    }
+    ask({
+      ic: "power",
+      title: "退出 MineDeck？",
+      ok: "退出",
+      body: isHeadless()
+        ? "将先保存存档并停止正在运行的服务器，随后退出后台服务。停止后需通过服务器命令行或主机管理台重新启动。"
+        : isRemote()
+          ? "将先保存存档并停止正在运行的服务器，随后退出程序。停止后需回到运行 MineDeck 的电脑前重新打开程序。"
+          : "将先保存存档并停止正在运行的服务器，随后退出程序。",
+      onOk: () => cover("正在停止服务器并退出", "可以关闭此页面", false),
+    });
+  }
 
   // ---- 画 ----
   const segHTML = () => `<div class="sab-seg" role="radiogroup" aria-label="更新渠道"><i class="sab-sgl"></i>${["auto", "stable", "latest"].map(v => {
@@ -262,19 +331,22 @@
   const item = (body, link) => `<div class="sab-it"><p>${body}</p>${link ? `<button type="button" class="sab-lk" title="${link}" aria-label="打开 ${link}"><i data-ic="share"></i></button>` : ""}</div>`;
   function html(ctx) {
     C = ctx; seed(ctx);
+    const hl = isHeadless();
+    const tag = hl ? "无界面服务端 · Minecraft 开服工具" : "Windows 本地 Minecraft 开服工具";
+    const quitTip = hl ? "先保存存档并停止正在运行的服务器，随后退出后台服务" : "先保存存档并停止正在运行的服务器，随后退出程序";
     return `<div class="sab">`
       + `<section class="sab-col sab-main" aria-label="更新与其他">`
-      + `<div class="sab-brand"><img src="../../internal/web/ui/img/logo-48.png" alt=""><div><div class="sab-name">MineDeck</div><div class="sab-tag">Windows 本地 Minecraft 开服工具</div></div></div>`
-      // 三页合成一页以后照原来的三块分开（作者 11-29：合并了也要适当区分）：每块一个小标题，块和块之间一道细线
+      + `<div class="sab-brand"><img src="../../internal/web/ui/img/logo-48.png" alt=""><div><div class="sab-name">MineDeck</div><div class="sab-tag">${tag}</div></div></div>`
+      // 三页合成一页以后照原来的三块分开（作者 11-29：合并了也要适当区分）：每块一个小标题，块和块之间一道细线；无界面版隐藏「启动与托盘」
       + `<div class="sab-grp" role="group" aria-label="版本与更新"><div class="sab-gt">版本与更新</div>`
       + `<div class="sab-up"><div class="sab-txt"><b class="sab-v">v${A.ver}</b><div class="sab-s"></div></div><div class="sab-act"></div><span class="sab-bar"><i></i></span></div>`
       + `<div class="sab-f"><div class="sab-lb"><span class="sab-cht" title="${esc(chTip())}">更新渠道</span></div>${segHTML()}</div>`
       + `<div class="sab-sws">${SWS.slice(0, 1).map(swHTML).join("")}</div></div><i class="sab-hr"></i>`
-      + `<div class="sab-grp" role="group" aria-label="启动与托盘"><div class="sab-gt">启动与托盘</div><div class="sab-sws">${SWS.slice(1).map(swHTML).join("")}</div></div><i class="sab-hr"></i>`
+      + (hl ? "" : `<div class="sab-grp" role="group" aria-label="启动与托盘"><div class="sab-gt">启动与托盘</div><div class="sab-sws">${SWS.slice(1).map(swHTML).join("")}</div></div><i class="sab-hr"></i>`)
       + `<div class="sab-grp" role="group" aria-label="通知与集成"><div class="sab-gt">通知与集成</div>${hookHTML()}</div>`
-      + `<button type="button" class="sab-btn dgr sab-quit" data-sab="quit" title="先保存存档并停止正在运行的服务器，随后退出程序"><i data-ic="power"></i>退出 MineDeck</button>`
+      + `<button type="button" class="sab-btn dgr sab-quit" data-sab="quit" title="${quitTip}"><i data-ic="power"></i>退出 MineDeck</button>`
       + `</section>`
-      + `<section class="sab-col sab-ab" aria-label="关于"><div class="sab-gt">关于</div><div class="sab-lw"><div class="list">`
+      + `<section class="sab-col sab-ab" aria-label="关于"><div class="sab-gt sab-gtf">关于<button type="button" class="sab-btn" onclick="CASE.report(true)"><i data-ic="pencil"></i>反馈问题</button></div><div class="sab-lw"><div class="list">`
       + item("内网穿透基于 <b>OpenFrp OPENAPI</b> 接入", "https://www.openfrp.net")
       + item(`界面字体：Geist、Geist Mono（© The Geist Project Authors）与 Noto Sans SC（© Adobe），均为 SIL Open Font License 1.1，子集随程序内嵌，许可原文见 `
         + `<a class="sab-tx" href="../../internal/web/ui/fonts/OFL-Geist.txt" target="_blank">OFL-Geist.txt</a>、<a class="sab-tx" href="../../internal/web/ui/fonts/OFL-NotoSansSC.txt" target="_blank">OFL-NotoSansSC.txt</a>。`)
@@ -298,7 +370,9 @@
     placeSeg(box, true);
     A.ch = v === "auto" ? "" : v;
     setTip(root().querySelector(".sab-cht"), chTip());
-    if (A.st === "latest" || A.st === "found") { A.st = "idle"; paintUp(); } // 同程序：换了渠道，上一次查出来的结果不再作数；在下载的、下载好的不动
+    // 同程序：换了渠道，上一次查出来的结果、在下载的、下载好的都作废，按新渠道重新查（12-03 作者定，免得切回正式版以后还装上测试版）
+    if (A.st === "downloading") clearInterval(A.timer);
+    if (["latest", "found", "downloading", "ready"].includes(A.st)) { A.st = "idle"; paintUp(); }
   }
   function mount(ctx) {
     C = ctx; const r = root(); if (!r) return;

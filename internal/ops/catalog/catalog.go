@@ -14,10 +14,14 @@ import (
 
 	"minedeck/internal/ai"
 	"minedeck/internal/app"
+	"minedeck/internal/cases"
 	"minedeck/internal/chatai"
+	"minedeck/internal/cloudconn"
 	"minedeck/internal/companion"
 	"minedeck/internal/dl"
+	"minedeck/internal/frpacct"
 	"minedeck/internal/inst"
+	"minedeck/internal/mcdr"
 	"minedeck/internal/modcart"
 	"minedeck/internal/musicshare"
 	"minedeck/internal/ops"
@@ -34,9 +38,6 @@ type Env struct {
 	Port     int         // 实际监听端口
 	Shutdown func()      // 退出程序（「退出 MineDeck」和自动更新用）
 
-	// Accounts 穿透平台账户（OpenFrp / Sakura）；nil 时不登记账户相关操作。
-	Accounts *tunnel.Accounts
-
 	// Music 音乐共享（第五阶段）；nil 时按程序目录建一个（Mgr、Tun 都有时）
 	Music *musicshare.Service
 
@@ -51,28 +52,47 @@ type Env struct {
 	// ModCart 自选模组的购物车；nil 时按程序目录建一个（存在 <程序目录>/data/modcart/，用真的 Modrinth）。测试换成假的 Modrinth。
 	ModCart *modcart.Service
 
+	// Cases 故障案例；nil 时建一个（有 Mgr 时）
+	Cases *cases.Service
 	// World 地图导入；nil 时建一个（有 Mgr 时），建好就先处理上次没走完的换地图记录（见 worldimport.RecoverAll）。
 	World *worldimport.Service
 
 	// Toolbox 工具箱（离线皮肤包、导出 Modrinth 整合包）；nil 时按程序目录自动建一个。
 	Toolbox *toolbox.Service
+
+	// Accounts 穿透平台账户（OpenFrp、樱花穿透）；nil 时建一个（见 NewAccounts）。main 自己建好传进来，退出时调 Close。
+	Accounts *frpacct.Service
+
+	// CloudFrameOK 在每次打开云服务器框时检查宿主来源过滤。未提供时禁止打开。
+	CloudFrameOK func() bool
+	Cloud        *cloudconn.Manager
 }
 
-// NewAI 按程序目录建 AI 接入层：设置、价格缓存和用量放在 <程序目录>/data/ai/，Key 用 DPAPI 加密存进
-// secrets.json（键名 ai.key），价格数据经 GitHub 加速镜像下载。只读设置，不联网。
+// InitCloud 由 main 在创建注册表前调用，以便退出时关闭同一个管理器。
+func (env *Env) InitCloud() {
+	if env.Cloud == nil {
+		env.Cloud = cloudconn.New(cloudconn.Options{Port: env.Port, FrameOK: env.CloudFrameOK})
+	}
+}
+
+// NewAI 按程序目录建 AI 接入层：设置、价格缓存和用量放在 <程序目录>/data/ai/，各家 Key 分别加密存进
+// secrets.json，价格数据经 GitHub 加速镜像下载。只读设置，不联网。
 func NewAI() *ai.Service {
 	return ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), Mirrors: dl.GHMirrors})
 }
 
 type cat struct {
 	Env
-	reg *ops.Registry
+	reg       *ops.Registry
+	mcdrCache *mcdr.Cache
 }
 
 // New 建好注册表并登记全部操作；操作记录写在 <程序目录>/logs/ops/。
 // 定时任务和崩溃自动重启也经 inst 的回调各记一条（来源 schedule），隧道跟随实例自动启停经 tunnel 的回调记。
 func New(env Env) *ops.Registry {
-	reg := ops.NewRegistry(ops.NewLog(filepath.Join(app.Base, "logs", "ops")))
+	opLog := ops.NewLog(filepath.Join(app.Base, "logs", "ops"))
+	opLog.Skip = func() bool { return !app.StorageReady() }
+	reg := ops.NewRegistry(opLog)
 	if env.AI == nil {
 		env.AI = NewAI()
 	}
@@ -95,9 +115,16 @@ func New(env Env) *ops.Registry {
 			}
 		})
 	}
-	if env.Mgr != nil { // 开服前：音乐共享写好桥接模组的配置和 voice_host，AI 伙伴补好伙伴模组的端口和令牌
+	if env.Cases == nil && env.Mgr != nil {
+		env.Cases = NewCases(env.Mgr, env.Tun, NewRedactor(env.Token, env.AI))
+	}
+	if env.Mgr != nil { // 开服前：故障案例比对停服期间改过的配置，音乐共享写好桥接模组的配置和 voice_host，AI 伙伴补好伙伴模组的端口和令牌
 		music, comp := env.Music, env.Companion
+		cs := env.Cases
 		env.Mgr.SetStartHook(func(name string) {
+			if cs != nil {
+				cs.BeforeStart(name)
+			}
 			if music != nil {
 				music.BeforeStart(name)
 			}
@@ -124,7 +151,11 @@ func New(env Env) *ops.Registry {
 	if env.Toolbox == nil {
 		env.Toolbox = toolbox.New(toolbox.Options{Mgr: env.Mgr, Cart: env.ModCart})
 	}
-	c := &cat{Env: env, reg: reg}
+	if env.Accounts == nil {
+		env.Accounts = NewAccounts(env.Tun, env.Port)
+	}
+	env.InitCloud()
+	c := &cat{Env: env, reg: reg, mcdrCache: mcdr.NewCache()}
 	c.appOps()
 	c.instanceOps()
 	c.transferOps() // 实例交接包（.mdpack）
@@ -134,19 +165,29 @@ func New(env Env) *ops.Registry {
 	c.mcOps()
 	c.creatingOps()
 	c.tunnelOps()
-	c.accountOps() // 穿透平台账户（OpenFrp / Sakura），Accounts 为 nil 时跳过
+	c.accountOps() // 穿透平台账户（OpenFrp、樱花穿透）
 	c.logOps()
 	c.aiOps()
 	c.troubleshootOps()
+	c.caseOps() // 故障案例
 	c.fileOps()
+	c.filesMgrOps() // 详情页「文件」（文件管理，2026-12-16）
+	c.cloudOps()    // 云服务器列表和网址连接
 	c.portOps()
 	c.portSuggestOps()
 	c.musicOps()
-	c.gameChatOps()  // 第四阶段
-	c.companionOps() // 第七阶段
-	c.modcartOps()   // 自选模组 + 购物车
-	c.worldOps()     // 地图导入
-	c.toolboxOps()   // 工具箱（皮肤包、导出 .mrpack）
+	c.voiceOps()             // 开启远程语音（#48），见 voice.go
+	c.gameChatOps()          // 第四阶段
+	c.companionOps()         // 第七阶段
+	c.modcartOps()           // 自选模组 + 购物车
+	c.worldOps()             // 地图导入
+	c.toolboxOps()           // 工具箱（皮肤包、导出 .mrpack）
+	c.toolboxServerPackOps() // 工具箱：整合包转服务端包
+	// v3.3.0 阶段 3 到 6 并行开发：每个阶段新加的操作登记在自己的文件里（stage3.go … stage6.go），见并行约定第四节
+	c.stage3Ops()
+	c.stage4Ops()
+	c.stage5Ops()
+	c.stage6Ops()
 	if env.Mgr != nil {
 		env.Mgr.SetAutoHook(func(a inst.AutoAction) {
 			reg.Record(ops.Caller{Source: ops.SrcSchedule, Actor: a.Actor, Local: true}, a.Op, ops.ArgsOf(a.Args), a.Err, a.Dur)

@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["命令行", "CLI", "nogui", "minimized", "port", "mcp", "后台运行", "run.bat", "token"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -20,7 +20,7 @@ draft: false
 | `-nogui` | 只启动本地后台与 Web 服务，不打开桌面窗口 | 长期挂服、配合手机远程管理或仅通过浏览器访问面板 |
 | `-minimized` | 启动后直接缩进系统托盘，不激活前台窗口 | 开启开机自启时自动携带，或静默启动至托盘 |
 | `-port <端口>` | 指定本地面板监听端口（默认 `27333`） | 固定默认端口；若指定端口被占则自动改用随机端口 |
-| `-mcp` | 不开窗口、不初始化服务器列表，作为外部 AI 工具的 stdio 桥接子进程运行 | Claude Desktop 等基于标准输入输出（stdio）的 MCP 客户端 |
+| `-mcp` | 不开窗口、不初始化服务器列表，作为外部 AI 工具的 stdio 桥接子进程运行 | 由外部 AI 工具启动，例如 Claude Desktop、Cursor、Claude Code |
 
 ## 使用 `-nogui` 无窗口模式 {#nogui}
 
@@ -49,11 +49,11 @@ draft: false
 
 支持标准输入输出（stdio）的外部 AI 客户端会直接拉起 `MineDeck.exe -mcp` 作为子进程：
 
-- 同一文件夹下的 `MineDeck.exe` 主程序必须已经运行，且在设置中打开了 **「MCP 接口」**。
+- 同一文件夹下的 `MineDeck.exe` 主程序必须已经运行，且在 **「设置 → AI（可选）→ 外部 AI 工具」** 打开了 **「允许外部 AI 工具连接」**。
 - 桥接进程会读取程序文件夹下 `data\mcp\runtime.json`，核对进程与路径匹配后将请求转发给正在运行的本机端口。
 - 即使之后重置 MCP 令牌或重启更换了本地端口，stdio 客户端也无需修改本地启动配置。
 
-完整配置步骤见 [MCP 接口接入外部 AI 客户端](../ai-and-mcp/mcp-setup.md)。
+完整配置步骤见 [接入外部 AI 工具（MCP）](../ai-and-mcp/mcp-setup.md)。
 
 ## 服务器文件夹里的 `run.bat` {#run-bat}
 

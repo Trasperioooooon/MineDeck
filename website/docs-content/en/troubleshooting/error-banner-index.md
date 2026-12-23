@@ -6,21 +6,21 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["Error Banner", "Console", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "Port Busy", "Missing Prerequisites", "Wrong Java", "JVM Option"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
 
 When a server fails to launch, crashes, or kicks a player due to mismatched mods, the **「控制台」** (Console) tab matches 14 common failure patterns automatically without AI. Search this page using raw English log keywords.
 
-![Console top error banner and recovery actions (captured in v2.9.0-beta.1; in v3.2.9 header buttons use Open Folder and detail tabs are grouped into 7 tabs)](../../../../docs/images/02-console-banner.png)
+![Console top error banner and recovery actions](../../../../docs/images/02-console-banner.png)
 
 > [!SHOT]
 > Capture: v3.2.9 console error banner expanded ("View details & fixes"), showing the "Ask AI to Analyze" button, 7 detail tabs, and header "Open Folder" button
 > Recommended size: 1440×900
 
 > [!NOTE]
-> With a global AI provider configured, banners show **「让 AI 分析」** (Ask AI to Analyze). Clicking it bundles redacted context (~120 tail console lines trimmed by size) and opens **「发给 AI 之前，先看一眼」** (Preview before sending to AI) where you can expand **「展开查看要发送的排错资料」**; after sending, **「实际发给 AI 的内容」** stays visible in chat.
+> With a global AI provider configured, banners show **「让 AI 分析」** (Ask AI to Analyze). Clicking it bundles redacted context (~120 tail console lines trimmed by size) and opens **「发送预览」** (Send Preview), which lists the diagnostic data to be attached; after sending, **「实际发送给 AI 的内容」** (What was actually sent to AI) can be viewed from the conversation.
 >
 > **「复制报错信息」** (Copy Error Info) appears in header startup-failure alerts and error detail modals rather than on the banner itself; use it or the [Feedback](/feedback/) page when sharing raw error output.
 
@@ -50,8 +50,9 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
 - **Clue**: A required prerequisite mod is missing, or the installed version falls outside the required range.
 - **Fix**:
   1. Check the missing mod IDs and the mods requesting them in the banner.
-  2. Open **「模组」** (Mods), check the top missing-prerequisite alert if displayed, and search and install the required mod via **「待装清单」** (Install List); replace mismatched versions with compatible builds.
-  3. Share newly installed server mods and prerequisites with joining friends too.
+  2. Open the server's **「模组」** (Mods) tab, switch to **「添加」** (Add), search the mod ID shown in the banner, add the result to **「待装清单」** (Install List), and install it. Clicking a **「缺前置 …」** (Missing Prerequisite) tag in the installed list switches to Add and runs the same search. Mod IDs often differ from Modrinth names (`fabric_api` is Fabric API, `kotlinforforge` is Kotlin for Forge); the in-app search recognizes them, while searching the raw ID on the Modrinth website usually finds nothing.
+  3. When nothing suitable is found, the page states the reason: the mod is client-only (not needed on the server, and the mod asking for it is usually client-only too), it has no build for this loader or Minecraft version, or it is not on Modrinth (download the `.jar` from CurseForge, SpigotMC, or similar and drag it into the install list). Replace mismatched versions with builds in the required range.
+  4. Share newly installed server mods and prerequisites with joining friends too.
 
 ## 2. Client-Only Mod on Server (`客户端模组放进了服务端`) {#client-only}
 
@@ -115,7 +116,7 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
 
 ## 11. Frozen / Watchdog Shutdown (`卡死被看门狗关掉`) {#watchdog}
 
-- **Clue**: `A single server tick took ... seconds (should be max 0.05)`, `Considering it to be crashed, server will forcibly shutdown`
+- **Clue**: `A single server tick took ... seconds (should be max 0.05)`, `Considering it to be crashed, server will forcibly shutdown`; on Paper and Spigot, `The server has stopped responding!`
 - **Cause**: A single server tick exceeded the watchdog timeout (default `60000` ms).
 - **Fix**:
   - Inspect the `Server thread` stack trace in `crash-reports/` to locate the lagging mod and update or disable it.

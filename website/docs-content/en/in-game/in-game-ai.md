@@ -6,12 +6,12 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["In-Game AI", "@AI", "/私", "/问", "/额度", "/帮助", "Command Templates", "Whitelisted Commands", "Rate Limit", "Anti-Spam"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
 
-On non-proxy servers (**Velocity and Waterfall exclude this tab because they have no game chat**), once a global provider is configured under **「设置 → AI（可选）」** (Settings → AI (Optional)) and **「扩展 → 游戏内 AI」** (Extensions → In-Game AI) is enabled, players can ask questions or trigger controlled commands directly in chat.
+On non-proxy servers (**Velocity and Waterfall exclude this tab because they have no game chat**), once an AI provider is connected under **「设置 → AI（可选）→ 服务商」** (Settings → AI (Optional) → Providers) and **「扩展 → 游戏内 AI」** (Extensions → In-Game AI) is enabled, players can ask questions or trigger controlled commands directly in chat.
 
 ![In-Game AI chat logs and rule-guard blocking example (captured in v2.9.0-beta.1)](../../../../docs/images/04-gameai-log.png)
 

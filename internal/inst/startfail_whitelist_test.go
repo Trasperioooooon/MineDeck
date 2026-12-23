@@ -28,11 +28,11 @@ func TestStartFailureIsRecordedAndClearedOnNextStart(t *testing.T) {
 	if err == nil {
 		t.Fatal("端口被占着应启动失败")
 	}
-	want := fmt.Sprintf("端口 %d 被别的程序占着，换个端口或关掉占用它的程序", port)
+	want := fmt.Sprintf("端口 %d 已被其他程序占用，请更换端口或关闭占用该端口的程序", port)
 	if got := i.LastStartError(); got != want {
 		t.Fatalf("上次启动失败的原因：%q，应为 %q", got, want)
 	}
-	if line := "[MineDeck] 没能启动：" + want; !slices.Contains(i.Console.Lines(), line) {
+	if line := "[MineDeck] 无法启动：" + want; !slices.Contains(i.Console.Lines(), line) {
 		t.Fatalf("控制台里应有 %q：%q", line, i.Console.Lines())
 	}
 
@@ -232,10 +232,11 @@ func TestConnectPort(t *testing.T) {
 // U30：接管来的服务器，列出文件夹里 MineDeck 写的、移出列表后会留下的文件（存在的才列）；自己建的服务器不列。
 func TestMineDeckFilesOnlyForAdopted(t *testing.T) {
 	dir := t.TempDir()
-	writeTree(t, dir, map[string]string{"run.bat": "x", runBatBackup: "old", "user_jvm_args.txt": "# MineDeck 生成\n", jvmArgsBackup: "old",
+	scriptName, scriptBak := runScriptName(), runScriptBackup()
+	writeTree(t, dir, map[string]string{scriptName: "x", scriptBak: "old", "user_jvm_args.txt": "# MineDeck 生成\n", jvmArgsBackup: "old",
 		".minedeck/config-backups/a~1": "x", "server.properties": "", "world/level.dat": "x"})
 	i := &Instance{Settings: Settings{Adopted: true, LaunchTarget: "args:libraries/net/neoforged/neoforge/21.1.1/win_args.txt"}, Dir: dir}
-	want := []string{"run.bat", runBatBackup, "user_jvm_args.txt", jvmArgsBackup, ".minedeck"}
+	want := []string{scriptName, scriptBak, "user_jvm_args.txt", jvmArgsBackup, ".minedeck"}
 	if got := i.MineDeckFiles(); !slices.Equal(got, want) {
 		t.Fatalf("接管来的：%q，应为 %q", got, want)
 	}

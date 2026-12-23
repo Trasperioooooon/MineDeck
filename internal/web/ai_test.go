@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,7 @@ import (
 )
 
 // AI 设置的接口：没配置时没有任何对外连接（一拨号就报错的客户端证明），也不取价格；修改类的仅本机，局域网只能看；
-// Key 用 DPAPI 加密存进 secrets.json（键名 ai.key），任何响应、设置文件和操作记录里都没有明文；
+// Key 用 DPAPI 加密存进 secrets.json（键名 ai.key.<id>），任何响应、设置文件和操作记录里都没有明文；
 // 改了接口地址旧 Key 自动清掉；配好要花钱的服务商之后，才去 GitHub（经加速镜像）取价格。
 func TestAISettingsAPI(t *testing.T) {
 	e := newFullEnv(t)
@@ -43,7 +44,11 @@ func TestAISettingsAPI(t *testing.T) {
 	}
 	// 没配置：只能看、能存额度和自填单价，测试连接和刷新价格报「未启用」，全程不联网
 	e.call(t, "GET", "/api/app", "", 200)
-	if v := get(); v.Data.Enabled || !v.Data.Local || v.Data.Missing != "选择服务商" || len(v.Data.Presets) != 9 || v.Data.Provider.Preset != "" {
+	wantPresets := 9
+	if runtime.GOOS == "linux" {
+		wantPresets = 8
+	}
+	if v := get(); v.Data.Enabled || !v.Data.Local || v.Data.Missing != "选择服务商" || len(v.Data.Presets) != wantPresets || v.Data.Provider.Preset != "" {
 		t.Fatalf("没配置时：%+v", v.Data)
 	}
 	e.call(t, "PUT", "/api/ai/quota", `{"assistant":500000,"gamechat":20000}`, 200)
@@ -55,21 +60,43 @@ func TestAISettingsAPI(t *testing.T) {
 	if d := e.dials.list(); len(d) != 0 {
 		t.Fatalf("没配置 AI 却发出了连接：%v", d)
 	}
-	// 局域网：能看（local 为 false），不能改，也不能测试连接、取模型列表
+	// 远程管理员：local 仍为 false；未登录回 401；Linux 下远程管理员放开 6 组 AI 设置，Windows/macOS 局域网仍保持 403。
+	// 严格 LocalOnly 的 PUT /api/ai/read-files 一律对非本机回 403。
 	if v := get(fromLAN); v.Data.Local || v.Data.Quota["assistant"] != 500000 {
 		t.Errorf("局域网看到的：%+v", v.Data)
 	}
-	for _, c := range []struct{ method, path, body string }{
-		{"PUT", "/api/ai/provider", `{"preset":"deepseek","key":"x"}`}, {"POST", "/api/ai/test", ""},
-		{"POST", "/api/ai/models", `{"preset":"deepseek"}`}, {"PUT", "/api/ai/quota", `{"assistant":1}`},
-		{"PUT", "/api/ai/prices", `{"prices":[]}`}, {"POST", "/api/ai/prices/refresh", ""},
+	e.call(t, "PUT", "/api/ai/read-files", `{"mode":"always"}`, 401, fromLAN, noToken)
+	e.call(t, "PUT", "/api/ai/read-files", `{"mode":"always"}`, 403, fromLAN)
+	remoteAllowed := isRemoteAdminPlatformAllowed()
+	for _, c := range []struct {
+		method, path, body string
+		remoteCode         int
+	}{
+		{"PUT", "/api/ai/profiles", `{"activate":true,"preset":"deepseek"}`, 200},
+		{"POST", "/api/ai/profiles/{id}/use", "", 200},
+		{"DELETE", "/api/ai/profiles/{id}", "", 200},
+		{"POST", "/api/ai/test", "", 400},
+		{"POST", "/api/ai/models", `{}`, 400},
+		{"PUT", "/api/ai/quota", `{"assistant":500000,"gamechat":20000}`, 200},
+		{"PUT", "/api/ai/prices", `{"prices":[{"model":"m","currency":"USD","input":1,"output":2,"cacheRead":0.1}]}`, 200},
+		{"POST", "/api/ai/prices/refresh", "", 400},
 	} {
-		if !strings.Contains(e.call(t, c.method, c.path, c.body, 403, fromLAN).Body.String(), "仅支持在本机修改") {
-			t.Errorf("%s %s 应仅本机", c.method, c.path)
+		if strings.Contains(c.path, "{id}") {
+			id := "missing"
+			if remoteAllowed {
+				id = e.aiSettings(t).Data.Active
+			}
+			c.path = strings.Replace(c.path, "{id}", id, 1)
 		}
+		e.call(t, c.method, c.path, c.body, 401, fromLAN, noToken)
+		wantCode := 403
+		if remoteAllowed {
+			wantCode = c.remoteCode
+		}
+		e.call(t, c.method, c.path, c.body, wantCode, fromLAN)
 	}
 	// 本机存 Key：加密进 secrets.json，响应里只有 keySet
-	resp := e.call(t, "PUT", "/api/ai/provider", `{"preset":"deepseek","key":"  `+aiKey+`  "}`, 200, fromUI).Body.String()
+	resp := e.call(t, "PUT", "/api/ai/profiles", `{"activate":true,"preset":"deepseek","key":"  `+aiKey+`  "}`, 200, fromUI).Body.String()
 	if strings.Contains(resp, aiKey) {
 		t.Fatalf("响应里有 Key：%s", resp)
 	}
@@ -77,10 +104,17 @@ func TestAISettingsAPI(t *testing.T) {
 	if !v.Data.Enabled || !v.Data.KeySet || v.Data.Provider.BaseURL != "https://api.deepseek.com" || v.Data.Provider.Model != "deepseek-v4-flash" || !v.Data.PriceNeeded {
 		t.Fatalf("存好之后：%+v", v.Data)
 	}
+	wantPrefix := "dpapi:"
+	switch runtime.GOOS {
+	case "linux":
+		wantPrefix = "keyfile:"
+	case "darwin":
+		wantPrefix = "keychain:"
+	}
 	var secrets map[string]string
 	b, _ := os.ReadFile(filepath.Join(app.Base, "secrets.json"))
-	if err := json.Unmarshal(b, &secrets); err != nil || !strings.HasPrefix(secrets["ai.key"], "dpapi:") || strings.Contains(string(b), aiKey) {
-		t.Fatalf("secrets.json 里 ai.key 应是 DPAPI 密文：%s", b)
+	if err := json.Unmarshal(b, &secrets); err != nil || !strings.HasPrefix(secrets["ai.key."+e.aiSettings(t).Data.Active], wantPrefix) || strings.Contains(string(b), aiKey) {
+		t.Fatalf("secrets.json 里 ai.key 应是平台加密密文（前缀 %s）：%s", wantPrefix, b)
 	}
 	if settings, _ := os.ReadFile(filepath.Join(app.Base, "data", "ai", "settings.json")); strings.Contains(string(settings), aiKey) || !strings.Contains(string(settings), `"preset": "deepseek"`) {
 		t.Errorf("settings.json：%s", settings)
@@ -101,13 +135,13 @@ func TestAISettingsAPI(t *testing.T) {
 		if strings.Contains(string(b), aiKey) {
 			t.Errorf("操作记录里有 Key")
 		}
-		found = found || strings.Contains(string(b), `"op":"ai.provider.set","src":"ui","actor":"本机","args":{"key":"***","preset":"deepseek"}`)
+		found = found || strings.Contains(string(b), `"op":"ai.profile.save","src":"ui","actor":"本机","args":{"activate":true,"key":"***","preset":"deepseek"}`)
 	}
 	if !found {
 		t.Error("改 AI 设置应写操作记录，Key 写成 ***")
 	}
 	// 改了接口地址：旧 Key 清掉，要重填
-	e.call(t, "PUT", "/api/ai/provider", `{"baseUrl":"https://relay.example/v1"}`, 200)
+	e.call(t, "PUT", "/api/ai/profiles", `{"id":"`+e.aiSettings(t).Data.Active+`","baseUrl":"https://relay.example/v1"}`, 200)
 	if v := get(); v.Data.KeySet || v.Data.Enabled || v.Data.Missing != "填写 Key" {
 		t.Errorf("改了地址后旧 Key 应清掉：%+v", v.Data)
 	}
@@ -116,7 +150,7 @@ func TestAISettingsAPI(t *testing.T) {
 		t.Errorf("secrets.json 里还有 ai.key：%s", b)
 	}
 	// 停用
-	e.call(t, "PUT", "/api/ai/provider", `{"preset":""}`, 200)
+	e.call(t, "DELETE", "/api/ai/profiles/"+e.aiSettings(t).Data.Active, "", 200)
 	if v := get(); v.Data.Enabled || v.Data.Provider.Preset != "" {
 		t.Errorf("停用后：%+v", v.Data)
 	}
@@ -125,7 +159,8 @@ func TestAISettingsAPI(t *testing.T) {
 // aiSettings GET /api/ai/settings 里这几个测试要看的部分。
 type aiSettings struct {
 	Data struct {
-		KeySet   bool `json:"keySet"`
+		Active   string `json:"active"`
+		KeySet   bool   `json:"keySet"`
 		Provider struct {
 			Model string `json:"model"`
 			Rev   string `json:"rev"`
@@ -150,19 +185,19 @@ func (e *fullEnv) aiSettings(t *testing.T) aiSettings {
 // 正文说清是别的窗口改过，设置和 Key 都没动；B 重新读取拿到新 rev 再存就成（2026-11-17）。
 func TestAIProviderStaleRev(t *testing.T) {
 	e := newFullEnv(t)
-	e.call(t, "PUT", "/api/ai/provider", `{"preset":"deepseek","key":"`+aiKey+`"}`, 200, fromUI)
+	e.call(t, "PUT", "/api/ai/profiles", `{"activate":true,"preset":"deepseek","key":"`+aiKey+`"}`, 200, fromUI)
 	rev := e.aiSettings(t).Data.Provider.Rev
 	if len(rev) != 16 {
 		t.Fatalf("provider.rev：%q", rev)
 	}
-	e.call(t, "PUT", "/api/ai/provider", `{"model":"deepseek-v4-pro","rev":"`+rev+`"}`, 200, fromUI) // 窗口 A
+	e.call(t, "PUT", "/api/ai/profiles", `{"id":"`+e.aiSettings(t).Data.Active+`","model":"deepseek-v4-pro","rev":"`+rev+`"}`, 200, fromUI) // 窗口 A
 	revA := e.aiSettings(t).Data.Provider.Rev
 	if revA == rev {
 		t.Fatal("换了模型 rev 应变")
 	}
 	secrets := filepath.Join(app.Base, "secrets.json")
 	before, _ := os.ReadFile(secrets)
-	resp := e.call(t, "PUT", "/api/ai/provider", `{"model":"deepseek-v4-flash","key":"sk-other-key-1","rev":"`+rev+`"}`, 409, fromUI) // 窗口 B
+	resp := e.call(t, "PUT", "/api/ai/profiles", `{"id":"`+e.aiSettings(t).Data.Active+`","model":"deepseek-v4-flash","key":"sk-other-key-1","rev":"`+rev+`"}`, 409, fromUI) // 窗口 B
 	if !strings.Contains(resp.Body.String(), "AI 设置刚在别的窗口改过，这一页显示的还是旧的。重新读取以后再改") {
 		t.Errorf("409 的正文：%s", resp.Body)
 	}
@@ -172,7 +207,7 @@ func TestAIProviderStaleRev(t *testing.T) {
 	if after, _ := os.ReadFile(secrets); string(after) != string(before) {
 		t.Error("被拒的保存不该动 Key")
 	}
-	e.call(t, "PUT", "/api/ai/provider", `{"model":"deepseek-v4-flash","rev":"`+revA+`"}`, 200, fromUI)
+	e.call(t, "PUT", "/api/ai/profiles", `{"id":"`+e.aiSettings(t).Data.Active+`","model":"deepseek-v4-flash","rev":"`+revA+`"}`, 200, fromUI)
 	if v := e.aiSettings(t); v.Data.Provider.Model != "deepseek-v4-flash" || !v.Data.KeySet {
 		t.Errorf("重新读取以后再存：%+v", v.Data)
 	}
@@ -183,15 +218,15 @@ func TestAIProviderStaleRev(t *testing.T) {
 // 带着新 rev 和表单上的旧模型再存，版本检查拦不住，B 换的模型就被改回去了（Codex 复审 2026-11-17）。
 func TestAIProviderResponseIsThisSave(t *testing.T) {
 	e := newFullEnv(t)
-	e.call(t, "PUT", "/api/ai/provider", `{"preset":"deepseek","key":"`+aiKey+`"}`, 200, fromUI)
+	e.call(t, "PUT", "/api/ai/profiles", `{"activate":true,"preset":"deepseek","key":"`+aiKey+`"}`, 200, fromUI)
 	v0 := e.aiSettings(t).Data.Provider
 	t.Cleanup(func() { ai.ProviderSavedHook = nil })
 	ai.ProviderSavedHook = func() {
 		ai.ProviderSavedHook = nil
-		e.call(t, "PUT", "/api/ai/provider", `{"model":"deepseek-v4-pro","rev":"`+v0.Rev+`"}`, 200, fromUI) // 窗口 B
+		e.call(t, "PUT", "/api/ai/profiles", `{"id":"`+e.aiSettings(t).Data.Active+`","model":"deepseek-v4-pro","rev":"`+v0.Rev+`"}`, 200, fromUI) // 窗口 B
 	}
 	var got aiSettings
-	resp := e.call(t, "PUT", "/api/ai/provider", `{"key":"sk-other-key-2","rev":"`+v0.Rev+`"}`, 200, fromUI) // 窗口 A
+	resp := e.call(t, "PUT", "/api/ai/profiles", `{"id":"`+e.aiSettings(t).Data.Active+`","key":"sk-other-key-2","rev":"`+v0.Rev+`"}`, 200, fromUI) // 窗口 A
 	if err := json.Unmarshal(resp.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +241,7 @@ func TestAIProviderResponseIsThisSave(t *testing.T) {
 		t.Fatalf("B 换的模型应已存下：%+v", now)
 	}
 	// A 带着拿到的 rev 和表单上的旧模型再存（只想改别的）：应被拦下，B 换的模型还在
-	e.call(t, "PUT", "/api/ai/provider", `{"model":"`+v0.Model+`","rev":"`+got.Data.Provider.Rev+`"}`, 409, fromUI)
+	e.call(t, "PUT", "/api/ai/profiles", `{"id":"`+e.aiSettings(t).Data.Active+`","model":"`+v0.Model+`","rev":"`+got.Data.Provider.Rev+`"}`, 409, fromUI)
 	if p := e.aiSettings(t).Data.Provider; p.Model != "deepseek-v4-pro" || p.Rev != now.Rev {
 		t.Errorf("被拦下的保存不该改设置：%+v", p)
 	}

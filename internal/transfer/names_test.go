@@ -104,3 +104,32 @@ func TestExportLaunchJarCaseAndBadNames(t *testing.T) {
 		t.Fatalf("导出的包应能导入：%s\n日志：%s", isnap.Err, strings.Join(isnap.Log, "\n"))
 	}
 }
+
+// 服务器文件夹的名字带英文方括号（复核 R3b-1）：整合包服务端常叫「[1.20.1]机械动力」。以前找老 Forge 预置的原版 jar
+// （minecraft_server.<版本>.jar）时整条路径都进了通配模式，文件夹名里的方括号被当成字符集（不成对的是坏模式），一个也找不到，
+// 完整交接包就漏打了它。成对的、不成对的都要打进去。
+func TestExportFullCarriesVanillaJarInBracketDir(t *testing.T) {
+	for _, name := range []string{"[1.20.1]机械动力", "[Modpack"} {
+		t.Run(name, func(t *testing.T) {
+			newEnv(t)
+			src := fakeInstance(t, "A 的服")
+			dir := filepath.Join(filepath.Dir(src), name)
+			if err := os.Rename(src, dir); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(dir, "minecraft_server.1.12.2.jar"), "vanilla")
+			m := manager(t, "A 的服")
+			id, err := ExportAsync(m, ExportReq{Inst: "A 的服", Full: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap, _, _, _ := waitTask(t, m, id)
+			if snap.Err != "" {
+				t.Fatalf("导出失败：%s", snap.Err)
+			}
+			if got := packEntries(t, snap.Result); !slices.Contains(got, "instance/minecraft_server.1.12.2.jar") {
+				t.Errorf("完整模式应带上老 Forge 预置的原版 jar：%q", got)
+			}
+		})
+	}
+}

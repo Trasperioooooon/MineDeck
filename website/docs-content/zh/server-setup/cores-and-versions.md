@@ -39,7 +39,7 @@ draft: false
 ## 选核心前的硬性约束 {#constraints}
 
 1. **Mohist 与 Taiyitist（原 Banner）路径禁含中文**：这两种混合端在新建、导入整合包和接管时都会检查绝对路径——**不能包含中文等非 ASCII 字符**（如 `D:\我的世界\MineDeck`），触发后会直接拦下。
-2. **代理端功能差异**：`Velocity` 与 `Waterfall` 没有 EULA 和 `server.properties`；详情页仅包含「控制台」「插件」「定时任务」「设置 → 启动与内存」，不显示「玩家」「世界与备份」和「扩展」。
+2. **代理端功能差异**：`Velocity` 与 `Waterfall` 没有 EULA 和 `server.properties`；详情页包含「控制台」「插件」「定时任务」「设置 → 启动与内存」与「设置 → 代理配置」，不显示「玩家」「世界与备份」和「扩展」。代理配置只修改主配置（`velocity.toml` / `forwarding.secret` 或 `config.yml`）与插件文件夹中直接存放的文本文件，保存前自动备份，不是完整的文件管理器。
 3. **官方源与国内镜像**：Paper、Purpur、Leaves、Folia、Mohist、Taiyitist、Velocity 与 Waterfall **没有国内镜像**；拉取清单或核心超时时，可在 **「设置 → 下载与网络」** 切换 **「自动（推荐）」**、**「仅国内镜像」** 或 **「仅官方源」**。排查参见 [启动失败与 Java 版本不匹配](../troubleshooting/startup-and-java.md)。
 
 下一步：[新建服务器：从零创建](./create-server.md)。

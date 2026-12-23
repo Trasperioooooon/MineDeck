@@ -1,0 +1,142 @@
+// 新界面测试的辅助：每条用例起一份全新的仿真后端、开页面、摆仿真状态、断言、收集页面报错。用法见 run.js 开头。
+"use strict";
+const util = require("node:util");
+const { start } = require("../server");
+
+const VIEWPORT = { width: 1280, height: 800 }; // 基准窗口（MASTER 第 4.1 节），也是最小窗口
+
+// 宿主注入的窗口函数（测试里模拟）：调过哪个按顺序记在 window.__host；window.__max 是窗口现在是不是最大化。
+// 另外数一下 requestAnimationFrame 套了几层：hostReady 被调时记下当时在第几层回调里（window.__readyDepth）
+function hostStub(dbl) {
+  window.__host = [];
+  const rec = name => () => { window.__host.push(name); };
+  for (const n of ["hostWinMin", "hostWinMaxToggle", "hostWinClose", "hostWinDrag", "hostCloseAck", "hostWinHide", "hostWinQuit"]) window[n] = rec(n);
+  window.hostWinIsMax = async () => !!window.__max;
+  window.hostDblClickTime = async () => dbl;
+  window.hostOpenURL = async url => { window.__host.push("hostOpenURL " + url); };
+  let depth = 0;
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = cb => {
+    const d = depth;
+    return raf(t => { const prev = depth; depth = d + 1; try { cb(t); } finally { depth = prev; } });
+  };
+  window.hostReady = () => { window.__host.push("hostReady"); window.__readyDepth = depth; };
+}
+
+// 窗口宿主的 Windows 安全中心排除项那两个函数（cmd/minedeck/defender_windows.go，测试里模拟）：hostDefenderTargets 回 targets；
+// hostDefenderExclusion(action, ...groups) 照宿主查参数（动作只认 add / remove，组只认 exe、frpc，撤销不分组，不对就抛错），
+// 记进 window.__def.calls（"add"、"add exe,frpc"、"remove"），busy 为 true 时回「上一次还没做完」。
+// 结果由用例交回去：直接调 window.__mdDefenderDone(结果)，或者 window.__def.finish(kind) 让仿真后端照宿主的规矩算出结果、改记录
+// （POST /__mock/defender，kind 不给是做成了）
+function defenderStub(targets) {
+  window.__def = { calls: [], busy: false, last: null };
+  window.hostDefenderTargets = async () => targets;
+  window.hostDefenderExclusion = async (action, ...groups) => {
+    if (action !== "add" && action !== "remove") throw new Error("不认识的动作");
+    if (groups.some(g => g !== "exe" && g !== "frpc") || (action === "remove" && groups.length)) throw new Error("组不对：" + groups.join(","));
+    window.__def.calls.push(groups.length ? `${action} ${groups.join(",")}` : action);
+    window.__def.last = { action, groups };
+    return window.__def.busy ? "busy" : "started";
+  };
+  window.__def.finish = async kind => {
+    const r = await fetch("/__mock/defender", { method: "POST", body: JSON.stringify({ ...window.__def.last, kind }) }).then(x => x.json());
+    window.__mdDefenderDone(r.data);
+    return r.data;
+  };
+}
+
+class Case {
+  constructor(browser) {
+    this.browser = browser;
+    this.mock = null; // { url, port, state, close }：state 就是仿真后端的内存数据，可以直接读
+    this.ctx = null;
+    this.page = null;
+    this.errors = []; // 页面报错（没接住的异常和 Promise）和控制台的 error
+    this.allowErrors = false; // 用例故意摆出 400、500 这类响应时设 true：控制台里的那几条不算；脚本自己抛出来的错照样查
+  }
+
+  /** 起这条用例自己的仿真后端（open、state 会自动起）。 */
+  async startMock() {
+    if (!this.mock) this.mock = await start();
+    return this.mock;
+  }
+
+  /**
+   * 开一页。hash 是 # 后面的地址（"#/"）。o：
+   *   theme   开之前记下的外观偏好（amh_theme），默认 dark；null 不写
+   *   token   开之前记下的令牌（amh_token），默认 "mock"；null 不写（测不带令牌的情况）
+   *   host    true 时模拟窗口版（注入宿主函数，见 hostStub）；dbl 是宿主给的双击间隔（毫秒），默认 500
+   *   defender  要加进排除项的几处（数组）：再注入排除项那两个宿主函数（见 defenderStub），要和 host 一起给才算窗口版
+   *   boot    可选，注入 window.__MD_BOOT（窗口版冷启动编号）
+   *   reducedMotion  可选，"reduce" | "no-preference"（模拟系统「减少动态」）
+   *   mobile  true 时照手机开：触屏、没有鼠标悬停、认 viewport 那行（窄屏用例用，见 narrow.js）
+   *   path    默认 "/next/"；query 是查询串（"?theme=light"）
+   *   setup   async (浏览器上下文) => {}：开页以前再做的事（比如用 route 托管夹具页）
+   * 每次开都换一个全新的浏览器上下文。令牌和外观只在开之前写一次（页面里改了、清了再刷新，不会被刷回去）。
+   */
+  async open(hash = "#/", o = {}) {
+    const { theme = "dark", token = "mock", host = false, dbl = 500, defender = null, boot = "", reducedMotion = undefined, path = "/next/", query = "", setup = null, viewport = VIEWPORT, mobile = false } = o;
+    await this.startMock();
+    if (this.ctx) await this.ctx.close();
+    const origin = new URL(this.mock.url).origin;
+    const localStorage = [];
+    if (token != null) localStorage.push({ name: "amh_token", value: token });
+    if (theme != null) localStorage.push({ name: "amh_theme", value: theme });
+    this.ctx = await this.browser.newContext({
+      viewport,
+      locale: "zh-CN",
+      ...(reducedMotion ? { reducedMotion } : {}),
+      ...(mobile ? { isMobile: true, hasTouch: true } : {}),
+      storageState: { cookies: [], origins: [{ origin, localStorage }] },
+    });
+    if (host) await this.ctx.addInitScript(hostStub, dbl);
+    if (defender) await this.ctx.addInitScript(defenderStub, defender);
+    if (boot) await this.ctx.addInitScript(b => { window.__MD_BOOT = b; }, boot);
+    if (setup) await setup(this.ctx);
+    const page = this.page = await this.ctx.newPage();
+    page.setDefaultTimeout(5000);
+    // 报错带上出错的位置，偶发的不用复现也能定位
+    page.on("pageerror", e => this.errors.push(String(e.stack || e.message)));
+    page.on("console", m => { if (m.type() === "error") this.errors.push("控制台：" + m.text()); });
+    await page.goto(this.url(path + query + hash));
+    return page;
+  }
+
+  /** 仿真后端上的完整地址（p 以 / 开头）。 */
+  url(p) { return this.mock.url.replace(/\/$/, "") + p; }
+
+  /** 摆仿真状态：POST /__mock/state（字段见 server.js 里那一段的说明），返回摆完以后的整份状态。回的不是 2xx 就报错。 */
+  async state(body = {}) {
+    await this.startMock();
+    const r = await fetch(this.url("/__mock/state"), { method: "POST", body: JSON.stringify(body) });
+    const text = await r.text();
+    if (!r.ok) throw new Error(`摆仿真状态失败：HTTP ${r.status} ${text.slice(0, 200)}`);
+    return JSON.parse(text).data;
+  }
+
+  /** 等到 fn() 为真（在 Node 这边轮询，fn 可以是 async）。超时报 msg（可以是函数，超时的时候才求值，好带上当时的样子）。 */
+  async until(fn, msg, timeout = 3000) {
+    const t0 = Date.now();
+    for (;;) {
+      if (await fn()) return;
+      if (Date.now() - t0 > timeout) throw new Error("等不到：" + (typeof msg === "function" ? await msg() : msg));
+      await new Promise(r => setTimeout(r, 25));
+    }
+  }
+
+  ok(cond, msg) { if (!cond) throw new Error(msg); }
+  eq(got, want, msg) {
+    if (!util.isDeepStrictEqual(got, want)) throw new Error(`${msg}：是 ${util.inspect(got, { depth: 5 })}，应为 ${util.inspect(want, { depth: 5 })}`);
+  }
+  noErrors() {
+    const errs = this.allowErrors ? this.errors.filter(e => !e.startsWith("控制台：")) : this.errors;
+    if (errs.length) throw new Error("页面报错：\n" + errs.join("\n"));
+  }
+
+  async close() {
+    if (this.ctx) await this.ctx.close().catch(() => {});
+    if (this.mock) await this.mock.close().catch(() => {});
+  }
+}
+
+module.exports = { Case, VIEWPORT };

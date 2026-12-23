@@ -47,7 +47,7 @@ func TestTunnelListReportsUnreadableConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	tun := tunnel.NewManager()
-	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, Accounts: tunnel.NewAccounts(tun, app.Secrets()), Port: 27333})
+	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, Port: 27333})
 	e2 := &fullEnv{h: New(mgr, tun, reg, catalog.NewAssistant(reg, catalog.NewAI(), Token)), dials: e.dials}
 
 	hint := (&tunnel.LoadError{Corrupt: true}).Hint()
@@ -58,10 +58,6 @@ func TestTunnelListReportsUnreadableConfig(t *testing.T) {
 	v = decodeErr(t, e2.call(t, "POST", "/api/tunnels", `{"provider":"openfrp","name":"新隧道","credential":"openfrp-key-xyz","proxyId":"42"}`, 400).Body.Bytes())
 	if v.Hint != hint || strings.Contains(v.Error, "openfrp-key-xyz") {
 		t.Fatalf("新增接口：%+v", v)
-	}
-	v = decodeErr(t, e2.call(t, "POST", "/api/tunnel-accounts/openfrp/tunnels", `{"name":"mc","nodeId":1,"type":"tcp","localPort":25565,"remotePort":30000}`, 400).Body.Bytes())
-	if v.Hint != hint || strings.Contains(v.Error, "平台上的隧道已经建好") {
-		t.Fatalf("平台创建应在找平台之前拦下：%+v", v)
 	}
 	if got, _ := os.ReadFile(path); string(got) != string(broken) {
 		t.Fatal("没读成时原文件被改了")

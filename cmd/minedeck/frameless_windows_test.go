@@ -72,6 +72,12 @@ func TestFramelessNCCalcSize(t *testing.T) {
 	if !(got.Left > orig.Left && got.Right < orig.Right && got.Bottom < orig.Bottom) {
 		t.Errorf("左、右、下应由默认过程收进一个缩放边框：原来 %+v，处理后 %+v", orig, got)
 	}
+	// 最小窗口、默认窗口按 windowFrameInsets 从客户区推窗口矩形（minsize_windows.go）：它得和默认过程实际收进去的三条边一样宽，
+	// 不然 1280×800 的窗口客户区会差几个像素、页面跟着缩一点
+	measured := frameInsets{Left: got.Left - orig.Left, Right: orig.Right - got.Right, Bottom: orig.Bottom - got.Bottom}
+	if want := windowFrameInsets(windowDPI(h)); measured != want {
+		t.Errorf("默认过程收进去的三条边 %+v，windowFrameInsets 算的是 %+v（DPI %d）", measured, want, windowDPI(h))
+	}
 }
 
 // WM_GETMINMAXINFO：别的字段留着原过程填的值，只有最小可拖动尺寸被改成算出来的那个。
@@ -91,8 +97,9 @@ func TestApplyMinTrackSize(t *testing.T) {
 
 	// 窗口句柄给 0：DPI 取不到按 96 算，工作区取最近的显示器（取不到就不收）。期望值用同一套函数算，不写死屏幕大小。
 	applyMinTrackSize(0, uintptr(unsafe.Pointer(&testMinMax)))
-	workW, workH := workAreaSize(0)
-	w, h := minTrackSize(windowDPI(0), workW, workH)
+	work, _ := monitorWorkArea(0)
+	dpi := windowDPI(0)
+	w, h := minTrackSize(dpi, work.Right-work.Left, work.Bottom-work.Top, windowFrameInsets(dpi))
 	if w <= 0 || h <= 0 {
 		t.Fatalf("算出来的最小尺寸不对：%d×%d", w, h)
 	}

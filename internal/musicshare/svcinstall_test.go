@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"minedeck/internal/bridge"
 	"minedeck/internal/mcsrc"
@@ -204,9 +206,9 @@ func TestInstallSVCRejects(t *testing.T) {
 	if got := modsFiles(t, e.dir); len(got) != 0 {
 		t.Fatalf("加载器不对时 mods 里留下了：%q", got)
 	}
-	e.inst.add(InstInfo{Name: "插件服", Dir: t.TempDir(), Core: mcsrc.CorePaper, MC: "1.21.1"})
-	if _, err := e.s.InstallSVC(context.Background(), "插件服"); codeOf(err) != 400 {
-		t.Fatalf("Paper：%v", err)
+	e.inst.add(InstInfo{Name: "原版服", Dir: t.TempDir(), Core: mcsrc.CoreVanilla, MC: "1.21.1"})
+	if _, err := e.s.InstallSVC(context.Background(), "原版服"); codeOf(err) != 400 {
+		t.Fatalf("原版：%v", err)
 	}
 	if _, err := e.s.InstallSVC(context.Background(), "没有这个服"); codeOf(err) != 404 {
 		t.Fatalf("实例不存在：%v", err)
@@ -268,5 +270,68 @@ func TestPickSVC(t *testing.T) {
 	}
 	if _, ok := pickSVC(vs, "neoforge", "1.20.1"); ok {
 		t.Fatal("加载器不对不该选中")
+	}
+}
+
+// 装 SVC 是同步的、没有任务页：下载中换了线路（B5-40）往这台服务器的控制台写一行，说法同任务日志（dl.SwitchLine）。
+// 这里看的是回调落到哪里；dl.Fetch 慢了会不会调 OnSwitch 由 dl 的 TestSlowSwitch* 管。
+func TestSVCSwitchLogWritesConsole(t *testing.T) {
+	e := newEnv(t)
+	e.s.switchLog(instName, "voicechat-neoforge-1.21.1-2.6.27.jar")("mod.mcimirror.top", "cdn.modrinth.com", 38<<10)
+	con, _ := e.inst.Console(instName)
+	want := "[MineDeck] 音乐共享：从 mod.mcimirror.top 下载 voicechat-neoforge-1.21.1-2.6.27.jar 速度过慢（约 38 KB/秒），已切换至 cdn.modrinth.com"
+	if !slices.Contains(con.Lines(), want) {
+		t.Fatalf("控制台里应有「%s」：%q", want, con.Lines())
+	}
+}
+
+// 装 SVC 下到一半取消（复核 R2-2）：同在线更新，带校验值的下载取消、失败时 dl.Fetch 留着续传用的 .part，
+// 临时文件下次又是新的随机名字、用不上。取消以后 mods 里不能剩下临时文件和它的残片。
+func TestInstallSVCCancelLeavesNothing(t *testing.T) {
+	e := newEnv(t)
+	mr := newFakeMR(t)
+	e.useModrinth(mr)
+	fname := "voicechat-neoforge-1.21.1-2.6.27.jar"
+	jar := modJarBytes(t, "META-INF/neoforge.mods.toml", "voicechat", "1.21.1-2.6.27")
+	mr.version("neoforge-1.21.1-2.6.27", "release", "2026-10-01T10:00:00Z", []string{"neoforge"}, []string{"1.21.1"}, fname, jar)
+	stall := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(jar)))
+		_, _ = w.Write(jar[:len(jar)/2])
+		w.(http.Flusher).Flush()
+		<-r.Context().Done() // 后一半不给，等那头取消
+	}))
+	defer stall.Close()
+	mr.mu.Lock()
+	mr.versions[0]["files"].([]map[string]any)[0]["url"] = stall.URL + "/files/" + fname
+	mr.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.s.InstallSVC(ctx, instName)
+		done <- err
+	}()
+	mods := filepath.Join(e.dir, "mods")
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if m, _ := filepath.Glob(filepath.Join(mods, "*.part")); len(m) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("等不到下载写盘（没有 .part）")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("取消了应报错")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("取消以后没有返回")
+	}
+	if got := modsFiles(t, e.dir); len(got) != 0 {
+		t.Errorf("取消以后 mods 里不该剩下临时文件：%q", got)
 	}
 }

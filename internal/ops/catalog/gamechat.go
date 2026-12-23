@@ -29,7 +29,7 @@ import (
 // 脱敏和应用内助手共用一套（NewRedactor）。comps 是 AI 伙伴（第七阶段，可以为 nil）。
 // 不起任何后台任务：有人触发了才为那个实例起处理的协程。
 func NewGameChat(mgr *inst.Manager, reg *ops.Registry, aiSvc *ai.Service, token string, comps chatai.Companions) *chatai.Service {
-	gc := chatai.New(chatai.Options{Backend: gameBackend{mgr}, AI: aiSvc, Ops: reg, Redact: NewRedactor(token), Companions: comps})
+	gc := chatai.New(chatai.Options{Backend: gameBackend{mgr}, AI: aiSvc, Ops: reg, Redact: NewRedactor(token, aiSvc), Companions: comps})
 	mgr.SetLineHook(gc.OnLine)
 	return gc
 }
@@ -184,6 +184,7 @@ func (c *cat) gameChatOps() {
 			return nil, c.gameErr(name, err)
 		}
 		v.Local = caller.Local
+		v.CanManage = caller.Local || caller.RemoteAdmin
 		return v, nil
 	}
 
@@ -234,7 +235,7 @@ func (c *cat) gameChatOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "gameai.set", Title: "修改游戏内 AI 的设置", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg,
+		Name: "gameai.set", Title: "修改游戏内 AI 的设置", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg,
 		Desc: "只改传了的字段；别名整体替换，命令模板只改列出的。授权名单：allowed 整个替换，removeAllowed、addAllowed 按名字收回、授权（不分大小写），" +
 			"先替换，再收回，再授权，合起来最多 200 人。",
 		Params: withInst(patchSchema()),
@@ -301,7 +302,7 @@ func (c *cat) gameChatOps() {
 	})
 
 	c.reg.Register(&ops.Op{
-		Name: "gameai.whitelist", Title: "一键开启白名单", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg,
+		Name: "gameai.whitelist", Title: "一键开启白名单", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg,
 		Desc: "授权玩家让 AI 执行命令时，服务器没开白名单的话用它（§6.5）：先把勾选的人加进白名单，再开白名单，免得把好友关在外面。" +
 			"运行中走控制台命令（whitelist add、whitelist on），发 whitelist on 之前先把 server.properties 的 white-list 改成 true；停着时直接改名单文件和 server.properties。",
 		Params: withInst(map[string]*ops.Schema{

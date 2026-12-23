@@ -368,3 +368,13 @@ func TestSaveJournalReadOnlyLeftoverTmpKeepsOutsideReadOnly(t *testing.T) {
 		t.Fatalf("服务器文件夹外的文件被改了：%q", got)
 	}
 }
+
+// 改名时被占用的说法按系统：Windows 上照旧点资源管理器、杀毒软件；Linux 上（EBUSY）说挂载点或别的程序，不提 Windows 才有的东西。
+func TestBusyWhyByOS(t *testing.T) {
+	if got := busyWhy("windows"); got != "正被别的程序占用（可能是手动启动的服务器、打开着的资源管理器或杀毒软件）" {
+		t.Errorf("Windows 的说法变了：%q", got)
+	}
+	if got := busyWhy("linux"); got != "正被占用（可能是挂载点或其他程序）" || strings.Contains(got, "资源管理器") || strings.Contains(got, "杀毒") {
+		t.Errorf("Linux 的说法：%q", got)
+	}
+}

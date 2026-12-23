@@ -6,8 +6,8 @@ package main
 // （可加 0x 前缀），前两位是不透明度，不足 8 位会被补成透明色；只支持完全不透明（FF）或完全透明（00）。
 // 环境变量只在创建控制器时生效一次，所以必须在 webview2.NewWithOptions 之前设置。
 //
-// 颜色取前端上报、存在 config.json 里的标题栏底色（chromeColor，见 app.Config）；还没有上报过时，
-// 按 Windows「应用使用浅色模式」取默认方案「方块」的标题栏色。页面里的启动画面也用同一个颜色铺底，两者无缝衔接。
+// 颜色取前端上报、存在 config.json 里的窗口底色（chromeColor，见 app.Config）；还没有上报过时，
+// 按 Windows「应用使用浅色模式」取默认方案「方块」的窗口底色。页面里的启动画面也用同一个颜色铺底，两者无缝衔接。
 
 import (
 	"crypto/rand"
@@ -22,19 +22,19 @@ import (
 	"minedeck/internal/app"
 )
 
-// 默认方案「方块」的标题栏底色（--chrome），须与 internal/web/ui/themes.css 一致（internal/themes 的测试会核对）。
+// 默认方案「方块」的窗口底色（新界面的 --bg，标题栏和页面同一张），须与 internal/web/ui/themes.css 一致（internal/themes 的测试会核对）。
 const (
-	defaultChromeLight = "#eae5d7"
-	defaultChromeDark  = "#0e1210"
+	defaultBgLight = "#f0ece1"
+	defaultBgDark  = "#171d1a"
 )
 
 // webviewBackground 返回 WEBVIEW2_DEFAULT_BACKGROUND_COLOR 的取值（完全不透明的 AARRGGBB）。
 func webviewBackground() string {
 	c, ok := app.ParseHexColor(app.GetConfig().ChromeColor)
 	if !ok { // 没上报过，或 config.json 被手改成了别的写法
-		c = defaultChromeDark
+		c = defaultBgDark
 		if systemUsesLightTheme() {
-			c = defaultChromeLight
+			c = defaultBgLight
 		}
 	}
 	return "FF" + strings.ToUpper(c[1:])

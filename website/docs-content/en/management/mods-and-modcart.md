@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Mods", "Plugins", "Install Queue", "Cart", "Modrinth", "Disable", "Enable", "Prerequisites", "Add from PC", "mods", "plugins"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -33,6 +33,16 @@ The top section lists files inside `mods` or `plugins` (the server must be stopp
 
 For modpack servers with skipped, untrusted, or unresolved entries, the **「整合包里没装上的」** (Files Not Installed from Modpack) panel appears here and via the header notice (network download failures are not queued here; retry the import instead). See [Import Modpacks and Existing Server Packs](../server-setup/modpack-and-serverpack.md#pending).
 
+### Install Queue vs. Files Not Installed {#cart-vs-pending}
+
+Both are lists of files that are not on the server yet, with different sources and limits:
+
+| | Install Queue (「待装清单」) | Files Not Installed (「没装上的文件」) |
+| --- | --- | --- |
+| Contents | Mods or plugins you picked and have not installed yet (from Modrinth, plus `.jar` files added from your PC) | Files a modpack import could not download automatically, handled one by one |
+| Location | Right of **「添加」** (Add) on this page; the **「选模组 / 选插件」** step in the Create Server wizard | **「整合包里没装上的」** on this page, the server header notice, and the import task page |
+| Limit | Up to **200 items** per queue (Modrinth projects and local files combined), **256 MB** per local file | No limit on the count; up to **500 items** per submission, larger batches are split automatically |
+
 ## Lower Section: Browse, Search, and Install Queue {#modcart}
 
 The lower section provides Modrinth browsing, local file additions, and the **「待装清单」** (Install Queue; the Create Server wizard offers the same optional **「选模组」** / **「选插件」** step for non-Vanilla servers):
@@ -41,10 +51,10 @@ The lower section provides Modrinth browsing, local file additions, and the **�
 > Capture: Lower two-column section of「模组 / 插件」with Modrinth popular/search results on the left and sticky「待装清单」on the right showing「从电脑添加…」「检查前置」「全部安装」
 > Recommended size: 1440×900
 
-1. **Popular list & keyword search**: Queries **Modrinth** filtered by the server's core (modded servers also filter by Minecraft version; plugins do not restrict minor versions). Popular lists load 20 items per page (up to top 100), support category filters, and filter out client-side-only mods.
+1. **Popular list & keyword search**: Queries **Modrinth** filtered by the server's core (modded servers also filter by Minecraft version; plugins do not restrict minor versions). Popular lists load 20 items per page (up to top 100), support category filters, and filter out client-side-only mods. Mod IDs (such as `fabric_api` or `kotlinforforge`) and jar file names also work as keywords: the project whose name matches goes first, and when it cannot go on this server (client-only, or no build for the loader or Minecraft version) or nothing is found on Modrinth, the results area states the reason and the next step.
 2. **Add local files**:
    - Click **「从电脑添加…」** (Add from PC…) or drag `.jar` files into the queue (supported on host desktop and mobile remote browsers; unavailable to AI Assistant and MCP).
-   - Queue limit is **50 items** combined (online + local), max **256 MB** per local file, staged under `data\modcart\local\` in the app folder.
+   - Queue limit is **200 items** combined (online + local), max **256 MB** per local file, staged under `data\modcart\local\` in the app folder. With a full queue, the first prerequisite check and the install can take an extra minute or two: Modrinth allows 300 requests per minute, and MineDeck waits its turn and continues instead of failing.
    - If a `.jar` with the same filename and different contents already exists in `mods/` or `plugins/`, MineDeck keeps the existing file and notes it in the task log.
 3. **Prerequisite check & completion**:
    - Click **「检查前置」** (Check Prerequisites) to preview required libraries, or click **「全部安装」** (Install All) to run prerequisite resolution automatically and confirm before downloading.

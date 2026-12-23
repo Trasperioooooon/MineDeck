@@ -65,19 +65,20 @@ func framelessNCCalcSize(hwnd, wparam, lparam uintptr) (ret uintptr, handled boo
 	return 0, true
 }
 
-// maximizedTopInset 返回最大化时窗口顶边越出显示器的高度（缩放边框 + 附加边框）。
-// 优先按窗口所在显示器 DPI 计算（Win10 1607+），避免高 DPI 屏上残留细缝或裁掉前端标题栏顶部。
+// maximizedTopInset 返回最大化时窗口顶边越出显示器的高度（缩放边框 + 附加边框，和底边那条一样宽，见 minsize_windows.go 的 windowFrameInsets）。
+// 按窗口所在显示器的 DPI 算（Win10 1607+），避免高 DPI 屏上残留细缝或裁掉前端标题栏顶部。
 func maximizedTopInset(hwnd uintptr) int32 {
-	if pGetDpiForWindow.Find() == nil && pGetSystemMetricsForDpi.Find() == nil {
-		if dpi, _, _ := pGetDpiForWindow.Call(hwnd); dpi != 0 {
-			f, _, _ := pGetSystemMetricsForDpi.Call(_SM_CYSIZEFRAME, dpi)
-			pad, _, _ := pGetSystemMetricsForDpi.Call(_SM_CXPADDEDBORDER, dpi)
-			return int32(f) + int32(pad)
-		}
+	return windowFrameInsets(windowDPI(hwnd)).Bottom
+}
+
+// sysMetric 取 dpi 下的系统度量（GetSystemMetricsForDpi，Win10 1607+）。dpi 为 0 或系统太旧时退回 GetSystemMetrics（进程的系统 DPI 下的值）。
+func sysMetric(index int, dpi uint32) int32 {
+	if dpi != 0 && pGetSystemMetricsForDpi.Find() == nil {
+		r, _, _ := pGetSystemMetricsForDpi.Call(uintptr(index), uintptr(dpi))
+		return int32(r)
 	}
-	f, _, _ := pGetSystemMetrics.Call(_SM_CYSIZEFRAME)
-	pad, _, _ := pGetSystemMetrics.Call(_SM_CXPADDEDBORDER)
-	return int32(f) + int32(pad)
+	r, _, _ := pGetSystemMetrics.Call(uintptr(index))
+	return int32(r)
 }
 
 func isZoomed(hwnd uintptr) bool {

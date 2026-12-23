@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,18 +23,25 @@ import (
 )
 
 type Release struct {
-	Tag         string `json:"tag"`
-	Notes       string `json:"notes"`
-	AssetURL    string `json:"-"`
-	Size        int64  `json:"sizeBytes"`
-	Prerelease  bool   `json:"prerelease"` // 查到的是测试版（预发布）：标签带「-」后缀，或 GitHub 上标成了预发布
-	Channel     string `json:"-"`          // 按哪个渠道查到的（app.UpdateStable / app.UpdateLatest）
-	SHA256      string `json:"-"`          // 官方发布的 exe SHA-256（自 checksums 资产直连 GitHub 解析）
-	checksumURL string
+	Tag          string   `json:"tag"`
+	Notes        string   `json:"notes"`
+	AssetURL     string   `json:"-"`
+	DownloadURLs []string `json:"-"` // 按优先级排列的候选下载地址（官网 dl.minedeck.cn 优先，再 GitHub 镜像/直连）
+	Size         int64    `json:"sizeBytes"`
+	Prerelease   bool     `json:"prerelease"` // 查到的是测试版（预发布）：标签带「-」后缀，或 GitHub 上标成了预发布
+	Channel      string   `json:"-"`          // 按哪个渠道查到的（app.UpdateStable / app.UpdateLatest）
+	SHA256       string   `json:"-"`          // 校验通过的 exe SHA-256
+	SHA256Source string   `json:"-"`          // "github" | "site"
+	Source       string   `json:"source,omitempty"`
+	checksumURL  string
+	checksumErr  error
 }
 
 // apiBase GitHub API 的地址。只有测试把它换成 httptest 起的假接口，程序里不改。
 var apiBase = "https://api.github.com"
+
+// minUpdateExeSize 完整性下限（防错误页被当 exe 保存）；测试可调小。
+var minUpdateExeSize int64 = 4 << 20
 
 // currentVersion 正在用的版本。只有测试换它（app.Version 是常量，测不了「用着测试版」和「用着正式版」两种情形）。
 var currentVersion = app.Version
@@ -76,10 +84,26 @@ func StartupUpdate() *StartupNotice {
 	return &cp
 }
 
-// ClearStartupUpdate 清掉内存里的启动更新通知（切换渠道、手动检查或开始更新时调用）。
+// ClearStartupUpdate 清掉内存里的启动更新通知（切换渠道、手动检查无更新或开始更新时调用）。
 func ClearStartupUpdate() {
 	startupMu.Lock()
 	startupNotice = nil
+	startupMu.Unlock()
+}
+
+// SetStartupUpdate 记下发现的新版本通知（启动检查或手动检查查到新版本时调用）。
+func SetStartupUpdate(rel *Release) {
+	if rel == nil || rel.Tag == "" {
+		return
+	}
+	startupMu.Lock()
+	startupNotice = &StartupNotice{
+		Tag:        rel.Tag,
+		Notes:      rel.Notes,
+		SizeBytes:  rel.Size,
+		Prerelease: rel.Prerelease,
+		Channel:    rel.Channel,
+	}
 	startupMu.Unlock()
 }
 
@@ -178,6 +202,113 @@ func check(ctx context.Context, repo, channel, current string) (*Release, bool, 
 	if repo == "" || !strings.Contains(repo, "/") {
 		return nil, false, fmt.Errorf("未配置更新仓库（在全局设置填写，如 yourname/MineDeck）")
 	}
+	if channel != app.UpdateLatest {
+		channel = app.UpdateStable
+	}
+	// 用户改过自定义更新仓库时只走 GitHub，不拿官网的官方发布混用。
+	if strings.EqualFold(repo, app.DefaultUpdateRepo) {
+		switch app.UpdateSourceOf() {
+		case app.UpdateSourceSite:
+			return checkSite(ctx, repo, channel, current)
+		case app.UpdateSourceAuto:
+			return checkAutoBoth(ctx, repo, channel, current)
+		}
+	}
+	return checkGitHub(ctx, repo, channel, current)
+}
+
+// checkAutoBoth 自动模式（B5-24）：并发询问官网与 GitHub，取版本号较新的那个；
+// 哪边连不上就用另一边。官网已返回后对 GitHub 最多再等 siteChecksumTimeout，避免国内直连 GitHub 长时间卡死；
+// 若官网校验和与 GitHub 官方 SHA256SUMS 冲突则立即安全拒绝。
+func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release, bool, error) {
+	type res struct {
+		rel *Release
+		has bool
+		err error
+	}
+	siteCh := make(chan res, 1)
+	ghCh := make(chan res, 1)
+
+	ghCtx, cancelGH := context.WithCancel(ctx)
+	defer cancelGH()
+
+	go func() {
+		r, h, e := checkSite(ctx, repo, channel, current)
+		siteCh <- res{r, h, e}
+	}()
+	go func() {
+		r, h, e := checkGitHub(ghCtx, repo, channel, current)
+		ghCh <- res{r, h, e}
+	}()
+
+	var siteRes, ghRes res
+	var gotSite, gotGH bool
+
+	select {
+	case siteRes = <-siteCh:
+		gotSite = true
+		if errors.Is(siteRes.err, errChecksumMismatch) {
+			return nil, false, siteRes.err
+		}
+		if siteRes.err == nil {
+			// 官网已拿到结果：给 GitHub 有限时间窗口，超时或不可达就直接用官网结果
+			timer := time.NewTimer(siteChecksumTimeout)
+			select {
+			case ghRes = <-ghCh:
+				gotGH = true
+			case <-timer.C:
+				cancelGH()
+			case <-ctx.Done():
+				cancelGH()
+			}
+			timer.Stop()
+		} else {
+			ghRes = <-ghCh
+			gotGH = true
+		}
+	case ghRes = <-ghCh:
+		gotGH = true
+		if ghRes.err == nil {
+			timer := time.NewTimer(siteChecksumTimeout)
+			select {
+			case siteRes = <-siteCh:
+				gotSite = true
+			case <-timer.C:
+			case <-ctx.Done():
+			}
+			timer.Stop()
+		} else {
+			siteRes = <-siteCh
+			gotSite = true
+		}
+	}
+
+	if gotSite && errors.Is(siteRes.err, errChecksumMismatch) {
+		return nil, false, siteRes.err
+	}
+	siteOK := gotSite && siteRes.err == nil && siteRes.rel != nil
+	ghOK := gotGH && ghRes.err == nil && ghRes.rel != nil
+	switch {
+	case siteOK && ghOK:
+		if ghRes.rel.Tag != "" && (siteRes.rel.Tag == "" || compare(ghRes.rel.Tag, siteRes.rel.Tag) > 0) {
+			return ghRes.rel, ghRes.has, nil
+		}
+		// 版本相同时优先官网结果，使 dl.minedeck.cn 排在下载首位
+		return siteRes.rel, siteRes.has, nil
+	case siteOK:
+		return siteRes.rel, siteRes.has, nil
+	case ghOK:
+		return ghRes.rel, ghRes.has, nil
+	case gotSite && siteRes.err != nil:
+		return nil, false, siteRes.err
+	case gotGH && ghRes.err != nil:
+		return nil, false, ghRes.err
+	default:
+		return nil, false, ctx.Err()
+	}
+}
+
+func checkGitHub(ctx context.Context, repo, channel, current string) (*Release, bool, error) {
 	var rel ghRelease
 	if channel == app.UpdateLatest {
 		list, err := fetchReleasesPage(ctx, repo)
@@ -222,28 +353,43 @@ func check(ctx context.Context, repo, channel, current string) (*Release, bool, 
 				}
 			}
 			if !found {
-				return &Release{Channel: app.UpdateStable}, false, nil
+				return &Release{Channel: app.UpdateStable, Source: "github"}, false, nil
 			}
 		}
 	}
-	r := &Release{Tag: rel.TagName, Notes: rel.Body, Prerelease: rel.Prerelease || isPre(rel.TagName), Channel: channel}
+	wantAsset := platformAssetName()
+	r := &Release{Tag: rel.TagName, Notes: rel.Body, Prerelease: rel.Prerelease || isPre(rel.TagName), Channel: channel, Source: "github"}
 	for _, a := range rel.Assets {
 		low := strings.ToLower(a.Name)
-		if strings.HasSuffix(low, ".exe") {
+		if runtime.GOOS == "linux" {
+			if wantAsset != "" && strings.EqualFold(a.Name, wantAsset) {
+				r.AssetURL, r.Size = a.URL, a.Size
+			}
+		} else if strings.HasSuffix(low, ".exe") {
 			r.AssetURL, r.Size = a.URL, a.Size
 		}
 		if low == "sha256sums" || strings.HasSuffix(low, ".sha256") {
 			r.checksumURL = a.URL
 		}
 	}
-	if r.AssetURL != "" && r.checksumURL != "" {
-		r.SHA256 = fetchChecksum(ctx, r.checksumURL, "MineDeck.exe")
+	if r.AssetURL != "" {
+		if app.UpdateSourceOf() == app.UpdateSourceGitHub {
+			r.DownloadURLs = []string{r.AssetURL}
+		} else {
+			r.DownloadURLs = updateMirrors(r.AssetURL)
+		}
+	}
+	if r.AssetURL != "" && r.checksumURL != "" && wantAsset != "" {
+		r.SHA256 = fetchChecksum(ctx, r.checksumURL, wantAsset)
+		if r.SHA256 != "" {
+			r.SHA256Source = "github"
+		}
 	}
 	return r, newer(rel.TagName, current), nil
 }
 
 // fetchChecksum 直连（绝不经镜像）拉取官方 checksums 资产并取出 filename 的 SHA-256。
-// 校验和必须来自可信源：若走第三方镜像，镜像可同时伪造 exe 与其校验和，防护形同虚设。
+// 校验和必须来自可信源：若走第三方镜像，镜像可同时伪造发布包与其校验和，防护形同虚设。
 func fetchChecksum(ctx context.Context, url, filename string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -258,10 +404,15 @@ func fetchChecksum(ctx context.Context, url, filename string) string {
 		return ""
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	for _, line := range strings.Split(string(body), "\n") {
+	return parseChecksumLine(string(body), filename)
+}
+
+func parseChecksumLine(body, filename string) string {
+	body = strings.TrimPrefix(body, "\xef\xbb\xbf")
+	for _, line := range strings.Split(body, "\n") {
 		fields := strings.Fields(line) // 兼容 "<hash>  file" 与 "<hash> *file"
 		if len(fields) >= 2 && strings.TrimPrefix(strings.TrimSpace(fields[len(fields)-1]), "*") == filename {
-			return fields[0]
+			return strings.TrimSpace(fields[0])
 		}
 	}
 	return ""
@@ -386,20 +537,117 @@ func compare(a, b string) int {
 	return 0
 }
 
-// errNoSelfUpdate 换程序的那一步（run_windows.go）只有 Windows 版有；Mac 版先拦下，不白下一个 Windows 的 exe。
+// errNoSelfUpdate 换程序的那一步（run_windows.go / run_linux.go）仅支持 Windows 与 Linux；Mac 版先拦下。
 var errNoSelfUpdate = errors.New("Mac 版还不能在程序里自动更新，请到发布页下载新版本")
 
-// Apply 下载新版并写入换血脚本；调用方随后应触发程序退出。
-func Apply(ctx context.Context, r *Release) error {
-	if runtime.GOOS != "windows" {
+func platformAssetName() string {
+	return platformAssetNameFor(runtime.GOOS, runtime.GOARCH)
+}
+
+func platformAssetNameFor(goos, goarch string) string {
+	switch goos {
+	case "linux":
+		switch goarch {
+		case "amd64":
+			return "minedeck-linux-amd64.tar.gz"
+		case "arm64":
+			return "minedeck-linux-arm64.tar.gz"
+		default:
+			return ""
+		}
+	default:
+		return "MineDeck.exe"
+	}
+}
+
+func ensureSelfUpdateSupported() error {
+	return ensureSelfUpdateSupportedFor(runtime.GOOS, runtime.GOARCH)
+}
+
+func ensureSelfUpdateSupportedFor(goos, goarch string) error {
+	switch goos {
+	case "windows":
+		return nil
+	case "linux":
+		if platformAssetNameFor(goos, goarch) == "" {
+			return fmt.Errorf("当前 Linux 架构（%s）暂不支持程序内自动更新，请到发布页手动下载", goarch)
+		}
+		return nil
+	default:
 		return errNoSelfUpdate
 	}
-	if r.AssetURL == "" {
+}
+
+// validateReleaseForDownload 下载或安装前统一校验 Release 具备可下载源和可信校验和。
+func validateReleaseForDownload(r *Release) error {
+	if r == nil {
+		return fmt.Errorf("未查到可用更新")
+	}
+	if len(downloadURLsOf(r)) == 0 {
+		if runtime.GOOS == "linux" {
+			if name := platformAssetName(); name != "" {
+				return fmt.Errorf("这个版本没有附带 %s 安装包", name)
+			}
+			return fmt.Errorf("这个版本没有附带适用于当前 Linux 架构的安装包")
+		}
 		return fmt.Errorf("这个版本没有附带 exe 文件")
 	}
+	if r.checksumErr != nil {
+		return r.checksumErr
+	}
 	if r.SHA256 == "" {
-		// 无官方校验和则拒绝：避免经第三方镜像下载并执行未经校验的 exe（供应链/MITM RCE）
+		// 无官方校验和则拒绝：避免经第三方镜像下载并执行未经校验的包（供应链/MITM RCE）
 		return fmt.Errorf("拿不到这个版本的 SHA256SUMS（文件没有，或下不下来）。没有这份校验，已取消更新。")
+	}
+	return nil
+}
+
+// downloadURLsOf 返回按优先级排列的新版 exe 下载候选地址。
+func downloadURLsOf(r *Release) []string {
+	if r == nil {
+		return nil
+	}
+	if len(r.DownloadURLs) > 0 {
+		return r.DownloadURLs
+	}
+	if r.AssetURL == "" {
+		return nil
+	}
+	if app.UpdateSourceOf() == app.UpdateSourceGitHub {
+		return []string{r.AssetURL}
+	}
+	return updateMirrors(r.AssetURL)
+}
+
+// updateMirrors 软件更新的 GitHub 加速候选：gh-proxy.com，最后直连。ghfast.top 不再用：12-05 两份大陆实测里
+// 一份很慢（301 字节等了 8 秒）、一份超时。下载 frpc、取 AI 价格数据那两处还走 dl.GHMirrors，不在这次改动里。
+func updateMirrors(u string) []string {
+	return []string{"https://gh-proxy.com/" + u, u}
+}
+
+// Apply 下载新版并完成换血准备；调用方随后应触发程序退出。
+func Apply(ctx context.Context, r *Release) error {
+	if err := ensureSelfUpdateSupported(); err != nil {
+		return err
+	}
+	if err := validateReleaseForDownload(r); err != nil {
+		return err
+	}
+	if runtime.GOOS == "linux" {
+		archivePath := filepath.Join(linuxUpdateDir(), platformAssetName())
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		if err := dl.Fetch(cctx, dl.Request{
+			URLs: downloadURLsOf(r), Dest: archivePath, MinSize: minUpdateExeSize, SHA256: r.SHA256,
+			Probe: app.ProbeUpdate(), OnSwitch: switchLog(r.Tag),
+		}, nil); err != nil {
+			return wrapUpdateFallbackHint(fmt.Errorf("下载新版本失败: %w", err), "请检查网络后重试，或去发布页手动下载")
+		}
+		if err := applyLinuxArchive(archivePath); err != nil {
+			dl.RemoveDownload(archivePath)
+			return err
+		}
+		return nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -408,12 +656,22 @@ func Apply(ctx context.Context, r *Release) error {
 	newExe := filepath.Join(app.Base, "MineDeck.new.exe")
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	// 经镜像下载但以官方 SHA-256 强校验：镜像被投毒/中间人返回的伪 exe 会校验失败、绝不落地执行
+	// 经官方源/镜像下载并以 SHA-256 强校验：任何伪造或损坏的 exe 都会校验失败、绝不落地执行
 	if err := dl.Fetch(cctx, dl.Request{
-		URLs: dl.GHMirrors(r.AssetURL), Dest: newExe, MinSize: 4 << 20, SHA256: r.SHA256,
+		URLs: downloadURLsOf(r), Dest: newExe, MinSize: minUpdateExeSize, SHA256: r.SHA256,
+		Probe: app.ProbeUpdate(), OnSwitch: switchLog(r.Tag), // 「自动」时先测速（B5-39），慢了换线路（B5-40）
 	}, nil); err != nil {
 		return wrapUpdateFallbackHint(fmt.Errorf("下载新版本失败: %w", err), "请检查网络后重试，或去发布页手动下载")
 	}
 	// 换 exe 的脚本等本进程退出以后才动手，怎么写的、为什么这么写见 run_windows.go 的 swapScript
 	return startSwap(app.Base, exe, newExe, os.Getpid())
+}
+
+// switchLog 给下载新版本的 dl.Request.OnSwitch 用（B5-40）：软件更新的进度在「设置 → 关于」里，那里没有地方说
+// 换了线路，不新加界面，只写程序日志。
+func switchLog(tag string) func(from, to string, bytesPerSec int64) {
+	name := strings.TrimSpace("MineDeck " + tag)
+	return func(from, to string, bytesPerSec int64) {
+		log.Printf("软件更新：%s", dl.SwitchLine(name, from, to, bytesPerSec))
+	}
 }

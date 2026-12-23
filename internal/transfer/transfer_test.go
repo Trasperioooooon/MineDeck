@@ -2,8 +2,10 @@ package transfer
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,8 +23,9 @@ import (
 	"minedeck/internal/tasks"
 )
 
-// 测试环境：缓存目录里有版本清单和一个「本机已装」的假 Java 17（java.Resolve 的 Cached 路径命中它），
-// 都是 inst 包测试的同一套做法。
+// 测试环境：缓存目录里有版本清单和一个「本机已装」的假 Java 17。导入时准备 Java 那一步换成 testResolveJava 直接给它的路径；
+// 12-06 起这个包的用例已经没有别处会真去跑它（复审 N1 核过），复制测试程序当 java.exe、认 -version 那一段是 inst 包测试的老做法，
+// 留着没删（删之前要逐条确认没有用例要这个文件真的在，见待办）。
 //
 // 光这样并不是「全程不联网」：取版本清单是先试网络、取不到才用缓存，有网的机器上导入的每条用例都会真的去连
 // 镜像站，取到的是真清单，还会把缓存里这份测试用的盖掉（2026-11-16 用记拨号的办法查出来的：单跑时有五条用例
@@ -36,6 +39,10 @@ const testManifest = `{"latest":{"release":"1.20.1","snapshot":"1.20.1"},"versio
 var testJava17 string
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "-version" { // B5-38/B5-35：扮演可通过 java -version 的测试 Java 17
+		fmt.Fprintln(os.Stderr, `openjdk version "17.0.1" 2021-10-19`)
+		os.Exit(0)
+	}
 	dltest.NoInternet()
 	dir, err := os.MkdirTemp("", "md-transfer-test")
 	if err != nil {
@@ -54,11 +61,20 @@ func TestMain(m *testing.M) {
 	if err := os.MkdirAll(filepath.Dir(testJava17), 0o755); err != nil {
 		panic(err)
 	}
-	for p, b := range map[string][]byte{testJava17: nil, filepath.Join(dir, "javas.json"): javas} {
-		if err := os.WriteFile(p, b, 0o644); err != nil {
-			panic(err)
+	if err := os.WriteFile(filepath.Join(dir, "javas.json"), javas, 0o644); err != nil {
+		panic(err)
+	}
+	if selfExe, err := os.Executable(); err == nil {
+		if in, oerr := os.Open(selfExe); oerr == nil {
+			out, cerr := os.OpenFile(testJava17, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+			if cerr == nil {
+				_, _ = io.Copy(out, in)
+				_ = out.Close()
+			}
+			_ = in.Close()
 		}
 	}
+	resolveJava = testResolveJava
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -86,6 +102,19 @@ func newEnv(t *testing.T) *env {
 		}
 	}
 	return &env{servers: app.ServersDir}
+}
+
+// testResolveJava 是整个包的用例里导入「准备 Java」那一步用的（TestMain 里换上）：直接给 TestMain 装的测试 Java 17，
+// 不跑它的 java -version、不联网。用真的 java.Resolve 时，机器忙时那一下 java -version 可能超过 java 包的 5 秒期限，
+// 它就当这个 Java 坏了、改去下载；测试里不许联网，导入就在准备 Java 那一步失败，盖过了用例真正要测的东西
+// （12-05 全量时 TestImportDropsRuntimeSettings、12-06 全量时 TestExportModeAndPackingGuard 都这样挂过）。
+// 要的不是 Java 17 时照实报错。
+func testResolveJava(_ context.Context, major int, logf func(string, ...any), _ func(done, total int64)) (string, error) {
+	if major != 17 {
+		return "", fmt.Errorf("测试里只有 Java 17，导入要的是 Java %d", major)
+	}
+	logf("使用测试用的 Java 17: %s", testJava17)
+	return testJava17, nil
 }
 
 func setConfig(t *testing.T, mutate func(*app.Config)) {
@@ -129,8 +158,15 @@ func writeJar(t *testing.T, path, modID, name, version string) {
 	f.Close()
 }
 
+func transferRunScriptName() string {
+	if runtime.GOOS == "linux" {
+		return "run.sh"
+	}
+	return "run.bat"
+}
+
 // fakeInstance 造一台 A 的服务器目录并写好 instance.json（返回目录）。
-// 内容：世界、配置、两个模组（一个正常、一个魔改——不是 zip）、名单、eula、logs、run.bat。
+// 内容：世界、配置、两个模组（一个正常、一个魔改——不是 zip）、名单、eula、logs、run.bat / run.sh。
 func fakeInstance(t *testing.T, name string) string {
 	t.Helper()
 	dir := filepath.Join(app.ServersDir, "server-a")
@@ -147,6 +183,7 @@ func fakeInstance(t *testing.T, name string) string {
 	writeFile(t, filepath.Join(dir, "mods", "魔改-private.jar"), "不是 zip 的内容")      // 线上无对应的魔改 jar
 	writeFile(t, filepath.Join(dir, "logs", "latest.log"), "log")                 // 不进包
 	writeFile(t, filepath.Join(dir, "run.bat"), "@echo off\r\n")                  // 不进包（B 重新生成）
+	writeFile(t, filepath.Join(dir, "run.sh"), "#!/bin/sh\n")                     // 不进包（B 重新生成）
 	writeFile(t, filepath.Join(dir, "server.jar"), "fake paper server jar bytes") // 完整模式会带走
 	s := inst.Settings{
 		Name: name, Core: mcsrc.CorePaper, MC: "1.20.1", Build: "100",
@@ -380,7 +417,7 @@ func TestExportImportRoundtripFull(t *testing.T) {
 			t.Errorf("包里少了 %s；实际：%v", want, ents)
 		}
 	}
-	for _, banned := range []string{"instance/world/session.lock", "instance/logs/latest.log", "instance/run.bat", "instance/instance.json"} {
+	for _, banned := range []string{"instance/world/session.lock", "instance/logs/latest.log", "instance/run.bat", "instance/run.sh", "instance/instance.json"} {
 		if has(banned) {
 			t.Errorf("包里不该有 %s", banned)
 		}
@@ -428,14 +465,15 @@ func TestExportImportRoundtripFull(t *testing.T) {
 	if log := strings.Join(isnap.Log, "\n"); !strings.Contains(log, "-XX:+UseG1GC") {
 		t.Errorf("日志里该写明原来的 JVM 参数没带过来：\n%s", log)
 	}
-	// 到启动参数这一层：run.bat 与托管启动共用 launchArgs
-	got, err := os.ReadFile(filepath.Join(i.Dir, "run.bat"))
+	// 到启动参数这一层：启动脚本与托管启动共用 launchArgs
+	scriptName := transferRunScriptName()
+	got, err := os.ReadFile(filepath.Join(i.Dir, scriptName))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"-Xmx2048M", "server.jar", "nogui"} {
 		if !strings.Contains(string(got), want) {
-			t.Errorf("run.bat 里没有 %s：\n%s", want, got)
+			t.Errorf("%s 里没有 %s：\n%s", scriptName, want, got)
 		}
 	}
 	args := inst.LaunchArgsOf(i)
@@ -527,6 +565,7 @@ func TestExportCarriesCoreConfigs(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "config", "minedeck", "companion.properties"), "token=这台电脑上的令牌\n")
 	writeFile(t, filepath.Join(dir, "gameai.json"), "{}")
 	writeFile(t, filepath.Join(dir, "log4j2_112-116.xml"), "<Configuration/>")
+	writeFile(t, filepath.Join(dir, "log4j2_112-116_craftbukkit.xml"), "<Configuration/>") // CraftBukkit 系用的那份 MineDeck 自带的
 	writeFile(t, filepath.Join(dir, ".minedeck", "config-backups", "server.properties.1"), "x")
 	// 空文件夹：Forge 装好就有空的 defaultconfigs；清单之外的空文件夹（里面只有空的子文件夹）同理，没有东西可带
 	for _, empty := range []string{"defaultconfigs", filepath.Join("空文件夹", "里面也是空的")} {
@@ -551,8 +590,8 @@ func TestExportCarriesCoreConfigs(t *testing.T) {
 				t.Errorf("full=%v：%s 应该进包", full, want)
 			}
 		}
-		for _, not := range []string{"instance/dynmap/", "instance/我的笔记.txt", "instance/cache/", "instance/usercache.json", "instance/logs/", "instance/run.bat", "instance/instance.json",
-			"instance/config/minedeck/", "instance/gameai.json", "instance/log4j2_112-116.xml", "instance/.minedeck/"} {
+		for _, not := range []string{"instance/dynmap/", "instance/我的笔记.txt", "instance/cache/", "instance/usercache.json", "instance/logs/", "instance/run.bat", "instance/run.sh", "instance/instance.json",
+			"instance/config/minedeck/", "instance/gameai.json", "instance/log4j2_112-116.xml", "instance/log4j2_112-116_craftbukkit.xml", "instance/.minedeck/"} {
 			if strings.Contains(ents, not) {
 				t.Errorf("full=%v：%s 不该进包", full, not)
 			}
@@ -574,7 +613,7 @@ func TestExportCarriesCoreConfigs(t *testing.T) {
 				t.Errorf("full=%v：没进包的 %s 要写进剔除清单和任务日志\n剔除清单：%s\n日志：%s", full, want, excluded, log)
 			}
 		}
-		for _, not := range []string{"cache", "usercache.json", "run.bat", "instance.json", "server.jar", "gameai.json", "log4j2", ".minedeck"} {
+		for _, not := range []string{"cache", "usercache.json", "run.bat", "run.sh", "instance.json", "server.jar", "gameai.json", "log4j2", ".minedeck"} {
 			if strings.Contains(excluded, not) {
 				t.Errorf("full=%v：%s 会重新生成或重新下载，不用列进「没进包」：%s", full, not, excluded)
 			}
@@ -838,10 +877,10 @@ func TestImportCleanupFailureKeepsMarker(t *testing.T) {
 		if filepath.Base(p) != "server.properties" || !strings.HasPrefix(p, root) || held != nil {
 			return
 		}
-		// 改端口的时候：别的程序占着世界里的一个文件，收尾写 run.bat 又会失败（那个位置上放一个文件夹）
+		// 改端口的时候：别的程序占着世界里的一个文件，收尾写启动脚本又会失败（那个位置上放一个文件夹）
 		dir = filepath.Dir(p)
 		held, _ = os.Open(filepath.Join(dir, "world", "level.dat"))
-		_ = os.Mkdir(filepath.Join(dir, "run.bat"), 0o755)
+		_ = os.Mkdir(filepath.Join(dir, transferRunScriptName()), 0o755)
 	}
 	iid, err := ImportAsync(m, snap.Result, ImportReq{Name: "B 的服", EULA: true, Root: root, Port: 25599})
 	if err != nil {

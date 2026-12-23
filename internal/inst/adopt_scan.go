@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 
+	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/modpack"
 	"minedeck/internal/zipguard"
 )
 
@@ -40,6 +44,13 @@ type AdoptTarget struct {
 	JavaMajor int    `json:"javaMajor"` // 服务端自己写明要的 Java；没写为 0
 }
 
+// AdoptWorldItem 接管扫描识别到的世界目录摘要。
+type AdoptWorldItem struct {
+	Name      string `json:"name"`
+	Folder    string `json:"folder"`
+	SizeBytes int64  `json:"sizeBytes"`
+}
+
 // AdoptScan 识别结果。
 type AdoptScan struct {
 	Dir          string        `json:"dir"`
@@ -61,8 +72,21 @@ type AdoptScan struct {
 	// 接管沿用原来的值、不改，只在表单上写出来（可用性走查 R02）
 	WhitelistOn *bool `json:"whitelistOn"`
 
-	prev *Settings // Managed 时原来的设置
-	key  string    // validateAdopt 登记的目录占位键（见 dirKey），任务结束时释放
+	// v3.3.0 阶段 3 扩展（B3-14 / B3-02 / A3）
+	Icon          string           `json:"icon,omitempty"`
+	Worlds        []AdoptWorldItem `json:"worlds,omitempty"`
+	DirBytes      int64            `json:"dirBytes"`
+	DiskFreeBytes int64            `json:"diskFreeBytes"`
+	DiskDrive     string           `json:"diskDrive,omitempty"`
+	CanCopy       bool             `json:"canCopy"`
+	MCSMNickname  string           `json:"mcsmNickname,omitempty"`
+	// MCDR 这个文件夹（或它的上一级）对得上 MCDReforged 时才有。只读识别，不改变启动方式。
+	MCDR *mcdr.Info `json:"mcdr,omitempty"`
+
+	prev    *Settings // Managed 时原来的设置
+	key     string    // validateAdopt 登记的源目录占位键（见 dirKey），任务结束时释放
+	destDir string    // place == "copy" 时预留的目标目录
+	destKey string    // place == "copy" 时目标目录占位键
 }
 
 // adoptCand 候选启动方式加上排序用的分数。
@@ -102,6 +126,11 @@ var (
 
 // scanServerDir 识别 dir（已经是清理过的绝对路径）。里面找不到能启动的东西时报错。
 func scanServerDir(dir string) (*AdoptScan, error) {
+	// MCDR 根目录的游戏文件通常在 working_directory 里。选中根目录时不把它当成服务器接管，
+	// 免得直接启动根上碰巧留下的 jar，和 MCDR 真正要拉起的服务端不是同一个。
+	if err := mcdr.AdoptBlock(dir); err != nil {
+		return nil, err
+	}
 	sc := &AdoptScan{Dir: dir, Targets: []AdoptTarget{}, ExtraJVM: []string{}, Notes: []string{}}
 
 	if s, err := readSettings(dir); err == nil {
@@ -161,7 +190,7 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 		if hints.targets[strings.ToLower(c.Target)] {
 			c.rank += rankScript
 		}
-		if sc.prev != nil && strings.EqualFold(c.Target, sc.prev.LaunchTarget) {
+		if sc.prev != nil && sameLaunchTarget(c.Target, sc.prev.LaunchTarget) {
 			c.rank += rankPrev
 		}
 		// 有 velocity.toml 时，代理端比未点名的其他服务端优先（30+25=55 > rankArgs=50）；启动脚本点名的加了 rankScript（100），仍更高。
@@ -226,7 +255,7 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 	top := cands[0]
 	// MineDeck 管过的目录、启动文件也还是原来那个：核心和版本信 instance.json 里记的
 	trustPrev := false
-	if p := sc.prev; p != nil && strings.EqualFold(top.Target, p.LaunchTarget) && mcsrc.ValidCore(p.Core) && p.MC != "" {
+	if p := sc.prev; p != nil && sameLaunchTarget(top.Target, p.LaunchTarget) && mcsrc.ValidCore(p.Core) && p.MC != "" {
 		trustPrev = true
 		cands[0].Core, cands[0].MC, cands[0].Build = string(p.Core), p.MC, p.Build
 		top = cands[0]
@@ -264,6 +293,7 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 		fromArgsFile, skippedArgs = len(sc.ExtraJVM)-had, skipped
 	}
 
+	sc.Icon = ReadDirIconDataURL(dir)
 	if mcsrc.KindOf(mcsrc.Core(sc.Core)) != mcsrc.KindProxy {
 		level := "world" // 存档目录：server.properties 里没写（或者还没有这个文件）就是默认的 world
 		if p, err := LoadProps(filepath.Join(dir, "server.properties")); err == nil {
@@ -280,6 +310,7 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 				sc.HasWorld = true
 			}
 		}
+		sc.Worlds = scanAdoptWorlds(dir, level)
 		if b, err := readCapped(filepath.Join(dir, "eula.txt"), 64<<10); err == nil {
 			sc.EULA = reEULA.Match(b)
 		}
@@ -310,41 +341,65 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 	if hints.otherFlags && sc.prev == nil {
 		sc.Notes = append(sc.Notes, "原来的启动脚本里还有别的 JVM 参数，不会自动带过来。需要的话，接管后在「设置 → 启动与内存」里补上。")
 	}
+	if info := mcdr.Inspect(dir); info != nil {
+		sc.MCDR = info
+		sc.Notes = append(sc.Notes, info.Note)
+		if info.Where == mcdr.WhereParent {
+			sc.Notes = append(sc.Notes, "选择「复制到 MineDeck」时只复制这个游戏文件夹，MCDR 的 config.yml、permission.yml 和插件留在原处，不会被复制，也不会被改写。")
+		}
+		if info.Where == mcdr.WhereParent || info.Where == mcdr.WhereSelf {
+			sc.Notes = append(sc.Notes, "选择「在原位置接管」时会改写游戏文件夹里的 "+runScriptName()+"（原有的另存）和 Forge / NeoForge 的 user_jvm_args.txt，若 MCDR 的 start_command 直接运行该脚本会受影响；再用 MCDR 启动时，端口已被占用会拦下。")
+		}
+	}
 	return sc, nil
 }
 
-// scanArgsTargets Forge / NeoForge（1.17 起）装好后留下的参数文件。装过多个版本时都列出来，新的在前。
+// scanArgsTargets Forge / NeoForge（1.17 起）装好后留下的参数文件。Windows 只认 win_args.txt；非 Windows 同一版本目录下同时存在 win_args.txt 与 unix_args.txt 时去重只留 unix_args.txt，缺失时回退 win_args.txt。
 func scanArgsTargets(dir string) []adoptCand {
+	return scanArgsTargetsForOS(dir, runtime.GOOS)
+}
+
+func scanArgsTargetsForOS(dir, goos string) []adoptCand {
 	var out []adoptCand
+	primary, fallback := preferredArgsFiles(goos)
+	root := os.DirFS(dir)
 	for _, g := range []struct {
-		pattern string
-		core    mcsrc.Core
+		base string
+		core mcsrc.Core
 	}{
-		{"libraries/net/neoforged/neoforge/*/win_args.txt", mcsrc.CoreNeoForge},
-		{"libraries/net/minecraftforge/forge/*/win_args.txt", mcsrc.CoreForge},
+		{"libraries/net/neoforged/neoforge/*", mcsrc.CoreNeoForge},
+		{"libraries/net/minecraftforge/forge/*", mcsrc.CoreForge},
 	} {
-		ms, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(g.pattern)))
-		var group []adoptCand
-		for _, m := range ms {
-			rel, err := filepath.Rel(dir, m)
+		// 模式只用在服务器文件夹里面那一段：整条路径进了模式，文件夹名里的方括号（「[1.20.1]机械动力」）会被当成通配符，一个也找不到。
+		// 读不了的文件夹当作没有（照旧落到「找不到能启动的文件」）；报错只会是模式写坏了，这里的是写死的
+		byDir := map[string]string{}
+		var dirs []string
+		for _, argsName := range []string{primary, fallback} {
+			if argsName == "" {
+				continue
+			}
+			ms, err := fs.Glob(root, g.base+"/"+argsName)
 			if err != nil {
 				continue
 			}
-			ver := filepath.Base(filepath.Dir(m))
-			var c adoptCand
-			c.Target = "args:" + filepath.ToSlash(rel)
-			c.Core = string(g.core)
-			if b, err := readCapped(m, 1<<20); err == nil {
-				toks := strings.Fields(string(b))
-				for i := 0; i+1 < len(toks); i++ {
-					switch toks[i] {
-					case "--fml.mcVersion":
-						c.MC = toks[i+1]
-					case "--fml.forgeVersion", "--fml.neoForgeVersion":
-						c.Build = toks[i+1]
-					}
+			for _, rel := range ms {
+				parent := path.Dir(rel)
+				if _, ok := byDir[parent]; !ok {
+					byDir[parent] = rel
+					dirs = append(dirs, parent)
 				}
 			}
+		}
+		sort.Strings(dirs)
+		var group []adoptCand
+		for _, parent := range dirs {
+			rel := byDir[parent]
+			m := filepath.Join(dir, filepath.FromSlash(rel))
+			ver := path.Base(parent)
+			var c adoptCand
+			c.Target = "args:" + rel
+			c.Core = string(g.core)
+			c.MC, c.Build = argsFileVersions(m)
 			if g.core == mcsrc.CoreForge { // 目录名是 <mc>-<forge>
 				if mc, build, ok := strings.Cut(ver, "-"); ok {
 					if c.MC == "" {
@@ -367,6 +422,25 @@ func scanArgsTargets(dir string) []adoptCand {
 		out = append(out, group...)
 	}
 	return out
+}
+
+// argsFileVersions Forge / NeoForge 的参数文件（win_args.txt）里自己写着的 Minecraft 版本和加载器版本
+// （--fml.mcVersion、--fml.forgeVersion 或 --fml.neoForgeVersion 后面那一个）。没写的、读不了的是空串。
+func argsFileVersions(p string) (mc, build string) {
+	b, err := readCapped(p, 1<<20)
+	if err != nil {
+		return "", ""
+	}
+	toks := strings.Fields(string(b))
+	for i := 0; i+1 < len(toks); i++ {
+		switch toks[i] {
+		case "--fml.mcVersion":
+			mc = toks[i+1]
+		case "--fml.forgeVersion", "--fml.neoForgeVersion":
+			build = toks[i+1]
+		}
+	}
+	return mc, build
 }
 
 // scanRootJars 根目录里的 jar，逐个认。安装器、BuildTools 不算；读不开的（不是 zip）跳过。
@@ -594,12 +668,15 @@ func (h scriptHints) xmxFor(target string) int {
 }
 
 // scanScripts 看根目录里的启动脚本：用的是哪个 jar 或参数文件、分了多少内存。
-// 一行一行看，注释掉的行（rem、::、#）不算。只按 ASCII 找，脚本是 GBK 还是 UTF-8 都一样。MineDeck 自己生成的 run.bat 不算。
-// Windows 的脚本（.bat / .cmd / .ps1）说了算；一个都没有时才看 .sh——Forge 安装器会同时留下 run.bat 和 run.sh，
-// 用户后来只改了 run.bat 的话，run.sh 里写的还是老的。
+// 一行一行看，注释掉的行（rem、::、#）不算。只按 ASCII 找，脚本是 GBK 还是 UTF-8 都一样。MineDeck 自己生成的 run.bat / run.sh 不算。
+// Windows 上 .bat / .cmd / .ps1 优先，一个都没有时才看 .sh；非 Windows 上有非自产 .sh 时 .sh 优先，没有 .sh 时回退看 .bat / .cmd / .ps1。
 func scanScripts(dir string) scriptHints {
+	return scanScriptsForOS(dir, runtime.GOOS)
+}
+
+func scanScriptsForOS(dir, goos string) scriptHints {
 	win, sh := newScriptHints(), newScriptHints()
-	winSeen, seen := false, 0
+	winSeen, shSeen, seen := false, false, 0
 	for _, e := range listDir(dir, dirLimit) {
 		var h *scriptHints
 		switch strings.ToLower(filepath.Ext(e.Name())) {
@@ -615,11 +692,13 @@ func scanScripts(dir string) scriptHints {
 		}
 		seen++
 		b, err := readCapped(filepath.Join(dir, e.Name()), 256<<10)
-		if err != nil || isOurRunBat(b) {
+		if err != nil || isOurRunBat(b) || isOurRunSh(b) {
 			continue
 		}
 		if h == &win {
 			winSeen = true
+		} else {
+			shSeen = true
 		}
 		for _, line := range bytes.Split(b, []byte("\n")) {
 			line = bytes.TrimSpace(line)
@@ -635,7 +714,8 @@ func scanScripts(dir string) scriptHints {
 				hit = append(hit, "jar:"+strings.ToLower(string(name)))
 			}
 			for _, m := range reScriptArgs.FindAllSubmatch(line, -1) {
-				hit = append(hit, "args:"+strings.ToLower(strings.ReplaceAll(string(m[1]), "\\", "/"))+"/win_args.txt")
+				base := "args:" + strings.ToLower(strings.ReplaceAll(string(m[1]), "\\", "/"))
+				hit = append(hit, base+"/win_args.txt", base+"/unix_args.txt")
 			}
 			x := xmxOf(line)
 			for _, t := range hit {
@@ -652,10 +732,16 @@ func scanScripts(dir string) scriptHints {
 			}
 		}
 	}
-	if winSeen {
-		return win
+	if goos == "windows" {
+		if winSeen {
+			return win
+		}
+		return sh
 	}
-	return sh
+	if shSeen {
+		return sh
+	}
+	return win
 }
 
 // isScriptComment 这一行（已去掉首尾空白）是不是脚本里的注释：bat 的 rem 和 ::，sh / ps1 的 #。
@@ -759,6 +845,11 @@ func argfileTokens(line string) []string {
 // isOurRunBat 这个 run.bat 是不是 MineDeck（或改名前的 AutoMCHUB）生成的：接管时不用备份，也不拿它当「用户原来的脚本」看。
 func isOurRunBat(b []byte) bool {
 	return bytes.Contains(b, []byte(" - MineDeck\r\ncd /d \"%~dp0\"")) || bytes.Contains(b, []byte(" - AutoMCHUB\r\ncd /d \"%~dp0\""))
+}
+
+// isOurRunSh 这个 run.sh 是不是 MineDeck 生成的：接管时不用备份，也不拿它当「用户原来的脚本」看。
+func isOurRunSh(b []byte) bool {
+	return bytes.Contains(b, []byte("# MineDeck 生成"))
 }
 
 // mcFromLogs 从最近一次的日志里找 Minecraft 版本。
@@ -869,23 +960,37 @@ func splitVersion(v string) (nums []int, rest string) {
 	return nums, v[i:]
 }
 
-// suggestName 建议的名称：MineDeck 管过的用原来的名字，否则用文件夹名（去掉名称里不能有的字符）。
+// suggestName 建议的名称：MineDeck 管过的用原来的名字，其次认 MCSManager 旁边的实例配置 nickname（A3），否则用文件夹名。
 func suggestName(sc *AdoptScan, dir string) string {
 	if sc.prev != nil && validateName(sc.prev.Name) == nil {
 		return strings.TrimSpace(sc.prev.Name)
 	}
+	if nick := detectMCSMNickname(dir); nick != "" {
+		clean := sanitizeSuggestedName(nick)
+		if clean != "" {
+			sc.MCSMNickname = clean
+			return clean
+		}
+	}
+	if clean := sanitizeSuggestedName(filepath.Base(dir)); clean != "" {
+		return clean
+	}
+	return "我的服务器"
+}
+
+func sanitizeSuggestedName(raw string) string {
 	name := strings.Map(func(r rune) rune {
 		if strings.ContainsRune(invalidNameChars, r) || r < 0x20 {
 			return -1
 		}
 		return r
-	}, filepath.Base(dir))
+	}, raw)
 	name = strings.TrimRight(strings.TrimSpace(name), ". ")
 	if r := []rune(name); len(r) > 36 { // 留几个字给重名时加的序号
 		name = strings.TrimRight(string(r[:36]), ". ")
 	}
 	if validateName(name) != nil {
-		return "我的服务器"
+		return ""
 	}
 	return name
 }
@@ -938,12 +1043,49 @@ func vanillaBesideNote(cands []adoptCand) string {
 	return "旁边的 " + vanilla[0] + " 是原版，没有用它。"
 }
 
+// serverContentDirs 服务端自己的内容文件夹（小写）：里面有 jar 也不是「下面还有一台服务器」。
+var serverContentDirs = map[string]bool{
+	"mods": true, "plugins": true, "libraries": true, "config": true, "defaultconfigs": true, "kubejs": true, "scripts": true,
+	"resourcepacks": true, "shaderpacks": true, "datapacks": true, "logs": true, "crash-reports": true, "versions": true, "cache": true,
+}
+
+// uninstalledPackErr dir 是不是解开的、只带启动脚本的服务端包（ServerPackCreator 这类，要哪个加载器写在 variables.txt 或它自己的
+// manifest.json 里，见 modpack.DeclaredCore）：加载器要第一次运行启动脚本才装，所以这里找不到能启动的东西。
+// 是的话说明怎么办；接管只登记已有的文件、不替人安装，装加载器的是「导入整合包」。
+func uninstalledPackErr(dir string) error {
+	vars, _ := readCapped(filepath.Join(dir, "variables.txt"), 256<<10)
+	manifest, _ := readCapped(filepath.Join(dir, "manifest.json"), 16<<20)
+	d, ok := modpack.DeclaredCore(vars, manifest)
+	if !ok || d.Unsupported() != nil {
+		return nil
+	}
+	what := coreNameOf(d.Core) + " " + coreVersionText(d.MC, d.Loader)
+	how := "MineDeck 会按包里写明的版本把加载器装好"
+	if d.Loader == "" { // 只有 Fabric 可以不写加载器版本（modpack.DeclaredCore）
+		how = "MineDeck 会按包里写明的 Minecraft 版本装上推荐版本的 " + coreNameOf(d.Core)
+	}
+	return fmt.Errorf("这个文件夹是只带启动脚本的服务端包，%s 还没有装进来，所以没有能启动的文件。接管不会替你安装加载器："+
+		"请到「新建服务器 → 导入整合包」选这个包原来的压缩包，%s；"+
+		"压缩包不在了的话，先运行文件夹里的启动脚本（%s）把加载器装好，再来接管", what, how, packStartScriptForOS(runtime.GOOS))
+}
+
+// packStartScriptForOS 服务端包自带的启动脚本在报错里举的例子：Linux 上运行的是 start.sh，别的系统照旧写 start.bat。
+func packStartScriptForOS(goos string) string {
+	if goos == "linux" {
+		return "start.sh"
+	}
+	return "start.bat"
+}
+
 // noServerErr 文件夹里没找到服务端时的报错：下一层有像服务器的文件夹就点出来（常见的是选到了上一层）。
 func noServerErr(dir string) error {
+	if err := uninstalledPackErr(dir); err != nil {
+		return err
+	}
 	var subs []string
 	checked := 0
 	for _, e := range listDir(dir, dirLimit) {
-		if !e.IsDir() {
+		if !e.IsDir() || serverContentDirs[strings.ToLower(e.Name())] {
 			continue
 		}
 		if checked++; checked > 200 || len(subs) >= 5 {

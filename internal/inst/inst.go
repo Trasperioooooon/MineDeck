@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/errhint"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
@@ -45,6 +47,17 @@ type Settings struct {
 	Adopted bool `json:"adopted,omitempty"`
 	// WorldFrom 现在的世界是从哪份备份还原来的，见 WorldFrom；没还原过、或者还原以后换过地图时没有
 	WorldFrom *WorldFrom `json:"worldFrom,omitempty"`
+	// LastStartedAt 上次成功启动的时间（没启动过时为零值，写盘省略）；TotalUptimeSec 历史累计运行时长（秒）
+	LastStartedAt  time.Time `json:"lastStartedAt,omitzero"`
+	TotalUptimeSec int64     `json:"totalUptimeSec,omitempty"`
+	// LanBroadcast 服务器运行时是否在局域网列表中广播（B3-07）；nil 表示默认开启
+	LanBroadcast *bool `json:"lanBroadcast,omitempty"`
+	// CoreForeign 核心是不是 MineDeck 装的以外的（复制一份再接管的、导入现成服务端用包里的核心；交接包完整模式照抄包里记着的
+	// 原服这一项，老版本导出的包没记的记成是）；
+	// 重新安装核心以后记成 false。nil 是没记过：原地接管来的按是算（见 CoreForeignOf）。重新安装核心的确认框据此多一句提醒（B5-34）
+	CoreForeign *bool `json:"coreForeign,omitempty"`
+	// MCDRNoticeDismissed 用户已关闭详情页头的 MCDR 提示；记在 instance.json 里，这台服务器以后不再出现。只由 DismissMCDRNotice 设上。
+	MCDRNoticeDismissed bool `json:"mcdrNoticeDismissed,omitempty"`
 }
 
 // WorldFrom 现在的世界是从哪份备份还原来的（可用性走查 R11）：详情页「世界与备份」页顶据此写「当前世界：从 某某时间 的备份还原」。
@@ -109,30 +122,40 @@ func (m *Manager) setWorldFromLocked(i *Instance, wf *WorldFrom) {
 }
 
 // keepWorldFrom 这几种占位做完以后，现在的世界仍是原来那个（或者服务器已经没了），不用清掉 WorldFrom：
-// 还原备份自己会记新的那一份；删除服务器、删除恢复点、删除插件或模组都不动世界。其余的占位（换回旧地图、恢复地图、导入地图）
+// 还原备份自己会记新的那一份；删除服务器、删除恢复点、删除插件或模组、重新安装核心都不动世界。其余的占位（换回旧地图、恢复地图、导入地图）
 // 都可能换掉世界，做完就清掉：宁可少一句说明，也不能把换过的地图说成是从备份来的。
-var keepWorldFrom = map[string]bool{"还原备份": true, "删除": true, "删除恢复点": true, modTrashWhy: true}
+var keepWorldFrom = map[string]bool{"还原备份": true, deleteHold: true, "删除恢复点": true, modTrashWhy: true, reinstallHold: true}
 
 type Instance struct {
 	Settings
 	Dir     string
 	Console *Console
 
-	backupMu   sync.Mutex // 同实例备份串行，热备 save-off/save-on 不互相穿插
-	procMu     sync.Mutex
-	proc       *proc
-	state      string // stopped | starting | running | stopping
-	userStop   bool   // 本次退出是否用户主动触发（区分崩溃）
-	startedAt  time.Time
-	crashCount int
-	runGen     int64     // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
-	killing    bool      // 这次运行是被强制结束的（Kill、停止超时）
-	lastExit   string    // 上一次进程怎么结束的，见 LastExit
-	startErr   string    // 上一次启动没起来的原因，见 LastStartError；下一次进程起来了就清掉
-	startBusy  *PortBusy // 上一次没起来是因为端口被占着：哪个端口、谁占着、能改成哪个（见 LastStartPortBusy），跟着 startErr 一起清
+	backupMu  sync.Mutex // 同实例备份串行，热备 save-off/save-on 不互相穿插
+	procMu    sync.Mutex
+	proc      *proc
+	state     string // stopped | starting | running | stopping
+	userStop  bool   // 本次退出是否用户主动触发（区分崩溃）
+	startedAt time.Time
+	// worldLoading 这次启动已经开始加载存档（控制台出现了 Preparing level 那一行），见 StartStep；每次 Start 清掉
+	worldLoading    bool
+	crashCount      int
+	runGen          int64        // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
+	killing         bool         // 这次运行是被强制结束的（Kill、停止超时）
+	lastExit        string       // 上一次进程怎么结束的，见 LastExit
+	startErr        string       // 上一次启动没起来的原因，见 LastStartError；下一次进程起来了就清掉
+	startBusy       *PortBusy    // 上一次没起来是因为端口被占着：哪个端口、谁占着、能改成哪个（见 LastStartPortBusy），跟着 startErr 一起清
+	runningPortsSet bool         // 本次启动时是否已记录进程实际占用的端口快照（防止运行期篡改磁盘配置伪造归属）
+	runningPorts    map[int]bool // 本次启动实际监听的游戏/查询/RCON 端口快照，停服时清空
 
 	onlineMu sync.Mutex
 	online   map[string]bool
+
+	pendCacheMu sync.Mutex
+	pendCache   pendingCountCache
+
+	lanMu   sync.Mutex
+	lanStop chan struct{}
 }
 
 func (i *Instance) Status() string {
@@ -144,6 +167,70 @@ func (i *Instance) Status() string {
 	return i.state
 }
 
+// RunningOwnsPort 判断该实例本次运行启动时记录的端口快照是否包含 port。
+// 若实例已停服返回 (true, false)；若运行中且持有启动快照则返回 (true, owned)；
+// 若仅测试手工置位 state 而未经过启动快照则返回 (false, false)。
+func (i *Instance) RunningOwnsPort(port int) (known, owned bool) {
+	i.procMu.Lock()
+	defer i.procMu.Unlock()
+	if i.state == "" || i.state == "stopped" {
+		return true, false
+	}
+	if !i.runningPortsSet {
+		return false, false
+	}
+	return true, i.runningPorts[port]
+}
+
+// SetRunningPortsForTest 仅用于单元测试模拟已启动进程的运行态与启动端口快照，返回恢复函数。
+func (i *Instance) SetRunningPortsForTest(state string, ports ...int) func() {
+	i.procMu.Lock()
+	oldState := i.state
+	oldSet := i.runningPortsSet
+	oldPorts := i.runningPorts
+	i.state = state
+	i.runningPortsSet = true
+	i.runningPorts = make(map[int]bool, len(ports))
+	for _, p := range ports {
+		if p >= 1 && p <= 65535 {
+			i.runningPorts[p] = true
+		}
+	}
+	i.procMu.Unlock()
+	return func() {
+		i.procMu.Lock()
+		i.state = oldState
+		i.runningPortsSet = oldSet
+		i.runningPorts = oldPorts
+		i.procMu.Unlock()
+	}
+}
+
+func (i *Instance) captureRunningPortsLocked() {
+	ports := map[int]bool{}
+	if cp := i.ConnectPort(); cp >= 1024 && cp <= 65535 {
+		ports[cp] = true
+	}
+	if gp := i.Port(); gp >= 1024 && gp <= 65535 {
+		ports[gp] = true
+	}
+	jp := javaPropsOf(i.PropsPath())
+	if strings.EqualFold(strings.TrimSpace(jp["enable-query"]), "true") {
+		var qp int
+		if _, err := fmt.Sscanf(strings.TrimSpace(jp["query.port"]), "%d", &qp); err == nil && qp >= 1024 && qp <= 65535 {
+			ports[qp] = true
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(jp["enable-rcon"]), "true") {
+		var rp int
+		if _, err := fmt.Sscanf(strings.TrimSpace(jp["rcon.port"]), "%d", &rp); err == nil && rp >= 1024 && rp <= 65535 {
+			ports[rp] = true
+		}
+	}
+	i.runningPorts = ports
+	i.runningPortsSet = true
+}
+
 func (i *Instance) PropsPath() string { return filepath.Join(i.Dir, "server.properties") }
 
 // SettingsSnapshot 一次取得同一时刻的全部设置，切片不与正在保存的实例共享。
@@ -153,6 +240,8 @@ func (i *Instance) SettingsSnapshot() Settings {
 	s := i.Settings
 	s.ExtraJVM = append([]string(nil), s.ExtraJVM...)
 	s.Policies.Schedules = append([]Schedule(nil), s.Policies.Schedules...)
+	s.LanBroadcast = cloneBoolPtr(s.LanBroadcast)
+	s.CoreForeign = cloneBoolPtr(s.CoreForeign)
 	return s
 }
 
@@ -179,10 +268,11 @@ type Manager struct {
 	// worldSame 占着位、做的事确定没换世界的实例名（见 Manager.WorldUnchanged），放掉占位时一起去掉
 	worldSame map[string]bool
 	// worldUse 正在用这台服务器的世界和设置的操作（备份、保存设置）：实例名 → 在做什么 → 有几个。见 UseWorld
-	worldUse     map[string]map[string]int
-	worldPlacer  WorldPlacer
-	worldRelease func(owner, planID string)
-	Tasks        *tasks.Manager
+	worldUse      map[string]map[string]int
+	worldPlacer   WorldPlacer
+	worldRelease  func(owner, planID string)
+	tunnelCreator TunnelCreator
+	Tasks         *tasks.Manager
 
 	autoMu    sync.Mutex
 	autoHook  func(AutoAction)     // 定时任务、崩溃自动重启执行后的回调（操作层用它写操作记录）
@@ -248,7 +338,13 @@ func brokenSettingsReason(err error) string {
 }
 
 func NewManager() (*Manager, error) {
-	m := &Manager{insts: map[string]*Instance{}, creating: map[string]bool{}, Tasks: tasks.NewManager()}
+	var taskMgr *tasks.Manager
+	if app.Base != "" {
+		taskMgr = tasks.NewManagerAt(filepath.Join(app.Base, "data", "tasks"))
+	} else {
+		taskMgr = tasks.NewManager()
+	}
+	m := &Manager{insts: map[string]*Instance{}, creating: map[string]bool{}, Tasks: taskMgr}
 	seen := map[string]bool{}          // 已经登记过的目录（真实路径）：同一个文件夹从两条路都能找到时只算一次
 	fromDirs := map[string]*Instance{} // 从 InstanceDirs 加载的实例（按真实路径记）：后面若在存放根下面扫到同一个真实文件夹，把 Dir 改成存放根下的路径
 	load := func(dir string, fromRoot bool) {
@@ -256,7 +352,7 @@ func NewManager() (*Manager, error) {
 		if os.IsNotExist(err) {
 			return // 不是实例目录，或者这个文件夹现在不在
 		}
-		key := strings.ToLower(realPath(dir))
+		key := foldPathKey(realPath(dir))
 		if err != nil {
 			if !seen[key] {
 				seen[key] = true
@@ -285,10 +381,20 @@ func NewManager() (*Manager, error) {
 		}
 		startErr, startBusy := loadStartFail(dir)
 		inst := &Instance{Settings: s, Dir: dir, Console: newConsole(), startErr: startErr, startBusy: startBusy}
+		inst.initPendingCount()
 		m.insts[s.Name] = inst
 		if !fromRoot {
 			fromDirs[key] = inst
 		}
+		// 上次重新安装核心没走完（换文件那一下程序退出了）：挪开的原有文件放回去、临时文件夹删掉，见 reinstall.go
+		if n, err := recoverReinstall(dir); err != nil {
+			log.Printf("上次重新安装核心留下的临时文件夹没清理掉：%s（%v）", dir, err)
+		} else if n > 0 {
+			inst.Console.Append(fmt.Sprintf("[MineDeck] 上次重新安装核心没有走完，已把挪开的 %d 个原有文件放回原处", n))
+		}
+		// 记下的构建和启动方式对不上的 Forge / NeoForge（v3.3.0、v3.3.1 换构建没生效留下的）：把记录改成实际在启动的那个，
+		// 启动方式不动（见 build_record.go）。放在上面那一步后面：上次重装没走完时，启动文件要先放回原处才看得到
+		m.fixRecordedBuild(inst)
 		// 上次换地图没走完：先封住启动，等 worldimport 按记录处理完再放开（比调度器和任何启动入口都早）
 		if why := PendingWorldTx(dir); why != "" {
 			if m.worldBlock == nil {
@@ -347,7 +453,7 @@ func (m *Manager) SkippedDuplicates() []SkippedDuplicate {
 	}
 	loaded := make(map[string]bool, len(instDirs))
 	for _, dir := range instDirs {
-		loaded[strings.ToLower(realPath(dir))] = true
+		loaded[foldPathKey(realPath(dir))] = true
 	}
 	out := make([]SkippedDuplicate, 0, len(dups))
 	for _, d := range dups {
@@ -355,7 +461,7 @@ func (m *Manager) SkippedDuplicates() []SkippedDuplicate {
 		if !ok {
 			continue
 		}
-		if loaded[strings.ToLower(realPath(d.Dir))] {
+		if loaded[foldPathKey(realPath(d.Dir))] {
 			continue
 		}
 		s, err := readSettings(d.Dir)
@@ -386,11 +492,11 @@ func (m *Manager) BrokenInstances() []BrokenInstance {
 	}
 	loaded := make(map[string]bool, len(instDirs))
 	for _, dir := range instDirs {
-		loaded[strings.ToLower(realPath(dir))] = true
+		loaded[foldPathKey(realPath(dir))] = true
 	}
 	out := make([]BrokenInstance, 0, len(dirs))
 	for _, dir := range dirs {
-		if loaded[strings.ToLower(realPath(dir))] {
+		if loaded[foldPathKey(realPath(dir))] {
 			continue
 		}
 		_, err := readSettings(dir)
@@ -447,6 +553,16 @@ func readSettingsFile(path string) (Settings, error) {
 	return s, nil
 }
 
+func withReadOnlyFSSandboxDetail(err error) error {
+	if err == nil {
+		return nil
+	}
+	if note := errhint.ReadOnlyFSSandboxNote(err); note != "" && !strings.Contains(err.Error(), note) {
+		return fmt.Errorf("%w%s", err, note)
+	}
+	return err
+}
+
 func (m *Manager) saveInstance(i *Instance) error {
 	b, err := json.MarshalIndent(i.Settings, "", "  ")
 	if err != nil {
@@ -456,9 +572,9 @@ func (m *Manager) saveInstance(i *Instance) error {
 	// instance.json 自身的硬链接，writeFileNoHardlink 则防止预先存在的 .tmp 硬链接写穿到外面（A11）。
 	path := filepath.Join(i.Dir, "instance.json")
 	if err := writeFileNoHardlink(path+".tmp", b, 0o644); err != nil {
-		return err
+		return withReadOnlyFSSandboxDetail(err)
 	}
-	return os.Rename(path+".tmp", path)
+	return withReadOnlyFSSandboxDetail(os.Rename(path+".tmp", path))
 }
 
 func (m *Manager) List() []*Instance {
@@ -502,7 +618,7 @@ func (m *Manager) Delete(name string, files bool) error {
 	// 上面三样是为了把原因说清楚，看完到真的动手之间还有空档。这里占上位再删：占位和启动、换地图、备份、打包、
 	// 保存设置用的是同一套登记，删的过程中它们都进不来（2026-11-14 Codex 合并复审第 2 条）。
 	// 占上以后不能再调 WorldBusy：会看到自己占的位
-	release, err := m.BeginWorldChangeInstance(i, "删除")
+	release, err := m.BeginWorldChangeInstance(i, deleteHold)
 	if err != nil {
 		return err
 	}
@@ -517,7 +633,7 @@ func (m *Manager) Delete(name string, files bool) error {
 	if dirs := app.InstanceDirs(); len(dirs) > 0 {
 		real := realPath(i.Dir)
 		for _, d := range dirs {
-			if strings.EqualFold(realPath(d), real) {
+			if sameRealPath(realPath(d), real) {
 				registered = append(registered, d)
 			}
 		}
@@ -529,6 +645,7 @@ func (m *Manager) Delete(name string, files bool) error {
 	} else if err := releaseInstanceDir(i); err != nil {
 		return err
 	}
+	i.stopLanBroadcast()
 	m.mu.Lock()
 	delete(m.insts, name)
 	m.mu.Unlock()
@@ -540,6 +657,9 @@ func (m *Manager) Delete(name string, files bool) error {
 
 // deleteHook 测试用：取得删除占位以后、动文件以前。
 var deleteHook func()
+
+// deleteHold 删除、移出列表占位时用的原因。DismissMCDRNotice 据此认出「正在删除」，这时不再写 instance.json。
+const deleteHold = "删除"
 
 // settingsBackup 移出列表时 instance.json 改成的名字。
 const settingsBackup = "instance.json.bak"
@@ -553,7 +673,7 @@ func releaseInstanceDir(i *Instance) error {
 		return nil
 	}
 	if err := os.Rename(src, filepath.Join(i.Dir, settingsBackup)); err != nil {
-		return fmt.Errorf("没能把这台服务器移出列表（%w）。可以关掉占用这个文件夹的程序再试。", err)
+		return withReadOnlyFSSandboxDetail(fmt.Errorf("没能把这台服务器移出列表（%w）。可以关掉占用这个文件夹的程序再试。", err))
 	}
 	return nil
 }
@@ -566,6 +686,17 @@ func safeRemoveInstanceDir(i *Instance) error {
 	if dir == "" || dir == filepath.Dir(dir) || dir == filepath.Clean(app.Base) {
 		return fmt.Errorf("服务器文件夹异常，已拒绝删除：%s", dir)
 	}
+	st, lerr := os.Lstat(dir)
+	if lerr != nil && !errors.Is(lerr, fs.ErrNotExist) {
+		return fmt.Errorf("无法读取服务器文件夹状态，已拒绝删除：%w", lerr)
+	}
+	// 仅在 dir 非符号链接时检查挂载点（符号链接仅删链接本身，不会递归进入目标目录）。
+	if lerr == nil && walkInstanceDir(st.Mode()) {
+		real := realPath(dir)
+		if isMountPoint(real) || hasNestedMountPoint(real) {
+			return fmt.Errorf("服务器文件夹是系统挂载点或内部包含挂载点，已拒绝连同文件删除：%s", dir)
+		}
+	}
 	s, err := readSettings(dir)
 	if os.IsNotExist(err) {
 		return fmt.Errorf("找不到 instance.json，已拒绝删除: %s", dir)
@@ -575,7 +706,7 @@ func safeRemoveInstanceDir(i *Instance) error {
 	}
 	emptyDirErr, err := removeInstanceDirMarkerLast(dir)
 	if err != nil {
-		return fmt.Errorf("删除文件失败: %w", err)
+		return withReadOnlyFSSandboxDetail(fmt.Errorf("删除文件失败: %w", err))
 	}
 	if emptyDirErr != nil {
 		logLeftInstanceDir(i.Name, dir, emptyDirErr)
@@ -631,7 +762,7 @@ func removeInstanceDirMarkerLast(dir string) (emptyDirErr error, err error) {
 	}
 	var markers []string
 	for _, e := range ents {
-		if strings.EqualFold(e.Name(), "instance.json") {
+		if sameFileName(e.Name(), "instance.json") {
 			markers = append(markers, e.Name())
 			continue
 		}
@@ -673,7 +804,8 @@ func (m *Manager) tryMarkPackingInstance(i *Instance) bool {
 	name := i.Name
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.insts[name] != i || m.worldIntent[name] != nil || m.packing[name] || m.worldHold[name] != "" || m.worldBlock[name] != "" {
+	// 文件管理正在改服务器文件夹里的东西（登记着「修改文件」）时也不打包：写到一半的文件会被打进包里（2026-12-16）
+	if m.insts[name] != i || m.worldIntent[name] != nil || m.packing[name] || m.worldHold[name] != "" || m.worldBlock[name] != "" || m.filesInUseLocked(name) {
 		return false
 	}
 	if m.packing == nil {
@@ -701,6 +833,10 @@ type SettingsSaveResult struct {
 // computeSettingsUpdate 按同一套规则校验并算出更新后的运行参数（PreviewSettings 与 UpdateSettingsWithResult 共用，A28）。
 // 只读 cur 值副本与磁盘上的服务端 jar / 日志配置文件，不碰 Instance 锁。
 func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (Settings, SettingsSaveResult, error) {
+	return computeSettingsUpdateRestricted(cur, dir, xmxMB, xmsMB, consoleEnc, extraJVM, false, false)
+}
+
+func computeSettingsUpdateRestricted(cur Settings, dir string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM, allowJavaAgent bool) (Settings, SettingsSaveResult, error) {
 	switch consoleEnc {
 	case "auto", "utf-8", "gbk", "":
 	default:
@@ -709,6 +845,15 @@ func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEn
 	if extraJVM != nil {
 		if err := validateJVMArgs(*extraJVM, cur.ExtraJVM); err != nil {
 			return Settings{}, SettingsSaveResult{}, err
+		}
+		if restrictJVM {
+			allowDir := ""
+			if allowJavaAgent {
+				allowDir = dir
+			}
+			if err := ValidateRestrictedExtraJVMWithDir(*extraJVM, cur.ExtraJVM, allowDir); err != nil {
+				return Settings{}, SettingsSaveResult{}, err
+			}
 		}
 	}
 	next := cur
@@ -728,6 +873,13 @@ func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEn
 	var note string
 	if extraJVM != nil {
 		next.ExtraJVM, note = completeExtraJVM(next, dir, *extraJVM)
+		// B4-19：若用户未改动原 extraJvm（只改内存或编码），保留历史遗留参数不误拦；
+		// 一旦修改了 extraJvm 且含 -Xmx/-Xms/-XX:MaxHeapSize 等内存参数，拦截并提示在左侧设置内存。
+		if !slices.Equal(next.ExtraJVM, cur.ExtraJVM) {
+			if bad := findMemoryJVMArg(next.ExtraJVM); bad != "" {
+				return Settings{}, SettingsSaveResult{}, fmt.Errorf("JVM 参数无需填写 %s：请在左侧设置内存", bad)
+			}
+		}
 	}
 	tmp := Instance{Settings: next, Dir: dir}
 	return next, SettingsSaveResult{
@@ -742,8 +894,18 @@ func computeSettingsUpdate(cur Settings, dir string, xmxMB, xmsMB int, consoleEn
 // PreviewSettings 不落盘地算出修改运行参数后实际会存、会用的参数（AI 确认卡片和界面「启动与内存」预览共用，A28）。
 // 只在取当前设置快照时短暂持 procMu，开包检查服务端 jar 与读日志配置文件都在锁外完成，不阻塞 Status 等状态查询。
 func (i *Instance) PreviewSettings(xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (SettingsSaveResult, error) {
+	return i.PreviewSettingsRestricted(xmxMB, xmsMB, consoleEnc, extraJVM, false)
+}
+
+// PreviewSettingsRestricted 同 PreviewSettings，当 restrictJVM 为真时额外对新增/修改的 JVM 参数执行安全白名单校验。
+func (i *Instance) PreviewSettingsRestricted(xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM bool) (SettingsSaveResult, error) {
+	return i.PreviewSettingsRestrictedWithJavaAgent(xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, false)
+}
+
+// PreviewSettingsRestrictedWithJavaAgent 同 PreviewSettingsRestricted，allowJavaAgent 为真时允许实例文件夹内的 -javaagent 代理包。
+func (i *Instance) PreviewSettingsRestrictedWithJavaAgent(xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM, allowJavaAgent bool) (SettingsSaveResult, error) {
 	cur := i.SettingsSnapshot()
-	_, res, err := computeSettingsUpdate(cur, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM)
+	_, res, err := computeSettingsUpdateRestricted(cur, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, allowJavaAgent)
 	return res, err
 }
 
@@ -759,6 +921,16 @@ func (m *Manager) PreviewSettings(name string, xmxMB, xmsMB int, consoleEnc stri
 // UpdateSettingsWithResult 调整实例运行参数（内存、控制台编码、自定义 JVM 参数）、重新生成启动脚本，并返回补齐后的实际参数与说明（A28，A25 保存参数校验）。
 // xmxMB<=0 表示不修改内存；consoleEnc 为空表示不修改编码；extraJVM 为 nil 表示不修改 JVM 参数。
 func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string) (SettingsSaveResult, error) {
+	return m.UpdateSettingsWithResultRestricted(name, xmxMB, xmsMB, consoleEnc, extraJVM, false)
+}
+
+// UpdateSettingsWithResultRestricted 同 UpdateSettingsWithResult，当 restrictJVM 为真时在实例锁内对新增/修改的 JVM 参数执行安全白名单校验。
+func (m *Manager) UpdateSettingsWithResultRestricted(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM bool) (SettingsSaveResult, error) {
+	return m.UpdateSettingsWithResultRestrictedWithJavaAgent(name, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, false)
+}
+
+// UpdateSettingsWithResultRestrictedWithJavaAgent 同 UpdateSettingsWithResultRestricted，allowJavaAgent 为真时允许实例文件夹内的 -javaagent 代理包。
+func (m *Manager) UpdateSettingsWithResultRestrictedWithJavaAgent(name string, xmxMB, xmsMB int, consoleEnc string, extraJVM *[]string, restrictJVM, allowJavaAgent bool) (SettingsSaveResult, error) {
 	i, err := m.Get(name)
 	if err != nil {
 		return SettingsSaveResult{}, err
@@ -773,7 +945,7 @@ func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consol
 	// 避免与并发的 UpdateSettingsWithResult 竞争地读写 i.Settings
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
-	next, res, err := computeSettingsUpdate(i.Settings, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM)
+	next, res, err := computeSettingsUpdateRestricted(i.Settings, i.Dir, xmxMB, xmsMB, consoleEnc, extraJVM, restrictJVM, allowJavaAgent)
 	if err != nil {
 		return SettingsSaveResult{}, err
 	}
@@ -783,8 +955,8 @@ func (m *Manager) UpdateSettingsWithResult(name string, xmxMB, xmsMB int, consol
 		i.Settings = old
 		return SettingsSaveResult{}, err
 	}
-	if err := writeRunBat(i); err != nil {
-		return SettingsSaveResult{}, err
+	if err := writeRunScript(i); err != nil {
+		return SettingsSaveResult{}, withReadOnlyFSSandboxDetail(err)
 	}
 	return res, nil
 }
@@ -819,14 +991,42 @@ func (i *Instance) OnlineCount() int {
 	return len(i.online)
 }
 
-// UptimeSec 返回运行时长（秒）；非运行态返回 0。
+// UptimeSec 返回这次启动以来过了多少秒：启动中、运行中、停止中都算（startedAt 是进程起来那一刻记的，
+// 运行时间本来就从这一刻算起，首页「启动中」那张卡的秒数也靠它）；停着返回 0。
 func (i *Instance) UptimeSec() int {
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
-	if i.state == "running" && !i.startedAt.IsZero() {
+	if i.state != "" && i.state != "stopped" && !i.startedAt.IsZero() {
 		return int(time.Since(i.startedAt).Seconds())
 	}
 	return 0
+}
+
+// StartStep 启动中走到了哪一步：控制台出现 Preparing level（开始加载存档）以后是 "world"，之前和不在启动中时是空串。
+// 进了「启动中」时 Java 已经找好、进程已经起来，所以首页那张卡「准备 Java」一步总是打勾，「加载存档」看这一项；代理端没有存档，一直是空串。
+func (i *Instance) StartStep() string {
+	i.procMu.Lock()
+	defer i.procMu.Unlock()
+	if i.state == "starting" && i.worldLoading {
+		return "world"
+	}
+	return ""
+}
+
+// PlayStats 返回上次启动时间（RFC3339，从未启动过为空串）和累计运行时长（秒；非 stopped 时加上本次已经过的秒数）。
+func (i *Instance) PlayStats() (lastStartedAt string, totalUptimeSec int64) {
+	i.procMu.Lock()
+	defer i.procMu.Unlock()
+	if !i.LastStartedAt.IsZero() {
+		lastStartedAt = i.LastStartedAt.Format(time.RFC3339)
+	}
+	totalUptimeSec = i.TotalUptimeSec
+	if i.state != "" && i.state != "stopped" && !i.startedAt.IsZero() {
+		if sec := int64(time.Since(i.startedAt).Seconds()); sec > 0 {
+			totalUptimeSec += sec
+		}
+	}
+	return lastStartedAt, totalUptimeSec
 }
 
 // ExtraJVMSnapshot 加锁快照自定义 JVM 参数（供 API 读取）。
@@ -862,6 +1062,21 @@ func validateJVMArgs(args, keep []string) error {
 		}
 	}
 	return nil
+}
+
+// findMemoryJVMArg 检查自定义 JVM 参数中是否包含应由左侧内存分配管理的堆内存参数（B4-19）。
+func findMemoryJVMArg(args []string) string {
+	for _, raw := range args {
+		a := strings.TrimSpace(raw)
+		low := strings.ToLower(a)
+		if strings.HasPrefix(low, "-xmx") || strings.HasPrefix(low, "-xms") ||
+			strings.HasPrefix(low, "-xx:maxheapsize=") || low == "-xx:maxheapsize" ||
+			strings.HasPrefix(low, "-xx:initialheapsize=") || low == "-xx:initialheapsize" ||
+			strings.HasPrefix(low, "-xx:minheapsize=") || low == "-xx:minheapsize" {
+			return a
+		}
+	}
+	return ""
 }
 
 func validateName(name string) error {

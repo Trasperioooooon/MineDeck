@@ -3,46 +3,76 @@
 package procutil
 
 import (
+	"cmp"
 	"os"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 )
 
 // ---------- 控制台缓冲与订阅 ----------
 
+const (
+	consoleMaxLines = 50000
+	consoleMaxBytes = 32 << 20
+)
+
 type Console struct {
-	mu    sync.Mutex
-	lines []string
-	subs  map[chan string]struct{}
+	mu      sync.Mutex
+	lines   []string
+	bytes   int
+	baseSeq uint64
+	subs    map[chan string]struct{}
+	waiters map[chan struct{}]struct{}
 }
 
 func NewConsole() *Console {
-	return &Console{subs: map[chan string]struct{}{}}
+	return &Console{
+		subs:    map[chan string]struct{}{},
+		waiters: map[chan struct{}]struct{}{},
+	}
 }
 
 func (c *Console) Append(line string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.lines = append(c.lines, line)
-	if len(c.lines) > 3000 {
-		c.lines = c.lines[len(c.lines)-3000:]
+	c.bytes += len(line)
+	evicted := 0
+	for len(c.lines) > consoleMaxLines || (len(c.lines) > 1 && c.bytes > consoleMaxBytes) {
+		c.bytes -= len(c.lines[0])
+		c.lines[0] = ""
+		c.lines = c.lines[1:]
+		c.baseSeq++
+		evicted++
+	}
+	// 定期压缩底层数组，避免长期运行导致已淘汰行无法回收
+	if evicted > 0 && cap(c.lines) > len(c.lines)*2 && cap(c.lines) > 1024 {
+		c.lines = append([]string(nil), c.lines...)
 	}
 	for ch := range c.subs {
 		select {
 		case ch <- line:
-		default: // 订阅者阻塞时丢弃，避免拖死输出
+		default: // 兼容旧订阅者：阻塞时丢弃，避免拖死输出
+		}
+	}
+	for w := range c.waiters {
+		select {
+		case w <- struct{}{}:
+		default:
 		}
 	}
 }
 
-// Lines 当前缓冲里的全部行（最多 3000 行）的副本。
+// Lines 当前缓冲里的全部行（最多 50000 行 / 32 MiB）的副本。
 func (c *Console) Lines() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]string(nil), c.lines...)
 }
 
-// Subscribe 返回历史回放与实时通道。
+// Subscribe 返回历史回放与实时通道（兼容旧调用方）。
 func (c *Console) Subscribe() (replay []string, ch chan string, cancel func()) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -54,6 +84,52 @@ func (c *Console) Subscribe() (replay []string, ch chan string, cancel func()) {
 		delete(c.subs, ch)
 		c.mu.Unlock()
 	}
+}
+
+// SubscribeCursor 返回基于单调游标的增量读取器与唤醒通道：
+// 只要未落后超过环形缓冲容量（50000 行 / 32 MiB），突发大量日志时绝不丢行；
+// 调用方在 select 里监听 wake 通道并调用 poll() 取出全部新增行。
+func (c *Console) SubscribeCursor() (poll func() (lines []string, dropped bool), wake <-chan struct{}, cancel func()) {
+	ch := make(chan struct{}, 1)
+	c.mu.Lock()
+	if c.waiters == nil {
+		c.waiters = map[chan struct{}]struct{}{}
+	}
+	c.waiters[ch] = struct{}{}
+	c.mu.Unlock()
+
+	var cursor uint64
+	started := false
+
+	poll = func() ([]string, bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		end := c.baseSeq + uint64(len(c.lines))
+		if !started {
+			started = true
+			out := append([]string(nil), c.lines...)
+			cursor = end
+			return out, false
+		}
+		dropped := false
+		if cursor < c.baseSeq {
+			dropped = true
+			cursor = c.baseSeq
+		}
+		if cursor >= end {
+			return nil, dropped
+		}
+		out := append([]string(nil), c.lines[cursor-c.baseSeq:]...)
+		cursor = end
+		return out, dropped
+	}
+
+	cancel = func() {
+		c.mu.Lock()
+		delete(c.waiters, ch)
+		c.mu.Unlock()
+	}
+	return poll, ch, cancel
 }
 
 // ---------- 环境隔离 ----------
@@ -74,4 +150,37 @@ func CleanEnv() []string {
 		}
 	}
 	return out
+}
+
+// JavaEnv 给服务器、核心安装器和开服验证用。Linux 上 Java 按区域设置转换文件名，
+// 仅设 -Dfile.encoding=UTF-8 仍可能无法读写中文路径。
+func JavaEnv() []string {
+	return javaEnvForOS(runtime.GOOS, CleanEnv())
+}
+
+func javaEnvForOS(goos string, env []string) []string {
+	out := slices.Clone(env)
+	if goos != "linux" {
+		return out
+	}
+	var all, ctype, lang string
+	for _, kv := range env {
+		key, value, _ := strings.Cut(kv, "=")
+		switch key {
+		case "LC_ALL":
+			all = value
+		case "LC_CTYPE":
+			ctype = value
+		case "LANG":
+			lang = value
+		}
+	}
+	// 区域名可以带修饰符（如 zh_CN.UTF-8@...），只看生效的字符集。
+	locale, _, _ := strings.Cut(cmp.Or(all, ctype, lang), "@")
+	charset := locale[strings.LastIndexByte(locale, '.')+1:]
+	if strings.EqualFold(charset, "UTF-8") || strings.EqualFold(charset, "UTF8") {
+		return out
+	}
+	out = slices.DeleteFunc(out, func(kv string) bool { return strings.HasPrefix(kv, "LC_ALL=") })
+	return append(out, "LC_ALL=C.UTF-8")
 }

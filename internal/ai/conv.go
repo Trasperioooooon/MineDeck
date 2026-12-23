@@ -2,6 +2,7 @@ package ai
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -150,6 +151,12 @@ func (c *Conversation) push(k msgKind, raw json.RawMessage) {
 	c.kinds = append(c.kinds, k)
 }
 
+// ImageInput 随用户消息发送的一张图片（已校验与缩放的原始字节和 MIME 类型）。
+type ImageInput struct {
+	MediaType string
+	Data      []byte
+}
+
 // AddUser 追加用户的一句话。上一条必须是 AI 的回复（或者会话刚开始），而且没有等着交回的工具结果。
 //
 // 上一条也可以是交回的工具结果：AI 拿到工具结果后的那次回复被用户停止、出错或者是空的，用户接着说话
@@ -157,7 +164,13 @@ func (c *Conversation) push(k msgKind, raw json.RawMessage) {
 // user 消息；Claude 是紧跟在工具结果那条 user 消息后面再来一条，服务端会把相邻的两条合成一轮
 // （工具结果在前、文字在后）。两种写法都只是追加，前面的消息一个字节都不动。
 func (c *Conversation) AddUser(text string) error {
-	if strings.TrimSpace(text) == "" {
+	return c.AddUserMessage(text, nil)
+}
+
+// AddUserMessage 追加用户的消息，可附带图片（OpenAI 兼容按 image_url data URL，Claude 按 base64 image 块）。
+// 不带图片时编码结果与 AddUser 完全一致。
+func (c *Conversation) AddUserMessage(text string, imgs []ImageInput) error {
+	if strings.TrimSpace(text) == "" && len(imgs) == 0 {
 		return errors.New("消息是空的")
 	}
 	if len(c.pending) > 0 {
@@ -166,10 +179,44 @@ func (c *Conversation) AddUser(text string) error {
 	if c.last() == kindUser {
 		return errors.New("还没收到上一条消息的回复")
 	}
+	if len(imgs) == 0 {
+		if c.proto == Anthropic {
+			c.push(kindUser, mustJSON(map[string]any{"role": "user", "content": []map[string]string{{"type": "text", "text": text}}}))
+		} else {
+			c.push(kindUser, mustJSON(map[string]string{"role": "user", "content": text}))
+		}
+		return nil
+	}
 	if c.proto == Anthropic {
-		c.push(kindUser, mustJSON(map[string]any{"role": "user", "content": []map[string]string{{"type": "text", "text": text}}}))
+		blocks := make([]map[string]any, 0, len(imgs)+1)
+		for _, img := range imgs {
+			blocks = append(blocks, map[string]any{
+				"type": "image",
+				"source": map[string]string{
+					"type":       "base64",
+					"media_type": img.MediaType,
+					"data":       base64.StdEncoding.EncodeToString(img.Data),
+				},
+			})
+		}
+		if text != "" {
+			blocks = append(blocks, map[string]any{"type": "text", "text": text})
+		}
+		c.push(kindUser, mustJSON(map[string]any{"role": "user", "content": blocks}))
 	} else {
-		c.push(kindUser, mustJSON(map[string]string{"role": "user", "content": text}))
+		parts := make([]map[string]any, 0, len(imgs)+1)
+		for _, img := range imgs {
+			parts = append(parts, map[string]any{
+				"type": "image_url",
+				"image_url": map[string]string{
+					"url": "data:" + img.MediaType + ";base64," + base64.StdEncoding.EncodeToString(img.Data),
+				},
+			})
+		}
+		if text != "" {
+			parts = append(parts, map[string]any{"type": "text", "text": text})
+		}
+		c.push(kindUser, mustJSON(map[string]any{"role": "user", "content": parts}))
 	}
 	return nil
 }

@@ -1,7 +1,8 @@
 // Package tunnel 内网穿透：托管各服务商的 frpc 客户端进程，
-// 把本地 MC 服务器端口映射到公网。隧道的创建/删除在服务商官网完成，
+// 把本地 MC 服务器端口映射到公网。OpenFrp、樱花穿透的隧道可以在服务商官网建好后手动添加，
+// 连着平台账户时也可以在 MineDeck 里新建、导入、连平台上的一起删（那一块在 internal/frpacct，经本包落进列表）。
 // 本包负责凭据保存、frpc 下载、一键启动、公网地址提取与状态管理。
-// 凭据用 DPAPI 加密后存进 tunnels.json（"dpapi:…"），只在启动 frpc 时解开。
+// 凭据加密后存进 tunnels.json，Windows 用 DPAPI，Linux 用数据目录下的主密钥文件，启动 frpc 时解开。
 package tunnel
 
 import (
@@ -14,11 +15,13 @@ import (
 	"io/fs"
 	"log"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,13 +42,14 @@ type Tunnel struct {
 	ID         string `json:"id"`
 	Provider   string `json:"provider"` // openfrp | natfrp | custom
 	Name       string `json:"name"`
-	Credential string `json:"credential"`           // openfrp 用户密钥 / natfrp 访问密钥 / custom auth token；存盘和内存里都是 DPAPI 密文
+	Credential string `json:"credential"`           // openfrp 用户密钥 / natfrp 访问密钥 / custom auth token；存盘和内存里都是密文
 	ProxyID    string `json:"proxyId,omitempty"`    // openfrp 隧道ID / natfrp 隧道ID
 	ServerAddr string `json:"serverAddr,omitempty"` // custom: frps 地址
 	ServerPort int    `json:"serverPort,omitempty"` // custom: frps 端口
 	RemotePort int    `json:"remotePort,omitempty"` // custom: 公网端口
 	// LocalPort 本地端口，只有自定义 frps 用（写进 frpc 配置）；樱花、OpenFrp 的本地端口和远程端口都在服务商后台填，
 	// 启动时只传隧道 ID，这几项存着反而误导（测试报告第五轮），保存和加载时清掉。
+	LocalIP    string `json:"localIp,omitempty"`
 	LocalPort  int    `json:"localPort,omitempty"`
 	Bound      string `json:"boundInstance,omitempty"`
 	AutoStart  bool   `json:"autoStart"` // 跟随绑定实例启动
@@ -55,6 +59,12 @@ type Tunnel struct {
 	Purpose string `json:"purpose,omitempty"`
 	// Proto 自定义 frps 的协议：tcp（默认）或 udp（语音隧道用）。樱花、OpenFrp 的协议在服务商后台定，这一项不用。
 	Proto string `json:"proto,omitempty"`
+	// PlatformName、NodeID、NodeName 樱花、OpenFrp 的隧道在平台上的名字、所在节点的编号和名字：在平台上新建或导入时
+	// 由 internal/frpacct 记下，账户没连着、在局域网里打开时界面照样写得出「平台 · 节点 · 隧道名」。只是给人看的，
+	// 启动时不用；以前存下的没有这几项也照常能读、能存。自定义 frps 的隧道没有这几项（见 validateKeep）。
+	PlatformName string `json:"platformName,omitempty"`
+	NodeID       int    `json:"nodeId,omitempty"`
+	NodeName     string `json:"nodeName,omitempty"`
 }
 
 const (
@@ -65,15 +75,26 @@ const (
 // IsVoice 是不是语音隧道。
 func (t Tunnel) IsVoice() bool { return t.Purpose == PurposeVoice }
 
+// UsesGlobalFrps 这条自建 frps 隧道是否使用「全局设置 → 内网穿透」里配的 frps 服务端（地址为空、端口为 0）。
+func (t Tunnel) UsesGlobalFrps() bool {
+	return t.Provider == "custom" && strings.TrimSpace(t.ServerAddr) == "" && t.ServerPort == 0
+}
+
 type runState struct {
 	cmd     *exec.Cmd
 	stdin   *bufio.Writer
 	stopped bool // 用户主动停止
+	// serverAddr 本次启动实际连接的 frps 地址（用全局设置时 t.ServerAddr 为空，这里记下解析出来的那份，供拼公网地址）
+	serverAddr string
 	// sawDomain 这次运行已经抓到过域名形式的公网地址：之后再出现的 IP 形式不覆盖它（只在读输出的那个 goroutine 里用）
 	sawDomain bool
 	// online 这次运行报过成功或拿到过公网地址（在 m.mu 下读写）。PublicAddr 跨次保存着，
 	// 界面靠它分辨卡片上的地址是不是这次连上的：新一次运行还没连上就报错时，错误不能被上次的地址盖住（Codex 复审发现）
 	online bool
+	// OpenFrp 的 frpc 退出前打过的两句：版本警告、没有拿到配置。两句都有时多半是旧版本被拒，退出说明不叫人先去查凭据（见 openfrpExitReason；
+	// 只在读输出的那个 goroutine 里写）。
+	openfrpOutdated bool
+	openfrpNoConfig bool
 }
 
 type Manager struct {
@@ -84,7 +105,7 @@ type Manager struct {
 	starting map[string]bool // 正在启动中的隧道ID（登记进 running 前的占位，防并发/重复 Start 双启 frpc）
 	consoles map[string]*procutil.Console
 	lastErr  map[string]string // 隧道ID → 最近一次失败原因（启动前的失败、frpc 报的错、意外退出；运行态，不持久化）
-	broken   map[string]bool   // 隧道ID → 凭据解不开（换了电脑或 Windows 用户），不能启动
+	broken   map[string]bool   // 隧道ID → 凭据解不开，不能启动；主密钥文件暂时不可用不算
 	// guardPort MineDeck 自己的网页端口（0 表示不查）：自定义 frps 的隧道不许指向它，见 SetGuardPort
 	guardPort int
 	// loadErr tunnels.json 在、却没读成（见 LoadError）。不为空时列表是空的，一律不许保存；
@@ -98,6 +119,24 @@ type Manager struct {
 	autoHook func(AutoAction)            // 跟随实例自动启停之后的回调（操作层用它写操作记录）
 	instSay  func(instance, line string) // 往服务器的控制台里写一句（操作层注入：隧道层够不着服务器）
 	pending  []AutoAction                // 排着队、还没交给 autoHook 的操作记录（见 noteSoon）
+	sealFn   func(string) (string, error)
+}
+
+// SetSealer 覆盖本 Manager 加密凭据用的函数（传 nil 恢复默认 secret.Seal）；仅供跨平台单元测试在无 DPAPI 时注入桩。
+func (m *Manager) SetSealer(fn func(string) (string, error)) {
+	m.mu.Lock()
+	m.sealFn = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) sealCredential(plain string) (string, error) {
+	m.mu.Lock()
+	fn := m.sealFn
+	m.mu.Unlock()
+	if fn != nil {
+		return fn(plain)
+	}
+	return secret.Seal(plain)
 }
 
 // AutoAction 隧道层自己做的一次操作，交给操作层写一条操作记录（来源 schedule）：跟着实例自动启停隧道，
@@ -174,17 +213,50 @@ func (m *Manager) sayToInstance(instance, line string) {
 
 // SetGuardPort 告诉隧道层 MineDeck 自己的网页端口：新增、修改、启动（包括跟随实例启动）时，拒绝本地端口是它的自定义
 // frps 隧道。经 frpc 转发进来的请求在 MineDeck 看来都来自 127.0.0.1，网页端口映射到公网，就等于把管理界面摆到了公网上。
-// 樱花、OpenFrp 的本地端口在服务商后台填，MineDeck 看不到，这里查不了；「仅本机」靠的是本机令牌（web.callerOf），不靠这一条。
+// 樱花、OpenFrp 的本地端口在服务商后台填，这里看不到：在 MineDeck 里新建、导入时由 internal/frpacct 向平台查过，
+// 之后在服务商后台改了 MineDeck 不知道；「仅本机」靠的是本机令牌（web.callerOf），不靠这一条。
 func (m *Manager) SetGuardPort(port int) {
 	m.mu.Lock()
 	m.guardPort = port
 	m.mu.Unlock()
 }
 
-// checkGuardPort 隧道是不是指向 MineDeck 自己的网页端口 guard。只有自定义 frps 的本地端口由 MineDeck 写进 frpc 配置。
+// checkGuardPort 隧道是不是指向 MineDeck 自己的网页端口 guard 或本机管理端口。只有自定义 frps 的本地端口由 MineDeck 写进 frpc 配置。
 func checkGuardPort(t *Tunnel, guard int) error {
-	if guard > 0 && t.Provider == "custom" && t.LocalPort == guard {
+	if t.Provider != "custom" {
+		return nil
+	}
+	if guard > 0 && t.LocalPort == guard {
 		return fmt.Errorf("本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口", guard)
+	}
+	if lp := app.LocalAdminPort(); lp > 0 && t.LocalPort == lp {
+		return fmt.Errorf("本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网：要填的是 Minecraft 服务器的端口", lp)
+	}
+	return nil
+}
+
+// CheckNonLocalIP 校验非本机请求传入的本地目标 IP（只允许留空或 127.0.0.1）。
+func CheckNonLocalIP(ip string) error {
+	s := strings.TrimSpace(ip)
+	if s == "" || s == "127.0.0.1" {
+		return nil
+	}
+	return fmt.Errorf("非本机请求不允许将隧道本地地址设为 %q（只允许留空或 127.0.0.1）", s)
+}
+
+// CheckNonLocalPort 校验非本机请求使用的本地端口：禁止 1-1023 系统特权端口和 MineDeck 自身监听端口。
+func (m *Manager) CheckNonLocalPort(port int) error {
+	if port < 1024 || port > 65535 {
+		return fmt.Errorf("非本机请求禁止使用特权或无效端口 %d（必须在 1024 到 65535 之间）", port)
+	}
+	m.mu.Lock()
+	guard := m.guardPort
+	m.mu.Unlock()
+	if guard > 0 && port == guard {
+		return fmt.Errorf("本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网", guard)
+	}
+	if lp := app.LocalAdminPort(); lp > 0 && port == lp {
+		return fmt.Errorf("本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", lp)
 	}
 	return nil
 }
@@ -210,7 +282,10 @@ func NewManager() *Manager {
 	return m
 }
 
-func (m *Manager) file() string { return filepath.Join(app.Base, "tunnels.json") }
+func (m *Manager) file() string { return ListFile() }
+
+// ListFile 隧道列表 tunnels.json 的完整路径（数据目录下，凭据加密保存，旁边的「tunnels.json.bak-…」是它的备份）。
+func ListFile() string { return filepath.Join(app.Base, "tunnels.json") }
 
 // LoadError tunnels.json 在，却没读成：读不出来（被别的程序占着、没有读取权限），或者读出来了解析不了（文件坏了）。
 //
@@ -322,7 +397,8 @@ func (m *Manager) load() {
 				t.Credential, migrated = sealed, true
 			}
 		default:
-			if !secret.Readable(t.Credential) {
+			// 主密钥文件暂时不可用时，启动隧道再读一次，不让用户误删隧道。
+			if err := secret.CheckReadable(t.Credential); err != nil && !errors.Is(err, secret.ErrKeyUnusable) {
 				m.broken[t.ID] = true
 			}
 		}
@@ -624,7 +700,7 @@ func (e *SaveError) Error() string {
 
 func (e *SaveError) Unwrap() error { return e.Err }
 
-// Hint 界面报错正文接的那句话（原文带着路径和系统的英文报错，接不上）。规矩见 app.js 的 errSummary：60 字以内，不带路径和英文句子。
+// Hint 界面报错正文接的那句话（原文带着路径和系统的英文报错，接不上）。规矩见 next/js/kit/toast.js 的 errSummary：60 字以内，不带路径和英文句子。
 func (e *SaveError) Hint() string {
 	return "隧道配置写不进磁盘，这次没有保存。请检查磁盘是否已满、MineDeck 所在的文件夹是否只读"
 }
@@ -697,7 +773,7 @@ func encodeTunnels(seq int, tunnels []*Tunnel) ([]byte, error) {
 	}{seq, tunnels}, "", "  ")
 }
 
-// dropBackup 写回没成时删掉刚留的、凭据这次加密过的那种备份，返回还在的备份名（删掉了是空的）。DPAPI 每次加密的密文
+// dropBackup 写回没成时删掉刚留的、凭据这次加密过的那种备份，返回还在的备份名（删掉了是空的）。同一份凭据每次加密的密文
 // 都不一样，这种备份 keepBackup 认不出「内容一样的旧备份」，tunnels.json 只读时不删就每次启动多一份；
 // 写回没成，原文件还在，用不着它，下次写之前会再留一份。删不掉就留着，照实报它的名字。
 func dropBackup(path, name string) string {
@@ -765,12 +841,17 @@ func sameBackup(dir, base string, orig []byte) string {
 // Status 隧道运行状态。
 type Status struct {
 	Tunnel
-	Running    bool   `json:"running"`
-	LastError  string `json:"lastError,omitempty"`
-	CredBroken bool   `json:"credBroken,omitempty"` // 凭据解不开（换了电脑或 Windows 用户），要重填
-	Online     bool   `json:"online,omitempty"`     // 运行中，而且这次运行已经连上（报过成功或拿到过公网地址）
+	Running   bool   `json:"running"`
+	LastError string `json:"lastError,omitempty"`
+	// FrpcBlocked 最近一次失败是 frpc 被杀毒软件拦下或删掉（lastError 是 frpcBlockedHint 给的那句）。
+	// 窗口版的联机页据此在报错旁边给「加入排除项」的入口（跳到「设置 → 存储位置」）
+	FrpcBlocked bool `json:"frpcBlocked,omitempty"`
+	CredBroken  bool `json:"credBroken,omitempty"` // 凭据解不开，要重填；主密钥文件暂时不可用时不标记
+	Online      bool `json:"online,omitempty"`     // 运行中，而且这次运行已经连上（报过成功或拿到过公网地址）
 	// HasCredential 存着凭据（凭据本身不下发）。界面靠它决定给不给自定义 frps 的隧道显示「清除凭据」
 	HasCredential bool `json:"hasCredential,omitempty"`
+	// ServerFromSettings 自建 frps 隧道是否使用全局设置里的服务端（serverAddr 为空且 serverPort 为 0）。
+	ServerFromSettings bool `json:"serverFromSettings"`
 }
 
 func (m *Manager) List() []Status {
@@ -780,7 +861,8 @@ func (m *Manager) List() []Status {
 	for _, t := range m.tunnels {
 		rs := m.running[t.ID]
 		st := Status{Tunnel: *t, Running: rs != nil, Online: rs != nil && rs.online, LastError: m.lastErr[t.ID], CredBroken: m.broken[t.ID],
-			HasCredential: t.Credential != ""}
+			HasCredential: t.Credential != "", ServerFromSettings: t.UsesGlobalFrps()}
+		st.FrpcBlocked = isFrpcBlockedMsg(st.LastError)
 		st.Credential = "" // 凭据绝不下发（前端无需回显）
 		if st.Purpose == "" {
 			st.Purpose = PurposeGame
@@ -801,7 +883,7 @@ func (m *Manager) setLastErr(id, msg string) {
 	m.mu.Unlock()
 }
 
-// clipLastErr 失败原因按字符截到 300 字：樱花那条「首次使用需手动放置 frpc」带着目录，中文按字节截会切在半个字上，下发时变成乱码。
+// clipLastErr 失败原因按字符截到 300 字：frpc 下载没成那几条带着目录和下载的原因，可能很长，中文按字节截会切在半个字上，下发时变成乱码。
 func clipLastErr(msg string) string {
 	if r := []rune(msg); len(r) > 300 {
 		return string(r[:300]) + "…"
@@ -843,7 +925,11 @@ func (m *Manager) Add(t Tunnel) (*Tunnel, error) {
 	if err := checkProxyID(&t, nil); err != nil {
 		return nil, err
 	}
-	sealed, err := secret.Seal(t.Credential)
+	// tunnels.json 没读成时先拦下，避免 Seal 在目录缺失时触盘或白做加密。
+	if err := m.LoadErr(); err != nil {
+		return nil, err
+	}
+	sealed, err := m.sealCredential(t.Credential)
 	if err != nil {
 		return nil, fmt.Errorf("凭据：%w", err)
 	}
@@ -855,6 +941,9 @@ func (m *Manager) Add(t Tunnel) (*Tunnel, error) {
 		return nil, err
 	}
 	if err := checkGuardPort(&t, m.guardPort); err != nil {
+		return nil, err
+	}
+	if err := m.checkDupNameLocked(t.Name, ""); err != nil {
 		return nil, err
 	}
 	prev := m.tunnels
@@ -891,6 +980,7 @@ type Patch struct {
 	ServerAddr *string `json:"serverAddr"`
 	ServerPort *int    `json:"serverPort"`
 	RemotePort *int    `json:"remotePort"`
+	LocalIP    *string `json:"localIp"`
 	LocalPort  *int    `json:"localPort"`
 	Bound      *string `json:"boundInstance"`
 	AutoStart  *bool   `json:"autoStart"`
@@ -917,6 +1007,7 @@ func (p Patch) mergeInto(t Tunnel, cred string) Tunnel {
 	set(&t.ServerAddr, p.ServerAddr)
 	setInt(&t.ServerPort, p.ServerPort)
 	setInt(&t.RemotePort, p.RemotePort)
+	set(&t.LocalIP, p.LocalIP)
 	setInt(&t.LocalPort, p.LocalPort)
 	set(&t.Bound, p.Bound)
 	if p.AutoStart != nil {
@@ -938,7 +1029,10 @@ func (m *Manager) UpdateOpt(id string, t Tunnel, opt UpdateOpts) error {
 	if err := checkEdit(&t, opt); err != nil {
 		return err
 	}
-	sealed, err := secret.Seal(t.Credential)
+	if err := m.LoadErr(); err != nil {
+		return err
+	}
+	sealed, err := m.sealCredential(t.Credential)
 	if err != nil {
 		return fmt.Errorf("凭据：%w", err)
 	}
@@ -954,12 +1048,15 @@ func (m *Manager) UpdateOpt(id string, t Tunnel, opt UpdateOpts) error {
 // 合并在 m.mu 里做：拿锁以后再取存着的那份，两个窗口先后保存，后一个合在前一个存下的结果上，不会把它改回去。
 // 合好以后的检查和写盘和 UpdateOpt 是同一段（checkEdit、replaceLocked）。
 func (m *Manager) PatchOpt(id string, p Patch, opt UpdateOpts) error {
-	// 凭据在拿锁前加密（DPAPI 不快，不占着锁）。先去掉前后空白：UpdateOpt 那边是 validateKeep 修剪过以后才加密的
+	if err := m.LoadErr(); err != nil {
+		return err
+	}
+	// 凭据在拿锁前加密（加密可能耗时，不占着锁）。先去掉前后空白：UpdateOpt 那边是 validateKeep 修剪过以后才加密的
 	cred := ""
 	if p.Credential != nil {
 		cred = strings.TrimSpace(*p.Credential)
 	}
-	sealed, err := secret.Seal(cred)
+	sealed, err := m.sealCredential(cred)
 	if err != nil {
 		return fmt.Errorf("凭据：%w", err)
 	}
@@ -978,6 +1075,67 @@ func (m *Manager) PatchOpt(id string, p Patch, opt UpdateOpts) error {
 		return err
 	}
 	return m.replaceLocked(id, t, sealed, opt)
+}
+
+// BindActive 在不重启运行中 frpc 的前提下，更新隧道的绑定实例与跟随启动标记（C9 隧道原子迁移）。
+// 若隧道当前在线且已有公网地址，保存后重新发布 tunnel.up 事件，供音乐共享等联动模块即时同步（如 voice_host）。
+func (m *Manager) BindActive(id, bound string, autoStart *bool) error {
+	bound = strings.TrimSpace(bound)
+	if utf8.RuneCountInString(bound) > 100 {
+		return fmt.Errorf("服务器名称太长")
+	}
+	m.mu.Lock()
+	if err := m.retryLoad(); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	t := m.get(id)
+	if t == nil {
+		m.mu.Unlock()
+		return fmt.Errorf("隧道不存在")
+	}
+	prevBound, prevAuto := t.Bound, t.AutoStart
+	t.Bound = bound
+	if autoStart != nil {
+		t.AutoStart = *autoStart
+	}
+	if err := m.save(); err != nil {
+		t.Bound, t.AutoStart = prevBound, prevAuto
+		m.mu.Unlock()
+		return err
+	}
+	rs := m.running[id]
+	online := rs != nil && rs.online
+	name, addr := t.Name, t.PublicAddr
+	m.mu.Unlock()
+
+	if online && addr != "" && bound != "" {
+		events.Publish("tunnel.up", map[string]any{"tunnel": name, "id": id, "addr": addr})
+	}
+	return nil
+}
+
+// SetAutoStart 在不重启运行中 frpc、也不改动绑定实例的前提下，仅更新隧道的跟随启动标记并落盘。
+func (m *Manager) SetAutoStart(id string, autoStart bool) error {
+	m.mu.Lock()
+	if err := m.retryLoad(); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	t := m.get(id)
+	if t == nil {
+		m.mu.Unlock()
+		return fmt.Errorf("隧道不存在")
+	}
+	prevAuto := t.AutoStart
+	t.AutoStart = autoStart
+	if err := m.save(); err != nil {
+		t.AutoStart = prevAuto
+		m.mu.Unlock()
+		return err
+	}
+	m.mu.Unlock()
+	return nil
 }
 
 // checkEdit 修改隧道时对新的整份配置的检查（不看 Manager 的状态；顺手规范化 t：去空格、补默认的用途和协议）。
@@ -1018,9 +1176,17 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 	if err := checkProxyID(&t, old); err != nil {
 		return err
 	}
+	// 平台上的名字、节点跟着平台隧道编号走：换了服务商或编号，记着的那几项就不是这条的了
+	if t.Provider != old.Provider || t.ProxyID != old.ProxyID {
+		t.PlatformName, t.NodeID, t.NodeName = "", 0, ""
+	}
 	t.ID = id
 	fixed := false // 换掉了存着的凭据：解不开的标记要清掉。等写进磁盘以后再清，写不进去时这条隧道仍是解不开的那份凭据
-	if opt.ClearCredential {
+	if t.UsesGlobalFrps() {
+		// 改用全局设置里的 frps 服务端：不保留单条隧道自己的凭据，启动时读全局设置
+		t.Credential = ""
+		fixed = true
+	} else if opt.ClearCredential {
 		// 明说了不要凭据：换了地址、端口也放行（没有凭据可带走）。存着的密文只在 tunnels.json 和内存里这一份，
 		// 下面 save 写回去就没了；frpc 的配置文件里从来只有模板，下次启动时重写，不带 auth.token
 		t.Credential = ""
@@ -1043,6 +1209,11 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 		t.Credential = sealed
 		fixed = true
 	}
+	if !strings.EqualFold(strings.TrimSpace(old.Name), t.Name) {
+		if err := m.checkDupNameLocked(t.Name, id); err != nil {
+			return err
+		}
+	}
 	// 原地改（运行中的 frpc 那边拿的是这个指针），写不进磁盘就把旧内容放回去
 	prev := *old
 	*old = t
@@ -1062,11 +1233,8 @@ func (m *Manager) Delete(id string) error {
 	if err := m.retryLoad(); err != nil {
 		return err
 	}
-	if m.running[id] != nil {
-		return fmt.Errorf("请先停止隧道再删除")
-	}
-	if m.starting[id] { // 删了的话，准备好的 frpc 还会照着旧配置起来，列表里却已经没有它，停不掉
-		return errStarting("删")
+	if err := m.busyLocked(id); err != nil {
+		return err
 	}
 	for i, t := range m.tunnels {
 		if t.ID == id {
@@ -1085,9 +1253,30 @@ func (m *Manager) Delete(id string) error {
 	return fmt.Errorf("隧道不存在")
 }
 
+// CheckDelete 这条隧道现在删不删得掉：运行中、正在启动（点了启动、frpc 还没起来：第一次用某家平台要先下载 frpc，可能要一阵子）
+// 时删不掉，返回和 Delete 一样的说法，都不是时返回 nil。不重读 tunnels.json，也不查这条在不在。
+// internal/frpacct 连平台一起删之前用它，免得平台上的删了、本机的删不掉。两样在同一次加锁里查：启动是先登记成运行中、
+// 退出时才清掉正在启动，分两次加锁查的话，frpc 起来的那一刻夹在中间，两样都会放过去。
+func (m *Manager) CheckDelete(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.busyLocked(id)
+}
+
+// busyLocked 运行中、正在启动的隧道删不掉（Delete、CheckDelete 共用这两句说法）。调用方持有 m.mu。
+func (m *Manager) busyLocked(id string) error {
+	if m.running[id] != nil {
+		return fmt.Errorf("请先停止隧道再删除")
+	}
+	if m.starting[id] { // 删了的话，准备好的 frpc 还会照着旧配置起来，列表里却已经没有它，停不掉
+		return errStarting("删")
+	}
+	return nil
+}
+
 // errStarting 隧道正在准备启动（m.starting：第一次用要先下载 frpc，可能要一阵子）时拒绝修改、删除的说法，what 是「改」或「删」。
 // 启动在准备之前就拍下了配置，准备期间改了的话，存下的（跟随关系、卡片上的内容）和之后实际起来的那份就对不上了（2026-11-16 Codex 复审 beta.3）。
-// 界面直接把这句接在「没能保存修改」后面，所以要短、不带英文和冒号（见 app.js 的 errSummary）。
+// 界面直接把这句接在「没能保存修改」后面，所以要短、不带英文和冒号（见 next/js/kit/toast.js 的 errSummary）。
 func errStarting(what string) error {
 	return fmt.Errorf("这条隧道正在启动，等它起来或停掉以后再%s", what)
 }
@@ -1115,6 +1304,12 @@ func checkServerAddr(addr string) error {
 	return fmt.Errorf("frps 地址只能填域名或 IP，比如 frp.example.com，不要带 http:// 和端口")
 }
 
+// CheckServerAddr 校验自定义 frps 的服务器地址（域名或 IP），供操作层全局设置复用。
+func CheckServerAddr(addr string) error { return checkServerAddr(addr) }
+
+// NormServerAddr 规范化自定义 frps 的服务器地址（去首尾空白与 IPv6 方括号），供操作层全局设置复用。
+func NormServerAddr(addr string) string { return normServerAddr(addr) }
+
 // normServerAddr 去掉前后空格和 IPv6 的方括号（frpc 自己会加）。保存时和启动时用同一个写法。
 func normServerAddr(addr string) string {
 	return strings.Trim(strings.TrimSpace(addr), "[]")
@@ -1127,22 +1322,22 @@ var errNeedCredential = errors.New("请填写凭据与隧道 ID（在服务商�
 
 var errBadProxyID = errors.New("隧道 ID 只能是数字（在服务商官网的隧道列表里看）")
 
-// parseProxyID 平台的隧道编号（OpenFrp、樱花都是正整数）。「007」「+7」都能被 Atoi 认成 7，带正负号的另外拒掉；
-// 调用方按 strconv.Itoa(id) 存，同一条隧道只有一种写法，查重才查得出来。
-func parseProxyID(s string) (int, bool) {
+// ParseProxyID 平台的隧道编号（OpenFrp、樱花都是正整数）。「007」「+7」都能被 Atoi 认成 7，带正负号的另外拒掉；
+// 调用方按 strconv.Itoa(id) 存，同一条隧道只有一种写法，查重才查得出来。internal/frpacct 也用它。
+func ParseProxyID(s string) (int, bool) {
 	s = strings.TrimSpace(s)
 	id, err := strconv.Atoi(s)
 	return id, err == nil && id > 0 && !strings.ContainsAny(s, "+-")
 }
 
-// checkProxyID OpenFrp、樱花的隧道 ID 只收数字，存成十进制形式（同 ImportTunnel）。编号原样交给 frpc（樱花拼成 -f 凭据:编号），
+// checkProxyID OpenFrp、樱花的隧道 ID 只收数字，存成十进制形式。编号原样交给 frpc（樱花拼成 -f 凭据:编号），
 // 以前什么都收：局域网会话沿用存着的凭据时能把它改成「8,9」这种，frpc 自己怎么解析逗号、冒号没查清（A60）。
 // old 是改之前存着的那份（新增时为 nil）：编号和服务商都没变的不查，以前存下的不是数字的编号照常能改别的、能启动。
 func checkProxyID(t, old *Tunnel) error {
 	if !needsCredential(t.Provider) || old != nil && t.ProxyID == old.ProxyID && t.Provider == old.Provider {
 		return nil
 	}
-	id, ok := parseProxyID(t.ProxyID)
+	id, ok := ParseProxyID(t.ProxyID)
 	if !ok {
 		return errBadProxyID
 	}
@@ -1152,12 +1347,29 @@ func checkProxyID(t, old *Tunnel) error {
 
 func validate(t *Tunnel) error { return validateKeep(t, false) }
 
+// checkDupNameLocked 检查隧道名称是否与已有隧道重名（不分大小写；skipID 为正在编辑的自身编号）。
+func (m *Manager) checkDupNameLocked(name, skipID string) error {
+	for _, x := range m.tunnels {
+		if x.ID == skipID {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(x.Name), name) {
+			return fmt.Errorf("已有同名隧道「%s」", x.Name)
+		}
+	}
+	return nil
+}
+
 // validateKeep 同 validate；keepCred 为 true 时凭据留空不算缺（修改时沿用存着的那份，由 UpdateOpt 拿锁后核对）。
 func validateKeep(t *Tunnel, keepCred bool) error {
 	t.Name = strings.TrimSpace(t.Name)
+	t.LocalIP = strings.TrimSpace(t.LocalIP)
 	t.Credential = strings.TrimSpace(t.Credential)
 	if t.Name == "" {
 		return fmt.Errorf("请填写隧道名称")
+	}
+	if utf8.RuneCountInString(t.Name) > 30 {
+		return fmt.Errorf("隧道名称最多 30 个字")
 	}
 	switch t.Purpose {
 	case "", PurposeGame:
@@ -1184,8 +1396,28 @@ func validateKeep(t *Tunnel, keepCred bool) error {
 			return errNeedCredential
 		}
 		clearUnusedPorts(t)
+		t.PlatformName, t.NodeName = clipRunes(strings.TrimSpace(t.PlatformName), 64), clipRunes(strings.TrimSpace(t.NodeName), 64)
+		t.NodeID = max(t.NodeID, 0)
 	case "custom":
+		t.PlatformName, t.NodeID, t.NodeName = "", 0, "" // 平台上的名字和节点只有樱花、OpenFrp 有
+		if t.LocalIP != "" {
+			addr, err := netip.ParseAddr(t.LocalIP)
+			if err != nil || addr.Zone() != "" {
+				return fmt.Errorf("本地目标 IP 格式无效：%q（请填写合法 IP 地址，留空默认 127.0.0.1）", t.LocalIP)
+			}
+		}
 		t.ServerAddr = normServerAddr(t.ServerAddr)
+		if t.ServerAddr == "" && t.ServerPort == 0 {
+			// 使用全局设置里的自建 frps 服务端：单条隧道只需公网远程端口和本地端口，凭据清空
+			if t.RemotePort <= 0 || t.RemotePort > 65535 {
+				return fmt.Errorf("自定义 frps 需填写服务器地址、端口与公网远程端口")
+			}
+			if t.LocalPort <= 0 {
+				return fmt.Errorf("请填写本地端口（MC 服务器端口）")
+			}
+			t.Credential = ""
+			break
+		}
 		if t.ServerAddr == "" || t.ServerPort <= 0 || t.RemotePort <= 0 {
 			return fmt.Errorf("自定义 frps 需填写服务器地址、端口与公网远程端口")
 		}
@@ -1204,11 +1436,19 @@ func validateKeep(t *Tunnel, keepCred bool) error {
 // clearUnusedPorts 樱花、OpenFrp 的隧道清掉 frps 地址、端口这几项：启动时只传「凭据 + 隧道 ID」，端口在服务商后台填，
 // 存着的数和后台不一致时会让人误判。返回有没有清掉东西。
 func clearUnusedPorts(t *Tunnel) bool {
-	if t.Provider != "openfrp" && t.Provider != "natfrp" || t.ServerAddr == "" && t.ServerPort == 0 && t.RemotePort == 0 && t.LocalPort == 0 {
+	if t.Provider != "openfrp" && t.Provider != "natfrp" || t.ServerAddr == "" && t.ServerPort == 0 && t.RemotePort == 0 && t.LocalPort == 0 && t.LocalIP == "" {
 		return false
 	}
-	t.ServerAddr, t.ServerPort, t.RemotePort, t.LocalPort = "", 0, 0, 0
+	t.ServerAddr, t.ServerPort, t.RemotePort, t.LocalPort, t.LocalIP = "", 0, 0, 0, ""
 	return true
+}
+
+// clipRunes 按字符截到 n 个。平台上的隧道名、节点名是平台给的，存之前限个长。
+func clipRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // Start 启动隧道的 frpc 进程。
@@ -1260,9 +1500,52 @@ func (m *Manager) start(id, why string) error {
 		return fail(err)
 	}
 	// 先解凭据再准备 frpc：解不开就不必下载 frpc
-	cred, err := secret.Unseal(snap.Credential)
+	var cred string
+	var err error
+	global := snap.UsesGlobalFrps()
+	if global {
+		cfg := app.GetConfig()
+		addr := normServerAddr(cfg.FrpsAddr)
+		if addr == "" || cfg.FrpsPort < 1 || cfg.FrpsPort > 65535 {
+			return fail(fmt.Errorf("还未配置自建 frps 服务器，请先到「全局设置 → 内网穿透」填写服务器地址与端口"))
+		}
+		if err := checkServerAddr(addr); err != nil {
+			return fail(err)
+		}
+		snap.ServerAddr = addr
+		snap.ServerPort = cfg.FrpsPort
+		if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+			// 启动时按这次实际读令牌的结果判断，不能用缓存的可读状态代替。
+			cred, err = app.ReadFrpsToken()
+		} else if _, broken := app.FrpsTokenState(); broken {
+			err = secret.ErrUnreadable
+		} else {
+			cred = app.FrpsToken()
+		}
+	} else {
+		cred, err = secret.Unseal(snap.Credential)
+	}
+	if errors.Is(err, secret.ErrKeyUnusable) {
+		if runtime.GOOS == "darwin" {
+			return fail(fmt.Errorf("%w恢复后可直接重新启动隧道。", err))
+		}
+		return fail(fmt.Errorf("%w。请检查数据目录下的 secret.key，将权限改回 0600，属主改回运行 MineDeck 的用户。修复后可直接重新启动隧道", err))
+	}
+	if (runtime.GOOS == "linux" || runtime.GOOS == "darwin") && !global {
+		// 读入时主密钥文件不可用的，可能到这里才知道凭据是否真的解不开。
+		m.mu.Lock()
+		if err != nil {
+			m.broken[id] = true
+		} else {
+			delete(m.broken, id)
+		}
+		m.mu.Unlock()
+	}
 	if err != nil {
-		return fail(fmt.Errorf("这条隧道的凭据读不出来（可能换了电脑或 Windows 用户）。请重新填写。也可以删掉这条隧道再加一次。"))
+		if global {
+			return fail(fmt.Errorf("自建 frps 的连接密钥读不出来（%s），请到「全局设置 → 内网穿透」重新填写", secret.UnreadableReason()))
+		}
+		return fail(fmt.Errorf("这条隧道的凭据读不出来（%s）。请重新填写。也可以删掉这条隧道再加一次。", secret.UnreadableReason()))
 	}
 	snap.Credential = cred
 	p := providerOf(snap.Provider)
@@ -1295,20 +1578,17 @@ func (m *Manager) start(id, why string) error {
 	cmd.Stderr = cmd.Stdout
 	con.Append(fmt.Sprintf("[MineDeck] 启动 frpc（%s）...", snap.Provider))
 	if err := startFrpc(cmd); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			// EnsureFrpc 刚找到它，启动时却说文件不存在：转眼被删了
-			err = fmt.Errorf("%w（%w）", errFrpcGone, err)
-		}
+		err = goneIfMissing(err) // EnsureFrpc 刚找到它，启动时却说文件不存在：转眼被删了
 		return failFrpc(errhint.Wrap(fmt.Errorf("frpc 启动失败: %w", err), "可能被安全软件拦截，请点「详情」或查看日志确认"), filepath.Dir(exe))
 	}
 	procutil.AssignToJob(cmd.Process)
-	rs := &runState{cmd: cmd, stdin: bufio.NewWriter(stdin)}
+	rs := &runState{cmd: cmd, stdin: bufio.NewWriter(stdin), serverAddr: snap.ServerAddr}
 	m.mu.Lock()
 	// 准备期间改、删都被拦着（见 errStarting），这里再核对一遍：隧道还在、还是启动时拍下的那份配置，才登记成运行中。
 	// 对不上就把刚起来的 frpc 结束掉——它照着旧配置在跑，登记上的话卡片、跟随关系说的都是新的那份
 	if cur := m.get(id); cur != t || !sameConfig(*cur, orig) {
 		m.mu.Unlock()
-		_ = cmd.Process.Kill()
+		_ = procutil.KillProcess(cmd.Process)
 		_ = cmd.Wait()
 		return fail(fmt.Errorf("启动的这段时间里这条隧道被改过或删掉了，这次没有启动，请再启动一次"))
 	}
@@ -1329,32 +1609,61 @@ func (m *Manager) start(id, why string) error {
 		userStopped := rs.stopped
 		name := t.Name              // 在锁内取名，避免 delete 后与并发 Update 的 *old=t 竞争读 t.Name
 		mine := m.running[id] == rs // 身份判定：只清自己这次运行的登记，避免旧 goroutine 误删并发新运行（对齐 inst.Stop 的 i.proc==p）
+		var exitLine string         // 控制台里那一句：和卡片上的失败原因在同一段锁里定下来
 		if mine {
 			delete(m.running, id)
-			// 「意外退出」和撤登记在同一段锁里记：放到锁外，撤登记之后、记错之前新的一次运行可能已经起来，旧的错会记到它头上（Codex 复审发现）。
-			// exe 也没了的，说被杀毒软件删了：这比 frpc 之前自己报的错要紧（不处理它，再启动也起不来；Codex 复审发现）。
-			// 否则 frpc 自己报过错的留着那条（更具体），没报就记「意外退出」，卡片上看得到
+			// 「意外退出」和撤登记在同一段锁里记：放到锁外，撤登记之后、记错之前新的一次运行可能已经起来，旧的错会记到它头上（Codex 复审发现）
 			if !userStopped {
-				if gone != "" {
-					m.lastErr[id] = clipLastErr(gone)
-				} else if m.lastErr[id] == "" {
-					m.lastErr[id] = exitMsg + "，检查凭据和隧道 ID，或者点「日志」看 frpc 的输出"
-				}
+				exitLine = m.noteExitLocked(id, rs, gone, exitMsg)
 			}
 		}
 		m.mu.Unlock()
 		if userStopped {
 			con.Append("[MineDeck] 隧道已停止")
 		} else if mine {
-			if gone != "" {
-				con.Append("[MineDeck] " + exitMsg + "。" + gone)
-			} else {
-				con.Append("[MineDeck] frpc 意外退出（检查凭据/隧道 ID 是否正确，或查看上方日志）")
-			}
+			con.Append("[MineDeck] " + exitLine)
 			events.Publish("tunnel.down", map[string]any{"tunnel": name})
 		}
 	}()
 	return nil
+}
+
+// noteExitLocked frpc 意外退出（不是人停的）：记下卡片上的失败原因，返回控制台里那一句（不带「[MineDeck] 」）。调用方拿着 m.mu。
+//   - exe 也没了的，说被杀毒软件删了：这比 frpc 之前自己报的错要紧（不处理它，再启动也起不来；Codex 复审发现）；
+//   - frpc 运行时自己报过具体的错（handleLine 记下的带「失败」「error」的那一行），留着它：比下面猜的说法更具体；
+//   - OpenFrp 拿不到配置退出的，用 openfrpExitReason 的说明；
+//   - 别的记「意外退出」，卡片上看得到。
+func (m *Manager) noteExitLocked(id string, rs *runState, gone, exitMsg string) string {
+	const generic = "frpc 意外退出（检查凭据/隧道 ID 是否正确，或查看上方日志）"
+	switch {
+	case gone != "":
+		m.lastErr[id] = clipLastErr(gone)
+		return exitMsg + "。" + gone
+	case m.lastErr[id] != "":
+		return generic
+	}
+	if note := openfrpExitReason(rs); note != "" {
+		m.lastErr[id] = clipLastErr(note)
+		return "frpc 意外退出：" + note
+	}
+	m.lastErr[id] = exitMsg + "，检查凭据和隧道 ID，或者点「日志」看 frpc 的输出"
+	return generic
+}
+
+// openfrpExitReason OpenFrp 的 frpc 因为拿不到远程配置退出时，给卡片和日志的说明（rs.online 要在 m.mu 下读，调用方拿着锁）。
+// 版本警告和「没有配置」一起出现、这次又一直没连上过时，多半是客户端版本旧了被拒。只是多半：「版本不受支持」这句只说明不是 latest_full，
+// 证明不了被拒（2026-12-05 复审：接口上的 latest_msg 是一句固定的话，没有最低版本之类的字段），所以话不说死，
+// 换成新版以后还这样，再去查用户密钥和隧道 ID。MineDeck 每次启动前都会核对版本、去换（见 frpcversion.go），这里不叫人手动放。
+// 这次连上过的（旧版本也能连上，后来才拿不到配置）、只有「没有配置」没有版本警告的，更像是用户密钥或隧道 ID 不对了。
+// 别的退出返回空串，调用方用原来的说法。
+func openfrpExitReason(rs *runState) string {
+	if rs == nil || !rs.openfrpNoConfig {
+		return ""
+	}
+	if rs.openfrpOutdated && !rs.online {
+		return "OpenFrp 没有下发隧道配置，日志里提示客户端版本不受支持：多半是客户端版本旧了被拒。MineDeck 每次启动前会核对版本、换成 OpenFrp 当前的版本，没换成的原因在日志里；换成新版以后还这样，再核对用户密钥和隧道 ID"
+	}
+	return "OpenFrp 没有返回可用的隧道配置。请核对用户密钥和隧道 ID 是否还在，或点「日志」看 frpc 的输出"
 }
 
 // addrRe 从一行日志里找「主机:端口」或 IPv4。第一种写法也会配上 IP，是不是 IP 要再拆开看。
@@ -1522,6 +1831,26 @@ func usablePublicAddrs(line string, mask func(string) string) []string {
 	return out
 }
 
+// frpcLineNoise frpc 每行日志里给终端看的东西：颜色码，还有开头的时间、级别、源码位置、连接编号。
+var (
+	frpcColorCode = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	frpcLogPrefix = regexp.MustCompile(`^\s*\d{4}[-/]\d{2}[-/]\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?\s+(?:\[[A-Z]\]\s*)?(?:\[[\w./-]+\.go:\d+\]\s*)?(?:\[[0-9a-f]{16}\]\s*)?`)
+)
+
+// frpcReason 从 frpc 的一行日志里留下说明本身，给卡片上的失败原因用；控制台里照旧是整行原文。
+func frpcReason(line string) string {
+	s := frpcColorCode.ReplaceAllString(line, "")
+	if r := strings.TrimSpace(frpcLogPrefix.ReplaceAllString(s, "")); r != "" {
+		return r
+	}
+	return strings.TrimSpace(s)
+}
+
+// frpcLostServer 这一行是不是说和服务端断着：起来时没连上，或者连上以后断了、正在重连。只认标准 frpc 的说法，只用在自建 frps 上。
+func frpcLostServer(low string) bool {
+	return strings.Contains(low, "connect to server error") || strings.Contains(low, "login to server failed")
+}
+
 // handleLine 解析 frpc 输出：提取公网地址、自动应答服务条款确认。
 func (m *Manager) handleLine(t *Tunnel, rs *runState, line string) {
 	m.handleLineMasked(t, rs, line, func(s string) string { return s })
@@ -1531,6 +1860,16 @@ func (m *Manager) handleLine(t *Tunnel, rs *runState, line string) {
 // 短凭据命中的整行可能被隐藏，不能让这改变隧道启动/条款应答行为。
 func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask func(string) string) {
 	low := strings.ToLower(line)
+	// OpenFrp 把旧客户端标成不受支持以后，远程配置是空的，frpc 直接退出。这两句都不含「失败」「error」，
+	// 不在这里记下来的话，退出时只能猜成凭据或隧道 ID 填错。
+	if t.Provider == "openfrp" {
+		if strings.Contains(line, "版本不受支持") || strings.Contains(line, "发现新版本") {
+			rs.openfrpOutdated = true
+		}
+		if strings.Contains(line, "未能获取到任何可用配置") {
+			rs.openfrpNoConfig = true
+		}
+	}
 	// 樱花 frpc 首次运行的服务条款确认
 	if strings.Contains(line, "同意") && (strings.Contains(low, "y/n") || strings.Contains(line, "请输入")) {
 		rs.stdin.WriteString("y\n")
@@ -1547,8 +1886,20 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 		rs.online = true
 		m.mu.Unlock()
 	}
+	// 连上以后又断了的，不能还写着运行中；重新连上时上面会再标回来。平台自己改过的 frpc 不这样做：没见过它们重连以后打什么，
+	// 要是不再打「启动成功」，隧道明明好着却会一直显示没连上
+	if t.Provider == "custom" && !success && frpcLostServer(low) {
+		m.mu.Lock()
+		rs.online = false
+		m.mu.Unlock()
+	}
 	if t.Provider == "custom" && success {
-		m.setPublicAddr(t, fmt.Sprintf("%s:%d", t.ServerAddr, t.RemotePort))
+		host := rs.serverAddr
+		if host == "" {
+			host = t.ServerAddr
+		}
+		m.setPublicAddr(t, net.JoinHostPort(host, strconv.Itoa(t.RemotePort)))
+		m.setLastErr(t.ID, "") // 头几次没连上、重连成功的：上次的失败原因不再挂着
 		return
 	}
 	if len(addrs) > 0 && (success || strings.Contains(line, "连接") || strings.Contains(low, "remote")) {
@@ -1581,7 +1932,7 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 	} else if strings.Contains(low, "error") || strings.Contains(low, "fail") || strings.Contains(line, "失败") ||
 		strings.Contains(low, "shutdown") || strings.Contains(low, "rejected") || strings.Contains(low, "invalid") ||
 		strings.Contains(line, "错误") {
-		m.setLastErr(t.ID, strings.TrimSpace(mask(line)))
+		m.setLastErr(t.ID, mask(frpcReason(line)))
 	}
 }
 
@@ -1613,7 +1964,12 @@ func (m *Manager) setPublicAddr(t *Tunnel, addr string) {
 	}
 }
 
-// Stop 停止隧道。
+// stopWait Stop 结束 frpc 以后最多等「运行中」的登记撤掉多久（测试里改短）。
+var stopWait = 3 * time.Second
+
+// Stop 停止隧道，等「运行中」的登记撤掉再返回（frpc 退出以后由等它的那个协程撤，平时几毫秒；最多等 stopWait）。
+// 界面上都是「停了紧接着改、紧接着解绑」，登记还在的话下一步会被「请先停止隧道再修改」拒掉：以前 Stop 结束进程就返回，
+// 机器忙的时候两步之间赶不上（2026-12-13 在真窗口里改自建 frps 的公网端口时碰到，游戏隧道停了却没改成、也没再起来）。
 func (m *Manager) Stop(id string) error {
 	m.mu.Lock()
 	rs := m.running[id]
@@ -1623,7 +1979,15 @@ func (m *Manager) Stop(id string) error {
 	}
 	rs.stopped = true
 	m.mu.Unlock()
-	_ = rs.cmd.Process.Kill() // frpc 无状态，直接结束
+	_ = procutil.KillProcess(rs.cmd.Process) // frpc 无状态，直接结束
+	for end := time.Now().Add(stopWait); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		m.mu.Lock()
+		gone := m.running[id] != rs
+		m.mu.Unlock()
+		if gone {
+			break
+		}
+	}
 	return nil
 }
 
@@ -1850,5 +2214,118 @@ func (m *Manager) StopAll() {
 	m.mu.Unlock()
 	for _, id := range ids {
 		_ = m.Stop(id)
+	}
+}
+
+// MigrateGlobalFrps 把旧版各条自建 frps 隧道里的服务端迁到全局设置（v3.3.0 B5-02）：
+//   - 全局自建 frps 空着时，拿第一条可解密凭据的自建隧道的服务器地址、端口和令牌填进全局设置；
+//   - 与全局设置一致（地址、端口、令牌均相同）的自建隧道转为「用设置里的」（serverAddr=""、serverPort=0、credential=""）；
+//   - 与全局设置不同的老自建隧道照旧保留自己那份，不动它；
+//   - 没有老自建隧道时不写 config.json（守住同意协议前不建任何文件的约定）。
+//
+// 只由 main 在启动时调用一次，不放在 NewManager 里，避免影响直接测 NewManager 的单测。
+func (m *Manager) MigrateGlobalFrps() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.loadErr != nil {
+		return
+	}
+	cfg := app.GetConfig()
+	if cfg.FrpsMigrated {
+		return
+	}
+	hasLegacy := false
+	for _, t := range m.tunnels {
+		if t.Provider == "custom" && normServerAddr(t.ServerAddr) != "" && t.ServerPort > 0 {
+			hasLegacy = true
+			break
+		}
+	}
+	if !hasLegacy {
+		return
+	}
+
+	gAddr := normServerAddr(cfg.FrpsAddr)
+	gPort := cfg.FrpsPort
+	var gToken string
+	if gAddr == "" && gPort == 0 {
+		found := false
+		for _, t := range m.tunnels {
+			if t.Provider != "custom" || t.ServerPort < 1 || t.ServerPort > 65535 {
+				continue
+			}
+			addr := normServerAddr(t.ServerAddr)
+			if addr == "" || checkServerAddr(addr) != nil {
+				continue
+			}
+			plain, err := secret.Unseal(t.Credential)
+			if err != nil {
+				continue
+			}
+			gAddr, gPort, gToken = addr, t.ServerPort, plain
+			found = true
+			break
+		}
+		if !found {
+			return
+		}
+		if gToken != "" {
+			if err := app.SetFrpsToken(gToken); err != nil {
+				log.Println("迁移自建 frps 认证令牌到全局设置失败:", err)
+				return
+			}
+		}
+		if _, err := app.UpdateConfig(func(c *app.Config) error {
+			c.FrpsAddr = gAddr
+			c.FrpsPort = gPort
+			c.FrpsMigrated = true
+			return nil
+		}); err != nil {
+			log.Println("迁移自建 frps 服务端到全局设置失败:", err)
+			return
+		}
+	} else {
+		if _, broken := app.FrpsTokenState(); broken {
+			return
+		}
+		gToken = app.FrpsToken()
+		if _, err := app.UpdateConfig(func(c *app.Config) error {
+			c.FrpsMigrated = true
+			return nil
+		}); err != nil {
+			log.Println("记录自建 frps 迁移状态失败:", err)
+			return
+		}
+	}
+
+	type saved struct {
+		t    *Tunnel
+		prev Tunnel
+	}
+	var changed []saved
+	for _, t := range m.tunnels {
+		if t.Provider != "custom" || m.running[t.ID] != nil || m.starting[t.ID] {
+			continue
+		}
+		if normServerAddr(t.ServerAddr) != gAddr || t.ServerPort != gPort {
+			continue
+		}
+		plain, err := secret.Unseal(t.Credential)
+		if err != nil || plain != gToken {
+			continue
+		}
+		changed = append(changed, saved{t: t, prev: *t})
+		t.ServerAddr = ""
+		t.ServerPort = 0
+		t.Credential = ""
+	}
+	if len(changed) == 0 {
+		return
+	}
+	if err := m.save(); err != nil {
+		for _, s := range changed {
+			*s.t = s.prev
+		}
+		log.Println("保存已迁移的自建 frps 隧道失败:", err)
 	}
 }

@@ -1,0 +1,65 @@
+[English](README.md) | [简体中文](README_ZH.md) | [日本語](README_JA.md) | [한국어](README_KO.md) | Deutsch | [Français](README_FR.md)
+
+<p align="center">
+  <img src="internal/web/ui/img/logo-144.png" width="96" alt="MineDeck-Logo">
+</p>
+
+<h1 align="center">MineDeck</h1>
+
+<p align="center">Portables Einzeldatei-Werkzeug ohne Vorinstallationen zum Bereitstellen und Verwalten von Minecraft: Java Edition-Servern</p>
+
+<p align="center">
+  <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="Aktuelle stabile Version" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>
+  <a href="https://github.com/Trasperioooooon/MineDeck/releases"><img alt="GitHub Releases Downloads" src="https://img.shields.io/github/downloads/Trasperioooooon/MineDeck/total"></a>
+  <a href="https://github.com/Trasperioooooon/MineDeck/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/Trasperioooooon/MineDeck"></a>
+  <a href="LICENSE"><img alt="Lizenz" src="https://img.shields.io/github/license/Trasperioooooon/MineDeck"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest">Download</a> ·
+  <a href="https://minedeck.cn/en/">Website (EN)</a> ·
+  <a href="https://minedeck.cn/en/docs/">Dokumentation (EN)</a>
+</p>
+
+MineDeck ist ein lokales Bereitstellungs- und Verwaltungswerkzeug für Minecraft: Java Edition-Server unter Windows. Als einzelne portable Datei (`MineDeck.exe`) übernimmt es automatisch die Java- und Server-Einrichtung, den Import von Modpacks und Welten, NAT-Tunnel, lokale Startdiagnosen sowie optionale KI-Funktionen mit eigenem API-Schlüssel.
+
+> **Hinweis zur Oberfläche**: Die Programmoberfläche ist derzeit **ausschließlich auf vereinfachtem Chinesisch** verfügbar.
+
+<p align="center"><img src="docs/images/01-servers.png" width="860" alt="Übersicht der Serverliste in MineDeck"></p>
+
+## Highlights
+
+- **Eine Datei, keine Vorbedingungen**: Kein Installer und kein vorinstalliertes Java nötig. Alle Server, portablen Laufzeiten, Backups und Einstellungen bleiben im Programmordner, ohne System-Umgebungsvariablen zu verändern.
+- **12 Server-Kerne & automatische Java-Verwaltung**: Unterstützt Vanilla, Paper, Purpur, Leaves, Folia, Fabric, NeoForge, Forge, Mohist, Taiyitist (ehemals Banner), Velocity und Waterfall ab Minecraft 1.12.2 bis zur aktuellen Version (inkl. 26.x) inklusive isolierter Java-Laufzeiten.
+- **Modpacks, Welten & Server-Migration**: Importiert Modrinth- und CurseForge-Modpacks sowie fertige Serverpakete, startet Server aus bestehenden Welten, übernimmt vorhandene Serverordner und überträgt Instanzen per `.mdpack`-Archiv auf andere Rechner.
+- **Alltagsbetrieb & Absicherung**: Farbige Live-Konsole, visueller Editor für `server.properties` und Proxy-Konfigurationen, Online-Backups, Zeitpläne sowie automatischer Neustart nach Abstürzen.
+- **Tunneling & Fernverwaltung**: Integrierte Verwaltung für OpenFrp, SakuraFrp und eigene `frps`-Server, LAN-Broadcast, passwortgeschützte LAN-Weboberfläche sowie lokale HTTP-API und Webhooks.
+- **Offline-Diagnose & optionale BYOK-KI**: Erkennt 13 häufige Startfehler komplett lokal ohne Internet oder KI. Nur wenn ein eigener API-Schlüssel oder lokales Ollama eingerichtet wird, stehen KI-Assistent, In-Game-`@AI`, KI-Begleiter und lokaler MCP-Endpunkt bereit.
+
+## Download & Schnellstart
+
+1. Lade `MineDeck.exe` (`Latest`) von [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases/latest) herunter und lege die Datei in einen eigenen leeren Ordner.
+2. Starte `MineDeck.exe`. Da die Datei keine kommerzielle Codesignatur besitzt, erscheint ggf. eine Windows-SmartScreen-Meldung – wähle **Weitere Informationen → Trotzdem ausführen** oder kompiliere direkt aus dem Quellcode.
+3. Klicke auf **Neuen Server erstellen** (`新建服务器`), wähle Kern, Minecraft-Version und Build, stimme der Minecraft-EULA zu und starte nach Abschluss der Einrichtung den Server über **Start** (`启动`).
+4. Spieler im lokalen Netzwerk verbinden sich über `LAN-IP:Port`; für externe Spieler lässt sich im Assistenten oder im Tab **Online** (`联机`) ein Tunnel einrichten.
+
+## Systemanforderungen
+
+- **Betriebssystem**: Windows 10 / 11 (64-Bit) für stabile Releases. Prozessgenaue Audioaufnahme für die Musikfreigabe erfordert Windows 11 (unter Windows 10 nur System-Gesamtaudio).
+- **Laufzeitumgebung**: Kein vorinstalliertes Java erforderlich. Das Desktop-Fenster nutzt Microsoft Edge WebView2 und weicht automatisch auf den Standardbrowser aus, falls WebView2 fehlt.
+- **Sprache der Oberfläche**: Derzeit nur vereinfachtes Chinesisch.
+- **Netzwerk & optionale Schlüssel**: Internetzugang wird zum Herunterladen von Kernen und Java benötigt. Für automatische CurseForge-Downloads ist ein eigener CurseForge-API-Schlüssel erforderlich; KI-Funktionen nutzen eigene API-Schlüssel oder lokales Ollama.
+
+## Dokumentation & Links
+
+- **Vollständige README**: [English](README.md) / [简体中文](README_ZH.md) (alle Details, Build-Anleitung und Beta-Vorschau)
+- **Dokumentation**: [minedeck.cn/en/docs/](https://minedeck.cn/en/docs/) (Englisch) / [minedeck.cn/docs/](https://minedeck.cn/docs/) (Vereinfachtes Chinesisch)
+- **Releases**: [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases) (stabile `Latest`- und Vorschau-`Pre-release`-Builds)
+- **Feedback & Fehlerberichte**: [GitHub Issues](https://github.com/Trasperioooooon/MineDeck/issues) (bitte niemals API-Schlüssel oder Zugangsdaten öffentlich posten)
+
+## Lizenz & Hinweise
+
+- **Hauptanwendung (ab v3.2.5)**: [GNU AGPL-3.0](LICENSE) (`AGPL-3.0-only`). Versionen bis einschließlich v3.2.4 stehen weiterhin unter der MIT-Lizenz ([docs/许可/MIT-v3.2.4及以前.txt](docs/许可/MIT-v3.2.4及以前.txt)).
+- **Begleit-Mods**: Die Companion-Mod (`companion/`, Drittanbieterhinweise in [companion/LICENSE-NOTICE.md](companion/LICENSE-NOTICE.md)) und die Voice-Chat-Bridge-Mod (`bridge/voicechat/`) stehen unter der MIT-Lizenz.
+- **Eingebettete Schriftarten**: Die enthaltenen Geist-, Geist-Mono- und Noto-Sans-SC-Subsets unterliegen der [SIL Open Font License 1.1](https://openfontlicense.org/) ([`internal/web/ui/fonts/`](internal/web/ui/fonts/)).
+- **OpenFrp-Hinweis**: Die OpenFrp-Integration basiert auf der [OpenFrp OPENAPI](https://github.com/ZGIT-Network/OPENFRP-APIDOC). Dieses Projekt wird von der Community entwickelt; OpenFrp leistet offiziellen Support ausschließlich für eigene Knotenprobleme.

@@ -1,12 +1,12 @@
 ---
 title: Gathering Full Error Info and Submitting Feedback
-description: Copy uncropped error info from the UI, locate latest.log and crash-reports folders, and redact secrets before sharing reports.
+description: Copy uncropped error info from the UI, locate log folders, submit anonymized crash reports or feedback from the app, and redact secrets before posting publicly.
 order: 40
 since: v3.0.0
 beta: false
 featured: false
-tags: ["Error Info", "Details", "Copy Error", "Logs", "crash-reports", "Feedback", "Bug Report", "Redaction"]
-updated: 2026-11-18
+tags: ["Error Info", "Details", "Copy Error", "Logs", "crash-reports", "Feedback", "Bug Report", "Redaction", "Crash Report", "Withdraw"]
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -17,7 +17,7 @@ For failures not covered by console error banners, collect the reproduction step
 
 - **Error toasts and cards**: Click **「详情」** (Details) to inspect the full uncropped message, and use **「复制报错信息」** (Copy Error Info) to copy complete backend error text and stack context rather than a shortened summary.
 - **Background task logs**: When server creation, modpack import, or handover import fails, open the task details screen to inspect or copy full installer output and download retry logs (the first 40 lines are preserved on long logs).
-- **AI analysis preview**: With an AI provider configured, click **「让 AI 分析」** (Ask AI to Analyze) to assemble redacted config, error, and tail log context into the **「发给 AI 之前，先看一眼」** (Preview before sending to AI) confirmation modal before sending.
+- **AI analysis preview**: With an AI provider configured, click **「让 AI 分析」** (Ask AI to Analyze) to assemble redacted config, error, and tail log context. MineDeck opens **「发送预览」** (Send Preview) first and sends only after you confirm.
 
 > [!SHOT]
 > Capture: Error Details modal showing the "Copy Error Info" button, or server header "Open Folder" dropdown menu listing logs and crash-reports
@@ -33,9 +33,31 @@ On the host PC, click **「打开文件夹」** (Open Folder) in the server head
 | **Server folder `crash-reports\`** | Timestamped `.txt` crash reports dumped by Minecraft or mods | Crashes during startup or world load |
 | **`<MineDeck folder>\logs\ops\`** | Redacted audit log of UI actions, schedules, AI, and MCP confirmations | Tracing when or what triggered a start, stop, or setting change |
 
-## Redacting Secrets Before Sharing Feedback {#feedback}
+## Submit a Crash Report or Feedback from the App {#in-app-report}
 
-Use the [Feedback](/feedback/) page to format environment details and redacted templates cleanly (you can copy or download the report locally even without a GitHub account; the form uploads nothing on its own).
+> [!NOTE]
+> Not available in v3.5.0-beta.6 or earlier.
+
+Neither needs a GitHub account, and nothing is sent automatically: content leaves the PC only after you review it and click **「提交」** (Submit). Only the MineDeck author can read the original submission.
+
+**Crash reports**: After a server exits unexpectedly and runs normally again, **「已恢复运行」** (Running Again) appears at the top of the console.
+
+1. Click **「查看并分享报告」** (View and Share Report) and review each section to be sent: the failure, cause, solution, changes, environment, key log lines, and mod list.
+2. Every section except the failure itself can be turned off. The cause and the solution can be rewritten.
+3. Click **「提交」** (Submit), or **「复制报告」** (Copy Report) to send it to someone yourself.
+
+When a failure appears only after a long run, MineDeck cannot tell whether it is fixed and shows **「标记为已解决」** (Mark as Resolved); confirm first, then share. Past records are under **「···」→「故障记录…」** (Crash Records) on the server page, where submitted reports can be withdrawn with **「撤回提交」** (Withdraw).
+
+**Feedback about MineDeck itself**: Open **「设置 → 关于与其他」** (Settings → About & Others), click **「反馈问题」** (Report a Problem), and fill in the problem, the reproduction steps, and the expected result. When the AI Assistant or an external AI tool finds a problem in MineDeck itself, it may leave a draft here for you to review and decide whether to submit.
+
+The author turns crash reports into general solutions and publishes those without the original reports. Confirmed problems may be published on GitHub in the author's own words.
+
+> [!WARNING]
+> Before submission, MineDeck hides the player names, server names, world names, addresses, paths, and secrets it recognizes, and shows how many it hid in the top-right corner. **Automatic detection is not guaranteed to find everything**, so read the content yourself before clicking Submit. Deleting a server also deletes its crash records, after which submitted reports can no longer be withdrawn from the app.
+
+## Redacting Secrets Before Posting Publicly {#feedback}
+
+When posting publicly in a community or on GitHub, use the [Feedback](/feedback/) page to format environment details and redacted templates cleanly (you can copy or download the report locally even without a GitHub account; the form uploads nothing on its own).
 
 > [!CAUTION]
 > **Verify three secret categories are removed before sharing screenshots or logs**:

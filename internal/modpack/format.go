@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -43,7 +44,7 @@ const indexSniffMin = 64 << 10
 
 var (
 	reLegacyForge = regexp.MustCompile(`(?i)^forge-(\d+(?:\.\d+)+)-(\d+(?:\.\d+)+)(?:-shim)?\.jar$`)
-	reArgsFile    = regexp.MustCompile(`(?i)^libraries/net/(neoforged/neoforge|minecraftforge/forge)/([^/]+)/win_args\.txt$`)
+	reArgsFile    = regexp.MustCompile(`(?i)^libraries/net/(neoforged/neoforge|minecraftforge/forge)/([^/]+)/(?:win|unix)_args\.txt$`)
 	reMCInName    = regexp.MustCompile(`(\d+\.\d+(?:\.\d+)?)`)
 )
 
@@ -283,6 +284,25 @@ func ServerUnknownError() error {
 	return &hintError{kind: errServerUnknown, hint: "看着像现成服务端，但没认出核心和版本", msg: "这个压缩包像是一台现成的服务端（有 mods、plugins、server.properties 或服务端 jar），但没认出核心和 Minecraft 版本。请确认 Forge / NeoForge 的 libraries，或 Fabric / Paper / 原版的服务端 jar 就在里面（可以套在文件夹里：套一层的随便套，只有一个文件夹一层层套着的最多认三层）。只有启动脚本或加载器安装器的 Server Pack，需要先解压，按包作者的说明运行包里的启动脚本或安装器，把加载器装好，再用「新建服务器 → 接管已有服务器」选中那个文件夹。加载器已装好但仍认不出时，也可以解压后用接管，类型和版本可以自己填。"}
 }
 
+func quiltUnsupported() error {
+	return hinted("暂不支持 Quilt，可以换用 Fabric 版", "暂不支持 Quilt 加载器。可以换用 Fabric 版，或者解压后用「新建服务器 → 接管已有服务器」手动选一个接近的类型。")
+}
+
+// quiltPackUnsupported 只带启动脚本、写明要 Quilt 的服务端包（Declared.Quilt）：包里没有装好的核心，解压以后直接接管也认不出来，
+// 不能像 quiltUnsupported 那样叫人解压了去接管。
+func quiltPackUnsupported() error {
+	return hinted("暂不支持 Quilt：先运行包里的启动脚本装好再接管，或换用 Fabric 版",
+		"这个服务端包写明要 Quilt 加载器，MineDeck 暂不支持安装 Quilt。包里没有装好的核心，解压以后直接接管也认不出来："+
+			"可以先解压，运行包里的启动脚本把 Quilt 装好，再用「新建服务器 → 接管已有服务器」选中那个文件夹；或者换用这个整合包的 Fabric 版。")
+}
+
+// oldNeoUnsupported 写明要 1.20.1 那一代 NeoForge 的服务端包（Declared.OldNeo，加载器版本一定写了，见 declaredOf）。
+func oldNeoUnsupported(mc, loader string) error {
+	return hinted("MineDeck 的 NeoForge 从 Minecraft "+mcsrc.NeoFloor+" 起",
+		"这个服务端包写明要 NeoForge %s（Minecraft %s）。1.20.1 那一代 NeoForge 是从 Forge 分出来的，装法和 %s 以后的不一样，MineDeck 从 Minecraft %s 起才能安装 NeoForge，没法照这个包导入。",
+		loader, mc, mcsrc.NeoFloor, mcsrc.NeoFloor)
+}
+
 func unrecognizedPackError() error {
 	return &hintError{kind: errUnrecognized, hint: "没认出这个压缩包，既没有整合包清单，也看不出是服务端", msg: "无法识别这个压缩包。Modrinth 整合包要有 modrinth.index.json，CurseForge 整合包要有 manifest.json，放在最外层，或套在文件夹里（例如「整合包名/manifest.json」；只有一个文件夹一层层套着的，最多认三层）。如果这是作者给的现成服务端，压缩包里应能看到 mods、plugins、libraries、server.properties、eula.txt 或服务端 jar。也可以先解压，再用「新建服务器 → 接管已有服务器」选中那个文件夹。"}
 }
@@ -328,15 +348,16 @@ func recognizeServer(zipPath string, files []*zip.File, l zipLayout, outer bool)
 			// jar 太大，这里没打开。先收下，解压后用接管已有服务器的识别再看。
 			return serverPack(zipPath, root, srvCand{}), nil
 		}
-		return nil, ServerUnknownError()
+		// 核心没在包里：包里写明了要哪个加载器的（只带启动脚本的 Server Pack），导入时装；没写的才是认不出
+		return declaredOr(zipPath, files, root, ServerUnknownError())
 	}
 	sortCands(cands)
 	best := cands[0]
 	if best.quilt {
-		return nil, hinted("暂不支持 Quilt，可以换用 Fabric 版", "暂不支持 Quilt 加载器。可以换用 Fabric 版，或者解压后用「新建服务器 → 接管已有服务器」手动选一个接近的类型。")
+		return nil, quiltUnsupported()
 	}
 	if best.core == "" && !unread {
-		return nil, ServerUnknownError()
+		return declaredOr(zipPath, files, root, ServerUnknownError())
 	}
 	if best.mc == "" {
 		if id := versionJSONAt(files, root); id != "" && best.core != mcsrc.CoreFabric {
@@ -704,6 +725,16 @@ const (
 // serverCands 从参数文件和最外层的 jar 里认核心。规则和 internal/inst 接管已有服务器时看 jar 的办法对齐，
 // 导入落到磁盘之后还会用那套再认一遍，以那边为准（这边认错了、或者 jar 太大没打开，都还能补上）。
 func serverCands(files []*zip.File, root string) (out []srvCand, unread bool) {
+	return serverCandsForOS(files, root, runtime.GOOS)
+}
+
+func serverCandsForOS(files []*zip.File, root, goos string) (out []srvCand, unread bool) {
+	prefer := "unix_args.txt"
+	if goos == "windows" {
+		prefer = "win_args.txt"
+	}
+	argsIdx := map[string]int{}
+	argsPref := map[string]bool{}
 	jars := 0
 	for _, f := range files {
 		name := zipNameOf(f)
@@ -713,6 +744,10 @@ func serverCands(files []*zip.File, root string) (out []srvCand, unread bool) {
 		}
 		low := strings.ToLower(rel)
 		if m := reArgsFile.FindStringSubmatch(low); m != nil {
+			isPref := path.Base(low) == prefer
+			if goos == "windows" && !isPref {
+				continue
+			}
 			c := srvCand{rank: rankArgs, launch: "args:" + rel}
 			if m[1] == "neoforged/neoforge" {
 				c.core = mcsrc.CoreNeoForge
@@ -724,7 +759,15 @@ func serverCands(files []*zip.File, root string) (out []srvCand, unread bool) {
 				}
 			}
 			fillFromArgs(f, &c)
-			out = append(out, c)
+			dirKey := "libraries/net/" + m[1] + "/" + m[2]
+			if idx, seen := argsIdx[dirKey]; !seen {
+				argsIdx[dirKey] = len(out)
+				argsPref[dirKey] = isPref
+				out = append(out, c)
+			} else if !argsPref[dirKey] && isPref {
+				out[idx] = c
+				argsPref[dirKey] = true
+			}
 			continue
 		}
 		if !isRootJar(rel) {

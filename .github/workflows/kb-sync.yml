@@ -1,0 +1,39 @@
+name: 同步排错条目
+
+# 每天从官网取一次整理好、发布了的排错条目，存进 website/data/kb.json。没有变化就不提交。
+on:
+  schedule:
+    - cron: "17 19 * * *" # 东京时间凌晨 4:17
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 条目大幅减少时也照写
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kb-sync
+
+jobs:
+  sync:
+    if: github.repository == 'Trasperioooooon/MineDeck'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: 取回条目
+        env:
+          FORCE: ${{ inputs.force && '--force' || '' }}
+        run: node .github/scripts/kb-sync.mjs $FORCE
+      - name: 有变化就提交
+        run: |
+          git add website/data/kb.json 2>/dev/null || true
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(kb): 同步官网发布的排错条目"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push

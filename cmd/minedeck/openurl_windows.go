@@ -4,7 +4,7 @@ package main
 //
 // 界面上的外部链接（Minecraft EULA、申请 CurseForge Key、「设置 → 更新与关于」里的 openfrp.net、AI 回答里的链接……）
 // 以前在窗口版里点开，弹出来的是 WebView2 自带的简易窗口：宿主没有接管 WebView2 的「开新窗口」请求，它就自己开一个，
-// 用不了用户自己浏览器里的密码管理器、扩展和登录状态。现在前端（app.js 的 initExternalLinks）拦下这些点击和 window.open，
+// 用不了用户自己浏览器里的密码管理器、扩展和登录状态。现在前端（next/js/core/host.js 的 handOffLinks）拦下这些点击和 window.open，
 // 调宿主函数 hostOpenURL（main.go 里 Bind），由这里交给系统默认浏览器。
 //
 // 宿主函数对页面里的任何脚本都开放（go-webview2 不查消息来自哪个页面），所以地址在这里自己把关：
@@ -119,7 +119,9 @@ func shellOpenURL(target string) error {
 var procShellExecuteExW = windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
 
 // shellExecuteInfo 对应 Windows 的 SHELLEXECUTEINFOW（x/sys 里没有）。字段的顺序和类型照 C 的定义写，
-// 中间的对齐 Go 会照样补上；hIcon 和 hMonitor 在 C 里共用一个位置。
+// 中间的对齐 Go 会照样补上；hIcon 和 hMonitor 在 C 里共用一个位置。64 位下 112 字节、hProcess 在第 104 字节，
+// 32 位下 60 字节（openurl_windows_test.go 的 TestShellExecuteInfoLayout 核对）。
+// 这里用到的 fMask 都放在下面这一组：打开网址用 NOASYNC | FLAG_NO_UI，以管理员身份跑 PowerShell（defender_windows.go）再加 NOCLOSEPROCESS。
 type shellExecuteInfo struct {
 	cbSize       uint32
 	fMask        uint32
@@ -139,10 +141,12 @@ type shellExecuteInfo struct {
 }
 
 const (
-	// seeMaskNoAsync 等交给外壳扩展的活儿（DDE、COM 激活）做完再返回。我们在后台线程上调、调完就撤掉 COM，
+	// seeMaskNoCloseProcess（SEE_MASK_NOCLOSEPROCESS）交回新进程的句柄（hProcess），好等它结束、取退出码。
+	seeMaskNoCloseProcess = 0x00000040
+	// seeMaskNoAsync（SEE_MASK_NOASYNC）等交给外壳扩展的活儿（DDE、COM 激活）做完再返回。我们在后台线程上调、调完就撤掉 COM，
 	// 不带它的话，异步的那一半可能还没走完就断了，浏览器没打开，返回的却是成功（微软的文档就是这么要求的）。
 	seeMaskNoAsync = 0x00000100
-	// seeMaskFlagNoUI 出错时不弹系统的对话框（没有主窗口，它会跑到别的窗口后面去），由页面上的报错提示来说。
+	// seeMaskFlagNoUI（SEE_MASK_FLAG_NO_UI）出错时不弹系统的对话框（没有主窗口，它会跑到别的窗口后面去），由页面上的报错提示来说。
 	seeMaskFlagNoUI = 0x00000400
 )
 
@@ -170,7 +174,7 @@ func shellOpen(file string) error {
 	return errors.New("系统没能打开它（ShellExecuteEx 失败）")
 }
 
-// openURLFailedJS 拼出告诉页面「没打开」的脚本，app.js 的 window.__mdOpenURLFailed 接着弹报错提示。
+// openURLFailedJS 拼出告诉页面「没打开」的脚本，页面挂的 window.__mdOpenURLFailed（next/js/core/host.js）接着弹报错提示。
 // 报错原文用 JSON 转成 JS 的字符串字面量（引号、换行、U+2028 都转义了），拼不坏脚本。
 func openURLFailedJS(err error) string {
 	msg, _ := json.Marshal(err.Error())

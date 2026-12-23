@@ -4,12 +4,15 @@ import (
 	"archive/zip"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
@@ -112,6 +115,8 @@ func TestExtractSkipsControlFiles(t *testing.T) {
 		{"instance/instance.json", `{"name":"幽灵服","core":"paper","mc":"1.20.1","javaPath":"C:\\Windows\\System32\\cmd.exe","extraJvm":["/c","calc"]}`},
 		{"instance/Instance.JSON.tmp", "x"},
 		{"instance/RUN.BAT", "calc"},
+		{"instance/RUN.SH", "evil"},
+		{"instance/run.before-minedeck.sh", "old"},
 		{"instance/user_jvm_args.txt", "-javaagent:evil.jar"},
 		// 老版本的日志配置：MineDeck 看到它在就给启动参数加引用，而老版本 log4j 的配置文件能跑脚本
 		{"instance/log4j2_112-116.xml", `<Configuration><Scripts><Script name="x" language="javascript">evil()</Script></Scripts></Configuration>`},
@@ -137,8 +142,8 @@ func TestExtractSkipsControlFiles(t *testing.T) {
 	if got := strings.Join(treeOf(t, dest), " "); got != "config/instance.json config/voicechat/voicechat-server.properties world/level.dat" {
 		t.Errorf("解出来的文件不对：%s", got)
 	}
-	if len(res.control) != 11 {
-		t.Errorf("没采用的控制文件应有 11 个：%v", res.control)
+	if len(res.control) != 13 {
+		t.Errorf("没采用的控制文件应有 13 个：%v", res.control)
 	}
 	// 半成品目录里没有 instance.json：扫描根不会把它登记成服务器
 	newEnv(t)
@@ -167,6 +172,176 @@ func TestScrubControl(t *testing.T) {
 	if got := strings.Join(treeOf(t, dir), " "); got != "config/other/x.toml server.properties world/level.dat" {
 		t.Errorf("清完以后剩下的文件不对：%s", got)
 	}
+}
+
+// TestScrubControlSymlinkSafetyAndMarkerKept ScrubControlFiles 绝不跟随符号链接/目录联接往目录外删
+// （覆盖小写 config、大写 Config、末段控制目录链接及 dir 本身为链接），且保留 .minedeck-creating 创建记号。
+func TestScrubControlSymlinkSafetyAndMarkerKept(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		mkJunction := func(link, target string) {
+			t.Helper()
+			if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+				low := strings.ToLower(string(out))
+				if strings.Contains(low, "privilege") || strings.Contains(low, "not support") || strings.Contains(low, "权限") || strings.Contains(low, "不支持") {
+					t.Skipf("建不了目录联接：%v %s", err, out)
+				}
+				t.Fatalf("建不了目录联接：%v %s", err, out)
+			}
+			t.Cleanup(func() { _ = os.Remove(link) })
+		}
+		for _, cfgName := range []string{"config", "Config"} {
+			t.Run("junction_"+cfgName, func(t *testing.T) {
+				outside := t.TempDir()
+				keep := filepath.Join(outside, "minedeck", "secret.txt")
+				writeFile(t, keep, "do-not-delete")
+				logsOut := t.TempDir()
+				keepLog := filepath.Join(logsOut, "stay.txt")
+				writeFile(t, keepLog, "stay")
+
+				dir := t.TempDir()
+				writeFile(t, filepath.Join(dir, inst.CreatingMarker), "half\n")
+				mkJunction(filepath.Join(dir, cfgName), outside)
+				mkJunction(filepath.Join(dir, "logs"), logsOut)
+				inst.ScrubControlFiles(dir)
+
+				if _, err := os.Lstat(filepath.Join(dir, inst.CreatingMarker)); err != nil {
+					t.Errorf("ScrubControlFiles 不该删掉 %s：%v", inst.CreatingMarker, err)
+				}
+				if b, err := os.ReadFile(keep); err != nil || string(b) != "do-not-delete" {
+					t.Errorf("绝不能顺着 %s 目录联接删掉外部 minedeck 目录：%v %q", cfgName, err, b)
+				}
+				if _, err := os.Lstat(filepath.Join(dir, "logs")); !os.IsNotExist(err) {
+					t.Errorf("控制目录位置的目录联接本身应被移除：%v", err)
+				}
+				if b, err := os.ReadFile(keepLog); err != nil || string(b) != "stay" {
+					t.Errorf("移除控制目录联接绝不能影响外部目标目录：%v %q", err, b)
+				}
+			})
+		}
+		t.Run("junction_root_dir", func(t *testing.T) {
+			outside := t.TempDir()
+			keepFiles := []string{
+				filepath.Join(outside, "instance.json"),
+				filepath.Join(outside, "logs", "latest.log"),
+				filepath.Join(outside, "config", "minedeck", "secret.txt"),
+			}
+			for _, f := range keepFiles {
+				writeFile(t, f, "keep-root")
+			}
+			linkDir := filepath.Join(t.TempDir(), "root-link")
+			mkJunction(linkDir, outside)
+
+			inst.ScrubControlFiles(linkDir)
+			inst.ScrubControlFiles(linkDir + string(os.PathSeparator))
+
+			for _, f := range keepFiles {
+				if b, err := os.ReadFile(f); err != nil || string(b) != "keep-root" {
+					t.Errorf("dir 本身为目录联接时绝不能删外部文件 %s：%v %q", f, err, b)
+				}
+			}
+		})
+		return
+	}
+
+	for _, tc := range []struct {
+		name     string
+		cfgName  string
+		rootLink string
+		logsName string
+	}{
+		{"lowercase_config", "config", "instance.json", "logs"},
+		{"uppercase_Config", "Config", "Instance.JSON", "Logs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outside := t.TempDir()
+			keep := filepath.Join(outside, "minedeck", "secret.txt")
+			writeFile(t, keep, "do-not-delete")
+			keepFile := filepath.Join(outside, "keep.txt")
+			writeFile(t, keepFile, "stay")
+			logsOut := t.TempDir()
+			keepLog := filepath.Join(logsOut, "stay.txt")
+			writeFile(t, keepLog, "stay-log")
+
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, inst.CreatingMarker), "half\n")
+			if err := os.Symlink(outside, filepath.Join(dir, tc.cfgName)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(keepFile, filepath.Join(dir, tc.rootLink)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(logsOut, filepath.Join(dir, tc.logsName)); err != nil {
+				t.Fatal(err)
+			}
+			inst.ScrubControlFiles(dir)
+
+			if _, err := os.Lstat(filepath.Join(dir, inst.CreatingMarker)); err != nil {
+				t.Errorf("ScrubControlFiles 不该删掉 %s：%v", inst.CreatingMarker, err)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, tc.rootLink)); !os.IsNotExist(err) {
+				t.Errorf("顶层控制文件名符号链接 %s 本身应被移除：%v", tc.rootLink, err)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, tc.logsName)); !os.IsNotExist(err) {
+				t.Errorf("顶层控制目录名符号链接 %s 本身应被移除：%v", tc.logsName, err)
+			}
+			if b, err := os.ReadFile(keepFile); err != nil || string(b) != "stay" {
+				t.Errorf("符号链接指向的外部文件绝不能受影响：%v %q", err, b)
+			}
+			if b, err := os.ReadFile(keepLog); err != nil || string(b) != "stay-log" {
+				t.Errorf("控制目录符号链接指向的外部目录绝不能受影响：%v %q", err, b)
+			}
+			if b, err := os.ReadFile(keep); err != nil || string(b) != "do-not-delete" {
+				t.Errorf("绝不能顺着 %s 符号链接删掉外部 minedeck 目录：%v %q", tc.cfgName, err, b)
+			}
+		})
+	}
+
+	t.Run("nested_minedeck_symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		keep := filepath.Join(outside, "secret.txt")
+		writeFile(t, keep, "keep-nested")
+		dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(dir, "config"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(dir, "config", "MineDeck")); err != nil {
+			t.Fatal(err)
+		}
+		inst.ScrubControlFiles(dir)
+
+		if _, err := os.Lstat(filepath.Join(dir, "config", "MineDeck")); !os.IsNotExist(err) {
+			t.Errorf("config/MineDeck 符号链接本身应被移除：%v", err)
+		}
+		if b, err := os.ReadFile(keep); err != nil || string(b) != "keep-nested" {
+			t.Errorf("绝不能顺着 config/MineDeck 符号链接删掉外部目录：%v %q", err, b)
+		}
+	})
+
+	t.Run("dir_itself_is_symlink", func(t *testing.T) {
+		outside := t.TempDir()
+		keepFiles := []string{
+			filepath.Join(outside, "instance.json"),
+			filepath.Join(outside, "RUN.bat"),
+			filepath.Join(outside, "logs", "latest.log"),
+			filepath.Join(outside, "config", "minedeck", "secret.txt"),
+		}
+		for _, f := range keepFiles {
+			writeFile(t, f, "keep-root")
+		}
+		linkDir := filepath.Join(t.TempDir(), "dir-link")
+		if err := os.Symlink(outside, linkDir); err != nil {
+			t.Fatal(err)
+		}
+
+		inst.ScrubControlFiles(linkDir)
+		inst.ScrubControlFiles(linkDir + "/")
+
+		for _, f := range keepFiles {
+			if b, err := os.ReadFile(f); err != nil || string(b) != "keep-root" {
+				t.Errorf("dir 本身为符号链接时绝不能删外部文件 %s：%v %q", f, err, b)
+			}
+		}
+	})
 }
 
 // TestExtractSlimKeepsCore 瘦身模式：服务端核心是导入时刚下载、校验过的，包里的东西顶不掉它，也不能预先埋在它的地盘上。
@@ -265,6 +440,7 @@ func TestImportDropsRuntimeSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	playedAt := time.Date(2026, 11, 1, 20, 0, 0, 0, time.UTC)
 	manifest := func(build, launch string) string {
 		mf := Manifest{FormatVersion: 1, Mode: ModeHandover, Full: true,
 			Core: CoreRef{Core: mcsrc.CorePaper, MC: "1.20.1", Build: build},
@@ -274,6 +450,8 @@ func TestImportDropsRuntimeSettings(t *testing.T) {
 				ExtraJVM:        []string{`-Dx=1" & calc & "`, "-javaagent:world/x.jar"},
 				ConsoleEncoding: "奇怪的值",
 				Policies:        inst.Policies{CrashRestart: true, Schedules: []inst.Schedule{{}}},
+				LastStartedAt:   playedAt,
+				TotalUptimeSec:  7200,
 			}}
 		b, _ := json.Marshal(mf)
 		return string(b)
@@ -326,12 +504,17 @@ func TestImportDropsRuntimeSettings(t *testing.T) {
 	if len(i.ExtraJVM) != 0 || i.Policies.CrashRestart || len(i.Policies.Schedules) != 0 || i.ConsoleEncoding != "" {
 		t.Errorf("包里的 JVM 参数、定时任务、崩溃自动重启、奇怪的编码都不该带过来：%+v", i.Settings)
 	}
+	// 游玩记录跟着服务器走（作者 11-30 定）
+	if last, total := i.PlayStats(); last != playedAt.Format(time.RFC3339) || total != 7200 {
+		t.Errorf("上次启动时间和累计运行时长应照包里的带过来：%q、%d", last, total)
+	}
 	if i.JavaPath != testJava17 {
 		t.Errorf("Java 应按本机解析，不用包里写的：%s", i.JavaPath)
 	}
-	bat, _ := os.ReadFile(filepath.Join(i.Dir, "run.bat"))
-	if strings.Contains(string(bat), "calc") || strings.Contains(string(bat), "javaagent") {
-		t.Errorf("run.bat 里不该有包带来的参数：\n%s", bat)
+	scriptName := transferRunScriptName()
+	script, _ := os.ReadFile(filepath.Join(i.Dir, scriptName))
+	if strings.Contains(string(script), "calc") || strings.Contains(string(script), "javaagent") {
+		t.Errorf("%s 里不该有包带来的参数：\n%s", scriptName, script)
 	}
 	log := strings.Join(snap.Log, "\n")
 	if !strings.Contains(log, "JVM 参数没有带过来") || !strings.Contains(log, "定时任务") {
@@ -362,6 +545,8 @@ func TestImportDropsRuntimeSettings(t *testing.T) {
 		// 换个写法骗过检查：MineDeck 自己读到的是 world 或者「没写」，服务端读到的是越界的路径
 		"level-name=world\nlevel-name=../other-server", "level-name:../other-server", "level-name ../other-server",
 		`level\-name=../other-server`, "level-name=w\\\n/../../other-server",
+		// 续行藏了一行：两边都读不到，原来放过，导入时改端口以后那一行露出来（2026-12-06 Carbon 复核 R4-1）
+		"server-port=25565\\\nlevel-name:../other-server", "level-name=foo\nserver-port=25565\\\nlevel-name:../other-server",
 	}
 	if runtime.GOOS == "windows" {
 		// Windows 特有的盘符与反斜杠写法在类 Unix 上只是普通文件名，不越界
@@ -556,5 +741,145 @@ func TestImportFailureFreesNameAtOnce(t *testing.T) {
 	defer mu.Unlock()
 	if len(problems) != 0 {
 		t.Fatal(strings.Join(problems, "；"))
+	}
+}
+
+// TestImportFullRecordsCoreForeign 完整模式的核心随包带来，不是这台 MineDeck 装的：包里记着原服的 coreForeign 就照抄，
+// 没记的按「不是」算（重新安装核心的确认框据此多一句提醒）。
+func TestImportFullRecordsCoreForeign(t *testing.T) {
+	newEnv(t)
+	m, err := inst.NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes, no := true, false
+	for _, c := range []struct {
+		name    string
+		foreign *bool
+		want    bool
+	}{
+		{"没记的", nil, true},
+		{"原服重装过核心", &no, false},
+		{"原服是导入的现成服务端", &yes, true},
+	} {
+		mf := Manifest{FormatVersion: 1, Mode: ModeHandover, Full: true,
+			Core: CoreRef{Core: mcsrc.CorePaper, MC: "1.20.1", Build: "100"},
+			Instance: inst.Settings{Name: "A 的服", Core: mcsrc.CorePaper, MC: "1.20.1", JavaMajor: 17, XmxMB: 2048,
+				LaunchTarget: "jar:server.jar", CoreForeign: c.foreign}}
+		b, _ := json.Marshal(mf)
+		path := rawPack(t, string(b), [][2]string{{"instance/server.jar", "fake"}, {"instance/eula.txt", "eula=true\n"}})
+		id, err := ImportAsync(m, path, ImportReq{Name: c.name, EULA: true})
+		if err != nil {
+			t.Fatalf("%s：%v", c.name, err)
+		}
+		if snap, _, _, _ := waitTask(t, m, id); snap.Err != "" {
+			t.Fatalf("%s 导入失败：%s", c.name, snap.Err)
+		}
+		i, err := m.Get(c.name)
+		if err != nil {
+			t.Fatalf("%s 没登记：%v", c.name, err)
+		}
+		if got := inst.CoreForeignOf(i.SettingsSnapshot()); got != c.want {
+			t.Errorf("%s：核心不是 MineDeck 装的 = %v，应为 %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestExportImportCarriesCoreForeign 真走导出再导入（复核 R1-1）：MineDeck 自己新建的服务器 coreForeign 没记过，以前原样写进清单，
+// 导入那边看到没记的按「不是这台 MineDeck 装的」算，普通的自建服完整交接过去点「重新安装核心…」多一句不该有的黄字。
+// 导出时把算好的值写进清单：自建服交接过去是 false，接管来的过去仍是 true。
+func TestExportImportCarriesCoreForeign(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		adopted bool
+		want    bool
+	}{
+		{"自建服", false, false},
+		{"接管来的", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			newEnv(t)
+			dir := fakeInstance(t, "A 的服")
+			if c.adopted {
+				var s inst.Settings
+				b, _ := os.ReadFile(filepath.Join(dir, "instance.json"))
+				if err := json.Unmarshal(b, &s); err != nil {
+					t.Fatal(err)
+				}
+				s.Adopted = true
+				b, _ = json.MarshalIndent(s, "", "  ")
+				writeFile(t, filepath.Join(dir, "instance.json"), string(b))
+			}
+			m := manager(t, "A 的服")
+			id, err := ExportAsync(m, ExportReq{Inst: "A 的服", Full: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap, _, _, _ := waitTask(t, m, id)
+			if snap.Err != "" {
+				t.Fatalf("导出失败：%s", snap.Err)
+			}
+			iid, err := ImportAsync(m, snap.Result, ImportReq{Name: "B 接手", EULA: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if isnap, _, _, _ := waitTask(t, m, iid); isnap.Err != "" {
+				t.Fatalf("导入失败：%s\n日志：%s", isnap.Err, strings.Join(isnap.Log, "\n"))
+			}
+			i, err := m.Get("B 接手")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := inst.CoreForeignOf(i.SettingsSnapshot()); got != c.want {
+				t.Errorf("交接过去以后核心不是 MineDeck 装的 = %v，应为 %v", got, c.want)
+			}
+		})
+	}
+}
+
+// TestImportPlayStatsOnlyForHandover 游玩记录（上次启动、累计运行时长）只在「交接」时跟着服务器走（作者 11-30 定）；
+// 「发给朋友」的一份是朋友另开一台，从零算。包是别人给的文件：时长卡在上限以内，比现在晚一天以上的上次启动时间不要。
+func TestImportPlayStatsOnlyForHandover(t *testing.T) {
+	newEnv(t)
+	m, err := inst.NewManager()
+	if err != nil {
+		t.Fatal(err)
+	}
+	played := time.Date(2026, 11, 1, 20, 0, 0, 0, time.UTC)
+	pack := func(mode string, last time.Time, total int64) string {
+		mf := Manifest{FormatVersion: 1, Mode: mode, Full: true,
+			Core: CoreRef{Core: mcsrc.CorePaper, MC: "1.20.1", Build: "100"},
+			Instance: inst.Settings{Name: "A 的服", Core: mcsrc.CorePaper, MC: "1.20.1", JavaMajor: 17, XmxMB: 2048,
+				LaunchTarget: "jar:server.jar", LastStartedAt: last, TotalUptimeSec: total}}
+		b, _ := json.Marshal(mf)
+		return rawPack(t, string(b), [][2]string{{"instance/server.jar", "fake"}, {"instance/eula.txt", "eula=true\n"}})
+	}
+	for _, c := range []struct {
+		name      string
+		mode      string
+		last      time.Time
+		total     int64
+		wantLast  string
+		wantTotal int64
+	}{
+		{"交接服", ModeHandover, played, 7200, played.Format(time.RFC3339), 7200},
+		{"朋友服", ModeDistributable, played, 7200, "", 0},
+		{"超大时长", ModeHandover, played, math.MaxInt64, played.Format(time.RFC3339), maxCarriedUptimeSec},
+		{"未来时间", ModeHandover, time.Now().Add(72 * time.Hour), 60, "", 60},
+	} {
+		id, err := ImportAsync(m, pack(c.mode, c.last, c.total), ImportReq{Name: c.name, EULA: true})
+		if err != nil {
+			t.Fatalf("%s：%v", c.name, err)
+		}
+		if snap, _, _, _ := waitTask(t, m, id); snap.Err != "" {
+			t.Fatalf("%s 导入失败：%s", c.name, snap.Err)
+		}
+		i, err := m.Get(c.name)
+		if err != nil {
+			t.Fatalf("%s 没登记：%v", c.name, err)
+		}
+		if last, total := i.PlayStats(); last != c.wantLast || total != c.wantTotal {
+			t.Errorf("%s：上次启动 %q、累计 %d，应为 %q、%d", c.name, last, total, c.wantLast, c.wantTotal)
+		}
 	}
 }

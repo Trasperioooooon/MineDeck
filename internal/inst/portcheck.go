@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,16 +37,28 @@ type portBusyError struct {
 }
 
 func (e *portBusyError) Error() string {
+	return e.errorForOS(runtime.GOOS)
+}
+
+// errorForOS 按系统给报错。「不许访问」在 Linux 上是没有权限绑这个端口（EACCES）：MineDeck 服务不带任何特权
+// （服务单元的 CapabilityBoundingSet 是空的），绑 1024 以下的端口一定被拒；1024 以上被拒的少见，不猜原因。
+func (e *portBusyError) errorForOS(goos string) string {
 	if e.owner != "" {
-		return fmt.Sprintf("端口 %d 被你的服务器「%s」占着，先停掉它，或者给这台换个端口", e.port, e.owner)
+		return fmt.Sprintf("端口 %d 已被服务器「%s」占用，请先停止该服务器或更换端口", e.port, e.owner)
 	}
 	if e.sysReserved {
-		return fmt.Sprintf("端口 %d 在系统保留的端口范围里（Hyper-V、WSL 等保留），换个端口试试", e.port)
+		return fmt.Sprintf("端口 %d 位于系统保留端口范围内（Hyper-V、WSL 等保留），请更换端口", e.port)
+	}
+	if e.reserved && goos == "linux" {
+		if e.port < 1024 {
+			return fmt.Sprintf("端口 %d 无法绑定：1024 以下的端口需要特权，请改用 1024 以上的端口", e.port)
+		}
+		return fmt.Sprintf("端口 %d 无法绑定：没有权限使用该端口，请更换端口", e.port)
 	}
 	if e.reserved {
-		return fmt.Sprintf("端口 %d 用不了：被别的程序独占着，或者在 Windows 保留的端口范围里，换个端口试试", e.port)
+		return fmt.Sprintf("端口 %d 无法绑定：可能已被其他程序独占，或位于 Windows 系统保留端口范围内，请更换端口", e.port)
 	}
-	return fmt.Sprintf("端口 %d 被别的程序占着，换个端口或关掉占用它的程序", e.port)
+	return fmt.Sprintf("端口 %d 已被其他程序占用，请更换端口或关闭占用该端口的程序", e.port)
 }
 
 type portRange struct {

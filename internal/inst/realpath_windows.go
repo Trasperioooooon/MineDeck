@@ -2,6 +2,7 @@ package inst
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -106,28 +107,32 @@ func finalPathAs(p string, volume uint32) (string, bool) {
 	return handleFinalPath(h, volume)
 }
 
-// OpenFileInside 打开 p 来读，并核对打开的这个文件实际落在 dir 里面。按打开以后的句柄问系统它在哪，
-// 不是先查路径再打开：中间有人把上一级换成指到外面的目录联接也骗不过去（工具箱导出整合包时读服务器里的文件用，
-// Codex 复审 beta.3 第二轮）。查不清、在外面时不返回文件。
-func OpenFileInside(p, dir string) (*os.File, error) {
-	root, err := RealPathStrict(dir)
-	if err != nil {
-		return nil, err
-	}
+// OpenReal 打开 p 来读，同时按打开以后的句柄问系统它实际在哪：目录联接、符号链接、8.3 短名、末尾的点都解开，
+// 写法和 RealPathStrict 一样（设备路径，只拿来比较和认名字，不拿来打开、不给人看）。拿这个位置做检查、再从同一个
+// 句柄读，中间有人把上一级换成指到别处的目录联接也骗不过去。只认普通文件（和 Mac 版一样，按句柄查）：文件夹、
+// 设备、备用数据流（「文件:流名」，问出来的是「…\文件:流名:$DATA」）都不返回。查不清时报 ErrRealPath。
+func OpenReal(p string) (*os.File, string, error) {
 	f, err := os.Open(p)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	fail := func(err error) (*os.File, string, error) {
+		f.Close()
+		return nil, "", err
+	}
+	if st, err := f.Stat(); err != nil {
+		return fail(err)
+	} else if !st.Mode().IsRegular() {
+		return fail(fmt.Errorf("不是普通文件: %s", filepath.Base(p)))
 	}
 	real, ok := handleFinalPath(windows.Handle(f.Fd()), volumeNameNT)
 	if !ok {
-		f.Close()
-		return nil, ErrRealPath
+		return fail(ErrRealPath)
 	}
-	if !InsideReal(root, real) {
-		f.Close()
-		return nil, ErrOutside
+	if strings.ContainsRune(filepath.Base(real), ':') {
+		return fail(fmt.Errorf("不是普通文件: %s", filepath.Base(p)))
 	}
-	return f, nil
+	return f, real, nil
 }
 
 // InsideReal real 是不是 root 本身或者在它里面。两个都必须是 RealPathStrict 或者按句柄问出来的规范路径（每一级的

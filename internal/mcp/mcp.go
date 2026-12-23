@@ -82,6 +82,7 @@ type Options struct {
 	Redact  *assistant.Redactor // 交给外部 AI 之前的脱敏（和应用内助手共用）
 	Version string              // MineDeck 的版本号（serverInfo）
 	Exe     string              // MineDeck.exe 的完整路径（stdio 方式的配置用）
+	Links   Links               // 打开别家程序的安装链接，见 Links；没有时只能复制配置
 	Now     func() time.Time
 }
 
@@ -93,6 +94,7 @@ type Service struct {
 	redact  *assistant.Redactor
 	version string
 	exe     string
+	links   Links
 	now     func() time.Time
 
 	runtimeMu sync.Mutex
@@ -101,6 +103,7 @@ type Service struct {
 	enabled   bool
 	port      int    // 实际监听的端口（Start 之后才有）
 	wanted    int    // 想用的端口（被占用时 MineDeck 会换一个）
+	sock      string // Linux 下首选 0600 local.sock 路径
 	sum       []byte // 令牌的 SHA-256：内存里不留明文；nil 表示没有可用的令牌
 	broken    bool   // 存着的令牌解不开（换了电脑或 Windows 用户）
 	clients   []*Client
@@ -123,7 +126,7 @@ func New(o Options) *Service {
 	if o.Redact == nil {
 		o.Redact = &assistant.Redactor{}
 	}
-	s := &Service{reg: o.Ops, dir: o.Dir, keys: o.Keys, redact: o.Redact, version: o.Version, exe: o.Exe, now: o.Now,
+	s := &Service{reg: o.Ops, dir: o.Dir, keys: o.Keys, redact: o.Redact, version: o.Version, exe: o.Exe, links: o.Links, now: o.Now,
 		sessions: map[string]*session{}, props: map[string]*record{}, changed: make(chan struct{}), subs: map[chan struct{}]struct{}{}}
 	if b, err := os.ReadFile(s.settingsPath()); err == nil {
 		var st settings
@@ -285,6 +288,7 @@ type Runtime struct {
 	V       int    `json:"v"`
 	PID     int    `json:"pid"`
 	Port    int    `json:"port"`
+	Sock    string `json:"sock,omitempty"`
 	Exe     string `json:"exe,omitempty"`
 	Version string `json:"version,omitempty"`
 	Started string `json:"started"`
@@ -294,6 +298,17 @@ type Runtime struct {
 const RuntimeFile = "runtime.json"
 
 func (s *Service) runtimePath() string { return filepath.Join(s.dir, RuntimeFile) }
+
+// SetSocketPath 记录本机 0600 Unix 域套接字路径（Linux 上写入 runtime.json 供桥优先使用）。
+func (s *Service) SetSocketPath(p string) {
+	s.mu.Lock()
+	s.sock = p
+	on := s.enabled && s.port > 0
+	s.mu.Unlock()
+	if on {
+		s.writeRuntime()
+	}
+}
 
 // Start HTTP 服务开始监听之后调：记下端口（wanted 是想用的端口，被占用时 MineDeck 会换一个），打开着就写运行时文件。
 func (s *Service) Start(port, wanted int) {
@@ -313,13 +328,13 @@ func (s *Service) writeRuntime() {
 	s.runtimeMu.Lock()
 	defer s.runtimeMu.Unlock()
 	s.mu.Lock()
-	port, on := s.port, s.enabled && !s.stopped
+	port, sock, on := s.port, s.sock, s.enabled && !s.stopped
 	s.mu.Unlock()
 	if !on || port == 0 {
 		s.removeRuntimeLocked()
 		return
 	}
-	b, _ := json.MarshalIndent(Runtime{V: 1, PID: os.Getpid(), Port: port, Exe: s.exe, Version: s.version, Started: s.now().Format(time.RFC3339)}, "", "  ")
+	b, _ := json.MarshalIndent(Runtime{V: 1, PID: os.Getpid(), Port: port, Sock: sock, Exe: s.exe, Version: s.version, Started: s.now().Format(time.RFC3339)}, "", "  ")
 	err := os.MkdirAll(s.dir, 0o755)
 	if err == nil {
 		err = writeAtomic(s.runtimePath(), b)
@@ -359,7 +374,7 @@ func (s *Service) urlLocked() string {
 
 // ---------- 给界面看的状态 ----------
 
-// View 「设置 → AI → MCP 接口」显示的内容（GET /api/mcp）。不含令牌。
+// View 「设置 → AI → 外部 AI 工具」显示的内容（GET /api/mcp）。不含令牌。
 type View struct {
 	Enabled     bool     `json:"enabled"`
 	Local       bool     `json:"local"` // 请求来自本机（局域网的设备只能看）
@@ -418,10 +433,22 @@ type identity struct {
 
 func (id identity) known() bool { return id.Name != "" }
 
+// clientTitles 有几家报的是程序内部的名字，确认卡片和操作记录里换成用户认得的。
+var clientTitles = map[string]string{
+	"claude-ai":          "Claude Desktop",
+	"claude-code":        "Claude Code",
+	"codex-mcp-client":   "Codex",
+	"cursor-vscode":      "Cursor",
+	"Visual Studio Code": "VS Code",
+}
+
 // actor 操作记录里的 actor：客户端报的名字（清理过、限长）；不知道就写「MCP 客户端」。
 func (id identity) actor() string {
 	if id.Name == "" {
 		return "MCP 客户端"
+	}
+	if t := clientTitles[id.Name]; t != "" {
+		return t
 	}
 	return id.Name
 }

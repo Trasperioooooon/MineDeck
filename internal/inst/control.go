@@ -6,7 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+
+	"minedeck/internal/linkmode"
 )
 
 // 别人给的文件（交接包、整合包的覆盖目录）落进实例目录之前要过的两道关：
@@ -14,21 +17,26 @@ import (
 // 以后 MineDeck 再往实例目录里放自己读的文件，记得加进 controlRoot / controlDirs。
 
 // controlRoot 实例根目录下由 MineDeck 自己写、自己读的文件（小写）：别人给的包里带了也不采用。
-//   - instance.json、run.bat、user_jvm_args.txt 决定这台电脑上执行什么。交接包不拦的话，导入在解包之后、收尾之前被打断
+//   - instance.json、run.bat、run.sh、user_jvm_args.txt 决定这台电脑上执行什么。交接包不拦的话，导入在解包之后、收尾之前被打断
 //     （关程序、断电），目录里留下的就是包里那份 instance.json——下次启动扫描会把它登记成一台服务器，
 //     用哪个程序当 Java、带什么参数全由包说了算。整合包的覆盖目录是在登记之前写的（登记按内存里的设置重写 instance.json
-//     和 run.bat），带一份 instance.json 进来，导入中途程序没了的话，下次启动会把它当成登记写到一半、照包里写的登记
-//     （见 promoteCreatedRoots）。
+//     和启动脚本），带一份 instance.json 进来，导入中途程序没了的话，下次启动会把它当成登记写到一半、照包里写的登记
+//     （见 promoteCreatedRoots）。run.before-minedeck.bat / run.before-minedeck.sh 同样由 MineDeck 自己维护。
 //   - log4j2_112-116.xml、log4j2_17-111.xml 是老版本的日志配置：MineDeck 看到这个文件在，就给启动参数加上对它的引用；
 //     老版本 log4j 的配置文件能跑脚本、能发 JNDI 请求，和 JVM 参数是同一类东西。只用官方下载的那份。
+//     两份 *_craftbukkit.xml 是 MineDeck 自带的（见 log4j_craftbukkit.go），同理只用 MineDeck 自己写的那份。
 //   - gameai.json、gameai-state.json 是游戏内 AI 的设置和记账（谁能用、用了多少）：花的是这台电脑主人的钱，不能由包来定。
 //   - 导入待决清单.txt 是整合包导入时没装上的文件的说明（给人看的那份，MineDeck 读的那份在 .minedeck/ 下面，见 pendingstore.go）：
 //     别人给的包带一份进来，就能冒充「这台服务器还缺哪些文件、去哪下」。
 var controlRoot = map[string]bool{
 	"instance.json": true, "instance.json.tmp": true, "instance.json.bak": true,
-	"run.bat": true, "run.before-minedeck.bat": true, "user_jvm_args.txt": true,
+	"run.bat": true, "run.before-minedeck.bat": true,
+	"run.sh": true, "run.before-minedeck.sh": true,
+	"user_jvm_args.txt":  true,
 	"log4j2_112-116.xml": true,
 	"log4j2_17-111.xml":  true,
+	log4jXMLCB:           true,
+	log4jXML17CB:         true,
 	"gameai.json":        true, "gameai-state.json": true,
 	PendingReportFile: true,
 }
@@ -58,14 +66,111 @@ func IsControlFile(rel string) bool {
 }
 
 // ScrubControlFiles 把 dir 里的控制文件和控制目录删掉（不存在就算了）。交接包解包之后、收尾之前调：
-// 解包时已经按名字跳过了一遍，这里按磁盘上的实际情况再清一遍——名字怎么比由 Windows 自己定，
-// 包里不管用大小写还是别的别名写法，都落不下这几样。只能对刚建出来、还没登记的目录用。
+// 入口先确认 dir 本身是真实目录（绝不跟随链接目录往外删）；Windows 上按控制名单直接删（保留系统对大小写与
+// 8.3 短名别名的处理，同时对多段控制目录逐级校验中间父目录非符号链接/目录联接）；非 Windows（含 Linux 与
+// macOS）一律走目录项大小写无关清理，全程校验非符号链接/目录联接，绝不跟随链接删到目录外。只能对刚建出来、
+// 还没登记的目录用。
 func ScrubControlFiles(dir string) {
+	if dir == "" {
+		return
+	}
+	dir = filepath.Clean(dir)
+	st, err := os.Lstat(dir)
+	if err != nil || !linkmode.IsPlainDirInfo(st) {
+		return
+	}
+	if runtime.GOOS == "windows" {
+		scrubControlWindows(dir)
+		return
+	}
+	scrubControlCaseInsensitive(dir)
+}
+
+func scrubControlWindows(dir string) {
 	for name := range controlRoot {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
 	for _, d := range controlDirs {
-		_ = os.RemoveAll(filepath.Join(dir, filepath.FromSlash(d)))
+		segs := strings.Split(strings.TrimSuffix(d, "/"), "/")
+		if len(segs) == 0 {
+			continue
+		}
+		cur := dir
+		plain := true
+		for _, seg := range segs[:len(segs)-1] {
+			cur = filepath.Join(cur, seg)
+			if !linkmode.IsPlainDir(cur) {
+				plain = false
+				break
+			}
+		}
+		if !plain {
+			continue
+		}
+		target := filepath.Join(cur, segs[len(segs)-1])
+		st, err := os.Lstat(target)
+		if err != nil {
+			continue
+		}
+		if linkmode.IsPlainDirInfo(st) {
+			_ = os.RemoveAll(target)
+		} else {
+			_ = os.Remove(target)
+		}
+	}
+}
+
+func scrubControlCaseInsensitive(dir string) {
+	st, err := os.Lstat(dir)
+	if err != nil || !linkmode.IsPlainDirInfo(st) {
+		return
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if controlRoot[strings.ToLower(name)] {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
+	for _, d := range controlDirs {
+		segs := strings.Split(strings.TrimSuffix(d, "/"), "/")
+		scrubControlPath(dir, segs)
+	}
+}
+
+func scrubControlPath(dir string, segs []string) {
+	if len(segs) == 0 {
+		return
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	target := segs[0]
+	for _, e := range ents {
+		if !strings.EqualFold(e.Name(), target) {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		if len(segs) == 1 {
+			if linkmode.IsPlainDirEntry(e) {
+				if info, err := os.Lstat(p); err == nil && linkmode.IsPlainDirInfo(info) {
+					_ = os.RemoveAll(p)
+					continue
+				}
+			}
+			_ = os.Remove(p)
+			continue
+		}
+		// 中间目录只跟随真实文件夹，绝不穿过符号链接/目录联接往外删
+		if linkmode.IsPlainDirEntry(e) {
+			if info, err := os.Lstat(p); err == nil && linkmode.IsPlainDirInfo(info) {
+				scrubControlPath(p, segs[1:])
+			}
+		}
 	}
 }
 
@@ -137,16 +242,38 @@ func CheckLevelName(dir string) (name string, ok bool) {
 	if err != nil { // 文件在、却读不了：里面写的是什么不知道，不能当成没问题
 		return "（server.properties 读不了：" + err.Error() + "）", false
 	}
+	return CheckLevelNameData(b)
+}
+
+// CheckLevelNameData 同 CheckLevelName，查的是一段还没落盘的 server.properties 内容（整合包转服务端包时要写进产物的那一份）。
+func CheckLevelNameData(b []byte) (name string, ok bool) {
 	jv := strings.TrimSpace(JavaProps(b)["level-name"])
 	mv, _ := ParseProps(b).Get("level-name")
 	// MineDeck 自己读的时候只解了 Unicode 转义，别的转义还留着（服务端存盘时会给 ! # : = 前面加反斜杠）：
 	// 解完再比，名字里带感叹号的世界不至于被当成有歧义
 	mv = strings.TrimSpace(unescapeJava(mv))
+	// 有一行以没成对的反斜杠结尾（续行）也算：服务端把下一行接在这一行后面，别的开服工具改写这一行时下一行又露出来。
+	// 服务端存盘时值里的反斜杠是成对的，正常的文件不会有续行（2026-12-06 Carbon 复核 R4-1）
+	if HasContinuation(b) {
+		if jv == "" {
+			jv = mv
+		}
+		return jv + "（文件里有一行以反斜杠结尾、把下一行接了上去，写法有歧义）", false
+	}
 	if jv != mv {
 		if jv == "" {
 			jv = mv
 		}
 		return jv + "（这一项在文件里的写法有歧义）", false
+	}
+	// MineDeck 自己改写这个文件（导入时设端口、写白名单，设置页里改一项）以后，服务端读到的也得是这一个。两边分行、去空白、
+	// 解转义的规矩但凡还有一处对不上，改写就可能把检查时没生效的一行变成生效的 level-name：续行（R4-1）、键两头 Java 不认的
+	// 空白（N4-1）都这样骗过检查。直接把改写出来的按服务端的读法再读一遍比，以后再有对不上的也拦得住（2026-12-06 Carbon 复核）
+	if after := strings.TrimSpace(JavaProps(ParseProps(b).bytes())["level-name"]); after != jv {
+		if after == "" {
+			after = jv
+		}
+		return after + "（MineDeck 改写这个文件以后服务端读到的这一项会变，写法有歧义）", false
 	}
 	if jv == "" {
 		return "", true

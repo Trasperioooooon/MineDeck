@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>草图 · AI 助手（第二稿）</title>
+<!-- 照 opencode 精简的第二稿，说明写在 assistant2.js 开头；第一稿在 assistant.html -->
+<script>
+window.EXTRA_ICONS = {
+  toolbox: '<path d="M5.5 4V2.8A.8.8 0 016.3 2h3.4a.8.8 0 01.8.8V4"/><rect x="2" y="4" width="12" height="9.5" rx="1.6"/><path d="M2 8h12M6.5 8v1.6h3V8"/>',
+  winMin: '<path d="M4 8h8"/>', winMax: '<rect x="4" y="4" width="8" height="8" rx="1"/>', winClose: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
+};
+</script>
+<script src="kit.js"></script><link rel="stylesheet" href="kit.css">
+<script src="settings-ai.js"></script><!-- 只用它的服务商清单 -->
+<script src="ai-connect.js"></script><link rel="stylesheet" href="ai-connect.css">
+<link rel="stylesheet" href="assistant2.css">
+<script src="case-share.js"></script><link rel="stylesheet" href="case-share.css"><!-- 分享故障案例（12-23） -->
+</head>
+<body>
+<iframe class="a2-under" id="under" title="底下的页面（首页草图）"></iframe>
+<header class="tb"><span class="brand"><img src="../../internal/web/ui/img/logo-16.png" alt=""></span><div class="sk" id="sk"></div><span class="sp"></span>
+  <div class="win"><span><i data-ic="winMin"></i></span><span><i data-ic="winMax"></i></span><span><i data-ic="winClose"></i></span></div></header>
+<aside class="a2" aria-label="AI 助手">
+  <div class="a2-h"><button type="button" class="a2-ib" id="a2-hs" aria-label="会话记录" title="会话记录"><i data-ic="clock"></i></button><span class="a2-t" id="a2-t"></span>
+    <span class="a2-ib" id="a2-rg" title="上下文 1.2 万 / 12.8 万&#10;今日 1.3 万 / 5 万 token&#10;本次会话约 ¥0.0087"><svg class="a2-ring" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="6" stroke-dasharray="9.8 37.7"/></svg></span>
+    <button type="button" class="a2-ib" aria-label="新会话" title="新会话"><i data-ic="plus"></i></button><button type="button" class="a2-ib" aria-label="关闭" title="关闭"><i data-ic="x"></i></button></div>
+  <div class="a2-s" id="a2-s"></div><div id="a2-f"></div>
+</aside>
+<nav class="cap" aria-label="导航"><a class="home" href="home.html" aria-label="服务器"><img src="../../internal/web/ui/img/logo-20.png" alt=""></a><a href="toolbox.html" aria-label="工具箱"><i data-ic="toolbox"></i></a>
+  <a href="settings.html?sec=ai&amp;ai2=1" aria-label="设置"><i data-ic="gear"></i></a><a class="ai" href="#" aria-label="AI 助手"><i data-ic="sparkle"></i></a><a class="new" href="wizard.html" aria-label="新建服务器"><i data-ic="plus"></i></a></nav>
+<script src="assistant2.js"></script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 package inst
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,6 +10,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"minedeck/internal/mcsrc"
 )
 
 // Schedule 定时任务：每天 At（HH:MM）执行一次，或者每隔 Every 分钟执行一次，两样只填一样
@@ -43,7 +46,37 @@ var typeTitles = map[string]string{"restart": "定时重启", "command": "定时
 type Policies struct {
 	CrashRestart bool       `json:"crashRestart"`
 	Schedules    []Schedule `json:"schedules,omitempty"`
+	// AutoStart 随 MineDeck 启动（#47）：MineDeck 每次启动（开机自动启动、手动打开、更新以后重开都算）都把开了这一项的服务器
+	// 依次启动一遍，见 autostart.go。交接包导入不带（同定时任务），复制一份再接管时清掉（免得原服和副本一起开）。
+	AutoStart bool `json:"autoStart,omitempty"`
 }
+
+// ChangesCommands 以实际要保存的命令序列为准。只删旧命令或调整其他任务不提级；
+// 新增、复制、修改或改变命令间的执行顺序都需要复核。每条旧命令最多匹配一次。
+func (p Policies) ChangesCommands(old Policies) bool {
+	remaining := old.Schedules
+	for _, next := range p.Schedules {
+		if next.Type != "command" {
+			continue
+		}
+		index := slices.IndexFunc(remaining, func(prev Schedule) bool {
+			return prev == next || sameSchedule(next, prev)
+		})
+		if index < 0 {
+			return true
+		}
+		remaining = remaining[index+1:]
+	}
+	return false
+}
+
+// Fingerprint 用于提案复查和保存前的最后一次比对，只在服务端使用。
+func (p Policies) Fingerprint() string {
+	b, _ := json.Marshal(p)
+	return string(b)
+}
+
+var ErrPoliciesChanged = errors.New("运维策略已变化，请重新预览并确认")
 
 // AutoAction 程序自己执行的一次操作（定时任务、崩溃自动重启），交给操作层写一条操作记录（来源 schedule），
 // 事后能查到「服务器是谁重启的」。
@@ -85,9 +118,10 @@ func normHHMM(s string) (string, bool) {
 //
 // 两个窗口同时开着同一台服务器的「定时任务」时，以前每次保存都把整页的开关和整张任务表发过来、整个换掉，
 // 没刷新的那一边一保存，就把另一边刚加的任务删掉、刚删的又加回来（2026-11-17）。现在界面只发改了什么：
-// 加一条发 Add，删一条发 Remove，拨开关发 CrashRestart；Schedules 是老写法（AI、MCP 或者还开着旧页面的人），给了就整张替换。
+// 加一条发 Add，删一条发 Remove，拨开关发 CrashRestart、AutoStart；Schedules 是老写法（AI、MCP 或者还开着旧页面的人），给了就整张替换。
 type PolicyPatch struct {
 	CrashRestart *bool       `json:"crashRestart"`    // 给了才改
+	AutoStart    *bool       `json:"autoStart"`       // 给了才改（随 MineDeck 启动）
 	Schedules    *[]Schedule `json:"schedules"`       // 给了就整张替换
 	Remove       []Schedule  `json:"removeSchedules"` // 每一项删掉一条完全相同的，找不到的不算错
 	Add          []Schedule  `json:"addSchedules"`    // 按条追加
@@ -182,6 +216,9 @@ func (p PolicyPatch) Apply(cur Policies) (Policies, error) {
 	if p.CrashRestart != nil {
 		out.CrashRestart = *p.CrashRestart
 	}
+	if p.AutoStart != nil {
+		out.AutoStart = *p.AutoStart
+	}
 	if p.Schedules != nil {
 		ss, err := checkSchedules(*p.Schedules)
 		if err != nil {
@@ -205,16 +242,47 @@ func (p PolicyPatch) Apply(cur Policies) (Policies, error) {
 	return out, nil
 }
 
+// ApplyForCore 与 Apply 相同，额外按服务器核心类型拦截不支持的任务（代理端没有存档，不支持新增或设置定时备份，B4-14）。
+// 不重查 cur.Schedules 存量项，避免代理端老数据挡住修改崩溃重启、增删其他任务或删除历史备份任务。
+func (p PolicyPatch) ApplyForCore(cur Policies, core mcsrc.Core) (Policies, error) {
+	if mcsrc.KindOf(core) == mcsrc.KindProxy {
+		hasBackup := func(list []Schedule) bool {
+			for _, s := range list {
+				if strings.TrimSpace(s.Type) == "backup" {
+					return true
+				}
+			}
+			return false
+		}
+		if (p.Schedules != nil && hasBackup(*p.Schedules)) || hasBackup(p.Add) {
+			return cur, fmt.Errorf("代理端没有存档，不支持定时备份")
+		}
+	}
+	return p.Apply(cur)
+}
+
 // PatchPolicies 改实例策略（见 PolicyPatch），返回改完以后的样子。读当前的、合并、存盘在 procMu 里一次做完：
 // 两个窗口差不多同时保存，后到的那次合在先到的那次存好的结果上。存盘失败时内存里的也不改。
 func (m *Manager) PatchPolicies(name string, p PolicyPatch) (Policies, error) {
+	return m.PatchPoliciesIf(name, p, "")
+}
+
+// PatchPoliciesIf 确认提案时带上预览的策略指纹。核对和保存共用一把锁，避免复查后新出现的命令绕过危险确认。
+func (m *Manager) PatchPoliciesIf(name string, p PolicyPatch, expected string) (Policies, error) {
 	i, err := m.Get(name)
 	if err != nil {
 		return Policies{}, err
 	}
-	// 不看现状就能查出来的错（类型、时刻、命令为空）先报，和以前一样不必先去登记「保存实例设置」
-	if _, err := p.Apply(Policies{}); err != nil {
+	// 不看现状就能查出来的错（类型、时刻、命令为空、代理端定时备份）先报，和以前一样不必先去登记「保存实例设置」
+	if _, err := p.ApplyForCore(Policies{}, i.Core); err != nil {
 		return Policies{}, err
+	}
+	// 打开「随 MineDeck 启动」时，另一台也开着这一项、端口又相同：两台一起开，后开的那台一定起不来，存之前就拦下。
+	// 要拿别的服务器的锁，所以在拿自己的锁之前查（同 portPeers）；已经开着的照常能关、照常能改别的项
+	if p.AutoStart != nil && *p.AutoStart && !i.PoliciesSnapshot().AutoStart {
+		if other, port := m.autoStartClash(i); other != "" {
+			return Policies{}, fmt.Errorf("「%s」也随 MineDeck 启动，且端口同为 %d，两台无法同时运行", other, port)
+		}
 	}
 	release, err := m.UseWorldInstance(i, "保存实例设置")
 	if err != nil {
@@ -223,7 +291,10 @@ func (m *Manager) PatchPolicies(name string, p PolicyPatch) (Policies, error) {
 	defer release()
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
-	next, err := p.Apply(i.Policies)
+	if expected != "" && i.Policies.Fingerprint() != expected {
+		return Policies{}, ErrPoliciesChanged
+	}
+	next, err := p.ApplyForCore(i.Policies, i.Core)
 	if err != nil {
 		return Policies{}, err
 	}
@@ -424,6 +495,9 @@ func (m *Manager) schedTick(st *schedState, now time.Time) {
 			nth[id]++
 			key := fmt.Sprintf("%s#%d", id, nth[id])
 			if !dueAt(s, now) || st.fired[key] == stamp {
+				continue
+			}
+			if s.Type == "backup" && mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
 				continue
 			}
 			st.fired[key] = stamp

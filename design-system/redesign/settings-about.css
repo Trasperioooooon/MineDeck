@@ -139,3 +139,19 @@
 .sab-o1 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
 .sab-o2 { margin-top: -6px; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .sab-o2 .ico { width: 15px; height: 15px; color: var(--accent-text); }
+
+/* 远程关闭后台服务确认框里的当前访问密码栏 */
+.sab-qfld { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sab-qlb { height: 18px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; line-height: 18px; font-weight: 500; color: var(--muted); }
+.sab-qmsg { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--danger-text); }
+.sab-qin { display: flex; align-items: center; height: 40px; padding: 0 12px; border-radius: 10px; box-sizing: border-box;
+           background: var(--field); border: 1px solid var(--border); transition: border-color .2s, box-shadow .2s; }
+.sab-qin:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.sab-qin.bad { border-color: color-mix(in srgb, var(--danger-text) 70%, var(--border)); }
+.sab-qin.bad:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger-text) 14%, transparent); }
+.sab-qin input { flex: 1; min-width: 0; height: 28px; border: 0; outline: 0; padding: 0; background: none; font: inherit; font-size: 14px; letter-spacing: .08em; color: var(--text); }
+.sab-qin input::placeholder { color: var(--faint); font-size: 13px; letter-spacing: 0; }
+.kit-b[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.kit-b.dgr[aria-disabled="true"]:hover { background: var(--danger-solid); }
+/* 标题右边的「反馈问题」（12-23，见 case-share.js） */
+.sab-gtf { display: flex; align-items: center; justify-content: space-between; margin: -4px 0; }

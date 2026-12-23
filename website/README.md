@@ -217,6 +217,6 @@ dist/
 
 ## 许可
 
-- 代码随 MineDeck 仓库，MIT。
+- 代码随 MineDeck 仓库，AGPL-3.0。
 - 字体均为 SIL Open Font License 1.1：Fusion Pixel（上游 Ark Pixel、Cubic 11、Galmuri）、Geist、Geist Mono、Noto Sans SC。构建时裁成子集、自行托管，许可证在 `assets/licenses/`。
 - 本站不使用 Mojang 或 Microsoft 的素材、Logo 和字体，页脚有无关联声明。

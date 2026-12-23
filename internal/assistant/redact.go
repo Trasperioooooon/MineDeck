@@ -17,10 +17,11 @@ import (
 // 工具结果、用户的话、打包的排错资料都经它处理；发送预览里看到的就是处理后的样子。
 type Redactor struct {
 	Base     string          // 程序目录
-	Home     string          // 当前 Windows 用户的主目录
-	User     string          // Windows 用户名
+	Home     string          // 当前用户的主目录
+	User     string          // 当前用户名：只在读文件时把占位符换回去，不参与正文替换（正文里路径中的用户名靠 Home 和 userPathRe、homePathRe）
 	Computer string          // 计算机名
 	IPs      []string        // 本机各网卡的地址
+	SkipIPs  bool            // 不管 IP 地址：公开故障报告时由 internal/cases 换，它分得清地址和「10.4.9.61」这种版本号
 	Secrets  func() []string // 已知的密钥（MineDeck 令牌、AI 和 CurseForge 的 Key 等），原样出现就换成 ***
 }
 
@@ -54,7 +55,12 @@ var (
 	}
 	longTokenRe = regexp.MustCompile(`[A-Za-z0-9_\-+=]{40,}`)
 	// 配置文本里像密码的那一行：「token = "…"」「"api_key": "…",」「password: …」
-	secretLineRe = regexp.MustCompile(`(?im)^(\s*["']?[\w.\-]*(?:password|passwd|passphrase|secret|token|api[_\-]?key|apikey|credential|webhook)[\w.\-]*["']?\s*[=:]\s*)(.*?)(,?)[ \t]*$`)
+	secretLineRe = regexp.MustCompile(`(?im)^(\s*["']?[\w.\-]*(?:password|passwd|passphrase|secret|token|api[_\-]?key|access[_\-]?key|credential|authorization|webhook)[\w.\-]*["']?\s*[=:]\s*)(.*?)(,?)[ \t]*$`)
+	// 一行中间紧挨着写的「token=…」：日志前缀、定时任务的时间和命令后面常见。冒号隔着空格的不认：
+	// 「Unexpected token: '}'」「Unknown registry key: minecraft:…」这类报错要原样交给 AI，遮掉就没法排错了
+	secretInlineRe = regexp.MustCompile(`(?i)(\b[\w.\-]*(?:password|passwd|passphrase|secret|token|api[_\-]?key|access[_\-]?key|credential)[\w.\-]*=)("[^"\n]*"|'[^'\n]*'|[^\s,;"']+)`)
+	// 值是数字也要遮的键：纯数字的密码。别的（token 上限、长度、端口）留着
+	secretNumberRe = regexp.MustCompile(`(?i)(?:password|passwd|passphrase|secret|credential)(?:["']?\s*[=:]\s*)$`)
 )
 
 // Text 处理一段文本。
@@ -63,6 +69,30 @@ func (r *Redactor) Text(s string) string {
 		return s
 	}
 	return r.text(s, r.secrets())
+}
+
+func (r *Redactor) maskIPs(s string) string {
+	s = ipv4Re.ReplaceAllStringFunc(s, func(ip string) string {
+		if r.privateIP(ip) {
+			return phIP
+		}
+		return ip
+	})
+	if strings.Count(s, ":") >= 2 {
+		s = ipv6Re.ReplaceAllStringFunc(s, func(cand string) string {
+			if r.privateIP(cand) {
+				return phIP
+			}
+			return cand
+		})
+	}
+	return s
+}
+
+// Snapshot 同 Text，但密钥只在这时取一次：要处理很多段小文字时用。
+func (r *Redactor) Snapshot() func(string) string {
+	secrets := r.secrets()
+	return func(s string) string { return r.text(s, secrets) }
 }
 
 // secrets 取一次已知的密钥（Secrets 每次都要读 secrets.json、解密：处理一整个 JSON 时只取一次）。
@@ -104,19 +134,8 @@ func (r *Redactor) text(s string, secrets []string) string {
 	if len(r.Computer) >= 4 {
 		s = replaceFold(s, r.Computer, phComputer)
 	}
-	s = ipv4Re.ReplaceAllStringFunc(s, func(ip string) string {
-		if r.privateIP(ip) {
-			return phIP
-		}
-		return ip
-	})
-	if strings.Count(s, ":") >= 2 {
-		s = ipv6Re.ReplaceAllStringFunc(s, func(cand string) string {
-			if r.privateIP(cand) {
-				return phIP
-			}
-			return cand
-		})
+	if !r.SkipIPs {
+		s = r.maskIPs(s)
 	}
 	for _, re := range keyRes {
 		s = re.ReplaceAllString(s, "***")
@@ -129,17 +148,30 @@ func (r *Redactor) text(s string, secrets []string) string {
 	})
 	s = secretLineRe.ReplaceAllStringFunc(s, func(line string) string {
 		m := secretLineRe.FindStringSubmatch(line)
-		v := strings.TrimSpace(m[2])
-		if v == "" || v == `""` || v == "''" || v == "true" || v == "false" || isNumber(v) || v == "***" || v == `"***"` {
-			return line
-		}
-		q := ""
-		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
-			q = v[:1]
-		}
-		return m[1] + q + "***" + q + m[3]
+		return maskValueOf(line, m[1], m[2], m[3])
+	})
+	s = secretInlineRe.ReplaceAllStringFunc(s, func(pair string) string {
+		m := secretInlineRe.FindStringSubmatch(pair)
+		return maskValueOf(pair, m[1], m[2], "")
 	})
 	return s
+}
+
+// maskValueOf 把密钥类键后面的值换成 ***，引号留着；空的、布尔值、已经遮过的，和不像密码的数字原样返回 whole。
+func maskValueOf(whole, key, value, tail string) string {
+	v := strings.TrimSpace(value)
+	switch v {
+	case "", `""`, "''", "true", "false", "***", `"***"`, "'***'":
+		return whole
+	}
+	if isNumber(v) && !secretNumberRe.MatchString(key) {
+		return whole
+	}
+	q := ""
+	if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+		q = v[:1]
+	}
+	return key + q + "***" + q + tail
 }
 
 // privateIP 局域网地址（私有网段、链路本地、运营商级 NAT、IPv6 的 ULA 和链路本地）或本机网卡的地址。

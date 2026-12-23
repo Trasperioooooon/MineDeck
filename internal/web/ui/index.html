@@ -2,153 +2,42 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<!-- viewport-fit=cover：页面铺满到刘海、底部横条和安卓手势条下面，留白由 app.css 的 env(safe-area-inset-*) 自己算 -->
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>MineDeck · MC 一键开服</title>
-<script>
-/* 外观需在样式表生效前落到 <html>，避免首帧闪烁。三项偏好均存 localStorage（每台设备各自记忆）：
-   amh_theme = auto | light | dark（auto 解析为系统色）；amh_scheme = 配色方案；amh_accent = 强调色（auto=跟随方案）。
-   优先级：URL 参数 > 记忆 > 默认。 */
-(function () {
-  var SCHEMES = ["craft", "fluent", "github", "graphite", "nord", "catppuccin", "solarized"];
-  var ACCENTS = ["auto", "blue", "indigo", "violet", "teal", "green", "orange", "rose", "graphite"];
-  var q = new URLSearchParams(location.search);
-  var get = function (k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
-  var pref = q.get("theme") || get("amh_theme", "auto");
-  var scheme = q.get("scheme") || get("amh_scheme", "craft");
-  var accent = q.get("accent") || get("amh_accent", "auto");
-  if (["auto", "light", "dark"].indexOf(pref) < 0) pref = "auto";
-  if (SCHEMES.indexOf(scheme) < 0) scheme = "craft";
-  if (ACCENTS.indexOf(accent) < 0) accent = "auto";
-  var sys = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-  var root = document.documentElement;
-  root.dataset.themePref = pref;
-  root.dataset.theme = pref === "auto" ? sys : pref;
-  root.dataset.scheme = scheme;
-  root.dataset.accent = accent;
-  var aw = parseInt(get("amh_ai_w", "440"), 10);
-  if (!(aw >= 320 && aw <= 720)) aw = 440;
-  root.style.setProperty("--ai-w", aw + "px");
-  /* 启动画面：只在原生 WebView2 窗口里（宿主注入了 hostWin* 桥接函数）、本次进程启动后第一次加载页面时播放。
-     宿主每次启动生成一个 ID（window.__MD_BOOT，由 WebView2 的文档创建脚本注入，刷新后不变），
-     sessionStorage 记下播过的 ID：刷新页面不再播；从托盘恢复窗口不会重新加载页面，也不播；
-     局域网浏览器访问没有宿主函数，不播。系统开启「减少动态」时直接跳过。 */
-  try {
-    var boot = window.__MD_BOOT;
-    if (typeof window.hostWinClose === "function" && boot && sessionStorage.getItem("md_boot") !== boot &&
-        !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      sessionStorage.setItem("md_boot", boot);
-      root.dataset.splash = "play";
-    }
-  } catch (e) {}
-})();
-</script>
+<!-- 地址里可能带着 ?token=：从这一页发出的请求（图标、跳去 /next/）都不带来路，免得令牌再进一次访问日志、留在新页的 document.referrer 里 -->
+<meta name="referrer" content="no-referrer">
+<title>MineDeck</title>
 <link rel="icon" type="image/png" sizes="16x16" href="img/logo-16.png">
 <link rel="icon" type="image/png" sizes="32x32" href="img/logo-32.png">
-<link rel="preload" href="fonts/Geist-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/GeistMono-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/NotoSansSC-gb2312.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="fonts/fonts.css">
-<link rel="stylesheet" href="themes.css">
-<link rel="stylesheet" href="app.css">
-<link rel="stylesheet" href="assistant.css">
-<link rel="stylesheet" href="music.css">
-<link rel="stylesheet" href="gamechat.css">
-<link rel="stylesheet" href="companion.css">
-<link rel="stylesheet" href="modcart.css">
-<link rel="stylesheet" href="mcp.css">
-<link rel="stylesheet" href="worldimport.css">
-</head>
-<body>
-<div id="splash" role="status" aria-label="MineDeck 正在启动"><div class="splash-inner"><div class="splash-logo" id="splash-logo"></div><div class="splash-word">MineDeck</div><div class="splash-bar"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="splash-skip">点击任意处或按任意键跳过</div></div>
 <script>
-/* 原生窗口冷启动时，宿主先把窗口隐身（不然要露出一段白窗口，见 hiddenstart_windows.go）。走到这里样式表都加载完了，
-   等页面真画出两帧（主题底色或启动画面）再叫宿主现身：样式表加载完就叫的话，现身那一下还会白一两帧（约 0.1 秒）。
-   2026-11 实测窗口隐身时浏览器照样出帧，约 0.9 秒现身；万一不出帧，宿主 3 秒后自己现身。
-   局域网里的浏览器没有这个函数，什么也不做。 */
-if (typeof window.hostReady === "function") requestAnimationFrame(function () { requestAnimationFrame(function () { window.hostReady(); }); });
-</script>
-<script>
-/* 启动画面：应用图标（16×16 像素网格）拆成 64 个 2×2 的方块，自下而上逐行落下（单块 200ms，逐行错峰 34ms），
-   字标随后进场，下方 8 格进度按节奏点亮。界面就绪（app.js 派发 md-ready）且方块拼完（0.76 秒）后淡出，
-   整体封顶约 1 秒；点击或按任意键立即跳过（按键不会再触发 1–4 等快捷键）。 */
+/* 根地址只做跳转：界面在 /next/，手机和电脑都一样（旧界面 2026-12-21 删了）。「手机远程管理」的二维码、老书签、
+   minedeck url 打出来的地址、云服务器中转口入口的最后一跳都还落在这里，下面几样要替它们带过去：
+   - # 后面的地址原样带上，旧界面的编号由 next/js/main.js 的对照表转。
+   - ?token= 先存进 amh_token。只收长得像本机令牌的（32 或 64 位十六进制，同后端 isValidLocalTokenHex），已经有的不覆盖。
+     浏览器不让用 localStorage 时放在 # 后面带过去（# 后面的不发给服务器，不会再进一次请求和访问日志），原来 # 后面的地址
+     放进 to；新界面记在这一页里、再从地址里拿掉（next/js/core/api.js 的 takeToken）。
+   - embed=cloud：中转口把远端页面装进本机窗口的框里时最后跳「/?embed=cloud」，丢了它新界面就进不了嵌入模式。只认这一个值；
+     另带 addr（中转口给的这台云服务器的主机名，只管显示，next/js/core/host.js 会再严格核一遍）。
+   别的查询参数都不带。读参数、存令牌、跳转分开做：存储用不了时照样跳。用 replace，后退不会又回到这一页。 */
 (function () {
-  var root = document.documentElement, sp = document.getElementById("splash");
-  if (!root.dataset.splash) { sp.remove(); return; }
-  var PAL = "5b7b31 6cbf3a 282d34 1d2127 4c9a2c 3a7a22 4a5260 363c47 1a1e24 272c34 8dff6a 434b58".split(" ");
-  var PX = ".......aa............aabbaa........aabbbbbbaa....aabbbbbbbbbbaa.cbbbbbbbbbbbbbbdceebbbbbbbbbbffdcggeebbbbbbffhhdcggggeebbffhhhhdciiggggefhhhhhhdcgiiiggghhhhhjjdcgggiikglhhjjhhdcgggggkilhjhhhhd.ccggggglhhhhdd....ccggglhhdd........ccgldd............cd.......";
-  var html = "";
-  for (var i = 0; i < 256; i++) {
-    var c = PX.charAt(i), x = i % 16, y = i >> 4;
-    html += c === "." ? "<i></i>" : '<i style="background:#' + PAL[c.charCodeAt(0) - 97] + ";--d:" + ((7 - (y >> 1)) * 34 + (x >> 1) * 6) + 'ms"></i>';
+  var q = new URLSearchParams(location.search);
+  var hash = location.hash;
+  var t = q.get("token");
+  if (t && /^[0-9a-f]{32}(?:[0-9a-f]{32})?$/i.test(t)) {
+    try { if (!localStorage.getItem("amh_token")) localStorage.setItem("amh_token", t); }
+    catch (e) { hash = "#token=" + encodeURIComponent(t) + (hash.length > 1 ? "&to=" + encodeURIComponent(hash.slice(1)) : ""); }
   }
-  document.getElementById("splash-logo").innerHTML = html;
-  var t0 = Date.now(), ready = false, done = false, timers = [];
-  var segs = sp.querySelectorAll(".splash-bar i");
-  for (var n = 0; n < segs.length; n++) timers.push(setTimeout((function (s) { return function () { s.className = "on"; }; })(segs[n]), 90 + n * 80));
-  function finish(fast) {
-    if (done) return;
-    done = true;
-    timers.forEach(clearTimeout);
-    document.removeEventListener("keydown", onKey, true);
-    sp.className = "leave" + (fast ? " fast" : "");
-    var main = document.getElementById("main");
-    if (main) { main.classList.remove("view-enter"); void main.offsetWidth; main.classList.add("view-enter"); }
-    setTimeout(function () { sp.remove(); delete root.dataset.splash; }, fast ? 120 : 200);
+  var embed = "";
+  if (q.get("embed") === "cloud") {
+    embed = "?embed=cloud";
+    var addr = q.get("addr");
+    if (addr && /^[0-9A-Za-z.:\-\[\]]{1,255}$/.test(addr)) embed += "&addr=" + encodeURIComponent(addr);
   }
-  function onKey(e) { e.preventDefault(); e.stopPropagation(); finish(true); }
-  sp.addEventListener("click", function () { finish(true); });
-  document.addEventListener("keydown", onKey, true);
-  document.addEventListener("md-ready", function () { ready = true; if (Date.now() - t0 >= 760) finish(false); });
-  timers.push(setTimeout(function () { if (ready) finish(false); }, 760));
-  setTimeout(function () { finish(false); }, 1000);
+  location.replace("/next/" + embed + hash);
 })();
 </script>
-<div id="app">
-  <header id="titlebar">
-    <div class="tb-brand">
-      <img class="logo-mark" src="img/logo-16.png" srcset="img/logo-16.png 1x, img/logo-20.png 1.25x, img/logo-24.png 1.5x, img/logo-32.png 2x, img/logo-48.png 3x" width="16" height="16" alt="">
-      <span>MineDeck</span>
-    </div>
-    <span class="grow"></span>
-    <div class="win-ctrls" id="win-ctrls">
-      <button class="wc" id="wc-min" title="最小化" aria-label="最小化"><svg viewBox="0 0 12 12" width="11" height="11"><rect x="1.5" y="5.5" width="9" height="1" fill="currentColor"/></svg></button>
-      <button class="wc" id="wc-max" title="最大化 / 还原" aria-label="最大化"><svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1"><rect x="2" y="2" width="8" height="8"/></svg></button>
-      <button class="wc wc-close" id="wc-close" title="关闭" aria-label="关闭"><svg viewBox="0 0 12 12" width="11" height="11" stroke="currentColor" stroke-width="1.2"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
-    </div>
-  </header>
-  <div id="shell">
-    <nav id="sidebar" aria-label="主导航">
-      <a href="#/instances" data-nav="instances" class="nav-item" title="服务器（快捷键 1）"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="11" height="4.5" rx="1.2"/><path d="M5 4.75h.01M5 11.25h.01"/></svg><span>服务器</span><kbd class="key" aria-hidden="true">1</kbd></a>
-      <a href="#/create" data-nav="create" class="nav-item" title="新建服务器（快捷键 2）"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M8 5.5v5M5.5 8h5"/></svg><span>新建服务器</span><kbd class="key" aria-hidden="true">2</kbd></a>
-      <a href="#/tunnels" data-nav="tunnels" class="nav-item" title="内网穿透（快捷键 3）"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.9"/><path d="M2.1 8h11.8M8 2.1c1.7 1.7 2.5 3.8 2.5 5.9S9.7 12.2 8 13.9C6.3 12.2 5.5 10.1 5.5 8S6.3 3.8 8 2.1z"/></svg><span>内网穿透</span><kbd class="key" aria-hidden="true">3</kbd></a>
-      <a href="#/toolbox" data-nav="toolbox" class="nav-item" title="工具箱（快捷键 4）"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4V2.8A.8.8 0 016.3 2h3.4a.8.8 0 01.8.8V4"/><rect x="2" y="4" width="12" height="9.5" rx="1.6"/><path d="M2 8h12M6.5 8v1.6h3V8"/></svg><span>工具箱</span><kbd class="key" aria-hidden="true">4</kbd></a>
-      <span class="grow"></span>
-      <a href="#/settings" data-nav="settings" class="nav-item" title="设置（快捷键 5）"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.72 3.37L6.87 1.60A6.5 6.5 0 0 1 9.13 1.60L9.28 3.37A4.8 4.8 0 0 1 10.36 3.82L11.73 2.68A6.5 6.5 0 0 1 13.32 4.27L12.18 5.64A4.8 4.8 0 0 1 12.63 6.72L14.4 6.87A6.5 6.5 0 0 1 14.4 9.13L12.63 9.28A4.8 4.8 0 0 1 12.18 10.36L13.32 11.73A6.5 6.5 0 0 1 11.73 13.32L10.36 12.18A4.8 4.8 0 0 1 9.28 12.63L9.13 14.40A6.5 6.5 0 0 1 6.87 14.40L6.72 12.63A4.8 4.8 0 0 1 5.64 12.18L4.27 13.32A6.5 6.5 0 0 1 2.68 11.73L3.82 10.36A4.8 4.8 0 0 1 3.37 9.28L1.6 9.13A6.5 6.5 0 0 1 1.6 6.87L3.37 6.72A4.8 4.8 0 0 1 3.82 5.64L2.68 4.27A6.5 6.5 0 0 1 4.27 2.68L5.64 3.82A4.8 4.8 0 0 1 6.72 3.37Z"/><circle cx="8" cy="8" r="2.1"/></svg><span>设置</span><i class="nav-dot" id="nav-settings-dot" hidden aria-hidden="true"></i><kbd class="key" aria-hidden="true">5</kbd></a>
-      <div class="sb-foot">
-        <button class="sb-theme" id="theme-btn" aria-label="切换浅色 / 深色"></button>
-        <button class="sb-theme sb-quit" id="sb-quit" aria-label="退出 MineDeck" title="退出 MineDeck：先保存世界、停掉正在运行的服务器，再退出"></button>
-        <span class="sb-ver">v<span id="app-ver">…</span></span>
-      </div>
-    </nav>
-    <main id="main"></main>
-  </div>
-</div>
-<div id="toasts" aria-live="polite"></div>
-<div id="modal-root"></div>
-<script src="props-catalog.js"></script>
-<script src="qrcode.js"></script>
-<script src="pixel.js"></script>
-<script src="md.js"></script>
-<script src="assistant.js"></script>
-<script src="music.js"></script>
-<script src="gamechat.js"></script>
-<script src="companion.js"></script>
-<script src="modcart.js"></script>
-<script src="mcp.js"></script>
-<script src="worldimport.js"></script>
-<script src="toolbox.js"></script>
-<script src="app.js"></script>
+</head>
+<body>
+<noscript><p>使用 MineDeck 需先启用 JavaScript，启用后再<a href="/next/">打开管理界面</a>。</p></noscript>
 </body>
 </html>

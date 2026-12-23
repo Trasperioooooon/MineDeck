@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -56,6 +55,7 @@ const (
 
 // Client 一个服务商的客户端。可以并发使用。
 type Client struct {
+	source        Current
 	cfg           Config
 	responseLimit int64 // 每次回复的内容（解码后的正文、思考、工具参数）字节上限；测试可在客户端开始使用前调小
 	rawLimit      int64 // 每次响应的原始字节上限（流式；不流式时另受 maxBody 限制）；测试可调小，见 limits.go
@@ -82,10 +82,22 @@ func NewClient(cfg Config) (*Client, error) {
 		// 浅拷贝：连接池（Transport）照旧共用，只换掉跟随重定向的规则。调用方自己设了规则的，先过我们的再过它的，
 		// 不让传进来的客户端绕开这道检查
 		hc := *cfg.HTTP
+		if hc.Transport == nil && linuxSSRFActive() {
+			hc.Transport = DefaultHTTPClient().Transport
+		}
 		own := hc.CheckRedirect
+		checkPublic := hc.Transport == nil || isDynamicOutboundTransport(hc.Transport)
 		hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-			if err := keepKeyOnSite(req, via); err != nil || own == nil {
+			if err := keepKeyOnSite(req, via); err != nil {
 				return err
+			}
+			if checkPublic && linuxSSRFActive() {
+				if err := checkAIOutboundRedirect(req, via); err != nil {
+					return err
+				}
+			}
+			if own == nil {
+				return nil
 			}
 			return own(req, via)
 		}
@@ -142,17 +154,11 @@ func portOf(u *url.URL) string {
 	return "80"
 }
 
-// DefaultHTTPClient 默认的 HTTP 客户端：连接（含 TLS 握手）15 秒超时，走环境变量里的代理。
+// DefaultHTTPClient 默认的 HTTP 客户端：连接（含 TLS 握手）15 秒超时。
+// 在 Linux 无界面服务且未放行局域网地址时，强制禁用环境变量代理并拦截非公网目标与跳转。
 // 请求整体不设超时：流式由看门狗判断「多久没有新数据」，非流式另有整体时限。
 func DefaultHTTPClient() *http.Client {
-	return &http.Client{Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   15 * time.Second,
-		ResponseHeaderTimeout: 0,
-		MaxIdleConnsPerHost:   4,
-		IdleConnTimeout:       90 * time.Second,
-	}}
+	return newDefaultHTTPClient()
 }
 
 // ParseBaseURL 检查接口地址：http 或 https，有主机名，不带账号密码、查询串和锚点。
@@ -271,6 +277,9 @@ func (c *Client) Chat(ctx context.Context, conv *Conversation, onEvent func(Even
 			res, err = c.claudeOnce(ctx, conv, emit)
 		} else {
 			res, err = c.openaiOnce(ctx, conv, emit)
+		}
+		if res != nil {
+			res.source = c.source
 		}
 		if err == nil {
 			return res, nil

@@ -62,6 +62,8 @@ const (
 type Pack struct {
 	Format       string // mrpack | curseforge | server
 	Name         string
+	Version      string // 整合包版本号（mrpack versionId / curseforge version）
+	Summary      string // 整合包简介（mrpack summary）
 	MC           string
 	Core         mcsrc.Core
 	Loader       string // 加载器/核心构建版本
@@ -73,6 +75,7 @@ type Pack struct {
 	Root         string   // 清单或服务端文件外面多套的那一层；空表示就在压缩包最外层
 	Launch       string   // 仅 server：认出来的启动方式（jar:… 或 args:…）。导入时还会用接管已有服务器的识别再对一遍
 	MCFromLog    bool     // 仅 server：MC 是从压缩包里的 logs/latest.log 认出来的（A44），别的地方都没写
+	InstallCore  bool     // 仅 server：包里没带装好的核心，只写明了要哪个加载器（见 declared.go）：导入时按 Core、MC、Loader 下载安装，Launch 是空的
 	ClientOnly   []string // 仅 mrpack：清单里写明服务端用不上（env.server 是 unsupported）、没有装的文件，导入结果里列出来（A46）
 }
 
@@ -174,6 +177,8 @@ func parseMrpack(zipPath string, f *zip.File, root string) (*Pack, error) {
 	var idx struct {
 		FormatVersion int               `json:"formatVersion"`
 		Name          string            `json:"name"`
+		VersionID     string            `json:"versionId"`
+		Summary       string            `json:"summary"`
 		Dependencies  map[string]string `json:"dependencies"`
 		Files         []struct {
 			Path   string `json:"path"`
@@ -190,7 +195,7 @@ func parseMrpack(zipPath string, f *zip.File, root string) (*Pack, error) {
 	if err := readZipFile(f, &idx); err != nil {
 		return nil, errhint.Wrap(fmt.Errorf("解析 modrinth.index.json 失败: %w", err), "整合包里的清单损坏或格式不对，请重新下载整合包后再试")
 	}
-	p := &Pack{Format: FormatMrpack, Name: idx.Name, ZipPath: zipPath, Root: root,
+	p := &Pack{Format: FormatMrpack, Name: idx.Name, Version: strings.TrimSpace(idx.VersionID), Summary: strings.TrimSpace(idx.Summary), ZipPath: zipPath, Root: root,
 		OverrideDirs: []string{joinRoot(root, "overrides"), joinRoot(root, "server-overrides")}}
 	p.MC = idx.Dependencies["minecraft"]
 	if p.MC == "" {
@@ -251,6 +256,7 @@ func parseMrpack(zipPath string, f *zip.File, root string) (*Pack, error) {
 func parseCurseForge(zipPath string, f *zip.File, root string) (*Pack, error) {
 	var man struct {
 		Name      string `json:"name"`
+		Version   string `json:"version"`
 		Overrides string `json:"overrides"`
 		Minecraft struct {
 			Version    string `json:"version"`
@@ -268,7 +274,7 @@ func parseCurseForge(zipPath string, f *zip.File, root string) (*Pack, error) {
 	if err := readZipFile(f, &man); err != nil {
 		return nil, errhint.Wrap(fmt.Errorf("解析 manifest.json 失败: %w", err), "整合包里的清单损坏或格式不对，请重新下载整合包后再试")
 	}
-	p := &Pack{Format: FormatCurseForge, Name: man.Name, ZipPath: zipPath, Root: root, MC: man.Minecraft.Version}
+	p := &Pack{Format: FormatCurseForge, Name: man.Name, Version: strings.TrimSpace(man.Version), ZipPath: zipPath, Root: root, MC: man.Minecraft.Version}
 	ov := man.Overrides
 	if ov == "" {
 		ov = "overrides"

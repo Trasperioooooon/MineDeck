@@ -29,11 +29,42 @@ type fakeAI struct {
 	bodies  [][]byte
 	hold    chan struct{} // 不为 nil 时，回复写出第 holdAt 块（默认第一块）后等它关闭（测「停止」）
 	holdAt  int
+	prices  []byte // 不为 nil 时，价格文件（/prices.json）回这一份；默认 404，查不到价格
+}
+
+// priceFile 一份最小的 LiteLLM 价格文件（少于 20 条有效的对话模型就不收），model 那一条标上 supports_vision。
+func priceFile(t *testing.T, model string, vision bool) []byte {
+	t.Helper()
+	entry := func() map[string]any {
+		return map[string]any{"mode": "chat", "litellm_provider": "openai", "input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}
+	}
+	top := map[string]any{}
+	for i := 0; i < 20; i++ {
+		top[fmt.Sprintf("filler-model-%d", i)] = entry()
+	}
+	e := entry()
+	e["supports_vision"] = vision
+	top[model] = e
+	b, err := json.Marshal(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func newFakeAI(t *testing.T) *fakeAI {
 	f := &fakeAI{t: t}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/prices.json") {
+			f.mu.Lock()
+			p := f.prices
+			f.mu.Unlock()
+			if p != nil {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(p)
+				return
+			}
+		}
 		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
 			http.NotFound(w, r) // 价格文件之类的一律 404
 			return
@@ -190,7 +221,7 @@ func newFixture(t *testing.T) *fixture {
 	svc := ai.NewService(ai.Options{Dir: filepath.Join(f.dir, "ai"), Keys: memKeys{}, HTTP: f.ai.srv.Client(), PriceURL: f.ai.srv.URL + "/prices.json"})
 	p := func(s string) *string { return &s }
 	proto := ai.OpenAI
-	if err := svc.SetProvider(ai.ProviderPatch{Preset: p("custom"), Protocol: &proto, BaseURL: p(f.ai.srv.URL + "/v1"), Model: p("test-model")}); err != nil {
+	if _, err := svc.SaveProfile(ai.ProfilePatch{Activate: true, Preset: p("custom"), Protocol: &proto, BaseURL: p(f.ai.srv.URL + "/v1"), Model: p("test-model")}); err != nil {
 		t.Fatal(err)
 	}
 	f.svc = svc
@@ -200,6 +231,7 @@ func newFixture(t *testing.T) *fixture {
 	f.as = New(Options{Ops: f.reg, AI: svc, Dir: filepath.Join(f.dir, "sessions"),
 		Redact: &Redactor{Base: base, Home: `C:\Users\alice`, User: winUser, Computer: "DESKTOP-ALICE7", IPs: []string{lanIP},
 			Secrets: func() []string { return []string{aiSecret} }}})
+	f.reg.Register(DiagnosticPackOp(f.reg, f.as.redact))
 	t.Cleanup(f.idle) // 测试结束前等后台的回复跑完（先于临时目录的清理执行）
 	return f
 }
@@ -250,6 +282,7 @@ func (f *fixture) lastArgs(name string) string {
 
 func (f *fixture) register() {
 	inst := ops.Object(map[string]*ops.Schema{"inst": ops.String("实例名称")}, "inst")
+	f.reg.Register(GuideOp(func(name string) bool { return name == "生存服" }))
 	ok := func(v any) func(context.Context, ops.Caller, ops.Args) (any, error) {
 		return func(context.Context, ops.Caller, ops.Args) (any, error) { return v, nil }
 	}
@@ -324,7 +357,7 @@ func (f *fixture) register() {
 // open 开一个本机的会话，关联「生存服」。
 func (f *fixture) open(who ops.Caller) string {
 	f.t.Helper()
-	v, err := f.as.Create(who, "生存服")
+	v, err := f.as.Create(who, "生存服", "")
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -334,7 +367,8 @@ func (f *fixture) open(who ops.Caller) string {
 // wait 等后台的这一轮跑完（不忙了，而且 cond 成立）。
 func (f *fixture) wait(id string, cond func(*View) bool) *View {
 	f.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	// 等到了马上往下走，最多等 30 秒：机器很忙时 5 秒不够（12-06 本机压着 CPU 跑时挂过）
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		v, err := f.as.Get(local, id)
 		if err != nil {

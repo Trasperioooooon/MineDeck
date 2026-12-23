@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -70,6 +72,44 @@ func (e *fullEnv) uploadForm(t *testing.T, field, filename string, content []byt
 		t.Errorf("上传 %s：HTTP %d，应为 %d：%s", filename, rec.Code, want, rec.Body)
 	}
 	return rec.Body.Bytes()
+}
+
+// 同一刻传来的几个交接包各存各的。落盘的名字原来只用时间起，Windows 的时钟走得粗，两次赶在同一刻就重名，
+// 后一次回 500「The file exists」（2026-12-22 在 CI 上偶发，挂在 TestUploadChecksTempDiskOnlyWhenSpoolingPossible）。
+func TestTransferUploadsAtSameMomentKeepOwnFiles(t *testing.T) {
+	e := newFullEnv(t)
+	const n = 16
+	bodies := make([][]byte, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			bodies[i] = e.uploadForm(t, "file", "pack.mdpack", mdpackBytes(true), 200)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	seen := map[string]bool{}
+	for _, b := range bodies {
+		var up struct {
+			Data struct {
+				File string `json:"file"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(b, &up); err != nil || up.Data.File == "" {
+			t.Fatalf("上传响应缺 file 字段：%s", b)
+		}
+		if seen[up.Data.File] {
+			t.Errorf("两次上传存成了同一个文件：%s", up.Data.File)
+		}
+		seen[up.Data.File] = true
+		if !strings.EqualFold(filepath.Ext(up.Data.File), ".mdpack") {
+			t.Errorf("导入只认 .mdpack，落盘的名字是 %s", up.Data.File)
+		}
+	}
 }
 
 func TestTransferRoutes(t *testing.T) {
@@ -290,5 +330,104 @@ func TestUploadTooLargeSaysSo(t *testing.T) {
 		if ents, _ := os.ReadDir(filepath.Join(app.CacheDir, sub)); len(ents) != 0 {
 			t.Errorf("被拒的上传不该在 %s 里留下文件：%d 个", sub, len(ents))
 		}
+	}
+}
+
+func TestTransferExportRetentionAndDownloadAuth(t *testing.T) {
+	e := newFullEnv(t)
+	ip := "/api/instances/%E7%94%9F%E5%AD%98%E6%9C%8D"
+
+	defaultDir := filepath.Join(app.CacheDir, "transfer")
+	remoteDir := filepath.Join(defaultDir, "remote-downloads")
+	if err := os.MkdirAll(remoteDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-25 * time.Hour)
+	defaultOld := filepath.Join(defaultDir, "old-local.mdpack")
+	if err := os.WriteFile(defaultOld, []byte("keep-me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(defaultOld, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	remoteOld := filepath.Join(remoteDir, "old-remote.mdpack")
+	if err := os.WriteFile(remoteOld, []byte("sweep-me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(remoteOld, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	waitExport := func(rec *httptest.ResponseRecorder) (string, string, string) {
+		t.Helper()
+		var resp struct {
+			Data struct {
+				TaskID string `json:"taskId"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Data.TaskID == "" {
+			t.Fatalf("导出响应异常：%s (%v)", rec.Body, err)
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			taskBody := e.call(t, "GET", "/api/tasks/"+resp.Data.TaskID, "", 200).Body.String()
+			if strings.Contains(taskBody, `"ended":true`) {
+				var tr struct {
+					Data struct {
+						Result string   `json:"result"`
+						Err    string   `json:"err"`
+						Log    []string `json:"log"`
+					} `json:"data"`
+				}
+				if err := json.Unmarshal([]byte(taskBody), &tr); err != nil {
+					t.Fatalf("解析任务响应失败：%v body=%s", err, taskBody)
+				}
+				if tr.Data.Err != "" {
+					t.Fatalf("导出任务失败：%s", tr.Data.Err)
+				}
+				return resp.Data.TaskID, tr.Data.Result, strings.Join(tr.Data.Log, "\n")
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("导出任务 %s 超时", resp.Data.TaskID)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	// 1. 本机导出：写入默认 cache/transfer/，不清理默认目录下 25 小时前旧包
+	restoreNonLinux := app.SetLinuxHeadlessForTest(false)
+	localTaskID, localResult, _ := waitExport(e.call(t, "POST", ip+"/transfer/export", `{}`, 200))
+	if filepath.Dir(localResult) != filepath.Clean(defaultDir) {
+		t.Fatalf("本机默认导出应落默认缓存目录 %q，实际=%q", defaultDir, localResult)
+	}
+	if _, err := os.Stat(defaultOld); err != nil {
+		t.Fatalf("默认目录 25h 旧交接包必须完好无损，err=%v", err)
+	}
+	if _, err := os.Stat(remoteOld); err != nil {
+		t.Fatalf("本机导出不应提前清理 remote-downloads：%v", err)
+	}
+
+	// 2. 非 Linux 局域网（Local=false, RemoteAdmin=false）导出不走 remote-downloads，且下载被拒 403
+	e.call(t, "GET", "/api/transfer/download/"+localTaskID, "", 403, fromLAN)
+	restoreNonLinux()
+
+	// 3. Linux 远程管理员（Local=false, RemoteAdmin=true）导出：写入 remote-downloads/、清理该目录 25h 旧包、保留默认目录旧包、打印 24h 提示，且下载返回 200
+	t.Cleanup(app.SetLinuxHeadlessForTest(true))
+	remoteTaskID, remoteResult, remoteLog := waitExport(e.call(t, "POST", ip+"/transfer/export", `{"dest":"C:\\ignored"}`, 200, fromLAN))
+	if filepath.Dir(remoteResult) != filepath.Clean(remoteDir) {
+		t.Fatalf("Linux 远程管理员导出应落专属子文件夹 %q，实际=%q", remoteDir, remoteResult)
+	}
+	if !strings.Contains(remoteLog, "远程管理导出的交接包将在服务器下载缓存中保留 24 小时，请及时下载") {
+		t.Fatalf("Linux 远程管理员导出日志缺少 24 小时保留提示：%s", remoteLog)
+	}
+	if _, err := os.Stat(defaultOld); err != nil {
+		t.Fatalf("远程管理员导出后默认目录 25h 旧包仍须完好无损，err=%v", err)
+	}
+	if _, err := os.Stat(remoteOld); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("remote-downloads 下 25h 旧包应被自动清理，err=%v", err)
+	}
+	dlRec := e.call(t, "GET", "/api/transfer/download/"+remoteTaskID, "", 200, fromLAN)
+	if dlRec.Body.Len() == 0 {
+		t.Fatal("Linux RemoteAdmin 下载交接包返回空响应体")
 	}
 }

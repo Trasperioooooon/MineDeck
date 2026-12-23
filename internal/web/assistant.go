@@ -1,12 +1,14 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"minedeck/internal/inst"
@@ -31,6 +33,7 @@ func (s *Server) assistantRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/assistant/sessions/{id}/context", s.handleAssistantContext)
 	mux.HandleFunc("POST /api/assistant/sessions/{id}/stop", s.handleAssistantStop)
 	mux.HandleFunc("POST /api/assistant/sessions/{id}/continue", s.handleAssistantContinue)
+	mux.HandleFunc("POST /api/assistant/sessions/{id}/guide", s.handleAssistantGuide)
 	mux.HandleFunc("GET /api/assistant/sessions/{id}/events", s.handleAssistantEvents)
 	mux.HandleFunc("GET /api/assistant/sessions/{id}/sent", s.handleAssistantSent)
 
@@ -53,10 +56,13 @@ func reply(w http.ResponseWriter, v any, err error) {
 // body 解析请求体；空的请求体按 {} 算。
 func body(r *http.Request, v any) error {
 	defer r.Body.Close()
-	if err := decodeJSON(limitedBody(r, maxSmallBody), v); err != nil && !errors.Is(err, io.EOF) {
+	if err := decodeOptionalJSON(r, maxSmallBody, v); err != nil && !errors.Is(err, io.EOF) {
 		var big *http.MaxBytesError
 		if errors.As(err, &big) {
 			return bodyErr(err)
+		}
+		if ops.CodeOf(err) == http.StatusUnsupportedMediaType {
+			return err
 		}
 		return ops.Errorf(400, "请求体不是合法的 JSON：%v", err)
 	}
@@ -74,13 +80,14 @@ func (s *Server) handleAssistantList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAssistantCreate(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Inst string `json:"inst"`
+		Inst    string `json:"inst"`
+		Replace string `json:"replace"` // 要被顶替的空会话
 	}
 	if err := body(r, &b); err != nil {
 		reply(w, nil, err)
 		return
 	}
-	v, err := s.asst.Create(callerOf(r), b.Inst)
+	v, err := s.asst.Create(callerOf(r), b.Inst, b.Replace)
 	reply(w, v, err)
 }
 
@@ -99,6 +106,10 @@ func (s *Server) handleAssistantDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAssistantSend(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "multipart/form-data") {
+		s.handleAssistantSendMultipart(w, r)
+		return
+	}
 	var b struct {
 		Text   string `json:"text"`
 		Attach bool   `json:"attach"`
@@ -123,6 +134,18 @@ func (s *Server) handleAssistantContinue(w http.ResponseWriter, r *http.Request)
 	reply(w, "ok", s.asst.Continue(callerOf(r), r.PathValue("id")))
 }
 
+func (s *Server) handleAssistantGuide(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		ID       string `json:"id"`
+		Decision string `json:"decision"`
+	}
+	if err := body(r, &b); err != nil {
+		reply(w, nil, err)
+		return
+	}
+	reply(w, "ok", s.asst.DecideGuide(callerOf(r), r.PathValue("id"), b.ID, b.Decision))
+}
+
 func (s *Server) handleAssistantSent(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	text, err := s.asst.Sent(callerOf(r), r.PathValue("id"), q.Get("item"), q.Get("tool"))
@@ -136,12 +159,23 @@ func (s *Server) handleAssistantEvents(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, fmt.Errorf("streaming unsupported"))
 		return
 	}
-	v, ch, cancel, err := s.asst.Subscribe(callerOf(r), r.PathValue("id"))
+	c := callerOfStream(r)
+	v, ch, cancel, err := s.asst.Subscribe(c, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, ops.CodeOf(err), err)
 		return
 	}
 	defer cancel()
+
+	sseCtx, sseCancel := context.WithCancel(r.Context())
+	defer sseCancel()
+	info, _ := authInfoOf(r)
+	sessID := ""
+	if info.Session != nil {
+		sessID = info.Session.ID
+	}
+	unregSSE := sessions.RegisterSSE(sessID, c.Local, sseCancel)
+	defer unregSSE()
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -150,11 +184,11 @@ func (s *Server) handleAssistantEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fl.Flush()
-	heartbeat := time.NewTicker(15 * time.Second)
+	heartbeat := time.NewTicker(20 * time.Second)
 	defer heartbeat.Stop()
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-sseCtx.Done():
 			return
 		case b, ok := <-ch:
 			if !ok {
@@ -267,6 +301,36 @@ func (s *Server) troubleshootRoutes(mux *http.ServeMux) {
 		return func(w http.ResponseWriter, r *http.Request) { s.do(w, r, op, args(q(r, names...))) }
 	}
 	mux.HandleFunc("GET /api/instances/{name}/diag", get("instance.diag"))
+	// 故障记录：看和改都按编号，列表按服务器
+	mux.HandleFunc("GET /api/instances/{name}/cases", get("case.list"))
+	caseOp := func(op string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			s.do(w, r, op, args(map[string]any{"id": r.PathValue("id")}))
+		}
+	}
+	mux.HandleFunc("GET /api/cases/{id}/report", func(w http.ResponseWriter, r *http.Request) {
+		m := map[string]any{"id": r.PathValue("id")}
+		if v := r.URL.Query().Get("omit"); v != "" {
+			m["omit"] = strings.Split(v, ",")
+		}
+		s.do(w, r, "case.report", args(m))
+	})
+	mux.HandleFunc("PUT /api/cases/{id}/note", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "case.note", bodyArgs(r, "id", r.PathValue("id")))
+	})
+	// 反馈 MineDeck 的问题：看报告、提交、撤回、删除和故障记录共用上下这几条
+	mux.HandleFunc("GET /api/feedback", func(w http.ResponseWriter, r *http.Request) { s.do(w, r, "feedback.list", nil) })
+	mux.HandleFunc("POST /api/feedback", func(w http.ResponseWriter, r *http.Request) { s.do(w, r, "feedback.save", bodyArgs(r)) })
+	mux.HandleFunc("PUT /api/feedback/{id}", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "feedback.save", bodyArgs(r, "id", r.PathValue("id")))
+	})
+	mux.HandleFunc("POST /api/cases/{id}/resolve", caseOp("case.resolve"))
+	mux.HandleFunc("POST /api/cases/{id}/hide", caseOp("case.hide"))
+	mux.HandleFunc("POST /api/cases/{id}/submit", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "case.submit", bodyArgs(r, "id", r.PathValue("id")))
+	})
+	mux.HandleFunc("POST /api/cases/{id}/withdraw", caseOp("case.withdraw"))
+	mux.HandleFunc("DELETE /api/cases/{id}", caseOp("case.delete"))
 	mux.HandleFunc("GET /api/instances/{name}/console/tail", get("instance.console.tail", "lines", "level", "q", "since"))
 	mux.HandleFunc("GET /api/instances/{name}/logs", get("instance.logs.read", "file", "lines", "q"))
 	mux.HandleFunc("GET /api/instances/{name}/crash-reports", get("instance.crashes", "file", "full"))

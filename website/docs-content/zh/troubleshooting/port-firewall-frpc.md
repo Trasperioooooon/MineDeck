@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["端口被占", "FAILED TO BIND TO PORT", "保留端口", "Hyper-V", "局域网连不上", "防火墙", "frpc", "杀毒软件", "HTTP 567", "OpenFrp", "樱花穿透"]
-updated: 2026-11-18
+updated: 2026-12-05
 aliases: []
 draft: false
 ---
@@ -39,6 +39,7 @@ netsh interface ipv4 show excludedportrange protocol=tcp
 > 建议尺寸：960×420
 
 - **安全软件拦截或移除 `frpc.exe`**：卡片提示错误码 `225`、`226`（被拦截为恶意软件或已删除）或 `frpc.exe` 出现后随即消失时，仅表示程序检测到 `frpc` 被拦截或移除，不能默认判定为误报。处理前先核对隧道提示中给出的下载来源与校验值，确认来自可信官方源并校验无误后，再到「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」或对应杀毒软件隔离区决定是否还原。
-- **OpenFrp 下载遇到 HTTP 567 拦截**：`v3.1.2` 起 MineDeck 对 OpenFrp 下载使用 TLS 1.3 线路（仅在握手失败时回退一次兼容连接）；若服务商拦截仍导致下载失败，按隧道报错提示手动下载 `frpc_windows_amd64.zip`，解压 `frpc.exe` 放入程序文件夹 `runtimes\frpc\openfrp\`。
-- **樱花穿透手动放置 `frpc`**：初次使用樱花穿透隧道提示缺少客户端时，按隧道卡片指引前往樱花管理面板下载 Windows 版客户端并放入提示文件夹（放置一次后所有樱花隧道共用）。
+- **OpenFrp 下载遇到 HTTP 567 拦截**：`v3.1.2` 起 MineDeck 对 OpenFrp 下载使用 TLS 1.3 线路（仅在握手失败时回退一次兼容连接）。若服务商策略变动仍导致下载失败，下次启动隧道时会自动重试；持续失败时，隧道报错说明中写明当前电脑应下载的确切文件（Windows 上为 `frpc_windows_amd64.zip`）与目标文件夹（`runtimes\frpc\openfrp\`）。下载后先解压，将其中的可执行文件（Windows 上为 `frpc_windows_amd64.exe`）放入该文件夹，不要直接放入压缩包。
+- **OpenFrp 日志提示「版本不受支持」，随后提示「未能获取到任何可用配置」**：多半是客户端版本过旧，OpenFrp 不再下发隧道配置。「版本不受支持」只说明当前不是最新版，不一定就是被拒绝的原因；更换新版后仍然如此时，再核对用户密钥与隧道 ID。MineDeck 每次启动 OpenFrp 隧道前都会核对 OpenFrp 公布的当前版本，不一致时自动下载新版并替换 `runtimes\frpc\openfrp\` 中的客户端；下载或替换失败时继续使用原有版本，原因写入隧道日志，下次启动再试。仍在使用旧版 MineDeck 时，先完全退出 MineDeck，删除该文件夹中的 `frpc.exe` 与 `frpc_windows_amd64.exe`，再启动隧道，程序会重新下载当前版本。
+- **樱花穿透的 `frpc` 下载失败**：樱花穿透的 `frpc` 由 MineDeck 按当前电脑的系统从樱花官方自动下载，并核对官方给出的校验值，无需手动下载；樱花发布新版本后，下次启动隧道时也会自动更换。下载失败时卡片说明失败的步骤，下次启动隧道会自动重试。持续失败时，按隧道报错说明中的确切文件名（Windows 上为 `frpc_windows_amd64.exe`），从樱花管理面板的「软件下载」下载后放入 `runtimes\frpc\natfrp\`。此前手动放置过的 `frpc` 无需删除：与樱花当前版本一致的继续使用，旧版本会自动更换为官方当前版本。
 - **换电脑或切换 Windows 用户后提示凭据解不开**：`tunnels.json` 中的加密凭据基于当前电脑及当前 Windows 用户的 DPAPI 加密；迁移后按界面提示重新填写访问密钥或重新授权连接平台账户。

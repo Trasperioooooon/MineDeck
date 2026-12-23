@@ -24,7 +24,7 @@ When a version manifest declares `javaVersion`, MineDeck follows it; otherwise i
 | `1.18` – `1.20.4` | **Java 17** |
 | `1.20.5` – `1.21.x` | **Java 21** |
 | `26.1` and newer year-based releases | **Java 25** |
-| **Velocity** (proxy) | Fixed **Java 21** |
+| **Velocity** (proxy) | **Java 21** or later; **Java 25** from version 4.0 |
 | **Waterfall** (proxy) | Fixed **Java 17** |
 
 ## Auto-Detection and Portable Java Runtimes {#portable-java}

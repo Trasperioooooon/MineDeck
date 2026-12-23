@@ -1,12 +1,12 @@
 ---
 title: First Launch & Interface Tour
-description: Navigate the onboarding dialog, five sidebar tabs (shortcuts 1-5), up to seven server detail tabs, the AI Assistant drawer, and themes.
+description: Navigate the onboarding dialog, five sidebar tabs (shortcuts 1-5), up to seven server detail tabs, the AI Assistant entry, and themes.
 order: 30
 since: v3.0.0
 beta: false
 featured: true
 tags: ["interface", "tour", "onboarding", "sidebar", "shortcuts", "themes", "tabs", "AI assistant"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -17,7 +17,7 @@ Place `MineDeck.exe` in a dedicated folder and double-click to launch; after pas
 
 On first launch, an onboarding card displays the User Agreement & Disclaimer alongside default Download Source selection. After accepting, the workspace opens; when no servers exist yet, the home view presents **「从零创建」** (Create from Scratch) alongside links for importing modpacks, creating from an existing map, importing `.mdpack` handover packs, and adopting existing server folders.
 
-![MineDeck servers list overview (captured in v2.9.0-beta.1; v3.2.9 adds Toolbox in the sidebar, Quit MineDeck in the footer, and direct LAN address copy on cards)](../../../../docs/images/01-servers.png)
+![MineDeck servers list overview](../../../../docs/images/01-servers.png)
 
 ## Sidebar navigation & keyboard shortcuts {#sidebar}
 
@@ -48,16 +48,16 @@ Tabs adjust dynamically by server core (maximum **7 tabs**):
 3. **「世界与备份」** (World & Backups): **「备份」** (Backups: backup now, restore, delete) and **「换地图」** (Replace World: import maps, preview, revert across restore points; omitted on proxies).
 4. **「插件」** / **「模组」** / **「插件和模组」** (Plugins / Mods): Top section toggles or deletes installed jars; bottom section searches Modrinth, browses top entries, adds local `.jar` files via **「从电脑添加」** (Add from PC), and resolves required prerequisites in **「待装清单」** (Install List; omitted on Vanilla).
 5. **「定时任务」** (Schedules): Daily `HH:MM` restarts, commands, or backups plus crash auto-restart rules.
-6. **「设置」** (Server Settings): **「常用」** (78 curated `server.properties` fields across 7 groups), **「启动与内存」** (memory, Java, extra JVM flags), and **「全部配置」** (proxies show Launch & Memory only).
+6. **「设置」** (Server Settings): **「常用」** (78 curated `server.properties` fields across 7 groups), **「启动与内存」** (memory, Java, extra JVM flags), and **「全部配置」** (All Properties). Proxies have no `server.properties`; they show **「启动与内存」** and **「代理配置」** (Proxy Config: main proxy files and one level of plugin text files, backed up before each save).
 7. **「扩展」** (Extensions): Shown when core and version qualify, housing **「游戏内 AI」** (In-Game AI), **「AI 伙伴」** (AI Companions), and **「音乐共享」** (Music Sharing).
 
 > [!SHOT]
 > Capture: v3.2.9 non-Vanilla server detail view showing header buttons (Start, Stop, Restart, Open Folder, More), LAN connect address, persistent notice bar, and all 7 tabs
 > Recommended size: 1440×900
 
-## Titlebar AI Assistant {#titlebar-ai}
+## AI Assistant Entry {#titlebar-ai}
 
-Click **「AI 助手」** (AI Assistant) on the right side of the titlebar to open the diagnostics and confirmation panel. When AI is unconfigured, this button is hidden on LAN browsers; host sessions link to AI settings. When AI or **MCP** is active and write proposals wait for review, an indicator dot highlights the button. See [What the AI Assistant Can Do](../ai-and-mcp/ai-assistant.md).
+Click **「AI 助手」** (AI Assistant) in the bottom navigation to dock the panel on the right side of the window; drag its left edge to resize it (`320px`–`720px`). When no AI provider is connected yet, opening it on the PC running MineDeck lets you connect one directly. When the assistant or an external AI tool has actions waiting for confirmation, a dot appears next to the button, and clicking it takes you to them. See [AI Assistant](../ai-and-mcp/ai-assistant.md).
 
 ## Appearance & custom backgrounds {#appearance}
 

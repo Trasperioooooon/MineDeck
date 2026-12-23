@@ -28,7 +28,7 @@ func (s *Server) handleImportModpack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, ops.CodeOf(err), err)
 		return
 	}
-	file, hdr, err := r.FormFile("file")
+	file, hdr, err := uploadFormFile(r, "file")
 	if err != nil {
 		writeErr(w, 400, fmt.Errorf("缺少整合包文件"))
 		return
@@ -82,7 +82,7 @@ func importFormArgs(r *http.Request, dest string) map[string]any {
 		}
 		return def
 	}
-	return map[string]any{
+	m := map[string]any{
 		"file":        dest,
 		"name":        r.FormValue("name"),
 		"xmxMb":       atoi(r.FormValue("xmxMb"), 4096),
@@ -95,6 +95,22 @@ func importFormArgs(r *http.Request, dest string) map[string]any {
 		"root":        r.FormValue("root"),        // 远程 / 局域网请求的 root 由操作层忽略
 		"localSource": r.FormValue("localSource"), // 本地来源目录（老服务器）：同样由操作层只认本机请求
 	}
+	if icon := strings.TrimSpace(r.FormValue("icon")); icon != "" {
+		m["icon"] = icon
+	}
+	if rawWL := strings.TrimSpace(r.FormValue("whitelistPlayers")); rawWL != "" {
+		var players []string
+		if json.Unmarshal([]byte(rawWL), &players) == nil && len(players) > 0 {
+			m["whitelistPlayers"] = players
+		}
+	}
+	if rawTun := strings.TrimSpace(r.FormValue("tunnel")); rawTun != "" {
+		var tun map[string]any
+		if json.Unmarshal([]byte(rawTun), &tun) == nil && len(tun) > 0 {
+			m["tunnel"] = tun
+		}
+	}
+	return m
 }
 
 // handleImportPending 逐项处置整合包导入任务的待决文件（任务面板用）。
@@ -157,6 +173,10 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer r.Body.Close()
+	if err := checkJSONContentType(r, false); err != nil {
+		writeErr(w, ops.CodeOf(err), err)
+		return
+	}
 	var m map[string]any
 	if err := decodeJSON(limitedBody(r, maxJSONBody), &m); err != nil {
 		err = bodyErr(err)
@@ -205,12 +225,13 @@ func writePortBusyErr(w http.ResponseWriter, busy *inst.FormPortBusy) {
 	})
 }
 
-func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
-	s.do(w, r, "task.list", nil)
-}
-
 func (s *Server) handleTask(w http.ResponseWriter, r *http.Request) {
 	s.do(w, r, "task.get", args(map[string]any{"id": r.PathValue("id")}))
+}
+
+// handleListTasks 本次运行里的全部后台任务（列表摘要，新建的在前）：首页的「后台任务」一栏、刷新以后找回进度页用。
+func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
+	s.do(w, r, "task.list", nil)
 }
 
 // instOp 只带实例名的操作（停止、强杀）。

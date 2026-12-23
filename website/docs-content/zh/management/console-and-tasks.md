@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["控制台", "日志", "GBK", "UTF-8", "Tab 补全", "后台任务", "操作记录", "logs/ops", "打开文件夹"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -24,7 +24,7 @@ draft: false
 - **指令输入与补全**：支持上下方向键翻阅历史指令，按 **`Tab`** 补全常用 Minecraft 指令与当前在线玩家名（输入指令无需加 `/` 前缀）。
 - **连接地址**：页头显示局域网 `连接地址`，点击 **「复制」** 复制地址；多网卡环境下可通过 **「换一个 IP」** 切换显示的局域网 IP。
 - **快捷文件夹入口**：点击 **「打开文件夹」**（仅本机可用）可在资源管理器打开服务器文件夹，或直接进入 `mods`、`plugins`、`world`、`logs`、`crash-reports`。
-- **报错横幅**：启动失败或崩溃退出时，控制台顶部显示中文报错横幅；已配置 AI 时可点击 **「让 AI 分析」**，规则列表见 [控制台报错横幅索引](../troubleshooting/error-banner-index.md)。
+- **报错横幅**：启动失败或崩溃退出时，控制台顶部显示中文报错横幅；已配置 AI 时可点击 **「让 AI 分析」**，规则列表见 [控制台报错横幅索引](../troubleshooting/error-banner-index.md)。修复后此处会提示可以分享匿名的故障报告，以往的记录在 **「···」→「故障记录…」** 中，详见 [提交故障报告或反馈问题](../troubleshooting/diagnostics-and-feedback.md#in-app-report)。
 
 ## 安全停服、重启与端口提示 {#safe-stop}
 

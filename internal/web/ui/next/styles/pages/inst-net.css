@@ -1,0 +1,517 @@
+/* 服务器详情页 · 联机标签（pages/inst/net.js，复用 parts/net-panel.css） */
+
+.nt-page {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.nt-page > .np-root {
+  flex: 1;
+  min-height: 0;
+}
+
+.nt-swap-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex: none;
+}
+.nt-swap-title {
+  font-size: var(--fs-label);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  white-space: nowrap;
+}
+.nt-act-btn {
+  flex: none;
+  gap: var(--sp-6);
+}
+.nt-act-btn .ico {
+  width: 14px;
+  height: 14px;
+}
+
+/* 已绑定平台卡片布局（单卡或左游戏 + 右语音） */
+.nt-bound {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--gap-col);
+}
+.nt-bound.has-voice {
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+
+.nt-card {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--pad-col);
+  border-radius: var(--r-col);
+  background: var(--col);
+  border: 1px solid var(--border);
+  gap: var(--sp-14);
+}
+.nt-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  flex: none;
+}
+.nt-card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+.nt-card-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  flex: none;
+}
+.nt-st {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  white-space: nowrap;
+}
+.nt-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--faint);
+  flex: none;
+}
+.nt-dot.is-ok { background: var(--success); }
+.nt-dot.is-warn { background: var(--warning); }
+.nt-dot.is-err { background: var(--danger); }
+
+.nt-node-tag {
+  padding: var(--sp-2) var(--sp-8);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: var(--fs-small);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nt-card-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sp-8);
+}
+.nt-lb {
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--muted);
+}
+.nt-addr-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+}
+.nt-addr-val {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-h2);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nt-addr-val.is-sm {
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+}
+.nt-addr-val.is-empty {
+  font-family: var(--font);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  color: var(--faint);
+}
+
+.nt-err-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-6);
+  padding: var(--sp-8) var(--sp-10);
+  border-radius: var(--r-block);
+  background: var(--danger-subtle);
+  color: var(--danger-text);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.nt-err-bar .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: var(--sp-2);
+}
+/* 原因最多三行（卡片定高，长的会压到底下开关那一行），截掉的全文进悬停（草图 detail-net.css 的 .terr .tt） */
+.nt-err-txt {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  cursor: default;
+}
+/* frpc 被杀毒软件拦下时右边的「加入排除项…」：28 高胶囊，和第一行字的中线对齐（行高 18、按钮 28：上下各收 5） */
+.nt-av-btn {
+  flex: none;
+  margin: calc(0px - var(--sp-5)) 0 calc(0px - var(--sp-5)) var(--sp-6);
+  background: var(--surface);
+}
+
+.nt-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-10);
+  padding-top: var(--sp-10);
+  border-top: 1px solid var(--border);
+  flex: none;
+}
+.nt-meta-name {
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 语音隧道卡 */
+.nt-voice-ic {
+  display: inline-flex;
+  color: var(--accent);
+}
+.nt-voice-ic .ico {
+  width: var(--ico);
+  height: var(--ico);
+}
+.nt-voice-nm {
+  font-size: var(--fs-title);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+}
+/* 语音隧道还没建（#48，草图 detail-net.css 的 .vadd）：虚线框里一行淡字说装没装 Simple Voice Chat，下面一颗主键（为什么要单独一条、
+   建好以后会怎样写在悬停里）；点了以后虚线框里换成那几步（parts/voice-setup.css 的 .vs-steps，左右离虚线 12），失败时下面一条报错和「重试」 */
+.nt-voice-empty {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: var(--sp-12);
+  margin-top: var(--sp-12);
+  border-radius: var(--r-block);
+  border: 1px dashed var(--line-dashed);
+}
+.nt-vline {
+  font-size: var(--fs-label);
+  color: var(--muted);
+}
+.nt-voice-empty.is-run {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  gap: var(--sp-8);
+  padding: var(--sp-12) var(--sp-20);
+  min-width: 0;
+}
+/* 卡片窄：右边那一列不写（建在哪个节点同左边游戏隧道，悬停里说怎么做） */
+.nt-voice-empty.is-run .vs-v {
+  display: none;
+}
+.nt-vretry {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* 自建 frps 的「语音」那一行（#48，草图 detail-net.css 的 .fvoice）：在服务端那一行下面，一道线隔开；左边图标、「语音」、UDP 标签
+   （说明进悬停），右边一颗「开启」；走的时候写正在做哪一步，失败时一句短的红字（原句进悬停）加「重试」，开了以后是状态和删除 */
+.nt-fvoice {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  height: var(--h-chip);
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-12);
+  border-top: 1px solid var(--border);
+  box-sizing: content-box;
+  min-width: 0;
+}
+.nt-fv-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex: none;
+}
+.nt-fv-ic {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.nt-fv-ic .ico {
+  width: 15px;
+  height: 15px;
+}
+.nt-fv-t {
+  font-size: var(--fs-text);
+  font-weight: var(--fw-bold);
+}
+.nt-fv-sp {
+  flex: 1;
+  min-width: 0;
+}
+.nt-fv-st {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-small);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.nt-fv-spin {
+  display: grid;
+  place-items: center;
+  color: var(--accent-text);
+}
+.nt-fv-spin .ico {
+  width: 14px;
+  height: 14px;
+}
+.nt-fv-bad {
+  font-size: var(--fs-small);
+  color: var(--danger-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  cursor: default;
+}
+
+/* 老独立自建 frps 提示条（C1）、设置入口与已启用的保存栏：开关拨关后仍可点保存停用 */
+.nt-page .np-frpp .np-fsrv,
+.nt-page.has-custom-frps .np-frpp:not(.is-off) .np-frps-foot,
+.nt-legacy-frps {
+  pointer-events: auto;
+  opacity: 1;
+}
+.nt-legacy-frps {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-10);
+  border-radius: var(--r-block);
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.nt-legacy-frps .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.nt-legacy-txt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nt-frps-extra {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+/* 开关拨关时整块变暗、点哪儿都是拨开开关（net-panel.css），启动失败的报错条除外：原因要看得清、悬停看全文，
+   「加入排除项…」点了跳设置、不拨开关（点在键上，外面那一块的点击不管键）。报错条总和状态行一起包在 .nt-frps-extra 里，
+   祖先变暗子元素盖不回来：变暗从外层挪到里面除报错条以外的几行，过渡跟着挪 */
+.nt-page .np-frpp:not(.is-on) .np-lbody > .nt-frps-extra {
+  opacity: 1;
+}
+.nt-page .np-frpp .nt-frps-extra > * {
+  transition: opacity var(--dur-state) var(--ease-std);
+}
+.nt-page .np-frpp:not(.is-on) .nt-frps-extra > :not(.nt-err-bar) {
+  opacity: var(--op-dim);
+}
+.nt-page .np-frpp .nt-err-bar {
+  pointer-events: auto;
+}
+.nt-frps-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--muted);
+  min-width: 0;
+}
+.nt-frps-follow {
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+/* 删除隧道弹窗 */
+.nt-del-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+.nt-del-note {
+  margin: 0;
+  font-size: var(--fs-text);
+  line-height: var(--lh-dialog);
+  color: var(--muted);
+}
+.nt-del-sw {
+  padding: var(--sp-10) var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--surface-2);
+}
+
+.nt-err-state {
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--r-col);
+  background: var(--col);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--sp-20);
+}
+
+.nt-bound-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10);
+}
+
+.nt-warn-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.nt-warn-bar .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.nt-warn-txt {
+  flex: 1;
+  min-width: 0;
+}
+
+.nt-copy-slot {
+  display: inline-flex;
+  flex: none;
+}
+
+.nt-kv-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  font-size: var(--fs-small);
+  color: var(--muted);
+  min-width: 0;
+}
+.nt-kv-k {
+  flex: none;
+  color: var(--faint);
+}
+.nt-proto-tag {
+  flex: none;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-mini);
+  line-height: var(--lh-small);
+}
+
+.nt-voice-sub {
+  font-size: var(--fs-small);
+  color: var(--faint);
+  font-weight: var(--fw-regular);
+}
+
+.nt-page [hidden],
+.nt-err-bar[hidden] {
+  display: none;
+}
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 整页自己滚：页面、已绑卡片都不再定高。已绑的游戏隧道、语音隧道两张卡并排改成上下排。
+   卡头、卡脚放不下一行就折行——名字、状态、开关的标签都不许被挤成竖条（中文字符串 min-content
+   只有一个字宽，不拦着就会一个字一行）；报错原因不再最多截三行（卡片不再定高，放得下全文）。 */
+
+html[data-narrow] .nt-page { height: auto; }
+html[data-narrow] .nt-page > .np-root { flex: none; }
+
+/* 已绑两张卡：并排改一栏往下排（有语音卡时原来是 1.35fr + 1fr 两栏） */
+html[data-narrow] .nt-bound-wrap,
+html[data-narrow] .nt-bound { flex: none; }
+html[data-narrow] .nt-bound { grid-template-columns: minmax(0, 1fr); }
+
+/* 卡片内部随内容高；卡头、卡脚折行，操作键靠右；开关整块不许被挤，主键占满剩下的地方 */
+html[data-narrow] .nt-card-body { flex: none; justify-content: flex-start; }
+html[data-narrow] .nt-card-head { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .nt-card-title { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .nt-voice-nm { flex: none; white-space: nowrap; }
+html[data-narrow] .nt-card-acts { margin-left: auto; }
+html[data-narrow] .nt-card-foot { flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .nt-card-foot .k-sw-row { flex: none; max-width: 100%; }
+html[data-narrow] .nt-card-foot .k-btn { flex: 1 1 auto; }
+
+/* 报错原因：卡片不再定高，放开三行截断，全文直接看得见（悬停里的全文也就不重复了） */
+html[data-narrow] .nt-err-txt { display: block; -webkit-line-clamp: none; overflow: visible; }
+
+/* 语音隧道还没建的虚线框：内容自己撑高，字和键离虚线留点气；
+   就地走步骤时右边「这一步用的是什么」原来因卡片窄藏起来，窄屏单栏卡片够宽，照旧显示 */
+html[data-narrow] .nt-voice-empty:not(.is-run) { padding: var(--sp-16) var(--sp-12); }
+html[data-narrow] .nt-voice-empty.is-run .vs-v { display: block; }
+
+/* 自建 frps 下面的几行都允许折行：老服务端提示的地址允许换行（原来省略号截掉又没有悬停全文），
+   状态行、「语音 UDP」那一行放不下时右边的内容换到下一行 */
+html[data-narrow] .nt-legacy-frps { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .nt-legacy-txt { flex: 1 1 auto; white-space: normal; overflow: visible; }
+html[data-narrow] .nt-frps-meta { flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .nt-fvoice { flex-wrap: wrap; height: auto; min-height: var(--h-chip); row-gap: var(--sp-4); }
+html[data-narrow] .nt-fv-st { white-space: normal; }
+
+/* 读取隧道失败的错误态整块不再撑满剩余高度 */
+html[data-narrow] .nt-err-state { flex: none; }
+
+/* 联机地址是给人照着填的：放不下就断开折行，整串都看得到，不用省略号 */
+html[data-narrow] .nt-addr-val { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }

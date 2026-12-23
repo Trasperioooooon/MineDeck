@@ -28,10 +28,36 @@ var exportSteps = []string{"收集清单", "打包交接包", "收尾"}
 
 // ExportReq 一次导出。
 type ExportReq struct {
-	Inst string // 实例名
-	Full bool   // 完整模式：包含核心启动文件
-	Mode string // handover（交接，默认）| distributable（发给朋友）
-	Dest string // 导出目录（用户选的）；空 = MineDeck 的缓存目录。非本机请求的这字段被操作层清空
+	Inst           string // 实例名
+	Full           bool   // 完整模式：包含核心启动文件
+	Mode           string // handover（交接，默认）| distributable（发给朋友）
+	Dest           string // 导出目录（用户选的）；空 = MineDeck 的缓存目录。非本机请求的这字段被操作层清空
+	RemoteDownload bool   // Linux 远程管理员导出：落 cache/transfer/remote-downloads 并保留 24h 清理策略
+}
+
+// RemoteDownloadsDir 返回 Linux 远程管理员导出交接包的专属缓存下载子文件夹。
+func RemoteDownloadsDir() string {
+	return filepath.Join(app.CacheDir, "transfer", "remote-downloads")
+}
+
+// SweepExpiredFiles 清掉指定文件夹内超过 maxAge 的普通文件（不递归清理子文件夹）。
+func SweepExpiredFiles(dir string, maxAge time.Duration) {
+	if maxAge <= 0 {
+		return
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-maxAge)
+	for _, e := range ents {
+		if e.IsDir() {
+			continue
+		}
+		if st, err := e.Info(); err == nil && st.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // ExportName 生成交接包的文件名。
@@ -52,8 +78,17 @@ func ExportAsync(m *inst.Manager, req ExportReq) (string, error) {
 	if i.Status() != "stopped" {
 		return "", fmt.Errorf("交接前请先停止服务器（运行中打包会不完整）")
 	}
+	if i.Core == mcsrc.CoreOther && !req.Full {
+		return "", fmt.Errorf("核心为「其他（按原样启动）」的服务器不支持瘦身模式，请勾选完整模式连服务端文件一起打包")
+	}
 	dest := strings.TrimSpace(req.Dest)
-	if dest != "" {
+	if req.RemoteDownload {
+		dest = RemoteDownloadsDir()
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return "", fmt.Errorf("导出文件夹不可用: %w", err)
+		}
+		SweepExpiredFiles(dest, 24*time.Hour)
+	} else if dest != "" {
 		dest = filepath.Clean(dest)
 		if st, err := os.Stat(dest); err != nil || !st.IsDir() {
 			// 不在的单独说：界面据此给「新建并导出」（MakeExportDir，只建最后一级）。前半句不变，认它的地方照旧认得
@@ -82,7 +117,7 @@ func ExportAsync(m *inst.Manager, req ExportReq) (string, error) {
 	// 打包期间这台服务器不能启动、不能删除：打的是停机时的一份，世界边写边压出来的包是坏的
 	release, ok := m.BeginPackingInstance(i)
 	if !ok {
-		return "", fmt.Errorf("这台服务器正在打包中，请稍候")
+		return "", fmt.Errorf("这台服务器正在打包、换地图或修改文件，请稍候再试")
 	}
 	t, ctx := m.Tasks.New(fmt.Sprintf("导出交接包 %s（%s %s）", i.Name, i.Core, i.MC), exportSteps)
 	t.SetKind("transfer-out")
@@ -95,6 +130,9 @@ func ExportAsync(m *inst.Manager, req ExportReq) (string, error) {
 			return
 		}
 		t.Logf("交接包已生成: %s", path)
+		if req.RemoteDownload {
+			t.Logf("远程管理导出的交接包将在服务器下载缓存中保留 24 小时，请及时下载")
+		}
 		t.Finish(path)
 	}()
 	return t.ID(), nil
@@ -127,8 +165,9 @@ var regenerable = map[string]bool{
 	"usercache.json": true, "version_history.json": true, "session.lock": true,
 	"未解析模组清单.txt": true, "导入待决清单.txt": true,
 	// MineDeck 自己的文件：接手的人那边按他的电脑重新生成（见 inst/control.go）
-	"instance.json.bak": true, "instance.json.tmp": true, "run.before-minedeck.bat": true,
+	"instance.json.bak": true, "instance.json.tmp": true, "run.before-minedeck.bat": true, "run.before-minedeck.sh": true,
 	"log4j2_112-116.xml": true, "log4j2_17-111.xml": true, "gameai.json": true, "gameai-state.json": true, ".minedeck": true,
+	"log4j2_112-116_craftbukkit.xml": true, "log4j2_17-111_craftbukkit.xml": true,
 	inst.CreatingMarker: true,
 }
 
@@ -215,6 +254,10 @@ func runExport(ctx context.Context, t *tasks.Task, i *inst.Instance, full bool, 
 	// java.exe 的完整路径不进清单：那是这台电脑上的位置（常带着 Windows 用户名），对接手的人没用，
 	// 导入时按 javaMajor 在对方电脑上重新找或下载。
 	mf.Instance.JavaPath = ""
+	// 核心是不是 MineDeck 装的，按这台算好了写进清单（复核 R1-1）：MineDeck 自己新建的服务器没记过这一项，原样写的话，
+	// 完整模式导入那边会把没记的当成「不是这台 MineDeck 装的」（那条规矩是给老版本导出的包留的）
+	foreign := inst.CoreForeignOf(mf.Instance)
+	mf.Instance.CoreForeign = &foreign
 
 	// ---- 步骤 0：收集清单 ----
 	t.StartStep(0)
@@ -362,12 +405,16 @@ func runExport(ctx context.Context, t *tasks.Task, i *inst.Instance, full bool, 
 				add(filepath.ToSlash(rel), p, st, nil)
 			}
 		}
-		ms, _ := filepath.Glob(filepath.Join(i.Dir, "minecraft_server*.jar"))
-		for _, p := range ms {
+		// 模式只用在服务器文件夹里面：整条路径进了模式，文件夹名里的方括号（「[1.20.1]机械动力」）会被当成通配符，一个也找不到。
+		// 读不了的当作没有（同上面这几个文件）；报错只会是模式写坏了
+		ms, err := fs.Glob(os.DirFS(i.Dir), "minecraft_server*.jar")
+		if err != nil {
+			return "", err
+		}
+		for _, r := range ms {
+			p := filepath.Join(i.Dir, r)
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
-				if r, err := filepath.Rel(i.Dir, p); err == nil {
-					add(r, p, st, nil)
-				}
+				add(r, p, st, nil)
 			}
 		}
 		if err := walk("libraries", nil, nil); err != nil {

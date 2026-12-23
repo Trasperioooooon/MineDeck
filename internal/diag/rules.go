@@ -3,8 +3,12 @@ package diag
 import (
 	"fmt"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+
+	"minedeck/internal/modinfo"
 )
 
 // rules 规则库第一版（设计文档 §5.3 的 13 类），按顺序检查。每条规则都有 testdata 里的正例和反例。
@@ -15,13 +19,67 @@ var rules = []func(*ruleCtx) *Finding{
 	ruleDuplicate,      // 4 重复模组
 	ruleIncompatible,   // 5 模组之间声明不兼容
 	ruleMixin,          // 6 Mixin 冲突
-	ruleJava,           // 7 Java 版本不对 / JVM 参数不被支持
+	ruleJavaBroken,     // 7a Java 无法启动（缺 jvm.dll / java.dll / 运行时损坏）
+	ruleJava,           // 7b Java 版本不对 / JVM 参数不被支持
+	ruleCoreBroken,     // 7c 核心文件缺失或已损坏（B5-34）
 	rulePort,           // 8 端口被占
 	ruleMemory,         // 9 内存不够
 	ruleWatchdog,       // 10 卡死被看门狗关掉
 	ruleEULA,           // 11 没同意 EULA
 	ruleClientMismatch, // 12 好友进不来（模组对不上）
 	ruleBrokenConfig,   // 13 配置文件被改坏
+}
+
+// ---------- Fabric Loader 的模组要求（规则 1、5、7b 共用） ----------
+
+// Fabric Loader 列出来的每一条没满足的要求。它的报错跟着系统语言走（jar 里的 net/fabricmc/loader/Messages*.properties）：
+// 繁体中文从 0.15.2、简体中文从 0.15.4 起有，到 0.20.1 没改过字；日、韩、西、越几种没收。每种语言一条，取出来的东西一样。
+// 装了的模组写成「模组 '名字' (ID)」，没装的前置只写 ID，Minecraft 和 Java 没有「模组」两个字。
+// 都从行首的「- 」锚住：中文名玩家的聊天认不出是聊天行，聊天里贴的这句不能算。模组名里可以有空格、括号、单引号，版本号里不会有单引号。
+var (
+	// 没装、版本不对（resolution.depends.missing、.mismatch），没装时 have 是空的。要更高的 Java 也是这个句式，dep 是 java。
+	// 末尾的「但没有安装它！」和「建议安装」（recommends，照常开服的警告）共用，所以「需要」不能省。
+	fabricDepRes = []*regexp.Regexp{
+		regexp.MustCompile(`^\s*- Mod '.+?' \((?P<by>[^\s()]+)\) [^']+? requires (?:version )?(?P<want>.+?) of (?P<dep>(?:mod )?'.+?' \([^\s()]+\)|\S+), (?:which is missing|but only the wrong versions? (?:is|are) present: (?P<have>.+?))!`),
+		regexp.MustCompile(`^\s*- 模组 '.+?' \((?P<by>[^\s()]+)\) [^']+? 需要 (?P<dep>(?:模组 )?'.+?' \([^\s()]+\)|\S+) 的 (?P<want>.+?)(?: 版本)?，但(?:没有安装它|已经安装了的版本 (?P<have>.+?) 不对)！`),
+		regexp.MustCompile(`^\s*- 模組 '.+?' \((?P<by>[^\s()]+)\) [^']+? 需要 (?:版本 )?(?P<want>.+?) (?P<dep>(?:模組 )?'.+?' \([^\s()]+\)|\S+)，但(?:該版本缺失|只有錯誤的版本可用：(?P<have>.+?))！`),
+	}
+	// 不兼容（resolution.breaks.invalid），英文从 0.19.3 起把 but … matching 改成了 yet … conflicting。
+	// 「冲突」（conflicts）只是警告，服务器照常开得起来，不收。
+	fabricBreakRes = []*regexp.Regexp{
+		regexp.MustCompile(`^\s*- Mod '.+?' \((?P<by>[^\s()]+)\) [^']+? is incompatible with (?:version )?(?P<want>.+?) of (?P<dep>(?:mod )?'.+?' \([^\s()]+\)|\S+), (?:but|yet)(?: a)? (?:matching|conflicting) versions? (?:is|are) present: (?P<have>.+?)!`),
+		regexp.MustCompile(`^\s*- 模组 '.+?' \((?P<by>[^\s()]+)\) [^']+? 与 (?P<dep>(?:模组 )?'.+?' \([^\s()]+\)|\S+) 的 (?P<want>.+?)(?: 版本)? 不兼容，但已经安装了的版本是 (?P<have>.+?)！`),
+		regexp.MustCompile(`^\s*- 模組 '.+?' \((?P<by>[^\s()]+)\) [^']+? 與 (?:版本 )?(?P<want>.+?) (?P<dep>(?:模組 )?'.+?' \([^\s()]+\)|\S+) 不相容，但有匹配的版本可用：(?P<have>.+?)！`),
+	}
+)
+
+// anyVersion 没限定版本时 modReq.want 的写法。
+const anyVersion = "任意版本"
+
+// modReq 一条没满足的要求：模组 by 对 dep 的版本要求 want（缺前置时是要装这些版本，不兼容时是不能装这些版本），
+// 现在装的是 have（没装是 [MISSING]）。
+type modReq struct{ dep, by, want, have string }
+
+// fabricReq 用 res（fabricDepRes 或 fabricBreakRes）认这一行。
+func fabricReq(res []*regexp.Regexp, text string) (modReq, bool) {
+	for _, re := range res {
+		g := re.FindStringSubmatch(text)
+		if g == nil {
+			continue
+		}
+		m := modReq{by: g[re.SubexpIndex("by")], dep: g[re.SubexpIndex("dep")], want: g[re.SubexpIndex("want")], have: g[re.SubexpIndex("have")]}
+		if i := strings.LastIndex(m.dep, " ("); i >= 0 { // 「模组 'Axiom' (axiom)」只留 axiom
+			m.dep = strings.TrimSuffix(m.dep[i+2:], ")")
+		}
+		if m.want == "any version" || m.want == "所有版本" {
+			m.want = anyVersion
+		}
+		if m.have == "" {
+			m.have = "[MISSING]"
+		}
+		return m, true
+	}
+	return modReq{}, false
 }
 
 // ---------- 1 缺少前置模组 ----------
@@ -35,17 +93,13 @@ var (
 	// 版本范围空着时只有「Mod continuity requires fabric_api 」
 	neoReqRe = regexp.MustCompile(`Mod (\S+) requires (\S+)(?: (.+?))?\s*$`)
 	neoCurRe = regexp.MustCompile(`Currently, (\S+) is (not installed|\S+)`)
-	// Fabric：「Mod 'Create' (create) 0.5.1 requires version 0.6 or later of 'Flywheel' (flywheel), which is missing!」
-	// 两种写法：「of fabric-api, which is missing」和「of mod 'Flywheel' (flywheel), which is missing」
-	fabricReqRe = regexp.MustCompile(`Mod '(.+?)' \((\S+)\) \S+ requires (?:version (.+?)|any version) of (?:mod '.+?' \((\S+)\)|(\S+)), which is missing`)
 )
 
 func ruleMissingDeps(c *ruleCtx) *Finding {
-	type miss struct{ dep, by, want, have string }
-	var ms []miss
+	var ms []modReq
 	var hit []int
 	seen := map[string]bool{}
-	add := func(m miss, i int) {
+	add := func(m modReq, i int) {
 		if k := m.by + "→" + m.dep; !seen[k] {
 			seen[k] = true
 			ms = append(ms, m)
@@ -68,16 +122,14 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 		}
 		if m := depLineRe.FindStringSubmatch(l.text); m != nil {
 			if block != "incomp" {
-				add(miss{dep: m[1], by: m[2], want: m[3], have: m[4]}, i)
+				add(modReq{dep: m[1], by: m[2], want: m[3], have: m[4]}, i)
 			}
 			continue
 		}
-		if m := fabricReqRe.FindStringSubmatch(l.text); m != nil {
-			want := m[3]
-			if want == "" {
-				want = "任意版本"
+		if m, ok := fabricReq(fabricDepRes, l.text); ok {
+			if m.dep != "java" { // Java 版本不对不是缺模组，归规则 7b
+				add(m, i)
 			}
-			add(miss{dep: m[4] + m[5], by: m[2], want: want, have: "[MISSING]"}, i)
 			continue
 		}
 		if m := neoReqRe.FindStringSubmatch(l.text); m != nil && !strings.Contains(l.text, "is incompatible") {
@@ -91,7 +143,7 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 				if have == "not installed" {
 					have = "[MISSING]"
 				}
-				add(miss{dep: m[2], by: m[1], want: strings.TrimSpace(m[3]), have: have}, i)
+				add(modReq{dep: m[2], by: m[1], want: strings.TrimSpace(m[3]), have: have}, i)
 			}
 			continue
 		}
@@ -103,19 +155,31 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 		return nil
 	}
 	f := &Finding{Rule: "missing-deps", Title: "缺少前置模组", Evidence: c.evidence(hit)}
-	var names []string
+	var names, hosts []string      // 要的是哪些；其中不是模组、是服务器本身的（minecraft、加载器）
+	missing, wrong := false, false // 有没有：没装的模组、装了但版本不对的模组
 	for _, m := range ms {
 		names = append(names, m.dep)
-		f.Mods = append(f.Mods, m.dep, m.by)
+		absent := m.have == "[MISSING]" || m.have == ""
+		switch {
+		case modinfo.HostID(m.dep):
+			hosts = append(hosts, m.dep)
+		case absent:
+			missing = true
+			f.Mods = append(f.Mods, m.dep)
+		default:
+			wrong = true
+			f.Mods = append(f.Mods, m.dep)
+		}
+		f.Mods = append(f.Mods, m.by)
 		if file := c.modFile(m.by); file != "" {
 			f.Files = append(f.Files, file)
 		}
 		want := m.want
 		if want == "" {
-			want = "任意版本"
+			want = anyVersion
 		}
 		switch {
-		case m.have == "[MISSING]" || m.have == "":
+		case absent:
 			f.Details = append(f.Details, fmt.Sprintf("%s 需要 %s（版本 %s），但没有装", m.by, m.dep, want))
 		case m.want == "": // 装了却说不满足：模组没写清要哪一版（多见于 Connector 转过来的 Fabric 模组）
 			f.Details = append(f.Details, fmt.Sprintf("%s 需要 %s，装的是 %s，加载器认为版本不对（这个模组没写清要哪一版，一般是要更新的 %s）", m.by, m.dep, m.have, m.dep))
@@ -123,14 +187,47 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 			f.Details = append(f.Details, fmt.Sprintf("%s 需要 %s（版本 %s），装的是 %s，版本不对", m.by, m.dep, m.want, m.have))
 		}
 	}
+	names, hosts = uniq(names), uniq(hosts)
 	f.Mods, f.Files = uniq(f.Mods), uniq(f.Files)
-	f.Summary = fmt.Sprintf("少装了前置模组，或者前置的版本不对：%s", strings.Join(uniq(names), "、"))
-	f.Fixes = []string{
-		"按模组 ID 去 Modrinth 搜这个前置（选和服务器一样的加载器和 MC 版本），装进 mods 文件夹",
-		"版本不对的，换成满足版本范围的那一版",
-		"好友的客户端也要装同样的前置",
+	f.Summary = "少装了前置模组，或者前置的版本不对：" + strings.Join(names, "、")
+	if !missing && !wrong {
+		f.Summary = "有模组要求的版本和这台服务器的不符：" + strings.Join(names, "、")
+	}
+	if missing {
+		// 模组 ID 和 Modrinth 上的名字常常不一样（fabric_api / Fabric API），拿到 Modrinth 网站上原样搜多半搜不到；
+		// 程序里的搜索认模组 ID，搜不到也会说明原因（modcart 的 lookup.go）。所以指去程序里搜
+		fix := "在这台服务器的「模组」标签切到「添加」，按模组 ID 搜索该前置，加入待装清单后安装；搜不到时那里会说明原因"
+		if wrong || len(hosts) > 0 { // 装着的搜出来是「已安装」，minecraft 和加载器搜不到
+			fix = "没有装的前置：" + fix
+		}
+		f.Fixes = append(f.Fixes, fix)
+	}
+	if wrong {
+		f.Fixes = append(f.Fixes, "装了但版本不对的前置，换成满足版本范围的那一版")
+	}
+	if missing || wrong {
+		f.Fixes = append(f.Fixes, "好友的客户端也要装同样的前置")
+	}
+	for _, id := range hosts {
+		f.Fixes = append(f.Fixes, c.hostFix(id))
 	}
 	return f
+}
+
+// hostFix 模组要求的不是另一个模组、是服务器本身的版本（见 modinfo.HostID）时怎么修。
+func (c *ruleCtx) hostFix(id string) string {
+	switch {
+	case id == "minecraft": // 模组不是给这个 Minecraft 版本用的
+		return "版本不对的是 minecraft 时，要换的是提出要求的那个模组：换成适合这台服务器 Minecraft 版本的那一版"
+	case id == "java":
+		return c.followJava()
+	case id == c.in.Core, id == "fabricloader" && c.in.Core == "fabric": // 这几种核心的「构建」就是加载器的版本；Banner 的不是
+		if c.in.Temp {
+			return fmt.Sprintf("版本不对的是 %s 时，是整合包的加载器版本不满足要求：更新整合包的加载器，或者将提出要求的模组换成支持当前加载器版本的那一版，然后重新选择整合包转换；服务端不需要该模组时，也可以返回上一步将其禁用，再重新验证", id)
+		}
+		return fmt.Sprintf("版本不对的是 %s 时，要换的是加载器的版本：在「设置 → 启动与内存」的「构建」中换成满足要求的那一版，或者将提出要求的模组换成支持当前加载器版本的那一版", id)
+	}
+	return fmt.Sprintf("要求 %s 的模组，换成适合这台服务器的加载器和版本的那一版", id)
 }
 
 // ---------- 2 客户端模组放进了服务端 ----------
@@ -144,32 +241,125 @@ var (
 	coreJarRe   = regexp.MustCompile(`(?i)^(forge|neoforge|fmlloader|fmlcore|javafmllanguage|lowcodelanguage|mclanguage|server|minecraft|loader|securejarhandler|bootstraplauncher|modlauncher|mixin|sponge-mixin)[-.]`)
 )
 
-// mixinMissRe mixin 找不到目标类、跳过了这个 mixin：「@Mixin target <类> was not found <配置>.json:<mixin>」。
-var mixinMissRe = regexp.MustCompile(`@Mixin target (\S+) was not found (\S+\.json):`)
+// 「不影响启动」的 invalid dist（作者 12-05 定的，搬自整合包转服务端包的开服验证，原来只放过 PlayerEngine 一个模组）：
+// 双端的模组和库在专用服务器上常会去碰客户端的类，碰不到就跳过、服务器照常启动。认两种跳过：
+//   - mixin 找不到目标类、跳过了这个 mixin：WARN 级的「@Mixin target <类> was not found <配置>.json:<mixin>」；
+//   - 事件总线找不到父类、跳过了这个类：「Could not find parent <父类> for class <类>」（随后那行 ClassNotFoundException 也算）。
+//
+// 一行「Attempted to load class <类> for invalid dist」，后面 benignWindow 行以内就说了跳过同一个类的，才算不影响启动
+// （mixin 的「Error loading class」那行自己也带着这句原文，同样看它后面）。只认紧跟着的：同一个类在日志里
+// 先被某个库的 mixin 探过、跳过了，后来又被一个真装错的客户端模组加载、崩掉，是常有的（2026-12-05 真机开服验证
+// 香草纪元时就是这样：Forgified Fabric 的界面 API 先跳过了 Screen，随后 searchonmcmod 加载 Screen 崩了），
+// 后面那次跟的是堆栈，照常报。只有「Error loading class」、后面没说跳过的也照常报。
+//
+// 2026-12-06 复审整改收紧了三处：mixin 的说法只认 WARN 级（Mixin 开了 mixin.debug.targets 时找不到目标类打的是 ERROR，
+// 随后抛 InvalidMixinException，配置是 required 的就崩服；没开时是 WARN、跳过——见 Mixin 的 MixinInfo.handleTargetError）；
+// 说了跳过、后面紧跟着同一个 mixin（或配置、目标类）的 InvalidMixinException、MixinPrepareError 的不算；往后找时遇到
+// 新的一行 invalid dist（别的模组又去碰了，不是 mixin 那行「Error loading class」的回显）就停，不借别人的「跳过」。
+var (
+	mixinSkipRe  = regexp.MustCompile(`@Mixin target (\S+) was not found(?: (\S+))?`)
+	mixinFatalRe = regexp.MustCompile(`InvalidMixinException|MixinPrepareError`)
+	loadEchoRe   = regexp.MustCompile(`Error loading class: (\S+)`)
+	eventSkipRe  = regexp.MustCompile(`Could not find parent (\S+) for class (\S+)`)
+	classNotFdRe = regexp.MustCompile(`^java\.lang\.ClassNotFoundException:\s*(\S+)`)
+)
 
-// harmlessMixinTarget 唯一的例外：PlayerEngine（AI 伙伴的「身体」）的 mixin playerengine.mixins.json 里有一个只给客户端用的
-// （ClientBlockBreakMixin，目标是 net.minecraft.client.multiplayer.MultiPlayerGameMode），在专用服务器上加载器会先打一行
-// 「Attempted to load class … for invalid dist DEDICATED_SERVER」的 ERROR、mixin 再打一行带同样原文的 WARN，
-// 随后说明目标没找到、跳过了，服务器照常启动（companion/README.md「已知问题」，NeoForge 21.1.265、Forge 47.4.28 实测）。
-// 只放过这种组合：类在 net/minecraft/client/ 下，而且紧跟着 5 行以内就是 playerengine.mixins.json 对同一个类的「was not found」。
-// 别的模组、别的写法（比如带堆栈的加载失败）照常算客户端模组放进了服务端。
-func harmlessMixinTarget(c *ruleCtx, i int, cls string) bool {
-	if !strings.HasPrefix(cls, "net/minecraft/client/") {
-		return false
+// benignWindow 跳过的说法离 invalid dist 那一行最多几行。
+const benignWindow = 5
+
+// slashed 类名统一成斜杠写法（日志里两种都有）。
+func slashed(cls string) string { return strings.ReplaceAll(cls, ".", "/") }
+
+// benignDist 「不影响启动」的行（下标）：invalid dist 行后面 benignWindow 行以内，mixin 说跳过了同一个类，
+// 或者事件总线说找不到这个父类（这种情况紧随其后那行同一个类的 ClassNotFoundException 也算）。细则见上面的说明。
+// skip 为真的行（聊天、MineDeck 自己的行）不看。
+func benignDist(ls []line) map[int]bool {
+	benign := map[int]bool{}
+	// near 往后看 benignWindow 行（不看 skip 的行），fn 返回 true 就停
+	near := func(from int, fn func(j int) bool) {
+		for j := from + 1; j < len(ls) && j <= from+benignWindow; j++ {
+			if !ls[j].skip && fn(j) {
+				return
+			}
+		}
 	}
-	dotted := strings.ReplaceAll(cls, "/", ".")
-	for j := i + 1; j < len(c.ls) && j <= i+5; j++ {
-		if m := mixinMissRe.FindStringSubmatch(c.ls[j].text); m != nil && m[1] == dotted && m[2] == "playerengine.mixins.json" {
-			return true
+	for i, l := range ls {
+		if l.skip {
+			continue
+		}
+		m := distRe.FindStringSubmatch(l.text)
+		if m == nil {
+			continue
+		}
+		cls := slashed(m[1])
+		near(i, func(j int) bool {
+			t := ls[j].text
+			if distRe.MatchString(t) {
+				// 又一行 invalid dist：mixin 那行「Error loading class」是这个类的回显，接着往后看；别的都是新的一次，停
+				e := loadEchoRe.FindStringSubmatch(t)
+				return e == nil || slashed(e[1]) != cls
+			}
+			if s := mixinSkipRe.FindStringSubmatch(t); s != nil && slashed(s[1]) == cls {
+				benign[i] = LineLevel(t) == "warn" && !mixinFailsAfter(ls, j, s)
+				return true
+			}
+			if s := eventSkipRe.FindStringSubmatch(t); s != nil && slashed(s[1]) == cls {
+				benign[i] = true
+				near(j, func(k int) bool {
+					if c := classNotFdRe.FindStringSubmatch(strings.TrimSpace(ls[k].text)); c != nil && slashed(c[1]) == cls {
+						benign[k] = true
+						return true
+					}
+					return false
+				})
+				return true
+			}
+			return false
+		})
+	}
+	return benign
+}
+
+// mixinFailsAfter 第 at 行 mixin 说跳过了（s 是 mixinSkipRe 的匹配：目标类、「配置.json:mixin」），后面 benignWindow 行以内
+// 有没有说到同一个 mixin（或同一个配置、同一个目标类）的 InvalidMixinException、MixinPrepareError：有就不是真的跳过了。
+func mixinFailsAfter(ls []line, at int, s []string) bool {
+	keys := []string{s[1], slashed(s[1])}
+	if ref := s[2]; ref != "" {
+		cfg, _, _ := strings.Cut(ref, ":")
+		keys = append(keys, ref, cfg)
+	}
+	for j := at + 1; j < len(ls) && j <= at+benignWindow; j++ {
+		if ls[j].skip || !mixinFatalRe.MatchString(ls[j].text) {
+			continue
+		}
+		for _, k := range keys {
+			if k != "" && strings.Contains(ls[j].text, k) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
+// BenignDistLines 日志里「不影响启动」的那几行（规则见 benignDist），按原来的先后，给开服验证的结果单独列出来。
+// 聊天和 MineDeck 自己的行同 Analyze 一样不看。
+func BenignDistLines(lines []string) []string {
+	ls := parseLines(lines)
+	benign := benignDist(ls)
+	out := make([]string, 0, len(benign))
+	for i, l := range ls {
+		if benign[i] {
+			out = append(out, strings.TrimSpace(l.text))
+		}
+	}
+	return out
+}
+
 func ruleClientOnly(c *ruleCtx) *Finding {
+	benign := benignDist(c.ls)
 	var idx []int
 	for _, i := range c.find(distRe) {
-		if !harmlessMixinTarget(c, i, distRe.FindStringSubmatch(c.ls[i].text)[1]) {
+		if !benign[i] {
 			idx = append(idx, i)
 		}
 	}
@@ -236,6 +426,9 @@ var (
 )
 
 func ruleWrongLoader(c *ruleCtx) *Finding {
+	if c.in.Core == "other" { // 「其他（按原样启动）」的混合端不按核心加载器判错（B3-16）
+		return nil
+	}
 	idx := c.find(wrongLoaderRe)
 	var files, details []string
 	for _, i := range idx {
@@ -333,7 +526,7 @@ func ruleDuplicate(c *ruleCtx) *Finding {
 		Fixes:   []string{"每个模组只留版本新的那一份，旧的禁用（改名成 .jar.disabled）或删掉"}}
 }
 
-// ---------- 5 模组之间声明不兼容（NeoForge） ----------
+// ---------- 5 模组之间声明不兼容 ----------
 
 var (
 	incompHeadRe = regexp.MustCompile(`Incompatibilities between mods|Found incompatible mods`)
@@ -342,7 +535,18 @@ var (
 
 func ruleIncompatible(c *ruleCtx) *Finding {
 	var idx []int
-	var mods, details []string
+	var ms []modReq
+	at := map[string]int{} // 谁声明的→和谁：在 ms 里的下标
+	add := func(i int, m modReq) {
+		idx = append(idx, i)
+		k := m.by + "→" + m.dep
+		if j, ok := at[k]; !ok {
+			at[k] = len(ms)
+			ms = append(ms, m)
+		} else if ms[j].have == "" { // NeoForge 把同一对用两种格式各报一遍，只有一种写了装的是哪一版：留写了的
+			ms[j] = m
+		}
+	}
 	inBlock := false
 	for i, l := range c.ls {
 		if l.skip {
@@ -357,28 +561,71 @@ func ruleIncompatible(c *ruleCtx) *Finding {
 			inBlock = false
 			continue
 		}
+		if m, ok := fabricReq(fabricBreakRes, l.text); ok {
+			add(i, m)
+			continue
+		}
 		if m := incompNeoRe.FindStringSubmatch(l.text); m != nil {
-			idx = append(idx, i)
-			mods = append(mods, m[1], m[2])
-			details = append(details, fmt.Sprintf("%s 声明和 %s 不兼容", m[1], m[2]))
+			add(i, modReq{by: m[1], dep: m[2], want: anyVersion})
 			continue
 		}
 		if m := depLineRe.FindStringSubmatch(l.text); m != nil && inBlock {
-			idx = append(idx, i)
-			mods = append(mods, m[2], m[1])
-			details = append(details, fmt.Sprintf("%s 声明和 %s（%s）不兼容", m[2], m[1], m[4]))
+			add(i, modReq{by: m[2], dep: m[1], want: anyVersion, have: m[4]})
 			continue
 		}
 		if !strings.HasPrefix(l.text, "\t") && !strings.HasPrefix(l.text, " ") {
 			inBlock = false
 		}
 	}
-	if len(details) == 0 {
+	if len(ms) == 0 {
 		return nil
 	}
-	f := &Finding{Rule: "incompatible-mods", Title: "模组之间声明不兼容", Mods: uniq(mods), Details: uniq(details), Evidence: c.evidence(idx),
-		Summary: "有模组声明了不能和另一个模组一起装：" + strings.Join(uniq(details), "；"),
-		Fixes:   []string{"两个里面留一个：想留哪个由你决定，另一个禁用（改名成 .jar.disabled）"}}
+	var mods, hosts, details []string // hosts：和服务器本身（minecraft、加载器）不兼容的，没有「两个里面留一个」
+	pair, ranged := false, false      // 有没有：两个模组之间的、其中写明了版本范围的
+	for _, m := range ms {
+		switch {
+		case m.have == "":
+			details = append(details, fmt.Sprintf("%s 声明和 %s 不兼容", m.by, m.dep))
+		case m.want == anyVersion:
+			details = append(details, fmt.Sprintf("%s 声明和 %s（%s）不兼容", m.by, m.dep, m.have))
+		default:
+			details = append(details, fmt.Sprintf("%s 声明和 %s（版本 %s）不兼容，装的是 %s", m.by, m.dep, m.want, m.have))
+		}
+		mods = append(mods, m.by)
+		if modinfo.HostID(m.dep) {
+			hosts = append(hosts, m.dep)
+			continue
+		}
+		mods = append(mods, m.dep)
+		pair, ranged = true, ranged || m.want != anyVersion
+	}
+	host := strings.Join(uniq(hosts), "、")
+	what := "不能和另一个模组一起装"
+	switch {
+	case !pair:
+		what = fmt.Sprintf("不支持现在的 %s 版本", host)
+	case host != "":
+		what += fmt.Sprintf("，或者不支持现在的 %s 版本", host)
+	}
+	list := strings.Join(details, "；")
+	if len(details) > 3 { // 横幅上只有一行，逐项的在 Details 里
+		list = fmt.Sprintf("%s 等 %d 处", strings.Join(details[:3], "；"), len(details))
+	}
+	f := &Finding{Rule: "incompatible-mods", Title: "模组之间声明不兼容", Mods: uniq(mods), Details: details, Evidence: c.evidence(idx),
+		Summary: fmt.Sprintf("有模组声明了%s：%s", what, list)}
+	if pair {
+		keep := "两个里面留一个：想留哪个由你决定，另一个禁用（改名成 .jar.disabled）"
+		if host != "" {
+			keep = "两个模组不兼容的，" + keep
+		}
+		f.Fixes = append(f.Fixes, keep)
+		if ranged {
+			f.Fixes = append(f.Fixes, "写明了版本范围的，也可以两个都留：把对方换成不在这个范围里的一版")
+		}
+	}
+	if host != "" {
+		f.Fixes = append(f.Fixes, fmt.Sprintf("和 %s 不兼容的，是提出来的那个模组不支持现在的版本：把它换成适合的那一版", host))
+	}
 	for _, m := range f.Mods {
 		f.Files = append(f.Files, c.modFile(m))
 	}
@@ -434,7 +681,303 @@ func ruleMixin(c *ruleCtx) *Finding {
 	return f
 }
 
-// ---------- 7 Java 版本不对 / JVM 参数不被支持 ----------
+// ---------- 7a Java 无法启动（缺 jvm.dll / java.dll / 运行时损坏；Linux 上是 libjvm.so / libjava.so） ----------
+
+// hostOS 结论里按系统换说法的地方看它（Linux 上没有杀毒软件删文件这回事）；测试里改它，在 Windows 上也能查 Linux 的说法。
+var hostOS = runtime.GOOS
+
+var (
+	javaMissingJVMRe = regexp.MustCompile("(?i)Error:\\s*missing\\s+`[^']+'\\s+JVM\\s+at\\s+`([^']+)'")
+	// 缺的是 Java 自己的库：Windows 上报「could not find java.dll」这类（所有系统都认这一条，Windows 上只认它，一个字不改）。只取文件名。
+	javaMissingDLLRe = regexp.MustCompile(`(?i)Error:\s*(?:could not find|Failed to load|loading:).*?(jvm\.dll|java\.dll|jvm\.cfg)`)
+	// Linux 另外认：启动器报「Error: failed …/libjvm.so, because …」（前面常有一行「Error: dl failure on line N」），
+	// 动态链接器报「error while loading shared libraries: libjvm.so: …」（同 java/check.go 的 missingFileRe 认的那几种）。
+	// 只认 Linux 上的库名：「failed」「dl failure」这两种开头很宽，不能拿去认别的文件。见 javaMissingLibRes。
+	javaMissingSoRe    = regexp.MustCompile(`(?i)(?:Error:\s*(?:could not find|Failed to load|loading:|failed\s|dl failure).*?|error while loading shared libraries:\s*)(libjvm\.so|libjava\.so)`)
+	javaMissingCfgRe   = regexp.MustCompile("(?i)Error:\\s*could not open\\s+`([^']*jvm\\.cfg)'")
+	javaVMInitRe       = regexp.MustCompile(`Error occurred during initialization of VM`)
+	javaVMCorruptRe    = regexp.MustCompile(`(?i)Unable to load native library|Failed setting boot class path|java/lang/NoClassDefFoundError:\s*java/lang/Object|jimage|lib[\\/]modules`)
+	javaPortablePathRe = regexp.MustCompile(`(?i)runtimes[\\/]java-(\d+)`)
+)
+
+// javaMissingLibRes 「缺 Java 自己的库」按系统认哪几种写法：Windows（和别的系统）只认原来那一条；Linux 先认它，再认 Linux 的库名。
+// 调用时按 hostOS 取（测试里改 hostOS，同一条日志在两边各查一遍）。
+func javaMissingLibRes(goos string) []*regexp.Regexp {
+	if goos == "linux" {
+		return []*regexp.Regexp{javaMissingDLLRe, javaMissingSoRe}
+	}
+	return []*regexp.Regexp{javaMissingDLLRe}
+}
+
+func ruleJavaBroken(c *ruleCtx) *Finding {
+	var hit []int
+	missingPart := ""
+	portableFromLog := 0
+
+	if idx := c.find(javaMissingJVMRe); len(idx) > 0 {
+		hit = append(hit, idx...)
+		if m := javaMissingJVMRe.FindStringSubmatch(c.ls[idx[0]].text); m != nil {
+			missingPart = extractDiagRelPath(m[1])
+			if pm := javaPortablePathRe.FindStringSubmatch(m[1]); pm != nil {
+				portableFromLog, _ = strconv.Atoi(pm[1])
+			}
+		}
+		// 紧随其后的提示行（Please install or use the JRE or JDK...）一并收入证据
+		if idx[0]+1 < len(c.ls) && !c.ls[idx[0]+1].skip && strings.Contains(c.ls[idx[0]+1].text, "JRE or JDK") {
+			hit = append(hit, idx[0]+1)
+		}
+	}
+	if len(hit) == 0 {
+		for _, re := range javaMissingLibRes(hostOS) {
+			if idx := c.find(re); len(idx) > 0 {
+				hit = append(hit, idx...)
+				if m := re.FindStringSubmatch(c.ls[idx[0]].text); m != nil {
+					missingPart = m[1]
+				}
+				break
+			}
+		}
+	}
+	if len(hit) == 0 {
+		if idx := c.find(javaMissingCfgRe); len(idx) > 0 {
+			hit = append(hit, idx...)
+			if m := javaMissingCfgRe.FindStringSubmatch(c.ls[idx[0]].text); m != nil {
+				missingPart = extractDiagRelPath(m[1])
+				if pm := javaPortablePathRe.FindStringSubmatch(m[1]); pm != nil {
+					portableFromLog, _ = strconv.Atoi(pm[1])
+				}
+			}
+		}
+	}
+	if len(hit) == 0 {
+		for _, i := range c.find(javaVMInitRe) {
+			for j := i + 1; j <= i+2 && j < len(c.ls); j++ {
+				if !c.ls[j].skip && javaVMCorruptRe.MatchString(c.ls[j].text) {
+					hit = append(hit, i, j)
+					break
+				}
+			}
+			if len(hit) > 0 {
+				break
+			}
+		}
+	}
+	if len(hit) == 0 {
+		return nil
+	}
+
+	// 启动行里如果有 runtimes/java-N 也能识别出便携大版本（即使 c.in.JavaMajor 未传）
+	if portableFromLog == 0 {
+		for _, raw := range c.in.Lines {
+			if pm := javaPortablePathRe.FindStringSubmatch(raw); pm != nil {
+				portableFromLog, _ = strconv.Atoi(pm[1])
+				break
+			}
+		}
+	}
+
+	major := c.in.JavaMajor
+	if major <= 0 {
+		major = portableFromLog
+	}
+	portable := false
+	if c.in.JavaPath != "" {
+		if pm := javaPortablePathRe.FindStringSubmatch(c.in.JavaPath); pm != nil {
+			portable = true
+			if major <= 0 {
+				major, _ = strconv.Atoi(pm[1])
+			}
+		}
+	} else if portableFromLog > 0 || major > 0 {
+		portable = true
+	}
+
+	f := &Finding{
+		Rule:     "java-broken",
+		Title:    "Java 无法启动",
+		Evidence: c.evidence(hit),
+	}
+	if portable && major > 0 {
+		f.JavaBroken = &JavaBroken{Major: major}
+		why := "文件可能已被杀毒软件删除或磁盘异常"
+		if hostOS == "linux" {
+			why = "文件可能被误删或磁盘异常"
+		}
+		if missingPart != "" {
+			f.Summary = fmt.Sprintf("MineDeck 下载的 Java %d 缺少 %s，%s", major, missingPart, why)
+		} else {
+			f.Summary = fmt.Sprintf("MineDeck 下载的 Java %d 无法启动，%s", major, why)
+		}
+		f.Fixes = []string{
+			fmt.Sprintf("重新下载 Java %d：先下载至临时位置，检查通过后再替换，服务器设置无需修改", major),
+			"或在「设置 → 启动与内存」中更换其他 Java",
+		}
+	} else {
+		if missingPart != "" && hostOS == "linux" {
+			f.Summary = fmt.Sprintf("这台服务器配置的本机 Java 缺少 %s，文件可能被误删或已损坏", missingPart)
+		} else if missingPart != "" {
+			f.Summary = fmt.Sprintf("这台服务器配置的本机 Java 缺少 %s，文件可能已被杀毒软件删除或损坏", missingPart)
+		} else {
+			f.Summary = "这台服务器配置的本机 Java 无法启动，运行时文件可能已损坏或被删除"
+		}
+		f.Fixes = []string{
+			"在「设置 → 启动与内存」中更换其他 Java（可选用或自动下载 MineDeck 的 Java 运行时）",
+		}
+	}
+	return f
+}
+
+// ---------- 7c 核心文件缺失或已损坏（B5-34） ----------
+
+var (
+	// 只认 Java 启动器自己报的、只会是核心本身出了问题的几句（这几句是启动器里写死的英文，不随系统语言变）：
+	// -jar 的文件找不到、打不开，@ 参数文件打不开（Forge / NeoForge 1.17 起固定是 win_args.txt，Mac 上是 unix_args.txt）。
+	// 「找不到或无法加载主类」一般不算：自定义 JVM 参数漏了短横线时 Java 也这么报；模组里的类找不到也不算，多半是模组的问题
+	// （找不到的是核心自己的启动类时算，见 missingMainClass）。Forge 1.13–1.16.5 自己报的缺文件另见 forgeNeedInstallerRe、fmlMissingCoreRe。
+	// 打不开的 @ 文件只认这两个名字：Java 自己的 jvm.cfg 也是这句，归 7a；自己在 JVM 参数里写的 @ 别的文件也不算。
+	coreArgsFileRe   = regexp.MustCompile("(?i)^\\s*Error:\\s*could not open\\s+`((?:[^']*[\\\\/])?(?:win|unix)_args\\.txt)'")
+	coreJarAccessRe  = regexp.MustCompile(`(?i)^\s*Error:\s*Unable to access jarfile\s+(.+?)\s*$`)
+	coreJarCorruptRe = regexp.MustCompile(`(?i)^\s*Error:\s*Invalid or corrupt jarfile\s+(.+?)\s*$`)
+	// 「原因: / Caused by: java.lang.ClassNotFoundException: 类名」：前面那半句随系统语言变，类名那一截不变
+	cnfeTailRe = regexp.MustCompile(`java\.lang\.ClassNotFoundException:\s*([\w.$]+)\s*$`)
+	// 老 Forge（1.7.10–1.12.2）启动 jar 的主类是 FML 的 ServerLaunchWrapper，它自己去找 launchwrapper，找不到时先打这两句
+	// （英文写死在 jar 里，Forge 1.7.10 的 jar 里核对过），第二句不换行就接着打异常，同一行末尾就是 ClassNotFoundException: 类名
+	forgeMissingLibsRe = regexp.MustCompile(`We appear to be missing one or more essential library files|before FML and Forge will run successfully`)
+	// Forge 1.13–1.16.5 启动 jar 的主类是 ServerMain，它先找 modlauncher、forgespi，找不到时只打这一句就退出（没有 ClassNotFoundException）。
+	// 英文写死在 jar 里；12-06 在 Forge 1.16.5-36.2.34 上核对过 jar 里的字、真机删掉 modlauncher 看到的就是它。1.13–1.15 没核对。
+	forgeNeedInstallerRe = regexp.MustCompile(`^\s*FATAL ERROR, You need to run the installer\. The libraries required to launch a server are missing`)
+	// 同一代 Forge 的 FML 开服前核对自己的核心文件：安装器解出来的 universal jar（前一句）、处理器生成的 srg jar 和打过补丁的服务端 jar
+	// （后一句），不在时打一行 FATAL 再抛异常。12-06 在 Forge 1.16.5-36.2.34 上真机分别删掉这几个文件看到的；1.13–1.15 没核对。
+	// 这句得是日志正文的开头：行首，或者行首一串方括号（时间、线程/级别、logger，几段都行）加「: 」之后。聊天里贴的这句前面
+	// 是玩家名，离线模式下中文名、带连字符的名字认不出是聊天行（mclog 的 chatRe 只认正版名的写法），连日志头整行贴进来也一样，
+	// 不从行首锚住就会被当成核心损坏（2026-12-06 Carbon 复核 N3-1、N6-1）。
+	fmlMissingCoreRe = regexp.MustCompile(`^\s*(?:(?:\[[^\]]*\]\s*)+:\s+)?Failed to find (?:forge version \S+ for MC \S+|Minecraft resource version \S+) at (.+?)\s*$`)
+)
+
+// coreMainClasses 各核心自己的启动类：Forge 1.17 起和 NeoForge 的 @ 参数文件里写的 BootstrapLauncher（NeoForge 21.1 装出来的也是它）、
+// Forge 新版的 ForgeBootstrap、老 Forge 的 launchwrapper（只属于老 Forge）。NeoForge 新版的启动类没核实，没列；
+// Forge 1.13–1.16.5 的启动器缺库时不报找不到类（见 forgeNeedInstallerRe），不在这里列。
+var coreMainClasses = map[string][]string{
+	"forge":    {"cpw.mods.bootstraplauncher.BootstrapLauncher", "net.minecraftforge.bootstrap.ForgeBootstrap", "net.minecraft.launchwrapper.Launch"},
+	"neoforge": {"cpw.mods.bootstraplauncher.BootstrapLauncher"},
+}
+
+func ruleCoreBroken(c *ruleCtx) *Finding {
+	at, summary := -1, ""
+	for _, re := range []*regexp.Regexp{coreArgsFileRe, coreJarAccessRe, coreJarCorruptRe} {
+		if idx := c.find(re); len(idx) > 0 {
+			at = idx[0]
+			file := strings.TrimSpace(re.FindStringSubmatch(c.ls[at].text)[1])
+			summary = fmt.Sprintf("找不到启动文件 %s，核心可能没有装完整，或文件已被删除", file)
+			if re == coreJarCorruptRe {
+				summary = fmt.Sprintf("启动文件 %s 已损坏，无法打开", file)
+			}
+			break
+		}
+	}
+	if at < 0 {
+		var cls string
+		if at, cls = c.missingMainClass(); at >= 0 {
+			summary = fmt.Sprintf("找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏", cls)
+		}
+	}
+	if at < 0 {
+		at, summary = c.forgeMissingFiles()
+	}
+	if at < 0 {
+		return nil
+	}
+	fixes := []string{"重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变"}
+	if hostOS != "linux" { // Linux 上没有杀毒软件删文件这回事，不提排除项
+		fixes = append(fixes, "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装")
+	}
+	return &Finding{
+		Rule:       "core-broken",
+		Title:      "核心文件缺失或已损坏",
+		Summary:    summary,
+		Evidence:   c.evidence([]int{at}),
+		CoreBroken: true,
+		Fixes:      fixes,
+	}
+}
+
+// missingMainClass 找不到的是这台服务器的核心自己的启动类（coreMainClasses）：核心的依赖库缺了或坏了
+// （12-05 真机实测：删掉 bootstraplauncher 的 jar 就是这样）。只认最近一次启动以后、服务端还没打出带时间戳的日志以前的这两种：
+//   - Java 启动器报的：上一行是「找不到或无法加载主类 类名」（随系统语言变，类名不一定在行尾，只看有没有完整地写着同一个类），
+//     这一行是「ClassNotFoundException: 类名」，下一行不是栈帧；
+//   - 老 Forge 的 ServerLaunchWrapper 报的 launchwrapper（见 forgeMissingLibsRe）。
+//
+// 服务端起来以后再找不到这几个类，是模组引用了别的版本的东西（1.12 的老模组放进新版 Forge / NeoForge / Fabric 就报 launchwrapper），
+// 重装核心修不好。返回那一行的下标和类名，没有时下标是 -1。
+func (c *ruleCtx) missingMainClass() (int, string) {
+	classes := coreMainClasses[c.in.Core]
+	if len(classes) == 0 {
+		return -1, ""
+	}
+	logged := false
+	for i, l := range c.ls {
+		switch {
+		case strings.HasPrefix(l.text, StartMark):
+			logged = false
+			continue
+		case l.level != "": // 带时间戳的服务端日志
+			logged = true
+			continue
+		case logged || l.skip:
+			continue
+		}
+		m := cnfeTailRe.FindStringSubmatch(l.text)
+		if m == nil || !contains(classes, m[1]) {
+			continue
+		}
+		prev, next := "", ""
+		if i > 0 {
+			prev = c.ls[i-1].text
+		}
+		if i+1 < len(c.ls) {
+			next = strings.TrimSpace(c.ls[i+1].text)
+		}
+		// 类名后面不能接着类名里的字符：栈帧里的「类名.main(」不算
+		named := regexp.MustCompile(regexp.QuoteMeta(m[1]) + `(?:[^\w.$]|$)`).MatchString(prev)
+		launcher := named && !strings.HasPrefix(next, "at ")
+		oldForge := m[1] == "net.minecraft.launchwrapper.Launch" && (forgeMissingLibsRe.MatchString(l.text) || forgeMissingLibsRe.MatchString(prev))
+		if launcher || oldForge {
+			return i, m[1]
+		}
+	}
+	return -1, ""
+}
+
+// forgeMissingFiles Forge 1.13–1.16.5 自己报的核心文件缺失：启动器 ServerMain 找不到依赖库（forgeNeedInstallerRe），
+// 或者 FML 找不到 universal jar、处理器生成的那几个 jar（fmlMissingCoreRe）。这几句只有 Forge 打，别的核心不认。
+// 返回那一行的下标和结论的说法，没有时下标是 -1。
+func (c *ruleCtx) forgeMissingFiles() (int, string) {
+	if c.in.Core != "forge" {
+		return -1, ""
+	}
+	if idx := c.find(forgeNeedInstallerRe); len(idx) > 0 {
+		return idx[0], "找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除"
+	}
+	if idx := c.find(fmlMissingCoreRe); len(idx) > 0 {
+		file := strings.TrimRight(fmlMissingCoreRe.FindStringSubmatch(c.ls[idx[0]].text)[1], `\/`)
+		file = file[strings.LastIndexAny(file, `\/`)+1:] // 只说文件名：路径是这台电脑上服务器文件夹的绝对路径
+		return idx[0], fmt.Sprintf("找不到核心文件 %s，核心可能没有装完整，或文件已被删除", file)
+	}
+	return -1, ""
+}
+
+func extractDiagRelPath(full string) string {
+	norm := strings.ReplaceAll(full, "/", `\`)
+	low := strings.ToLower(norm)
+	for _, anchor := range []string{`\bin\`, `\lib\`} {
+		if idx := strings.LastIndex(low, anchor); idx >= 0 {
+			return norm[idx+1:]
+		}
+	}
+	return norm
+}
+
+// ---------- 7b Java 版本不对 / JVM 参数不被支持 ----------
 
 var (
 	classVerRe  = regexp.MustCompile(`UnsupportedClassVersionError: (\S+) has been compiled by a more recent version of the Java Runtime \(class file version (\d+)\.\d+\), this version of the Java Runtime only recognizes class file versions up to (\d+)\.\d+`)
@@ -443,7 +986,40 @@ var (
 	featureReq  = regexp.MustCompile(`It requires (.+?) but (.+?) is available`)
 	vmOptRe     = regexp.MustCompile(`Unrecognized VM option '(.+?)'|Unrecognized option: (\S+)`)
 	noJVMRe     = regexp.MustCompile(`Could not create the Java Virtual Machine`)
+	// Fabric Loader 写的「N 及以上」，三种语言（英文、简体、繁体，去掉了开头的「version / 版本」）。
+	// 只认整数：加载器拿来比的当前版本只有大版本（日志里就写 21），要「25.0.1 及以上」的，换成 Java 25 还是不满足
+	javaMinRe = regexp.MustCompile(`^(\d+)(?: or later| 及以上版本| 以上（含）)$`)
 )
+
+// javaDownloads 「设置 → 启动与内存」里能下载的 Java 大版本，从低到高。名单是界面上的（settings-jvm.js 的 JAVA_DOWNLOADABLE），
+// 后端没有；两边对不上时 TestJavaDownloadsMatchUI 会失败。
+var javaDownloads = []int{8, 11, 16, 17, 21, 25}
+
+// followJava 说不出该换成哪一版 Java 时的修法（要求是一段范围、带小版本……）。
+func (c *ruleCtx) followJava() string {
+	if c.in.Temp {
+		return tempJava + "满足要求的 Java"
+	}
+	return "请按要求为此服务器切换 Java（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）"
+}
+
+// tempJava 开服验证时 Java 版本不对的修法，后面接要哪一版。
+const tempJava = "开服验证使用 MineDeck 按 Minecraft 版本选定的 Java，不能在此更换；正式开服时请使用"
+
+// switchJava 要 Java need 或更高时的修法：指到能下载的、满足要求的那一版。
+func (c *ruleCtx) switchJava(need int) string {
+	if c.in.Temp {
+		return fmt.Sprintf("%s Java %d 或更高版本", tempJava, need)
+	}
+	i := slices.IndexFunc(javaDownloads, func(v int) bool { return v >= need })
+	switch {
+	case i < 0:
+		return fmt.Sprintf("请将此服务器切换为 Java %d 或更高版本（MineDeck 的下载列表里没有这样的版本，需自行安装）", need)
+	case javaDownloads[i] > need:
+		return fmt.Sprintf("请将此服务器切换为 Java %d 或更高版本（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java %d）", need, javaDownloads[i])
+	}
+	return fmt.Sprintf("请将此服务器切换为 Java %d（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）", need)
+}
 
 func ruleJava(c *ruleCtx) *Finding {
 	if idx := c.find(classVerRe); len(idx) > 0 {
@@ -452,13 +1028,13 @@ func ruleJava(c *ruleCtx) *Finding {
 		have, _ := strconv.Atoi(m[3])
 		need, have = need-44, have-44 // 类文件版本 52 是 Java 8，61 是 Java 17，65 是 Java 21
 		return &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx),
-			Summary: fmt.Sprintf("%s 要 Java %d 或更新，现在用的是 Java %d", strings.ReplaceAll(m[1], "/", "."), need, have),
-			Fixes:   []string{fmt.Sprintf("给这台服务器换成 Java %d（MineDeck 可以自动下载便携版）", need)}}
+			Summary: fmt.Sprintf("%s 需要 Java %d 或更高版本，当前使用的是 Java %d", strings.ReplaceAll(m[1], "/", "."), need, have),
+			Fixes:   []string{c.switchJava(need)}}
 	}
 	if idx := c.find(urlLoaderRe); len(idx) > 0 {
 		return &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx),
-			Summary: "老版本的 Forge（1.16.5 及更早）只能用 Java 8，现在用的 Java 太新了",
-			Fixes:   []string{"给这台服务器换成 Java 8"}}
+			Summary: "旧版 Forge（1.16.5 及更早）仅支持 Java 8，当前使用的 Java 版本过高",
+			Fixes:   []string{"请将此服务器切换为 Java 8"}}
 	}
 	if idx := c.find(featureRe); len(idx) > 0 {
 		f := &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx)}
@@ -469,16 +1045,19 @@ func ruleJava(c *ruleCtx) *Finding {
 			if i+1 < len(c.ls) {
 				if m := featureReq.FindStringSubmatch(c.ls[i+1].text); m != nil {
 					need = m[1]
-					f.Details = append(f.Details, fmt.Sprintf("要求 %s，现在是 %s", m[1], m[2]))
+					f.Details = append(f.Details, fmt.Sprintf("要求 %s，当前为 %s", m[1], m[2]))
 				}
 			}
 		}
 		f.Mods = uniq(mods)
-		f.Summary = "模组声明了运行环境的要求（多半是 Java 版本），现在的环境不满足：" + strings.Join(f.Mods, "、")
-		f.Fixes = []string{"按要求给这台服务器换 Java（MineDeck 可以自动下载便携版）"}
+		f.Summary = "模组声明的运行环境要求未满足（通常为 Java 版本不匹配）：" + strings.Join(f.Mods, "、")
+		f.Fixes = []string{c.followJava()}
 		if need != "" {
-			f.Fixes[0] = fmt.Sprintf("给这台服务器换成满足 %s 的 Java", need)
+			f.Fixes[0] = fmt.Sprintf("请将此服务器切换为满足 %s 的 Java", need)
 		}
+		return f
+	}
+	if f := c.fabricJava(); f != nil {
 		return f
 	}
 	if idx := c.find(vmOptRe); len(idx) > 0 && len(c.find(noJVMRe)) > 0 {
@@ -489,10 +1068,54 @@ func ruleJava(c *ruleCtx) *Finding {
 		}
 		opts = uniq(opts)
 		return &Finding{Rule: "jvm-option", Title: "JVM 参数不被支持", Evidence: c.evidence(append(idx, c.find(noJVMRe)...)),
-			Summary: "现在的 Java 不认识这些启动参数，Java 虚拟机没能启动：" + strings.Join(opts, " "),
-			Fixes:   []string{"在「设置 → 启动与内存」里删掉这些 JVM 参数（或者换一个支持它们的 Java 版本）"}}
+			Summary: "当前 Java 不支持这些启动参数，Java 虚拟机未能启动：" + strings.Join(opts, " "),
+			Fixes:   []string{"在「设置 → 启动与内存」中移除这些 JVM 参数，或更换支持它们的 Java 版本"}}
 	}
 	return nil
+}
+
+// fabricJava Fabric Loader 说模组要求的 Java 版本不对（和缺前置同一个句式，见 fabricDepRes）。
+func (c *ruleCtx) fabricJava() *Finding {
+	var idx []int
+	var mods, details []string
+	have, need, onlyMin := "", 0, true // need：几个模组要的最低版本里最高的；onlyMin：要求全是「N 及以上」
+	for i, l := range c.ls {
+		if l.skip {
+			continue
+		}
+		m, ok := fabricReq(fabricDepRes, l.text)
+		if !ok || m.dep != "java" {
+			continue
+		}
+		idx = append(idx, i)
+		mods = append(mods, m.by)
+		details = append(details, fmt.Sprintf("%s 需要 Java %s，当前为 Java %s", m.by, m.want, m.have))
+		have = m.have
+		if n := javaMinRe.FindStringSubmatch(m.want); n != nil {
+			v, _ := strconv.Atoi(n[1])
+			need = max(need, v)
+		} else {
+			onlyMin = false
+		}
+	}
+	if len(idx) == 0 {
+		return nil
+	}
+	f := &Finding{Rule: "java-version", Title: "Java 版本不对", Mods: uniq(mods), Details: uniq(details), Evidence: c.evidence(idx)}
+	for _, id := range f.Mods {
+		f.Files = append(f.Files, c.modFile(id))
+	}
+	f.Files = uniq(f.Files)
+	who := strings.Join(f.Mods, "、")
+	if onlyMin {
+		f.Summary = fmt.Sprintf("%s 需要 Java %d 或更高版本，当前使用的是 Java %s", who, need, have)
+		f.Fixes = []string{c.switchJava(need)}
+	} else {
+		f.Summary = fmt.Sprintf("%s 要求的 Java 版本和当前使用的 Java %s 不符", who, have)
+		f.Fixes = []string{c.followJava()}
+	}
+	f.Fixes = append(f.Fixes, fmt.Sprintf("不想更换 Java 时，将提出要求的模组换成支持 Java %s 的版本", have))
+	return f
 }
 
 // ---------- 8 端口被占 ----------
@@ -523,13 +1146,13 @@ func rulePort(c *ruleCtx) *Finding {
 		f.Evidence = c.evidence(append([]int{i}, idx...))
 	}
 	if port > 0 && what == "服务器的端口" {
-		f.Summary = fmt.Sprintf("端口 %d 已经被占用了，服务器绑定不上（可能是上次没关干净、开了两个，或者被别的程序占了）", port)
+		f.Summary = fmt.Sprintf("端口 %d 已被占用，服务器无法绑定（可能存在未关闭的残留进程、端口重复或被其他程序占用）", port)
 	} else {
-		f.Summary = what + "已经被占用了（可能是上次没关干净、开了两个，或者被别的程序占了）"
+		f.Summary = what + "已被占用（可能存在未关闭的残留进程、端口重复或被其他程序占用）"
 	}
-	f.Fixes = []string{"查一下是哪个程序占着这个端口，关掉它", "或者在 server.properties 里把 server-port 改成别的（如 25566），好友连的时候也要换成新端口"}
+	f.Fixes = []string{"排查并关闭占用该端口的程序", "或在 server.properties 中将 server-port 修改为其他端口（如 25566），好友连接时需同步更换端口"}
 	if portKey != "server-port" { // 查询和 RCON 的端口跟玩家进服无关：改它，好友不用换地址
-		f.Fixes[1] = "或者在 server.properties 里把 " + portKey + " 改成别的空闲端口，好友连的地址不用换"
+		f.Fixes[1] = "或在 server.properties 中将 " + portKey + " 修改为其他空闲端口，好友连接地址无需变更"
 	}
 	return f
 }
@@ -544,13 +1167,17 @@ var (
 func ruleMemory(c *ruleCtx) *Finding {
 	if idx := c.find(reserveRe); len(idx) > 0 {
 		f := &Finding{Rule: "out-of-memory", Title: "内存不够", Evidence: c.evidence(idx)}
-		f.Summary = "最大内存设得太大，电脑上的可用内存不够，Java 虚拟机没能启动"
+		f.Summary = "最大内存设置过高，本机可用内存不足，Java 虚拟机未能启动"
 		if s := c.suggestMB(false); s > 0 {
-			f.Fixes = []string{fmt.Sprintf("把最大内存降到 %d MB 左右（现在是 %d MB，本机可用约 %d MB）", s, c.in.XmxMB, c.in.AvailMB)}
+			f.Fixes = []string{fmt.Sprintf("将最大内存调低至 %d MB 左右（当前 %d MB，本机可用约 %d MB）", s, c.in.XmxMB, c.in.AvailMB)}
 		} else {
-			f.Fixes = []string{"在「设置 → 启动与内存」里把最大内存调小，比本机可用内存少 1–2 GB"}
+			f.Fixes = []string{"在「设置 → 启动与内存」中调小最大内存，低于本机可用内存 1–2 GB"}
 		}
-		f.Fixes = append(f.Fixes, "关掉占内存的程序（浏览器、游戏客户端）再启动")
+		if hostOS == "linux" { // 服务器上一般没有浏览器、游戏客户端
+			f.Fixes = append(f.Fixes, "关闭这台服务器上占用内存较多的程序后再启动")
+		} else {
+			f.Fixes = append(f.Fixes, "关闭占用内存较多的程序（如浏览器、游戏客户端）后再启动")
+		}
 		return f
 	}
 	idx := c.find(oomRe)
@@ -602,8 +1229,9 @@ func (c *ruleCtx) suggestMB(up bool) int {
 // ---------- 10 卡死被看门狗关掉 ----------
 
 var (
-	tickRe     = regexp.MustCompile(`A single server tick took ([\d.]+) seconds \(should be max 0\.05\)`)
-	watchdogRe = regexp.MustCompile(`Considering it to be crashed, server will forcibly shutdown`)
+	tickRe = regexp.MustCompile(`A single server tick took ([\d.]+) seconds \(should be max 0\.05\)`)
+	// 后一种是 Spigot、Paper 自己的看门狗；它提前打的「has not responded for 10 seconds」只是警告，不算
+	watchdogRe = regexp.MustCompile(`Considering it to be crashed, server will forcibly shutdown|The server has stopped responding! This is \(probably\) not a`)
 )
 
 func ruleWatchdog(c *ruleCtx) *Finding {

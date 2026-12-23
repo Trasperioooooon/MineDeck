@@ -1,16 +1,16 @@
-# 打开一份测试副本里的 MineDeck 真窗口（D:\MineDeck-ux\<Copy>），供 drive.js 操作。
-# 用法：pwsh -NoProfile -File D:\MineDeck-ux\rig\start.ps1 -Copy first|return -Out <证据文件夹> [-NoGui]
+# 打开一份测试副本里的 MineDeck 真窗口（D:\MineDeck-test\ux\<Copy>），供 drive.js 操作。
+# 用法：pwsh -NoProfile -File D:\MineDeck-test\ux\rig\start.ps1 -Copy first|return -Out <证据文件夹> [-NoGui]
 # 程序用的 LOCALAPPDATA / APPDATA / TEMP 指进副本，不碰本机正在用的 MineDeck。已经开着就只报状态。
 param([Parameter(Mandatory)][ValidateSet('first', 'return')][string]$Copy, [string]$Out, [switch]$NoGui)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $rig = $PSScriptRoot
-$d = "D:\MineDeck-ux\$Copy"
+$d = "D:\MineDeck-test\ux\$Copy"
 $appPort = if ($Copy -eq 'first') { 27481 } else { 27482 }
 $cdpPort = if ($Copy -eq 'first') { 9341 } else { 9342 }
 $mark = $d + '\'
 $stateFile = Join-Path $rig "state-$Copy.json"
-if (-not $Out) { if (Test-Path $stateFile) { $Out = (Get-Content $stateFile -Raw | ConvertFrom-Json).out } else { $Out = "D:\MineDeck-ux\evidence\$Copy" } }
+if (-not $Out) { if (Test-Path $stateFile) { $Out = (Get-Content $stateFile -Raw | ConvertFrom-Json).out } else { $Out = "D:\MineDeck-test\ux\evidence\$Copy" } }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 
 function Get-Ours { @(Get-CimInstance Win32_Process -Filter "Name='MineDeck.exe'" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($mark, [StringComparison]::OrdinalIgnoreCase) }) }

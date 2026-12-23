@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"minedeck/internal/app"
 	"minedeck/internal/dl"
+	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/ops"
 )
@@ -35,8 +37,6 @@ func resourceSpec(core mcsrc.Core) (rtype string, loaders []string, dir string, 
 	}
 	return "", nil, "", false
 }
-
-const modrinthAPI = "https://api.modrinth.com/v2"
 
 type resourceArgs struct {
 	Inst      string `json:"inst"`
@@ -72,8 +72,8 @@ func (c *cat) resourceOps() {
 				facets = append(facets, []string{"versions:" + i.MC})
 			}
 			fb, _ := json.Marshal(facets)
-			u := fmt.Sprintf("%s/search?limit=20&index=downloads&query=%s&facets=%s",
-				modrinthAPI, url.QueryEscape(p.Q), url.QueryEscape(string(fb)))
+			sub := fmt.Sprintf("/search?limit=20&index=downloads&query=%s&facets=%s",
+				url.QueryEscape(p.Q), url.QueryEscape(string(fb)))
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 			var resp struct {
@@ -84,9 +84,11 @@ func (c *cat) resourceOps() {
 					Description string `json:"description"`
 					Downloads   int64  `json:"downloads"`
 					IconURL     string `json:"icon_url"`
+					ClientSide  string `json:"client_side,omitempty"`
+					ServerSide  string `json:"server_side,omitempty"`
 				} `json:"hits"`
 			}
-			if err := dl.FetchJSON(ctx, []string{u}, &resp); err != nil {
+			if err := dl.FetchJSON(ctx, app.ModrinthAPIURLs(sub), &resp); err != nil {
 				return nil, ops.Errorf(502, "Modrinth 搜索失败: %w", err)
 			}
 			return map[string]any{"type": rtype, "hits": resp.Hits}, nil
@@ -125,11 +127,11 @@ func (c *cat) resourceOps() {
 				return nil, fmt.Errorf("该核心不支持安装模组/插件")
 			}
 			lj, _ := json.Marshal(loaders)
-			u := fmt.Sprintf("%s/project/%s/version?loaders=%s",
-				modrinthAPI, url.PathEscape(p.ProjectID), url.QueryEscape(string(lj)))
+			sub := fmt.Sprintf("/project/%s/version?loaders=%s",
+				url.PathEscape(p.ProjectID), url.QueryEscape(string(lj)))
 			if rtype == "mod" {
 				gj, _ := json.Marshal([]string{i.MC})
-				u += "&game_versions=" + url.QueryEscape(string(gj))
+				sub += "&game_versions=" + url.QueryEscape(string(gj))
 			}
 			ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 			defer cancel()
@@ -144,7 +146,7 @@ func (c *cat) resourceOps() {
 					} `json:"hashes"`
 				} `json:"files"`
 			}
-			if err := dl.FetchJSON(ctx, []string{u}, &versions); err != nil {
+			if err := dl.FetchJSON(ctx, app.ModrinthAPIURLs(sub), &versions); err != nil {
 				return nil, ops.Errorf(502, "获取版本信息失败: %w", err)
 			}
 			if len(versions) == 0 {
@@ -164,11 +166,22 @@ func (c *cat) resourceOps() {
 			fname := filepath.Base(file.Filename)
 			dest := filepath.Join(i.Dir, destDir, fname)
 			if err := dl.Fetch(ctx, dl.Request{
-				URLs: []string{file.URL}, Dest: dest, SHA1: file.Hashes.SHA1, MinSize: 1024,
+				URLs: app.ModrinthCDNURLs(file.URL), Dest: dest, SHA1: file.Hashes.SHA1, MinSize: 1024,
+				Probe: app.ProbeMods(), OnSwitch: consoleSwitchLog(i, fname),
 			}, nil); err != nil {
 				return nil, ops.Errorf(502, "下载失败: %w", err)
 			}
 			return map[string]string{"file": destDir + "/" + fname, "version": v.Name}, nil
 		},
 	})
+}
+
+// consoleSwitchLog 给不在后台任务里的下载（资源页装模组、插件）用作 dl.Request.OnSwitch（B5-40）：没有任务页，
+// 下载中换了线路往这台服务器的控制台写一行（同 AI 伙伴装伙伴模组）。在任务里的用 inst.SwitchLogger。
+func consoleSwitchLog(i *inst.Instance, file string) func(from, to string, bytesPerSec int64) {
+	return func(from, to string, bytesPerSec int64) {
+		if i.Console != nil {
+			i.Console.Append("[MineDeck] " + dl.SwitchLine(file, from, to, bytesPerSec))
+		}
+	}
 }

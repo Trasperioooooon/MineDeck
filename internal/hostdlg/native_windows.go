@@ -22,6 +22,8 @@ var (
 
 	clsidFileOpenDialog = windows.GUID{Data1: 0xDC1C5A9C, Data2: 0xE88A, Data3: 0x4DDE, Data4: [8]byte{0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}}
 	iidIFileOpenDialog  = windows.GUID{Data1: 0xD57C7288, Data2: 0xD4AD, Data3: 0x4768, Data4: [8]byte{0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60}}
+	clsidFileSaveDialog = windows.GUID{Data1: 0xC0B4E2F3, Data2: 0xBA21, Data3: 0x4773, Data4: [8]byte{0x8D, 0xBA, 0x33, 0x5E, 0xC9, 0x46, 0xEB, 0x8B}}
+	iidIFileSaveDialog  = windows.GUID{Data1: 0x84BCCD23, Data2: 0x5FDE, Data3: 0x4CDB, Data4: [8]byte{0xAE, 0xA4, 0xAF, 0x64, 0xB8, 0x3D, 0x78, 0xAB}}
 )
 
 const (
@@ -29,6 +31,7 @@ const (
 	coinitDisableOLE1DDE    = 0x4
 	clsctxInprocServer      = 0x1
 
+	fosOverwritePrompt = 0x2
 	fosNoChangeDir     = 0x8
 	fosPickFolders     = 0x20
 	fosForceFileSystem = 0x40
@@ -39,14 +42,22 @@ const (
 	hrCancelled = 0x800704C7 // HRESULT_FROM_WIN32(ERROR_CANCELLED)：用户点了取消或关掉了对话框
 
 	// 虚表下标
-	vtRelease        = 2
-	vtShow           = 3
-	vtSetOptions     = 9
-	vtGetOptions     = 10
-	vtSetTitle       = 17
-	vtGetResult      = 20
-	vtGetDisplayName = 5 // IShellItem
+	vtRelease             = 2
+	vtShow                = 3
+	vtSetFileTypes        = 4
+	vtSetOptions          = 9
+	vtGetOptions          = 10
+	vtSetFileName         = 15
+	vtSetTitle            = 17
+	vtGetResult           = 20
+	vtSetDefaultExtension = 22
+	vtGetDisplayName      = 5 // IShellItem
 )
+
+type comFilterSpec struct {
+	Name *uint16
+	Spec *uint16
+}
 
 // comCall 调 COM 对象虚表里第 idx 个方法（this 指针自动带上）。obj 是接口指针。
 //
@@ -118,6 +129,83 @@ func pickFolderNative(owner uintptr, title string) (string, error) {
 	var name *uint16
 	if hr = comCall(item, vtGetDisplayName, sigdnFileSysPath, uintptr(unsafe.Pointer(&name))); failed(hr) || name == nil {
 		return "", fmt.Errorf("取不到所选文件夹的路径：0x%08x", uint32(hr))
+	}
+	defer pCoTaskMemFree.Call(uintptr(unsafe.Pointer(name)))
+	return windows.UTF16PtrToString(name), nil
+}
+
+// saveFileNative 弹系统的「另存为」对话框（IFileSaveDialog），默认过滤 ZIP 备份包。
+// 返回 ("", nil) 表示用户取消；返回错误表示对话框未能打开。
+func saveFileNative(owner uintptr, title, defaultName string) (string, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	hr, _, _ := pCoInitializeEx.Call(0, coinitApartmentThreaded|coinitDisableOLE1DDE)
+	if failed(hr) {
+		return "", fmt.Errorf("CoInitializeEx 失败：0x%08x", uint32(hr))
+	}
+	defer pCoUninitialize.Call()
+
+	var dlg unsafe.Pointer
+	hr, _, _ = pCoCreateInstance.Call(
+		uintptr(unsafe.Pointer(&clsidFileSaveDialog)), 0, clsctxInprocServer,
+		uintptr(unsafe.Pointer(&iidIFileSaveDialog)), uintptr(unsafe.Pointer(&dlg)))
+	if failed(hr) || dlg == nil {
+		return "", fmt.Errorf("创建 FileSaveDialog 失败：0x%08x", uint32(hr))
+	}
+	defer comCall(dlg, vtRelease)
+
+	var opts uint32
+	if hr = comCall(dlg, vtGetOptions, uintptr(unsafe.Pointer(&opts))); failed(hr) {
+		return "", fmt.Errorf("GetOptions 失败：0x%08x", uint32(hr))
+	}
+	opts |= fosOverwritePrompt | fosForceFileSystem | fosPathMustExist | fosNoChangeDir
+	if hr = comCall(dlg, vtSetOptions, uintptr(opts)); failed(hr) {
+		return "", fmt.Errorf("SetOptions 失败：0x%08x", uint32(hr))
+	}
+	if fName, err1 := windows.UTF16FromString("ZIP 压缩包 (*.zip)"); err1 == nil {
+		if fSpec, err2 := windows.UTF16FromString("*.zip"); err2 == nil {
+			spec := comFilterSpec{Name: &fName[0], Spec: &fSpec[0]}
+			comCall(dlg, vtSetFileTypes, 1, uintptr(unsafe.Pointer(&spec)))
+			runtime.KeepAlive(spec)
+			runtime.KeepAlive(fName)
+			runtime.KeepAlive(fSpec)
+		}
+	}
+	if ext, err := windows.UTF16PtrFromString("zip"); err == nil {
+		comCall(dlg, vtSetDefaultExtension, uintptr(unsafe.Pointer(ext)))
+		runtime.KeepAlive(ext)
+	}
+	if defaultName != "" {
+		if dn, err := windows.UTF16PtrFromString(defaultName); err == nil {
+			comCall(dlg, vtSetFileName, uintptr(unsafe.Pointer(dn)))
+			runtime.KeepAlive(dn)
+		}
+	}
+	if title != "" {
+		if t, err := windows.UTF16PtrFromString(title); err == nil {
+			comCall(dlg, vtSetTitle, uintptr(unsafe.Pointer(t)))
+			runtime.KeepAlive(t)
+		}
+	}
+
+	hr = comCall(dlg, vtShow, owner)
+	if uint32(hr) == hrCancelled {
+		return "", nil
+	}
+	if failed(hr) {
+		return "", fmt.Errorf("Show 失败：0x%08x", uint32(hr))
+	}
+
+	var item unsafe.Pointer
+	if hr = comCall(dlg, vtGetResult, uintptr(unsafe.Pointer(&item))); failed(hr) || item == nil {
+		return "", fmt.Errorf("GetResult 失败：0x%08x", uint32(hr))
+	}
+	defer comCall(item, vtRelease)
+
+	var name *uint16
+	if hr = comCall(item, vtGetDisplayName, sigdnFileSysPath, uintptr(unsafe.Pointer(&name))); failed(hr) || name == nil {
+		return "", fmt.Errorf("取不到保存路径：0x%08x", uint32(hr))
 	}
 	defer pCoTaskMemFree.Call(uintptr(unsafe.Pointer(name)))
 	return windows.UTF16PtrToString(name), nil

@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["AI 伙伴", "伙伴模组", "PlayerEngine", "Architectury", "NeoForge", "Forge", "禁挖区域", "minedeck-companion"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -28,7 +28,7 @@ draft: false
 > 建议尺寸：1280×680
 
 1. **配置全局 AI 与游戏内授权**：
-   - 在侧栏 **「设置 → AI（可选）」** 配置服务商、Key 与模型。
+   - 在 **「设置 → AI（可选）→ 服务商」** 连接好服务商。
    - 打开该服务器 **「扩展 → 游戏内 AI」**，在 **「能让 AI 执行命令的玩家」** 中勾选允许控制伙伴的玩家名。未授权玩家呼叫伙伴时，聊天提示需由服主授权。
 2. **安装服务端需要的 3 个模组**：
    打开服务器详情页 **「扩展 → AI 伙伴」**，在顶部 **「安装」** 一栏查看缺失项并点击 **「安装」**：

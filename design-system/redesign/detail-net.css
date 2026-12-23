@@ -64,6 +64,7 @@
 .netv .npill.ok { background: var(--success-subtle); color: var(--success-text); }
 .netv .npill.warm { background: var(--warning-subtle); color: var(--warning-text); }
 .netv .npill.off { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--faint); }
+.netv .npill.bad { background: var(--danger-subtle); color: var(--danger-text); }
 
 /* 细滚动条：同首页、向导（.lwrap / .list / .thumb，系统的藏掉，右边 4 像素的细条） */
 .netv .lwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -101,6 +102,9 @@
 .netv .vnone { position: absolute; left: 20px; right: 20px; bottom: 20px; display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 18px; color: var(--faint); transition: opacity .2s; }
 .netv .vnone .ico { width: 14px; height: 14px; flex: none; margin-top: 2px; }
 .netv .vnone.gone { opacity: 0; pointer-events: none; }
+/* 12-15「云服务器」草图（&host=vps）：放行安全组那一句是会改变结果的提醒，用警告色（规范第六节） */
+.netv .vnone.vps { color: var(--warning-text); }
+.netv .vnone.vps > span { cursor: default; }
 /* 自建 frps（11-29 作者定：地址、端口、令牌只在「设置 → 内网穿透」里填）：线下面只剩一个公网端口框（宽同原来右边那一列），填错时右边一句红字；
    框下面一行淡字写用的是哪个服务端（后面一颗齿轮去设置），没配置时是「尚未配置自建 frps」加「前往设置」；右下角「保存并连接」/「保存」，没配置时没有 */
 .netv .frps { display: flex; align-items: center; gap: 10px; }
@@ -132,6 +136,13 @@
 .netv .tkv { display: flex; align-items: center; gap: 6px; height: 28px; margin-top: 4px; font-size: 13px; min-width: 0; }
 .netv .tkv .k { font-size: 12.5px; color: var(--muted); font-weight: 500; margin-right: 6px; flex: none; }
 .netv .tkv .mono { font-size: 13px; }
+/* 启动失败的报错条（同程序 .nt-err-bar：危险色淡底、危险色字、12 号、圆角 10、内边距 8 / 10、图标 14）；frpc 被拦下时右边一颗 28 高的「加入排除项…」，
+   和第一行字的中线对齐（字 18 行高，按钮 28：往上挪 5）。卡片是定高的，名字那一行到底下开关那一行之间放得下三行字：超过三行的截掉、末尾省略号，全文在悬停 */
+.netv .terr { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; padding: 8px 8px 8px 10px; border-radius: 10px; background: var(--danger-subtle); color: var(--danger-text);
+              font-size: 12px; line-height: 18px; }
+.netv .terr > .ico { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+.netv .terr .tt { flex: 1; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; cursor: default; }
+.netv .terr .nb.sm { margin: -5px 0 -5px 6px; background: var(--surface); }
 .netv .tnode { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; box-sizing: content-box; }
 .netv .tnode .k { font-size: 12.5px; color: var(--muted); font-weight: 500; margin-right: 6px; flex: none; }
 .netv .tnode .nn { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -141,7 +152,21 @@
 .nmd .mb { font-size: 13px; line-height: 21px; color: var(--muted); }
 .nmd .mb b { color: var(--text); font-weight: 600; }
 /* 语音隧道还没建：块里只有一个按钮（为什么要单独一条、建好以后会怎样写在悬停里） */
-.netv .tunp.empty .vadd { flex: 1; display: grid; place-items: center; margin-top: 12px; border-radius: 10px; border: 1px dashed color-mix(in srgb, var(--text) 18%, transparent); }
+.netv .tunp.empty .vadd { flex: 1; display: grid; place-items: center; align-content: center; gap: 12px; margin-top: 12px; border-radius: 10px; border: 1px dashed color-mix(in srgb, var(--text) 18%, transparent); }
+/* 12-09（#48）：主键上面一行淡字说装没装 Simple Voice Chat；点了以后虚线框里换成那几步（voice-ask.css 的 .va-steps，左右离虚线 12），失败时下面一条报错和「重试」 */
+.netv .tunp.empty .vline { font-size: 12.5px; color: var(--muted); }
+.netv .tunp.empty .vadd.run { display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 12px 20px; min-width: 0; }
+.netv .tunp.empty .vadd.run .va-v { display: none; } /* 卡片窄：右边那一列不写（建在哪个节点同左边游戏隧道，悬停里说怎么做） */
+.netv .vadd .vretry { display: flex; justify-content: flex-end; }
+/* 自建 frps 的「语音」那一行（12-09，#48）：在服务端那一行下面，一道线隔开；左边图标、「语音」、UDP 标签（说明进悬停），右边一颗「开启」，
+   走的时候写正在做哪一步，失败时一句短的红字（原文进悬停）加「重试」，开了以后是状态（同自建 frps 那条）和删除 */
+.netv .fvoice { display: flex; align-items: center; gap: 8px; height: 28px; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--border); box-sizing: content-box; min-width: 0; }
+.netv .fvn { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.netv .fvn .ico { width: 15px; height: 15px; color: var(--muted); }
+.netv .fvn .t { font-size: 13px; font-weight: 600; }
+.netv .fvst { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.netv .fvst .ico { width: 14px; height: 14px; color: var(--accent-text); }
+.netv .fvbad { font-size: 12px; color: var(--danger-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; cursor: default; }
 
 /* 节点面板：同向导第四步 */
 .netv .nbar { display: flex; align-items: center; gap: 12px; flex: none; }

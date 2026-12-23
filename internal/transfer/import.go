@@ -36,12 +36,17 @@ type ImportReq struct {
 	EULA  bool   // 包里没同意过 EULA 时必须为 true
 	// JavaMajor 用哪个 Java 大版本；0 = 包里原来用的那个，包里没写就按 Minecraft 版本选。
 	// 魔改模组可能要比官方元数据更新的 Java，原服主用的那个通常就是对的；接手的人想换也可以在这里先选好。
-	JavaMajor int
-	Root      string // 自定义存放根（仅本机有效，远程 / 局域网请求被操作层清空）
+	JavaMajor    int
+	Root         string // 自定义存放根（仅本机有效，远程 / 局域网请求被操作层清空）
+	LanBroadcast *bool  // 服务器运行时是否在局域网列表中显示（nil 时沿用包内设置或默认开）
 }
 
 // importEndHook 测试用：导入收尾、就要报任务结果的那一刻调用（这时上传的包应当已经删了、名字的占位应当已经放了）。
 var importEndHook func(name, pack string)
+
+// resolveJava 准备 Java 那一步用的（本机已装的能用就用，不能用就下载）。测试里换成直接给测试用的 Java，
+// 不跑它的 java -version、不联网（见测试里 TestMain 换上的 testResolveJava）。
+var resolveJava = java.Resolve
 
 // ImportAsync 校验请求并在后台导入，返回任务编号；任务成功后 result 是实例名。
 func ImportAsync(m *inst.Manager, path string, req ImportReq) (string, error) {
@@ -51,6 +56,9 @@ func ImportAsync(m *inst.Manager, path string, req ImportReq) (string, error) {
 	}
 	if err := mf.check(); err != nil {
 		return "", err
+	}
+	if mf.Core.Core == mcsrc.CoreOther && !mf.Full {
+		return "", fmt.Errorf("这个交接包的核心是「其他（按原样启动）」，不支持瘦身导入（缺少服务端核心文件）")
 	}
 	if req.JavaMajor != 0 && (req.JavaMajor < 8 || req.JavaMajor > 40) {
 		return "", fmt.Errorf("Java 版本应在 8 到 40 之间")
@@ -160,7 +168,10 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 	case major != 0:
 		t.Logf("交接的那台用 Java %d（来自 A 的 instance.json）", major)
 	case kind == mcsrc.KindProxy:
-		major = mcsrc.FixedJavaOf(mf.Core.Core)
+		var err error
+		if major, err = mcsrc.ProxyJava(ctx, mf.Core.Core, mf.Core.MC, t.Logf); err != nil {
+			return err
+		}
 	default:
 		if known {
 			if meta, err := mcsrc.GetVersionMeta(ctx, mf.Core.MC); err == nil {
@@ -172,7 +183,7 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 		}
 		t.Logf("MC %s 需要 Java %d（来自官方元数据）", mf.Core.MC, major)
 	}
-	javaPath, err := java.Resolve(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
+	javaPath, err := resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
 	if err != nil {
 		return err
 	}
@@ -278,17 +289,42 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 	if n := len(old.Policies.Schedules); n > 0 || old.Policies.CrashRestart {
 		t.Logf("原来的定时任务（%d 条）和崩溃自动重启的设置没有带过来，需要的话在这台服务器的设置里重新加", n)
 	}
-	// 这台服务器的设置从头填，只从包里取三样：分了多少内存、控制台用什么编码、现在的世界从哪份备份还原来的（核对过才收）。
+	// 这台服务器的设置从头填，只从包里取几样：分了多少内存、控制台用什么编码、现在的世界从哪份备份还原来的（核对过才收）、游玩记录，
+	// 完整模式下还有核心是不是 MineDeck 装的。
 	// 不拿包里那份整个改：以后 Settings 加了新字段，不会不知不觉地跟着包进来。
 	s := inst.Settings{
 		Name: req.Name, Core: mf.Core.Core, MC: mf.Core.MC, Build: build,
 		JavaMajor: major, JavaPath: javaPath,
 		XmxMB: old.XmxMB, LaunchTarget: launch, CreatedAt: time.Now(),
 	}
+	if req.LanBroadcast != nil {
+		v := *req.LanBroadcast
+		s.LanBroadcast = &v
+	} else if old.LanBroadcast != nil {
+		v := *old.LanBroadcast
+		s.LanBroadcast = &v
+	}
 	if old.ConsoleEncoding == "utf-8" || old.ConsoleEncoding == "gbk" {
 		s.ConsoleEncoding = old.ConsoleEncoding
 	}
+	if mf.Full { // 核心随包带来，不是这台 MineDeck 装的：包里记着原服的就照抄，没记的按「不是」算（重新安装核心时多一句提醒）
+		foreign := true
+		if old.CoreForeign != nil {
+			foreign = *old.CoreForeign
+		}
+		s.CoreForeign = &foreign
+	}
 	s.WorldFrom = carriedWorldFrom(t, old.WorldFrom, dir)
+	// 游玩记录跟着服务器走（作者 11-30 定）：交接是同一台服务器换了电脑，上次启动的时间和累计运行时长照包里的，
+	// 首页「最近启动」「游玩时长」两种排法和停机卡上的两个数接得上。「发给朋友」的一份是朋友另开一台，从零算。
+	// 老版本打的包里没有这两项，就是零值（首页写「从未」「0 小时」）。包是别人给的文件：时长卡在 0 到 100 年之间
+	// （太大的话这边开服以后一加就溢出成负数），上次启动的时间比现在晚一天以上的不要（两台电脑的钟差一点没关系）。
+	if mf.Mode == ModeHandover {
+		s.TotalUptimeSec = min(max(old.TotalUptimeSec, 0), maxCarriedUptimeSec)
+		if !old.LastStartedAt.After(time.Now().Add(24 * time.Hour)) {
+			s.LastStartedAt = old.LastStartedAt
+		}
+	}
 	if req.XmxMB > 0 {
 		s.XmxMB = req.XmxMB
 	}
@@ -355,6 +391,9 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 	return nil
 }
 
+// maxCarriedUptimeSec 交接包带来的累计运行时长的上限（100 年），见 runImport 里带游玩记录那一段。
+const maxCarriedUptimeSec = 100 * 365 * 24 * 3600
+
 // carriedWorldFrom 包里记着「现在的世界是从哪份备份还原来的」时，B 这边沿用它，备份页页顶照样说得出来源（A52）。
 // 只在世界确实是包里带来的时候：解包以后 level-name 指的文件夹里有 level.dat。包里没带世界的，
 // B 这边的世界是第一次启动时新生成的，那句话说的就不是它了。记录逐项核对过才收（见 inst.CarriedWorldFrom）。
@@ -379,7 +418,7 @@ func carriedWorldFrom(t *tasks.Task, wf *inst.WorldFrom, dir string) *inst.World
 }
 
 // downloadCore 瘦身模式：按 manifest 走创建流水线的同一条路把核心拉下来（含源切换与校验）。
-// 返回启动方式和（Fabric 特有）定下来的加载器版本。
+// 返回启动方式和定下来的加载器版本（Fabric 清单里没写时选的那个、Forge 补全了分支后缀的那个；别的核心是空串，用清单里的）。
 func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPath string) (launch, build string, err error) {
 	t.StartStep(2)
 	core, mc := mf.Core.Core, mf.Core.MC
@@ -430,18 +469,26 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 		return "jar:" + art.FileName, loader, nil
 
 	case mcsrc.CoreForge:
+		build = mcsrc.ForgeFullBuild(ctx, mc, build) // 清单里的可能不带分支后缀（原服务器是接管来的）
 		art := mcsrc.ForgeInstallerArtifact(ctx, mc, build)
 		if err := inst.FetchArtifact(ctx, t, art, "forge", dir, art.FileName); err != nil {
 			return "", "", err
 		}
-		// 传统 Forge（<=1.16.5）安装器要直连 Mojang 下原版服务端：预放置让它校验后跳过
+		// 传统 Forge（<=1.16.5）和现代 Forge（>=1.17）安装器都会直连 Mojang 下原版服务端：预放置让它校验后跳过
 		if newer117, err := mcsrc.NewerOrEqual(ctx, mc, "1.17"); err == nil && !newer117 {
 			t.Logf("预放置原版服务端（加速安装器）")
 			if err := inst.FetchArtifact(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+mc, dir, "minecraft_server."+mc+".jar"); err != nil {
 				return "", "", err
 			}
+		} else {
+			t.Logf("预放置原版服务端（加速安装器）")
+			preDest := inst.ForgeVanillaRelPath(filepath.Join(dir, art.FileName), mc)
+			if err := inst.FetchArtifact(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+mc, dir, preDest); err != nil {
+				return "", "", err
+			}
 		}
-		return installCore(ctx, t, javaPath, dir, fmt.Sprintf("forge-%s-%s-installer.jar", mc, build), core, mc)
+		target, _, err := installCore(ctx, t, javaPath, dir, art.FileName, core, mc)
+		return target, build, err
 
 	case mcsrc.CoreNeoForge:
 		_, paths, err := mcsrc.NeoBuilds(ctx, mc)
@@ -470,11 +517,14 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 	return "jar:server.jar", "", nil
 }
 
-// installCore Forge / NeoForge：跑安装器，随后探测启动方式，删掉安装器 jar。
+// runInstaller 是变量：测试里换成不跑 Java、直接放文件的。
+var runInstaller = inst.RunInstaller
+
+// installCore Forge / NeoForge：跑安装器，随后探测启动方式、核对启动文件，删掉安装器 jar。
 func installCore(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string, core mcsrc.Core, mc string) (string, string, error) {
 	t.StartStep(3)
-	t.Logf("运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）...")
-	if err := inst.RunInstaller(ctx, t, javaExe, dir, installerJar); err != nil {
+	t.Logf(inst.InstallerStartLog)
+	if err := runInstaller(ctx, t, javaExe, dir, installerJar); err != nil {
 		return "", "", err
 	}
 	target, err := inst.LocateLaunchTarget(dir, core, ctx, mc)
@@ -482,6 +532,12 @@ func installCore(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar 
 		return "", "", err
 	}
 	t.Logf("启动目标: %s", target)
+	// 同新建服务器：核对启动要用的文件都在，没装完整就让导入失败，不等开服才崩
+	n, err := inst.VerifyInstalledLaunch(dir, target)
+	if err != nil {
+		return "", "", err
+	}
+	t.Logf("已核对启动要用的 %d 个文件，都在", n)
 	os.Remove(filepath.Join(dir, installerJar))
 	return target, "", nil
 }

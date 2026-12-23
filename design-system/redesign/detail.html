@@ -14,6 +14,14 @@
   「···」只放管整台服务器的三样：打开服务器文件夹、导出交接包…、删除服务器…（11-27 作者同意）。原来那组「打开文件夹」里对着某个标签的几个文件夹
   挪进了各自那一页的右上角：控制台是日志、崩溃报告，世界与备份是备份（「备份」子页）和世界（「换地图」子页），插件 / 模组是插件或模组文件夹。
   首页大卡的「···」照旧是全的（首页没有标签）。页头的在线人数点了去「玩家」，联机地址点了去「联机」（复制照旧是右边的图标）。
+
+  「重新安装核心…」（12-05 加，B5-34，等作者定）：放进页头「···」，在「导出交接包…」下面，算第四样管整台服务器的（只重新下载核心、重跑安装器，存档、模组和配置不动）。
+  服务器开着时同导出、删除一样灰着、悬停「需先停止服务器」；核心是「其他」（不知道去哪下）、没记下构建号（按原样装不回来）时也灰着，悬停说原因。灰着照样能点，点了在那一项旁边弹出原因（规范第九节）。
+  点了弹共用的确认框（KIT.confirm）：标题「重新安装「名字」的核心？」，正文一句要装的是哪个（核心、版本、构建写全），一句什么不变；核心不是 MineDeck 装的（接管来的、导入现成服务端的）多一句黄字。
+  确认以后去后台任务进度页（task.html?kind=core，同「导出交接包…」去 task.html 的做法）。首页大卡的「···」不加（首页那份等作者说）。
+  草图参数 &rc=other|nobuild|adopt：核心是「其他」、没记下构建号、接管来的（左下角第二条切换条也能点）。
+  控制台横幅多一种（&diag=core，可选，等作者定要不要）：启动时 Java 报「找不到启动文件 / 文件损坏 / 找不到主类」这类只会是核心本身坏了的话，横幅上直接一颗「重新安装核心」，点了同菜单里那一项。
+  模组里的类找不到那种（ClassNotFoundException）不算：多半是模组的问题，不往这里引。
   常驻提示（上次没能启动、找不到 Java、模组要更高的 Java、整合包里有文件没装上）不另起一行（11-27 作者同意）：第一稿是页头面板最下面一条一条的，
   每多一条页头长 52、下面的标签栏和内容整块往下挤，启动失败、请求回来时都会跳一下。现在放进页头第二行中间那段空处（联机地址后面），一颗 36 高的警告色胶囊：
   结论、修复的按钮、×；字长了截断。同时有几条时只露第一条，后面跟「+1」；点结论或「+1」弹一块浮层，列全部提示的全文和所有按钮（复制报错信息在这里）。
@@ -55,8 +63,12 @@ window.EXTRA_ICONS = {
 };
 </script>
 <script src="kit.js"></script>
+<script src="case-share.js"></script><link rel="stylesheet" href="case-share.css"><!-- 分享故障案例（12-23） -->
 <script src="pixel16.js"></script>
 <link rel="stylesheet" href="kit.css">
+<!-- 12-09（#48）：点「启动」时问一次「开启远程语音」的对话框，和联机页语音卡里就地跑的那几步，共用这一份 -->
+<script src="voice-ask.js"></script>
+<link rel="stylesheet" href="voice-ask.css">
 <!-- 控制台写在这个文件里；别的标签各一份（11-27 起）：往 window.DETAIL_TABS 里登记 { html(ctx), mount(ctx) }，见下面 content() -->
 <script src="detail-players.js"></script>
 <link rel="stylesheet" href="detail-players.css">
@@ -73,6 +85,11 @@ window.EXTRA_ICONS = {
 <link rel="stylesheet" href="detail-settings.css">
 <script src="detail-settings-raw.js"></script>
 <link rel="stylesheet" href="detail-settings-raw.css">
+<script src="detail-settings-proxy.js"></script>
+<link rel="stylesheet" href="detail-settings-proxy.css">
+<!-- 12-16「文件」（等作者定，方案 docs/计划/2026-12-16-文件管理.md） -->
+<script src="detail-files.js"></script>
+<link rel="stylesheet" href="detail-files.css">
 <script src="detail-ext.js"></script>
 <link rel="stylesheet" href="detail-ext.css">
 <style>
@@ -270,6 +287,7 @@ window.EXTRA_ICONS = {
   .dg { --dc: var(--term-err); flex: none; border-radius: 10px; font-size: 12.5px; line-height: 20px; color: var(--term-fg);
         background: color-mix(in srgb, var(--dc) 13%, var(--term-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc) 26%, transparent); }
   .dg.warn { --dc: var(--term-warn); }
+  .dg.ok { --dc: var(--term-cmd); } /* 修好以后（12-23，见 case-share.js） */
   .dg.gone { animation: sw-out .09s cubic-bezier(.4, 0, 1, 1) both; }
   .dgh { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 12px; }
   .dgi { display: grid; flex: none; color: var(--dc); margin-right: 2px; } .dgi .ico { width: 16px; height: 16px; }
@@ -389,6 +407,12 @@ window.EXTRA_ICONS = {
   .dm .it[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
   .dm .it[aria-disabled="true"]:hover { background: none; }
   .dm .hd { padding: 8px 10px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  /* 重新安装核心的确认框（12-05）：正文几句分段；第一句正文色（要装的是哪个），第二句淡（什么不变），接管来的多一句警告色 */
+  .kit-mb .rc-p { margin: 0; color: var(--text); }
+  .kit-mb .rc-p + .rc-p { margin-top: 6px; }
+  .kit-mb .rc-dim { color: var(--muted); }
+  .kit-mb .rc-warn { color: var(--warning-text); }
+  .kit-mb .mono { font-size: 12.5px; }
   .dm .sep { height: 1px; margin: 4px 6px; background: var(--border); }
 
   /* 底部胶囊：同首页；详情页在「主页」底下，主页亮着 */
@@ -441,7 +465,12 @@ const KINDS = {
 const kind = KINDS[QS.get("kind")] ? QS.get("kind") : "paper", S = KINDS[kind];
 const nNotice = Math.max(0, Math.min(4, +QS.get("notice") || 0));
 // 两条常驻提示都只在停着时出现（程序里「上次没能启动」只在已停止时显示；找不到 Java 时也开不起来）
-const st = nNotice || ["err", "multi", "crash", "java"].includes(QS.get("diag")) ? "stopped" : (["running", "starting", "stopped"].includes(QS.get("st")) ? QS.get("st") : "running");
+const st = nNotice || ["err", "multi", "crash", "java", "core"].includes(QS.get("diag")) ? "stopped" : (["running", "starting", "stopped"].includes(QS.get("st")) ? QS.get("st") : "running");
+// 重新安装核心（12-05）：&rc=other 核心是「其他」、&rc=nobuild 没记下构建号（原版本来就没有构建号，不算）、&rc=adopt 核心不是 MineDeck 装的；
+// &rc=java（只有代理端）这个版本要的 Java 比现在配的高，重装时一起换上（12-13，程序里是 reinstallJava）：版本换成 4.3.2 那台
+const RC = (["other", "nobuild", "adopt"].includes(QS.get("rc")) && !(QS.get("rc") === "nobuild" && kind === "vanilla")) || (QS.get("rc") === "java" && S.proxy) ? QS.get("rc") : "";
+if (RC === "java") S.mc = "4.3.2-SNAPSHOT";
+const RC_BUILD = { paper: "232", forge: "47.3.0", vanilla: "", proxy: RC === "java" ? "59" : "498" }[kind]; // 同 detail-settings.js 那几台的构建
 
 // 标签和子页：照程序 detailTabs（app.js），这台服务器用不上的不列；加了「联机」（net），放在玩家后面
 function tabsOf(s) {
@@ -453,7 +482,8 @@ function tabsOf(s) {
   if (!s.proxy) t.push({ id: "world", label: "世界与备份", ic: "map", subs: [["backups", "备份"], ["map", "换地图"]] });
   if (s.core !== "vanilla") t.push({ id: "addons", label: hybrid ? "插件和模组" : plug ? "插件" : "模组", ic: plug ? "plug" : "package" });
   t.push({ id: "tasks", label: "定时任务", ic: "clock" });
-  t.push({ id: "settings", label: "设置", ic: "gear", subs: s.proxy ? [["jvm", "启动与内存"]] : [["common", "常用"], ["jvm", "启动与内存"], ["raw", "全部配置"]] });
+  t.push({ id: "files", label: "文件", ic: "folder" }); // 12-16 加（等作者定）：游戏服、代理端、原版都有
+  t.push({ id: "settings", label: "设置", ic: "gear", subs: s.proxy ? [["jvm", "启动与内存"], ["proxy", "代理配置"]] : [["common", "常用"], ["jvm", "启动与内存"], ["raw", "全部配置"]] });
   const ext = [];
   if (!s.proxy) ext.push(["gameai", "游戏内 AI"]);
   if (["forge", "neoforge"].includes(s.core)) ext.push(["companion", "AI 伙伴"]);
@@ -473,21 +503,30 @@ function skBar() {
   const q4 = new URLSearchParams(location.search); q4.set("notice", "4"); q4.set("kind", "forge"); q4.delete("tab"); q4.delete("sub"); q4.delete("diag");
   const four = `<a href="?${q4}" class="${nNotice === 4 ? "on" : ""}" title="四种一起出来（整合包装的模组服才会有后两种），看浮层怎么滚">四条</a>`;
   const link = (k, v, label, on) => { const q = new URLSearchParams(location.search); if (v === null) q.delete(k); else q.set(k, v); if (k === "kind" || k === "notice") q.delete("diag"); if (k === "kind") { q.delete("tab"); q.delete("sub"); } return `<a href="?${q}" class="${on ? "on" : ""}">${label}</a>`; };
+  // 重新安装核心（12-05）的几种：点了顺手停服（开着时那一项本来就灰着，看不出别的原因）
+  const rl = (v, label, title) => { const q = new URLSearchParams(location.search); if (v) q.set("rc", v); else q.delete("rc"); q.set("st", "stopped");
+    return `<a href="?${q}" class="${RC === v && st === "stopped" ? "on" : ""}" title="${title}">${label}</a>`; };
   $("#sk").innerHTML = `<b>草图</b><b>核心</b>${link("kind", null, "Paper", kind === "paper")}${link("kind", "forge", "Forge", kind === "forge")}${link("kind", "vanilla", "原版", kind === "vanilla")}${link("kind", "proxy", "代理端", kind === "proxy")}<i></i>`
     + `<b>状态</b>${link("st", null, "运行中", st === "running" && !nNotice)}${link("st", "starting", "启动中", st === "starting")}${link("st", "stopped", "已停止", st === "stopped" && !nNotice)}<i></i>`
     + `<b>常驻提示</b>${link("notice", null, "无", !nNotice)}${link("notice", "1", "一条", nNotice === 1)}${link("notice", "2", "两条", nNotice === 2)}${four}<i></i>`
-    + `<span title="控制台定了几处；别的标签 11-27 夜里都画了第一稿（各在 detail-<标签>.js / .css），要作者敲定的记在 docs/计划/2026-11-27-界面重构-待作者审.md">各标签第一稿</span>`;
+    + `<span title="控制台定了几处；别的标签 11-27 夜里都画了第一稿（各在 detail-<标签>.js / .css），要作者敲定的记在 docs/计划/2026-11-27-界面重构-待作者审.md">各标签第一稿</span><i></i>`
+    // 重新安装核心（12-05）：「···」里那一项灰不灰、确认框说什么
+    + `<b title="「···」里的「重新安装核心…」（12-05，等作者定）">重装核心</b>${rl("", "可以", "核心、版本、构建都知道：能重新安装（停着时）")}${rl("other", "其他", "核心是「其他（按原样启动）」：不知道去哪里下载，灰着")}`
+    + `${kind === "vanilla" ? "" : rl("nobuild", "没构建号", "没记下构建号：按原样装不回来，灰着")}${rl("adopt", "接管来的", "核心不是 MineDeck 装的（接管、导入现成服务端）：能装，确认框多一句黄字")}${S.proxy ? rl("java", "要换 Java", "现在的 Java 低于这个版本的要求：能装，确认框写明从几换成几") : ""}`;
   // 左下角：控制台报错横幅的几种（都切到 Forge；没开起来、崩了的几种是已停止）
   const dl = (v, label, title) => {
     const q = new URLSearchParams(location.search);
-    if (v) { q.set("diag", v); q.set("kind", "forge"); q.delete("notice"); q.set("tab", "console"); q.delete("sub"); if (v === "warn") q.delete("st"); else q.set("st", "stopped"); }
+    if (v) { q.set("diag", v); q.set("kind", "forge"); q.delete("notice"); q.set("tab", "console"); q.delete("sub"); if (/^(warn|solved)/.test(v)) q.delete("st"); else q.set("st", "stopped"); }
     else q.delete("diag");
     if (v === "java") q.set("java", "bad"); else q.delete("java"); // 换到「设置 → 启动与内存」时 Java 17 也是坏的，对得上
     return `<a href="?${q}" class="${DIAG === v ? "on" : ""}"${title ? ` title="${title}"` : ""}>${label}</a>`;
   };
   const qa = new URLSearchParams(location.search); if (AI_ON) qa.set("ai", "0"); else qa.delete("ai");
+  $("#sk2").style.cssText = "bottom:8px;z-index:60;max-width:none"; // 12-23 加了三项，往下挪开底部胶囊
   $("#sk2").innerHTML = `<b>控制台横幅</b>${dl("", "无")}${dl("err", "报错", "缺前置模组，没开起来")}${dl("multi", "两个问题", "同一次开服里：好友的模组对不上进不来，后来卡死被看门狗关掉")}`
-    + `${dl("warn", "提醒", "还开着，好友的模组对不上进不来")}${dl("crash", "没认出", "异常退出了，本地规则没认出是什么原因")}${dl("java", "Java 坏了", "配的 Java 17 少了文件、起不来（全局设置 Java 页、启动与内存加 &java=bad 对得上）")}<i></i>`
+    + `${dl("warn", "提醒", "还开着，好友的模组对不上进不来")}${dl("crash", "没认出", "异常退出了，本地规则没认出是什么原因")}${dl("java", "Java 坏了", "配的 Java 17 少了文件、起不来（全局设置 Java 页、启动与内存加 &java=bad 对得上）")}`
+    + `${dl("core", "核心坏了", "启动文件不见了（核心没装完整或被删了），横幅上直接给「重新安装核心」（12-05，可选，等作者定）")}<i></i>`
+    + `${dl("solved", "已修好", "异常退出后做过改动，又稳定运行了一段时间（12-23）")}${dl("solvedq", "待确认", "开服很久才退出的，由人确认好没好（12-23）")}<a href="#" onclick="CASE.list();return false" title="「···」→「故障记录…」点开的样子（12-23）">故障记录</a><i></i>`
     + `<a href="?${qa}" class="${AI_ON ? "" : "on"}" title="没配 AI 时横幅上没有「让 AI 分析」">没配 AI</a>`;
 }
 
@@ -576,7 +615,7 @@ function head() {
   const tools = `<div class="cb tools"><button class="rb pin${S.pin ? " on" : ""}" title="${S.pin ? "取消收藏" : "收藏"}"><i data-ic="${S.pin ? "starOn" : "star"}"></i></button><button class="rb more" title="更多"><i data-ic="more"></i></button></div>`;
   const stb = st === "running" ? `<span class="stbr ok"><i></i>运行中</span>` : st === "starting" ? `<span class="stbr warm"><i></i>启动中</span>` : `<span class="stbr off"><i></i>已停止</span>`;
   // 地址：同首页大卡，绑了隧道用隧道的，没绑用局域网的；只放一个，全部的列在「联机」里，点地址就去那里（11-27 作者同意）
-  const a = S.tunnel || `192.168.1.5:${S.port}`, live = st === "running";
+  const a = S.tunnel || `${QS.get("host") === "vps" ? "203.0.113.10" : "192.168.1.5"}:${S.port}`, live = st === "running"; // host=vps：12-15「云服务器」草图，见 detail-net.js
   const addr = `<span class="addr${live ? "" : " off"}"><span class="go" data-go="net" title="${live ? "前往「联机」查看全部地址" : "启动后可用此地址连接，前往「联机」查看全部地址"}"><i data-ic="${S.tunnel ? "globe" : "link"}"></i><span class="v">${a}</span></span>`
     + `<button class="rb" title="复制"><i data-ic="copy"></i></button></span>`;
   // 11-29 作者定：条件没满足的键灰着也能点，点了拦一下（规范第九节）：没开着时「重启」灰着，点了在键上弹出原因（kit.js 第 9 条，没有能当场改的）
@@ -607,7 +646,7 @@ function folders() {
 // 程序里的控制台（app.js 约 3888 行起）有：过滤、自动滚动、编码、字号、复制全部、导出 txt，报错横幅（assistant.js，本地规则的结论；配了 AI 才有「让 AI 分析」），
 // 命令行（补全、翻历史、回车发送）。功能照着画全；改了做法的写在开头注释和计划书里，等作者定。
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const DIAG = ["err", "multi", "warn", "crash", "java"].includes(QS.get("diag")) ? QS.get("diag") : "";
+const DIAG = ["err", "multi", "warn", "crash", "java", "core", "solved", "solvedq"].includes(QS.get("diag")) ? QS.get("diag") : "";
 const FAIL_LINE = `[MineDeck] 启动失败：端口 ${S.port} 被服务器「空岛生存」占用，请先停止该服务器，或为本服务器更换端口`; // 原是 inst/portcheck.go 的原话，11-28 跟页头常驻提示一起改成书面口吻，程序跟着改
 const AI_ON = QS.get("ai") !== "0";
 const CON = { auto: true, fs: 12.5, enc: "auto", q: "", hist: [], hi: -1, draft: "", sugg: [], si: -1, extra: [], dgOpen: false, dgClosed: false, jredl: "" };
@@ -656,6 +695,11 @@ const JAVA_BAD = ["[MineDeck] 启动: D:\\MineDeck\\runtimes\\java-17\\bin\\java
   "Error: missing `server' JVM at `D:\\MineDeck\\runtimes\\java-17\\bin\\server\\jvm.dll'.",
   "Please install or use the JRE or JDK that contains these missing components.",
   "[MineDeck] 服务器进程已退出（exit status 1）"];
+// 核心坏了（12-05，可选，等作者定）：安装器以 0 退出却没装完、或者启动文件被删了。中间那行是 Java 启动器找不到 @ 参数文件时的原样报错；
+// 同一类只认 Java 启动器自己说的几句（找不到 / 打不开启动文件、jar 损坏、找不到主类），模组里的类找不到不算
+const CORE_BAD = [L_START,
+  "Error: could not open `libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.0\\win_args.txt'",
+  "[MineDeck] 服务器进程已退出（exit status 1）"];
 function consoleLog() {
   const done = a => a.findIndex(l => l.includes("Done ("));
   const port = a => a.map(l => l.replace("*:25565", `*:${S.port}`)); // 端口换成这台服务器的
@@ -664,6 +708,7 @@ function consoleLog() {
   if (DIAG === "warn") return port([...FORGE_RUN.slice(0, done(FORGE_RUN) + 1), MISMATCH]);
   if (DIAG === "crash") return port([...FORGE_RUN, "[MineDeck] 服务器进程已退出（exit status 1）"]);
   if (DIAG === "java") return JAVA_BAD;
+  if (DIAG === "core") return CORE_BAD;
   let L;
   if (S.proxy) L = ["[12:01:03 INFO]: Booting up Velocity 3.4.0...", "[12:01:04 INFO]: Loading localizations...", "[12:01:05 INFO]: Done (1.86s)!",
     "[12:03:21 INFO]: [connected player] Steve (/192.168.1.20:52114) has connected", "[12:06:02 INFO]: [connected player] Notch_CN (/192.168.1.23:50871) has connected"];
@@ -688,7 +733,7 @@ function consoleLog() {
 // 四条报错的字原是 internal/diag/rules.go 的原话，11-28 照 Gemini 清单的方向改成书面口吻（Gemini 只给了方向，句子主会话补的），程序跟着草图改
 const F_MISSING = { title: "缺少前置模组", summary: "缺少前置模组或版本不匹配：geckolib、create",
   details: ["mowziesmobs 需要 geckolib（版本 [4.2,)），但未安装", "createaddition 需要 create（版本 [0.5.1.f,0.5.2)），当前为 0.5.0.i，版本不匹配"],
-  fixes: ["按模组 ID 在 Modrinth 搜索该前置（选择与服务器相同的加载器和 Minecraft 版本），放入 mods 文件夹", "若版本不匹配，请更换为符合版本范围的版本", "玩家的客户端也需安装相同的前置"],
+  fixes: ["在这台服务器的「模组」标签切到「添加」，按模组 ID 搜索该前置，加入待装清单后安装；搜不到时那里会说明原因", "若版本不匹配，请更换为符合版本范围的版本", "玩家的客户端也需安装相同的前置"],
   evidence: [FORGE_MISSING[5].trim(), FORGE_MISSING[6].trim()] };
 const F_MISMATCH = { title: "玩家无法加入（模组不一致）", warn: true, summary: "TesterA 连接时因客户端与服务端的模组不一致被断开", details: ["客户端与服务端安装的模组不一致"],
   fixes: ["请玩家将整合包（或模组）更新至与服务端一致，加载器也需相同（NeoForge / Forge）", "若服务端近期新增了模组，请将新模组一并发送给玩家安装"], evidence: [MISMATCH] };
@@ -700,7 +745,10 @@ const F_WATCHDOG = { title: "主线程无响应，已被看门狗强制停止", 
 // Java 起不来：规则是新加的（程序没有），字照全局设置 Java 那页和详情页「启动与内存」的说法；横幅上直接给「重新下载 Java 17」，怎么修里另有「换一个 Java」
 const F_JAVA = { title: "Java 无法启动", java: 17, summary: "MineDeck 下载的 Java 17 缺少 bin\\server\\jvm.dll，文件可能已被杀毒软件删除或磁盘异常",
   fixes: ["重新下载 Java 17：先下载至临时位置，检查通过后再替换，服务器设置无需修改", "或在「设置 → 启动与内存」中更换其他 Java"], evidence: [JAVA_BAD[1], JAVA_BAD[2]] };
-const FINDINGS = { err: [F_MISSING], multi: [F_WATCHDOG, F_MISMATCH], warn: [F_MISMATCH], crash: [F_CRASH], java: [F_JAVA] }[DIAG] || [];
+// 核心坏了（12-05，可选）：横幅上直接给「重新安装核心」，点了同「···」里那一项（先弹确认框）
+const F_CORE = { title: "核心文件缺失或已损坏", core: true, summary: "找不到启动文件 libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.0\\win_args.txt，核心可能没有装完整，或文件已被删除",
+  fixes: ["重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变", "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装"], evidence: [CORE_BAD[1]] };
+const FINDINGS = { err: [F_MISSING], multi: [F_WATCHDOG, F_MISMATCH], warn: [F_MISMATCH], crash: [F_CRASH], java: [F_JAVA], core: [F_CORE] }[DIAG] || [];
 // 一段完整的插件报错（照 Paper 的格式编的示例，类名是真的、行号是编的）：外层 EventException 五帧，里面 Caused by 的最后「... 4 more」
 // 照作者 11-27 的要求展开成外层最后四帧（规则：Caused by 段的「... N more」就是它外面那个异常完整帧列表的最后 N 帧）。展开出来的几行淡一点，悬停说原文是什么
 const PAPER_OUTER = ["\tat co.aikar.timings.TimedEventExecutor.execute(TimedEventExecutor.java:80) ~[paper-api-1.21.4-R0.1-SNAPSHOT.jar:?]",
@@ -718,6 +766,9 @@ const PAPER_TRACE = ["org.bukkit.event.EventException: null",
 const lineCls = l => l.startsWith(">") || l.startsWith("[MineDeck]") ? "cmd-echo" : /ERROR|SEVERE|FATAL|Exception|^\tat |^Caused by/.test(l) ? "lv-err" : /WARN/.test(l) ? "lv-warn" : "";
 const lineHTML = l => l[0] === "\u0001" ? `<div class="lv-err xp" title="原文为「... 4 more」，已按外层堆栈末 4 行补全">${esc(l.slice(1))}</div>` : `<div class="${lineCls(l)}">${esc(l)}</div>`;
 function bannerHTML() {
+  if (/^solved/.test(DIAG) && !CON.dgClosed) { const q = DIAG === "solvedq"; // 修好以后（12-23，见 case-share.js）
+    return `<div class="dg ${q ? "warn" : "ok"}" id="dg" role="status"><div class="dgh"><span class="dgi"><i data-ic="${q ? "clock" : "check"}"></i></span><div class="dgt"><b>${q ? "上次因内存不足退出" : "已恢复运行"}</b><span>${q ? "最大内存已从 4 GB 调整为 6 GB" : "缺少前置模组，安装 Flywheel 0.6.11 后解决"}</span></div>`
+      + `<button class="dga" data-cs="${q ? "done" : "share"}"><i data-ic="${q ? "check" : "share"}"></i>${q ? "标记为已解决" : "查看并分享报告"}</button><button class="dgx" title="收起，可在「故障记录」中查看"><i data-ic="x"></i></button></div></div>`; }
   if (!FINDINGS.length || CON.dgClosed) return "";
   const top = FINDINGS[0], warn = FINDINGS.every(f => f.warn), n = FINDINGS.length;
   const body = FINDINGS.map((f, i) => `<div class="dgf">${i ? `<div class="ft">${esc(f.title)}${f.warn ? `<span class="tag">提醒</span>` : ""}</div>` : ""}<div>${esc(f.summary)}</div>`
@@ -728,6 +779,7 @@ function bannerHTML() {
     + `<div class="dgt"><b>${esc(top.title)}</b><span>${esc(top.summary)}</span></div>`
     + (n > 1 ? `<button class="dgk" title="共检测到 ${n} 个问题">+${n - 1}</button>` : "")
     + (top.java ? `<button class="dga dgj" data-java="${top.java}">${CON.jredl ? `<i data-ic="spinner" class="spin"></i>${CON.jredl === "check" ? "正在检查…" : "正在重新下载…"}` : `<i data-ic="download"></i>重新下载 Java ${top.java}`}</button>` : "")
+    + (top.core ? `<button class="dga dgj" data-rc="1"><i data-ic="refresh"></i>重新安装核心</button>` : "")
     + `<button class="dgm" aria-expanded="${CON.dgOpen}" title="查看详情与修复建议">修复建议<i data-ic="chevronDown"></i></button>`
     + (AI_ON ? `<button class="dga"><i data-ic="sparkle"></i>让 AI 分析</button>` : "")
     + `<button class="dgx" title="忽略本次提示"><i data-ic="x"></i></button></div>`
@@ -879,9 +931,13 @@ document.addEventListener("click", e => {
   if (cp) { cp.classList.add("done"); cp.innerHTML = KIT.icon("check"); setTimeout(() => { cp.classList.remove("done"); cp.innerHTML = KIT.icon("copy"); }, 1200); return; } // 复制后换成勾 1.2 秒
   if (e.target.closest(".snd")) { sendCmd(); $("#cin").focus(); return; }
   if (e.target.closest(".dgm, .dgk")) { CON.dgOpen = !CON.dgOpen; const d = $("#dg"); d.classList.toggle("open", CON.dgOpen); $(".dgm", d).setAttribute("aria-expanded", CON.dgOpen); if (CON.dgOpen) thinBar($("#dgb")); return; }
+  const cs = e.target.closest("[data-cs]");
+  if (cs) { if (cs.dataset.cs === "done") { const q = new URLSearchParams(location.search); q.set("diag", "solved"); location.search = q; } else CASE.share(); return; }
   if (e.target.closest(".dgx")) { CON.dgClosed = true; const d = $("#dg"); d.classList.add("gone"); setTimeout(() => d.remove(), 140); return; }
+  // 横幅上的「重新安装核心」（12-05，可选）：同「···」里那一项，先弹确认框
+  if (e.target.closest(".dg [data-rc]")) { askReinstall(); return; }
   // 重新下载 Java（草图：下 1.6 秒、检查 0.6 秒；好了横幅收起，控制台补一行。按钮里的字换掉、宽度跟着变，规范第七节）
-  const jb = e.target.closest(".dgj");
+  const jb = e.target.closest(".dgj[data-java]");
   if (jb && !CON.jredl) {
     const m = jb.dataset.java, paint = () => { const b = $(".dgj"); if (b) { b.innerHTML = CON.jredl ? `${KIT.icon("spinner", "spin")}${CON.jredl === "check" ? "正在检查…" : "正在重新下载…"}` : ""; } };
     CON.jredl = "dl"; paint();
@@ -951,6 +1007,7 @@ async function goTab(id) {
   swapContent();
 }
 document.addEventListener("click", e => {
+  if (e.target.closest("#dh .btn.go")) { startClick(); return; }
   const t = e.target.closest("[data-t]"), s = e.target.closest("[data-s]"), g = e.target.closest("[data-go]");
   if (t || g) { goTab((t || g).dataset.t || g.dataset.go); return; }
   if (s) {
@@ -975,17 +1032,59 @@ document.addEventListener("click", e => {
     ["theme", "scheme", "accent"].forEach(k => QS.get(k) && q.set(k, QS.get(k)));
     closeMenu(); GUARD.go("task.html?" + q); return;
   }
+  if (e.target.closest(".dm [data-m=cases]")) { closeMenu(); CASE.list(); return; }
+  const rc = e.target.closest(".dm [data-m=reinstall]"); // 重新安装核心…（12-05）：灰着的点了由 kit.js 弹原因，这里不做事
+  if (rc) { if (rc.getAttribute("aria-disabled") === "true") return; closeMenu(); askReinstall(); return; }
   if (!e.target.closest(".dm")) closeMenu();
 });
-// 「···」：只放管整台服务器的三样（11-27 作者同意）；样子同共用件页那张菜单，服务器开着时导出、删除灰掉
+// 点「启动」（12-09，#48）：这台绑了游戏隧道、装得了 Simple Voice Chat、还没有语音隧道、没回答过时，先问一次「开启远程语音」（voice-ask.js，条件见那里）。
+// 草图四台里只有 Paper 那台绑了游戏隧道（OpenFrp #2 香港-2，同 detail-net.js），默认装了 Simple Voice Chat；地址参数同联机页：&svc=0 没装，&vsk=fail 新建隧道失败；
+// &voiceask=no 是回答过「不需要」（不再问，直接开服）。开服在草图里是换成「启动中」那一帧（地址带上 st=starting）；不问的几台点了照旧没反应（草图原来就不模拟开服）
+async function startClick() {
+  const ask = kind === "paper" && QS.get("voiceask") !== "no" && QS.get("from") !== "lan";
+  if (!ask) return;
+  const svc = QS.get("svc") !== "0", k = await VOICE_ASK.open({ name: S.name, loader: `${S.label} ${S.mc}`, plugin: true, svcVer: svc ? "2.6.25" : "",
+    plat: "openfrp", where: "OpenFrp · #2 香港-2", music: false, fail: QS.get("vsk") === "fail" ? "tunnel" : "" });
+  if (k === "cancel") return;
+  const q = new URLSearchParams(location.search); q.set("st", "starting"); if (k === "no") q.set("voiceask", "no");
+  GUARD.go("?" + q);
+}
+// 重新安装核心（12-05，B5-34）：灰着的原因，没有就是能装。开着的先说停服（同导出、删除）；核心是「其他」、没记下构建号的按原样装不回来
+function reinstallWhy() {
+  if (st !== "stopped") return "需先停止服务器";
+  if (RC === "other") return "核心为「其他」，MineDeck 无法得知从何处下载，不能重新安装";
+  if (RC === "nobuild") return "未记录该服务器的构建号，无法按原样重新安装";
+  return "";
+}
+// 确认框（共用的 KIT.confirm）：要装的是哪个写全（核心、版本、构建），一句什么不变；会连 Java 一起换的中间多一句从几换成几；核心不是 MineDeck 装的多一句黄字。确认以后去任务页（同导出交接包）
+async function askReinstall() {
+  const what = kind === "forge" ? `Forge ${S.mc}-${RC_BUILD}` : kind === "vanilla" ? `原版 ${S.mc}` : `${S.label} ${S.mc}（构建 ${RC_BUILD}）`;
+  const act = kind === "forge" ? `将重新下载 <span class="mono">${what}</span>，重新运行官方安装器，替换核心文件与依赖库。` : `将重新下载 <span class="mono">${what}</span>，替换核心文件。`;
+  const keep = S.proxy ? "插件、配置" : kind === "forge" ? "存档、模组、配置" : kind === "vanilla" ? "存档、配置" : "存档、插件、配置";
+  const java = RC === "java" ? `<p class="rc-p">当前的 Java 21 低于该版本的要求，将一并更换为 Java 25。</p>` : "";
+  const body = `<p class="rc-p">${act}</p>${java}<p class="rc-p rc-dim">${keep}和${java ? "其他" : ""}启动设置不变；安装失败时保留原有核心。</p>`
+    + (RC === "adopt" ? `<p class="rc-p rc-warn">该服务器的核心并非由 MineDeck 安装，重新安装后将改用官方发布的版本，对核心文件所做的改动不会保留。</p>` : "");
+  const k = await KIT.confirm({ ic: "refresh", title: `重新安装<span class="nw">「${esc(S.name)}」的核心？</span>`, body, w: 440,
+    btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "重新安装", tone: "acc" }] });
+  if (k !== "ok") return;
+  const q = new URLSearchParams({ kind: "core", play: "1" });
+  if (kind !== "forge") q.set("srv", "paper"); // 任务页草图只有 Forge、Paper 两台：原版、代理端照 Paper 那一套（只下一个 jar）
+  ["theme", "scheme", "accent"].forEach(k2 => QS.get(k2) && q.set(k2, QS.get(k2)));
+  GUARD.go("task.html?" + q);
+}
+// 「···」：只放管整台服务器的几样（11-27 作者同意三样；12-05 加「重新安装核心…」，等作者定）；样子同共用件页那张菜单，服务器开着时导出、重装、删除灰掉
 let menu = null;
 function toggleMenu(anchor) {
   if (menu) return closeMenu();
   // 11-29 作者定：条件没满足的键灰着也能点，点了拦一下（规范第九节）：开着时导出、删除灰着，点了在那一项旁边弹出原因（kit.js 第 9 条）
   const dis = st !== "stopped" ? ` aria-disabled="true" data-hold="需先停止服务器" title="需先停止服务器"` : "";
+  const rw = reinstallWhy(), rdis = rw ? ` aria-disabled="true" data-hold="${rw}" title="${rw}"` : "";
   menu = Object.assign(document.createElement("div"), { className: "dm enter" }); menu.setAttribute("role", "menu");
   menu.innerHTML = `<div class="it" role="menuitem"><i data-ic="folder"></i>打开服务器文件夹</div>`
-    + `<div class="it" role="menuitem" data-m="export"${dis}><i data-ic="share"></i>导出交接包…</div><div class="sep"></div><div class="it dgr" role="menuitem"${dis}><i data-ic="trash"></i>删除服务器…</div>`;
+    + `<div class="it" role="menuitem" data-m="export"${dis}><i data-ic="share"></i>导出交接包…</div>`
+    + `<div class="it" role="menuitem" data-m="reinstall"${rdis}><i data-ic="refresh"></i>重新安装核心…</div>`
+    + `<div class="it" role="menuitem" data-m="cases"><i data-ic="clock"></i>故障记录…</div>` // 12-23，见 case-share.js
+    + `<div class="sep"></div><div class="it dgr" role="menuitem"${dis}><i data-ic="trash"></i>删除服务器…</div>`;
   document.body.appendChild(menu); KIT.hydrate(menu);
   const r = anchor.getBoundingClientRect();
   menu.style.left = Math.round(r.right - menu.offsetWidth) + "px"; menu.style.top = Math.round(r.bottom + 4) + "px";
@@ -994,7 +1093,7 @@ function toggleMenu(anchor) {
 function closeMenu() { if (!menu) return; const m = menu; menu = null; m._a.classList.remove("open"); m.classList.remove("enter"); m.classList.add("leave"); setTimeout(() => m.remove(), 90); }
 document.addEventListener("keydown", e => { if (e.key === "Escape") { closeMenu(); closeNtp(); closeCpop(); } });
 
-KIT_READY.then(() => { skBar(); head(); body(); KIT.hydrate(); });
+KIT_READY.then(() => { skBar(); head(); body(); KIT.hydrate(); CASE.start(QS.get("cs")); });
 </script>
 </body>
 </html>

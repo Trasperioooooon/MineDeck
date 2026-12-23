@@ -19,7 +19,7 @@ func TestSchedTextUsesInterval(t *testing.T) {
 		{Type: "command", Every: 1440, Args: "say hi"},
 		{Type: "restart", At: "05:00"},
 	})
-	if want := "04:00 backup；「存档」每隔 30 分钟 backup；每隔 720 分钟 command：say hi；05:00 restart"; got != want {
+	if want := "04:00 备份；「存档」每隔 30 分钟 备份；每隔 720 分钟 命令：say hi；05:00 重启"; got != want {
 		t.Errorf("预览文字：%s，应为 %s", got, want)
 	}
 }
@@ -64,8 +64,8 @@ func TestPoliciesEveryAndGroup(t *testing.T) {
 	// AI 把每小时存档挪进「备份」、删掉定时重启：预览列出改前改后，确认以后就是这个样子
 	p := do(asst, `{"inst":"生存服","removeSchedules":[{"type":"restart","at":"04:00"},{"type":"backup","every":60,"group":"存档"}],"addSchedules":[{"type":"backup","every":60,"group":"备份"}]}`).(*ops.Proposal)
 	want := []ops.Change{{What: "定时任务",
-		Before: "04:00 restart；「存档」每隔 60 分钟 backup；「扫地」每隔 60 分钟 command：kill @e[type=item]",
-		After:  "「扫地」每隔 60 分钟 command：kill @e[type=item]；「备份」每隔 60 分钟 backup"}}
+		Before: "04:00 重启；「存档」每隔 60 分钟 备份；「扫地」每隔 60 分钟 命令：kill @e[type=item]",
+		After:  "「扫地」每隔 60 分钟 命令：kill @e[type=item]；「备份」每隔 60 分钟 备份"}}
 	if !slices.Equal(p.Plan.Changes, want) {
 		t.Fatalf("预览：%+v", p.Plan.Changes)
 	}

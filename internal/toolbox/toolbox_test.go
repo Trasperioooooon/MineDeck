@@ -916,3 +916,22 @@ func TestMrpackDraftPreviewReportsCorruptCartAndRecovers(t *testing.T) {
 		t.Fatalf("修好以后应读出原来的待装项：%+v", prev)
 	}
 }
+
+// 保存文件夹没写完整路径时的报错按系统：Windows 上照旧带「浏览…」；Linux 上没有选择框，不提「浏览…」，例子放在数据目录下。
+func TestSaveDirNotAbsByOS(t *testing.T) {
+	cases := []struct {
+		goos    string
+		example bool
+		want    string
+	}{
+		{"windows", true, `保存文件夹要写完整路径（比如 D:\整合包），或者点「浏览…」选`},
+		{"windows", false, "保存文件夹要写完整路径，或者点「浏览…」选"},
+		{"linux", true, "保存文件夹要写完整路径（比如 /var/lib/minedeck/modpacks）"},
+		{"linux", false, "保存文件夹要写完整路径"},
+	}
+	for _, c := range cases {
+		if got := saveDirNotAbs(c.goos, c.example); got != c.want {
+			t.Errorf("%s（例子 %v）：%q，应为 %q", c.goos, c.example, got, c.want)
+		}
+	}
+}

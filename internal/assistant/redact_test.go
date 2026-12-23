@@ -40,6 +40,20 @@ func TestRedactText(t *testing.T) {
 		{"  \"apiKey\": \"abc123\",\n  \"enabled\": true", "  \"apiKey\": \"***\",\n  \"enabled\": true"},
 		{"rcon.password=hunter2\nmax-players=20", "rcon.password=***\nmax-players=20"},
 		{"requireToken = false\ntoken = \"\"\nsecretLength = 32", "requireToken = false\ntoken = \"\"\nsecretLength = 32"},
+		{"09:05 命令：say accessKey=示例值\n下一行", "09:05 命令：say accessKey=***\n下一行"},
+		{"[日志] password=1234\nAuthorization: 示例值", "[日志] password=***\nAuthorization: ***"},
+		{`[mc] login --token="a b" --world=lobby apiKey=k1, next`, `[mc] login --token="***" --world=lobby apiKey=***, next`},
+		// 报错里的键名和冒号不是密钥：遮掉了 AI 就看不出是哪个注册项、哪个文件的问题
+		{"[ERROR]: Unknown registry key: minecraft:foo_bar", "[ERROR]: Unknown registry key: minecraft:foo_bar"},
+		{"IllegalStateException: Duplicate key: create:shaft", "IllegalStateException: Duplicate key: create:shaft"},
+		{"config/foo.json: Unexpected token: '}' at line 12", "config/foo.json: Unexpected token: '}' at line 12"},
+		{"Reference map key=mixins.create.json could not be read", "Reference map key=mixins.create.json could not be read"},
+		// 纯数字的密码要遮，token 上限这类数字留着
+		{"rcon.password=123456\nmax-tokens: 4096", "rcon.password=***\nmax-tokens: 4096"},
+		// 代理端的转发密钥：老写法的 velocity.toml 直接写在 forwarding-secret 里；Paper 子服写在 paper-global.yml 的 velocity.secret 里
+		{"bind = \"0.0.0.0:25577\"\nforwarding-secret = \"aB3dE5fG7hJ9\"\nmotd = \"lobby\"", "bind = \"0.0.0.0:25577\"\nforwarding-secret = \"***\"\nmotd = \"lobby\""},
+		{"forwarding-secret = 'aB3dE5fG7hJ9'\nforwarding_secret: aB3dE5fG7hJ9", "forwarding-secret = '***'\nforwarding_secret: ***"},
+		{"proxies:\n  velocity:\n    enabled: true\n    secret: 'aB3dE5fG7hJ9'", "proxies:\n  velocity:\n    enabled: true\n    secret: '***'"},
 	}
 	for _, c := range cases {
 		if got := r.Text(c.in); got != c.want {
@@ -71,20 +85,32 @@ func TestRedactJSON(t *testing.T) {
 	}
 }
 
-// 交还给 AI 的结果超过 16 KB：带 lines 的从最旧的行删起，其余的截掉后面并注明。
+// 交还给 AI 的结果超过 64 KB：带 lines 的从最旧的行删起，其余的截掉后面并注明。
 func TestContentTruncation(t *testing.T) {
 	s := &Service{redact: &Redactor{}}
 	var lines []string
-	for i := 0; i < 2000; i++ {
+	for i := 0; i < 4000; i++ {
 		lines = append(lines, strings.Repeat("x", 20)+" 第"+strconv.Itoa(i)+"行")
 	}
 	got := s.content(map[string]any{"lines": lines, "status": "running"})
-	if len(got) > maxResult+200 || !strings.Contains(got, "第1999行") || strings.Contains(got, " 第0行") || strings.Contains(got, " 第500行") || !strings.Contains(got, "前面") {
+	if len(got) > maxResult+200 || !strings.Contains(got, "第3999行") || strings.Contains(got, " 第0行") || strings.Contains(got, " 第500行") || !strings.Contains(got, "前面") {
 		t.Errorf("行太多时应留下最新的：%d 字节，%s…", len(got), got[:200])
 	}
-	big := strings.Repeat("配置", 10000)
+	big := strings.Repeat("配置", 20000)
 	got = s.content(map[string]any{"content": big})
 	if !strings.Contains(got, "已截断") || !strings.HasPrefix(got, dataBegin) || !strings.HasSuffix(got, dataEnd) || len(got) > maxResult+400 {
 		t.Errorf("其余的截断并注明：%d 字节", len(got))
+	}
+}
+
+// 系统提示开头按系统：Windows 上一字不变；Linux 上说是后台服务、没有窗口和托盘，别的一字不动。
+func TestSystemPromptIntroByOS(t *testing.T) {
+	if systemPromptFor("windows") != systemPrompt || !strings.Contains(systemPrompt, introWindows) {
+		t.Error("Windows 的系统提示变了")
+	}
+	lx := systemPromptFor("linux")
+	if !strings.Contains(lx, introLinux) || strings.Contains(lx, "Windows") ||
+		strings.Replace(lx, introLinux, introWindows, 1) != systemPrompt {
+		t.Errorf("Linux 的系统提示只该换开头那一句：%.120s", lx)
 	}
 }

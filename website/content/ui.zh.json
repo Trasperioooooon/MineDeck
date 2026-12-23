@@ -33,8 +33,8 @@
     "downloadSub": "{file} · {size} · {date}",
     "otherWays": "其他下载方式与测试版",
     "tagline": "单个 exe 文件 · 免安装 · 不托管云服务器",
-    "shotAlt": "MineDeck v2.9.0-beta.1 服务器列表界面截图，显示四台不同核心服务器及其运行状态",
-    "shotCaption": "界面截图（拍摄于 v2.9.0-beta.1，当前版本界面以实际为准）",
+    "shotAlt": "MineDeck 服务器列表界面截图，显示原版、Paper、Forge 服务器与 Velocity 群组代理及其运行状态",
+    "shotCaption": "界面截图（拍摄于 v3.5.0 测试版，界面以实际使用的版本为准）",
     "heroAnimAria": "示意动画：三块方块叠成一台服务器，状态灯变绿",
     "statsAria": "项目概况",
     "stars": "GitHub Star",
@@ -51,7 +51,7 @@
       "betaLink": "到下载页看测试版",
       "moreLink": "功能页里的说明",
       "replay": "重播",
-      "shotNote": "界面截图（v2.9.0-beta.1）",
+      "shotNote": "界面截图",
       "items": [
         {
           "id": "banner",
@@ -568,22 +568,22 @@
   },
   "shots": {
     "h": "截图",
-    "sub": "以下界面截图均拍摄于 v2.9.0-beta.1，界面文字与细节可能与当前版本略有差异。",
+    "sub": "截图说明中注有拍摄版本；注为 v2.9.0-beta.1 的是旧版界面，布局与文字和当前版本不同。",
     "items": [
       {
         "f": "01-servers.png",
-        "c": "服务器列表（v2.9.0-beta.1）",
-        "alt": "MineDeck v2.9.0-beta.1 服务器列表界面：显示 Paper、Forge、原版与 Velocity 服务器"
+        "c": "服务器列表（v3.5.0 测试版）",
+        "alt": "MineDeck 服务器列表界面：显示原版、Paper、Forge 服务器与 Velocity 群组代理"
       },
       {
         "f": "02-console-banner.png",
-        "c": "控制台报错横幅（v2.9.0-beta.1）",
-        "alt": "MineDeck v2.9.0-beta.1 控制台报错横幅：提示缺少前置模组 geckolib 与客户端模组误放服务端"
+        "c": "控制台报错横幅（v3.5.0 测试版）",
+        "alt": "MineDeck 控制台报错横幅：提示服务器上装了仅客户端模组 oculus，并列出修复步骤"
       },
       {
         "f": "03-assistant.png",
-        "c": "AI 助手与确认卡片（v2.9.0-beta.1）",
-        "alt": "MineDeck v2.9.0-beta.1 AI 助手读取模组清单并生成禁用客户端模组的确认卡片"
+        "c": "AI 助手与确认卡片（v3.5.0-beta.5 及更早版本的界面）",
+        "alt": "MineDeck AI 助手读取 server.properties 后，给出将最大人数从 20 改为 10 的确认卡片"
       },
       {
         "f": "04-gameai-log.png",

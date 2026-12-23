@@ -1,0 +1,72 @@
+// 运行环境（前端结构第二节）：是不是窗口版、是不是嵌入模式、是不是本机、ui 根下的图标字体配色在哪。
+// 窗口版和嵌入模式的判断都在 core/host.js 里（宿主的函数只在那里碰），这里转交。
+
+import { appInfo } from "./data.js";
+import { isEmbed, isWindow } from "./host.js";
+
+/**
+ * 都是值（读属性，不带括号），免得一个是值、一个是函数，写成 if (env.isLocal) 恒为真：
+ *   env.isWindow  窗口版（宿主注入了 hostWin… 那几个函数，且是顶层页面）；局域网的浏览器里是 false
+ *   env.isEmbed   嵌入模式（地址带 embed=cloud 且不是顶层页面，装进本机窗口的框里）；只管版面，不参与鉴权
+ *   env.isLocal   是不是本机：以 GET /api/app 的 local 为准；还没取到时，窗口版算本机，浏览器里先不算
+ *   env.isLinux   MineDeck 跑在 Linux 上（GET /api/app 的 platform，同后端 runtime.GOOS）：启动脚本是 run.sh、路径举例放在数据目录下这类说法看它；
+ *                 还没取到时算 false（照 Windows 的说法）
+ *   env.isNarrow  正用窄屏排法（浏览器里宽度小于 1024，见 shell/scale.js；窗口版和嵌入模式恒为 false）。会随窗口大小变：
+ *                 只在用到的那一刻读，别存起来；要跟着变的，挂 window 的 resize（scale.js 的监听最早装，轮到页面时已经更新过了）
+ */
+export const env = {
+  get isWindow() { return isWindow; },
+  get isEmbed() { return isEmbed; },
+  get isLocal() { return appInfo.value ? !!appInfo.value.local : isWindow; },
+  get isLinux() { return !!appInfo.value && appInfo.value.platform === "linux"; },
+  get isNarrow() { return document.documentElement.hasAttribute("data-narrow"); },
+};
+
+/**
+ * 「云服务器」这一类东西只在本机的 Windows 窗口里出现（标题栏胶囊 shell/cloud.js、新建向导第一步的入口共用这一个判断；
+ * 设置页分类的可见性在 pages/settings/index.js 里另有一份一样的写法）：程序信息到了、是窗口版、是本机、
+ * 不是 Linux、不是无界面版、平台是 Windows（或还没报平台）。
+ */
+export function cloudEligible() {
+  const info = appInfo.value;
+  return !!info && env.isWindow && env.isLocal && !env.isLinux &&
+    !info.headless && (!info.platform || info.platform === "windows");
+}
+
+const LOCAL_LINUX = "仅支持在经 SSH 转发打开的管理页里";
+const LOCAL_EMBED = "仅支持用 SSH 方式连接这台云服务器时";
+
+/**
+ * 「仅本机」的操作去哪儿做（作者 12-16 定，同后端 ops.LocalOnlyMsg）：Windows 上原样返回。Linux 无界面版没有桌面窗口，
+ * 「本机」指在服务器上经 SSH 转发打开的管理页（地址用 minedeck url 看）：「仅支持在本机」「仅支持在运行 MineDeck 的电脑上」
+ * 换成那个说法，「仅限本机操作；通过手机远程管理时需在主机上…」「请在运行 MineDeck 的电脑上」整句换掉。渲染时调用（平台要等 appInfo）。
+ * 嵌入模式（env.isEmbed，远端界面装进本机 Windows 窗口的框里）下再说法要换（作者 12-19 定，做法说明第四节）：
+ * 「经 SSH 转发打开的管理页」对框里的用户太绕，他能做的其实是把这台云服务器改用 SSH 连法连接，所以改说
+ * 「仅支持用 SSH 方式连接这台云服务器时…」「请用 SSH 方式连接这台云服务器后…」。只是说法，不碰任何判断。
+ */
+export function localOnly(text) {
+  const s = String(text || "");
+  if (!env.isLinux) return s;
+  if (env.isEmbed) {
+    return s
+      .replace(/仅限本机操作；通过手机远程管理时需在主机上(?:操作|更改)/, `${LOCAL_EMBED}操作`)
+      .replace(/仅支持在(?:本机|运行 MineDeck 的电脑上)/, LOCAL_EMBED)
+      .replace(/请在运行 MineDeck 的电脑上/, "请用 SSH 方式连接这台云服务器后");
+  }
+  return s
+    .replace(/仅限本机操作；通过手机远程管理时需在主机上(?:操作|更改)/, `${LOCAL_LINUX}操作（在服务器上运行 minedeck url 查看地址）`)
+    .replace(/仅支持在(?:本机|运行 MineDeck 的电脑上)/, LOCAL_LINUX)
+    .replace(/请在运行 MineDeck 的电脑上/, "请在经 SSH 转发打开的管理页里");
+}
+
+/**
+ * Linux 上放行端口的说法（作者 12-16 定）：ufw 和 firewall-cmd 两条命令都给，
+ * 再提醒云服务器的安全组。proto 是 tcp 或 udp；不带句号，调用处自己接。
+ */
+export function linuxFirewall(port, proto = "tcp") {
+  const p = `${port}/${proto}`;
+  return `执行 sudo ufw allow ${p}，或 sudo firewall-cmd --permanent --add-port=${p} && sudo firewall-cmd --reload；云服务器还要在安全组里放行该端口`;
+}
+
+/** 放在 ui 根下的东西（img/、fonts/、themes.css）的地址，末尾带斜杠。以后 next/ 挪到 ui 根下时，这里跟着改成 "../../"。 */
+export const SHARED = new URL("../../../", import.meta.url).href;

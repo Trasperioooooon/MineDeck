@@ -1,10 +1,12 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -112,13 +114,17 @@ type fakeRel struct {
 }
 
 // fakeGitHub 起一个假的 GitHub：/repos/o/r/releases（列表，按给的顺序）、/repos/o/r/releases/latest（stable），
-// 附件 /dl/<标签>/MineDeck.exe 和 /dl/<标签>/SHA256SUMS（里面的哈希是「hash-<标签>」）。返回列表接口收到的查询串。
+// 附件 /dl/<标签>/MineDeck.exe、Linux 双架构压缩包与 /dl/<标签>/SHA256SUMS（里面的哈希是「hash-<标签>」）。返回列表接口收到的查询串。
 func fakeGitHub(t *testing.T, stable string, list []fakeRel) *[]string {
 	t.Helper()
 	var queries []string
 	var base string // 假 GitHub 的地址，起来以后才知道；处理请求时已经填好
 	asJSON := func(r fakeRel) map[string]any {
-		assets := []map[string]any{{"name": "MineDeck.exe", "browser_download_url": base + "/dl/" + r.tag + "/MineDeck.exe", "size": 12 << 20}}
+		assets := []map[string]any{
+			{"name": "MineDeck.exe", "browser_download_url": base + "/dl/" + r.tag + "/MineDeck.exe", "size": 12 << 20},
+			{"name": "minedeck-linux-amd64.tar.gz", "browser_download_url": base + "/dl/" + r.tag + "/minedeck-linux-amd64.tar.gz", "size": 10 << 20},
+			{"name": "minedeck-linux-arm64.tar.gz", "browser_download_url": base + "/dl/" + r.tag + "/minedeck-linux-arm64.tar.gz", "size": 10 << 20},
+		}
 		if !r.noChecksums {
 			assets = append(assets, map[string]any{"name": "SHA256SUMS", "browser_download_url": base + "/dl/" + r.tag + "/SHA256SUMS", "size": 100})
 		}
@@ -148,7 +154,7 @@ func fakeGitHub(t *testing.T, stable string, list []fakeRel) *[]string {
 			http.NotFound(w, r)
 			return
 		}
-		fmt.Fprintf(w, "hash-other *MineDeck-portable.zip\nhash-%s *MineDeck.exe\n", tag)
+		fmt.Fprintf(w, "hash-other *MineDeck-portable.zip\nhash-%s *MineDeck.exe\nhash-%s *minedeck-linux-amd64.tar.gz\nhash-%s *minedeck-linux-arm64.tar.gz\n", tag, tag, tag)
 	})
 	srv := httptest.NewServer(mux)
 	base = srv.URL
@@ -206,8 +212,9 @@ func TestCheckChannels(t *testing.T) {
 			if rel.Channel != wantCh {
 				t.Errorf("渠道 %q，应为 %q", rel.Channel, wantCh)
 			}
-			// 附件和校验和的处理两条渠道一样：exe 地址、官方 SHA256SUMS 里对应 MineDeck.exe 的那一行
-			if !strings.HasSuffix(rel.AssetURL, "/dl/"+tc.tag+"/MineDeck.exe") || rel.SHA256 != "hash-"+tc.tag || rel.Notes != "说明 "+tc.tag {
+			// 附件和校验和的处理两条渠道一样：按平台匹配安装包地址、官方 SHA256SUMS 里对应条目的那一行
+			wantAsset := platformAssetName()
+			if !strings.HasSuffix(rel.AssetURL, "/dl/"+tc.tag+"/"+wantAsset) || rel.SHA256 != "hash-"+tc.tag || rel.Notes != "说明 "+tc.tag {
 				t.Errorf("附件 %q 校验和 %q 说明 %q", rel.AssetURL, rel.SHA256, rel.Notes)
 			}
 		})
@@ -228,8 +235,8 @@ func TestLatestChannelStillNeedsChecksums(t *testing.T) {
 		t.Fatalf("没有 SHA256SUMS 时不该有校验和：%q", rel.SHA256)
 	}
 	err = Apply(context.Background(), rel)
-	// Mac 版还不能在程序里换程序，Apply 一进来就拦下（不白下一个 Windows 的 exe），走不到看校验和那一步
-	if runtime.GOOS != "windows" {
+	// Mac 版还不能在程序里换程序，Apply 一进来就拦下（不白下安装包），走不到看校验和那一步
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		if !errors.Is(err, errNoSelfUpdate) {
 			t.Fatalf("Mac 版应先拦下「不能在程序里自动更新」：%v", err)
 		}
@@ -467,5 +474,57 @@ func TestRunStartupCheckLogsAndNotice(t *testing.T) {
 	RunStartupCheck(context.Background(), "invalid-repo", logf)
 	if !slices.ContainsFunc(logs, func(s string) bool { return strings.Contains(s, "稳定版渠道：后台检查更新失败") }) {
 		t.Fatalf("失败日志应写明渠道：%v", logs)
+	}
+}
+
+// 下载新版本时换了线路（B5-40）：「设置 → 关于」里没有地方说，只写程序日志，说法同任务日志（dl.SwitchLine）。
+// 这里看的是回调落到哪里；dl.Fetch 慢了会不会调 OnSwitch 由 dl 的 TestSlowSwitch* 管。
+func TestSwitchLogWritesProgramLog(t *testing.T) {
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(old) })
+	switchLog("v3.3.1")("gh-proxy.com", "github.com", 38<<10)
+	want := "软件更新：从 gh-proxy.com 下载 MineDeck v3.3.1 速度过慢（约 38 KB/秒），已切换至 github.com"
+	if !strings.Contains(buf.String(), want) {
+		t.Fatalf("程序日志里应有「%s」：%q", want, buf.String())
+	}
+}
+
+func TestPlatformAssetAndSelfUpdateSupportFor(t *testing.T) {
+	cases := []struct {
+		goos      string
+		goarch    string
+		wantAsset string
+		wantErr   error
+		wantSub   string
+	}{
+		{"linux", "amd64", "minedeck-linux-amd64.tar.gz", nil, ""},
+		{"linux", "arm64", "minedeck-linux-arm64.tar.gz", nil, ""},
+		{"linux", "386", "", nil, "386"},
+		{"windows", "amd64", "MineDeck.exe", nil, ""},
+		{"darwin", "arm64", "MineDeck.exe", errNoSelfUpdate, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.goos+"/"+tc.goarch, func(t *testing.T) {
+			if got := platformAssetNameFor(tc.goos, tc.goarch); got != tc.wantAsset {
+				t.Fatalf("platformAssetNameFor(%q, %q) = %q，应为 %q", tc.goos, tc.goarch, got, tc.wantAsset)
+			}
+			err := ensureSelfUpdateSupportedFor(tc.goos, tc.goarch)
+			switch {
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("ensureSelfUpdateSupportedFor(%q, %q) = %v，应为 %v", tc.goos, tc.goarch, err, tc.wantErr)
+				}
+			case tc.wantSub != "":
+				if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+					t.Fatalf("ensureSelfUpdateSupportedFor(%q, %q) = %v，应包含 %q", tc.goos, tc.goarch, err, tc.wantSub)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("ensureSelfUpdateSupportedFor(%q, %q) 意外失败: %v", tc.goos, tc.goarch, err)
+				}
+			}
+		})
 	}
 }

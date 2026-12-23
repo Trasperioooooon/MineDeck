@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +22,8 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
+	"minedeck/internal/linkmode"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
@@ -35,7 +39,7 @@ import (
 var modpackHTTP = func() *http.Client { return dl.GuardedClient(knownDownloadHost) }
 
 func knownDownloadHost(host string) bool {
-	if modpack.IsAllowedHost(host, nil) {
+	if modpack.IsAllowedHost(host, nil) || app.IsModrinthCDNHost(host) {
 		return true
 	}
 	for _, suf := range []string{".githubusercontent.com", ".forgecdn.net", ".modrinth.com"} {
@@ -46,11 +50,42 @@ func knownDownloadHost(host string) bool {
 	return false
 }
 
+func expandModpackURLs(urls []string) []string {
+	out := make([]string, 0, len(urls)*2)
+	seen := make(map[string]struct{}, len(urls)*2)
+	for _, raw := range urls {
+		for _, cand := range app.ModrinthCDNURLs(raw) {
+			if _, ok := seen[cand]; ok {
+				continue
+			}
+			seen[cand] = struct{}{}
+			out = append(out, cand)
+		}
+	}
+	return out
+}
+
+// ModpackFetcher 造一批整合包文件的下载函数（导入整合包、工具箱转服务端包共用）：整批共用一个受控客户端（modpackHTTP），
+// 下载地址展开成 Modrinth CDN 的镜像和官方两个候选，「模组与插件」线路是「自动」时先测速；下载中换了线路，
+// 任务 t 的日志记一行、任务页亮那条提示（SwitchLogger）。有 SHA-1 就校验（对不上是 dl.ErrVerify）；dest 已经是对的文件时直接用。
+// 可以并发调。
+func ModpackFetcher(t *tasks.Task) func(ctx context.Context, f modpack.File, dest string) error {
+	client := modpackHTTP()
+	probe := app.ProbeMods()
+	return func(ctx context.Context, f modpack.File, dest string) error {
+		return dl.Fetch(ctx, dl.Request{URLs: expandModpackURLs(f.URLs), Dest: dest, SHA1: f.SHA1, Client: client, Probe: probe,
+			OnSwitch: SwitchLogger(t, path.Base(f.Path))}, nil)
+	}
+}
+
 // ImportModpackAsync 从解析好的整合包创建实例（核心/版本/加载器由整合包决定）。
 // 现成服务端压缩包不走下载核心那条流水线，解压后用接管已有服务器的识别来登记。
 func (m *Manager) ImportModpackAsync(pack *modpack.Pack, req CreateReq, cfKey string) (string, error) {
 	if pack.Format == modpack.FormatServer {
 		return m.importServerAsync(pack, req)
+	}
+	if pack.Core == mcsrc.CoreOther {
+		return "", fmt.Errorf("核心「其他（按原样启动）」仅用于接管已有服务器或导入现成服务端，不能用于整合包下载建服")
 	}
 	req.Core, req.MC, req.Build = pack.Core, pack.MC, pack.Loader
 	// 之前逐个确认过的自定义站点直接用（记忆存 app.Config.TrustedHosts，作用域 modpack）：
@@ -66,11 +101,15 @@ func (m *Manager) ImportModpackAsync(pack *modpack.Pack, req CreateReq, cfKey st
 		return "", err
 	}
 	steps := append(append([]string{}, createSteps...), "下载整合包文件", "应用整合包覆盖")
+	if req.Tunnel != nil {
+		steps = append(steps, createTunnelStepName)
+	}
 	title := pack.Name
 	if title == "" {
 		title = req.Name
 	}
 	t, ctx := m.Tasks.New(fmt.Sprintf("导入整合包 %s（%s %s）", title, req.Core, req.MC), steps)
+	t.SetKind("modpack")
 	t.EnableCancel()
 	go func() {
 		defer m.releaseCreating(req.Name)
@@ -205,7 +244,7 @@ func (m *Manager) applyModpack(ctx context.Context, t *tasks.Task, pack *modpack
 	for _, f := range files {
 		total = total + f.Size
 	}
-	client := modpackHTTP()
+	fetch := ModpackFetcher(t)
 	prog := t.ProgressFn("下载整合包文件")
 	var done atomic.Int64
 	sem := make(chan struct{}, 6)
@@ -233,7 +272,7 @@ func (m *Manager) applyModpack(ctx context.Context, t *tasks.Task, pack *modpack
 			defer wg.Done()
 			defer func() { <-sem }()
 			dest := filepath.Join(dir, filepath.FromSlash(f.Path))
-			if err := dl.Fetch(ctx, dl.Request{URLs: f.URLs, Dest: dest, SHA1: f.SHA1, Client: client}, nil); err != nil {
+			if err := fetch(ctx, f, dest); err != nil {
 				if errors.Is(err, dl.ErrVerify) {
 					_ = os.Remove(dest + ".part")
 					job.add(pendingJob{
@@ -463,6 +502,7 @@ type overrideSink struct {
 	ctx            context.Context
 	dir            string
 	seen           map[string]string // 已经写进来的：不分大小写的路径 → 包里的写法
+	target         map[string]string // Linux 上实际落盘的相对路径（沿用先写或先下载的大小写），保持与 Windows/Mac 一致的单文件覆盖语义
 	notTaken, dups []string
 }
 
@@ -471,7 +511,7 @@ func newOverrideSink(dir string) *overrideSink {
 }
 
 func newOverrideSinkContext(ctx context.Context, dir string) *overrideSink {
-	return &overrideSink{ctx: ctx, dir: dir, seen: map[string]string{}}
+	return &overrideSink{ctx: ctx, dir: dir, seen: map[string]string{}, target: map[string]string{}}
 }
 
 func (s *overrideSink) write(rel string, r io.Reader) error {
@@ -483,15 +523,26 @@ func (s *overrideSink) write(rel string, r io.Reader) error {
 		s.notTaken = append(s.notTaken, rel)
 		return nil
 	}
-	// 只差大小写的两个名字在 Windows 上是同一个文件，后写的会把先写的盖掉。照旧以后一个为准：覆盖目录是一层层写的，
+	// 只差大小写的两个名字在 Windows/Mac 上是同一个文件，后写的会把先写的盖掉。照旧以后一个为准：覆盖目录是一层层写的，
 	// 后一层（server-overrides）本来就是要盖掉前一层（overrides）的，跨层只差大小写时也该它说了算；同一层里的
-	// 只差大小写，包本身就说不清要哪个。不一样的是记下来写进日志，不再悄悄盖掉（v3.1.0 正式版前检查 C-2e）
+	// 只差大小写，包本身就说不清要哪个。不一样的是记下来写进日志，不再悄悄盖掉（v3.1.0 正式版前检查 C-2e）。
+	// Linux 区分大小写，但仍沿用同一套合并语义（写向最先落盘的大小写）：既与 modpackCaseConflicts 告警、dedupeDownloads、
+	// 跨平台交接导出保持一致，又保证 server-overrides/config/A.TOML 能真正覆盖 overrides/config/A.toml 而不留下两份配置。
 	k := winname.Fold(rel)
 	if first, ok := s.seen[k]; ok && first != rel {
 		s.dups = append(s.dups, rel)
 	}
 	s.seen[k] = rel
-	dest := filepath.Join(s.dir, filepath.FromSlash(rel))
+	targetRel := rel
+	if runtime.GOOS == "linux" {
+		if existing, ok := s.target[k]; ok {
+			targetRel = existing
+		} else {
+			targetRel = resolveCaseTarget(s.dir, rel)
+			s.target[k] = targetRel
+		}
+	}
+	dest := filepath.Join(s.dir, filepath.FromSlash(targetRel))
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
@@ -509,6 +560,79 @@ func (s *overrideSink) write(rel string, r io.Reader) error {
 		cerr = werr
 	}
 	return cerr
+}
+
+// resolveCaseTarget 在 Linux 下沿 root 内已有真实目录查找只差大小写的同路径条目：
+// 找到则沿用磁盘上已有的大小写（例如先下载了 config/X.toml、覆盖目录写了 CONFIG/x.toml），
+// 绝不跟随根目录、中间目录或末段文件的符号链接/目录联接。
+func resolveCaseTarget(root, rel string) string {
+	cleanRel := path.Clean(filepath.ToSlash(rel))
+	if cleanRel == "" || cleanRel == "." || strings.HasPrefix(cleanRel, "/") || cleanRel == ".." || strings.HasPrefix(cleanRel, "../") {
+		return cleanRel
+	}
+	rootClean := filepath.Clean(root)
+	if st, err := os.Lstat(rootClean); err != nil || !linkmode.IsPlainDirInfo(st) {
+		return cleanRel
+	}
+	segs := strings.Split(cleanRel, "/")
+	cur := rootClean
+	out := make([]string, 0, len(segs))
+	followDisk := true
+	for i, seg := range segs {
+		if !followDisk {
+			out = append(out, seg)
+			continue
+		}
+		last := i == len(segs)-1
+		cand := filepath.Join(cur, seg)
+		if st, err := os.Lstat(cand); err == nil {
+			out = append(out, seg)
+			if !last && !linkmode.IsPlainDirInfo(st) {
+				followDisk = false
+			}
+			cur = cand
+			continue
+		}
+		ents, err := os.ReadDir(cur)
+		if err != nil {
+			followDisk = false
+			out = append(out, seg)
+			continue
+		}
+		matched := ""
+		for _, e := range ents {
+			if !strings.EqualFold(e.Name(), seg) {
+				continue
+			}
+			next := filepath.Join(cur, e.Name())
+			if !last {
+				if !linkmode.IsPlainDirEntry(e) {
+					continue
+				}
+				if st, err := os.Lstat(next); err != nil || !linkmode.IsPlainDirInfo(st) {
+					continue
+				}
+				matched = e.Name()
+				break
+			}
+			if linkmode.IsLink(e.Type()) {
+				continue
+			}
+			if st, err := os.Lstat(next); err != nil || linkmode.IsLink(st.Mode()) {
+				continue
+			}
+			matched = e.Name()
+			break
+		}
+		if matched == "" {
+			followDisk = false
+			out = append(out, seg)
+			continue
+		}
+		out = append(out, matched)
+		cur = filepath.Join(cur, matched)
+	}
+	return path.Join(out...)
 }
 
 // shortNames 写进任务日志的文件清单：最多列 max 个，多的说一共几个。
@@ -592,10 +716,11 @@ func (m *Manager) finishImportPack(t *tasks.Task, i *Instance, packName string, 
 		items = append(items, pi)
 	}
 	if len(items) > 0 {
-		for i := range items {
-			items[i].ID = fmt.Sprintf("p%d", i+1)
+		for k := range items {
+			items[k].ID = fmt.Sprintf("p%d", k+1)
 		}
 		t.SetPending(items)
+		m.forgetPendingOf(i)
 		m.rememberPendingInstance(t.ID(), i)
 		t.AddWarning(pendingWarning(len(items)))
 		// 清单存进服务器文件夹（.minedeck/import-pending.json 和给人看的 txt）：程序重开以后还能在这台服务器上接着处理（R09）
@@ -604,8 +729,26 @@ func (m *Manager) finishImportPack(t *tasks.Task, i *Instance, packName string, 
 			l.Items = append(l.Items, pendingRecord{PendingItem: it})
 		}
 		if err := writePendingList(dir, l); err != nil {
+			i.invalidatePendingCache()
 			t.Logf("⚠ 没装上的文件的清单没能存进服务器文件夹（%v）：这次运行里还能在这一页处理，程序重开以后就找不到了", err)
+		} else {
+			i.syncPendingCache(true, l.sanitizedCount())
 		}
+	} else {
+		if p := i.pendingFilePath(); p != "" {
+			if _, err := os.Stat(p); err == nil {
+				if err := writePendingList(dir, nil); err != nil {
+					i.invalidatePendingCache()
+				} else {
+					i.syncPendingCache(false, 0)
+				}
+			} else if errors.Is(err, fs.ErrNotExist) {
+				i.syncPendingCache(false, 0)
+			} else {
+				i.invalidatePendingCache()
+			}
+		}
+		m.syncPendingTasks(i, nil)
 	}
 	// Java 要求：魔改模组常声明比实例新的 Java（1.20.1 实例是 17，模组可能要 25）。
 	// 只提示不阻断：1.20.1 + Java 25 的组合允许存在，到「设置 → 启动与内存」换。
@@ -877,8 +1020,11 @@ func (m *Manager) resolvePending(ctx context.Context, inst *Instance, acts []Pen
 		l.Items = keep
 		if err := writePendingList(inst.Dir, l); err != nil {
 			// 文件已经放进去了，只是清单没更新：下次读出来这几项还在，再处理一次也不会出错
+			inst.invalidatePendingCache()
 			log.Printf("没能更新「%s」没装上的文件的清单：%v", inst.Name, err)
 			m.pendingLog(inst, "⚠ 没能更新服务器文件夹里没装上的文件的清单：%v", err)
+		} else {
+			inst.syncPendingCache(len(l.Items) > 0, l.sanitizedCount())
 		}
 		m.syncPendingTasks(inst, l)
 	}
@@ -931,6 +1077,14 @@ func pendingDestination(i *Instance, rel string) (string, error) {
 	return dest, nil
 }
 
+// localSourceExample 「给完整路径」后面举的例子：Linux 上放在数据目录下（MineDeck 服务读写都在那里）。
+func localSourceExample(goos string) string {
+	if goos == "linux" {
+		return "/var/lib/minedeck/imports/mods/xxx.jar"
+	}
+	return `D:\old\mods\xxx.jar`
+}
+
 // resolveLocalSource 解析 act=local 的源：直接给文件就用；给目录就在里面按待决路径找；都不行说明原因。
 func resolveLocalSource(value, relPath string) (src, why string) {
 	value = strings.TrimSpace(value)
@@ -939,7 +1093,7 @@ func resolveLocalSource(value, relPath string) (src, why string) {
 	}
 	st, err := os.Stat(value)
 	if err != nil {
-		return "", "文件或文件夹不存在（给完整路径，如 D:\\old\\mods\\xxx.jar）"
+		return "", "文件或文件夹不存在（给完整路径，如 " + localSourceExample(runtime.GOOS) + "）"
 	}
 	if st.IsDir() {
 		if found := findLocalFile(value, relPath); found != "" {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -413,8 +414,10 @@ func TestLibraryJarNotGuessedByName(t *testing.T) {
 	}
 }
 
-// 八千个顶层文件夹的压缩包：找服务端在哪一层只扫一遍条目建好各层的样子（zipLayout），serverRoot 只查它、碰不到条目本身。
-// 以前对每个顶层文件夹都把全部条目扫一遍，这样的包要一秒多（A40）；上限放得很宽，只挡回到那种做法。
+// 三万两千个顶层文件夹的压缩包：找服务端在哪一层只扫一遍条目建好各层的样子（zipLayout），serverRoot 只查它、碰不到条目本身。
+// 以前对每个顶层文件夹都把全部条目扫一遍，八千个文件夹的包要一秒多（A40），照平方算这个包要十几秒；上限 5 秒，只挡回到那种做法。
+// （原来用八千个、上限 1 秒：现在的做法平时几十毫秒，可机器很忙时停一下就超了，12-06 本机压着 CPU 跑时用了 1.005 秒，
+// 所以包放大四倍、上限跟着放宽。）
 func TestServerRootManyTopLevelDirs(t *testing.T) {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -427,9 +430,9 @@ func TestServerRootManyTopLevelDirs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for i := 0; i < 8000; i++ {
-		add(fmt.Sprintf("d%04d/readme.txt", i), "x")
-		add(fmt.Sprintf("d%04d/sub/a.txt", i), "x")
+	for i := 0; i < 32000; i++ {
+		add(fmt.Sprintf("d%05d/readme.txt", i), "x")
+		add(fmt.Sprintf("d%05d/sub/a.txt", i), "x")
 	}
 	add("Srv/server.properties", "server-port=25565\n")
 	add("Srv/paper-1.20.1-100.jar", paperJar(t))
@@ -442,7 +445,7 @@ func TestServerRootManyTopLevelDirs(t *testing.T) {
 	}
 	start := time.Now()
 	p, err := parseFiles("内存里的.zip", zr.File)
-	if took := time.Since(start); took > time.Second {
+	if took := time.Since(start); took > 5*time.Second {
 		t.Fatalf("认这个包用了 %v", took)
 	}
 	if err != nil || p.Format != FormatServer || p.Root != "Srv" || p.Core != mcsrc.CorePaper {
@@ -657,5 +660,138 @@ func TestServerVersionFromLog(t *testing.T) {
 	}
 	if p, err := Parse(mkZip(t, map[string]string{"paper.jar": bare, "eula.txt": "eula=true\n", "logs/latest.log": logLine + late})); err != nil || p.MC != "1.20.1" {
 		t.Fatalf("开头就有的照常认，后面再长也不碍事：%+v %v", p, err)
+	}
+}
+
+// 真实的 Forge / NeoForge 服务端包会同时带着 win_args.txt 与 unix_args.txt：
+// 同一版本目录下按目标系统去重只留首选的一条，只有一个时兜底保留已有的那个。
+func TestServerCandsArgsDedupCrossOS(t *testing.T) {
+	forgeArgs := "--launchTarget forgeserver --fml.forgeVersion 47.3.0 --fml.mcVersion 1.20.1\n"
+	neoArgs := "--launchTarget forgeserver --fml.neoForgeVersion 21.1.265 --fml.mcVersion 1.21.1\n"
+	openZipFiles := func(t *testing.T, entries [][2]string) (string, []*zip.File) {
+		t.Helper()
+		f, err := os.CreateTemp(t.TempDir(), "srv-*.zip")
+		if err != nil {
+			t.Fatal(err)
+		}
+		zw := zip.NewWriter(f)
+		for _, e := range entries {
+			w, err := zw.Create(e[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write([]byte(e[1])); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		p := f.Name()
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		zr, err := zip.OpenReader(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = zr.Close() })
+		return p, zr.File
+	}
+
+	forgeWin := "Srv/libraries/net/minecraftforge/forge/1.20.1-47.3.0/win_args.txt"
+	forgeUnix := "Srv/libraries/net/minecraftforge/forge/1.20.1-47.3.0/unix_args.txt"
+	neoWin := "libraries/net/neoforged/neoforge/21.1.265/win_args.txt"
+	neoUnix := "libraries/net/neoforged/neoforge/21.1.265/unix_args.txt"
+
+	for _, tc := range []struct {
+		name    string
+		root    string
+		entries [][2]string
+		wantWin string
+		wantNix string
+		core    mcsrc.Core
+		mc      string
+		build   string
+	}{
+		{
+			name:    "Forge 双文件共存 win 在前",
+			root:    "Srv",
+			entries: [][2]string{{"Srv/mods/a.jar", "m"}, {forgeWin, forgeArgs}, {forgeUnix, forgeArgs}},
+			wantWin: "args:libraries/net/minecraftforge/forge/1.20.1-47.3.0/win_args.txt",
+			wantNix: "args:libraries/net/minecraftforge/forge/1.20.1-47.3.0/unix_args.txt",
+			core:    mcsrc.CoreForge, mc: "1.20.1", build: "47.3.0",
+		},
+		{
+			name:    "Forge 双文件共存 unix 在前",
+			root:    "Srv",
+			entries: [][2]string{{"Srv/mods/a.jar", "m"}, {forgeUnix, forgeArgs}, {forgeWin, forgeArgs}},
+			wantWin: "args:libraries/net/minecraftforge/forge/1.20.1-47.3.0/win_args.txt",
+			wantNix: "args:libraries/net/minecraftforge/forge/1.20.1-47.3.0/unix_args.txt",
+			core:    mcsrc.CoreForge, mc: "1.20.1", build: "47.3.0",
+		},
+		{
+			name:    "NeoForge 双文件共存",
+			root:    "",
+			entries: [][2]string{{"server.properties", "x"}, {neoWin, neoArgs}, {neoUnix, neoArgs}},
+			wantWin: "args:libraries/net/neoforged/neoforge/21.1.265/win_args.txt",
+			wantNix: "args:libraries/net/neoforged/neoforge/21.1.265/unix_args.txt",
+			core:    mcsrc.CoreNeoForge, mc: "1.21.1", build: "21.1.265",
+		},
+		{
+			name:    "仅 unix_args.txt 时 Windows 拒绝、非 Windows 兜底保留",
+			root:    "",
+			entries: [][2]string{{"server.properties", "x"}, {neoUnix, neoArgs}},
+			wantWin: "",
+			wantNix: "args:libraries/net/neoforged/neoforge/21.1.265/unix_args.txt",
+			core:    mcsrc.CoreNeoForge, mc: "1.21.1", build: "21.1.265",
+		},
+		{
+			name:    "仅 win_args.txt 时双端兜底保留",
+			root:    "",
+			entries: [][2]string{{"server.properties", "x"}, {neoWin, neoArgs}},
+			wantWin: "args:libraries/net/neoforged/neoforge/21.1.265/win_args.txt",
+			wantNix: "args:libraries/net/neoforged/neoforge/21.1.265/win_args.txt",
+			core:    mcsrc.CoreNeoForge, mc: "1.21.1", build: "21.1.265",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			zipPath, files := openZipFiles(t, tc.entries)
+			for _, osCheck := range []struct {
+				goos string
+				want string
+			}{{"windows", tc.wantWin}, {"linux", tc.wantNix}, {"darwin", tc.wantNix}} {
+				cands, _ := serverCandsForOS(files, tc.root, osCheck.goos)
+				if osCheck.want == "" {
+					if len(cands) != 0 {
+						t.Fatalf("%s 应不产出候选，实际 %d：%+v", osCheck.goos, len(cands), cands)
+					}
+					continue
+				}
+				if len(cands) != 1 {
+					t.Fatalf("%s 应去重为 1 条候选，实际 %d：%+v", osCheck.goos, len(cands), cands)
+				}
+				if cands[0].launch != osCheck.want || cands[0].core != tc.core || cands[0].mc != tc.mc || cands[0].build != tc.build {
+					t.Fatalf("%s 候选不对：%+v，期望 launch=%s", osCheck.goos, cands[0], osCheck.want)
+				}
+			}
+			p, err := Parse(zipPath)
+			wantNow := tc.wantNix
+			if runtime.GOOS == "windows" {
+				wantNow = tc.wantWin
+			}
+			if wantNow == "" {
+				if !errors.Is(err, errServerUnknown) {
+					t.Fatalf("当前系统 Parse 应报错 errServerUnknown，实际 p=%+v err=%v", p, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Format != FormatServer || p.Core != tc.core || p.MC != tc.mc || p.Loader != tc.build || p.Launch != wantNow {
+				t.Fatalf("Parse 结果不对：%+v，期望 launch=%s", p, wantNow)
+			}
+		})
 	}
 }

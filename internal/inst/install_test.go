@@ -2,6 +2,8 @@ package inst
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/fakeserver"
 	"minedeck/internal/mcsrc"
 )
@@ -21,7 +24,7 @@ const testManifest = `{"latest":{"release":"1.20.1","snapshot":"1.20.1"},"versio
 {"id":"1.21.1","type":"release"},
 {"id":"1.20.1","type":"release"},{"id":"1.19","type":"release"},{"id":"1.18.1","type":"release"},{"id":"1.18","type":"release"},
 {"id":"1.17.1","type":"release"},{"id":"1.17","type":"release"},{"id":"1.16.5","type":"release"},
-{"id":"1.12.2","type":"release"},{"id":"1.12","type":"release"},{"id":"1.11.2","type":"release"},{"id":"1.8.9","type":"release"},
+{"id":"1.12.2","type":"release"},{"id":"1.12","type":"release"},{"id":"1.11.2","type":"release"},{"id":"1.9","type":"release"},{"id":"1.8.9","type":"release"},
 {"id":"1.7.10","type":"release"},{"id":"1.7","type":"release"},{"id":"1.6.4","type":"release"}]}`
 
 func fakeJavaBin() string {
@@ -32,11 +35,42 @@ func fakeJavaBin() string {
 }
 
 var testJava17 string // 假的本机 Java 17 的路径，TestMain 里准备
+var testJava26 string // 扫描结果里是 Java 26 的本机路径，文件也在（空的，跑不起来）：看「路径上实际是哪个版本」用，TestMain 里准备
+
+func quoteRunScriptArg(s string) string {
+	if runtime.GOOS == "linux" {
+		return shQuoteArg(s)
+	}
+	return batQuoteArg(s)
+}
 
 func TestMain(m *testing.M) {
+	if outPath := os.Getenv("MINEDECK_RUNSH_PROBE_OUT"); outPath != "" {
+		cwd, _ := os.Getwd()
+		payload, err := json.Marshal(struct {
+			Cwd  string   `json:"cwd"`
+			Args []string `json:"args"`
+		}{Cwd: cwd, Args: os.Args[1:]})
+		if err != nil {
+			os.Exit(2)
+		}
+		if err := os.WriteFile(outPath, payload, 0o644); err != nil {
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
 	if os.Getenv(fakeServerEnv) == "1" { // proc_test.go：测试程序自己扮演服务器进程
 		os.Exit(fakeserver.Run())
 	}
+	if len(os.Args) == 2 && os.Args[1] == "-version" { // B5-38/B5-35：扮演可通过 java -version 的测试 Java 17
+		fmt.Fprintln(os.Stderr, `openjdk version "17.0.1" 2021-10-19`)
+		os.Exit(0)
+	}
+	// 不连外网（见 dltest.NoInternet）：取版本清单是先试网络、取不到才用下面这份缓存。有网的机器上，走真实 context 的
+	// 接管（AdoptAsync）会真的去连 bmclapi 和 piston-meta 下载整份清单，再把缓存里这份测试用的盖掉；整包跑时第一次连出去
+	// 就落在 TestAdoptPreservesCustomLog4jXMLWithoutReference 的第一个子测试上，要三四秒，机器忙或网慢时超过它等任务的期限，
+	// 报「等待任务结束超时」（2026-12-06 记拨号查出来的）。挡掉以后取清单马上失败、落回这份，有没有网结果都一样。
+	dltest.NoInternet()
 	dir, err := os.MkdirTemp("", "amh-inst-test")
 	if err != nil {
 		panic(err)
@@ -45,15 +79,29 @@ func TestMain(m *testing.M) {
 	if err := os.WriteFile(filepath.Join(dir, "version_manifest_v2.json"), []byte(testManifest), 0o644); err != nil {
 		panic(err)
 	}
-	// adopt_test.go：一个「本机已安装」的假 Java 17（java.Cached 从缓存目录的 javas.json 读）
+	// adopt_test.go：一个「本机已安装」的假 Java 17（复制测试可执行文件以便通过 java -version 检查）
 	testJava17 = filepath.Join(dir, "jdk17", "bin", fakeJavaBin())
-	javas, _ := json.Marshal([]map[string]any{{"path": testJava17, "major": 17, "version": "17.0.1"}})
-	if err := os.MkdirAll(filepath.Dir(testJava17), 0o755); err != nil {
+	testJava26 = filepath.Join(dir, "jdk-latest", "bin", fakeJavaBin())
+	javas, _ := json.Marshal([]map[string]any{{"path": testJava17, "major": 17, "version": "17.0.1"}, {"path": testJava26, "major": 26, "version": "26.0.1"}})
+	for _, p := range []string{testJava17, testJava26} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			panic(err)
+		}
+	}
+	if err := os.WriteFile(testJava26, nil, 0o755); err != nil {
 		panic(err)
 	}
-	for p, b := range map[string][]byte{testJava17: nil, filepath.Join(dir, "javas.json"): javas} {
-		if err := os.WriteFile(p, b, 0o644); err != nil {
-			panic(err)
+	if err := os.WriteFile(filepath.Join(dir, "javas.json"), javas, 0o644); err != nil {
+		panic(err)
+	}
+	if selfExe, err := os.Executable(); err == nil {
+		if in, oerr := os.Open(selfExe); oerr == nil {
+			out, cerr := os.OpenFile(testJava17, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+			if cerr == nil {
+				_, _ = io.Copy(out, in)
+				_ = out.Close()
+			}
+			_ = in.Close()
 		}
 	}
 	code := m.Run()
@@ -68,7 +116,7 @@ func TestLaunchArgsConsoleUTF8(t *testing.T) {
 	i := &Instance{Settings: Settings{Name: "t", Core: mcsrc.CoreNeoForge, MC: "1.21.1", JavaPath: `C:\java\bin\java.exe`, XmxMB: 4096, XmsMB: 1024,
 		LaunchTarget: "args:libraries/net/neoforged/neoforge/21.1.265/win_args.txt", ExtraJVM: []string{"-XX:+UseG1GC"}}, Dir: dir}
 	got := launchArgs(i)
-	want := []string{"-Xms1024M", "-Xmx4096M", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-XX:+UseG1GC",
+	want := []string{"-Xms1024M", "-Xmx4096M", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-XX:-OmitStackTraceInFastThrow", "-XX:+UseG1GC",
 		"@" + filepath.FromSlash("libraries/net/neoforged/neoforge/21.1.265/win_args.txt"), "nogui"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("launchArgs = %q\nwant %q", got, want)
@@ -89,10 +137,17 @@ func TestLaunchArgsConsoleUTF8(t *testing.T) {
 	// 控制台编码手动选了 GBK：只留 file.encoding，输出还是系统编码，按 GBK 解才对得上
 	i.ConsoleEncoding = "gbk"
 	got = launchArgs(i)
-	want = []string{"-Xms1024M", "-Xmx4096M", "-Dfile.encoding=UTF-8", "-XX:+UseG1GC",
+	want = []string{"-Xms1024M", "-Xmx4096M", "-Dfile.encoding=UTF-8", "-XX:-OmitStackTraceInFastThrow", "-XX:+UseG1GC",
 		"@" + filepath.FromSlash("libraries/net/neoforged/neoforge/21.1.265/win_args.txt"), "nogui"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("GBK 时 launchArgs = %q\nwant %q", got, want)
+	}
+
+	// 用户已显式配置 OmitStackTraceInFastThrow 时不重复追加
+	i.ExtraJVM = []string{"-XX:+OmitStackTraceInFastThrow"}
+	got = launchArgs(i)
+	if slices.Contains(got, "-XX:-OmitStackTraceInFastThrow") {
+		t.Fatalf("用户已指定 OmitStackTraceInFastThrow 时不应覆盖/重复追加: %q", got)
 	}
 }
 
@@ -163,8 +218,9 @@ func TestUpdateSettingsKeepsLog4jFix(t *testing.T) {
 				t.Fatalf("instance.json extraJvm = %q, want %q", saved.ExtraJVM, c.want)
 			}
 
-			// run.bat 与托管启动同源（launchArgs）：缓解参数要么都在、要么都不在
-			bat, err := os.ReadFile(filepath.Join(dir, "run.bat"))
+			// 启动脚本与托管启动同源（launchArgs）：缓解参数要么都在、要么都不在
+			scriptName := runScriptName()
+			script, err := os.ReadFile(filepath.Join(dir, scriptName))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -174,8 +230,8 @@ func TestUpdateSettingsKeepsLog4jFix(t *testing.T) {
 				if got := slices.Contains(args, f); got != want {
 					t.Errorf("launchArgs 含 %s = %v, want %v（%q）", f, got, want, args)
 				}
-				if got := strings.Contains(string(bat), batQuoteArg(f)); got != want {
-					t.Errorf("run.bat 含 %s = %v, want %v\n%s", f, got, want, bat)
+				if got := strings.Contains(string(script), quoteRunScriptArg(f)); got != want {
+					t.Errorf("%s 含 %s = %v, want %v\n%s", scriptName, f, got, want, script)
 				}
 			}
 		})
@@ -278,7 +334,46 @@ func TestInstallerSaid(t *testing.T) {
 	if err := feed("Failed to validate certificates for https://x/ this typically means you have an outdated java.", "The server installed successfully").err(); err != nil {
 		t.Errorf("提示过证书问题但最后装成了，不算失败：%v", err)
 	}
-	// 没见过成功那句话、也没有证书问题（不认识的安装器版本）：不拦，只由调用方提醒一句
+	// 报了安装出错、又没说装成功：算失败（Forge 2.0 / NeoForge）
+	if err := feed(
+		"Target Directory: .",
+		"These libraries failed to download. Try again.",
+		"There was an error during installation",
+	).err(); err == nil || !strings.Contains(err.Error(), "There was an error during installation") {
+		t.Errorf("报了安装出错又没说装成功，应算失败：%v", err)
+	}
+	// Forge 1.x 与其余几句官方出错/中止提示，没说成功时都算失败
+	for _, msg := range []string{
+		"There was an error during server installation",
+		"A problem installing was detected, install cannot continue",
+		"A problem installing the server was detected, server install cannot continue",
+		"Due to java limitation, please do not run this jar in a folder ending with !",
+	} {
+		if err := feed("Target Directory: .", msg).err(); err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("输出 %q 且没说成功，应算失败：%v", msg, err)
+		}
+	}
+	// 中途下载重试打了异常栈、校验失败，最后仍装成了：不算失败
+	if err := feed(
+		"java.net.SocketTimeoutException: connect timed out",
+		"\tat java.net.PlainSocketImpl.socketConnect(Native Method)",
+		"Download failed: Checksum invalid, deleting file:",
+		"The server installed successfully",
+	).err(); err != nil {
+		t.Errorf("中途有异常栈但最后装成功，不算失败：%v", err)
+	}
+	// 出现过失败句，但后面仍说了成功：以成功为准
+	if err := feed("There was an error during installation", "The server installed successfully").err(); err != nil {
+		t.Errorf("前面出过失败句但最后装成功，不算失败：%v", err)
+	}
+	// 带 Error 字样但不是安装出错总结句：不拦
+	if err := feed(
+		"Error checking https://files.minecraftforge.net/: Remote host terminated the handshake",
+		"Done.",
+	).err(); err != nil {
+		t.Errorf("仅带 Error 字样而非安装出错总结句，不应拦：%v", err)
+	}
+	// 没见过成功那句话、也没有已知报错（不认识的安装器版本）：不拦，只由调用方提醒一句
 	unknown := feed("Target Directory: .", "Done.")
 	if err := unknown.err(); err != nil || unknown.success {
 		t.Errorf("不认识的输出不该拦：%v %+v", err, unknown)
@@ -293,12 +388,12 @@ func TestPreviewSettingsDoesNotHoldProcLockDuringJarCheck(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	oldCheck := checkLog4jSelfFixed
-	t.Cleanup(func() { checkLog4jSelfFixed = oldCheck })
-	checkLog4jSelfFixed = func(string, string) bool {
+	oldCheck := checkLog4jJar
+	t.Cleanup(func() { checkLog4jJar = oldCheck })
+	checkLog4jJar = func(string, string) log4jJarView {
 		once.Do(func() { close(entered) })
 		<-release
-		return false
+		return log4jJarView{}
 	}
 
 	i := &Instance{

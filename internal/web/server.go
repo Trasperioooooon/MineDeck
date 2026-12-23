@@ -12,12 +12,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"minedeck/internal/app"
 	"minedeck/internal/assistant"
@@ -47,6 +51,9 @@ func WithMCP(m *mcp.Service) Option { return func(s *Server) { s.mcp = m } }
 
 // New 建好路由。reg 是操作层的注册表，asst 是应用内助手，都在 main 里建好：两者共用同一个注册表（提案存在里面）。
 func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assistant.Service, opts ...Option) http.Handler {
+	if app.RuntimeLocalPort > 0 {
+		app.SetLocalAdminPort(app.RuntimeLocalPort)
+	}
 	s := &Server{mgr: mgr, tun: tun, ops: reg, asst: asst}
 	for _, o := range opts {
 		o(s)
@@ -64,7 +71,19 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	mux.HandleFunc("GET /api/bg", s.handleBGList)
 	mux.HandleFunc("POST /api/pickdir", s.handlePickDir)
 	mux.HandleFunc("POST /api/openpath", s.handleOpenPath)
+	mux.HandleFunc("GET /api/auth/probe", s.handleAuthProbe)
+	mux.HandleFunc("GET /api/auth/me", s.handleAuthMe)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("POST /api/logout", s.handleLogout)
+	mux.HandleFunc("GET /api/auth/sessions", s.handleAuthSessions)
+	mux.HandleFunc("DELETE /api/auth/sessions/{id}", s.handleAuthSessionRevoke)
+	mux.HandleFunc("GET /api/auth/audit", s.handleAuthAudit)
+	mux.HandleFunc("POST /api/auth/audit/seen", s.handleAuthAuditSeen)
+	mux.HandleFunc("POST /_local/passwd", s.handleLocalPasswd)
+	mux.HandleFunc("POST /_local/auth-unban", s.handleLocalAuthUnban)
+	mux.HandleFunc("POST /_local/token-reset", s.handleLocalTokenReset)
+	mux.HandleFunc("POST /_local/config", s.handleLocalConfigUpdate)
+	mux.HandleFunc("POST /_local/tls-regen", s.handleLocalTLSRegen)
 	mux.HandleFunc("POST /api/shutdown", s.handleShutdown)
 	mux.HandleFunc("PUT /api/config", s.handleSetConfig)
 	mux.HandleFunc("POST /api/update/check", s.handleUpdateCheck)
@@ -109,18 +128,20 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	mux.HandleFunc("POST /api/tunnels/{id}/start", s.handleTunnelStart)
 	mux.HandleFunc("POST /api/tunnels/{id}/stop", s.handleTunnelStop)
 	mux.HandleFunc("GET /api/tunnels/{id}/console", s.handleTunnelConsole)
-	s.tunnelAccountRoutes(mux) // 穿透平台账户（OpenFrp / Sakura），见 tunnel_accounts.go
 
 	s.musicRoutes(mux)     // 音乐共享（第五阶段），见 music.go
+	s.voiceRoutes(mux)     // 开启远程语音（#48），见 voice.go
 	s.gameChatRoutes(mux)  // 游戏内 AI（第四阶段），见 gamechat.go
 	s.companionRoutes(mux) // AI 伙伴（第七阶段），见 companion.go
 	s.transferRoutes(mux)  // 实例交接包（.mdpack），见 transfer.go
 	s.modcartRoutes(mux)   // 自选模组 + 购物车，见 modcart.go
 	s.worldRoutes(mux)     // 地图导入，见 worldimport.go
 	s.toolboxRoutes(mux)   // 工具箱，见 toolbox.go
+	s.accountRoutes(mux)   // 穿透平台账户（OpenFrp、樱花穿透），见 accounts.go
 
 	mux.HandleFunc("POST /api/instances/{name}/start", s.handleInstStart)
 	mux.HandleFunc("DELETE /api/instances/{name}/start-error", s.instOp("instance.starterr.clear"))
+	mux.HandleFunc("DELETE /api/instances/{name}/mcdr-notice", s.instOp("instance.mcdrnotice.dismiss"))
 	mux.HandleFunc("POST /api/instances/{name}/stop", s.instOp("instance.stop"))
 	mux.HandleFunc("POST /api/instances/{name}/kill", s.instOp("instance.kill"))
 	mux.HandleFunc("POST /api/instances/{name}/opendir", s.handleOpenDir)
@@ -135,7 +156,9 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	mux.HandleFunc("GET /api/ops/log", s.handleOpLog)
 
 	mux.HandleFunc("GET /api/ai/settings", s.handleAISettings)
-	mux.HandleFunc("PUT /api/ai/provider", s.handleAIProvider)
+	mux.HandleFunc("PUT /api/ai/profiles", s.handleAIProfileSave)
+	mux.HandleFunc("POST /api/ai/profiles/{id}/use", s.handleAIProfileUse)
+	mux.HandleFunc("DELETE /api/ai/profiles/{id}", s.handleAIProfileRemove)
 	mux.HandleFunc("POST /api/ai/models", s.handleAIModels)
 	mux.HandleFunc("POST /api/ai/test", s.handleAITest)
 	mux.HandleFunc("PUT /api/ai/quota", s.handleAIQuota)
@@ -147,35 +170,329 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	s.troubleshootRoutes(mux)
 	s.mcpRoutes(mux) // MCP 接口，见 mcp.go
 
-	return guardUploads(secure(mux))
+	// v3.3.0 阶段 3 到 6 并行开发：每个阶段的新路由登记在自己的文件里（routes_stage3.go … routes_stage6.go），
+	// 不往上面这张表里加（docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节）
+	s.stage3Routes(mux)
+	s.stage4Routes(mux)
+	s.stage5Routes(mux)
+	s.stage6Routes(mux)
+	s.filesRoutes(mux) // 详情页「文件」（文件管理，2026-12-16）
+	s.cloudRoutes(mux) // 「云服务器」列表（2026-12-15 草图，见 cloud.go）
+
+	return guardUploads(guardRequestBody(secure(s, readSmallBody(mux))))
 }
 
-// secure 校验 Host、API Token 或局域网会话 Cookie。两样都只管「能不能进来」；进来以后算不算本机，见 callerOf。
-func secure(next http.Handler) http.Handler {
+var nonUploadBodyReadTimeout = 30 * time.Second
+
+type bodyEOFTracker struct {
+	io.ReadCloser
+	eof atomic.Bool
+}
+
+func (b *bodyEOFTracker) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.eof.Store(true)
+	}
+	return n, err
+}
+
+// guardRequestBody 为非上传的带请求体请求（JSON/表单 POST 等）设置读取超时，并在未读到 EOF 就提前拒绝时立刻终止读流；
+// 无请求体的 GET 与 SSE 长连接完全不设置任何读期限。
+func guardRequestBody(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cfg := app.GetConfig()
-		session := syncSession(cfg)
-		lan := cfg.ListenLAN && cfg.AccessPasswordHash != ""
-		if !lan {
-			host := r.Host
-			if h, _, err := splitHostPort(host); err == nil {
-				host = h
-			}
-			// 还要看连接真的来自本机：关掉局域网访问后不重启，程序仍监听在 0.0.0.0 上，只看 Host 头的话，
-			// 局域网里自己填 Host: 127.0.0.1 的客户端（curl）照样能带着旧会话调接口、对 /api/login 猜密码（独立评审发现）
-			if (host != "127.0.0.1" && host != "localhost" && host != "[::1]" && host != "::1") || !isLoopbackReq(r) {
-				http.Error(w, "forbidden host", http.StatusForbidden)
-				return
-			}
+		if uploadOf(r) != nil || (r.ContentLength == 0 && len(r.TransferEncoding) == 0) || r.Body == nil || r.Body == http.NoBody {
+			next.ServeHTTP(w, r)
+			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/login" {
-			if !hasToken(r) && !validSession(r, session) {
-				writeErr(w, http.StatusUnauthorized, fmt.Errorf("需要登录"))
-				return
+		ctrl := http.NewResponseController(w)
+		_ = ctrl.SetReadDeadline(time.Now().Add(nonUploadBodyReadTimeout))
+		tr := &bodyEOFTracker{ReadCloser: r.Body}
+		r.Body = tr
+		defer func() {
+			if tr.eof.Load() {
+				_ = ctrl.SetReadDeadline(time.Time{})
+			} else {
+				_ = ctrl.SetReadDeadline(time.Now())
 			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+const smallBody = 64 << 10
+
+// readSmallBody 先把小的请求体整个读进内存，再交给处理函数。放在 secure 之后：没通过检查的请求不在这里等。
+//
+// 有的处理函数不看请求体（界面的 POST 都带一个 {}）。回答超过 net/http 的缓冲时，它会自己收掉剩下的请求体，
+// 接着在后台盯着这条连接；guardRequestBody 不知道已经收完，把读期限设成现在，后台那次读就报超时，net/http 当作客户端断开，
+// 取消的是整条连接的 Context。浏览器会重复使用连接，之后的请求一上来就是已取消，事件流一开就断。
+func readSmallBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if uploadOf(r) == nil && r.ContentLength > 0 && r.ContentLength <= smallBody {
+			b, err := io.ReadAll(r.Body)
+			var rest io.Reader = bytes.NewReader(b)
+			if err != nil { // 没读全（太慢、断开）：让处理函数在读的时候照旧碰到这个错
+				rest = io.MultiReader(rest, errReader{err})
+			}
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{rest, r.Body}
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
+func effectiveSecureMode(cfg app.Config, r *http.Request) string {
+	if cfg.AccessPasswordHash == "" {
+		return app.ListenModeLocal
+	}
+	m := cfg.EffectiveListenMode()
+	if m == app.ListenModePublic {
+		hasTLS := r.TLS != nil || cfg.HasTLS() || app.RuntimeTLS
+		hasProxy := len(cfg.TrustedProxies) > 0 && hasNonEmptyStrings(cfg.AllowedHosts)
+		if !hasTLS && !hasProxy {
+			return app.ListenModeLAN
+		}
+	}
+	return m
+}
+
+func hasNonEmptyStrings(list []string) bool {
+	for _, s := range list {
+		if strings.TrimSpace(s) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func isNonIdempotentMethod(m string) bool {
+	return m != http.MethodGet && m != http.MethodHead && m != http.MethodOptions
+}
+
+func isRemoteAdminPlatformAllowed() bool {
+	return app.IsLinuxHeadless()
+}
+
+func setSecurityResponseHeaders(w http.ResponseWriter) {
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+}
+
+func writeForbiddenHost(w http.ResponseWriter, r *http.Request, host, mode string) {
+	trimmedHost := strings.TrimSpace(host)
+	isStructured := strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/")
+	if app.IsLinuxHeadless() {
+		if mode == app.ListenModePublic {
+			if isStructured {
+				writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 未在允许列表中，请在服务器上执行 minedeck config --add-allowed-host %s 登记该名称后重试", host, trimmedHost))
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			escHost := html.EscapeString(host)
+			escArg := html.EscapeString(trimmedHost)
+			_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无法访问 - 主机名未登记</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 20px;line-height:1.7;color:#1f2937}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style></head><body><h2>当前访问的主机名未在允许列表中</h2><p>你正在通过主机名 <code>%s</code> 访问 MineDeck，该名称当前未被允许。</p><p>请在服务器上通过以下命令将该名称追加到允许列表后重试：</p><p><code>minedeck config --add-allowed-host %s</code></p></body></html>`, escHost, escArg)
+			return
+		}
+		if isStructured {
+			writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 未在允许列表中，可直接改用局域网 IP 打开，或在服务器上执行 minedeck config --add-allowed-host %s 登记该名称", host, trimmedHost))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		escHost := html.EscapeString(host)
+		escArg := html.EscapeString(trimmedHost)
+		_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无法访问 - 主机名未登记</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 20px;line-height:1.7;color:#1f2937}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style></head><body><h2>当前访问的主机名未在允许列表中</h2><p>你正在通过主机名 <code>%s</code> 访问 MineDeck，该名称当前未被允许。</p><p>可以直接改用服务器的局域网 IP 打开，或在服务器上通过以下命令将该名称追加到允许列表后重试：</p><p><code>minedeck config --add-allowed-host %s</code></p></body></html>`, escHost, escArg)
+		return
+	}
+	if isStructured {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 不在允许列表中，请直接改用这台电脑的 IP 地址打开", host))
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	escHost := html.EscapeString(host)
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>无法访问 - 主机名未登记</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 20px;line-height:1.7;color:#1f2937}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style></head><body><h2>当前访问的主机名未在允许列表中</h2><p>你正在通过主机名 <code>%s</code> 访问 MineDeck，当前未将该名称列入允许访问范围。</p><p>请改用这台电脑的 IP 地址重新打开 MineDeck。</p></body></html>`, escHost)
+}
+
+// secure 统一入口安全网关：代理头/真实 IP 解析、三档监听范围与私网门禁、Host/allowedHosts、
+// /mcp 防反代穿透、严格单源 Cookie 与 amh_local_media、Origin/Sec-Fetch-Site/X-CSRF-Token 防跨站。
+func secure(s *Server, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setSecurityResponseHeaders(w)
+		cfg := app.GetConfig()
+		sessions.SyncConfig(cfg)
+
+		mode := effectiveSecureMode(cfg, r)
+		onLocalSock := mcp.IsLocalSocketContext(r.Context())
+		onLocalPort := IsLocalPort(r)
+
+		info, status, err := ResolveClientIP(r, cfg, mode, onLocalPort, onLocalSock)
+
+		// /mcp 在任何代理/非直连回环下直接回 403，禁止经由反代穿透
+		if r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/mcp/") {
+			if err != nil || !info.DirectLocal || info.Proxied || info.OnProxyMain {
+				if s != nil && s.mcp != nil {
+					r = r.WithContext(mcp.WithProxyBlocked(r.Context()))
+					s.mcp.ServeHTTP(w, r)
+					return
+				}
+				writeErr(w, http.StatusForbidden, fmt.Errorf("外部 AI（MCP）接口禁止经代理访问"))
+				return
+			}
+		}
+		if err != nil {
+			writeErr(w, status, err)
+			return
+		}
+
+		// 三档监听模式与无 HTTPS 私网白名单检查
+		if cfg.AccessPasswordHash == "" {
+			if !info.DirectLocal {
+				writeErr(w, http.StatusForbidden, fmt.Errorf("未设置访问密码前仅允许本机访问"))
+				return
+			}
+		} else {
+			switch mode {
+			case app.ListenModeLocal:
+				if !info.DirectLocal {
+					if !info.FromTrustedProxy || len(cfg.TrustedProxies) == 0 {
+						writeErr(w, http.StatusForbidden, fmt.Errorf("当前仅允许本机访问"))
+						return
+					}
+					if !info.IsHTTPS && !IsAllowedLANClient(info.ClientIP) {
+						writeErr(w, http.StatusForbidden, fmt.Errorf("未启用 HTTPS 时仅允许局域网或私有网络访问"))
+						return
+					}
+				}
+			case app.ListenModeLAN:
+				if app.IsLinuxHeadless() && !info.DirectLocal && !IsAllowedLANClient(info.ClientIP) {
+					writeErr(w, http.StatusForbidden, fmt.Errorf("局域网模式仅允许局域网与私有网络设备访问"))
+					return
+				}
+			case app.ListenModePublic:
+				if !info.DirectLocal && !info.IsHTTPS {
+					writeErr(w, http.StatusForbidden, fmt.Errorf("公网模式强制要求使用 HTTPS 连接"))
+					return
+				}
+			}
+		}
+
+		// Host / X-Forwarded-Host 校验
+		if !isAllowedHostValue(r.Host, cfg, mode, info.DirectLocal, info.IsHTTPS) {
+			writeForbiddenHost(w, r, r.Host, mode)
+			return
+		}
+		if info.Proxied && info.ForwardedHost != "" {
+			if !isAllowedHostValue(info.ForwardedHost, cfg, mode, false, info.IsHTTPS) {
+				writeForbiddenHost(w, r, info.ForwardedHost, mode)
+				return
+			}
+		}
+
+		// _local 管理路由严格只接受 local.sock + 有效 X-Token
+		if strings.HasPrefix(r.URL.Path, "/_local/") {
+			if !onLocalSock || !hasToken(r) {
+				writeErr(w, http.StatusForbidden, fmt.Errorf("forbidden"))
+				return
+			}
+			info.TokenAuth = true
+			next.ServeHTTP(w, r.WithContext(withReqAuthInfo(r.Context(), info)))
+			return
+		}
+
+		// 鉴权判定：直连本机 X-Token / 本机只读媒体流 Cookie / 远程多设备会话 Cookie（严格单源读取）
+		if info.DirectLocal && hasToken(r) {
+			info.TokenAuth = true
+			issueLocalMediaCookieIfNeeded(w, r, info.IsHTTPS)
+		} else if isLocalMediaStream(r, info.DirectLocal) {
+			info.LocalMedia = true
+		} else if remoteAccessEnabled(cfg) {
+			if rawTok := readSessionCookie(r, info, cfg); rawTok != "" {
+				ipStr := info.ClientIP.Unmap().String()
+				if !info.ClientIP.IsValid() {
+					ipStr = r.RemoteAddr
+				}
+				if rec, ok := sessions.Authenticate(rawTok, ipStr); ok {
+					info.Session = rec
+				}
+			}
+		}
+
+		r = r.WithContext(withReqAuthInfo(r.Context(), info))
+
+		isAPI := strings.HasPrefix(r.URL.Path, "/api/")
+		isBG := strings.HasPrefix(r.URL.Path, "/bg/")
+		nonIdemp := isNonIdempotentMethod(r.Method)
+
+		// 跨站 Sec-Fetch-Site 检查：API、壁纸下载及所有非幂等请求禁止 cross-site 与 same-site
+		if isAPI || isBG || nonIdemp || isMediaOrDownloadRoute(r) {
+			sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+			if sfs != "" && sfs != "same-origin" && sfs != "none" {
+				writeErr(w, http.StatusForbidden, fmt.Errorf("拒绝跨站请求"))
+				return
+			}
+		}
+
+		// 所有非幂等请求（含 /api/login）强校验 Origin / Referer 全等同源
+		if nonIdemp && r.URL.Path != "/mcp" {
+			if err := CheckSameOriginNonIdempotent(r, info); err != nil {
+				writeErr(w, http.StatusForbidden, err)
+				return
+			}
+		}
+
+		// 未登录禁止访问私人壁纸 GET /bg/{name}
+		if isBG {
+			if !info.TokenAuth && !info.LocalMedia && info.Session == nil {
+				writeErr(w, http.StatusUnauthorized, fmt.Errorf("需要登录"))
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		if isAPI && r.URL.Path != "/api/login" && r.URL.Path != "/api/auth/probe" {
+			if !info.TokenAuth && !info.LocalMedia && info.Session == nil {
+				writeErr(w, http.StatusUnauthorized, fmt.Errorf("需要登录"))
+				return
+			}
+			// 凭 Cookie 会话调用任何非幂等接口（含 multipart 与无体 POST）必须携带匹配的 X-CSRF-Token
+			if nonIdemp && !info.TokenAuth {
+				if info.Session == nil {
+					writeErr(w, http.StatusForbidden, fmt.Errorf("缺少有效访问授权"))
+					return
+				}
+				gotCSRF := r.Header.Get("X-CSRF-Token")
+				if gotCSRF == "" || len(gotCSRF) != len(info.Session.CSRFToken) ||
+					!constantTimeEqual(gotCSRF, info.Session.CSRFToken) {
+					writeErr(w, http.StatusForbidden, fmt.Errorf("安全校验未通过，请刷新页面后重试"))
+					return
+				}
+			}
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func constantTimeEqual(a, b string) bool {
+	if len(a) != len(b) || len(a) == 0 {
+		return false
+	}
+	var diff byte
+	for i := 0; i < len(a); i++ {
+		diff |= a[i] ^ b[i]
+	}
+	return diff == 0
 }
 
 // splitHostPort 拆分 Host 头，正确处理裸 IPv6（如 ::1 / [::1]，有无端口皆可），
@@ -194,8 +511,26 @@ func noCache(next http.Handler) http.Handler {
 	})
 }
 
-// Go 内置的扩展名表没有 .woff2（Windows 上还会去查注册表，结果因机器而异），显式登记。
-func init() { _ = mime.AddExtensionType(".woff2", "font/woff2") }
+// staticTypes 内嵌网页文件按扩展名下发的类型，一律显式登记，不靠 Go 的内置表：内置表里没有 .woff2，
+// 而且 Windows 上 Go 会拿注册表里的值盖掉内置的，结果因机器而异。脚本按模块加载（<script type="module">、import）时，
+// 类型不是 JavaScript 的浏览器直接拒绝执行，样式表的类型不对也不会生效，所以这两样尤其不能交给系统决定。
+var staticTypes = map[string]string{
+	".html":  "text/html; charset=utf-8",
+	".css":   "text/css; charset=utf-8",
+	".js":    "text/javascript; charset=utf-8",
+	".mjs":   "text/javascript; charset=utf-8",
+	".json":  "application/json",
+	".svg":   "image/svg+xml",
+	".png":   "image/png",
+	".jpg":   "image/jpeg",
+	".woff2": "font/woff2",
+}
+
+func init() {
+	for ext, typ := range staticTypes {
+		_ = mime.AddExtensionType(ext, typ)
+	}
+}
 
 // revalidate 给体积较大的内嵌静态文件（字体）加强 ETag（内容的 SHA-256）与 Cache-Control: no-cache：
 // 浏览器可以缓存，但每次使用前先带 If-None-Match 询问，内容没变就回 304，不重新下载；
@@ -229,17 +564,24 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 // writeErr 报错：error 是完整原文。报错链上有错误另给了一句给人看的话（Hint()，例如 AI 服务商的「Key 不对或已失效」）时，
-// 放进 hint：原文带着状态码和服务商的英文原话，界面的报错正文整句接不上，就接这一句（app.js 的 errSummary），原文照旧进「详情」。
-// 报错链上有错误说平台上已经建好了（PlatformCreated()，在穿透平台创建隧道、本机没导入成）时加 created: true：
-// 界面认它锁住「创建并导入」、引导去导入，再点一次平台上就多一条（A57）。
+// 放进 hint：原文带着状态码和服务商的英文原话，界面的报错正文整句接不上，就接这一句（next/js/kit/toast.js 的 errSummary），原文照旧进「详情」。
+// 报错链上有错误另带了几项（ErrorFields()，比如穿透平台账户「平台上已经有了」的 alreadyOnPlatform）时一并合进来，
+// 界面靠它们分辨该怎么说；ok、error、hint 三项不被它盖掉。没有这几项的错误，响应和以前一字不差。
 func writeErr(w http.ResponseWriter, code int, err error) {
-	body := map[string]any{"ok": false, "error": err.Error()}
+	body := map[string]any{}
+	var f interface{ ErrorFields() map[string]any }
+	if errors.As(err, &f) {
+		maps.Copy(body, f.ErrorFields())
+	}
+	body["ok"], body["error"] = false, err.Error()
+	delete(body, "hint")
 	if hint := errhint.FromError(err); hint != "" {
 		body["hint"] = hint
 	}
-	var c interface{ PlatformCreated() bool }
-	if errors.As(err, &c) && c.PlatformCreated() {
-		body["created"] = true
+	if code == http.StatusUnauthorized && app.IsLinuxHeadless() {
+		// 还没登录时界面拿不到 /api/app，不知道对面是不是 Linux 无界面版：401 带上这一项，登录框才能说「在服务器终端执行
+		// minedeck passwd」，而不是「去主机的设置页」（作者 12-18 定）。只在 Linux 上带，Windows 的回包一个字不变。
+		body["headless"] = true
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
@@ -284,10 +626,41 @@ func fmtBodyLimit(n int64) string {
 	return fmt.Sprintf("%d KB", n>>10)
 }
 
+func checkJSONContentType(r *http.Request, allowEmpty bool) error {
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = strings.TrimSpace(ct[:i])
+	}
+	if ct == "" {
+		if allowEmpty {
+			return nil
+		}
+		return ops.Errorf(http.StatusUnsupportedMediaType, "请求头 Content-Type 必须为 application/json")
+	}
+	if ct != "application/json" && !strings.HasSuffix(ct, "+json") {
+		return ops.Errorf(http.StatusUnsupportedMediaType, "不支持的请求类型（Content-Type 必须为 application/json）")
+	}
+	return nil
+}
+
+func decodeOptionalJSON(r *http.Request, limit int64, v any) error {
+	if err := checkJSONContentType(r, true); err != nil {
+		return err
+	}
+	err := decodeJSON(limitedBody(r, limit), v)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(r.Header.Get("Content-Type")) == "" {
+		return checkJSONContentType(r, false)
+	}
+	return nil
+}
+
 // readJSON 超过上限时原样返回 *http.MaxBytesError：登录接口自己还套着一层更小的上限，要靠它认出 413。
 func readJSON(r *http.Request, v any) error {
 	defer r.Body.Close()
-	return decodeJSON(limitedBody(r, maxSmallBody), v)
+	return decodeOptionalJSON(r, maxSmallBody, v)
 }
 
 // decodeJSON 先把限额内的整个请求读完、确认只有一个合法值，再交给调用方。
@@ -311,16 +684,46 @@ func decodeJSON(r io.Reader, v any) error {
 
 // ---------- 接到操作层 ----------
 
-// callerOf 网页请求的调用方：连接来自本机、并且带着这次启动的令牌，才算本机（浏览器和 WebView2 里的界面发请求时带
-// Sec-Fetch-Site: same-origin，记作 ui；其余本机程序记作 api）；别的一律算局域网，记下它的地址。
-//
-// 只看连接来自本机不够：frpc 这类转发程序也在本机，经它进来的请求地址都是 127.0.0.1。局域网登录的人建一条把公网端口
-// 转到 MineDeck 网页端口的隧道，再带着局域网 Cookie 从隧道进来，「仅本机」的操作就全放行了（2026-11-14 复审 PR #13 时发现）。
-// 令牌只交给本机的窗口（启动地址里的 ?token=），局域网登录拿不到它，所以只带 Cookie 的本机请求按局域网算。
+var populateRemoteCaller = func(c *ops.Caller, sessionID string, remoteAdmin bool, verifyCurrentPw func(string) error) {
+	if c == nil {
+		return
+	}
+	c.Local = false
+	c.SessionID = sessionID
+	c.RemoteAdmin = remoteAdmin
+	c.VerifyCurrentPassword = verifyCurrentPw
+}
+
+// callerOf 网页请求的调用方：非代理直连本机或 local.sock 且携带有效 X-Token 请求头时才算 Local；
+// 携带有效多设备会话 Cookie 时通过 populateRemoteCaller 注入 RemoteAdmin、SessionID 与密码二次校验回调。
 func callerOf(r *http.Request) ops.Caller {
-	if isLoopbackReq(r) && hasToken(r) {
+	if info, ok := authInfoOf(r); ok {
+		if info.DirectLocal && info.TokenAuth {
+			src := ops.SrcAPI
+			if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "same-origin") {
+				src = ops.SrcUI
+			}
+			return ops.Caller{Source: src, Actor: "本机", Local: true}
+		}
+		actor := info.ClientIP.Unmap().String()
+		if !info.ClientIP.IsValid() {
+			actor = r.RemoteAddr
+		}
+		c := ops.Caller{Source: ops.SrcLAN, Actor: actor}
+		if info.Session != nil {
+			sessID := info.Session.ID
+			ua := r.UserAgent()
+			clientIP := info.ClientIP
+			populateRemoteCaller(&c, sessID, isRemoteAdminPlatformAllowed(), func(pw string) error {
+				return verifyCurrentPasswordWithPool(r.Context(), sessID, pw, clientIP, ua)
+			})
+		}
+		return c
+	}
+
+	if !HasForwardingHeaders(r) && isLoopbackReq(r) && hasToken(r) {
 		src := ops.SrcAPI
-		if r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+		if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "same-origin") {
 			src = ops.SrcUI
 		}
 		return ops.Caller{Source: src, Actor: "本机", Local: true}
@@ -330,6 +733,18 @@ func callerOf(r *http.Request) ops.Caller {
 		host = r.RemoteAddr
 	}
 	return ops.Caller{Source: ops.SrcLAN, Actor: host}
+}
+
+// callerOfStream 专供白名单本机只读流（4 条 SSE 与 6 条流式下载/图标）使用，支持 amh_local_media 认定本机直连流身份。
+func callerOfStream(r *http.Request) ops.Caller {
+	if info, ok := authInfoOf(r); ok && info.DirectLocal && (info.TokenAuth || info.LocalMedia) {
+		src := ops.SrcAPI
+		if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "same-origin") {
+			src = ops.SrcUI
+		}
+		return ops.Caller{Source: src, Actor: "本机", Local: true}
+	}
+	return callerOf(r)
 }
 
 // do 解析请求 → ops.Do → 写回响应。先判权限，再调 parse 取参数（取不到按它带的状态码报，默认 400），最后执行。
@@ -380,7 +795,7 @@ func bodyArgs(r *http.Request, kv ...string) func() (ops.Args, error) {
 	return func() (ops.Args, error) {
 		defer r.Body.Close()
 		var m map[string]any
-		if err := decodeJSON(limitedBody(r, maxJSONBody), &m); err != nil {
+		if err := decodeOptionalJSON(r, maxJSONBody, &m); err != nil {
 			return nil, bodyErr(err)
 		}
 		if m == nil {

@@ -6,7 +6,7 @@ import (
 	"minedeck/internal/app"
 )
 
-// WebView2 默认底色：有合法的上报色就用它（大写 AARRGGBB，完全不透明）；没有或写法不对时退回默认方案的标题栏色。
+// WebView2 默认底色：有合法的上报色就用它（大写 AARRGGBB，完全不透明）；没有或写法不对时退回默认方案的窗口底色。
 func TestWebviewBackground(t *testing.T) {
 	app.Base = t.TempDir() // config.json 落到临时目录
 	set := func(c string) {
@@ -21,8 +21,8 @@ func TestWebviewBackground(t *testing.T) {
 	}
 	for _, c := range []string{"", "red", "#fff", "#12345g"} {
 		set(c)
-		if got := webviewBackground(); got != "FFEAE5D7" && got != "FF0E1210" {
-			t.Errorf("chromeColor=%q 应退回默认标题栏色，实际 %s", c, got)
+		if got := webviewBackground(); got != "FFF0ECE1" && got != "FF171D1A" {
+			t.Errorf("chromeColor=%q 应退回默认窗口底色，实际 %s", c, got)
 		}
 	}
 	if len(bootID) != 16 {

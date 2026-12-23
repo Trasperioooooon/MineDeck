@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
 
+	"minedeck/internal/linkmode"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
 )
@@ -18,8 +22,14 @@ import (
 // 导入时从压缩包里读出启动 Java 的那一行，安全的那几类带进这台服务器的自定义 JVM 参数，别的不带、说清楚。
 // 认不出启动 Java 的那一行就什么都不带。
 
-// importScripts 看哪几个脚本、按什么先后：Windows 的说了算（同接管时的 scanScripts），它们里面没有启动 Java 的那一行才看 .sh。
-var importScripts = []string{"run.bat", "start.bat", "run.sh", "start.sh"}
+// importScriptsForOS 看哪几个脚本、按什么先后（同接管时的 scanScriptsForOS）：
+// Windows 优先 .bat（它们里面没有启动 Java 的那一行才看 .sh）；非 Windows 优先 .sh（没有 .sh 或里面没有启动 Java 的那一行才回退 .bat）。
+func importScriptsForOS(goos string) []string {
+	if goos == "windows" {
+		return []string{"run.bat", "start.bat", "run.sh", "start.sh"}
+	}
+	return []string{"run.sh", "start.sh", "run.bat", "start.bat"}
+}
 
 // userJVMArgsFile Forge / NeoForge 的启动脚本用 @user_jvm_args.txt 读的参数文件，里面的也算脚本里的 JVM 参数。
 const userJVMArgsFile = "user_jvm_args.txt"
@@ -50,36 +60,32 @@ type scriptJVM struct {
 }
 
 // packScriptJVM 读压缩包里的启动脚本，认出启动 launch（jar:… 或 args:…）那一行 Java 的 JVM 参数并过一遍 filterScriptJVM。
-// found 为 false 是压缩包里没有这几个脚本。err 是有脚本却认不出（errNoJavaLine）、或者变量展开以后太长（errScriptTooLong，
-// 这时 sj.script 是那个脚本）：都什么都不带。
+// found 为 false 是压缩包里没有这几个脚本。err 是有脚本却认不出（errNoJavaLine）、或者变量、@user_jvm_args.txt 展开以后太长
+// （errScriptTooLong，这时 sj.script 是那个脚本）：都什么都不带。
 func packScriptJVM(pack *modpack.Pack, launch string) (sj scriptJVM, found bool, err error) {
-	files := modpack.ServerRootFiles(pack, append(slices.Clone(importScripts), userJVMArgsFile), 256<<10)
-	for _, name := range importScripts {
+	return packScriptJVMForOS(pack, launch, runtime.GOOS)
+}
+
+func packScriptJVMForOS(pack *modpack.Pack, launch, goos string) (sj scriptJVM, found bool, err error) {
+	scripts := importScriptsForOS(goos)
+	files := modpack.ServerRootFiles(pack, append(slices.Clone(scripts), userJVMArgsFile), 256<<10)
+	for _, name := range scripts {
 		b, ok := files[name]
 		if !ok {
 			continue
 		}
 		found = true
 		toks, err := scriptJavaOptions(b, strings.HasSuffix(name, ".bat"), launch)
+		if err == nil {
+			toks, err = expandUserJVMArgs(toks, files[userJVMArgsFile])
+		}
 		if errors.Is(err, errScriptTooLong) {
 			return scriptJVM{script: name}, true, err
 		}
 		if err != nil {
 			continue
 		}
-		var opts []string
-		for _, o := range toks {
-			if isUserJVMArgsRef(o) {
-				var args []string
-				for _, line := range strings.Split(string(bytes.TrimPrefix(files[userJVMArgsFile], []byte("\xef\xbb\xbf"))), "\n") {
-					args = append(args, argfileTokens(line)...)
-				}
-				opts = append(opts, jvmOptions(args)...)
-				continue
-			}
-			opts = append(opts, o)
-		}
-		sj = filterScriptJVM(opts)
+		sj = filterScriptJVM(toks)
 		sj.script = name
 		return sj, true, nil
 	}
@@ -87,6 +93,42 @@ func packScriptJVM(pack *modpack.Pack, launch string) (sj scriptJVM, found bool,
 		return scriptJVM{}, true, errNoJavaLine
 	}
 	return scriptJVM{}, false, nil
+}
+
+// expandUserJVMArgs 把参数里的 @user_jvm_args.txt 换成那份参数文件（userArgs，从压缩包里读的那份）里的 JVM 参数。
+// 包里没有这份文件时换成空的（安装器在文件夹里另写的那份不算：那是 MineDeck 刚装核心时生成的，不是包作者的参数）。
+// 参数文件只解析一次，引用几遍都用这一份；展开出来的加起来超过 maxScriptExpand 回 errScriptTooLong（同脚本里的变量，A43）：
+// 引用上一万遍、参数文件写满，几 KB 的压缩包就能展开出几十 GB。
+func expandUserJVMArgs(toks []string, userArgs []byte) ([]string, error) {
+	var opts, user []string
+	parsed, userLen, spent := false, 0, 0
+	for _, o := range toks {
+		if !isUserJVMArgsRef(o) {
+			opts = append(opts, o)
+			spent += len(o)
+			continue
+		}
+		if !parsed {
+			user, parsed = userJVMArgsOptions(userArgs), true
+			for _, a := range user {
+				userLen += len(a)
+			}
+		}
+		if spent += userLen; spent > maxScriptExpand {
+			return nil, errScriptTooLong
+		}
+		opts = append(opts, user...)
+	}
+	return opts, nil
+}
+
+// userJVMArgsOptions user_jvm_args.txt（Java 参数文件的写法：一行可以写几个，# 起是注释）里的 JVM 参数。
+func userJVMArgsOptions(b []byte) []string {
+	var args []string
+	for _, line := range strings.Split(string(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))), "\n") {
+		args = append(args, argfileTokens(line)...)
+	}
+	return jvmOptions(args)
 }
 
 func isUserJVMArgsRef(tok string) bool {
@@ -188,19 +230,31 @@ var jvmPairOptions = map[string]bool{
 	"--add-opens": true, "--add-exports": true, "--add-reads": true, "--add-modules": true, "--patch-module": true, "--limit-modules": true,
 }
 
+// joinJVMPairs 把后面跟着一个值的选项（jvmPairOptions）和它的值并成一项，别的原样。启动脚本、user_jvm_args.txt
+// （经 jvmOptions）和 variables.txt 的 JAVA_ARGS 都这样并，同一个参数在哪儿都算一项。
+func joinJVMPairs(toks []string) []string {
+	out := make([]string, 0, len(toks))
+	for k := 0; k < len(toks); k++ {
+		if jvmPairOptions[strings.ToLower(toks[k])] && k+1 < len(toks) {
+			out = append(out, toks[k]+" "+toks[k+1])
+			k++
+			continue
+		}
+		out = append(out, toks[k])
+	}
+	return out
+}
+
 // jvmOptions java 后面的参数里取出 JVM 参数：到 -jar、-m（后面是启动目标和给服务端的参数）或者第一个不是 - 开头的
-// （主类、@参数文件）为止。认不出的变量（%JAVA_OPTS%、$OPTS）多半是一串 JVM 参数，接着往下看，由 filterScriptJVM 说明为什么不带。
+// （主类、@参数文件）为止，成对的选项先并成一项（joinJVMPairs）。认不出的变量（%JAVA_OPTS%、$OPTS）多半是一串 JVM 参数，
+// 接着往下看，由 filterScriptJVM 说明为什么不带。
 func jvmOptions(toks []string) []string {
 	var opts []string
-	for k := 0; k < len(toks); k++ {
-		tok := toks[k]
+	for _, tok := range joinJVMPairs(toks) {
 		low := strings.ToLower(tok)
 		switch {
 		case low == "-jar" || low == "-m" || low == "--module":
 			return opts
-		case jvmPairOptions[low] && k+1 < len(toks):
-			opts = append(opts, tok+" "+toks[k+1])
-			k++
 		case strings.HasPrefix(tok, "-") || isUserJVMArgsRef(tok) || strings.ContainsAny(tok, "%$"):
 			opts = append(opts, tok)
 		default:
@@ -570,6 +624,11 @@ func filterScriptJVM(args []string) scriptJVM {
 	var sj scriptJVM
 	total := 0
 	for _, a := range args {
+		if strings.EqualFold(a, fullStackTraceFlag) {
+			// launchArgs 已默认附带 -XX:-OmitStackTraceInFastThrow：导入自有 run.bat 或外部脚本时不重复塞进自定义参数，也不算「没带」；
+			// 若脚本显式写了 -XX:+OmitStackTraceInFastThrow，仍照常带入以保留覆盖。
+			continue
+		}
 		why, memory := judgeScriptJVM(a)
 		switch {
 		case memory:
@@ -595,17 +654,68 @@ func hasAnyPrefix(s string, prefixes ...string) bool {
 // 有启动脚本却认不出时什么都不带，任务日志说一句。
 func applyScriptJVM(t *tasks.Task, inst *Instance, pack *modpack.Pack) {
 	sj, found, err := packScriptJVM(pack, inst.LaunchTarget)
+	reportPackScriptJVM(t, inst, sj, found, err)
+}
+
+// reportPackScriptJVM 按 packScriptJVM 的结果带参数、写日志（见 applyScriptJVM）。
+func reportPackScriptJVM(t *tasks.Task, inst *Instance, sj scriptJVM, found bool, err error) {
 	switch {
 	case !found:
 		return
 	case errors.Is(err, errScriptTooLong):
-		t.Logf("%s 里的变量展开以后太长（一个变量或一行超过 %d KB，或者整份加起来超过 %d MB），按认不出办，里面的 JVM 参数一个都没带过来；需要的话到「设置 → 启动与内存」里自己加",
+		t.Logf("%s 里的变量或 @user_jvm_args.txt 展开以后太长（一个变量或一行超过 %d KB，或者整份加起来超过 %d MB），按认不出办，里面的 JVM 参数一个都没带过来；需要的话到「设置 → 启动与内存」里自己加",
 			sj.script, maxScriptLine>>10, maxScriptExpand>>20)
 		return
 	case err != nil:
 		t.Logf("启动脚本里认不出启动 Java 的那一行（比如是用 start、if 或者 & 连着别的命令起的），里面的 JVM 参数没有带过来；需要的话到「设置 → 启动与内存」里自己加")
 		return
 	}
+	reportScriptJVM(t, inst, sj)
+}
+
+// variablesFile ServerPackCreator 这类包里给启动脚本读的变量文件（MINECRAFT_VERSION、JAVA_ARGS 这些）。
+const variablesFile = "variables.txt"
+
+// applyVariablesJVM ServerPackCreator 这类包的 JVM 参数不写在启动脚本里，写在 variables.txt 的 JAVA_ARGS 里（脚本只读变量）。
+// 照 applyScriptJVM 的同一套规矩带：内存按导入页上填的，安全的那几类带过来，别的不带、说清楚。
+// JAVA_ARGS 里写着 @user_jvm_args.txt 的，换成压缩包里那份参数文件里的（它是控制文件，不解压，文件夹里那份是安装器刚写的）；
+// 成对的选项（--add-opens X）先并成一项，同启动脚本；展开以后太长的按认不出办（expandUserJVMArgs）。
+// 没写 JAVA_ARGS 的按启动脚本认（同 applyScriptJVM，脚本里写着 @user_jvm_args.txt 的照样换成压缩包里那份）；
+// 没有启动脚本、或者脚本里没有启动 Java 的那一行时，参数只可能在压缩包里的 user_jvm_args.txt。
+// 脚本里有那一行的不再单看 user_jvm_args.txt：脚本没引用它，服务端启动时也不读它。
+func applyVariablesJVM(t *tasks.Task, inst *Instance, pack *modpack.Pack) {
+	files := modpack.ServerRootFiles(pack, []string{variablesFile, userJVMArgsFile}, 256<<10)
+	vars, hasVars := files[variablesFile]
+	if args := strings.TrimSpace(modpack.VariableOf(vars, "JAVA_ARGS")); args != "" {
+		opts, err := expandUserJVMArgs(joinJVMPairs(argfileTokens(args)), files[userJVMArgsFile])
+		if err != nil {
+			reportPackScriptJVM(t, inst, scriptJVM{script: variablesFile}, true, err)
+			return
+		}
+		sj := filterScriptJVM(opts)
+		sj.script = variablesFile
+		reportScriptJVM(t, inst, sj)
+		return
+	}
+	sj, found, err := packScriptJVM(pack, inst.LaunchTarget)
+	if !found || errors.Is(err, errNoJavaLine) {
+		if opts := userJVMArgsOptions(files[userJVMArgsFile]); len(opts) > 0 {
+			sj := filterScriptJVM(opts)
+			sj.script = userJVMArgsFile
+			reportScriptJVM(t, inst, sj)
+			return
+		}
+		if hasVars && found {
+			// ServerPackCreator 的 start.bat 只是转去跑 start.ps1，参数本来就写在 variables.txt 里：那里没写就是没有，不报认不出
+			t.Logf("variables.txt 里没写 JAVA_ARGS，包里也没有别的 JVM 参数要带过来")
+			return
+		}
+	}
+	reportPackScriptJVM(t, inst, sj, found, err)
+}
+
+// reportScriptJVM 把认出来的 JVM 参数（sj）里能带的放进 inst.ExtraJVM，带了哪些、没带哪些写进任务日志和任务的结果（告警）。
+func reportScriptJVM(t *tasks.Task, inst *Instance, sj scriptJVM) {
 	if len(sj.memory) > 0 {
 		t.Logf("%s 里的内存设置（%s）没有用，内存按导入页上填的 %d MB", sj.script, shortNames(sj.memory, 8), inst.XmxMB)
 	}
@@ -645,4 +755,183 @@ func clipArg(a string) string {
 		return string(r[:120]) + "…"
 	}
 	return a
+}
+
+// ErrRestrictedJavaAgentDisabled 表示受限模式下新增或修改了 -javaagent 参数，
+// 但未允许针对当前服务器文件夹挂载代理。
+var ErrRestrictedJavaAgentDisabled = errors.New("restricted javaagent disabled")
+
+type restrictedJavaAgentDisabledError struct {
+	arg string
+}
+
+func (e restrictedJavaAgentDisabledError) Error() string {
+	return fmt.Sprintf("当前访问权限不允许添加该 JVM 参数 %s（%s）", clipArg(e.arg), whyLoads)
+}
+
+func (e restrictedJavaAgentDisabledError) Unwrap() error {
+	return ErrRestrictedJavaAgentDisabled
+}
+
+// ValidateRestrictedExtraJVM 校验受限调用方（Linux 非本机会话或任何平台的 AI 助手/MCP）提交的自定义 JVM 参数：
+// 相比当前已保存的 keep 列表，任何新增或改动的参数均须通过 judgeScriptJVM 白名单。
+func ValidateRestrictedExtraJVM(args, keep []string) error {
+	return ValidateRestrictedExtraJVMWithDir(args, keep, "")
+}
+
+// ValidateRestrictedExtraJVMWithDir 同 ValidateRestrictedExtraJVM；当 allowJavaAgentInstDir 非空时，
+// 仅放行严格位于 allowJavaAgentInstDir 内且路径经逐级 os.Lstat 与 EvalSymlinks 验证的 -javaagent:<relpath>.jar[=<options>] 参数。
+func ValidateRestrictedExtraJVMWithDir(args, keep []string, allowJavaAgentInstDir string) error {
+	old := make(map[string]bool, len(keep)*2)
+	for _, k := range keep {
+		old[k] = true
+		if t := strings.TrimSpace(k); t != "" {
+			old[t] = true
+		}
+	}
+	for _, raw := range args {
+		a := strings.TrimSpace(raw)
+		if a == "" || old[raw] || old[a] || strings.EqualFold(a, fullStackTraceFlag) {
+			continue
+		}
+		if strings.HasPrefix(a, "-javaagent") {
+			if allowJavaAgentInstDir == "" {
+				return restrictedJavaAgentDisabledError{arg: a}
+			}
+			if err := validateAllowedJavaAgentArg(allowJavaAgentInstDir, a); err != nil {
+				return err
+			}
+			continue
+		}
+		why, memory := judgeScriptJVM(a)
+		if memory {
+			return fmt.Errorf("JVM 参数无需填写 %s：请在左侧设置内存", a)
+		}
+		if why != "" {
+			return fmt.Errorf("当前访问权限不允许添加该 JVM 参数 %s（%s）", clipArg(a), why)
+		}
+	}
+	return nil
+}
+
+func validateAllowedJavaAgentArg(instDir, arg string) error {
+	if !strings.HasPrefix(arg, "-javaagent:") {
+		return fmt.Errorf("Java 代理 JVM 参数 %s 格式无效：必须以 -javaagent: 开头", clipArg(arg))
+	}
+	if strings.ContainsRune(arg, 0) || strings.IndexFunc(arg, unicode.IsControl) >= 0 || strings.Contains(arg, `"`) {
+		return fmt.Errorf("Java 代理 JVM 参数 %s 包含非法字符", clipArg(arg))
+	}
+	rest := strings.TrimPrefix(arg, "-javaagent:")
+	jarRel, _, _ := strings.Cut(rest, "=")
+	if jarRel == "" {
+		return fmt.Errorf("Java 代理 JVM 参数 %s 缺少代理文件路径", clipArg(arg))
+	}
+	if strings.ContainsRune(jarRel, 0) {
+		return fmt.Errorf("Java 代理路径 %s 包含非法空字节", clipArg(jarRel))
+	}
+	if strings.Contains(jarRel, `\`) {
+		return fmt.Errorf("Java 代理路径 %s 不能包含反斜杠 \\，请使用 / 分隔的相对路径", clipArg(jarRel))
+	}
+	if strings.HasPrefix(jarRel, "/") || strings.HasPrefix(jarRel, "~") || strings.HasSuffix(jarRel, "/") {
+		return fmt.Errorf("Java 代理路径 %s 必须为当前服务器文件夹内的相对文件路径", clipArg(jarRel))
+	}
+	if hasDrivePrefix(jarRel) {
+		return fmt.Errorf("Java 代理路径 %s 不能包含盘符", clipArg(jarRel))
+	}
+	// 先检查原始段里是否有 ".."，避免带有符号链接父目录时被 path.Clean 提前折叠。
+	if slices.Contains(strings.Split(jarRel, "/"), "..") {
+		return fmt.Errorf("Java 代理路径 %s 不能包含上级路径引用 ..", clipArg(jarRel))
+	}
+	cleanSlash := path.Clean(jarRel)
+	cleanRel := filepath.FromSlash(cleanSlash)
+	if cleanSlash == "." || !filepath.IsLocal(cleanRel) {
+		return fmt.Errorf("Java 代理路径 %s 超出当前服务器文件夹范围", clipArg(jarRel))
+	}
+	if !strings.EqualFold(path.Ext(cleanSlash), ".jar") {
+		return fmt.Errorf("Java 代理文件 %s 扩展名必须为 .jar", clipArg(cleanSlash))
+	}
+
+	rootInfo, err := os.Lstat(instDir)
+	if err != nil {
+		return fmt.Errorf("无法检查当前服务器文件夹：%v", err)
+	}
+	if rootInfo.Mode()&os.ModeSymlink != 0 || linkmode.IsLink(rootInfo.Mode()) {
+		return fmt.Errorf("当前服务器文件夹不能为符号链接，禁止挂载 Java 代理")
+	}
+	if !rootInfo.IsDir() {
+		return fmt.Errorf("当前服务器路径不是有效文件夹")
+	}
+
+	segs := strings.Split(cleanSlash, "/")
+	cur := instDir
+	for idx, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("Java 代理路径 %s 包含无效路径段", clipArg(jarRel))
+		}
+		cur = filepath.Join(cur, seg)
+		st, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return fmt.Errorf("当前服务器文件夹内不存在代理文件 %s", clipArg(cleanSlash))
+			}
+			return fmt.Errorf("无法检查代理文件 %s：%v", clipArg(cleanSlash), err)
+		}
+		if st.Mode()&os.ModeSymlink != 0 || linkmode.IsLink(st.Mode()) {
+			return fmt.Errorf("Java 代理路径 %s 不能经过或指向符号链接", clipArg(cleanSlash))
+		}
+		if idx < len(segs)-1 {
+			if !st.IsDir() {
+				return fmt.Errorf("Java 代理路径中的 %s 不是文件夹", clipArg(seg))
+			}
+		} else if !st.Mode().IsRegular() {
+			return fmt.Errorf("Java 代理目标 %s 必须为普通文件", clipArg(cleanSlash))
+		}
+	}
+
+	realRoot, err := filepath.EvalSymlinks(instDir)
+	if err != nil {
+		return fmt.Errorf("无法解析服务器文件夹真实路径：%v", err)
+	}
+	realTarget, err := filepath.EvalSymlinks(cur)
+	if err != nil {
+		return fmt.Errorf("无法解析代理文件真实路径：%v", err)
+	}
+	if !InsideReal(realRoot, realTarget) || realTarget == realRoot {
+		return fmt.Errorf("Java 代理真实路径超出当前服务器文件夹范围")
+	}
+	return nil
+}
+
+func hasDrivePrefix(p string) bool {
+	if len(p) >= 2 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) && p[1] == ':' {
+		return true
+	}
+	return filepath.VolumeName(filepath.FromSlash(p)) != ""
+}
+
+// NonLoopbackDebugJVMWarning 检查参数中是否包含监听非回环地址的 JDWP 调试端口或 JMX 远程管理端口，供本机人工预览告警。
+func NonLoopbackDebugJVMWarning(args []string) string {
+	for _, raw := range args {
+		a := strings.TrimSpace(raw)
+		low := strings.ToLower(a)
+		if strings.HasPrefix(low, "-dcom.sun.management.jmxremote.port=") {
+			return "⚠ 检测到开启了 JMX 远程管理端口，请确认已开启鉴权并切勿暴露在公网，否则攻击者可远程执行任意代码"
+		}
+		if strings.HasPrefix(low, "-agentlib:jdwp") || strings.HasPrefix(low, "-xrunjdwp") {
+			if idx := strings.Index(low, "address="); idx >= 0 {
+				rest := low[idx+len("address="):]
+				if comma := strings.IndexByte(rest, ','); comma >= 0 {
+					rest = rest[:comma]
+				}
+				host := ""
+				if colon := strings.LastIndexByte(rest, ':'); colon >= 0 {
+					host = strings.Trim(strings.TrimSpace(rest[:colon]), "[]")
+				}
+				if host != "" && host != "127.0.0.1" && host != "localhost" && host != "::1" {
+					return "⚠ 检测到 JDWP 调试端口监听非本机地址（" + host + "），Java 调试协议无任何密码保护，暴露在外部网络将导致远程任意代码执行"
+				}
+			}
+		}
+	}
+	return ""
 }

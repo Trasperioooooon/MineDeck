@@ -12,7 +12,7 @@ import (
 func writeConfig(t *testing.T, c map[string]any) {
 	t.Helper()
 	b, _ := json.Marshal(c)
-	if err := os.WriteFile(configPath(), b, 0o644); err != nil {
+	if err := os.WriteFile(ConfigFile(), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -28,8 +28,8 @@ func fileHas(t *testing.T, name, s string) bool {
 
 // 旧配置里的明文 cfApiKey：启动时加密挪进 secrets.json，config.json 里不再有它，读出来照旧可用。
 func TestMigrateCFKey(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	writeConfig(t, map[string]any{"source": "auto", "cfApiKey": "plain-cf-key-123", "webhookUrl": "https://example.com/hook"})
@@ -38,8 +38,15 @@ func TestMigrateCFKey(t *testing.T) {
 	if fileHas(t, "config.json", "plain-cf-key-123") || fileHas(t, "config.json", "cfApiKey") {
 		t.Fatal("迁移后 config.json 里还有明文 Key")
 	}
-	if fileHas(t, "secrets.json", "plain-cf-key-123") || !fileHas(t, "secrets.json", `"cf.key": "dpapi:`) {
-		t.Fatal("secrets.json 里应是 DPAPI 密文")
+	wantPrefix := `"cf.key": "dpapi:`
+	switch runtime.GOOS {
+	case "linux":
+		wantPrefix = `"cf.key": "keyfile:`
+	case "darwin":
+		wantPrefix = `"cf.key": "keychain:`
+	}
+	if fileHas(t, "secrets.json", "plain-cf-key-123") || !fileHas(t, "secrets.json", wantPrefix) {
+		t.Fatalf("secrets.json 里应是加密密文（前缀 %s）", wantPrefix)
 	}
 	if !fileHas(t, "config.json", "https://example.com/hook") {
 		t.Fatal("迁移不应动其他配置")
@@ -79,8 +86,8 @@ func TestMigrateCFKeyFailureKeepsPlaintext(t *testing.T) {
 
 // 保存新 Key 加密存放，并顺手清掉残留的旧明文；空串清除；解不开时当作没设置。
 func TestSetCFKey(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	writeConfig(t, map[string]any{"source": "auto", "cfApiKey": "leftover-plain"})
@@ -97,10 +104,12 @@ func TestSetCFKey(t *testing.T) {
 	if set, bad := CFKeyState(); set || bad || CFKey() != "" {
 		t.Fatalf("清除后应为未设置：%v, %v, %q", set, bad, CFKey())
 	}
-	if err := os.WriteFile(filepath.Join(Base, "secrets.json"), []byte(`{"cf.key":"dpapi:AAAA"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if set, bad := CFKeyState(); set || !bad || CFKey() != "" {
-		t.Fatalf("解不开时应报 unreadable 并当作没设置：%v, %v, %q", set, bad, CFKey())
+	for _, badCipher := range []string{"dpapi:AAAA", "keyfile:AAAA", "keychain:AAAA"} {
+		if err := os.WriteFile(filepath.Join(Base, "secrets.json"), []byte(`{"cf.key":"`+badCipher+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if set, bad := CFKeyState(); set || !bad || CFKey() != "" {
+			t.Fatalf("%s 解不开时应报 unreadable 并当作没设置：%v, %v, %q", badCipher, set, bad, CFKey())
+		}
 	}
 }

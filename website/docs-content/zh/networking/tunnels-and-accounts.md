@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["内网穿透", "OpenFrp", "SakuraFrp", "樱花穿透", "frps", "frpc", "跟随服务器启动", "平台账户", "浏览器授权", "访问密钥", "杀毒软件"]
-updated: 2026-11-18
+updated: 2026-12-05
 aliases: []
 draft: false
 ---
@@ -49,7 +49,7 @@ draft: false
 | 服务商 | 需要填写的信息 | 客户端准备 |
 | --- | --- | --- |
 | **OpenFrp** | 在 OpenFrp 控制台建好本地端口对应游戏端口的 TCP 隧道，填入 **用户密钥** 与 **隧道 ID**。 | MineDeck 自动下载对应 `frpc`。 |
-| **樱花穿透（SakuraFrp）** | 在樱花官网建好隧道，填入 **访问密钥** 与 **隧道 ID**（公开服节点开关仅存在于方式 A 的创建对话框中）。 | 首次使用按卡片指引从樱花面板下载 Windows 版 `frpc` 放入指定文件夹。 |
+| **樱花穿透（SakuraFrp）** | 在樱花官网建好隧道，填入 **访问密钥** 与 **隧道 ID**（公开服节点开关仅存在于方式 A 的创建对话框中）。 | MineDeck 按当前电脑的系统自动下载樱花官方 `frpc`，并核对官方给出的校验值。 |
 | **自定义 frps** | 填写自建 `frps 服务器地址`、`frps 端口`、`auth token`、`公网远程端口` 与 `本地端口`（本地端口不可填 MineDeck 网页端口）。 | MineDeck 自动下载 `frpc`。 |
 
 ## 绑定服务器与「跟随服务器启动」 {#bind}

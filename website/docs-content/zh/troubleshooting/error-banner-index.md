@@ -6,21 +6,21 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["报错横幅", "控制台", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "端口被占", "缺少前置模组", "Java 版本不对", "JVM 参数不被支持"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
 
 服务器未正常启动、崩溃退出或好友因模组不匹配被断开时，**「控制台」** 顶部会自动匹配 14 种常见故障并显示中文报错横幅（无需配置 AI）。可直接使用日志中的英文关键词在本页检索。
 
-![控制台顶部的报错横幅与处理提示（截图于 v2.9.0-beta.1；v3.2.9 页头按钮已改为「打开文件夹」，标签已收编为「模组」等 7 项）](../../../../docs/images/02-console-banner.png)
+![控制台顶部的报错横幅与处理提示](../../../../docs/images/02-console-banner.png)
 
 > [!SHOT]
 > 要拍什么：v3.2.9 控制台报错横幅展开「看详情和怎么修」状态，展示右侧「让 AI 分析」按钮、7 个标签栏与页头「打开文件夹」
 > 建议尺寸：1440×900
 
 > [!NOTE]
-> 配置全局 AI 服务商后，横幅右侧显示 **「让 AI 分析」**。点击后会打包压缩后的排错资料（控制台尾部约 120 行，按体积截断），先弹出 **「发给 AI 之前，先看一眼」** 窗口供展开 **「展开查看要发送的排错资料」**，发送后可在对话中查看 **「实际发给 AI 的内容」**。
+> 配置全局 AI 服务商后，横幅右侧显示 **「让 AI 分析」**。点击后会打包压缩后的排错资料（控制台尾部约 120 行，按体积截断），先打开 **「发送预览」** 列出将附带的排错资料，发送后可在对话中查看 **「实际发送给 AI 的内容」**。
 >
 > **「复制报错信息」** 位于页头启动失败提示区与通用错误详情弹窗中（不在横幅内），需要发送完整原文时使用该按钮或前往 [反馈页](/feedback/)。
 
@@ -50,8 +50,9 @@ draft: false
 - **横幅说明**：缺少必装前置模组，或已装前置版本不满足要求范围。
 - **处理方法**：
   1. 查看横幅中列出的缺失模组 ID 及需要它的模组。
-  2. 打开服务器详情页 **「模组」** 标签，查看顶部「已装的模组里缺 N 项前置」提示（若显示），并在下方搜索该前置 ID 加入 **「待装清单」** 安装；版本不符时更换为满足要求范围的版本。
-  3. 服务端新增模组与前置后，好友客户端通常也需要同步补装。
+  2. 打开服务器详情页 **「模组」** 标签并切换到 **「添加」**，按横幅中的模组 ID 搜索该前置，加入 **「待装清单」** 后安装；也可以点击「已安装」列表中的 **「缺前置 …」** 标签，程序会切换到「添加」并完成搜索。模组 ID 与 Modrinth 上的名称常不一致（如 `fabric_api` 对应 Fabric API、`kotlinforforge` 对应 Kotlin for Forge），程序内的搜索能够识别；在 Modrinth 网站上直接搜索 ID 多半没有结果。
+  3. 搜索不到时页面会写明原因：仅客户端使用（服务器无需安装，提示缺少它的模组多半也仅客户端使用）、没有当前服务器对应的加载器或 Minecraft 版本，或 Modrinth 上没有收录（到 CurseForge、SpigotMC 等网站下载 `.jar` 后拖入待装清单）。版本不符时更换为满足要求范围的版本。
+  4. 服务端新增模组与前置后，好友客户端通常也需要同步补装。
 
 ## 2. 客户端模组放进了服务端 {#client-only}
 
@@ -115,7 +116,7 @@ draft: false
 
 ## 11. 卡死被看门狗关掉 {#watchdog}
 
-- **原文线索**：`A single server tick took ... seconds (should be max 0.05)`、`Considering it to be crashed, server will forcibly shutdown`
+- **原文线索**：`A single server tick took ... seconds (should be max 0.05)`、`Considering it to be crashed, server will forcibly shutdown`；Paper、Spigot 为 `The server has stopped responding!`
 - **原因**：服务端主线程单刻耗时超过看门狗上限（默认 `60000` 毫秒）。
 - **处理方法**：
   - 查看 `crash-reports/` 中 `Server thread` 堆栈，定位导致卡顿的模组后更新或停用。

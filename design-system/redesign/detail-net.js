@@ -3,7 +3,13 @@
 // 拼好的公网地址都照 wizard.html 第四步（那里的注释写了每样东西从平台接口哪一项来）。和向导不一样的：
 //   · 卡片的选中框是「正在看哪张」，不是「选了哪种」。游戏隧道建在哪个平台，那张卡第二行写隧道的状态；打开这页先停在那张，没有隧道停在局域网。
 //   · 有隧道的平台，卡片下面换成这条隧道自己的一页：公网联机地址（大字、能复制）、节点、跟随服务器启动、开停，「···」里在平台上打开、删除隧道。
-//     装了 Simple Voice Chat 的服务器旁边再一块语音隧道（作者 11-26 定：一台最多游戏、语音各一条，语音那一行只在装了它的服务器上出现）。
+//     旁边再一块语音隧道（作者 11-26 定一台最多游戏、语音各一条；12-09 作者定（#48）：能装 Simple Voice Chat 的核心（Forge、NeoForge、Mohist、
+//     Fabric、Paper 系）一直有这一块，没装时给「安装并新建语音隧道」，原版、代理端不画。11-26 那句「只在装了它的服务器上出现」作废）。
+//     语音这一块没建隧道时：一行淡字说装没装 Simple Voice Chat，下面一颗主键（没装「安装并新建语音隧道」，装了「新建语音隧道」）；
+//     点了不弹框，在这块里一行一行走那几步（同首页、详情页点「启动」时问的那个对话框，voice-ask.js）：安装 Simple Voice Chat、新建语音隧道、写入语音地址。
+//     做完换成语音隧道那一块，「跟随服务器启动」跟着游戏隧道的设置走（12-09 作者定）；服务器开着时随即连上。某一步失败：那一行标红，
+//     下面一条报错（右边复制原文）和一颗「重试」，从没做完的那一步接着做。拨不动时（局域网打开、游戏隧道的节点不支持 UDP）主键看着灰、点了说原因。
+//     自建 frps（12-09 加）：保存并连接以后，公网端口框下面多一行「语音」：「开启」以后一样走那几步（建的是 UDP、公网端口同游戏），做完那一行只剩状态和删除。
 //   · 没有隧道的平台照向导的节点面板，右上角一颗主键：新建隧道时「建隧道」，已有隧道时「用这条」；节点、隧道没选时灰着。
 //     游戏隧道在别的平台上时，这颗键叫「换到 樱花穿透」：建好以后原来那条停掉、解绑，平台上的不删（悬停里说）。
 //   · 「谁能进」不在这一页：白名单在「玩家」，正版验证在「设置 → 常用」（一个值只在一处改）。
@@ -17,7 +23,18 @@
 //     程序要做的：服务器开着时按约 1.5 秒一次往 224.0.2.60:4445 发 UDP「[MOTD]服务器简介[/MOTD][AD]端口[/AD]」，停服就停；每块网卡（含虚拟局域网的网卡）各发一份，
 //     只从默认网卡发的话 Radmin、ZeroTier 那边收不到。开关存在每台服务器自己的配置里。默认开是主会话替作者定的：局域网里本来就连得上这台服务器，列出来只是省得填地址。
 //     代理端照样显示（局域网列表里该出现的是代理本身）；在代理后面的子服应灰着、点了说原因，草图里认不出子服，留给程序。Radmin、ZeroTier 转不转发这种广播要实测。
+//   · 隧道没启动成功（程序里 12-01 加的）：状态胶囊「连接失败」，名字那一行下面一条红底的报错（警告图标加原因）。卡片定高，原因最多三行，
+//     再长的截掉、末尾省略号，全文在悬停（12-05 画这一条时加的；原来程序里长的会压到底下开关那一行）。
+//     12-05 作者定：认出是 frpc 被杀毒软件拦下或删掉时（隧道列表的 frpcBlocked），报错条右边一颗 28 高的「加入排除项…」，
+//     点了跳到「设置 → 存储位置」（走 ctx.go，有没保存的先问），那一行闪两下，在那里点「加入…」（弹系统确认的只有那一处）；不在这里当场提权。
+//     只有窗口版有这颗键（手机远程、浏览器打开时没有排除项那一行）。报错的字照 internal/tunnel/blocked.go，程序跟着这里：
+//       拦下了：「frpc 被杀毒软件拦截（frp 等内网穿透程序常被误报为风险软件）。可将其加入 Windows 安全中心排除项后重新启动隧道；
+//               如使用其他杀毒软件，请在该软件中将 frpc 所在文件夹设为信任。frpc 位于：<文件夹>，下载缓存位于：<下载缓存的文件夹>」
+//               （12-06 补上下载缓存 cache\frpc：压缩包、樱花的 exe 先下到这里，用别的杀毒软件时只信任前一处，下载时一样会被拦）
+//       不见了：开头换成「frpc 文件已消失，可能已被杀毒软件删除」，后面一样（跑着被掐掉、exe 也没了，或者刚下到下载缓存里转眼不见了）
+//     启动时失败的前面带「启动失败：」（程序原样）。加进排除项以后再启动，MineDeck 会重新下载、解压 frpc，不用去「保护历史记录」里还原。
 // 草图参数（左下角第二条「自建 frps」切换）：&frps=set 表示设置里存过（示例同设置页：frp.example.com、7000、令牌已设置）；不带就是没配置。
+// &tun=av（只对 Paper 那台）：游戏隧道刚才启动失败，frpc 被杀毒软件拦下（看报错条和「加入排除项…」）；再点「启动隧道」还是同样失败。
 // 平台账户、节点、平台上的隧道、公网地址都是假的（节点名照两家官网抄，同向导）；Paper 那台有一条 OpenFrp 的游戏隧道，和页头的地址对得上。
 (() => {
 Object.assign(window.EXTRA_ICONS = window.EXTRA_ICONS || {}, {
@@ -30,6 +47,11 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const LAN_IP = "192.168.1.5";
 const LAN_NETS = [["Radmin VPN", "26.18.4.77"], ["ZeroTier", "10.147.20.3"], ["Tailscale", "100.88.12.5"], ["Hamachi", "25.61.140.9"], ["蒲公英", "172.16.3.21"]];
+// 12-15「云服务器」草图：&host=vps 是这台服务器装在云服务器（Linux 版）上时的样子（从 cloud.html 连过去看到的那一页）。
+// 云服务器有公网地址，一般不用内网穿透，但要去云厂商控制台的安全组放行游戏端口：第一张卡叫「直连 / 自建 frps」，下面那块写公网联机地址，
+// 底下一行警告色的字说放行哪个端口（只这一句；会改变结果——不放行朋友就进不来）。没有虚拟局域网、没有「在局域网列表中显示」（广播传不出机房）。
+// 公网地址从哪来要作者定（说明文档）：草图里用连上去时的那个地址（203.0.113.10，文档专用的保留段）。别的几块照旧。
+const VPS = () => C.QS.get("host") === "vps", VPS_IP = "203.0.113.10";
 const VIAS = [["lan", "局域网 / 自建 frps"], ["openfrp", "OpenFrp"], ["sakura", "樱花穿透"]];
 const PLAT = { openfrp: "OpenFrp", sakura: "樱花穿透" };
 const platIn = (k, l = " ", r = " ") => /^[A-Za-z]/.test(PLAT[k]) ? l + PLAT[k] + r : PLAT[k]; // 平台名夹在中文句子里：英文开头的（OpenFrp）和旁边的汉字之间带空格，中文的不带；挨着标点或句末的那一边传 ""（同 settings-tunnels.js）
@@ -81,24 +103,30 @@ function net() {
     NETS[k] = {
       // 自建 frps：服务端（地址、端口、令牌）从设置里读（FRPS()），这里只记开关和公网端口；saved 是上次点「保存」时的公网端口，fbad 是公网端口填错被拦着
       // lanList：「在局域网列表中显示」，默认开（11-29，见文件开头）
-      via: paper ? "openfrp" : "lan", vlan: 0, lanList: true, frpsOn: false, frps: { remote: "", saved: "", fbad: false }, frpsSaved: false,
-      sakura: false, connecting: false, key: "", saveKey: true, tab: { openfrp: "new", sakura: "new" }, filter: "all", q: "", show: { full: false, off: false, perm: false },
+      via: paper ? "openfrp" : "lan", vlan: 0, lanList: true, frpsOn: C.QS.get("frps") === "saved", frps: { remote: "", saved: "", fbad: false }, frpsSaved: C.QS.get("frps") === "saved",
+      // 12-09（#48）：svc 这台装没装 Simple Voice Chat（Paper 那台装了、Forge 那台没装；&svc=0、&svc=1 换）；fv 自建 frps 那一行语音的进度（"" 没开、run、bad、on）
+      sakura: false, connecting: false, fv: "", vtried: false, key: "", saveKey: true, tab: { openfrp: "new", sakura: "new" }, filter: "all", q: "", show: { full: false, off: false, perm: false },
       pick: { openfrp: "", sakura: "" }, use: { openfrp: "", sakura: "" }, swap: false, busy: false,
-      // Paper 这台：一条 OpenFrp 的游戏隧道（和页头的地址对得上），装了 Simple Voice Chat、语音隧道还没建
-      game: paper ? { plat: "openfrp", name: "mc_survival", node: "#2", port: 31234, follow: true, on: st !== "stopped", wait: st === "starting" } : null,
-      svc: paper, voice: null,
+      // Paper 这台：一条 OpenFrp 的游戏隧道（和页头的地址对得上），装了 Simple Voice Chat、语音隧道还没建。&tun=av：刚才启动失败，frpc 被杀毒软件拦下
+      game: paper ? (C.QS.get("tun") === "av" ? { plat: "openfrp", name: "mc_survival", node: "#2", port: 31234, follow: true, on: false, wait: false, err: AV_ERR, av: true }
+        : { plat: "openfrp", name: "mc_survival", node: "#2", port: 31234, follow: true, on: st !== "stopped", wait: st === "starting" }) : null,
+      svc: C.QS.get("svc") ? C.QS.get("svc") === "1" : paper, voice: null,
     };
   }
   return NETS[k];
 }
 const PORT = () => C.S.port;
 const addrOf = t => `${nodeBy(t.plat, t.node).host}:${t.port}`;
+// frpc 被杀毒软件拦下时的报错（字照 internal/tunnel/blocked.go，见开头；启动时失败的前面带「启动失败：」）
+const AV_ERR = "启动失败：frpc 被杀毒软件拦截（frp 等内网穿透程序常被误报为风险软件）。可将其加入 Windows 安全中心排除项后重新启动隧道；"
+  + "如使用其他杀毒软件，请在该软件中将 frpc 所在文件夹设为信任。frpc 位于：D:\\MineDeck\\runtimes\\frpc\\openfrp，下载缓存位于：D:\\MineDeck\\cache\\frpc";
+const AV_TIP = "前往「设置 → 存储位置」，将 frpc 与 MineDeck 加入 Windows 安全中心排除项";
 
 // ---- 卡片 ----
-function tunState(t) { return t.wait ? ["warm", "连接中"] : t.on ? ["ok", "运行中"] : ["off", "已停止"]; }
+function tunState(t) { return t.wait ? ["warm", "连接中"] : t.on ? ["ok", "运行中"] : t.err ? ["bad", "连接失败"] : ["off", "已停止"]; }
 function viaMeta(k) {
   const N = net();
-  if (k === "lan") return "同一 Wi-Fi / 连接自有服务端"; // 向导里作者定过的字
+  if (k === "lan") return VPS() ? "公网直连 / 连接自有服务端" : "同一 Wi-Fi / 连接自有服务端"; // 向导里作者定过的字（云服务器上的那一半是 12-15 草图里新写的，要作者看）
   if (N.game && N.game.plat === k) { const [c, t] = tunState(N.game); return `<i class="dot ${c}"></i>游戏隧道${t}`; }
   if (k === "openfrp") return `<i class="dot ok"></i>${OF_USER.name} · ${TIER_NAME[OF_USER.tier] || "普通用户"}`;
   return N.sakura ? `<i class="dot ok"></i>${SK_USER.name}` : `<i class="dot"></i>未连接`;
@@ -111,7 +139,7 @@ const VIA_TIP = {
 function cards() {
   const v = net().via;
   return `<div class="vias">${VIAS.map((_, i) => `<i class="vslot" style="grid-column:${i + 1}"></i>`).join("")}<i class="vhl"></i>`
-    + VIAS.map(([k, n], i) => `<div class="vcard${v === k ? " on" : ""}" data-via="${k}" style="grid-column:${i + 1}" title="${esc(VIA_TIP[k])}"><div class="n">${n}</div><div class="m">${viaMeta(k)}</div></div>`).join("")
+    + VIAS.map(([k, n], i) => `<div class="vcard${v === k ? " on" : ""}" data-via="${k}" style="grid-column:${i + 1}" title="${esc(k === "lan" && VPS() ? VPS_TIP : VIA_TIP[k])}"><div class="n">${k === "lan" && VPS() ? "直连 / 自建 frps" : n}</div><div class="m">${viaMeta(k)}</div></div>`).join("")
     + `</div>`;
 }
 function paintMeta() { $$(".netv .vcard").forEach(c => { const m = $(".m", c); m.innerHTML = viaMeta(c.dataset.via); }); }
@@ -125,7 +153,7 @@ const vlanRows = () => vlanNets().map(([n, ip]) => `<div class="netrow" title="�
 // 标 aria-disabled 加 data-hold，点了在开关上弹出原因（kit.js 第 9 条），悬停也说原因
 const ntg = (key, t, on, tip = "", cls = "", dis = "") => `<button class="ntg${on ? " on" : ""}${cls ? " " + cls : ""}" data-ntg="${key}" role="switch" aria-checked="${on}"${dis ? ` aria-disabled="true" data-hold="${esc(dis)}"` : ""}${dis || tip ? ` title="${esc(dis || tip)}"` : ""}><span class="sw"></span>${t}</button>`;
 // 设置里存的自建 frps（11-29 作者定只在「设置 → 内网穿透」里填）：草图里 &frps=set 算存过，示例同设置页；没存过是 null
-const FRPS = () => C.QS.get("frps") === "set" ? { host: "frp.example.com", port: "7000" } : null;
+const FRPS = () => ["set", "saved"].includes(C.QS.get("frps")) ? { host: "frp.example.com", port: "7000" } : null; // saved：这台已经保存并连接过（12-09 加，看语音那一行）
 const FRPS_OFF = "适用于自有 frps 服务端，点击开启";
 const FRPS_NONE = "需先在「设置 → 内网穿透」中填写自建 frps 的地址与端口";
 const FRPS_BAD = "公网端口需为 1～65535 的整数"; // 同向导第四步、悬停那句（11-29 主会话审时统一成一种说法）
@@ -158,9 +186,14 @@ function frpsSrv() {
 // 最后半句：普通服务器能不能进由白名单、正版验证管；代理端（Velocity、Waterfall）这两样在它自己的配置里，所以换成「由代理端自身的配置决定」（11-29 晚作者定）
 const LAN_LIST_TIP = "服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，";
 const lanListTip = () => LAN_LIST_TIP + (C.S.proxy ? "能否加入由代理端自身的配置决定" : "能否加入仍由白名单与正版验证决定");
+const VPS_TIP = "云服务器有公网地址，玩家可直接连接，通常无须内网穿透；需在云厂商控制台的安全组中放行游戏端口";
 function lanPage() {
   const N = net(), cfg = FRPS(), on = N.frpsOn && !!cfg, fd = on ? "" : ` tabindex="-1"`;
-  const lan = `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span>${ntg("lanList", "在局域网列表中显示", N.lanList, lanListTip(), "lanl")}</div>`
+  const lan = VPS() ? `<div class="lanp"><div class="lh"><i data-ic="globe"></i><span class="t">直连</span></div>`
+    + `<div class="lbody"><span class="lb" title="玩家在多人游戏中添加服务器时使用此地址">公网联机地址</span>`
+    + `<div class="bigaddr"><span class="mono">${VPS_IP}:${PORT()}</span>${ib("copy", "copy", "复制", ` data-copy="${VPS_IP}:${PORT()}"`)}</div>`
+    + `<div class="vnone vps"><i data-ic="warn"></i><span title="在云厂商控制台的「安全组」或「防火墙」中添加入方向规则，放行 TCP ${PORT()}；开启远程语音时另需放行语音的 UDP 端口">需在云厂商控制台的安全组中放行 TCP ${PORT()}</span></div></div></div>`
+    : `<div class="lanp"><div class="lh"><i data-ic="wifi"></i><span class="t">局域网</span>${ntg("lanList", "在局域网列表中显示", N.lanList, lanListTip(), "lanl")}</div>`
     + `<div class="lbody"><span class="lb" title="同一局域网内的玩家在多人游戏中添加服务器时使用此地址">局域网联机地址</span>`
     + `<div class="bigaddr"><span class="mono">${LAN_IP}:${PORT()}</span>${ib("copy", "copy", "复制", ` data-copy="${LAN_IP}:${PORT()}"`)}</div>`
     + `<div class="vlan"><div class="vlh"><span class="lb" title="已启动并加入同一虚拟局域网（如 Radmin VPN、ZeroTier）时，使用对应地址联机；MineDeck 仅自动列出本机网卡地址">虚拟局域网</span>`
@@ -174,7 +207,7 @@ function lanPage() {
     + `<div class="lbody"><span class="lb" title="公网玩家连接时使用此地址，由 frps 地址与公网端口组成（公网端口留空时默认与本地端口一致）">公网联机地址</span>`
     + `<div class="bigaddr" id="nfaddr">${frpsAddr()}</div>`
     + `<div class="frps"><input class="inp${N.frps.fbad ? " bad" : ""}" data-f="remote" placeholder="公网端口" value="${esc(N.frps.remote)}" inputmode="numeric" autocomplete="off" title="公网联机使用的端口，留空时默认与本地端口一致（${PORT()}）"${fd}>`
-    + `<span class="fmsg">${N.frps.fbad ? FRPS_BAD : ""}</span></div>${frpsSrv()}</div>`
+    + `<span class="fmsg">${N.frps.fbad ? FRPS_BAD : ""}</span></div>${frpsSrv()}${fvoiceRow()}</div>`
     + (cfg ? `<div class="lfoot">${saveBtn()}</div>` : "") + `</div>`;
   return lan + frp;
 }
@@ -188,6 +221,9 @@ function nodeLine(t) {
   return `<div class="tnode" title="${esc(x.n + (x.d ? "\n" + x.d : ""))}"><span class="k">节点</span>${tags}<span class="nsp"></span>`
     + (t.kind === "voice" ? "" : `<button class="nb sm" data-act="swapnode" title="更换到其他节点：将在新节点创建隧道并连接，完成后删除平台上的原隧道">更换节点</button>`) + `</div>`;
 }
+// 报错条：启动失败时在名字那一行下面（同程序 .nt-err-bar）；frpc 被杀毒软件拦下时右边一颗「加入排除项…」（只有窗口版，见开头）
+const terrHTML = t => !t.err ? "" : `<div class="terr"><i data-ic="warn"></i><span class="tt" title="${esc(t.err)}">${esc(t.err)}</span>`
+  + (t.av ? `<button class="nb sm" data-act="toexcl" title="${esc(AV_TIP)}">加入排除项…</button>` : "") + `</div>`;
 function tunBlock(t) {
   const [c, s] = tunState(t), voice = t.kind === "voice";
   return `<div class="tunp${voice ? " voice" : ""}" data-tun="${voice ? "voice" : "game"}"><div class="lh"><i data-ic="${voice ? "voice" : "globe"}"></i><span class="t">${voice ? "语音隧道" : "游戏隧道"}</span>`
@@ -196,19 +232,86 @@ function tunBlock(t) {
     + (voice ? `<span class="lb" title="MineDeck 已自动写入 Simple Voice Chat 的 voice_host，玩家无需手动填写">语音地址</span>`
       : `<span class="lb" title="公网玩家在多人游戏中添加服务器时使用此地址">公网联机地址</span>`)
     + `<div class="bigaddr"><span class="mono">${addrOf(t)}</span>${ib("copy", "copy", "复制", ` data-copy="${addrOf(t)}"`)}</div>${nodeLine(t)}`
-    + `<div class="tkv" title="在${platIn(t.plat)}控制台中对应的隧道名称"><span class="k">隧道</span><span class="mono">${esc(t.name)}</span><span class="tag plain">${voice ? "UDP" : "TCP"}</span></div></div>`
+    + `<div class="tkv" title="在${platIn(t.plat)}控制台中对应的隧道名称"><span class="k">隧道</span><span class="mono">${esc(t.name)}</span><span class="tag plain">${voice ? "UDP" : "TCP"}</span></div>`
+    + terrHTML(t) + `</div>`
     + `<div class="tfoot">${ntg("follow", "跟随服务器启动", t.follow, "服务器启动时自动启动隧道，停止时自动关闭")}<span class="nsp"></span>`
     + (t.on || t.wait ? `<button class="nb stop" data-act="tstop"><i data-ic="stop"></i>停止隧道</button>` : `<button class="nb go" data-act="tstart"><i data-ic="play"></i>启动隧道</button>`)
     + `</div></div>`;
 }
+// ---- 语音（12-09 作者定，#48；做法见开头）。草图四台里装得了 Simple Voice Chat 的是 Paper、Forge（原版装不了，代理端这次不做） ----
+const svcCap = () => ["paper", "forge"].includes(C.kind);
+const VSK = () => C.QS.get("vsk") || ""; // 草图：fail 新建隧道那一步失败一次（重试就好）；noudp 游戏隧道的节点不支持 UDP
+const VADD_TIP_SVC = "Simple Voice Chat 语音使用 UDP 协议，需单独创建隧道。MineDeck 将在游戏隧道所在节点创建，并自动写入 voice_host，玩家无需手动填写";
+const VADD_TIP = "从 Modrinth 安装 Simple Voice Chat，在游戏隧道所在节点新建 UDP 隧道，并自动写入 voice_host，玩家无需手动填写";
+// 拨不动的原因（空串是能点）
+function voiceWhy() {
+  if (C.QS.get("from") === "lan") return "仅支持在运行 MineDeck 的电脑上操作";
+  if (VSK() === "noudp") return "当前节点不支持 UDP，请先为游戏隧道更换支持 UDP 的节点";
+  return "";
+}
+const voiceBtn = (act, label, tip, sm) => { const why = voiceWhy();
+  return `<button class="nb ${sm ? "sm" : "pri"}" data-act="${act}"${why ? ` aria-disabled="true" data-hold="${esc(why)}"` : ""} title="${esc(why || tip)}">${sm ? "" : `<i data-ic="plus"></i>`}${label}</button>`; };
 function voiceBlock() {
   const N = net();
   if (N.voice) return tunBlock(N.voice);
   return `<div class="tunp empty voice"><div class="lh"><i data-ic="voice"></i><span class="t">语音隧道</span><span class="sub">Simple Voice Chat</span></div>`
-    + `<div class="vadd"><button class="nb pri" data-act="vadd"${N.busy ? " disabled" : ""} title="${esc(`Simple Voice Chat 语音使用 UDP 协议，需单独创建隧道。MineDeck 将在游戏隧道所在节点创建，并自动写入 voice_host，玩家无需手动填写`)}">`
-    + (N.busy ? `<i data-ic="spinner" class="spin"></i>创建中` : `<i data-ic="plus"></i>新建语音隧道`) + `</button></div></div>`;
+    + `<div class="vadd"><div class="vline">${N.svc ? "已安装 Simple Voice Chat（本地 UDP 24454）" : "未安装 Simple Voice Chat"}</div>`
+    + voiceBtn("vadd", N.svc ? "新建语音隧道" : "安装并新建语音隧道", N.svc ? VADD_TIP_SVC : VADD_TIP) + `</div></div>`;
 }
-const tunPage = () => tunBlock(net().game) + (net().svc ? voiceBlock() : "");
+// 那几步要的说法（voice-ask.js 的 o）：这台的加载器、装进哪个文件夹、隧道建在哪；草图里第一次点按 &vsk=fail 失败，重试就好
+function voiceO(custom) {
+  const N = net(), x = !custom && nodeBy(N.game.plat, N.game.node), fail = VSK() === "fail" && !N.vtried ? (custom ? "svc" : "tunnel") : "";
+  N.vtried = true;
+  return { name: C.S.name, loader: `${C.S.label} ${C.S.mc}`, plugin: C.kind === "paper", svcVer: N.svc ? "2.6.25" : "", plat: custom ? "custom" : N.game.plat,
+    where: custom ? `自建 frps · 公网端口 ${N.frps.saved || PORT()}` : `${PLAT[N.game.plat]} · ${N.game.plat === "openfrp" ? x.key + " " : ""}${x.n}`, fail };
+}
+// 平台那一块：就地一行一行走；做完换成语音隧道那一块
+async function voiceRun() {
+  const N = net(), box = $(".netv .tunp.empty .vadd"); if (!box || N.busy) return;
+  N.busy = true; const o = voiceO(false);
+  box.classList.add("run");
+  await new Promise(ok => { swapItems(box, VOICE_ASK.stepsHTML(o), 0, "Y"); setTimeout(ok, 140); });
+  const steps = $(".va-steps", box), bad = await VOICE_ASK.runSteps(steps, o);
+  N.busy = false;
+  if (o.svcVer) N.svc = true;
+  if (bad) {
+    VOICE_ASK.showErr(steps, bad).insertAdjacentHTML("afterend", `<div class="vretry">${voiceBtn("vadd", "重试", "从未完成的那一步继续", true)}</div>`);
+    C.KIT.hydrate(box); return;
+  }
+  N.voice = { kind: "voice", plat: N.game.plat, name: N.game.name + "_voice", node: N.game.node, port: N.game.port + 7, follow: N.game.follow, on: false, wait: false };
+  const old = $(".netv .tunp.empty"); if (!old) return;
+  old.animate([{ opacity: 1 }, { opacity: 0, transform: "translateY(-5px)" }], { duration: 90, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" }).onfinish = () => {
+    old.outerHTML = tunBlock(N.voice); const nw = $(`.netv .tunp[data-tun="voice"]`); C.KIT.hydrate(nw);
+    nw.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "backwards" });
+    if (N.game.on || N.game.wait) connectTun(N.voice, "voice");
+  };
+}
+// 自建 frps 那一行（保存并连接以后才有）：没开时一颗「开启」；走的时候写正在做哪一步；失败一句短话（原文进悬停）加「重试」；开了以后状态同自建 frps 那条，右边删除
+const FV_TIP = "Simple Voice Chat 的 UDP 隧道，与公网联机地址使用同一端口，开启后自动写入 voice_host；跟随服务器启动";
+function fvoiceRow() {
+  const N = net(); if (!(FRPS() && N.frpsSaved && N.frpsOn && svcCap())) return "";
+  const st = N.fv, tip = N.svc ? "新建 UDP 隧道，并自动写入 voice_host" : "从 Modrinth 安装 Simple Voice Chat，新建 UDP 隧道，并自动写入 voice_host";
+  const right = st === "run" ? `<span class="fvst"><i data-ic="spinner" class="spin"></i><span>${esc(N.fvStep || "")}</span></span>`
+    : st === "bad" ? `<span class="fvbad" title="多次尝试后仍下载失败（api.modrinth.com: 读取超时）">下载 Simple Voice Chat 失败</span>${voiceBtn("fvon", "重试", "从未完成的那一步继续", true)}`
+    : st === "on" ? (C.st === "running" ? `<span class="npill ok"><i></i>运行中</span>` : C.st === "starting" ? `<span class="npill warm"><i></i>连接中</span>` : `<span class="npill off"><i></i>已停止</span>`)
+      + ib("fvdel", "trash", "删除语音隧道")
+    : voiceBtn("fvon", "开启", tip, true);
+  return `<div class="fvoice"><span class="fvn" title="${esc(FV_TIP)}"><i data-ic="voice"></i><span class="t">语音</span><span class="tag plain">UDP</span></span><span class="nsp"></span>${right}</div>`;
+}
+function paintFv() { const r = $(".netv .fvoice"); if (!r) return; r.outerHTML = fvoiceRow(); C.KIT.hydrate($(".netv .fvoice")); }
+async function fvRun() {
+  const N = net(); if (N.fv === "run") return;
+  const o = voiceO(true); N.fv = "run";
+  for (const k of ["svc", "tunnel", "host"]) {
+    if (k === "svc" && o.svcVer) continue;
+    N.fvStep = { svc: "正在安装 Simple Voice Chat", tunnel: "正在新建语音隧道", host: "正在写入语音地址" }[k]; paintFv();
+    await new Promise(ok => setTimeout(ok, 900));
+    if (o.fail === k) { N.fv = "bad"; paintFv(); return; }
+    if (k === "svc") N.svc = true;
+  }
+  N.fv = "on"; paintFv();
+}
+const tunPage = () => tunBlock(net().game) + (svcCap() ? voiceBlock() : "");
 
 // ---- 节点面板（同向导第四步；右上角多一颗主键） ----
 function nodeWhy(k, x) {
@@ -378,9 +481,26 @@ function repaintTun(which) {
   const [c, s] = tunState(t), p = $("[data-pill]", el); p.className = `npill ${c}`; p.innerHTML = `<i></i>${s}`;
   const f = $(".tfoot > .nb", el);
   f.outerHTML = t.on || t.wait ? `<button class="nb stop" data-act="tstop"><i data-ic="stop"></i>停止隧道</button>` : `<button class="nb go" data-act="tstart"><i data-ic="play"></i>启动隧道</button>`;
+  // 报错条：有了淡进来，没了淡出去（只动这一条）
+  const old = $(".terr", el), want = terrHTML(t);
+  if (old && !want) old.animate([{ opacity: 1 }, { opacity: 0, transform: "translateY(-5px)" }], { duration: 90, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" }).onfinish = () => old.remove();
+  if (!old && want) {
+    $(".lbody", el).insertAdjacentHTML("beforeend", want);
+    $(".terr", el).animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.2, .7, .2, 1)" });
+  }
   C.KIT.hydrate(el); paintMeta();
 }
-function connectTun(t, which) { t.on = false; t.wait = true; repaintTun(which); setTimeout(() => { t.wait = false; t.on = true; repaintTun(which); }, 1500); }
+// 开隧道：连接中 1.5 秒以后运行中。&tun=av 那条每次都被杀毒软件拦下（草图里加进排除项也不会变，程序里加完再启动就好了）
+function connectTun(t, which) {
+  t.on = false; t.wait = true; const av = t.av; t.err = ""; repaintTun(which);
+  setTimeout(() => { t.wait = false; if (av) t.err = AV_ERR; else t.on = true; repaintTun(which); }, 1500);
+}
+// 「加入排除项…」：去「设置 → 存储位置」，那一行闪两下（走外壳的 ctx.go，有没保存的先问）；带上配色参数
+function toExcl() {
+  const q = new URLSearchParams({ sec: "storage", flash: "def" });
+  ["theme", "scheme", "accent"].forEach(k => C.QS.get(k) && q.set(k, C.QS.get(k)));
+  C.go("settings.html?" + q);
+}
 function nmain() {
   const N = net(), k = N.via; if (N.busy) return;
   N.busy = true; paintMain();
@@ -489,6 +609,7 @@ document.addEventListener("click", e => {
   }
   if (a === "frpsave") { saveFrps(); return; }
   if (a === "tosettings") { toSettings(); return; }
+  if (a === "toexcl") { toExcl(); return; }
   const fr = e.target.closest(".frpp:not(.on):not(.off)"); const tgl = e.target.closest("[data-ntg]");
   if (tgl || fr) {
     const key = tgl ? tgl.dataset.ntg : "frpsOn";
@@ -512,17 +633,11 @@ document.addEventListener("click", e => {
     return;
   }
   if (a === "tmenu") { toggleMenu(e.target.closest(".nib")); return; }
-  if (a === "vadd") {
-    N.busy = true; swapItems($(".netv .tunp.empty .vadd"), `<button class="nb pri" disabled><i data-ic="spinner" class="spin"></i>创建中</button>`, 0, "Y");
-    setTimeout(() => {
-      N.busy = false; N.voice = { kind: "voice", plat: N.game.plat, name: N.game.name + "_voice", node: N.game.node, port: N.game.port + 7, follow: false, on: false, wait: false };
-      const old = $(".netv .tunp.empty"); if (!old) return;
-      old.animate([{ opacity: 1 }, { opacity: 0, transform: "translateY(-5px)" }], { duration: 90, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" }).onfinish = () => {
-        old.outerHTML = tunBlock(N.voice); const nw = $(`.netv .tunp[data-tun="voice"]`); C.KIT.hydrate(nw);
-        nw.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(.2, .7, .2, 1)", fill: "backwards" });
-        if (N.game.on || N.game.wait) connectTun(N.voice, "voice");
-      };
-    }, 1200);
+  if (a === "vadd") { voiceRun(); return; }
+  if (a === "fvon") { fvRun(); return; }
+  if (a === "fvdel") {
+    C.KIT.confirm({ ic: "trash", tone: "dgr", title: `删除语音隧道「${esc(C.S.name)}-voice」？`, body: "voice_host 将同时清空，好友需在服务器重启后重新连接语音。",
+      btns: [{ k: "cancel", label: "取消" }, { k: "ok", label: "删除隧道", tone: "dgr" }] }).then(k => { if (k === "ok") { N.fv = ""; paintFv(); } });
     return;
   }
   if (a === "swapnode") { N.swap = true; N.q = ""; N.pick[k] = ""; swapDetail(1); return; }
@@ -583,7 +698,10 @@ addEventListener("resize", () => { if (C?.tab === "net") { placeVias(false); pla
 
 window.DETAIL_TABS.net = {
   // 草图切换条（外壳左下角第二条）：设置里有没有存过自建 frps
-  sk: [{ t: "自建 frps", k: "frps", opts: [[null, "未配置", "设置里没有存过自建 frps"], ["set", "已配置", "设置里存过 frp.example.com:7000（同设置页 &frps=set）"]] }],
+  sk: [{ t: "自建 frps", k: "frps", opts: [[null, "未配置", "设置里没有存过自建 frps"], ["set", "已配置", "设置里存过 frp.example.com:7000（同设置页 &frps=set）"],
+    ["saved", "已连接", "设置里存过、这台已经保存并连接：公网端口框下面多一行「语音」（12-09，#48）"]] },
+    { t: "SVC", k: "svc", opts: [[null, "默认", "Paper 那台装了，Forge 那台没装"], ["1", "已装"], ["0", "没装", "没装 Simple Voice Chat：语音那一块给「安装并新建语音隧道」"]] },
+    { t: "语音", k: "vsk", opts: [[null, "能建"], ["fail", "失败一次", "第一次点时新建隧道失败（自建 frps 那一行是安装失败），重试就好"], ["noudp", "节点无 UDP", "游戏隧道的节点不支持 UDP：主键灰着，点了说原因"]] }],
   html(ctx) { C = ctx; return `<div class="netv">${cards()}<div class="vdet">${detail()}</div></div>`; },
   mount(ctx) { C = ctx; placeVias(false); after(); },
 };

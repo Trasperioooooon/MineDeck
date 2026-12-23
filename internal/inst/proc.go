@@ -2,9 +2,11 @@ package inst
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +18,8 @@ import (
 
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/events"
+	"minedeck/internal/fakeserver"
+	"minedeck/internal/java"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mclog"
 	"minedeck/internal/mcsrc"
@@ -32,7 +36,8 @@ func newConsole() *Console { return procutil.NewConsole() }
 
 func assignToJob(p *os.Process) { procutil.AssignToJob(p) }
 
-func cleanEnv() []string { return procutil.CleanEnv() }
+// 启动服务器和运行核心安装器时都需要 Java 能读写中文路径。
+func cleanEnv() []string { return procutil.JavaEnv() }
 
 func hideWindow(cmd *exec.Cmd) { procutil.HideWindow(cmd) }
 
@@ -85,6 +90,18 @@ func (m *Manager) startInstance(i *Instance) error {
 	if preOK {
 		preResolved = resolveBindTarget(preTarget)
 	}
+	// B5-35：开服前在锁外跑一次 java -version，提前拦住缺失 jvm.dll 等损坏的 Java，不阻塞 procMu。
+	// 假服务器测试（MINEDECK_FAKE_SERVER=1）用测试二进制充当 java.exe，跳过此检查。
+	var preJavaPath string
+	var preJavaCheck *java.CheckResponse
+	if os.Getenv(fakeserver.Env) != "1" {
+		jMajor, jPath := i.JavaSnapshot()
+		if st, serr := os.Stat(jPath); serr == nil && !st.IsDir() {
+			chk := java.CheckForStart(context.Background(), jPath, jMajor)
+			preJavaPath = jPath
+			preJavaCheck = &chk
+		}
+	}
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
 	checkReadyLocked := func() error {
@@ -106,6 +123,16 @@ func (m *Manager) startInstance(i *Instance) error {
 			i.Console.Append(fmt.Sprintf("[MineDeck] 找不到 Java：%s", i.JavaPath))
 			return i.startFailed(errors.New("找不到这台服务器用的 Java，请到这台服务器详情页的「设置 → 启动与内存」里重新选一个 Java。"), false)
 		}
+		if preJavaCheck != nil && i.JavaPath == preJavaPath {
+			block, note := javaPrecheckVerdict(preJavaCheck)
+			if block {
+				i.Console.Append(fmt.Sprintf("[MineDeck] Java 启动检查失败：%s", preJavaCheck.Reason))
+				return i.startFailed(fmt.Errorf("这台服务器配置的 Java 无法正常启动（%s），请到「设置 → Java 运行时」或「设置 → 启动与内存」检查或重新下载 Java。", preJavaCheck.Reason), false)
+			}
+			if note != "" {
+				i.Console.Append(note)
+			}
+		}
 		return nil
 	}
 	if err := checkReadyLocked(); err != nil {
@@ -117,7 +144,7 @@ func (m *Manager) startInstance(i *Instance) error {
 		return err
 	}
 	// log4shell 防护和现在的做法对不上的（程序启动时那一遍没做成，或者之后才看得出来）：该摘的引用当场摘掉，
-	// 要下载的说一声、后台再试，做成了下次启动生效（见 log4j_migrate.go）
+	// CraftBukkit 系该换成、补上自带那份的当场换上（不用下载），要下载官方配置的说一声、后台再试，做成了下次启动生效（见 log4j_migrate.go）
 	m.log4jBeforeStartLocked(i)
 
 	args := launchArgs(i)
@@ -146,19 +173,32 @@ func (m *Manager) startInstance(i *Instance) error {
 	pr := &proc{cmd: cmd, stdin: bufio.NewWriter(stdin)}
 	i.proc = pr
 	i.state = "starting"
+	i.captureRunningPortsLocked()
 	i.userStop = false
 	i.killing = false
+	i.worldLoading = false
 	i.startedAt = time.Now()
+	i.LastStartedAt = i.startedAt
+	if err := m.saveInstance(i); err != nil {
+		i.Console.Append("[MineDeck] 没能把启动时间记进 instance.json：" + err.Error())
+	}
 	i.runGen++
 	gen := i.runGen // 本次运行的代号：崩溃重启只在无更新的运行发生时才生效
 	i.clearOnline()
 
 	go func() {
-		sc := bufio.NewScanner(stdout)
-		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		for sc.Scan() {
-			line := strings.TrimRight(decodeConsole(sc.Bytes(), i.consoleEnc()), "\r")
+		sawLevel := false
+		readPipeLines(stdout, func(raw []byte) {
+			line := pipeLine(raw, i.consoleEnc())
 			i.Console.Append(line)
+			if !sawLevel && preparingLevel(line) {
+				sawLevel = true
+				i.procMu.Lock()
+				if i.proc == pr && i.state == "starting" {
+					i.worldLoading = true
+				}
+				i.procMu.Unlock()
+			}
 			if stoppingLineRe.MatchString(line) && !i.markUserStop(pr) {
 				// 游戏里的管理员或 RCON 发了 stop（控制台发的在 CommandEcho 里已经记过）
 				i.Console.Append("[MineDeck] 服务器正在关闭（有人执行了 stop）")
@@ -174,6 +214,8 @@ func (m *Manager) startInstance(i *Instance) error {
 				mc := i.MC
 				i.procMu.Unlock()
 				if became {
+					events.Publish("instance.ready", map[string]any{"instance": i.Name})
+					i.syncLanBroadcast()
 					if cmd := difficultyCommand(mc, javaPropsOf(i.PropsPath())); cmd != "" {
 						i.Console.Append("[MineDeck] 26.1 起游戏只在新建世界时读 server.properties 的难度，按设置执行 " + cmd)
 						con := i.Console
@@ -185,7 +227,7 @@ func (m *Manager) startInstance(i *Instance) error {
 					}
 				}
 			}
-		}
+		})
 		err := cmd.Wait()
 		i.procMu.Lock()
 		wasUser := i.userStop
@@ -200,9 +242,20 @@ func (m *Manager) startInstance(i *Instance) error {
 		default:
 			i.lastExit = "crash"
 		}
+		if !i.startedAt.IsZero() {
+			if sec := int64(time.Since(i.startedAt).Seconds()); sec > 0 {
+				i.TotalUptimeSec += sec
+			}
+		}
 		i.state = "stopped"
 		i.proc = nil
+		i.runningPortsSet = false
+		i.runningPorts = nil
+		if saveErr := m.saveInstance(i); saveErr != nil {
+			i.Console.Append("[MineDeck] 没能把累计运行时长记进 instance.json：" + saveErr.Error())
+		}
 		i.procMu.Unlock()
+		i.stopLanBroadcast()
 		i.clearOnline()
 		switch {
 		case err != nil:
@@ -357,6 +410,21 @@ func loadStartFail(dir string) (string, *PortBusy) {
 	return rec.Error, rec.PortBusy
 }
 
+// javaPrecheckVerdict 判定开服前 Java 检查结果是否应拦截启动。
+// 超时或未得出明确结论时仅记日志不拦截，避免系统繁忙或杀毒扫描误伤正常 Java。
+func javaPrecheckVerdict(chk *java.CheckResponse) (block bool, note string) {
+	if chk == nil || chk.OK {
+		return false, ""
+	}
+	if chk.TimedOut {
+		return false, "[MineDeck] Java 检查超时（超过 5 秒未响应），照常启动"
+	}
+	if chk.Inconclusive {
+		return false, fmt.Sprintf("[MineDeck] Java 检查没有得出结论（%s），照常启动", chk.Reason)
+	}
+	return true, ""
+}
+
 // startFailed 记下这次没启动起来的原因并原样返回 err。调用方拿着 procMu。
 // toConsole：控制台里还没有写过原因的（端口被占、进程起不来）补一行；找不到 Java 的那一行带着路径，调用方已经写过了。
 func (i *Instance) startFailed(err error, toConsole bool) error {
@@ -368,7 +436,7 @@ func (i *Instance) startFailed(err error, toConsole bool) error {
 	}
 	saveStartFail(i.Dir, i.startErr, i.startBusy)
 	if toConsole {
-		i.Console.Append("[MineDeck] 没能启动：" + i.startErr)
+		i.Console.Append("[MineDeck] 无法启动：" + i.startErr)
 	}
 	return err
 }
@@ -421,7 +489,7 @@ func (m *Manager) Stop(name string) error {
 	i.userStop = true
 	i.procMu.Unlock()
 
-	i.Console.Append("[MineDeck] 正在保存世界并停止服务器...")
+	i.Console.Append("[MineDeck] 正在保存存档并停止服务器…")
 	_ = writeLine(p, "stop")
 	go func() {
 		deadline := time.After(30 * time.Second)
@@ -435,7 +503,7 @@ func (m *Manager) Stop(name string) error {
 				if i.proc == p {
 					i.Console.Append("[MineDeck] 停止超时，强制结束进程")
 					i.killing = true
-					_ = p.cmd.Process.Kill()
+					_ = procutil.KillProcess(p.cmd.Process)
 				}
 				i.procMu.Unlock()
 				return
@@ -466,7 +534,7 @@ func (m *Manager) Kill(name string) error {
 	i.userStop = true
 	i.killing = true
 	i.Console.Append("[MineDeck] 强制结束进程")
-	return i.proc.cmd.Process.Kill()
+	return procutil.KillProcess(i.proc.cmd.Process)
 }
 
 // Command 向服务器控制台发送命令。命令原样写进服务器的标准输入（Go 的字符串，也就是 UTF-8，不按实例的控制台编码转码），
@@ -628,6 +696,22 @@ func serverReady(line string) bool {
 	return false
 }
 
+// preparingLevel 认出服务端开始加载存档的那一行（原版和 Paper、Forge、Fabric 这类都由原版的 DedicatedServer 打印
+// `Preparing level "world"`），首页「启动中」那张卡据此把「加载存档」标成正在做（见 StartStep）。
+// 启动中玩家还连不进来，不用像 serverReady 那样防人在聊天里冒充。
+func preparingLevel(line string) bool {
+	s := mclog.Clean(strings.TrimRight(line, "\r\n"))
+	if strings.HasPrefix(s, "> ") || strings.HasPrefix(s, "[MineDeck]") {
+		return false
+	}
+	return strings.Contains(s, `Preparing level "`)
+}
+
+// pipeLine 把服务器输出的一行原始字节变成控制台里显示、拿去识别的那一行：按编码解码，去掉行尾回车符和行首提示符的残迹（见 mclog.StripPrompt）。
+func pipeLine(raw []byte, enc string) string {
+	return mclog.StripPrompt(strings.TrimRight(decodeConsole(raw, enc), "\r"))
+}
+
 // decodeConsole 按实例配置解码服务器输出（解决老 Forge 包 GBK 中文乱码）。
 func decodeConsole(b []byte, enc string) string {
 	switch enc {
@@ -653,6 +737,7 @@ func (m *Manager) ShutdownAll(wait time.Duration) {
 	m.closing.Store(true)
 	var running []string
 	for _, i := range m.List() {
+		i.stopLanBroadcast()
 		if i.Status() != "stopped" {
 			running = append(running, i.Name)
 		}
@@ -717,4 +802,54 @@ func (m *Manager) OpenDir(name, sub string) error {
 		return fmt.Errorf("这个文件夹还不存在（服务器可能还没生成它）")
 	}
 	return openFolder(target)
+}
+
+const maxPipeLineBytes = 4 << 20
+
+// readPipeLines 使用 bufio.Reader 持续读取子进程输出，替代 bufio.Scanner 避免超长行（>1 MiB）直接中断整个管道读取（B4-04）。
+// 若极端情况下出现超过 4 MiB 仍无换行的连续输出，分段回调而不断流。
+func readPipeLines(r io.Reader, fn func([]byte)) {
+	br := bufio.NewReaderSize(r, 64*1024)
+	var acc []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(frag) > 0 {
+			if len(acc) == 0 && err != bufio.ErrBufferFull {
+				line := frag
+				if len(line) > 0 && line[len(line)-1] == '\n' {
+					line = line[:len(line)-1]
+				}
+				fn(line)
+			} else {
+				acc = append(acc, frag...)
+				if err != bufio.ErrBufferFull || len(acc) >= maxPipeLineBytes {
+					line := acc
+					if len(line) > 0 && line[len(line)-1] == '\n' {
+						line = line[:len(line)-1]
+					}
+					fn(line)
+					acc = acc[:0]
+				}
+			}
+		}
+		if err != nil && err != bufio.ErrBufferFull {
+			if len(acc) > 0 {
+				fn(acc)
+			}
+			return
+		}
+	}
+}
+
+// noteStartFailure 记下「上次没能启动」（没经过 startFailed 的：正在换地图这类，随 MineDeck 启动时进程在启动完成前退出）。
+// 已经记着原因（startFailed 刚记的）、或者服务器已经不是停着的（有人又开起来了），都不动。
+func (i *Instance) noteStartFailure(msg string) {
+	i.procMu.Lock()
+	defer i.procMu.Unlock()
+	if i.startErr != "" || (i.state != "" && i.state != "stopped") {
+		return
+	}
+	i.startErr, i.startBusy = msg, nil
+	saveStartFail(i.Dir, msg, nil)
+	i.Console.Append("[MineDeck] 无法启动：" + msg)
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +27,8 @@ import (
 //   - user_jvm_args.txt（只有 Forge / NeoForge）：内存由 MineDeck 管，原来的另存为 user_jvm_args.before-minedeck.txt，
 //     里面别的 JVM 参数带到自定义 JVM 参数里
 //   - eula.txt：原来没同意过、这次用户勾了同意时才写
-//   - log4j2_112-116.xml、log4j2_17-111.xml：1.12 ~ 1.16.5、1.7 ~ 1.11.2 的 log4shell 缓解配置，和新建时一样
+//   - log4j2_112-116.xml、log4j2_17-111.xml：1.12 ~ 1.16.5、1.7 ~ 1.11.2 的 log4shell 缓解配置，和新建时一样；
+//     Spigot、老构建的 Paper 这类 CraftBukkit 系服务端写的是 MineDeck 自带的 log4j2_112-116_craftbukkit.xml、log4j2_17-111_craftbukkit.xml
 //   - server.properties 的 server-port：只在请求里的端口和文件里的不一样时改这一项（原来的端口和 MineDeck 里别的服务器撞了，
 //     界面默认换了一个，可用性走查 R08），别的项的值不变（存回去时非 ASCII 的字照 MineDeck 保存设置的一贯做法写成 \uXXXX）
 //
@@ -46,18 +49,39 @@ type AdoptReq struct {
 	EULA         bool       `json:"eula"`
 	// Port 端口（可用性走查 R08）：0 或者和 server.properties 里现在的一样就不动；不一样就把 server-port 改成它
 	//（原来的端口和 MineDeck 里别的服务器撞了，界面默认换了一个）。代理端不看：它的端口在自己的配置文件里
-	Port int `json:"port"`
+	Port         int    `json:"port"`
+	LanBroadcast *bool  `json:"lanBroadcast,omitempty"`
+	Place        string `json:"place,omitempty"` // "" | "inplace"（原地接管，同不传）| "copy"（复制到 MineDeck 目录接管，B3-15）
+	Root         string `json:"root,omitempty"`  // place == "copy" 时的目标存放根目录（空=全局默认）
+	Icon         string `json:"icon,omitempty"`  // 可选 64×64 PNG 图标（覆盖 server-icon.png，B3-02）
+	Trusted      *bool  `json:"-"`               // nil 或 *Trusted==true 表示本机受信调用；false 表示非本机（如远程管理）不可信目录接管
+}
+
+func (r AdoptReq) isTrusted() bool {
+	return r.Trusted == nil || *r.Trusted
 }
 
 var adoptSteps = []string{"检查服务器文件夹", "准备 Java 运行时", "登记到 MineDeck"}
 
 const (
 	runBatBackup  = "run.before-minedeck.bat"
+	runShBackup   = "run.before-minedeck.sh"
 	jvmArgsBackup = "user_jvm_args.before-minedeck.txt"
 )
 
 // ScanAdopt 识别一个已有的服务器文件夹（只读），给界面预填。
 func (m *Manager) ScanAdopt(dir string) (*AdoptScan, error) {
+	return m.ScanAdoptWithRoot(dir, "")
+}
+
+// ScanAdoptWithRoot 识别已有的服务器文件夹并核对目标存放根所在盘的剩余空间（B3-14）。
+func (m *Manager) ScanAdoptWithRoot(dir, destRoot string) (*AdoptScan, error) {
+	return m.ScanAdoptWithRootTrusted(dir, destRoot, true)
+}
+
+// ScanAdoptWithRootTrusted 同 ScanAdoptWithRoot；当 trusted 为假（非本机远程接管）时，
+// 对预填的自定义 JVM 参数执行安全白名单过滤，并在 Notes 中列出未带入的危险参数与旧定时任务策略。
+func (m *Manager) ScanAdoptWithRootTrusted(dir, destRoot string, trusted bool) (*AdoptScan, error) {
 	dir, err := m.checkAdoptDir(dir)
 	if err != nil {
 		return nil, err
@@ -66,8 +90,113 @@ func (m *Manager) ScanAdopt(dir string) (*AdoptScan, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !trusted {
+		sanitizeUntrustedAdoptScan(sc)
+	}
 	sc.Name = m.freeName(sc.Name)
+	fillAdoptDiskInfo(sc, destRoot)
 	return sc, nil
+}
+
+func sanitizeUntrustedAdoptScan(sc *AdoptScan) {
+	if sc == nil {
+		return
+	}
+	if len(sc.ExtraJVM) > 0 {
+		var nonLog4j []string
+		for _, a := range sc.ExtraJVM {
+			if !IsLog4jFlag(a) {
+				nonLog4j = append(nonLog4j, a)
+			}
+		}
+		sj := filterScriptJVM(nonLog4j)
+		sc.ExtraJVM = sj.carried
+		if len(sj.dropped) > 0 {
+			names := make([]string, 0, len(sj.dropped))
+			for _, d := range sj.dropped {
+				names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
+			}
+			sc.Notes = append(sc.Notes, fmt.Sprintf("出于远程接管安全限制，目录中 %d 个高危或不受支持的 JVM 参数不会自动带入：%s",
+				len(names), shortNames(names, 12)))
+		}
+	}
+	if sc.prev != nil && (len(sc.prev.Policies.Schedules) > 0 || sc.prev.Policies.CrashRestart) {
+		sc.Notes = append(sc.Notes, fmt.Sprintf("目录中原有的定时任务（%d 条）和崩溃自动重启设置不会在远程接管时自动带入，接管后可按需在设置中重新添加",
+			len(sc.prev.Policies.Schedules)))
+	}
+}
+
+func applyAdoptedPrevAndArgs(t *tasks.Task, inst *Instance, sc *AdoptScan, req AdoptReq, dir string, isArgs, isCopy bool) {
+	trusted := req.isTrusted()
+	if p := sc.prev; p != nil {
+		inst.ConsoleEncoding = p.ConsoleEncoding
+		if !p.CreatedAt.IsZero() {
+			inst.CreatedAt = p.CreatedAt
+		}
+		if inst.LanBroadcast == nil && p.LanBroadcast != nil {
+			inst.LanBroadcast = cloneBoolPtr(p.LanBroadcast)
+		}
+		if v := prevCoreForeign(p, req.Core, req.LaunchTarget); !isCopy || v != nil {
+			inst.CoreForeign = v
+		}
+		if !isCopy { // 原位置接管还是同一台：关过的 MCDR 提示照旧不出（复制出来的是另一台，不带）
+			inst.MCDRNoticeDismissed = p.MCDRNoticeDismissed
+		}
+		if trusted {
+			inst.ExtraJVM = append([]string{}, p.ExtraJVM...)
+			inst.Policies = p.Policies
+			if isCopy {
+				inst.Policies.AutoStart = false
+			}
+		} else {
+			var nonLog4j []string
+			for _, a := range p.ExtraJVM {
+				if !IsLog4jFlag(a) {
+					nonLog4j = append(nonLog4j, a)
+				}
+			}
+			sj := filterScriptJVM(nonLog4j)
+			inst.ExtraJVM = append([]string{}, sj.carried...)
+			if len(sj.dropped) > 0 {
+				names := make([]string, 0, len(sj.dropped))
+				for _, d := range sj.dropped {
+					names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
+				}
+				t.Logf("远程接管已过滤旧 instance.json 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), shortNames(names, 12))
+			}
+			if n := len(p.Policies.Schedules); n > 0 || p.Policies.CrashRestart {
+				t.Logf("远程接管未带入原有的定时任务（%d 条）与崩溃自动重启设置，需要时请在设置中重新添加", n)
+			}
+		}
+	}
+	if isArgs {
+		_, extra, _ := readUserJVMArgs(filepath.Join(dir, "user_jvm_args.txt"))
+		if !trusted && len(extra) > 0 {
+			sj := filterScriptJVM(extra)
+			if len(sj.dropped) > 0 {
+				names := make([]string, 0, len(sj.dropped))
+				for _, d := range sj.dropped {
+					names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
+				}
+				t.Logf("远程接管已过滤 user_jvm_args.txt 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), shortNames(names, 12))
+			}
+			extra = sj.carried
+		}
+		had := len(inst.ExtraJVM)
+		inst.ExtraJVM = mergeArgs(inst.ExtraJVM, extra)
+		if added := len(inst.ExtraJVM) - had; added > 0 {
+			t.Logf("user_jvm_args.txt 里的 %d 个 JVM 参数已带到「自定义 JVM 参数」", added)
+		}
+	}
+}
+
+// adoptDirExample 「请填完整的路径」后面举的例子。Linux 上 MineDeck 服务只能写数据目录（服务单元的 ReadWritePaths），
+// 原位置接管要往文件夹里写启动脚本，所以例子放在数据目录的 imports 下面。
+func adoptDirExample(goos string) string {
+	if goos == "linux" {
+		return "/var/lib/minedeck/imports/MyServer"
+	}
+	return `D:\MyServer`
 }
 
 // checkAdoptDir 这个文件夹能不能接管，返回清理后的绝对路径。
@@ -77,7 +206,7 @@ func (m *Manager) checkAdoptDir(dir string) (string, error) {
 		return "", fmt.Errorf("请先选择服务器所在的文件夹")
 	}
 	if !filepath.IsAbs(dir) {
-		return "", fmt.Errorf("请填完整的路径（如 D:\\MyServer）")
+		return "", fmt.Errorf("请填完整的路径（如 %s）", adoptDirExample(runtime.GOOS))
 	}
 	dir = filepath.Clean(dir)
 	st, err := os.Stat(dir)
@@ -90,8 +219,18 @@ func (m *Manager) checkAdoptDir(dir string) (string, error) {
 	if dir == filepath.Dir(dir) || real == filepath.Dir(real) {
 		return "", fmt.Errorf("不能选整个磁盘，请选服务器所在的那个文件夹")
 	}
+	if isMountPoint(real) {
+		return "", fmt.Errorf("不能选择整个磁盘或挂载点，请在里面新建一个子文件夹")
+	}
+	if hasNestedMountPoint(real) {
+		return "", fmt.Errorf("这个文件夹内部包含系统挂载点，不能作为服务器文件夹接管")
+	}
+	progName := "MineDeck.exe"
+	if runtime.GOOS != "windows" {
+		progName = "MineDeck 主程序"
+	}
 	if within(realPath(app.Base), real) {
-		return "", fmt.Errorf("不能选 MineDeck 自己的程序文件夹（或它的上层）。服务器和 MineDeck.exe 放在同一个文件夹里的话，请先把 MineDeck.exe 挪到一个单独的文件夹")
+		return "", fmt.Errorf("不能选 MineDeck 自己的程序文件夹（或它的上层）。服务器和 %s 放在同一个文件夹里的话，请先把 %s 挪到一个单独的文件夹", progName, progName)
 	}
 	for _, r := range []string{app.RuntimesDir, app.CacheDir} {
 		if r != "" && within(real, realPath(r)) {
@@ -165,13 +304,54 @@ func (m *Manager) freeName(name string) string {
 // 实例名里不能有冒号，不会和名字的占位撞上。
 const dirKeyPrefix = "dir:"
 
-func dirKey(dir string) string { return dirKeyPrefix + strings.ToLower(realPath(dir)) }
+func dirKey(dir string) string { return dirKeyPrefix + foldPathKey(realPath(dir)) }
+
+// foldPathKey 比较或索引两个真实路径用的键：Windows 与 Mac（默认 APFS 不分大小写）折成小写，
+// Linux 区分大小写保留原样，避免 Foo 与 foo 两个不同服务器目录互相误判。
+func foldPathKey(p string) string {
+	if runtime.GOOS == "linux" {
+		return p
+	}
+	return strings.ToLower(p)
+}
+
+func sameRealPath(a, b string) bool {
+	if runtime.GOOS == "linux" {
+		return a == b
+	}
+	return strings.EqualFold(a, b)
+}
+
+func sameFileName(a, b string) bool {
+	if runtime.GOOS == "linux" {
+		return a == b
+	}
+	return strings.EqualFold(a, b)
+}
 
 // AdoptAsync 校验请求并在后台接管，返回任务编号。
 func (m *Manager) AdoptAsync(req AdoptReq) (string, error) {
 	sc, err := m.validateAdopt(&req)
 	if err != nil {
 		return "", err
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Place), "copy") {
+		destDir := sc.destDir
+		destKey := sc.destKey
+		t, ctx := m.Tasks.New(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptCopySteps)
+		t.SetKind("adopt")
+		t.EnableCancel()
+		go func() {
+			defer m.releaseCreating(req.Name)
+			defer m.releaseCreating(sc.key)
+			defer m.releaseCreating(destKey)
+			if err := m.runAdoptCopy(ctx, t, req, sc, destDir); err != nil {
+				failCreate(t, err, m.discardFailed(err, req.Name, destDir))
+				return
+			}
+			t.Finish(req.Name)
+		}()
+		return t.ID(), nil
 	}
 	t, ctx := m.Tasks.New(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptSteps)
 	t.SetKind("adopt")
@@ -243,16 +423,45 @@ func (m *Manager) validateAdopt(req *AdoptReq) (*AdoptScan, error) {
 		return nil, fmt.Errorf("选的启动文件不在这个文件夹里，请重新识别一次")
 	}
 	kind := mcsrc.KindOf(req.Core)
+	place := strings.ToLower(strings.TrimSpace(req.Place))
+	if place != "" && place != "inplace" && place != "copy" {
+		return nil, fmt.Errorf("未知的接管放置方式：%s（可选 copy 或 inplace）", req.Place)
+	}
+	req.Place = place
+	if strings.TrimSpace(req.Icon) != "" {
+		if _, err := DecodeServerIcon(req.Icon); err != nil {
+			return nil, err
+		}
+	}
 	if kind != mcsrc.KindProxy && !sc.EULA && !req.EULA {
 		return nil, fmt.Errorf("需要同意 Minecraft EULA 才能开服")
 	}
-	if (req.Core == mcsrc.CoreMohist || req.Core == mcsrc.CoreBanner) && !isASCII(dir) {
+	destDir := ""
+	if place == "copy" {
+		fillAdoptDiskInfo(sc, req.Root)
+		if sc.DiskFreeBytes > 0 && !sc.CanCopy {
+			return nil, fmt.Errorf("目标盘（%s）剩余空间不足以复制该服务器（需要约 %.2f GiB，可用 %.2f GiB），请更换存放文件夹或改用「在原位置接管」",
+				sc.DiskDrive, float64(sc.DirBytes+adoptCopyHeadroom)/(1<<30), float64(sc.DiskFreeBytes)/(1<<30))
+		}
+		var derr error
+		destDir, derr = allocateAdoptCopyDir(req.Name, req.Root, dir)
+		if derr != nil {
+			return nil, derr
+		}
+		if (req.Core == mcsrc.CoreMohist || req.Core == mcsrc.CoreBanner) && !isASCII(destDir) {
+			return nil, fmt.Errorf("Mohist / Taiyitist（原 Banner）不能放在带中文的路径下（目标将创建于 %s）。请把存放文件夹设为纯英文路径", destDir)
+		}
+	} else if (req.Core == mcsrc.CoreMohist || req.Core == mcsrc.CoreBanner) && !isASCII(dir) {
 		return nil, fmt.Errorf("Mohist / Taiyitist（原 Banner）不能放在带中文的路径下（现在是 %s）。请把文件夹挪到纯英文路径下再接管", dir)
 	}
 	if req.XmxMB < 512 {
 		req.XmxMB = 2048
 	}
 	real := realPath(dir) // 在锁外算好：要问系统
+	var destKey string
+	if destDir != "" {
+		destKey = dirKey(destDir)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, taken := m.insts[req.Name]; taken {
@@ -268,15 +477,22 @@ func (m *Manager) validateAdopt(req *AdoptReq) (*AdoptScan, error) {
 			return nil, err
 		}
 	}
-	// 键是小写的，这边也按小写比：Windows 的 filepath.Rel 本来不分大小写，Mac 上的要两边一样才认得出
-	lower := strings.ToLower(real)
+	// Windows 与 Mac（默认 APFS 不分大小写）折成小写比；Linux 区分大小写保留原样，Foo 与 foo 不互相撞车
+	keyNorm := foldPathKey(real)
 	for k := range m.creating {
-		if other, ok := strings.CutPrefix(k, dirKeyPrefix); ok && (within(lower, other) || within(other, lower)) {
+		if other, ok := strings.CutPrefix(k, dirKeyPrefix); ok && (within(keyNorm, other) || within(other, keyNorm)) {
 			return nil, fmt.Errorf("这个文件夹（或它的上层、下层）正在新建或接管中，请稍候")
 		}
 	}
-	sc.key = dirKeyPrefix + lower
+	if destKey != "" && m.creating[destKey] {
+		return nil, fmt.Errorf("另一个服务器正在创建同名目标文件夹，请稍后再试")
+	}
+	sc.key = dirKeyPrefix + keyNorm
 	m.creating[req.Name], m.creating[sc.key] = true, true
+	if destKey != "" {
+		sc.destDir, sc.destKey = destDir, destKey
+		m.creating[destKey] = true
+	}
 	return sc, nil
 }
 
@@ -302,8 +518,10 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 	case major != 0:
 		t.Logf("按你选的用 Java %d", major)
 	case kind == mcsrc.KindProxy:
-		major = mcsrc.FixedJavaOf(req.Core)
-		t.Logf("代理端 %s 使用 Java %d", req.Core, major)
+		var err error
+		if major, err = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf); err != nil {
+			return err
+		}
 	default:
 		if known {
 			if meta, err := mcsrc.GetVersionMeta(ctx, req.MC); err == nil {
@@ -315,7 +533,7 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 		}
 		if major == 0 {
 			for _, c := range sc.Targets {
-				if c.Target == req.LaunchTarget && c.MC == req.MC && c.JavaMajor > 0 {
+				if sameLaunchTarget(c.Target, req.LaunchTarget) && c.MC == req.MC && c.JavaMajor > 0 {
 					major = c.JavaMajor
 					t.Logf("服务端自己写明需要 Java %d", major)
 				}
@@ -344,8 +562,9 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 	// ---- 步骤 2：写入 MineDeck 的文件并登记 ----
 	t.StartStep(2)
 	// 文件夹在准备 Java 的这段时间里可能变了（被别的程序挪走、启动文件被删）：再确认一次
-	if _, err := os.Stat(filepath.Join(dir, launchFile(req.LaunchTarget))); err != nil {
-		return fmt.Errorf("启动文件不见了：%s", launchFile(req.LaunchTarget))
+	lf := launchFileInDir(dir, req.LaunchTarget)
+	if _, err := os.Stat(filepath.Join(dir, lf)); err != nil {
+		return fmt.Errorf("启动文件不见了：%s", lf)
 	}
 	isArgs := strings.HasPrefix(req.LaunchTarget, "args:")
 	inst := &Instance{
@@ -356,32 +575,19 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 			LaunchTarget: req.LaunchTarget,
 			CreatedAt:    time.Now(),
 			Adopted:      true,
+			LanBroadcast: cloneBoolPtr(req.LanBroadcast),
 		},
 		Dir: dir, Console: newConsole(),
 	}
-	if p := sc.prev; p != nil { // MineDeck 管过的目录：JVM 参数、定时任务、崩溃重启、控制台编码照旧
-		inst.ExtraJVM = append([]string{}, p.ExtraJVM...)
-		inst.Policies, inst.ConsoleEncoding = p.Policies, p.ConsoleEncoding
-		if !p.CreatedAt.IsZero() {
-			inst.CreatedAt = p.CreatedAt
-		}
-	}
-	if isArgs { // 按用户最后选的启动方式来：user_jvm_args.txt 只有 Forge / NeoForge 的启动脚本会读。它马上要被改写，里面的参数先带过来
-		_, extra, _ := readUserJVMArgs(filepath.Join(dir, "user_jvm_args.txt"))
-		had := len(inst.ExtraJVM)
-		inst.ExtraJVM = mergeArgs(inst.ExtraJVM, extra)
-		if added := len(inst.ExtraJVM) - had; added > 0 {
-			t.Logf("user_jvm_args.txt 里的 %d 个 JVM 参数已带到「自定义 JVM 参数」", added)
-		}
-	}
+	applyAdoptedPrevAndArgs(t, inst, sc, req, dir, isArgs, false)
 
 	// 下面开始动文件夹里的文件。会改到的几个先记下原样：中途哪一步失败，就全部恢复，文件夹和接管之前一模一样。
-	touched := []string{"run.bat", runBatBackup, "instance.json", "instance.json.tmp"}
+	touched := []string{runScriptName(), runScriptBackup(), "instance.json", "instance.json.tmp"}
 	if isArgs {
 		touched = append(touched, "user_jvm_args.txt", jvmArgsBackup)
 	}
 	if kind != mcsrc.KindProxy {
-		touched = append(touched, "eula.txt", log4jXML, log4jXML17)
+		touched = append(touched, "eula.txt", log4jXML, log4jXML17, log4jXMLCB, log4jXML17CB)
 	}
 	// 接管的是一个没建完的文件夹（带创建记号）：动手之前先去掉记号，失败时和别的文件一起放回去。不去的话，写完 instance.json、
 	// 还没单独登记时程序没了，下次启动会把它当成「登记写到一半」，把上一层补记成扫描根（promoteCreatedRoots）。
@@ -402,25 +608,31 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 	if marked {
 		if err := ClearCreatingMarker(dir); err != nil {
 			restore()
-			return fmt.Errorf("没能去掉文件夹里「没建完」的记号（%w），没有接管", err)
+			return withReadOnlyFSSandboxDetail(fmt.Errorf("没能去掉文件夹里「没建完」的记号（%w），没有接管", err))
 		}
 	}
 	if newPort > 0 {
 		old := propsPort(dir)
 		if err := ForceProp(filepath.Join(dir, "server.properties"), "server-port", strconv.Itoa(newPort)); err != nil {
 			restore()
-			return fmt.Errorf("没能改 server.properties 里的端口：%w", err)
+			return withReadOnlyFSSandboxDetail(fmt.Errorf("没能改 server.properties 里的端口：%w", err))
 		}
 		t.Logf("server.properties 里的端口从 %d 改成了 %d（和 MineDeck 里别的服务器错开），朋友连的地址跟着变", old, newPort)
 	}
 	if err := m.writeAdoptFiles(ctx, t, inst, req, kind, known); err != nil {
 		restore()
-		return err
+		return withReadOnlyFSSandboxDetail(err)
+	}
+	if strings.TrimSpace(req.Icon) != "" {
+		if pngBytes, err := DecodeServerIcon(req.Icon); err == nil && len(pngBytes) > 0 {
+			_ = writeFileNoHardlink(filepath.Join(dir, "server-icon.png"), pngBytes, 0o644)
+		}
 	}
 	_ = os.Remove(filepath.Join(dir, settingsBackup)) // 以前移出列表时留的那份已经并进新的 instance.json
 	// 下次启动还要认得它：只登记这一个文件夹。不把上一层记成扫描根——那样上一层里别的带 instance.json 的文件夹
 	// （比如老版本 MineDeck 的 servers 目录里的另外几台）会不经接管就自己出现在列表里
 	app.RememberInstanceDir(dir)
+	inst.initPendingCount()
 	m.mu.Lock()
 	m.insts[req.Name] = inst
 	m.mu.Unlock()
@@ -490,7 +702,7 @@ func (m *Manager) writeAdoptFiles(ctx context.Context, t *tasks.Task, inst *Inst
 		if err := ensureAdoptedEULA(t, inst.Dir, req.EULA); err != nil {
 			return err
 		}
-		if known { // log4shell 防护（老版本），和新建时一样；已有的同名参数以这里的为准
+		if known && inst.Core != mcsrc.CoreOther { // log4shell 防护（老版本），和新建时一样；「其他（按原样启动）」不注入原版日志配置（B3-16）
 			own := len(inst.ExtraJVM)
 			if err := applyLog4jMitigation(ctx, t, inst); err != nil {
 				t.Logf("没能判断要不要加 log4shell 防护（%v），先跳过", err)
@@ -501,7 +713,7 @@ func (m *Manager) writeAdoptFiles(ctx context.Context, t *tasks.Task, inst *Inst
 	if err := backupAdoptedScripts(t, inst); err != nil {
 		return err
 	}
-	if err := writeRunBat(inst); err != nil {
+	if err := writeRunScript(inst); err != nil {
 		return err
 	}
 	return m.saveInstance(inst)
@@ -524,17 +736,27 @@ func ensureAdoptedEULA(t *tasks.Task, dir string, agreed bool) error {
 }
 
 func backupAdoptedScripts(t *tasks.Task, inst *Instance) error {
-	if b, err := os.ReadFile(filepath.Join(inst.Dir, "run.bat")); err == nil && !isOurRunBat(b) {
-		if saved, err := backupOnce(inst.Dir, "run.bat", runBatBackup); err != nil {
-			return fmt.Errorf("备份原来的 run.bat 失败: %w", err)
-		} else if saved {
-			t.Logf("原来的 run.bat 另存为 %s", runBatBackup)
+	if runtime.GOOS == "linux" {
+		if b, err := os.ReadFile(filepath.Join(inst.Dir, "run.sh")); err == nil && !isOurRunSh(b) {
+			if saved, err := backupOnce(inst.Dir, "run.sh", runShBackup); err != nil {
+				return withReadOnlyFSSandboxDetail(fmt.Errorf("备份原来的 run.sh 失败: %w", err))
+			} else if saved {
+				t.Logf("原来的 run.sh 另存为 %s", runShBackup)
+			}
+		}
+	} else {
+		if b, err := os.ReadFile(filepath.Join(inst.Dir, "run.bat")); err == nil && !isOurRunBat(b) {
+			if saved, err := backupOnce(inst.Dir, "run.bat", runBatBackup); err != nil {
+				return withReadOnlyFSSandboxDetail(fmt.Errorf("备份原来的 run.bat 失败: %w", err))
+			} else if saved {
+				t.Logf("原来的 run.bat 另存为 %s", runBatBackup)
+			}
 		}
 	}
 	if strings.HasPrefix(inst.LaunchTarget, "args:") {
 		if b, err := os.ReadFile(filepath.Join(inst.Dir, "user_jvm_args.txt")); err == nil && !isOurJVMArgs(b) {
 			if saved, err := backupOnce(inst.Dir, "user_jvm_args.txt", jvmArgsBackup); err != nil {
-				return fmt.Errorf("备份原来的 user_jvm_args.txt 失败: %w", err)
+				return withReadOnlyFSSandboxDetail(fmt.Errorf("备份原来的 user_jvm_args.txt 失败: %w", err))
 			} else if saved {
 				t.Logf("原来的 user_jvm_args.txt 另存为 %s（里面的内存设置改由 MineDeck 管）", jvmArgsBackup)
 			}
@@ -549,6 +771,7 @@ func snapshotFiles(dir string, names []string) (restore func(), err error) {
 	type snap struct {
 		path    string
 		data    []byte
+		perm    fs.FileMode
 		existed bool
 	}
 	var snaps []snap
@@ -566,12 +789,17 @@ func snapshotFiles(dir string, names []string) (restore func(), err error) {
 		if err != nil {
 			return nil, fmt.Errorf("读不了 %s：%w", n, err)
 		}
-		snaps = append(snaps, snap{path: p, data: b, existed: true})
+		perm := st.Mode().Perm()
+		if perm == 0 {
+			perm = 0o644
+		}
+		snaps = append(snaps, snap{path: p, data: b, perm: perm, existed: true})
 	}
 	return func() {
 		for _, s := range snaps {
 			if s.existed {
-				_ = writeFileNoHardlink(s.path, s.data, 0o644)
+				_ = writeFileNoHardlink(s.path, s.data, s.perm)
+				_ = os.Chmod(s.path, s.perm)
 			} else {
 				_ = os.Remove(s.path)
 			}
@@ -602,6 +830,10 @@ func launchFile(target string) string {
 		return filepath.FromSlash(rest)
 	}
 	return strings.TrimPrefix(target, "jar:")
+}
+
+func launchFileInDir(dir, target string) string {
+	return launchFile(resolveLaunchTarget(dir, target))
 }
 
 // isOurJVMArgs 这个 user_jvm_args.txt 是不是 MineDeck（或改名前的 AutoMCHUB）生成的。

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -67,6 +68,7 @@ type Snapshot struct {
 	Total     int64         `json:"total"`
 	Ended     bool          `json:"ended"`
 	CanCancel bool          `json:"canCancel"`
+	CanRetry  bool          `json:"canRetry"`
 	Err       string        `json:"error,omitempty"`
 	ErrHint   string        `json:"errHint,omitempty"`
 	Result    string        `json:"result,omitempty"`
@@ -74,6 +76,8 @@ type Snapshot struct {
 	Pending   []PendingItem `json:"pending,omitempty"` // 整合包导入的待决文件（已结束的任务也可能有）：逐项列出、待用户处置
 	// Net 最近一次出问题以后还没有新的下载进度时才有（下载又动起来、换了步骤就清掉）
 	Net *NetRetry `json:"net,omitempty"`
+	// NetSwitch 这一步里刚换过线路（原线路持续过慢，见 netswitch.go），换过以后留 10 秒，下载动起来也不清掉
+	NetSwitch *LineSwitch `json:"netSwitch,omitempty"`
 	// Cancelled 任务是用户取消的，半成品也清理干净了：界面显示中性的「已取消」，不是失败（2026-11-14 复审发现 9）。
 	// error 里照旧有那句中文说明（如「已取消，没有创建服务器」）：只看 error 判成败的老调用方不会把它当成功。
 	// 取消以后半成品没清干净的不算这一种，是失败（cancelled 为假，error 里写着清理失败的原因）。
@@ -85,28 +89,8 @@ type Snapshot struct {
 	CleanupFailed bool `json:"cleanupFailed,omitempty"`
 }
 
-// Summary 任务列表里的一项：只带认出任务、看出状态要用的字段，和 Snapshot 里的同名字段含义相同。
-// 步骤、日志、告警明细不在这里：一个任务的日志最多 400 行，任务又不清理，界面每隔几秒就查一次列表，
-// AI 助手也能查（task.list），全带上的话列表会越来越大。要看明细再查单个任务。
-type Summary struct {
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	Kind         string `json:"kind,omitempty"` // 同 Snapshot.Kind：空 = 部署，adopt = 接管已有服务器，java = 换 Java
-	Inst         string `json:"inst,omitempty"` // 同 Snapshot.Inst
-	Label        string `json:"label"`
-	Done         int64  `json:"done"`
-	Total        int64  `json:"total"`
-	Ended        bool   `json:"ended"`
-	CanCancel    bool   `json:"canCancel"`
-	Err          string `json:"error,omitempty"`
-	Result       string `json:"result,omitempty"`
-	WarningCount int    `json:"warningCount"`         // 告警条数，明细在 Snapshot.Warnings
-	PendingCount int    `json:"pendingCount"`         // 待处置的文件数，明细在 Snapshot.Pending（只有整合包导入的任务会有）
-	Cancelled    bool   `json:"cancelled,omitempty"`  // 同 Snapshot.Cancelled
-	Cancelling   bool   `json:"cancelling,omitempty"` // 同 Snapshot.Cancelling
-}
-
 type Task struct {
+	mgr       *Manager
 	id        string
 	title     string
 	kind      string
@@ -119,6 +103,7 @@ type Task struct {
 	done      int64
 	total     int64
 	ended     bool
+	endedCh   chan struct{} // 首次等待时创建；收到取消请求不算结束，要等清理完成
 	err       string
 	errHint   string
 	result    string
@@ -131,32 +116,66 @@ type Task struct {
 
 	cleanupFailed bool // 失败以后半成品没清干净（MarkCleanupFailed），见 Snapshot.CleanupFailed
 
+	retry    *RetrySpec // 失败后一键重试所需的原操作与参数（nil 表示不可重试）
+	retrying bool       // 正在发起重试（防并发连点重入）
+
 	netCount int       // 这一步里出过几次网络问题
 	netHost  string    // 最近一次的地址
 	netWhat  string    // 最近一次是什么问题
 	netAt    time.Time // 最近一次的时间；零值表示之后已经有了新进度（或者还没出过问题）
+
+	switchFrom, switchTo string    // 这一步里最近一次换线路：原来的、换到的下载站（NetSwitch）
+	switchAt             time.Time // 那次换线路的时间；零值表示这一步里没换过
+}
+
+// Summary 任务列表里的一项：只够认出是哪个任务、看出它眼下是什么状态（首页提示浮层的「后台任务」一栏、
+// 刷新或重开窗口以后找回进度页用）。步骤、日志、进度数字和告警的内容不在这里，要看按编号取 Snapshot。
+// 和 Snapshot 重名的字段意思一样。
+type Summary struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Kind  string `json:"kind,omitempty"`
+	Inst  string `json:"inst,omitempty"`
+	// Step 正在做的是哪一步，Label 这一步里正在下的那一项（ProgressFn 给的，可能是空的）：任务结束以后两个都没有
+	Step       string `json:"step,omitempty"`
+	Label      string `json:"label,omitempty"`
+	Ended      bool   `json:"ended"`
+	Err        string `json:"error,omitempty"`
+	Cancelled  bool   `json:"cancelled,omitempty"`
+	Cancelling bool   `json:"cancelling,omitempty"`
+	// PendingCount 待决文件还剩几个（Snapshot.Pending 的条数）
+	PendingCount int `json:"pendingCount,omitempty"`
+	// WarnKinds 结果里有哪几类告警（Warning.Kind，按加进来的先后，同一类只写一次）。没写类别的告警记成一个空串：
+	// 有告警就一定有一项，界面照样看得出这个任务有提示（空串不属于下面要并掉的那几类，算一般的提示）。
+	// 界面据此决定已结束的任务要不要单独列出来，
+	// 和「没装上的文件」说同一件事的几类（cf-unresolved、import-pending）由界面自己并掉
+	WarnKinds []string `json:"warnKinds,omitempty"`
 }
 
 type Manager struct {
-	mu  sync.Mutex
-	seq int
-	m   map[string]*Task
+	mu        sync.Mutex
+	seq       int
+	m         map[string]*Task
+	order     []*Task // 按建的先后，给 List 排序用（编号是字符串，t10 按字面排在 t2 前面）
+	storeDir  string  // 失败任务持久化目录（<Base>/data/tasks）；空串表示纯内存模式
+	persistMu sync.Mutex
 }
 
-func NewManager() *Manager { return &Manager{m: map[string]*Task{}} }
+func NewManager() *Manager { return NewManagerAt("") }
 
 // New 创建任务并返回其生命周期 context。
 func (mg *Manager) New(title string, steps []string) (*Task, context.Context) {
 	mg.mu.Lock()
 	defer mg.mu.Unlock()
 	mg.seq++
-	t := &Task{id: "t" + strconv.Itoa(mg.seq), title: title}
+	t := &Task{mgr: mg, id: "t" + strconv.Itoa(mg.seq), title: title}
 	for _, s := range steps {
 		t.steps = append(t.steps, Step{Name: s, Status: "pending"})
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
 	mg.m[t.id] = t
+	mg.order = append(mg.order, t)
 	return t, ctx
 }
 
@@ -164,6 +183,19 @@ func (mg *Manager) Get(id string) *Task {
 	mg.mu.Lock()
 	defer mg.mu.Unlock()
 	return mg.m[id]
+}
+
+// List 本次运行里建过的全部任务（进行中、做完、失败、取消的都在），新建的在前。一个都没有时是空切片，不是 nil。
+// 先在管理器的锁里取出任务、放开锁，再逐个读任务自己的锁：不会和 Cancel（先管理器后任务）交叉等待。
+func (mg *Manager) List() []Summary {
+	mg.mu.Lock()
+	all := append([]*Task(nil), mg.order...)
+	mg.mu.Unlock()
+	out := make([]Summary, 0, len(all))
+	for i := len(all) - 1; i >= 0; i-- {
+		out = append(out, all[i].Summary())
+	}
+	return out
 }
 
 // EnableCancel 只给能清理半成品的任务开放取消；换图等有自己提交边界的任务不自动开放。
@@ -217,39 +249,29 @@ func (mg *Manager) Cancel(id string) bool {
 	return true
 }
 
-// List 按创建时间从新到旧返回本次运行的任务摘要，切页或刷新后仍能找回进度入口；步骤、日志和告警明细用 Get 查单个任务。
-func (mg *Manager) List() []Summary {
-	mg.mu.Lock()
-	ts := make([]*Task, 0, len(mg.m))
-	for n := mg.seq; n > 0; n-- {
-		// 现在任务建了就不删；以后要是清理旧任务，编号中间会缺，缺的跳过
-		if t := mg.m["t"+strconv.Itoa(n)]; t != nil {
-			ts = append(ts, t)
-		}
-	}
-	mg.mu.Unlock()
-	out := make([]Summary, 0, len(ts)) // 没有任务时也是 []，不是 null
-	for _, t := range ts {
-		out = append(out, t.summary())
-	}
-	return out
-}
+func (t *Task) ID() string { return t.id }
 
-func (t *Task) summary() Summary {
+// Done 在任务成功、失败或取消收尾后关闭。任务自己的上下文可能在清理开始前就已取消。
+func (t *Task) Done() <-chan struct{} {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return Summary{
-		ID: t.id, Title: t.title, Kind: t.kind, Inst: t.inst, Label: t.label,
-		Done: t.done, Total: t.total,
-		Ended: t.ended, CanCancel: t.canCancel && !t.ended, Err: t.err, Result: t.result,
-		WarningCount: len(t.warnings),
-		PendingCount: len(t.pending),
-		Cancelled:    t.ended && t.endCancel,
-		Cancelling:   t.cancelled && !t.ended,
+	if t.endedCh == nil {
+		t.endedCh = make(chan struct{})
+		if t.ended { // 包括从磁盘恢复的失败任务
+			close(t.endedCh)
+		}
 	}
+	return t.endedCh
 }
 
-func (t *Task) ID() string { return t.id }
+// endLocked 终态写齐后再通知所有等待者。调用方持有 t.mu。
+func (t *Task) endLocked() {
+	if !t.ended && t.endedCh != nil {
+		close(t.endedCh)
+	}
+	t.ended = true
+	t.cancel()
+}
 
 // SetKind 标明这是哪一类任务（见 Snapshot.Kind）；不设就是部署任务。
 func (t *Task) SetKind(kind string) {
@@ -279,6 +301,7 @@ func (t *Task) StartStep(i int) {
 	}
 	t.label, t.done, t.total = "", 0, 0
 	t.netCount, t.netHost, t.netWhat, t.netAt = 0, "", "", time.Time{}
+	t.switchFrom, t.switchTo, t.switchAt = "", "", time.Time{}
 }
 
 // NetRetry 记一次下载超时或失败（之后会自动重试）：host 是出问题的地址（可以带路径，只留主机名），what 是什么问题。
@@ -298,7 +321,7 @@ func (t *Task) NetRetry(host, what string) {
 // 所以开头的留着，从中间往外丢，丢了多少行在快照里标一行。
 const (
 	logHead = 40
-	logMax  = 400
+	logMax  = 10000
 )
 
 func (t *Task) Logf(format string, a ...any) {
@@ -409,14 +432,22 @@ func (t *Task) ProgressFn(label string) func(done, total int64) {
 
 func (t *Task) Finish(result string) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	for j := range t.steps {
 		if t.steps[j].Status == "running" || t.steps[j].Status == "pending" {
 			t.steps[j].Status = "done"
 		}
 	}
-	t.ended, t.result = true, result
-	t.cancel()
+	t.result = result
+	var stash string
+	if t.retry != nil {
+		stash = t.retry.StashFile
+		t.retry = nil
+	}
+	t.endLocked()
+	t.mu.Unlock()
+	if t.mgr != nil && stash != "" {
+		t.mgr.RemoveStash(stash)
+	}
 }
 
 // MarkCleanupFailed 记下这个任务失败以后半成品没清干净（见 Snapshot.CleanupFailed）。在 Fail 之前调：
@@ -429,17 +460,22 @@ func (t *Task) MarkCleanupFailed() {
 
 func (t *Task) Fail(err error) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	for j := range t.steps {
 		if t.steps[j].Status == "running" {
 			t.steps[j].Status = "error"
 		}
 	}
-	t.ended = true
 	t.err = err.Error()
 	t.errHint = errhint.FromError(err)
 	t.appendLog("❌ " + err.Error())
-	t.cancel()
+	shouldPersist := t.retry != nil && t.retry.Persist
+	t.mu.Unlock()
+	if shouldPersist && t.mgr != nil {
+		t.mgr.saveFailed(t)
+	}
+	t.mu.Lock()
+	t.endLocked()
+	t.mu.Unlock()
 }
 
 // EndCancelled 用户取消、半成品也清理干净以后结束任务：状态是「已取消」（Snapshot.Cancelled），不是失败。
@@ -452,26 +488,70 @@ func (t *Task) EndCancelled(err error) {
 		t.Fail(err)
 		return
 	}
-	defer t.mu.Unlock()
 	for j := range t.steps {
 		if t.steps[j].Status == "running" {
 			t.steps[j].Status = "cancelled"
 		}
 	}
-	t.ended, t.endCancel = true, true
+	t.endCancel = true
 	t.err = err.Error()
 	t.appendLog(err.Error())
-	t.cancel()
+	var stash string
+	if t.retry != nil {
+		stash = t.retry.StashFile
+		t.retry = nil
+	}
+	t.endLocked()
+	t.mu.Unlock()
+	if t.mgr != nil && stash != "" {
+		t.mgr.RemoveStash(stash)
+	}
+}
+
+// Summary 列表里这个任务的那一项（见 Summary 类型）。不拷日志和步骤清单，任务多、日志长时也便宜。
+func (t *Task) Summary() Summary {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	cancelled, cancelling := t.cancelState()
+	s := Summary{
+		ID: t.id, Title: t.title, Kind: t.kind, Inst: t.inst,
+		Ended: t.ended, Err: t.err,
+		Cancelled: cancelled, Cancelling: cancelling,
+		PendingCount: len(t.pending),
+	}
+	if !t.ended {
+		s.Label = t.label
+		for _, st := range t.steps {
+			if st.Status == "running" {
+				s.Step = st.Name
+				break
+			}
+		}
+	}
+	for _, w := range t.warnings {
+		if !slices.Contains(s.WarnKinds, w.Kind) { // 没写类别的记成空串，见 Summary.WarnKinds
+			s.WarnKinds = append(s.WarnKinds, w.Kind)
+		}
+	}
+	return s
+}
+
+// cancelState 「已取消」「正在取消」从任务里怎么推出来，快照和列表摘要共用这一处。调用方持有 t.mu。
+// 已取消：按「已取消」结束的（EndCancelled，见 Snapshot.Cancelled）；正在取消：收下了取消请求、任务还没结束。
+func (t *Task) cancelState() (cancelled, cancelling bool) {
+	return t.ended && t.endCancel, t.cancelled && !t.ended
 }
 
 func (t *Task) Snapshot() Snapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	cancelled, cancelling := t.cancelState()
 	s := Snapshot{
 		ID: t.id, Title: t.title, Kind: t.kind, Inst: t.inst, Label: t.label,
 		Done: t.done, Total: t.total,
-		Ended: t.ended, CanCancel: t.canCancel && !t.ended, Err: t.err, ErrHint: t.errHint, Result: t.result,
-		Cancelled: t.ended && t.endCancel, Cancelling: t.cancelled && !t.ended, CleanupFailed: t.cleanupFailed,
+		Ended: t.ended, CanCancel: t.canCancel && !t.ended, CanRetry: t.canRetryLocked(),
+		Err: t.err, ErrHint: t.errHint, Result: t.result,
+		Cancelled: cancelled, Cancelling: cancelling, CleanupFailed: t.cleanupFailed,
 	}
 	s.Steps = append(s.Steps, t.steps...)
 	s.Log = t.logLines()
@@ -480,6 +560,7 @@ func (t *Task) Snapshot() Snapshot {
 	if !t.netAt.IsZero() && !t.ended {
 		s.Net = &NetRetry{Count: t.netCount, Host: t.netHost, What: t.netWhat, Ago: int(time.Since(t.netAt).Seconds())}
 	}
+	s.NetSwitch = t.lineSwitchLocked()
 	// 空切片显式化为 []：任务刚创建、尚无日志时 nil 切片会被 JSON 编码成 null，
 	// 前端对其做 .map() 会抛错。此处从数据源头兜底，前端另有 (x||[]) 双保险。
 	if s.Steps == nil {

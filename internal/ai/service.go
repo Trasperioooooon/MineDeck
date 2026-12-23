@@ -3,19 +3,18 @@ package ai
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+
+	"minedeck/internal/secret"
 )
 
 // KeyStore Key 的存放处（Windows 上是 secret.Store：DPAPI 加密存进 secrets.json）。Key 不落盘明文，
@@ -26,7 +25,7 @@ type KeyStore interface {
 	State(name string) (set, unreadable bool)
 }
 
-// KeyName AI 的 Key 在 secrets.json 里的名字（cf.key 是 CurseForge 的）。
+// KeyName 是旧配置迁移后的密钥名，也是新配置密钥名的前缀。
 const KeyName = "ai.key"
 
 // ErrDisabled 没配置 AI：AI 部分不初始化，不联网，不取价格（§4.5）。
@@ -45,27 +44,24 @@ type Options struct {
 	Now      func() time.Time
 }
 
-// Settings 存在 <数据目录>/settings.json 的 AI 设置（不含 Key）。
-type Settings struct {
-	Preset    string   `json:"preset,omitempty"` // 空 = 没配置
-	Protocol  Protocol `json:"protocol,omitempty"`
-	BaseURL   string   `json:"baseUrl,omitempty"`
-	Model     string   `json:"model,omitempty"`
-	MaxOutput int      `json:"maxOutput,omitempty"` // 模型列表给的输出上限（Claude 的 max_tokens 不超过它）
-	Effort    string   `json:"effort,omitempty"`    // Claude 的思考深度；空 = 模型默认（claude-opus-5-5 是 medium）
-	// Claude 走中转时这两项默认不开，测试连接时试过、能用才打开；官方地址默认开
-	Eager    *bool `json:"eager,omitempty"`
-	Fallback *bool `json:"fallback,omitempty"`
+// ReadFilesMode 应用内 AI 助手读取 MineDeck 文件夹以外本机文件的权限档位（仅对本机助手生效）。
+type ReadFilesMode string
 
-	Quota  map[Feature]int64 `json:"quota,omitempty"` // 每日 token 上限，0 或没有 = 不限
-	Prices []CustomPrice     `json:"prices,omitempty"`
+const (
+	ReadFilesAsk    ReadFilesMode = "ask"    // 每次询问（默认）
+	ReadFilesAlways ReadFilesMode = "always" // 总是允许（存放密钥与密码的文件仍拦截）
+	ReadFilesNever  ReadFilesMode = "never"  // 不允许
+)
 
-	// LANAssistant 局域网登录的设备能不能用应用内助手（§10.3）；没有 = 默认开
-	LANAssistant *bool `json:"lanAssistant,omitempty"`
+func (m ReadFilesMode) valid() bool {
+	return m == ReadFilesAsk || m == ReadFilesAlways || m == ReadFilesNever
+}
 
-	// 只对自定义服务商有意义：鉴权头、思考内容回传。空 = 默认（鉴权按协议的默认，回传是自动）
-	Auth string `json:"auth,omitempty"`
-	Echo string `json:"echo,omitempty"`
+func effectiveReadFiles(m ReadFilesMode) ReadFilesMode {
+	if m.valid() {
+		return m
+	}
+	return ReadFilesAsk
 }
 
 // CustomPrice 用户自填的单价（每百万 token），优先于公开数据，也能补上查不到的模型。
@@ -80,28 +76,35 @@ type CustomPrice struct {
 
 // Service AI 接入层的门面：设置、Key、客户端、测试连接、模型列表、价格、记账和额度。
 type Service struct {
-	dir    string
-	keys   KeyStore
-	http   *http.Client
-	now    func() time.Time
-	prices *PriceBook
-	ledger *Ledger
+	dir        string
+	keys       KeyStore
+	http       *http.Client
+	customHTTP bool
+	now        func() time.Time
+	prices     *PriceBook
+	ledger     *Ledger
 
-	mu sync.Mutex
-	st Settings
-
-	// noEcho 已经知道不认 reasoning_content 的「预设 + 地址 + 模型」（auto 被拒过一次）。助手每一轮都新建客户端，
-	// 记在客户端上的结论只活一轮；记在这里，之后的请求直接不带，不用每一轮都先吃一个 400。只在内存里，重启后重新试一次。
-	echoMu sync.Mutex
-	noEcho map[string]bool
+	mu      sync.Mutex
+	file    settingsFile
+	st      *Settings // 指向 file.Profiles 中的使用中项，见 installLocked
+	usedIDs map[string]bool
 
 	retryDelay time.Duration // 测试里调小
 }
 
 // NewService 读设置，不联网。
 func NewService(o Options) *Service {
+	customHTTP := o.HTTP != nil && o.HTTP.Transport != nil
 	if o.HTTP == nil {
 		o.HTTP = DefaultHTTPClient()
+	} else if o.HTTP.Transport == nil && linuxSSRFActive() {
+		hc := *o.HTTP
+		def := DefaultHTTPClient()
+		hc.Transport = def.Transport
+		if hc.CheckRedirect == nil {
+			hc.CheckRedirect = def.CheckRedirect
+		}
+		o.HTTP = &hc
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -113,71 +116,19 @@ func NewService(o Options) *Service {
 	if o.Mirrors != nil {
 		urls = o.Mirrors(o.PriceURL)
 	}
-	s := &Service{dir: o.Dir, keys: o.Keys, http: o.HTTP, now: o.Now,
+	s := &Service{dir: o.Dir, keys: o.Keys, http: o.HTTP, customHTTP: customHTTP, now: o.Now,
 		prices: newPriceBook(filepath.Join(o.Dir, "prices.json"), o.HTTP, urls, o.Now),
 		ledger: newLedger(filepath.Join(o.Dir, "usage.json"), o.Now)}
-	if b, err := os.ReadFile(s.settingsPath()); err == nil {
-		var st Settings
-		if json.Unmarshal(b, &st) == nil {
-			s.st = sanitize(st)
-		}
-	}
+	s.loadSettings()
 	return s
 }
 
 func (s *Service) settingsPath() string { return filepath.Join(s.dir, "settings.json") }
 
-// protocolAllowed 非自定义预设：协议要么是默认的，要么是当前地址那一条变体声明的（MiMo 的 /anthropic）。
-func protocolAllowed(p Preset, st Settings) bool {
-	if st.Protocol == p.Protocol {
-		return true
-	}
-	ep, ok := p.matchURL(st.BaseURL)
-	return ok && ep.Protocol == st.Protocol
-}
-
-// sanitize 读回来的设置不合规的部分当作没配置（文件可能被手改过）。
-func sanitize(st Settings) Settings {
-	p, ok := PresetByID(st.Preset)
-	if !ok || !st.Protocol.valid() || (p.ID != CustomID && !protocolAllowed(p, st)) {
-		st.Preset, st.Protocol, st.BaseURL, st.Model = "", "", "", ""
-	}
-	if !AuthMode(st.Auth).valid() {
-		st.Auth = ""
-	}
-	if !EchoMode(st.Echo).valid() {
-		st.Echo = ""
-	}
-	if st.Preset != CustomID {
-		st.Auth, st.Echo = "", ""
-	}
-	if _, err := ParseBaseURL(st.BaseURL); err != nil {
-		st.BaseURL = ""
-	}
-	if !validEffort(st.Effort) {
-		st.Effort = ""
-	}
-	q := map[Feature]int64{}
-	for _, f := range QuotaFeatures {
-		if v := st.Quota[f]; v > 0 {
-			q[f] = v
-		}
-	}
-	st.Quota = q
-	var prices []CustomPrice
-	for _, cp := range st.Prices {
-		if checkCustomPrice(cp) == nil {
-			prices = append(prices, cp)
-		}
-	}
-	st.Prices = prices
-	return st
-}
-
-func (s *Service) saveLocked() error { return s.save(s.st) }
+func (s *Service) saveLocked() error { return s.save(s.file) }
 
 // save 把 st 写进 settings.json（先写临时文件再改名），不动内存里的设置。调用时持有 s.mu。
-func (s *Service) save(st Settings) error {
+func (s *Service) save(st settingsFile) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -188,15 +139,17 @@ func (s *Service) save(st Settings) error {
 	return writeFileAtomic(s.settingsPath(), buf.Bytes())
 }
 
-func (s *Service) keyState() (set, broken bool) {
-	if s.keys == nil {
+func (s *Service) keyState(id string) (set, broken bool) {
+	if s.keys == nil || id == "" {
 		return false, false
 	}
-	return s.keys.State(KeyName)
+	return s.keys.State(keyName(id))
 }
 
 // missing 还差什么没配好；空串表示已启用。
-func (s *Service) missing(st Settings) string { return missingWith(st, s.keyState) }
+func (s *Service) missing(st Settings) string {
+	return missingWith(st, func() (bool, bool) { return s.keyState(st.ID) })
+}
 
 // missingWithKey 同 missing，Key 用调用方手里那个来判断：Client、Test 用 current 和设置一起取到的 Key，
 // 不另去问 Key 现在的状态——换服务商的保存可能正好夹在中间，问到的是换过以后的那个，和手里的设置配不上对。
@@ -214,7 +167,10 @@ func missingWith(st Settings, keyState func() (set, broken bool)) string {
 	}
 	if !p.NoKey && p.ID != CustomID {
 		if set, broken := keyState(); broken {
-			return "重新填写 Key（原来的 Key 解不开，可能换了电脑或 Windows 用户）"
+			if problem := secret.KeyFileProblem(); problem != "" {
+				return problem
+			}
+			return "重新填写 Key（原来的 Key 解不开，" + secret.UnreadableReason() + "）"
 		} else if !set {
 			return "填写 Key"
 		}
@@ -228,29 +184,20 @@ func missingWith(st Settings, keyState func() (set, broken bool)) string {
 func (s *Service) snapshot() Settings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.snapshotLocked()
+	return s.snapshotOfLocked(*s.st)
 }
 
-// current 当前的设置和与它配对的 Key，在锁里一起取：换服务商的那次保存也一直拿着这把锁（见 commitLocked），
-// 所以不会先拿到旧地址、等那边换完了再拿到新 Key（或者反过来）。要发请求的都从这里取。
+// current 使用中那一家的设置和与它配对的 Key，在锁里一起取（见 selected）。要发请求的都从这里取。
 func (s *Service) current() (Settings, string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.snapshotLocked(), s.key()
-}
-
-func (s *Service) snapshotLocked() Settings {
-	st := s.st
-	st.Quota = map[Feature]int64{}
-	for k, v := range s.st.Quota {
-		st.Quota[k] = v
-	}
-	st.Prices = append([]CustomPrice(nil), s.st.Prices...)
-	return st
+	st, key, _ := s.selected("")
+	return st, key
 }
 
 // Enabled 是否已配置好（选了服务商、填了 Key 和模型）。
 func (s *Service) Enabled() bool { return s.missing(s.snapshot()) == "" }
+
+// Disabled 用户是否显式停用了 AI（B5-13）。从未配过返回 false。
+func (s *Service) Disabled() bool { return s.snapshot().Disabled }
 
 // LANAssistant 局域网登录的设备能不能用应用内助手（设置里的开关，默认开）。
 func (s *Service) LANAssistant() bool { return boolOr(s.snapshot().LANAssistant, true) }
@@ -259,16 +206,45 @@ func (s *Service) LANAssistant() bool { return boolOr(s.snapshot().LANAssistant,
 func (s *Service) SetLANAssistant(on bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.st.LANAssistant = &on
+	s.file.LANAssistant = &on
 	return s.saveLocked()
+}
+
+// ReadFiles 返回当前「读取本机其他文件」档位（未设置时默认 ReadFilesAsk），供阶段 6 AI 助手工具读取。
+func (s *Service) ReadFiles() ReadFilesMode {
+	return effectiveReadFiles(s.snapshot().ReadFiles)
+}
+
+// SetReadFiles 设置「读取本机其他文件」档位（ask / always / never）。
+func (s *Service) SetReadFiles(mode ReadFilesMode) error {
+	if !mode.valid() {
+		return fmt.Errorf("参数 mode 只能是 ask、always、never 之一")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.file
+	next.ReadFiles = mode
+	if err := s.save(next); err != nil {
+		return err
+	}
+	s.file = next
+	return nil
 }
 
 // Current 当前的服务商、协议、地址和模型（会话据此判断设置是不是改过了：改了就要开新会话）。
 type Current struct {
-	Preset   string   `json:"preset"`
-	Protocol Protocol `json:"protocol"`
-	BaseURL  string   `json:"baseUrl"`
-	Model    string   `json:"model"`
+	ID             string         `json:"id,omitempty"`
+	Preset         string         `json:"preset"`
+	Protocol       Protocol       `json:"protocol"`
+	BaseURL        string         `json:"baseUrl"`
+	Model          string         `json:"model"`
+	ToolCapability ToolCapability `json:"-"`
+	revision       uint64
+}
+
+func (st Settings) target() Current {
+	return Current{ID: st.ID, Preset: st.Preset, Protocol: st.Protocol, BaseURL: st.BaseURL, Model: st.Model,
+		ToolCapability: st.ToolCapability, revision: st.toolRevision}
 }
 
 // Current 见 Current 类型；没配置时为空。
@@ -277,7 +253,7 @@ func (s *Service) Current() Current {
 	if s.missing(st) != "" {
 		return Current{}
 	}
-	return Current{Preset: st.Preset, Protocol: st.Protocol, BaseURL: st.BaseURL, Model: st.Model}
+	return st.target()
 }
 
 // Usage 某项功能今天的用量和每日额度（0 表示不限）。不联网。
@@ -333,18 +309,15 @@ func (s *Service) config(st Settings, key string, stream bool) Config {
 	}
 	cfg := Config{Protocol: st.Protocol, BaseURL: st.BaseURL, Key: key, Model: st.Model, Stream: stream,
 		HTTP: s.http, RetryDelay: s.retryDelay, Auth: auth, Echo: echo, EchoPadAll: p.echoPadAll, ToolResultName: p.toolResultName}
-	if echo == EchoAuto {
-		k := strings.Join([]string{st.Preset, string(st.Protocol), strings.TrimRight(strings.TrimSpace(st.BaseURL), "/"), st.Model}, "\n")
-		s.echoMu.Lock()
-		cfg.DropReasoning = s.noEcho[k]
-		s.echoMu.Unlock()
+	if echo == EchoAuto && st.ID != "" {
+		cfg.DropReasoning = st.noEcho
+		target := st.target()
 		cfg.OnDropReasoning = func() {
-			s.echoMu.Lock()
-			if s.noEcho == nil {
-				s.noEcho = map[string]bool{}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if i := s.matchLocked(target); i >= 0 {
+				s.file.Profiles[i].noEcho = true
 			}
-			s.noEcho[k] = true
-			s.echoMu.Unlock()
 		}
 	}
 	if st.Protocol == Anthropic {
@@ -361,11 +334,11 @@ func (s *Service) config(st Settings, key string, stream bool) Config {
 	return cfg
 }
 
-func (s *Service) key() string {
-	if s.keys == nil {
+func (s *Service) key(id string) string {
+	if s.keys == nil || id == "" {
 		return ""
 	}
-	k, err := s.keys.Get(KeyName)
+	k, err := s.keys.Get(keyName(id))
 	if err != nil {
 		return ""
 	}
@@ -374,11 +347,26 @@ func (s *Service) key() string {
 
 // Client 按当前设置建一个客户端（第三、四阶段用）。没配置 AI 返回 ErrDisabled。
 func (s *Service) Client(stream bool) (*Client, error) {
+	cl, _, err := s.ClientWithCurrent(stream)
+	return cl, err
+}
+
+// ClientWithCurrent 客户端和能力结论取自同一次快照。请求返回后也只更新这个配置。
+func (s *Service) ClientWithCurrent(stream bool) (*Client, Current, error) {
 	st, key := s.current()
 	if missingWithKey(st, key) != "" {
-		return nil, ErrDisabled
+		return nil, Current{}, ErrDisabled
 	}
-	return NewClient(s.config(st, key, stream))
+	p, _ := PresetByID(st.Preset)
+	if err := validateOutboundTarget(p, st.BaseURL, s.customHTTP); err != nil {
+		return nil, Current{}, err
+	}
+	cl, err := NewClient(s.config(st, key, stream))
+	if err != nil {
+		return nil, Current{}, err
+	}
+	cl.source = st.target()
+	return cl, cl.source, nil
 }
 
 // Begin 用 AI 之前先调：没配置报 ErrDisabled，今天的额度用完了报 *QuotaError。
@@ -396,7 +384,12 @@ func (s *Service) Record(f Feature, r *Result) *Cost {
 		return nil
 	}
 	st := s.snapshot()
-	c := s.estimate(st, r)
+	// 收到回复前可能已经切换或删除配置。用发起请求的服务商与模型计费，额度仍全局共用。
+	pricing := st
+	if r.source.Preset != "" {
+		pricing.Preset, pricing.Model = r.source.Preset, r.source.Model
+	}
+	c := s.estimate(pricing, r)
 	s.ledger.Add(f, r.Usage, c)
 	if s.paid(st) {
 		s.prices.MaybeRefresh() // 程序开着超过 7 天时在这里刷新
@@ -496,237 +489,6 @@ func hasControl(s string) bool {
 
 // ---------- 设置接口 ----------
 
-// ProviderPatch 修改服务商设置：只改传了的字段（指针为 nil 表示没传）。
-// Key 只写：非空保存，空串清除，不传不动。换了服务商、或者接口地址换到了别的网站，旧 Key 自动清掉、必须重填（§4.5：
-// 防止有人把地址改成自己的服务器，把 Key 骗过去）；同一个网站只改路径或协议，Key 照旧（见 SameSite）。
-type ProviderPatch struct {
-	Preset    *string   `json:"preset"`
-	Protocol  *Protocol `json:"protocol"`
-	BaseURL   *string   `json:"baseUrl"`
-	Model     *string   `json:"model"`
-	MaxOutput *int      `json:"maxOutput"`
-	Effort    *string   `json:"effort"`
-	Key       *string   `json:"key"`
-	Auth      *string   `json:"auth"`
-	Echo      *string   `json:"echo"`
-	// Rev 页面读到的服务商设置的指纹（View 里的 provider.rev）。给了而且和现在的不一样就什么都不改，返回 ErrStale。
-	// 两个窗口同时开着「设置 → AI」时，没刷新的那一边保存会把服务商、地址、模型整组写回去，把另一边刚换的改回原样；
-	// 这一组彼此相关（换服务商连带地址、模型、Key），不适合逐项合并，所以干脆拒绝，让它重新读取（2026-11-17）。
-	Rev *string `json:"rev"`
-}
-
-// providerRev 服务商设置的指纹：存着的预设、协议、地址、模型、思考深度、鉴权、思考回传这七项。
-// 不含输出上限、Eager、Fallback、Key、额度、单价、局域网助手开关：界面不提交它们，测试连接、设额度这些地方改了它们，
-// 不能让还开着的设置页自己跟自己冲突。用存着的值（不是 View 里按协议默认值补过的），编码固定成 JSON 数组。
-func providerRev(st Settings) string {
-	b, _ := json.Marshal([]string{st.Preset, string(st.Protocol), st.BaseURL, st.Model, st.Effort, st.Auth, st.Echo})
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])[:16]
-}
-
-// SetProvider 保存服务商设置。preset 传空串表示停用 AI（同时清掉 Key）。
-// 新设置和与它配对的 Key 都存好了才生效，中途写盘失败就退回原样（见 commitLocked）。
-func (s *Service) SetProvider(pt ProviderPatch) error {
-	_, err := s.SaveProvider(pt)
-	return err
-}
-
-// ProviderSavedHook 测试用：服务商设置存好、放开锁以后，算返回的视图之前调用（在这里模拟别的窗口紧接着又存了一次）。
-var ProviderSavedHook func()
-
-// SaveProvider 同 SetProvider，另外返回这次存下的设置的视图（Key 的状态、用量、价格数据照当前的）。
-// 视图里的服务商设置和 rev 是在锁里跟这次保存一起取的，不是存完以后另读的：两次之间别的窗口可能又存过一次，
-// 另读拿到的 rev 就是那一次的，这一页带着它和表单上的旧值再存，版本检查就拦不住，把那边刚换的改回去了（Codex 复审 2026-11-17）。
-func (s *Service) SaveProvider(pt ProviderPatch) (View, error) {
-	var st Settings
-	if err := s.setProvider(pt, &st); err != nil {
-		return View{}, err
-	}
-	if s.paid(s.snapshot()) {
-		s.prices.MaybeRefresh()
-	}
-	if ProviderSavedHook != nil {
-		ProviderSavedHook()
-	}
-	return s.viewOf(st), nil
-}
-
-// setProvider 存成功时把存下的设置写进 saved（放锁之前取的）。
-func (s *Service) setProvider(pt ProviderPatch, saved *Settings) (err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	defer func() { // 比上面的放锁先执行：取到的就是这次存下的那份
-		if err == nil {
-			*saved = s.snapshotLocked()
-		}
-	}()
-	if pt.Rev != nil && *pt.Rev != providerRev(s.st) { // 别的窗口刚改过：设置和 Key 都不动
-		return ErrStale
-	}
-	old := s.st
-	st := s.st
-	if pt.Preset != nil {
-		st.Preset = *pt.Preset
-	} else if st.Preset == "" {
-		return errors.New("先选择服务商")
-	}
-	if st.Preset == "" { // 停用：设置和 Key 一起清掉
-		st.Preset, st.Protocol, st.BaseURL, st.Model, st.MaxOutput, st.Effort, st.Eager, st.Fallback = "", "", "", "", 0, "", nil, nil
-		st.Auth, st.Echo = "", ""
-		empty := ""
-		return s.commitLocked(st, &empty)
-	}
-	p, ok := PresetByID(st.Preset)
-	if !ok {
-		return fmt.Errorf("未知的服务商：%q", st.Preset)
-	}
-	changedPreset := st.Preset != old.Preset
-	switch {
-	case p.ID != CustomID:
-		// 协议等地址定下来再定：同一预设的不同地址可能是另一种协议（MiMo 的 /anthropic）
-	case pt.Protocol != nil:
-		st.Protocol = *pt.Protocol
-	case !st.Protocol.valid() || changedPreset:
-		st.Protocol = OpenAI
-	}
-	if pt.BaseURL != nil {
-		st.BaseURL = strings.TrimSpace(*pt.BaseURL)
-	} else if changedPreset {
-		st.BaseURL = p.BaseURL
-	}
-	if st.BaseURL == "" && p.ID != CustomID {
-		st.BaseURL = p.BaseURL
-	}
-	if _, err := ParseBaseURL(st.BaseURL); err != nil {
-		return err
-	}
-	if p.ID != CustomID {
-		if ep, ok := p.matchURL(st.BaseURL); ok {
-			st.Protocol = ep.Protocol
-		} else {
-			st.Protocol = p.Protocol
-		}
-		st.Auth, st.Echo = "", ""
-	} else {
-		if pt.Auth != nil {
-			st.Auth = *pt.Auth
-		} else if changedPreset {
-			st.Auth = string(p.Auth)
-		}
-		if pt.Echo != nil {
-			st.Echo = *pt.Echo
-		} else if changedPreset {
-			st.Echo = string(p.Echo)
-		}
-		// 鉴权留空 = 按协议的默认（OpenAI 兼容发 Bearer，Claude 协议发 x-api-key、中转另带 Bearer）
-		if st.Echo == "" {
-			st.Echo = string(EchoAuto)
-		}
-		if !AuthMode(st.Auth).valid() {
-			return errors.New("鉴权只能是默认（留空）、bearer、api-key 或 both")
-		}
-		if !EchoMode(st.Echo).valid() || st.Echo == "" {
-			return errors.New("思考回传只能是 auto、on 或 off")
-		}
-	}
-	if !st.Protocol.valid() {
-		return errors.New("协议只能是 openai 或 anthropic")
-	}
-	if pt.Model != nil {
-		st.Model = strings.TrimSpace(*pt.Model)
-	} else if changedPreset {
-		st.Model = p.Model
-	}
-	if len([]rune(st.Model)) > 200 || hasControl(st.Model) {
-		return errors.New("模型名不对（最长 200 个字）")
-	}
-	if pt.MaxOutput != nil {
-		st.MaxOutput = max(0, *pt.MaxOutput)
-	}
-	if pt.Effort != nil {
-		st.Effort = *pt.Effort
-	}
-	if !validEffort(st.Effort) {
-		return errors.New("思考深度只能是 low、medium、high、xhigh、max，或留空用模型默认值")
-	}
-	if st.Protocol != Anthropic {
-		st.Effort, st.MaxOutput = "", 0
-	}
-	var newKey *string
-	if pt.Key != nil {
-		k := strings.TrimSpace(*pt.Key)
-		if len(k) > 4096 || hasControl(k) || strings.ContainsAny(k, " \t") {
-			return errors.New("Key 的格式不对（不能有空格，最长 4096 个字符）")
-		}
-		newKey = &k
-	}
-	// 换了服务商、协议或地址：Claude 中转的功能探测要重来
-	moved := changedPreset || st.Protocol != old.Protocol || st.BaseURL != old.BaseURL
-	if moved {
-		st.Eager, st.Fallback = nil, nil
-		if pt.MaxOutput == nil {
-			st.MaxOutput = 0
-		}
-	}
-	// 换了服务商，或者地址换到了别的网站：旧 Key 不能带过去（免得发给别人），清掉。
-	// 同一个网站只改路径或接口协议，Key 照旧（界面上写着「留空不修改」）。
-	if newKey == nil && (changedPreset || !SameSite(st.BaseURL, old.BaseURL)) {
-		empty := ""
-		newKey = &empty
-	}
-	return s.commitLocked(st, newKey)
-}
-
-// commitLocked 把新设置 st 和与它配对的 Key 一起存好，都存好了才换掉内存里的设置；newKey 为 nil 表示 Key 不动。
-// 调用时持有 s.mu，存完才放开：要发请求的从 current 一起取设置和 Key，也要这把锁，看不到存到一半的样子。
-//
-// 中途写盘失败就退回原样（v3.1.0 正式版前检查 B-10）。以前先改内存再写盘：写设置失败的话，内存里已经是新地址、
-// Key 还是旧的，后面的请求会把旧 Key 发到新地址；设置存好了、新 Key 没存上的话，盘上也是这样，重启以后照旧。
-// 现在 Key 要变时先清掉旧 Key，再写设置，最后存新 Key；退回时先写回旧设置，写回成功了才放回旧 Key。
-// 哪一步失败、退回时又失败，最坏也只是「某个地址 + 没有 Key」（要重填），不会是「新地址 + 旧 Key」。
-func (s *Service) commitLocked(st Settings, newKey *string) error {
-	if newKey == nil {
-		if err := s.save(st); err != nil {
-			return fmt.Errorf("保存设置失败：%w", err)
-		}
-		s.st = st
-		return nil
-	}
-	old, oldKey := s.st, s.key() // 旧 Key 解不开的按没有算：退回以后就是没填 Key
-	if err := s.setKey(""); err != nil {
-		return err
-	}
-	if err := s.save(st); err != nil {
-		_ = s.setKey(oldKey) // 设置没写进去：放回旧 Key，还是原来那一对（放不回去就是没填 Key，不会配错）
-		return fmt.Errorf("保存设置失败：%w", err)
-	}
-	if *newKey != "" {
-		if err := s.setKey(*newKey); err != nil {
-			if s.save(old) == nil {
-				_ = s.setKey(oldKey)
-			} else {
-				s.st = st // 旧设置也写不回去：内存跟着盘上的新设置走，Key 空着，要重填
-			}
-			return err
-		}
-	}
-	s.st = st
-	return nil
-}
-
-func (s *Service) setKey(k string) error {
-	if s.keys == nil {
-		if k == "" {
-			return nil
-		}
-		return errors.New("没有地方存 Key")
-	}
-	if err := s.keys.Set(KeyName, k); err != nil {
-		return fmt.Errorf("保存 Key 失败：%w", err)
-	}
-	return nil
-}
-
 // SetQuota 设每日额度（token）。只改传了的功能；0 表示不限。
 func (s *Service) SetQuota(q map[Feature]int64) error {
 	for f, v := range q {
@@ -743,14 +505,14 @@ func (s *Service) SetQuota(q map[Feature]int64) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.st.Quota == nil {
-		s.st.Quota = map[Feature]int64{}
+	if s.file.Quota == nil {
+		s.file.Quota = map[Feature]int64{}
 	}
 	for f, v := range q {
 		if v == 0 {
-			delete(s.st.Quota, f)
+			delete(s.file.Quota, f)
 		} else {
-			s.st.Quota[f] = v
+			s.file.Quota[f] = v
 		}
 	}
 	return s.saveLocked()
@@ -802,7 +564,7 @@ func (s *Service) PatchPrices(p PricesPatch) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := slices.Clone(s.st.Prices)
+	next := slices.Clone(s.file.Prices)
 	if p.Prices != nil {
 		next = slices.Clone(*p.Prices)
 	}
@@ -817,12 +579,12 @@ func (s *Service) PatchPrices(p PricesPatch) error {
 	if len(next) > maxCustomPrices {
 		return errors.New("自填单价最多 100 条")
 	}
-	st := s.st
+	st := s.file
 	st.Prices = next
 	if err := s.save(st); err != nil {
 		return err
 	}
-	s.st = st
+	s.file = st
 	return nil
 }
 
@@ -847,17 +609,18 @@ func (s *Service) RefreshPrices(ctx context.Context) error {
 
 // ProviderView 服务商设置（不含 Key）。
 type ProviderView struct {
-	Preset    string   `json:"preset"`
-	Protocol  Protocol `json:"protocol"`
-	BaseURL   string   `json:"baseUrl"`
-	Model     string   `json:"model"`
-	MaxOutput int      `json:"maxOutput,omitempty"`
-	Effort    string   `json:"effort"`
-	Eager     bool     `json:"eager"`    // Claude：工具参数边生成边推（中转默认不开，测试连接后确定）
-	Fallback  bool     `json:"fallback"` // Claude：服务端回退
-	Auth      string   `json:"auth,omitempty"`
-	Echo      string   `json:"echo,omitempty"`
-	Rev       string   `json:"rev"` // 服务商设置的指纹（见 providerRev），保存时带回来，别的窗口改过就拒绝
+	Preset         string         `json:"preset"`
+	Protocol       Protocol       `json:"protocol"`
+	BaseURL        string         `json:"baseUrl"`
+	Model          string         `json:"model"`
+	MaxOutput      int            `json:"maxOutput,omitempty"`
+	Effort         string         `json:"effort"`
+	Eager          bool           `json:"eager"`    // Claude：工具参数边生成边推（中转默认不开，测试连接后确定）
+	Fallback       bool           `json:"fallback"` // Claude：服务端回退
+	Auth           string         `json:"auth,omitempty"`
+	Echo           string         `json:"echo,omitempty"`
+	Rev            string         `json:"rev"` // 服务商设置的指纹（见 providerRev），保存时带回来，别的窗口改过就拒绝
+	ToolCapability ToolCapability `json:"toolCapability,omitempty"`
 }
 
 // ModelPrice 当前模型的单价（每百万 token），给设置页显示。
@@ -876,11 +639,14 @@ type ModelPrice struct {
 
 // View GET /api/ai/settings 的内容。
 type View struct {
+	Active       string             `json:"active"`
+	Profiles     []ProfileView      `json:"profiles"`
 	Presets      []Preset           `json:"presets"`
 	Provider     ProviderView       `json:"provider"`
 	KeySet       bool               `json:"keySet"`
 	KeyBroken    bool               `json:"keyBroken"`
 	Enabled      bool               `json:"enabled"`
+	Disabled     bool               `json:"disabled"`
 	Missing      string             `json:"missing,omitempty"`
 	Quota        map[Feature]int64  `json:"quota"`
 	Today        map[Feature]Totals `json:"today"`
@@ -890,7 +656,9 @@ type View struct {
 	ModelPrice   *ModelPrice        `json:"modelPrice,omitempty"`
 	CustomPrices []CustomPrice      `json:"customPrices"`
 	LANAssistant bool               `json:"lanAssistant"` // 局域网登录的设备能不能用应用内助手
+	ReadFiles    ReadFilesMode      `json:"readFiles"`    // 本机 AI 助手读取本机其他文件的权限档位（ask / always / never）
 	Local        bool               `json:"local"`        // 请求来自本机（只有本机能改 AI 设置），由调用方填
+	CanManage    bool               `json:"canManage"`    // 当前会话能否修改 AI 设置（本机或 Linux 远程管理员）
 }
 
 // DomesticNote 国内四家的费用提示（§4.4）。
@@ -898,23 +666,61 @@ const DomesticNote = "按国际站美元价估算，国内站按人民币计费�
 
 // View 当前的设置和状态，不含 Key、不联网。
 func (s *Service) View() View {
-	return s.viewOf(s.snapshot())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.viewLocked()
 }
 
-// viewOf 按给定的设置算 View；Key 的状态、用量、价格数据照当前的。
-func (s *Service) viewOf(st Settings) View {
-	set, broken := s.keyState()
-	v := View{Presets: Presets(), KeySet: set, KeyBroken: broken, Quota: st.Quota, Prices: s.prices.Status(),
-		CustomPrices: st.Prices, Today: map[Feature]Totals{}, Month: map[Feature]Totals{}, LANAssistant: boolOr(st.LANAssistant, true)}
+// ProfileView 只公开配置和密钥状态，保留未知的能力和空的缺失提示。
+type ProfileView struct {
+	ID             string         `json:"id"`
+	Preset         string         `json:"preset"`
+	Protocol       Protocol       `json:"protocol"`
+	BaseURL        string         `json:"baseUrl"`
+	Model          string         `json:"model"`
+	Effort         string         `json:"effort"`
+	Auth           string         `json:"auth"`
+	Echo           string         `json:"echo"`
+	KeySet         bool           `json:"keySet"`
+	KeyBroken      bool           `json:"keyBroken"`
+	ToolCapability ToolCapability `json:"toolCapability"`
+	Missing        string         `json:"missing"`
+	Rev            string         `json:"rev"`
+}
+
+func (s *Service) viewLocked() View {
+	st := s.snapshotOfLocked(*s.st)
+	v := View{Presets: Presets(), Active: st.ID, Profiles: []ProfileView{}, Quota: st.Quota, Prices: s.prices.Status(),
+		CustomPrices: st.Prices, Today: map[Feature]Totals{}, Month: map[Feature]Totals{},
+		LANAssistant: boolOr(st.LANAssistant, true), ReadFiles: effectiveReadFiles(st.ReadFiles)}
 	if v.CustomPrices == nil {
 		v.CustomPrices = []CustomPrice{}
 	}
-	v.Missing = s.missing(st)
+	if v.Quota == nil {
+		v.Quota = map[Feature]int64{}
+	}
+	v.Missing = "选择服务商"
+	for _, p := range s.file.Profiles {
+		set, broken := s.keyState(p.ID)
+		missing := missingWith(p, func() (bool, bool) { return set, broken })
+		cfg := s.config(p, "", true)
+		v.Profiles = append(v.Profiles, ProfileView{
+			ID: p.ID, Preset: p.Preset, Protocol: p.Protocol, BaseURL: p.BaseURL, Model: p.Model,
+			Effort: p.Effort, Auth: string(cfg.Auth), Echo: string(cfg.Echo), KeySet: set, KeyBroken: broken,
+			ToolCapability: p.ToolCapability, Missing: missing, Rev: providerRev(p),
+		})
+		if p.ID == st.ID {
+			v.KeySet, v.KeyBroken, v.Missing = set, broken, missing
+		}
+	}
 	v.Enabled = v.Missing == ""
-	v.PriceNeeded = s.paid(st)
+	v.Disabled = st.Disabled
+	preset, _ := PresetByID(st.Preset)
+	v.PriceNeeded = v.Enabled && !preset.Local
 	cfg := s.config(st, "", true)
 	v.Provider = ProviderView{Preset: st.Preset, Protocol: st.Protocol, BaseURL: st.BaseURL, Model: st.Model, MaxOutput: st.MaxOutput,
-		Effort: st.Effort, Eager: cfg.Eager, Fallback: cfg.Fallback, Auth: string(cfg.Auth), Echo: string(cfg.Echo), Rev: providerRev(st)}
+		Effort: st.Effort, Eager: cfg.Eager, Fallback: cfg.Fallback, Auth: string(cfg.Auth), Echo: string(cfg.Echo), Rev: providerRev(st),
+		ToolCapability: st.ToolCapability}
 	for _, f := range []Feature{FeatAssistant, FeatGameChat, FeatCompanion} {
 		v.Today[f] = s.ledger.Today(f)
 		v.Month[f] = s.ledger.Month(f)
@@ -954,11 +760,29 @@ func (s *Service) modelPrice(st Settings, p Preset) *ModelPrice {
 	return mp
 }
 
+// SupportsVision 当前模型是否支持图片输入：只在公开价格数据里查得到且明确标了 supports_vision=false 时返回 false；
+// 自定义服务商、本机模型、刚出的新模型或还没取到价格数据时默认当作支持（真不支持由服务商报错兜底）。
+func (s *Service) SupportsVision() bool {
+	st := s.snapshot()
+	if st.Preset == "" || st.Model == "" || s.prices == nil {
+		return true
+	}
+	p, ok := PresetByID(st.Preset)
+	if !ok {
+		return true
+	}
+	if pr, found := s.prices.Lookup(p.litellm, st.Model); found && pr.Vision != nil && !*pr.Vision {
+		return false
+	}
+	return true
+}
+
 // ---------- 模型列表、测试连接 ----------
 
 // ModelsRequest 取模型列表：可以用设置页里还没保存的服务商和地址。Key 不传时，只有服务商没换、地址还是同一个网站
 // 才用已存的 Key（不把已存的 Key 发到别的网站去）。
 type ModelsRequest struct {
+	ID       string   `json:"id,omitempty"`
 	Preset   string   `json:"preset"`
 	Protocol Protocol `json:"protocol"`
 	BaseURL  string   `json:"baseUrl"`
@@ -979,6 +803,23 @@ type ModelList struct {
 // 文档写明没有 /models 的地址不发请求，直接给预设里的建议。404/405/501 同样退回建议，仍允许手填。
 // 401/403 不兜底：那是 Key 或权限的问题，要让用户看到。
 func (s *Service) Models(ctx context.Context, req ModelsRequest) (ModelList, error) {
+	saved, savedKey, err := s.selected(req.ID)
+	if err != nil {
+		return ModelList{}, err
+	}
+	if req.ID != "" {
+		if req.Preset == "" {
+			req.Preset = saved.Preset
+		}
+		if req.Preset == saved.Preset {
+			if req.BaseURL == "" {
+				req.BaseURL = saved.BaseURL
+			}
+			if req.Protocol == "" {
+				req.Protocol = saved.Protocol
+			}
+		}
+	}
 	p, ok := PresetByID(req.Preset)
 	if !ok {
 		return ModelList{}, errors.New("先选择服务商")
@@ -998,26 +839,30 @@ func (s *Service) Models(ctx context.Context, req ModelsRequest) (ModelList, err
 	if _, err := ParseBaseURL(base); err != nil {
 		return ModelList{}, err
 	}
+	if err := validateOutboundTarget(p, base, s.customHTTP); err != nil {
+		return ModelList{}, err
+	}
 	if ep, ok := p.matchURL(base); ok && ep.NoModels {
-		return ModelList{Models: suggestedModels(p), Source: "preset",
+		return ModelList{Models: s.modelDetails(p, suggestedModels(p)), Source: "preset",
 			Warning: "这个地址的官方文档没有模型列表，下面是预设里的建议，也可以直接填写模型名。"}, nil
 	}
-	key := strings.TrimSpace(req.Key)
-	if key == "" {
-		if st, saved := s.current(); st.Preset == p.ID && SameSite(st.BaseURL, base) {
-			key = saved
+	// 只有同一家、同一个网站才沿用已存的 Key、鉴权和回传：正在连接的是另一家自定义接口时，
+	// 拿使用中那一家的鉴权方式去问，Key 填对了也会被拒
+	key, auth, echo := strings.TrimSpace(req.Key), "", req.Echo
+	if saved.Preset == p.ID && SameSite(saved.BaseURL, base) {
+		if key == "" {
+			key = savedKey
 		}
+		if echo == "" {
+			echo = saved.Echo
+		}
+		auth = saved.Auth
 	}
 	if key == "" && !p.NoKey && p.ID != CustomID {
 		return ModelList{}, errors.New("先填写 Key")
 	}
-	saved := s.snapshot()
-	auth, echo := saved.Auth, req.Echo
 	if req.Auth != nil {
 		auth = *req.Auth
-	}
-	if echo == "" {
-		echo = saved.Echo
 	}
 	st := Settings{Preset: p.ID, Protocol: proto, BaseURL: base, Auth: auth, Echo: echo}
 	cl, err := NewClient(s.config(st, key, false))
@@ -1029,38 +874,57 @@ func (s *Service) Models(ctx context.Context, req ModelsRequest) (ModelList, err
 		var ae *APIError
 		if errors.As(err, &ae) && (ae.Status == 404 || ae.Status == 405 || ae.Status == 501) {
 			if sug := suggestedModels(p); len(sug) > 0 {
-				return ModelList{Models: sug, Source: "preset",
+				return ModelList{Models: s.modelDetails(p, sug), Source: "preset",
 					Warning: "这个地址没有模型列表，下面是预设里的建议，也可以直接填写模型名。"}, nil
 			}
+			// 有的中转只有对话接口。不算出错：给空的，界面改为手填，Key 对不对由后面的测试连接来验
+			return ModelList{Models: []Model{}, Source: "preset", Warning: "这个地址没有模型列表。"}, nil
 		}
 		return ModelList{}, err
 	}
 	if len(ms) == 0 {
 		if sug := suggestedModels(p); len(sug) > 0 {
-			return ModelList{Models: sug, Source: "preset",
+			return ModelList{Models: s.modelDetails(p, sug), Source: "preset",
 				Warning: "服务商没有返回模型，下面是预设里的建议，也可以直接填写模型名。"}, nil
 		}
 	}
-	return ModelList{Models: ms, Source: "live"}, nil
+	return ModelList{Models: s.modelDetails(p, ms), Source: "live"}, nil
+}
+
+func (s *Service) modelDetails(p Preset, ms []Model) []Model {
+	if ms == nil {
+		return []Model{}
+	}
+	if p.Local { // 本机模型不计费；公开数据里同名的是云端的，能力也不一定一样
+		return ms
+	}
+	for i := range ms {
+		if pr, ok := s.prices.Lookup(p.litellm, ms[i].ID); ok {
+			ms[i].Tools, ms[i].Vision = pr.Tools, pr.Vision
+			ms[i].Price = &ListPrice{Input: pr.Input * 1e6, Output: pr.Output * 1e6, Currency: "USD"}
+		}
+	}
+	return ms
 }
 
 // TestResult 测试连接的结果。
 type TestResult struct {
-	OK        bool   `json:"ok"`
-	LatencyMs int64  `json:"latencyMs"` // 发出请求到收到第一个事件
-	TotalMs   int64  `json:"totalMs"`
-	Model     string `json:"model,omitempty"`
-	Tools     string `json:"tools"` // yes：能调用工具；no：服务商说不支持；unknown：模型没调用
-	Reply     string `json:"reply,omitempty"`
-	Usage     Usage  `json:"usage"`
-	Cost      *Cost  `json:"cost,omitempty"`
-	Eager     *bool  `json:"eager,omitempty"`    // Claude：eager_input_streaming 能不能用
-	Fallback  *bool  `json:"fallback,omitempty"` // Claude：服务端回退能不能用
-	Error     string `json:"error,omitempty"`
-	Hint      string `json:"hint,omitempty"` // 失败原因里给人看的那一句（见 APIError.Hint），界面的正文接它；完整原文是 Error
-	Stop      string `json:"stop,omitempty"`
-	Warn      string `json:"warn,omitempty"`   // Key 前缀和地址对不上（不拦截，测试照样发）
-	Rounds    int    `json:"rounds,omitempty"` // 实际请求了几轮（调用了工具就会有第二轮）
+	OK             bool           `json:"ok"`
+	LatencyMs      int64          `json:"latencyMs"` // 发出请求到收到第一个事件
+	TotalMs        int64          `json:"totalMs"`
+	Model          string         `json:"model,omitempty"`
+	Tools          string         `json:"tools"` // yes：能调用工具；no：服务商说不支持；unknown：模型没调用
+	ToolCapability ToolCapability `json:"toolCapability,omitempty"`
+	Reply          string         `json:"reply,omitempty"`
+	Usage          Usage          `json:"usage"`
+	Cost           *Cost          `json:"cost,omitempty"`
+	Eager          *bool          `json:"eager,omitempty"`    // Claude：eager_input_streaming 能不能用
+	Fallback       *bool          `json:"fallback,omitempty"` // Claude：服务端回退能不能用
+	Error          string         `json:"error,omitempty"`
+	Hint           string         `json:"hint,omitempty"` // 失败原因里给人看的那一句（见 APIError.Hint），界面的正文接它；完整原文是 Error
+	Stop           string         `json:"stop,omitempty"`
+	Warn           string         `json:"warn,omitempty"`   // Key 前缀和地址对不上（不拦截，测试照样发）
+	Rounds         int            `json:"rounds,omitempty"` // 实际请求了几轮（调用了工具就会有第二轮）
 }
 
 var pingTool = Tool{Name: "minedeck_ping", Description: "连接测试用的工具。收到连接测试的请求时调用它。",
@@ -1070,11 +934,22 @@ var pingTool = Tool{Name: "minedeck_ping", Description: "连接测试用的工�
 // Claude 的中转：先打开 eager_input_streaming 和服务端回退试，不认的自动关掉，结果存进设置（§4.3）。
 // 测试花的 token 不计入每日额度。
 func (s *Service) Test(ctx context.Context) (*TestResult, error) {
-	st, key := s.current()
+	return s.TestProfile(ctx, "")
+}
+
+// TestProfile 测试指定配置，空 id 表示使用中项。
+func (s *Service) TestProfile(ctx context.Context, id string) (*TestResult, error) {
+	st, key, err := s.selected(id)
+	if err != nil {
+		return nil, err
+	}
 	if missingWithKey(st, key) != "" {
 		return nil, ErrDisabled
 	}
 	p, _ := PresetByID(st.Preset)
+	if err := validateOutboundTarget(p, st.BaseURL, s.customHTTP); err != nil {
+		return nil, err
+	}
 	limit := 90 * time.Second
 	if p.Local {
 		limit = 2 * time.Minute // 本机模型可能要先加载进内存，再跑两轮
@@ -1091,7 +966,7 @@ func (s *Service) Test(ctx context.Context) (*TestResult, error) {
 	tools := "yes"
 	var ae *APIError
 	var r2 *secondRoundError
-	if err != nil && !errors.As(err, &r2) && errors.As(err, &ae) && ae.Status == 400 && strings.Contains(strings.ToLower(ae.Message), "tool") {
+	if err != nil && !errors.As(err, &r2) && ToolsUnsupported(err) {
 		// 第一轮就说不支持工具（服务商或本机模型）：去掉工具再试一次，看基本的对话通不通。
 		// 第二轮（工具结果交回之后）失败不走这里：那时已经证明能调用工具，要把第二轮的问题照实报出来。
 		res, err = s.probe(ctx, cfg, nil)
@@ -1101,34 +976,46 @@ func (s *Service) Test(ctx context.Context) (*TestResult, error) {
 		tr := &TestResult{Error: err.Error(), Hint: hintOf(err), Tools: "unknown", Warn: warn}
 		if errors.As(err, &r2) {
 			tr.Tools, tr.Rounds = "yes", 2
+			tr.ToolCapability = ToolsSingle
 			if p.ID == CustomID && cfg.Echo != EchoOn && r2.rejected() {
 				tr.Hint += "。可以把「思考回传」改成「总是回传」"
 			}
+		} else if tools == "no" {
+			tr.Tools, tr.ToolCapability = "no", ToolsNone
 		}
 		if errors.As(err, &ae) && ae.Status == 401 && warn != "" {
 			// Key 前缀和地址对不上：这比「Key 不对」更说到点子上。界面正文只接 60 字以内的一句，
 			// 长的那段说明（warn）另外显示在这一行下面
 			tr.Hint = "Key 和地址对不上：按量付费和套餐的 Key 不能混用"
 		}
+		if ctx.Err() == nil && tr.ToolCapability.known() {
+			if err := s.saveCapability(st.target(), tr.ToolCapability, false, nil, nil); err != nil {
+				return nil, err
+			}
+		}
 		return tr, nil
 	}
 	out := res.out
 	out.OK, out.Tools, out.Warn = true, tools, warn
-	if tools == "yes" && !res.called {
+	switch {
+	case tools == "no":
+		out.ToolCapability = ToolsNone
+	case res.called:
+		out.ToolCapability = ToolsMulti
+	default:
 		out.Tools = "unknown"
 	}
+	var saveEager, saveFallback *bool
 	if cfg.Protocol == Anthropic {
 		eager, fb := res.client.Features()
 		out.Eager, out.Fallback = &eager, &fb
 		// 中转：试出来能用的才打开，存进设置。官方地址不存：每个会话的第一次请求被拒时客户端自己会关掉
 		if !cfg.Official {
-			s.mu.Lock()
-			if s.st.Preset == st.Preset && s.st.BaseURL == st.BaseURL {
-				s.st.Eager, s.st.Fallback = &eager, &fb
-				_ = s.saveLocked()
-			}
-			s.mu.Unlock()
+			saveEager, saveFallback = &eager, &fb
 		}
+	}
+	if err := s.saveCapability(st.target(), out.ToolCapability, true, saveEager, saveFallback); err != nil {
+		return nil, err
 	}
 	out.Cost = s.estimate(st, res.result)
 	return &out, nil

@@ -7,23 +7,30 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"minedeck/internal/secret"
 )
 
 // tempBase 把程序目录与内存配置换成临时的一份，测试结束后还原。
 func tempBase(t *testing.T) {
 	t.Helper()
 	oldBase, oldServers := Base, ServersDir
+	oldKeyDir := secret.KeyDir()
 	cfgMu.Lock()
 	oldCfg := cfg
 	cfgMu.Unlock()
+	oldBroken := configBroken.Load()
 	Base = t.TempDir()
+	secret.SetKeyDir(Base)
 	ServersDir = filepath.Join(Base, "servers")
 	restart()
 	t.Cleanup(func() {
 		Base, ServersDir = oldBase, oldServers
+		secret.SetKeyDir(oldKeyDir)
 		cfgMu.Lock()
 		cfg = oldCfg
 		cfgMu.Unlock()
+		configBroken.Store(oldBroken)
 	})
 }
 
@@ -172,7 +179,7 @@ func TestCreatingRoots(t *testing.T) {
 	}
 	ForgetCreatingRoots(b)
 	restart()
-	if raw, err := os.ReadFile(configPath()); err != nil || strings.Contains(string(raw), "creatingRoots") {
+	if raw, err := os.ReadFile(ConfigFile()); err != nil || strings.Contains(string(raw), "creatingRoots") {
 		t.Fatalf("清空以后 config.json 里不该再有 creatingRoots：%s %v", raw, err)
 	}
 }
@@ -230,7 +237,7 @@ func TestUpdateChannelNotBackfilled(t *testing.T) {
 	if c := GetConfig(); c.UpdateChannel != "" {
 		t.Fatalf("没选过渠道，配置里却有 %q", c.UpdateChannel)
 	}
-	if b, err := os.ReadFile(configPath()); err != nil || strings.Contains(string(b), "updateChannel") {
+	if b, err := os.ReadFile(ConfigFile()); err != nil || strings.Contains(string(b), "updateChannel") {
 		t.Fatalf("config.json 里不该有 updateChannel：%s %v", b, err)
 	}
 	if _, err := UpdateConfig(func(c *Config) error { c.UpdateChannel = UpdateStable; return nil }); err != nil {
@@ -239,5 +246,28 @@ func TestUpdateChannelNotBackfilled(t *testing.T) {
 	restart()
 	if c := GetConfig(); c.UpdateChannel != UpdateStable {
 		t.Fatalf("选过的渠道重启后应还在：%q", c.UpdateChannel)
+	}
+}
+
+// 回归：老配置（tosAccepted=true, tosVersion=1）经由其他 UpdateConfig 改动后，tosVersion 不能被悄悄补成当前版本。
+func TestUpdateConfigDoesNotAutoBumpTosVersion(t *testing.T) {
+	tempBase(t)
+	if _, err := UpdateConfig(func(c *Config) error {
+		c.TosAccepted = true
+		c.TosVersion = 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpdateConfig(func(c *Config) error {
+		c.ChromeColor = "#112233"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	got := GetConfig()
+	if !got.TosAccepted || got.TosVersion != 1 {
+		t.Fatalf("其他设置保存后不应自动提升 TosVersion：accepted=%v ver=%d", got.TosAccepted, got.TosVersion)
 	}
 }

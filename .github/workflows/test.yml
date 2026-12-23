@@ -1,13 +1,32 @@
 name: Test
 
 # 在真正的 Windows 上跑 Go 测试（云端开发时只能借 wine 跑）。前端交互测试见 tools/ui-dev。
+#
+# 只改了文档、官网、介绍页的推送不跑（paths-ignore：一次推送里改的文件全都在这几处才跳过）。这几处不进程序，
+# 三个任务都读不到它们。清单里只放确定无关的：tools/ 里有 Go 包（go vet、go test 管得到），不在里面。
+# 这样的提交上就没有这个工作流的运行；在它上面打标签发版时，发版工作流查不到结果，会自己跑一遍测试（见 release.yml）。
+# 推送和 PR 两处的清单要改就一起改。
 on:
   push:
     branches: ["**"]
+    paths-ignore:
+      - "docs/**"
+      - "website/**"
+      - "site/**"
+      - "design-system/**"
+      - "README*.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "website/**"
+      - "site/**"
+      - "design-system/**"
+      - "README*.md"
   workflow_dispatch:
 
 jobs:
+  # 发版工作流靠 go 这个名字认这个任务的结果（.github/scripts/test-gate.sh）：别改名，也别加 name: 字段。
+  # 改了的话发版不会出错，只是认不出来、每次都自己重跑一遍测试。
   go:
     runs-on: windows-latest
     steps:
@@ -23,7 +42,7 @@ jobs:
         run: go test ./...
 
   # Mac 版（PR #32 起同一套代码按平台分文件）：守着 macOS 上 vet 干净、编得过、Go 测试都过，免得 Windows 上的改动又让 Mac 坏掉。
-  # 只对 Windows 有意义的用例在 Mac 上按平台分开写或跳过；钥匙串还没做（D01），要加密存储的用例在 Mac 上跳过（A93）。
+  # Mac 版密钥存储已接入系统钥匙串（测试默认走隔离内存桩，真钥匙串集成测试用专用测试 Service）；只对 Windows 有意义的用例在 Mac 上按平台分开写或跳过。
   go-macos:
     runs-on: macos-latest
     steps:
@@ -38,6 +57,35 @@ jobs:
         run: go build ./...
       - name: go test
         run: go test ./... -count=1
+      # 真钥匙串那条用例在登录钥匙串锁着时会自己跳过，上面那步的输出看不出来。单独带 -v 跑一遍，日志里写明是过了还是跳过了
+      - name: go test -v（真钥匙串）
+        run: go test ./internal/secret -run RealKeychain -v -count=1
+
+  # Linux 无界面版：守着 Linux 上 vet 干净、编得过、Go 测试都过。
+  go-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+          check-latest: true
+      - name: go vet
+        run: go vet ./...
+      - name: go build
+        run: go build ./...
+      - name: go test
+        run: go test ./... -count=1
+      # 云服务器中转口手里有远端会话，并发出错不容易发现；作者的 Windows 机器上没有 C 编译器跑不了 -race，放在这里跑
+      - name: go test -race（云服务器中转口）
+        run: go test -race ./internal/cloudrelay/... ./internal/cloudconn/... ./internal/cloudssh/... -count=1
+      # 故障案例由事件、计时和界面请求同时改，同样放在这里带 -race 跑
+      - name: go test -race（故障案例）
+        run: go test -race ./internal/cases/... -count=1
+      # 官网上接收故障报告的程序是单独的模块（依赖 SQLite，不进主程序），上面的 ./... 管不到
+      - name: 官网接收程序
+        working-directory: services/casebox
+        run: go vet ./... && go test ./... -count=1
 
   # 检查内置伙伴与音乐语音桥接模组 jar 与源码是否一致（需在 Linux 上跑 gradle / javac，不改动上面 windows / macos 两个任务）。
   embedded-jars:

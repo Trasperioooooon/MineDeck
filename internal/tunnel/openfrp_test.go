@@ -18,6 +18,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/procutil"
 )
 
@@ -136,6 +137,7 @@ func (f openfrpRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error)
 }
 
 func TestOpenfrpEnsureFrpcDownloadFailure(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/commonQuery/get":
@@ -205,12 +207,12 @@ func TestOpenfrpEnsureFrpcDownloadFailure(t *testing.T) {
 		t.Fatal("frpc 的 zip 没有经 openfrpHTTPClient 下载")
 	}
 	for _, p := range viaOpenfrp {
-		if !strings.HasSuffix(p, "/"+openfrpFrpcZip) {
+		if !strings.HasSuffix(p, "/"+openfrpArchive()) {
 			t.Errorf("openfrpHTTPClient 只该用来下 frpc 的 zip，却请求了 %s", p)
 		}
 	}
 	for _, p := range viaDefault {
-		if strings.HasSuffix(p, "/"+openfrpFrpcZip) {
+		if strings.HasSuffix(p, "/"+openfrpArchive()) {
 			t.Errorf("frpc 的 zip 走了默认客户端：%s", p)
 		}
 	}

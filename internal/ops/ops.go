@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ type Level int
 
 const (
 	Read      Level = iota + 1 // R 读：不改任何东西
+	Stage                      // S 暂存：增减待装项目、写本机的故障记录和反馈草稿，直接执行并记录，不改动服务器
 	Write                      // W 写：可撤销或影响小
 	Danger                     // D 危险：影响在线玩家，或很难撤销
 	HumanOnly                  // H 仅人工：AI 永远不能调用
@@ -30,6 +32,8 @@ func (l Level) String() string {
 	switch l {
 	case Read:
 		return "R"
+	case Stage:
+		return "S"
 	case Write:
 		return "W"
 	case Danger:
@@ -66,23 +70,27 @@ func (s Source) AI() bool {
 
 // Caller 谁在调用。
 type Caller struct {
-	Source  Source `json:"src"`
-	Actor   string `json:"actor,omitempty"`   // "本机"、局域网设备的地址、玩家名、"定时任务"、MCP 客户端报的名字
-	Session string `json:"session,omitempty"` // 助手会话编号等
-	Local   bool   `json:"-"`                 // 发起的人就在这台电脑上：「仅本机」的操作只认这个
+	Source                Source             `json:"src"`
+	Actor                 string             `json:"actor,omitempty"`   // "本机"、局域网设备的地址、玩家名、"定时任务"、MCP 客户端报的名字
+	Session               string             `json:"session,omitempty"` // 助手会话编号等
+	SessionID             string             `json:"-"`                 // 网页登录会话编号（不写进操作记录，仅用于绑定同会话待确认计划）
+	Local                 bool               `json:"-"`                 // 发起的人就在这台电脑上：「仅本机」的操作只认这个
+	RemoteAdmin           bool               `json:"-"`                 // 远程管理员：通过网页密码登录会话确认身份（不能替代 Local）
+	VerifyCurrentPassword func(string) error `json:"-"`                 // 可选密码复核回调：供高危操作校验 currentPassword 并触发会话层防爆破
 }
 
 // Op 一个操作。
 type Op struct {
-	Name      string  // "instance.props.set"
-	Title     string  // "修改 server.properties"
-	Desc      string  // 给 AI 看的说明
-	Params    *Schema // 参数说明；nil 表示没有参数
-	Level     Level
-	LocalOnly bool   // 仅本机：只认 Caller.Local（网页接口要连接来自本机、并且带着这次启动的令牌，见 web.callerOf）
-	LocalMsg  string // 从别的设备调用「仅本机」操作时的提示；空则用通用说法
-	InGame    bool   // 游戏内 AI、AI 伙伴也能调用（只对读操作有效）；默认不开放
-	NoLog     bool   // 不写操作记录：不改任何状态的仅人工操作（打开目录、选择文件夹）
+	Name             string  // "instance.props.set"
+	Title            string  // "修改 server.properties"
+	Desc             string  // 给 AI 看的说明
+	Params           *Schema // 参数说明；nil 表示没有参数
+	Level            Level
+	LocalOnly        bool   // 仅本机：只认 Caller.Local（网页接口要连接来自本机、并且带着这次启动的令牌，见 web.callerOf）
+	AllowRemoteAdmin bool   // 白名单：LocalOnly 操作额外允许已认证远程管理员（Caller.RemoteAdmin）调用/确认
+	LocalMsg         string // 从别的设备调用「仅本机」操作时的提示；空则用通用说法
+	InGame           bool   // 游戏内 AI、AI 伙伴也能调用（只对读操作有效）；默认不开放
+	NoLog            bool   // 不写操作记录：不改任何状态的仅人工操作（打开目录、选择文件夹）
 	// HumanParams 只能由人决定的参数：AI 发起时一律去掉（给 AI 的工具说明里也没有），比如新建实例的 eula、root。
 	HumanParams []string
 	// Consent 确认提案时要由确认的人勾选的同意（如 Minecraft EULA），勾了才把这个参数设成 true 再执行。
@@ -91,7 +99,13 @@ type Op struct {
 	// Preview 写操作：只算出会改什么，不真的去改。Plan.Pre 是前置条件，确认时重算一遍比对，变了提案作废。
 	// 没有 Preview 的写操作，提案只带标题，没有前置条件可查。
 	Preview func(ctx context.Context, c Caller, a Args) (*Plan, error)
-	Run     func(ctx context.Context, c Caller, a Args) (any, error)
+	// RiskPreview 与 Preview 二选一。根据同一份参数和现状生成预览并决定是否提级；
+	// 只允许从写提高到危险。人工直接操作也调用它，以便按实际风险记账。
+	RiskPreview func(ctx context.Context, c Caller, a Args) (plan *Plan, danger bool, err error)
+	Run         func(ctx context.Context, c Caller, a Args) (any, error)
+	// PrepareLog 写操作记录前改参数（仅执行阶段 exec 调用；提案 propose / reject / void 等不经过此处，
+	// 仍会经 splitArgs 走 redactArgs 脱敏）。nil 表示用调用时的参数（仍会走脱敏）。
+	PrepareLog func(args Args, res any, err error) Args
 }
 
 // ToolName 给 AI 用的工具名：点换成下划线（两家的工具名都只允许字母、数字、下划线和横线）。
@@ -218,6 +232,7 @@ type Registry struct {
 	order     []string
 	proposals map[string]*Proposal
 	resolved  []func(Resolution)
+	executed  []func(op *Op, inst string, args json.RawMessage, res any)
 	now       func() time.Time
 }
 
@@ -229,6 +244,9 @@ func NewRegistry(log *Log) *Registry {
 func (r *Registry) Register(op *Op) {
 	if op.Name == "" || op.Run == nil || op.Level < Read || op.Level > HumanOnly {
 		panic("ops: 操作定义不全：" + op.Name)
+	}
+	if op.RiskPreview != nil && (op.Preview != nil || (op.Level != Write && op.Level != Danger)) {
+		panic("ops: 风险预览只能用于写操作或危险操作，且不能与普通预览并用：" + op.Name)
 	}
 	if op.Params != nil {
 		op.Params.compile()
@@ -272,13 +290,36 @@ func (r *Registry) Available(c Caller) []*Op {
 	return out
 }
 
+// 「仅本机」的操作在 Linux 无界面版上去哪儿做（作者 12-16 定）：那里没有桌面窗口，「本机」指在服务器上经 SSH 转发
+// 打开的管理页（地址用 minedeck url 看）。界面上同一个说法在 next/js/core/env.js 的 localOnlyWhere。
+const localOnlyWhereLinux = "仅支持在经 SSH 转发打开的管理页里"
+
+// LocalOnlyMsg 「仅本机」提示按平台说去哪儿做：Windows 上原样返回；Linux 上把「仅支持在本机」换成经 SSH 转发打开的管理页。
+func LocalOnlyMsg(msg string) string { return localOnlyMsgFor(runtime.GOOS, msg) }
+
+func localOnlyMsgFor(goos, msg string) string {
+	if goos != "linux" {
+		return msg
+	}
+	return strings.Replace(msg, "仅支持在本机", localOnlyWhereLinux, 1)
+}
+
+// allowLocalOnly 判断调用方是否满足 LocalOnly 操作（或确认）的身份门槛。
+// 绝不将 RemoteAdmin 当成 Local；只有白名单标了 AllowRemoteAdmin 且来自人工网页会话或应用内助手的远程管理员才放行。
+func (c Caller) allowLocalOnly(op *Op) bool {
+	if c.Local {
+		return true
+	}
+	return op.AllowRemoteAdmin && c.RemoteAdmin && (c.Source.Human() || c.Source == SrcAssistant)
+}
+
 // allow 判断 c 能不能调用 op（来源 × 风险等级 × 仅本机）：propose 为 true 表示要先生成提案、等人确认。
 func allow(c Caller, op *Op) (propose bool, err error) {
-	if op.LocalOnly && !c.Local {
+	if op.LocalOnly && !c.allowLocalOnly(op) {
 		if op.LocalMsg != "" {
-			return false, &Error{Code: 403, Err: errors.New(op.LocalMsg)}
+			return false, &Error{Code: 403, Err: errors.New(LocalOnlyMsg(op.LocalMsg))}
 		}
-		return false, Errorf(403, "「%s」仅支持在本机操作", op.Title)
+		return false, &Error{Code: 403, Err: errors.New(LocalOnlyMsg(fmt.Sprintf("「%s」仅支持在本机操作", op.Title)))}
 	}
 	switch {
 	case c.Source.Human():
@@ -288,9 +329,9 @@ func allow(c Caller, op *Op) (propose bool, err error) {
 			return false, Errorf(403, "「%s」只能由人操作", op.Title)
 		}
 		return false, nil
-	case c.Source == SrcAssistant || c.Source == SrcMCP: // MCP 接口的外部 AI 和应用内助手一样：读直接执行，写和危险只生成提案
+	case c.Source == SrcAssistant || c.Source == SrcMCP: // 读和暂存直接执行，写和危险只生成提案
 		switch op.Level {
-		case Read:
+		case Read, Stage:
 			return false, nil
 		case Write, Danger:
 			return true, nil
@@ -342,7 +383,14 @@ func (r *Registry) Do(ctx context.Context, c Caller, name string, a Args) (any, 
 		}
 		return p, nil
 	}
-	return r.exec(ctx, c, op, args, "", "")
+	level := op.Level
+	if op.RiskPreview != nil {
+		_, level, err = op.preview(ctx, c, args)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return r.exec(ctx, c, op, level, args, "", "")
 }
 
 // dropParams 去掉参数里的这几项（AI 发起时只能由人决定的参数）。不是 JSON 对象就原样返回，交给校验去报错。
@@ -417,19 +465,44 @@ func encode(v any) Args {
 	return Args(bytes.TrimRight(buf.Bytes(), "\n"))
 }
 
-// exec 执行操作；写操作、危险操作和仅人工的操作写一条记录（NoLog 的除外）。
-func (r *Registry) exec(ctx context.Context, c Caller, op *Op, args Args, proposal, approvedBy string) (any, error) {
+// exec 执行操作；除只读和明确免记的操作外，按本次核定的等级记录。
+func (r *Registry) exec(ctx context.Context, c Caller, op *Op, level Level, args Args, proposal, approvedBy string) (any, error) {
 	start := time.Now()
 	res, err := op.Run(ctx, c, args)
-	if op.Level != Read && !op.NoLog {
-		r.record(c, op.Name, args, "", proposal, approvedBy, err, time.Since(start))
+	if level != Read && !op.NoLog {
+		logArgs := args
+		if op.PrepareLog != nil {
+			logArgs = op.PrepareLog(args, res, err)
+		}
+		r.record(c, op.Name, level, logArgs, "", proposal, approvedBy, err, time.Since(start))
+		if err == nil {
+			r.mu.Lock()
+			fns := slices.Clone(r.executed)
+			r.mu.Unlock()
+			inst, rest := splitArgs(logArgs)
+			for _, fn := range fns {
+				fn(op, inst, rest, res)
+			}
+		}
 	}
 	return res, err
 }
 
+// OnExec 登记写操作执行成功以后的回调，参数同操作记录（已脱敏）。只读和免记的操作不回调；
+// 只返回后台任务编号的操作（编号在结果 res 里），此时任务还没做完。在执行操作的那个调用里同步执行。
+func (r *Registry) OnExec(fn func(op *Op, inst string, args json.RawMessage, res any)) {
+	r.mu.Lock()
+	r.executed = append(r.executed, fn)
+	r.mu.Unlock()
+}
+
 // Record 记下一条没有经过 Do 的操作（定时任务、崩溃自动重启这类程序自己发起的事），格式和 Do 写的一样。
 func (r *Registry) Record(c Caller, name string, args Args, err error, d time.Duration) {
-	r.record(c, name, args, "", "", "", err, d)
+	var level Level
+	if op := r.Op(name); op != nil {
+		level = op.Level
+	}
+	r.record(c, name, level, args, "", "", "", err, d)
 }
 
 // 提案的几个节点也各记一条（Record.Event）：AI 提出、人拒绝、提案作废（过期或前置条件变了）。确认后执行的那一条照常记，
@@ -440,13 +513,16 @@ const (
 	EvVoid    = "void"
 )
 
-func (r *Registry) record(c Caller, name string, args Args, event, proposal, approvedBy string, err error, d time.Duration) {
+func (r *Registry) record(c Caller, name string, level Level, args Args, event, proposal, approvedBy string, err error, d time.Duration) {
 	if r.Log == nil {
 		return
 	}
 	rec := Record{
 		T: r.now().Format(time.RFC3339), Op: name, Src: c.Source, Actor: c.Actor, Session: c.Session, Event: event,
 		Proposal: proposal, ApprovedBy: approvedBy, OK: err == nil, MS: d.Milliseconds(),
+	}
+	if level != 0 {
+		rec.Level = level.String()
 	}
 	rec.Inst, rec.Args = splitArgs(args)
 	if err != nil {

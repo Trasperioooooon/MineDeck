@@ -122,7 +122,7 @@ func TestJavaSetReusesRunningDownload(t *testing.T) {
 	}
 }
 
-// javaTasks 任务列表里换 Java 的那些。
+// javaTasks 本次测试里建过的换 Java 的任务（从任务列表里挑）。
 func javaTasks(mgr *inst.Manager) []tasks.Summary {
 	var out []tasks.Summary
 	for _, s := range mgr.Tasks.List() {

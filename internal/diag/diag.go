@@ -20,6 +20,7 @@ type Input struct {
 	Core      string   // neoforge / forge / fabric / paper …
 	MC        string   // Minecraft 版本
 	JavaMajor int
+	JavaPath  string // 实例配置的 java 可执行文件路径（可选，用来区分便携 Java 与本机 Java）
 	XmxMB     int
 	RAMMB     int // 本机内存总量
 	AvailMB   int // 本机可用内存
@@ -30,19 +31,29 @@ type Input struct {
 	// LastStartError 上一次点启动没起来的原因（端口被占、找不到 Java……，MineDeck 自己记的，见 inst.LastStartError）。
 	// 有的话排在结论最前面：这类失败发生在服务端起来之前，控制台里没有服务端的报错可认
 	LastStartError string
+	// Temp 工具箱开服验证的临时服务器（serverpack.Judge）：没登记进服务器列表、验证完就删，没有「设置 → 启动与内存」，
+	// 加载器版本跟着整合包、Java 由 MineDeck 选。加载器和 Java 版本不对时，修复建议不指到设置页去
+	Temp bool
+}
+
+// JavaBroken 认出便携 Java 损坏或无法启动时附带的大版本号，供控制台横幅直接挂「重新下载 Java N」。
+type JavaBroken struct {
+	Major int `json:"major"`
 }
 
 // Finding 一条结论。
 type Finding struct {
-	Rule     string   `json:"rule"`               // 规则编号，如 missing-deps
-	Title    string   `json:"title"`              // 「缺少前置模组」
-	Summary  string   `json:"summary"`            // 一句话结论
-	Details  []string `json:"details,omitempty"`  // 逐项说明
-	Fixes    []string `json:"fixes,omitempty"`    // 怎么修
-	Evidence []string `json:"evidence,omitempty"` // 认出来的那几行原文（最多 5 行）
-	Mods     []string `json:"mods,omitempty"`     // 相关的模组 ID
-	Files    []string `json:"files,omitempty"`    // 相关的 jar 文件名
-	Severity string   `json:"severity"`           // error：起不来或崩了；warn：还能跑，但有问题
+	Rule       string      `json:"rule"`                 // 规则编号，如 missing-deps
+	Title      string      `json:"title"`                // 「缺少前置模组」
+	Summary    string      `json:"summary"`              // 一句话结论
+	Details    []string    `json:"details,omitempty"`    // 逐项说明
+	Fixes      []string    `json:"fixes,omitempty"`      // 怎么修
+	Evidence   []string    `json:"evidence,omitempty"`   // 认出来的那几行原文（最多 5 行）
+	Mods       []string    `json:"mods,omitempty"`       // 相关的模组 ID
+	Files      []string    `json:"files,omitempty"`      // 相关的 jar 文件名
+	Severity   string      `json:"severity"`             // error：起不来或崩了；warn：还能跑，但有问题
+	JavaBroken *JavaBroken `json:"javaBroken,omitempty"` // 便携 Java 无法启动时附带 {major}
+	CoreBroken bool        `json:"coreBroken,omitempty"` // 核心文件缺失或损坏（core-broken）：横幅上直接给「重新安装核心」（B5-34）
 }
 
 // Report 一次分析的结果。
@@ -73,14 +84,20 @@ type line struct {
 	level string
 }
 
-// Analyze 按规则逐条检查。
-func Analyze(in Input) Report {
-	ls := make([]line, len(in.Lines))
-	for i, raw := range in.Lines {
-		p := mclog.Parse(raw)
+// parseLines 原始输出 → 规则看的行（去掉颜色、认出聊天和 MineDeck 自己的行）。
+func parseLines(raw []string) []line {
+	ls := make([]line, len(raw))
+	for i, r := range raw {
+		p := mclog.Parse(r)
 		say := p.Level == "INFO" && sayRe.MatchString(p.Body) // /say、/me 的广播：玩家或控制台说的话，同样不看
 		ls[i] = line{text: p.Text, skip: p.Kind == mclog.Chat || p.Kind == mclog.MineDeck || say, level: p.Level}
 	}
+	return ls
+}
+
+// Analyze 按规则逐条检查。
+func Analyze(in Input) Report {
+	ls := parseLines(in.Lines)
 	rep := Report{Findings: []Finding{}, Lines: len(ls)}
 	rep.Crashed, rep.Exit = exitState(in.Lines)
 	ctx := &ruleCtx{in: in, ls: ls}
@@ -99,15 +116,15 @@ func Analyze(in Input) Report {
 		}
 		if !hasErr {
 			rep.Findings = append(rep.Findings, Finding{Rule: "crash", Title: "服务器异常退出", Severity: "error",
-				Summary:  "服务器自己退出了，本地规则没认出具体原因。",
-				Fixes:    []string{"看看控制台里退出前最后几行 ERROR 和异常", "配置了 AI 的话，可以让 AI 结合崩溃报告分析"},
+				Summary:  "服务器异常退出，本地规则未能识别具体原因。",
+				Fixes:    []string{"查看控制台退出前最后几行 ERROR 和异常堆栈", "如已配置 AI，可让 AI 结合崩溃报告分析"},
 				Evidence: []string{rep.Exit}})
 		}
 	}
 	if in.LastStartError != "" { // 放在「异常退出」的判断之后：这条说的是这次没起来，不影响上一次运行是不是崩了
-		rep.Findings = append([]Finding{{Rule: "start-failed", Title: "上次没能启动", Severity: "error",
+		rep.Findings = append([]Finding{{Rule: "start-failed", Title: "上次未能启动", Severity: "error",
 			Summary: in.LastStartError,
-			Fixes:   []string{"按这句说的原因处理好，再点「启动」", "启动成功以后这条就不再出现"}}}, rep.Findings...)
+			Fixes:   []string{"按提示原因处理后重新启动", "启动成功后此提示将自动消失"}}}, rep.Findings...)
 	}
 	return rep
 }
@@ -116,7 +133,7 @@ func Analyze(in Input) Report {
 var sayRe = regexp.MustCompile(`^(\[[A-Za-z0-9_ ]{1,16}\] |\* [A-Za-z0-9_]{1,16} )`)
 
 var (
-	userStopRe = regexp.MustCompile(`^\[MineDeck\] (正在保存世界并停止服务器|强制结束进程|停止超时，强制结束进程|服务器正在关闭（有人执行了 stop）)`)
+	userStopRe = regexp.MustCompile(`^\[MineDeck\] (正在保存(?:世界|存档)并停止服务器|强制结束进程|停止超时，强制结束进程|服务器正在关闭（有人执行了 stop）)`)
 	stopCmdRe  = regexp.MustCompile(`^> /?(?i:stop)(\s|$)`) // 控制台里打的 stop（inst 的 stopCommand 同样认大小写和前面的 /）
 	exitRe     = regexp.MustCompile(`^\[MineDeck\] (服务器进程已退出|服务器已正常关闭)`)
 )
@@ -153,20 +170,20 @@ func (c *ruleCtx) find(re *regexp.Regexp) []int {
 	return out
 }
 
-// evidence 取这几行原文（最多 5 行，每行最多 300 字）。
+// evidence 取这几行原文（最多 60 行，每行最多 4000 字，B4-04）。
 func (c *ruleCtx) evidence(idx []int) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, i := range idx {
 		t := strings.TrimSpace(c.ls[i].text)
-		if r := []rune(t); len(r) > 300 {
-			t = string(r[:300]) + "…"
+		if r := []rune(t); len(r) > 4000 {
+			t = string(r[:4000]) + "…"
 		}
 		if !seen[t] {
 			seen[t] = true
 			out = append(out, t)
 		}
-		if len(out) == 5 {
+		if len(out) == 60 {
 			break
 		}
 	}

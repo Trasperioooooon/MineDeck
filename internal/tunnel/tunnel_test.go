@@ -23,10 +23,28 @@ import (
 // tempBase 把程序目录和运行时目录换成临时的一份，测试结束后还原。
 func tempBase(t *testing.T) {
 	t.Helper()
-	oldBase, oldRT := app.Base, app.RuntimesDir
-	t.Cleanup(func() { app.Base, app.RuntimesDir = oldBase, oldRT })
+	resetFrpcMemo(t)
+	oldBase, oldRT, oldCache := app.Base, app.RuntimesDir, app.CacheDir
+	oldKeyDir := secret.KeyDir()
+	t.Cleanup(func() {
+		app.Base, app.RuntimesDir, app.CacheDir = oldBase, oldRT, oldCache
+		secret.SetKeyDir(oldKeyDir)
+	})
 	app.Base = t.TempDir()
 	app.RuntimesDir = filepath.Join(app.Base, "runtimes")
+	app.CacheDir = filepath.Join(app.Base, "cache")
+	secret.SetKeyDir(app.Base)
+}
+
+func wantSecretPrefix() string {
+	switch runtime.GOOS {
+	case "linux":
+		return `"keyfile:`
+	case "darwin":
+		return `"keychain:`
+	default:
+		return `"dpapi:`
+	}
 }
 
 func readFile(t *testing.T, p string) string {
@@ -42,8 +60,8 @@ const nasty = `tok+en&"q'<x>\y 中文😀` // 含 html/template 会转义的字�
 
 // 新增、修改隧道后 tunnels.json 里只有 DPAPI 密文；列表接口不下发凭据；凭据留空表示不修改。
 func TestCredentialsEncryptedAtRest(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	m := NewManager()
@@ -59,7 +77,7 @@ func TestCredentialsEncryptedAtRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	disk := readFile(t, filepath.Join(app.Base, "tunnels.json"))
-	if strings.Contains(disk, "openfrp-user-key-123") || strings.Contains(disk, "tok+en") || strings.Count(disk, `"dpapi:`) != 2 {
+	if strings.Contains(disk, "openfrp-user-key-123") || strings.Contains(disk, "tok+en") || strings.Count(disk, wantSecretPrefix()) != 2 {
 		t.Fatalf("tunnels.json 里有明文凭据：%s", disk)
 	}
 	for _, st := range m.List() {
@@ -87,8 +105,8 @@ func TestCredentialsEncryptedAtRest(t *testing.T) {
 
 // 旧版 tunnels.json 的明文凭据：启动时加密写回；旧版留下的、写着明文 token 的 frpc 配置文件一并删掉。
 func TestMigratePlaintextTunnels(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	legacy := `{"seq":2,"tunnels":[
@@ -110,7 +128,7 @@ func TestMigratePlaintextTunnels(t *testing.T) {
 	}
 	m := NewManager()
 	disk := readFile(t, filepath.Join(app.Base, "tunnels.json"))
-	if strings.Contains(disk, "sakura-access-key") || strings.Contains(disk, "custom-frps-token") || strings.Count(disk, `"dpapi:`) != 2 {
+	if strings.Contains(disk, "sakura-access-key") || strings.Contains(disk, "custom-frps-token") || strings.Count(disk, wantSecretPrefix()) != 2 {
 		t.Fatalf("迁移后 tunnels.json 仍有明文：%s", disk)
 	}
 	for id, want := range map[string]string{"tun1": "sakura-access-key", "tun2": "custom-frps-token"} {
@@ -130,10 +148,59 @@ func TestMigratePlaintextTunnels(t *testing.T) {
 	}
 }
 
+func prepareTunnelCredentialTest(t *testing.T) {
+	t.Helper()
+	tempBase(t)
+	old := app.GetConfig()
+	t.Cleanup(func() {
+		_, _ = app.UpdateConfig(func(c *app.Config) error { *c = old; return nil })
+	})
+	if _, err := app.UpdateConfig(func(c *app.Config) error {
+		c.FrpsAddr, c.FrpsPort = "frp.example.com", 7000
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 单条隧道与全局设置里的密文确实损坏时，不能误报为主密钥文件的问题。
+func TestBrokenTunnelCredentialMessages(t *testing.T) {
+	prepareTunnelCredentialTest(t)
+	data := `{"tunnels":[{"id":"tun1","provider":"openfrp","credential":"dpapi:@@","proxyId":"42"},{"id":"tun2","provider":"custom","localPort":25565,"remotePort":30001}]}`
+	if err := os.WriteFile(ListFile(), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(app.SecretsFile(), []byte(`{"frps.token":"dpapi:@@"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager()
+	if !statusOf(t, m, "tun1").CredBroken || statusOf(t, m, "tun2").CredBroken {
+		t.Fatal("只有单独保存了损坏凭据的隧道应标记 credBroken")
+	}
+	for id, winMsg := range map[string]string{
+		"tun1": "这条隧道的凭据读不出来（可能换了电脑或 Windows 用户）。请重新填写。也可以删掉这条隧道再加一次。",
+		"tun2": "自建 frps 的连接密钥读不出来（可能换了电脑或 Windows 用户），请到「全局设置 → 内网穿透」重新填写",
+	} {
+		err := m.Start(id)
+		if err == nil || !strings.Contains(err.Error(), "重新填写") {
+			t.Fatalf("%s 的密文损坏时应拒绝启动并提示重填", id)
+		}
+		if runtime.GOOS == "windows" && err.Error() != winMsg {
+			t.Fatalf("%s 的 Windows 提示不应变化", id)
+		}
+		if runtime.GOOS == "darwin" && (!strings.Contains(err.Error(), "钥匙串") || strings.Contains(err.Error(), "secret.key") || strings.Contains(err.Error(), "Windows 用户")) {
+			t.Fatalf("%s 在 macOS 上应提示系统钥匙串中的主密钥可能丢失或不匹配：%v", id, err)
+		}
+		if runtime.GOOS != "windows" && runtime.GOOS != "darwin" && (!strings.Contains(err.Error(), "secret.key") || strings.Contains(err.Error(), "Windows 用户")) {
+			t.Fatalf("%s 应提示检查主密钥文件", id)
+		}
+	}
+}
+
 // 换了电脑或 Windows 用户：凭据解不开，列表里标出来，启动直接报错（不去下载 frpc、不起进程）。
 func TestUnreadableCredential(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	data := `{"seq":1,"tunnels":[{"id":"tun1","provider":"custom","name":"自建","credential":"dpapi:AAAA","serverAddr":"1.2.3.4","serverPort":7000,"remotePort":25566,"localPort":25565,"autoStart":false}]}`
@@ -227,10 +294,38 @@ func TestCustomFrpcConfigHasNoToken(t *testing.T) {
 	}
 }
 
+func TestCustomFrpcConfigLocalIP(t *testing.T) {
+	tempBase(t)
+	tun := &Tunnel{ID: "tun8", Provider: "custom", ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 25566, LocalPort: 25565}
+	args, _, err := customProvider{}.Launch(tun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg := readFile(t, args[1]); !strings.Contains(cfg, "localIP = \"127.0.0.1\"") {
+		t.Fatalf("LocalIP 为空时应默认写入 127.0.0.1，实际：\n%s", cfg)
+	}
+	tun.LocalIP = "  "
+	args, _, err = customProvider{}.Launch(tun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg := readFile(t, args[1]); !strings.Contains(cfg, "localIP = \"127.0.0.1\"") {
+		t.Fatalf("LocalIP 为空白时应回落到 127.0.0.1，实际：\n%s", cfg)
+	}
+	tun.LocalIP = " 10.0.0.5 "
+	args, _, err = customProvider{}.Launch(tun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg := readFile(t, args[1]); !strings.Contains(cfg, "localIP = \"10.0.0.5\"") {
+		t.Fatalf("指定 LocalIP 时应透传写入配置，实际：\n%s", cfg)
+	}
+}
+
 // tunnels.json 的整体结构不变（老版本读得懂、字段没少）。
 func TestTunnelsJSONShape(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	m := NewManager()
@@ -252,8 +347,8 @@ func TestTunnelsJSONShape(t *testing.T) {
 // 用途（第五阶段）：老数据没有这一项按「游戏」算；语音隧道照样存取；写错了报错。自定义 frps 可以选 UDP
 // （语音隧道用），配置里生成 type = "udp"；樱花、OpenFrp 的协议在服务商后台定，传了也清掉。
 func TestTunnelPurposeAndProto(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	legacy := `{"seq":1,"tunnels":[{"id":"tun1","provider":"natfrp","name":"老隧道","credential":"","proxyId":"9","localPort":25565,"autoStart":false}]}`
@@ -299,8 +394,8 @@ func TestTunnelPurposeAndProto(t *testing.T) {
 
 // 拿到公网地址时发 tunnel.up，带上隧道编号（音乐共享按编号找到绑定的实例，把语音隧道的地址写进 voice_host）。
 func TestTunnelUpEventHasID(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	got := make(chan map[string]any, 4)
@@ -331,8 +426,8 @@ func TestTunnelUpEventHasID(t *testing.T) {
 // 开了跟随启动的隧道跟着实例停（测试报告 C-03）：停服后等一会儿还是停着就停掉；没勾跟随启动的、别的实例的不动；
 // 重启（停了马上又开）不来回开关。
 func TestFollowInstancesStop(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	old := stopGrace
@@ -344,7 +439,10 @@ func TestFollowInstancesStop(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command("ping", "-n", "30", "127.0.0.1") // 替 frpc 占着一个进程
+		cmd := exec.Command("sleep", "30") // 替 frpc 占着一个进程
+		if runtime.GOOS == "windows" {
+			cmd = exec.Command("ping", "-n", "30", "127.0.0.1")
+		}
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -361,8 +459,13 @@ func TestFollowInstancesStop(t *testing.T) {
 	st := func(n string) string { return status[n] }
 	m.follow(events.Event{Type: "instance.stop", Data: map[string]any{"instance": "S1"}}, st)
 	m.follow(events.Event{Type: "instance.crash", Data: map[string]any{"instance": "S2"}}, st)
-	time.Sleep(300 * time.Millisecond)
 	stopped := func(id string) bool { m.mu.Lock(); defer m.mu.Unlock(); return m.running[id].stopped }
+	// 先等跟着停的那一条真的停了、操作记录也记上了（最多 30 秒；以前固定等 300 毫秒，机器很忙时不够，
+	// 12-06 本机压着 CPU 跑时挂过），再多等 300 毫秒：不该停的两条要是也会被停，这时候也该停了
+	for deadline := time.Now().Add(30 * time.Second); (!stopped(follow) || len(notes) == 0) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
 	if !stopped(follow) {
 		t.Error("S1 停了，跟随启动的隧道应跟着停")
 	}
@@ -387,8 +490,8 @@ func TestFollowInstancesStop(t *testing.T) {
 // 跟随启动失败（首次使用樱花还没放 frpc）：记一条失败的 tunnel.start 操作记录（带错误），失败原因记进 lastError，
 // 卡片上直接显示，说明是「跟随启动」失败的；手动启动失败的说法是「启动失败」（测试报告第五轮）。
 func TestFollowStartFailureNotedAndShown(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	old := startDelay
@@ -404,7 +507,7 @@ func TestFollowStartFailureNotedAndShown(t *testing.T) {
 	m.follow(events.Event{Type: "instance.start", Data: map[string]any{"instance": "S1"}}, func(string) string { return "starting" })
 	select {
 	case a := <-notes:
-		if a.Op != "tunnel.start" || a.Actor != "跟随服务器" || a.Err == nil || !strings.Contains(a.Err.Error(), "首次使用需手动放置樱花 frpc") ||
+		if a.Op != "tunnel.start" || a.Actor != "跟随服务器" || a.Err == nil || !strings.Contains(a.Err.Error(), "没能向樱花穿透查到 frpc 的版本和下载地址") ||
 			a.Args["id"] != tt.ID || a.Args["inst"] != "S1" || a.Args["tunnel"] != "游戏" {
 			t.Fatalf("跟随启动失败的操作记录：%+v", a)
 		}
@@ -412,14 +515,14 @@ func TestFollowStartFailureNotedAndShown(t *testing.T) {
 		t.Fatal("跟随启动失败没有记操作记录")
 	}
 	le := m.List()[0].LastError
-	if !strings.HasPrefix(le, "跟随启动失败：首次使用需手动放置樱花 frpc") || !strings.Contains(le, "文件夹后重试") || !utf8.ValidString(le) {
+	if !strings.HasPrefix(le, "跟随启动失败：没能向樱花穿透查到 frpc 的版本和下载地址") || !strings.Contains(le, "文件夹）") || !utf8.ValidString(le) {
 		t.Fatalf("卡片上的失败原因：%q", le)
 	}
 	// 手动启动失败：说法是「启动失败」，同样记下
 	if err := m.Start(tt.ID); err == nil {
 		t.Fatal("没有 frpc 时应启动失败")
 	}
-	if le := m.List()[0].LastError; !strings.HasPrefix(le, "启动失败：首次使用需手动放置樱花 frpc") {
+	if le := m.List()[0].LastError; !strings.HasPrefix(le, "启动失败：没能向樱花穿透查到 frpc 的版本和下载地址") {
 		t.Fatalf("手动启动失败的原因：%q", le)
 	}
 }
@@ -437,7 +540,7 @@ func TestLastErrorTruncatesByRune(t *testing.T) {
 // frpc 跑起来时清掉上一次的失败原因；没报错就自己退出时，记一条「意外退出」（卡片上看得到，不用点开日志）。
 func TestUnexpectedExitShownAsLastError(t *testing.T) {
 	if runtime.GOOS != "windows" {
-		t.Skip("frpc 结构检查只认 Windows PE 程序（Mac 版 frpc 见 D01）")
+		t.Skip("借系统的 ping 冒充 frpc，用例里平台钉成 Windows（见 TestMain），别的系统上的 ping 过不了 frpc 的结构检查")
 	}
 	tempBase(t)
 	ping, err := exec.LookPath("ping") // 替 frpc：参数不对，马上退出
@@ -480,8 +583,8 @@ func TestUnexpectedExitShownAsLastError(t *testing.T) {
 // 樱花同时给域名和节点 IP 两种地址时用域名（测试报告第五轮：IP 会随节点变），两行谁先谁后都一样；
 // 新的一次运行只给了 IP（换了节点）就用 IP，不卡在上次的域名上。
 func TestPublicAddrPrefersDomain(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	m := NewManager()
@@ -518,8 +621,8 @@ func TestPublicAddrPrefersDomain(t *testing.T) {
 // PublicAddr 跨次保存着：新一次运行连上之前 Online 为 false（界面据此不拿上次的地址盖住这次的报错），
 // 报了成功或拿到地址才算连上；停下以后不再 Online。
 func TestOnlineTracksThisRun(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	m := NewManager()
@@ -552,8 +655,8 @@ func TestOnlineTracksThisRun(t *testing.T) {
 // 樱花、OpenFrp 的隧道不存 frps 地址和端口（启动时只传隧道 ID，端口在服务商后台填，存着的数会误导）：
 // 新增时清掉；老数据加载时清掉并写回；自定义 frps 的照旧。
 func TestUnusedPortsNotStored(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	legacy := `{"seq":2,"tunnels":[
@@ -588,5 +691,46 @@ func TestUnusedPortsNotStored(t *testing.T) {
 		if st.Provider != "custom" && (st.LocalPort != 0 || st.RemotePort != 0) {
 			t.Errorf("列表里 %s 的端口应为 0：%+v", st.Name, st)
 		}
+	}
+}
+
+// Stop 要等「运行中」的登记撤掉再返回：界面上停了紧接着就改（改公网端口、解绑），登记还在会被「请先停止隧道再修改」拒掉。
+// 这里让撤登记故意慢 150 毫秒（真的是 frpc 退出以后由等它的协程撤，机器忙时也会慢），Stop 返回以后马上改应当改得成。
+func TestStopWaitsUntilDeregistered(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("钥匙串还没做（D01）")
+	}
+	tempBase(t)
+	old := stopWait
+	stopWait = 5 * time.Second
+	t.Cleanup(func() { stopWait = old })
+	m := NewManager()
+	tt, err := m.Add(Tunnel{Provider: "custom", Name: "游戏", ServerAddr: "frps.example.com", ServerPort: 7000, RemotePort: 30001, LocalPort: 25565})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("ping", "-n", "30", "127.0.0.1") // 替 frpc 占着一个进程
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	rs := &runState{cmd: cmd}
+	m.mu.Lock()
+	m.running[tt.ID] = rs
+	m.mu.Unlock()
+	go func() { // 等进程退出以后过一会儿才撤登记
+		_ = cmd.Wait()
+		time.Sleep(150 * time.Millisecond)
+		m.mu.Lock()
+		if m.running[tt.ID] == rs {
+			delete(m.running, tt.ID)
+		}
+		m.mu.Unlock()
+	}()
+	if err := m.Stop(tt.ID); err != nil {
+		t.Fatal(err)
+	}
+	port := 30002
+	if err := m.PatchOpt(tt.ID, Patch{RemotePort: &port}, UpdateOpts{}); err != nil {
+		t.Fatalf("Stop 返回以后马上改应当改得成：%v", err)
 	}
 }

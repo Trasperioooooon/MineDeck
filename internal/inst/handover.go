@@ -51,13 +51,14 @@ func (m *Manager) BeginPackingInstance(i *Instance) (release func(), ok bool) {
 // s 里的 Name 必须已经过校验（和 dir 对应），JavaPath 应已在本机确认存在。
 func (m *Manager) FinalizeCreate(s Settings, dir string) (*Instance, error) {
 	i := &Instance{Settings: s, Dir: dir, Console: newConsole()}
-	if err := writeRunBat(i); err != nil {
+	if err := writeRunScript(i); err != nil {
 		return nil, err
 	}
 	if err := m.saveInstance(i); err != nil {
 		return nil, err
 	}
 	_ = markCreated(dir) // 先记扫描根、再去记号（理由见 markCreated）；记号删不掉也不失败
+	i.initPendingCount()
 	m.mu.Lock()
 	m.insts[s.Name] = i
 	m.mu.Unlock()
@@ -69,11 +70,11 @@ const Log4jNoLookups = log4jNoLookups
 
 // IsLog4jFlag 这条 JVM 参数是不是 MineDeck 自己为 log4shell 防护加的（不是服主手写的）。
 func IsLog4jFlag(arg string) bool {
-	return arg == log4jNoLookups || arg == log4jConfig || arg == log4jConfig17
+	return arg == log4jNoLookups || isOurLog4jConfig(arg)
 }
 
 // ApplyLog4jMitigation 按这台电脑的情况给老版本套 log4shell 防护（同新建、接管）：往 s.ExtraJVM 里补上该有的参数，
-// 1.7 ~ 1.16.5 还会把对应的那份官方日志配置下载到 dir。s.ExtraJVM 里已有的同名参数以这里的为准。
+// 1.7 ~ 1.16.5 还会把对应的那份日志配置放进 dir（官方的下载，CraftBukkit 系写 MineDeck 自带的）。s.ExtraJVM 里已有的同名参数以这里的为准。
 func ApplyLog4jMitigation(ctx context.Context, t *tasks.Task, s *Settings, dir string) error {
 	i := &Instance{Settings: *s, Dir: dir}
 	own := len(i.ExtraJVM)
@@ -93,8 +94,15 @@ func RunInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar
 }
 
 // LocateLaunchTarget 在安装完成的目录里探测启动方式（"args:…" 或 "jar:…"）。
+// 不带构建号：文件夹里并排放着几个版本时取按名字排的第一个（locateLaunchTarget 的 build 为空那一种）。
 func LocateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc string) (string, error) {
-	return locateLaunchTarget(dir, core, ctx, mc)
+	return locateLaunchTarget(dir, core, ctx, mc, "")
+}
+
+// VerifyInstalledLaunch 新装的 Forge / NeoForge 跑完安装器、找到启动方式以后，核对启动要用的文件都在
+// （同重新安装核心那道核对 verifyStagedLaunch，报错说「安装没有完成」）。返回核对了几个文件。
+func VerifyInstalledLaunch(dir, target string) (int, error) {
+	return verifyStagedLaunch(dir, target, true, launchTailInstall)
 }
 
 // WorldDirs 返回实例的世界存档目录（vanilla 单目录 / bukkit 三目录，读 server.properties 的 level-name）。

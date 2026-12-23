@@ -18,10 +18,15 @@ import (
 
 // junction 在 link 建一个指向 target 的目录联接（mklink /J 不用管理员权限），测试结束时只删联接本身，不动它指的文件夹。
 // 要在 t.TempDir() 之后调：清理按注册的倒序做，联接先删，临时目录后删。
+// 别的系统上没有目录联接，换成指向文件夹的符号链接：Linux 上把服务器文件夹里的一层链到外面，用的就是它，这些用例照样要拦得住。
 func junction(t *testing.T, link, target string) {
 	t.Helper()
 	if runtime.GOOS != "windows" {
-		t.Skip("目录联接是 Windows 上的东西")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatalf("建不了指向文件夹的符号链接：%v", err)
+		}
+		t.Cleanup(func() { _ = os.Remove(link) })
+		return
 	}
 	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
 		t.Fatalf("建不了目录联接：%v %s", err, out)

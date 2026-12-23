@@ -1,0 +1,1056 @@
+/* 联机方式与穿透节点面板部件（C8：向导第四步、导入联机步、详情页「联机」共用） */
+
+.np-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.np-vias {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-6);
+  flex: none;
+}
+
+.np-vslot {
+  grid-row: 1;
+  position: relative;
+  z-index: 0;
+  border-radius: var(--r-block);
+  corner-shape: var(--corner);
+  background: var(--card-sub);
+}
+
+.np-vslot-1 { grid-column: 1; }
+.np-vslot-2 { grid-column: 2; }
+.np-vslot-3 { grid-column: 3; }
+
+.np-vhl {
+  position: absolute;
+  z-index: var(--z-raised);
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--r-block);
+  corner-shape: var(--corner);
+  background: var(--accent-subtle);
+  box-shadow: var(--ring-selected);
+  pointer-events: none;
+  transition: transform var(--dur-slide) var(--ease-slide), width var(--dur-slide) var(--ease-slide);
+}
+
+.np-vcard {
+  grid-row: 1;
+  position: relative;
+  z-index: var(--z-raised);
+  padding: var(--sp-8) var(--sp-12);
+  border: 0;
+  border-radius: var(--r-block);
+  corner-shape: var(--corner);
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background var(--dur-state) var(--ease-std), opacity var(--dur-state) var(--ease-std);
+}
+
+.np-vcard-1 { grid-column: 1; }
+.np-vcard-2 { grid-column: 2; }
+.np-vcard-3 { grid-column: 3; }
+
+.np-vcard:hover:not(.is-on):not(.is-off) {
+  background: var(--hover);
+}
+
+.np-vcard.is-off {
+  opacity: var(--op-disabled);
+  cursor: default;
+}
+
+.np-vcard-name {
+  font-size: var(--fs-title);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-vcard.is-on .np-vcard-name {
+  color: var(--accent-text);
+}
+
+.np-vcard-meta {
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--muted);
+  margin-top: var(--sp-2);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: var(--lh-small);
+}
+
+.np-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-hair);
+  background: var(--faint);
+  flex: none;
+}
+
+.np-dot.is-ok {
+  background: var(--success);
+}
+
+.np-dot.is-warn {
+  background: var(--warning);
+}
+
+.np-vdet {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+
+/* 局域网 / 自建 frps 左右分栏 */
+.np-lan-split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: var(--sp-10);
+}
+
+.np-lanp {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--r-block);
+  corner-shape: var(--corner);
+  background: var(--card-sub);
+  padding: var(--sp-16) var(--sp-20) var(--sp-20);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+
+.np-lh {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  min-height: 24px;
+  flex: none;
+}
+
+.np-lh > .ico {
+  width: var(--ico);
+  height: var(--ico);
+  color: var(--muted);
+  flex: none;
+}
+
+.np-lh-title {
+  font-size: var(--fs-title);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+}
+
+.np-lh-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.np-lh-right .k-sw-lbl {
+  font-weight: var(--fw-medium);
+}
+
+.np-lbody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: var(--sp-8);
+  padding-top: var(--sp-40);
+}
+
+.np-lb {
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  color: var(--muted);
+  font-weight: var(--fw-medium);
+}
+
+.np-bigaddr {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.np-bigaddr-mono {
+  font-family: var(--mono);
+  font-size: var(--fs-addr);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-bigaddr-ph {
+  font-size: var(--fs-h2);
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.np-bigaddr-unk {
+  font-size: var(--fs-label);
+  color: var(--faint);
+  margin-left: var(--sp-4);
+  white-space: nowrap;
+}
+
+.np-vlan,
+.np-frps-sec {
+  margin-top: var(--sp-14);
+  padding-top: var(--sp-12);
+  border-top: 1px solid var(--border);
+}
+
+.np-vlan {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.np-vlh {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: var(--h-chip);
+  flex: none;
+}
+
+.np-vwrap {
+  flex: 1;
+  min-height: 0;
+}
+
+.np-vrows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.np-netrow {
+  display: flex;
+  align-items: center;
+  height: var(--h-pill);
+  gap: var(--sp-6);
+  min-width: 0;
+  flex: none;
+}
+
+.np-netrow-name {
+  width: 96px;
+  flex: none;
+  font-size: var(--fs-label);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-netrow-addr {
+  font-family: var(--mono);
+  font-size: var(--fs-body);
+  white-space: nowrap;
+}
+
+.np-vnone {
+  position: absolute;
+  left: var(--sp-20);
+  right: var(--sp-20);
+  bottom: var(--sp-20);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-6);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--faint);
+  transition: opacity var(--dur-state) var(--ease-std);
+}
+
+.np-vnone.is-gone {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.np-vnone .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: var(--sp-2);
+}
+
+/* 「直连」那块地址底下那行警告色的字（草图 detail-net.css 的 .vnone.vps，做法说明 12-19 第三节） */
+.np-vnone.np-vps {
+  color: var(--warning-text);
+}
+
+.np-vnone.np-vps > span {
+  cursor: default;
+}
+
+/* Linux 无界面版没取到公网地址时，局域网那块底下那行淡字（「设置 → 内网穿透」能点，做法说明 12-19 第二节） */
+.np-pubhint {
+  position: absolute;
+  left: var(--sp-20);
+  right: var(--sp-20);
+  bottom: var(--sp-20);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--faint);
+}
+
+/* 有这行淡字时，「未检测到虚拟局域网」那行往上让一行，免得压在一起 */
+.np-lanp.has-pubhint .np-vnone {
+  bottom: calc(var(--sp-20) + var(--lh-small) + var(--sp-4));
+}
+
+/* 自建 frps 面板状态 */
+.np-frpp .np-lbody > * {
+  transition: opacity var(--dur-state) var(--ease-std);
+}
+
+.np-frpp:not(.is-on):not(.is-off) {
+  cursor: pointer;
+}
+
+.np-frpp:not(.is-on) .np-lbody {
+  pointer-events: none;
+}
+
+.np-frpp:not(.is-on) .np-lbody > :not(.np-fsrv) {
+  opacity: var(--op-dim);
+}
+
+.np-frpp.is-off .np-lh {
+  opacity: var(--op-disabled);
+}
+
+.np-frps-sec {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+}
+
+.np-inp {
+  height: var(--h-field);
+  border-radius: var(--r-block);
+  corner-shape: var(--corner);
+  background: var(--field);
+  border: 1px solid var(--border);
+  padding: 0 var(--sp-12);
+  box-sizing: border-box;
+  font-family: inherit;
+  font-size: var(--fs-body);
+  color: var(--text);
+  outline: none;
+  transition: border-color var(--dur-state) var(--ease-std), box-shadow var(--dur-state) var(--ease-std);
+}
+
+.np-inp::placeholder {
+  color: var(--faint);
+}
+
+.np-inp:focus {
+  border-color: var(--line-focus);
+  box-shadow: var(--ring-focus);
+}
+
+.np-inp.is-bad {
+  border-color: var(--line-danger);
+  box-shadow: var(--ring-danger);
+}
+
+.np-frps-sec .np-inp {
+  width: 132px;
+  flex: none;
+  font-size: var(--fs-text);
+}
+
+.np-fmsg {
+  font-size: var(--fs-small);
+  color: var(--danger-text);
+  white-space: nowrap;
+}
+
+.np-fsrv {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--faint);
+}
+
+.np-fsrv .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.np-fsrv .mono {
+  font-family: var(--mono);
+  color: var(--muted);
+}
+
+.np-frps-foot {
+  margin-top: var(--sp-8);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+}
+
+/* 平台未连接 / 授权 / 樱花密钥 */
+.np-auth-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10);
+  flex: 1;
+  min-height: 0;
+}
+
+.np-keyb {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  width: 100%;
+  max-width: 560px;
+  flex: none;
+}
+
+.np-keyb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+}
+
+.np-keyrow {
+  display: flex;
+  gap: var(--sp-10);
+  align-items: center;
+}
+
+.np-keyrow .np-inp {
+  flex: 1;
+  min-width: 0;
+}
+
+.np-kbtn {
+  flex: none;
+  height: var(--h-field);
+  min-width: 88px;
+  padding: 0 var(--sp-18);
+  border-radius: var(--r-block);
+  corner-shape: var(--corner);
+  border: 0;
+  background: var(--accent-solid);
+  color: var(--on-accent);
+  font-family: inherit;
+  font-size: var(--fs-text);
+  font-weight: var(--fw-bold);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-6);
+  transition: background var(--dur-hover) var(--ease-std), opacity var(--dur-hover) var(--ease-std);
+}
+
+.np-kbtn:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--accent-solid-hov);
+}
+
+.np-kbtn:disabled,
+.np-kbtn[aria-disabled="true"] {
+  background: var(--control);
+  color: var(--muted);
+  opacity: var(--op-disabled);
+  cursor: default;
+}
+
+.np-kbtn .ico {
+  width: 14px;
+  height: 14px;
+}
+
+.np-auth-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  flex-wrap: wrap;
+}
+
+.np-auth-err {
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--danger-text);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+
+.np-auth-err .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.np-nph {
+  flex: 1;
+  min-height: 0;
+  border-radius: var(--r-block);
+  corner-shape: var(--corner);
+  border: 1px dashed var(--line-dashed);
+  display: grid;
+  place-items: center;
+  padding: var(--sp-16);
+  text-align: center;
+  font-size: var(--fs-label);
+  line-height: var(--lh-text);
+  color: var(--faint);
+}
+
+/* 节点与已有隧道面板 */
+.np-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10);
+  flex: 1;
+  min-height: 0;
+}
+
+.np-nbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  flex: none;
+}
+
+.np-nmsg {
+  font-size: var(--fs-small);
+  color: var(--danger-text);
+  opacity: 0;
+  transition: opacity var(--dur-state) var(--ease-std);
+  white-space: nowrap;
+}
+
+.np-nmsg.is-show {
+  opacity: 1;
+}
+
+.np-nsearch {
+  margin-left: auto;
+  width: 240px;
+  height: var(--h-pill);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: 0 var(--sp-12);
+  border-radius: var(--r-pill);
+  box-sizing: border-box;
+  background: var(--field);
+  border: 1px solid var(--border);
+  cursor: text;
+  transition: border-color var(--dur-state) var(--ease-std);
+}
+
+.np-nsearch:focus-within {
+  border-color: var(--line-focus);
+}
+
+.np-nsearch .ico {
+  width: 14px;
+  height: 14px;
+  color: var(--faint);
+  flex: none;
+}
+
+.np-nsearch input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: var(--fs-label);
+  color: var(--text);
+}
+
+.np-nsearch input::placeholder {
+  color: var(--faint);
+}
+
+.np-spin {
+  animation: np-spin var(--dur-spin) linear infinite;
+}
+
+@keyframes np-spin {
+  to { transform: rotate(360deg); }
+}
+
+.np-nbody {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10);
+}
+
+.np-nfil {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  flex: none;
+}
+
+.np-nfil-sp {
+  flex: 1;
+}
+
+.np-nfils {
+  position: relative;
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.np-nfhl {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: var(--h-chip);
+  border-radius: var(--r-pill);
+  background: var(--accent-subtle);
+  pointer-events: none;
+  transition: transform var(--dur-slide) var(--ease-slide), width var(--dur-slide) var(--ease-slide);
+}
+
+.np-nf {
+  position: relative;
+  z-index: var(--z-raised);
+  height: var(--h-chip);
+  padding: 0 var(--sp-12);
+  border-radius: var(--r-pill);
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--fs-label);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--dur-state) var(--ease-std);
+}
+
+.np-nf:hover:not(.is-on) {
+  color: var(--text);
+}
+
+.np-nf.is-on {
+  color: var(--accent-text);
+  font-weight: var(--fw-medium);
+}
+
+.np-ck {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  height: 26px;
+  padding: 0 var(--sp-6);
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--fs-label);
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: var(--r-chip);
+  transition: color var(--dur-state) var(--ease-std);
+}
+
+.np-ck:hover {
+  color: var(--text);
+}
+
+.np-ck-bx {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--r-mini);
+  box-sizing: border-box;
+  border: 1.5px solid var(--line-check);
+  display: grid;
+  place-items: center;
+  color: transparent;
+  transition: background var(--dur-hover) var(--ease-std), border-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std);
+}
+
+.np-ck-bx .ico {
+  width: 10px;
+  height: 10px;
+}
+
+.np-ck.is-on .np-ck-bx {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--on-accent);
+}
+
+.np-pub-wrap {
+  margin-left: var(--sp-8);
+}
+
+.np-nwrap {
+  flex: 1;
+  min-height: 0;
+}
+
+.np-nlist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.np-ngrp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  flex: none;
+}
+
+.np-ngh {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-8);
+}
+
+.np-ngh h4 {
+  margin: 0;
+  font-size: var(--fs-label);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+}
+
+.np-ngh-sub {
+  font-size: var(--fs-mini);
+  color: var(--faint);
+}
+
+.np-ngh-cnt {
+  margin-left: auto;
+  font-size: var(--fs-mini);
+  color: var(--faint);
+}
+
+.np-ncards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-6);
+}
+
+.np-nd {
+  height: 76px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-block);
+  corner-shape: var(--corner);
+  border: 1px solid transparent;
+  background: var(--card-sub);
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: background var(--dur-state) var(--ease-std), border-color var(--dur-state) var(--ease-std), opacity var(--dur-state) var(--ease-std);
+}
+
+.np-nd:hover:not(.is-on):not(.is-off) {
+  background: var(--hover);
+}
+
+.np-nd.is-on {
+  background: var(--accent-subtle);
+  border-color: var(--line-selected-strong);
+}
+
+.np-nd.is-off {
+  opacity: var(--op-disabled);
+  cursor: default;
+}
+
+.np-nd-r1 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  min-width: 0;
+  height: var(--lh-small);
+  flex: none;
+}
+
+.np-nd-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-text);
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-nd-id {
+  color: var(--faint);
+  font-weight: var(--fw-medium);
+  margin-right: var(--sp-3);
+}
+
+.np-nd.is-on .np-nd-name {
+  color: var(--accent-text);
+}
+
+.np-nd-desc {
+  font-size: var(--fs-mini);
+  line-height: var(--lh-tight);
+  color: var(--muted);
+  margin-top: var(--sp-3);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.np-nd-desc.is-one {
+  -webkit-line-clamp: 1;
+}
+
+.np-nd-r3 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin-top: auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.np-tag {
+  flex: none;
+  height: var(--ico);
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-tag);
+  font-weight: var(--fw-medium);
+  line-height: var(--ico);
+  white-space: nowrap;
+}
+
+.np-tag-pub {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
+
+.np-tag-good {
+  background: var(--success-subtle);
+  color: var(--success-text);
+}
+
+.np-tag-warn,
+.np-tag-vip {
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+}
+
+.np-tag-vip,
+.np-tag-svip {
+  font-weight: var(--fw-bold);
+}
+
+.np-tag-bad,
+.np-tag-svip {
+  background: var(--danger-subtle);
+  color: var(--danger-text);
+}
+
+.np-tag-plain {
+  background: var(--tag-plain-bg);
+  color: var(--muted);
+}
+
+.np-trow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  height: var(--h-nav);
+  padding: 0 var(--sp-12);
+  border-radius: var(--r-block);
+  corner-shape: var(--corner);
+  border: 1px solid transparent;
+  background: var(--card-sub);
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  flex: none;
+  transition: background var(--dur-state) var(--ease-std), border-color var(--dur-state) var(--ease-std), opacity var(--dur-state) var(--ease-std);
+}
+
+.np-trow:hover:not(.is-on):not(.is-off) {
+  background: var(--hover);
+}
+
+.np-trow.is-on {
+  background: var(--accent-subtle);
+  border-color: var(--line-selected-strong);
+}
+
+.np-trow.is-off {
+  opacity: var(--op-disabled);
+  cursor: default;
+}
+
+.np-trow-name {
+  font-size: var(--fs-text);
+  font-weight: var(--fw-bold);
+}
+
+.np-trow.is-on .np-trow-name {
+  color: var(--accent-text);
+}
+
+.np-trow-sp {
+  flex: 1;
+}
+
+.np-trow-meta {
+  font-size: var(--fs-small);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.np-empty {
+  padding: var(--sp-24) 0;
+  text-align: center;
+  font-size: var(--fs-label);
+  color: var(--faint);
+}
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 整页自己滚，面板里所有限高的块放开（flex: 1; min-height: 0 一律收掉，内容多长就多长）。
+   联机方式三张卡并排改成一栏往下排：选中框由脚本按横向定位，折成多排后会错位，
+   窄屏里藏掉滑块、改用卡片自己的底色加描边表示选中（同新建向导玩法卡的办法）。
+   局域网与自建 frps 左右分栏改上下；节点卡片一列（平板竖着自动两列）；
+   筛选片放进横着滑的条；顶栏放不下就折行，搜索框独占一行 */
+
+html[data-narrow] .np-root,
+html[data-narrow] .np-vdet { flex: none; }
+
+/* 联机方式卡：三张并排改一栏往下排，每张占一行 */
+html[data-narrow] .np-vias { grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .np-vslot,
+html[data-narrow] .np-vcard { grid-column: 1; }
+html[data-narrow] .np-vslot-1,
+html[data-narrow] .np-vcard-1 { grid-row: 1; }
+html[data-narrow] .np-vslot-2,
+html[data-narrow] .np-vcard-2 { grid-row: 2; }
+html[data-narrow] .np-vslot-3,
+html[data-narrow] .np-vcard-3 { grid-row: 3; }
+html[data-narrow] .np-vhl { display: none; }
+html[data-narrow] .np-vcard.is-on { background: var(--accent-subtle); box-shadow: var(--ring-selected); }
+
+/* 局域网 / 自建 frps：左右分栏改上下排；面板不再定高 */
+html[data-narrow] .np-lan-split { flex: none; flex-direction: column; }
+html[data-narrow] .np-lanp,
+html[data-narrow] .np-lbody { flex: none; }
+/* 头一行放不下就折行；开关那整块不许被挤（标签挤成竖条就没法看了） */
+html[data-narrow] .np-lh { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .np-lh .k-sw-row { flex: none; max-width: 100%; }
+/* 大地址是给人照着填的：放不下就在里面断开，整串都看得到，不用省略号 */
+html[data-narrow] .np-bigaddr-mono { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+
+/* 块底下绝对定位的两行淡字改回文档流：面板不再定高，压在底边会盖住上面的内容；
+   检测到虚拟局域网时那行藏起来，不占位 */
+html[data-narrow] .np-vnone,
+html[data-narrow] .np-pubhint { position: static; }
+html[data-narrow] .np-vnone.is-gone { display: none; }
+
+/* 虚拟局域网列表不限高，跟着整页滚；一行放不下地址就折行，名字和地址都可以省略号 */
+html[data-narrow] .np-vlan,
+html[data-narrow] .np-vwrap { flex: none; max-height: none; }
+html[data-narrow] .np-netrow { flex-wrap: wrap; height: auto; min-height: var(--h-pill); row-gap: var(--sp-2); padding: var(--sp-2) 0; }
+html[data-narrow] .np-netrow-name { width: auto; flex: 0 1 auto; }
+html[data-narrow] .np-netrow-addr { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* 自建 frps：端口框和报错放不下就折行，报错独占一行；服务端那行地址太长允许断开；保存键铺满一行 */
+html[data-narrow] .np-frps-sec { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .np-fmsg:not(:empty) { flex: 1 1 100%; white-space: normal; }
+html[data-narrow] .np-fsrv { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .np-fsrv > span { min-width: 0; overflow-wrap: anywhere; }
+html[data-narrow] .np-frps-foot { flex-wrap: wrap; }
+html[data-narrow] .np-frps-foot .k-btn { flex: 1 1 auto; }
+
+/* 平台未连接 / 授权：整块不限高；提示虚线框不再撑满剩余高度，留一个像样的高 */
+html[data-narrow] .np-auth-wrap { flex: none; }
+html[data-narrow] .np-keyb { max-width: none; }
+html[data-narrow] .np-nph { flex: none; min-height: var(--h-head); }
+
+/* 连上平台以后：整块不限高；顶栏折行——搜索框独占一行，报错独占一行（空着时不占行） */
+html[data-narrow] .np-panel,
+html[data-narrow] .np-nbody { flex: none; }
+html[data-narrow] .np-nbar { flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .np-nsearch { order: 1; flex: 1 1 100%; width: auto; }
+html[data-narrow] .np-nmsg { order: 2; flex: 1 1 100%; white-space: normal; }
+html[data-narrow] .np-nmsg:empty { display: none; }
+
+/* 筛选片放进横着滑的条（片本身不许被挤扁）；勾选键和「公开招人」开关折到下面一行；
+   勾选键原来 26 高，手指按不到，增到和小图标键一样高 */
+html[data-narrow] .np-nfil { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .np-nfils { flex: 1 1 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+html[data-narrow] .np-nf { flex: none; }
+html[data-narrow] .np-nfil-sp { display: none; }
+html[data-narrow] .np-ck { height: var(--h-chip); }
+
+/* 节点列表不限高，跟着整页滚；卡片一列（平板竖着时自动两列），高随内容；
+   分组标题放不下就折行；卡片底下那排标签放不下就折行（原来 overflow: hidden 会裁掉） */
+html[data-narrow] .np-nwrap { flex: none; max-height: none; }
+html[data-narrow] .np-ngh { flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .np-ncards { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+html[data-narrow] .np-nd { height: auto; }
+html[data-narrow] .np-nd-r3 { flex-wrap: wrap; row-gap: var(--sp-4); overflow: visible; }
+
+/* 已有隧道的行：一行放不下就折行，节点和本地端口那句换到下面靠右，允许自己再折 */
+html[data-narrow] .np-trow { flex-wrap: wrap; height: auto; min-height: var(--h-nav); row-gap: var(--sp-2); padding-top: var(--sp-6); padding-bottom: var(--sp-6); }
+html[data-narrow] .np-trow-sp { display: none; }
+html[data-narrow] .np-trow-meta { margin-left: auto; white-space: normal; text-align: right; }

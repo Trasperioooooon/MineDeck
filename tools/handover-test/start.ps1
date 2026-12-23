@@ -89,25 +89,35 @@ foreach ($k in 'A', 'B') {
         $procId = $p.Id
         Say "副本 $k 已启动（进程 $procId）。"
     }
-    # 启动日志里有一行带令牌的地址；端口被占用时 MineDeck 会自己换一个，所以以日志为准
-    $url = $null; $token = $null
+    # 启动日志会打印监听地址（不再打印明文令牌）；若 data\local.token 存在可读取本机令牌
+    $url = $null; $token = ''
+    $tokenPath = Join-Path $dir 'data\local.token'
     for ($i = 0; $i -lt 80 -and -not $url; $i++) {
         foreach ($f in $out, $err) {
             if (-not (Test-Path $f)) { continue }
-            $m = Select-String -Path $f -Pattern 'http://127\.0\.0\.1:(\d+)/\?token=([0-9A-Za-z_\-]+)' | Select-Object -First 1
+            $m = Select-String -Path $f -Pattern 'MineDeck 已启动[：:].*?(https?://127\.0\.0\.1:(\d+))(?:/?#token=([0-9A-Za-z_\-]+))?' | Select-Object -First 1
             if ($m) {
-                $url = 'http://127.0.0.1:' + $m.Matches[0].Groups[1].Value
-                $token = $m.Matches[0].Groups[2].Value
+                $url = 'http://127.0.0.1:' + $m.Matches[0].Groups[2].Value
+                if ($m.Matches[0].Groups[3].Success) {
+                    $token = $m.Matches[0].Groups[3].Value
+                }
             }
+        }
+        if (-not $token -and (Test-Path $tokenPath)) {
+            $token = (Get-Content -Path $tokenPath -Raw -Encoding UTF8).Trim()
         }
         if (-not $url) { Start-Sleep -Milliseconds 500 }
     }
     if (-not $url) {
         throw "副本 $k 启动后 40 秒内没在日志里看到地址。看一下 $out 和 $err；如果它是很早以前启动的，先双击「停止测试副本.bat」再来。"
     }
+    if (-not $token) {
+        Say "  提示：副本 $k 当前为 Windows 无界面模式，本机随机令牌仅保留在进程内存中（不再写入日志或 local.token），可通过访问密码或宿主模式打开界面。"
+    }
     $copies[$k] = [ordered]@{ url = $url; token = $token; dir = $dir; pid = $procId }
-    # 双击就能在浏览器里打开这份副本的界面（填 CurseForge Key 时用）
-    $shortcut = "[InternetShortcut]`r`nURL=$url/?token=$token`r`n"
+    # 双击就能在浏览器里打开这份副本的界面（#token= 仅放在 URL 片段中，不发往服务端）
+    $entryUrl = if ($token) { "$url/next/#token=$token" } else { "$url/next/" }
+    $shortcut = "[InternetShortcut]`r`nURL=$entryUrl`r`n"
     [IO.File]::WriteAllText((Join-Path $Root "打开副本${k}的界面.url"), $shortcut, [Text.Encoding]::ASCII)
 }
 $json = ($copies | ConvertTo-Json -Depth 4)

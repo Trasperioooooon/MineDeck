@@ -1,0 +1,120 @@
+/* 全局设置 →「云服务器」和添加 / 编辑的表单（12-15 第一稿）。说明写在 settings-cloud.js 开头。选择器、动画名都带 sc 前缀。
+   内容面板（.cp，868 × 658、内边距 8、圆角 26）里一栏，圆角 18、内边距 16 / 20（同「手机远程管理」的栏）。 */
+
+.sc { flex: 1; min-height: 0; display: flex; }
+.sc-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px 20px 20px; border-radius: 18px;
+          background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); }
+.sc .sp { flex: 1; }
+.sc-hd { display: flex; align-items: center; gap: 8px; height: 36px; flex: none; }
+.sc-lb { font-size: 12.5px; line-height: 18px; font-weight: 500; color: var(--muted); }
+.sc-lb > span { cursor: default; }
+.sc-n { font-family: var(--mono); font-size: 12.5px; color: var(--faint); }
+/* 安静的文字链接：还没装？看安装说明 */
+.sc-doc { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); text-decoration: none; margin-right: 8px; white-space: nowrap; }
+.sc-doc:hover { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
+.sc-doc .ico { width: 13px; height: 13px; }
+/* 添加：36 高胶囊，实心强调色（这一页唯一的主键） */
+.sc-add { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 16px 0 12px; border: 0; border-radius: 18px; background: var(--accent-solid); color: var(--on-accent);
+          font-size: 13px; font-weight: 600; cursor: pointer; transition: background-color .2s; }
+.sc-add:hover { background: var(--accent-solid-hov); }
+.sc-add .ico { width: 15px; height: 15px; }
+
+/* 列表：细滚动条（同 Java 运行时那一类） */
+.sc-lw { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sc-lw .list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; position: relative; margin: 0 -8px; padding: 0 8px;
+               --ft: 0px; --fb: 0px; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%);
+               mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%); }
+.sc-lw .list::-webkit-scrollbar { display: none; }
+.sc-lw.can-up .list { --ft: 28px; } .sc-lw.can-down .list { --fb: 28px; }
+.sc-lw .thumb { position: absolute; right: -14px; width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 38%, transparent); opacity: 0; transition: opacity .2s, width .15s, right .15s; cursor: pointer; }
+.sc-lw:hover .thumb, .sc-lw.scrolling .thumb, .sc-lw .thumb.drag { opacity: 1; }
+.sc-lw .thumb:hover, .sc-lw .thumb.drag { width: 6px; right: -15px; background: color-mix(in srgb, var(--text) 55%, transparent); }
+.sc-lw.fits .thumb { display: none; }
+
+/* 一行一台：56 高、圆角 10；整行不点（免得点到行就连上一台），只在悬停时出底色 */
+.sc-row { flex: none; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 8px 0 10px; border-radius: 10px; transition: background-color .15s; overflow: hidden; }
+.sc-row:hover { background: var(--hover); }
+.sc-ic { width: 36px; height: 36px; border-radius: 10px; flex: none; display: grid; place-items: center; background: var(--accent-subtle); color: var(--accent-text); }
+.sc-ic .ico { width: 18px; height: 18px; }
+.sc-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.sc-nm { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13.5px; line-height: 20px; font-weight: 600; }
+.sc-nm > span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--success); }
+.sc-ad { font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 在线与否：小方点加字（在线、已连接用成功色的小方点，规范第六节；检测中警告色两帧闪；无法访问最淡） */
+.sc-st { flex: none; width: 84px; display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); white-space: nowrap; cursor: default; }
+.sc-st > i { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--faint); }
+.sc-st.ok { color: var(--success-text); } .sc-st.ok > i { background: var(--success); }
+.sc-st.warm > i { background: var(--warning); animation: sc-blink 1s steps(2, jump-none) infinite; }
+.sc-st.off { color: var(--faint); }
+@keyframes sc-blink { 50% { opacity: .35; } }
+.sc-via { flex: none; width: 112px; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.sc-b { flex: none; height: 36px; min-width: 72px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--border); background: var(--control); color: var(--text);
+        font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color .2s; }
+.sc-b:hover { background: var(--control-hov); }
+.sc-b:active { background: var(--control-act); }
+.sc-ib { width: 28px; height: 28px; border-radius: 4px; border: 0; padding: 0; flex: none; display: grid; place-items: center; background: none; color: var(--muted); cursor: pointer; transition: background-color .15s, color .15s; }
+.sc-ib:hover, .sc-ib.open { background: var(--hover); color: var(--text); }
+.sc-ib .ico { width: 15px; height: 15px; }
+
+/* 一台都没有：栏正中一颗主键，下面一句链接 */
+.sc-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding-bottom: 40px; }
+.sc-empty .sc-add { height: 40px; padding: 0 20px 0 16px; border-radius: 20px; font-size: 13.5px; }
+.sc-empty .sc-doc { margin: 0; }
+
+/* 「···」菜单（同共用件页的下拉菜单），挂在 body 上 */
+.sc-dm { position: fixed; z-index: 50; min-width: 148px; padding: 5px; display: flex; flex-direction: column; gap: 1px; border-radius: 16px; border: 1px solid var(--border);
+         background: var(--overlay); box-shadow: var(--elev-3); }
+.sc-dm.enter { animation: sc-in .22s cubic-bezier(.2, .7, .2, 1) both; }
+.sc-dm.leave { animation: sc-out .09s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
+@keyframes sc-in { from { opacity: 0; transform: translateY(-5px); } }
+@keyframes sc-out { to { opacity: 0; transform: translateY(-5px); } }
+.sc-it { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 10px; font-size: 13px; color: var(--text); cursor: pointer; white-space: nowrap; transition: background-color .15s; }
+.sc-it:hover { background: var(--hover); }
+.sc-it .ico { width: 15px; height: 15px; color: var(--muted); }
+.sc-it.dgr, .sc-it.dgr .ico { color: var(--danger-text); }
+
+/* 共用确认框的主键灰着时（条件没满足）：中性灰（MASTER 第 6 节），还能点，点了拦一下（kit.js 第 9 条）。表单和 cloud.html 的连接状态卡共用这一条 */
+.kit-b.acc[aria-disabled="true"] { background: var(--control); color: var(--muted); font-weight: 500; border-color: var(--border); cursor: default; }
+.kit-b.acc[aria-disabled="true"]:hover { background: var(--control); }
+
+/* ================= 表单（共用确认框的样子，600 宽） ================= */
+.sc-form .kit-mc { gap: 14px; }
+.sc-fb { display: flex; flex-direction: column; gap: 16px; overflow: hidden; margin: 0 -4px; padding: 0 4px; } /* 两边各让 4 像素，聚焦光晕不被裁掉 */
+.sc-panes, .sc-pane, .sc-sub { display: flex; flex-direction: column; gap: 16px; }
+.sc-r2 { display: flex; gap: 12px; align-items: flex-end; }
+.sc-r2 > .sc-f { flex: 1; }
+.sc-r2 > .sc-narrow { flex: none; width: 120px; }
+.sc-top > .sc-fvia { flex: none; }
+/* 一格：字 18 + 间距 6 + 框 40（规范第五节）；红字写在小标题右边，不把下面的格往下推 */
+.sc-f { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sc-flb { height: 18px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; line-height: 18px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.sc-flb > span:first-child { cursor: default; }
+.sc-msg { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--danger-text); overflow: hidden; text-overflow: ellipsis; }
+.sc-in { height: 40px; min-width: 0; width: 100%; padding: 0 12px; border-radius: 10px; background: var(--field); border: 1px solid var(--border); color: var(--text); font: inherit; font-size: 13.5px;
+         outline: none; transition: border-color .2s, box-shadow .2s; }
+.sc-in.mono { font-family: var(--mono); font-size: 13px; }
+.sc-in::placeholder { color: var(--faint); font-family: var(--font); font-size: 13px; }
+.sc-in:focus { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.sc-f.bad .sc-in, .sc-f.bad .sc-path { border-color: color-mix(in srgb, var(--danger-text) 70%, var(--border)); }
+/* 路径框：等宽字、从右边截（看得到文件名），右边一颗文件夹按钮（28 见方、离外沿 6、圆角 4，同手机远程管理的保存） */
+.sc-path { display: flex; align-items: center; gap: 4px; height: 40px; min-width: 0; padding: 0 5px 0 12px; border-radius: 10px; background: var(--field); border: 1px solid var(--border); outline: none; }
+.sc-path .mono { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.sc-path.bad .mono { color: var(--danger-text); }
+/* 分段选（表单里取值的 40 高、圆角 10；选中块离外框 4、圆角 6，同向导第三步） */
+.sc-seg { position: relative; display: flex; gap: 2px; padding: 3px; height: 40px; border-radius: 10px; background: var(--field); border: 1px solid var(--border); }
+.sc-seg .sc-sgl { position: absolute; left: 3px; top: 3px; bottom: 3px; border-radius: 6px; background: var(--accent-subtle); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+                  pointer-events: none; transition: transform .32s cubic-bezier(.3, .7, .2, 1), width .32s cubic-bezier(.3, .7, .2, 1); }
+.sc-seg button { position: relative; z-index: 1; flex: 1; border: 0; background: none; padding: 0 14px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.sc-seg button:hover { color: var(--text); }
+.sc-seg button.on { color: var(--accent-text); }
+/* 开关一行（开关在字的左边，36 × 20；只认开关本身，kit.js 第 8 条） */
+.sc-tg { display: flex; align-items: center; gap: 10px; height: 28px; width: max-content; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--text); text-align: left; }
+.sc-sw { position: relative; width: 36px; height: 20px; border-radius: 10px; flex: none; background: color-mix(in srgb, var(--text) 18%, transparent); transition: background .2s; }
+.sc-sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 8px; background: var(--text); transition: transform .26s cubic-bezier(.3, .7, .2, 1); }
+.sc-tg.on .sc-sw { background: var(--accent-solid); }
+.sc-tg.on .sc-sw::after { transform: translateX(16px); background: var(--on-accent); }
+/* 口令 / SSH 密码和「记住」并排：开关那一格和框底对齐 */
+.sc-encrow > .sc-tgcell { flex: none; width: 168px; height: 40px; display: flex; align-items: center; }
+.sc-foot { display: flex; justify-content: flex-start; margin-top: -4px; }
+.sc-foot .sc-doc { margin: 0; }

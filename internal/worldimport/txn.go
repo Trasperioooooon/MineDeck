@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -160,14 +161,14 @@ func (j *Journal) validate() error {
 	}
 	world := map[string]bool{}
 	for _, n := range worldDirNames(j.LevelName) {
-		world[strings.ToLower(n)] = true
+		world[foldWorldRel(n)] = true
 	}
-	tx := strings.ToLower(txRel(j.ID)) + "/"
+	tx := foldWorldRel(txRel(j.ID)) + "/"
 	ok := func(p string, wantWorld bool) bool {
 		if p == "" || !filepath.IsLocal(filepath.FromSlash(p)) || path.Clean(p) != p {
 			return false
 		}
-		low := strings.ToLower(p)
+		low := foldWorldRel(p)
 		if wantWorld {
 			return world[low]
 		}
@@ -262,7 +263,7 @@ func explainMove(err error, s Step) error {
 	if errors.As(err, &le) {
 		switch {
 		case busyErr(le.Err):
-			return fmt.Errorf("「%s」正被别的程序占用（可能是手动启动的服务器、打开着的资源管理器或杀毒软件），没法移动：%w", s.From, err)
+			return fmt.Errorf("「%s」%s，没法移动：%w", s.From, busyWhy(runtime.GOOS), err)
 		case crossDeviceErr(le.Err):
 			return fmt.Errorf("「%s」和目标不在同一个盘上，没法直接移动：%w", s.From, err)
 		case diskFullErr(le.Err):
@@ -270,6 +271,15 @@ func explainMove(err error, s Step) error {
 		}
 	}
 	return err
+}
+
+// busyWhy 改名时被占用的说法。Windows 上多半是手动启动的服务器、资源管理器或杀毒软件开着里面的文件；
+// Linux 上开着的文件不妨碍改名，报 EBUSY 的多半是挂载点（或者别的程序正用着它）。
+func busyWhy(goos string) string {
+	if goos == "linux" {
+		return "正被占用（可能是挂载点或其他程序）"
+	}
+	return "正被别的程序占用（可能是手动启动的服务器、打开着的资源管理器或杀毒软件）"
 }
 
 // undoStep 撤回一步改名 From → To，按磁盘判断：
@@ -500,7 +510,7 @@ func stageIsOurs(stage string, j *Journal) bool {
 		if err != nil || id == "" || id != j.NewDirIDs[strings.ToLower(n)] {
 			return false
 		}
-		roots = append(roots, strings.ToLower(filepath.ToSlash(n)))
+		roots = append(roots, foldWorldRel(filepath.ToSlash(n)))
 	}
 	// A missing overworld does not make sibling dimensions or unrelated files an
 	// empty shell. Only descendants of verified directory objects may be deleted.
@@ -518,7 +528,7 @@ func stageIsOurs(stage string, j *Journal) bool {
 		if err != nil {
 			return err
 		}
-		rel = strings.ToLower(filepath.ToSlash(rel))
+		rel = foldWorldRel(filepath.ToSlash(rel))
 		for _, root := range roots {
 			if rel == root || strings.HasPrefix(rel, root+"/") || d.IsDir() && strings.HasPrefix(root, rel+"/") {
 				return nil
@@ -729,7 +739,7 @@ func arrived(dir string, s Step, out []Step) (bool, error) {
 		return false, err // 还在原处：没移动过
 	}
 	for _, o := range out {
-		if !strings.EqualFold(o.From, s.To) {
+		if foldWorldRel(o.From) != foldWorldRel(s.To) {
 			continue
 		}
 		if there, err := present(filepath.Join(dir, filepath.FromSlash(o.To))); err != nil || !there {

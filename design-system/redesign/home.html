@@ -22,6 +22,9 @@ window.EXTRA_ICONS = {
 <script src="pixel16.js"></script>
 <script src="wordmark.js"></script>
 <link rel="stylesheet" href="kit.css">
+<!-- 12-09（#48）：点「启动」时问一次「开启远程语音」（同详情页、共用件页「语音」那一块） -->
+<script src="voice-ask.js"></script>
+<link rel="stylesheet" href="voice-ask.css">
 <style>
   body { background: var(--bg); overflow-x: hidden; }
 
@@ -410,7 +413,7 @@ window.EXTRA_ICONS = {
   .car:hover .car-nav { opacity: 1; }
   /* 空首页（?empty=1，作者 11-26）：只有字标（比有服务器时大两档，每格 7）和一行小字，在胶囊上面的空间里居中再往上提一点 */
   .hero { display: none; }
-  body.empty .page > :not(.hero) { display: none; }
+  body.empty .page > :not(.hero, .ntc) { display: none; }
   body.empty .hero { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px;
     min-height: calc(100vh - 40px - 12px - 86px); padding-bottom: 9vh; box-sizing: border-box; }
   /* 作者 11-26：上面加应用图标（16 格的图标按每格 7 像素放大，和字标同一个像素大小）；＋ 小一点、跟着字走；「探索一下本应用？」只是逗一下，不是链接 */
@@ -434,7 +437,10 @@ window.EXTRA_ICONS = {
      点胶囊在它下面展开一块浮层（大面板的做法：外圆角 26、内边距 8，里面每类一栏，圆角 18；栏里每行圆角 10，离栏边 8，同心），
      进出场和 commons.html 的菜单同一套（0.22 秒从上面 5 像素落下、ease-out；收起 0.09 秒、ease-in）；内容高过窗口时在浮层里滚，细滚动条同向导，底边不压进胶囊的 86。
      只加在这个参数后面：不带参数时这段样式一条都不生效，脚本一个节点都不插。?notices=1 这个开关草图专用，定了就删（程序里有没有这些提示看后端的数据）。 */
-  body.notices .hd { position: relative; }
+  body.notices .hd, body.cfgbroken .hd, body.authalert .hd { position: relative; }
+  /* 空首页（加 ?empty=1）：字标那一层整个藏了，胶囊挂在页面上，离页面顶 18（同程序 .hm-ntc.is-empty-pos；12-06 补画，config.json 读不出来时用户先到的就是空首页） */
+  body.empty .page { position: relative; }
+  .ntc.empty-pos { top: 18px; }
   .ntc { position: absolute; top: -50px; left: 50%; transform: translateX(-50%); z-index: 2; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 12px;
          border: 0; border-radius: var(--r-full); background: var(--surface); box-shadow: var(--elev-1); color: var(--muted); font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
          transition: color .15s, background .15s; }
@@ -475,7 +481,7 @@ window.EXTRA_ICONS = {
           background: color-mix(in srgb, var(--surface) 55%, transparent); }
   .nrow .m { flex: 1; min-width: 0; }
   .nrow .t { font-size: 13px; font-weight: 600; line-height: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .nrow .t.mono, .nrow .s .mono { font-family: var(--mono); font-weight: 500; }
+  .nrow .t.mono, .nrow .t .mono, .nrow .s .mono { font-family: var(--mono); font-weight: 500; }
   .nrow .s { font-size: 12px; line-height: 18px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .nrow .s.warn { color: var(--warning-text); } .nrow .s.bad { color: var(--danger-text); } .nrow .s.run { color: var(--accent-text); }
   .nrow .s i { display: inline-block; width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px; border-radius: 2px; background: currentColor; }
@@ -548,6 +554,8 @@ if (QS.get("empty")) document.body.classList.add("empty");
 if (QS.get("enter")) document.body.classList.add("entering");
 if (QS.get("embed")) document.body.classList.add("embed");
 if (QS.get("notices")) document.body.classList.add("notices"); // 列表上方的提示和读不出配置的只读小块，见页面最后那段（这个参数草图专用，定了就删）
+if (QS.get("cfgbroken")) document.body.classList.add("cfgbroken"); // 12-06：config.json 读不出来（1 另存了，nokeep 没能另存），胶囊浮层里一条，见页面最后那段
+if (QS.get("authalert")) document.body.classList.add("authalert"); // 远程访问安全提醒（草图可单测或随 ?notices=1 一起显示）
 </script>
 
 <header class="tb">
@@ -609,14 +617,15 @@ if (QS.get("notices")) document.body.classList.add("notices"); // 列表上方�
   <a class="new" href="#" aria-label="新建服务器" data-tip="新建服务器"><i data-ic="plus"></i></a>
 </nav>
 
-<div class="tip">草图 · 基准窗口 1280×800 · <a href="?empty=1">第一次打开（空）</a> · <a href="?ai=0">关掉 AI 按钮</a> · 点胶囊最右的 + 进向导 · 字标 <a href="?cell=7">大</a> <a href="?cell=6">中</a> <a href="?">小</a> · <a href="?mode=pin">收藏超过 3 台</a> · 页头 <a href="?head=0">原来</a> <a href="?head=a">A</a> <a href="?head=b">B</a> <a href="?head=c">C</a> <a href="?">D（定了）</a>（<a href="head-options.html">对比</a>）· 胶囊在下面 <a href="?nav=top">放进标题栏</a> · <a href="?">放回下面</a> · 配色 <a href="?scheme=craft&theme=light">方块浅色</a> <a href="?">Nord 深色</a> · 圆角 <a href="?">连续曲率</a> <a href="?corner=round">普通圆弧</a> · <a href="?guides=1">辅助线</a> · 爱心 <a href="?">跳</a> <a href="?hop=0">不跳（设置里关掉）</a></div>
+<div class="tip">草图 · 基准窗口 1280×800 · <a href="?empty=1">第一次打开（空）</a> · <a href="?ai=0">关掉 AI 按钮</a> · 点胶囊最右的 + 进向导 · 字标 <a href="?cell=7">大</a> <a href="?cell=6">中</a> <a href="?">小</a> · <a href="?mode=pin">收藏超过 3 台</a> · 页头 <a href="?head=0">原来</a> <a href="?head=a">A</a> <a href="?head=b">B</a> <a href="?head=c">C</a> <a href="?">D（定了）</a>（<a href="head-options.html">对比</a>）· 胶囊在下面 <a href="?nav=top">放进标题栏</a> · <a href="?">放回下面</a> · 配色 <a href="?scheme=craft&theme=light">方块浅色</a> <a href="?">Nord 深色</a> · 圆角 <a href="?">连续曲率</a> <a href="?corner=round">普通圆弧</a> · <a href="?guides=1">辅助线</a> · 爱心 <a href="?">跳</a> <a href="?hop=0">不跳（设置里关掉）</a> · 开启远程语音（点「机械动力整合包」的启动）<a href="?">都成</a> <a href="?vsk=svc">装 SVC 失败</a> <a href="?vsk=tunnel">建隧道失败</a> · config.json 读不出来 <a href="?empty=1&cfgbroken=1">另存了</a> <a href="?empty=1&cfgbroken=nokeep">没能另存</a> <a href="?notices=1&cfgbroken=1">和别的提示一起</a> · 顶部胶囊 <a href="?notices=1">含安全提醒</a> <a href="?notices=1&authalert=weak">弱密码提醒</a></div>
 
 <script>
 // 假数据：recent 越小越近（正在开着的算「现在」），hours 是一共开过的小时数，pin 是置顶，icon 是服务器自己的 server-icon.png（这里用 16 格的假图代替）
 const SERVERS = [
   { name: "原版快照测试", core: "vanilla", label: "原版", mc: "26.2", st: "starting", port: 25567, last: "现在", hours: 3, recent: 0, pin: false },
   { name: "生存服 · 朋友", core: "paper", label: "Paper", mc: "1.21.4", st: "running", players: 3, max: 20, up: "2:13", port: 25565, tunnel: "frp-hk.openfrp.net:31234", last: "现在", hours: 128, recent: 1, pin: true, icon: "sunset" },
-  { name: "机械动力整合包", core: "forge", label: "Forge", mc: "1.20.1", st: "stopped", port: 25566, last: "昨天", hours: 36, recent: 2, pin: false },
+  // 12-09（#48）：这台绑了 OpenFrp 的游戏隧道、还没有语音隧道、没回答过，点「启动」先问一次「开启远程语音」（Forge 1.20.1 能用音乐共享，对话框里多一个开关）
+  { name: "机械动力整合包", core: "forge", label: "Forge", mc: "1.20.1", st: "stopped", port: 25566, tunnel: "frp-8.openfrp.net:30566", voiceAsk: true, last: "昨天", hours: 36, recent: 2, pin: false },
   { name: "空岛生存", core: "purpur", label: "Purpur", mc: "1.21.4", st: "running", players: 7, max: 30, up: "5:02", port: 25570, last: "现在", hours: 212, recent: 3, pin: true },
   { name: "红石科技服", core: "leaves", label: "Leaves", mc: "1.21.4", st: "stopped", port: 25571, last: "3 天前", hours: 54, recent: 4, pin: true },
   { name: "匠魂与暮色", core: "neoforge", label: "NeoForge", mc: "1.21.1", st: "stopped", port: 25574, last: "上周", hours: 90, recent: 5, pin: true, icon: "gem" },
@@ -657,13 +666,16 @@ function big(s, i) {
     st = `<span class="stbr ok"><i></i>运行中</span>`;
     acts = `${console_}${st}<span class="sp"></span>${stopBtn}${link}`;
   } else if (s.st === "starting") {
+    // 11-30 作者定（程序照这个做）：进度条是来回走的不定进度，不画百分比（这里静止画成一截只是示意）；「准备 Java」进了启动中总是打勾；
+    // 「加载存档」等后端看到控制台开始准备世界（instance.list 的 startStep 是 world）才加粗，之前不加粗；代理端没有存档，只有「准备 Java ✓ · 就绪」两步；
+    // 秒数是这次启动以来过了多少秒。停止中草图没画：照运行中那张卡（在线人数、运行时间照常），状态写「停止中」，停止键灰着
     body = `<div class="boot"><div class="bar"><i></i></div><div class="steps"><span>准备 Java ✓</span><span>·</span><b>加载存档</b><span>·</span><span>就绪</span><span style="margin-left:auto">12 秒</span></div></div>`;
     st = `<span class="stbr warm"><i></i>启动中</span>`;
     acts = `${console_}${st}<span class="sp"></span>${stopBtn}${link}`;
   } else {
     body = `<div class="stats"><div><div class="k">上次启动</div><div class="v">${s.last}</div></div><div><div class="k">时长总计</div><div class="v">${s.hours}<small> 小时</small></div></div></div>`;
     st = `<span class="stbr off"><i></i>已停止</span>`;
-    acts = `${console_}${st}<span class="sp"></span><span class="btn go"><i data-ic="play"></i>启动</span>${link}`;
+    acts = `${console_}${st}<span class="sp"></span><span class="btn go" data-start="${i}"><i data-ic="play"></i>启动</span>${link}`;
   }
   return `<div class="lc" style="--c:${MDPixel16.CORE_COLORS[s.core]}">
     <div class="cover">${av(s)}<div class="title"><div class="nm">${s.name}</div><div class="meta">${s.label} · ${s.mc}</div></div><span class="tools">${star(s, i)}<span class="mini" title="更多"><i data-ic="more"></i></span></span></div>
@@ -671,7 +683,7 @@ function big(s, i) {
 }
 function tile(s, i) {
   const meta = s.st === "running" ? `<div class="meta on"><i></i>${s.players} 人在线</div>` : `<div class="meta">${s.label} · ${s.mc}</div>`;
-  const act = s.st === "stopped" ? `<span class="play" title="启动"><i data-ic="play"></i></span>` : `<span class="play stop" title="停止"><i data-ic="stop"></i></span>`;
+  const act = s.st === "stopped" ? `<span class="play" data-start="${i}" title="启动"><i data-ic="play"></i></span>` : `<span class="play stop" title="停止"><i data-ic="stop"></i></span>`;
   return `<div class="rc">${av(s, "sm")}<div><div class="nm">${s.name}</div>${meta}</div>${star(s, i)}${act}</div>`;
 }
 function render() {
@@ -721,6 +733,19 @@ function placeSegHL() {
 }
 document.querySelector(".seg").addEventListener("click", e => { const b = e.target.closest("button"); if (b && b.dataset.mode !== mode) { mode = b.dataset.mode; carS.reset(); restS.reset(); render(); } });
 document.querySelector(".page").addEventListener("click", e => { const p = e.target.closest(".pin"); if (p) { const s = SERVERS[+p.dataset.i]; s.pin = !s.pin; render(); } });
+// 点「启动」（12-09，#48）：要问的那台先弹「开启远程语音」（voice-ask.js，条件见那里）；不需要、做完了、仅启动服务器都接着开服（草图里换成启动中），取消就不开。
+// 别的停着的台点了直接开服。草图参数：&vsk=svc 安装 Simple Voice Chat 那一步失败、&vsk=tunnel 新建隧道那一步失败
+document.querySelector(".page").addEventListener("click", async e => {
+  const b = e.target.closest("[data-start]"); if (!b) return;
+  const s = SERVERS[+b.dataset.start]; if (s.st !== "stopped") return;
+  if (s.voiceAsk) {
+    const k = await VOICE_ASK.open({ name: s.name, loader: `${s.label} ${s.mc}`, svcVer: "", plat: "openfrp", where: "OpenFrp · #8 镇江多线", music: true,
+      fail: ["svc", "tunnel"].includes(QS.get("vsk")) ? QS.get("vsk") : "" });
+    if (k === "cancel") return;
+    s.voiceAsk = false;
+  }
+  s.st = "starting"; render();
+});
 // 左右滑（收藏那一排、「其他」那两行共用）：两边有没看到的才显示那一边的渐隐和箭头；箭头一次挪一张（一列）的宽度；
 // 按住拖也能滑，松手顺着甩的速度再滑一段、慢慢停下，停在哪儿就是哪儿，不吸附（作者 11-26 要无极滑动）；
 // 悬停是普通箭头，真拖起来才变抓手；按钮上按下不开始拖；拖完松手那一下不算点击。Shift+滚轮、触控板横扫是浏览器自带的
@@ -791,7 +816,7 @@ KIT_READY.then(render);
 <script>
 // ---- ?notices=1（11-26 补画）：列表上方的提示收成字标上面的一颗胶囊，点开是一块浮层；读不出配置的服务器进「其他」。样式和排法的理由见样式最后那段。
 // 每样东西在程序里的来历（数据都是假的；存放位置写成 MineDeck\servers，程序里是完整的盘符路径，更长，同向导第三步）：
-//   后台任务 = app.js refreshTaskList（/api/tasks）：进行中的、有没装上的文件的、失败或带提示还没收起的逐行列出；顺利完成的、取消的、点过「收起」的
+//   后台任务：进行中的、有没装上的文件的、失败或带提示还没收起的逐行列出；顺利完成的、取消的、点过「收起」的
 //     折成一行「另外 N 个已结束的任务」，点开才列。行上的按钮照程序：进行中「查看进度」、有待处理的文件「去处理」、结束了「查看结果」；
 //     结束了、又不用再处理的，右边一个 ×「收起这条记录」（只记在这次打开的窗口里）。任务名照 Go 里 Tasks.New 拼的（「导入整合包 名字（核心 版本）」，
 //     核心是小写的编号），进行中那行的第二行是任务的 label（ProgressFn 给的「下载整合包文件」）。程序里叫「后台任务」的那个小标题照用。
@@ -823,6 +848,37 @@ const NT_TASK = {
   t2: "kind=create&st=done", t1: "kind=export&st=done", t0: "kind=create&st=cancelled&draft=0",
 };
 const ntEsc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// ---- 12-06 加：config.json 读不出来（&cfgbroken=1 另存了，nokeep 没能另存；作者定「要加一句 config.json 提示」）----
+//   程序照默认设置运行、原文件另存在旁边（GET /api/app 的 configBroken）。用户先过一遍引导页（welcome.html 同一个参数，两格下面一行），
+//   再落到这里，多半是空首页（之前的服务器在别的存放位置，默认设置里没有），所以空首页也挂这颗胶囊（同程序，离页面顶 18）。
+//   只带这个参数、不带 notices 时，上面那些假的任务、文件夹都不出，胶囊里只有这一项。
+//   浮层最上面一栏「全局设置」，一行：第一行「config.json 无法读取，本次按默认设置运行」，第二行另存成了哪个文件（提醒色；没能另存时换一句，危险色），
+//   和引导页那一行是同样的两段字（welcome.js 的 CFGB）；怎么用回原来的设置、备份份数进小标题旁的悬停（同引导页那一行的悬停）。
+//   右边一个 ×「收起此提示」（同收起任务，只记在这次打开的首页里）；收起以后没别的事了，浮层和胶囊一起收掉。算进「N 项待处理」。
+const CFGB = {
+  head: `<span class="mono">config.json</span> 无法读取，本次按默认设置运行`,
+  kept: { s: `原设置已另存为 <span class="mono">config.json.broken-20261206-153012</span>`, tone: "warn",
+    tip: "如需用回原设置，请先关闭 MineDeck，将另存的文件修正后重命名为 config.json。在此之前，接管的服务器和其他存放位置中的服务器不会显示。\n"
+      + "按默认设置运行期间，备份保留份数为默认值（手动 10 份、定时 24 份），下次备份时将删除超出的旧备份。" },
+  nokeep: { s: "原文件未能另存，下次保存设置时将被覆盖", tone: "bad",
+    tip: "如需保留原设置，请先关闭 MineDeck，自行复制一份 config.json。\n"
+      + "按默认设置运行期间，备份保留份数为默认值（手动 10 份、定时 24 份），下次备份时将删除超出的旧备份。" },
+};
+const AUTHA = {
+  ban: { head: "近期有 2 次失败登录并触发临时封禁", sub: "可前往「设置 → 手机远程管理」查看登录记录", query: { sec: "remote", lan: "live" } },
+  weak: { head: "当前远程访问密码较弱", sub: "建议前往「设置 → 手机远程管理」修改为 12 位以上强密码", query: { sec: "remote", lan: "live", weak: "1" } },
+};
+let cfgOn = QS.get("cfgbroken") === "nokeep" ? "nokeep" : QS.get("cfgbroken") ? "kept" : "";
+let authOn = QS.get("authalert") === "0" ? "" : QS.get("authalert") === "weak" ? "weak" : (document.body.classList.contains("notices") || QS.get("authalert")) ? "ban" : "";
+if (!document.body.classList.contains("notices")) Object.assign(NT, { run: [], look: [], done: [], left: [], dups: [] });
+const ntAny = () => NT.run.length + NT.look.length + NT.done.length + NT.left.length + NT.dups.length + (cfgOn ? 1 : 0) + (authOn ? 1 : 0) > 0;
+const cfgCol = () => !cfgOn ? "" : `<div class="ncol" id="nt-cfg"><h3>全局设置<span class="ib" title="${ntEsc(CFGB[cfgOn].tip)}"><i data-ic="info"></i></span></h3>`
+  + `<div class="nrow"><div class="m"><div class="t">${CFGB.head}</div><div class="s ${CFGB[cfgOn].tone}"><i></i>${CFGB[cfgOn].s}</div></div>`
+  + `<button class="ib" data-hide-cfg title="收起此提示"><i data-ic="x"></i></button></div></div>`;
+const authCol = () => !authOn ? "" : `<div class="ncol" id="nt-auth"><h3>安全提醒</h3>`
+  + `<div class="nrow"><div class="m"><div class="t">${AUTHA[authOn].head}</div><div class="s warn"><i></i>${AUTHA[authOn].sub}</div></div>`
+  + `<button class="nbtn go" data-go-remote>查看</button>`
+  + `<button class="ib" data-hide-auth title="标为已读"><i data-ic="x"></i></button></div></div>`;
 // 「其他」里的只读小块（render() 在带参数时把它放在最前面）
 function brokenTiles() {
   return NT.broken.map(b => `<div class="rc broken" title="${ntEsc(`无法读取该服务器的设置文件：${b.reason}\n修复或删除后重启 MineDeck，服务器将重新显示在列表中`)}">`
@@ -831,7 +887,7 @@ function brokenTiles() {
 }
 // 胶囊上的字：进行中的任务转着圈，要人看一眼的（有待处理文件的、失败的、没建完的文件夹、重名的）一个数；只剩已结束的任务时只写一句淡的
 function pillHTML() {
-  const need = NT.look.length + NT.left.length + NT.dups.length, parts = [];
+  const need = NT.look.length + NT.left.length + NT.dups.length + (cfgOn ? 1 : 0) + (authOn ? 1 : 0), parts = [];
   if (NT.run.length) parts.push(`<span class="seg1 run"><i data-ic="spinner"></i>${NT.run.length} 个任务进行中</span>`);
   if (need) parts.push(`<span class="seg1 need"><i data-ic="warn"></i>${need} 项待处理</span>`);
   if (!parts.length && NT.done.length) parts.push(`<span class="seg1">${NT.done.length} 个已结束的任务</span>`);
@@ -848,14 +904,15 @@ function foldText() {
   return lead + (parts.length === 1 ? parts[0] + "的任务" : `${NT.done.length} 个已结束的任务（${parts.join("，")}）`);
 }
 function panelHTML() {
-  const tasks = `<div class="ncol" id="nt-tasks"><h3>后台任务</h3>${[...NT.run, ...NT.look].map(taskRow).join("")}`
+  // 没有任务时不画「后台任务」那一栏（同程序；12-06 只有 config.json 那一条时才会碰上）
+  const tasks = !NT.run.length && !NT.look.length && !NT.done.length ? "" : `<div class="ncol" id="nt-tasks"><h3>后台任务</h3>${[...NT.run, ...NT.look].map(taskRow).join("")}`
     + (NT.done.length ? `<button class="nfold" id="nt-fold"><span>${foldText()}</span><i data-ic="chevronDown"></i></button>` : "") + `</div>`;
   const left = NT.left.length ? `<div class="ncol"><h3>未建完的文件夹<span class="n">${NT.left.length}</span><span class="ib" title="创建过程中断而残留的文件夹（如程序关闭、崩溃、断电或失败后未清理）。\n已接管或手动放入的文件夹不会列出，也不会自动删除。"><i data-ic="info"></i></span></h3>`
     + NT.left.map(l => `<div class="nrow"><div class="m"><div class="t mono">${ntEsc(l.name)}</div><div class="s">${l.world ? "含存档文件 · " : ""}<span class="mono">${ntEsc(l.root)}</span></div></div>`
       + `<button class="ib del" data-left="${ntEsc(l.name)}" title="删除文件夹"><i data-ic="trash"></i></button></div>`).join("") + `</div>` : "";
-  const dups = NT.dups.length ? `<div class="ncol"><h3>因重名未列出的文件夹<span class="n">${NT.dups.length}</span><span class="ib" title="如需同时显示两台服务器，请修改其中一台的名称：打开未列出文件夹中的 instance.json，修改 &quot;name&quot; 后重启 MineDeck；\n或先将列表中的服务器移出列表，再以新名称重新接管并重启 MineDeck。"><i data-ic="info"></i></span></h3>`
+  const dups = NT.dups.length ? `<div class="ncol"><h3>因重名未列出的文件夹<span class="n">${NT.dups.length}</span><span class="ib" title="如需同时显示两台服务器，请修改其中一台的名称：打开未列出文件夹中的 instance.json，修改 &quot;name&quot; 后重启 MineDeck。"><i data-ic="info"></i></span></h3>`
     + NT.dups.map(d => `<div class="nrow"><div class="m"><div class="t mono">${ntEsc(d.dir)}</div><div class="s">与「${ntEsc(d.name)}」重名（<span class="mono">${ntEsc(d.kept)}</span>）</div></div></div>`).join("") + `</div>` : "";
-  return `<div class="lwrap"><div class="list">${tasks}${left}${dups}</div><i class="thumb"></i></div>`;
+  return `<div class="lwrap"><div class="list">${cfgCol()}${authCol()}${tasks}${left}${dups}</div><i class="thumb"></i></div>`;
 }
 // 细滚动条：照 wizard.html 的 scrollbar()（跟着列表算长短和位置，能拖；上下有没看到的就渐隐）
 function thinBar(w) {
@@ -933,10 +990,28 @@ function toggleFold(btn) {
   } else col.querySelectorAll(".nrow.folded").forEach(r => r.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" }).onfinish = () => { r.remove(); ntPanel?.querySelector(".lwrap")._paint?.(); });
   setTimeout(() => ntPanel?.querySelector(".lwrap")._paint?.(), 0);
 }
-if (document.body.classList.contains("notices")) KIT_READY.then(() => {
+// 收起 config.json 那一条（12-06）：整栏往右划 32 像素淡掉再收起（同收起任务，栏间 8）；没别的事了就连浮层带胶囊一起收掉
+function hideCol(id, onClear) {
+  const col = ntPanel?.querySelector(id); if (!col || col.classList.contains("out")) return;
+  col.classList.add("out"); onClear();
+  if (!ntAny()) { closePanel(); ntPill.remove(); return; }
+  const h = col.offsetHeight + "px";
+  col.animate([
+    { opacity: 1, transform: "none", height: h, marginBottom: "0px", easing: "cubic-bezier(.4, 0, 1, 1)" },
+    { opacity: 0, transform: "translateX(32px)", height: h, marginBottom: "0px", offset: .55, easing: "cubic-bezier(.2, .7, .2, 1)" },
+    { opacity: 0, transform: "translateX(32px)", height: "0px", marginBottom: "-8px", paddingTop: "0px", paddingBottom: "0px" },
+  ], { duration: 320, fill: "forwards" }).onfinish = () => { col.remove(); ntPanel?.querySelector(".lwrap")._paint?.(); };
+  ntPill.innerHTML = pillHTML(); KIT.hydrate(ntPill);
+}
+const hideCfg = () => hideCol("#nt-cfg", () => { cfgOn = ""; });
+const hideAuth = () => hideCol("#nt-auth", () => { authOn = ""; });
+if (ntAny()) KIT_READY.then(() => {
   ntPill = Object.assign(document.createElement("button"), { className: "ntc", innerHTML: pillHTML() });
   ntPill.setAttribute("aria-haspopup", "dialog"); ntPill.setAttribute("aria-expanded", "false");
-  document.querySelector(".hd").appendChild(ntPill); KIT.hydrate(ntPill);
+  // 空首页时字标那一层藏着，挂在页面上（12-06，同程序 .hm-ntc.is-empty-pos）
+  if (document.body.classList.contains("empty")) { ntPill.classList.add("empty-pos"); document.querySelector(".page").appendChild(ntPill); }
+  else document.querySelector(".hd").appendChild(ntPill);
+  KIT.hydrate(ntPill);
   ntPill.addEventListener("click", openPanel);
   document.addEventListener("pointerdown", e => { if (ntPanel && !ntPanel.contains(e.target) && !ntPill.contains(e.target)) closePanel(); });
   document.addEventListener("keydown", e => { if (e.key === "Escape") closePanel(); });
@@ -944,7 +1019,14 @@ if (document.body.classList.contains("notices")) KIT_READY.then(() => {
   document.addEventListener("click", e => {
     if (!ntPanel || !ntPanel.contains(e.target)) return;
     const hd = e.target.closest("[data-hide]"), fold = e.target.closest("#nt-fold"), del = e.target.closest("[data-left]"), go = e.target.closest(".nrow[data-task] .nbtn");
-    if (hd) hideTask(hd.dataset.hide);
+    if (e.target.closest("[data-hide-cfg]")) hideCfg();
+    else if (e.target.closest("[data-hide-auth]")) hideAuth();
+    else if (e.target.closest("[data-go-remote]")) {
+      const q = new URLSearchParams(AUTHA[authOn]?.query || { sec: "remote", lan: "live" });
+      ["theme", "scheme", "accent"].forEach(k => QS.get(k) && q.set(k, QS.get(k)));
+      location.href = "settings.html?" + q;
+    }
+    else if (hd) hideTask(hd.dataset.hide);
     else if (fold) toggleFold(fold);
     else if (go) { // 行上的「查看进度」「去处理」「查看结果」：跳后台任务进度页 task.html 的对应那一帧（地址里只带配色参数）
       const q = new URLSearchParams(NT_TASK[go.closest(".nrow").dataset.task]);
@@ -961,7 +1043,7 @@ if (document.body.classList.contains("notices")) KIT_READY.then(() => {
 <script>
 // ---- 点爱心弹出的赞赏浮层（作者 11-26）：样式那段的注释写了怎么排 ----
 // 程序里是读收款码那个文件夹：alipay、wechatpay 是上面两个，其余的文件名就是金额，按数值从小到大排在下面（按字符串排 299 会跑到 33 前面）
-const QR_DIR = "QR_code/";
+const QR_DIR = "../../internal/web/ui/next/img/donate/";
 const QR_MAIN = [{ f: "alipay.jpg", t: "支付宝", ic: "alipay", cls: "ic-ali", ar: 2 / 3 }, { f: "wechatpay.png", t: "微信", ic: "wechat", cls: "ic-wx", ar: 1 }];
 const QR_AMT = ["520", "33", "9.9", "299", "99"].sort((a, b) => a - b).map(n => ({ f: n + ".jpg", t: n, ar: 2 / 3 }));
 const qrBig = q => `<button class="qb" data-qr="${q.f}" data-ar="${q.ar}" title="显示收款码"><i data-ic="${q.ic}" class="${q.cls}"></i>${q.t}</button>`;

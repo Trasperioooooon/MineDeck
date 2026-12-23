@@ -47,6 +47,7 @@ type InstInfo struct {
 	MC     string
 	Status string   // stopped | starting | running | stopping
 	Online []string // 在线的玩家
+	Port   int      // 朋友连这台服务器用的端口（inst 的 ConnectPort；认不出来为 0）：SVC 的 port 写 -1 时用它，挑语音端口时避开
 }
 
 // Instances 实例（inst.Manager 的一层薄包装，测试里换成假的）。
@@ -121,6 +122,7 @@ type instSettings struct {
 	Mode             string `json:"mode,omitempty"`             // 上次用的采集方式：process / system
 	Exe              string `json:"exe,omitempty"`              // 上次选的程序（下次默认选它）
 	VoiceHostWritten string `json:"voiceHostWritten,omitempty"` // MineDeck 上次从语音隧道自动写进 voice_host 的值
+	VoiceAsk         string `json:"voiceAsk,omitempty"`         // 「开启远程语音」问过没有：no 选了「不需要」，yes 开启过（#48，见 voice.go）
 }
 
 const (
@@ -266,12 +268,20 @@ func (s *Service) HandleEvent(e events.Event) {
 
 // BeforeStart 起服务器进程之前（inst 的回调）：清掉「重启后生效」的提示；装了桥接模组就保证它的配置能用
 // （打开共享、端口、令牌）；语音隧道已经有公网地址的，先写进 voice_host（SVC 只在启动时读）。
+// voice_host 对装得了 SVC 的核心都写（#48；以前只对能用音乐共享的三种核心写，Fabric、Paper 系第一次总要重启一次）。
 func (s *Service) BeforeStart(name string) {
 	s.mu.Lock()
 	delete(s.restart, name)
 	s.mu.Unlock()
 	info, err := s.d.Instances.Info(name)
-	if err != nil || !supported(info.Core) {
+	if err != nil {
+		return
+	}
+	if ok, _ := SVCCapable(info.Core); !ok {
+		return
+	}
+	if !supported(info.Core) {
+		s.syncVoiceHost(name, true)
 		return
 	}
 	if st, err := bridge.InspectJar(modsDir(info.Dir)); err == nil && st.Installed {
@@ -344,7 +354,7 @@ func (w managerInstances) Info(name string) (InstInfo, error) {
 	if err != nil {
 		return InstInfo{}, err
 	}
-	return InstInfo{Name: i.Name, Dir: i.Dir, Core: i.Core, MC: i.MC, Status: i.Status(), Online: i.OnlinePlayers()}, nil
+	return InstInfo{Name: i.Name, Dir: i.Dir, Core: i.Core, MC: i.MC, Status: i.Status(), Online: i.OnlinePlayers(), Port: i.ConnectPort()}, nil
 }
 
 func (w managerInstances) Console(name string) (*procutil.Console, error) {

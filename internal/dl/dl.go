@@ -17,6 +17,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,7 +27,16 @@ import (
 	"minedeck/internal/diskguard"
 )
 
-const UA = "MineDeck/1.0 (Minecraft server setup tool; Windows)"
+// UA 下载和访问各家接口时带的 User-Agent（OpenFrp 的使用条款要求带上应用程序的 User-Agent）。格式照旧，只按系统换最后的系统名。
+var UA = userAgentFor(runtime.GOOS)
+
+func userAgentFor(goos string) string {
+	name := map[string]string{"windows": "Windows", "linux": "Linux", "darwin": "macOS"}[goos]
+	if name == "" {
+		name = goos
+	}
+	return "MineDeck/1.0 (Minecraft server setup tool; " + name + ")"
+}
 
 // ErrVerify 下载的内容没有通过哈希校验。和「下载不下来」不同：地址本身没坏，
 // 是拿回来的内容对不上给定的校验值（改动过的文件、坏 CDN 等）。
@@ -44,7 +56,9 @@ func GHMirrors(u string) []string {
 
 var Client = &http.Client{
 	Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy: http.ProxyFromEnvironment,
+		// 连接超时设短（见 route.go 的 dialTimeout）：连不上的下载站尽快换下一个
+		DialContext:           newDialer().DialContext,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ResponseHeaderTimeout: 60 * time.Second,
 		MaxIdleConnsPerHost:   8,
@@ -82,6 +96,12 @@ type Request struct {
 	// 最后一个地址的最后一轮也没下成时不调：不会再试了，原因看 Fetch 返回的错误（以前也调，部署页多写一句「换下一个下载源」）。
 	// 给部署页提示「哪个地址超时、第几次重试」用（测试报告 B-01）
 	OnRetry func(host string, err error)
+	// Probe 下载之前测一下各候选地址的速度、从快的开始（B5-39，见 route.go）。只在线路选「自动」时设：
+	// 「仅国内镜像」「仅官方源」照用户选的先后。依赖库、版本列表这类又多又小、先后已经定好的不设。
+	Probe bool
+	// OnSwitch 下载中原线路持续过慢、换到了更快的线路时调用（B5-40，见 slowswitch.go），from、to 只到主机名，
+	// bytesPerSec 是原线路最近一段的平均速度。可以为 nil。换线路不是失败，不会再调 OnRetry。
+	OnSwitch func(from, to string, bytesPerSec int64)
 }
 
 func (r Request) hasHash() bool { return r.SHA1 != "" || r.SHA256 != "" || r.MD5 != "" }
@@ -139,7 +159,16 @@ func verifyFile(r Request) bool {
 // retryWait 第 n 轮开始前等多久（测试里改短）。
 var retryWait = func(round int) time.Duration { return time.Duration(round*2) * time.Second }
 
+// SetRetryWait 换掉「第 n 轮开始前等多久」，返回换回去的函数。只给测试用，程序里不要调：
+// 别的包测「下载失败」时经 dltest.FastRetry 调它，不必真等 2 秒、4 秒。
+func SetRetryWait(f func(round int) time.Duration) (restore func()) {
+	old := retryWait
+	retryWait = f
+	return func() { retryWait = old }
+}
+
 // Fetch 执行多源下载：URLs 依序尝试，整体最多 3 轮，轮间指数退避。
+// 设了 Probe 的先测速重排；最近连不上的下载站排到最后（见 route.go）。有别的候选地址时，下载中持续过慢会换线路（见 slowswitch.go）。
 func Fetch(ctx context.Context, r Request, prog Progress) error {
 	release, err := atomicfile.LockPathContext(ctx, r.Dest)
 	if err != nil {
@@ -160,11 +189,20 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 	if err := os.MkdirAll(filepath.Dir(r.Dest), 0o755); err != nil {
 		return err
 	}
+	client := r.Client
+	if client == nil {
+		client = Client
+	}
+	urls := r.URLs
+	if r.Probe && len(urls) > 1 {
+		urls = rankByProbe(ctx, client, urls)
+	}
 	// 每个地址只留最后一次失败。全部试完再汇总，避免界面上只剩最后一个主机名。
 	// 每一次失败另外都记进 tried：同一个源前一轮写盘被杀毒软件拦下、后一轮超时，AnyFailure 仍要认得出前一轮（Codex 复审发现）
 	var fails []urlFail
 	var tried []error
 	failAt := map[string]int{}
+	switches := 0
 	for round := 0; round < 3; round++ {
 		if round > 0 {
 			select {
@@ -173,8 +211,33 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 			case <-time.After(retryWait(round)):
 			}
 		}
-		for i, u := range r.URLs {
-			err := fetchOne(ctx, u, r, prog)
+		// 每一轮按当时的情况排：上一轮连不上的下载站排到最后
+		queue := append([]string(nil), demoteDown(urls)...)
+		// 这一轮已经失败过的地址不当换线路的目标：镜像给的文件校验不符、官方又慢时，不切回坏镜像、把官方下好的 .part 删掉（复审 5-3）
+		failed := map[string]bool{}
+		for len(queue) > 0 {
+			u := queue[0]
+			queue = queue[1:]
+			var alts []string
+			if switches < maxSwitches {
+				alts = othersOf(urls, u, failed)
+			}
+			err := fetchOne(ctx, u, r, client, prog, alts)
+			var sw *switchError
+			if errors.As(err, &sw) {
+				if ctx.Err() != nil {
+					// 看门刚决定换线路，用户就取消了：按取消算，不把原下载站记慢、不往任务日志里写换线路（复审 5-5）
+					return ctxFail(ctx, tried)
+				}
+				// 换线路不是失败：不记进失败汇总、不调 OnRetry。新线路马上接着下，原线路留在这一轮的最后，新线路也不行时再回来
+				switches++
+				markSlow(hostKey(sw.from)) // 后面的文件先不从它下（见 route.go 的 hostSlowFor）
+				if r.OnSwitch != nil {
+					r.OnSwitch(shortURL(sw.from), shortURL(sw.to), int64(sw.speed))
+				}
+				queue = append(append([]string{sw.to}, without(queue, sw.to)...), u)
+				continue
+			}
 			var noSpace *diskguard.NoSpace
 			if errors.Is(err, diskguard.ErrUnknown) || errors.As(err, &noSpace) {
 				return err
@@ -186,18 +249,53 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 				return ctxFail(ctx, tried)
 			}
 			tried = append(tried, err)
+			failed[u] = true
 			if j, ok := failAt[u]; ok {
 				fails[j].err = err
 			} else {
 				failAt[u] = len(fails)
 				fails = append(fails, urlFail{url: u, err: err})
 			}
-			if r.OnRetry != nil && (round < 2 || i < len(r.URLs)-1) {
+			if r.OnRetry != nil && !(round == 2 && len(queue) == 0) {
 				r.OnRetry(shortURL(u), err)
 			}
 		}
 	}
-	return newFetchFail(fails, tried)
+	return newFetchFail(inCallerOrder(fails, r.URLs), tried)
+}
+
+// othersOf 除了 u 和 skip 里的以外的候选地址（看门的拿它们去比速度）。
+func othersOf(urls []string, u string, skip map[string]bool) []string {
+	out := make([]string, 0, len(urls))
+	for _, x := range urls {
+		if x != u && !skip[x] {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func without(urls []string, u string) []string {
+	out := urls[:0:0]
+	for _, x := range urls {
+		if x != u {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// inCallerOrder 失败汇总按调用方给的先后排，不按测速、连不上重排以后实际试的先后：
+// errors.Is 只认「最后一个地址」（ErrVerify 的老语义，导入整合包靠它分转待决还是整次失败），这个「最后」一直是调用方排在最后的那个。
+func inCallerOrder(fails []urlFail, order []string) []urlFail {
+	pos := make(map[string]int, len(order))
+	for i, u := range order {
+		if _, ok := pos[u]; !ok {
+			pos[u] = i
+		}
+	}
+	sort.SliceStable(fails, func(a, b int) bool { return pos[fails[a].url] < pos[fails[b].url] })
+	return fails
 }
 
 // ctxFail 重试途中整体超时或被取消时返回的错误：说法和 errors.Is 都还是 ctx 的错误，
@@ -252,6 +350,16 @@ type httpStatusError struct {
 }
 
 func (e *httpStatusError) Error() string { return fmt.Sprintf("HTTP %d", e.status) }
+
+// HTTPStatus Fetch 没下成时，调用方排在最后的那个地址回的 HTTP 状态码（和 errors.Is 认的是同一个地址）；
+// 不是因为状态码没下成的返回 0。比如 404 / 410 说明源站上已经没有这个文件了（AI 伙伴模组据此回退到别的版本）。
+func HTTPStatus(err error) int {
+	var se *httpStatusError
+	if errors.As(err, &se) {
+		return se.status
+	}
+	return 0
+}
 
 func httpStatusHint(status int) string {
 	switch status {
@@ -361,7 +469,79 @@ func shortURL(raw string) string {
 	return u.Host // Host 不含 userinfo
 }
 
-func fetchOne(ctx context.Context, url string, r Request, prog Progress) error {
+// parseContentRange 解析 HTTP 206 响应的 Content-Range（如 "bytes 1024-2047/4096" 或 "bytes 1024-2047/*"）。
+func parseContentRange(hdr string) (start, total int64, ok bool) {
+	hdr = strings.TrimSpace(hdr)
+	if !strings.HasPrefix(strings.ToLower(hdr), "bytes ") {
+		return 0, 0, false
+	}
+	rest := strings.TrimSpace(hdr[6:])
+	rng, totStr, hasSlash := strings.Cut(rest, "/")
+	if !hasSlash {
+		return 0, 0, false
+	}
+	startStr, _, hasDash := strings.Cut(strings.TrimSpace(rng), "-")
+	if !hasDash {
+		return 0, 0, false
+	}
+	s, err := strconv.ParseInt(strings.TrimSpace(startStr), 10, 64)
+	if err != nil || s < 0 {
+		return 0, 0, false
+	}
+	totStr = strings.TrimSpace(totStr)
+	if totStr == "*" {
+		return s, -1, true
+	}
+	t, err := strconv.ParseInt(totStr, 10, 64)
+	if err != nil || t <= s {
+		return 0, 0, false
+	}
+	return s, t, true
+}
+
+// RemoveDownload 删掉 dest 和 Fetch 为它留下的续传残片（dest.part、dest.part.etag）。带校验值的下载失败、取消时 Fetch 会留着
+// .part 等下次续传；每次换一个随机名字的临时文件用不上它，下载失败、取消或者用完以后要连残片一起删（不然一直留在 mods 这类文件夹里）。
+func RemoveDownload(dest string) {
+	for _, p := range []string{dest, dest + ".part", dest + ".part.etag"} {
+		_ = os.Remove(p)
+	}
+}
+
+func loadPartMeta(metaPath string) (savedURL, etag string) {
+	b, err := os.ReadFile(metaPath)
+	if err != nil {
+		return "", ""
+	}
+	u, e, ok := strings.Cut(string(b), "\n")
+	if !ok {
+		return "", ""
+	}
+	return strings.TrimSpace(u), strings.TrimSpace(e)
+}
+
+func savePartMeta(metaPath, rawURL, etag string) {
+	etag = strings.TrimSpace(etag)
+	if etag == "" {
+		_ = os.Remove(metaPath)
+		return
+	}
+	_ = os.WriteFile(metaPath, []byte(rawURL+"\n"+etag), 0o644)
+}
+
+func verifyPartFile(part string, r Request) error {
+	f, err := os.Open(part)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	hs := newHashes()
+	if _, err := io.Copy(hs, f); err != nil {
+		return err
+	}
+	return hs.check(r)
+}
+
+func fetchOne(ctx context.Context, rawURL string, r Request, client *http.Client, prog Progress, alts []string) error {
 	// 只查余量，不占这个盘的独占名额：下载的速度由网络决定，占着名额的话同一个盘上的下载只能一个一个来
 	// （整合包是 6 路一起下的），备份、地图暂存也得等它传完。查不到余量照旧下载，和加这道检查之前一样：
 	// 有的盘就是查不了，不能因此连服务端都下不下来
@@ -370,83 +550,222 @@ func fetchOne(ctx context.Context, url string, r Request, prog Progress) error {
 		return err
 	}
 	defer lease.Close()
-	cctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	// 90 秒无新字节则中断本次尝试，换下一个源
-	watchdog := time.AfterFunc(90*time.Second, cancel)
-	defer watchdog.Stop()
 
-	req, err := http.NewRequestWithContext(cctx, http.MethodGet, url, nil)
-	if err != nil {
-		return sanitizeNetErr(err)
-	}
-	req.Header.Set("User-Agent", UA)
-	client := r.Client
-	if client == nil {
-		client = Client
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return sanitizeNetErr(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return &httpStatusError{status: resp.StatusCode}
-	}
-	total := resp.ContentLength
-	if err := lease.Check(max(total, 0)); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(r.Dest), ".minedeck-download-*.part")
-	if err != nil {
-		return err
-	}
-	part := f.Name()
-	defer os.Remove(part)
-	w := lease.Writer(f)
-	hs := newHashes()
-	var done int64
-	buf := make([]byte, 256*1024)
-	var werr error
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			watchdog.Reset(90 * time.Second)
-			if _, werr = w.Write(buf[:n]); werr != nil {
+	part := r.Dest + ".part"
+	metaPath := r.Dest + ".part.etag"
+
+	// 最多两趟：第一趟允许按已有 .part 续传；若 416 / Content-Range 不符 / 续传拼出坏校验值，则清掉 .part 从字节 0 完整重下一次。
+	for attempt := 0; attempt < 2; attempt++ {
+		var offset int64
+		var useETag string
+		if attempt == 0 {
+			if st, serr := os.Stat(part); serr == nil && !st.IsDir() && st.Size() > 0 {
+				if r.hasHash() {
+					offset = st.Size()
+				} else if su, et := loadPartMeta(metaPath); su == rawURL && et != "" {
+					offset = st.Size()
+					useETag = et
+				}
+			}
+		}
+		if offset == 0 {
+			_ = os.Remove(part)
+			_ = os.Remove(metaPath)
+		}
+
+		cctx, cancel := context.WithCancel(ctx)
+		// 90 秒无新字节则中断本次尝试，换下一个源
+		watchdog := time.AfterFunc(90*time.Second, cancel)
+		// 有别的候选地址时另有速度看门（B5-40）：持续过慢、别的线路明显更快就取消这次、换过去
+		guard := newSpeedGuard(client, r.hasHash(), alts, cancel)
+		if guard != nil {
+			go guard.run(cctx)
+		}
+		// stop 这次尝试结束时调一次：停掉两个看门的。速度看门决定了换线路时返回换线路的错误
+		stop := func() *switchError {
+			watchdog.Stop()
+			cancel()
+			if to, sp, ok := guard.finish(); ok {
+				return &switchError{from: rawURL, to: to, speed: sp}
+			}
+			return nil
+		}
+		req, err := http.NewRequestWithContext(cctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			stop()
+			return sanitizeNetErr(err)
+		}
+		req.Header.Set("User-Agent", UA)
+		if offset > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+			if useETag != "" {
+				req.Header.Set("If-Range", useETag)
+			}
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			if sw := stop(); sw != nil {
+				return sw
+			}
+			noteConnectFailure(ctx, err)
+			return sanitizeNetErr(err)
+		}
+		noteReachable(rawURL, resp)
+
+		if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && offset > 0 && attempt == 0 {
+			resp.Body.Close()
+			stop()
+			_ = os.Remove(part)
+			_ = os.Remove(metaPath)
+			continue
+		}
+
+		resumed := false
+		var fullTotal int64 = -1
+		var needBytes int64
+		switch resp.StatusCode {
+		case http.StatusOK:
+			offset = 0
+			fullTotal = resp.ContentLength
+			needBytes = max(resp.ContentLength, 0)
+			if !r.hasHash() {
+				savePartMeta(metaPath, rawURL, resp.Header.Get("ETag"))
+			}
+		case http.StatusPartialContent:
+			if offset == 0 {
+				resp.Body.Close()
+				stop()
+				return &httpStatusError{status: resp.StatusCode}
+			}
+			crStart, crTotal, ok := parseContentRange(resp.Header.Get("Content-Range"))
+			if !ok || crStart != offset {
+				resp.Body.Close()
+				stop()
+				_ = os.Remove(part)
+				_ = os.Remove(metaPath)
+				if attempt == 0 {
+					continue
+				}
+				return errors.New("断点续传返回的字节范围与本地文件不一致")
+			}
+			resumed = true
+			fullTotal = crTotal
+			if fullTotal <= 0 && resp.ContentLength >= 0 {
+				fullTotal = offset + resp.ContentLength
+			}
+			needBytes = max(resp.ContentLength, 0)
+		default:
+			code := resp.StatusCode
+			resp.Body.Close()
+			stop()
+			return &httpStatusError{status: code}
+		}
+		guard.setRange(offset, fullTotal)
+
+		if err := lease.Check(needBytes); err != nil {
+			resp.Body.Close()
+			stop()
+			return err
+		}
+
+		flags := os.O_CREATE | os.O_RDWR
+		if !resumed {
+			flags |= os.O_TRUNC
+		}
+		f, err := os.OpenFile(part, flags, 0o644)
+		if err != nil {
+			resp.Body.Close()
+			stop()
+			return err
+		}
+		if resumed {
+			if _, err := f.Seek(offset, io.SeekStart); err != nil {
+				f.Close()
+				resp.Body.Close()
+				stop()
+				return err
+			}
+		}
+		w := lease.Writer(f)
+		var written int64
+		buf := make([]byte, 256*1024)
+		var werr error
+		for {
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				watchdog.Reset(90 * time.Second)
+				guard.add(n)
+				if _, werr = w.Write(buf[:n]); werr != nil {
+					break
+				}
+				written += int64(n)
+				if prog != nil {
+					prog(offset+written, fullTotal)
+				}
+			}
+			if rerr == io.EOF {
 				break
 			}
-			hs.Write(buf[:n])
-			done += int64(n)
-			if prog != nil {
-				prog(done, total)
+			if rerr != nil {
+				werr = rerr
+				break
 			}
 		}
-		if rerr == io.EOF {
-			break
+		cerr := f.Close()
+		resp.Body.Close()
+		sw := stop()
+		if werr == nil {
+			werr = cerr
 		}
-		if rerr != nil {
-			werr = rerr
-			break
+		if werr != nil {
+			// 无校验值且无 ETag 时不能续传，直接清掉残片；有校验值或有 ETag 时保留 .part 供下次续传
+			// （换线路时也一样：有校验值的在新线路上接着续，没有的 .part.etag 只认原来的地址，新线路从头下）
+			if !r.hasHash() && resp.Header.Get("ETag") == "" && useETag == "" {
+				_ = os.Remove(part)
+				_ = os.Remove(metaPath)
+			}
+			if sw != nil {
+				return sw
+			}
+			return werr
 		}
+
+		finalSize := offset + written
+		if fullTotal > 0 && finalSize != fullTotal {
+			if resumed && attempt == 0 {
+				_ = os.Remove(part)
+				_ = os.Remove(metaPath)
+				continue
+			}
+			if !r.hasHash() && resp.Header.Get("ETag") == "" && useETag == "" {
+				_ = os.Remove(part)
+				_ = os.Remove(metaPath)
+			}
+			return fmt.Errorf("下载不完整 (%d/%d 字节)", finalSize, fullTotal)
+		}
+		if finalSize < r.MinSize {
+			_ = os.Remove(part)
+			_ = os.Remove(metaPath)
+			if resumed && attempt == 0 {
+				continue
+			}
+			return fmt.Errorf("文件过小 (%d 字节)，疑似为错误页面", finalSize)
+		}
+		if r.hasHash() {
+			if verr := verifyPartFile(part, r); verr != nil {
+				_ = os.Remove(part)
+				_ = os.Remove(metaPath)
+				if resumed && attempt == 0 {
+					// 换源续传拼出了坏文件：删除残片后从头完整重下一次，再决定是否报 ErrVerify
+					continue
+				}
+				return verr
+			}
+		}
+		_ = os.Remove(metaPath)
+		return atomicfile.ReplaceContext(ctx, part, r.Dest)
 	}
-	cerr := f.Close()
-	if werr == nil {
-		werr = cerr
-	}
-	if werr == nil && total > 0 && done != total {
-		werr = fmt.Errorf("下载不完整 (%d/%d 字节)", done, total)
-	}
-	if werr == nil && done < r.MinSize {
-		werr = fmt.Errorf("文件过小 (%d 字节)，疑似为错误页面", done)
-	}
-	if werr == nil {
-		werr = hs.check(r)
-	}
-	if werr != nil {
-		os.Remove(part)
-		return werr
-	}
-	return atomicfile.ReplaceContext(ctx, part, r.Dest)
+	return errors.New("下载未完成")
 }
 
 // FetchJSON 依次尝试多个 URL 获取并解析 JSON。
@@ -472,19 +791,29 @@ func FetchJSONHTTPS(ctx context.Context, urls []string, out any) error {
 func FetchBytesHTTPS(ctx context.Context, urls []string) ([]byte, error) {
 	c := *Client
 	c.CheckRedirect = HTTPSRedirect
-	return fetchBytes(ctx, &c, urls)
+	return fetchBytes(ctx, &c, urls, nil)
 }
 
 // FetchBytes 依次尝试多个 URL 获取小体积响应（上限 64MB，单次 30 秒超时）。
 func FetchBytes(ctx context.Context, urls []string) ([]byte, error) {
-	return fetchBytes(ctx, Client, urls)
+	return fetchBytes(ctx, Client, urls, nil)
 }
 
-func fetchBytes(ctx context.Context, client *http.Client, urls []string) ([]byte, error) {
+// FetchBytesChecked 同 FetchBytes，但取回来的内容先给 check 看，通不过就当这个地址没取到，接着试下一个。
+// 给「回了 200、内容却可能不完整」的地方用：镜像把请求转给各处的节点，个别节点会给截断的文件，不带长度，传输上看不出来。
+func FetchBytesChecked(ctx context.Context, urls []string, check func([]byte) error) ([]byte, error) {
+	return fetchBytes(ctx, Client, urls, check)
+}
+
+func fetchBytes(ctx context.Context, client *http.Client, urls []string, check func([]byte) error) ([]byte, error) {
 	var lastErr error
 	for round := 0; round < 2; round++ {
-		for _, u := range urls {
+		// 最近连不上的下载站排到最后（见 route.go），连不上的这一次也记下来
+		for _, u := range demoteDown(urls) {
 			b, err := fetchBytesOne(ctx, client, u)
+			if err == nil && check != nil {
+				err = check(b)
+			}
 			if err == nil {
 				return b, nil
 			}
@@ -508,9 +837,11 @@ func fetchBytesOne(ctx context.Context, client *http.Client, url string) ([]byte
 	req.Header.Set("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
 	resp, err := client.Do(req)
 	if err != nil {
+		noteConnectFailure(ctx, err)
 		return nil, sanitizeNetErr(err)
 	}
 	defer resp.Body.Close()
+	noteReachable(url, resp)
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}

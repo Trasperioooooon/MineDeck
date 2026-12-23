@@ -35,7 +35,7 @@ draft: false
 - **插件服**：`Paper`、`Purpur`、`Leaves`、`Folia`，支持 Bukkit / Spigot / Paper 插件生态（`Folia` 为区域多线程分支，需使用适配 Folia 的插件）。
 - **模组服**：`Fabric`、`NeoForge`（`1.20.2` 及以后主流加载器）、`Forge`（含 `1.20.1`、`1.12.2` 等版本）。
 - **混合服**：`Mohist`（Forge 加插件）、`Taiyitist`（原 Banner，Fabric 加插件）。两者均要求**服务器所在文件夹路径不含中文等非 ASCII 字符**。
-- **群组代理**：`Velocity`（固定 Java 21）、`Waterfall`（固定 Java 17），用于串接多台下游游戏服，本身不含世界存档。
+- **群组代理**：`Velocity`（至少 Java 21，4.0 起为 Java 25）、`Waterfall`（固定 Java 17），用于串接多台下游游戏服，本身不含世界存档。
 
 ## 第 2 步：选择 Minecraft 版本与构建 {#version}
 
@@ -80,7 +80,7 @@ Done (2.418s)! For help, type "help"
 
 4. 同局域网好友可复制页头显示的 **「连接地址」**（`局域网IP:端口`）加入；跨网络联机需配置 [内网穿透与平台账户](../networking/tunnels-and-accounts.md)。
 
-![MineDeck 服务器列表界面参考（截图于 v2.9.0-beta.1；v3.2.9 新增卡片局域网连接地址直显与左侧栏「工具箱」）](../../../../docs/images/01-servers.png)
+![MineDeck 服务器列表界面参考](../../../../docs/images/01-servers.png)
 
 > [!SHOT]
 > 要拍什么：服务器控制台输出 `Done (...)!` 且页头显示绿色「运行中」状态及可复制「连接地址」的详情页

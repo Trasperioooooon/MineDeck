@@ -77,6 +77,7 @@
       note: "官方支持地区不含中国大陆，国内网络通常无法直连。默认开启服务端回退（拒答时自动切换模型，Beta）。" },
     { id: "custom", name: "自定义", url: "", note: "支持任意 OpenAI 兼容接口或 Claude 协议中转地址，可自定义鉴权与思考回传策略。注意：中转服务商可查看全部对话内容与 API Key。" },
   ];
+  window.SAI_PRESETS = PRESETS; // 新草图（settings-ai2.js）也用这一份，不另抄
   const PRE = Object.fromEntries(PRESETS.map(p => [p.id, p]));
   const PROTOS = [["openai", "OpenAI 兼容"], ["anthropic", "Claude"]];
   const AUTHS = [["", "默认"], ["bearer", "仅 Bearer"], ["api-key", "仅 api-key"], ["both", "同时发送"]];
@@ -214,9 +215,11 @@
       + `<button type="button" class="sai-add" data-sai="addprice" title="为指定模型设置每百万 token 单价（人民币或美元），优先级高于公开价格，也可用于补充未收录模型"><i data-ic="plus"></i>自填单价</button></div>`
       + `<div class="sai-sec"><div class="sai-sh"><span title="AI 助手会先查询日志与配置再作答；涉及修改操作时会先弹出确认卡片，经确认后执行。">AI 助手</span></div>`
       + swHTML(V.lan, "lan", "局域网可用 AI 助手", "允许局域网登录的设备（如手机）使用 AI 助手，与本机共用每日额度；确认卡片由对应设备用户自行确认。关闭后，局域网界面不显示 AI 助手入口。")
-      + `<div class="sai-f sai-rd"><div class="sai-lb"><span class="sai-lt" title="${esc(READ_TIP)}">读取本机其他文件</span></div>`
-      + `<div class="sai-seg" data-seg="rd" role="radiogroup" aria-label="读取本机其他文件"><i class="sai-sgl"></i>`
-      + READS.map(([v, l, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === V.read ? "on" : ""}" aria-checked="${v === V.read}" title="${esc(t)}">${l}</button>`).join("") + `</div></div>`
+      + (C?.QS?.get("host") !== "linux"
+        ? `<div class="sai-f sai-rd"><div class="sai-lb"><span class="sai-lt" title="${esc(READ_TIP)}">读取本机其他文件</span></div>`
+          + `<div class="sai-seg" data-seg="rd" role="radiogroup" aria-label="读取本机其他文件"><i class="sai-sgl"></i>`
+          + READS.map(([v, l, t]) => `<button type="button" role="radio" data-v="${v}" class="${v === V.read ? "on" : ""}" aria-checked="${v === V.read}" title="${esc(t)}">${l}</button>`).join("") + `</div></div>`
+        : "")
       + `<div class="sai-kv"><span title="本机保留最近 20 个会话记录；清空后无法恢复。">会话记录</span><span class="sai-sp"></span><button type="button" class="sai-pill dgr" data-sai="sess"${V.sess ? "" : ' disabled title="暂无会话记录"'}>清空</button></div></div>`
       + `<div class="sai-sec"><div class="sai-sh"><span title="${esc(MCP_HEAD)}">MCP 接口</span></div>`
       + swHTML(V.mcp, "mcp", "开启 MCP 接口", mcpTip())

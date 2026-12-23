@@ -2,6 +2,7 @@ package inst
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"minedeck/internal/diskguard"
 	"minedeck/internal/java"
+	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
@@ -20,7 +22,8 @@ import (
 
 // 作者给的现成服务端压缩包：没有 modrinth.index.json / manifest.json，
 // 但是 mods、plugins、server.properties 或服务端 jar 都在（有时外面还套了一层文件夹）。
-// 不重新下载核心。解压到新建的实例目录后，用接管已有服务器的 scanServerDir 认核心和版本，再登记。
+// 核心已经在包里的不重新下载：解压到新建的实例目录后，用接管已有服务器的 scanServerDir 认核心和版本，再登记。
+// 核心不在包里、只写明了要哪个加载器的（Pack.InstallCore）先照着装好再解，见 import_serverpack.go。
 // 目录是 MineDeck 建的，不算「接管」：删服务器时文件一起删。压缩包里的 run.bat、instance.json
 // 这些 MineDeck 自己的文件不采用，启动脚本按识别结果重新写。
 
@@ -29,6 +32,10 @@ var serverImportSteps = []string{"解压服务端文件", "识别核心和版本
 func (m *Manager) importServerAsync(pack *modpack.Pack, req CreateReq) (string, error) {
 	if pack == nil || pack.ZipPath == "" {
 		return "", fmt.Errorf("服务端压缩包的路径丢了")
+	}
+	if pack.InstallCore {
+		// 核心不在包里、只写明了要哪个加载器：先照着装好，再把包里的文件解上去（见 import_serverpack.go）
+		return m.importServerPackAsync(pack, req)
 	}
 	// 解析时已经认出来的核心先填上：Mohist 的路径检查、代理端免 EULA 用得上。
 	// 解压之后以 scanServerDir 的结果为准，这里认错了还会改。
@@ -44,6 +51,9 @@ func (m *Manager) importServerAsync(pack *modpack.Pack, req CreateReq) (string, 
 	if err := checkInstanceReq(&req, false); err != nil {
 		return "", err
 	}
+	if err := m.validateCreateExtras(&req); err != nil {
+		return "", err
+	}
 	dir, err := m.reserveInstanceDir(&req)
 	if err != nil {
 		return "", err
@@ -52,18 +62,21 @@ func (m *Manager) importServerAsync(pack *modpack.Pack, req CreateReq) (string, 
 	if title == "" {
 		title = req.Name
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("导入服务端 %s", title), serverImportSteps)
+	steps := append([]string{}, serverImportSteps...)
+	if req.Tunnel != nil {
+		steps = append(steps, createTunnelStepName)
+	}
+	t, ctx := m.Tasks.New(fmt.Sprintf("导入服务端 %s", title), steps)
 	t.EnableCancel()
-	t.SetKind("server-in") // 任务页按它换说法：这条路不下载服务端
+	t.SetKind("server-in") // 任务页按它换说法：这条路不下载服务端（要下载核心的 importServerPackAsync 也用这个 kind）
 	go func() {
 		defer m.releaseCreating(req.Name)
 		defer m.releaseCreating(dirKey(dir))
 		defer os.Remove(pack.ZipPath)
 		if err := m.runServerImport(ctx, t, pack, req, dir); err != nil {
 			// 失败了就没有这台服务器，关于它的文件、参数、版本的结果不留（同导入整合包）
-			for _, kind := range []string{"import-skipped", "import-case", "script-jvm", "mc-from-log"} {
-				t.RemoveWarning(kind)
-			}
+			removeWarnings(t, serverImportWarnings...)
+			removeWarnings(t, "mc-from-log")
 			// 先清后报失败：任务一显示失败，半成品就得已经删干净了（失败框上写着可以重试；交接包导入同样的顺序）
 			failCreate(t, err, m.discardFailed(err, req.Name, dir))
 			return
@@ -113,7 +126,9 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 
 	t.StartStep(2)
 	if major == 0 && kind == mcsrc.KindProxy {
-		major = mcsrc.FixedJavaOf(core)
+		if major, err = mcsrc.ProxyJava(ctx, core, mc, t.Logf); err != nil {
+			return err
+		}
 	}
 	if major == 0 {
 		major = javaFromCachedManifest(mc)
@@ -135,6 +150,7 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 	t.Logf("Java 就绪: %s", javaPath)
 
 	t.StartStep(3)
+	coreFromPack := true
 	inst := &Instance{
 		Settings: Settings{
 			Name: req.Name, Core: core, MC: mc, Build: build,
@@ -142,6 +158,8 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 			XmxMB: req.XmxMB, XmsMB: min(1024, req.XmxMB),
 			LaunchTarget: launch,
 			CreatedAt:    time.Now(),
+			LanBroadcast: cloneBoolPtr(req.LanBroadcast),
+			CoreForeign:  &coreFromPack, // 用的是包里的核心，不是 MineDeck 装的（重新安装核心时提醒，见 CoreForeignOf）
 		},
 		Dir: dir, Console: newConsole(),
 	}
@@ -160,8 +178,17 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 		}
 		applyImportLog4j(ctx, t, inst)
 	}
+	if err := writeCreateExtras(ctx, t, dir, req); err != nil {
+		return err
+	}
 	if err := m.completeCreate(ctx, t, inst, nil); err != nil {
 		return err
+	}
+	if req.Tunnel != nil {
+		steps := t.Snapshot().Steps
+		if len(steps) > 0 {
+			m.runCreateTunnelStep(ctx, t, len(steps)-1, inst, *req.Tunnel)
+		}
 	}
 
 	t.Logf("服务端导入完成 ✔ 世界、模组、插件和配置用的是压缩包里的那份，没有重新下载核心")
@@ -170,23 +197,36 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 
 // serverExtract 解压现成服务端的结果。名单只记前 maxWarnItems 个（告警最多列这么多），一共几个另外数。
 type serverExtract struct {
-	n        int            // 解出来的文件个数
+	n        int            // 解出来的文件个数（写法一样的出现几次都算一个；跳过的、没采用的不算）
 	skipped  []string       // 名字在 Windows 上不能用、没有解压的
 	nSkipped int            // 一共几个
 	dups     []caseConflict // 和前面的文件只差大小写、没有解压的
 	nDups    int            // 一共几组
+	taken    []string       // 文件夹里已经有、没有用包里那份的（只在往装好核心的文件夹里解时有，见 extractServerFilesOnto）
+	nTaken   int            // 一共几个
 }
+
+// whyCoreTaken 包里的文件和刚装好的服务端核心重名、没有采用时，写在结果里的原因。
+const whyCoreTaken = "和刚装好的服务端核心重名，用的是刚装的那份"
 
 // report 写进任务日志，跳过的和只差大小写的也写进任务结果（A46、A47）。
 func (res serverExtract) report(t *tasks.Task) {
 	t.Logf("解压了 %d 个文件", res.n)
 	if res.nSkipped > 0 {
 		t.Logf("这些文件的名字在 Windows 上不能用，没有解压：%s", shortNamesOf(res.skipped, res.nSkipped, 20))
-		files := make([]skippedFile, 0, len(res.skipped))
+	}
+	if res.nTaken > 0 {
+		t.Logf("压缩包里的这些文件和刚装好的服务端核心重名，没有采用（用的是刚装的那份）：%s", shortNamesOf(res.taken, res.nTaken, 20))
+	}
+	if res.nSkipped+res.nTaken > 0 {
+		files := make([]skippedFile, 0, len(res.skipped)+len(res.taken))
 		for _, p := range res.skipped {
 			files = append(files, skippedFile{p, "名字在 Windows 上写不出来"})
 		}
-		addSkippedWarning(t, files, res.nSkipped)
+		for _, p := range res.taken {
+			files = append(files, skippedFile{p, whyCoreTaken})
+		}
+		addSkippedWarning(t, files, res.nSkipped+res.nTaken)
 	}
 	if res.nDups > 0 {
 		names := make([]string, 0, len(res.dups))
@@ -200,6 +240,31 @@ func (res serverExtract) report(t *tasks.Task) {
 
 // extractServerFiles 把现成服务端压缩包解进 dir。整个解压拿着一份磁盘名额，开头按解开以后的总大小查余量（serverExtractLease）。
 func extractServerFiles(ctx context.Context, t *tasks.Task, pack *modpack.Pack, dir string) (serverExtract, error) {
+	return extractServerFilesOnto(ctx, t, pack, dir, nil)
+}
+
+// ontoAction 往已经有东西的文件夹里解时，一个文件怎么办（见 extractServerFilesOnto 的 decide）。
+type ontoAction int
+
+const (
+	ontoWrite ontoAction = iota // 照常写（已有的盖掉）
+	ontoQuiet                   // 不写，也不用告诉用户
+	ontoTaken                   // 不写，记进结果：文件夹里已有的那份说了算
+)
+
+// serverImportWarnings 导入服务端时关于包里文件、JVM 参数的几条结果（任务告警的种类）。导入失败就没有这台服务器，这几条不留。
+var serverImportWarnings = []string{"import-skipped", "import-case", "script-jvm"}
+
+// removeWarnings 去掉任务结果里这几种告警。
+func removeWarnings(t *tasks.Task, kinds ...string) {
+	for _, kind := range kinds {
+		t.RemoveWarning(kind)
+	}
+}
+
+// extractServerFilesOnto 同 extractServerFiles，dir 里已经有东西时用（先装好核心、再解包里的文件，见 applyServerPack）。
+// decide 不是 nil 时，每个要写的文件（控制文件、名字不能用的已经筛掉）先问它怎么办。
+func extractServerFilesOnto(ctx context.Context, t *tasks.Task, pack *modpack.Pack, dir string, decide func(rel string) ontoAction) (serverExtract, error) {
 	var res serverExtract
 	var lease *diskguard.Lease
 	defer func() {
@@ -208,13 +273,20 @@ func extractServerFiles(ctx context.Context, t *tasks.Task, pack *modpack.Pack, 
 		}
 	}()
 	cleanDest := filepath.Clean(dir)
-	seen := map[string]string{} // 已经解压的文件：不分大小写的路径 → 包里的写法
-	n, err := modpack.ExtractServer(pack, func(files []modpack.ServerFile) (err error) {
+	seen := map[string]string{}  // 本次解压已经遇到的文件：不分大小写的路径 → 包里的写法
+	keepOld := map[string]bool{} // 其中 decide 说不写的（不分大小写的路径）：同一个名字再出现也不写、不再记一次
+	_, err := modpack.ExtractServer(pack, func(files []modpack.ServerFile) (err error) {
 		lease, err = serverExtractLease(ctx, t, dir, files)
 		return err
 	}, func(rel string, r io.Reader) error {
 		if err := lease.Check(0); err != nil { // 也查取消
 			return err
+		}
+		// 落点必须在 dir 里面。ExtractServer 已经按 safeRelPath 整包拒了越界的路径，这里先查一遍，
+		// 后面的记账（seen、keepOld）和 decide 拿到的都是查过的路径
+		target := filepath.Join(cleanDest, filepath.FromSlash(rel))
+		if target == cleanDest || !strings.HasPrefix(target, cleanDest+string(os.PathSeparator)) {
+			return fmt.Errorf("整合包内含非法路径: %s", rel)
 		}
 		// 和交接包一样：别人给的 instance.json、run.bat 不能落下来，不然下次启动就按包里写的去跑。
 		// 名字在 Windows 上不能用的（CON、CON.txt、COM1.log 这类设备名，结尾是点或空格的）也和整合包覆盖目录一样跳过。
@@ -230,16 +302,34 @@ func extractServerFiles(ctx context.Context, t *tasks.Task, pack *modpack.Pack, 
 		// 和名字不能用的一样跳过、日志里列出来，留前一个。不整包拒绝：服务端包常在 Linux 上打，那边这是两个文件，
 		// 拒了整包就导不进来了。写法一模一样出现两次的照旧以后一个为准
 		k := winname.Fold(rel)
-		if first, ok := seen[k]; ok && first != rel {
+		first, again := seen[k]
+		// decide 头一次就说不写的（文件夹里原有的那份说了算），同一个名字再出现，不管大小写一不一样都不写
+		if again && keepOld[k] {
+			return nil
+		}
+		if again && first != rel {
 			if res.nDups++; len(res.dups) < maxWarnItems {
 				res.dups = append(res.dups, caseConflict{names: []string{first, rel}, kept: first, why: "压缩包里只差大小写的只解压前面那个"})
 			}
 			return nil
 		}
 		seen[k] = rel
-		target := filepath.Join(cleanDest, filepath.FromSlash(rel))
-		if target == cleanDest || !strings.HasPrefix(target, cleanDest+string(os.PathSeparator)) {
-			return fmt.Errorf("整合包内含非法路径: %s", rel)
+		// decide 只问每个名字头一次：再出现时文件夹里那份是本次刚解下的，不是原来就有的
+		if !again && decide != nil {
+			switch a := decide(rel); a {
+			case ontoWrite:
+			case ontoQuiet:
+				keepOld[k] = true
+				return nil
+			case ontoTaken:
+				keepOld[k] = true
+				if res.nTaken++; len(res.taken) < maxWarnItems {
+					res.taken = append(res.taken, rel)
+				}
+				return nil
+			default:
+				return fmt.Errorf("解压 %s 时不知道该怎么办（%d）", rel, a)
+			}
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
@@ -252,9 +342,11 @@ func extractServerFiles(ctx context.Context, t *tasks.Task, pack *modpack.Pack, 
 		if werr := w.Close(); cerr == nil {
 			cerr = werr
 		}
+		if cerr == nil && !again {
+			res.n++
+		}
 		return cerr
 	})
-	res.n = n
 	return res, err
 }
 
@@ -299,16 +391,22 @@ type importedServer struct {
 }
 
 // detectImportedServer 先用接管已有服务器的识别（看 jar、参数文件；日志不解压，那套看不到）。
-// 那套没认出来时，再用解析压缩包时看到的结果兜底。
+// 压缩包本身是 MCDR 根目录且游戏目录在子文件夹时直接拦下，不落回根上碰巧留下的 jar。
+// 其余未认出情况再用解析压缩包时看到的结果兜底。
 func detectImportedServer(dir string, pack *modpack.Pack) (importedServer, error) {
-	if sc, scanErr := scanServerDir(dir); scanErr == nil {
+	sc, scanErr := scanServerDir(dir)
+	if errors.Is(scanErr, mcdr.ErrAdoptBlock) {
+		return importedServer{}, scanErr
+	}
+	if scanErr == nil {
 		if s, ok := importedFromScan(sc, pack); ok {
 			return s, nil
 		}
 	}
 	if mcsrc.ValidCore(pack.Core) && pack.MC != "" && pack.Launch != "" {
-		if _, statErr := os.Stat(filepath.Join(dir, launchFile(pack.Launch))); statErr == nil {
-			return importedServer{core: pack.Core, mc: pack.MC, build: pack.Loader, launch: pack.Launch, mcFromLog: pack.MCFromLog}, nil
+		resolved := resolveLaunchTarget(dir, pack.Launch)
+		if _, statErr := os.Stat(filepath.Join(dir, launchFile(resolved))); statErr == nil {
+			return importedServer{core: pack.Core, mc: pack.MC, build: pack.Loader, launch: resolved, mcFromLog: pack.MCFromLog}, nil
 		}
 	}
 	return importedServer{}, modpack.ServerUnknownError()
@@ -321,7 +419,7 @@ func importedFromScan(sc *AdoptScan, pack *modpack.Pack) (importedServer, bool) 
 	if mcsrc.ValidCore(mcsrc.Core(sc.Core)) && sc.MC != "" && sc.LaunchTarget != "" {
 		return importedServer{core: mcsrc.Core(sc.Core), mc: sc.MC, build: sc.Build, launch: sc.LaunchTarget, javaMajor: sc.JavaMajor}, true
 	}
-	if sc.LaunchTarget == "" || sc.LaunchTarget != pack.Launch || !mcsrc.ValidCore(pack.Core) || pack.MC == "" {
+	if sc.LaunchTarget == "" || !sameLaunchTarget(sc.LaunchTarget, pack.Launch) || !mcsrc.ValidCore(pack.Core) || pack.MC == "" {
 		return importedServer{}, false
 	}
 	s := importedServer{core: pack.Core, mc: pack.MC, build: pack.Loader, launch: sc.LaunchTarget, javaMajor: sc.JavaMajor, mcFromLog: pack.MCFromLog}

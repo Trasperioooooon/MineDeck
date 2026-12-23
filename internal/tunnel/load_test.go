@@ -1,7 +1,6 @@
 package tunnel
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,7 +11,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
-	"minedeck/internal/secret"
+	"minedeck/internal/secret" // 隧道凭据加密存盘用的钥匙
 )
 
 // 这一组测的是 tunnels.json 没读成的时候。以前读不出来、解析不了都当成空列表，之后任何一次保存都把原文件整份盖掉，
@@ -32,8 +31,8 @@ func tunnelsPath() string { return filepath.Join(app.Base, "tunnels.json") }
 // seedTunnels 先用正常的 Manager 存一条带凭据的隧道，返回磁盘上的原文。
 func seedTunnels(t *testing.T) string {
 	t.Helper()
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	if _, err := NewManager().Add(openfrpTunnel("一号")); err != nil {
 		t.Fatal(err)
@@ -99,8 +98,8 @@ func assertRecovered(t *testing.T, m *Manager) {
 
 // 文件不在：新装，空列表是对的，照常能加、能存。
 func TestLoadMissingFileStartsEmpty(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	m := NewManager()
@@ -143,8 +142,8 @@ func TestLoadCorruptFileBlocksSavesUntilFixed(t *testing.T) {
 
 // 坏文件被用户改名挪走：下一次读就是「文件不在」，从空列表开始；挪走的那份原样留着。
 func TestLoadCorruptFileMovedAwayStartsEmpty(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	if err := os.WriteFile(tunnelsPath(), []byte(`{"seq":1,"tunnels":[{"id":"tun1",`), 0o600); err != nil {
@@ -261,8 +260,8 @@ func TestLoadMissingTunnelsKey(t *testing.T) {
 
 // 修好以后，修改、删除、启动各自就会再读一次、照常做，不用先有人看列表（Codex 复审建议补的）。
 func TestEachOperationRecoversOnItsOwn(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	good := `{"seq":1,"tunnels":[{"id":"tun1","provider":"natfrp","name":"游戏","credential":"k","proxyId":"10"}]}`
 	setup := func(t *testing.T) *Manager {
@@ -297,8 +296,8 @@ func TestEachOperationRecoversOnItsOwn(t *testing.T) {
 	})
 	t.Run("启动", func(t *testing.T) {
 		m := setup(t)
-		err := m.Start("tun1") // 这里没有樱花的 frpc：走到「首次使用需手动放置」说明已经读回来、找到了这条隧道
-		if err == nil || errors.As(err, new(*LoadError)) || !strings.Contains(err.Error(), "首次使用需手动放置樱花 frpc") {
+		err := m.Start("tun1") // 这里没有樱花的 frpc、也连不了外网：走到「没能向樱花穿透查到」说明已经读回来、找到了这条隧道
+		if err == nil || errors.As(err, new(*LoadError)) || !strings.Contains(err.Error(), "没能向樱花穿透查到 frpc 的版本和下载地址") {
 			t.Fatalf("启动应先读回来再去找 frpc：%v", err)
 		}
 	})
@@ -306,8 +305,8 @@ func TestEachOperationRecoversOnItsOwn(t *testing.T) {
 
 // 只有空白的文件（老版本覆盖写时断电留下的）：里面没有能丢的东西，按空列表算，不挡保存。
 func TestLoadBlankFileIsEmpty(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	if err := os.WriteFile(tunnelsPath(), []byte(" \r\n"), 0o600); err != nil {
@@ -340,8 +339,8 @@ func TestLoadSkipsNullEntries(t *testing.T) {
 
 // 开机时没读成、之后读成了的那一次，也照常把老版本的明文凭据加密写回（迁移不能因为晚读而漏掉）。
 func TestRecoveredLoadStillMigratesPlaintext(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	if err := os.WriteFile(tunnelsPath(), []byte(`{"seq":1,"tunnels":[{"id":"tun1",`), 0o600); err != nil {
@@ -356,36 +355,18 @@ func TestRecoveredLoadStillMigratesPlaintext(t *testing.T) {
 	if err := m.LoadErr(); err != nil {
 		t.Fatal(err)
 	}
-	if disk := readFile(t, tunnelsPath()); strings.Contains(disk, "sakura-access-key") || !strings.Contains(disk, `"dpapi:`) {
+	if disk := readFile(t, tunnelsPath()); strings.Contains(disk, "sakura-access-key") || !strings.Contains(disk, wantSecretPrefix()) {
 		t.Fatalf("读成以后应把明文凭据加密写回：%s", disk)
 	}
 }
 
-// 平台账户的创建、导入：没读成时在找平台之前就拦下（不然平台上建好一条、本机存不进去），报的是 LoadError 本身，
-// 不是「平台上的隧道已经建好」。
-func TestAccountsRefuseWhileTunnelsUnread(t *testing.T) {
-	tempBase(t)
-	if err := os.WriteFile(tunnelsPath(), []byte(`{"tunnels":[`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	m := NewManager()
-	a := NewAccounts(m, secret.NewStore(filepath.Join(app.Base, "secrets.json")))
-	_, err := a.CreateTunnel(context.Background(), AccountTunnelOptions{Provider: "openfrp", Name: "mc", NodeID: 1, LocalPort: 25565, Type: "tcp", RemotePort: 30000})
-	wantLoadError(t, err, true)
-	if platformCreated(err) {
-		t.Fatalf("还没去平台上建，不该说已经建好：%v", err)
-	}
-	_, err = a.ImportTunnel(context.Background(), AccountTunnelImport{Provider: "openfrp", ProxyID: "1001"})
-	wantLoadError(t, err, true)
-}
-
 // 跟随实例启动：开机时没读成、之后又没人打开隧道页，服务器启动时 StartBound 自己再读一次；
-// 还是没读成就什么都不拉，读成了照常去拉跟着这台服务器的隧道（这里没有樱花的 frpc，拉的结果是「首次使用需手动放置」，
+// 还是没读成就什么都不拉，读成了照常去拉跟着这台服务器的隧道（这里没有樱花的 frpc、也连不了外网，拉的结果是「没能向樱花穿透查到」，
 // 说明确实去拉了）。
 // 没读成的那次不能悄无声息（A59）：操作记录里记一条拉不起来的（不知道是哪几条隧道，只带实例名），服务器控制台里说一句。
 func TestStartBoundRetriesLoad(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
 	old := startDelay
@@ -429,7 +410,7 @@ func TestStartBoundRetriesLoad(t *testing.T) {
 	m.StartBound("S1")
 	select {
 	case a := <-notes:
-		if a.Op != "tunnel.start" || a.Args["id"] != "tun1" || a.Err == nil || !strings.Contains(a.Err.Error(), "首次使用需手动放置樱花 frpc") {
+		if a.Op != "tunnel.start" || a.Args["id"] != "tun1" || a.Err == nil || !strings.Contains(a.Err.Error(), "没能向樱花穿透查到 frpc 的版本和下载地址") {
 			t.Fatalf("读成以后应去拉跟随的隧道：%+v", a)
 		}
 	case <-time.After(3 * time.Second):

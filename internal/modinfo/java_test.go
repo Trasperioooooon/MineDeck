@@ -52,7 +52,8 @@ func TestJavaMajorOfHugeInput(t *testing.T) {
 			t.Errorf("超长的数字不该当成 Java 版本，实际 %d", got)
 		}
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	// 上限放宽到 10 秒：原来的写法要几分钟，照样抓得住；机器很忙时 2 秒不够（12-06 本机压着 CPU 跑时用了 2.3 秒）
+	if d := time.Since(start); d > 10*time.Second {
 		t.Errorf("解析 4 MB 的版本号用了 %v，应该立刻返回", d)
 	}
 }

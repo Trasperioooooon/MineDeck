@@ -9,6 +9,7 @@
 /update.bat
 # 配置和密钥，连同保存时的临时文件和手工备份（secrets.json.tmp、config.json.bak 之类）
 /config.json*
+/secret.key*
 /secrets.json*
 /tunnels.json*
 
@@ -34,6 +35,9 @@ __pycache__/
 .codex-review/
 .mimocode/
 .mimocode-project-id
+
+# 大陆下载测试收回来的结果（tools/cn-net-test 的脚本跑出来的，里面有测试的人的网络情况，不进仓库）
+/tools/cn-net-test/*结果*.txt
 
 # 宣传图的输出（tools/promo/shoot.js）
 /tools/promo/out/

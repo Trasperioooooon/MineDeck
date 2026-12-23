@@ -35,7 +35,7 @@ The wizard organizes 12 cores into five groups covering Minecraft `1.12.2` up to
 - **Plugin servers**: `Paper`, `Purpur`, `Leaves`, `Folia` — Bukkit / Spigot / Paper plugin ecosystems (`Folia` uses regionized multithreading and requires Folia-compatible plugins).
 - **Modded servers**: `Fabric`, `NeoForge` (`1.20.2+`), `Forge` (including `1.20.1` and `1.12.2`).
 - **Hybrid servers**: `Mohist` (Forge + Plugins), `Taiyitist` (formerly Banner, Fabric + Plugins) — both require **ASCII-only server folder paths with no Chinese or non-English characters**.
-- **Proxies**: `Velocity` (fixed Java 21), `Waterfall` (fixed Java 17) — link backend servers without holding a world save of their own.
+- **Proxies**: `Velocity` (Java 21 or later; Java 25 from version 4.0), `Waterfall` (fixed Java 17) — link backend servers without holding a world save of their own.
 
 ## Step 2: Pick Minecraft Version and Build {#version}
 
@@ -80,7 +80,7 @@ Done (2.418s)! For help, type "help"
 
 4. Friends on the same LAN join using the copyable **「连接地址」** (Connect Address, `LAN_IP:Port`) in the header; for Internet play, configure [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md).
 
-![MineDeck servers list overview (captured in v2.9.0-beta.1; v3.2.9 adds Toolbox in the sidebar and card-level LAN address copy)](../../../../docs/images/01-servers.png)
+![MineDeck servers list overview](../../../../docs/images/01-servers.png)
 
 > [!SHOT]
 > Capture: Server detail view showing `Done (...)!` in Console, green Running badge in the header, and copyable LAN Connect Address

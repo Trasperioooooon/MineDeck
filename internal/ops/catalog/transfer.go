@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/ops"
+	"minedeck/internal/tasks"
 	"minedeck/internal/transfer"
 )
 
@@ -84,13 +86,24 @@ func (c *cat) transferOps() {
 				return nil, err
 			}
 			dest := p.Dest
+			retryArgs := json.RawMessage(a)
+			remoteDownload := false
 			if !caller.Local || caller.Source.AI() {
 				dest = "" // 远程 / 局域网请求和 AI 不能决定写主机哪个目录，落缓存目录
+				retryArgs = stripJSONFields(retryArgs, "dest")
+				if !caller.Local && caller.RemoteAdmin && !caller.Source.AI() {
+					remoteDownload = true
+				}
 			}
-			id, err := transfer.ExportAsync(c.Mgr, transfer.ExportReq{Inst: p.Inst, Full: p.Full, Mode: p.Mode, Dest: dest})
+			id, err := transfer.ExportAsync(c.Mgr, transfer.ExportReq{Inst: p.Inst, Full: p.Full, Mode: p.Mode, Dest: dest, RemoteDownload: remoteDownload})
 			if err != nil {
 				return nil, err
 			}
+			c.Mgr.Tasks.SetRetry(id, tasks.RetrySpec{
+				Op:      "instance.transfer.export",
+				Args:    retryArgs,
+				Persist: true,
+			})
 			return map[string]string{"taskId": id}, nil
 		},
 	})
@@ -100,13 +113,14 @@ func (c *cat) transferOps() {
 		Desc: "从已上传的 .mdpack 交接包创建实例：存档、配置、模组全保留。瘦身的包按清单重新下载核心，" +
 			"完整模式（包里带核心）不再联网下载。返回任务编号（进度见 task.get）。",
 		Params: ops.Object(map[string]*ops.Schema{
-			"file":      ops.String("已上传到缓存目录的交接包文件"),
-			"name":      createParams["name"],
-			"xmxMb":     ops.Integer("最大内存 MB；0 = 沿用包里原来分配的"),
-			"port":      ops.Integer("端口；0 = 沿用包内 server.properties 的端口；给了且与包内不同则改写"),
-			"eula":      ops.Boolean("Minecraft EULA（包里已同意过时不用再勾）"),
-			"javaMajor": ops.Integer("Java 大版本；0 = 包里原来用的那个，包里没写就按 Minecraft 版本选"),
-			"root":      ops.String("自定义存放根目录（仅本机生效）"),
+			"file":         ops.String("已上传到缓存目录的交接包文件"),
+			"name":         createParams["name"],
+			"xmxMb":        ops.Integer("最大内存 MB；0 = 沿用包里原来分配的"),
+			"port":         ops.Integer("端口；0 = 沿用包内 server.properties 的端口；给了且与包内不同则改写"),
+			"eula":         ops.Boolean("Minecraft EULA（包里已同意过时不用再勾）"),
+			"javaMajor":    ops.Integer("Java 大版本；0 = 包里原来用的那个，包里没写就按 Minecraft 版本选"),
+			"root":         ops.String("自定义存放根目录（仅本机生效）"),
+			"lanBroadcast": createParams["lanBroadcast"],
 		}, "file", "name"),
 		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[transferArgs](a)
@@ -116,20 +130,52 @@ func (c *cat) transferOps() {
 			if err := inUploadDir(p.File); err != nil {
 				return nil, err
 			}
+			if err := checkInstancePortNonLocal(c, caller, p.Port); err != nil {
+				return nil, err
+			}
 			root := p.Root
+			retryArgs := json.RawMessage(a)
 			if !caller.Local {
 				root = "" // 同 instance.import：远程 / 局域网请求不得指定主机任意路径
+				retryArgs = stripJSONFields(retryArgs, "root")
 			}
 			sum, err := transfer.Summarize(p.File)
 			if err != nil {
 				return nil, err
 			}
-			id, err := transfer.ImportAsync(c.Mgr, p.File, transfer.ImportReq{
-				Name: p.Name, XmxMB: p.XmxMB, Port: p.Port, EULA: p.EULA, Root: root, JavaMajor: p.JavaMajor,
-			})
-			if err != nil {
+			if err := checkTransferPackPortsNonLocal(c, caller, p.File, sum, p.Port); err != nil {
 				return nil, err
 			}
+			xmx := p.XmxMB
+			if xmx > 0 {
+				if err := c.checkMemCap("", xmx); err != nil {
+					return nil, err
+				}
+			} else {
+				capMb := c.memCapFor("").CapMB
+				want := sum.XmxMB
+				if want < 512 {
+					want = 2048
+				}
+				if want > capMb {
+					xmx = capMb
+				}
+			}
+			stash, _ := c.Mgr.Tasks.StashUpload(p.File)
+			id, err := transfer.ImportAsync(c.Mgr, p.File, transfer.ImportReq{
+				Name: p.Name, XmxMB: xmx, Port: p.Port, EULA: p.EULA, Root: root, JavaMajor: p.JavaMajor, LanBroadcast: p.LanBroadcast,
+			})
+			if err != nil {
+				c.Mgr.Tasks.RemoveStash(stash)
+				return nil, err
+			}
+			c.Mgr.Tasks.SetRetry(id, tasks.RetrySpec{
+				Op:         "instance.transfer.import",
+				Args:       retryArgs,
+				StashFile:  stash,
+				RestoreRel: filepath.ToSlash(filepath.Join("transfer", "import", filepath.Base(p.File))),
+				Persist:    true,
+			})
 			return map[string]any{
 				"taskId": id,
 				"pack": map[string]any{
@@ -142,17 +188,18 @@ func (c *cat) transferOps() {
 }
 
 type transferArgs struct {
-	Inst      string `json:"inst"`
-	File      string `json:"file"`
-	Name      string `json:"name"`
-	Full      bool   `json:"full"`
-	Mode      string `json:"mode"`
-	Dest      string `json:"dest"`
-	XmxMB     int    `json:"xmxMb"`
-	Port      int    `json:"port"`
-	EULA      bool   `json:"eula"`
-	JavaMajor int    `json:"javaMajor"`
-	Root      string `json:"root"`
+	Inst         string `json:"inst"`
+	File         string `json:"file"`
+	Name         string `json:"name"`
+	Full         bool   `json:"full"`
+	Mode         string `json:"mode"`
+	Dest         string `json:"dest"`
+	XmxMB        int    `json:"xmxMb"`
+	Port         int    `json:"port"`
+	EULA         bool   `json:"eula"`
+	JavaMajor    int    `json:"javaMajor"`
+	Root         string `json:"root"`
+	LanBroadcast *bool  `json:"lanBroadcast"`
 }
 
 // inUploadDir 校验交接包文件在网页接口的上传目录里（否则拒绝读它——参数里的路径不可信）。

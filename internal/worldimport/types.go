@@ -58,15 +58,17 @@ type Issue struct {
 
 // LevelMeta 从 level.dat 读到的东西。只读，缺的字段保持零值并由 Has* 标出，不补值。
 type LevelMeta struct {
-	HasVersion  bool   `json:"hasVersion"`            // 有 Data.Version（15w32a 起才有）
-	VersionName string `json:"versionName,omitempty"` // Data.Version.Name，如 1.20.4、26.1
-	VersionID   int32  `json:"versionId,omitempty"`   // Data.Version.Id
-	DataVersion int32  `json:"dataVersion,omitempty"` // Data.DataVersion
-	Snapshot    bool   `json:"snapshot,omitempty"`    // Data.Version.Snapshot
-	Series      string `json:"series,omitempty"`      // Data.Version.Series（main 以外的是特殊分支）
-	LegacyNBT   int32  `json:"legacyNbt,omitempty"`   // Data.version（19133 = Anvil），很老的存档只有这个
+	HasVersion   bool   `json:"hasVersion"`             // 有 Data.Version（15w32a 起才有）
+	VersionName  string `json:"versionName,omitempty"`  // Data.Version.Name，如 1.20.4、26.1
+	VersionOrder int    `json:"versionOrder,omitempty"` // Mojang 官方版本清单中的顺序（从 1 起，数字越小越新；未知为 0 省略）
+	VersionID    int32  `json:"versionId,omitempty"`    // Data.Version.Id
+	DataVersion  int32  `json:"dataVersion,omitempty"`  // Data.DataVersion
+	Snapshot     bool   `json:"snapshot,omitempty"`     // Data.Version.Snapshot
+	Series       string `json:"series,omitempty"`       // Data.Version.Series（main 以外的是特殊分支）
+	LegacyNBT    int32  `json:"legacyNbt,omitempty"`    // Data.version（19133 = Anvil），很老的存档只有这个
 
-	LevelName    string   `json:"levelName,omitempty"` // Data.LevelName：地图作者起的名字（不可信文本）
+	LevelName    string   `json:"levelName,omitempty"`  // Data.LevelName：地图作者起的名字（不可信文本）
+	LastPlayed   int64    `json:"lastPlayed,omitempty"` // Data.LastPlayed：最后游玩的毫秒时间戳（B3-11）
 	ServerBrands []string `json:"serverBrands,omitempty"`
 	WasModded    bool     `json:"wasModded,omitempty"`
 
@@ -111,6 +113,7 @@ type Candidate struct {
 	Datapacks   []string `json:"datapacks,omitempty"`   // 世界里 datapacks/ 下的名字
 	ResourcePak bool     `json:"resourcePack"`          // 世界根有 resources.zip
 	HasIcon     bool     `json:"hasIcon"`               // icon.png
+	Icon        string   `json:"icon,omitempty"`        // icon.png 的 data URL 预览（B3-02 / B3-11）
 	Readme      []string `json:"readme,omitempty"`      // 来源里和世界放在一起的说明文件（相对来源根）
 	Files       int      `json:"files"`                 // 这张地图的文件数
 	Bytes       int64    `json:"bytes"`                 // 这张地图的总大小

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -162,7 +163,7 @@ func TestMigrateLog4j(t *testing.T) {
 	i := &Instance{Settings: Settings{Name: "老服", Core: mcsrc.CoreVanilla, MC: "1.8.9", JavaPath: `C:\java\bin\java.exe`, XmxMB: 1024, XmsMB: 512,
 		LaunchTarget: "jar:server.jar", ExtraJVM: []string{"-Xss1M", log4jNoLookups, log4jConfig, "-XX:+UseG1GC"}}, Dir: dir, Console: newConsole()}
 	m := &Manager{insts: map[string]*Instance{i.Name: i}, creating: map[string]bool{}}
-	if err := writeRunBat(i); err != nil {
+	if err := writeRunScript(i); err != nil {
 		t.Fatal(err)
 	}
 	if note := log4jStartNote(i); !strings.Contains(note, log4jXML17) {
@@ -178,9 +179,9 @@ func TestMigrateLog4j(t *testing.T) {
 	if err != nil || !slices.Equal(saved.ExtraJVM, want) {
 		t.Fatalf("instance.json：%v %q", err, saved.ExtraJVM)
 	}
-	bat := mustRead(t, filepath.Join(dir, "run.bat"))
-	if !strings.Contains(bat, log4jXML17) || strings.Contains(bat, log4jXML) {
-		t.Fatalf("run.bat 要跟着换：\n%s", bat)
+	script := mustRead(t, filepath.Join(dir, runScriptName()))
+	if !strings.Contains(script, log4jXML17) || strings.Contains(script, log4jXML) {
+		t.Fatalf("%s 要跟着换：\n%s", runScriptName(), script)
 	}
 	if _, err := os.Stat(filepath.Join(dir, log4jXML)); err != nil {
 		t.Fatalf("换下来的旧文件应留着：%v", err)
@@ -218,14 +219,14 @@ func TestMigrateLog4jOffline(t *testing.T) {
 	if err := m.saveInstance(i); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeRunBat(i); err != nil {
+	if err := writeRunScript(i); err != nil {
 		t.Fatal(err)
 	}
 	beforeJSON := mustRead(t, filepath.Join(dir, "instance.json"))
-	beforeBat := mustRead(t, filepath.Join(dir, "run.bat"))
+	beforeScript := mustRead(t, filepath.Join(dir, runScriptName()))
 
 	m.MigrateLog4j(context.Background())
-	if !slices.Equal(i.ExtraJVM, args) || mustRead(t, filepath.Join(dir, "instance.json")) != beforeJSON || mustRead(t, filepath.Join(dir, "run.bat")) != beforeBat {
+	if !slices.Equal(i.ExtraJVM, args) || mustRead(t, filepath.Join(dir, "instance.json")) != beforeJSON || mustRead(t, filepath.Join(dir, runScriptName())) != beforeScript {
 		t.Fatalf("没下载成不该动参数和文件：%q", i.ExtraJVM)
 	}
 	for _, f := range []string{log4jXML} {
@@ -386,6 +387,7 @@ func TestRestoreLog4jXML17(t *testing.T) {
 // 真的下载那一段（本机假服务器）：按地址里的 SHA-1 校验；文件对得上不重新下载，被换掉了重新下载；
 // 服务器给的内容对不上时报错，原来的文件不动。
 func TestFetchLog4jXMLVerifies(t *testing.T) {
+	dltest.FastRetry(t) // 下载失败以后三轮照走，轮与轮之间不等
 	body := []byte("<Configuration>17-111</Configuration>" + strings.Repeat(" ", 100))
 	sum := sha1.Sum(body)
 	hexSum := hex.EncodeToString(sum[:])
@@ -478,7 +480,7 @@ func TestMigrateLog4jSkipsDownloadWhenOfficialOnDisk(t *testing.T) {
 		if err := m.saveInstance(i); err != nil {
 			t.Fatal(err)
 		}
-		if err := writeRunBat(i); err != nil {
+		if err := writeRunScript(i); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -505,8 +507,8 @@ func TestMigrateLog4jSkipsDownloadWhenOfficialOnDisk(t *testing.T) {
 		if err != nil || !slices.Contains(saved.ExtraJVM, tc.want) {
 			t.Fatalf("%s 的 instance.json 未写入 %s：%v %q", tc.inst.Name, tc.want, err, saved.ExtraJVM)
 		}
-		if bat := mustRead(t, filepath.Join(tc.inst.Dir, "run.bat")); !strings.Contains(bat, tc.want) {
-			t.Fatalf("%s 的 run.bat 未写入 %s：\n%s", tc.inst.Name, tc.want, bat)
+		if script := mustRead(t, filepath.Join(tc.inst.Dir, runScriptName())); !strings.Contains(script, tc.want) {
+			t.Fatalf("%s 的 %s 未写入 %s：\n%s", tc.inst.Name, runScriptName(), tc.want, script)
 		}
 		if con := strings.Join(tc.inst.Console.Lines(), "\n"); strings.Contains(con, "⚠") {
 			t.Fatalf("%s 控制台不应报迁移告警：\n%s", tc.inst.Name, con)

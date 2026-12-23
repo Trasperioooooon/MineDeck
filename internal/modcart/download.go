@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/dl"
 	"minedeck/internal/modinfo"
@@ -22,8 +23,8 @@ var badName = regexp.MustCompile(`[\\/:*?"<>|\x00-\x1f]`)
 
 // Download 把文件装进 destDir（mods 或 plugins）：同名文件已经在了就跳过（skipped）；
 // 否则先下载到一个不以 .jar 结尾的临时文件（下载途中服务器重启也不会加载它），核对 SHA-1，再改成正式文件名。
-// 用真的 Modrinth 时下载地址只认它的 CDN。
-func (s *Service) Download(ctx context.Context, f File, destDir string, prog func(done, total int64)) (path string, skipped bool, err error) {
+// 用真的 Modrinth 时下载地址只认它的 CDN。onSwitch 是下载中换了线路时的回调（dl.Request.OnSwitch，任务里用 inst.SwitchLogger），可以为 nil。
+func (s *Service) Download(ctx context.Context, f File, destDir string, prog func(done, total int64), onSwitch func(from, to string, bytesPerSec int64)) (path string, skipped bool, err error) {
 	fn := f.FileName
 	if fn == "" || fn != filepath.Base(fn) || badName.MatchString(fn) || strings.HasPrefix(fn, ".") ||
 		!strings.HasSuffix(strings.ToLower(fn), ".jar") || !filepath.IsLocal(fn) || !winname.OK(fn) { // winname.OK 还挡住 nul.jar、COM1.jar 这类保留名（带扩展名的也算）
@@ -33,7 +34,7 @@ func (s *Service) Download(ctx context.Context, f File, destDir string, prog fun
 		return "", false, errorf(502, "Modrinth 没给 %s 的 SHA-1，不下载", fn)
 	}
 	u, perr := url.Parse(f.URL)
-	if perr != nil || (s.official && (u.Scheme != "https" || u.Hostname() != "cdn.modrinth.com")) {
+	if perr != nil || (s.official && (u.Scheme != "https" || !app.IsModrinthCDNHost(u.Hostname()))) {
 		return "", false, errorf(502, "Modrinth 给的 %s 的下载地址不对", fn)
 	}
 	dest := filepath.Join(destDir, fn)
@@ -60,13 +61,44 @@ func (s *Service) Download(ctx context.Context, f File, destDir string, prog fun
 	defer os.Remove(tmp)
 	// MinSize 防的是代理塞回来的错误页；有的小库 jar 不到 1KB，所以不超过 Modrinth 报的大小（反正还要核对 SHA-1）
 	minSize := min(int64(1024), max(f.Size, 1))
-	if err := dl.Fetch(ctx, dl.Request{URLs: []string{f.URL}, Dest: tmp, SHA1: f.SHA1, MinSize: minSize}, prog); err != nil {
-		return "", false, errorf(502, "下载 %s 失败：%v", fn, err)
+	urls := []string{f.URL}
+	if s.official {
+		urls = app.ModrinthCDNURLs(f.URL)
+	}
+	if s.official && app.CacheDir != "" {
+		cachePath := filepath.Join(app.CacheDir, "mods", strings.ToLower(f.SHA1)+".jar")
+		if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: cachePath, SHA1: f.SHA1, MinSize: minSize, Probe: app.ProbeMods(), OnSwitch: onSwitch}, prog); err != nil {
+			return "", false, errorf(502, "下载 %s 失败：%v", fn, err)
+		}
+		if err := copyFileToTemp(cachePath, tmp); err != nil {
+			return "", false, errorf(500, "复制 %s 失败：%v", fn, err)
+		}
+	} else {
+		if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: tmp, SHA1: f.SHA1, MinSize: minSize, Probe: app.ProbeMods(), OnSwitch: onSwitch}, prog); err != nil {
+			return "", false, errorf(502, "下载 %s 失败：%v", fn, err)
+		}
 	}
 	if err := atomicfile.Replace(tmp, dest); err != nil {
 		return "", false, errorf(500, "放进 %s 失败（可能正被占用，停服后再试）：%v", filepath.Base(destDir), err)
 	}
 	return dest, false, nil
+}
+
+func copyFileToTemp(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // ScanLocal 看服务器目录里已经有什么：jar 文件名和内容的 SHA-1、modinfo 读出来的模组 ID、按 SHA-1 在 Modrinth 认出来的项目。

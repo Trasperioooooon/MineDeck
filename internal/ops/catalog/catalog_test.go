@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/ops"
+	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
 
@@ -21,10 +23,13 @@ import (
 func newCatalog(t *testing.T) (*ops.Registry, string) {
 	t.Helper()
 	old := []string{app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir}
+	oldKeyDir := secret.KeyDir()
 	t.Cleanup(func() {
 		app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir = old[0], old[1], old[2], old[3], old[4]
+		secret.SetKeyDir(oldKeyDir)
 	})
 	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
 	app.ServersDir = filepath.Join(app.Base, "servers")
 	app.BackupsDir = filepath.Join(app.Base, "backups")
 	app.CacheDir = filepath.Join(app.Base, "cache")
@@ -50,15 +55,22 @@ func newCatalog(t *testing.T) (*ops.Registry, string) {
 	return New(Env{Mgr: mgr, Tun: tunnel.NewManager(), Port: 27333}), props
 }
 
+// stageLevels v3.3.0 阶段 3 到 6 并行开发时各阶段新操作的风险等级，由 stageN_levels_test.go 的 init 加进来，
+// 省得几个阶段同时改下面这张大表（并行约定第四节）。
+var stageLevels []map[ops.Level][]string
+
+// stageLocalOnly 同上，各阶段新加的「仅本机」操作名，由 stageN_levels_test.go 的 init 加进来。
+var stageLocalOnly []string
+
 // 风险等级和「仅本机」按设计文档 §3.3、§5.2 定。
 func TestLevelsFollowDesign(t *testing.T) {
 	reg, _ := newCatalog(t)
 	want := map[ops.Level][]string{
-		ops.Read: {"app.info", "app.update.check", "instance.list", "task.list", "task.get", "instance.props.get", "instance.policies.get",
+		ops.Read: {"app.info", "app.update.check", "instance.list", "task.get", "task.list", "task.wait", "instance.verify", "instance.props.get", "instance.policies.get",
 			"instance.backups.list", "instance.players.get", "instance.resources.search", "mc.cores", "mc.versions", "mc.builds",
 			"java.list", "java.scan", "tunnel.list", "ops.log",
 			// 第三阶段：排错用的读能力
-			"instance.console.tail", "instance.logs.read", "instance.crashes", "instance.diag", "instance.mods.list", "instance.config.read", "port.check"},
+			"instance.console.tail", "instance.logs.read", "instance.crashes", "instance.diag", "instance.diag.pack", "ui.guide", "instance.mods.list", "instance.config.read", "port.check"},
 		ops.Write: {"instance.create", "instance.start", "instance.settings.set", "instance.props.set", "instance.policies.set",
 			"instance.backup.create", "instance.whitelist.add", "instance.whitelist.remove", "instance.resources.install", "tunnel.start",
 			"instance.java.set", "instance.config.write", "instance.mods.toggle"},
@@ -70,7 +82,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 			// beta.3 R10：插件 / 模组页「已安装」里的删除，同删除备份、删除服务器，只许人点
 			"instance.mods.delete",
 			// AI 设置（第二阶段）：AI 永远看不到、也改不了自己的设置和 Key（§3.3）
-			"ai.settings.get", "ai.provider.set", "ai.models.list", "ai.test", "ai.quota.set", "ai.prices.set", "ai.prices.refresh",
+			"ai.settings.get", "ai.profile.save", "ai.profile.use", "ai.profile.remove", "ai.models.list", "ai.test", "ai.quota.set", "ai.prices.set", "ai.prices.refresh",
 			"ai.assistant.set",
 			// 接管已有服务器：要读主机上任意一个文件夹，只许人在本机操作
 			"instance.adopt.scan", "instance.adopt",
@@ -82,9 +94,14 @@ func TestLevelsFollowDesign(t *testing.T) {
 			// beta.3 R08：新建、导入、接管的表单拿默认端口（MineDeck 里别的服务器都没用的最小端口）。只读，但只给界面用，不进 AI 的工具清单
 			"port.suggest",
 			// A28：界面「启动与内存」页实时试算保存参数结果。只读且不记操作记录，不进 AI 工具清单
-			"instance.settings.preview"},
+			"instance.settings.preview",
+			// 关掉详情页头的 MCDR 提示：只给界面用，进操作记录
+			"instance.mcdrnotice.dismiss"},
 	}
-	// 穿透平台账户操作由 Accounts 注入后才登记；本测试 Env 不传 Accounts，故不列入 want。
+	// 穿透平台账户：一律只许人操作；除了看连接状态，都只许在本机（要用到或改动平台凭据）
+	want[ops.HumanOnly] = append(want[ops.HumanOnly], "account.status", "account.overview", "account.nodes", "account.tunnels",
+		"account.openfrp.authorize", "account.openfrp.cancel", "account.natfrp.connect", "account.disconnect",
+		"account.tunnel.create", "account.tunnel.import", "account.tunnel.delete")
 
 	// 音乐共享（第五阶段）：开始、停止广播这类操作只能由人来（§8.6）
 	for level, names := range map[ops.Level][]string{
@@ -104,21 +121,32 @@ func TestLevelsFollowDesign(t *testing.T) {
 	want[ops.Write] = append(want[ops.Write], "instance.transfer.export")
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "instance.transfer.import")
 	want[ops.Write] = append(want[ops.Write], "companion.install", "companion.settings.set", "companion.spawn", "companion.despawn", "companion.stop")
-	// 自选模组 + 购物车：搜索、看车、加进车、拿出来、清空、查前置都只动暂存的清单，是读；往服务器里放文件的安装是写（AI 只能提出）
-	want[ops.Read] = append(want[ops.Read], "modcart.search", "modcart.list", "modcart.add", "modcart.remove", "modcart.clear", "modcart.deps", "instance.mods.deps")
-	want[ops.Write] = append(want[ops.Write], "modcart.install")
+	// 增减项目直接暂存并记入操作记录，清空和安装都需要提案。
+	want[ops.Read] = append(want[ops.Read], "modcart.search", "modcart.list", "modcart.deps", "instance.mods.deps")
+	want[ops.Stage] = append(want[ops.Stage], "modcart.add", "modcart.remove", "case.note", "feedback.draft")
+	// 故障案例：AI 只能写原因和解决办法；看报告、确认修好、提交、撤回、删除只许人来
+	want[ops.HumanOnly] = append(want[ops.HumanOnly], "case.list", "case.report", "case.resolve", "case.hide", "case.submit", "case.withdraw", "case.delete", "feedback.list", "feedback.save")
+	want[ops.Write] = append(want[ops.Write], "modcart.clear", "modcart.install")
 	// 人从自己电脑上添加、移除 jar：文件是人给的，仅人工（不限本机，同整合包上传 instance.import）
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "modcart.local.add", "modcart.local.remove")
 	// 草稿清单记下是给哪台新服务器挑的：只有向导在人点了「创建」以后记，AI 记了能把详情页的提示挂到任意服务器上（A31）
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "modcart.draft.target")
-	// 穿透平台账户：Env.Accounts 非空时才登记；本测试不传，故不列入 want（见 accounts.go）。
 	// 地图导入：世界状态（恢复点列表）是读；读本机文件夹的检测只许人在本机；检测上传、预览、导入、换回、删恢复点都仅人工
 	want[ops.Read] = append(want[ops.Read], "world.status")
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "world.import.scanpath", "world.import.scan", "world.import.readme", "world.import.plan",
 		"world.import.run", "world.import.cancel", "world.import.discard", "world.restore", "world.point.delete", "world.recover.retry")
 	// 工具箱：皮肤包与整合包导出只通过界面使用，仅人工
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "toolbox.skinpack.preview", "toolbox.skinpack.build",
-		"toolbox.mrpack.draft.get", "toolbox.mrpack.draft.save", "toolbox.mrpack.preview", "toolbox.mrpack.build", "toolbox.download")
+		"toolbox.mrpack.draft.get", "toolbox.mrpack.draft.save", "toolbox.mrpack.preview", "toolbox.mrpack.build", "toolbox.download",
+		"toolbox.serverpack.analyze", "toolbox.serverpack.get", "toolbox.serverpack.verify", "toolbox.serverpack.build",
+		"toolbox.serverpack.save", "toolbox.serverpack.import", "toolbox.serverpack.discard", "toolbox.serverpack.download",
+		"toolbox.serverpack.trust")
+	// v3.3.0 阶段 3 到 6：各阶段的等级写在 stageN_levels_test.go 里
+	for _, extra := range stageLevels {
+		for level, names := range extra {
+			want[level] = append(want[level], names...)
+		}
+	}
 
 	n := 0
 	for level, names := range want {
@@ -152,12 +180,18 @@ func TestLevelsFollowDesign(t *testing.T) {
 		}
 	}
 	slices.Sort(local)
-	if strings.Join(local, ",") != "ai.assistant.set,ai.models.list,ai.prices.refresh,ai.prices.set,ai.provider.set,ai.quota.set,ai.test,"+
+	wantLocal := strings.Split("account.disconnect,account.natfrp.connect,account.nodes,account.openfrp.authorize,account.openfrp.cancel,"+
+		"account.overview,account.tunnel.create,account.tunnel.delete,account.tunnel.import,account.tunnels,"+ // 穿透平台账户
+		"ai.assistant.set,ai.models.list,ai.prices.refresh,ai.prices.set,ai.profile.save,ai.profile.use,ai.profile.remove,ai.quota.set,ai.test,"+
 		"gameai.set,gameai.whitelist,"+ // 第四阶段：授权名单和命令模板只能在本机改（§3.3）
 		"host.openpath,host.pickdir,instance.adopt,instance.adopt.scan,instance.creating.discard,instance.creating.list,instance.import.pending,instance.import.pending.resolve,instance.opendir,java.add,java.remove"+
 		",music.sources,music.start,music.system.confirm"+ // 第五阶段
-		",world.import.scanpath" { // 地图导入：读本机文件夹
-		t.Errorf("仅本机的操作：%v", local)
+		",toolbox.serverpack.import,toolbox.serverpack.save,toolbox.serverpack.trust"+
+		",world.import.scanpath", ",") // 地图导入：读本机文件夹
+	wantLocal = append(wantLocal, stageLocalOnly...)
+	slices.Sort(wantLocal)
+	if !slices.Equal(local, wantLocal) {
+		t.Errorf("仅本机的操作：%v，应为 %v", local, wantLocal)
 	}
 }
 
@@ -170,15 +204,59 @@ func TestAIToolLists(t *testing.T) {
 		}
 	}
 	// +4：音乐共享（第五阶段）的读 1 + 写 3；+1：game.info（第四阶段，助手的工具清单里另外去掉了）；+6：AI 伙伴（第七阶段）的读 1 + 写 5；
-	// +2：交接包的读摘要 + 写导出（导入是仅人工）；+8：自选模组 + 购物车的读 7 + 写 1；+1：地图导入只有世界状态（读）
-	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1 {
-		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1", n)
+	// +2：交接包的读摘要 + 写导出（导入是仅人工）；+8：自选模组 + 购物车的读 4 + 暂存 2 + 写 2；+1：地图导入只有世界状态（读）
+	// +1：远程语音（#48）只有看状态（读），开启和记「不需要」仅人工
+	// +4：等待任务、验收服务器、排错资料包、手动引导；+2：写故障的原因和解决办法、记下 MineDeck 的问题（都是暂存）
+	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1+1+4+2 {
+		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1 + 远程语音 1 + AI 底座 4 + 故障案例和反馈 2", n)
 	}
 	if l := reg.Available(ops.Caller{Source: ops.SrcGameChat, Actor: "Steve"}); len(l) != 1 || l[0].Name != "game.info" {
 		t.Errorf("游戏内 AI 只能调 game.info：%v", l)
 	}
 	if l := reg.Available(ops.Caller{Source: ops.SrcCompanion, Actor: "伙伴"}); len(l) != 1 || l[0].Name != "game.info" {
 		t.Errorf("AI 伙伴也只放行 InGame 的读操作：%v", l)
+	}
+}
+
+// 后台任务列表是读操作：界面、局域网设备、应用内助手和外部 AI（MCP）都能直接查，游戏里不能；
+// 一个任务都没有时是 []，有了以后新建的在前，每项是列表摘要（不带日志）。
+func TestTaskList(t *testing.T) {
+	reg, mgr := newCatalogMgr(t)
+	ctx := context.Background()
+	list := func(c ops.Caller) string {
+		t.Helper()
+		res, err := reg.Do(ctx, c, "task.list", nil)
+		if err != nil {
+			t.Fatalf("%s 查任务列表：%v", c.Source, err)
+		}
+		b, err := json.Marshal(res)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	ui := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	if got := list(ui); got != "[]" {
+		t.Fatalf("没有任务时应是 []：%s", got)
+	}
+	first, _ := mgr.Tasks.New("创建服务器 测试服（paper 1.21.4）", []string{"下载服务端核心"})
+	first.Logf("这行日志不该进列表")
+	first.Fail(errors.New("下载失败"))
+	second, _ := mgr.Tasks.New("导出交接包 生存服（paper 1.21.4）", []string{"收集清单"})
+	second.SetKind("transfer-out")
+	second.StartStep(0)
+	want := `[{"id":"` + second.ID() + `","title":"导出交接包 生存服（paper 1.21.4）","kind":"transfer-out","step":"收集清单","ended":false},` +
+		`{"id":"` + first.ID() + `","title":"创建服务器 测试服（paper 1.21.4）","ended":true,"error":"下载失败"}]`
+	for _, c := range []ops.Caller{ui, {Source: ops.SrcLAN, Actor: "192.168.1.23"}, {Source: ops.SrcAssistant, Actor: "本机", Session: "s1", Local: true}, {Source: ops.SrcMCP, Actor: "外部 AI"}} {
+		if got := list(c); got != want {
+			t.Errorf("%s 查到的列表：\n%s\n应为：\n%s", c.Source, got, want)
+		}
+	}
+	if _, err := reg.Do(ctx, ops.Caller{Source: ops.SrcGameChat, Actor: "Steve"}, "task.list", nil); ops.CodeOf(err) != 403 {
+		t.Errorf("游戏内 AI 不能查任务列表：%v", err)
+	}
+	if recs, _ := reg.Log.Query(ops.Query{Op: "task.list"}); len(recs) != 0 {
+		t.Errorf("读操作不写操作记录：%+v", recs)
 	}
 }
 
@@ -249,9 +327,9 @@ func TestPropsProposalFlow(t *testing.T) {
 }
 
 // 隧道跟着实例自动启停也写操作记录（测试报告第五轮）：来源 schedule、actor「跟随实例」、带实例名，失败的带上错误。
-// 这里是首次使用樱花还没放 frpc 时的跟随启动。
+// 这里是樱花还没有 frpc 时的跟随启动：测试里不连外网（见 TestMain），查樱花的下载信息马上失败。
 func TestTunnelFollowWritesOpLog(t *testing.T) {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("钥匙串还没做（D01）")
 	}
 	newCatalog(t) // 只用它准备好临时程序目录
@@ -271,7 +349,9 @@ func TestTunnelFollowWritesOpLog(t *testing.T) {
 		recs, _ := reg.Log.Query(ops.Query{Inst: "生存服", Op: "tunnel."})
 		if len(recs) > 0 {
 			r := recs[0]
-			if r.Op != "tunnel.start" || r.Src != ops.SrcSchedule || r.Actor != "跟随服务器" || r.OK || !strings.Contains(r.Err, "首次使用需手动放置樱花 frpc") ||
+			errOK := strings.Contains(r.Err, "没能向樱花穿透查到 frpc 的版本和下载地址") ||
+				(runtime.GOOS == "linux" && strings.Contains(r.Err, "内网穿透目前只支持 Windows"))
+			if r.Op != "tunnel.start" || r.Src != ops.SrcSchedule || r.Actor != "跟随服务器" || r.OK || !errOK ||
 				!strings.Contains(string(r.Args), `"id":"`+tt.ID+`"`) || !strings.Contains(string(r.Args), `"tunnel":"游戏"`) {
 				t.Fatalf("跟随启动的操作记录：%+v（args %s）", r, r.Args)
 			}

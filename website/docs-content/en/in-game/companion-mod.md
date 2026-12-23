@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["AI Companions", "Companion Mod", "PlayerEngine", "Architectury", "NeoForge", "Forge", "Protected Zones", "minedeck-companion"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -28,7 +28,7 @@ With **「AI 伙伴」** (AI Companions) enabled, server-side companion entities
 > Recommended size: 1280×680
 
 1. **Configure Global AI and Player Authorization**:
-   - Configure an AI provider, Key, and model under **「设置 → AI（可选）」** (Settings → AI (Optional)).
+   - Connect an AI provider under **「设置 → AI（可选）→ 服务商」** (Settings → AI (Optional) → Providers).
    - Open **「扩展 → 游戏内 AI」** (Extensions → In-Game AI) on the server and check player names under **「能让 AI 执行命令的玩家」** (Players Allowed to Run AI Commands). Unauthorized players are instructed to request permission from the host.
 2. **Install the 3 Required Server Mods**:
    Open **「扩展 → AI 伙伴」** (Extensions → AI Companions) and click **「安装」** (Install) in the top installation card:

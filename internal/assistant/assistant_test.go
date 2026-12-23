@@ -366,7 +366,7 @@ func TestPreviewRedacted(t *testing.T) {
 			t.Errorf("发送预览里有 %q：\n%s", leak, pv.Text)
 		}
 	}
-	for _, want := range []string{"缺少前置模组", "create 需要 geckolib", "Missing or unsupported mandatory dependencies", "Java：17（MineDeck 便携版）",
+	for _, want := range []string{"缺少前置模组", "create 需要 geckolib", "Missing or unsupported mandatory dependencies", "Java：17（MineDeck 下载的 Java）",
 		"崩溃报告 crash-2026-10-28_09.30.10-server.txt", "create 6.0.4（create-1.21.1-6.0.4.jar）：依赖 geckolib [4.4,)（必需）", phUser, phIP, "<计算机名>"} {
 		if !strings.Contains(pv.Text, want) {
 			t.Errorf("发送预览里应有 %q：\n%s", want, pv.Text)
@@ -488,14 +488,13 @@ func TestLANAndDisabled(t *testing.T) {
 		t.Error("本机不受开关影响")
 	}
 	// 停用 AI：都不能用；会话标成不能接着用
-	p0 := ""
-	if err := f.svc.SetProvider(ai.ProviderPatch{Preset: &p0}); err != nil {
+	if _, err := f.svc.RemoveProfile(f.svc.View().Active, nil); err != nil {
 		t.Fatal(err)
 	}
 	if st := f.as.Status(local); st.Enabled || st.Allowed {
 		t.Errorf("停用后：%+v", st)
 	}
-	if _, err := f.as.Create(local, ""); err == nil {
+	if _, err := f.as.Create(local, "", ""); err == nil {
 		t.Error("停用后不能开会话")
 	}
 	if err := f.as.Send(local, mine, "在吗", false); ops.CodeOf(err) != 400 {
@@ -543,7 +542,7 @@ func TestStaleAndQuota(t *testing.T) {
 	f := newFixture(t)
 	id := f.open(local)
 	m := "other-model"
-	if err := f.svc.SetProvider(ai.ProviderPatch{Model: &m}); err != nil {
+	if _, err := f.svc.SaveProfile(ai.ProfilePatch{ID: f.svc.View().Active, Model: &m}); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := f.as.Get(local, id); v.Stale != "" {
@@ -563,7 +562,7 @@ func TestStaleAndQuota(t *testing.T) {
 	}
 	_ = f.svc.SetQuota(map[ai.Feature]int64{ai.FeatAssistant: 0})
 	u := f.ai.srv.URL + "/v2"
-	if err := f.svc.SetProvider(ai.ProviderPatch{BaseURL: &u}); err != nil {
+	if _, err := f.svc.SaveProfile(ai.ProfilePatch{ID: f.svc.View().Active, BaseURL: &u}); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := f.as.Get(local, id); v.Stale == "" {
@@ -619,5 +618,131 @@ func TestPreviewFailureIsToolError(t *testing.T) {
 	}
 	if body := string(f.ai.requests()[1]); !strings.Contains(body, "没有在运行") {
 		t.Errorf("原因要交回给 AI：%s", body)
+	}
+}
+
+func TestRemoteAdminAssistantSession(t *testing.T) {
+	f := newFixture(t)
+	f.reg.Register(&ops.Op{
+		Name: "t.remote_allowed", Title: "允许远程管理员", Level: ops.Write,
+		LocalOnly: true, AllowRemoteAdmin: true,
+		Run: f.run("t.remote_allowed"),
+	})
+	remoteAdmin := ops.Caller{Source: ops.SrcLAN, Actor: "远程管理员", SessionID: "sess-r", RemoteAdmin: true}
+
+	// 默认 lanAssistant=true，RemoteAdmin 可以开会话、查看状态且不能看本机会话
+	if st := f.as.Status(remoteAdmin); !st.Allowed || !st.LAN {
+		t.Fatalf("默认应允许远程管理员用助手：%+v", st)
+	}
+	localID := f.open(local)
+	remID := f.open(remoteAdmin)
+	if _, err := f.as.Get(remoteAdmin, localID); ops.CodeOf(err) != 404 {
+		t.Fatalf("RemoteAdmin 不应看到本机会话：%v", err)
+	}
+	// 普通非 RemoteAdmin 的 LAN 调用方不应看到 RemoteAdmin 开的会话
+	if _, err := f.as.Get(lan, remID); ops.CodeOf(err) != 404 {
+		t.Fatalf("普通 LAN 不应看到 RemoteAdmin 会话：%v", err)
+	}
+
+	// RemoteAdmin 会话应能调用/提出非纯本机与 AllowRemoteAdmin 操作，而严格 LocalOnly (t.localw) 不在工具里
+	vRem, err := f.as.Get(remoteAdmin, remID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vRem.Origin != "lan" {
+		t.Fatalf("RemoteAdmin 会话 Origin=%q, want lan", vRem.Origin)
+	}
+	f.as.mu.Lock()
+	remTools := f.as.sessions[remID].Tools
+	f.as.mu.Unlock()
+	if _, ok := remTools["t_localw"]; ok {
+		t.Fatal("RemoteAdmin 会话不应暴露严格 LocalOnly 的 t_localw")
+	}
+	if remTools["t_remote_allowed"] != "t.remote_allowed" {
+		t.Fatalf("RemoteAdmin 会话应暴露 AllowRemoteAdmin 操作：%v", remTools)
+	}
+
+	f.ai.queue(
+		toolReply("", call{"c_rem", "t_remote_allowed", `{}`}),
+		textReply("已经帮您执行。"),
+	)
+	if err := f.as.Send(remoteAdmin, remID, "跑一下远程管理", false); err != nil {
+		t.Fatal(err)
+	}
+	vWait := f.wait(remID, func(v *View) bool { return v.Waiting && !v.Busy })
+	tl := tool(vWait, "t_remote_allowed")
+	if tl == nil || tl.Proposal == nil {
+		t.Fatalf("应生成确认卡片：%s", dump(vWait))
+	}
+	prop := f.reg.Proposal(tl.Proposal.ID)
+	if err := f.as.CanDecide(lan, prop); ops.CodeOf(err) != 403 {
+		t.Fatalf("普通 LAN 不应处理 RemoteAdmin 会话卡片：%v", err)
+	}
+	if err := f.as.CanDecide(remoteAdmin, prop); err != nil {
+		t.Fatalf("RemoteAdmin 应可处理自己会话卡片：%v", err)
+	}
+	if _, err := f.reg.Confirm(context.Background(), remoteAdmin, prop.ID, false); err != nil {
+		t.Fatalf("RemoteAdmin 确认失败：%v", err)
+	}
+
+	// 显式关闭 lanAssistant 后，RemoteAdmin 也被阻止
+	if err := f.svc.SetLANAssistant(false); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.as.Status(remoteAdmin); st.Allowed || st.LAN {
+		t.Fatalf("关闭 lanAssistant 后不应允许 RemoteAdmin：%+v", st)
+	}
+	if _, err := f.as.Create(remoteAdmin, "", ""); ops.CodeOf(err) != 403 {
+		t.Fatalf("关闭 lanAssistant 后 RemoteAdmin 建会话应回 403：%v", err)
+	}
+}
+
+// 换服务器、换服务商时顶替空会话：满 20 个时也不会多删一个有内容的；有内容的、别人的不会被顶替。
+func TestCreateReplacesBlank(t *testing.T) {
+	f := newFixture(t)
+	full := f.open(local)
+	f.as.mu.Lock()
+	sess := f.as.sessions[full]
+	f.as.mu.Unlock()
+	sess.mu.Lock()
+	sess.Items = append(sess.Items, &Item{ID: "i1", Kind: "user", Text: "旧对话"})
+	sess.mu.Unlock()
+	for range MaxSessions - 2 {
+		f.open(local)
+	}
+	blank := f.open(local)
+	ids := func() map[string]bool {
+		out := map[string]bool{}
+		list, err := f.as.List(local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range list {
+			out[x.ID] = true
+		}
+		return out
+	}
+	v, err := f.as.Create(local, "生存服", blank)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(); len(got) != MaxSessions || got[blank] || !got[full] || !got[v.ID] {
+		t.Fatalf("顶替以后：%d 个，空的还在 %v，有内容的还在 %v", len(got), got[blank], got[full])
+	}
+	if err := f.as.Delete(local, v.ID); err != nil { // 腾一个位置，免得是被数量上限挤掉的
+		t.Fatal(err)
+	}
+	if _, err := f.as.Create(local, "", full); err != nil {
+		t.Fatal(err)
+	}
+	if !ids()[full] {
+		t.Error("有内容的会话不能被顶替")
+	}
+	mine := f.open(local)
+	if _, err := f.as.Create(lan, "", mine); err != nil {
+		t.Fatal(err)
+	}
+	if !ids()[mine] {
+		t.Error("局域网设备不能顶替本机的会话")
 	}
 }

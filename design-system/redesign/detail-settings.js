@@ -1,5 +1,5 @@
 // 服务器详情页 →「设置 → 常用」「设置 → 启动与内存」（11-27 夜里第一稿，子代理照临时规范画的；计划书把这两页归在「作者要一页一页看」）。样式在 detail-settings.css。
-// 「全部配置」是另一份（detail-settings-raw.js）。代理端的设置只有「启动与内存」，外壳不列子页，键还是 settings/jvm。
+// 「全部配置」是另一份（detail-settings-raw.js）。代理端另有「代理配置」（detail-settings-proxy.js），等作者看过再改程序。
 //
 // ======== 常用（程序 app.js view === "common"，约 4430 行） ========
 // 程序：一个搜索框（中文名 / 键名）、一排分组片（点了滚到那一组）、7 组表单（props-catalog.js 按版本挑出来的 server.properties 项，
@@ -79,10 +79,10 @@
   const running = () => C.st !== "stopped"; // 开着或启动中：保存后要重启才生效（同程序 info.status !== "stopped"）
   const live = () => C.st === "running";    // 开着：游戏规则开关能用、存过以后能「立即重启」
 
-  // ---- 程序的中文目录：同「全部配置」，读 props-catalog.js 原文（它写的是 window.PROPS_CATALOG = [...]，给它一个自己的 window，不往全局放） ----
+  // ---- 程序的中文目录：同「全部配置」，用程序的 props-catalog.js ----
   let CAT = null;
-  const CAT_READY = fetch("../../internal/web/ui/props-catalog.js").then(r => r.text())
-    .then(src => { const w = {}; new Function("window", src)(w); CAT = w.PROPS_CATALOG || []; })
+  const CAT_READY = import("../../internal/web/ui/next/js/lib/props-catalog.js")
+    .then(m => { CAT = m.PROPS_CATALOG; })
     .catch(e => { console.warn("没取到 props-catalog.js", e); CAT = []; });
   const verParts = v => String(v).split(".").map(s => parseInt(s, 10) || 0);
   const verCmp = (a, b) => { const x = verParts(a), y = verParts(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0 ? -1 : 1; } return 0; };
@@ -706,7 +706,7 @@
   const JAVA_BROKEN_WHY = "运行 java -version 失败：缺少 bin\\server\\jvm.dll（文件可能已被杀毒软件删除或磁盘异常）"; // 编的，同全局设置 Java 那页
   // 每台的启动设置：内存同控制台第一行的启动命令（Paper、原版 4096，Forge 6144）；构建号是编的（程序里没有换构建，见开头）。
   // need 是这个版本至少要的 Java（同程序：游戏版本照官方元数据，缺字段时 mcsrc.staticJavaFor 兜底——26.1 起 25、1.20.5 起 21、1.18 起 17；
-  // 代理端是 mcsrc 里写死的 FixedJava，Velocity 21）。比它低的在下拉里灰掉（作者 11-28 要的：程序现在换 Java 时不拦，选了起不来）
+  // 代理端见 mcsrc/proxyjava.go，Velocity 3.x 是 21、4.0 起 25）。比它低的在下拉里灰掉（作者 11-28 要的：程序现在换 Java 时不拦，选了起不来）
   const JV_SEED = {
     paper: { xmx: 4096, java: 21, need: 21, build: "232", builds: ["232", "231", "230", "229", "228", "227", "226", "224"], dir: "D:\\MineDeck\\servers\\server-20261101-203512" },
     forge: { xmx: 6144, java: 17, need: 17, build: "47.3.0", builds: ["47.4.0", "47.3.12", "47.3.10", "47.3.7", "47.3.0", "47.2.32", "47.2.20", "47.2.0"], dir: "D:\\MineDeck\\servers\\create-pack" },
@@ -723,7 +723,8 @@
       "-XX:G1MixedGCLiveThresholdPercent=90", "-XX:G1RSetUpdatingPauseTimePercent=5", "-XX:SurvivorRatio=32", "-XX:+PerfDisableSharedMem", "-XX:MaxTenuringThreshold=1",
       "-Dusing.aikars.flags=https://mcflags.emc.gs", "-Daikars.new.flags=true"];
   };
-  const LOG4J_FIX = ["-Dlog4j2.formatMsgNoLookups=true", "-Dlog4j.configurationFile=log4j2_112-116.xml", "-Dlog4j.configurationFile=log4j2_17-111.xml"]; // 同程序：套用、清空时原样留着
+  const LOG4J_FIX = ["-Dlog4j2.formatMsgNoLookups=true", "-Dlog4j.configurationFile=log4j2_112-116.xml", "-Dlog4j.configurationFile=log4j2_17-111.xml",
+    "-Dlog4j.configurationFile=log4j2_112-116_craftbukkit.xml", "-Dlog4j.configurationFile=log4j2_17-111_craftbukkit.xml"]; // 同程序：套用、清空时原样留着（后两条是 Spigot、老 Paper 用的 MineDeck 自带配置，A02）
   const MEM_FLAG = /^-(Xmx|Xms|XX:(MaxHeapSize|InitialHeapSize|MinHeapSize)=)/i; // 同后端 jvmMemoryPrefixes
 
   const JV = {};
@@ -804,7 +805,7 @@
       + `<div class="st-path" title="${esc(D.dir + "\n手动启动可双击该文件夹中的 run.bat，其参数与本页配置同步")}"><i data-ic="folder"></i><b><span class="hd">${esc(D.dir.slice(0, D.dir.lastIndexOf("\\")))}</span><span class="tl">${esc(D.dir.slice(D.dir.lastIndexOf("\\")))}</span></b>`
       + `<button type="button" class="st-ib" data-st="copy" title="复制路径"><i data-ic="copy"></i></button></div></div>`
       + `<div class="st-fld"><span class="st-lb2"><span>端口</span></span>` + (C.S.proxy
-        ? `<div class="st-port off" title="请在代理端配置文件中修改（Velocity 为 velocity.toml，Waterfall 为 config.yml）"><b>${esc(port)}</b></div>`
+        ? `<button type="button" class="st-port" data-st="pxgo" title="到「代理配置」里改（Velocity 为 velocity.toml，Waterfall 为 config.yml）"><b>${esc(port)}</b><i data-ic="arrowRight"></i></button>`
         : `<button type="button" class="st-port" data-st="port" title="在「常用」中修改端口"><b>${esc(port)}</b><i data-ic="arrowRight"></i></button>`) + `</div></div></section>`;
     const right = `<section class="st-jcol" aria-label="自定义 JVM 参数"><div class="st-jh"><span class="st-lb2"><span title="每行一项；-Xmx、-Xms 由左侧内存分配自动生成，无需在此填写">JVM 参数</span><i class="st-dot"></i></span><span class="st-sp"></span>`
       + `<button type="button" class="st-chip st-aik" data-st="aikar"><i data-ic="plus"></i>Aikar's Flags</button>`
@@ -1092,6 +1093,12 @@
         navigator.clipboard?.writeText(D.dir).catch(() => {});
         b.classList.add("done"); b.innerHTML = C.KIT.icon("check");
         clearTimeout(b._t); b._t = setTimeout(() => { b.classList.remove("done"); b.innerHTML = C.KIT.icon("copy"); }, 1200); break;
+      }
+      case "pxgo": {
+        const q = new URLSearchParams(location.search);
+        q.set("tab", "settings"); q.set("sub", "proxy"); q.set("kind", "proxy");
+        location.search = "?" + q;
+        break;
       }
       case "port": { // 去「设置 → 常用」，光标落在端口上（同程序）：点左边标签栏里的子页，外壳照常换内容。
         // 这页有没保存的改动时外壳会先问、可能被取消，取消了外壳不会告诉这里；所以自己先问这一句（同一个 KIT.leave），

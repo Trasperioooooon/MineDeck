@@ -94,12 +94,12 @@ func TestInspectExe(t *testing.T) {
 		{"节的数据缺了一半", good[:768], exeTruncated},
 		{"只少最后一个字节", good[:1023], exeTruncated},
 		{"PE 头的位置在文件外面", farPE, exeTruncated},
-		{"网页", []byte("<!DOCTYPE html><html><body>404 Not Found</body></html>"), exeNotPE},
-		{"压缩包", []byte("PK\x03\x04 这是个 zip"), exeNotPE},
-		{"随手写的几个字", []byte("fake"), exeNotPE},
-		{"一个字节", []byte("M"), exeNotPE},
-		{"开头是 MZ、后面不是 PE 头", noPE, exeNotPE},
-		{"一节都没有", noSections, exeNotPE},
+		{"网页", []byte("<!DOCTYPE html><html><body>404 Not Found</body></html>"), exeNotProgram},
+		{"压缩包", []byte("PK\x03\x04 这是个 zip"), exeNotProgram},
+		{"随手写的几个字", []byte("fake"), exeNotProgram},
+		{"一个字节", []byte("M"), exeNotProgram},
+		{"开头是 MZ、后面不是 PE 头", noPE, exeNotProgram},
+		{"一节都没有", noSections, exeNotProgram},
 	} {
 		p := filepath.Join(t.TempDir(), "frpc.exe")
 		writeFile(t, p, c.body)
@@ -119,9 +119,10 @@ func TestInspectExe(t *testing.T) {
 	}
 }
 
-// frpcTempDirs 把 runtimes、cache 指到临时文件夹。
+// frpcTempDirs 把 runtimes、cache 指到临时文件夹，清掉进程里记着的版本（resetFrpcMemo）。
 func frpcTempDirs(t *testing.T) {
 	t.Helper()
+	resetFrpcMemo(t)
 	oldRT, oldCache := app.RuntimesDir, app.CacheDir
 	base := t.TempDir()
 	app.RuntimesDir, app.CacheDir = filepath.Join(base, "runtimes"), filepath.Join(base, "cache")
@@ -142,7 +143,7 @@ func TestOpenfrpBrokenExeIsReplaced(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFrpcFake(t)
-			zipURL := "/client/OF_t1/" + openfrpFrpcZip
+			zipURL := "/client/OF_t1/" + openfrpArchive()
 			f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, good) })
 			dir := frpcDir("openfrp")
 			exe := filepath.Join(dir, "frpc_windows_amd64.exe")
@@ -163,9 +164,9 @@ func TestOpenfrpBrokenExeIsReplaced(t *testing.T) {
 			if readFile(t, filepath.Join(dir, "frpc.ini")) != "用户自己的文件，名字里也有 frpc" || readFile(t, filepath.Join(dir, "notes.txt")) != "别的文件" {
 				t.Fatal("别的文件不该动")
 			}
-			// 再来一次：现在是好的，直接用，不再下载
-			if again, err := (openfrpProvider{}).EnsureFrpc(con); err != nil || again != exe || f.hitCount(zipURL) != 1 || f.hitCount("commonQuery") != 1 {
-				t.Fatalf("好的 frpc 应直接用：%s %v（下载 %d 次）", again, err, f.hitCount(zipURL))
+			// 再来一次：版本记录和接口上的 latest_full 一致，再查一次版本（用例里不记查过的版本，见 TestMain），不重新下载
+			if again, err := (openfrpProvider{}).EnsureFrpc(con); err != nil || again != exe || f.hitCount(zipURL) != 1 || f.hitCount("commonQuery") != 2 {
+				t.Fatalf("好的 frpc 应直接用：%s %v（下载 %d 次，查版本 %d 次）", again, err, f.hitCount(zipURL), f.hitCount("commonQuery"))
 			}
 		})
 	}
@@ -175,7 +176,7 @@ func TestOpenfrpBrokenExeIsReplaced(t *testing.T) {
 func TestOpenfrpKeepsNonStandardBrokenExe(t *testing.T) {
 	good := string(fakeFrpcExe())
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, good) })
 	dir := frpcDir("openfrp")
 	mine := filepath.Join(dir, "old-frpc-tools.exe")
@@ -194,7 +195,7 @@ func TestOpenfrpKeepsNonStandardBrokenExe(t *testing.T) {
 func TestOpenfrpSkipsJudgedBrokenExeAfterExtract(t *testing.T) {
 	good := string(fakeFrpcExe()) + "包里的"
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) {
 		f.files[zipURL] = frpZip(t, frpEntry{"frpc_b.exe", good}, frpEntry{"README.txt", frpPad})
 	})
@@ -213,7 +214,7 @@ func TestOpenfrpSkipsJudgedBrokenExeAfterExtract(t *testing.T) {
 // 解压出来的 frpc 转眼不见了（被杀毒软件删了）：报「frpc 不见了」，不拿文件夹里判坏的那个顶上（A56）。
 func TestOpenfrpGoneAfterExtractNotReplacedByJudgedBroken(t *testing.T) {
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, string(fakeFrpcExe())) })
 	dir := frpcDir("openfrp")
 	old := filepath.Join(dir, "old-frpc.exe")
@@ -304,7 +305,7 @@ func TestBrokenFrpcReplacedBeforeDeleteIsKept(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFrpcFake(t)
-			zipURL := "/client/OF_t1/" + openfrpFrpcZip
+			zipURL := "/client/OF_t1/" + openfrpArchive()
 			f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, string(fakeFrpcExe())+"下载的") })
 			exe := filepath.Join(frpcDir("openfrp"), "frpc_windows_amd64.exe")
 			writeFile(t, exe, c.old)
@@ -359,7 +360,7 @@ func TestBrokenFrpcKeepsChangingIsNotDeleted(t *testing.T) {
 // 刚解压出来的 frpc 一直在变（杀毒软件最容易在这一刻扫描）：同样不删、当判断不了交回去，隧道日志里也说那一句（A56）。
 func TestExtractedFrpcKeepsChangingIsNoted(t *testing.T) {
 	f := newFrpcFake(t)
-	zipURL := "/client/OF_t1/" + openfrpFrpcZip
+	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, string(fakeFrpcExe()[:300])) })
 	n := 0
 	old := inspectFrpc
@@ -386,9 +387,7 @@ func TestCustomBrokenExeIsReplaced(t *testing.T) {
 	f := newFrpcFake(t)
 	good := string(fakeFrpcExe())
 	pkg := frpZip(t, frpEntry{"frp_" + frpVersion + "_windows_amd64/frpc.exe", good}, frpEntry{"frp_x/pad", frpPad})
-	oldSum := frpSHA256
-	t.Cleanup(func() { frpSHA256 = oldSum })
-	frpSHA256 = sha256Hex(pkg)
+	useFrpSHA256(t, sha256Hex(pkg))
 	file := "/fatedier/frp/releases/download/v" + frpVersion + "/frp_" + frpVersion + "_windows_amd64.zip"
 	f.set(func(f *frpcFake) {
 		f.files[file] = pkg
@@ -420,50 +419,76 @@ func TestCustomBrokenExeIsReplaced(t *testing.T) {
 	}
 }
 
-// 樱花的 frpc 是用户自己放的。半截的确实没用了，删掉、请人重新放；拿不准的（不是 Windows 程序的东西、读不了的）不删：
-// 前一种报出来让人自己处理，后一种照旧交给启动那一步。好的不动。
+// 樱花文件夹里用户自己放的 frpc。好的（就是樱花当前给的那一份）直接用；半截的确实没用了，删掉、下载官方的；
+// 拿不准的（不是 Windows 程序的东西、读不了的）不删：没占着要装的名字就下载官方的放在旁边、挑的时候跳过它，
+// 占着的报出来让人自己处理。读不了的照旧交给启动那一步（在 frpcexe_windows_test.go 里：要靠 Windows 的独占打开）。
 func TestNatfrpBrokenExe(t *testing.T) {
-	frpcTempDirs(t)
+	f := newFrpcFake(t)
+	official := append(fakeFrpcExe(), "樱花官方的"...)
+	f.sakura("0.51.0-sakura-15.1", official)
 	dir := frpcDir("natfrp")
 	exe := filepath.Join(dir, "frpc.exe")
+	installed := filepath.Join(dir, "frpc_windows_amd64.exe")
 
-	// 好的：直接用
-	writeFile(t, exe, fakeFrpcExe())
+	// 好的：直接用，不下载
+	writeFile(t, exe, official)
 	con := procutil.NewConsole()
-	if got, err := (natfrpProvider{}).EnsureFrpc(con); err != nil || got != exe || len(con.Lines()) != 0 {
+	if got, err := (natfrpProvider{}).EnsureFrpc(con); err != nil || got != exe || len(con.Lines()) != 0 || f.hitCount("/natfrp/client/") != 0 {
 		t.Fatalf("好的直接用：%s %v %q", got, err, con.Lines())
 	}
 
-	// 半截的：删掉，回到「请手动放置」
+	// 半截的：删掉，下载官方的
 	writeFile(t, exe, fakeFrpcExe()[:900])
 	got, err := (natfrpProvider{}).EnsureFrpc(con)
-	if got != "" || err == nil || !strings.Contains(err.Error(), "手动放置樱花 frpc") {
-		t.Fatalf("半截的删掉以后应请人重新放：%s %v", got, err)
+	if err != nil || got != installed || readFile(t, got) != string(official) {
+		t.Fatalf("半截的删掉以后应下载官方的：%s %v", got, err)
 	}
 	if _, serr := os.Stat(exe); !os.IsNotExist(serr) {
 		t.Fatalf("半截的应删掉：%v", serr)
 	}
-	if lines := strings.Join(con.Lines(), "\n"); !strings.Contains(lines, "发现坏掉的 frpc：frpc.exe") || !strings.Contains(lines, "请重新下载一份放进来") {
+	if lines := strings.Join(con.Lines(), "\n"); !strings.Contains(lines, "发现坏掉的 frpc：frpc.exe") || !strings.Contains(lines, "已经删掉，现在重新准备") {
 		t.Fatalf("控制台要说清楚：%s", lines)
 	}
 
-	// 拿不准的一：不是 Windows 程序的东西（下载成了压缩包）。不删，报出来
+	// 拿不准的：不是 Windows 程序的东西（下载成了压缩包）放在 frpc.exe。不删、不用，下载官方的放在旁边
+	if err := os.Remove(installed); err != nil {
+		t.Fatal(err)
+	}
 	zipLike := []byte("PK\x03\x04 用户把下载的压缩包直接改了名")
 	writeFile(t, exe, zipLike)
+	con = procutil.NewConsole()
 	got, err = (natfrpProvider{}).EnsureFrpc(con)
-	if got != "" || err == nil || !strings.Contains(err.Error(), "frpc.exe") || !strings.Contains(err.Error(), "MineDeck 没有动它") || !strings.HasSuffix(err.Error(), dir) {
-		t.Fatalf("不是程序的应报出来：%s %v", got, err)
+	if err != nil || got != installed || readFile(t, exe) != string(zipLike) {
+		t.Fatalf("拿不准的不动，下载官方的放旁边：%s %v", got, err)
 	}
-	if readFile(t, exe) != string(zipLike) {
+	if lines := strings.Join(con.Lines(), "\n"); !strings.Contains(lines, "frpc.exe（不是 Windows 程序") || !strings.Contains(lines, "没有动它") {
+		t.Fatalf("控制台要说清楚：%s", lines)
+	}
+	// 下次启动：挑的是官方的那份，不是排在前面的 frpc.exe
+	if got, err := (natfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil || got != installed {
+		t.Fatalf("应用官方的那份：%s %v", got, err)
+	}
+
+	// 拿不准的东西正好占着要装的名字：报出来，不下载、不动它
+	if err := os.Remove(installed); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, installed, zipLike)
+	hits := f.hitCount("")
+	got, err = (natfrpProvider{}).EnsureFrpc(procutil.NewConsole())
+	if got != "" || err == nil || !strings.Contains(err.Error(), "frpc_windows_amd64.exe") || !strings.Contains(err.Error(), "MineDeck 没有动它") ||
+		!strings.HasSuffix(err.Error(), dir) || f.hitCount("") != hits {
+		t.Fatalf("占着要装的名字的应报出来、不联网：%s %v", got, err)
+	}
+	if readFile(t, installed) != string(zipLike) {
 		t.Fatal("拿不准的不该删、不该改")
 	}
-	// 旁边另放了一份好的：用好的，那个拿不准的照旧留着
+	// 旁边另放了一份好的（不是标准名）：用好的，拿不准的照旧留着
 	other := filepath.Join(dir, "SakuraFrp_frpc_windows_amd64.exe")
 	writeFile(t, other, fakeFrpcExe())
-	if got, err := (natfrpProvider{}).EnsureFrpc(con); err != nil || got != other || readFile(t, exe) != string(zipLike) {
+	if got, err := (natfrpProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil || got != other || readFile(t, installed) != string(zipLike) {
 		t.Fatalf("旁边有好的就用好的：%s %v", got, err)
 	}
-	// 拿不准的二（读不了的）在 frpcexe_windows_test.go 里：要靠 Windows 的独占打开
 }
 
 // OpenFrp 查版本那一步被跳转到 http 的地址：不跟，报错，那个 http 地址一次都没请求，也没有去下载 frpc；跳到 https 的照常跟。
@@ -485,7 +510,7 @@ func TestOpenfrpVersionQueryRefusesRedirectToHTTP(t *testing.T) {
 			http.Redirect(w, r, to, http.StatusFound)
 		case r.URL.Path == "/software.json":
 			_, _ = w.Write(meta)
-		case r.URL.Path == "/client/OF_t9/"+openfrpFrpcZip:
+		case r.URL.Path == "/client/OF_t9/"+openfrpArchive():
 			_, _ = w.Write(pkg)
 		default:
 			http.NotFound(w, r)
@@ -517,7 +542,7 @@ func TestOpenfrpVersionQueryRefusesRedirectToHTTP(t *testing.T) {
 	}
 
 	_, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole())
-	if err == nil || !strings.Contains(err.Error(), "获取 OpenFrp 客户端版本失败") || !strings.Contains(err.Error(), "重定向到不允许的地址") {
+	if err == nil || !strings.Contains(err.Error(), "没能向 OpenFrp 查到 frpc 的版本和下载地址") || !strings.Contains(err.Error(), "重定向到不允许的地址") {
 		t.Fatalf("查版本被跳到 http 应中断：%v", err)
 	}
 	if count("evil.test") != 0 || count(".zip") != 0 {

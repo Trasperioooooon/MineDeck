@@ -24,7 +24,7 @@ import (
 // （2026-11-18 实测 1.8.8-445、1.11.2-1106、1.12.2-1620、1.16.5-794，都是 2.17.0）。
 //
 // 所以：看得出实际运行的那个 jar 里 log4j-core 是修过的版本，就不套 Mojang 的配置；看得出没修过的、看不出来的，照旧套
-// （防住了，CraftBukkit 系的控制台没输出，启动时在控制台里说明）。版本只认 jar 里 Maven 留下的记录，不猜：原版服务端、
+// （CraftBukkit 系套 MineDeck 自带、带 TerminalConsole 队列的那份，见 log4j_craftbukkit.go）。版本只认 jar 里 Maven 留下的记录，不猜：原版服务端、
 // Forge、老构建的 Paper、Spigot 的 1.12 以后都没有这条记录，一律照旧。Spigot 修 log4shell 靠的是它自带的日志配置
 // （%msg{nolookups}），log4j 本身还是 2.8.1，从 jar 上分不出修没修过，也照旧。
 type log4jBundle int
@@ -266,9 +266,10 @@ func runningServerJar(dir, launchTarget string) (j serverJar, ok bool) {
 type log4jJarView struct {
 	fixed bool   // 自带的 log4j-core 确认是修过的版本：不用套 Mojang 的日志配置
 	ver   string // log4j-core 的版本记录（有的话）
-	quiet bool   // CraftBukkit 系、不带 TerminalConsoleAppender：套上 Mojang 的配置以后控制台没有输出
+	quiet bool   // CraftBukkit 系、不带 TerminalConsoleAppender：套上 Mojang 的配置以后控制台没有输出，要套自带的那份
 	// clipPending 启动的是 paperclip，它生成的服务端还核对不了（cache 里没有、和补丁说明对不上、文件夹里有 paperclip.properties）：
-	// 看不出是不是 quiet 的那一类，不替它补配置（见 log4jFixFor），等它开过一次再看（2026-11-19 Codex 复审第二轮）
+	// 看不出是不是 quiet 的那一类。1.12 以前的按 quiet 办，1.12 起的不替它补配置，等它开过一次再看（见 log4jWantXML、log4jFixOf；
+	// 2026-11-19 Codex 复审第二轮）
 	clipPending bool
 }
 
@@ -291,11 +292,6 @@ func bundledLog4j(dir, launchTarget string) (log4jBundle, string) {
 		return log4jBundleUnknown, ""
 	}
 	return classifyLog4jCore(j.log4jCore), j.log4jCore
-}
-
-// log4jSelfFixed 服务端自带的 log4j 是不是确认修过的（是的话不用再套 Mojang 的日志配置）。
-func log4jSelfFixed(dir, launchTarget string) bool {
-	return viewLog4jJar(dir, launchTarget).fixed
 }
 
 // sha256Is 文件的 SHA-256 是不是 want（十六进制，不分大小写）。读不了算不是。

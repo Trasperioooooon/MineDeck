@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Console", "Logs", "GBK", "UTF-8", "Tab Completion", "Background Tasks", "Audit Log", "logs/ops", "Open Folder"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -24,7 +24,7 @@ Opening a server defaults to the **「控制台」** (Console) tab for start/sto
 - **Command bar and Tab completion**: Press Up/Down arrows to cycle command history, and press **`Tab`** to autocomplete common Minecraft commands and currently online player names (no leading `/` required).
 - **Connect Address**: Shows the LAN **「连接地址」** (Connect Address) in the header with a **「复制」** (Copy) button and **「换一个 IP」** (Switch IP) when multiple network interfaces exist.
 - **Folder shortcuts**: Click **「打开文件夹」** (Open Folder, host desktop only) to open the server folder in File Explorer or jump directly to `mods`, `plugins`, `world`, `logs`, or `crash-reports`.
-- **Error banner**: When a server fails to launch or crashes, a diagnostic banner appears above the console; if AI is configured, **「让 AI 分析」** (Ask AI to Analyze) is shown. See the [Console Error Banner Index](../troubleshooting/error-banner-index.md).
+- **Error banner**: When a server fails to launch or crashes, a diagnostic banner appears above the console; if AI is configured, **「让 AI 分析」** (Ask AI to Analyze) is shown. See the [Console Error Banner Index](../troubleshooting/error-banner-index.md). Once the server is fixed, this area offers to share an anonymized crash report; past records are under **「···」→「故障记录…」** (Crash Records). See [Submit a Crash Report or Feedback](../troubleshooting/diagnostics-and-feedback.md#in-app-report).
 
 ## Graceful Shutdown, Restart Guard, and Port Checks {#safe-stop}
 

@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,10 +53,23 @@ type CreateReq struct {
 	LocalSource string `json:"localSource,omitempty"`
 	Root        string `json:"root"` // 自定义存放根目录（空=全局默认），仅创建时使用
 	// WorldPlan 用已有地图开服：地图导入的计划编号（internal/worldimport）。地图在登记实例之前放好，放不进去整台不建。
-	WorldPlan  string `json:"worldPlan,omitempty"`
-	WorldAck   bool   `json:"worldAck,omitempty"` // 预览里要确认的项（版本、模组）用户已确认
-	WorldOwner string `json:"-"`                  // 发起的人（操作层填），计划只认发起检测的那个人
+	WorldPlan        string           `json:"worldPlan,omitempty"`
+	WorldAck         bool             `json:"worldAck,omitempty"`         // 预览里要确认的项（版本、模组）用户已确认
+	WorldOwner       string           `json:"-"`                          // 发起的人（操作层填），计划只认发起检测的那个人
+	LanBroadcast     *bool            `json:"lanBroadcast,omitempty"`     // 服务器运行时是否在局域网列表中显示（nil 默认开）
+	Icon             string           `json:"icon,omitempty"`             // 64×64 PNG 服务器图标（data URL 或 base64，B3-02）
+	WhitelistPlayers []string         `json:"whitelistPlayers,omitempty"` // 初始白名单玩家名列表（B3-04）
+	Tunnel           *CreateTunnelReq `json:"tunnel,omitempty"`           // 创建完成后顺手配置的穿透隧道（B3-05 / B3-06 / C10）
+	// CoreOnly 只装核心（重新安装核心用，接口填不进来）：installCoreSteps 装完第四步「安装服务端」就返回，
+	// 不写 eula.txt、server.properties，不做 log4j 防护，也不标第五步（见 runReinstall）
+	CoreOnly bool `json:"-"`
+	// HaveJavaMajor、HaveJavaPath 这台服务器现在用的 Java，同样只有重新安装核心填：代理端够用就接着用，不另外准备（见 reinstallProxyJava）
+	HaveJavaMajor int    `json:"-"`
+	HaveJavaPath  string `json:"-"`
 }
+
+// InstallerStartLog 跑官方安装器前任务日志里的那句。依赖库已由 MineDeck 先下好（见 installer_libs.go），不再说从网络下载。
+const InstallerStartLog = "运行官方安装器..."
 
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
 var createSteps = []string{"解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本"}
@@ -61,6 +77,9 @@ var createSteps = []string{"解析版本信息", "准备 Java 运行时", "下�
 // validateCreate 校验创建请求并返回目标目录（供普通创建与整合包导入共用）。
 func (m *Manager) validateCreate(req *CreateReq) (string, error) {
 	if err := checkInstanceReq(req, true); err != nil {
+		return "", err
+	}
+	if err := m.validateCreateExtras(req); err != nil {
 		return "", err
 	}
 	return m.reserveInstanceDir(req)
@@ -109,7 +128,7 @@ func (m *Manager) reserveInstanceDir(req *CreateReq) (string, error) {
 	}
 	root = filepath.Clean(root)
 	if err := os.MkdirAll(root, 0o755); err != nil {
-		return "", fmt.Errorf("存放文件夹不可用: %w", err)
+		return "", withReadOnlyFSSandboxDetail(fmt.Errorf("存放文件夹不可用: %w", err))
 	}
 	// 目录名用 slug（与中文显示名解耦）；同名自动追加序号
 	slug := slugify(req.Name)
@@ -179,11 +198,18 @@ func slugify(name string) string {
 
 // CreateAsync 校验请求并启动后台创建任务，返回任务 ID。
 func (m *Manager) CreateAsync(req CreateReq) (string, error) {
+	if req.Core == mcsrc.CoreOther {
+		return "", fmt.Errorf("核心「其他（按原样启动）」仅用于接管已有服务器或导入现成服务端，不能从零新建")
+	}
 	dir, err := m.validateCreate(&req)
 	if err != nil {
 		return "", err
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("创建服务器 %s（%s %s）", req.Name, req.Core, req.MC), createSteps)
+	steps := append([]string{}, createSteps...)
+	if req.Tunnel != nil {
+		steps = append(steps, createTunnelStepName)
+	}
+	t, ctx := m.Tasks.New(fmt.Sprintf("创建服务器 %s（%s %s）", req.Name, req.Core, req.MC), steps)
 	t.EnableCancel()
 	go func() {
 		defer m.releaseCreating(req.Name)
@@ -213,19 +239,59 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 	ctx, cancel := context.WithTimeout(parent, 90*time.Minute)
 	defer cancel()
 
+	inst, err := installCoreSteps(ctx, t, req, dir, func() error { return MkdirCreating(dir, req.Name) })
+	if err != nil {
+		return err
+	}
+
+	// ---- 放地图（用已有地图开服）：在登记实例之前，失败就整台不建 ----
+	if req.WorldPlan != "" {
+		if m.worldPlacer == nil {
+			return fmt.Errorf("地图导入功能没有准备好")
+		}
+		if err := m.worldPlacer(ctx, t, req.WorldOwner, req.WorldPlan, req.Name, dir); err != nil {
+			return fmt.Errorf("没能把地图放进新服务器：%w", err)
+		}
+	}
+
+	// ---- 步骤 5：完成初始化后才发布实例 ----
+	t.StartStep(5)
+	if err := m.completeCreate(parent, t, inst, withCreateWhitelistCtx(parent, t, req, beforePublish)); err != nil {
+		return err
+	}
+	if req.Tunnel != nil {
+		steps := t.Snapshot().Steps
+		if len(steps) > 0 {
+			m.runCreateTunnelStep(parent, t, len(steps)-1, inst, *req.Tunnel)
+		}
+	}
+	return nil
+}
+
+// installCoreSteps 新建流水线的前五步（解析版本信息、准备 Java、下载核心、跑安装器、写 eula.txt 和 server.properties），
+// 返回装好的实例设置（还没登记）。prepareDir 在 Java 准备好、开始往 dir 里写之前调：新建服务器建文件夹并写创建记号，
+// 工具箱的开服验证只建文件夹（见 InstallCoreInto）。从 runCreateWith 原样搬出来，两边共用这一份。
+func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir string, prepareDir func() error) (*Instance, error) {
 	// ---- 步骤 0：解析版本信息 ----
 	t.StartStep(0)
 	kind := mcsrc.KindOf(req.Core)
 	var meta *mcsrc.VersionMeta
 	var javaMajor int
-	if kind == mcsrc.KindProxy {
-		javaMajor = mcsrc.FixedJavaOf(req.Core)
-		t.Logf("代理端 %s 使用 Java %d", req.Core, javaMajor)
-	} else {
-		var err error
+	var javaPath string // 不为空 = 接着用服务器现有的（只有重新安装核心），第 1 步不另外准备
+	var err error
+	switch {
+	case kind == mcsrc.KindProxy && req.CoreOnly:
+		if javaMajor, javaPath, err = reinstallProxyJava(ctx, t, req); err != nil {
+			return nil, err
+		}
+	case kind == mcsrc.KindProxy:
+		if javaMajor, err = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf); err != nil {
+			return nil, err
+		}
+	default:
 		meta, err = mcsrc.GetVersionMeta(ctx, req.MC)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		javaMajor = meta.JavaMajor
 		t.Logf("MC %s 需要 Java %d（来自官方元数据）", req.MC, javaMajor)
@@ -233,24 +299,59 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 
 	// ---- 步骤 1：准备 Java（本机已装 > 便携 > 下载） ----
 	t.StartStep(1)
-	javaPath, err := java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
+	if javaPath == "" {
+		javaPath, err = java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
+		if err != nil {
+			return nil, err
+		}
+		t.Logf("Java 就绪: %s", javaPath)
+	} else if err := refillPortableJava(ctx, t, javaPath); err != nil {
+		return nil, err
+	}
+
+	if err := prepareDir(); err != nil {
+		return nil, err
+	}
+
+	// ---- 步骤 2：下载核心（Forge / NeoForge 先放好安装器） ----
+	if req.Core == mcsrc.CoreForge || req.Core == mcsrc.CoreNeoForge {
+		// 前后的空白去掉，记进 instance.json、找启动方式、下载安装器用的是同一个值
+		req.Build = strings.TrimSpace(req.Build)
+		if req.Build == "" || strings.EqualFold(req.Build, "latest") {
+			// 没指定构建（AI 助手、MCP、直接调接口时常见）：照界面的选法取推荐的，没有推荐就取最新的；不然安装器的文件名拼不出来。
+			// 查构建列表算「下载核心」这一步：查不到时报在这一步上，不把已经做完的「准备 Java」标成失败。
+			t.StartStep(2)
+			b, rec, err := mcsrc.DefaultLoaderBuild(ctx, req.Core, req.MC)
+			if err != nil {
+				return nil, err
+			}
+			if rec {
+				t.Logf("没有指定构建，用推荐的 %s", b)
+			} else {
+				t.Logf("没有指定构建，这个版本也没有推荐的，用最新的 %s", b)
+			}
+			req.Build = b
+		} else if req.Core == mcsrc.CoreForge && !req.CoreOnly {
+			// 整合包清单里的 Forge 版本通常不带分支后缀（1.7.10 的 10.13.4.1614）：记进 instance.json 的用官方的完整写法，
+			// 和构建列表里的一致。重新安装核心（CoreOnly）不改记录，照原来记的装；下载地址那边两种写法都认
+			t.StartStep(2) // 要查构建列表，同上算「下载核心」这一步
+			if full := mcsrc.ForgeFullBuild(ctx, req.MC, req.Build); full != req.Build {
+				t.Logf("Forge %s 的完整构建号是 %s", req.Build, full)
+				req.Build = full
+			}
+		}
+	}
+	installer, err := startCoreDownload(ctx, t, req, dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	t.Logf("Java 就绪: %s", javaPath)
-
-	if err := MkdirCreating(dir, req.Name); err != nil {
-		return err
-	}
-
-	// ---- 步骤 2：下载核心 ----
-	t.StartStep(2)
 	inst := &Instance{
 		Settings: Settings{
 			Name: req.Name, Core: req.Core, MC: req.MC, Build: req.Build,
 			JavaMajor: javaMajor, JavaPath: javaPath,
 			XmxMB: req.XmxMB, XmsMB: min(1024, req.XmxMB),
-			CreatedAt: time.Now(),
+			CreatedAt:    time.Now(),
+			LanBroadcast: cloneBoolPtr(req.LanBroadcast),
 		},
 		Dir: dir, Console: newConsole(),
 	}
@@ -258,20 +359,20 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 	switch req.Core {
 	case mcsrc.CoreVanilla:
 		if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC, dir, "server.jar"); err != nil {
-			return err
+			return nil, err
 		}
 		inst.LaunchTarget = "jar:server.jar"
 
 	case mcsrc.CoreFabric:
 		installerV, err := mcsrc.FabricInstallerVersion(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		loader := req.Build
 		if loader == "" || loader == "latest" {
 			loaders, err := mcsrc.FabricLoaders(ctx, req.MC)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			loader = loaders[0].ID
 			for _, l := range loaders {
@@ -284,49 +385,44 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 		}
 		art := mcsrc.FabricServerArtifact(req.MC, loader, installerV)
 		if err := fetchToInstance(ctx, t, art, "fabric", dir, art.FileName); err != nil {
-			return err
+			return nil, err
 		}
 		// 预下载原版 server.jar 并指向之，避免 Fabric 首启时从境外源慢速下载
 		t.Logf("预下载原版服务端供 Fabric 使用")
 		if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC, dir, "server.jar"); err != nil {
-			return err
+			return nil, err
 		}
 		if err := writeFileNoHardlink(filepath.Join(dir, "fabric-server-launcher.properties"),
 			[]byte("serverJar=server.jar\n"), 0o644); err != nil {
-			return err
+			return nil, err
 		}
 		inst.LaunchTarget = "jar:" + art.FileName
 
 	case mcsrc.CoreForge:
-		art := mcsrc.ForgeInstallerArtifact(ctx, req.MC, req.Build)
-		if err := fetchToInstance(ctx, t, art, "forge", dir, art.FileName); err != nil {
-			return err
-		}
-		// 传统 Forge（<=1.16.5）安装器会直连 Mojang 下载原版服务端，
+		// 传统 Forge（<=1.16.5）和现代 Forge（>=1.17）安装器都会直连 Mojang 下载原版服务端，
 		// 预放置到其检查路径可让安装器校验哈希后跳过下载。
 		if newer117, err := mcsrc.NewerOrEqual(ctx, req.MC, "1.17"); err == nil && !newer117 {
 			t.Logf("预放置原版服务端（加速安装器）")
 			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
 				dir, "minecraft_server."+req.MC+".jar"); err != nil {
-				return err
+				return nil, err
+			}
+		} else {
+			t.Logf("预放置原版服务端（加速安装器）")
+			preDest := ForgeVanillaRelPath(filepath.Join(dir, installer), req.MC)
+			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
+				dir, preDest); err != nil {
+				return nil, err
 			}
 		}
 		needInstaller = true
 
 	case mcsrc.CoreNeoForge:
-		_, paths, err := mcsrc.NeoBuilds(ctx, req.MC)
-		if err != nil {
-			return err
-		}
-		art := mcsrc.NeoInstallerArtifact(ctx, req.Build, paths[req.Build])
-		if err := fetchToInstance(ctx, t, art, "neoforge", dir, art.FileName); err != nil {
-			return err
-		}
 		// 预放置原版服务端到安装器的校验路径，跳过其直连 Mojang 的大文件下载
 		t.Logf("预放置原版服务端（加速安装器）")
 		preDest := filepath.Join("libraries", "net", "minecraft", "server", req.MC, "server-"+req.MC+".jar")
 		if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC, dir, preDest); err != nil {
-			return err
+			return nil, err
 		}
 		needInstaller = true
 
@@ -334,10 +430,10 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 		// 通用 jar 型核心（Paper/Purpur/Leaves/Folia/Mohist/Banner/Velocity/Waterfall）
 		art, err := mcsrc.GenericArtifact(ctx, req.Core, req.MC, req.Build)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := fetchToInstance(ctx, t, art, string(req.Core), dir, "server.jar"); err != nil {
-			return err
+			return nil, err
 		}
 		inst.LaunchTarget = "jar:server.jar"
 	}
@@ -345,25 +441,20 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 	// ---- 步骤 3：运行安装器（仅 Forge/NeoForge） ----
 	t.StartStep(3)
 	if needInstaller {
-		installerName := ""
-		if req.Core == mcsrc.CoreForge {
-			installerName = fmt.Sprintf("forge-%s-%s-installer.jar", req.MC, req.Build)
-		} else {
-			installerName = fmt.Sprintf("neoforge-%s-installer.jar", req.Build)
+		t.Logf(InstallerStartLog)
+		if err := runInstaller(ctx, t, javaPath, dir, installer); err != nil {
+			return nil, err
 		}
-		t.Logf("运行官方安装器（将从网络下载依赖库，耗时视网络情况数分钟）...")
-		if err := runInstaller(ctx, t, javaPath, dir, installerName); err != nil {
-			return err
-		}
-		target, err := locateLaunchTarget(dir, req.Core, ctx, req.MC)
+		target, err := finishInstaller(ctx, t, req, dir, installer)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		inst.LaunchTarget = target
-		t.Logf("启动目标: %s", target)
-		os.Remove(filepath.Join(dir, installerName))
 	} else {
 		t.Logf("该核心无需安装步骤，跳过")
+	}
+	if req.CoreOnly { // 重新安装核心：服务器原有的配置和 log4j 防护都不动，最后一步由调用方自己标
+		return inst, nil
 	}
 
 	// ---- 步骤 4：写入配置 ----
@@ -373,11 +464,11 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 	} else {
 		if err := writeFileNoHardlink(filepath.Join(dir, "eula.txt"),
 			[]byte("# 用户已在 MineDeck 中确认同意 Minecraft EULA (https://aka.ms/MinecraftEULA)\neula=true\n"), 0o644); err != nil {
-			return err
+			return nil, err
 		}
 		props, err := LoadProps(filepath.Join(dir, "server.properties"))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		props.Set("server-port", fmt.Sprintf("%d", req.Port))
 		props.Set("online-mode", strconv.FormatBool(req.OnlineMode))
@@ -400,42 +491,37 @@ func (m *Manager) runCreateWith(ctx context.Context, t *tasks.Task, req CreateRe
 			props.Set("gamemode", req.Gamemode)
 		}
 		if err := props.Save(filepath.Join(dir, "server.properties")); err != nil {
-			return err
+			return nil, err
 		}
 		// log4shell 防护（老版本）
 		if err := applyLog4jMitigation(ctx, t, inst); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
-	// ---- 放地图（用已有地图开服）：在登记实例之前，失败就整台不建 ----
-	if req.WorldPlan != "" {
-		if m.worldPlacer == nil {
-			return fmt.Errorf("地图导入功能没有准备好")
-		}
-		if err := m.worldPlacer(ctx, t, req.WorldOwner, req.WorldPlan, req.Name, dir); err != nil {
-			return fmt.Errorf("没能把地图放进新服务器：%w", err)
-		}
-	}
-
-	// ---- 步骤 5：完成初始化后才发布实例 ----
-	t.StartStep(5)
-	return m.completeCreate(parent, t, inst, withCreateWhitelist(t, req, beforePublish))
+	return inst, nil
 }
 
-// withCreateWhitelist 发布之前最后一步：把白名单开关写进 server.properties。放在 beforePublish（整合包的下载和覆盖目录）之后：
-// 覆盖目录可以带着整合包自己的 server.properties 整个盖上来，白名单以表单上的开关为准。代理端没有这个文件，不写。
+// withCreateWhitelist 发布之前最后一步：把图标、白名单开关与初始白名单玩家写进目录。保持 3 参签名兼容既有测试。
 func withCreateWhitelist(t *tasks.Task, req CreateReq, beforePublish func(*Instance) error) func(*Instance) error {
-	if mcsrc.KindOf(req.Core) == mcsrc.KindProxy {
-		return beforePublish
-	}
+	return withCreateWhitelistCtx(context.Background(), t, req, beforePublish)
+}
+
+// 先后不能换：beforePublish（整合包覆盖、服务端包解压）会带来别人的 server.properties、server-icon.png、whitelist.json，
+// 白名单开关、图标和初始白名单玩家要按它们落盘以后的样子写（玩家的 UUID 按那时的正版验证设置算）。
+func withCreateWhitelistCtx(ctx context.Context, t *tasks.Task, req CreateReq, beforePublish func(*Instance) error) func(*Instance) error {
 	return func(i *Instance) error {
 		if beforePublish != nil {
 			if err := beforePublish(i); err != nil {
 				return err
 			}
 		}
-		return writeCreateWhitelist(t, i.Dir, req.Whitelist)
+		if mcsrc.KindOf(req.Core) != mcsrc.KindProxy {
+			if err := writeCreateWhitelist(t, i.Dir, req.Whitelist); err != nil {
+				return err
+			}
+		}
+		return writeCreateExtras(ctx, t, i.Dir, req)
 	}
 }
 
@@ -474,7 +560,7 @@ func (m *Manager) completeCreate(ctx context.Context, t *tasks.Task, i *Instance
 		return context.Canceled
 	}
 	// 覆盖目录可能使用文件别名：最终控制文件必须来自这份初始化好的内存设置。
-	if err := writeRunBat(i); err != nil {
+	if err := writeRunScript(i); err != nil {
 		return err
 	}
 	if err := m.saveInstance(i); err != nil {
@@ -484,16 +570,29 @@ func (m *Manager) completeCreate(ctx context.Context, t *tasks.Task, i *Instance
 	if err := markCreated(i.Dir); err != nil {
 		t.Logf("服务器已创建。创建记号没能去掉（%v），不影响使用", err)
 	}
+	if !i.hasPendingCache() {
+		i.initPendingCount()
+	}
 	m.mu.Lock()
 	m.insts[i.Name] = i
 	m.mu.Unlock()
-	t.Logf("服务器创建完成 ✔")
+	if t.Snapshot().Kind == "modpack" {
+		t.Logf("整合包导入完成 ✔")
+	} else {
+		t.Logf("服务器创建完成 ✔")
+	}
 	return nil
 }
 
 // cancelledOr 任务是用户点了取消才停下的：报「已取消」，不把流水线里冒出来的那句 context canceled 当成失败原因给人看。
 func cancelledOr(t *tasks.Task, err error) error {
 	if t.Cancelled() {
+		switch t.Snapshot().Kind {
+		case "modpack":
+			return fmt.Errorf("已取消，未导入整合包")
+		case "adopt":
+			return fmt.Errorf("已取消，未接管服务器")
+		}
 		return fmt.Errorf("已取消，没有创建服务器")
 	}
 	return err
@@ -502,7 +601,10 @@ func cancelledOr(t *tasks.Task, err error) error {
 // failCreate 新建、导入整合包、导入服务端这几种后台任务出错收尾（半成品已经按 cleanupErr 的结果清过）。
 // 用户点了取消、半成品也清干净了：任务按「已取消」结束（tasks.EndCancelled），界面显示中性的「已取消」，不是失败；
 // 取消以后没清干净的仍是失败，原因里带上清理失败的那句——文件夹里留了东西，要人去看（2026-11-14 复审发现 9，见 FailLeftover）。
+// 没有建出服务器，初始白名单那条告警（whitelist-uuid，说开服后去白名单里改）指着的服务器不存在，不留；
+// 新建、导入整合包、导入现成服务端、导入服务端包都经这里收尾，别的告警各个入口自己去掉。
 func failCreate(t *tasks.Task, err, cleanupErr error) {
+	removeWarnings(t, "whitelist-uuid")
 	err = cancelledOr(t, err)
 	if cleanupErr != nil {
 		FailLeftover(t, err, cleanupErr)
@@ -546,9 +648,59 @@ func isASCII(s string) bool {
 	return true
 }
 
+// startCoreDownload 第 2 步「下载服务端核心」的开头：标这一步；Forge / NeoForge 先把官方安装器放进 dir，返回它的文件名（别的核心返回空串）。
+// 重新安装核心（req.CoreOnly）时 prepareDir 已经标了这一步、把校验过的安装器放进 dir 了（见 reinstall.go 的 seedInstallerLibraries）：
+// 直接用，不再解析下载信息（NeoForge 要再取一次构建列表和官方 .sha1，那句校验说明会再打一遍）、不再下一遍，
+// 也不再标这一步（会清掉刚才下载安装器时换线路的提示）。新建服务器、工具箱开服验证的 dir 是新建的，没有这个文件，照常标、照常下。
+func startCoreDownload(ctx context.Context, t *tasks.Task, req CreateReq, dir string) (string, error) {
+	if req.Core != mcsrc.CoreForge && req.Core != mcsrc.CoreNeoForge {
+		t.StartStep(2)
+		return "", nil
+	}
+	if name := installerFile(req); req.CoreOnly && regularFile(filepath.Join(dir, name)) {
+		return name, nil
+	}
+	t.StartStep(2)
+	return fetchInstaller(ctx, t, req, dir)
+}
+
+// installerFile Forge / NeoForge 安装器的文件名（版本号写法正常时同 mcsrc.ForgeInstallerArtifact、NeoInstallerArtifact 的 FileName）。
+func installerFile(req CreateReq) string {
+	if req.Core == mcsrc.CoreForge {
+		return fmt.Sprintf("forge-%s-%s-installer.jar", req.MC, req.Build)
+	}
+	return fmt.Sprintf("neoforge-%s-installer.jar", req.Build)
+}
+
+// fetchInstaller 解析 Forge / NeoForge 官方安装器的下载信息（NeoForge 先取构建列表，再向官方要 .sha1），经下载缓存放进 dir，返回文件名。
+// 新建服务器的第 2 步和重新安装时先下安装器（fetchSeedInstaller）共用这一份。
+func fetchInstaller(ctx context.Context, t *tasks.Task, req CreateReq, dir string) (string, error) {
+	var art mcsrc.Artifact
+	cacheKey := ""
+	switch req.Core {
+	case mcsrc.CoreForge:
+		art, cacheKey = mcsrc.ForgeInstallerArtifact(ctx, req.MC, req.Build), "forge"
+	case mcsrc.CoreNeoForge:
+		_, paths, err := mcsrc.NeoBuilds(ctx, req.MC)
+		if err != nil {
+			return "", err
+		}
+		art, cacheKey = mcsrc.NeoInstallerArtifact(ctx, req.Build, paths[req.Build]), "neoforge"
+	default:
+		return "", errors.New("这个核心没有安装器")
+	}
+	if err := fetchToInstance(ctx, t, art, cacheKey, dir, art.FileName); err != nil {
+		return "", err
+	}
+	return art.FileName, nil
+}
+
 // fetchToInstance 下载工件到共享缓存，再复制进实例目录。
 func fetchToInstance(ctx context.Context, t *tasks.Task, art mcsrc.Artifact, cacheKey, dir, destName string) error {
 	cachePath := filepath.Join(app.CacheDir, filepath.FromSlash(cacheKey), art.FileName)
+	if art.Note != "" { // 比如 NeoForge 安装器的校验值是从哪来的
+		t.Logf("%s", art.Note)
+	}
 	if err := dl.Fetch(ctx, dl.Request{
 		URLs: art.URLs, Dest: cachePath,
 		SHA1: art.SHA1, SHA256: art.SHA256, MD5: art.MD5, MinSize: art.MinSize,
@@ -556,6 +708,7 @@ func fetchToInstance(ctx context.Context, t *tasks.Task, art mcsrc.Artifact, cac
 			t.Logf("从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试", host, art.FileName, err)
 			t.NetRetry(host, "下载失败")
 		},
+		Probe: app.ProbeCore(), OnSwitch: SwitchLogger(t, art.FileName), // B5-39、B5-40，见 installer_libs.go、internal/dl
 	}, t.ProgressFn("下载 "+art.FileName)); err != nil {
 		return err
 	}
@@ -597,9 +750,34 @@ func copyFileContext(ctx context.Context, src, dst string) error {
 	return cerr
 }
 
+// finishInstaller 安装器跑完以后：找到启动方式，核对启动要用的文件都在（缺了就让任务失败，说清缺什么），再删掉安装器。
+// 重新安装核心（req.CoreOnly）这里不核对：runReinstall 换进去以前用同一个 verifyStagedLaunch 核对，不核对两遍。
+func finishInstaller(ctx context.Context, t *tasks.Task, req CreateReq, dir, installer string) (string, error) {
+	target, err := locateLaunchTarget(dir, req.Core, ctx, req.MC, req.Build)
+	if err != nil {
+		return "", err
+	}
+	t.Logf("启动目标: %s", target)
+	if !req.CoreOnly {
+		n, err := VerifyInstalledLaunch(dir, target)
+		if err != nil {
+			return "", err
+		}
+		t.Logf("已核对启动要用的 %d 个文件，都在", n)
+	}
+	os.Remove(filepath.Join(dir, installer))
+	return target, nil
+}
+
 // runInstaller 以匹配的 Java 运行 Forge/NeoForge 官方安装器（--installServer）。
-// 加固：镜像参数（--mirror 指向 BMCLAPI）+ 网络抖动自动重试。
+// 加固：共享库缓存复用 + 镜像参数（--mirror 指向 BMCLAPI）+ 网络抖动自动重试 + 失败时保留安装日志。
 func runInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string) error {
+	installerPath := filepath.Join(dir, installerJar)
+	// B5-32：依赖库先由 MineDeck 自己下进共享缓存（见 installer_libs.go），下面再放进服务器文件夹
+	if err := prefetchInstallerLibraries(ctx, t, dir, installerPath); err != nil {
+		return err
+	}
+	restoreCachedLibraries(ctx, t, dir, installerPath)
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
 		if attempt > 1 {
@@ -612,24 +790,38 @@ func runInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar
 			}
 		}
 		lastErr = runInstallerOnce(ctx, t, javaExe, dir, installerJar)
+		// 无论成败，立即把校验通过的依赖库回收到共享缓存，防止失败清理目录后重复下载
+		harvestInstalledLibraries(dir, installerPath)
 		if lastErr == nil {
 			return nil
 		}
 		if ctx.Err() != nil {
+			preserveInstallerLog(dir, installerJar)
 			return ctx.Err()
 		}
 	}
-	return errhint.Wrap(fmt.Errorf("安装器多次运行失败：%w。请查看服务器文件夹里的 installer.jar.log，或在「设置 → 下载与网络」中切换下载源后重试。", lastErr), "可以在「设置 → 下载与网络」切换下载源重试，或查看安装日志")
+	if savedLog := preserveInstallerLog(dir, installerJar); savedLog != "" {
+		t.Logf("安装器日志已保存到：%s", savedLog)
+		return errhint.Wrap(fmt.Errorf("安装器多次运行失败：%w。安装日志已保存到 %s，也可在「设置 → 下载与网络」中切换下载源后重试。", lastErr, savedLog), "可以在「设置 → 下载与网络」切换下载源重试，或查看已保存的安装日志")
+	}
+	return errhint.Wrap(fmt.Errorf("安装器多次运行失败：%w。可在「设置 → 下载与网络」中切换下载源后重试，或展开任务日志查看输出。", lastErr), "可以在「设置 → 下载与网络」切换下载源重试，或查看安装日志")
+}
+
+// installerArgs 跑安装器的参数。--mirror 只给认它的：老式安装器（1.7.10 到 1.12.2 的 14.23.5.2847）没有这个选项，带上就报
+// 「'mirror' is not a recognized option」退出，这些版本用默认的下载源一直装不上。2026-12-22 抽查了 1.7.10 到 26.3 的 108 个
+// 安装器，老式的 44 个都不认，新的 64 个都认。
+func installerArgs(dir, installerJar string) []string {
+	args := []string{"-jar", installerJar, "--installServer", "."}
+	if !app.OfficialOnly() && !legacyInstaller(filepath.Join(dir, installerJar)) {
+		args = append(args, "--mirror", "https://bmclapi2.bangbang93.com/maven/")
+	}
+	return args
 }
 
 func runInstallerOnce(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string) error {
 	cctx, cancel := context.WithTimeout(ctx, 40*time.Minute)
 	defer cancel()
-	args := []string{"-jar", installerJar, "--installServer", "."}
-	if !app.OfficialOnly() {
-		args = append(args, "--mirror", "https://bmclapi2.bangbang93.com/maven/")
-	}
-	cmd := exec.CommandContext(cctx, javaExe, args...)
+	cmd := exec.CommandContext(cctx, javaExe, installerArgs(dir, installerJar)...)
 	cmd.Dir = dir
 	cmd.Env = cleanEnv()
 	hideWindow(cmd)
@@ -646,8 +838,8 @@ func runInstallerOnce(ctx context.Context, t *tasks.Task, javaExe, dir, installe
 	var nw installerNet
 	var said installerSaid
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line != "" {
+		line := strings.TrimRight(sc.Text(), "\r\n ")
+		if strings.TrimSpace(line) != "" {
 			t.Logf("[安装器] %s", line)
 			said.line(line)
 			if what := nw.line(line); what != "" {
@@ -672,19 +864,41 @@ func runInstallerOnce(ctx context.Context, t *tasks.Task, javaExe, dir, installe
 		return err
 	}
 	if !said.success {
-		t.Logf("⚠ 安装器正常退出了，但没有看到它说安装成功。服务器开不起来的话，删掉这台重新建一次")
+		t.Logf("⚠ 安装器正常退出了，但没有看到它说安装成功。服务器开不起来的话，可以在服务器详情页的「···」里重新安装核心")
 	}
 	return nil
 }
 
-// installerSaid 安装器的输出里和「到底装成没有」有关的两句话。
+// installerFailSaid 官方安装器在安装失败或中止时输出的总结句。
+// 依据（对照官方安装器源码）：
+//   - Forge 2.0（MinecraftForge/Installer 2.0 分支 SimpleInstaller.java）与 NeoForge
+//     （neoforged/LegacyInstaller main 分支 SimpleInstaller.java）：动作返回失败时输出
+//     "There was an error during installation"，抛异常时输出 "A problem installing was detected, install cannot continue"
+//     （源码中这两处后接 System.exit(1)）；安装器路径含 "!/" 时输出
+//     "Due to java limitation, please do not run this jar in a folder ending with !" 后直接 return（以 0 退出）。
+//   - Forge 1.x（MinecraftForge/Installer 1.x 分支 SimpleInstaller.java）：对应为
+//     "There was an error during server installation"、"A problem installing the server was detected, server install cannot continue"
+//     及同一句 "Due to java limitation..."。
+//
+// 不匹配泛泛包含 error / Exception 的行：安装器下载重试时会打印异常栈，最后仍可能正常装完。
+var installerFailSaid = []string{
+	"There was an error during installation",
+	"There was an error during server installation",
+	"A problem installing was detected",
+	"A problem installing the server was detected",
+	"Due to java limitation, please do not run this jar in a folder ending with !",
+}
+
+// installerSaid 安装器的输出里和「到底装成没有」有关的几类总结句。
 // 进程以 0 退出不等于装好了：老版本 Forge 的安装器开头会先连一下 files.minecraftforge.net 验证书，
-// 这一步失败（网络一抖就会）它打两行提示就以 0 退出，什么都没装。第一次安装时这会在后面找启动文件的
-// 地方报出来；可要是发生在重试的那一次，上一次已经把启动文件解出来了，后几步要生成的库却没有，
-// 只看退出码就会把这半截安装当成装好的，服务器一开就崩（实测遇到过：Forge 1.16.5 的交接包导入）。
+// 这一步失败（网络一抖就会）它打两行提示就以 0 退出，什么都没装；路径含 "!/" 时也会打一句提示直接 return；
+// 其余情况即使输出里已经宣告安装失败，若进程因包装脚本或异常原因仍以 0 退出，同样不能当成装好了。
+// 第一次安装时这会在后面找启动文件的地方报出来；可要是发生在重试的那一次，上一次已经把启动文件解出来了，
+// 后几步要生成的库却没有，只看退出码就会把这半截安装当成装好的，服务器一开就崩（实测遇到过：Forge 1.16.5 的交接包导入）。
 type installerSaid struct {
-	success   bool // 说了「The server installed successfully」
-	certAbort bool // 说了证书校验没过
+	success   bool   // 说了「The server installed successfully」
+	certAbort bool   // 说了证书校验没过
+	failLine  string // 第一次见到的宣告安装出错的那一行
 }
 
 func (o *installerSaid) line(s string) {
@@ -694,13 +908,29 @@ func (o *installerSaid) line(s string) {
 	if strings.Contains(s, "Failed to validate certificates") {
 		o.certAbort = true
 	}
+	if o.failLine == "" {
+		for _, kw := range installerFailSaid {
+			if strings.Contains(s, kw) {
+				o.failLine = strings.TrimSpace(s)
+				break
+			}
+		}
+	}
 }
 
-// err 以 0 退出以后还要不要算失败。只认已经见过的那一种：证书校验没过、又没说装成功。
-// 别的情况不拦（没法保证每个版本的安装器成功时都说同一句话），调用方只记一行提醒。
+// err 以 0 退出以后还要不要算失败。分三种情况：
+//   - 说了装成功：不算失败（即使前面下载重试时打过异常栈或错误提示）；
+//   - 没说装成功，但输出了证书预检失败或安装出错总结句：算失败，交由 runInstaller 走现有重试与保留安装日志；
+//   - 既没说装成功、也没见到已知的出错总结句：不拦（没法保证每个版本的安装器成功时都说同一句话），调用方只记一行提醒。
 func (o installerSaid) err() error {
-	if o.certAbort && !o.success {
+	if o.success {
+		return nil
+	}
+	if o.certAbort {
 		return fmt.Errorf("安装器连不上 Forge 的服务器（证书校验没过），什么都没装就退出了")
+	}
+	if o.failLine != "" {
+		return fmt.Errorf("安装器以 0 退出，但输出里报了安装出错：%s", o.failLine)
 	}
 	return nil
 }
@@ -740,31 +970,107 @@ func (w *installerNet) line(s string) string {
 	return "连不上"
 }
 
-// locateLaunchTarget 在安装完成的目录中定位启动方式。
-func locateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc string) (string, error) {
-	// 现代 Forge / NeoForge：@参数文件
-	for _, pattern := range []string{
-		"libraries/net/minecraftforge/forge/*/win_args.txt",
-		"libraries/net/neoforged/neoforge/*/win_args.txt",
+func preferredArgsFiles(goos string) (primary, fallback string) {
+	if goos == "windows" {
+		return "win_args.txt", ""
+	}
+	return "unix_args.txt", "win_args.txt"
+}
+
+// locateLaunchTarget 在安装完成的目录中定位启动方式。build 是这一次装的构建号。
+// 服务器文件夹里可能并排放着几个版本：换构建是在原地跑安装器，旧版本的文件夹（老 Forge 是根目录的旧 jar）都还留着。
+// 要认这一次装的那个，不能见到第一个就用——以前就是取第一个，按字面排旧的在前时（47.4.20 换 47.4.29），
+// 换完构建启动的还是旧版本，界面上却显示换好了。
+// 没有对得上的：只有一个候选时用它（新建、重新安装核心都是在空文件夹里装，只会有一个）；有好几个就报错，不猜。
+// build 为空（调用方不知道装的是哪个构建）时同以前，取第一个。
+func locateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc, build string) (string, error) {
+	return locateLaunchTargetForOS(dir, core, ctx, mc, build, runtime.GOOS)
+}
+
+func locateLaunchTargetForOS(dir string, core mcsrc.Core, ctx context.Context, mc, build, goos string) (string, error) {
+	// 模式只用在 dir 里面那一段（fs.Glob 返回斜杠分隔的相对路径）：整条路径进了模式，存放位置或服务器文件夹名里的方括号
+	// （「[1.20.1]机械动力」）会被当成通配符，装好了也一个都找不到。读不了的文件夹当作没有，照旧落到下面「未生成可识别的启动文件」。
+	// 构建号不放进模式：找出来以后再按名字比（launchTargetIsBuild）
+	root := os.DirFS(dir)
+	primary, fallback := preferredArgsFiles(goos)
+	// 现代 Forge / NeoForge：@参数文件（Windows 只认 win_args.txt；非 Windows 按版本目录挑 unix_args.txt，缺失时回退 win_args.txt，汇总后再按构建号挑）
+	for _, baseDir := range []string{
+		"libraries/net/minecraftforge/forge/*",
+		"libraries/net/neoforged/neoforge/*",
 	} {
-		if ms, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(pattern))); len(ms) > 0 {
-			rel, err := filepath.Rel(dir, ms[0])
+		primaryMatches, err := fs.Glob(root, baseDir+"/"+primary)
+		if err != nil {
+			return "", err
+		}
+		var cands []string
+		seenDir := make(map[string]bool, len(primaryMatches))
+		for _, rel := range primaryMatches {
+			seenDir[path.Dir(rel)] = true
+			cands = append(cands, rel)
+		}
+		if fallback != "" {
+			fbMatches, err := fs.Glob(root, baseDir+"/"+fallback)
 			if err != nil {
 				return "", err
 			}
-			return "args:" + filepath.ToSlash(rel), nil
+			for _, rel := range fbMatches {
+				if !seenDir[path.Dir(rel)] {
+					cands = append(cands, rel)
+				}
+			}
+		}
+		if len(cands) > 0 {
+			return pickLaunchTarget("args:", cands, mc, build)
 		}
 	}
 	// 传统 Forge（<=1.16.5）：直接生成的 forge-*.jar
-	if ms, _ := filepath.Glob(filepath.Join(dir, "forge-*.jar")); len(ms) > 0 {
-		for _, m := range ms {
-			base := filepath.Base(m)
-			if !strings.Contains(base, "installer") {
-				return "jar:" + base, nil
+	ms, err := fs.Glob(root, "forge-*.jar")
+	if err != nil {
+		return "", err
+	}
+	ms = slices.DeleteFunc(ms, func(base string) bool { return strings.Contains(base, "installer") })
+	if len(ms) > 0 {
+		return pickLaunchTarget("jar:", ms, mc, build)
+	}
+	if savedLog := preserveInstallerLog(dir, ""); savedLog != "" {
+		return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，安装日志已保存到 %s", savedLog)
+	}
+	return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，请展开任务日志查看安装器输出")
+}
+
+// pickLaunchTarget 从并排的几个启动文件里（cands 是服务器文件夹里的相对路径，kind 是 "args:" 或 "jar:"）挑出构建 build 的那个。
+// 规则见 locateLaunchTarget。
+func pickLaunchTarget(kind string, cands []string, mc, build string) (string, error) {
+	if build != "" {
+		for _, c := range cands {
+			if launchTargetIsBuild(kind+c, mc, build) {
+				return kind + c, nil
 			}
 		}
+		if len(cands) > 1 {
+			return "", fmt.Errorf("没有找到构建 %s 的启动文件：服务器文件夹里有 %d 个别的版本（%s 等），不确定该用哪一个", build, len(cands), cands[0])
+		}
 	}
-	return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，请查看服务器文件夹中的 installer.log")
+	return kind + cands[0], nil
+}
+
+// launchTargetIsBuild 启动方式 target 指的是不是 Minecraft mc 下构建 build 装出来的文件，按安装器起的名字认：
+//   - 参数文件所在的文件夹：Forge 是「<mc>-<构建>」（1.20.1-47.4.29），NeoForge 就是构建号（21.1.77）；
+//   - 老 Forge 根目录的 jar：forge-<mc>-<构建>.jar，更老的后面还带一段（-universal.jar）。
+//     只比前缀不行：构建 36.2.3 会对上 forge-1.16.5-36.2.34.jar。
+func launchTargetIsBuild(target, mc, build string) bool {
+	if build == "" {
+		return false
+	}
+	if rel, ok := strings.CutPrefix(target, "args:"); ok {
+		ver := path.Base(path.Dir(rel))
+		return ver == build || ver == mc+"-"+build
+	}
+	if jar, ok := strings.CutPrefix(target, "jar:"); ok {
+		rest, ok := strings.CutPrefix(jar, "forge-"+mc+"-"+build)
+		return ok && (rest == ".jar" || strings.HasPrefix(rest, "-"))
+	}
+	return false
 }
 
 // log4shell 缓解参数（Mojang 官方方案，见 minecraft.net 2021-12-10 的公告）：
@@ -777,7 +1083,8 @@ func locateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc str
 // noLookups 对 1.7 ~ 1.16.5 不起作用，没有坏处，和以前一样带着：已经建好的服务器里都有它。
 //
 // 上面是按 Minecraft 版本分的。要套官方配置的那两段，再看一眼服务端 jar 自带的 log4j：看得出是修过的版本就不套
-// （2021 年 12 月以后的 Paper 构建；CraftBukkit 系套上 Mojang 的配置控制台没有输出），判断不了的照旧套，见 log4j_bundled.go。
+// （2021 年 12 月以后的 Paper 构建），判断不了的照旧套，见 log4j_bundled.go；CraftBukkit 系（Spigot、老构建的 Paper）套上
+// Mojang 的配置控制台没有输出，改套 MineDeck 自带的那份（见 log4j_craftbukkit.go 的 log4jWantXML）。
 // 新建、接管、导入、交接包（addLog4jFlags）、保存与预览参数（log4jFlagsFor）、程序启动后和启动服务器时的整理（log4j_migrate.go）都按这一条。
 const (
 	log4jNoLookups = "-Dlog4j2.formatMsgNoLookups=true"
@@ -858,7 +1165,7 @@ func customLog4jConflictParts(mc, xml string) (title, detail string) {
 
 // addLog4jFlags 往 i.ExtraJVM 里加上该有的参数。要官方配置的先下载，下载不成不加引用：引用一个不存在的配置文件，
 // log4j 会退回只输出 ERROR 的默认配置，控制台和「启动完成」的判断都会失效。
-// 服务端自带的 log4j 看得出是修过的（见 log4j_bundled.go），不套官方配置：用不着，而且 CraftBukkit 系套上以后控制台没有输出。
+// 服务端自带的 log4j 看得出是修过的（见 log4j_bundled.go），不套配置：用不着。CraftBukkit 系套 MineDeck 自带的那份（log4jWantXML），不用下载。
 // 接管已有服务器时，如果文件夹里已经有同名但不是官方那份的日志配置，不替换、不加引用；旧记录里还没有这条引用时在接管结果和控制台说明（A26）。
 func addLog4jFlags(ctx context.Context, t *tasks.Task, i *Instance, noLookups bool, xml string) {
 	if noLookups {
@@ -870,6 +1177,10 @@ func addLog4jFlags(ctx context.Context, t *tasks.Task, i *Instance, noLookups bo
 	jar := viewLog4jJar(i.Dir, i.LaunchTarget)
 	if jar.fixed {
 		t.Logf("这个服务端自带的 log4j 是 %s，已经修过 log4shell，不用再套 Mojang 的日志配置（%s）", jar.ver, xml)
+		return
+	}
+	if cb := log4jWantXML(xml, jar); cb != xml {
+		addCraftBukkitLog4j(t, i, cb)
 		return
 	}
 	if i.Adopted {
@@ -884,9 +1195,6 @@ func addLog4jFlags(ctx context.Context, t *tasks.Task, i *Instance, noLookups bo
 	}
 	i.ExtraJVM = append(i.ExtraJVM, log4jConfigKey+xml)
 	t.Logf("已启用 log4shell 漏洞缓解（Mojang 官方方案，%s）", xml)
-	if jar.quiet {
-		t.Logf("⚠ %s", log4jQuietNote)
-	}
 }
 
 // warnAdoptedCustomLog4j 接管服务器时目录里已有同名但非官方的日志配置，不覆盖、不强加引用，仅记录告警（A26）。
@@ -921,7 +1229,7 @@ var fetchLog4jXML = func(ctx context.Context, dir, name string) error { // 是�
 	return dl.Fetch(ctx, dl.Request{URLs: mcsrc.URLPair(xmlURL), Dest: filepath.Join(dir, name), MinSize: 100, SHA1: sum}, nil)
 }
 
-// restoreLog4jXML 启动参数里引用着官方日志配置的实例，确认那份文件还是官方的（不是就重新下载）。
+// restoreLog4jXML 启动参数里引用着官方日志配置的实例，确认那份文件还是官方的（不是就重新下载）；引用着自带那份的确认是原样（restoreCraftBukkitLog4j）。
 // 整合包导入收尾时调：覆盖目录和清单里的文件是在它下载好以后才写进来的。
 func restoreLog4jXML(ctx context.Context, t *tasks.Task, i *Instance) {
 	args := i.ExtraJVMSnapshot()
@@ -933,10 +1241,11 @@ func restoreLog4jXML(ctx context.Context, t *tasks.Task, i *Instance) {
 			t.Logf("⚠ 没能确认 log4j 防护配置是官方的那一份（%v）。联网以后可以删掉服务器文件夹里的 %s 再重新导入", err, name)
 		}
 	}
+	restoreCraftBukkitLog4j(t, i)
 }
 
-// checkLog4jSelfFixed 查服务端自带的 log4j 是否已经修过 log4shell（同包测试里可换慢替身验证锁粒度）。
-var checkLog4jSelfFixed = log4jSelfFixed
+// checkLog4jJar 看服务端 jar 自带的 log4j 修没修过、是不是 CraftBukkit 系（同包测试里可换慢替身验证锁粒度）。
+var checkLog4jJar = viewLog4jJar
 
 // log4jFlagsFor 按设置副本与实例目录计算保存/预览 JVM 参数时须强制保留的 log4shell 缓解参数（不依赖 Instance 锁），
 // 判定与 applyLog4jMitigation 一致；只读本地清单不联网（mcsrc.NewerOrEqualCached），判定不了版本时保守沿用已有参数，
@@ -955,13 +1264,15 @@ func log4jFlagsFor(s Settings, dir string) (flags []string, skippedXML string) {
 		if noLookups {
 			flags = append(flags, log4jNoLookups)
 		}
-		if xml != "" && !checkLog4jSelfFixed(dir, s.LaunchTarget) {
-			flags = append(flags, log4jConfigKey+xml)
+		if xml != "" {
+			if want := log4jWantXML(xml, checkLog4jJar(dir, s.LaunchTarget)); want != "" {
+				flags = append(flags, log4jConfigKey+want)
+			}
 		}
 	}
-	// 官方 xml 只在创建、接管、导入和换配置（log4j_migrate.go）时下载：
+	// 官方 xml 只在创建、接管、导入和换配置（log4j_migrate.go）时下载，自带的那份在这几处和开服前写：
 	// 文件不在（当初下载失败 / 被删）就不强加引用——引用不存在的配置文件会令 log4j 退回只输出 ERROR 的默认配置；
-	// 文件在但内容不是官方那份（A25 保存参数校验）也绝不强加引用，并记下文件名供结果说明。
+	// 文件在但内容不是官方那份（A25 保存参数校验）也绝不强加引用，并记下文件名供结果说明（自带的那份开服前会整份重写，不用说明）。
 	flags = slices.DeleteFunc(flags, func(a string) bool {
 		name, ok := strings.CutPrefix(a, log4jConfigKey)
 		if !ok {
@@ -969,7 +1280,7 @@ func log4jFlagsFor(s Settings, dir string) (flags []string, skippedXML string) {
 		}
 		exists, official := log4jXMLOnDisk(dir, name)
 		if !official {
-			if exists {
+			if exists && !isCraftBukkitXML(name) {
 				skippedXML = name
 			}
 			return true
@@ -1028,7 +1339,96 @@ func withJVMFlags(args, flags []string) []string {
 // 再强制成 UTF-8，MineDeck 按 GBK 解反而成了乱码。
 var consoleUTF8 = []string{"-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8"}
 
-// launchArgs 构造 JVM 启动参数（进程托管与 run.bat 共用同一套逻辑）。
+const fullStackTraceFlag = "-XX:-OmitStackTraceInFastThrow"
+
+func hasFastThrowArg(extra []string) bool {
+	for _, a := range extra {
+		if strings.Contains(strings.ToLower(a), "omitstacktraceinfastthrow") {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveArgsRel 根据当前系统将 args: 相对路径在 win_args.txt 与 unix_args.txt 之间自适应切换：
+// 非 Windows 上同目录存在 unix_args.txt 时改用之，Windows 上同目录存在 win_args.txt 时改用之；仅单文件存在时原样保留。
+func resolveArgsRel(dir, rel string) string {
+	return resolveArgsRelForOS(dir, rel, runtime.GOOS)
+}
+
+func resolveArgsRelForOS(dir, rel, goos string) string {
+	if dir == "" || rel == "" {
+		return rel
+	}
+	slash := strings.ReplaceAll(rel, `\`, "/")
+	idx := strings.LastIndexByte(slash, '/')
+	if idx < 0 {
+		return rel
+	}
+	dirPart, filePart := slash[:idx+1], slash[idx+1:]
+	var targetFile string
+	if goos == "windows" {
+		if strings.EqualFold(filePart, "unix_args.txt") {
+			targetFile = "win_args.txt"
+		}
+	} else {
+		if strings.EqualFold(filePart, "win_args.txt") {
+			targetFile = "unix_args.txt"
+		}
+	}
+	if targetFile == "" {
+		return rel
+	}
+	sibling := dirPart + targetFile
+	local := filepath.FromSlash(sibling)
+	if !filepath.IsLocal(local) {
+		return rel
+	}
+	if regularFile(filepath.Join(dir, local)) {
+		return sibling
+	}
+	return rel
+}
+
+func resolveLaunchTarget(dir, target string) string {
+	if rest, ok := strings.CutPrefix(target, "args:"); ok {
+		return "args:" + resolveArgsRel(dir, rest)
+	}
+	return target
+}
+
+func argsTargetDir(target string) (string, bool) {
+	rest, ok := strings.CutPrefix(target, "args:")
+	if !ok {
+		return "", false
+	}
+	norm := strings.ReplaceAll(strings.TrimSpace(rest), `\`, "/")
+	idx := strings.LastIndexByte(norm, '/')
+	if idx <= 0 {
+		return "", false
+	}
+	base := norm[idx+1:]
+	if !strings.EqualFold(base, "win_args.txt") && !strings.EqualFold(base, "unix_args.txt") {
+		return "", false
+	}
+	return strings.ToLower(norm[:idx]), true
+}
+
+// sameLaunchTarget 判断两个 LaunchTarget 是否指向同一启动目标；
+// 同一版本目录下的 win_args.txt 与 unix_args.txt 视为等价的跨系统姊妹目标。
+func sameLaunchTarget(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	da, okA := argsTargetDir(a)
+	db, okB := argsTargetDir(b)
+	return okA && okB && da == db
+}
+
+// launchArgs 构造 JVM 启动参数（进程托管与启动脚本共用同一套逻辑）。
 func launchArgs(i *Instance) []string {
 	args := []string{
 		fmt.Sprintf("-Xms%dM", i.XmsMB),
@@ -1038,8 +1438,12 @@ func launchArgs(i *Instance) []string {
 	if i.ConsoleEncoding != "gbk" {
 		args = append(args, consoleUTF8...)
 	}
+	if !hasFastThrowArg(i.ExtraJVM) {
+		args = append(args, fullStackTraceFlag)
+	}
 	args = append(args, i.ExtraJVM...)
 	if rest, ok := strings.CutPrefix(i.LaunchTarget, "args:"); ok {
+		rest = resolveArgsRel(i.Dir, rest)
 		args = append(args, "@"+filepath.FromSlash(rest), "nogui")
 	} else if rest, ok := strings.CutPrefix(i.LaunchTarget, "jar:"); ok {
 		args = append(args, "-jar", rest, "nogui")
@@ -1128,4 +1532,61 @@ func writeRunBat(i *Instance) error {
 	// 写到一半断电不会留下半截脚本；run.bat 若是同别台服共用的符号链接或硬链接，
 	// 替换的是这台服务器自己的目录项，不会把链接指向的那份共用文件一起改掉。
 	return atomicfile.WriteProtected(filepath.Join(i.Dir, "run.bat"), []byte(sb.String()), 0o644)
+}
+
+func runScriptName() string {
+	return runScriptNameForOS(runtime.GOOS)
+}
+
+func runScriptNameForOS(goos string) string {
+	if goos == "linux" {
+		return "run.sh"
+	}
+	return "run.bat"
+}
+
+func runScriptBackup() string {
+	return runScriptBackupForOS(runtime.GOOS)
+}
+
+func runScriptBackupForOS(goos string) string {
+	if goos == "linux" {
+		return runShBackup
+	}
+	return runBatBackup
+}
+
+// shQuoteArg 把一个参数写成 POSIX sh 单引号字符串，屏蔽全部 shell 元字符（$()、反引号、$VAR、通配符、引号、空格等），
+// 并去除 \x00 及替换控制字符，确保 exec 收到一字不差的单个参数。
+func shQuoteArg(s string) string {
+	clean := batNoControl(strings.ReplaceAll(s, "\x00", ""))
+	return "'" + strings.ReplaceAll(clean, "'", `'\''`) + "'"
+}
+
+// writeRunSh 生成可在 Linux 上直接执行的启动脚本（纯 LF、0o755 权限，与 GUI 内启动等效）。
+func writeRunSh(i *Instance) error {
+	var sb strings.Builder
+	sb.WriteString("#!/usr/bin/env sh\n")
+	sb.WriteString(fmt.Sprintf("# MineDeck 生成 — %s\n", batNoControl(i.Name)))
+	sb.WriteString("cd \"$(dirname \"$0\")\" || exit 1\n")
+	sb.WriteString("exec ")
+	sb.WriteString(shQuoteArg(i.JavaPath))
+	for _, a := range launchArgs(i) {
+		sb.WriteByte(' ')
+		sb.WriteString(shQuoteArg(a))
+	}
+	sb.WriteByte('\n')
+	if strings.HasPrefix(i.LaunchTarget, "args:") {
+		content := fmt.Sprintf("# MineDeck 生成\n-Xms%dM\n-Xmx%dM\n", i.XmsMB, i.XmxMB)
+		_ = atomicfile.WriteProtected(filepath.Join(i.Dir, "user_jvm_args.txt"), []byte(content), 0o644)
+	}
+	return atomicfile.WriteProtected(filepath.Join(i.Dir, "run.sh"), []byte(sb.String()), 0o755)
+}
+
+// writeRunScript 按当前操作系统生成启动脚本：Linux 写 run.sh，Windows 与 macOS 写 run.bat。
+func writeRunScript(i *Instance) error {
+	if runtime.GOOS == "linux" {
+		return writeRunSh(i)
+	}
+	return writeRunBat(i)
 }

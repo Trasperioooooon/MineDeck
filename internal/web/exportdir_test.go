@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"minedeck/internal/ops"
 )
 
 // 导出交接包的「新建并导出」（可用性走查 R20）：请求体带 mkdir 时先建导出文件夹，只建最后一级；
@@ -35,7 +37,7 @@ func TestTransferExportMkdir(t *testing.T) {
 		t.Errorf("不在的文件夹：%s", rec.Body)
 	}
 	// 局域网会话：403，什么都不建
-	if rec := e.call(t, "POST", ip+"/transfer/export", body(missing, true, nil), 403, fromLAN); !strings.Contains(rec.Body.String(), "仅支持在本机操作") {
+	if rec := e.call(t, "POST", ip+"/transfer/export", body(missing, true, nil), 403, fromLAN); !strings.Contains(rec.Body.String(), ops.LocalOnlyMsg("仅支持在本机操作")) {
 		t.Errorf("局域网会话：%s", rec.Body)
 	}
 	if exists(missing) {

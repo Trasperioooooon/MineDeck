@@ -15,8 +15,11 @@ import (
 	"minedeck/internal/ops"
 )
 
-// maxRounds 一轮最多请求 AI 几次（工具调用到上限后还要再问一次让它收尾）。
-const maxRounds = maxTools + 3
+// 等待任务单独限次，每次实际等待可多请求一次。普通调用仍保留原来的收尾轮数。
+const (
+	maxWaits  = 8
+	maxRounds = maxTools + 3
+)
 
 // attachTTL 打包好的排错资料多久内发送有效（过期了要重新预览，免得发出去的和看到的不一样）。
 const attachTTL = 30 * time.Minute
@@ -75,17 +78,18 @@ type event map[string]any
 
 func (s *Service) publishItem(sess *Session, it *Item) {
 	sess.mu.Lock()
-	c := slim(it)
-	sess.mu.Unlock()
-	sess.hub.publish(event{"type": "item", "item": c})
+	defer sess.mu.Unlock()
+	// 快照和推送保持同一顺序，避免旧的待处理卡片覆盖刚回报的结果。
+	sess.hub.publish(event{"type": "item", "item": slim(it)})
 }
 
 func (s *Service) publishState(sess *Session) {
 	sess.mu.Lock()
+	defer sess.mu.Unlock()
 	v := s.viewLocked(sess)
-	sess.mu.Unlock()
 	sess.hub.publish(event{"type": "state", "busy": v.Busy, "waiting": v.Waiting, "needReply": v.NeedReply, "stale": v.Stale,
-		"long": v.Long, "attach": v.Attach, "title": v.Title, "quota": v.Quota})
+		"long": v.Long, "attach": v.Attach, "attachTokens": v.AttachTokens, "images": v.Images, "title": v.Title, "vision": v.Vision,
+		"quota": v.Quota})
 }
 
 // Subscribe 订阅会话的事件：先给一份完整的会话，之后是增量。cancel 取消订阅。
@@ -108,6 +112,11 @@ func (s *Service) Subscribe(who ops.Caller, id string) (*View, <-chan []byte, fu
 // Send 用户发一条消息，在后台开始这一轮（结果经事件推给界面）。attach 为 true 时附上之前预览过的排错资料。
 // 有确认卡片还没处理时，没处理的提案作废（「用户没有处理就发了新消息」），结果一起交还给 AI。
 func (s *Service) Send(who ops.Caller, id, text string, attach bool) error {
+	return s.SendWithFiles(who, id, text, attach, nil)
+}
+
+// SendWithFiles 发消息并可附带图片、文本或 .log.gz 附件（B6-01、B6-02）。
+func (s *Service) SendWithFiles(who ops.Caller, id, text string, attach bool, uploads []UploadFile) error {
 	sess, err := s.get(who, id)
 	if err != nil {
 		return err
@@ -115,6 +124,15 @@ func (s *Service) Send(who ops.Caller, id, text string, attach bool) error {
 	text = strings.TrimSpace(text)
 	if utf8.RuneCountInString(text) > 20000 {
 		return ops.Errorf(400, "消息太长了（最多 2 万字）")
+	}
+	// 先做 start 里那几样便宜的检查（AI 能不能用、今天的额度、正在回复、会话不能接着用），start 里照样再查一遍：
+	// 发不出去的时候不白解码、缩放图片；纯文字也先查，免得下面估额度的 429 盖住「正在回复」「不能接着用」
+	if err := s.canStart(sess); err != nil {
+		return err
+	}
+	prep, err := s.prepareFiles(uploads)
+	if err != nil {
+		return err
 	}
 	sess.mu.Lock()
 	var pack string
@@ -124,15 +142,37 @@ func (s *Service) Send(who ops.Caller, id, text string, attach bool) error {
 			return ops.Errorf(409, "排错资料已经过期，请重新点「让 AI 分析」生成预览")
 		}
 		pack = sess.attach.text
-		if text == "" {
+		if text == "" && len(prep.items) == 0 {
 			text = "请帮我分析这台服务器的问题。"
 		}
 	}
+	hist := historyImages(sess)
 	sess.mu.Unlock()
-	if text == "" {
+	if text == "" && len(prep.items) == 0 {
 		return ops.Errorf(400, "消息是空的")
 	}
-	return s.start(who, sess, func(ctx context.Context) bool { return s.addUser(sess, text, pack) })
+	// B6-02：发送前按估算的 token 对照今日剩余额度，超了直接拦下。纯文字也拦：对话历史里的图每一轮都照发（作者 12-01 定算上）
+	if q := s.quota(); q.Limit > 0 && q.Used < q.Limit {
+		est := estimateSend(text, pack, prep.textBlocks, len(prep.images)+hist)
+		if rem := q.Limit - q.Used; int64(est) > rem {
+			if hist > 0 {
+				return ops.Errorf(429, "本次内容预计约 %d token（含对话里每轮都会重发的 %d 张图片），超出今日剩余额度（%d token）", est, hist, rem)
+			}
+			return ops.Errorf(429, "本次内容预计约 %d token，超出今日剩余额度（%d token）", est, rem)
+		}
+	}
+	return s.start(who, sess, func(ctx context.Context) bool { return s.addUser(sess, text, pack, prep) })
+}
+
+// estimateSend 发送前估这一轮大约要多少 token（B6-02）：这次的文字、排错资料、文本附件拼给 AI 的样子，加上这次附的图和
+// 对话历史里每一轮都照发的图，每张图按 imageTokenFallback 算。界面（shell/assistant/attachments.js 的 estimateSendTokens）
+// 和仿真后端照同一个算法，拦与不拦三处一致。
+func estimateSend(text, pack string, blocks []string, images int) int {
+	est := estimateTokens(text) + estimateTokens(pack) + images*imageTokenFallback
+	for _, b := range blocks {
+		est += estimateTokens(b)
+	}
+	return est
 }
 
 // Continue 上一次回复没完成（停止、出错、空回复），或者确认卡片都处理完了：接着让 AI 回复。
@@ -153,28 +193,59 @@ func (s *Service) Stop(who ops.Caller, id string) error {
 	sess.mu.Lock()
 	if sess.cancel != nil {
 		sess.cancel()
+	} else if w := sess.Wait; w != nil && len(w.Guides) > 0 {
+		// 引导已经暂停，没有运行中的请求可取消。只撤销未处理的引导，不代替用户处理其他卡片。
+		sess.cancelGuidesLocked(guideStopped)
+		if len(w.Results) == len(w.Calls) {
+			s.handBackLocked(sess)
+		}
+		sess.Updated = s.now()
+		_ = s.saveLocked(sess)
 	}
 	sess.mu.Unlock()
+	s.publishState(sess)
 	return nil
+}
+
+// beginErr AI 用不了（没配好、停用了、今天的额度用完了）时回给界面的错误：额度用完是 429，其余 400。
+func beginErr(err error) error {
+	var qe *ai.QuotaError
+	if errors.As(err, &qe) {
+		return ops.Wrap(429, err)
+	}
+	return ops.Wrap(400, err)
+}
+
+// blockedLocked 这个会话眼下能不能开始新的一轮：正在回复，或者 AI 设置改过、不能接着用（调用方持有 sess.mu）。
+func (s *Service) blockedLocked(sess *Session) error {
+	if sess.busy {
+		return ErrBusy
+	}
+	if st := s.stale(sess); st != "" {
+		return ops.Errorf(409, "%s", st)
+	}
+	return nil
+}
+
+// canStart start 开头那几样检查，只查不占：带附件的消息在解码图片之前先调它。
+func (s *Service) canStart(sess *Session) error {
+	if err := s.ai.Begin(ai.FeatAssistant); err != nil {
+		return beginErr(err)
+	}
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return s.blockedLocked(sess)
 }
 
 // start 检查能不能开始，然后在后台跑这一轮。prepare 在回复之前执行（追加用户的话），返回 false 表示不用再请求 AI。
 func (s *Service) start(who ops.Caller, sess *Session, prepare func(ctx context.Context) bool) error {
 	if err := s.ai.Begin(ai.FeatAssistant); err != nil {
-		var qe *ai.QuotaError
-		if errors.As(err, &qe) {
-			return ops.Wrap(429, err)
-		}
-		return ops.Wrap(400, err)
+		return beginErr(err)
 	}
 	sess.mu.Lock()
-	if sess.busy {
+	if err := s.blockedLocked(sess); err != nil {
 		sess.mu.Unlock()
-		return ErrBusy
-	}
-	if st := s.stale(sess); st != "" {
-		sess.mu.Unlock()
-		return ops.Errorf(409, "%s", st)
+		return err
 	}
 	if prepare == nil && sess.Wait == nil && !sess.conv.NeedsReply() {
 		sess.mu.Unlock()
@@ -192,7 +263,7 @@ func (s *Service) start(who ops.Caller, sess *Session, prepare func(ctx context.
 	return nil
 }
 
-// expiredAllLocked 没处理的提案是不是都过期了（过期的可以直接继续）。
+// expiredAllLocked 没处理的提案是不是都过期了（过期的可以直接继续）；文件读取和手动引导卡不过期。
 func (s *Service) expiredAllLocked(sess *Session) bool {
 	now := s.now()
 	for pid, callID := range sess.Wait.Props {
@@ -200,6 +271,16 @@ func (s *Service) expiredAllLocked(sess *Session) bool {
 			continue
 		}
 		if p := s.reg.Proposal(pid); p != nil && now.Before(p.Expires) {
+			return false
+		}
+	}
+	for _, pr := range sess.Wait.Reads {
+		if _, ok := sess.Wait.Results[pr.CallID]; !ok {
+			return false
+		}
+	}
+	for _, callID := range sess.Wait.Guides {
+		if _, ok := sess.Wait.Results[callID]; !ok {
 			return false
 		}
 	}
@@ -211,17 +292,29 @@ func (s *Service) turn(ctx context.Context, who ops.Caller, sess *Session, prepa
 	defer func() {
 		sess.mu.Lock()
 		sess.busy, sess.cancel = false, nil
+		// 最后一张卡片可能恰好在 runTools 决定暂停后、清除 busy 前处理完。
+		resume := sess.Wait != nil && sess.Wait.resumePending
+		if w := sess.Wait; w != nil && ctx.Err() != nil { // 用户点过停止：交还结果后由用户决定要不要继续
+			resume = false
+			sess.cancelGuidesLocked(guideStopped)
+			if len(w.Results) == len(w.Calls) {
+				s.handBackLocked(sess)
+			}
+		}
 		sess.Updated = s.now()
 		_ = s.saveLocked(sess)
 		sess.mu.Unlock()
 		s.publishState(sess)
+		if resume {
+			s.resume(sess)
+		}
 	}()
+	var budget turnBudget
 	sess.mu.Lock()
 	if w := sess.Wait; w != nil && prepare == nil { // 确认卡片处理完了，接着这一轮
-		sess.rounds, sess.used = w.Rounds, w.Tools
+		budget = w.nextBudget()
+		w.resumePending = false
 		ctx = ai.ResumeResponseBudget(ctx, w.ResponseBytes)
-	} else { // 用户的新消息：新的一轮
-		sess.rounds, sess.used = 0, 0
 	}
 	sess.mu.Unlock()
 	if !s.settleWait(who, sess) {
@@ -230,18 +323,25 @@ func (s *Service) turn(ctx context.Context, who ops.Caller, sess *Session, prepa
 	if prepare != nil && !prepare(ctx) {
 		return
 	}
-	s.loop(ctx, sess)
+	s.loop(ctx, sess, budget)
 }
 
-// settleWait 把等着的这一轮收尾：没处理的提案作废（经操作层拒绝，记一条操作记录），全部结果一起交还给 AI。
+// settleWait 把等着的这一轮收尾：没处理的提案和文件读取卡片作废，全部结果一起交还给 AI。
 func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
 	sess.mu.Lock()
 	w := sess.Wait
 	var open []string
+	var openReads []*PendingRead
 	if w != nil {
+		sess.cancelGuidesLocked(guideExpired)
 		for pid, callID := range w.Props {
 			if _, ok := w.Results[callID]; !ok {
 				open = append(open, pid)
+			}
+		}
+		for _, pr := range w.Reads {
+			if _, ok := w.Results[pr.CallID]; !ok {
+				openReads = append(openReads, pr)
 			}
 		}
 	}
@@ -257,7 +357,7 @@ func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
 		}
 		sess.mu.Lock()
 		callID := w.Props[pid]
-		w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(out, "", "")}
+		w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(out, "")}
 		it := setOutcome(sess, pid, out, "", who.Actor, "")
 		if it != nil {
 			setSent(it, callID, w.Results[callID].Content)
@@ -268,9 +368,27 @@ func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
 		}
 		_ = s.reg.Reject(who, pid, "用户没有处理这张确认卡片，接着发了新消息")
 	}
+	for _, pr := range openReads {
+		sess.mu.Lock()
+		if _, ok := w.Results[pr.CallID]; !ok {
+			w.Results[pr.CallID] = ai.ToolResult{ID: pr.CallID, IsError: true, Content: fileReadCanceledText}
+			it := setReadOutcome(sess, pr.ID, "canceled", fileReadCanceledText, "")
+			sess.mu.Unlock()
+			if it != nil {
+				s.publishItem(sess, it)
+			}
+		} else {
+			sess.mu.Unlock()
+		}
+	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	if err := sess.conv.AddToolResults(orderedResults(w)); err != nil {
+	return s.handBackLocked(sess)
+}
+
+// handBackLocked 把等着的这一轮的全部结果交还给 AI（调用方持有 sess.mu，sess.Wait 不为 nil）。
+func (s *Service) handBackLocked(sess *Session) bool {
+	if err := sess.conv.AddToolResults(orderedResults(sess.Wait)); err != nil {
 		s.noticeLocked(sess, "error", "结果没能交给 AI："+err.Error())
 		return false
 	}
@@ -298,15 +416,24 @@ func orderedResults(w *Wait) []ai.ToolResult {
 	return out
 }
 
-// addUser 追加用户的话：脱敏后发给 AI（附上排错资料的话一起）；界面上显示原话。
-func (s *Service) addUser(sess *Session, text, pack string) bool {
-	masked := s.redact.Text(text)
-	sent := masked
-	if pack != "" {
-		sent += "\n\n" + pack
+// addUser 追加用户的话：脱敏后发给 AI（附上排错资料和文本/图片附件）；界面上显示原话和附件卡片。
+func (s *Service) addUser(sess *Session, text, pack string, prep *preparedFiles) bool {
+	if prep == nil {
+		prep = &preparedFiles{}
 	}
+	masked := s.redact.Text(text)
+	var parts []string
+	if masked != "" {
+		parts = append(parts, masked)
+	}
+	if pack != "" {
+		parts = append(parts, pack)
+	}
+	parts = append(parts, prep.textBlocks...)
+	sent := strings.Join(parts, "\n\n")
+
 	sess.mu.Lock()
-	if err := sess.conv.AddUser(sent); err != nil {
+	if err := sess.conv.AddUserMessage(sent, prep.images); err != nil {
 		s.noticeLocked(sess, "error", "发不出去："+err.Error())
 		sess.mu.Unlock()
 		return false
@@ -316,13 +443,20 @@ func (s *Service) addUser(sess *Session, text, pack string) bool {
 	if sent != text {
 		it.Sent = sent
 	}
-	it.Masked = masked != text
+	it.Masked = (masked != text) || prep.anyMasked
+	if len(prep.items) > 0 {
+		it.Files = prep.items
+	}
 	if pack != "" {
 		it.Attach = utf8.RuneCountInString(pack)
 		sess.attach = nil
 	}
 	if sess.Title == "新会话" || strings.HasPrefix(sess.Title, "新会话 · ") {
-		sess.Title = title(text, sess.Inst, pack != "")
+		fallbackName := ""
+		if len(prep.items) > 0 {
+			fallbackName = prep.items[0].Name
+		}
+		sess.Title = title(text, sess.Inst, pack != "", fallbackName)
 	}
 	_ = s.saveLocked(sess)
 	sess.mu.Unlock()
@@ -330,11 +464,14 @@ func (s *Service) addUser(sess *Session, text, pack string) bool {
 	return true
 }
 
-func title(text, inst string, analyze bool) string {
+func title(text, inst string, analyze bool, firstFile string) string {
 	if analyze && inst != "" {
 		return "分析「" + inst + "」的问题"
 	}
 	t := strings.Join(strings.Fields(text), " ")
+	if t == "" && firstFile != "" {
+		t = firstFile
+	}
 	if r := []rune(t); len(r) > 30 {
 		t = string(r[:30]) + "…"
 	}
@@ -411,28 +548,31 @@ func (s *Service) notice(sess *Session, level, text string) {
 }
 
 // loop 循环请求 AI、执行工具，直到 AI 不再调用工具、要等确认卡片，或者出错。
-func (s *Service) loop(ctx context.Context, sess *Session) {
+func (s *Service) loop(ctx context.Context, sess *Session, budget turnBudget) {
 	ctx = ai.WithResponseBudget(ctx)
 	for {
-		sess.mu.Lock()
-		if sess.rounds >= maxRounds {
-			sess.mu.Unlock()
+		if budget.Rounds >= maxRounds+min(budget.Waits, maxWaits) {
 			s.notice(sess, "warn", "这一轮请求 AI 的次数到上限了，先停在这里。可以点「继续回复」，或者换个问法。")
 			return
 		}
-		sess.rounds++
-		sess.mu.Unlock()
+		budget.Rounds++
 
 		if err := s.ai.Begin(ai.FeatAssistant); err != nil {
 			s.fail(sess, nil, err)
 			return
 		}
-		cl, err := s.ai.Client(true)
+		cl, target, err := s.ai.ClientWithCurrent(true)
 		if err != nil {
 			s.fail(sess, nil, err)
 			return
 		}
 		sess.mu.Lock()
+		// 等卡片期间可能已经切换配置，不能把旧会话的工具清单发给只支持对话的新模型。
+		if stale := s.staleFor(sess, target); stale != "" {
+			s.noticeLocked(sess, "warn", stale)
+			sess.mu.Unlock()
+			return
+		}
 		it := sess.newItem("assistant", s.now())
 		conv := sess.conv
 		sess.mu.Unlock()
@@ -471,6 +611,12 @@ func (s *Service) loop(ctx context.Context, sess *Session) {
 		})
 		flushThink(true)
 		cost := s.ai.Record(ai.FeatAssistant, res) // 不管成没成功，花了的都要记
+		if ctx.Err() == nil && !sess.AdviceOnly && len(sess.Tools) > 0 && ai.ToolsUnsupported(err) {
+			if saveErr := s.ai.NoteUnsupported(target); saveErr != nil {
+				s.notice(sess, "warn", "未能保存模型能力，请在「设置 → AI」重新测试连接。")
+			}
+			err = errNoTools
+		}
 		sess.mu.Lock()
 		if res != nil {
 			u := res.Usage
@@ -485,6 +631,21 @@ func (s *Service) loop(ctx context.Context, sess *Session) {
 		}
 		if err == nil && res.Stop == ai.StopRefusal {
 			err = errRefused
+		}
+		if err == nil && sess.AdviceOnly && len(res.ToolCalls) != 0 {
+			// 即使服务商在无工具请求中返回了调用，也不能执行或写入等待队列。
+			err = errNoTools
+		}
+		if err == nil && len(res.ToolCalls) > 0 {
+			// 本批卡片和结果按调用编号一一对应。写入历史前拦下无法交还结果的回复。
+			seen := make(map[string]bool, len(res.ToolCalls))
+			for _, call := range res.ToolCalls {
+				if call.ID == "" || seen[call.ID] {
+					err = errors.New("服务商返回的工具调用编号为空或重复，请重试")
+					break
+				}
+				seen[call.ID] = true
+			}
 		}
 		if err == nil && conv.AddResult(res) != nil { // 空回复：Claude 空的 end_turn、OpenAI 兼容只给了思考内容
 			err = errEmpty
@@ -507,7 +668,7 @@ func (s *Service) loop(ctx context.Context, sess *Session) {
 		if len(res.ToolCalls) == 0 {
 			return
 		}
-		if !s.runTools(ctx, sess, it, res) {
+		if !s.runTools(ctx, sess, it, res, &budget) {
 			return // 等确认卡片
 		}
 	}
@@ -516,6 +677,7 @@ func (s *Service) loop(ctx context.Context, sess *Session) {
 var (
 	errRefused = errors.New("模型拒绝回答这个问题")
 	errEmpty   = errors.New("模型没有给出回复")
+	errNoTools = errors.New(adviceNotice)
 )
 
 // fail 这次请求没得到能用的回复：记账已经做了；最后一条是用户的话就撤回（界面把原话放回输入框，换个说法再问），
@@ -548,7 +710,7 @@ func (s *Service) fail(sess *Session, it *Item, err error) {
 	switch {
 	case errors.Is(err, context.Canceled):
 		msg = "已停止"
-	case errors.As(err, &qe), errors.Is(err, ai.ErrDisabled):
+	case errors.As(err, &qe), errors.Is(err, ai.ErrDisabled), errors.Is(err, errNoTools):
 		msg = err.Error()
 	case errors.Is(err, errRefused):
 		msg = "模型拒绝回答这个问题。可以换个说法再问，或者开一个新会话。"
@@ -577,62 +739,108 @@ func removeItem(items []*Item, id string) []*Item {
 
 // runTools 执行这次回复里的工具调用：读操作直接执行，写操作和危险操作生成提案。返回 true 表示结果都有了
 // （已经交回，可以接着请求 AI），false 表示要等确认卡片（或者出错停下了）。
-func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai.Result) bool {
+func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai.Result, budget *turnBudget) bool {
 	sess.mu.Lock()
-	w := &Wait{Item: it.ID, Calls: res.ToolCalls, Results: map[string]ai.ToolResult{}, Props: map[string]string{}}
+	w := &Wait{Item: it.ID, Calls: res.ToolCalls, Results: map[string]ai.ToolResult{}, Props: map[string]string{},
+		turnBudget: *budget, ResponseBytes: ai.ResponseBytes(ctx)} // 执行期间处理卡片会存盘，已用的次数要在里面
 	sess.Wait = w // 先挂上：确认得很快时，操作层的通知回来也找得到
 	caller := sess.caller()
 	sess.mu.Unlock()
 	for _, tc := range res.ToolCalls {
 		opName := sess.Tools[tc.Name]
-		op := s.reg.Op(opName)
+		isFileRead := opName == fileReadOp
+		isWait := opName == "task.wait"
+		var op *ops.Op
+		if !isFileRead {
+			op = s.reg.Op(opName)
+		}
 		ti := &ToolItem{ID: tc.ID, Name: tc.Name, Args: tc.Args, Status: "running"}
-		if op != nil {
+		if isFileRead {
+			ti.Op, ti.Title, ti.Level = fileReadOp, "读取本机文件", "R"
+		} else if op != nil {
 			ti.Op, ti.Title, ti.Level = op.Name, op.Title, op.Level.String()
 		}
 		sess.mu.Lock()
 		it.Tools = append(it.Tools, ti)
-		used := sess.used
 		sess.mu.Unlock()
 		s.publishItem(sess, it)
 
 		var status, msg, content string
 		var prop *ops.Proposal
+		var guide *Guide
+		var readDone bool
 		switch {
+		case ctx.Err() != nil:
+			status, msg = "skipped", "已停止，本次调用未执行。"
 		case res.Stop == ai.StopMaxTokens:
 			status, msg = "skipped", "回复到了输出上限被截断，这次调用的参数可能不完整，没有执行。"
 		case tc.Bad != "":
-			status, msg = "error", "参数格式不对（"+tc.Bad+"），没有执行。请重新调用。"
-		case op == nil:
-			status, msg = "error", "没有这个工具："+tc.Name
-		case used >= maxTools:
+			status, msg = "error", "参数格式不对（"+s.redact.Text(tc.Bad)+"），没有执行。请重新调用。"
+		case (isFileRead || tc.Name == fileReadToolName) && !fileReadPlatformAllowed():
+			status, msg = "error", "Linux 服务端模式已禁用读取主机其它文件的 file_read 工具。"
+		case !isFileRead && op == nil:
+			status, msg = "error", "没有这个工具："+s.redact.Text(tc.Name)
+		case isFileRead && (!caller.Local || caller.Source != ops.SrcAssistant):
+			status, msg = "error", "局域网会话不能读取主机上的其它文件。"
+		case isWait && budget.Waits >= maxWaits:
+			status, msg = "skipped", fmt.Sprintf("本轮等待任务已达 %d 次上限，本次未执行。请说明已知进度，不要假定任务已经结束。", maxWaits)
+		case !isWait && budget.Tools >= maxTools:
 			status, msg = "skipped", fmt.Sprintf("这一轮已经调用了 %d 次工具，到上限了，没有执行。请根据已经拿到的信息回答；需要的话请用户让你继续。", maxTools)
+		case isFileRead:
+			budget.Tools++
+			s.runFileRead(sess, w, ti, tc)
+			readDone = true
 		default:
-			sess.mu.Lock()
-			sess.used++
-			sess.mu.Unlock()
+			if isWait {
+				budget.Waits++
+			} else {
+				budget.Tools++
+			}
 			out, err := s.reg.Do(ctx, caller, opName, ops.Args(tc.Args))
-			switch p, ok := out.(*ops.Proposal); {
-			case ok:
-				status, prop = "pending", p
-			case err != nil:
+			if err != nil {
 				status, msg = "error", "执行失败："+s.redact.Text(err.Error())
+				content = "执行失败：\n" + FormatError(s.redact, err)
+				break
+			}
+			switch p := out.(type) {
+			case *ops.Proposal:
+				status, prop = "pending", p
+			case *Guide:
+				status, guide = "pending", p
+				guide.Instruction = s.redact.Text(guide.Instruction)
 			default:
 				status, content = "done", s.content(out)
 			}
+		}
+		if readDone {
+			s.publishItem(sess, it)
+			continue
+		}
+		if content == "" && msg != "" {
+			content = s.content(msg)
 		}
 		sess.mu.Lock()
 		ti.Status = status
 		switch {
 		case prop != nil:
+			ti.Level = prop.Level.String() // 预览可能按实际改动提高本次风险等级
 			ti.Proposal = proposalView(prop)
 			w.Props[prop.ID] = tc.ID
+		case guide != nil:
+			if w.Guides == nil {
+				w.Guides = make(map[string]string)
+			}
+			id := newID("gd_")
+			ti.Proposal = &ProposalView{ID: id, Kind: "guide", Op: opName, Title: ti.Title, Level: ti.Level, Guide: guide}
+			w.Guides[id] = tc.ID
+			w.turnBudget = *budget
+			_ = s.saveLocked(sess) // 同批后面可能还要等长任务，先保存可操作的卡片
 		case status == "done":
 			ti.Sent = content
 			w.Results[tc.ID] = ai.ToolResult{ID: tc.ID, Content: content}
 		default:
-			ti.Error, ti.Sent = msg, msg
-			w.Results[tc.ID] = ai.ToolResult{ID: tc.ID, IsError: true, Content: msg}
+			ti.Error, ti.Sent = msg, content
+			w.Results[tc.ID] = ai.ToolResult{ID: tc.ID, IsError: true, Content: content}
 		}
 		var early *ops.Resolution
 		if prop != nil {
@@ -649,12 +857,13 @@ func (s *Service) runTools(ctx context.Context, sess *Session, it *Item, res *ai
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	w.Tools, w.Rounds = sess.used, sess.rounds
+	w.turnBudget = *budget
 	w.ResponseBytes = ai.ResponseBytes(ctx)
 	if len(w.Results) < len(w.Calls) {
 		_ = s.saveLocked(sess)
 		return false // 等确认卡片：处理完了由操作层的通知接着跑（resume）
 	}
+	*budget = w.nextBudget() // 本批提案在其他工具执行期间已全部处理
 	sess.Wait = nil
 	if err := sess.conv.AddToolResults(orderedResults(w)); err != nil {
 		s.noticeLocked(sess, "error", "结果没能交给 AI："+err.Error())
@@ -671,7 +880,7 @@ func proposalView(p *ops.Proposal) *ProposalView {
 // content 工具结果交还给 AI 的样子，见 FormatResult。
 func (s *Service) content(v any) string { return FormatResult(s.redact, v) }
 
-// FormatResult 操作的结果交给 AI 的样子：脱敏后的紧凑 JSON（字符串原样脱敏），外面加上边界标记，超过 16 KB 截断并注明。
+// FormatResult 操作的结果交给 AI 的样子：脱敏后的紧凑 JSON（字符串原样脱敏），外面加上边界标记，超过 64 KB 截断并注明。
 // 带 lines 的结果（控制台、日志的末尾）从最旧的行删起，留下最新的；其余的截掉后面的部分。应用内助手和 MCP 接口共用。
 func FormatResult(red *Redactor, v any) string {
 	var body string
@@ -683,15 +892,30 @@ func FormatResult(red *Redactor, v any) string {
 			body = trimLines(red, v, body)
 		}
 	}
+	return dataBlock(body)
+}
+
+// dataBlock 为已脱敏的正文标出不可信数据边界。
+func dataBlock(body string) string {
 	if len(body) > maxResult {
 		cut := maxResult
 		for cut > 0 && !utf8.RuneStart(body[cut]) {
 			cut--
 		}
-		body = body[:cut] + fmt.Sprintf("\n……（已截断：结果共 %d KB，只给出前 16 KB。需要后面的内容请缩小范围再查）", (len(body)+1023)/1024)
+		body = body[:cut] + fmt.Sprintf("\n……（已截断：结果共 %d KB，只给出前 64 KB。需要后面的内容请缩小范围再查）", (len(body)+1023)/1024)
 	}
-	return dataBegin + "\n" + body + "\n" + dataEnd
+	return dataBegin + "\n" + maskMarks(body) + "\n" + dataEnd
 }
+
+// maskMarks 正文里出现的同名边界标记换掉：日志或配置不能提前结束数据段，也不能另起一段。
+func maskMarks(s string) string {
+	s = strings.ReplaceAll(s, dataBegin, "〔数据开始〕")
+	return strings.ReplaceAll(s, dataEnd, "〔数据结束〕")
+}
+
+// UserWords 用户在确认卡片上写的话（拒绝的理由）交给 AI 的样子：脱敏，但不放进数据段。
+// 这是用户本人的意思，标成不可信数据的话，AI 会照规矩不理会（比如「内存改成 4G 再来」）。
+func UserWords(red *Redactor, s string) string { return maskMarks(red.Text(s)) }
 
 // trimLines 结果里有 lines 数组时，从前面删行直到装得下，并写明删了几行。
 func trimLines(red *Redactor, v any, body string) string {
@@ -763,17 +987,26 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 	if r.Err != nil {
 		errText = s.redact.Text(r.Err.Error())
 	}
-	content := outcomeText(string(r.Outcome), r.Reason, errText)
-	res := ai.ToolResult{ID: callID, Content: content, IsError: r.Outcome != ops.OutDone}
-	if r.Outcome == ops.OutDone {
+	reason := UserWords(s.redact, r.Reason)
+	res := ai.ToolResult{ID: callID, IsError: r.Outcome != ops.OutDone}
+	switch r.Outcome {
+	case ops.OutDone:
 		res.Content = "用户确认了，已经执行。结果：\n" + s.content(r.Result)
+	case ops.OutRejected:
+		res.Content = outcomeText(string(r.Outcome), reason)
+	default:
+		res.Content = outcomeText(string(r.Outcome), "") + "\n" + FormatError(s.redact, r.Err)
+	}
+	if r.By.Source.Human() && (r.Outcome == ops.OutDone || r.Outcome == ops.OutFailed) {
+		w.Confirmed = true
 	}
 	w.Results[callID] = res
-	it := setOutcome(sess, r.Proposal.ID, string(r.Outcome), r.Reason, r.By.Actor, errText)
+	it := setOutcome(sess, r.Proposal.ID, string(r.Outcome), reason, r.By.Actor, errText)
 	if it != nil {
 		setSent(it, callID, res.Content)
 	}
 	all := len(w.Results) == len(w.Calls)
+	w.resumePending = all && sess.busy
 	sess.Updated = s.now()
 	_ = s.saveLocked(sess)
 	busy := sess.busy
@@ -787,7 +1020,7 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 // resume 这一轮的确认卡片都处理完了：接着请求 AI（人刚处理完，接着花 token 是预期之中的）。
 func (s *Service) resume(sess *Session) {
 	sess.mu.Lock()
-	if sess.busy || sess.Wait == nil {
+	if sess.busy || sess.Wait == nil || len(sess.Wait.Results) != len(sess.Wait.Calls) {
 		sess.mu.Unlock()
 		return
 	}
@@ -795,7 +1028,11 @@ func (s *Service) resume(sess *Session) {
 	sess.busy, sess.cancel = true, cancel
 	sess.mu.Unlock()
 	s.publishState(sess)
-	go s.turn(ctx, ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}, sess, nil)
+	src := ops.SrcUI
+	if !sess.Origin.Local {
+		src = ops.SrcLAN
+	}
+	go s.turn(ctx, ops.Caller{Source: src, Actor: sess.Origin.Actor, Local: sess.Origin.Local, RemoteAdmin: !sess.Origin.Local && sess.Origin.RemoteAdmin}, sess, nil)
 }
 
 // setOutcome 在界面的那一条上记下提案的结果（调用方持有 sess.mu），返回改了的那一条。
@@ -816,10 +1053,10 @@ func setOutcome(sess *Session, pid, outcome, reason, by, errText string) *Item {
 }
 
 // outcomeText 提案的结局交还给 AI 时怎么说。
-func outcomeText(outcome, reason, errText string) string {
+func outcomeText(outcome, reason string) string {
 	switch outcome {
 	case string(ops.OutFailed):
-		return "用户确认了，但执行失败：" + errText
+		return "用户确认了，但执行失败："
 	case string(ops.OutRejected):
 		if reason != "" {
 			return "用户拒绝了这个操作，没有执行。用户说：" + reason
@@ -828,7 +1065,7 @@ func outcomeText(outcome, reason, errText string) string {
 	case string(ops.OutExpired):
 		return "提案在有效期内没有被确认，已经过期，没有执行。需要的话可以重新提出。"
 	case string(ops.OutInvalid):
-		return "提案作废了，没有执行（" + errText + "）。请先重新查看最新的情况，再决定要不要重新提出。"
+		return "提案作废了，没有执行。请先核对最新情况。"
 	case "canceled":
 		return "用户没有处理这张确认卡片，直接发了新消息，提案已取消，没有执行。"
 	}
@@ -852,11 +1089,11 @@ func (s *Service) Context(ctx context.Context, who ops.Caller, id string) (*Prev
 	if inst == "" {
 		return nil, ops.Errorf(400, "这个会话没有关联服务器")
 	}
-	text, err := s.pack(ctx, caller, inst)
+	out, err := s.reg.Do(ctx, caller, packOp, ops.ArgsOf(map[string]string{"inst": inst}))
 	if err != nil {
 		return nil, err
 	}
-	text = s.redact.Text(text)
+	text := s.content(out)
 	sess.mu.Lock()
 	sess.attach = &attachment{text: text, created: s.now()}
 	sess.mu.Unlock()

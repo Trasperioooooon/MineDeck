@@ -39,7 +39,7 @@ Selection guidance:
 ## Key Constraints Before Selecting a Core {#constraints}
 
 1. **ASCII-only paths for Mohist & Taiyitist (formerly Banner)**: During Create, Modpack Import, and Adopt Server, MineDeck rejects absolute paths containing Chinese or other non-ASCII characters (such as `D:\我的世界\MineDeck`) and reports the reason directly.
-2. **Proxy omissions**: `Velocity` and `Waterfall` have no Minecraft EULA or `server.properties`, and show only Console, Plugins, Schedules, and Settings → Launch & Memory (omitting Players, World & Backups, and Extensions).
+2. **Proxy omissions**: `Velocity` and `Waterfall` have no Minecraft EULA or `server.properties`, and show Console, Plugins, Schedules, Settings → Launch & Memory, and Settings → Proxy Config (omitting Players, World & Backups, and Extensions). Proxy Config edits only the main files (`velocity.toml` / `forwarding.secret` or `config.yml`) and text files sitting directly inside a plugin folder, with a backup before each save; it is not a full file manager.
 3. **Official vs. China Mirror routes**: Paper, Purpur, Leaves, Folia, Mohist, Taiyitist, Velocity, and Waterfall **have no China mirror**. When version lists or downloads time out, switch **「下载源」** (Download Source: **「自动（推荐）」**, **「仅国内镜像」**, or **「仅官方源」**) under **「设置 → 下载与网络」** (Settings → Downloads & Network). See [Startup Failures and Java Version Mismatches](../troubleshooting/startup-and-java.md).
 
 Next step: [Create Server — From Scratch](./create-server.md).

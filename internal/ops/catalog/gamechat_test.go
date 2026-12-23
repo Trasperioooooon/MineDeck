@@ -19,17 +19,21 @@ import (
 	"minedeck/internal/ai"
 	"minedeck/internal/app"
 	"minedeck/internal/chatai"
+	"minedeck/internal/dl/dltest"
 	"minedeck/internal/inst"
 	"minedeck/internal/ops"
 	"minedeck/internal/tunnel"
 )
 
 // TestMain 端到端测试把这个测试程序自己当成「java」启动，当一个假的服务器进程（见 fakeServer）。
+// 不连外网（dltest.NoInternet）：跟随启动的樱花隧道没有 frpc 时会去查樱花的下载信息、下载 frpc，测试里这一步要马上失败，
+// 不能真的连出去、下一个真的 frpc 来运行。
 func TestMain(m *testing.M) {
 	if os.Getenv("MINEDECK_FAKE_SERVER") == "1" {
 		fakeServer()
 		os.Exit(0)
 	}
+	dltest.NoInternet()
 	os.Exit(m.Run())
 }
 
@@ -186,7 +190,7 @@ func newGameEnv(t *testing.T) *gameEnv {
 	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: memKeys{}, HTTP: e.ai.srv.Client(), PriceURL: e.ai.srv.URL + "/prices.json"})
 	p := func(s string) *string { return &s }
 	proto := ai.OpenAI
-	if err := aiSvc.SetProvider(ai.ProviderPatch{Preset: p("custom"), Protocol: &proto, BaseURL: p(e.ai.srv.URL + "/v1"), Model: p("test-model")}); err != nil {
+	if _, err := aiSvc.SaveProfile(ai.ProfilePatch{Activate: true, Preset: p("custom"), Protocol: &proto, BaseURL: p(e.ai.srv.URL + "/v1"), Model: p("test-model")}); err != nil {
 		t.Fatal(err)
 	}
 	e.reg = New(Env{Mgr: e.mgr, Tun: tunnel.NewManager(), AI: aiSvc, Port: 27333, Token: "tok-0123456789"})
@@ -368,7 +372,7 @@ func TestGameAIOps(t *testing.T) {
 	if gv := v.(*chatai.View); gv.Local || gv.Settings.Enabled || gv.Settings.Prefix != "@AI" || gv.WhitelistOn || !gv.Supported {
 		t.Errorf("默认的设置：%+v", gv)
 	}
-	if _, err := e.do(t, lan, "gameai.set", map[string]any{"inst": "生存服", "enabled": true}); ops.CodeOf(err) != 403 || !strings.Contains(err.Error(), "仅支持在本机修改") {
+	if _, err := e.do(t, lan, "gameai.set", map[string]any{"inst": "生存服", "enabled": true}); ops.CodeOf(err) != 403 || !strings.Contains(err.Error(), ops.LocalOnlyMsg("仅支持在本机修改")) {
 		t.Errorf("局域网改设置应 403：%v", err)
 	}
 	if _, err := e.do(t, lan, "gameai.whitelist", map[string]any{"inst": "生存服", "players": []string{"Steve"}}); ops.CodeOf(err) != 403 {

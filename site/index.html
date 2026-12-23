@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- MineDeck 介绍页（中文，主页）。内容以 README.md 和 docs/releases/ 的发布说明为准，改功能描述时两边一起改。
+<!-- MineDeck 介绍页（中文，主页）。内容以 README_ZH.md / README.md 和 docs/releases/ 的发布说明为准，改功能描述时两边一起改。
      截图和社交预览图不在 site/ 里：.github/workflows/pages.yml 发布时把 docs/images/*.png、assets/social-preview.png
      复制到 images/，把 assets/icon.ico 复制成 favicon.ico、并取出其中 256px 那一帧存成 images/icon-256.png。 -->
 <html lang="zh-CN">
@@ -48,7 +48,7 @@
   "sameAs": "https://github.com/Trasperioooooon/MineDeck",
   "applicationCategory": "UtilitiesApplication",
   "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "3.2.9",
+  "softwareVersion": "3.3.5",
   "downloadUrl": "https://github.com/Trasperioooooon/MineDeck/releases",
   "license": "https://github.com/Trasperioooooon/MineDeck/blob/main/LICENSE",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -84,9 +84,9 @@
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap">
     <div class="hero-text">
-      <p class="eyebrow">v3.2.9<span class="sep" aria-hidden="true">·</span>Windows 10 / 11<span class="sep" aria-hidden="true">·</span>AGPL-3.0 开源</p>
+      <p class="eyebrow">v3.3.5<span class="sep" aria-hidden="true">·</span>Windows 10 / 11<span class="sep" aria-hidden="true">·</span>AGPL-3.0 开源</p>
       <h1 id="hero-title"><span class="name"><img class="hero-icon" src="images/icon-256.png" width="84" height="84" alt="">MineDeck</span> <span class="tagline">我的世界（Minecraft）Windows 一键开服工具</span></h1>
-      <p class="lead">一个文件 <code>MineDeck.exe</code>，大约 17 MB。它会下载 Java 和服务端，用窗口管理服务器。整合包可以直接导入。樱花穿透和 OpenFrp 已经做在里面，不在同一个网络的朋友也能连进来。</p>
+      <p class="lead">一个文件 <code>MineDeck.exe</code>，大约 23 MB。它会下载 Java 和服务端，用窗口管理服务器。整合包可以直接导入。樱花穿透和 OpenFrp 已经做在里面，不在同一个网络的朋友也能连进来。</p>
       <div class="chips">
         <span class="label" id="opt-label">可选功能：</span>
         <ul aria-labelledby="opt-label">
@@ -207,7 +207,7 @@
     <div class="sec-head">
       <p class="eyebrow">功能一览</p>
       <h2 id="more-title">更多功能</h2>
-      <p>完整的功能表见 <a href="https://github.com/Trasperioooooon/MineDeck#-%E5%8A%9F%E8%83%BD%E4%B8%80%E8%A7%88">README</a>。</p>
+      <p>完整的功能介绍见 <a href="https://github.com/Trasperioooooon/MineDeck/blob/main/README_ZH.md#%E6%A0%B8%E5%BF%83%E5%8A%9F%E8%83%BD">README</a>。</p>
     </div>
     <ul class="grid">
       <li class="card"><h3>十二种服务端核心</h3><p>原版。插件服是 Paper、Purpur、Leaves、Folia。模组服是 Fabric、NeoForge、Forge。模组和插件都能用的是 Mohist、Taiyitist（原 Banner）。群组代理是 Velocity、Waterfall。</p></li>
@@ -244,7 +244,7 @@
       </article>
       <article class="card">
         <h3>朋友不在同一个网络，怎么连进来？</h3>
-        <p>在「内网穿透」页添加一条隧道，樱花穿透、OpenFrp 或你自己的 frps 都可以。把隧道绑定到这台服务器，并打开「跟随服务器启动」。开服后把公网地址发给朋友。同一个局域网的朋友不用隧道，直接连 <code>你的内网IP:端口</code>。</p>
+        <p>在服务器详情页的「联机」里给它建一条隧道，樱花穿透、OpenFrp 或你自己的 frps 都可以，新建服务器时也可以在最后一步顺手建好。打开「跟随服务器启动」，隧道就跟着服务器一起开。开服后把公网地址发给朋友。同一个局域网的朋友不用隧道，直接连 <code>你的内网IP:端口</code>。</p>
       </article>
       <article class="card">
         <h3>支持哪些版本和核心？</h3>
@@ -275,7 +275,7 @@
       </article>
       <article class="card">
         <h3>Windows 提示「已保护你的电脑」？</h3>
-        <p>exe 没有数字签名，点「更多信息 → 仍要运行」即可。源码公开（AGPL-3.0），也可以自己构建，步骤见 <a href="https://github.com/Trasperioooooon/MineDeck#-%E4%BB%8E%E6%BA%90%E7%A0%81%E6%9E%84%E5%BB%BA">README 的「从源码构建」</a>。</p>
+        <p>exe 没有数字签名，点「更多信息 → 仍要运行」即可。源码公开（AGPL-3.0），也可以自己构建，步骤见 <a href="https://github.com/Trasperioooooon/MineDeck/blob/main/README_ZH.md#%E4%BB%8E%E6%BA%90%E7%A0%81%E6%9E%84%E5%BB%BA">README 的「从源码构建」</a>。</p>
       </article>
     </div>
     </div>
@@ -291,7 +291,7 @@
     <div class="req">
       <dl class="card">
         <div><dt><span class="lamp" aria-hidden="true"></span>系统</dt><dd>Windows 10 / 11，推荐 Windows 11：音乐共享在 Windows 11 上可以只录某一个程序；Windows 10 只能录整机的声音。</dd></div>
-        <div><dt><span class="lamp" aria-hidden="true"></span>安装</dt><dd>不用安装。下载一个 <code>MineDeck.exe</code> 就行，大约 17 MB。数据都放在 exe 所在的文件夹里。</dd></div>
+        <div><dt><span class="lamp" aria-hidden="true"></span>安装</dt><dd>不用安装。下载一个 <code>MineDeck.exe</code> 就行，大约 23 MB。数据都放在 exe 所在的文件夹里。</dd></div>
         <div><dt><span class="lamp" aria-hidden="true"></span>Java</dt><dd>不用自己装：按版本自动下载便携版，本机已经装好的能用就直接用。</dd></div>
         <div><dt><span class="lamp" aria-hidden="true"></span>网络</dt><dd>下载 Java 和服务端时要联网。优先用国内镜像（BMCLAPI、清华 TUNA），镜像不可用就改用官方源。</dd></div>
         <div><dt><span class="lamp" aria-hidden="true"></span>窗口</dt><dd>窗口用 WebView2 打开。电脑里没有 WebView2 时，会改用浏览器。</dd></div>

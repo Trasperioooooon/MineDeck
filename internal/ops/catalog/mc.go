@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -37,7 +38,7 @@ func (c *cat) mcOps() {
 		Params: ops.Object(map[string]*ops.Schema{
 			"core":      ops.String("核心 id（见 mc.cores）"),
 			"snapshots": ops.Boolean("包含快照版"),
-		}),
+		}, "core"),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[verArgs](a)
 			if err != nil {
@@ -63,7 +64,7 @@ func (c *cat) mcOps() {
 		Params: ops.Object(map[string]*ops.Schema{
 			"core": ops.String("核心 id（见 mc.cores）"),
 			"mc":   ops.String("Minecraft 版本"),
-		}),
+		}, "core", "mc"),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[verArgs](a)
 			if err != nil {
@@ -85,7 +86,7 @@ func (c *cat) mcOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "java.list", Title: "查看 Java", Level: ops.Read,
-		Desc: "MineDeck 自带的便携 Java，以及上次扫描到的本机已装 Java。",
+		Desc: "MineDeck 下载的 Java 运行时，以及上次扫描到的本机已装 Java（附正在配置或使用它们的服务器）。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
 			scanned := java.Cached()
 			if scanned == nil {
@@ -94,6 +95,57 @@ func (c *cat) mcOps() {
 			portable := java.Installed()
 			if portable == nil {
 				portable = []java.Info{}
+			}
+			if c.Mgr != nil {
+				type instJava struct {
+					name    string
+					cfgPath string
+					runPath string
+					active  bool
+				}
+				list := c.Mgr.List()
+				snaps := make([]instJava, 0, len(list))
+				for _, i := range list {
+					_, cp := i.JavaSnapshot()
+					rp := i.RunningJavaPath()
+					st := i.Status()
+					snaps = append(snaps, instJava{
+						name:    i.Name,
+						cfgPath: filepath.Clean(cp),
+						runPath: rp,
+						active:  st == "starting" || st == "running" || st == "stopping",
+					})
+				}
+				for idx := range portable {
+					dir := java.Dir(portable[idx].Major)
+					var users []java.JavaUser
+					for _, s := range snaps {
+						cfgMatch := inst.JavaPathInside(s.cfgPath, dir)
+						runMatch := s.runPath != "" && inst.JavaPathInside(s.runPath, dir)
+						if cfgMatch || runMatch {
+							users = append(users, java.JavaUser{Name: s.name, Running: runMatch || (cfgMatch && s.active)})
+						}
+					}
+					if len(users) > 0 {
+						slices.SortFunc(users, func(a, b java.JavaUser) int { return strings.Compare(a.Name, b.Name) })
+						portable[idx].UsedBy = users
+					}
+				}
+				for idx := range scanned {
+					sp := filepath.Clean(scanned[idx].Path)
+					var users []java.JavaUser
+					for _, s := range snaps {
+						cfgMatch := strings.EqualFold(s.cfgPath, sp)
+						runMatch := s.runPath != "" && strings.EqualFold(filepath.Clean(s.runPath), sp)
+						if cfgMatch || runMatch {
+							users = append(users, java.JavaUser{Name: s.name, Running: runMatch || (cfgMatch && s.active)})
+						}
+					}
+					if len(users) > 0 {
+						slices.SortFunc(users, func(a, b java.JavaUser) int { return strings.Compare(a.Name, b.Name) })
+						scanned[idx].UsedBy = users
+					}
+				}
 			}
 			incomplete := java.IncompletePortable()
 			return map[string]any{"portable": portable, "scanned": scanned, "incomplete": incomplete}, nil
@@ -116,7 +168,7 @@ func (c *cat) mcOps() {
 
 	// 只删 MineDeck 装在 runtimes/java-N 的便携运行时。系统里扫描到的 Java 不在这里，也没有路径参数可传。
 	c.reg.Register(&ops.Op{
-		Name: "java.remove", Title: "卸载便携 Java", Level: ops.HumanOnly, LocalOnly: true,
+		Name: "java.remove", Title: "卸载便携 Java", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
 		LocalMsg: "卸载便携 Java 仅支持在本机操作",
 		Desc: "删除 MineDeck 自己下载的某一版便携 Java（runtimes/java-N）。不删除系统里安装的 Java。" +
 			"有服务器还配着它、正在用它启动、或者正在换成它时拒绝。confirm 必须为 true。删到一半会留下「没装完」记号，不会把半截当成已装好。",
@@ -153,10 +205,10 @@ func (c *cat) mcOps() {
 					}
 				}
 				if len(running) > 0 {
-					return ops.Errorf(409, "服务器正在用 Java %d 运行（%s），请先停服再卸载", p.Major, strings.Join(running, "、"))
+					return ops.Errorf(409, "服务器正在使用 Java %d 运行（%s），请先停止服务器再卸载", p.Major, strings.Join(running, "、"))
 				}
 				if len(configured) > 0 {
-					return ops.Errorf(409, "服务器还在用 Java %d（%s），请先到「设置 → 启动与内存」更换后再卸载", p.Major, strings.Join(configured, "、"))
+					return ops.Errorf(409, "服务器正配置使用 Java %d（%s），请先在「设置 → 启动与内存」中更换后再卸载", p.Major, strings.Join(configured, "、"))
 				}
 				if creating {
 					return ops.Errorf(409, "有服务器正在创建或导入，可能正在使用便携 Java，请等任务结束再卸载")
@@ -243,7 +295,7 @@ func (c *cat) javaSetOp() {
 			"不给 path 不受影响，本机另有这个版本就用，没有就重新下载。",
 		Params: withInst(map[string]*ops.Schema{
 			"major": ops.Integer("Java 大版本，如 8、17、21").Range(8, 30),
-			"path":  ops.String("用 java.list 里的哪一个 java.exe；空串自动选").Len(0, 500),
+			"path":  ops.String("用 java.list 里的哪一个 java 程序；空串自动选").Len(0, 500),
 		}, "major"),
 		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[javaArgs](a)
@@ -320,6 +372,10 @@ func (d *javaDownloads) start(c *cat, name string, major int) string {
 	}
 	t, ctx := c.Mgr.Tasks.New(fmt.Sprintf("为「%s」准备 Java %d", name, major), []string{"准备 Java 运行时", "换上新的 Java"})
 	t.SetKind("java")
+	t.SetInst(name)
+	if retryArgs, err := json.Marshal(map[string]any{"inst": name, "major": major}); err == nil {
+		t.SetRetry(tasks.RetrySpec{Op: "instance.java.set", Args: retryArgs, Persist: true})
+	}
 	if d.running == nil {
 		d.running = map[javaDownloadKey]string{}
 	}

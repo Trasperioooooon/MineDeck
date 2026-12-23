@@ -90,7 +90,7 @@ func TestToolsList(t *testing.T) {
 	}
 }
 
-// 读操作直接执行，结果和助手一样脱敏（路径里的用户名、局域网 IP、Key、像密码的值）、加数据边界、超过 16 KB 截断。
+// 读操作直接执行，结果和助手一样脱敏（路径里的用户名、局域网 IP、Key、像密码的值）、加数据边界、超过 64 KB 截断。
 func TestReadToolRedaction(t *testing.T) {
 	f := newFixture(t)
 	tok := f.on()
@@ -111,12 +111,12 @@ func TestReadToolRedaction(t *testing.T) {
 	if r := f.call(sid, "instance_props_get", map[string]any{"inst": "生存服"}); strings.Contains(r.raw, "hunter2") {
 		t.Errorf("rcon.password 要写成 ***：%s", r.raw)
 	}
-	// 超过 16 KB：带 lines 的从最旧的删起
-	for i := 0; i < 400; i++ {
+	// 超过 64 KB：带 lines 的从最旧的删起
+	for i := 0; i < 900; i++ {
 		f.big = append(f.big, fmt.Sprintf("[12:00:%02d INFO] 第 %d 行 %s", i%60, i, strings.Repeat("x", 80)))
 	}
 	text, _ = f.call(sid, "instance_console_tail", map[string]any{"inst": "生存服"}).text()
-	if len(text) > 17<<10 || !strings.Contains(text, "前面") || !strings.Contains(text, "第 399 行") || strings.Contains(text, "第 0 行 ") {
+	if len(text) > 66<<10 || !strings.Contains(text, "前面") || !strings.Contains(text, "第 899 行") || strings.Contains(text, "第 0 行 ") {
 		t.Errorf("截断：%d 字节，%.200s", len(text), text)
 	}
 	// 参数不对、实例不存在这类：工具的错误（isError），外部 AI 能看到原因再改

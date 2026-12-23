@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["CLI", "flags", "nogui", "minimized", "port", "mcp", "run.bat", "headless"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -20,7 +20,7 @@ For standard desktop use, double-click `MineDeck.exe`. Pass command-line flags w
 | `-nogui` | Starts backend services and web panel without a WebView2 window | Headless background hosting and LAN mobile access |
 | `-minimized` | Launches minimized into the Windows system tray without taking focus | Added by **「开机自动启动」** (Start with Windows) |
 | `-port <n>` | Sets preferred local web UI port (default `27333`; picks a random port if busy) | Keeping the local panel port predictable |
-| `-mcp` | Starts a stdio JSON-RPC bridge without opening a window or initializing servers | Subprocess transport for stdio MCP clients such as Claude Desktop |
+| `-mcp` | Starts a stdio JSON-RPC bridge without opening a window or initializing servers | Launched by an external AI tool, for example Claude Desktop, Cursor, or Claude Code |
 
 ## Using `-nogui` headless mode {#nogui}
 
@@ -49,11 +49,11 @@ After entering the Windows desktop, MineDeck runs quietly in the tray; right-cli
 
 External AI tools supporting stdio MCP spawn `MineDeck.exe -mcp` as a subprocess:
 
-- The main `MineDeck.exe` in the **same folder** must already be running with **「MCP 接口」** enabled.
+- The main `MineDeck.exe` in the **same folder** must already be running with **「允许外部 AI 工具连接」** (Allow External AI Tools to Connect) turned on under **「设置 → AI（可选）→ 外部 AI 工具」** (Settings → AI (Optional) → External AI Tools).
 - The bridge reads `data\mcp\runtime.json` beside `MineDeck.exe`, verifies the matching host process, and forwards requests to the live local HTTP port.
 - Resetting the MCP token or switching local web ports later does not break the stdio configuration.
 
-See [Connect External AI Clients via MCP](../ai-and-mcp/mcp-setup.md) for setup instructions.
+See [Connect External AI Tools (MCP)](../ai-and-mcp/mcp-setup.md) for setup instructions.
 
 ## Per-server `run.bat` scripts {#run-bat}
 

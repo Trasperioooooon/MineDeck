@@ -2,185 +2,241 @@ package catalog
 
 import (
 	"context"
-	"strings"
 
+	"minedeck/internal/app"
+	"minedeck/internal/frpacct"
 	"minedeck/internal/ops"
 	"minedeck/internal/tunnel"
 )
 
-// 穿透平台账户（OpenFrp / SakuraFrp）：连接、概览、签到和购买的官网入口、在平台创建/导入隧道。
-// 全部 HumanOnly：凭据与支付相关，不给 AI。会用到保存的平台凭据、或者会改它的操作都是仅本机：
-// 局域网里知道访问密码的设备也不能看账户概览、不能替这台电脑连接或断开账户。
+// NewAccounts 穿透平台账户（OpenFrp、樱花穿透）：凭据用 DPAPI 加密存进 secrets.json，port 是 MineDeck 这次的网页端口
+// （拒绝指向它的隧道）。不联网；建的时候把老版本键名下的凭据挪过来（只动密钥存储）。main 自己建好传进来，退出时调 Close。
+func NewAccounts(tun *tunnel.Manager, port int) *frpacct.Service {
+	return frpacct.New(frpacct.Options{Keys: app.Secrets(), Tun: tun, WebPort: port})
+}
 
+// accountLocalMsg 在别的设备上调「仅本机」的账户操作时的说法。
+const accountLocalMsg = "穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作"
+
+// accountOps 穿透平台账户。全部「仅人工」（应用内助手、游戏内 AI、外部 AI 都调不到）；除了看连接状态，全部「仅本机」：
+// 都要用到或改动平台凭据。只读、界面会轮询的几个不写操作记录。
 func (c *cat) accountOps() {
-	if c.Accounts == nil {
-		return
+	acc := c.Accounts
+	wrap := func(err error) error {
+		if err == nil {
+			return nil
+		}
+		return ops.Wrap(frpacct.StatusCode(err), err)
 	}
-	providerField := ops.String("穿透平台：openfrp、natfrp（樱花）")
-	providerOnly := ops.Object(map[string]*ops.Schema{"provider": providerField}, "provider")
-	const localMsg = "穿透平台账户只能在运行 MineDeck 的这台电脑上操作"
-	c.Accounts.SetGuardPort(c.Port) // 创建、导入时拒绝指向 MineDeck 自己网页端口的隧道
+	reg := func(op *ops.Op) {
+		op.Level = ops.HumanOnly
+		if op.Name != "account.status" {
+			op.LocalOnly, op.AllowRemoteAdmin, op.LocalMsg = true, true, accountLocalMsg
+		}
+		c.reg.Register(op)
+	}
+	provider := func() *ops.Schema {
+		return ops.String("穿透平台：openfrp、natfrp（樱花穿透）").OneOf(frpacct.OpenFrp, frpacct.NatFrp)
+	}
+	readParams := ops.Object(map[string]*ops.Schema{
+		"provider": provider(),
+		"refresh":  ops.Boolean("刷新：缓存超过 5 秒就重新向平台取（不带时用缓存，见 API.md）"),
+	}, "provider")
+	type readArgs struct {
+		Provider string `json:"provider"`
+		Refresh  bool   `json:"refresh"`
+	}
 
-	c.reg.Register(&ops.Op{
-		Name: "tunnel.account.status", Title: "查看穿透账户连接状态", Level: ops.HumanOnly, NoLog: true,
-		Desc: "是否已保存 OpenFrp Authorization / SakuraFrp 访问密钥（不含明文），以及调用方是否在本机（局域网打开时界面只读）。",
+	reg(&ops.Op{
+		Name: "account.status", Title: "查看穿透平台账户的连接状态", NoLog: true,
+		Desc: "两家平台连没连上（不联网、不带凭据），以及签到、购买这些官方页面的地址。局域网里打开时也能看，只是不带 lastError。",
 		Run: func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) {
-			return c.Accounts.Status(caller.Local), nil
+			if !caller.Local {
+				return acc.Status().ForLAN(), nil // 上次没连上的那句话里可能有平台说的原话
+			}
+			return acc.Status(), nil
+		},
+	})
+	reg(&ops.Op{
+		Name: "account.overview", Title: "查看穿透平台账户概览", NoLog: true, Params: readParams,
+		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[readArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			o, err := acc.Overview(ctx, p.Provider, p.Refresh)
+			return o, wrap(err)
+		},
+	})
+	reg(&ops.Op{
+		Name: "account.nodes", Title: "查看穿透平台的节点", NoLog: true, Params: readParams,
+		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[readArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			ns, err := acc.Nodes(ctx, p.Provider, p.Refresh)
+			if err != nil {
+				return nil, wrap(err)
+			}
+			return map[string]any{"provider": p.Provider, "nodes": ns}, nil
+		},
+	})
+	reg(&ops.Op{
+		Name: "account.tunnels", Title: "查看穿透平台上已有的隧道", NoLog: true, Params: readParams,
+		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[readArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			ts, err := acc.PlatformTunnels(ctx, p.Provider, p.Refresh)
+			if err != nil {
+				return nil, wrap(err)
+			}
+			return map[string]any{"provider": p.Provider, "tunnels": ts}, nil
 		},
 	})
 
-	c.reg.Register(&ops.Op{
-		Name: "tunnel.account.openfrp.login", Title: "开始 OpenFrp 远程授权", Level: ops.HumanOnly, LocalOnly: true,
-		Desc: "生成授权链接，用户在浏览器完成授权后轮询拿 Authorization。",
+	reg(&ops.Op{
+		Name: "account.openfrp.authorize", Title: "发起 OpenFrp 浏览器授权",
+		Desc: "返回授权地址，由界面交给系统浏览器打开；用户在 OpenFrp 控制台上点同意以后，后台轮询拿到结果、保存凭据。",
 		Run: func(ctx context.Context, _ ops.Caller, _ ops.Args) (any, error) {
-			return c.Accounts.BeginOpenFrpLogin(ctx)
-		},
-	})
-
-	c.reg.Register(&ops.Op{
-		Name: "tunnel.account.openfrp.poll", Title: "轮询 OpenFrp 授权结果", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
-		Params: ops.Object(map[string]*ops.Schema{"id": ops.String("BeginOpenFrpLogin 返回的 request UUID")}, "id"),
-		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
-			p, err := bind[struct {
-				ID string `json:"id"`
-			}](a)
+			st, err := acc.AuthorizeOpenFrp(ctx)
 			if err != nil {
-				return nil, err
+				return nil, wrap(err)
 			}
-			return c.Accounts.PollOpenFrpLogin(ctx, strings.TrimSpace(p.ID))
+			return st, nil
 		},
 	})
-
-	c.reg.Register(&ops.Op{
-		Name: "tunnel.account.openfrp.cancel", Title: "取消 OpenFrp 远程授权", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
-		Params: ops.Object(map[string]*ops.Schema{"id": ops.String("BeginOpenFrpLogin 返回的 request UUID")}, "id"),
-		Desc:   "用户点了「取消等待」：这次授权作废，之后即使在途的轮询拿到授权也不保存。",
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
-			p, err := bind[struct {
-				ID string `json:"id"`
-			}](a)
-			if err != nil {
-				return nil, err
-			}
-			// cancelled=false：这次授权已经不在等了（多半刚好授权成功），界面要重新查连接状态
-			return map[string]bool{"cancelled": c.Accounts.CancelOpenFrpLogin(strings.TrimSpace(p.ID))}, nil
-		},
+	reg(&ops.Op{
+		Name: "account.openfrp.cancel", Title: "取消等待 OpenFrp 授权",
+		Run: func(context.Context, ops.Caller, ops.Args) (any, error) { return acc.CancelOpenFrpAuth(), nil },
 	})
-
-	c.reg.Register(&ops.Op{
-		Name: "tunnel.account.natfrp.connect", Title: "连接 SakuraFrp 账户", Level: ops.HumanOnly, LocalOnly: true,
-		Desc: "校验并保存 SakuraFrp 访问密钥。",
+	reg(&ops.Op{
+		Name: "account.natfrp.connect", Title: "连接樱花穿透账户",
+		Desc: "用访问密钥连接（先向平台核对能用）；已经连着时就是更换访问密钥。remember 为 false 时只记在这次运行里。",
 		Params: ops.Object(map[string]*ops.Schema{
-			"token": ops.String("SakuraFrp 访问密钥（只写不读）"),
-		}, "token"),
+			"accessKey": ops.String("樱花穿透的访问密钥（只写不读）").Len(1, 256),
+			"remember":  ops.Boolean("记住密钥（默认是）：存进这台电脑的密钥存储；不记住时重启以后要重新连接"),
+		}, "accessKey"),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
-				Token string `json:"token"`
+				AccessKey string `json:"accessKey"`
+				Remember  *bool  `json:"remember"`
 			}](a)
 			if err != nil {
 				return nil, err
 			}
-			return c.Accounts.ConnectSakura(ctx, p.Token)
+			st, err := acc.ConnectNatFrp(ctx, p.AccessKey, p.Remember == nil || *p.Remember)
+			if err != nil {
+				return nil, wrap(err)
+			}
+			return st, nil
 		},
 	})
-
-	c.reg.Register(&ops.Op{
-		Name: "tunnel.account.disconnect", Title: "断开穿透账户", Level: ops.HumanOnly, LocalOnly: true, Params: providerOnly,
+	reg(&ops.Op{
+		Name: "account.disconnect", Title: "断开穿透平台账户",
+		Desc:   "删掉这台电脑上保存的平台凭据，取消在等的授权。已导入 MineDeck 的隧道不动（它们各自存着自己的凭据）。",
+		Params: ops.Object(map[string]*ops.Schema{"provider": provider()}, "provider"),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
-			p, err := bind[struct {
-				Provider string `json:"provider"`
-			}](a)
+			p, err := bind[readArgs](a)
 			if err != nil {
 				return nil, err
 			}
-			if err := c.Accounts.Disconnect(p.Provider); err != nil {
-				return nil, err
+			if err := acc.Disconnect(p.Provider); err != nil {
+				return nil, wrap(err)
 			}
-			return "ok", nil
+			return acc.PlatformStatus(p.Provider), nil
 		},
 	})
 
-	c.reg.Register(&ops.Op{
-		Name: "tunnel.account.overview", Title: "查看穿透账户概览", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg, NoLog: true, Params: providerOnly,
-		Desc: "账户信息、可用节点、平台上的隧道列表（不含 frpc 密钥明文）。会用本机保存的凭据向平台发请求，结果缓存 30 秒。",
-		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
-			p, err := bind[struct {
-				Provider string `json:"provider"`
-			}](a)
-			if err != nil {
-				return nil, err
-			}
-			return c.Accounts.Overview(ctx, p.Provider)
-		},
-	})
-
-	c.reg.Register(&ops.Op{
-		Name: "tunnel.account.sign", Title: "签到入口", Level: ops.HumanOnly, NoLog: true, Params: providerOnly,
-		Desc: "返回官网签到页地址，由用户在浏览器里自己签。不发任何签到请求：OpenFrp 要过控制台的人机验证且禁止自动签到，樱花只认官网登录会话。",
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
-			p, err := bind[struct {
-				Provider string `json:"provider"`
-			}](a)
-			if err != nil {
-				return nil, err
-			}
-			return c.Accounts.Sign(p.Provider)
-		},
-	})
-
-	c.reg.Register(&ops.Op{
-		Name: "tunnel.account.purchase", Title: "查看购买入口", Level: ops.HumanOnly, NoLog: true, Params: providerOnly,
-		Desc: "返回官方商店/充值页 URL，供前端打开；不代下单。",
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
-			p, err := bind[struct {
-				Provider string `json:"provider"`
-			}](a)
-			if err != nil {
-				return nil, err
-			}
-			return c.Accounts.PurchaseOptions(p.Provider)
-		},
-	})
-
-	c.reg.Register(&ops.Op{
-		Name: "tunnel.account.create", Title: "在穿透平台创建隧道并导入", Level: ops.HumanOnly, LocalOnly: true,
+	// 用途不在 schema 里列可选值（可选值里有空串，报错会写成「只能是 、game、voice 之一」），由 frpacct 报「未知的用途」
+	purpose := ops.String("用途：game 游戏（默认，TCP 隧道）、voice 语音（Simple Voice Chat，UDP 隧道）").Len(0, 10)
+	bound := ops.String("绑定到哪台服务器（实例名），可以不填").Len(0, 100)
+	reg(&ops.Op{
+		Name: "account.tunnel.create", Title: "在穿透平台上新建隧道",
+		Desc: "在平台上新建一条隧道，落进本机的隧道列表（跟随服务器启动关着）。平台上建好了却没存进本机时，报错里带 alreadyOnPlatform。",
 		Params: ops.Object(map[string]*ops.Schema{
-			"provider":      providerField,
-			"name":          ops.String("隧道名称"),
-			"nodeId":        ops.Integer("节点编号"),
-			"type":          ops.String("tcp 或 udp"),
-			"localPort":     ops.Integer("本地端口"),
-			"remotePort":    ops.Integer("公网端口（OpenFrp 必填；Sakura 可选）"),
-			"boundInstance": ops.String("绑定的实例名"),
-			"autoStart":     ops.Boolean("实例启动时跟随启动"),
-			"purpose":       ops.String("用途：game 或 voice"),
-			"publicServer":  ops.Boolean("樱花：是否公开游戏服务器（只能用名称含「多线」或带公开游戏标记的节点）"),
-		}, "provider", "name", "nodeId", "type", "localPort"),
-		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
-			o, err := bind[tunnel.AccountTunnelOptions](a)
+			"provider":      provider(),
+			"node":          ops.Integer("节点 ID（见 account.nodes）").Range(1, 1<<31-1),
+			"localPort":     ops.Integer("本地端口：服务器的端口（语音隧道是 Simple Voice Chat 的端口）").Range(1, 65535),
+			"purpose":       purpose,
+			"boundInstance": bound,
+			"nameHint":      ops.String("隧道名的提示，只取其中的字母和数字，可以不填").Len(0, 64),
+			"publicGame":    ops.Boolean("樱花穿透：公开招人的服务器（只能用公开游戏节点）"),
+		}, "provider", "node", "localPort"),
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[struct {
+				Provider   string `json:"provider"`
+				Node       int    `json:"node"`
+				LocalPort  int    `json:"localPort"`
+				Purpose    string `json:"purpose"`
+				Bound      string `json:"boundInstance"`
+				NameHint   string `json:"nameHint"`
+				PublicGame bool   `json:"publicGame"`
+			}](a)
 			if err != nil {
 				return nil, err
 			}
-			// 指向 MineDeck 自己网页端口的隧道由账户层拒绝（SetGuardPort）：映射到公网后经 frpc 进来的请求都来自本机地址
-			return c.Accounts.CreateTunnel(ctx, o)
+			var checkPort func(int) error
+			if !caller.Local {
+				checkPort = c.nonLocalPortChecker(p.Purpose)
+			}
+			st, err := acc.CreateTunnel(ctx, frpacct.CreateRequest{Provider: p.Provider, Node: p.Node, LocalPort: p.LocalPort,
+				Purpose: p.Purpose, Bound: p.Bound, NameHint: p.NameHint, PublicGame: p.PublicGame,
+				NonLocal: !caller.Local, CheckAllowedPort: checkPort})
+			if err != nil {
+				return nil, wrap(err)
+			}
+			return map[string]any{"tunnel": st}, nil
 		},
 	})
-
-	c.reg.Register(&ops.Op{
-		Name: "tunnel.account.import", Title: "从穿透平台导入已有隧道", Level: ops.HumanOnly, LocalOnly: true,
+	reg(&ops.Op{
+		Name: "account.tunnel.import", Title: "导入穿透平台上已有的隧道",
 		Params: ops.Object(map[string]*ops.Schema{
-			"provider":      providerField,
-			"proxyId":       ops.String("平台上的隧道编号"),
-			"boundInstance": ops.String("绑定的实例名"),
-			"autoStart":     ops.Boolean("实例启动时跟随启动"),
-			"purpose":       ops.String("用途：game 或 voice"),
+			"provider":      provider(),
+			"proxyId":       ops.String("平台上的隧道 ID（见 account.tunnels）").Len(1, 20),
+			"purpose":       purpose,
+			"boundInstance": bound,
+			"localPort":     ops.Integer("服务器的端口：给了就核对平台上这条的本地端口和它一样").Range(0, 65535),
 		}, "provider", "proxyId"),
-		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
-			o, err := bind[tunnel.AccountTunnelImport](a)
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[struct {
+				Provider  string `json:"provider"`
+				ProxyID   string `json:"proxyId"`
+				Purpose   string `json:"purpose"`
+				Bound     string `json:"boundInstance"`
+				LocalPort int    `json:"localPort"`
+			}](a)
 			if err != nil {
 				return nil, err
 			}
-			return c.Accounts.ImportTunnel(ctx, o)
+			var checkPort func(int) error
+			if !caller.Local {
+				checkPort = c.nonLocalPortChecker(p.Purpose)
+			}
+			st, err := acc.ImportTunnel(ctx, frpacct.ImportRequest{Provider: p.Provider, ProxyID: p.ProxyID, Purpose: p.Purpose,
+				Bound: p.Bound, LocalPort: p.LocalPort, NonLocal: !caller.Local, CheckAllowedPort: checkPort})
+			if err != nil {
+				return nil, wrap(err)
+			}
+			return map[string]any{"tunnel": st}, nil
+		},
+	})
+	reg(&ops.Op{
+		Name: "account.tunnel.delete", Title: "删除隧道（连平台上的一起删）",
+		Desc:   "删除本机的一条樱花或 OpenFrp 隧道，同时删除当前连接的账户下平台上的那一条；只删本机记录用 tunnel.delete。",
+		Params: ops.Object(map[string]*ops.Schema{"id": ops.String("本机的隧道编号（见 tunnel.list）")}, "id"),
+		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[tunnelArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			res, err := acc.DeleteWithPlatform(ctx, p.ID)
+			if err != nil {
+				return nil, wrap(err)
+			}
+			return res, nil
 		},
 	})
 }

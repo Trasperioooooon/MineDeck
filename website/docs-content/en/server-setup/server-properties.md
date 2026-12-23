@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-Each server's **「设置」** (Settings) tab contains **「常用」** (Common), **「启动与内存」** (Launch & Memory), and **「全部配置」** (All Properties). `Velocity` and `Waterfall` proxies have no `server.properties` and show **「启动与内存」** only.
+Each server's **「设置」** (Settings) tab contains **「常用」** (Common), **「启动与内存」** (Launch & Memory), and **「全部配置」** (All Properties). `Velocity` and `Waterfall` proxies have no `server.properties`; their sub-pages are **「启动与内存」** and **「代理配置」** (Proxy Config). Edit `velocity.toml`, `forwarding.secret`, or `config.yml` under **「设置 → 代理配置」** (Settings → Proxy Config).
 
 ## 「设置 → 常用」 (Settings → Common): 7 Categories {#common}
 
