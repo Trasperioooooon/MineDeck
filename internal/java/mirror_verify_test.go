@@ -151,8 +151,8 @@ func sourcesIn(t *testing.T, source string) {
 	})
 }
 
-// Adoptium 的接口连不上时：第一问就确认连不上，同一个主机的后几问（最近几版、jdk）不再问，也不去碰镜像站
-// （没有官方校验值，镜像上的文件不能用），很快走到 Mojang 运行时，任务日志里说明（A35）。
+// Adoptium 的接口和镜像站都连不上时：第一问就确认接口连不上，同一个主机的后几问（最近几版、jdk）不再问；镜像站的目录页也读不到，
+// 不知道有哪些文件，就不去问 GitHub。很快走到 Mojang 运行时，任务日志里说明（A35）。
 func TestEnsureSkipsAdoptiumWhenUnreachable(t *testing.T) {
 	useJavaPlatform(t, "windows", "amd64")
 	const mirrorHost, apiHost = "mirror.example", "api.adoptium.example"
@@ -178,8 +178,11 @@ func TestEnsureSkipsAdoptiumWhenUnreachable(t *testing.T) {
 			if n := dials.count(apiHost); n != 1 {
 				t.Fatalf("Adoptium 的接口应只问一次，实际拨了 %d 次", n)
 			}
-			if n := dials.count(mirrorHost); n != 0 {
-				t.Fatalf("拿不到官方校验值时不该去连镜像站，实际拨了 %d 次", n)
+			if n := dials.count(mirrorHost); source == "official" && n != 0 {
+				t.Fatalf("下载源选官方时不该去连镜像站，实际拨了 %d 次", n)
+			}
+			if n := dials.count("github.com"); n != 0 {
+				t.Fatalf("不知道文件名时不该去问 GitHub，实际拨了 %d 次", n)
 			}
 			if dials.count("launchermeta.mojang.com") == 0 {
 				t.Fatalf("应走到 Mojang 运行时那一步，拨过的主机：%v", dials.hosts)

@@ -2,7 +2,8 @@ package java
 
 // adoptium.go 从 Adoptium（Eclipse Temurin）取便携 Java：官方接口给文件名、校验值和官方地址，几家高校镜像站提供同一个文件。
 //
-// 镜像只提供文件，不提供信任：校验值只认 Adoptium 公布的 SHA-256，镜像站自己放的 .sha256.txt 一律不看。
+// 镜像只提供文件，不提供信任：校验值只认 Adoptium 公布的 SHA-256（接口给的；接口连不上时，它在 GitHub 官方发布里随文件附的
+// .sha256.txt），镜像站自己放的校验文件一律不看。
 // 从哪个地址下来的文件都要对上官方校验值，对不上就换下一个（dl.Fetch 会把坏文件删掉）；拿不到官方校验值，镜像上的文件就不用。
 
 import (
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,7 +36,9 @@ var adoptiumMirrors = []string{
 
 var (
 	adoptiumAPIBase = "https://api.adoptium.net/v3/assets"
-	javaMinZipSize  = int64(10 << 20)
+	// adoptiumGitHub Adoptium 在 GitHub 上的官方发布。接口给的下载地址就在这里，接口的校验值也和这里的 .sha256.txt 一致。
+	adoptiumGitHub = "https://github.com/adoptium"
+	javaMinZipSize = int64(10 << 20)
 )
 
 // errAdoptiumUnreachable Adoptium 的接口连不上（连接被拒、DNS 解析失败、超时，见 adoptiumDown）。
@@ -64,7 +68,15 @@ func fromAdoptium(ctx context.Context, major int, dest string, logf func(string,
 			return ctx.Err()
 		}
 		if errors.Is(err, errAdoptiumUnreachable) {
-			return err
+			if app.OfficialOnly() || dl.HostDown(adoptiumGitHub) {
+				return err
+			}
+			pkg, urls, gerr := adoptiumViaGitHub(ctx, major, tgt, imageType)
+			if gerr != nil {
+				return fmt.Errorf("%w；%v", err, gerr)
+			}
+			logf("Adoptium 的接口连不上，改用它在 GitHub 官方发布里的校验值")
+			return fetchAdoptium(ctx, pkg, urls, dest, tgt.archiveExt, logf, prog, onSwitch)
 		}
 		if len(pkgs) == 0 { // 接口回了话，只是没有这一种（或者回的不是清单）：接着问下一种
 			if err != nil {
@@ -109,6 +121,66 @@ func fetchAdoptium(ctx context.Context, pkg adoptiumPkg, urls []string, dest, ex
 		return err
 	}
 	return extractArchiveCtx(ctx, archivePath, ext, dest, logf)
+}
+
+// adoptiumViaGitHub 接口连不上时的办法：文件名从镜像站的目录页里挑，校验值直接向 GitHub 上的官方发布要。
+//
+// 信任没有放宽：.sha256.txt 和压缩包是 Adoptium 一起发布的，接口的数据就来自这里。所以只直连 github.com（https，跳转也只跟 https），
+// 不经加速站；文件名是镜像站给的，必须是这个大版本、系统、架构的官方命名才认，校验文件里写的也必须是同一个文件名。
+func adoptiumViaGitHub(ctx context.Context, major int, tgt javaTarget, imageType string) (adoptiumPkg, []string, error) {
+	lists := mirrorListings(ctx, major, tgt, imageType)
+	var pkgs []adoptiumPkg
+	seen := map[string]bool{}
+	for _, names := range lists {
+		for name := range names {
+			if link, ok := gitHubLink(name, major, tgt, imageType); ok && !seen[name] {
+				seen[name] = true
+				pkgs = append(pkgs, adoptiumPkg{name: name, link: link})
+			}
+		}
+	}
+	if len(pkgs) == 0 {
+		return adoptiumPkg{}, nil, errors.New("镜像站的目录里也没有找到可用的压缩包")
+	}
+	pkg, urls := pickAdoptium(pkgs, lists, major, tgt, imageType)
+	cctx, cancel := context.WithTimeout(ctx, adoptiumIndexWait)
+	defer cancel()
+	text, err := dl.FetchBytesHTTPS(cctx, []string{pkg.link + ".sha256.txt"})
+	if err != nil {
+		return adoptiumPkg{}, nil, fmt.Errorf("取不到 GitHub 官方发布里的校验值：%v", err)
+	}
+	// 内容是一行「<SHA-256>  <文件名>」
+	f := strings.Fields(string(text))
+	if len(f) != 2 || !looksLikeSHA256(f[0]) || strings.TrimPrefix(f[1], "*") != pkg.name {
+		return adoptiumPkg{}, nil, fmt.Errorf("GitHub 官方发布里 %s 的校验文件内容不对", pkg.name)
+	}
+	pkg.sha256 = strings.ToLower(f[0])
+	return pkg, urls, nil
+}
+
+var (
+	java8Version = regexp.MustCompile(`^8u(\d+)b(\d+)$`)           // 8u514b01 → jdk8u514-b01
+	javaVersion  = regexp.MustCompile(`^(\d+)((?:\.\d+)*)_(\d+)$`) // 21.0.13.1_2 → jdk-21.0.13.1+2
+)
+
+// gitHubLink 由官方命名的压缩包文件名推出它在 GitHub 官方发布里的地址；不是这个大版本、系统、架构的官方命名时 ok 为假。
+func gitHubLink(name string, major int, tgt javaTarget, imageType string) (link string, ok bool) {
+	ver, ok := strings.CutPrefix(name, fmt.Sprintf("OpenJDK%dU-%s_%s_%s_hotspot_", major, imageType, tgt.adoptiumArch, tgt.adoptiumOS))
+	if !ok {
+		return "", false
+	}
+	if ver, ok = strings.CutSuffix(ver, tgt.archiveExt); !ok {
+		return "", false
+	}
+	tag := ""
+	if m := java8Version.FindStringSubmatch(ver); m != nil && major == 8 {
+		tag = "jdk8u" + m[1] + "-b" + m[2]
+	} else if m := javaVersion.FindStringSubmatch(ver); m != nil && m[1] == strconv.Itoa(major) {
+		tag = "jdk-" + m[1] + m[2] + "%2B" + m[3]
+	} else {
+		return "", false
+	}
+	return fmt.Sprintf("%s/temurin%d-binaries/releases/download/%s/%s", adoptiumGitHub, major, tag, name), true
 }
 
 // noteSwitch 给 dl.Request.OnSwitch 用：任务日志记一句（说法同 inst.SwitchLogger；这里用不了它，inst 依赖本包），再告诉调用方。

@@ -423,3 +423,108 @@ func TestSwitchNotice(t *testing.T) {
 	}
 	noteSwitch(zip17New, logs.logf, nil)("a.example", "b.example", 1)
 }
+
+// downAPI 一个连不上的 Adoptium 接口：这个端口没有人听。
+func downAPI(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	return srv.URL
+}
+
+func useGitHub(t *testing.T, base string) {
+	t.Helper()
+	old := adoptiumGitHub
+	adoptiumGitHub = base
+	t.Cleanup(func() { adoptiumGitHub = old })
+}
+
+// 接口连不上时，文件名从镜像站的目录页来，校验值从 GitHub 上的官方发布来；镜像上的文件照样要对上它。
+func TestAdoptiumChecksumFromGitHubWhenAPIDown(t *testing.T) {
+	dltest.FastRetry(t)
+	useJavaPlatform(t, "windows", "amd64")
+	good, sha := makeJREZipBytes(t, "good")
+	bad, badSHA := makeJREZipBytes(t, "tampered")
+	const release = "/temurin17-binaries/releases/download/jdk-17.0.14%2B7/"
+	path := strings.ReplaceAll(release, "%2B", "+") + zip17New // 服务器那头看到的是解码以后的
+	for name, tc := range map[string]struct {
+		sum     string // GitHub 上的 .sha256.txt；空的表示没有
+		mirror  []byte
+		source  string
+		want    string // 装上的内容；空的表示装不成
+		wantErr string
+	}{
+		"镜像是官方那一份":       {sha + "  " + zip17New + "\n", good, "auto", "jvm-good", ""},
+		"镜像被换过":          {sha + "  " + zip17New + "\n", bad, "auto", "jvm-good", ""}, // 换到 GitHub 上的官方文件
+		"没有校验文件":         {"", good, "auto", "", "取不到 GitHub 官方发布里的校验值"},
+		"校验文件写的是另一个文件":   {sha + "  " + zip17Old + "\n", good, "auto", "", "校验文件内容不对"},
+		"回的是网页":          {"<html>" + sha + " " + zip17New + "</html>", good, "auto", "", "校验文件内容不对"},
+		"线路选「仅官方源」不走这条路": {sha + "  " + zip17New + "\n", good, "official", "", "连不上 Adoptium 的接口"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sourcesIn(t, tc.source)
+			offlineNet(t)
+			mirror := newSite(t, 0, map[string][]byte{
+				dir17 + zip17New:                 tc.mirror,
+				dir17 + zip17New + ".sha256.txt": []byte(badSHA + "  " + zip17New + "\n"), // 镜像站自证的不作数
+			})
+			files := map[string][]byte{path: good}
+			if tc.sum != "" {
+				files[path+".sha256.txt"] = []byte(tc.sum)
+			}
+			gh := newSite(t, 0, files)
+			useAdoptium(t, downAPI(t), mirror.URL)
+			useGitHub(t, gh.URL)
+			_, err := Ensure(context.Background(), 17, func(string, ...any) {}, nil, nil)
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("应当装不成，报错含 %q：%v", tc.wantErr, err)
+				}
+				if got := mirror.downloads(); len(got) != 0 {
+					t.Fatalf("没有官方校验值时不该去下镜像上的文件：%v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := installedMarker(t, 17); got != tc.want {
+				t.Fatalf("装上的内容不对：%q", got)
+			}
+		})
+	}
+}
+
+// 文件名推出来的地址要和接口给的下载地址一样（2026-12-23 逐条对过）；不是要的大版本、系统、架构，或者不是官方命名的，一律不认。
+func TestGitHubLink(t *testing.T) {
+	win := javaTarget{adoptiumOS: "windows", adoptiumArch: "x64", archiveExt: ".zip"}
+	arm := javaTarget{adoptiumOS: "linux", adoptiumArch: "aarch64", archiveExt: ".tar.gz"}
+	const root = "https://github.com/adoptium/"
+	for _, tc := range []struct {
+		name  string
+		major int
+		tgt   javaTarget
+		want  string // 目录部分；空的表示不认
+	}{
+		{"OpenJDK8U-jre_x64_windows_hotspot_8u514b01.zip", 8, win, "temurin8-binaries/releases/download/jdk8u514-b01/"},
+		{"OpenJDK17U-jre_x64_windows_hotspot_17.0.21.1_2.zip", 17, win, "temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/"},
+		{"OpenJDK21U-jre_x64_windows_hotspot_21_35.zip", 21, win, "temurin21-binaries/releases/download/jdk-21%2B35/"},
+		{"OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5.1_2.tar.gz", 25, arm, "temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/"},
+		{"OpenJDK21U-jre_x64_windows_hotspot_21.0.5_11.zip", 17, win, ""},
+		{"OpenJDK17U-jre_x64_windows_hotspot_21.0.5_11.zip", 17, win, ""},
+		{"OpenJDK17U-jre_x64_windows_hotspot_8u514b01.zip", 17, win, ""},
+		{"OpenJDK17U-jre_x86-32_windows_hotspot_17.0.14_7.zip", 17, win, ""},
+		{"OpenJDK17U-jre_x64_windows_hotspot_17.0.14_7.zip", 17, arm, ""},
+		{"OpenJDK17U-jdk_x64_windows_hotspot_17.0.14_7.zip", 17, win, ""},
+		{"OpenJDK17U-jre_x64_windows_hotspot_17.0.14_7%2F..%2Fx.zip", 17, win, ""},
+		{"OpenJDK17U-jre_x64_windows_hotspot_17.0.14_7?a=b.zip", 17, win, ""},
+	} {
+		want := ""
+		if tc.want != "" {
+			want = root + tc.want + tc.name
+		}
+		if got, ok := gitHubLink(tc.name, tc.major, tc.tgt, "jre"); got != want || ok != (want != "") {
+			t.Errorf("%s（Java %d）：%q %v，应为 %q", tc.name, tc.major, got, ok, want)
+		}
+	}
+}
