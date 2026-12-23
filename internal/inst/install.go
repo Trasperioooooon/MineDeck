@@ -998,10 +998,12 @@ func locateLaunchTargetForOS(dir string, core mcsrc.Core, ctx context.Context, m
 	root := os.DirFS(dir)
 	primary, fallback := preferredArgsFiles(goos)
 	// 现代 Forge / NeoForge：@参数文件（Windows 只认 win_args.txt；非 Windows 按版本目录挑 unix_args.txt，缺失时回退 win_args.txt，汇总后再按构建号挑）
-	for _, baseDir := range []string{
-		"libraries/net/minecraftforge/forge/*",
-		"libraries/net/neoforged/neoforge/*",
-	} {
+	// 当前核心的先找：以前装过另一种加载器的服务器，那一种的文件夹还留在旁边，不能先拿它们比
+	baseDirs := []string{forgeArgsRoot + "*", neoArgsRoot + "*"}
+	if core == mcsrc.CoreNeoForge {
+		slices.Reverse(baseDirs)
+	}
+	for _, baseDir := range baseDirs {
 		primaryMatches, err := fs.Glob(root, baseDir+"/"+primary)
 		if err != nil {
 			return "", err

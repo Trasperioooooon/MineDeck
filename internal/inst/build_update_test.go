@@ -110,6 +110,10 @@ func TestLocateLaunchTargetByBuild(t *testing.T) {
 			[]string{forgeArgs("47.4.20"), forgeArgs("47.4.9")}, "", "没有找到构建 47.4.29 的启动文件"},
 		{"不知道构建号：同以前，取第一个", mcsrc.CoreForge, "1.20.1", "",
 			[]string{forgeArgs("47.4.20"), forgeArgs("47.4.29")}, "args:" + forgeArgs("47.4.20"), ""},
+		{"NeoForge 服务器里留着以前的 Forge：先看 NeoForge 的（以前取错）", mcsrc.CoreNeoForge, "1.21.1", "",
+			[]string{forgeArgs("47.4.20"), neoArgs("21.1.77")}, "args:" + neoArgs("21.1.77"), ""},
+		{"Forge 服务器里留着以前的 NeoForge", mcsrc.CoreForge, "1.20.1", "",
+			[]string{forgeArgs("47.4.20"), neoArgs("21.1.77")}, "args:" + forgeArgs("47.4.20"), ""},
 		{"什么都没装出来", mcsrc.CoreForge, "1.20.1", "47.4.29",
 			[]string{"forge-1.20.1-47.4.29-installer.jar", "eula.txt"}, "", "未生成可识别的服务端启动文件"},
 	}
@@ -299,6 +303,28 @@ func TestSwitchBuildKeepsWorldFrom(t *testing.T) {
 	}
 	if got := i.WorldFromSnapshot(); got == nil || *got != *want || saved.WorldFrom == nil || *saved.WorldFrom != *want {
 		t.Errorf("更换服务端构建不该清掉世界的来源：内存 %+v，instance.json %+v", got, saved.WorldFrom)
+	}
+}
+
+// 以前装过 Forge、后来改成 NeoForge 的服务器（Forge 的文件夹都还在）换构建：先看当前核心自己的参数文件，不拿 Forge 的那几个比。
+// 以前 Forge 的文件夹先找到：留着两个就报「不确定该用哪一个」，只留着一个就把它当成装出来的、说没有装出目标构建。
+func TestSwitchBuildIgnoresOtherLoaderLeftovers(t *testing.T) {
+	for _, olds := range [][]string{{"47.4.20"}, {"47.4.20", "47.4.29"}} {
+		m, i := switchServer(t, mcsrc.CoreNeoForge, "1.20.2", "20.2.86", nil)
+		for _, b := range olds {
+			writeTree(t, i.Dir, fakeInstallerFiles(mcsrc.CoreForge, "1.20.1", b))
+		}
+		id, err := m.SwitchBuildAsync(i.Name, "20.2.93")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snap := waitSwitch(t, m, id); snap.Err != "" {
+			t.Errorf("留着 Forge %v：换构建应成功：%s", olds, snap.Err)
+			continue
+		}
+		if s, want := i.SettingsSnapshot(), fakeLaunchTarget(mcsrc.CoreNeoForge, "1.20.2", "20.2.93"); s.Build != "20.2.93" || s.LaunchTarget != want {
+			t.Errorf("留着 Forge %v：应换成 20.2.93、启动 %s，实际 %s、%s", olds, want, s.Build, s.LaunchTarget)
+		}
 	}
 }
 
