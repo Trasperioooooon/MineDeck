@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"minedeck/internal/app"
@@ -241,6 +242,17 @@ func TestExecuteRejectsExistingCopyAndHadConfig(t *testing.T) {
 		}
 		if !cfg.Onboarded || !cfg.TosAccepted || cfg.TosVersion != app.CurrentTosVersion || cfg.Source != "mirror" || cfg.UpdateSource != "site" {
 			t.Errorf("新位置的配置应记着同意了和下载源：%s", b)
+		}
+		ents, err := os.ReadDir(dest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range ents {
+			names = append(names, e.Name())
+		}
+		if want := []string{"MineDeck.exe", "backups", "cache", "config.json", "runtimes", "servers"}; !slices.Equal(names, want) {
+			t.Errorf("新位置里应只有这几样（不留写到一半的临时文件）：%q，应为 %q", names, want)
 		}
 		if cfg.DefenderAsk != app.DefenderAskPending {
 			t.Errorf("新位置的配置里排除项那一页应是还没走（%q），实际 %q", app.DefenderAskPending, cfg.DefenderAsk)
