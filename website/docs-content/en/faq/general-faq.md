@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["FAQ", "Java", "tunnels", "OpenFrp", "SakuraFrp", "firewall", "SmartScreen", "whitelist", "backups", "AI", "companion mod", "music sharing"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -53,7 +53,7 @@ Open the **「控制台」** (Console) tab and check the top **error banner** fi
 
 - **No requests without setup**: Until you configure an AI provider and API Key, MineDeck sends zero AI requests and downloads no pricing data; all core server management functions work offline.
 - **Billing and daily caps**: Paid API usage bills to your configured provider account (local **Ollama** runs free on your PC), with per-feature daily token caps and cost estimates inside MineDeck.
-- **Manual confirmation for writes**: Read actions execute immediately, while config edits, Java changes, restarts, and mod edits always generate an approval card in **「AI 助手」** (AI Assistant) requiring your click first. `In-Game AI` responds only to authorized players with high-risk commands such as `op` and `execute` disabled, and `eula.txt` always requires human agreement.
+- **Manual confirmation for writes**: Read actions execute immediately, while config edits, Java changes, restarts, and installing, enabling, or disabling mods always generate an approval card in **「AI 助手」** (AI Assistant) requiring your click first. Deleting mods, backups, or servers is not available to AI. `In-Game AI` responds only to authorized players with high-risk commands such as `op` and `execute` disabled, and `eula.txt` always requires human agreement.
 
 ## Client Requirements for AI Companions and Music Sharing {#friends-mods}
 

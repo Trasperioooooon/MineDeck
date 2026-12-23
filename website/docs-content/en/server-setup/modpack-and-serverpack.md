@@ -47,11 +47,11 @@ Importing a pre-built Server Pack (`.zip`) follows these rules:
 
 Entries blocked by missing CurseForge Key, untrusted download domains, missing hashes, non-HTTPS links, or hash mismatches are persisted in `.minedeck/import-pending.json` (plus `导入待决清单.txt`) inside the server folder across restarts.
 
-While unresolved items remain, a persistent alert stays in the server header so you can resolve each entry from **Tasks**, the **header notice**, or **「模组 / 插件 → 整合包里没装上的」** (Mods / Plugins → Files Not Installed):
+While entries remain uninstalled or skipped, a persistent notice stays in the server header. Resolve them from **Tasks**, or click **「处理」** (Handle) in the notice in the **server header** or on the **「模组 / 插件」** (Mods / Plugins) tab:
 
-1. **Skip**: Dismiss for now; skipped entries remain re-openable via local files inside Mods / Plugins (**note**: `Vanilla 原版` lacks a Mods/Plugins tab, so skipped entries on Vanilla cannot be re-opened in-UI).
+1. **Skip**: Dismiss for now; skipped entries can be reopened from the same place later and installed from a local file.
 2. **Local file**: Supply a manually downloaded file or select a folder for filename-matched copy (copied files are marked unverified in task warnings).
-3. **Trust host & download**: For `https` URLs with checksums, review the risk notice and confirm download (`config.json` saves the domain under `trustedHosts`; **there is no UI revoke button**, so stop MineDeck and edit `config.json` to remove a trusted host).
+3. **Trust host & download**: For `https` URLs with checksums, review the risk notice and confirm the download. The site is added to **「设置 → 下载与网络 → 信任的下载站点」** (Settings → Downloads & Network → Trusted Download Sites), where it can be removed.
 
 > [!SHOT]
 > Capture: Files Not Installed window showing the Local File, Trust Download, and Skip actions on each row, plus Batch Match from Folder and Skip All at the top
