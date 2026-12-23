@@ -507,22 +507,31 @@ AI 助手用的读写能力，网页也能直接调。人调用时，写操作�
 
 ### 故障记录（AI 底座第三期）
 
-服务器异常退出时记下症状，修好以后对比前后的变化，整理成可以公开的匿名报告。记录存在 `data/cases/`，一条一个 JSON 文件，全部服务器合计最多 50 条。程序不发送任何内容，由用户自己复制、提交。
+服务器异常退出时记下症状，修好以后对比前后的变化，整理成匿名报告，用户逐段查看后可以提交到官网。记录存在 `data/cases/`，一条一个 JSON 文件，全部服务器合计最多 50 条。没有自动发送：只有用户点「提交」才会联网。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/instances/{name}/cases` | 这台服务器的故障记录，新的在前：`[{id, inst, state: open/fixed, title, change, opened, fixedAt?, shared, hidden, confirm}]`。`change` 是改了什么的一句话，还没有改动时为空串；`confirm` 为真表示程序判断不了、等人确认是否已解决 |
-| GET | `/api/cases/{id}/report?omit=` | 报告：`{id, sections[], masked[], text, url}`。`omit` 是要去掉的段，用逗号隔开（`cause`、`fix`、`change`、`env`、`log`、`mods`；`problem` 去不掉）。`sections` 总是全部段：`{id, title, summary, text, lock?, edit?, log?}`；`text` 是去掉以后的全文（Markdown，最多约 60000 字节）；`masked` 是换掉了几处：`[{kind, count}]`；`url` 是预填好标题的 GitHub 提交页，只带模板和标题 |
+| GET | `/api/instances/{name}/cases` | 这台服务器的故障记录，新的在前：`[{id, inst, state: open/fixed, title, change, fix, opened, fixedAt?, submitted, hidden, confirm}]`。`change` 是改了什么的一句话，还没有改动时为空串；`fix` 是写下的解决办法；`confirm` 为真表示程序判断不了、等人确认是否已解决 |
+| GET | `/api/cases/{id}/report?omit=` | 报告：`{id, sections[], masked[], text, digest}`。`omit` 是要去掉的段，用逗号隔开（`cause`、`fix`、`change`、`env`、`log`、`mods`；`problem` 去不掉）。`sections` 总是全部段：`{id, title, summary, text, lock?, edit?, log?}`；`text` 是去掉以后的全文（Markdown，最多约 60000 字节）；`digest` 是全文的摘要，提交时带回；`masked` 是隐去了几处：`[{kind, count}]` |
 | PUT | `/api/cases/{id}/note` | 改写原因和解决办法：`{inst, cause?, fix?}`，`inst` 要和这条记录的服务器一致；不传的不改，空串是清空。存下前先匿名化 |
+| POST | `/api/cases/{id}/submit` | 提交到官网：`{omit?, digest}`。现在整理出来的和 `digest` 对不上时回 409、不发送；官网没有接收时报错里写明原因 |
+| POST | `/api/cases/{id}/withdraw` | 从官网撤回。没有提交过的直接成功 |
 | POST | `/api/cases/{id}/resolve` | 人确认已解决 |
 | POST | `/api/cases/{id}/hide` | 收起控制台上的提示，记录还在 |
-| POST | `/api/cases/{id}/shared` | 记下已复制报告并打开了提交页；是否真的提交，程序不知道 |
-| DELETE | `/api/cases/{id}` | 删除一条。删除服务器时，它的记录一起删 |
+| DELETE | `/api/cases/{id}` | 删除一条，不影响已提交的报告，删除后无法再撤回。删除服务器时，它的记录一起删 |
 
 - **什么时候记**：只记 `instance.crash`（没人让它停却退出了）。端口被占、没同意 EULA 不记，程序自己有处理办法；没起进程的启动失败、被强制结束的，以及规则没认出又没有异常的退出，也不记。
 - **什么时候算修好**：重新启动完成，又运行了比上次更长的时间（上次启动完成后撑了多久，再加一分钟），原来的规则不再命中，而且确实有改动。上次撑了 29 分钟以上的，程序不判断，等人确认。没有任何改动就恢复的，记录直接删掉。
 - **算不算改动**：比较出故障时和现在的模组、核心构建、Java、内存、JVM 参数、`server.properties`；另加停服期间变过的配置文件（按大小和修改时间）、从 MineDeck 里改文件、还原备份、换地图、重新安装核心（后台任务做成才算）。MineDeck 关着的时候改的配置看不出来。
 - **AI**：只有 `case.note`（工具名 `case_note`）对应用内助手和 MCP 开放，用来写原因和解决办法，直接执行、不出确认卡片。其余操作仅限人工。`instance_verify` 的结果在故障正在处理或刚修好（15 分钟内）、还没写原因或解决办法时带一句 `note` 提醒。
+
+**官网的接口**（`services/casebox`，程序内由 `internal/cases/submit.go` 调用，格式见 `internal/casewire`）：
+
+| 方法 | 地址 | 说明 |
+|---|---|---|
+| POST | `https://minedeck.cn/api/cases` | 提交：`{schema, token, text}`。`token` 是程序生成的凭证，同一凭证再次提交是更新内容；分类用的核心、版本、模组由服务端从 `text` 中解析 |
+| DELETE | `https://minedeck.cn/api/cases` | 撤回，请求头 `X-Case-Token` 带凭证 |
+| GET | `https://minedeck.cn/api/kb` | 已整理并发布的条目，不含任何报告原文 |
 
 ### 游戏内 AI（第四阶段）
 
