@@ -25,13 +25,13 @@ import (
 // adoptiumMirrors 摆法相同的镜像站：<根>/<大版本>/<jre 或 jdk>/<架构>/<系统>/<文件名>。只收高校和教育网办的，个人办的加速站不收。
 // 线路选「自动」时按测速结果排先后，「仅国内镜像」时照这里的先后。
 // 没有收的：阿里云、腾讯云、华为云的 Temurin 是另一种摆法，比官方落后一版，2026-11-20 抽查时缺文件的地址还会回 200 的网页；
-// 南阳理工学院的镜像站和河南省教育科研网的由同一家运行；中科大的摆法不同，17 和 21 落后很多。
+// 南阳理工学院的镜像站和河南省教育科研网的由同一家运行；中科大的摆法不同，17 和 21 落后很多；
+// 沈阳航空航天大学的 2026-12-23 从日本下只有每秒十几 KB，没能核对整包。
 var adoptiumMirrors = []string{
 	"https://mirrors.tuna.tsinghua.edu.cn/Adoptium", // 清华大学
 	"https://mirrors.nju.edu.cn/adoptium",           // 南京大学
 	"https://mirrors.lzu.edu.cn/adoptium",           // 兰州大学
 	"https://mirrors.ha.edu.cn/Adoptium",            // 河南省教育科研网
-	"https://mirrors.sau.edu.cn/Adoptium",           // 沈阳航空航天大学
 }
 
 var (

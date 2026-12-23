@@ -289,7 +289,7 @@ func TestAdoptiumNeverUsesFileWithoutOfficialChecksum(t *testing.T) {
 	}
 }
 
-// 选哪一份、候选地址有哪些：各家镜像同步有先后，沈阳航空航天大学的目录里新旧两份都在。
+// 选哪一份、候选地址有哪些：各家镜像同步有先后，有的目录里新旧两份都在。
 func TestPickAdoptium(t *testing.T) {
 	const newest, prev, older = "OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip",
 		"OpenJDK21U-jre_x64_windows_hotspot_21.0.13_9.zip", "OpenJDK21U-jre_x64_windows_hotspot_21.0.9_10.zip"
