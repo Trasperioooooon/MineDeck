@@ -17,7 +17,7 @@
    ],
    "details": [
     "Available versions per server type follow each project's own manifest. NeoForge lists releases from 1.20.2 on and reports at the build step if a build is not yet published.",
-    "Proxies have no EULA and no server.properties. Velocity always uses Java 21 and Waterfall always uses Java 17.",
+    "Proxies have no EULA and no server.properties. Velocity uses Java 21 or later (Java 25 from version 4.0) and Waterfall always uses Java 17.",
     "Mohist and Taiyitist (formerly Banner) require a server folder path containing ASCII characters only."
    ]
   },
@@ -256,7 +256,7 @@
     "Connect OpenFrp via Authorize in browser (浏览器授权) without passwords, or SakuraFrp by pasting an access key and clicking Connect (连接), to inspect traffic and create or import tunnels."
    ],
    "details": [
-    "OpenFrp and custom frps frpc binaries download automatically to runtimes/frpc/; SakuraFrp frpc is downloaded once from the provider panel into the shown folder.",
+    "frpc downloads automatically to runtimes/frpc/ for all three options; OpenFrp and SakuraFrp clients are checked against the platform's current version before every tunnel start and replaced when a newer one is out.",
     "Public SakuraFrp servers require ticking This is a public server (这是公开服务器) and using public-ready nodes; check-in and purchases open provider sites directly.",
     "Credentials are encrypted with Windows DPAPI in tunnels.json and secrets.json; account actions are local-only, and voice tunnel addresses auto-populate voice_host."
    ],

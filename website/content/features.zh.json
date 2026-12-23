@@ -17,7 +17,7 @@
    ],
    "details": [
     "各核心可选版本以对应项目的版本清单为准；NeoForge 列出 1.20.2 及以后正式版，若某版本暂无构建会在选构建步骤提示。",
-    "代理端无 EULA 与 server.properties；Velocity 固定使用 Java 21，Waterfall 固定使用 Java 17。",
+    "代理端无 EULA 与 server.properties；Velocity 至少使用 Java 21（4.0 起为 Java 25），Waterfall 固定使用 Java 17。",
     "Mohist 与 Taiyitist（原 Banner）要求服务器所在路径不含中文等非英文字符。"
    ]
   },
@@ -256,7 +256,7 @@
     "支持在程序内连接 OpenFrp（点击「浏览器授权」，不收密码）与樱花穿透（粘贴访问密钥点击「连接」）账户，查看流量并新建或导入隧道。"
    ],
    "details": [
-    "OpenFrp 与自定义 frps 的 frpc 自动下载至 runtimes/frpc/；樱花穿透 frpc 按提示下载一次并放入指定文件夹。",
+    "三种方式的 frpc 均自动下载至 runtimes/frpc/；OpenFrp 与樱花穿透的 frpc 在每次启动隧道前核对平台当前版本，有新版本时自动更换。",
     "樱花新建隧道时，公开服务器需勾选「这是公开服务器」并选用专用节点；签到与购买均打开平台官网，程序不代签、不代下单。",
     "凭据使用 Windows DPAPI 加密保存于 tunnels.json 与 secrets.json，账户连接、新建与导入仅限本机操作；语音隧道公网地址自动写入 voice_host。"
    ],
