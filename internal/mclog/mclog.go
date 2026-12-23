@@ -88,20 +88,31 @@ var (
 
 // Clean 去掉 ANSI 颜色转义和 § 格式码。经管道读输出时一般已经没有了，以防万一再清一遍。
 func Clean(s string) string {
-	if strings.IndexByte(s, 0x1b) >= 0 {
-		s = ansiRe.ReplaceAllString(s, "")
-	}
+	s = stripANSI(s)
 	if strings.Contains(s, "§") {
 		s = fmtRe.ReplaceAllString(s, "")
 	}
 	return s
 }
 
-// StripPrompt 去掉行首控制台提示符留下的残迹。Paper 这类服务端用 JLine 读控制台输入，没有真终端时每打一行日志，
+// stripANSI 去掉 ANSI 转义，§ 格式码不动。
+func stripANSI(s string) string {
+	if strings.IndexByte(s, 0x1b) < 0 {
+		return s
+	}
+	return ansiRe.ReplaceAllString(s, "")
+}
+
+// StripPrompt 去掉一行输出里只对真终端有用的东西：ANSI 转义，和行首控制台提示符留下的残迹。
+// 接在管道上照样打颜色的服务端有：Velocity 4.4 给 WARN 行上色，复位码落在下一行开头。控制台不认颜色码，留着就是乱码，
+// 夹在行首还会挡住下面对提示符的判断，所以先去掉它。§ 格式码是游戏自己的写法，原样留着。
+//
+// 提示符的残迹：Paper 这类服务端用 JLine 读控制台输入，没有真终端时每打一行日志，
 // 先输出提示符「> 」，再用回车符退回行首、用空格擦掉，然后才写日志，管道里收到的是「> \r  \r[时间 INFO]: …」。
 // 终端上看不到前面这截，MineDeck 却会当成命令回显，认不出启动完成那一行。这里只去掉回车符前面是空白或单独一个「>」的段，
 // 别的带回车符的行原样不动。
 func StripPrompt(s string) string {
+	s = stripANSI(s)
 	for {
 		i := strings.IndexByte(s, '\r')
 		if i < 0 {
