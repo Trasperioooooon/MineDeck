@@ -76,7 +76,7 @@ function checkLink(errAt, warnAt, line, href, where) {
   if (/["'\\<> ]/.test(href)) { errAt(line, `${where}：地址不能有空格、引号、反斜杠和尖括号`); return; }
   if (/[^\x21-\x7e]/.test(href)) { errAt(line, `${where}：地址只能用可打印的 ASCII 字符`); return; }
   if (codePoints(href) > MAX_URL) { errAt(line, `${where}：地址最长 ${MAX_URL} 个字符`); return; }
-  if (!/^https:\/\//i.test(href)) { errAt(line, `${where}：只写 https:// 开头的地址`); return; }
+  if (!/^https:\/\/[^/]/i.test(href)) { errAt(line, `${where}：只写 https:// 开头的地址`); return; }
   const u = parseLink(href);
   if (!u) { errAt(line, `${where}：地址写坏了，或者带有账号密码`); return; }
   if (!isTrusted(href)) warnAt(line, `不在程序的网站名单里，点开前会先弹确认框：${u.hostname}`);

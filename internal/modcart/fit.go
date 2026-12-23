@@ -91,8 +91,9 @@ func (s *Service) Fit(ctx context.Context, ids []string, targets []Target) (map[
 				continue
 			}
 			row[k] = cmp.Or(notAddable(p), projectReason(p, SearchQuery{Type: t.Type, Loaders: t.Loaders, MC: t.MC}))
-			// 插件不看 Minecraft 版本：项目写的加载器就是它各个版本的合集，写着有就一定挑得出来，不用再把全部版本取一遍（大的插件有几百个）
-			if row[k] != "" || t.MC == "" {
+			// 插件不看 Minecraft 版本：项目写的加载器就是它各个版本的合集，写着有就一定挑得出来，不用再把全部版本取一遍（大的插件有几千个）。
+			// 没写加载器的看不出来，照样去问
+			if row[k] != "" || t.MC == "" && len(p.Loaders) > 0 {
 				continue
 			}
 			wg.Add(1)
@@ -112,6 +113,9 @@ func (s *Service) Fit(ctx context.Context, ids []string, targets []Target) (map[
 				}
 				if _, ok := pickVersion(vs, t.Loaders, t.MC); !ok {
 					row[k] = "loader-version"
+					if t.MC == "" {
+						row[k] = "loader"
+					}
 				}
 			}()
 		}

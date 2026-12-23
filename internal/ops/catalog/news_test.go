@@ -60,6 +60,10 @@ func newsCatalog(t *testing.T) (*ops.Registry, *modcart.Service, func(path strin
 		project("PackOnly", "required", []string{"1.20.1"}, []string{"fabric", "paper", "velocity"}),
 	}
 	projects[4]["project_type"] = "resourcepack" // 收录错了的：不是模组也不是插件
+	projects = append(projects,
+		project("NoType00", "required", []string{"1.20.1"}, []string{"fabric", "paper"}),    // 上游没给类型
+		project("ClientPp", "unsupported", []string{"1.20.1"}, []string{"fabric", "paper"})) // 仅客户端，却写着支持 paper
+	projects[5]["project_type"] = ""
 	hits := make(chan string, 200)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits <- r.URL.Path
@@ -72,6 +76,7 @@ func newsCatalog(t *testing.T) (*ops.Registry, *modcart.Service, func(path strin
 			_ = json.NewEncoder(w).Encode(map[string]any{"schema": 1, "items": []map[string]any{
 				{"id": "set", "kind": "topic", "title": "专题", "summary": "说明", "updated": "2026-12-23", "fit": "Fabric", "members": []string{"mod", "both", "client"}, "body": "正文"},
 				item("mod", "mod", "ModOnly1"), item("both", "modplugin", "BothSide"), item("plug", "plugin", "PlugOnly"), item("client", "mod", "ClientOn"), item("gone", "mod", "Gone0000"), item("pack", "mod", "PackOnly"),
+				item("untyped", "mod", "NoType00"), item("clientpaper", "mod", "ClientPp"),
 				{"id": "guide", "kind": "guide", "title": "教程", "summary": "说明", "updated": "2026-12-23", "url": "https://docs.test/", "lang": "zh", "body": "正文"},
 			}})
 		case p == "/projects":
@@ -99,7 +104,7 @@ func newsCatalog(t *testing.T) (*ops.Registry, *modcart.Service, func(path strin
 	feed := news.New(news.Options{Dir: filepath.Join(app.Base, "data", "news"), Version: "3.5.0", URLs: []string{srv.URL + "/feed"}, Client: &http.Client{}})
 	cart := modcart.New(filepath.Join(app.Base, "data", "modcart"), srv.URL)
 	reg := New(Env{Mgr: mgr, Tun: tunnel.NewManager(), Port: 27333, ModCart: cart, News: feed})
-	if st := feed.Get(context.Background(), true); len(st.Items) != 8 {
+	if st := feed.Get(context.Background(), true); len(st.Items) != 10 {
 		t.Fatalf("假的资讯没取到：%+v", st)
 	}
 	seen := map[string]int{}
@@ -158,6 +163,8 @@ func TestNewsFit(t *testing.T) {
 	check("plug", map[string]string{"模组服": "plug=mod-only", "生存服": "plug=ok", "代理": "plug=proxy"})
 	check("client", map[string]string{"模组服": "client=client", "生存服": "client=client"})
 	check("pack", map[string]string{"模组服": "pack=type", "生存服": "pack=type", "代理": "pack=type"})
+	check("untyped", map[string]string{"模组服": "untyped=type", "生存服": "untyped=type"})
+	check("clientpaper", map[string]string{"模组服": "clientpaper=client", "生存服": "clientpaper=client"})
 	check("gone", map[string]string{"模组服": "gone=missing", "生存服": "gone=missing", "原版服": "gone=vanilla"})
 	check("set", map[string]string{"模组服": "mod=ok both=ok client=client", "生存服": "mod=plugin-only both=ok client=client"})
 	if n := hits("/project/ModOnly1/version"); n != 2 { // fabric 的两个版本各一次，专题里又核对时用记着的
@@ -179,7 +186,8 @@ func TestNewsFitFollowsCart(t *testing.T) {
 // 核对和加入要说一样的话：说能装的一定加得进去，说仅客户端、不是模组、查不到的一定加不进去。
 func TestNewsFitAgreesWithAdd(t *testing.T) {
 	reg, _, _ := newsCatalog(t)
-	ids := map[string]string{"mod": "ModOnly1", "both": "BothSide", "plug": "PlugOnly", "client": "ClientOn", "gone": "Gone0000", "pack": "PackOnly"}
+	ids := map[string]string{"mod": "ModOnly1", "both": "BothSide", "plug": "PlugOnly", "client": "ClientOn", "gone": "Gone0000", "pack": "PackOnly",
+		"untyped": "NoType00", "clientpaper": "ClientPp"}
 	n := 0
 	for id, project := range ids {
 		for server, got := range fits(t, reg, id) {
@@ -247,7 +255,7 @@ func TestNewsProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 	ps := res.(map[string]any)["projects"].(map[string]modcart.Project)
-	if p := ps["BothSide"]; len(ps) != 5 || p.Downloads != 12345 || p.Updated != "2026-12-17" || p.Icon == "" || len(p.Loaders) != 4 {
+	if p := ps["BothSide"]; len(ps) != 7 || p.Downloads != 12345 || p.Updated != "2026-12-17" || p.Icon == "" || len(p.Loaders) != 4 {
 		t.Errorf("项目信息：%+v", ps)
 	}
 }

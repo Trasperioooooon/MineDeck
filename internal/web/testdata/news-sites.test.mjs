@@ -2,6 +2,7 @@
 // node internal/web/testdata/news-sites.test.mjs；go test ./internal/web 会带上它（md_render_test.go）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { SITES, isTrusted, parseLink } from "../ui/next/js/lib/news-sites.js";
 
 test("名单里的网站和它们的子域名直接打开", () => {
@@ -18,13 +19,18 @@ test("比的是解析以后的主机名：冒充的、藏在路径里的、换�
   }
 });
 
-test("带账号的、不是 https 的、相对地址、写坏的都不成链接，同后端 webURL", () => {
-  for (const u of ["https://modrinth.com@evil.net/", "https://a:b@modrinth.com/", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "ms-settings:", "//modrinth.com/", "/api/shutdown", "modrinth.com", "", null, undefined,
-    "http://modrinth.com/", "https:modrinth.com/", "https:/modrinth.com/", "https:\\\\modrinth.com/", "https://modrinth.com\\@evil.net/", " https://modrinth.com/", "https://modrinth.com/a b",
-    "https://modrinth.com/%zz", "https://modrinth.com/?q=%", "https://modrinth.com/\"x", "https://modrınth.com/", "https://", "https://modrinth.com/" + "a".repeat(500)]) {
+test("不成链接的也不算可信", () => {
+  for (const u of ["https://modrinth.com@evil.net/", "http://modrinth.com/", "https:modrinth.com/", "https://modrinth.com/%zz", "", null, undefined]) {
     assert.equal(parseLink(u), null, String(u));
     assert.equal(isTrusted(u), false, String(u));
   }
+});
+
+test("认不认一个地址，和后端共用一份样例（internal/news/testdata/links.json）", () => {
+  const { ok, bad } = JSON.parse(readFileSync(new URL("../../news/testdata/links.json", import.meta.url), "utf8"));
+  assert.ok(ok.length > 5 && bad.length > 20);
+  for (const u of ok) assert.ok(parseLink(u), "应认：" + u);
+  for (const u of bad) assert.equal(parseLink(u), null, "不该认：" + u);
 });
 
 test("名单的写法：小写主机名，谁都能开子域名的站不许写成带点的", () => {

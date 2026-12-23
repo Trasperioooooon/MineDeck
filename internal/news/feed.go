@@ -130,11 +130,14 @@ func Parse(b []byte, ver string) ([]Item, error) {
 
 // parseItem 解开并校验一条。ok=false 是这一条不要；err 是整份不要（正文太长）。
 func parseItem(raw json.RawMessage) (it Item, ok bool, err error) {
-	bad := json.Unmarshal(raw, &it) != nil // 某个字段的类型不对，别的字段照样解得出来
-	if utf8.RuneCountInString(it.Body) > maxBody {
+	var b struct {
+		Body string `json:"body"`
+	}
+	_ = json.Unmarshal(raw, &b) // 正文单独解：别的字段类型不对时，不保证后面的字段都解得出来
+	if utf8.RuneCountInString(b.Body) > maxBody {
 		return it, false, errTooLong
 	}
-	if bad {
+	if json.Unmarshal(raw, &it) != nil { // 某个字段的类型不对
 		return it, false, nil
 	}
 	if !idRe.MatchString(it.ID) || !oneLine(it.Title, maxTitle) || !oneLine(it.Summary, maxSummary) ||
@@ -222,6 +225,9 @@ func goodText(s, allow string) bool {
 // webURL 只收 https 的绝对地址：可打印的 ASCII，有主机名，不带账号。点开以前界面还要按网站名单再判一次（next/js/lib/news-sites.js）。
 func webURL(s string) bool {
 	if s == "" || len(s) > maxURL || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' || strings.ContainsRune(`"'\<>`, r) }) {
+		return false
+	}
+	if _, err := url.PathUnescape(s); err != nil { // url.Parse 不查查询串里写坏的转义，浏览器和界面那边不认
 		return false
 	}
 	u, err := url.Parse(s)

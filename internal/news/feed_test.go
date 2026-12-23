@@ -135,6 +135,28 @@ func TestParseDropsBadItems(t *testing.T) {
 	}
 }
 
+// 外链认不认：和界面、构建脚本共用一份样例，那边在 internal/web/testdata/news-sites.test.mjs 里跑。
+func TestLinkSamples(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("testdata", "links.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct{ OK, Bad []string }
+	if err := json.Unmarshal(b, &v); err != nil || len(v.OK) < 5 || len(v.Bad) < 20 {
+		t.Fatalf("样例没读全：%d、%d 条，%v", len(v.OK), len(v.Bad), err)
+	}
+	for _, u := range v.OK {
+		if !webURL(u) {
+			t.Errorf("应认：%q", u)
+		}
+	}
+	for _, u := range v.Bad {
+		if webURL(u) {
+			t.Errorf("不该认：%q", u)
+		}
+	}
+}
+
 // 整份不要的几种：超过上限、格式版本不认识、不是 JSON、一条能显示的都没有。
 func TestParseRejectsFeed(t *testing.T) {
 	many := make([]any, maxItems+1)
@@ -151,6 +173,7 @@ func TestParseRejectsFeed(t *testing.T) {
 		"条目太多":     feedOf(many...),
 		"单条正文太长":   feedOf(mod("ok"), mod("long", obj{"body": strings.Repeat("长", maxBody+1)})),
 		"太长又有字段不对": feedOf(mod("ok"), mod("long", obj{"body": strings.Repeat("长", maxBody+1), "links": "不是数组"})),
+		"不对的字段在前面": []byte(`{"schema":1,"items":[{"id":"ok","kind":"mod","title":"好的","summary":"说明","updated":"2026-12-23","modrinth":"gvQqBUqZ","body":"正文"},{"links":{"a":[1]},"title":7,"body":"` + strings.Repeat("长", maxBody+1) + `"}]}`),
 		"整份太大":     append(feedOf(mod("ok")), strings.Repeat(" ", maxFeed)...),
 		"items是对象": []byte(`{"schema":1,"items":{}}`),
 	} {

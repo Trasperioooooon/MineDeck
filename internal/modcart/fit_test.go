@@ -2,8 +2,16 @@ package modcart
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"minedeck/internal/app"
+	"minedeck/internal/dl"
 )
 
 func TestProjectsFacts(t *testing.T) {
@@ -45,7 +53,7 @@ func TestFit(t *testing.T) {
 		{Type: "plugin", Loaders: []string{"velocity"}},
 	}
 	s := New(t.TempDir(), f.srv.URL)
-	got, err := s.Fit(context.Background(), []string{"aaa", "bbb", "client", "没有", "aaa"}, targets)
+	got, err := s.Fit(context.Background(), []string{"aaa", "bbb", "client", "没有", "rank", "aaa"}, targets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +62,8 @@ func TestFit(t *testing.T) {
 		"bbb":    {[]string{"fabric", "paper", "bukkit"}, []string{"", "version", "loader", "", "loader"}},
 		"client": {[]string{"fabric"}, []string{"client", "client", "client", "client", "client"}},
 		"没有":     {nil, []string{"missing", "missing", "missing", "missing", "missing"}},
+		// 项目没写支持哪些加载器：不能当作装得上，去问版本（它只有 fabric 1.20.1 的）
+		"rank": {nil, []string{"", "loader-version", "loader-version", "loader", "loader"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("核对结果：\n%v\n应为：\n%v", got, want)
@@ -67,6 +77,34 @@ func TestFit(t *testing.T) {
 	// 再打开一次菜单：都记着，不再问
 	if _, err := s.Fit(context.Background(), []string{"aaa", "bbb"}, targets); err != nil || f.count("/projects") != 1 || f.count("/project/aaa/version") != 3 {
 		t.Errorf("几分钟内再核对不该又问：%v", err)
+	}
+}
+
+// 自动模式先问镜像。它一直不回时，时限里要留出一份给官方，不能全耗在它身上。
+func TestFallsBackWhenMirrorHangs(t *testing.T) {
+	var mu sync.Mutex
+	asked := map[string]int{}
+	old := dl.Client
+	t.Cleanup(func() { dl.Client = old })
+	dl.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		asked[r.URL.Host]++
+		mu.Unlock()
+		if strings.HasPrefix(app.ModrinthMirrorAPI, "https://"+r.URL.Host+"/") {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Request: r,
+			Body: io.NopCloser(strings.NewReader(`[{"id":"gvQqBUqZ","project_type":"mod","loaders":["fabric"]}]`))}, nil
+	})}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	got, err := New(t.TempDir(), "").Projects(ctx, []string{"gvQqBUqZ"})
+	if err != nil || len(got) != 1 {
+		t.Errorf("镜像不回时应改问官方：%v，%v", got, err)
+	}
+	if asked["api.modrinth.com"] != 1 {
+		t.Errorf("没问到官方：%v", asked)
 	}
 }
 
