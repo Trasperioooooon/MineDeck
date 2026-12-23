@@ -192,18 +192,12 @@ func TestFeedBuilder(t *testing.T) {
 		}
 	}
 	run(filepath.Join(dir, "build-feed.test.mjs"))
-	if _, err := os.Stat(filepath.Join(dir, "items")); os.IsNotExist(err) {
-		t.Skip("还没有 website/news/items/")
-	}
 	run(filepath.Join(dir, "build-feed.mjs"), "--check")
 }
 
 // 仓库里随官网发布的那一份，程序一条都不丢：官网脚本和这里对格式的理解要一致。
 func TestPublishedFeed(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", "website", "news", "feed.json"))
-	if os.IsNotExist(err) {
-		t.Skip("还没有 website/news/feed.json")
-	}
 	if err != nil {
 		t.Fatal(err)
 	}

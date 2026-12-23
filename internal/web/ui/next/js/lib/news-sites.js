@@ -23,6 +23,11 @@ export const SITES = [
   ".luckperms.net",
   ".lucko.me",
   ".modrepo.de",
+  ".coreprotect.net",
+  ".essentialsx.net",
+  ".skinsrestorer.net",
+  ".mvplugins.org",
+  ".bluecolored.de",
 ];
 
 const MAX_URL = 500;
