@@ -890,6 +890,49 @@ module.exports = {
     await t.state({ toolbox: { spCacheFree: 64424509440 } });
     t.eq((await call(`${sp}/save`, "POST", { destDir: "C:" })).status, 400, "\"C:\" 是盘符相对路径，不算完整路径，应 400");
     t.eq((await call(`${sp}/save`, "POST", { destDir: "C:\\" })).status, 200, "盘的根是完整路径");
+    // \\server 只写了服务器名、没写到共享名：filepath.IsAbs 虽然过，真后端接着 os.Stat 必定失败，回「指定的保存文件夹不存在」；\\server\share 及更深的照旧能存
+    const unc1 = await call(`${sp}/save`, "POST", { destDir: "\\\\server" });
+    t.eq(unc1.status, 400, "\\\\server 没写到共享名，应 400");
+    t.eq(unc1.body.error, "指定的保存文件夹不存在", "\\\\server 的报错同真后端");
+    const unc2 = await call(`${sp}/save`, "POST", { destDir: "\\\\server\\" });
+    t.eq(unc2.status, 400, "\\\\server\\\\ 没写到共享名，应 400");
+    t.eq(unc2.body.error, "指定的保存文件夹不存在", "\\\\server\\\\ 的报错同真后端");
+    t.eq((await call(`${sp}/save`, "POST", { destDir: "\\\\server\\share" })).status, 200, "\\\\server\\share 写到了共享名，照旧能存");
+  },
+
+  "整合包转服务端包：信任站点先看会话状态——重新分析中、或来源是游戏文件夹，都回 400「这次转换没有需要信任的站点」": async t => {
+    await t.startMock();
+    const call = async (p, method = "GET", body) => {
+      const r = await fetch(t.url(p), { method, headers: { "X-Token": "mock" }, body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body) });
+      return { status: r.status, body: await r.json() };
+    };
+    const until = async taskId => {
+      await t.until(async () => (await call(`/api/tasks/${taskId}`)).body.data.ended, "仿真任务应结束", 5000);
+    };
+    const NO_TRUST = "这次转换没有需要信任的站点";
+
+    // 一、分析完以后把任务卡住（spHold），发一次 trust 进入重新分析；会话正在重新分析时再发一次，应回 400（同真后端在查 hosts 之前先看状态）
+    const fd = new FormData();
+    fd.append("file", new Blob([Buffer.from("PK")]), "信任门槛.mrpack");
+    const up = (await call("/api/toolbox/serverpack/upload", "POST", fd)).body.data;
+    const sp = `/api/toolbox/serverpack/${up.session}`;
+    await until(up.taskId);
+    await t.state({ toolbox: { spHold: true } });
+    const first = await call(`${sp}/trust`, "POST", { hosts: ["mediafilez.forgecdn.net"] });
+    t.eq(first.status, 200, "分析完的会话第一次信任应 200，进入重新分析");
+    const second = await call(`${sp}/trust`, "POST", { hosts: ["mediafilez.forgecdn.net"] });
+    t.eq(second.status, 400, "正在重新分析时再信任应 400");
+    t.eq(second.body.error, NO_TRUST, "重新分析中的报错同真后端");
+
+    // 二、来源是游戏文件夹的会话没有压缩包可重新下载（同真后端 SourcePath 为空），分析完发 trust 也回 400 同一句
+    await t.state({ toolbox: { reset: true } });
+    const fa = await call("/api/toolbox/serverpack/analyze", "POST", { source: "folder", path: "D:\\Games\\pack" });
+    t.eq(fa.status, 200, "本机分析游戏文件夹应 200");
+    const fsp = `/api/toolbox/serverpack/${fa.body.data.session}`;
+    await until(fa.body.data.taskId);
+    const ft = await call(`${fsp}/trust`, "POST", { hosts: ["mediafilez.forgecdn.net"] });
+    t.eq(ft.status, 400, "来源是游戏文件夹时信任应 400");
+    t.eq(ft.body.error, NO_TRUST, "游戏文件夹来源的报错同真后端");
   },
 
   "整合包转服务端包：第 2 步说分类提醒，第 3 步说崩溃摘要和没删掉的临时文件夹，结论多时日志框不被挤没": async t => {

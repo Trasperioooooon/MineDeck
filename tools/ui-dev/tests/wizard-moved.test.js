@@ -1095,6 +1095,7 @@ module.exports = {
     t.ok((await pRem.textContent("#dialogs .k-field-note")).includes("缓存目录"), "远程管理员应说明保存到缓存目录");
     await pRem.click('#dialogs [data-key="ok"]');
     await t.until(() => !!t.mock.state.lastTransferExport && !("dest" in t.mock.state.lastTransferExport), "远程导出请求不应携带 dest");
+    t.ok(!("mkdir" in t.mock.state.lastTransferExport), "远程导出请求也不应携带 mkdir");
     await pRem.waitForSelector('#toasts button:has-text("查看进度")');
     await pRem.click('#toasts button:has-text("查看进度")');
     await pRem.waitForSelector("#t-dl-transfer");

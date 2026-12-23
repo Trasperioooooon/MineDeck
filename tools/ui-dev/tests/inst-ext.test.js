@@ -160,12 +160,73 @@ module.exports = {
     const p1 = await t.open(instUrl("老版本工业服", "ext/music"));
     await p1.waitForSelector(".ex-state .k-state-t1");
     t.ok((await p1.textContent(".ex-state .k-state-t1")).includes("暂不支持"), "音乐共享老版本显示标题（二.9）");
-    t.ok((await p1.textContent(".ex-state .k-state-t2")).includes("1.16.5"), "音乐共享老版本显示说明文字（二.9）");
+    t.eq((await p1.textContent(".ex-state .k-state-t2")).trim(), "桥接模组要 Forge 1.20.1 或更新（这台是 1.16.5）：更早的 Forge 没有它用的加载方式", "音乐共享老版本显示说明文字（二.9）");
 
     const p2 = await t.open(instUrl("老版本工业服", "ext/companion"));
     await p2.waitForSelector(".ex-state .k-state-t1");
     t.ok((await p2.textContent(".ex-state .k-state-t1")).includes("暂不支持"), "AI 伙伴老版本显示标题（二.9）");
     t.ok((await p2.textContent(".ex-state .k-state-t2")).includes("1.16.5"), "AI 伙伴老版本显示说明文字（二.9）");
+  },
+
+  "音乐共享的核心与版本门槛同真后端一致（supportOf）：状态给 supported 和原因，开始广播与装桥接回 400 带同一句，/voice 的 music 和 bridge 跟着门槛": async t => {
+    await t.startMock();
+    const call = async (p, method = "GET", body) => {
+      const r = await fetch(t.url(p), { method, headers: { "X-Token": "mock" }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: r.status, body: await r.json() };
+    };
+    // 原因的文字逐字照 internal/musicshare/checks.go 的 supportOf
+    const FORGE_1165 = "桥接模组要 Forge 1.20.1 或更新（这台是 1.16.5）：更早的 Forge 没有它用的加载方式";
+    const FORGE_1192 = "桥接模组要 Forge 1.20.1 或更新（这台是 1.19.2）：更早的 Forge 没有它用的加载方式";
+    const NEO_1204 = "桥接模组要 NeoForge 1.20.5 或更新（这台是 1.20.4）：更早的 NeoForge 读的是旧的 mods.toml，模组会加载失败";
+    const FABRIC = "Fabric 版的桥接模组还没做，现在只支持 NeoForge 和 Forge 服";
+    const OTHER = "音乐共享要用 Simple Voice Chat 和桥接模组，只支持 NeoForge、Forge 服";
+    const mk = (name, core, mc, port) => ({ name, core, kind: "game", mc, status: "stopped", port, xmxMb: 4096, javaMajor: 17, dir: `D:\\MineDeck\\servers\\gate-${port}` });
+    await t.state({ instances: [
+      mk("门槛-旧Forge", "forge", "1.16.5", 25601),
+      mk("门槛-新Forge", "forge", "1.20.1", 25602),
+      mk("门槛-旧Mohist", "mohist", "1.19.2", 25603),
+      mk("门槛-新Mohist", "mohist", "1.20.1", 25604),
+      mk("门槛-旧NeoForge", "neoforge", "1.20.4", 25605),
+      mk("门槛-临界NeoForge", "neoforge", "1.20.5", 25606),
+      mk("门槛-新NeoForge", "neoforge", "1.21.1", 25607),
+      mk("门槛-新版本Forge", "forge", "26.1", 25608),
+      mk("门槛-Fabric", "fabric", "1.21.1", 25609),
+      mk("门槛-Paper", "paper", "1.21.4", 25610),
+    ] });
+    // 状态接口：supported 和 reason 逐台核对（支持的不带 reason）
+    const expect = [
+      ["门槛-旧Forge", false, FORGE_1165],
+      ["门槛-新Forge", true, ""],
+      ["门槛-旧Mohist", false, FORGE_1192],
+      ["门槛-新Mohist", true, ""],
+      ["门槛-旧NeoForge", false, NEO_1204],
+      ["门槛-临界NeoForge", true, ""],
+      ["门槛-新NeoForge", true, ""],
+      ["门槛-新版本Forge", true, ""],
+      ["门槛-Fabric", false, FABRIC],
+      ["门槛-Paper", false, OTHER],
+    ];
+    for (const [name, supported, reason] of expect) {
+      const r = await call(`/api/instances/${encodeURIComponent(name)}/music`);
+      t.eq(r.status, 200, `${name} 的状态接口应 200`);
+      t.eq(r.body.data.supported, supported, `${name} 的 supported`);
+      t.eq(r.body.data.reason || "", reason, `${name} 的原因`);
+    }
+    // 不支持的台：开始广播和装桥接模组都回 400，报错是状态里同一句原因（版本门槛和核心门槛各取一台）
+    for (const [name, reason] of [["门槛-旧Forge", FORGE_1165], ["门槛-Fabric", FABRIC]]) {
+      const st = await call(`/api/instances/${encodeURIComponent(name)}/music/start`, "POST", { mode: "process", pid: 1 });
+      t.eq(st.status, 400, `${name} 开始广播应 400`);
+      t.eq(st.body.error, reason, `${name} 开始广播的报错带同一句原因`);
+      const inst = await call(`/api/instances/${encodeURIComponent(name)}/music/install`, "POST", {});
+      t.eq(inst.status, 400, `${name} 装桥接模组应 400`);
+      t.eq(inst.body.error, reason, `${name} 装桥接模组的报错带同一句原因`);
+    }
+    // 老版本 Forge 的 /voice：SVC 照样一键装得了（capable），音乐共享和桥接标志按门槛都是 false
+    const v = await call(`/api/instances/${encodeURIComponent("门槛-旧Forge")}/voice`);
+    t.eq(v.status, 200, "老版本 Forge 的 /voice 应 200");
+    t.eq(v.body.data.capable, true, "老版本 Forge 照样能一键装 SVC");
+    t.eq(v.body.data.music, false, "老版本 Forge 的 music 为 false");
+    t.eq(v.body.data.bridge, false, "老版本 Forge 的 bridge 为 false");
   },
 
   "音乐共享：connecting 不出现 -1 并轮询转 live、外部停播回音源页与上次广播于、-1 端口显示与游戏同端口（二.7/三.7/三.12）": async t => {
