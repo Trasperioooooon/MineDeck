@@ -1219,7 +1219,7 @@ function musicStatus(state, i) {
   }
   return {
     inst: i.name, supported, reason: supported ? undefined : supportWhy,
-    note: i.core === "mohist" ? "Mohist 上还没测过音乐共享" : undefined, serverStatus: i.status,
+    note: supported && i.core === "mohist" ? "Mohist 上还没测过音乐共享" : undefined, serverStatus: i.status,
     svc: mi.svc ? { installed: true, file: `voicechat-forge-${mi.svcVersion}.jar`, version: mi.svcVersion, loader: "forge" } : { installed: false },
     bridge: { installed: !!mi.bridge, file: mi.bridge ? `minedeck-voicebridge${mi.bridge === "javafml" ? "-javafml" : ""}-0.2.0.jar` : undefined, variant: mi.bridge || undefined,
       current: !!mi.bridge, version: "0.2.0", config: mi.bridge ? { enabled: true, port: 24470, exclude: mi.exclude, selftest: false, bypassGroupIsolation: false } : undefined,

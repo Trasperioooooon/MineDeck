@@ -1,5 +1,4 @@
-// 运行器自身的用例：Case 的 allowStatus 只放过指定状态码的那条控制台报错（见 helpers.js），
-// 别的状态码、没接住的异常、别的控制台报错都照样让 noErrors 抛错；allowErrors 的旧行为不动。
+// 辅助自己的用例（见 helpers.js 的 Case）：allowStatus 只放过指定状态码的那条控制台报错；打开页面时样式表没请求成会重开一次。
 "use strict";
 const { Case } = require("./helpers");
 
@@ -51,5 +50,20 @@ module.exports = {
     c6.noErrors();
     c6.errors.push(PAGE_ERROR);
     expectThrow(c6, "allowErrors 不放过没接住的异常");
+  },
+
+  "打开页面时 base.css 没请求成（机器忙时本机网络缓冲一时用光）：重开一次，启动画面照样藏着，第一次的报错不算；两次都没请求成的照样算": async t => {
+    let n = 0;
+    let page = await t.open("#/", { setup: ctx => ctx.route("**/styles/base.css", r => (n++ ? r.continue() : r.abort())) });
+    t.eq(n, 2, "缺了样式表，重开一次");
+    t.eq(await page.evaluate(() => getComputedStyle(document.getElementById("splash")).display), "none", "启动画面藏着，没有盖住整页");
+    t.eq(t.errors, [], "第一次的加载失败不算页面报错");
+
+    n = 0;
+    page = await t.open("#/", { setup: ctx => ctx.route("**/styles/base.css", r => { n++; return r.abort(); }) });
+    t.eq(n, 2, "只重开一次");
+    await t.until(() => t.errors.length > 0, "第二次还没请求成：报错留着");
+    t.ok(t.errors.every(e => e.includes("net::ERR_FAILED")), "留着的就是那条加载失败：" + t.errors.join("; "));
+    t.errors.length = 0; // 这一条是故意摆的
   },
 };

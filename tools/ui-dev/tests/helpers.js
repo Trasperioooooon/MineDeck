@@ -96,8 +96,24 @@ class Case {
    *   path    默认 "/next/"；query 是查询串（"?theme=light"）
    *   setup   async (浏览器上下文) => {}：开页以前再做的事（比如用 route 托管夹具页）
    * 每次开都换一个全新的浏览器上下文。令牌和外观只在开之前写一次（页面里改了、清了再刷新，不会被刷回去）。
+   *
+   * 有样式表没请求成（不是 404，是连接出错）时重开一次：机器忙时本机的网络缓冲偶尔一时用光（net::ERR_NO_BUFFER_SPACE），
+   * 缺一份样式表页面就散了架——藏启动画面的规则在 base.css 里，缺了它整页都被盖住。第二次还缺就照常往下走，报错照样算。
    */
   async open(hash = "#/", o = {}) {
+    const before = this.errors.length;
+    const lost = [];
+    const page = await this.openOnce(hash, o, lost);
+    if (!lost.length) return page;
+    console.log("样式表没请求成，重开一次：" + lost.join("，"));
+    await this.ctx.close();
+    this.ctx = null;
+    this.errors.length = before;
+    return this.openOnce(hash, o, []);
+  }
+
+  /** open 的一次；lost 里记下没请求成的样式表。 */
+  async openOnce(hash, o, lost) {
     const { theme = "dark", token = "mock", host = false, dbl = 500, defender = null, boot = "", reducedMotion = undefined, path = "/next/", query = "", setup = null, viewport = VIEWPORT, mobile = false } = o;
     await this.startMock();
     if (this.ctx) await this.ctx.close();
@@ -121,6 +137,7 @@ class Case {
     // 报错带上出错的位置，偶发的不用复现也能定位
     page.on("pageerror", e => this.errors.push(String(e.stack || e.message)));
     page.on("console", m => { if (m.type() === "error") this.errors.push("控制台：" + m.text()); });
+    page.on("requestfailed", r => { if (r.resourceType() === "stylesheet") lost.push(`${new URL(r.url()).pathname} ${r.failure()?.errorText || ""}`); });
     await page.goto(this.url(path + query + hash));
     return page;
   }
