@@ -37,8 +37,8 @@ const LOCAL_TOKEN_RE = /^[0-9a-f]{32}(?:[0-9a-f]{32})?$/i;
     changed = true;
   }
   const q = new URLSearchParams(location.search);
-  const qt = q.get("token");
-  if (qt) {
+  if (q.has("token")) { // 空的也要拿掉
+    const qt = q.get("token");
     if (LOCAL_TOKEN_RE.test(qt) && !token()) setToken(qt);
     q.delete("token");
     changed = true;
