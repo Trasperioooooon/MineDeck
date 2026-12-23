@@ -368,7 +368,7 @@ func TestOpenfrpBadZipIsDroppedAndRedownloaded(t *testing.T) {
 	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
 		t.Fatalf("解压失败后 frpc 文件夹里不该留东西：%v", ents)
 	}
-	if _, err := os.Stat(openfrpZipCache("OF_t1")); !os.IsNotExist(err) {
+	if _, err := os.Stat(openfrpArchiveCache("OF_t1")); !os.IsNotExist(err) {
 		t.Fatalf("解压失败的 zip 应删掉，不然下次照样复用：%v", err)
 	}
 
@@ -389,7 +389,7 @@ func TestOpenfrpCachedZipWithBrokenExeIsRedownloaded(t *testing.T) {
 	zipURL := "/client/OF_t1/" + openfrpArchive()
 	good := string(fakeFrpcExe()) + "重新下的"
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, good) })
-	writeFile(t, openfrpZipCache("OF_t1"), openfrpZip(t, string(fakeFrpcExe()[:700])))
+	writeFile(t, openfrpArchiveCache("OF_t1"), openfrpZip(t, string(fakeFrpcExe()[:700])))
 	dir := frpcDir("openfrp")
 	exe := filepath.Join(dir, "frpc_windows_amd64.exe")
 	writeFile(t, exe, fakeFrpcExe()[:700]) // 上次从那个 zip 解压出来的
@@ -424,7 +424,7 @@ func TestOpenfrpBrokenExeInDownloadStopsAfterOneRetry(t *testing.T) {
 	if exe := findExe(dir); exe != "" {
 		t.Fatalf("坏的 frpc 不该留下：%s", exe)
 	}
-	if _, err := os.Stat(openfrpZipCache("OF_t1")); !os.IsNotExist(err) {
+	if _, err := os.Stat(openfrpArchiveCache("OF_t1")); !os.IsNotExist(err) {
 		t.Fatalf("缓存的 zip 应删掉：%v", err)
 	}
 }
@@ -449,7 +449,7 @@ func TestOpenfrpNewVersionDoesNotReuseOldZip(t *testing.T) {
 	if err != nil || readFile(t, got) != string(fakeFrpcExe())+"新版" {
 		t.Fatalf("换了版本应下新的：%v", err)
 	}
-	for _, n := range []string{openfrpZipCache("OF_t1"), openfrpZipCache("OF_t2")} {
+	for _, n := range []string{openfrpArchiveCache("OF_t1"), openfrpArchiveCache("OF_t2")} {
 		if _, err := os.Stat(n); err != nil {
 			t.Errorf("缓存里应有 %s：%v", n, err)
 		}

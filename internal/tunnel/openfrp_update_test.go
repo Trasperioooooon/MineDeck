@@ -229,7 +229,7 @@ func TestOpenfrpReplaceInstallFailureRestoresOld(t *testing.T) {
 		t.Fatalf("日志：%v", con.Lines())
 	}
 	noBak(t, frpcDir("openfrp"))
-	if _, err := os.Stat(openfrpZipCache("OF_t2")); !os.IsNotExist(err) {
+	if _, err := os.Stat(openfrpArchiveCache("OF_t2")); !os.IsNotExist(err) {
 		t.Fatalf("解压不了的缓存应删掉：%v", err)
 	}
 }

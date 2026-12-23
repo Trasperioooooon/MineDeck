@@ -92,19 +92,19 @@ func TestBrokenExeCannotBeRemoved(t *testing.T) {
 }
 
 // OpenFrp 缓存的 zip 里 frpc 是坏的，zip 又被别的程序开着、删不掉（只许读，不许删）：不进第二轮（下一轮 dl.Fetch 会直接复用它，
-// 说「重新下载了一次」不是真的），也不去下载；报下载到的 frpc 是坏的、缓存的压缩包删不掉，请人关掉占用它的程序或手动删掉（A56）。
+// 说「重新下载了一次」不是真的），也不去下载；报下载到的 frpc 是坏的、下载缓存删不掉，请人关掉占用它的程序或手动删掉（A56）。
 func TestOpenfrpBrokenZipCannotBeDeleted(t *testing.T) {
 	f := newFrpcFake(t)
 	zipURL := "/client/OF_t1/" + openfrpArchive()
 	f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, string(fakeFrpcExe())) })
-	cache := openfrpZipCache("OF_t1")
+	cache := openfrpArchiveCache("OF_t1")
 	writeFile(t, cache, openfrpZip(t, string(fakeFrpcExe()[:700])))
 	release := holdNoDelete(t, cache)
 	defer release()
 	con := procutil.NewConsole()
 	got, err := (openfrpProvider{}).EnsureFrpc(con)
 	if got != "" || err == nil || !strings.Contains(err.Error(), "下载到的 frpc 是坏的：frpc_windows_amd64.exe") ||
-		!strings.Contains(err.Error(), "缓存的压缩包删不掉（") || !strings.HasSuffix(err.Error(), "请关掉占用它的程序或手动删掉 "+cache+" 后重试") ||
+		!strings.Contains(err.Error(), "下载缓存删不掉（") || !strings.HasSuffix(err.Error(), "请关掉占用它的程序或手动删掉 "+cache+" 后重试") ||
 		strings.Contains(err.Error(), "重新下载了一次") {
 		t.Fatalf("压缩包删不掉应照实报、不进第二轮：%q %v", got, err)
 	}
@@ -138,12 +138,12 @@ func TestOpenfrpUnusableZipCannotBeDeleted(t *testing.T) {
 			f := newFrpcFake(t)
 			zipURL := "/client/OF_t1/" + openfrpArchive()
 			f.set(func(f *frpcFake) { f.files[zipURL] = openfrpZip(t, string(fakeFrpcExe())) })
-			cache := openfrpZipCache("OF_t1")
+			cache := openfrpArchiveCache("OF_t1")
 			writeFile(t, cache, c.zip)
 			release := holdNoDelete(t, cache)
 			defer release()
 			got, err := (openfrpProvider{}).EnsureFrpc(procutil.NewConsole())
-			if got != "" || err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "缓存的压缩包删不掉（") ||
+			if got != "" || err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "下载缓存删不掉（") ||
 				!strings.HasSuffix(err.Error(), "请关掉占用它的程序或手动删掉 "+cache+" 后重试") {
 				t.Fatalf("两段都要说：%q %v", got, err)
 			}
