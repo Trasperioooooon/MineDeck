@@ -446,7 +446,8 @@ func TestLedgerQuotaAndCost(t *testing.T) {
 	clock := func() time.Time { return now }
 	keys := &memKeys{m: map[string]string{}}
 	s := NewService(Options{Dir: dir, Keys: keys, HTTP: f.srv.Client(), Now: clock, PriceURL: f.srv.URL + "/m2/litellm.json"})
-	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), Key: strp("sk-1")}); err != nil {
+	// 写明模型：下面按价格样本里有的这个名字核对单价，不跟着预设的默认模型变
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), Model: strp("deepseek-v4-flash"), Key: strp("sk-1")}); err != nil {
 		t.Fatal(err)
 	}
 	s.prices.wait() // 配好之后自动取了一次价格
