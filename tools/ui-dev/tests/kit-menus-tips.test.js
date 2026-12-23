@@ -259,6 +259,41 @@ module.exports = {
     t.ok(sideDiff.dy <= 3, `zoom=0.8 下菜单旁提示竖向居中偏差过大：${sideDiff.dy}`);
   },
 
+  "菜单项目很多时：最高 360、在里面滚，整块在屏幕里，键盘选到的滚到看得见": async t => {
+    const page = await openHarness(t);
+    for (const id of ["menu-mid", "menu-bot"]) {
+      await page.evaluate(k => window.K.openMenu(document.getElementById(k), Array.from({ length: 40 }, (_, i) => ({ label: "第 " + (i + 1) + " 项" }))), id);
+      await page.waitForTimeout(260);
+      const m = await page.evaluate(() => { const l = document.querySelector(".k-menu-list"), r = document.querySelector(".k-menu").getBoundingClientRect(); return { list: l.clientHeight, more: l.scrollHeight > l.clientHeight + 100, top: r.top, bottom: r.bottom }; });
+      t.eq([m.list, m.more], [360, true], id + "：列表高 360，其余在里面滚");
+      t.ok(m.top >= 0 && m.bottom <= 800, `${id}：整块在屏幕里（${m.top} 到 ${m.bottom}）`);
+      await page.keyboard.press("End");
+      t.ok(await page.evaluate(() => { const b = document.querySelector(".k-menu-it.is-active").getBoundingClientRect(), r = document.querySelector(".k-menu").getBoundingClientRect(); return b.bottom <= r.bottom && b.top >= r.top; }), id + "：最后一项滚到看得见");
+      await page.evaluate(() => window.K.closeMenu({ instant: true }));
+    }
+  },
+
+  "高行菜单：两侧放东西、名字太长用省略号；核对中的点了没反应，结果到了用 setItem 换上": async t => {
+    const page = await openHarness(t);
+    await page.evaluate(() => {
+      const el = s => Object.assign(document.createElement("b"), { textContent: s });
+      window.__m = window.K.openMenu(document.getElementById("menu-mid"), [
+        { label: "名字".repeat(30), lead: el("头"), trail: el("Paper"), pending: true, onSelect: () => window.__picked.push("a") },
+        { label: "第二台", lead: el("头"), trail: [el("Forge"), el("转")], pending: true, onSelect: () => window.__picked.push("b") },
+      ], { tall: true, label: "选一台" });
+    });
+    await page.waitForTimeout(260);
+    const m = await page.evaluate(() => { const r = document.querySelector(".k-menu").getBoundingClientRect(), it = document.querySelector(".k-menu-it"), l = it.querySelector(".k-menu-lbl"); return [r.width, it.offsetHeight, l.scrollWidth > l.clientWidth, it.scrollWidth <= it.clientWidth, document.querySelector(".k-menu").getAttribute("aria-label")]; });
+    t.eq(m, [320, 44, true, true, "选一台"], "320 宽、每项 44 高、省略号");
+    await page.click(".k-menu-it >> nth=1");
+    t.eq([await page.evaluate(() => window.__picked), await page.$$eval(".k-menu", e => e.length)], [[], 1], "核对中点了没反应");
+    await page.evaluate(() => { window.__m.setItem(0, { pending: false, disabled: true, reason: "装不上", trail: null }); window.__m.setItem(1, { pending: false, trail: document.createTextNode("Forge") }); });
+    t.eq(await page.$$eval(".k-menu-it", els => els.map(e => [e.getAttribute("aria-disabled"), e.getAttribute("aria-busy"), e.dataset.tip || "", e.querySelector(".k-menu-trail").textContent])), [["true", null, "装不上", ""], [null, null, "", "Forge"]], "换上结果");
+    await page.click(".k-menu-it >> nth=1");
+    t.eq(await page.evaluate(() => window.__picked), ["b"], "选中");
+    await page.evaluate(() => window.__m.setItem(0, { disabled: false })); // 菜单收了才到的，不出错
+  },
+
   "条件没满足的键与无事可做的键：外观一致，点后分别标红聚焦 / 弹原因 / 静默无反应": async t => {
     const page = await openHarness(t);
 
