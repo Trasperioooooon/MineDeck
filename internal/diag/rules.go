@@ -1,6 +1,7 @@
 package diag
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"runtime"
@@ -157,12 +158,18 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 	f := &Finding{Rule: "missing-deps", Title: "缺少前置模组", Evidence: c.evidence(hit)}
 	var names, hosts []string      // 要的是哪些；其中不是模组、是服务器本身的（minecraft、加载器）
 	missing, wrong := false, false // 有没有：没装的模组、装了但版本不对的模组
+	foreign := 0                   // 要的是别的加载器的有几条
+	var foreignFiles []string      // 提出这种要求的文件，认不出是哪个 jar 的写模组 ID
 	for _, m := range ms {
 		names = append(names, m.dep)
 		absent := m.have == "[MISSING]" || m.have == ""
 		switch {
 		case modinfo.HostID(m.dep):
 			hosts = append(hosts, m.dep)
+			if absent && c.in.Core != "other" { // 加载器自己说没有这个加载器；other 是混合端，不按加载器判错（同规则 3）
+				foreign++
+				foreignFiles = append(foreignFiles, cmp.Or(c.modFile(m.by), m.by))
+			}
 		case absent:
 			missing = true
 			f.Mods = append(f.Mods, m.dep)
@@ -190,7 +197,11 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 	names, hosts = uniq(names), uniq(hosts)
 	f.Mods, f.Files = uniq(f.Mods), uniq(f.Files)
 	f.Summary = "少装了前置模组，或者前置的版本不对：" + strings.Join(names, "、")
-	if !missing && !wrong {
+	switch {
+	case foreign == len(ms): // 装的是别的加载器的模组：和规则 3 是同一回事，只是由依赖检查报出来
+		foreignFiles = uniq(foreignFiles)
+		f.Rule, f.Title, f.Summary = "wrong-loader", wrongLoaderTitle, wrongLoaderSummary(foreignFiles)
+	case !missing && !wrong:
 		f.Summary = "有模组要求的版本和这台服务器的不符：" + strings.Join(names, "、")
 	}
 	if missing {
@@ -220,7 +231,7 @@ func (c *ruleCtx) hostFix(id string) string {
 	case id == "minecraft": // 模组不是给这个 Minecraft 版本用的
 		return "版本不对的是 minecraft 时，要换的是提出要求的那个模组：换成适合这台服务器 Minecraft 版本的那一版"
 	case id == "java":
-		return c.followJava()
+		return c.followJava(false)
 	case id == c.in.Core, id == "fabricloader" && c.in.Core == "fabric": // 这几种核心的「构建」就是加载器的版本；Banner 的不是
 		if c.in.Temp {
 			return fmt.Sprintf("版本不对的是 %s 时，是整合包的加载器版本不满足要求：更新整合包的加载器，或者将提出要求的模组换成支持当前加载器版本的那一版，然后重新选择整合包转换；服务端不需要该模组时，也可以返回上一步将其禁用，再重新验证", id)
@@ -425,6 +436,12 @@ var (
 	invalidYML  = regexp.MustCompile(`InvalidDescriptionException|Invalid plugin\.yml|plugin\.yml not found|does not contain plugin\.yml`)
 )
 
+const wrongLoaderTitle = "装错加载器"
+
+func wrongLoaderSummary(files []string) string {
+	return fmt.Sprintf("有 %d 个文件是给别的加载器用的：%s", len(files), strings.Join(files, "、"))
+}
+
 func ruleWrongLoader(c *ruleCtx) *Finding {
 	if c.in.Core == "other" { // 「其他（按原样启动）」的混合端不按核心加载器判错（B3-16）
 		return nil
@@ -460,8 +477,8 @@ func ruleWrongLoader(c *ruleCtx) *Finding {
 	if len(files) == 0 {
 		return nil
 	}
-	f := &Finding{Rule: "wrong-loader", Title: "装错加载器", Files: uniq(files), Details: uniq(details), Evidence: c.evidence(idx),
-		Summary: fmt.Sprintf("有 %d 个文件是给别的加载器用的：%s", len(uniq(files)), strings.Join(uniq(files), "、")),
+	f := &Finding{Rule: "wrong-loader", Title: wrongLoaderTitle, Files: uniq(files), Details: uniq(details), Evidence: c.evidence(idx),
+		Summary: wrongLoaderSummary(uniq(files)),
 		Fixes:   []string{"把它禁用（改名成 .jar.disabled）", "到 Modrinth 找这个模组的 " + c.loaderName() + " 版本（同一个 MC 版本）"}}
 	if c.loaderName() == "插件服" {
 		f.Fixes[1] = "模组要在模组服（NeoForge / Forge / Fabric）上用；插件服只能装插件"
@@ -989,6 +1006,7 @@ var (
 	// Fabric Loader 写的「N 及以上」，三种语言（英文、简体、繁体，去掉了开头的「version / 版本」）。
 	// 只认整数：加载器拿来比的当前版本只有大版本（日志里就写 21），要「25.0.1 及以上」的，换成 Java 25 还是不满足
 	javaMinRe = regexp.MustCompile(`^(\d+)(?: or later| 及以上版本| 以上（含）)$`)
+	javaDotRe = regexp.MustCompile(`\d\.\d`) // 要求里带小版本
 )
 
 // javaDownloads 「设置 → 启动与内存」里能下载的 Java 大版本，从低到高。名单是界面上的（settings-jvm.js 的 JAVA_DOWNLOADABLE），
@@ -996,9 +1014,13 @@ var (
 var javaDownloads = []int{8, 11, 16, 17, 21, 25}
 
 // followJava 说不出该换成哪一版 Java 时的修法（要求是一段范围、带小版本……）。
-func (c *ruleCtx) followJava() string {
+// dotted：要求里带小版本。能下载的只按大版本列，里面不一定有满足的，不指过去。
+func (c *ruleCtx) followJava(dotted bool) string {
 	if c.in.Temp {
 		return tempJava + "满足要求的 Java"
+	}
+	if dotted {
+		return "请按要求为此服务器切换 Java"
 	}
 	return "请按要求为此服务器切换 Java（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）"
 }
@@ -1051,7 +1073,7 @@ func ruleJava(c *ruleCtx) *Finding {
 		}
 		f.Mods = uniq(mods)
 		f.Summary = "模组声明的运行环境要求未满足（通常为 Java 版本不匹配）：" + strings.Join(f.Mods, "、")
-		f.Fixes = []string{c.followJava()}
+		f.Fixes = []string{c.followJava(false)}
 		if need != "" {
 			f.Fixes[0] = fmt.Sprintf("请将此服务器切换为满足 %s 的 Java", need)
 		}
@@ -1079,6 +1101,7 @@ func (c *ruleCtx) fabricJava() *Finding {
 	var idx []int
 	var mods, details []string
 	have, need, onlyMin := "", 0, true // need：几个模组要的最低版本里最高的；onlyMin：要求全是「N 及以上」
+	dotted := false                    // 有没有带小版本的要求
 	for i, l := range c.ls {
 		if l.skip {
 			continue
@@ -1096,6 +1119,7 @@ func (c *ruleCtx) fabricJava() *Finding {
 			need = max(need, v)
 		} else {
 			onlyMin = false
+			dotted = dotted || javaDotRe.MatchString(m.want)
 		}
 	}
 	if len(idx) == 0 {
@@ -1112,7 +1136,7 @@ func (c *ruleCtx) fabricJava() *Finding {
 		f.Fixes = []string{c.switchJava(need)}
 	} else {
 		f.Summary = fmt.Sprintf("%s 要求的 Java 版本和当前使用的 Java %s 不符", who, have)
-		f.Fixes = []string{c.followJava()}
+		f.Fixes = []string{c.followJava(dotted)}
 	}
 	f.Fixes = append(f.Fixes, fmt.Sprintf("不想更换 Java 时，将提出要求的模组换成支持 Java %s 的版本", have))
 	return f
