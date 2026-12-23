@@ -41,6 +41,8 @@ type mrProject struct {
 	// 拿来说为什么（见 lookup.go）。两样各自都有、合起来没有的（有 NeoForge 版、有 1.20.1 版，却没有 NeoForge 1.20.1 版）看不出来
 	Loaders      []string `json:"loaders"`
 	GameVersions []string `json:"game_versions"`
+	Downloads    int64    `json:"downloads"` // 这两样只给资讯页看（见 fit.go）
+	Updated      string   `json:"updated"`   // 最近一次更新，RFC 3339
 }
 
 type projectSet []mrProject

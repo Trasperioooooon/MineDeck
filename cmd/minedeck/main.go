@@ -235,8 +235,10 @@ func main() {
 	if !*nogui {
 		cloudFrameOK = WebViewMessageGuardEnabled
 	}
+	newsSvc := catalog.NewNews()
+	newsSvc.Start() // 后台取一次资讯，胶囊上的新内容小点靠它；缓存不到 6 小时不取，还没同意协议时也不取
 	env := catalog.Env{
-		Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: tok, Accounts: accounts,
+		Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: tok, Accounts: accounts, News: newsSvc,
 		CloudFrameOK: cloudFrameOK,
 		Shutdown: func() {
 			if web.OnShutdown != nil {
