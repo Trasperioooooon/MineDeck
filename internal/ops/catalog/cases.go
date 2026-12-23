@@ -8,11 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 
 	"minedeck/internal/app"
+	"minedeck/internal/assistant"
 	"minedeck/internal/cases"
 	"minedeck/internal/diag"
 	"minedeck/internal/inst"
@@ -21,12 +21,13 @@ import (
 	"minedeck/internal/tunnel"
 )
 
-// NewCases 故障案例（见 internal/cases）：存在 <程序目录>/data/cases/。redact 是发给 AI 的那套脱敏，公开前另加一层。
-func NewCases(mgr *inst.Manager, tun *tunnel.Manager, redact func(string) string) *cases.Service {
+// NewCases 故障案例（见 internal/cases）：存在 <程序目录>/data/cases/。red 是发给 AI 的那套脱敏，公开前另加一层。
+func NewCases(mgr *inst.Manager, tun *tunnel.Manager, red *assistant.Redactor) *cases.Service {
+	red.SkipIPs = true
 	return cases.New(cases.Options{
 		Dir:     filepath.Join(app.Base, "data", "cases"),
 		Ready:   app.StorageReady,
-		Redact:  redact,
+		Redact:  red.Snapshot,
 		Probe:   func(name string) (cases.Probe, error) { return probeInstance(mgr, tun, name) },
 		Configs: func(name string) map[string]string { return configStamps(mgr, name) },
 	})
@@ -59,7 +60,7 @@ func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.P
 	}
 	p.Known.Dirs = []string{i.Dir}
 	p.Known.Servers = []string{i.Name, filepath.Base(i.Dir), props["motd"], props["server-name"]}
-	p.Known.Worlds = []string{props["level-name"]}
+	p.Known.Worlds = append(worldNames(i.Dir), props["level-name"])
 	p.Known.Hosts = []string{props["server-ip"]}
 	p.Known.Players = append(cases.PlayersIn(lines), listedPlayers(i.Dir)...)
 	if u, _ := redactIdentity(runtime.GOOS, os.Getenv, os.Hostname); u != "" {
@@ -105,9 +106,25 @@ func crashExcerpt(i *inst.Instance) string {
 	return ""
 }
 
+// worldNames 服务器文件夹里的存档：多世界插件会建出好几个。
+func worldNames(dir string) []string {
+	var out []string
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, e.Name(), "level.dat")); err == nil {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
 // listedPlayers 服务器自己的几份名单里的玩家名。
 func listedPlayers(dir string) []string {
 	var out []string
+	seen := map[string]bool{}
 	for _, f := range []string{"usercache.json", "whitelist.json", "ops.json", "banned-players.json"} {
 		b, err := readLimited(filepath.Join(dir, f), 4<<20)
 		if err != nil {
@@ -120,7 +137,8 @@ func listedPlayers(dir string) []string {
 			continue
 		}
 		for _, x := range list {
-			if x.Name != "" && !slices.Contains(out, x.Name) {
+			if x.Name != "" && !seen[x.Name] {
+				seen[x.Name] = true
 				out = append(out, x.Name)
 			}
 		}

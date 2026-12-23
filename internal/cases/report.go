@@ -54,16 +54,26 @@ func (s *Service) Report(id, repo string, omit []string) (*Report, error) {
 	cp.Faults, cp.Steps = slices.Clone(c.Faults), slices.Clone(c.Steps)
 	s.mu.Unlock()
 
-	pub := s.public(cp.Inst)
+	var keep []string
+	for _, f := range cp.Faults {
+		for _, r := range f.Rules {
+			keep = append(keep, r.Mods...)
+		}
+	}
+	pub := s.public(cp.Inst, keep...)
 	r := &Report{ID: cp.ID, Sections: cp.sections()}
 	for i := range r.Sections {
 		x := &r.Sections[i]
-		x.Text, x.Summary = pub.Text(x.Text), pub.Text(x.Summary)
+		scrub := pub.Text
+		if x.ID == "change" || x.ID == "env" || x.ID == "mods" {
+			scrub = pub.Names
+		}
+		x.Text, x.Summary = scrub(x.Text), scrub(x.Summary)
 	}
 	kept := slices.DeleteFunc(slices.Clone(r.Sections), func(x Section) bool { return !x.Lock && slices.Contains(omit, x.ID) })
 	r.Text = compose(kept)
 	r.Masked = countMasked(r.Text)
-	r.URL = issueURL(repo, &cp, slices.ContainsFunc(kept, func(x Section) bool { return x.ID == "env" }))
+	r.URL = issueURL(repo, pub.Text(cp.Faults[0].Print), &cp, slices.ContainsFunc(kept, func(x Section) bool { return x.ID == "env" }))
 	return r, nil
 }
 
@@ -206,8 +216,8 @@ func countMasked(s string) []Masked {
 }
 
 // issueURL 预填好模板和标题的提交页。env 为假时（人去掉了环境那一段）标题里也不写核心和版本。
-func issueURL(repo string, c *Case, env bool) string {
-	title := "[排错案例] " + c.Faults[0].Print
+func issueURL(repo, print string, c *Case, env bool) string {
+	title := "[排错案例] " + print
 	if env {
 		title += strings.TrimRight(" · "+strings.TrimSpace(c.Before.Core+" "+c.Before.MC), " ·")
 	}

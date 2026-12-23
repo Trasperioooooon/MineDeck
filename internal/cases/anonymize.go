@@ -43,20 +43,21 @@ type Known struct {
 // Public 一台服务器的匿名化。
 type Public struct {
 	base  func(string) string
+	keep  map[string]bool
 	dirs  []string
 	words []word
 }
 
-type word struct{ from, to string }
+type word struct{ from, low, to string }
 
 // common 太普通的名字不当成个人信息：默认存档名叫 world，换掉它会把日志换坏。
 var common = map[string]bool{"minecraft": true, "server": true, "world": true, "java": true, "forge": true, "neoforge": true, "fabric": true, "paper": true,
-	"purpur": true, "velocity": true, "main": true, "mods": true, "mod": true, "plugins": true, "config": true, "libraries": true, "logs": true, "com": true, "net": true, "org": true,
-	"info": true, "warn": true, "error": true, "true": true, "false": true, "null": true, "player": true, "players": true, "admin": true, "administrator": true,
-	"user": true, "root": true, "test": true, "console": true, "thread": true, "exception": true, "a minecraft server": true, "服务器": true, "我的服务器": true}
+	"purpur": true, "velocity": true, "world_nether": true, "world_the_end": true, "main": true, "mods": true, "mod": true, "plugins": true, "config": true, "libraries": true, "logs": true, "com": true, "net": true, "org": true,
+	"info": true, "warn": true, "error": true, "true": true, "false": true, "null": true, "player": true, "players": true,
+	"user": true, "root": true, "console": true, "thread": true, "exception": true, "a minecraft server": true, "服务器": true, "我的服务器": true}
 
-// plainServer 只写了核心和版本的服务器名，不当成个人信息：换掉它会把核心的文件名换坏。
-var plainServer = regexp.MustCompile(`^(?:minecraft|vanilla|neoforge|forge|fabric|quilt|paper|purpur|leaves|folia|spigot|mohist|banner|velocity|waterfall)[-_ ]?[\d.]*$`)
+// plainServer 只写了核心、版本的服务器名，不当成个人信息：换掉它会把核心的文件名换坏。
+var plainServer = regexp.MustCompile(`^(?:minecraft|mc|vanilla|neoforge|forge|fabric|quilt|paper|purpur|leaves|folia|spigot|mohist|banner|velocity|waterfall)?[-_ ]?[\d.]*$`)
 
 // NewPublic base 是通用脱敏（密钥、令牌、计算机名）。
 func NewPublic(base func(string) string, k Known) *Public {
@@ -70,9 +71,11 @@ func NewPublic(base func(string) string, k Known) *Public {
 		}
 	}
 	keep := map[string]bool{}
+	p.keep = keep
 	for _, x := range k.Keep {
 		keep[strings.ToLower(x)] = true
 	}
+	seen := map[string]bool{}
 	add := func(to string, names ...string) {
 		for _, n := range names {
 			n = strings.TrimSpace(mclog.Clean(n))
@@ -81,7 +84,10 @@ func NewPublic(base func(string) string, k Known) *Public {
 			if common[low] || keep[low] || plainServer.MatchString(low) || utf8.RuneCountInString(n) < 2 || (len(n) == utf8.RuneCountInString(n) && len(n) < 3) {
 				continue
 			}
-			p.words = append(p.words, word{n, to})
+			if !seen[low] {
+				seen[low] = true
+				p.words = append(p.words, word{n, low, to})
+			}
 		}
 	}
 	for _, h := range k.Hosts {
@@ -90,7 +96,9 @@ func NewPublic(base func(string) string, k Known) *Public {
 		}
 	}
 	add(PhServer, k.Servers...)
-	add(PhWorld, k.Worlds...)
+	for _, w := range k.Worlds {
+		add(PhWorld, w, w+"_nether", w+"_the_end") // Paper 把下界、末地另放两个文件夹
+	}
 	add(PhPlayer, k.Players...)
 	add(PhUser, k.User)
 	// 长的先换：名字是另一个名字的一部分时，先换短的会留下半截
@@ -103,20 +111,24 @@ var (
 	// 绝对路径只留最后的文件名。中间的文件夹名可以带空格，最后一段不行（分不清路径到哪里为止）
 	winPathRe  = regexp.MustCompile(`\b[A-Za-z]:[\\/]+(?:[^\\/:*?"<>|\r\n]+[\\/]+)*([^\\/:*?"<>|\r\n\s,;()\[\]']*)`)
 	uncPathRe  = regexp.MustCompile(`\\\\[\w.\-]+\\(?:[^\\/:*?"<>|\r\n]+\\)*([^\\/:*?"<>|\r\n\s,;()\[\]']*)`)
-	unixPathRe = regexp.MustCompile(`(^|[\s"'=(\[:,])/(?:home|Users|root|opt|srv|var|mnt|media|usr|tmp|etc|www)/(?:[^/:*?"<>|\r\n\s]+/)*([^/:*?"<>|\r\n\s,;()\[\]']*)`)
+	unixPathRe = regexp.MustCompile(`(^|[\s"'=(\[:,])/([^/:*?"<>|\r\n\s]+)/((?:[^/:*?"<>|\r\n]+/)*)([^/:*?"<>|\r\n\s,;()\[\]']*)`)
 	urlRe      = regexp.MustCompile(`(?i)\b(?:https?|wss?|ftp|jdbc:[a-z]+|mysql|mongodb|redis)://[^\s"'<>\])]+`)
 	mailRe     = regexp.MustCompile(`(?i)\b[a-z0-9._%+\-]+@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.[a-z]{2,}\b`)
 	uuidRe     = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{32}\b`)
 	// 客户端的启动参数：整合包作者把客户端日志一起带来时会有
-	argRe  = regexp.MustCompile(`(?i)(--(?:username|uuid|accessToken|xuid|clientId|userProperties)[,\s]+)[^\s,\]]+`)
-	ip4Re  = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
-	ip6Re  = regexp.MustCompile(`(?i)[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}`)
-	hostRe = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+([a-z]{2,10})\b(:\d{1,5}\b)?`)
+	argRe = regexp.MustCompile(`(?i)(--(?:username|uuid|accessToken|xuid|clientId|userProperties)[,\s]+)[^\s,\]]+`)
+	ip4Re = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	ip6Re = regexp.MustCompile(`(?i)[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}`)
+	// 连不上的域名，多半是用户自己的数据库、邮件服务器
+	unknownHostRe = regexp.MustCompile(`(UnknownHostException: |UnresolvedAddressException: )[^\s:,;"']+`)
+	hostRe        = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+([a-z]{2,10})\b(:\d{1,5}\b)?`)
 	// 说的是版本的行：四段的数字是版本号，不是地址
 	versionLineRe = regexp.MustCompile(`(?i)version|requir|range|depend|版本|需要|要求|不兼容|mod id`)
 	// 日志里写着玩家名的几种写法，名字在第一组
 	nameRes = []*regexp.Regexp{
 		regexp.MustCompile(`UUID of player ([^\s<>\[\]]{1,16}) is `),
+		regexp.MustCompile(`Username '([^']{1,16})' tried to join`),
+		regexp.MustCompile(`\]: ([^\s<>\[\]:]{1,16}) moved (?:too quickly|wrongly)`),
 		regexp.MustCompile(`([^\s<>\[\]():]{1,16}) ?[\[(]/[0-9a-fA-F.:%\[\]]+:\d+[\])]`), // Steve[/1.2.3.4:5678]、Steve (/1.2.3.4:5678)
 		regexp.MustCompile(`GameProfile.*?\bname=([^\s,\]]{1,16})`),
 		regexp.MustCompile(`^(?:\[[^\]]*\]:? ?)*([^\s<>\[\]:]{1,16}) issued server command: `),
@@ -136,10 +148,17 @@ var openHosts = []string{"mojang.com", "minecraft.net", "minecraftservices.com",
 	"microsoft.com", "aka.ms", "oracle.com", "adoptium.net", "java.com", "sqlite.org", "bstats.org"}
 
 func init() {
-	for _, t := range strings.Fields("com net org cn top xyz cc io me fun club vip site online store shop tech pro info icu ltd group work link live life world games game host cloud space website asia hk tw jp us uk de fr ru eu nl ca au in co tv gg app dev moe ink ren wang mobi biz pw tk ml ga cf gq su sbs lol") {
+	for _, t := range strings.Fields("com net org edu gov network cn top xyz cc io me fun club vip site online store shop tech pro info icu ltd group work link live life world games game host cloud space website asia hk tw jp us uk de fr ru eu nl ca au in co tv gg app dev moe ink ren wang mobi biz pw tk ml ga cf gq su sbs lol") {
 		tlds[t] = true
 	}
 }
+
+// sourceExts 「文件名:行号」的后缀，不是域名。
+var sourceExts = map[string]bool{"java": true, "kt": true, "scala": true, "groovy": true, "js": true, "ts": true, "zs": true, "json": true, "toml": true, "yml": true,
+	"yaml": true, "properties": true, "cfg": true, "conf": true, "txt": true, "log": true, "xml": true, "jar": true, "class": true, "lang": true, "nbt": true, "dat": true}
+
+// jarRoots 模组包里常见的最外层文件夹。
+var jarRoots = map[string]bool{"assets": true, "META-INF": true, "net": true, "com": true, "org": true, "mixins": true}
 
 // wordTLDs 也是普通单词的后缀：只有两段又没带端口时不当成域名。
 var wordTLDs = map[string]bool{"world": true, "live": true, "life": true, "link": true, "host": true, "space": true, "group": true, "work": true, "info": true,
@@ -173,21 +192,48 @@ func (p *Public) Text(s string) string {
 	})
 	s = winPathRe.ReplaceAllString(s, PhPath+`\${1}`)
 	s = uncPathRe.ReplaceAllString(s, PhPath+`\${1}`)
-	s = unixPathRe.ReplaceAllString(s, "${1}"+PhPath+"/${2}")
+	s = unixPathRe.ReplaceAllStringFunc(s, func(m string) string {
+		g := unixPathRe.FindStringSubmatch(m)
+		if next, _, _ := strings.Cut(g[3], "/"); jarRoots[g[2]] || g[2] == "data" && (next == "minecraft" || p.keep[strings.ToLower(next)]) {
+			return m // 模组包里面的资源：/assets/create/…、/data/create/recipes/…
+		}
+		return g[1] + PhPath + "/" + g[4]
+	})
 	s = argRe.ReplaceAllString(s, "${1}***")
 	s = mailRe.ReplaceAllStringFunc(s, func(m string) string {
-		if !tlds[strings.ToLower(m[strings.LastIndexByte(m, '.')+1:])] { // 栈帧里的「create@0.5.1.jar」、对象的「Foo@com.example.Bar」
+		host := strings.ToLower(m[strings.LastIndexByte(m, '@')+1:])
+		first, _, _ := strings.Cut(host, ".")
+		if strings.HasSuffix(host, ".jar") || first[0] >= '0' && first[0] <= '9' || tlds[first] { // 栈帧里的「create@0.5.1.jar」、对象的「Foo@com.example.Bar」
 			return m
 		}
 		return PhMail
 	})
 	s = uuidRe.ReplaceAllString(s, PhUUID)
-	for _, w := range p.words {
-		s = replaceFold(s, w.from, w.to, true)
-	}
+	s = unknownHostRe.ReplaceAllString(s, "${1}"+PhHost)
+	s = p.names(s)
 	s = maskIPs(s)
 	s = maskHosts(s)
 	return p.base(s)
+}
+
+// Names 只换掉已知的名字，用在模组清单、改动内容这些程序自己拼出来的文字上：里面不会有地址，
+// 「jei 15.3.0.4」却长得和地址一样。
+func (p *Public) Names(s string) string {
+	for _, d := range p.dirs {
+		s = replaceFold(s, d, PhDir, false)
+	}
+	return p.base(uuidRe.ReplaceAllString(p.names(s), PhUUID))
+}
+
+func (p *Public) names(s string) string {
+	low := strings.ToLower(s)
+	for _, w := range p.words {
+		if strings.Contains(low, w.low) { // 名单可能有上千人，先筛一遍
+			s = replaceFold(s, w.from, w.to, true)
+			low = strings.ToLower(s)
+		}
+	}
+	return s
 }
 
 // Lines 逐行处理。
@@ -241,14 +287,16 @@ func maskHosts(s string) string {
 			host, port = m[:i], true
 		}
 		labels := strings.Split(strings.ToLower(host), ".")
-		if !tlds[labels[len(labels)-1]] || openHost(host) {
+		first, last := labels[0], labels[len(labels)-1]
+		if openHost(host) || port && sourceExts[last] {
 			return m
 		}
-		if port {
+		if port { // 带端口的一定是地址，后缀不必认得
 			return PhHost
 		}
-		first, last := labels[0], labels[len(labels)-1]
 		switch {
+		case !tlds[last]:
+			return m
 		case tlds[first] || first == "java" || first == "javax" || first == "sun" || first == "jdk": // 包名：com.example.net、java.io
 			return m
 		case a > 0 && strings.IndexByte("./$", s[a-1]) >= 0, b < len(s) && strings.IndexByte("($", s[b]) >= 0, b+1 < len(s) && s[b] == '.' && wordByte(s[b+1]): // 类名、方法名的一截
@@ -350,8 +398,14 @@ func PlayersIn(lines []string) []string {
 	return out
 }
 
-// personalRe 整行都在说某个玩家的行，不收。
-var personalRe = regexp.MustCompile(`issued server command:|UUID of player |logged in with entity id|lost connection|GameProfile|has (?:dis)?connected|<-> |\[Not Secure\]|(?:joined|left) the game|: <[^\s<>]{1,16}> |^<[^\s<>]{1,16}> `)
+// personalRe 整行都在说某个玩家、或者带着玩家打的命令的行，不收。
+var personalRe = regexp.MustCompile(`issued server command:|Command exception: /|UUID of player |Username '|logged in with entity id|lost connection|GameProfile|\[connected player\]|\[server connection\]|has (?:dis)?connected|<-> |\[Not Secure\]|(?:joined|left) the game|moved (?:too quickly|wrongly)|: <[^\s<>]{1,16}> |^<[^\s<>]{1,16}> `)
+
+var (
+	readyRe = regexp.MustCompile(`\]: Done \(`) // 启动完成：这以后才可能有玩家
+	// 看门狗把线程的堆栈一行一行当成 ERROR 打出来
+	dumpRe = regexp.MustCompile(`^\s*(?:at )?(?:[\w.\-]+/)*[\w.$@+\-]+\.[\w$<>]+\([^()]*\)`)
+)
 
 const (
 	maxLogLines  = 160
@@ -359,81 +413,157 @@ const (
 	maxLineBytes = 600
 	maxFrames    = 25 // 一段异常最多留几行 at
 	maxWarns     = 12
+	maxBlocks    = 4 // 启动完成以后的异常只留最后几段
 )
 
-// PickLog 从一次启动的控制台里挑出能公开的行：本地规则认出问题的那几行（evidence）、报错和异常、最后几条警告。
-// 其余的不收：和故障无关，还带着玩家的行踪。返回的仍是原文，要再过 Public.Lines。
+// block 日志里的一条：带时间的那一行，加上它下面不带时间的几行（异常、堆栈、逐项说明）。
+type block struct {
+	lines []string
+	keep  bool // 一定留：认出问题的证据、退出的那一行
+	warn  bool
+	late  bool // 启动完成以后的
+}
+
+// PickLog 从一次启动的控制台里挑出能公开的行。按「要什么」挑，不按「不要什么」挑：
+//   - 本地规则认出问题的那几行（evidence）和退出的那一行总是要；
+//   - 启动完成以前没有玩家，要 ERROR、异常和最后几条警告；
+//   - 启动完成以后只要带异常的那几段：单独一行的警告和报错多半和退出无关，却常常写着玩家名。
+//
+// INFO 一律不要，哪怕里面有异常的字样：聊天插件会改掉聊天的格式，认不全。返回的仍是原文，要再过 Public.Lines。
 func PickLog(lines, evidence []string) []string {
 	ev := map[string]bool{}
 	for _, e := range evidence {
 		ev[strings.TrimSpace(e)] = true
 	}
-	type kept struct {
-		text string
-		warn bool
-	}
-	var out []kept
-	frames, hidden := 0, 0
-	flush := func() {
-		if hidden > 0 {
-			out = append(out, kept{text: "\t……（省略 " + itoa(hidden) + " 行）"})
-			hidden = 0
-		}
-	}
-	last := ""
+	var out []block
+	var cur *block // 正在往里加后续行的那一条；nil 是这一条不要
+	ready := false
 	for _, raw := range lines {
 		l := mclog.ParseWith(raw, mclog.ChatOptions{LooseNames: true, AnyThread: true})
 		text := strings.TrimRight(l.Text, " \t\r")
-		if l.Kind == mclog.Join || l.Kind == mclog.Leave || l.Kind == mclog.Chat || personalRe.MatchString(text) {
+		switch {
+		case text == "":
 			continue
-		}
-		isEv := ev[strings.TrimSpace(text)]
-		if l.Kind == mclog.MineDeck {
-			// 启动命令、命令回显不收：带着路径和人打的字。退出的那一行留着
-			if strings.HasPrefix(text, "[MineDeck] 服务器进程已退出") {
-				flush()
-				out = append(out, kept{text: text})
+		case l.Kind == mclog.MineDeck:
+			cur = nil
+			if strings.HasPrefix(text, "[MineDeck] 服务器进程已退出") { // 启动命令、命令回显不收：带着路径和人打的字
+				out = append(out, block{lines: []string{text}, keep: true})
 			}
 			continue
+		case l.Kind != mclog.Other:
+			cur = nil
+			continue
+		}
+		isEv := ev[strings.TrimSpace(text)] && !personalRe.MatchString(text)
+		head := l.Format != mclog.FormatNone
+		if head && readyRe.MatchString(text) {
+			ready = true
 		}
 		lv := diag.LineLevel(text)
-		frame := strings.HasPrefix(text, "\tat ") || strings.HasPrefix(strings.TrimLeft(text, " \t"), "at ") || strings.HasPrefix(strings.TrimSpace(text), "... ")
-		switch {
-		case frame && !isEv:
-			if lv == "" {
+		if !head { // 接在上一条后面
+			detail := lv == "error" || isEv || cur != nil && !cur.late && !cur.warn && (text[0] == ' ' || text[0] == '\t')
+			if !detail || personalRe.MatchString(text) {
 				continue
 			}
+			if cur == nil {
+				if !isEv && lv != "error" {
+					continue
+				}
+				out = append(out, block{late: ready})
+				cur = &out[len(out)-1]
+			}
+			cur.lines, cur.keep = append(cur.lines, text), cur.keep || isEv
+			continue
+		}
+		cur = nil
+		if !isEv && (l.Level == "INFO" || l.Level == "DEBUG" || l.Level == "TRACE") {
+			continue
+		}
+		b := block{warn: lv == "warn", late: ready, keep: isEv || lv == "error" && dumpRe.MatchString(l.Body)}
+		if !personalRe.MatchString(text) {
+			b.lines = []string{text}
+		}
+		out = append(out, b)
+		cur = &out[len(out)-1]
+	}
+
+	// 从后往前数，警告和启动完成以后的异常只留最后几段
+	warns, late := 0, 0
+	drop := make([]bool, len(out))
+	for i := len(out) - 1; i >= 0; i-- {
+		b := &out[i]
+		switch {
+		case b.keep:
+		case len(b.lines) == 0:
+			drop[i] = true
+		case b.late:
+			if hasException(b.lines) {
+				late++
+			}
+			drop[i] = !hasException(b.lines) || late > maxBlocks
+		case b.warn && !hasException(b.lines):
+			if warns++; warns > maxWarns {
+				drop[i] = true
+			}
+		}
+	}
+	var res []string
+	for i, b := range out {
+		if !drop[i] {
+			res = append(res, trimFrames(b.lines)...)
+		}
+	}
+	return squeeze(res, maxLogLines, maxLogBytes)
+}
+
+// PickCrash 崩溃报告节选里能公开的行。
+func PickCrash(text string) []string {
+	var out []string
+	for _, l := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if l = strings.TrimRight(l, " \t"); l != "" && !personalRe.MatchString(l) {
+			out = append(out, l)
+		}
+	}
+	return squeeze(trimFrames(out), maxLogLines, maxLogBytes)
+}
+
+// hasException 这几行里有没有不带时间的异常或堆栈。
+func hasException(lines []string) bool {
+	return slices.ContainsFunc(lines, func(l string) bool {
+		return mclog.Parse(l).Format == mclog.FormatNone && diag.LineLevel(l) == "error"
+	})
+}
+
+func isFrame(l string) bool {
+	t := strings.TrimLeft(l, " \t")
+	return len(t) < len(l) && (strings.HasPrefix(t, "at ") || strings.HasPrefix(t, "... "))
+}
+
+// trimFrames 一段堆栈最多留 maxFrames 行，连着重复的行只留一行，太长的行截短。
+func trimFrames(lines []string) []string {
+	var out []string
+	frames, hidden := 0, 0
+	flush := func() {
+		if hidden > 0 {
+			out = append(out, "\t……（省略 "+itoa(hidden)+" 行）")
+		}
+		frames, hidden = 0, 0
+	}
+	for _, l := range lines {
+		if isFrame(l) {
 			if frames++; frames > maxFrames {
 				hidden++
 				continue
 			}
-		case lv == "" && !isEv:
-			continue
-		default:
+		} else {
 			flush()
-			frames = 0
 		}
-		if text = clip(text, maxLineBytes); text == last {
-			continue
+		if l = clip(l, maxLineBytes); len(out) == 0 || out[len(out)-1] != l {
+			out = append(out, l)
 		}
-		last = text
-		out = append(out, kept{text: text, warn: lv == "warn" && !isEv})
 	}
 	flush()
-	warns := 0
-	for i := len(out) - 1; i >= 0; i-- { // 警告只留最后几条
-		if out[i].warn {
-			if warns++; warns > maxWarns {
-				out = slices.Delete(out, i, i+1)
-			}
-		}
-	}
-	// 太长：头尾都要，头上是最初的报错，尾上是退出的原因
-	res := make([]string, len(out))
-	for i, k := range out {
-		res[i] = k.text
-	}
-	return squeeze(res, maxLogLines, maxLogBytes)
+	return out
 }
 
 // squeeze 行数或字节超出上限时去掉中间的。

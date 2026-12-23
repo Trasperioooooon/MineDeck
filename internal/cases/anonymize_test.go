@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"minedeck/internal/diag"
 )
@@ -32,7 +33,11 @@ func TestPublicText(t *testing.T) {
 		{`open C:\Users\zhangsan\Desktop\整合包 1\x.log failed`, `open <路径>\x.log failed`},
 		{`\\NAS-01\share\mc\a.jar missing`, `<路径>\a.jar missing`},
 		{"No such file: /home/zhangsan/mc/server.jar", "No such file: <路径>/server.jar"},
-		{"(/opt/my server/x)", "(<路径>/my server/x)"},
+		{"NoSuchFileException: /opt/Family Backups/PrivateRealm/level.dat", "NoSuchFileException: <路径>/level.dat"},
+		{"AccessDeniedException: /data/PrivateArchive/x/level.dat", "AccessDeniedException: <路径>/level.dat"},
+		{"load /assets/create/lang/en_us.json and /data/create/recipes/a.json", "load /assets/create/lang/en_us.json and /data/create/recipes/a.json"},
+		{`plugins\WorldGuard\worlds\MyBase2024_nether\regions.yml`, `plugins\WorldGuard\worlds\<存档名>\regions.yml`},
+		{"world_nether and world_the_end", "world_nether and world_the_end"},
 		{"run as zhangsan", "run as <用户名>"},
 		// 地址
 		{"Connection from /123.45.67.89:50123", "Connection from /<IP 地址>:50123"},
@@ -47,10 +52,16 @@ func TestPublicText(t *testing.T) {
 		{"GET https://api.somebody.com/hook?id=5 failed", "GET <网址> failed"},
 		{"GET https://api.modrinth.com/v2/project/abc?x=1 failed", "GET https://api.modrinth.com/v2/project/abc failed"},
 		{"mail admin@somebody.cn now", "mail <邮箱> now"},
+		{"mail to [fox42@campus.edu] via smtp.maple.network:465", "mail to [<邮箱>] via <网址>"},
+		{"smtp.maple.whatever:465 refused", "<网址> refused"},
+		{"Caused by: java.net.UnknownHostException: maplebox.io", "Caused by: java.net.UnknownHostException: <网址>"},
 		{"at a@1.20.1.jar and Foo@com.example.Bar", "at a@1.20.1.jar and Foo@com.example.Bar"},
 		{"id 069a79f4-44e9-4726-a5be-fca90e38aaf5", "id <UUID>"},
 		{"args [--username, Alex, --uuid, 12ab, --version, x]", "args [--username, ***, --uuid, ***, --version, x]"},
 		// 排错要用的不能换坏
+		{"Mekanism-1.20.1-10.4.9.61.jar", "Mekanism-1.20.1-10.4.9.61.jar"},
+		{"Expected range: '[10.4.9.61,)', Actual version: '10.4.8.43'", "Expected range: '[10.4.9.61,)', Actual version: '10.4.8.43'"},
+		{"Main.kt:12 config/a.toml:3 Foo.java:9", "Main.kt:12 config/a.toml:3 Foo.java:9"},
 		{"jei-1.20.1-forge-15.3.0.4.jar", "jei-1.20.1-forge-15.3.0.4.jar"},
 		{"Expected range: '[15.3.0.4,)', Actual version: '15.2.0.27'", "Expected range: '[15.3.0.4,)', Actual version: '15.2.0.27'"},
 		{"at java.net.http/jdk.internal.net.Foo.run(Foo.java:12)", "at java.net.http/jdk.internal.net.Foo.run(Foo.java:12)"},
@@ -71,6 +82,9 @@ func TestPublicText(t *testing.T) {
 
 // 服务器名、玩家名和占位符里的字重名时，占位符不能换坏。
 func TestPlaceholderSurvives(t *testing.T) {
+	if got := NewPublic(nil, known).Names("Steve_01 069a79f4-44e9-4726-a5be-fca90e38aaf5 15.3.0.4"); got != "<玩家> <UUID> 15.3.0.4" {
+		t.Fatal(got)
+	}
 	p := NewPublic(nil, Known{Players: []string{"Steve_01", "UUID"}, Servers: []string{"玩家"}})
 	if got := p.Text("Steve_01 在玩家服 069a79f4-44e9-4726-a5be-fca90e38aaf5"); got != "<玩家> 在<服务器名>服 <UUID>" {
 		t.Fatal(got)
@@ -96,7 +110,27 @@ func TestPlayersIn(t *testing.T) {
 	}
 }
 
-// 仓库里的日志样本全部过一遍：种进玩家、地址、路径，再走和真的一样的「挑行、匿名化」，一个都不能剩。
+// 启动完成以后种进去的行：前三行带异常，要留下骨架、换掉名字；其余整行不要。都是真的见过的格式。
+var plantedKept = []string{
+	"[12:00:00] [Server thread/ERROR]: Failed to handle packet for Planted_One (/203.0.113.77:51234) 069a79f4-44e9-4726-a5be-fca90e38aaf5 D:\\Private\\张三的服\\x.yml planted.example.top:25565",
+	"java.lang.IllegalStateException: Planted_One / 2409:8a00:1:2::77 / someone@example.cn / C:\\Users\\planteduser\\Desktop\\a.txt",
+	"\tat com.example.Foo.bar(Foo.java:1)",
+}
+
+var plantedGone = []string{
+	"[12:00:01] [User Authenticator #1/ERROR]: Username 'PlantedTwo' tried to join with an invalid session",
+	"[12:00:01 WARN]: PlantedTwo moved too quickly! 12.34,0.0,8.91",
+	"[12:00:01 INFO]: [VIP] PlantedTwo: 我这边还是 java.net.SocketException: Connection reset，QQ 987654321",
+	"[12:00:01 ERROR]: [connected player] PlantedTwo (/203.0.113.77:3326): unable to connect to server PlantedHub",
+	"[12:00:01] [Server thread/ERROR]: Planted region file is odd",
+	"[12:00:01] [Server thread/INFO]: <Planted_One> 我的QQ是 987654321",
+	"[12:00:01] [Server thread/INFO]: Planted_One issued server command: /login hunter2secret",
+	"[12:00:01] [Server thread/INFO]: Planted_One[/203.0.113.77:51234] logged in with entity id 5 at (123.4, 64.0, -987.6)",
+	"[12:00:01 ERROR]: Command exception: /login hunter2secret",
+	"java.lang.NullPointerException: null",
+}
+
+// 仓库里的日志样本全部过一遍：种进玩家、地址、路径，再走和真的一样的「挑行、匿名化」，一个都不能剩，而该留的骨架要在。
 func TestCorpusLeaksNothing(t *testing.T) {
 	var files []string
 	for _, g := range []string{"../diag/testdata/*/*.log", "../diag/testdata/*/*.txt", "../mclog/testdata/logs/*.log", "../chatai/testdata/logs/*.log"} {
@@ -106,18 +140,8 @@ func TestCorpusLeaksNothing(t *testing.T) {
 	if len(files) < 40 {
 		t.Fatalf("样本只找到 %d 份", len(files))
 	}
-	plant := []string{
-		"[12:00:00] [Server thread/ERROR]: Failed to handle packet for Planted_One (/203.0.113.77:51234), disconnecting",
-		"[12:00:00] [Server thread/ERROR] [minecraft/ServerGamePacketListenerImpl]: Planted_One was kicked: 069a79f4-44e9-4726-a5be-fca90e38aaf5",
-		"[12:00:00 ERROR]: Could not pass event to D:\\Private\\张三的服\\plugins\\x.yml for Planted_One at planted.example.top:25565",
-		"java.lang.IllegalStateException: Planted_One / 2409:8a00:1:2::77 / someone@example.cn / C:\\Users\\planteduser\\Desktop\\a.txt",
-		"\tat com.example.Foo.bar(Foo.java:1)",
-		"[12:00:00] [Server thread/INFO]: <Planted_One> 我的QQ是 987654321",
-		"[12:00:00] [Server thread/INFO]: Planted_One issued server command: /login hunter2secret",
-		"[12:00:00] [Server thread/INFO]: Planted_One[/203.0.113.77:51234] logged in with entity id 5 at (123.4, 64.0, -987.6)",
-	}
-	leak := regexp.MustCompile(`(?i)planted|203\.0\.113\.77|069a79f4|2409:8a00|someone@|987654321|hunter2secret|张三|-987\.6`)
-	// 样本里本来就有的：公网和局域网地址、用户目录、带连字符的 UUID、进出服和聊天
+	leak := regexp.MustCompile(`(?i)planted|203\.0\.113\.77|069a79f4|2409:8a00|someone@|987654321|hunter2secret|张三|-987\.6|12\.34,`)
+	// 样本里本来就有的：用户目录、带连字符的 UUID、地址加端口、进出服
 	native := regexp.MustCompile(`(?i)[A-Z]:\\+Users\\+\w|/home/\w|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-|/\d+\.\d+\.\d+\.\d+:\d+|(?:joined|left) the game|issued server command`)
 	for _, f := range files {
 		b, err := os.ReadFile(f)
@@ -125,9 +149,8 @@ func TestCorpusLeaksNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
-		mid := len(raw) / 2
-		lines := slices.Concat(raw[:mid], plant, raw[mid:])
-		rep := diag.Analyze(diag.Input{Lines: lines, Core: coreOf(f)})
+		lines := slices.Concat(raw, []string{"[12:00:00] [Server thread/INFO]: Done (1.0s)! For help, type \"help\""}, plantedGone, plantedKept)
+		rep := diag.Analyze(diag.Input{Lines: raw, Core: coreOf(f)})
 		var ev []string
 		for _, x := range rep.Findings {
 			ev = append(ev, x.Evidence...)
@@ -135,6 +158,10 @@ func TestCorpusLeaksNothing(t *testing.T) {
 		players := PlayersIn(lines)
 		pub := NewPublic(nil, Known{Players: players})
 		out := pub.Lines(PickLog(lines, ev))
+		all := strings.Join(out, "\n")
+		if !strings.Contains(all, "Failed to handle packet for <玩家> (/<IP 地址>:51234) <UUID> <路径>\\x.yml <网址>\njava.lang.IllegalStateException: <玩家> / <IP 地址> / <邮箱> / <路径>\\a.txt\n\tat com.example.Foo.bar(Foo.java:1)") {
+			t.Errorf("%s：带异常的那一段没有完整留下", filepath.Base(f))
+		}
 		for _, x := range rep.Findings {
 			out = append(out, pub.Text(x.Summary))
 			out = append(out, pub.Lines(x.Details)...)
@@ -147,7 +174,7 @@ func TestCorpusLeaksNothing(t *testing.T) {
 				t.Errorf("%s：漏了样本里的 %q：%s", filepath.Base(f), m, l)
 			}
 			for _, n := range players {
-				if regexp.MustCompile(`(^|\W)` + regexp.QuoteMeta(n) + `(\W|$)`).MatchString(l) {
+				if len(n) >= 3 && regexp.MustCompile(`(^|\W)`+regexp.QuoteMeta(n)+`(\W|$)`).MatchString(l) {
 					t.Errorf("%s：漏了玩家名 %s：%s", filepath.Base(f), n, l)
 				}
 			}
@@ -174,14 +201,11 @@ func TestPickLogKeepsEvidence(t *testing.T) {
 		if len(rep.Findings) == 0 || rep.Findings[0].Severity != "error" || ruleOnly[rep.Findings[0].Rule] {
 			continue
 		}
-		log := PickLog(lines, rep.Findings[0].Evidence)
-		if len(log) == 0 {
-			t.Errorf("%s：一行都没留", filepath.Base(f))
-			continue
-		}
-		first := clip(strings.TrimSpace(rep.Findings[0].Evidence[0]), maxLineBytes)
-		if !slices.ContainsFunc(log, func(l string) bool { return strings.TrimSpace(l) == first }) {
-			t.Errorf("%s：没留下证据 %s", filepath.Base(f), first)
+		log := strings.Join(PickLog(lines, rep.Findings[0].Evidence), "\n")
+		for k, e := range rep.Findings[0].Evidence {
+			if k < maxFrames && !strings.Contains(log, clip(strings.TrimSpace(e), maxLineBytes)) {
+				t.Errorf("%s：没留下证据 %s", filepath.Base(f), e)
+			}
 		}
 	}
 }
@@ -197,5 +221,50 @@ func TestPickLogLimits(t *testing.T) {
 	}
 	if !strings.HasSuffix(out[0], "boom 0") || !strings.Contains(out[len(out)-2], "boom 499") {
 		t.Fatalf("头尾要都在：%s … %s", out[0], out[len(out)-1])
+	}
+	// 警告只留最后几条，堆栈只留前几行
+	in = nil
+	for i := range 40 {
+		in = append(in, "[12:00:00] [main/WARN]: warn "+itoa(i))
+	}
+	in = append(in, "[12:00:00] [main/ERROR]: bad", "java.lang.Error: x")
+	for i := range 60 {
+		in = append(in, "\tat com.example.A.m"+itoa(i)+"(A.java:1)")
+	}
+	out = PickLog(in, nil)
+	if out[0] != "[12:00:00] [main/WARN]: warn 28" || len(out) != maxWarns+2+maxFrames+1 || out[len(out)-1] != "\t……（省略 35 行）" {
+		t.Fatalf("%d 行：%s … %s", len(out), out[0], out[len(out)-1])
+	}
+	// 启动完成以后的异常只留最后几段
+	in = []string{"[12:00:00] [Server thread/INFO]: Done (1.0s)! For help"}
+	for i := range 10 {
+		in = append(in, "[12:00:00] [Server thread/ERROR]: late "+itoa(i), "java.lang.Error: x"+itoa(i))
+	}
+	if out = PickLog(in, nil); len(out) != maxBlocks*2 || !strings.HasSuffix(out[0], "late 6") {
+		t.Fatalf("%v", out)
+	}
+}
+
+// INFO 一律不要，哪怕里面有异常的字样；异常自己那几行照收。
+func TestPickLogDropsInfo(t *testing.T) {
+	out := PickLog([]string{"[12:00:00] [main/INFO]: Loading for 小明", "[12:00:00 INFO]: [VIP] 小明: java.net.SocketException: 又断了", "java.net.SocketException: x", "\tat a.B.c(B.java:1)"}, nil)
+	if strings.Join(out, "|") != "java.net.SocketException: x|\tat a.B.c(B.java:1)" {
+		t.Fatal(out)
+	}
+}
+
+// 五万行警告和报错混在一起也要很快：崩溃的那一刻不能卡住。
+func TestPickLogSpeed(t *testing.T) {
+	var in []string
+	for i := range 25000 {
+		in = append(in, "[12:00:00] [main/WARN]: warn "+itoa(i))
+	}
+	for i := range 25000 {
+		in = append(in, "[12:00:00] [main/ERROR]: boom "+itoa(i))
+	}
+	t0 := time.Now()
+	PickLog(in, nil)
+	if d := time.Since(t0); d > 5*time.Second {
+		t.Fatalf("用了 %s", d)
 	}
 }

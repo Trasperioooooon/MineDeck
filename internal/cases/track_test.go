@@ -316,8 +316,10 @@ func TestLimitsAndEdits(t *testing.T) {
 
 func TestReport(t *testing.T) {
 	b := newBench(t, t.TempDir())
+	b.probe.Env.Mods = append(b.probe.Env.Mods, Mod{ID: "jei", Version: "15.2.0.27", File: "jei.jar"}, Mod{ID: "mekanism", Version: "10.4.9.61", File: "Mekanism-1.20.1-10.4.9.61.jar"})
 	b.crash("missing-deps", "缺少前置模组", "flywheel")
 	b.probe.Env.Mods = append(b.probe.Env.Mods, Mod{ID: "flywheel", Version: "0.6.11", File: "f.jar"})
+	b.probe.Env.Mods[1].Version = "15.3.0.4" // 四段的版本号不能当成地址
 	b.probe.Env.Props = map[string]string{"view-distance": "8", "motd": "新名字"}
 	b.up()
 	b.wait(2 * time.Minute)
@@ -329,7 +331,7 @@ func TestReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"### 故障", "特征：missing-deps:flywheel", "新增 flywheel 0.6.11", "server.properties：view-distance 从 10 改成 8", "server.properties：改了 motd",
+	for _, want := range []string{"### 故障", "特征：missing-deps:flywheel", "jei 从 15.2.0.27 换成 15.3.0.4", "mekanism 10.4.9.61\n", "新增 flywheel 0.6.11", "server.properties：view-distance 从 10 改成 8", "server.properties：改了 motd",
 		"由程序确认", `\*缺\* flywheel，问过 @` + "\u200b" + `someone 和 \<玩家\>`, "<玩家> (/<IP 地址>:5678)", "核心：forge 47.4.0", "<!-- minedeck.case/v1 -->"} {
 		if !strings.Contains(r.Text, want) {
 			t.Errorf("报告里没有 %q：\n%s", want, r.Text)
@@ -349,6 +351,10 @@ func TestReport(t *testing.T) {
 	}
 	if !strings.HasPrefix(r.URL, "https://github.com/a/b/issues/new?template=case.yml&title=") || !strings.Contains(r.URL, "1.20.1") {
 		t.Error(r.URL)
+	}
+	b.s.cases[0].Faults[0].Print = "crash:Foo in NewGuy.x"
+	if r, _ := b.s.Report(id, "a/b", nil); strings.Contains(r.URL, "NewGuy") {
+		t.Errorf("标题里有玩家名：%s", r.URL)
 	}
 	b.s.cases[0].Faults[0].Print = strings.Repeat("很长", 900)
 	if r, _ := b.s.Report(id, "a/b", nil); len(r.URL) > maxURL {

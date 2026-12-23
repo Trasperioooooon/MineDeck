@@ -142,7 +142,7 @@ func New(env Env) *ops.Registry {
 		env.World.RecoverAll() // 有没走完的记录的实例，加载时已经封住了启动；这里处理完再放开
 	}
 	if env.Cases == nil && env.Mgr != nil {
-		env.Cases = NewCases(env.Mgr, env.Tun, NewRedactor(env.Token, env.AI).Text)
+		env.Cases = NewCases(env.Mgr, env.Tun, NewRedactor(env.Token, env.AI))
 	}
 	if env.Toolbox == nil {
 		env.Toolbox = toolbox.New(toolbox.Options{Mgr: env.Mgr, Cart: env.ModCart})

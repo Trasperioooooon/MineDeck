@@ -117,8 +117,9 @@ type Options struct {
 	// Configs 配置文件（相对服务器文件夹的路径）→ 大小和修改时间。停服时记一份、下次启动时再比：
 	// 停着的时候变了的，一定是人改的，不会混进模组自己的重写
 	Configs func(inst string) map[string]string
-	// Redact 通用脱敏（密钥、令牌、计算机名等），匿名化在它的基础上再加一层；可以为 nil
-	Redact func(string) string
+	// Redact 取一份通用脱敏（密钥、令牌、计算机名等），匿名化在它的基础上再加一层；可以为 nil。
+	// 每处理一次案例取一份：现有的密钥只读一遍
+	Redact func() func(string) string
 	// Subscribe 订阅服务器的启停事件；nil 用 events.Subscribe
 	Subscribe func(func(events.Event))
 	Now       func() time.Time
@@ -142,7 +143,7 @@ func New(o Options) *Service {
 		o.Now = time.Now
 	}
 	if o.Redact == nil {
-		o.Redact = func(s string) string { return s }
+		o.Redact = func() func(string) string { return nil }
 	}
 	if o.AfterFunc == nil {
 		o.AfterFunc = func(d time.Duration, fn func()) func() {
@@ -392,7 +393,7 @@ func (s *Service) look(inst string) (Probe, Env, error) {
 	if err != nil {
 		return p, Env{}, err
 	}
-	return p, publicEnv(NewPublic(s.o.Redact, p.Known), p.Env), nil
+	return p, publicEnv(NewPublic(s.o.Redact(), p.Known), p.Env), nil
 }
 
 // Hide 收起控制台上的横幅；记录还在。

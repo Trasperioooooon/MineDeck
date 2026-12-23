@@ -28,7 +28,8 @@ func newCaseBench(t *testing.T) (*ops.Registry, *inst.Manager, *inst.Instance, f
 	i := mgr.List()[0]
 	var emit func(events.Event)
 	red := NewRedactor("", nil)
-	svc := cases.New(cases.Options{Dir: t.TempDir(), Redact: red.Text, Subscribe: func(fn func(events.Event)) { emit = fn },
+	red.SkipIPs = true
+	svc := cases.New(cases.Options{Dir: t.TempDir(), Redact: red.Snapshot, Subscribe: func(fn func(events.Event)) { emit = fn },
 		Probe:   func(n string) (cases.Probe, error) { return probeInstance(mgr, nil, n) },
 		Configs: func(n string) map[string]string { return configStamps(mgr, n) }})
 	reg := New(Env{Mgr: mgr, Tun: tunnel.NewManager(), Port: 27333, Cases: svc})
@@ -37,12 +38,12 @@ func newCaseBench(t *testing.T) (*ops.Registry, *inst.Manager, *inst.Instance, f
 	}
 }
 
-func crashConsole(i *inst.Instance) {
-	for _, l := range []string{"[MineDeck] 启动: java -Xmx4096M -jar server.jar nogui",
-		"[12:00:00] [main/ERROR]: Failed to start the minecraft server in " + i.Dir,
+func crashConsole(i *inst.Instance, more ...string) {
+	for _, l := range append(append([]string{"[MineDeck] 启动: java -Xmx4096M -jar server.jar nogui"}, more...),
+		"[12:00:00] [main/ERROR]: Failed to start the minecraft server in "+i.Dir,
 		"java.lang.IllegalStateException: Steve_01 broke it",
 		"\tat com.example.Foo.bar(Foo.java:1)",
-		"[MineDeck] 服务器进程已退出（exit status 1）"} {
+		"[MineDeck] 服务器进程已退出（exit status 1）") {
 		i.Console.Append(l)
 	}
 }
@@ -114,8 +115,7 @@ func TestCaseProbeAndReport(t *testing.T) {
 	write("config/a.toml", "x=1")
 	write("plugins/P/config.yml", "x: 1")
 	write("config/big.db", "1")
-	i.Console.Append("[12:00:00] [Server thread/ERROR]: 小红 lost items")
-	crashConsole(i)
+	crashConsole(i, "[12:00:00] [main/ERROR]: 小红 lost items, needs mekanism 10.4.9.61 version")
 	ev("crash")
 
 	if got := configStamps(mgr, i.Name); got["config/a.toml"] == "" || got["plugins/P/config.yml"] == "" || got["config/big.db"] != "" || got["usercache.json"] != "" || got["instance.json"] != "" {
@@ -138,7 +138,7 @@ func TestCaseProbeAndReport(t *testing.T) {
 			t.Errorf("报告里有 %q：\n%s", bad, r.Text)
 		}
 	}
-	if !strings.Contains(r.Text, "crash:IllegalStateException in com.example.Foo.bar") || !strings.Contains(r.Text, "由用户确认已解决") {
+	if !strings.Contains(r.Text, "crash:IllegalStateException in com.example.Foo.bar") || !strings.Contains(r.Text, "由用户确认已解决") || !strings.Contains(r.Text, "<玩家> lost items, needs mekanism 10.4.9.61 version") {
 		t.Errorf("%s", r.Text)
 	}
 }

@@ -92,7 +92,10 @@ func (s *Service) onCrash(inst string) {
 		return
 	}
 	s.rememberConfigs(inst)
-	pub := NewPublic(s.o.Redact, p.Known)
+	for _, x := range found {
+		p.Known.Keep = append(p.Known.Keep, x.Mods...) // 缺的模组不在清单里，也不能换掉
+	}
+	pub := NewPublic(s.o.Redact(), p.Known)
 	f := newFault(pub, p, found, s.o.Now(), up)
 
 	s.mu.Lock()
@@ -134,11 +137,11 @@ func newFault(pub *Public, p Probe, found []diag.Finding, now time.Time, up time
 	f := Fault{At: now, Count: 1, UpSec: int(up / time.Second)}
 	var evidence []string
 	for _, x := range found {
-		f.Rules = append(f.Rules, Rule{Rule: x.Rule, Title: x.Title, Summary: clip(pub.Text(x.Summary), 800), Details: capped(pub.Lines(x.Details), 20), Mods: pub.Lines(capped(x.Mods, 20))})
+		f.Rules = append(f.Rules, Rule{Rule: x.Rule, Title: x.Title, Summary: clip(pub.Text(x.Summary), 800), Details: capped(pub.Lines(x.Details), 20), Mods: capped(x.Mods, 20)})
 		evidence = append(evidence, x.Evidence...)
 	}
 	f.Log = pub.Lines(PickLog(p.Lines, evidence))
-	f.Crash = strings.Join(pub.Lines(PickLog(strings.Split(p.Crash, "\n"), strings.Split(p.Crash, "\n"))), "\n")
+	f.Crash = strings.Join(pub.Lines(PickCrash(p.Crash)), "\n")
 	f.Print = pub.Text(fingerprint(found[0], f.Log))
 	return f
 }
@@ -193,7 +196,7 @@ func publicEnv(pub *Public, e Env) Env {
 	e.Mods = slices.Clone(e.Mods)
 	for i := range e.Mods {
 		m := &e.Mods[i]
-		m.ID, m.Version, m.File = pub.Text(m.ID), pub.Text(m.Version), pub.Text(m.File)
+		m.ID, m.Version, m.File = pub.Names(m.ID), pub.Names(m.Version), pub.Names(m.File)
 	}
 	e.JVM = SafeJVM(e.JVM)
 	e.Props = SafeProps(e.Props)
@@ -375,11 +378,12 @@ func (s *Service) onStart(inst string) {
 
 const maxEdits = 10
 
-// public 按服务器此刻的名单建匿名化。服务器读不到时只剩通用的规则。
-func (s *Service) public(inst string) *Public {
+// public 按服务器此刻的名单建匿名化，keep 是另外不能换的模组编号。服务器读不到时只剩通用的规则。
+func (s *Service) public(inst string, keep ...string) *Public {
 	p, err := s.o.Probe(inst)
 	if err != nil {
 		p.Known = Known{Servers: []string{inst}}
 	}
-	return NewPublic(s.o.Redact, p.Known)
+	p.Known.Keep = append(p.Known.Keep, keep...)
+	return NewPublic(s.o.Redact(), p.Known)
 }
