@@ -156,7 +156,11 @@ func NewerOrEqual(ctx context.Context, a, b string) (bool, error) {
 
 // KnownVersion 官方清单里有没有这个版本号。接管已有服务器时版本是从文件里认出来或用户填的，
 // 不一定在清单里（NewerOrEqual 会把不认识的版本当成较旧，不能拿它判断）。
+// 本地已有的清单认得就不联网：官方清单只增不减，联网刷新在网很差时要等约两分钟。不认得的可能是新出的版本，仍去问。
 func KnownVersion(ctx context.Context, id string) (bool, error) {
+	if VersionOrderCached(id) > 0 {
+		return true, nil
+	}
 	_, idx, err := getManifest(ctx)
 	if err != nil {
 		return false, err

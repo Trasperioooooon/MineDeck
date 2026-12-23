@@ -329,40 +329,9 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 	// ---- 步骤 1：检查服务器文件夹 ----
 	t.StartStep(1)
 	t.Logf("启动方式：%s", strings.TrimPrefix(strings.TrimPrefix(req.LaunchTarget, "jar:"), "args:"))
-	known := false
-	if kind != mcsrc.KindProxy {
-		var kerr error
-		if known, kerr = mcsrc.KnownVersion(ctx, req.MC); kerr != nil {
-			t.Logf("没拿到 Minecraft 版本清单（%v），按版本自动判断的事先跳过", kerr)
-		}
-	}
-	major := req.JavaMajor
-	switch {
-	case major != 0:
-		t.Logf("按你选的用 Java %d", major)
-	case kind == mcsrc.KindProxy:
-		var err error
-		if major, err = mcsrc.ProxyJava(ctx, req.Core, req.MC, t.Logf); err != nil {
-			return err
-		}
-	default:
-		if known {
-			if meta, merr := mcsrc.GetVersionMeta(ctx, req.MC); merr == nil {
-				major = meta.JavaMajor
-				t.Logf("MC %s 需要 Java %d（来自官方元数据）", req.MC, major)
-			}
-		}
-		if major == 0 {
-			for _, c := range sc.Targets {
-				if sameLaunchTarget(c.Target, req.LaunchTarget) && c.MC == req.MC && c.JavaMajor > 0 {
-					major = c.JavaMajor
-					t.Logf("服务端自己写明需要 Java %d", major)
-				}
-			}
-		}
-	}
-	if major < 8 {
-		return fmt.Errorf("没法按版本「%s」自动选 Java（官方清单里没有这个版本，或者现在连不上网）。请返回上一步，在「Java」里手动选一个版本再试", req.MC)
+	major, known, err := adoptJavaMajor(ctx, t, req, sc)
+	if err != nil {
+		return err
 	}
 
 	// ---- 步骤 2：准备 Java 运行时 ----

@@ -1157,7 +1157,12 @@ func log4jPlanCached(mc string) (noLookups bool, xml string, ok bool) {
 
 // applyLog4jMitigation 依据 Mojang 官方公告为老版本添加 log4shell 缓解。
 // 官方清单里没有这个版本时和以前一样，按 1.12 ~ 1.16.5 加（接管、导入、交接包都先确认清单里有才调它）。
+// 先看本地清单，分得出版本先后就不联网（各版本的先后不会变，见 mcsrc.NewerOrEqualCached）；分不出才去问官方的。
 func applyLog4jMitigation(ctx context.Context, t *tasks.Task, i *Instance) error {
+	if noLookups, xml, ok := log4jPlanCached(i.MC); ok {
+		addLog4jFlags(ctx, t, i, noLookups, xml)
+		return nil
+	}
 	known, err := mcsrc.KnownVersion(ctx, i.MC)
 	if err != nil {
 		return err
