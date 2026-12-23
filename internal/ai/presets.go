@@ -81,8 +81,8 @@ var presets = []Preset{
 	{
 		ID: "deepseek", Name: "DeepSeek", Protocol: OpenAI, BaseURL: "https://api.deepseek.com", Model: "deepseek-v4-flash", Domestic: true,
 		Models: []string{"deepseek-flash", "deepseek-v4-pro"},
-		Note: "官方文档现在写的模型名是 deepseek-flash 和 deepseek-v4-pro；旧名 deepseek-v4-flash 仍然接受，由 deepseek-flash 同一个模型应答、" +
-			"价格一样；deepseek-chat、deepseek-reasoner 已于 2026-07-24 下线（核实：官方更新日志，2026-12-23）。思考模式下请求带工具时，每条助手消息都要把 reasoning_content 原样传回，没调用工具的那几轮也要，否则会 400" +
+		Note: "官方文档现在写的模型名是 deepseek-flash 和 deepseek-v4-pro；旧名 deepseek-v4-flash 对应的模型已经下线，" +
+			"为了兼容暂时转给 deepseek-flash 应答、按同样的价格计费；deepseek-chat、deepseek-reasoner 已于 2026-07-24 下线（核实：官方更新日志，2026-12-23）。思考模式下请求带工具时，每条助手消息都要把 reasoning_content 原样传回，没调用工具的那几轮也要，否则会 400" +
 			"（核实：官方思考模式文档）；这里总是传回，没有的补空串（空串是否被接受未核实，需实测）。",
 		Verified: "摘要", litellm: "deepseek", Echo: EchoOn, echoPadAll: true,
 	},
@@ -92,7 +92,8 @@ var presets = []Preset{
 		Models:  []string{"qwen3.7-plus", "qwen3.8-flash", "qwen4-max"},
 		Note: "默认是北京地域；Key 只能配对应地域的地址（摘要）。官方建议改用工作空间专属域名，可以在地址里改。" +
 			"qwen-plus 仍可用，但官方文档已把它列在旧版模型里，现在推荐 qwen4-max、qwen3.7-plus、qwen3.8-flash（核实，2026-12-23）；" +
-			"默认模型没有跟着换：它们不是改名，qwen3.7-plus 默认开着思考，单价也更高。" +
+			"默认模型没有跟着换：它们不是改名，qwen3.7-plus 默认开着思考，输入在 128K 以内时单价也更高" +
+			"（北京地域每百万 token：输入 2 元对 0.8 元，非思考输出 8 元对 2 元）。" +
 			"思考模型由 preserve_thinking 决定读不读历史里的思考内容，缺了不报错（核实），这里收到过就传回。",
 		Verified: "摘要", litellm: "dashscope", Echo: EchoAuto,
 	},
