@@ -201,6 +201,56 @@ func TestStage5TaskRetryOpAndRestart(t *testing.T) {
 	}
 }
 
+// 导入整合包失败以后的「重试」回放的是 instance.import，它和两步导入一样仅本机：局域网里重试回 403，
+// 这条任务和存着的压缩包都还在，回到本机照样能重试。
+func TestRetryImportLocalOnly(t *testing.T) {
+	reg, mgr := newCatalogMgr(t)
+	ctx := context.Background()
+	lan := ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.9"}
+	jar := makeStage3JarBytes(t, map[string][]byte{
+		"META-INF/MANIFEST.MF": []byte("Manifest-Version: 1.0\nMain-Class: com.velocitypowered.proxy.Velocity\nImplementation-Version: 3.4.0\n"),
+	})
+	zip := writeNamedZip(t, filepath.Join(app.CacheDir, "import", "retry.zip"), map[string][]byte{
+		"velocity.jar": jar, "velocity.toml": []byte("bind = \"0.0.0.0:25565\"\n"),
+	})
+	args := ops.ArgsOf(map[string]any{"file": zip, "fileName": "retry.zip", "name": "重试导入", "port": 25633})
+	if _, err := reg.Do(ctx, lan, "instance.import", args); ops.CodeOf(err) != 403 {
+		t.Fatalf("局域网直接调用应回 403，实际：%v", err)
+	}
+	if _, err := os.Stat(zip); err != nil {
+		t.Fatalf("被拒的调用不该动上传文件：%v", err)
+	}
+
+	failed, _ := mgr.Tasks.New("导入整合包 重试导入", []string{"解压"})
+	stash, err := mgr.Tasks.StashUpload(zip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.Tasks.SetRetry(failed.ID(), tasks.RetrySpec{Op: "instance.import", Args: json.RawMessage(args), StashFile: stash, RestoreRel: "import/retry.zip", Persist: true})
+	failed.Fail(errors.New("下载失败"))
+	id := ops.ArgsOf(map[string]string{"id": failed.ID()})
+	if _, err := reg.Do(ctx, lan, "task.retry", id); ops.CodeOf(err) != 403 {
+		t.Fatalf("局域网重试应回 403，实际：%v", err)
+	}
+	if sn := failed.Snapshot(); !sn.CanRetry {
+		t.Fatalf("被拒以后应还能重试：%+v", sn)
+	}
+	v, err := reg.Do(ctx, ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}, "task.retry", id)
+	if err != nil {
+		t.Fatalf("本机重试：%v", err)
+	}
+	again := mgr.Tasks.Get(v.(map[string]string)["taskId"])
+	if again == nil || again.ID() == failed.ID() {
+		t.Fatalf("本机重试应新建一条导入任务：%v", v)
+	}
+	// 测试里不连外网，任务会停在下载 Java；只要等它结束（临时文件夹才删得掉），成不成不在这里查
+	for deadline := time.Now().Add(30 * time.Second); !again.Snapshot().Ended; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("等待导入任务结束超时")
+		}
+	}
+}
+
 func TestStage5JavaCheckAndRedownloadOps(t *testing.T) {
 	reg, mgr := newCatalogMgr(t)
 	ctx := context.Background()

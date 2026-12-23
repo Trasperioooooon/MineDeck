@@ -45,7 +45,7 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 		"account.openfrp.authorize", "account.openfrp.cancel", "account.natfrp.connect",
 		"account.disconnect", "account.tunnel.create", "account.tunnel.import", "account.tunnel.delete",
 		"tunnel.move",
-		"instance.import.scan", "instance.import.discard", "instance.import.create",
+		"instance.import", "instance.import.scan", "instance.import.discard", "instance.import.create",
 		"instance.import.pending", "instance.import.pending.resolve",
 		"toolbox.serverpack.import", "toolbox.serverpack.trust",
 		"app.trustedhost.remove",
