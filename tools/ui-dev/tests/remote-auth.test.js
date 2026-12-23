@@ -121,6 +121,30 @@ module.exports = {
     t.eq(unexpected, [], "除登录前的 401 外不应有别的报错");
   },
 
+  "Linux 仅限本机访问时用密码登录：报错说去执行 minedeck url，下面那句改密码的收起来；密码输错照旧留着": async t => {
+    t.allowStatus(401, 403);
+    const linux = { platform: "linux", headless: true, requireLogin: true, lanSet: true, lanPassword: "remote-pass-123" };
+    const note = page => page.locator(".k-dlg .k-field-note").textContent();
+    const login = async (page, pw) => { await page.fill('.k-dlg input[type="password"]', pw); await page.click('.k-dlg [data-key="ok"]'); };
+    await t.state({ ...linux, local: true, listenMode: "local" });
+    const page = await t.open("#/", { token: null });
+    await page.waitForSelector(".k-dlg .k-field-note");
+    t.ok((await note(page)).includes("minedeck passwd"), "登录以前不知道是不是仅限本机，照旧说怎么改密码");
+    await login(page, "remote-pass-123");
+    await t.until(async () => (await page.locator(".k-dlg-err").count()) === 1, "报错在下面");
+    t.ok((await page.textContent(".k-dlg-err")).includes("请在服务器终端执行 sudo minedeck url"), "报错说该怎么办");
+    t.eq([await note(page), await page.locator(".k-dlg .k-field-note").isVisible()], ["", false], "说反了的那句收起来");
+
+    // 开了局域网以后再试：密码输错，那句又用得上了
+    await t.state({ listenMode: "lan" });
+    await login(page, "wrong-pass-456");
+    await t.until(async () => (await page.textContent(".k-dlg .k-field-lmsg")) === "密码错误", "密码错误");
+    t.ok((await note(page)).includes("minedeck passwd"), "密码错时说怎么重置");
+    t.eq(await page.locator(".k-dlg-err").count(), 0, "上一次的报错收掉");
+    await login(page, "remote-pass-123");
+    await page.waitForSelector(".k-dlg", { state: "detached" });
+  },
+
   "登录框开着时在同一个标签页里粘贴 minedeck url 给的地址：令牌收下、登录框关掉、停在原来那一页；没保存的修改还在；令牌不对的照旧要登录": async t => {
     t.allowStatus(401);
     const linux = { platform: "linux", headless: true, requireLogin: true, local: true, listenMode: "local", lanSet: true, lanPassword: "remote-pass-123" };

@@ -4987,6 +4987,11 @@ function handler(state, ui, portOf) {
       if (p === "/api/login" && m === "POST") {
         const b = await readBody(req);
         const nowIso = new Date().toISOString();
+        // 同真后端 errPasswordLoginOff：Linux 无界面版仅限本机访问（没接反代）、或者没设密码时，密码登录直接回 403
+        if (state.headless && configuredListenModeOf(state) === "local" && !(state.trustedProxies || []).length) {
+          return err(res, 403, "当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址");
+        }
+        if (state.headless && !state.lanPassword) return err(res, 403, "尚未设置访问密码，请在服务器终端执行 sudo minedeck passwd 设置");
         if (b.password !== state.lanPassword) {
           state.authAudit = [{ id: ++state.auditSeq, event: "login_failed", ts: nowIso, ip: "192.168.1.42", device: "浏览器设备", detail: "访问密码校验未通过" }, ...(state.authAudit || [])];
           return err(res, 401, "密码错误", undefined, state.headless ? { headless: true } : undefined);
