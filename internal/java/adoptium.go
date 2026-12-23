@@ -49,8 +49,9 @@ var errAdoptiumUnreachable = errors.New("连不上 Adoptium 的接口")
 // 清单很小；国内连不上 api.adoptium.net 时不该让开服白等几分钟（普通下载是两轮、每轮 30 秒）。
 var adoptiumIndexWait = 10 * time.Second
 
-// mirrorIndexWait 同时读各镜像站的目录页，最多等多久。这么久还给不出一张小网页的镜像站，下载也不会快，这次不用它。
-var mirrorIndexWait = 5 * time.Second
+// mirrorIndexWait 同时读各镜像站的目录页，最多等多久，没等到的这次不用。要比连接超时（6 秒）长一点：
+// 目录页是现生成的，2026-12-23 从日本读清华的有时要四秒多，下载却不慢。
+var mirrorIndexWait = 8 * time.Second
 
 // adoptiumPkg 官方发布的一个压缩包。sha256 只来自 Adoptium，构造的地方都先过 looksLikeSHA256。
 type adoptiumPkg struct{ name, sha256, link string }
