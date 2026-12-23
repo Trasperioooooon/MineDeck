@@ -32,13 +32,22 @@ const instanceMaxDepth = 6
 
 // kinds MineDeck 起的临时文件名：前缀 + 一串数字（os.CreateTemp 填的）+ 后缀。
 var kinds = []struct{ prefix, suffix string }{
-	{".minedeck-download-", ".part"},     // dl.Fetch
-	{".minedeck-download-", ".download"}, // 待装清单、音乐共享下载模组
-	{".minedeck-copy-", ".copy"},         // 待装清单把本地文件拷进 mods / plugins
-	{".minedeck-write-", ".tmp"},         // atomicfile 保存文件
-	{".minedeck-unzip-", ".part"},        // 解压 frpc
-	{".minedeck-backup-", ".tmp"},        // 世界备份压缩包
+	{".minedeck-download-", ".part"}, // dl.Fetch
+	{".minedeck-copy-", ".copy"},     // 待装清单把本地文件拷进 mods / plugins
+	{".minedeck-write-", ".tmp"},     // atomicfile 保存文件
+	{".minedeck-unzip-", ".part"},    // 解压 frpc
+	{".minedeck-backup-", ".tmp"},    // 世界备份压缩包
 }
+
+// downloads 直接下进 mods / plugins 的临时文件：前缀 + 一串数字 + .download。dl.Fetch 下载时在它旁边写续传残片
+// （.part）和残片的来源记录（.part.etag），被强杀时三个都可能留下（见 dl.RemoveDownload），后缀按 downloadSuffixes 逐个认。
+var downloads = []string{
+	".minedeck-download-",  // 待装清单、音乐共享下载模组
+	".minedeck-update-",    // 更新模组、插件
+	".minedeck-companion-", // AI 伙伴模组和它的前置
+}
+
+var downloadSuffixes = []string{".download", ".download.part", ".download.part.etag"}
 
 // maxTempDigits os.CreateTemp 生成的随机段是 uint32 的十进制（0～4294967295，不补零，见标准库 os/tempfile.go 的 nextRandom），最多 10 位。
 // 带前导零的序号（如 007、0001）、大于 4294967295 的 10 位数、11 位及以上的数字串（如 14 位时间戳）MineDeck 自己都起不出来，按保守原则一律不认。
@@ -68,6 +77,13 @@ func IsOurs(name string) bool {
 	for _, k := range kinds {
 		if matchTempDigits(name, k.prefix, k.suffix) {
 			return true
+		}
+	}
+	for _, prefix := range downloads {
+		for _, suffix := range downloadSuffixes {
+			if matchTempDigits(name, prefix, suffix) {
+				return true
+			}
 		}
 	}
 	return false
