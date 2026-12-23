@@ -64,5 +64,6 @@ func PurpurArtifact(ctx context.Context, mc, build string) (Artifact, error) {
 		MD5:      info.MD5,
 		FileName: fmt.Sprintf("purpur-%s-%s.jar", mc, build),
 		MinSize:  1 << 20,
+		Build:    build,
 	}, nil
 }

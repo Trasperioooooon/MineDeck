@@ -68,7 +68,7 @@ func TestDefaultLoaderBuild(t *testing.T) {
 		{CoreForge, "1.10", "12.18.0.2000-1.10.0", false},  // 没有推荐的取最新的
 		{CoreNeoForge, "1.21.1", "21.1.268", true},         // NeoForge 取 21.1. 开头里最新的
 	} {
-		got, rec, err := DefaultLoaderBuild(ctx, c.core, c.mc)
+		got, rec, _, err := DefaultLoaderBuild(ctx, c.core, c.mc)
 		if err != nil {
 			t.Fatalf("%s %s：%v", c.core, c.mc, err)
 		}
@@ -78,10 +78,10 @@ func TestDefaultLoaderBuild(t *testing.T) {
 	}
 
 	asked = nil
-	if got, _, err := DefaultLoaderBuild(ctx, CoreFabric, "1.21.1"); err != nil || got != "" || len(asked) != 0 {
+	if got, _, _, err := DefaultLoaderBuild(ctx, CoreFabric, "1.21.1"); err != nil || got != "" || len(asked) != 0 {
 		t.Errorf("别的核心不该去查、应返回空：%q %v，问过 %q", got, err, asked)
 	}
-	if _, _, err := DefaultLoaderBuild(ctx, CoreForge, "1.99.9"); err == nil {
+	if _, _, _, err := DefaultLoaderBuild(ctx, CoreForge, "1.99.9"); err == nil {
 		t.Error("查不到任何构建时应报错，不该返回空构建号")
 	}
 }

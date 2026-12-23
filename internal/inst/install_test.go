@@ -1,9 +1,9 @@
 package inst
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +16,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/dl/dltest"
 	"minedeck/internal/fakeserver"
+	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
 )
 
@@ -35,7 +36,7 @@ func fakeJavaBin() string {
 }
 
 var testJava17 string // 假的本机 Java 17 的路径，TestMain 里准备
-var testJava26 string // 扫描结果里是 Java 26 的本机路径，文件也在（空的，跑不起来）：看「路径上实际是哪个版本」用，TestMain 里准备
+var testJava26 string // 扫描结果里是 Java 26 的本机路径：看「路径上实际是哪个版本」用，TestMain 里准备
 
 func quoteRunScriptArg(s string) string {
 	if runtime.GOOS == "linux" {
@@ -60,9 +61,13 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if os.Getenv(fakeServerEnv) == "1" { // proc_test.go：测试程序自己扮演服务器进程
+		if os.Getenv(fakeWaterfallEnv) == "1" {
+			os.Exit(runFakeWaterfall())
+		}
 		os.Exit(fakeserver.Run())
 	}
-	if len(os.Args) == 2 && os.Args[1] == "-version" { // B5-38/B5-35：扮演可通过 java -version 的测试 Java 17
+	// 端口、启动失败那几条用例拿测试程序自己当服务器的 Java、又不设 fakeServerEnv，开服前的 java -version 检查会真的跑它：扮演 Java 17
+	if len(os.Args) == 2 && os.Args[1] == "-version" {
 		fmt.Fprintln(os.Stderr, `openjdk version "17.0.1" 2021-10-19`)
 		os.Exit(0)
 	}
@@ -79,7 +84,7 @@ func TestMain(m *testing.M) {
 	if err := os.WriteFile(filepath.Join(dir, "version_manifest_v2.json"), []byte(testManifest), 0o644); err != nil {
 		panic(err)
 	}
-	// adopt_test.go：一个「本机已安装」的假 Java 17（复制测试可执行文件以便通过 java -version 检查）
+	// 「本机已安装」的两个 Java：只看路径在不在、扫描结果里记的是哪个版本，没有用例真去跑它们，所以是空文件
 	testJava17 = filepath.Join(dir, "jdk17", "bin", fakeJavaBin())
 	testJava26 = filepath.Join(dir, "jdk-latest", "bin", fakeJavaBin())
 	javas, _ := json.Marshal([]map[string]any{{"path": testJava17, "major": 17, "version": "17.0.1"}, {"path": testJava26, "major": 26, "version": "26.0.1"}})
@@ -87,26 +92,29 @@ func TestMain(m *testing.M) {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			panic(err)
 		}
-	}
-	if err := os.WriteFile(testJava26, nil, 0o755); err != nil {
-		panic(err)
+		if err := os.WriteFile(p, nil, 0o755); err != nil {
+			panic(err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "javas.json"), javas, 0o644); err != nil {
 		panic(err)
 	}
-	if selfExe, err := os.Executable(); err == nil {
-		if in, oerr := os.Open(selfExe); oerr == nil {
-			out, cerr := os.OpenFile(testJava17, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-			if cerr == nil {
-				_, _ = io.Copy(out, in)
-				_ = out.Close()
-			}
-			_ = in.Close()
-		}
-	}
+	resolveJava = testResolveJava
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+// testResolveJava 整个包的用例里「准备 Java」那一步用的（TestMain 里换上）：要 17 时直接给 TestMain 里的测试 Java，不跑它的
+// java -version。真的 java.Resolve 会跑，机器忙时那一下可能超过 java 包的 5 秒期限，它就当这个 Java 坏了、改去下载；
+// 测试里不许联网，用例就在准备 Java 那一步失败，盖过了真正要测的东西。别的大版本照常走 java.Ensure：
+// 代理端的用例把便携 Java 摆在 runtimes 里，要的就是它找得到、没装完整的不用。
+func testResolveJava(ctx context.Context, major int, logf func(string, ...any), prog func(done, total int64)) (string, error) {
+	if major != 17 {
+		return java.Ensure(ctx, major, logf, prog)
+	}
+	logf("使用测试用的 Java 17: %s", testJava17)
+	return testJava17, nil
 }
 
 // 控制台输出一律 UTF-8：Java 18 起 System.out 不跟 file.encoding、跟 stdout.encoding（没设时是系统编码，中文 Windows 上是 GBK，

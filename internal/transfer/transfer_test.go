@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,9 +22,8 @@ import (
 	"minedeck/internal/tasks"
 )
 
-// 测试环境：缓存目录里有版本清单和一个「本机已装」的假 Java 17。导入时准备 Java 那一步换成 testResolveJava 直接给它的路径；
-// 12-06 起这个包的用例已经没有别处会真去跑它（复审 N1 核过），复制测试程序当 java.exe、认 -version 那一段是 inst 包测试的老做法，
-// 留着没删（删之前要逐条确认没有用例要这个文件真的在，见待办）。
+// 测试环境：缓存目录里有版本清单和一个「本机已装」的假 Java 17（空文件：导入时准备 Java 那一步换成 testResolveJava 直接给它的路径，
+// 没有用例真去跑它）。
 //
 // 光这样并不是「全程不联网」：取版本清单是先试网络、取不到才用缓存，有网的机器上导入的每条用例都会真的去连
 // 镜像站，取到的是真清单，还会把缓存里这份测试用的盖掉（2026-11-16 用记拨号的办法查出来的：单跑时有五条用例
@@ -39,10 +37,6 @@ const testManifest = `{"latest":{"release":"1.20.1","snapshot":"1.20.1"},"versio
 var testJava17 string
 
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == "-version" { // B5-38/B5-35：扮演可通过 java -version 的测试 Java 17
-		fmt.Fprintln(os.Stderr, `openjdk version "17.0.1" 2021-10-19`)
-		os.Exit(0)
-	}
 	dltest.NoInternet()
 	dir, err := os.MkdirTemp("", "md-transfer-test")
 	if err != nil {
@@ -64,15 +58,8 @@ func TestMain(m *testing.M) {
 	if err := os.WriteFile(filepath.Join(dir, "javas.json"), javas, 0o644); err != nil {
 		panic(err)
 	}
-	if selfExe, err := os.Executable(); err == nil {
-		if in, oerr := os.Open(selfExe); oerr == nil {
-			out, cerr := os.OpenFile(testJava17, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-			if cerr == nil {
-				_, _ = io.Copy(out, in)
-				_ = out.Close()
-			}
-			_ = in.Close()
-		}
+	if err := os.WriteFile(testJava17, nil, 0o755); err != nil {
+		panic(err)
 	}
 	resolveJava = testResolveJava
 	code := m.Run()

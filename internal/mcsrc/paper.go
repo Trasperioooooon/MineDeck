@@ -118,6 +118,7 @@ func fillArtifact(ctx context.Context, project, mc, build string) (Artifact, err
 		SHA256:   d.Checksums.SHA256,
 		FileName: d.Name,
 		MinSize:  256 * 1024, // 代理端 jar 仅数 MB，游戏端数十 MB
+		Build:    strconv.FormatInt(chosen.ID, 10),
 	}, nil
 }
 

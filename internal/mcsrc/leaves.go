@@ -94,5 +94,6 @@ func LeavesArtifact(ctx context.Context, mc, build string) (Artifact, error) {
 		SHA256:   app.SHA256,
 		FileName: app.Name,
 		MinSize:  1 << 20,
+		Build:    strconv.FormatInt(chosen.Build, 10),
 	}, nil
 }

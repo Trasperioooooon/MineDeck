@@ -161,24 +161,25 @@ func ForgeBuilds(ctx context.Context, mc string) ([]BuildInfo, error) {
 // DefaultLoaderBuild Forge / NeoForge 没指定构建时用哪一个：有推荐的取推荐的，没有就取列表第一个（新的在前，也就是最新的）；
 // recommended 说的是选中的是不是推荐的那个。和界面建服时先查好带上的那一个同一个选法（core-picker.js 的 fetchLatestBuild）。
 // 建服接口的说明写的是「空则取推荐的」，AI 助手、MCP、直接调接口的不一定带构建号；别的核心不查，原样返回空。
-func DefaultLoaderBuild(ctx context.Context, core Core, mc string) (id string, recommended bool, err error) {
+// neoPaths 是 NeoForge 构建列表里顺带的安装器地址（见 NeoBuilds），接着下安装器要用，给出来就不用再查一遍列表；Forge 是 nil。
+func DefaultLoaderBuild(ctx context.Context, core Core, mc string) (id string, recommended bool, neoPaths map[string]string, err error) {
 	var builds []BuildInfo
 	switch core {
 	case CoreForge:
 		builds, err = ForgeBuilds(ctx, mc)
 	case CoreNeoForge:
-		builds, _, err = NeoBuilds(ctx, mc)
+		builds, neoPaths, err = NeoBuilds(ctx, mc)
 	default:
-		return "", false, nil
+		return "", false, nil, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	id, recommended, ok := pickDefaultBuild(builds)
 	if !ok {
-		return "", false, fmt.Errorf("没有查到 Minecraft %s 可用的 %s 构建", mc, core)
+		return "", false, nil, fmt.Errorf("没有查到 Minecraft %s 可用的 %s 构建", mc, core)
 	}
-	return id, recommended, nil
+	return id, recommended, neoPaths, nil
 }
 
 // pickDefaultBuild 从构建列表（新的在前）里挑：有推荐的取推荐的，没有就取第一个。构建号是空的那几条不算

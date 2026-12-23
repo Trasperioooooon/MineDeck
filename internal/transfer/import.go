@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -59,6 +60,9 @@ func ImportAsync(m *inst.Manager, path string, req ImportReq) (string, error) {
 	}
 	if mf.Core.Core == mcsrc.CoreOther && !mf.Full {
 		return "", fmt.Errorf("这个交接包的核心是「其他（按原样启动）」，不支持瘦身导入（缺少服务端核心文件）")
+	}
+	if name := loaderWithoutBuild(mf.Core); name != "" && !mf.Full {
+		return "", fmt.Errorf("这个交接包没有记录 %s 的构建号，也不含服务端核心，无法下载对应的核心。请让对方开启「完整模式」重新导出", name)
 	}
 	if req.JavaMajor != 0 && (req.JavaMajor < 8 || req.JavaMajor > 40) {
 		return "", fmt.Errorf("Java 版本应在 8 到 40 之间")
@@ -207,7 +211,7 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 			return err
 		}
 		if b != "" {
-			build = b // Fabric 交接时没带加载器版本的：按清单选了一个
+			build = b // 清单里没写构建号的，或者 Forge 的写法不全的：记实际装的那个
 		}
 	}
 
@@ -248,11 +252,9 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 	// ---- 步骤 5：生成启动脚本 + 注册 ----
 	t.StartStep(5)
 	if mf.Full && !strings.HasPrefix(launch, "jar:") {
-		target, err := inst.LocateLaunchTarget(dir, mf.Core.Core, ctx, mf.Core.MC)
-		if err != nil {
+		if launch, err = fullLaunchTarget(ctx, mf, dir); err != nil {
 			return err
 		}
-		launch = target
 		t.Logf("启动目标: %s", launch)
 	}
 	if mf.Full {
@@ -417,8 +419,46 @@ func carriedWorldFrom(t *tasks.Task, wf *inst.WorldFrom, dir string) *inst.World
 	return out
 }
 
+// loaderWithoutBuild 核心是 Forge / NeoForge、却没有记下构建号时返回它的名字，别的返回空串。这两种的安装器地址里带着构建号，
+// 没有就下不了（源服务器是接管来的、没认出构建号时会这样），瘦身模式的交接包导入不了；不替他另挑一个构建，
+// 那和原来的服务器不是同一个版本，世界和模组不一定能用。别的核心没有构建号时下最新的。
+func loaderWithoutBuild(c CoreRef) string {
+	if b := strings.TrimSpace(c.Build); b != "" && !strings.EqualFold(b, "latest") {
+		return ""
+	}
+	switch c.Core {
+	case mcsrc.CoreForge:
+		return "Forge"
+	case mcsrc.CoreNeoForge:
+		return "NeoForge"
+	}
+	return ""
+}
+
+// fullLaunchTarget 完整交接包（参数文件启动的 Forge / NeoForge）解开以后该启动哪一个。换过构建的服务器，包里并排带着几个版本：
+// 先按清单里的构建号挑。清单里没有构建号、或者几个版本都对不上时，按原来那台的启动方式指着的版本挑（只拿它的版本文件夹名
+// 去和找出来的比，不当路径用；win_args.txt 还是 unix_args.txt 由这台电脑定）。还对不上就报错，不猜：
+// 猜错了是拿旧版本去开新版本存过的世界。只有一个版本时就用它。
+func fullLaunchTarget(ctx context.Context, mf *Manifest, dir string) (string, error) {
+	locate := func(build string) (string, error) {
+		return inst.LocateLaunchTarget(dir, mf.Core.Core, ctx, mf.Core.MC, build)
+	}
+	if mf.Core.Build != "" {
+		if target, err := locate(mf.Core.Build); err == nil {
+			return target, nil
+		}
+	}
+	if rel, ok := strings.CutPrefix(mf.Instance.LaunchTarget, "args:"); ok {
+		if parts := strings.Split(filepath.ToSlash(rel), "/"); len(parts) > 1 && parts[len(parts)-2] != "" {
+			return locate(parts[len(parts)-2])
+		}
+	}
+	// 清单里两样都没有用（损坏或手改过的包）：不能传空串，那是「不知道要哪个、取第一个」
+	return locate(cmp.Or(mf.Core.Build, "（未记录）"))
+}
+
 // downloadCore 瘦身模式：按 manifest 走创建流水线的同一条路把核心拉下来（含源切换与校验）。
-// 返回启动方式和定下来的加载器版本（Fabric 清单里没写时选的那个、Forge 补全了分支后缀的那个；别的核心是空串，用清单里的）。
+// 返回启动方式和定下来的构建号（Fabric、Paper 这类清单里没写时选的那个，Forge 补全了分支后缀的那个；空串是照清单里的）。
 func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPath string) (launch, build string, err error) {
 	t.StartStep(2)
 	core, mc := mf.Core.Core, mf.Core.MC
@@ -487,7 +527,7 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 				return "", "", err
 			}
 		}
-		target, _, err := installCore(ctx, t, javaPath, dir, art.FileName, core, mc)
+		target, err := installCore(ctx, t, javaPath, dir, art.FileName, core, mc, build)
 		return target, build, err
 
 	case mcsrc.CoreNeoForge:
@@ -504,42 +544,46 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 		if err := inst.FetchArtifact(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+mc, dir, preDest); err != nil {
 			return "", "", err
 		}
-		return installCore(ctx, t, javaPath, dir, fmt.Sprintf("neoforge-%s-installer.jar", build), core, mc)
+		target, err := installCore(ctx, t, javaPath, dir, fmt.Sprintf("neoforge-%s-installer.jar", build), core, mc, build)
+		return target, "", err
 	}
 	// 通用 jar 型核心（Paper/Purpur/Leaves/Folia/Mohist/Banner/Velocity/Waterfall）
 	art, err := mcsrc.GenericArtifact(ctx, core, mc, build)
 	if err != nil {
 		return "", "", err
 	}
+	if art.Build != build {
+		t.Logf("交接包没有记录构建号，用最新的 %s", art.Build)
+	}
 	if err := inst.FetchArtifact(ctx, t, art, string(core), dir, "server.jar"); err != nil {
 		return "", "", err
 	}
-	return "jar:server.jar", "", nil
+	return "jar:server.jar", art.Build, nil
 }
 
 // runInstaller 是变量：测试里换成不跑 Java、直接放文件的。
 var runInstaller = inst.RunInstaller
 
 // installCore Forge / NeoForge：跑安装器，随后探测启动方式、核对启动文件，删掉安装器 jar。
-func installCore(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string, core mcsrc.Core, mc string) (string, string, error) {
+func installCore(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string, core mcsrc.Core, mc, build string) (string, error) {
 	t.StartStep(3)
 	t.Logf(inst.InstallerStartLog)
 	if err := runInstaller(ctx, t, javaExe, dir, installerJar); err != nil {
-		return "", "", err
+		return "", err
 	}
-	target, err := inst.LocateLaunchTarget(dir, core, ctx, mc)
+	target, err := inst.LocateLaunchTarget(dir, core, ctx, mc, build)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	t.Logf("启动目标: %s", target)
 	// 同新建服务器：核对启动要用的文件都在，没装完整就让导入失败，不等开服才崩
 	n, err := inst.VerifyInstalledLaunch(dir, target)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	t.Logf("已核对启动要用的 %d 个文件，都在", n)
 	os.Remove(filepath.Join(dir, installerJar))
-	return target, "", nil
+	return target, nil
 }
 
 // eulaText eula.txt 的内容（与创建流水线一致）。

@@ -93,10 +93,10 @@ func RunInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar
 	return runInstaller(ctx, t, javaExe, dir, installerJar)
 }
 
-// LocateLaunchTarget 在安装完成的目录里探测启动方式（"args:…" 或 "jar:…"）。
-// 不带构建号：文件夹里并排放着几个版本时取按名字排的第一个（locateLaunchTarget 的 build 为空那一种）。
-func LocateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc string) (string, error) {
-	return locateLaunchTarget(dir, core, ctx, mc, "")
+// LocateLaunchTarget 在安装完成的目录里探测启动方式（"args:…" 或 "jar:…"）。build 是要哪个构建：文件夹里并排放着几个版本时
+// 按它挑，好几个都对不上就报错；空串是不知道，取按名字排的第一个（规则见 locateLaunchTarget）。
+func LocateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc, build string) (string, error) {
+	return locateLaunchTarget(dir, core, ctx, mc, build)
 }
 
 // VerifyInstalledLaunch 新装的 Forge / NeoForge 跑完安装器、找到启动方式以后，核对启动要用的文件都在

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"minedeck/internal/diskguard"
-	"minedeck/internal/java"
 	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
@@ -143,7 +142,7 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 		return fmt.Errorf("认出了 %s %s，但没法确定该用哪个 Java（服务端没写，本地也没有版本清单）。请先解压，用「新建服务器 → 接管已有服务器」自己选 Java。", core, mc)
 	}
 	t.Logf("使用 Java %d", major)
-	javaPath, err := java.Resolve(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
+	javaPath, err := resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
 	if err != nil {
 		return err
 	}
@@ -486,26 +485,21 @@ func applyServerProps(ctx context.Context, t *tasks.Task, dir string, req Create
 		req.Port, onOff(fmt.Sprint(req.OnlineMode), false), onOff(fmt.Sprint(req.AllowFlight), false), wlNote)
 }
 
-// applyImportLog4j 老版本的 log4shell 防护，和新建、接管的 applyLog4jMitigation 一样按版本分段（见 log4jEras），
+// applyImportLog4j 老版本的 log4shell 防护，和新建、接管一样按版本分段（见 log4jEras），
 // 要官方日志配置的下载官方那份（压缩包里自带的是控制文件，不采用）。
-// 版本新旧先只看本地清单：getManifest 冷启动时先联网刷新，网络不通能等上两分钟，文件和 Java 都已经就绪了，
-// 不为这一步干等（Codex 复审提醒）。本地清单不认识这个版本时才联网问；官方清单也不认识的分不出新旧，不加（和接管一样）。
+// 官方清单也不认识的版本分不出新旧，不加（和接管一样）。
 func applyImportLog4j(ctx context.Context, t *tasks.Task, inst *Instance) {
-	noLookups, xml, ok := log4jPlanCached(inst.MC)
-	if !ok {
-		known, err := mcsrc.KnownVersion(ctx, inst.MC)
-		if err != nil {
-			t.Logf("没拿到 Minecraft 版本清单（%v），log4shell 防护先跳过", err)
-			return
-		}
-		if known {
-			if err := applyLog4jMitigation(ctx, t, inst); err != nil {
-				t.Logf("没能判断要不要加 log4shell 防护（%v），先跳过", err)
-			}
-		}
+	known, err := mcsrc.KnownVersion(ctx, inst.MC)
+	if err != nil {
+		t.Logf("没拿到 Minecraft 版本清单（%v），log4shell 防护先跳过", err)
 		return
 	}
-	addLog4jFlags(ctx, t, inst, noLookups, xml)
+	if !known {
+		return
+	}
+	if err := applyLog4jMitigation(ctx, t, inst); err != nil {
+		t.Logf("没能判断要不要加 log4shell 防护（%v），先跳过", err)
+	}
 }
 
 // newerOrEqualLocalFirst 版本 a 是否不老于 b：先只看本地清单，两个版本它都认识就不联网；不认识再问官方清单。
