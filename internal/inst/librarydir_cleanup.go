@@ -73,13 +73,29 @@ func (m *Manager) removeLibraryDirOf(i *Instance, mc string) (removed bool, err 
 		return false, err
 	}
 	defer release()
-	// MineDeck 只知道自己开的服务器。用户双击 run.bat 开着的，重开程序以后也当作停着：它的端口有程序在听就算它开着。
-	// 只读系统的监听表，不试绑（试绑所有网卡会让防火墙弹窗）
-	port := i.Port()
-	if _, busy := queryListenPorts()[port]; busy {
-		return false, fmt.Errorf("端口 %d 正在使用，服务器可能是在 MineDeck 以外启动的", port)
+	if why := runningElsewhere(i); why != "" {
+		return false, fmt.Errorf("%s，服务器可能是在 MineDeck 以外启动的", why)
 	}
 	return removeLibraryDir(i.Dir, mc)
+}
+
+// runningElsewhere 服务器像不像正在 MineDeck 以外开着：像就返回依据，不像是空串。MineDeck 只知道自己开的，用户双击 run.bat
+// 开着的，重开程序以后也当作停着。两样有一样对得上就算：
+//   - 世界里的 session.lock 读不出来。Minecraft 1.16 起开着世界时一直锁着它，Windows 上锁着的文件别的程序读不了；
+//     别的系统上照样读得出来，只能靠下面那样；
+//   - 它的端口有程序在听。只读系统的监听表，不试绑（试绑所有网卡会让防火墙弹窗）。开着的时候改过端口的，这里对不上，靠上面那样。
+func runningElsewhere(i *Instance) string {
+	lock := filepath.Join(i.Dir, filepath.FromSlash(LevelName(i.Dir)), "session.lock")
+	if regularFile(lock) {
+		if _, err := readCapped(lock, 1); err != nil {
+			return "世界正在使用"
+		}
+	}
+	port := i.Port()
+	if _, busy := queryListenPorts()[port]; busy {
+		return fmt.Sprintf("端口 %d 正在使用", port)
+	}
+	return ""
 }
 
 // removeLibraryDir 核对以后删掉服务器文件夹 dir 里的「{LIBRARY_DIR}」文件夹，返回删没删。三样都对得上才删：
