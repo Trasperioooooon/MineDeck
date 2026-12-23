@@ -16,6 +16,10 @@ func TestIsOurs(t *testing.T) {
 		".minedeck-download-123456789.part":             true,
 		".minedeck-download-1.download":                 true,
 		".minedeck-copy-4294967295.copy":                true, // 10 位（uint32 上界）
+		".minedeck-copy-3141592653.tmp":                 true, // 工具箱复制服务端包
+		".minedeck-copy-007.tmp":                        false,
+		".minedeck-copy-new.tmp":                        false,
+		".minedeck-copy-12.copy.tmp":                    false,
 		".minedeck-write-0.tmp":                         true, // 单个 0 允许
 		".minedeck-write-99.tmp":                        true,
 		".minedeck-unzip-123.part":                      true,
@@ -35,7 +39,7 @@ func TestIsOurs(t *testing.T) {
 		".minedeck-update-7.download.part.bak":          false,
 		".minedeck-update-7.download.jar":               false,
 		".minedeck-update-007.download.part":            false,
-		".minedeck-update-0a1b2c3d4e5f0a1b2c3d4e5f.tmp": false, // Linux 版更新程序自己时起的名字，不在这里清
+		".minedeck-update-0a1b2c3d4e5f0a1b2c3d4e5f.tmp": false, // Linux 版更新程序自己时起的名字，只在程序文件夹那一层认（见 isUpdaterTemp）
 		".minedeck-update-list.download":                false,
 		".minedeck-companion-.download":                 false,
 		".minedeck-companion-4294967296.download.part":  false,
@@ -74,6 +78,79 @@ func TestIsOurs(t *testing.T) {
 		if got := IsOurs(name); got != want {
 			t.Errorf("IsOurs(%q) = %v，应为 %v", name, got, want)
 		}
+	}
+}
+
+// Linux 版更新留下的只在程序所在的文件夹那一层清，而且只清这一种；程序文件夹是目录联接、临时文件在别的文件夹里、
+// 名字对不上的都不碰。
+func TestStartupClearsUpdaterTemps(t *testing.T) {
+	tmp := t.TempDir()
+	base := filepath.Join(tmp, "data")
+	bin := filepath.Join(base, "bin") // install.sh 装的就是这样：程序在数据文件夹的 bin 里
+	old := programDir
+	t.Cleanup(func() { programDir = old })
+	programDir = func() string { return bin }
+	const day = 24 * time.Hour
+	const temp = ".minedeck-update-0a1b2c3d4e5f0a1b2c3d4e5f.tmp"
+	gone := []string{filepath.Join(bin, temp), filepath.Join(bin, ".minedeck-prev-0a1b2c3d4e5f0a1b2c3d4e5f.tmp")}
+	for _, p := range gone {
+		put(t, p, day)
+	}
+	var kept []string
+	keep := func(age time.Duration, parts ...string) {
+		p := filepath.Join(parts...)
+		put(t, p, age)
+		kept = append(kept, p)
+	}
+	keep(time.Minute, bin, ".minedeck-update-ffffffffffffffffffffffff.tmp") // 刚动过：可能正在更新
+	keep(day, bin, "minedeck")
+	keep(day, bin, "minedeck.prev")
+	keep(day, bin, "sub", temp)                                          // 只清这一层
+	keep(day, base, temp)                                                // 别的文件夹里的不认
+	keep(day, bin, ".minedeck-write-7.tmp")                              // 程序文件夹里只认更新留下的
+	keep(day, bin, ".minedeck-update-0A1B2C3D4E5F0A1B2C3D4EFF.tmp")      // 大写
+	keep(day, bin, ".minedeck-update-0a1b2c3d4e5f0a1b2c3d4e5.tmp")       // 23 位
+	keep(day, bin, ".minedeck-update-0a1b2c3d4e5f0a1b2c3d4e5f0.tmp")     // 25 位
+	keep(day, bin, ".minedeck-update-0a1b2c3d4e5f0a1b2c3d4e5g.tmp")      // 不是十六进制
+	keep(day, bin, ".minedeck-update-0a1b2c3d4e5f0a1b2c3d4e5f.tmp.bak")  // 后面还有
+	keep(day, bin, "x.minedeck-update-0a1b2c3d4e5f0a1b2c3d4e5f.tmp")     // 前面还有
+	keep(day, bin, ".minedeck-write-probe-0a1b2c3d4e5f0a1b2c3d4e5f.tmp") // 不是更新包
+	dir := filepath.Join(bin, ".minedeck-update-111111111111111111111111.tmp")
+	putEmptyDir(t, dir, day) // 名字一样的文件夹
+	kept = append(kept, dir)
+
+	r := Startup(base, filepath.Join(base, "cache"), filepath.Join(base, "runtimes"), nil, nil, time.Hour)
+	if exists(gone[0]) || exists(gone[1]) || r.Files != 2 || r.Bytes != 20 {
+		t.Errorf("更新留下的两个都应清掉：还在=%v、%v，%+v", exists(gone[0]), exists(gone[1]), r)
+	}
+	for _, p := range kept {
+		if !exists(p) {
+			t.Errorf("不该删：%s", p)
+		}
+	}
+
+	if runtime.GOOS != "windows" {
+		return
+	}
+	other := filepath.Join(tmp, "other") // 程序文件夹这一条路径本身是联接：不跟过去
+	put(t, filepath.Join(other, temp), day)
+	link := filepath.Join(tmp, "link")
+	makeJunction(t, link, other)
+	programDir = func() string { return link }
+	if r := Startup(base, filepath.Join(base, "cache"), filepath.Join(base, "runtimes"), nil, nil, time.Hour); r.Files != 0 || !exists(filepath.Join(other, temp)) {
+		t.Errorf("不该跟着联接去清：%+v", r)
+	}
+}
+
+// 工具箱把服务端包复制进导入缓存时被强杀：下次启动清得掉；复制好的那份和别的文件留着。
+func TestStartupClearsKilledServerpackCopy(t *testing.T) {
+	base := t.TempDir()
+	cache := filepath.Join(base, "cache")
+	gone, stay := filepath.Join(cache, "import", ".minedeck-copy-42.tmp"), filepath.Join(cache, "import", "0a1b.zip")
+	put(t, gone, 2*time.Hour)
+	put(t, stay, 2*time.Hour)
+	if r := Startup(base, cache, filepath.Join(base, "runtimes"), nil, nil, time.Hour); r.Files != 1 || exists(gone) || !exists(stay) {
+		t.Errorf("应只清没复制完的那个：%+v", r)
 	}
 }
 

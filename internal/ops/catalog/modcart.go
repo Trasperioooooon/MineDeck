@@ -32,7 +32,7 @@ import (
 //
 // 车里还能放人从自己电脑上添加的 jar（本地文件，见 internal/modcart/staged.go）。这部分的规矩：
 //   - 添加（modcart.local.add）、移除（modcart.local.remove）是仅人工：文件是人给的，AI 助手和 MCP 客户端不能往里放，也不能拿掉。
-//     不限本机（同整合包上传 instance.import）：局域网里用手机打开界面也能加。
+//     不限本机：局域网里用手机打开界面也能加。
 //   - AI 看得到清单里有哪些本地文件（modcart.list，只有文件名、大小和读出来的模组信息，没有路径），能把它们算进前置检查；
 //     AI 调 modcart.clear 只清 Modrinth 项目，本地文件留着。
 //   - 安装时本地文件和 Modrinth 项目一样要「人看过」：界面带上 expectLocal（它当时列着的文件的 SHA-1），车里有本地文件
@@ -570,7 +570,7 @@ func (c *cat) modcartOps() {
 	})
 
 	// 本地文件：人把自己电脑上的 jar 放进清单。存文件的那半步在网页层（multipart 存成临时文件，见 web/modcart.go），
-	// 校验和入库在这里。仅人工、不限本机，同整合包上传（instance.import）。
+	// 校验和入库在这里。仅人工、不限本机。
 	c.reg.Register(&ops.Op{
 		Name: "modcart.local.add", Title: "从电脑添加模组或插件文件", Level: ops.HumanOnly,
 		Desc: "把一个已经上传好的 jar 放进待装清单（只是暂存，不动服务器）。文件名必须是单独一段、以 .jar 结尾，文件必须是能打开的 zip，" +
