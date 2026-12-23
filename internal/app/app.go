@@ -29,7 +29,7 @@ const (
 	DefaultLocalPort = 27334
 )
 
-const Version = "3.5.0-beta.6"
+const Version = "3.5.0-beta.7"
 
 // CurrentTosVersion 当前《用户服务协议与免责声明》版本号（v3.3.0 升级到新版协议，老用户仅补签协议）。
 const CurrentTosVersion = 2
