@@ -127,6 +127,7 @@ function startApp() {
       // ---- 阶段 6：工具箱（AI 助手抽屉不是地址，在上面跟胶囊一起装） ----
       { path: "/toolbox/:tool?", page: () => import("./pages/toolbox/index.js") },
       // ---- 阶段 6 结束 ----
+      { path: "/news", page: () => import("./pages/news/index.js") },
     ],
     // 旧地址对照表（前端结构第四节）：目标页有了才登记，其余的跟着各页加
     aliases: [

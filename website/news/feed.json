@@ -1,0 +1,519 @@
+{
+ "schema": 1,
+ "updated": "2026-12-23",
+ "items": [
+  {
+   "id": "topic-fabric-performance",
+   "kind": "topic",
+   "title": "Fabric 服务端优化组合",
+   "summary": "新开 Fabric 服务器时常一起装的五个模组",
+   "updated": "2026-12-23",
+   "fit": "Fabric",
+   "members": [
+    "lithium",
+    "ferrite-core",
+    "krypton",
+    "chunky",
+    "spark"
+   ],
+   "body": "五个模组都只需要装在服务端，玩家不用安装。Lithium、FerriteCore、Krypton 分别改进运算、内存占用和网络传输，装上即生效，不需要配置。\n\nChunky 用于在开放给玩家之前预先生成地图；spark 用于查看卡顿出在哪里，再决定是否需要其它优化。"
+  },
+  {
+   "id": "topic-paper-start",
+   "kind": "topic",
+   "title": "Paper 服务器起步插件",
+   "summary": "权限、破坏追查、常用指令和地图预生成",
+   "updated": "2026-12-23",
+   "fit": "Paper、Purpur",
+   "members": [
+    "luckperms",
+    "coreprotect",
+    "essentialsx",
+    "chunky"
+   ],
+   "body": "分别解决权限管理、破坏追查、常用指令和地图生成，适合刚建好的生存服务器。\n\n先用 LuckPerms 分好权限组，再决定哪些指令开放给普通玩家。CoreProtect 只能追查安装之后的改动，应在开放服务器之前装好。"
+  },
+  {
+   "id": "topic-offline-mode",
+   "kind": "topic",
+   "title": "离线模式服务器常用插件",
+   "summary": "登录验证、皮肤、权限和方块记录",
+   "updated": "2026-12-23",
+   "fit": "Paper、Purpur",
+   "members": [
+    "authmereloaded",
+    "skinsrestorer",
+    "luckperms",
+    "coreprotect"
+   ],
+   "body": "`online-mode=false` 的服务器不做正版验证，任何人都能用别人的名字进入，皮肤也无法正常显示。这一组补上登录密码、皮肤、权限和方块记录。\n\n装好 AuthMeReloaded 之后，先用自己的名字进服注册，再开放给其他人。Fabric、NeoForge 服务器的登录验证可以改用 EasyAuth。"
+  },
+  {
+   "id": "topic-crossplay",
+   "kind": "topic",
+   "title": "跨版本和基岩版互通",
+   "summary": "让不同版本的玩家进入同一台服务器",
+   "updated": "2026-12-23",
+   "fit": "Paper、Purpur、Velocity",
+   "members": [
+    "viaversion",
+    "viabackwards",
+    "geyser"
+   ],
+   "body": "ViaVersion 放行版本更新的客户端，ViaBackwards 放行版本更旧的客户端，Geyser 放行基岩版。三者可以同时安装，也可以只装需要的。\n\n版本相差越多，画面和手感上的出入越明显。固定一起玩的，仍建议使用相同的版本。"
+  },
+  {
+   "id": "lithium",
+   "kind": "mod",
+   "title": "Lithium",
+   "summary": "通用的服务端性能优化，不改变原版机制",
+   "updated": "2026-12-23",
+   "modrinth": "gvQqBUqZ",
+   "body": "改进实体、方块、区块等方面的运算，降低服务器的开销，不改变原版的游戏机制。只装在服务端即可，玩家不用安装。\n\n### 适合\n- 绝大多数 Fabric、NeoForge 服务器\n- 红石、生电玩法较多，要求与原版行为一致的服务器\n\n### 注意\n- 没有 Forge 版\n- 与其它改动同一部分运算的优化模组同时使用前，先查看双方的兼容说明"
+  },
+  {
+   "id": "ferrite-core",
+   "kind": "mod",
+   "title": "FerriteCore",
+   "summary": "减少内存占用，模组越多效果越明显",
+   "updated": "2026-12-23",
+   "modrinth": "uXXizFIs",
+   "body": "通过合并重复的数据减少内存占用，模组和方块种类越多，效果越明显。服务端和客户端可以各自安装，互不依赖。\n\n### 适合\n- 内存紧张的服务器\n- 大型整合包\n\n### 注意\n- 只减少内存占用，不能解决运算造成的卡顿"
+  },
+  {
+   "id": "modernfix",
+   "kind": "mod",
+   "title": "ModernFix",
+   "summary": "加快启动、减少内存占用并修复已知问题",
+   "updated": "2026-12-23",
+   "modrinth": "nmDcB62a",
+   "links": [
+    {
+     "label": "说明文档（英文）",
+     "url": "https://github.com/embeddedt/ModernFix/wiki"
+    }
+   ],
+   "body": "集中了多项改进：加快启动、减少内存占用，并修复一批加载器和模组的已知问题。模组较多的整合包服务器效果最明显。\n\n### 注意\n- 默认只开启兼容性较好的项目，其余需要在它的配置文件中逐项开启，改动前先备份服务器"
+  },
+  {
+   "id": "krypton",
+   "kind": "mod",
+   "title": "Krypton",
+   "summary": "改进网络传输，减轻人数较多时的开销",
+   "updated": "2026-12-23",
+   "modrinth": "fQEb0iXm",
+   "body": "改进服务器的网络传输部分，在线人数较多时减轻打包和发送数据的开销。装上即生效，不需要配置。\n\n### 注意\n- 只有 Fabric 版，主要针对 Linux 调校\n- 作者只提供有限的支持，遇到网络方面的异常时，可以先移除它再排查"
+  },
+  {
+   "id": "servercore",
+   "kind": "mod",
+   "title": "ServerCore",
+   "summary": "减少瞬时卡顿，可按负载自动调整",
+   "updated": "2026-12-23",
+   "modrinth": "4WWQxlQP",
+   "body": "减少服务器的瞬时卡顿，并提供一组可以按需开启的功能：降低远处生物的运算频率，在服务器吃力时自动下调视距、模拟距离和生物上限。\n\n默认只启用不影响玩法的优化，会改变原版行为的功能需要自行开启。\n\n### 注意\n- 开启后可能影响刷怪塔、村民等机制的效率，生电服务器应逐项确认\n- `/servercore status` 查看当前的动态设置"
+  },
+  {
+   "id": "chunky",
+   "kind": "modplugin",
+   "title": "Chunky",
+   "summary": "开放之前预先生成地图",
+   "updated": "2026-12-23",
+   "modrinth": "fALzjamp",
+   "links": [
+    {
+     "label": "指令说明（英文）",
+     "url": "https://github.com/pop4959/Chunky/wiki/Commands"
+    }
+   ],
+   "body": "在开放给玩家之前预先生成指定范围的地图，减少跑图时的卡顿。模组版和插件版都有。\n\n### 用法\n1. `chunky center 0 0` 设定中心，`chunky radius 5000` 设定半径，单位是方块\n2. `chunky start` 开始生成，`chunky pause` 暂停，`chunky continue` 继续\n\n### 注意\n- 生成期间 CPU 和硬盘占用较高，应在没有玩家时进行\n- 半径加倍，面积和存档体积约为四倍"
+  },
+  {
+   "id": "spark",
+   "kind": "mod",
+   "title": "spark",
+   "summary": "找出卡顿来源的性能分析工具",
+   "updated": "2026-12-23",
+   "modrinth": "l6YH9Als",
+   "links": [
+    {
+     "label": "使用文档（英文）",
+     "url": "https://spark.lucko.me/docs"
+    }
+   ],
+   "body": "记录一段时间内服务器各部分的耗时，生成网页报告，用来确定卡顿来自哪个模组或机制。\n\n### 用法\n1. `/spark profiler start` 开始记录，在卡顿出现时保持一两分钟\n2. `/spark profiler stop` 停止，得到报告的链接\n3. `/spark health` 查看 TPS、CPU、内存和磁盘的概况\n\n### 注意\n- 报告会上传到 spark 的网站，持有链接的人都能查看\n- Paper 从 1.21 起自带 spark，不需要另外安装"
+  },
+  {
+   "id": "luckperms",
+   "kind": "modplugin",
+   "title": "LuckPerms",
+   "summary": "按权限组管理玩家能用的指令和功能",
+   "updated": "2026-12-23",
+   "modrinth": "Vebnzrzj",
+   "links": [
+    {
+     "label": "官方文档（英文）",
+     "url": "https://luckperms.net/wiki/Home"
+    }
+   ],
+   "body": "按权限组管理玩家能使用的指令和功能，是多数插件配套使用的权限系统。模组版和插件版都有。\n\n### 用法\n1. 在控制台执行 `lp user <玩家名> permission set luckperms.* true`，指定管理权限的人\n2. 执行 `lp editor`，在网页中建组、设置权限，保存后按提示应用到服务器\n\n### 注意\n- 所有玩家默认在 `default` 组，开放给普通玩家的指令加在这一组\n- 有代理端的群组服，各台服务器连接同一个数据库才能共用权限"
+  },
+  {
+   "id": "coreprotect",
+   "kind": "plugin",
+   "title": "CoreProtect",
+   "summary": "记录方块和容器的改动，可以回滚",
+   "updated": "2026-12-23",
+   "modrinth": "Lu3KuzdV",
+   "links": [
+    {
+     "label": "指令说明（英文）",
+     "url": "https://docs.coreprotect.net/commands/"
+    }
+   ],
+   "body": "记录方块的放置、破坏和容器存取，可以按玩家、时间和范围查询，并回滚被破坏的地方。装好即开始记录，不需要配置。\n\n### 用法\n- `/co inspect` 开启查看模式，点击方块显示它的记录，再输入一次关闭\n- `/co rollback u:<玩家> t:<时间> r:<半径>` 回滚，例如 `/co rollback u:Steve t:2h r:20`\n- `/co restore` 撤回一次回滚，参数相同\n\n### 注意\n- 只能追查安装之后的改动"
+  },
+  {
+   "id": "ledger",
+   "kind": "mod",
+   "title": "Ledger",
+   "summary": "Fabric 服务器的方块记录与回滚",
+   "updated": "2026-12-23",
+   "modrinth": "LVN9ygNV",
+   "links": [
+    {
+     "label": "项目说明（英文）",
+     "url": "https://github.com/QuiltServerTools/Ledger"
+    }
+   ],
+   "body": "记录方块、容器和生物等方面的改动，可以按玩家、时间和范围查询，并回滚被破坏的地方。用途与插件服务器上的 CoreProtect 相同，只装在服务端。\n\n### 用法\n- `/ledger inspect` 开启查看模式，点击方块显示它的记录\n- `/ledger rollback` 按条件回滚\n\n### 注意\n- 没有 Forge、NeoForge 版\n- 只能追查安装之后的改动"
+  },
+  {
+   "id": "essentialsx",
+   "kind": "plugin",
+   "title": "EssentialsX",
+   "summary": "/home、/tpa 等常用指令合集",
+   "updated": "2026-12-23",
+   "modrinth": "hXiIvTyT",
+   "links": [
+    {
+     "label": "模块说明（英文）",
+     "url": "https://essentialsx.net/wiki/modules"
+    }
+   ],
+   "body": "提供一百多条常用指令，包括 `/home`、`/tpa`、`/msg`、`/kit`，以及一套基础的经济系统，适合生存服务器起步。\n\n### 注意\n- 出生点指令 `/setspawn` 在单独的 EssentialsX Spawn 里，聊天格式在 EssentialsX Chat 里，需要时另外下载\n- 显示权限组的前缀，或者供商店类插件使用它的经济系统，要配合 Vault\n- 不支持 Folia"
+  },
+  {
+   "id": "vault",
+   "kind": "plugin",
+   "title": "Vault",
+   "summary": "经济、权限类插件共用的接口",
+   "updated": "2026-12-23",
+   "url": "https://dev.bukkit.org/projects/vault",
+   "links": [
+    {
+     "label": "源码（英文）",
+     "url": "https://github.com/MilkBowl/Vault"
+    }
+   ],
+   "loaders": [
+    "paper",
+    "spigot",
+    "bukkit"
+   ],
+   "body": "经济、权限、聊天类插件共用的接口，本身没有可见的功能，许多商店、领地和前缀插件要求先安装它。\n\nModrinth 没有收录，需要从项目页下载，再放进服务器的 `plugins` 文件夹。\n\n### 注意\n- 只提供接口，还要有提供经济系统的插件（例如 EssentialsX）和权限插件（例如 LuckPerms）才会起作用"
+  },
+  {
+   "id": "tab",
+   "kind": "modplugin",
+   "title": "TAB",
+   "summary": "自定义玩家列表、头顶名字和计分板",
+   "updated": "2026-12-23",
+   "modrinth": "gG7VFbG0",
+   "links": [
+    {
+     "label": "说明文档（英文）",
+     "url": "https://github.com/NEZNAMY/TAB/wiki"
+    }
+   ],
+   "body": "自定义按 Tab 键显示的玩家列表、玩家头顶的前缀和后缀、计分板和 Boss 栏。装好即有一套默认样式，在配置文件中修改。\n\n### 注意\n- 显示权限组的前缀要配合 LuckPerms\n- 有代理端的群组服，建议只在代理端安装，各台服务器安装配套的 TAB-Bridge"
+  },
+  {
+   "id": "worldguard",
+   "kind": "plugin",
+   "title": "WorldGuard",
+   "summary": "划定受保护的区域，控制建造和 PvP",
+   "updated": "2026-12-23",
+   "modrinth": "DKY9btbd",
+   "links": [
+    {
+     "label": "区域入门（英文）",
+     "url": "https://worldguard.enginehub.org/en/latest/regions/quick-start/"
+    }
+   ],
+   "body": "划定受保护的区域，控制谁能在里面破坏和建造，也可以按区域关闭 PvP、爆炸和火势蔓延。\n\n### 用法\n1. 用 WorldEdit 的 `//wand` 选好范围，`/rg define <名称>` 建立区域\n2. `/rg addmember <名称> <玩家>` 允许指定的玩家建造\n3. `/rg flag <名称> pvp deny` 关闭区域内的 PvP\n\n### 注意\n- 必须与 WorldEdit 一起安装，两者都要加入待装清单\n- 没有模组版"
+  },
+  {
+   "id": "open-parties-and-claims",
+   "kind": "mod",
+   "title": "Open Parties and Claims",
+   "summary": "按区块圈地，与队友共享领地",
+   "updated": "2026-12-23",
+   "modrinth": "gF3BGWvG",
+   "body": "玩家可以圈占区块，防止他人破坏，并与队友共享权限。服主可以限制每人能圈多少区块、能否让区块保持加载。\n\n### 用法\n- 客户端也装了这个模组的，按 `'` 键打开界面操作\n- 没装客户端的，使用 `/oclaims` 和 `/oparties` 指令\n\n### 注意\n- 服务端必须安装，客户端可选\n- 作者仍标为测试版，升级前先备份"
+  },
+  {
+   "id": "worldedit",
+   "kind": "modplugin",
+   "title": "WorldEdit",
+   "summary": "批量编辑地图：选区、填充、复制粘贴",
+   "updated": "2026-12-23",
+   "modrinth": "1u6JkXh5",
+   "links": [
+    {
+     "label": "官方文档（英文）",
+     "url": "https://worldedit.enginehub.org/en/latest/"
+    }
+   ],
+   "body": "在游戏内批量编辑地图，包括选区填充、复制粘贴、笔刷，以及导入和导出建筑。只装在服务端即可使用，模组版和插件版都有。\n\n### 用法\n- `//wand` 取得选区工具，左键和右键各点一个角\n- `//set <方块>` 填充选区，`//copy` 和 `//paste` 复制粘贴，`//undo` 撤销\n\n### 注意\n- 默认只有管理员能使用，开放给他人前先设好权限\n- 一次改动过大会让服务器停顿，重要的地方先备份"
+  },
+  {
+   "id": "multiverse-core",
+   "kind": "plugin",
+   "title": "Multiverse-Core",
+   "summary": "在一台服务器里管理多个世界",
+   "updated": "2026-12-23",
+   "modrinth": "3wmN97b8",
+   "links": [
+    {
+     "label": "入门说明（英文）",
+     "url": "https://mvplugins.org/core/fundamentals/basic-usage/"
+    }
+   ],
+   "body": "在一台服务器里管理多个世界，例如把生存、创造和活动分开，每个世界可以有自己的游戏模式和规则。\n\n### 用法\n- `/mv create <名称> normal` 新建世界，`/mv tp <名称>` 前往\n- `/mv import <文件夹名> normal` 载入已经放进服务器文件夹的地图\n\n### 注意\n- 每多加载一个世界都会增加内存占用\n- 各世界的背包默认相通，需要分开的另装 Multiverse-Inventories"
+  },
+  {
+   "id": "authmereloaded",
+   "kind": "plugin",
+   "title": "AuthMeReloaded",
+   "summary": "离线模式服务器的注册与登录",
+   "updated": "2026-12-23",
+   "modrinth": "9js4IEHC",
+   "links": [
+    {
+     "label": "说明文档（英文）",
+     "url": "https://github.com/AuthMe/AuthMeReloaded/wiki"
+    }
+   ],
+   "body": "离线模式服务器的注册与登录插件。未登录的玩家不能移动、建造或使用指令，防止他人冒用名字进服。\n\n### 用法\n- 第一次进入时使用 `/register <密码> <再输一次>`，以后使用 `/login <密码>`\n- 玩家忘记密码时，管理员执行 `/authme password <玩家> <新密码>`\n\n### 注意\n- 提醒玩家不要使用与其它网站相同的密码\n- 有代理端的群组服，代理端要另装对应的版本"
+  },
+  {
+   "id": "easyauth",
+   "kind": "mod",
+   "title": "EasyAuth",
+   "summary": "离线模式服务器的登录模组",
+   "updated": "2026-12-23",
+   "modrinth": "aZj58GfX",
+   "links": [
+    {
+     "label": "说明文档（英文）",
+     "url": "https://github.com/NikitaCartes/EasyAuth/wiki"
+    }
+   ],
+   "body": "离线模式服务器的注册与登录模组。未登录的玩家不能移动、建造或使用物品，防止他人冒用名字进服。只装在服务端。\n\n### 用法\n- 第一次进入时使用 `/register <密码> <再输一次>`，以后使用 `/login <密码>`\n- `online-mode` 为 `true` 时，正版玩家自动登录，其余玩家仍按上面的方式登录\n\n### 注意\n- 没有 Forge 版\n- 更改 `online-mode` 会改变玩家的 UUID，已有存档的服务器先备份"
+  },
+  {
+   "id": "skinsrestorer",
+   "kind": "modplugin",
+   "title": "SkinsRestorer",
+   "summary": "离线模式下显示和更换皮肤",
+   "updated": "2026-12-23",
+   "modrinth": "TsLS8Py5",
+   "links": [
+    {
+     "label": "安装说明（英文）",
+     "url": "https://skinsrestorer.net/docs/installation"
+    }
+   ],
+   "body": "离线模式下玩家只能看到默认皮肤，装上以后按玩家名取回对应的正版皮肤，玩家也可以自己更换。正版验证的服务器同样可以使用，只装在服务端。\n\n### 用法\n- `/skin set <正版玩家名>` 换成该玩家的皮肤\n- `/skin clear` 恢复自己的皮肤\n\n### 注意\n- 有代理端的群组服，代理端和后面的每台服务器都要安装"
+  },
+  {
+   "id": "viaversion",
+   "kind": "plugin",
+   "title": "ViaVersion",
+   "summary": "让版本更新的客户端进入服务器",
+   "updated": "2026-12-23",
+   "modrinth": "P1OZGk5p",
+   "body": "服务器停留在较旧的版本时，让使用更新版本的 Java 版玩家也能进入。需要让旧版本客户端进入新版本服务器的，再装 ViaBackwards。\n\n### 注意\n- 适用于 Paper 等插件服务器和 Velocity；Fabric 服务器要通过 ViaFabric 使用\n- 与 ViaBackwards 同时使用时，两者一起更新"
+  },
+  {
+   "id": "viabackwards",
+   "kind": "plugin",
+   "title": "ViaBackwards",
+   "summary": "让版本更旧的客户端进入服务器",
+   "updated": "2026-12-23",
+   "modrinth": "NpvuJQoq",
+   "body": "让使用较旧版本的 Java 版玩家进入新版本服务器。旧版本没有的方块和物品，会显示成相近的样子。\n\n### 注意\n- 必须与 ViaVersion 一起安装，两者一起更新\n- 适用于 Paper 等插件服务器和 Velocity；Fabric 服务器要通过 ViaFabric 使用"
+  },
+  {
+   "id": "geyser",
+   "kind": "modplugin",
+   "title": "Geyser",
+   "summary": "让基岩版玩家加入 Java 版服务器",
+   "updated": "2026-12-23",
+   "modrinth": "wKkoqHrH",
+   "links": [
+    {
+     "label": "安装说明（英文）",
+     "url": "https://geysermc.org/wiki/geyser/setup/"
+    },
+    {
+     "label": "下载 Floodgate（英文）",
+     "url": "https://geysermc.org/download"
+    }
+   ],
+   "body": "让手机、主机和 Windows 上的基岩版玩家进入 Java 版服务器。配合 Floodgate，基岩版玩家不需要 Java 版账号。\n\n### 注意\n- 默认使用 19132 端口，TCP 和 UDP 都要放行，不能与其它程序共用\n- 只支持较新的 Java 版本：Paper 等插件服务器版本较旧时要同时安装 ViaVersion；Fabric、NeoForge 版只能用于它当前支持的那个版本\n- Floodgate 的 Fabric、NeoForge 版在 Modrinth 上，插件版从 GeyserMC 的下载页获取"
+  },
+  {
+   "id": "bluemap",
+   "kind": "modplugin",
+   "title": "BlueMap",
+   "summary": "在浏览器中查看的三维世界地图",
+   "updated": "2026-12-23",
+   "modrinth": "swbUV1cr",
+   "links": [
+    {
+     "label": "安装说明（英文）",
+     "url": "https://bluemap.bluecolored.de/wiki/getting-started/Installation.html"
+    }
+   ],
+   "body": "把世界渲染成可以在浏览器中查看的三维地图，并显示玩家的位置。渲染不占用服务器的主线程，模组版和插件版都有。\n\n### 用法\n1. 启动一次服务器，在生成的 `core.conf` 中把 `accept-download` 改为 `true`，允许它从 Mojang 下载贴图\n2. 重新启动后开始渲染，浏览器访问服务器地址的 8100 端口\n\n### 注意\n- 首次渲染时间较长，并占用较多硬盘空间\n- 打开网页的人都能看到地图和玩家位置，向公网开放前先确认是否合适"
+  },
+  {
+   "id": "squaremap",
+   "kind": "modplugin",
+   "title": "squaremap",
+   "summary": "轻量的二维网页地图，渲染快",
+   "updated": "2026-12-23",
+   "modrinth": "PFb7ZqK6",
+   "links": [
+    {
+     "label": "安装说明（英文）",
+     "url": "https://github.com/jpenilla/squaremap/wiki/Installation"
+    }
+   ],
+   "body": "在浏览器中查看的二维地图，画面接近游戏内的地图，渲染快、占用小，适合用来看方位和玩家位置。需要三维效果的可以改用 BlueMap，两者装一个即可。\n\n### 注意\n- 浏览器访问服务器地址的 8080 端口，端口被占用时在配置文件中修改\n- 打开网页的人都能看到地图和玩家位置，向公网开放前先确认是否合适"
+  },
+  {
+   "id": "simple-voice-chat",
+   "kind": "modplugin",
+   "title": "Simple Voice Chat",
+   "summary": "按距离远近变化音量的语音聊天",
+   "updated": "2026-12-23",
+   "modrinth": "9eGKb6K1",
+   "links": [
+    {
+     "label": "说明文档（英文）",
+     "url": "https://modrepo.de/minecraft/voicechat/wiki"
+    }
+   ],
+   "body": "游戏内的语音聊天，距离越近声音越大，也可以建立带密码的语音群组。服务端和参加语音的玩家都要安装，没装的玩家仍可正常进入服务器。\n\n### 注意\n- 语音使用单独的 UDP 端口，默认 24454，要另外放行；通过内网穿透联机的，需要再开一条 UDP 隧道\n- MineDeck 的「音乐共享」依赖它"
+  },
+  {
+   "id": "guide-minedeck-docs",
+   "kind": "guide",
+   "title": "MineDeck 文档中心",
+   "summary": "开服、联机、备份和常见问题",
+   "updated": "2026-12-23",
+   "url": "https://minedeck.cn/docs/",
+   "lang": "zh",
+   "body": "MineDeck 的使用文档，包括第一次开服、与朋友联机、备份与还原、AI 助手和故障排查。\n\n控制台里出现的报错，可以在「控制台报错横幅索引」一页按原文搜索。"
+  },
+  {
+   "id": "guide-mojang-usage",
+   "kind": "guide",
+   "title": "Minecraft 使用准则",
+   "summary": "收费或接受捐赠之前要读的规定",
+   "updated": "2026-12-23",
+   "url": "https://www.minecraft.net/zh-hans/usage-guidelines",
+   "lang": "zh",
+   "body": "Mojang 对使用 Minecraft 名称、品牌和素材的规定，其中有一节专门讲服务器：可以对进入服务器收费，也可以接受捐赠、出售外观，但不能出售竞争优势，并且只能向拥有正版游戏的玩家开放。\n\n打算收费或接受捐赠的，应先通读一遍。以上只是概括，规定以原文为准。"
+  },
+  {
+   "id": "guide-mojang-eula",
+   "kind": "guide",
+   "title": "Minecraft 最终用户许可协议",
+   "summary": "开服之前要同意的 EULA",
+   "updated": "2026-12-23",
+   "url": "https://www.minecraft.net/zh-hans/eula",
+   "lang": "zh",
+   "body": "第一次启动 Java 版服务端之前必须同意的协议，也就是 `eula.txt` 所指的那一份。内容包括能否用于商业、能否分发修改过的游戏，以及模组和插件归谁所有。\n\n服务器收费的具体要求写在「Minecraft 使用准则」里。以上只是概括，规定以原文为准。"
+  },
+  {
+   "id": "guide-paper-start",
+   "kind": "guide",
+   "title": "Paper 入门",
+   "summary": "Paper 官方文档 · 英文",
+   "updated": "2026-12-23",
+   "url": "https://docs.papermc.io/paper/getting-started",
+   "lang": "en",
+   "body": "Paper 官方文档的入门部分，包括系统要求、下载与启动、更新方法，以及从原版、CraftBukkit 或 Spigot 迁移。\n\n在 MineDeck 中，下载核心、选择 Java 和首次启动由程序完成。"
+  },
+  {
+   "id": "guide-paper-flags",
+   "kind": "guide",
+   "title": "Paper 推荐的 JVM 启动参数",
+   "summary": "Paper 官方文档 · 英文",
+   "updated": "2026-12-23",
+   "url": "https://docs.papermc.io/paper/aikars-flags",
+   "lang": "en",
+   "body": "Paper 官方文档推荐的一组 JVM 启动参数，针对 G1 垃圾回收器调整，用来减少回收内存造成的停顿，并解释了每一项的作用。\n\n在 MineDeck 中不需要手动填写：在服务器「设置 → 启动与内存」的「JVM 参数」处点「Aikar's Flags」，即按当前的内存大小套用这一组参数。"
+  },
+  {
+   "id": "guide-optimization",
+   "kind": "guide",
+   "title": "服务器优化指南",
+   "summary": "社区维护 · 英文",
+   "updated": "2026-12-23",
+   "url": "https://github.com/YouHaveTrouble/minecraft-optimization",
+   "lang": "en",
+   "body": "社区维护的优化指南，逐项解释 `server.properties` 和 Paper、Spigot、Purpur 等配置文件中与性能有关的选项，并给出推荐的取值。\n\n推荐值以性能为先，部分会改变刷怪、生物活动等机制，应按自己的玩法取舍。改动前先备份配置。"
+  },
+  {
+   "id": "guide-neoforge-server",
+   "kind": "guide",
+   "title": "安装 NeoForge 服务器",
+   "summary": "NeoForge 官方文档 · 英文",
+   "updated": "2026-12-23",
+   "url": "https://docs.neoforged.net/user/docs/server/",
+   "lang": "en",
+   "body": "NeoForge 官方文档的服务器部分，包括安装、添加模组、更新，以及安装整合包的服务端。\n\n在 MineDeck 中，安装和更新由程序完成；这一页适合用来了解启动文件和整合包服务端的结构。"
+  },
+  {
+   "id": "guide-fabric-client",
+   "kind": "guide",
+   "title": "在客户端安装 Fabric 模组",
+   "summary": "Fabric 官方文档 · 中文",
+   "updated": "2026-12-23",
+   "url": "https://docs.fabricmc.net/zh_cn/players/installing-mods",
+   "links": [
+    {
+     "label": "先安装 Fabric",
+     "url": "https://docs.fabricmc.net/zh_cn/players/installing-fabric"
+    }
+   ],
+   "lang": "zh",
+   "body": "Fabric 官方文档的中文页，说明怎样下载模组、放进客户端的 `mods` 文件夹，并确认版本和前置是否正确。\n\n服务器使用了两端都要安装的模组时，可以把这一页发给一起玩的人。"
+  },
+  {
+   "id": "guide-mcmod",
+   "kind": "guide",
+   "title": "MC 百科",
+   "summary": "查找模组资料的中文网站",
+   "updated": "2026-12-23",
+   "url": "https://www.mcmod.cn/",
+   "lang": "zh",
+   "body": "由玩家编写的中文模组资料站，收录模组的内容、物品和合成表、前置要求和教程，适合在安装之前了解一个模组。\n\n版本和兼容信息以模组作者的发布页为准。"
+  }
+ ]
+}

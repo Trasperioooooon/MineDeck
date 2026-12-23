@@ -1,6 +1,6 @@
 // 底部导航胶囊与向导底栏（MASTER 第 4.2、5、6 节，草图 home.html 的 .cap 和 wizard.html 的 .wnav）。
 // 胶囊：52 高、离底 18、半透明外壳内边距 5、每项 40 的圆只放图标、间距 4、字在胶囊上方悬停提示里；
-// 顺序主页、工具箱、设置、AI 助手、新建（固定最右、唯一实心强调色）。
+// 顺序主页、工具箱、资讯、设置、AI 助手、新建（固定最右、唯一实心强调色）。
 // 进向导、导入时页面经 ctx.shell 让胶囊沉下去，左下「上一步」、正中步骤小点、右下「下一步 / 创建服务器」浮上来；
 // 换字和换步的宽度按整像素补间（MASTER 第 5 节）。页面离开时（.pg 被路由标上 inert 或移出 DOM）外壳自动复原。
 
@@ -8,6 +8,7 @@ import { appInfo } from "../core/data.js";
 import { esc, h } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
 import { cancelTween, cancelTweens, easeFn, ms, play, reduced, tweenPx } from "../core/motion.js";
+import { loadNews, watchUnread } from "../core/news.js";
 import { current } from "../core/router.js";
 import { icon } from "../lib/icons.js";
 
@@ -22,6 +23,7 @@ function hashPath() {
 
 function activeKeyOf(path) {
   if (path === "/toolbox" || path.startsWith("/toolbox/")) return "toolbox";
+  if (path === "/news") return "news";
   if (path === "/settings" || path.startsWith("/settings/")) return "settings";
   if (path === "/new" || path.startsWith("/import/")) return "new";
   if (path === "/" || path.startsWith("/inst/")) return "home";
@@ -76,13 +78,14 @@ export function mountDock({ dock, wnav, pages }) {
   const items = {
     home: navLink("home", "#/", "服务器（主页）", "服务器", "dock-home", homeLogo),
     toolbox: navLink("toolbox", "#/toolbox", "工具箱", "工具箱", "", icWrap("toolbox")),
+    news: navLink("news", "#/news", "资讯", "资讯", "", icWrap("news")),
     settings: navLink("settings", "#/settings/tunnels", "设置", "设置", "", icWrap("gear")),
     ai: aiBtn,
     new: navLink("new", "#/new", "新建服务器", "新建服务器", "dock-new", icWrap("plus")),
   };
 
   dock.classList.add("dock");
-  dock.replaceChildren(items.home, items.toolbox, items.settings, items.ai, items.new);
+  dock.replaceChildren(items.home, items.toolbox, items.news, items.settings, items.ai, items.new);
   dock.hidden = false;
 
   // ---- 跟随当前地址高亮 ----
@@ -95,7 +98,7 @@ export function mountDock({ dock, wnav, pages }) {
     const curPath = c ? c.path : hashPath();
     if (activeOverride && activeOverride.path !== curPath) activeOverride = null;
     const key = activeOverride ? activeOverride.key : activeKeyOf(curPath);
-    for (const k of ["home", "toolbox", "settings", "new"]) {
+    for (const k of ["home", "toolbox", "news", "settings", "new"]) {
       const el = items[k];
       const on = k === key;
       el.classList.toggle("on", on);
@@ -149,6 +152,21 @@ export function mountDock({ dock, wnav, pages }) {
     else if (typeof cfg.aiEnabled === "boolean") aiBackendOn = cfg.aiEnabled;
     else if (typeof cfg.aiAssistant === "boolean") aiBackendOn = cfg.aiAssistant;
     syncAIVisible();
+  });
+
+  // ---- 「资讯」上的新内容小点：有没看过的条目时出 ----
+  const newsDot = h("i", { class: "dock-dot", "aria-hidden": "true" });
+  items.news.append(newsDot);
+  watchUnread(on => {
+    newsDot.hidden = !on;
+    items.news.setAttribute("aria-label", on ? "资讯，有新内容" : "资讯");
+  });
+  // 等程序信息到了再取：局域网里没登录时发出去只会回 401。取不到不出声，打开资讯页时会再取、在那里说
+  let newsAsked = false;
+  appInfo.subscribe(info => {
+    if (!info || newsAsked) return;
+    newsAsked = true;
+    loadNews().catch(() => {});
   });
 
   // ---- 向导底栏（#wnav）：左下「上一步」、正中步骤小点、右下「下一步 / 创建服务器」 ----

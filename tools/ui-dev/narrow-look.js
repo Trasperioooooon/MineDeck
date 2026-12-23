@@ -31,6 +31,7 @@ const PAGES = {
   "task-fail": { hash: "#/task/look", state: { stage3: { tasks: { look: { id: "look", title: "创建服务器 失败服（paper 1.21.4）", kind: "", steps: [{ name: "下载服务端核心", status: "error" }], ended: true, error: "下载 paper.jar 失败（超时）", errHint: "请检查网络或代理后重试", canRetry: true, log: ["❌ 下载 paper.jar 失败（超时）"] } } } } },
   "task-export": { hash: "#/task/look", state: { stage3: { tasks: { look: { id: "look", title: "导出交接包 生存服 · 朋友", kind: "transfer-out", inst: "生存服 · 朋友", steps: [{ name: "打包交接包", status: "done" }], ended: true, result: "D:\\MineDeck\\exports\\生存服 · 朋友-20261221-153012.mdpack", log: ["交接包已生成"] } } } } },
   toolbox: "#/toolbox", "toolbox-skin": "#/toolbox/skin", "toolbox-mrpack": "#/toolbox/mrpack", "toolbox-serverpack": "#/toolbox/serverpack",
+  news: "#/news", "news-failed": { hash: "#/news", state: { news: { cached: false, fail: "offline" } } },
 };
 
 const JOBS = Math.max(1, Number(val("jobs", "4")) || 4); // 几页同时看

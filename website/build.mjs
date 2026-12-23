@@ -24,6 +24,7 @@ import { outputKey } from './lib/doc-checks.mjs';
 import { ROUTES, LANGS, NAV, FOOTER } from './src/routes.mjs';
 import { renderDocAlias } from './src/pages/doc-alias.mjs';
 import { checkDist } from './lib/checks.mjs';
+import { writeNewsFeed } from './news/build-feed.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..');
@@ -271,6 +272,8 @@ const linuxOf = (r) => {
   return { linux: Object.fromEntries(packs.map(([arch, a]) => [arch, { sha256: a.sha256, size: a.size, download: a.mirror_url || a.github_url, github: a.github_url }])) };
 };
 const latestOf = (r) => r && { tag: r.tag, date: r.published_at, url: `${site}/releases/${encodeURIComponent(r.tag)}/`, sha256: r.exe?.sha256 ?? null, size: r.exe?.size ?? null, download: r.exe?.mirror_url || r.exe?.github_url || null, github: r.exe?.github_url ?? null, notes: r.notes || '', summary: r.summary || '', ...linuxOf(r) };
+// 资讯：程序从 data/news.json 取。内容在 news/items/，这里核对 news/feed.json 和它们对得上，再原样写出去
+writeNewsFeed({ newsDir: join(HERE, 'news'), outFile: join(OUT, 'data', 'news.json') });
 json('latest.json', { generated_at: data.generated_at, stable: latestOf(data.latest_stable), beta: latestOf(data.latest_beta) });
 json('stats.json', { generated_at: data.generated_at, repo: data.repoInfo, contributors: data.contributors.list.map(({ login, contributions, html_url }) => ({ login, contributions, html_url })), activity: { source: data.activity.source, days: data.activity.days } });
 json('docs-index.zh.json', data.docs.searchIndex.zh);

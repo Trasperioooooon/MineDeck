@@ -396,6 +396,23 @@ SSH 首次核对自动令牌遇到 401 时只重读一次。手贴令牌被拒�
 | GET | `/api/instances/{name}/addons?updates=1` | 详情页「插件 / 模组」已安装富列表（操作 `instance.addons.list`，仅人工不记日志）：扫描 `.jar` 与停用的 `.jar.disabled`，附带 Modrinth 识别信息、项目外链、本地与 Modrinth 缺失前置 `missingDeps`（其中在 Modrinth 上知道是哪个项目的另记在 `missingSlugs`：名称或模组 ID → slug；只在客户端加载的 Fabric 模组要的前置不算）、已安装关联依赖 `needs` 与可用更新 `update`（离线优雅降级；`other` 核心回 `noBrowse: true` 不联网）；若草稿清单指向本服（A31）附带 `draft`；带 `fresh=1`（人点了「刷新」）时不用记着的 Modrinth 查询结果、重新检查更新 |
 | POST | `/api/instances/{name}/mods/update` | `{files?: [...]}`：后台更新指定或全部可更新的插件 / 模组（操作 `instance.mods.update`，仅人工；服务器须处于停止状态，不支持 `other` 核心）。自动计算双向联动闭包（缺失或可更新的前置与依赖项一并更新），全部下载并校验 SHA-1 后将旧文件按同一次更新批次移入 `.minedeck/已删除/<mods\|plugins>/`（每目录按操作次数保留最近 5 次，更早的整次清理），停用项自动保留 `.disabled` 后缀；返回 `{taskId}`（任务 `kind: "mods-update"`） |
 
+### 资讯
+
+底部胶囊「资讯」的内容：模组和插件的介绍、专题、开服教程的链接。内容写在仓库的 `website/news/`（写法和 `feed.json` 的形状见那里的 `README.md`），随官网发布；程序后端（`internal/news`）去取、校验、缓存，页面只访问下面的同源接口。
+
+- **从哪取**：依次试 `https://minedeck.cn/data/news.json` 和 GitHub 上仓库里的 `website/news/feed.json`（直连），前一个不能用才试后一个；都取不到时用本机缓存 `<程序目录>/data/news/cache.json`。不经过第三方加速站。只跟随 https 的跳转，每个地址从连接到下完最多 10 秒，带上次的 ETag。
+- **什么时候取**：程序启动后在后台取一次，`GET /api/news` 时也取，两处都只在缓存超过 6 小时时才取；失败以后隔 10 分钟才自动再试（重开程序时重新计）。`POST /api/news/refresh` 马上取，但 10 分钟内取成功过就不重复取。首次运行、还没有同意协议时不联网，也不写文件。
+- **校验**：整份超过 512 KB、超过 300 条、有一条正文超过 8000 字、`schema` 不认识、或者一条能显示的都没有时，整份不用，保留缓存。单条的字段类型不对、类别不认识、地址不是 https（或者带账号、含空白和引号）、文字里有控制字符或改变文字方向的字符时，只丢掉这一条。`minVersion` 高于当前版本的条目不返回。缓存读回来时按同样的规则再校验一遍。
+- **正文**：是 Markdown 原文，由界面的受限渲染器（`next/js/lib/md.js`）显示。用这个接口写别的界面时要自己转义，不要当 HTML 插进页面。
+- 四个操作都是「仅人工」，不限本机，局域网设备和远程管理员可用；AI 助手、MCP 客户端和游戏内 AI 调不了，工具清单里也没有。都不写操作记录。加入待装清单用 `POST /api/modcart`。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/news?wait=1` | 全部条目（`news.list`）：`{items, checkedAt, fetching, failed?, offline?}`，马上返回手上有的。`checkedAt` 是上一次取到（包括内容没有变化）的时刻，从没取到过是空串；`fetching` 为真表示正在后台取，带 `wait=1` 再问一次会等到这一轮结束；`failed` 是最近一次没取到的原因，这时 `items` 是本机缓存（没有缓存时是空数组）；`offline` 为真表示每个地址都连不上，不是连上了但内容不能用。<br>`items`：`[{id, kind, title, summary, updated, modrinth?, url?, links: [{label, url}], loaders: [], lang?, fit?, members: [], body}]`，`kind` 是 `topic`、`mod`、`plugin`、`modplugin`、`guide`；`modrinth` 是项目 ID，有它的才能加入待装清单；`members` 是专题的成员（条目的 `id`，一定在 `items` 里而且有 `modrinth`）；几个数组都不会是 null |
+| POST | `/api/news/refresh` | 马上取一次，取完返回，形状同上（`news.refresh`）。没取到也回 200，原因在 `failed` 里 |
+| GET | `/api/news/projects` | 资讯里各个 Modrinth 项目的信息（`news.projects`，向 Modrinth 现问，记几分钟）：`{projects: {<项目 ID>: {icon?, loaders: [], downloads, updated?}}}`。`icon` 只会是 `https://cdn.modrinth.com/` 下的地址，`updated` 是 `YYYY-MM-DD`；查不到的项目不在里面。连不上 Modrinth 回 502 |
+| GET | `/api/news/fit?id=` | 逐台服务器核对一条资讯能不能加入它的待装清单（`news.fit`，要联网）：`{servers: [{name, core, mc, items: [{id, fit}]}]}`。单条的 `items` 只有它自己，专题的 `items` 是各个成员。`fit`：`ok` 可以加入；`cart` 已经在这台的待装清单里；`vanilla` 原版服务器；`other` 核心为「其他」；`proxy` 代理端，项目没有代理端插件；`plugin-only` 这台只能装插件，项目只有模组；`mod-only` 相反；`loader` 没有这个加载器的版本；`version` 没有这个 Minecraft 版本；`loader-version` 两样各自都有，但没有这个加载器的这个版本；`client` 只在客户端用；`missing` Modrinth 上没有这个项目；`type` 不是模组或插件。`id` 不存在、或者是不能加入清单的教程和外部项目回 404；待装清单的存档读不出来回 503；连不上 Modrinth 回 502 |
+
 ### AI（可选）
 
 AI 是可选功能。没配置时（`enabled` 为 false）MineDeck 不连接任何 AI 服务，不起后台任务，也不下载价格数据。下表标了「联网」的三个接口才会对外连接，而且都要人在设置页里点了才发：取模型列表、测试连接、刷新价格。AI 的设置和 Key 只能由人来改：它们在操作层里是「仅人工」的操作，以后的 AI 功能看不到也调不了。修改类及主动外联接口都**仅本机**，Windows / macOS 局域网会话只能看；**Linux 无界面版对远程管理员开放**（`PUT /api/ai/read-files` 除外，**全平台严格仅本机**）。

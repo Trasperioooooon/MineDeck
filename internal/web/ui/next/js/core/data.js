@@ -59,3 +59,5 @@ function store(load) {
 export const appInfo = store(() => api.get("/api/app"));
 /** GET /api/instances：服务器列表。 */
 export const servers = store(() => api.get("/api/instances"));
+/** GET /api/news：资讯。取和刷新经 core/news.js 的 loadNews、refreshNews，它们会等后端正在取的那一轮。 */
+export const news = store(() => api.get("/api/news"));

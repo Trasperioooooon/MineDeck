@@ -10,6 +10,7 @@ const path = require("path");
 const vm = require("vm");
 const { URL } = require("url");
 const { isIP } = require("net");
+const { newNewsState, newsMockState, newsHandler } = require("./news-mock"); // 资讯
 
 const UI_DEFAULT = path.resolve(__dirname, "..", "..", "internal", "web", "ui");
 const PORT_DEFAULT = 27390; // 避开 MineDeck 自己的默认端口 27333，本机同时开着程序也不冲突
@@ -414,6 +415,7 @@ function newState(ui) {
     world: newWorldState(), // 地图导入：检测结果、导入计划、任务、各服务器的恢复点
     toolbox: newToolboxState(), // 工具箱：皮肤包生成 + Modrinth 整合包导出
     accounts: newAccountsState(), // 穿透平台账户（OpenFrp、樱花穿透）：两家的连接状态、平台上的假数据和仿真开关
+    news: newNewsState(), // 资讯（底部胶囊「资讯」），见 news-mock.js
     files: newFilesState(), // 文件管理（详情页「文件」）：各台服务器的文件树、最近删除、局域网开关以外的仿真开关，见文件末尾那一段
   };
   state.props = catalog(ui).map(p => ({ key: p.key, value: p.key === "motd" ? "§a生存服 §7· §e一起来玩！" : String(p.def ?? "") }));
@@ -2316,6 +2318,7 @@ function cpMockState(state, b) {
 //   searchFail / addFail / localFail / depsFail: 报错文案（搜索和热门清单 / 加 Modrinth 项目 / 从电脑添加 / 检查前置）,
 //   searchDelay: 搜索和热门清单晚多少毫秒才回（看慢的时候挡不挡别的操作）, noDeps: true 依赖检查返回全空,
 //   loadFail: "locked" | "corrupt" cart.json 在却没读出来（被占着 / 内容坏了，说法见 MODCART_LOAD_FAIL）,
+//   addSkip: { 项目 ID: 原因 } 加入时才查出来不合适的（同后端 AddFor 的 skipped；全都不合适就整次报错）,
 //   localUploadFail: "unknown-disk" 从电脑添加时查不到接收上传文件所在磁盘的剩余空间（回 503，不改清单）,
 //   forgetFail: 原因 删服务器时这台的清单清不掉、也记不下来（同后端 ForgetInstance 报错：服务器照样删，结果里带 note）}
 // 响应里的 modcart.lastInstall 是上一次「安装购物车」的请求（inst、withDeps、includeDraft、expect、expectLocal），
@@ -2359,7 +2362,7 @@ const modCartItem = (id, pickedCore = "", pickedMc = "") => {
     ...(pickedCore ? { pickedCore } : {}), ...(pickedMc ? { pickedMc } : {}), addedAt: new Date().toISOString() };
 };
 function newModCartState() {
-  return { draft: [], insts: {}, localDraft: [], localInsts: {}, draftInst: "", searchFail: "", addFail: "", localFail: "", localUploadFail: "", depsFail: "", depsDelay: 0, searchDelay: 0, noDeps: false,
+  return { draft: [], insts: {}, localDraft: [], localInsts: {}, draftInst: "", searchFail: "", addFail: "", addSkip: {}, localFail: "", localUploadFail: "", depsFail: "", depsDelay: 0, searchDelay: 0, noDeps: false,
     loadFail: "", forgetFail: "", queries: 0, depsQueries: 0, lastInstall: null, searches: [], pendingRemovals: [] };
 }
 /* 删服务器时清掉这台的清单（Modrinth 项目、本地文件）和指向它的记号（同 modcart.ForgetInstance，B08）。
@@ -2590,12 +2593,14 @@ async function modcartHandler(state, req, res, p, m, u) {
     const cart = bucket(key);
     // 草稿车记下挑的时候的核心和版本（同后端 draftOrigin）：核心归一成小写，认不出来的连同版本都不记
     const pickedCore = String(b.core || "").trim().toLowerCase(), known = key === "" && CORES.some(c => c.id === pickedCore);
-    const adding = [...new Set(b.projectIds)].filter(id => !cart.some(x => x.projectId === id));
+    const skipped = [...new Set(b.projectIds)].filter(id => mc.addSkip[id]).map(id => ({ projectId: id, title: modCartItem(id).title, reason: mc.addSkip[id] }));
+    if (skipped.length === new Set(b.projectIds).size) return err(res, skipped.every(x => x.reason === "Modrinth 上找不到这个项目") ? 404 : 400, `没有加入任何项目（${skipped.map(x => `${x.title}：${x.reason}`).join("；")}）`);
+    const adding = [...new Set(b.projectIds)].filter(id => !mc.addSkip[id] && !cart.some(x => x.projectId === id));
     // 本地文件和 Modrinth 项目合起来算（同后端 AddFor）
     const n = cart.length + modcartLocals(state, key).length;
     if (n + adding.length > MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), `待装清单已满（最多 ${MODCART_MAX_ITEMS} 项）。先安装这一批，装完清单会空出来`);
     for (const id of adding) cart.push(modCartItem(id, known ? pickedCore : "", known ? String(b.mc || "").trim() : ""));
-    return ok(res, modcartView(state, key, b.core));
+    return ok(res, { ...modcartView(state, key, b.core), ...(skipped.length ? { skipped } : {}) });
   }
   // 记下草稿车是给哪台新服务器挑的（同 modcart.draft.target，仅人工）：草稿车空着时不记
   if (p === "/api/modcart/draft/target" && m === "POST") {
@@ -4655,6 +4660,7 @@ function handler(state, ui, portOf) {
     //     （新建、导入、连平台一起删回 503，概览的 tunnelsLocal 和「已有隧道」的 imported 为 null）；local: false 时只能看连接状态（不带 lastError）。
     //     响应里的 accounts.lastCreate / lastImport / lastDelete 是上一次新建、导入、连平台一起删的请求体（不含凭据：访问密钥不进 state），
     //     accounts.lastRefresh.openfrp / natfrp 里的 overview、nodes、tunnels：这三样读各自最近一次带没带 refresh（true / false；没读过就没有这一项）
+    //   news（资讯）: 见 news-mock.js 开头的说明
     //   files（文件管理，详情页「文件」）: 见文件末尾「文件管理」那一段开头的说明（局域网两个开关、任务占着、任务停在半路、整棵换文件树…）
     if (p === "/__mock/state" && m === "POST") {
       const b = await readBody(req);
@@ -4838,6 +4844,7 @@ function handler(state, ui, portOf) {
       if (b.stage5) stage5MockState(state, b.stage5);
       if (b.stage6) stage6MockState(state, b.stage6);
       if (b.cases) casesMockState(state, b.cases);
+      if (b.news) newsMockState(state, b.news);
       if (b.startflow) startflowMockState(state, b.startflow); // #47、#48
       if (b.status) for (const [n, st] of Object.entries(b.status)) { const i = state.instances.find(x => x.name === n); if (i) { i.status = st; i.uptimeSec = st === "stopped" ? 0 : st === "starting" ? 9 : Math.max(i.uptimeSec, 7980); i.onlineCount = st === "running" ? (i.onlineCount || 3) : 0; delete i.startStep; if (st === "running" || st === "starting") i.lastStartedAt = new Date().toISOString(); } }
       return ok(res, state);
@@ -5093,6 +5100,7 @@ function handler(state, ui, portOf) {
       if (await stage5Handler(state, req, res, p, m, seg, u)) return;
       if (await stage6Handler(state, req, res, p, m, seg, u)) return;
       if (await casesHandler(state, req, res, p, m, u)) return;
+      if (p === "/api/news" || p.startsWith("/api/news/")) return newsHandler(state, req, res, p, m, u, { ok, err, cartOf: name => modcartBucket(state, name), cartUnread: () => MODCART_LOAD_FAIL[state.modcart.loadFail] });
       if (p === "/api/app") {
         const baseDir = state.base || "D:\\MineDeck";
         const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + (baseDir.startsWith("/") ? "/" : "\\"); // Linux 的数据目录（/var/lib/minedeck）用 /，同后端 filepath.Join

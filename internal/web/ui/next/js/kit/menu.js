@@ -36,18 +36,32 @@ export function closeMenu({ restoreFocus = false, instant = false } = {}) {
   if (typeof cur.onClose === "function") cur.onClose();
 }
 
+// 一项现在能不能点、悬停说什么。pending 的还在核对：点了没反应，不灰
+function paintState(btn) {
+  const it = btn._item;
+  if (it.disabled) btn.setAttribute("aria-disabled", "true");
+  else btn.removeAttribute("aria-disabled");
+  if (it.pending) btn.setAttribute("aria-busy", "true");
+  else btn.removeAttribute("aria-busy");
+  setTip(btn, (it.disabled ? it.reason || it.tip : it.tip) || "");
+}
+
 /**
  * 在 anchor 旁边打开一个菜单或下拉列表。
  * items：
  *   { sep: true } 分隔线
  *   { header: "分组" } 分组标题
  *   { label, value?, icon?, sub?, mono?, danger?, checked?, disabled?, reason?, tip?, onSelect? }
+ *   tall 的菜单另有 lead（左边放的节点，如服务器头像）、trail（右边的字或节点）、pending（还在核对，先不能点）
  * opts：
  *   align     "right"（默认，操作菜单）| "left"（下拉选择框）
  *   minWidth  数字像素或 "anchor"（至少与锚点同宽）
  *   role      "menu"（默认）| "listbox"
+ *   tall      true 时每项 44 高、名字太长用省略号（选服务器这类一项里东西多的）
+ *   label     读屏名称
  *   onSelect  (item) => void
  *   onClose   () => void
+ * 返回 { el, close, setItem(第几项, 要改的) }：开着的时候某一项的结果晚到了用 setItem 改，别的项不动。
  */
 export function openMenu(anchor, items = [], opts = {}) {
   if (!anchor) return null;
@@ -58,7 +72,7 @@ export function openMenu(anchor, items = [], opts = {}) {
   }
   closeMenu({ instant: true });
 
-  const { align = "right", minWidth = 0, role = "menu", onSelect = null, onClose = null } = opts;
+  const { align = "right", minWidth = 0, role = "menu", tall = false, label = "", onSelect = null, onClose = null } = opts;
   const itemRole = role === "listbox" ? "option" : "menuitem";
   const host = document.getElementById("menus") || document.body;
   // 清掉还在离场动画里的旧菜单，不留残影
@@ -76,32 +90,32 @@ export function openMenu(anchor, items = [], opts = {}) {
       list.appendChild(h("div", { class: "k-menu-hd", text: it.header }));
       continue;
     }
-    const disabled = !!it.disabled;
-    const tipText = disabled ? (it.reason || it.tip || "") : (it.tip || "");
     const btn = h("button", {
       type: "button",
       class: "k-menu-it" + (it.danger ? " is-danger" : ""),
       role: itemRole,
       tabindex: "-1",
-      "aria-disabled": disabled ? "true" : undefined,
       "aria-selected": role === "listbox" ? String(!!it.checked) : undefined,
-      "data-tip": tipText || undefined,
     },
       it.icon ? h("span", { html: icon(it.icon) }) : null,
+      it.lead || null,
       h("span", { class: "k-menu-lbl" + (it.mono ? " k-mono" : ""), text: it.label }),
       it.sub ? h("span", { class: "k-menu-sub" + (it.mono ? " k-mono" : ""), text: it.sub }) : null,
+      tall ? h("span", { class: "k-menu-trail" }, it.trail || null) : null,
       it.checked ? h("span", { class: "k-menu-ck", html: icon("check") }) : null,
     );
     // 图标直挂在 .k-menu-it 下方便对齐样式
     if (it.icon && btn.firstElementChild) btn.firstElementChild.replaceWith(btn.firstElementChild.firstElementChild);
     btn._item = it;
+    paintState(btn);
     list.appendChild(btn);
     rows.push(btn);
   }
 
   const menu = h("div", {
-    class: "k-menu" + (reduced() ? "" : " is-enter"),
+    class: "k-menu" + (tall ? " k-menu-tall" : "") + (reduced() ? "" : " is-enter"),
     role,
+    "aria-label": label || undefined,
     tabindex: "-1",
   }, list);
   host.appendChild(menu);
@@ -156,6 +170,7 @@ export function openMenu(anchor, items = [], opts = {}) {
 
   const activate = btn => {
     const it = btn._item;
+    if (it.pending) return;
     if (it.disabled) {
       const why = it.reason || it.tip || "";
       if (why) showTip(btn, why);
@@ -246,12 +261,24 @@ export function openMenu(anchor, items = [], opts = {}) {
 
   // 打开后聚焦菜单容器，不给鼠标点开的菜单项硬画键盘焦点环；按方向键时再落到具体项
   const checkedIdx = rows.findIndex(b => b._item.checked && !b._item.disabled);
-  if (checkedIdx >= 0) focusIdx = checkedIdx;
+  if (checkedIdx >= 0) {
+    focusIdx = checkedIdx;
+    // 项目多时选着的可能在下面：滚到中间，一打开就看得见
+    const on = rows[checkedIdx];
+    list.scrollTop = on.offsetTop - (list.clientHeight - on.offsetHeight) / 2;
+  }
   menu.focus({ preventScroll: true });
 
   return {
     el: menu,
     close: closeOpts => { if (active && active.el === menu) closeMenu(closeOpts); },
+    setItem(i, patch) {
+      const btn = rows[i];
+      if (!btn) return;
+      Object.assign(btn._item, patch);
+      if ("trail" in patch) btn.querySelector(".k-menu-trail")?.replaceChildren(...[patch.trail].flat().filter(Boolean));
+      paintState(btn);
+    },
   };
 }
 
