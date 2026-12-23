@@ -138,13 +138,14 @@ type Options struct {
 
 // Service 记录和查询案例。
 type Service struct {
-	o      Options
-	mu     sync.Mutex
-	loaded bool
-	cases  []*Case
-	runs   map[string]*run              // 服务器名 → 这次运行，见 track.go
-	idle   map[string]map[string]string // 服务器名 → 停下时的配置文件，只在有没修好的故障时记
-	gone   map[string]time.Time         // 服务器名 → 删掉的时刻，见 onCrash
+	o       Options
+	mu      sync.Mutex
+	loaded  bool
+	cases   []*Case
+	runs    map[string]*run              // 服务器名 → 这次运行，见 track.go
+	idle    map[string]map[string]string // 服务器名 → 停下时的配置文件，只在有没修好的故障时记
+	gone    map[string]time.Time         // 服务器名 → 删掉的时刻，见 onCrash
+	sending map[string]bool              // 正在提交或撤回的，见 begin
 }
 
 // New 建服务并订阅事件。案例文件到第一次用到时才读。
@@ -170,7 +171,7 @@ func New(o Options) *Service {
 	if o.Configs == nil {
 		o.Configs = func(string) map[string]string { return nil }
 	}
-	s := &Service{o: o, runs: map[string]*run{}, idle: map[string]map[string]string{}, gone: map[string]time.Time{}}
+	s := &Service{o: o, runs: map[string]*run{}, idle: map[string]map[string]string{}, gone: map[string]time.Time{}, sending: map[string]bool{}}
 	o.Subscribe(s.onEvent)
 	go s.resume()
 	return s
@@ -302,6 +303,7 @@ type Item struct {
 	FixedAt   time.Time `json:"fixedAt,omitzero"`
 	Fix       string    `json:"fix"` // 解决办法，有就比 Change 说得清楚
 	Submitted bool      `json:"submitted"`
+	Unsure    bool      `json:"unsure,omitempty"` // 提交了但没等到回应，说不准到没到
 	Hidden    bool      `json:"hidden"`
 	// Confirm 启动后很久才出的故障，程序短时间内判断不了好没好：服务器又开起来了、也有过改动，等人确认
 	Confirm bool `json:"confirm"`
@@ -323,7 +325,7 @@ func (s *Service) List(inst string) []Item {
 	for i := range mine {
 		c := &mine[i]
 		it := Item{ID: c.ID, Inst: c.Inst, State: c.State, Title: c.title(), Opened: c.Opened, FixedAt: c.FixedAt,
-			Fix: oneLine(c.Fix), Submitted: !c.SubmittedAt.IsZero(), Hidden: c.Hidden}
+			Fix: oneLine(c.Fix), Submitted: c.sent(), Unsure: c.sent() && c.SubmittedAt.IsZero(), Hidden: c.Hidden}
 		after, running := c.After, false
 		if c.State == Open && s.o.Now().Sub(c.Updated) < staleAfter { // 最多一条，见 onCrash。搁了很久的不比：差的多半是日常改动
 			// 还没修好：拿现在的样子比
@@ -436,7 +438,7 @@ func (s *Service) pickLocked(inst, id string) *Case {
 		}
 		return nil
 	}
-	return s.lastLocked(inst, func(c *Case) bool { return c.Bug == nil && c.SubmittedAt.IsZero() })
+	return s.lastLocked(inst, func(c *Case) bool { return c.Bug == nil && !c.sent() })
 }
 
 // 多久以内还提醒写原因：再久，做验收的 AI 多半没有参与那次修复，写出来的是猜的。
@@ -503,6 +505,9 @@ func (s *Service) Delete(id string) error {
 	if c == nil {
 		return ErrNoCase
 	}
+	if s.sending[id] {
+		return ErrBusy
+	}
 	return s.dropLocked(c)
 }
 
@@ -513,6 +518,11 @@ func (s *Service) Forget(inst string) {
 	s.loadLocked()
 	for _, c := range slices.Clone(s.cases) {
 		if c.Inst != inst {
+			continue
+		}
+		if c.Bug != nil { // 反馈说的是 MineDeck，不跟着服务器走
+			c.Inst = ""
+			s.keepLocked(c)
 			continue
 		}
 		if err := s.dropLocked(c); err != nil {

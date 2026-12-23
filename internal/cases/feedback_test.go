@@ -52,7 +52,8 @@ func TestDraftBug(t *testing.T) {
 	if err := b.s.DraftBug("", "", "", BugEdit{Problem: ptr(" \n ")}); err != ErrEmpty {
 		t.Errorf("空的：%v", err)
 	}
-	if n := len(newBench(t, b.dir).s.Feedback()); n != maxDrafts {
+	b.s.Forget("周末生存服")
+	if n := len(newBench(t, b.dir).s.Feedback()); n != maxDrafts { // 说到的那台服务器删了，反馈也留着
 		t.Errorf("重开以后还在：%d", n)
 	}
 }

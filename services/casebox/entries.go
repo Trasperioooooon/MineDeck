@@ -62,7 +62,7 @@ func (s *store) putEntry(ctx context.Context, e entry) error {
 		if err != nil {
 			return err
 		}
-		for _, q := range []string{"DELETE FROM entry_prints WHERE entry_id = ?", "DELETE FROM entry_mods WHERE entry_id = ?", "UPDATE reports SET status = 'new', entry_id = NULL WHERE entry_id = ?"} {
+		for _, q := range []string{"DELETE FROM entry_prints WHERE entry_id = ?", "DELETE FROM entry_mods WHERE entry_id = ?", "UPDATE reports SET status = CASE WHEN issue = '' THEN 'new' ELSE status END, entry_id = NULL WHERE entry_id = ?"} {
 			if _, err := tx.Exec(q, id); err != nil {
 				return err
 			}
@@ -71,7 +71,7 @@ func (s *store) putEntry(ctx context.Context, e entry) error {
 			if _, err := tx.Exec("INSERT INTO entry_prints (print, entry_id) VALUES (?, ?) ON CONFLICT (print) DO UPDATE SET entry_id = excluded.entry_id", p, id); err != nil {
 				return err
 			}
-			if _, err := tx.Exec("UPDATE reports SET status = 'merged', entry_id = ? WHERE print = ? AND kind = 'fault'", id, p); err != nil {
+			if _, err := tx.Exec("UPDATE reports SET status = 'merged', entry_id = ? WHERE print = ? AND kind = 'fault' AND status <> 'ignored'", id, p); err != nil {
 				return err
 			}
 		}

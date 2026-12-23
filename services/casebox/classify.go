@@ -69,6 +69,7 @@ var (
 	coreRe   = regexp.MustCompile(`^([^（\s]+)(?: ([^（\s]+))?(?:（Minecraft ([^）]+)）)?$`)
 	ruleRe   = regexp.MustCompile(`^规则：\S+（(.+)）$`)
 	changeRe = regexp.MustCompile(`^(\S+) 从 (\S+) 换成 (\S+)$`)
+	notMods  = regexp.MustCompile(` |(?:Error|Exception)$`) // 「mixin:异常 in 类名」后面不是模组
 	unescape = regexp.MustCompile("\\\\([\\\\`*_{}\\[\\]<>#|~!])")
 )
 
@@ -81,9 +82,11 @@ func parse(text string) parsed {
 	if q, ok := sec["问题"]; ok {
 		p.Kind, problem = "app", q
 	}
+	var prints []string // 修好一个又露出下一个时不止一种，以最后一种为准：日志、原因和解决办法说的都是它
 	for _, l := range strings.Split(problem, "\n") {
-		if v, ok := strings.CutPrefix(l, "特征："); ok && p.Print == "" {
-			p.Print = v
+		if v, ok := strings.CutPrefix(l, "特征："); ok {
+			prints = append(prints, v)
+			p.Print, p.Title = v, ""
 		} else if m := ruleRe.FindStringSubmatch(l); m != nil && p.Title == "" {
 			p.Title = m[1]
 		}
@@ -113,11 +116,13 @@ func parse(text string) parsed {
 			p.Mods = append(p.Mods, modRef{id, ver, role})
 		}
 	}
-	if _, ids, ok := strings.Cut(p.Print, ":"); ok && !strings.Contains(ids, " ") { // 「crash:异常 in 类名」后面不是模组
+	for _, print := range slices.Backward(prints) {
+		rule, ids, _ := strings.Cut(print, ":")
+		if rule == "crash" || rule == "watchdog" || notMods.MatchString(ids) {
+			continue
+		}
 		for _, id := range strings.Split(ids, ",") {
-			if rule, _, _ := strings.Cut(p.Print, ":"); rule != "crash" && rule != "watchdog" {
-				add("involved", id, "")
-			}
+			add("involved", id, "")
 		}
 	}
 	for _, l := range strings.Split(p.Change, "\n") {

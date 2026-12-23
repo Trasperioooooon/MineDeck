@@ -293,6 +293,18 @@ func TestPickLogCrashShapes(t *testing.T) {
 	if got := PickLog([]string{"[12:00:00 INFO]: 小明 joined the game", "[12:00:01 WARN]: 小明 lost something", "[12:00:02 ERROR]: 小明 broke it"}, nil); len(got) != 0 {
 		t.Errorf("有玩家以后的单行警告、报错不该收：%v", got)
 	}
+	// Waterfall 的警告也只留最后几条；Java 申请不到内存时直接打的几行，开着的时候也要
+	var warns []string
+	for i := range 30 {
+		warns = append(warns, "20:15:00 [WARNING] could not load "+itoa(i))
+	}
+	if got := PickLog(warns, nil); len(got) != maxWarns {
+		t.Errorf("警告留了 %d 条", len(got))
+	}
+	oom := "# There is insufficient memory for the Java Runtime Environment to continue."
+	if got := PickLog([]string{done, "[12:00:01 WARN]: 小明 lost something", oom}, []string{oom}); len(got) != 1 || got[0] != oom {
+		t.Errorf("内存不够的证据：%v", got)
+	}
 	// 聊天里说到报错的字样，被规则当成证据，也不收；YAML 报错引用的配置原文不收
 	chat := "[12:30:05 INFO]: 小明: 有人知道 java.lang.OutOfMemoryError: Java heap space 怎么解决吗"
 	if got := PickLog([]string{done, chat}, []string{chat}); len(got) != 0 {

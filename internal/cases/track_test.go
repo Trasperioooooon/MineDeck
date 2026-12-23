@@ -2,6 +2,7 @@ package cases
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -558,21 +559,25 @@ func TestSubmitAndWithdraw(t *testing.T) {
 		t.Fatalf("和看过的不一样，不该发：%v", err)
 	}
 	for _, x := range []struct {
-		code int
-		body string
-		want string
-	}{{429, "", "太频繁"}, {503, `{"ok":false,"error":"暂时不能接收"}`, "暂时不能接收"}, {502, "<html>", "HTTP 502"}, {200, "<html>", "HTTP 200"}} {
+		code   int
+		body   string
+		want   string
+		unsure bool
+	}{{429, "", "太频繁", false}, {503, `{"ok":false,"error":"暂时不能接收"}`, "暂时不能接收", false}, {502, "<html>", "HTTP 502", false},
+		{504, "<html>", "未确认", true}, {200, "<html>", "未确认", true}, {429, "", "太频繁", true}} { // 说不准的在前，后来被拒绝也还是说不准
 		code, body = x.code, x.body
-		if err := b.s.Submit(t.Context(), id, omit, r.Digest); err == nil || !strings.Contains(err.Error(), x.want) || b.one().Submitted {
-			t.Fatalf("%d：%v", x.code, err)
+		err := b.s.Submit(t.Context(), id, omit, r.Digest)
+		if it := b.one(); err == nil || !strings.Contains(err.Error(), x.want) || it.Submitted != x.unsure || it.Unsure != x.unsure {
+			t.Fatalf("%d：%v %+v", x.code, err, it)
 		}
 	}
+	again := got[len(got)-1].Token
 	code, body = 200, `{"ok":true}`
-	if err := b.s.Submit(t.Context(), id, omit, r.Digest); err != nil || !b.one().Submitted {
+	if err := b.s.Submit(t.Context(), id, omit, r.Digest); err != nil || !b.one().Submitted || b.one().Unsure {
 		t.Fatal(err)
 	}
 	last := got[len(got)-1]
-	if last.Text != r.Text || last.Check() != nil || last.Token != got[0].Token {
+	if last.Text != r.Text || last.Check() != nil || last.Token != again {
 		t.Fatalf("%v %+v", last.Check(), last)
 	}
 	if raw, _ := json.Marshal(b.one()); strings.Contains(string(raw), last.Token) {
@@ -594,6 +599,71 @@ func TestSubmitAndWithdraw(t *testing.T) {
 	}
 	if err := b2.s.Submit(t.Context(), "c_none", nil, ""); err != ErrNoCase {
 		t.Fatal(err)
+	}
+}
+
+// 发出去了、回应断在路上：官网可能已经收下。同样的故障再出也另记一条，留着这条好撤回。根本没连上的不算提交过。
+func TestSubmitUnsure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if c, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			c.Close()
+		}
+	}))
+	b := newBench(t, t.TempDir())
+	b.s.o.Endpoint = srv.URL
+	b.crash("missing-deps", "缺少前置模组", "flywheel")
+	id, inst := b.one().ID, b.one().Inst
+	if err := b.s.Resolve(id); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := b.s.Report(id, nil)
+	b.s.o.Endpoint = "http://127.0.0.1:1"
+	if err := b.s.Submit(t.Context(), id, nil, r.Digest); err == nil || b.one().Submitted {
+		t.Fatalf("没连上不算：%v", err)
+	}
+	b.s.o.Endpoint = srv.URL
+	if err := b.s.Submit(t.Context(), id, nil, r.Digest); err == nil || !b.one().Unsure {
+		t.Fatalf("说不准的要记着：%v", err)
+	}
+	srv.Close()
+	b.crash("missing-deps", "缺少前置模组", "flywheel")
+	if l := b.s.List(inst); len(l) != 2 || l[0].State != Open || l[1].ID != id || !l[1].Unsure {
+		t.Fatalf("%+v", l)
+	}
+}
+
+// 提交还没回来时撤回、再提交、删除都不做：交错着来会把凭证弄丢，官网上的那份再也撤不回。
+func TestSubmitBusy(t *testing.T) {
+	in, out := make(chan bool), make(chan bool)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		in <- true
+		<-out
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	b := newBench(t, t.TempDir())
+	b.s.o.Endpoint = srv.URL
+	b.crash("missing-deps", "缺少前置模组", "flywheel")
+	id := b.one().ID
+	if err := b.s.Resolve(id); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := b.s.Report(id, nil)
+	res := make(chan error)
+	go func() { res <- b.s.Submit(t.Context(), id, nil, r.Digest) }()
+	<-in
+	for name, err := range map[string]error{"撤回": b.s.Withdraw(t.Context(), id), "再提交": b.s.Submit(t.Context(), id, nil, r.Digest), "删除": b.s.Delete(id)} {
+		if err != ErrBusy {
+			t.Errorf("%s：%v", name, err)
+		}
+	}
+	out <- true
+	if err := <-res; err != nil || !b.one().Submitted {
+		t.Fatal(err)
+	}
+	if err := b.s.Delete(id); err != nil {
+		t.Errorf("做完了就能删：%v", err)
 	}
 }
 

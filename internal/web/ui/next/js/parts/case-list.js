@@ -2,7 +2,7 @@
 // 能分享、撤回、标记为已解决、删除。每一行同时只做一件事，做完只动那一行。
 // 「反馈问题」的草稿（parts/feedback.js）用同一个列表，经 openRecords 换掉标题、地址和说法。
 
-import { isLeft } from "../core/api.js";
+import { api } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { ms, reduced } from "../core/motion.js";
 import { confirm, openModal } from "../kit/confirm.js";
@@ -10,7 +10,7 @@ import { attachVScroll } from "../kit/scroll.js";
 import { errorState, skeletonRows } from "../kit/states.js";
 import { toastErr } from "../kit/toast.js";
 import { icon } from "../lib/icons.js";
-import { openCaseShare } from "./case-share.js";
+import { closeOnLeave, notifyCases, openCaseShare } from "./case-share.js";
 
 /** 「今天 14:06」「昨天 21:40」「12-18」。 */
 export function caseTime(iso, now = new Date()) {
@@ -27,30 +27,34 @@ export function caseTime(iso, now = new Date()) {
 /** 一行说明：怎么修好的（人或 AI 写的优先，没写用程序比出来的改动），后面跟现在的状态。 */
 export function caseSummary(c) {
   const how = c.fix || c.change || "";
-  if (c.state === "fixed") return [how || "已解决", c.submitted ? "已提交" : ""].filter(Boolean).join(" · ");
+  if (c.state === "fixed") return [how || "已解决", sentText(c)].filter(Boolean).join(" · ");
   if (c.confirm) return `${how}，等待确认`;
   return how ? `${how}，尚未解决` : "尚未解决";
 }
 
-export function openCaseList({ api, inst }) {
+/** 提交过的写「已提交」；发出去没等到回应的，撤回一次就能确定。 */
+export const sentText = c => (c.unsure ? "提交结果未确认" : c.submitted ? "已提交" : "");
+
+export function openCaseList({ wait, inst }) {
   return openRecords({
-    api,
+    wait,
     title: "故障记录",
     url: `/api/instances/${encodeURIComponent(inst)}/cases`,
     empty: "暂无故障记录",
     share: "查看并分享报告",
     delTitle: "删除这条故障记录？",
     summary: caseSummary,
-    open: c => openCaseShare({ api, inst, id: c.id }),
+    open: c => openCaseShare({ wait, inst, id: c.id }),
   });
 }
 
 /** 通用的一列。o.add 是标题右边多放的一颗键：{ label, run }。 */
-export function openRecords({ api, title, url, empty, share, delTitle, summary, open, add = null }) {
+export function openRecords({ wait = null, title, url, empty, share, delTitle, summary, open, add = null }) {
   const listEl = h("div", { class: "csr-list" });
   let ctl = null;
   let vs = null;
-  let changed = false;
+  let seq = 0;
+  const busy = new Set(); // 正在处理的那几行，整列重画以后仍锁着
 
   const btn = (ic, label, fn, cls = "") => h("button", { type: "button", class: `k-btn-ico ${cls}`.trim(), "aria-label": label, "data-tip": label, html: icon(ic), onclick: fn });
   const item = c => `/api/cases/${encodeURIComponent(c.id)}`;
@@ -66,28 +70,34 @@ export function openRecords({ api, title, url, empty, share, delTitle, summary, 
   function rowOf(c) {
     const fixed = c.state !== "open"; // 反馈没有「修没修好」，都能提交
     const row = h("div", { class: "csr-it", "data-case": c.id });
+    row.inert = busy.has(c.id);
     // 一行里的几颗键共用一把锁：请求没回来以前再点哪颗都不算
     const once = fn => async () => {
-      if (row.inert) return;
+      if (busy.has(c.id)) return;
+      busy.add(c.id);
       row.inert = true;
-      try { await fn(); } catch (e) { if (!isLeft(e)) throw e; } finally { row.inert = false; }
+      try {
+        await fn();
+      } finally {
+        busy.delete(c.id);
+        for (const el of listEl.children) if (el.dataset.case === c.id) el.inert = false;
+      }
     };
     const act = (what, req) => once(async () => {
       try {
         await req();
       } catch (e) {
-        if (isLeft(e)) throw e;
         toastErr(what, e);
         return;
       }
-      changed = true;
+      notifyCases();
       await reload();
     });
     const main = c.submitted
       ? btn("archiveRestore", "撤回提交", act("无法撤回，请稍后重试", () => api.post(`${item(c)}/withdraw`)))
       : fixed
         ? btn("share", share, once(async () => {
-            if (await open(c) === "sent") changed = true;
+            await open(c);
             await reload();
           }))
         : btn("check", "标记为已解决", act("无法标记为已解决", () => api.post(`${item(c)}/resolve`)));
@@ -96,11 +106,10 @@ export function openRecords({ api, title, url, empty, share, delTitle, summary, 
       try {
         await api.del(item(c));
       } catch (e) {
-        if (isLeft(e)) throw e;
         toastErr("无法删除记录", e);
         return;
       }
-      changed = true;
+      notifyCases();
       if (!reduced() && row.isConnected) {
         row.classList.add("is-gone");
         await new Promise(r => setTimeout(r, ms("--dur-remove") || 160));
@@ -122,22 +131,22 @@ export function openRecords({ api, title, url, empty, share, delTitle, summary, 
   }
 
   async function reload() {
+    const my = ++seq;
     try {
       const list = await api.get(url);
-      if (ctl.closed) return;
+      if (ctl.closed || my !== seq) return;
       paint(Array.isArray(list) ? list : []);
       if (vs) vs.paint();
     } catch (e) {
-      if (isLeft(e)) { ctl.close(); return; }
-      if (!ctl.closed) listEl.replaceChildren(errorState(`无法读取${title}`, e, { onRetry: reload }));
+      if (!ctl.closed && my === seq) listEl.replaceChildren(errorState(`无法读取${title}`, e, { onRetry: reload }));
     }
   }
 
-  const { promise } = openModal({
+  const { promise, api: modal } = openModal({
     title,
     width: 520,
     headAction: [add ? h("button", { type: "button", class: "k-btn k-btn-sm", text: add.label, onclick: async () => {
-      if (await add.run() === "sent") changed = true;
+      try { await add.run(); } catch (e) { toastErr(`无法${add.label}`, e); return; }
       if (!ctl.closed) reload();
     } }) : null, h("button", { type: "button", class: "k-btn-ico", "aria-label": "关闭", html: icon("x"), onclick: () => ctl.close() })].filter(Boolean),
     extra: () => listEl,
@@ -152,8 +161,6 @@ export function openRecords({ api, title, url, empty, share, delTitle, summary, 
       reload();
     },
   });
-  return promise.then(() => {
-    if (vs) vs.destroy();
-    return changed;
-  });
+  closeOnLeave(wait, promise, modal);
+  return promise.then(() => { if (vs) vs.destroy(); });
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -97,6 +98,11 @@ func TestParse(t *testing.T) {
 	if p := parse(text("crash:NullPointerException in com.a.B.c", "服务器异常退出", "", "", "", "", "")); len(p.Mods) != 2 || p.Core != "" {
 		t.Errorf("%+v", p)
 	}
+	// 不止一种故障：以最后一种为准，前面几种提到的模组仍搜得到
+	two := "### 故障\n\n```text\n特征：missing-deps:flywheel\n规则：missing-deps（缺少前置模组）\n启动过程中退出，出现 1 次\n\n特征：mixin:MixinApplyError\n规则：mixin（Mixin 冲突）\n```\n"
+	if p := parse(two); p.Print != "mixin:MixinApplyError" || p.Title != "Mixin 冲突" || fmt.Sprint(p.Mods) != "[{flywheel  involved}]" {
+		t.Errorf("%+v", p)
+	}
 	bug := "### 问题\n\n换过 Java 以后仍用旧的\n第二行\n\n### 复现步骤\n\n换一次\n\n### 环境\n\n```text\nMineDeck：3.5.0\n```\n\n" + casewire.Mark + "\n"
 	if p := parse(bug); p.Kind != "app" || p.Title != "换过 Java 以后仍用旧的" || p.App != "3.5.0" || categoryOf(p.Kind, p.Print) != "app" {
 		t.Errorf("%+v", p)
@@ -133,6 +139,7 @@ func TestSearch(t *testing.T) {
 		{filter{}, []string{"机械动力"}, "1"},
 		{filter{}, []string{"飞轮"}, "1"}, // 两个字的
 		{filter{}, []string{"RenderHook"}, "2"},
+		{filter{}, []string{"rH"}, "2"}, // 只在日志里的短词
 		{filter{}, []string{"内存不够"}, "3"},
 		{filter{}, []string{"flywheel", "sodium"}, ""},
 		{filter{}, []string{`a"b OR *`}, ""},
@@ -202,9 +209,22 @@ func TestEntries(t *testing.T) {
 	if l, _ := r.s.listEntries(ctx, nil, "", ""); len(l) != 2 || l[0].Reports != 0 || l[1].Reports != 3 {
 		t.Fatalf("%+v", l)
 	}
+	// 标过不处理的不算进来；转成了 issue 的，条目不再要这种特征时也不退回「没整理」
+	if err := errors.Join(r.s.setReport(ctx, casewire.ID(tok(1)), "ignored", ""), r.s.setReport(ctx, casewire.ID(tok(2)), "merged", "https://example.com/1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.s.putEntry(ctx, entry{Slug: "other", Category: "deps", Title: "另一条", Fix: "换个办法"}); err != nil {
+		t.Fatal(err)
+	}
+	if a, b, c := r.find(filter{Status: "ignored"}), r.find(filter{Status: "merged"}), r.find(filter{Status: "new"}); a != "1" || b != "2" || c != "4 3" && c != "3 4" {
+		t.Fatalf("不处理 %q，已整理 %q，没整理 %q", a, b, c)
+	}
 	e.Title = "改了名字"
 	if err := r.s.putEntry(ctx, e); err != nil {
 		t.Fatal(err)
+	}
+	if a := r.find(filter{Status: "ignored"}); a != "1" {
+		t.Fatalf("重新归类不该动不处理的：%q", a)
 	}
 	if l, _ := r.s.listEntries(ctx, []string{"机械动力"}, "", ""); len(l) != 0 {
 		t.Error("旧标题不该还搜得到")

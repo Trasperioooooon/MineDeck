@@ -433,6 +433,8 @@ var (
 	// 几种 mclog 不认的时间写法，换成它认得的：Forge 的「[02Nov2026 12:00:00.100]」、Waterfall 的「20:15:00 [INFO] 」
 	datedRe  = regexp.MustCompile(`^\[\d{2}[A-Za-z]{3}\.?\d{4} (\d{2}:\d{2}:\d{2})[.,]\d+\]`)
 	bungeeRe = regexp.MustCompile(`^(\d{2}:\d{2}:\d{2}) \[([A-Z]+)\] `)
+	// Java 申请不到内存、自己退出时直接打的几行，什么时候都可能出现
+	nativeRe = regexp.MustCompile(`^# (?:There is insufficient memory for the Java Runtime|Native memory allocation \(\w+\) failed)`)
 )
 
 const (
@@ -504,7 +506,8 @@ func PickLog(lines, evidence []string) []string {
 		}
 		info := head && (l.Level == "INFO" || l.Level == "DEBUG" || l.Level == "TRACE")
 		// 玩家在聊天里说到「OutOfMemoryError」也会被规则认出来：启动完成以后，INFO 和认不出格式、又不像堆栈的行不当证据
-		chat := ready && (info || !head && !traceRe.MatchString(text) && text[0] != '\t')
+		native := !head && nativeRe.MatchString(text)
+		chat := ready && (info || !head && !native && !traceRe.MatchString(text) && text[0] != '\t')
 		isEv := ev[strings.TrimSpace(text)] && !personalRe.MatchString(text) && !chat
 		lv := diag.LineLevel(text)
 		if !head { // 接在上一条后面
@@ -514,6 +517,9 @@ func PickLog(lines, evidence []string) []string {
 			detail := lv == "error" || isEv || cur != nil && !cur.late && !cur.warn && text[0] == '\t' // 用空格缩进的多半是 YAML 报错引用的配置原文
 			if !detail || personalRe.MatchString(text) {
 				continue
+			}
+			if native {
+				cur = nil // 和上一条无关
 			}
 			if cur == nil {
 				if !isEv && lv != "error" {
@@ -535,7 +541,7 @@ func PickLog(lines, evidence []string) []string {
 			continue
 		}
 		exc := frame || diag.LineLevel(l.Body) == "error" || l.Level == "FATAL"
-		b := block{warn: lv == "warn", late: ready, keep: isEv, exc: exc, wrap: exc}
+		b := block{warn: lv == "warn" || l.Level == "WARNING", late: ready, keep: isEv, exc: exc, wrap: exc}
 		if !personalRe.MatchString(text) {
 			b.lines = []string{text}
 		}

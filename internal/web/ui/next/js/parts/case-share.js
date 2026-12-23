@@ -4,8 +4,10 @@
 //
 // 要守住的一条：屏幕上的就是发出去的。所以提交、复制之前都先 settle：把改过的字存下（后端会再隐去里面的个人信息）、
 // 取一份最新的，和屏幕上的对不上就停下来让人再看一眼；提交时带上这一份的摘要，后端对不上也不发。
+//
+// 请求不绑在页面上（用 core/api.js 的 api）：换页时弹窗跟着关，但写过的字还要存，点了提交的也要做完。
 
-import { isLeft } from "../core/api.js";
+import { api } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { openModal } from "../kit/confirm.js";
 import { copyText } from "../kit/copy.js";
@@ -35,14 +37,23 @@ const KINDS = {
   },
 };
 
+/** 记录变了（提交、撤回、删除……）：控制台横幅和助手末尾那一行听这个，各自重新取。 */
+export const CASES_CHANGED = "minedeck:cases";
+export const notifyCases = () => window.dispatchEvent(new Event(CASES_CHANGED));
+
+/** 离开打开它的那一页时关掉弹窗。wait 是 ctx.wait，不属于哪一页的（助手抽屉）不给。 */
+export function closeOnLeave(wait, promise, ctl) {
+  if (wait) wait(promise).catch(() => ctl.close());
+}
+
 /** 和后端 tidy 一样整理：去掉两头空白和空行。比较「存进去的和写的是不是一样」用。 */
 const tidy = s => String(s || "").split("\n").map(x => x.trim()).filter(Boolean).join("\n");
 
 /**
  * 不碰界面的那一半：报告、去掉了哪几段、改了还没存的字。
- * api：{ get, put, post }；请求按先后编号，晚回来的旧结果不要。
+ * 请求按先后编号，晚回来的旧结果不要。
  */
-export function createCaseDraft({ api, inst = "", id, kind = "fault" }) {
+export function createCaseDraft({ inst = "", id, kind = "fault" }) {
   const base = `/api/cases/${encodeURIComponent(id)}`;
   const omit = new Set();
   const edits = {}; // 能改的几段：只放改过还没存的
@@ -100,10 +111,10 @@ export function createCaseDraft({ api, inst = "", id, kind = "fault" }) {
  * 打开弹窗；提交成功落定为 "sent"，否则 "closed"。没提交就关掉的，写过的字照样存下。
  * kind："fault" 故障报告，"app" 反馈 MineDeck 的问题；blank：是新的一份，能填的几段都展开。
  */
-export function openCaseShare({ api, inst, id, kind = "fault", blank = false }) {
+export function openCaseShare({ wait = null, inst, id, kind = "fault", blank = false }) {
   const K = KINDS[kind];
   const NOTE_TIP = K.noteTip;
-  const draft = createCaseDraft({ api, inst, id, kind });
+  const draft = createCaseDraft({ inst, id, kind });
   const open = new Set();
   const rows = new Map(); // 段编号 → { el, sum, body, sw }
   const scrolls = [];
@@ -140,6 +151,7 @@ export function openCaseShare({ api, inst, id, kind = "fault", blank = false }) 
       const ta = h("textarea", { class: "csr-ta", rows: "2", maxlength: s.max ? String(s.max) : undefined, "aria-label": s.title, value: draft.textOf(s) });
       ta.addEventListener("input", () => {
         draft.edit(s.id, ta.value);
+        r.shown = ta.value; // 框里现在是什么就记什么：后端隐去名字以后哪怕和最初那一份一样，也要把框换掉
         r.sum.textContent = sumText(s);
         setNote();
       });
@@ -213,7 +225,6 @@ export function openCaseShare({ api, inst, id, kind = "fault", blank = false }) 
       syncButtons(false);
       if (blank) listEl.querySelector("textarea")?.focus({ preventScroll: true });
     } catch (e) {
-      if (isLeft(e)) { ctl.close("closed"); return; }
       if (ctl.closed) return;
       listEl.replaceChildren(errorState("无法读取故障报告", e, { onRetry: load }));
     }
@@ -235,7 +246,7 @@ export function openCaseShare({ api, inst, id, kind = "fault", blank = false }) 
     try {
       await fn();
     } catch (e) {
-      if (isLeft(e)) { ctl.setBusy(false); ctl.close("closed"); return; }
+      if (ctl.closed) return;
       if (e && e.status === 409) await recheck();
       else setNote(label === "正在提交…" ? "提交失败，可稍后重试或复制报告" : "无法整理报告，请稍后重试", { bad: true, tip: (e && (e.hint || e.message)) || "" });
     } finally {
@@ -249,7 +260,7 @@ export function openCaseShare({ api, inst, id, kind = "fault", blank = false }) 
   }
 
   async function recheck() {
-    try { await draft.refresh(); } catch (e) { if (isLeft(e)) throw e; }
+    try { await draft.refresh(); } catch { /* 取不到就先留着原来的，提交前还会再取 */ }
     paint();
     setNote("内容已更新，请确认后再次提交", { bad: true, tip: "" });
   }
@@ -275,9 +286,9 @@ export function openCaseShare({ api, inst, id, kind = "fault", blank = false }) 
       return;
     }
     paint();
-    await draft.submit();
+    try { await draft.submit(); } finally { notifyCases(); } // 没成功也可能已经送到，记录会变
     result = "sent";
-    paintSent();
+    if (!ctl.closed) paintSent();
   });
 
   const copy = () => work("提交", async () => {
@@ -301,7 +312,7 @@ export function openCaseShare({ api, inst, id, kind = "fault", blank = false }) 
     done.focus({ preventScroll: true });
   }
 
-  const { promise } = openModal({
+  const { promise, api: modal } = openModal({
     title: K.title,
     width: 600,
     headAction: [
@@ -314,17 +325,18 @@ export function openCaseShare({ api, inst, id, kind = "fault", blank = false }) 
       { key: "send", label: "提交", tone: "primary", disabled: true, onClick: () => { send(); return false; } },
     ],
     backdropClose: false,
-    onMount: api => {
-      ctl = api;
-      api.dlg.classList.add("csr-dlg");
-      api.acts.prepend(noteEl);
+    onMount: m => {
+      ctl = m;
+      m.dlg.classList.add("csr-dlg");
+      m.acts.prepend(noteEl);
       scrolls.push(attachVScroll(listEl));
       load();
     },
   });
+  closeOnLeave(wait, promise, modal);
   return promise.then(async () => {
     scrolls.forEach(s => s.destroy());
-    if (result !== "sent") await draft.save().catch(e => { if (!isLeft(e)) toastErr("填写的内容未能保存", e); });
+    if (result !== "sent") await draft.save().catch(e => toastErr("填写的内容未能保存", e));
     return result;
   });
 }

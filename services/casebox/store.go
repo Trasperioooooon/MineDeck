@@ -242,7 +242,7 @@ func (s *store) search(ctx context.Context, words []string, f filter) ([]hit, er
 		order = "bm25(reports_fts, 10, 8, 8, 5, 5, 3, 1), r.at DESC" // 特征、标题、模组里的比日志里的要紧
 	}
 	for _, w := range short {
-		where += ` AND (r.print || ' ' || r.title || ' ' || r.mods || ' ' || r.cause || ' ' || r.fix || ' ' || r.change) LIKE ? ESCAPE '\'`
+		where += ` AND (r.print || ' ' || r.title || ' ' || r.mods || ' ' || r.cause || ' ' || r.fix || ' ' || r.change || ' ' || r.log) LIKE ? ESCAPE '\'`
 		args = append(args, "%"+likeEscape(w)+"%")
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT r.id, r.at, r.category, r.print, r.title, r.core, r.mc, r.mods, r.cause, r.fix, r.change, r.status, coalesce(e.slug, ''), r.issue
@@ -352,9 +352,9 @@ func (s *store) body(ctx context.Context, id string) (string, error) {
 	return b, err
 }
 
-// setReport 改一份报告的处理状态；issue 不为空时记下转成了哪条 issue。
+// setReport 改一份报告的处理状态；issue 不为空时记下转成了哪条 issue。不处理的不再算在条目上。
 func (s *store) setReport(ctx context.Context, id, status, issue string) error {
-	res, err := s.db.ExecContext(ctx, "UPDATE reports SET status = ?, issue = CASE WHEN ? = '' THEN issue ELSE ? END WHERE id = ?", status, issue, issue, id)
+	res, err := s.db.ExecContext(ctx, "UPDATE reports SET status = ?, issue = CASE WHEN ? = '' THEN issue ELSE ? END, entry_id = CASE WHEN ? = 'ignored' THEN NULL ELSE entry_id END WHERE id = ?", status, issue, issue, status, id)
 	return one(res, err)
 }
 

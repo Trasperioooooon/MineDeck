@@ -209,6 +209,57 @@ module.exports = {
     await t.until(async () => (await page.locator(DLG).count()) === 0, "换页以后弹窗收掉");
   },
 
+  "已经隐去过的字又改回真名：框里要换回隐去以后的，不能只有发出去的是对的": async t => {
+    const page = await open(t, { names: ["小明"] }, { list: [{ cause: "<玩家>进服时崩溃" }] });
+    await openShare(t, page);
+    await page.click(`${DLG} [data-sec="cause"] .csr-x`);
+    await page.fill(`${DLG} [data-sec="cause"] textarea`, "小明进服时崩溃");
+    await btn(page, "send").click();
+    await t.until(async () => (await note(page)) === "内容已更新，请确认后再次提交", "停下来");
+    t.eq(await page.inputValue(`${DLG} [data-sec="cause"] textarea`), "<玩家>进服时崩溃", "框里换成隐去以后的");
+  },
+
+  "离开页面：弹窗跟着关，写过的字存下": async t => {
+    const page = await open(t, {});
+    await openShare(t, page);
+    await page.click(`${DLG} [data-sec="cause"] .csr-x`);
+    await page.fill(`${DLG} [data-sec="cause"] textarea`, "写了一半");
+    await page.evaluate(() => { location.hash = "#/settings/about"; });
+    await t.until(async () => (await page.locator(DLG).count()) === 0, "分享弹窗关了");
+    await t.until(() => S(t).list[INST][0].cause === "写了一半", "字存下了");
+    // 列表上面叠着分享弹窗，两层一起关
+    await page.evaluate(h => { location.hash = h; }, url());
+    await page.waitForSelector(BAN);
+    await openList(page);
+    await page.click(`${DLG} [aria-label="查看并分享报告"]`);
+    await page.waitForSelector(`${DLG} [data-sec="mods"]`);
+    await page.evaluate(() => { location.hash = "#/settings/about"; });
+    await t.until(async () => (await page.locator(DLG).count()) === 0, "两层都关了");
+  },
+
+  "提交后没等到回应：写明未确认，能撤回；撤回途中别的行做完，这一行仍锁着": async t => {
+    t.allowErrors = true;
+    const page = await open(t, { submitFail: { code: 500, msg: "没有收到官网的回应，结果未确认", unsure: true } }, { list: [{ fix: "装上 Flywheel" }, { state: "open", title: "内存不够", change: "" }] });
+    await openShare(t, page);
+    await btn(page, "send").click();
+    await t.until(async () => (await note(page)).startsWith("提交失败"), "写明没成功");
+    await page.keyboard.press("Escape");
+    await t.until(async () => (await page.locator(BAN).count()) === 0, "横幅收起");
+    await openList(page);
+    const row = n => page.locator(`${DLG} .csr-it`).nth(n);
+    await row(0).waitFor();
+    t.eq(await row(0).locator(".csr-m span").textContent(), "装上 Flywheel · 提交结果未确认", "写明未确认");
+    await t.state({ cases: { delay: 1500, delayOn: "withdraw" } });
+    await row(0).locator('[aria-label="撤回提交"]').click();
+    await row(1).locator('[aria-label="标记为已解决"]').click();
+    await row(1).locator('[aria-label="查看并分享报告"]').waitFor();
+    t.ok(await row(0).evaluate(el => el.inert), "整列重画以后仍锁着");
+    await row(0).locator('[aria-label="查看并分享报告"]').waitFor();
+    t.ok(!(await row(0).evaluate(el => el.inert)), "做完放开");
+    t.eq(calls(t, "withdraw").length, 1, "只撤回一次");
+    await page.waitForSelector(BAN); // 横幅不用重新进页面就出来
+  },
+
   "AI 助手：这个会话里修好的，对话末尾出一行，分享完收起；不是这台、不是这次的不出": async t => {
     await t.state({ stage4: { active: true, diag: NO_DIAG }, ai: { preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-x" }, cases: { list: { [INST]: [{ fixedAt: new Date(Date.now() - 864e5).toISOString(), opened: new Date(Date.now() - 9e7).toISOString() }] } } });
     const page = await t.open("#/");

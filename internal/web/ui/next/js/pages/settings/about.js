@@ -281,7 +281,7 @@ export function mount(ctx) {
     if (fbBusy) return;
     fbBusy = true;
     try {
-      await openFeedback({ api: ctx.api });
+      await openFeedback({ wait: ctx.wait });
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("无法打开反馈", e);

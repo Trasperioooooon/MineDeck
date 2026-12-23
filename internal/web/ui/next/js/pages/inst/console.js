@@ -900,7 +900,6 @@ export function mountConsole(ctx, shell) {
         ctx.run(loadExtras);
       }
     },
-    onCasesChanged() { ctx.run(caseBanner.load); }, // 在「故障记录」里分享、撤回、删除过
     destroy() {
       if (flushRaf) {
         cancelAnimationFrame(flushRaf);

@@ -126,7 +126,7 @@ func (s *Service) onCrash(inst string) {
 	if c == nil {
 		// 刚说修好又出同样的故障：没修好
 		c = s.lastLocked(inst, func(c *Case) bool {
-			return c.State == Fixed && c.SubmittedAt.IsZero() && now.Sub(c.FixedAt) < reopenAfter && c.Faults[len(c.Faults)-1].Print == f.Print
+			return c.State == Fixed && !c.sent() && now.Sub(c.FixedAt) < reopenAfter && c.Faults[len(c.Faults)-1].Print == f.Print
 		})
 		if c != nil {
 			c.State, c.After, c.FixedAt, c.FixedBy, c.Hidden = Open, nil, time.Time{}, "", false

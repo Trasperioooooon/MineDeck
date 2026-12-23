@@ -45,6 +45,7 @@ type BugItem struct {
 	Session   string    `json:"session,omitempty"`
 	Opened    time.Time `json:"opened"`
 	Submitted bool      `json:"submitted"`
+	Unsure    bool      `json:"unsure,omitempty"`
 }
 
 // Feedback 所有反馈，新的在前；还空着的不列。
@@ -55,7 +56,7 @@ func (s *Service) Feedback() []BugItem {
 	out := []BugItem{}
 	for _, c := range slices.Backward(s.cases) {
 		if c.Bug != nil && c.Bug.Problem != "" {
-			out = append(out, BugItem{ID: c.ID, Inst: c.Inst, Title: oneLine(c.Bug.Problem), By: c.Bug.By, Session: c.Bug.Session, Opened: c.Opened, Submitted: !c.SubmittedAt.IsZero()})
+			out = append(out, BugItem{ID: c.ID, Inst: c.Inst, Title: oneLine(c.Bug.Problem), By: c.Bug.By, Session: c.Bug.Session, Opened: c.Opened, Submitted: c.sent(), Unsure: c.sent() && c.SubmittedAt.IsZero()})
 		}
 	}
 	return out
@@ -77,7 +78,7 @@ func (s *Service) DraftBug(inst, by, session string, e BugEdit) error {
 	var c *Case
 	waiting := 0
 	for _, x := range s.cases {
-		if x.Bug == nil || !x.SubmittedAt.IsZero() || x.Bug.Problem == "" {
+		if x.Bug == nil || x.sent() || x.Bug.Problem == "" {
 			continue
 		}
 		waiting++

@@ -685,10 +685,7 @@ export function mount(ctx) {
           {
             label: "故障记录…",
             icon: "clock",
-            onSelect: () => ctx.run(async () => {
-              const changed = await openCaseList({ api: ctx.api, inst: inst.name });
-              if (changed && activeTabHandle && typeof activeTabHandle.onCasesChanged === "function") activeTabHandle.onCasesChanged();
-            }),
+            onSelect: () => ctx.run(() => openCaseList({ wait: ctx.wait, inst: inst.name })),
           },
           { sep: true },
           {

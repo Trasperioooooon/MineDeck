@@ -8,7 +8,7 @@ import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
-import { openCaseShare } from "../../parts/case-share.js";
+import { CASES_CHANGED, openCaseShare } from "../../parts/case-share.js";
 
 const POLL_MS = 15000; // 有没修好的故障、服务器又开着：隔一会儿看一眼修好了没有
 const FRESH_MS = 24 * 3600 * 1000; // 修好一天以后不再占着控制台
@@ -84,7 +84,7 @@ export function createCaseBanner(ctx, { name, slot, blocked, running, onPaint })
           ? h("button", {
               type: "button",
               class: "in-dga",
-              onclick: () => act("无法打开故障报告", () => openCaseShare({ api: ctx.api, inst: name, id: c.id })),
+              onclick: () => act("无法打开故障报告", () => openCaseShare({ wait: ctx.wait, inst: name, id: c.id })),
             }, h("span", { html: icon("share") }).firstElementChild, "查看并分享报告")
           : h("button", {
               type: "button",
@@ -106,5 +106,7 @@ export function createCaseBanner(ctx, { name, slot, blocked, running, onPaint })
     if (running() && list.some(c => c.state === "open")) await load();
   }, POLL_MS);
 
-  return { load, paint, destroy: stop };
+  const off = ctx.on(window, CASES_CHANGED, () => ctx.run(load)); // 在「故障记录」或助手里提交、撤回、删除过
+
+  return { load, paint, destroy() { stop(); off(); } };
 }

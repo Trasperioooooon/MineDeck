@@ -8449,7 +8449,7 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
 // ==================== 阶段 5 结束 ====================
 
 // ==================== 故障记录（internal/cases，接口见 API.md「故障记录」） ====================
-// /__mock/state 的 cases：{ list: { 服务器名: [记录] }, submitFail: { code, msg }, delay: 毫秒, names: ["会被隐去的名字"] }。
+// /__mock/state 的 cases：{ list: { 服务器名: [记录] }, submitFail: { code, msg, unsure }, delay: 毫秒, delayOn: "只慢这一种，如 withdraw", names: ["会被隐去的名字"] }。
 // 记录可以只写要紧的几项，其余补默认。报告照 internal/cases/report.go 的样子拼；提交过的记在 state.cases.sent。
 const CASE_LOG = "[14:02:11] [main/ERROR]: Missing or unsupported mandatory dependencies:\n\tMod ID: 'flywheel', Requested by: 'create', Expected range: '[0.6.11,0.6.12)', Actual version: '[MISSING]'\n[MineDeck] 服务器进程已退出（exit status 1）";
 function casesInitState(state) { state.cases = { list: {}, submitFail: null, delay: 0, names: [], sent: [], calls: [], bugs: [] }; }
@@ -8463,7 +8463,7 @@ function casesMockState(state, b) {
         ...(c.state === "open" ? {} : { fixedAt: new Date().toISOString() }), submitted: false, hidden: false, confirm: false, ...c }));
     }
   }
-  for (const k of ["submitFail", "delay", "names"]) if (k in b) S[k] = b[k];
+  for (const k of ["submitFail", "delay", "delayOn", "names"]) if (k in b) S[k] = b[k];
   if (b.bugs) S.bugs = b.bugs.map((x, i) => ({ id: `c_b${String(i).padStart(11, "0")}`, problem: "", steps: "", expect: "", by: "", session: "", opened: new Date().toISOString(), submitted: false, ...x }));
 }
 const caseMask = (S, s) => (S.names || []).reduce((t, n) => t.replaceAll(n, "<玩家>"), String(s || "")).split("\n").map(x => x.trim()).filter(Boolean).join("\n");
@@ -8489,13 +8489,13 @@ async function casesHandler(state, req, res, p, m, u) {
   const S = state.cases;
   // 反馈 MineDeck 的问题（internal/cases/feedback.go）：空着的不列、接着用；提交过的不能再改
   if (p === "/api/feedback" && m === "GET") {
-    return ok(res, S.bugs.filter(b => b.problem).map(b => ({ id: b.id, title: b.problem.split("\n")[0], by: b.by, session: b.session, opened: b.opened, submitted: b.submitted }))), true;
+    return ok(res, S.bugs.filter(b => b.problem).map(b => ({ id: b.id, title: b.problem.split("\n")[0], by: b.by, session: b.session, opened: b.opened, submitted: b.submitted, unsure: b.unsure }))), true;
   }
   const fm = p.match(/^\/api\/feedback(?:\/([^/]+))?$/);
   if (fm && (m === "POST" || m === "PUT")) {
     const b = await readBody(req) || {};
     S.calls.push({ m, act: "feedback", ...b });
-    let x = fm[1] ? S.bugs.find(y => y.id === fm[1] && !y.submitted) : S.bugs.find(y => !y.problem && !y.steps && !y.expect);
+    let x = fm[1] ? S.bugs.find(y => y.id === fm[1] && (!y.submitted || y.unsure)) : S.bugs.find(y => !y.problem && !y.steps && !y.expect);
     if (fm[1] && !x) return err(res, 404, "没有这条故障记录"), true;
     if (!x) S.bugs.unshift(x = { id: `c_n${String(S.bugs.length).padStart(11, "0")}`, problem: "", steps: "", expect: "", by: "", session: "", opened: new Date().toISOString(), submitted: false });
     for (const k of ["problem", "steps", "expect"]) if (k in b) x[k] = caseMask(S, b[k]);
@@ -8509,7 +8509,7 @@ async function casesHandler(state, req, res, p, m, u) {
   if (!cm) return false;
   const b = m === "GET" || m === "DELETE" ? {} : await readBody(req) || {};
   S.calls.push({ m, act: cm[2] || "", ...b });
-  if (S.delay) await new Promise(r => setTimeout(r, S.delay));
+  if (S.delay && (!S.delayOn || S.delayOn === cm[2])) await new Promise(r => setTimeout(r, S.delay));
   const inst = Object.keys(S.list).find(k => S.list[k].some(c => c.id === cm[1]));
   const c = inst ? S.list[inst].find(x => x.id === cm[1]) : S.bugs.find(x => x.id === cm[1]);
   if (!c) return err(res, 404, "没有这条故障记录"), true;
@@ -8522,15 +8522,17 @@ async function casesHandler(state, req, res, p, m, u) {
     case "POST resolve": Object.assign(c, { state: "fixed", confirm: false, hidden: false, fixedAt: new Date().toISOString() }); return ok(res, null), true;
     case "POST hide": c.hidden = true; return ok(res, null), true;
     case "POST submit": {
+      if (S.submitFail && S.submitFail.unsure) c.submitted = c.unsure = true; // 送到了、回应断在路上
       if (S.submitFail) return err(res, S.submitFail.code, S.submitFail.msg), true;
       const r = caseReport(S, c, b.omit || []);
       if (r.digest !== b.digest) return err(res, 409, "报告内容已变化，请重新查看"), true;
       if (c.problem === "") return err(res, 400, "请先填写问题"), true;
       c.submitted = true;
+      delete c.unsure;
       S.sent.push({ id: c.id, text: r.text });
       return ok(res, null), true;
     }
-    case "POST withdraw": c.submitted = false; S.sent = S.sent.filter(x => x.id !== c.id); return ok(res, null), true;
+    case "POST withdraw": c.submitted = false; delete c.unsure; S.sent = S.sent.filter(x => x.id !== c.id); return ok(res, null), true;
     case "DELETE ": if (inst) S.list[inst] = S.list[inst].filter(x => x !== c); else S.bugs = S.bugs.filter(x => x !== c); return ok(res, null), true;
   }
   return false;

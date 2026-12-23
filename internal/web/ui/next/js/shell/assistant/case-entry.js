@@ -7,7 +7,7 @@ import { api } from "../../core/api.js";
 import { h } from "../../core/dom.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
-import { openCaseShare } from "../../parts/case-share.js";
+import { CASES_CHANGED, openCaseShare } from "../../parts/case-share.js";
 import { openDraft } from "../../parts/feedback.js";
 
 const POLL_MS = 15000;
@@ -48,7 +48,7 @@ export function createCaseEntry(ctx) {
     if (fresh) {
       api.get("/api/feedback").then(mine(list => {
         const b = list.find(x => x.session === s.id && !x.submitted);
-        if (b) show("bug", b.id, { ic: "info", text: "记录了 MineDeck 的一处问题", btn: "查看并提交", cls: " is-plain", open: () => openDraft({ api, id: b.id }) });
+        if (b) show("bug", b.id, { ic: "info", text: "记录了 MineDeck 的一处问题", btn: "查看并提交", cls: " is-plain", open: () => openDraft({ id: b.id }) });
         else drop("bug");
       })).catch(quiet);
     }
@@ -58,7 +58,7 @@ export function createCaseEntry(ctx) {
     const since = new Date(s.created).getTime();
     const c = list.find(x => x.state === "fixed" && !x.hidden && !x.submitted && new Date(x.fixedAt).getTime() >= since);
     if (c) {
-      show("case", c.id, { ic: "check", text: "服务器已恢复运行", btn: "查看并分享报告", cls: "", open: () => openCaseShare({ api, inst: s.inst, id: c.id }) });
+      show("case", c.id, { ic: "check", text: "服务器已恢复运行", btn: "查看并分享报告", cls: "", open: () => openCaseShare({ inst: s.inst, id: c.id }) });
       return;
     }
     drop("case");
@@ -81,7 +81,7 @@ export function createCaseEntry(ctx) {
           if (opening) return;
           opening = true;
           try {
-            if (await open() === "sent") drop(key);
+            await open();
           } catch (e) {
             toastErr("无法打开报告", e);
           } finally {
@@ -102,6 +102,8 @@ export function createCaseEntry(ctx) {
     if (els.some((el, i) => tail[i] !== el)) box.append(...els);
     if (scroll) ctx.ui.scrollBottom(false);
   }
+
+  window.addEventListener(CASES_CHANGED, () => check()); // 在这里或别处提交、删除过；助手一直都在，不用摘
 
   return { check, stop, keepLast };
 }

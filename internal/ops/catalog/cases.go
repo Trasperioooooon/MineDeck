@@ -190,6 +190,9 @@ func configStamps(mgr *inst.Manager, name string) map[string]string {
 	}
 	out := map[string]string{}
 	add := func(rel string, d fs.DirEntry) {
+		if len(out) >= maxConfigs {
+			return
+		}
 		ext := strings.ToLower(filepath.Ext(rel))
 		// 开服前 MineDeck 自己会写桥接、伙伴模组的配置和语音地址，不是人改的
 		if inst.IsControlFile(rel) && rel != "user_jvm_args.txt" || d.Name() == "voicechat-server.properties" || !d.Type().IsRegular() || !configExts[ext] && ext != ".js" && ext != ".zs" { // 后两种是 KubeJS、CraftTweaker 的脚本
@@ -209,6 +212,9 @@ func configStamps(mgr *inst.Manager, name string) map[string]string {
 	}
 	for _, root := range append(configRoots(i), "kubejs", "scripts") {
 		root = filepath.FromSlash(root)
+		if st, err := os.Lstat(filepath.Join(i.Dir, root)); err != nil || !st.IsDir() { // 链接和目录联接都不是 IsDir
+			continue
+		}
 		kids, _ := os.ReadDir(filepath.Join(i.Dir, root))
 		for _, d := range kids {
 			rel := filepath.Join(root, d.Name())
@@ -273,7 +279,7 @@ func caseErr(err error) error {
 	if errors.Is(err, cases.ErrNoCase) {
 		return ops.Wrap(404, err)
 	}
-	if errors.Is(err, cases.ErrEmpty) || errors.Is(err, cases.ErrDrafts) {
+	if errors.Is(err, cases.ErrEmpty) || errors.Is(err, cases.ErrDrafts) || errors.Is(err, cases.ErrBusy) {
 		return ops.Wrap(400, err)
 	}
 	if errors.Is(err, cases.ErrChanged) {
