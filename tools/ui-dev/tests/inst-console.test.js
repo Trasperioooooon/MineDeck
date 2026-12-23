@@ -480,6 +480,38 @@ module.exports = {
     t.eq(await page.inputValue(".in-cin input"), "say single-echo-test", "切标签回来后命令历史仍存在");
   },
 
+  "启动中的页头：「准备 Java」打勾，「加载存档」等后端说开始了才加粗，代理端没有这一步；代理端读不到人数上限时只写在线人数，首页大卡也是": async t => {
+    const PROXY = "群组代理", VAN = "原版快照测试";
+    const steps = page => page.$eval(".in-boot-steps", el => ({
+      text: el.textContent.replace(/\s+/g, "").replace(/\d+秒$/, "N秒"),
+      bold: [...el.querySelectorAll(".is-cur")].map(b => b.textContent),
+      ck: !!el.querySelector(".in-boot-done .ico"),
+    }));
+    await t.state({ inst: { name: PROXY, status: "starting", uptimeSec: 3 } });
+    let page = await t.open(instUrl(PROXY));
+    await page.waitForSelector(".in-boot-steps");
+    t.eq(await steps(page), { text: "准备Java·就绪N秒", bold: [], ck: true }, "代理端没有存档这一步");
+
+    // 起来以后：上限读得到写「/上限」，读不到（0）只写在线人数
+    const online = () => page.$eval(".in-head .in-kv-v.is-ok", el => el.textContent.trim());
+    await t.state({ inst: { name: PROXY, status: "running", onlineCount: 2, maxPlayers: 500 } });
+    await t.until(async () => (await page.locator(".in-head .in-kv-v.is-ok").count()) === 1 && (await online()) === "2/500", "写在线人数和上限", 8000);
+    await t.state({ inst: { name: PROXY, maxPlayers: 0 } });
+    await t.until(async () => (await online()) === "2", "读不到上限时只写在线人数", 8000);
+    await t.state({ inst: { name: PROXY, onlineCount: 0 } });
+    await t.until(async () => (await online()) === "0", "没人在线写 0，不写 0/0", 8000);
+    page = await t.open("#/");
+    await page.waitForSelector(`.hm-lc[data-inst="${PROXY}"] .hm-stats-v.is-ok`);
+    t.eq((await page.textContent(`.hm-lc[data-inst="${PROXY}"] .hm-stats-v.is-ok`)).trim(), "0", "首页大卡一样");
+
+    page = await t.open(instUrl(VAN));
+    await page.waitForSelector(".in-boot-steps");
+    t.eq(await steps(page), { text: "准备Java·加载存档·就绪N秒", bold: ["加载存档"], ck: true }, "开始加载存档以后加粗");
+    await t.state({ inst: { name: VAN, startStep: "" } });
+    await t.until(async () => (await steps(page)).bold.length === 0, "还没开始加载存档时不加粗", 8000);
+    t.eq((await steps(page)).ck, true, "进了启动中，「准备 Java」就打勾");
+  },
+
   "控制台连得慢、历史晚到：历史里早就不在线的名字不进命令补全，之后真进来的照样进": async t => {
     const NAME = "生存服 · 朋友";
     await t.state({
