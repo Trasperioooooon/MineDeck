@@ -271,6 +271,10 @@ module.exports = {
       t.ok(await page.evaluate(() => { const b = document.querySelector(".k-menu-it.is-active").getBoundingClientRect(), r = document.querySelector(".k-menu").getBoundingClientRect(); return b.bottom <= r.bottom && b.top >= r.top; }), id + "：最后一项滚到看得见");
       await page.evaluate(() => window.K.closeMenu({ instant: true }));
     }
+    // 选着的在下面：一打开就看得见
+    await page.evaluate(() => window.K.openMenu(document.getElementById("menu-mid"), Array.from({ length: 40 }, (_, i) => ({ label: "第 " + (i + 1) + " 项", checked: i === 29 })), { role: "listbox" }));
+    await page.waitForTimeout(260);
+    t.ok(await page.evaluate(() => { const b = document.querySelectorAll(".k-menu-it")[29].getBoundingClientRect(), r = document.querySelector(".k-menu").getBoundingClientRect(); return b.top >= r.top && b.bottom <= r.bottom; }), "选着的第 30 项在里面");
   },
 
   "高行菜单：两侧放东西、名字太长用省略号；核对中的点了没反应，结果到了用 setItem 换上": async t => {

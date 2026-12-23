@@ -261,7 +261,12 @@ export function openMenu(anchor, items = [], opts = {}) {
 
   // 打开后聚焦菜单容器，不给鼠标点开的菜单项硬画键盘焦点环；按方向键时再落到具体项
   const checkedIdx = rows.findIndex(b => b._item.checked && !b._item.disabled);
-  if (checkedIdx >= 0) focusIdx = checkedIdx;
+  if (checkedIdx >= 0) {
+    focusIdx = checkedIdx;
+    // 项目多时选着的可能在下面：滚到中间，一打开就看得见
+    const on = rows[checkedIdx];
+    list.scrollTop = on.offsetTop - (list.clientHeight - on.offsetHeight) / 2;
+  }
   menu.focus({ preventScroll: true });
 
   return {
