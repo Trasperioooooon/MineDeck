@@ -63,9 +63,11 @@ module.exports = {
     n = 0;
     page = await t.open("#/", { setup: async ctx => {
       await ctx.route("**/styles/base.css", r => (n++ ? r.continue() : r.abort()));
-      if (!n) await ctx.addInitScript(() => { console.error("第一次打开时脚本自己的报错"); });
+      await ctx.route("**/img/not-there.png", r => r.abort());
+      if (!n) await ctx.addInitScript(() => { console.error("第一次打开时脚本自己的报错"); new Image().src = "/img/not-there.png"; });
     } });
-    t.eq([n, t.errors], [2, ["控制台：第一次打开时脚本自己的报错"]], "只丢缺样式表造成的，别的留着");
+    t.eq([n, [...t.errors].sort()], [2, ["控制台：Failed to load resource: net::ERR_FAILED（/img/not-there.png）", "控制台：第一次打开时脚本自己的报错"]],
+      "只丢缺样式表造成的，脚本自己的报错、别的文件没请求成的都留着");
     t.errors.length = 0; // 这一条是故意摆的
 
     n = 0;

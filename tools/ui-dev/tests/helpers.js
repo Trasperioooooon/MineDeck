@@ -45,8 +45,13 @@ function defenderStub(targets) {
   };
 }
 
-// 缺了样式表才有的报错：浏览器记的加载失败（连接出错的，不是状态码），和 router.js 的 loadStyles 报的那一句
-const LOST_SHEET_RE = /^控制台：Failed to load resource: net::|样式表没加载上/;
+// 缺了样式表才有的报错：浏览器记的样式表加载失败（连接出错的，不是状态码），和 router.js 的 loadStyles 报的那一句
+const LOST_SHEET_RE = /^控制台：Failed to load resource: net::.*\.css）$|样式表没加载上/;
+// 控制台的一条报错。连接出错的浏览器只说「net::ERR_…」，不说是哪个文件：补上路径（不带查询串）
+function consoleError(m) {
+  const text = m.text(), path = text.includes("net::") ? (m.location().url || "").replace(/^\w+:\/\/[^/]+/, "").replace(/[?#].*$/, "") : "";
+  return "控制台：" + text + (path ? `（${path}）` : "");
+}
 
 class Case {
   constructor(browser) {
@@ -140,7 +145,7 @@ class Case {
     page.setDefaultTimeout(5000);
     // 报错带上出错的位置，偶发的不用复现也能定位
     page.on("pageerror", e => this.errors.push(String(e.stack || e.message)));
-    page.on("console", m => { if (m.type() === "error") this.errors.push("控制台：" + m.text()); });
+    page.on("console", m => { if (m.type() === "error") this.errors.push(consoleError(m)); });
     page.on("requestfailed", r => {
       const why = r.failure()?.errorText || "";
       if (r.resourceType() === "stylesheet" && why !== "net::ERR_ABORTED") lost.push(`${new URL(r.url()).pathname} ${why}`); // ABORTED 是页面自己走开时取消的
