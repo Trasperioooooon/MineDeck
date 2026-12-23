@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -119,12 +120,34 @@ func TestScanLaunchersJunctionDedupe(t *testing.T) {
 	writeTestSave(t, filepath.Join(mc, "saves", "Survival"), "生存档", "1.21.4", 1730000000000, false)
 	mkJunction(t, link, mc)
 	oldDef := defaultMinecraftDir
-	defaultMinecraftDir = func() string { return "" }
+	official := ""
+	defaultMinecraftDir = func() string { return official }
 	t.Cleanup(func() { defaultMinecraftDir = oldDef })
-	if resp := ScanLaunchers([]string{mc, link}, "1.21.11", nil); len(resp.Saves) != 1 || len(resp.Roots) != 1 {
-		t.Fatalf("应只列一次：%d 个存档、%d 个文件夹", len(resp.Saves), len(resp.Roots))
+	for _, c := range []struct {
+		name, official string
+		custom         []string
+		roots          []string // 列出来的文件夹
+	}{
+		{"两条都是自己加的", "", []string{mc, link}, []string{mc, link}},
+		{"只加了联接", "", []string{link}, []string{link}},
+		{"官方位置是联接，又加了真文件夹：加的那条要列出来，不然没处移除", link, []string{mc}, []string{link, mc}},
+		{"写法一样的只列一次", mc, []string{mc}, []string{mc}},
+	} {
+		official = c.official
+		resp := ScanLaunchers(c.custom, "1.21.11", nil)
+		var roots []string
+		for _, r := range resp.Roots {
+			roots = append(roots, r.Path)
+		}
+		if len(resp.Saves) != 1 || !slices.Equal(roots, c.roots) {
+			t.Errorf("%s：%d 个存档（应为 1），文件夹 %q，应为 %q", c.name, len(resp.Saves), roots, c.roots)
+		}
 	}
-	if resp := ScanLaunchers([]string{link}, "1.21.11", nil); len(resp.Saves) != 1 {
-		t.Fatalf("只加联接的也要列得出：%d 个存档", len(resp.Saves))
+	// 官方启动器的配置里又指到同一个文件夹（不是用户在这里加的）：不重复列
+	official = mc
+	doc, _ := json.Marshal(map[string]any{"profiles": map[string]any{"p": map[string]any{"name": "配置", "gameDir": link}}})
+	write(t, mc, map[string]string{"launcher_profiles.json": string(doc)})
+	if resp := ScanLaunchers(nil, "1.21.11", nil); len(resp.Saves) != 1 || len(resp.Roots) != 1 {
+		t.Errorf("官方启动器的配置指到同一个文件夹时应只列一次：%d 个存档、%d 个文件夹", len(resp.Saves), len(resp.Roots))
 	}
 }

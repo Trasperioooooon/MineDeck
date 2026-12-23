@@ -125,7 +125,7 @@ func ScanLaunchers(customDirs []string, maxSupportedMC string, compareMC func(a,
 	if compareMC == nil {
 		compareMC = defaultCompareMC
 	}
-	seenRoots := map[string]bool{}
+	seenRoots, seenPaths := map[string]bool{}, map[string]bool{} // 按真实落点、按写法
 	seenSaves := map[string]bool{}
 
 	type rootSpec struct {
@@ -140,11 +140,13 @@ func ScanLaunchers(customDirs []string, maxSupportedMC string, compareMC func(a,
 			return
 		}
 		clean := filepath.Clean(p)
-		key := pathFoldKey(clean)
-		if seenRoots[key] {
+		// 用户自己加的，只要写法不同就照样列出来，哪怕经目录联接和前面的是同一个文件夹：配置里记着它，
+		// 列表里没有就没处移除。里面的存档按真实落点去重，不会列两遍
+		key, text := pathFoldKey(clean), foldAbs(clean)
+		if seenPaths[text] || seenRoots[key] && !custom {
 			return
 		}
-		seenRoots[key] = true
+		seenRoots[key], seenPaths[text] = true, true
 		queue = append(queue, rootSpec{path: clean, label: label, custom: custom})
 	}
 
