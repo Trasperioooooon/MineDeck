@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -75,6 +76,18 @@ func checkWorldOut(t *testing.T, dir string) {
 	}
 	if got := zipBodies(t, buf.Bytes()); !reflect.DeepEqual(got, want) || st.Files != len(want) {
 		t.Fatalf("包里应当是除 session.lock 以外的全部文件：%v（记了 %d 个）", got, st.Files)
+	}
+
+	made, _, err := openSpace(t, dir, true, false).Compress(ctx, worlds, nil)
+	if err != nil {
+		t.Fatalf("压缩存档：%v", err)
+	}
+	zipped, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(made)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := zipBodies(t, zipped); !reflect.DeepEqual(got, want) {
+		t.Fatalf("压缩出来的 %s：%v", made, got)
 	}
 
 	if _, err := openSpace(t, dir, true, false).Copy(ctx, worlds, "backup", nil); err != nil {
