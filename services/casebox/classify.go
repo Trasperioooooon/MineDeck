@@ -88,6 +88,9 @@ func parse(text string) parsed {
 			p.Title = m[1]
 		}
 	}
+	if p.Kind == "app" { // 反馈没有原因和解决办法，借这几格放，搜得到
+		p.Cause, p.Fix, p.Change = sec["复现步骤"], sec["预期结果"], problem
+	}
 	if p.Kind == "app" && p.Title == "" {
 		p.Title, _, _ = strings.Cut(problem, "\n")
 	}
@@ -136,7 +139,15 @@ func parse(text string) parsed {
 			add("installed", id, ver)
 		}
 	}
+	p.Print, p.Title = clip(p.Print, 300), clip(p.Title, 120) // 正常的都很短；别让一份瞎写的把列表撑坏
 	return p
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // sections 拆成一段一段：「### 名字」开头，内容要么整个在代码块里，要么是转义过的文字。

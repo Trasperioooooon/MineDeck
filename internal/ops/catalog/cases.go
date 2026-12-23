@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -40,6 +41,7 @@ func NewCases(mgr *inst.Manager, tun *tunnel.Manager, red *assistant.Redactor) *
 		Client:   dl.Client,
 		Probe:    func(name string) (cases.Probe, error) { return probeInstance(mgr, tun, name) },
 		Configs:  func(name string) map[string]string { return configStamps(mgr, name) },
+		Common:   func() (cases.Env, cases.Known) { return commonProbe(mgr, tun) },
 	})
 }
 
@@ -85,6 +87,24 @@ func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.P
 		}
 	}
 	return p, nil
+}
+
+// commonProbe 和哪台服务器都无关的环境，和全部服务器的名字：反馈里可能提到任何一台。
+func commonProbe(mgr *inst.Manager, tun *tunnel.Manager) (cases.Env, cases.Known) {
+	var k cases.Known
+	k.User, _ = redactIdentity(runtime.GOOS, os.Getenv, os.Hostname)
+	for _, i := range mgr.List() {
+		k.Dirs = append(k.Dirs, i.Dir)
+		k.Servers = append(k.Servers, i.Name, filepath.Base(i.Dir))
+		k.Players = append(k.Players, listedPlayers(i.Dir)...)
+	}
+	if tun != nil {
+		for _, t := range tun.List() {
+			k.Hosts = append(k.Hosts, t.PublicAddr, hostOf(t.PublicAddr), t.ServerAddr)
+			k.Servers = append(k.Servers, t.Name)
+		}
+	}
+	return cases.Env{App: app.Version, OS: app.OSVersion()}, k
 }
 
 func hostOf(addr string) string {
@@ -253,6 +273,9 @@ func caseErr(err error) error {
 	if errors.Is(err, cases.ErrNoCase) {
 		return ops.Wrap(404, err)
 	}
+	if errors.Is(err, cases.ErrEmpty) || errors.Is(err, cases.ErrDrafts) {
+		return ops.Wrap(400, err)
+	}
 	if errors.Is(err, cases.ErrChanged) {
 		return ops.Wrap(409, err)
 	}
@@ -363,4 +386,66 @@ func (c *cat) caseOps() {
 		})
 	}
 	c.reg.OnExec(c.trackOp)
+	c.feedbackOps()
+}
+
+// feedbackOps 反馈 MineDeck 自己的问题。AI 只能写草稿；看、改、提交都只许人来，提交和撤回用 case.submit、case.withdraw。
+func (c *cat) feedbackOps() {
+	type bugArgs struct {
+		ID      string  `json:"id"`
+		Inst    string  `json:"inst"`
+		Problem *string `json:"problem"`
+		Steps   *string `json:"steps"`
+		Expect  *string `json:"expect"`
+	}
+	fields := func(more map[string]*ops.Schema) map[string]*ops.Schema {
+		m := map[string]*ops.Schema{
+			"problem": ops.String("问题：哪里不对，一两句话").Len(0, 200),
+			"steps":   ops.String("复现步骤").Len(0, 800),
+			"expect":  ops.String("预期结果").Len(0, 300),
+		}
+		maps.Copy(m, more)
+		return m
+	}
+	c.reg.Register(&ops.Op{
+		Name: "feedback.draft", Title: "记下 MineDeck 的问题", Level: ops.Stage,
+		Desc: "发现 MineDeck 这个程序自身有问题（界面、设置不生效、报错说法不对等）时写成草稿，用户看过以后可以选择提交给作者，不会自动发送。" +
+			"模组、服务端、网络和用户设置造成的问题不要写；不确定的不要写；同一问题只写一次。不写玩家名、服务器名、地址和密钥。",
+		Params: ops.Object(fields(map[string]*ops.Schema{"inst": ops.String("和哪台实例有关；无关就不传").Len(0, 100)}), "problem"),
+		Run: func(_ context.Context, cl ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[bugArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			if p.Inst != "" {
+				if _, err := c.get(p.Inst); err != nil {
+					return nil, err
+				}
+			}
+			by := ""
+			if cl.Source == ops.SrcMCP {
+				by = cl.Actor
+			}
+			return nil, caseErr(c.Cases.DraftBug(p.Inst, by, cl.Session, cases.BugEdit{Problem: p.Problem, Steps: p.Steps, Expect: p.Expect}))
+		},
+	})
+	c.reg.Register(&ops.Op{
+		Name: "feedback.list", Title: "查看反馈", Level: ops.HumanOnly, NoLog: true, Desc: "反馈 MineDeck 问题的草稿和提交过的，新的在前。",
+		Run: func(context.Context, ops.Caller, ops.Args) (any, error) { return c.Cases.Feedback(), nil },
+	})
+	c.reg.Register(&ops.Op{
+		Name: "feedback.save", Title: "填写反馈", Level: ops.HumanOnly, NoLog: true, Desc: "新建或修改一条反馈的草稿，返回编号。",
+		Params: ops.Object(fields(map[string]*ops.Schema{"id": ops.String("编号，不传是新的一条").Len(0, 32)})),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[bugArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			id, err := c.Cases.SaveBug(p.ID, cases.BugEdit{Problem: p.Problem, Steps: p.Steps, Expect: p.Expect})
+			if err != nil {
+				return nil, caseErr(err)
+			}
+			return map[string]string{"id": id}, nil
+		},
+	})
 }

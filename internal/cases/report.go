@@ -18,7 +18,8 @@ type Section struct {
 	Summary string `json:"summary"`
 	Text    string `json:"text"`           // 要发出去的原文
 	Lock    bool   `json:"lock,omitempty"` // 不能去掉：没有故障本身，别人对不上号
-	Edit    bool   `json:"edit,omitempty"` // 可以改写的两段（原因、解决办法）
+	Edit    bool   `json:"edit,omitempty"` // 可以改写的几段
+	Max     int    `json:"max,omitempty"`  // 改写时最多几个字
 	Log     bool   `json:"log,omitempty"`
 }
 
@@ -57,8 +58,13 @@ func (s *Service) Report(id string, omit []string) (*Report, error) {
 			keep = append(keep, r.Mods...)
 		}
 	}
-	pub := s.public(cp.Inst, keep...)
-	r := &Report{ID: cp.ID, Sections: cp.sections()}
+	var pub *Public
+	r := &Report{ID: cp.ID}
+	if cp.Bug != nil {
+		pub, r.Sections = s.publicBug(cp.Inst), s.bugSections(&cp)
+	} else {
+		pub, r.Sections = s.public(cp.Inst, keep...), cp.sections()
+	}
 	for i := range r.Sections {
 		x := &r.Sections[i]
 		scrub := pub.Text
@@ -78,8 +84,8 @@ func (c *Case) sections() []Section {
 	last := c.Faults[len(c.Faults)-1]
 	env := c.Before
 	out := []Section{{ID: "problem", Title: "故障", Summary: c.title(), Text: c.problem(), Lock: true},
-		{ID: "cause", Title: "原因", Summary: oneLine(c.Cause), Text: c.Cause, Edit: true},
-		{ID: "fix", Title: "解决办法", Summary: oneLine(c.Fix), Text: c.Fix, Edit: true}}
+		{ID: "cause", Title: "原因", Summary: oneLine(c.Cause), Text: c.Cause, Edit: true, Max: maxNote / 3},
+		{ID: "fix", Title: "解决办法", Summary: oneLine(c.Fix), Text: c.Fix, Edit: true, Max: maxNote / 3}}
 	if ch := c.changes(c.After); len(ch) > 0 {
 		out = append(out, Section{ID: "change", Title: "改动内容", Summary: summarize(ch), Text: strings.Join(ch, "\n")})
 	}

@@ -10,8 +10,9 @@ import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { createSlider } from "../../kit/slide.js";
 import { icon } from "../../lib/icons.js";
+import { styles as caseStyles } from "../../parts/case-share.js";
 
-export const styles = ["pages/settings.css"];
+export const styles = ["pages/settings.css", ...caseStyles];
 
 const SECS = [
   { id: "tunnels", label: "内网穿透", ic: "link", load: () => import("./tunnels.js") },

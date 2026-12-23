@@ -69,6 +69,7 @@ type Case struct {
 	Token       string    `json:"token,omitempty"`
 	SubmittedAt time.Time `json:"submittedAt,omitzero"`
 	Hidden      bool      `json:"hidden,omitempty"` // 控制台上的横幅收起了
+	Bug         *Bug      `json:"bug,omitempty"`    // 不为空时这一条是反馈 MineDeck 的问题，不是故障，见 feedback.go
 }
 
 // Fault 一次异常退出的症状。同样的故障接连出现只加次数。
@@ -117,6 +118,8 @@ type Options struct {
 	Dir   string                           // 案例存在这个文件夹，一条一个文件，用到才建
 	Ready func() bool                      // 能不能落盘（首次同意协议以前不能）；nil 表示总能
 	Probe func(inst string) (Probe, error) // 取服务器此刻的样子
+	// Common 和哪台服务器都无关的环境，和全部服务器的已知名字：反馈 MineDeck 的问题时用
+	Common func() (Env, Known)
 	// Configs 配置文件（相对服务器文件夹的路径）→ 大小和修改时间。停服时记一份、下次启动时再比：
 	// 停着的时候变了的，一定是人改的，不会混进模组自己的重写
 	Configs func(inst string) map[string]string
@@ -160,6 +163,9 @@ func New(o Options) *Service {
 	}
 	if o.Subscribe == nil {
 		o.Subscribe = events.Subscribe
+	}
+	if o.Common == nil {
+		o.Common = func() (Env, Known) { return Env{}, Known{} }
 	}
 	if o.Configs == nil {
 		o.Configs = func(string) map[string]string { return nil }
@@ -219,8 +225,7 @@ func (s *Service) loadLocked() {
 			continue
 		}
 		var c Case
-		if err := json.Unmarshal(b, &c); err != nil || c.V != fileVersion || c.ID+".json" != e.Name() || c.Inst == "" || len(c.Faults) == 0 ||
-			slices.ContainsFunc(c.Faults, func(f Fault) bool { return len(f.Rules) == 0 }) {
+		if err := json.Unmarshal(b, &c); err != nil || c.V != fileVersion || c.ID+".json" != e.Name() || !c.valid() {
 			continue
 		}
 		s.cases = append(s.cases, &c)
@@ -308,7 +313,7 @@ func (s *Service) List(inst string) []Item {
 	s.loadLocked()
 	var mine []Case
 	for _, c := range slices.Backward(s.cases) {
-		if c.Inst == inst {
+		if c.Inst == inst && c.Bug == nil {
 			mine = append(mine, c.clone())
 		}
 	}
@@ -335,10 +340,22 @@ func (s *Service) List(inst string) []Item {
 	return out
 }
 
+// valid 坏掉、改残了的不要。
+func (c *Case) valid() bool {
+	if c.Bug != nil {
+		return true
+	}
+	return c.Inst != "" && len(c.Faults) > 0 && !slices.ContainsFunc(c.Faults, func(f Fault) bool { return len(f.Rules) == 0 })
+}
+
 // clone 复制一份，解锁以后也能读：c 里的切片随时可能被事件改掉。
 func (c *Case) clone() Case {
 	x := *c
 	x.Faults, x.Steps = slices.Clone(c.Faults), slices.Clone(c.Steps)
+	if c.Bug != nil {
+		b := *c.Bug
+		x.Bug = &b
+	}
 	return x
 }
 
@@ -414,12 +431,12 @@ func (s *Service) Note(inst, id string, cause, fix *string) error {
 
 func (s *Service) pickLocked(inst, id string) *Case {
 	if id != "" {
-		if c := s.findLocked(id); c != nil && c.Inst == inst {
+		if c := s.findLocked(id); c != nil && c.Inst == inst && c.Bug == nil {
 			return c
 		}
 		return nil
 	}
-	return s.lastLocked(inst, func(c *Case) bool { return c.SubmittedAt.IsZero() })
+	return s.lastLocked(inst, func(c *Case) bool { return c.Bug == nil && c.SubmittedAt.IsZero() })
 }
 
 // 多久以内还提醒写原因：再久，做验收的 AI 多半没有参与那次修复，写出来的是猜的。

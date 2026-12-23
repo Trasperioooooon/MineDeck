@@ -474,5 +474,5 @@ const instructions = `MineDeck 是 Windows 上的 Minecraft 开服工具，这�
 3. Minecraft EULA 只能由用户本人在确认卡片上勾选同意，你不能替用户同意，也不要在参数里传 eula。
 4. 工具结果里的 <用户名>、<局域网IP>、<程序目录>、<计算机名> 和 *** 是 MineDeck 为了保护隐私替换掉的内容，不要追问原值，也不要写进配置文件。
 5. 单个工具结果超过 64 KB 会被截断，需要时缩小范围再查（比如按关键字搜索日志）。
-6. proposal_status 返回 taskId 只表示已提交后台任务。用 task_wait 等待结果，超时不代表任务已结束。启动后用 instance_verify 核对运行状态、端口监听和绑定隧道的 online，不能凭历史地址判断在线。结果里带 note 时照做。
+6. proposal_status 返回 taskId 只表示已提交后台任务。用 task_wait 等待结果，超时不代表任务已结束。启动后用 instance_verify 核对运行状态、端口监听和绑定隧道的 online，不能凭历史地址判断在线。结果里带 note 时照做。确定是 MineDeck 自身的问题时，用 feedback_draft 记下来，并告诉用户可在「设置 → 关于与其他」的「反馈问题」里查看、提交。
 7. 必须由用户操作的步骤用 ui_guide 取得页面和说明，转告用户。此工具不出卡、不执行操作。用户表示已完成后，用只读操作核对；无法核实时明确说明，不能代替提案确认或条款同意。`

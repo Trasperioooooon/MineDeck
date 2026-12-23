@@ -240,6 +240,68 @@ module.exports = {
     await t.until(async () => (await page.locator(".csr-as").count()) === 0, "分享完收起");
   },
 
+  "反馈问题：没有草稿时直接填；问题空着不能提交；没提交就关掉的字留着；提交过的能撤回": async t => {
+    const page = await t.open("#/settings/about");
+    const fb = page.locator(".sab-gtf button");
+    await fb.click();
+    await page.waitForSelector(`${DLG} [data-sec="env"]`);
+    t.eq(await page.locator(`${DLG} .k-dlg-title`).textContent(), "反馈问题", "标题");
+    t.eq(await page.locator(`${DLG} textarea`).count(), 3, "能填的三段都展开");
+    t.ok(await page.evaluate(sel => document.activeElement === document.querySelector(sel), `${DLG} [data-sec="problem"] textarea`), "光标在「问题」里");
+    await btn(page, "send").click();
+    await t.until(async () => (await note(page)) === "请先填写问题", "空着时拦下");
+    t.eq(calls(t, "submit").length, 0, "没有发请求");
+    await page.fill(`${DLG} [data-sec="problem"] textarea`, "按钮点了没反应");
+    await page.keyboard.press("Escape");
+    await t.until(async () => (await fb.textContent()) === "反馈问题（1）", "关掉以后草稿留着，键上写有几份");
+
+    await fb.click();
+    await page.waitForSelector(`${DLG} .csr-it`);
+    t.eq(await page.locator(`${DLG} .csr-m span`).textContent(), "尚未提交", "先列出来");
+    await page.locator(`${DLG} [aria-label="查看并提交"]`).click();
+    await page.waitForSelector(`${DLG} [data-sec="env"]`);
+    await btn(page, "send").click();
+    await page.waitForSelector(`${DLG} .csr-ok`);
+    t.eq(await page.locator(`${DLG} .csr-ok b`).textContent(), "反馈已提交", "提交成功");
+    t.ok(S(t).sent[0].text.startsWith("### 问题") && S(t).sent[0].text.includes("按钮点了没反应"), "发出去的内容");
+    await page.click(`${DLG}.is-sent .k-dlg-acts .k-btn`);
+    await page.locator(`${DLG} [aria-label="撤回提交"]`).click();
+    await page.locator(`${DLG} [aria-label="查看并提交"]`).waitFor();
+    t.eq(S(t).sent.length, 0, "撤回了");
+    // 列表里新建一份：叠在上面，空着关掉不留下
+    await page.click(`${DLG} button:has-text("新建反馈")`);
+    await page.waitForSelector(`${DLG} [data-sec="env"]`);
+    await page.keyboard.press("Escape");
+    await t.until(async () => (await page.locator(DLG).count()) === 1, "只关上面那层");
+    t.eq(await page.locator(`${DLG} .csr-it`).count(), 1, "空的不列");
+  },
+
+  "反馈问题：外部 AI 写的在关于页看得到是谁写的；助手写的在那个会话末尾出一行": async t => {
+    await t.state({ ai: { preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-x" }, cases: { bugs: [{ problem: "说法不对", by: "Cursor" }] } });
+    const page = await t.open("#/settings/about");
+    await t.until(async () => (await page.locator(".sab-gtf button").textContent()) === "反馈问题（1）", "有一份没提交");
+    await page.click(".sab-gtf button");
+    await page.waitForSelector(`${DLG} .csr-it`);
+    t.eq(await page.locator(`${DLG} .csr-m span`).textContent(), "尚未提交 · 由 Cursor 记录", "写明是谁写的");
+    await page.keyboard.press("Escape");
+    await page.click('[data-dock="ai"]');
+    await page.waitForSelector(".as-ta");
+    await t.until(() => t.mock.state.asst.sessions[0]?.subs.size > 0, "会话连上");
+    await new Promise(r => setTimeout(r, 200));
+    t.eq(await page.locator(".csr-as").count(), 0, "别处写的不在这个会话里出");
+    const s = t.mock.state.asst.sessions[0];
+    S(t).bugs.unshift({ ...S(t).bugs[0], id: "c_00000000000e", by: "", session: s.id, problem: "Java 换了不生效" });
+    const session = { ...(await (await fetch(t.url(`/api/assistant/sessions/${s.id}`), { headers: { "X-Token": "mock" } })).json()).data, busy: false, items: [{ id: "a1", kind: "assistant", text: "这是 MineDeck 的问题。" }] };
+    for (const x of s.subs) x.write(`data: ${JSON.stringify({ type: "session", session })}\n\n`);
+    await page.waitForSelector(".csr-as.is-plain");
+    t.ok((await page.locator(".csr-as").textContent()).includes("记录了 MineDeck 的一处问题"), "末尾一行");
+    await page.click(".csr-as button");
+    await page.waitForSelector(`${DLG} [data-sec="env"]`);
+    await btn(page, "send").click();
+    await page.click(`${DLG}.is-sent .k-dlg-acts .k-btn`);
+    await t.until(async () => (await page.locator(".csr-as").count()) === 0, "提交以后收起");
+  },
+
   "窄屏：弹窗不横着溢出，键点得到": async t => {
     await t.state({ stage4: { active: true, diag: NO_DIAG }, cases: { list: { [INST]: [{ fix: "很长的解决办法".repeat(12) }] } } });
     const page = await openNarrow(t, url());

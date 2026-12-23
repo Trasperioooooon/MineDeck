@@ -4141,6 +4141,9 @@ html.sj-dragging * {
 .sab-ab > .sab-gt {
   padding-left: var(--sp-12);
 }
+.sab-gtf {
+  justify-content: space-between;
+}
 .sab-lw {
   position: relative;
   flex: 1;

@@ -318,6 +318,12 @@ func (s *Server) troubleshootRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/cases/{id}/note", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "case.note", bodyArgs(r, "id", r.PathValue("id")))
 	})
+	// 反馈 MineDeck 的问题：看报告、提交、撤回、删除和故障记录共用上下这几条
+	mux.HandleFunc("GET /api/feedback", func(w http.ResponseWriter, r *http.Request) { s.do(w, r, "feedback.list", nil) })
+	mux.HandleFunc("POST /api/feedback", func(w http.ResponseWriter, r *http.Request) { s.do(w, r, "feedback.save", bodyArgs(r)) })
+	mux.HandleFunc("PUT /api/feedback/{id}", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "feedback.save", bodyArgs(r, "id", r.PathValue("id")))
+	})
 	mux.HandleFunc("POST /api/cases/{id}/resolve", caseOp("case.resolve"))
 	mux.HandleFunc("POST /api/cases/{id}/hide", caseOp("case.hide"))
 	mux.HandleFunc("POST /api/cases/{id}/submit", func(w http.ResponseWriter, r *http.Request) {

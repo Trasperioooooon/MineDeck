@@ -29,6 +29,9 @@ func (s *Service) Submit(ctx context.Context, id string, omit []string, want str
 	if r.Digest != want {
 		return ErrChanged
 	}
+	if r.Sections[0].Text == "" { // 只有反馈会空着
+		return ErrEmpty
+	}
 	s.mu.Lock()
 	c := s.findLocked(id)
 	if c == nil {

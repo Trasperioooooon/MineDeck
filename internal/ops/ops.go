@@ -22,7 +22,7 @@ type Level int
 
 const (
 	Read      Level = iota + 1 // R 读：不改任何东西
-	Stage                      // S 暂存：增减待装项目、写本机的故障记录，直接执行并记录，不改动服务器
+	Stage                      // S 暂存：增减待装项目、写本机的故障记录和反馈草稿，直接执行并记录，不改动服务器
 	Write                      // W 写：可撤销或影响小
 	Danger                     // D 危险：影响在线玩家，或很难撤销
 	HumanOnly                  // H 仅人工：AI 永远不能调用

@@ -46,7 +46,7 @@ func Digest(token string) string {
 // ID 由凭证算出的编号。
 func ID(token string) string { return "r_" + Digest(token)[:16] }
 
-// Check 内容合不合格式。
+// Check 内容合不合格式。「故障」开头的是服务器的故障，「问题」开头的是 MineDeck 自己的问题。
 func (s *Submission) Check() error {
 	switch {
 	case s.Schema != Schema:
@@ -57,7 +57,7 @@ func (s *Submission) Check() error {
 		return errors.New("内容太长")
 	case !utf8.ValidString(s.Text):
 		return errors.New("不是 UTF-8 文本")
-	case !strings.HasPrefix(s.Text, "### 故障\n") || !strings.HasSuffix(strings.TrimSpace(s.Text), Mark):
+	case !strings.HasPrefix(s.Text, "### 故障\n") && !strings.HasPrefix(s.Text, "### 问题\n") || !strings.HasSuffix(strings.TrimSpace(s.Text), Mark):
 		return errors.New("不是 MineDeck 整理的报告")
 	}
 	return nil

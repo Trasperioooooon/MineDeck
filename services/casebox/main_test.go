@@ -97,6 +97,16 @@ func TestParse(t *testing.T) {
 	if p := parse(text("crash:NullPointerException in com.a.B.c", "服务器异常退出", "", "", "", "", "")); len(p.Mods) != 2 || p.Core != "" {
 		t.Errorf("%+v", p)
 	}
+	bug := "### 问题\n\n换过 Java 以后仍用旧的\n第二行\n\n### 复现步骤\n\n换一次\n\n### 环境\n\n```text\nMineDeck：3.5.0\n```\n\n" + casewire.Mark + "\n"
+	if p := parse(bug); p.Kind != "app" || p.Title != "换过 Java 以后仍用旧的" || p.App != "3.5.0" || categoryOf(p.Kind, p.Print) != "app" {
+		t.Errorf("%+v", p)
+	}
+	if err := (&casewire.Submission{Schema: casewire.Schema, Token: tok(1), Text: bug}).Check(); err != nil {
+		t.Error(err)
+	}
+	if p := parse("### 故障\n\n```text\n特征：" + strings.Repeat("长", 5000) + "\n```\n"); len([]rune(p.Print)) != 300 {
+		t.Error("特征太长要截短")
+	}
 	for v, want := range map[string]int{"1.20.1": 1020001, "1.21": 1021000, "26.1": 26001000, "26.1-rc-1": 26001000, "24w14a": 0, "": 0} {
 		if got := mcKey(v); got != want {
 			t.Errorf("%s：%d", v, got)

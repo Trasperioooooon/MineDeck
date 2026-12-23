@@ -48,7 +48,7 @@ func TestPR43Audit_Verified_RegistryMatrix(t *testing.T) {
 	}
 	t.Logf("登记=%d R=%d S=%d W=%d D=%d H=%d LocalOnly=%d AllowRemoteAdmin=%d",
 		len(reg.List()), levels[ops.Read], levels[ops.Stage], levels[ops.Write], levels[ops.Danger], levels[ops.HumanOnly], local, delegated)
-	if len(levels) != 5 || levels[ops.Stage] != 3 || local <= delegated || delegated == 0 {
+	if len(levels) != 5 || levels[ops.Stage] != 4 || local <= delegated || delegated == 0 {
 		t.Fatal("风险等级或权限登记不完整")
 	}
 }
