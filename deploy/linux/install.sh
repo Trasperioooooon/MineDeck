@@ -342,7 +342,10 @@ notice_misplaced_data() {
       echo "  ${dir}/${name}"
     fi
   done
-  echo "  此前执行的 minedeck passwd、setup 等命令可能没有生效，请重新执行。以上文件确认无用后可自行删除。"
+  if [ "$MODE" = "install" ]; then
+    echo "  此前执行的 minedeck passwd、setup 等命令可能没有生效，请重新执行。"
+  fi
+  echo "  以上文件确认无用后可自行删除。"
 }
 
 # write_public_wrapper 写命令行入口 dest；target 是实际的程序，两种安装方式各在一处。

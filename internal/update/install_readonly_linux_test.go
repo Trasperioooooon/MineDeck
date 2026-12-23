@@ -183,7 +183,11 @@ func TestInstallScriptUpgradesOldReadonlyLayout(t *testing.T) {
 		}
 	}
 
-	check("升级", h.mustInstall(t, "--readonly-bin"))
+	out := h.mustInstall(t, "--readonly-bin")
+	check("升级", out)
+	if !strings.Contains(out, "可能没有生效，请重新执行") {
+		t.Errorf("升级应提醒重新设置密码:\n%s", out)
+	}
 	if !strings.HasPrefix(mustRead(t, h.publicBin), "#!/bin/sh\n") {
 		t.Fatal("旧版放在命令行入口位置的程序应换成包装脚本")
 	}
@@ -192,6 +196,9 @@ func TestInstallScriptUpgradesOldReadonlyLayout(t *testing.T) {
 		t.Fatalf("卸载失败: %v\n%s", err, out)
 	}
 	check("卸载", out)
+	if strings.Contains(out, "请重新执行") {
+		t.Errorf("卸载时不应让用户重新执行命令:\n%s", out)
+	}
 
 	// 没有误写过的，不提这件事
 	if out := newInstallHarness(t).mustInstall(t, "--readonly-bin"); strings.Contains(out, "误写") {
