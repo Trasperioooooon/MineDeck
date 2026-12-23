@@ -472,6 +472,34 @@ module.exports = {
     t.eq(await page.inputValue(".in-cin input"), "say single-echo-test", "切标签回来后命令历史仍存在");
   },
 
+  "控制台连得慢、历史晚到：历史里早就不在线的名字不进命令补全，之后真进来的照样进": async t => {
+    const NAME = "生存服 · 朋友";
+    await t.state({
+      stage4: {
+        active: true,
+        consoleLines: { [NAME]: ["[09:00:00 INFO]: OldGhost joined the game", "[09:00:05 INFO]: Server started"] },
+        players: { [NAME]: { online: ["Steve"], whitelist: [], ops: [], banned: [] } },
+      },
+      holdReq: { method: "GET", path: `/api/instances/${NAME}/console` }, // 按住日志流：远程打开、电脑忙的时候连得慢
+    });
+    const page = await t.open(instUrl(NAME, "console"));
+    await page.waitForSelector(".in-cin input");
+    await t.until(() => (t.mock.state.heldReqs || []).length === 1, "日志流应已按住");
+    await page.waitForTimeout(500); // 比页面判断「历史放完了」的那一小段长得多
+    await t.state({ releaseHold: true });
+    await t.until(async () => (await page.textContent(".in-out")).includes("OldGhost joined the game"), "历史到了");
+    await page.fill(".in-cin input", "op St");
+    await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: "Steve" }).count()) === 1, "在线名单里的照样补全");
+    await page.fill(".in-cin input", "op Ol");
+    t.eq(await page.locator(".in-sg .in-si").allTextContents(), [], "晚到的历史不得当成新来的行、把早就离开的 OldGhost 放进补全");
+
+    await page.waitForTimeout(300); // 历史放完、过了那一小段
+    await t.state({ stage4: { consolePush: { [NAME]: "[09:10:00 INFO]: Alex joined the game" } } });
+    await t.until(async () => (await page.textContent(".in-out")).includes("Alex joined the game"), "收到新的加入日志");
+    await page.fill(".in-cin input", "op Al");
+    await t.until(async () => (await page.locator(".in-sg .in-si", { hasText: "Alex" }).count()) === 1, "历史放完以后真进来的玩家照样进补全");
+  },
+
   "报错横幅「让 AI 分析」：配好 AI 时出现并弹预览确认，未配好时不显示（二.6）": async t => {
     const diagPayload = {
       "生存服 · 朋友": {

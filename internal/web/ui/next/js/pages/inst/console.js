@@ -838,16 +838,21 @@ export function mountConsole(ctx, shell) {
     ro.observe(outEl);
   }
 
+  // 连上以后先把历史从头放一遍，放完没有只能看「有一小段时间没来新行」。这一小段从连上才开始算：远程打开、电脑忙的时候连得慢，
+  // 从打开页面就算的话，历史会被当成新来的行，里面早就离开的玩家就混进了命令补全
   let replayDone = false;
   let stopReplayTimer = null;
-  function armReplaySettle() {
+  function stopReplaySettle() {
     if (stopReplayTimer) stopReplayTimer();
+    stopReplayTimer = null;
+  }
+  function armReplaySettle() {
+    stopReplaySettle();
     stopReplayTimer = ctx.timer(() => {
       stopReplayTimer = null;
       replayDone = true;
     }, REPLAY_SETTLE_MS);
   }
-  armReplaySettle();
 
   ctx.stream(`/api/instances/${encName}/console?expand=1`, data => {
     const raw = typeof data === "string" ? data : (data && typeof data.line === "string" ? data.line : null);
@@ -855,9 +860,10 @@ export function mountConsole(ctx, shell) {
     if (!replayDone) armReplaySettle();
     pushLine(raw, replayDone);
   }, {
-    onError: () => {
+    onOpen: armReplaySettle,
+    onError: () => { // 断了会自己重连，连上以后又从头放一遍
       replayDone = false;
-      armReplaySettle();
+      stopReplaySettle();
     },
   });
 
