@@ -1,0 +1,21 @@
+name: 排错案例
+description: 分享一次已经解决的服务器故障（在 MineDeck 里整理好报告后，粘贴到这里）
+title: "[排错案例] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        报告由 MineDeck 整理，玩家名、服务器名、IP 地址、网址和文件夹路径已自动隐去。提交后公开可见，提交前请再看一遍。
+  - type: textarea
+    id: report
+    attributes:
+      label: 报告
+      description: 粘贴 MineDeck 复制的全文
+      placeholder: "### 故障"
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充
+      description: 选填

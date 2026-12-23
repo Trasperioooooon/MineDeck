@@ -505,6 +505,25 @@ AI 助手用的读写能力，网页也能直接调。人调用时，写操作�
 | GET | `/api/ports/suggest?from=&except=` | 端口默认值（可用性走查 R08，新建、导入整合包、接管、用已有地图开服的表单用）：`{port, from, usedBy?, fromBusy?, fromProcess?, fromReserved?, used}`。`port` 是从 `from`（不给或给 0 按 25565，超出 0–65535 回 400）起，MineDeck 里别的服务器都没用、这台电脑上也没有别的程序在监听、又不在 Windows 系统保留端口范围里的最小端口（读系统的 TCP 监听表，不试绑端口；保留范围取 `netsh interface ipv4/ipv6 show excludedportrange protocol=tcp` 列出的不带 `*` 的段，结果缓存 1 分钟，查不成按没有保留段算）；`fromBusy` 为 true 表示 `from` 正被别的程序监听着，或者落在系统保留范围里（被 MineDeck 的服务器用着的只给 `usedBy`），`fromProcess` 是那个程序的名字（查不到时没有），`fromReserved` 为 true 表示 `from` 没被谁监听、是落在系统保留范围里（这时 `fromBusy` 也为 true，表单说「25565 在系统保留的端口范围里，已改为 …」），新建、导入整合包、用已有地图开服的表单拿它说「25565 被别的程序（java.exe）占着，已改为 25566」，接管的表单不按它换端口、只提示；`usedBy` 是 `from` 被哪台服务器用着（`from` 本来就空着时没有这一项），界面拿它说「25565 已被『X』使用，已改为 25566」；`used` 是各台服务器用的端口 `[{port, instance, status}]`（朋友连的那个：游戏服务器是 `server-port`，代理端是它自己配置里的端口，还没生成配置的不算），按端口排，表单拿它当场提示手填的端口和哪台撞了。`except` 是不算在内的服务器名。手填的端口有没有被别的程序占着用下一行查。操作 `port.suggest`（只读，只给界面的表单用，不进 AI 的工具清单，不记进操作记录） |
 | GET | `/api/ports/{port}?proto=` | 端口占用：`{port, tcp?, udp?, instances?}`。每个协议是 `{free, owners?: [{pid, process, instance?, minedeck?}], note?}`；`instances` 是配置了这个端口的实例。`proto` 为 `tcp` / `udp`，空串两种都查 |
 
+### 故障记录（AI 底座第三期）
+
+服务器异常退出时记下症状，修好以后对比前后的变化，整理成可以公开的匿名报告。记录存在 `data/cases/`，一条一个 JSON 文件，全部服务器合计最多 50 条。程序不发送任何内容，由用户自己复制、提交。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/instances/{name}/cases` | 这台服务器的故障记录，新的在前：`[{id, inst, state: open/fixed, title, change, opened, fixedAt?, shared, hidden, confirm}]`。`change` 是改了什么的一句话，还没有改动时为空串；`confirm` 为真表示程序判断不了、等人确认是否已解决 |
+| GET | `/api/cases/{id}/report?omit=` | 报告：`{id, sections[], masked[], text, url}`。`omit` 是要去掉的段，用逗号隔开（`cause`、`fix`、`change`、`env`、`log`、`mods`；`problem` 去不掉）。`sections` 总是全部段：`{id, title, summary, text, lock?, edit?, log?}`；`text` 是去掉以后的全文（Markdown，最多约 60000 字节）；`masked` 是换掉了几处：`[{kind, count}]`；`url` 是预填好标题的 GitHub 提交页，只带模板和标题 |
+| PUT | `/api/cases/{id}/note` | 改写原因和解决办法：`{inst, cause?, fix?}`，不传的不改，空串是清空。存下前先匿名化 |
+| POST | `/api/cases/{id}/resolve` | 人确认已解决 |
+| POST | `/api/cases/{id}/hide` | 收起控制台上的提示，记录还在 |
+| POST | `/api/cases/{id}/shared` | 记下已复制报告并打开了提交页；是否真的提交，程序不知道 |
+| DELETE | `/api/cases/{id}` | 删除一条。删除服务器时，它的记录一起删 |
+
+- **什么时候记**：只记 `instance.crash`（没人让它停却退出了）。端口被占、没同意 EULA 不记，程序自己有处理办法；没起进程的启动失败、被强制结束的也不记。
+- **什么时候算修好**：重新启动完成，又运行了比上次更长的时间（上次启动完成后撑了多久，再加一分钟），原来的规则不再命中，而且确实有改动。上次撑了 29 分钟以上的，程序不判断，等人确认。没有任何改动就恢复的，记录直接删掉。
+- **算不算改动**：比较出故障时和现在的模组、核心构建、Java、内存、JVM 参数、`server.properties`；另加停服期间变过的配置文件（按大小和修改时间）、从 MineDeck 里改文件、还原备份、重新安装核心。
+- **AI**：只有 `case.note`（工具名 `case_note`）对应用内助手和 MCP 开放，用来写原因和解决办法，直接执行、不出确认卡片。其余操作仅限人工。`instance_verify` 的结果在有记录缺原因或解决办法时带一句 `note` 提醒。
+
 ### 游戏内 AI（第四阶段）
 
 玩家在游戏聊天里用「@AI 问题」提问，MineDeck 从控制台认出这句聊天，调 AI，再用 tellraw 回复（设计文档 §6）。服务器上不用装插件或模组；群组代理端没有游戏聊天，没有这个功能。设置按实例存，默认关。改设置、一键开启白名单都**仅本机**（**Linux 无界面版对远程管理员开放**），Windows / macOS 局域网会话只能看设置和最近的问答、做识别测试，改的话返回 403。这几个接口都经过操作层，都是「仅人工」的操作，AI 看不到也调不了；看设置、识别测试、看最近的问答不记操作记录。
@@ -674,7 +693,7 @@ AI 助手用的读写能力，网页也能直接调。人调用时，写操作�
   "data": { "instance": "我的服务器", "player": "Steve" } }
 ```
 
-事件类型：`instance.start` / `instance.stop` / `instance.crash` / `instance.startfail`、`player.join` / `player.leave`、`backup.done`、`tunnel.up` / `tunnel.down`。
+事件类型：`instance.start` / `instance.stop` / `instance.crash` / `instance.startfail`、`player.join` / `player.leave`、`backup.done`、`tunnel.up` / `tunnel.down`。启动完成（`instance.ready`）只在程序内部使用，不推送。
 
 **出站安全隔离（Linux / 受控投递）**：
 
