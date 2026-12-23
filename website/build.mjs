@@ -196,17 +196,29 @@ writeFileSync(join(OUT, 'assets/licenses/index.html'), `<!DOCTYPE html><html lan
 
 // ---------- 6. CSS / JS ----------
 function tokensCss(t) {
-  const out = [];
+  const out = ['color-scheme:light dark'];
   const val = (v) => String(v).replace(/\{palette\.([\w-]+)\}/g, (m, k) => {
     if (!(k in t.palette)) throw new Error(`tokens.json: 未知色板 ${k}`);
     return `var(--palette-${k})`;
   });
   for (const [group, vals] of Object.entries(t)) {
-    if (group.startsWith('_') || group === 'breakpoint') continue;
+    if (group.startsWith('_') || group === 'breakpoint' || group === 'dark') continue;
     if (Array.isArray(vals)) vals.forEach((v, i) => out.push(`--${group}-${i}:${v}`));
     else for (const [k, v] of Object.entries(vals)) out.push(`--${group}-${k}:${val(v)}`);
   }
-  return `@layer tokens{:root{${out.join(';')}}}\n`;
+  const darkOut = [];
+  if (t.dark && typeof t.dark === 'object') {
+    for (const [group, vals] of Object.entries(t.dark)) {
+      if (group.startsWith('_')) continue;
+      for (const [k, v] of Object.entries(vals)) darkOut.push(`--${group}-${k}:${val(v)}`);
+    }
+  }
+  const darkCss = darkOut.length
+    ? `@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;${darkOut.join(';')}}}` +
+      `:root[data-theme="dark"]{color-scheme:dark;${darkOut.join(';')}}` +
+      `:root[data-theme="light"]{color-scheme:light}`
+    : '';
+  return `@layer tokens{:root{${out.join(';')}}${darkCss}}\n`;
 }
 // 层顺序即优先级；每个文件包进自己的 @layer。组件和页面样式里不允许颜色、硬阴影、硬编码断点或层级字面量。
 const resolveBp = (s) => s.replace(/\{\{bp:([\w-]+)(\+1)?\}\}/g, (m, k, plus) => {

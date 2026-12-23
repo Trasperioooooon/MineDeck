@@ -1,6 +1,6 @@
 ---
 title: Players, Whitelist, and Bans
-description: Inspect online players, toggle and edit the whitelist, operators (OPs), and ban list, and understand default-off whitelisting and offline UUIDs.
+description: View online players, toggle and edit the whitelist, operators (OPs), and ban list, and understand default-off whitelisting and offline UUID calculation.
 order: 20
 since: v3.0.0
 beta: false
@@ -11,29 +11,32 @@ aliases: []
 draft: false
 ---
 
-Under a server's **「玩家」** (Players) tab (excluded on Velocity and Waterfall proxies), you can manage access control visually without memorizing console commands.
+Open a server's **「玩家」** (Players) tab (excluded on Velocity and Waterfall proxies) to view connected players and edit access lists.
+
+> [!SHOT]
+> Capture: 「玩家」tab overview showing online player「OP」and「踢」buttons, the「只允许白名单里的玩家进入」switch, and the Whitelist, OP, and Ban List sections
+> Recommended size: 1440×900
 
 ## Main Sections {#features}
 
-1. **Online Players**: View connected players and click to **Kick** (**踢出**, **only available while the server is Running**) or ban.
-2. **Whitelist (**白名单**)**:
-   - Includes a master **Whitelist toggle**; when enabled, only listed players can connect.
-   - Add or remove players by username, or promote a whitelisted player straight to operator.
-3. **Operators (OP)**: Grant or revoke server operator privileges without typing `/op` or `/deop`.
-4. **Ban List**: Inspect banned usernames and unban players cleanly.
+Whitelist, OP, and Ban changes work whether the server is running or stopped: MineDeck sends live console commands when running, or edits the JSON list files inside the server folder when stopped.
 
-> [!TIP]
-> **Seamless live and offline sync**: Whitelist, OP, and Ban changes work whether the server is **running or stopped**—MineDeck dispatches live console commands when running, or edits the JSON lists on disk directly when stopped (using online or offline UUID rules automatically).
+1. **Online Players**: View connected players and click **「OP」** to grant operator privileges or **「踢」** (Kick, available only while the server is running).
+2. **「白名单」** (Whitelist):
+   - Includes the **「只允许白名单里的玩家进入」** (Whitelist Only) toggle; when enabled, only listed players (and operators) can join.
+   - Add or remove players by username.
+3. **「管理员 OP」** (Operators (OP)): Grant or revoke operator status by username.
+4. **「封禁名单」** (Ban List): Ban or pardon players by username.
 
-## Why New Servers Start with Whitelist Disabled {#default-whitelist}
+## Default-Off Whitelist on New Servers {#default-whitelist}
 
-Starting in `v3.2.0`, newly created servers leave **「白名单」** (Whitelist) **disabled by default** for two reasons:
-- Friends hosting a private session for the first time frequently lock themselves out by forgetting to whitelist their own usernames.
-- However, once you share a public tunnel address broadly—or enable [In-Game AI](../in-game/in-game-ai.md)—**turn the whitelist back on immediately** (alongside `online-mode` or an auth plugin) so port scanners cannot connect uninvited.
+Starting with Minecraft 26.3, servers enable whitelisting by default when generating configs. Since `v3.2.0`, MineDeck defaults **「只允许白名单里的玩家进入」** (Whitelist Only) to off across Create Server, Import Modpack, and From Existing World so initial local or friend testing is not blocked.
+
+Before sharing a public tunnel address broadly or enabling [In-Game AI](../in-game/in-game-ai.md), enable **「只允许白名单里的玩家进入」** (Whitelist Only) under **「玩家」** (Players) and add trusted usernames (alongside `online-mode` or an auth plugin).
 
 ## Online vs. Offline UUID Rules {#uuid}
 
-- When **online authentication is disabled** (`online-mode=false`, common when friends use offline launchers), MineDeck computes deterministic offline UUIDs (`OfflinePlayer:<name>`) whenever updating whitelist or ops files.
-- Because offline mode authenticates strictly by **username**, always be mindful before authorizing players in [In-Game AI Command Permissions](../in-game/in-game-ai.md#permissions) unless you run a login/auth plugin—without one, anyone can connect using another player's username.
+- When `online-mode=false`, MineDeck computes deterministic offline UUIDs (`OfflinePlayer:<name>`) when editing whitelist or ops JSON files.
+- Because offline mode authenticates by username only, authorizing players in [In-Game AI Command Permissions](../in-game/in-game-ai.md#permissions) without an auth plugin allows anyone joining under an authorized username to trigger those commands.
 
-Looking for the `online-mode` toggle itself? Check [Server Properties (Common & All Settings)](../server-setup/server-properties.md).
+To change the `online-mode` toggle, see [Server Properties (Common & All Settings)](../server-setup/server-properties.md).

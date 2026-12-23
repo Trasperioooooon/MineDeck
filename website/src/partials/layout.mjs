@@ -1,4 +1,4 @@
-// 页面骨架：<head>、顶栏、<main>、页脚。页面只提供标题、描述和主体。
+// 页面骨架：<head>、吸顶顶栏、<main>、页脚。页面只提供标题、描述和主体。
 import { esc } from './util.mjs';
 import { nav } from './nav.mjs';
 import { footer } from './footer.mjs';
@@ -20,14 +20,15 @@ ${page.noAlt ? '' : `${alt('zh', 'zh-CN')}
 ${alt('en', 'en')}
 <link rel="alternate" hreflang="x-default" href="${abs(page.urls.zh)}">`}
 <link rel="alternate" type="application/atom+xml" title="MineDeck" href="${ctx.root}feed.xml">
-<meta name="theme-color" content="${ctx.tokens.palette['sand-200']}">
+<meta name="theme-color" content="${ctx.tokens.palette['sand-200']}" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="${ctx.tokens.palette['slate-950']}" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="${ctx.root}favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="${a('logo-144.png')}">
 <link rel="apple-touch-icon" href="${a('logo-144.png')}">
 ${ctx.preview ? '' : `<link rel="preload" href="${a('pixel.woff2')}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="${a('geist.woff2')}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="${a('noto.woff2')}" as="font" type="font/woff2" crossorigin>`}
-<script>document.documentElement.classList.add('js')</script>
+<script>(function(){var d=document.documentElement;d.classList.add('js');try{var t=localStorage.getItem('md-theme');if(t==='light'||t==='dark')d.setAttribute('data-theme',t)}catch(e){}})()</script>
 <link rel="stylesheet" href="${a('style.css')}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="MineDeck">
@@ -45,11 +46,12 @@ ${scripts}
 
 /**
  * @param ctx 构建上下文（见 build.mjs makeCtx）
- * @param {{title:string, desc:string, main:string, mainClass?:string}} o
+ * @param {{title:string, desc:string, main:string, mainClass?:string, fullBleed?:boolean}} o
  */
-export function layout(ctx, { title, desc, main, mainClass = '' }) {
+export function layout(ctx, { title, desc, main, mainClass = '', fullBleed = false }) {
+  const cls = fullBleed ? mainClass : ['wrap', mainClass].filter(Boolean).join(' ');
   return head(ctx, title, desc) + nav(ctx) + `
-<main id="main" class="wrap${mainClass ? ' ' + mainClass : ''}">
+<main id="main"${cls ? ` class="${cls}"` : ''}>
 ${main}
 </main>
 ` + footer(ctx);

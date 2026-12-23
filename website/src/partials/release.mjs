@@ -94,7 +94,9 @@ export function releaseCalendar(ctx) {
     if (d > end) cells.push(`<span class="x"${w}></span>`);
     else if (rs) {
       const cls = rs.some((r) => !r.prerelease) ? 's' : 'b';
-      const t = `${k}：${rs.map((r) => r.tag).join('、')}`;
+      const sep = ctx.lang === 'zh' ? '：' : ': ';
+      const joiner = ctx.lang === 'zh' ? '、' : ', ';
+      const t = `${k}${sep}${rs.map((r) => r.tag).join(joiner)}`;
       cells.push(`<a class="${cls}" href="#${esc(rs[0].tag)}" title="${esc(t)}" aria-label="${esc(t)}"${w}></a>`);
     } else cells.push(`<span title="${k}"${w}></span>`);
   }

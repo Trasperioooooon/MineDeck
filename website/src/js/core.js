@@ -1,4 +1,4 @@
-/* MineDeck 官网全站脚本。全部是增强：关掉 JS 时阅读、下载、导航都不受影响。 */
+/* MineDeck 官网全站脚本。全部是增强：关掉 JS 时阅读、下载、导航和系统深浅色都不受影响。 */
 (function () {
   var doc = document.documentElement;
   doc.classList.add('js');
@@ -19,6 +19,67 @@
   $$('[data-set-lang]').forEach(function (a) {
     a.addEventListener('click', function () { try { localStorage.setItem(KEY, a.getAttribute('data-set-lang')); } catch (e) {} });
   });
+
+  // 外观深浅切换：默认跟随系统；点一次切到与当前相反的显式主题，再点切另一主题，第三次回到跟随系统
+  var THEME_KEY = 'md-theme';
+  var themeBtns = $$('[data-theme-toggle]');
+  var sysDark = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+  function currentTheme() {
+    var t = doc.getAttribute('data-theme');
+    return t === 'light' || t === 'dark' ? t : 'auto';
+  }
+  function syncThemeUI(mode) {
+    var sep = pageLang === 'zh' ? '：' : ': ';
+    themeBtns.forEach(function (btn) {
+      var label = btn.getAttribute('data-label') || (pageLang === 'zh' ? '外观' : 'Theme');
+      var modeLabel = btn.getAttribute('data-' + mode) || mode;
+      var full = label + sep + modeLabel;
+      btn.setAttribute('data-mode', mode);
+      btn.setAttribute('aria-label', full);
+      btn.setAttribute('title', full);
+      var txt = btn.querySelector('[data-theme-text]');
+      if (txt) txt.textContent = modeLabel;
+    });
+  }
+  function applyTheme(mode) {
+    if (mode === 'light' || mode === 'dark') {
+      doc.setAttribute('data-theme', mode);
+      try { localStorage.setItem(THEME_KEY, mode); } catch (e) {}
+    } else {
+      doc.removeAttribute('data-theme');
+      try { localStorage.removeItem(THEME_KEY); } catch (e) {}
+      mode = 'auto';
+    }
+    syncThemeUI(mode);
+  }
+  if (themeBtns.length) {
+    syncThemeUI(currentTheme());
+    themeBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var cur = currentTheme();
+        var isSysDark = sysDark && sysDark.matches;
+        var next;
+        if (cur === 'auto') next = isSysDark ? 'light' : 'dark';
+        else if (cur === (isSysDark ? 'light' : 'dark')) next = isSysDark ? 'dark' : 'light';
+        else next = 'auto';
+        applyTheme(next);
+      });
+    });
+  }
+
+  // 吸顶顶栏滚动后轻投影与凝实底色
+  var header = document.querySelector('.site-header');
+  if (header) {
+    var wasScrolled = null;
+    function onScroll() {
+      var scrolled = window.scrollY > 8;
+      if (scrolled === wasScrolled) return;
+      wasScrolled = scrolled;
+      header.classList.toggle('is-scrolled', scrolled);
+    }
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+  }
 
   // 「N 天前」
   $$('[data-ago]').forEach(function (el) {
@@ -80,7 +141,7 @@
     s.addEventListener('change', function () { location.href = s.value; });
   });
 
-  // 首页亮点展示台：点左边的名字换右边的面板，不自动翻。窄屏和没有 JS 时所有面板依次排开（见 pages.css）。
+  // 首页亮点展示台：点标签换面板，不自动翻。无 JS 时所有面板依次排开；有 JS 时宽屏左纵栏、窄屏横胶囊切卡。
   // 面板里的演示在进入视口、被切换到时各播一遍；减少动效时不播，画面本来就是最终帧。
   $$('.showcase').forEach(function (box) {
     var tabs = $$('.sc-tab', box), panels = $$('.sc-panel', box);
@@ -91,7 +152,15 @@
       d.classList.remove('is-playing'); void d.getBoundingClientRect(); d.classList.add('is-playing');
     }
     function show(id) {
-      tabs.forEach(function (t) { if (t.getAttribute('data-sc') === id) t.setAttribute('aria-current', 'true'); else t.removeAttribute('aria-current'); });
+      tabs.forEach(function (t) {
+        var active = t.getAttribute('data-sc') === id;
+        if (active) {
+          t.setAttribute('aria-current', 'true');
+          if (t.scrollIntoView) { try { t.scrollIntoView({ behavior: still ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' }); } catch (e) {} }
+        } else {
+          t.removeAttribute('aria-current');
+        }
+      });
       panels.forEach(function (p) { var on = p.id === 'sc-' + id; p.classList.toggle('is-on', on); if (on) play(p); });
     }
     box.classList.add('is-tabs');
@@ -105,25 +174,57 @@
     }
   });
 
-  // 页内目录：标出正在看的那一节。取视口上方 40% 处所在的小节，没有 IntersectionObserver 时不标。
+  // 页内目录：标出正在看的那一节。顶边避让 -76px（小于 scroll-padding-top: 84px），确保跳锚点即准确高亮目标节。
   $$('.toc').forEach(function (toc) {
-    var links = $$('a[href^="#"]', toc), map = {}, seen = {};
-    links.forEach(function (a) { var el = document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1))); if (el) map[el.id] = a; });
+    var links = $$('a[href^="#"]', toc), map = {}, seen = {}, pinnedId = null, pinTimer = 0;
+    links.forEach(function (a) {
+      var id = decodeURIComponent(a.getAttribute('href').slice(1));
+      var el = document.getElementById(id);
+      if (el) map[el.id] = a;
+    });
     var ids = Object.keys(map);
-    if (!ids.length || !('IntersectionObserver' in window)) return;
+    if (!ids.length) return;
+    function setCurrent(cur) {
+      links.forEach(function (a) {
+        if (cur && a === map[cur]) a.setAttribute('aria-current', 'location');
+        else a.removeAttribute('aria-current');
+      });
+    }
+    links.forEach(function (a) {
+      a.addEventListener('click', function () {
+        var id = decodeURIComponent(a.getAttribute('href').slice(1));
+        if (!map[id]) return;
+        pinnedId = id;
+        setCurrent(id);
+        clearTimeout(pinTimer);
+        pinTimer = setTimeout(function () { pinnedId = null; }, 450);
+      });
+    });
+    if (!('IntersectionObserver' in window)) return;
     function mark() {
+      if (pinnedId) { setCurrent(pinnedId); return; }
       var cur = null;
       ids.forEach(function (id) { if (seen[id]) cur = cur || id; });
-      links.forEach(function (a) { if (cur && a === map[cur]) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current'); });
+      if (!cur) {
+        var threshold = 92;
+        for (var i = 0; i < ids.length; i++) {
+          var el = document.getElementById(ids[i]);
+          if (el && el.getBoundingClientRect().top <= threshold) cur = ids[i];
+        }
+      }
+      setCurrent(cur);
     }
     var spy = new IntersectionObserver(function (es) {
       es.forEach(function (e) { seen[e.target.id] = e.isIntersecting; });
       mark();
-    }, { rootMargin: '-10% 0px -55% 0px' });
+    }, { rootMargin: '-76px 0px -65% 0px' });
     ids.forEach(function (id) { spy.observe(document.getElementById(id)); });
   });
 
-  // 菜单：点菜单外关闭
+  // 菜单：点菜单外或按 Esc 关闭
   var menu = document.querySelector('details.menu');
-  if (menu) document.addEventListener('click', function (e) { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+  if (menu) {
+    document.addEventListener('click', function (e) { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && menu.open) menu.open = false; });
+  }
 })();
