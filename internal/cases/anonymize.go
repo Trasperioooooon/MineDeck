@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"minedeck/internal/diag"
+	"minedeck/internal/inst"
 	"minedeck/internal/mclog"
 )
 
@@ -422,7 +423,6 @@ func PlayersIn(lines []string) []string {
 var personalRe = regexp.MustCompile(`issued server command:|Command exception: /|UUID of player |Username '|logged in with entity id|lost connection|GameProfile|\[connected player\]|\[server connection\]|has (?:dis)?connected|<-> |\[Not Secure\]|(?:joined|left) the game|moved (?:too quickly|wrongly)|: <[^\s<>]{1,16}> |^<[^\s<>]{1,16}> `)
 
 var (
-	readyRe = regexp.MustCompile(`\]: Done \(`) // 启动完成：这以后才可能有玩家
 	// 看门狗把线程的堆栈一行一行当成 ERROR 打出来
 	dumpRe = regexp.MustCompile(`^\s*(?:at )?(?:[\w.\-+@]+/{1,2})*[\w.$]+\.[\w$<>]+\([^()]*\)|^\s*(?:Current Thread: |Stack:$)`)
 )
@@ -472,12 +472,12 @@ func PickLog(lines, evidence []string) []string {
 				out = append(out, block{lines: []string{text}, keep: true})
 			}
 			continue
-		case l.Kind != mclog.Other:
-			cur = nil
+		case l.Kind != mclog.Other: // 有玩家了：不管认没认出启动完成那一行，后面都按启动完成以后算
+			cur, ready = nil, true
 			continue
 		}
 		head := l.Format != mclog.FormatNone
-		if head && readyRe.MatchString(text) {
+		if head && (inst.ServerReady(raw) || personalRe.MatchString(text)) {
 			ready = true
 		}
 		info := head && (l.Level == "INFO" || l.Level == "DEBUG" || l.Level == "TRACE")
@@ -509,7 +509,7 @@ func PickLog(lines, evidence []string) []string {
 			continue
 		}
 		exc := frame || diag.LineLevel(l.Body) == "error" || l.Level == "FATAL"
-		b := block{warn: lv == "warn", late: ready, keep: isEv || lv == "error" && frame, exc: exc, wrap: exc}
+		b := block{warn: lv == "warn", late: ready, keep: isEv, exc: exc, wrap: exc}
 		if !personalRe.MatchString(text) {
 			b.lines = []string{text}
 		}

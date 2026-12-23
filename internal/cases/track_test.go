@@ -70,6 +70,8 @@ func (b *bench) wait(d time.Duration) {
 
 func (b *bench) up() {
 	b.probe.Status, b.probe.Report, b.probe.Lines = "running", diag.Report{}, nil
+	b.s.BeforeStart("周末生存服")
+	b.files["spigot.yml"] += "Paper 每次启动都重写"
 	b.ev("start")
 	b.wait(20 * time.Second)
 	b.ev("ready")
@@ -78,7 +80,7 @@ func (b *bench) up() {
 func (b *bench) crash(rule, title string, mods ...string) {
 	line := "[12:00:00] [main/ERROR]: " + title + " Steve_01 (/1.2.3.4:5678)"
 	b.probe.Status = "stopped"
-	b.probe.Lines = []string{line, "[MineDeck] 服务器进程已退出（exit status 1）"}
+	b.probe.Lines = []string{line, "java.lang.IllegalStateException: x", "[MineDeck] 服务器进程已退出（exit status 1）"}
 	b.probe.Report = diag.Report{Crashed: true, Findings: []diag.Finding{{Rule: rule, Title: title, Summary: title, Mods: mods, Evidence: []string{line}, Severity: "error"}}}
 	b.ev("crash")
 }
@@ -134,6 +136,18 @@ func TestFixedAfterStartup(t *testing.T) {
 	if again := newBench(t, b.dir).one(); again.State != Fixed || again.Change != "新增 flywheel 0.6.11" {
 		t.Fatalf("重开以后不对：%+v", again)
 	}
+}
+
+// 被别的程序结束的：没认出问题，日志里也没有异常，不记。有虚拟机崩溃报告的要记。
+func TestKilledFromOutside(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.probe.Lines = []string{"[12:00:00] [main/INFO]: x", "[MineDeck] 服务器进程已退出（exit status 1）"}
+	b.probe.Report = diag.Report{Crashed: true, Findings: []diag.Finding{{Rule: "crash", Title: "服务器异常退出", Severity: "error"}}}
+	b.ev("crash")
+	b.none("没有内容可分享")
+	b.probe.Crash = "# A fatal error has been detected by the Java Runtime Environment:"
+	b.ev("crash")
+	b.one()
 }
 
 // 什么都没改就好了：不留。
@@ -405,7 +419,7 @@ func TestDiffMods(t *testing.T) {
 func TestConfigBaselineSurvivesIgnoredCrash(t *testing.T) {
 	b := newBench(t, t.TempDir())
 	b.crash("crash", "服务器异常退出")
-	b.ev("start")
+	b.s.BeforeStart("周末生存服")
 	b.crash("port-in-use", "端口被占")
 	b.files["config/a.toml"] = "2"
 	b.up()

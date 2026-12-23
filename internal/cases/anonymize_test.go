@@ -55,7 +55,7 @@ func TestPublicText(t *testing.T) {
 		{"smtp.maple.whatever:465 refused", "<网址> refused"},
 		{"java.net.UnknownHostException: Failed to resolve 'maplebox.io' [A(1)]", "java.net.UnknownHostException: Failed to resolve '<网址>' [A(1)]"},
 		{"550 5.1.1 <fox42@live.com>: rejected, fox42@163.com, a@me.com, b@corp.lan", "550 5.1.1 <<邮箱>>: rejected, <邮箱>, <邮箱>, <邮箱>"},
-		{"see live.com and db.home.lan", "see <网址> and <网址>"},
+		{"see live.com, me.com and db.home.lan", "see <网址>, <网址> and <网址>"},
 		{"AccessDeniedException: /data/minecraft/FamilyBackups/PrivateRealm/level.dat", "AccessDeniedException: <路径>/level.dat"},
 		{"at TRANSFORMER/jei@15.3.0.4/mezz.jei.Foo.bar(Foo.java:1)", "at TRANSFORMER/jei@15.3.0.4/mezz.jei.Foo.bar(Foo.java:1)"},
 		{"Kicked 123456 (/1.2.3.4:5)", "Kicked <玩家> (/<IP 地址>:5)"},
@@ -241,7 +241,7 @@ func TestPickLogLimits(t *testing.T) {
 		t.Fatalf("%d 行：%s … %s", len(out), out[0], out[len(out)-1])
 	}
 	// 启动完成以后的异常只留最后几段
-	in = []string{"[12:00:00] [Server thread/INFO]: Done (1.0s)! For help"}
+	in = []string{"[12:00:00] [Server thread/INFO]: Done (1.0s)!"}
 	for i := range 10 {
 		in = append(in, "[12:00:00] [Server thread/ERROR]: late "+itoa(i), "java.lang.Error: x"+itoa(i))
 	}
@@ -260,7 +260,7 @@ func TestPickLogDropsInfo(t *testing.T) {
 
 // 崩溃的几种常见写法都要留得下：看门狗的线程转储、Paper 逐行打成 WARN 的堆栈、启动完成以后的 FATAL。
 func TestPickLogCrashShapes(t *testing.T) {
-	done := "[12:00:00 INFO]: Done (1.0s)! For help"
+	done := "[12:00:00 INFO]: Done (1.0s)!"
 	for name, keep := range map[string][]string{
 		"看门狗": {"[12:00:00 ERROR]: Current Thread: Server thread", "[12:00:00 ERROR]:     java.base@21.0.4/jdk.internal.misc.Unsafe.park(Native Method)",
 			"[12:00:00 ERROR]:     ExamplePlugin.jar//com.example.Main.tick(Main.java:42)"},
@@ -270,6 +270,10 @@ func TestPickLogCrashShapes(t *testing.T) {
 		if got := PickLog(append([]string{done, "[12:00:00 WARN]: 小明 lost something"}, keep...), nil); strings.Join(got, "\n") != strings.Join(keep, "\n") {
 			t.Errorf("%s：\n%s", name, strings.Join(got, "\n"))
 		}
+	}
+	// 有的代理端不打「Done」那一行：见到玩家就算启动完成了
+	if got := PickLog([]string{"[12:00:00 INFO]: 小明 joined the game", "[12:00:01 WARN]: 小明 lost something", "[12:00:02 ERROR]: 小明 broke it"}, nil); len(got) != 0 {
+		t.Errorf("有玩家以后的单行警告、报错不该收：%v", got)
 	}
 	// 聊天里说到报错的字样，被规则当成证据，也不收；YAML 报错引用的配置原文不收
 	chat := "[12:30:05 INFO]: 小明: 有人知道 java.lang.OutOfMemoryError: Java heap space 怎么解决吗"

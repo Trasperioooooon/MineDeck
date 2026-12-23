@@ -115,9 +115,16 @@ func New(env Env) *ops.Registry {
 			}
 		})
 	}
-	if env.Mgr != nil { // 开服前：音乐共享写好桥接模组的配置和 voice_host，AI 伙伴补好伙伴模组的端口和令牌
+	if env.Cases == nil && env.Mgr != nil {
+		env.Cases = NewCases(env.Mgr, env.Tun, NewRedactor(env.Token, env.AI))
+	}
+	if env.Mgr != nil { // 开服前：故障案例比对停服期间改过的配置，音乐共享写好桥接模组的配置和 voice_host，AI 伙伴补好伙伴模组的端口和令牌
 		music, comp := env.Music, env.Companion
+		cs := env.Cases
 		env.Mgr.SetStartHook(func(name string) {
+			if cs != nil {
+				cs.BeforeStart(name)
+			}
 			if music != nil {
 				music.BeforeStart(name)
 			}
@@ -140,9 +147,6 @@ func New(env Env) *ops.Registry {
 	if env.World == nil && env.Mgr != nil {
 		env.World = worldimport.NewService(env.Mgr)
 		env.World.RecoverAll() // 有没走完的记录的实例，加载时已经封住了启动；这里处理完再放开
-	}
-	if env.Cases == nil && env.Mgr != nil {
-		env.Cases = NewCases(env.Mgr, env.Tun, NewRedactor(env.Token, env.AI))
 	}
 	if env.Toolbox == nil {
 		env.Toolbox = toolbox.New(toolbox.Options{Mgr: env.Mgr, Cart: env.ModCart})

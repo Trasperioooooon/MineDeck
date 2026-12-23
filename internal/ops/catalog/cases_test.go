@@ -99,7 +99,7 @@ func TestCasePermissions(t *testing.T) {
 
 // 名单、存档名、文件夹这些已知的名字从服务器文件夹里取得到，报告里一个不剩；停着时改的配置、经操作改的设置都算改动。
 func TestCaseProbeAndReport(t *testing.T) {
-	reg, _, mgr, i, ev := newCaseBench(t)
+	reg, svc, mgr, i, ev := newCaseBench(t)
 	write := func(rel, s string) {
 		t.Helper()
 		p := filepath.Join(i.Dir, filepath.FromSlash(rel))
@@ -129,6 +129,7 @@ func TestCaseProbeAndReport(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(i.Dir, "config", "a.toml"), time.Now(), time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
+	svc.BeforeStart(i.Name)
 	ev("start")
 	ev("ready")
 	it := caseDo[[]cases.Item](t, reg, caseUI, "case.list", map[string]any{"inst": i.Name})[0]

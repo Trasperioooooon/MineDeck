@@ -37,7 +37,10 @@ func (s *Service) onEvent(e events.Event) {
 	}
 	switch e.Type {
 	case "instance.start":
-		s.onStart(inst)
+		s.mu.Lock()
+		s.endRunLocked(inst)
+		s.runs[inst] = &run{}
+		s.mu.Unlock()
 	case "instance.stop":
 		s.mu.Lock()
 		s.endRunLocked(inst)
@@ -102,6 +105,9 @@ func (s *Service) onCrash(inst string) {
 	}
 	pub := NewPublic(s.o.Redact(), p.Known)
 	f := newFault(pub, p, found, s.o.Now(), up)
+	if f.Print == "crash" && f.Crash == "" {
+		return // 规则没认出、日志里也没有异常，多半是进程被别的程序结束了：没有可分享的内容
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -361,13 +367,12 @@ func (s *Service) rememberConfigs(inst string) {
 	s.mu.Unlock()
 }
 
-// onStart 又启动了：停着的时候配置文件变了的，记成步骤。一次改了太多文件的（换了整合包、解压了一份备份）只记几个。
-func (s *Service) onStart(inst string) {
+// BeforeStart 起进程之前调用：停着的时候配置文件变了的，记成步骤。一定要赶在进程起来之前比：Paper 每次启动都会把
+// bukkit.yml、spigot.yml 重写一遍。这次没启动成也不要紧，下次从现在的样子接着比。
+// 一次改了太多文件的（换了整合包、解压了一份备份）只记几个。
+func (s *Service) BeforeStart(inst string) {
 	s.mu.Lock()
-	s.endRunLocked(inst)
-	s.runs[inst] = &run{}
 	old, had := s.idle[inst]
-	delete(s.idle, inst)
 	had = had && s.openLocked(inst) != nil
 	s.mu.Unlock()
 	if !had {
@@ -397,6 +402,9 @@ func (s *Service) onStart(inst string) {
 			add("新增文件", k)
 		}
 	}
+	s.mu.Lock()
+	s.idle[inst] = now
+	s.mu.Unlock()
 	s.addSteps(inst, steps...)
 }
 

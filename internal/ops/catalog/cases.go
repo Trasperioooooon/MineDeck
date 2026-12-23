@@ -150,7 +150,10 @@ func listedPlayers(dir string) []string {
 	return out
 }
 
-const maxConfigs = 5000
+const (
+	maxConfigs = 5000
+	maxVisits  = 20000 // 最多看几个条目：plugins 里可能有几十万张地图瓦片，开服前要很快看完
+)
 
 // configStamps 配置文件 → 大小和修改时间。只看文件夹里的条目，不读内容，不跟着链接走。
 // server.properties 不在里面：它的改动从值上比（cases.Env.Props）。
@@ -177,12 +180,13 @@ func configStamps(mgr *inst.Manager, name string) map[string]string {
 			add(d.Name(), d)
 		}
 	}
+	visits := 0
 	for _, sub := range append(configRoots(i), "kubejs", "scripts") {
 		_ = filepath.WalkDir(filepath.Join(i.Dir, sub), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}
-			if len(out) >= maxConfigs {
+			if visits++; len(out) >= maxConfigs || visits > maxVisits {
 				return fs.SkipAll
 			}
 			// 开服前 MineDeck 自己会写桥接、伙伴模组的配置和语音地址，不是人改的
