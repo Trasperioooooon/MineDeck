@@ -20,7 +20,7 @@ import (
 const (
 	settle      = time.Minute
 	maxAutoWait = 30 * time.Minute
-	staleAfter  = 7 * 24 * time.Hour // 这么久没动静的记录不再往里追加，新的故障另起一条
+	staleAfter  = 7 * 24 * time.Hour // 这么久没动静的记录不再往里追加：再出故障时另起一条，旧的丢掉
 	reopenAfter = 24 * time.Hour     // 刚算修好、这么短时间内又出同样的故障：没修好，接着记
 )
 
@@ -73,6 +73,7 @@ func (s *Service) endRunLocked(inst string) time.Duration {
 var ruleOnly = map[string]bool{"eula": true, "port-in-use": true, "start-failed": true}
 
 func (s *Service) onCrash(inst string) {
+	began := s.o.Now()
 	s.mu.Lock()
 	up := s.endRunLocked(inst)
 	s.mu.Unlock()
@@ -88,10 +89,10 @@ func (s *Service) onCrash(inst string) {
 			found = append(found, f)
 		}
 	}
+	s.rememberConfigs(inst) // 不记的故障也要：上一条没修好的，接下来还可能改配置
 	if !p.Report.Crashed || len(found) == 0 {
 		return
 	}
-	s.rememberConfigs(inst)
 	for _, x := range found {
 		p.Known.Keep = append(p.Known.Keep, x.Mods...) // 缺的模组不在清单里，也不能换掉
 	}
@@ -101,7 +102,16 @@ func (s *Service) onCrash(inst string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.o.Now()
-	c := s.lastLocked(inst, func(c *Case) bool { return c.State == Open && now.Sub(c.Updated) < staleAfter })
+	if t, ok := s.gone[inst]; ok && !t.Before(began) { // 读症状的时候服务器被删了
+		return
+	}
+	c := s.openLocked(inst)
+	if c != nil && now.Sub(c.Updated) >= staleAfter {
+		if err := s.dropLocked(c); err != nil {
+			log.Println("删除故障记录失败:", err)
+		}
+		c = nil
+	}
 	if c == nil {
 		// 刚说修好又出同样的故障：没修好
 		c = s.lastLocked(inst, func(c *Case) bool {
@@ -123,6 +133,7 @@ func (c *Case) addFault(f Fault) {
 		if old := &c.Faults[i]; old.Print == f.Print {
 			// 内容以最近一次为准，挪到最后；次数累加
 			f.Count = old.Count + 1
+			c.Fix = "" // 又出同样的故障：写过的解决办法没有用
 			c.Faults = append(slices.Delete(c.Faults, i, i+1), f)
 			return
 		}
@@ -271,9 +282,17 @@ var stepArgs = map[string]string{
 	"instance.files.trash.restore": "",
 	"instance.backup.restore":      "",
 	"instance.core.reinstall":      "",
+	"world.import.run":             "",
+	"world.restore":                "",
 }
 
-// OnOp 操作执行成功以后调用（人点的、AI 提出由人确认的都算）。
+// Tracks 这个操作要不要告诉 OnOp。
+func Tracks(op string) bool {
+	_, ok := stepArgs[op]
+	return ok || op == "instance.delete"
+}
+
+// OnOp 操作做成以后调用（人点的、AI 提出由人确认的都算）；后台任务要等任务做完。
 func (s *Service) OnOp(inst, op, title string, args json.RawMessage) {
 	if inst == "" {
 		return

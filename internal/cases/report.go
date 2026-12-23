@@ -50,8 +50,7 @@ func (s *Service) Report(id, repo string, omit []string) (*Report, error) {
 		s.mu.Unlock()
 		return nil, ErrNoCase
 	}
-	cp := *c
-	cp.Faults, cp.Steps = slices.Clone(c.Faults), slices.Clone(c.Steps)
+	cp := c.clone()
 	s.mu.Unlock()
 
 	var keep []string
@@ -223,7 +222,7 @@ func issueURL(repo, print string, c *Case, env bool) string {
 	}
 	for {
 		u := "https://github.com/" + repo + "/issues/new?" + url.Values{"template": {"case.yml"}, "title": {title}}.Encode()
-		if len(u) <= maxURL {
+		if len(u) <= maxURL || title == "" {
 			return u
 		}
 		title = clip(title, len(title)*3/4)

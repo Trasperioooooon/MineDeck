@@ -97,8 +97,10 @@ func (c *cat) verifyOps() {
 			port, pid := i.ConnectPort(), i.PID()
 			owners := withLauncher(portprobe.PortOwners(port, false), pid, portprobe.ParentPID)
 			v := verifyInstance(i.Name, i.Status(), port, pid, owners, c.Tun.List())
-			if v.Ready && caller.Source.AI() && c.Cases != nil && c.Cases.NeedNote(i.Name) {
-				v.Note = "该实例有一条故障记录还没写原因或解决办法。确认已修好后，请用 case_note 各写一两句。"
+			if v.Ready && caller.Source.AI() && c.Cases != nil {
+				if what := c.Cases.NeedNote(i.Name); what != "" {
+					v.Note = "刚处理的故障「" + what + "」还没写原因和解决办法。如果是你参与修好的，请用 case_note 各写一两句；不清楚经过就不要写。"
+				}
 			}
 			return v, nil
 		},

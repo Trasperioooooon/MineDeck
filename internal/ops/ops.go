@@ -232,7 +232,7 @@ type Registry struct {
 	order     []string
 	proposals map[string]*Proposal
 	resolved  []func(Resolution)
-	executed  []func(op *Op, inst string, args json.RawMessage)
+	executed  []func(op *Op, inst string, args json.RawMessage, res any)
 	now       func() time.Time
 }
 
@@ -481,7 +481,7 @@ func (r *Registry) exec(ctx context.Context, c Caller, op *Op, level Level, args
 			r.mu.Unlock()
 			inst, rest := splitArgs(logArgs)
 			for _, fn := range fns {
-				fn(op, inst, rest)
+				fn(op, inst, rest, res)
 			}
 		}
 	}
@@ -489,8 +489,8 @@ func (r *Registry) exec(ctx context.Context, c Caller, op *Op, level Level, args
 }
 
 // OnExec 登记写操作执行成功以后的回调，参数同操作记录（已脱敏）。只读和免记的操作不回调；
-// 只返回后台任务编号的操作，此时任务还没做完。在执行操作的那个调用里同步执行。
-func (r *Registry) OnExec(fn func(op *Op, inst string, args json.RawMessage)) {
+// 只返回后台任务编号的操作（编号在结果 res 里），此时任务还没做完。在执行操作的那个调用里同步执行。
+func (r *Registry) OnExec(fn func(op *Op, inst string, args json.RawMessage, res any)) {
 	r.mu.Lock()
 	r.executed = append(r.executed, fn)
 	r.mu.Unlock()

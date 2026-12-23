@@ -18,7 +18,7 @@ import (
 )
 
 // newCaseBench 一台真的登记过的服务器，控制台里放一次缺前置的启动失败，再由用例发事件。
-func newCaseBench(t *testing.T) (*ops.Registry, *inst.Manager, *inst.Instance, func(typ string)) {
+func newCaseBench(t *testing.T) (*ops.Registry, *cases.Service, *inst.Manager, *inst.Instance, func(typ string)) {
 	t.Helper()
 	newCatalog(t)
 	mgr, err := inst.NewManager()
@@ -33,7 +33,7 @@ func newCaseBench(t *testing.T) (*ops.Registry, *inst.Manager, *inst.Instance, f
 		Probe:   func(n string) (cases.Probe, error) { return probeInstance(mgr, nil, n) },
 		Configs: func(n string) map[string]string { return configStamps(mgr, n) }})
 	reg := New(Env{Mgr: mgr, Tun: tunnel.NewManager(), Port: 27333, Cases: svc})
-	return reg, mgr, i, func(typ string) {
+	return reg, svc, mgr, i, func(typ string) {
 		emit(events.Event{Type: "instance." + typ, Data: map[string]any{"instance": i.Name}})
 	}
 }
@@ -66,7 +66,7 @@ var caseUI = ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
 
 // AI 能写原因和解决办法，直接执行、不出确认卡；看报告、确认、分享、删除都不许。
 func TestCasePermissions(t *testing.T) {
-	reg, _, i, ev := newCaseBench(t)
+	reg, _, _, i, ev := newCaseBench(t)
 	crashConsole(i)
 	ev("crash")
 	id := caseDo[[]cases.Item](t, reg, caseUI, "case.list", map[string]any{"inst": i.Name})[0].ID
@@ -99,7 +99,7 @@ func TestCasePermissions(t *testing.T) {
 
 // 名单、存档名、文件夹这些已知的名字从服务器文件夹里取得到，报告里一个不剩；停着时改的配置、经操作改的设置都算改动。
 func TestCaseProbeAndReport(t *testing.T) {
-	reg, mgr, i, ev := newCaseBench(t)
+	reg, _, mgr, i, ev := newCaseBench(t)
 	write := func(rel, s string) {
 		t.Helper()
 		p := filepath.Join(i.Dir, filepath.FromSlash(rel))
@@ -114,11 +114,15 @@ func TestCaseProbeAndReport(t *testing.T) {
 	write("whitelist.json", `[{"name":"小红"}]`)
 	write("config/a.toml", "x=1")
 	write("plugins/P/config.yml", "x: 1")
+	write("world/serverconfig/create-server.toml", "x=1")
+	write("config/minedeck/companion.properties", "x=1")
+	write("config/voicechat/voicechat-server.properties", "voice_host=")
 	write("config/big.db", "1")
 	crashConsole(i, "[12:00:00] [main/ERROR]: 小红 lost items, needs mekanism 10.4.9.61 version")
 	ev("crash")
 
-	if got := configStamps(mgr, i.Name); got["config/a.toml"] == "" || got["plugins/P/config.yml"] == "" || got["config/big.db"] != "" || got["usercache.json"] != "" || got["instance.json"] != "" {
+	if got := configStamps(mgr, i.Name); got["config/a.toml"] == "" || got["plugins/P/config.yml"] == "" || got["world/serverconfig/create-server.toml"] == "" ||
+		got["config/minedeck/companion.properties"] != "" || got["config/voicechat/voicechat-server.properties"] != "" || got["config/big.db"] != "" || got["usercache.json"] != "" || got["instance.json"] != "" {
 		t.Errorf("配置清单不对：%v", got)
 	}
 	write("config/a.toml", "x=22222")
@@ -140,5 +144,43 @@ func TestCaseProbeAndReport(t *testing.T) {
 	}
 	if !strings.Contains(r.Text, "crash:IllegalStateException in com.example.Foo.bar") || !strings.Contains(r.Text, "由用户确认已解决") || !strings.Contains(r.Text, "<玩家> lost items, needs mekanism 10.4.9.61 version") {
 		t.Errorf("%s", r.Text)
+	}
+}
+
+// 局域网登录的人能看、能分享；AI 传的编号去掉，写进这台实例最近的一条；验收时的提醒只给 AI。
+func TestCaseCallers(t *testing.T) {
+	reg, svc, mgr, i, ev := newCaseBench(t)
+	crashConsole(i)
+	ev("crash")
+	lan := ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.9"}
+	id := caseDo[[]cases.Item](t, reg, lan, "case.list", map[string]any{"inst": i.Name})[0].ID
+	caseDo[any](t, reg, bot, "case.note", map[string]any{"inst": i.Name, "id": "latest", "cause": "原因在这"})
+	if r := caseDo[cases.Report](t, reg, lan, "case.report", map[string]any{"id": id}); !strings.Contains(r.Text, "原因在这") {
+		t.Error("AI 写的没进去")
+	}
+
+	// 后台任务做完才算一步，失败的不算；换地图的服务器名从任务上取
+	c := &cat{Env: Env{Mgr: mgr, Cases: svc}}
+	change := func() string {
+		return caseDo[[]cases.Item](t, reg, lan, "case.list", map[string]any{"inst": i.Name})[0].Change
+	}
+	failed, _ := mgr.Tasks.New("重新安装核心", nil)
+	failed.Fail(os.ErrInvalid)
+	c.trackOp(reg.Op("instance.core.reinstall"), i.Name, nil, map[string]string{"taskId": failed.ID()})
+	task, _ := mgr.Tasks.New("换地图", nil)
+	task.SetInst(i.Name)
+	c.trackOp(reg.Op("world.import.run"), "", nil, map[string]string{"taskId": task.ID()})
+	if got := change(); got != "" {
+		t.Errorf("没做成的、还没做完的不算：%q", got)
+	}
+	task.Finish("")
+	for end := time.Now().Add(5 * time.Second); change() == "" && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := change(); got != "导入并替换当前地图" {
+		t.Errorf("做完了要算：%q", got)
+	}
+	if v, ok := reg.Do(t.Context(), caseUI, "instance.verify", ops.ArgsOf(map[string]any{"inst": i.Name})); ok != nil || v.(verification).Note != "" {
+		t.Errorf("给人看的不带提醒：%v %v", v, ok)
 	}
 }

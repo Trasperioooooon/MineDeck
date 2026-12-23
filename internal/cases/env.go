@@ -35,12 +35,8 @@ type Mod struct {
 	Off     bool   `json:"off,omitempty"` // 禁用了
 }
 
-func (m Mod) key() string {
-	if m.ID != "" {
-		return m.ID
-	}
-	return strings.TrimSuffix(strings.ToLower(m.File), ".disabled")
-}
+// base 文件名，不管禁没禁用。
+func (m Mod) base() string { return strings.TrimSuffix(strings.ToLower(m.File), ".disabled") }
 
 func (m Mod) name() string {
 	s := m.File
@@ -92,35 +88,7 @@ func diffEnv(a, b Env) []string {
 	var out []string
 	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
 
-	before, after := map[string]Mod{}, map[string]Mod{}
-	for _, m := range a.Mods {
-		before[m.key()] = m
-	}
-	for _, m := range b.Mods {
-		after[m.key()] = m
-	}
-	for _, k := range slices.Sorted(maps.Keys(after)) {
-		n := after[k]
-		o, had := before[k]
-		switch {
-		case !had && !n.Off:
-			add("新增 %s", n.name())
-		case !had:
-		case o.Off && !n.Off:
-			add("启用 %s", n.name())
-		case !o.Off && n.Off:
-			add("禁用 %s", n.name())
-		case o.Version != n.Version:
-			add("%s 从 %s 换成 %s", n.key(), orNone(o.Version), orNone(n.Version))
-		case o.File != n.File:
-			add("%s 换了文件：%s", n.key(), n.File)
-		}
-	}
-	for _, k := range slices.Sorted(maps.Keys(before)) {
-		if _, still := after[k]; !still {
-			add("移除 %s", before[k].name())
-		}
-	}
+	out = append(out, diffMods(a.Mods, b.Mods)...)
 
 	if a.Core != b.Core || a.MC != b.MC || a.Build != b.Build {
 		add("核心从 %s 换成 %s", a.core(), b.core())
@@ -160,7 +128,7 @@ func diffEnv(a, b Env) []string {
 	return out
 }
 
-// coreNames 核心的写法，用在报告里。
+// core 核心的写法，用在报告里。
 func (e Env) core() string {
 	s := e.Core
 	if e.Build != "" {
@@ -170,6 +138,75 @@ func (e Env) core() string {
 		s += "（Minecraft " + e.MC + "）"
 	}
 	return s
+}
+
+// diffMods 先按文件名对：同一个模组可以装着两份（重复模组正是一种故障），只按编号对会看漏删掉的那份。
+// 剩下的里面，编号相同、恰好一去一来的算换版本。
+func diffMods(a, b []Mod) []string {
+	old := map[string]Mod{}
+	for _, m := range a {
+		old[m.base()] = m
+	}
+	var out []string
+	var added []Mod
+	for _, n := range b {
+		o, had := old[n.base()]
+		delete(old, n.base())
+		switch {
+		case !had:
+			added = append(added, n)
+		case o.Off && !n.Off:
+			out = append(out, "启用 "+n.label(b))
+		case !o.Off && n.Off:
+			out = append(out, "禁用 "+n.label(a))
+		case o.Version != n.Version:
+			out = append(out, fmt.Sprintf("%s 从 %s 换成 %s", n.title(), orNone(o.Version), orNone(n.Version)))
+		}
+	}
+	gone := slices.SortedFunc(maps.Values(old), func(x, y Mod) int { return strings.Compare(x.base(), y.base()) })
+	for _, n := range added {
+		same := func(m Mod) bool { return n.ID != "" && m.ID == n.ID }
+		i := slices.IndexFunc(gone, same)
+		switch {
+		case i >= 0 && !n.Off:
+			if o := gone[i]; o.Version != n.Version {
+				out = append(out, fmt.Sprintf("%s 从 %s 换成 %s", n.title(), orNone(o.Version), orNone(n.Version)))
+			} else {
+				out = append(out, n.title()+" 换了文件："+n.File)
+			}
+			gone = slices.Delete(gone, i, i+1)
+		case !n.Off:
+			out = append(out, "新增 "+n.name())
+		}
+	}
+	for _, o := range gone {
+		if !o.Off { // 本来就禁用着的，删了也没有影响
+			out = append(out, "移除 "+o.label(a))
+		}
+	}
+	return out
+}
+
+// title 模组编号；没有编号的用文件名。
+func (m Mod) title() string {
+	if m.ID != "" {
+		return m.ID
+	}
+	return strings.TrimSuffix(m.File, ".disabled")
+}
+
+// label 同 name；all 里同编号的不止一份时带上文件名，看得出是哪一份。
+func (m Mod) label(all []Mod) string {
+	n := 0
+	for _, x := range all {
+		if m.ID != "" && x.ID == m.ID {
+			n++
+		}
+	}
+	if n > 1 {
+		return m.name() + "（" + strings.TrimSuffix(m.File, ".disabled") + "）"
+	}
+	return m.name()
 }
 
 func orNone(s string) string {

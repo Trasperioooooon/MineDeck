@@ -1,13 +1,16 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,6 +21,7 @@ import (
 	"minedeck/internal/inst"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/ops"
+	"minedeck/internal/tasks"
 	"minedeck/internal/tunnel"
 )
 
@@ -62,7 +66,7 @@ func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.P
 	p.Known.Servers = []string{i.Name, filepath.Base(i.Dir), props["motd"], props["server-name"]}
 	p.Known.Worlds = append(worldNames(i.Dir), props["level-name"])
 	p.Known.Hosts = []string{props["server-ip"]}
-	p.Known.Players = append(cases.PlayersIn(lines), listedPlayers(i.Dir)...)
+	p.Known.Players = slices.Concat(cases.PlayersIn(lines), cases.PlayersIn(strings.Split(p.Crash, "\n")), listedPlayers(i.Dir))
 	if u, _ := redactIdentity(runtime.GOOS, os.Getenv, os.Hostname); u != "" {
 		p.Known.User = u
 	}
@@ -78,8 +82,8 @@ func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.P
 }
 
 func hostOf(addr string) string {
-	if i := strings.LastIndexByte(addr, ':'); i > 0 {
-		return addr[:i]
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		return h
 	}
 	return addr
 }
@@ -146,9 +150,6 @@ func listedPlayers(dir string) []string {
 	return out
 }
 
-// configDirs 人会去改的配置都在这几个文件夹里，另加服务器文件夹最上面一层。
-var configDirs = []string{"config", "defaultconfigs", "plugins", "kubejs", "scripts"}
-
 const maxConfigs = 5000
 
 // configStamps 配置文件 → 大小和修改时间。只看文件夹里的条目，不读内容，不跟着链接走。
@@ -176,7 +177,7 @@ func configStamps(mgr *inst.Manager, name string) map[string]string {
 			add(d.Name(), d)
 		}
 	}
-	for _, sub := range configDirs {
+	for _, sub := range append(configRoots(i), "kubejs", "scripts") {
 		_ = filepath.WalkDir(filepath.Join(i.Dir, sub), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -184,13 +185,47 @@ func configStamps(mgr *inst.Manager, name string) map[string]string {
 			if len(out) >= maxConfigs {
 				return fs.SkipAll
 			}
-			if rel, err := filepath.Rel(i.Dir, path); err == nil && !d.IsDir() {
+			// 开服前 MineDeck 自己会写桥接、伙伴模组的配置和语音地址，不是人改的
+			if rel, err := filepath.Rel(i.Dir, path); err == nil && !d.IsDir() && !inst.IsControlFile(rel) && d.Name() != "voicechat-server.properties" {
 				add(rel, d)
 			}
 			return nil
 		})
 	}
 	return out
+}
+
+// trackOp 把可能修好故障的操作记进案例。后台任务等做完再记，失败和取消的不算。
+func (c *cat) trackOp(op *ops.Op, name string, args json.RawMessage, res any) {
+	if !cases.Tracks(op.Name) {
+		return
+	}
+	t := c.taskOf(res)
+	if t == nil {
+		c.Cases.OnOp(name, op.Name, op.Title, args)
+		return
+	}
+	go func() {
+		<-t.Done()
+		if s := t.Snapshot(); s.Err == "" && !s.Cancelled {
+			c.Cases.OnOp(cmp.Or(name, s.Inst), op.Name, op.Title, args) // 换地图的参数里没有服务器名，任务上有
+		}
+	}()
+}
+
+// taskOf 操作的结果是后台任务时取那个任务；不是时为 nil。
+func (c *cat) taskOf(res any) *tasks.Task {
+	id := ""
+	switch m := res.(type) {
+	case map[string]string:
+		id = m["taskId"]
+	case map[string]any:
+		id, _ = m["taskId"].(string)
+	}
+	if id == "" || c.Mgr == nil {
+		return nil
+	}
+	return c.Mgr.Tasks.Get(id)
 }
 
 func caseErr(err error) error {
@@ -240,7 +275,7 @@ func (c *cat) caseOps() {
 		},
 	})
 	c.reg.Register(&ops.Op{
-		Name: "case.note", Title: "写下故障原因和解决办法", Level: ops.Stage,
+		Name: "case.note", Title: "写下故障原因和解决办法", Level: ops.Stage, HumanParams: []string{"id"},
 		Desc: "实例异常退出并修好以后，用一两句话写下原因和解决办法，写进本机的故障记录。用户看过以后可以选择公开分享，不会自动发送。" +
 			"只写实际做过、确认有效的；不写玩家名、服务器名、地址和密钥。没有故障记录时返回 404，不必重试。",
 		Params: withInst(map[string]*ops.Schema{
@@ -286,5 +321,5 @@ func (c *cat) caseOps() {
 			},
 		})
 	}
-	c.reg.OnExec(func(op *ops.Op, name string, args json.RawMessage) { c.Cases.OnOp(name, op.Name, op.Title, args) })
+	c.reg.OnExec(c.trackOp)
 }

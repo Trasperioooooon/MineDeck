@@ -41,11 +41,10 @@ const (
 	Fixed State = "fixed" // 已确认修好，可以分享
 )
 
-// 谁确认的、谁写的。
+// 谁确认的。
 const (
 	ByAuto = "auto"
 	ByUser = "user"
-	ByAI   = "ai"
 )
 
 // Case 一个案例。除 Inst 外，文字都已经匿名化。
@@ -62,6 +61,7 @@ type Case struct {
 	Steps    []Step    `json:"steps,omitempty"`
 	Cause    string    `json:"cause,omitempty"`
 	Fix      string    `json:"fix,omitempty"`
+	NotedAt  time.Time `json:"notedAt,omitzero"` // 原因和解决办法最近一次写的时间
 	FixedAt  time.Time `json:"fixedAt,omitzero"`
 	FixedBy  string    `json:"fixedBy,omitempty"`
 	SharedAt time.Time `json:"sharedAt,omitzero"`
@@ -135,6 +135,7 @@ type Service struct {
 	cases  []*Case
 	runs   map[string]*run              // 服务器名 → 这次运行，见 track.go
 	idle   map[string]map[string]string // 服务器名 → 停下时的配置文件，只在有没修好的故障时记
+	gone   map[string]time.Time         // 服务器名 → 删掉的时刻，见 onCrash
 }
 
 // New 建服务并订阅事件。案例文件到第一次用到时才读。
@@ -157,9 +158,34 @@ func New(o Options) *Service {
 	if o.Configs == nil {
 		o.Configs = func(string) map[string]string { return nil }
 	}
-	s := &Service{o: o, runs: map[string]*run{}, idle: map[string]map[string]string{}}
+	s := &Service{o: o, runs: map[string]*run{}, idle: map[string]map[string]string{}, gone: map[string]time.Time{}}
 	o.Subscribe(s.onEvent)
+	go s.resume()
 	return s
+}
+
+// resume 程序刚打开：上次没修好的，从现在起留意配置文件。程序关着的时候改的看不出来。
+func (s *Service) resume() {
+	s.mu.Lock()
+	s.loadLocked()
+	var open []string
+	for _, c := range s.cases {
+		if c.State == Open {
+			open = append(open, c.Inst)
+		}
+	}
+	s.mu.Unlock()
+	for _, inst := range open {
+		if p, err := s.o.Probe(inst); err != nil || p.Status != "stopped" {
+			continue
+		}
+		m := s.o.Configs(inst)
+		s.mu.Lock()
+		if s.idle[inst] == nil && s.runs[inst] == nil {
+			s.idle[inst] = m
+		}
+		s.mu.Unlock()
+	}
 }
 
 var caseFile = regexp.MustCompile(`^c_[0-9a-f]{12}\.json$`)
@@ -187,7 +213,8 @@ func (s *Service) loadLocked() {
 			continue
 		}
 		var c Case
-		if err := json.Unmarshal(b, &c); err != nil || c.V != fileVersion || c.ID+".json" != e.Name() || len(c.Faults) == 0 {
+		if err := json.Unmarshal(b, &c); err != nil || c.V != fileVersion || c.ID+".json" != e.Name() || c.Inst == "" || len(c.Faults) == 0 ||
+			slices.ContainsFunc(c.Faults, func(f Fault) bool { return len(f.Rules) == 0 }) {
 			continue
 		}
 		s.cases = append(s.cases, &c)
@@ -275,11 +302,9 @@ func (s *Service) List(inst string) []Item {
 	var mine []Case
 	for _, c := range slices.Backward(s.cases) {
 		if c.Inst == inst {
-			mine = append(mine, *c)
+			mine = append(mine, c.clone())
 		}
 	}
-	r := s.runs[inst]
-	running := r != nil && !r.ready.IsZero()
 	s.mu.Unlock()
 
 	out := []Item{}
@@ -287,11 +312,11 @@ func (s *Service) List(inst string) []Item {
 		c := &mine[i]
 		it := Item{ID: c.ID, Inst: c.Inst, State: c.State, Title: c.title(), Opened: c.Opened, FixedAt: c.FixedAt,
 			Shared: !c.SharedAt.IsZero(), Hidden: c.Hidden}
-		after := c.After
-		if c.State == Open {
+		after, running := c.After, false
+		if c.State == Open { // 最多一条，见 onCrash
 			// 还没修好：拿现在的样子比
-			if _, env, err := s.look(inst); err == nil {
-				after = &env
+			if p, env, err := s.look(inst); err == nil {
+				after, running = &env, p.Status == "running"
 			}
 		}
 		if ch := c.changes(after); len(ch) > 0 {
@@ -301,6 +326,13 @@ func (s *Service) List(inst string) []Item {
 		out = append(out, it)
 	}
 	return out
+}
+
+// clone 复制一份，解锁以后也能读：c 里的切片随时可能被事件改掉。
+func (c *Case) clone() Case {
+	x := *c
+	x.Faults, x.Steps = slices.Clone(c.Faults), slices.Clone(c.Steps)
+	return x
 }
 
 // title 第一种报错的名字；不止一种时写明。
@@ -346,7 +378,7 @@ func (s *Service) fixLocked(c *Case, after Env, by string) {
 	s.keepLocked(c)
 }
 
-// Note 写下原因和解决办法，空串表示不改这一项。AI 按服务器名写（id 为空，写进最近一条还没分享的），人按编号改。
+// Note 写下原因和解决办法；nil 是不改这一项，空串是清空。AI 按服务器名写（id 为空，写进最近一条还没分享的），人按编号改。
 func (s *Service) Note(inst, id string, cause, fix *string) error {
 	s.mu.Lock()
 	c := s.pickLocked(inst, id)
@@ -368,23 +400,37 @@ func (s *Service) Note(inst, id string, cause, fix *string) error {
 	if fix != nil {
 		c.Fix = clip(pub.Text(tidy(*fix)), maxNote)
 	}
+	c.NotedAt = s.o.Now()
 	s.keepLocked(c)
 	return nil
 }
 
 func (s *Service) pickLocked(inst, id string) *Case {
 	if id != "" {
-		return s.findLocked(id)
+		if c := s.findLocked(id); c != nil && c.Inst == inst {
+			return c
+		}
+		return nil
 	}
 	return s.lastLocked(inst, func(c *Case) bool { return c.SharedAt.IsZero() })
 }
 
-// NeedNote 这台服务器有一条还没写原因或解决办法的记录：验收操作据此提醒 AI 补上。
-func (s *Service) NeedNote(inst string) bool {
+// noteWindow 修好以后多久还提醒写原因：再久，做验收的 AI 多半没有参与那次修复，写出来的是猜的。
+const noteWindow = 15 * time.Minute
+
+// NeedNote 这台服务器正在修（或刚修好）的故障还没写原因和解决办法，或者写了以后又出过故障：返回故障的名字，
+// 验收操作据此提醒 AI 补上。没有时是空串。
+func (s *Service) NeedNote(inst string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.pickLocked(inst, "")
-	return c != nil && (c.Cause == "" || c.Fix == "") && s.o.Now().Sub(c.Updated) < staleAfter
+	if c == nil || c.Hidden || c.State == Fixed && s.o.Now().Sub(c.FixedAt) > noteWindow {
+		return ""
+	}
+	if c.Cause != "" && c.Fix != "" && c.NotedAt.After(c.Faults[len(c.Faults)-1].At) {
+		return ""
+	}
+	return c.title()
 }
 
 // look 取服务器此刻的样子，设置已经匿名化，可以直接和案例里存的比。
@@ -442,4 +488,5 @@ func (s *Service) Forget(inst string) {
 	}
 	s.endRunLocked(inst)
 	delete(s.idle, inst)
+	s.gone[inst] = s.o.Now()
 }

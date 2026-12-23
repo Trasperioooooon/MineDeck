@@ -291,11 +291,11 @@ func TestLimitsAndEdits(t *testing.T) {
 	if c := b.s.cases[0]; len(c.Cause) > maxNote || c.Fix != "让 <玩家> 换 Java，\n再连 <IP 地址>" {
 		t.Fatalf("%d %q", len(c.Cause), c.Fix)
 	}
-	if b.s.NeedNote("周末生存服") {
-		t.Fatal("两项都写了")
-	}
 	for range maxCases + 5 {
-		b.now = b.now.Add(staleAfter + time.Hour) // 每次都另起一条
+		if err := b.s.Resolve(b.s.cases[len(b.s.cases)-1].ID); err != nil {
+			t.Fatal(err)
+		}
+		b.now = b.now.Add(reopenAfter + time.Hour) // 每次都另起一条
 		b.crash("mixin", "Mixin 冲突", "a")
 	}
 	if fs, _ := os.ReadDir(b.dir); len(b.s.cases) != maxCases || len(fs) != maxCases {
@@ -325,7 +325,12 @@ func TestReport(t *testing.T) {
 	b.wait(2 * time.Minute)
 	id := b.one().ID
 	cause := "*缺* flywheel，问过 @someone 和 NewGuy"
-	_ = b.s.Note("", id, &cause, nil)
+	if err := b.s.Note("别的服务器", id, &cause, nil); err != ErrNoCase {
+		t.Fatalf("服务器名和编号对不上时不该写进去：%v", err)
+	}
+	if err := b.s.Note("周末生存服", id, &cause, nil); err != nil {
+		t.Fatal(err)
+	}
 	b.probe.Known.Players = append(b.probe.Known.Players, "NewGuy") // 记下以后才认得的名字
 	r, err := b.s.Report(id, "a/b", nil)
 	if err != nil {
@@ -364,6 +369,140 @@ func TestReport(t *testing.T) {
 	if r, _ := b.s.Report(id, "a/b", nil); len(r.Text) > maxText+500 || !strings.Contains(r.Text, "````text") {
 		t.Errorf("全文没截住或代码块没加长：%d", len(r.Text))
 	}
+}
+
+// 重复模组：删掉或禁用旧的那份，编号没变也要看得出来，不能当成没改动。
+func TestDiffMods(t *testing.T) {
+	a, z, n := Mod{ID: "jei", Version: "15.2.0", File: "a-jei.jar"}, Mod{ID: "jei", Version: "15.3.0", File: "z-jei.jar"}, Mod{File: "noid.jar"}
+	off := func(m Mod) Mod { m.File, m.Off = m.File+".disabled", true; return m }
+	for _, x := range []struct {
+		from, to []Mod
+		want     string
+	}{
+		{[]Mod{a, z}, []Mod{z}, "移除 jei 15.2.0（a-jei.jar）"},
+		{[]Mod{a, z}, []Mod{a}, "移除 jei 15.3.0（z-jei.jar）"},
+		{[]Mod{a, z}, []Mod{off(a), z}, "禁用 jei 15.2.0（a-jei.jar）"},
+		{[]Mod{off(a), z}, []Mod{a, z}, "启用 jei 15.2.0（a-jei.jar）"},
+		{[]Mod{off(a), z}, []Mod{z}, ""},
+		{[]Mod{a}, []Mod{z}, "jei 从 15.2.0 换成 15.3.0"},
+		{[]Mod{a}, []Mod{{ID: "jei", Version: "15.2.0", File: "b.jar"}}, "jei 换了文件：b.jar"},
+		{[]Mod{a}, []Mod{a, n}, "新增 noid.jar"},
+		{[]Mod{a, n}, []Mod{a}, "移除 noid.jar"},
+		{[]Mod{a, n}, []Mod{a, off(n)}, "禁用 noid.jar"},
+		{nil, []Mod{off(a)}, ""},
+		{[]Mod{a, n}, []Mod{n, a}, ""},
+	} {
+		if got := strings.Join(diffMods(x.from, x.to), "|"); got != x.want {
+			t.Errorf("%v → %v：得到 %q，应为 %q", x.from, x.to, got, x.want)
+		}
+	}
+}
+
+// 中间夹着一次不记的故障（端口被占），停服时改的配置照样看得出来。
+func TestConfigBaselineSurvivesIgnoredCrash(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("crash", "服务器异常退出")
+	b.ev("start")
+	b.crash("port-in-use", "端口被占")
+	b.files["config/a.toml"] = "2"
+	b.up()
+	b.wait(2 * time.Minute)
+	if it := b.one(); it.State != Fixed || it.Change != "修改文件 config/a.toml" {
+		t.Fatalf("%+v", it)
+	}
+}
+
+// 提醒 AI 写原因：只在正在修或刚修好的时候；写过以后又出故障的要重写，没用的解决办法清掉。
+func TestNeedNote(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	need := func(want, why string) {
+		t.Helper()
+		if got := b.s.NeedNote("周末生存服"); got != want {
+			t.Fatalf("%s：得到 %q，应为 %q", why, got, want)
+		}
+	}
+	need("", "没有故障")
+	b.crash("mixin", "Mixin 冲突", "a")
+	need("Mixin 冲突", "刚出故障")
+	x := "写了"
+	b.now = b.now.Add(time.Second)
+	_ = b.s.Note("周末生存服", "", &x, &x)
+	need("", "都写了")
+	b.now = b.now.Add(time.Second)
+	b.crash("mixin", "Mixin 冲突", "a")
+	need("Mixin 冲突", "又出同样的故障")
+	if c := b.s.cases[0]; c.Cause != x || c.Fix != "" {
+		t.Fatalf("解决办法没用，应清掉：%+v", c)
+	}
+	b.probe.Env.Java = 21
+	b.up()
+	b.wait(2 * time.Minute)
+	need("Mixin 冲突", "刚修好")
+	b.now = b.now.Add(time.Hour)
+	need("", "修好很久了，不该让不知情的 AI 来写")
+}
+
+// 太久没动静的旧记录，再出故障时丢掉，不拿今天的样子去比几周前的。
+func TestStaleCaseReplaced(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("mixin", "Mixin 冲突", "a")
+	id := b.one().ID
+	b.now = b.now.Add(staleAfter + time.Hour)
+	b.crash("mixin", "Mixin 冲突", "a")
+	if it := b.one(); it.ID == id {
+		t.Fatal("应另起一条，旧的丢掉")
+	}
+}
+
+// 首次同意协议以前一个字都不落盘；坏掉的记录不加载，也不删。
+func TestStorage(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "cases")
+	b := newBench(t, dir)
+	b.s.o.Ready = func() bool { return false }
+	b.crash("mixin", "Mixin 冲突", "a")
+	b.one()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("不该建文件夹：%v", err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ok := `"rules":[{"rule":"mixin","title":"x"}]`
+	for n, body := range map[string]string{"1": `{`, "2": `{"v":1,"id":"c_000000000002","inst":"周末生存服","faults":[{"print":"x"}]}`, "3": `{"v":9,"id":"c_000000000003","inst":"周末生存服","faults":[{` + ok + `}]}`,
+		"4": `{"v":1,"id":"c_别人的编号00","inst":"周末生存服","faults":[{` + ok + `}]}`, "5": `{"v":1,"id":"c_000000000005","faults":[{` + ok + `}]}`, "6": `{"v":1,"id":"c_000000000006","inst":"周末生存服","state":"fixed","faults":[{` + ok + `}]}`} {
+		if err := os.WriteFile(filepath.Join(dir, "c_00000000000"+n+".json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b2 := newBench(t, dir)
+	if it := b2.one(); it.ID != "c_000000000006" {
+		t.Fatalf("%+v", it)
+	}
+	if _, err := b2.s.Report("c_000000000006", "a/b", nil); err != nil {
+		t.Fatal(err)
+	}
+	if fs, _ := os.ReadDir(dir); len(fs) != 6 {
+		t.Fatalf("读不懂的文件要留着：%d", len(fs))
+	}
+}
+
+// 边列边崩：列表拿到的是复制出来的一份。用 -race 跑才看得出问题，平时只保证不崩。
+func TestListWhileCrashing(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("mixin", "Mixin 冲突", "a")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			for _, c := range b.s.List("周末生存服") {
+				_ = c.Title
+			}
+		}
+	}()
+	for range 40 {
+		b.ev("crash")
+	}
+	<-done
 }
 
 func TestFingerprint(t *testing.T) {

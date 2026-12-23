@@ -513,7 +513,7 @@ AI 助手用的读写能力，网页也能直接调。人调用时，写操作�
 |---|---|---|
 | GET | `/api/instances/{name}/cases` | 这台服务器的故障记录，新的在前：`[{id, inst, state: open/fixed, title, change, opened, fixedAt?, shared, hidden, confirm}]`。`change` 是改了什么的一句话，还没有改动时为空串；`confirm` 为真表示程序判断不了、等人确认是否已解决 |
 | GET | `/api/cases/{id}/report?omit=` | 报告：`{id, sections[], masked[], text, url}`。`omit` 是要去掉的段，用逗号隔开（`cause`、`fix`、`change`、`env`、`log`、`mods`；`problem` 去不掉）。`sections` 总是全部段：`{id, title, summary, text, lock?, edit?, log?}`；`text` 是去掉以后的全文（Markdown，最多约 60000 字节）；`masked` 是换掉了几处：`[{kind, count}]`；`url` 是预填好标题的 GitHub 提交页，只带模板和标题 |
-| PUT | `/api/cases/{id}/note` | 改写原因和解决办法：`{inst, cause?, fix?}`，不传的不改，空串是清空。存下前先匿名化 |
+| PUT | `/api/cases/{id}/note` | 改写原因和解决办法：`{inst, cause?, fix?}`，`inst` 要和这条记录的服务器一致；不传的不改，空串是清空。存下前先匿名化 |
 | POST | `/api/cases/{id}/resolve` | 人确认已解决 |
 | POST | `/api/cases/{id}/hide` | 收起控制台上的提示，记录还在 |
 | POST | `/api/cases/{id}/shared` | 记下已复制报告并打开了提交页；是否真的提交，程序不知道 |
@@ -521,8 +521,8 @@ AI 助手用的读写能力，网页也能直接调。人调用时，写操作�
 
 - **什么时候记**：只记 `instance.crash`（没人让它停却退出了）。端口被占、没同意 EULA 不记，程序自己有处理办法；没起进程的启动失败、被强制结束的也不记。
 - **什么时候算修好**：重新启动完成，又运行了比上次更长的时间（上次启动完成后撑了多久，再加一分钟），原来的规则不再命中，而且确实有改动。上次撑了 29 分钟以上的，程序不判断，等人确认。没有任何改动就恢复的，记录直接删掉。
-- **算不算改动**：比较出故障时和现在的模组、核心构建、Java、内存、JVM 参数、`server.properties`；另加停服期间变过的配置文件（按大小和修改时间）、从 MineDeck 里改文件、还原备份、重新安装核心。
-- **AI**：只有 `case.note`（工具名 `case_note`）对应用内助手和 MCP 开放，用来写原因和解决办法，直接执行、不出确认卡片。其余操作仅限人工。`instance_verify` 的结果在有记录缺原因或解决办法时带一句 `note` 提醒。
+- **算不算改动**：比较出故障时和现在的模组、核心构建、Java、内存、JVM 参数、`server.properties`；另加停服期间变过的配置文件（按大小和修改时间）、从 MineDeck 里改文件、还原备份、换地图、重新安装核心（后台任务做成才算）。MineDeck 关着的时候改的配置看不出来。
+- **AI**：只有 `case.note`（工具名 `case_note`）对应用内助手和 MCP 开放，用来写原因和解决办法，直接执行、不出确认卡片。其余操作仅限人工。`instance_verify` 的结果在故障正在处理或刚修好（15 分钟内）、还没写原因或解决办法时带一句 `note` 提醒。
 
 ### 游戏内 AI（第四阶段）
 

@@ -520,7 +520,7 @@ func PickLog(lines, evidence []string) []string {
 func PickCrash(text string) []string {
 	var out []string
 	for _, l := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		if l = strings.TrimRight(l, " \t"); l != "" && !personalRe.MatchString(l) {
+		if l = strings.TrimRight(l, " \t"); l != "" && !personalRe.MatchString(l) && !strings.HasPrefix(strings.TrimSpace(l), "JVM Flags:") { // 参数在「环境」里，那里只收 -X 开头的
 			out = append(out, l)
 		}
 	}
