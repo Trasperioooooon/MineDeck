@@ -39,7 +39,7 @@ export function wireLink(ctx, a, href) {
     try {
       const r = await ctx.wait(confirm({
         title: "打开外部网站",
-        body: h("span", { class: "nw-site", text: siteOf(u.href) }),
+        body: h("span", { class: "nw-site-ask", text: siteOf(u.href) }),
         okText: "打开",
       }));
       if (r === "ok") openURL(u.href);

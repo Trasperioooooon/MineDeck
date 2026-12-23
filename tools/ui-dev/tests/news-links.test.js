@@ -52,7 +52,7 @@ module.exports = {
     await dialog(page).waitFor();
     await settle(page);
     t.eq((await opened()).length, 1, "确认以前什么都不交给宿主");
-    t.eq(await page.locator("#dialogs .nw-site").textContent(), "evil.example.com", "确认框里写出完整的域名");
+    t.eq(await page.locator("#dialogs .nw-site-ask").textContent(), "evil.example.com", "确认框里写出完整的域名");
     await page.click('#dialogs [data-key="cancel"]');
     await settle(page);
     t.eq((await opened()).length, 1, "取消了就不打开");
@@ -69,7 +69,7 @@ module.exports = {
     await page.locator("#fx >> text=明文").focus();
     await page.keyboard.press("Enter");
     await dialog(page).waitFor();
-    t.eq(await page.locator("#dialogs .nw-site").textContent(), "http://modrinth.com", "http 的写出协议");
+    t.eq(await page.locator("#dialogs .nw-site-ask").textContent(), "http://modrinth.com", "http 的写出协议");
     await page.keyboard.press("Escape");
     await settle(page);
     t.eq((await opened()).length, 2, "Esc 等于取消");

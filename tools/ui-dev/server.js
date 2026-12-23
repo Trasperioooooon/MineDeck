@@ -10,6 +10,7 @@ const path = require("path");
 const vm = require("vm");
 const { URL } = require("url");
 const { isIP } = require("net");
+const { newNewsState, newsMockState, newsHandler } = require("./news-mock"); // 资讯
 
 const UI_DEFAULT = path.resolve(__dirname, "..", "..", "internal", "web", "ui");
 const PORT_DEFAULT = 27390; // 避开 MineDeck 自己的默认端口 27333，本机同时开着程序也不冲突
@@ -412,6 +413,7 @@ function newState(ui) {
     world: newWorldState(), // 地图导入：检测结果、导入计划、任务、各服务器的恢复点
     toolbox: newToolboxState(), // 工具箱：皮肤包生成 + Modrinth 整合包导出
     accounts: newAccountsState(), // 穿透平台账户（OpenFrp、樱花穿透）：两家的连接状态、平台上的假数据和仿真开关
+    news: newNewsState(), // 资讯（底部胶囊「资讯」），见 news-mock.js
     files: newFilesState(), // 文件管理（详情页「文件」）：各台服务器的文件树、最近删除、局域网开关以外的仿真开关，见文件末尾那一段
   };
   state.props = catalog(ui).map(p => ({ key: p.key, value: p.key === "motd" ? "§a生存服 §7· §e一起来玩！" : String(p.def ?? "") }));
@@ -4611,6 +4613,7 @@ function handler(state, ui, portOf) {
     //     （新建、导入、连平台一起删回 503，概览的 tunnelsLocal 和「已有隧道」的 imported 为 null）；local: false 时只能看连接状态（不带 lastError）。
     //     响应里的 accounts.lastCreate / lastImport / lastDelete 是上一次新建、导入、连平台一起删的请求体（不含凭据：访问密钥不进 state），
     //     accounts.lastRefresh.openfrp / natfrp 里的 overview、nodes、tunnels：这三样读各自最近一次带没带 refresh（true / false；没读过就没有这一项）
+    //   news（资讯）: 见 news-mock.js 开头的说明
     //   files（文件管理，详情页「文件」）: 见文件末尾「文件管理」那一段开头的说明（局域网两个开关、任务占着、任务停在半路、整棵换文件树…）
     if (p === "/__mock/state" && m === "POST") {
       const b = await readBody(req);
@@ -4794,6 +4797,7 @@ function handler(state, ui, portOf) {
       if (b.stage5) stage5MockState(state, b.stage5);
       if (b.stage6) stage6MockState(state, b.stage6);
       if (b.cases) casesMockState(state, b.cases);
+      if (b.news) newsMockState(state, b.news);
       if (b.startflow) startflowMockState(state, b.startflow); // #47、#48
       if (b.status) for (const [n, st] of Object.entries(b.status)) { const i = state.instances.find(x => x.name === n); if (i) { i.status = st; i.uptimeSec = st === "stopped" ? 0 : st === "starting" ? 9 : Math.max(i.uptimeSec, 7980); i.onlineCount = st === "running" ? (i.onlineCount || 3) : 0; delete i.startStep; if (st === "running" || st === "starting") i.lastStartedAt = new Date().toISOString(); } }
       return ok(res, state);
@@ -5044,6 +5048,7 @@ function handler(state, ui, portOf) {
       if (await stage5Handler(state, req, res, p, m, seg, u)) return;
       if (await stage6Handler(state, req, res, p, m, seg, u)) return;
       if (await casesHandler(state, req, res, p, m, u)) return;
+      if (p === "/api/news" || p.startsWith("/api/news/")) return newsHandler(state, req, res, p, m, u, { ok, err, cartOf: name => modcartBucket(state, name) });
       if (p === "/api/app") {
         const baseDir = state.base || "D:\\MineDeck";
         const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + (baseDir.startsWith("/") ? "/" : "\\"); // Linux 的数据目录（/var/lib/minedeck）用 /，同后端 filepath.Join

@@ -5,6 +5,7 @@
 | 文件 | 作用 |
 |---|---|
 | `server.js` | 仿真后端：直接托管 `internal/web/ui/`，`/api/*` 返回内存里的假数据（4 台服务器、2 条隧道等） |
+| `news-mock.js` | 仿真后端里「资讯」的一段，`server.js` 引它 |
 | `tests/run.js` | 界面测试的运行器，用例在 `tests/<页面>.test.js` |
 | `narrow-look.js` | 把各页放到手机（或任意）宽度下量一遍排没排下，顺手截图 |
 | `browser.js` | 起浏览器：Playwright 自带的，没有就用本机的 Google Chrome |

@@ -53,7 +53,8 @@ function nounOf(core) {
   return PLUGIN_CORES.has(String(core || "").toLowerCase()) ? "插件" : "模组";
 }
 
-function fmtDownloads(n) {
+/** 下载量：152925564 →「1.5 亿」。 */
+export function fmtDownloads(n) {
   const v = Number(n) || 0;
   if (v >= 1e8) return `${+(v / 1e8).toFixed(1)} 亿`;
   if (v >= 1e4) return `${Math.round(v / 1e4)} 万`;
@@ -66,7 +67,8 @@ function hueOf(key) {
   return sum % 10;
 }
 
-function makeTile(title, key, iconUrl) {
+/** 项目的图标瓦片：没有图、图取不到时用首字母加十种深色之一（按 key 定）。资讯页也用。 */
+export function makeTile(title, key, iconUrl) {
   const clean = String(title || "?");
   const first = (clean.replace(/^[^A-Za-z]*\s?/, "")[0] || clean[0] || "?").toUpperCase();
   const tile = h("span", {
