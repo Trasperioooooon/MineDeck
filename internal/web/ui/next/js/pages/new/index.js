@@ -15,6 +15,7 @@ import { setHold } from "../../kit/hold.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip, showTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
+import { MOD_CORES } from "../../parts/inst-util.js";
 import { createMemGrid, styles as memStyles } from "../../parts/mem-grid.js";
 import { createModCart, styles as cartStyles } from "../../parts/mod-cart.js";
 import { createNetPanel, styles as netStyles } from "../../parts/net-panel.js";
@@ -588,7 +589,7 @@ export function mount(ctx) {
         label: "默认游戏模式",
         onChange: v => { st.gamemode = v; },
       });
-      const flyTip = ["neoforge", "fabric", "forge", "mohist", "banner"].includes(st.core)
+      const flyTip = MOD_CORES.has(st.core)
         ? "开启后可避免骑乘、模组位移等情况被服务端误判为飞行而断开连接"
         : "开启后可避免被误判为飞行而断开连接";
       const flySeg = createSeg({

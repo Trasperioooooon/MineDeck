@@ -13,6 +13,7 @@ import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { avatar, CORE_COLORS } from "../../lib/pixel16.js";
+import { HYBRID_CORES, MOD_CORES, PLUGIN_CORES } from "../../parts/inst-util.js";
 import { askVoiceBeforeStart } from "../../parts/voice-setup.js";
 import { openDeleteDialog } from "./delete.js";
 import {
@@ -22,9 +23,6 @@ import {
   formatUptime,
   getAddrInfo,
 } from "./util.js";
-
-const MOD_CORES = new Set(["fabric", "forge", "neoforge", "mohist", "banner"]);
-const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "mohist", "banner", "velocity", "waterfall"]);
 
 const isActive = s => s.status === "running" || s.status === "starting" || s.status === "stopping";
 const lastStartTs = s => Date.parse(s.lastStartedAt || s.createdAt || "") || 0;
@@ -113,7 +111,7 @@ function buildFolderItems(inst, local, ctx) {
 
   addDir("服务器文件夹", "folder", "");
   if (MOD_CORES.has(inst.core)) addDir("模组", "package", "mods");
-  if (PLUGIN_CORES.has(inst.core)) addDir("插件", "plug", "plugins");
+  if (PLUGIN_CORES.has(inst.core) || HYBRID_CORES.has(inst.core)) addDir("插件", "plug", "plugins");
   if (inst.kind !== "proxy") addDir("存档", "globe", "world");
   addDir("日志", "doc", "logs");
   if (inst.kind !== "proxy") addDir("崩溃报告", "warn", "crash-reports");

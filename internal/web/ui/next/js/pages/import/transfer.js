@@ -14,6 +14,7 @@ import { shake } from "../../kit/shake.js";
 import { createSwitch } from "../../kit/switch.js";
 import { showTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
+import { HYBRID_CORES, nounOfCore } from "../../parts/inst-util.js";
 import { createMemGrid } from "../../parts/mem-grid.js";
 import { coreLabel, isProxyCore } from "../stage3-shared/core-picker.js";
 import { createCoverCard } from "../stage3-shared/cover-card.js";
@@ -289,9 +290,7 @@ export function mountTransfer(ctx) {
         }),
       );
 
-      const isHybrid = s.core === "mohist" || s.core === "banner";
-      const isPlugin = ["paper", "purpur", "leaves", "folia", "velocity", "waterfall"].includes(s.core);
-      const extTitle = isHybrid ? "插件和模组" : isPlugin ? "插件" : "模组";
+      const extTitle = HYBRID_CORES.has(s.core) ? "插件和模组" : nounOfCore(s.core);
       const extText = s.core === "vanilla" ? "存档与配置" : extTitle;
       const isFull = !!(s.full || s.hasCore || s.includeCore);
 

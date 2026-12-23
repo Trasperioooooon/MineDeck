@@ -22,6 +22,8 @@ import { avatar, CORE_COLORS } from "../../lib/pixel16.js";
 import { openDeleteDialog } from "../../parts/delete-dialog.js";
 import { openExportDialog } from "../../parts/export-dialog.js";
 import {
+  HYBRID_CORES,
+  PLUGIN_CORES,
   coreLabel,
   formatRelativeTime,
   formatTotalHours,
@@ -40,8 +42,6 @@ import { mountConsole } from "./console.js";
 
 export const styles = ["pages/inst.css", ...caseStyles, ...voiceStyles];
 
-const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
-const HYBRID_CORES = new Set(["mohist", "banner"]);
 const COMPANION_CORES = new Set(["forge", "neoforge"]);
 const MUSIC_CORES = new Set(["forge", "neoforge", "mohist"]);
 

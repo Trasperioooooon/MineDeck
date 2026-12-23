@@ -18,19 +18,13 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
-import { coreLabel } from "../../parts/inst-util.js";
+import { coreLabel, nounOfCore } from "../../parts/inst-util.js";
 import { createModCart, styles as modCartStyles } from "../../parts/mod-cart.js";
 
 export const styles = [...modCartStyles, "pages/inst-addons.css"];
 
-const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
-
 function canonicalFile(file) {
   return String(file || "").replace(/\.disabled$/i, "");
-}
-
-function nounOf(core) {
-  return PLUGIN_CORES.has(String(core || "").toLowerCase()) ? "插件" : "模组";
 }
 
 function hueOf(key) {
@@ -129,7 +123,7 @@ export async function mount(ctx, shell) {
   ctx.el.replaceChildren(page);
 
   function noun() {
-    return nounOf(inst && inst.core);
+    return nounOfCore(inst && inst.core);
   }
 
   function isStopped() {

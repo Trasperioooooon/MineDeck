@@ -1,4 +1,4 @@
-// 服务器共用纯工具（核心标签、本地偏好、收藏、局域网 IP、时长与联机地址计算；供 parts/ 与 pages/inst/ 共用，不跨页面引用 pages/home/）。
+// 服务器共用纯工具（核心标签和分类、本地偏好、收藏、局域网 IP、时长与联机地址计算；供 parts/ 与 pages/inst/ 共用，不跨页面引用 pages/home/）。
 
 import { hostPort, publicHostInfo } from "../core/public-host.js";
 
@@ -24,6 +24,17 @@ export const CORE_LABELS = {
 export function coreLabel(core) {
   return CORE_LABELS[core] || core || "未知";
 }
+
+/* 核心按能装什么分，各页都取这几份，不各写一份：HYBRID_CORES 模组和插件都能装，也算在 MOD_CORES 里（界面上按模组叫）；
+   PLUGIN_CORES 只能装插件，含代理端。原版和「其他」两边都不在。 */
+export const HYBRID_CORES = new Set(["mohist", "banner"]);
+export const MOD_CORES = new Set(["neoforge", "fabric", "forge", ...HYBRID_CORES]);
+const PROXY_CORES = new Set(["velocity", "waterfall"]);
+export const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", ...PROXY_CORES]);
+
+export const isProxyCore = core => PROXY_CORES.has(String(core || "").toLowerCase());
+/** 这种核心装的东西叫「插件」还是「模组」。 */
+export const nounOfCore = core => (PLUGIN_CORES.has(String(core || "").toLowerCase()) ? "插件" : "模组");
 
 export function readStorage(key, fallback = "") {
   try {

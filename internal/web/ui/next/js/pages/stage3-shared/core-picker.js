@@ -14,12 +14,9 @@ import { shake } from "../../kit/shake.js";
 import { createSlider } from "../../kit/slide.js";
 import { errorState, skeletonRows } from "../../kit/states.js";
 import { setTip, showTip } from "../../kit/tip.js";
+import { MOD_CORES, isProxyCore, nounOfCore } from "../../parts/inst-util.js";
 
-export const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
-export const PROXY_CORES = new Set(["velocity", "waterfall"]);
-
-export const isProxyCore = id => PROXY_CORES.has(String(id || "").toLowerCase());
-export const nounOfCore = id => (PLUGIN_CORES.has(String(id || "").toLowerCase()) ? "插件" : "模组");
+export { isProxyCore, nounOfCore };
 
 export const PLAY_GROUPS = [
   { id: "vanilla", title: "原版", sub: "官方原版核心，无插件与模组", ico: "vanilla", cores: ["vanilla"], rec: "vanilla" },
@@ -229,7 +226,7 @@ export function createCorePicker(opts = {}) {
       }
       return "";
     }
-    if (COMMON_FIRST.has(core)) {
+    if (MOD_CORES.has(core)) { // 模组核心默认选「常用」：最新的 MC 版本往往还没几个模组跟上
       const common = list.find(v => v.type !== "snapshot" && COMMON_VERSIONS[core]?.has(v.id));
       if (common) return common.id;
     }
@@ -422,8 +419,6 @@ export function createCorePicker(opts = {}) {
     mohist: new Set(["1.20.1"]),
     banner: new Set(["1.20.1"]),
   };
-  // 模组核心默认选「常用」：最新的 MC 版本往往还没几个模组跟上
-  const COMMON_FIRST = new Set(["forge", "neoforge", "fabric", "mohist", "banner"]);
 
   function versionTag(v, list) {
     if (isMapMode && mapMc && v.id === mapMc) return "地图";
