@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,11 +67,14 @@ func SafeProps(all map[string]string) map[string]string {
 	return out
 }
 
-// SafeJVM 只收 -X 开头、不带路径的参数。-D 和 -javaagent 的值里什么都可能有。
+var jvmRe = regexp.MustCompile(`^-X(?:X:[+-]?\w+(?:=[\w.%]+)?|(?:ss|mn|share|verify|int|comp|rs|batch|noclassgc|mixed)[\w:]*)$`)
+
+// SafeJVM 只收调内存和回收的参数：-XX 开头、值是数字或单词的，和几种 -X。-D、-javaagent、-Xrunjdwp 的值里
+// 有路径和地址；最大、最小内存另有一栏。
 func SafeJVM(args []string) []string {
 	var out []string
 	for _, a := range args {
-		if strings.HasPrefix(a, "-X") && !strings.ContainsAny(a, `\/`) && !strings.HasPrefix(a, "-Xmx") && !strings.HasPrefix(a, "-Xms") {
+		if jvmRe.MatchString(a) {
 			out = append(out, a)
 		}
 	}
@@ -140,49 +144,53 @@ func (e Env) core() string {
 	return s
 }
 
-// diffMods 先按文件名对：同一个模组可以装着两份（重复模组正是一种故障），只按编号对会看漏删掉的那份。
-// 剩下的里面，编号相同、恰好一去一来的算换版本。
+// diffMods 一轮一轮配对：文件名一样的，只差禁没禁用的，编号一样的（换了版本），剩下的才是新增和移除。
+// 不能只按编号对：同一个模组可以装着两份，重复模组正是一种故障，删掉其中一份要看得出来。
 func diffMods(a, b []Mod) []string {
-	old := map[string]Mod{}
-	for _, m := range a {
-		old[m.base()] = m
-	}
 	var out []string
-	var added []Mod
-	for _, n := range b {
-		o, had := old[n.base()]
-		delete(old, n.base())
-		switch {
-		case !had:
-			added = append(added, n)
-		case o.Off && !n.Off:
-			out = append(out, "启用 "+n.label(b))
-		case !o.Off && n.Off:
-			out = append(out, "禁用 "+n.label(a))
-		case o.Version != n.Version:
-			out = append(out, fmt.Sprintf("%s 从 %s 换成 %s", n.title(), orNone(o.Version), orNone(n.Version)))
-		}
-	}
-	gone := slices.SortedFunc(maps.Values(old), func(x, y Mod) int { return strings.Compare(x.base(), y.base()) })
-	for _, n := range added {
-		same := func(m Mod) bool { return n.ID != "" && m.ID == n.ID }
-		i := slices.IndexFunc(gone, same)
-		switch {
-		case i >= 0 && !n.Off:
-			if o := gone[i]; o.Version != n.Version {
-				out = append(out, fmt.Sprintf("%s 从 %s 换成 %s", n.title(), orNone(o.Version), orNone(n.Version)))
-			} else {
-				out = append(out, n.title()+" 换了文件："+n.File)
+	gone, added := slices.Clone(a), slices.Clone(b)
+	pair := func(match func(o, n Mod) bool, say func(o, n Mod) string) {
+		added = slices.DeleteFunc(added, func(n Mod) bool {
+			i := slices.IndexFunc(gone, func(o Mod) bool { return match(o, n) })
+			if i < 0 {
+				return false
+			}
+			if s := say(gone[i], n); s != "" {
+				out = append(out, s)
 			}
 			gone = slices.Delete(gone, i, i+1)
-		case !n.Off:
-			out = append(out, "新增 "+n.name())
+			return true
+		})
+	}
+	version := func(o, n Mod) string {
+		return fmt.Sprintf("%s 从 %s 换成 %s", n.title(), orNone(o.Version), orNone(n.Version))
+	}
+	pair(func(o, n Mod) bool { return strings.EqualFold(o.File, n.File) }, func(o, n Mod) string {
+		if o.Version == n.Version || n.Off {
+			return ""
 		}
+		return version(o, n)
+	})
+	pair(func(o, n Mod) bool { return o.base() == n.base() }, func(o, n Mod) string {
+		if n.Off {
+			return "禁用 " + n.label(a)
+		}
+		return "启用 " + n.label(b)
+	})
+	// 禁用着的不起作用，删了、换了都不算
+	off := func(m Mod) bool { return m.Off }
+	gone, added = slices.DeleteFunc(gone, off), slices.DeleteFunc(added, off)
+	pair(func(o, n Mod) bool { return n.ID != "" && o.ID == n.ID }, func(o, n Mod) string {
+		if o.Version == n.Version {
+			return n.title() + " 换了文件：" + n.File
+		}
+		return version(o, n)
+	})
+	for _, n := range added {
+		out = append(out, "新增 "+n.name())
 	}
 	for _, o := range gone {
-		if !o.Off { // 本来就禁用着的，删了也没有影响
-			out = append(out, "移除 "+o.label(a))
-		}
+		out = append(out, "移除 "+o.label(a))
 	}
 	return out
 }

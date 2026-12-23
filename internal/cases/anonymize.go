@@ -81,7 +81,7 @@ func NewPublic(base func(string) string, k Known) *Public {
 			n = strings.TrimSpace(mclog.Clean(n))
 			low := strings.ToLower(n)
 			// 太短的换了误伤太多：英文至少 3 个字母，中文至少 2 个字
-			if common[low] || keep[low] || plainServer.MatchString(low) || utf8.RuneCountInString(n) < 2 || (len(n) == utf8.RuneCountInString(n) && len(n) < 3) {
+			if common[low] || keep[low] || (to == PhServer || to == PhWorld) && plainServer.MatchString(low) || utf8.RuneCountInString(n) < 2 || (len(n) == utf8.RuneCountInString(n) && len(n) < 3) {
 				continue
 			}
 			if !seen[low] {
@@ -120,7 +120,7 @@ var (
 	ip4Re = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 	ip6Re = regexp.MustCompile(`(?i)[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}`)
 	// 连不上的域名，多半是用户自己的数据库、邮件服务器
-	unknownHostRe = regexp.MustCompile(`(UnknownHostException: |UnresolvedAddressException: )[^\s:,;"']+`)
+	unknownHostRe = regexp.MustCompile(`(UnknownHostException: (?:Failed to resolve ')?|UnresolvedAddressException: |Failed to resolve ')[^\s:,;"']+`)
 	hostRe        = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+([a-z]{2,10})\b(:\d{1,5}\b)?`)
 	// 说的是版本的行：四段的数字是版本号，不是地址
 	versionLineRe = regexp.MustCompile(`(?i)version|requir|range|depend|版本|需要|要求|不兼容|mod id`)
@@ -148,21 +148,29 @@ var openHosts = []string{"mojang.com", "minecraft.net", "minecraftservices.com",
 	"microsoft.com", "aka.ms", "oracle.com", "adoptium.net", "java.com", "sqlite.org", "bstats.org"}
 
 func init() {
-	for _, t := range strings.Fields("com net org edu gov network cn top xyz cc io me fun club vip site online store shop tech pro info icu ltd group work link live life world games game host cloud space website asia hk tw jp us uk de fr ru eu nl ca au in co tv gg app dev moe ink ren wang mobi biz pw tk ml ga cf gq su sbs lol") {
+	for _, t := range strings.Fields("lan local internal home com net org edu gov network cn top xyz cc io me fun club vip site online store shop tech pro info icu ltd group work link live life world games game host cloud space website asia hk tw jp us uk de fr ru eu nl ca au in co tv gg app dev moe ink ren wang mobi biz pw tk ml ga cf gq su sbs lol") {
 		tlds[t] = true
 	}
 }
 
+// pkgRoots Java 包名常见的开头。
+var pkgRoots = map[string]bool{"java": true, "javax": true, "jdk": true, "sun": true, "com": true, "net": true, "org": true, "io": true, "me": true, "dev": true, "cn": true, "de": true,
+	"fr": true, "ru": true, "eu": true, "uk": true, "us": true, "tv": true, "gg": true, "info": true, "xyz": true, "cc": true, "co": true, "it": true, "nl": true, "ca": true, "jp": true,
+	"tw": true, "hk": true, "top": true, "moe": true, "fun": true, "club": true, "su": true, "team": true, "mezz": true, "cpw": true, "mods": true}
+
 // sourceExts 「文件名:行号」的后缀，不是域名。
 var sourceExts = map[string]bool{"java": true, "kt": true, "scala": true, "groovy": true, "js": true, "ts": true, "zs": true, "json": true, "toml": true, "yml": true,
 	"yaml": true, "properties": true, "cfg": true, "conf": true, "txt": true, "log": true, "xml": true, "jar": true, "class": true, "lang": true, "nbt": true, "dat": true}
+
+// resourceRe 数据包里的文件。服务器正好装在 /data/minecraft 时，靠后缀分开。
+var resourceRe = regexp.MustCompile(`\.(?:json|nbt|mcfunction)$`)
 
 // jarRoots 模组包里常见的最外层文件夹。
 var jarRoots = map[string]bool{"assets": true, "META-INF": true, "net": true, "com": true, "org": true, "mixins": true}
 
 // wordTLDs 也是普通单词的后缀：只有两段又没带端口时不当成域名。
 var wordTLDs = map[string]bool{"world": true, "live": true, "life": true, "link": true, "host": true, "space": true, "group": true, "work": true, "info": true,
-	"game": true, "in": true, "co": true, "me": true, "io": true, "cloud": true, "store": true, "app": true, "online": true, "pro": true}
+	"game": true, "in": true, "co": true, "me": true, "io": true, "cloud": true, "store": true, "app": true, "online": true, "pro": true, "local": true, "home": true, "internal": true}
 
 func openHost(h string) bool {
 	h = strings.ToLower(h)
@@ -194,7 +202,8 @@ func (p *Public) Text(s string) string {
 	s = uncPathRe.ReplaceAllString(s, PhPath+`\${1}`)
 	s = unixPathRe.ReplaceAllStringFunc(s, func(m string) string {
 		g := unixPathRe.FindStringSubmatch(m)
-		if next, _, _ := strings.Cut(g[3], "/"); jarRoots[g[2]] || g[2] == "data" && (next == "minecraft" || p.keep[strings.ToLower(next)]) {
+		next, _, _ := strings.Cut(g[3], "/")
+		if jarRoots[g[2]] || g[2] == "data" && (next == "minecraft" || p.keep[strings.ToLower(next)]) && resourceRe.MatchString(g[4]) {
 			return m // 模组包里面的资源：/assets/create/…、/data/create/recipes/…
 		}
 		return g[1] + PhPath + "/" + g[4]
@@ -203,13 +212,19 @@ func (p *Public) Text(s string) string {
 	s = mailRe.ReplaceAllStringFunc(s, func(m string) string {
 		host := strings.ToLower(m[strings.LastIndexByte(m, '@')+1:])
 		first, _, _ := strings.Cut(host, ".")
-		if strings.HasSuffix(host, ".jar") || first[0] >= '0' && first[0] <= '9' || tlds[first] { // 栈帧里的「create@0.5.1.jar」、对象的「Foo@com.example.Bar」
+		// 栈帧里的「create@0.5.1.jar」、对象的「Foo@com.example.Bar」：结尾不是域名，开头是版本号或包名
+		if !tlds[host[strings.LastIndexByte(host, '.')+1:]] && (pkgRoots[first] || first[0] >= '0' && first[0] <= '9') {
 			return m
 		}
 		return PhMail
 	})
 	s = uuidRe.ReplaceAllString(s, PhUUID)
-	s = unknownHostRe.ReplaceAllString(s, "${1}"+PhHost)
+	s = unknownHostRe.ReplaceAllStringFunc(s, func(m string) string {
+		if strings.HasSuffix(m, ": Failed") { // 「UnknownHostException: Failed to …」后面不是引号的
+			return m
+		}
+		return unknownHostRe.ReplaceAllString(m, "${1}"+PhHost)
+	})
 	s = p.names(s)
 	s = maskIPs(s)
 	s = maskHosts(s)
@@ -249,6 +264,9 @@ func maskIPs(s string) string {
 	s = replaceIndex(ip4Re, s, func(a, b int) string {
 		ip, err := netip.ParseAddr(s[a:b])
 		if err != nil || ip.IsLoopback() || ip.As4()[0] == 0 { // 0 开头的不是能连的地址，多半是 0.5.1.6 这种版本号
+			return s[a:b]
+		}
+		if a > 0 && s[a-1] == '@' && b < len(s) && s[b] == '/' { // 栈帧里的 TRANSFORMER/jei@15.3.0.4/…
 			return s[a:b]
 		}
 		if a > 0 && (s[a-1] == '-' || s[a-1] == '.' || s[a-1] == '+' || s[a-1] == '_') || b < len(s) && s[b] == '.' && b+1 < len(s) && s[b+1] >= '0' && s[b+1] <= '9' {
@@ -297,7 +315,9 @@ func maskHosts(s string) string {
 		switch {
 		case !tlds[last]:
 			return m
-		case tlds[first] || first == "java" || first == "javax" || first == "sun" || first == "jdk": // 包名：com.example.net、java.io
+		case len(labels) == 2 && (last == "com" || last == "net" || last == "org" || last == "cn") && first != "java" && !(tlds[first] && last == "net"): // live.com、me.com
+			return PhHost
+		case pkgRoots[first]: // 包名：com.example.net、java.io
 			return m
 		case a > 0 && strings.IndexByte("./$", s[a-1]) >= 0, b < len(s) && strings.IndexByte("($", s[b]) >= 0, b+1 < len(s) && s[b] == '.' && wordByte(s[b+1]): // 类名、方法名的一截
 			return m
@@ -404,7 +424,7 @@ var personalRe = regexp.MustCompile(`issued server command:|Command exception: /
 var (
 	readyRe = regexp.MustCompile(`\]: Done \(`) // 启动完成：这以后才可能有玩家
 	// 看门狗把线程的堆栈一行一行当成 ERROR 打出来
-	dumpRe = regexp.MustCompile(`^\s*(?:at )?(?:[\w.\-]+/)*[\w.$@+\-]+\.[\w$<>]+\([^()]*\)`)
+	dumpRe = regexp.MustCompile(`^\s*(?:at )?(?:[\w.\-+@]+/{1,2})*[\w.$]+\.[\w$<>]+\([^()]*\)|^\s*(?:Current Thread: |Stack:$)`)
 )
 
 const (
@@ -422,6 +442,8 @@ type block struct {
 	keep  bool // 一定留：认出问题的证据、退出的那一行
 	warn  bool
 	late  bool // 启动完成以后的
+	exc   bool // 里面有异常或堆栈
+	wrap  bool // Paper 把 printStackTrace 一行一行打成 WARN：每行都带时间，要接成一段
 }
 
 // PickLog 从一次启动的控制台里挑出能公开的行。按「要什么」挑，不按「不要什么」挑：
@@ -454,14 +476,16 @@ func PickLog(lines, evidence []string) []string {
 			cur = nil
 			continue
 		}
-		isEv := ev[strings.TrimSpace(text)] && !personalRe.MatchString(text)
 		head := l.Format != mclog.FormatNone
 		if head && readyRe.MatchString(text) {
 			ready = true
 		}
+		info := head && (l.Level == "INFO" || l.Level == "DEBUG" || l.Level == "TRACE")
+		// 玩家在聊天里说到「OutOfMemoryError」也会被规则认出来：启动完成以后的 INFO 不当证据
+		isEv := ev[strings.TrimSpace(text)] && !personalRe.MatchString(text) && !(info && ready)
 		lv := diag.LineLevel(text)
 		if !head { // 接在上一条后面
-			detail := lv == "error" || isEv || cur != nil && !cur.late && !cur.warn && (text[0] == ' ' || text[0] == '\t')
+			detail := lv == "error" || isEv || cur != nil && !cur.late && !cur.warn && text[0] == '\t' // 用空格缩进的多半是 YAML 报错引用的配置原文
 			if !detail || personalRe.MatchString(text) {
 				continue
 			}
@@ -472,14 +496,20 @@ func PickLog(lines, evidence []string) []string {
 				out = append(out, block{late: ready})
 				cur = &out[len(out)-1]
 			}
-			cur.lines, cur.keep = append(cur.lines, text), cur.keep || isEv
+			cur.lines, cur.keep, cur.exc = append(cur.lines, text), cur.keep || isEv, cur.exc || lv == "error"
 			continue
 		}
-		cur = nil
-		if !isEv && (l.Level == "INFO" || l.Level == "DEBUG" || l.Level == "TRACE") {
+		if !isEv && info {
+			cur = nil
 			continue
 		}
-		b := block{warn: lv == "warn", late: ready, keep: isEv || lv == "error" && dumpRe.MatchString(l.Body)}
+		frame := dumpRe.MatchString(l.Body)
+		if frame && cur != nil && cur.wrap {
+			cur.lines = append(cur.lines, text)
+			continue
+		}
+		exc := frame || diag.LineLevel(l.Body) == "error" || l.Level == "FATAL"
+		b := block{warn: lv == "warn", late: ready, keep: isEv || lv == "error" && frame, exc: exc, wrap: exc}
 		if !personalRe.MatchString(text) {
 			b.lines = []string{text}
 		}
@@ -497,11 +527,11 @@ func PickLog(lines, evidence []string) []string {
 		case len(b.lines) == 0:
 			drop[i] = true
 		case b.late:
-			if hasException(b.lines) {
+			if b.exc {
 				late++
 			}
-			drop[i] = !hasException(b.lines) || late > maxBlocks
-		case b.warn && !hasException(b.lines):
+			drop[i] = !b.exc || late > maxBlocks
+		case b.warn && !b.exc:
 			if warns++; warns > maxWarns {
 				drop[i] = true
 			}
@@ -527,14 +557,10 @@ func PickCrash(text string) []string {
 	return squeeze(trimFrames(out), maxLogLines, maxLogBytes)
 }
 
-// hasException 这几行里有没有不带时间的异常或堆栈。
-func hasException(lines []string) bool {
-	return slices.ContainsFunc(lines, func(l string) bool {
-		return mclog.Parse(l).Format == mclog.FormatNone && diag.LineLevel(l) == "error"
-	})
-}
-
 func isFrame(l string) bool {
+	if p := mclog.Parse(l); p.Format != mclog.FormatNone {
+		return dumpRe.MatchString(p.Body)
+	}
 	t := strings.TrimLeft(l, " \t")
 	return len(t) < len(l) && (strings.HasPrefix(t, "at ") || strings.HasPrefix(t, "... "))
 }

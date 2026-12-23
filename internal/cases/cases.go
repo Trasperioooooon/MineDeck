@@ -313,7 +313,7 @@ func (s *Service) List(inst string) []Item {
 		it := Item{ID: c.ID, Inst: c.Inst, State: c.State, Title: c.title(), Opened: c.Opened, FixedAt: c.FixedAt,
 			Shared: !c.SharedAt.IsZero(), Hidden: c.Hidden}
 		after, running := c.After, false
-		if c.State == Open { // 最多一条，见 onCrash
+		if c.State == Open && s.o.Now().Sub(c.Updated) < staleAfter { // 最多一条，见 onCrash。搁了很久的不比：差的多半是日常改动
 			// 还没修好：拿现在的样子比
 			if p, env, err := s.look(inst); err == nil {
 				after, running = &env, p.Status == "running"
@@ -415,20 +415,34 @@ func (s *Service) pickLocked(inst, id string) *Case {
 	return s.lastLocked(inst, func(c *Case) bool { return c.SharedAt.IsZero() })
 }
 
-// noteWindow 修好以后多久还提醒写原因：再久，做验收的 AI 多半没有参与那次修复，写出来的是猜的。
-const noteWindow = 15 * time.Minute
+// 多久以内还提醒写原因：再久，做验收的 AI 多半没有参与那次修复，写出来的是猜的。
+const (
+	noteWindow     = 15 * time.Minute // 修好以后
+	openNoteWindow = 2 * time.Hour    // 还没修好的，从最近一次故障或改动算起
+)
 
 // NeedNote 这台服务器正在修（或刚修好）的故障还没写原因和解决办法，或者写了以后又出过故障：返回故障的名字，
-// 验收操作据此提醒 AI 补上。没有时是空串。
+// 验收操作据此提醒 AI 补上。没有、或者什么都还没改时是空串。
 func (s *Service) NeedNote(inst string) string {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	c := s.pickLocked(inst, "")
-	if c == nil || c.Hidden || c.State == Fixed && s.o.Now().Sub(c.FixedAt) > noteWindow {
+	p := s.pickLocked(inst, "")
+	if p == nil {
+		s.mu.Unlock()
+		return ""
+	}
+	c := p.clone()
+	s.mu.Unlock()
+	now := s.o.Now()
+	if c.Hidden || c.State == Fixed && now.Sub(c.FixedAt) > noteWindow || c.State == Open && now.Sub(c.Updated) > openNoteWindow {
 		return ""
 	}
 	if c.Cause != "" && c.Fix != "" && c.NotedAt.After(c.Faults[len(c.Faults)-1].At) {
 		return ""
+	}
+	if c.State == Open {
+		if _, env, err := s.look(inst); err != nil || len(c.changes(&env)) == 0 {
+			return ""
+		}
 	}
 	return c.title()
 }

@@ -12,7 +12,7 @@ import (
 	"minedeck/internal/diag"
 )
 
-var known = Known{Players: []string{"Steve_01", "Tom", "小明同学", "create"}, Servers: []string{"周末生存服", "weekend-smp"}, Worlds: []string{"world", "MyBase2024"},
+var known = Known{Players: []string{"123456", "Steve_01", "Tom", "小明同学", "create"}, Servers: []string{"周末生存服", "weekend-smp"}, Worlds: []string{"world", "MyBase2024"},
 	Hosts: []string{"127.0.0.1", "frp-abc.example-tunnel.xyz:34567", "frp-abc.example-tunnel.xyz"}, Dirs: []string{`D:\Games\My Servers\weekend-smp`}, User: "zhangsan", Keep: []string{"create"}}
 
 func TestPublicText(t *testing.T) {
@@ -54,6 +54,12 @@ func TestPublicText(t *testing.T) {
 		{"mail admin@somebody.cn now", "mail <邮箱> now"},
 		{"mail to [fox42@campus.edu] via smtp.maple.network:465", "mail to [<邮箱>] via <网址>"},
 		{"smtp.maple.whatever:465 refused", "<网址> refused"},
+		{"java.net.UnknownHostException: Failed to resolve 'maplebox.io' [A(1)]", "java.net.UnknownHostException: Failed to resolve '<网址>' [A(1)]"},
+		{"550 5.1.1 <fox42@live.com>: rejected, fox42@163.com, a@me.com, b@corp.lan", "550 5.1.1 <<邮箱>>: rejected, <邮箱>, <邮箱>, <邮箱>"},
+		{"see live.com and db.home.lan", "see <网址> and <网址>"},
+		{"AccessDeniedException: /data/minecraft/FamilyBackups/PrivateRealm/level.dat", "AccessDeniedException: <路径>/level.dat"},
+		{"at TRANSFORMER/jei@15.3.0.4/mezz.jei.Foo.bar(Foo.java:1)", "at TRANSFORMER/jei@15.3.0.4/mezz.jei.Foo.bar(Foo.java:1)"},
+		{"Kicked 123456 (/1.2.3.4:5)", "Kicked <玩家> (/<IP 地址>:5)"},
 		{"Caused by: java.net.UnknownHostException: maplebox.io", "Caused by: java.net.UnknownHostException: <网址>"},
 		{"at a@1.20.1.jar and Foo@com.example.Bar", "at a@1.20.1.jar and Foo@com.example.Bar"},
 		{"id 069a79f4-44e9-4726-a5be-fca90e38aaf5", "id <UUID>"},
@@ -250,6 +256,37 @@ func TestPickLogDropsInfo(t *testing.T) {
 	out := PickLog([]string{"[12:00:00] [main/INFO]: Loading for 小明", "[12:00:00 INFO]: [VIP] 小明: java.net.SocketException: 又断了", "java.net.SocketException: x", "\tat a.B.c(B.java:1)"}, nil)
 	if strings.Join(out, "|") != "java.net.SocketException: x|\tat a.B.c(B.java:1)" {
 		t.Fatal(out)
+	}
+}
+
+// 崩溃的几种常见写法都要留得下：看门狗的线程转储、Paper 逐行打成 WARN 的堆栈、启动完成以后的 FATAL。
+func TestPickLogCrashShapes(t *testing.T) {
+	done := "[12:00:00 INFO]: Done (1.0s)! For help"
+	for name, keep := range map[string][]string{
+		"看门狗": {"[12:00:00 ERROR]: Current Thread: Server thread", "[12:00:00 ERROR]:     java.base@21.0.4/jdk.internal.misc.Unsafe.park(Native Method)",
+			"[12:00:00 ERROR]:     ExamplePlugin.jar//com.example.Main.tick(Main.java:42)"},
+		"逐行的堆栈": {"[12:05:00 WARN]: java.lang.IllegalStateException: Failed to save data", "[12:05:00 WARN]:     at com.example.Storage.save(Storage.java:42)"},
+		"致命错误":  {"[12:05:00] [Server thread/FATAL]: Preparing crash report"},
+	} {
+		if got := PickLog(append([]string{done, "[12:00:00 WARN]: 小明 lost something"}, keep...), nil); strings.Join(got, "\n") != strings.Join(keep, "\n") {
+			t.Errorf("%s：\n%s", name, strings.Join(got, "\n"))
+		}
+	}
+	// 聊天里说到报错的字样，被规则当成证据，也不收；YAML 报错引用的配置原文不收
+	chat := "[12:30:05 INFO]: 小明: 有人知道 java.lang.OutOfMemoryError: Java heap space 怎么解决吗"
+	if got := PickLog([]string{done, chat}, []string{chat}); len(got) != 0 {
+		t.Errorf("聊天不该收：%v", got)
+	}
+	if got := PickLog([]string{"[12:00:00 ERROR]: Cannot load config.yml", "    address: \"db.home.lan", "\t- needs x"}, nil); len(got) != 2 {
+		t.Errorf("配置原文不该收：%v", got)
+	}
+}
+
+func TestSafeJVM(t *testing.T) {
+	got := SafeJVM([]string{"-Xmx4G", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=200", "-Xss1M", "-Dfoo=bar", "-javaagent:x.jar", "-Xlog:gc:file=/x/gc.log",
+		"-Xrunjdwp:transport=dt_socket,address=192.168.1.20:5005", "-XX:OnOutOfMemoryError=curl x.y", "-XX:HeapDumpPath=C:\\x"})
+	if strings.Join(got, " ") != "-XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Xss1M" {
+		t.Fatal(got)
 	}
 }
 

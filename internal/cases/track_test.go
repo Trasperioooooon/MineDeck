@@ -391,6 +391,9 @@ func TestDiffMods(t *testing.T) {
 		{[]Mod{a, n}, []Mod{a, off(n)}, "禁用 noid.jar"},
 		{nil, []Mod{off(a)}, ""},
 		{[]Mod{a, n}, []Mod{n, a}, ""},
+		{[]Mod{a, off(a)}, []Mod{a, off(a)}, ""},
+		{[]Mod{a, off(a)}, []Mod{off(a)}, "移除 jei 15.2.0（a-jei.jar）"},
+		{[]Mod{off(a)}, []Mod{z}, "新增 jei 15.3.0"},
 	} {
 		if got := strings.Join(diffMods(x.from, x.to), "|"); got != x.want {
 			t.Errorf("%v → %v：得到 %q，应为 %q", x.from, x.to, got, x.want)
@@ -423,7 +426,9 @@ func TestNeedNote(t *testing.T) {
 	}
 	need("", "没有故障")
 	b.crash("mixin", "Mixin 冲突", "a")
-	need("Mixin 冲突", "刚出故障")
+	need("", "还什么都没改")
+	b.probe.Env.XmxMB = 6000
+	need("Mixin 冲突", "改过东西")
 	x := "写了"
 	b.now = b.now.Add(time.Second)
 	_ = b.s.Note("周末生存服", "", &x, &x)
@@ -440,6 +445,11 @@ func TestNeedNote(t *testing.T) {
 	need("Mixin 冲突", "刚修好")
 	b.now = b.now.Add(time.Hour)
 	need("", "修好很久了，不该让不知情的 AI 来写")
+	b.crash("out-of-memory", "内存不够")
+	b.probe.Env.XmxMB = 7000
+	need("内存不够", "又一种故障")
+	b.now = b.now.Add(3 * time.Hour)
+	need("", "搁了很久")
 }
 
 // 太久没动静的旧记录，再出故障时丢掉，不拿今天的样子去比几周前的。
@@ -448,6 +458,10 @@ func TestStaleCaseReplaced(t *testing.T) {
 	b.crash("mixin", "Mixin 冲突", "a")
 	id := b.one().ID
 	b.now = b.now.Add(staleAfter + time.Hour)
+	b.probe.Env.Java = 21
+	if it := b.one(); it.Change != "" || it.Confirm {
+		t.Fatalf("搁了很久的不比：%+v", it)
+	}
 	b.crash("mixin", "Mixin 冲突", "a")
 	if it := b.one(); it.ID == id {
 		t.Fatal("应另起一条，旧的丢掉")

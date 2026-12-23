@@ -26,7 +26,7 @@ const (
 
 // run 一台服务器的这次运行。
 type run struct {
-	ready time.Time // 启动完成的时刻；零值是还没启动完
+	ready time.Time // 启动完成的时刻；零值是正在启动
 	stop  func()    // 取消等着确认的计时
 }
 
@@ -76,6 +76,7 @@ func (s *Service) onCrash(inst string) {
 	began := s.o.Now()
 	s.mu.Lock()
 	up := s.endRunLocked(inst)
+	open := s.openLocked(inst) != nil
 	s.mu.Unlock()
 
 	p, err := s.o.Probe(inst)
@@ -89,8 +90,11 @@ func (s *Service) onCrash(inst string) {
 			found = append(found, f)
 		}
 	}
-	s.rememberConfigs(inst) // 不记的故障也要：上一条没修好的，接下来还可能改配置
-	if !p.Report.Crashed || len(found) == 0 {
+	record := p.Report.Crashed && len(found) > 0
+	if record || open { // 这一次不记也要留意配置：上一条还没修好，接下来还可能改
+		s.rememberConfigs(inst)
+	}
+	if !record {
 		return
 	}
 	for _, x := range found {
@@ -361,6 +365,7 @@ func (s *Service) rememberConfigs(inst string) {
 func (s *Service) onStart(inst string) {
 	s.mu.Lock()
 	s.endRunLocked(inst)
+	s.runs[inst] = &run{}
 	old, had := s.idle[inst]
 	delete(s.idle, inst)
 	had = had && s.openLocked(inst) != nil
