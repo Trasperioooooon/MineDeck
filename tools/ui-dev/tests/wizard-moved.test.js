@@ -1747,7 +1747,8 @@ module.exports = {
     const p2 = await t.open(instUrl(PACK, "players"));
     await p2.waitForSelector('.in-head button:has-text("启动")');
     await p2.click('.in-head button:has-text("启动")');
-    await p2.waitForSelector(".in-ntc");
+    // 打开时上一次端口被占的横幅还在，等它换成这一次的原因再数
+    await t.until(async () => ((await p2.locator(".in-ntc").first().textContent()) || "").includes("找不到这台服务器用的 Java"), "横幅应换成这一次的原因");
     t.eq(await p2.locator('.in-ntc button:has-text("改端口")').count(), 0, "非端口原因启动失败不应出现改端口按钮");
   },
 
