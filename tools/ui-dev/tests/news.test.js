@@ -72,7 +72,12 @@ module.exports = {
     const page = await openNews(t);
     await ready(page);
     await pick(t, page, "chunky", "Chunky");
-    t.eq(await cover(page), ["Chunky", "模组 / 插件 · Fabric · NeoForge · Forge · Paper 等", ["2154 万", "12-18"]], "封面");
+    const [now, later, day] = await page.evaluate(async () => {
+      const { updatedText } = await import("./js/pages/news/model.js");
+      return [updatedText("2026-12-18", new Date(2026, 11, 23)), updatedText("2026-12-18", new Date(2027, 0, 5)), updatedText("2026-12-18")];
+    });
+    t.eq([now, later], ["12-18", "2026-12"], "今年的写月和日，更早的写年和月");
+    t.eq(await cover(page), ["Chunky", "模组 / 插件 · Fabric · NeoForge · Forge · Paper 等", ["2154 万", day]], "封面");
     t.eq(await page.$eval(".nw-cover", e => e.dataset.kind), "modplugin", "封面颜色按类别");
     t.ok((await page.textContent(".nw-text")).includes("chunky center 0 0"), "正文");
     t.eq(await page.$$eval(".nw-strip a.k-btn-ico", els => els.map(a => [a.href, a.dataset.tip])), [
@@ -126,7 +131,7 @@ module.exports = {
     await ready(page);
     t.eq([(await titles(page)).length, (await cover(page))[0], await page.$eval(".nw-left input", e => e.disabled)], [19, "Fabric 服务端优化组合", false], "换上内容");
     t.ok(/^更新于 \d\d-\d\d \d\d:\d\d$/.test(await page.textContent(".nw-when")), "更新时间：" + await page.textContent(".nw-when"));
-    t.eq(calls(t).filter(x => x.startsWith("list")).filter((x, i, a) => a.indexOf(x) === i), ["list", "list wait"], "先问一次，正在取再等一次");
+    t.eq([calls(t)[0], calls(t).filter(x => x === "list wait").length], ["list", 1], "先问一次；正在取再等，胶囊和页面合用一个请求");
   },
 
   "资讯·这次没取到、有本机缓存：内容照常，栏底多一个警告点，悬停说原因；连上了但内容不能用的不说连不上": async t => {
@@ -276,11 +281,9 @@ module.exports = {
     await t.state({ news: { facts: { fQEb0iXm: { noVersion: ["1.21.1"] } } } });
     t.eq(await why("krypton", "Krypton"), ["没有适用于 Fabric 1.21.1 的版本", "没有适用于 NeoForge 的版本", "这台使用 Paper 核心，只能安装插件", "核心为「其他」时不支持从 Modrinth 安装", "代理端只能安装代理端插件"], "模组");
     t.eq((await why("coreprotect", "CoreProtect")).slice(0, 3), ["这台使用 Fabric 核心，只能安装模组", "这台使用 NeoForge 核心，只能安装模组", ""], "插件");
-    const texts = await page.evaluate(async () => {
-      const { fitReason } = await import("./js/pages/news/model.js");
-      return ["client", "missing", "type", "loader-version"].map(f => fitReason(f, { core: "fabric", mc: "1.21.1" }));
-    });
-    t.eq(texts, ["仅客户端，服务端无需安装", "Modrinth 上没有这个项目", "不是模组或插件", "没有适用于 Fabric 1.21.1 的版本"], "其余几种");
+    await t.state({ news: { facts: { gvQqBUqZ: { fit: "client" }, uXXizFIs: { fit: "type" }, l6YH9Als: { fit: "loader-version" }, fALzjamp: { fit: "missing" } } } });
+    for (const [id, title, text] of [["lithium", "Lithium", "仅客户端，服务端无需安装"], ["ferrite-core", "FerriteCore", "不是模组或插件"],
+      ["spark", "spark", "没有适用于 Fabric 1.21.1 的版本"], ["chunky", "Chunky", "Modrinth 上没有这个项目"]]) t.eq((await why(id, title))[0], text, title);
   },
 
   "资讯·专题全部加入：每台写几项可装，加进去的只有装得上的，没加的在悬停里说原因": async t => {
@@ -292,9 +295,19 @@ module.exports = {
     t.eq([m[2].why, m[3].why], ["专题里的模组都装不上这台：原版服务器无法安装模组或插件", "专题里的模组都装不上这台：代理端只能安装代理端插件"], "都装不上的原因");
     await page.click(`.k-menu-it:has-text("${FORGE}")`);
     await page.waitForSelector(".nw-res");
-    t.eq(await page.$eval(".nw-res", e => [e.textContent, e.dataset.tip]), [`已将 3 项加入「${FORGE}」的待装清单前往安装`, "Lithium：没有适用于 Forge 的版本，未加入\nKrypton：没有适用于 Forge 的版本，未加入"], "结果");
+    const why = "Lithium：没有适用于 Forge 的版本，未加入\nKrypton：没有适用于 Forge 的版本，未加入";
+    t.eq(await page.$eval(".nw-res", e => [e.querySelector(".nw-res-t").textContent, e.dataset.tip, e.querySelector(".k-sr").textContent]), [`已将 3 项加入「${FORGE}」的待装清单`, why, why], "结果，没加的原因读屏也念得到");
     t.eq(t.mock.state.modcart.insts[FORGE].map(x => x.projectId), ["uXXizFIs", "fALzjamp", "l6YH9Als"], "加进去的");
     t.eq((await openMenu(t, page))[1].why, "能装的都已在这台的待装清单中", "再打开");
+    await page.keyboard.press("Escape");
+
+    // 核对时可以装、真加入时后端又查出不合适的：不算进项数，原因写在一起
+    await t.state({ modCart: { reset: true, addSkip: { l6YH9Als: "Modrinth 上找不到这个项目" } } });
+    await openMenu(t, page);
+    await page.click(`.k-menu-it:has-text("${FORGE}")`);
+    await t.until(async () => (await page.textContent(".nw-res-t")) === `已将 2 项加入「${FORGE}」的待装清单`, "只算加进去的");
+    t.eq(await page.getAttribute(".nw-res", "data-tip"), why + "\nspark：Modrinth 上找不到这个项目", "原因写在后面");
+    t.eq(t.mock.state.modcart.insts[FORGE].map(x => x.projectId), ["uXXizFIs", "fALzjamp"], "加进去的");
   },
 
   "资讯·核对失败、加入失败都弹提示，主键还能再点；核对时收起菜单的不再说": async t => {
@@ -306,7 +319,12 @@ module.exports = {
     await page.click(".nw-main");
     await page.waitForSelector("#toasts > *");
     t.ok((await page.textContent("#toasts")).includes("无法核对能装到哪些服务器"), "核对失败：" + await page.textContent("#toasts"));
+    t.eq([await page.$$eval(".k-menu:not(.is-leave)", e => e.length), await page.evaluate(() => document.activeElement.classList.contains("nw-main"))], [0, true], "菜单收起，焦点回到主键");
+    await t.state({ news: { fitFail: false }, modCart: { loadFail: "locked" } });
+    await page.click(".nw-main");
+    await t.until(async () => (await page.textContent("#toasts")).includes("cart.json 读不出来，可能被别的程序占着"), "待装清单读不出来：说原因");
     t.eq(await page.$$eval(".k-menu:not(.is-leave)", e => e.length), 0, "菜单收起");
+    await t.state({ modCart: { loadFail: "" } });
 
     await t.state({ news: { fitFail: false }, modCart: { addFail: "磁盘已满" } });
     await openMenu(t, page);
@@ -360,6 +378,141 @@ module.exports = {
     await page.evaluate(() => { location.hash = "#/toolbox"; });
     await page.waitForSelector(".tb-cards");
     await t.until(() => page.$$eval(".k-menu", e => e.length === 0), "菜单不留在别的页上");
+
+    // 正在加入时离开：照样加完，加进去了不出声；没加进去的在右上角报
+    t.allowErrors = true;
+    for (const [id, title, addFail] of [["geyser", "Geyser", ""], ["luckperms", "LuckPerms", "磁盘已满"]]) {
+      await page.click('#dock [data-dock="news"]');
+      await ready(page);
+      await pick(t, page, id, title);
+      await openMenu(t, page);
+      await t.state({ holdReq: { method: "POST", path: "/api/modcart", once: false } });
+      await page.click(`.k-menu-it:has-text("${PAPER}")`);
+      await t.until(() => t.mock.state.heldReqs.length === 1, "请求发出去了");
+      await page.evaluate(() => { location.hash = "#/toolbox"; });
+      await page.waitForSelector(".tb-cards");
+      await t.state({ modCart: { addFail } });
+      await t.state({ holdReq: null });
+      if (addFail) await t.until(async () => (await page.textContent("#toasts")).includes("操作失败"), "没加进去要报");
+      else await t.until(() => t.mock.state.modcart.insts[PAPER].some(x => x.projectId === "wKkoqHrH"), "照样加进去");
+      await page.waitForTimeout(150);
+      t.eq(await page.$$eval("#toasts > *", e => e.length), addFail ? 1 : 0, title + "：提示的条数");
+    }
+  },
+
+  "资讯·还在取服务器列表就换了一条：上一条的菜单不弹、失败也不报，新的这一条照常能开": async t => {
+    t.allowErrors = true;
+    const page = await openNews(t);
+    await ready(page);
+    const menus = () => page.$$eval(".k-menu:not(.is-leave)", e => e.length);
+    const held = () => t.until(() => t.mock.state.heldReqs.length === 1, "正在取服务器列表");
+
+    // 上一条的键还在淡出（停住动画），列表就回来了
+    await pick(t, page, "chunky", "Chunky");
+    await t.state({ holdReq: "GET /api/instances" });
+    await page.click(".nw-main");
+    await held();
+    await page.evaluate(() => { document.querySelector('.nw-row[data-id="geyser"]').click(); for (const a of document.getAnimations()) a.pause(); });
+    t.eq((await cover(page))[0], "Chunky", "旧的还在");
+    await t.state({ holdReq: null });
+    await page.waitForTimeout(250);
+    t.eq([await menus(), calls(t).filter(x => x.startsWith("fit"))], [0, []], "不弹菜单，也不去核对");
+    await page.evaluate(() => { for (const a of document.getAnimations()) a.play(); });
+    await shows(t, page, "Geyser");
+    await page.waitForTimeout(350);
+
+    // 上一条的还没回来，这一条就点了：只开这一条的
+    await t.state({ holdReq: "GET /api/instances" });
+    await page.click(".nw-main");
+    await held();
+    await pick(t, page, "spark", "spark");
+    await page.click(".nw-main");
+    await t.state({ holdReq: null });
+    await t.until(async () => { const m = await menu(page); return m.length > 0 && m.every(x => !x.busy); }, "这一条的菜单开了");
+    t.eq([await menus(), calls(t).filter(x => x.startsWith("fit"))], [1, ["fit spark"]], "只有这一条的");
+    await page.keyboard.press("Escape");
+
+    // 上一条的失败了
+    let fail;
+    await page.route("**/api/instances", async r => { await new Promise(go => { fail = go; }); await r.fulfill({ status: 500, contentType: "application/json", body: '{"ok":false,"error":"读不出来"}' }); });
+    await page.click(".nw-main");
+    await t.until(() => !!fail, "正在取服务器列表");
+    await pick(t, page, "chunky", "Chunky");
+    fail();
+    await page.waitForTimeout(250);
+    t.eq([await page.$$eval("#toasts > *", e => e.length), await menus()], [0, 0], "不在这一条上报错");
+    await page.unroute("**/api/instances");
+    t.eq((await openMenu(t, page)).length, 4, "这一条照常能开");
+  },
+
+  "资讯·看着的时候内容更新了：选着的不合筛选了就看第一条，列表里的焦点接得住；专题里成员的说明跟着换，停在原来看到的地方": async t => {
+    const edit = (list, changes) => list.map(x => (changes[x.id] ? { ...x, ...changes[x.id] } : x));
+    const first = edit(await itemsOf(t), { "topic-offline": { body: Array(40).fill("一段话。").join("\n\n") } });
+    const second = edit(first, { skinsrestorer: { summary: "离线服也能换一张脸" } });
+    await t.state({ news: { items: first, fetching: true, next: second } });
+    const page = await openNews(t);
+    await ready(page);
+    await page.fill(".nw-left input", "皮肤");
+    await t.until(async () => (await titles(page)).length === 2, "筛出两条");
+    await pick(t, page, "skinsrestorer", "SkinsRestorer");
+    await page.focus(".nw-row.is-on");
+    await t.state({ news: { fetching: false } });
+    await shows(t, page, "离线模式服务器常用插件");
+    t.eq(await page.$$eval(".nw-row", els => els.map(e => [e.dataset.id, e.tabIndex, e === document.activeElement])), [["topic-offline", 0, true]], "剩下的那一条选中、能用键盘进来，焦点在它上面");
+
+    // 只改了专题的一个成员
+    const top = await page.$eval(".nw-text", e => { e.scrollTop = 60; return e.scrollTop; });
+    t.ok(top > 0, "正文滚得动");
+    await t.state({ news: { next: edit(second, { luckperms: { summary: "说明改过了" } }) } });
+    await page.click('.nw-foot [aria-label="刷新"]');
+    await t.until(() => page.$eval('.nw-mem[data-id="luckperms"] .nw-row-s', e => e.textContent === "说明改过了"), "成员的说明换上");
+    t.eq(await page.$eval(".nw-text", e => e.scrollTop), top, "停在原来的地方");
+  },
+
+  "资讯·内容更新时项目信息会再问一次：先问的后回也不盖掉新的；没取到的点「刷新」再问": async t => {
+    const next = (await itemsOf(t)).map(x => (x.id === "vault" ? { ...x, summary: "改过了" } : x));
+    await t.state({ news: { fetching: true, next } });
+    const asked = [];
+    const setup = ctx => ctx.route("**/api/news/projects", r => { asked.push(r); });
+    let page = await openNews(t, { setup });
+    await ready(page);
+    await pick(t, page, "lithium", "Lithium");
+    await t.until(() => asked.length === 1, "打开时问一次");
+    await t.state({ news: { fetching: false } });
+    await t.until(() => asked.length === 2, "内容更新了再问一次");
+    const reply = (r, downloads) => r.fulfill({ json: { ok: true, data: { projects: { gvQqBUqZ: { loaders: ["fabric"], downloads } } } } });
+    await reply(asked[1], 5e8);
+    await t.until(async () => (await cover(page))[2][0] === "5 亿", "后问的先回来");
+    await reply(asked[0], 1e8);
+    await page.waitForTimeout(200);
+    t.eq((await cover(page))[2], ["5 亿"], "先问的不盖掉它");
+
+    t.allowErrors = true;
+    await t.state({ news: { factsFail: true } });
+    page = await openNews(t);
+    await ready(page);
+    await pick(t, page, "lithium", "Lithium");
+    const n = calls(t).filter(x => x === "projects").length;
+    await t.state({ news: { factsFail: false } });
+    await page.click('.nw-foot [aria-label="刷新"]');
+    await t.until(async () => (await cover(page))[2].length === 2, "内容没变也再问，补上两个数");
+    await page.click('.nw-foot [aria-label="刷新"]');
+    await t.until(() => page.$eval('.nw-foot [aria-label="刷新"]', e => !e.hasAttribute("aria-busy")), "又刷新一次");
+    await page.waitForTimeout(150);
+    t.eq(calls(t).filter(x => x === "projects").length, n + 1, "已经有了就不再问");
+  },
+
+  "资讯·局域网里没登录就打开：只弹登录框，不另报取不到；登录以后换上内容": async t => {
+    t.allowErrors = true;
+    await t.state({ requireLogin: true, local: false, listenMode: "lan", listenLan: true, lanActive: true, lanSet: true, lanPassword: "remote-pass-123" });
+    const page = await openNews(t, { token: null });
+    await page.waitForSelector('.k-dlg input[type="password"]');
+    await page.waitForTimeout(400);
+    t.eq(await page.$$eval("#toasts > *", e => e.length), 0, "没有别的提示");
+    await page.fill('.k-dlg input[type="password"]', "remote-pass-123");
+    await page.click('.k-dlg [data-key="ok"]');
+    await ready(page);
+    t.eq([(await titles(page)).length, await page.$$eval("#toasts > *", e => e.length)], [19, 0], "换上内容");
   },
 
   "资讯·一台服务器都没有时说一声；再点亮着的「资讯」回到起点": async t => {

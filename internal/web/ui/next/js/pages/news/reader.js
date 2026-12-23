@@ -89,6 +89,7 @@ export function createReader(ctx, { facts, find, onGo }) {
     const r = added.get(cur.id);
     return r && h("span", { class: "nw-res", role: "status", "data-tip": r.skipped || undefined, html: icon("check") },
       h("span", { class: "nw-res-t", text: r.text }),
+      r.skipped ? h("span", { class: "k-sr", text: r.skipped }) : null, // 悬停里的原因，读屏一起念
       h("a", { href: `#/inst/${encodeURIComponent(r.server)}/addons`, text: "前往安装" }));
   }
   // 加完只换结果那一小段，外链和主键不动
@@ -102,9 +103,10 @@ export function createReader(ctx, { facts, find, onGo }) {
   return {
     els: [cover, read, strip],
     show(it, { dir = 1, instant = false } = {}) {
+      const top = cur?.id === it.id ? text.scrollTop : 0; // 看着的这一条内容更新了：停在原来看到的地方
       cur = it;
       adder.close();
-      if (instant) { drawCover(); drawText(); drawStrip(); return; }
+      if (instant) { drawCover(); drawText(); text.scrollTop = top; drawStrip(); return; }
       cover.dataset.kind = it.kind; // 底色跟着过渡，不等里面的东西换完
       for (const [el, draw] of [[cover, drawCover], [text, drawText], [strip, drawStrip]]) {
         swapItems(el, () => { if (cur) draw(); }, { dir }); // 旧的淡出这一会儿可能已经变成骨架了

@@ -6,6 +6,8 @@
 //   cached: false 本机没有缓存, fetching: true 摆成后台正在取（带 wait 的请求和刷新一直等，直到摆成 false）,
 //   fail: "offline" | "bad" 取不到（连不上 / 连上了但内容不能用；空串 = 取得到）, next: [...] 下一次取到时换成这些条目,
 //   checkedAt: 上一次取到的时刻, factsFail / fitFail: true 连不上 Modrinth（502） }
+// facts 里另有两个只管核对结果的：noVersion: ["1.20.1"] 这几个版本对不上；fit: "client" 直接指定核对出来是哪一种（真后端按项目信息判断的几种，这里没有那些字段）。
+// 待装清单读不出来（modCart.loadFail）时核对回 503。真后端刚取过不久再点「刷新」不会真的再取，这里每次都算取了一轮。
 // 响应里的 news.calls 是这几个接口被调过的记录（"list"、"list wait"、"refresh"、"projects"、"fit <编号>"）。
 "use strict";
 
@@ -108,6 +110,7 @@ function fitOf(f, srv) {
   const acc = ACCEPT[srv.core];
   if (!acc) return srv.core === "vanilla" ? "vanilla" : "other";
   if (!f) return "missing";
+  if (f.fit) return f.fit;
   const mods = MOD_L.includes(acc[0]);
   if (f.loaders.some(l => acc.includes(l))) return mods && (f.noVersion || []).includes(srv.mc) ? "version" : "ok";
   if (srv.core === "velocity" || srv.core === "waterfall") return "proxy";
@@ -115,8 +118,8 @@ function fitOf(f, srv) {
   return f.loaders.some(l => !MOD_L.includes(l)) ? "loader" : "plugin-only";
 }
 
-// { ok, err } 是 server.js 的两个回话函数；cartOf(名字) 给那台服务器待装清单里的项目
-async function newsHandler(state, req, res, p, m, u, { ok, err, cartOf }) {
+// { ok, err } 是 server.js 的两个回话函数；cartOf(名字) 给那台服务器待装清单里的项目，cartUnread() 是清单的存档读不出来时的说法
+async function newsHandler(state, req, res, p, m, u, { ok, err, cartOf, cartUnread }) {
   const n = state.news, q = u.searchParams;
   if (p === "/api/news" && m === "GET") {
     const wait = q.get("wait") === "1";
@@ -140,6 +143,8 @@ async function newsHandler(state, req, res, p, m, u, { ok, err, cartOf }) {
     n.calls.push("fit " + id);
     const list = !it ? [] : (it.kind === "topic" ? it.members.map(k => all(n).find(x => x.id === k)) : [it]).filter(x => x && x.modrinth);
     if (!list.length) return err(res, 404, "没有这一条，或者它不能加入待装清单");
+    const unread = cartUnread();
+    if (unread) return err(res, 503, unread.raw, unread.hint);
     if (n.fitFail) return err(res, 502, "连不上 Modrinth：context deadline exceeded");
     const facts = factsOf(n);
     return ok(res, { servers: state.instances.map(s => ({ name: s.name, core: s.core, mc: s.mc,

@@ -2278,6 +2278,7 @@ function cpMockState(state, b) {
 //   searchFail / addFail / localFail / depsFail: 报错文案（搜索和热门清单 / 加 Modrinth 项目 / 从电脑添加 / 检查前置）,
 //   searchDelay: 搜索和热门清单晚多少毫秒才回（看慢的时候挡不挡别的操作）, noDeps: true 依赖检查返回全空,
 //   loadFail: "locked" | "corrupt" cart.json 在却没读出来（被占着 / 内容坏了，说法见 MODCART_LOAD_FAIL）,
+//   addSkip: { 项目 ID: 原因 } 加入时才查出来不合适的（同后端 AddFor 的 skipped；全都不合适就整次报错）,
 //   localUploadFail: "unknown-disk" 从电脑添加时查不到接收上传文件所在磁盘的剩余空间（回 503，不改清单）,
 //   forgetFail: 原因 删服务器时这台的清单清不掉、也记不下来（同后端 ForgetInstance 报错：服务器照样删，结果里带 note）}
 // 响应里的 modcart.lastInstall 是上一次「安装购物车」的请求（inst、withDeps、includeDraft、expect、expectLocal），
@@ -2321,7 +2322,7 @@ const modCartItem = (id, pickedCore = "", pickedMc = "") => {
     ...(pickedCore ? { pickedCore } : {}), ...(pickedMc ? { pickedMc } : {}), addedAt: new Date().toISOString() };
 };
 function newModCartState() {
-  return { draft: [], insts: {}, localDraft: [], localInsts: {}, draftInst: "", searchFail: "", addFail: "", localFail: "", localUploadFail: "", depsFail: "", depsDelay: 0, searchDelay: 0, noDeps: false,
+  return { draft: [], insts: {}, localDraft: [], localInsts: {}, draftInst: "", searchFail: "", addFail: "", addSkip: {}, localFail: "", localUploadFail: "", depsFail: "", depsDelay: 0, searchDelay: 0, noDeps: false,
     loadFail: "", forgetFail: "", queries: 0, depsQueries: 0, lastInstall: null, searches: [], pendingRemovals: [] };
 }
 /* 删服务器时清掉这台的清单（Modrinth 项目、本地文件）和指向它的记号（同 modcart.ForgetInstance，B08）。
@@ -2552,12 +2553,14 @@ async function modcartHandler(state, req, res, p, m, u) {
     const cart = bucket(key);
     // 草稿车记下挑的时候的核心和版本（同后端 draftOrigin）：核心归一成小写，认不出来的连同版本都不记
     const pickedCore = String(b.core || "").trim().toLowerCase(), known = key === "" && CORES.some(c => c.id === pickedCore);
-    const adding = [...new Set(b.projectIds)].filter(id => !cart.some(x => x.projectId === id));
+    const skipped = [...new Set(b.projectIds)].filter(id => mc.addSkip[id]).map(id => ({ projectId: id, title: modCartItem(id).title, reason: mc.addSkip[id] }));
+    if (skipped.length === new Set(b.projectIds).size) return err(res, 400, `没有加入任何项目（${skipped.map(x => `${x.title}：${x.reason}`).join("；")}）`);
+    const adding = [...new Set(b.projectIds)].filter(id => !mc.addSkip[id] && !cart.some(x => x.projectId === id));
     // 本地文件和 Modrinth 项目合起来算（同后端 AddFor）
     const n = cart.length + modcartLocals(state, key).length;
     if (n + adding.length > MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), `待装清单已满（最多 ${MODCART_MAX_ITEMS} 项）。先安装这一批，装完清单会空出来`);
     for (const id of adding) cart.push(modCartItem(id, known ? pickedCore : "", known ? String(b.mc || "").trim() : ""));
-    return ok(res, modcartView(state, key, b.core));
+    return ok(res, { ...modcartView(state, key, b.core), ...(skipped.length ? { skipped } : {}) });
   }
   // 记下草稿车是给哪台新服务器挑的（同 modcart.draft.target，仅人工）：草稿车空着时不记
   if (p === "/api/modcart/draft/target" && m === "POST") {
@@ -5048,7 +5051,7 @@ function handler(state, ui, portOf) {
       if (await stage5Handler(state, req, res, p, m, seg, u)) return;
       if (await stage6Handler(state, req, res, p, m, seg, u)) return;
       if (await casesHandler(state, req, res, p, m, u)) return;
-      if (p === "/api/news" || p.startsWith("/api/news/")) return newsHandler(state, req, res, p, m, u, { ok, err, cartOf: name => modcartBucket(state, name) });
+      if (p === "/api/news" || p.startsWith("/api/news/")) return newsHandler(state, req, res, p, m, u, { ok, err, cartOf: name => modcartBucket(state, name), cartUnread: () => MODCART_LOAD_FAIL[state.modcart.loadFail] });
       if (p === "/api/app") {
         const baseDir = state.base || "D:\\MineDeck";
         const baseSep = /[\\/]$/.test(baseDir) ? baseDir : baseDir + (baseDir.startsWith("/") ? "/" : "\\"); // Linux 的数据目录（/var/lib/minedeck）用 /，同后端 filepath.Join

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -83,12 +84,12 @@ func TestFit(t *testing.T) {
 // 自动模式先问镜像。它一直不回时，时限里要留出一份给官方，不能全耗在它身上。
 func TestFallsBackWhenMirrorHangs(t *testing.T) {
 	var mu sync.Mutex
-	asked := map[string]int{}
+	var asked []string
 	old := dl.Client
 	t.Cleanup(func() { dl.Client = old })
 	dl.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
-		asked[r.URL.Host]++
+		asked = append(asked, r.URL.Host)
 		mu.Unlock()
 		if strings.HasPrefix(app.ModrinthMirrorAPI, "https://"+r.URL.Host+"/") {
 			<-r.Context().Done()
@@ -103,8 +104,8 @@ func TestFallsBackWhenMirrorHangs(t *testing.T) {
 	if err != nil || len(got) != 1 {
 		t.Errorf("镜像不回时应改问官方：%v，%v", got, err)
 	}
-	if asked["api.modrinth.com"] != 1 {
-		t.Errorf("没问到官方：%v", asked)
+	if !slices.Equal(asked, []string{"mod.mcimirror.top", "api.modrinth.com"}) {
+		t.Errorf("应先问镜像、再问官方，各一次：%v", asked)
 	}
 }
 

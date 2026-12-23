@@ -63,9 +63,10 @@ export function mount(ctx) {
     ctx.run(async () => {
       try {
         await ctx.wait(load());
+        if (lacking) ctx.run(loadFacts);
       } catch (e) {
         if (isLeft(e)) throw e;
-        toastErr("获取资讯失败", e); // 和 MineDeck 自己断开了；官网连不上的不在这里，那写在 failed 里
+        if (!e.needLogin) toastErr("获取资讯失败", e); // 和 MineDeck 自己断开了；官网连不上的不在这里，那写在 failed 里
       } finally {
         asking = false;
         paint();
@@ -111,25 +112,36 @@ export function mount(ctx) {
     reader.loading();
   }
 
-  // 换上一份内容：选着的那一条还在就接着看它、列表也不挪，不在了从头
+  // 右边画着的全部内容：专题还列着成员的名字和说明
+  const faceOf = it => it && JSON.stringify([it, it.members.map(find)]);
+
+  // 换上一份内容：选着的那一条还列着就接着看它、列表也不挪；没了、改得不合筛选了就看第一条；一条都筛不出来时右边不动
   function setItems(now) {
-    const old = find(sel), top = box.scrollTop;
+    const old = find(sel), face = faceOf(old), top = box.scrollTop, focused = list.contains(document.activeElement);
     items = now;
-    const cur = find(sel) || filterItems(items, tab, query)[0] || items[0];
-    if (JSON.stringify(cur) !== JSON.stringify(old)) {
+    const left = filterItems(items, tab, query);
+    const cur = left.find(x => x.id === sel) || left[0] || find(sel) || items[0];
+    if (faceOf(cur) !== face) {
       sel = cur.id;
       markSeen(sel);
       reader.show(cur, { instant: true });
     }
     drawList();
     if (old && cur.id === old.id) box.scrollTop = top;
+    if (focused) list.querySelector(".is-on")?.focus({ preventScroll: true }); // 有焦点的那一行重画掉了
     ctx.run(loadFacts);
   }
 
   // 图标、加载器、下载量和更新日期向 Modrinth 现取，晚到。取不到不出声：没有它们也看得了
+  let asked = 0, got = 0; // 问到第几次、手上是第几次的。内容更新了会再问一次，先问的可能后回，不能盖掉后问的
+  let lacking = false; // 最近一次没取到，点「刷新」时再问
   async function loadFacts() {
+    const my = ++asked;
+    lacking = false;
     let r;
-    try { r = await ctx.api.get("/api/news/projects"); } catch (e) { if (isLeft(e)) throw e; return; }
+    try { r = await ctx.api.get("/api/news/projects"); } catch (e) { if (isLeft(e)) throw e; lacking = my === asked; return; }
+    if (my < got) return;
+    got = my;
     if (JSON.stringify(r.projects) === JSON.stringify(facts)) return;
     facts = r.projects;
     for (const row of list.querySelectorAll(".nw-row")) {

@@ -1,5 +1,6 @@
 // 「加入待装清单…」：弹出这台机器上的服务器，逐台核对装不装得上，选一台加进去。
-// 核对和加入都要后端向 Modrinth 问，结果会晚到：菜单先画出来、每台一个转圈，结果到了再逐项改；人已经收起菜单、换了一条的，结果不管。
+// 列服务器和核对都要等，等的时候人可能换了一条、收起了菜单：那一次就作废，晚到的不弹菜单、不报错，免得看着这一条却把上一条加了进去。
+// 选好服务器、已经在加入的不作废：结果按条目记下，回到那一条看得到。
 
 import { isLeft } from "../../core/api.js";
 import { servers } from "../../core/data.js";
@@ -14,6 +15,7 @@ import { pickFor } from "./model.js";
 const avatar = core => h("span", { class: "k-menu-av", "data-core": core, "aria-hidden": "true", html: coreSvg(core, 16) });
 const version = srv => h("span", { text: `${coreLabel(srv.core)} ${srv.mc}` });
 const spinner = () => h("span", { class: "k-spin", html: icon("spinner") });
+const fail = (what, e) => { if (!e.needLogin) toastErr(what, e); }; // 登录过期的已经弹了登录框，不另报
 
 /**
  * onAdded(条目编号, { server, text, skipped })：加进去了；onBusy(条目编号, 是不是正在加)。
@@ -21,23 +23,25 @@ const spinner = () => h("span", { class: "k-spin", html: icon("spinner") });
  */
 export function createAdder(ctx, { onAdded, onBusy }) {
   let menu = null;
-  let listing = false; // 正在取服务器列表
+  let turn = 0; // 第几次点主键。作废时也加一，回来的对不上就不管
+  let listing = false; // 这一次正在取服务器列表
   const adding = new Set(); // 正在加入的条目：这一条再点没有反应，免得发两遍；别的条照常能加
 
   // 点主键：btn 是那颗键，it 是现在这一条，members 是要加的几条（单条就是它自己）
   async function toggle(btn, it, members) {
     if (menu) { menu.close(); return; }
     if (listing || adding.has(it.id)) return;
+    const my = ++turn;
     listing = true;
     let list;
     try {
       list = await ctx.wait(servers.refresh());
     } catch (e) {
       if (isLeft(e)) throw e;
-      toastErr("无法获取服务器列表", e);
+      if (my === turn) fail("无法获取服务器列表", e);
       return;
-    } finally { listing = false; }
-    if (!btn.isConnected) return; // 等的时候换了一条
+    } finally { if (my === turn) listing = false; }
+    if (my !== turn) return;
     if (!list.length) { toast("还没有服务器"); return; }
 
     const rows = list.map(s => ({ label: s.name, lead: avatar(s.core), trail: [version(s), spinner()], pending: true, onSelect: row => add(it, row) }));
@@ -47,9 +51,9 @@ export function createAdder(ctx, { onAdded, onBusy }) {
       res = await ctx.api.get("/api/news/fit?id=" + encodeURIComponent(it.id));
     } catch (e) {
       if (isLeft(e)) throw e;
-      if (menu !== mine) return; // 菜单已经收起，不用再说
-      mine.close();
-      toastErr("无法核对能装到哪些服务器", e);
+      if (menu !== mine) return;
+      mine.close({ restoreFocus: true });
+      fail("无法核对能装到哪些服务器", e);
       return;
     }
     if (menu !== mine) return;
@@ -82,7 +86,7 @@ export function createAdder(ctx, { onAdded, onBusy }) {
         });
       } catch (e) {
         if (isLeft(e)) throw e;
-        toastErr("加入待装清单失败", e);
+        fail("加入待装清单失败", e);
       } finally {
         adding.delete(it.id);
         onBusy(it.id, false);
@@ -90,5 +94,12 @@ export function createAdder(ctx, { onAdded, onBusy }) {
     });
   }
 
-  return { toggle, adding: id => adding.has(id), close() { menu?.close(); } };
+  // 换了一条、离开这一页：收起菜单，还没弹出来的不再弹
+  function close() {
+    turn++;
+    listing = false;
+    menu?.close();
+  }
+
+  return { toggle, adding: id => adding.has(id), close };
 }
