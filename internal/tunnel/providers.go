@@ -362,10 +362,7 @@ func openfrpFetchExtract(ctx context.Context, con *procutil.Console, urls []stri
 	}
 	names, err := extractFlat(cache, dir)
 	if err != nil {
-		if !errors.Is(err, errFrpcGone) { // 包或者解出来的 frpc 转眼不见了（被杀毒软件隔离）：不算包坏了
-			err = alsoDropCache(err, cache)
-		}
-		return "", "", err
+		return "", "", openfrpUnpackFailed(err, cache)
 	}
 	if bad, err = dropBadExtracted(con, dir, names); err != nil {
 		return "", bad, alsoDropCache(err, cache)
@@ -378,10 +375,23 @@ func openfrpFetchExtract(ctx context.Context, con *procutil.Console, urls []stri
 		return "", bad, nil
 	}
 	exe, err = frpcAfterExtract(dir, names, skip, fmt.Errorf("OpenFrp frpc 解压后未找到可执行文件"))
-	if err != nil && !errors.Is(err, errFrpcGone) {
-		err = alsoDropCache(err, cache)
+	if err != nil {
+		err = openfrpUnpackFailed(err, cache)
 	}
 	return exe, "", err
+}
+
+// openfrpUnpackFailed 包解不开、放不进文件夹，或者里面没有 frpc：删掉缓存的包，标成 frpcInstallError（首次准备时由 fresh 带上手动放的办法）。
+// 包或者解出来的 frpc 转眼不见了的（errFrpcGone，被杀毒软件隔离）不算包坏了，原样返回，另有说明（见 blocked.go）。
+// 缓存删不掉的不标：那一句自己写了怎么处理，再加一段，卡片上按字数截断时它就看不到了。
+func openfrpUnpackFailed(err error, cache string) error {
+	if errors.Is(err, errFrpcGone) {
+		return err
+	}
+	if cerr := dropFrpcCache(cache); cerr != nil {
+		return fmt.Errorf("%w。%w", err, cerr)
+	}
+	return &frpcInstallError{err}
 }
 
 // openfrpDownloadArchive 下载 OpenFrp 的 frpc 压缩包（zip 或 tar.gz）：先用只报 TLS 1.3 的 openfrpHTTPClient；
@@ -668,8 +678,11 @@ func natfrpSame(exe string, b natfrpBuild) bool {
 // （placeFile），中途失败不留半截的。放进去以后照样查一遍结构：这台设备的系统不认的删掉，连缓存一起。
 func natfrpInstall(con *procutil.Console, cache, dir, file string, skip []string) (string, error) {
 	names, err := placeFile(cache, dir, file)
-	if err != nil {
+	if errors.Is(err, errFrpcGone) { // 被杀毒软件拿掉了，另有说明（见 blocked.go）
 		return "", err
+	}
+	if err != nil {
+		return "", &frpcInstallError{err}
 	}
 	bad, err := dropBadExtracted(con, dir, names)
 	if err != nil {
@@ -753,10 +766,13 @@ func (customProvider) EnsureFrpc(con *procutil.Console) (string, error) {
 	}
 	// 这个包核对过官方的 SHA-256，解压失败不是它坏了（多半是盘满），留着，下次不用重新下载
 	names, err := extractFlat(pkg, dir)
-	if err != nil {
-		return "", err
+	if err == nil {
+		exe, err = frpcAfterExtract(dir, names, skip, fmt.Errorf("frp 的包里没有找到 frpc"))
 	}
-	return frpcAfterExtract(dir, names, skip, fmt.Errorf("frp 的包里没有找到 frpc"))
+	if err != nil && !errors.Is(err, errFrpcGone) {
+		err = frpcInstallFailed("安装 frp 官方的 frpc 没成", err, dir, customManual(file, dir))
+	}
+	return exe, err
 }
 
 // frpTokenEnv 自定义 frps 的 token 放在 frpc 进程的这个环境变量里。
