@@ -308,7 +308,7 @@ func TestRedactQuotedForwardingSecretKey(t *testing.T) {
 	}
 }
 
-// 单引号的几种写法：TOML 的 ”'…”'、YAML 里两个单引号转义、空串。正文都要遮住，没改那一行保存时照原文写回。
+// 单引号的几种写法：TOML 的 '''…'''、YAML 里两个单引号转义、空串。正文都要遮住，没改那一行保存时照原文写回。
 func TestRedactSingleQuotedForwardingSecretForms(t *testing.T) {
 	for _, in := range []string{
 		"forwarding-secret = '''abc123'''\nbind = \"0.0.0.0:25577\"\n",

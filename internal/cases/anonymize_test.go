@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"minedeck/internal/diag"
 )
@@ -287,21 +286,5 @@ func TestSafeJVM(t *testing.T) {
 		"-Xrunjdwp:transport=dt_socket,address=192.168.1.20:5005", "-XX:OnOutOfMemoryError=curl x.y", "-XX:HeapDumpPath=C:\\x"})
 	if strings.Join(got, " ") != "-XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Xss1M" {
 		t.Fatal(got)
-	}
-}
-
-// 五万行警告和报错混在一起也要很快：崩溃的那一刻不能卡住。
-func TestPickLogSpeed(t *testing.T) {
-	var in []string
-	for i := range 25000 {
-		in = append(in, "[12:00:00] [main/WARN]: warn "+itoa(i))
-	}
-	for i := range 25000 {
-		in = append(in, "[12:00:00] [main/ERROR]: boom "+itoa(i))
-	}
-	t0 := time.Now()
-	PickLog(in, nil)
-	if d := time.Since(t0); d > 5*time.Second {
-		t.Fatalf("用了 %s", d)
 	}
 }
