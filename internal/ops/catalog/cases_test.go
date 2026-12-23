@@ -32,6 +32,7 @@ func newCaseBench(t *testing.T) (*ops.Registry, *cases.Service, *inst.Manager, *
 	red.SkipIPs = true
 	svc := cases.New(cases.Options{Dir: t.TempDir(), Redact: red.Snapshot, Subscribe: func(fn func(events.Event)) { emit = fn },
 		Probe:   func(n string) (cases.Probe, error) { return probeInstance(mgr, nil, n) },
+		Common:  func() (cases.Env, cases.Known) { return commonProbe(mgr, nil) },
 		Configs: func(n string) map[string]string { return configStamps(mgr, n) }})
 	reg := New(Env{Mgr: mgr, Tun: tunnel.NewManager(), Port: 27333, Cases: svc})
 	return reg, svc, mgr, i, func(typ string) {
@@ -95,6 +96,41 @@ func TestCasePermissions(t *testing.T) {
 	}
 	if _, err := reg.Do(t.Context(), caseUI, "case.note", ops.ArgsOf(map[string]any{"inst": i.Name})); ops.CodeOf(err) != 400 {
 		t.Errorf("两项都没写应报 400：%v", err)
+	}
+}
+
+// 反馈 MineDeck 的问题：AI 只能写草稿，看、改都只许人来；没说是哪台服务器，也认得全部服务器的名字、玩家和存档。
+func TestFeedback(t *testing.T) {
+	reg, _, _, i, _ := newCaseBench(t)
+	for name, s := range map[string]string{"usercache.json": `[{"name":"Steve_01"}]`, "server.properties": "motd=阿飞和朋友们\nlevel-name=skyland_2"} {
+		if err := os.WriteFile(filepath.Join(i.Dir, name), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text := "Steve_01 在 " + i.Name + "（阿飞和朋友们）点「还原」没反应，存档 skyland_2，文件夹 " + i.Dir
+	for _, c := range []ops.Caller{{Source: ops.SrcAssistant, Local: true, Session: "s1"}, {Source: ops.SrcMCP, Actor: "Cursor", Local: true}} {
+		caseDo[any](t, reg, c, "feedback.draft", map[string]any{"problem": string(c.Source) + "：" + text})
+		for _, op := range []string{"feedback.list", "feedback.save"} {
+			if _, err := reg.Do(t.Context(), c, op, ops.ArgsOf(map[string]any{})); ops.CodeOf(err) != 403 {
+				t.Errorf("%s 不应能调用 %s：%v", c.Source, op, err)
+			}
+		}
+	}
+	if _, err := reg.Do(t.Context(), ops.Caller{Source: ops.SrcGameChat}, "feedback.draft", ops.ArgsOf(map[string]any{"problem": "x"})); ops.CodeOf(err) != 403 {
+		t.Errorf("游戏里不应能写：%v", err)
+	}
+	l := caseDo[[]cases.BugItem](t, reg, caseUI, "feedback.list", nil)
+	if len(l) != 2 || l[0].By != "Cursor" || l[1].By != "" || l[1].Session != "s1" {
+		t.Fatalf("%+v", l)
+	}
+	r := caseDo[cases.Report](t, reg, caseUI, "case.report", map[string]any{"id": l[0].ID})
+	for _, w := range []string{"Steve_01", i.Name, "阿飞", "skyland_2", i.Dir, filepath.Base(i.Dir)} {
+		if strings.Contains(r.Text, w) {
+			t.Errorf("没有隐去 %q：\n%s", w, r.Text)
+		}
+	}
+	if !strings.Contains(r.Text, "点「还原」没反应") || !strings.Contains(r.Text, "MineDeck：") {
+		t.Error(r.Text)
 	}
 }
 

@@ -65,16 +65,10 @@ func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.P
 			p.Known.Keep = append(p.Known.Keep, m.ID)
 		}
 	}
-	var props map[string]string
-	if b, err := readLimited(i.PropsPath(), 1<<20); err == nil {
-		props = inst.JavaProps(b)
-		p.Env.Props = props
-	}
-	p.Known.Dirs = []string{i.Dir}
-	p.Known.Servers = []string{i.Name, filepath.Base(i.Dir), props["motd"], props["server-name"]}
-	p.Known.Worlds = append(worldNames(i.Dir), props["level-name"])
-	p.Known.Hosts = []string{props["server-ip"]}
-	p.Known.Players = slices.Concat(cases.PlayersIn(lines), cases.PlayersIn(strings.Split(p.Crash, "\n")), listedPlayers(i.Dir))
+	known, props := knownNames(i)
+	p.Env.Props = props
+	p.Known.Add(known)
+	p.Known.Players = append(p.Known.Players, slices.Concat(cases.PlayersIn(lines), cases.PlayersIn(strings.Split(p.Crash, "\n")))...)
 	if u, _ := redactIdentity(runtime.GOOS, os.Getenv, os.Hostname); u != "" {
 		p.Known.User = u
 	}
@@ -89,14 +83,23 @@ func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.P
 	return p, nil
 }
 
+// knownNames 从服务器自己的设置和文件夹里取得到的名字，连同 server.properties 的内容。
+func knownNames(i *inst.Instance) (cases.Known, map[string]string) {
+	var props map[string]string
+	if b, err := readLimited(i.PropsPath(), 1<<20); err == nil {
+		props = inst.JavaProps(b)
+	}
+	return cases.Known{Dirs: []string{i.Dir}, Servers: []string{i.Name, filepath.Base(i.Dir), props["motd"], props["server-name"]},
+		Worlds: append(worldNames(i.Dir), props["level-name"]), Hosts: []string{props["server-ip"]}, Players: listedPlayers(i.Dir)}, props
+}
+
 // commonProbe 和哪台服务器都无关的环境，和全部服务器的名字：反馈里可能提到任何一台。
 func commonProbe(mgr *inst.Manager, tun *tunnel.Manager) (cases.Env, cases.Known) {
 	var k cases.Known
 	k.User, _ = redactIdentity(runtime.GOOS, os.Getenv, os.Hostname)
 	for _, i := range mgr.List() {
-		k.Dirs = append(k.Dirs, i.Dir)
-		k.Servers = append(k.Servers, i.Name, filepath.Base(i.Dir))
-		k.Players = append(k.Players, listedPlayers(i.Dir)...)
+		one, _ := knownNames(i)
+		k.Add(one)
 	}
 	if tun != nil {
 		for _, t := range tun.List() {

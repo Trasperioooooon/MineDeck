@@ -41,6 +41,15 @@ type Known struct {
 	Keep    []string // 模组编号。和它重名的不换：换了就看不出是哪个模组
 }
 
+// Add 并进另一份名单。
+func (k *Known) Add(o Known) {
+	k.Players, k.Servers, k.Worlds = append(k.Players, o.Players...), append(k.Servers, o.Servers...), append(k.Worlds, o.Worlds...)
+	k.Dirs, k.Hosts, k.Keep = append(k.Dirs, o.Dirs...), append(k.Hosts, o.Hosts...), append(k.Keep, o.Keep...)
+	if o.User != "" {
+		k.User = o.User
+	}
+}
+
 // Public 一台服务器的匿名化。
 type Public struct {
 	base  func(string) string

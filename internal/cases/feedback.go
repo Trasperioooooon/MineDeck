@@ -157,11 +157,7 @@ func (s *Service) publicBug(inst string) *Public {
 	_, known := s.o.Common()
 	if inst != "" {
 		if p, err := s.o.Probe(inst); err == nil {
-			known.Players = append(known.Players, p.Known.Players...)
-			known.Servers = append(known.Servers, p.Known.Servers...)
-			known.Worlds = append(known.Worlds, p.Known.Worlds...)
-			known.Hosts = append(known.Hosts, p.Known.Hosts...)
-			known.Keep = append(known.Keep, p.Known.Keep...)
+			known.Add(p.Known)
 		}
 	}
 	return NewPublic(s.o.Redact(), known)
