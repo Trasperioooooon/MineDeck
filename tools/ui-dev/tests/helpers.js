@@ -45,6 +45,9 @@ function defenderStub(targets) {
   };
 }
 
+// 缺了样式表才有的报错：浏览器记的加载失败（连接出错的，不是状态码），和 router.js 的 loadStyles 报的那一句
+const LOST_SHEET_RE = /^控制台：Failed to load resource: net::|样式表没加载上/;
+
 class Case {
   constructor(browser) {
     this.browser = browser;
@@ -98,7 +101,8 @@ class Case {
    * 每次开都换一个全新的浏览器上下文。令牌和外观只在开之前写一次（页面里改了、清了再刷新，不会被刷回去）。
    *
    * 有样式表没请求成（不是 404，是连接出错）时重开一次：机器忙时本机的网络缓冲偶尔一时用光（net::ERR_NO_BUFFER_SPACE），
-   * 缺一份样式表页面就散了架——藏启动画面的规则在 base.css 里，缺了它整页都被盖住。第二次还缺就照常往下走，报错照样算。
+   * 缺一份样式表页面就散了架——藏启动画面的规则在 base.css 里，缺了它整页都被盖住。第一次的报错只丢因此才有的（LOST_SHEET_RE），
+   * 别的留着照样算；第二次还缺就照常往下走，报错全算。
    */
   async open(hash = "#/", o = {}) {
     const before = this.errors.length;
@@ -108,7 +112,7 @@ class Case {
     console.log("样式表没请求成，重开一次：" + lost.join("，"));
     await this.ctx.close();
     this.ctx = null;
-    this.errors.length = before;
+    this.errors.push(...this.errors.splice(before).filter(e => !LOST_SHEET_RE.test(e)));
     return this.openOnce(hash, o, []);
   }
 
@@ -137,7 +141,10 @@ class Case {
     // 报错带上出错的位置，偶发的不用复现也能定位
     page.on("pageerror", e => this.errors.push(String(e.stack || e.message)));
     page.on("console", m => { if (m.type() === "error") this.errors.push("控制台：" + m.text()); });
-    page.on("requestfailed", r => { if (r.resourceType() === "stylesheet") lost.push(`${new URL(r.url()).pathname} ${r.failure()?.errorText || ""}`); });
+    page.on("requestfailed", r => {
+      const why = r.failure()?.errorText || "";
+      if (r.resourceType() === "stylesheet" && why !== "net::ERR_ABORTED") lost.push(`${new URL(r.url()).pathname} ${why}`); // ABORTED 是页面自己走开时取消的
+    });
     await page.goto(this.url(path + query + hash));
     return page;
   }

@@ -59,6 +59,15 @@ module.exports = {
     t.eq(await page.evaluate(() => getComputedStyle(document.getElementById("splash")).display), "none", "启动画面藏着，没有盖住整页");
     t.eq(t.errors, [], "第一次的加载失败不算页面报错");
 
+    // 第一次打开时别的报错不跟着丢
+    n = 0;
+    page = await t.open("#/", { setup: async ctx => {
+      await ctx.route("**/styles/base.css", r => (n++ ? r.continue() : r.abort()));
+      if (!n) await ctx.addInitScript(() => { console.error("第一次打开时脚本自己的报错"); });
+    } });
+    t.eq([n, t.errors], [2, ["控制台：第一次打开时脚本自己的报错"]], "只丢缺样式表造成的，别的留着");
+    t.errors.length = 0; // 这一条是故意摆的
+
     n = 0;
     page = await t.open("#/", { setup: ctx => ctx.route("**/styles/base.css", r => { n++; return r.abort(); }) });
     t.eq(n, 2, "只重开一次");
