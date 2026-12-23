@@ -60,7 +60,7 @@ async function checkDraft(pageApi, family, current) {
  */
 export function createDraftCheck(pageApi, family = "") {
   let now = family;
-  let checked = family; // 清单现在的样子是按哪个大类核对过的
+  let checked = family; // 清单现在的样子是按哪个大类核对过的，空串是说不准
   let seq = 0;
   let pending = null;
   return {
@@ -76,7 +76,7 @@ export function createDraftCheck(pageApi, family = "") {
       const p = (pending || Promise.resolve())
         .then(() => checkDraft(pageApi, next, () => mine === seq))
         .then(done => { if (done) checked = now; })
-        .catch(() => {}) // 离开了这一页，或者清单读不出来：不动它
+        .catch(() => { checked = ""; }) // 清单读不出来：不动它，说不准合不合得上，下次选核心时重新核对（离开了这一页的也走这里，没有下次了）
         .finally(() => { if (pending === p) pending = null; });
       pending = p;
       return true;

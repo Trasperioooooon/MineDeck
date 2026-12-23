@@ -331,6 +331,27 @@ module.exports = {
     t.eq([sent.length, (await t.state({})).modcart.localDraft.length], [0, 1], "很快换回来的不清，从电脑添加的文件还在");
   },
 
+  "新建向导：换大类时清单偶尔没读出来，之后再换照样重新核对，不当成核对过": async t => {
+    t.allowStatus(500); // 故意让读清单失败一次
+    await t.state({ instReset: true, modCart: { reset: true } });
+    const page = await t.open("#/new");
+    const sent = watchReqs(page, (r, path) => r.method() === "POST" && path === "/api/modcart/clear");
+    await page.waitForSelector(".s3-vrow.is-on"); // 开头默认是插件核心
+    let fail = 1;
+    await page.route("**/api/modcart", route => (fail-- > 0
+      ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: "清单读不出来" }) })
+      : route.continue()));
+    const bad = page.waitForResponse(r => new URL(r.url()).pathname === "/api/modcart" && r.status() === 500);
+    await page.click('.s3-play[data-play="mod"]');
+    await bad;
+    // 接着在模组那一步挑了一个，再退回来换成插件
+    await t.state({ modCart: { draft: [{ projectId: "jei", slug: "jei", title: "JEI", kind: "mod", pickedCore: "fabric", pickedMc: "1.21.4" }] } });
+    await page.waitForTimeout(150);
+    await page.click('.s3-play[data-play="plugin"]');
+    await t.until(() => sent.length === 1, "换到「插件」要重新核对，清单里的模组合不上，应清掉");
+    await t.until(async () => (await t.state({})).modcart.draft.length === 0, "清单已经空了");
+  },
+
   "新建向导、导入地图：点「原版」以后清单还没读回来又点另一个大类，按新选的重新核对，合不上的照样清": async t => {
     const PLUGIN = { projectId: "essentialsx", slug: "essentialsx", title: "EssentialsX", kind: "plugin", pickedCore: "paper", pickedMc: "1.21.4" };
     const toCoreStep = {
