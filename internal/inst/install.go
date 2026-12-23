@@ -66,6 +66,8 @@ type CreateReq struct {
 	// HaveJavaMajor、HaveJavaPath 这台服务器现在用的 Java，同样只有重新安装核心填：代理端够用就接着用，不另外准备（见 reinstallProxyJava）
 	HaveJavaMajor int    `json:"-"`
 	HaveJavaPath  string `json:"-"`
+	// neoPaths 自动选 NeoForge 构建时查到的安装器地址（见 mcsrc.DefaultLoaderBuild），下安装器时直接用；nil 是还没查过
+	neoPaths map[string]string
 }
 
 // InstallerStartLog 跑官方安装器前任务日志里的那句。依赖库已由 MineDeck 先下好（见 installer_libs.go），不再说从网络下载。
@@ -325,7 +327,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 			// 没指定构建（AI 助手、MCP、直接调接口时常见）：照界面的选法取推荐的，没有推荐就取最新的；不然安装器的文件名拼不出来。
 			// 查构建列表算「下载核心」这一步：查不到时报在这一步上，不把已经做完的「准备 Java」标成失败。
 			t.StartStep(2)
-			b, rec, err := mcsrc.DefaultLoaderBuild(ctx, req.Core, req.MC)
+			b, rec, neoPaths, err := mcsrc.DefaultLoaderBuild(ctx, req.Core, req.MC)
 			if err != nil {
 				return nil, err
 			}
@@ -334,7 +336,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 			} else {
 				t.Logf("没有指定构建，这个版本也没有推荐的，用最新的 %s", b)
 			}
-			req.Build = b
+			req.Build, req.neoPaths = b, neoPaths
 		} else if req.Core == mcsrc.CoreForge && !req.CoreOnly {
 			// 整合包清单里的 Forge 版本通常不带分支后缀（1.7.10 的 10.13.4.1614）：记进 instance.json 的用官方的完整写法，
 			// 和构建列表里的一致。重新安装核心（CoreOnly）不改记录，照原来记的装；下载地址那边两种写法都认
@@ -690,9 +692,12 @@ func fetchInstaller(ctx context.Context, t *tasks.Task, req CreateReq, dir strin
 	case mcsrc.CoreForge:
 		art, cacheKey = mcsrc.ForgeInstallerArtifact(ctx, req.MC, req.Build), "forge"
 	case mcsrc.CoreNeoForge:
-		_, paths, err := mcsrc.NeoBuilds(ctx, req.MC)
-		if err != nil {
-			return "", err
+		paths := req.neoPaths
+		if paths == nil {
+			var err error
+			if _, paths, err = mcsrc.NeoBuilds(ctx, req.MC); err != nil {
+				return "", err
+			}
 		}
 		art, cacheKey = mcsrc.NeoInstallerArtifact(ctx, req.Build, paths[req.Build]), "neoforge"
 	default:
