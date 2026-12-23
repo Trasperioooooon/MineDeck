@@ -553,7 +553,7 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 		}
 	} else {
 		var err error
-		if javaPath, err = java.Resolve(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major))); err != nil {
+		if javaPath, err = resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major))); err != nil {
 			return err
 		}
 	}

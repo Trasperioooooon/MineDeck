@@ -16,7 +16,6 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/diskguard"
-	"minedeck/internal/java"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
@@ -375,7 +374,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 		}
 	} else {
 		var jerr error
-		if javaPath, jerr = java.Resolve(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major))); jerr != nil {
+		if javaPath, jerr = resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major))); jerr != nil {
 			return jerr
 		}
 	}

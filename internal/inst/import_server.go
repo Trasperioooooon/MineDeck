@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"minedeck/internal/diskguard"
-	"minedeck/internal/java"
 	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
@@ -143,7 +142,7 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 		return fmt.Errorf("认出了 %s %s，但没法确定该用哪个 Java（服务端没写，本地也没有版本清单）。请先解压，用「新建服务器 → 接管已有服务器」自己选 Java。", core, mc)
 	}
 	t.Logf("使用 Java %d", major)
-	javaPath, err := java.Resolve(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
+	javaPath, err := resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
 	if err != nil {
 		return err
 	}

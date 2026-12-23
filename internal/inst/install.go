@@ -71,6 +71,10 @@ type CreateReq struct {
 // InstallerStartLog 跑官方安装器前任务日志里的那句。依赖库已由 MineDeck 先下好（见 installer_libs.go），不再说从网络下载。
 const InstallerStartLog = "运行官方安装器..."
 
+// resolveJava 准备 Java 那一步用的（本机已装的能用就用，不能用就下载）。是变量：测试里直接给测试用的 Java，不跑它的 java -version
+// （机器忙时那一下可能超过 java 包的 5 秒期限，就会当它坏了、改去联网下载）。
+var resolveJava = java.Resolve
+
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
 var createSteps = []string{"解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本"}
 
@@ -300,7 +304,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	// ---- 步骤 1：准备 Java（本机已装 > 便携 > 下载） ----
 	t.StartStep(1)
 	if javaPath == "" {
-		javaPath, err = java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
+		javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)))
 		if err != nil {
 			return nil, err
 		}

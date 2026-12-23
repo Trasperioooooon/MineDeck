@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -170,12 +169,12 @@ var switchBuildInstall = func(ctx context.Context, t *tasks.Task, i *Instance, b
 		t.StartStep(2)
 		javaMajor, javaPath := i.JavaSnapshot()
 		if javaPath == "" {
-			javaPath, err = java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("准备 Java %d", javaMajor)))
+			javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("准备 Java %d", javaMajor)))
 			if err != nil {
 				return "", err
 			}
 		} else if _, serr := os.Stat(javaPath); serr != nil {
-			javaPath, err = java.Resolve(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("准备 Java %d", javaMajor)))
+			javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("准备 Java %d", javaMajor)))
 			if err != nil {
 				return "", err
 			}
