@@ -2,7 +2,7 @@
 // 左栏三组：版本与更新（两步官网更新、无更新仓库框）、启动与托盘（含开机自启失败回弹）、通知与集成（Webhook 校验与离开前拦）+ 退出 MineDeck。
 // 右栏：关于（OpenFrp OPENAPI、字体许可、GNU AGPL-3.0、Mojang 免责声明）。
 
-import { hasAuthMeta, isLeft } from "../../core/api.js";
+import { api, hasAuthMeta, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { SHARED } from "../../core/env.js";
@@ -25,6 +25,10 @@ import { openFeedback } from "../../parts/feedback.js";
 
 const MASK = "***";
 const CHECK_MS = 1200;
+// 更新后等服务恢复：多久问一次、一次最多等多久、一共等多久（服务单元停服最多 90 秒，再留出启动的时间）
+const RESTART_POLL_MS = 1000;
+const RESTART_REPLY_MS = 5000;
+const RESTART_WAIT_MS = 120000;
 
 const CH_OPTS = [
   { value: "", label: "跟随当前版本", tip: "跟随当前版本（默认）：当前为正式版时仅接收正式版更新，当前为测试版时同时接收测试版；切回正式版后自动恢复仅接收正式版。" },
@@ -533,9 +537,43 @@ export function mount(ctx) {
     }
   }
 
+  // Linux 无界面版没有跟着程序重开的窗口，浏览器里的这一页要自己等新进程应答，再整页重新加载。
+  // 看版本号变没变，不看能不能连上：旧进程回了 apply 以后还会应答一小会儿。会话失效（401）也是新进程在应答，重新加载后去登录。
+  // 用不绑页面的请求：遮罩盖着时按浏览器的后退离开了这一页，也要等到底。
+  async function reloadAfterRestart(from, cover) {
+    const deadline = Date.now() + RESTART_WAIT_MS;
+    let last = null;
+    while (Date.now() < deadline) {
+      await new Promise(done => setTimeout(done, RESTART_POLL_MS));
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), RESTART_REPLY_MS);
+      try {
+        const info = await api.get("/api/app", { signal: ac.signal });
+        last = null;
+        if (info && info.version && info.version !== from) {
+          location.reload();
+          return;
+        }
+      } catch (e) {
+        if (e && e.needLogin) {
+          location.reload();
+          return;
+        }
+        last = e && e.name === "AbortError" ? { raw: e.message, offline: true } : e;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    cover.close();
+    st.applying = false;
+    if (alive) paintUpdate(false);
+    toastErr("应用更新失败", last);
+  }
+
   async function applyRestart() {
     if (st.applying) return;
     st.applying = true;
+    const from = st.version;
     paintUpdate(false);
     let cover = null;
     try {
@@ -574,8 +612,9 @@ export function mount(ctx) {
       }
       if (typeof ctx.setUpdateDot === "function") ctx.setUpdateDot(false);
       if (!cover) {
-        showPageState("updating", { title: "正在更新", subtitle: "程序将自动重启", spin: true });
+        cover = showPageState("updating", { title: "正在更新", subtitle: "程序将自动重启", spin: true });
       }
+      if (st.headless) reloadAfterRestart(from, cover);
     } catch (e) {
       if (cover) cover.close();
       st.applying = false;

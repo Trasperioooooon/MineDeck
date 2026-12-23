@@ -1322,6 +1322,83 @@ module.exports = {
     t.eq(t.errors.filter(e => !e.includes("500")).length, 0, "除预期的开机自启 500 模拟错误外不应有其他控制台错误");
   },
 
+  "关于页（Linux 无界面版）：更新后等新进程应答再重新加载，旧进程还在应答、连不上时都不动；会话失效也重新加载": async t => {
+    t.allowErrors = true; // 重启那几秒的请求连不上，会话失效的回 401
+    for (const how of ["新版本应答", "会话失效"]) {
+      await t.state({
+        platform: "linux", headless: true, base: "/var/lib/minedeck", version: "3.2.9", instances: [],
+        stage5: { updateStatus: { phase: "ready", tag: "v3.3.0", done: 12582912, total: 12582912, source: "site" } },
+      });
+      const page = await t.open("#/settings/about");
+      await page.waitForSelector('[data-sab="restart"]');
+      let phase = "旧进程", asked = 0;
+      await page.route("**/api/app", r => {
+        asked++;
+        if (phase === "重启中") return r.abort("connectionrefused");
+        if (phase === "会话失效") return r.fulfill({ status: 401, contentType: "application/json", body: '{"ok":false,"error":"需要登录","headless":true}' });
+        return r.continue();
+      });
+      const more = async n => { const from = asked; await t.until(() => asked >= from + n, `${phase}时应一直在问`, 8000); };
+      const stayed = () => page.evaluate(() => window.__stay === 1 && document.querySelector(".k-page-t1")?.textContent.trim() === "正在更新");
+      await page.evaluate(() => { window.__stay = 1; });
+      await page.click('[data-sab="restart"]');
+      await page.waitForSelector(".k-page-state");
+
+      await more(2);
+      t.ok(await stayed(), `${how}：旧进程还在应答，不能当成已经重启好`);
+      phase = "重启中";
+      await more(2);
+      t.ok(await stayed(), `${how}：还连不上时应继续等`);
+
+      if (how === "新版本应答") await t.state({ version: "3.3.0", stage5: { updateStatus: { phase: "idle" } } });
+      phase = how;
+      await t.until(() => page.evaluate(() => window.__stay === undefined).catch(() => false), `${how}以后应重新加载页面`, 5000);
+      if (how === "新版本应答") {
+        await t.until(() => page.evaluate(() => document.querySelector(".sab-v")?.textContent.trim() === "v3.3.0" && !document.querySelector(".k-page-state")).catch(() => false), "重新加载后应显示新版本，遮罩不在了", 5000);
+      }
+    }
+  },
+
+  "关于页（Linux 无界面版）：更新后一直等不到新进程，撤掉遮罩并报错，可以重试": async t => {
+    t.allowErrors = true;
+    await t.state({
+      platform: "linux", headless: true, base: "/var/lib/minedeck", version: "3.2.9", instances: [],
+      stage5: { updateStatus: { phase: "ready", tag: "v3.3.0", done: 12582912, total: 12582912, source: "site" } },
+    });
+    const page = await t.open("#/settings/about", { setup: ctx => ctx.clock.install() });
+    await t.until(async () => { await page.clock.runFor(200); return (await page.locator('[data-sab="restart"]').count()) === 1; }, "应出现重启并更新");
+    await page.route("**/api/app", r => r.abort("connectionrefused"));
+    await page.evaluate(() => { window.__stay = 1; });
+    await page.click('[data-sab="restart"]');
+    await t.until(async () => { await page.clock.runFor(200); return (await page.locator(".k-page-state").count()) === 1; }, "应盖上正在更新");
+    await page.clock.runFor(60000);
+    t.eq(await page.locator(".k-page-state").count(), 1, "停服最多要 90 秒，一分钟时还应继续等");
+    await t.until(async () => { await page.clock.runFor(5000); return (await page.locator(".k-page-state").count()) === 0; }, "等不到时应撤掉遮罩", 15000);
+    await t.until(async () => { await page.clock.runFor(200); return (await page.locator("body").innerText()).includes("应用更新失败：连不上 MineDeck"); }, "应报应用更新失败");
+    t.eq(await page.evaluate(() => window.__stay), 1, "等不到时不应重新加载");
+    t.eq(await page.getAttribute('[data-sab="restart"]', "aria-busy"), null, "重启并更新应能再点");
+  },
+
+  "关于页（Windows）：更新后窗口跟着程序一起重开，页面不等、不问、也不重新加载": async t => {
+    for (const host of [true, false]) {
+      await t.state({
+        version: "3.2.9", instances: [],
+        stage5: { updateStatus: { phase: "ready", tag: "v3.3.0", done: 12582912, total: 12582912, source: "site" } },
+      });
+      const page = await t.open("#/settings/about", { host });
+      await page.waitForSelector('[data-sab="restart"]');
+      await page.evaluate(() => { window.__stay = 1; });
+      await page.click('[data-sab="restart"]');
+      await page.waitForSelector(".k-page-state");
+      await t.state({ version: "3.3.0" });
+      let asked = 0;
+      page.on("request", r => { if (new URL(r.url()).pathname === "/api/app") asked++; });
+      await page.waitForTimeout(3200);
+      t.eq(asked, 0, `${host ? "窗口版" : "浏览器打开的"}：更新后不应去问程序信息`);
+      t.eq(await page.evaluate(() => [window.__stay, document.querySelector(".k-page-t1")?.textContent.trim()]), [1, "正在更新"], `${host ? "窗口版" : "浏览器打开的"}：应照旧停在正在更新`);
+    }
+  },
+
   "复审整改（关于页）：默认两开关关闭、无版本号显示「—」、字体许可带 ©、下载失败用 errHint、重启更新防连点且确认即盖「正在更新」": async t => {
     await t.state({
       version: "",
