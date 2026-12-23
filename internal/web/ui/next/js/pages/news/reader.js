@@ -103,9 +103,9 @@ export function createReader(ctx, { facts, find, onGo }) {
       adder.close();
       if (instant) { drawCover(); drawText(); drawStrip(); return; }
       cover.dataset.kind = it.kind; // 底色跟着过渡，不等里面的东西换完
-      swapItems(cover, drawCover, { dir });
-      swapItems(text, drawText, { dir });
-      swapItems(strip, drawStrip, { dir });
+      for (const [el, draw] of [[cover, drawCover], [text, drawText], [strip, drawStrip]]) {
+        swapItems(el, () => { if (cur) draw(); }, { dir }); // 旧的淡出这一会儿可能已经变成骨架了
+      }
     },
     loading() {
       cur = null;

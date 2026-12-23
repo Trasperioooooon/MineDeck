@@ -163,13 +163,18 @@ export function mount(ctx) {
     vs.paint();
   }
 
-  // 分类、搜索变了：列表一批换；选着的筛掉了就看第一条
+  // 列表一批换。选中框先收起来，换完再放到新的位置。返回换完的 Promise
+  function redraw(dir) {
+    slider.el.style.opacity = "0";
+    return swapBatch(list, drawList, { dir, scrollContainer: box });
+  }
+
+  // 分类、搜索变了：选着的筛掉了就看第一条
   function refilter({ dir = 0 } = {}) {
     if (!items.length) return;
     const now = filterItems(items, tab, query);
-    slider.el.style.opacity = "0"; // 换完再放回去，不跟着旧的一起淡
-    swapBatch(list, drawList, { dir, scrollContainer: box });
     if (now.length && !now.some(x => x.id === sel)) select(now[0].id);
+    redraw(dir);
   }
 
   function resetFilter() {
@@ -208,13 +213,14 @@ export function mount(ctx) {
 
   // 专题的成员：不在现在这份列表里的（筛着别的类、搜着别的字），先回到「全部」
   function goMember(id) {
-    if (!filterItems(items, tab, query).some(x => x.id === id)) {
-      const dir = tab === "all" ? 0 : -1;
-      resetFilter();
-      swapBatch(list, drawList, { dir, scrollContainer: box });
-    }
+    const away = !filterItems(items, tab, query).some(x => x.id === id), dir = tab === "all" ? 0 : -1;
+    if (away) resetFilter();
     select(id);
     toReader();
+    // 点的那一行跟着专题的正文一起换走了，焦点接到列表里选中的这一条上
+    const focus = () => list.querySelector(".is-on")?.focus({ preventScroll: true });
+    if (away) redraw(dir).then(focus);
+    else focus();
   }
 
   // 窄屏里正文在列表下面：点了一条就滚过去
@@ -246,7 +252,8 @@ export function mount(ctx) {
       if (!again || !items.length) return;
       resetFilter();
       select(items[0].id);
-      refilter();
+      redraw(0);
+      ctx.el.scrollTop = 0; // 窄屏是整页在滚
     },
     unmount() {
       reader.destroy();

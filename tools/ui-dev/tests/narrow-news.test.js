@@ -44,6 +44,11 @@ module.exports = {
     await page.waitForSelector(".nw-none");
     await wait(page);
     await checkPage(t, page, "资讯 搜不到");
+    await page.fill(".nw-left input", "");
+    await page.waitForSelector(".nw-row");
+    await page.evaluate(() => { document.querySelector("#pages > .pg").scrollTop = 900; });
+    await page.tap('#dock [data-dock="news"]');
+    await t.until(() => page.evaluate(() => document.querySelector("#pages > .pg").scrollTop === 0), "再点亮着的「资讯」回到页顶");
   },
 
   "窄屏·资讯：第一次取、取不到时也排得下": async t => {

@@ -106,6 +106,14 @@ module.exports = {
     await shows(t, page, "Krypton");
     await t.until(async () => (await titles(page)).length === 19, "列表回到全部");
     t.eq([await page.inputValue(".nw-left input"), await page.$eval(".nw-row.is-on", e => e.dataset.id)], ["", "krypton"], "搜索清空，选中的是它");
+    await t.until(() => page.evaluate(() => document.activeElement.dataset.id === "krypton"), "焦点接到列表里的这一条");
+    await pick(t, page, "topic-fabric", "Fabric 服务端优化组合");
+    await page.focus('.nw-mem[data-id="spark"]');
+    await page.keyboard.press("Enter");
+    await shows(t, page, "spark");
+    t.eq(await page.evaluate(() => document.activeElement.className), "nw-row is-on", "键盘进来的也接得住");
+    await page.keyboard.press("ArrowUp");
+    await shows(t, page, "Chunky");
   },
 
   "资讯·第一次取还没有缓存：先出骨架，取到换上内容；分段和搜索这时点不了": async t => {
