@@ -28,8 +28,25 @@ type Client struct {
 	filter    *detailFilter
 	root      bool
 	done      chan struct{}
+	doneOnce  sync.Once
 	closeOnce sync.Once
 	closeErr  error
+}
+
+// 对端断线时，等 ssh.Wait 返回再停止开通道已经晚了。先通知调用方并打断并发写入，
+// 再把读错误交给 SSH 库，让它清理已登记的通道。
+type clientTransport struct {
+	net.Conn
+	disconnected func()
+}
+
+func (t *clientTransport) Read(p []byte) (int, error) {
+	n, err := t.Conn.Read(p)
+	if err != nil {
+		t.disconnected()
+		t.Conn.Close()
+	}
+	return n, err
 }
 
 func Dial(ctx context.Context, cfg Config, sec Secret) (*Client, error) {
@@ -71,7 +88,9 @@ func dial(ctx context.Context, cfg Config, sec Secret, interval, timeout time.Du
 		return nil, sshError(ctx, err, sec.Password, sec.Passphrase)
 	}
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
-	conn, chans, reqs, err := ssh.NewClientConn(raw, addr, config)
+	c := &Client{done: make(chan struct{})}
+	transport := &clientTransport{Conn: raw, disconnected: c.disconnected}
+	conn, chans, reqs, err := ssh.NewClientConn(transport, addr, config)
 	if !stop() || ctx.Err() != nil {
 		raw.Close()
 		return nil, sshError(ctx, ctx.Err())
@@ -99,13 +118,10 @@ func dial(ctx context.Context, cfg Config, sec Secret, interval, timeout time.Du
 		}
 		return nil, sshError(ctx, err, sec.Password, sec.Passphrase)
 	}
-	c := &Client{
-		ssh:     ssh.NewClient(conn, chans, reqs),
-		hostKey: verifier.saved,
-		root:    cfg.User == "root",
-		filter:  newDetailFilter(sec),
-		done:    make(chan struct{}),
-	}
+	c.ssh = ssh.NewClient(conn, chans, reqs)
+	c.hostKey = verifier.saved
+	c.root = cfg.User == "root"
+	c.filter = newDetailFilter(sec)
 	go func() {
 		c.ssh.Wait()
 		c.Close()
@@ -124,12 +140,30 @@ func sshError(ctx context.Context, err error, secrets ...string) error {
 func (c *Client) HostKey() string       { return c.hostKey }
 func (c *Client) Done() <-chan struct{} { return c.done }
 
+func (c *Client) disconnected() {
+	c.doneOnce.Do(func() { close(c.done) })
+}
+
+// 放在实际开通道的协程里检查，避免排队期间客户端已关闭还去开新通道。
+func (c *Client) canOpen(ctx context.Context) bool {
+	select {
+	case <-c.done:
+		return false
+	case <-ctx.Done():
+		return false
+	default:
+		return true
+	}
+}
+
 func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
+		// 先停止开通道，再关 TCP。x/crypto/ssh 的读循环只清理一次通道，
+		// 与退出并发的 OpenChannel 可能错过清理，一直等不到回复。
+		c.disconnected()
 		if err := c.ssh.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 			c.closeErr = &SSHUnreachableError{Detail: c.filter.clean(err.Error())}
 		}
-		close(c.done)
 	})
 	return c.closeErr
 }

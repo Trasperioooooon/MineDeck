@@ -20,6 +20,8 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { errSummary, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { CASES_CHANGED } from "../../parts/case-share.js";
+import { openFeedback } from "../../parts/feedback.js";
 
 const MASK = "***";
 const CHECK_MS = 1200;
@@ -275,8 +277,32 @@ export function mount(ctx) {
     ),
   );
   const aboutLw = h("div", { class: "sab-lw" }, aboutList);
+  // 反馈 MineDeck 自己的问题；键上写着还有几份草稿没提交（外部 AI 写的只有这里看得到）
+  const fbBtn = h("button", { type: "button", class: "k-btn k-btn-sm", text: "反馈问题", onclick: () => ctx.run(async () => {
+    if (fbBusy) return;
+    fbBusy = true;
+    try {
+      await openFeedback({ wait: ctx.wait });
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("无法打开反馈", e);
+    } finally {
+      fbBusy = false;
+    }
+  }) });
+  let fbBusy = false;
+  async function countDrafts() {
+    try {
+      const n = (await ctx.api.get("/api/feedback")).filter(x => !x.submitted).length;
+      fbBtn.textContent = n ? `反馈问题（${n}）` : "反馈问题";
+    } catch (e) {
+      if (isLeft(e)) throw e; // 数不出来就不写数
+    }
+  }
+  ctx.run(countDrafts);
+  ctx.on(window, CASES_CHANGED, () => ctx.run(countDrafts));
   const rightCol = h("section", { class: "sab-col sab-ab", "aria-label": "关于" },
-    h("div", { class: "sab-gt", text: "关于" }),
+    h("div", { class: "sab-gt sab-gtf" }, h("span", { text: "关于" }), fbBtn),
     aboutLw,
   );
 
@@ -678,9 +704,15 @@ export function mount(ctx) {
     }
   }
 
+  let hookRun = null; // 正在存的那一次
   async function saveHook() {
-    if (st.hookSaving) return false;
+    while (hookRun) await hookRun; // 上一次还没存完：等它，途中又改了的接着存
     if (!hookDirty()) return true;
+    hookRun = putHook();
+    try { return await hookRun; } finally { hookRun = null; }
+  }
+
+  async function putHook() {
     const u = hookInput.value.trim();
     const err = hookErr(u);
     if (err) {
@@ -693,10 +725,11 @@ export function mount(ctx) {
       await ctx.api.put("/api/config", { webhookUrl: u });
       if (!alive) return true;
       st.hookSaved = !st.local ? maskOf(u) : u;
-      st.hookDraft = null;
+      const same = st.hookDraft === null || st.hookDraft.trim() === u; // 途中又改了地址的留着，仍算没保存、不打勾
+      if (same) st.hookDraft = null;
       st.hookSaving = false;
       paintHook();
-      tickHook();
+      if (same) tickHook();
       await appInfo.refresh().catch(() => {});
       return true;
     } catch (e) {
@@ -732,7 +765,7 @@ export function mount(ctx) {
   });
 
   ctx.guard({
-    dirty: () => (hookDirty() ? 1 : 0),
+    dirty: () => (hookRun || hookDirty() ? 1 : 0), // 正在存的也算：途中改回原样的，存上去的是改之前那个
     save: saveHook,
     discard: discardHook,
   });

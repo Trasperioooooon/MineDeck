@@ -80,7 +80,7 @@ func ratio(x, y rgba) float64 {
 
 type palette map[string]string
 
-// color 取令牌的颜色；以 # 开头的是字面色值（app.css 里 color-mix 用到的 #000 等）。
+// color 取令牌的颜色；以 # 开头的是字面色值（color-mix 里用到的 #000 等）。
 func (p palette) color(k string) (rgba, error) {
 	v := p[k]
 	if strings.HasPrefix(k, "#") {
@@ -93,8 +93,7 @@ func (p palette) color(k string) (rgba, error) {
 	return c, nil
 }
 
-// pair 计算 c.fg 叠在 c.bg 上的对比度：bg 半透明时先合成到 base 上；
-// c.mix 非空时再按 c.pct 的比例把 mix 色混进去（对应 app.css 里的 color-mix(in srgb, mix pct%, bg)）。
+// pair 计算 c.fg 叠在 c.bg 上的对比度：bg 半透明时先合成到 base 上。
 func (p palette) pair(c check) (float64, error) {
 	b, err := p.color(c.bg)
 	if err != nil {
@@ -106,13 +105,6 @@ func (p palette) pair(c check) (float64, error) {
 			return 0, err
 		}
 		b = over(b, under)
-	}
-	if c.mix != "" {
-		m, err := p.color(c.mix)
-		if err != nil {
-			return 0, err
-		}
-		b = over(rgba{m.r, m.g, m.b, c.pct}, b)
 	}
 	f, err := p.color(c.fg)
 	if err != nil {
@@ -127,13 +119,11 @@ func (p palette) pair(c check) (float64, error) {
 type check struct {
 	fg, bg, base string
 	min          float64
-	mix          string  // 可选：混入背景的颜色（令牌或字面色值）
-	pct          float64 // mix 的比例（0–1）
 }
 
 // 与 design-system/MASTER.md「配色方案」一节的约定一致：正文 / 小字 ≥ 4.5，图形 ≥ 3。
-// mode 用于只按明暗区分的派生色（如标签页轨道 --track，见 app.css）。
-func schemeChecks(mode string) []check {
+// 这里只查 themes.css 里直接写着的令牌；界面自己混出来的颜色在下面 nextChecks 里查。
+func schemeChecks() []check {
 	surfaces := []string{"--bg", "--surface", "--chrome", "--overlay"}
 	var cs []check
 	for _, s := range append(append([]string{}, surfaces...), "--surface-2") {
@@ -163,24 +153,12 @@ func schemeChecks(mode string) []check {
 	for _, s := range []string{"--control", "--field", "--surface-2"} {
 		cs = append(cs, check{fg: "--muted", bg: s, min: 4.5}) // 按钮里的次要字、输入框占位符
 	}
-	// 标签页 / 分段控件的凹陷轨道：浅色 = 正文色 6% 混进页面底，深色 = 黑 30% 混进页面底（同 app.css 的 --track）
-	track := check{bg: "--bg", mix: "--text", pct: .06}
-	if mode == "dark" {
-		track = check{bg: "--bg", mix: "#000000", pct: .30}
-	}
-	for _, fg := range []string{"--text", "--muted"} {
-		t := track
-		t.fg, t.min = fg, 4.5
-		cs = append(cs, t)
-	}
 	cs = append(cs,
-		check{fg: "--danger-text", bg: "--control", min: 4.5},                    // 列表里的危险按钮（红字）
-		check{fg: "--text", bg: "--hover", base: "--surface", min: 4.5},          // 第三级按钮、菜单项悬停（卡片上 / 浮层上）
-		check{fg: "--text", bg: "--hover", base: "--bg", min: 4.5},               // 第三级按钮悬停（页面底上）
-		check{fg: "--muted", bg: "--surface", mix: "--text", pct: .07, min: 4.5}, // 徽标、已停止的状态胶囊
-		check{fg: "--muted", bg: "--bg", mix: "--text", pct: .06, min: 4.5},      // 分组标题旁的计数
-		check{fg: "--warning-text", bg: "--overlay", min: 4.5},                   // 吸底保存条里的「运行中：保存后需重启生效」
-		check{fg: "--danger-text", bg: "--overlay", min: 4.5},                    // 菜单里的危险项
+		check{fg: "--danger-text", bg: "--control", min: 4.5},           // 列表里的危险按钮（红字）
+		check{fg: "--text", bg: "--hover", base: "--surface", min: 4.5}, // 透明底的键、菜单项悬停（卡片上 / 浮层上）
+		check{fg: "--text", bg: "--hover", base: "--bg", min: 4.5},      // 透明底的键悬停（页面底上）
+		check{fg: "--warning-text", bg: "--overlay", min: 4.5},          // 浮层上的提醒字
+		check{fg: "--danger-text", bg: "--overlay", min: 4.5},           // 菜单里的危险项
 	)
 	return append(cs, accentChecks()...)
 }
@@ -199,17 +177,14 @@ func accentChecks() []check {
 		check{fg: "--accent", bg: "--bg", min: 3},
 		// v5
 		check{fg: "--accent-text", bg: "--control", min: 4.5},
-		check{fg: "--text", bg: "--accent-subtle", base: "--surface", min: 4.5},        // 选中行、菜单当前项
-		check{fg: "--text", bg: "--surface", mix: "--accent", pct: .06, min: 4.5},      // 选中的单选卡 / 核心卡
-		check{fg: "--muted", bg: "--surface", mix: "--accent", pct: .06, min: 4.5},     // 同上，卡片里的说明
-		check{fg: "--accent-text", bg: "--surface", mix: "--accent", pct: .12, min: 3}, // 设置行左侧的图标瓦片（图形）
+		check{fg: "--text", bg: "--accent-subtle", base: "--surface", min: 4.5}, // 选中行、菜单当前项
 	)
 }
 
-// defaultScheme 是默认配色方案（index.html、app.js 的默认值与它一致，见 TestSchemeListsInSync）。
+// defaultScheme 是默认配色方案（next/index.html 和外观页的默认值与它一致，见 TestSchemeListsInSync）。
 const defaultScheme = "craft"
 
-// v5 起每个方案 × 明暗都必须定义的层级令牌（app.css 直接引用，缺了会回退到别的方案的值）。
+// v5 起每个方案 × 明暗都必须定义的层级令牌（样式直接引用，缺了会回退到别的方案的值）。
 var v5Tokens = []string{"--control", "--control-hov", "--control-act", "--field", "--shadow-rgb"}
 
 // parseThemes 解析 themes.css，返回 方案 → 明暗 → 变量，以及 强调色 → 明暗 → 变量。
@@ -265,9 +240,6 @@ func TestThemeContrast(t *testing.T) {
 				if c.base != "" {
 					on += "@" + c.base
 				}
-				if c.mix != "" {
-					on = fmt.Sprintf("%s 混入 %.0f%% %s", on, c.pct*100, c.mix)
-				}
 				t.Errorf("%s: %s 叠在 %s 上对比度 %.2f < %.1f", ctx, c.fg, on, r, c.min)
 			}
 		}
@@ -284,7 +256,7 @@ func TestThemeContrast(t *testing.T) {
 					t.Errorf("方案 %s/%s 缺少令牌 %s", name, mode, k)
 				}
 			}
-			run(name+"/"+mode, base, schemeChecks(mode))
+			run(name+"/"+mode, base, schemeChecks())
 			for acc, am := range accents {
 				merged := palette{}
 				for k, v := range base {
@@ -300,7 +272,7 @@ func TestThemeContrast(t *testing.T) {
 	t.Logf("校验 %d 个方案 × 2 模式 + %d 种强调色，共 %d 组对比度", len(schemes), len(accents), n)
 }
 
-// index.html（首帧前落属性）与 app.js（「设置 → 外观」的方案卡）各有一份方案列表与默认值：
+// next/index.html（首帧前落属性）与 next/js/pages/settings/appearance.js（「设置 → 外观」的方案卡）各有一份方案列表与默认值：
 // 两份列表都必须与 themes.css 里定义的方案一一对应，默认值都必须是 defaultScheme。
 func TestSchemeListsInSync(t *testing.T) {
 	schemes, _ := parseThemes(t)
@@ -334,34 +306,31 @@ func TestSchemeListsInSync(t *testing.T) {
 			}
 		}
 	}
-	// 旧界面和新界面（next/）的 index.html 各有一份首帧以前落属性的脚本，写法一样
-	for _, name := range []string{"index.html", "next/index.html"} {
-		html := read(name)
-		if m := regexp.MustCompile(`var SCHEMES = \[([^\]]*)\]`).FindStringSubmatch(html); m == nil {
-			t.Errorf("%s 里找不到 SCHEMES 列表", name)
-		} else {
-			same(name, ids(m[1], regexp.MustCompile(`"(\w+)"`)))
-		}
-		for _, re := range []string{`get\("amh_scheme", "(\w+)"\)`, `SCHEMES\.indexOf\(scheme\) < 0\) scheme = "(\w+)"`} {
-			if m := regexp.MustCompile(re).FindStringSubmatch(html); m == nil || m[1] != defaultScheme {
-				t.Errorf("%s 的默认方案应为 %s：%v", name, defaultScheme, m)
-			}
+	page := "next/index.html"
+	html := read(page)
+	if m := regexp.MustCompile(`var SCHEMES = \[([^\]]*)\]`).FindStringSubmatch(html); m == nil {
+		t.Errorf("%s 里找不到 SCHEMES 列表", page)
+	} else {
+		same(page, ids(m[1], regexp.MustCompile(`"(\w+)"`)))
+	}
+	for _, re := range []string{`get\("amh_scheme", "(\w+)"\)`, `SCHEMES\.indexOf\(scheme\) < 0\) scheme = "(\w+)"`} {
+		if m := regexp.MustCompile(re).FindStringSubmatch(html); m == nil || m[1] != defaultScheme {
+			t.Errorf("%s 的默认方案应为 %s：%v", page, defaultScheme, m)
 		}
 	}
-	for _, file := range []string{"app.js", "next/js/pages/settings/appearance.js"} {
-		js := read(file)
-		if m := regexp.MustCompile(`(?s)const SCHEMES = \[(.*?)\];`).FindStringSubmatch(js); m == nil {
-			t.Errorf("%s 里找不到 SCHEMES 列表", file)
-		} else {
-			got := ids(m[1], regexp.MustCompile(`id: "(\w+)"`))
-			same(file, got)
-			if len(got) == 0 || got[0] != defaultScheme {
-				t.Errorf("%s 的方案列表应以默认方案 %s 开头：%v", file, defaultScheme, got)
-			}
+	file := "next/js/pages/settings/appearance.js"
+	js := read(file)
+	if m := regexp.MustCompile(`(?s)const SCHEMES = \[(.*?)\];`).FindStringSubmatch(js); m == nil {
+		t.Errorf("%s 里找不到 SCHEMES 列表", file)
+	} else {
+		got := ids(m[1], regexp.MustCompile(`id: "(\w+)"`))
+		same(file, got)
+		if len(got) == 0 || got[0] != defaultScheme {
+			t.Errorf("%s 的方案列表应以默认方案 %s 开头：%v", file, defaultScheme, got)
 		}
-		if m := regexp.MustCompile(`scheme: d\.scheme \|\| "(\w+)"`).FindStringSubmatch(js); m == nil || m[1] != defaultScheme {
-			t.Errorf("%s 读取外观时的默认方案应为 %s：%v", file, defaultScheme, m)
-		}
+	}
+	if m := regexp.MustCompile(`scheme: d\.scheme \|\| "(\w+)"`).FindStringSubmatch(js); m == nil || m[1] != defaultScheme {
+		t.Errorf("%s 读取外观时的默认方案应为 %s：%v", file, defaultScheme, m)
 	}
 }
 
@@ -385,9 +354,8 @@ func TestDefaultWindowBackground(t *testing.T) {
 	}
 }
 
-// ---------- 新界面（next/styles/tokens.css）的派生色 ----------
-// 和上面旧界面的检查分开跑：旧界面并存期间还在用 themes.css 的那些颜色，新界面的派生色不合进旧的调色板，
-// 旧的检查照旧只看旧界面的写法。新界面的调色板是「方案的令牌 + tokens.css 里算出来的派生色」，同名的以派生色为准（同 CSS）。
+// ---------- 界面自己混出来的派生色（next/styles/tokens.css） ----------
+// 调色板是「方案的令牌 + tokens.css 里算出来的派生色」，同名的以派生色为准（同 CSS）。
 
 // nextChecks 新界面要核对的几对（MASTER 第 2.4 节）。派生色的混法不在这里抄，从 tokens.css 读出来算，改了 tokens.css 这里跟着变。
 func nextChecks() []check {
@@ -423,6 +391,7 @@ func nextChecks() []check {
 		{fg: "--term-muted", bg: "--term-bg", min: 4.5},
 		{fg: "--term-fg", bg: "--term-err-bg", base: "--term-bg", min: 4.5},
 		{fg: "--term-fg", bg: "--term-warn-bg", base: "--term-bg", min: 4.5},
+		{fg: "--term-fg", bg: "--term-ok-bg", base: "--term-bg", min: 4.5},
 		{fg: "--term-muted", bg: "--term-pre-bg", base: "--term-bg", min: 4.5},
 		// ---- 阶段 4 结束 ----
 		// ---- 阶段 5：全局设置、引导页、下载与更新 ----
@@ -514,6 +483,7 @@ var nextExempt = map[string]string{
 	"--term-cmd-hov":   "终端发送图标按钮悬停底色",
 	"--term-err-ring":  "终端报错横幅内描边，图形，不承载字",
 	"--term-warn-ring": "终端提醒横幅内描边，图形，不承载字",
+	"--term-ok-ring":   "终端已恢复横幅内描边，图形，不承载字",
 	"--term-focus":     "终端命令行聚焦内描边，图形，不承载字",
 	"--term-thumb":     "终端细滚动条滑块，图形，不承载字",
 	"--term-thumb-hov": "终端细滚动条滑块悬停，图形，不承载字",

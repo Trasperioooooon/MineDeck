@@ -57,6 +57,7 @@ func TestPR43R3_M1_AIViewCanManageOnAllOps(t *testing.T) {
 	aiSvc := ai.NewService(ai.Options{
 		Dir:     filepath.Join(app.Base, "data", "ai"),
 		Keys:    &r3MemKeys{},
+		HTTP:    profileOfflineHTTP(),
 		Mirrors: dl.GHMirrors,
 	})
 	reg := New(Env{Mgr: mgr, Tun: tunnel.NewManager(), AI: aiSvc, Port: 27333})
@@ -67,7 +68,8 @@ func TestPR43R3_M1_AIViewCanManageOnAllOps(t *testing.T) {
 		args string
 	}{
 		{"ai.settings.get", `{}`},
-		{"ai.provider.set", `{"preset":""}`},
+		{"ai.profile.save", `{"preset":"deepseek","activate":true}`},
+		{"ai.profile.use", ""}, {"ai.profile.remove", ""},
 		{"ai.quota.set", `{"assistant":0}`},
 		{"ai.assistant.set", `{"lan":true}`},
 		{"ai.prices.set", `{"prices":[]}`},
@@ -75,6 +77,9 @@ func TestPR43R3_M1_AIViewCanManageOnAllOps(t *testing.T) {
 		{"ai.readfiles.set", `{"mode":"ask"}`},
 	}
 	for _, tc := range cases {
+		if tc.args == "" {
+			tc.args = `{"id":"` + aiSvc.View().Active + `"}`
+		}
 		res, err := reg.Do(ctx, localUI, tc.op, ops.Args(tc.args))
 		if err != nil {
 			t.Fatalf("%s(%s) local failed: %v", tc.op, tc.args, err)

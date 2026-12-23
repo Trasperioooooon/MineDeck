@@ -159,11 +159,15 @@ export function mountMrpack(ctx) {
     };
   }
 
-  function flushDraftNow() {
+  const failed = new Set(); // 没存成、还没放回「没发过」的那几次
+
+  // hiding：正在刷新、关页。这时在途的请求是浏览器断掉的，多半已经送到，不当成没存成
+  function flushDraftNow({ hiding = false } = {}) {
     if (draftTimer) {
       clearTimeout(draftTimer);
       draftTimer = 0;
     }
+    if (!hiding) for (const back of [...failed]) back();
     if (!draftLoaded || st.draftErr || !draftSent) return;
     const cur = draftSnapshot();
     const diff = {};
@@ -185,10 +189,17 @@ export function mountMrpack(ctx) {
       },
       keepalive: true,
     }).catch(() => {
-      // 失败时把没发成功的键恢复，方便下次继续自动保存
-      for (const k of Object.keys(diff)) {
-        if (draftSent && draftSent[k] === diff[k]) draftSent[k] = prevSent[k];
-      }
+      // 失败时把没发成功的键恢复，方便下次继续自动保存。缓一秒再恢复：刷新、关页时浏览器先断掉还没回来的请求，
+      // 紧接着才是 pagehide，那些请求多半已经送到了，当成没发过再补发，就拿旧值盖掉了别的窗口刚存的。
+      // 这一秒里换步骤、离开这一页要存草稿的，不等，先恢复再发（见 flushDraftNow）
+      const back = () => {
+        if (!failed.delete(back)) return;
+        for (const k of Object.keys(diff)) {
+          if (draftSent && draftSent[k] === diff[k]) draftSent[k] = prevSent[k];
+        }
+      };
+      failed.add(back);
+      setTimeout(back, 1000);
     });
   }
 
@@ -205,7 +216,7 @@ export function mountMrpack(ctx) {
     }, delay);
   }
 
-  const onPageHide = () => flushDraftNow();
+  const onPageHide = () => flushDraftNow({ hiding: true });
   window.addEventListener("pagehide", onPageHide);
 
   function cleanStep() {

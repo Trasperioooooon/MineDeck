@@ -1,6 +1,7 @@
 package inst
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -49,6 +50,33 @@ type Policies struct {
 	// 依次启动一遍，见 autostart.go。交接包导入不带（同定时任务），复制一份再接管时清掉（免得原服和副本一起开）。
 	AutoStart bool `json:"autoStart,omitempty"`
 }
+
+// ChangesCommands 以实际要保存的命令序列为准。只删旧命令或调整其他任务不提级；
+// 新增、复制、修改或改变命令间的执行顺序都需要复核。每条旧命令最多匹配一次。
+func (p Policies) ChangesCommands(old Policies) bool {
+	remaining := old.Schedules
+	for _, next := range p.Schedules {
+		if next.Type != "command" {
+			continue
+		}
+		index := slices.IndexFunc(remaining, func(prev Schedule) bool {
+			return prev == next || sameSchedule(next, prev)
+		})
+		if index < 0 {
+			return true
+		}
+		remaining = remaining[index+1:]
+	}
+	return false
+}
+
+// Fingerprint 用于提案复查和保存前的最后一次比对，只在服务端使用。
+func (p Policies) Fingerprint() string {
+	b, _ := json.Marshal(p)
+	return string(b)
+}
+
+var ErrPoliciesChanged = errors.New("运维策略已变化，请重新预览并确认")
 
 // AutoAction 程序自己执行的一次操作（定时任务、崩溃自动重启），交给操作层写一条操作记录（来源 schedule），
 // 事后能查到「服务器是谁重启的」。
@@ -236,6 +264,11 @@ func (p PolicyPatch) ApplyForCore(cur Policies, core mcsrc.Core) (Policies, erro
 // PatchPolicies 改实例策略（见 PolicyPatch），返回改完以后的样子。读当前的、合并、存盘在 procMu 里一次做完：
 // 两个窗口差不多同时保存，后到的那次合在先到的那次存好的结果上。存盘失败时内存里的也不改。
 func (m *Manager) PatchPolicies(name string, p PolicyPatch) (Policies, error) {
+	return m.PatchPoliciesIf(name, p, "")
+}
+
+// PatchPoliciesIf 确认提案时带上预览的策略指纹。核对和保存共用一把锁，避免复查后新出现的命令绕过危险确认。
+func (m *Manager) PatchPoliciesIf(name string, p PolicyPatch, expected string) (Policies, error) {
 	i, err := m.Get(name)
 	if err != nil {
 		return Policies{}, err
@@ -258,6 +291,9 @@ func (m *Manager) PatchPolicies(name string, p PolicyPatch) (Policies, error) {
 	defer release()
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
+	if expected != "" && i.Policies.Fingerprint() != expected {
+		return Policies{}, ErrPoliciesChanged
+	}
 	next, err := p.ApplyForCore(i.Policies, i.Core)
 	if err != nil {
 		return Policies{}, err

@@ -153,3 +153,5 @@
 .sab-qin input::placeholder { color: var(--faint); font-size: 13px; letter-spacing: 0; }
 .kit-b[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 .kit-b.dgr[aria-disabled="true"]:hover { background: var(--danger-solid); }
+/* 标题右边的「反馈问题」（12-23，见 case-share.js） */
+.sab-gtf { display: flex; align-items: center; justify-content: space-between; margin: -4px 0; }

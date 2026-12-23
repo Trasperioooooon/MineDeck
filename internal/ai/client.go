@@ -55,6 +55,7 @@ const (
 
 // Client 一个服务商的客户端。可以并发使用。
 type Client struct {
+	source        Current
 	cfg           Config
 	responseLimit int64 // 每次回复的内容（解码后的正文、思考、工具参数）字节上限；测试可在客户端开始使用前调小
 	rawLimit      int64 // 每次响应的原始字节上限（流式；不流式时另受 maxBody 限制）；测试可调小，见 limits.go
@@ -276,6 +277,9 @@ func (c *Client) Chat(ctx context.Context, conv *Conversation, onEvent func(Even
 			res, err = c.claudeOnce(ctx, conv, emit)
 		} else {
 			res, err = c.openaiOnce(ctx, conv, emit)
+		}
+		if res != nil {
+			res.source = c.source
 		}
 		if err == nil {
 			return res, nil

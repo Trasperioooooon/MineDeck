@@ -82,7 +82,7 @@ func TestClaudeRelayHeadersOnTheWire(t *testing.T) {
 	})
 	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client()})
 	proto := Anthropic
-	if err := s.SetProvider(ProviderPatch{Preset: strp(CustomID), Protocol: &proto, BaseURL: strp(f.srv.URL), Model: strp("claude-x"), Key: strp("sk-ant-test-0123456789")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp(CustomID), Protocol: &proto, BaseURL: strp(f.srv.URL), Model: strp("claude-x"), Key: strp("sk-ant-test-0123456789")}); err != nil {
 		t.Fatal(err)
 	}
 	if st := s.snapshot(); st.Auth != "" {
@@ -98,20 +98,20 @@ func TestClaudeRelayHeadersOnTheWire(t *testing.T) {
 }
 
 func TestSetProviderAuthValues(t *testing.T) {
-	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}})
-	if err := s.SetProvider(ProviderPatch{Preset: strp(CustomID), BaseURL: strp("https://relay.example.com/v1"), Auth: strp("api-key")}); err != nil {
+	s := NewService(Options{Dir: t.TempDir(), HTTP: (&noDial{}).client(), Keys: &memKeys{m: map[string]string{}}})
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp(CustomID), BaseURL: strp("https://relay.example.com/v1"), Auth: strp("api-key")}); err != nil {
 		t.Fatal(err)
 	}
 	if st := s.snapshot(); st.Auth != "api-key" || st.Echo != "auto" {
 		t.Fatalf("自定义：%+v", st)
 	}
-	if err := s.SetProvider(ProviderPatch{Auth: strp("")}); err != nil || s.snapshot().Auth != "" {
+	if err := saveActiveProfile(s, ProfilePatch{Auth: strp("")}); err != nil || s.snapshot().Auth != "" {
 		t.Fatalf("空串 = 按协议的默认，应能保存：%v %q", err, s.snapshot().Auth)
 	}
-	if err := s.SetProvider(ProviderPatch{Auth: strp("x-api-key")}); err == nil {
+	if err := saveActiveProfile(s, ProfilePatch{Auth: strp("x-api-key")}); err == nil {
 		t.Error("不认识的鉴权方式应报错")
 	}
-	if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek")}); err != nil {
 		t.Fatal(err)
 	}
 	if st := s.snapshot(); st.Auth != "" || st.Echo != "" {
@@ -140,7 +140,7 @@ func TestTestConnectionSecondRoundFailure(t *testing.T) {
 		})
 		s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client()})
 		s.retryDelay = 1
-		if err := s.SetProvider(ProviderPatch{Preset: strp(c.preset), BaseURL: strp(f.srv.URL), Model: strp("m"), Key: strp("sk-1")}); err != nil {
+		if err := saveActiveProfile(s, ProfilePatch{Preset: strp(c.preset), BaseURL: strp(f.srv.URL), Model: strp("m"), Key: strp("sk-1")}); err != nil {
 			t.Fatal(err)
 		}
 		r, err := s.Test(context.Background())
@@ -160,7 +160,7 @@ func TestTestConnection401KeyMismatch(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":{"message":"Invalid API Key","type":"authentication_error"}}`))
 	})
 	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client()})
-	if err := s.SetProvider(ProviderPatch{Preset: strp("mimo"), BaseURL: strp(f.srv.URL + "/v1"), Key: strp("tp-test-0123456789")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("mimo"), BaseURL: strp(f.srv.URL + "/v1"), Key: strp("tp-test-0123456789")}); err != nil {
 		t.Fatal(err)
 	}
 	r, err := s.Test(context.Background())
@@ -188,7 +188,7 @@ func TestAutoEchoDropRemembered(t *testing.T) {
 	})
 	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client()})
 	s.retryDelay = 1
-	if err := s.SetProvider(ProviderPatch{Preset: strp(CustomID), BaseURL: strp(f.srv.URL + "/v1"), Model: strp("m")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp(CustomID), BaseURL: strp(f.srv.URL + "/v1"), Model: strp("m")}); err != nil {
 		t.Fatal(err)
 	}
 	cl, err := s.Client(false)
@@ -412,7 +412,7 @@ func TestModelsExplicitDefaultAuth(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"m1"}]}`))
 	})
 	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client()})
-	if err := s.SetProvider(ProviderPatch{Preset: strp(CustomID), BaseURL: strp(f.srv.URL + "/v1"), Auth: strp("api-key"), Key: strp("sk-saved-0123456789")}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp(CustomID), BaseURL: strp(f.srv.URL + "/v1"), Auth: strp("api-key"), Key: strp("sk-saved-0123456789")}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

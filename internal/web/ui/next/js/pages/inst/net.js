@@ -4,6 +4,7 @@
 // 点了在这块里一行一行走（parts/voice-setup.js，后端 instance.voice.setup），失败给「重试」；自建 frps 开着时那一块下面多一行「语音 UDP」。
 
 import { isLeft } from "../../core/api.js";
+import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
@@ -91,8 +92,8 @@ function platIn(p, left = " ", right = " ") {
 function tunState(t) {
   if (!t) return { cls: "is-off", text: "已停止" };
   if (t.running && t.online) return { cls: "is-ok", text: "运行中" };
+  if (t.lastError) return { cls: "is-err", text: "连接失败" }; // 开着的也算：没连上就报错了，frpc 还在重试
   if (t.running) return { cls: "is-warn", text: "连接中" };
-  if (t.lastError) return { cls: "is-err", text: "连接失败" };
   return { cls: "is-off", text: "已停止" };
 }
 
@@ -134,6 +135,7 @@ export async function mount(ctx, shell) {
   let frpsExtraEl = null;
   let frpsExtraSigNow = "";
   let lastPort = 0;
+  let lastPortKnown = true; // 代理端第一次启动以前不知道端口（gamePortOf 是 0），「直连」那块据此不写端口
   let lastLanB = true;
   let lastLanHold = "";
   let lastLocal = canManage;
@@ -176,6 +178,14 @@ export async function mount(ctx, shell) {
       tunnelsErr = tunErr;
     }
     const cfg = appRes && appRes.config;
+    // 取到的程序信息里「直连」要看的两样（headless、publicHost）和共用数据不一样时才写回去：联机面板、页头、首页都看 appInfo
+    // （publicHost 变了面板自己跟着换，见 net-panel.js 的 syncPublicHost）。没变就不写，免得每次同步隧道都惊动 appInfo 的全部订阅者，
+    // Windows 版上这两样永远一样、从来不写（Codex 复审后的顾问意见，12-19）。
+    const curInfo = appInfo.value;
+    if (appRes && typeof appRes === "object" && (!curInfo || !!curInfo.headless !== !!appRes.headless
+      || ((curInfo.config && curInfo.config.publicHost) || "") !== ((appRes.config && appRes.config.publicHost) || ""))) {
+      appInfo.set(appRes);
+    }
     frpsCfg = cfg && cfg.frpsAddr
       ? { addr: cfg.frpsAddr, port: Number(cfg.frpsPort) || 7000, tokenSet: !!cfg.frpsTokenSet }
       : null;
@@ -919,7 +929,8 @@ export async function mount(ctx, shell) {
     refs.dotEl.className = `nt-dot ${st.cls}`;
     refs.stTxtEl.textContent = st.text;
 
-    const addr = t.publicAddr || "";
+    // 这次没连上就报错了：上次的地址连不进来，不给人复制。刚建好、正在连的照旧显示，地址是平台已经分好的
+    const addr = t.running && !t.online && t.lastError ? "" : t.publicAddr || "";
     refs.addrValEl.className = "nt-addr-val" + (isVoice ? " is-sm" : "") + (addr ? "" : " is-empty");
     refs.addrValEl.textContent = addr || emptyAddr;
     if (refs.addrSig !== addr) {
@@ -1344,6 +1355,7 @@ export async function mount(ctx, shell) {
     const initBound = boundTunnelsOf(tunnels, inst.name);
     const initVia = initBound.game ? normProv(initBound.game.provider) : "lan";
     lastPort = gamePortOf() || 25565;
+    lastPortKnown = gamePortOf() > 0;
     lastLanB = inst.lanBroadcast !== false;
     lastLanHold = inst.lanBroadcastHold || "";
     lastLocal = canManage;
@@ -1352,6 +1364,7 @@ export async function mount(ctx, shell) {
       ctx,
       mode: "manage",
       port: lastPort,
+      portKnown: lastPortKnown,
       proxy: inst.kind === "proxy",
       local: canManage,
       lanIps,
@@ -1495,6 +1508,11 @@ export async function mount(ctx, shell) {
       if (nextPort !== lastPort) {
         lastPort = nextPort;
         panel.setPort(nextPort);
+      }
+      const nextPortKnown = gamePortOf() > 0;
+      if (nextPortKnown !== lastPortKnown) {
+        lastPortKnown = nextPortKnown;
+        panel.setPortKnown(nextPortKnown);
       }
       const nextLanB = inst.lanBroadcast !== false;
       const nextLanHold = inst.lanBroadcastHold || "";

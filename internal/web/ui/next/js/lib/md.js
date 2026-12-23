@@ -1,4 +1,4 @@
-// MineDeck 助手回复的 Markdown 渲染器（ES 模块版，与旧界面 ui/md.js 算法一致，同走 md.test.js 双份验证）。
+// MineDeck 助手回复的 Markdown 渲染器。自己写，不引库；行为由 internal/web/testdata/md.test.mjs 盯着，改了先跑它。
 // 先把整段转义成文本，再认写法：标题、斜体、加粗、删除线、链接、代码、引用、表格、列表。
 // 链接只放行 http(s)，不渲染图片。合法链接先整体换成占位再做行内替换，标签写不进 href。不依赖 DOM。
 

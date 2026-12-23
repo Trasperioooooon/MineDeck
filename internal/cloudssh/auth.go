@@ -112,7 +112,9 @@ func loadSigner(path, passphrase string) (ssh.Signer, error) {
 			return nil, &NeedKeyPassphraseError{}
 		}
 		signer, err = ssh.ParsePrivateKeyWithPassphrase(data, []byte(passphrase))
-		if errors.Is(err, x509.IncorrectPasswordError) {
+		// 旧格式（PEM）的加密私钥没有校验码，只能看解开以后末尾几个字节像不像样：口令错了也偶尔碰巧像样，
+		// 错误就落到后面的解析上。给了口令、解开以后解析不了的，也按口令不对报
+		if errors.Is(err, x509.IncorrectPasswordError) || err != nil && block.Headers["DEK-Info"] != "" {
 			return nil, &BadKeyPassphraseError{}
 		}
 	}

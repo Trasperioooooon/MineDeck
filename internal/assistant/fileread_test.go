@@ -713,6 +713,40 @@ func TestFileReadStaysUnder64KB(t *testing.T) {
 	}
 }
 
+// 读文件的卡片恰好在后台标成空闲之前处理完：要留下标记，后台收尾时接着跑，不能就此停住。
+func TestFileReadDecidedWhilePausing(t *testing.T) {
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux 服务端模式没有读取主机文件的卡片")
+	}
+	f, _, homeDir, _ := newFileReadFixture(t)
+	clientLog := filepath.Join(homeDir, "AppData", "Roaming", ".minecraft", "logs", "latest.log")
+	if err := os.WriteFile(clientLog, []byte("Connection refused\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sid := f.open(local)
+	f.ai.queue(toolReply("", call{id: "c_p", name: "file_read", args: js(map[string]string{"path": clientLog, "reason": "查看客户端日志"})}), textReply("看到了。"))
+	if err := f.as.Send(local, sid, "看看客户端日志", false); err != nil {
+		t.Fatal(err)
+	}
+	ti := tool(waitCards(f, sid), "file_read")
+	sess := f.as.sessions[sid]
+	sess.mu.Lock()
+	sess.busy = true
+	sess.mu.Unlock()
+	if _, err := f.as.DecideFileRead(local, sid, ti.Proposal.ID, "once"); err != nil {
+		t.Fatal(err)
+	}
+	sess.mu.Lock()
+	pending := sess.Wait != nil && sess.Wait.resumePending
+	sess.busy = false
+	sess.mu.Unlock()
+	if !pending {
+		t.Fatal("忙的时候处理完最后一张读文件卡片，应记下来由后台接着跑")
+	}
+	f.as.resume(sess)
+	f.wait(sid, func(v *View) bool { return !v.Waiting && len(v.Items) >= 3 })
+}
+
 // 读文件卡片不过期：程序重启过（会话从盘上读回来）以后照样能批准，批准时按存下的落点核对，读到的内容交给 AI。
 func TestFileReadApproveAfterRestart(t *testing.T) {
 	f, _, homeDir, _ := newFileReadFixture(t)

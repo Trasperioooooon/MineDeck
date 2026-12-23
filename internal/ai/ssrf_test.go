@@ -117,8 +117,8 @@ func TestLinuxOutboundSSRFBlocksPrivateAndMetadataAddresses(t *testing.T) {
 			t.Fatal("Linux 严格模式下 Presets() 不应暴露本机 ollama 预设")
 		}
 	}
-	svc := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}})
-	if err := svc.SetProvider(ProviderPatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err == nil || !strings.Contains(err.Error(), "Ollama") {
+	svc := NewService(Options{Dir: t.TempDir(), HTTP: &http.Client{}, Keys: &memKeys{m: map[string]string{}}})
+	if _, err := svc.SaveProfile(ProfilePatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err == nil || !strings.Contains(err.Error(), "Ollama") {
 		t.Fatalf("应拒绝保存本机 ollama 预设：%v", err)
 	}
 	for _, badURL := range []string{
@@ -129,8 +129,8 @@ func TestLinuxOutboundSSRFBlocksPrivateAndMetadataAddresses(t *testing.T) {
 		"http://198.18.0.1:8080/v1",
 	} {
 		proto := OpenAI
-		if err := svc.SetProvider(ProviderPatch{Preset: strp(CustomID), Protocol: &proto, BaseURL: strp(badURL), Model: strp("m")}); err == nil {
-			t.Errorf("SetProvider 应拒绝非公网地址 %s", badURL)
+		if _, err := svc.SaveProfile(ProfilePatch{Preset: strp(CustomID), Protocol: &proto, BaseURL: strp(badURL), Model: strp("m")}); err == nil {
+			t.Errorf("SaveProfile 应拒绝非公网地址 %s", badURL)
 		}
 		if _, err := svc.Models(context.Background(), ModelsRequest{Preset: CustomID, Protocol: OpenAI, BaseURL: badURL}); err == nil {
 			t.Errorf("Models 应拒绝非公网地址 %s", badURL)
@@ -148,7 +148,7 @@ func TestLinuxOutboundSSRFBlocksPrivateAndMetadataAddresses(t *testing.T) {
 	if !foundOllama {
 		t.Fatal("AllowLocalAIURL=true 时应允许显示 ollama 预设")
 	}
-	if err := svc.SetProvider(ProviderPatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
+	if _, err := svc.SaveProfile(ProfilePatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
 		t.Fatalf("AllowLocalAIURL=true 时应允许配置 ollama：%v", err)
 	}
 	for _, okLoopback := range []string{
@@ -252,11 +252,11 @@ func TestLinuxOutboundSSRFBlocksPrivateAndMetadataAddresses(t *testing.T) {
 		}
 	}
 
-	// AllowLocalAIURL=true 下，SetProvider 与 Models 应放行本机回环自定义地址，但仍拒绝元数据与私网
+	// AllowLocalAIURL=true 下，SaveProfile 与 Models 应放行本机回环自定义地址，但仍拒绝元数据与私网
 	for _, okURL := range []string{"http://127.0.0.1:11434/v1", "http://localhost:11434/v1", "http://[::1]:11434/v1"} {
 		proto := OpenAI
-		if err := svc.SetProvider(ProviderPatch{Preset: strp(CustomID), Protocol: &proto, BaseURL: strp(okURL), Model: strp("m")}); err != nil {
-			t.Errorf("AllowLocalAIURL=true 时 SetProvider 应放行回环地址 %s：%v", okURL, err)
+		if _, err := svc.SaveProfile(ProfilePatch{Preset: strp(CustomID), Protocol: &proto, BaseURL: strp(okURL), Model: strp("m")}); err != nil {
+			t.Errorf("AllowLocalAIURL=true 时 SaveProfile 应放行回环地址 %s：%v", okURL, err)
 		}
 	}
 	for _, stillBadURL := range []string{
@@ -272,8 +272,8 @@ func TestLinuxOutboundSSRFBlocksPrivateAndMetadataAddresses(t *testing.T) {
 		"http://metadata.google.internal/v1",
 	} {
 		proto := OpenAI
-		if err := svc.SetProvider(ProviderPatch{Preset: strp(CustomID), Protocol: &proto, BaseURL: strp(stillBadURL), Model: strp("m")}); err == nil {
-			t.Errorf("AllowLocalAIURL=true 时 SetProvider 仍应拒绝 %s", stillBadURL)
+		if _, err := svc.SaveProfile(ProfilePatch{Preset: strp(CustomID), Protocol: &proto, BaseURL: strp(stillBadURL), Model: strp("m")}); err == nil {
+			t.Errorf("AllowLocalAIURL=true 时 SaveProfile 仍应拒绝 %s", stillBadURL)
 		}
 		if _, err := svc.Models(context.Background(), ModelsRequest{Preset: CustomID, Protocol: OpenAI, BaseURL: stillBadURL}); err == nil {
 			t.Errorf("AllowLocalAIURL=true 时 Models 仍应拒绝 %s", stillBadURL)
@@ -427,8 +427,8 @@ func TestConfigAllowLocalAIURLWiring(t *testing.T) {
 		t.Fatal("expected strict transport when Config.AllowLocalAIURL is false")
 	}
 	svc := NewService(Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: &memKeys{m: map[string]string{}}})
-	if err := svc.SetProvider(ProviderPatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err == nil {
-		t.Fatal("expected SetProvider(ollama) to fail when Config.AllowLocalAIURL is false")
+	if _, err := svc.SaveProfile(ProfilePatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err == nil {
+		t.Fatal("expected SaveProfile(ollama) to fail when Config.AllowLocalAIURL is false")
 	}
 
 	if _, err := app.UpdateConfig(func(c *app.Config) error {
@@ -452,7 +452,7 @@ func TestConfigAllowLocalAIURLWiring(t *testing.T) {
 	if dyn.pick() != dyn.loopback {
 		t.Fatal("expected loopback transport when Config.AllowLocalAIURL is true")
 	}
-	if err := svc.SetProvider(ProviderPatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
-		t.Fatalf("expected SetProvider(ollama) to succeed when Config.AllowLocalAIURL is true: %v", err)
+	if _, err := svc.SaveProfile(ProfilePatch{Preset: strp("ollama"), Model: strp("qwen3:8b")}); err != nil {
+		t.Fatalf("expected SaveProfile(ollama) to succeed when Config.AllowLocalAIURL is true: %v", err)
 	}
 }

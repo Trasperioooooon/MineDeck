@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["AI Companions", "Companion Mod", "PlayerEngine", "Architectury", "NeoForge", "Forge", "Protected Zones", "minedeck-companion"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -24,7 +24,7 @@ With **AI Companions** (**AI 伙伴**) enabled, lifelike companion entities appe
 ## Prerequisites and Server-Side Installation {#install}
 
 1. **Configure Global AI and In-Game Player Authorization**:
-   - Configure an AI provider and Key under **「设置 → AI（可选）」** (Settings → AI (Optional)).
+   - Connect an AI provider under **「设置 → AI（可选）→ 服务商」** (Settings → AI (Optional) → Providers).
    - Open the server's **「扩展 → 游戏内 AI」** (Extensions → In-Game AI) tab and check player names under **「能让 AI 执行命令的玩家」** (Players allowed to run AI commands)—**only authorized players can command companions**, while other players are politely asked to request permission from the host.
 2. **Install the 3 Required Server Mods**:
    Open **「扩展 → AI 伙伴」** (shown as 「伙伴」 in earlier screenshots), check the top **「安装」** (Install) bar for missing components, and click **「安装」** (Install):

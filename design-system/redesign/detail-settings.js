@@ -79,10 +79,10 @@
   const running = () => C.st !== "stopped"; // 开着或启动中：保存后要重启才生效（同程序 info.status !== "stopped"）
   const live = () => C.st === "running";    // 开着：游戏规则开关能用、存过以后能「立即重启」
 
-  // ---- 程序的中文目录：同「全部配置」，读 props-catalog.js 原文（它写的是 window.PROPS_CATALOG = [...]，给它一个自己的 window，不往全局放） ----
+  // ---- 程序的中文目录：同「全部配置」，用程序的 props-catalog.js ----
   let CAT = null;
-  const CAT_READY = fetch("../../internal/web/ui/props-catalog.js").then(r => r.text())
-    .then(src => { const w = {}; new Function("window", src)(w); CAT = w.PROPS_CATALOG || []; })
+  const CAT_READY = import("../../internal/web/ui/next/js/lib/props-catalog.js")
+    .then(m => { CAT = m.PROPS_CATALOG; })
     .catch(e => { console.warn("没取到 props-catalog.js", e); CAT = []; });
   const verParts = v => String(v).split(".").map(s => parseInt(s, 10) || 0);
   const verCmp = (a, b) => { const x = verParts(a), y = verParts(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0 ? -1 : 1; } return 0; };

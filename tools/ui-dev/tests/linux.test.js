@@ -60,4 +60,23 @@ module.exports = {
     await cpn.waitForSelector('.ex-col .ex-t:has-text("好友的客户端")');
     t.eq(await cpn.locator('[data-act="cp-opendir"]').count(), 0, "AI 伙伴没有打开 mods 文件夹的键");
   },
+
+  "Linux：「仅本机」的说法在嵌入模式外仍说「经 SSH 转发打开的管理页」（localOnly 只改说法不碰判断）": async t => {
+    await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
+    const page = await t.open("#/");
+    await page.waitForSelector("#pages > .pg", { state: "attached" });
+    const r = await page.evaluate(async () => {
+      const { env, localOnly } = await import("./js/core/env.js");
+      return {
+        isEmbed: env.isEmbed, isLinux: env.isLinux,
+        a: localOnly("仅支持在本机"),
+        b: localOnly("请在运行 MineDeck 的电脑上操作"),
+        c: localOnly("仅限本机操作；通过手机远程管理时需在主机上操作"),
+      };
+    });
+    t.eq([r.isEmbed, r.isLinux], [false, true], "普通页面不是嵌入模式");
+    t.eq(r.a, "仅支持在经 SSH 转发打开的管理页里", "说法照旧");
+    t.eq(r.b, "请在经 SSH 转发打开的管理页里操作", "说法照旧");
+    t.eq(r.c, "仅支持在经 SSH 转发打开的管理页里操作（在服务器上运行 minedeck url 查看地址）", "整句照旧");
+  },
 };

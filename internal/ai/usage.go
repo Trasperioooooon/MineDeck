@@ -115,7 +115,7 @@ type QuotaError struct {
 }
 
 func (e *QuotaError) Error() string {
-	return fmt.Sprintf("%s今天的额度已用完（已用 %d / %d token），明天 0 点恢复；可以在「设置 → AI」里调高额度", featureName(e.Feature), e.Used, e.Limit)
+	return fmt.Sprintf("%s今天的额度已用完（已用 %d / %d token），明天 0 点恢复；可以在「设置 → AI（可选）→ 用量与权限」里调高额度", featureName(e.Feature), e.Used, e.Limit)
 }
 
 func featureName(f Feature) string {

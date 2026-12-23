@@ -99,6 +99,12 @@ func LocateLaunchTarget(dir string, core mcsrc.Core, ctx context.Context, mc str
 	return locateLaunchTarget(dir, core, ctx, mc, "")
 }
 
+// VerifyInstalledLaunch 新装的 Forge / NeoForge 跑完安装器、找到启动方式以后，核对启动要用的文件都在
+// （同重新安装核心那道核对 verifyStagedLaunch，报错说「安装没有完成」）。返回核对了几个文件。
+func VerifyInstalledLaunch(dir, target string) (int, error) {
+	return verifyStagedLaunch(dir, target, true, launchTailInstall)
+}
+
 // WorldDirs 返回实例的世界存档目录（vanilla 单目录 / bukkit 三目录，读 server.properties 的 level-name）。
 func (i *Instance) WorldDirs() []string { return i.worldDirs() }
 

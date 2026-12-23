@@ -142,10 +142,10 @@ export function mount(ctx, shell) {
     const pairs = dirty.map(k => ({ key: k, value: cur[k] }));
     try {
       await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/properties`, { pairs });
-      for (const k of dirty) {
-        base[k] = cur[k];
+      for (const { key: k, value } of pairs) {
+        base[k] = value; // 存上的是发出去的那个值；途中这一项又改了的，仍算没保存
         const rec = rows.get(k);
-        if (rec && rec.rowEl) rec.rowEl.classList.remove("is-mod");
+        if (rec && rec.rowEl) rec.rowEl.classList.toggle("is-mod", cur[k] !== base[k]);
       }
       if (isLive()) pendingRestart = true;
       paintSaveNote();

@@ -33,12 +33,13 @@ import (
 const PriceURL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 
 const (
-	priceMaxBytes   = 10 << 20           // 下载上限
-	priceMaxValue   = 1.0                // 每个 token 超过 1 美元的当坏数据丢掉
-	priceRefresh    = 7 * 24 * time.Hour // 每 7 天最多自动刷新一次
-	priceRetryAfter = 6 * time.Hour      // 自动刷新失败后，至少隔这么久再试
-	priceMinEntries = 20                 // 有效条目太少，多半是错误页或被截断，不用它
-	priceMaxEntries = 50000
+	priceCacheVersion = 2
+	priceMaxBytes     = 10 << 20           // 下载上限
+	priceMaxValue     = 1.0                // 每个 token 超过 1 美元的当坏数据丢掉
+	priceRefresh      = 7 * 24 * time.Hour // 每 7 天最多自动刷新一次
+	priceRetryAfter   = 6 * time.Hour      // 自动刷新失败后，至少隔这么久再试
+	priceMinEntries   = 20                 // 有效条目太少，多半是错误页或被截断，不用它
+	priceMaxEntries   = 50000
 )
 
 // Price 一个模型的单价（美元 / token）。可选的几项为空时按输入价算（缓存）或按输出价算（思考）。
@@ -48,9 +49,10 @@ type Price struct {
 	Output     float64  `json:"o"`
 	CacheRead  *float64 `json:"cr,omitempty"`
 	CacheWrite *float64 `json:"cw,omitempty"`
-	Reasoning  *float64 `json:"r,omitempty"` // 思考 token 有单独单价时才有
-	Tiers      []Tier   `json:"t,omitempty"` // 按输入长度分档，From 从小到大
-	Vision     *bool    `json:"v,omitempty"` // LiteLLM supports_vision；为空时默认当作支持
+	Reasoning  *float64 `json:"r,omitempty"`  // 思考 token 有单独单价时才有
+	Tiers      []Tier   `json:"t,omitempty"`  // 按输入长度分档，From 从小到大
+	Tools      *bool    `json:"fc,omitempty"` // 缺少 supports_function_calling 时保留未知状态
+	Vision     *bool    `json:"v,omitempty"`  // LiteLLM supports_vision；为空时默认当作支持
 }
 
 // Tier 输入达到 From 个 token 之后用的单价。
@@ -175,6 +177,12 @@ func parseEntry(obj map[string]json.RawMessage) (Price, bool) {
 	p.CacheRead = cacheRead
 	p.CacheWrite = optPrice(obj["cache_creation_input_token_cost"])
 	p.Reasoning = optPrice(obj["output_cost_per_reasoning_token"])
+	if raw := obj["supports_function_calling"]; len(raw) > 0 {
+		var supported *bool
+		if json.Unmarshal(raw, &supported) == nil {
+			p.Tools = supported
+		}
+	}
 	if raw, ok := obj["supports_vision"]; ok {
 		var v bool
 		if json.Unmarshal(raw, &v) == nil {
@@ -349,7 +357,7 @@ func (b *PriceBook) loadLocked() {
 		return
 	}
 	var c priceCache
-	if json.Unmarshal(raw, &c) != nil || c.V != 1 {
+	if json.Unmarshal(raw, &c) != nil || c.V != priceCacheVersion {
 		return
 	}
 	// 缓存也按不可信数据再筛一遍（文件可能被手改过）
@@ -516,7 +524,7 @@ func (b *PriceBook) save(entries map[string]Price, at time.Time) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(priceCache{V: 1, Fetched: at, Entries: entries}); err != nil {
+	if err := enc.Encode(priceCache{V: priceCacheVersion, Fetched: at, Entries: entries}); err != nil {
 		return err
 	}
 	return writeFileAtomic(b.path, buf.Bytes())

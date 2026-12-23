@@ -1,65 +1,13 @@
-// AI 助手消息项、确认卡片（对话内与外部 MCP 共用）、发送内容弹窗与分析预览弹窗的渲染模块。
+// AI 助手消息项的渲染模块（第二稿）：用户消息、提示行、助手回复（思考、正文、工具行）、
+// 引导卡、读取文件的收起行。发送内容弹窗与分析预览弹窗在 session.js。
+// 第二稿的变化：每条回答下面的用量行删掉（用量收进顶栏圆环）；等确认的提案不在对话里画卡片、
+// 进底部确认框（dock.js）；连续的已完成 R 级查询合成一行「已查看 N 项」；S/W/D 各占一行写结局。
 
-import { esc, h } from "../../core/dom.js";
-import { curve, ms, reduced } from "../../core/motion.js";
-import { openModal } from "../../kit/confirm.js";
-import { copyText, createCopyButton } from "../../kit/copy.js";
-import { setHold } from "../../kit/hold.js";
-import { attachVScroll } from "../../kit/scroll.js";
-import { createSwitch } from "../../kit/switch.js";
+import { h } from "../../core/dom.js";
+import { createCopyButton, copyText } from "../../kit/copy.js";
 import { icon } from "../../lib/icons.js";
 import { parts as mdParts } from "../../lib/md.js";
 import { fileTip, fmtSize, MAX_FILE_CHARS, midName } from "./attachments.js";
-
-const TOOL_ST = {
-  running: ["spinner", "执行中"],
-  done: ["check", "已完成"],
-  error: ["warn", "执行出错"],
-  skipped: ["info", "未执行"],
-  pending: ["clock", "待确认"],
-  confirmed: ["check", "已确认，已执行"],
-  failed: ["warn", "已确认，但执行失败"],
-  rejected: ["x", "已拒绝"],
-  expired: ["clock", "已过期"],
-  invalid: ["warn", "已作废"],
-  canceled: ["x", "因发送新消息已作废"],
-};
-
-export function fmtTokens(n) {
-  const v = Number(n) || 0;
-  if (v >= 10000) return `${(v / 1000).toFixed(1)}k`;
-  return v.toLocaleString("en-US");
-}
-
-function fmtMoney(amount, currency) {
-  const sym = currency === "USD" ? "$" : "¥";
-  if (amount < 0.01) return `${sym}${amount.toFixed(4)}`;
-  return `${sym}${amount.toFixed(2)}`;
-}
-
-function usageText(it) {
-  const u = it.usage;
-  if (!u) return "";
-  const input = (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0);
-  let s = `输入 ${fmtTokens(input)}${u.cacheRead ? `（缓存命中 ${fmtTokens(u.cacheRead)}）` : ""} · 输出 ${fmtTokens(u.output)} token`;
-  const c = it.cost;
-  if (c && c.source === "local") s += " · 本机模型不计费";
-  else if (c && c.amount > 0) s += ` · 约 ${fmtMoney(c.amount, c.currency)}`;
-  if (u.estimated) s += "（按字数估算）";
-  return s;
-}
-
-export function fmtExpires(iso) {
-  const diff = Math.ceil((Date.parse(iso) - Date.now()) / 1000);
-  if (!Number.isFinite(diff)) return { text: "", soon: false };
-  if (diff <= 0) return { text: "已过期", soon: true };
-  const m = Math.floor(diff / 60);
-  const s = diff % 60;
-  return {
-    text: m > 0 ? `剩 ${m}:${String(s).padStart(2, "0")}` : `剩 ${s} 秒`,
-    soon: diff <= 60,
-  };
-}
 
 /** 渲染一张附件卡片（发送前或已发出的）。 */
 export function renderFileCard(f, { sent = false, onRemove = null, onClick = null } = {}) {
@@ -188,7 +136,8 @@ export function renderNoticeItem(it) {
   return row;
 }
 
-function renderKv(args) {
+/** 参数的键值展示（确认框的「具体参数」弹窗传 full: true 显示完整内容，读取行的展开内容照旧截到 600 字）。 */
+export function renderKv(args, { full = false } = {}) {
   let obj = args;
   if (typeof args === "string") {
     try { obj = JSON.parse(args); } catch { obj = null; }
@@ -200,238 +149,10 @@ function renderKv(args) {
     if (idx > 0) pre.appendChild(document.createTextNode("\n"));
     pre.appendChild(h("b", { text: k }));
     const raw = typeof obj[k] === "string" ? obj[k] : JSON.stringify(obj[k], null, 1);
-    const val = raw.length > 600 ? raw.slice(0, 600) + `…（共 ${raw.length} 字）` : raw;
+    const val = !full && raw.length > 600 ? raw.slice(0, 600) + `…（共 ${raw.length} 字）` : raw;
     pre.appendChild(document.createTextNode(`: ${val}`));
   });
   return pre;
-}
-
-/** 渲染确认卡片（支持写操作 W、危险操作 D、带同意条款 consent，供对话与外部 MCP 共用）。 */
-export function renderProposalCard(p, status, { onConfirm, onReject }) {
-  const danger = p.level === "D";
-  const pending = !p.outcome && status === "pending";
-  const plan = p.plan || {};
-
-  const card = h("div", {
-    class: "as-cd" + (danger ? " is-danger" : "") + (pending ? " is-pending" : ""),
-    "data-pid": p.id,
-  });
-
-  // 头部
-  const expEl = pending && p.expires
-    ? h("span", { class: "as-exp", "data-exp": p.expires })
-    : null;
-  if (expEl) {
-    const f = fmtExpires(p.expires);
-    expEl.textContent = f.text;
-    expEl.classList.toggle("is-soon", f.soon);
-  }
-  card.appendChild(h("div", { class: "as-cdh" },
-    h("span", { class: "as-cdi", html: icon(danger ? "warn" : "bolt") }),
-    h("span", { class: "as-cdt", text: p.title || p.op }),
-    h("span", { class: "as-tag" + (danger ? " is-dgr" : ""), text: danger ? "危险操作" : "写操作" }),
-    expEl,
-  ));
-
-  if (plan.summary) card.appendChild(h("div", { class: "as-cds", text: plan.summary }));
-
-  // 改动清单
-  if (Array.isArray(plan.changes) && plan.changes.length) {
-    const dl = h("dl", { class: "as-cdc" });
-    for (const c of plan.changes) {
-      dl.appendChild(h("dt", { text: c.what || "" }));
-      const dd = h("dd");
-      if (c.before) {
-        dd.appendChild(h("del", { text: c.before }));
-        dd.appendChild(document.createTextNode(" "));
-        dd.appendChild(h("span", { class: "as-ar", text: "→" }));
-        dd.appendChild(document.createTextNode(" "));
-      }
-      dd.appendChild(h("ins", { text: c.after || "" }));
-      dl.appendChild(dd);
-    }
-    card.appendChild(dl);
-  }
-
-  // 危险警告
-  if (plan.warning) {
-    card.appendChild(h("div", { class: "as-cdw" },
-      h("span", { html: icon("warn") }).firstElementChild,
-      h("span", { text: plan.warning }),
-    ));
-  }
-
-  // diff 文本对比
-  if (plan.diff) {
-    const pre = h("pre", { class: "as-cdd" });
-    for (const line of String(plan.diff).split("\n")) {
-      const cls = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : "";
-      pre.appendChild(h("span", { class: cls || undefined, text: line }));
-    }
-    card.appendChild(pre);
-  }
-
-  // 折叠具体参数
-  const argsWrap = h("div", { class: "as-cda" });
-  const argsBtn = h("button", {
-    type: "button",
-    class: "as-dsc",
-    "aria-expanded": "false",
-    onclick: () => {
-      const open = argsWrap.classList.toggle("is-open");
-      argsBtn.setAttribute("aria-expanded", String(open));
-    },
-  }, h("span", { html: icon("chevronRight", "as-chev") }).firstElementChild, "具体参数");
-  argsWrap.append(argsBtn, renderKv(p.args));
-  card.appendChild(argsWrap);
-
-  // 底部操作区或结局
-  const foot = h("div", { class: "as-cf" });
-  if (pending) {
-    let ack = !danger;
-    let consent = !p.consent;
-    let ackSw = null;
-    let consentSw = null;
-
-    const okBtn = h("button", {
-      type: "button",
-      class: danger ? "k-btn k-btn-dgr" : "k-btn k-btn-pri",
-      text: "确认执行",
-    });
-
-    const syncConfirmHold = () => {
-      if (!consent) {
-        setHold(okBtn, "请先勾选同意上方条款", { target: consentSw && consentSw.btn });
-      } else if (!ack) {
-        setHold(okBtn, "请先开启上方危险操作确认开关", { target: ackSw && ackSw.btn });
-      } else {
-        setHold(okBtn, "");
-      }
-    };
-
-    if (p.consent) {
-      consentSw = createSwitch({
-        ariaLabel: p.consent.text || "同意条款",
-        checked: false,
-        onChange: on => { consent = on; syncConfirmHold(); },
-      });
-      const txt = h("span", { class: "as-sw-txt" }, p.consent.text || "我已阅读并同意相关条款");
-      if (p.consent.url) {
-        txt.append("（", h("a", { href: p.consent.url, target: "_blank", rel: "noopener noreferrer", text: "条款原文" }), "）");
-      }
-      foot.appendChild(h("div", { class: "as-sw-wrap" }, consentSw.el, txt));
-    }
-    if (danger) {
-      ackSw = createSwitch({
-        ariaLabel: "确认执行此危险操作",
-        checked: false,
-        onChange: on => { ack = on; syncConfirmHold(); },
-      });
-      foot.appendChild(h("div", { class: "as-sw-wrap" },
-        ackSw.el,
-        h("span", { class: "as-sw-txt", text: "我已查看上述改动，确认执行此危险操作" }),
-      ));
-    }
-
-    // 拒绝理由行（点「拒绝…」才展开）
-    const rsInput = h("input", {
-      type: "text",
-      maxlength: "300",
-      placeholder: "说明拒绝理由（选填）",
-      "aria-label": `拒绝「${p.title || p.op}」的理由`,
-    });
-    const rsBox = h("div", { class: "as-rs", hidden: true }, rsInput);
-
-    let rejecting = false;
-    let busy = false;
-    const rejBtn = h("button", {
-      type: "button",
-      class: "k-btn k-btn-ghost",
-      text: "拒绝…",
-    });
-    const cancelRejBtn = h("button", {
-      type: "button",
-      class: "k-btn",
-      text: "取消",
-      hidden: true,
-    });
-
-    const setBusy = on => {
-      busy = on;
-      okBtn.disabled = on;
-      rejBtn.disabled = on;
-      cancelRejBtn.disabled = on;
-    };
-
-    rejBtn.addEventListener("click", async () => {
-      if (busy) return;
-      if (!rejecting) {
-        rejecting = true;
-        rsBox.hidden = false;
-        cancelRejBtn.hidden = false;
-        rejBtn.textContent = "确认拒绝";
-        rejBtn.className = "k-btn k-btn-sdg";
-        okBtn.hidden = true;
-        rsInput.focus({ preventScroll: true });
-        return;
-      }
-      setBusy(true);
-      try {
-        await onReject(p.id, rsInput.value.trim());
-      } finally {
-        if (card.isConnected) setBusy(false);
-      }
-    });
-
-    cancelRejBtn.addEventListener("click", () => {
-      if (busy) return;
-      rejecting = false;
-      rsBox.hidden = true;
-      cancelRejBtn.hidden = true;
-      rejBtn.textContent = "拒绝…";
-      rejBtn.className = "k-btn k-btn-ghost";
-      okBtn.hidden = false;
-    });
-
-    rsInput.addEventListener("keydown", e => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        cancelRejBtn.click();
-      } else if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) {
-        e.preventDefault();
-        rejBtn.click();
-      }
-    });
-
-    okBtn.addEventListener("click", async () => {
-      if (busy) return;
-      setBusy(true);
-      try {
-        await onConfirm(p.id, { ack: danger ? ack : false, consent: p.consent ? consent : false });
-      } finally {
-        if (card.isConnected) setBusy(false);
-      }
-    });
-
-    syncConfirmHold();
-    foot.append(rsBox, h("div", { class: "as-acts" }, cancelRejBtn, rejBtn, okBtn));
-  } else {
-    const st = status || p.outcome || "done";
-    const [icName, label] = TOOL_ST[st] || ["info", st];
-    const out = h("div", { class: `as-out ${st}` },
-      h("span", { html: icon(icName) }).firstElementChild,
-      h("span", null,
-        label,
-        p.reason ? `（理由：${p.reason}）` : "",
-        p.error ? `：${p.error}` : "",
-        p.by ? h("span", { class: "as-by", text: ` · ${p.by}` }) : null,
-      ),
-    );
-    foot.appendChild(out);
-  }
-
-  card.appendChild(foot);
-  return card;
 }
 
 /** 增量重画 Markdown 块：已完成的块保留 DOM（不打断选区与横向滚动），仅更新最后变化的部分。 */
@@ -463,42 +184,147 @@ function paintMd(el, src) {
   el._parts = next;
 }
 
-function toolSig(t) {
-  return [t.status, (t.proposal && t.proposal.outcome) || "", (t.proposal && t.proposal.reason) || "", t.error || ""].join(":");
+// ---- 工具在对话里怎么画（第二稿）----
+// 等确认的提案（含读取本机文件）进底部确认框，对话里不画；引导卡不是确认，留在对话里。
+// 连续的、已完成的 R 级查询合成一行「已查看 N 项」；正在跑的、失败的 R 各占一行；
+// S/W/D 各占一行写结局（已允许 / 已拒绝 / 已过期 / 已作废 / 执行失败）。
+
+/** 点了确认、还在执行的提案编号。执行完之前后端给的状态一直是 pending，执行可能比有效期还长，不能当成过期 */
+export const executing = new Set();
+
+/** 提案已经过了有效期（后端不会主动推过期结局，前端按 expires 认作已过期；读文件和引导卡不过期） */
+export function isExpiredProposal(t) {
+  const p = t && t.status === "pending" ? t.proposal : null;
+  if (!p || p.kind === "guide" || p.kind === "read" || executing.has(p.id)) return false;
+  const exp = Date.parse(p.expires);
+  return Number.isFinite(exp) && exp <= Date.now();
 }
 
-function renderToolRow(t, itemId, { onSent }) {
-  const [icName, label] = TOOL_ST[t.status] || ["info", t.status];
-  const row = h("div", { class: `as-tr ${t.status}`, "data-t": t.id });
-  const head = h("button", {
-    type: "button",
-    class: "as-trh",
-    "aria-expanded": "false",
-    onclick: () => {
-      const open = row.classList.toggle("is-open");
-      head.setAttribute("aria-expanded", String(open));
-    },
+/** 这条工具等确认、该进底部确认框而不是画在对话里 */
+export function isDockPending(t) {
+  return t.status === "pending" && !!t.proposal && t.proposal.kind !== "guide" && !isExpiredProposal(t);
+}
+
+function baseNameOf(p) {
+  return String(p || "").split(/[\\/]/).pop() || String(p || "");
+}
+
+/** 查询步骤行里的「对象」：后端没有专门字段，从参数里取（哪台服务器、什么文件、第一个值） */
+function toolTarget(t) {
+  let obj = t.args;
+  if (typeof obj === "string") {
+    try { obj = JSON.parse(obj); } catch { obj = null; }
+  }
+  if (!obj || typeof obj !== "object") return "";
+  if (typeof obj.inst === "string" && obj.inst) return obj.inst;
+  if (typeof obj.path === "string" && obj.path) return baseNameOf(obj.path);
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === "inst") continue;
+    if (typeof v === "string" && v) return v;
+    if (typeof v === "number") return String(v);
+  }
+  return "";
+}
+
+/** 已完成、可并进「已查看 N 项」的 R 级查询 */
+function isDoneR(t) {
+  return !t.proposal && t.level === "R" && t.status === "done";
+}
+
+const OUTCOME_ROW = {
+  confirmed: ["check", "已允许"],
+  done: ["check", "已允许"],
+  rejected: ["x", "已拒绝"],
+  expired: ["clock", "已过期"],
+  invalid: ["warn", "已作废"],
+  canceled: ["x", "已作废"],
+  failed: ["warn", "执行失败"],
+  error: ["warn", "执行失败"],
+  skipped: ["info", "未执行"],
+};
+
+/** S/W/D（以及其它带结局的工具）各占一行，写结局并可点开查看返回给 AI 的内容；拒绝、失败与作废带上原因 */
+function renderOutcomeRow(t, itemId, { onSent }) {
+  const st = isExpiredProposal(t) ? "expired" : (t.status || (t.proposal && t.proposal.outcome) || "done");
+  const [icName, label0] = OUTCOME_ROW[st] || ["info", st];
+  // 暂存（S）直接执行并记录，不经过确认，写「已暂存」而不是「已允许」
+  const label = t.level === "S" && (st === "done" || st === "confirmed") ? "已暂存" : label0;
+  const p = t.proposal || {};
+  let extra = "";
+  if (st === "rejected" && p.reason) extra = `（理由：${p.reason}）`;
+  else if ((st === "failed" || st === "error") && (t.error || p.error)) extra = `：${t.error || p.error}`;
+  else if ((p.error || p.reason) && st !== "confirmed" && st !== "done") extra = `（${p.error || p.reason}）`;
+  const settled = t.status !== "pending"; // 自己过期、还没收尾的，没有返回给 AI 的内容可看
+  return h(settled ? "button" : "div", {
+    type: settled ? "button" : undefined,
+    class: `as-tr as-oc ${st}`,
+    "data-t": t.id,
+    "data-pid": p.id || undefined,
+    onclick: settled ? () => onSent(itemId, t.id) : undefined,
   },
     h("span", { html: icon(icName) }).firstElementChild,
-    h("span", { class: "as-trn", text: t.title || t.name }),
-    h("span", { class: "as-trs", text: label }),
-    h("span", { html: icon("chevronRight", "as-chev") }).firstElementChild,
+    h("span", { class: "as-trn", text: t.title || p.title || t.name }),
+    h("span", { class: "as-trs", text: label + extra }),
   );
-  const body = h("div", { class: "as-trb" }, renderKv(t.args));
-  if (t.error) body.appendChild(h("div", { class: "as-terr", text: t.error }));
-  if (t.status === "done") {
-    body.appendChild(h("button", {
-      type: "button",
-      class: "k-btn k-btn-sm",
-      onclick: () => onSent(itemId, t.id),
-    }, h("span", { class: "k-btn-lbl", html: icon("doc") }, "查看返回给 AI 的内容")));
-  }
-  row.append(head, body);
-  return row;
 }
 
-const READ_TIP = "MineDeck 文件夹以外的文件，需经你允许后才会读取；MineDeck 文件夹里的服务器日志与配置无需询问。读取的内容发送前同样会替换 Windows 用户名、局域网 IP、API Key 与令牌。存放密钥与密码的文件始终不读取。";
-const ALWAYS_TIP = "以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外），可在「设置 → AI」改回";
+/** 正在跑的：单独一行「正在…」 */
+function renderRunningRow(t) {
+  return h("div", { class: "as-tr running", "data-t": t.id },
+    h("span", { html: icon("spinner", "as-spin") }).firstElementChild,
+    h("span", { class: "as-trn", text: `正在${t.title || t.name}…` }),
+  );
+}
+
+/** 失败或跳过的 R 级查询：单独一行写结论，不并进去 */
+function renderFailedRow(t) {
+  const bad = t.status === "error";
+  return h("div", { class: `as-tr as-oc ${bad ? "error" : "skipped"}`, "data-t": t.id },
+    h("span", { html: icon(bad ? "warn" : "info") }).firstElementChild,
+    h("span", { class: "as-trn", text: t.title || t.name }),
+    h("span", { class: "as-trs" + (bad ? " as-terr" : ""), text: t.error || (bad ? "执行失败" : "未执行") }),
+  );
+}
+
+/** 连续的已完成 R 级查询合成一行，点开逐条列「标题 对象」，每条可打开发给 AI 的内容 */
+function renderRGroup(batch, itemId, { onSent }) {
+  const wrap = h("div", { class: "as-rg", "data-rg": batch[0].id });
+  const ul = h("ul", { class: "as-rgl", hidden: true });
+  for (const t of batch) {
+    const target = toolTarget(t);
+    ul.appendChild(h("li", null,
+      h("button", {
+        type: "button",
+        class: "as-rgi",
+        "data-t": t.id,
+        onclick: () => onSent(itemId, t.id),
+      },
+        h("span", { class: "as-rgn", text: t.title || t.name }),
+        target ? h("b", { text: target }) : null,
+      ),
+    ));
+  }
+  const btn = h("button", {
+    type: "button",
+    class: "as-rgh",
+    "aria-expanded": "false",
+    onclick: () => setGroupOpen(wrap, ul.hidden),
+  },
+    h("span", { html: icon("chevronRight", "as-chev") }).firstElementChild,
+    h("span", { text: `已查看 ${batch.length} 项` }),
+  );
+  wrap.append(btn, ul);
+  return wrap;
+}
+
+function setGroupOpen(wrap, open) {
+  const btn = wrap.querySelector(":scope > .as-rgh");
+  const ul = wrap.querySelector(":scope > .as-rgl");
+  if (ul) ul.hidden = !open;
+  if (btn) btn.setAttribute("aria-expanded", String(open));
+  wrap.classList.toggle("is-open", open);
+}
+
 const SECRET_TIP = "存放密钥与密码的文件始终不读取，不受「总是允许」影响";
 
 const READ_ROW = {
@@ -512,101 +338,13 @@ const READ_ROW = {
   error: ["warn", "读取失败", ""],
 };
 
-function baseNameOf(p) {
-  return String(p || "").split(/[\\/]/).pop() || String(p || "");
-}
-
-function appendPathWithWbr(el, rawPath) {
-  const parts = String(rawPath || "").split("\\");
-  parts.forEach((seg, idx) => {
-    if (idx > 0) {
-      el.appendChild(document.createTextNode("\\"));
-      el.appendChild(document.createElement("wbr"));
-    }
-    el.appendChild(document.createTextNode(seg));
-  });
-}
-
-function renderReadCard(t, { onDecideRead }) {
-  const p = t.proposal || {};
-  const name = baseNameOf(p.path);
-  const card = h("div", { class: "as-cd as-rd is-pending", "data-pid": p.id });
-
-  card.appendChild(h("div", { class: "as-cdh" },
-    h("span", { class: "as-cdi", html: icon("doc") }),
-    h("span", { class: "as-cdt", text: p.title || "读取本机文件", "data-tip": READ_TIP }),
-    h("span", { class: "as-tag is-neu", text: "只读" }),
-  ));
-
-  const pathEl = h("div", { class: "as-rdf" });
-  appendPathWithWbr(pathEl, p.path || "");
-  const pathBox = h("div", { class: "as-rdp" }, pathEl);
-  if (p.size > 0) {
-    pathBox.appendChild(h("div", { class: "as-rdm", text: fmtSize(p.size) }));
-  }
-  card.appendChild(pathBox);
-
-  if (p.why) {
-    card.appendChild(h("div", { class: "as-cds" },
-      h("span", { class: "as-why", text: "原因" }),
-      document.createTextNode(p.why),
-    ));
-  }
-
-  let busy = false;
-  const noBtn = h("button", {
-    type: "button",
-    class: "k-btn k-btn-ghost",
-    "data-act": "rdno",
-    "aria-label": `拒绝读取 ${name}`,
-    text: "拒绝",
-  });
-  const allBtn = h("button", {
-    type: "button",
-    class: "k-btn",
-    "data-act": "rdall",
-    "data-tip": ALWAYS_TIP,
-    text: "总是允许读取",
-  });
-  const okBtn = h("button", {
-    type: "button",
-    class: "k-btn k-btn-pri",
-    "data-act": "rdok",
-    "aria-label": `允许本次读取 ${name}`,
-    text: "允许本次",
-  });
-
-  const setBusy = on => {
-    busy = on;
-    noBtn.disabled = on;
-    allBtn.disabled = on;
-    okBtn.disabled = on;
-  };
-
-  const runDecision = async decision => {
-    if (busy || typeof onDecideRead !== "function") return;
-    setBusy(true);
-    try {
-      await onDecideRead(p.id, decision);
-    } finally {
-      if (card.isConnected) setBusy(false);
-    }
-  };
-
-  noBtn.addEventListener("click", () => runDecision("reject"));
-  allBtn.addEventListener("click", () => runDecision("always"));
-  okBtn.addEventListener("click", () => runDecision("once"));
-
-  card.appendChild(h("div", { class: "as-cf" }, h("div", { class: "as-acts as-rf" }, noBtn, allBtn, okBtn)));
-  return card;
-}
-
+/** 读取本机文件处理完以后在对话里留下的一行（等确认时在底部确认框里） */
 function renderReadRow(t, itemId, { onSent }) {
   const p = t.proposal || {};
   const [icName, lead, st] = READ_ROW[t.status] || READ_ROW.canceled;
   const ok = t.status === "once" || t.status === "always" || t.status === "auto";
   const tipParts = [p.path || ""];
-  if (t.status === "auto") tipParts.push("已在「设置 → AI」中设为总是允许读取本机其他文件");
+  if (t.status === "auto") tipParts.push("已在「设置 → AI → 用量与权限」中设为总是允许读取本机其他文件");
   else if (t.status === "secret") tipParts.push(SECRET_TIP);
   const tip = tipParts.filter(Boolean).join("\n");
 
@@ -635,7 +373,7 @@ function renderReadRow(t, itemId, { onSent }) {
 
   if (t.status === "blocked") {
     row.appendChild(h("div", { class: "as-rdn" },
-      h("a", { class: "as-lk", href: "#/settings/ai", text: "可在「设置 → AI」更改" }),
+      h("a", { class: "as-lk", href: "#/settings/ai/usage", text: "可在「设置 → AI → 用量与权限」更改" }),
     ));
   }
 
@@ -654,39 +392,93 @@ function renderReadRow(t, itemId, { onSent }) {
   return row;
 }
 
-function collapseReadCard(oldNode, nextNode) {
-  if (reduced() || !oldNode.classList.contains("as-cd")) {
-    oldNode.replaceWith(nextNode);
-    return;
-  }
-  const h0 = oldNode.offsetHeight;
-  const bg = getComputedStyle(oldNode).backgroundColor;
-  oldNode.replaceWith(nextNode);
-  const h1 = nextNode.offsetHeight;
-  if (!h0 || !h1) return;
-  nextNode.style.overflow = "hidden";
-  const anim = nextNode.animate(
-    [
-      { height: `${h0}px`, backgroundColor: bg },
-      { height: `${h1}px`, backgroundColor: "transparent" },
-    ],
-    { duration: ms("--dur-in", 220), easing: curve("--ease-slide") },
+// 仅按固定页面编号拼内部地址。说明、参数里的路径和网址都不能成为跳转目标。
+const guidePages = new Set([
+  "new", "import.modpack", "import.map", "import.transfer", "import.adopt",
+  "settings.tunnels", "settings.download", "settings.java", "settings.storage",
+  "settings.ai", "settings.ai.tools", "settings.ai.usage",
+  "settings.remote", "settings.cloud", "settings.appearance", "settings.about",
+  "instance.console", "instance.players", "instance.net", "instance.world.backups", "instance.world.map",
+  "instance.addons", "instance.tasks", "instance.files", "instance.settings.common", "instance.settings.jvm",
+  "instance.settings.raw", "instance.settings.proxy", "instance.ext.gameai", "instance.ext.companion", "instance.ext.music",
+]);
+
+function guideHref({ target, inst }) {
+  if (!guidePages.has(target)) return "";
+  if (!target.startsWith("instance.")) return inst ? "" : "#/" + target.replaceAll(".", "/");
+  if (typeof inst !== "string" || !inst || inst.trim() !== inst || inst === "." || inst === ".." || /[\\/:#?%\p{Cc}]/u.test(inst)) return "";
+  return `#/inst/${encodeURIComponent(inst)}/${target.slice("instance.".length).replaceAll(".", "/")}`;
+}
+
+/** 引导卡留在对话里（它不是确认，用户要边看边做） */
+function renderGuideCard(t, sessionId, onDecideGuide) {
+  const p = t.proposal;
+  const g = p.guide || {};
+  const pending = t.status === "pending" && !p.outcome;
+  const card = h("div", { class: "as-cd" + (pending ? " is-pending" : ""), "data-pid": p.id },
+    h("div", { class: "as-cdh" },
+      h("span", { class: "as-cdi", html: icon("info") }),
+      h("span", { class: "as-cdt", text: "需要手动操作" }),
+    ),
+    h("div", { class: "as-cds", text: g.label || "页面不可用" }),
+    h("div", { class: "as-cds", text: g.instruction || "" }),
   );
-  anim.onfinish = anim.oncancel = () => { nextNode.style.overflow = ""; };
-}
-
-function renderToolNode(t, itemId, { onSent, onConfirm, onReject, onDecideRead }) {
-  if (t.proposal && t.proposal.kind === "read") {
-    return t.status === "pending"
-      ? renderReadCard(t, { onDecideRead })
-      : renderReadRow(t, itemId, { onSent });
+  if (!pending) {
+    const text = t.status === "done" ? "已反馈完成，尚未核实" : t.status === "skipped" ? "已跳过" : "引导已取消";
+    card.appendChild(h("div", { class: "as-out", text }));
+    return card;
   }
-  if (t.proposal) return renderProposalCard(t.proposal, t.status, { onConfirm, onReject });
-  return renderToolRow(t, itemId, { onSent });
+  const href = guideHref(g);
+  const skip = h("button", { type: "button", class: "k-btn k-btn-ghost", text: "跳过" });
+  const done = h("button", { type: "button", class: "k-btn k-btn-pri", text: "已完成" });
+  const decide = async decision => {
+    if (skip.disabled) return;
+    skip.disabled = done.disabled = true;
+    try {
+      await onDecideGuide(sessionId, p.id, decision);
+    } finally {
+      if (card.isConnected) skip.disabled = done.disabled = false;
+    }
+  };
+  skip.onclick = () => decide("skip");
+  done.onclick = () => decide("done");
+  card.appendChild(h("div", { class: "as-cf" },
+    h("div", { class: "as-acts as-rf" }, skip, href ? h("a", { class: "k-btn", href, text: "前往" }) : null, href ? done : null),
+  ));
+  return card;
 }
 
-/** 增量同步一条助手回复（思考、正文、工具调用/确认卡片、状态行、用量）。 */
-export function syncAsstItem(el, it, { session, onSent, onConfirm, onReject, onDecideRead }) {
+/** 一条助手回复里所有工具的对话渲染（等确认的排除在外，进底部确认框） */
+function renderTools(tools, itemId, handlers) {
+  const frag = document.createDocumentFragment();
+  const { session, onSent, onDecideGuide } = handlers;
+  for (let i = 0; i < tools.length; i++) {
+    const t = tools[i];
+    if (isDockPending(t)) continue;
+    if (t.proposal && t.proposal.kind === "guide") frag.appendChild(renderGuideCard(t, session.id, onDecideGuide));
+    else if (t.proposal && t.proposal.kind === "read") frag.appendChild(renderReadRow(t, itemId, { onSent }));
+    else if (t.status === "running") frag.appendChild(renderRunningRow(t)); // 暂存类直接执行，同样会有「正在」
+    else if (isDoneR(t)) {
+      const batch = [t];
+      while (i + 1 < tools.length && isDoneR(tools[i + 1])) batch.push(tools[++i]);
+      frag.appendChild(renderRGroup(batch, itemId, { onSent }));
+    } else if (!t.proposal && t.level === "R" && (t.status === "error" || t.status === "skipped")) {
+      frag.appendChild(renderFailedRow(t));
+    } else {
+      frag.appendChild(renderOutcomeRow(t, itemId, { onSent }));
+    }
+  }
+  return frag;
+}
+
+/** 工具形状签名：只有它变了才重画工具区（流式正文不触发，展开状态靠 key 恢复） */
+function toolsSig(tools) {
+  return tools.map(t => [t.id, isExpiredProposal(t) ? "expired" : t.status, (t.proposal && t.proposal.outcome) || "", (t.proposal && t.proposal.reason) || "", (t.proposal && t.proposal.error) || t.error || ""].join(":")).join("|");
+}
+
+/** 增量同步一条助手回复（思考、正文、工具行、状态行）。用量行不再画在这条下面。 */
+export function syncAsstItem(el, it, handlers) {
+  const { session } = handlers;
   const isLast = !!(session && session.items[session.items.length - 1] === it);
   const busy = !!(session && session.busy);
 
@@ -730,45 +522,39 @@ export function syncAsstItem(el, it, { session, onSent, onConfirm, onReject, onD
     md = null;
   }
 
-  // 3. 工具调用与确认卡片
+  // 3. 工具行（等确认的进底部确认框，这里只画留在对话里的）
   let tls = el.querySelector(":scope > .as-tls");
   const tools = it.tools || [];
-  if (tools.length) {
+  const drawable = tools.some(t => !isDockPending(t));
+  if (drawable) {
     if (!tls) {
       tls = h("div", { class: "as-tls" });
       const anchor = md || thk;
       if (anchor) anchor.after(tls);
       else el.prepend(tls);
     }
-    for (const t of tools) {
-      // 工具先以「执行中」的普通行出现（只有 data-t），后端判定以后才带上提案（data-pid），两种都要认得
-      let node = t.proposal ? tls.querySelector(`:scope > [data-pid="${CSS.escape(t.proposal.id)}"]`) : null;
-      if (!node) node = tls.querySelector(`:scope > [data-t="${CSS.escape(t.id)}"]`);
-      const sig = toolSig(t);
-      if (!node) {
-        node = renderToolNode(t, it.id, { onSent, onConfirm, onReject, onDecideRead });
-        node._sig = sig;
-        tls.appendChild(node);
-      } else if (node._sig !== sig) {
-        const nextNode = renderToolNode(t, it.id, { onSent, onConfirm, onReject, onDecideRead });
-        if ((!t.proposal || t.proposal.kind === "read") && node.classList.contains("is-open")) {
-          nextNode.classList.add("is-open");
-          nextNode.querySelector(".as-trh")?.setAttribute("aria-expanded", "true");
-        }
-        nextNode._sig = sig;
-        if (t.proposal && t.proposal.kind === "read" && node.classList.contains("as-cd")) {
-          collapseReadCard(node, nextNode);
-        } else {
-          node.replaceWith(nextNode);
-        }
-      }
+    const sig = toolsSig(tools);
+    if (tls._sig !== sig) {
+      // 重画前记下展开着的组和行的 key，重画后按 key 恢复（流式更新不能把展开的折回）
+      const openKeys = new Set();
+      tls.querySelectorAll(".as-rg.is-open").forEach(n => openKeys.add("g:" + n.dataset.rg));
+      tls.querySelectorAll(".as-tr.is-open[data-t]").forEach(n => openKeys.add("t:" + n.dataset.t));
+      const frag = renderTools(tools, it.id, handlers);
+      tls.replaceChildren(frag);
+      tls.querySelectorAll(".as-rg").forEach(n => { if (openKeys.has("g:" + n.dataset.rg)) setGroupOpen(n, true); });
+      tls.querySelectorAll(".as-tr.is-open[data-t], .as-tr[data-t]").forEach(n => {
+        if (!openKeys.has("t:" + n.dataset.t)) return;
+        n.classList.add("is-open");
+        n.querySelector(":scope > .as-trh")?.setAttribute("aria-expanded", "true");
+      });
+      tls._sig = sig;
     }
   } else if (tls) {
     tls.remove();
     tls = null;
   }
 
-  // 4. 尾部状态（正在回复/调用工具、回复已中断、用量）
+  // 4. 尾部状态（正在回复/调用工具、回复已中断）
   let typing = "";
   if (busy) {
     if (it._tool) typing = `正在调用 ${it._tool}…`;
@@ -788,71 +574,20 @@ export function syncAsstItem(el, it, { session, onSent, onConfirm, onReject, onD
   };
   syncTail("as-ty", typing ? [h("span", { html: icon("spinner", "as-spin") }).firstElementChild, h("span", { text: typing })] : null);
   syncTail("as-pt", it.partial ? [h("span", { html: icon("info") }).firstElementChild, h("span", { text: "回复已中断" })] : null);
-  const us = usageText(it);
-  syncTail("as-us", us ? [document.createTextNode(us)] : null);
 
-  for (const c of ["as-ty", "as-pt", "as-us"]) {
+  for (const c of ["as-ty", "as-pt"]) {
     const n = el.querySelector(`:scope > .${c}`);
     if (n && n !== el.lastElementChild) el.appendChild(n);
   }
 }
 
-/** 打开「实际发给 AI 的内容」只读弹窗（保留脱敏说明文字）。 */
-export function openSentModal({ title = "实际发送给 AI 的内容", text = "" }) {
-  const pre = h("pre", { class: "as-pre", tabindex: "0", text });
-  const copyBtn = createCopyButton({ text, label: "复制发送内容", tip: "复制" });
-  copyBtn.classList.add("as-prw-copy");
-  const wrap = h("div", { class: "as-prw" }, pre, copyBtn);
-  let vs = null;
-  const { promise } = openModal({
-    title,
-    body: "发送前已自动将路径里的用户名、局域网 IP、密钥与密码替换为占位符。",
-    width: 560,
-    extra: wrap,
-    buttons: [{ key: "close", label: "关闭", tone: "primary" }],
-    focus: "close",
-    backdropClose: true,
-    cancelValue: "close",
-    onMount: () => { vs = attachVScroll(pre); },
-  });
-  promise.finally(() => { if (vs) vs.destroy(); });
-  return promise;
-}
-
-/** 打开「让 AI 分析」发送预览弹窗（可编辑提问 + 展开/查看脱敏排错资料）。 */
-export function openPreviewModal({ inst, lead = "", text = "", chars = 0, tokens = 0 }) {
-  const ta = h("textarea", { rows: "2", value: lead, "aria-label": "想问 AI 的话" });
-  const pre = h("pre", { class: "as-pre", tabindex: "0", text });
-  const copyBtn = createCopyButton({ text, label: "复制排错资料", tip: "复制" });
-  copyBtn.classList.add("as-prw-copy");
-  const prw = h("div", { class: "as-prw" }, pre, copyBtn);
-
-  const extra = [
-    h("div", { class: "as-pvq" },
-      h("label", { class: "as-pvq-lb", text: "想问 AI 的话" }),
-      ta,
-    ),
-    h("div", { class: "as-pvq" },
-      h("span", { class: "as-pvq-lb", text: `将附带的排错资料（约 ${chars.toLocaleString("en-US")} 字 · 约 ${fmtTokens(tokens)} token）` }),
-      prw,
-    ),
-  ];
-
-  let vs = null;
-  const { promise } = openModal({
-    title: `发送预览 · ${inst}`,
-    body: "发送前已自动将路径里的用户名、局域网 IP、密钥与密码替换为占位符，确认无误后再发给 AI。",
-    width: 600,
-    extra,
-    buttons: [
-      { key: "cancel", label: "取消" },
-      { key: "send", label: "发送并开始分析", tone: "primary" },
-    ],
-    focus: "send",
-    backdropClose: false,
-    cancelValue: "cancel",
-    onMount: () => { vs = attachVScroll(pre); },
-  });
-  promise.finally(() => { if (vs) vs.destroy(); });
-  return promise.then(key => (key === "send" ? { ok: true, lead: ta.value.trim() } : { ok: false }));
+/** 建一条消息的节点（用户、提示、助手）。handlers 见 syncAsstItem。 */
+export function renderItemNode(it, handlers) {
+  if (it.kind === "user") {
+    return renderUserItem(it, { onSent: handlers.onSent, onReuse: handlers.onReuse });
+  }
+  if (it.kind === "notice") return renderNoticeItem(it);
+  const el = h("div", { class: "as-a", "data-item": it.id });
+  syncAsstItem(el, it, handlers);
+  return el;
 }

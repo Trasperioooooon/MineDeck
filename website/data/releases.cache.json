@@ -1,5 +1,310 @@
 [
  {
+  "tag_name": "v3.5.0-beta.7",
+  "name": "v3.5.0-beta.7",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-23T05:15:12Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.5.0-beta.7",
+  "body": "> **这是测试版。** 正式版 v3.5.0 将在测试后发布。\n> - 使用正式版的用户默认不会收到测试版更新。如需试用，可在「设置 → 关于与其他」中将「更新渠道」改为「最新版」（含测试版）后检查更新，或下载附件中的 `MineDeck.exe` 替换原文件。\n> - 试用前请备份整个 MineDeck 文件夹。\n\n本版可以在程序里提交匿名的服务器故障报告，也可以反馈 MineDeck 自身的问题。两者都不需要 GitHub 账号，由用户查看并点「提交」后才会发送。\n\n## 主要变化\n\n### 新增\n\n- **故障报告**：服务器异常退出并修好后，控制台顶部会出现「已恢复运行」提示。点「查看并分享报告」可逐段查看匿名整理的报告，包括故障、原因、解决办法、改动内容、环境、关键日志和模组清单；除「故障」外都可以不发，原因和解决办法可以改写。点「提交」后发送到 MineDeck 官网，原文只有作者能看到；也可以点「复制报告」自行使用。\n- **由用户确认的故障**：运行较长时间后才出现的故障，程序无法判断是否已经修好，会显示「标记为已解决」，由用户确认后再分享。\n- **故障记录**：服务器详情页「···」菜单中的「故障记录…」列出以往的记录，可以分享、撤回提交或删除。记录保存在本机，与问题反馈合计最多 50 条。\n- **反馈问题**：在「设置 → 关于与其他」点「反馈问题」，填写问题、复现步骤和预期结果后提交，提交后可以撤回。作者核实后，可能以自己的话公开到 GitHub。\n- **AI 协助记录**：「AI 助手」和外部 AI 工具修好服务器后，可以把原因和解决办法写进故障记录；发现 MineDeck 自身的问题时，可以写成反馈草稿。两者只保存在本机，不需要确认，也不会发送，是否提交由用户决定。「AI 助手」的对话末尾会出现查看入口，外部 AI 工具写下的草稿在「反馈问题」中查看。\n\n### 改进\n\n- **识别 Paper 看门狗关服**：Paper 因服务器卡死而强制关闭时，控制台报错横幅可以给出原因；此前只认得原版看门狗的提示。\n\n## 升级须知\n\n- **提交前请自行核对**：程序会隐去认得出的玩家名、服务器名、存档名、地址、路径和密钥，并显示隐去了几处，但不保证找全。提交前请自己看一遍。\n- **删除服务器会一起删除故障记录**：删除之后，不能再从程序里撤回这台服务器已经提交的报告。\n\n## 尚未实测的部分\n\n- **故障报告的范围**：已在 Fabric 和 Paper 服务器上完整走过；Forge、NeoForge 和 Velocity 只用日志样本测过。Paper 看门狗的识别按其输出格式编写，没有遇到过真实的卡死。\n- **AI 协助记录**：尚未用真实的 AI 服务商试过。\n- **提交速度**：从中国大陆提交的速度没有测过。\n- **与上一版相同**：Claude 协议的真实服务商、多家真实服务商之间的切换；VS Code、Trae 和 Cherry Studio 的「添加」；新版 AI 界面在真手机上的显示，iPhone 和平板；老式 Forge 安装器的依赖库在中国大陆网络下的下载；平台隧道断线以后的恢复。\n\n\n## What's Changed\n* feat(cases): 记录服务器故障、提交匿名报告，并支持反馈 MineDeck 的问题 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/73\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.5.0-beta.6...v3.5.0-beta.7",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.7/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.7/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-linux-amd64.tar.gz",
+    "size": 12086811,
+    "digest": "sha256:2e0b01a6a5fec7213f6ad03d51623e92bd0a41a527885ce1066ffda1c758559a",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.7/minedeck-linux-amd64.tar.gz"
+   },
+   {
+    "name": "minedeck-linux-arm64.tar.gz",
+    "size": 11344788,
+    "digest": "sha256:410f38d26524ffc831a8f3062d42e78805e359d0cd29d9f2f38ee226d1240761",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.7/minedeck-linux-arm64.tar.gz"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 27385856,
+    "digest": "sha256:d24046be4d79088319d408e8b2ae341c851589787afb199046f154db900a8cff",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.7/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 491,
+    "digest": "sha256:0dfbb287f62ab414ca939dd5ee87c9240022e2176f050554cf7c3c511eddc951",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.7/SHA256SUMS"
+   }
+  ]
+ },
+ {
+  "tag_name": "v3.5.0-beta.6",
+  "name": "v3.5.0-beta.6",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-22T17:38:48Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.5.0-beta.6",
+  "body": "> **这是测试版。** 正式版 v3.5.0 将在测试后发布。\n> - 使用正式版的用户默认不会收到测试版更新。如需试用，可在「设置 → 关于与其他」中将「更新渠道」改为「最新版」（含测试版）后检查更新，或下载附件中的 `MineDeck.exe` 替换原文件。\n> - 试用前请备份整个 MineDeck 文件夹。\n\n本版重做了 AI 设置与「AI 助手」，支持同时保存多家服务商，并让其他 AI 工具接入 MineDeck 更加方便；同时修复了 v3.5.0 前几个测试版里页面实时内容可能中断的问题。不使用 AI 的用户主要受这项修复影响，另有「定时任务」与待装清单两项改进。\n\n## 主要变化\n\n### 新增\n\n- **同时保存多家 AI 服务商**：「设置 → AI（可选）→ 服务商」里可连接多家服务商，每家 API Key 单独加密保存，点「使用」即可切换，无需重填。新连接的服务商会自动测试，通过后才启用；没有模型列表的接口可手动填写模型名。「AI 助手」、「游戏内 AI」和「AI 伙伴」共用「使用中」的那一家。\n- **外部 AI 工具一键添加**：「设置 → AI（可选）→ 外部 AI 工具」中，Windows 装有 Cursor（界面显示为「Grok Build（原 Cursor）」）、VS Code、Trae 或 Cherry Studio 时，可点「添加」由 MineDeck 打开该工具进行添加；Claude Code、Codex 复制命令到终端运行；Claude Desktop 和「其他工具」复制配置，此前均需复制配置后手动粘贴。接入工具使用各自模型，修改服务器的操作仍须在 MineDeck 中确认。\n- **等待任务结束再继续**：「AI 助手」启动下载、新建服务器之类的后台任务后，可等任务结束，再核对服务器是否真正启动、端口与内网穿透是否就绪，随后继续后续操作。\n- **手动操作引导卡**：需要亲手做的步骤，「AI 助手」会给出引导卡，点「前往」打开对应页面，做完点「已完成」。\n\n### 改进\n\n- **AI 设置分为三个子页**：「设置 → AI（可选）」拆分为「服务商」、「外部 AI 工具」和「用量与权限」。\n- **AI 助手重做**：在输入框下方直接选择服务器和模型，使用 Claude 协议时还可选思考深度；未连接服务商时可直接在助手内连接。需要确认的操作显示在输入框位置，有几件时逐件处理；连续的查询步骤合并成一行，可点开查看；用量显示为面板顶部小圆环。换到另一家服务商或更换 Claude 模型时，已有内容的会话需新建，原会话保留。\n- **AI 新建服务器前列明设置**：确认框会写明「正版验证」、「白名单」、「端口」、「最大内存」和「局域网广播」的实际值；新建游戏服时若没有特别说明，默认开启「正版验证」。\n- **标明模型能力**：不支持工具调用的模型会标明「只能提供建议」，可以回答问题，但不会代为操作服务器。\n- **定时执行命令多一道确认**：在「定时任务」保存新增或修改的定时命令时，会先列出命令请用户「确认保存」；AI 提出的定时命令按危险操作处理，须先打开确认开关。\n- **更换核心类型时保留待装清单**：在「新建服务器」和「导入地图存档」（用地图开服）换核心类型时，草稿「待装清单」与新核心匹配时保留，不匹配时才清空；此前一律清空。\n\n### 修复\n\n- **页面实时内容中断**：修复 v3.5.0 前几个测试版中，某些操作后控制台、「AI 助手」等实时内容可能立即断开的问题；获取 AI 模型列表此前也可能提示「context canceled」。正式版不受影响。\n- **助手中途退出恢复**：修复「AI 助手」执行操作途中退出 MineDeck，重新打开后该会话可能无法继续发送消息的问题，现在可以接着对话。\n\n## 升级须知\n\n- **原有配置沿用与回退说明**：原来的 AI 服务商、API Key 和每日额度会自动沿用，不用重新设置。升级后若修改过 AI 设置或测试过连接，再换回旧版本（包括正式版 v3.3.5）时将显示未配置 AI，需重新填写；API Key 不会发往其他地址。\n\n## 尚未实测的部分\n\n- **AI 服务商与切换**：真实账号仅试过 DeepSeek；Claude 协议服务商及多家真实服务商之间的切换尚未试过。\n- **外部工具「添加」**：实际点击试过的只有 Cursor（界面显示为「Grok Build（原 Cursor）」）；VS Code、Trae 和 Cherry Studio 尚未试过。\n- **手机端与新版 AI 界面**：新版 AI 设置和「AI 助手」尚未在真手机上查看。手机新界面的其余部分已在一台安卓手机的 Chrome 上按清单试过，iPhone 和平板尚未试过；遇到显示不对的地方，欢迎附上机型和截图反馈。\n- **老式安装器依赖库**：老式 Forge 安装器的依赖库由安装器自行从国外官方源下载，中国大陆网络下未试过，可能较慢或失败。\n- **平台隧道断线恢复**：OpenFrp 和樱花穿透断线以后的恢复仍未单独实测，断开时的状态显示与之前的版本相同。\n\n\n## What's Changed\n* AI 底座第一期：等待验收、排错资料、按模型能力分档、引导卡、风险等级对齐 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/65\n* feat(ai): AI 底座，多服务商、AI 设置子页和新的 AI 助手 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/63\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.5.0-beta.5...v3.5.0-beta.6",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.6/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.6/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-linux-amd64.tar.gz",
+    "size": 11953941,
+    "digest": "sha256:63a1e568bf33323a27592ef17f610684d11363abb95ae0631688b5aab532c722",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.6/minedeck-linux-amd64.tar.gz"
+   },
+   {
+    "name": "minedeck-linux-arm64.tar.gz",
+    "size": 11219642,
+    "digest": "sha256:a3e8de9c8a4e270716dd500a7b5b26581ba5d4b87d140d3a5e7dd0b3187dd48c",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.6/minedeck-linux-arm64.tar.gz"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 27033088,
+    "digest": "sha256:03c56fcf6cf0a63d779b5b7c8fcbc202dc10986afab69c171f19b9efe542a9fe",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.6/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 491,
+    "digest": "sha256:1633661195854cad47d7aae3afd031c761eab068087ad31831980eedd55a7c02",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.6/SHA256SUMS"
+   }
+  ]
+ },
+ {
+  "tag_name": "v3.5.0-beta.5",
+  "name": "v3.5.0-beta.5",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-22T04:15:26Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.5.0-beta.5",
+  "body": "> **这是测试版。** 正式版 v3.5.0 将在测试后发布。\n> - 使用正式版的用户默认不会收到测试版更新。如需试用，可在「设置 → 关于与其他」中将「更新渠道」改为「最新版」（含测试版）后检查更新，或下载附件中的 `MineDeck.exe` 替换原文件。\n> - 试用前请备份整个 MineDeck 文件夹。\n\n本版带上了正式版 v3.3.4 已经发布的 Forge 安装修复，手机上在控制台输入命令更顺手，并修复了更换 AI 服务商等情况下 API Key 可能丢失的问题。\n\n## 主要变化\n\n### 改进\n\n- **手机控制台输入位置**：在手机上打开服务器控制台并点击命令输入框、弹出软键盘后，输入框紧贴键盘上方，不再像以前那样中间空出一截；电脑窗口不变。\n- **安装 Forge、NeoForge 后核对启动文件**：新建服务器、导入整合包、导入交接包（不含完整模式的交接包）装完 Forge、NeoForge 后，会核对启动所需的文件是否齐全；安装器自己报告安装出错时按失败处理。此前这两种情况可能留下一台无法启动的服务器（正式版 v3.3.4 已包含）。\n\n### 修复\n\n- **国内镜像内容不完整时无法新建服务器**：使用默认下载源时，如果国内镜像的个别节点返回的 Minecraft 版本清单不完整，现在会自动改用官方源；此前在全新安装的 MineDeck 上新建服务器可能失败，提示「获取 Minecraft 版本清单失败」，需要多试几次。\n- **新版 Forge 重新安装核心失败**：修复了 Minecraft 1.20.4 及以后版本的新版 Forge 服务器点击「重新安装核心」时一直失败的问题。v3.3.1 起受影响，此前的几个 v3.5.0 测试版同样存在（正式版 v3.3.4 已包含）。\n- **老式 Forge 安装器使用默认下载源安装失败**：修复了 Minecraft 1.12.2 的 Forge 14.23.5.2847 及更早构建使用默认下载源安装失败的问题，指定这类构建的整合包此前因此无法导入；选择「仅官方源」时不受影响（正式版 v3.3.4 已包含）。\n- **部分老版本 Forge 安装器下载报 404**：修复了 Minecraft 1.7.10 等老版本的部分 Forge 构建下载安装器时返回 404 的问题，该问题此前影响整合包导入与交接包导入（正式版 v3.3.4 已包含）。\n- **更换 AI 服务商前确认清除原有 API Key**：在「设置 → AI（可选）」里换到 Ollama 这类无需 API Key 的服务商时，以前点「保存」会直接清除原有 API Key，现在和换到其他服务商一样先弹窗确认；原有 API Key 无法解密时更换服务商，也会先确认。\n- **密钥文件与 Linux 主密钥保护**：保存密钥的文件 `secrets.json` 被某些文本编辑器另存、开头多出编码标记后，以前会被当成损坏文件，再保存任意一项密钥，其余密钥就会丢失；现在可以照常读取。Linux 版在主密钥文件 `secret.key` 暂时无法使用（例如权限被改动）时更换 API Key 或 AI 服务商，以前会使原有 API Key 丢失，现在提示原因并停止保存，原有 API Key 保留。\n- **其他问题修复**：用 SSH 连接云服务器时，旧格式的加密私钥输错口令以前偶尔会提示「SSH 私钥无法使用」，现在一律提示「私钥口令错误」；两个窗口同时上传交接包，不再偶尔报错。\n\n## 尚未实测的部分\n\n- **手机端真机体验**：手机新界面已经在一台安卓手机的 Chrome 上按清单试过，iPhone 和平板还没有试过；遇到显示不对的地方，欢迎附上机型和截图反馈。\n- **老式安装器下载依赖库**：老式 Forge 安装器的依赖库由安装器自行从国外官方源下载，中国大陆网络下还没有试过，可能较慢或失败。\n- **平台隧道断线恢复**：OpenFrp 和樱花穿透断线以后的恢复仍没有单独实测，断开时的状态显示与之前的版本相同。\n\n\n## What's Changed\n* 安装与界面：安装器报错识别、装后核对启动文件、更新日志文案及禁用态样式 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/68\n* Forge：老版本构建号带上分支后缀，老式安装器不带 --mirror（1.7.10 到 1.12.2 早期构建装得上） by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/71\n* 窄屏：软键盘弹出时去掉底部胶囊预留空白，控制台命令行贴着键盘 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/69\n* 控制台：清理 JLine 提示符留下的「> 回车」残迹，修复 Mac 上 Paper 一直显示启动中 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/70\n* Mac 版接入系统钥匙串存储密钥并放开对应测试（D01 / A93） by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/72\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.5.0-beta.4...v3.5.0-beta.5",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.5/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.5/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-linux-amd64.tar.gz",
+    "size": 11844926,
+    "digest": "sha256:3511ab7d425b1bc774136604b7d5c69af58eb1ae7e838e244fd329de0e977f26",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.5/minedeck-linux-amd64.tar.gz"
+   },
+   {
+    "name": "minedeck-linux-arm64.tar.gz",
+    "size": 11119015,
+    "digest": "sha256:7938fab8048e41ad67154687063a588815f7c31148412c0ec1fabdaff0d08b40",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.5/minedeck-linux-arm64.tar.gz"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 26729984,
+    "digest": "sha256:4e060b43fc2dc818b6ec36fdeed0f483b6134a2c5e8831c46646dc855bbf0373",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.5/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 491,
+    "digest": "sha256:ca9b39cb0c52010bb65d3717410ca4765f63b8fe8826a3fbfb04700d5ba26899",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.5/SHA256SUMS"
+   }
+  ]
+ },
+ {
+  "tag_name": "v3.3.5",
+  "name": "v3.3.5",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-22T05:22:21Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.3.5",
+  "body": "这是 MineDeck v3.3.5 正式版。本版为补丁版本，只修复一个问题，没有新功能，也不包含测试版 v3.5.0-beta 系列的内容。修复了国内镜像个别节点返回不完整的 Minecraft 版本清单时，新建服务器可能失败或看不到最新 Minecraft 版本的问题。\n\n## 升级方法\n\n- **使用 v3.3.0 至 v3.3.4 的用户**：在「设置 → 关于与其他」中检查更新，下载完成后点击「重启并更新」。更新前先停止正在运行的服务器。\n- **使用 v3.2.x 及更早版本的用户**：可以直接在程序内更新到本版；升级前请先阅读 [v3.3.0 的发布说明](https://github.com/Trasperioooooon/MineDeck/blob/v3.3.0/docs/releases/v3.3.0.md)中的「怎么升级」和「升级前要知道的」两节（自 v3.3.0 起，平台账户凭据和自建 frps 设置会迁移到新的位置）。\n- **使用 v3.5.0 测试版的用户**：不需要安装本版，v3.5.0-beta.5 已经包含这项修复，更早的测试版请更新到 v3.5.0-beta.5。\n\n## 主要变化\n\n### 修复\n\n- **新建服务器时提示获取版本清单失败**：国内镜像的个别节点目前返回的 Minecraft 版本清单不完整。使用默认的下载源「自动（推荐）」时，此前的版本拿到不完整的清单后不会改用官方源：全新安装的 MineDeck 新建服务器可能失败，提示「获取 Minecraft 版本清单失败」；已经用过一段时间的会沿用本机保存的旧清单，可能看不到最新发布的 Minecraft 版本。本版会自动改用官方源；下载源为「仅国内镜像」时会重新获取一次。\n\n暂时不升级的用户，可以在「设置 → 下载与网络」中把「服务端核心与 Java」的下载源改为「仅官方源」，或者多试几次。\n\n## 尚未实测的部分\n\n- **中国大陆网络环境**：这项修复在中国大陆以外的网络环境下已用全新安装反复验证过，中国大陆网络环境下尚未实测。\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.3.4...v3.3.5",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.5/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.5/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 24919040,
+    "digest": "sha256:01b72c0ee605b947511e85f92f3206a2c7a491c7e69681f42e5a198774b4af6c",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.5/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 301,
+    "digest": "sha256:0843f966165ff2018f7c7f4e3d0b6f9c6538245ffa1ee57f4c2e1ad12fd3da75",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.5/SHA256SUMS"
+   }
+  ]
+ },
+ {
+  "tag_name": "v3.3.4",
+  "name": "v3.3.4",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-22T01:17:37Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.3.4",
+  "body": "这是 MineDeck v3.3.4 正式版。本版为补丁版本，只修复安装方面的问题，没有新功能，也不包含测试版 v3.5.0-beta 系列的内容。主要修复了新版 Forge 重新安装核心失败、老式 Forge 安装器使用默认下载源安装失败以及部分老版本 Forge 安装器下载 404 的问题，并改进了装完 Forge、NeoForge 后的启动文件核对与安装出错处理。\n\n## 升级方法\n\n- **使用 v3.3.0 至 v3.3.3 的用户**：在「设置 → 关于与其他」中检查更新，下载完成后点击「重启并更新」。更新前先停止正在运行的服务器。\n- **使用 v3.2.x 及更早版本的用户**：可以直接在程序内更新到本版；升级前请先阅读 [v3.3.0 的发布说明](https://github.com/Trasperioooooon/MineDeck/blob/v3.3.0/docs/releases/v3.3.0.md)中的「怎么升级」和「升级前要知道的」两节（自 v3.3.0 起，平台账户凭据和自建 frps 设置会迁移到新的位置）。\n- **使用 v3.5.0 测试版的用户**：不需要安装本版，这些修复会随后续的 v3.5.0 版本提供。\n\n## 主要变化\n\n### 修复\n\n- **新版 Forge 重新安装核心失败**：修复了 Minecraft 1.20.4 及以后的新版 Forge 服务器点击「重新安装核心」时一直失败的问题（v3.3.1 起受影响）。此前会提示启动参数文件里「一个依赖库都没有列出」，失败时原有核心没有被改动。\n- **老式 Forge 安装器使用默认下载源安装失败**：修复了 Minecraft 1.12.2 的 Forge 14.23.5.2847 及更早的构建在使用默认下载源安装时失败的问题。由于老式安装器不支持指定镜像的参数，此前使用默认下载源安装会失败，指定了这类构建的整合包也因此无法导入；选择「仅官方源」时不受影响。\n- **部分老版本 Forge 安装器下载报 404**：修复了 Minecraft 1.7.10 等老版本的部分 Forge 构建在下载安装器时返回 404 的问题。该问题此前影响整合包导入、交接包导入和直接调用接口（「新建」页原本就只提供 1.12.2 及以后的版本）。\n\n### 改进\n\n- **安装 Forge、NeoForge 后核对启动文件与安装出错处理**：新建服务器、导入整合包、导入交接包（不含完整模式的交接包）装完 Forge、NeoForge 后，会核对启动所需的文件是否齐全；安装器自己报告安装出错时按失败处理。此前这两种情况可能留下一台无法启动的服务器。\n\n## 尚未实测的部分\n\n- **老式安装器下载依赖库**：老式安装器的依赖库由安装器自行从国外官方源下载，中国大陆网络环境下尚未实测，可能较慢或失败。\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.3.3...v3.3.4",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.4/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.4/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 24918528,
+    "digest": "sha256:285693e5d7c482e37bfec0db853065fceaf11393713a352b8dacf93b700d89e4",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.4/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 301,
+    "digest": "sha256:4fd65107721d37131d34569c4bf6b49b83655da6187b70c3cb447185c6549e73",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.3.4/SHA256SUMS"
+   }
+  ]
+ },
+ {
+  "tag_name": "v3.5.0-beta.4",
+  "name": "v3.5.0-beta.4",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-21T11:04:31Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.5.0-beta.4",
+  "body": "> **这是测试版。** 正式版 v3.5.0 将在测试后发布。\n> - 使用正式版的用户默认不会收到测试版更新。如需试用，可在「设置 → 关于与其他」中将更新渠道改为「最新版（包括测试版）」后检查更新，或下载附件中的 `MineDeck.exe` 替换原文件。\n> - 试用前请备份整个 MineDeck 文件夹。\n\n本版为手机和平板启用新界面并移除旧界面，同时改进隧道状态提示与建服体验。此外，本版修复了多窗口同时使用、保存途中修改等情况下可能丢失或覆盖改动的问题。\n\n## 主要变化\n\n### 改进\n\n- **手机和平板用上新界面**：通过「设置 → 手机远程管理」在局域网打开 MineDeck 时，浏览器宽度较窄的手机和平板改用单栏排列的新界面，与电脑浏览器中打开的界面一致，仅支持在本机进行的操作仍然只能在电脑上进行。旧界面现已移除，以前收藏的地址和二维码照常可用，电脑窗口的排版不变。\n- **自建 frps 隧道状态与提示**：自建 frps 隧道的失败原因现在只显示说明本身，不再带时间和颜色代码；连上以后如果服务端断开，状态会改为「连接失败」，重新连上后自动恢复为「运行中」（此前一直显示「运行中」）。\n- **隧道列表展示**：在「设置 → 内网穿透」的隧道列表中，没连上的隧道直接写出原因；隧道处于正在连接、尚未连上时，列表中不再继续给出上次的公网地址。\n- **端口占用提醒与接管避让**：新建或导入服务器时，如果端口与已有服务器相同或被其他程序占用，会在「端口配置」栏下方提醒；接管本机服务器时，只有原端口被 MineDeck 里的其他服务器使用时才自动更换并说明，被其他程序占用时只做提醒。\n- **用地图创建自动定位版本**：用地图创建服务器时，版本列表会自动滚动到为该地图选好的版本。\n\n### 修复\n\n- **安全：MCP 配置与变更说明**：外部 AI 通过 MCP 提出修改服务器配置时，返回给它的说明中密码、密钥一类的值现在会遮住，界面中的确认卡片仍正常显示；「设置 → AI（可选）」中 MCP 配置预览不再直接显示访问令牌，点击「复制配置」复制的内容仍然完整。\n- **多窗口操作相互覆盖**：两个窗口（或者电脑与手机）同时打开时，一侧刚收回的「游戏内 AI」授权或刚删除的「AI 伙伴」禁挖区域，不再被另一侧保存其他设置时存回去。\n- **保存途中继续修改**：在「定时任务」、服务器「常用」「启动与内存」「全部配置」、「手机远程管理」中的访问密码以及「AI（可选）」等页面点击「保存」后，如果尚未存完时又改了内容，后改的部分不再丢失或被当成已经保存。\n- **提交创建或导入后立即切页**：点击「创建服务器」「导入并创建」「导入交接包」或「接管服务器」后马上切换到其他页面，不再影响正在进行的创建或接管过程；离开后如果发生失败，界面仍会弹出提示。\n- **预装插件与模组一致性**：新建或用地图创建服务器时，只自动安装在「选择预装插件」或「选择预装模组」这一步里看到过的内容；在服务器的「插件」「模组」或「插件和模组」页点击「一并安装」前，会列出每一项。\n- **其他问题修复**：修复「定时任务」点击「放弃修改」后「删除」没有反应的问题；「换地图」卡住时直接写出原因和要检查的文件夹（局域网查看时不显示本机路径）；在仅支持整机录音的系统（如 Windows 10）上，「音乐共享」不再列出程序并禁用「单程序采集」；更换「AI（可选）」中的服务商、接口地址或 API Key 后，「模型列表」不再显示旧结果。\n\n## 尚未实测的部分\n\n- **手机端真机体验**：手机新界面目前只在电脑上按手机尺寸检查过，还没有在真机上完整试过，特别是软键盘弹出时的位置、刘海与手势条留白和 iPhone 上的滚动；遇到显示不对的地方，欢迎附上手机型号和截图反馈。\n- **平台隧道断线恢复**：自建 frps 的断开和重连已经使用本机搭建的 frps 实际走过一遍，OpenFrp 和樱花穿透的断线恢复目前还没有单独实测，断开时的状态显示与之前的版本相同。\n\n\n## What's Changed\n* 手机用上新界面的窄屏排法，删掉旧界面和只测它的两套测试 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/66\n* 新界面：修挪旧用例时查出的 33 处毛病（授权名单、暂存包、待装清单等） by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/67\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.5.0-beta.3...v3.5.0-beta.4",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-linux-amd64.tar.gz",
+    "size": 11837188,
+    "digest": "sha256:c978b5323149bb040f793ab5ed726794d575ed7506dd91ae8701ca36a40e87ad",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/minedeck-linux-amd64.tar.gz"
+   },
+   {
+    "name": "minedeck-linux-arm64.tar.gz",
+    "size": 11110256,
+    "digest": "sha256:fca076748a4878d491e93a43e37d146f3d9ac38bb866c4227059bb1d50bad9a6",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/minedeck-linux-arm64.tar.gz"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 26712064,
+    "digest": "sha256:b80d6bb453c9d83e242c77846e1459789b8c988064fe6dee6a3f25dfcc052664",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 491,
+    "digest": "sha256:a2616506fd760a2ad4f3ffd764ed3ee433b4403fe83151c2f452afe7afd5dad5",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.4/SHA256SUMS"
+   }
+  ]
+ },
+ {
+  "tag_name": "v3.5.0-beta.3",
+  "name": "v3.5.0-beta.3",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-21T04:40:20Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.5.0-beta.3",
+  "body": "> **这是测试版。** 正式版 v3.5.0 将在测试后发布。\n> - 使用正式版的用户默认不会收到测试版更新。如需试用，可在「设置 → 关于与其他」中将更新渠道改为「最新版（包括测试版）」后检查更新，或下载附件中的 `MineDeck.exe` 替换原文件。\n> - 试用前请备份整个 MineDeck 文件夹。\n\n本版在 v3.5.0-beta.2 的基础上为 Linux 版新增云服务器场景下的「直连」地址展示与证书指纹查看命令，并改进 Windows 版窗口的云服务器入口、远程管理员操作提示及 SSH 通道的断线处理。升级前请先阅读「升级前须知」。\n\n## 升级前须知\n\n- **版本配套**：服务器「联机」页的「直连」展示与 `tls-fingerprint` 命令需要服务器上的 Linux 版升级到本版。若需在 Windows 版中自动带入连接地址，则 Windows 版与服务器上的 Linux 版均需升级到本版；仅升级其中一端时，联机页仍按局域网显示，可在服务器上手动填写公网地址。\n\n## 主要变化\n\n### 新增\n\n- **Linux 版部署在云服务器上时的「直连」**：\n  - **联机地址展示**：Linux 版部署在云服务器上并取得公网地址后，服务器「联机」页左侧原有的「局域网」会改为「直连」，显示由主机与游戏端口组成的公网联机地址并支持复制，下方同时提示需要在云厂商控制台的安全组中放行游戏端口（若开启远程语音，还需放行语音的 UDP 端口）。服务器首页卡片及服务器详情页顶部复制的联机地址也同步改为公网地址；已绑定游戏隧道的服务器仍优先使用隧道地址。Windows 版的联机页不受影响。\n  - **公网地址来源**：\n    - 可在 Linux 版的「设置 → 内网穿透」最上方的「公网地址」中填写，或在服务器上执行 `sudo minedeck config --public-host <域名或 IP>`（留空即可清除）。该项仅填写域名或 IP（不含端口），且仅用于界面显示，不影响访问设置。\n    - 未手动填写时，会自动取连接管理页时使用的地址：通过 Windows 版「云服务器」连接时，取该云服务器的连接地址（网址方式取地址中的主机名，SSH 方式取 SSH 主机）；直接通过浏览器打开管理页时，取浏览器地址栏中的主机名。\n    - 若取得的是局域网地址（例如家中的主机）或未能取得地址，联机页仍显示局域网，并提示可在「设置 → 内网穿透」中填写公网地址。\n- **Linux 版查看证书指纹的命令**：\n  - 新增只读命令 `sudo -u minedeck minedeck tls-fingerprint`（也可运行 `sudo minedeck tls-fingerprint`），用于输出 MineDeck 当前使用的 HTTPS 证书的 SHA-256 指纹，格式与 `minedeck setup` 的输出一致；若未启用内置 HTTPS，命令会给出相应说明。\n  - Windows 版「云服务器」首次核对证书时的提示已改为使用该命令；若服务器上的 Linux 版版本较早、尚未包含此命令，提示中仍保留 `openssl` 的查看方式。\n\n### 改进\n\n- **云服务器入口（仅 Windows 版窗口）**：\n  - 本机完成首次使用的引导后，标题栏左侧的「本机」切换按钮改为一直显示（此前仅在添加过云服务器后显示）；尚未添加云服务器时，点开菜单即可选择「添加云服务器」。\n  - 新建服务器第一步（选择核心）的右上方新增「不想在本机开服？不妨看看云服务器！」入口，点击可进入「设置 → 云服务器」。\n  - 当「设置 → 云服务器」列表为空时，「添加云服务器」下方会列出几家云服务器提供商，点击「前往了解」将使用默认浏览器打开。该区域为推广内容并标有「广告」：通过这些链接购买，MineDeck 作者可获得推广返佣，不影响购买价格；添加云服务器后该区域不再显示。\n- **远程管理员的提示**：在 Windows 版「云服务器」中以「网址加访问密码」连接（远程管理员身份）时，对于只能在服务器本机进行的操作，界面会提示「仅支持用 SSH 方式连接这台云服务器时操作」。\n\n### 修复\n\n- **云服务器（SSH 通道）**：修复在断开、切换云服务器或 SSH 连接意外中断时，正在进行的读取本机令牌、打开转发通道等操作有时需等待十几秒才结束的问题，现会立即结束。\n\n## 尚未实测的部分\n\n- **已实测项**：已在 Ubuntu 云服务器上配合 Windows 版完成连接实测，包括 SSH 与网址两种连接方式下的「直连」展示、公网地址的填写与清除、`tls-fingerprint` 与 `openssl` 输出核对一致，以及服务运行中通过命令修改公网地址。\n- **尚未覆盖的环境**：RHEL 系发行版与 arm64 服务器尚未实测。\n\n\n## What's Changed\n* 修 cloudconn / cloudssh 的偶发失败：假 SSH 服务器断线竞态；开通道与关闭连接撞在一起 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/64\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.5.0-beta.2...v3.5.0-beta.3",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.3/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.3/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-linux-amd64.tar.gz",
+    "size": 12167839,
+    "digest": "sha256:01eb850c00a56b87eb31cd0640106b5771561cf4c19ac7976e3ecb8efb976bb9",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.3/minedeck-linux-amd64.tar.gz"
+   },
+   {
+    "name": "minedeck-linux-arm64.tar.gz",
+    "size": 11433206,
+    "digest": "sha256:afb300e46a1fc37dae5ada06e34ddfa84faeac78ce9bdebf151d3e15c74f6ce7",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.3/minedeck-linux-arm64.tar.gz"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 27724288,
+    "digest": "sha256:f1a3a43095b94e7b41dfd2e25379f538a1eaf2c240ad1688b00855fd921928e9",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.3/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 491,
+    "digest": "sha256:c4be8e7d884a9996da49f6e5be2ac7f252682eb8ead2674d604a63742cd7d7ba",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.3/SHA256SUMS"
+   }
+  ]
+ },
+ {
   "tag_name": "v3.5.0-beta.2",
   "name": "v3.5.0-beta.2",
   "draft": false,

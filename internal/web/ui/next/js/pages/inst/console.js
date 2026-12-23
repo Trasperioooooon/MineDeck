@@ -6,7 +6,7 @@
 // - 命令行（停服灰掉不能输入，支持 Tab/上下键命令与在线玩家补全、历史翻页、T / / 全局聚焦）。
 
 import { isLeft, streamURL } from "../../core/api.js";
-import { h, viewW, zoomK } from "../../core/dom.js";
+import { h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
@@ -21,6 +21,7 @@ import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { readStorage, writeStorage } from "../../parts/inst-util.js";
 import { openReinstallCoreDialog, reinstallWhyOf } from "../../parts/reinstall-core-dialog.js";
+import { createCaseBanner } from "./console-case.js";
 
 const FS_KEY = "amh_console_fs";
 const HIST_KEY_PREFIX = "amh_console_hist_";
@@ -246,6 +247,14 @@ export function mountConsole(ctx, shell) {
 
   // ---- 终端 ----
   const diagSlot = h("div", { class: "in-dg-slot" });
+  const caseSlot = h("div", { class: "in-dg-slot" });
+  const caseBanner = createCaseBanner(ctx, {
+    name: instName,
+    slot: caseSlot,
+    blocked: () => !!diagSlot.firstChild,
+    running: () => !!inst && inst.status === "running",
+    onPaint: () => stickBottom(),
+  });
   const filler = h("span", { class: "in-ofill", "aria-hidden": "true" });
   const outEl = h("div", { class: "in-out", role: "log", "aria-live": "off" }, filler);
   outEl.style.fontSize = `${fontSize}px`;
@@ -273,7 +282,7 @@ export function mountConsole(ctx, shell) {
   );
   const sgBox = h("div", { class: "in-sg", role: "listbox", hidden: true });
 
-  const term = h("div", { class: "in-term" }, diagSlot, olw, cinBar, sgBox);
+  const term = h("div", { class: "in-term" }, diagSlot, caseSlot, olw, cinBar, sgBox);
   const root = h("div", { class: "in-con" }, toolbar, term);
   ctx.el.replaceChildren(root);
 
@@ -466,10 +475,10 @@ export function mountConsole(ctx, shell) {
     diagSlot.replaceChildren();
     jbBtn = null;
     rcBtn = null;
-    if (diagClosed || !diagData || !Array.isArray(diagData.findings)) return;
+    if (diagClosed || !diagData || !Array.isArray(diagData.findings)) { caseBanner.paint(); return; }
     const hideStartFailed = inst && inst.status === "stopped" && !!inst.lastStartError;
     const findings = diagData.findings.filter(f => !(hideStartFailed && f && (f.rule === "start-failed" || f.id === "start-failed")));
-    if (!findings.length) return;
+    if (!findings.length) { caseBanner.paint(); return; }
 
     const top = findings[0];
     const allWarn = findings.every(f => f.severity === "warn" || f.warn);
@@ -584,6 +593,7 @@ export function mountConsole(ctx, shell) {
     dg.append(head, dgc);
     diagSlot.appendChild(dg);
     diagVScroll = attachVScroll({ wrap: dgb, list: listEl });
+    caseBanner.paint();
   }
 
   // ---- 字号与编码浮层 ----
@@ -661,8 +671,10 @@ export function mountConsole(ctx, shell) {
     const r = aaBtn.getBoundingClientRect();
     const w = cpop.offsetWidth || 296;
     const left = Math.min(Math.max(8, Math.round(r.left / k)), Math.max(8, viewW() - w - 8));
+    // 下面放不下（手机横着时）就往上收，整块留在屏幕里
+    const top = Math.min(Math.round(r.bottom / k + 6), Math.max(8, viewH() - cpop.offsetHeight - 8));
     cpop.style.left = `${left}px`;
-    cpop.style.top = `${Math.round(r.bottom / k + 6)}px`;
+    cpop.style.top = `${top}px`;
     aaBtn.classList.add("is-open");
     aaBtn.setAttribute("aria-expanded", "true");
     cpopSeg.place(false);
@@ -865,6 +877,7 @@ export function mountConsole(ctx, shell) {
       diagData = dRes;
       renderDiag();
     }
+    await caseBanner.load();
   }
   ctx.run(loadExtras);
 

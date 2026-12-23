@@ -16,6 +16,11 @@ const fs = require("fs");
 const HERE = __dirname;
 const REPO = path.resolve(HERE, "..", "..", "..");
 const UI = path.join(REPO, "internal", "web", "ui");
+// 片子拍的是旧界面，2026-12-21 从仓库里删了：要在当时的代码里拍
+if (!fs.existsSync(path.join(UI, "app.js"))) {
+  console.error("这份代码里没有旧界面，拍不了。先把仓库检出到标签 v3.0.0（比如 git worktree add <别的文件夹> v3.0.0），在那份代码里跑。");
+  process.exit(1);
+}
 const PW_DIR = path.join(REPO, "tools", "ui-dev", "node_modules");
 let pw;
 try { pw = require("playwright"); } catch { pw = require(path.join(PW_DIR, "playwright")); }

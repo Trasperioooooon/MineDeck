@@ -2,13 +2,15 @@
 //
 //   - Windows：使用当前用户的 DPAPI 加密（前缀 "dpapi:"），绑定当前 Windows 登录凭据。
 //   - Linux：使用数据目录下的 32 字节随机主密钥文件（secret.key，0600 权限）配合 AES-256-GCM 加密（前缀 "keyfile:"）。
-//   - 其他平台（如 macOS 钥匙串未实现前）：暂不支持加密，密文读取一律返回 ErrUnreadable。
+//   - macOS：使用当前登录用户的系统钥匙串存放 32 字节随机主密钥，配合 AES-256-GCM 加密（前缀 "keychain:"）。
+//   - 其他平台：暂不支持加密，密文读取一律返回 ErrUnreadable。
 //
 // 它防的是 config.json、secrets.json、tunnels.json 单独泄露（备份、交接包、网盘同步或贴日志）时把密钥一起带出去；
 // 挡不住能读取主密钥文件或以同一账户运行的恶意程序。
 package secret
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -26,11 +28,12 @@ const (
 	// KeyFileName Linux 主密钥文件名（位于数据目录下，与 secrets.json 同级）。
 	KeyFileName = "secret.key"
 
-	dpapiPrefix   = "dpapi:"
-	keyfilePrefix = "keyfile:"
+	dpapiPrefix    = "dpapi:"
+	keyfilePrefix  = "keyfile:"
+	keychainPrefix = "keychain:"
 )
 
-var knownPrefixes = []string{dpapiPrefix, keyfilePrefix}
+var knownPrefixes = []string{dpapiPrefix, keyfilePrefix, keychainPrefix}
 
 var (
 	// ErrKeyUnusable 主密钥文件暂时无法使用。先修复文件，不必重新填写密钥。
@@ -44,6 +47,12 @@ type keyReadError struct{ error }
 func (e keyReadError) Unwrap() error        { return e.error }
 func (e keyReadError) Is(target error) bool { return target == ErrUnreadable }
 func (e keyReadError) Hint() string {
+	var h interface{ Hint() string }
+	if errors.As(e.error, &h) {
+		if s := strings.TrimSpace(h.Hint()); s != "" {
+			return s
+		}
+	}
 	return "请检查数据目录下的主密钥文件，权限应为 0600，属主应为运行 MineDeck 的用户"
 }
 
@@ -54,21 +63,28 @@ func (e unreadableError) Hint() string {
 	return "保存的密钥无法解开，" + UnreadableHintReason() + "，请重新填写"
 }
 
-// UnreadableHintReason 给界面提示（errhint，60 字以内、不带文件名）用的原因：Windows 上照旧；
-// 别的系统上密钥用数据目录里的主密钥文件加密，不绑系统账户，说换了机器或主密钥文件丢了。
+// UnreadableHintReason 给界面提示（errhint，60 字以内、不带文件名）用的原因：按当前系统区分。
 func UnreadableHintReason() string {
-	if prefix == dpapiPrefix {
+	switch prefix {
+	case dpapiPrefix:
 		return "可能换了电脑或系统账户"
+	case keychainPrefix:
+		return "可能换了电脑或钥匙串中的主密钥已丢失或变更"
+	default:
+		return "可能换了机器或主密钥文件已丢失"
 	}
-	return "可能换了机器或主密钥文件已丢失"
 }
 
 // UnreadableReason 密文解不开时，按当前平台提示可能的原因。
 func UnreadableReason() string {
-	if prefix == dpapiPrefix {
+	switch prefix {
+	case dpapiPrefix:
 		return "可能换了电脑或 Windows 用户"
+	case keychainPrefix:
+		return "可能换了电脑，或系统钥匙串中的 MineDeck 主密钥已丢失或与当前数据目录不匹配"
+	default:
+		return "数据目录下的主密钥文件 secret.key 可能已丢失或被替换"
 	}
-	return "数据目录下的主密钥文件 secret.key 可能已丢失或被替换"
 }
 
 // ErrUnreadable 保存的密钥读不出来。提示重填前先用 errors.Is 检查 ErrKeyUnusable。
@@ -265,7 +281,8 @@ func (s *Store) load() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, &m); err != nil {
+	// 用编辑器存过的可能带 BOM，json 不认：当成坏文件的话，下次保存会从空的重建，没重填的密钥就都没了
+	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &m); err != nil {
 		return nil, errhint.Wrap(fmt.Errorf("%s %w: %v", s.path, errCorrupt, err), "密钥存储文件坏了，重新填写并保存即可自动重建")
 	}
 	return m, nil

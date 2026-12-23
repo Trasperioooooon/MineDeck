@@ -2,12 +2,13 @@
 // 上栏：OpenFrp、樱花穿透（natfrp）、自建 frps 三块平台账户卡 + OpenFrp OPENAPI 显眼注明条；
 // 下栏：全部隧道总览（平台筛选片、已绑定跳联机页、未绑定可启停 / 看日志 / 就地改名 / 绑定到服务器 / 删除）。
 
-import { isLeft } from "../../core/api.js";
+import { api as rawApi, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
 import * as host from "../../core/host.js";
 import { reduced } from "../../core/motion.js";
+import { connectHost, isHeadless } from "../../core/public-host.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
@@ -136,6 +137,7 @@ function tierTagClass(ov) {
 
 function displayAddrOf(t) {
   if (t.credBroken) return "";
+  if (t.running && !t.online) return ""; // 这次还没连上：上次的地址这时连不进来，不拿它充数
   if (t.publicAddr) return t.publicAddr;
   if (t.provider === "custom" && t.serverAddr && t.remotePort) {
     return `${t.serverAddr}:${t.remotePort}`;
@@ -146,10 +148,13 @@ function displayAddrOf(t) {
 function tunState(t) {
   if (t.credBroken) return ["is-warn", "凭据无法解密", env.isLinux ? "凭据无法解密，请删除此隧道后在服务器「联机」页中重新配置。\n凭据加密保存，换机器或 secret.key 丢失后无法解密。" : TIP.broken];
   if (t.running && t.online) return ["is-ok", "运行中", ""];
+  if (t.lastError) return ["is-bad", "连接失败", t.lastError]; // 开着的也算：没连上就报错了，frpc 还在重试
   if (t.running) return ["is-warm", "连接中", ""];
-  if (t.lastError) return ["is-bad", "连接失败", t.lastError];
   return ["is-off", "已停止", ""];
 }
+
+// 没连上的原因，写在行里（凭据解不开的另说）
+const tunErrOf = t => (!t.credBroken && !(t.running && t.online) && t.lastError) || "";
 
 function makePill([cls, label, tip]) {
   return h("span", {
@@ -206,6 +211,8 @@ export function mount(ctx) {
       msg: "",
       inited: false,
     },
+    // 公网地址（只在 Linux 无界面版出这一格，做法说明 12-19 第二节）
+    pub: { host: "", h: "", saving: false, bad: false, msg: "", inited: false },
     tuns: [],
     tunsLoading: true,
     tunsErr: null,
@@ -232,6 +239,9 @@ export function mount(ctx) {
       + (f.p.trim() !== f.port ? 1 : 0)
       + (f.tk !== "" ? 1 : 0);
   };
+
+  // 公网地址一格：只提交改过的项（和存着的值比）
+  const pubDirty = () => (st.pub.h.trim() !== st.pub.host ? 1 : 0);
 
   const linksOf = prov => (st.accounts.links && st.accounts.links[prov]) || FALLBACK_LINKS[prov];
   const cntOf = prov => st.tuns.filter(t => t.provider === prov).length;
@@ -328,6 +338,42 @@ export function mount(ctx) {
     "data-a": "fsave",
     text: "保存",
   });
+
+  // ---- 公网地址一格（只在 Linux 无界面版出，做法说明 12-19 第二节）：这一页最上面，存走 PUT /api/config { publicHost } ----
+  // 占位字写「不看设置时取到的那个地址」（嵌入模式本机给的 addr、或地址栏的主机名）；没有就给示例
+  const pubMsgEl = h("span", { class: "stn-fmsg", "data-fmsg": "1" });
+  const pubHostIn = h("input", {
+    class: "stn-fin-mono",
+    placeholder: connectHost() || "如 mc.example.com 或 203.0.113.10",
+    autocomplete: "off",
+    spellcheck: false,
+    "aria-label": "公网地址",
+  });
+  const pubHostWrap = h("div", { class: "stn-iw" }, pubHostIn);
+  const pubSaveBtn = h("button", {
+    type: "button",
+    class: "k-btn stn-sv",
+    "data-a": "pubsave",
+    text: "保存",
+  });
+  const pubSec = h("section", { class: "stn-pub", "aria-label": "公网地址" },
+    h("div", { class: "stn-ah" },
+      h("span", { class: "stn-an", text: "公网地址" }),
+      h("span", { class: "stn-sp" }),
+      pubMsgEl,
+    ),
+    h("div", { class: "stn-pub-row" }, pubHostWrap, pubSaveBtn),
+    h("div", { class: "stn-pub-note", text: "玩家直连本服务器时使用的地址，显示在各服务器「联机」页；留空时使用连接管理页的地址" }),
+  );
+  let pubCellOn = false;
+  // 只在 Linux 无界面版出这一格；appInfo 比页面晚到时在 syncAppInfo 里补插
+  const syncPubCell = () => {
+    const want = isHeadless();
+    if (want === pubCellOn) return;
+    pubCellOn = want;
+    if (want) root.insertBefore(pubSec, accSec);
+    else pubSec.remove();
+  };
 
   function buildFrpsCard() {
     cardFrps.replaceChildren(
@@ -514,6 +560,104 @@ export function mount(ctx) {
     dirty: () => (!st.canManage || st.frps.saving ? 0 : isDirtyFrps()),
     save: saveFrps,
     discard: discardFrps,
+  });
+
+  // ---- 公网地址一格的存取（规矩照这一页已有的输入框：只提交改过的项、失败就地报错）----
+  function paintPub() {
+    const p = st.pub;
+    const ro = !st.canManage;
+    // 保存途中锁住输入框：免得请求回来时把途中又打的字盖掉（Codex 12-19 复审）
+    pubHostIn.readOnly = ro || p.saving;
+    pubHostIn.tabIndex = ro ? -1 : 0;
+    pubHostWrap.classList.toggle("is-ro", ro);
+    pubHostWrap.classList.toggle("is-bad", !!p.bad);
+    if (pubHostIn.value !== p.h) pubHostIn.value = p.h;
+    const dirty = !ro && pubDirty() > 0;
+    if (ro) {
+      setHold(pubSaveBtn, localOnly("公网地址仅支持在本机修改，或由远程管理员修改"));
+    } else if (p.saving) {
+      setIdle(pubSaveBtn, true, "正在保存…");
+    } else if (!dirty) {
+      setIdle(pubSaveBtn, true, "暂无未保存的修改");
+    } else {
+      setHold(pubSaveBtn, "");
+      setIdle(pubSaveBtn, false);
+    }
+    pubSaveBtn.classList.toggle("k-btn-pri", dirty && !p.saving);
+    pubSaveBtn.replaceChildren(...(p.saving ? [makeIcon("spinner", "k-spin")] : []), "保存");
+    pubMsgEl.textContent = p.msg || "";
+  }
+
+  pubHostIn.addEventListener("input", () => {
+    st.pub.h = pubHostIn.value;
+    if (st.pub.bad) { st.pub.bad = false; st.pub.msg = ""; }
+    paintPub();
+  });
+  pubHostIn.addEventListener("keydown", e => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.preventDefault();
+    if (st.canManage && !st.pub.saving && pubDirty() > 0) savePub();
+  });
+  pubSaveBtn.addEventListener("click", () => {
+    if (!st.canManage || st.pub.saving) return;
+    if (pubDirty() === 0) return;
+    savePub();
+  });
+
+  let savePubPromise = null;
+  async function savePub() {
+    const p = st.pub;
+    if (p.saving) return savePubPromise;
+    const val = p.h.trim();
+    if (val === p.host) return false;
+    p.bad = false;
+    p.msg = "";
+    p.saving = true;
+    paintPub();
+    const promise = (async () => {
+      // 写请求不绑在这一页上：共用的程序信息要在写入真正成功以后再刷新（强制重取，不复用路上的旧请求），
+      // 和这一页还在不在无关。原来离开时 ctx.api 当场抛「已离开」，那时去刷可能早于写入、取回旧地址（Codex 12-19 复审两轮）。
+      const req = rawApi.put("/api/config", { publicHost: val });
+      req.then(() => appInfo.refresh(true)).catch(() => {});
+      try {
+        const nextCfg = await ctx.wait(req);
+        p.saving = false;
+        p.host = nextCfg && typeof nextCfg.publicHost === "string" ? nextCfg.publicHost : val;
+        p.h = p.host;
+        paintPub();
+        return true;
+      } catch (e) {
+        p.saving = false;
+        if (isLeft(e)) {
+          // 保存途中离开了这一页：离开以后才失败的照全局的做法报出来（同 ctx.api 写请求的 failedAfterLeave）
+          req.catch(err => { if (!(err && err.needLogin)) toastErr("操作失败", err); });
+          return false;
+        }
+        // 后端拒了（带了协议/端口/路径、或身份不够）就地报错，不弹提示
+        p.bad = true;
+        p.msg = (e && (e.hint || e.raw)) || "保存失败";
+        paintPub();
+        shake(pubHostWrap);
+        pubHostIn.focus({ preventScroll: true });
+        return false;
+      }
+    })();
+    savePubPromise = promise;
+    return promise;
+  }
+
+  function discardPub() {
+    const p = st.pub;
+    p.h = p.host;
+    p.bad = false;
+    p.msg = "";
+    paintPub();
+  }
+
+  ctx.guard({
+    dirty: () => (!pubCellOn || !st.canManage || st.pub.saving ? 0 : pubDirty()),
+    save: savePub,
+    discard: discardPub,
   });
 
   // ---- 平台账户操作按钮行 ----
@@ -1088,7 +1232,7 @@ export function mount(ctx) {
     const showLast = !eff.running && !!eff.publicAddr && eff.provider !== "custom";
     const pill = tunState(eff);
     return {
-      main: JSON.stringify([eff.name || "", eff.purpose || "", bound, eff.provider || "", eff.nodeName || "", eff.proxyId || "", eff.localPort || 0, !!eff.running]),
+      main: JSON.stringify([eff.name || "", eff.purpose || "", bound, eff.provider || "", eff.nodeName || "", eff.proxyId || "", eff.localPort || 0, !!eff.running, tunErrOf(eff)]),
       addr: JSON.stringify([addr, showLast]),
       state: JSON.stringify(pill),
       act: JSON.stringify([bound, !!eff.running, !!eff.credBroken, eff.name || "", pend]),
@@ -1126,7 +1270,10 @@ export function mount(ctx) {
       h("span", { class: "stn-tag is-plain", text: kindLbl }),
       bound ? null : h("span", { class: "stn-nb", text: "未绑定服务器" }),
     );
-    const r2 = h("div", { class: "stn-r2", text: meta });
+    const err = tunErrOf(eff);
+    const r2 = err
+      ? h("div", { class: "stn-r2 is-bad", "data-tip": `${meta}\n${err}`, text: err })
+      : h("div", { class: "stn-r2", text: meta });
     const cellMain = h("div", { class: "stn-rm" }, r1, r2);
 
     // 中左格：公网地址 + 上次 + 复制
@@ -1797,6 +1944,18 @@ export function mount(ctx) {
     f.tokenSet = nextTokenSet;
     f.tokenBroken = nextTokenBroken;
     paintFrps();
+    // 公网地址一格：appInfo 里的 publicHost 同步进来（没在改的跟随，改着的草稿不打断）
+    const p = st.pub;
+    const nextPub = typeof cfg.publicHost === "string" ? cfg.publicHost : "";
+    if (!p.inited || pubDirty() === 0) {
+      p.host = nextPub;
+      p.h = nextPub;
+      p.inited = true;
+    } else {
+      p.host = nextPub;
+    }
+    syncPubCell();
+    paintPub();
     if (prevLocal !== st.local || prevManage !== st.canManage) {
       paintOpenFrpCard();
       paintNatFrpCard();
@@ -1815,6 +1974,8 @@ export function mount(ctx) {
   paintOpenFrpCard();
   paintNatFrpCard();
   paintFrps();
+  syncPubCell();
+  paintPub();
   paintTunnels(false);
 
   ctx.run(async () => {

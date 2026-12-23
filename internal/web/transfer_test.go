@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,6 +72,44 @@ func (e *fullEnv) uploadForm(t *testing.T, field, filename string, content []byt
 		t.Errorf("上传 %s：HTTP %d，应为 %d：%s", filename, rec.Code, want, rec.Body)
 	}
 	return rec.Body.Bytes()
+}
+
+// 同一刻传来的几个交接包各存各的。落盘的名字原来只用时间起，Windows 的时钟走得粗，两次赶在同一刻就重名，
+// 后一次回 500「The file exists」（2026-12-22 在 CI 上偶发，挂在 TestUploadChecksTempDiskOnlyWhenSpoolingPossible）。
+func TestTransferUploadsAtSameMomentKeepOwnFiles(t *testing.T) {
+	e := newFullEnv(t)
+	const n = 16
+	bodies := make([][]byte, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			bodies[i] = e.uploadForm(t, "file", "pack.mdpack", mdpackBytes(true), 200)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	seen := map[string]bool{}
+	for _, b := range bodies {
+		var up struct {
+			Data struct {
+				File string `json:"file"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(b, &up); err != nil || up.Data.File == "" {
+			t.Fatalf("上传响应缺 file 字段：%s", b)
+		}
+		if seen[up.Data.File] {
+			t.Errorf("两次上传存成了同一个文件：%s", up.Data.File)
+		}
+		seen[up.Data.File] = true
+		if !strings.EqualFold(filepath.Ext(up.Data.File), ".mdpack") {
+			t.Errorf("导入只认 .mdpack，落盘的名字是 %s", up.Data.File)
+		}
+	}
 }
 
 func TestTransferRoutes(t *testing.T) {

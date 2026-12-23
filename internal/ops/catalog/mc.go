@@ -38,7 +38,7 @@ func (c *cat) mcOps() {
 		Params: ops.Object(map[string]*ops.Schema{
 			"core":      ops.String("核心 id（见 mc.cores）"),
 			"snapshots": ops.Boolean("包含快照版"),
-		}),
+		}, "core"),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[verArgs](a)
 			if err != nil {
@@ -64,7 +64,7 @@ func (c *cat) mcOps() {
 		Params: ops.Object(map[string]*ops.Schema{
 			"core": ops.String("核心 id（见 mc.cores）"),
 			"mc":   ops.String("Minecraft 版本"),
-		}),
+		}, "core", "mc"),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[verArgs](a)
 			if err != nil {

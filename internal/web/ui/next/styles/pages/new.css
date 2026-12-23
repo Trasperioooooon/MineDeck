@@ -33,6 +33,23 @@
   flex: none;
 }
 
+/* 步骤标题那一行：标题照旧居中；右边可摆一行文字链接（第一步的云服务器入口，绝对定位，不挤占版面、不出滚动条） */
+.s3-qrow {
+  position: relative;
+  width: 100%;
+  flex: none;
+  display: flex;
+  justify-content: center;
+}
+.s3-cloudlink {
+  position: absolute;
+  top: var(--sp-44);
+  right: 0;
+  height: var(--lh-h1);
+}
+.s3-cloudlink-ic { display: grid; place-items: center; }
+.s3-cloudlink-ic .ico { width: 12px; height: 12px; }
+
 .s3-stage {
   width: 100%;
   flex: 1;
@@ -622,6 +639,13 @@
   color: var(--faint);
   min-height: var(--lh-small);
 }
+.s3-g-port .s3-fld-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .s3-fld-note.is-warn { color: var(--warning-text); }
 .s3-fld-note.is-bad { color: var(--danger-text); }
 
@@ -991,3 +1015,77 @@
   margin-left: auto;
   color: var(--accent-text);
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 每一步一栏往下排、整页自己滚：第一步四类玩法两两一排，核心列表、版本列表依次往下、核心介绍放到列表下面；
+   第二、三、四步的外框放开写死的高。上一步、步骤点、下一步照旧由外壳贴底（shell.css）。
+   第二步 parts/mod-cart、第四步 parts/net-panel 内部的排法归各自的样式表管，这里只管外框。 */
+
+/* 骨架：页面不再固定一屏高，内容多长就多长。标题行允许折行——云服务器入口只有窗口版才出现（窄屏恒隐藏），
+   这里只是万一出现时不让它绝对定位压住标题 */
+html[data-narrow] .s3-page { height: auto; min-height: 100%; max-width: none; }
+html[data-narrow] .s3-q { margin: var(--sp-20) 0 var(--sp-16); }
+html[data-narrow] .s3-qrow { flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .s3-cloudlink { position: static; height: auto; flex: 1 1 100%; justify-content: center; }
+html[data-narrow] .s3-stage { flex: 1 0 auto; }
+
+/* 第一步：玩法卡片两两一排。选中框原来由脚本按「一排四张」横向定位，折成两排后横向定位会错到上一排，
+   窄屏里改用卡片自己的描边表示选中 */
+html[data-narrow] .s3-plays { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-12); }
+html[data-narrow] .s3-pframe { display: none; }
+html[data-narrow] .s3-play.is-on { box-shadow: var(--ring-play), var(--elev-1); }
+
+/* 下面三栏改成一栏往下排：核心、版本、介绍（介绍用 order 移到最后）；列表不限高，跟着整页滚 */
+html[data-narrow] .s3-pick { height: auto; flex-direction: column; gap: var(--gap-col); }
+html[data-narrow] .s3-pick > .s3-col { flex: none; margin-left: 0; }
+html[data-narrow] .s3-pick > .s3-intro { order: 1; overflow: visible; }
+html[data-narrow] .s3-pick.is-two > .s3-corecol { display: none; }
+html[data-narrow] .s3-corecol > * { min-width: 0; }
+html[data-narrow] .s3-intro-body { flex: none; }
+html[data-narrow] .s3-lwrap { flex: none; max-height: none; overflow: visible; }
+html[data-narrow] .s3-list { flex: none; overflow: visible; }
+/* 版本有十几个，全铺开的话核心介绍和四颗导入入口要滚很久才到：这一列单独限高，自己滚 */
+html[data-narrow] .s3-vercol .s3-list { max-height: 330px; overflow-y: auto; overscroll-behavior: contain; }
+
+/* 底部四条导入捷径：两两一排 */
+html[data-narrow] .s3-alt { width: 100%; flex-wrap: wrap; justify-content: center; row-gap: var(--sp-6); }
+html[data-narrow] .s3-alt-link { flex: 1 1 calc(50% - var(--sp-2)); justify-content: center; }
+
+/* 第二步、第四步外框：放开写死的高 */
+html[data-narrow] .s3-cart-panel { height: auto; }
+html[data-narrow] .s3-cart-panel > .mc-root { flex: none; }
+html[data-narrow] .s3-cart-host { width: 100%; }
+html[data-narrow] .s3-link { height: auto; }
+html[data-narrow] .s3-link-main { flex: none; }
+
+/* 第三步：两栏改一栏；内存、存储路径、端口各占一行 */
+html[data-narrow] .s3-setp { grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .s3-lgrid { grid-template-columns: minmax(0, 1fr); }
+
+/* 封面条：名称输入框让出整行，「单击以修改」提示换到下面一行；头像叉键和芯片叉键把按得到的地方撑大 */
+html[data-narrow] .s3-idrow { flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .s3-idtext { flex: 1 1 160px; }
+html[data-narrow] .s3-idhint { flex: 1 1 100%; align-self: stretch; height: auto; min-height: var(--h-chip); line-height: var(--lh-small); white-space: normal; text-align: left; }
+html[data-narrow] .s3-name-row { flex-wrap: wrap; row-gap: var(--sp-4); }
+html[data-narrow] .s3-name-err { flex: 1 1 100%; white-space: normal; }
+html[data-narrow] .s3-avx::before { content: ""; position: absolute; inset: calc(0px - var(--sp-6)); }
+html[data-narrow] .s3-nx { position: relative; }
+html[data-narrow] .s3-nx::before { content: ""; position: absolute; inset: calc(0px - var(--sp-6)); }
+
+/* EULA 条：协议名字折行，没同意时的提醒另起一行 */
+html[data-narrow] .s3-eula { flex-wrap: wrap; row-gap: var(--sp-6); padding: var(--sp-8) var(--sp-14); }
+html[data-narrow] .s3-eula > span:not(.s3-eula-msg) { flex: 1 1 200px; min-width: 0; }
+html[data-narrow] .s3-eula > .s3-eula-msg { flex: 1 1 100%; margin-left: 0; }
+html[data-narrow] .s3-eula > .s3-eula-msg:empty { display: none; }
+
+/* 第四步「谁能进」：正版验证、白名单两块上下排；白名单那块放不下就折行，玩家名输入框占满一行 */
+html[data-narrow] .s3-who { grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .s3-wt { height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-6); padding: var(--sp-6) var(--sp-12); }
+html[data-narrow] .s3-wnames { flex: 1 1 140px; }
+html[data-narrow] .s3-wlnote { flex: 1 1 100%; padding-right: 0; }
+
+/* 紧凑核心编辑器（接管「识别有误？更改」）：版本标签独占一行，输入框占满一行、整高都能点 */
+html[data-narrow] .s3-vcb-row { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .s3-vcb-lb { flex: 1 1 100%; }
+html[data-narrow] .s3-vcb { flex: 1 1 100%; }
+html[data-narrow] .s3-vcb-in { height: 100%; }

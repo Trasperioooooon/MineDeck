@@ -69,6 +69,31 @@ func ForgeVanillaRelPath(installerPath, mc string) string {
 	return fallback
 }
 
+// legacyInstaller 是不是老式的 Forge 安装器：install_profile.json 里是 install、versionInfo 两段的那种，到 1.12.2 的 14.23.5.2847 为止
+// （14.23.5.2851 起换成新的）。读不了的当作新的。
+func legacyInstaller(installerPath string) bool {
+	zr, err := zip.OpenReader(installerPath)
+	if err != nil {
+		return false
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if f.Name != "install_profile.json" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return false
+		}
+		defer rc.Close()
+		var prof struct {
+			VersionInfo json.RawMessage `json:"versionInfo"`
+		}
+		return json.NewDecoder(io.LimitReader(rc, 4<<20)).Decode(&prof) == nil && len(prof.VersionInfo) > 0
+	}
+	return false
+}
+
 type installerLibSpec struct {
 	rel  string // slash-separated relative path under libraries/
 	sha1 string // lowercase hex sha1; empty if installer manifest omitted it

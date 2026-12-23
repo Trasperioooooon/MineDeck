@@ -15,7 +15,7 @@ func (s *Server) handleTunnelConsole(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleConsole 通过 SSE 推送实例控制台输出（先回放历史，再实时跟踪）。
-// 带 ?expand=1 时流式展开 Java「... N more」省略堆栈（展开行带 \x01 前缀，旧界面不带此参数保持原样）。
+// 带 ?expand=1 时流式展开 Java「... N more」省略堆栈（展开行带 \x01 前缀，不带此参数保持原样）。
 func (s *Server) handleConsole(w http.ResponseWriter, r *http.Request) {
 	i, err := s.mgr.Get(r.PathValue("name"))
 	if err != nil {

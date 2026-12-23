@@ -24,7 +24,7 @@ func (c *Client) DialLocal(ctx context.Context, port int) (net.Conn, error) {
 	if port < 1 || port > 65535 {
 		return nil, &MineDeckUnavailableError{Detail: "无效的 MineDeck 端口"}
 	}
-	conn, err := c.ssh.DialContext(ctx, "tcp", localAddress(port))
+	conn, err := c.dialChannel(ctx, localAddress(port))
 	if err == nil {
 		return conn, nil
 	}
@@ -43,7 +43,45 @@ func (c *Client) DialLocal(ctx context.Context, port int) (net.Conn, error) {
 	if ctx.Err() != nil {
 		return nil, sshError(ctx, err)
 	}
+	if errors.Is(err, net.ErrClosed) {
+		return nil, &SSHUnreachableError{Detail: "打开转发通道时 SSH 连接断开了"}
+	}
 	return nil, &SSHUnreachableError{Detail: c.filter.clean(err.Error())}
+}
+
+// ssh.Client.DialContext 只等拨号结果或 ctx 到期。这里还要在客户端关闭时立即返回。
+func (c *Client) dialChannel(ctx context.Context, addr string) (net.Conn, error) {
+	type result struct {
+		conn net.Conn
+		err  error
+	}
+	ready := make(chan result)
+	go func() {
+		if !c.canOpen(ctx) {
+			return
+		}
+		conn, err := c.ssh.Dial("tcp", addr)
+		if c.canOpen(ctx) {
+			select {
+			case ready <- result{conn, err}:
+				return
+			case <-ctx.Done():
+			case <-c.done:
+			}
+		}
+		// 调用方没有接手，迟到的通道由拨号协程关闭。
+		if conn != nil {
+			conn.Close()
+		}
+	}()
+	select {
+	case r := <-ready:
+		return r.conn, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.done:
+		return nil, net.ErrClosed
+	}
 }
 
 const checkBodyLimit = 64 << 10

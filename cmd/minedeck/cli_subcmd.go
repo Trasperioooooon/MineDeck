@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/ops/catalog"
 	"minedeck/internal/web"
 )
 
@@ -64,7 +66,7 @@ func readListenRuntime(dataDir string) (listenRuntime, bool) {
 	return rt, true
 }
 
-// maybeRunSubcommand 识别 setup / passwd / auth-unban / url / token-reset / tls-regen / config 子命令。
+// maybeRunSubcommand 识别 setup / passwd / auth-unban / url / token-reset / tls-regen / tls-fingerprint / config 子命令。
 func maybeRunSubcommand(args []string) (handled bool, code int) {
 	var globalDataDir string
 	subIdx := -1
@@ -109,6 +111,8 @@ func maybeRunSubcommand(args []string) (handled bool, code int) {
 		return true, exitOnErr(runTokenResetCmd(globalDataDir, rest))
 	case "tls-regen":
 		return true, exitOnErr(runTLSRegenCmd(globalDataDir, rest))
+	case "tls-fingerprint":
+		return true, exitOnErr(runTLSFingerprintCmd(globalDataDir, rest))
 	case "config":
 		return true, exitOnErr(runConfigCmd(globalDataDir, rest))
 	case "tos":
@@ -879,6 +883,78 @@ func runTLSRegenCmd(globalDir string, args []string) error {
 	return nil
 }
 
+// runTLSFingerprintCmd 只读打印当前 HTTPS 证书的 SHA-256 指纹：不调 app.Init()，不建目录，不写任何文件，
+// 配置照 url 的离线分支用 readConfigReadOnly 直接读 config.json。指纹算法与 tls-regen / setup 打出的一致
+// （都走 web.CertFingerprint）。
+func runTLSFingerprintCmd(globalDir string, args []string) error {
+	fs := flag.NewFlagSet("tls-fingerprint", flag.ContinueOnError)
+	dirFlag := fs.String("datadir", globalDir, "数据目录")
+	pos, err := parseInterspersedFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return fmt.Errorf("tls-fingerprint 不接受额外位置参数：%s", strings.Join(pos, " "))
+	}
+	dataDir, err := resolveDataDirForCLI(*dirFlag)
+	if err != nil {
+		return err
+	}
+
+	// 用哪张证书：只认服务正在用的那一张，也就是配置里的 TLSCertFile（setup --tls-cert 的自有证书和内置自签证书都写在这里）。
+	// 不退到数据目录里去找自签证书：换过证书、改成反向代理以后那里可能还留着旧的，打出来就是错的指纹（Codex 12-19 复审）。
+	// config.json 不存在或没开内置 HTTPS 时说没有启用；读不了（多半是没用 sudo，数据目录只有 minedeck 用户进得去）提示 sudo；
+	// 读得到但解析不了直接报错，不猜。
+	b, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return errors.New("当前未启用内置 HTTPS，无法查询证书指纹")
+	case errors.Is(err, os.ErrPermission):
+		return fmt.Errorf("无权限读取配置文件，请运行 sudo -u minedeck minedeck tls-fingerprint（%v）", err)
+	case err != nil:
+		return fmt.Errorf("读取配置文件失败：%v", err)
+	}
+	var cfg app.Config
+	if err := json.Unmarshal(bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF}), &cfg); err != nil {
+		return fmt.Errorf("配置文件 config.json 解析失败，无法确定当前使用的证书：%v", err)
+	}
+	if !cfg.HasTLS() {
+		return errors.New("当前未启用内置 HTTPS，无法查询证书指纹")
+	}
+	certPath := strings.TrimSpace(cfg.TLSCertFile)
+	if !filepath.IsAbs(certPath) {
+		// setup --tls-cert 收相对路径时原样存下；服务（minedeck.service 的 WorkingDirectory）在数据目录里运行，
+		// 按数据目录解析，和服务读到的是同一张，不按运行这条命令时所在的目录。
+		certPath = filepath.Join(dataDir, certPath)
+	}
+	raw, err := os.ReadFile(certPath)
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return fmt.Errorf("无权限读取证书文件 %s，请运行 sudo -u minedeck minedeck tls-fingerprint（%v）", certPath, err)
+		}
+		return fmt.Errorf("读取证书文件 %s 失败：%v", certPath, err)
+	}
+
+	// 取 PEM 里第一张 CERTIFICATE 块（叶证书）
+	var der []byte
+	for rest := raw; len(rest) > 0; {
+		block, r := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		rest = r
+		if block.Type == "CERTIFICATE" {
+			der = block.Bytes
+			break
+		}
+	}
+	if der == nil {
+		return fmt.Errorf("证书文件中未找到证书：%s", certPath)
+	}
+	fmt.Printf("证书 SHA-256 指纹：\n  %s\n证书文件：%s\n", web.CertFingerprint(der), certPath)
+	return nil
+}
+
 func runConfigCmd(globalDir string, args []string) error {
 	if err := rejectPlainPasswordFlag(args); err != nil {
 		return err
@@ -896,6 +972,7 @@ func runConfigCmd(globalDir string, args []string) error {
 	trustedProxies := fs.String("trusted-proxies", "", "受信任反向代理 IP/CIDR（逗号分隔）")
 	allowedHosts := fs.String("allowed-hosts", "", "整份替换允许访问的 Host 列表（逗号分隔）")
 	addAllowedHost := fs.String("add-allowed-host", "", "向允许访问的 Host 列表追加一项或多项（逗号分隔，保留既有项）")
+	publicHost := fs.String("public-host", "", "玩家直连本服务器时使用的公网地址（域名或 IP，不含端口；仅用于显示；空字符串清除）")
 
 	pos, err := parseInterspersedFlags(fs, args)
 	if err != nil {
@@ -914,6 +991,7 @@ func runConfigCmd(globalDir string, args []string) error {
 	var changed []string
 	var normalizedMode string
 	var cleanedServersDir, cleanedBackupsDir, cleanedUpdateRepo string
+	var cleanedPublicHost string
 	var parsedProxies, parsedHosts, addHosts []string
 
 	if visited["allow-local-ai-url"] {
@@ -993,9 +1071,18 @@ func runConfigCmd(globalDir string, args []string) error {
 		payload["addAllowedHosts"] = addHosts
 		changed = append(changed, fmt.Sprintf("addAllowedHosts=%v", addHosts))
 	}
+	if visited["public-host"] {
+		h, err := catalog.NormPublicHost(*publicHost)
+		if err != nil {
+			return err
+		}
+		cleanedPublicHost = h
+		payload["publicHost"] = cleanedPublicHost
+		changed = append(changed, fmt.Sprintf("publicHost=%q", cleanedPublicHost))
+	}
 
 	if len(payload) == 0 {
-		return errors.New("请至少指定一项要修改的配置（如 --allow-local-ai-url=true、--allow-local-webhook-url=true、--allow-remote-javaagent=true、--servers-dir、--backups-dir、--update-repo）")
+		return errors.New("请至少指定一项要修改的配置（如 --allow-local-ai-url=true、--allow-local-webhook-url=true、--allow-remote-javaagent=true、--servers-dir、--backups-dir、--update-repo、--public-host）")
 	}
 
 	dataDir, err := resolveDataDirForCLI(*dirFlag)
@@ -1062,6 +1149,9 @@ func runConfigCmd(globalDir string, args []string) error {
 			}
 			if visited["add-allowed-host"] {
 				c.AllowedHosts = web.MergeAllowedHosts(c.AllowedHosts, addHosts, activePort, len(c.TrustedProxies) == 0)
+			}
+			if visited["public-host"] {
+				c.PublicHost = cleanedPublicHost
 			}
 			return web.ValidateListenConfig(*c)
 		})

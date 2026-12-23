@@ -17,6 +17,7 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { mapFileErr } from "../../parts/world-file.js";
 import { svg as pxSvg } from "../../lib/pixel16.js";
 
 export const styles = ["pages/inst-world.css"];
@@ -35,7 +36,7 @@ function fmtBytes(bytes) {
 }
 
 function fmtDate(iso) {
-  if (!iso) return "";
+  if (!iso || iso.startsWith("0001-")) return ""; // Go 的零值时间：没有记下来
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return String(iso);
   const p = n => String(n).padStart(2, "0");
@@ -235,7 +236,8 @@ export function mount(ctx, shell) {
 
   async function uploadZip(file) {
     if (!file) return;
-    srcErr = "";
+    srcErr = mapFileErr(file, local);
+    if (srcErr) { render(); return; }
     uploadPct = 0;
     scanning = false;
     render();
@@ -599,14 +601,26 @@ export function mount(ctx, shell) {
         pt.oldBytes > 0 ? `原存档 ${fmtBytes(pt.oldBytes)}` : "",
         pt.keptBytes > 0 ? `已保留地图 ${fmtBytes(pt.keptBytes)}` : "",
       ].filter(Boolean).join(" · ");
+      const date = fmtDate(pt.created);
+      const line = [date ? `${date} 导入` : "", pt.source, sizes].filter(Boolean).join(" · ");
+      // 要人动手的：原因和要看的文件夹直接写出来（局域网设备上后端只给一句「在这台电脑上查看」，不给路径）
+      const manual = pt.state === "stuck" || pt.state === "unreadable";
+      const where = (manual && pt.stuck) || [];
       return h("div", { class: "wd-pt", "data-pt-id": pt.id },
         h("div", { class: "wd-pn" },
-          h("span", { class: "wd-pn-nm", text: pt.candidate || pt.source || pt.id }),
+          h("span", { class: "wd-pn-nm", text: pt.candidate || pt.source || (pt.state === "unreadable" ? "无法读取的换地图记录" : pt.id) }),
           h("span", { class: `wd-tag ${tagCls}`.trim(), "data-tip": tagTip + (pt.error ? `\n原因：${pt.error}` : ""), text: tagText }),
           h("span", { class: "k-sp" }),
           acts,
         ),
-        h("div", { class: "wd-ps", text: `${fmtDate(pt.created)} 导入 · ${pt.source || ""}${sizes ? ` · ${sizes}` : ""}` }),
+        line ? h("div", { class: "wd-ps", text: line }) : null,
+        manual && (pt.error || where.length)
+          ? h("div", { class: "wd-pw" },
+              pt.error ? h("div", { text: `原因：${pt.error}` }) : null,
+              where.length ? h("div", { text: "请检查以下文件夹：" }) : null,
+              ...where.map(x => h("div", { class: "k-mono", text: x })),
+            )
+          : null,
       );
     }));
 
@@ -627,6 +641,13 @@ export function mount(ctx, shell) {
 
     ctx.el.replaceChildren(h("div", { class: "wd-map" }, h("div", { class: "wd-home" }, leftCol, rightCol)));
   }
+
+  const issueList = list => h("div", { class: "wd-issues" }, ...list.map(it => h("div", {
+    class: `wd-nt is-${it.sev || "info"}`,
+  },
+    h("span", { html: icon(it.sev === "block" || it.sev === "confirm" || it.sev === "warn" ? "warn" : "info") }).firstElementChild,
+    h("span", { text: it.msg }),
+  )));
 
   function renderPick() {
     const cands = (scan && scan.candidates) || [];
@@ -653,7 +674,7 @@ export function mount(ctx, shell) {
           h("div", { class: "wd-cm-n", text: (c.meta && c.meta.levelName) || c.folderName || c.id }),
           h("div", { class: "wd-cm-s", text: `${c.root || c.folderName || ""} · ${fmtBytes(c.bytes)}` }),
         ),
-        blocked ? h("span", { class: "wd-tag is-bad", text: "无法导入" }) : null,
+        blocked ? h("span", { class: "wd-tag is-bad", "data-tip": c.issues.filter(x => x.sev === "block").map(x => x.msg).join("\n"), text: "无法导入" }) : null,
       );
     }));
     const candLw = h("div", { class: "wd-lw" }, candList);
@@ -683,6 +704,9 @@ export function mount(ctx, shell) {
       h("dt", { text: "说明书" }), readmeNode,
     );
 
+    // 这张地图自己的问题（一张都不能用时原因只写在这里，不在 scan.issues 里）
+    const curIssues = Array.isArray(cur.issues) && cur.issues.length ? issueList(cur.issues) : null;
+
     const nextBtn = h("button", {
       type: "button",
       class: "k-btn k-btn-pri",
@@ -694,7 +718,7 @@ export function mount(ctx, shell) {
       cov,
       h("div", { class: "wd-scols" },
         h("section", { class: "wd-col" }, h("div", { class: "wd-hd" }, h("span", { class: "wd-t", text: "地图" }), h("span", { class: "wd-n", text: String(cands.length) })), candLw),
-        h("section", { class: "wd-col" }, h("div", { class: "wd-hd" }, h("span", { class: "wd-t", text: "地图详情" })), facts),
+        h("section", { class: "wd-col" }, h("div", { class: "wd-hd" }, h("span", { class: "wd-t", text: "地图详情" })), curIssues, facts),
       ),
       h("div", { class: "wd-foot" },
         h("button", { type: "button", class: "k-btn", text: "上一步", onclick: () => { resetFlow(); render(); } }),
@@ -706,12 +730,7 @@ export function mount(ctx, shell) {
 
   function renderCheck() {
     const [relCls, relText] = relationMeta(plan.relation);
-    const issuesEl = h("div", { class: "wd-issues" }, ...(plan.issues || []).map(it => h("div", {
-      class: `wd-nt is-${it.sev || "info"}`,
-    },
-      h("span", { html: icon(it.sev === "block" || it.sev === "confirm" || it.sev === "warn" ? "warn" : "info") }).firstElementChild,
-      h("span", { text: it.msg }),
-    )));
+    const issuesEl = issueList(plan.issues || []);
     const issuesLw = h("div", { class: "wd-lw" }, issuesEl);
     scrolls.push(attachVScroll({ wrap: issuesLw, list: issuesEl }));
 

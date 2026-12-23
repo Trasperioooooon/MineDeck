@@ -1,0 +1,49 @@
+/* 连接 AI 服务商的弹窗（说明在 ai-connect.js 开头）。弹窗外 26 / 8，里面的块圆角 10，框 40 高，主键 36 高胶囊，同规范。 */
+.aic-mask { position: fixed; left: 0; right: 0; top: 40px; bottom: 0; z-index: 40; display: grid; place-items: center; background: rgb(var(--shadow-rgb) / .32); backdrop-filter: blur(2px); }
+[data-theme="dark"] .aic-mask { background: rgb(0 0 0 / .56); }
+.aic-mask.enter { animation: aic-in .22s cubic-bezier(.2, .7, .2, 1) both; } .aic-mask.leave { animation: aic-out .14s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
+@keyframes aic-in { from { opacity: 0; } } @keyframes aic-out { to { opacity: 0; } } @keyframes aic-spin { to { transform: rotate(360deg); } }
+.aic [hidden] { display: none !important; }
+.aic { width: 440px; max-width: calc(100vw - 32px); max-height: calc(100vh - 88px); box-sizing: border-box; padding: 8px; border-radius: 26px; background: var(--surface); box-shadow: var(--elev-3); display: flex; flex-direction: column; }
+.aic-h { flex: none; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 12px; }
+.aic-h:has([data-back]) { padding-left: 4px; }
+.aic-h h3 { flex: 1; min-width: 0; margin: 0; display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; font-weight: 600; }
+.aic-ib { width: 36px; height: 36px; border: 0; border-radius: 18px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; flex: none; }
+.aic-ib:hover { background: var(--hover); color: var(--text); } .aic-ib .ico { width: 16px; height: 16px; }
+.aic-b { min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 16px; padding: 4px 12px 12px; }
+.aic-b:has(> .aic-l) { padding: 0; }
+/* 服务商的图标：单色，跟着文字色 */
+.aic-lg { width: 28px; height: 28px; border-radius: 8px; flex: none; display: grid; place-items: center; background: var(--field); color: var(--text); }
+.aic-lg .im { width: 18px; height: 18px; background: currentColor; -webkit-mask: var(--u) center / contain no-repeat; mask: var(--u) center / contain no-repeat; }
+.aic-lg .ico { width: 15px; height: 15px; } .aic-lg.s { width: 24px; height: 24px; border-radius: 7px; } .aic-lg.s .im { width: 15px; height: 15px; }
+.aic-lg.l { width: 40px; height: 40px; border-radius: 10px; } .aic-lg.l .im { width: 24px; height: 24px; }
+.aic-lg.t { width: 14px; height: 14px; background: none; border-radius: 0; } .aic-lg.t .im { width: 14px; height: 14px; }
+.aic-l { display: flex; flex-direction: column; gap: 2px; }
+.aic-r { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px 0 8px; border: 0; border-radius: 10px; flex: none; background: none; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+.aic-r:hover, .aic-r:focus-visible { background: var(--hover); outline: none; } .aic-r.on { background: var(--accent-subtle); }
+.aic-r .nm { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aic-r .nt { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--faint); } .aic-r .nt .ico { width: 13px; height: 13px; color: var(--success-text); }
+.aic-r.mono { height: 40px; padding: 0 12px; } .aic-r.mono .nm { font-family: var(--mono); font-size: 12.5px; font-weight: 400; } .aic-r.mono.on .nm { color: var(--accent-text); }
+.aic-r .ab { display: flex; align-items: center; gap: 6px; color: var(--muted); } .aic-r .ab .ico { width: 14px; height: 14px; }
+.aic-r .ab em { font-style: normal; font-size: 11.5px; color: var(--faint); } .aic-r .ab em.w { color: var(--warning-text); }
+.aic-r .pr { width: 92px; text-align: right; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.aic-f { display: flex; flex-direction: column; gap: 6px; }
+.aic-f .lb { display: flex; align-items: center; height: 18px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.aic-f .lb a { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--accent-text); text-decoration: none; } .aic-f .lb a:hover { text-decoration: underline; } .aic-f .lb a .ico { width: 13px; height: 13px; }
+.aic-f .er { font-size: 12px; line-height: 18px; color: var(--danger-text); }
+.aic-in { display: flex; align-items: center; height: 40px; padding: 0 12px; border-radius: 10px; box-sizing: border-box; background: var(--field); border: 1px solid var(--border); }
+.aic-in:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+.aic-in.bad { border-color: color-mix(in srgb, var(--danger-text) 70%, var(--border)); }
+.aic-in input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; font: inherit; font-size: 14px; color: var(--text); } .aic-in input::placeholder { color: var(--faint); font-family: var(--font); font-size: 13px; }
+.aic-in.mono input { font-family: var(--mono); font-size: 12.5px; }
+.aic-ep { display: flex; flex-wrap: wrap; gap: 6px; }
+.aic-ep button { height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--border); background: none; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.aic-ep button:hover { background: var(--hover); color: var(--text); } .aic-ep button.on { background: var(--accent-subtle); border-color: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--accent-text); font-weight: 500; }
+.aic-sg { display: flex; height: 40px; padding: 3px; box-sizing: border-box; border-radius: 10px; background: var(--field); border: 1px solid var(--border); }
+.aic-sg button { flex: 1; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; } .aic-sg button.on { background: var(--accent-subtle); color: var(--accent-text); font-weight: 500; }
+.aic-adv { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; height: 28px; margin: -4px 0 -4px -6px; padding: 0 8px 0 4px; border: 0; border-radius: 14px; background: none; font: inherit; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.aic-adv:hover { background: var(--hover); color: var(--text); } .aic-adv .ico { width: 14px; height: 14px; transition: transform .2s; } .aic-adv[aria-expanded="true"] .ico { transform: rotate(90deg); }
+.aic-av { display: flex; flex-direction: column; gap: 16px; }
+.aic-ft { margin: 0 -4px -4px; }
+.aic-go { width: 100%; height: 36px; border: 0; border-radius: 18px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--accent-solid); color: var(--on-accent); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.aic-go:hover { background: var(--accent-solid-hov); } .aic-go .ico { width: 15px; height: 15px; } .aic-spin { animation: aic-spin .9s linear infinite; }

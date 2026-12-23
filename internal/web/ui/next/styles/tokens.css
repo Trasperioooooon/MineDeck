@@ -5,7 +5,7 @@
    - 派生色同时接进了对比度测试（internal/themes），测试从这里读混法，改了这里测试跟着算。 */
 
 :root {
-  /* 字体栈：同旧界面 app.css（字体文件在 ui/fonts/，由 index.html 挂 fonts.css） */
+  /* 字体栈（字体文件在 ui/fonts/，由 index.html 挂 fonts.css） */
   --font: "MD Geist", "MD Noto Sans SC", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
   --mono: "MD Geist Mono", "MD Noto Sans SC", "Cascadia Mono", Consolas, "Microsoft YaHei UI", "SF Mono", Menlo, monospace;
 
@@ -118,7 +118,7 @@
   --z-block: 70;
   --z-tip: 1000;
 
-  /* 不随方案变的固定色：窗口关闭键悬停时的系统红和上面的叉（同旧界面、同 Windows 11） */
+  /* 不随方案变的固定色：窗口关闭键悬停时的系统红和上面的叉（同 Windows 11） */
   --win-close: #c42b1c;
   --on-win-close: #ffffff;
 
@@ -283,9 +283,11 @@
   --term-cmd-hov: color-mix(in srgb, var(--term-cmd) 32%, var(--term-bg));
   --term-err-bg: color-mix(in srgb, var(--term-err) 13%, var(--term-bg));
   --term-warn-bg: color-mix(in srgb, var(--term-warn) 13%, var(--term-bg));
+  --term-ok-bg: color-mix(in srgb, var(--term-cmd) 13%, var(--term-bg));
   --term-pre-bg: color-mix(in srgb, #000000 32%, var(--term-bg));
   --term-err-ring: inset 0 0 0 1px color-mix(in srgb, var(--term-err) 26%, transparent);
   --term-warn-ring: inset 0 0 0 1px color-mix(in srgb, var(--term-warn) 26%, transparent);
+  --term-ok-ring: inset 0 0 0 1px color-mix(in srgb, var(--term-cmd) 26%, transparent);
   --term-focus: inset 0 0 0 1.5px color-mix(in srgb, var(--term-cmd) 55%, transparent);
   --term-thumb: color-mix(in srgb, var(--term-fg) 34%, transparent);
   --term-thumb-hov: color-mix(in srgb, var(--term-fg) 55%, transparent);
@@ -377,4 +379,52 @@
   /* ---- 阶段 6：AI 助手面板、工具箱 ---- */
 
   /* ---- 阶段 6 结束 ---- */
+}
+
+/* ================= 窄屏 ================= */
+/* 浏览器里宽度小于 1024 时（js/shell/scale.js 在 <html> 上设 data-narrow）换的一档：手指点的东西大一号、字大半号，
+   版心跟着屏幕宽走。别的样式表照旧引用同一个名字，不用知道现在是哪一档。写窄屏规则的办法见 design-system/前端结构.md。 */
+html[data-narrow] {
+  /* 标题栏在窄屏里不画，只剩刘海那一条：弹窗遮罩、右上角提示、整页状态都从它下面算起 */
+  --h-titlebar: env(safe-area-inset-top, 0px);
+
+  --h-field: 44px;
+  --h-btn: 42px;
+  --h-pill: 38px;
+  --h-chip: 36px;
+  --h-nav: 48px;
+  --h-bar: 58px;
+  --w-switch: 44px;
+  --h-switch: 26px;
+
+  /* 两边各留 12；平板竖着时不铺满，最宽 720 */
+  --w-page: min(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px), 720px);
+  --w-welcome: var(--w-page);
+  --pad-col: 14px;
+  --pad-page-bottom: calc(86px + env(safe-area-inset-bottom, 0px) + var(--kb, 0px));
+
+  --fs-tag: 11px;
+  --fs-tiny: 11.5px;
+  --fs-mini: 12px;
+  --fs-small: 12.5px;
+  --fs-label: 13px;
+  --fs-text: 14px;
+  --fs-title: 14.5px;
+  --fs-body: 15px;
+  --fs-sub: 16px;
+  --fs-input: 16px; /* 能打字的地方：小于 16 时 iOS 一点就把整页放大 */
+  --fs-h3: 17px;
+  --fs-addr: 17px; /* 局域网地址带端口正好一行放得下 */
+  --fs-h1: 23px;
+  --lh-h1: 31px;
+
+  /* 离屏幕底边多远放贴底的东西（底部胶囊、向导的上一步下一步）：让开手势条，键盘开着时再让开键盘 */
+  --gap-bottom: calc(12px + env(safe-area-inset-bottom, 0px) + var(--kb, 0px));
+}
+
+/* 软键盘开着时底部胶囊已收起（shell.css 的 html[data-kb] .dock），页面底边不再给它留 86：
+   只留一点空再让开键盘，打字的地方正好贴在键盘上面。
+   向导的「上一步 / 下一步」打字时不收，它在的时候（没有 hidden）照旧留 86，不然最后一截内容会压在它下面、点不到 */
+html[data-narrow][data-kb]:has(.wnav[hidden]) {
+  --pad-page-bottom: calc(var(--sp-12) + var(--kb, 0px));
 }

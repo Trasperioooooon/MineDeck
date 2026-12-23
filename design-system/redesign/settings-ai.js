@@ -77,6 +77,7 @@
       note: "官方支持地区不含中国大陆，国内网络通常无法直连。默认开启服务端回退（拒答时自动切换模型，Beta）。" },
     { id: "custom", name: "自定义", url: "", note: "支持任意 OpenAI 兼容接口或 Claude 协议中转地址，可自定义鉴权与思考回传策略。注意：中转服务商可查看全部对话内容与 API Key。" },
   ];
+  window.SAI_PRESETS = PRESETS; // 新草图（settings-ai2.js）也用这一份，不另抄
   const PRE = Object.fromEntries(PRESETS.map(p => [p.id, p]));
   const PROTOS = [["openai", "OpenAI 兼容"], ["anthropic", "Claude"]];
   const AUTHS = [["", "默认"], ["bearer", "仅 Bearer"], ["api-key", "仅 api-key"], ["both", "同时发送"]];

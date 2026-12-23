@@ -210,7 +210,8 @@ func TestStage5Batch2RoutesEndToEnd(t *testing.T) {
 	e.call(t, "POST", "/api/tunnels", `{"provider":"custom","name":"1234567890123456789012345678901","serverAddr":"frp.example.com","serverPort":7000,"remotePort":25568,"localPort":25565}`, 400)
 
 	// ---- B5-13: 停用 AI 后 GET /api/app 带 aiDisabled:true ----
-	e.call(t, "PUT", "/api/ai/provider", `{"preset":""}`, 200)
+	e.call(t, "PUT", "/api/ai/profiles", `{"preset":"deepseek","activate":true}`, 200)
+	e.call(t, "DELETE", "/api/ai/profiles/"+e.aiSettings(t).Data.Active, "", 200)
 	appBody := e.call(t, "GET", "/api/app", "", 200).Body.String()
 	if !strings.Contains(appBody, `"aiDisabled":true`) {
 		t.Fatalf("停用 AI 后 GET /api/app 应带 aiDisabled:true：%s", appBody)

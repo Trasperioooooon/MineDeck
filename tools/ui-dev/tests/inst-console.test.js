@@ -15,7 +15,7 @@ module.exports = {
       ["raw", "/settings/raw"],
       ["backups", "/world/backups"],
       ["mods", "/addons"],
-      ["res", "/addons"], // 旧界面 beta.3 以前的标签编号（旧界面 app.js 的 DETAIL_OLD_TABS 同样认）
+      ["res", "/addons"], // 旧界面 beta.3 以前的标签编号
       ["cart", "/addons"],
       ["gameai", "/ext/gameai"],
     ]) {
@@ -57,7 +57,7 @@ module.exports = {
       await page.waitForSelector(".in-ctb");
       const where = local ? "经 SSH 转发打开（本机）" : "别的设备打开";
       t.eq(await dirBtns(page), [], `Linux ${where}：控制台不出打开文件夹的键`);
-      t.eq(await menuLabels(page), ["导出交接包…", "重新安装核心…", "删除服务器…"], `Linux ${where}：「···」里不出「打开服务器文件夹」`);
+      t.eq(await menuLabels(page), ["导出交接包…", "重新安装核心…", "故障记录…", "删除服务器…"], `Linux ${where}：「···」里不出「打开服务器文件夹」`);
     }
   },
 
@@ -503,7 +503,7 @@ module.exports = {
     await page.waitForSelector(".in-head");
     await rcOpenMore(page);
     const labels = await page.$$eval("#menus .k-menu-it .k-menu-lbl", els => els.map(e => e.textContent));
-    t.eq(labels, ["打开服务器文件夹", "导出交接包…", "重新安装核心…", "删除服务器…"], "「···」第四项是「重新安装核心…」，在导出交接包下面");
+    t.eq(labels, ["打开服务器文件夹", "导出交接包…", "重新安装核心…", "故障记录…", "删除服务器…"], "「···」第四项是「重新安装核心…」，在导出交接包下面");
     t.eq(await rcItem(page), { dis: "true", tip: "需先停止服务器" }, "开着时灰着并写明原因");
     await page.click(RC_ITEM, { force: true }); // 灰着的照样能点（aria-disabled，Playwright 默认不点）
     await t.until(() => page.evaluate(() => document.querySelector(".k-tip.is-on")?.textContent === "需先停止服务器"), "开着时点了在那一项旁边弹出原因");
@@ -832,7 +832,37 @@ module.exports = {
     });
     const lanPage = await t.open(instUrl("机械动力整合包", "console"));
     await lanPage.waitForSelector(".in-dg .in-dgj");
-    t.eq(await lanPage.locator(".in-dg .in-dgj").getAttribute("aria-disabled"), "true", "Windows 局域网非管理员下「重新下载 Java 17」应保持置灰");
+    const lanBtn = lanPage.locator(".in-dg .in-dgj");
+    t.eq(await lanBtn.getAttribute("aria-disabled"), "true", "Windows 局域网非管理员下「重新下载 Java 17」应保持置灰");
+    const disStyle = await lanPage.evaluate(() => {
+      const el = document.querySelector(".in-dg .in-dgj");
+      const dg = document.querySelector(".in-dg");
+      const probe = document.createElement("span");
+      probe.style.background = "var(--term-field)";
+      dg.appendChild(probe);
+      try {
+        const cs = getComputedStyle(el);
+        return {
+          cursor: cs.cursor,
+          opacity: parseFloat(cs.opacity),
+          bg: cs.backgroundColor,
+          wantBg: getComputedStyle(probe).backgroundColor,
+        };
+      } finally {
+        probe.remove();
+      }
+    });
+    t.eq(disStyle.cursor, "not-allowed", "灰着时鼠标指针应为禁用态");
+    t.ok(disStyle.opacity < 1, `灰着时透明度应小于 1（实际 ${disStyle.opacity}）`);
+    t.eq(disStyle.bg, disStyle.wantBg, "灰着时底色应换为次要底而非强调色");
+    await lanBtn.click({ force: true });
+    await lanPage.waitForSelector(".k-tip.is-on");
+    t.ok(
+      (await lanPage.textContent(".k-tip")).includes("重新下载 Java 仅支持在运行 MineDeck 的电脑上操作"),
+      "灰着时点击仍应弹出不可操作原因",
+    );
+    t.ok(!(await lanBtn.evaluate(el => el.classList.contains("is-busy"))), "灰着时点击不应进入下载中状态");
+    t.eq(await lanPage.locator(".in-dg").count(), 1, "灰着时点击后横幅应保持显示");
   },
 };
 

@@ -54,7 +54,7 @@ func TestModelsFallback(t *testing.T) {
 		t.Fatalf("不该去请求：%v %+v 请求 %d", err, ml, len(f.requests()))
 	}
 	// 按量地址 404：退回建议，不把 404 当成失败
-	_ = s.SetProvider(ProviderPatch{Preset: strp("mimo"), BaseURL: strp(f.srv.URL + "/v1"), Key: strp("sk-test-0123")})
+	_ = saveActiveProfile(s, ProfilePatch{Preset: strp("mimo"), BaseURL: strp(f.srv.URL + "/v1"), Key: strp("sk-test-0123")})
 	ml, err = s.Models(ctx, ModelsRequest{Preset: "mimo", BaseURL: f.srv.URL + "/v1"})
 	if err != nil || ml.Source != "preset" || ml.Models[0].ID != "mimo-v2.6-pro" || ml.Warning == "" {
 		t.Fatalf("404 应退回建议：%v %+v", err, ml)
@@ -77,7 +77,7 @@ func TestModelsFallbackStatuses(t *testing.T) {
 		_, _ = w.Write([]byte(replies[n].body))
 	})
 	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client()})
-	_ = s.SetProvider(ProviderPatch{Preset: strp("mimo"), BaseURL: strp(f.srv.URL + "/v1"), Key: strp("sk-test-0123")})
+	_ = saveActiveProfile(s, ProfilePatch{Preset: strp("mimo"), BaseURL: strp(f.srv.URL + "/v1"), Key: strp("sk-test-0123")})
 	ctx := context.Background()
 	for _, r := range replies {
 		ml, err := s.Models(ctx, ModelsRequest{Preset: "mimo", BaseURL: f.srv.URL + "/v1"})

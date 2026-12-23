@@ -115,8 +115,14 @@ export function mountDock({ dock, wnav, pages }) {
   let aiPref = true;
   try { aiPref = localStorage.getItem("amh_dock_ai") !== "0"; } catch { /* 存储不可用 */ }
   let aiBackendOn = true;
+  let aiPending = false; // 没连服务商也可能有外部 AI 的操作等着确认，这时要有地方点进去
   const syncAIVisible = () => {
-    aiBtn.hidden = !(aiPref && aiBackendOn);
+    aiBtn.hidden = !(aiPref && (aiBackendOn || aiPending));
+  };
+  const setAIPending = on => {
+    if (aiPending === !!on) return;
+    aiPending = !!on;
+    syncAIVisible();
   };
   const setAIVisible = visible => {
     aiBackendOn = !!visible;
@@ -437,6 +443,7 @@ export function mountDock({ dock, wnav, pages }) {
     setAIVisible,
     setDockAIPref,
     setAIActive,
+    setAIPending,
     onAI(fn) {
       aiHandler = typeof fn === "function" ? fn : null;
       return () => { if (aiHandler === fn) aiHandler = null; };

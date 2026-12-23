@@ -657,3 +657,25 @@
   border-radius: var(--r-block);
   corner-shape: var(--corner);
 }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 浏览和待装清单两栏改成一栏往下排（按 DOM 先后：先浏览、后清单），整页自己滚、列表不限高
+   （要翻页的列表改看整页滚到哪取下一批，见 kit/scroll.js）。栏目头放不下一行就折行，搜索框独占一行；
+   卡片手机上单列、平板竖着时两列。悬停才露出的「移除」键窄屏里一直显示、按的范围往外扩一圈；
+   外链图标画大一号并挤到行尾（见下面，不靠透明扩区免得盖住卡片中间的点击） */
+html[data-narrow] .mc-root {
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-narrow] .mc-head { flex-wrap: wrap; row-gap: var(--sp-6); }
+html[data-narrow] .mc-title { flex-wrap: wrap; white-space: normal; }
+html[data-narrow] .mc-findin { flex: 1 1 100%; width: auto; }
+html[data-narrow] .mc-lwrap { flex: none; }
+html[data-narrow] .mc-grid { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+html[data-narrow] .mc-drop { height: auto; min-height: var(--h-nav); padding: var(--sp-6) var(--sp-10); text-align: center; }
+html[data-narrow] .mc-unpick { position: relative; opacity: 1; }
+html[data-narrow] .mc-unpick::before { content: ""; position: absolute; inset: -4px; }
+/* 外链图标只有 20 见方，手指按不到：窄屏里直接画大一号、名字撑满把它挤到行尾（不靠透明扩区，
+   免得盖住卡片中间的点击——卡片中间要点一下是加入清单） */
+html[data-narrow] .mc-name { flex: 1; }
+html[data-narrow] .mc-ext { width: var(--h-chip); height: var(--h-chip); }

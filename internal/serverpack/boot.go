@@ -19,6 +19,7 @@ import (
 
 	"minedeck/internal/diag"
 	"minedeck/internal/inst"
+	"minedeck/internal/mclog"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/procutil"
 )
@@ -112,7 +113,7 @@ func Boot(ctx context.Context, opt BootOptions) (BootResult, error) {
 		sc := bufio.NewScanner(out)
 		sc.Buffer(make([]byte, 64<<10), 4<<20)
 		for sc.Scan() {
-			line := strings.TrimRight(decodeLine(sc.Bytes()), "\r")
+			line := mclog.StripPrompt(strings.TrimRight(decodeLine(sc.Bytes()), "\r"))
 			mu.Lock()
 			res.LineCount++
 			res.Lines = append(res.Lines, line)

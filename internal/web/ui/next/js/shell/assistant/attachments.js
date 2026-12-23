@@ -22,6 +22,27 @@ const EXEC_EXTS = new Set([".jar", ".exe", ".dll", ".bat", ".cmd", ".ps1", ".msi
 
 let seq = 0;
 
+/** token 数的短格式：过万写 «12.3k»（圆环悬停、弹窗里用） */
+export function fmtTokens(n) {
+  const v = Number(n) || 0;
+  if (v >= 10000) return `${(v / 1000).toFixed(1)}k`;
+  return v.toLocaleString("en-US");
+}
+
+/** 提案有效期的倒计时文字；left 是剩多少秒（NaN 表示没有有效期） */
+export function fmtExpires(iso) {
+  const diff = Math.ceil((Date.parse(iso) - Date.now()) / 1000);
+  if (!Number.isFinite(diff)) return { text: "", soon: false, left: NaN };
+  if (diff <= 0) return { text: "已过期", soon: true, left: 0 };
+  const m = Math.floor(diff / 60);
+  const s = diff % 60;
+  return {
+    text: m > 0 ? `剩 ${m}:${String(s).padStart(2, "0")}` : `剩 ${s} 秒`,
+    soon: diff <= 60,
+    left: diff,
+  };
+}
+
 export function fmtSize(n) {
   if (!Number.isFinite(n) || n < 0) return "0 B";
   if (n < 1024) return `${n} B`;

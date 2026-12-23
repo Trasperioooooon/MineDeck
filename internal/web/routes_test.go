@@ -79,8 +79,8 @@ const (
 
 func newFullEnv(t *testing.T) *fullEnv {
 	t.Helper()
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	old := []string{app.Base, app.ServersDir, app.BackupsDir, app.CacheDir, app.RuntimesDir}
 	resetLoginLimiterForTest()
@@ -133,7 +133,7 @@ func newFullEnv(t *testing.T) *fullEnv {
 	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), HTTP: nd.client(), Mirrors: dl.GHMirrors})
 	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: 27333})
 	asst := catalog.NewAssistant(reg, aiSvc, Token)
-	mcpSvc := catalog.NewMCP(reg, Token)
+	mcpSvc := catalog.NewMCP(reg, Token, aiSvc, mcp.Links{})
 	mcpSvc.Start(27333, 27333)
 	e := &fullEnv{h: New(mgr, tun, reg, asst, WithMCP(mcpSvc)), mgr: mgr, tunID: tt.ID, dials: nd, asst: asst, mcp: mcpSvc}
 	e.call(t, "PUT", "/api/config", `{"lanPassword":"`+lanPass+`","listenLan":true,"webhookUrl":"https://hook.example/x?access_token=`+hookToken+`"}`, 200)
@@ -365,9 +365,11 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", "/api/ai/models", `{}`, 400, "先选择服务商", nil},
 		{"PUT", "/api/ai/quota", `{"assistant":200000}`, 200, "", nil},
 		{"PUT", "/api/ai/prices", `{"prices":[{"model":"deepseek-v4-flash","currency":"CNY","input":2,"output":8}]}`, 200, "", nil},
-		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
-		{"PUT", "/api/ai/provider", `{"preset":"deepseek"}`, aiProviderRemoteCode, "", []reqOpt{fromLAN}},
-		{"PUT", "/api/ai/provider", `{"preset":"ollama","model":"qwen3:8b"}`, ollamaCode, "", nil},
+		{"PUT", "/api/ai/profiles", `{"activate":true,"preset":"deepseek"}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"PUT", "/api/ai/profiles", `{"activate":true,"preset":"deepseek"}`, aiProviderRemoteCode, "", []reqOpt{fromLAN}},
+		{"PUT", "/api/ai/profiles", `{"activate":true,"preset":"ollama","model":"qwen3:8b"}`, ollamaCode, "", nil},
+		{"POST", "/api/ai/profiles/missing/use", "", 404, "", nil},
+		{"DELETE", "/api/ai/profiles/missing", "", 404, "", nil},
 	}
 	seen := map[string]bool{}
 	for _, c := range cases {
@@ -424,8 +426,8 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		t.Errorf("GET /bg/x.png：HTTP %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	seen["GET "+pattern("/bg/x.png")] = true
-	if n := len(seen); n != 47+1+7+2+1+3+1+1 { // 47 个旧接口 + /api/ops/log + 7 个 /api/ai/* + 接管已有服务器的 2 个 /api/adopt* + 导入待决处置 + 卸载便携 Java 和没建完文件夹的查看、删除 + 后台任务列表 + 关掉 MCDR 提示
-		t.Errorf("覆盖了 %d 个接口，应为 63", n)
+	if n := len(seen); n != 47+1+9+2+1+3+1+1 { // 47 个旧接口 + /api/ops/log + 9 个 /api/ai/* + 接管已有服务器的 2 个 /api/adopt* + 导入待决处置 + 卸载便携 Java 和没建完文件夹的查看、删除 + 后台任务列表 + 关掉 MCDR 提示
+		t.Errorf("覆盖了 %d 个接口，应为 65", n)
 	}
 	if d := e.dials.list(); len(d) != 0 {
 		t.Errorf("只配了 Ollama，不该有任何对外连接：%v", d)
@@ -500,8 +502,8 @@ func TestResponsesNeverLeakSecrets(t *testing.T) {
 	ip := "/api/instances/%E7%94%9F%E5%AD%98%E6%9C%8D"
 	var bodies []string
 	for _, c := range []struct{ method, path, body string }{
-		{"PUT", "/api/ai/provider", `{"preset":"deepseek","key":"` + aiKey + `"}`}, {"GET", "/api/ai/settings", ""},
-		{"PUT", "/api/ai/provider", `{"model":"deepseek-v4-pro"}`}, {"PUT", "/api/ai/quota", `{"gamechat":1000}`},
+		{"PUT", "/api/ai/profiles", `{"activate":true,"preset":"deepseek","key":"` + aiKey + `"}`}, {"GET", "/api/ai/settings", ""},
+		{"PUT", "/api/ai/profiles", `{"id":"{id}","model":"deepseek-v4-pro"}`}, {"PUT", "/api/ai/quota", `{"gamechat":1000}`},
 		{"GET", "/api/app", ""}, {"PUT", "/api/config", `{"cfApiKey":"` + cfKey + `","lanPassword":"` + lanPass + `"}`},
 		{"GET", "/api/instances", ""}, {"GET", ip + "/properties", ""}, {"GET", ip + "/players", ""},
 		{"GET", ip + "/policies", ""}, {"GET", ip + "/backups", ""}, {"GET", "/api/javas", ""},
@@ -510,6 +512,9 @@ func TestResponsesNeverLeakSecrets(t *testing.T) {
 		{"PUT", "/api/tunnels/" + e.tunID, `{"provider":"natfrp","name":"樱花","proxyId":"9","credential":"` + sakuraKey + `","localPort":25565}`},
 		{"GET", "/api/tunnels", ""}, {"GET", "/api/tunnels/" + e.tunID + "/console", ""}, {"GET", "/api/ops/log", ""},
 	} {
+		if strings.Contains(c.body, "{id}") {
+			c.body = strings.Replace(c.body, "{id}", e.aiSettings(t).Data.Active, 1)
+		}
 		bodies = append(bodies, c.method+" "+c.path+" → "+e.call(t, c.method, c.path, c.body, 200).Body.String())
 	}
 	for _, b := range bodies {

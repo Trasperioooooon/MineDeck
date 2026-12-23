@@ -97,6 +97,23 @@ func Clean(s string) string {
 	return s
 }
 
+// StripPrompt 去掉行首控制台提示符留下的残迹。Paper 这类服务端用 JLine 读控制台输入，没有真终端时每打一行日志，
+// 先输出提示符「> 」，再用回车符退回行首、用空格擦掉，然后才写日志，管道里收到的是「> \r  \r[时间 INFO]: …」。
+// 终端上看不到前面这截，MineDeck 却会当成命令回显，认不出启动完成那一行。这里只去掉回车符前面是空白或单独一个「>」的段，
+// 别的带回车符的行原样不动。
+func StripPrompt(s string) string {
+	for {
+		i := strings.IndexByte(s, '\r')
+		if i < 0 {
+			return s
+		}
+		if head := strings.TrimSpace(s[:i]); head != "" && head != ">" {
+			return s
+		}
+		s = s[i+1:]
+	}
+}
+
 // ValidName 是否合乎正版名字的规则：1–16 位字母、数字、下划线。
 func ValidName(name string) bool {
 	if len(name) == 0 || len(name) > 16 {

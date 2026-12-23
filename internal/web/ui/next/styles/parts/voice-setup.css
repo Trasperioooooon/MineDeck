@@ -83,3 +83,19 @@
 /* 对话框里的几步和开关 */
 .vs-ask { display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; }
 .vs-music .k-sw-lbl { font-size: var(--fs-text); font-weight: var(--fw-regular); }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 步骤行不再定高：一行放不下时，右边「这一步用的是什么」换到下面一行、允许自己再折，
+   全文看得见（原来 nowrap 加省略号会截掉大半）；弹窗标题里的服务器名字允许折行，
+   名字长时不撑破弹窗（弹窗横向不许滚） */
+
+html[data-narrow] .k-dlg-title .vs-nw { white-space: normal; }
+
+html[data-narrow] .vs-row {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--h-btn);
+  row-gap: var(--sp-2);
+  padding: var(--sp-6) var(--sp-8);
+}
+html[data-narrow] .vs-v { white-space: normal; overflow-wrap: anywhere; }

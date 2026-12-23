@@ -63,6 +63,7 @@ window.EXTRA_ICONS = {
 };
 </script>
 <script src="kit.js"></script>
+<script src="case-share.js"></script><link rel="stylesheet" href="case-share.css"><!-- 分享故障案例（12-23） -->
 <script src="pixel16.js"></script>
 <link rel="stylesheet" href="kit.css">
 <!-- 12-09（#48）：点「启动」时问一次「开启远程语音」的对话框，和联机页语音卡里就地跑的那几步，共用这一份 -->
@@ -286,6 +287,7 @@ window.EXTRA_ICONS = {
   .dg { --dc: var(--term-err); flex: none; border-radius: 10px; font-size: 12.5px; line-height: 20px; color: var(--term-fg);
         background: color-mix(in srgb, var(--dc) 13%, var(--term-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dc) 26%, transparent); }
   .dg.warn { --dc: var(--term-warn); }
+  .dg.ok { --dc: var(--term-cmd); } /* 修好以后（12-23，见 case-share.js） */
   .dg.gone { animation: sw-out .09s cubic-bezier(.4, 0, 1, 1) both; }
   .dgh { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 12px; }
   .dgi { display: grid; flex: none; color: var(--dc); margin-right: 2px; } .dgi .ico { width: 16px; height: 16px; }
@@ -514,15 +516,17 @@ function skBar() {
   // 左下角：控制台报错横幅的几种（都切到 Forge；没开起来、崩了的几种是已停止）
   const dl = (v, label, title) => {
     const q = new URLSearchParams(location.search);
-    if (v) { q.set("diag", v); q.set("kind", "forge"); q.delete("notice"); q.set("tab", "console"); q.delete("sub"); if (v === "warn") q.delete("st"); else q.set("st", "stopped"); }
+    if (v) { q.set("diag", v); q.set("kind", "forge"); q.delete("notice"); q.set("tab", "console"); q.delete("sub"); if (/^(warn|solved)/.test(v)) q.delete("st"); else q.set("st", "stopped"); }
     else q.delete("diag");
     if (v === "java") q.set("java", "bad"); else q.delete("java"); // 换到「设置 → 启动与内存」时 Java 17 也是坏的，对得上
     return `<a href="?${q}" class="${DIAG === v ? "on" : ""}"${title ? ` title="${title}"` : ""}>${label}</a>`;
   };
   const qa = new URLSearchParams(location.search); if (AI_ON) qa.set("ai", "0"); else qa.delete("ai");
+  $("#sk2").style.cssText = "bottom:8px;z-index:60;max-width:none"; // 12-23 加了三项，往下挪开底部胶囊
   $("#sk2").innerHTML = `<b>控制台横幅</b>${dl("", "无")}${dl("err", "报错", "缺前置模组，没开起来")}${dl("multi", "两个问题", "同一次开服里：好友的模组对不上进不来，后来卡死被看门狗关掉")}`
     + `${dl("warn", "提醒", "还开着，好友的模组对不上进不来")}${dl("crash", "没认出", "异常退出了，本地规则没认出是什么原因")}${dl("java", "Java 坏了", "配的 Java 17 少了文件、起不来（全局设置 Java 页、启动与内存加 &java=bad 对得上）")}`
     + `${dl("core", "核心坏了", "启动文件不见了（核心没装完整或被删了），横幅上直接给「重新安装核心」（12-05，可选，等作者定）")}<i></i>`
+    + `${dl("solved", "已修好", "异常退出后做过改动，又稳定运行了一段时间（12-23）")}${dl("solvedq", "待确认", "开服很久才退出的，由人确认好没好（12-23）")}<a href="#" onclick="CASE.list();return false" title="「···」→「故障记录…」点开的样子（12-23）">故障记录</a><i></i>`
     + `<a href="?${qa}" class="${AI_ON ? "" : "on"}" title="没配 AI 时横幅上没有「让 AI 分析」">没配 AI</a>`;
 }
 
@@ -642,7 +646,7 @@ function folders() {
 // 程序里的控制台（app.js 约 3888 行起）有：过滤、自动滚动、编码、字号、复制全部、导出 txt，报错横幅（assistant.js，本地规则的结论；配了 AI 才有「让 AI 分析」），
 // 命令行（补全、翻历史、回车发送）。功能照着画全；改了做法的写在开头注释和计划书里，等作者定。
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const DIAG = ["err", "multi", "warn", "crash", "java", "core"].includes(QS.get("diag")) ? QS.get("diag") : "";
+const DIAG = ["err", "multi", "warn", "crash", "java", "core", "solved", "solvedq"].includes(QS.get("diag")) ? QS.get("diag") : "";
 const FAIL_LINE = `[MineDeck] 启动失败：端口 ${S.port} 被服务器「空岛生存」占用，请先停止该服务器，或为本服务器更换端口`; // 原是 inst/portcheck.go 的原话，11-28 跟页头常驻提示一起改成书面口吻，程序跟着改
 const AI_ON = QS.get("ai") !== "0";
 const CON = { auto: true, fs: 12.5, enc: "auto", q: "", hist: [], hi: -1, draft: "", sugg: [], si: -1, extra: [], dgOpen: false, dgClosed: false, jredl: "" };
@@ -762,6 +766,9 @@ const PAPER_TRACE = ["org.bukkit.event.EventException: null",
 const lineCls = l => l.startsWith(">") || l.startsWith("[MineDeck]") ? "cmd-echo" : /ERROR|SEVERE|FATAL|Exception|^\tat |^Caused by/.test(l) ? "lv-err" : /WARN/.test(l) ? "lv-warn" : "";
 const lineHTML = l => l[0] === "\u0001" ? `<div class="lv-err xp" title="原文为「... 4 more」，已按外层堆栈末 4 行补全">${esc(l.slice(1))}</div>` : `<div class="${lineCls(l)}">${esc(l)}</div>`;
 function bannerHTML() {
+  if (/^solved/.test(DIAG) && !CON.dgClosed) { const q = DIAG === "solvedq"; // 修好以后（12-23，见 case-share.js）
+    return `<div class="dg ${q ? "warn" : "ok"}" id="dg" role="status"><div class="dgh"><span class="dgi"><i data-ic="${q ? "clock" : "check"}"></i></span><div class="dgt"><b>${q ? "上次因内存不足退出" : "已恢复运行"}</b><span>${q ? "最大内存已从 4 GB 调整为 6 GB" : "缺少前置模组，安装 Flywheel 0.6.11 后解决"}</span></div>`
+      + `<button class="dga" data-cs="${q ? "done" : "share"}"><i data-ic="${q ? "check" : "share"}"></i>${q ? "标记为已解决" : "查看并分享报告"}</button><button class="dgx" title="收起，可在「故障记录」中查看"><i data-ic="x"></i></button></div></div>`; }
   if (!FINDINGS.length || CON.dgClosed) return "";
   const top = FINDINGS[0], warn = FINDINGS.every(f => f.warn), n = FINDINGS.length;
   const body = FINDINGS.map((f, i) => `<div class="dgf">${i ? `<div class="ft">${esc(f.title)}${f.warn ? `<span class="tag">提醒</span>` : ""}</div>` : ""}<div>${esc(f.summary)}</div>`
@@ -924,6 +931,8 @@ document.addEventListener("click", e => {
   if (cp) { cp.classList.add("done"); cp.innerHTML = KIT.icon("check"); setTimeout(() => { cp.classList.remove("done"); cp.innerHTML = KIT.icon("copy"); }, 1200); return; } // 复制后换成勾 1.2 秒
   if (e.target.closest(".snd")) { sendCmd(); $("#cin").focus(); return; }
   if (e.target.closest(".dgm, .dgk")) { CON.dgOpen = !CON.dgOpen; const d = $("#dg"); d.classList.toggle("open", CON.dgOpen); $(".dgm", d).setAttribute("aria-expanded", CON.dgOpen); if (CON.dgOpen) thinBar($("#dgb")); return; }
+  const cs = e.target.closest("[data-cs]");
+  if (cs) { if (cs.dataset.cs === "done") { const q = new URLSearchParams(location.search); q.set("diag", "solved"); location.search = q; } else CASE.share(); return; }
   if (e.target.closest(".dgx")) { CON.dgClosed = true; const d = $("#dg"); d.classList.add("gone"); setTimeout(() => d.remove(), 140); return; }
   // 横幅上的「重新安装核心」（12-05，可选）：同「···」里那一项，先弹确认框
   if (e.target.closest(".dg [data-rc]")) { askReinstall(); return; }
@@ -1023,6 +1032,7 @@ document.addEventListener("click", e => {
     ["theme", "scheme", "accent"].forEach(k => QS.get(k) && q.set(k, QS.get(k)));
     closeMenu(); GUARD.go("task.html?" + q); return;
   }
+  if (e.target.closest(".dm [data-m=cases]")) { closeMenu(); CASE.list(); return; }
   const rc = e.target.closest(".dm [data-m=reinstall]"); // 重新安装核心…（12-05）：灰着的点了由 kit.js 弹原因，这里不做事
   if (rc) { if (rc.getAttribute("aria-disabled") === "true") return; closeMenu(); askReinstall(); return; }
   if (!e.target.closest(".dm")) closeMenu();
@@ -1073,6 +1083,7 @@ function toggleMenu(anchor) {
   menu.innerHTML = `<div class="it" role="menuitem"><i data-ic="folder"></i>打开服务器文件夹</div>`
     + `<div class="it" role="menuitem" data-m="export"${dis}><i data-ic="share"></i>导出交接包…</div>`
     + `<div class="it" role="menuitem" data-m="reinstall"${rdis}><i data-ic="refresh"></i>重新安装核心…</div>`
+    + `<div class="it" role="menuitem" data-m="cases"><i data-ic="clock"></i>故障记录…</div>` // 12-23，见 case-share.js
     + `<div class="sep"></div><div class="it dgr" role="menuitem"${dis}><i data-ic="trash"></i>删除服务器…</div>`;
   document.body.appendChild(menu); KIT.hydrate(menu);
   const r = anchor.getBoundingClientRect();
@@ -1082,7 +1093,7 @@ function toggleMenu(anchor) {
 function closeMenu() { if (!menu) return; const m = menu; menu = null; m._a.classList.remove("open"); m.classList.remove("enter"); m.classList.add("leave"); setTimeout(() => m.remove(), 90); }
 document.addEventListener("keydown", e => { if (e.key === "Escape") { closeMenu(); closeNtp(); closeCpop(); } });
 
-KIT_READY.then(() => { skBar(); head(); body(); KIT.hydrate(); });
+KIT_READY.then(() => { skBar(); head(); body(); KIT.hydrate(); CASE.start(QS.get("cs")); });
 </script>
 </body>
 </html>

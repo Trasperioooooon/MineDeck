@@ -146,7 +146,7 @@ func newSecurityEnv(t *testing.T) *secEnv {
 		Ops:     reg,
 		Dir:     mcp.DataDir(base),
 		Keys:    &memMCPKeys{},
-		Redact:  catalog.NewRedactor(getLocalToken()),
+		Redact:  catalog.NewRedactor(getLocalToken(), aiSvc),
 		Version: app.Version,
 	})
 	mcpSvc.Start(27333, 27333)

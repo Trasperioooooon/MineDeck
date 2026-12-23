@@ -700,7 +700,7 @@ func (e *SaveError) Error() string {
 
 func (e *SaveError) Unwrap() error { return e.Err }
 
-// Hint 界面报错正文接的那句话（原文带着路径和系统的英文报错，接不上）。规矩见 app.js 的 errSummary：60 字以内，不带路径和英文句子。
+// Hint 界面报错正文接的那句话（原文带着路径和系统的英文报错，接不上）。规矩见 next/js/kit/toast.js 的 errSummary：60 字以内，不带路径和英文句子。
 func (e *SaveError) Hint() string {
 	return "隧道配置写不进磁盘，这次没有保存。请检查磁盘是否已满、MineDeck 所在的文件夹是否只读"
 }
@@ -1276,7 +1276,7 @@ func (m *Manager) busyLocked(id string) error {
 
 // errStarting 隧道正在准备启动（m.starting：第一次用要先下载 frpc，可能要一阵子）时拒绝修改、删除的说法，what 是「改」或「删」。
 // 启动在准备之前就拍下了配置，准备期间改了的话，存下的（跟随关系、卡片上的内容）和之后实际起来的那份就对不上了（2026-11-16 Codex 复审 beta.3）。
-// 界面直接把这句接在「没能保存修改」后面，所以要短、不带英文和冒号（见 app.js 的 errSummary）。
+// 界面直接把这句接在「没能保存修改」后面，所以要短、不带英文和冒号（见 next/js/kit/toast.js 的 errSummary）。
 func errStarting(what string) error {
 	return fmt.Errorf("这条隧道正在启动，等它起来或停掉以后再%s", what)
 }
@@ -1514,7 +1514,7 @@ func (m *Manager) start(id, why string) error {
 		}
 		snap.ServerAddr = addr
 		snap.ServerPort = cfg.FrpsPort
-		if runtime.GOOS == "linux" {
+		if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 			// 启动时按这次实际读令牌的结果判断，不能用缓存的可读状态代替。
 			cred, err = app.ReadFrpsToken()
 		} else if _, broken := app.FrpsTokenState(); broken {
@@ -1526,9 +1526,12 @@ func (m *Manager) start(id, why string) error {
 		cred, err = secret.Unseal(snap.Credential)
 	}
 	if errors.Is(err, secret.ErrKeyUnusable) {
+		if runtime.GOOS == "darwin" {
+			return fail(fmt.Errorf("%w恢复后可直接重新启动隧道。", err))
+		}
 		return fail(fmt.Errorf("%w。请检查数据目录下的 secret.key，将权限改回 0600，属主改回运行 MineDeck 的用户。修复后可直接重新启动隧道", err))
 	}
-	if runtime.GOOS == "linux" && !global {
+	if (runtime.GOOS == "linux" || runtime.GOOS == "darwin") && !global {
 		// 读入时主密钥文件不可用的，可能到这里才知道凭据是否真的解不开。
 		m.mu.Lock()
 		if err != nil {
@@ -1828,6 +1831,26 @@ func usablePublicAddrs(line string, mask func(string) string) []string {
 	return out
 }
 
+// frpcLineNoise frpc 每行日志里给终端看的东西：颜色码，还有开头的时间、级别、源码位置、连接编号。
+var (
+	frpcColorCode = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	frpcLogPrefix = regexp.MustCompile(`^\s*\d{4}[-/]\d{2}[-/]\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?\s+(?:\[[A-Z]\]\s*)?(?:\[[\w./-]+\.go:\d+\]\s*)?(?:\[[0-9a-f]{16}\]\s*)?`)
+)
+
+// frpcReason 从 frpc 的一行日志里留下说明本身，给卡片上的失败原因用；控制台里照旧是整行原文。
+func frpcReason(line string) string {
+	s := frpcColorCode.ReplaceAllString(line, "")
+	if r := strings.TrimSpace(frpcLogPrefix.ReplaceAllString(s, "")); r != "" {
+		return r
+	}
+	return strings.TrimSpace(s)
+}
+
+// frpcLostServer 这一行是不是说和服务端断着：起来时没连上，或者连上以后断了、正在重连。只认标准 frpc 的说法，只用在自建 frps 上。
+func frpcLostServer(low string) bool {
+	return strings.Contains(low, "connect to server error") || strings.Contains(low, "login to server failed")
+}
+
 // handleLine 解析 frpc 输出：提取公网地址、自动应答服务条款确认。
 func (m *Manager) handleLine(t *Tunnel, rs *runState, line string) {
 	m.handleLineMasked(t, rs, line, func(s string) string { return s })
@@ -1863,12 +1886,20 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 		rs.online = true
 		m.mu.Unlock()
 	}
+	// 连上以后又断了的，不能还写着运行中；重新连上时上面会再标回来。平台自己改过的 frpc 不这样做：没见过它们重连以后打什么，
+	// 要是不再打「启动成功」，隧道明明好着却会一直显示没连上
+	if t.Provider == "custom" && !success && frpcLostServer(low) {
+		m.mu.Lock()
+		rs.online = false
+		m.mu.Unlock()
+	}
 	if t.Provider == "custom" && success {
 		host := rs.serverAddr
 		if host == "" {
 			host = t.ServerAddr
 		}
 		m.setPublicAddr(t, net.JoinHostPort(host, strconv.Itoa(t.RemotePort)))
+		m.setLastErr(t.ID, "") // 头几次没连上、重连成功的：上次的失败原因不再挂着
 		return
 	}
 	if len(addrs) > 0 && (success || strings.Contains(line, "连接") || strings.Contains(low, "remote")) {
@@ -1901,7 +1932,7 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 	} else if strings.Contains(low, "error") || strings.Contains(low, "fail") || strings.Contains(line, "失败") ||
 		strings.Contains(low, "shutdown") || strings.Contains(low, "rejected") || strings.Contains(low, "invalid") ||
 		strings.Contains(line, "错误") {
-		m.setLastErr(t.ID, strings.TrimSpace(mask(line)))
+		m.setLastErr(t.ID, mask(frpcReason(line)))
 	}
 }
 

@@ -221,7 +221,7 @@ func newFixture(t *testing.T) *fixture {
 	svc := ai.NewService(ai.Options{Dir: filepath.Join(f.dir, "ai"), Keys: memKeys{}, HTTP: f.ai.srv.Client(), PriceURL: f.ai.srv.URL + "/prices.json"})
 	p := func(s string) *string { return &s }
 	proto := ai.OpenAI
-	if err := svc.SetProvider(ai.ProviderPatch{Preset: p("custom"), Protocol: &proto, BaseURL: p(f.ai.srv.URL + "/v1"), Model: p("test-model")}); err != nil {
+	if _, err := svc.SaveProfile(ai.ProfilePatch{Activate: true, Preset: p("custom"), Protocol: &proto, BaseURL: p(f.ai.srv.URL + "/v1"), Model: p("test-model")}); err != nil {
 		t.Fatal(err)
 	}
 	f.svc = svc
@@ -231,6 +231,7 @@ func newFixture(t *testing.T) *fixture {
 	f.as = New(Options{Ops: f.reg, AI: svc, Dir: filepath.Join(f.dir, "sessions"),
 		Redact: &Redactor{Base: base, Home: `C:\Users\alice`, User: winUser, Computer: "DESKTOP-ALICE7", IPs: []string{lanIP},
 			Secrets: func() []string { return []string{aiSecret} }}})
+	f.reg.Register(DiagnosticPackOp(f.reg, f.as.redact))
 	t.Cleanup(f.idle) // 测试结束前等后台的回复跑完（先于临时目录的清理执行）
 	return f
 }
@@ -281,6 +282,7 @@ func (f *fixture) lastArgs(name string) string {
 
 func (f *fixture) register() {
 	inst := ops.Object(map[string]*ops.Schema{"inst": ops.String("实例名称")}, "inst")
+	f.reg.Register(GuideOp(func(name string) bool { return name == "生存服" }))
 	ok := func(v any) func(context.Context, ops.Caller, ops.Args) (any, error) {
 		return func(context.Context, ops.Caller, ops.Args) (any, error) { return v, nil }
 	}
@@ -355,7 +357,7 @@ func (f *fixture) register() {
 // open 开一个本机的会话，关联「生存服」。
 func (f *fixture) open(who ops.Caller) string {
 	f.t.Helper()
-	v, err := f.as.Create(who, "生存服")
+	v, err := f.as.Create(who, "生存服", "")
 	if err != nil {
 		f.t.Fatal(err)
 	}

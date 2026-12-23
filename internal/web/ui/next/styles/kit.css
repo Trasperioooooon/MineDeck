@@ -735,3 +735,202 @@
   color: var(--muted); display: inline-flex; align-items: center; gap: var(--sp-8);
 }
 .k-page-t2 .ico { color: var(--accent-text); }
+
+/* ================= 连接 AI 服务商的弹窗（kit/ai-connect.js，设置页与 AI 助手共用） ================= */
+/* 弹窗本体用共用 .k-dlg（openModal），这里只写内容区的样子。数值照 MASTER 第 12 节取 token，
+   草图里不在表内的圆角归并：8/7 → --r-chip，14 → --r-menu。 */
+.aic-dlg .k-dlg-col { gap: var(--sp-10); }
+.aic-dlg .k-dlg-extra { flex: 1; min-height: 0; }
+.aic-dlg .k-dlg-extra > .k-scroll { flex: 1; min-height: 0; }
+.aic-title { display: flex; align-items: center; gap: var(--sp-10); min-width: 0; }
+.aic-title-tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aic-back { margin-left: calc(0px - var(--sp-6)); }
+
+/* 服务商图标：单色 mask，跟随文字颜色 */
+.aic-lg {
+  width: var(--h-chip); height: var(--h-chip); border-radius: var(--r-chip); flex: none;
+  display: grid; place-items: center; background: var(--field); color: var(--text);
+}
+.aic-lg .im {
+  width: 18px; height: 18px; background: currentColor;
+  -webkit-mask: var(--u) center / contain no-repeat; mask: var(--u) center / contain no-repeat;
+}
+.aic-lg .ico { width: 15px; height: 15px; }
+.aic-lg-s { width: 24px; height: 24px; border-radius: var(--r-chip); }
+.aic-lg-s .im { width: 15px; height: 15px; }
+.aic-lg-l { width: var(--h-field); height: var(--h-field); border-radius: var(--r-block); }
+.aic-lg-l .im { width: 24px; height: 24px; }
+
+/* 一行一项（服务商、模型）：44 高圆角 10，悬停叠色，选中浅强调底 */
+.aic-list { display: flex; flex-direction: column; gap: var(--sp-2); }
+.aic-r {
+  display: flex; align-items: center; gap: var(--sp-12); width: 100%; height: var(--h-nav);
+  padding: 0 var(--sp-12) 0 var(--sp-8); border: 0; border-radius: var(--r-block); flex: none;
+  background: none; font: inherit; color: var(--text); text-align: left; cursor: pointer;
+}
+.aic-r:hover { background: var(--hover); }
+.aic-r:active { background: var(--hover-act); }
+.aic-r.on { background: var(--accent-subtle); }
+.aic-r .nm { flex: 1; min-width: 0; font-size: var(--fs-title); font-weight: var(--fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aic-r .nt { display: flex; align-items: center; gap: var(--sp-5); font-size: var(--fs-small); color: var(--faint); flex: none; }
+.aic-r .nt .ico { width: 13px; height: 13px; }
+.aic-r .nt .aic-ok { color: var(--success-text); }
+.aic-r-mono { height: var(--h-field); padding: 0 var(--sp-12); }
+.aic-r-mono .nm { font-family: var(--mono); font-size: var(--fs-label); font-weight: var(--fw-regular); }
+.aic-r-mono.on .nm { color: var(--accent-text); }
+.aic-ab { display: flex; align-items: center; gap: var(--sp-6); color: var(--muted); flex: none; }
+.aic-ab .ico { width: 14px; height: 14px; }
+.aic-ab em { font-style: normal; font-size: var(--fs-mini); color: var(--faint); }
+.aic-ab em.w { color: var(--warning-text); }
+.aic-r .pr {
+  width: 92px; flex: none; text-align: right; font-size: var(--fs-small); color: var(--faint);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+
+/* 表单区：一栏一栏往下排 */
+.aic-form { display: flex; flex-direction: column; gap: var(--gap-row); padding-bottom: var(--sp-4); }
+.aic-f { display: flex; flex-direction: column; gap: var(--gap-label); min-width: 0; }
+.aic-lb { display: flex; align-items: center; min-height: 18px; font-size: var(--fs-label); font-weight: var(--fw-medium); color: var(--muted); }
+.aic-note { font-size: var(--fs-small); line-height: var(--lh-small); color: var(--muted); }
+.aic-lb-act { margin-left: auto; display: inline-flex; align-items: center; color: var(--faint); }
+.aic-lb-act .ico { width: 13px; height: 13px; }
+.aic-lb-link {
+  display: inline-flex; align-items: center; gap: var(--sp-4); margin-left: var(--sp-10);
+  font-size: var(--fs-small); color: var(--accent-text); text-decoration: none;
+}
+.aic-lb-link:hover { text-decoration: underline; }
+.aic-lb-link .ico { width: 13px; height: 13px; }
+
+/* 就地报错：一句结论 +「复制报错信息」 */
+.aic-err {
+  display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-6) var(--sp-8) var(--sp-12);
+  border-radius: var(--r-block); background: var(--danger-subtle); color: var(--danger-text);
+  font-size: var(--fs-label); line-height: var(--lh-text);
+}
+.aic-err > .ico { width: 15px; height: 15px; flex: none; }
+.aic-err-tx { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.aic-err-copy { flex: none; }
+
+/* 接入点：一颗颗胶囊 */
+.aic-ep { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
+.aic-ep button {
+  height: var(--h-chip); padding: 0 var(--sp-12); border: 0; border-radius: var(--r-pill);
+  background: none; box-shadow: var(--ring-border); font: inherit; font-size: var(--fs-label);
+  color: var(--muted); cursor: pointer;
+}
+.aic-ep button:hover { background: var(--hover); color: var(--text); }
+.aic-ep button.on { background: var(--accent-subtle); box-shadow: inset 0 0 0 1px var(--line-accent); color: var(--accent-text); font-weight: var(--fw-medium); }
+
+/* 高级选项：折叠的按钮与内容 */
+.aic-adv {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: var(--sp-4);
+  height: var(--h-chip); margin: calc(0px - var(--sp-4)) 0 calc(0px - var(--sp-4)) 0;
+  padding: 0 var(--sp-8) 0 var(--sp-4); border: 0; border-radius: var(--r-pill);
+  background: none; font: inherit; font-size: var(--fs-label); color: var(--muted); cursor: pointer;
+}
+.aic-adv:hover { background: var(--hover); color: var(--text); }
+.aic-adv .ico { width: 14px; height: 14px; transition: transform var(--dur-state) var(--ease-std); }
+.aic-adv[aria-expanded="true"] .ico { transform: rotate(90deg); }
+.aic-av { display: flex; flex-direction: column; gap: var(--gap-row); }
+.aic-av[hidden] { display: none; }
+
+/* 底部主键：整宽 */
+.aic-go { width: 100%; }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 尺寸和字号由 tokens.css 换档，这里只写排法不一样的。 */
+
+/* 开关大一号，滑块跟着大 */
+html[data-narrow] .k-sw::after { width: 22px; height: 22px; }
+html[data-narrow] .k-sw[aria-checked="true"]::after { transform: translateX(18px); }
+html[data-narrow] .k-sw::before { content: ""; position: absolute; inset: -9px -4px; }
+/* 小图标键画 36，手指按的地方四边各伸出 4 */
+html[data-narrow] .k-btn-ico { position: relative; }
+html[data-narrow] .k-btn-ico::before { content: ""; position: absolute; inset: -4px; }
+html[data-narrow] .k-link { min-height: var(--h-chip); }
+html[data-narrow] .k-check { min-height: var(--h-chip); }
+html[data-narrow] .k-check-box { width: 18px; height: 18px; }
+html[data-narrow] .k-check-box .ico { width: 12px; height: 12px; }
+html[data-narrow] .k-search-clear { width: 30px; height: 30px; }
+
+/* 点了才看得到说明的字：下面画一道点线（悬停提示在触屏上点一下、长按一下都会出来，见 kit/tip.js）。按键自己不画 */
+html[data-narrow] span[data-tip]:not([role]):not([tabindex]):not(:has(> .ico:only-child)) {
+  text-decoration: underline dotted var(--thumb);
+  text-underline-offset: 4px;
+}
+html[data-narrow] :is(button, a) span[data-tip] { text-decoration: none; }
+html[data-narrow] .k-tip { max-width: min(300px, 100vw - 24px); }
+
+/* 弹窗：居中，左右各留 12；内容比屏幕高时弹窗自己滚，最下面一排键贴住底边。键盘开着时整块让到键盘上面 */
+html[data-narrow] .k-mask {
+  padding: var(--sp-12) var(--sp-12) calc(var(--sp-12) + env(safe-area-inset-bottom, 0px) + var(--kb, 0px));
+}
+html[data-narrow] .k-dlg {
+  width: 100% !important;
+  max-width: 460px;
+  max-height: calc(100dvh - var(--h-titlebar) - var(--sp-24) - env(safe-area-inset-bottom, 0px) - var(--kb, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html[data-narrow] .k-dlg-col { flex: 1 0 auto; padding: var(--sp-16); }
+html[data-narrow] .k-dlg-head.has-ico { margin: 0; }
+html[data-narrow] .k-dlg-acts { position: sticky; bottom: 0; z-index: var(--z-sticky); flex-wrap: wrap; background: var(--surface); }
+html[data-narrow] .k-dlg-acts > .k-btn { flex: 1 1 auto; height: var(--h-field); }
+html[data-narrow] .k-raw-text { max-height: 46vh; }
+
+/* 菜单：行高够手指点，太长的副标题截断，整块不出屏幕 */
+html[data-narrow] .k-menu { max-width: calc(100vw - var(--sp-16)); }
+html[data-narrow] .k-menu-list { max-height: min(420px, 60vh); }
+html[data-narrow] .k-menu-lbl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* 两边的圆箭头只在有鼠标时才有用，触屏上直接用手指滑 */
+@media (hover: none) {
+  html[data-narrow] .k-rail-nav { display: none !important; }
+}
+html[data-narrow] .k-rail-track {
+  margin-left: calc(0px - var(--sp-12)); margin-right: calc(0px - var(--sp-12));
+  padding-left: var(--sp-12); padding-right: var(--sp-12);
+  scroll-snap-type: x proximity; scroll-padding: 0 var(--sp-12);
+}
+html[data-narrow] .k-rail.can-left > .k-rail-track { --fl: var(--sp-12); }
+html[data-narrow] .k-rail.can-right > .k-rail-track { --fr: var(--sp-12); }
+
+/* 保存条：有改动（或者有「重启后生效」这类提醒）时吸在屏幕底边、胶囊上面，滚到哪都够得着；没东西可存时就待在页尾，不浮着挡内容 */
+html[data-narrow] .k-sbar {
+  position: sticky; bottom: 0; z-index: var(--z-sticky);
+  flex-wrap: wrap; row-gap: var(--sp-4); height: auto; min-height: var(--h-bar); /* 窄到一行放不下时，保存键换到下一行靠右 */
+  padding: var(--sp-4) var(--sp-6) var(--sp-4) var(--sp-14);
+  background: var(--overlay); box-shadow: var(--ring-border), var(--elev-3);
+}
+html[data-narrow] .k-sbar:not(.is-dirty):not(:has(.k-sbar-note > *)) { position: static; box-shadow: var(--ring-border); }
+/* 左边有提醒、开关时它们独占一行，计数和键在下面一行靠右 */
+html[data-narrow] .k-sbar-note { flex-wrap: wrap; row-gap: var(--sp-2); white-space: normal; }
+html[data-narrow] .k-sbar-note:not(:empty) { flex: 1 1 100%; }
+html[data-narrow] .k-sbar-save { min-width: 72px; margin-left: auto; }
+
+/* 说明和报错放不下一行就折行，不截、不撑宽 */
+html[data-narrow] .k-field-lb { flex-wrap: wrap; }
+html[data-narrow] .k-field-imsg { white-space: normal; }
+html[data-narrow] .k-state { min-height: 180px; }
+
+/* 左边竖着的一栏（详情页的标签、设置的分类，两处都带 .k-side）：窄屏里横过来，吸在屏幕顶上，手指左右滑。
+   选中的那一项由 kit/slide.js 滚到看得见的地方 */
+html[data-narrow] .k-side {
+  position: sticky; top: var(--sp-8); z-index: var(--z-sticky);
+  width: 100%; flex-direction: row; align-items: center; gap: var(--sp-2);
+  margin-bottom: var(--sp-12); padding: var(--sp-4);
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  border-radius: var(--r-pill); background: var(--overlay);
+  box-shadow: var(--ring-border), var(--elev-2);
+}
+html[data-narrow] .k-side > .k-slide-hl {
+  left: 0; right: auto; top: var(--sp-4); height: var(--h-btn); border-radius: var(--r-pill);
+}
+
+/* 连接 AI 服务商的弹窗：行放不下一行时折行，键仍然点得到；弹窗本体的窄屏规则见上面 .k-dlg 一段（含软键盘让位） */
+html[data-narrow] .aic-r { height: auto; min-height: var(--h-nav); flex-wrap: wrap; row-gap: var(--sp-4); padding-top: var(--sp-4); padding-bottom: var(--sp-4); }
+html[data-narrow] .aic-r .nm { white-space: normal; overflow-wrap: anywhere; }
+html[data-narrow] .aic-r .nt { flex: 1 1 100%; order: 3; min-width: 0; } /* 备注独占一行，不挤名字成竖条 */
+html[data-narrow] .aic-r .pr { width: auto; margin-left: auto; }
+html[data-narrow] .aic-title-tx { white-space: normal; }
+html[data-narrow] .aic-err { flex-wrap: wrap; row-gap: var(--sp-4); }

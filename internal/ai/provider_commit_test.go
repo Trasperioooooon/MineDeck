@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"minedeck/internal/secret"
 )
 
 const (
@@ -95,32 +97,32 @@ func TestProviderSwitchAllOrNothing(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		inject  func()
-		patch   ProviderPatch
+		patch   ProfilePatch
 		wantURL string // 失败以后内存里、盘上的地址
 		wantKey string // 失败以后存着的 Key
 	}{
-		{"写设置失败：换到别的网站，没给新 Key", blockSettings, ProviderPatch{BaseURL: strp(newURL)}, oldURL, commitOldKey},
-		{"写设置失败：换到别的网站，给了新 Key", blockSettings, ProviderPatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}, oldURL, commitOldKey},
-		{"写设置失败：换成自定义服务商", blockSettings, ProviderPatch{Preset: strp(CustomID), BaseURL: strp(newURL), Model: strp("m")}, oldURL, commitOldKey},
-		{"写设置失败：停用", blockSettings, ProviderPatch{Preset: strp("")}, oldURL, commitOldKey},
-		{"写设置失败：只改模型（Key 不动）", blockSettings, ProviderPatch{Model: strp("m2")}, oldURL, commitOldKey},
-		{"清旧 Key 失败", func() { keys.failSet = failOn("", nil) }, ProviderPatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}, oldURL, commitOldKey},
-		{"设置存好了，存新 Key 失败", func() { keys.failSet = failOn(commitNewKey, nil) }, ProviderPatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}, oldURL, commitOldKey},
+		{"写设置失败：换到别的网站，没给新 Key", blockSettings, ProfilePatch{BaseURL: strp(newURL)}, oldURL, commitOldKey},
+		{"写设置失败：换到别的网站，给了新 Key", blockSettings, ProfilePatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}, oldURL, commitOldKey},
+		{"写设置失败：换成自定义服务商", blockSettings, ProfilePatch{Preset: strp(CustomID), BaseURL: strp(newURL), Model: strp("m")}, oldURL, commitOldKey},
+		{"写设置失败：停用", blockSettings, ProfilePatch{Preset: strp("")}, oldURL, commitOldKey},
+		{"写设置失败：只改模型（Key 不动）", blockSettings, ProfilePatch{Model: strp("m2")}, oldURL, commitOldKey},
+		{"清旧 Key 失败", func() { keys.failSet = failOn("", nil) }, ProfilePatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}, oldURL, commitOldKey},
+		{"设置存好了，存新 Key 失败", func() { keys.failSet = failOn(commitNewKey, nil) }, ProfilePatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}, oldURL, commitOldKey},
 		// 写回旧设置也失败：盘上留着新设置，Key 空着（要重填），不配错
-		{"存新 Key 失败，写回旧设置也失败", func() { keys.failSet = failOn(commitNewKey, blockSettings) }, ProviderPatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}, newURL, ""},
+		{"存新 Key 失败，写回旧设置也失败", func() { keys.failSet = failOn(commitNewKey, blockSettings) }, ProfilePatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}, newURL, ""},
 	} {
 		keys.failSet = nil
 		unblock()
-		if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek"), BaseURL: strp(oldURL), Model: strp("m"), Key: strp(commitOldKey)}); err != nil {
+		if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), BaseURL: strp(oldURL), Model: strp("m"), Key: strp(commitOldKey)}); err != nil {
 			t.Fatalf("%s：准备旧设置：%v", c.name, err)
 		}
 		c.inject()
-		if err := s.SetProvider(c.patch); err == nil {
+		if err := saveActiveProfile(s, c.patch); err == nil {
 			t.Errorf("%s：应报错", c.name)
 		}
 		keys.failSet = nil
-		if v := s.View(); v.Provider.BaseURL != c.wantURL || keys.m[KeyName] != c.wantKey {
-			t.Errorf("%s：失败以后应是 %s + %q，实际是 %s + %q", c.name, c.wantURL, c.wantKey, v.Provider.BaseURL, keys.m[KeyName])
+		if v := s.View(); v.Provider.BaseURL != c.wantURL || keys.m[keyName(s.snapshot().ID)] != c.wantKey {
+			t.Errorf("%s：失败以后应是 %s + %q，实际是 %s + %q", c.name, c.wantURL, c.wantKey, v.Provider.BaseURL, keys.m[keyName(s.snapshot().ID)])
 		}
 		if v := s.View(); c.wantURL == oldURL && (v.Provider.Preset != "deepseek" || v.Provider.Model != "m") {
 			t.Errorf("%s：没存上的改动不该生效：%+v", c.name, v.Provider)
@@ -136,16 +138,67 @@ func TestProviderSwitchAllOrNothing(t *testing.T) {
 
 	// 没有写盘失败时照常切换：新地址配新 Key
 	keys.failSet = nil
-	if err := s.SetProvider(ProviderPatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}); err != nil {
 		t.Fatal(err)
 	}
-	if v := s.View(); v.Provider.BaseURL != newURL || keys.m[KeyName] != commitNewKey || !v.Enabled {
-		t.Errorf("正常切换：%+v %q", v.Provider, keys.m[KeyName])
+	if v := s.View(); v.Provider.BaseURL != newURL || keys.m[keyName(s.snapshot().ID)] != commitNewKey || !v.Enabled {
+		t.Errorf("正常切换：%+v %q", v.Provider, keys.m[keyName(s.snapshot().ID)])
 	}
 	n := len(newSrv.requests())
 	if _, err := s.Models(ctx, ModelsRequest{Preset: "deepseek", BaseURL: newURL}); err != nil || len(newSrv.requests()) != n+1 ||
 		newSrv.requests()[n].Header.Get("Authorization") != "Bearer "+commitNewKey {
 		t.Errorf("正常切换以后新地址应收到新 Key：%v", err)
+	}
+}
+
+// 钥匙串锁着（Mac）、主密钥文件一时用不了（Linux）时保存新 Key：报错，旧 Key 和旧设置原样留着，恢复以后照旧能用。
+// 以前先删旧 Key、再存新 Key 时才失败，那时旧 Key 已经读不出来、放不回去，就真没了。
+func TestSaveKeyWhileKeyStoreUnusableKeepsOldKey(t *testing.T) {
+	keys := &memKeys{m: map[string]string{}}
+	s := NewService(Options{Dir: t.TempDir(), Keys: keys, HTTP: (&noDial{}).client()})
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), Model: strp("m"), Key: strp(commitOldKey)}); err != nil {
+		t.Fatal(err)
+	}
+	for name, pt := range map[string]ProfilePatch{
+		"只换 Key":       {Key: strp(commitNewKey)},
+		"换服务商，给了新 Key": {Preset: strp("openai"), Model: strp("m2"), Key: strp(commitNewKey)},
+		"换服务商，没填 Key":  {Preset: strp("openai"), Model: strp("m2")}, // 平时会清掉旧 Key，界面先问；这时界面不知道有 Key
+	} {
+		keys.unusable = true
+		if err := saveActiveProfile(s, pt); !errors.Is(err, secret.ErrKeyUnusable) {
+			t.Errorf("%s：应说明密钥暂时读写不了，实际 %v", name, err)
+		}
+		keys.unusable = false
+		if v := s.View(); keys.m[keyName(s.snapshot().ID)] != commitOldKey || v.Provider.Preset != "deepseek" || v.Provider.Model != "m" || !v.Enabled {
+			t.Fatalf("%s：没存成，恢复以后应还是旧设置配旧 Key：%+v，Key 还在=%v", name, v.Provider, keys.m[keyName(s.snapshot().ID)] == commitOldKey)
+		}
+	}
+	// 清掉 Key 不用加解密，锁着也照样能清
+	keys.unusable = true
+	if err := saveActiveProfile(s, ProfilePatch{Key: strp("")}); err != nil || keys.m[keyName(s.snapshot().ID)] != "" {
+		t.Errorf("清除 Key 不该受影响：%v", err)
+	}
+}
+
+// 旧 Key 真的解不开（换了电脑、主密钥没了）时，重新填写照样存得进去；上一条里的停下只管「一时读不了」。
+func TestRefillUnreadableKey(t *testing.T) {
+	keys := &memKeys{m: map[string]string{}}
+	s := NewService(Options{Dir: t.TempDir(), Keys: keys, HTTP: (&noDial{}).client()})
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), Model: strp("m"), Key: strp(commitOldKey)}); err != nil {
+		t.Fatal(err)
+	}
+	keys.broken = true
+	if err := saveActiveProfile(s, ProfilePatch{Key: strp(commitNewKey)}); err != nil {
+		t.Fatalf("旧 Key 解不开时应能重新填写：%v", err)
+	}
+	keys.broken = false
+	if v := s.View(); keys.m[keyName(s.snapshot().ID)] != commitNewKey || !v.Enabled || v.KeyBroken {
+		t.Fatalf("重填以后应马上能用：Enabled=%v KeyBroken=%v，存的是新 Key=%v", v.Enabled, v.KeyBroken, keys.m[keyName(s.snapshot().ID)] == commitNewKey)
+	}
+	// 解不开的时候换服务商也不能被挡住：旧 Key 照旧清掉
+	keys.broken = true
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("openai"), Model: strp("m2")}); err != nil || keys.m[keyName(s.snapshot().ID)] != "" {
+		t.Fatalf("旧 Key 解不开时应能换服务商：%v，旧 Key 还在=%v", err, keys.m[keyName(s.snapshot().ID)] != "")
 	}
 }
 
@@ -156,7 +209,7 @@ func TestClientReadsSettingsAndKeyTogether(t *testing.T) {
 	oldURL, newURL := oldSrv.srv.URL, newSrv.srv.URL
 	keys := &memKeys{m: map[string]string{}}
 	s := NewService(Options{Dir: t.TempDir(), Keys: keys, HTTP: oldSrv.srv.Client()})
-	if err := s.SetProvider(ProviderPatch{Preset: strp("deepseek"), BaseURL: strp(oldURL), Model: strp("m"), Key: strp(commitOldKey)}); err != nil {
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), BaseURL: strp(oldURL), Model: strp("m"), Key: strp(commitOldKey)}); err != nil {
 		t.Fatal(err)
 	}
 	inGet, switched := make(chan struct{}), make(chan struct{})
@@ -190,7 +243,7 @@ func TestClientReadsSettingsAndKeyTogether(t *testing.T) {
 	}()
 	<-inGet
 	done := make(chan error, 1)
-	go func() { done <- s.SetProvider(ProviderPatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}) }()
+	go func() { done <- saveActiveProfile(s, ProfilePatch{BaseURL: strp(newURL), Key: strp(commitNewKey)}) }()
 	select {
 	case err := <-done:
 		if err != nil {
