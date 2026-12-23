@@ -133,17 +133,24 @@ export function formatRelativeTime(iso) {
   return `${Math.floor(days / 365)} 年前`;
 }
 
+/** 这条隧道能给人用的公网地址，没有时是空串。这次没连上就报错了的不给：记着的是上次的地址，这时连不进来。
+    刚建好、正在连的照旧给，地址是平台已经分好的。 */
+export function tunnelAddr(t) {
+  return t.running && !t.online && t.lastError ? "" : t.publicAddr || "";
+}
+
 export function getAddrInfo(inst, tunnels, lanIP) {
   const gameTunnels = (Array.isArray(tunnels) ? tunnels : []).filter(
-    t => t && t.boundInstance === inst.name && (!t.purpose || t.purpose === "game") && t.publicAddr,
+    t => t && t.boundInstance === inst.name && (!t.purpose || t.purpose === "game") && tunnelAddr(t),
   );
   const hit = gameTunnels.find(t => t.online) || gameTunnels.find(t => t.running) || gameTunnels[0];
   if (hit) {
+    const addr = tunnelAddr(hit);
     return {
       kind: "public",
-      addr: hit.publicAddr,
+      addr,
       label: "复制公网联机地址",
-      tip: `复制公网联机地址 ${hit.publicAddr}`,
+      tip: `复制公网联机地址 ${addr}`,
       reason: "",
     };
   }

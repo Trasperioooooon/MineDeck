@@ -388,6 +388,28 @@ module.exports = {
       "复制局域网联机地址 10.0.0.5:25566", "应尊重 amh_lan_ip 偏好");
   },
 
+  "隧道这次没连上：首页卡片和详情页页头不再给上次的公网地址、换成局域网地址；正在连的和连上的给公网地址": async t => {
+    const NAME = "生存服 · 朋友", PUB = "cn-sz-bgp-1.openfrp.top:23456", LAN = "192.168.1.23:25565";
+    const FAIL = { id: "t1", running: true, online: false, lastError: "login to server failed: i/o timeout" }; // 没连上，frpc 还在重试
+    const copy = `.hm-lc[data-inst="${NAME}"] .hm-act-copy`;
+    let page = await t.open("#/");
+    await waitReady(page);
+    const tip = () => page.getAttribute(copy, "data-tip");
+    t.eq(await tip(), `复制公网联机地址 ${PUB}`, "正在连、还没报错：地址是平台分好的，照旧给");
+    await t.state({ tunnel: FAIL });
+    await t.until(async () => (await tip()) === `复制局域网联机地址 ${LAN}`, async () => "没连上：首页卡片应换成局域网地址，现在是：" + await tip(), 6000);
+    await t.state({ tunnel: { id: "t1", online: true, lastError: "" } });
+    await t.until(async () => (await tip()) === `复制公网联机地址 ${PUB}`, "连上以后换回公网地址", 6000);
+
+    await t.state({ tunnel: FAIL });
+    page = await t.open(`#/inst/${encodeURIComponent(NAME)}/console`);
+    await page.waitForSelector(".in-addr .k-btn-ico");
+    const head = () => page.evaluate(() => [document.querySelector(".in-addr-v").textContent, document.querySelector(".in-addr .k-btn-ico").getAttribute("aria-label")]);
+    t.eq(await head(), [LAN, "复制局域网联机地址"], "没连上：详情页页头也是局域网地址");
+    await t.state({ tunnel: { id: "t1", online: true, lastError: "" } });
+    await t.until(async () => (await head())[0] === PUB, "连上以后页头换回公网地址", 6000);
+  },
+
   "大卡更多菜单打开文件夹（本机 / 备份未建提示 / 局域网全置灰）及隧道出错静默降级": async t => {
     // 1) 本机 + 隧道 503 故障：首页不阻断，打开文件夹菜单按核心列子目录并调 /opendir 与 /openpath
     await t.state({ tunnelsLoadFail: "corrupt" });
