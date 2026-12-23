@@ -1222,7 +1222,7 @@ function musicStatus(state, i) {
   return {
     inst: i.name, supported, reason: supported ? undefined : supportWhy,
     note: supported && i.core === "mohist" ? "Mohist 上还没测过音乐共享" : undefined, serverStatus: i.status,
-    svc: mi.svc ? { installed: true, file: `voicechat-forge-${mi.svcVersion}.jar`, version: mi.svcVersion, loader: "forge" } : { installed: false },
+    svc: sfSvcView(i, mi),
     bridge: { installed: !!mi.bridge, file: mi.bridge ? `minedeck-voicebridge${mi.bridge === "javafml" ? "-javafml" : ""}-0.2.0.jar` : undefined, variant: mi.bridge || undefined,
       current: !!mi.bridge, version: "0.2.0", config: mi.bridge ? { enabled: true, port: 24470, exclude: mi.exclude, selftest: false, bypassGroupIsolation: false } : undefined,
       loaded: i.status === "running" && mi.bridge && !mi.restart.includes("桥接模组") ? true : undefined },
@@ -1345,12 +1345,13 @@ async function musicHandler(state, req, res, p, m, seg) {
     // 装 SVC 不看音乐共享的门槛：同 musicshare.PreviewSVC 只看 SVCCapable（Fabric、Paper 系也装得了），不满足回它给的原因
     const [svcCap, svcWhy] = sfCapable(i);
     if (!svcCap) return err(res, 400, svcWhy);
-    if (mi.svc) return err(res, 400, `mods 里已经有 Simple Voice Chat ${mi.svcVersion}（voicechat-forge-${mi.svcVersion}.jar），不用再装`);
+    if (mi.svc) { const had = sfSvcView(i, mi); return err(res, 400, `${had.place} 里已经有 Simple Voice Chat ${had.version}（${had.file}），不用再装`); }
     if (mi.svcFail) return err(res, 502, mi.svcFail);
-    const loader = i.core === "neoforge" ? "neoforge" : "forge", running = i.status !== "stopped";
-    mi.svc = true; mi.svcVersion = `${i.mc}-2.6.27`;
+    const running = i.status !== "stopped";
+    mi.svc = true; mi.svcVersion = sfSvcVersion(i);
     if (running && !mi.restart.includes("Simple Voice Chat")) mi.restart.push("Simple Voice Chat");
-    return ok(res, { file: `voicechat-${loader}-${mi.svcVersion}.jar`, version: mi.svcVersion, name: `${loader}-${mi.svcVersion}`, restart: running });
+    const { file, place, version, loader } = sfSvcView(i, mi);
+    return ok(res, { file, place, version, name: `${loader}-${version}`, restart: running });
   }
   if (sub === "voicehost" && m === "PUT") {
     const st = musicStatus(state, i);
@@ -8994,6 +8995,15 @@ function sfCapable(i) {
   return [false, "这种核心暂不支持一键安装 Simple Voice Chat"];
 }
 const sfPlugin = i => ["paper", "leaves", "purpur", "folia"].includes(i.core);
+// 一键装上的版本：Paper 系的是 Bukkit 插件，版本号里不带 MC 版本
+const sfSvcVersion = i => (sfPlugin(i) ? "2.6.27" : `${i.mc}-2.6.27`);
+// 同 musicshare.SVCInfo：装没装、装在哪一层（mods 或 plugins）、文件名、从文件里认出来的加载器
+function sfSvcView(i, mi) {
+  const place = sfPlugin(i) ? "plugins" : "mods";
+  if (!mi.svc) return { installed: false, place };
+  const loader = sfPlugin(i) ? "bukkit" : SF_LOADER[i.core] || "forge";
+  return { installed: true, file: `voicechat-${loader}-${mi.svcVersion}.jar`, version: mi.svcVersion, loader, place };
+}
 // 绑定的游戏隧道（运行中的优先）、跟着它的语音隧道（只认同一家的；没有游戏隧道时第一条算数）、别家的语音隧道（同 catalog.voiceTunnelsOf）
 const sfProv = t => (t.provider === "sakura" ? "natfrp" : t.provider);
 function sfTunnels(state, name) {
@@ -9036,8 +9046,7 @@ function sfBlock(state, i, local, game, voice) {
 function sfVoiceView(state, i, req) {
   const mi = musicInst(state.music, i.name), s4 = state.stage4 || {};
   const [capable, why] = sfCapable(i);
-  const plugin = sfPlugin(i), place = plugin ? "plugins" : "mods";
-  const path = plugin ? "plugins/voicechat/voicechat-server.properties" : "config/voicechat/voicechat-server.properties";
+  const path = sfPlugin(i) ? "plugins/voicechat/voicechat-server.properties" : "config/voicechat/voicechat-server.properties";
   let found = !!mi.voiceFound, port = mi.voicePort || 24454;
   if (s4.musicVoicePort && i.name in s4.musicVoicePort) { found = true; port = s4.musicVoicePort[i.name]; }
   const ms = musicStatus(state, i);
@@ -9047,8 +9056,7 @@ function sfVoiceView(state, i, req) {
   const canManage = auth.canManage;
   const v = {
     capable, ...(why ? { why } : {}), ...(SF_LOADER[i.core] ? { loader: SF_LOADER[i.core] } : {}), mc: i.mc,
-    svc: mi.svc ? { installed: true, file: plugin ? `voicechat-bukkit-${mi.svcVersion}.jar` : `voicechat-${SF_LOADER[i.core] || "forge"}-${mi.svcVersion}.jar`,
-      version: mi.svcVersion, loader: plugin ? "bukkit" : (SF_LOADER[i.core] === "neoforge" ? "neoforge" : SF_LOADER[i.core] || "forge"), place } : { installed: false, place },
+    svc: sfSvcView(i, mi),
     config: { found, port, voiceHost: mi.voiceHost || "", path },
     port: found ? (port === -1 ? sfPort(i) : port) : 24454, portFrom: found ? "config" : "default",
     ask: sfState(state).ask[i.name] || "",
@@ -9098,7 +9106,7 @@ function sfApply(state, i, key, x, t) {
   const mi = musicInst(state.music, i.name);
   if (key === "svc") {
     if (mi.svc) { t.log.push("已经装着 Simple Voice Chat，跳过"); return; }
-    mi.svc = true; mi.svcVersion = sfPlugin(i) ? "2.6.27" : `${i.mc}-2.6.27`;
+    mi.svc = true; mi.svcVersion = sfSvcVersion(i);
     t.log.push(`已从 Modrinth 安装 Simple Voice Chat ${mi.svcVersion}（${sfPlugin(i) ? "plugins" : "mods"}）`);
     return;
   }

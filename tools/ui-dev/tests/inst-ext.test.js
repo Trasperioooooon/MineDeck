@@ -168,7 +168,7 @@ module.exports = {
     t.ok((await p2.textContent(".ex-state .k-state-t2")).includes("1.16.5"), "AI 伙伴老版本显示说明文字（二.9）");
   },
 
-  "音乐共享的核心与版本门槛同真后端一致（supportOf）：状态给 supported 和原因，开始广播与装桥接回 400 带同一句，/voice 的 music 和 bridge 跟着门槛": async t => {
+  "音乐共享的核心与版本门槛同真后端一致（supportOf）：状态给 supported 和原因，开始广播与装桥接回 400 带同一句，/voice 的 music 和 bridge 跟着门槛；装 SVC 只看核心": async t => {
     await t.startMock();
     const call = async (p, method = "GET", body) => {
       const r = await fetch(t.url(p), { method, headers: { "X-Token": "mock" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -192,7 +192,9 @@ module.exports = {
       mk("门槛-新版本Forge", "forge", "26.1", 25608),
       mk("门槛-Fabric", "fabric", "1.21.1", 25609),
       mk("门槛-Paper", "paper", "1.21.4", 25610),
-    ] });
+      mk("门槛-Banner", "banner", "1.20.1", 25611),
+      { ...mk("门槛-代理端", "velocity", "3.4.0", 25612), kind: "proxy" },
+    ], music: { inst: { "门槛-旧Forge": { bridge: "main" }, "门槛-新Forge": { bridge: "main" } } } }); // 两台都装着桥接模组，才看得出 bridge 跟不跟门槛
     // 状态接口：supported 和 reason 逐台核对（支持的不带 reason）
     const expect = [
       ["门槛-旧Forge", false, FORGE_1165],
@@ -221,12 +223,28 @@ module.exports = {
       t.eq(inst.status, 400, `${name} 装桥接模组应 400`);
       t.eq(inst.body.error, reason, `${name} 装桥接模组的报错带同一句原因`);
     }
-    // 老版本 Forge 的 /voice：SVC 照样一键装得了（capable），音乐共享和桥接标志按门槛都是 false
-    const v = await call(`/api/instances/${encodeURIComponent("门槛-旧Forge")}/voice`);
-    t.eq(v.status, 200, "老版本 Forge 的 /voice 应 200");
-    t.eq(v.body.data.capable, true, "老版本 Forge 照样能一键装 SVC");
-    t.eq(v.body.data.music, false, "老版本 Forge 的 music 为 false");
-    t.eq(v.body.data.bridge, false, "老版本 Forge 的 bridge 为 false");
+    // /voice：老版本 Forge 照样一键装得了 SVC（capable），音乐共享和桥接按门槛都是 false，哪怕桥接模组装着；版本够的那台都是 true
+    for (const [name, okd] of [["门槛-旧Forge", false], ["门槛-新Forge", true]]) {
+      const v = await call(`/api/instances/${encodeURIComponent(name)}/voice`);
+      t.eq([v.status, v.body.data.capable, v.body.data.music, v.body.data.bridge], [200, true, okd, okd], `${name} 的 /voice`);
+    }
+    // 装 SVC 只看核心，不看音乐共享的门槛：装在哪一层、文件名跟着核心走，再装一次说已经有了；代理端和 Banner 装不了
+    const svc = name => call(`/api/instances/${encodeURIComponent(name)}/music/svc`, "POST", {});
+    for (const [name, place, file, version] of [
+      ["门槛-旧Forge", "mods", "voicechat-forge-1.16.5-2.6.27.jar", "1.16.5-2.6.27"],
+      ["门槛-新NeoForge", "mods", "voicechat-neoforge-1.21.1-2.6.27.jar", "1.21.1-2.6.27"],
+      ["门槛-Fabric", "mods", "voicechat-fabric-1.21.1-2.6.27.jar", "1.21.1-2.6.27"],
+      ["门槛-Paper", "plugins", "voicechat-bukkit-2.6.27.jar", "2.6.27"],
+    ]) {
+      const r = await svc(name);
+      t.eq([r.status, r.body.data.place, r.body.data.file, r.body.data.version], [200, place, file, version], `${name} 装 SVC`);
+      const again = await svc(name);
+      t.eq([again.status, again.body.error], [400, `${place} 里已经有 Simple Voice Chat ${version}（${file}），不用再装`], `${name} 再装一次`);
+    }
+    for (const [name, why] of [["门槛-代理端", "代理端暂不支持一键开启远程语音，请在后端服务器上开启"], ["门槛-Banner", "这种核心暂不支持一键安装 Simple Voice Chat"]]) {
+      const r = await svc(name);
+      t.eq([r.status, r.body.error], [400, why], `${name} 装不了 SVC`);
+    }
   },
 
   "音乐共享：connecting 不出现 -1 并轮询转 live、外部停播回音源页与上次广播于、-1 端口显示与游戏同端口（二.7/三.7/三.12）": async t => {
