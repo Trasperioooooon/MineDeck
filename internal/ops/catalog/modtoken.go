@@ -16,10 +16,18 @@ import (
 // modTokenFiles 带令牌的两份配置，相对服务器文件夹。
 var modTokenFiles = []string{bridge.ConfigRel, companion.ConfigRel}
 
+// modTokenAllowed 只有坐在本机的人能碰这个文件夹。AI 也在本机上跑（Local 为真），所以两样都要看。
+func modTokenAllowed(c ops.Caller) bool { return c.Source.Human() && c.Local }
+
+// modTokenHidden 列上级文件夹时哪些不列：读不了的人那里，这个文件夹里的名字和大小也不出现。
+func modTokenHidden(c ops.Caller) func(rel string) bool {
+	return func(rel string) bool { return !modTokenAllowed(c) && ops.InModTokenDir(rel) }
+}
+
 // refuseModToken 除了坐在本机的人，一律不能经配置读写接口碰 config/minedeck 里的东西。在读文件、对照 find 之前就拒绝，
 // 报错不随文件在不在、里面写了什么变化，不能拿来逐字试出令牌。rel、abs 是 configPath 给的。
 func refuseModToken(c ops.Caller, i *inst.Instance, rel, abs string) error {
-	if c.Source.Human() && c.Local || !isModToken(i, rel, abs) {
+	if modTokenAllowed(c) || !isModToken(i, rel, abs) {
 		return nil
 	}
 	if c.Source.Human() {
@@ -29,7 +37,7 @@ func refuseModToken(c ops.Caller, i *inst.Instance, rel, abs string) error {
 }
 
 // isModToken rel（真实位置是 abs）是不是 config/minedeck 或者在它里面。先看写法（不分大小写，还不存在的也认得出），
-// 再看真实位置（别处指进来的目录联接、符号链接、短文件名），最后按文件身份对那两份配置（硬链接）。查不清真实位置时算是。
+// 再看真实位置（别处指进来的目录联接、符号链接），最后按文件身份对那两份配置（硬链接）。查不清真实位置时算是。
 func isModToken(i *inst.Instance, rel, abs string) bool {
 	if ops.InModTokenDir(rel) {
 		return true

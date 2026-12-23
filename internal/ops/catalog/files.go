@@ -301,7 +301,7 @@ func (c *cat) fileOps() {
 				return nil, ops.Errorf(404, "没有 %s", rel)
 			}
 			if st.IsDir() {
-				return map[string]any{"path": rel, "files": listConfigs(i.Dir, abs, 500)}, nil
+				return map[string]any{"path": rel, "files": listConfigs(i.Dir, abs, 500, modTokenHidden(caller))}, nil
 			}
 			if st.Size() > 1<<20 {
 				return nil, ops.Errorf(400, "%s 太大（%s），只读 1 MB 以内的配置文件", rel, fmtSize(st.Size()))
@@ -851,14 +851,21 @@ func realInside(root, p string) error {
 
 func isDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
 
-// listConfigs 列出目录下（最多四层）的配置文件。
-func listConfigs(base, dir string, limit int) []map[string]any {
+// listConfigs 列出目录下（最多四层）的配置文件。skip 说不列的（相对 base、正斜杠）跳过，是文件夹就不进去。
+func listConfigs(base, dir string, limit int, skip func(rel string) bool) []map[string]any {
 	out := []map[string]any{}
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil || len(out) >= limit {
 			return filepath.SkipDir
 		}
 		rel, _ := filepath.Rel(dir, p)
+		r, _ := filepath.Rel(base, p)
+		if skip(filepath.ToSlash(r)) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
 			if strings.Count(rel, string(filepath.Separator)) >= 3 {
 				return filepath.SkipDir
@@ -872,7 +879,6 @@ func listConfigs(base, dir string, limit int) []map[string]any {
 		if err != nil {
 			return nil
 		}
-		r, _ := filepath.Rel(base, p)
 		out = append(out, map[string]any{"path": filepath.ToSlash(r), "size": st.Size()})
 		return nil
 	})

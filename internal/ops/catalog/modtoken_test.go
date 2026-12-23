@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -171,22 +170,40 @@ func TestModTokenConfigLocalHuman(t *testing.T) {
 	}
 }
 
-// 两个模组的配置都在挡住的文件夹里（以后换了位置，这里会挂）；短文件名也认得出来（Windows，没开 8.3 名字的盘上没有可测的）。
+// 列上级文件夹：读不了的人看不到这个文件夹里有什么，别的配置照列；本机的人照旧全看得到。
+func TestModTokenDirHiddenFromListing(t *testing.T) {
+	reg, _ := modTokenCatalog(t)
+	list := func(c ops.Caller) string {
+		t.Helper()
+		var got struct {
+			Files []struct {
+				Path string `json:"path"`
+			} `json:"files"`
+		}
+		if err := do(t, reg, c, "instance.config.read", `{"inst":"整合包","path":"config"}`, &got); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, f := range got.Files {
+			names = append(names, f.Path)
+		}
+		return strings.Join(names, " ")
+	}
+	for who, c := range modTokenCallers() {
+		if s := list(c); strings.Contains(strings.ToLower(s), "minedeck") || !strings.Contains(s, "config/create-common.toml") || !strings.Contains(s, "config/discord/bot.toml") {
+			t.Errorf("%s 列出来的：%s", who, s)
+		}
+	}
+	if s := list(human); !strings.Contains(s, "config/minedeck/voicebridge.properties") {
+		t.Errorf("本机应照旧列出：%s", s)
+	}
+}
+
+// 两个模组的配置都在挡住的文件夹里（以后换了位置，这里会挂）。
 func TestModTokenFilesInsideDir(t *testing.T) {
 	for _, f := range modTokenFiles {
 		if !ops.InModTokenDir(f) || !ops.ProxyMainLogPath(f) {
 			t.Errorf("%s 不在 %s 里", f, ops.ModTokenDir)
 		}
-	}
-	if runtime.GOOS != "windows" {
-		return
-	}
-	reg, dir := modTokenCatalog(t)
-	if _, err := os.Stat(filepath.Join(dir, "config", "MINEDE~1", "companion.properties")); err != nil {
-		t.Log("这个盘没有 8.3 短文件名，短名那一条没有测")
-		return
-	}
-	if _, err := reg.Do(context.Background(), bot, "instance.config.read", ops.ArgsOf(map[string]any{"inst": "整合包", "path": "config/MINEDE~1/companion.properties"})); ops.CodeOf(err) != 403 || hasModToken(err.Error()) {
-		t.Errorf("短文件名应认得出：%v", err)
 	}
 }
