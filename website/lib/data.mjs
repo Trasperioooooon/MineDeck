@@ -7,12 +7,14 @@ const sizeLabel = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math
 /** 文件种类，用于下载格的说明文字和排序 */
 function fileKind(name) {
   if (/\.exe$/i.test(name)) return 'exe';
+  const linux = name.match(/^minedeck-linux-(amd64|arm64)\.tar\.gz$/i);
+  if (linux) return `linux-${linux[1].toLowerCase()}`;
   if (/companion-neoforge/i.test(name)) return 'companion-neoforge';
   if (/companion-forge/i.test(name)) return 'companion-forge';
   if (/^SHA256SUMS/i.test(name)) return 'sums';
   return 'other';
 }
-const KIND_ORDER = ['exe', 'companion-neoforge', 'companion-forge', 'sums', 'other'];
+const KIND_ORDER = ['exe', 'linux-amd64', 'linux-arm64', 'companion-neoforge', 'companion-forge', 'sums', 'other'];
 
 // 2026-11-16 整理 docs 目录时挪了位置、老发布说明里又钉在 main 上链着的文件，按这张表换到新位置（A96）。
 // 钉在标签上的链接不换：那个标签里文件还在原处，换了反而打不开。只收确实挪过、发布说明里确实链到的。
@@ -71,6 +73,8 @@ export function buildModel({ raw, repoInfo, contributors, activity, cfg, generat
       github_url: a.browser_download_url, mirror_url: mirrorUrl(r.tag_name, a.name),
     })).sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
     const exe = assets.find((a) => a.kind === 'exe') || null;
+    // Linux 压缩包按架构放：{ amd64, arm64 }，没有的版本是空对象
+    const linux = Object.fromEntries(assets.filter((a) => a.kind.startsWith('linux-')).map((a) => [a.kind.slice('linux-'.length), a]));
     const body = localizeBody(sanitize(render(r.body || '')), cfg.repo, tags);
     const major = (r.tag_name.match(/^v?(\d+)\.(\d+)/) || []).slice(1, 3).join('.');
     const legacy = !!(exe && /^AutoMCHUB/i.test(exe.name));
@@ -78,7 +82,7 @@ export function buildModel({ raw, repoInfo, contributors, activity, cfg, generat
       tag: r.tag_name, name: r.name || r.tag_name, prerelease: !!r.prerelease, channel: r.prerelease ? 'beta' : 'stable',
       published_at: r.published_at, date_local: localTime(r.published_at), day_local: localDay(Date.parse(r.published_at)),
       html_url: r.html_url, legacy, group: legacy ? 'legacy' : major,
-      summary: summary(r.body), notes: r.body || '', body_html: body.html, toc: body.toc, assets, exe,
+      summary: summary(r.body), notes: r.body || '', body_html: body.html, toc: body.toc, assets, exe, linux,
     };
   });
   // 上一版/下一版（按时间）与同渠道上一版；距上一版天数；有无更新的同渠道版本

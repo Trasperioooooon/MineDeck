@@ -251,7 +251,14 @@ json('releases.json', {
   latest_stable: pickRelease(data.latest_stable), latest_beta: pickRelease(data.latest_beta),
   releases: data.releases.map((r) => ({ tag: r.tag, name: r.name, channel: r.channel, published_at: r.published_at, summary: r.summary, url: `${site}/releases/${encodeURIComponent(r.tag)}/`, assets: r.assets.map(({ name, size, sha256, mirror_url, github_url }) => ({ name, size, sha256, mirror_url, github_url })) })),
 });
-const latestOf = (r) => r && { tag: r.tag, date: r.published_at, url: `${site}/releases/${encodeURIComponent(r.tag)}/`, sha256: r.exe?.sha256 ?? null, size: r.exe?.size ?? null, download: r.exe?.mirror_url || r.exe?.github_url || null, github: r.exe?.github_url ?? null, notes: r.notes || '', summary: r.summary || '' };
+// Linux 压缩包写在 linux 下，按架构分（amd64、arm64）。键名由读它的两处定：deploy/linux/install.sh 在连不上 GitHub 时
+// 从这里取校验值，程序内更新（internal/update/site.go）从这里取地址和校验值。没有 Linux 包的版本不写这一项。
+const linuxOf = (r) => {
+  const packs = Object.entries(r.linux);
+  if (!packs.length) return {};
+  return { linux: Object.fromEntries(packs.map(([arch, a]) => [arch, { sha256: a.sha256, size: a.size, download: a.mirror_url || a.github_url, github: a.github_url }])) };
+};
+const latestOf = (r) => r && { tag: r.tag, date: r.published_at, url: `${site}/releases/${encodeURIComponent(r.tag)}/`, sha256: r.exe?.sha256 ?? null, size: r.exe?.size ?? null, download: r.exe?.mirror_url || r.exe?.github_url || null, github: r.exe?.github_url ?? null, notes: r.notes || '', summary: r.summary || '', ...linuxOf(r) };
 json('latest.json', { generated_at: data.generated_at, stable: latestOf(data.latest_stable), beta: latestOf(data.latest_beta) });
 json('stats.json', { generated_at: data.generated_at, repo: data.repoInfo, contributors: data.contributors.list.map(({ login, contributions, html_url }) => ({ login, contributions, html_url })), activity: { source: data.activity.source, days: data.activity.days } });
 json('docs-index.zh.json', data.docs.searchIndex.zh);
