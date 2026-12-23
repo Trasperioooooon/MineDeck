@@ -1,6 +1,6 @@
 ---
-title: Download & Install (SmartScreen)
-description: Pick stable vs beta builds, verify SHA-256 checksums, get past Windows SmartScreen, and upgrade safely.
+title: Download & Install
+description: Choose stable or beta builds, verify SHA-256 checksums, pass Windows SmartScreen, and apply updates.
 order: 10
 since: v3.0.0
 beta: false
@@ -11,55 +11,64 @@ aliases: []
 draft: false
 ---
 
-MineDeck ships as a single portable Windows executable with no installer. It runs on **64-bit Windows**, using the built-in WebView2 window (or your default browser if WebView2 is absent). Note that the MineDeck desktop interface itself is in Chinese.
+MineDeck is a single portable executable for **64-bit Windows** with no installer. Its interface is in Simplified Chinese and runs inside Windows WebView2 (falling back to your default browser if WebView2 is absent).
 
-## Stable vs Beta releases {#channel}
+## Release channels {#channel}
 
-| Channel | Best for | Where to get & update |
+| Channel | Intended use | Download & update behavior |
 | --- | --- | --- |
-| **Stable** | Everyday hosting with friends | Choose the recommended stable build on the [Download](/download/) page (uses a China mirror first, with GitHub as fallback). |
-| **Beta** | Trying upcoming features early | Listed separately on the Download page when newer than stable. **Run betas from a clean folder and back up existing servers first.** |
+| **Stable** | Everyday hosting and long-running worlds | Select the stable build on the [Download](/download/) page (uses the China mirror first, with GitHub fallback). |
+| **Beta** | Early testing of upcoming changes | Listed separately on the Download page when newer than stable. Run betas in a separate empty folder and back up existing servers first. |
 
 > [!TIP]
-> Starting in `v3.2.0`, you can pick your update channel in Settings → Updates and about (**「设置 → 更新与关于」**): **Stable** or **Latest (including betas)**. Earlier `v3.2.0-beta.2` and older test builds must be replaced manually.
+> Starting in `v3.2.0`, switch update channels under **「设置 → 更新与关于」** (Settings → Updates & About): **「跟随当前版本（默认）」** (Follow current version), **「稳定版」** (Stable), or **「最新版（包括测试版）」** (Latest including betas). Builds at or before `v3.2.0-beta.2` must be replaced manually.
 
-## Where to place `MineDeck.exe`
+## Download and folder placement
 
-1. Download `MineDeck.exe` from the [Download](/download/) page.
-2. Put it inside its own dedicated empty folder (for example `D:\Games\MineDeck\`).
+1. Download `MineDeck.exe` from the [Download](/download/) page (the mirror binary matches GitHub Releases; buttons fall back to GitHub if a mirror lacks the file).
+2. Create a dedicated empty folder (such as `D:\Games\MineDeck\`) and move `MineDeck.exe` into it.
 
 > [!NOTE]
-> By default, MineDeck creates `servers`, `backups`, `runtimes` (portable Java and tunnel clients), `cache`, `logs`, and configuration JSON files next to `MineDeck.exe`. Avoid launching it directly from your Desktop or Downloads folder.
+> By default, `servers`, `backups`, `runtimes` (portable Java and tunnel clients), `cache`, `logs`, and configuration JSON files are created beside `MineDeck.exe`. Do not run it directly from Desktop or Downloads.
 
 ## Verify the SHA-256 checksum {#verify}
 
-Open PowerShell in the folder containing `MineDeck.exe` and run:
+Open PowerShell inside the folder holding `MineDeck.exe`, run the command below, and match the output against the Download page or release page:
 
 ```powershell
 Get-FileHash .\MineDeck.exe -Algorithm SHA256
 ```
 
-Compare the output `Hash` against the SHA-256 shown on the Download page or the corresponding release page under Changelog.
+The `Hash` value (case-insensitive) must match the published SHA-256 checksum.
 
-## Windows SmartScreen ("Windows protected your PC") {#smartscreen}
+## Passing Windows SmartScreen {#smartscreen}
 
-Because `MineDeck.exe` is not code-signed, Windows Defender SmartScreen may block the very first run. After checking the SHA-256 hash:
+Because `MineDeck.exe` has no commercial code signature, Windows Defender SmartScreen may display "Windows protected your PC" on first launch. After confirming the source and SHA-256 hash:
 
-1. Click **More info** in the SmartScreen prompt.
-2. Click **Run anyway** to launch MineDeck.
+1. Click **More info** on the SmartScreen prompt.
+2. Click **Run anyway** to open MineDeck.
+
+> [!SHOT]
+> Capture: Windows Defender SmartScreen dialog after clicking "More info" with the "Run anyway" button visible
+> Recommended size: 640×460
 
 > [!WARNING]
-> When starting a Minecraft server for the first time, Windows Firewall may also ask for permission. Choose **Allow access** so friends on your LAN can join.
+> When starting a Minecraft server for the first time, Windows Firewall may ask for network access. Select the appropriate network profile and click **Allow access**, or LAN friends cannot connect.
 
 ## Upgrading from AutoMCHUB (v2.6.1 or earlier)
 
-MineDeck was previously named AutoMCHUB before `v3.0.0`. Because the executable name changed, older `AutoMCHUB.exe` auto-updaters cannot find `MineDeck.exe`:
+MineDeck was named AutoMCHUB prior to `v3.0.0`. Because the executable filename changed, the legacy updater cannot locate `MineDeck.exe`:
 
-1. Stop all running servers and quit the old program.
-2. Place the newly downloaded `MineDeck.exe` into the same folder as your existing `AutoMCHUB.exe` and run it. Your servers, portable Java, and settings carry over automatically.
-3. Once verified, you may delete `AutoMCHUB.exe`. If start-with-Windows was enabled before, re-enable it under Settings → Startup & tray (**「设置 → 启动与托盘」**).
+1. Stop all running servers and exit the old program.
+2. Place the new `MineDeck.exe` into the folder holding `AutoMCHUB.exe` and double-click to launch. Existing servers, portable Java runtimes, and settings remain intact.
+3. Confirm normal startup, then delete `AutoMCHUB.exe`.
+4. Previous startup entries are removed automatically; re-enable auto-start under **「设置 → 启动与托盘」** (Settings → Startup & Tray) if needed.
 
 ## Updating inside MineDeck
 
-- Check for updates under Settings → Updates and about (**「设置 → 更新与关于」**); downloaded updates are verified against official `SHA256SUMS` before replacing the executable.
-- **Stop all running Minecraft servers before applying an update.**
+Stop all running servers before applying an update.
+
+1. Open **「设置 → 更新与关于」** (Settings → Updates & About) and click **「检查更新」** (Check for Updates).
+2. Apply the update when prompted; MineDeck verifies the download against official `SHA256SUMS` before replacing the executable and restarting.
+
+Next: [Create Server — From Scratch](../server-setup/create-server.md) and [FAQ](../faq/general-faq.md).

@@ -110,13 +110,16 @@ node scripts/check-docs-release.mjs
 
 ## 设计 token
 
-`src/tokens.json` 是唯一的取值来源，构建时生成 `@layer tokens` 里的 CSS 变量：
+`src/tokens.json` 是唯一的取值来源，构建时通过 `tokensCss()` 生成 `@layer tokens` 里的浅色默认与深色主题覆写 CSS 变量：
 
-- `palette`：原始色值，如 `--palette-grass-500`。
-- `color`：语义色，写成 `{palette.grass-500}` 引用，如 `--color-accent`、`--color-beta`、`--color-heat-0..4`。改主题只需要改这里。
-- 其余：`font`、`fs`、`lh`、`fw`、`space`、`radius`、`border`、`shadow`、`size`、`motion`、`z`、`breakpoint`，对应 `--fs-*`、`--space-*` 等。
+- `palette`：原始色板（含浅色暖沙与深色暖板岩色阶），如 `--palette-grass-500`。
+- `color`：浅色语义色，写成 `{palette.grass-500}` 引用，如 `--color-accent`、`--color-accent-btn`、`--color-accent-text`、`--color-beta`、`--color-heat-0..4`。
+- `dark.color`：深色主题语义覆写，同时输出至 `@media (prefers-color-scheme: dark)` 与 `:root[data-theme="dark"]`（默认跟随系统，顶栏提供浅色 / 深色 / 跟随系统切换按钮；无 JS 时自动跟随系统）。
+- 其余：`font`、`fs`、`lh`、`fw`（与内嵌可变字体原生字重轴 `400–600` 对齐）、`space`、`radius`、`border`、`shadow`（绑定 `--color-shadow` / `--color-shadow-soft`，深色自动联动）、`size`（门户版心 `1240px`、文档三栏容器 `1360px`、阅读正文独立行宽 `40em = 640px`、吸顶顶栏 `60px`、粘性侧栏 `top: 80px`、锚点唯一偏移 `scroll-padding-top: 84px`）、`motion`、`z`、`breakpoint`。
 
-CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一定义在 `tokens.json` 的 `breakpoint`，构建时通过 `{{bp:...}}` 注入 CSS 的 `@media` 与 `docs.js`：1100px（`lg`）收紧顶栏间距与导航内边距、把首页大标题降一级字号，并将文档正文页从三栏收为两栏（隐藏右侧粘性本页目录、改在正文上方显示折叠目录）；1000px（`nav`）在 901px–1000px 之间隐藏顶栏 GitHub 文字只留图标并进一步收窄导航内边距；900px（`md`）把顶栏收进折叠菜单、网格与两栏布局折行、版本页切为下拉跳转，同时把文档页收为单栏、左侧目录改为顶部可折叠抽屉（`docs.js` 共用同一断点在窄屏自动折叠、放宽到桌面时恢复展开）；560px（`sm`）收窄容器边距、网格折成单栏、顶栏下载按钮移入菜单，并隐藏文档搜索快捷键提示。手机上那张「这是一个 Windows 程序」的提示另外加了 `pointer:coarse`，只在窄屏的触屏设备上出现，电脑上把窗口拖窄不受影响。
+CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一定义在 `tokens.json` 的 `breakpoint`，构建时通过 `{{bp:...}}` 注入 CSS 的 `@media` 与 `docs.js`：1260px（`doc-lg`）将文档正文页从三栏收为两栏（1261px 及以上宽屏始终保留左目录 `220px` 与右本页目录 `180px`，正文净宽恒 `>= 720px`；1260px 及以下隐藏右侧粘性目录、改在正文上方显示折叠目录）；1100px（`lg`）收紧顶栏间距与导航内边距、把首页大标题降一级字号；1000px（`nav`）在 901px–1000px 之间隐藏顶栏 GitHub 文字只留图标并进一步收窄导航内边距；900px（`md`）把顶栏收进折叠菜单、网格与两栏布局折行、版本页切为下拉跳转、首页展示台切换为顶部横向标签栏（无 JS 时全部展开），同时把文档页收为单栏、左侧目录改为顶部可折叠抽屉（`docs.js` 共用同一断点在窄屏自动折叠、放宽到桌面时恢复展开）；560px（`sm`）收窄容器边距、网格折成单栏、顶栏下载按钮移入菜单，并隐藏文档搜索快捷键提示。手机上那张「这是一个 Windows 程序」的提示另外加了 `pointer:coarse`，只在窄屏的触屏设备上出现，电脑上把窗口拖窄不受影响。
+
+文档中心 Markdown 除支持 `> [!NOTE]` / `[!TIP]` / `[!IMPORTANT]`（说明）、`> [!WARNING]`（注意）、`> [!CAUTION]`（危险）三档语义提示框外，还支持 `> [!SHOT]` 统一虚线「截图待补」占位块（输出 `.doc-placeholder`，与门户 `shotPlaceholder()` 完全同构）。
 
 ## 数据与内容
 

@@ -1,6 +1,6 @@
 ---
 title: First Launch & Interface Tour
-description: Navigate the onboarding dialog, five sidebar tabs (shortcuts 1-5), up to seven server detail tabs, the AI assistant drawer, and themes.
+description: Navigate the onboarding dialog, five sidebar tabs (shortcuts 1-5), up to seven server detail tabs, the AI Assistant entry, and themes.
 order: 30
 since: v3.0.0
 beta: false
@@ -11,47 +11,58 @@ aliases: []
 draft: false
 ---
 
-Double-clicking `MineDeck.exe` opens a desktop WebView2 window (or your default browser if WebView2 is unavailable). Here is how the workspace is organized—with exact Chinese labels as shown in the UI.
+Place `MineDeck.exe` in a dedicated folder and double-click to launch; after passing SmartScreen once, the main workspace opens.
 
 ## First-launch onboarding & disclaimer {#onboarding}
 
-The first time MineDeck runs, an onboarding card asks you to accept the Terms & Disclaimer. Once accepted, future launches go straight into the workspace. If you have no servers yet, the home view offers a direct button to launch the **Create server** wizard.
+On first launch, an onboarding card displays the User Agreement & Disclaimer alongside default Download Source selection. After accepting, the workspace opens; when no servers exist yet, the home view presents **「从零创建」** (Create from Scratch) alongside links for importing modpacks, creating from an existing map, importing `.mdpack` handover packs, and adopting existing server folders.
 
 ![MineDeck servers list overview](../../../../docs/images/01-servers.png)
 
 ## Sidebar navigation & keyboard shortcuts {#sidebar}
 
-Press number keys `1`–`5` (when not typing in a text box) to jump between the five main sections:
+The left sidebar holds five top-level views. Press number keys `1`–`5` when no text input is focused:
 
 | Key | Sidebar tab (Chinese UI) | Purpose |
 | --- | --- | --- |
-| `1` | **「服务器」** (Servers) | View statuses, start/stop instances, copy LAN join addresses, inspect active background tasks |
-| `2` | **「新建服务器」** (New Server) | Five workflows: Create from scratch, Import modpack, Create from world map, Import `.mdpack`, Adopt existing folder |
-| `3` | **「内网穿透」** (Tunnels) | Add custom `frps` tunnels or connect OpenFrp / SakuraFrp accounts |
-| `4` | **「工具箱」** (Toolbox) | Generate offline skin resource packs or export Modrinth `.mrpack` packages without touching existing servers |
-| `5` | **「设置」** (Settings) | Global theme, download mirrors, storage folders, Java runtimes, LAN mobile admin, webhooks, AI & MCP, startup/updates |
+| `1` | **「服务器」** (Servers) | View server statuses, start/stop servers, copy LAN connect addresses, and monitor background tasks. |
+| `2` | **「新建服务器」** (New Server) | Five entry modes: Create from scratch, Import modpack, Create from existing map, Import `.mdpack`, Adopt existing server. |
+| `3` | **「内网穿透」** (Tunnels) | Manage custom `frps` tunnels, connect OpenFrp / SakuraFrp accounts, and create or import tunnels. |
+| `4` | **「工具箱」** (Toolbox) | Generate offline skin resource packs and export Modrinth `.mrpack` modpacks without modifying existing servers. |
+| `5` | **「设置」** (Settings) | Appearance, download sources, storage locations, Java runtimes, phone remote admin, notifications, AI & MCP, startup/tray, and updates. |
 
-The bottom footer of the sidebar includes a quick **Light / Dark** toggle, a **Quit MineDeck** button (**「退出 MineDeck」** — saves running worlds and stops servers/tunnels before closing), and the installed app version.
+The sidebar footer holds controls for Light/Dark toggle, **「退出 MineDeck」** (Quit MineDeck — saves world saves and stops running servers and tunnels before exiting), and the app version.
 
 ## Server detail view (up to 7 tabs) {#instance-tabs}
 
-Selecting any server card opens its detail view. The header displays the core, version, status, one-click copyable **LAN join address**, **Start / Stop / Restart / Open folder** controls, and a **`···`** menu (switch LAN adapter IP, export `.mdpack` handover, remove from list, or delete). Directly beneath sits a persistent notice bar for startup failures, missing Java paths, higher-Java mod hints, or unresolved modpack files.
+Selecting any server opens its detail view. The header shows the core, version, status, LAN connect address, **「启动」** (Start), **「停止」** (Stop), **「重启」** (Restart), **「打开文件夹」** (Open Folder), and the **「···」** menu (export `.mdpack`, delete server, and more). Below the header sits the persistent notice bar for startup failures, missing Java, higher-Java hints, or unresolved modpack files.
 
-Tabs dynamically match the server core:
+Tabs adjust dynamically by server core (maximum **7 tabs**):
 
-1. **「控制台」** (Console): Live SSE console stream with UTF-8 / GBK toggle, filtering, command history, Tab completion, and automatic 14-rule error banners.
-2. **「玩家」** (Players): Online players, whitelist toggle & list, OPs, kicks (while running), and bans (omitted on proxies).
-3. **「世界与备份」** (World & Backups): **「备份」** (manual backups & restores) and **「换地图」** (safe map replacement with multi-step restore points; omitted on proxies).
-4. **「插件」 / 「模组」 / 「插件和模组」** (Addons): Top list toggles/deletes installed jars; bottom half browses Modrinth, uploads local `.jar` files, and resolves dependencies in **待装清单** (Install list; omitted on Vanilla).
-5. **「定时任务」** (Schedules): Daily `HH:MM` restarts/commands/backups plus crash auto-restart toggles.
-6. **「设置」** (Instance Settings): **「常用」** (78 common `server.properties` fields across 7 groups), **「启动与内存」** (RAM & Java), and **「全部配置」**. Proxies have no `server.properties`; they show **「启动与内存」** and **「代理配置」** (main proxy files and one level of plugin text, backed up before save).
-7. **「扩展」** (Extensions): Appears when supported by core/version, housing **「游戏内 AI」**, **「AI 伙伴」**, and **「音乐共享」**.
+1. **「控制台」** (Console): Live SSE console stream with UTF-8 / GBK toggle, filtering, command history, Tab completion, and 13-rule diagnostic error banners.
+2. **「玩家」** (Players): Online players, whitelist toggle & list, OPs, kicks, and bans (omitted on proxies).
+3. **「世界与备份」** (World & Backups): **「备份」** (Backups: backup now, restore, delete) and **「换地图」** (Replace World: import maps, preview, revert across restore points; omitted on proxies).
+4. **「插件」** / **「模组」** / **「插件和模组」** (Plugins / Mods): Top section toggles or deletes installed jars; bottom section searches Modrinth, browses top entries, adds local `.jar` files via **「从电脑添加」** (Add from PC), and resolves required prerequisites in **「待装清单」** (Install List; omitted on Vanilla).
+5. **「定时任务」** (Schedules): Daily `HH:MM` restarts, commands, or backups plus crash auto-restart rules.
+6. **「设置」** (Server Settings): **「常用」** (78 curated `server.properties` fields across 7 groups), **「启动与内存」** (memory, Java, extra JVM flags), and **「全部配置」** (All Properties). Proxies have no `server.properties`; they show **「启动与内存」** and **「代理配置」** (Proxy Config: main proxy files and one level of plugin text files, backed up before each save).
+7. **「扩展」** (Extensions): Shown when core and version qualify, housing **「游戏内 AI」** (In-Game AI), **「AI 伙伴」** (AI Companions), and **「音乐共享」** (Music Sharing).
 
-## AI assistant & custom styling {#appearance}
+> [!SHOT]
+> Capture: Full detail view of a non-Vanilla server showing the start and stop controls in the header, the connect address, the persistent notice, and the tabs on the left
+> Recommended size: 1440×900
 
-- Click **「AI 助手」** (AI Assistant) in the bottom navigation whenever you want log diagnostics or chat-driven configuration proposals (the panel width can be dragged from `320px` to `720px`). When the assistant or an external AI tool has actions waiting for your confirmation, this button shows an indicator.
-- Under Settings → Appearance (**「设置 → 外观」**), each device remembers its own Light / Dark / System mode, **7 color schemes** (Block default, Fluent, GitHub, Graphite, Nord, Catppuccin, Solarized), and **8 accent colors**.
-- Drop custom background image files into a `bg\` folder next to `MineDeck.exe` to use them as the interface backdrop.
+## AI Assistant Entry {#titlebar-ai}
+
+Click **「AI 助手」** (AI Assistant) in the bottom navigation to dock the panel on the right side of the window; drag its left edge to resize it (`320px`–`720px`). When no AI provider is connected yet, opening it on the PC running MineDeck lets you connect one directly. When the assistant or an external AI tool has actions waiting for confirmation, a dot appears next to the button, and clicking it takes you to them. See [AI Assistant](../ai-and-mcp/ai-assistant.md).
+
+## Appearance & custom backgrounds {#appearance}
+
+Customize interface styles under **「设置 → 外观」** (Settings → Appearance). Preferences store locally per browser/device:
+
+- **Theme mode**: System, Light, Dark.
+- **7 color schemes**: Block (default), Fluent, GitHub, Graphite, Nord, Catppuccin, Solarized.
+- **8 accent colors**: Blue, Indigo, Purple, Cyan, Green, Orange, Rose, Graphite, or Follow Scheme.
+- **Custom background image**: Create a `bg` folder next to `MineDeck.exe` and place image files inside to display them as the workspace background.
 
 > [!TIP]
-> Links to GitHub, EULA, and Modrinth opened inside the WebView2 desktop window automatically hand off to your system default browser so existing logins and password managers work normally.
+> External links to GitHub, EULA, or Modrinth clicked inside the desktop window open in your default browser so existing browser sessions and password managers apply.

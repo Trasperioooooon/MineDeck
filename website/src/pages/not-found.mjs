@@ -5,7 +5,7 @@ import { illustration } from '../partials/svg.mjs';
 
 export default function notFound(ctx) {
   const { L, L2: Z } = ctx;
-  const links = (l, T) => `<a class="btn" href="${ctx.href('home', {}, l)}"><span>${esc(T.notFound.back)}</span></a><a class="btn" href="${ctx.href('download', {}, l)}"><span>${esc(T.notFound.download)}</span></a><a class="btn" href="${ctx.href('releases', {}, l)}"><span>${esc(T.notFound.releases)}</span></a>`;
+  const links = (l, T) => `<a class="btn" href="${ctx.href('home', {}, l)}"><span>${esc(T.notFound.back)}</span></a><a class="btn primary" href="${ctx.href('download', {}, l)}"><span>${esc(T.notFound.download)}</span></a><a class="btn" href="${ctx.href('releases', {}, l)}"><span>${esc(T.notFound.releases)}</span></a>${T.notFound.docs ? `<a class="btn" href="${ctx.href('docs', {}, l)}"><span>${esc(T.notFound.docs)}</span></a>` : ''}`;
   const main = `${illustration('broken-block', { label: L.notFound.aria })}
  <h1>404</h1>
  <p>${esc(L.notFound.p)} <span lang="en">${esc(Z.notFound.p)}</span></p>
