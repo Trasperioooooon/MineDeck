@@ -292,6 +292,7 @@ module.exports = {
   },
 
   "反馈问题：没有草稿时直接填；问题空着不能提交；没提交就关掉的字留着；提交过的能撤回": async t => {
+    await t.state({ cases: { names: ["小明"] } });
     const page = await t.open("#/settings/about");
     const fb = page.locator(".sab-gtf button");
     await fb.click();
@@ -302,7 +303,9 @@ module.exports = {
     await btn(page, "send").click();
     await t.until(async () => (await note(page)) === "请先填写问题", "空着时拦下");
     t.eq(calls(t, "submit").length, 0, "没有发请求");
-    await page.fill(`${DLG} [data-sec="problem"] textarea`, "按钮点了没反应");
+    await page.fill(`${DLG} [data-sec="problem"] textarea`, "小明点按钮没反应");
+    await btn(page, "send").click();
+    await t.until(async () => (await note(page)) === "内容已更新，请确认后再次提交", "隐去名字以后先停下来");
     await page.keyboard.press("Escape");
     await t.until(async () => (await fb.textContent()) === "反馈问题（1）", "关掉以后草稿留着，键上写有几份");
 
@@ -314,7 +317,7 @@ module.exports = {
     await btn(page, "send").click();
     await page.waitForSelector(`${DLG} .csr-ok`);
     t.eq(await page.locator(`${DLG} .csr-ok b`).textContent(), "反馈已提交", "提交成功");
-    t.ok(S(t).sent[0].text.startsWith("### 问题") && S(t).sent[0].text.includes("按钮点了没反应"), "发出去的内容");
+    t.ok(S(t).sent[0].text.startsWith("### 问题") && S(t).sent[0].text.includes("<玩家>点按钮没反应"), "发出去的内容");
     await page.click(`${DLG}.is-sent .k-dlg-acts .k-btn`);
     await page.locator(`${DLG} [aria-label="撤回提交"]`).click();
     await page.locator(`${DLG} [aria-label="查看并提交"]`).waitFor();

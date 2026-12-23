@@ -73,13 +73,12 @@ export function createCaseDraft({ inst = "", id, kind = "fault" }) {
     return true;
   }
 
-  /** 存下改过的字；没有要存的返回 false。 */
   async function save() {
     const sent = { ...edits };
-    if (!Object.keys(sent).length) return false;
+    if (!Object.keys(sent).length) return;
     await api.put(KINDS[kind].saveURL(id), kind === "app" ? sent : { inst, ...sent });
     for (const k of Object.keys(sent)) if (edits[k] === sent[k]) delete edits[k];
-    return true;
+    notifyCases();
   }
 
   /** 存下改动、取最新的报告；和屏幕上的一样时返回 true。 */
@@ -341,7 +340,7 @@ export function openCaseShare({ wait = null, inst, id, kind = "fault", blank = f
   closeOnLeave(wait, promise, modal);
   return promise.then(async () => {
     scrolls.forEach(s => s.destroy());
-    if (result !== "sent") await draft.save().then(ok => { if (ok) notifyCases(); }, e => toastErr("填写的内容未能保存", e));
+    if (result !== "sent") await draft.save().catch(e => toastErr("填写的内容未能保存", e));
     return result;
   });
 }
