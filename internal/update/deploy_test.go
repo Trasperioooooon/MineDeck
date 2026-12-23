@@ -59,28 +59,19 @@ func TestInstallScriptHintsAndArchiveStagingContract(t *testing.T) {
 		}
 	}
 
-	const setupBranchStart = `if [ "$READONLY_BIN" -eq 1 ]; then`
-	idx := strings.LastIndex(content, setupBranchStart)
-	if idx < 0 {
-		t.Fatalf("%s 未找到末尾 READONLY_BIN 提示分支", scriptPath)
+	// 两种安装方式都有包装脚本，提示的命令只有一份
+	hintIdx := strings.Index(content, "首次使用与设置访问密码")
+	if hintIdx < 0 {
+		t.Fatalf("%s 未找到首次使用的提示", scriptPath)
 	}
-	tail := content[idx:]
-	elseIdx := strings.Index(tail, "\nelse\n")
-	endIdx := strings.Index(tail, "\nfi\n")
-	if elseIdx < 0 || endIdx < 0 || elseIdx > endIdx {
-		t.Fatalf("%s READONLY_BIN 提示分支结构异常", scriptPath)
+	hint, _, _ := strings.Cut(content[hintIdx:], "\nEOF\n")
+	setupPos := strings.Index(hint, "sudo minedeck setup")
+	restartPos := strings.Index(hint, "sudo systemctl restart minedeck")
+	if setupPos < 0 || restartPos < setupPos {
+		t.Errorf("%s 必须在 minedeck setup 后紧跟 sudo systemctl restart minedeck 生效提醒", scriptPath)
 	}
-	readonlyBranch := tail[:elseIdx]
-	defaultBranch := tail[elseIdx:endIdx]
-	for name, branch := range map[string]string{
-		"READONLY_BIN": readonlyBranch,
-		"default":      defaultBranch,
-	} {
-		setupPos := strings.Index(branch, "minedeck setup")
-		restartPos := strings.Index(branch, "sudo systemctl restart minedeck")
-		if setupPos < 0 || restartPos < 0 || restartPos < setupPos {
-			t.Errorf("%s %s 分支必须在 minedeck setup 后紧跟 sudo systemctl restart minedeck 生效提醒", scriptPath, name)
-		}
+	if strings.Contains(content, "MINEDECK_DATA_DIR=${DATA_DIR} minedeck") {
+		t.Errorf("%s 不应再让用户自己带数据目录执行子命令", scriptPath)
 	}
 
 	const archiveBranchStart = `if [ -n "$LOCAL_ARCHIVE" ]; then`

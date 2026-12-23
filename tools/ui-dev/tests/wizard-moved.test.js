@@ -46,6 +46,17 @@ async function holdPost(page, glob, trigger, during) {
   release();
 }
 
+// 按住第一次读草稿清单的请求（GET /api/modcart），后面的照常放行；reads() 是读回来过几次
+async function holdFirstCartRead(page) {
+  let release = null, reads = 0;
+  page.on("response", r => { if (r.request().method() === "GET" && new URL(r.url()).pathname === "/api/modcart") reads++; });
+  await page.route("**/api/modcart", async route => {
+    if (!release) await new Promise(r => { release = r; });
+    await route.continue();
+  });
+  return { held: () => !!release, release: () => release(), reads: () => reads };
+}
+
 async function openExportFromInst(page, name = PACK) {
   await page.evaluate(h => { location.hash = h; }, instUrl(name, "console"));
   await page.waitForSelector('.in-head button[aria-label="更多操作"]');
@@ -303,20 +314,70 @@ module.exports = {
       await page.waitForTimeout(150);
       t.eq(sent.length, 1, "清单空着时来回换不再发清空");
     }
-    // 点了「原版」马上又点回「模组」：清单还没读回来，前一次不算数，不清
+    // 点了「原版」马上又点回「模组」：清单还没读回来，前一次不算数，清单没动过。从电脑添加的文件一核对就会清，也得留着
     await put("fabric");
     const page = await t.open("#/new"), sent = clears(page);
     await page.waitForSelector(".s3-vrow.is-on");
     await pick(page, "mod");
-    let release = null;
-    await page.route("**/api/modcart", async route => { await new Promise(r => { release = r; }); await route.continue(); });
+    await t.state({ modCart: { localDraft: [{ sha1: "a".repeat(40), file: "my-own-mod.jar", loader: "fabric", size: 1024 }] } });
+    const first = await holdFirstCartRead(page);
     await page.click('.s3-play[data-play="vanilla"]');
-    await t.until(() => !!release, "正在读清单");
+    await t.until(() => first.held(), "正在读清单");
     await page.click('.s3-play[data-play="mod"]');
     await page.waitForSelector('[data-core-pick="fabric"]');
-    release();
+    first.release();
+    await t.until(() => first.reads() === 1, "点「原版」时的那次读完了");
     await page.waitForTimeout(400);
-    t.eq(sent.length, 0, "很快换回来的不清");
+    t.eq([sent.length, (await t.state({})).modcart.localDraft.length], [0, 1], "很快换回来的不清，从电脑添加的文件还在");
+  },
+
+  "新建向导：换大类时清单偶尔没读出来，之后再换照样重新核对，不当成核对过": async t => {
+    t.allowStatus(500); // 故意让读清单失败一次
+    await t.state({ instReset: true, modCart: { reset: true } });
+    const page = await t.open("#/new");
+    const sent = watchReqs(page, (r, path) => r.method() === "POST" && path === "/api/modcart/clear");
+    await page.waitForSelector(".s3-vrow.is-on"); // 开头默认是插件核心
+    let fail = 1;
+    await page.route("**/api/modcart", route => (fail-- > 0
+      ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ ok: false, error: "清单读不出来" }) })
+      : route.continue()));
+    const bad = page.waitForResponse(r => new URL(r.url()).pathname === "/api/modcart" && r.status() === 500);
+    await page.click('.s3-play[data-play="mod"]');
+    await bad;
+    // 接着在模组那一步挑了一个，再退回来换成插件
+    await t.state({ modCart: { draft: [{ projectId: "jei", slug: "jei", title: "JEI", kind: "mod", pickedCore: "fabric", pickedMc: "1.21.4" }] } });
+    await page.waitForTimeout(150);
+    await page.click('.s3-play[data-play="plugin"]');
+    await t.until(() => sent.length === 1, "换到「插件」要重新核对，清单里的模组合不上，应清掉");
+    await t.until(async () => (await t.state({})).modcart.draft.length === 0, "清单已经空了");
+  },
+
+  "新建向导、导入地图：点「原版」以后清单还没读回来又点另一个大类，按新选的重新核对，合不上的照样清": async t => {
+    const PLUGIN = { projectId: "essentialsx", slug: "essentialsx", title: "EssentialsX", kind: "plugin", pickedCore: "paper", pickedMc: "1.21.4" };
+    const toCoreStep = {
+      "新建向导": async page => { await page.waitForSelector(".s3-vrow.is-on"); },
+      "导入地图": async page => {
+        await page.waitForSelector(".imp-dz");
+        await page.setInputFiles('input[type="file"]', fakeZip("skycity.zip", "sky"));
+        await page.waitForSelector(".imp-cov");
+        await page.click("#wnav .wbtn-next");
+        await page.waitForSelector(".s3-vrow.is-on");
+      },
+    };
+    for (const [who, hash] of [["新建向导", "#/new"], ["导入地图", "#/import/map"]]) {
+      await t.state({ instReset: true, world: { reset: true }, modCart: { reset: true, draft: [PLUGIN] } });
+      const page = await t.open(hash);
+      const sent = watchReqs(page, (r, path) => r.method() === "POST" && path === "/api/modcart/clear");
+      await toCoreStep[who](page);
+      const first = await holdFirstCartRead(page);
+      await page.click('.s3-play[data-play="vanilla"]');
+      await t.until(() => first.held(), `${who}：点了「原版」，正在读清单`);
+      await page.click('.s3-play[data-play="mod"]');
+      await page.waitForSelector('[data-core-pick="fabric"]');
+      first.release();
+      await t.until(() => sent.length === 1, `${who}：换到「模组」要重新核对，清单里的插件合不上，应清掉`);
+      await t.until(async () => (await t.state({})).modcart.draft.length === 0, `${who}：清单已经空了`);
+    }
   },
 
   "新建向导草稿清单边界：回头换原版不记不装、空清单不发记号、读清单偶发失败仍记目标、记号失败照常建服并安装": async t => {
@@ -1056,6 +1117,7 @@ module.exports = {
     t.ok((await pRem.textContent("#dialogs .k-field-note")).includes("缓存目录"), "远程管理员应说明保存到缓存目录");
     await pRem.click('#dialogs [data-key="ok"]');
     await t.until(() => !!t.mock.state.lastTransferExport && !("dest" in t.mock.state.lastTransferExport), "远程导出请求不应携带 dest");
+    t.ok(!("mkdir" in t.mock.state.lastTransferExport), "远程导出请求也不应携带 mkdir");
     await pRem.waitForSelector('#toasts button:has-text("查看进度")');
     await pRem.click('#toasts button:has-text("查看进度")');
     await pRem.waitForSelector("#t-dl-transfer");
@@ -1706,7 +1768,8 @@ module.exports = {
     const p2 = await t.open(instUrl(PACK, "players"));
     await p2.waitForSelector('.in-head button:has-text("启动")');
     await p2.click('.in-head button:has-text("启动")');
-    await p2.waitForSelector(".in-ntc");
+    // 打开时上一次端口被占的横幅还在，等它换成这一次的原因再数
+    await t.until(async () => ((await p2.locator(".in-ntc").first().textContent()) || "").includes("找不到这台服务器用的 Java"), "横幅应换成这一次的原因");
     t.eq(await p2.locator('.in-ntc button:has-text("改端口")').count(), 0, "非端口原因启动失败不应出现改端口按钮");
   },
 

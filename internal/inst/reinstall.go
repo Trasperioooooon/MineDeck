@@ -287,7 +287,7 @@ func refillPortableJava(ctx context.Context, t *tasks.Task, path string) error {
 		return nil
 	}
 	t.Logf("MineDeck 下载的 Java %d 已不在原来的位置或不完整，重新下载", major)
-	p, err := ensurePortable(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
+	p, err := ensurePortable(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch)
 	if err != nil {
 		return err
 	}

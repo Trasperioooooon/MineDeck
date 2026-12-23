@@ -40,7 +40,7 @@ func TestInstallCoreVerify(t *testing.T) {
 			return nil
 		}
 		tk, _ := tasks.NewManager().New("导入交接包", importSteps)
-		_, _, err := installCore(ctx, tk, "java", dir, installer, mcsrc.CoreForge, "1.20.1")
+		_, err := installCore(ctx, tk, "java", dir, installer, mcsrc.CoreForge, "1.20.1", "47.3.0")
 		if err == nil {
 			t.Fatal("缺少依赖库时应报错")
 		}
@@ -66,7 +66,7 @@ func TestInstallCoreVerify(t *testing.T) {
 			return nil
 		}
 		tk, _ := tasks.NewManager().New("导入交接包", importSteps)
-		target, _, err := installCore(ctx, tk, "java", dir, installer, mcsrc.CoreForge, "1.20.1")
+		target, err := installCore(ctx, tk, "java", dir, installer, mcsrc.CoreForge, "1.20.1", "47.3.0")
 		if err != nil {
 			t.Fatalf("文件齐全应通过：%v", err)
 		}

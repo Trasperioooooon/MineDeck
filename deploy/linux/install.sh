@@ -13,6 +13,8 @@ DATA_DIR="${MINEDECK_TEST_DATA_DIR:-/var/lib/minedeck}"
 BIN_DIR="${DATA_DIR}/bin"
 WRITABLE_BIN="${BIN_DIR}/minedeck"
 PUBLIC_BIN="${MINEDECK_TEST_PUBLIC_BIN:-/usr/local/bin/minedeck}"
+READONLY_DIR="${MINEDECK_TEST_READONLY_DIR:-/usr/local/lib/minedeck}"
+READONLY_PROGRAM="${READONLY_DIR}/minedeck"
 SERVICE_USER="minedeck"
 SERVICE_GROUP="minedeck"
 
@@ -48,7 +50,7 @@ MineDeck Linux 服务安装脚本
   --version <标签>     从官方发布下载指定版本安装（如 v3.3.1）并核验 SHA-256
   --archive <压缩包>   从本地 minedeck-linux-<arch>.tar.gz 压缩包安装
   --sha256 <哈希>      配合 --archive 指定期望的 SHA-256 校验值（64 位十六进制）
-  --readonly-bin       将二进制以 root:root 0755 装到 /usr/local/bin/minedeck（禁网页自更新，防同用户改写主程序）
+  --readonly-bin       将二进制以 root:root 0755 装到 /usr/local/lib/minedeck/minedeck（禁网页自更新，防同用户改写主程序）
   --uninstall          卸载 systemd 服务与程序二进制（保留系统用户与 /var/lib/minedeck 数据目录）
   -h, --help           显示此帮助说明
 EOF
@@ -290,21 +292,84 @@ remove_writable_bin_as_service_user() {
   ' "$DATA_DIR" "$BIN_DIR" "$WRITABLE_BIN" < /dev/null
 }
 
+check_readonly_paths_safe() {
+  [ ! -L "$READONLY_DIR" ] || die "安全检查失败: ${READONLY_DIR} 不能是符号链接"
+  if [ -e "$READONLY_DIR" ] && [ ! -d "$READONLY_DIR" ]; then
+    die "安全检查失败: ${READONLY_DIR} 已存在但不是目录"
+  fi
+  [ ! -L "$READONLY_PROGRAM" ] || die "安全检查失败: ${READONLY_PROGRAM} 不能是符号链接"
+  if [ -e "$READONLY_PROGRAM" ] && [ ! -f "$READONLY_PROGRAM" ]; then
+    die "安全检查失败: ${READONLY_PROGRAM} 已存在但不是普通文件"
+  fi
+}
+
+# 只读安装的程序单独放一个 root 所有的文件夹，命令行入口仍是包装脚本：程序没有指定数据目录时把自己所在的文件夹当数据目录，
+# 直接放在 PATH 里会让 sudo minedeck passwd 这类命令改到别处的配置，还报告成功。
+install_readonly_bin() {
+  local src_bin="$1"
+  check_readonly_paths_safe
+  if [ ! -e "$READONLY_DIR" ]; then
+    mkdir -p "$(dirname "$READONLY_DIR")"
+    mkdir -m 0755 "$READONLY_DIR"
+  fi
+  chown root:root "$READONLY_DIR"
+  chmod 0755 "$READONLY_DIR"
+  BIN_TMP="$(mktemp "${READONLY_PROGRAM}.tmp.XXXXXX")"
+  install -o root -g root -m 0755 "$src_bin" "$BIN_TMP"
+  mv -f -- "$BIN_TMP" "$READONLY_PROGRAM"
+  BIN_TMP=""
+}
+
+remove_readonly_bin() {
+  check_readonly_paths_safe
+  [ -e "$READONLY_DIR" ] || return 0
+  rm -f -- "$READONLY_PROGRAM"
+  rmdir -- "$READONLY_DIR" 2>/dev/null || true
+}
+
+# v3.5.0-beta.7 及以前的只读安装没有包装脚本，没有指定数据目录的子命令把配置写进了程序所在的文件夹（/usr/local/bin）。
+# 服务从不读取这些文件；其中可能混有用户自己放的内容，因此只提示，不删除。
+notice_misplaced_data() {
+  local dir name
+  dir="$(dirname "$PUBLIC_BIN")"
+  if [ ! -f "${dir}/.minedeck.lock" ] || [ ! -f "${dir}/config.json" ]; then
+    return 0
+  fi
+  echo ""
+  echo "提示: ${dir} 中有旧版只读安装误写的 MineDeck 数据，服务没有使用这些文件:"
+  for name in .minedeck.lock config.json secrets.json tunnels.json data servers backups cache imports runtimes logs; do
+    if [ -e "${dir}/${name}" ]; then
+      echo "  ${dir}/${name}"
+    fi
+  done
+  if [ "$MODE" = "install" ]; then
+    echo "  此前执行的 minedeck passwd、setup 等命令可能没有生效，请重新执行。"
+  fi
+  echo "  以上文件确认无用后可自行删除。"
+}
+
+# write_public_wrapper 写命令行入口 dest；target 是实际的程序，两种安装方式各在一处。
 write_public_wrapper() {
   local dest="$1"
+  local target="$2"
   mkdir -p "$(dirname "$dest")"
-  if [ -d "$dest" ] && [ ! -L "$dest" ]; then
+  if [ -L "$dest" ]; then
+    rm -f -- "$dest"
+  elif [ -d "$dest" ]; then
     die "安全检查失败: ${dest} 已存在且为目录"
   fi
   BIN_TMP="$(mktemp "${dest}.tmp.XXXXXX")"
-  cat > "$BIN_TMP" <<'WRAP_EOF'
+  cat > "$BIN_TMP" <<WRAP_HEAD
 #!/bin/sh
 set -eu
 
-DATA_DIR="/var/lib/minedeck"
-TARGET_BIN="/var/lib/minedeck/bin/minedeck"
-SERVICE_USER="minedeck"
-SERVICE_GROUP="minedeck"
+DATA_DIR="${DATA_DIR}"
+TARGET_BIN="${target}"
+SERVICE_USER="${SERVICE_USER}"
+SERVICE_GROUP="${SERVICE_GROUP}"
+WRAP_HEAD
+  cat >> "$BIN_TMP" <<'WRAP_EOF'
+TARGET_DIR="${TARGET_BIN%/*}"
 
 if [ -z "${MINEDECK_DATA_DIR:-}" ]; then
   MINEDECK_DATA_DIR="$DATA_DIR"
@@ -322,8 +387,8 @@ if [ -L "$DATA_DIR" ] || [ ! -d "$DATA_DIR" ]; then
   echo "错误: 安全检查失败: ${DATA_DIR} 不是合法目录" >&2
   exit 1
 fi
-if [ -L "${DATA_DIR}/bin" ] || [ ! -d "${DATA_DIR}/bin" ]; then
-  echo "错误: 安全检查失败: ${DATA_DIR}/bin 不是合法目录" >&2
+if [ -L "$TARGET_DIR" ] || [ ! -d "$TARGET_DIR" ]; then
+  echo "错误: 安全检查失败: ${TARGET_DIR} 不是合法目录" >&2
   exit 1
 fi
 if [ -L "$TARGET_BIN" ] || [ ! -f "$TARGET_BIN" ] || [ ! -x "$TARGET_BIN" ]; then
@@ -514,6 +579,7 @@ if [ "$MODE" = "uninstall" ]; then
   echo "正在停止并校验 MineDeck 系统服务与程序路径..."
   stop_service_if_running
   remove_writable_bin_as_service_user
+  remove_readonly_bin
 
   echo "正在移除 MineDeck 系统服务..."
   if systemctl list-unit-files "$SERVICE_NAME" >/dev/null 2>&1; then
@@ -529,6 +595,7 @@ if [ "$MODE" = "uninstall" ]; then
 
   echo "MineDeck 服务与程序文件已卸载。"
   echo "已保留系统用户与组 ${SERVICE_USER}:${SERVICE_GROUP} 以及数据目录 ${DATA_DIR}（服务器存档、备份与配置文件均未删除）。"
+  notice_misplaced_data
   exit 0
 fi
 
@@ -1080,6 +1147,7 @@ fi
 echo "正在准备系统用户与数据目录..."
 stop_service_if_running
 check_data_paths_not_symlinks
+check_readonly_paths_safe
 ensure_service_user
 ensure_data_dir_safe
 
@@ -1090,23 +1158,16 @@ UNIT_TMP="$(mktemp "${UNIT_PATH}.tmp.XXXXXX")"
 tr -d '\r' < "${SRC_DIR}/${SERVICE_NAME}" > "$UNIT_TMP"
 
 if [ "$READONLY_BIN" -eq 1 ]; then
-  echo "正在以只读程序模式安装到 ${PUBLIC_BIN}..."
+  echo "正在以只读程序模式安装到 ${READONLY_PROGRAM} 并安装降权包装脚本 ${PUBLIC_BIN}..."
+  install_readonly_bin "${SRC_DIR}/minedeck"
+  write_public_wrapper "$PUBLIC_BIN" "$READONLY_PROGRAM"
   remove_writable_bin_as_service_user
-  mkdir -p "$(dirname "$PUBLIC_BIN")"
-  if [ -L "$PUBLIC_BIN" ]; then
-    rm -f -- "$PUBLIC_BIN"
-  elif [ -d "$PUBLIC_BIN" ]; then
-    die "安全检查失败: ${PUBLIC_BIN} 已存在且为目录"
-  fi
-  BIN_TMP="$(mktemp "${PUBLIC_BIN}.tmp.XXXXXX")"
-  install -o root -g root -m 0755 "${SRC_DIR}/minedeck" "$BIN_TMP"
-  mv -f -- "$BIN_TMP" "$PUBLIC_BIN"
-  BIN_TMP=""
-  sed -i "s|^ExecStart=.*|ExecStart=${PUBLIC_BIN} -nogui -datadir ${DATA_DIR}|" "$UNIT_TMP"
+  sed -i "s|^ExecStart=.*|ExecStart=${READONLY_PROGRAM} -nogui -datadir ${DATA_DIR}|" "$UNIT_TMP"
 else
   echo "正在安装程序到 ${WRITABLE_BIN} 并安装降权包装脚本 ${PUBLIC_BIN}..."
   install_writable_bin_as_service_user "${SRC_DIR}/minedeck"
-  write_public_wrapper "$PUBLIC_BIN"
+  write_public_wrapper "$PUBLIC_BIN" "$WRITABLE_BIN"
+  remove_readonly_bin
 fi
 
 chmod 0644 "$UNIT_TMP"
@@ -1137,25 +1198,12 @@ elif [ "$DNS_DROPIN_REMOVED" -eq 1 ]; then
 fi
 echo ""
 
-if [ "$READONLY_BIN" -eq 1 ]; then
-  cat <<EOF
-首次使用与设置访问密码（以 ${SERVICE_USER} 用户执行）:
-  sudo -u ${SERVICE_USER} MINEDECK_DATA_DIR=${DATA_DIR} minedeck setup
-  （执行 setup 修改监听模式或证书后，需执行 sudo systemctl restart minedeck 重启服务生效）
-  sudo -u ${SERVICE_USER} MINEDECK_DATA_DIR=${DATA_DIR} minedeck passwd
-  sudo -u ${SERVICE_USER} MINEDECK_DATA_DIR=${DATA_DIR} minedeck url
-EOF
-else
-  cat <<EOF
+cat <<EOF
 首次使用与设置访问密码（${PUBLIC_BIN} 包装脚本会自动降权为 ${SERVICE_USER} 用户并绑定数据目录）:
   sudo minedeck setup
   （执行 setup 修改监听模式或证书后，需执行 sudo systemctl restart minedeck 重启服务生效）
   sudo minedeck passwd
   sudo minedeck url
-EOF
-fi
-
-cat <<EOF
 
 沙箱与外部目录说明:
   服务默认开启严格沙箱（仅允许写入 ${DATA_DIR} 且隐藏 /home）。
@@ -1163,3 +1211,4 @@ cat <<EOF
     sudo systemctl edit minedeck
   写入 [Service] 与 ReadWritePaths=/你的目录 后重启服务（sudo systemctl restart minedeck）。
 EOF
+notice_misplaced_data

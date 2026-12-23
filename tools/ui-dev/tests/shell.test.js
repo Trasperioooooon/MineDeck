@@ -151,12 +151,12 @@ module.exports = {
       [TOK32, "", false, "/next/#/", true], "只有一个参数时不留孤零零的 ? 且不新增历史");
   },
 
-  "地址里 ?token= 的值不像本机令牌（不是 32 或 64 位十六进制）：不存，照样从地址里拿掉；已有令牌时不覆盖": async t => {
-    for (const bad of ["abc", "only1", TOK64 + "0", "g".repeat(64)]) {
+  "地址里 ?token= 的值不像本机令牌（不是 32 或 64 位十六进制）或者是空的：不存，照样从地址里拿掉；已有令牌时不覆盖": async t => {
+    for (const bad of ["", "abc", "only1", TOK64 + "0", "g".repeat(64)]) {
       const page = await t.open("#/", { query: `?token=${encodeURIComponent(bad)}&theme=light`, theme: null, token: null });
       await ready(page);
       t.eq(await page.evaluate(() => [localStorage.getItem("amh_token"), location.pathname + location.search + location.hash]),
-        [null, "/next/?theme=light#/"], `${bad}：不存、地址里拿掉`);
+        [null, "/next/?theme=light#/"], `${bad || "（空的）"}：不存、地址里拿掉`);
     }
     const page = await t.open("#/", { query: `?token=${TOK64}` });
     await ready(page);

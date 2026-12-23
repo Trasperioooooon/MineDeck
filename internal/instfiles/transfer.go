@@ -144,7 +144,7 @@ type CopyResult struct {
 }
 
 // Copy 把几项复制进文件夹 toRel，同名的加编号。先整项拷进临时文件夹，拷完再整个改名过去，拷到一半不会留下半截的副本。
-// 链接、MineDeck 的临时文件跳过；局域网复制时带转发密钥的配置也跳过（副本按文件身份认不出来）。
+// 链接、MineDeck 的临时文件、文件夹里的 session.lock 跳过；局域网复制时带转发密钥的配置也跳过（副本按文件身份认不出来）。
 func (s *Space) Copy(ctx context.Context, paths []string, toRel string, progress Progress) (*CopyResult, error) {
 	items, dest, _, err := s.planCopy(paths, toRel)
 	if err != nil {
@@ -265,7 +265,7 @@ type ZipStats struct {
 }
 
 // WriteZip 把几项打成 zip 写进 w：文件以它的名字放在包的根上，文件夹连同里面的东西放进以它的名字命名的文件夹。
-// 链接、MineDeck 的临时文件跳过；局域网打包时转发密钥跳过、带行内密钥的配置写遮过的那一份。边读边写，不先在盘上存一份。
+// 链接、MineDeck 的临时文件、文件夹里的 session.lock 跳过；局域网打包时转发密钥跳过、带行内密钥的配置写遮过的那一份。边读边写，不先在盘上存一份。
 func (s *Space) WriteZip(ctx context.Context, w io.Writer, items []*Target, progress Progress) (*ZipStats, error) {
 	if progress == nil {
 		progress = noProgress

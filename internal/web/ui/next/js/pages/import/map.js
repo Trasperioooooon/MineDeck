@@ -44,7 +44,7 @@ import {
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
-import { clearUnfitDraft, handOffCart, submitTask } from "../stage3-shared/submit.js";
+import { createDraftCheck, handOffCart, submitTask } from "../stage3-shared/submit.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 import {
   bindArchiveDrop,
@@ -104,7 +104,7 @@ export function mountMap(ctx) {
           local: Array.isArray(restored.cartSummary.local) ? restored.cartSummary.local.slice() : [],
         }
       : { total: 0, items: [], local: [] },
-    lastAddonFamily: restored?.lastAddonFamily || "",
+    lastAddonFamily: restored?.lastAddonFamily || "", // 同 draftCheck.family，跟表单草稿一起存
     prefilledCand: "",
     name: restored?.name || "",
     motd: restored?.motd || "",
@@ -148,21 +148,8 @@ export function mountMap(ctx) {
   let mchkEl = null;
   let uploadAc = null;
   let planReqTok = 0;
-  let cartClearSeq = 0;
-  let cartClearPromise = null;
+  const draftCheck = createDraftCheck(ctx.api, st.lastAddonFamily);
   let cartBusy = false; // 正在等清单落定（leaveCart）
-
-  function clearDraftCart(noun) {
-    const seq = ++cartClearSeq;
-    st.cartSummary = { total: 0, items: [], local: [] };
-    const p = (cartClearPromise || Promise.resolve()).then(() => clearUnfitDraft(ctx.api, noun, () => seq === cartClearSeq))
-      .catch(e => { if (!isLeft(e)) { /* 忽略清理偶发异常 */ } })
-      .finally(() => {
-        if (cartClearPromise === p) cartClearPromise = null;
-      });
-    cartClearPromise = p;
-    return p;
-  }
 
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
@@ -1067,20 +1054,13 @@ export function mountMap(ctx) {
       mc: st.mc,
       mapFilter,
       onChange: ps => {
-        const prevFamily = st.lastAddonFamily;
-        const nextFamily = ps.core === "vanilla" ? "" : nounOfCore(ps.core);
         const changed = ps.core !== st.core || ps.mc !== st.mc;
         st.core = ps.core;
         st.mc = ps.mc;
         st.verLoading = !!ps.loading;
         st.needsUpgrade = !!ps.needsUpgrade;
-        if (prevFamily && prevFamily !== nextFamily) {
-          // 切换插件系与模组系，或切回原版时清理对不上的草稿待装清单
-          clearDraftCart(nextFamily);
-        } else if (prevFamily !== nextFamily) {
-          cartClearSeq++; // 从原版换过来：还没清完的那次不算了
-        }
-        st.lastAddonFamily = nextFamily;
+        if (draftCheck.pick(ps.core)) st.cartSummary = { total: 0, items: [], local: [] };
+        st.lastAddonFamily = draftCheck.family;
         if (ps.loading) {
           planReqTok++;
           st.plan = null;
@@ -1118,7 +1098,7 @@ export function mountMap(ctx) {
       mc: st.mc,
       coreLabel: coreLabel(st.core),
       ctx: stepCtx,
-      waitForClear: () => cartClearPromise,
+      waitForClear: () => draftCheck.pending,
       onChange: summary => {
         st.cartSummary = summary || { total: 0, items: [], local: [] };
       },
@@ -1405,7 +1385,7 @@ export function mountMap(ctx) {
           });
           saveTaskMeta(id, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
           if (st.core !== "vanilla") {
-            if (cartClearPromise) await cartClearPromise;
+            if (draftCheck.pending) await draftCheck.pending;
             await handOffCart(id, name, st.cartSummary);
           }
         },

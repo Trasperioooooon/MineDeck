@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"minedeck/internal/app"
+	"minedeck/internal/atomicfile"
 )
 
 const minRecommendedFreeBytes int64 = 10 << 30 // 10 GiB
@@ -264,7 +265,8 @@ func Execute(req Request) (ExecuteResult, error) {
 	if err != nil {
 		return ExecuteResult{}, err
 	}
-	if err := os.WriteFile(filepath.Join(destDir, "config.json"), cfgBytes, 0o644); err != nil {
+	// 原子写：写到一半断电、被结束时不能留下半份 config.json，新位置上的程序打开时会当成配置坏了
+	if err := atomicfile.Write(filepath.Join(destDir, "config.json"), cfgBytes, 0o644); err != nil {
 		return ExecuteResult{}, fmt.Errorf("写入新位置配置失败：%w", err)
 	}
 	for _, sub := range []string{"runtimes", "cache", "servers", "backups"} {

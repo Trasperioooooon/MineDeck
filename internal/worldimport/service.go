@@ -1817,17 +1817,21 @@ func SaveUploadCtx(ctx context.Context, r io.Reader, limit, expect int64) (strin
 	return dest, nil
 }
 
-// sameOrInside a 是不是 b 本身或者在 b 里面（按真实路径、不分大小写比）。
+// sameOrInside a 是不是 b 本身或者在 b 里面。先按磁盘上的真实落点比（目录联接、符号链接、短文件名都解开；
+// filepath.EvalSymlinks 从 Go 1.23 起不解目录联接，不能用），再按写法比一遍、不分大小写：真实落点查不清时靠它，
+// 还不存在的那几级（RealPathStrict 原样接上，不管大小写）也靠它。两边都是用来拦的，多拦一次比漏掉好。
 func sameOrInside(a, b string) bool {
-	ra, rb := realOr(a), realOr(b)
-	rel, err := filepath.Rel(rb, ra)
+	ra, errA := inst.RealPathStrict(a)
+	rb, errB := inst.RealPathStrict(b)
+	if errA == nil && errB == nil && inst.InsideReal(rb, ra) {
+		return true
+	}
+	rel, err := filepath.Rel(foldAbs(b), foldAbs(a))
 	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
-func realOr(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		p = r
-	}
+// foldAbs 绝对路径的写法，统一成小写。
+func foldAbs(p string) string {
 	if a, err := filepath.Abs(p); err == nil {
 		p = a
 	}

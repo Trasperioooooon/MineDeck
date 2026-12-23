@@ -99,7 +99,7 @@ func parseLines(raw []string) []line {
 func Analyze(in Input) Report {
 	ls := parseLines(in.Lines)
 	rep := Report{Findings: []Finding{}, Lines: len(ls)}
-	rep.Crashed, rep.Exit = exitState(in.Lines)
+	rep.Crashed, rep.Exit = exitState(in.Core, in.Lines)
 	ctx := &ruleCtx{in: in, ls: ls}
 	for _, r := range rules {
 		if f := r(ctx); f != nil {
@@ -133,21 +133,36 @@ func Analyze(in Input) Report {
 var sayRe = regexp.MustCompile(`^(\[[A-Za-z0-9_ ]{1,16}\] |\* [A-Za-z0-9_]{1,16} )`)
 
 var (
-	userStopRe = regexp.MustCompile(`^\[MineDeck\] (正在保存(?:世界|存档)并停止服务器|强制结束进程|停止超时，强制结束进程|服务器正在关闭（有人执行了 stop）)`)
-	stopCmdRe  = regexp.MustCompile(`^> /?(?i:stop)(\s|$)`) // 控制台里打的 stop（inst 的 stopCommand 同样认大小写和前面的 /）
+	userStopRe = regexp.MustCompile(`^\[MineDeck\] ((?:换地图：)?正在保存(?:世界|存档)并停止服务器|强制结束进程|停止超时，强制结束进程|服务器正在关闭（有人执行了 stop）)`)
 	exitRe     = regexp.MustCompile(`^\[MineDeck\] (服务器进程已退出|服务器已正常关闭)`)
+	// 有人要停、退出码又是 0 时，inst 才写「服务器已正常关闭」（没人要停时写的是「服务器进程已退出」），见到它就不是崩溃。
+	cleanExitRe = regexp.MustCompile(`^\[MineDeck\] 服务器已正常关闭`)
 )
 
-// exitState 最近一次启动之后服务器有没有自己退出：有退出行，而且之前没有用户停服、强杀或在控制台打 stop。
-func exitState(lines []string) (crashed bool, exit string) {
+// 控制台里打的停服命令（同 inst 的 stopCommand：认大小写和前面的 /）。各核心认的不一样：服务端是 stop，
+// Velocity 是 shutdown、end、stop，Waterfall 只有 end。
+var (
+	stopCmdRe    = regexp.MustCompile(`^> /?(?i:stop)(\s|$)`)
+	proxyStopRes = map[string]*regexp.Regexp{
+		"velocity":  regexp.MustCompile(`^> /?(?i:shutdown|end|stop)(\s|$)`),
+		"waterfall": regexp.MustCompile(`^> /?(?i:end)(\s|$)`),
+	}
+)
+
+// exitState 最近一次启动之后服务器有没有自己退出：有退出行，而且之前没有用户停服、强杀或在控制台打停服命令。
+func exitState(core string, lines []string) (crashed bool, exit string) {
 	lines = SinceStart(lines)
+	stopCmd := stopCmdRe
+	if re := proxyStopRes[core]; re != nil {
+		stopCmd = re
+	}
 	user := false
 	for _, l := range lines {
-		switch {
-		case userStopRe.MatchString(l), stopCmdRe.MatchString(l):
+		if userStopRe.MatchString(l) || stopCmd.MatchString(l) {
 			user = true
-		case exitRe.MatchString(l):
-			return !user, l
+		}
+		if exitRe.MatchString(l) {
+			return !user && !cleanExitRe.MatchString(l), l
 		}
 	}
 	return false, ""

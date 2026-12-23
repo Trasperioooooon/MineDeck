@@ -397,7 +397,7 @@ func (d *javaDownloads) start(c *cat, name string, major int) string {
 // downloadAndSetJava 「下载便携 Java、下好了换上」任务的两步。
 func (c *cat) downloadAndSetJava(ctx context.Context, t *tasks.Task, name string, major int) error {
 	t.StartStep(0)
-	jp, err := ensureJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)))
+	jp, err := ensureJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch)
 	if err != nil {
 		return err
 	}

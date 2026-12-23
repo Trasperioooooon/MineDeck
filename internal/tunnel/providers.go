@@ -111,7 +111,7 @@ type openfrpProvider struct{}
 // 这是在绕过 CDN 机器人防护，不是普通的 TLS 兼容设置。EdgeOne 随时可能把「只报 TLS 1.3 的 Go 指纹」
 // 也加进黑名单；失效时这里要重新判断，不能当成永久有效的固定配置。
 //
-// openfrpCompatHTTPClient 是握手没成时的退路（A55，见 openfrpDownloadZip）：网络出口只支持到 TLS 1.2 的
+// openfrpCompatHTTPClient 是握手没成时的退路（A55，见 openfrpDownloadArchive）：网络出口只支持到 TLS 1.2 的
 // （少数公司网络、代理、杀毒软件的 HTTPS 扫描）只报 TLS 1.3 就握不上手。它报的是 Go 默认的 ClientHello，
 // 直连 EdgeOne 那个源多半还是 567；下不下得成要看别的下载源，下不成就照报错手动放 frpc。不为过 567 伪造 TLS 指纹。
 var (
@@ -161,7 +161,7 @@ const openfrpSoftwareAPI = "https://api.openfrp.net/commonQuery/get?key=software
 // latest_full 和下载源两端的斜杠去掉。不拼不带版本的地址，那个路径会 404。
 // 下回来的 frpc 没有哈希可对、却是要运行的程序，所以下载源只认 https 的，别的跳过，一个都不剩就报错。
 // 带查询参数、# 片段、账号的也跳过：地址是拿字符串直接往后拼的，拼上去就成了 ?x=1/OF_…/frpc_….zip 这样的坏地址。
-// latest_full 还要拼进缓存文件名（openfrpZipCache），只认字母、数字和 ._-（frpcVerOK）。
+// latest_full 还要拼进缓存文件名（openfrpArchiveCache），只认字母、数字和 ._-（frpcVerOK）。
 func openfrpFrpcURLs(meta openfrpSoftwareMeta) ([]string, error) {
 	full := openfrpLatestFull(meta)
 	if full == "" || len(meta.Data.Source) == 0 {
@@ -198,9 +198,9 @@ func openfrpLatestFull(meta openfrpSoftwareMeta) string {
 	return strings.Trim(strings.TrimSpace(meta.Data.LatestFull), "/")
 }
 
-// openfrpZipCache OpenFrp 的 frpc 压缩包缓存在哪。文件名带上 latest_full（调用前已经查过字符，见 openfrpFrpcURLs）：
+// openfrpArchiveCache OpenFrp 的 frpc 压缩包缓存在哪。文件名带上 latest_full（调用前已经查过字符，见 openfrpFrpcURLs）：
 // dl.Fetch 对没有哈希的文件只看大小，固定名字的话，换了版本、删掉 frpc 想升级时用的还是旧包。
-func openfrpZipCache(full string) string {
+func openfrpArchiveCache(full string) string {
 	return filepath.Join(frpcCacheDir(), "openfrp-"+full+"-"+openfrpArchive())
 }
 
@@ -241,16 +241,16 @@ func openfrpLatest(ctx context.Context) (frpcRelease, error) {
 		return frpcRelease{}, err
 	}
 	full := openfrpLatestFull(meta)
-	zipPath := openfrpZipCache(full)
+	cache := openfrpArchiveCache(full)
 	return frpcRelease{
 		ver:  full,
 		file: openfrpArchive(),
 		fetch: func(ctx context.Context, con *procutil.Console) error {
-			return openfrpDownloadZip(ctx, con, urls, zipPath)
+			return openfrpDownloadArchive(ctx, con, urls, cache)
 		},
 		// openfrpInstall 里还会走一遍下载：fetch 刚下好的，那一遍只看一眼缓存；解压出来的 frpc 是坏的时，它靠这个删掉缓存重新下一次
 		install: func(ctx context.Context, con *procutil.Console, dir string, skip []string) (string, error) {
-			return openfrpInstall(ctx, con, urls, zipPath, dir, skip)
+			return openfrpInstall(ctx, con, urls, cache, dir, skip)
 		},
 		probe: func(exe string) string {
 			if v, err := openfrpReadVersion(exe); err == nil && frpcVerOK(v) {
@@ -337,9 +337,9 @@ func openfrpVersionFromOutput(out []byte) string {
 // openfrpInstall 下载（或复用缓存的）压缩包、解压、挑出 frpc；skip 见 usableFrpc。
 // 这个包没有哈希可对：能解压、里面的 frpc 却是坏的时，以前每次启动都删掉 frpc、再从同一个缓存的包解压出同样坏的一份，
 // 一直循环（A56）。现在解压出来的 frpc 坏了就连同缓存的包一起删掉，重新下载一次；还是坏的就停下报错。
-func openfrpInstall(ctx context.Context, con *procutil.Console, urls []string, zipPath, dir string, skip []string) (string, error) {
+func openfrpInstall(ctx context.Context, con *procutil.Console, urls []string, cache, dir string, skip []string) (string, error) {
 	for try := 1; ; try++ {
-		exe, bad, err := openfrpFetchExtract(ctx, con, urls, zipPath, dir, skip)
+		exe, bad, err := openfrpFetchExtract(ctx, con, urls, cache, dir, skip)
 		if err != nil || bad == "" {
 			return exe, err
 		}
@@ -353,42 +353,52 @@ func openfrpInstall(ctx context.Context, con *procutil.Console, urls []string, z
 
 // openfrpFetchExtract 下载一次、解压一次、挑出 frpc。解压出来的 frpc 是坏的时，bad 说明是哪个、怎么坏的（这时 exe 为空）。
 // 这个包没有哈希可对，dl.Fetch 下次见它够大就直接复用：解压不了、里面的 frpc 是坏的、或者里面没有 frpc 的，删掉，下次重新下载；
-// 删不掉的照实报出来（dropZipCache）。
+// 删不掉的照实报出来（dropFrpcCache）。
 // frpc 解压出来又被杀毒软件删了的（errFrpcGone）不算包坏了，留着。
-func openfrpFetchExtract(ctx context.Context, con *procutil.Console, urls []string, zipPath, dir string, skip []string) (exe, bad string, err error) {
-	if err := openfrpDownloadZip(ctx, con, urls, zipPath); err != nil {
+func openfrpFetchExtract(ctx context.Context, con *procutil.Console, urls []string, cache, dir string, skip []string) (exe, bad string, err error) {
+	if err := openfrpDownloadArchive(ctx, con, urls, cache); err != nil {
 		_ = os.MkdirAll(dir, 0o755) // 提示里叫人把 exe 放进这个文件夹，先建好
 		return "", "", frpcFetchFailed("下载 OpenFrp 的 frpc 没成", err, openfrpManual(dir))
 	}
-	names, err := extractFlat(zipPath, dir)
+	names, err := extractFlat(cache, dir)
 	if err != nil {
-		if !errors.Is(err, errFrpcGone) { // 包或者解出来的 frpc 转眼不见了（被杀毒软件隔离）：不算包坏了
-			err = alsoDropZip(err, zipPath)
-		}
-		return "", "", err
+		return "", "", openfrpUnpackFailed(err, cache)
 	}
 	if bad, err = dropBadExtracted(con, dir, names); err != nil {
-		return "", bad, alsoDropZip(err, zipPath)
+		return "", bad, alsoDropCache(err, cache)
 	}
 	if bad != "" {
 		// 删不掉就不进第二轮：下一轮 dl.Fetch 见它够大会直接复用，说「重新下载了一次」就不是真的
-		if zerr := dropZipCache(zipPath); zerr != nil {
-			return "", bad, fmt.Errorf("下载到的 frpc 是坏的：%s，%w", bad, zerr)
+		if cerr := dropFrpcCache(cache); cerr != nil {
+			return "", bad, fmt.Errorf("下载到的 frpc 是坏的：%s，%w", bad, cerr)
 		}
 		return "", bad, nil
 	}
 	exe, err = frpcAfterExtract(dir, names, skip, fmt.Errorf("OpenFrp frpc 解压后未找到可执行文件"))
-	if err != nil && !errors.Is(err, errFrpcGone) {
-		err = alsoDropZip(err, zipPath)
+	if err != nil {
+		err = openfrpUnpackFailed(err, cache)
 	}
 	return exe, "", err
 }
 
-// openfrpDownloadZip 下载 frpc 的 zip：先用只报 TLS 1.3 的 openfrpHTTPClient；没下成、值得退回的（见 tlsFallbackWorth），
-// 换 openfrpCompatHTTPClient 把整次下载再来一遍，只退这一次。两次用的是同一个 dl.Request，大小检查一样，
+// openfrpUnpackFailed 包解不开、放不进文件夹，或者里面没有 frpc：删掉缓存的包，标成 frpcInstallError（首次准备时由 fresh 带上手动放的办法）。
+// 包或者解出来的 frpc 转眼不见了的（errFrpcGone，被杀毒软件隔离）不算包坏了，原样返回，另有说明（见 blocked.go）。
+// 缓存删不掉的不标：那一句自己写了怎么处理，再加一段，卡片上按字数截断时它就看不到了。
+func openfrpUnpackFailed(err error, cache string) error {
+	if errors.Is(err, errFrpcGone) {
+		return err
+	}
+	if cerr := dropFrpcCache(cache); cerr != nil {
+		return fmt.Errorf("%w。%w", err, cerr)
+	}
+	return &frpcInstallError{err}
+}
+
+// openfrpDownloadArchive 下载 OpenFrp 的 frpc 压缩包（zip 或 tar.gz）：先用只报 TLS 1.3 的 openfrpHTTPClient；
+// 没下成、值得退回的（见 tlsFallbackWorth），换 openfrpCompatHTTPClient 把整次下载再来一遍，只退这一次。两次用的是同一个 dl.Request，大小检查一样，
 // 下回来以后的解压、结构检查也一样。
-func openfrpDownloadZip(ctx context.Context, con *procutil.Console, urls []string, zipPath string) error {
-	req := dl.Request{URLs: urls, Dest: zipPath, MinSize: 1 << 20, Client: openfrpHTTPClient}
+func openfrpDownloadArchive(ctx context.Context, con *procutil.Console, urls []string, cache string) error {
+	req := dl.Request{URLs: urls, Dest: cache, MinSize: 1 << 20, Client: openfrpHTTPClient}
 	watched, handshakeErr := watchTLSHandshake(ctx)
 	err := dl.Fetch(watched, req, nil)
 	hsErr := handshakeErr()
@@ -450,23 +460,23 @@ func tlsVersionMayHelp(err error) bool {
 	return true
 }
 
-// dropZipCache 删掉坏了的缓存 zip（已经不在了算删掉了）。删不掉（被别的程序开着）时交回给人看的一句，带上系统给的原因：
-// 留着它的话下次启动还是复用它，得请人自己处理。
-func dropZipCache(zipPath string) error {
-	err := os.Remove(zipPath)
+// dropFrpcCache 删掉下载缓存里不能用的 frpc：OpenFrp 的压缩包，樱花的程序本身（已经不在了算删掉了）。
+// 删不掉（被别的程序开着）时交回给人看的一句，带上系统给的原因：留着它的话下次启动还是复用它，得请人自己处理。
+func dropFrpcCache(cache string) error {
+	err := os.Remove(cache)
 	if err == nil || errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if pe := (*os.PathError)(nil); errors.As(err, &pe) {
 		err = pe.Err // 路径后面会写，不重复
 	}
-	return fmt.Errorf("缓存的压缩包删不掉（%w），请关掉占用它的程序或手动删掉 %s 后重试", err, zipPath)
+	return fmt.Errorf("下载缓存删不掉（%w），请关掉占用它的程序或手动删掉 %s 后重试", err, cache)
 }
 
-// alsoDropZip 出错以后连缓存的 zip 一起删掉；删不掉时把那一句接在 err 后面（errors.Is 两个原因都认得出）。
-func alsoDropZip(err error, zipPath string) error {
-	if zerr := dropZipCache(zipPath); zerr != nil {
-		return fmt.Errorf("%w。%w", err, zerr)
+// alsoDropCache 出错以后连下载缓存一起删掉；删不掉时把那一句接在 err 后面（errors.Is 两个原因都认得出）。
+func alsoDropCache(err error, cache string) error {
+	if cerr := dropFrpcCache(cache); cerr != nil {
+		return fmt.Errorf("%w。%w", err, cerr)
 	}
 	return err
 }
@@ -668,15 +678,18 @@ func natfrpSame(exe string, b natfrpBuild) bool {
 // （placeFile），中途失败不留半截的。放进去以后照样查一遍结构：这台设备的系统不认的删掉，连缓存一起。
 func natfrpInstall(con *procutil.Console, cache, dir, file string, skip []string) (string, error) {
 	names, err := placeFile(cache, dir, file)
-	if err != nil {
+	if errors.Is(err, errFrpcGone) { // 被杀毒软件拿掉了，另有说明（见 blocked.go）
 		return "", err
+	}
+	if err != nil {
+		return "", &frpcInstallError{err}
 	}
 	bad, err := dropBadExtracted(con, dir, names)
 	if err != nil {
-		return "", alsoDropZip(err, cache)
+		return "", alsoDropCache(err, cache)
 	}
 	if bad != "" {
-		return "", alsoDropZip(fmt.Errorf("樱花穿透给的 frpc 在这台设备上不能运行：%s，已经删掉", bad), cache)
+		return "", alsoDropCache(fmt.Errorf("樱花穿透给的 frpc 在这台设备上不能运行：%s，已经删掉", bad), cache)
 	}
 	return frpcAfterExtract(dir, names, skip, fmt.Errorf("樱花穿透的 frpc 放进文件夹以后没找到"))
 }
@@ -753,10 +766,13 @@ func (customProvider) EnsureFrpc(con *procutil.Console) (string, error) {
 	}
 	// 这个包核对过官方的 SHA-256，解压失败不是它坏了（多半是盘满），留着，下次不用重新下载
 	names, err := extractFlat(pkg, dir)
-	if err != nil {
-		return "", err
+	if err == nil {
+		exe, err = frpcAfterExtract(dir, names, skip, fmt.Errorf("frp 的包里没有找到 frpc"))
 	}
-	return frpcAfterExtract(dir, names, skip, fmt.Errorf("frp 的包里没有找到 frpc"))
+	if err != nil && !errors.Is(err, errFrpcGone) {
+		err = frpcInstallFailed("安装 frp 官方的 frpc 没成", err, dir, customManual(file, dir))
+	}
+	return exe, err
 }
 
 // frpTokenEnv 自定义 frps 的 token 放在 frpc 进程的这个环境变量里。

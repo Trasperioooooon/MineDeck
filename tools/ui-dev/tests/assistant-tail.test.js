@@ -49,12 +49,15 @@ async function openDrawer(t) {
   await t.until(() => page.locator(".as-dw:not([hidden])").isVisible(), "AI 助手抽屉应打开");
 }
 
-async function reopenDrawer(t) {
+// 重新打开时会另取今日用量和上限，取回来以前按的还是上一次的。改过额度的给 usage（顶栏圆环悬停的最后一行）：等它写上新的再往下走
+async function reopenDrawer(t, usage = "") {
   const page = t.page;
   await page.click('.as-hd button[aria-label="关闭 AI 助手"]');
   await t.until(() => page.locator(".as-dw").isHidden(), "抽屉应先收起");
   await openDrawer(t);
   await t.until(() => page.locator(".as-ta").isVisible(), "重新打开后输入框应就绪");
+  const ring = () => page.locator(".as-hd .as-rib").getAttribute("data-tip");
+  if (usage) await t.until(async () => ((await ring()) || "").endsWith("\n" + usage), async () => `重新打开后用量应是「${usage}」，现在是：` + await ring(), 5000);
 }
 
 // 等仿真后端里这个会话这一轮回复完（不在回复、也不在等确认），界面上的发送键也回来了
@@ -303,15 +306,14 @@ module.exports = {
     await t.until(() => page.locator(".as-u.is-wd").isVisible(), "首轮失败应撤回这条带图的消息");
     await waitIdle(t, sid);
     await t.state({ ai: { quota: { assistant: 2000 }, today: { assistant: { requests: 1, tokens: 1000 } } } });
-    await reopenDrawer(t);
+    await reopenDrawer(t, "今日已用 1,000 / 2,000 token");
     await page.fill(".as-ta", "你好");
-    await page.waitForTimeout(100);
     t.eq(await page.locator(".as-snd").getAttribute("aria-disabled"), null, "撤回的那张图不算，剩 1000 时发「你好」不应拦");
     t.ok(!(await page.locator(".as-stl").textContent() || "").includes("超出"), "撤回的那张图不算，不应出超额提醒");
 
     // 2. 带图发成功：之后每一轮都会重发这张图
     await t.state({ ai: { quota: { assistant: 0 } } });
-    await reopenDrawer(t);
+    await reopenDrawer(t, "今日已用 1,000 token");
     await imgInput.setInputFiles({ name: "second.png", mimeType: "image/png", buffer: PNG_1X1 });
     await t.until(async () => (await page.locator(".as-fl .as-fc").count()) === 1, "图片卡片应出现");
     await page.fill(".as-ta", "看看这张图");

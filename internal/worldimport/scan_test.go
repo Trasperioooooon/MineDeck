@@ -380,6 +380,38 @@ func TestFolderJunction(t *testing.T) {
 	}
 }
 
+// 选的文件夹本身是目录联接（把地图、.minecraft 挪到了别的盘），或者经过联接才到：照样列得出文件；里面的联接还是不跟。
+func TestFolderRootJunction(t *testing.T) {
+	tmp := t.TempDir()
+	real := filepath.Join(tmp, "real", "w")
+	if err := wt.Legacy(real, wt.WorldOpts{Level: lv("1.20.4", 3700), Overworld: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := mustScan(t, real, "w")
+	if len(want.Candidates) != 1 {
+		t.Fatalf("候选 %d 个", len(want.Candidates))
+	}
+	link, up := filepath.Join(tmp, "link"), filepath.Join(tmp, "up")
+	mkJunction(t, link, real)
+	mkJunction(t, up, filepath.Join(tmp, "real"))
+	paths := map[string]string{"根是联接": link, "根是联接，末尾带分隔符": link + string(filepath.Separator), "上一级是联接": filepath.Join(up, "w")}
+	for name, p := range paths {
+		r := mustScan(t, p, "w")
+		if len(r.Candidates) != 1 || r.Files != want.Files || r.Fingerprint != want.Fingerprint {
+			t.Errorf("%s：候选 %d 个、文件 %d 个，应为 1 个、%d 个；issues=%v", name, len(r.Candidates), r.Files, want.Files, codes(r.Issues))
+		}
+	}
+	outside := filepath.Join(tmp, "outside")
+	write(t, outside, map[string]string{"secret.txt": "x"})
+	mkJunction(t, filepath.Join(real, "data", "link"), outside)
+	for name, p := range paths {
+		r := mustScan(t, p, "w")
+		if !slices.Equal(r.src.links, []string{"data/link"}) || !slices.Contains(codes(r.Issues), "links") || r.src.find("data/link/secret.txt") != nil {
+			t.Errorf("%s：里面的联接应记下来、拦下、不跟：%v %v", name, r.src.links, codes(r.Issues))
+		}
+	}
+}
+
 func TestMapping(t *testing.T) {
 	tmp := t.TempDir()
 	// 旧 Bukkit → 原版类目标：DIM-1 / DIM1 并进主目录，_nether 里的服务器文件不带

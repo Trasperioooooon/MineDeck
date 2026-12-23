@@ -328,6 +328,8 @@ export function openCaseShare({ wait = null, inst, id, kind = "fault", blank = f
       { key: "copy", label: "复制报告", icon: "copy", disabled: true, onClick: () => { copy(); return false; } },
       { key: "send", label: "提交", tone: "primary", disabled: true, onClick: () => { send(); return false; } },
     ],
+    // 不落在「提交」上：打开就按回车，还没看过的内容会直接发到官网。这里没有「取消」，落在弹窗自己身上，回车不做事
+    focusEl: m => m.dlg,
     backdropClose: false,
     onMount: m => {
       ctl = m;

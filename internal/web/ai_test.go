@@ -101,7 +101,7 @@ func TestAISettingsAPI(t *testing.T) {
 		t.Fatalf("响应里有 Key：%s", resp)
 	}
 	v := get()
-	if !v.Data.Enabled || !v.Data.KeySet || v.Data.Provider.BaseURL != "https://api.deepseek.com" || v.Data.Provider.Model != "deepseek-v4-flash" || !v.Data.PriceNeeded {
+	if !v.Data.Enabled || !v.Data.KeySet || v.Data.Provider.BaseURL != "https://api.deepseek.com" || v.Data.Provider.Model != "deepseek-flash" || !v.Data.PriceNeeded {
 		t.Fatalf("存好之后：%+v", v.Data)
 	}
 	wantPrefix := "dpapi:"

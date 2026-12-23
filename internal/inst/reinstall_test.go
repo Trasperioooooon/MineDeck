@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -636,6 +637,21 @@ func putTree(dir string, files map[string]string) error {
 	return nil
 }
 
+// zipEntry 解开 zip 读里面的一个文件。不能拿 zip 的原始字节找字样：内容压不压缩、压成什么样，不同版本的 Go 不一样。
+func zipEntry(t *testing.T, path, name string) string {
+	t.Helper()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	b, err := fs.ReadFile(zr, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 // stepStates 任务各步的状态，按 ReinstallSteps 的顺序。
 func stepStates(s tasks.Snapshot) []string {
 	var out []string
@@ -869,7 +885,7 @@ func TestReinstallAdoptedPaper(t *testing.T) {
 		t.Errorf("只有一个 jar 的核心，任务日志同草图：%q", snap.Log)
 	}
 	got := treeOf(t, i.Dir)
-	if !strings.Contains(got["paper-1.20.1-196.jar"], "paperclip") || got["server.jar"] != "别的东西" || got["plugins/p.jar"] != "plugin" {
+	if mf := zipEntry(t, filepath.Join(i.Dir, "paper-1.20.1-196.jar"), "META-INF/MANIFEST.MF"); !strings.Contains(mf, "paperclip") || got["server.jar"] != "别的东西" || got["plugins/p.jar"] != "plugin" {
 		t.Errorf("应只换现在启动的那个 jar：%v", got)
 	}
 	if s := i.SettingsSnapshot(); s.LaunchTarget != "jar:paper-1.20.1-196.jar" {

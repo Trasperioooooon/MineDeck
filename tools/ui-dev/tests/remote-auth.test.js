@@ -121,6 +121,130 @@ module.exports = {
     t.eq(unexpected, [], "除登录前的 401 外不应有别的报错");
   },
 
+  "Linux 仅限本机访问时用密码登录：报错说去执行 minedeck url，下面那句改密码的收起来；密码输错照旧留着": async t => {
+    t.allowStatus(401, 403);
+    const linux = { platform: "linux", headless: true, requireLogin: true, lanSet: true, lanPassword: "remote-pass-123" };
+    const note = page => page.locator(".k-dlg .k-field-note").textContent();
+    const login = async (page, pw) => { await page.fill('.k-dlg input[type="password"]', pw); await page.click('.k-dlg [data-key="ok"]'); };
+    await t.state({ ...linux, local: true, listenMode: "local" });
+    const page = await t.open("#/", { token: null });
+    await page.waitForSelector(".k-dlg .k-field-note");
+    t.ok((await note(page)).includes("minedeck passwd"), "登录以前不知道是不是仅限本机，照旧说怎么改密码");
+    await login(page, "remote-pass-123");
+    await t.until(async () => (await page.locator(".k-dlg-err").count()) === 1, "报错在下面");
+    t.ok((await page.textContent(".k-dlg-err")).includes("请在服务器终端执行 sudo minedeck url"), "报错说该怎么办");
+    t.eq([await note(page), await page.locator(".k-dlg .k-field-note").isVisible()], ["", false], "说反了的那句收起来");
+
+    // 开了局域网以后再试：密码输错，那句又用得上了
+    await t.state({ listenMode: "lan" });
+    await login(page, "wrong-pass-456");
+    await t.until(async () => (await page.textContent(".k-dlg .k-field-lmsg")) === "密码错误", "密码错误");
+    t.ok((await note(page)).includes("minedeck passwd"), "密码错时说怎么重置");
+    t.eq(await page.locator(".k-dlg-err").count(), 0, "上一次的报错收掉");
+    await login(page, "remote-pass-123");
+    await page.waitForSelector(".k-dlg", { state: "detached" });
+  },
+
+  "登录框开着时在同一个标签页里粘贴 minedeck url 给的地址：令牌收下、登录框关掉、停在原来那一页；没保存的修改还在；令牌不对的照旧要登录": async t => {
+    t.allowStatus(401);
+    const linux = { platform: "linux", headless: true, requireLogin: true, local: true, listenMode: "local", lanSet: true, lanPassword: "remote-pass-123" };
+    const LOGIN = ".k-mask:not(.is-leave) .k-dlg .lg-brand";
+    // 粘贴以后回车：只有 # 后面变了，浏览器不重新载入这一页
+    const paste = (page, tok) => page.evaluate(x => { location.href = location.href.replace(/#.*$/, "") + "#token=" + x; }, tok);
+    const urlOf = page => page.evaluate(() => location.pathname + location.search + location.hash);
+
+    await t.state(linux);
+    let page = await t.open("#/settings/java", { token: null });
+    await page.waitForSelector(LOGIN);
+    await page.evaluate(() => { window.__same = true; });
+    await paste(page, "mock");
+    await t.until(async () => (await page.locator(LOGIN).count()) === 0, "登录框关掉");
+    await page.waitForSelector("#pages > .pg:not([inert]) .sj-row"); // 重装以后读得到东西了
+    t.eq(await urlOf(page), "/next/#/settings/java", "停在原来那一页，令牌不留在地址里");
+    t.eq(await page.evaluate(() => localStorage.getItem("amh_token")), "mock", "令牌记下来了");
+    t.eq(await page.evaluate(() => window.__same), true, "没有整页重新载入");
+    await page.waitForTimeout(600);
+    t.eq(await page.locator(LOGIN).count(), 0, "没有再弹登录框");
+    await paste(page, "mock"); // 已经登录着再粘贴一次：照样停在这一页，地址里不留
+    await t.until(async () => (await urlOf(page)) === "/next/#/settings/java", "地址换回来");
+    await page.waitForTimeout(400);
+    t.eq(await page.locator("#pages > .pg:not([inert]) .sj-row").first().isVisible(), true, "页面照常");
+
+    // 令牌失效时正好有没保存的修改：粘贴新的以后修改还在，接着就能存
+    page = await t.open(`#/inst/${encodeURIComponent("机械动力整合包")}/settings/common`);
+    const inp = page.locator('.st-f[data-k="server-port"] input');
+    await inp.fill("25599");
+    await inp.blur();
+    await page.waitForSelector(".k-sbar.is-dirty");
+    await page.evaluate(() => localStorage.setItem("amh_token", "expired"));
+    await page.waitForSelector(LOGIN, { timeout: 8000 });
+    await paste(page, "mock");
+    await t.until(async () => (await page.locator(LOGIN).count()) === 0, "登录框关掉");
+    await page.waitForTimeout(400);
+    t.eq(await inp.inputValue(), "25599", "没保存的修改还在");
+    t.ok((await urlOf(page)).endsWith("/settings/common"), "还在这一页");
+    await page.click('.k-sbar [data-act="save"], .k-sbar .k-btn-pri');
+    await page.waitForSelector(".k-sbar:not(.is-dirty)");
+
+    // 本来就登录着、向导填了一半时粘贴：页面不重装，填的都在
+    page = await t.open("#/new");
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click('.s3-play[data-play="vanilla"]');
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click("#wnav .wbtn-next");
+    await page.fill("#nw-port", "25599");
+    const again = page.waitForResponse(r => new URL(r.url()).pathname === "/api/app" && r.status() === 200);
+    await paste(page, "mock");
+    await again;
+    await t.until(async () => (await urlOf(page)) === "/next/#/new", "地址换回来");
+    await page.waitForTimeout(400);
+    t.eq(await page.inputValue("#nw-port"), "25599", "向导还在这一步，填的端口还在");
+
+    // 令牌不对（重置过、抄错了）：照旧要登录，地址里也不留
+    page = await t.open("#/settings/java", { token: null });
+    await page.waitForSelector(LOGIN);
+    await paste(page, "0".repeat(64));
+    await t.until(async () => (await urlOf(page)) === "/next/#/settings/java", "地址换回来");
+    await page.waitForTimeout(600);
+    t.eq(await page.locator(LOGIN).count(), 1, "照旧要登录，只有一个登录框");
+  },
+
+  "登录前发出的请求拖到登录成功以后才回 401：不再弹一次登录框，服务器列表照样拿得到；之后会话真的失效照样弹": async t => {
+    t.allowStatus(401);
+    await t.state({
+      platform: "linux", headless: true, requireLogin: true, local: false,
+      listenMode: "lan", listenLan: true, lanActive: true, lanSet: true, lanPassword: "remote-pass-123",
+      holdReq: { method: "GET", path: "/api/instances" }, // 向导用的服务器列表是几页共用的数据，不绑在页面上，登录以后重装页面不会把它掐掉
+    });
+    const page = await t.open("#/new", { token: null });
+    const pw = '.k-dlg input[type="password"]';
+    await page.waitForSelector(pw);
+    await t.until(() => (t.mock.state.heldReqs || []).length === 1, "登录前发出的那个请求已按住");
+    await page.fill(pw, "remote-pass-123");
+    await page.click('.k-dlg [data-key="ok"]');
+    await page.waitForSelector(pw, { state: "detached" });
+    await page.waitForSelector(".pg:not([inert]) .s3-vrow.is-on"); // 登录以后重装好了
+    const late = page.waitForResponse(r => new URL(r.url()).pathname === "/api/instances" && r.status() === 401);
+    await t.state({ releaseHold: true });
+    await late;
+    await page.waitForTimeout(400);
+    t.eq(await page.locator(pw).count(), 0, "已经登录了，登录以前的请求回的 401 不该再弹登录框");
+    // 重装以后的页面不能搭上那个回 401 的请求：同名照样当场认出来
+    await page.click('.s3-play[data-play="vanilla"]');
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector("#nw-port");
+    await page.fill(".s3-ie.is-title", "机械动力整合包");
+    await page.locator(".s3-ie.is-title").blur();
+    await t.until(async () => (await page.textContent(".s3-name-err")).includes("已有同名服务器「机械动力整合包」"), "登录以后服务器列表拿得到");
+    await page.click("#wnav .wbtn-back");
+    await page.waitForSelector('.s3-play[data-play="mod"]');
+
+    await t.state({ authSessions: [] }); // 会话过期，或者在「在线设备」里被踢掉
+    await page.click('.s3-play[data-play="mod"]'); // 要读另一个核心的版本列表
+    await page.waitForSelector(pw);
+  },
+
   "会话登录、X-CSRF-Token 写请求、退出当前登录与拒绝 ?token= 查询参数": async t => {
     t.allowErrors = true;
     await t.state({
@@ -296,12 +420,15 @@ module.exports = {
     await page.fill(".sr-cur-in input", "brand-new-strong-pw1");
     await page.click('.sr-tg-row [role="switch"]', { force: true });
     await t.until(() => page.evaluate(() => document.querySelector('.sr-tg-row [role="switch"]')?.getAttribute("aria-checked") === "false"), "携带正确 currentPassword 应成功关闭远程管理");
+    // 开关一点就变样，存完才清空「当前密码」：清空以前再点，会带着它一起存上
+    await t.until(async () => (await page.inputValue(".sr-cur-in input")) === "", "存完以后清空当前密码");
 
     await page.click('.sr-tg-row [role="switch"]', { force: true });
     await t.until(() => page.evaluate(() => document.querySelector(".sr-cur-in")?.classList.contains("is-bad")), "Linux 非本机重新开启远程开关未填 currentPassword 应拦截报错");
     await page.fill(".sr-cur-in input", "brand-new-strong-pw1");
     await page.click('.sr-tg-row [role="switch"]', { force: true });
     await t.until(() => page.evaluate(() => document.querySelector('.sr-tg-row [role="switch"]')?.getAttribute("aria-checked") === "true"), "携带正确 currentPassword 应成功重新开启远程管理");
+    await t.until(async () => (await page.inputValue(".sr-cur-in input")) === "", "存完了再往下走");
 
     await t.state({ listenMode: "public", trustedProxies: ["127.0.0.1"] });
     await page.reload();

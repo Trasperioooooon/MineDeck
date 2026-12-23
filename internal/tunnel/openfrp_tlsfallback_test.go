@@ -377,7 +377,7 @@ func TestOpenfrpHandshakeFailuresWorthFallback(t *testing.T) {
 // net/http 拨号不跟着请求取消（连接留给以后的请求用），请求被取消或到期时立刻带着 context 的错误返回，
 // 握手却在后台接着等到传输层自己的握手超时，TLSHandshakeDone 拿到的是那个超时（tlsVersionMayHelp 的 Timeout 那一支）；
 // 只有拨号本身也被取消（请求取消以后 CloseIdleConnections）时，拿到的才是 context.Canceled（取消那一支）。
-// 下载里被取消的不退回，真正挡着的是 openfrpDownloadZip 里看 ctx 的那一条（见 testZipNoFallbackWhenCanceled）。
+// 下载里被取消的不退回，真正挡着的是 openfrpDownloadArchive 里看 ctx 的那一条（见 testZipNoFallbackWhenCanceled）。
 func TestOpenfrpHandshakeFailuresWorthFallbackInterrupted(t *testing.T) {
 	isTimeout := func(err error) bool {
 		var ne net.Error

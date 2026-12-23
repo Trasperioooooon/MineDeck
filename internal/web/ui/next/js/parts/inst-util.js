@@ -1,4 +1,4 @@
-// 服务器共用纯工具（核心标签、本地偏好、收藏、局域网 IP、时长与联机地址计算；供 parts/ 与 pages/inst/ 共用，不跨页面引用 pages/home/）。
+// 服务器共用纯工具（核心标签和分类、本地偏好、收藏、局域网 IP、时长与联机地址计算；供 parts/ 与 pages/inst/ 共用，不跨页面引用 pages/home/）。
 
 import { hostPort, publicHostInfo } from "../core/public-host.js";
 
@@ -24,6 +24,17 @@ export const CORE_LABELS = {
 export function coreLabel(core) {
   return CORE_LABELS[core] || core || "未知";
 }
+
+/* 核心按能装什么分，各页都取这几份，不各写一份：HYBRID_CORES 模组和插件都能装，也算在 MOD_CORES 里（界面上按模组叫）；
+   PLUGIN_CORES 只能装插件，含代理端。原版和「其他」两边都不在。 */
+export const HYBRID_CORES = new Set(["mohist", "banner"]);
+export const MOD_CORES = new Set(["neoforge", "fabric", "forge", ...HYBRID_CORES]);
+const PROXY_CORES = new Set(["velocity", "waterfall"]);
+export const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", ...PROXY_CORES]);
+
+export const isProxyCore = core => PROXY_CORES.has(String(core || "").toLowerCase());
+/** 这种核心装的东西叫「插件」还是「模组」。 */
+export const nounOfCore = core => (PLUGIN_CORES.has(String(core || "").toLowerCase()) ? "插件" : "模组");
 
 export function readStorage(key, fallback = "") {
   try {
@@ -122,17 +133,24 @@ export function formatRelativeTime(iso) {
   return `${Math.floor(days / 365)} 年前`;
 }
 
+/** 这条隧道能给人用的公网地址，没有时是空串。这次没连上就报错了的不给：记着的是上次的地址，这时连不进来。
+    刚建好、正在连的照旧给，地址是平台已经分好的。 */
+export function tunnelAddr(t) {
+  return t.running && !t.online && t.lastError ? "" : t.publicAddr || "";
+}
+
 export function getAddrInfo(inst, tunnels, lanIP) {
   const gameTunnels = (Array.isArray(tunnels) ? tunnels : []).filter(
-    t => t && t.boundInstance === inst.name && (!t.purpose || t.purpose === "game") && t.publicAddr,
+    t => t && t.boundInstance === inst.name && (!t.purpose || t.purpose === "game") && tunnelAddr(t),
   );
   const hit = gameTunnels.find(t => t.online) || gameTunnels.find(t => t.running) || gameTunnels[0];
   if (hit) {
+    const addr = tunnelAddr(hit);
     return {
       kind: "public",
-      addr: hit.publicAddr,
+      addr,
       label: "复制公网联机地址",
-      tip: `复制公网联机地址 ${hit.publicAddr}`,
+      tip: `复制公网联机地址 ${addr}`,
       reason: "",
     };
   }
@@ -175,4 +193,10 @@ export function getAddrInfo(inst, tunnels, lanIP) {
     tip: `复制局域网联机地址 ${addr}`,
     reason: "",
   };
+}
+
+/** 「另存为」和「选择文件夹」在后端共用一套系统对话框，报错说的都是「选择文件夹的窗口」：从「另存为」来的换成对的名字，别的原样返回。 */
+export function saveAsErr(e) {
+  const picker = "选择文件夹的窗口";
+  return e && typeof e.raw === "string" && e.raw.includes(picker) ? { ...e, raw: e.raw.replace(picker, "「另存为」窗口") } : e;
 }

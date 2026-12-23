@@ -2,7 +2,6 @@ package java
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,31 +9,10 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
-	"minedeck/internal/errhint"
 )
 
-// fetchRuntimeTo 下载并解压指定大版本的便携 Java 到 dest 目录（测试可替换为离线假实现）。
-var fetchRuntimeTo = defaultFetchRuntimeTo
-
-func defaultFetchRuntimeTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
-	if err := autoInstallErr(major); err != nil {
-		return err
-	}
-	errs, ok := fromAdoptiumBuildsTo(ctx, major, dest, logf, prog)
-	if ok {
-		return nil
-	}
-	if err := fromMojangTo(ctx, major, dest, logf, prog); err == nil {
-		return nil
-	} else {
-		errs = append(errs, fmt.Errorf("Mojang 运行时: %w", err))
-	}
-	rawErr := fmt.Errorf("Java %d 全部下载源均失败: %w", major, errors.Join(errs...))
-	if ctx.Err() != nil {
-		return rawErr
-	}
-	return errhint.Wrap(rawErr, javaDownloadHint)
-}
+// fetchRuntimeTo 重新下载时用的 fetchRuntime（测试可替换为离线假实现）。
+var fetchRuntimeTo = fetchRuntime
 
 // RedownloadPortable 重新下载并替换 MineDeck 的便携 Java（v3.3.0 B5-36）：
 //  1. 先下载并解压到旁边的临时文件夹 runtimes/.java-N-redownload，下载期间不动原 runtimes/java-N；
@@ -42,7 +20,7 @@ func defaultFetchRuntimeTo(ctx context.Context, major int, dest string, logf fun
 //  3. 调 beforeSwap 再次确认没有开着的服务器正在使用它；
 //  4. 通过备份改名替换 runtimes/java-N（失败自动回滚），保持路径不变，已配置该 Java 的服务器无需改设置；
 //  5. 替换成功后把检查缓存置为通过。
-func RedownloadPortable(ctx context.Context, major int, beforeSwap func(dir string) error, onCheckStep func(), logf func(string, ...any), prog dl.Progress) error {
+func RedownloadPortable(ctx context.Context, major int, beforeSwap func(dir string) error, onCheckStep func(), logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc) error {
 	if major < 8 || major > maxPortableMajor {
 		return fmt.Errorf("不支持重新下载 Java %d", major)
 	}
@@ -65,7 +43,7 @@ func RedownloadPortable(ctx context.Context, major int, beforeSwap func(dir stri
 	defer func() { _ = os.RemoveAll(tmpDir) }()
 
 	logf("开始重新下载 Java %d 到临时目录（检查通过后再替换）", major)
-	if err := fetchRuntimeTo(ctx, major, tmpDir, logf, prog); err != nil {
+	if err := fetchRuntimeTo(ctx, major, tmpDir, logf, prog, onSwitch); err != nil {
 		return err
 	}
 

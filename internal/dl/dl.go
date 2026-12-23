@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strconv"
@@ -352,7 +353,7 @@ type httpStatusError struct {
 func (e *httpStatusError) Error() string { return fmt.Sprintf("HTTP %d", e.status) }
 
 // HTTPStatus Fetch 没下成时，调用方排在最后的那个地址回的 HTTP 状态码（和 errors.Is 认的是同一个地址）；
-// 不是因为状态码没下成的返回 0。比如 404 / 410 说明源站上已经没有这个文件了（AI 伙伴模组据此回退到别的版本）。
+// 不是因为状态码没下成的返回 0。FetchBytes 这一类取小文件的也认，看的是最后试的那个地址。比如 404 / 410 说明源站上已经没有这个文件了（AI 伙伴模组据此回退到别的版本）。
 func HTTPStatus(err error) int {
 	var se *httpStatusError
 	if errors.As(err, &se) {
@@ -768,30 +769,45 @@ func fetchOne(ctx context.Context, rawURL string, r Request, client *http.Client
 	return errors.New("下载未完成")
 }
 
-// FetchJSON 依次尝试多个 URL 获取并解析 JSON。
+// FetchJSON 依次尝试多个 URL 获取并解析 JSON。回了 200、内容却解析不了的（镜像的个别节点会给截断的文件，也可能回一页网页）
+// 当这个地址没取到，接着试下一个（同 FetchBytesChecked）。全都不成时 out 保持原样。
 func FetchJSON(ctx context.Context, urls []string, out any) error {
-	b, err := FetchBytes(ctx, urls)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(b, out)
+	return fetchJSON(ctx, Client, urls, out)
 }
 
 // FetchJSONHTTPS 同 FetchJSON，但跳转只跟 https 的（HTTPSRedirect）：给「拿回来的内容决定接下来下载、运行什么」的接口用，
 // 比如 OpenFrp 查 frpc 版本和下载源的那一步。别的设置和 Client 一样（每次按当时的 Client 抄一份，只换跳转的规矩）。
 func FetchJSONHTTPS(ctx context.Context, urls []string, out any) error {
-	b, err := FetchBytesHTTPS(ctx, urls)
-	if err != nil {
-		return err
+	return fetchJSON(ctx, httpsClient(), urls, out)
+}
+
+func fetchJSON(ctx context.Context, client *http.Client, urls []string, out any) error {
+	dst := reflect.ValueOf(out)
+	if dst.Kind() != reflect.Pointer || dst.IsNil() {
+		return &json.InvalidUnmarshalError{Type: reflect.TypeOf(out)}
 	}
-	return json.Unmarshal(b, out)
+	_, err := fetchBytes(ctx, client, urls, func(b []byte) error {
+		// 每个地址都解进一个新的值：类型对不上时 Unmarshal 会先填进去一部分，直接解进 out 的话，下一个地址的结果就和它混在一起
+		got := reflect.New(dst.Type().Elem())
+		if err := json.Unmarshal(b, got.Interface()); err != nil {
+			return fmt.Errorf("内容解析不了：%w", err)
+		}
+		dst.Elem().Set(got.Elem())
+		return nil
+	})
+	return err
+}
+
+// httpsClient 照当时的 Client 抄一份，跳转换成只跟 https 的。
+func httpsClient() *http.Client {
+	c := *Client
+	c.CheckRedirect = HTTPSRedirect
+	return &c
 }
 
 // FetchBytesHTTPS 同 FetchBytes，但跳转只跟 https 的（HTTPSRedirect 且拦截带 userinfo 的重定向）。
 func FetchBytesHTTPS(ctx context.Context, urls []string) ([]byte, error) {
-	c := *Client
-	c.CheckRedirect = HTTPSRedirect
-	return fetchBytes(ctx, &c, urls, nil)
+	return fetchBytes(ctx, httpsClient(), urls, nil)
 }
 
 // FetchBytes 依次尝试多个 URL 获取小体积响应（上限 64MB，单次 30 秒超时）。
@@ -843,7 +859,7 @@ func fetchBytesOne(ctx context.Context, client *http.Client, url string) ([]byte
 	defer resp.Body.Close()
 	noteReachable(url, resp)
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, &httpStatusError{status: resp.StatusCode}
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 }

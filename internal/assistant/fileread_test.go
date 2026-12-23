@@ -289,6 +289,12 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(baseDir, "servers", "vel", "forwarding.secret.bak"),
 		filepath.Join(baseDir, "servers", "vel", ".minedeck", "config-backups", "forwarding.secret~20261209-150405.000"),
 		filepath.Join(homeDir, "proxy", "my-network.secret"),
+		// 连配套模组用的令牌：整个文件夹，大小写、末尾的点、用户另存的副本
+		filepath.Join(baseDir, "servers", "s1", "config", "minedeck", "voicebridge.properties"),
+		filepath.Join(baseDir, "servers", "s1", "Config", "MineDeck", "companion.properties"),
+		filepath.Join(baseDir, "servers", "s1", "config", "minedeck", "bak", "copy.txt"),
+		filepath.Join(baseDir, "servers", "s1", "config", "minedeck.", "voicebridge.properties"),
+		filepath.Join(homeDir, "servers", "s2", "config", "minedeck", "companion.properties"),
 	}
 	for _, sc := range secretCases {
 		if !f.as.isSecretPath(sc) {
@@ -301,6 +307,9 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 		filepath.Join(homeDir, "AppData", "Roaming", ".minecraft", "logs", "latest.log"),
 		filepath.Join(baseDir, "servers", "s1", "logs", "latest.log"),
 		filepath.Join(baseDir, "servers", "s1", "config", "paper-global.yml"),
+		filepath.Join(baseDir, "servers", "s1", "config", "minedeck.toml"),
+		filepath.Join(baseDir, "servers", "s1", "config", "minedeck-extra", "a.properties"),
+		filepath.Join(baseDir, "servers", "s1", "myconfig", "minedeck", "a.properties"),
 		filepath.Join(baseDir, "logs", "config.json.log"),
 		filepath.Join(homeDir, "Desktop", "crash-2026.txt"),
 		// 代理端的主配置照常读（老写法里的 forwarding-secret 那一行靠脱敏遮住，见 TestFileReadForwardingSecret）
@@ -309,6 +318,52 @@ func TestFileReadPathExpansionAndSecretDenylist(t *testing.T) {
 	for _, nc := range normalCases {
 		if f.as.isSecretPath(nc) {
 			t.Fatalf("普通日志文件 %q 不应命中黑名单", nc)
+		}
+	}
+}
+
+// config/minedeck 里是 MineDeck 连配套模组用的令牌。程序自己写的那一行脱敏遮得住，用户手改的合法写法（空格当分隔符、
+// 纯数字、续行）遮不住，所以整个文件夹在最松的「总是允许」档也不读。程序装在正好叫 config/minedeck 的文件夹里时，别的文件照常能读。
+func TestFileReadModTokenDir(t *testing.T) {
+	f, baseDir, homeDir, _ := newFileReadFixture(t)
+	if err := f.svc.SetReadFiles(ai.ReadFilesAlways); err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(homeDir, "config", "minedeck")
+	in := New(Options{Ops: f.reg, AI: f.svc, Dir: filepath.Join(f.dir, "sessions-in"), Now: time.Now,
+		Redact: &Redactor{Base: inner, Home: homeDir, User: winUser}, Protected: testProtected(inner)})
+	put := func(p, body string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	const digits = "12345678901234567890"
+	for _, c := range []struct {
+		s    *Service
+		root string
+	}{{f.as, baseDir}, {f.as, filepath.Join(homeDir, "elsewhere")}, {in, inner}} {
+		dir := filepath.Join(c.root, "servers", "s1", "config", "minedeck")
+		for name, body := range map[string]string{
+			"voicebridge.properties": "enabled=true\nport=24470\ntoken=" + digits + "\n",
+			"companion.properties":   "enabled=true\ntoken " + digits + "\n",
+			"我的备份.txt":               "token=1234\\\n  " + digits + "\n",
+		} {
+			if got, err := readHostForTest(c.s, put(filepath.Join(dir, name), body)); !errors.Is(err, errSecretFile) || strings.Contains(got, digits) {
+				t.Errorf("%s：应拦下，实际 %v %.80q", name, err, got)
+			}
+		}
+		for _, p := range []string{
+			put(filepath.Join(c.root, "servers", "s1", "config", "paper-global.yml"), "MARKER: 1\n"),
+			put(filepath.Join(c.root, "logs", "app.log"), "MARKER\n"),
+		} {
+			if got, err := readHostForTest(c.s, p); err != nil || !strings.Contains(got, "MARKER") {
+				t.Errorf("%s 应照常能读：%v %.80q", filepath.Base(p), err, got)
+			}
 		}
 	}
 }

@@ -404,11 +404,26 @@ func isSecretName(p string) bool {
 	return secretFileExts[filepath.Ext(fileName)]
 }
 
+// inModTokenDir p 是不是在 config/minedeck 里面：那里是 MineDeck 连配套模组用的令牌（ops.ModTokenDir），整个文件夹不给 AI 读，
+// 和 instance.config.read 一样。脱敏靠不住：令牌是用户自己填的纯数字、用空格当分隔符、折成两行时都遮不掉。
+// base 是程序目录（和 p 同一种写法）：p 在它里面时只看里面那一段，程序正好装在叫 config\minedeck 的文件夹里也不会全被挡住。
+func inModTokenDir(base, p string) bool {
+	low := strings.ToLower(filepath.Clean(p))
+	if withinFold(base, p) {
+		low = strings.TrimPrefix(low, strings.ToLower(filepath.Clean(base)))
+	}
+	return strings.Contains("/"+strings.ReplaceAll(low, `\`, "/"), "/"+ops.ModTokenDir+"/")
+}
+
 // isSecretPath 打开之前按 AI 给的写法查一次（不探测文件在不在）：MineDeck 自己的敏感文件，加上按名字认的那些。
 // 每一级末尾带点或空格的写法也照去掉以后的样子查，免得拿它试出密钥文件在不在。
 func (s *Service) isSecretPath(p string) bool {
+	base := ""
+	if s.redact != nil {
+		base = s.redact.Base
+	}
 	for _, q := range []string{p, winTrimmed(p)} {
-		if isSecretName(q) {
+		if isSecretName(q) || inModTokenDir(base, q) {
 			return true
 		}
 		for _, prot := range s.protected {
@@ -423,7 +438,13 @@ func (s *Service) isSecretPath(p string) bool {
 // isSecretReal 打开以后按问出来的真实位置再查一次：8.3 短名、目录联接这些写法只有这一次认得出。
 // MineDeck 自己的那几个文件也各自解开以后再比（程序目录在目录联接下面时，写法和真实位置对不上）。
 func (s *Service) isSecretReal(real string) bool {
-	if isSecretName(real) {
+	base := ""
+	if s.redact != nil && s.redact.Base != "" {
+		if rb, err := inst.RealPathStrict(s.redact.Base); err == nil {
+			base = rb
+		}
+	}
+	if isSecretName(real) || inModTokenDir(base, real) {
 		return true
 	}
 	for _, prot := range s.protected {
