@@ -130,7 +130,9 @@ func (s *Service) doJSONSub(ctx context.Context, method, sub string, body []byte
 	}
 	var last error
 	for idx, u := range urls {
-		err := s.doJSON(ctx, method, u, body, out)
+		tctx, cancel := shareOf(ctx, len(urls)-idx)
+		err := s.doJSON(tctx, method, u, body, out)
+		cancel()
 		if err == nil {
 			return nil
 		}
@@ -144,6 +146,16 @@ func (s *Service) doJSONSub(ctx context.Context, method, sub string, body []byte
 		last = err
 	}
 	return last
+}
+
+// shareOf 从剩下的时间里分出一份给眼下这个地址，n 是连它在内还有几个可问。调用方没给时限的不分。
+// 同一个地址出错会重试一次：镜像一直不回时，两次各等 30 秒，不分的话时限全耗在它身上，轮不到官方。
+func shareOf(ctx context.Context, n int) (context.Context, context.CancelFunc) {
+	at, ok := ctx.Deadline()
+	if !ok || n <= 1 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, time.Until(at)/time.Duration(n))
 }
 
 // doJSON 发一个请求、解开回复。按限流头排队（见 ratelimit.go）：撞上带着重置时间的 429 等到重置再试（最多 rateRetries 次）；
