@@ -2554,7 +2554,7 @@ async function modcartHandler(state, req, res, p, m, u) {
     // 草稿车记下挑的时候的核心和版本（同后端 draftOrigin）：核心归一成小写，认不出来的连同版本都不记
     const pickedCore = String(b.core || "").trim().toLowerCase(), known = key === "" && CORES.some(c => c.id === pickedCore);
     const skipped = [...new Set(b.projectIds)].filter(id => mc.addSkip[id]).map(id => ({ projectId: id, title: modCartItem(id).title, reason: mc.addSkip[id] }));
-    if (skipped.length === new Set(b.projectIds).size) return err(res, 400, `没有加入任何项目（${skipped.map(x => `${x.title}：${x.reason}`).join("；")}）`);
+    if (skipped.length === new Set(b.projectIds).size) return err(res, skipped.every(x => x.reason === "Modrinth 上找不到这个项目") ? 404 : 400, `没有加入任何项目（${skipped.map(x => `${x.title}：${x.reason}`).join("；")}）`);
     const adding = [...new Set(b.projectIds)].filter(id => !mc.addSkip[id] && !cart.some(x => x.projectId === id));
     // 本地文件和 Modrinth 项目合起来算（同后端 AddFor）
     const n = cart.length + modcartLocals(state, key).length;

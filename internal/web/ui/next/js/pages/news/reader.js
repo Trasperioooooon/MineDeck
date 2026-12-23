@@ -74,7 +74,10 @@ export function createReader(ctx, { facts, find, onGo }) {
     if (it.url) return wireLink(ctx, h("a", { class: "k-btn k-btn-pri nw-main" }, label("share", it.kind === "guide" ? "打开教程" : "打开项目页")), it.url);
     const btn = h("button", { type: "button", class: "k-btn k-btn-pri nw-main", "aria-haspopup": "menu", "aria-expanded": "false" },
       label("plus", it.kind === "topic" ? "全部加入待装清单…" : "加入待装清单…"));
-    btn.addEventListener("click", () => ctx.run(() => adder.toggle(btn, it, it.kind === "topic" ? membersOf(it) : [it])));
+    btn.addEventListener("click", () => {
+      if (cur !== it) return; // 已经换了一条，这颗键正在淡出
+      ctx.run(() => adder.toggle(btn, it, it.kind === "topic" ? membersOf(it) : [it]));
+    });
     setBusy(btn, adder.adding(it.id));
     return btn;
   }

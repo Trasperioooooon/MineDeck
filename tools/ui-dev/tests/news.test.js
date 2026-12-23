@@ -122,16 +122,20 @@ module.exports = {
   },
 
   "资讯·第一次取还没有缓存：先出骨架，取到换上内容；分段和搜索这时点不了": async t => {
-    await t.state({ news: { cached: false, fetching: true } });
+    await t.state({ news: { cached: false, fetching: true }, holdReq: "GET /api/news" });
     const page = await openNews(t);
     await page.waitForSelector(".nw-row.k-skel");
+    await page.waitForTimeout(200);
+    t.eq(t.mock.state.heldReqs.length, 1, "胶囊和页面同时要，只发一个请求");
+    await t.state({ holdReq: null });
+    await t.until(() => calls(t).includes("list wait"), "后端正在取，接着等");
     t.eq([await page.textContent(".nw-when"), await page.$$eval(".nw-row.k-skel", e => e.length), await page.$eval(".nw-left input", e => e.disabled)], ["正在获取", 6, true], "骨架");
     t.eq(await dot(page), false, "没有内容就没有小点");
     await t.state({ news: { fetching: false } });
     await ready(page);
     t.eq([(await titles(page)).length, (await cover(page))[0], await page.$eval(".nw-left input", e => e.disabled)], [19, "Fabric 服务端优化组合", false], "换上内容");
     t.ok(/^更新于 \d\d-\d\d \d\d:\d\d$/.test(await page.textContent(".nw-when")), "更新时间：" + await page.textContent(".nw-when"));
-    t.eq([calls(t)[0], calls(t).filter(x => x === "list wait").length], ["list", 1], "先问一次；正在取再等，胶囊和页面合用一个请求");
+    t.eq(calls(t).filter(x => x.startsWith("list")), ["list", "list wait"], "先问一次，正在取再等一次");
   },
 
   "资讯·这次没取到、有本机缓存：内容照常，栏底多一个警告点，悬停说原因；连上了但内容不能用的不说连不上": async t => {
@@ -421,6 +425,18 @@ module.exports = {
     await shows(t, page, "Geyser");
     await page.waitForTimeout(350);
 
+    // 先换了条，再点到正在淡出的旧键：不算
+    await page.evaluate(() => {
+      document.querySelector('.nw-row[data-id="chunky"]').click();
+      for (const a of document.getAnimations()) a.pause();
+      document.querySelector(".nw-main").click();
+    });
+    await page.waitForTimeout(250);
+    t.eq([(await cover(page))[0], await menus(), calls(t).filter(x => x.startsWith("fit"))], ["Geyser", 0, []], "旧键点了没反应");
+    await page.evaluate(() => { for (const a of document.getAnimations()) a.play(); });
+    await shows(t, page, "Chunky");
+    await page.waitForTimeout(350);
+
     // 上一条的还没回来，这一条就点了：只开这一条的
     await t.state({ holdReq: "GET /api/instances" });
     await page.click(".nw-main");
@@ -463,10 +479,18 @@ module.exports = {
     // 只改了专题的一个成员
     const top = await page.$eval(".nw-text", e => { e.scrollTop = 60; return e.scrollTop; });
     t.ok(top > 0, "正文滚得动");
-    await t.state({ news: { next: edit(second, { luckperms: { summary: "说明改过了" } }) } });
+    const third = edit(second, { luckperms: { summary: "说明改过了" } });
+    await t.state({ news: { next: third } });
     await page.click('.nw-foot [aria-label="刷新"]');
     await t.until(() => page.$eval('.nw-mem[data-id="luckperms"] .nw-row-s', e => e.textContent === "说明改过了"), "成员的说明换上");
     t.eq(await page.$eval(".nw-text", e => e.scrollTop), top, "停在原来的地方");
+
+    // 一条都筛不出来了：右边不动，焦点落在「清除搜索」上
+    await t.state({ news: { fetching: true, next: edit(third, { "topic-offline": { summary: "登录验证、权限和方块记录" } }) } });
+    await page.evaluate(() => { document.querySelector('.nw-foot [aria-label="刷新"]').click(); document.querySelector(".nw-row.is-on").focus(); });
+    await t.state({ news: { fetching: false } });
+    await page.waitForSelector(".nw-none button");
+    t.eq([(await cover(page))[0], await page.evaluate(() => document.activeElement.textContent)], ["离线模式服务器常用插件", "清除搜索"], "搜不到时");
   },
 
   "资讯·内容更新时项目信息会再问一次：先问的后回也不盖掉新的；没取到的点「刷新」再问": async t => {
@@ -487,7 +511,25 @@ module.exports = {
     await page.waitForTimeout(200);
     t.eq((await cover(page))[2], ["5 亿"], "先问的不盖掉它");
 
+    // 两次都没取到，先问的后回：照样记着没取到，点「刷新」再问
     t.allowErrors = true;
+    asked.length = 0;
+    await t.state({ news: { items: null, fetching: true, next } });
+    page = await openNews(t, { setup });
+    await ready(page);
+    await pick(t, page, "lithium", "Lithium");
+    await t.until(() => asked.length === 1, "打开时问一次");
+    await t.state({ news: { fetching: false } });
+    await t.until(() => asked.length === 2, "再问一次");
+    for (const r of [asked[1], asked[0]]) {
+      await r.fulfill({ status: 502, json: { ok: false, error: "连不上 Modrinth" } });
+      await page.waitForTimeout(100);
+    }
+    await page.click('.nw-foot [aria-label="刷新"]');
+    await t.until(() => asked.length === 3, "点「刷新」又问");
+    await reply(asked[2], 5e8);
+    await t.until(async () => (await cover(page))[2][0] === "5 亿", "补上");
+
     await t.state({ news: { factsFail: true } });
     page = await openNews(t);
     await ready(page);

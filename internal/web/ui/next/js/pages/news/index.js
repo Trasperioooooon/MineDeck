@@ -128,7 +128,7 @@ export function mount(ctx) {
     }
     drawList();
     if (old && cur.id === old.id) box.scrollTop = top;
-    if (focused) list.querySelector(".is-on")?.focus({ preventScroll: true }); // 有焦点的那一行重画掉了
+    if (focused) list.querySelector(".is-on, .nw-none button")?.focus({ preventScroll: true }); // 有焦点的那一行重画掉了
     ctx.run(loadFacts);
   }
 
@@ -139,7 +139,7 @@ export function mount(ctx) {
     const my = ++asked;
     lacking = false;
     let r;
-    try { r = await ctx.api.get("/api/news/projects"); } catch (e) { if (isLeft(e)) throw e; lacking = my === asked; return; }
+    try { r = await ctx.api.get("/api/news/projects"); } catch (e) { if (isLeft(e)) throw e; if (my === asked) lacking = true; return; }
     if (my < got) return;
     got = my;
     if (JSON.stringify(r.projects) === JSON.stringify(facts)) return;
