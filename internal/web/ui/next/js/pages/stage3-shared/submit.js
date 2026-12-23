@@ -35,24 +35,53 @@ export async function submitTask(ctx, { send, record, failTitle, onLeftFail = nu
   }
 }
 
-/** 核心大类：待装清单按它核对。原版没有插件和模组这一步，单算一类；页面里空串只表示「还没选过」，不能拿来当原版。 */
-export const draftFamilyOf = core => (core === "vanilla" ? "原版" : nounOfCore(core));
+// 核心大类：「插件」「模组」，原版没有选插件、模组这一步，单算一类。空串只表示还没选过，不能拿来当原版
+const draftFamilyOf = core => (core === "vanilla" ? "原版" : nounOfCore(core));
+
+// 按大类核对一次草稿待装清单：有对不上的就清掉（原版和什么都对不上），都合得上的留着。没记下挑的时候是什么核心的，
+// 按 Modrinth 的类型看；有从电脑添加的文件时一律清掉。current() 说这次还算不算数，不算了就不动清单、返回 false
+async function checkDraft(pageApi, family, current) {
+  if (!current()) return false;
+  const cart = await pageApi.get("/api/modcart");
+  if (!current()) return false;
+  const items = cart?.items || [], local = cart?.local || [];
+  const nounOf = it => (it.pickedCore ? nounOfCore(it.pickedCore) : it.kind === "plugin" ? "插件" : "模组");
+  if (local.length || items.some(it => nounOf(it) !== family)) await pageApi.post("/api/modcart/clear", {});
+  return true;
+}
 
 /**
- * 向导里换了核心大类：草稿清单和新选的对不上才清，合得上的留着（向导开头默认是插件核心，AI 可能刚按模组核心放好清单、
- * 再引导人来这里建服）。family 是新选的大类（draftFamilyOf），原版和什么都对不上。
- * 没记下挑的时候是什么核心的，按 Modrinth 的类型看；有从电脑添加的文件时照旧清掉。清单读不出来就不动它。
- * current() 说这次还算不算数：人很快又换了大类时，前一次的不清，由最后选的那个说了算。
+ * 向导里换核心大类时核对草稿待装清单（新建、导入地图共用）。family 是上次选到的大类，返回修改时交回来。
+ *   family      现在选着的大类，空串是还没选过；跟表单草稿一起存
+ *   pending     正在核对的那次（Promise），没有时是 null：读清单、把清单交给建服以前先等它落定
+ *   pick(core)  选了一个核心。换了大类、开始重新核对时返回 true，之前记着的清单摘要不作数了。
+ *               第一次不算换：向导开头默认是插件核心，AI 可能刚按模组核心放好清单、再引导人来这里建服。
+ *               很快又换了大类时由最后选的那个说了算；还没核对就换回原来的，清单没动过，不用再核对。
  */
-export async function clearUnfitDraft(pageApi, family, current) {
-  if (!current()) return;
-  const cart = await pageApi.get("/api/modcart");
-  if (!current()) return;
-  const items = cart?.items || [], local = cart?.local || [];
-  if (!items.length && !local.length) return;
-  const nounOf = it => (it.pickedCore ? nounOfCore(it.pickedCore) : it.kind === "plugin" ? "插件" : "模组");
-  if (!local.length && items.every(it => nounOf(it) === family)) return;
-  await pageApi.post("/api/modcart/clear", {});
+export function createDraftCheck(pageApi, family = "") {
+  let now = family;
+  let checked = family; // 清单现在的样子是按哪个大类核对过的
+  let seq = 0;
+  let pending = null;
+  return {
+    get family() { return now; },
+    get pending() { return pending; },
+    pick(core) {
+      const next = draftFamilyOf(core);
+      if (next === now) return false;
+      if (!now) checked = next;
+      now = next;
+      const mine = ++seq;
+      if (next === checked) return false;
+      const p = (pending || Promise.resolve())
+        .then(() => checkDraft(pageApi, next, () => mine === seq))
+        .then(done => { if (done) checked = now; })
+        .catch(() => {}) // 离开了这一页，或者清单读不出来：不动它
+        .finally(() => { if (pending === p) pending = null; });
+      pending = p;
+      return true;
+    },
+  };
 }
 
 /**

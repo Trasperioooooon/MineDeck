@@ -314,20 +314,21 @@ module.exports = {
       await page.waitForTimeout(150);
       t.eq(sent.length, 1, "清单空着时来回换不再发清空");
     }
-    // 点了「原版」马上又点回「模组」：清单还没读回来，前一次不算数；按模组再核对一次，合得上，不清
+    // 点了「原版」马上又点回「模组」：清单还没读回来，前一次不算数，清单没动过。从电脑添加的文件一核对就会清，也得留着
     await put("fabric");
     const page = await t.open("#/new"), sent = clears(page);
     await page.waitForSelector(".s3-vrow.is-on");
     await pick(page, "mod");
+    await t.state({ modCart: { localDraft: [{ sha1: "a".repeat(40), file: "my-own-mod.jar", loader: "fabric", size: 1024 }] } });
     const first = await holdFirstCartRead(page);
     await page.click('.s3-play[data-play="vanilla"]');
     await t.until(() => first.held(), "正在读清单");
     await page.click('.s3-play[data-play="mod"]');
     await page.waitForSelector('[data-core-pick="fabric"]');
     first.release();
-    await t.until(() => first.reads() === 2, "前一次读完以后，按模组再核对一次");
+    await t.until(() => first.reads() === 1, "点「原版」时的那次读完了");
     await page.waitForTimeout(400);
-    t.eq(sent.length, 0, "很快换回来的不清");
+    t.eq([sent.length, (await t.state({})).modcart.localDraft.length], [0, 1], "很快换回来的不清，从电脑添加的文件还在");
   },
 
   "新建向导、导入地图：点「原版」以后清单还没读回来又点另一个大类，按新选的重新核对，合不上的照样清": async t => {

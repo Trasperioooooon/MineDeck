@@ -39,7 +39,7 @@ import {
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
-import { clearUnfitDraft, draftFamilyOf, handOffCart, submitTask } from "../stage3-shared/submit.js";
+import { createDraftCheck, handOffCart, submitTask } from "../stage3-shared/submit.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 
 export const styles = ["pages/new.css", ...memStyles, ...cartStyles, ...netStyles];
@@ -98,7 +98,7 @@ export function mount(ctx) {
           local: Array.isArray(restored.cartSummary.local) ? restored.cartSummary.local.slice() : [],
         }
       : { count: 0, localCount: 0, total: 0, items: [], local: [] },
-    lastAddonFamily: restored?.lastAddonFamily || "", // draftFamilyOf 给的；空的是还没选过
+    lastAddonFamily: restored?.lastAddonFamily || "", // 同 draftCheck.family，跟表单草稿一起存
     verLoading: false,
     submitting: false,
   };
@@ -116,8 +116,7 @@ export function mount(ctx) {
   let pathNoteEl = null;
   let eulaRowEl = null;
   let eulaMsgEl = null;
-  let cartClearSeq = 0;
-  let cartClearPromise = null;
+  const draftCheck = createDraftCheck(ctx.api, st.lastAddonFamily);
   let cartBusy = false; // 正在等清单落定（leaveCart）
 
   let memInfo = memInfoFromApp(appInfo.value);
@@ -368,18 +367,6 @@ export function mount(ctx) {
     return true;
   }
 
-  function clearDraftCart(family) {
-    const seq = ++cartClearSeq;
-    st.cartSummary = { count: 0, localCount: 0, total: 0, items: [], local: [] };
-    const p = (cartClearPromise || Promise.resolve()).then(() => clearUnfitDraft(ctx.api, family, () => seq === cartClearSeq))
-      .catch(e => { if (!isLeft(e)) { /* 忽略清理偶发异常 */ } })
-      .finally(() => {
-        if (cartClearPromise === p) cartClearPromise = null;
-      });
-    cartClearPromise = p;
-    return p;
-  }
-
   function renderCoreStep() {
     qEl.textContent = "选择核心以进行下一步";
     qEl.classList.remove("has-sub");
@@ -390,15 +377,13 @@ export function mount(ctx) {
       core: st.core,
       mc: st.mc,
       onChange: info => {
-        const family = draftFamilyOf(info.core);
         st.core = info.core;
         st.mc = info.mc;
         st.verLoading = !!info.loading;
         if (!st.nameTouched) st.name = defaultServerName();
         if (!st.memTouched) st.xmxMb = defaultMemForCore();
-        // 换了大类（插件、模组、原版）：清掉草稿待装清单里对不上的。刚打开时的第一次不算换，不去动清单
-        if (st.lastAddonFamily && st.lastAddonFamily !== family) clearDraftCart(family);
-        st.lastAddonFamily = family;
+        if (draftCheck.pick(info.core)) st.cartSummary = { count: 0, localCount: 0, total: 0, items: [], local: [] };
+        st.lastAddonFamily = draftCheck.family;
         syncNav();
       },
       onPickNext: info => {
@@ -444,7 +429,7 @@ export function mount(ctx) {
       mc: st.mc,
       coreLabel: coreLabel(st.core),
       ctx: stepCtx,
-      waitForClear: () => cartClearPromise,
+      waitForClear: () => draftCheck.pending,
       onChange: summary => {
         st.cartSummary = summary;
       },
@@ -770,7 +755,7 @@ export function mount(ctx) {
           saveTaskMeta(id, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
           // B3-20：草稿待装清单非空时标记目标服务器并交给任务页自动衔接安装
           if (st.core !== "vanilla") {
-            if (cartClearPromise) await cartClearPromise;
+            if (draftCheck.pending) await draftCheck.pending;
             await handOffCart(id, name, st.cartSummary);
           }
         },

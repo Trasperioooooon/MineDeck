@@ -44,7 +44,7 @@ import {
   rootPickWhy,
   validateServerName,
 } from "../stage3-shared/path-name.js";
-import { clearUnfitDraft, draftFamilyOf, handOffCart, submitTask } from "../stage3-shared/submit.js";
+import { createDraftCheck, handOffCart, submitTask } from "../stage3-shared/submit.js";
 import { createWhoBar } from "../stage3-shared/whitelist-chips.js";
 import {
   bindArchiveDrop,
@@ -104,7 +104,7 @@ export function mountMap(ctx) {
           local: Array.isArray(restored.cartSummary.local) ? restored.cartSummary.local.slice() : [],
         }
       : { total: 0, items: [], local: [] },
-    lastAddonFamily: restored?.lastAddonFamily || "", // draftFamilyOf 给的；空的是还没选过
+    lastAddonFamily: restored?.lastAddonFamily || "", // 同 draftCheck.family，跟表单草稿一起存
     prefilledCand: "",
     name: restored?.name || "",
     motd: restored?.motd || "",
@@ -148,21 +148,8 @@ export function mountMap(ctx) {
   let mchkEl = null;
   let uploadAc = null;
   let planReqTok = 0;
-  let cartClearSeq = 0;
-  let cartClearPromise = null;
+  const draftCheck = createDraftCheck(ctx.api, st.lastAddonFamily);
   let cartBusy = false; // 正在等清单落定（leaveCart）
-
-  function clearDraftCart(family) {
-    const seq = ++cartClearSeq;
-    st.cartSummary = { total: 0, items: [], local: [] };
-    const p = (cartClearPromise || Promise.resolve()).then(() => clearUnfitDraft(ctx.api, family, () => seq === cartClearSeq))
-      .catch(e => { if (!isLeft(e)) { /* 忽略清理偶发异常 */ } })
-      .finally(() => {
-        if (cartClearPromise === p) cartClearPromise = null;
-      });
-    cartClearPromise = p;
-    return p;
-  }
 
   let memInfo = memInfoFromApp(appInfo.value);
   let serversDir = resolveServersRoot(appInfo.value);
@@ -1067,15 +1054,13 @@ export function mountMap(ctx) {
       mc: st.mc,
       mapFilter,
       onChange: ps => {
-        const family = draftFamilyOf(ps.core);
         const changed = ps.core !== st.core || ps.mc !== st.mc;
         st.core = ps.core;
         st.mc = ps.mc;
         st.verLoading = !!ps.loading;
         st.needsUpgrade = !!ps.needsUpgrade;
-        // 换了大类（插件、模组、原版）：清掉草稿待装清单里对不上的。刚打开时的第一次不算换，不去动清单
-        if (st.lastAddonFamily && st.lastAddonFamily !== family) clearDraftCart(family);
-        st.lastAddonFamily = family;
+        if (draftCheck.pick(ps.core)) st.cartSummary = { total: 0, items: [], local: [] };
+        st.lastAddonFamily = draftCheck.family;
         if (ps.loading) {
           planReqTok++;
           st.plan = null;
@@ -1113,7 +1098,7 @@ export function mountMap(ctx) {
       mc: st.mc,
       coreLabel: coreLabel(st.core),
       ctx: stepCtx,
-      waitForClear: () => cartClearPromise,
+      waitForClear: () => draftCheck.pending,
       onChange: summary => {
         st.cartSummary = summary || { total: 0, items: [], local: [] };
       },
@@ -1400,7 +1385,7 @@ export function mountMap(ctx) {
           });
           saveTaskMeta(id, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
           if (st.core !== "vanilla") {
-            if (cartClearPromise) await cartClearPromise;
+            if (draftCheck.pending) await draftCheck.pending;
             await handOffCart(id, name, st.cartSummary);
           }
         },
