@@ -301,6 +301,27 @@ func (s *Server) troubleshootRoutes(mux *http.ServeMux) {
 		return func(w http.ResponseWriter, r *http.Request) { s.do(w, r, op, args(q(r, names...))) }
 	}
 	mux.HandleFunc("GET /api/instances/{name}/diag", get("instance.diag"))
+	// 故障记录：看和改都按编号，列表按服务器
+	mux.HandleFunc("GET /api/instances/{name}/cases", get("case.list"))
+	caseOp := func(op string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			s.do(w, r, op, args(map[string]any{"id": r.PathValue("id")}))
+		}
+	}
+	mux.HandleFunc("GET /api/cases/{id}/report", func(w http.ResponseWriter, r *http.Request) {
+		m := map[string]any{"id": r.PathValue("id")}
+		if v := r.URL.Query().Get("omit"); v != "" {
+			m["omit"] = strings.Split(v, ",")
+		}
+		s.do(w, r, "case.report", args(m))
+	})
+	mux.HandleFunc("PUT /api/cases/{id}/note", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "case.note", bodyArgs(r, "id", r.PathValue("id")))
+	})
+	mux.HandleFunc("POST /api/cases/{id}/resolve", caseOp("case.resolve"))
+	mux.HandleFunc("POST /api/cases/{id}/hide", caseOp("case.hide"))
+	mux.HandleFunc("POST /api/cases/{id}/shared", caseOp("case.shared"))
+	mux.HandleFunc("DELETE /api/cases/{id}", caseOp("case.delete"))
 	mux.HandleFunc("GET /api/instances/{name}/console/tail", get("instance.console.tail", "lines", "level", "q", "since"))
 	mux.HandleFunc("GET /api/instances/{name}/logs", get("instance.logs.read", "file", "lines", "q"))
 	mux.HandleFunc("GET /api/instances/{name}/crash-reports", get("instance.crashes", "file", "full"))

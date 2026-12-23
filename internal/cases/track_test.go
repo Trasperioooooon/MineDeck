@@ -1,0 +1,375 @@
+package cases
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"minedeck/internal/diag"
+	"minedeck/internal/events"
+)
+
+// bench 一台假服务器：事件、时钟、计时都由用例拨。
+type bench struct {
+	t     *testing.T
+	s     *Service
+	emit  func(events.Event)
+	now   time.Time
+	probe Probe
+	files map[string]string
+	timer []*timer
+	dir   string
+}
+
+type timer struct {
+	at   time.Time
+	fn   func()
+	dead bool
+}
+
+func newBench(t *testing.T, dir string) *bench {
+	b := &bench{t: t, now: time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC), dir: dir, files: map[string]string{"config/a.toml": "1"}}
+	b.probe.Env = Env{App: "3.5.0", OS: "Windows 11", Core: "forge", Build: "47.4.0", MC: "1.20.1", Java: 17, XmxMB: 4096,
+		Mods: []Mod{{ID: "create", Version: "0.5.1", File: "create.jar"}}, Props: map[string]string{"view-distance": "10", "motd": "周末生存服"}}
+	b.probe.Known = Known{Players: []string{"Steve_01"}, Servers: []string{"周末生存服"}}
+	b.s = New(Options{Dir: dir, Now: func() time.Time { return b.now },
+		Subscribe: func(fn func(events.Event)) { b.emit = fn },
+		Probe:     func(string) (Probe, error) { return b.probe, nil },
+		Configs: func(string) map[string]string {
+			m := map[string]string{}
+			for k, v := range b.files {
+				m[k] = v
+			}
+			return m
+		},
+		AfterFunc: func(d time.Duration, fn func()) func() {
+			x := &timer{at: b.now.Add(d), fn: fn}
+			b.timer = append(b.timer, x)
+			return func() { x.dead = true }
+		}})
+	return b
+}
+
+func (b *bench) ev(typ string) {
+	b.emit(events.Event{Type: "instance." + typ, Data: map[string]any{"instance": "周末生存服"}})
+}
+
+// wait 时间往后走，到点的计时照先后执行。
+func (b *bench) wait(d time.Duration) {
+	b.now = b.now.Add(d)
+	for _, x := range b.timer {
+		if !x.dead && !x.at.After(b.now) {
+			x.dead = true
+			x.fn()
+		}
+	}
+}
+
+func (b *bench) up() {
+	b.probe.Status, b.probe.Report, b.probe.Lines = "running", diag.Report{}, nil
+	b.ev("start")
+	b.wait(20 * time.Second)
+	b.ev("ready")
+}
+
+func (b *bench) crash(rule, title string, mods ...string) {
+	line := "[12:00:00] [main/ERROR]: " + title + " Steve_01 (/1.2.3.4:5678)"
+	b.probe.Status = "stopped"
+	b.probe.Lines = []string{line, "[MineDeck] 服务器进程已退出（exit status 1）"}
+	b.probe.Report = diag.Report{Crashed: true, Findings: []diag.Finding{{Rule: rule, Title: title, Summary: title, Mods: mods, Evidence: []string{line}, Severity: "error"}}}
+	b.ev("crash")
+}
+
+func (b *bench) one() Item {
+	b.t.Helper()
+	l := b.s.List("周末生存服")
+	if len(l) != 1 {
+		b.t.Fatalf("应有一条记录：%+v", l)
+	}
+	return l[0]
+}
+
+func (b *bench) none(why string) {
+	b.t.Helper()
+	if l := b.s.List("周末生存服"); len(l) != 0 {
+		b.t.Fatalf("%s：%+v", why, l)
+	}
+}
+
+// 启动过程中退出 → 装上前置 → 启动完成并跑过一分钟：算修好。
+func TestFixedAfterStartup(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.ev("start")
+	b.crash("missing-deps", "缺少前置模组", "flywheel")
+	if it := b.one(); it.State != Open || it.Change != "" || it.Confirm {
+		t.Fatalf("刚出故障：%+v", it)
+	}
+	b.probe.Env.Mods = append(b.probe.Env.Mods, Mod{ID: "flywheel", Version: "0.6.11", File: "f.jar"})
+	b.up()
+	b.wait(50 * time.Second)
+	if it := b.one(); it.State != Open {
+		t.Fatalf("还没跑够：%+v", it)
+	}
+	b.wait(15 * time.Second)
+	if it := b.one(); it.State != Fixed || it.Change != "新增 flywheel 0.6.11" {
+		t.Fatalf("应算修好：%+v", it)
+	}
+	// 落盘的内容已经匿名化；重开程序以后还在
+	fs, _ := filepath.Glob(filepath.Join(b.dir, "c_*.json"))
+	raw, _ := os.ReadFile(fs[0])
+	var c Case
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	c.Inst = ""
+	rest, _ := json.Marshal(c)
+	for _, bad := range []string{"Steve_01", "1.2.3.4", "周末生存服"} {
+		if strings.Contains(string(rest), bad) {
+			t.Errorf("存下的内容里有 %s：%s", bad, rest)
+		}
+	}
+	if again := newBench(t, b.dir).one(); again.State != Fixed || again.Change != "新增 flywheel 0.6.11" {
+		t.Fatalf("重开以后不对：%+v", again)
+	}
+}
+
+// 什么都没改就好了：不留。
+func TestRecoveredWithoutChange(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("crash", "服务器异常退出")
+	b.up()
+	b.wait(2 * time.Minute)
+	b.none("没改过东西的不该留下")
+	if fs, _ := os.ReadDir(b.dir); len(fs) != 0 {
+		t.Fatal("文件也该删掉")
+	}
+}
+
+// 修好一个露出下一个：记在同一条里；同样的接连出现只加次数。
+func TestSeveralFaultsInOneCase(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("missing-deps", "缺少前置模组", "a")
+	b.crash("missing-deps", "缺少前置模组", "a")
+	b.crash("mixin", "Mixin 冲突", "b")
+	c := b.s.cases[0]
+	if b.one().Title != "缺少前置模组等问题" || len(c.Faults) != 2 || c.Faults[0].Count != 2 || c.Faults[0].Print != "missing-deps:a" {
+		t.Fatalf("%+v", c.Faults)
+	}
+}
+
+// 跑了一阵才退出的：要比上次撑得久；中途又退出就重新等。
+func TestMustOutlastPreviousRun(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.up()
+	b.wait(10 * time.Minute)
+	b.crash("out-of-memory", "内存不够")
+	b.probe.Env.XmxMB = 6144
+	b.up()
+	b.wait(5 * time.Minute)
+	if it := b.one(); it.State != Open || it.Confirm {
+		t.Fatalf("还没撑过上次的时间：%+v", it)
+	}
+	b.crash("out-of-memory", "内存不够")
+	b.up()
+	b.wait(7 * time.Minute)
+	if it := b.one(); it.State != Fixed || it.Change != "最大内存从 4096 MB 改成 6144 MB" {
+		t.Fatalf("%+v", it)
+	}
+}
+
+// 几小时才退出的：程序不替人判断，等人确认。
+func TestLongRunNeedsConfirm(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.up()
+	b.wait(3 * time.Hour)
+	b.crash("out-of-memory", "内存不够")
+	b.up()
+	b.wait(6 * time.Hour)
+	if it := b.one(); it.State != Open || it.Confirm {
+		t.Fatalf("没改过东西，不该让人确认：%+v", it)
+	}
+	b.probe.Env.XmxMB = 6144
+	it := b.one()
+	if !it.Confirm {
+		t.Fatalf("应等人确认：%+v", it)
+	}
+	if err := b.s.Resolve(it.ID); err != nil {
+		t.Fatal(err)
+	}
+	if it := b.one(); it.State != Fixed || b.s.cases[0].FixedBy != ByUser {
+		t.Fatalf("%+v", it)
+	}
+}
+
+// 停服、停着时改了配置：只有停着的时候变的才算，启动以后模组自己重写的不算。
+func TestConfigEditedWhileStopped(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("crash", "服务器异常退出")
+	b.files["config/a.toml"] = "2"
+	b.up()
+	b.files["config/b.toml"] = "模组自己生成的"
+	b.wait(2 * time.Minute)
+	if it := b.one(); it.State != Fixed || it.Change != "修改文件 config/a.toml" {
+		t.Fatalf("%+v", it)
+	}
+	// 从 MineDeck 里改同一个文件，不重复记
+	b2 := newBench(t, t.TempDir())
+	b2.crash("crash", "服务器异常退出")
+	b2.s.OnOp("周末生存服", "instance.config.write", "修改模组配置文件", json.RawMessage(`{"path":"config\\a.toml"}`))
+	b2.s.OnOp("周末生存服", "instance.start", "启动服务器", nil)
+	b2.files["config/a.toml"] = "2"
+	b2.up()
+	if n := len(b2.s.cases[0].Steps); n != 1 {
+		t.Fatalf("应只有一步：%+v", b2.s.cases[0].Steps)
+	}
+}
+
+// 刚算修好又出同样的故障：没修好，接着原来那条记。换了别的故障就另起一条。
+func TestReopenWhenItComesBack(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("mixin", "Mixin 冲突", "a")
+	b.probe.Env.Java = 21
+	b.up()
+	b.wait(2 * time.Minute)
+	if b.one().State != Fixed {
+		t.Fatal("应先算修好")
+	}
+	b.crash("mixin", "Mixin 冲突", "a")
+	if it := b.one(); it.State != Open {
+		t.Fatalf("应重新打开：%+v", it)
+	}
+	b.up()
+	b.wait(10 * time.Minute)
+	b.crash("out-of-memory", "内存不够")
+	if l := b.s.List("周末生存服"); len(l) != 2 || l[0].State != Open || l[1].State != Fixed {
+		t.Fatalf("%+v", l)
+	}
+}
+
+// 还开着、规则仍认得出原来的问题：不算修好。
+func TestStillBroken(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("mixin", "Mixin 冲突", "a")
+	b.probe.Env.Java = 21
+	b.up()
+	b.probe.Report = diag.Report{Findings: []diag.Finding{{Rule: "mixin", Severity: "error"}}}
+	b.wait(2 * time.Minute)
+	if it := b.one(); it.State != Open {
+		t.Fatalf("%+v", it)
+	}
+}
+
+// 停服以后计时作废；程序自己有办法处理的、只是提醒的不记。
+func TestNotRecorded(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("port-in-use", "端口被占")
+	b.crash("eula", "没同意 EULA")
+	b.none("这两种不记")
+	b.crash("mixin", "Mixin 冲突", "a")
+	b.probe.Env.Java = 21
+	b.up()
+	b.ev("stop")
+	b.wait(time.Hour)
+	if it := b.one(); it.State != Open {
+		t.Fatalf("停了以后不该再算修好：%+v", it)
+	}
+	b.s.OnOp("周末生存服", "instance.delete", "删除服务器", nil)
+	b.none("服务器删了，记录一起删")
+}
+
+func TestLimitsAndEdits(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("mixin", "Mixin 冲突", "a")
+	id := b.one().ID
+	long, fix := strings.Repeat("长", 400), "让 Steve_01 换 Java，\n\n再连 1.2.3.4"
+	if err := b.s.Note("周末生存服", "", &long, &fix); err != nil {
+		t.Fatal(err)
+	}
+	if c := b.s.cases[0]; len(c.Cause) > maxNote || c.Fix != "让 <玩家> 换 Java，\n再连 <IP 地址>" {
+		t.Fatalf("%d %q", len(c.Cause), c.Fix)
+	}
+	if b.s.NeedNote("周末生存服") {
+		t.Fatal("两项都写了")
+	}
+	for range maxCases + 5 {
+		b.now = b.now.Add(staleAfter + time.Hour) // 每次都另起一条
+		b.crash("mixin", "Mixin 冲突", "a")
+	}
+	if fs, _ := os.ReadDir(b.dir); len(b.s.cases) != maxCases || len(fs) != maxCases {
+		t.Fatalf("记录 %d 条、文件 %d 个", len(b.s.cases), len(fs))
+	}
+	if err := b.s.Hide(id); err != ErrNoCase {
+		t.Fatalf("最早的应已丢掉：%v", err)
+	}
+	for _, fn := range []func(string) error{b.s.Hide, b.s.MarkShared, b.s.Delete} {
+		if err := fn(b.s.cases[0].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.s.Delete("c_../../x"); err != ErrNoCase {
+		t.Fatal(err)
+	}
+}
+
+func TestReport(t *testing.T) {
+	b := newBench(t, t.TempDir())
+	b.crash("missing-deps", "缺少前置模组", "flywheel")
+	b.probe.Env.Mods = append(b.probe.Env.Mods, Mod{ID: "flywheel", Version: "0.6.11", File: "f.jar"})
+	b.probe.Env.Props = map[string]string{"view-distance": "8", "motd": "新名字"}
+	b.up()
+	b.wait(2 * time.Minute)
+	id := b.one().ID
+	cause := "*缺* flywheel，问过 @someone 和 NewGuy"
+	_ = b.s.Note("", id, &cause, nil)
+	b.probe.Known.Players = append(b.probe.Known.Players, "NewGuy") // 记下以后才认得的名字
+	r, err := b.s.Report(id, "a/b", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"### 故障", "特征：missing-deps:flywheel", "新增 flywheel 0.6.11", "server.properties：view-distance 从 10 改成 8", "server.properties：改了 motd",
+		"由程序确认", `\*缺\* flywheel，问过 @` + "\u200b" + `someone 和 \<玩家\>`, "<玩家> (/<IP 地址>:5678)", "核心：forge 47.4.0", "<!-- minedeck.case/v1 -->"} {
+		if !strings.Contains(r.Text, want) {
+			t.Errorf("报告里没有 %q：\n%s", want, r.Text)
+		}
+	}
+	for _, bad := range []string{"Steve_01", "NewGuy", "1.2.3.4", "周末生存服", "新名字", "### 解决办法"} {
+		if strings.Contains(r.Text, bad) {
+			t.Errorf("报告里有 %q", bad)
+		}
+	}
+	if len(r.Masked) != 2 || r.Masked[0].Count != 2 {
+		t.Errorf("换掉的处数：%+v", r.Masked)
+	}
+	r2, _ := b.s.Report(id, "a/b", []string{"problem", "env", "log", "mods"})
+	if !strings.Contains(r2.Text, "### 故障") || strings.Contains(r2.Text, "### 环境") || strings.Contains(r2.Text, "### 关键日志") || strings.Contains(r2.URL, "1.20.1") {
+		t.Errorf("去掉几段以后不对：%s\n%s", r2.URL, r2.Text)
+	}
+	if !strings.HasPrefix(r.URL, "https://github.com/a/b/issues/new?template=case.yml&title=") || !strings.Contains(r.URL, "1.20.1") {
+		t.Error(r.URL)
+	}
+	b.s.cases[0].Faults[0].Print = strings.Repeat("很长", 900)
+	if r, _ := b.s.Report(id, "a/b", nil); len(r.URL) > maxURL {
+		t.Errorf("地址太长：%d", len(r.URL))
+	}
+	b.s.cases[0].Faults[0].Log = []string{strings.Repeat("x", 90000), "```"}
+	if r, _ := b.s.Report(id, "a/b", nil); len(r.Text) > maxText+500 || !strings.Contains(r.Text, "````text") {
+		t.Errorf("全文没截住或代码块没加长：%d", len(r.Text))
+	}
+}
+
+func TestFingerprint(t *testing.T) {
+	log := []string{"java.lang.RuntimeException: outer", "\tat net.minecraft.Foo.a(Foo.java:1)", "Caused by: java.lang.NullPointerException: x",
+		"\tat java.base/java.util.List.of(List.java:3)", "\tat TRANSFORMER/create@0.5.1/com.simibubi.create.Foo.lambda$tick$3(Foo.java:99)", "\tat com.other.Bar.b(Bar.java:2)"}
+	if got := fingerprint(diag.Finding{Rule: "crash"}, log); got != "crash:NullPointerException@com.simibubi.create.Foo" {
+		t.Error(got)
+	}
+	if got := fingerprint(diag.Finding{Rule: "duplicate-mods", Mods: []string{"b", "a", "b"}}, nil); got != "duplicate-mods:a,b" {
+		t.Error(got)
+	}
+	if got := fingerprint(diag.Finding{Rule: "out-of-memory"}, log); got != "out-of-memory" {
+		t.Error(got)
+	}
+}

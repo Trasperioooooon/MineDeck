@@ -1,0 +1,270 @@
+package catalog
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+
+	"minedeck/internal/app"
+	"minedeck/internal/cases"
+	"minedeck/internal/diag"
+	"minedeck/internal/inst"
+	"minedeck/internal/modinfo"
+	"minedeck/internal/ops"
+	"minedeck/internal/tunnel"
+)
+
+// NewCases 故障案例（见 internal/cases）：存在 <程序目录>/data/cases/。redact 是发给 AI 的那套脱敏，公开前另加一层。
+func NewCases(mgr *inst.Manager, tun *tunnel.Manager, redact func(string) string) *cases.Service {
+	return cases.New(cases.Options{
+		Dir:     filepath.Join(app.Base, "data", "cases"),
+		Ready:   app.StorageReady,
+		Redact:  redact,
+		Probe:   func(name string) (cases.Probe, error) { return probeInstance(mgr, tun, name) },
+		Configs: func(name string) map[string]string { return configStamps(mgr, name) },
+	})
+}
+
+// probeInstance 一台服务器此刻的样子：诊断、控制台、设置，和匿名化要用的已知名字。
+func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.Probe, error) {
+	i, err := mgr.Get(name)
+	if err != nil {
+		return cases.Probe{}, err
+	}
+	lines := i.Console.Lines()
+	set := i.SettingsSnapshot()
+	xmx, xms, _ := i.MemSnapshot()
+	major, _ := i.JavaSnapshot()
+	p := cases.Probe{Status: i.Status(), Report: diagnose(i), Lines: diag.SinceStart(lines), Crash: crashExcerpt(i)}
+	p.Env = cases.Env{App: app.Version, OS: app.OSVersion(), Core: string(i.Core), Build: set.Build, MC: i.MC, Java: major, XmxMB: xmx, XmsMB: xms,
+		RAMMB: app.TotalRAMMB(), JVM: set.ExtraJVM}
+	if dir := modsDir(i); dir != "" {
+		mods, _ := modinfo.ReadDir(filepath.Join(i.Dir, dir))
+		for _, m := range mods {
+			p.Env.Mods = append(p.Env.Mods, cases.Mod{ID: m.ID, Version: m.Version, File: m.File, Off: m.Disabled})
+			p.Known.Keep = append(p.Known.Keep, m.ID)
+		}
+	}
+	var props map[string]string
+	if b, err := readLimited(i.PropsPath(), 1<<20); err == nil {
+		props = inst.JavaProps(b)
+		p.Env.Props = props
+	}
+	p.Known.Dirs = []string{i.Dir}
+	p.Known.Servers = []string{i.Name, filepath.Base(i.Dir), props["motd"], props["server-name"]}
+	p.Known.Worlds = []string{props["level-name"]}
+	p.Known.Hosts = []string{props["server-ip"]}
+	p.Known.Players = append(cases.PlayersIn(lines), listedPlayers(i.Dir)...)
+	if u, _ := redactIdentity(runtime.GOOS, os.Getenv, os.Hostname); u != "" {
+		p.Known.User = u
+	}
+	if tun != nil {
+		for _, t := range tun.List() {
+			p.Known.Hosts = append(p.Known.Hosts, t.PublicAddr, hostOf(t.PublicAddr), t.ServerAddr)
+			if t.Bound == name {
+				p.Known.Servers = append(p.Known.Servers, t.Name)
+			}
+		}
+	}
+	return p, nil
+}
+
+func hostOf(addr string) string {
+	if i := strings.LastIndexByte(addr, ':'); i > 0 {
+		return addr[:i]
+	}
+	return addr
+}
+
+// crashExcerpt 这次启动写下的崩溃报告的节选；没有时为空。
+func crashExcerpt(i *inst.Instance) string {
+	for _, r := range crashFiles(i) {
+		if !r.ThisStart {
+			continue
+		}
+		path, kind, err := crashPath(i, r.Name)
+		if err != nil {
+			continue
+		}
+		b, err := readLimited(path, 4<<20)
+		if err != nil {
+			continue
+		}
+		if kind == "jvm" {
+			return diag.HsErrSummary(decodeText(b))
+		}
+		return diag.CrashSummary(decodeText(b))
+	}
+	return ""
+}
+
+// listedPlayers 服务器自己的几份名单里的玩家名。
+func listedPlayers(dir string) []string {
+	var out []string
+	for _, f := range []string{"usercache.json", "whitelist.json", "ops.json", "banned-players.json"} {
+		b, err := readLimited(filepath.Join(dir, f), 4<<20)
+		if err != nil {
+			continue
+		}
+		var list []struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(b, &list) != nil {
+			continue
+		}
+		for _, x := range list {
+			if x.Name != "" && !slices.Contains(out, x.Name) {
+				out = append(out, x.Name)
+			}
+		}
+	}
+	return out
+}
+
+// configDirs 人会去改的配置都在这几个文件夹里，另加服务器文件夹最上面一层。
+var configDirs = []string{"config", "defaultconfigs", "plugins", "kubejs", "scripts"}
+
+const maxConfigs = 5000
+
+// configStamps 配置文件 → 大小和修改时间。只看文件夹里的条目，不读内容，不跟着链接走。
+// server.properties 不在里面：它的改动从值上比（cases.Env.Props）。
+func configStamps(mgr *inst.Manager, name string) map[string]string {
+	i, err := mgr.Get(name)
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	add := func(rel string, d fs.DirEntry) {
+		ext := strings.ToLower(filepath.Ext(rel))
+		if !d.Type().IsRegular() || !configExts[ext] && ext != ".js" && ext != ".zs" || rel == "server.properties" { // 后两种是 KubeJS、CraftTweaker 的脚本
+			return
+		}
+		if st, err := d.Info(); err == nil {
+			out[filepath.ToSlash(rel)] = st.ModTime().UTC().Format("20060102150405.000000000") + "/" + strconv.FormatInt(st.Size(), 10)
+		}
+	}
+	top, _ := os.ReadDir(i.Dir)
+	for _, d := range top {
+		if !d.IsDir() {
+			add(d.Name(), d)
+		}
+	}
+	for _, sub := range configDirs {
+		_ = filepath.WalkDir(filepath.Join(i.Dir, sub), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if len(out) >= maxConfigs {
+				return fs.SkipAll
+			}
+			if rel, err := filepath.Rel(i.Dir, path); err == nil && !d.IsDir() {
+				add(rel, d)
+			}
+			return nil
+		})
+	}
+	return out
+}
+
+func caseErr(err error) error {
+	if errors.Is(err, cases.ErrNoCase) {
+		return ops.Wrap(404, err)
+	}
+	return err
+}
+
+// caseOps 故障案例。AI 只能写原因和解决办法（case.note）；看报告、确认修好、分享、删除都只许人来：
+// 要公开的东西，得由人看过再发。
+func (c *cat) caseOps() {
+	if c.Cases == nil {
+		return
+	}
+	id := ops.String("故障记录编号").Len(1, 32)
+	type idArgs struct {
+		ID   string   `json:"id"`
+		Omit []string `json:"omit"`
+	}
+	c.reg.Register(&ops.Op{
+		Name: "case.list", Title: "查看故障记录", Level: ops.HumanOnly, NoLog: true, Params: withInst(nil),
+		Desc: "一台实例的故障记录，新的在前。",
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[instArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := c.get(p.Inst); err != nil {
+				return nil, err
+			}
+			return c.Cases.List(p.Inst), nil
+		},
+	})
+	c.reg.Register(&ops.Op{
+		Name: "case.report", Title: "预览故障报告", Level: ops.HumanOnly, NoLog: true,
+		Desc: "把一条故障记录整理成可以公开的报告（已匿名化）。",
+		Params: ops.Object(map[string]*ops.Schema{"id": id,
+			"omit": ops.Array("不要的段：cause、fix、change、env、log、mods", ops.String("段的编号").Len(1, 16))}, "id"),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[idArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			r, err := c.Cases.Report(p.ID, app.DefaultUpdateRepo, p.Omit)
+			return r, caseErr(err)
+		},
+	})
+	c.reg.Register(&ops.Op{
+		Name: "case.note", Title: "写下故障原因和解决办法", Level: ops.Stage,
+		Desc: "实例异常退出并修好以后，用一两句话写下原因和解决办法，写进本机的故障记录。用户看过以后可以选择公开分享，不会自动发送。" +
+			"只写实际做过、确认有效的；不写玩家名、服务器名、地址和密钥。没有故障记录时返回 404，不必重试。",
+		Params: withInst(map[string]*ops.Schema{
+			"id":    ops.String("故障记录编号；不传就是这台实例最近的一条").Len(0, 32),
+			"cause": ops.String("原因，如「Create 0.5.1 需要单独安装 Flywheel 0.6.11」").Len(0, 500),
+			"fix":   ops.String("解决办法，如「安装 Flywheel 0.6.11 后正常启动」").Len(0, 500),
+		}),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[struct {
+				Inst  string  `json:"inst"`
+				ID    string  `json:"id"`
+				Cause *string `json:"cause"`
+				Fix   *string `json:"fix"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			if p.Cause == nil && p.Fix == nil {
+				return nil, ops.Errorf(400, "原因和解决办法至少写一项")
+			}
+			return nil, caseErr(c.Cases.Note(p.Inst, p.ID, p.Cause, p.Fix))
+		},
+	})
+	for _, x := range []struct {
+		name, title, desc string
+		noLog             bool
+		run               func(string) error
+	}{
+		{"case.resolve", "标记故障已解决", "人确认这次故障已经修好。", false, c.Cases.Resolve},
+		{"case.hide", "收起故障提示", "收起控制台上的提示，记录还在。", true, c.Cases.Hide},
+		{"case.shared", "记下已复制故障报告", "人复制了报告并打开了提交页。", false, c.Cases.MarkShared},
+		{"case.delete", "删除故障记录", "删掉一条故障记录。", false, c.Cases.Delete},
+	} {
+		c.reg.Register(&ops.Op{
+			Name: x.name, Title: x.title, Level: ops.HumanOnly, NoLog: x.noLog, Desc: x.desc,
+			Params: ops.Object(map[string]*ops.Schema{"id": id}, "id"),
+			Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+				p, err := bind[idArgs](a)
+				if err != nil {
+					return nil, err
+				}
+				return nil, caseErr(x.run(p.ID))
+			},
+		})
+	}
+	c.reg.OnExec(func(op *ops.Op, name string, args json.RawMessage) { c.Cases.OnOp(name, op.Name, op.Title, args) })
+}

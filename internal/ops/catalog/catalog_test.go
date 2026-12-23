@@ -123,7 +123,9 @@ func TestLevelsFollowDesign(t *testing.T) {
 	want[ops.Write] = append(want[ops.Write], "companion.install", "companion.settings.set", "companion.spawn", "companion.despawn", "companion.stop")
 	// 增减项目直接暂存并记入操作记录，清空和安装都需要提案。
 	want[ops.Read] = append(want[ops.Read], "modcart.search", "modcart.list", "modcart.deps", "instance.mods.deps")
-	want[ops.Stage] = append(want[ops.Stage], "modcart.add", "modcart.remove")
+	want[ops.Stage] = append(want[ops.Stage], "modcart.add", "modcart.remove", "case.note")
+	// 故障案例：AI 只能写原因和解决办法；看报告、确认修好、分享、删除只许人来
+	want[ops.HumanOnly] = append(want[ops.HumanOnly], "case.list", "case.report", "case.resolve", "case.hide", "case.shared", "case.delete")
 	want[ops.Write] = append(want[ops.Write], "modcart.clear", "modcart.install")
 	// 人从自己电脑上添加、移除 jar：文件是人给的，仅人工（不限本机，同整合包上传 instance.import）
 	want[ops.HumanOnly] = append(want[ops.HumanOnly], "modcart.local.add", "modcart.local.remove")
@@ -204,9 +206,9 @@ func TestAIToolLists(t *testing.T) {
 	// +4：音乐共享（第五阶段）的读 1 + 写 3；+1：game.info（第四阶段，助手的工具清单里另外去掉了）；+6：AI 伙伴（第七阶段）的读 1 + 写 5；
 	// +2：交接包的读摘要 + 写导出（导入是仅人工）；+8：自选模组 + 购物车的读 4 + 暂存 2 + 写 2；+1：地图导入只有世界状态（读）
 	// +1：远程语音（#48）只有看状态（读），开启和记「不需要」仅人工
-	// +4：等待任务、验收服务器、排错资料包、手动引导
-	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1+1+4 {
-		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1 + 远程语音 1 + AI 底座 4", n)
+	// +4：等待任务、验收服务器、排错资料包、手动引导；+1：写故障的原因和解决办法（暂存）
+	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1+1+4+1 {
+		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1 + 远程语音 1 + AI 底座 4 + 故障案例 1", n)
 	}
 	if l := reg.Available(ops.Caller{Source: ops.SrcGameChat, Actor: "Steve"}); len(l) != 1 || l[0].Name != "game.info" {
 		t.Errorf("游戏内 AI 只能调 game.info：%v", l)

@@ -214,6 +214,7 @@ func (m *Manager) startInstance(i *Instance) error {
 				mc := i.MC
 				i.procMu.Unlock()
 				if became {
+					events.Publish("instance.ready", map[string]any{"instance": i.Name})
 					i.syncLanBroadcast()
 					if cmd := difficultyCommand(mc, javaPropsOf(i.PropsPath())); cmd != "" {
 						i.Console.Append("[MineDeck] 26.1 起游戏只在新建世界时读 server.properties 的难度，按设置执行 " + cmd)

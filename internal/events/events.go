@@ -8,7 +8,7 @@ import (
 )
 
 type Event struct {
-	Type string         `json:"type"` // instance.start/stop/crash, player.join/leave, backup.done, tunnel.up/down
+	Type string         `json:"type"` // instance.start/ready/stop/crash/startfail, player.join/leave, backup.done, tunnel.up/down
 	Time time.Time      `json:"time"`
 	Data map[string]any `json:"data"`
 }

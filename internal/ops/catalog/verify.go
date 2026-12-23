@@ -79,7 +79,7 @@ func (c *cat) verifyOps() {
 		Name: "instance.verify", Title: "验收服务器运行状态", Level: ops.Read, Params: withInst(nil),
 		Desc: "检查当前状态、玩家连接端口的 TCP 监听和每条绑定隧道的 online。仅当状态为 running、确认本实例监听该端口且绑定隧道均在线时 ready 才为真。" +
 			"隧道列表为空表示没有绑定隧道。此检查不代表外网玩家一定能连入。",
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[instArgs](a)
 			if err != nil {
 				return nil, err
@@ -96,7 +96,11 @@ func (c *cat) verifyOps() {
 			}
 			port, pid := i.ConnectPort(), i.PID()
 			owners := withLauncher(portprobe.PortOwners(port, false), pid, portprobe.ParentPID)
-			return verifyInstance(i.Name, i.Status(), port, pid, owners, c.Tun.List()), nil
+			v := verifyInstance(i.Name, i.Status(), port, pid, owners, c.Tun.List())
+			if v.Ready && caller.Source.AI() && c.Cases != nil && c.Cases.NeedNote(i.Name) {
+				v.Note = "该实例有一条故障记录还没写原因或解决办法。确认已修好后，请用 case_note 各写一两句。"
+			}
+			return v, nil
 		},
 	})
 }
@@ -123,6 +127,7 @@ type verification struct {
 	PortOwned bool          `json:"portOwned"`
 	Tunnels   []tunnelCheck `json:"tunnels"`
 	Ready     bool          `json:"ready"`
+	Note      string        `json:"note,omitempty"` // 只给 AI：提醒写下故障的原因和解决办法
 }
 
 type tunnelCheck struct {
