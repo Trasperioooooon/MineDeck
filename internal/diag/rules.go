@@ -1230,7 +1230,8 @@ func (c *ruleCtx) suggestMB(up bool) int {
 
 var (
 	tickRe     = regexp.MustCompile(`A single server tick took ([\d.]+) seconds \(should be max 0\.05\)`)
-	watchdogRe = regexp.MustCompile(`Considering it to be crashed, server will forcibly shutdown`)
+	// 后一种是 Spigot、Paper 自己的看门狗；它提前打的「has not responded for 10 seconds」只是警告，不算
+	watchdogRe = regexp.MustCompile(`Considering it to be crashed, server will forcibly shutdown|The server has stopped responding! This is \(probably\) not a`)
 )
 
 func ruleWatchdog(c *ruleCtx) *Finding {

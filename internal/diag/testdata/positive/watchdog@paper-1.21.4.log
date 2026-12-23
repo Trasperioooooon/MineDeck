@@ -1,0 +1,23 @@
+[MineDeck] 启动: java -Xmx4096M -jar server.jar nogui
+[12:00:00 INFO]: Done (12.345s)! For help, type "help"
+[12:05:00 ERROR]: ------------------------------
+[12:05:00 ERROR]: The server has stopped responding! This is (probably) not a Paper bug.
+[12:05:00 ERROR]: If you see a plugin in the Server thread dump below, then please report it to that author
+[12:05:00 ERROR]: 	 *Especially* if it looks like HTTP or MySQL operations are occurring
+[12:05:00 ERROR]: ------------------------------
+[12:05:00 ERROR]: Server thread dump (Look for plugins here before reporting to Paper!):
+[12:05:00 ERROR]: ------------------------------
+[12:05:00 ERROR]: Current Thread: Server thread
+[12:05:00 ERROR]: 	PID: 29 | Suspended: false | Native: false | State: RUNNABLE
+[12:05:00 ERROR]: 	Stack:
+[12:05:00 ERROR]: 		java.base@21.0.4/java.lang.Thread.sleep0(Native Method)
+[12:05:00 ERROR]: 		ExamplePlugin.jar//com.example.slow.Main.tick(Main.java:42)
+[12:05:00 ERROR]: 		org.bukkit.craftbukkit.scheduler.CraftTask.run(CraftTask.java:101)
+[12:05:00 ERROR]: ------------------------------
+[12:05:00 ERROR]: Entire Thread Dump:
+[12:05:00 ERROR]: ------------------------------
+[12:05:00 ERROR]: Current Thread: Netty Epoll Server IO #1
+[12:05:00 ERROR]: 	PID: 40 | Suspended: false | Native: true | State: RUNNABLE
+[12:05:00 ERROR]: 	Stack:
+[12:05:00 ERROR]: 		io.netty.channel.epoll.Native.epollWait(Native Method)
+[MineDeck] 服务器进程已退出（exit status 1）
