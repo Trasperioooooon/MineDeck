@@ -32,9 +32,10 @@ sudo bash minedeck-linux/install.sh
 
 ### 由安装脚本下载 {#script-download}
 
-安装脚本也可以自行下载指定版本的压缩包并核对 SHA-256，不一致时中止安装。脚本可从 [GitHub 仓库](https://github.com/Trasperioooooon/MineDeck/blob/main/deploy/linux/install.sh) 单独下载，也可以使用已解压的那一份：
+安装脚本也可以自行下载指定版本的压缩包并核对 SHA-256，不一致时中止安装。以下命令先从 [GitHub 仓库](https://github.com/Trasperioooooon/MineDeck/blob/main/deploy/linux/install.sh) 下载脚本；已有解压出的脚本时，在它所在的文件夹中直接运行第二条命令：
 
 ```bash
+curl -fsSLO https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/deploy/linux/install.sh
 sudo bash install.sh --version v3.5.0-beta.7
 ```
 
@@ -115,7 +116,7 @@ sudo firewall-cmd --reload
 
 ### 将服务器或备份放到其他磁盘 {#other-disk}
 
-1. 创建文件夹，并将所有者改为 `minedeck` 用户：`sudo chown minedeck:minedeck /你的文件夹`。
+1. 创建文件夹，并将所有者改为 `minedeck` 用户：`sudo chown minedeck:minedeck /你的文件夹`。文件夹不能位于 `/home`、`/root` 或 `/tmp` 中，服务在沙箱中无法访问这些位置。
 2. 运行 `sudo minedeck config --servers-dir /你的文件夹`；存放备份时使用 `--backups-dir`。该设置只影响之后新建的服务器与备份。
 3. 运行 `sudo systemctl edit minedeck`，加入以下内容，再运行 `sudo systemctl restart minedeck` 重启服务：
 

@@ -32,9 +32,10 @@ The script creates the system user `minedeck` and the data folder `/var/lib/mine
 
 ### Let the Script Download the Package {#script-download}
 
-The install script can also download the package of a specific version itself, check its SHA-256, and stop if it does not match. Get the script from the [GitHub repository](https://github.com/Trasperioooooon/MineDeck/blob/main/deploy/linux/install.sh), or use the copy you already extracted:
+The install script can also download the package of a specific version itself, check its SHA-256, and stop if it does not match. The first command below fetches the script from the [GitHub repository](https://github.com/Trasperioooooon/MineDeck/blob/main/deploy/linux/install.sh); if you already extracted a copy, run only the second command in the folder that holds it:
 
 ```bash
+curl -fsSLO https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/deploy/linux/install.sh
 sudo bash install.sh --version v3.5.0-beta.7
 ```
 
@@ -115,7 +116,7 @@ On a cloud server, allow the same ports in the provider's security group as well
 
 ### Keep Servers or Backups on Another Disk {#other-disk}
 
-1. Create the folder and make the `minedeck` user its owner: `sudo chown minedeck:minedeck /your/folder`.
+1. Create the folder and make the `minedeck` user its owner: `sudo chown minedeck:minedeck /your/folder`. It cannot be inside `/home`, `/root`, or `/tmp`, which the sandboxed service cannot access.
 2. Run `sudo minedeck config --servers-dir /your/folder`, or `--backups-dir` for backups. The setting affects only servers and backups created afterwards.
 3. Run `sudo systemctl edit minedeck`, add the following, then restart the service with `sudo systemctl restart minedeck`:
 
