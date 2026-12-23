@@ -25,6 +25,9 @@ func NewNews() *news.Service {
 	return news.New(news.Options{Dir: filepath.Join(app.Base, "data", "news"), Version: app.Version, Ready: app.StorageReady})
 }
 
+// newsTimeout 向 Modrinth 问一次最多多久。自动模式先问镜像，它迟迟不回时一次就要 30 秒，得留出再问官方的时间。
+const newsTimeout = 60 * time.Second
+
 // 一个项目装不装得上一台服务器。装不上的原因另有直接沿用 modcart.Fit 的 client、loader、version、loader-version、missing、type。
 const (
 	fitOK         = "ok"
@@ -81,7 +84,7 @@ func (c *cat) newsOps() {
 		Name: "news.projects", Title: "查看资讯里各项目的 Modrinth 信息", Level: ops.HumanOnly, NoLog: true,
 		Desc: "向 Modrinth 查资讯里全部项目的图标、加载器、累计下载和更新日期（要联网，查到的记几分钟）。",
 		Run: func(ctx context.Context, _ ops.Caller, _ ops.Args) (any, error) {
-			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, newsTimeout)
 			defer cancel()
 			ps, err := c.ModCart.Projects(ctx, projectsOf(c.News.Items()))
 			if err != nil {
@@ -108,7 +111,7 @@ func (c *cat) newsOps() {
 			if err := c.cartLoaded(); err != nil {
 				return nil, err
 			}
-			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, newsTimeout)
 			defer cancel()
 			servers, err := c.newsServers(ctx, items)
 			if err != nil {
