@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -448,11 +449,12 @@ func fullLaunchTarget(ctx context.Context, mf *Manifest, dir string) (string, er
 		}
 	}
 	if rel, ok := strings.CutPrefix(mf.Instance.LaunchTarget, "args:"); ok {
-		if parts := strings.Split(filepath.ToSlash(rel), "/"); len(parts) > 1 {
+		if parts := strings.Split(filepath.ToSlash(rel), "/"); len(parts) > 1 && parts[len(parts)-2] != "" {
 			return locate(parts[len(parts)-2])
 		}
 	}
-	return locate(mf.Core.Build)
+	// 清单里两样都没有用（损坏或手改过的包）：不能传空串，那是「不知道要哪个、取第一个」
+	return locate(cmp.Or(mf.Core.Build, "（未记录）"))
 }
 
 // downloadCore 瘦身模式：按 manifest 走创建流水线的同一条路把核心拉下来（含源切换与校验）。

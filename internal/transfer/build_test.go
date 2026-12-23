@@ -111,6 +111,8 @@ func TestFullImportPicksRecordedBuild(t *testing.T) {
 			[]string{forgeDir + "1.20.1-47.4.20", forgeDir + "1.20.1-47.4.29"}, forgeDir + "1.20.1-47.4.29"},
 		{"两样都对不上：失败，不猜", mcsrc.CoreForge, "1.20.1", "47.4.9", forgeDir + "1.20.1-47.4.9",
 			[]string{forgeDir + "1.20.1-47.4.20", forgeDir + "1.20.1-47.4.29"}, ""},
+		{"清单里两样都没有：失败，不猜", mcsrc.CoreForge, "1.20.1", "", "",
+			[]string{forgeDir + "1.20.1-47.4.20", forgeDir + "1.20.1-47.4.29"}, ""},
 		{"只有一个版本：就用它", mcsrc.CoreForge, "1.20.1", "47.4.9", forgeDir + "1.20.1-47.4.9",
 			[]string{forgeDir + "1.20.1-47.4.29"}, forgeDir + "1.20.1-47.4.29"},
 	} {
