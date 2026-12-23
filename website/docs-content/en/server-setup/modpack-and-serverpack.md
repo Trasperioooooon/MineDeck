@@ -6,7 +6,7 @@ since: v3.1.0
 beta: false
 featured: false
 tags: ["Modpack", "mrpack", "CurseForge", "Server Pack", "Pre-built Server", "Pending Mods", "Files Not Installed", "CurseForge Key", "trustedHosts"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -54,7 +54,7 @@ While unresolved items remain, a persistent alert stays in the server header so 
 3. **Trust host & download**: For `https` URLs with checksums, review the risk notice and confirm download (`config.json` saves the domain under `trustedHosts`; **there is no UI revoke button**, so stop MineDeck and edit `config.json` to remove a trusted host).
 
 > [!SHOT]
-> Capture: Server Mods/Plugins tab "Files Not Installed" panel showing Skip, Local File, and Trust & Download row actions
+> Capture: Files Not Installed window showing the Local File, Trust Download, and Skip actions on each row, plus Batch Match from Folder and Skip All at the top
 > Recommended size: 1200×720
 
 Additional boundaries:

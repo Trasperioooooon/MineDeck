@@ -6,7 +6,7 @@ since: v3.1.0
 beta: false
 featured: false
 tags: ["整合包", "mrpack", "CurseForge", "Server Pack", "现成服务端", "没装上的文件", "待决文件", "CurseForge Key", "trustedHosts"]
-updated: 2026-11-18
+updated: 2026-12-23
 aliases: []
 draft: false
 ---
@@ -54,7 +54,7 @@ CurseForge 官方接口下载文件要求提供 API Key：
 3. **信任站点后下载**：对带校验值的 `https` 公网链接，阅读风险说明并确认后下载；该主机域名会记入 `config.json` 的 `trustedHosts`（界面暂不提供取消信任入口，需停止程序后手动编辑 `config.json` 移除）。
 
 > [!SHOT]
-> 要拍什么：服务器详情页「模组 / 插件 → 整合包里没装上的」处理面板（展示「用本地文件」「信任并下载」「跳过」操作行与批次提示）
+> 要拍什么：「没装上的文件」窗口（展示每行的「本地文件」「信任下载」「跳过」，以及顶部的「从文件夹批量匹配」「全部跳过」）
 > 建议尺寸：1200×720
 
 其他限制与边界：

@@ -155,7 +155,7 @@
    "lead": "Search Modrinth for compatible content, automatically resolve required prerequisites in the Install list, and install them together.",
    "points": [
     "Non-vanilla servers display a Plugins (插件), Mods (模组), or Plugins and mods (插件和模组) tab for enabling, disabling, or removing installed jars (moved to .minedeck/已删除/) and browsing popular items.",
-    "Selected Modrinth items and Add from PC (从电脑添加) jars share the Install list (待装清单, up to 50 items, 256 MB per file); Check requirements (检查前置) and Install all (全部安装) add missing required prerequisites."
+    "Selected Modrinth items and Add from PC (从电脑添加) jars share the Install list (待装清单, up to 200 items, 256 MB per file); Check requirements (检查前置) and Install all (全部安装) add missing required prerequisites."
    ],
    "details": [
     "Plugins filter by server type only; client-only mods are omitted from search results and duplicates already on the server are skipped.",

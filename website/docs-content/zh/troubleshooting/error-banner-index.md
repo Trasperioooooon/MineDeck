@@ -28,7 +28,7 @@ draft: false
 
 | 横幅标题 | 日志常见英文关键词 | 处理入口 |
 | --- | --- | --- |
-| 缺少前置模组 | `MISSING` / `Missing or unsupported mandatory dependencies` | 详情页 **「模组」** 顶部提示 / 搜索加入 **「待装清单」** |
+| 缺少前置模组 | `MISSING` / `Missing or unsupported mandatory dependencies` | 详情页 **「模组」** 的 **「添加」** 按模组 ID 搜索，加入 **「待装清单」** |
 | 客户端模组放进了服务端 | `Attempted to load class ... for invalid dist DEDICATED_SERVER` | 详情页 **「模组」** → **「停用」** |
 | 装错加载器 | `is a Fabric mod` / `Bukkit` / `Could not load '.jar'` / `plugin.yml` | 更换为对应加载器与游戏版本的文件 |
 | 重复模组 | `Found duplicate mods` / `present in multiple files` | 保留最新版，旧版 **「停用」** 或 **「删除」** |

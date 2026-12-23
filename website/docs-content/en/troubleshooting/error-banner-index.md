@@ -28,7 +28,7 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
 
 | Banner title | Common English log keywords | Action entry |
 | --- | --- | --- |
-| 缺少前置模组 (Missing Prerequisite Mods) | `MISSING` / `Missing or unsupported mandatory dependencies` | Server **「模组」** (Mods) top alert / search via **「待装清单」** (Install List) |
+| 缺少前置模组 (Missing Prerequisite Mods) | `MISSING` / `Missing or unsupported mandatory dependencies` | Search the mod ID under **「添加」** (Add) in the server's **「模组」** (Mods) tab and add it to **「待装清单」** (Install List) |
 | 客户端模组放进了服务端 (Client-Only Mod on Server) | `Attempted to load class ... for invalid dist DEDICATED_SERVER` | Server **「模组」** → **「停用」** (Disable) |
 | 装错加载器 (Wrong Loader) | `is a Fabric mod` / `Bukkit` / `Could not load '.jar'` / `plugin.yml` | Replace with matching loader and game version |
 | 重复模组 (Duplicate Mods) | `Found duplicate mods` / `present in multiple files` | Keep newest version; **「停用」** or **「删除」** older copy |

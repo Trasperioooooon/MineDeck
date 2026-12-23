@@ -29,9 +29,9 @@ The top section lists files inside `mods` or `plugins` (the server must be stopp
 - **Delete**: Moves removed `.jar` files into `.minedeck\已删除\` inside that server folder rather than the Recycle Bin.
 - **Editing mod config files**: MineDeck does not provide form editors for `.toml` / `.yml` / `.json` mod configs. Use **「打开文件夹」** (Open Folder) in the header to edit manually, or ask [AI Assistant](../ai-and-mcp/ai-assistant.md) / [MCP](../ai-and-mcp/mcp-setup.md) to generate a confirmation card (AI skips `config/` if it points outside via symlink or directory junction).
 
-### "Files Not Installed from Modpack" Panel {#pending}
+### Files Not Installed from a Modpack {#pending}
 
-For modpack servers with skipped, untrusted, or unresolved entries, the **「整合包里没装上的」** (Files Not Installed from Modpack) panel appears here and via the header notice (network download failures are not queued here; retry the import instead). See [Import Modpacks and Existing Server Packs](../server-setup/modpack-and-serverpack.md#pending).
+For modpack servers with skipped, untrusted, or unresolved entries, this page and the server header both show how many modpack files were not installed; click **「处理」** (Handle) to open the **「没装上的文件」** (Files Not Installed) window (network download failures are not queued here; retry the import instead). See [Import Modpacks and Existing Server Packs](../server-setup/modpack-and-serverpack.md#pending).
 
 ### Install Queue vs. Files Not Installed {#cart-vs-pending}
 
@@ -40,7 +40,7 @@ Both are lists of files that are not on the server yet, with different sources a
 | | Install Queue (「待装清单」) | Files Not Installed (「没装上的文件」) |
 | --- | --- | --- |
 | Contents | Mods or plugins you picked and have not installed yet (from Modrinth, plus `.jar` files added from your PC) | Files a modpack import could not download automatically, handled one by one |
-| Location | Right of **「添加」** (Add) on this page; the **「选模组 / 选插件」** step in the Create Server wizard | **「整合包里没装上的」** on this page, the server header notice, and the import task page |
+| Location | Right of **「添加」** (Add) on this page; the preinstall step in the Create Server wizard | The "modpack files not installed" notice on this page and in the server header, and the import task page |
 | Limit | Up to **200 items** per queue (Modrinth projects and local files combined), **256 MB** per local file | No limit on the count; up to **500 items** per submission, larger batches are split automatically |
 
 ## Lower Section: Browse, Search, and Install Queue {#modcart}
