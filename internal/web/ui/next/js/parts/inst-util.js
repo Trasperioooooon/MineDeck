@@ -194,3 +194,9 @@ export function getAddrInfo(inst, tunnels, lanIP) {
     reason: "",
   };
 }
+
+/** 「另存为」和「选择文件夹」在后端共用一套系统对话框，报错说的都是「选择文件夹的窗口」：从「另存为」来的换成对的名字，别的原样返回。 */
+export function saveAsErr(e) {
+  const picker = "选择文件夹的窗口";
+  return e && typeof e.raw === "string" && e.raw.includes(picker) ? { ...e, raw: e.raw.replace(picker, "「另存为」窗口") } : e;
+}

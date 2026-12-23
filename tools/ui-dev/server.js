@@ -96,6 +96,8 @@ function isValidRemoteAdoptDirMock(dir, state) {
 // hint：同后端 writeErr，报错链上另给的一句人话（没有就不带）；extra 是错误自己另带的几项（同后端 ErrorFields），
 // 比如穿透平台账户的 { alreadyOnPlatform: {…} }、{ platformDeleted: true }、{ reason: "expired" }
 const err = (res, code, msg, hint, extra) => { if (!res.headersSent) res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify({ ok: false, error: msg, ...(hint ? { hint } : {}), ...extra })); };
+// 同 hostdlg.ErrBusy：「选择文件夹」和「另存为」共用一道锁，说的都是这一句
+const HOST_DLG_BUSY = "选择文件夹的窗口已经开着了，先在那个窗口里选好，或者把它关掉";
 const readBody = req => req._bodyPromise || (req._bodyPromise = new Promise(r => { let b = ""; req.on("data", c => b += c); req.on("end", () => { try { r(JSON.parse(b || "{}")); } catch { r({}); } }); }));
 // 同 ops/catalog 的 maskWebhook：只留协议和主机（含端口），后面常带着令牌，换成 ***；解析不了的整个遮掉，空串还是空串
 const maskWebhook = u => { if (!u) return ""; try { const x = new URL(u); return x.host ? `${x.protocol}//${x.host}/***` : "***"; } catch { return "***"; } };
@@ -6905,7 +6907,7 @@ function stage4InitState(state, ui) {
   state.stage4 = {
     active: false,
     hasWindow: true,
-    saveAsPath: null, // null = 默认路径，"" = 取消，string = 指定保存路径
+    saveAsPath: null, // null = 默认路径，"" = 取消，"busy" = 上一个系统对话框还开着（409），string = 指定保存路径
     failTunnelMove: false,
     warnOldPlatformKept: false,
     failModUpdate: false,
@@ -7667,6 +7669,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     s4.lastSaveAs = { inst: name, file };
     if (linuxHost || s4.hasWindow === false) { ok(res, { saved: false, fallback: true }); return true; } // Linux 本机（经 SSH 转发）也改走浏览器下载
     if (s4.saveAsPath === "") { ok(res, { saved: false, cancelled: true }); return true; }
+    if (s4.saveAsPath === "busy") { err(res, 409, HOST_DLG_BUSY); return true; }
     ok(res, { saved: true, path: s4.saveAsPath || `D:\\Downloads\\${name}-${file}` });
     return true;
   }
@@ -9205,8 +9208,8 @@ async function startflowHandler(state, req, res, p, m, seg) {
 // （config.lanFilesRead / lanFilesWrite，PUT /api/files/lan 改，仅本机）；局域网看不到 .minedeck、config/minedeck，转发密钥只能整份换；
 // 任务占着（files.busy）时写接口回 400；新起的名字过 Windows 的规矩、同一层只差大小写算重名；落点同名的加「 (2)」；最近删除留 10 次。
 // 复制、压缩、解压是后台任务（task-files-N，kind "files"）：每查一次往前走一步，第二次查完成；files.hold 为 true 时停在半路。
-// /__mock/state 的 files：{ reset: true 回到初始, lanRead, lanWrite, busy: { 服务器名: "还原备份" }（空串清掉）, hold, failNext: "copy" | "zip" | "unzip",
-//   listMax: 一层最多列几项（默认 10000，测「仅列出前 N 项」用）, uploadLimit: 单次上传上限（字节，默认 4 GB，测超限用）, saveAs: "fallback" | "cancel" | 路径（本机另存为的结果，默认存进下载文件夹）,
+// /__mock/state 的 files：{ reset: true 回到初始, lanRead, lanWrite, busy: { 服务器名: "还原备份" }（空串清掉）, hold, failNext: "copy" | "zip" | "unzip", failWhy: 那一次的报错原句（不给是磁盘满了那句）,
+//   listMax: 一层最多列几项（默认 10000，测「仅列出前 N 项」用）, uploadLimit: 单次上传上限（字节，默认 4 GB，测超限用）, saveAs: "fallback" | "cancel" | "busy"（上一个系统对话框还开着，409） | 路径（本机另存为的结果，默认存进下载文件夹）,
 //   tree: { 服务器名: [节点…] } 整棵换掉（节点 { n, d?, s?, t?, c?, text?, link?, zipOf? }，t 是毫秒）, text: { 服务器名: { 相对路径: 内容 } } 改文本 }；
 // 响应里的 files.last 是最近一次写请求 { op, inst, body }，files.downloads 是下载记录 { inst, paths, lan }，files.uploads 是收到的上传 { inst, path, mode, names }
 const FM_LIST_MAX = 10000;
@@ -9315,7 +9318,7 @@ function fmDefaultTree(i) {
 }
 
 function newFilesState() {
-  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, saveAs: "", seq: 0, trashSeq: 0,
+  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", failWhy: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, saveAs: "", seq: 0, trashSeq: 0,
     last: null, downloads: [], uploads: [] };
 }
 function filesMockState(state, b) {
@@ -9326,6 +9329,7 @@ function filesMockState(state, b) {
   if (b.busy) for (const [n, why] of Object.entries(b.busy)) { if (why) f.busy[n] = String(why); else delete f.busy[n]; }
   if ("hold" in b) f.hold = !!b.hold;
   if ("failNext" in b) f.failNext = String(b.failNext || "");
+  if ("failWhy" in b) f.failWhy = String(b.failWhy || "");
   if ("listMax" in b) f.listMax = Math.max(1, +b.listMax || FM_LIST_MAX);
   if ("saveAs" in b) f.saveAs = String(b.saveAs || "");
   if ("uploadLimit" in b) f.uploadLimit = Math.max(1, +b.uploadLimit || FM_UPLOAD_LIMIT);
@@ -9474,7 +9478,7 @@ function fmTaskPoll(state, t) {
   f.stage++;
   if (f.stage === 1) { Object.assign(t, { label: t.title, done: Math.round(t.total / 2) }); return; }
   if (f.fail) {
-    Object.assign(t, { ended: true, canCancel: false, error: "磁盘空间不足，已停止；临时文件已清理", label: "", steps: t.steps.map(s => ({ ...s, status: "error" })) });
+    Object.assign(t, { ended: true, canCancel: false, error: state.files.failWhy || "磁盘空间不足，已停止；临时文件已清理", label: "", steps: t.steps.map(s => ({ ...s, status: "error" })) });
     return;
   }
   const result = f.apply();
@@ -9880,6 +9884,7 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     f.last = { op: "saveas", inst: i.name, body: b };
     if (f.saveAs === "fallback") return ok(res, { saved: false, fallback: true }), true;
     if (f.saveAs === "cancel") return ok(res, { saved: false, cancelled: true }), true;
+    if (f.saveAs === "busy") return err(res, 409, HOST_DLG_BUSY), true;
     return ok(res, { saved: true, path: f.saveAs || `D:\\Downloads\\${i.name}-${String(paths[0] || "").split("/").pop()}` }), true;
   }
   // 最近删除

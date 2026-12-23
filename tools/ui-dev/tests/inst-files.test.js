@@ -511,6 +511,25 @@ module.exports = {
     t.eq(await page.locator(".fm-drop.is-on").count(), 0, "虚线框收掉");
   },
 
+  "报错的说法：压缩失败的原因只说一遍；「另存为」还开着时再点下载，说的是「另存为」窗口": async t => {
+    t.allowStatus(409); // 第二处故意撞一次
+    const page = await openFiles(t, FORGE);
+    // 后端的原句自己就以「压缩失败：」开头
+    const why = "压缩失败：文件被占用或没有权限（服务器或别的程序可能正开着它）";
+    await t.state({ files: { failNext: "zip", failWhy: why } });
+    await menuOf(page, "logs");
+    await menuItem(page, "压缩为 zip").click();
+    await page.waitForSelector("#toasts .k-toast.is-err", { timeout: 8000 });
+    t.eq(await page.textContent("#toasts .k-toast.is-err .k-toast-msg"), why, "「压缩失败」只说一遍");
+    await page.click("#toasts .k-toast-x");
+    await t.until(async () => (await page.locator("#toasts .k-toast").count()) === 0, "关掉这一条");
+    await t.state({ files: { saveAs: "busy" } });
+    await page.click(`${row("eula.txt")} .fm-sz`);
+    await page.click('.fm-acts [aria-label="下载"]');
+    await page.waitForSelector("#toasts .k-toast.is-err");
+    t.eq(await page.textContent("#toasts .k-toast.is-err .k-toast-msg"), "无法另存为：「另存为」窗口已经开着了，先在那个窗口里选好，或者把它关掉", "说的是「另存为」窗口");
+  },
+
   "下载：本机走另存为，不是窗口版时退回浏览器下载；局域网直接下载": async t => {
     const page = await openFiles(t, FORGE);
     await page.click(`${row("eula.txt")} .fm-sz`);
