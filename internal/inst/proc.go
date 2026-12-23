@@ -105,6 +105,9 @@ func (m *Manager) startInstance(i *Instance) error {
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
 	checkReadyLocked := func() error {
+		if m.noStart.Load() {
+			return errExiting
+		}
 		if i.state != "" && i.state != "stopped" {
 			return errors.New(startBusyMsg(i.state))
 		}
@@ -739,6 +742,18 @@ func decodeConsole(b []byte, enc string) string {
 		}
 	}
 	return string(b)
+}
+
+// errExiting 程序要退出了，不能再启动服务器。
+var errExiting = errors.New("MineDeck 正在退出，请重新打开后再操作")
+
+// ShutdownForExit 退出程序用：先不让任何服务器再启动，再停掉在运行的，最多等 wait。停哪几台在 ShutdownAll 一开始就定下来了，
+// 之后才起来的没人去停，程序一退出就被强行结束。启动请求已经收下、还在检查 Java 的，正在重启的，崩溃以后等着自动重启的，
+// 都会碰上；Windows 关机在停服途中被用户取消时，窗口还开着，也点得到「启动」。
+// 启动那边拿着 procMu 查 noStart，过了关的会一直占着锁到进程登记完，所以随后定名单时一定看得到它，两边不会错开。
+func (m *Manager) ShutdownForExit(wait time.Duration) {
+	m.noStart.Store(true)
+	m.ShutdownAll(wait)
 }
 
 // ShutdownAll 程序退出前优雅停止所有运行中的服务器。

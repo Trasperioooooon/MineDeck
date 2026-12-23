@@ -287,6 +287,7 @@ type Manager struct {
 	brokenDirs  []string           // 启动加载时因为 instance.json 读不出来或损坏没列出来的文件夹
 
 	closing atomic.Bool // ShutdownAll 开始以后为真：程序正在退出，等着重试的定时备份不再动手
+	noStart atomic.Bool // 程序要退出了，不再启动任何服务器（见 ShutdownForExit）。不能用 closing：更新前的停服也会置它，更新没成时程序接着用
 }
 
 // SkippedDuplicate 启动加载服务器时，因为名字和已加载的另一台撞了而没有列出来的文件夹（A08）。
