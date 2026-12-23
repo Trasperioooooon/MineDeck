@@ -434,6 +434,17 @@ func (s *Service) List(inst string) []Item {
 	return slices.Clone(s.carts[inst])
 }
 
+// notAddable 不能放进服务器的清单的原因："type" 不是模组或插件，"client" 只在客户端用的模组；空串是可以。加入和核对（Fit）用同一条。
+func notAddable(p mrProject) string {
+	switch {
+	case p.ProjectType != "mod" && p.ProjectType != "plugin":
+		return "type"
+	case p.ProjectType == "mod" && p.ServerSide == "unsupported":
+		return "client"
+	}
+	return ""
+}
+
 // Add 把项目加进购物车（ids 可以是项目 ID 或 slug）。先向 Modrinth 查一遍：查不到的、只在客户端用的模组不放进去，
 // 在 skipped 里说明原因；已经在车里的不重复放。全都放不进去时报错。返回整辆车。
 func (s *Service) Add(ctx context.Context, inst string, ids []string) ([]Item, []Skipped, error) {
@@ -473,9 +484,9 @@ func (s *Service) AddFor(ctx context.Context, inst, core, mc string, ids []strin
 		switch {
 		case !ok:
 			skipped = append(skipped, Skipped{ProjectID: id, Reason: notFound})
-		case p.ProjectType != "mod" && p.ProjectType != "plugin":
+		case notAddable(p) == "type":
 			skipped = append(skipped, Skipped{ProjectID: p.ID, Title: p.Title, Reason: "这是" + kindName(p.ProjectType) + "，不是模组或插件"})
-		case p.ProjectType == "mod" && p.ServerSide == "unsupported" && inst != Toolbox:
+		case notAddable(p) == "client" && inst != Toolbox:
 			skipped = append(skipped, Skipped{ProjectID: p.ID, Title: p.Title, Reason: "只在客户端用的模组，装到服务器上没有用"})
 		case slices.ContainsFunc(add, func(it Item) bool { return it.ProjectID == p.ID }):
 			// 同一个项目给了 ID 又给了 slug

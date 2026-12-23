@@ -49,11 +49,11 @@ func TestFit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]string{
-		"aaa":    {"", "loader-version", "loader-version", "loader", "loader"},
-		"bbb":    {"", "version", "loader", "", "loader"},
-		"client": {"client", "client", "client", "loader", "loader"},
-		"没有":     {"missing", "missing", "missing", "missing", "missing"},
+	want := map[string]Checked{
+		"aaa":    {[]string{"fabric", "neoforge"}, []string{"", "loader-version", "loader-version", "loader", "loader"}},
+		"bbb":    {[]string{"fabric", "paper", "bukkit"}, []string{"", "version", "loader", "", "loader"}},
+		"client": {[]string{"fabric"}, []string{"client", "client", "client", "client", "client"}},
+		"没有":     {nil, []string{"missing", "missing", "missing", "missing", "missing"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("核对结果：\n%v\n应为：\n%v", got, want)

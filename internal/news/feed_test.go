@@ -149,6 +149,7 @@ func TestParseRejectsFeed(t *testing.T) {
 		"条目都不合格":   feedOf(mod("Bad")),
 		"条目太多":     feedOf(many...),
 		"单条正文太长":   feedOf(mod("ok"), mod("long", obj{"body": strings.Repeat("长", maxBody+1)})),
+		"太长又有字段不对": feedOf(mod("ok"), mod("long", obj{"body": strings.Repeat("长", maxBody+1), "links": "不是数组"})),
 		"整份太大":     append(feedOf(mod("ok")), strings.Repeat(" ", maxFeed)...),
 		"items是对象": []byte(`{"schema":1,"items":{}}`),
 	} {

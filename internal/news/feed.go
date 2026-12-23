@@ -130,11 +130,12 @@ func Parse(b []byte, ver string) ([]Item, error) {
 
 // parseItem 解开并校验一条。ok=false 是这一条不要；err 是整份不要（正文太长）。
 func parseItem(raw json.RawMessage) (it Item, ok bool, err error) {
-	if json.Unmarshal(raw, &it) != nil { // 某个字段的类型不对也落在这里
-		return it, false, nil
-	}
+	bad := json.Unmarshal(raw, &it) != nil // 某个字段的类型不对，别的字段照样解得出来
 	if utf8.RuneCountInString(it.Body) > maxBody {
 		return it, false, errTooLong
+	}
+	if bad {
+		return it, false, nil
 	}
 	if !idRe.MatchString(it.ID) || !oneLine(it.Title, maxTitle) || !oneLine(it.Summary, maxSummary) ||
 		!goodText(it.Body, "\n") || strings.TrimSpace(it.Body) == "" {

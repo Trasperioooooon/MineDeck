@@ -286,6 +286,11 @@ func TestWaitsForConsent(t *testing.T) {
 	if st := s.Get(bg, true); len(st.Items) != 1 {
 		t.Errorf("同意以后应能取：%+v", st)
 	}
+	// 有缓存、配置却没了（回到同意协议那一步）：条目不给出去，别处拿不到它去问 Modrinth
+	ready.Store(false)
+	if got := s.Items(); len(got) != 0 {
+		t.Errorf("还不能联网时不该给出条目：%v", ids(got))
+	}
 }
 
 // 缓存文件也按不可信数据再校验一遍；坏了当没有。

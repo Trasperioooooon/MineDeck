@@ -150,13 +150,16 @@ func projectsOf(items []news.Item) []string {
 
 // newsServers 每台服务器对每一条的核对结果。加载器和版本一样的服务器只问一次。
 func (c *cat) newsServers(ctx context.Context, items []news.Item) ([]newsServer, error) {
-	list := c.Mgr.List()
+	list := make([]inst.Settings, 0) // 先各取一份：下面要联网，这期间有人可能正在改服务器的设置
+	for _, i := range c.Mgr.List() {
+		list = append(list, i.SettingsSnapshot())
+	}
 	var targets []modcart.Target
 	group := map[string]int{} // 加载器加版本 → targets 的下标
 	at := make([]int, len(list))
 	for n, i := range list {
 		at[n] = -1
-		t, err := c.cartTarget(modcartArgs{Inst: i.Name}) // 和真正加入时用同一套规矩
+		t, err := c.cartTarget(modcartArgs{Core: string(i.Core), MC: i.MC}) // 和真正加入时用同一套规矩
 		if err != nil {
 			continue
 		}
@@ -169,12 +172,7 @@ func (c *cat) newsServers(ctx context.Context, items []news.Item) ([]newsServer,
 		}
 		at[n] = k
 	}
-	ids := projectsOf(items)
-	fits, err := c.ModCart.Fit(ctx, ids, targets)
-	if err != nil {
-		return nil, err
-	}
-	facts, err := c.ModCart.Projects(ctx, ids)
+	got, err := c.ModCart.Fit(ctx, projectsOf(items), targets)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +184,8 @@ func (c *cat) newsServers(ctx context.Context, items []news.Item) ([]newsServer,
 			fit := fitOther
 			switch {
 			case at[n] >= 0:
-				fit = fitOf(i, fits[it.Modrinth][at[n]], targets[at[n]].Type, facts[it.Modrinth].Loaders)
+				g := got[it.Modrinth]
+				fit = fitOf(i.Core, g.Fit[at[n]], targets[at[n]].Type, g.Loaders)
 			case i.Core == mcsrc.CoreVanilla:
 				fit = fitVanilla
 			}
@@ -201,7 +200,7 @@ func (c *cat) newsServers(ctx context.Context, items []news.Item) ([]newsServer,
 }
 
 // fitOf 把 modcart 给的原因换成给界面的：加载器对不上的再细分，界面上的说法不一样。
-func fitOf(i *inst.Instance, reason, rtype string, loaders []string) string {
+func fitOf(core mcsrc.Core, reason, rtype string, loaders []string) string {
 	has := func(want []string) bool {
 		return slices.ContainsFunc(loaders, func(l string) bool { return slices.Contains(want, l) })
 	}
@@ -210,7 +209,7 @@ func fitOf(i *inst.Instance, reason, rtype string, loaders []string) string {
 		return fitOK
 	case reason != "loader":
 		return reason
-	case mcsrc.KindOf(i.Core) == mcsrc.KindProxy:
+	case mcsrc.KindOf(core) == mcsrc.KindProxy:
 		return fitProxy
 	case rtype == "plugin" && !has(pluginLoaders):
 		return fitPluginOnly

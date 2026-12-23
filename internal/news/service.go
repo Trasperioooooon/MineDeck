@@ -56,7 +56,7 @@ type Service struct {
 	items  []Item
 	saved  saved
 	failed error     // 最近一次没取到的原因；取到了是 nil
-	tried  time.Time // 最近一次取完（不管成没成）的时刻，只在内存里：每次打开程序都可以试一次
+	tried  time.Time // 最近一次取完（不管成没成）的时刻。只在内存里：重开程序多半是网络恢复了，可以马上再试
 	run    *round    // 正在取的那一轮
 }
 
@@ -112,13 +112,18 @@ func (s *Service) Refresh(ctx context.Context) State {
 	return s.state()
 }
 
-// Items 手上有的全部条目，不去取。返回的切片别改。
+// Items 手上有的全部条目，不去取。返回的切片别改。还不能联网时当作没有：拿它去问 Modrinth 的地方不用再各查一遍。
 func (s *Service) Items() []Item {
+	if !s.ready() {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loadLocked()
 	return s.items
 }
+
+func (s *Service) ready() bool { return s.o.Ready == nil || s.o.Ready() }
 
 func (s *Service) state() State {
 	s.mu.Lock()
@@ -153,7 +158,7 @@ func (r *round) wait(ctx context.Context) {
 // begin 该取就在后台起一轮，返回正在取的那一轮（没有是 nil）。同时只有一轮；它不跟着哪个请求走，
 // 发起的页面离开了照样取完存下。
 func (s *Service) begin(force bool) *round {
-	if s.o.Ready != nil && !s.o.Ready() {
+	if !s.ready() {
 		return nil
 	}
 	s.mu.Lock()

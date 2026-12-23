@@ -1,6 +1,7 @@
 package modcart
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"sync"
@@ -54,14 +55,21 @@ func (s *Service) Projects(ctx context.Context, ids []string) (map[string]Projec
 	return out, nil
 }
 
-// Fit 每个项目装不装得上每个目标：键是项目 ID，值按 targets 的先后各一项，空串是装得上，
-// 其余同 Exact.Reason（type、client、loader、version、loader-version），另有 missing：Modrinth 上没有这个项目。
-func (s *Service) Fit(ctx context.Context, ids []string, targets []Target) (map[string][]string, error) {
+// Checked 一个项目的核对结果。
+type Checked struct {
+	Loaders []string // 项目支持的全部加载器
+	// Fit 按 targets 的先后各一项。空串是装得上，其余同 Exact.Reason（type、client、loader、version、loader-version），
+	// 另有 missing：Modrinth 上没有这个项目
+	Fit []string
+}
+
+// Fit 每个项目装不装得上每个目标，键是项目 ID。有一个没问到就整个报错，不拿半份结果说「装不上」。
+func (s *Service) Fit(ctx context.Context, ids []string, targets []Target) (map[string]Checked, error) {
 	ps, err := s.projects(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string][]string, len(ids))
+	out := make(map[string]Checked, len(ids))
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex // 护着 fail
@@ -75,15 +83,16 @@ func (s *Service) Fit(ctx context.Context, ids []string, targets []Target) (map[
 			continue
 		}
 		row := make([]string, len(targets))
-		out[id] = row
 		p, ok := ps.find(id)
+		out[id] = Checked{Loaders: p.Loaders, Fit: row}
 		for k, t := range targets {
 			if !ok {
 				row[k] = "missing"
 				continue
 			}
-			row[k] = projectReason(p, SearchQuery{Type: t.Type, Loaders: t.Loaders, MC: t.MC})
-			if row[k] != "" || t.MC == "" { // 不看版本的，项目写着有这个加载器就是有
+			row[k] = cmp.Or(notAddable(p), projectReason(p, SearchQuery{Type: t.Type, Loaders: t.Loaders, MC: t.MC}))
+			// 插件不看 Minecraft 版本：项目写的加载器就是它各个版本的合集，写着有就一定挑得出来，不用再把全部版本取一遍（大的插件有几百个）
+			if row[k] != "" || t.MC == "" {
 				continue
 			}
 			wg.Add(1)
