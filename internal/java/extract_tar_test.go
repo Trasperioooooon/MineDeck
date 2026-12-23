@@ -489,11 +489,9 @@ func TestLinuxTUNAAndAdoptiumArm64AndAmd64(t *testing.T) {
 			}))
 			defer adoptSrv.Close()
 
-			oldTUNA, oldAdopt := tunaAdoptiumBase, adoptiumAPIBase
-			tunaAdoptiumBase, adoptiumAPIBase = tunaSrv.URL, adoptSrv.URL
-			t.Cleanup(func() { tunaAdoptiumBase, adoptiumAPIBase = oldTUNA, oldAdopt })
+			useAdoptium(t, adoptSrv.URL, tunaSrv.URL)
 
-			exe, err := Ensure(context.Background(), tc.major, func(string, ...any) {}, nil)
+			exe, err := Ensure(context.Background(), tc.major, func(string, ...any) {}, nil, nil)
 			if err != nil {
 				t.Fatalf("Linux %s Ensure 失败：%v", tc.arch, err)
 			}
@@ -521,7 +519,7 @@ func TestLinuxTUNAAndAdoptiumArm64AndAmd64(t *testing.T) {
 			_ = os.RemoveAll(app.RuntimesDir)
 			_, _ = app.UpdateConfig(func(c *app.Config) error { c.Source = "official"; return nil })
 			gotTUNAQuery = ""
-			exe2, err := Ensure(context.Background(), tc.major, func(string, ...any) {}, nil)
+			exe2, err := Ensure(context.Background(), tc.major, func(string, ...any) {}, nil, nil)
 			if err != nil {
 				t.Fatalf("Linux %s OfficialOnly Ensure 失败：%v", tc.arch, err)
 			}
@@ -537,7 +535,7 @@ func TestLinuxTUNAAndAdoptiumArm64AndAmd64(t *testing.T) {
 				_ = json.NewEncoder(w).Encode([]any{})
 			}))
 			adoptiumAPIBase = emptyAdoptSrv.URL
-			err = fromAdoptiumTo(context.Background(), tc.major, t.TempDir(), func(string, ...any) {}, nil)
+			err = fromAdoptium(context.Background(), tc.major, t.TempDir(), func(string, ...any) {}, nil, nil)
 			emptyAdoptSrv.Close()
 			wantLabel := "Linux x86_64"
 			if tc.arch == "arm64" {
@@ -573,11 +571,12 @@ func TestLinuxArm64MojangRefusedExplicitlyAndUnsupportedArch(t *testing.T) {
 		}
 
 		// Ensure 全失败时日志也不应误导说「切换 Mojang 官方运行时」
-		oldTUNA, oldAdopt, oldWait := tunaAdoptiumBase, adoptiumAPIBase, adoptiumIndexWait
-		tunaAdoptiumBase, adoptiumAPIBase, adoptiumIndexWait = "https://tuna.example/Adoptium", "https://api.adoptium.example/v3/assets", 100*time.Millisecond
-		t.Cleanup(func() { tunaAdoptiumBase, adoptiumAPIBase, adoptiumIndexWait = oldTUNA, oldAdopt, oldWait })
+		useAdoptium(t, "https://api.adoptium.example/v3/assets", "https://mirror.example/Adoptium")
+		oldWait := adoptiumIndexWait
+		adoptiumIndexWait = 100 * time.Millisecond
+		t.Cleanup(func() { adoptiumIndexWait = oldWait })
 
-		_, err := Ensure(context.Background(), 21, logf, nil)
+		_, err := Ensure(context.Background(), 21, logf, nil, nil)
 		if err == nil || !strings.Contains(err.Error(), "Linux ARM64") {
 			t.Fatalf("Ensure 失败信息应包含 Mojang 不支持 Linux ARM64：%v", err)
 		}
@@ -589,10 +588,7 @@ func TestLinuxArm64MojangRefusedExplicitlyAndUnsupportedArch(t *testing.T) {
 
 	t.Run("不支持的架构直接拒绝不请求错误包", func(t *testing.T) {
 		useJavaPlatform(t, "linux", "386")
-		if err := fromTUNATo(context.Background(), 21, t.TempDir(), func(string, ...any) {}, nil); err == nil {
-			t.Fatal("linux/386 TUNA 应拒绝")
-		}
-		if err := fromAdoptiumTo(context.Background(), 21, t.TempDir(), func(string, ...any) {}, nil); err == nil {
+		if err := fromAdoptium(context.Background(), 21, t.TempDir(), func(string, ...any) {}, nil, nil); err == nil {
 			t.Fatal("linux/386 Adoptium 应拒绝")
 		}
 		if err := fromMojangTo(context.Background(), 21, t.TempDir(), func(string, ...any) {}, nil); err == nil {

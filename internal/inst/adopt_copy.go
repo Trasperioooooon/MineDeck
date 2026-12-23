@@ -343,7 +343,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 		}
 	} else {
 		var jerr error
-		if javaPath, jerr = resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major))); jerr != nil {
+		if javaPath, jerr = resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch); jerr != nil {
 			return jerr
 		}
 	}

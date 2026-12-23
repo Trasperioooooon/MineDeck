@@ -1,0 +1,247 @@
+package java
+
+// adoptium.go 从 Adoptium（Eclipse Temurin）取便携 Java：官方接口给文件名、校验值和官方地址，几家高校镜像站提供同一个文件。
+//
+// 镜像只提供文件，不提供信任：校验值只认 Adoptium 公布的 SHA-256，镜像站自己放的 .sha256.txt 一律不看。
+// 从哪个地址下来的文件都要对上官方校验值，对不上就换下一个（dl.Fetch 会把坏文件删掉）；拿不到官方校验值，镜像上的文件就不用。
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"minedeck/internal/app"
+	"minedeck/internal/dl"
+)
+
+// adoptiumMirrors 摆法相同的镜像站：<根>/<大版本>/<jre 或 jdk>/<架构>/<系统>/<文件名>。只收高校和教育网办的，个人办的加速站不收。
+// 线路选「自动」时按测速结果排先后，「仅国内镜像」时照这里的先后。
+// 没有收的：阿里云、腾讯云、华为云的 Temurin 是另一种摆法，比官方落后一版，2026-11-20 抽查时缺文件的地址还会回 200 的网页；
+// 南阳理工学院的镜像站和河南省教育科研网的由同一家运行；中科大的摆法不同，17 和 21 落后很多。
+var adoptiumMirrors = []string{
+	"https://mirrors.tuna.tsinghua.edu.cn/Adoptium", // 清华大学
+	"https://mirrors.nju.edu.cn/adoptium",           // 南京大学
+	"https://mirrors.lzu.edu.cn/adoptium",           // 兰州大学
+	"https://mirrors.ha.edu.cn/Adoptium",            // 河南省教育科研网
+	"https://mirrors.sau.edu.cn/Adoptium",           // 沈阳航空航天大学
+}
+
+var (
+	adoptiumAPIBase = "https://api.adoptium.net/v3/assets"
+	javaMinZipSize  = int64(10 << 20)
+)
+
+// errAdoptiumUnreachable Adoptium 的接口连不上（连接被拒、DNS 解析失败、超时，见 adoptiumDown）。
+// 看到它就不再问同一个主机的下一问，免得再空等一轮。
+var errAdoptiumUnreachable = errors.New("连不上 Adoptium 的接口")
+
+// adoptiumIndexWait 向 Adoptium 的接口要清单（校验值、下载地址）时每一问最多等多久。
+// 清单很小；国内连不上 api.adoptium.net 时不该让开服白等几分钟（普通下载是两轮、每轮 30 秒）。
+var adoptiumIndexWait = 10 * time.Second
+
+// mirrorIndexWait 同时读各镜像站的目录页，最多等多久。这么久还给不出一张小网页的镜像站，下载也不会快，这次不用它。
+var mirrorIndexWait = 5 * time.Second
+
+// adoptiumPkg 官方发布的一个压缩包。sha256 只来自 Adoptium，构造的地方都先过 looksLikeSHA256。
+type adoptiumPkg struct{ name, sha256, link string }
+
+// fromAdoptium 下载 Adoptium 的运行时并解压到 dest：先找 jre，没有再找 jdk（比如 Java 16 只有 jdk）。
+func fromAdoptium(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc) error {
+	tgt, err := javaPlat.target()
+	if err != nil {
+		return err
+	}
+	var lastErr error
+	for _, imageType := range []string{"jre", "jdk"} {
+		pkgs, err := adoptiumPackages(ctx, major, tgt, imageType, logf)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, errAdoptiumUnreachable) {
+			return err
+		}
+		if len(pkgs) == 0 { // 接口回了话，只是没有这一种（或者回的不是清单）：接着问下一种
+			if err != nil {
+				lastErr = err
+			}
+			continue
+		}
+		var lists []map[string]bool
+		if !app.OfficialOnly() {
+			lists = mirrorListings(ctx, major, tgt, imageType)
+		}
+		pkg, urls := pickAdoptium(pkgs, lists, major, tgt, imageType)
+		return fetchAdoptium(ctx, pkg, urls, dest, tgt.archiveExt, logf, prog, onSwitch)
+	}
+	if lastErr != nil {
+		return fmt.Errorf("Adoptium 没有给出 Java %d 的 %s 版本：%w", major, tgt.label, lastErr)
+	}
+	return fmt.Errorf("Adoptium 没有 Java %d 的 %s 版本", major, tgt.label)
+}
+
+// fetchAdoptium 从 urls 里下载 pkg、核对官方校验值、解压到 dest。urls 必须都是同一个文件：校验值只有一个。
+func fetchAdoptium(ctx context.Context, pkg adoptiumPkg, urls []string, dest, ext string, logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc) error {
+	if !looksLikeSHA256(pkg.sha256) { // dl.Fetch 没给校验值就不核对：没有官方校验值的绝不能走到那里
+		return fmt.Errorf("%s 没有官方 SHA-256，不使用", pkg.name)
+	}
+	hosts := make([]string, 0, len(urls))
+	for _, u := range urls {
+		if p, err := url.Parse(u); err == nil {
+			hosts = append(hosts, p.Host)
+		}
+	}
+	logf("按 Adoptium 公布的 SHA-256 下载 %s（下载源：%s）", pkg.name, strings.Join(hosts, "、"))
+	archivePath := filepath.Join(app.CacheDir, "java", pkg.name)
+	if err := dl.Fetch(ctx, dl.Request{
+		URLs: urls, Dest: archivePath, SHA256: pkg.sha256, MinSize: javaMinZipSize,
+		Probe: app.ProbeCore(),
+		OnRetry: func(host string, err error) {
+			logf("从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试", host, pkg.name, err)
+		},
+		OnSwitch: noteSwitch(pkg.name, logf, onSwitch),
+	}, prog); err != nil {
+		return err
+	}
+	return extractArchiveCtx(ctx, archivePath, ext, dest, logf)
+}
+
+// noteSwitch 给 dl.Request.OnSwitch 用：任务日志记一句（说法同 inst.SwitchLogger；这里用不了它，inst 依赖本包），再告诉调用方。
+func noteSwitch(name string, logf func(string, ...any), onSwitch SwitchFunc) func(from, to string, bytesPerSec int64) {
+	return func(from, to string, bytesPerSec int64) {
+		logf("%s", dl.SwitchLine(name, from, to, bytesPerSec))
+		if onSwitch != nil {
+			onSwitch(from, to)
+		}
+	}
+}
+
+// pickAdoptium 从官方清单 pkgs 里选下哪一份，连同它的候选地址：目录页里看得到这个文件的镜像，最后是官方地址（多半在 GitHub）。
+// lists 和 adoptiumMirrors 一一对应；没有镜像可用时（线路选「仅官方源」、目录页都没读到）下清单里的第一份，只有官方地址。
+//
+// 新版本刚发布的那几天各家镜像同步有先后。先选至少两家镜像都有的最新一份，没有才选只有一家有的：
+// 不为了新一个小版本，把候选缩到一家刚同步完的镜像和国内很慢的 GitHub。
+func pickAdoptium(pkgs []adoptiumPkg, lists []map[string]bool, major int, tgt javaTarget, imageType string) (adoptiumPkg, []string) {
+	holders := func(p adoptiumPkg) (urls []string) {
+		for i, names := range lists {
+			if names[p.name] {
+				urls = append(urls, mirrorDir(adoptiumMirrors[i], major, tgt, imageType)+p.name)
+			}
+		}
+		return urls
+	}
+	for _, need := range []int{2, 1} {
+		best, bestURLs := adoptiumPkg{}, []string(nil)
+		for _, p := range pkgs {
+			if urls := holders(p); len(urls) >= need && (bestURLs == nil || javaZipLess(best.name, p.name)) {
+				best, bestURLs = p, urls
+			}
+		}
+		if bestURLs != nil {
+			return best, append(bestURLs, best.link)
+		}
+	}
+	return pkgs[0], []string{pkgs[0].link}
+}
+
+func mirrorDir(base string, major int, tgt javaTarget, imageType string) string {
+	return fmt.Sprintf("%s/%d/%s/%s/%s/", strings.TrimRight(base, "/"), major, imageType, tgt.adoptiumArch, tgt.adoptiumOS)
+}
+
+// mirrorListings 同时读各镜像站的目录页，返回每家有哪些压缩包（和 adoptiumMirrors 一一对应，没读到的是空的）。
+// 先看目录页再下，不直接拿文件名去试：缺文件时有的镜像站回 200 的网页，而且新版本刚发布时能看出哪一份已经同步到了。
+func mirrorListings(ctx context.Context, major int, tgt javaTarget, imageType string) []map[string]bool {
+	link := regexp.MustCompile(`href="(OpenJDK[^"]*(?i:` + regexp.QuoteMeta(tgt.archiveExt) + `))"`)
+	cctx, cancel := context.WithTimeout(ctx, mirrorIndexWait)
+	defer cancel()
+	lists := make([]map[string]bool, len(adoptiumMirrors))
+	var wg sync.WaitGroup
+	for i, base := range adoptiumMirrors {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			page, err := dl.FetchBytes(cctx, []string{mirrorDir(base, major, tgt, imageType)})
+			if err != nil {
+				return
+			}
+			names := map[string]bool{}
+			for _, m := range link.FindAllStringSubmatch(string(page), -1) {
+				if safeJavaArchiveName(m[1], tgt.archiveExt) {
+					names[m[1]] = true
+				}
+			}
+			lists[i] = names
+		}()
+	}
+	wg.Wait()
+	return lists
+}
+
+// adoptiumPackages 向 Adoptium 的接口要官方清单，当前发布的排在最前。
+// 会用镜像时再要最近二十份正式版：镜像经常比「最新」晚一个小版本，要按同一个文件名找到它自己的校验值，不能拿另一份的去套。
+// 接口连不上返回 errAdoptiumUnreachable；接口回了话但没给出清单（404、5xx、回的不是 JSON）返回别的错误。
+func adoptiumPackages(ctx context.Context, major int, tgt javaTarget, imageType string, logf func(string, ...any)) ([]adoptiumPkg, error) {
+	type apiPackage struct {
+		Link     string `json:"link"`
+		Checksum string `json:"checksum"`
+		Name     string `json:"name"`
+	}
+	var pkgs []adoptiumPkg
+	seen := map[string]bool{}
+	add := func(p apiPackage) {
+		if p.Link == "" || seen[p.Name] || !safeJavaArchiveName(p.Name, tgt.archiveExt) {
+			return
+		}
+		seen[p.Name] = true
+		if !looksLikeSHA256(p.Checksum) {
+			logf("Adoptium 没有给出 %s 的 SHA-256，跳过这一份", p.Name)
+			return
+		}
+		pkgs = append(pkgs, adoptiumPkg{name: p.Name, sha256: strings.ToLower(p.Checksum), link: p.Link})
+	}
+	apiRoot := strings.TrimRight(adoptiumAPIBase, "/")
+	query := fmt.Sprintf("?os=%s&architecture=%s&image_type=%s&vendor=eclipse", tgt.adoptiumOS, tgt.adoptiumArch, imageType)
+
+	var current []struct {
+		Binary struct {
+			Package apiPackage `json:"package"`
+		} `json:"binary"`
+	}
+	errLatest := fetchAdoptiumJSON(ctx, fmt.Sprintf("%s/latest/%d/hotspot%s", apiRoot, major, query), &current)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if adoptiumDown(errLatest) { // 后面几问是同一个主机，不再空等
+		return nil, fmt.Errorf("%w：%v", errAdoptiumUnreachable, errLatest)
+	}
+	for _, a := range current {
+		add(a.Binary.Package)
+	}
+	if app.OfficialOnly() {
+		return pkgs, errLatest
+	}
+
+	var releases []struct {
+		Binaries []struct {
+			Package apiPackage `json:"package"`
+		} `json:"binaries"`
+	}
+	errPage := fetchAdoptiumJSON(ctx, fmt.Sprintf("%s/feature_releases/%d/ga%s&page=0&page_size=20", apiRoot, major, query), &releases)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if errLatest != nil && adoptiumDown(errPage) {
+		return nil, fmt.Errorf("%w：%v", errAdoptiumUnreachable, errPage)
+	}
+	for _, rel := range releases {
+		for _, b := range rel.Binaries {
+			add(b.Package)
+		}
+	}
+	return pkgs, errors.Join(errLatest, errPage)
+}

@@ -172,12 +172,12 @@ var switchBuildInstall = func(ctx context.Context, t *tasks.Task, i *Instance, b
 		t.StartStep(2)
 		javaMajor, javaPath := i.JavaSnapshot()
 		if javaPath == "" {
-			javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("准备 Java %d", javaMajor)))
+			javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("准备 Java %d", javaMajor)), t.NetSwitch)
 			if err != nil {
 				return "", err
 			}
 		} else if _, serr := os.Stat(javaPath); serr != nil {
-			javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("准备 Java %d", javaMajor)))
+			javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("准备 Java %d", javaMajor)), t.NetSwitch)
 			if err != nil {
 				return "", err
 			}

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/dl/dltest"
 	"minedeck/internal/inst"
+	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -95,8 +97,11 @@ func newEnv(t *testing.T) *env {
 // 不跑它的 java -version、不联网。用真的 java.Resolve 时，机器忙时那一下 java -version 可能超过 java 包的 5 秒期限，
 // 它就当这个 Java 坏了、改去下载；测试里不许联网，导入就在准备 Java 那一步失败，盖过了用例真正要测的东西
 // （12-05 全量时 TestImportDropsRuntimeSettings、12-06 全量时 TestExportModeAndPackingGuard 都这样挂过）。
-// 要的不是 Java 17 时照实报错。
-func testResolveJava(_ context.Context, major int, logf func(string, ...any), _ func(done, total int64)) (string, error) {
+// 要的不是 Java 17 时照实报错；换线路的提示（onSwitch）没接上也报错。
+func testResolveJava(_ context.Context, major int, logf func(string, ...any), _ func(done, total int64), onSwitch java.SwitchFunc) (string, error) {
+	if onSwitch == nil {
+		return "", errors.New("准备 Java 时没有接上换线路的提示")
+	}
 	if major != 17 {
 		return "", fmt.Errorf("测试里只有 Java 17，导入要的是 Java %d", major)
 	}

@@ -129,7 +129,7 @@ func TestStage5TaskRetryOpAndRestart(t *testing.T) {
 	t.Cleanup(func() { ensureJava = oldEnsure })
 	failFirst := true
 	fakeExe := java.Exe(17)
-	ensureJava = func(_ context.Context, major int, _ func(string, ...any), _ dl.Progress) (string, error) {
+	ensureJava = func(_ context.Context, major int, _ func(string, ...any), _ dl.Progress, _ java.SwitchFunc) (string, error) {
 		if failFirst {
 			return "", errors.New("模拟下载超时")
 		}
@@ -241,7 +241,10 @@ func TestStage5JavaCheckAndRedownloadOps(t *testing.T) {
 	oldRedl := redownloadJava
 	t.Cleanup(func() { redownloadJava = oldRedl })
 	failOnce := true
-	redownloadJava = func(_ context.Context, major int, _ func(string) error, onCheck func(), _ func(string, ...any), _ dl.Progress) error {
+	redownloadJava = func(_ context.Context, major int, _ func(string) error, onCheck func(), _ func(string, ...any), _ dl.Progress, onSwitch java.SwitchFunc) error {
+		if onSwitch == nil {
+			return errors.New("没有接上换线路的提示")
+		}
 		if failOnce {
 			return errors.New("网络超时")
 		}

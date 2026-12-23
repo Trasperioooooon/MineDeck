@@ -1,0 +1,425 @@
+package java
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"minedeck/internal/app"
+	"minedeck/internal/dl"
+	"minedeck/internal/dl/dltest"
+)
+
+// logLines 收任务日志。
+type logLines struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *logLines) logf(f string, a ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, fmt.Sprintf(f, a...))
+}
+
+func (l *logLines) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
+
+// useAdoptium 换掉 Adoptium 的接口和整张镜像表，压缩包的大小下限改小；用例里不会去连真的站。
+func useAdoptium(t *testing.T, api string, mirrors ...string) {
+	t.Helper()
+	oldAPI, oldMirrors, oldMin := adoptiumAPIBase, adoptiumMirrors, javaMinZipSize
+	adoptiumAPIBase, adoptiumMirrors, javaMinZipSize = api, mirrors, 64
+	t.Cleanup(func() { adoptiumAPIBase, adoptiumMirrors, javaMinZipSize = oldAPI, oldMirrors, oldMin })
+}
+
+// fileSite 一个放压缩包的假站：目录页列出 files，取文件时先等 delay。gets 是完整下载过的路径（测速只要前一段，不算）。
+type fileSite struct {
+	files map[string][]byte // 路径 → 内容
+	delay time.Duration
+
+	*httptest.Server
+	mu     sync.Mutex
+	gets   []string
+	probes int
+}
+
+func newSite(t *testing.T, delay time.Duration, files map[string][]byte) *fileSite {
+	t.Helper()
+	s := &fileSite{files: files, delay: delay}
+	s.Server = httptest.NewServer(s)
+	t.Cleanup(s.Close)
+	return s
+}
+
+func (s *fileSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if dir, ok := strings.CutSuffix(r.URL.Path, "/"); ok {
+		found := false
+		for p := range s.files {
+			if strings.HasPrefix(p, dir+"/") {
+				found = true
+				fmt.Fprintf(w, `<a href="%s">x</a>`, strings.TrimPrefix(p, dir+"/"))
+			}
+		}
+		if !found {
+			http.NotFound(w, r)
+		}
+		return
+	}
+	body, ok := s.files[r.URL.Path]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.mu.Lock()
+	if r.Header.Get("Range") == "" {
+		s.gets = append(s.gets, r.URL.Path)
+	} else {
+		s.probes++
+	}
+	s.mu.Unlock()
+	time.Sleep(s.delay)
+	_, _ = w.Write(body)
+}
+
+func (s *fileSite) host() string { return strings.TrimPrefix(s.URL, "http://") }
+
+func (s *fileSite) downloads() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.gets)
+}
+
+// newAdoptiumAPI 假的 Adoptium 接口：latest、older 按 image_type 给清单。
+func newAdoptiumAPI(t *testing.T, latest, older map[string][]adoptiumPkg) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pack := func(p adoptiumPkg) map[string]any {
+			return map[string]any{"package": map[string]any{"name": p.name, "checksum": p.sha256, "link": p.link}}
+		}
+		out := []map[string]any{}
+		imageType := r.URL.Query().Get("image_type")
+		if strings.HasPrefix(r.URL.Path, "/latest/") {
+			for _, p := range latest[imageType] {
+				out = append(out, map[string]any{"binary": pack(p)})
+			}
+		} else {
+			for _, p := range older[imageType] {
+				out = append(out, map[string]any{"binaries": []any{pack(p)}})
+			}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+const (
+	zip17Old = "OpenJDK17U-jre_x64_windows_hotspot_17.0.9_9.zip"
+	zip17New = "OpenJDK17U-jre_x64_windows_hotspot_17.0.14_7.zip"
+	dir17    = "/17/jre/x64/windows/"
+)
+
+// cachedArchives 压缩包缓存文件夹里现有的文件名。
+func cachedArchives(t *testing.T) []string {
+	t.Helper()
+	names := []string{}
+	ents, _ := os.ReadDir(filepath.Join(app.CacheDir, "java"))
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func installedMarker(t *testing.T, major int) string {
+	t.Helper()
+	b, err := os.ReadFile(Exe(major))
+	if err != nil {
+		t.Fatalf("没装上：%v", err)
+	}
+	return string(b)
+}
+
+// 线路选「自动」：几个地址先测速，从最快的那个下；「仅国内镜像」不测速，照镜像表的先后。
+func TestAdoptiumDownloadsFromFastestSite(t *testing.T) {
+	useJavaPlatform(t, "windows", "amd64")
+	good, sha := makeJREZipBytes(t, "good")
+	files := map[string][]byte{dir17 + zip17New: good}
+	for _, tc := range []struct {
+		source string
+		want   int // 应当从第几个站下
+	}{{"auto", 1}, {"mirror", 0}} {
+		t.Run(tc.source, func(t *testing.T) {
+			sourcesIn(t, tc.source)
+			sites := []*fileSite{newSite(t, time.Second, files), newSite(t, 0, files), newSite(t, time.Second, files)}
+			official := newSite(t, time.Second, files)
+			api := newAdoptiumAPI(t, map[string][]adoptiumPkg{"jre": {{zip17New, sha, official.URL + dir17 + zip17New}}}, nil)
+			useAdoptium(t, api, sites[0].URL, sites[1].URL, sites[2].URL)
+
+			if _, err := Ensure(context.Background(), 17, func(string, ...any) {}, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := installedMarker(t, 17); got != "jvm-good" {
+				t.Fatalf("装上的内容不对：%q", got)
+			}
+			for i, s := range append(sites, official) {
+				want := 0
+				if i == tc.want {
+					want = 1
+				}
+				if got := s.downloads(); len(got) != want {
+					t.Errorf("第 %d 个站完整下载了 %d 次，应为 %d 次：%v", i, len(got), want, got)
+				}
+				if tc.source == "mirror" && s.probes != 0 {
+					t.Errorf("「仅国内镜像」不该测速，第 %d 个站被测了 %d 次", i, s.probes)
+				}
+			}
+		})
+	}
+}
+
+// 最快的镜像给了一个结构完好、但不是官方那一份的压缩包：对不上官方校验值，换下一个地址，装上的是官方那一份，不留坏文件。
+func TestAdoptiumSkipsMirrorWithWrongContent(t *testing.T) {
+	dltest.FastRetry(t)
+	useJavaPlatform(t, "windows", "amd64")
+	sourcesIn(t, "auto")
+	good, sha := makeJREZipBytes(t, "good")
+	bad, badSHA := makeJREZipBytes(t, "tampered")
+	evil := newSite(t, 0, map[string][]byte{
+		dir17 + zip17New:                 bad,
+		dir17 + zip17New + ".sha256.txt": []byte(badSHA + "  " + zip17New + "\n"), // 镜像站自证的校验值不作数
+	})
+	honest := newSite(t, time.Second, map[string][]byte{dir17 + zip17New: good})
+	official := newSite(t, 2*time.Second, map[string][]byte{dir17 + zip17New: good})
+	api := newAdoptiumAPI(t, map[string][]adoptiumPkg{"jre": {{zip17New, sha, official.URL + dir17 + zip17New}}}, nil)
+	useAdoptium(t, api, evil.URL, honest.URL)
+
+	var logs logLines
+	if _, err := Ensure(context.Background(), 17, logs.logf, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(evil.downloads()) != 1 || len(honest.downloads()) != 1 || len(official.downloads()) != 0 {
+		t.Fatalf("应先从最快的坏镜像下、再换到下一家：坏 %v 好 %v 官方 %v", evil.downloads(), honest.downloads(), official.downloads())
+	}
+	if got := installedMarker(t, 17); got != "jvm-good" {
+		t.Fatalf("装上的必须是对得上官方校验值的那一份：%q", got)
+	}
+	if got := cachedArchives(t); !slices.Equal(got, []string{zip17New}) {
+		t.Fatalf("缓存里只该有官方那一份，没有残片：%v", got)
+	}
+	if b, _ := os.ReadFile(filepath.Join(app.CacheDir, "java", zip17New)); string(b) != string(good) {
+		t.Fatal("缓存里留的是坏文件")
+	}
+	if all := logs.String(); !strings.Contains(all, "从 "+evil.host()+" 下载 "+zip17New+" 没成功") {
+		t.Fatalf("任务日志里应说明哪个地址没成：\n%s", all)
+	}
+}
+
+// 每个地址给的都对不上官方校验值：报错列出每个地址，什么都不装，也不留文件。
+func TestAdoptiumAllSitesFail(t *testing.T) {
+	dltest.FastRetry(t)
+	useJavaPlatform(t, "windows", "amd64")
+	sourcesIn(t, "auto")
+	offlineNet(t) // Mojang 那条路连不上
+	_, sha := makeJREZipBytes(t, "good")
+	bad, _ := makeJREZipBytes(t, "tampered")
+	files := map[string][]byte{dir17 + zip17New: bad}
+	a, b, official := newSite(t, 0, files), newSite(t, 0, files), newSite(t, 0, files)
+	api := newAdoptiumAPI(t, map[string][]adoptiumPkg{"jre": {{zip17New, sha, official.URL + dir17 + zip17New}}}, nil)
+	useAdoptium(t, api, a.URL, b.URL)
+
+	_, err := Ensure(context.Background(), 17, func(string, ...any) {}, nil, nil)
+	if err == nil {
+		t.Fatal("没有一份对得上官方校验值，不该装成")
+	}
+	for _, want := range []string{a.host(), b.host(), official.host(), "SHA-256 校验失败", "Mojang 运行时", "全部下载源均失败"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("报错里应有 %q：%v", want, err)
+		}
+	}
+	if _, serr := os.Stat(Dir(17)); !os.IsNotExist(serr) || IsInstalled(17) {
+		t.Errorf("不该留下运行时文件夹：%v", serr)
+	}
+	if got := cachedArchives(t); len(got) != 0 {
+		t.Errorf("不该留下压缩包：%v", got)
+	}
+}
+
+// 没有官方校验值的文件，镜像上有也不下：官方清单里没有这个文件名、清单给的校验值不像 SHA-256。
+func TestAdoptiumNeverUsesFileWithoutOfficialChecksum(t *testing.T) {
+	useJavaPlatform(t, "windows", "amd64")
+	body, sha := makeJREZipBytes(t, "good")
+	for name, pkgs := range map[string][]adoptiumPkg{
+		"官方清单是空的":   nil,
+		"官方没给校验值":   {{zip17New, "", "http://127.0.0.1:1/x.zip"}},
+		"校验值不像样":    {{zip17New, "<html>404</html>", "http://127.0.0.1:1/x.zip"}},
+		"官方只有另一个版本": {{zip17Old, sha, ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dltest.FastRetry(t)
+			sourcesIn(t, "auto")
+			offlineNet(t)
+			mirror := newSite(t, 0, map[string][]byte{
+				dir17 + zip17New:                 body,
+				dir17 + zip17New + ".sha256.txt": []byte(sha + "  " + zip17New + "\n"),
+			})
+			useAdoptium(t, newAdoptiumAPI(t, map[string][]adoptiumPkg{"jre": pkgs}, nil), mirror.URL)
+			if _, err := Ensure(context.Background(), 17, func(string, ...any) {}, nil, nil); err == nil {
+				t.Fatal("没有官方校验值，不该装成")
+			}
+			if got := mirror.downloads(); len(got) != 0 {
+				t.Fatalf("没有官方校验值时不该去下镜像上的文件：%v", got)
+			}
+		})
+	}
+	if err := fetchAdoptium(context.Background(), adoptiumPkg{name: zip17New}, []string{"http://127.0.0.1:1/x.zip"}, t.TempDir(), ".zip", func(string, ...any) {}, nil, nil); err == nil || !strings.Contains(err.Error(), "没有官方 SHA-256") {
+		t.Fatalf("没有校验值的包应当直接拒绝：%v", err)
+	}
+}
+
+// 选哪一份、候选地址有哪些：各家镜像同步有先后，沈阳航空航天大学的目录里新旧两份都在。
+func TestPickAdoptium(t *testing.T) {
+	const newest, prev, older = "OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip",
+		"OpenJDK21U-jre_x64_windows_hotspot_21.0.13_9.zip", "OpenJDK21U-jre_x64_windows_hotspot_21.0.9_10.zip"
+	useAdoptium(t, "", "https://a/Adoptium", "https://b/adoptium/", "https://c")
+	pkgs := []adoptiumPkg{{newest, "s1", "https://gh/new"}, {prev, "s2", "https://gh/prev"}, {older, "s3", "https://gh/older"}}
+	tgt := javaTarget{adoptiumOS: "windows", adoptiumArch: "x64", archiveExt: ".zip"}
+	has := func(names ...string) map[string]bool {
+		m := map[string]bool{}
+		for _, n := range names {
+			m[n] = true
+		}
+		return m
+	}
+	const a, b, c = "https://a/Adoptium/21/jre/x64/windows/", "https://b/adoptium/21/jre/x64/windows/", "https://c/21/jre/x64/windows/"
+	for name, tc := range map[string]struct {
+		lists []map[string]bool
+		want  string
+		urls  []string
+	}{
+		"都同步到最新":        {[]map[string]bool{has(newest), has(newest), has(newest, prev)}, newest, []string{a + newest, b + newest, c + newest, "https://gh/new"}},
+		"只有一家同步到最新":     {[]map[string]bool{has(prev), has(prev), has(newest, prev)}, prev, []string{a + prev, b + prev, c + prev, "https://gh/prev"}},
+		"一家没读到、一家落后很多":  {[]map[string]bool{nil, has(older), has(newest)}, newest, []string{c + newest, "https://gh/new"}},
+		"只读到一家，有新旧两份":   {[]map[string]bool{nil, nil, has(older, prev)}, prev, []string{c + prev, "https://gh/prev"}},
+		"镜像上的都不在官方清单里":  {[]map[string]bool{has("OpenJDK21U-jre_x64_windows_hotspot_99.0.0_1.zip"), nil, nil}, newest, []string{"https://gh/new"}},
+		"目录页都没读到":       {[]map[string]bool{nil, nil, nil}, newest, []string{"https://gh/new"}},
+		"线路选「仅官方源」，没去读": {nil, newest, []string{"https://gh/new"}},
+	} {
+		if pkg, urls := pickAdoptium(pkgs, tc.lists, 21, tgt, "jre"); pkg.name != tc.want || !slices.Equal(urls, tc.urls) {
+			t.Errorf("%s：选了 %s %v\n应为 %s %v", name, pkg.name, urls, tc.want, tc.urls)
+		}
+	}
+}
+
+// 镜像比官方晚一版：按这个文件名找到它自己的官方校验值，从镜像下上一版，不去下国内很慢的官方最新版。
+func TestAdoptiumUsesPreviousReleaseWhenMirrorsLag(t *testing.T) {
+	useJavaPlatform(t, "windows", "amd64")
+	sourcesIn(t, "auto")
+	oldZip, oldSHA := makeJREZipBytes(t, "prev")
+	newZip, newSHA := makeJREZipBytes(t, "latest")
+	mirror := newSite(t, 0, map[string][]byte{dir17 + zip17Old: oldZip})
+	official := newSite(t, 500*time.Millisecond, map[string][]byte{dir17 + zip17Old: oldZip, dir17 + zip17New: newZip})
+	latest := adoptiumPkg{zip17New, newSHA, official.URL + dir17 + zip17New}
+	api := newAdoptiumAPI(t, map[string][]adoptiumPkg{"jre": {latest}},
+		map[string][]adoptiumPkg{"jre": {latest, {zip17Old, strings.ToUpper(oldSHA), official.URL + dir17 + zip17Old}}})
+	useAdoptium(t, api, mirror.URL)
+	if _, err := Ensure(context.Background(), 17, func(string, ...any) {}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := installedMarker(t, 17); got != "jvm-prev" || len(mirror.downloads()) != 1 || len(official.downloads()) != 0 {
+		t.Fatalf("应从镜像装上一版：%q 镜像 %v 官方 %v", got, mirror.downloads(), official.downloads())
+	}
+}
+
+// 没有 jre 时改用 jdk，镜像的路径跟着换成 jdk；线路选「仅官方源」时完全不碰镜像站。
+func TestAdoptiumFallsBackToJDKAndHonorsOfficialOnly(t *testing.T) {
+	useJavaPlatform(t, "windows", "amd64")
+	const jdkName = "OpenJDK16U-jdk_x64_windows_hotspot_16.0.2_7.zip"
+	jdkZip, jdkSHA := makeJREZipBytes(t, "jdk16")
+	for _, source := range []string{"auto", "official"} {
+		t.Run(source, func(t *testing.T) {
+			sourcesIn(t, source)
+			mirror := newSite(t, 0, map[string][]byte{"/16/jdk/x64/windows/" + jdkName: jdkZip})
+			var mirrorHits []string
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mirror.mu.Lock()
+				mirrorHits = append(mirrorHits, r.URL.Path)
+				mirror.mu.Unlock()
+				mirror.ServeHTTP(w, r)
+			}))
+			defer front.Close()
+			official := newSite(t, time.Second, map[string][]byte{"/" + jdkName: jdkZip})
+			api := newAdoptiumAPI(t, map[string][]adoptiumPkg{"jdk": {{jdkName, jdkSHA, official.URL + "/" + jdkName}}}, nil)
+			useAdoptium(t, api, front.URL)
+			if _, err := Ensure(context.Background(), 16, func(string, ...any) {}, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := installedMarker(t, 16); got != "jvm-jdk16" {
+				t.Fatalf("装上的内容不对：%q", got)
+			}
+			fromMirror, fromOfficial := len(mirror.downloads()), len(official.downloads())
+			if source == "auto" && (fromMirror != 1 || fromOfficial != 0) {
+				t.Fatalf("应从镜像的 jdk 目录下：镜像 %d 官方 %d（%v）", fromMirror, fromOfficial, mirrorHits)
+			}
+			if source == "official" && (len(mirrorHits) != 0 || fromOfficial != 1) {
+				t.Fatalf("「仅官方源」不该访问镜像站：%v，官方 %d", mirrorHits, fromOfficial)
+			}
+		})
+	}
+}
+
+// 有一家镜像站的目录页一直不回：最多等 mirrorIndexWait，用别家的照常下。
+func TestAdoptiumDoesNotWaitForStuckMirror(t *testing.T) {
+	useJavaPlatform(t, "windows", "amd64")
+	sourcesIn(t, "auto")
+	old := mirrorIndexWait
+	mirrorIndexWait = 500 * time.Millisecond
+	t.Cleanup(func() { mirrorIndexWait = old })
+	release := make(chan struct{})
+	stuck := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer stuck.Close()
+	defer close(release)
+	good, sha := makeJREZipBytes(t, "good")
+	mirror := newSite(t, 0, map[string][]byte{dir17 + zip17New: good})
+	api := newAdoptiumAPI(t, map[string][]adoptiumPkg{"jre": {{zip17New, sha, "http://127.0.0.1:1/x.zip"}}}, nil)
+	useAdoptium(t, api, stuck.URL, mirror.URL)
+	start := time.Now()
+	if _, err := Ensure(context.Background(), 17, func(string, ...any) {}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 6*time.Second || len(mirror.downloads()) != 1 {
+		t.Fatalf("应从读得到目录页的那家下：用了 %v，下载 %v", d, mirror.downloads())
+	}
+}
+
+// 换了线路：任务日志记一句，再告诉调用方（任务页那条提示）；调用方不要提示时传 nil。
+// 这里看的是回调落到哪里；dl.Fetch 慢了会不会调 OnSwitch 由 dl 的 TestSlowSwitch* 管。
+func TestSwitchNotice(t *testing.T) {
+	var logs logLines
+	var got []string
+	noteSwitch(zip17New, logs.logf, func(from, to string) { got = append(got, from+"→"+to) })("a.example", "b.example", 38<<10)
+	if want := dl.SwitchLine(zip17New, "a.example", "b.example", 38<<10); logs.String() != want {
+		t.Errorf("任务日志应为 %q，实际 %q", want, logs.String())
+	}
+	if !slices.Equal(got, []string{"a.example→b.example"}) {
+		t.Errorf("应告诉调用方一次：%v", got)
+	}
+	noteSwitch(zip17New, logs.logf, nil)("a.example", "b.example", 1)
+}
