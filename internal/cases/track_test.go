@@ -363,7 +363,7 @@ func TestReport(t *testing.T) {
 func TestFingerprint(t *testing.T) {
 	log := []string{"java.lang.RuntimeException: outer", "\tat net.minecraft.Foo.a(Foo.java:1)", "Caused by: java.lang.NullPointerException: x",
 		"\tat java.base/java.util.List.of(List.java:3)", "\tat TRANSFORMER/create@0.5.1/com.simibubi.create.Foo.lambda$tick$3(Foo.java:99)", "\tat com.other.Bar.b(Bar.java:2)"}
-	if got := fingerprint(diag.Finding{Rule: "crash"}, log); got != "crash:NullPointerException@com.simibubi.create.Foo" {
+	if got := fingerprint(diag.Finding{Rule: "crash"}, log); got != "crash:NullPointerException in com.simibubi.create.Foo" {
 		t.Error(got)
 	}
 	if got := fingerprint(diag.Finding{Rule: "duplicate-mods", Mods: []string{"b", "a", "b"}}, nil); got != "duplicate-mods:a,b" {

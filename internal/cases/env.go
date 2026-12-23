@@ -202,7 +202,7 @@ func summarize(ch []string) string {
 	if len(ch) == 1 {
 		return ch[0]
 	}
-	return ch[0] + "等 " + strconv.Itoa(len(ch)) + " 项"
+	return ch[0] + " 等 " + strconv.Itoa(len(ch)) + " 项"
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

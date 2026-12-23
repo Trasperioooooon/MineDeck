@@ -183,7 +183,7 @@ func fingerprint(f diag.Finding, lines []string) string {
 		s += ":" + exc
 	}
 	if at = strings.TrimRight(at, ".$"); at != "" {
-		s += "@" + at
+		s += " in " + at
 	}
 	return s
 }

@@ -12,7 +12,7 @@ import (
 )
 
 var known = Known{Players: []string{"Steve_01", "Tom", "小明同学", "create"}, Servers: []string{"周末生存服", "weekend-smp"}, Worlds: []string{"world", "MyBase2024"},
-	Hosts: []string{"frp-abc.example-tunnel.xyz:34567", "frp-abc.example-tunnel.xyz"}, Dirs: []string{`D:\Games\My Servers\weekend-smp`}, User: "zhangsan", Keep: []string{"create"}}
+	Hosts: []string{"127.0.0.1", "frp-abc.example-tunnel.xyz:34567", "frp-abc.example-tunnel.xyz"}, Dirs: []string{`D:\Games\My Servers\weekend-smp`}, User: "zhangsan", Keep: []string{"create"}}
 
 func TestPublicText(t *testing.T) {
 	p := NewPublic(nil, known)
@@ -47,6 +47,7 @@ func TestPublicText(t *testing.T) {
 		{"GET https://api.somebody.com/hook?id=5 failed", "GET <网址> failed"},
 		{"GET https://api.modrinth.com/v2/project/abc?x=1 failed", "GET https://api.modrinth.com/v2/project/abc failed"},
 		{"mail admin@somebody.cn now", "mail <邮箱> now"},
+		{"at a@1.20.1.jar and Foo@com.example.Bar", "at a@1.20.1.jar and Foo@com.example.Bar"},
 		{"id 069a79f4-44e9-4726-a5be-fca90e38aaf5", "id <UUID>"},
 		{"args [--username, Alex, --uuid, 12ab, --version, x]", "args [--username, ***, --uuid, ***, --version, x]"},
 		// 排错要用的不能换坏

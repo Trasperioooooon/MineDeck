@@ -143,7 +143,7 @@ func configStamps(mgr *inst.Manager, name string) map[string]string {
 	out := map[string]string{}
 	add := func(rel string, d fs.DirEntry) {
 		ext := strings.ToLower(filepath.Ext(rel))
-		if !d.Type().IsRegular() || !configExts[ext] && ext != ".js" && ext != ".zs" || rel == "server.properties" { // 后两种是 KubeJS、CraftTweaker 的脚本
+		if !d.Type().IsRegular() || !configExts[ext] && ext != ".js" && ext != ".zs" { // 后两种是 KubeJS、CraftTweaker 的脚本
 			return
 		}
 		if st, err := d.Info(); err == nil {
@@ -152,7 +152,9 @@ func configStamps(mgr *inst.Manager, name string) map[string]string {
 	}
 	top, _ := os.ReadDir(i.Dir)
 	for _, d := range top {
-		if !d.IsDir() {
+		// 最上面一层的 json 和 txt 是玩家名单、EULA 和 MineDeck 自己的 instance.json，不是配置
+		switch ext := strings.ToLower(filepath.Ext(d.Name())); {
+		case ext == ".yml", ext == ".yaml", ext == ".toml", ext == ".conf", d.Name() == "user_jvm_args.txt":
 			add(d.Name(), d)
 		}
 	}

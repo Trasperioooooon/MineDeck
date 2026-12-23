@@ -84,7 +84,11 @@ func NewPublic(base func(string) string, k Known) *Public {
 			p.words = append(p.words, word{n, to})
 		}
 	}
-	add(PhHost, k.Hosts...)
+	for _, h := range k.Hosts {
+		if _, err := netip.ParseAddr(h); err != nil { // 写成 IP 的由 maskIPs 管，它认得回环地址
+			add(PhHost, h)
+		}
+	}
 	add(PhServer, k.Servers...)
 	add(PhWorld, k.Worlds...)
 	add(PhPlayer, k.Players...)
@@ -172,7 +176,7 @@ func (p *Public) Text(s string) string {
 	s = unixPathRe.ReplaceAllString(s, "${1}"+PhPath+"/${2}")
 	s = argRe.ReplaceAllString(s, "${1}***")
 	s = mailRe.ReplaceAllStringFunc(s, func(m string) string {
-		if strings.Contains(m, ".jar@") { // 栈帧里的「create-0.5.1.jar@6.0…」
+		if !tlds[strings.ToLower(m[strings.LastIndexByte(m, '.')+1:])] { // 栈帧里的「create@0.5.1.jar」、对象的「Foo@com.example.Bar」
 			return m
 		}
 		return PhMail
