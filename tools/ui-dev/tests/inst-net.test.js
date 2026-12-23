@@ -438,6 +438,30 @@ module.exports = {
     await t.until(async () => (await page.textContent('.np-vcard[data-via="lan"] .np-vcard-meta')).includes("同一 Wi-Fi"), "局域网卡片同步恢复普通提示");
   },
 
+  "自建 frps 连不上、原因很长：「保存」照旧在面板里，截掉的原因悬停看全文；有语音那一行、有老服务端提示、两样都没有时都一样": async t => {
+    const LONG = "login to the server failed: dial tcp 203.0.113.10:7000: connectex: No connection could be made because the target machine actively refused it. With loginFailExit enabled, no additional retries will be attempted";
+    const down = (inst, o = {}) => ({ id: "tun-down", provider: "custom", name: "自建", serverAddr: "", serverPort: 0, serverFromSettings: true, remotePort: 25588, localPort: 25566,
+      boundInstance: inst, purpose: "game", proto: "tcp", running: true, online: false, autoStart: true, lastError: LONG, ...o });
+    for (const [what, inst, o, extra] of [
+      ["有语音那一行", "机械动力整合包", {}, ".nt-fvoice"],
+      ["有老服务端提示", "机械动力整合包", { serverAddr: "old.frps.example", serverPort: 7001, serverFromSettings: false }, ".nt-legacy-frps"],
+      ["两样都没有", "原版快照测试", {}, ""],
+    ]) {
+      await t.state({ stage3: { frps: { addr: "frp.global.example", port: 7000, tokenSet: true } }, tunnels: [down(inst, o)] });
+      const page = await t.open(netUrl(inst));
+      await page.waitForSelector(".nt-frps-extra .nt-err-bar");
+      if (extra) await page.waitForSelector(extra);
+      t.eq(await page.locator(".nt-fvoice, .nt-legacy-frps").count(), extra ? 1 : 0, what + "：这一块里的行");
+      const m = await page.evaluate(() => {
+        const pane = document.querySelector(".np-frpp"), btn = document.querySelector(".np-frps-foot button");
+        return { left: Math.round(pane.getBoundingClientRect().bottom - btn.getBoundingClientRect().bottom), pad: parseFloat(getComputedStyle(pane).paddingBottom) };
+      });
+      t.eq(m.left, m.pad, what + "：「保存」离面板底边就是面板的内边距");
+      await page.hover(".nt-frps-extra .nt-err-txt");
+      await t.until(async () => (await page.locator("#tips").textContent()).includes("no additional retries will be attempted"), what + "：悬停看得到全文");
+    }
+  },
+
   "停服但自建 frps 跟随启动保开关、保存失败保草稿并展示原因、隐藏保存栏设 inert（阻塞-5b/建议-18）": async t => {
     t.allowErrors = true;
     await t.state({
