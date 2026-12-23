@@ -53,6 +53,29 @@ class Case {
     this.page = null;
     this.errors = []; // 页面报错（没接住的异常和 Promise）和控制台的 error
     this.allowErrors = false; // 用例故意摆出 400、500 这类响应时设 true：控制台里的那几条不算；脚本自己抛出来的错照样查
+    this.allowedStatus = new Set(); // allowStatus 登记的 HTTP 状态码：只放过浏览器为这几个状态码记的那条控制台报错
+  }
+
+  /**
+   * 只放过浏览器为这几个 HTTP 状态码记的那条控制台报错（Chromium 原文形如
+   * 「Failed to load resource: the server responded with a status of 409 (Conflict)」）：
+   * 别的状态码、别的控制台报错、没接住的异常照样算失败。allowErrors 原样保留，别的用例还在用。
+   */
+  allowStatus(...codes) {
+    for (const c of codes) this.allowedStatus.add(c);
+  }
+
+  /** 这条报错是不是被放过了的：allowErrors 放过全部控制台报错；allowStatus 只放过登记状态码的「Failed to load resource」那一条。 */
+  isAllowedError(e) {
+    const s = String(e);
+    if (this.allowErrors && s.startsWith("控制台：")) return true;
+    const m = /^控制台：Failed to load resource: the server responded with a status of (\d+)\b/.exec(s);
+    return !!m && this.allowedStatus.has(+m[1]);
+  }
+
+  /** 没被放过的报错（noErrors 和运行器失败时打印都用它）。 */
+  unallowedErrors() {
+    return this.errors.filter(e => !this.isAllowedError(e));
   }
 
   /** 起这条用例自己的仿真后端（open、state 会自动起）。 */
@@ -129,7 +152,7 @@ class Case {
     if (!util.isDeepStrictEqual(got, want)) throw new Error(`${msg}：是 ${util.inspect(got, { depth: 5 })}，应为 ${util.inspect(want, { depth: 5 })}`);
   }
   noErrors() {
-    const errs = this.allowErrors ? this.errors.filter(e => !e.startsWith("控制台：")) : this.errors;
+    const errs = this.unallowedErrors();
     if (errs.length) throw new Error("页面报错：\n" + errs.join("\n"));
   }
 
