@@ -528,3 +528,47 @@ func TestGitHubLink(t *testing.T) {
 		}
 	}
 }
+
+// 接口连上了却一直不回话、GitHub 也连不上或者不回话（国内最可能碰上的一种）：每一问各有时限，到点就改用 Mojang，
+// 不无限等下去，也不去下没有官方校验值的镜像文件。
+func TestAdoptiumGivesUpWhenOfficialSourcesHang(t *testing.T) {
+	useJavaPlatform(t, "windows", "amd64")
+	release := make(chan struct{})
+	stuck := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer stuck.Close()
+	defer close(release)
+	const ghHost = "github.example"
+	for name, github := range map[string]string{"GitHub 连上了不回话": stuck.URL, "GitHub 连不上": "https://" + ghHost + "/adoptium"} {
+		t.Run(name, func(t *testing.T) {
+			sourcesIn(t, "auto")
+			dials := offlineNet(t, ghHost)
+			body, _ := makeJREZipBytes(t, "good")
+			mirror := newSite(t, 0, map[string][]byte{dir17 + zip17New: body})
+			useAdoptium(t, stuck.URL, mirror.URL)
+			useGitHub(t, github)
+			old := adoptiumIndexWait
+			adoptiumIndexWait = 300 * time.Millisecond
+			t.Cleanup(func() { adoptiumIndexWait = old })
+
+			start := time.Now()
+			_, err := Ensure(context.Background(), 17, func(string, ...any) {}, nil, nil)
+			if err == nil || !strings.Contains(err.Error(), "取不到 GitHub 官方发布里的校验值") {
+				t.Fatalf("拿不到官方校验值，不该装成：%v", err)
+			}
+			if d := time.Since(start); d > 5*time.Second {
+				t.Fatalf("等了 %v，应在各自的时限内放弃", d)
+			}
+			if dials.count("launchermeta.mojang.com") == 0 {
+				t.Fatalf("应走到 Mojang 运行时那一步，拨过的主机：%v", dials.hosts)
+			}
+			if got := mirror.downloads(); len(got) != 0 {
+				t.Fatalf("没有官方校验值时不该去下镜像上的文件：%v", got)
+			}
+		})
+	}
+}
