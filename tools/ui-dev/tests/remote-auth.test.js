@@ -186,6 +186,20 @@ module.exports = {
     await page.click('.k-sbar [data-act="save"], .k-sbar .k-btn-pri');
     await page.waitForSelector(".k-sbar:not(.is-dirty)");
 
+    // 本来就登录着、向导填了一半时粘贴：页面不重装，填的都在
+    page = await t.open("#/new");
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click('.s3-play[data-play="vanilla"]');
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click("#wnav .wbtn-next");
+    await page.fill("#nw-port", "25599");
+    const again = page.waitForResponse(r => new URL(r.url()).pathname === "/api/app" && r.status() === 200);
+    await paste(page, "mock");
+    await again;
+    await t.until(async () => (await urlOf(page)) === "/next/#/new", "地址换回来");
+    await page.waitForTimeout(400);
+    t.eq(await page.inputValue("#nw-port"), "25599", "向导还在这一步，填的端口还在");
+
     // 令牌不对（重置过、抄错了）：照旧要登录，地址里也不留
     page = await t.open("#/settings/java", { token: null });
     await page.waitForSelector(LOGIN);
@@ -195,8 +209,8 @@ module.exports = {
     t.eq(await page.locator(LOGIN).count(), 1, "照旧要登录，只有一个登录框");
   },
 
-  "登录前发出的请求拖到登录成功以后才回 401：不再弹一次登录框；之后会话真的失效照样弹": async t => {
-    t.allowErrors = true;
+  "登录前发出的请求拖到登录成功以后才回 401：不再弹一次登录框，服务器列表照样拿得到；之后会话真的失效照样弹": async t => {
+    t.allowStatus(401);
     await t.state({
       platform: "linux", headless: true, requireLogin: true, local: false,
       listenMode: "lan", listenLan: true, lanActive: true, lanSet: true, lanPassword: "remote-pass-123",
@@ -215,12 +229,20 @@ module.exports = {
     await late;
     await page.waitForTimeout(400);
     t.eq(await page.locator(pw).count(), 0, "已经登录了，登录以前的请求回的 401 不该再弹登录框");
+    // 重装以后的页面不能搭上那个回 401 的请求：同名照样当场认出来
+    await page.click('.s3-play[data-play="vanilla"]');
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector("#nw-port");
+    await page.fill(".s3-ie.is-title", "机械动力整合包");
+    await page.locator(".s3-ie.is-title").blur();
+    await t.until(async () => (await page.textContent(".s3-name-err")).includes("已有同名服务器「机械动力整合包」"), "登录以后服务器列表拿得到");
+    await page.click("#wnav .wbtn-back");
+    await page.waitForSelector('.s3-play[data-play="mod"]');
 
     await t.state({ authSessions: [] }); // 会话过期，或者在「在线设备」里被踢掉
     await page.click('.s3-play[data-play="mod"]'); // 要读另一个核心的版本列表
     await page.waitForSelector(pw);
-    const unexpected = t.errors.filter(e => !e.includes("401"));
-    t.eq(unexpected, [], "除 401 外不应有别的报错");
   },
 
   "会话登录、X-CSRF-Token 写请求、退出当前登录与拒绝 ?token= 查询参数": async t => {
