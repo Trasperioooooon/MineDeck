@@ -3,6 +3,7 @@ package news
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -73,6 +74,13 @@ func (s *site) hits() []string     { s.mu.Lock(); defer s.mu.Unlock(); return sl
 func newService(t *testing.T, c *clock, dir string, urls ...string) *Service {
 	t.Helper()
 	return New(Options{Dir: dir, Version: "3.5.0", URLs: urls, Client: &http.Client{}, Now: c.now})
+}
+
+// unplugged 网线拔了。不拿「刚关掉的端口」当连不上：那个端口可能马上被别的测试用去。
+type unplugged struct{}
+
+func (unplugged) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("no such host")
 }
 
 func start() *clock {
@@ -176,11 +184,13 @@ func TestKeepsCacheWhenFailing(t *testing.T) {
 	if !slices.Equal(ids(st.Items), []string{"m1"}) || !strings.Contains(st.Failed, "HTTP 503") || st.Offline || st.Checked != "2026-12-23T09:30:00+09:00" {
 		t.Errorf("没取到时留着原来的，说明原因：%+v", st)
 	}
-	a.Close()
+	s.o.Client = &http.Client{Transport: unplugged{}}
 	if st = s.Refresh(bg); !st.Offline || st.Failed == "" || len(st.Items) != 1 {
 		t.Errorf("连不上：%+v", st)
 	}
-	if st = newService(t, c, t.TempDir(), a.URL).Get(bg, true); len(st.Items) != 0 || st.Items == nil || !st.Offline || st.Fetching {
+	s = newService(t, c, t.TempDir(), a.URL)
+	s.o.Client = &http.Client{Transport: unplugged{}}
+	if st = s.Get(bg, true); len(st.Items) != 0 || st.Items == nil || !st.Offline || st.Fetching {
 		t.Errorf("没有缓存又连不上：%+v", st)
 	}
 }
@@ -315,7 +325,7 @@ func TestCacheIsValidatedAgain(t *testing.T) {
 
 func TestSlowServerTimesOut(t *testing.T) {
 	old := tryTimeout
-	tryTimeout = 50 * time.Millisecond
+	tryTimeout = 500 * time.Millisecond // 好的那个地址也只有这么久，太短的话机器忙时会一起超时
 	t.Cleanup(func() { tryTimeout = old })
 	slow, good := newSite(t, feedOf(mod("slow"))), newSite(t, feedOf(mod("good")))
 	slow.block = make(chan struct{})
