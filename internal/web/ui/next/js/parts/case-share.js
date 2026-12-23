@@ -1,0 +1,289 @@
+// 「分享故障报告」弹窗（design-system/redesign/case-share.js）：控制台横幅、「故障记录」和 AI 助手共用。
+// 报告一段一行，除「故障」外都能去掉，展开看要发出去的原文；原因和解决办法能改。点「提交」才发到官网，没有自动发送。
+//
+// 要守住的一条：屏幕上的就是发出去的。所以提交、复制之前都先 settle：把改过的字存下（后端会再隐去里面的个人信息）、
+// 取一份最新的，和屏幕上的对不上就停下来让人再看一眼；提交时带上这一份的摘要，后端对不上也不发。
+
+import { isLeft } from "../core/api.js";
+import { h } from "../core/dom.js";
+import { openModal } from "../kit/confirm.js";
+import { copyText } from "../kit/copy.js";
+import { attachVScroll } from "../kit/scroll.js";
+import { errorState, skeletonRows } from "../kit/states.js";
+import { createSwitch } from "../kit/switch.js";
+import { setTip } from "../kit/tip.js";
+import { icon } from "../lib/icons.js";
+
+export const styles = ["parts/case.css"];
+
+const NOTE = "提交后仅 MineDeck 作者可见";
+const NOTE_TIP = "作者会从中整理出通用的解决办法并公开，不含原始报告";
+const MAX_EDIT = 160; // 后端按字节限 500，一个汉字 3 字节
+
+/** 和后端 tidy 一样整理：去掉两头空白和空行。比较「存进去的和写的是不是一样」用。 */
+const tidy = s => String(s || "").split("\n").map(x => x.trim()).filter(Boolean).join("\n");
+
+/**
+ * 不碰界面的那一半：报告、去掉了哪几段、改了还没存的字。
+ * api：{ get, put, post }；请求按先后编号，晚回来的旧结果不要。
+ */
+export function createCaseDraft({ api, inst, id }) {
+  const base = `/api/cases/${encodeURIComponent(id)}`;
+  const omit = new Set();
+  const edits = {}; // cause、fix：只放改过还没存的
+  let report = null;
+  let seq = 0;
+
+  const omitted = () => [...omit].sort();
+  const sections = () => (report && Array.isArray(report.sections) ? report.sections : []);
+  const textOf = s => (s.edit && edits[s.id] !== undefined ? tidy(edits[s.id]) : s.text || "");
+
+  async function refresh() {
+    const my = ++seq;
+    const q = omitted();
+    const r = await api.get(`${base}/report${q.length ? `?omit=${encodeURIComponent(q.join(","))}` : ""}`);
+    if (my !== seq) return false;
+    report = r;
+    return true;
+  }
+
+  /** 存下改动、取最新的报告；和屏幕上的一样时返回 true。 */
+  async function settle() {
+    const shown = new Map(sections().filter(s => !omit.has(s.id)).map(s => [s.id, textOf(s)]));
+    const sent = { ...edits };
+    if (Object.keys(sent).length) {
+      await api.put(`${base}/note`, { inst, ...sent });
+      for (const k of Object.keys(sent)) if (edits[k] === sent[k]) delete edits[k];
+    }
+    if (!(await refresh())) return false;
+    const now = sections().filter(s => !omit.has(s.id));
+    return now.length === shown.size && now.every(s => shown.get(s.id) === textOf(s));
+  }
+
+  return {
+    refresh,
+    settle,
+    sections,
+    textOf,
+    omit,
+    get masked() { return (report && report.masked) || []; },
+    get text() { return (report && report.text) || ""; },
+    edit(key, value) {
+      const s = sections().find(x => x.id === key);
+      if (s && tidy(value) === (s.text || "")) delete edits[key];
+      else edits[key] = value;
+    },
+    submit: () => api.post(`${base}/submit`, { omit: omitted(), digest: (report && report.digest) || "" }),
+  };
+}
+
+/** 打开弹窗；提交成功落定为 "sent"，否则 "closed"。 */
+export function openCaseShare({ api, inst, id }) {
+  const draft = createCaseDraft({ api, inst, id });
+  const open = new Set();
+  const rows = new Map(); // 段编号 → { el, sum, body, sw }
+  const scrolls = [];
+  let result = "closed";
+  let ctl = null;
+  let working = false;
+
+  const maskedEl = h("span", { class: "csr-mk" });
+  const listEl = h("div", { class: "csr-list" });
+  const noteEl = h("p", { class: "csr-note", text: NOTE, "data-tip": NOTE_TIP });
+
+  function setNote(text = NOTE, { bad = false, tip = NOTE_TIP } = {}) {
+    noteEl.textContent = text;
+    noteEl.classList.toggle("is-bad", bad);
+    if (bad) noteEl.setAttribute("role", "alert");
+    else noteEl.removeAttribute("role");
+    setTip(noteEl, tip);
+  }
+
+  function paintMasked() {
+    const n = draft.masked.reduce((a, m) => a + (m.count || 0), 0);
+    maskedEl.textContent = n ? `已隐去 ${n} 处个人信息` : "";
+    setTip(maskedEl, draft.masked.map(m => `${m.kind} ${m.count} 处`).join("\n"));
+  }
+
+  const sumText = s => (s.edit ? draft.textOf(s).replace(/\s+/g, " ") || "未填写" : s.summary || "");
+
+  function paintBody(s) {
+    const r = rows.get(s.id);
+    r.body.replaceChildren();
+    r.btn.setAttribute("aria-expanded", String(open.has(s.id)));
+    if (!open.has(s.id)) return;
+    if (s.edit) {
+      const ta = h("textarea", { class: "csr-ta", rows: "2", maxlength: String(MAX_EDIT), "aria-label": s.title, value: draft.textOf(s) });
+      ta.addEventListener("input", () => {
+        draft.edit(s.id, ta.value);
+        r.sum.textContent = sumText(s);
+        setNote();
+      });
+      r.body.appendChild(ta);
+    } else {
+      const pre = h("pre", { class: "csr-pre" + (s.log ? " is-term" : ""), tabindex: "0", text: draft.textOf(s) });
+      r.body.appendChild(pre);
+      scrolls.push(attachVScroll(pre));
+    }
+  }
+
+  /** 第一次整块画；之后只换变了的那几行，展开着的、正在打字的不动。 */
+  function paint() {
+    paintMasked();
+    const list = draft.sections();
+    const same = rows.size === list.length && list.every(s => rows.has(s.id));
+    if (!same) {
+      rows.clear();
+      listEl.replaceChildren();
+      for (const s of list) {
+        const sw = createSwitch({
+          ariaLabel: `包含${s.title}`,
+          checked: !draft.omit.has(s.id),
+          disabled: !!s.lock,
+          reason: s.lock ? "此项必须包含" : "",
+          onChange: on => {
+            if (on) draft.omit.delete(s.id);
+            else draft.omit.add(s.id);
+            rows.get(s.id).el.classList.toggle("is-off", !on);
+            setNote();
+            draft.refresh().then(ok => { if (ok) paintMasked(); }).catch(() => { /* 只为更新「已隐去几处」，提交前还会再取一次 */ });
+          },
+        });
+        const sum = h("span", { class: "csr-sum" });
+        const body = h("div", { class: "csr-body" });
+        const btn = h("button", {
+          type: "button",
+          class: "csr-x",
+          "aria-expanded": "false",
+          onclick: () => {
+            if (open.has(s.id)) open.delete(s.id);
+            else open.add(s.id);
+            paintBody(draft.sections().find(x => x.id === s.id) || s);
+          },
+        }, h("b", { text: s.title }), sum, h("span", { html: icon("chevronRight") }).firstElementChild);
+        const el = h("div", { class: "csr-row" + (draft.omit.has(s.id) ? " is-off" : ""), "data-sec": s.id }, h("div", { class: "csr-rh" }, sw.el, btn), body);
+        rows.set(s.id, { el, sum, body, btn, shown: null });
+        listEl.appendChild(el);
+      }
+    }
+    for (const s of list) {
+      const r = rows.get(s.id);
+      r.sum.textContent = sumText(s);
+      const text = draft.textOf(s);
+      if (r.shown !== text) {
+        r.shown = text;
+        paintBody(s);
+      }
+    }
+  }
+
+  async function load() {
+    listEl.replaceChildren(skeletonRows({ count: 6 }));
+    rows.clear();
+    syncButtons(true);
+    try {
+      await draft.refresh();
+      if (ctl.closed) return;
+      paint();
+      syncButtons(false);
+    } catch (e) {
+      if (isLeft(e)) { ctl.close("closed"); return; }
+      if (ctl.closed) return;
+      listEl.replaceChildren(errorState("无法读取故障报告", e, { onRetry: load }));
+    }
+  }
+
+  function syncButtons(off, label = "提交") {
+    ctl.setButton("copy", { disabled: off }, false);
+    ctl.setButton("send", { disabled: off, label }, false);
+  }
+
+  /** 忙着的时候整块锁住：不能再点第二下，也不能边发边改。 */
+  async function work(label, fn) {
+    if (working || ctl.closed) return;
+    working = true;
+    listEl.inert = true;
+    ctl.setBusy(true);
+    syncButtons(true, label);
+    setNote();
+    try {
+      await fn();
+    } catch (e) {
+      if (isLeft(e)) { ctl.setBusy(false); ctl.close("closed"); return; }
+      if (e && e.status === 409) await recheck();
+      else setNote(label === "正在提交…" ? "提交失败，可稍后重试或复制报告" : "无法整理报告，请稍后重试", { bad: true, tip: (e && (e.hint || e.message)) || "" });
+    } finally {
+      working = false;
+      listEl.inert = false;
+      if (!ctl.closed) {
+        ctl.setBusy(false);
+        if (result !== "sent") syncButtons(false);
+      }
+    }
+  }
+
+  async function recheck() {
+    try { await draft.refresh(); } catch (e) { if (isLeft(e)) throw e; }
+    paint();
+    setNote("内容已更新，请确认后再次提交", { bad: true, tip: "" });
+  }
+
+  const send = () => work("正在提交…", async () => {
+    if (!(await draft.settle())) {
+      paint();
+      setNote("内容已更新，请确认后再次提交", { bad: true, tip: "" });
+      return;
+    }
+    paint();
+    await draft.submit();
+    result = "sent";
+    paintSent();
+  });
+
+  const copy = () => work("提交", async () => {
+    await draft.settle(); // 复制的是隐去以后的，和屏幕上的不一样也照复制，同时把屏幕换成新的
+    paint();
+    if (await copyText(draft.text)) {
+      await ctl.setButton("copy", { label: "已复制", icon: "check" }, false);
+      setTimeout(() => { if (!ctl.closed && result !== "sent") ctl.setButton("copy", { label: "复制报告", icon: "copy" }, false); }, 1200);
+    }
+  });
+
+  function paintSent() {
+    ctl.dlg.classList.add("is-sent");
+    maskedEl.textContent = "";
+    ctl.extra.replaceChildren(h("div", { class: "csr-ok", role: "status" },
+      h("span", { class: "csr-okg", html: icon("check") }),
+      h("b", { text: "报告已提交" }),
+      h("span", { text: "可在「故障记录」中撤回" })));
+    const done = h("button", { type: "button", class: "k-btn k-btn-pri", text: "完成", onclick: () => ctl.close("sent") });
+    ctl.acts.replaceChildren(done);
+    done.focus({ preventScroll: true });
+  }
+
+  const { promise } = openModal({
+    title: "分享故障报告",
+    width: 600,
+    headAction: [
+      maskedEl,
+      h("button", { type: "button", class: "k-btn-ico", "aria-label": "关闭", html: icon("x"), onclick: () => { if (!working) ctl.close(result); } }),
+    ],
+    extra: () => listEl,
+    buttons: [
+      { key: "copy", label: "复制报告", icon: "copy", disabled: true, onClick: () => { copy(); return false; } },
+      { key: "send", label: "提交", tone: "primary", disabled: true, onClick: () => { send(); return false; } },
+    ],
+    backdropClose: false,
+    onMount: api => {
+      ctl = api;
+      api.dlg.classList.add("csr-dlg");
+      api.acts.prepend(noteEl);
+      scrolls.push(attachVScroll(listEl));
+      load();
+    },
+  });
+  return promise.then(() => {
+    scrolls.forEach(s => s.destroy());
+    return result;
+  });
+}

@@ -45,6 +45,7 @@ export function createViews(ctx) {
     } else {
       msgsEl.appendChild(renderItemNode(it, itemHandlers()));
     }
+    ctx.caseEntry.keepLast();
     scrollChatBottom(false);
   }
 
@@ -204,6 +205,7 @@ export function createViews(ctx) {
     // 已经在的不重新插：重新插入会让输入框失去焦点
     if (footEl.firstChild !== ctx.composer.el || footEl.lastChild !== ctx.dock.el) footEl.replaceChildren(ctx.composer.el, ctx.dock.el);
     syncFoot();
+    ctx.caseEntry.keepLast();
     requestAnimationFrame(() => scrollChatBottom(true));
   }
 
@@ -231,5 +233,5 @@ export function createViews(ctx) {
     renderChatView();
   }
 
-  return { renderBody, patchItemDom, removeItemDom, syncFoot, scrollChatBottom };
+  return { renderBody, patchItemDom, removeItemDom, syncFoot, scrollChatBottom, messagesEl: () => msgsEl };
 }

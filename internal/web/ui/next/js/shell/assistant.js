@@ -13,6 +13,8 @@ import { ms, reduced } from "../core/motion.js";
 import * as router from "../core/router.js";
 import { toast } from "../kit/toast.js";
 import { icon } from "../lib/icons.js";
+import { styles as caseStyles } from "../parts/case-share.js";
+import { createCaseEntry } from "./assistant/case-entry.js";
 import { createComposer } from "./assistant/composer.js";
 import { createDock } from "./assistant/dock.js";
 import { createHeader } from "./assistant/header.js";
@@ -44,7 +46,7 @@ function saveWidth(w) {
 export function mountAssistant(shell) {
   if (ctrl) return ctrl;
 
-  router.loadStyles(["pages/assistant.css"]).catch(reportError);
+  router.loadStyles(["pages/assistant.css", ...caseStyles]).catch(reportError);
 
   const state = {
     open: false,
@@ -115,6 +117,8 @@ export function mountAssistant(shell) {
   const dock = createDock(ctx);
   const list = createList(ctx);
   const session = createSession(ctx);
+  const caseEntry = createCaseEntry(ctx);
+  ctx.caseEntry = caseEntry;
   const views = createViews(ctx);
   ctx.header = header;
   ctx.models = models;
@@ -232,6 +236,8 @@ export function mountAssistant(shell) {
       if (state.view === "chat") ctx.ui.renderBody();
       syncDockBadge();
       ctx.ui.syncFoot();
+      caseEntry.stop(); // 换了会话，或者整份重发（重连）：上一份的那一行不留
+      caseEntry.check();
       session.renewStaleEmpty();
       return;
     }
@@ -319,6 +325,7 @@ export function mountAssistant(shell) {
       }
       syncDockBadge();
       ctx.ui.syncFoot();
+      if (!s.busy) caseEntry.check();
     }
   }
 
@@ -336,6 +343,7 @@ export function mountAssistant(shell) {
     }
     syncDockBadge();
     await session.loadStatusAndSessions({ autoOpenSession: true });
+    caseEntry.check();
     if (state.open && state.view === "chat") {
       requestAnimationFrame(() => composer.focus());
     }
@@ -348,6 +356,7 @@ export function mountAssistant(shell) {
     state.editingListId = "";
     state.confirmDelId = "";
     dock.stopTimer();
+    caseEntry.stop();
     models.closePop();
     shell.setAIActive(false);
     syncDockBadge();
@@ -456,6 +465,7 @@ export function mountAssistant(shell) {
     removeItemDom: views.removeItemDom,
     syncFoot: views.syncFoot,
     scrollBottom: views.scrollChatBottom,
+    messagesEl: views.messagesEl,
     renderHeader: () => header.render(),
     syncDockBadge,
   };

@@ -31,12 +31,14 @@ import {
   pickLanIP,
   togglePin,
 } from "../../parts/inst-util.js";
+import { openCaseList } from "../../parts/case-list.js";
+import { styles as caseStyles } from "../../parts/case-share.js";
 import { openPendingDialog } from "../../parts/pending-dialog.js";
 import { openReinstallCoreDialog, reinstallWhyOf } from "../../parts/reinstall-core-dialog.js";
 import { askVoiceBeforeStart, styles as voiceStyles } from "../../parts/voice-setup.js";
 import { mountConsole } from "./console.js";
 
-export const styles = ["pages/inst.css", ...voiceStyles];
+export const styles = ["pages/inst.css", ...caseStyles, ...voiceStyles];
 
 const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
 const HYBRID_CORES = new Set(["mohist", "banner"]);
@@ -679,6 +681,14 @@ export function mount(ctx) {
             disabled: !!rcWhy,
             reason: rcWhy,
             onSelect: () => ctx.run(() => openReinstallCoreDialog(ctx, inst)),
+          },
+          {
+            label: "故障记录…",
+            icon: "clock",
+            onSelect: () => ctx.run(async () => {
+              const changed = await openCaseList({ api: ctx.api, inst: inst.name });
+              if (changed && activeTabHandle && typeof activeTabHandle.onCasesChanged === "function") activeTabHandle.onCasesChanged();
+            }),
           },
           { sep: true },
           {

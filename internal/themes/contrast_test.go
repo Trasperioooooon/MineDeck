@@ -391,6 +391,7 @@ func nextChecks() []check {
 		{fg: "--term-muted", bg: "--term-bg", min: 4.5},
 		{fg: "--term-fg", bg: "--term-err-bg", base: "--term-bg", min: 4.5},
 		{fg: "--term-fg", bg: "--term-warn-bg", base: "--term-bg", min: 4.5},
+		{fg: "--term-fg", bg: "--term-ok-bg", base: "--term-bg", min: 4.5},
 		{fg: "--term-muted", bg: "--term-pre-bg", base: "--term-bg", min: 4.5},
 		// ---- 阶段 4 结束 ----
 		// ---- 阶段 5：全局设置、引导页、下载与更新 ----
@@ -482,6 +483,7 @@ var nextExempt = map[string]string{
 	"--term-cmd-hov":   "终端发送图标按钮悬停底色",
 	"--term-err-ring":  "终端报错横幅内描边，图形，不承载字",
 	"--term-warn-ring": "终端提醒横幅内描边，图形，不承载字",
+	"--term-ok-ring":   "终端已恢复横幅内描边，图形，不承载字",
 	"--term-focus":     "终端命令行聚焦内描边，图形，不承载字",
 	"--term-thumb":     "终端细滚动条滑块，图形，不承载字",
 	"--term-thumb-hov": "终端细滚动条滑块悬停，图形，不承载字",

@@ -1,7 +1,8 @@
-// 分享故障案例（2026-12-23 第一稿，等作者定）。详情页控制台、AI 助手和「···」里的「故障记录」共用这一份。样式在 case-share.css，前缀 csh-。
+// 分享故障案例（2026-12-23 作者定）。详情页控制台、AI 助手和「···」里的「故障记录」共用这一份。样式在 case-share.css，前缀 csh-。
 //
-// 照搬的做法：VS Code 的「报告问题」——要发的内容一段一段列出来，每段能关掉、能展开看原文；内容太长时全文放进剪贴板，再打开 GitHub 让人粘贴。
-//   Firefox 的崩溃报告——写明提交以后公开可见。删掉的：VS Code 的问题类型下拉、相似问题列表、登录后直接上传；Firefox 的邮箱、「总是发送」。
+// 照搬的做法：VS Code 的「报告问题」——要发的内容一段一段列出来，每段能关掉、能展开看原文；内容太长时点一下提交。
+//   Firefox 的崩溃报告——写明提交以后谁能看见。删掉的：VS Code 的问题类型下拉、相似问题列表、登录后直接上传；Firefox 的邮箱、「总是发送」。
+// 提交到哪里（作者 12-23 定）：只提交到官网的接收程序，不用 GitHub 账号，只有作者看得到；连不上时用「复制报告」发群里。第一稿是复制后打开 GitHub，已去掉。
 // 没有照搬、MineDeck 自己定的：每次单独确认，没有「以后自动发送」；看到的就是发出去的，玩家名、服务器名、IP、网址、路径在列出来之前已经换掉（换掉的地方浅色标出）。
 //
 // 什么时候出来：
@@ -10,8 +11,9 @@
 //   · 什么都没改、重启就好了的，不出现。
 //   · 点 × 收起，记录还在「···」→「故障记录…」里，能再分享、能删除。
 // 「故障」一段不能关：没有它，别人对不上号。原因和解决办法由 AI 写好或自己写，都能改；空着也能发。
+// 提交以后，「故障记录」里那一行的「查看并分享报告」换成「撤回」；删除一条已提交的记录要先确认（删了就撤不回来）。
 // 文案 2026-12-23 交 Gemini 审过一遍，照它改了六处。
-// 草图参数（在 detail.html 上）：diag=solved|solvedq，cs=share|open|copied|list|none；助手里是 assistant2.html?st=case。内容都是示例。
+// 草图参数（在 detail.html 上）：diag=solved|solvedq，cs=share|open|sent|fail|list|none；助手里是 assistant2.html?st=case。内容都是示例。
 (() => {
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const ic = n => `<i data-ic="${n}"></i>`, mk = s => esc(s).replace(/&lt;(玩家\d+|IP 地址|服务器名|用户名|服务器文件夹|网址)&gt;/g, "<mark>$1</mark>");
@@ -51,18 +53,20 @@ net.minecraftforge.fml.LoadingFailedException: Loading errors encountered: [
   const row = s => { const o = open.has(s.id), on = !off.has(s.id);
     return `<div class="csh-r${on ? "" : " off"}" data-id="${s.id}"><div class="csh-rh"><button type="button" role="switch" class="csh-sw" aria-checked="${on}" aria-label="包含${s.n}"${s.lock ? ` aria-disabled="true" title="此项必须包含"` : ""}></button><button type="button" class="csh-x" aria-expanded="${o}"><b>${s.n}</b><span>${esc(s.s || "未填写")}</span>${ic("chevronRight")}</button></div>`
       + (o ? `<div class="csh-c">${s.edit ? `<textarea data-ed="${s.id}" maxlength="500" aria-label="${s.n}">${esc(s.s)}</textarea>` : `<pre${s.term ? ` class="t"` : ""}>${s.term ? mk(s.t).replace(/^(.*(?:ERROR|FATAL|Exception).*)$/gm, "<em>$1</em>") : mk(s.t)}</pre>`}</div>` : "") + `</div>`; };
+  let fail = false;
   function share() {
     show(head("分享故障报告", `<small title="玩家名 2 处&#10;IP 地址 3 处&#10;服务器名 1 处&#10;文件夹路径 1 处">已隐去 7 处个人信息</small>`)
       + `<div class="csh-w"><div class="csh-l">${SEC.map(row).join("")}</div></div>`
-      + `<div class="csh-f"><p>在 GitHub 上提交后公开显示</p><button type="button" class="csh-b" data-copy>${ic("copy")}复制报告</button><button type="button" class="csh-b p" data-go>${ic("link")}复制并打开 GitHub</button></div>`, 600);
+      + `<div class="csh-f"><p title="作者会从中整理出通用的解决办法并公开，不含原始报告">${fail ? `<em>提交失败，可稍后重试或复制报告</em>` : "提交后仅 MineDeck 作者可见"}</p><button type="button" class="csh-b" data-copy>${ic("copy")}复制报告</button><button type="button" class="csh-b p" data-go>提交</button></div>`, 600);
   }
-  const copied = () => show(head("分享故障报告") + `<div class="csh-ok"><span class="g">${ic("check")}</span><h4>报告已复制</h4><p>在 GitHub 页面中，粘贴到「报告」一栏后提交</p></div><div class="csh-f"><p></p><button type="button" class="csh-b" data-share>返回</button><button type="button" class="csh-b" data-copy>${ic("copy")}重新复制</button><button type="button" class="csh-b p" data-close>完成</button></div>`, 440);
-  const list = a => show(head("故障记录") + `<div class="csh-w"><div class="csh-l">${a.length ? a.map(c => `<div class="csh-i"><span class="st${c.ok ? "" : " o"}" title="${c.ok ? "已解决" : "尚未确认解决"}">${ic(c.ok ? "check" : "clock")}</span><div class="m"><b>${c.n}</b><span>${c.s}${c.shared ? " · 已复制报告" : ""}</span></div><time>${c.t}</time>`
-      + (c.ok ? `<button type="button" class="csh-ib" data-share aria-label="查看并分享报告" title="查看并分享报告">${ic("share")}</button>` : `<button type="button" class="csh-ib" data-done aria-label="标记为已解决" title="标记为已解决">${ic("check")}</button>`) + `<button type="button" class="csh-ib d" data-del aria-label="删除" title="删除">${ic("trash")}</button></div>`).join("") : `<div class="csh-e">暂无故障记录</div>`}</div></div>`, 520);
+  const sent = () => show(head("分享故障报告") + `<div class="csh-ok"><span class="g">${ic("check")}</span><h4>报告已提交</h4><p>可在「故障记录」中撤回</p></div><div class="csh-f"><p></p><button type="button" class="csh-b p" data-close>完成</button></div>`, 440);
+  const list = a => show(head("故障记录") + `<div class="csh-w"><div class="csh-l">${a.length ? a.map(c => `<div class="csh-i"><span class="st${c.ok ? "" : " o"}" title="${c.ok ? "已解决" : "尚未确认解决"}">${ic(c.ok ? "check" : "clock")}</span><div class="m"><b>${c.n}</b><span>${c.s}${c.shared ? " · 已提交" : ""}</span></div><time>${c.t}</time>`
+      + (c.shared ? `<button type="button" class="csh-ib" data-undo aria-label="撤回提交" title="撤回提交">${ic("archiveRestore")}</button>` : c.ok ? `<button type="button" class="csh-ib" data-share aria-label="查看并分享报告" title="查看并分享报告">${ic("share")}</button>` : `<button type="button" class="csh-ib" data-done aria-label="标记为已解决" title="标记为已解决">${ic("check")}</button>`) + `<button type="button" class="csh-ib d" data-del aria-label="删除" title="删除">${ic("trash")}</button></div>`).join("") : `<div class="csh-e">暂无故障记录</div>`}</div></div>`, 520);
   function click(e) {
     if (e.target === m) return close();
     const t = e.target.closest("button"); if (!t) return; const d = t.dataset, r = t.closest(".csh-r");
-    if ("close" in d) close(); else if ("share" in d) share(); else if ("go" in d) copied();
+    if ("close" in d) close(); else if ("share" in d) share(); else if ("go" in d) sent();
+    else if ("undo" in d) { CASES.find(c => c.shared).shared = 0; list(CASES); }
     else if ("copy" in d) { const o = t.innerHTML; t.innerHTML = KIT.icon("check") + "已复制"; setTimeout(() => { t.innerHTML = o; }, 1200); }
     else if ("del" in d) { t.closest(".csh-i").animate([{}, { opacity: 0, transform: "translateX(32px)" }], { duration: 160 }).onfinish = () => t.closest(".csh-i").remove(); }
     else if ("done" in d) { const c = CASES[1]; c.ok = 1; c.s = "最大内存 4 GB → 6 GB 后恢复"; list(CASES); }
@@ -70,6 +74,6 @@ net.minecraftforge.fml.LoadingFailedException: Loading errors encountered: [
       const n = document.createElement("div"); n.innerHTML = row(s); KIT.hydrate(n); r.replaceWith(n.firstElementChild); }
   }
   document.addEventListener("keydown", e => { if (e.key === "Escape" && m) { e.stopPropagation(); close(); } }, true);
-  window.CASE = { share, list: () => list(CASES), start: k => { if (k === "open") { open.add("fix"); open.add("log"); } ({ share, open: share, copied, list: () => list(CASES), none: () => list([]) })[k]?.(); },
+  window.CASE = { share, list: () => list(CASES), start: k => { if (k === "open") { open.add("fix"); open.add("log"); } fail = k === "fail"; ({ share, open: share, sent, fail: share, list: () => list(CASES), none: () => list([]) })[k]?.(); },
     chat: () => `<div class="csh-a">${ic("check")}<span>服务器已恢复运行</span><button type="button" class="csh-b" onclick="CASE.share()">查看并分享报告</button></div>` };
 })();

@@ -33,11 +33,11 @@
 .csh-c textarea { display: block; min-height: 58px; resize: none; border: 1px solid var(--border); outline: 0; background: var(--field); color: var(--text); font: 13px/20px var(--font); }
 .csh-c textarea:focus { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
 .csh-f { flex: none; display: flex; align-items: center; gap: 8px; }
-.csh-f p { flex: 1; min-width: 0; margin: 0; padding-left: 12px; font-size: 12.5px; line-height: 20px; color: var(--muted); }
+.csh-f p { flex: 1; min-width: 0; margin: 0; padding-left: 12px; font-size: 12.5px; line-height: 20px; color: var(--muted); } .csh-f p em { font-style: normal; color: var(--danger-text); }
 .csh-b { height: 36px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--border); background: var(--control); color: var(--text); font: 500 13px/20px var(--font); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
 .csh-b:hover { background: var(--control-hov); } .csh-b .ico { width: 15px; height: 15px; }
 .csh-b.p { background: var(--accent-solid); color: var(--on-accent); border-color: transparent; font-weight: 600; } .csh-b.p:hover { background: var(--accent-solid-hov); }
-/* 已复制、页面已打开 */
+/* 已提交 */
 .csh-ok { border-radius: 18px; padding: 28px 24px; background: color-mix(in srgb, var(--surface-2) 70%, var(--surface)); display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .csh-ok .g { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--success-subtle); color: var(--success-text); } .csh-ok .g .ico { width: 20px; height: 20px; }
 .csh-ok h4 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; } .csh-ok p { margin: 0; font-size: 13px; line-height: 21px; color: var(--muted); }
