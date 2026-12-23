@@ -198,7 +198,7 @@ func TestProviderSettingsAndKeyRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := s.View()
-	if !v.Enabled || !v.KeySet || v.Provider.BaseURL != "https://api.deepseek.com" || v.Provider.Model != "deepseek-v4-flash" || v.Provider.Protocol != OpenAI {
+	if !v.Enabled || !v.KeySet || v.Provider.BaseURL != "https://api.deepseek.com" || v.Provider.Model != "deepseek-flash" || v.Provider.Protocol != OpenAI {
 		t.Fatalf("选了预设应填好地址和建议模型：%+v", v)
 	}
 	slot := keyName(v.Active)

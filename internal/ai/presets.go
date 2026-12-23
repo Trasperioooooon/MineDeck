@@ -79,8 +79,8 @@ const CustomID = "custom"
 
 var presets = []Preset{
 	{
-		ID: "deepseek", Name: "DeepSeek", Protocol: OpenAI, BaseURL: "https://api.deepseek.com", Model: "deepseek-v4-flash", Domestic: true,
-		Models: []string{"deepseek-flash", "deepseek-v4-pro"},
+		ID: "deepseek", Name: "DeepSeek", Protocol: OpenAI, BaseURL: "https://api.deepseek.com", Model: "deepseek-flash", Domestic: true,
+		Models: []string{"deepseek-v4-pro"},
 		Note: "官方文档现在写的模型名是 deepseek-flash 和 deepseek-v4-pro；旧名 deepseek-v4-flash 对应的模型已经下线，" +
 			"为了兼容暂时转给 deepseek-flash 应答、按同样的价格计费；deepseek-chat、deepseek-reasoner 已于 2026-07-24 下线（核实：官方更新日志，2026-12-23）。思考模式下请求带工具时，每条助手消息都要把 reasoning_content 原样传回，没调用工具的那几轮也要，否则会 400" +
 			"（核实：官方思考模式文档）；这里总是传回，没有的补空串（空串是否被接受未核实，需实测）。",

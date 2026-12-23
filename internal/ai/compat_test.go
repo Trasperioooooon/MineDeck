@@ -12,7 +12,7 @@ import (
 // 取不到模型列表时的建议：默认的在最前，官方文档现在写的名字也在里面，不重复。
 func TestSuggestedModels(t *testing.T) {
 	for id, want := range map[string][]string{
-		"deepseek": {"deepseek-v4-flash", "deepseek-flash", "deepseek-v4-pro"},
+		"deepseek": {"deepseek-flash", "deepseek-v4-pro"},
 		"qwen":     {"qwen-plus", "qwen3.7-plus", "qwen3.8-flash", "qwen4-max"},
 		"claude":   {"claude-opus-5-6"},
 	} {
