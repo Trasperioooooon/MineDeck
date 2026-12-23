@@ -11,13 +11,13 @@ aliases: []
 draft: false
 ---
 
-MineDeck runs on 64-bit Windows with a Simplified Chinese interface. Below are the supported environment requirements and functional limits.
+Stable MineDeck releases run on 64-bit Windows with a Simplified Chinese interface. Below are the environment requirements and functional limits of the Windows version; for the headless Linux build in beta releases, see [Install on a Linux Server](./linux-install.md).
 
 ## Environment requirements {#requirements}
 
 | Item | Requirement & behavior |
 | --- | --- |
-| **Operating system** | **Windows 10 / 11 64-bit only**. macOS and Linux builds are not provided. |
+| **Operating system** | **Windows 10 / 11 64-bit**. The headless Linux build currently ships with beta releases only; macOS builds are not provided. |
 | **Desktop UI language** | Simplified Chinese. |
 | **Desktop window** | Uses built-in **WebView2**; falls back to the system default browser if WebView2 is missing. |
 | **Java runtime** | No manual pre-install needed. MineDeck scans the Windows Registry, `JAVA_HOME`, `PATH`, and common install folders at launch, and downloads isolated portable Java into `runtimes/` when needed without altering system environment variables. |

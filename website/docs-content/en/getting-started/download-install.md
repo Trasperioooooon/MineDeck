@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-MineDeck is a single portable executable for **64-bit Windows** with no installer. Its interface is in Simplified Chinese and runs inside Windows WebView2 (falling back to your default browser if WebView2 is absent).
+MineDeck is a single portable executable with no installer. This page covers the **64-bit Windows** version; beta releases also include a headless Linux build, see [Install on a Linux Server](./linux-install.md). The interface is in Simplified Chinese and runs inside Windows WebView2 (falling back to your default browser if WebView2 is absent).
 
 ## Release channels {#channel}
 
