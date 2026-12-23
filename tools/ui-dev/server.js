@@ -8489,13 +8489,14 @@ async function casesHandler(state, req, res, p, m, u) {
   const S = state.cases;
   // 反馈 MineDeck 的问题（internal/cases/feedback.go）：空着的不列、接着用；提交过的不能再改
   if (p === "/api/feedback" && m === "GET") {
-    return ok(res, S.bugs.filter(b => b.problem).map(b => ({ id: b.id, title: b.problem.split("\n")[0], by: b.by, session: b.session, opened: b.opened, submitted: b.submitted, unsure: b.unsure }))), true;
+    return ok(res, S.bugs.filter(b => b.problem || b.steps || b.expect || b.submitted).map(b => ({ id: b.id, title: b.problem.split("\n")[0] || "未填写问题", by: b.by, session: b.session, opened: b.opened, submitted: b.submitted, unsure: b.unsure }))), true;
   }
   const fm = p.match(/^\/api\/feedback(?:\/([^/]+))?$/);
   if (fm && (m === "POST" || m === "PUT")) {
+    if (S.delay && S.delayOn === "feedback") await new Promise(r => setTimeout(r, S.delay));
     const b = await readBody(req) || {};
     S.calls.push({ m, act: "feedback", ...b });
-    let x = fm[1] ? S.bugs.find(y => y.id === fm[1] && (!y.submitted || y.unsure)) : S.bugs.find(y => !y.problem && !y.steps && !y.expect);
+    let x = fm[1] ? S.bugs.find(y => y.id === fm[1] && (!y.submitted || y.unsure)) : S.bugs.find(y => !y.problem && !y.steps && !y.expect && !y.submitted);
     if (fm[1] && !x) return err(res, 404, "没有这条故障记录"), true;
     if (!x) S.bugs.unshift(x = { id: `c_n${String(S.bugs.length).padStart(11, "0")}`, problem: "", steps: "", expect: "", by: "", session: "", opened: new Date().toISOString(), submitted: false });
     for (const k of ["problem", "steps", "expect"]) if (k in b) x[k] = caseMask(S, b[k]);

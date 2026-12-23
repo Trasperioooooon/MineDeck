@@ -81,7 +81,7 @@ export function createCaseEntry(ctx) {
           if (opening) return;
           opening = true;
           try {
-            await open();
+            if (await open() === "sent") drop(key); // AI 正忙时 check 不看，这里直接收起
           } catch (e) {
             toastErr("无法打开报告", e);
           } finally {

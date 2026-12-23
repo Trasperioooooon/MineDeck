@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +22,7 @@ import (
 	"minedeck/internal/diag"
 	"minedeck/internal/dl"
 	"minedeck/internal/inst"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/ops"
 	"minedeck/internal/tasks"
@@ -69,17 +71,7 @@ func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.P
 	p.Env.Props = props
 	p.Known.Add(known)
 	p.Known.Players = append(p.Known.Players, slices.Concat(cases.PlayersIn(lines), cases.PlayersIn(strings.Split(p.Crash, "\n")))...)
-	if u, _ := redactIdentity(runtime.GOOS, os.Getenv, os.Hostname); u != "" {
-		p.Known.User = u
-	}
-	if tun != nil {
-		for _, t := range tun.List() {
-			p.Known.Hosts = append(p.Known.Hosts, t.PublicAddr, hostOf(t.PublicAddr), t.ServerAddr)
-			if t.Bound == name {
-				p.Known.Servers = append(p.Known.Servers, t.Name)
-			}
-		}
-	}
+	p.Known.Add(machineNames(tun, func(t tunnel.Status) bool { return t.Bound == name }))
 	return p, nil
 }
 
@@ -93,18 +85,43 @@ func knownNames(i *inst.Instance) (cases.Known, map[string]string) {
 		Worlds: append(worldNames(i.Dir), props["level-name"]), Hosts: []string{props["server-ip"]}, Players: listedPlayers(i.Dir)}, props
 }
 
-// commonProbe 和哪台服务器都无关的环境，和全部服务器的名字：反馈里可能提到任何一台。
-func commonProbe(mgr *inst.Manager, tun *tunnel.Manager) (cases.Env, cases.Known) {
+// machineNames 这台电脑上、和单台服务器无关的：系统用户名、隧道和云服务器的地址与名字。named 决定哪些隧道的名字也算。
+func machineNames(tun *tunnel.Manager, named func(tunnel.Status) bool) cases.Known {
 	var k cases.Known
-	k.User, _ = redactIdentity(runtime.GOOS, os.Getenv, os.Hostname)
-	for _, i := range mgr.List() {
-		one, _ := knownNames(i)
-		k.Add(one)
+	if u, _ := redactIdentity(runtime.GOOS, os.Getenv, os.Hostname); u != "" {
+		k.Users = append(k.Users, u)
 	}
 	if tun != nil {
 		for _, t := range tun.List() {
 			k.Hosts = append(k.Hosts, t.PublicAddr, hostOf(t.PublicAddr), t.ServerAddr)
-			k.Servers = append(k.Servers, t.Name)
+			if named(t) {
+				k.Servers = append(k.Servers, t.Name)
+			}
+		}
+	}
+	cfg := app.GetConfig()
+	k.Hosts = append(k.Hosts, cfg.PublicHost, cfg.FrpsAddr, hostOf(cfg.FrpsAddr))
+	for _, s := range app.ListCloudServers() {
+		k.Servers = append(k.Servers, s.Name)
+		k.Hosts = append(k.Hosts, s.SSHHost, s.PublicAddr, hostOf(s.PublicAddr))
+		if u, err := url.Parse(s.URL); err == nil {
+			k.Hosts = append(k.Hosts, u.Hostname())
+		}
+		if !slices.Contains([]string{"root", "ubuntu", "debian", "centos", "admin", "ec2-user"}, s.SSHUser) { // 系统镜像自带的，谁都一样
+			k.Users = append(k.Users, s.SSHUser)
+		}
+	}
+	return k
+}
+
+// commonProbe 和哪台服务器都无关的环境，和全部服务器的名字：反馈里可能提到任何一台。
+func commonProbe(mgr *inst.Manager, tun *tunnel.Manager) (cases.Env, cases.Known) {
+	k := machineNames(tun, func(tunnel.Status) bool { return true })
+	for _, i := range mgr.List() {
+		one, _ := knownNames(i)
+		k.Add(one)
+		if mcsrc.KindOf(i.Core) == mcsrc.KindProxy { // 代理端没有玩家名单文件，进过服的只在控制台里
+			k.Players = append(k.Players, cases.PlayersIn(i.Console.Lines())...)
 		}
 	}
 	return cases.Env{App: app.Version, OS: app.OSVersion()}, k
@@ -213,9 +230,13 @@ func configStamps(mgr *inst.Manager, name string) map[string]string {
 			add(d.Name(), d)
 		}
 	}
+	home, err := inst.RealPathStrict(i.Dir)
+	if err != nil {
+		return out
+	}
 	for _, root := range append(configRoots(i), "kubejs", "scripts") {
 		root = filepath.FromSlash(root)
-		if st, err := os.Lstat(filepath.Join(i.Dir, root)); err != nil || !st.IsDir() { // 链接和目录联接都不是 IsDir
+		if real, err := inst.RealPathStrict(filepath.Join(i.Dir, root)); err != nil || !inst.InsideReal(home, real) { // 整个文件夹链接到了别处
 			continue
 		}
 		kids, _ := os.ReadDir(filepath.Join(i.Dir, root))

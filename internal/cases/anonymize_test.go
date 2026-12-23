@@ -12,7 +12,7 @@ import (
 )
 
 var known = Known{Players: []string{"123456", "Steve_01", "Tom", "小明同学", "create"}, Servers: []string{"周末生存服", "weekend-smp"}, Worlds: []string{"world", "MyBase2024"},
-	Hosts: []string{"127.0.0.1", "frp-abc.example-tunnel.xyz:34567", "frp-abc.example-tunnel.xyz"}, Dirs: []string{`D:\Games\My Servers\weekend-smp`}, User: "zhangsan", Keep: []string{"create"}}
+	Hosts: []string{"127.0.0.1", "frp-abc.example-tunnel.xyz:34567", "frp-abc.example-tunnel.xyz"}, Dirs: []string{`D:\Games\My Servers\weekend-smp`}, Users: []string{"zhangsan"}, Keep: []string{"create"}}
 
 func TestPublicText(t *testing.T) {
 	p := NewPublic(nil, known)

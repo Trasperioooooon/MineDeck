@@ -102,4 +102,24 @@ func TestSaveBug(t *testing.T) {
 	if err := b.s.Withdraw(t.Context(), id); err != nil || b.s.Feedback()[0].Submitted {
 		t.Error(err)
 	}
+	// 只写了步骤、把问题删空了：都还列得出来，不能找不回
+	if _, err := b.s.SaveBug(id, BugEdit{Problem: ptr("")}); err != nil || b.s.Feedback()[0].Title != "未填写问题" {
+		t.Errorf("%v %+v", err, b.s.Feedback())
+	}
+	if other, _ := b.s.SaveBug("", BugEdit{}); other == id || len(b.s.Feedback()) != 1 {
+		t.Error("写了一半的不能当成空的接着用")
+	}
+	// 没等到回应的，全删空了也要列着，不然撤不回
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(504) })
+	id, _ = b.s.SaveBug("", BugEdit{Problem: ptr("x")})
+	r, _ = b.s.Report(id, nil)
+	if err := b.s.Submit(t.Context(), id, nil, r.Digest); err == nil {
+		t.Fatal("应报没等到回应")
+	}
+	if _, err := b.s.SaveBug(id, BugEdit{Problem: ptr("")}); err != nil {
+		t.Fatal(err)
+	}
+	if other, _ := b.s.SaveBug("", BugEdit{}); other == id || len(b.s.Feedback()) != 2 {
+		t.Errorf("%+v", b.s.Feedback())
+	}
 }

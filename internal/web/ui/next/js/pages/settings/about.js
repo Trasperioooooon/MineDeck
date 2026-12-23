@@ -20,6 +20,7 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { errSummary, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { CASES_CHANGED } from "../../parts/case-share.js";
 import { openFeedback } from "../../parts/feedback.js";
 
 const MASK = "***";
@@ -288,7 +289,6 @@ export function mount(ctx) {
     } finally {
       fbBusy = false;
     }
-    await countDrafts();
   }) });
   let fbBusy = false;
   async function countDrafts() {
@@ -300,6 +300,7 @@ export function mount(ctx) {
     }
   }
   ctx.run(countDrafts);
+  ctx.on(window, CASES_CHANGED, () => ctx.run(countDrafts));
   const rightCol = h("section", { class: "sab-col sab-ab", "aria-label": "关于" },
     h("div", { class: "sab-gt sab-gtf" }, h("span", { text: "关于" }), fbBtn),
     aboutLw,

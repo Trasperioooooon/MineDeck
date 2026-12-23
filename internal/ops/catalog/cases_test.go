@@ -3,13 +3,16 @@ package catalog
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"minedeck/internal/app"
 	"minedeck/internal/assistant"
 	"minedeck/internal/cases"
 	"minedeck/internal/events"
@@ -107,7 +110,10 @@ func TestFeedback(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	text := "Steve_01 在 " + i.Name + "（阿飞和朋友们）点「还原」没反应，存档 skyland_2，文件夹 " + i.Dir
+	if _, err := app.AddCloudServer(app.CloudServerInput{Name: "老王的云", Method: "ssh", SSHHost: "wangmc.me", SSHPort: 22, SSHUser: "laowang", SSHAuth: "password"}); err != nil {
+		t.Fatal(err)
+	}
+	text := "云服务器老王的云（laowang，wangmc.me）；Steve_01 在 " + i.Name + "（阿飞和朋友们）点「还原」没反应，存档 skyland_2，文件夹 " + i.Dir
 	for _, c := range []ops.Caller{{Source: ops.SrcAssistant, Local: true, Session: "s1"}, {Source: ops.SrcMCP, Actor: "Cursor", Local: true}} {
 		caseDo[any](t, reg, c, "feedback.draft", map[string]any{"problem": string(c.Source) + "：" + text})
 		for _, op := range []string{"feedback.list", "feedback.save"} {
@@ -124,7 +130,7 @@ func TestFeedback(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	r := caseDo[cases.Report](t, reg, caseUI, "case.report", map[string]any{"id": l[0].ID})
-	for _, w := range []string{"Steve_01", i.Name, "阿飞", "skyland_2", i.Dir, filepath.Base(i.Dir)} {
+	for _, w := range []string{"老王", "laowang", "wangmc", "Steve_01", i.Name, "阿飞", "skyland_2", i.Dir, filepath.Base(i.Dir)} {
 		if strings.Contains(r.Text, w) {
 			t.Errorf("没有隐去 %q：\n%s", w, r.Text)
 		}
@@ -223,5 +229,37 @@ func TestCaseCallers(t *testing.T) {
 	}
 	if v, ok := reg.Do(t.Context(), caseUI, "instance.verify", ops.ArgsOf(map[string]any{"inst": i.Name})); ok != nil || v.(verification).Note != "" {
 		t.Errorf("给人看的不带提醒：%v %v", v, ok)
+	}
+}
+
+// 存档或配置文件夹链接到别处的不看：那不在这台服务器的文件夹里。
+func TestConfigStampsSkipsLinks(t *testing.T) {
+	_, _, mgr, i, _ := newCaseBench(t)
+	out := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(out, "serverconfig"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"a.toml", "serverconfig/b.toml"} {
+		if err := os.WriteFile(filepath.Join(out, f), []byte("x=1"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"world", "config"} {
+		link := filepath.Join(i.Dir, name)
+		_ = os.RemoveAll(link)
+		var err error
+		if runtime.GOOS == "windows" {
+			err = exec.Command("cmd", "/c", "mklink", "/J", link, out).Run()
+		} else {
+			err = os.Symlink(out, link)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for f := range configStamps(mgr, i.Name) {
+		if strings.HasPrefix(f, "world/") || strings.HasPrefix(f, "config/") {
+			t.Errorf("跟着链接出去了：%s", f)
+		}
 	}
 }

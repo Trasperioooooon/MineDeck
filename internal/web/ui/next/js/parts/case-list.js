@@ -102,7 +102,11 @@ export function openRecords({ wait = null, title, url, empty, share, delTitle, s
           }))
         : btn("check", "标记为已解决", act("无法标记为已解决", () => api.post(`${item(c)}/resolve`)));
     const del = btn("trash", "删除", once(async () => {
-      if (c.submitted && await confirm({ title: delTitle, body: "内容已提交。删除记录后，无法再从这里撤回。", icon: "trash", danger: true, okText: "删除记录" }) !== "ok") return;
+      if (c.submitted) {
+        const ask = confirm({ title: delTitle, body: "内容已提交。删除记录后，无法再从这里撤回。", icon: "trash", danger: true, okText: "删除记录" });
+        closeOnLeave(wait, ask, ask.api);
+        if (await ask !== "ok") return;
+      }
       try {
         await api.del(item(c));
       } catch (e) {
@@ -114,9 +118,7 @@ export function openRecords({ wait = null, title, url, empty, share, delTitle, s
         row.classList.add("is-gone");
         await new Promise(r => setTimeout(r, ms("--dur-remove") || 160));
       }
-      row.remove();
-      if (!listEl.childElementCount) paint([]);
-      if (vs) vs.paint();
+      await reload(); // 等动画的时候整列可能重画过，不能只去掉手里这一行
     }), "is-del");
     row.append(
       statusOf(c),
@@ -142,13 +144,25 @@ export function openRecords({ wait = null, title, url, empty, share, delTitle, s
     }
   }
 
+  let adding = false;
+  async function addNew() {
+    if (adding) return;
+    adding = true;
+    try {
+      await add.run();
+    } catch (e) {
+      toastErr(`无法${add.label}`, e); // 换页的它自己会忽略
+      return;
+    } finally {
+      adding = false;
+    }
+    if (!ctl.closed) reload();
+  }
+
   const { promise, api: modal } = openModal({
     title,
     width: 520,
-    headAction: [add ? h("button", { type: "button", class: "k-btn k-btn-sm", text: add.label, onclick: async () => {
-      try { await add.run(); } catch (e) { toastErr(`无法${add.label}`, e); return; }
-      if (!ctl.closed) reload();
-    } }) : null, h("button", { type: "button", class: "k-btn-ico", "aria-label": "关闭", html: icon("x"), onclick: () => ctl.close() })].filter(Boolean),
+    headAction: [add ? h("button", { type: "button", class: "k-btn k-btn-sm", text: add.label, onclick: addNew }) : null, h("button", { type: "button", class: "k-btn-ico", "aria-label": "关闭", html: icon("x"), onclick: () => ctl.close() })].filter(Boolean),
     extra: () => listEl,
     buttons: [],
     backdropClose: true,

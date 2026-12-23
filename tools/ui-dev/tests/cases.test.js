@@ -327,6 +327,39 @@ module.exports = {
     t.eq(await page.locator(`${DLG} .csr-it`).count(), 1, "空的不列");
   },
 
+  "反馈问题：只写了步骤就关掉也找得回；新建连点只开一层；请求途中换页不报错": async t => {
+    await t.state({ cases: { bugs: [{ steps: "先点还原" }] } });
+    const page = await t.open("#/settings/about");
+    await page.click(".sab-gtf button");
+    await page.waitForSelector(`${DLG} .csr-it`);
+    t.eq(await page.locator(`${DLG} .csr-m b`).textContent(), "未填写问题", "列得出来");
+    await t.state({ cases: { delay: 300, delayOn: "feedback" } });
+    await page.evaluate(() => { const b = [...document.querySelectorAll(".csr-dlg button")].find(x => x.textContent === "新建反馈"); b.click(); b.click(); });
+    await page.waitForSelector(`${DLG} [data-sec="env"]`);
+    await new Promise(r => setTimeout(r, 500));
+    t.eq(await page.locator(DLG).count(), 2, "列表上面只叠一层");
+    await page.fill(`${DLG} [data-sec="problem"] textarea`, "第二条");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await t.until(async () => (await page.locator(".sab-gtf button").textContent()) === "反馈问题（2）", "连按两下 Esc，份数也对");
+    await page.click(".sab-gtf button");
+    await page.waitForSelector(`${DLG} .csr-it`);
+    await page.click(`${DLG} button:has-text("新建反馈")`);
+    await page.evaluate(() => { location.hash = "#/"; });
+    await t.until(async () => (await page.locator(DLG).count()) === 0, "都关了");
+    await new Promise(r => setTimeout(r, 500));
+    t.eq(await page.locator("#toasts > *").count(), 0, "换页不当成失败");
+  },
+
+  "点了提交就换页：后台没提交成，要说一声": async t => {
+    t.allowErrors = true;
+    const page = await open(t, { submitFail: { code: 500, msg: "连不上官网" }, delay: 300 });
+    await openShare(t, page);
+    await btn(page, "send").click();
+    await page.evaluate(() => { location.hash = "#/settings/about"; });
+    await t.until(async () => (await page.locator("body").innerText()).includes("未能提交故障报告"), "有提示");
+  },
+
   "反馈问题：外部 AI 写的在关于页看得到是谁写的；助手写的在那个会话末尾出一行": async t => {
     await t.state({ ai: { preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-x" }, cases: { bugs: [{ problem: "说法不对", by: "Cursor" }] } });
     const page = await t.open("#/settings/about");

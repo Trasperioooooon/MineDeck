@@ -1,6 +1,7 @@
 package cases
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strings"
@@ -48,6 +49,9 @@ type BugItem struct {
 	Unsure    bool      `json:"unsure,omitempty"`
 }
 
+// blank 一个字都没写、也没发出去过：不列出来，下次新建时接着用。
+func (c *Case) blank() bool { return !c.sent() && *c.Bug == Bug{} }
+
 // Feedback 所有反馈，新的在前；还空着的不列。
 func (s *Service) Feedback() []BugItem {
 	s.mu.Lock()
@@ -55,8 +59,8 @@ func (s *Service) Feedback() []BugItem {
 	s.loadLocked()
 	out := []BugItem{}
 	for _, c := range slices.Backward(s.cases) {
-		if c.Bug != nil && c.Bug.Problem != "" {
-			out = append(out, BugItem{ID: c.ID, Inst: c.Inst, Title: oneLine(c.Bug.Problem), By: c.Bug.By, Session: c.Bug.Session, Opened: c.Opened, Submitted: c.sent(), Unsure: c.sent() && c.SubmittedAt.IsZero()})
+		if c.Bug != nil && !c.blank() {
+			out = append(out, BugItem{ID: c.ID, Inst: c.Inst, Title: cmp.Or(oneLine(c.Bug.Problem), "未填写问题"), By: c.Bug.By, Session: c.Bug.Session, Opened: c.Opened, Submitted: c.sent(), Unsure: c.sent() && c.SubmittedAt.IsZero()})
 		}
 	}
 	return out
@@ -70,7 +74,7 @@ func (s *Service) DraftBug(inst, by, session string, e BugEdit) error {
 	if e.Problem == nil || strings.TrimSpace(*e.Problem) == "" {
 		return ErrEmpty
 	}
-	pub := s.publicBug(inst)
+	pub, _ := s.publicBug(inst)
 	title := oneLine(clipRunes(pub.Text(tidy(*e.Problem)), maxProblem))
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -78,7 +82,7 @@ func (s *Service) DraftBug(inst, by, session string, e BugEdit) error {
 	var c *Case
 	waiting := 0
 	for _, x := range s.cases {
-		if x.Bug == nil || x.sent() || x.Bug.Problem == "" {
+		if x.Bug == nil || x.sent() || x.blank() {
 			continue
 		}
 		waiting++
@@ -111,7 +115,7 @@ func (s *Service) SaveBug(id string, e BugEdit) (string, error) {
 		inst = c.Inst
 	}
 	s.mu.Unlock()
-	pub := s.publicBug(inst)
+	pub, _ := s.publicBug(inst)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c = s.bugLocked(id); c == nil {
@@ -125,11 +129,11 @@ func (s *Service) SaveBug(id string, e BugEdit) (string, error) {
 	return c.ID, nil
 }
 
-// bugLocked 按编号找还没提交的反馈；编号为空时找还空着的那条。
+// bugLocked 按编号找还能改的反馈；编号为空时找还空着的那条。没等到回应的也能改：弹窗还开着，人可以改了再交。
 func (s *Service) bugLocked(id string) *Case {
 	s.loadLocked()
 	for _, c := range s.cases {
-		if c.Bug != nil && c.SubmittedAt.IsZero() && (c.ID == id || id == "" && *c.Bug == Bug{}) {
+		if c.Bug != nil && c.SubmittedAt.IsZero() && (c.ID == id || id == "" && c.blank()) {
 			return c
 		}
 	}
@@ -153,18 +157,17 @@ func (b *Bug) apply(pub *Public, e BugEdit) {
 }
 
 // publicBug 反馈里可能提到任何一台服务器，名单取全部的；说明了是哪台时，再加上那台自己的。
-func (s *Service) publicBug(inst string) *Public {
-	_, known := s.o.Common()
+func (s *Service) publicBug(inst string) (*Public, Env) {
+	env, known := s.o.Common()
 	if inst != "" {
 		if p, err := s.o.Probe(inst); err == nil {
 			known.Add(p.Known)
 		}
 	}
-	return NewPublic(s.o.Redact(), known)
+	return NewPublic(s.o.Redact(), known), env
 }
 
-func (s *Service) bugSections(c *Case) []Section {
-	env, _ := s.o.Common()
+func (s *Service) bugSections(c *Case, env Env) []Section {
 	sum, lines := []string{"MineDeck " + env.App, env.OS}, []string{"MineDeck：" + env.App, "系统：" + env.OS}
 	if c.Inst != "" {
 		if p, err := s.o.Probe(c.Inst); err == nil {

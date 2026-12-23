@@ -37,7 +37,7 @@ type Known struct {
 	Worlds  []string // 存档名
 	Hosts   []string // 隧道的公网地址、server-ip
 	Dirs    []string // 服务器文件夹的绝对路径
-	User    string   // 系统用户名
+	Users   []string // 系统用户名，登录云服务器的用户名
 	Keep    []string // 模组编号。和它重名的不换：换了就看不出是哪个模组
 }
 
@@ -45,9 +45,7 @@ type Known struct {
 func (k *Known) Add(o Known) {
 	k.Players, k.Servers, k.Worlds = append(k.Players, o.Players...), append(k.Servers, o.Servers...), append(k.Worlds, o.Worlds...)
 	k.Dirs, k.Hosts, k.Keep = append(k.Dirs, o.Dirs...), append(k.Hosts, o.Hosts...), append(k.Keep, o.Keep...)
-	if o.User != "" {
-		k.User = o.User
-	}
+	k.Users = append(k.Users, o.Users...)
 }
 
 // Public 一台服务器的匿名化。
@@ -110,7 +108,7 @@ func NewPublic(base func(string) string, k Known) *Public {
 		add(PhWorld, w, w+"_nether", w+"_the_end") // Paper 把下界、末地另放两个文件夹
 	}
 	add(PhPlayer, k.Players...)
-	add(PhUser, k.User)
+	add(PhUser, k.Users...)
 	// 长的先换：名字是另一个名字的一部分时，先换短的会留下半截
 	slices.SortStableFunc(p.dirs, func(a, b string) int { return len(b) - len(a) })
 	slices.SortStableFunc(p.words, func(a, b word) int { return len(b.from) - len(a.from) })
