@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
 )
 
@@ -63,6 +64,9 @@ func fromAdoptium(ctx context.Context, major int, dest string, logf func(string,
 	if err != nil {
 		return err
 	}
+	fetch := func(t adoptiumTry) (string, error) {
+		return fetchAdoptium(ctx, t.pkg, t.urls, logf, prog, onSwitch)
+	}
 	var lastErr error
 	for _, imageType := range []string{"jre", "jdk"} {
 		pkgs, err := adoptiumPackages(ctx, major, tgt, imageType, logf)
@@ -78,7 +82,7 @@ func fromAdoptium(ctx context.Context, major int, dest string, logf func(string,
 				return fmt.Errorf("%w；%v", err, gerr)
 			}
 			logf("Adoptium 的接口连不上，改用它在 GitHub 官方发布里的校验值")
-			return installAdoptium(ctx, tries, dest, tgt.archiveExt, logf, prog, onSwitch)
+			return installAdoptium(ctx, tries, dest, tgt.archiveExt, logf, fetch)
 		}
 		if len(pkgs) == 0 { // 接口回了话，只是没有这一种（或者回的不是清单）：接着问下一种
 			if err != nil {
@@ -90,7 +94,7 @@ func fromAdoptium(ctx context.Context, major int, dest string, logf func(string,
 		if !app.OfficialOnly() {
 			lists = mirrorListings(ctx, major, tgt, imageType)
 		}
-		return installAdoptium(ctx, planAdoptium(pkgs, lists, major, tgt, imageType, app.MirrorOnly()), dest, tgt.archiveExt, logf, prog, onSwitch)
+		return installAdoptium(ctx, planAdoptium(pkgs, lists, major, tgt, imageType, app.MirrorOnly()), dest, tgt.archiveExt, logf, fetch)
 	}
 	if lastErr != nil {
 		return fmt.Errorf("Adoptium 没有给出 Java %d 的 %s 版本：%w", major, tgt.label, lastErr)
@@ -98,23 +102,30 @@ func fromAdoptium(ctx context.Context, major int, dest string, logf func(string,
 	return fmt.Errorf("Adoptium 没有 Java %d 的 %s 版本", major, tgt.label)
 }
 
-// installAdoptium 依次试 tries，下成一份就解压到 dest。
-func installAdoptium(ctx context.Context, tries []adoptiumTry, dest, ext string, logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc) error {
+// installAdoptium 依次试 tries，下成一份就解压到 dest。fetch 做其中一次下载（见 fetchAdoptium），返回压缩包的位置。
+func installAdoptium(ctx context.Context, tries []adoptiumTry, dest, ext string, logf func(string, ...any), fetch func(adoptiumTry) (string, error)) error {
 	var errs []error
 	for _, t := range tries {
 		if t.note != "" {
 			logf("%s", t.note)
 		}
-		archivePath, err := fetchAdoptium(ctx, t.pkg, t.urls, logf, prog, onSwitch)
+		archivePath, err := fetch(t)
 		if err == nil {
 			return extractArchiveCtx(ctx, archivePath, ext, dest, logf)
 		}
-		if ctx.Err() != nil {
+		if noMoreTries(ctx, err) {
 			return err
 		}
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// noMoreTries 这一次没下成以后，后面几次还试不试。取消了不试。盘满了、查不到剩余空间也不试：dl.Fetch 碰上这两样会直接返回，
+// 这一次里剩下的候选都还没试过；换一份文件、换一个地址结果也一样，「仅国内镜像」时还会在国内镜像没试完之前就去问官方地址。
+func noMoreTries(ctx context.Context, err error) bool {
+	var noSpace *diskguard.NoSpace
+	return ctx.Err() != nil || errors.Is(err, diskguard.ErrUnknown) || errors.As(err, &noSpace)
 }
 
 // fetchAdoptium 从 urls 里下载 pkg、核对官方校验值，返回压缩包的位置。urls 必须都是同一个文件：校验值只有一个。
