@@ -343,11 +343,16 @@ module.exports = {
     await page.waitForTimeout(150);
     t.eq([await page.$$eval(".k-menu:not(.is-leave)", e => e.length), t.mock.state.heldReqs.length], [0, 1], "再点不开菜单，也不多发");
     await pick(t, page, "geyser", "Geyser");
+    t.eq([await page.getAttribute(".nw-main", "aria-busy"), (await openMenu(t, page))[0].name], [null, PAPER], "别的条照常能加");
+    await page.keyboard.press("Escape");
+    await pick(t, page, "chunky", "Chunky");
+    t.eq(await page.getAttribute(".nw-main", "aria-busy"), "true", "回到那一条，还在忙");
+    await pick(t, page, "geyser", "Geyser");
     await t.state({ holdReq: null });
     await page.waitForTimeout(200);
     t.eq(await page.$$eval(".nw-res", e => e.length), 0, "结果不写到别的条上");
     await pick(t, page, "chunky", "Chunky");
-    t.eq(await page.textContent(".nw-res-t"), `已加入「${PAPER}」的待装清单`, "回到那一条看得到");
+    t.eq([await page.textContent(".nw-res-t"), await page.getAttribute(".nw-main", "aria-busy")], [`已加入「${PAPER}」的待装清单`, null], "回到那一条看得到，主键放开");
 
     // 离开这一页：菜单跟着收，没有报错
     await page.click(".nw-main");

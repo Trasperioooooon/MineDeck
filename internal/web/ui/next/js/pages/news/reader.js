@@ -39,7 +39,9 @@ export function createReader(ctx, { facts, find, onGo }) {
       added.set(id, res);
       if (cur?.id === id) paintResult();
     },
+    onBusy(id, on) { if (cur?.id === id) setBusy(strip.querySelector(".nw-main"), on); },
   });
+  const setBusy = (btn, on) => (on ? btn?.setAttribute("aria-busy", "true") : btn?.removeAttribute("aria-busy"));
 
   // ---- 封面 ----
   const kv = (n, label) => h("div", { class: "nw-kv" }, h("b", { text: n }), h("span", { text: label }));
@@ -73,6 +75,7 @@ export function createReader(ctx, { facts, find, onGo }) {
     const btn = h("button", { type: "button", class: "k-btn k-btn-pri nw-main", "aria-haspopup": "menu", "aria-expanded": "false" },
       label("plus", it.kind === "topic" ? "全部加入待装清单…" : "加入待装清单…"));
     btn.addEventListener("click", () => ctx.run(() => adder.toggle(btn, it, it.kind === "topic" ? membersOf(it) : [it])));
+    setBusy(btn, adder.adding(it.id));
     return btn;
   }
   function drawStrip() {

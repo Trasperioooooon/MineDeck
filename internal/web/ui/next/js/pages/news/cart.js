@@ -15,16 +15,20 @@ const avatar = core => h("span", { class: "k-menu-av", "data-core": core, "aria-
 const version = srv => h("span", { text: `${coreLabel(srv.core)} ${srv.mc}` });
 const spinner = () => h("span", { class: "k-spin", html: icon("spinner") });
 
-/** onAdded(条目编号, { server, text, skipped })：加进去了。返回 { toggle, close }。 */
-export function createAdder(ctx, { onAdded }) {
+/**
+ * onAdded(条目编号, { server, text, skipped })：加进去了；onBusy(条目编号, 是不是正在加)。
+ * 返回 { toggle, adding(条目编号), close }。
+ */
+export function createAdder(ctx, { onAdded, onBusy }) {
   let menu = null;
-  let busy = false; // 正在取服务器列表、正在加入：这时再点没有反应，免得同一样发两遍
+  let listing = false; // 正在取服务器列表
+  const adding = new Set(); // 正在加入的条目：这一条再点没有反应，免得发两遍；别的条照常能加
 
   // 点主键：btn 是那颗键，it 是现在这一条，members 是要加的几条（单条就是它自己）
   async function toggle(btn, it, members) {
     if (menu) { menu.close(); return; }
-    if (busy) return;
-    busy = true;
+    if (listing || adding.has(it.id)) return;
+    listing = true;
     let list;
     try {
       list = await ctx.wait(servers.refresh());
@@ -32,11 +36,11 @@ export function createAdder(ctx, { onAdded }) {
       if (isLeft(e)) throw e;
       toastErr("无法获取服务器列表", e);
       return;
-    } finally { busy = false; }
+    } finally { listing = false; }
     if (!btn.isConnected) return; // 等的时候换了一条
     if (!list.length) { toast("还没有服务器"); return; }
 
-    const rows = list.map(s => ({ label: s.name, lead: avatar(s.core), trail: [version(s), spinner()], pending: true, onSelect: row => add(btn, it, row) }));
+    const rows = list.map(s => ({ label: s.name, lead: avatar(s.core), trail: [version(s), spinner()], pending: true, onSelect: row => add(it, row) }));
     const mine = menu = openMenu(btn, rows, { tall: true, label: "加入哪台服务器的待装清单", onClose: () => { menu = null; } });
     let res;
     try {
@@ -61,10 +65,9 @@ export function createAdder(ctx, { onAdded }) {
     });
   }
 
-  function add(btn, it, row) {
-    if (busy) return;
-    busy = true;
-    btn.setAttribute("aria-busy", "true");
+  function add(it, row) {
+    adding.add(it.id);
+    onBusy(it.id, true);
     ctx.run(async () => {
       try {
         const { add: items, skip } = row.pick;
@@ -81,11 +84,11 @@ export function createAdder(ctx, { onAdded }) {
         if (isLeft(e)) throw e;
         toastErr("加入待装清单失败", e);
       } finally {
-        busy = false;
-        btn.removeAttribute("aria-busy");
+        adding.delete(it.id);
+        onBusy(it.id, false);
       }
     });
   }
 
-  return { toggle, close() { menu?.close(); } };
+  return { toggle, adding: id => adding.has(id), close() { menu?.close(); } };
 }
