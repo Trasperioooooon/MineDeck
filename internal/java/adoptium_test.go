@@ -1,8 +1,10 @@
 package java
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -45,10 +47,11 @@ func useAdoptium(t *testing.T, api string, mirrors ...string) {
 	t.Cleanup(func() { adoptiumAPIBase, adoptiumMirrors, javaMinZipSize = oldAPI, oldMirrors, oldMin })
 }
 
-// fileSite 一个放压缩包的假站：目录页列出 files，取文件时先等 delay。gets 是完整下载过的路径（测速只要前一段，不算）。
+// fileSite 一个放压缩包的假站：目录页列出 files，取文件时先等 delay。gets 是下载过的路径（测速只要前一段，不算）。
 type fileSite struct {
 	files map[string][]byte // 路径 → 内容
 	delay time.Duration
+	index func(w http.ResponseWriter, r *http.Request) // 目录页怎么回；nil 照常列出 files
 
 	*httptest.Server
 	mu     sync.Mutex
@@ -64,8 +67,15 @@ func newSite(t *testing.T, delay time.Duration, files map[string][]byte) *fileSi
 	return s
 }
 
+// isProbe 这个请求是测速（只要前 64 KB），不是下载或者续传。
+func isProbe(r *http.Request) bool { return strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") }
+
 func (s *fileSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if dir, ok := strings.CutSuffix(r.URL.Path, "/"); ok {
+		if s.index != nil {
+			s.index(w, r)
+			return
+		}
 		found := false
 		for p := range s.files {
 			if strings.HasPrefix(p, dir+"/") {
@@ -78,20 +88,20 @@ func (s *fileSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.mu.Lock()
+	if isProbe(r) {
+		s.probes++
+	} else {
+		s.gets = append(s.gets, r.URL.Path)
+	}
+	s.mu.Unlock()
 	body, ok := s.files[r.URL.Path]
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	s.mu.Lock()
-	if r.Header.Get("Range") == "" {
-		s.gets = append(s.gets, r.URL.Path)
-	} else {
-		s.probes++
-	}
-	s.mu.Unlock()
 	time.Sleep(s.delay)
-	_, _ = w.Write(body)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 }
 
 func (s *fileSite) host() string { return strings.TrimPrefix(s.URL, "http://") }
@@ -102,10 +112,9 @@ func (s *fileSite) downloads() []string {
 	return slices.Clone(s.gets)
 }
 
-// newAdoptiumAPI 假的 Adoptium 接口：latest、older 按 image_type 给清单。
-func newAdoptiumAPI(t *testing.T, latest, older map[string][]adoptiumPkg) string {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// adoptiumAPI 假的 Adoptium 接口：latest、older 按 image_type 给清单。
+func adoptiumAPI(latest, older map[string][]adoptiumPkg) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		pack := func(p adoptiumPkg) map[string]any {
 			return map[string]any{"package": map[string]any{"name": p.name, "checksum": p.sha256, "link": p.link}}
 		}
@@ -121,7 +130,12 @@ func newAdoptiumAPI(t *testing.T, latest, older map[string][]adoptiumPkg) string
 			}
 		}
 		_ = json.NewEncoder(w).Encode(out)
-	}))
+	}
+}
+
+func newAdoptiumAPI(t *testing.T, latest, older map[string][]adoptiumPkg) string {
+	t.Helper()
+	srv := httptest.NewServer(adoptiumAPI(latest, older))
 	t.Cleanup(srv.Close)
 	return srv.URL
 }
@@ -249,6 +263,9 @@ func TestAdoptiumAllSitesFail(t *testing.T) {
 			t.Errorf("报错里应有 %q：%v", want, err)
 		}
 	}
+	if !dl.AnyFailure(err, func(e error) bool { return errors.Is(e, dl.ErrVerify) }) {
+		t.Errorf("报错里应认得出是校验没通过：%v", err)
+	}
 	if _, serr := os.Stat(Dir(17)); !os.IsNotExist(serr) || IsInstalled(17) {
 		t.Errorf("不该留下运行时文件夹：%v", serr)
 	}
@@ -265,7 +282,7 @@ func TestAdoptiumNeverUsesFileWithoutOfficialChecksum(t *testing.T) {
 		"官方清单是空的":   nil,
 		"官方没给校验值":   {{zip17New, "", "http://127.0.0.1:1/x.zip"}},
 		"校验值不像样":    {{zip17New, "<html>404</html>", "http://127.0.0.1:1/x.zip"}},
-		"官方只有另一个版本": {{zip17Old, sha, ""}},
+		"官方只有另一个版本": {{zip17Old, sha, "https://official.example/x.zip"}}, // 条目本身是好的，只是和镜像上的不是同一个文件
 	} {
 		t.Run(name, func(t *testing.T) {
 			dltest.FastRetry(t)
@@ -284,13 +301,13 @@ func TestAdoptiumNeverUsesFileWithoutOfficialChecksum(t *testing.T) {
 			}
 		})
 	}
-	if err := fetchAdoptium(context.Background(), adoptiumPkg{name: zip17New}, []string{"http://127.0.0.1:1/x.zip"}, t.TempDir(), ".zip", func(string, ...any) {}, nil, nil); err == nil || !strings.Contains(err.Error(), "没有官方 SHA-256") {
+	if _, err := fetchAdoptium(context.Background(), adoptiumPkg{name: zip17New}, []string{"http://127.0.0.1:1/x.zip"}, func(string, ...any) {}, nil, nil); err == nil || !strings.Contains(err.Error(), "没有官方 SHA-256") {
 		t.Fatalf("没有校验值的包应当直接拒绝：%v", err)
 	}
 }
 
-// 选哪一份、候选地址有哪些：各家镜像同步有先后，有的目录里新旧两份都在。
-func TestPickAdoptium(t *testing.T) {
+// 依次试哪几次、每次的候选地址有哪些：各家镜像同步有先后，有的目录里新旧两份都在，有的目录页没读到。
+func TestPlanAdoptium(t *testing.T) {
 	const newest, prev, older = "OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip",
 		"OpenJDK21U-jre_x64_windows_hotspot_21.0.13_9.zip", "OpenJDK21U-jre_x64_windows_hotspot_21.0.9_10.zip"
 	useAdoptium(t, "", "https://a/Adoptium", "https://b/adoptium/", "https://c")
@@ -304,21 +321,36 @@ func TestPickAdoptium(t *testing.T) {
 		return m
 	}
 	const a, b, c = "https://a/Adoptium/21/jre/x64/windows/", "https://b/adoptium/21/jre/x64/windows/", "https://c/21/jre/x64/windows/"
+	type urls = []string
 	for name, tc := range map[string]struct {
-		lists []map[string]bool
-		want  string
-		urls  []string
+		lists []map[string]bool // nil 的一项是目录页没读到
+		want  []urls            // 依次试的几次，每次的候选
 	}{
-		"都同步到最新":        {[]map[string]bool{has(newest), has(newest), has(newest, prev)}, newest, []string{a + newest, b + newest, c + newest, "https://gh/new"}},
-		"只有一家同步到最新":     {[]map[string]bool{has(prev), has(prev), has(newest, prev)}, prev, []string{a + prev, b + prev, c + prev, "https://gh/prev"}},
-		"一家没读到、一家落后很多":  {[]map[string]bool{nil, has(older), has(newest)}, newest, []string{c + newest, "https://gh/new"}},
-		"只读到一家，有新旧两份":   {[]map[string]bool{nil, nil, has(older, prev)}, prev, []string{c + prev, "https://gh/prev"}},
-		"镜像上的都不在官方清单里":  {[]map[string]bool{has("OpenJDK21U-jre_x64_windows_hotspot_99.0.0_1.zip"), nil, nil}, newest, []string{"https://gh/new"}},
-		"目录页都没读到":       {[]map[string]bool{nil, nil, nil}, newest, []string{"https://gh/new"}},
-		"线路选「仅官方源」，没去读": {nil, newest, []string{"https://gh/new"}},
+		"都同步到最新": {[]map[string]bool{has(newest), has(newest), has(newest, prev)},
+			[]urls{{a + newest, b + newest, c + newest, "https://gh/new"}}},
+		"只有一家同步到最新：先下两家都有的，没成再下最新的": {[]map[string]bool{has(prev), has(prev), has(newest, prev)},
+			[]urls{{a + prev, b + prev, c + prev, "https://gh/prev"}, {c + newest, "https://gh/new"}}},
+		"一家没读到、一家落后很多：没读到的排在确认有的后面": {[]map[string]bool{nil, has(older), has(newest)},
+			[]urls{{c + newest, a + newest, "https://gh/new"}}},
+		"只读到一家，有新旧两份": {[]map[string]bool{nil, nil, has(older, prev)},
+			[]urls{{c + prev, a + prev, b + prev, "https://gh/prev"}, {a + newest, b + newest, "https://gh/new"}}},
+		"镜像上的都不在官方清单里": {[]map[string]bool{has("OpenJDK21U-jre_x64_windows_hotspot_99.0.0_1.zip"), has(), has()},
+			[]urls{{"https://gh/new"}}},
+		"目录页都没读到":       {[]map[string]bool{nil, nil, nil}, []urls{{a + newest, b + newest, c + newest, "https://gh/new"}}},
+		"线路选「仅官方源」，没去读": {nil, []urls{{"https://gh/new"}}},
 	} {
-		if pkg, urls := pickAdoptium(pkgs, tc.lists, 21, tgt, "jre"); pkg.name != tc.want || !slices.Equal(urls, tc.urls) {
-			t.Errorf("%s：选了 %s %v\n应为 %s %v", name, pkg.name, urls, tc.want, tc.urls)
+		tries := planAdoptium(pkgs, tc.lists, 21, tgt, "jre")
+		got := []urls{}
+		for _, try := range tries {
+			got = append(got, try.urls)
+			for _, u := range try.urls[:len(try.urls)-1] { // 每一次里只能是同一个文件：校验值只有一个
+				if !strings.HasSuffix(u, "/"+try.pkg.name) {
+					t.Errorf("%s：%s 的候选里混进了别的文件 %s", name, try.pkg.name, u)
+				}
+			}
+		}
+		if !slices.EqualFunc(got, tc.want, slices.Equal[urls]) {
+			t.Errorf("%s：\n%v\n应为\n%v", name, got, tc.want)
 		}
 	}
 }
@@ -472,10 +504,11 @@ func TestAdoptiumChecksumFromGitHubWhenAPIDown(t *testing.T) {
 			if tc.sum != "" {
 				files[path+".sha256.txt"] = []byte(tc.sum)
 			}
-			gh := newSite(t, 0, files)
+			gh := newSite(t, 500*time.Millisecond, files) // 比镜像慢：先从镜像下
 			useAdoptium(t, downAPI(t), mirror.URL)
 			useGitHub(t, gh.URL)
-			_, err := Ensure(context.Background(), 17, func(string, ...any) {}, nil, nil)
+			var logs logLines
+			_, err := Ensure(context.Background(), 17, logs.logf, nil, nil)
 			if tc.want == "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("应当装不成，报错含 %q：%v", tc.wantErr, err)
@@ -490,6 +523,17 @@ func TestAdoptiumChecksumFromGitHubWhenAPIDown(t *testing.T) {
 			}
 			if got := installedMarker(t, 17); got != tc.want {
 				t.Fatalf("装上的内容不对：%q", got)
+			}
+			if len(mirror.downloads()) != 1 {
+				t.Errorf("应先从镜像下一次：%v", mirror.downloads())
+			}
+			ghZip := slices.DeleteFunc(gh.downloads(), func(p string) bool { return strings.HasSuffix(p, ".sha256.txt") })
+			swapped := bytes.Equal(tc.mirror, bad)
+			if swapped != (len(ghZip) == 1) {
+				t.Errorf("只有镜像给的对不上时才从 GitHub 下：%v", ghZip)
+			}
+			if rejected := strings.Contains(logs.String(), "从 "+mirror.host()+" 下载 "+zip17New+" 没成功（哈希校验失败"); rejected != swapped {
+				t.Errorf("镜像给的坏文件应当被校验拒掉（拒了：%v）：\n%s", rejected, logs.String())
 			}
 		})
 	}
@@ -560,6 +604,9 @@ func TestAdoptiumGivesUpWhenOfficialSourcesHang(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "取不到 GitHub 官方发布里的校验值") {
 				t.Fatalf("拿不到官方校验值，不该装成：%v", err)
 			}
+			if !errors.Is(err, errAdoptiumUnreachable) {
+				t.Errorf("报错里应认得出是接口连不上：%v", err)
+			}
 			if d := time.Since(start); d > 5*time.Second {
 				t.Fatalf("等了 %v，应在各自的时限内放弃", d)
 			}
@@ -568,6 +615,99 @@ func TestAdoptiumGivesUpWhenOfficialSourcesHang(t *testing.T) {
 			}
 			if got := mirror.downloads(); len(got) != 0 {
 				t.Fatalf("没有官方校验值时不该去下镜像上的文件：%v", got)
+			}
+		})
+	}
+}
+
+// 目录页没读到，不等于文件下不了：照官方给的文件名直接去试那家镜像。Linux ARM64 没有 Mojang 运行时可以兜底，
+// GitHub 又连不上时，这是唯一的路。
+func TestAdoptiumTriesMirrorWhoseListingWasNotRead(t *testing.T) {
+	dltest.FastRetry(t)
+	useJavaPlatform(t, "linux", "arm64")
+	const name = "OpenJDK21U-jre_aarch64_linux_hotspot_21.0.13.1_2.tar.gz"
+	const dir = "/21/jre/aarch64/linux/"
+	good, sha := makeLinuxJRETargz(t, "good")
+	bad, _ := makeLinuxJRETargz(t, "tampered")
+	oldWait := mirrorIndexWait
+	mirrorIndexWait = 500 * time.Millisecond
+	t.Cleanup(func() { mirrorIndexWait = oldWait })
+	for why, index := range map[string]func(http.ResponseWriter, *http.Request){
+		"一直不回":        func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+		"回 500":       func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "x", http.StatusInternalServerError) },
+		"回了一张没有清单的网页": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<html>维护中</html>")) },
+	} {
+		for _, source := range []string{"auto", "mirror"} {
+			t.Run(why+"_"+source, func(t *testing.T) {
+				sourcesIn(t, source)
+				offlineNet(t)
+				evil := newSite(t, 0, map[string][]byte{dir + name: bad}) // 直接去试的，内容照样要对上官方校验值
+				honest := newSite(t, 300*time.Millisecond, map[string][]byte{dir + name: good})
+				evil.index, honest.index = index, index
+				none := newSite(t, 0, nil) // 目录回 404：这家明确没有，不去试
+				api := newAdoptiumAPI(t, map[string][]adoptiumPkg{"jre": {{name, sha, "https://official.example/x.tar.gz"}}}, nil)
+				useAdoptium(t, api, none.URL, evil.URL, honest.URL)
+				if _, err := Ensure(context.Background(), 21, func(string, ...any) {}, nil, nil); err != nil {
+					t.Fatalf("镜像站的文件还下得了，应当装成：%v", err)
+				}
+				if got := installedMarker(t, 21); got != "elf-good" {
+					t.Fatalf("装上的内容不对：%q", got)
+				}
+				if len(evil.downloads()) != 1 || len(honest.downloads()) != 1 {
+					t.Errorf("应先下到坏的、被拒，再换下一家：%v %v", evil.downloads(), honest.downloads())
+				}
+				if none.probes != 0 || len(none.downloads()) != 0 {
+					t.Errorf("目录回 404 的镜像不该再去试：测速 %d 次，下载 %v", none.probes, none.downloads())
+				}
+			})
+		}
+	}
+}
+
+// 先下的是镜像上落后的那一份，它的候选全都不成：再下官方最新的那一份，用最新那一份自己的校验值。
+func TestAdoptiumTriesLatestWhenOlderReleaseFails(t *testing.T) {
+	dltest.FastRetry(t)
+	useJavaPlatform(t, "windows", "amd64")
+	bad, _ := makeJREZipBytes(t, "tampered")
+	_, prevSHA := makeJREZipBytes(t, "prev")
+	newZip, newSHA := makeJREZipBytes(t, "latest")
+	for name, tc := range map[string]struct {
+		latestBody []byte
+		ok         bool
+	}{"最新的下得成": {newZip, true}, "最新的也对不上": {bad, false}} {
+		t.Run(name, func(t *testing.T) {
+			sourcesIn(t, "auto")
+			offlineNet(t)
+			mirrors := []*fileSite{newSite(t, 0, map[string][]byte{dir17 + zip17Old: bad}), newSite(t, 0, map[string][]byte{dir17 + zip17Old: bad})}
+			official := newSite(t, 0, map[string][]byte{"/" + zip17New: tc.latestBody}) // 旧的那一份官方也下不成
+			latest := adoptiumPkg{zip17New, newSHA, official.URL + "/" + zip17New}
+			api := newAdoptiumAPI(t, map[string][]adoptiumPkg{"jre": {latest}},
+				map[string][]adoptiumPkg{"jre": {latest, {zip17Old, prevSHA, official.URL + "/" + zip17Old}}})
+			useAdoptium(t, api, mirrors[0].URL, mirrors[1].URL)
+			var logs logLines
+			_, err := Ensure(context.Background(), 17, logs.logf, nil, nil)
+			for i, m := range mirrors {
+				if len(m.downloads()) == 0 {
+					t.Errorf("应先从第 %d 家镜像下旧的那一份", i)
+				}
+			}
+			if !strings.Contains(logs.String(), zip17Old+" 没有下载成功，改为下载官方最新的 "+zip17New) {
+				t.Errorf("任务日志里应说明换了一份：\n%s", logs.String())
+			}
+			if !tc.ok {
+				if err == nil || IsInstalled(17) || len(cachedArchives(t)) != 0 {
+					t.Fatalf("都对不上，不该装成，也不该留文件：%v %v", err, cachedArchives(t))
+				}
+				if !dl.AnyFailure(err, func(e error) bool { return errors.Is(e, dl.ErrVerify) }) {
+					t.Errorf("报错里应认得出是校验没通过：%v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := installedMarker(t, 17); got != "jvm-latest" {
+				t.Fatalf("应装上最新的那一份：%q", got)
 			}
 		})
 	}
