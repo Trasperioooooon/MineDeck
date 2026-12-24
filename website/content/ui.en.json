@@ -292,6 +292,7 @@
     "total": "Releases",
     "lastRelease": "Last release",
     "daysAgo": "{n} days ago",
+    "dayAgo": "yesterday",
     "today": "today",
     "calendar": "Release history",
     "calendarRange": "{from} to {to}",

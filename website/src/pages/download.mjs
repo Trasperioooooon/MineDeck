@@ -47,7 +47,7 @@ export default function download(ctx) {
   const installBand = band(`${secHead({ h: D.installH })}
 <div class="install">
  <ol class="steps">${D.install.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
- <figure class="card smart">${smart}<figcaption><button type="button" class="btn sm" data-play=".anim-smart">${esc(D.demo)}</button></figcaption></figure>
+ <figure class="card smart">${smart}<figcaption><button type="button" class="btn sm js-only" data-play=".anim-smart">${esc(D.demo)}</button></figcaption></figure>
 </div>`, { tone: 'surface', id: 'install' });
 
   const verifyBlock = `<div class="dl-aux-col" id="verify">

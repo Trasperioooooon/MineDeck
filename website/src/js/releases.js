@@ -34,4 +34,9 @@
   apply(current());
   reveal();
   window.addEventListener('hashchange', reveal);
+  // 点的就是当前锚点时不会有 hashchange
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (a && a.getAttribute('href') === location.hash) reveal();
+  });
 })();

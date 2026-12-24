@@ -53,7 +53,7 @@ export function feedbackForm(ctx) {
  <p class="notice">${esc(F.warn)}</p>
  <fieldset class="field"><legend>${esc(F.kind)} <span class="req" aria-hidden="true">*</span></legend>${radios('kind', F.kinds, 'bug')}</fieldset>
  <div class="row2" data-show="beta">
-  ${field('fb-case', F.caseId, '<input id="fb-case" name="caseId" type="text" maxlength="40">', { hint: F.caseIdHint })}
+  ${field('fb-case', F.caseId, '<input id="fb-case" name="caseId" type="text" maxlength="40">', { hint: F.caseIdHint, req: true })}
   <fieldset class="field"><legend>${esc(F.result)}</legend>${radios('result', F.results, 'fail')}</fieldset>
  </div>
  ${field('fb-title', F.titleF, '<input id="fb-title" name="title" type="text" maxlength="80" required aria-describedby="fb-title-hint">', { hint: F.titleHint, req: true })}

@@ -18,7 +18,7 @@ export default function home(ctx) {
     st && stat({ label: L.log.latestStable, value: st.tag, href: ctx.href('release', { tag: st.tag }), cls: 's1' }),
     data.show_beta && stat({ label: L.log.latestBeta, value: bt.tag, href: ctx.href('release', { tag: bt.tag }), cls: 's2' }),
     stat({ label: L.log.total, value: String(data.releases.length), href: ctx.href('releases'), cls: 's3' }),
-    last && `<div class="card stat s4"><small>${esc(L.log.lastRelease)}</small><b data-ago="${esc(last.published_at)}" data-tpl="${esc(L.log.daysAgo)}" data-today="${esc(L.log.today)}">${esc(last.day_local)}</b></div>`,
+    last && `<div class="card stat s4"><small>${esc(L.log.lastRelease)}</small><b data-ago="${esc(last.published_at)}" data-tpl="${esc(L.log.daysAgo)}" data-one="${esc(L.log.dayAgo)}" data-today="${esc(L.log.today)}">${esc(last.day_local)}</b></div>`,
     stars && stat({ label: H.stars, value: String(data.repoInfo.stargazers_count), cls: 's5', note: fmt(H.starsAsOf, { date: ctx.fmtDate(data.repoInfo.fetched_at) }) }),
   ].filter(Boolean);
 

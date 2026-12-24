@@ -202,9 +202,11 @@ const pageText = plain(draft);
 // 像素字体用于标题、按钮、版本号等：取文案和版本号；正文字体取所有页面文字
 const pixelChars = new Set(ascii + textOf(CONTENT) + data.releases.map((r) => r.tag).join('') + data.docs.extraPixelChars + '0123456789');
 const punct = '，。、：；！？「」（）—…·→↗✓';
-const notoChars = new Set(ascii + pageText + textOf(CONTENT) + punct);
+// 反馈报告的固定文字写在脚本里，页面和文案里都找不到
+const reportText = readFileSync(join(HERE, 'src/js/feedback/report.js'), 'utf8');
+const notoChars = new Set(ascii + pageText + textOf(CONTENT) + reportText + punct);
 // 英文页只零星用到中文：先用系统自带的中文字体，系统没有时才下载这份只含所需汉字的小字体
-const notoLiteChars = new Set(ascii + plain(drafts.filter((_, i) => isCjkLite(PAGES[i])).join('')) + textOf(CONTENT.en) + punct);
+const notoLiteChars = new Set(ascii + plain(drafts.filter((_, i) => isCjkLite(PAGES[i])).join('')) + textOf(CONTENT.en) + reportText + punct);
 const hasSubset = spawnSync('pyftsubset', ['--help'], { stdio: 'ignore' }).status === 0;
 if (!hasSubset) log('未找到 pyftsubset（pip install fonttools brotli），字体不做子集，体积会大很多。');
 function subset(key, chars) {

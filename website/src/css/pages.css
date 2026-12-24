@@ -267,8 +267,8 @@
 
 /* 文档中心（宽屏三栏，正文净宽 >=720px，连续阅读段落限宽 40em） */
 .wrap-docs{max-width:var(--size-doc-container)}
-.doc-search{padding:var(--space-12) var(--space-16);position:relative;margin-bottom:var(--space-24)}
-.doc-search.is-compact{padding:var(--space-8) var(--space-10);margin-bottom:var(--space-12);border:var(--border-hair) solid var(--color-border-subtle);border-radius:var(--radius-lg);background:var(--color-surface-subtle)}
+.doc-search{border-color:var(--color-field-border);padding:var(--space-12) var(--space-16);position:relative;margin-bottom:var(--space-24)}
+.doc-search.is-compact{padding:var(--space-8) var(--space-10);margin-bottom:var(--space-12);border:var(--border-hair) solid var(--color-field-border);border-radius:var(--radius-lg);background:var(--color-surface-subtle)}
 .doc-search-row{display:flex;align-items:center;gap:var(--space-8)}
 .doc-search-ico .icon{width:var(--size-btn-ico);height:var(--size-btn-ico);color:var(--color-text-muted)}
 .doc-search-in{flex:1;min-width:0;border:0;background:transparent;color:var(--color-text);font:var(--fs-body)/var(--lh-ui) var(--font-sans);padding:var(--space-2) 0}
