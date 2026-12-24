@@ -188,9 +188,16 @@ func errSeveralWorlds(names ...string) error {
 	return fmt.Errorf("备份里有好几个世界（%s），认不出该还原哪一个，没有还原", shortNames(shown, 5))
 }
 
-// packedLevel 包根上的 server.properties 写的世界名。没有这个文件、读不了、大得不正常的当没有。
+// packedLevel 包里的 server.properties 写的世界，在包里应该是哪个文件夹。只看包根上的那一份；读不了、大得不正常的当没有。
+//
+// 直接在服务器文件夹上打包，外面会多套一层。最外层恰好只有一个文件夹、没有别的东西时，把这一层当包根。
+// 只剥这一层：最外层有两样以上，或者还要往里剥的，说不准哪一份 server.properties 才是，不猜。
 func (p *backupPack) packedLevel() (string, bool) {
-	f := p.props[""]
+	root := ""
+	if p.props[root] == nil {
+		root = p.onlyTop()
+	}
+	f := p.props[root]
 	if f == nil {
 		return "", false
 	}
@@ -198,7 +205,21 @@ func (p *backupPack) packedLevel() (string, bool) {
 	if !ok {
 		return "", false
 	}
-	return levelNameOf(b), true
+	return path.Join(root, levelNameOf(b)), true
+}
+
+// onlyTop 包的最外层恰好只有一样东西时，返回它的名字（winname.Fold 的写法），有两样以上时返回空串。
+func (p *backupPack) onlyTop() string {
+	only := ""
+	for _, e := range p.ents {
+		top, _, _ := strings.Cut(e.path, "/")
+		top = winname.Fold(top)
+		if only != "" && top != only {
+			return ""
+		}
+		only = top
+	}
+	return only
 }
 
 // worlds 按装着 level.dat 的文件夹认出包里有哪几个世界（包里的写法；"" 是包的最外层）：

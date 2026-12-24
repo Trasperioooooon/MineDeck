@@ -80,6 +80,31 @@ func TestRestoreWholeServerZipReplacesOnlyWorld(t *testing.T) {
 	}
 }
 
+// 直接在服务器文件夹上打的包，外面多套着一层，里面又有好几个世界：按这一层里的 server.properties 认。
+func TestRestoreWrappedServerZipWithSeveralWorlds(t *testing.T) {
+	m, dir := tempInstance(t)
+	writeTree(t, dir, map[string]string{"server.properties": propsNow})
+	file := putBackup(t, map[string]string{
+		"我的服务器/server.properties":         "level-name=Lobby\nonline-mode=true\n",
+		"我的服务器/plugins/a.jar":             "jar",
+		"我的服务器/lobby/level.dat":           "backup",
+		"我的服务器/lobby_nether/level.dat":    "backup nether",
+		"我的服务器/world/level.dat":           "打包时没在用的世界",
+		"我的服务器/creative/region/r.0.0.mca": "x",
+		"我的服务器/creative/level.dat":        "另一个世界",
+	})
+	if err := m.RestoreBackup("s", file); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"server.properties": propsNow, "world/level.dat": "backup", "world_nether/level.dat": "backup nether"}
+	if got := restoredTree(t, dir); !maps2Equal(got, want) {
+		t.Errorf("还原以后服务器文件夹里是\n%q\n应为\n%q", got, want)
+	}
+	if i := m.insts["s"]; !consoleHas(i, "「我的服务器/lobby」") || !consoleHas(i, "5 个") {
+		t.Errorf("控制台应说明还原的是哪个世界、跳过了 5 个文件：%q", i.Console.Lines())
+	}
+}
+
 // 备份以后改过 level-name：备份里的世界放进现在的世界名下面，不另起旧名字的文件夹，server.properties 不改。
 func TestRestoreIntoCurrentLevelName(t *testing.T) {
 	for _, tc := range []struct{ name, from, to string }{
@@ -258,6 +283,24 @@ func TestRestoreRefusalsLeaveEverythingUntouched(t *testing.T) {
 		{name: "误放了 level.dat 的服务器文件夹",
 			pack: map[string]string{"srv/level.dat": "误放的", "srv/server.properties": "level-name=gone\n", "srv/world/level.dat": "w"},
 			msg:  "有好几个世界（srv、srv/world）"},
+
+		{name: "外面一层里的 server.properties 写的世界不在包里",
+			pack: map[string]string{"srv/server.properties": "level-name=gone\n", "srv/world/level.dat": "w", "srv/creative/level.dat": "c"},
+			msg:  "有好几个世界（srv/creative、srv/world）"},
+		{name: "最外层有两个文件夹",
+			pack: map[string]string{"srv/server.properties": "level-name=world\n", "srv/world/level.dat": "w", "srv/creative/level.dat": "c", "other/a.txt": "x"},
+			msg:  "有好几个世界"},
+		{name: "最外层有两个文件夹，另一个是空的",
+			pack: map[string]string{"srv/server.properties": "level-name=world\n", "srv/world/level.dat": "w", "srv/creative/level.dat": "c", "other/": ""},
+			msg:  "有好几个世界"},
+		{name: "最外层除了文件夹还有一个文件",
+			pack: map[string]string{"srv/server.properties": "level-name=world\n", "srv/world/level.dat": "w", "srv/creative/level.dat": "c", "说明.txt": "x"},
+			msg:  "有好几个世界"},
+		{name: "外面套了两层",
+			pack: map[string]string{"a/srv/server.properties": "level-name=world\n", "a/srv/world/level.dat": "w", "a/srv/creative/level.dat": "c"},
+			msg:  "有好几个世界"},
+		{name: "外面套了一层，里面有非法路径",
+			pack: map[string]string{"srv/server.properties": "level-name=world\n", "srv/world/level.dat": "w", "srv/../evil": "x"}, msg: "非法路径"},
 
 		{name: "绕回上一级", pack: map[string]string{world: "backup", "other/../world/region/r.0.0.mca": "x"}, msg: "非法路径"},
 		{name: "绕到服务器文件夹外面", pack: map[string]string{world: "backup", "../evil": "x"}, msg: "非法路径"},
@@ -449,6 +492,18 @@ func TestPlanWorldRestore(t *testing.T) {
 		{"外面多套了一层", "world",
 			map[string]string{"srv/server.properties": "level-name=world\n", "srv/world/level.dat": x, "srv/world_nether/level.dat": x, "srv/mods/a.jar": x},
 			"srv/world", []string{"world/level.dat", "world_nether/level.dat"}, 2},
+		{"外面多套了一层，好几个世界：按里面的 server.properties 认", "survival",
+			map[string]string{"srv/": "", "srv/server.properties": "level-name=world\n", "srv/world/level.dat": x, "srv/creative/level.dat": x},
+			"srv/world", []string{"survival/level.dat"}, 2},
+		{"同上，大小写不一样", "survival",
+			map[string]string{"SRV/Server.properties": "level-name=world\n", "srv/World/level.dat": x, "Srv/creative/level.dat": x},
+			"srv/World", []string{"survival/level.dat"}, 2},
+		{"同上，没写世界名：服务端用的是 world", "survival",
+			map[string]string{"srv/server.properties": "motd=x\n", "srv/world/level.dat": x, "srv/creative/level.dat": x},
+			"srv/world", []string{"survival/level.dat"}, 2},
+		{"同上，那一层误放了 level.dat", "survival",
+			map[string]string{"srv/server.properties": "level-name=world\n", "srv/level.dat": x, "srv/world/level.dat": x},
+			"srv/world", []string{"survival/level.dat"}, 2},
 		{"文件夹名不是 UTF-8 的（有的工具按 GBK 写）", "我的世界", map[string]string{"\xce\xd2\xb5\xc4\xca\xc0\xbd\xe7/level.dat": x},
 			"\xce\xd2\xb5\xc4\xca\xc0\xbd\xe7", []string{"我的世界/level.dat"}, 0},
 		{"没存过盘、没有 level.dat", "world", map[string]string{"world/region/r.0.0.mca": x, "ops.json": x},
