@@ -152,7 +152,7 @@ func parseInside(zipPath string, files []*zip.File, layout zipLayout, outerErr e
 		if loc == nil {
 			return nil, outerErr
 		}
-		return parseIndex(zipPath, loc)
+		return parseIndex(zipPath, loc, files, layout)
 	}
 	inner, err := parseLayout(zipPath, files, layout, false)
 	if errors.Is(err, errUnrecognized) {
@@ -168,13 +168,16 @@ func parseLayout(zipPath string, files []*zip.File, layout zipLayout, outer bool
 		return nil, err
 	}
 	if loc != nil {
-		return parseIndex(zipPath, loc)
+		return parseIndex(zipPath, loc, files, layout)
 	}
 	return recognizeServer(zipPath, files, layout, outer)
 }
 
 // parseIndex 按找到的那份清单解析整合包。
-func parseIndex(zipPath string, loc *indexLoc) (*Pack, error) {
+func parseIndex(zipPath string, loc *indexLoc, files []*zip.File, layout zipLayout) (*Pack, error) {
+	if lv := layout[loc.root]; lv != nil && lv.dirs["mods"] && hasVersionProfile(files, loc.root) {
+		return nil, unrecognizedPackError()
+	}
 	if loc.kind == FormatMrpack {
 		return parseMrpack(zipPath, loc.file, loc.root)
 	}

@@ -135,11 +135,29 @@ func (s *Source) read(n string, limit int64) []byte {
 	return b
 }
 
+// 同一父目录下的文件共用逐段检查过的目录句柄。只缓存路径会在目录被替换后跟进新的链接。
+func (s *Source) checkedDir(dir string) (*Source, error) {
+	if err := s.check(dir); err != nil {
+		return nil, err
+	}
+	root, err := s.root.OpenRoot(filepath.FromSlash(dir))
+	if err != nil {
+		return nil, err
+	}
+	return &Source{root: root, tree: root.FS()}, nil
+}
+
 // Visit 按所选游戏目录读取内容，跳过不需要的子树，不把其它版本解到工作区。
 func (s *Source) Visit(ctx context.Context, game string, accept func(string, bool) bool, write func(string, io.Reader) error) error {
 	if err := s.check(game); err != nil {
 		return err
 	}
+	src, parent := s, "."
+	defer func() {
+		if src != s {
+			src.Close()
+		}
+	}()
 	count := 0
 	return fs.WalkDir(s.tree, game, func(n string, e fs.DirEntry, err error) error {
 		if err != nil {
@@ -174,13 +192,26 @@ func (s *Source) Visit(ctx context.Context, game string, accept func(string, boo
 		if e.Type()&^fs.ModeIrregular != 0 {
 			return nil
 		}
-		if err := s.check(n); err != nil {
+		if s.root != nil {
+			if dir := path.Dir(n); dir != parent {
+				next, err := s.checkedDir(dir)
+				if err != nil {
+					return fmt.Errorf("无法读取客户端文件 %s：%w", rel, err)
+				}
+				if src != s {
+					src.Close()
+				}
+				src, parent = next, dir
+			}
+			n = e.Name()
+		}
+		if err := src.check(n); err != nil {
 			if e.Type() == fs.ModeIrregular {
 				return nil
 			}
 			return fmt.Errorf("无法读取客户端文件 %s：%w", rel, err)
 		}
-		r, err := s.tree.Open(n)
+		r, err := src.tree.Open(n)
 		if err != nil {
 			return err
 		}

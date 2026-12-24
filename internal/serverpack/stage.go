@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 
 	"minedeck/internal/dl"
+	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/winname"
@@ -53,6 +54,8 @@ type Missing struct {
 	URL        string `json:"url,omitempty"`    // 手动下载的页面（CurseForge）
 	Host       string `json:"host,omitempty"`   // 下载地址不在内置名单里时，那个站点（信任以后可以下载）
 	Client     bool   `json:"client,omitempty"` // 清单写明服务端不需要（mrpack 的 env.server=unsupported）
+
+	expectedSHA1 string // 每轮分析从清单或 CurseForge 解析结果获取，不接受接口传入的校验值
 }
 
 // ErrNotClientPack 已经是服务端包的压缩包：不用转换，直接导入。
@@ -108,13 +111,15 @@ type StageOptions struct {
 	Fetch     FetchFunc
 	ResolveCF ResolveCFFunc
 	CFKey     string
+	PriorMods string                                // 重新分析时上一份工作区的 mods，沿用前须按本轮清单重新校验
 	JarCache  string                                // 按 SHA-1 存的下载缓存文件夹；空串不用缓存
 	Progress  func(label string, done, total int64) // 可以为 nil
 	Logf      func(format string, a ...any)         // 可以为 nil
 	Trusted   func(host string) bool                // 用户信任过的站点（同导入整合包）；nil 只认内置名单
-	MaxBytes  int64                                 // 合计大小上限：StagePack 只管解出来的覆盖文件，StageFolder 管复制的全部文件，清单里下载的不算；0 用 8 GiB
+	MaxBytes  int64                                 // 合计大小上限：StagePack 只管解出来的覆盖文件，StageClient 管复制的全部文件，清单里下载的不算；0 用 8 GiB
 	MaxFiles  int                                   // 文件个数上限，管的范围同 MaxBytes；0 用 20 万
 	OnWrite   func(dest string, size int64) error   // 写每个文件之前调（查磁盘余量用），可以为 nil
+	OnSkip    func(rel string)                      // 整合包中不能写进工作区的相对路径
 	Fetched   func(f modpack.File)                  // 清单里的一个文件下载好、校验过、放进工作区以后调（并发调用），可以为 nil
 }
 
@@ -149,7 +154,7 @@ func StagePack(ctx context.Context, p *modpack.Pack, stageDir string, opt StageO
 		p.Reclassify(opt.Trusted)
 	}
 	for _, pf := range p.Pending {
-		m := Missing{Path: pf.Path, Reason: pendingReason(pf.Reason)}
+		m := Missing{Path: pf.Path, Reason: pendingReason(pf.Reason), expectedSHA1: pf.SHA1}
 		if pf.Reason == modpack.ReasonHost {
 			if hs := modpack.HostOf(pf.URLs); len(hs) > 0 {
 				m.Host = hs[0]
@@ -186,22 +191,16 @@ func StagePack(ctx context.Context, p *modpack.Pack, stageDir string, opt StageO
 	var count int
 	var total int64
 	err = modpack.ExtractOverrides(p, stageDir, func(rel string, r io.Reader) error {
-		if p.NeedsConversion() {
-			if p.Format == modpack.FormatHMCL && rel == "pack.json" {
-				return nil
-			}
-			first, _, ok := strings.Cut(strings.ToLower(rel), "/")
-			if !ok || !gameDirs[first] {
-				return nil
-			}
+		// 覆盖文件由整合包作者选定，模组自建目录也要保留。客户端杂项由 ScanStage 和 BuildPlan 统一排除。
+		if p.Format == modpack.FormatHMCL && rel == "pack.json" {
+			return nil
 		}
 		count++
 		if count > maxFiles {
 			return fmt.Errorf("整合包的覆盖文件超过 %d 个", maxFiles)
 		}
-		dest, err := stagePath(stageDir, rel)
-		if err != nil {
-			opt.logf("跳过名字不能用的文件：%s", rel)
+		dest := opt.packPath(stageDir, rel)
+		if dest == "" {
 			return nil
 		}
 		n, err := writeStageFile(dest, r, maxBytes-total, &opt)
@@ -211,15 +210,8 @@ func StagePack(ctx context.Context, p *modpack.Pack, stageDir string, opt StageO
 	if err != nil {
 		return nil, fmt.Errorf("解压整合包的覆盖文件失败：%w", err)
 	}
-	hashes := map[string]bool{}
-	for _, f := range p.Pending {
-		hashes[f.Path] = len(f.SHA1) == 40
-	}
-	for _, f := range files {
-		hashes[f.Path] = len(f.SHA1) == 40
-	}
 	for i, m := range missing {
-		missing[i].Verifiable = hashes[m.Path] && path.Dir(m.Path) == "mods" && strings.HasSuffix(strings.ToLower(m.Path), ".jar")
+		missing[i].Verifiable = m.canSupplement()
 	}
 	return missing, nil
 }
@@ -250,11 +242,24 @@ func cfWhy(why string) string {
 	}
 }
 
-// stagePath 相对路径落在 stageDir 里的位置：每一段都要是 Windows 上写得出来的普通名字，不能跑到外面去。
+// 清单下载和覆盖文件共用落盘检查，避免一条路径在解压前已被下载写入。
+func (o *StageOptions) packPath(stageDir, rel string) string {
+	dest, err := stagePath(stageDir, rel)
+	if err == nil {
+		return dest
+	}
+	o.logf("跳过名字不能用的文件：%s", rel)
+	if o.OnSkip != nil {
+		o.OnSkip(rel)
+	}
+	return ""
+}
+
+// stagePath 相对路径落在 stageDir 里的位置：不允许控制文件，每一段都要是 Windows 上写得出来的普通名字，不能跑到外面去。
 func stagePath(stageDir, rel string) (string, error) {
 	rel = strings.ReplaceAll(rel, "\\", "/")
 	clean := path.Clean(rel)
-	if clean == "." || strings.HasPrefix(clean, "../") || clean == ".." || path.IsAbs(clean) {
+	if clean == "." || strings.HasPrefix(clean, "../") || clean == ".." || path.IsAbs(clean) || inst.IsControlFile(clean) {
 		return "", fmt.Errorf("路径不能用：%s", rel)
 	}
 	for _, seg := range strings.Split(clean, "/") {
@@ -310,6 +315,7 @@ func downloadAll(ctx context.Context, files []modpack.File, stageDir string, opt
 	var mu sync.Mutex
 	var firstErr error
 	var bad []Missing
+	queued := 0
 	fail := func(err error) {
 		mu.Lock()
 		if firstErr == nil {
@@ -322,11 +328,11 @@ func downloadAll(ctx context.Context, files []modpack.File, stageDir string, opt
 		if failed() || ctx.Err() != nil {
 			break
 		}
-		dest, err := stagePath(stageDir, f.Path)
-		if err != nil {
-			opt.logf("跳过名字不能用的文件：%s", f.Path)
+		dest := opt.packPath(stageDir, f.Path)
+		if dest == "" {
 			continue
 		}
+		queued++
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(f modpack.File, dest string) {
@@ -336,7 +342,7 @@ func downloadAll(ctx context.Context, files []modpack.File, stageDir string, opt
 				if errors.Is(err, dl.ErrVerify) {
 					opt.logf("%s 下载下来对不上整合包给的校验值，没有采用", f.Path)
 					mu.Lock()
-					bad = append(bad, Missing{Path: f.Path, Reason: "下载下来的内容对不上整合包给的校验值，没有采用"})
+					bad = append(bad, Missing{Path: f.Path, expectedSHA1: f.SHA1, Reason: "下载下来的内容对不上整合包给的校验值，没有采用"})
 					mu.Unlock()
 				} else {
 					fail(fmt.Errorf("下载 %s 失败：%w", f.Path, err))
@@ -358,7 +364,7 @@ func downloadAll(ctx context.Context, files []modpack.File, stageDir string, opt
 		return nil, firstErr
 	}
 	sort.Slice(bad, func(a, b int) bool { return bad[a].Path < bad[b].Path })
-	opt.logf("整合包文件下载完成（%d 个）", len(files)-len(bad))
+	opt.logf("整合包文件下载完成（%d 个）", queued-len(bad))
 	return bad, nil
 }
 

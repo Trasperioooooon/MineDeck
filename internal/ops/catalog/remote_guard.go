@@ -562,7 +562,7 @@ func checkModpackPortsNonLocal(c *cat, caller ops.Caller, pack *modpack.Pack, re
 	isProxy := mcsrc.KindOf(pack.Core) == mcsrc.KindProxy
 	const maxCfg = 1 << 20
 	for _, f := range zr.File {
-		name := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(f.Name, `\`, "/"), "./"))
+		name := strings.ToLower(strings.TrimPrefix(zipguard.Name(f), "./"))
 		if name == "" || strings.HasSuffix(name, "/") {
 			continue
 		}

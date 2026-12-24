@@ -10,34 +10,52 @@ import (
 	"path"
 	"strings"
 
-	"minedeck/internal/modpack"
 	"minedeck/internal/winname"
 )
 
-// Supplement 仅按缺失清单的同名 JAR 补入，源为用户选择的 mods 目录。
-// 没有可核对的校验值时仍留在缺失清单，不能仅凭文件名把程序带进验证环境。
-func Supplement(ctx context.Context, p *modpack.Pack, missing []Missing, dir, stage string, opt StageOptions) ([]Missing, error) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, fmt.Errorf("无法读取模组文件夹：%w", err)
+func (m Missing) canSupplement() bool {
+	base := path.Base(m.Path)
+	return !m.Client && isHex40(strings.ToLower(m.expectedSHA1)) &&
+		m.Path == "mods/"+base && winname.OK(base) && strings.HasSuffix(strings.ToLower(base), ".jar")
+}
+
+func hasMod(root *os.Root, base string, limit int64) bool {
+	if root == nil {
+		return false
 	}
-	defer root.Close()
-	expected := map[string]string{}
-	for _, f := range p.Files {
-		expected[f.Path] = f.SHA1
+	st, err := root.Lstat(base)
+	return err == nil && st.Mode().IsRegular() && st.Size() <= limit
+}
+
+// Supplement 先沿用上一轮工作区里同名的模组，再从本次选择的文件夹补齐。
+// 两处都按本轮清单重新校验，共用大小和数量上限，不保存用户的本机路径。
+func Supplement(ctx context.Context, missing []Missing, dir, stage string, opt StageOptions) ([]Missing, error) {
+	var local, previous *os.Root
+	var err error
+	if dir != "" {
+		local, err = os.OpenRoot(dir)
+		if err != nil {
+			return nil, fmt.Errorf("无法读取模组文件夹：%w", err)
+		}
+		defer local.Close()
 	}
-	for _, f := range p.Pending {
-		expected[f.Path] = f.SHA1
+	if opt.PriorMods != "" {
+		previous, err = os.OpenRoot(opt.PriorMods)
+		if err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("无法读取模组文件夹：%w", err)
+		}
+		if previous != nil {
+			defer previous.Close()
+		}
 	}
+	added := false
 	left := make([]Missing, 0, len(missing))
 	limit, n := opt.limits()
 	for _, m := range missing {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		base := path.Base(m.Path)
-		want := expected[m.Path]
-		if m.Client || len(want) != 40 || path.Dir(m.Path) != "mods" || !winname.OK(base) || !strings.HasSuffix(strings.ToLower(base), ".jar") {
+		if !m.canSupplement() || n == 0 {
 			left = append(left, m)
 			continue
 		}
@@ -49,10 +67,14 @@ func Supplement(ctx context.Context, p *modpack.Pack, missing []Missing, dir, st
 			left = append(left, m)
 			continue
 		}
-		st, err := root.Lstat(base)
-		if err != nil || !st.Mode().IsRegular() || st.Size() > limit || n == 0 {
-			left = append(left, m)
-			continue
+		base := path.Base(m.Path)
+		root := previous
+		if !hasMod(previous, base, limit) {
+			if !hasMod(local, base, limit) {
+				left = append(left, m)
+				continue
+			}
+			root = local
 		}
 		f, err := root.Open(base)
 		if err != nil {
@@ -64,14 +86,15 @@ func Supplement(ctx context.Context, p *modpack.Pack, missing []Missing, dir, st
 		if err != nil {
 			return nil, err
 		}
-		if !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), want) {
+		if !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), m.expectedSHA1) {
 			return nil, fmt.Errorf("%s 与整合包声明的校验值不符", base)
 		}
+		added = added || root == local
 		limit -= written
 		n--
 		opt.logf("已从本机补齐并校验：%s", base)
 	}
-	if len(left) == len(missing) {
+	if local != nil && !added {
 		return nil, fmt.Errorf("未找到可按清单校验的同名模组")
 	}
 	return left, nil

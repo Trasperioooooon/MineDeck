@@ -35,6 +35,36 @@ type launcherMeta struct {
 	}
 }
 
+// HMCL 安装后会在版本目录保留分发清单。此时应读取同层的 mods、config，而不是重新下载原包。
+// 仅压缩目录内容时没有外层名字，和客户端识别一样，限量读取同层的版本描述。
+func hasVersionProfile(files []*zip.File, dir string) bool {
+	budget := indexSniffMax
+	for _, f := range files {
+		base, ok := relUnder(zipNameOf(f), dir)
+		if !ok || strings.Contains(base, "/") || !strings.HasSuffix(base, ".json") || !f.Mode().IsRegular() {
+			continue
+		}
+		if _, index := indexKind(base); index || dir != "" && base != path.Base(dir)+".json" {
+			continue
+		}
+		if f.UncompressedSize64 > 4<<20 {
+			continue
+		}
+		cost := max(int64(f.UncompressedSize64), indexSniffMin)
+		if cost > budget {
+			break
+		}
+		budget -= cost
+		raw, err := readZipEntry(f, 4<<20)
+		if err == nil {
+			if p := clientpack.ParseProfile(raw); p.MC != "" || p.Core != "" || p.Conflict != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // launcherIndex 限于原有的包装层，不能把模组私有目录里的同名文件认成整合包。
 // HMCL 同时写 MCBBS 和兼容的 CurseForge 清单，必须先收齐这一层再判定。
 func launcherIndex(file string, files []*zip.File, l zipLayout) (*Pack, error) {

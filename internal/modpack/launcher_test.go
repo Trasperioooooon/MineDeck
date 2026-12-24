@@ -41,6 +41,25 @@ func TestLauncherManifests(t *testing.T) {
 	}
 }
 
+func TestManifestNeedsInstalledVersion(t *testing.T) {
+	for _, tc := range []struct{ name, profile, body, mod string }{
+		{"没有同层模组", "X.json", `{"clientVersion":"1.20.1"}`, "overrides/mods/a.jar"},
+		{"描述文件不同名", "other.json", `{"clientVersion":"1.20.1"}`, "mods/a.jar"},
+		{"普通配置", "X.json", `{"enabled":true}`, "mods/a.jar"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := Parse(mkZip(t, map[string]string{
+				"X/manifest.json": cfManifest("1.20.1", "forge-47.4.29"),
+				"X/" + tc.profile: tc.body,
+				"X/" + tc.mod:     "jar",
+			}))
+			if err != nil || p.Format != FormatCurseForge {
+				t.Fatalf("应识别为原始整合包：%+v %v", p, err)
+			}
+		})
+	}
+}
+
 func TestNestedLauncherOnlyOneLayer(t *testing.T) {
 	name := mkZip(t, map[string]string{"分发/modpack.zip": jarOf(t, map[string]string{"manifest.json": cfManifest("1.20.1", "forge-47.4.29")}), "分发/PCL.exe": "dummy"})
 	if ok, err := UnwrapLauncher(name); !ok || err != nil {

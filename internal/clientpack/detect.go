@@ -132,6 +132,15 @@ func (sc *scanner) inspect(dir string, entries []fs.DirEntry) {
 			sc.problem = fmt.Errorf("「%s」使用自定义游戏目录，请选择实际的游戏文件夹", id)
 			continue
 		}
+		// HMCL 的全局设置不一定随客户端一起打包。两处都有模组时，两个候选都沿用该版本的描述。
+		if mode == "" && launcher == "HMCL" && local.ModCount > 0 {
+			if root := sc.mods(dir, p.MC); root.ModCount > 0 {
+				sc.add(local, file, id+"（版本文件夹）", launcher, p, true)
+				sc.add(root, file, id+"（共享文件夹）", launcher, p, false)
+				sharedUsed = true
+				continue
+			}
+		}
 		if mode != "shared" && local.ModCount > 0 {
 			sc.add(local, file, id, launcher, p, true)
 			continue
@@ -258,8 +267,6 @@ func (sc *scanner) mode(dir string) (mode, launcher string) {
 	}
 	var cfg struct {
 		RunningDirectory   *string
-		GameDir            string
-		GameDirType        any
 		OverrideProperties []string
 	}
 	if json.Unmarshal(read(".hmcl/config/instance-game-settings.json"), &cfg) == nil {
@@ -273,10 +280,18 @@ func (sc *scanner) mode(dir string) (mode, launcher string) {
 		}
 		launcher = "HMCL"
 	}
-	if json.Unmarshal(read("hmclversion.cfg"), &cfg) == nil {
-		switch strings.ToUpper(fmt.Sprint(cfg.GameDirType)) {
+	var version struct {
+		UsesGlobal  bool
+		GameDir     string
+		GameDirType any
+	}
+	if json.Unmarshal(read("hmclversion.cfg"), &version) == nil {
+		if version.UsesGlobal {
+			return "", "HMCL"
+		}
+		switch strings.ToUpper(fmt.Sprint(version.GameDirType)) {
 		case "CUSTOM", "2":
-			if cfg.GameDir != "" {
+			if version.GameDir != "" {
 				return "custom", "HMCL"
 			}
 		case "VERSION_FOLDER", "1":

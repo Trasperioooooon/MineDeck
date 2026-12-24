@@ -93,6 +93,54 @@ func TestIsolatedAndShared(t *testing.T) {
 	}
 }
 
+func TestHMCLGameDirectories(t *testing.T) {
+	const root = ".minecraft"
+	const version = root + "/versions/X"
+	const global = `{"usesGlobal":true,"gameDirType":0}`
+	for _, tc := range []struct {
+		name, cfg     string
+		local, shared bool
+		want          []string
+	}{
+		{"仅版本目录", global, true, false, []string{version}},
+		{"仅共享目录", global, false, true, []string{root}},
+		{"两处都有模组", global, true, true, []string{version, root}},
+		{"忽略隔离设置", `{"usesGlobal":true,"gameDirType":"VERSION_FOLDER"}`, false, true, []string{root}},
+		{"忽略自定义目录", `{"usesGlobal":true,"gameDirType":2,"gameDir":"other"}`, true, false, []string{version}},
+		{"明确共享", `{"usesGlobal":false,"gameDirType":0}`, true, true, []string{root}},
+		{"旧版明确共享", `{"gameDirType":"ROOT_FOLDER"}`, true, true, []string{root}},
+		{"明确隔离", `{"usesGlobal":false,"gameDirType":1}`, true, false, []string{version}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				version + "/hmclversion.cfg": tc.cfg,
+				version + "/X.json":          `{"patches":[{"id":"game","version":"1.20.1"},{"id":"forge","version":"47.4.29"}]}`,
+			}
+			if tc.local {
+				files[version+"/mods/local.jar"] = "local"
+			}
+			if tc.shared {
+				files[root+"/mods/shared.jar"] = "shared"
+			}
+			dir, file := fixture(t, files, false)
+			for _, input := range []string{dir, file} {
+				got, err := Discover(t.Context(), input, input == dir)
+				if err != nil || len(got) != len(tc.want) {
+					t.Fatalf("候选版本：%+v %v", got, err)
+				}
+				for i, c := range got {
+					if c.Game != tc.want[i] || c.Isolated != (c.Game == version) || c.Launcher != "HMCL" || c.MC != "1.20.1" || c.Loader != "47.4.29" || c.ModCount != 1 {
+						t.Errorf("候选目录或版本错误：%+v", c)
+					}
+				}
+				if len(got) == 2 && (got[0].Name == got[1].Name || got[0].ID == got[1].ID) {
+					t.Errorf("无法区分两个候选：%+v", got)
+				}
+			}
+		})
+	}
+}
+
 func TestExplicitParentAndConflict(t *testing.T) {
 	_, file := fixture(t, map[string]string{"versions/父/父.json": `{"clientVersion":"1.21.1"}`,
 		"versions/子/子.json": `{"inheritsFrom":"父","libraries":[{"name":"net.fabricmc:fabric-loader:0.16.9"}]}`, "versions/子/mods/a.jar": "a"}, false)

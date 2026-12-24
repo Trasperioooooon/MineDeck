@@ -3321,8 +3321,8 @@ function spDiskErr(state, need, what) {
 function spView(state, s) {
   const v = { ...s, prevDisabled: 0, stageBytes: 0, verifyNeed: 0, cacheFree: -1, defaultKey: "" };
   v.pendingHosts = [...new Set((s.missing || []).map(m => m.host).filter(Boolean))].sort();
-  if (s.state !== "ready") return v; // 同真后端：分析中不算产物大小和磁盘
-  v.canCheck = s.info?.format === "client";
+  v.canCheck = s.state === "ready";
+  if (!v.canCheck) return v; // 同真后端：分析中不算产物大小和磁盘
   v.prevDisabled = 1;
   v.stageBytes = SP_STAGE_BYTES;
   v.verifyNeed = spNeedFree(v.stageBytes + SP_VERIFY_EXTRA);

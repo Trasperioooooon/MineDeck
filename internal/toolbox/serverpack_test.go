@@ -396,6 +396,61 @@ func TestServerPackVerifyFailedToRun(t *testing.T) {
 	}
 }
 
+func TestSupplementServerPackAcrossFolders(t *testing.T) {
+	s, file, tm := spEnv(t)
+	a, b := validMinimalJar("first", "fabric"), validMinimalJar("second", "fabric")
+	index := fmt.Sprintf(`{"formatVersion":1,"name":"补齐","dependencies":{"minecraft":"1.20.1","fabric-loader":"0.16.9"},"files":[
+{"path":"mods/a.jar","hashes":{"sha1":"%s"},"downloads":["https://mods.example.org/a.jar"]},
+{"path":"mods/b.jar","hashes":{"sha1":"%s"},"downloads":["https://mods.example.org/b.jar"]}]}`, spSHA(a), spSHA(b))
+	if err := os.WriteFile(file, spZip(t, map[string][]byte{"modrinth.index.json": []byte(index)}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := spReady(t, s, tm, file)
+	check := func(want []string, missing int) {
+		t.Helper()
+		v, err := s.GetServerPack(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.State != "ready" || len(v.Missing) != missing || len(v.Mods) != len(want) {
+			t.Fatalf("应有 %d 个模组、缺 %d 个，实际有 %d 个、缺 %d 个", len(want), missing, len(v.Mods), len(v.Missing))
+		}
+		for _, name := range want {
+			if !slices.ContainsFunc(v.Mods, func(m SPMod) bool { return m.File == name }) {
+				t.Errorf("缺少上次补入的 %s", name)
+			}
+		}
+	}
+	add := func(dir, name string, data []byte, wantErr string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		task, err := s.SupplementServerPack(id, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sn := waitTask(t, tm, task.TaskID)
+		if (wantErr == "" && sn.Err != "") || !strings.Contains(sn.Err, wantErr) {
+			t.Fatalf("补入 %s 的结果：%q，预期 %q", name, sn.Err, wantErr)
+		}
+	}
+	first, second := t.TempDir(), t.TempDir()
+	check(nil, 2)
+	add(first, "a.jar", a, "")
+	check([]string{"a.jar"}, 1)
+	// 再次分析应从已有工作区读取，不应重新打开用户上一次选择的文件夹。
+	if err := os.WriteFile(filepath.Join(first, "a.jar"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	add(second, "other.jar", b, "未找到可按清单校验的同名模组")
+	check([]string{"a.jar"}, 1)
+	add(second, "b.jar", a, "校验值不符")
+	check([]string{"a.jar"}, 1)
+	add(second, "b.jar", b, "")
+	check([]string{"a.jar", "b.jar"}, 0)
+}
+
 // 「信任并重新下载」没做完（下载出错、取消）时退回第一轮的结果：会话、整合包原件、工作区、生成的记录和产物原样在，还能再点一次。
 // 新一轮先摆在旁边的文件夹里，做完才换上：做到一半时磁盘上的会话记录还是第一轮的，这时关掉程序，下次启动第一轮的结果照旧在、旁边那份扫掉。
 func TestServerPackTrustFailKeepsSession(t *testing.T) {

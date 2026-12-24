@@ -136,7 +136,7 @@ type spSession struct {
 	Mods       []SPMod                 `json:"mods"`
 	Scan       *serverpack.Scan        `json:"scan,omitempty"`
 	Missing    []serverpack.Missing    `json:"missing,omitempty"`
-	Skipped    []string                `json:"skipped,omitempty"` // 客户端文件夹复制时跳过的文件夹
+	Skipped    []string                `json:"skipped,omitempty"` // 复制或解压时跳过的文件和文件夹
 	Warnings   []sidecheck.PackWarning `json:"warnings,omitempty"`
 	Verify     *SPVerify               `json:"verify,omitempty"`
 	Build      *SPBuild                `json:"build,omitempty"`
@@ -624,9 +624,16 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 		if err := os.MkdirAll(s.spJars(), 0o755); err != nil {
 			return err
 		}
+		opt.OnSkip = func(rel string) {
+			if len(skipped) < 256 {
+				skipped = append(skipped, rel)
+			}
+		}
 		missing, err = serverpack.StagePack(ctx, pack, stage, opt)
-		if err == nil && localMods != "" {
-			missing, err = serverpack.Supplement(ctx, pack, missing, localMods, stage, opt)
+		sort.Strings(skipped)
+		if err == nil && (localMods != "" || len(trust) > 0) {
+			opt.PriorMods = filepath.Join(dir, spStage, "mods")
+			missing, err = serverpack.Supplement(ctx, missing, localMods, stage, opt)
 		}
 	} else {
 		skipped, err = serverpack.StageClient(ctx, *source, stage, opt)

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -48,6 +47,7 @@ var gameDirs = map[string]bool{
 	"datapacks": true, "global_packs": true, "resourcepacks": true, "shaderpacks": true, "saves": true,
 	"resources": true, "patchouli_books": true, "schematics": true, "structures": true, "globalpacks": true,
 	"paxi": true, "openloader": true, "ftbquests": true, "groovy": true, "crafttweaker": true,
+	"tacz": true,
 }
 
 func StageClient(ctx context.Context, src ClientSource, stageDir string, opt StageOptions) ([]string, error) {
@@ -68,6 +68,11 @@ func StageClient(ctx context.Context, src ClientSource, stageDir string, opt Sta
 		return false
 	}
 	accept := func(rel string, dir bool) bool {
+		// WalkDir 先访问目录本身，在打开文件或进入子目录之前排除不能落盘的名字。
+		if !winname.OK(path.Base(rel)) {
+			opt.logf("跳过名字不能用的文件：%s", rel)
+			return skip(rel)
+		}
 		low := strings.ToLower(rel)
 		first, rest, nested := strings.Cut(low, "/")
 		if !nested && (!dir || !gameDirs[first]) {
@@ -131,39 +136,4 @@ func StageClient(ctx context.Context, src ClientSource, stageDir string, opt Sta
 	err = s.Visit(ctx, c.Game, accept, write)
 	sort.Strings(skipped)
 	return skipped, err
-}
-
-func singleFolder(dir string) (clientpack.Candidate, error) {
-	cs, err := clientpack.Discover(context.Background(), dir, true)
-	if err != nil {
-		return clientpack.Candidate{}, err
-	}
-	if len(cs) != 1 {
-		return clientpack.Candidate{}, fmt.Errorf("这里有 %d 个游戏版本，请直接选择需要转换的版本文件夹", len(cs))
-	}
-	return cs[0], nil
-}
-
-func ResolveGameDir(dir string) (string, error) {
-	c, err := singleFolder(dir)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, filepath.FromSlash(c.Game)), nil
-}
-
-func InspectFolder(dir string) (PackInfo, error) {
-	c, err := singleFolder(dir)
-	if err != nil {
-		return PackInfo{}, err
-	}
-	return ClientInfo(c, true)
-}
-
-func StageFolder(ctx context.Context, dir, stageDir string, opt StageOptions) ([]string, error) {
-	c, err := singleFolder(dir)
-	if err != nil {
-		return nil, err
-	}
-	return StageClient(ctx, ClientSource{dir, true, c}, stageDir, opt)
 }
