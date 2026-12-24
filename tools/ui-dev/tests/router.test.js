@@ -74,6 +74,7 @@ export function mount(ctx) {
     dirty: () => s.dirty,
     save: async () => {
       s.saved++;
+      if (s.holdSave) await s.holdSave; // 停在「正在存」
       if (s.saveThrow) throw new Error("保存炸了");
       if (s.leftOver) { s.dirty = --s.leftOver; return true; } // 存上了，途中又改出来的还剩着
       if (s.saveOK) s.dirty = 0;
@@ -402,7 +403,7 @@ module.exports = {
     await page.evaluate(() => window.T.answerStop("stay"));
     await page.waitForTimeout(100);
     t.eq([await page.evaluate(() => window.__stay), ...await at(page)], [true, "#/a", "A4"], "没重装、没刷新");
-    // 正在问的时候再调，拿到的是同一次；onAsk 在弹出来那一下当场调
+    // 正在问的时候再调，拿到的是同一次；onAsk 在弹出来那一下当场调，后来的那个当场拿到已经开着的框
     const r = await page.evaluate(() => {
       const shown = [];
       const p1 = window.T.confirmLeave({ onAsk: q => shown.push(typeof q.then) });
@@ -410,7 +411,7 @@ module.exports = {
       window.T.answerStop("stay");
       return Promise.all([p1, p2]).then(v => [now, shown, v]);
     });
-    t.eq(r, [1, ["function"], [false, false]], "同时只问一次");
+    t.eq(r, [1, ["function", "又一个"], [false, false]], "同时只问一次");
 
     // 5. 选了离开以后紧接着再问一次（关窗口会问两次），页面那边还没来得及注销：不再问，也不再停一次
     const twice = await page.evaluate(async () => {
@@ -525,6 +526,61 @@ module.exports = {
     await page.evaluate(() => window.T.answerStop("leave"));
     await page.waitForFunction(() => window.T.pages.b.id === 2 && document.querySelectorAll("#pages > .pg").length === 1);
     t.eq([await st(), await page.evaluate(() => window.T.pages.c.id)], [{ asks: 1, stopAsks: 3, dirty: 0, stopped: 1 }, 1], "离开：停了一次，没有再问，C 没有再装");
+  },
+
+  "后来加入的也认得出正开着的框（onAsk）：框开着当场交给它、下一个框再交一次；没有框、正在存的时候不交": async t => {
+    const page = await harness(t, "#/a");
+    const seen = () => page.evaluate(() => window.__seen);
+    // 两样都有：换页先把「没保存的修改」问出来，这时加入
+    await page.evaluate(() => {
+      window.__seen = [];
+      window.__join = tag => window.T.confirmLeave({ onAsk: q => window.__seen.push(tag + " " + typeof q.then) });
+      const a = window.T.pages.a;
+      a.dirty = 1;
+      a.run();
+      window.T.answer = "discard";
+      window.T.askWait = new Promise(r => { window.__resolveAsk = r; });
+    });
+    await page.click("#to-b");
+    await t.until(() => page.evaluate(() => window.T.asks.length === 1), "第一个框开着");
+    await page.evaluate(() => { window.__late = window.__join("后来的"); });
+    t.eq(await seen(), ["后来的 function"], "框开着：当场交");
+    await page.evaluate(() => { window.T.askWait = null; window.__resolveAsk(); });
+    await t.until(() => page.evaluate(() => window.T.stopAsks === 1), "第二个框开着");
+    t.eq(await seen(), ["后来的 function", "后来的 function"], "第二个框也交给它");
+    await page.evaluate(() => { window.__third = window.__join("再来的"); });
+    t.eq((await seen()).slice(2), ["再来的 function"], "第二个框开着时才来的：交现在这个");
+    await page.evaluate(() => window.T.answerStop("stay"));
+    t.eq(await page.evaluate(() => Promise.all([window.__late, window.__third])), [false, false], "拿到的是同一次的结果");
+    t.eq([await page.evaluate(() => [window.T.asks.length, window.T.stopAsks]), await at(page)], [[1, 1], ["#/a", "A1"]], "没有另问一遍");
+
+    // 正在存（框已经收了）：没有框可认，不交
+    await page.evaluate(() => {
+      const a = window.T.pages.a;
+      a.off();
+      a.holdSave = new Promise(r => { window.__saved = r; });
+      window.__seen = [];
+      window.T.answer = "save";
+      window.__first = window.T.confirmLeave();
+    });
+    await t.until(() => page.evaluate(() => window.T.pages.a.saved === 1), "正在存");
+    await page.evaluate(() => { window.__late = window.__join("存着时来的"); });
+    t.eq(await seen(), [], "没有框：不交");
+    await page.evaluate(() => window.__saved());
+    t.eq(await page.evaluate(() => Promise.all([window.__first, window.__late])), [true, true], "存完一起放行");
+
+    // 只收起页里的一块时弹出来的框也认：真要离开的接在它后面，这时就该知道有框开着
+    await page.evaluate(() => {
+      window.T.pages.a.dirty = 1;
+      window.T.answer = "cancel";
+      window.T.askWait = new Promise(r => { window.__resolveAsk = r; });
+      window.__inner = window.T.confirmLeave({ within: true });
+      window.__outer = window.__join("真要离开的");
+    });
+    t.eq(await seen(), ["真要离开的 function"], "收起那一块的框开着：当场交");
+    await page.evaluate(() => { window.T.askWait = null; window.__resolveAsk(); });
+    t.eq(await page.evaluate(() => Promise.all([window.__inner, window.__outer])), [false, false], "取消：两边都不走");
+    t.eq((await seen()).length, 1, "没有接着再问");
   },
 
   "重新登录以后的重装：问着时来的不顶掉正要去的那一页；排进去以后才有没保存的修改，也不装": async t => {

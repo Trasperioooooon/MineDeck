@@ -203,7 +203,7 @@ const heldUp = life => dirtyOf(life).length > 0 || runningOf(life).length > 0; /
 let opts = null; // start 交进来的：el、routes、aliases、fallback、shell、ask、askStop
 let cur = null; // 现在这一页：{ route, path, params, idx, life, ctx, el, inst }
 let bypass = false; // 问过了、要刷新时不让 beforeunload 再问一遍
-let leaving = null; // 正在问（或者正在存、正在丢）的那一次：{ p, within }
+let leaving = null; // 正在问（或者正在存、正在丢）的那一次：{ p, within, box: 现在开着的框, watch: 要知道框开了的 onAsk }
 let stopAsk = null; // 正开着问「离开就会中断」的框：{ life, over }
 
 // 登记的那件事注销了、或者它那一块换走了：正为它开着的框没有意义了，照 over 的 reason 收掉。
@@ -212,36 +212,38 @@ function settleStop(stay) {
   if (stopAsk && !runningOf(stopAsk.life).length) stopAsk.over.abort(stay ? "stay" : "leave");
 }
 
+// 弹出一个框、等它答：开着的时候记在这一次询问上，告诉等着知道的每一个（见 confirmLeave 的 onAsk）
+async function ansOf(turn, q) {
+  turn.box = q;
+  for (const f of turn.watch) f(q);
+  try { return await q; } finally { turn.box = null; }
+}
+
 // 有离开就会中断的事时问 main.js 交进来的 askStop({ over })，它回 "leave" | "stay"。返回能不能走，不在这里停它
-async function askStop(life, onAsk) {
+async function askStop(life, turn) {
   if (!runningOf(life).length) return true;
   const over = new AbortController();
   stopAsk = { life, over };
   try {
-    const q = opts.askStop({ over: over.signal });
-    if (onAsk) onAsk(q);
-    return (await q) === "leave";
+    return (await ansOf(turn, opts.askStop({ over: over.signal }))) === "leave";
   } catch (e) { reportError(e); return false; } finally { stopAsk = null; }
 }
 
 // 离开以前要问的都在这里问，返回能不能走。有没保存的修改时问 main.js 交进来的 ask({ count })，它回 "cancel" | "discard" | "save"。
 // 两样都有时一个框一个框来：先问没保存的修改（丢了找不回来），再问离开就会中断的事（要上传的文件还在原处，能再传一次）；
 // 都答完了才动手存、丢、停：先选了「不保存」、又在后一个框选了留下的，人没有走，改动不能已经丢了。
-// o.within、o.onAsk 见 confirmLeave。
+// turn 是这一次询问（见 leaving）：turn.within 同 confirmLeave 的 within。
 // 选完以后再核对一遍：问的时候那一块可能已经换走了、注销了，或者已经存过了，这些跳过
-async function ask(life, { within = false, onAsk = null } = {}) {
+async function ask(life, turn) {
+  const { within } = turn;
   const dirty = dirtyOf(life);
   let choice = "";
   if (dirty.length) {
     const count = dirty.reduce((s, [, n]) => s + n, 0);
-    try {
-      const q = opts.ask({ count });
-      if (onAsk) onAsk(q);
-      choice = await q;
-    } catch (e) { reportError(e); return false; }
+    try { choice = await ansOf(turn, opts.ask({ count })); } catch (e) { reportError(e); return false; }
     if (choice !== "discard" && choice !== "save") return false;
   }
-  if (!within && !(await askStop(life, onAsk))) return false;
+  if (!within && !(await askStop(life, turn))) return false;
   for (const [g, , l] of dirty) {
     if (l.dead || !l.guards.has(g) || dirtyNow(g) <= 0) continue;
     if (choice === "discard") {
@@ -267,15 +269,20 @@ async function ask(life, { within = false, onAsk = null } = {}) {
   return true;
 }
 
-// 同时只问一次：正在问、正在存的时候又要问（又按了刷新、宿主又来问关窗），拿到的是同一次的结果。
+// 同时只问一次：正在问、正在存的时候又要问（又按了刷新、宿主又来问关窗），拿到的是同一次的结果；框正开着的，当场交给后来的 onAsk。
 // 正在问的那一次只是收起页里的一块（within）、这次是真要离开的，等它答完接着问：它没有问过离开就会中断的事
-function mayLeave(life, o = {}) {
-  if (leaving && leaving.within && !o.within) return leaving.p.then(ok => ok && mayLeave(life, o));
-  if (!leaving) {
-    const p = ask(life, o).finally(() => { leaving = null; });
-    leaving = { p, within: !!o.within };
+function mayLeave(life, { within = false, onAsk = null } = {}) {
+  if (leaving) {
+    const turn = leaving;
+    if (onAsk) {
+      turn.watch.add(onAsk);
+      if (turn.box) onAsk(turn.box);
+    }
+    return turn.within && !within ? turn.p.then(ok => ok && mayLeave(life, { within, onAsk })) : turn.p;
   }
-  return leaving.p;
+  const turn = leaving = { p: null, within, box: null, watch: new Set(onAsk ? [onAsk] : []) };
+  turn.p = ask(life, turn).finally(() => { leaving = null; });
+  return turn.p;
 }
 
 // ---------- 地址 ----------
@@ -550,7 +557,8 @@ export function go(path, { replace = false } = {}) {
  * 离开以前问一次：现在这一页有没保存的修改、有离开就会中断的事就问用户（同换页），返回 Promise<能不能走>。
  * 刷新键用它；窗口版的关窗确认（宿主调 __mdCloseAsk）那一批也用它。同时只问一次，正在问的时候再调拿到的是同一次的结果。o：
  *   within  true 时只是收起页里的一块（文件页关掉编辑区），人还在这一页：只问没保存的修改
- *   onAsk   每弹出一个框时当场调一次，交进去的是 ask / askStop 返回的那个（kit/confirm.js 的带着 api）
+ *   onAsk   每弹出一个框时当场调一次，交进去的是 ask / askStop 返回的那个（kit/confirm.js 的带着 api）；
+ *           调的时候框已经开着（换页、标题栏的 × 先问出来的），马上拿那一个调一次
  */
 export function confirmLeave(o) {
   return cur ? mayLeave(cur.life, o) : Promise.resolve(true);

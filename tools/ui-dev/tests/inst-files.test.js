@@ -1237,8 +1237,49 @@ module.exports = {
     t.eq(await host(), ["hostCloseAck", "hostCloseAck"], "两个框弹出来时都回了");
     await page.click('#dialogs .k-mask:not(.is-leave) [data-key="leave"]');
     await t.until(async () => (await page.evaluate(() => window.__host.slice())).includes("hostWinQuit"), "没有服务器开着：直接退出");
+    await t.until(() => lastUpload(t).names[0] === "c.txt", "这一次上传有了结果");
+    t.eq([lastUpload(t).names, lastUpload(t).cut], [["c.txt"], true], "上传断了，传完的那个留下");
+  },
+
+  "换标签、标题栏的 × 已经把确认框问出来了，宿主又来问关窗：框开着就回一声，答完接着走这次关窗；页面上别的框不算": async t => {
+    const page = await openFiles(t, FORGE, { host: true });
+    const host = () => page.evaluate(() => window.__host.splice(0));
+    const closeAsk = running => page.evaluate(r => { window.__mdCloseAsk({ tray: true, running: r }); }, running);
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await host();
+
+    // 换标签问出来的框
+    await goTabBtn(page, "console");
+    await waitDlg(page, "文件正在上传");
+    await closeAsk(1);
+    t.eq([await host(), await page.locator("#dialogs .k-dlg").count()], [["hostCloseAck"], 1], "换标签的框开着：认它、回一声，不叠框");
+    await page.click('#dialogs [data-key="stay"]');
+    await noDlg(page);
+    await page.waitForTimeout(150);
+    t.eq([await host(), await dlgTitle(page), uploading(t)], [[], "", true], "继续上传：换标签和关窗口都到此为止");
+    await onTab(page, "files");
+
+    // 标题栏 × 问出来的框；选离开：× 自己接着关，宿主那次也接着往下走
+    await page.click("#titlebar .tb-close");
+    await waitDlg(page, "文件正在上传");
+    await closeAsk(1);
+    t.eq(await host(), ["hostCloseAck"], "× 的框开着：认它、回一声");
+    await page.click('#dialogs [data-key="leave"]');
+    await waitDlg(page, "有 1 台服务器正在运行");
+    t.eq((await host()).sort(), ["hostCloseAck", "hostWinClose"], "接着是关窗确认，也回了一声");
+    await page.click('#dialogs .k-mask:not(.is-leave) [data-key="cancel"]');
+    await noDlg(page);
     await t.until(() => lastUpload(t).cut === true, "上传断了");
-    t.eq(lastUpload(t).names, ["c.txt"], "传完的那个留下");
+
+    // 页面上开着别的框（删除确认）：不是问离开的，不能当成关窗的回应
+    await settle(page);
+    await menuOf(page, "a.txt");
+    await menuItem(page, "删除").click();
+    await waitDlg(page, "删除");
+    await host();
+    await closeAsk(0);
+    await t.until(async () => (await page.evaluate(() => window.__host.slice())).includes("hostWinQuit"), "没有要问的：直接退出");
+    t.eq(await host(), ["hostWinQuit"], "删除确认不算，没有回执");
   },
 
   "浏览器里关标签页、刷新：正在上传时用浏览器自带的离开确认兜底，传完了不拦": async t => {

@@ -112,33 +112,21 @@ export function openCloseAsk({ tray = true, running = 0 } = {}) {
  * confirmLeave：关窗前先过离开前拦的回调（router.confirmLeave），返回 Promise<boolean>（false 表示留在当前页）。
  */
 export function installCloseAsk({ confirmLeave } = {}) {
-  let leaveMask = null; // 这一次关窗弹出来、正在问离开的那个框（「有未保存的修改」「文件正在上传」，都有时一个接一个）
-  const leaveUp = () => !!(leaveMask && leaveMask.isConnected && !leaveMask.classList.contains("is-leave"));
+  // 回执只表示「框弹出来了、页面活着」：问离开的框（「有未保存的修改」「文件正在上传」，都有时一个接一个）开着才回，
+  // 换页、标题栏的 × 先问出来的也算——答的是同一件事。页面上别的框（删除确认这类）不算；没有框（正在保存）也不回，宿主的 3 秒兜底照样起作用
+  const askLeave = () => (typeof confirmLeave === "function"
+    ? confirmLeave({ onAsk: p => { markWindowDialog(p); host.closeAck(); } })
+    : true);
   host.onCloseAsk(async (opts = {}) => {
-    // 回执只表示「框弹出来了、页面活着」：屏幕上真有这次的框才回，别的情况不回，宿主的 3 秒兜底照样起作用
     if (active) {
       active.focusSafe();
       host.closeAck();
       return;
     }
-    if (asking) { // 上一次还没走完：只有问离开的那个框正开着时才回
-      if (leaveUp()) host.closeAck();
-      return;
-    }
+    if (asking) { askLeave(); return; } // 上一次还没走完：加入正在问的那一次，只为了回执，去留由上一次接着办
     asking = true;
     try {
-      if (typeof confirmLeave === "function") {
-        // 只认这一次问离开弹出来的框，页面上原来开着的别的框不算
-        const ok = await confirmLeave({
-          onAsk: p => {
-            markWindowDialog(p);
-            leaveMask = p.api.mask;
-            host.closeAck();
-          },
-        });
-        leaveMask = null;
-        if (!ok) return;
-      }
+      if (!(await askLeave())) return;
       const tray = opts.tray !== false;
       const running = Number(opts.running) || 0;
       if (running <= 0) {
@@ -150,7 +138,6 @@ export function installCloseAsk({ confirmLeave } = {}) {
       await shown;
     } finally {
       asking = false;
-      leaveMask = null;
     }
   });
 }
