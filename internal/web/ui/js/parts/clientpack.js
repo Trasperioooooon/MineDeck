@@ -114,10 +114,16 @@ export function candidatePicker(api, view, submit, navigation) {
     catch (e) { if (!isLeft(e)) toastErr("选择版本失败", e); }
     finally { navigation(valid() ? run : null); }
   }
+  const nameCounts = new Map();
+  for (const c of list) nameCounts.set(c.name, (nameCounts.get(c.name) || 0) + 1);
   const picker = createSelect({
     label: "客户端版本", placeholder: "请选择要开服的版本",
     value: list.length === 1 ? list[0].id : "",
-    options: list.map(c => ({ value: c.id, label: c.name, sub: [c.mc, names[c.core], c.loader, c.modCount + " 个模组"].filter(Boolean).join(" · ") })),
+    options: list.map(c => ({
+      value: c.id,
+      label: nameCounts.get(c.name) > 1 ? c.name + (c.isolated ? "（版本文件夹）" : "（.minecraft 文件夹）") : c.name,
+      sub: [c.mc, names[c.core], c.loader, c.modCount + " 个模组"].filter(Boolean).join(" · "),
+    })),
     onChange: value => paint(list.find(c => c.id === value)),
   });
   box.append(row("客户端版本", picker), details, msg);

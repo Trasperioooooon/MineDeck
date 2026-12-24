@@ -3355,11 +3355,12 @@ function spCreateSession(state, info, fileName, source) {
   // 只留最近两次（同 spPrune）
   const ids = Object.keys(tb.sp.sessions).filter(k => k !== id && !tb.sp.sessions[k].busy);
   while (ids.length > 1) delete tb.sp.sessions[ids.shift()];
-  if (info.format === "client" && fileName.includes("multi")) {
+  if (info.format === "client" && (tb.spCandidates?.length || fileName.includes("multi"))) {
     s.state = "select";
-    s.candidates = [
-      { id: "v1", name: "冒险世界", launcher: "PCL", core: "forge", mc: "1.20.1", loader: "47.4.29", modCount: 11 },
-      { id: "v2", name: "科技世界", launcher: "HMCL", core: "fabric", mc: "1.21.1", loader: "0.16.9", modCount: 21 },
+    s.candidates = tb.spCandidates || [
+      { id: "v1", name: "冒险世界", launcher: "PCL", isolated: true, core: "forge", mc: "1.20.1", loader: "47.4.29", modCount: 11 },
+      { id: "v2", name: "科技世界", launcher: "HMCL", isolated: true, core: "fabric", mc: "1.21.1", loader: "0.16.9", modCount: 21 },
+      { id: "v3", name: "科技世界", launcher: "HMCL", isolated: false, core: "fabric", mc: "1.21.1", loader: "0.16.9", modCount: 13 },
     ];
     return { session: id, taskId: "" };
   }
@@ -3457,7 +3458,7 @@ function spTick(state, t) {
     if (!pass) { t.error = s.verify.reason; t.steps = t.steps.map((x, i) => ({ ...x, status: i === n - 1 ? "error" : "done" })); }
     else t.result = s.id;
   } else if (t.spWhat === "build") {
-    const fileName = `${s.info.name}-${s.info.version || "1.0"}-服务端.zip`;
+    const fileName = `${s.info.name}${s.info.version ? "-" + s.info.version : ""}-服务端.zip`;
     s.build = { at: new Date().toISOString(), planKey: spPlanKey(s, t.spDisabled, t.spOpts), disabledFiles: t.spDisabled, options: t.spOpts, fileName, size: 712345678, sha1: "3f".repeat(20),
       disabled: t.spDisabled.length, kept: spMods().length - t.spDisabled.length, removed: 4,
       level: t.spOpts.promoteWorld ? (t.spOpts.world || s.scan.worlds[0]?.dir || "") : "" };
@@ -3521,7 +3522,7 @@ async function serverPackHandler(state, req, res, p, m) {
     if (!s || s.state !== "select") return err(res, 400, "本次转换无需选择版本");
     const c = s.candidates.find(item => item.id === b.candidate);
     if (!c) return err(res, 400, "请选择本次扫描列出的版本");
-    s.info = { format: "client", ...c };
+    s.info = { format: "client", name: c.name, launcher: c.launcher, core: c.core || b.core, mc: c.mc || b.mc, loader: c.loader || b.loader };
     s.state = "analyzing";
     delete s.candidates;
     const taskId = spNewTask(state, s, "analyze", "转换整合包 " + c.name, SP_ANALYZE_STEPS);

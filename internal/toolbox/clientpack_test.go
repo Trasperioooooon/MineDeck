@@ -125,6 +125,8 @@ func TestMCBBSOverrides(t *testing.T) {
 	s, file, tm := spEnv(t)
 	blob := spZip(t, map[string][]byte{
 		"mcbbs.packmeta":                          []byte(`{"name":"测试","addons":[{"id":"game","version":"1.20.1"},{"id":"fabric","version":"0.16.9"}]}`),
+		"overrides/mcbbs.packmeta":                []byte(`{}`),
+		"overrides/server-manifest.json":          []byte(`{}`),
 		"overrides/mods/main.jar":                 validMinimalJar("main", "fabric"),
 		"overrides/tacz/gun.zip":                  []byte("guns"),
 		"overrides/moddata/recipes.json":          []byte("recipes"),
@@ -185,6 +187,17 @@ func TestMCBBSOverrides(t *testing.T) {
 			t.Errorf("产物不应包含 %s", rel)
 		}
 	}
+	t.Run("覆盖目录根上的启动器清单", func(t *testing.T) {
+		for _, rel := range []string{"mcbbs.packmeta", "server-manifest.json"} {
+			if _, err := fs.Stat(z, rel); !os.IsNotExist(err) {
+				t.Errorf("产物不应包含 %s", rel)
+			}
+		}
+		p, err := modpack.Parse(target)
+		if err != nil || p.Format != modpack.FormatServer {
+			t.Fatalf("产物应识别为服务端包：%+v %v", p, err)
+		}
+	})
 }
 
 func TestClientInvalidNamesSkipped(t *testing.T) {
@@ -225,6 +238,8 @@ func TestInstalledHMCLVersionZip(t *testing.T) {
 	for _, tc := range []struct{ prefix, name, index string }{
 		{"科技/", "manifest.json", cf},
 		{"科技/", "modrinth.index.json", mr},
+		{"改名/", "manifest.json", cf},
+		{"改名/", "modrinth.index.json", mr},
 		{"", "manifest.json", cf},
 		{"", "modrinth.index.json", mr},
 	} {

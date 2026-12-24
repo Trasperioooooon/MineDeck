@@ -129,11 +129,11 @@ func TestHMCLGameDirectories(t *testing.T) {
 					t.Fatalf("候选版本：%+v %v", got, err)
 				}
 				for i, c := range got {
-					if c.Game != tc.want[i] || c.Isolated != (c.Game == version) || c.Launcher != "HMCL" || c.MC != "1.20.1" || c.Loader != "47.4.29" || c.ModCount != 1 {
+					if c.Name != "X" || c.Game != tc.want[i] || c.Isolated != (c.Game == version) || c.Launcher != "HMCL" || c.MC != "1.20.1" || c.Loader != "47.4.29" || c.ModCount != 1 {
 						t.Errorf("候选目录或版本错误：%+v", c)
 					}
 				}
-				if len(got) == 2 && (got[0].Name == got[1].Name || got[0].ID == got[1].ID) {
+				if len(got) == 2 && got[0].ID == got[1].ID {
 					t.Errorf("无法区分两个候选：%+v", got)
 				}
 			}

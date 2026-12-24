@@ -36,7 +36,7 @@ type launcherMeta struct {
 }
 
 // HMCL 安装后会在版本目录保留分发清单。此时应读取同层的 mods、config，而不是重新下载原包。
-// 仅压缩目录内容时没有外层名字，和客户端识别一样，限量读取同层的版本描述。
+// 版本文件夹可能在压缩前改过名，限量读取同层 JSON，按内容识别版本描述。
 func hasVersionProfile(files []*zip.File, dir string) bool {
 	budget := indexSniffMax
 	for _, f := range files {
@@ -44,7 +44,7 @@ func hasVersionProfile(files []*zip.File, dir string) bool {
 		if !ok || strings.Contains(base, "/") || !strings.HasSuffix(base, ".json") || !f.Mode().IsRegular() {
 			continue
 		}
-		if _, index := indexKind(base); index || dir != "" && base != path.Base(dir)+".json" {
+		if _, index := indexKind(base); index {
 			continue
 		}
 		if f.UncompressedSize64 > 4<<20 {

@@ -135,8 +135,8 @@ func (sc *scanner) inspect(dir string, entries []fs.DirEntry) {
 		// HMCL 的全局设置不一定随客户端一起打包。两处都有模组时，两个候选都沿用该版本的描述。
 		if mode == "" && launcher == "HMCL" && local.ModCount > 0 {
 			if root := sc.mods(dir, p.MC); root.ModCount > 0 {
-				sc.add(local, file, id+"（版本文件夹）", launcher, p, true)
-				sc.add(root, file, id+"（共享文件夹）", launcher, p, false)
+				sc.add(local, file, id, launcher, p, true)
+				sc.add(root, file, id, launcher, p, false)
 				sharedUsed = true
 				continue
 			}

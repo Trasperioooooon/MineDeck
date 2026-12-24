@@ -13,16 +13,33 @@ module.exports = {
     const run = page.getByRole("button", { name: "分析此版本" });
     t.eq(await run.getAttribute("aria-disabled"), "true", "不能擅自选择第一个版本");
     await picker.click();
-    await page.getByRole("option").filter({ hasText: "科技世界" }).click();
+    const options = page.getByRole("option");
+    t.eq(await options.locator(".k-menu-lbl").allTextContents(),
+      ["冒险世界", "科技世界（版本文件夹）", "科技世界（.minecraft 文件夹）"], "只给同名候选标明文件夹");
+    await options.filter({ hasText: "科技世界（.minecraft 文件夹）" }).click();
+    t.eq(await picker.locator(".k-select-val").textContent(), "科技世界（.minecraft 文件夹）", "选中后仍能区分文件夹");
+    const selection = page.waitForRequest(req => req.url().endsWith("/select"));
     await run.click();
+    t.eq((await selection).postDataJSON().candidate, "v3", "按候选编号选择 .minecraft 文件夹");
     await t.until(() => page.locator(".tb-sp2").isVisible(), "应进入模组确认", 15000);
-    t.ok((await page.locator(".tb-mcov").innerText()).includes("科技世界"), "使用选定的版本");
+    t.eq(await page.locator(".tb-mcov-nm-t").textContent(), "科技世界", "整合包名沿用原版本名");
     t.eq(await page.locator('.tb-spopts .k-select-val').textContent(), "新建世界", "完整客户端默认不带存档");
     await page.click(".tb-nav .wbtn-next");
     await page.getByRole("button", { name: "跳过验证" }).click();
     await t.until(() => page.locator("#imp-q").filter({ hasText: "配置服务器参数" }).isVisible(), "导入页应接住扫描结果", 15000);
     t.eq(uploads.length, 1, "整个流程只上传一次");
     t.ok(t.mock.state.toolbox.spLastBuild.options.promoteWorld === false, "产物没有带入个人存档");
+    const tb = t.mock.state.toolbox;
+    t.eq(tb.sp.sessions[tb.spLastImport].build.fileName, "科技世界-服务端.zip", "产物文件名不含文件夹后缀");
+    t.eq(await page.inputValue(".s3-ie.is-title"), "科技世界-服务端", "默认服务器名不含文件夹后缀");
+  },
+
+  "客户端整包：单个候选需要补充版本时只显示原名": async t => {
+    await t.state({ toolbox: { spCandidates: [{ id: "v1", name: "科技世界", launcher: "HMCL", isolated: true, modCount: 21 }] } });
+    const page = await t.open("#/toolbox/serverpack");
+    await page.locator('.tb-sp1 input[type="file"]').setInputFiles(client("client-single.zip"));
+    const picker = page.getByRole("button", { name: "客户端版本" });
+    t.eq(await picker.locator(".k-select-val").textContent(), "科技世界", "单个候选不加文件夹后缀");
   },
 
   "客户端整包：标准包可以选择检查模组，沿用上传文件": async t => {

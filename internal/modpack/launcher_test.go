@@ -42,10 +42,13 @@ func TestLauncherManifests(t *testing.T) {
 }
 
 func TestManifestNeedsInstalledVersion(t *testing.T) {
-	for _, tc := range []struct{ name, profile, body, mod string }{
-		{"没有同层模组", "X.json", `{"clientVersion":"1.20.1"}`, "overrides/mods/a.jar"},
-		{"描述文件不同名", "other.json", `{"clientVersion":"1.20.1"}`, "mods/a.jar"},
-		{"普通配置", "X.json", `{"enabled":true}`, "mods/a.jar"},
+	for _, tc := range []struct {
+		name, profile, body, mod string
+		client                   bool
+	}{
+		{"没有同层模组", "X.json", `{"clientVersion":"1.20.1"}`, "overrides/mods/a.jar", false},
+		{"描述文件不同名", "other.json", `{"clientVersion":"1.20.1"}`, "mods/a.jar", true},
+		{"普通配置", "X.json", `{"enabled":true}`, "mods/a.jar", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, err := Parse(mkZip(t, map[string]string{
@@ -53,7 +56,11 @@ func TestManifestNeedsInstalledVersion(t *testing.T) {
 				"X/" + tc.profile: tc.body,
 				"X/" + tc.mod:     "jar",
 			}))
-			if err != nil || p.Format != FormatCurseForge {
+			if tc.client {
+				if !MayBeClient(err) {
+					t.Fatalf("应继续识别客户端版本：%+v %v", p, err)
+				}
+			} else if err != nil || p.Format != FormatCurseForge {
 				t.Fatalf("应识别为原始整合包：%+v %v", p, err)
 			}
 		})
