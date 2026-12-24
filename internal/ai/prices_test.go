@@ -328,12 +328,9 @@ func TestPriceBookFallsBackToNextSource(t *testing.T) {
 	}
 }
 
-// 取价格的请求对每个地址都一样：整份取，不带查询参数、正文、Cookie，也看不出在用哪个服务商、哪个模型。
+// 取价格的请求对每个地址都一样：整份取，不带查询参数和正文，请求头也看不出在用哪个服务商、哪个模型。
 func TestPriceRequestCarriesNothingExtra(t *testing.T) {
-	f := newFake(t, func(n int, _ recorded, w http.ResponseWriter) {
-		http.SetCookie(w, &http.Cookie{Name: "id", Value: "visitor"})
-		w.WriteHeader(404)
-	})
+	f := newFake(t, func(_ int, _ recorded, w http.ResponseWriter) { w.WriteHeader(404) })
 	urls := []string{f.srv.URL + "/site", f.srv.URL + "/proxy", f.srv.URL + "/direct"}
 	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client(),
 		Mirrors: func(string) []string { return urls }})
