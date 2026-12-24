@@ -26,7 +26,7 @@ export function feedbackForm(ctx) {
   const radios = (name, opts, checked) => `<div class="radios" role="radiogroup">${Object.entries(opts).map(([v, t]) => `<label class="chip-r"><input type="radio" name="${name}" value="${v}"${v === checked ? ' checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div>`;
   const cfgJson = {
     repo: cfg.repo, siteBuild: data.generated_at, lang: ctx.lang, channels: publicChannels(cfg),
-    msg: { redacted: F.redacted, required: F.required, githubLong: F.githubLong, githubLongFail: F.githubLongFail, sending: F.sending, sent: F.sent, sendFail: F.sendFail, copied: F.copiedMsg, copyManual: F.copyManual, need: F.need, needConfirm: F.needConfirm, clear: F.clear, undo: F.undo, cleared: F.cleared, restored: F.restored },
+    msg: { redacted: F.redacted, required: F.required, githubLong: F.githubLong, githubLongFail: F.githubLongFail, githubLongAll: F.githubLongAll, githubLongAllFail: F.githubLongAllFail, githubPaste: F.githubPaste, sending: F.sending, sent: F.sent, sendFail: F.sendFail, copied: F.copiedMsg, copyManual: F.copyManual, need: F.need, needConfirm: F.needConfirm, clear: F.clear, undo: F.undo, cleared: F.cleared, restored: F.restored },
     labels: { kinds: F.kinds, results: F.results, areas: F.areaNames, title: F.titleF, version: F.version, os: F.os, steps: F.steps, expected: F.expected, actual: F.actual, confirm: F.confirm, caseId: F.caseId, result: F.result },
   };
   const btn = (c) => ({
