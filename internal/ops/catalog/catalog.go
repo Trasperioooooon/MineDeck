@@ -80,9 +80,9 @@ func (env *Env) InitCloud() {
 }
 
 // NewAI 按程序目录建 AI 接入层：设置、价格缓存和用量放在 <程序目录>/data/ai/，各家 Key 分别加密存进
-// secrets.json，价格数据经 GitHub 加速镜像下载。只读设置，不联网。
+// secrets.json，价格数据先从自家下载镜像取，取不到再经 GitHub 加速站、直连。只读设置，不联网。
 func NewAI() *ai.Service {
-	return ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), Mirrors: dl.GHMirrors})
+	return ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), Mirrors: dl.PriceMirrors})
 }
 
 type cat struct {
