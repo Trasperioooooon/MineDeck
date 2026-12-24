@@ -5690,6 +5690,7 @@ function handler(state, ui, portOf) {
         if (!t) return err(res, 400, "隧道不存在");
         if (seg[4] === "stop") {
           if (!t.running) return err(res, 400, "隧道未在运行");
+          if (t.online ?? !!t.publicAddr) t.lastError = ""; // 同 tunnel 的 start：连着的时候停下，记着的错不留；没连上就停的留着
           t.running = false; delete t.online; clearTimeout(tunnelTimers.get(t));
           return ok(res, "ok");
         }
