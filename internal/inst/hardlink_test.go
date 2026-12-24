@@ -62,6 +62,7 @@ func TestInPlaceWriteRejectsHardlinkAndAtomicWriteBreaksIt(t *testing.T) {
 	}
 	defer lease.Close()
 	if err := unzipReaderTo(zr, destDir, lease); err == nil || !errors.Is(err, ErrHardlinkEscape) {
+		logHardlinkTarget(t, destDir, linkedDat)
 		t.Fatalf("还原解压遇到已存在的硬链接应拒绝，实际 %v", err)
 	}
 	if b, rerr := os.ReadFile(outside); rerr != nil || string(b) != origOutside {
@@ -94,6 +95,22 @@ func TestInPlaceWriteRejectsHardlinkAndAtomicWriteBreaksIt(t *testing.T) {
 	_ = f.Close()
 	if herr != nil || n != 1 {
 		t.Fatalf("替换后服务器里的文件应变成独立文件（链接数=1），got n=%d err=%v", n, herr)
+	}
+}
+
+// logHardlinkTarget 记下落点检查看到的样子。上面第 2 段在 macOS 的 CI 上偶发失败过，报错是「指到了服务器文件夹外面，或者
+// 查不清实际在哪里」，分不出是真实路径解到了外面，还是没解出来。这里是失败以后重新问一次，不一定和失败时一样。
+func logHardlinkTarget(t *testing.T, dir, file string) {
+	t.Helper()
+	root, err := RealPathStrict(dir)
+	t.Logf("RealPathStrict(文件夹 %s) = %q，%v", dir, root, err)
+	real, err := RealPathStrict(file)
+	t.Logf("RealPathStrict(文件 %s) = %q，%v；InsideReal = %v", file, real, err, InsideReal(root, real))
+	if f, err := os.Open(file); err == nil {
+		defer f.Close()
+		if n, err := atomicfile.HardlinkCount(f); err == nil {
+			t.Logf("硬链接数 %d", n)
+		}
 	}
 }
 
