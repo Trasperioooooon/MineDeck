@@ -19,6 +19,7 @@
     });
     form.querySelectorAll('[data-show-area]').forEach(function (el) { el.hidden = f.areas.indexOf(el.getAttribute('data-show-area')) < 0; });
     form.querySelectorAll('.need-bug .req').forEach(function (el) { el.hidden = f.kind !== 'bug'; });
+    form.querySelectorAll('.need-ver .req').forEach(function (el) { el.hidden = f.kind === 'suggestion'; });
     var r = NS.build(f, cfg, { siteBuild: cfg.siteBuild, openedAt: openedAt });
     preview.value = r.markdown;
     redactNote.textContent = r.redactions ? fmt(cfg.msg.redacted, { n: r.redactions }) : '';
@@ -34,14 +35,17 @@
     });
     try { localStorage.setItem(DRAFT, JSON.stringify(o)); } catch (e) {}
   }
-  function load() {
-    var o; try { o = JSON.parse(localStorage.getItem(DRAFT) || 'null'); } catch (e) {}
+  function fill(o) {
     if (o) [].forEach.call(form.elements, function (el) {
       if (!el.name || !(el.name in o)) return;
       if (el.type === 'checkbox') el.checked = el.name === 'areas' ? o.areas.indexOf(el.value) >= 0 : !!o[el.name];
       else if (el.type === 'radio') el.checked = o[el.name] === el.value;
       else el.value = o[el.name];
     });
+  }
+  function draft() { try { return localStorage.getItem(DRAFT); } catch (e) { return null; } }
+  function load() {
+    try { fill(JSON.parse(draft() || 'null')); } catch (e) {}
     // URL 参数优先：?version=v3.1.0-beta.3、?kind=beta、?doc=...&title=...
     var p = new URLSearchParams(location.search);
     if (p.get('version') && form.elements.version.querySelector('option[value="' + CSS.escape(p.get('version')) + '"]')) form.elements.version.value = p.get('version');
@@ -56,19 +60,44 @@
       }
     }
   }
+  /** 没填的必填项，按页面顺序：[{ name, label }] */
   function missing(f) {
     var L = cfg.labels, m = [];
-    if (!f.title) m.push(L.title);
-    if (f.kind === 'bug') { if (!f.steps.replace(/^1\.\s*$/, '')) m.push(L.steps); if (!f.expected) m.push(L.expected); if (!f.actual) m.push(L.actual); }
-    if (f.kind === 'beta' && !f.caseId) m.push(L.caseId);
-    if (!f.confirm) m.push(L.confirm);
+    var need = function (cond, name) { if (cond) m.push({ name: name, label: L[name] }); };
+    if (f.kind === 'beta') need(!f.caseId, 'caseId');
+    need(!f.title, 'title');
+    need(f.kind !== 'suggestion' && !f.versionChosen, 'version');
+    if (f.kind === 'bug') { need(!f.steps.replace(/^1\.\s*$/, ''), 'steps'); need(!f.expected, 'expected'); need(!f.actual, 'actual'); }
+    need(!f.confirm, 'confirm');
     return m;
+  }
+  /** 就近报错：在那一格下面写明，标 aria-invalid，焦点跳到第一处 */
+  function unmark(el) {
+    if (el.getAttribute('aria-invalid') !== 'true') return;
+    el.removeAttribute('aria-invalid');
+    var err = document.getElementById(el.id + '-err');
+    if (err) err.remove();
+    var rest = (el.getAttribute('aria-describedby') || '').split(' ').filter(function (x) { return x && x !== el.id + '-err'; }).join(' ');
+    if (rest) el.setAttribute('aria-describedby', rest); else el.removeAttribute('aria-describedby');
+  }
+  function mark(list) {
+    [].forEach.call(form.elements, unmark);
+    list.forEach(function (x, i) {
+      var el = form.elements[x.name];
+      var err = document.createElement('span');
+      err.className = 'field-err'; err.id = el.id + '-err';
+      err.textContent = x.name === 'confirm' ? cfg.msg.needConfirm : fmt(cfg.msg.need, { field: x.label });
+      el.setAttribute('aria-invalid', 'true');
+      el.setAttribute('aria-describedby', ((el.getAttribute('aria-describedby') || '') + ' ' + err.id).trim());
+      el.closest('.field').appendChild(err);
+      if (i === 0) el.focus();
+    });
   }
   function say(msg, ok) { status.textContent = msg || ''; status.classList.toggle('ok', !!ok); }
 
   load(); sync();
-  form.addEventListener('input', function () { sync(); save(); });
-  form.addEventListener('change', function () { sync(); save(); });
+  form.addEventListener('input', function (e) { unmark(e.target); undoOff(); sync(); save(); });
+  form.addEventListener('change', function (e) { unmark(e.target); sync(); save(); });
   form.addEventListener('submit', function (e) { e.preventDefault(); });
 
   // 日志文件拖入：只在浏览器本地读取
@@ -86,7 +115,7 @@
     btn.addEventListener('click', function () {
       var s = sync();
       var m = missing(s.f);
-      if (m.length) { say(fmt(cfg.msg.required, { fields: m.join('、') })); return; }
+      if (m.length) { mark(m); say(fmt(cfg.msg.required, { fields: m.map(function (x) { return x.name === 'confirm' ? cfg.msg.needConfirm : x.label; }).join(cfg.lang === 'en' ? ', ' : '、') })); return; }
       var type = btn.getAttribute('data-channel');
       var ch = cfg.channels.filter(function (c) { return c.type === type; })[0] || { type: type };
       var impl = NS.channels[type];
@@ -100,8 +129,19 @@
       });
     });
   });
-  form.querySelector('[data-clear]').addEventListener('click', function () {
+  // 清空以后同一个按钮变成「撤销清空」，直到又开始填写
+  var clearBtn = form.querySelector('[data-clear]'), cleared = null;
+  function undoOff() { if (cleared) { cleared = null; clearBtn.textContent = cfg.msg.clear; say(''); } }
+  clearBtn.addEventListener('click', function () {
+    if (cleared) {
+      fill(JSON.parse(cleared)); cleared = null; clearBtn.textContent = cfg.msg.clear;
+      sync(); save(); say(cfg.msg.restored, true);
+      return;
+    }
+    save(); cleared = draft();
     try { localStorage.removeItem(DRAFT); } catch (e) {}
-    form.reset(); sync(); say('');
+    form.reset(); [].forEach.call(form.elements, unmark); sync();
+    if (cleared) clearBtn.textContent = cfg.msg.undo;
+    say(cfg.msg.cleared, true);
   });
 })(window.MDFB = window.MDFB || {});

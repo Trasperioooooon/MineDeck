@@ -20,12 +20,12 @@ export function publicChannels(cfg) {
 export function feedbackForm(ctx) {
   const { L, C, data, cfg } = ctx;
   const F = L.feedback;
-  const st = data.latest_stable;
-  const versions = data.releases.map((r) => `<option value="${esc(r.tag)}" data-channel="${r.channel}"${st && r.tag === st.tag ? ' selected' : ''}>${esc(r.tag)}${r.prerelease ? ' · ' + esc(L.log.betaF) : ''}</option>`).join('') + `<option value="">${esc(F.unsure)}</option>`;
+  // 版本不预选：替人选中正式版，测试版用户很容易报错版本
+  const versions = `<option value="" selected>${esc(F.choose)}</option><option value="unsure">${esc(F.unsure)}</option>` + data.releases.map((r) => `<option value="${esc(r.tag)}" data-channel="${r.channel}">${esc(r.tag)}${r.prerelease ? ' · ' + esc(L.log.betaF) : ''}</option>`).join('');
   const radios = (name, opts, checked) => `<div class="radios" role="radiogroup">${Object.entries(opts).map(([v, t]) => `<label class="chip-r"><input type="radio" name="${name}" value="${v}"${v === checked ? ' checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div>`;
   const cfgJson = {
     repo: cfg.repo, siteBuild: data.generated_at, lang: ctx.lang, channels: publicChannels(cfg),
-    msg: { redacted: F.redacted, required: F.required, githubLong: F.githubLong, sending: F.sending, sent: F.sent, sendFail: F.sendFail, copied: F.copiedMsg, copyManual: F.copyManual },
+    msg: { redacted: F.redacted, required: F.required, githubLong: F.githubLong, sending: F.sending, sent: F.sent, sendFail: F.sendFail, copied: F.copiedMsg, copyManual: F.copyManual, need: F.need, needConfirm: F.needConfirm, clear: F.clear, undo: F.undo, cleared: F.cleared, restored: F.restored },
     labels: { kinds: F.kinds, results: F.results, areas: F.areaNames, title: F.titleF, version: F.version, os: F.os, steps: F.steps, expected: F.expected, actual: F.actual, confirm: F.confirm, caseId: F.caseId, result: F.result },
   };
   const btn = (c) => ({
@@ -58,8 +58,8 @@ export function feedbackForm(ctx) {
  </div>
  ${field('fb-title', F.titleF, '<input id="fb-title" name="title" type="text" maxlength="80" required aria-describedby="fb-title-hint">', { hint: F.titleHint, req: true })}
  <div class="row2">
-  ${field('fb-version', F.version, `<select id="fb-version" name="version">${versions}</select>`, { hint: F.versionHint, req: true })}
-  ${field('fb-os', F.os, `<select id="fb-os" name="os"><option>Windows 11</option><option>Windows 10</option><option value="other">${esc(F.osOther)}</option></select>`, { req: true })}
+  ${field('fb-version', F.version, `<select id="fb-version" name="version" required aria-describedby="fb-version-hint">${versions}</select>`, { hint: F.versionHint, req: true, cls: 'need-ver' })}
+  ${field('fb-os', F.os, `<select id="fb-os" name="os"><option>Windows 11</option><option>Windows 10</option><option>Debian</option><option>Ubuntu</option><option value="other">${esc(F.osOther)}</option></select>`, { req: true })}
  </div>
  <div class="row2">
   ${field('fb-osbuild', F.osBuild, '<input id="fb-osbuild" name="osBuild" type="text" maxlength="40" placeholder="26100.2314">', { hint: F.osBuildHint })}
@@ -82,7 +82,7 @@ export function feedbackForm(ctx) {
  <p class="hint">${esc(F.shots)}</p>
  ${field('fb-contact', F.contact, '<input id="fb-contact" name="contact" type="text" maxlength="80">', { hint: F.contactHint, show: 'endpoint' })}
  <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
- <label class="confirm"><input type="checkbox" name="confirm" required> ${esc(F.confirm)}</label>
+ <div class="field"><label class="confirm"><input type="checkbox" id="fb-confirm" name="confirm" required> <span>${esc(F.confirm)}</span></label></div>
  <div class="field"><label for="fb-preview">${esc(F.preview)}</label><textarea id="fb-preview" class="mono" rows="10" readonly></textarea><span class="hint" id="fb-redact" aria-live="polite"></span></div>
  <div class="fb-submit"><b class="sub-h">${esc(F.submitH)}</b>${submit}<p class="fb-status" role="status" aria-live="polite"></p></div>
  <p class="hint">${esc(F.draft)} <button type="button" class="linkish" data-clear>${esc(F.clear)}</button></p>
