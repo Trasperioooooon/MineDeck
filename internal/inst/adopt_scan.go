@@ -510,6 +510,8 @@ func rootHasLoaderInstaller(dir string) bool {
 
 // installerLaunchError 已经登记成用安装器 jar 启动时，启动前拦住。
 // 安装器没带 --installServer 会打开图形窗口；MineDeck 启动时隐藏了窗口，状态又要等到 Done 才变成运行中，界面会一直停在「启动中」。
+// 报错指向选择构建，不指向「重新安装核心」：从 forge.jar 认来的服务器没有构建号，ReinstallBlock 会拦下；
+// 手动装好服务端也不改 LaunchTarget，再启动仍是安装器。选择构建会重新安装，并更新构建号和启动方式。
 func installerLaunchError(dir, launchTarget string) error {
 	if !strings.HasPrefix(launchTarget, "jar:") {
 		return nil
@@ -519,7 +521,7 @@ func installerLaunchError(dir, launchTarget string) error {
 	if !regularFile(p) || !jarIsLoaderInstaller(p) {
 		return nil
 	}
-	return fmt.Errorf("启动文件是 Forge 或 NeoForge 安装器，还没有装成服务端。请先安装服务端，或到这台服务器详情页的设置里重新安装核心。")
+	return fmt.Errorf("启动文件是 Forge 或 NeoForge 安装器，还没有装成服务端。请到「设置 → 启动与内存」的「构建」里选择一个构建，MineDeck 会重新安装。")
 }
 
 // inspectJar 打开一个 jar，从清单和几个固定的文件里认出它是什么。

@@ -134,6 +134,13 @@ func TestStartRejectsLoaderInstallerJar(t *testing.T) {
 	if !strings.Contains(err.Error(), "安装器") || !strings.Contains(err.Error(), "还没有装成服务端") {
 		t.Fatalf("应说明这是安装器：%v", err)
 	}
+	// 从 forge.jar 认来的没有构建号，「重新安装核心」是灰的，说明里不能叫人去点它
+	if ReinstallBlock(i.SettingsSnapshot()) == "" {
+		t.Fatal("没有构建号时应不能重新安装核心")
+	}
+	if !strings.Contains(err.Error(), "「构建」") || strings.Contains(err.Error(), "重新安装核心") {
+		t.Fatalf("应指向选择构建，不指向重新安装核心：%v", err)
+	}
 	if st := i.Status(); st != "stopped" {
 		t.Fatalf("没启动，状态应还是 stopped：%s", st)
 	}
