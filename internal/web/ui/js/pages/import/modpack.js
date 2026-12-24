@@ -1,5 +1,5 @@
 // 导入整合包（#/import/modpack，3 步：选择整合包 → 配置服务器参数 → 配置联机与访问）。
-// 支持 .mrpack / CurseForge .zip / 现成服务端 .zip（A6：hasServerProps 时 allowFlight 与 onlineMode 置灰）。
+// 支持 .mrpack / CurseForge .zip / 现成服务端 .zip。转换器只写了世界名时，仍可调整允许飞行和正版验证。
 // 切换文件或未提交离开时调用 POST /api/import/modpack/discard 清理服务端暂存。
 
 import { api as rawApi, isLeft } from "../../core/api.js";
@@ -564,13 +564,17 @@ export function mountModpack(ctx) {
     return true;
   }
 
+  function usePackSettings() {
+    return !!st.scan?.hasServerProps && !st.scan.levelNameOnly;
+  }
+
   function renderStep1() {
     qEl.textContent = "配置服务器参数";
     qEl.classList.remove("has-sub");
     qsubEl.hidden = true;
     const s = st.scan;
     const proxy = isProxyCore(s?.core);
-    const hasProps = !!s?.hasServerProps;
+    const hasProps = usePackSettings();
     if (!st.port) st.port = String(s?.port || 25565);
 
     coverCard = createCoverCard({
@@ -709,7 +713,7 @@ export function mountModpack(ctx) {
     qsubEl.hidden = true;
     const s = st.scan;
     const proxy = isProxyCore(s?.core);
-    const hasProps = !!s?.hasServerProps;
+    const hasProps = usePackSettings();
 
     netPanel = createNetPanel({
       mode: "pick",

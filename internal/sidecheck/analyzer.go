@@ -17,6 +17,10 @@ import (
 
 // AnalyzeJar 看一个 jar：声明、名单、class 和 mixin。打不开的 jar 留着（结论是「拿不准」），同时返回错误。
 func AnalyzeJar(ctx context.Context, path string, relPath string, hint *IndexHint) (ModReport, error) {
+	return AnalyzeOptions{}.analyzeJar(ctx, path, relPath, hint)
+}
+
+func (opts AnalyzeOptions) analyzeJar(ctx context.Context, path string, relPath string, hint *IndexHint) (ModReport, error) {
 	if err := ctx.Err(); err != nil {
 		return ModReport{}, err
 	}
@@ -45,8 +49,7 @@ func AnalyzeJar(ctx context.Context, path string, relPath string, hint *IndexHin
 		return rep, err
 	}
 	defer zr.Close()
-	meta, idx := parseJar(zr.File, base, relPath, size, 0)
-	sig := scanJarSignals(idx, meta)
+	meta, sig := opts.parseJar(zr.File, base, relPath, size, 0)
 	return classifySingle(meta, sig, hint), nil
 }
 
@@ -125,7 +128,7 @@ func AnalyzeFiles(ctx context.Context, files []ModInput, opts AnalyzeOptions) (*
 					if hint == nil {
 						hint = lookupHint(opts.IndexHints, in.RelPath, filepath.Base(in.Path))
 					}
-					rep, _ := AnalyzeJar(ctx, in.Path, in.RelPath, hint)
+					rep, _ := opts.analyzeJar(ctx, in.Path, in.RelPath, hint)
 					reports[i] = rep
 				}
 			}()

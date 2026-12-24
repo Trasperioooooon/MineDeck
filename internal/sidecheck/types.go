@@ -101,6 +101,7 @@ type ModMetadata struct {
 
 // ScanSignals 从 jar 的条目、class 常量池、注解和 mixin 配置里收集到的证据。
 type ScanSignals struct {
+	legacyModID              string   // 旧版 Forge 允许只在主类注解里写模组 ID
 	ServerDataDirs           []string `json:"serverDataDirs,omitempty"`
 	GameplayRegs             []string `json:"gameplayRegs,omitempty"`
 	ClientClassRefs          []string `json:"clientClassRefs,omitempty"`
@@ -139,8 +140,10 @@ type ModInput struct {
 
 // AnalyzeOptions 整包分析的选项。
 type AnalyzeOptions struct {
-	IndexHints map[string]IndexHint
-	Workers    int // 同时读几个 jar；0 按 CPU 数（2 到 8）
+	IndexHints  map[string]IndexHint
+	Workers     int    // 同时读几个 jar；0 按 CPU 数（2 到 8）
+	Loader      string // 目标加载器。未知时保留跨加载器的分类信息
+	LegacyForge bool   // 旧版 Forge 按 mcmod.info 识别，忽略同包的新版声明
 }
 
 // ModReport 一个 jar 的结论。

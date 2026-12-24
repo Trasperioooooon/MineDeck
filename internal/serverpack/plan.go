@@ -358,7 +358,7 @@ func asciiName(s string) bool {
 }
 
 // serverProps 产物里的 server.properties：工作区带了的照用，提了世界时把 level-name 改成世界文件夹；
-// 没带、又提了世界时写一份只有 level-name 的。其余的设置由开服的工具（MineDeck 导入时按导入页）补上。
+// 没带、又提了世界时只写一行 level-name。导入时按这行识别，在导入副本里补上正版验证和允许飞行。
 //
 // 带的这份是整合包从网上带来的：level-name 指到服务端文件夹外面的，开服时世界会建到外面、改写别处的存档，MineDeck 自己
 // 导入时也不收。没提世界时按导入的规矩查（inst.CheckLevelNameData：指到外面、写法有歧义的都不行），不行就换成 world，

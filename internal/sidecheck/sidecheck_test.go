@@ -262,6 +262,55 @@ func TestClassFileParser(t *testing.T) {
 	}
 }
 
+func TestLegacyForgeSideOnlyMod(t *testing.T) {
+	mod := annSpec{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"modid": "voice"}}
+	side := func(value string) annSpec {
+		return annSpec{desc: "Lnet/minecraftforge/fml/relauncher/SideOnly;", enumKV: map[string][2]string{"value": {"Lnet/minecraftforge/fml/relauncher/Side;", value}}}
+	}
+	for _, tc := range []struct {
+		name         string
+		main, helper []annSpec
+		client       bool
+	}{
+		{"客户端主类", []annSpec{mod, side("CLIENT")}, nil, true},
+		{"仅辅助类标为客户端", []annSpec{mod}, []annSpec{side("CLIENT")}, false},
+		{"服务端主类", []annSpec{side("SERVER"), mod}, nil, false},
+		{"只有模组声明", []annSpec{mod}, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			jar := writeTestJar(t, t.TempDir(), "voice.jar", map[string][]byte{
+				"mcmod.info":           []byte(`[{"modid":"voice","version":"1"}]`),
+				"example/Voice.class":  (&classBuilder{major: 52, thisClass: "example/Voice", visAnns: tc.main}).build(),
+				"example/Helper.class": (&classBuilder{major: 52, thisClass: "example/Helper", visAnns: tc.helper}).build(),
+			})
+			r, err := AnalyzeJar(context.Background(), jar, "", nil)
+			if err != nil || r.DefaultDisable() != tc.client || (r.Group() == GroupClient) != tc.client {
+				t.Fatalf("客户端判定错误：%v %v %v", r.Group(), r.Reasons, err)
+			}
+		})
+	}
+}
+
+func TestLegacyForgeModAnnotation(t *testing.T) {
+	dir := t.TempDir()
+	writeTestJar(t, dir, "legacy.jar", map[string][]byte{
+		"META-INF/mods.toml": []byte("[[mods]]\nmodId=\"modern\"\n[[dependencies.modern]]\nmodId=\"minecraft\"\nmandatory=true\nversionRange=\"[1.14.4]\"\n"),
+		"example/Legacy.class": (&classBuilder{major: 52, thisClass: "example/Legacy", visAnns: []annSpec{
+			{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"modid": "legacy"}},
+		}}).build(),
+	})
+	for _, legacy := range []bool{true, false} {
+		r, err := AnalyzeDir(context.Background(), dir, AnalyzeOptions{Loader: "forge", LegacyForge: legacy})
+		if err != nil || len(r.Mods) != 1 {
+			t.Fatalf("读取模组失败：%v %v", r, err)
+		}
+		m := r.Mods[0].Meta
+		if legacy && (m.ID != "legacy" || len(m.Deps) != 0) || !legacy && (m.ID != "modern" || len(m.Deps) != 1) {
+			t.Errorf("应按 Forge 版本选择声明：legacy=%t %+v", legacy, m)
+		}
+	}
+}
+
 func TestL1MetadataAndNestedJarJar(t *testing.T) {
 	dir := t.TempDir()
 

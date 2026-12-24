@@ -3459,7 +3459,8 @@ function spTick(state, t) {
   } else if (t.spWhat === "build") {
     const fileName = `${s.info.name}-${s.info.version || "1.0"}-服务端.zip`;
     s.build = { at: new Date().toISOString(), planKey: spPlanKey(s, t.spDisabled, t.spOpts), disabledFiles: t.spDisabled, options: t.spOpts, fileName, size: 712345678, sha1: "3f".repeat(20),
-      disabled: t.spDisabled.length, kept: spMods().length - t.spDisabled.length, removed: 4, level: "world" };
+      disabled: t.spDisabled.length, kept: spMods().length - t.spDisabled.length, removed: 4,
+      level: t.spOpts.promoteWorld ? (t.spOpts.world || s.scan.worlds[0]?.dir || "") : "" };
     tb.downloads["sp-" + s.id] = { fileName, data: Buffer.from("PK\x05\x06" + "\x00".repeat(18)) };
     t.result = s.id;
   }
@@ -3606,11 +3607,12 @@ async function serverPackHandler(state, req, res, p, m) {
     if (disk) return err(res, 507, disk);
     const s3 = state.stage3;
     const uploadId = "mp_" + (++s3.modpackSeq);
+    const hasServerProps = !!(s.scan.hasProps || s.build.level);
     const scan = {
       uploadId, format: "server", installCore: true, name: s.build.fileName.replace(/\.zip$/i, ""), version: "", summary: "",
       core: s.info.core, kind: "game", mc: s.info.mc, loader: s.info.loader, mcFromLog: false, filesTotal: 0, overridesCount: 0, cfCount: 0,
-      hasCfKey: false, pendingCount: 0, pendingHosts: [], clientOnly: 0, hasServerProps: true, eula: false,
-      files: ["config/", "mods/", "world/", "server.properties", "variables.txt", "服务端说明.txt"],
+      hasCfKey: false, pendingCount: 0, pendingHosts: [], clientOnly: 0, hasServerProps, levelNameOnly: !!s.build.level && !s.scan.hasProps, eula: false,
+      files: ["config/", "mods/", ...(s.build.level ? [s.build.level + "/"] : []), ...(hasServerProps ? ["server.properties"] : []), "variables.txt", "服务端说明.txt"],
     };
     s3.modpackStaged[uploadId] = scan;
     tb.spLastImport = s.id;

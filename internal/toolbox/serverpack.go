@@ -34,6 +34,7 @@ import (
 	"minedeck/internal/diskguard"
 	"minedeck/internal/errhint"
 	"minedeck/internal/inst"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/modpack"
 	"minedeck/internal/serverpack"
@@ -648,7 +649,9 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 	}
 	t.StartStep(2)
 	t.Logf("分析 mods 里的模组：声明、名单、class 和 mixin、依赖关系")
-	rep, err := sidecheck.AnalyzeDir(ctx, filepath.Join(stage, "mods"), sidecheck.AnalyzeOptions{})
+	rep, err := sidecheck.AnalyzeDir(ctx, filepath.Join(stage, "mods"), sidecheck.AnalyzeOptions{
+		Loader: string(info.Core), LegacyForge: info.Core == mcsrc.CoreForge && clientpack.LegacyMods(info.MC),
+	})
 	if err != nil {
 		return err
 	}

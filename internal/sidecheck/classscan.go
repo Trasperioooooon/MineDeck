@@ -117,6 +117,16 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 		}
 		parsedClasses[className] = pc
 
+		// 旧版 Forge 在服务端会剔除 @SideOnly(CLIENT) 类。只有被剔除的是 @Mod 入口本身才据此分类。
+		if pc.legacyModID != "" {
+			if sig.legacyModID == "" {
+				sig.legacyModID = pc.legacyModID
+			}
+			if pc.sideOnlyClient {
+				sig.HasClientEntrypointOnly = true
+			}
+		}
+
 		isClientMixin := pc.HasMixinAnnotation && isDeclaredClientMixin(className, meta)
 		isClientStripped := pc.OnlyInClient || pc.EnvironmentClient || pc.EventBusSubscriberClient
 

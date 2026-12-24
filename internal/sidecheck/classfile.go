@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -21,6 +22,8 @@ type ParsedClass struct {
 	MemberRefs               []string // Owner + "." + Name from Fieldref/Methodref/InterfaceMethodref
 	Utf8Refs                 []string // Descriptor/class-like Utf8 strings
 	ModAnnotationID          string
+	legacyModID              string // 旧版 Forge 的 @Mod 用 modid，不参与新版入口引用的推断
+	sideOnlyClient           bool
 	OnlyInClient             bool
 	EnvironmentClient        bool
 	EventBusSubscriberClient bool
@@ -438,6 +441,10 @@ func readElementValue(r *classReader, utf8At func(uint16) string, depth int) ([]
 
 func applyAnnotation(pc *ParsedClass, ann parsedAnnotation, isClass bool) {
 	switch ann.typeDesc {
+	case "Lnet/minecraftforge/fml/relauncher/SideOnly;":
+		if isClass && slices.Contains(ann.values["value"], "Lnet/minecraftforge/fml/relauncher/Side;.CLIENT") {
+			pc.sideOnlyClient = true
+		}
 	case "Lnet/minecraftforge/api/distmarker/OnlyIn;", "Lnet/neoforged/api/distmarker/OnlyIn;":
 		for _, v := range ann.values["value"] {
 			if strings.HasSuffix(v, ".CLIENT") {
@@ -478,6 +485,9 @@ func applyAnnotation(pc *ParsedClass, ann parsedAnnotation, isClass bool) {
 		}
 	case "Lnet/minecraftforge/fml/common/Mod;", "Lnet/neoforged/fml/common/Mod;":
 		if isClass {
+			if ids := ann.values["modid"]; len(ids) > 0 {
+				pc.legacyModID = ids[0]
+			}
 			for _, v := range ann.values["value"] {
 				if v != "" {
 					pc.ModAnnotationID = v
