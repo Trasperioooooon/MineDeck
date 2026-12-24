@@ -36,7 +36,7 @@ const TERMS = `<p>在下载、安装或使用 MineDeck（以下简称“本软�
 
 const OPTS = [
   { value: "auto", label: "自动（推荐）", tip: "下载服务端核心、模组与软件更新前测试国内镜像与官方源的速度，优先使用较快的线路，下载中速度持续过慢时自动切换；依赖库、版本列表与 Java 优先使用国内镜像。\n测速与下载一样直接连接各下载站，结果仅保存在本机内存中，MineDeck 不收集、不上传任何结果。" },
-  { value: "mirror", label: "仅国内镜像", tip: "仅使用国内镜像（BMCLAPI、清华镜像、MCIM、MineDeck 官网下载站）；Paper、Purpur、Leaves、Mohist 无国内镜像，仍从官方下载" },
+  { value: "mirror", label: "仅国内镜像", tip: "仅使用国内镜像（BMCLAPI、国内高校镜像站、MCIM、MineDeck 官网下载站）；Paper、Purpur、Leaves、Mohist 无国内镜像，仍从官方下载" },
   { value: "official", label: "仅官方源", tip: "仅使用官方源（Mojang、Forge、Adoptium、Modrinth、GitHub 等），海外网络适用" },
 ];
 const SRC_TIP = "下载服务端核心、Java、模组与插件以及 MineDeck 更新时使用的线路，此处的选择同时应用于全部下载。\n之后可在「设置 → 下载与网络」中分别调整。";

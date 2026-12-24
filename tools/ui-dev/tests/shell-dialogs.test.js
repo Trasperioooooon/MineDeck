@@ -220,7 +220,7 @@ module.exports = {
       ctx.el.textContent = "有未保存修改的测试页";
       ctx.guard({
         dirty: () => st.count,
-        save: async () => { st.saved++; if (st.saveOK) st.count = 0; return st.saveOK; },
+        save: async () => { st.saved++; await st.hold; if (st.saveOK) st.count = 0; return st.saveOK; },
         discard: () => { st.discarded++; st.count = 0; },
       });
     }`;
@@ -236,6 +236,7 @@ module.exports = {
       const { appInfo } = await import("./js/core/data.js");
       return !!appInfo.value;
     }), "appInfo 已加载");
+    await t.until(() => page.evaluate(() => window.__host.includes("hostReady")), "hostReady 来过了（画完两帧才发，可能比数据晚到）");
 
     // 1. minimizeToTray=false：点标题栏 × 先弹离开前拦
     await page.evaluate(async () => {
@@ -284,9 +285,20 @@ module.exports = {
     await page.evaluate(() => { window.__host.length = 0; window.__mdCloseAsk({ tray: true, running: 2 }); });
     await page.waitForSelector(".k-dlg");
     t.eq(await page.textContent(".k-dlg-title"), "有未保存的修改", "再次关窗先弹离开前拦");
-    await page.click('[data-key="save"]');
+    // 选了保存、还没存完：这时没有框了，宿主又来问不回执（存不完时宿主等不到回音，下一次关窗直接退出）；存完接着往下问
+    const again = () => page.evaluate(() => { window.__mdCloseAsk({ tray: true, running: 2 }); return window.__host; });
+    await page.evaluate(() => {
+      window.__dirty.hold = new Promise(r => { window.__saveGo = r; });
+      window.__host.length = 0;
+      document.querySelector('#dialogs [data-key="save"]').click();
+      window.__mdCloseAsk({ tray: true, running: 2 }); // 框刚开始收
+    });
+    t.eq(await page.evaluate(() => window.__host), [], "框正在收：不回执");
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".k-mask").length === 0), "框收完");
+    t.eq(await again(), [], "还在存：不回执");
+    await page.evaluate(() => window.__saveGo());
     await t.until(() => page.evaluate(() => document.querySelector(".k-dlg-title")?.textContent === "有 2 台服务器正在运行"), "保存通过后继续弹出关窗确认");
-    t.eq(await page.evaluate(() => [window.__dirty.saved, window.__dirty.count]), [1, 0], "已先执行保存");
+    t.eq(await page.evaluate(() => [window.__dirty.saved, window.__dirty.count, window.__host]), [1, 0, ["hostCloseAck"]], "已先执行保存，关窗确认弹出来才回执");
     await page.click('[data-key="cancel"]');
   },
 

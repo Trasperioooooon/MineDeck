@@ -114,6 +114,31 @@ module.exports = {
     t.eq(await frame.evaluate(() => window.__host), [], "嵌入模式不调用 hostReady 等宿主函数");
   },
 
+  "嵌入·有没有在上传只报给外层（有、没有各一次，不带别的），框里自己不为外层弹框，外层发来的消息不理": async t => {
+    const NAME = "机械动力整合包";
+    const { page, frame } = await openFramed(t, `/?embed=cloud#/inst/${encodeURIComponent(NAME)}/files`);
+    await frame.waitForSelector(".fm-list .fm-row[data-n]", { timeout: 8000 });
+    const said = () => page.evaluate(() => window.__heldMsgs.splice(0));
+    const saw = async (want, msg) => { await t.until(() => page.evaluate(() => window.__heldMsgs.length > 0), msg); t.eq(await said(), want, msg); };
+    await saw([{ type: "minedeck:held", on: false }], "一加载先说没有");
+    await page.waitForTimeout(400);
+    for (const end of ["传完", "取消"]) {
+      await t.state({ files: { uploadHold: 1 } });
+      await frame.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", ["a.txt", "b.txt"].map(n => ({ name: n, mimeType: "text/plain", buffer: Buffer.from(n) })));
+      await frame.click('#dialogs [data-key="ok"]');
+      await t.until(() => !!t.mock.state.files.uploadGo, "上传停在半路");
+      await saw([{ type: "minedeck:held", on: true }], "开始传：说有");
+      await page.evaluate(() => { for (const type of ["minedeck:other", "minedeck:held", "minedeck:leave"]) document.getElementById("f").contentWindow.postMessage({ type, id: 1, on: false }, "*"); });
+      await page.waitForTimeout(200);
+      t.eq([await said(), await page.evaluate(() => window.__msgs), await frame.evaluate(() => document.querySelectorAll("#dialogs .k-dlg").length)], [[], [], 0], "外层发什么都不理、不答、不弹框");
+      if (end === "传完") await t.state({ files: { uploadHold: 0 } });
+      else await frame.click('.fm-foot [aria-label="取消上传"]');
+      await saw([{ type: "minedeck:held", on: false }], `${end}：说没有了`);
+      await frame.waitForFunction(() => !(document.querySelector('.fm-acts [aria-label="上传…"]') || {}).dataset?.hold);
+      await page.waitForTimeout(400);
+    }
+  },
+
   "嵌入·框里点外部链接：外层页面收到 minedeck:open-url 且不开新窗口，非 http/https 的地址不发": async t => {
     const { page, frame } = await openFramed(t, "/?embed=cloud#/");
     await ready(frame);

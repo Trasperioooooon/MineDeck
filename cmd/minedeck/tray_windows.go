@@ -26,7 +26,10 @@ const (
 
 	// 自定义消息
 	_WM_TRAYCALLBACK = _WM_APP + 1 // 托盘图标鼠标事件回调
-	_WM_APP_QUIT     = _WM_APP + 2 // 线程安全地请求真正退出（供 shutdown / 托盘菜单用）
+	_WM_APP_QUIT     = _WM_APP + 2 // 线程安全地请求真正退出（供 shutdown、界面问完以后用），不再问
+	// 托盘菜单里选中的那一项，wparam 是 _idTray…。不用 WM_COMMAND：go-webview2 的消息循环对每条消息都调 IsDialogMessage，
+	// 主窗口拿着焦点时按 Esc、回车，系统会发来编号 2、1 的 WM_COMMAND，正好和下面两项的编号相同，按 Esc 就成了退出
+	_WM_TRAYCOMMAND = _WM_APP + 3
 
 	_SW_HIDE    = 0
 	_SW_SHOW    = 5
@@ -175,6 +178,9 @@ func trayWndProc(hwnd, msg, wparam, lparam uintptr) (ret uintptr) {
 			return 0 // 吞掉关闭：界面弹确认框，用户选了再经 hostWinHide / hostWinQuit 回来
 		}
 		// closeDefault → 落到原过程（销毁窗口 → 退出）
+	case _WM_TRAYCOMMAND:
+		onTrayCommand(hwnd, wparam)
+		return 0
 	case _WM_TRAYCALLBACK:
 		switch lparam {
 		case _WM_LBUTTONUP, _WM_LBUTTONDBLCLK, _NIN_BALLOONUSERCLICK:
@@ -197,6 +203,7 @@ func trayWndProc(hwnd, msg, wparam, lparam uintptr) (ret uintptr) {
 // ---- 关窗确认 ----
 // 没开「最小化到托盘」时点 × 会退出程序、停掉所有服务器。有服务器在运行时先请界面问一声
 // （最小化到托盘 / 停止服务器并退出 / 取消），没有服务器在跑就照旧直接关。
+// 界面正在上传文件时，关窗、托盘菜单的「全部停止并退出」都会断掉它，这时不管有没有服务器在跑，也先请界面问（文件正在上传）。
 
 type closeAction int
 
@@ -210,12 +217,15 @@ const (
 const closeAckTimeout = 3 * time.Second
 
 var (
-	runningServers func() int                   // 正在运行（含启动中、停止中）的服务器台数，由 main 注入
-	askCloseUI     func(tray bool, running int) // 请界面弹关窗确认框，由 openWebView 注入（WebView2 建好之后才有）
-	closeAsk       closeAsker
+	runningServers func() int // 正在运行（含启动中、停止中）的服务器台数，由 main 注入
+	// askCloseUI 请界面弹确认框，由 openWebView 注入（WebView2 建好之后才有）。quit：从托盘菜单选的「全部停止并退出」，界面问完上传就直接退，不再问关窗
+	askCloseUI func(tray bool, running int, quit bool)
+	closeAsk   closeAsker
+	// pageHeld 界面说有离开就会中断的事（文件管理正在上传，见 hostPageHeld）。只在窗口线程上读写（同 closeAsk）
+	pageHeld bool
 )
 
-// closeAsker 记着上一次请界面确认的情况。只在窗口线程上读写（WM_CLOSE 与 Bind 回调都在这个线程）。
+// closeAsker 记着上一次请界面确认的情况，关窗和托盘退出共用。只在窗口线程上读写（WM_CLOSE、托盘菜单与 Bind 回调都在这个线程）。
 type closeAsker struct {
 	askedAt time.Time // 上一次请界面确认的时间（零值 = 还没请过）
 	acked   bool      // 界面回应了（确认框弹出来了）
@@ -226,7 +236,7 @@ type closeAsker struct {
 const closeAskStale = 30 * time.Second
 
 // usable 界面现在能不能接确认请求：没请过、上次回应了、上次请求还没等满超时，或者那次请求已经作废，都算能。
-// 只有「请求发出 3～30 秒内还没回应」时不能：用户正在连着点关闭，而页面没反应，这次直接退出。
+// 只有「请求发出 3～30 秒内还没回应」时不能：用户正在连着点关闭（或托盘退出），而页面没反应，这次直接退出。
 func (a *closeAsker) usable(now time.Time) bool {
 	if a.askedAt.IsZero() || a.acked {
 		return true
@@ -236,12 +246,13 @@ func (a *closeAsker) usable(now time.Time) bool {
 }
 
 // decideClose 决定一次关窗请求怎么处理。minToTray：设置里开了「最小化到托盘」；trayOK：托盘图标登记成功；
-// running：在运行的服务器台数；askable：界面能弹确认框。托盘图标登记失败时不隐藏，免得窗口藏起来却没有图标可恢复。
-func decideClose(minToTray, trayOK bool, running int, askable bool) closeAction {
+// running：在运行的服务器台数；held：界面有离开就会中断的事（正在上传）；askable：界面能弹确认框。
+// 托盘图标登记失败时不隐藏，免得窗口藏起来却没有图标可恢复。
+func decideClose(minToTray, trayOK bool, running int, held, askable bool) closeAction {
 	if minToTray && trayOK {
 		return closeToTray
 	}
-	if running > 0 && askable {
+	if (running > 0 || held) && askable {
 		return closeConfirm
 	}
 	return closeDefault
@@ -253,26 +264,53 @@ func decideClose(minToTray, trayOK bool, running int, askable bool) closeAction 
 func onClose(now time.Time, visible bool) closeAction {
 	minToTray := app.GetConfig().MinimizeToTray
 	running := 0
-	if !(minToTray && trayActive) && runningServers != nil {
-		running = runningServers()
+	if !(minToTray && trayActive) {
+		running = countRunning()
 	}
-	act := decideClose(minToTray, trayActive, running, askCloseUI != nil && visible && closeAsk.usable(now))
+	act := decideClose(minToTray, trayActive, running, pageHeld, askCloseUI != nil && visible && closeAsk.usable(now))
 	if act == closeConfirm {
-		// 还在等上一次回应时连点关闭不重新计时：页面失联时要让超时走得到，不把窗口困住
-		if closeAsk.askedAt.IsZero() || closeAsk.acked || now.Sub(closeAsk.askedAt) >= closeAskStale {
-			closeAsk.askedAt = now
-		}
-		closeAsk.acked = false
-		askCloseUI(trayActive, running)
+		requestClose(now, running, false)
 	}
 	return act
+}
+
+// onTrayQuit 处理托盘菜单的「全部停止并退出」，返回 true 时先不退、已经请界面去问了。只有界面正在上传文件时才问，
+// 问之前先用 show 把窗口显示出来（收在托盘里、最小化着时看不见框）；没有在上传、界面问不了、上一次问了没有回音，都照旧直接退出。
+func onTrayQuit(now time.Time, show func()) bool {
+	if !pageHeld || askCloseUI == nil || !closeAsk.usable(now) {
+		return false
+	}
+	show()
+	requestClose(now, countRunning(), true)
+	return true
+}
+
+// requestClose 请界面确认，记下是什么时候请的。
+func requestClose(now time.Time, running int, quit bool) {
+	// 还在等上一次回应时连点关闭不重新计时：页面失联时要让超时走得到，不把窗口困住
+	if closeAsk.askedAt.IsZero() || closeAsk.acked || now.Sub(closeAsk.askedAt) >= closeAskStale {
+		closeAsk.askedAt = now
+	}
+	closeAsk.acked = false
+	askCloseUI(trayActive, running, quit)
+}
+
+func countRunning() int {
+	if runningServers == nil {
+		return 0
+	}
+	return runningServers()
 }
 
 func isWindowVisible(hwnd uintptr) bool { r, _, _ := pIsWindowVisible.Call(hwnd); return r != 0 }
 func isIconic(hwnd uintptr) bool        { r, _, _ := pIsIconic.Call(hwnd); return r != 0 }
 
-// hostCloseAck 界面收到关窗确认请求后回一声（前端 __mdCloseAsk 里调）。
+// hostCloseAck 界面收到确认请求后回一声（前端 __mdCloseAsk 里调）。
 func hostCloseAck() { closeAsk.acked = true }
+
+// hostPageHeld 界面告诉宿主有没有离开就会中断的事（ui/js/core/host.js 的 reportHeld）：从没有变成有、从有变回没有时各报一次，
+// 每次加载页面先报一次没有。页面崩溃、卡死来不及报「没有」的，由上面的回执超时兜底，不会一直关不掉。
+func hostPageHeld(on bool) { pageHeld = on }
 
 // hideToTray 确认框里选了「最小化到托盘」：托盘图标在就收进托盘，不在就退一步最小化到任务栏。
 func hideToTray(hwnd uintptr) {
@@ -321,6 +359,15 @@ func restoreWindow(hwnd uintptr) {
 	pSetForegroundWin.Call(hwnd)
 }
 
+// showForAsk 要在界面里弹框：收在托盘里、最小化着的先恢复；已经开着的只置前，不动大小（最大化着的时候 SW_RESTORE 会把它缩回去）。
+func showForAsk(hwnd uintptr) {
+	if !isWindowVisible(hwnd) || isIconic(hwnd) {
+		restoreWindow(hwnd)
+		return
+	}
+	pSetForegroundWin.Call(hwnd)
+}
+
 // showTrayMenu 在光标处弹出托盘右键菜单。
 func showTrayMenu(hwnd uintptr) {
 	menu, _, _ := pCreatePopupMenu.Call()
@@ -343,10 +390,20 @@ func showTrayMenu(hwnd uintptr) {
 	pSetForegroundWin.Call(hwnd) // MSDN 要求：否则菜单在点击别处时不会消失
 	cmd, _, _ := pTrackPopupMenu.Call(menu, _TPM_RIGHTBUTTON|_TPM_RETURNCMD,
 		uintptr(pt.X), uintptr(pt.Y), 0, hwnd, 0)
-	switch cmd {
+	if cmd != 0 { // 0 是没选（点了别处）。选中的那一项投给窗口，等菜单收掉再办
+		pPostMessage.Call(hwnd, _WM_TRAYCOMMAND, cmd, 0)
+	}
+}
+
+// onTrayCommand 办托盘菜单里选中的那一项。
+func onTrayCommand(hwnd, id uintptr) {
+	switch id {
 	case _idTrayOpen:
 		restoreWindow(hwnd)
 	case _idTrayQuit:
+		if onTrayQuit(time.Now(), func() { showForAsk(hwnd) }) {
+			return
+		}
 		removeTrayIcon()
 		pDestroyWindow.Call(hwnd)
 	}

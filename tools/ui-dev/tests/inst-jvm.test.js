@@ -316,4 +316,34 @@ module.exports = {
     await page.click(".k-sbar-save");
     await t.until(() => t.mock.state.stage4.lastBuildSet && t.mock.state.stage4.lastBuildSet.build === "10.13.2.1291", "换构建照常提交");
   },
+
+  "没有记构建号的服务器：不把最新的一项标成「当前使用」，选它也算改动、能提交": async t => {
+    // 接管来的、从改了名的 jar 认来的服务器没有构建号。以前列表一到就把第一项当成现在用的，选最新的一项不算改动，存不了
+    await t.state({
+      stage4: { active: true },
+      inst: { name: "机械动力整合包", build: "" },
+    });
+    const page = await t.open(jvmUrl("机械动力整合包"), {
+      setup: ctx => ctx.route("**/api/builds*", route => route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, data: [
+          { id: "47.4.29", recommended: false },
+          { id: "47.4.20", recommended: true },
+        ] }),
+      })),
+    });
+    await page.waitForSelector(".st-jv");
+    await t.until(async () => (await page.textContent(".st-build")).includes("未指定"), "构建按钮显示「未指定」");
+    t.eq(await page.locator(".st-build").evaluate(el => !!el.closest(".is-mod")), false, "什么都没选时不算改动");
+    await page.click(".st-build");
+    await page.waitForSelector("#menus .k-menu-it");
+    const items = await page.$$eval("#menus .k-menu-it", els => els.map(e => e.textContent.trim()));
+    t.ok(items.length === 2 && items[0].includes("最新") && !items.some(x => x.includes("当前使用")), "没有哪一项标「当前使用」：" + JSON.stringify(items));
+    await page.click('#menus .k-menu-it:has-text("47.4.29")');
+    await t.until(async () => (await page.textContent(".st-build")).includes("47.4.29"), "选了最新的一项");
+    t.eq(await page.locator(".st-build").evaluate(el => !!el.closest(".is-mod")), true, "选最新的一项也算改动");
+    await page.click(".k-sbar-save");
+    await t.until(() => t.mock.state.stage4.lastBuildSet && t.mock.state.stage4.lastBuildSet.build === "47.4.29", "最新的一项照常提交");
+  },
 };

@@ -438,6 +438,26 @@ module.exports = {
     await t.until(async () => (await page.textContent('.np-vcard[data-via="lan"] .np-vcard-meta')).includes("同一 Wi-Fi"), "局域网卡片同步恢复普通提示");
   },
 
+  "点「停止隧道」：连着时停的变「已停止」、报错收掉、地址还在；没连上就停的原因还留着、不给上次的地址": async t => {
+    const PUB = "cn-sz-bgp-1.openfrp.top:23456";
+    const card = page => page.evaluate(() => {
+      const c = document.querySelector(".nt-bound .nt-card"), bar = c.querySelector(".nt-err-bar");
+      return [c.querySelector(".nt-st").textContent, bar.hidden ? "" : bar.querySelector(".nt-err-txt").textContent, c.querySelector(".nt-addr-val").textContent];
+    });
+    for (const [what, online, err, before, after] of [
+      ["连着", true, "[mc] connect to local service [127.0.0.1:25565] error: refused", ["运行中", PUB], ["已停止", "", PUB]],
+      ["没连上", false, "login to server failed: i/o timeout", ["连接失败", "启动后显示公网地址"], ["连接失败", "login to server failed: i/o timeout", "启动后显示公网地址"]],
+    ]) {
+      await t.state({ tunnelsReset: true, tunnel: { id: "t1", running: true, online, lastError: err } });
+      const page = await t.open(netUrl("生存服 · 朋友"));
+      await page.waitForSelector(".nt-bound .nt-card");
+      t.eq(await card(page), [before[0], err, before[1]], `${what}：停以前`);
+      await page.click('.nt-bound .nt-card .k-btn:has-text("停止隧道")');
+      await page.waitForSelector('.nt-bound .nt-card .k-btn:has-text("启动隧道")');
+      t.eq(await card(page), after, `${what}：停以后`);
+    }
+  },
+
   "自建 frps 连不上、原因很长：「保存」照旧在面板里，截掉的原因悬停看全文；有语音那一行、有老服务端提示、两样都没有时都一样": async t => {
     const LONG = "login to the server failed: dial tcp 203.0.113.10:7000: connectex: No connection could be made because the target machine actively refused it. With loginFailExit enabled, no additional retries will be attempted";
     const down = (inst, o = {}) => ({ id: "tun-down", provider: "custom", name: "自建", serverAddr: "", serverPort: 0, serverFromSettings: true, remotePort: 25588, localPort: 25566,

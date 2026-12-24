@@ -22,10 +22,10 @@ const LINES = [
   {
     key: "source",
     name: "服务端核心与 Java",
-    tip: "下载服务端核心与 Java 时使用的线路。\nMojang 原版、Forge、NeoForge、Fabric 经 BMCLAPI 等国内镜像下载，Java 经清华镜像下载；Paper、Purpur、Leaves、Mohist 无国内镜像，始终从官方下载。",
+    tip: "下载服务端核心与 Java 时使用的线路。\nMojang 原版、Forge、NeoForge、Fabric 经 BMCLAPI 等国内镜像下载，Java 经国内高校镜像站下载；Paper、Purpur、Leaves、Mohist 无国内镜像，始终从官方下载。",
     opts: [
-      { value: "auto", label: "自动（推荐）", tip: "下载服务端核心前测试国内镜像（BMCLAPI）与官方源的速度，优先使用较快的线路；依赖库与版本列表优先使用 BMCLAPI，Java 优先使用清华镜像。下载中速度持续过慢时自动切换至更快的线路。\n" + PROBE_NOTE },
-      { value: "mirror", label: "仅国内镜像", tip: "仅使用 BMCLAPI 与清华镜像（Paper、Purpur、Leaves、Mohist 无国内镜像，仍从官方下载）" },
+      { value: "auto", label: "自动（推荐）", tip: "下载服务端核心前测试国内镜像（BMCLAPI）与官方源的速度，优先使用较快的线路；依赖库与版本列表优先使用 BMCLAPI，Java 优先使用国内高校镜像站。下载中速度持续过慢时自动切换至更快的线路。\n" + PROBE_NOTE },
+      { value: "mirror", label: "仅国内镜像", tip: "仅使用 BMCLAPI 与国内高校镜像站（Paper、Purpur、Leaves、Mohist 无国内镜像，仍从官方下载）" },
       { value: "official", label: "仅官方源", tip: "仅使用 Mojang / Forge / Adoptium 等官方源（海外网络适用）" },
     ],
   },

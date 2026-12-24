@@ -679,6 +679,16 @@ func isRootJar(rel string) bool {
 		!strings.Contains(low, "installer") && !strings.Contains(low, "buildtools")
 }
 
+// LoaderInstallerMain jar 的 Main-Class 是不是 Forge / NeoForge 官方安装器。
+// Forge 和一部分 NeoForge 安装器是 net.minecraftforge.installer.SimpleInstaller，
+// 较新的 NeoForge 是 net.neoforged.installer.SimpleInstaller。
+// 不能只看类名里有没有 installer：Fabric 服务端启动器是 net.fabricmc.installer.ServerLauncher。
+func LoaderInstallerMain(main string) bool {
+	m := strings.ToLower(strings.TrimSpace(main))
+	return strings.HasPrefix(m, "net.minecraftforge.installer.") ||
+		strings.HasPrefix(m, "net.neoforged.installer.")
+}
+
 // relUnder root 为空时整条路径都算；否则必须落在 root/ 下面。
 func relUnder(name, root string) (string, bool) {
 	if name == "" || isDirName(name) {
@@ -888,6 +898,11 @@ func candFromJarBytes(name string, files map[string][]byte) srvCand {
 	}
 	mf := parseManifest(files["META-INF/MANIFEST.MF"])
 	main := mf["Main-Class"]
+	if LoaderInstallerMain(main) {
+		// 改过名的安装器（forge.jar）文件名里没有 installer，按主类排除。
+		// 没带 --installServer 时安装器会打开图形窗口一直等操作，不能当服务端启动。
+		return srvCand{}
+	}
 	lmain := strings.ToLower(main)
 	var vj struct {
 		ID   string `json:"id"`

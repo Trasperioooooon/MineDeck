@@ -23,6 +23,10 @@ func TestMain(m *testing.M) {
 		fakeFrpcVersion(mode)
 		os.Exit(0)
 	}
+	if out := os.Getenv(fakeFrpcRunEnv); out != "" {
+		fakeFrpcRun(out)
+		os.Exit(1)
+	}
 	dltest.NoInternet()
 	frpcLatestTTL, frpcLatestFailTTL, frpcRetryAfter = 0, 0, 0
 	frpcPlat = frpcPlatform{"windows", "amd64"}
@@ -40,6 +44,18 @@ func fakeFrpcVersion(mode string) {
 	_, _ = os.Stderr.WriteString(junk)
 	if mode == "late" {
 		fmt.Println("OF_0.72.1_e260f95c_261204")
+	}
+}
+
+// fakeFrpcRunEnv 装着这个测试程序冒充跑着的 frpc 时要打的几行（见 fakeFrpcRun、stop_error_test.go 的 runFakeFrpc）。
+const fakeFrpcRunEnv = "MINEDECK_FAKE_FRPC_RUN"
+
+// fakeFrpcRun 这个测试程序冒充跑着的 frpc：把 out 一行一行打出来，然后等着被结束；最后一行是 exit 的，打完自己退出。
+func fakeFrpcRun(out string) {
+	rest, exits := strings.CutSuffix(out, "\nexit")
+	fmt.Println(rest)
+	if !exits {
+		time.Sleep(time.Minute) // 等 Stop 来结束它；用例出了错没停的，也不会一直留着
 	}
 }
 

@@ -4215,7 +4215,7 @@ async function cloudHandler(state, req, res, p, m, seg) {
       if ((rec.state || "idle") !== "connected" || (state.cloudActive && state.cloudActive !== id)) return err(res, 400, "尚未连接该云服务器");
       const n = (state.cloudEntrySeq = (state.cloudEntrySeq || 0) + 1);
       const host = req.headers.host || "127.0.0.1";
-      return ok(res, { url: `http://${host}/__test/cloud-entry?id=${encodeURIComponent(id)}&n=${n}` });
+      return ok(res, { url: `http://${host}${state.cloudEntry || `/__test/cloud-entry?id=${encodeURIComponent(id)}&n=${n}`}` });
     }
     if (m === "POST" && action === "leave") {
       state.cloudOps.push({ op: "leave", id });
@@ -4862,6 +4862,7 @@ function handler(state, ui, portOf) {
         }
       }
       if (Array.isArray(b.cloudOps)) state.cloudOps = b.cloudOps;
+      if ("cloudEntry" in b) state.cloudEntry = String(b.cloudEntry || ""); // 云服务器的一次性入口换成这个地址（以 / 开头），如 "/?embed=cloud#/…" 在框里装真的界面；空串还原成测试页
       if (b.tunnel) { const t = state.tunnels.find(x => x.id === b.tunnel.id); if (t) Object.assign(t, b.tunnel); }
       if (b.ai) aiMockState(state, b.ai);
       if (b.music) musicMockState(state, b.music); // 第五阶段
@@ -4899,7 +4900,8 @@ function handler(state, ui, portOf) {
         "<link rel=\"icon\" href=\"data:,\">\n" + // 空 favicon：免得浏览器去请求 /favicon.ico、404 进测试收集的控制台报错
         "<body style=\"margin:0\">\n" +
         `<iframe id="f" src="${src}" style="display:block;width:1280px;height:760px;border:0"></iframe>\n` +
-        "<script>window.__msgs=[];addEventListener(\"message\",function(e){window.__msgs.push(e.data);});</script>\n" +
+        // 里面的页面报「有没有离开就会中断的事」的消息另记在 window.__heldMsgs，别的（外链、切回本机）记在 window.__msgs
+        "<script>window.__msgs=[];window.__heldMsgs=[];addEventListener(\"message\",function(e){(e.data&&e.data.type===\"minedeck:held\"?window.__heldMsgs:window.__msgs).push(e.data);});</script>\n" +
         "</body>\n");
     }
     // ---- 云服务器连接外壳的 entry 测试页（只在测试里用，正式后端没有）：POST /api/cloud/servers/{id}/entry 回的地址指向这里。
@@ -5669,6 +5671,7 @@ function handler(state, ui, portOf) {
             backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name,
             ...(pend > 0 ? { importPending: pend } : {}),
             ...(mcdrNoticeDismissed ? { mcdrNoticeDismissed: true } : {}),
+            ...(fmHasForwardingSecret(state, x) ? { forwardingSecret: true } : {}),
           };
         });
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
@@ -5726,6 +5729,7 @@ function handler(state, ui, portOf) {
         if (!t) return err(res, 400, "隧道不存在");
         if (seg[4] === "stop") {
           if (!t.running) return err(res, 400, "隧道未在运行");
+          if (t.online ?? !!t.publicAddr) t.lastError = ""; // 同 tunnel 的 start：连着的时候停下，记着的错不留；没连上就停的留着
           t.running = false; delete t.online; clearTimeout(tunnelTimers.get(t));
           return ok(res, "ok");
         }
@@ -9283,9 +9287,10 @@ async function startflowHandler(state, req, res, p, m, seg) {
 // 任务占着（files.busy）时写接口回 400；新起的名字过 Windows 的规矩、同一层只差大小写算重名；落点同名的加「 (2)」；最近删除留 10 次。
 // 复制、压缩、解压是后台任务（task-files-N，kind "files"）：每查一次往前走一步，第二次查完成；files.hold 为 true 时停在半路。
 // /__mock/state 的 files：{ reset: true 回到初始, lanRead, lanWrite, busy: { 服务器名: "还原备份" }（空串清掉）, hold, failNext: "copy" | "zip" | "unzip", failWhy: 那一次的报错原句（不给是磁盘满了那句）,
-//   listMax: 一层最多列几项（默认 10000，测「仅列出前 N 项」用）, uploadLimit: 单次上传上限（字节，默认 4 GB，测超限用）, saveAs: "fallback" | "cancel" | "busy"（上一个系统对话框还开着，409） | 路径（本机另存为的结果，默认存进下载文件夹）,
+//   listMax: 一层最多列几项（默认 10000，测「仅列出前 N 项」用）, uploadLimit: 单次上传上限（字节，默认 4 GB，测超限用）,
+//   uploadHold: N 上传停在半路：前 N 个已经放好，这时断开（取消、离开这一页）就只有这 N 个；写 0 放行，照常传完, uploadErr: 放行时后面的不传、改报这一句（一次）, saveAs: "fallback" | "cancel" | "busy"（上一个系统对话框还开着，409） | 路径（本机另存为的结果，默认存进下载文件夹）,
 //   tree: { 服务器名: [节点…] } 整棵换掉（节点 { n, d?, s?, t?, c?, text?, link?, zipOf? }，t 是毫秒）, text: { 服务器名: { 相对路径: 内容 } } 改文本 }；
-// 响应里的 files.last 是最近一次写请求 { op, inst, body }，files.downloads 是下载记录 { inst, paths, lan }，files.uploads 是收到的上传 { inst, path, mode, names }
+// 响应里的 files.last 是最近一次写请求 { op, inst, body }，files.downloads 是下载记录 { inst, paths, lan }，files.uploads 是收到的上传 { inst, path, mode, names }（半路断开的多一个 cut: true；断开、报错的 names 只有放好的那几个）
 const FM_LIST_MAX = 10000;
 const FM_EDIT_MAX = 2 * 1048576;
 const FM_UPLOAD_LIMIT = 4 * 1073741824;
@@ -9392,7 +9397,7 @@ function fmDefaultTree(i) {
 }
 
 function newFilesState() {
-  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", failWhy: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, saveAs: "", seq: 0, trashSeq: 0,
+  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", failWhy: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, uploadHold: 0, uploadErr: "", uploadGo: null, uploading: {}, saveAs: "", seq: 0, trashSeq: 0,
     last: null, downloads: [], uploads: [] };
 }
 function filesMockState(state, b) {
@@ -9407,6 +9412,8 @@ function filesMockState(state, b) {
   if ("listMax" in b) f.listMax = Math.max(1, +b.listMax || FM_LIST_MAX);
   if ("saveAs" in b) f.saveAs = String(b.saveAs || "");
   if ("uploadLimit" in b) f.uploadLimit = Math.max(1, +b.uploadLimit || FM_UPLOAD_LIMIT);
+  if ("uploadErr" in b) f.uploadErr = String(b.uploadErr || "");
+  if ("uploadHold" in b) { f.uploadHold = Math.max(0, +b.uploadHold || 0); if (!f.uploadHold && f.uploadGo) f.uploadGo(); }
   if (b.tree) for (const [n, nodes] of Object.entries(b.tree)) f.trees[n] = JSON.parse(JSON.stringify(nodes));
   if (b.text) for (const [n, map] of Object.entries(b.text)) {
     const i = state.instances.find(x => x.name === n); if (!i) continue;
@@ -9424,6 +9431,9 @@ function fmSetLan(state, { read, write }) {
 }
 
 const fmTree = (state, i) => state.files.trees[i.name] || (state.files.trees[i.name] = fmDefaultTree(i));
+// 服务器列表的 forwardingSecret（同 catalog.hasForwardingSecret）：文件夹根下有 forwarding.secret 这个文件时为 true，不分核心，没有时不带这一项
+const fmHasForwardingSecret = (state, i) =>
+  ((state.files && state.files.trees[i.name]) || fmDefaultTree(i)).some(x => x.n === "forwarding.secret" && !x.d);
 // 请求里的路径：斜杠分隔的相对路径，空串是服务器文件夹本身。不合规的回 null
 function fmParse(raw) {
   const s = String(raw ?? "");
@@ -9494,9 +9504,16 @@ function fmInto(state, i, parts) {
 // 整页的写被拦的原因（局域网没开修改、任务占着）
 function fmWriteHold(state, i) {
   if (fmLan(state) && !state.config.lanFilesWrite) return "开服电脑未允许局域网设备修改文件";
-  const busy = state.files.busy[i.name];
+  const busy = state.files.busy[i.name] || state.files.uploading[i.name];
   if (busy) return `正在${busy}，完成后方可修改文件`;
   return "";
+}
+// 往 parts 这个文件夹上传时占着这台服务器的什么（同 instfiles.Space.PlanUpload）：停着服时，往根文件夹、存档里传按「修改存档文件」占（代理端也是），
+// 往 mods、plugins 里传按「修改插件或核心文件」占，占着时别的写都被挡住；往别处传、开着服时只登记，不挡别的修改
+function fmUploadWhy(i, parts) {
+  if (fmRunning(i)) return "";
+  if (!parts.length || FM_WORLDS.has(parts[0])) return "修改存档文件";
+  return ["mods", "plugins"].includes(parts[0]) ? "修改插件或核心文件" : "";
 }
 function fmNameBad(v, sibs, self) {
   if (!v) return "请输入名称";
@@ -9908,26 +9925,46 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     const dest = look(u.searchParams.get("path") || "", { dir: true, readable: true }); if (!dest) return true;
     if (!intoOrErr(dest.parts)) return true;
     const mode = ["overwrite", "skip", "rename"].includes(u.searchParams.get("mode")) ? u.searchParams.get("mode") : "rename";
-    const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs))); });
-    const parts = fmMultipart(raw, req.headers["content-type"]);
+    // 占着这台服务器，答复以前放开；对面半路断开的，真后端要过十几毫秒才发现、才放开，紧接着来的请求还会被挡住
+    const why0 = fmUploadWhy(i, dest.parts), release = () => { delete f.uploading[i.name]; };
+    if (why0) f.uploading[i.name] = why0;
+    // 请求体没收完也会断（出错、取消都以 close 收场，不会再有 end）：算断开，和停在半路时断开的一样收尾
+    const cs = [];
+    const whole = await new Promise(r => { req.on("data", c => cs.push(c)); req.once("end", () => r(true)); req.once("close", () => r(false)); });
+    const parts = fmMultipart(Buffer.concat(cs), req.headers["content-type"]); // 收到一半的那个没有结尾的分界，不在里面
     const incoming = parts.map(part => { let rel; try { rel = decodeURIComponent(part.name); } catch { rel = ""; } return { segs: rel.split("/"), size: part.data.length, dir: false, part }; });
     const chk = fmCheckIn(dest, incoming);
     const pl = fmPlacer(dest, mode), saved = [], renamed = [];
     const skipped = chk.refused.map(x => [...dest.parts, x.name].join("/"));
     let size = 0;
-    for (const e of chk.ok) {
-      const leaf = e.segs[e.segs.length - 1], data = e.part.data;
-      const text = fmIsTextName(leaf) && data.length < 65536 ? data.toString("utf8") : undefined;
-      const to = pl.place(e.segs, { n: leaf, s: data.length, ...(text !== undefined ? { text } : {}) });
-      if (!to) { skipped.push([...dest.parts, ...e.segs].join("/")); continue; }
-      saved.push(to);
-      const want = [...dest.parts, ...e.segs].join("/");
-      if (to !== want && to.toLowerCase() !== want.toLowerCase()) renamed.push({ from: want, to });
-      size += data.length;
+    const put = list => {
+      for (const e of list) {
+        const leaf = e.segs[e.segs.length - 1], data = e.part.data;
+        const text = fmIsTextName(leaf) && data.length < 65536 ? data.toString("utf8") : undefined;
+        const to = pl.place(e.segs, { n: leaf, s: data.length, ...(text !== undefined ? { text } : {}) });
+        if (!to) { skipped.push([...dest.parts, ...e.segs].join("/")); continue; }
+        saved.push(to);
+        const want = [...dest.parts, ...e.segs].join("/");
+        if (to !== want && to.toLowerCase() !== want.toLowerCase()) renamed.push({ from: want, to });
+        size += data.length;
+      }
+    };
+    // 同真后端（instfiles.Upload）：收完一个放一个。断在请求体里、停在半路时前几个已经放好了，断开、报错都不收回
+    const first = !whole ? chk.ok : f.uploadHold ? chk.ok.slice(0, f.uploadHold) : [];
+    put(first);
+    let cut = !whole, why = "";
+    if (whole && f.uploadHold) {
+      cut = await new Promise(r => { f.uploadGo = () => r(false); res.once("close", () => r(true)); });
+      f.uploadGo = null;
+      if (!cut) { why = f.uploadErr; f.uploadErr = ""; }
     }
+    if (!cut && !why) put(chk.ok.slice(first.length));
     if (pl.old.length) fmTrashPush(state, i, pl.old);
-    f.uploads.push({ inst: i.name, path: dest.parts.join("/"), mode, names: incoming.map(x => x.segs.join("/")) });
+    f.uploads.push({ inst: i.name, path: dest.parts.join("/"), mode, names: (cut || why ? first : incoming).map(x => x.segs.join("/")), ...(cut ? { cut: true } : {}) });
     record("upload", { path: dest.parts.join("/"), mode });
+    if (cut) return setTimeout(release, 15), true; // 对面已经断开，没有回答可给
+    release();
+    if (why) return err(res, 507, `已保存 ${saved.length} 个文件；${why}`), true;
     return ok(res, { saved, skipped, renamed, size, count: saved.length }), true;
   }
   // 下载：一个文件原样下；文件夹或几项打成 zip

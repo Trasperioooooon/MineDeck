@@ -1,5 +1,5 @@
 // 路由和页面的生命周期（前端结构第四节）。地址是 # 后面的路径；页面在 js/pages/ 下，进到哪一页才 import() 哪一页。
-// 要动界面的地方（离开前问「有未保存的修改」）只调 main.js 经 start 交进来的回调。
+// 要动界面的地方（离开前问「有未保存的修改」「文件正在上传」）只调 main.js 经 start 交进来的回调。
 //
 // 页面入口导出 mount(ctx)，可以再导出 styles（样式表清单，路径相对 styles/，如 ["pages/home.css"]）。
 // mount 返回（或者 Promise 出）一个对象，里面可以有：
@@ -68,6 +68,7 @@ function newLife(parent) {
       life.cleanups.clear();
       life.guards.clear();
       if (parent) parent.kids.delete(life);
+      runningChanged();
     },
   };
   if (parent && parent.dead) life.end();
@@ -92,6 +93,8 @@ function newLife(parent) {
  *   sub(store, fn)  订阅 core/data.js 的共用数据
  *   guard({ dirty, save, discard })  登记没保存的修改：dirty() 返回没存的项数（0 是干净的）；save() 存下，返回 false 表示没存成、留在这页；
  *                   discard() 丢掉草稿。一页可以登记好几处，问的时候项数加在一起
+ *   guard({ stop })  登记一件离开就会中断的事（文件页正在上传）：登记着就算正在做，stop() 真的停下它，用户选了「离开」才调。
+ *                   做完了调返回的函数注销；没做成的注销时带 { stay: true }：这时正开着问它的框的，留在原处，不带着人走
  *   child(el)       给页里换来换去的一块（详情页的标签、向导的步）单开一个小的生命周期，返回同样一套成员，另加 end()；el 不给就沿用外面的
  * poll、stream、timer、on、sub、guard 都返回提前收掉它的函数；收掉以后已经排着的回调也不再进来。
  */
@@ -167,7 +170,8 @@ function makeCtx(life, { el, params, shell }) {
     guard(g) {
       if (life.dead) return () => {};
       life.guards.add(g);
-      return () => { life.guards.delete(g); };
+      if (g.stop) runningChanged();
+      return ({ stay = false } = {}) => { if (life.guards.delete(g)) runningChanged(stay); };
     },
     child(childEl) {
       const kid = newLife(life);
@@ -184,33 +188,69 @@ function makeCtx(life, { el, params, shell }) {
 const dirtyNow = g => {
   try { return Number(g.dirty && g.dirty()) || 0; } catch (e) { reportError(e); return 0; }
 };
-const dirtyOf = life => {
+const guardsOf = life => {
   const out = [];
   const walk = l => {
-    for (const g of l.guards) {
-      const n = dirtyNow(g);
-      if (n > 0) out.push([g, n, l]);
-    }
+    for (const g of l.guards) out.push([g, l]);
     for (const k of l.kids) walk(k);
   };
   walk(life);
   return out;
 };
+const dirtyOf = life => guardsOf(life).map(([g, l]) => [g, dirtyNow(g), l]).filter(([, n]) => n > 0);
+const runningOf = life => guardsOf(life).filter(([g]) => g.stop); // 离开就会中断的事
+const heldUp = life => dirtyOf(life).length > 0 || runningOf(life).length > 0; // 离开以前有没有要问的
 
-let opts = null; // start 交进来的：el、routes、aliases、fallback、shell、ask
+let opts = null; // start 交进来的：el、routes、aliases、fallback、shell、ask、askStop、onRunning、elsewhere
 let cur = null; // 现在这一页：{ route, path, params, idx, life, ctx, el, inst }
 let bypass = false; // 问过了、要刷新时不让 beforeunload 再问一遍
-let leaving = null; // 正在问（或者正在存、正在丢）的那一次
+let leaving = null; // 正在问（或者正在存、正在丢）的那一次：{ p, within, box: 现在开着的框, watch: 要知道框开了的 onAsk }
+let stopAsk = null; // 正开着问「离开就会中断」的框：{ life, over }
+let running = false; // 现在这一页有没有离开就会中断的事（最近一次报给 onRunning 的）
 
-// 有没保存的修改时问 main.js 交进来的 ask({ count })，它回 "cancel" | "discard" | "save"。返回能不能走。
+// 离开就会中断的事开始了、注销了，或者它那一块换走了：有没有变了就报出去；正为它开着的框没有意义了，照 over 的 reason 收掉——
+// 做完了、换走了的放行，没做成的（stay）留在原处，让人看得见报错
+function runningChanged(stay) {
+  const on = !!cur && runningOf(cur.life).length > 0;
+  if (on !== running) {
+    running = on;
+    if (opts.onRunning) call(() => opts.onRunning(on));
+  }
+  if (stopAsk && !runningOf(stopAsk.life).length) stopAsk.over.abort(stay ? "stay" : "leave");
+}
+
+// 弹出一个框、等它答：开着的时候记在这一次询问上，告诉等着知道的每一个（见 confirmLeave 的 onAsk）
+async function ansOf(turn, q) {
+  turn.box = q;
+  for (const f of turn.watch) f(q);
+  try { return await q; } finally { turn.box = null; }
+}
+
+// 有离开就会中断的事时问 main.js 交进来的 askStop({ over })，它回 "leave" | "stay"。返回能不能走，不在这里停它
+async function askStop(life, turn) {
+  if (!runningOf(life).length) return true;
+  const over = new AbortController();
+  stopAsk = { life, over };
+  try {
+    return (await ansOf(turn, opts.askStop({ over: over.signal }))) === "leave";
+  } catch (e) { reportError(e); return false; } finally { stopAsk = null; }
+}
+
+// 离开以前要问的都在这里问，返回能不能走。有没保存的修改时问 main.js 交进来的 ask({ count })，它回 "cancel" | "discard" | "save"。
+// 两样都有时一个框一个框来：先问没保存的修改（丢了找不回来），再问离开就会中断的事（要上传的文件还在原处，能再传一次）；
+// 都答完了才动手存、丢、停：先选了「不保存」、又在后一个框选了留下的，人没有走，改动不能已经丢了。
+// turn 是这一次询问（见 leaving）：turn.within 同 confirmLeave 的 within。
 // 选完以后再核对一遍：问的时候那一块可能已经换走了、注销了，或者已经存过了，这些跳过
-async function ask(life) {
+async function ask(life, turn) {
+  const { within } = turn;
   const dirty = dirtyOf(life);
-  if (!dirty.length) return true;
-  const count = dirty.reduce((s, [, n]) => s + n, 0);
-  let choice;
-  try { choice = await opts.ask({ count }); } catch (e) { reportError(e); return false; }
-  if (choice !== "discard" && choice !== "save") return false;
+  let choice = "";
+  if (dirty.length) {
+    const count = dirty.reduce((s, [, n]) => s + n, 0);
+    try { choice = await ansOf(turn, opts.ask({ count })); } catch (e) { reportError(e); return false; }
+    if (choice !== "discard" && choice !== "save") return false;
+  }
+  if (!within && !(await askStop(life, turn))) return false;
   for (const [g, , l] of dirty) {
     if (l.dead || !l.guards.has(g) || dirtyNow(g) <= 0) continue;
     if (choice === "discard") {
@@ -227,13 +267,30 @@ async function ask(life) {
       }
     }
   }
+  if (!within) {
+    for (const [g, l] of runningOf(life)) {
+      l.guards.delete(g); // 页面那边要等请求真断了才注销：这里先拿掉，紧接着再问一次离开时（关窗口会问两次）不算它还在做
+      try { g.stop(); } catch (e) { reportError(e); }
+    }
+    runningChanged();
+  }
   return true;
 }
 
-// 同时只问一次：正在问、正在存的时候又要问（又按了刷新、宿主又来问关窗），拿到的是同一次的结果
-function mayLeave(life) {
-  if (!leaving) leaving = ask(life).finally(() => { leaving = null; });
-  return leaving;
+// 同时只问一次：正在问、正在存的时候又要问（又按了刷新、宿主又来问关窗），拿到的是同一次的结果；框正开着的，当场交给后来的 onAsk。
+// 正在问的那一次只是收起页里的一块（within）、这次是真要离开的，等它答完接着问：它没有问过离开就会中断的事
+function mayLeave(life, { within = false, onAsk = null } = {}) {
+  if (leaving) {
+    const turn = leaving;
+    if (onAsk) {
+      turn.watch.add(onAsk);
+      if (turn.box) onAsk(turn.box);
+    }
+    return turn.within && !within ? turn.p.then(ok => ok && mayLeave(life, { within, onAsk })) : turn.p;
+  }
+  const turn = leaving = { p: null, within, box: null, watch: new Set(onAsk ? [onAsk] : []) };
+  turn.p = ask(life, turn).finally(() => { leaving = null; });
+  return turn.p;
 }
 
 // ---------- 地址 ----------
@@ -326,8 +383,8 @@ function restore() {
 }
 
 // ---------- 换页 ----------
-// 换页的请求排着一个一个办，最后一个说了算：问「有未保存的修改」的时候、新页的脚本或样式表还在加载时、旧页还在淡出时
-// 又来了新的，这一次就不落地了（地址也不写），原页留着交给下一轮，直接去最后要去的那一页。
+// 换页的请求排着一个一个办，最后一个说了算：问离开的时候、新页的脚本或样式表还在加载时、旧页还在淡出时
+// 又来了新的，这一次就不落地了（地址也不写），原页留着交给下一轮，直接去最后要去的那一页。问了以后选的是留下，排着的一起作废。
 
 let want = null; // 最近一次要去的 { path, how: "push" | "replace" | "url" | "reload", after }（after 只有 reload 带，见 reload）
 let busy = false;
@@ -366,12 +423,12 @@ async function visit(w) {
   if (cur && w.how === "url" && target.path === cur.path) { land(w, target); cur.idx = pos; return; } // 转过来正好是这一页
   const again = !!cur && target.path === cur.path;
   const reloading = w.how === "reload"; // reload()：不问离开前拦、不走 update()，整页重装
-  // 排队等着的时候已经换了页、或者这一页有了没存的修改：这次重装作废（reload() 进队时查过一次，这里再查一次）
-  if (reloading && (!cur || cur.path !== target.path || dirtyOf(cur.life).length)) return;
+  // 排队等着的时候已经换了页、或者这一页有了离开前要问的：这次重装作废（reload() 进队时查过一次，这里再查一次）
+  if (reloading && (!cur || cur.path !== target.path || heldUp(cur.life))) return;
   if (cur && !reloading) {
     const ok = await mayLeave(cur.life);
-    if (want) return; // 问的时候又来了新的：这一页留给下一轮
-    if (!ok) { restore(); return; }
+    if (!ok) { want = null; restore(); return; } // 留下：问着的时候又来的那几次（连按后退、又点了别的）也是同一个回答，不再问一遍、更不能趁机走掉
+    if (want) return; // 问的时候又来了新的：这一页留给下一轮，直接去最后要去的那一页
   }
 
   // 同一页，只是参数变了（或者再点一次），页面给了 update：只换里面那一块
@@ -456,6 +513,12 @@ function load(route) {
  *   fallback  哪条都不认的地址去哪
  *   shell     交给每一页的 ctx.shell
  *   ask       有没保存的修改时问用户：ask({ count }) → Promise<"cancel" | "discard" | "save">
+ *   askStop   有离开就会中断的事时问用户：askStop({ over }) → Promise<"leave" | "stay">。over 是信号：问着的时候那件事自己结束了就断开，
+ *             reason 是该怎么收场（"leave" | "stay"），框照它自己收掉
+ *   onRunning 现在这一页离开就会中断的事从没有变成有、从有变回没有时各调一次：onRunning(有没有)。窗口版据此告诉宿主（main.js）
+ *   elsewhere 本页以外、整页刷新也会中断的事（看着云服务器时，框里那一页正在上传）：{ held(), asking(), confirm() }。换页不碰它，只有刷新键看：
+ *             held() 有没有，asking() 它的框是不是正开着；confirm() 把那边的和本页的都问一遍，返回 Promise<能不能刷新>，
+ *             只有本页有事时也由它问（框要不要显示在云服务器界面上面，只有外壳知道）
  */
 export function start(o) {
   opts = {
@@ -476,20 +539,21 @@ export function start(o) {
     e.preventDefault();
     request(a.getAttribute("href"), "push");
   });
-  // 刷新（F5、Ctrl+R；带 Alt 的不算）以前也问。按住不放的连发、正在问或正在存、正在换页时再按，只拦下、不再问。
+  // 刷新（F5、Ctrl+R；带 Alt 的不算）以前也问，本页的和本页以外的（elsewhere）都算。按住不放的连发、正在问或正在存、正在换页时再按，只拦下、不再问。
   // 关窗口在窗口版里由宿主先问页面（共用件那一批接，用 confirmLeave），局域网的浏览器里靠 beforeunload 兜底
   addEventListener("keydown", e => {
     if (!(e.key === "F5" || ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R"))) || e.altKey) return;
-    const held = !!leaving || busy;
-    if (!held && !(cur && dirtyOf(cur.life).length)) return; // 没什么要问的：照常刷新
+    const far = opts.elsewhere;
+    const held = !!leaving || busy || !!(far && far.asking());
+    if (!held && !(far && far.held()) && !(cur && heldUp(cur.life))) return; // 没什么要问的：照常刷新
     e.preventDefault();
     e.stopPropagation();
     if (held || e.repeat) return;
-    confirmLeave().then(ok => { if (ok) { bypass = true; location.reload(); } });
+    (far ? far.confirm() : confirmLeave()).then(ok => { if (ok) { bypass = true; location.reload(); } });
   }, true);
   if (!env.isWindow) {
     addEventListener("beforeunload", e => {
-      if (bypass || !cur || !dirtyOf(cur.life).length) return;
+      if (bypass || !cur || !heldUp(cur.life)) return;
       e.preventDefault();
       e.returnValue = "";
     });
@@ -503,21 +567,24 @@ export function go(path, { replace = false } = {}) {
 }
 
 /**
- * 离开以前问一次：现在这一页有没保存的修改就问用户（同换页），返回 Promise<能不能走>。
- * 刷新键用它；窗口版的关窗确认（宿主调 __mdCloseAsk）那一批也用它。同时只问一次，正在问的时候再调拿到的是同一次的结果。
+ * 离开以前问一次：现在这一页有没保存的修改、有离开就会中断的事就问用户（同换页），返回 Promise<能不能走>。
+ * 刷新键用它；窗口版的关窗确认（宿主调 __mdCloseAsk）那一批也用它。同时只问一次，正在问的时候再调拿到的是同一次的结果。o：
+ *   within  true 时只是收起页里的一块（文件页关掉编辑区），人还在这一页：只问没保存的修改
+ *   onAsk   每弹出一个框时当场调一次，交进去的是 ask / askStop 返回的那个（kit/confirm.js 的带着 api）；
+ *           调的时候框已经开着（换页、标题栏的 × 先问出来的），马上拿那一个调一次
  */
-export function confirmLeave() {
-  return cur ? mayLeave(cur.life) : Promise.resolve(true);
+export function confirmLeave(o) {
+  return cur ? mayLeave(cur.life, o) : Promise.resolve(true);
 }
 
 /**
  * 把现在这一页整页重装一遍、数据重取（局域网里重新登录以后用）：不问离开前拦、不走页面的 update()。
- * 这一页有没存的修改时什么都不做——修改留着，数据本来就是登录前取到的，用户再点一次保存就能存上。
+ * 这一页有没存的修改时什么都不做——修改留着，数据本来就是登录前取到的，用户再点一次保存就能存上；正在上传的也不打断。
  * after：可选的 Promise。旧页照样马上拆掉，新页等它落定（成功、失败都算）再装——登录以后等程序信息刷新完，
  * 新页一装上就照着对的平台、对的本机与否画。
  */
 export function reload(after) {
-  if (!cur || dirtyOf(cur.life).length) return;
+  if (!cur || heldUp(cur.life)) return;
   request(cur.path, "reload", after);
 }
 

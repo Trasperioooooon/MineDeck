@@ -1,5 +1,5 @@
-// 窗口版关窗确认（commons.html M_closeask、前端结构第八节）。
-// 收到宿主 __mdCloseAsk 后依次过未保存修改检查与关窗确认，不叠第二个弹窗；框真弹出来了才回 host.closeAck()
+// 窗口版关窗、从托盘退出的确认（commons.html M_closeask、前端结构第八节）。
+// 收到宿主 __mdCloseAsk 后依次过离开前拦（未保存的修改、正在上传的文件）与关窗确认，不叠第二个弹窗；框真弹出来了才回 host.closeAck()
 // （后端改动清单 B2-14：宿主据此知道页面活着，3 秒等不到回音，下一次关窗直接退出，不把窗口困住）。
 
 import { api } from "../core/api.js";
@@ -10,8 +10,30 @@ import { confirm } from "../kit/confirm.js";
 import { createSwitch } from "../kit/switch.js";
 import { toastErr } from "../kit/toast.js";
 
-let active = null; // 已经打开的关窗确认：{ promise, focusSafe }
-let asking = false; // 正在走未保存检查或弹窗流程
+let active = null; // 已经打开的关窗确认：{ promise, focusSafe, cancel }
+let flow = null; // 正在走的这一次关窗（离开前拦、关窗确认）：宿主给的 { tray, running, quit }，和问离开的框 box
+
+/** 把推迟的框（看着云服务器时本机弹的，见 shell/cloud.js 的 deferDialog）放出来，焦点落到它默认的那颗键上：它弹出来时是 inert，当时聚焦没成。 */
+export function showDeferred(mask) {
+  mask.classList.remove("cs-deferred");
+  mask.inert = false;
+  const f = mask.querySelector(".k-fk") || mask.querySelector(".k-dlg-acts .k-btn:last-child") || mask.querySelector("button");
+  if (f) f.focus({ preventScroll: true });
+}
+
+/**
+ * 关窗引出来的框（kit/confirm.js 的 confirm 返回的那个）记成窗口本身的事：正看着云服务器时也照常显示在最上面，不被推迟
+ * （见 shell/cloud.js）。标题栏的 × 自己先问离开前拦，也用它：不记的话框藏在下面，点了 × 像没反应。
+ * 本机在这以前自己先问出来、已经推迟了的（比如看着云服务器时后退），放出来。
+ */
+export function markWindowDialog(p) {
+  const mask = p && p.api && p.api.mask;
+  if (!mask) return;
+  mask.classList.add("is-window");
+  if (mask.classList.contains("cs-deferred")) showDeferred(mask);
+}
+
+const shown = p => !p.api.closed && p.api.mask.getClientRects().length > 0; // 框真的显示着
 
 /**
  * 打开关窗确认弹窗（已打开时重新聚焦其安全按钮、不叠第二个）。
@@ -64,8 +86,7 @@ export function openCloseAsk({ tray = true, running = 0 } = {}) {
     cancelKey: "cancel",
     backdropClose: true,
   });
-  // 关窗确认是窗口本身的事：正看着云服务器时也照常显示在最上面，不被推迟（见 shell/cloud.js）
-  if (dlg.api && dlg.api.mask) dlg.api.mask.classList.add("is-window");
+  markWindowDialog(dlg);
 
   const focusSafe = () => {
     const btn = dlg.api.button(hasTray ? "tray" : "cancel") || dlg.api.button("cancel");
@@ -96,54 +117,52 @@ export function openCloseAsk({ tray = true, running = 0 } = {}) {
     return choice;
   });
 
-  active = { promise, focusSafe };
+  active = { promise, focusSafe, cancel: () => dlg.api.close() };
   return promise;
 }
 
 /**
  * 挂接宿主关窗确认入口（window.__mdCloseAsk）。
- * confirmLeave：关窗前先核对未保存修改的回调，返回 Promise<boolean>（false 表示留在当前页）。
+ * confirmLeave：关窗前先过离开前拦的回调（main.js 的 confirmLeave，onAsk 同 router.confirmLeave），返回 Promise<boolean>（false 表示留在当前页）。
+ * onStay：这一次走完了、没有退出（选了留下、取消、最小化到托盘）时调。
  */
-export function installCloseAsk({ confirmLeave } = {}) {
-  const masks = () => [...document.querySelectorAll("#dialogs .k-mask:not(.is-leave)")];
-  let leaveMask = null; // 这一次关窗弹出来的「有未保存的修改」那个框
-  const leaveUp = () => !!(leaveMask && leaveMask.isConnected && !leaveMask.classList.contains("is-leave"));
+export function installCloseAsk({ confirmLeave, onStay } = {}) {
+  // 回执只表示「框显示出来了、页面活着」：问离开的框（「有未保存的修改」「文件正在上传」，都有时一个接一个）看得见才回，
+  // 换页、标题栏的 × 先问出来的也算，答的是同一件事。页面上别的框（删除确认这类）不算；没有框（正在保存）、框没显示出来的也不回，宿主的 3 秒兜底照样起作用
   host.onCloseAsk(async (opts = {}) => {
-    // 回执只表示「框弹出来了、页面活着」：屏幕上真有这次的框才回，别的情况不回，宿主的 3 秒兜底照样起作用
-    if (active) {
+    const now = { tray: opts.tray !== false, running: Number(opts.running) || 0, quit: opts.quit === true };
+    if (active && !now.quit) {
       active.focusSafe();
       host.closeAck();
       return;
     }
-    if (asking) { // 上一次还没走完：只有「有未保存的修改」那个框正开着时才回
-      if (leaveUp()) host.closeAck();
+    if (flow) {
+      // 上一次还没走完：不另起一次，照这一次给的情形接着办（从托盘选过退出的一直算）；问离开的框还开着就再回一声。
+      // 正问着服务器停不停时从托盘选了退出的，不用再问了：收掉那个框，由上一次接着退出
+      Object.assign(flow, now, { quit: flow.quit || now.quit });
+      if (active) active.cancel();
+      else if (flow.box && shown(flow.box)) host.closeAck();
       return;
     }
-    asking = true;
+    flow = now;
+    const onAsk = p => {
+      markWindowDialog(p);
+      now.box = p;
+      if (shown(p)) host.closeAck();
+    };
     try {
-      if (typeof confirmLeave === "function") {
-        // 有没存的修改时，confirmLeave 当场把「有未保存的修改」弹出来：认这次新出现的那个遮罩，页面上原来开着的别的框不算
-        const before = new Set(masks());
-        const leave = confirmLeave();
-        leaveMask = masks().find(m => !before.has(m)) || null;
-        if (leaveMask) leaveMask.classList.add("is-window"); // 关窗时的「有未保存的修改」同关窗确认，不被推迟
-        if (leaveMask) host.closeAck();
-        const ok = await leave;
-        leaveMask = null;
-        if (!ok) return;
+      if (typeof confirmLeave === "function" && !(await confirmLeave({ onAsk }))) return;
+      // 从托盘选了「全部停止并退出」的已经拿过主意，不再问服务器停不停；没有服务器在运行的也没什么要问
+      if (!flow.quit && flow.running > 0) {
+        const answered = openCloseAsk(flow);
+        if (active) host.closeAck();
+        await answered; // 点了「停止服务器并退出」的，在里面已经退了
+        if (!flow.quit) return;
       }
-      const tray = opts.tray !== false;
-      const running = Number(opts.running) || 0;
-      if (running <= 0) {
-        host.winQuit();
-        return;
-      }
-      const shown = openCloseAsk({ tray, running });
-      if (active) host.closeAck();
-      await shown;
+      host.winQuit();
     } finally {
-      asking = false;
-      leaveMask = null;
+      flow = null;
+      if (onStay) onStay();
     }
   });
 }

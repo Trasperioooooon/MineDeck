@@ -5,12 +5,15 @@ const { start } = require("../server");
 
 const VIEWPORT = { width: 1280, height: 800 }; // 基准窗口（MASTER 第 4.1 节），也是最小窗口
 
-// 宿主注入的窗口函数（测试里模拟）：调过哪个按顺序记在 window.__host；window.__max 是窗口现在是不是最大化。
+// 宿主注入的窗口函数（测试里模拟）：调过哪个按顺序记在 window.__host；window.__max 是窗口现在是不是最大化；
+// 页面报的「有没有离开就会中断的事」另记在 window.__held（最后一个是宿主现在记着的，cmd/minedeck/tray_windows.go 的 pageHeld）。
 // 另外数一下 requestAnimationFrame 套了几层：hostReady 被调时记下当时在第几层回调里（window.__readyDepth）
 function hostStub(dbl) {
   window.__host = [];
   const rec = name => () => { window.__host.push(name); };
   for (const n of ["hostWinMin", "hostWinMaxToggle", "hostWinClose", "hostWinDrag", "hostCloseAck", "hostWinHide", "hostWinQuit"]) window[n] = rec(n);
+  window.__held = [];
+  window.hostPageHeld = async on => { window.__held.push(on); };
   window.hostWinIsMax = async () => !!window.__max;
   window.hostDblClickTime = async () => dbl;
   window.hostOpenURL = async url => { window.__host.push("hostOpenURL " + url); };

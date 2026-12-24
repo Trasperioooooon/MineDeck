@@ -133,10 +133,11 @@ export function formatRelativeTime(iso) {
   return `${Math.floor(days / 365)} 年前`;
 }
 
-/** 这条隧道能给人用的公网地址，没有时是空串。这次没连上就报错了的不给：记着的是上次的地址，这时连不进来。
-    刚建好、正在连的照旧给，地址是平台已经分好的。 */
+/** 这条隧道能给人用的公网地址，没有时是空串。没连上、又带着报错的不给，开着（还在重试）、停着（frpc 意外退出、没启动起来）都算：
+    记着的是上次的地址，这时连不进来。刚建好、正在连的照旧给，地址是平台已经分好的；正常停下的也照旧给，
+    后端在连着的时候被停下时会清掉报错（internal/tunnel 的 start）。 */
 export function tunnelAddr(t) {
-  return t.running && !t.online && t.lastError ? "" : t.publicAddr || "";
+  return !t.online && t.lastError ? "" : t.publicAddr || "";
 }
 
 export function getAddrInfo(inst, tunnels, lanIP) {

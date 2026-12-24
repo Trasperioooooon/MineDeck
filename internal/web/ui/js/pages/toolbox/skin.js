@@ -17,7 +17,9 @@ import { svg as coreSvg } from "../../lib/pixel16.js";
 
 const MAX_SKINS = 18;
 const MAX_SKIN_BYTES = 2 * 1024 * 1024;
-const MC_CHIPS = ["26.2", "1.21.4", "1.20.1", "1.12.2"];
+// 只放后端资源包格式表里有的版本（internal/toolbox 的 PackFormatForMC），表里没有的按最新一档算，进游戏会提示版本不符。
+// 页面打开时的版本仍是 1.21.4，不跟着快捷项换：它直接决定写进包里的 pack_format，没留意版本框的人生成出来的包不能悄悄变了
+const MC_CHIPS = ["26.2", "1.21.1", "1.20.1", "1.12.2"];
 const MODEL_SHORT = { slim: "纤细", wide: "经典" };
 const MODEL_TIP = { slim: "纤细（3px）", wide: "经典（4px）" };
 const CORE_LABELS = {
