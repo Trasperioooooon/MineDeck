@@ -2,7 +2,7 @@
 kind: plugin
 title: Multiverse-Core
 summary: 在一台服务器里管理多个世界
-updated: 2026-12-23
+updated: 2026-12-25
 order: 33
 modrinth: 3wmN97b8
 links: ["入门说明（英文） https://mvplugins.org/core/fundamentals/basic-usage/"]
@@ -13,6 +13,7 @@ links: ["入门说明（英文） https://mvplugins.org/core/fundamentals/basic-
 ### 用法
 - `/mv create <名称> normal` 新建世界，`/mv tp <名称>` 前往
 - `/mv import <文件夹名> normal` 载入已经放进服务器文件夹的地图
+- Paper 26.1 及以上，地图要放在 `<主世界文件夹>/dimensions/<命名空间>/<名称>/` 下，命令里的文件夹名改写成 `<命名空间>:<名称>`
 
 ### 注意
 - 每多加载一个世界都会增加内存占用

@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "updated": "2026-12-23",
+ "updated": "2026-12-25",
  "items": [
   {
    "id": "topic-fabric-performance",
@@ -38,14 +38,14 @@
    "kind": "topic",
    "title": "跨版本和基岩版互通",
    "summary": "让不同版本的玩家进入同一台服务器",
-   "updated": "2026-12-23",
+   "updated": "2026-12-25",
    "fit": "Paper、Purpur、Velocity",
    "members": [
     "viaversion",
     "viabackwards",
     "geyser"
    ],
-   "body": "ViaVersion 放行版本更新的客户端，ViaBackwards 放行版本更旧的客户端，Geyser 放行基岩版。三者可以同时安装，也可以只装需要的。\n\n版本相差越多，画面和手感上的出入越明显。固定一起玩的，仍建议使用相同的版本。"
+   "body": "ViaVersion 放行版本更新的客户端，ViaBackwards 放行版本更旧的客户端，Geyser 放行基岩版。三者可以同时安装，也可以只装需要的；ViaBackwards 必须和 ViaVersion 一起装，服务器版本较旧时 Geyser 也要配合 ViaVersion。\n\n版本相差越多，画面和手感上的出入越明显。固定一起玩的，仍建议使用相同的版本。"
   },
   {
    "id": "lithium",
@@ -103,7 +103,7 @@
    "kind": "modplugin",
    "title": "Chunky",
    "summary": "开放之前预先生成地图",
-   "updated": "2026-12-23",
+   "updated": "2026-12-25",
    "modrinth": "fALzjamp",
    "links": [
     {
@@ -111,7 +111,7 @@
      "url": "https://github.com/pop4959/Chunky/wiki/Commands"
     }
    ],
-   "body": "在开放给玩家之前预先生成指定范围的地图，减少跑图时的卡顿。模组版和插件版都有。\n\n### 用法\n1. `chunky center 0 0` 设定中心，`chunky radius 5000` 设定半径，单位是方块\n2. `chunky start` 开始生成，`chunky pause` 暂停，`chunky continue` 继续\n\n### 注意\n- 生成期间 CPU 和硬盘占用较高，应在没有玩家时进行\n- 半径加倍，面积和存档体积约为四倍"
+   "body": "在开放给玩家之前预先生成指定范围的地图，减少跑图时的卡顿。模组版和插件版都有。\n\n### 用法\n1. 在控制台执行 `chunky center 0 0` 设定中心，`chunky radius 5000` 设定半径，单位是方块；在游戏里执行时前面加 `/`\n2. `chunky start` 开始生成，`chunky pause` 暂停，`chunky continue` 继续\n\n### 注意\n- 生成期间 CPU 和硬盘占用较高，应在没有玩家时进行\n- 半径加倍，面积和存档体积约为四倍"
   },
   {
    "id": "spark",
@@ -163,7 +163,7 @@
    "kind": "mod",
    "title": "Ledger",
    "summary": "Fabric 服务器的方块记录与回滚",
-   "updated": "2026-12-23",
+   "updated": "2026-12-25",
    "modrinth": "LVN9ygNV",
    "links": [
     {
@@ -171,7 +171,7 @@
      "url": "https://github.com/QuiltServerTools/Ledger"
     }
    ],
-   "body": "记录方块、容器和生物等方面的改动，可以按玩家、时间和范围查询，并回滚被破坏的地方。用途与插件服务器上的 CoreProtect 相同，只装在服务端。\n\n### 用法\n- `/ledger inspect` 开启查看模式，点击方块显示它的记录\n- `/ledger rollback` 按条件回滚\n\n### 注意\n- 没有 Forge、NeoForge 版\n- 只能追查安装之后的改动"
+   "body": "记录方块、容器和生物等方面的改动，可以按玩家、时间和范围查询，并回滚被破坏的地方。用途与插件服务器上的 CoreProtect 相同，只装在服务端。\n\n### 用法\n- `/ledger inspect` 开启查看模式，点击方块显示它的记录\n- `/ledger rollback <条件>` 按条件回滚，条件必须写，例如 `/ledger rollback source:Steve after:2h range:20` 回滚 Steve 最近 2 小时在周围 20 格内的改动\n\n### 注意\n- 没有 Forge、NeoForge 版\n- 只能追查安装之后的改动"
   },
   {
    "id": "essentialsx",
@@ -267,7 +267,7 @@
    "kind": "plugin",
    "title": "Multiverse-Core",
    "summary": "在一台服务器里管理多个世界",
-   "updated": "2026-12-23",
+   "updated": "2026-12-25",
    "modrinth": "3wmN97b8",
    "links": [
     {
@@ -275,22 +275,22 @@
      "url": "https://mvplugins.org/core/fundamentals/basic-usage/"
     }
    ],
-   "body": "在一台服务器里管理多个世界，例如把生存、创造和活动分开，每个世界可以有自己的游戏模式和规则。\n\n### 用法\n- `/mv create <名称> normal` 新建世界，`/mv tp <名称>` 前往\n- `/mv import <文件夹名> normal` 载入已经放进服务器文件夹的地图\n\n### 注意\n- 每多加载一个世界都会增加内存占用\n- 各世界的背包默认相通，需要分开的另装 Multiverse-Inventories"
+   "body": "在一台服务器里管理多个世界，例如把生存、创造和活动分开，每个世界可以有自己的游戏模式和规则。\n\n### 用法\n- `/mv create <名称> normal` 新建世界，`/mv tp <名称>` 前往\n- `/mv import <文件夹名> normal` 载入已经放进服务器文件夹的地图\n- Paper 26.1 及以上，地图要放在 `<主世界文件夹>/dimensions/<命名空间>/<名称>/` 下，命令里的文件夹名改写成 `<命名空间>:<名称>`\n\n### 注意\n- 每多加载一个世界都会增加内存占用\n- 各世界的背包默认相通，需要分开的另装 Multiverse-Inventories"
   },
   {
    "id": "authmereloaded",
    "kind": "plugin",
    "title": "AuthMeReloaded",
    "summary": "离线模式服务器的注册与登录",
-   "updated": "2026-12-23",
+   "updated": "2026-12-25",
    "modrinth": "9js4IEHC",
    "links": [
     {
      "label": "说明文档（英文）",
-     "url": "https://github.com/AuthMe/AuthMeReloaded/wiki"
+     "url": "https://github.com/AuthMe/AuthMeReloaded/tree/master/docs"
     }
    ],
-   "body": "离线模式服务器的注册与登录插件。未登录的玩家不能移动、建造或使用指令，防止他人冒用名字进服。\n\n### 用法\n- 第一次进入时使用 `/register <密码> <再输一次>`，以后使用 `/login <密码>`\n- 玩家忘记密码时，管理员执行 `/authme password <玩家> <新密码>`\n\n### 注意\n- 提醒玩家不要使用与其它网站相同的密码\n- 有代理端的群组服，代理端要另装对应的版本"
+   "body": "离线模式服务器的注册与登录插件。未登录的玩家不能移动、建造或使用指令，防止他人冒用名字进服。\n\n### 用法\n- 较新的服务器（Paper 1.21.11 及以上、Spigot 1.21.6 及以上）进服时默认弹出注册和登录的窗口\n- 更早的版本，或者在配置里关掉窗口以后，第一次进入时使用 `/register <密码> <再输一次>`，以后使用 `/login <密码>`\n- 玩家忘记密码时，管理员执行 `/authme password <玩家> <新密码>`\n\n### 注意\n- 提醒玩家不要使用与其它网站相同的密码\n- 有代理端的群组服，代理端要另装对应的版本"
   },
   {
    "id": "easyauth",
@@ -345,7 +345,7 @@
    "kind": "modplugin",
    "title": "Geyser",
    "summary": "让基岩版玩家加入 Java 版服务器",
-   "updated": "2026-12-23",
+   "updated": "2026-12-25",
    "modrinth": "wKkoqHrH",
    "links": [
     {
@@ -357,7 +357,7 @@
      "url": "https://geysermc.org/download"
     }
    ],
-   "body": "让手机、主机和 Windows 上的基岩版玩家进入 Java 版服务器。配合 Floodgate，基岩版玩家不需要 Java 版账号。\n\n### 注意\n- 默认使用 19132 端口，TCP 和 UDP 都要放行，不能与其它程序共用\n- 只支持较新的 Java 版本：Paper 等插件服务器版本较旧时要同时安装 ViaVersion；Fabric、NeoForge 版只能用于它当前支持的那个版本\n- Floodgate 的 Fabric、NeoForge 版在 Modrinth 上，插件版从 GeyserMC 的下载页获取"
+   "body": "让手机、主机和 Windows 上的基岩版玩家进入 Java 版服务器。配合 Floodgate，基岩版玩家不需要 Java 版账号。\n\n### 注意\n- 默认使用 19132 端口，TCP 和 UDP 都要放行，不能与其它程序共用\n- 只支持较新的 Minecraft 版本：Paper 等插件服务器版本较旧时要同时安装 ViaVersion；Fabric、NeoForge 版只能用于它当前支持的那个版本\n- Fabric、NeoForge 版只能和纯服务端的模组一起用，需要玩家也安装的模组用不了\n- Floodgate 的 Fabric、NeoForge 版在 Modrinth 上，插件版从 GeyserMC 的下载页获取"
   },
   {
    "id": "bluemap",

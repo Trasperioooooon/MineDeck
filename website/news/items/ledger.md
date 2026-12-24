@@ -2,7 +2,7 @@
 kind: mod
 title: Ledger
 summary: Fabric 服务器的方块记录与回滚
-updated: 2026-12-23
+updated: 2026-12-25
 order: 22
 modrinth: LVN9ygNV
 links: ["项目说明（英文） https://github.com/QuiltServerTools/Ledger"]
@@ -12,7 +12,7 @@ links: ["项目说明（英文） https://github.com/QuiltServerTools/Ledger"]
 
 ### 用法
 - `/ledger inspect` 开启查看模式，点击方块显示它的记录
-- `/ledger rollback` 按条件回滚
+- `/ledger rollback <条件>` 按条件回滚，条件必须写，例如 `/ledger rollback source:Steve after:2h range:20` 回滚 Steve 最近 2 小时在周围 20 格内的改动
 
 ### 注意
 - 没有 Forge、NeoForge 版
