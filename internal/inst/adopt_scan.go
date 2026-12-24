@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"minedeck/internal/errhint"
 	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
@@ -443,7 +444,8 @@ func argsFileVersions(p string) (mc, build string) {
 	return mc, build
 }
 
-// scanRootJars 根目录里的 jar，逐个认。安装器、BuildTools 不算；读不开的（不是 zip）跳过。
+// scanRootJars 根目录里的 jar，逐个认。文件名带 installer、BuildTools 的不算；
+// 改过名的 Forge / NeoForge 安装器由 inspectJar 按主类排除。读不开的（不是 zip）跳过。
 func scanRootJars(dir string) []adoptCand {
 	var out []adoptCand
 	tried := 0
@@ -461,6 +463,76 @@ func scanRootJars(dir string) []adoptCand {
 		}
 	}
 	return out
+}
+
+// jarMainClass 读 jar 清单里的 Main-Class。打不开、不是 zip、或没有这一项时返回空串。
+func jarMainClass(p string) string {
+	zr, err := zipguard.Open(p, zipguard.Default)
+	if err != nil {
+		return ""
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		if f.Name != "META-INF/MANIFEST.MF" {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return ""
+		}
+		b, _ := io.ReadAll(io.LimitReader(rc, 1<<20))
+		rc.Close()
+		return parseManifest(b)["Main-Class"]
+	}
+	return ""
+}
+
+func jarIsLoaderInstaller(p string) bool {
+	return modpack.LoaderInstallerMain(jarMainClass(p))
+}
+
+// rootHasLoaderInstaller 根目录里有没有 Forge / NeoForge 安装器（不论文件名有没有 installer）。
+func rootHasLoaderInstaller(dir string) bool {
+	tried := 0
+	for _, e := range listDir(dir, dirLimit) {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(name), ".jar") {
+			continue
+		}
+		if tried++; tried > 60 {
+			break
+		}
+		if jarIsLoaderInstaller(filepath.Join(dir, name)) {
+			return true
+		}
+	}
+	return false
+}
+
+// installerLaunchError 已经登记成用安装器 jar 启动时，启动前拦住。
+// 安装器没带 --installServer 会打开图形窗口；MineDeck 启动时隐藏了窗口，状态又要等到 Done 才变成运行中，界面会一直停在「启动中」。
+// 登记成 Forge、NeoForge 的，报错指向选择构建，不指向「重新安装核心」：从 forge.jar 认来的服务器没有构建号，ReinstallBlock 会拦下；
+// 手动装好服务端也不改 LaunchTarget，再启动仍是安装器。选择构建会重新安装，并更新构建号和启动方式。
+// 登记成别的核心的（原版、「其他」等）没有「构建」这一项，只能请人把启动文件换成服务端 jar。
+// 这类服务器有两种来历：启动文件后来被换成了安装器；或者接管时就没认出核心。说法要两种都讲得通，所以不说「换回原来的」。
+// 原文较长，另给一句短的提示：界面的提示框只放得下一句。
+func installerLaunchError(dir, launchTarget string, core mcsrc.Core) error {
+	if !strings.HasPrefix(launchTarget, "jar:") {
+		return nil
+	}
+	rel := launchFileInDir(dir, launchTarget)
+	p := filepath.Join(dir, rel)
+	if !regularFile(p) || !jarIsLoaderInstaller(p) {
+		return nil
+	}
+	if core == mcsrc.CoreForge || core == mcsrc.CoreNeoForge {
+		return errhint.Wrap(
+			fmt.Errorf("启动文件是 Forge 或 NeoForge 安装器，还没有装成服务端。请到「设置 → 启动与内存」的「构建」里选择一个构建，MineDeck 会重新安装。"),
+			"启动文件是安装器，还没有装成服务端。请在「设置 → 启动与内存」的「构建」里选择构建")
+	}
+	return errhint.Wrap(
+		fmt.Errorf("启动文件是 Forge 或 NeoForge 安装器，还没有装成服务端。安装器不能当服务端启动，请把启动文件换成这台服务器的服务端 jar。"),
+		"启动文件是 Forge 或 NeoForge 安装器，不是服务端。请换成服务端 jar")
 }
 
 // inspectJar 打开一个 jar，从清单和几个固定的文件里认出它是什么。
@@ -490,6 +562,9 @@ func inspectJar(p string) (adoptCand, bool) {
 	stem := strings.TrimSuffix(lname, ".jar")
 	mf := parseManifest(files["META-INF/MANIFEST.MF"])
 	main := mf["Main-Class"]
+	if modpack.LoaderInstallerMain(main) {
+		return c, false
+	}
 	lmain := strings.ToLower(main)
 	c.Target = "jar:" + name
 
@@ -1097,6 +1172,9 @@ func noServerErr(dir string) error {
 	}
 	if len(subs) > 0 {
 		return fmt.Errorf("这个文件夹里没找到服务端。它下面的%s像是服务器，请选到具体那一个文件夹", strings.Join(subs, ""))
+	}
+	if rootHasLoaderInstaller(dir) {
+		return fmt.Errorf("这个文件夹里只有 Forge 或 NeoForge 安装器，还没有装成服务端。请先运行安装器把服务端装好，再来接管")
 	}
 	return fmt.Errorf("这个文件夹里没找到服务端：最外层没有能启动的 jar，也没有 Forge / NeoForge 装好后的 libraries 文件夹。请选服务端 jar 所在的那个文件夹")
 }
