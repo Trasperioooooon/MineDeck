@@ -493,7 +493,7 @@ module.exports = {
     await page.waitForSelector(".s3-vrow.is-on");
     t.eq((await page.textContent(".s3-vrow.is-on .s3-tag")).trim(), "最新", "Paper 默认应选最新正式版");
     await page.click('.s3-play[data-play="mod"]');
-    for (const [coreId, want] of [["forge", "1.20.1"], ["neoforge", "1.21.1"], ["fabric", "1.21.4"]]) {
+    for (const [coreId, want] of [["forge", "1.20.1"], ["neoforge", "1.21.1"], ["fabric", "1.21.1"]]) {
       await page.waitForSelector(`[data-core-pick="${coreId}"]`);
       await page.click(`[data-core-pick="${coreId}"]`);
       await page.waitForSelector(`.s3-vrow[data-ver="${want}"].is-on`);

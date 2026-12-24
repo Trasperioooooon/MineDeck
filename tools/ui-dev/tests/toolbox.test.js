@@ -102,9 +102,9 @@ module.exports = {
     await t.until(() => page.locator(".tb-fnote.is-bad").isVisible(), "非法版本号应显示错误提示");
     t.eq(await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled"), "true", "版本错误时生成键应被 hold");
 
-    // 切回 1.21.4
-    await page.click('.tb-chip[data-mc="1.21.4"]');
-    await t.until(async () => (await page.locator(".tb-aside").textContent() || "").includes("18 个默认槽位"), "切回 1.21.4 应恢复 18 槽");
+    // 换到 1.21.1
+    await page.click('.tb-chip[data-mc="1.21.1"]');
+    await t.until(async () => (await page.locator(".tb-aside").textContent() || "").includes("18 个默认槽位"), "换到 1.21.1 应恢复 18 槽");
 
     // 经多图上传输入一次塞入 64×64、64×32、128×128
     const multiIn = page.locator('.tb-page input[type="file"][multiple]');
@@ -225,6 +225,35 @@ module.exports = {
     await t.until(() => page2.locator(".tb-pathf.is-off").isVisible(), "远程访问时本机文件夹框应置灰（is-off）");
   },
 
+  "快捷版本：两页各是哪几个，每一个都认得；打开时的版本不跟着快捷项换": async t => {
+    const chips = page => page.$$eval(".tb-chip", els => els.map(e => e.dataset.mc));
+    const on = page => page.$$eval(".tb-chip.is-on", els => els.map(e => e.dataset.mc));
+
+    // 皮肤包：打开时仍是 1.21.4（写进包里的 pack_format 由它定），快捷项里没有它，所以一开始哪颗都不亮
+    const skin = await t.open("#/toolbox/skin");
+    const aside = () => skin.locator(".tb-aside");
+    await t.until(async () => (await aside().textContent() || "").includes("个默认槽位"), "打开时已按默认版本预演");
+    t.eq(await chips(skin), ["26.2", "1.21.1", "1.20.1", "1.12.2"], "皮肤包的快捷版本");
+    t.eq([await skin.inputValue("#sp-mc"), await on(skin)], ["1.21.4", []], "打开时的版本和亮着的快捷项");
+    t.ok((await aside().getAttribute("data-tip")).includes("pack_format 46"), "默认按 1.21.4 的资源包格式");
+    for (const [mc, fmt, slots] of [["26.2", 88, 18], ["1.21.1", 34, 18], ["1.20.1", 15, 18], ["1.12.2", 3, 2]]) {
+      await skin.click(`.tb-chip[data-mc="${mc}"]`);
+      await t.until(async () => new RegExp(`pack_format ${fmt}(?!\\d)`).test(await aside().getAttribute("data-tip") || ""), `${mc} 的资源包格式应为 ${fmt}`);
+      t.eq([await aside().textContent(), await on(skin), await skin.locator(".tb-fnote.is-bad").count()], [`${slots} 个默认槽位`, [mc], 0], `${mc} 认得`);
+    }
+
+    // 导出整合包：没存过草稿时的版本是后端给的 1.20.1，快捷项按项目数从多到少
+    const pack = await t.open("#/toolbox/mrpack");
+    await pack.waitForSelector("#mp-chips .tb-chip");
+    t.eq(await chips(pack), ["1.21.1", "1.20.1", "1.21.11", "26.2"], "导出整合包的快捷版本");
+    t.eq([await pack.inputValue("#mp-mc"), await on(pack)], ["1.20.1", ["1.20.1"]], "默认版本和亮着的快捷项");
+    for (const mc of await chips(pack)) {
+      await pack.click(`.tb-chip[data-mc="${mc}"]`);
+      t.eq([await pack.inputValue("#mp-mc"), await on(pack), await pack.textContent("#mp-mcnote"), await pack.getAttribute(".tb-nav .wbtn-next", "aria-disabled")],
+        [mc, [mc], "", null], `${mc} 认得、能往下走`);
+    }
+  },
+
   "导出整合包（自选模组 3 步）：草稿差量自动保存、模组与本地 jar 挑选、预览生成与下载": async t => {
     const page = await t.open("#/toolbox/mrpack");
     await t.until(() => page.locator(".tb-mp1").isVisible(), "应渲染第 1 步面板");
@@ -233,18 +262,18 @@ module.exports = {
 
     // 1. 修改名称、版本预设与加载器 -> 触发带 X-Draft-Client / X-Draft-Seq 的差量自动保存
     await page.fill("#mp-name", "周末联机整合包");
-    await page.click('.tb-chip[data-mc="1.21.4"]');
+    await page.click('.tb-chip[data-mc="1.21.1"]');
     await page.click('.k-seg-opt[data-value="neoforge"]');
     await t.until(() => t.mock.state.toolbox.draft.name === "周末联机整合包"
       && t.mock.state.toolbox.draft.core === "neoforge"
-      && t.mock.state.toolbox.draft.mc === "1.21.4", "草稿修改应自动持久化到仿真后端");
+      && t.mock.state.toolbox.draft.mc === "1.21.1", "草稿修改应自动持久化到仿真后端");
     t.eq(Object.keys(t.mock.state.toolbox.draftSeq).length, 1, "草稿自动保存应携带 X-Draft-Client 与递增 X-Draft-Seq");
 
     // 非法游戏版本拦停下一步
     await page.fill("#mp-mc", "bad-ver");
     await t.until(() => page.locator("#mp-mcnote.is-bad").isVisible(), "非法游戏版本应标红提示");
     t.eq(await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled"), "true", "版本非法时下一步应被 hold");
-    await page.click('.tb-chip[data-mc="1.21.4"]');
+    await page.click('.tb-chip[data-mc="1.21.1"]');
     await t.until(async () => (await page.locator(".tb-nav .wbtn-next").getAttribute("aria-disabled")) === null, "恢复合法版本后下一步应解锁");
 
     // 2. 进入第 2 步：复用 parts/mod-cart.js（mode: "toolbox"）
