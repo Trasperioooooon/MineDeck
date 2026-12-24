@@ -35,7 +35,7 @@ MineDeck 会按 Minecraft 版本自动对齐所需 Java 大版本，并在缺少
    - 便携 Java 取自 Adoptium（Eclipse Temurin）。MineDeck 先向 Adoptium 官方接口取得文件名与 SHA-256；不论从哪个地址下载，文件都必须与 Adoptium 公布的 SHA-256 一致，镜像站自带的校验文件不采用。
    - **`v3.5.0-beta.7` 之后的版本**：下载线路为 **「自动（推荐）」** 时，在清华大学、南京大学、兰州大学、河南省教育科研网四家镜像站与 Adoptium 官方地址之间测速，优先使用较快的一个，下载中速度持续过慢时自动切换；为 **「仅国内镜像」** 时只使用这四家镜像站，全部失败后才使用官方地址；为 **「仅官方源」** 时不使用镜像站。使用镜像站的两种线路下，Adoptium 官方接口连不上时改从 GitHub 上的 Adoptium 官方发布取得校验值，镜像站仍可使用。
    - **`v3.5.0-beta.7` 及更早的版本**：只使用清华大学镜像，不成再连 Adoptium 官方；Adoptium 官方接口连不上时直接改用 Mojang 官方运行时。
-   - 各版本在 Adoptium 一路没有成功时，都改用 Mojang 官方运行时（经 BMCLAPI 镜像）。
+   - 各版本在 Adoptium 一路没有成功时，都改用 Mojang 官方运行时（下载线路为「仅官方源」时从官方地址下载，否则可经 BMCLAPI 镜像）。
 
 ### 管理全局 Java 列表 {#global-java}
 

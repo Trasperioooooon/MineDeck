@@ -48,7 +48,7 @@
    "lead": "New server (新建服务器) provides five creation paths, with automated runtime setup, core download, and initial config.",
    "points": [
     "Five entry points: the New server (新建服务器) page is the creation wizard itself, and its first step also offers Import modpack (导入整合包), Import map save (导入地图存档), Import handover pack (导入交接包), and Adopt local server (接管本地服).",
-    "The wizard picks the core and version (the recommended or latest build is used automatically), optional mods or plugins to pre-install, then memory, port, difficulty, game mode, and EULA, and in the last step the connection method, online mode, and whitelist (proxies have no port, game rules, online mode, or whitelist items). Online mode defaults to off (since v3.2.0) and flight defaults to allowed.",
+    "The wizard picks the core and version (the recommended or latest build is used automatically), optional mods or plugins to pre-install, then memory, port, difficulty, game mode, and EULA, and in the last step the connection method, online mode, and whitelist (proxies have no port, game rules, EULA, online mode, or whitelist items). Online mode defaults to off (since v3.2.0) and flight defaults to allowed.",
     "Downloads retry across sources up to 3 rounds and verify SHA-1, SHA-256, or MD5 checksums; Forge and NeoForge installers retry up to 3 times.",
     "Exiting MineDeck stops running servers and tunnels cleanly, leaving no orphaned Java processes."
    ],
@@ -154,7 +154,7 @@
    "icon": "cart",
    "lead": "Search Modrinth for compatible content, automatically resolve required prerequisites in the Install list, and install them together.",
    "points": [
-    "Non-vanilla servers display a Plugins (插件), Mods (模组), or Plugins and mods (插件和模组) tab with Installed (已安装) and Add (添加) views for enabling, disabling, updating, or removing installed jars (moved to .minedeck/已删除/, keeping files from the 5 most recent deletions or updates) and browsing popular items.",
+    "Non-vanilla servers display a Plugins (插件), Mods (模组), or Plugins and mods (插件和模组) tab with Installed (已安装) and Add (添加) views (servers adopted with the Other core only have the installed list) for enabling, disabling, updating, or removing installed jars (moved to .minedeck/已删除/, keeping files from the 5 most recent deletions or updates) and browsing popular items.",
     "Selected Modrinth items and dropped-in local jars share the Install list (待装清单, up to 200 items, 256 MB per file); required prerequisites are added automatically, then click Install all (全部安装)."
    ],
    "details": [
@@ -176,7 +176,7 @@
    "points": [
     "Live SSE console colors warnings and errors and supports log filtering, font size and UTF-8/GBK encoding switching, export to TXT, command history, and Tab completion.",
     "Settings → Common (设置 → 常用) organizes 78 properties into 7 labeled groups with restart badges and live MOTD color preview; Settings → All config (设置 → 全部配置) searches every key.",
-    "Settings → Startup and memory (设置 → 启动与内存) configures heap size in 0.5 GB steps (0.5 GB min), the Java version and build (Vanilla and proxies have no build item), and JVM flags, and can show the actual launch arguments."
+    "Settings → Startup and memory (设置 → 启动与内存) configures heap size in 0.5 GB steps (0.5 GB min), the Java version and build (Vanilla, proxies, and the Other core have no build item), and JVM flags, and can show the actual launch arguments."
    ],
    "details": [
     "On Minecraft 1.21.9+, properties converted to game rules (such as PVP, command blocks, and mob spawning) switch live while the server runs.",
@@ -218,7 +218,7 @@
     "Crash auto-restart is off by default; when enabled, it retries at 10s, 30s, and 60s intervals and stops after 3 consecutive failures (counter resets after 10 minutes of uptime)."
    ],
    "details": [
-    "Manual and scheduled backups are counted separately: 10 and 24 per server by default (global settings configurable from 1 to 1000; on older configs the scheduled limit is never lower than the previous manual limit); restoring stops a running server and takes an automatic safety backup first.",
+    "Manual and scheduled backups are counted separately: 10 and 24 per server by default (global settings configurable from 1 to 1000; after an upgrade from an older version the scheduled limit is never lower than the limit before the upgrade); restoring stops a running server and takes an automatic safety backup first.",
     "Servers with Start with MineDeck (随 MineDeck 启动) on start automatically after MineDeck starts; versions after v3.5.0-beta.7 stop the servers and save their worlds first when Windows shuts down, restarts, or signs out.",
     "Pre-restore validation checks folder junctions, symlinks, and archive symlink entries before deleting the current save (since v3.2.9).",
     "Normal stop commands in chat or console do not trigger crash restart; manual start or stop cancels pending retries."
@@ -280,7 +280,7 @@
    "details": [
     "Uses a WebView2 window on port 27333 by default (random fallback if busy), or opens in the default browser if WebView2 is absent; only one running process is allowed per program folder.",
     "External links and cross-origin navigations open in the system default browser; active tasks remain inspectable from the task list across page changes.",
-    "Optional silent startup update check highlights Settings when a newer build is found; applying an update requires all running servers to stop, and MineDeck asks first."
+    "Optional silent startup update check highlights Settings when a newer build is found; applying an update requires all running servers to stop, and MineDeck asks first; the download route is chosen under Software update (软件更新) in Settings → Download and network (设置 → 下载与网络)."
    ],
    "placeholder": {
     "what": "Settings -> Appearance (设置 -> 外观) and Settings -> About and others (设置 -> 关于与其他)",

@@ -49,7 +49,7 @@ Manage both settings under **「设置 → 存储位置」** (Settings → Stora
 
 - **Retention**: Manual and scheduled backups are counted separately and never crowd each other out; both limits are configurable from **1 to 1000** and apply globally across all servers.
   - **「每台服务器手动备份保留份数」** (Manual backups kept per server): Defaults to **10**. Covers **「立即备份存档」**, backups created by the AI Assistant, and automatic pre-restore backups; when exceeded, a new backup prunes the oldest manual one.
-  - **「每台服务器定时备份保留份数」** (Scheduled backups kept per server): Defaults to **24** (about one day at one backup per hour; if the manual limit was raised above that and this one was never set separately, it takes the same number). Covers backups created by schedules; when exceeded, the oldest scheduled backup is pruned.
+  - **「每台服务器定时备份保留份数」** (Scheduled backups kept per server): Defaults to **24** (about one day at one backup per hour). After upgrading from an older version in which the backup limit was above 24, the earlier number is kept; from then on the two limits are independent, and raising the manual limit does not raise the scheduled one. Covers backups created by schedules; when exceeded, the oldest scheduled backup is pruned.
   - [Restore points](./map-import.md#restore-points) created when replacing worlds count toward neither limit and must be deleted manually.
 - **Custom 「备份存放文件夹」 (Backup Folder) and 「服务器存放文件夹」 (Servers Folder)**:
   - Changes take effect immediately for newly created servers and newly generated backups.

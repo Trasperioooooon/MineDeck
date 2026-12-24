@@ -35,7 +35,7 @@ When a version manifest declares `javaVersion`, MineDeck follows it; otherwise i
    - Portable Java comes from Adoptium (Eclipse Temurin). MineDeck first asks the official Adoptium API for the file name and SHA-256; whichever address the file is downloaded from, it must match the SHA-256 Adoptium publishes, and checksum files offered by mirrors are not used.
    - **Versions after `v3.5.0-beta.7`**: With the download route set to **「自动（推荐）」** (Auto), MineDeck speed-tests four mirrors (Tsinghua University, Nanjing University, Lanzhou University, and the Henan Education and Research Network) together with the official Adoptium address, prefers the faster one, and switches automatically when the download stays too slow. With **「仅国内镜像」** (China Mirrors Only), only those four mirrors are used, and the official address is tried only after all of them fail; with **「仅官方源」** (Official Only), no mirror is used. On the two routes that use mirrors, if the official Adoptium API is unreachable, the checksum is taken from Adoptium's official release on GitHub and the mirrors remain usable.
    - **`v3.5.0-beta.7` and earlier**: Only the Tsinghua mirror is used, falling back to official Adoptium; if the official Adoptium API is unreachable, MineDeck goes straight to the Mojang runtime.
-   - In every version, if the Adoptium path does not succeed, MineDeck falls back to the Mojang runtime (via the BMCLAPI mirror).
+   - In every version, if the Adoptium path does not succeed, MineDeck falls back to the Mojang runtime (from the official address when the route is 「仅官方源」, otherwise possibly via the BMCLAPI mirror).
 
 ### Managing the Global Java List {#global-java}
 

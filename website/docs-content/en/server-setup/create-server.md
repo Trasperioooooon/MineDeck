@@ -63,7 +63,7 @@ Non-Vanilla cores add a **「选择预装模组」** (Choose Mods to Pre-install
 
 - **Name, description & icon**: Click the card to edit the server name and the description shown in the multiplayer list, or replace the server icon.
 - **Memory**: The plus and minus buttons adjust it by `0.5 GB` at a time, or you can type a value; the minimum is `0.5 GB` and the maximum is the memory currently available (`2–4 GB` suits vanilla or light plugin servers; `6–8 GB` suits heavy modpacks).
-- **Storage path**: By default a subfolder is created under MineDeck's servers folder; click to change it. The folder name uses only the English letters and digits in the server name, or the creation time when the name has none.
+- **Storage path**: By default a subfolder is created under MineDeck's servers folder; click to change it. The folder name is built from the English letters, digits, hyphens, and underscores in the server name (spaces and dots become hyphens), or from the creation time when none remain.
 - **Port**: Automatically skips ports used by other MineDeck servers or active listening sockets (starting from `25565`).
 
 > [!NOTE]
