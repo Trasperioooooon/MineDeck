@@ -1,0 +1,330 @@
+package inst
+
+import (
+	"archive/zip"
+	"cmp"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"minedeck/internal/linkmode"
+	"minedeck/internal/winname"
+)
+
+// 还原备份时从压缩包里认出世界（RestoreBackup 用）。
+//
+// 备份列表认得任何放进备份文件夹的 zip。MineDeck 自己做的里面只有世界；把整个服务器文件夹打成的包、别的工具做的备份，
+// 里面还有 server.properties、名单、模组和配置。还原只换世界：先在这里认出包里哪个文件夹是世界，算出它的文件换到
+// 现在的世界名下面以后各落到哪，别的文件一概不解。
+//
+// 这里只读不写。认不出世界、包里有不该有的路径时报错，调用方这时还什么都没动。
+// internal/worldimport 有一套更细的识别，它依赖本包，这里用不了。
+
+// worldRestore 一份备份里要还原的世界。
+type worldRestore struct {
+	from    string         // 世界在包里的文件夹，包里的写法
+	entries []restoreEntry // 世界里的文件和文件夹，路径已经换到现在的世界名下面
+	folders []string       // 要解进去的文件夹：现在的世界名，加上包里有的下界、末地
+	skipped int            // 包里不属于世界、不还原的文件个数
+}
+
+// planWorldRestore 认出包里的世界，列出还原时要解的东西。level 是现在的世界名（见 LevelNameStrict）。
+// 世界名和打包时不一样的，照现在的放：server.properties 不改，服务器开起来读的就是还原出来的这一份。
+func planWorldRestore(files []*zip.File, level string) (*worldRestore, error) {
+	p, err := readBackupPack(files)
+	if err != nil {
+		return nil, err
+	}
+	from, err := p.pickWorld(level)
+	if err != nil {
+		return nil, err
+	}
+	return p.take(from, level)
+}
+
+// packEntry 包里的一项，path 见 packPath。
+type packEntry struct {
+	f    *zip.File
+	path string
+	dir  bool
+}
+
+// backupPack 一个包里的条目，和认世界要看的几样东西。文件夹都用 winname.Fold 的写法当键，"" 是包的最外层：
+// Windows 和 Mac 默认的磁盘不分大小写，包里的 World 和现在的 world 是同一个文件夹。
+type backupPack struct {
+	ents   []packEntry
+	dirs   map[string]bool      // 包里有的文件夹，含各级上级
+	levels map[string]string    // 直接装着 level.dat 的文件夹 → 包里的写法
+	props  map[string]*zip.File // 直接装着 server.properties 的文件夹 → 那个文件
+}
+
+func readBackupPack(files []*zip.File) (*backupPack, error) {
+	p := &backupPack{dirs: map[string]bool{}, levels: map[string]string{}, props: map[string]*zip.File{}}
+	for _, f := range files {
+		name, dir, err := packPath(f)
+		if err != nil {
+			return nil, err
+		}
+		if name == "" { // 「./」这一项：就是最外层自己
+			continue
+		}
+		p.ents = append(p.ents, packEntry{f: f, path: name, dir: dir})
+		folder := name
+		if !dir {
+			folder = packDir(name)
+		}
+		key := winname.Fold(folder)
+		for k := key; k != "" && !p.dirs[k]; k = packDir(k) {
+			p.dirs[k] = true
+		}
+		if dir {
+			continue
+		}
+		switch winname.Fold(path.Base(name)) {
+		case "LEVEL.DAT":
+			if strings.Contains("/"+key+"/", "/.MINEDECK/") {
+				continue // MineDeck 换地图时留下的旧世界，不是这台服务器在用的
+			}
+			// 只差大小写的两个文件夹落到 Windows、Mac 上是同一个：合起来解会把两个世界混在一起，挑一个又说不清挑的是哪个
+			if prev, ok := p.levels[key]; ok && prev != folder {
+				return nil, errSeveralWorlds(prev, folder)
+			}
+			p.levels[key] = folder
+		case "SERVER.PROPERTIES":
+			p.props[key] = f
+		}
+	}
+	return p, nil
+}
+
+// packPath 一项在包里的路径：反斜杠按分隔符算，去掉 ./ 和重复的斜杠。下面几种报错，整包都不还原，哪怕它不在世界里：
+//   - 符号链接；
+//   - 绝对路径，和绕回上一级的 ..；
+//   - 带冒号的：在 Windows 上是盘符，或者会写进文件的备用数据流；
+//   - 有一段以点或空格结尾的：Windows 落盘时会去掉，world. 就成了 world，和认世界时比的对不上。
+//
+// 不用 path.Clean：other/../world/level.dat 化简以后看着就是世界里的文件，看不出它绕回过上一级。
+func packPath(f *zip.File) (name string, dir bool, err error) {
+	if f.Mode()&fs.ModeSymlink != 0 {
+		return "", false, fmt.Errorf("备份内含符号链接: %s", f.Name)
+	}
+	n := strings.ReplaceAll(f.Name, `\`, "/")
+	// 有的工具写的文件夹条目以反斜杠结尾，又不带文件夹属性，标准库当它是文件
+	dir = strings.HasSuffix(n, "/") || f.FileInfo().IsDir()
+	bad := strings.HasPrefix(n, "/") || strings.Contains(n, ":")
+	var segs []string
+	for _, s := range strings.Split(n, "/") {
+		if s == "" || s == "." {
+			continue
+		}
+		bad = bad || strings.TrimRight(s, ". ") != s // 也挡住了 ..
+		segs = append(segs, s)
+	}
+	if bad || len(segs) == 0 && !dir {
+		return "", false, fmt.Errorf("备份内含非法路径: %s", f.Name)
+	}
+	return strings.Join(segs, "/"), dir, nil
+}
+
+// packDir 上一级文件夹，已经在最外层时是空串。
+func packDir(p string) string {
+	return p[:max(strings.LastIndexByte(p, '/'), 0)]
+}
+
+// pickWorld 认出该还原哪个世界，返回它在包里的文件夹。依次看：
+//  1. 包里的 server.properties 写的世界（见 packedLevel）：打包时在用的就是它；
+//  2. 现在的世界名：MineDeck 自己做的备份，没改过名字的都在这一步认出来；
+//  3. 包里只有一个世界的，就是它；
+//  4. 一个世界都没有、但有现在这个世界名的文件夹：世界还没存过盘，没有 level.dat。
+//
+// 前两步也只在认出来的世界里找（见 worlds）：level-name 写着 world_nether、包里又有 world 的，不能把下界当成主世界。
+// 名字正好对上一个单独的下界、末地的照用：原版的世界也可以起这样的名字。
+func (p *backupPack) pickWorld(level string) (string, error) {
+	worlds, dims := p.worlds()
+	find := func(name string) (string, bool) {
+		for _, w := range slices.Concat(worlds, dims) {
+			if winname.Fold(w) == winname.Fold(name) {
+				return w, true
+			}
+		}
+		return "", false
+	}
+	if packed, ok := p.packedLevel(); ok {
+		if w, ok := find(packed); ok {
+			return w, nil
+		}
+	}
+	if w, ok := find(level); ok {
+		return w, nil
+	}
+	switch {
+	case len(worlds) == 1 && worlds[0] == "":
+		return "", errors.New("备份里的世界文件直接放在压缩包最外层，没有放在世界文件夹里，没有还原")
+	case len(worlds) == 1:
+		return worlds[0], nil
+	case len(worlds) > 1:
+		return "", errSeveralWorlds(worlds...)
+	case len(dims) > 0:
+		return "", fmt.Errorf("备份里只有「%s」，没有主世界，没有还原", strings.Join(dims, "」「"))
+	case p.dirs[winname.Fold(level)]:
+		return level, nil
+	}
+	return "", errNoWorld
+}
+
+var errNoWorld = errors.New("备份里没有找到世界，没有还原")
+
+func errSeveralWorlds(names ...string) error {
+	shown := make([]string, len(names))
+	for k, n := range names {
+		shown[k] = cmp.Or(n, "压缩包最外层")
+	}
+	return fmt.Errorf("备份里有好几个世界（%s），认不出该还原哪一个，没有还原", shortNames(shown, 5))
+}
+
+// packedLevel 包根上的 server.properties 写的世界名。没有这个文件、读不了、大得不正常的当没有。
+func (p *backupPack) packedLevel() (string, bool) {
+	f := p.props[""]
+	if f == nil {
+		return "", false
+	}
+	b, ok := readJarMeta(f)
+	if !ok {
+		return "", false
+	}
+	return levelNameOf(b), true
+}
+
+// worlds 按装着 level.dat 的文件夹认出包里有哪几个世界（包里的写法；"" 是包的最外层）：
+//   - 套在别的世界里面的不算，那是玩家、模组在世界里放的副本；
+//   - X_nether、X_the_end 算进 X，X 自己没有 level.dat 也算。包里没有 X 的，是单独的下界、末地，另放进 dims。
+func (p *backupPack) worlds() (worlds, dims []string) {
+	found := map[string]bool{}
+	for _, k := range slices.Sorted(maps.Keys(p.levels)) { // 排好序：报错里列出来的先后每次都一样
+		if p.insideWorld(k) {
+			continue
+		}
+		name, main := p.levels[k], mainWorldOf(k)
+		if main != k && !p.dirs[main] {
+			dims = append(dims, name)
+			continue
+		}
+		if found[main] {
+			continue
+		}
+		found[main] = true
+		if orig, ok := p.levels[main]; ok {
+			name = orig
+		} else {
+			name = name[:len(name)-(len(k)-len(main))] // 去掉后缀。后缀都是 ASCII，换大小写不改变长度
+		}
+		worlds = append(worlds, name)
+	}
+	return worlds, dims
+}
+
+// mainWorldOf k 叫 X_nether、X_the_end 时返回 X，否则返回 k 自己（都是 winname.Fold 的写法）。
+func mainWorldOf(k string) string {
+	for _, s := range worldSuffixes[1:] {
+		if main, ok := strings.CutSuffix(k, winname.Fold(s)); ok {
+			return main
+		}
+	}
+	return k
+}
+
+// insideWorld 文件夹 k 是不是套在包里另一个世界（或者它的下界、末地文件夹）里面。
+//
+// 既有 level.dat 又有 server.properties 的一层，也可能是误放了 level.dat 的服务器文件夹，里面套着的才是世界。
+// 这种不算套在里面，两边都当世界列出来：名字对不上时按有好几个世界办，不会拿整个服务器文件夹去换掉现在的世界。
+func (p *backupPack) insideWorld(k string) bool {
+	for k != "" {
+		k = packDir(k)
+		for _, w := range []string{k, mainWorldOf(k)} {
+			if _, ok := p.levels[w]; ok && p.props[w] == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// take 列出世界 from 的三个文件夹里的东西，换到现在的世界名 level 下面。
+func (p *backupPack) take(from, level string) (*worldRestore, error) {
+	into := map[string]string{} // 世界的三个文件夹：包里的 → 现在的
+	for _, s := range worldSuffixes {
+		into[winname.Fold(from+s)] = level + s
+	}
+	r := &worldRestore{from: from}
+	files := 0
+	depth := strings.Count(from, "/") + 1
+	for _, e := range p.ents {
+		// 按段数切，不按字节数切：换大小写会改变个别字符的字节长度
+		segs := strings.SplitN(e.path, "/", depth+1)
+		folder := ""
+		if len(segs) > depth || len(segs) == depth && e.dir {
+			folder = into[winname.Fold(strings.Join(segs[:depth], "/"))]
+		}
+		if folder == "" {
+			if !e.dir {
+				r.skipped++
+			}
+			continue
+		}
+		if !e.dir {
+			if err := checkReadable(e.f); err != nil {
+				return nil, err
+			}
+			files++
+		}
+		target := path.Join(folder, strings.Join(segs[depth:], "/"))
+		r.entries = append(r.entries, restoreEntry{f: e.f, name: target, dir: e.dir, checkSelf: e.dir})
+		if !slices.Contains(r.folders, folder) {
+			r.folders = append(r.folders, folder)
+		}
+	}
+	if files == 0 { // 只有空文件夹的不算世界，不能拿它换掉现在的
+		return nil, errNoWorld
+	}
+	return r, nil
+}
+
+// checkReadable 加了密码的、压缩方式不认识的，标准库解不开。看文件清单就知道，不等删了旧世界才发现。
+func checkReadable(f *zip.File) error {
+	if f.Flags&0x1 != 0 {
+		return errors.New("备份压缩包加了密码，没有还原")
+	}
+	if f.Method != zip.Store && f.Method != zip.Deflate {
+		return fmt.Errorf("备份压缩包用了不支持的压缩方式（%s：方式 %d），没有还原", f.Name, f.Method)
+	}
+	return nil
+}
+
+// checkWorldFolders 要解进去的世界文件夹，和它上面的各级（worlds/main 的 worlds），删旧世界之前看一遍，这几种就停下：
+//   - 指向别处的链接。用 Lstat，不跟过去：断掉的链接用 Stat 看是「不存在」，放过去以后旧世界删了，文件夹才建不出来；
+//   - 普通文件：旧世界只认文件夹、删的也只是文件夹，删完了才发现这里建不了文件夹，世界就没了。
+func checkWorldFolders(dir string, folders []string) error {
+	for _, folder := range folders {
+		segs := strings.Split(folder, "/")
+		for k := range segs {
+			rel := strings.Join(segs[:k+1], "/")
+			st, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(rel)))
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+			case err != nil:
+				return fmt.Errorf("看不了服务器文件夹里的「%s」，没有还原：%w", rel, err)
+			case linkmode.IsLink(st.Mode()):
+				return fmt.Errorf("服务器文件夹里的「%s」是指向别处的链接，没有还原", rel)
+			case !st.IsDir():
+				return fmt.Errorf("服务器文件夹里的「%s」是一个文件，不是文件夹，没有还原", rel)
+			}
+		}
+	}
+	return nil
+}
