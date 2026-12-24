@@ -44,6 +44,8 @@ const SHOTS = {
   diagnosis: { hash: `${PACK}/console`, width: 1040, steps: ['.in-dgh button'], clip: ['.in-dgh', '.in-dg pre'], pad: 8 },
   'diagnosis-phone': { hash: `${PACK}/console`, width: 390, height: 1100, steps: ['.in-dgh button'], clip: ['.in-dgh', '.in-dg pre'], pad: 8 },
   wizard: { hash: '#/new', clip: ['.s3-plays', '.s3-pick'], pad: 12 },
+  'network-phone': { hash: `${FRIENDS}/net`, width: 390, height: 1100, clip: ['.np-vias', '.nt-card'], pad: 8 },
+  'backup-phone': { hash: `${FRIENDS}/world`, width: 390, height: 1100, clip: ['.in-cp'] },
   network: { hash: `${FRIENDS}/net`, width: 1040, height: 640, clip: ['.np-vias', '.np-vdet'], pad: 10 },
   // 示例数据里的 AI 按关键字回话：提到人数时，它提议把 max-players 改成 10
   assist: {

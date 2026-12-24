@@ -388,6 +388,7 @@
       "h": "朋友进来",
       "lead": "取得联机地址，管理谁能进服。",
       "img": "network.png",
+      "phone": "network-phone.png",
       "alt": "「联机」页：局域网、OpenFrp、樱花穿透三种方式，下面是公网联机地址",
       "groups": [
         "tunnel",
@@ -399,6 +400,7 @@
       "h": "日常管理",
       "lead": "控制台、备份、定时任务和远程管理。",
       "img": "backup.png",
+      "phone": "backup-phone.png",
       "alt": "「世界与备份」页：三份存档备份和「立即备份存档」按钮",
       "groups": [
         "console",

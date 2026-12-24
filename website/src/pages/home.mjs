@@ -54,5 +54,5 @@ export default function home(ctx) {
 
   const legacy = legacyAnchors(Object.fromEntries(Object.entries(DEMOS).map(([k, g]) => [`sc-${k}`, `${ctx.href('features')}#${g}`])));
 
-  return layout(ctx, { title: L.site.title, desc: L.site.description, main: [startBand, friendsBand, diagBand, veteranBand, endBand, legacy].join('\n'), fullBleed: true });
+  return layout(ctx, { title: L.site.title, desc: L.site.description, main: [legacy, startBand, friendsBand, diagBand, veteranBand, endBand].join('\n'), fullBleed: true });
 }

@@ -352,7 +352,11 @@ footer a:hover{color:var(--color-text)}
  .lang-hint p{padding:var(--space-10) 0 0}
  .lang-hint a{grid-row:2;justify-self:start}
  .band-full{padding:var(--space-40) 0}
- .top{gap:var(--space-8)}
+ /* 320 宽的英文页也放得下品牌、语言和菜单 */
+ .top{gap:var(--space-6)}
+ .brand{gap:var(--space-8)}
+ .top-r .lang a,.top-r .lang span{padding:0 var(--space-9)}
+ .menu summary{gap:var(--space-4);padding:var(--space-6) var(--space-10);font-size:var(--fs-sm)}
  .brand span{font-size:var(--fs-px-1)}
  .nav a{padding:var(--space-6) var(--space-6)}
  .people{flex-direction:column}
@@ -369,6 +373,17 @@ footer a:hover{color:var(--color-text)}
  .files-table thead{display:none}
  .files-table tr{display:grid;padding:var(--space-12) var(--space-14);border-bottom:var(--border-hair) solid var(--color-divider)}
  .files-table td{border:0;padding:var(--space-2) 0}
+}
+
+/* 触屏上可以点的东西都不低于 44。单独成行的文字链接只放大可点的范围，用负外边距抵掉，版面不变 */
+@media (max-width:{{bp:md}}),(pointer:coarse){
+ .brand,.chip,.btn.sm,.field input[type=text],.field input[type=number],.field select,.doc-tree-cat summary{min-height:var(--size-tap)}
+ .chip-r span{display:inline-flex;align-items:center;min-height:var(--size-tap)}
+ .copy-btn{min-width:var(--size-tap);min-height:var(--size-tap)}
+ .doc-search-in{min-height:var(--size-tap)}
+ .read-more,.linkish,.series a,.veteran a,.docs-cats li>a,.about-join a,.entry .ver,.dl-alt a,.dl-src a,.dl-file a,.home-meta a,.fb-side li a{display:inline-block;padding-block:var(--space-12);margin-block:calc(-1 * var(--space-12))}
+ .foot-col{gap:0}
+ .foot-col a{display:flex;align-items:center;min-height:var(--size-tap)}
 }
 
 /* Windows 高对比度模式会换掉底色：选中状态改用系统强调色描边，不然看不出选了哪个 */

@@ -399,6 +399,7 @@
       "h": "Day-to-day",
       "lead": "Console, backups, schedules and remote admin.",
       "img": "backup.png",
+      "phone": "backup-phone.png",
       "alt": "The World and backups page (世界与备份): three world backups and the button for backing up now (立即备份存档)",
       "groups": [
         "console",

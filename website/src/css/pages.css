@@ -245,7 +245,7 @@ ul.dl-src{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-8);fon
 .bars{display:flex;align-items:flex-end;gap:var(--space-6);overflow-x:auto}
 .bar{display:flex;flex-direction:column;align-items:center;gap:var(--space-4);flex:1 0 auto;min-width:var(--size-ico)}
 .bar span{display:block;width:100%;height:calc(var(--size-bar) * var(--h) + var(--space-2));background:var(--color-accent);border:var(--border-thin) solid var(--color-border);border-radius:var(--radius-xs) var(--radius-xs) 0 0}
-.bar b{font:var(--fs-sm)/var(--lh-none) var(--font-pixel);color:var(--color-text)}
+.bar b{font:var(--fs-xs)/var(--lh-none) var(--font-pixel);color:var(--color-text)}
 .bar small{font:var(--fs-xs) var(--font-mono);color:var(--color-text-muted)}
 
 /* 404 */
@@ -276,6 +276,7 @@ ul.dl-src{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-8);fon
  .fb-side{position:static}
  .rel-head{grid-template-columns:minmax(0,1fr)}
  .vjump{grid-column:1;grid-row:auto}
+ .vjump select{min-height:var(--size-tap)}
  .home-hero h1{font-size:var(--fs-px-3)}
  .home-hero h1:lang(en){font-size:var(--fs-px-2)}
  .starts{gap:var(--space-8)}
@@ -302,7 +303,7 @@ ul.dl-src{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-8);fon
  .home-hero{padding-top:var(--space-28)}
  .home-hero h1{font-size:var(--fs-px-2)}
  .home-hero h1:lang(en){font-size:var(--fs-px-1)}
- .home-hero .lead{font-size:var(--fs-body);margin-bottom:var(--space-24)}
+ .home-hero .lead{font-size:var(--fs-body);margin:var(--space-10) 0 var(--space-18)}
  .starts{grid-template-columns:minmax(0,1.15fr) repeat(3,minmax(0,1fr));gap:var(--space-4)}
  .start{padding:var(--space-8) var(--space-2) 0;gap:var(--space-6);justify-items:center;text-align:center;border-radius:var(--radius-lg) var(--radius-lg) 0 0}
  .start-txt b{font-size:var(--fs-md);line-height:var(--lh-snug)}
@@ -474,7 +475,7 @@ body.page-doc,body.page-release,body.page-feedback{background-image:none}
 }
 @media (max-width:{{bp:sm}}){
  .doc-title{font-size:var(--fs-doc-h1-sm)}
- .doc-search{padding:var(--space-10) var(--space-12)}
+ .doc-search{padding:var(--space-4) var(--space-12)}
  .doc-kbd{display:none}
  .doc-prose h2{font-size:var(--fs-doc-h2);margin:var(--space-32) 0 var(--space-12)}
  .doc-prose h3{margin:var(--space-24) 0 var(--space-8)}
