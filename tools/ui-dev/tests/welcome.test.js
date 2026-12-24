@@ -83,6 +83,7 @@ module.exports = {
     }));
     t.eq(blocked, { bad: true, focused: true }, "未同意时点击主键应标红同意条并聚焦开关");
 
+    t.ok((await page.getAttribute('.wl-fields [data-value="mirror"]', "data-tip")).includes("（BMCLAPI、国内高校镜像站、MCIM、MineDeck 官网下载站）"), "「仅国内镜像」列出的镜像");
     // 选「仅国内镜像」，再点开关同意 -> 主键恢复亮起，点完写入 source/modSource/updateSource 并进首页
     await page.click('.wl-fields [data-value="mirror"]');
     await page.click(".wl-agree .k-sw");

@@ -83,7 +83,7 @@ function frpcStepsTip(info) {
     + `自动下载一直不成功时，可按隧道日志中写明的文件名，从樱花管理面板的「软件下载」下载后放入 ${dir}。\n`
     + (info && info.platform === "linux" // Linux 上没有安全软件隔离文件这回事（同后端 tunnel.frpcBlockedHintFor）
       ? "若文件无故消失，重新启动隧道时会重新下载。\n"
-      : "若文件无故消失，多为安全软件误拦截，可在保护历史记录中恢复。\n")
+      : "若文件无故消失，多为安全软件误拦截。在「设置 → 存储位置」加入 Windows 安全中心排除项后重新启动隧道，会自动重新下载。\n")
     + "OpenFrp 与自建 frps 所需的 frpc 同样由 MineDeck 自动下载。";
 }
 

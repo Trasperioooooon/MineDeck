@@ -52,6 +52,12 @@ module.exports = {
     await page.waitForSelector(".sd");
 
     // 1. 三组线路分段即时切换
+    // Java 走几家高校镜像站，不止清华一家：字段名和两个选项的悬停都要这样说
+    const srcTips = await page.evaluate(() => [".sd-lb [data-tip]", '[data-value="auto"]', '[data-value="mirror"]']
+      .map(s => document.querySelector(`[data-line="source"] ${s}`)?.dataset.tip || ""));
+    t.ok(srcTips[0].includes("Java 经国内高校镜像站下载；") && srcTips[1].includes("Java 优先使用国内高校镜像站。")
+      && srcTips[2].startsWith("仅使用 BMCLAPI 与国内高校镜像站（"), "「服务端核心与 Java」的说明：" + JSON.stringify(srcTips));
+
     await page.click('[data-line="source"] [data-value="mirror"]');
     await page.click('[data-line="modSource"] [data-value="official"]');
     await page.click('[data-line="updateSource"] [data-value="site"]');
