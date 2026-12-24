@@ -59,7 +59,7 @@ func TestGetPropsIncludesWorldGameRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	nd := &noDial{}
-	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), HTTP: nd.client(), Mirrors: dl.GHMirrors})
+	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), HTTP: nd.client(), Mirrors: dl.PriceMirrors})
 	reg := catalog.New(catalog.Env{Mgr: mgr, AI: aiSvc, Port: 27333})
 	asst := catalog.NewAssistant(reg, aiSvc, Token)
 	e := &fullEnv{h: New(mgr, nil, reg, asst), dials: nd, asst: asst}

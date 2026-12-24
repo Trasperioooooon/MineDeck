@@ -203,6 +203,7 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 		foreignFiles = uniq(foreignFiles)
 		f.Rule, f.Title, f.Summary = "wrong-loader", wrongLoaderTitle, wrongLoaderSummary(foreignFiles)
 	case !missing && !wrong:
+		f.Title = hostMismatchTitle
 		f.Summary = "有模组要求的版本和这台服务器的不符：" + strings.Join(names, "、")
 	}
 	if missing {
@@ -439,6 +440,10 @@ var (
 
 const wrongLoaderTitle = "装错加载器"
 
+// hostMismatchTitle 依赖检查报出来的全是服务器本身（Minecraft、加载器）的版本对不上时用的标题。
+// 这时没有哪个前置没装，也不是两个模组互相不兼容，沿用那两条规则原来的标题会把人引去找不存在的模组。
+const hostMismatchTitle = "模组与服务器版本不符"
+
 func wrongLoaderSummary(files []string) string {
 	return fmt.Sprintf("有 %d 个文件是给别的加载器用的：%s", len(files), strings.Join(files, "、"))
 }
@@ -631,6 +636,9 @@ func ruleIncompatible(c *ruleCtx) *Finding {
 	}
 	f := &Finding{Rule: "incompatible-mods", Title: "模组之间声明不兼容", Mods: uniq(mods), Details: details, Evidence: c.evidence(idx),
 		Summary: fmt.Sprintf("有模组声明了%s：%s", what, list)}
+	if !pair {
+		f.Title = hostMismatchTitle
+	}
 	if pair {
 		keep := "两个里面留一个：想留哪个由你决定，另一个禁用（改名成 .jar.disabled）"
 		if host != "" {

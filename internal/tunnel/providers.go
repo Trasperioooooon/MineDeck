@@ -714,7 +714,7 @@ const frpVersion = "0.61.1"
 
 // frpSHA256 frp 官方 v0.61.1 各平台发行包的 SHA-256，键是「系统_架构」（frpcPlatform.key）。
 // 照官方 Release 附带的 frp_sha256_checksums.txt 抄的（https://github.com/fatedier/frp/releases/download/v0.61.1/frp_sha256_checksums.txt，
-// 2026-12-05 核对；Windows amd64 那一条和以前写死的一样）。下载走国内加速镜像也必须过这道校验，镜像被投毒、劫持时直接拒收。
+// 2026-12-05 核对；Windows amd64 那一条和以前写死的一样）。不管从哪个候选地址下的都必须过这道校验（自家下载镜像也一样），镜像被投毒、劫持时直接拒收。
 // 升级 frpVersion 时整张表一起换。是变量只为测试能换成假包的哈希。
 var frpSHA256 = map[string]string{
 	"windows_amd64": "e0094cd0baf03d5ff9ce9739199406871ad8788cf51e766f00ad3a9e7a836f3a",
@@ -757,10 +757,12 @@ func (customProvider) EnsureFrpc(con *procutil.Console) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), frpcFreshTimeout)
 	defer cancel()
 	ghPath := fmt.Sprintf("https://github.com/fatedier/frp/releases/download/v%s/%s", frpVersion, file)
-	// 国内加速镜像优先，最后直连。这里的跳转不限 https：下回来的包要对上官方的 SHA-256（frpSHA256），内容换不了；
-	// 国内镜像可能跳到 http 的地址，限了反而下不下来
+	// 先试自家下载镜像，再试 GitHub 加速站，最后直连；镜像上没有这个平台的包时回 404，换下一个。
+	// 这里的跳转不限 https：下回来的包要对上官方的 SHA-256（frpSHA256），内容换不了；
+	// 加速站可能跳到 http 的地址，限了反而下不下来
 	pkg := filepath.Join(frpcCacheDir(), file)
-	if err := dl.Fetch(ctx, dl.Request{URLs: dl.GHMirrors(ghPath), Dest: pkg, SHA256: sum, MinSize: 1 << 20}, nil); err != nil {
+	urls := dl.SiteMirrors("frp/v"+frpVersion+"/"+file, ghPath)
+	if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: pkg, SHA256: sum, MinSize: 1 << 20}, nil); err != nil {
 		_ = os.MkdirAll(dir, 0o755)
 		return "", frpcFetchFailed("下载 frp 官方的 frpc 没成", err, customManual(file, dir))
 	}
