@@ -33,7 +33,7 @@
    ],
    "details": [
     "Scans the Windows registry, JAVA_HOME, PATH, and common install folders in the background at startup.",
-    "Portable Java comes from Adoptium and is checked against the officially published SHA-256. Versions after v3.5.0-beta.7 speed-test four mirrors (Tsinghua University, Nanjing University, Lanzhou University, and the Henan Education and Research Network) together with the official address and pick the faster one; earlier versions use only the Tsinghua mirror. If the Adoptium path fails, MineDeck falls back to the Mojang official runtime. Selecting Official only (仅官方源) under Settings → Download and network (设置 → 下载与网络) uses no mirror.",
+    "Portable Java comes from Adoptium and is checked against the officially published SHA-256. From v3.5.0, MineDeck speed-tests four mirrors (Tsinghua University, Nanjing University, Lanzhou University, and the Henan Education and Research Network) together with the official address and picks the faster one; v3.3.x uses only the Tsinghua mirror. If the Adoptium path fails, MineDeck falls back to the Mojang official runtime. Selecting Official only (仅官方源) under Settings → Download and network (设置 → 下载与网络) uses no mirror.",
     "Under Settings → Java runtimes (设置 → Java 运行时), you can rescan, register a local java.exe, download another major version in advance, or uninstall and clean up portable Java downloads (blocked if in use or containing symlinks/junctions)."
    ],
    "placeholder": {
@@ -219,7 +219,7 @@
    ],
    "details": [
     "Manual and scheduled backups are counted separately: 10 and 24 per server by default (global settings configurable from 1 to 1000; after an upgrade from an older version the scheduled limit is never lower than the limit before the upgrade); restoring stops a running server and takes an automatic safety backup first.",
-    "Servers with Start with MineDeck (随 MineDeck 启动) on start automatically after MineDeck starts; versions after v3.5.0-beta.7 stop the servers and save their worlds first when Windows shuts down, restarts, or signs out.",
+    "Servers with Start with MineDeck (随 MineDeck 启动) on start automatically after MineDeck starts; from v3.5.0, MineDeck stops the servers and saves their worlds first when Windows shuts down, restarts, or signs out.",
     "Pre-restore validation checks folder junctions, symlinks, and archive symlink entries before deleting the current save (since v3.2.9).",
     "Normal stop commands in chat or console do not trigger crash restart; manual start or stop cancels pending retries."
    ],
