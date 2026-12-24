@@ -774,7 +774,7 @@ func (s *Service) recordHostRead(c ops.Caller, path, allow string, err error, d 
 	s.reg.Record(c, fileReadOp, ops.ArgsOf(map[string]string{"path": s.redact.Text(path), "allow": allow}), err, d)
 }
 
-// readFilesSetOp 「设置 → AI → 用量与权限」里改「读取本机其他文件」那一项的操作（internal/ops/catalog/stage5.go）。卡片上点
+// readFilesSetOp 「设置 → AI → 用量与权限」里改「读取本机其他文件」那一项的操作（internal/ops/catalog/settings_ops.go）。卡片上点
 // 「总是允许读取」改的是同一项设置，不经操作层，照这个名字补一条操作记录，事后查得到是谁、在哪个会话里打开的。
 const readFilesSetOp = "ai.readfiles.set"
 

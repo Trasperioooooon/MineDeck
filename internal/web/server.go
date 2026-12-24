@@ -185,7 +185,7 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	s.troubleshootRoutes(mux)
 	s.mcpRoutes(mux) // MCP 接口，见 mcp.go
 
-	// v3.3.0 阶段 3 到 6 并行开发：每个阶段的新路由登记在自己的文件里（routes_stage3.go … routes_stage6.go），
+	// v3.3.0 阶段 3 到 6 并行开发：每个阶段的新路由登记在自己的文件里（routes_create_import.go、routes_inst_detail.go、routes_settings.go、routes_assistant_toolbox.go），
 	// 不往上面这张表里加（docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节）
 	s.stage3Routes(mux)
 	s.stage4Routes(mux)
