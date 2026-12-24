@@ -139,7 +139,8 @@
                 "getting-started",
                 "linux-install",
                 "open"
-              ]
+              ],
+              "dBeta": "The panel is the same interface as the Windows app. The Windows beta can also manage it."
             }
           ]
         }
@@ -208,7 +209,7 @@
       "h": "If a server fails to start, the console says why",
       "p": "Common problems such as a missing required mod, a port already in use or the wrong Java version are recognised by local rules. The console shows the cause and how to fix it. No internet connection and no AI are needed.",
       "more": "Look up an error message",
-      "alt": "The banner at the top of the console: a required mod, geckolib, is missing, followed by the fix steps and the original error",
+      "alt": "The banner at the top of the console: a required mod, geckolib, is missing, followed by the steps to fix it and the original error",
       "cap": "Example: a required mod (geckolib) is missing."
     },
     "veteran": {
@@ -461,10 +462,12 @@
       "cmdAria": "Install commands",
       "nextH": "After installing",
       "next": [
-        "From v3.5.0, the Windows app can add this server under Settings → Cloud servers (设置 → 云服务器) and manage it from the same window.",
-        "On a cloud server, allow the ports in the provider's security group as well. Friends join with the server's address and port; no tunnel is needed."
+        "Create and start a server in the panel; the steps match the Windows app. Then send friends the server's address and game port. No tunnel is needed.",
+        "On a cloud server, allow the ports in the provider's security group as well."
       ],
-      "doc": "Full installation and setup guide"
+      "doc": "Full installation and setup guide",
+      "app": "The Windows app can add this server under Settings → Cloud servers (设置 → 云服务器) and manage it from the same window.",
+      "appBeta": "The Windows beta {tag} can add this server under Settings → Cloud servers (设置 → 云服务器) and manage it from the same window."
     },
     "linuxSteps": [
       {

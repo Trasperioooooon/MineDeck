@@ -41,8 +41,10 @@ export function starts(ctx) {
   const items = S.items.filter((it) => it.id !== 'cloud' || lin);
   const beta = (it) => (it.id === 'cloud' && lin.prerelease ? `<span class="badge bt">${esc(ctx.L.log.betaF)}</span>` : '');
   const options = items.map((it, i) => `<label class="start"><input type="radio" name="start" value="${esc(it.id)}"${i ? '' : ' checked'}><span class="start-art">${pixelArt(it.art)}</span><span class="start-txt"><b>${soft(it.t)}</b><small>${esc(it.d)}</small>${beta(it)}</span></label>`).join('\n  ');
+  // Linux 包只在测试版里有时，Windows 端的说法也按测试版写
+  const step = (s) => (s.dBeta && lin.prerelease ? { ...s, d: s.dBeta } : s);
   const paths = items.map((it) => `<section class="path path-${esc(it.id)}"><h2 class="path-t">${flat(it.t)}</h2>
-  ${stepList(ctx, [it.first || S.get, ...it.steps], { extra: (i) => (i === 0 ? action(ctx, it, S) : ''), lead: it.id === 'new', level: 3 })}
+  ${stepList(ctx, [it.first || S.get, ...it.steps.map(step)], { extra: (i) => (i === 0 ? action(ctx, it, S) : ''), lead: it.id === 'new', level: 3 })}
  </section>`).join('\n ');
   const join = `<div class="path-end"><ol class="path-steps" start="4"><li><h2>${esc(S.joinT)}</h2>
    ${items.map((it) => `<p class="say say-${esc(it.id)}">${esc(it.join)}</p>`).join('')}

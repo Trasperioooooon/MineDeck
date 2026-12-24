@@ -44,8 +44,8 @@ export const go = (href, label) => `<a class="read-more" href="${esc(href)}">${e
 export const rich = (ctx, s, links = {}) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\[([^\]]+)\]\((\w+)\)/g, (m, t, k) => {
   const to = links[k];
   if (!to) return t;
-  const { href, ext } = typeof to === 'string' ? { href: to, ext: /^https?:/.test(to) } : to;
-  return ext ? extLink(ctx, href, '', { html: t }) : `<a href="${esc(href)}">${t}</a>`;
+  const { href, ext, attrs: more = {} } = typeof to === 'string' ? { href: to, ext: /^https?:/.test(to) } : to;
+  return ext ? extLink(ctx, href, '', { html: t, attrs: more }) : `<a href="${esc(href)}"${attrs(more)}>${t}</a>`;
 });
 
 /** 二级页页头：面包屑 + 标题 + 导语 */

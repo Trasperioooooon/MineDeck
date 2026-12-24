@@ -394,7 +394,6 @@ footer a:hover{color:var(--color-text)}
  .home-meta p{line-height:var(--size-tap)}
  .home-meta .read-more{padding-block:0;margin-block:0}
  .about-join li,.help-faq-legacy li{padding-block:0;margin-block:0}
- .ck-more,.path-steps .step-links{row-gap:var(--space-24)}
  .foot-col{gap:0}
  .foot-col a{display:flex;align-items:center;min-height:var(--size-tap)}
 }

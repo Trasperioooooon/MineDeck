@@ -260,6 +260,15 @@
       mark();
     }, { rootMargin: '-76px 0px -65% 0px' });
     ids.forEach(function (id) { spy.observe(document.getElementById(id)); });
+    // 分层目录看的是标题越过顶栏的位置，长的一组展开以后不会有进出视口的事件，滚动时再判断一次
+    if (toc.classList.contains('is-tree')) {
+      var queued = false;
+      window.addEventListener('scroll', function () {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(function () { queued = false; mark(); });
+      }, { passive: true });
+    }
   });
 
   // 菜单：点菜单外或按 Esc 关闭

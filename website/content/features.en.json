@@ -416,7 +416,7 @@
    "lead": "When a server fails to start, the console shows the cause and how to fix it.",
    "img": "diagnosis.png",
    "phone": "diagnosis-phone.png",
-   "alt": "A banner above the console: the required mod geckolib is missing, with fix steps and the original error",
+   "alt": "A banner above the console: the required mod geckolib is missing, with steps to fix it and the original error",
    "groups": [
     "diag"
    ]

@@ -33,7 +33,7 @@ export default function download(ctx) {
     ${alt ? `<p class="dl-alt">${altLink(alt)}</p>` : ''}</div>
    <div class="on-phone">${phoneCopy(ctx, D.phoneCopy)}
     ${fold('', D.phoneMore, `<p class="dl-alt dl-both">${[main, alt].filter(Boolean).map((s) => `<span>${altLink(s)}</span>`).join('')}</p>`)}</div>
-   ${alt ? `<p class="dl-started" role="status">${[[main, alt], [alt, main]].map(([from, to]) => `<span data-dl-note="${key(from)}" hidden>${rich(ctx, D.started[key(from)], { alt: to })}</span>`).join('')}</p>` : ''}
+   ${alt ? `<p class="dl-started" role="status">${[[main, alt], [alt, main]].map(([from, to]) => `<span data-dl-note="${key(from)}" hidden>${rich(ctx, D.started[key(from)], { alt: { ...to, attrs: { 'data-dl': key(to) } } })}</span>`).join('')}</p>` : ''}
    <p class="dl-need">${esc(D.winNeed)}${D.uiZh ? `<br>${esc(D.uiZh)}` : ''}</p>`;
   const win = !st ? '' : `<section class="os-panel" data-os="windows" aria-label="${esc(D.osWin)}">
  <div class="wrap dl-top">
@@ -68,7 +68,7 @@ export default function download(ctx) {
   <div class="card dl-main">
    <h2>${esc(D.linux.h)}</h2>
    <p class="dl-meta">${esc(lin.tag)}${lin.prerelease ? ' ' + versionBadge(L, lin) : ''} · ${esc(lin.day_local)} ${go(ctx.href('release', { tag: lin.tag }), D.notesLink)}</p>
-   <p class="dl-need">${lin.prerelease ? esc(fmt(D.linux.beta, { tag: lin.tag })) + (ctx.lang === 'en' ? ' ' : '') : ''}${esc(D.linux.p)}</p>
+   <p class="dl-need">${lin.prerelease ? esc(fmt(D.linux.beta, { tag: lin.tag })) + (ctx.lang === 'en' ? ' ' : '') : ''}${esc(D.linux.p)}${D.uiZh ? ` ${esc(D.uiZh)}` : ''}</p>
    <fieldset class="seg"><legend>${esc(D.linux.archH)}</legend>${archs.map(([a], i) => `<label class="chip-r"><input type="radio" name="arch" value="${esc(a)}"${i ? '' : ' checked'}><span>${esc(D.linux.arch[a] || a)}</span></label>`).join('')}</fieldset>
    <p class="dl-hint">${rich(ctx, D.linux.archHint)}</p>
    ${archs.map(([a, f]) => `<div class="arch arch-${esc(a)}">${cmdBlock(ctx, linuxInstall(ctx, f), { label: D.linux.cmdAria })}
@@ -76,7 +76,7 @@ export default function download(ctx) {
   </div>
   <div class="dl-guard">
    <h2>${esc(D.linux.nextH)}</h2>
-   ${D.linux.next.map((x) => p(x)).join('\n   ')}
+   ${[...D.linux.next, lin.prerelease ? fmt(D.linux.appBeta, { tag: lin.tag }) : D.linux.app].map((x) => p(x)).join('\n   ')}
    <p>${go(doc('getting-started', 'linux-install'), D.linux.doc)}</p>
   </div>
  </div>

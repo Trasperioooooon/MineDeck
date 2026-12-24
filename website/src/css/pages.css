@@ -496,3 +496,8 @@ body.page-doc,body.page-release,body.page-feedback{background-image:none}
  .start{border-color:Canvas}
  .start:has(input:checked){border-color:Highlight}
 }
+
+/* 触屏上并排的链接换行以后，行距要留够，点击范围不互相压住 */
+@media (max-width:{{bp:md}}),(pointer:coarse){
+ .ck-more,.path-steps .step-links,.feat-end,.docs-end,.more-box-acts{row-gap:var(--space-28)}
+}
