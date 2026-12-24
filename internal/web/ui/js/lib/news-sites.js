@@ -47,10 +47,18 @@ export function parseLink(href) {
   return u.hostname && !u.username && !u.password ? u : null;
 }
 
-/** 点了能不能直接打开：默认端口，主机名在名单里。比的是解析以后的主机名，不在整串地址里找字。 */
-export function isTrusted(href) {
-  const u = parseLink(href);
+/**
+ * parseLink 给回来的地址点了能不能直接打开：默认端口，主机名在名单里。比的是解析以后的主机名，不在整串地址里找字。
+ * 手里已经有解析结果的用这个，不要把 u.href 再交给 isTrusted 解析一遍：new URL 会把 { } ^ ` 转成 %xx、给光有域名的补上 /，
+ * 地址因此变长，过了 MAX_URL 再解析就不认了，判断和确认框会对不上要打开的那个地址。
+ */
+export function trustedURL(u) {
   if (!u || u.port) return false;
   const host = u.hostname.toLowerCase();
   return SITES.some(s => (s.startsWith(".") ? host === s.slice(1) || host.endsWith(s) : host === s));
+}
+
+/** 一个还没解析的地址点了能不能直接打开。 */
+export function isTrusted(href) {
+  return trustedURL(parseLink(href));
 }

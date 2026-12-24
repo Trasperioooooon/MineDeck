@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { SITES, isTrusted, parseLink } from "../ui/js/lib/news-sites.js";
+import { SITES, isTrusted, parseLink, trustedURL } from "../ui/js/lib/news-sites.js";
 
 test("名单里的网站和它们的子域名直接打开", () => {
   for (const u of ["https://modrinth.com/project/gvQqBUqZ", "https://docs.papermc.io/paper/", "https://www.minecraft.net/zh-hans/eula", "https://MineDeck.CN/docs/", "https://github.com/a/b/wiki#c"]) {
@@ -17,6 +17,25 @@ test("比的是解析以后的主机名：冒充的、藏在路径里的、换�
     assert.equal(isTrusted(u), false, u);
     assert.ok(parseLink(u), "是正经地址，确认以后能打开：" + u);
   }
+});
+
+test("解析以后变长的地址：按解析出来的那一个判断，不再解析第二遍", () => {
+  // new URL 会把路径里的 { ^ 转成 %xx，给光有域名的补上 /。原文不超长、解析以后超过 MAX_URL 的，
+  // 把 u.href 再交给 parseLink 会得到 null：以前确认框因此不写去哪个网站，名单里的也被当成名单外的
+  const cases = [
+    ["https://evil.example.com/" + "{".repeat(190), "evil.example.com", false],
+    ["https://modrinth.com/mod/" + "^".repeat(190), "modrinth.com", true],
+    ["https://" + "a".repeat(479) + ".modrinth.com", "a".repeat(479) + ".modrinth.com", true],
+  ];
+  for (const [raw, host, trusted] of cases) {
+    const u = parseLink(raw);
+    assert.ok(u, "原文不超长，应认：" + raw.slice(0, 40));
+    assert.ok(u.href.length > 500 && parseLink(u.href) === null, "这条样例要的就是解析以后超长：" + u.href.length);
+    assert.equal(u.host, host);
+    assert.equal(trustedURL(u), trusted, raw.slice(0, 40));
+    assert.equal(isTrusted(raw), trusted, raw.slice(0, 40));
+  }
+  assert.equal(trustedURL(null), false);
 });
 
 test("不成链接的也不算可信", () => {

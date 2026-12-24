@@ -10,17 +10,20 @@ import { h } from "../../core/dom.js";
 import { openURL } from "../../core/host.js";
 import { confirm } from "../../kit/confirm.js";
 import { render } from "../../lib/md.js";
-import { isTrusted, parseLink } from "../../lib/news-sites.js";
+import { parseLink, trustedURL } from "../../lib/news-sites.js";
 
 /** 给人看的网站：主机名，端口不是默认的也写出来。中文域名是 xn-- 开头的转码写法，拿形近字冒充的看得出来。 */
 export const siteOf = href => parseLink(href)?.host || "";
 
-/** 把 a 接成指向 href 的外链。地址不合格（不是 https 的也算）时只剩字，点不了。返回 a。 */
+/**
+ * 把 a 接成指向 href 的外链。地址不合格（不是 https 的也算）时只剩字，点不了。返回 a。
+ * 只解析一次：判断、确认框里写的网站、最后打开的，都取自同一个 u。
+ */
 export function wireLink(ctx, a, href) {
   const u = parseLink(href);
   for (const k of ["href", "target", "rel"]) a.removeAttribute(k);
   if (!u) return a;
-  if (isTrusted(u.href)) {
+  if (trustedURL(u)) {
     a.href = u.href;
     a.target = "_blank";
     a.rel = "noopener noreferrer";
@@ -35,7 +38,7 @@ export function wireLink(ctx, a, href) {
     try {
       const r = await ctx.wait(confirm({
         title: "打开外部网站",
-        body: h("span", { class: "nw-site-ask", text: siteOf(u.href) }),
+        body: h("span", { class: "nw-site-ask", text: u.host }),
         okText: "打开",
       }));
       if (r === "ok") openURL(u.href);
