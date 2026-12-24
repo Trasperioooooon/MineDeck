@@ -43,7 +43,8 @@ func restoredTree(t *testing.T, dir string) map[string]string {
 	return out
 }
 
-// 整个服务器文件夹打成的包：还原以后世界是包里的，别的文件和还原前一字不差，包里的模组、配置、名单也没有放出来。
+// 整个服务器文件夹打成的包：还原以后世界是包里的，别的文件和还原前一字不差，包里的模组、配置、名单也没有放出来，
+// MineDeck 自己的文件（run.bat、.minedeck）更不能由包来给。
 func TestRestoreWholeServerZipReplacesOnlyWorld(t *testing.T) {
 	m, dir := tempInstance(t)
 	writeTree(t, dir, map[string]string{
@@ -58,6 +59,8 @@ func TestRestoreWholeServerZipReplacesOnlyWorld(t *testing.T) {
 		"whitelist.json":                      "[]",
 		"mods/old.jar":                        "jar",
 		"config/x.toml":                       "x=1",
+		"run.bat":                             "包里的启动脚本",
+		".minedeck/start-fail.json":           "{}",
 		"world/level.dat":                     "backup",
 		"world/region/r.0.0.mca":              "region",
 		"world_nether/DIM-1/region/r.0.0.mca": "nether",
@@ -75,8 +78,8 @@ func TestRestoreWholeServerZipReplacesOnlyWorld(t *testing.T) {
 	if got := restoredTree(t, dir); !maps2Equal(got, want) {
 		t.Errorf("还原以后服务器文件夹里是\n%q\n应为\n%q", got, want)
 	}
-	if !consoleHas(m.insts["s"], "另有 5 个文件") {
-		t.Errorf("控制台应说明有 5 个文件没有还原：%q", m.insts["s"].Console.Lines())
+	if !consoleHas(m.insts["s"], "另有 7 个文件") {
+		t.Errorf("控制台应说明有 7 个文件没有还原：%q", m.insts["s"].Console.Lines())
 	}
 }
 
@@ -528,6 +531,12 @@ func TestPlanWorldRestore(t *testing.T) {
 			"lobby", []string{"world/level.dat"}, 2},
 		{"包根的 server.properties 没写世界名：服务端用的是 world", "survival",
 			map[string]string{"server.properties": "motd=x\n", "world/level.dat": x, "creative/level.dat": x},
+			"world", []string{"survival/level.dat"}, 2},
+		{"包根的 server.properties 写的世界名指到外面：当没有，不猜成 world", "lobby",
+			map[string]string{"server.properties": "level-name=../evil\n", "world/level.dat": x, "lobby/level.dat": x},
+			"lobby", []string{"lobby/level.dat"}, 2},
+		{"包根的 server.properties 里世界名留空：服务端用的是 world", "survival",
+			map[string]string{"server.properties": "level-name=\n", "world/level.dat": x, "creative/level.dat": x},
 			"world", []string{"survival/level.dat"}, 2},
 		{"包根的 server.properties 写的世界不在包里，再看现在的世界名", "world",
 			map[string]string{"server.properties": "level-name=gone\n", "world/level.dat": x, "creative/level.dat": x},

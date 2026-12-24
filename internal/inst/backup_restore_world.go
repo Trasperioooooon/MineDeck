@@ -230,6 +230,10 @@ func (p *backupPack) packedLevel() (string, bool) {
 	if !ok {
 		return "", false
 	}
+	// 写了却不能照着用的（../x，指到外面），在用的那个世界不在包里，不猜成 world；没写、留空的才是 world
+	if v := JavaProps(b)["level-name"]; strings.TrimSpace(v) != "" && !SafeLevelName(v) {
+		return "", false
+	}
 	return path.Join(root, levelNameOf(b)), true
 }
 
