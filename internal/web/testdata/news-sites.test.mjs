@@ -20,11 +20,12 @@ test("比的是解析以后的主机名：冒充的、藏在路径里的、换�
 });
 
 test("解析以后变长的地址：按解析出来的那一个判断，不再解析第二遍", () => {
-  // new URL 会把路径里的 { ^ 转成 %xx，给光有域名的补上 /。原文不超长、解析以后超过 MAX_URL 的，
+  // new URL 会把路径里的 { } 转成 %xx，给光有域名的补上 /。原文不超长、解析以后超过 MAX_URL 的，
+  // （^ 和 ` 也转，但旧一些的 Node 和浏览器不转，样例里不用它们）
   // 把 u.href 再交给 parseLink 会得到 null：以前确认框因此不写去哪个网站，名单里的也被当成名单外的
   const cases = [
     ["https://evil.example.com/" + "{".repeat(190), "evil.example.com", false],
-    ["https://modrinth.com/mod/" + "^".repeat(190), "modrinth.com", true],
+    ["https://modrinth.com/mod/" + "}".repeat(190), "modrinth.com", true],
     ["https://" + "a".repeat(479) + ".modrinth.com", "a".repeat(479) + ".modrinth.com", true],
   ];
   for (const [raw, host, trusted] of cases) {

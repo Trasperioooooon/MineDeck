@@ -82,11 +82,11 @@ module.exports = {
   },
 
   "资讯·解析以后变长的地址：确认框照样写出去哪个网站，名单里的照样直接打开": async t => {
-    // 路径里的 { ^ 解析以后各变成三个字符。原文不超长、解析以后超过上限的，以前确认框是空的，点「打开」却照样打开
+    // 路径里的 { } 解析以后各变成三个字符。原文不超长、解析以后超过上限的，以前确认框是空的，点「打开」却照样打开
     const page = await t.open("#/", { host: true });
     await ready(page);
     const LONG = "https://evil.example.com/" + "{".repeat(190);
-    const KNOWN = "https://modrinth.com/mod/" + "^".repeat(190);
+    const KNOWN = "https://modrinth.com/mod/" + "}".repeat(190);
     await page.evaluate(async ([long, known]) => {
       const { wireLink } = await import("./js/pages/news/body.js");
       document.getElementById("fx")?.remove();
