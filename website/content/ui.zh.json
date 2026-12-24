@@ -301,7 +301,7 @@
     "noNotes": "这个版本的发布页只有自动生成的变更记录。",
     "groupCurrent": "MineDeck",
     "groupLegacy": "2.x · AutoMCHUB 时期",
-    "legacyNote": "MineDeck 原名 AutoMCHUB，2.x 版本可执行文件为 AutoMCHUB.exe。从 v2.6.1 及更早版本升级时，自动更新无法识别新文件名，需手动下载 MineDeck.exe 放入原文件夹。",
+    "legacyNote": "MineDeck 原名 AutoMCHUB，v2.6.1 及更早版本的可执行文件是 AutoMCHUB.exe。从这些版本升级时，自动更新无法识别新文件名，需手动下载 MineDeck.exe 放入原文件夹。",
     "notesLang": "",
     "filterAria": "按类型筛选",
     "title": "更新日志 · MineDeck",
@@ -412,7 +412,7 @@
     "date": "日期",
     "allVersions": "全部版本",
     "mirrorH": "关于国内镜像",
-    "mirrorP": "国内镜像上的文件与 GitHub 相同，SHA-256 一致。镜像缺某个文件时，按钮会改指 GitHub。",
+    "mirrorP": "国内镜像上的文件与 GitHub 相同，SHA-256 一致。镜像打不开时，从 GitHub 下载。",
     "mirrorPlaceholder": "镜像地址目前是占位，上线前会替换。",
     "version": "版本",
     "smart": {
@@ -517,6 +517,7 @@
     "wayNoOff": "直接提交通道暂未开通，请复制或下载报告后通过项目 GitHub 仓库主页或已知联系渠道发送。",
     "keep": "也可以自己留一份：",
     "githubLong": "日志过长，已复制到剪贴板，请在 Issue 中粘贴。",
+    "githubLongFail": "日志过长，没有放进 Issue，也没能自动复制。请在「报告预览」里选中日志，复制后粘贴到 Issue。",
     "endpointBtn": "直接提交",
     "sending": "正在发送…",
     "sent": "已收到，编号 {id}。",
@@ -541,7 +542,7 @@
     "intro": [
       "MineDeck 是用于 Windows 的 Minecraft Java 版服务器管理工具，负责下载 Java 与服务端文件，并在本机创建、导入和管理服务器。",
       "它管的是本机上的服务器进程和文件，不提供云服务器、不托管存档，也不替你购买或运营服务器。AI 功能是可选项，不填 Key 时不连接任何 AI 服务。",
-      "MineDeck 原名 AutoMCHUB。{renamed} 起改名为 MineDeck，2.x 版本的文件名仍是 AutoMCHUB.exe。"
+      "MineDeck 原名 AutoMCHUB。{renamed} 起改名为 MineDeck，v2.6.1 及更早版本的文件名是 AutoMCHUB.exe。"
     ],
     "contribH": "作者与贡献者",
     "contribAsOf": "截至 {date}",

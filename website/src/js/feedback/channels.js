@@ -28,14 +28,16 @@
     submit: function (r, cfg, ctx) {
       var ch = ctx.channel, base = 'https://github.com/' + cfg.repo + '/issues/new';
       var q = function (body) { return base + '?title=' + encodeURIComponent((r.payload.kind === 'beta' ? '[测试反馈] ' : '') + r.payload.title) + '&body=' + encodeURIComponent(body) + (ch.labels && ch.labels.length ? '&labels=' + encodeURIComponent(ch.labels.join(',')) : ''); };
-      var url = q(r.markdown), msg = '';
+      var url = q(r.markdown), copied = null;
       if (url.length > (ch.maxUrl || 7000)) {
         url = q(r.markdown.replace(/【附件】[\s\S]*?(?=\n<!--)/, '【附件】（日志见下方粘贴）'));
-        window.mdCopy(r.logs || r.markdown);
-        msg = cfg.msg.githubLong;
+        copied = window.mdCopy(r.logs || r.markdown);
       }
       window.open(url, '_blank', 'noopener');
-      return Promise.resolve({ ok: true, message: msg, url: url });
+      // 日志放不进 Issue 时，剪贴板成没成要照实说
+      return Promise.resolve(copied).then(function (ok) {
+        return { ok: true, message: copied ? (ok ? cfg.msg.githubLong : cfg.msg.githubLongFail) : '', url: url };
+      });
     },
   };
   C.endpoint = {
