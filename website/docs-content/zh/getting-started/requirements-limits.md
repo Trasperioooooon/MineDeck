@@ -11,13 +11,13 @@ aliases: []
 draft: false
 ---
 
-MineDeck 仅提供 Windows 64 位版本，程序界面为简体中文。以下列出运行条件与功能边界。
+MineDeck 正式版仅提供 Windows 64 位版本，程序界面为简体中文。以下列出 Windows 版的运行条件与功能边界；测试版中的 Linux 无界面版见 [在 Linux 服务器上安装](./linux-install.md)。
 
 ## 运行环境要求 {#requirements}
 
 | 项目 | 要求与说明 |
 | --- | --- |
-| **操作系统** | 仅支持 **Windows 10 / 11 64 位**，不提供 macOS 或 Linux 构建。 |
+| **操作系统** | **Windows 10 / 11 64 位**。Linux 无界面版目前仅随测试版提供，不提供 macOS 构建。 |
 | **界面语言** | 简体中文。 |
 | **桌面窗口** | 使用系统内置 **WebView2** 渲染；缺少 WebView2 时自动改用系统默认浏览器打开本机管理页。 |
 | **Java** | 无需手动预装。启动时自动扫描注册表、`JAVA_HOME`、`PATH` 与常见安装位置，缺失版本时自动下载便携运行时至程序文件夹 `runtimes/` 下，不改写系统环境变量。 |

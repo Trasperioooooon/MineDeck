@@ -53,7 +53,7 @@
  "limits": {
   "h": "Known limits",
   "items": [
-   "The app interface is in Chinese only, and builds are Windows 64-bit only.",
+   "The app interface is in Chinese only; stable builds are Windows 64-bit only, and the headless Linux build currently ships with beta releases.",
    "Paper, Purpur, and several other types download directly from official addresses with no China mirror; Forge and NeoForge installers still fetch some upstream artifacts.",
    "Backups and restores cover world saves only, excluding mods, plugins, and configs.",
    "Applying an update under Settings → About and others (设置 → 关于与其他) requires all running servers to stop first; MineDeck asks before stopping them.",
