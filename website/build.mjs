@@ -23,6 +23,7 @@ import { loadDocsModel } from './lib/docs.mjs';
 import { outputKey } from './lib/doc-checks.mjs';
 import { ROUTES, LANGS, NAV, FOOTER } from './src/routes.mjs';
 import { renderDocAlias } from './src/pages/doc-alias.mjs';
+import { markZh } from './lib/lang-mark.mjs';
 import { checkDist } from './lib/checks.mjs';
 import { writeNewsFeed } from './news/build-feed.mjs';
 
@@ -126,6 +127,9 @@ for (const al of data.docs.aliases) {
   });
 }
 
+/** 英文页里除了更新日志（版本说明是中文原文），都只零星用到汉字 */
+const isCjkLite = (page) => page.lang === 'en' && !['release', 'releases'].includes(page.id);
+
 function makeCtx(page, names) {
   const lang = page.lang;
   const C = CONTENT[lang];
@@ -145,7 +149,7 @@ function makeCtx(page, names) {
     return link(urlOf(route, l, params));
   };
   return {
-    preview: PREVIEW, lang, L: C.ui, C, L2: CONTENT[lang === 'zh' ? 'en' : 'zh'].ui, cfg, data, tokens: TOKENS, page, root, link, href,
+    preview: PREVIEW, cjkLite: isCjkLite(page), lang, L: C.ui, C, L2: CONTENT[lang === 'zh' ? 'en' : 'zh'].ui, cfg, data, tokens: TOKENS, page, root, link, href,
     nav: NAV, footer: FOOTER, a: (n) => root + 'assets/' + (names[n] || n), assetName: (n) => names[n] || n,
     hasDoc: (cat, slug) => data.docs.hasDoc(lang, cat, slug),
     docHref: (cat, slug) => {
@@ -159,7 +163,8 @@ function makeCtx(page, names) {
   };
 }
 // 先用占位名渲染一遍页面，收集字符，再做字体子集
-const draft = PAGES.map((p) => p.render(makeCtx(p, assetMap))).join('');
+const drafts = PAGES.map((p) => p.render(makeCtx(p, assetMap)));
+const draft = drafts.join('');
 
 // ---------- 5. 字体 ----------
 const FONT_SRC = {
@@ -170,10 +175,14 @@ const FONT_SRC = {
 };
 const ascii = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join('');
 const textOf = (o) => (typeof o === 'string' ? o : Array.isArray(o) ? o.map(textOf).join('') : o && typeof o === 'object' ? Object.values(o).map(textOf).join('') : '');
-const pageText = draft.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]*>/g, '');
+const plain = (h) => h.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]*>/g, '');
+const pageText = plain(draft);
 // 像素字体用于标题、按钮、版本号等：取文案和版本号；正文字体取所有页面文字
 const pixelChars = new Set(ascii + textOf(CONTENT) + data.releases.map((r) => r.tag).join('') + data.docs.extraPixelChars + '0123456789');
-const notoChars = new Set(ascii + pageText + textOf(CONTENT) + '，。、：；！？「」（）—…·→↗✓');
+const punct = '，。、：；！？「」（）—…·→↗✓';
+const notoChars = new Set(ascii + pageText + textOf(CONTENT) + punct);
+// 英文页只零星用到中文：先用系统自带的中文字体，系统没有时才下载这份只含所需汉字的小字体
+const notoLiteChars = new Set(ascii + plain(drafts.filter((_, i) => isCjkLite(PAGES[i])).join('')) + textOf(CONTENT.en) + punct);
 const hasSubset = spawnSync('pyftsubset', ['--help'], { stdio: 'ignore' }).status === 0;
 if (!hasSubset) log('未找到 pyftsubset（pip install fonttools brotli），字体不做子集，体积会大很多。');
 function subset(key, chars) {
@@ -187,6 +196,7 @@ function subset(key, chars) {
 }
 emit('pixel.woff2', subset('pixel', pixelChars));
 emit('noto.woff2', subset('noto', notoChars));
+emit('noto-lite.woff2', subset('noto', notoLiteChars));
 emit('geist.woff2', readFileSync(FONT_SRC.geist));
 emit('geistmono.woff2', readFileSync(FONT_SRC.geistmono));
 mkdirSync(join(OUT, 'assets/licenses'), { recursive: true });
@@ -219,7 +229,8 @@ function tokensCss(t) {
       `:root[data-theme="dark"]{color-scheme:dark;${darkOut.join(';')}}` +
       `:root[data-theme="light"]{color-scheme:light}`
     : '';
-  return `@layer tokens{:root{${out.join(';')}}${darkCss}}\n`;
+  const lite = ['sans', 'mono'].map((k) => `--font-${k}:${t.font[k].replace('"MD Noto Sans SC","MD Noto Fallback","Microsoft YaHei","PingFang SC"', '"Microsoft YaHei","PingFang SC","MD Noto Lite"')}`).join(';');
+  return `@layer tokens{:root{${out.join(';')}}:root[data-cjk="lite"]{${lite}}${darkCss}}\n`;
 }
 // 层顺序即优先级；每个文件包进自己的 @layer。组件和页面样式里不允许颜色、硬阴影、硬编码断点或层级字面量。
 const resolveBp = (s) => s.replace(/\{\{bp:([\w-]+)(\+1)?\}\}/g, (m, k, plus) => {
@@ -245,7 +256,7 @@ for (const layer of LAYERS) {
   if (depth !== 0) { console.error(`src/css/${layer}.css 花括号不配平`); process.exit(1); }
   css += `@layer ${layer}{\n${src}\n}\n`;
 }
-css = resolveBp(css).replace(/\{\{font:(\w+)\}\}/g, (m, k) => assetMap[`${k}.woff2`]);
+css = resolveBp(css).replace(/\{\{font:([\w-]+)\}\}/g, (m, k) => assetMap[`${k}.woff2`]);
 emit('style.css', Buffer.from(css));
 // 浏览器脚本：core 全站；其余按路由的 scripts 加载。feedback 由几个小模块按顺序拼成一个文件。
 const JS = { 'core.js': ['core.js'], 'releases.js': ['releases.js'], 'docs.js': ['docs.js'], 'feedback.js': ['feedback/redact.js', 'feedback/report.js', 'feedback/channels.js', 'feedback/form.js'] };
@@ -253,7 +264,8 @@ for (const [name, parts] of Object.entries(JS)) emit(name, Buffer.from(resolveBp
 
 // ---------- 7. 页面与数据 ----------
 for (const p of PAGES) {
-  const html = p.render(makeCtx(p, assetMap));
+  const raw = p.render(makeCtx(p, assetMap));
+  const html = p.lang === 'en' ? markZh(raw) : raw;
   mkdirSync(dirname(join(OUT, p.out)), { recursive: true });
   writeFileSync(join(OUT, p.out), html);
 }

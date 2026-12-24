@@ -8,6 +8,7 @@
   "menu": "Menu",
   "copy": "Copy",
   "copied": "Copied",
+ "copyFail": "Could not copy. Select the text and copy it manually.",
   "phone": {
     "h": "This is a Windows program",
     "p": "This program cannot run on a phone. Open this address on a Windows PC to download it:",

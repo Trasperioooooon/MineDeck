@@ -43,10 +43,13 @@ export function inline(src) {
 
 export function render(md) {
   const lines = (md || '').replace(/\r\n?/g, '\n').split('\n');
-  return renderLines(lines);
+  // 正文放在页面的 h2 之下：最浅的一级标题对应 h3，其余依次往下，不跳级
+  let fence = false;
+  const levels = lines.map((l) => { if (/^\s*```/.test(l)) fence = !fence; const m = !fence && l.match(/^(#{1,6})\s+/); return m ? m[1].length : 0; }).filter(Boolean);
+  return renderLines(lines, levels.length ? 3 - Math.min(...levels) : 2);
 }
 
-function renderLines(lines) {
+function renderLines(lines, shift = 2) {
   const out = [];
   let i = 0;
   while (i < lines.length) {
@@ -60,11 +63,11 @@ function renderLines(lines) {
       continue;
     }
     const h = line.match(/^(#{1,6})\s+(.*)$/);
-    if (h) { const lv = Math.min(6, h[1].length + 2); out.push(`<h${lv}>${inline(h[2].trim())}</h${lv}>`); i++; continue; }
+    if (h) { const lv = Math.min(6, h[1].length + shift); out.push(`<h${lv}>${inline(h[2].trim())}</h${lv}>`); i++; continue; }
     if (/^\s*>/.test(line)) {
       const buf = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
-      out.push(`<blockquote>${renderLines(buf)}</blockquote>`);
+      out.push(`<blockquote>${renderLines(buf, shift)}</blockquote>`);
       continue;
     }
     if (/^\s*\|/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1])) {

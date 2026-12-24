@@ -3,9 +3,9 @@ import { esc, fmt } from './util.mjs';
 
 /**
  * @param ctx
- * @param {{weeks?:number, linkReleases?:boolean}} o weeks 显示最近多少周；linkReleases 发布日链接到版本详情
+ * @param {{weeks?:number, linkReleases?:boolean}} o weeks 显示最近多少周；linkReleases 发布日链接到版本详情。默认关：格子只有十几像素，点不准，逐格进 Tab 序列也只会拖慢键盘用户
  */
-export function heatmap(ctx, { weeks = 52, linkReleases = true, summary = false } = {}) {
+export function heatmap(ctx, { weeks = 52, linkReleases = false, summary = false } = {}) {
   const { data, L } = ctx;
   const { days, releases } = data.activity;
   const buildT = Date.parse(data.generated_at);
@@ -55,5 +55,5 @@ export function monthlyBars(ctx) {
   const all = [];
   for (let [y, mo] = keys[0].split('-').map(Number); `${y}-${String(mo).padStart(2, '0')}` <= keys[keys.length - 1]; mo === 12 ? (y++, mo = 1) : mo++) all.push(`${y}-${String(mo).padStart(2, '0')}`);
   const max = Math.max(...Object.values(m));
-  return `<div class="card bars" role="img" aria-label="${esc(L.about.monthlyAria)}">${all.map((k) => `<div class="bar"><span style="--h:${((m[k] || 0) / max).toFixed(3)}"><b>${m[k] || ''}</b></span><small>${k.slice(2)}</small></div>`).join('')}</div>`;
+  return `<div class="card bars" role="img" aria-label="${esc(L.about.monthlyAria)}">${all.map((k) => `<div class="bar"><b>${m[k] || ''}</b><span style="--h:${((m[k] || 0) / max).toFixed(3)}"></span><small>${k.slice(2)}</small></div>`).join('')}</div>`;
 }

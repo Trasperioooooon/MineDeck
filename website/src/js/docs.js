@@ -5,7 +5,7 @@
 
   var cache = {};
   var CJK_RUN = /[\u4e00-\u9fff]+/g;
-  var LATIN_TOK = /[a-z0-9][a-z0-9._-]*/g;
+  var LATIN_TOK = /[a-z0-9][a-z0-9._'’-]*/g;
 
   function esc(s) {
     return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -260,7 +260,7 @@
 
   function highlightHtml(text, query, terms) {
     var s = String(text || '');
-    var keys = [query.trim()].concat(terms || []).filter(function (k) { return k && k.length >= 1; });
+    var keys = [query.trim()].concat(terms || []).filter(function (k) { return k && !/^[a-z0-9]$/i.test(k); });
     keys.sort(function (a, b) { return b.length - a.length; });
     var unique = [];
     keys.forEach(function (k) {

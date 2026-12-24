@@ -35,7 +35,7 @@ function movedDocUrl(raw, repo) {
 
 /**
  * 正文里的站内 Release 链接改成占位 md-release:<tag>（页面渲染时换成相对链接，外链统一由 release.mjs 走 extLink()）；
- * 指向仓库里挪过位置的文档的链接换到新位置（MOVED_DOCS）；h4 加锚点，便于生成本页目录。
+ * 指向仓库里挪过位置的文档的链接换到新位置（MOVED_DOCS）；最外层标题（h3）加锚点，便于生成本页目录。
  */
 function localizeBody(html, repo, tags) {
   const relRe = new RegExp(`^https://github\\.com/${repo.replace('/', '\\/')}/releases/tag/([^"#?]+)$`);
@@ -50,10 +50,10 @@ function localizeBody(html, repo, tags) {
     if (/^https?:\/\//i.test(raw)) return `<a href="${href}" rel="noopener">`;
     return m;
   });
-  html = html.replace(/<h4>([\s\S]*?)<\/h4>/g, (m, inner) => {
+  html = html.replace(/<h3>([\s\S]*?)<\/h3>/g, (m, inner) => {
     const id = `n-${++n}`;
     toc.push({ id, text: inner.replace(/<[^>]+>/g, '') });
-    return `<h4 id="${id}">${inner}</h4>`;
+    return `<h3 id="${id}">${inner}</h3>`;
   });
   return { html, toc };
 }

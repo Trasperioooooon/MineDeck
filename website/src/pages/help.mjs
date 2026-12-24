@@ -45,7 +45,7 @@ export default function help(ctx) {
     {
       id: 'start',
       h: H.start.h,
-      body: `<ol class="steps">${H.start.steps.map((s) => `<li>${s}</li>`).join('')}</ol><figure class="card help-shot"><img src="${ctx.a('01-servers.png')}" alt="${esc(L.home.shotAlt)}" width="1440" height="900" loading="lazy"><figcaption>${esc(startShotCaption)}</figcaption></figure>${(H.start.shot || H.start.placeholder) ? shotPlaceholder(ctx, H.start.shot || H.start.placeholder) : ''}`,
+      body: `<ol class="steps">${H.start.steps.map((s) => `<li><span>${s}</span></li>`).join('')}</ol><figure class="card help-shot"><img src="${ctx.a('01-servers.png')}" alt="${esc(L.home.shotAlt)}" width="1440" height="900" loading="lazy"><figcaption>${esc(startShotCaption)}</figcaption></figure>${(H.start.shot || H.start.placeholder) ? shotPlaceholder(ctx, H.start.shot || H.start.placeholder) : ''}`,
     },
     { id: 'entries', h: H.entries.h, body: `<ul class="card list">${H.entries.items.map((s) => `<li>${s}</li>`).join('')}</ul>` },
     { id: 'faq', h: H.faq.h, body: faqBody },
