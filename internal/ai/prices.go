@@ -31,7 +31,7 @@ import (
 // 依次试自家下载镜像、GitHub 加速站、直连（dl.PriceMirrors）。自家镜像上那份可能比上游旧：新模型会查不到单价，
 // 个别模型的能力标记也可能滞后。
 // 不管从哪里取到的内容都当不可信数据：限制大小、只按 JSON 解析、只留对话模型的
-// 几个价格字段，负数、非数字、每个 token 超过 1 美元的值一律丢掉，文件里的文字（来源网址、注释）一概不用。
+// 服务商、价格和能力几个字段，负数、非数字、每个 token 超过 1 美元的值一律丢掉，文件里的文字（来源网址、注释）一概不用。
 
 // PriceURL LiteLLM 仓库根目录的价格文件。2026-10-28 在云端核实：直连和经 gh-proxy.com 转发都取得到，
 // 约 2.97 MB。
@@ -131,7 +131,7 @@ func optPrice(raw json.RawMessage) *float64 {
 	return nil
 }
 
-// ParsePrices 解析 LiteLLM 的价格文件，只留对话模型（mode 为 chat 或 responses）的价格字段。坏条目跳过，
+// ParsePrices 解析 LiteLLM 的价格文件，只留对话模型（mode 为 chat 或 responses）的服务商、价格和能力字段。坏条目跳过，
 // 坏的可选字段丢掉；有效条目太少时整份不用。
 func ParsePrices(b []byte) (map[string]Price, error) {
 	if len(b) > priceMaxBytes {
