@@ -20,14 +20,18 @@ const { start } = need('./server.js');
 const FRIENDS = `#/inst/${encodeURIComponent('生存服 · 朋友')}`; // 示例数据里正在运行、有人在线的那台
 const PACK = `#/inst/${encodeURIComponent('机械动力整合包')}`; // 示例数据里启动失败的那台
 
-// clip：要拍的元素（可以多个，取外框的并集）；pad：四周多留多少；steps：拍之前点哪些；
+// clip：要拍的元素（可以多个，取外框的并集）；pad：四周多留多少，padX 只管左右；steps：拍之前点哪些；
 // width、height：窗口大小。390 宽时界面换成手机排法，局部更紧凑，适合放在窄栏里；窗口矮一点，撑满高度的卡片会自己收紧
 const PHONE = { width: 390, height: 1300 };
 const SHOTS = {
   // 首页四步
   kinds: { ...PHONE, hash: '#/new', clip: ['.s3-plays'] },
   booting: { ...PHONE, hash: '#/', clip: ['article.hm-lc:nth-child(1)'] },
-  done: { ...PHONE, hash: `${FRIENDS}/console`, clip: ['.in-ln:has-text("Done (")', '.in-ln:has-text("大家好")'] },
+  // 控制台里从启动完成到朋友打招呼的几行；英文站少拍最后一行中文聊天
+  joined: { ...PHONE, hash: `${FRIENDS}/console`, clip: ['.in-ln:has-text("Done (")', '.in-ln:has-text("大家好")'], padX: 8 },
+  'joined-en': { ...PHONE, hash: `${FRIENDS}/console`, clip: ['.in-ln:has-text("Done (")', '.in-ln:has-text("Alex joined")'], padX: 8 },
+  pack: { ...PHONE, hash: '#/import/modpack', clip: ['.imp-srcp'] },
+  save: { ...PHONE, hash: '#/import/map', clip: ['.imp-srcp'] },
   online: { ...PHONE, hash: `${FRIENDS}/net`, clip: ['.in-head'] },
   // 大图
   diagnosis: { hash: `${PACK}/console`, width: 1040, steps: ['.in-dgh button'], clip: ['.in-dgh', '.in-dg pre'], pad: 8 },
@@ -54,9 +58,9 @@ try {
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(400);
     const boxes = await Promise.all(shot.clip.map((c) => page.locator(c).first().boundingBox()));
-    const pad = shot.pad || 0;
-    const x = Math.min(...boxes.map((b) => b.x)) - pad, y = Math.min(...boxes.map((b) => b.y)) - pad;
-    const clip = { x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) + pad - x, height: Math.max(...boxes.map((b) => b.y + b.height)) + pad - y };
+    const pad = shot.pad || 0, padX = shot.padX ?? pad;
+    const x = Math.min(...boxes.map((b) => b.x)) - padX, y = Math.min(...boxes.map((b) => b.y)) - pad;
+    const clip = { x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) + padX - x, height: Math.max(...boxes.map((b) => b.y + b.height)) + pad - y };
     if (shot.size) Object.assign(clip, shot.size); // 只要左上角的一块时写死宽高
     await page.screenshot({ path: join(OUT, `${name}.png`), clip });
     console.log(name, `${Math.round(clip.width)}×${Math.round(clip.height)}`);

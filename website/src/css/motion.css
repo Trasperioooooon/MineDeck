@@ -1,21 +1,24 @@
 /* 动效（ARCH 7）。原则：默认画面就是最终帧，动画只用 backwards 从起始帧过渡；位移用 steps() 保持像素感；
    只播一次或悬停时播；prefers-reduced-motion 时全部关闭（文件末尾）。深浅色下均使用语义色，避免终端与阴影反白。 */
 
-/* A1 开服示意：三块方块落下 → 状态灯变绿 → 终端打出 Done */
-.anim-hero .hb-dirt{fill:var(--palette-dirt-500)}
-.anim-hero .hb-grass{fill:var(--color-accent)}
-.anim-hero .hb-edge{fill:none;stroke:var(--color-border);stroke-width:3}
-.anim-hero .hb-lamp{fill:var(--color-accent-soft);stroke:var(--color-border);stroke-width:1}
-.anim-hero .hb-screen{fill:var(--color-term-bg);stroke:var(--color-border);stroke-width:3}
-.anim-hero text{font:var(--fs-xs) var(--font-mono)}
-.anim-hero .hb-t1{fill:var(--color-term-text)}
-.anim-hero .hb-t2{fill:var(--color-term-ai)}
-.anim-hero .hb{animation:md-drop var(--motion-slow) var(--motion-ease-step) backwards}
-.anim-hero .hb-3{animation-delay:.1s}.anim-hero .hb-2{animation-delay:.5s}.anim-hero .hb-1{animation-delay:.9s}
-.anim-hero .hb-lamp{animation:md-lamp var(--motion-press) steps(1,end) 1.6s backwards}
-.anim-hero .hb-term{animation:md-fade var(--motion-press) steps(1,end) 1.5s backwards}
-.anim-hero .hb-t2{animation:md-type var(--motion-hop) steps(6,end) 2s backwards}
-@keyframes md-drop{from{transform:translateY(-120px);opacity:0}60%{opacity:1}}
+/* A1 首页首屏，全站只有这一处主要动效：起点一个个落到草皮上；换起点时它跳一下，四步依次出现，
+   最后一步的控制台日志一行行冒出来，停在朋友打招呼。默认画面就是最后的样子，不等动画也能读 */
+.start-art{display:block}
+.start .pixel-art{animation:md-land var(--motion-land) steps(6,end) backwards}
+.start:nth-of-type(2) .pixel-art{animation-delay:calc(var(--motion-beat) * 1)}
+.start:nth-of-type(3) .pixel-art{animation-delay:calc(var(--motion-beat) * 2)}
+.start:nth-of-type(4) .pixel-art{animation-delay:calc(var(--motion-beat) * 3)}
+.home-hero.is-live .start:has(input:checked) .start-art{animation:md-jump var(--motion-hop) steps(4,end)}
+.home-hero.is-live .path-steps li{animation:md-step var(--motion-press) steps(3,end) backwards}
+.home-hero.is-live .path-steps li:nth-child(2){animation-delay:calc(var(--motion-beat) * 1)}
+.home-hero.is-live .path-steps li:nth-child(3){animation-delay:calc(var(--motion-beat) * 2)}
+.home-hero.is-live .path-steps li:nth-child(4){animation-delay:calc(var(--motion-beat) * 3)}
+.step-log img{animation:md-lines var(--motion-lines) steps(var(--lines,5),end) var(--motion-land) backwards}
+@keyframes md-land{from{transform:translateY(calc(-1 * var(--space-56)))}}
+@keyframes md-jump{50%{transform:translateY(calc(-1 * var(--space-12)))}}
+@keyframes md-step{from{opacity:0;transform:translateY(var(--space-8))}}
+@keyframes md-lines{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}} /* 终点要写明：没有的话和 none 之间插不出中间帧，会整块跳出来 */
+/* 以下几段沿用的关键帧 */
 @keyframes md-lamp{from{fill:var(--color-text-muted)}}
 @keyframes md-fade{from{opacity:0}}
 @keyframes md-type{from{clip-path:inset(0 100% 0 0)}}

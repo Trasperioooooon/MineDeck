@@ -20,7 +20,7 @@ function action(ctx, item, S) {
 /** 带配图的步骤，首页四条路和下载页共用。extra(i) 可以在某一步后面插入按钮之类的内容 */
 export function stepList(ctx, steps, { extra = () => '', lead = false, level = 2 } = {}) {
   return `<ol class="path-steps">${steps.map((s, i) => `
-   <li><h${level}>${esc(s.t)}</h${level}><p>${codeSpans(s.d)}</p>${extra(i)}${s.img ? `<figure>${picture(ctx, s.img, { alt: s.alt || '', sizes: '(max-width: 560px) 300px, (max-width: 900px) 44vw, 280px', lead })}</figure>` : ''}${s.doc && ctx.hasDoc(...s.doc) ? go(ctx.docHref(...s.doc) + (s.hash ? `#${s.hash}` : ''), s.more) : ''}</li>`).join('')}
+   <li><h${level}>${esc(s.t)}</h${level}><p>${codeSpans(s.d)}</p>${extra(i)}${s.img ? `<figure>${picture(ctx, s.img, { alt: s.alt || '', sizes: '(max-width: 560px) 300px, (max-width: 900px) 44vw, 280px', lead })}</figure>` : ''}${s.log ? `<figure class="step-log" style="--lines:${Number(s.logLines)}">${picture(ctx, s.log, { alt: s.logAlt, sizes: '(max-width: 560px) 300px, (max-width: 900px) 44vw, 280px', lead })}</figure>` : ''}${s.doc && ctx.hasDoc(...s.doc) ? go(ctx.docHref(...s.doc) + (s.hash ? `#${s.hash}` : ''), s.more) : ''}</li>`).join('')}
   </ol>`;
 }
 

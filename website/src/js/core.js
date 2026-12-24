@@ -191,6 +191,11 @@
     if (to) location.replace(to);
   });
 
+  // 首页换起点：加上类以后，四步依次出现（motion.css 的 A1）。第一次打开不加，内容直接在
+  $$('input[name=start]').forEach(function (r) {
+    r.addEventListener('change', function () { r.closest('.home-hero').classList.add('is-live'); });
+  });
+
   // 点了下载以后页面不动，接着要做的第一步亮起来
   $$('[data-dl]').forEach(function (a) {
     a.addEventListener('click', function () {

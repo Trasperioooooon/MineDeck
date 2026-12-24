@@ -265,7 +265,10 @@
               "t": "朋友进来",
               "d": "同一网络发局域网地址；不在同一网络，用内置的内网穿透取得公网地址。",
               "img": "online.png",
-              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
+              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址",
+              "log": "joined-en.png",
+              "logAlt": "Console log: startup done, then Steve and Alex join the game",
+              "logLines": 4
             }
           ]
         },
@@ -281,7 +284,9 @@
             },
             {
               "t": "拖入整合包",
-              "d": "支持 .mrpack、CurseForge 的 zip 和作者给的服务端包，核心与版本自动识别。"
+              "d": "支持 .mrpack、CurseForge 的 zip 和作者给的服务端包，核心与版本自动识别。",
+              "img": "pack.png",
+              "alt": "导入整合包：拖入或点击选择 .mrpack、.zip"
             },
             {
               "t": "启动",
@@ -293,7 +298,10 @@
               "t": "朋友进来",
               "d": "把同一个整合包和联机地址发给朋友。",
               "img": "online.png",
-              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
+              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址",
+              "log": "joined-en.png",
+              "logAlt": "Console log: startup done, then Steve and Alex join the game",
+              "logLines": 4
             }
           ]
         },
@@ -309,7 +317,9 @@
             },
             {
               "t": "选中存档或文件夹",
-              "d": "存档和地图走「导入地图存档」，已有的服务器走「接管本地服」。"
+              "d": "存档和地图走「导入地图存档」，已有的服务器走「接管本地服」。",
+              "img": "save.png",
+              "alt": "导入地图：拖入压缩包，填文件夹路径，或者从启动器中查找"
             },
             {
               "t": "启动",
@@ -321,7 +331,10 @@
               "t": "朋友进来",
               "d": "把联机地址发给朋友。",
               "img": "online.png",
-              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
+              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址",
+              "log": "joined-en.png",
+              "logAlt": "Console log: startup done, then Steve and Alex join the game",
+              "logLines": 4
             }
           ]
         },
@@ -349,7 +362,10 @@
               "t": "朋友进来",
               "d": "放行游戏端口，把服务器地址发给朋友，不需要内网穿透。",
               "img": "online.png",
-              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
+              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址",
+              "log": "joined-en.png",
+              "logAlt": "Console log: startup done, then Steve and Alex join the game",
+              "logLines": 4
             }
           ]
         }
@@ -721,7 +737,10 @@
         "t": "把地址发给朋友",
         "d": "在「联机」里复制地址。同一网络用局域网地址，不同网络先开内网穿透。",
         "img": "online.png",
-        "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
+        "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址",
+        "log": "joined-en.png",
+        "logAlt": "Console log: startup done, then Steve and Alex join the game",
+        "logLines": 4
       }
     ],
     "linuxSteps": [
