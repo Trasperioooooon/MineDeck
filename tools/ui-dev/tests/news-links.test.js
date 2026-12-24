@@ -81,6 +81,46 @@ module.exports = {
     t.eq([(await opened()).length, await dialog(page).count()], [2, 0], "点了没反应");
   },
 
+  "资讯·解析以后变长的地址：确认框照样写出去哪个网站，名单里的照样直接打开": async t => {
+    // 路径里的 { } 解析以后各变成三个字符。原文不超长、解析以后超过上限的，以前确认框是空的，点「打开」却照样打开
+    const page = await t.open("#/", { host: true });
+    await ready(page);
+    const LONG = "https://evil.example.com/" + "{".repeat(190);
+    const KNOWN = "https://modrinth.com/mod/" + "}".repeat(190);
+    await page.evaluate(async ([long, known]) => {
+      const { wireLink } = await import("./js/pages/news/body.js");
+      document.getElementById("fx")?.remove();
+      const ctx = { run: async fn => fn(), wait: p => p };
+      const box = document.createElement("div");
+      box.id = "fx";
+      box.style.cssText = "position:fixed;left:20px;top:60px;width:600px;z-index:9;background:#222;padding:12px";
+      for (const [text, href] of [["名单外", long], ["名单里", known]]) {
+        const a = document.createElement("a");
+        a.textContent = text;
+        box.append(wireLink(ctx, a, href), " ");
+      }
+      document.body.append(box);
+    }, [LONG, KNOWN]);
+    const opened = () => page.evaluate(() => window.__host.filter(x => x.startsWith("hostOpenURL")));
+    const want = "https://evil.example.com/" + "%7B".repeat(190);
+    t.ok(want.length > 500, "样例解析以后超过上限：" + want.length);
+
+    const known = page.locator("#fx >> text=名单里");
+    t.eq(await known.evaluate(a => [a.getAttribute("href").length > 500, a.target]), [true, "_blank"], "名单里的仍是直接打开的链接");
+
+    const other = page.locator("#fx >> text=名单外");
+    t.eq(await other.evaluate(a => a.hasAttribute("href")), false, "名单外的不带 href");
+    await other.click();
+    await dialog(page).waitFor();
+    await settle(page);
+    t.eq(await page.locator("#dialogs .nw-site-ask").textContent(), "evil.example.com", "确认框里写出去哪个网站");
+    t.eq((await opened()).length, 0, "确认以前什么都不交给宿主");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(async () => (await opened()).length === 1, "点「打开」以后交给宿主");
+    t.eq((await opened())[0], "hostOpenURL " + want, "打开的就是确认框说的那个网站");
+    await gone(t, page);
+  },
+
   "资讯·嵌入模式：名单外的确认以前外层页面收不到消息，确认以后只收到一条": async t => {
     const page = await t.open("", { path: "/__test/frame", query: "?src=" + encodeURIComponent("/?embed=cloud#/") });
     let frame = null;
