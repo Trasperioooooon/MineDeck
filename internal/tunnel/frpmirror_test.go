@@ -157,8 +157,9 @@ func TestCustomFrpcAllCandidatesFail(t *testing.T) {
 		}
 		at = i
 	}
-	if got, want := f.hitList(), frpCandidates(file); len(got) != 9 || !slices.Equal(got[:3], want) {
-		t.Errorf("应按先后试三轮：%q", got)
+	round := frpCandidates(file)
+	if got, want := f.hitList(), slices.Concat(round, round, round); !slices.Equal(got, want) {
+		t.Errorf("应试三轮，每一轮都按先后：\n有 %q\n应为 %q", got, want)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 0 {
 		t.Errorf("没下成不该留下文件：%v", left)
