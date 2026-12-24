@@ -698,6 +698,7 @@ module.exports = {
     await pressBox(frame, "leave");
     await t.until(async () => (await pillName(page)) === "杭州 VPS", "换过去了");
     await cutUpload(t, "c.txt");
+    await t.until(() => ops().length >= 4, "连杭州的请求发出去了"); // 胶囊先换，请求随后才发
     t.eq(ops().slice(2), ["leave " + TOKYO, "connect " + HZ], "离开东京、连上杭州");
   },
 
