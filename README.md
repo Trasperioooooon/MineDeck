@@ -6,7 +6,7 @@ English | [简体中文](README_ZH.md) | [日本語](README_JA.md) | [한국어]
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">A portable, single-file Minecraft: Java Edition server deployment and management tool with zero prerequisites, for Windows and Linux</p>
+<p align="center">Set up your Minecraft: Java Edition server, manage it, and get your friends connected, all in one app for Windows and Linux</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>
@@ -21,7 +21,7 @@ English | [简体中文](README_ZH.md) | [日本語](README_JA.md) | [한국어]
   <a href="https://minedeck.cn/en/docs/">Documentation</a>
 </p>
 
-MineDeck v3.5.0 is a local server deployment and management tool for Minecraft: Java Edition on Windows and Linux. The Windows version is distributed as a single portable executable (`MineDeck.exe`). The headless Linux version is managed from a browser. MineDeck handles Java runtime provisioning, server core installation, modpack and world imports, NAT traversal tunnels, offline startup diagnostics, and optional bring-your-own-key AI assistance. The Windows version also supports host audio streaming.
+MineDeck lets you create or import a server, help friends connect, make backups, and troubleshoot problems in one app. With v3.5.0, you can host Minecraft: Java Edition servers locally on Windows and Linux. The Windows version is distributed as a single portable executable (`MineDeck.exe`). The headless Linux version is managed from a browser. MineDeck automatically sets up the Java runtime and server core. It supports NAT traversal tunnels, modpack and world imports, offline startup diagnostics, and optional AI assistance with your own API key. The Windows version also supports host audio streaming.
 
 > **UI Language Note**: The application interface is currently available in **Simplified Chinese only**. Key labels below include the Chinese text for reference.
 
@@ -31,6 +31,7 @@ MineDeck v3.5.0 is a local server deployment and management tool for Minecraft: 
 
 - **Single portable executable, zero prerequisites**: No installer and no pre-installed Java required. Drop `MineDeck.exe` into an empty folder and run; instances, portable runtimes, backups, and settings stay self-contained without altering system environment variables. On Debian or Ubuntu, you can install the Linux version as a systemd service and manage it from a browser without pre-installing Java.
 - **Automated Java and server core provisioning**: Uses suitable local Java installations or downloads isolated runtimes (Java 8 / 11 / 16 / 17 / 21 / 25), covering 12 server cores from Minecraft 1.12.2 to the latest official release (including 26.x) with checksum verification.
+- **Built-in NAT traversal**: Use OpenFrp, SakuraFrp, or your own `frps` server so friends can join even when they're on a different network.
 - **Modpack import, map setup, and `.mdpack` handover**: Import Modrinth, CurseForge, and prebuilt server packs, launch servers from existing worlds, adopt local server folders, or package an instance into a `.mdpack` archive for another PC.
 - **Offline startup diagnostics before AI**: Built-in console analysis identifies 13 common startup failure categories with actionable fixes without internet access or AI configuration. The optional AI assistant can use your own API key or a local Ollama instance.
 

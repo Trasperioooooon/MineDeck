@@ -6,7 +6,7 @@
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">Outil portable en un seul fichier, sans prérequis, pour déployer et gérer vos serveurs Minecraft: Java Edition, sous Windows et Linux</p>
+<p align="center">De la création de votre serveur Minecraft: Java Edition à la connexion de vos amis, gérez tout dans une seule application sous Windows et Linux</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="Dernière version stable" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>
@@ -21,7 +21,7 @@
   <a href="https://minedeck.cn/en/docs/">Documentation (EN)</a>
 </p>
 
-MineDeck v3.5.0 est un outil local de déploiement et d'administration de serveurs Minecraft: Java Edition sous Windows et Linux. La version Windows est distribuée sous forme d'exécutable portable unique (`MineDeck.exe`). La version Linux fonctionne sans interface graphique et se gère depuis un navigateur. MineDeck gère automatiquement l'installation de Java et des noyaux serveur, l'importation de modpacks et de mondes, les tunnels NAT, le diagnostic local au démarrage et une assistance IA optionnelle avec votre propre clé API.
+Avec MineDeck, une seule application suffit pour créer ou importer un serveur, permettre à vos amis de le rejoindre, effectuer des sauvegardes et résoudre les problèmes. MineDeck v3.5.0 permet d'héberger des serveurs Minecraft: Java Edition en local sous Windows et Linux. La version Windows est distribuée sous forme d'exécutable portable unique (`MineDeck.exe`). La version Linux fonctionne sans interface graphique et se gère depuis un navigateur. MineDeck installe automatiquement Java et les noyaux serveur et prend en charge les tunnels NAT, l'importation de modpacks et de mondes ainsi que le diagnostic local au démarrage. Vous pouvez aussi utiliser l'assistance IA avec votre propre clé API.
 
 > **Langue de l'interface** : L'interface du logiciel est actuellement disponible **uniquement en chinois simplifié**.
 
@@ -31,11 +31,11 @@ MineDeck v3.5.0 est un outil local de déploiement et d'administration de serveu
 
 - **Exécutable portable, zéro prérequis** : Aucun installateur ni Java préinstallé requis. Instances, runtimes portables, sauvegardes et paramètres restent dans le dossier du programme sans modifier vos variables d'environnement système. Sous Debian ou Ubuntu, la version Linux s'installe comme service systemd et se gère depuis un navigateur, sans installation préalable de Java.
 - **12 noyaux serveur et Java automatisé** : Prend en charge Vanilla, Paper, Purpur, Leaves, Folia, Fabric, NeoForge, Forge, Mohist, Taiyitist (ex-Banner), Velocity et Waterfall de Minecraft 1.12.2 à la dernière version officielle (26.x incluse), avec téléchargement isolé de Java selon la version. En mode automatique, MineDeck mesure le débit des sources disponibles avant de télécharger Java.
-- **Modpacks, mondes et migration** : Import direct de modpacks Modrinth et CurseForge ainsi que de packs serveur prêts à l'emploi, création ou remplacement de monde à partir d'une sauvegarde, reprise de dossiers serveur existants et transfert entre machines via `.mdpack`.
-- **Exploitation quotidienne et sécurité** : Console colorisée en temps réel, éditeur visuel de `server.properties` et des configurations proxy, gestion et transfert de fichiers, sauvegardes à chaud, tâches planifiées et redémarrage automatique après plantage. La restauration remplace uniquement le monde. Avant l'arrêt de Windows, MineDeck enregistre les mondes et arrête les serveurs.
 - **Tunnels et gestion à distance** : Gestion intégrée d'OpenFrp, SakuraFrp et de serveurs `frps` personnalisés, diffusion LAN, accès web LAN protégé par mot de passe, API HTTP locale et webhooks.
-- **Serveurs cloud et appareils mobiles** : Depuis l'application Windows, gérez MineDeck sur un serveur Linux distant par URL et mot de passe ou via un tunnel SSH. L'interface web adopte une seule colonne sur les écrans étroits des téléphones et tablettes.
+- **Modpacks, mondes et migration** : Import direct de modpacks Modrinth et CurseForge ainsi que de packs serveur prêts à l'emploi, création ou remplacement de monde à partir d'une sauvegarde, reprise de dossiers serveur existants et transfert entre machines via `.mdpack`.
 - **Diagnostic hors ligne et IA facultative** : MineDeck reconnaît localement 13 catégories d'erreurs de démarrage. Enregistrez plusieurs fournisseurs dans les paramètres de l'IA et passez de l'un à l'autre. Choisissez le serveur et le modèle dans l'assistant. Les fonctions `@AI` en jeu et les compagnons IA utilisent le même fournisseur.
+- **Exploitation quotidienne et sécurité** : Console colorisée en temps réel, éditeur visuel de `server.properties` et des configurations proxy, gestion et transfert de fichiers, sauvegardes à chaud, tâches planifiées et redémarrage automatique après plantage. La restauration remplace uniquement le monde. Avant l'arrêt de Windows, MineDeck enregistre les mondes et arrête les serveurs.
+- **Serveurs cloud et appareils mobiles** : Depuis l'application Windows, gérez MineDeck sur un serveur Linux distant par URL et mot de passe ou via un tunnel SSH. L'interface web adopte une seule colonne sur les écrans étroits des téléphones et tablettes.
 - **Outils d'IA externes** : Les outils connectés via MCP utilisent leurs propres modèles. Sous Windows, vous pouvez ajouter MineDeck aux outils compatibles en un clic.
 - **Actualités** : Sur la page `资讯`, recherchez des présentations de mods et de plugins, des sélections thématiques et des guides de création de serveurs.
 - **Rapports de panne anonymisés et retours** : Vérifiez leur contenu avant de les envoyer depuis MineDeck, sans compte GitHub.

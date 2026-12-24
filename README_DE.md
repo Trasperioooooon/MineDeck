@@ -6,7 +6,7 @@
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">Portables Einzeldatei-Werkzeug ohne Vorinstallationen zum Bereitstellen und Verwalten von Minecraft: Java Edition-Servern, für Windows und Linux</p>
+<p align="center">Deinen Server für Minecraft: Java Edition einrichten, verwalten und Freunde mitspielen lassen – alles in einem Programm für Windows und Linux</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="Aktuelle stabile Version" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>
@@ -21,7 +21,7 @@
   <a href="https://minedeck.cn/en/docs/">Dokumentation (EN)</a>
 </p>
 
-MineDeck v3.5.0 ist ein lokales Bereitstellungs- und Verwaltungswerkzeug für Minecraft: Java Edition-Server unter Windows und Linux. Die Windows-Version besteht aus einer einzelnen portablen Datei (`MineDeck.exe`). Die Linux-Version läuft ohne grafische Oberfläche und wird im Browser verwaltet. MineDeck übernimmt automatisch die Java- und Server-Einrichtung, den Import von Modpacks und Welten, NAT-Tunnel, lokale Startdiagnosen sowie optionale KI-Funktionen mit eigenem API-Schlüssel.
+Mit MineDeck kannst du Server erstellen oder importieren, Freunden den Zugang ermöglichen, Backups anlegen und Fehler beheben – ohne zusätzliche Programme. MineDeck v3.5.0 unterstützt den lokalen Betrieb von Servern für Minecraft: Java Edition unter Windows und Linux. Die Windows-Version besteht aus einer einzelnen portablen Datei (`MineDeck.exe`). Die Linux-Version läuft ohne grafische Oberfläche und wird im Browser verwaltet. MineDeck richtet Java und den Server automatisch ein und unterstützt NAT-Tunnel, den Import von Modpacks und Welten sowie lokale Startdiagnosen. Optional kannst du die KI-Funktionen mit deinem eigenen API-Schlüssel nutzen.
 
 > **Hinweis zur Oberfläche**: Die Programmoberfläche ist derzeit **ausschließlich auf vereinfachtem Chinesisch** verfügbar.
 
@@ -31,11 +31,11 @@ MineDeck v3.5.0 ist ein lokales Bereitstellungs- und Verwaltungswerkzeug für Mi
 
 - **Eine Datei, keine Vorbedingungen**: Kein Installer und kein vorinstalliertes Java nötig. Alle Server, portablen Laufzeiten, Backups und Einstellungen bleiben im Programmordner, ohne System-Umgebungsvariablen zu verändern. Unter Debian oder Ubuntu lässt sich die Linux-Version ohne vorinstalliertes Java als systemd-Dienst installieren und im Browser verwalten.
 - **12 Server-Kerne & automatische Java-Verwaltung**: Unterstützt Vanilla, Paper, Purpur, Leaves, Folia, Fabric, NeoForge, Forge, Mohist, Taiyitist (ehemals Banner), Velocity und Waterfall ab Minecraft 1.12.2 bis zur aktuellen Version (inkl. 26.x) inklusive isolierter Java-Laufzeiten. Im Automatikmodus misst MineDeck vor dem Java-Download die Geschwindigkeit der verfügbaren Quellen.
-- **Modpacks, Welten & Server-Migration**: Importiert Modrinth- und CurseForge-Modpacks sowie fertige Serverpakete, startet Server aus bestehenden Welten, übernimmt vorhandene Serverordner und überträgt Instanzen per `.mdpack`-Archiv auf andere Rechner.
-- **Alltagsbetrieb & Absicherung**: Farbige Live-Konsole, visueller Editor für `server.properties` und Proxy-Konfigurationen, Dateiverwaltung mit Texteditor und Dateiübertragung, Online-Backups, Zeitpläne sowie automatischer Neustart nach Abstürzen. Beim Wiederherstellen wird nur die Welt ersetzt. Vor dem Herunterfahren von Windows speichert MineDeck die Welten und stoppt die Server.
 - **Tunneling & Fernverwaltung**: Integrierte Verwaltung für OpenFrp, SakuraFrp und eigene `frps`-Server, LAN-Broadcast, passwortgeschützte LAN-Weboberfläche sowie lokale HTTP-API und Webhooks.
-- **Cloud-Server und Mobilgeräte**: Im Windows-Fenster verwaltest du MineDeck auf Linux-Servern per URL und Zugangspasswort oder über einen SSH-Tunnel. Auf schmalen Smartphone- und Tablet-Bildschirmen erscheint die Weboberfläche einspaltig.
+- **Modpacks, Welten & Server-Migration**: Importiert Modrinth- und CurseForge-Modpacks sowie fertige Serverpakete, startet Server aus bestehenden Welten, übernimmt vorhandene Serverordner und überträgt Instanzen per `.mdpack`-Archiv auf andere Rechner.
 - **Offline-Diagnose und optionale KI**: MineDeck erkennt 13 häufige Startfehler lokal. In den KI-Einstellungen kannst du mehrere Anbieter speichern und wechseln. Im Assistenten wählst du Server und Modell aus. Auch `@AI` im Spiel und KI-Begleiter nutzen den aktiven Anbieter.
+- **Alltagsbetrieb & Absicherung**: Farbige Live-Konsole, visueller Editor für `server.properties` und Proxy-Konfigurationen, Dateiverwaltung mit Texteditor und Dateiübertragung, Online-Backups, Zeitpläne sowie automatischer Neustart nach Abstürzen. Beim Wiederherstellen wird nur die Welt ersetzt. Vor dem Herunterfahren von Windows speichert MineDeck die Welten und stoppt die Server.
+- **Cloud-Server und Mobilgeräte**: Im Windows-Fenster verwaltest du MineDeck auf Linux-Servern per URL und Zugangspasswort oder über einen SSH-Tunnel. Auf schmalen Smartphone- und Tablet-Bildschirmen erscheint die Weboberfläche einspaltig.
 - **Externe KI-Tools**: Über MCP verbundene Tools verwenden ihre eigenen Modelle. Unter Windows kannst du MineDeck mit einem Klick zu unterstützten Tools hinzufügen.
 - **Neuigkeiten**: Auf der Seite `资讯` kannst du Beiträge zu Mods und Plugins, thematische Sammlungen und Anleitungen zur Servereinrichtung durchsuchen.
 - **Anonymisierte Fehlerberichte und Feedback**: Du kannst Berichte und Feedback vor dem Absenden in MineDeck prüfen. Ein GitHub-Konto ist dafür nicht erforderlich.

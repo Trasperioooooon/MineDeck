@@ -6,7 +6,7 @@
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">설치 과정과 사전 환경 구성 없이 단일 파일로 실행하는 Minecraft: Java Edition 서버 배포·관리 도구 (Windows · Linux 지원)</p>
+<p align="center">서버 개설부터 친구들의 접속까지 프로그램 하나로. Minecraft: Java Edition 서버 구축·관리 도구 (Windows · Linux 지원)</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="최신 정식 버전" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>
@@ -21,7 +21,7 @@
   <a href="https://minedeck.cn/en/docs/">문서 센터 (영어)</a>
 </p>
 
-MineDeck v3.5.0은 Windows와 Linux용 Minecraft: Java Edition 로컬 서버 배포 및 관리 도구입니다. Windows 버전은 단일 실행 파일 `MineDeck.exe` 하나로 설치 없이 사용할 수 있습니다. Linux 버전은 별도 창 없이 실행되며 브라우저에서 관리합니다. Java 런타임과 서버 코어 자동 설치, 모드팩·월드 가져오기, 터널링, 오프라인 오류 진단, 선택형 AI 보조 기능까지 통합 관리할 수 있습니다.
+MineDeck 하나로 서버 생성과 가져오기부터 멀티플레이 설정, 백업, 문제 해결까지 모두 할 수 있습니다. v3.5.0은 Windows와 Linux에서 Minecraft: Java Edition 서버를 로컬로 운영할 수 있도록 지원합니다. Windows 버전은 단일 실행 파일 `MineDeck.exe` 하나로 설치 없이 사용할 수 있습니다. Linux 버전은 별도 창 없이 실행되며 브라우저에서 관리합니다. Java 런타임과 서버 코어를 자동으로 설치하며 터널링, 모드팩·월드 가져오기, 오프라인 오류 진단을 지원합니다. AI 보조 기능은 선택 사항입니다.
 
 > **UI 언어 안내**: 현재 프로그램 인터페이스는 **중국어 간체만 지원**합니다.
 
@@ -31,11 +31,11 @@ MineDeck v3.5.0은 Windows와 Linux용 Minecraft: Java Edition 로컬 서버 배
 
 - **단일 실행 파일, 사전 설치 불필요**: 설치 프로그램이나 별도의 Java 설치 없이 빈 폴더에 `MineDeck.exe`만 넣어 바로 실행합니다. 데이터는 실행 폴더 안에 보관되며 시스템 환경 변수를 건드리지 않습니다. Linux 버전도 Java를 미리 설치할 필요 없이 Debian 또는 Ubuntu에 systemd 서비스로 설치하고 브라우저에서 관리할 수 있습니다.
 - **12종 서버 코어 및 Java 자동 구성**: Vanilla, Paper, Purpur, Leaves, Folia, Fabric, NeoForge, Forge, Mohist, Taiyitist(구 Banner), Velocity, Waterfall을 지원하며(Minecraft 1.12.2~최신 정식 버전, 26.x 포함) 버전에 맞는 포터블 Java를 자동으로 준비합니다. 자동 모드에서는 Java를 내려받기 전에 각 다운로드 경로의 속도를 측정합니다.
-- **모드팩·월드 가져오기 및 기기 간 이전**: Modrinth·CurseForge 모드팩과 서버팩 가져오기, 기존 월드로 서버 생성 및 월드 교체, 로컬 기존 서버 가져오기, `.mdpack` 패키지를 통한 타 PC 이전을 지원합니다.
-- **일상 운영과 자동 복구**: 색상 콘솔, `server.properties` 및 프록시 설정 편집, 서버 파일 관리, 온라인 월드 백업, 예약 작업, 충돌 시 자동 재시작 기능을 기본 제공합니다. 백업을 복원할 때는 월드만 교체합니다. Windows 종료 시에는 먼저 월드를 저장하고 서버를 중지합니다.
 - **터널링과 원격 관리**: OpenFrp, SakuraFrp, 사용자 지정 `frps` 터널을 내장 관리하며 LAN 브로드캐스트, 비밀번호로 보호되는 LAN 웹 관리, 로컬 HTTP API와 웹훅을 지원합니다.
-- **클라우드 서버와 모바일 관리**: Windows 앱에서 관리 URL과 접속 비밀번호 또는 SSH 터널로 원격 Linux 서버의 MineDeck에 연결합니다. 스마트폰이나 태블릿의 좁은 화면에서는 관리 페이지가 한 열로 표시됩니다.
+- **모드팩·월드 가져오기 및 기기 간 이전**: Modrinth·CurseForge 모드팩과 서버팩 가져오기, 기존 월드로 서버 생성 및 월드 교체, 로컬 기존 서버 가져오기, `.mdpack` 패키지를 통한 타 PC 이전을 지원합니다.
 - **오프라인 진단과 선택형 AI**: 13가지 주요 시작 오류를 로컬에서 진단합니다. AI 설정에서 여러 제공업체를 등록하고 전환할 수 있으며, AI 어시스턴트에서 서버와 모델을 선택합니다. 인게임 `@AI`와 AI 컴패니언도 같은 제공업체를 사용합니다.
+- **일상 운영과 자동 복구**: 색상 콘솔, `server.properties` 및 프록시 설정 편집, 서버 파일 관리, 온라인 월드 백업, 예약 작업, 충돌 시 자동 재시작 기능을 기본 제공합니다. 백업을 복원할 때는 월드만 교체합니다. Windows 종료 시에는 먼저 월드를 저장하고 서버를 중지합니다.
+- **클라우드 서버와 모바일 관리**: Windows 앱에서 관리 URL과 접속 비밀번호 또는 SSH 터널로 원격 Linux 서버의 MineDeck에 연결합니다. 스마트폰이나 태블릿의 좁은 화면에서는 관리 페이지가 한 열로 표시됩니다.
 - **외부 AI 도구**: MCP로 연결한 외부 도구는 자체 모델을 사용합니다. Windows에서는 지원되는 도구에 클릭 한 번으로 MineDeck을 추가할 수 있습니다.
 - **소식**: `资讯` 페이지에서 서버용 모드와 플러그인 소개, 주제별 추천, 서버 구축 가이드를 검색할 수 있습니다.
 - **익명화된 장애 보고서와 피드백**: 앱에서 내용을 확인한 뒤 직접 제출할 수 있습니다. GitHub 계정은 필요하지 않습니다.

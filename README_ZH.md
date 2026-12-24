@@ -6,7 +6,7 @@
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">单文件免安装、零前置依赖的 Minecraft: Java Edition 开服与管理工具，支持 Windows 与 Linux</p>
+<p align="center">从建服到朋友进来都包了：Minecraft: Java Edition 开服与管理工具，支持 Windows 与 Linux</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="最新正式版" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>
@@ -21,7 +21,7 @@
   <a href="https://minedeck.cn/docs/">文档中心</a>
 </p>
 
-MineDeck v3.5.0 是面向 Windows 与 Linux 的 Minecraft: Java Edition 本地开服与服务端管理工具。Windows 版主程序为单个免安装可执行文件 `MineDeck.exe`，Linux 无界面版通过浏览器管理。程序自动准备 Java 运行时与服务端核心，支持整合包与地图导入、内网穿透、本地启动故障诊断，并提供可选的自备密钥 AI 辅助。Windows 版还支持主机音乐共享。
+MineDeck 把开服和管服放进一个程序：新建、导入、联机、备份、排错都在这里做完，不用再找别的工具。v3.5.0 支持在 Windows 与 Linux 上本地运行 Minecraft: Java Edition 服务器。Windows 版主程序为单个免安装可执行文件 `MineDeck.exe`，Linux 无界面版通过浏览器管理。程序自动准备 Java 运行时与服务端核心，支持内网穿透、整合包与地图导入、本地启动故障诊断，并提供可选的自备密钥 AI 辅助。Windows 版还支持主机音乐共享。
 
 > 程序界面目前仅提供**简体中文**。
 
@@ -31,6 +31,7 @@ MineDeck v3.5.0 是面向 Windows 与 Linux 的 Minecraft: Java Edition 本地�
 
 - **单文件免安装，零前置依赖**：无需安装器，也无需预先安装 Java。将 `MineDeck.exe` 放入独立空目录即可运行，服务端、便携运行时、备份与配置自包含于程序目录，不修改系统环境变量。Linux 版在 Debian 或 Ubuntu 上安装为 systemd 服务，用浏览器管理，同样无需预装 Java。
 - **自动准备 Java 与多核心**：自动识别本机可用 Java 或按需下载独立运行时（Java 8 / 11 / 16 / 17 / 21 / 25），覆盖 12 种服务端核心与 Minecraft 1.12.2 至最新正式版（含 26.x），全程校验文件完整性。
+- **内置内网穿透**：支持 OpenFrp、樱花穿透和自建 `frps`，即使不在同一个网络，朋友也能连进来。
 - **整合包、地图与 `.mdpack` 跨机迁移**：支持 Modrinth、CurseForge 与现成服务端包导入、以既有地图开服、接管本地服务端目录，以及通过 `.mdpack` 交接包跨设备迁移实例。
 - **不依赖 AI 的本地排错**：控制台内置 13 类常见启动报错识别规则，无需联网或配置 AI 即可定位原因并给出修复步骤。可选的 AI 助手支持自备 API Key 或使用本机 Ollama。
 
