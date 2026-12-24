@@ -103,3 +103,19 @@ export function releaseCalendar(ctx) {
   return `<div class="card cal" data-anim="drop"><div class="cal-scroll"><div class="cal-grid is-links" role="group" aria-label="${esc(L.log.calendar)}">${cells.join('')}</div></div>
  <div class="legend"><span><i class="lg-s"></i>${esc(L.log.stable)}</span><span><i class="lg-b"></i>${esc(L.log.betaF)}</span><span>${esc(fmt(L.log.calendarRange, { from, to: end.toISOString().slice(0, 10) }))}</span></div></div>`;
 }
+
+/**
+ * Linux 安装命令。与文档「在 Linux 服务器上安装」同一套步骤，用 && 串起来：校验值对不上时停在解压之前。
+ * 中文站从镜像下载，英文站从 GitHub 下载。
+ * @param {{name:string, sha256?:string, mirror_url?:string, github_url:string}} f 某一架构的压缩包
+ */
+export function linuxInstall(ctx, f) {
+  const url = (ctx.lang === 'zh' && f.mirror_url) || f.github_url;
+  return [
+    `curl -fLO ${url}`,
+    f.sha256 && `echo "${f.sha256}  ${f.name}" | sha256sum -c -`,
+    `mkdir -p minedeck-linux`,
+    `tar -xzf ${f.name} -C minedeck-linux`,
+    `sudo bash minedeck-linux/install.sh`,
+  ].filter(Boolean).join(' &&\n');
+}

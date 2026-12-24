@@ -8,6 +8,7 @@
   "menu": "菜单",
   "copy": "复制",
   "copied": "已复制",
+ "copyCmd": "复制命令",
  "copyFail": "没能复制，请选中文字手动复制",
   "phone": {
     "h": "这是一个 Windows 程序",
@@ -287,6 +288,7 @@
     "total": "版本总数",
     "lastRelease": "最近一次发布",
     "daysAgo": "{n} 天前",
+    "dayAgo": "昨天",
     "today": "今天",
     "calendar": "发布记录",
     "calendarRange": "{from} 至 {to}",
@@ -317,6 +319,7 @@
     "title": "{tag} · 更新日志 · MineDeck",
     "desc": "MineDeck {tag} 的发布说明、下载文件与 SHA-256。",
     "sincePrev": "距上一版 {n} 天",
+    "sincePrev1": "距上一版 1 天",
     "sameDay": "与上一版同一天",
     "first": "第一个版本",
     "newer": "当前已有更新的{channel} {tag}，建议优先使用新版",

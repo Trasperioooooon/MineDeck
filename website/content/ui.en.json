@@ -8,6 +8,7 @@
   "menu": "Menu",
   "copy": "Copy",
   "copied": "Copied",
+ "copyCmd": "Copy commands",
  "copyFail": "Could not copy. Select the text and copy it manually.",
  "langHint": {
   "p": "This site is also in English. The app itself is currently in Simplified Chinese only.",
@@ -292,6 +293,7 @@
     "total": "Releases",
     "lastRelease": "Last release",
     "daysAgo": "{n} days ago",
+    "dayAgo": "yesterday",
     "today": "today",
     "calendar": "Release history",
     "calendarRange": "{from} to {to}",
@@ -322,6 +324,7 @@
     "title": "{tag} · Changelog · MineDeck",
     "desc": "Release notes, files and SHA-256 for MineDeck {tag}.",
     "sincePrev": "{n} days after the previous release",
+    "sincePrev1": "1 day after the previous release",
     "sameDay": "Same day as the previous release",
     "first": "First release",
     "newer": "A newer release ({channel}) is available: {tag}",

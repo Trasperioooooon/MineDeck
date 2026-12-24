@@ -63,6 +63,10 @@ export const stat = ({ label, value, href, cls = '', note, count }) => {
 export const copyable = (ctx, text, { short, cls = '', label } = {}) =>
   `<span class="copyable ${cls}"><code title="${esc(text)}">${esc(short ? text.slice(0, 12) + '…' + text.slice(-6) : text)}</code><button type="button" class="copy-btn" data-copy="${esc(text)}" aria-label="${esc(label || ctx.L.copy)}" data-done="${esc(ctx.L.copied)}">${icon('copy', { cls: 'i-copy' })}${icon('check', { cls: 'i-check' })}</button></span>`;
 
+/** 一段可以整体复制的命令。多行，长行横向滚动；没有脚本时按钮不出现，文本可选中 */
+export const cmdBlock = (ctx, text, { label } = {}) =>
+  `<div class="cmd-block"><pre tabindex="0"${label ? ` aria-label="${esc(label)}"` : ''}><code>${esc(text)}</code></pre><button type="button" class="btn sm js-only" data-copy="${esc(text)}">${icon('copy', { cls: 'btn-ico i-copy' })}${icon('check', { cls: 'btn-ico i-check' })}<span>${esc(ctx.L.copyCmd)}</span></button></div>`;
+
 /** 功能卡片（首页 4 张）。图标悬停时有小动画（A3） */
 export const featCard = ({ t, d, icon: ic }, { badge, i = 0 } = {}) =>
   `<div class="card feat"><div class="ico" style="--c:var(--icon-${i % 12})">${icon(ic || 'block', { cls: 'feat-ico' })}</div><h3>${esc(t)}${badge ? ` <span class="badge bt">${esc(badge)}</span>` : ''}</h3><p>${esc(d)}</p></div>`;
