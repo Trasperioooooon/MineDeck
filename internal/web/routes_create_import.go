@@ -9,6 +9,7 @@ func (s *Server) stage3Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/net/interfaces", s.handleNetInterfaces)
 	mux.HandleFunc("PUT /api/instances/{name}/lan-broadcast", s.handleLanBroadcastSet)
 	mux.HandleFunc("POST /api/import/modpack/upload", s.handleImportModpackUpload)
+	mux.HandleFunc("POST /api/import/modpack/convert", func(w http.ResponseWriter, r *http.Request) { s.do(w, r, "instance.import.convert", bodyArgs(r)) })
 	mux.HandleFunc("POST /api/import/modpack/discard", s.handleImportModpackDiscard)
 	mux.HandleFunc("POST /api/import/modpack/create", s.handleImportModpackCreate)
 	mux.HandleFunc("GET /api/world/launchers", s.handleWorldLaunchersList)

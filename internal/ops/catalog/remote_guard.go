@@ -547,66 +547,43 @@ func checkModpackPortsNonLocal(c *cat, caller ops.Caller, pack *modpack.Pack, re
 	}
 	defer zr.Close()
 
-	var serverPrefix string
-	hasServerRoot := pack.Format == modpack.FormatServer
-	if hasServerRoot && pack.Root != "" {
-		serverPrefix = strings.ToLower(strings.Trim(strings.ReplaceAll(pack.Root, `\`, "/"), "/")) + "/"
-	}
-	var ovPrefixes []string
-	for _, ov := range pack.OverrideDirs {
-		ov = strings.Trim(strings.ReplaceAll(ov, `\`, "/"), "/")
-		if ov != "" {
-			ovPrefixes = append(ovPrefixes, strings.ToLower(ov)+"/")
-		}
+	fromOverride := pack.Format != modpack.FormatServer
+	roots := pack.OverrideDirs
+	if !fromOverride {
+		roots = []string{pack.Root}
 	}
 	isProxy := mcsrc.KindOf(pack.Core) == mcsrc.KindProxy
 	const maxCfg = 1 << 20
-	for _, f := range zr.File {
-		name := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(f.Name, `\`, "/"), "./"))
-		if name == "" || strings.HasSuffix(name, "/") {
-			continue
-		}
-		rel := ""
-		fromOverride := false
-		if hasServerRoot {
-			if serverPrefix == "" {
-				rel = name
-			} else if strings.HasPrefix(name, serverPrefix) {
-				rel = strings.TrimPrefix(name, serverPrefix)
+	for _, root := range roots {
+		for _, f := range zr.File {
+			rel, err := modpack.EntryRel(f, root)
+			if err != nil {
+				return err
 			}
-		}
-		if rel == "" {
-			for _, pref := range ovPrefixes {
-				if strings.HasPrefix(name, pref) {
-					rel = strings.TrimPrefix(name, pref)
-					fromOverride = true
-					break
-				}
-			}
-		}
-		switch rel {
-		case "velocity.toml":
-			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
-				for _, p := range parseVelocityBindPorts(b) {
-					if err := checkInstancePortNonLocal(c, caller, p); err != nil {
-						return err
+			switch strings.ToLower(rel) {
+			case "velocity.toml":
+				if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
+					for _, p := range parseVelocityBindPorts(b) {
+						if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+							return err
+						}
 					}
 				}
-			}
-		case "config.yml":
-			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
-				for _, p := range parseWaterfallHostPorts(b) {
-					if err := checkInstancePortNonLocal(c, caller, p); err != nil {
-						return err
+			case "config.yml":
+				if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
+					for _, p := range parseWaterfallHostPorts(b) {
+						if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+							return err
+						}
 					}
 				}
-			}
-		case "server.properties":
-			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
-				// 覆盖目录的 server.properties 不会再被 applyServerProps 改写；FormatServer 传 port: 0 或含重复项时同样必须拦截
-				checkAll := fromOverride || reqPort == 0 || isProxy
-				if err := checkServerPropsBytesNonLocal(c, caller, b, checkAll, !fromOverride); err != nil {
-					return err
+			case "server.properties":
+				if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
+					// 覆盖目录的 server.properties 不会再被 applyServerProps 改写；FormatServer 传 port: 0 或含重复项时同样必须拦截
+					checkAll := fromOverride || reqPort == 0 || isProxy
+					if err := checkServerPropsBytesNonLocal(c, caller, b, checkAll, !fromOverride); err != nil {
+						return err
+					}
 				}
 			}
 		}

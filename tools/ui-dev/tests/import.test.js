@@ -120,6 +120,32 @@ module.exports = {
     t.ok(!!after.stage3.lastModpackCreate, "应向 /api/import/modpack/create 提交参数");
   },
 
+  "导入整合包：客户端选存档后可修改并提交允许飞行和正版验证": async t => {
+    const page = await t.open("#/import/modpack");
+    await page.locator('.imp-srcp input[type="file"]').setInputFiles({
+      name: "client-single.zip", mimeType: "application/zip", buffer: Buffer.from("PK"),
+    });
+    await page.locator(".tb-spopts .k-select").click();
+    await page.getByRole("option", { name: "world" }).click();
+    await page.click(".tb-nav .wbtn-next");
+    await page.getByRole("button", { name: "跳过验证" }).click();
+    await page.waitForSelector("#imp-mp-flight");
+    t.eq(t.mock.state.toolbox.spLastBuild.options.world, "world", "应选中客户端存档");
+    t.eq(await page.locator("#imp-mp-flight").getAttribute("data-tip"), null, "仅有世界名时不提示沿用包内设置");
+    await page.click('#imp-mp-flight .k-seg-opt[data-value="0"]');
+    t.eq(await page.locator("#imp-mp-flight .is-on").getAttribute("data-value"), "0", "允许飞行可以关闭");
+    await page.click("#imp-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    const online = page.locator(".s3-wt-on .k-sw");
+    await online.click();
+    t.eq(await online.getAttribute("aria-checked"), "true", "正版验证可以开启");
+    await page.click("#wnav .wbtn-next");
+    await t.until(() => !!t.mock.state.stage3.lastModpackCreate, "应提交建服请求");
+    const body = t.mock.state.stage3.lastModpackCreate;
+    t.eq(body.allowFlight, false, "应提交关闭飞行");
+    t.eq(body.onlineMode, true, "应提交开启正版验证");
+  },
+
   "导入整合包：只带启动脚本的服务端包（installCore）写明加载器导入时安装": async t => {
     const page = await t.open("#/import/modpack");
     await page.waitForSelector(".imp-dz");

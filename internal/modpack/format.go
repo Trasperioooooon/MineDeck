@@ -249,9 +249,7 @@ func joinRoot(root, dir string) string {
 	return root + "/" + dir
 }
 
-func zipNameOf(f *zip.File) string {
-	return strings.ReplaceAll(f.Name, "\\", "/")
-}
+func zipNameOf(f *zip.File) string { return zipguard.Name(f) }
 
 func isZipDir(f *zip.File, name string) bool {
 	return strings.HasSuffix(name, "/") || f.FileInfo().IsDir()
@@ -269,6 +267,11 @@ type hintError struct {
 func (e *hintError) Error() string { return e.msg }
 func (e *hintError) Hint() string  { return e.hint }
 func (e *hintError) Unwrap() error { return e.kind }
+
+// MayBeClient 仅在未认出格式或仅有服务端旁证时允许继续检查客户端目录。
+func MayBeClient(err error) bool {
+	return errors.Is(err, errUnrecognized) || errors.Is(err, errServerUnknown)
+}
 
 func hinted(hint, format string, a ...any) error {
 	return &hintError{hint: hint, msg: fmt.Sprintf(format, a...)}
@@ -699,6 +702,17 @@ func relUnder(name, root string) (string, bool) {
 }
 
 func isDirName(name string) bool { return strings.HasSuffix(name, "/") }
+
+// EntryRel 返回条目在解压目录中的相对路径。目录、非普通文件和不在 root 下的条目返回空串。
+// 先剥掉包装或覆盖目录，再化简，保证扫描和核验看到的路径与落盘一致。
+func EntryRel(f *zip.File, root string) (string, error) {
+	name := zipNameOf(f)
+	rel, ok := relUnder(name, root)
+	if !ok || isZipDir(f, name) || !f.Mode().IsRegular() {
+		return "", nil
+	}
+	return safeRelPath(rel)
+}
 
 // auditServerPaths 服务端压缩包几乎每个文件都会落盘，所以每条路径都要过 safeRelPath。
 // 在最外层的 ../、盘符、绝对路径，哪怕不在要解压的那一层里，也整包拒绝。
@@ -1155,17 +1169,12 @@ func ExtractServer(p *Pack, begin func(files []ServerFile) error, writeFile func
 	var ents []entry
 	var total int64
 	for _, f := range zr.File {
-		name := zipNameOf(f)
-		if name == "" || isZipDir(f, name) || !f.Mode().IsRegular() {
-			continue
-		}
-		rel, ok := relUnder(name, p.Root)
-		if !ok {
-			continue
-		}
-		rel, err = safeRelPath(rel)
+		rel, err := EntryRel(f, p.Root)
 		if err != nil {
 			return 0, err
+		}
+		if rel == "" {
+			continue
 		}
 		size := int64(f.UncompressedSize64)
 		if size < 0 || total+size < total {

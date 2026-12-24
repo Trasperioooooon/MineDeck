@@ -99,7 +99,7 @@ MineDeck 把开服和管服放进一个程序：准备 Java 和服务端，新�
 ## Evidence on Hand
 
 - 现行界面的截图：`docs/images/` 的 `01-servers.png`、`02-console-banner.png`、`03-assistant.png`。内容是示例数据，拍摄时底部还没有「资讯」入口。
-- `docs/images/` 的 `04` 到 `07` 是旧界面，等重拍；`04` 拍到了别人的名字，不要再用。
+- `docs/images/` 的 `04` 到 `07` 是旧界面，等重拍。`04` 的示例数据借用了 Minecraft 作者的名字（`Notch_CN`），重拍时换掉。
 - 功能示意动画：`website/src/svg/demo-*.svg`。
 - 发布说明：`docs/releases/`。用户反馈：GitHub Issues。
 - 仓库里没有用户评价、案例、媒体报道和性能对比数据，也没有真实用户的可用性测试记录（`docs/测试与评审/可用性走查-2026-11-14.md` 由 AI 扮演用户，走的是旧界面）。需要时去收集，不要编。

@@ -3321,7 +3321,8 @@ function spDiskErr(state, need, what) {
 function spView(state, s) {
   const v = { ...s, prevDisabled: 0, stageBytes: 0, verifyNeed: 0, cacheFree: -1, defaultKey: "" };
   v.pendingHosts = [...new Set((s.missing || []).map(m => m.host).filter(Boolean))].sort();
-  if (s.state !== "ready") return v; // 同真后端：分析中不算产物大小和磁盘
+  v.canCheck = s.state === "ready";
+  if (!v.canCheck) return v; // 同真后端：分析中不算产物大小和磁盘
   v.prevDisabled = 1;
   v.stageBytes = SP_STAGE_BYTES;
   v.verifyNeed = spNeedFree(v.stageBytes + SP_VERIFY_EXTRA);
@@ -3354,6 +3355,15 @@ function spCreateSession(state, info, fileName, source) {
   // 只留最近两次（同 spPrune）
   const ids = Object.keys(tb.sp.sessions).filter(k => k !== id && !tb.sp.sessions[k].busy);
   while (ids.length > 1) delete tb.sp.sessions[ids.shift()];
+  if (info.format === "client" && (tb.spCandidates?.length || fileName.includes("multi"))) {
+    s.state = "select";
+    s.candidates = tb.spCandidates || [
+      { id: "v1", name: "冒险世界", launcher: "PCL", isolated: true, core: "forge", mc: "1.20.1", loader: "47.4.29", modCount: 11 },
+      { id: "v2", name: "科技世界", launcher: "HMCL", isolated: true, core: "fabric", mc: "1.21.1", loader: "0.16.9", modCount: 21 },
+      { id: "v3", name: "科技世界", launcher: "HMCL", isolated: false, core: "fabric", mc: "1.21.1", loader: "0.16.9", modCount: 13 },
+    ];
+    return { session: id, taskId: "" };
+  }
   const taskId = spNewTask(state, s, "analyze", `转换整合包 ${info.name}（${info.core} ${info.mc}）`, SP_ANALYZE_STEPS);
   return { session: id, taskId };
 }
@@ -3448,9 +3458,10 @@ function spTick(state, t) {
     if (!pass) { t.error = s.verify.reason; t.steps = t.steps.map((x, i) => ({ ...x, status: i === n - 1 ? "error" : "done" })); }
     else t.result = s.id;
   } else if (t.spWhat === "build") {
-    const fileName = `${s.info.name}-${s.info.version || "1.0"}-服务端.zip`;
+    const fileName = `${s.info.name}${s.info.version ? "-" + s.info.version : ""}-服务端.zip`;
     s.build = { at: new Date().toISOString(), planKey: spPlanKey(s, t.spDisabled, t.spOpts), disabledFiles: t.spDisabled, options: t.spOpts, fileName, size: 712345678, sha1: "3f".repeat(20),
-      disabled: t.spDisabled.length, kept: spMods().length - t.spDisabled.length, removed: 4, level: "world" };
+      disabled: t.spDisabled.length, kept: spMods().length - t.spDisabled.length, removed: 4,
+      level: t.spOpts.promoteWorld ? (t.spOpts.world || s.scan.worlds[0]?.dir || "") : "" };
     tb.downloads["sp-" + s.id] = { fileName, data: Buffer.from("PK\x05\x06" + "\x00".repeat(18)) };
     t.result = s.id;
   }
@@ -3475,7 +3486,7 @@ async function serverPackHandler(state, req, res, p, m) {
     if (!/\.(mrpack|zip)$/i.test(fname)) return err(res, 400, "无法打开整合包（需为 .mrpack 或 zip）");
     if (spBusy(tb)) return err(res, 409, "工具箱正在转换另一个整合包，等它做完再试");
     const name = fname.replace(/\.(mrpack|zip)$/i, "") || "整合包";
-    return ok(res, spCreateSession(state, { format: /\.zip$/i.test(fname) ? "curseforge" : "mrpack", name, version: "1.0", core: "forge", mc: "1.20.1", loader: "47.4.29" }, fname, "upload"));
+    return ok(res, spCreateSession(state, { format: /^client-/i.test(fname) ? "client" : /\.zip$/i.test(fname) ? "curseforge" : "mrpack", name, version: "1.0", core: "forge", mc: "1.20.1", loader: "47.4.29" }, fname, "upload"));
   }
   if (p === "/api/toolbox/serverpack/analyze" && m === "POST") {
     const b = await readBody(req);
@@ -3490,6 +3501,33 @@ async function serverPackHandler(state, req, res, p, m) {
   if (String(sid || "").length !== 24) return err(res, 400, "参数 session 应为 24 到 24 个字"); // 同 ops 的参数校验
   if (!spIsID(sid)) return err(res, 404, "转换编号不对");
   const s = tb.sp.sessions[sid];
+  if (act === "supplement" && m === "POST") {
+    if (!authOf(state, req).local) return err(res, 403, SP_LOCAL_ONLY);
+    const b = await readBody(req);
+    if (!s || !b.dir || s.state !== "ready") return err(res, 400, "请选择本机模组文件夹");
+    s.state = "analyzing";
+    const taskId = spNewTask(state, s, "analyze", "补齐本地文件", SP_ANALYZE_STEPS);
+    return ok(res, { session: sid, taskId });
+  }
+  if (act === "check" && m === "POST") {
+    const b = await readBody(req);
+    if (!s || s.state !== "ready") return err(res, 400, "整合包尚未分析完成");
+    const c = spChoices(s, b);
+    if (c.error) return err(res, 400, c.error);
+    tb.spLastCheck = b;
+    return ok(res, Object.keys(b.choices || {}).length ? [{ code: "missing-dependency", message: "缺少必需前置", file: s.mods[0].file }] : []);
+  }
+  if (act === "select" && m === "POST") {
+    const b = await readBody(req);
+    if (!s || s.state !== "select") return err(res, 400, "本次转换无需选择版本");
+    const c = s.candidates.find(item => item.id === b.candidate);
+    if (!c) return err(res, 400, "请选择本次扫描列出的版本");
+    s.info = { format: "client", name: c.name, launcher: c.launcher, core: c.core || b.core, mc: c.mc || b.mc, loader: c.loader || b.loader };
+    s.state = "analyzing";
+    delete s.candidates;
+    const taskId = spNewTask(state, s, "analyze", "转换整合包 " + c.name, SP_ANALYZE_STEPS);
+    return ok(res, { session: sid, taskId });
+  }
   // 校验权限（同 ops：403 在找会话之前）；import / trust 对远程管理员放行，save 仍限本机
   if (act === "save" && m === "POST" && !authOf(state, req).local) return err(res, 403, "保存到本机文件夹仅支持在本机操作（远程管理时请直接下载）");
   if (act === "import" && m === "POST" && !authOf(state, req).canManage) return err(res, 403, "导入整合包仅支持在本机操作");
@@ -3570,11 +3608,12 @@ async function serverPackHandler(state, req, res, p, m) {
     if (disk) return err(res, 507, disk);
     const s3 = state.stage3;
     const uploadId = "mp_" + (++s3.modpackSeq);
+    const hasServerProps = !!(s.scan.hasProps || s.build.level);
     const scan = {
       uploadId, format: "server", installCore: true, name: s.build.fileName.replace(/\.zip$/i, ""), version: "", summary: "",
       core: s.info.core, kind: "game", mc: s.info.mc, loader: s.info.loader, mcFromLog: false, filesTotal: 0, overridesCount: 0, cfCount: 0,
-      hasCfKey: false, pendingCount: 0, pendingHosts: [], clientOnly: 0, hasServerProps: true, eula: false,
-      files: ["config/", "mods/", "world/", "server.properties", "variables.txt", "服务端说明.txt"],
+      hasCfKey: false, pendingCount: 0, pendingHosts: [], clientOnly: 0, hasServerProps, levelNameOnly: !!s.build.level && !s.scan.hasProps, eula: false,
+      files: ["config/", "mods/", ...(s.build.level ? [s.build.level + "/"] : []), ...(hasServerProps ? ["server.properties"] : []), "variables.txt", "服务端说明.txt"],
     };
     s3.modpackStaged[uploadId] = scan;
     tb.spLastImport = s.id;
@@ -6624,6 +6663,14 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     return ok(res, { enabled }), true;
   }
   // B3-09: 两步导入整合包（upload / discard / create）
+  if (p === "/api/import/modpack/convert" && m === "POST") {
+    if (!authOf(state, req).canManage) return err(res, 403, "仅支持在本机操作"), true;
+    const b = await readBody(req);
+    const pack = s3.modpackStaged[b.uploadId];
+    if (!pack || pack.format === "server") return err(res, 400, "请选择客户端整合包"), true;
+    delete s3.modpackStaged[b.uploadId];
+    return ok(res, spCreateSession(state, pack, pack.name, "upload")), true;
+  }
   if (p === "/api/import/modpack/upload" && m === "POST") {
     const auth = authOf(state, req);
     if (!auth.canManage) return err(res, 403, "扫描整合包仅支持在本机操作"), true;
@@ -6641,6 +6688,10 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
       if (mf && mf[1]) fname = mf[1];
     }
     if (/bad|broken|corrupt/i.test(fname)) return err(res, 400, "无法打开整合包（压缩包损坏或不含有效清单）"), true;
+    if (/^client-/i.test(fname)) {
+      const conversion = spCreateSession(state, { format: "client", launcher: "PCL", name: "冒险世界", mc: "1.20.1", core: "forge", loader: "47.4.29" }, fname, "upload");
+      return ok(res, { action: "convert", conversion }), true;
+    }
     const uploadId = "mp_" + (++s3.modpackSeq);
     const low = fname.toLowerCase();
     const hasCfKey = !!(state.cfKey && !state.cfKeyBroken);

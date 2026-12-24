@@ -115,6 +115,20 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 		if className == "" {
 			className = strings.TrimSuffix(f.Name, ".class")
 		}
+		if pc.legacyModID != "" {
+			if sig.legacyModID == "" {
+				sig.legacyModID = pc.legacyModID
+			}
+			// Forge 跳过的入口也不应计入客户端引用占比，否则会误禁用同包的通用模组。
+			if pc.legacyClientSideOnly {
+				continue
+			}
+			// 其余入口逐个加载，只要一个被 @SideOnly(CLIENT) 剔除，专用服务端就无法加载这个 jar。
+			if pc.sideOnlyClient {
+				sig.legacyClientEntry = true
+				sig.HasClientEntrypointOnly = true
+			}
+		}
 		parsedClasses[className] = pc
 
 		isClientMixin := pc.HasMixinAnnotation && isDeclaredClientMixin(className, meta)

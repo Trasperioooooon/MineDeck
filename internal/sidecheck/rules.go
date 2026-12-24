@@ -168,7 +168,8 @@ var builtinLoaderIDs = map[string]struct{}{
 	"modloader":             {},
 }
 
-func isBuiltinLoaderID(id string) bool {
+// IsBuiltinLoaderID 判断整合包转换时可由加载器或运行环境直接提供的依赖。
+func IsBuiltinLoaderID(id string) bool {
 	_, ok := builtinLoaderIDs[strings.ToLower(strings.TrimSpace(id))]
 	return ok
 }

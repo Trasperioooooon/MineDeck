@@ -45,7 +45,7 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 		"account.openfrp.authorize", "account.openfrp.cancel", "account.natfrp.connect",
 		"account.disconnect", "account.tunnel.create", "account.tunnel.import", "account.tunnel.delete",
 		"tunnel.move",
-		"instance.import", "instance.import.scan", "instance.import.discard", "instance.import.create",
+		"instance.import", "instance.import.scan", "instance.import.convert", "instance.import.discard", "instance.import.create",
 		"instance.import.pending", "instance.import.pending.resolve",
 		"toolbox.serverpack.import", "toolbox.serverpack.trust",
 		"app.trustedhost.remove",
@@ -61,7 +61,7 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 	wantStrictLocal := []string{
 		"mcp.set", "mcp.token.reset", "mcp.config", "mcp.open",
 		"world.import.scanpath", "world.launchers.list", "world.launchers.add", "world.launchers.remove",
-		"java.add", "ai.readfiles.set", "toolbox.serverpack.save",
+		"java.add", "ai.readfiles.set", "toolbox.serverpack.save", "toolbox.serverpack.supplement",
 		"app.relocate.execute", "host.pickdir", "host.openpath",
 		"instance.opendir", "instance.backup.saveas", "instance.files.saveas",
 		"music.sources", "music.start", "music.system.confirm",
