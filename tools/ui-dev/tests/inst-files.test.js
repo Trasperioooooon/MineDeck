@@ -1318,6 +1318,89 @@ module.exports = {
     t.eq([lastUpload(t).names, lastUpload(t).cut], [["c.txt"], true], "上传断了，传完的那个留下");
   },
 
+  "正在上传时告诉宿主，传完、失败、取消、离开以后告诉它没有了；每次加载页面先报一次没有": async t => {
+    t.allowStatus(507); // 故意让它传不成的那一次
+    const page = await openFiles(t, FORGE, { host: true });
+    const held = () => page.evaluate(() => window.__held.splice(0));
+    t.eq(await held(), [false], "页面一加载就报没有");
+    const done = async what => { await t.until(async () => (await page.evaluate(() => window.__held.length)) === 2, `${what}：报了两次`); t.eq(await held(), [true, false], what); };
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    t.eq(await page.evaluate(() => window.__held), [true], "开始传：报有（只说有没有，不带别的）");
+    await t.state({ files: { uploadHold: 0 } });
+    await done("传完");
+    await settle(page);
+    await startUpload(t, page, ["c.txt", "d.txt"]);
+    await t.state({ files: { uploadErr: "磁盘空间不足", uploadHold: 0 } });
+    await done("没传成");
+    await settle(page);
+    await startUpload(t, page, ["e.txt", "f.txt"]);
+    await page.click('.fm-foot [aria-label="取消上传"]');
+    await done("取消");
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold") || "") === "", "又能传了");
+    await settle(page);
+    await startUpload(t, page, ["g.txt", "h.txt"]);
+    await goTabBtn(page, "console");
+    await waitDlg(page, "文件正在上传");
+    t.eq(await page.evaluate(() => window.__held), [true], "问着的时候还算有");
+    await page.click('#dialogs [data-key="leave"]');
+    await onTab(page, "console");
+    await done("离开");
+    await page.reload();
+    await page.waitForSelector("#pages > .pg");
+    t.eq(await held(), [false], "重新加载：先报没有");
+  },
+
+  "从托盘选了「全部停止并退出」：正在上传先问；继续上传就不退，选离开直接停服退出、不再问关窗；问着的时候改从托盘退、问着时传完了也一样": async t => {
+    const page = await openFiles(t, FORGE, { host: true });
+    const host = () => page.evaluate(() => window.__host.splice(0));
+    const ask = o => page.evaluate(x => { window.__mdCloseAsk({ tray: true, running: 2, ...x }); }, o);
+    const quit = async what => {
+      await t.until(async () => (await page.evaluate(() => window.__host.slice())).includes("hostWinQuit"), `${what}：退出`);
+      await noDlg(page);
+      t.eq((await host()).filter(x => x !== "hostCloseAck"), ["hostWinQuit"], `${what}：直接退出，没有别的框`);
+    };
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await host();
+    await ask({ quit: true });
+    await waitDlg(page, "文件正在上传");
+    t.eq(await host(), ["hostCloseAck"], "框弹出来就回");
+    await ask({ quit: true });
+    t.eq([await host(), await page.locator("#dialogs .k-dlg").count()], [["hostCloseAck"], 1], "又点一次：照样回，不叠框");
+    await page.click('#dialogs [data-key="stay"]');
+    await noDlg(page);
+    t.eq([await host(), uploading(t)], [[], true], "继续上传：不退出");
+    await ask({ quit: true });
+    await waitDlg(page, "文件正在上传");
+    await host();
+    await page.click('#dialogs [data-key="leave"]');
+    await quit("选离开");
+    await t.until(() => (lastUpload(t) || {}).cut === true, "上传断了");
+
+    // 先是关窗口问出来的框，开着时又从托盘选了退出：照后一次的意思，不再问服务器停不停
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold") || "") === "", "又能传了");
+    await settle(page);
+    await startUpload(t, page, ["c.txt", "d.txt"]);
+    await ask({});
+    await waitDlg(page, "文件正在上传");
+    await ask({ quit: true });
+    await ask({}); // 再按一次关窗，不会把托盘那次的意思冲掉
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 1, "还是一个框");
+    await host();
+    await page.click('#dialogs [data-key="leave"]');
+    await quit("关窗的框开着时改从托盘退");
+
+    // 问着的时候传完了：接着退出
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold") || "") === "", "又能传了");
+    await settle(page);
+    await startUpload(t, page, ["e.txt", "f.txt"]);
+    await ask({ quit: true });
+    await waitDlg(page, "文件正在上传");
+    await host();
+    await t.state({ files: { uploadHold: 0 } });
+    await quit("问着时传完了");
+    t.eq([lastUpload(t).names, lastUpload(t).cut], [["e.txt", "f.txt"], undefined], "都传完了，没断过");
+  },
+
   "换标签、标题栏的 × 已经把确认框问出来了，宿主又来问关窗：框开着就回一声，答完接着走这次关窗；页面上别的框不算": async t => {
     const page = await openFiles(t, FORGE, { host: true });
     const host = () => page.evaluate(() => window.__host.splice(0));

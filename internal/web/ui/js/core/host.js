@@ -99,8 +99,22 @@ export function ready() {
   requestAnimationFrame(() => requestAnimationFrame(() => call("hostReady")));
 }
 
+let heldTold = null; // 最近一次告诉宿主的，还没告诉过是 null
+/**
+ * 告诉宿主有没有离开就会中断的事（文件管理正在上传）：没有服务器在运行时关窗口、从托盘退出，宿主本来直接就退了，有的话它才先来问。
+ * 只说有没有，变了才说；页面一加载先说一次没有（main.js），上一次页面留下的不算数。浏览器里什么都不做。
+ */
+export function reportHeld(on) {
+  if (heldTold === !!on) return;
+  heldTold = !!on;
+  if (isWindow) call("hostPageHeld", heldTold);
+}
+
 let closeAsk = () => {};
-/** 窗口版里关窗确认入口：宿主在关窗前调 window.__mdCloseAsk({ tray, running })。浏览器里不挂全局回调。 */
+/**
+ * 窗口版里关窗确认入口：宿主在关窗、从托盘退出以前调 window.__mdCloseAsk({ tray, running, quit })，
+ * quit 为真是从托盘菜单选了「全部停止并退出」。浏览器里不挂全局回调。
+ */
 export function onCloseAsk(fn) {
   closeAsk = typeof fn === "function" ? fn : () => {};
   if (isWindow) window.__mdCloseAsk = opts => closeAsk(opts || {});

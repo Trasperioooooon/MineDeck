@@ -93,6 +93,7 @@ mountTitlebar(document.getElementById("titlebar"), {
 // 启动画面（窗口版冷启动）：先挂上第一帧（--bg 底色和第一行方块）再调 host.ready()，避免窗口现身时先闪空页面
 mountSplash(document.getElementById("splash"), { pages });
 host.ready(); // 冷启动：画出两帧再叫窗口现身，不等后端的数据
+host.reportHeld(false); // 刚加载，没有离开就会中断的事：刷新以前还没传完的不能一直算着
 
 function startApp() {
   if (appStarted) return;
@@ -175,6 +176,7 @@ function startApp() {
     shell,
     ask: askLeave,
     askStop: askLeaveUpload,
+    onRunning: host.reportHeld,
   });
 }
 

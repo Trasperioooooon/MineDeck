@@ -16,7 +16,7 @@ import { configure } from "./js/core/api.js";
 import * as router from "./js/core/router.js";
 const T = window.T = {
   asks: [], answer: "cancel", askWait: null, failedAfterLeave: [], pages: {}, prevA: null,
-  stopAsks: 0, answerStop: null,
+  stopAsks: 0, answerStop: null, running: [],
   go: router.go, current: router.current, confirmLeave: router.confirmLeave, reload: router.reload,
 };
 configure({ failedAfterLeave: e => T.failedAfterLeave.push({ name: e.name, status: e.status, raw: e.raw }) });
@@ -41,6 +41,7 @@ router.start({
     T.answerStop = r;
     over.addEventListener("abort", () => r(over.reason), { once: true });
   }),
+  onRunning: on => { T.running.push(on); },
 });
 </script></body></html>`;
 
@@ -598,6 +599,37 @@ module.exports = {
     await page.evaluate(() => { window.T.go("/b"); window.T.reload(); window.T.pages.a.dirty = 1; });
     await page.waitForTimeout(150);
     t.eq([...await at(page), await page.evaluate(() => [window.T.pages.a.id, window.T.pages.a.dirty])], ["#/a", "A2", [2, 1]], "A 没有重装，修改还在");
+  },
+
+  "有没有离开就会中断的事（onRunning）：从没有变成有、从有变回没有各报一次；做完、没做成、选离开、整块换走都会变回没有": async t => {
+    const page = await harness(t, "#/a");
+    const told = () => page.evaluate(() => window.T.running.splice(0));
+    t.eq(await told(), [], "一开始没有，不报");
+    // 两件一起做：只报一次有，都做完才报没有
+    await page.evaluate(() => { const a = window.T.pages.a; a.run(); window.__off1 = a.off; a.run(); });
+    t.eq(await told(), [true], "两件一起：报一次有");
+    await page.evaluate(() => window.__off1());
+    t.eq(await told(), [], "还有一件在做");
+    await page.evaluate(() => { const a = window.T.pages.a; a.off({ stay: true }); a.off(); window.__off1(); });
+    t.eq(await told(), [false], "都完了才报没有；重复注销不再报");
+    // 选离开：答完的那一刻已经报过没有了（关窗口紧接着就要用）
+    await page.evaluate(() => window.T.pages.a.run());
+    t.eq(await told(), [true], "又有了");
+    t.eq(await page.evaluate(async () => {
+      const p = window.T.confirmLeave().then(ok => [ok, ...window.T.running.splice(0)]);
+      window.T.answerStop("leave");
+      return p;
+    }), [true, false], "选离开：答完就是没有");
+    // 整页换走、没人注销的：跟着页面一起没有了
+    await page.evaluate(() => window.T.pages.a.run());
+    await page.click("#to-b");
+    await t.until(() => page.evaluate(() => window.T.stopAsks === 2), "问了");
+    await page.evaluate(() => { window.T.answerStop("leave"); });
+    await page.waitForFunction(() => window.T.pages.b);
+    t.eq(await told(), [true, false], "换走以后没有了");
+    // 没保存的修改不算
+    await page.evaluate(() => { window.T.pages.b.dirty = 1; });
+    t.eq([await page.evaluate(() => { window.T.answer = "cancel"; return window.T.confirmLeave(); }), await told()], [false, []], "没保存的修改不报");
   },
 
   "只收起页里的一块（within）：只问没保存的修改；这时又真要离开的，等它答完接着问离开就会中断的事": async t => {

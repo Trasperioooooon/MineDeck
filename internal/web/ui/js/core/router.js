@@ -68,7 +68,7 @@ function newLife(parent) {
       life.cleanups.clear();
       life.guards.clear();
       if (parent) parent.kids.delete(life);
-      settleStop();
+      runningChanged();
     },
   };
   if (parent && parent.dead) life.end();
@@ -170,7 +170,8 @@ function makeCtx(life, { el, params, shell }) {
     guard(g) {
       if (life.dead) return () => {};
       life.guards.add(g);
-      return ({ stay = false } = {}) => { if (life.guards.delete(g)) settleStop(stay); };
+      if (g.stop) runningChanged();
+      return ({ stay = false } = {}) => { if (life.guards.delete(g)) runningChanged(stay); };
     },
     child(childEl) {
       const kid = newLife(life);
@@ -200,15 +201,21 @@ const dirtyOf = life => guardsOf(life).map(([g, l]) => [g, dirtyNow(g), l]).filt
 const runningOf = life => guardsOf(life).filter(([g]) => g.stop); // 离开就会中断的事
 const heldUp = life => dirtyOf(life).length > 0 || runningOf(life).length > 0; // 离开以前有没有要问的
 
-let opts = null; // start 交进来的：el、routes、aliases、fallback、shell、ask、askStop
+let opts = null; // start 交进来的：el、routes、aliases、fallback、shell、ask、askStop、onRunning
 let cur = null; // 现在这一页：{ route, path, params, idx, life, ctx, el, inst }
 let bypass = false; // 问过了、要刷新时不让 beforeunload 再问一遍
 let leaving = null; // 正在问（或者正在存、正在丢）的那一次：{ p, within, box: 现在开着的框, watch: 要知道框开了的 onAsk }
 let stopAsk = null; // 正开着问「离开就会中断」的框：{ life, over }
+let running = false; // 现在这一页有没有离开就会中断的事（最近一次报给 onRunning 的）
 
-// 登记的那件事注销了、或者它那一块换走了：正为它开着的框没有意义了，照 over 的 reason 收掉。
-// 做完了、换走了的放行；没做成的（stay）留在原处，让人看得见报错
-function settleStop(stay) {
+// 离开就会中断的事开始了、注销了，或者它那一块换走了：有没有变了就报出去；正为它开着的框没有意义了，照 over 的 reason 收掉——
+// 做完了、换走了的放行，没做成的（stay）留在原处，让人看得见报错
+function runningChanged(stay) {
+  const on = !!cur && runningOf(cur.life).length > 0;
+  if (on !== running) {
+    running = on;
+    if (opts.onRunning) call(() => opts.onRunning(on));
+  }
   if (stopAsk && !runningOf(stopAsk.life).length) stopAsk.over.abort(stay ? "stay" : "leave");
 }
 
@@ -265,6 +272,7 @@ async function ask(life, turn) {
       l.guards.delete(g); // 页面那边要等请求真断了才注销：这里先拿掉，紧接着再问一次离开时（关窗口会问两次）不算它还在做
       try { g.stop(); } catch (e) { reportError(e); }
     }
+    runningChanged();
   }
   return true;
 }
@@ -507,6 +515,7 @@ function load(route) {
  *   ask       有没保存的修改时问用户：ask({ count }) → Promise<"cancel" | "discard" | "save">
  *   askStop   有离开就会中断的事时问用户：askStop({ over }) → Promise<"leave" | "stay">。over 是信号：问着的时候那件事自己结束了就断开，
  *             reason 是该怎么收场（"leave" | "stay"），框照它自己收掉
+ *   onRunning 现在这一页离开就会中断的事从没有变成有、从有变回没有时各调一次：onRunning(有没有)。窗口版据此告诉宿主（main.js）
  */
 export function start(o) {
   opts = {

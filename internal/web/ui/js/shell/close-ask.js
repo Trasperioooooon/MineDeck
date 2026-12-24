@@ -1,4 +1,4 @@
-// 窗口版关窗确认（commons.html M_closeask、前端结构第八节）。
+// 窗口版关窗、从托盘退出的确认（commons.html M_closeask、前端结构第八节）。
 // 收到宿主 __mdCloseAsk 后依次过离开前拦（未保存的修改、正在上传的文件）与关窗确认，不叠第二个弹窗；框真弹出来了才回 host.closeAck()
 // （后端改动清单 B2-14：宿主据此知道页面活着，3 秒等不到回音，下一次关窗直接退出，不把窗口困住）。
 
@@ -11,7 +11,7 @@ import { createSwitch } from "../kit/switch.js";
 import { toastErr } from "../kit/toast.js";
 
 let active = null; // 已经打开的关窗确认：{ promise, focusSafe }
-let asking = false; // 正在走离开前拦或弹窗流程
+let flow = null; // 正在走的这一次关窗（离开前拦、关窗确认）：宿主给的 { tray, running, quit }
 
 /**
  * 关窗引出来的框（kit/confirm.js 的 confirm 返回的那个）记成窗口本身的事：正看着云服务器时也照常显示在最上面，不被推迟
@@ -123,21 +123,26 @@ export function installCloseAsk({ confirmLeave } = {}) {
       host.closeAck();
       return;
     }
-    if (asking) { askLeave(); return; } // 上一次还没走完：加入正在问的那一次，只为了回执，去留由上一次接着办
-    asking = true;
+    const now = { tray: opts.tray !== false, running: Number(opts.running) || 0, quit: opts.quit === true };
+    if (flow) {
+      // 上一次还没走完：不另起一次，照这一次给的情形接着办（从托盘选过退出的一直算）；加入正在问的那一次，只为了回执
+      Object.assign(flow, now, { quit: flow.quit || now.quit });
+      askLeave();
+      return;
+    }
+    flow = now;
     try {
       if (!(await askLeave())) return;
-      const tray = opts.tray !== false;
-      const running = Number(opts.running) || 0;
-      if (running <= 0) {
+      // 从托盘选了「全部停止并退出」的已经拿过主意，不再问服务器停不停；没有服务器在运行的也没什么要问
+      if (flow.quit || flow.running <= 0) {
         host.winQuit();
         return;
       }
-      const shown = openCloseAsk({ tray, running });
+      const shown = openCloseAsk(flow);
       if (active) host.closeAck();
       await shown;
     } finally {
-      asking = false;
+      flow = null;
     }
   });
 }
