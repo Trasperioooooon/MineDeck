@@ -524,7 +524,7 @@ func TestCustomFrpcExtractFailureLeavesNothing(t *testing.T) {
 	file := "/fatedier/frp/releases/download/v" + frpVersion + "/frp_" + frpVersion + "_windows_amd64.zip"
 	f.set(func(f *frpcFake) {
 		f.files[file] = bad
-		f.files["/https://github.com"+file] = bad // ghfast.top / gh-proxy.com 是把 GitHub 地址整个接在后面
+		f.files["/https://github.com"+file] = bad // gh-proxy.com 是把 GitHub 地址整个接在后面
 	})
 	dir := frpcDir("custom")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

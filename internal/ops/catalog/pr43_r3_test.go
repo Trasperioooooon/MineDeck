@@ -58,7 +58,7 @@ func TestPR43R3_M1_AIViewCanManageOnAllOps(t *testing.T) {
 		Dir:     filepath.Join(app.Base, "data", "ai"),
 		Keys:    &r3MemKeys{},
 		HTTP:    profileOfflineHTTP(),
-		Mirrors: dl.GHMirrors,
+		Mirrors: dl.PriceMirrors,
 	})
 	reg := New(Env{Mgr: mgr, Tun: tunnel.NewManager(), AI: aiSvc, Port: 27333})
 	ctx := context.Background()

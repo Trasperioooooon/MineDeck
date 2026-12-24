@@ -245,7 +245,7 @@ func TestListInstancesUnauthorizedOmitsDuplicates(t *testing.T) {
 		t.Fatal("前置条件：mgr 应有重名跳过记录")
 	}
 	tun := tunnel.NewManager()
-	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai-unauth"), Keys: app.Secrets(), HTTP: e.dials.client(), Mirrors: dl.GHMirrors})
+	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai-unauth"), Keys: app.Secrets(), HTTP: e.dials.client(), Mirrors: dl.PriceMirrors})
 	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: 27333})
 	e.h = New(mgr, tun, reg, catalog.NewAssistant(reg, aiSvc, Token))
 	e.mgr = mgr

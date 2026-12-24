@@ -39,7 +39,7 @@ func TestListInstancesIncludesSkippedDuplicates(t *testing.T) {
 	}
 	t.Cleanup(func() { mgr.ShutdownAll(time.Second) })
 	tun := tunnel.NewManager()
-	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai2"), Keys: app.Secrets(), HTTP: e.dials.client(), Mirrors: dl.GHMirrors})
+	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai2"), Keys: app.Secrets(), HTTP: e.dials.client(), Mirrors: dl.PriceMirrors})
 	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: 27333})
 	e.h = New(mgr, tun, reg, catalog.NewAssistant(reg, aiSvc, Token))
 	e.mgr = mgr
@@ -115,7 +115,7 @@ func TestSettingsPreviewAndSaveMatchOnLog4j(t *testing.T) {
 	}
 	t.Cleanup(func() { mgr.ShutdownAll(time.Second) })
 	tun := tunnel.NewManager()
-	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai3"), Keys: app.Secrets(), HTTP: e.dials.client(), Mirrors: dl.GHMirrors})
+	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai3"), Keys: app.Secrets(), HTTP: e.dials.client(), Mirrors: dl.PriceMirrors})
 	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: 27333})
 	e.h = New(mgr, tun, reg, catalog.NewAssistant(reg, aiSvc, Token))
 	e.mgr = mgr
