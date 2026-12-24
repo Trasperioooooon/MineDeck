@@ -17,9 +17,9 @@ import { installTip } from "./kit/tip.js";
 import { toastErr } from "./kit/toast.js";
 import { needsAsk as needsDefenderAsk } from "./parts/defender.js";
 import { mountCloudShell } from "./shell/cloud.js";
-import { installCloseAsk } from "./shell/close-ask.js";
+import { installCloseAsk, markWindowDialog } from "./shell/close-ask.js";
 import { mountDock } from "./shell/dock.js";
-import { askLeave } from "./shell/guard.js";
+import { askLeave, askLeaveUpload } from "./shell/guard.js";
 import { finishLogin, openLogin } from "./shell/login.js";
 import { mountScale } from "./shell/scale.js";
 import { mountSplash } from "./shell/splash.js";
@@ -87,7 +87,7 @@ if (env.isWindow) router.loadStyles(["parts/cloud-shell.css"]).catch(reportError
 // 引导页（包括同意协议以后的排除项那一页）还开着时也算没走完：那时主路由还没起，胶囊里的「管理云服务器…」会落空（12-19 Codex 审查）
 const cloud = mountCloudShell({ pages, needsWelcome: () => welcomeActive || needsWelcome(appInfo.value) });
 mountTitlebar(document.getElementById("titlebar"), {
-  beforeClose: () => (appInfo.value?.config?.minimizeToTray ? true : router.confirmLeave()),
+  beforeClose: () => (appInfo.value?.config?.minimizeToTray ? true : router.confirmLeave({ onAsk: markWindowDialog })),
   afterLogo: bar => cloud.mountPill(bar),
 });
 // 启动画面（窗口版冷启动）：先挂上第一帧（--bg 底色和第一行方块）再调 host.ready()，避免窗口现身时先闪空页面
@@ -174,6 +174,7 @@ function startApp() {
     fallback: "/",
     shell,
     ask: askLeave,
+    askStop: askLeaveUpload,
   });
 }
 

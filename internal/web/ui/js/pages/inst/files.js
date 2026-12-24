@@ -696,7 +696,7 @@ export function mount(ctx, shell) {
   async function closeFile({ quiet = false } = {}) {
     if (view !== "edit" || !ed) return true;
     if (ed.dirty()) {
-      const okLeave = await ctx.wait(router.confirmLeave());
+      const okLeave = await ctx.wait(router.confirmLeave({ within: true })); // 人还在这一页：正在上传的不受影响，不问它
       if (!okLeave) return false;
     }
     const sb = ed.savebar;
@@ -1388,11 +1388,14 @@ export function mount(ctx, shell) {
     const ac = new AbortController();
     const sizes = okFiles.map(f => f.file.size);
     prog = { what: "上传", i: 1, n: okFiles.length, name: okFiles[0] ? okFiles[0].rel.split("/").pop() : "", done: 0, total, canCancel: true, cancel: () => ac.abort() };
+    // 传着的时候离开（换页、换标签、关窗口、刷新）会断掉它：先问一声，选了离开才停。打开、关掉编辑区和换文件夹不断它，不问
+    const offGuard = ctx.guard({ stop: () => ac.abort() });
     paintActs();
     paintFoot();
     const before = entries().map(x => x.name);
     let res = null;
     let cancelled = false;
+    let failed = false;
     try {
       res = await ctx.api.upload(`${API}/upload?path=${enc(here)}&mode=${enc(sheet.mode())}`, fd, {
         signal: ac.signal,
@@ -1408,11 +1411,12 @@ export function mount(ctx, shell) {
     } catch (e) {
       if (isLeft(e)) throw e;
       if (e && e.name === "AbortError") cancelled = true;
-      else toastErr("上传失败", e);
+      else { failed = true; toastErr("上传失败", e); }
     } finally {
       prog = null;
       footKey = "";
       if (alive) { paintActs(); paintFoot(); }
+      offGuard({ stay: failed });
     }
     if (path.join("/") === here) await reloadAdding(before);
     if (cancelled) { flash("已取消上传，已完成的文件已保留"); return; }

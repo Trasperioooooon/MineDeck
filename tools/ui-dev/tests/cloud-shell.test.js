@@ -577,6 +577,42 @@ module.exports = {
     await page.evaluate(() => { document.querySelector("#dialogs > .k-mask .k-dlg-acts .k-btn")?.click(); });
   },
 
+  "云服务器外壳：看着云服务器时点标题栏的 ×，本机还在传文件、有没保存的修改时问离开的框照常显示，不藏在下面": async t => {
+    const FORGE = "机械动力整合包";
+    const page = await openWithPill(t, `#/inst/${encodeURIComponent(FORGE)}/files`);
+    await page.waitForSelector(".fm-list .fm-row[data-n]");
+    await page.waitForTimeout(400);
+    await t.state({ files: { uploadHold: 1 } });
+    await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", [{ name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("a") }]);
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(() => !!t.mock.state.files.uploadGo, "上传停在半路");
+    await page.click('.fm-row[data-n="eula.txt"] .fm-nm');
+    await page.waitForSelector(".fm-ed .px-ed");
+    await page.fill(".px-ed", "eula=true\n# 改了\n");
+    await page.waitForSelector(".k-sbar.is-dirty");
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-iframe");
+    t.ok(t.mock.state.files.uploadGo, "切过去以后本机接着传");
+
+    // 最上面那个框叫什么、看不看得见、点不点得到
+    const box = () => page.evaluate(() => {
+      const m = document.querySelector("#dialogs > .k-mask:not(.is-leave)");
+      if (!m) return null;
+      const b = m.querySelector(".k-dlg-acts .k-btn"), r = b.getBoundingClientRect();
+      return [m.querySelector(".k-dlg-title").textContent, getComputedStyle(m).display !== "none" && !m.inert, b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))];
+    });
+    await page.click("#titlebar .tb-close");
+    await page.waitForTimeout(300); // 等入场动画走完再量点不点得到
+    t.eq(await box(), ["有未保存的修改", true, true], "没保存的修改先问，看得见");
+    await page.click('#dialogs [data-key="discard"]');
+    await t.until(async () => ((await box()) || [])[0] === "文件正在上传", "接着问上传");
+    await page.waitForTimeout(300);
+    t.eq(await box(), ["文件正在上传", true, true], "正在上传的也看得见");
+    await page.click('#dialogs > .k-mask:not(.is-leave) [data-key="stay"]');
+    await t.until(async () => (await box()) === null, "继续上传：框收掉");
+    t.eq([await page.evaluate(() => window.__host.includes("hostWinClose")), !!t.mock.state.files.uploadGo], [false, true], "没关窗口，还在传");
+  },
+
   "云服务器外壳：换台时旧台的卡立刻换掉，旧卡上的键不再作用到旧台": async t => {
     const OSAKA = "c9d0e1f2";
     await t.state({

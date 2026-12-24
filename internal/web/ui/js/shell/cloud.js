@@ -112,7 +112,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
 
   const serverOf = id => servers.find(s => s.id === id) || null;
 
-  // 本机的业务对话框（删除确认、表单之类）。窗口本身的关窗确认和关窗时的「有未保存的修改」打了 is-window，不算
+  // 本机的业务对话框（删除确认、表单之类）。窗口本身的关窗确认和关窗时问离开的框（「有未保存的修改」「文件正在上传」）打了 is-window，不算
   const localDialogs = () => [...document.querySelectorAll("#dialogs > .k-mask:not(.is-leave):not(.is-window)")];
 
   // 看着云服务器时，本机新弹的对话框不在云服务器界面上弹：藏起来（display: none + inert，按键也不接），

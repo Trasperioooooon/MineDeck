@@ -1,4 +1,4 @@
-// 离开前拦弹窗（MASTER 第 11.2 节、前端结构第四节）：页面有未保存的修改时统一弹窗确认。
+// 离开前拦弹窗（MASTER 第 11.2 节、前端结构第四节）：页面有未保存的修改、文件管理正在上传时统一弹窗确认。
 
 import { confirm } from "../kit/confirm.js";
 
@@ -19,4 +19,25 @@ export function askLeave({ count } = {}) {
     focus: "save",
     cancelKey: "cancel",
   });
+}
+
+/**
+ * 弹出「文件正在上传」确认框，返回 "leave" | "stay"；按 Esc、点遮罩同「继续上传」。
+ * over：这次上传自己结束时断开的信号，reason 是 "leave"（传完了，放行）或 "stay"（没传成，留在原处）：
+ * 这时选哪个都没有意义了，框照它自己收掉。
+ */
+export function askLeaveUpload({ over } = {}) {
+  const p = confirm({
+    width: 380,
+    title: "文件正在上传",
+    body: "离开此页将取消尚未传完的文件，已传完的文件会保留。",
+    buttons: [
+      { key: "leave", label: "离开", tone: "soft-danger" },
+      { key: "stay", label: "继续上传", tone: "primary" },
+    ],
+    focus: "stay",
+    cancelKey: "stay",
+  });
+  if (over) over.addEventListener("abort", () => p.api.close(over.reason), { once: true });
+  return p;
 }

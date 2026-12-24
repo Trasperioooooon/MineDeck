@@ -9237,9 +9237,10 @@ async function startflowHandler(state, req, res, p, m, seg) {
 // 任务占着（files.busy）时写接口回 400；新起的名字过 Windows 的规矩、同一层只差大小写算重名；落点同名的加「 (2)」；最近删除留 10 次。
 // 复制、压缩、解压是后台任务（task-files-N，kind "files"）：每查一次往前走一步，第二次查完成；files.hold 为 true 时停在半路。
 // /__mock/state 的 files：{ reset: true 回到初始, lanRead, lanWrite, busy: { 服务器名: "还原备份" }（空串清掉）, hold, failNext: "copy" | "zip" | "unzip", failWhy: 那一次的报错原句（不给是磁盘满了那句）,
-//   listMax: 一层最多列几项（默认 10000，测「仅列出前 N 项」用）, uploadLimit: 单次上传上限（字节，默认 4 GB，测超限用）, saveAs: "fallback" | "cancel" | "busy"（上一个系统对话框还开着，409） | 路径（本机另存为的结果，默认存进下载文件夹）,
+//   listMax: 一层最多列几项（默认 10000，测「仅列出前 N 项」用）, uploadLimit: 单次上传上限（字节，默认 4 GB，测超限用）,
+//   uploadHold: N 上传停在半路：前 N 个已经放好，这时断开（取消、离开这一页）就只有这 N 个；写 0 放行，照常传完, uploadErr: 放行时后面的不传、改报这一句（一次）, saveAs: "fallback" | "cancel" | "busy"（上一个系统对话框还开着，409） | 路径（本机另存为的结果，默认存进下载文件夹）,
 //   tree: { 服务器名: [节点…] } 整棵换掉（节点 { n, d?, s?, t?, c?, text?, link?, zipOf? }，t 是毫秒）, text: { 服务器名: { 相对路径: 内容 } } 改文本 }；
-// 响应里的 files.last 是最近一次写请求 { op, inst, body }，files.downloads 是下载记录 { inst, paths, lan }，files.uploads 是收到的上传 { inst, path, mode, names }
+// 响应里的 files.last 是最近一次写请求 { op, inst, body }，files.downloads 是下载记录 { inst, paths, lan }，files.uploads 是收到的上传 { inst, path, mode, names }（半路断开的多一个 cut: true；断开、报错的 names 只有放好的那几个）
 const FM_LIST_MAX = 10000;
 const FM_EDIT_MAX = 2 * 1048576;
 const FM_UPLOAD_LIMIT = 4 * 1073741824;
@@ -9346,7 +9347,7 @@ function fmDefaultTree(i) {
 }
 
 function newFilesState() {
-  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", failWhy: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, saveAs: "", seq: 0, trashSeq: 0,
+  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", failWhy: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, uploadHold: 0, uploadErr: "", uploadGo: null, saveAs: "", seq: 0, trashSeq: 0,
     last: null, downloads: [], uploads: [] };
 }
 function filesMockState(state, b) {
@@ -9361,6 +9362,8 @@ function filesMockState(state, b) {
   if ("listMax" in b) f.listMax = Math.max(1, +b.listMax || FM_LIST_MAX);
   if ("saveAs" in b) f.saveAs = String(b.saveAs || "");
   if ("uploadLimit" in b) f.uploadLimit = Math.max(1, +b.uploadLimit || FM_UPLOAD_LIMIT);
+  if ("uploadErr" in b) f.uploadErr = String(b.uploadErr || "");
+  if ("uploadHold" in b) { f.uploadHold = Math.max(0, +b.uploadHold || 0); if (!f.uploadHold && f.uploadGo) f.uploadGo(); }
   if (b.tree) for (const [n, nodes] of Object.entries(b.tree)) f.trees[n] = JSON.parse(JSON.stringify(nodes));
   if (b.text) for (const [n, map] of Object.entries(b.text)) {
     const i = state.instances.find(x => x.name === n); if (!i) continue;
@@ -9872,19 +9875,33 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     const pl = fmPlacer(dest, mode), saved = [], renamed = [];
     const skipped = chk.refused.map(x => [...dest.parts, x.name].join("/"));
     let size = 0;
-    for (const e of chk.ok) {
-      const leaf = e.segs[e.segs.length - 1], data = e.part.data;
-      const text = fmIsTextName(leaf) && data.length < 65536 ? data.toString("utf8") : undefined;
-      const to = pl.place(e.segs, { n: leaf, s: data.length, ...(text !== undefined ? { text } : {}) });
-      if (!to) { skipped.push([...dest.parts, ...e.segs].join("/")); continue; }
-      saved.push(to);
-      const want = [...dest.parts, ...e.segs].join("/");
-      if (to !== want && to.toLowerCase() !== want.toLowerCase()) renamed.push({ from: want, to });
-      size += data.length;
+    const put = list => {
+      for (const e of list) {
+        const leaf = e.segs[e.segs.length - 1], data = e.part.data;
+        const text = fmIsTextName(leaf) && data.length < 65536 ? data.toString("utf8") : undefined;
+        const to = pl.place(e.segs, { n: leaf, s: data.length, ...(text !== undefined ? { text } : {}) });
+        if (!to) { skipped.push([...dest.parts, ...e.segs].join("/")); continue; }
+        saved.push(to);
+        const want = [...dest.parts, ...e.segs].join("/");
+        if (to !== want && to.toLowerCase() !== want.toLowerCase()) renamed.push({ from: want, to });
+        size += data.length;
+      }
+    };
+    // 同真后端（instfiles.Upload）：收完一个放一个。停在半路时前几个已经放好了，断开、报错都不收回
+    const first = f.uploadHold ? chk.ok.slice(0, f.uploadHold) : [];
+    put(first);
+    let cut = false, why = "";
+    if (f.uploadHold) {
+      cut = await new Promise(r => { f.uploadGo = () => r(false); res.once("close", () => r(true)); });
+      f.uploadGo = null;
+      if (!cut) { why = f.uploadErr; f.uploadErr = ""; }
     }
+    if (!cut && !why) put(chk.ok.slice(first.length));
     if (pl.old.length) fmTrashPush(state, i, pl.old);
-    f.uploads.push({ inst: i.name, path: dest.parts.join("/"), mode, names: incoming.map(x => x.segs.join("/")) });
+    f.uploads.push({ inst: i.name, path: dest.parts.join("/"), mode, names: (cut || why ? first : incoming).map(x => x.segs.join("/")), ...(cut ? { cut: true } : {}) });
     record("upload", { path: dest.parts.join("/"), mode });
+    if (cut) return true; // 对面已经断开，没有回答可给
+    if (why) return err(res, 507, `已保存 ${saved.length} 个文件；${why}`), true;
     return ok(res, { saved, skipped, renamed, size, count: saved.length }), true;
   }
   // 下载：一个文件原样下；文件夹或几项打成 zip

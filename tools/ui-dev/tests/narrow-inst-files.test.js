@@ -203,6 +203,33 @@ module.exports = {
     t.ok((await page.textContent(".fm-tr")).includes("ops.json"), "最近删除里是刚删的那一批");
   },
 
+  "文件页：手机上正在上传时换标签，确认框排得下、点得到；选「继续上传」留下，选「离开」就走": async t => {
+    const page = await openNarrow(t, instUrl(FORGE, "files"), {
+      state: { files: { lanRead: true, lanWrite: true, uploadHold: 1 } },
+    });
+    await page.waitForSelector(".fm-list .fm-row[data-n]");
+    await settle(page);
+    await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", [{ name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("a") }]);
+    await page.waitForSelector("#dialogs .k-dlg");
+    await page.tap('#dialogs [data-key="ok"]');
+    await t.until(() => !!t.mock.state.files.uploadGo, "上传停在半路");
+    const ask = async () => {
+      await page.tap('.in-snav .in-tab[data-tab="console"]');
+      await page.waitForFunction(() => (document.querySelector("#dialogs .k-mask:not(.is-leave) .k-dlg-title") || {}).textContent === "文件正在上传");
+      await page.waitForTimeout(350); // 等确认框的入场动画结束
+    };
+    await ask();
+    const bad = await audit(page, { root: "#dialogs .k-dlg" });
+    t.ok(!bad.length, "确认框排得下：\n" + showBad(bad));
+    await page.tap('#dialogs [data-key="stay"]');
+    await page.waitForFunction(() => !document.querySelector("#dialogs .k-dlg"));
+    t.ok(t.mock.state.files.uploadGo && (await page.textContent(".fm-foot")).includes("正在上传"), "留下：还在传");
+    await ask();
+    await page.tap('#dialogs [data-key="leave"]');
+    await page.waitForSelector('.in-snav .in-tab.is-on[data-tab="console"]');
+    await t.until(() => (t.mock.state.files.uploads.slice(-1)[0] || {}).cut === true, "离开：上传断了");
+  },
+
   "文件页：空文件夹和筛选找不到的样子也排得下": async t => {
     const page = await openNarrow(t, instUrl(PAPER, "files"), {
       state: { files: { lanRead: true, lanWrite: true } },
