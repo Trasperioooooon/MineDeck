@@ -72,7 +72,10 @@ configure({
 host.onOpenURLFailed(e => { toastErr("无法打开链接", e); });
 host.handOffLinks();
 host.guardDrops();
-installCloseAsk({ confirmLeave: router.confirmLeave });
+// 关窗口、从托盘退出以前要问的：正看着云服务器、它的界面在上传时先问它（框弹在里面），答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
+const confirmLeave = async o => await cloud.confirmLeave(o) && router.confirmLeave(o);
+installCloseAsk({ confirmLeave });
+host.onFrameLeave(router.confirmLeave); // 自己装在别人的框里时，外层页面收起这个框以前来问
 
 installTip();
 installHold();
@@ -85,9 +88,16 @@ if (env.isWindow) router.loadStyles(["parts/cloud-shell.css"]).catch(reportError
 // 胶囊也在，菜单里是「本机」和「添加云服务器…」），别处标题栏和原来一样。页面经 ctx.shell.cloud 调它（设置里每行的「连接 / 切换」键）。
 // needsWelcome 交进去：本机还没走完首次引导时不出胶囊，走完引导后不用刷新页面就出现（契约 12-19 第 3 条）
 // 引导页（包括同意协议以后的排除项那一页）还开着时也算没走完：那时主路由还没起，胶囊里的「管理云服务器…」会落空（12-19 Codex 审查）
-const cloud = mountCloudShell({ pages, needsWelcome: () => welcomeActive || needsWelcome(appInfo.value) });
+// 有没有离开就会中断的事：本机这一页的（路由报的）和框里那一页的（外壳报的）合起来告诉宿主
+const held = { page: false, frame: false };
+const tellHeld = (which, on) => { held[which] = on; host.reportHeld(held.page || held.frame); };
+const cloud = mountCloudShell({
+  pages,
+  needsWelcome: () => welcomeActive || needsWelcome(appInfo.value),
+  onHeld: on => tellHeld("frame", on),
+});
 mountTitlebar(document.getElementById("titlebar"), {
-  beforeClose: () => (appInfo.value?.config?.minimizeToTray ? true : router.confirmLeave({ onAsk: markWindowDialog })),
+  beforeClose: () => (appInfo.value?.config?.minimizeToTray ? true : confirmLeave({ onAsk: markWindowDialog })),
   afterLogo: bar => cloud.mountPill(bar),
 });
 // 启动画面（窗口版冷启动）：先挂上第一帧（--bg 底色和第一行方块）再调 host.ready()，避免窗口现身时先闪空页面
@@ -176,7 +186,7 @@ function startApp() {
     shell,
     ask: askLeave,
     askStop: askLeaveUpload,
-    onRunning: host.reportHeld,
+    onRunning: on => tellHeld("page", on),
   });
 }
 

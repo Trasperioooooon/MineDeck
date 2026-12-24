@@ -1,6 +1,6 @@
 // 云服务器外壳（草图 design-system/redesign/cloud.js、cloud.css，说明 docs/计划/2026-12-15-云服务器连接-草图说明.md 第二、三节）：
 // 标题栏的「现在管的是哪台」切换胶囊、点开的菜单、标题栏下面装远端界面的框、各种连接状态卡、切回本机、
-// 看着云服务器时的状态轮询，以及框里发来的 minedeck:open-url、minedeck:leave 消息。
+// 看着云服务器时的状态轮询，以及和框里那一页来往的 minedeck:… 消息（外链、切回本机、有没有在上传、能不能走）。
 // 只在本机的 Windows 窗口里出现（程序信息到了、env.isWindow && env.isLocal && !env.isLinux、不是无界面版、平台是 Windows，
 // 同设置页「云服务器」这一类的可见条件，判断共用 core/env.js 的 cloudEligible）；条件成立胶囊就一直显示
 // （一台都没登记时菜单里是「本机」和「添加云服务器…」），只有本机还没走完首次引导时不出。
@@ -36,6 +36,8 @@ import { createSwitch } from "../kit/switch.js";
 import { errSummary, toast } from "../kit/toast.js";
 
 const POLL_MS = 5000; // 看着云服务器时每 5 秒同步一次状态
+const FRAME_REPLY_MS = 500; // 来问框里那一页能不能走，这么久没应一声就当它没反应了，照常收起（见 askFrame）
+const FRAME_STUCK_MS = 3000; // 应了声、却过了这么久还没有框弹出来：再要走就放行。同宿主等回执的时限（cmd/minedeck/tray_windows.go 的 closeAckTimeout）
 const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-downloads"; // 不给 allow-top-navigation 和 allow-popups
 
 // 状态小方点：连上了绿；连接中、等用户拿主意（核对证书/主机密钥、填密码/口令、贴令牌）黄；出错红；还没连过淡
@@ -87,7 +89,11 @@ const addrOf = s => {
   return s.url || "";
 };
 
-export function mountCloudShell({ pages, needsWelcome } = {}) {
+/**
+ * o：pages 本机页面的容器；needsWelcome() 本机还没走完首次引导；
+ * onHeld(有没有) 框里那一页有没有离开就会中断的事（正在上传），变了就调。
+ */
+export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   let barEl = null;
   let pill = null;
   let servers = [];          // 登记的云服务器列表
@@ -109,6 +115,9 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
   let pendingEntry = null;   // { id, seq }：窗口藏着时到了 connected，等窗口回来再取入口
   let rememberPick = null;   // 这一次切台流程里用户在密码卡上拨过的「记住访问密码」（null = 还没拨过，取这台的设置）
   let dialogWatch = null;    // 看着云服务器时盯着本机新弹的对话框
+  let frameHeld = false;     // 框里那一页说它有离开就会中断的事（正在上传）
+  let asked = null;          // 正在问框里那一页能不能走：{ id, p, done, at: 什么时候开始问的, said: 这一声应了没有, timer, watch: 要知道框弹出来的 onAsk, card: 状态卡为它让开了 }
+  let askSeq = 0, goSeq = 0; // 问的编号；用户要去别处的序号（问着时又选了别的，最后一次算数）
 
   const serverOf = id => servers.find(s => s.id === id) || null;
 
@@ -261,8 +270,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
           if (off) return;
           closeMenu();
           if (here) return;
-          if (id === "local") openLocal().catch(reportError);
-          else open(id).catch(reportError);
+          leaveFrame(() => (id === "local" ? openLocal() : open(id)));
         },
       },
         h("span", { class: "cs-mi-ic", html: icon(s ? "cloud" : "monitor") }),
@@ -278,7 +286,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
     if (servers.length) items.push(h("div", { class: "cs-sep" }));
     items.push(h("button", {
       type: "button", class: "cs-mi", role: "menuitem",
-      onclick: () => { closeMenu(); openLocal().catch(reportError); router.go("/settings/cloud"); },
+      onclick: () => { closeMenu(); leaveFrame(goSettings); },
     },
       h("span", { class: "cs-mi-ic", html: icon(servers.length ? "gear" : "plus") }),
       h("span", { class: "cs-mi-n", text: servers.length ? "管理云服务器…" : "添加云服务器…" }),
@@ -374,12 +382,75 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
 
   // 收起框：先清掉 src 再移除，免得后台还在跑
   function removeFrame() {
+    setHeld(false);
+    endAsk(true); // 问着的时候框没了（自动重连换了新的框、这台被删了）：没有什么要留的了
     if (frameEl) frameEl.hidden = true;
     if (!iframe) return;
     try { iframe.src = "about:blank"; } catch { /* 忽略 */ }
     iframe.remove();
     iframe = null;
     frameStamp = null;
+  }
+
+  // ================= 收起框以前先问里面的页面 =================
+  // 切回本机、换一台、关窗口都会直接拿掉框，里面正在上传的跟着断。框里是那台服务器自己的界面，版本可能比这边旧：
+  // 它有没有在上传由它自己说（minedeck:held），没说过的不问、一点也不等，和以前一样直接收起。
+  function setHeld(on) {
+    if (frameHeld === on) return;
+    frameHeld = on;
+    if (onHeld) onHeld(on);
+  }
+
+  /**
+   * 问框里那一页能不能走，返回 Promise<能不能走>。它在自己的界面里照自己的离开前拦弹「文件正在上传」。
+   * 同时只问一次，正在问时再来的拿到同一个结果，另外再叫它一声。两种情形不等它，免得把人困在里面：说过在上传、来问却没有应声的
+   * （卡住了、已经换成别的页面），过 FRAME_REPLY_MS 照常放行；应了声却没有框的（选了保存，连接断了一直存不完），
+   * 过了 FRAME_STUCK_MS 又来要走时放行。框开着的一直等它答。
+   * onAsk 同 router.confirmLeave：框弹出来时调，已经开着的马上调。框在里面，没有东西可以交，不带参数。
+   */
+  function askFrame({ onAsk } = {}) {
+    if (!iframe || !(frameHeld || asked)) return Promise.resolve(true);
+    if (!asked) {
+      const turn = asked = { id: ++askSeq, at: Date.now(), said: false, timer: 0, watch: new Set(), card: false };
+      turn.p = new Promise(r => { turn.done = r; });
+    }
+    const turn = asked;
+    if (onAsk) turn.watch.add(onAsk);
+    turn.said = false;
+    clearTimeout(turn.timer);
+    turn.timer = setTimeout(() => { if (!turn.said || Date.now() - turn.at > FRAME_STUCK_MS) endAsk(true); }, FRAME_REPLY_MS);
+    try { iframe.contentWindow.postMessage({ type: "minedeck:ask-leave", id: turn.id }, new URL(iframe.src).origin); } catch { /* 发不过去的，到时限照常放行 */ }
+    return turn.p;
+  }
+  function endAsk(ok) {
+    if (!asked) return;
+    const turn = asked;
+    asked = null;
+    clearTimeout(turn.timer);
+    if (turn.card && !ok && cardEl) cardLayer.hidden = false;
+    turn.done(ok);
+  }
+  function onFrameReply(d) {
+    if (!asked || d.id !== asked.id) return;
+    asked.said = true;
+    if (d.state === "go" || d.state === "stay") { endAsk(d.state === "go"); return; }
+    if (d.state !== "box") return;
+    clearTimeout(asked.timer);
+    if (cardLayer && !cardLayer.hidden) { cardLayer.hidden = true; asked.card = true; } // 状态卡盖在框上面，看不见里面的确认
+    iframe.focus({ preventScroll: true }); // 按键（Esc、回车）落进里面的框
+    for (const f of asked.watch) f();
+  }
+
+  // 用户要离开框里那一页（切回本机、换一台、去设置）：问过、能走才去。问着的时候又选了别的，答了离开就去最后选的那一个，答了留下都作废
+  async function leaveFrame(go) {
+    const my = ++goSeq;
+    try {
+      if (await askFrame() && my === goSeq) await go();
+    } catch (e) { reportError(e); }
+  }
+  async function goSettings() {
+    await openLocal();
+    router.go("/settings/cloud");
   }
 
   // ================= 切台流程 =================
@@ -597,7 +668,8 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
 
   // ================= 框里发来的消息 =================
   // 只接这个 iframe 的 contentWindow 发来的消息：minedeck:open-url 交给现有的打开外部链接的函数（地址只认 http / https）；
-  // minedeck:leave（框里要求切回本机，契约 12-19 第 2 条）走同在胶囊菜单里选「本机」的流程（发 leave，连接留十分钟）。
+  // minedeck:leave（框里要求切回本机，契约 12-19 第 2 条）走同在胶囊菜单里选「本机」的流程（发 leave，连接留十分钟），是它自己要走，不再问它；
+  // minedeck:held { on } 它有没有离开就会中断的事；minedeck:leave-reply { id, state } 答能不能走（见 askFrame，里面那一侧在 core/host.js）。
   // 别的来源、别的类型一律忽略。
   window.addEventListener("message", e => {
     if (!iframe || e.source !== iframe.contentWindow) return;
@@ -607,6 +679,8 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
       openLocal().catch(reportError);
       return;
     }
+    if (d.type === "minedeck:held") { setHeld(d.on === true); return; }
+    if (d.type === "minedeck:leave-reply") { onFrameReply(d); return; }
     if (d.type !== "minedeck:open-url") return;
     let u = null;
     try { u = new URL(String(d.url || "")); } catch { return; }
@@ -658,8 +732,9 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
     const name = `「${s.name}」`;
     const sub = addrOf(s);
     // 「切回本机」「编辑…」也只作用于这一次流程：留住旧卡的键、换台以后再点，不能把新台撤掉或给新台发 leave（12-19 审查）
-    const goBack = () => { if (live()) openLocal().catch(reportError); };
-    const goEdit = () => { if (!live()) return; openLocal().catch(reportError); router.go("/settings/cloud"); };
+    // 卡可能盖在还开着的框上面（会话过期、断线）：框里正在上传的照样先问
+    const goBack = () => { if (live()) leaveFrame(() => openLocal()); };
+    const goEdit = () => { if (live()) leaveFrame(goSettings); };
     const back = cardBtn("切回本机", "", goBack);
     const S = (st && st.state) || "idle";
     let card = null;
@@ -1052,7 +1127,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
 
   // 取消：先让这次流程作废、回本机（之后到的连接结果一律不再取入口），再告诉后端断开
   function cancelConnect() {
-    openLocal({ disconnect: true }).catch(reportError);
+    leaveFrame(() => openLocal({ disconnect: true }));
   }
 
   // 卡上的错误写在卡上，不出提示：看着云服务器时屏幕上出现的提示都当成本机的（见 cloud-shell.css 的 body.cs-on #toasts）
@@ -1171,8 +1246,9 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
   // ================= 对外面（main.js 交给页面）的接口 =================
   return {
     mountPill,
-    open: id => open(id).catch(reportError),
-    openLocal: () => openLocal().catch(reportError),
+    open: id => leaveFrame(() => open(id)),
+    openLocal: () => leaveFrame(() => openLocal()),
+    confirmLeave: askFrame, // 关窗口、从托盘退出以前（main.js）
     current: () => cur,
     stateOf: id => (stateOf(id) || {}).state || "",
     refresh: () => refresh().catch(reportError),

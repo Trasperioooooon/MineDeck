@@ -70,6 +70,10 @@ export const embedAddr = isEmbed ? readEmbedAddr() : "";
 const call = (name, ...args) => {
   try { return typeof window[name] === "function" ? window[name](...args) : undefined; } catch { return undefined; }
 };
+/** 嵌入模式下发给外层页面（本机窗口）的消息。外层只认它自己打开的那个框发来的，不认识的类型不理（shell/cloud.js）。 */
+const tellParent = msg => {
+  try { window.parent.postMessage(msg, "*"); } catch { /* 外层页面没了就算了 */ }
+};
 
 /** 窗口三键和拖动。浏览器里什么都不做（标题栏也不画三键）。 */
 export const winMin = () => { call("hostWinMin"); };
@@ -102,12 +106,30 @@ export function ready() {
 let heldTold = null; // 最近一次告诉宿主的，还没告诉过是 null
 /**
  * 告诉宿主有没有离开就会中断的事（文件管理正在上传）：没有服务器在运行时关窗口、从托盘退出，宿主本来直接就退了，有的话它才先来问。
+ * 嵌入模式里告诉外层页面：它收起这个框以前据此决定要不要来问（见 onFrameLeave）。
  * 只说有没有，变了才说；页面一加载先说一次没有（main.js），上一次页面留下的不算数。浏览器里什么都不做。
  */
 export function reportHeld(on) {
   if (heldTold === !!on) return;
   heldTold = !!on;
   if (isWindow) call("hostPageHeld", heldTold);
+  else if (isEmbed) tellParent({ type: "minedeck:held", on: heldTold });
+}
+
+/**
+ * 嵌入模式：外层页面要收起这个框（切回本机、换一台云服务器、关窗口）以前来问能不能走。fn({ onAsk }) 返回 Promise<能不能走>，
+ * onAsk 在确认框弹出来时调（router.confirmLeave 就是这个样子）。先马上应一声「在」（wait），框弹出来说一声（box），最后说走（go）还是留（stay）：
+ * 外层等不到第一声，就当这个页面不认识这些消息、或者已经没反应了，照常收起。只认外层页面发来的；不在嵌入模式里什么都不做。
+ */
+export function onFrameLeave(fn) {
+  if (!isEmbed) return;
+  window.addEventListener("message", e => {
+    const d = e.data;
+    if (e.source !== window.parent || !d || typeof d !== "object" || d.type !== "minedeck:ask-leave") return;
+    const say = state => tellParent({ type: "minedeck:leave-reply", id: d.id, state });
+    say("wait");
+    fn({ onAsk: () => say("box") }).then(ok => say(ok ? "go" : "stay"));
+  });
 }
 
 let closeAsk = () => {};
@@ -165,10 +187,8 @@ const hostOpen = url => {
   try { Promise.resolve(window.hostOpenURL(url)).catch(e => openFailed(e)); } catch (e) { openFailed(e); }
 };
 
-/** 嵌入模式下把外链交给外层页面：postMessage 发给 parent。只发 http / https 的外站地址（照 externalURL 的检查）。 */
-const parentOpen = url => {
-  try { window.parent.postMessage({ type: "minedeck:open-url", url }, "*"); } catch { /* 外层页面没了就算了 */ }
-};
+/** 嵌入模式下把外链交给外层页面。只发 http / https 的外站地址（照 externalURL 的检查）。 */
+const parentOpen = url => tellParent({ type: "minedeck:open-url", url });
 
 /** 用系统的浏览器打开一个外链：窗口版交给宿主，嵌入模式交给外层页面，浏览器里开一个新标签页。 */
 export function openURL(url) {
