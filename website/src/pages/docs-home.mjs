@@ -1,36 +1,42 @@
-// 文档中心首页（/docs/ 与 /en/docs/）：搜索 → 「第一次开服」按顺序读、「出了问题」直接查 → 八个分类的文章目录。
-// 文章标 featured 的进第一段：排错和常见问题归右边，其余按目录顺序排在左边。
-import { esc, fmt } from '../partials/util.mjs';
+// 文档中心首页（/docs/ 与 /en/docs/）：搜索 → 按要做的事找（四组文字链接）→ 八个分类的全部文章。
+import { esc } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
 import { pageHead, secHead, go, band } from '../partials/ui.mjs';
-import { icon } from '../partials/svg.mjs';
 import { docSearch } from '../partials/doc-search.mjs';
+import { STARTER, docsOf } from '../partials/doc-paths.mjs';
 
-const FIX = ['troubleshooting', 'faq'];
+// 每一组放哪几篇。标题取文章自己的，文章不在时跳过
+const BRING = ['server-setup/modpack-and-serverpack', 'management/map-import', 'server-setup/adopt-and-handover'];
+const CLOUD = ['getting-started/linux-install'];
+const FIX = ['troubleshooting/error-banner-index', 'troubleshooting/startup-and-java', 'troubleshooting/port-firewall-frpc', 'faq/general-faq', 'troubleshooting/diagnostics-and-feedback'];
 
 export default function docsHome(ctx) {
   const { L, data, lang } = ctx;
   const D = L.docs;
-  const tree = data.docs.treeByLang[lang];
-  const featured = data.docs.flatByLang[lang].filter((d) => d.featured && !d.untranslated);
-  const isFix = (d) => FIX.includes(d.url.replace(/^(\/en)?\/docs\//, '').split('/')[0]);
-  const item = (d) => `<li><a href="${esc(ctx.link(d.url))}">${esc(d.title)}</a><p>${esc(d.description)}</p></li>`;
-  const list = (tag, h, items, more = '') => (items.length ? `<div><h2>${esc(h)}</h2><${tag} class="docs-list${tag === 'ol' ? ' is-steps' : ''}">${items.map(item).join('')}</${tag}>${more}</div>` : '');
+  const raw = (d) => (d.untranslated ? ` <span class="doc-untr-tag">${esc(D.untranslatedBadge)}</span>` : '');
+  const link = (d) => `<a href="${esc(ctx.link(d.url))}"${lang === 'en' && d.untranslated ? ' lang="zh-CN"' : ''}>${esc(d.title)}</a>${raw(d)}`;
+  const group = (h, keys, { tag = 'ul', extra = [] } = {}) => {
+    const items = [...docsOf(ctx, keys).map(link), ...extra];
+    return items.length ? `<section><h3>${esc(h)}</h3><${tag}${tag === 'ol' ? ' class="is-steps"' : ''}>${items.map((x) => `<li>${x}</li>`).join('')}</${tag}></section>` : '';
+  };
 
-  const startBand = band(`<div class="docs-start">
- ${list('ol', D.startH, featured.filter((d) => !isFix(d)))}
- ${list('ul', D.fixH, featured.filter(isFix), go(ctx.href('feedback'), D.fixMore))}
+  const taskBand = band(`${secHead({ h: D.taskH })}
+<div class="docs-tasks">
+ <div>${group(D.taskFirst, STARTER, { tag: 'ol' })}${group(D.taskBring, BRING)}</div>
+ <div>${group(D.taskCloud, CLOUD)}${group(D.taskFix, FIX, { extra: [`<a href="${ctx.href('help')}#start">${esc(D.helpQuickLink)}</a>`, `<a href="${ctx.href('feedback')}">${esc(L.nav.feedback)}</a>`] })}</div>
 </div>`, { tone: 'base' });
 
-  const cats = tree.map((c, i) => `<section id="cat-${esc(c.id)}">
-  <h3><span class="ico" style="--c:var(--icon-${i % 12})">${icon(c.icon || 'block', { cls: 'feat-ico' })}</span>${esc(c.title)}</h3>
-  <ul>${c.items.map((it) => `<li><a href="${esc(ctx.link(it.url))}" title="${esc(it.description)}">${esc(it.title)}</a>${it.beta ? ` <span class="badge bt">${esc(L.log.betaF)}</span>` : ''}${it.untranslated ? ` <span class="doc-untr-tag">${esc(D.untranslatedBadge)}</span>` : ''}</li>`).join('')}</ul>
+  const cats = data.docs.treeByLang[lang].map((c) => `<section id="cat-${esc(c.id)}">
+  <h3>${esc(c.title)}</h3>
+  <p>${esc(c.desc)}</p>
+  <ul>${c.items.map((it) => `<li>${link(it)}${it.beta ? ` <span class="badge bt">${esc(L.log.betaF)}</span>` : ''}<p>${esc(it.description)}</p></li>`).join('')}</ul>
  </section>`).join('\n ');
-  const catBand = band(`${secHead({ h: D.categoriesH, more: go(ctx.href('releases'), D.relBandLink) })}
-<div class="docs-cats">${cats}</div>`, { tone: 'surface' });
+  const catBand = band(`${secHead({ h: D.categoriesH })}
+<div class="docs-cats">${cats}</div>
+<p class="docs-end">${go(ctx.href('releases'), L.nav.releases)}${go(ctx.href('help') + '#start', D.helpQuickLink)}</p>`, { tone: 'surface' });
 
   const headBand = band(`${pageHead(ctx, { h: D.h, lead: esc(D.lead), crumbs: [ctx.crumb('home', L.crumbHome), ctx.crumb('docs', D.h)] })}
 ${docSearch(ctx, { variant: 'hero', idPrefix: 'doc-home-s' })}`, { tone: 'tint', cls: 'page-band-head' });
 
-  return layout(ctx, { title: D.title, desc: D.desc, main: [headBand, startBand, catBand].join('\n'), fullBleed: true });
+  return layout(ctx, { title: D.title, desc: D.desc, main: [headBand, taskBand, catBand].join('\n'), fullBleed: true });
 }

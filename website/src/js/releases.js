@@ -4,37 +4,40 @@
   if (!list) return;
   var entries = [].slice.call(list.querySelectorAll('.entry'));
   var groups = [].slice.call(list.querySelectorAll('[data-group]'));
-  var chips = [].slice.call(document.querySelectorAll('.chip[data-type]'));
+  var none = document.getElementById('no-releases');
+  var buttons = [].slice.call(document.querySelectorAll('button[data-type]'));
   function current() {
     var m = /[?&](?:channel|type)=(stable|beta)/.exec(location.search);
     return m ? m[1] : 'all';
   }
   function apply(type) {
     entries.forEach(function (e) { e.classList.toggle('is-hidden', !(type === 'all' || e.getAttribute('data-type') === type)); });
+    var left = 0;
     groups.forEach(function (g) {
-      g.classList.toggle('is-hidden', !g.querySelector('.entry:not(.is-hidden)'));
-      if (type !== 'all') g.open = true; // 筛选时全部展开，不然看不全
+      var empty = !g.querySelector('.entry:not(.is-hidden)');
+      if (!empty) left++;
+      g.classList.toggle('is-hidden', empty);
+      // 整个系列都被筛掉时，上面跳过去的链接也收起
+      var a = document.querySelector('.series a[href="#' + g.id + '"]');
+      if (a) a.classList.toggle('is-hidden', empty);
     });
-    chips.forEach(function (c) { c.setAttribute('aria-pressed', String(c.getAttribute('data-type') === type)); });
+    none.hidden = left > 0;
+    buttons.forEach(function (b) { if (b.hasAttribute('aria-pressed')) b.setAttribute('aria-pressed', String(b.getAttribute('data-type') === type)); });
   }
-  chips.forEach(function (c) {
-    c.addEventListener('click', function () {
-      var t = c.getAttribute('data-type');
+  buttons.forEach(function (b) {
+    b.addEventListener('click', function () {
+      var t = b.getAttribute('data-type');
       try { history.replaceState(null, '', location.pathname + (t === 'all' ? '' : '?channel=' + t) + location.hash); } catch (e) {}
       apply(t);
     });
   });
-  // 日历或外来链接指到被筛掉的版本：先切回「全部」，不然点了没有反应
+  // 外来链接指到被筛掉的版本：先切回「全部」，不然点了没有反应
   function reveal() {
     var id; try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
     var target = id && document.getElementById(id);
-    var entry = target && target.closest('.entry');
-    if (!entry) return;
-    if (entry.classList.contains('is-hidden')) {
-      try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
-      apply('all');
-    }
-    entry.closest('[data-group]').open = true;
+    if (!target || !target.closest('.is-hidden')) return;
+    try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+    apply('all');
     target.scrollIntoView();
   }
   apply(current());

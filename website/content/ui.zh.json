@@ -299,37 +299,16 @@
     "release": "有发布",
     "cell": "{date}：{n} 次提交",
     "cellRel": "{date}：{n} 次提交，发布 {tags}",
-    "source": "提交数来自 {source}，统计到 {date}。",
-    "sumCommits": "提交",
-    "sumReleases": "发布",
-    "sumDays": "有提交的天数"
+    "source": "提交数来自 {source}，统计到 {date}。"
   },
   "log": {
     "h": "更新日志",
-    "homeSub": "最近的版本",
-    "sub": "共 {n} 个版本，最近发布于 {date}（北京时间）。",
+    "sub": "共 {n} 个版本。",
     "all": "全部",
     "stable": "稳定版",
     "betaF": "测试版",
-    "latestStable": "当前稳定版",
-    "latestBeta": "当前测试版",
-    "total": "版本总数",
-    "lastRelease": "最近一次发布",
-    "daysAgo": "{n} 天前",
-    "dayAgo": "昨天",
-    "today": "今天",
-    "calendar": "发布记录",
-    "calendarRange": "{from} 至 {to}",
-    "showAll": "查看全部 {n} 个版本",
-    "viewAll": "查看完整更新日志",
-    "expand": "展开全文",
-    "collapse": "收起",
-    "onGithub": "在 GitHub 查看",
-    "mirror": "国内镜像",
-    "github": "GitHub",
-    "otherFiles": "其他文件",
+    "showAll": "查看全部",
     "noNotes": "这个版本的发布页只有自动生成的变更记录。",
-    "groupCurrent": "MineDeck",
     "groupLegacy": "2.x · AutoMCHUB 时期",
     "legacyNote": "MineDeck 原名 AutoMCHUB，2.x 版本可执行文件为 AutoMCHUB.exe。从 v2.6.1 及更早版本升级时，自动更新无法识别新文件名，需手动下载 MineDeck.exe 放入原文件夹。",
     "notesLang": "",
@@ -340,12 +319,10 @@
     "details": "详情",
     "allOnGithub": "在 GitHub 查看全部 Releases",
     "groupMajor": "{v} 系列",
-    "filterNoJs": "",
-    "sizeLabel": "大小",
-    "nowStable": "日常开服用这个版本。",
-    "nowBeta": "先体验新功能用这个版本。放在单独的文件夹，已有的服务器先备份。",
-    "nowMore": "下载和更新内容",
-    "groupCount": "{n} 个版本"
+    "nowStable": "稳定版 {tag}（{date}）",
+    "nowBeta": "测试版 {tag}（{date}）",
+    "none": "这个渠道下没有版本。",
+    "seriesAria": "按系列跳转"
   },
   "release": {
     "title": "{tag} · 更新日志 · MineDeck",
@@ -513,11 +490,10 @@
     "title": "反馈 · MineDeck",
     "desc": "提交 MineDeck 的问题、建议或测试反馈。",
     "h": "反馈问题",
-    "lead": "填完会生成一份去掉隐私信息的报告，发到哪里由你决定。",
-    "leadDirect": "填完会生成一份脱敏的报告。有 GitHub 账号的可以直接开 Issue；没有账号也可以直接提交给我们。",
+    "lead": "填完得到一份去掉隐私信息的报告，由自己决定发到哪里。",
     "before": "提交前先看",
     "beforeFaq": "常见问题",
-    "beforeLimits": "已知边界",
+    "beforeLimits": "已知限制",
     "beforeLatest": "查看最新版本 {tag} 修复记录",
     "noJs": "这个表单需要 JavaScript。也可以直接在 GitHub 提交 Issue。",
     "kind": "类型",
@@ -593,10 +569,6 @@
     "downloadBtn": "下载为 .md",
     "githubBtn": "在 GitHub 提交 Issue",
     "githubNote": "GitHub 在国内可能打不开。",
-    "wayGh": "有 GitHub 账号",
-    "wayGhP": "填完点「在 GitHub 提交 Issue」，会打开一条写好的 Issue。有进展时能收到通知。",
-    "wayNo": "没有 GitHub 账号",
-    "wayNoP": "直接发送给维护者，无需账号。反馈会定期查阅（整理过程可能使用 AI）；如需回复，请在上方填写联系方式。",
     "githubLong": "日志过长，已复制到剪贴板，请在 Issue 中粘贴。",
     "endpointBtn": "直接提交",
     "sending": "正在发送…",
@@ -611,8 +583,22 @@
       "崩溃报告：服务器文件夹的 crash-reports\\",
       "客户端日志：游戏文件夹的 logs\\latest.log"
     ],
-    "wayNoApp": "在 MineDeck 里打开「设置 → 关于与其他」，点「反馈问题」提交，不需要账号。v3.5.0 起提供。",
-    "wayNoMore": "程序里提交的步骤"
+    "ways": [
+      {
+        "h": "有 GitHub 账号",
+        "p": "填完点「在 GitHub 提交 Issue」，会打开一条预填好的 Issue。有进展时能收到通知。"
+      },
+      {
+        "h": "没有 GitHub 账号",
+        "p": "v3.5.0（测试版 beta.7 起）可以在程序里提交：打开「设置 → 关于与其他」，点「反馈问题」。不需要账号，提交后只有作者能看到原文。",
+        "more": "程序里提交的步骤"
+      },
+      {
+        "h": "这张表做什么",
+        "p": "这张表只在浏览器里生成一份去掉隐私信息的报告，本站不上传。报告可以复制或下载，自己留存或转交。"
+      }
+    ],
+    "wayDirect": "直接发送给维护者，无需账号。反馈会定期查阅（整理过程可能使用 AI）；如需回复，请在下方填写联系方式。"
   },
   "about": {
     "title": "关于 · MineDeck",
@@ -620,8 +606,9 @@
     "h": "关于 MineDeck",
     "introH": "项目简介",
     "intro": [
-      "MineDeck 是用于 Windows 的 Minecraft Java 版服务器管理工具，负责下载 Java 与服务端文件，并在本机创建、导入和管理服务器。",
-      "它管的是本机上的服务器进程和文件，不提供云服务器、不托管存档，也不替你购买或运营服务器。AI 功能是可选项，不填 Key 时不连接任何 AI 服务。",
+      "MineDeck 是 Minecraft Java 版的开服和管服工具：准备 Java 和服务端，新建、导入或接管服务器，让朋友连进来，以及之后的日常管理、备份和排错。",
+      "Windows 版有自己的窗口，可以留在托盘继续运行服务器。Linux 版是无界面的系统服务，用浏览器管理，也可以在 Windows 版的「云服务器」里管理。",
+      "MineDeck 管理的是你自己的电脑和云服务器，不托管服务器，也不提供穿透线路。AI 功能可选，不配置就不连接任何 AI 服务。",
       "MineDeck 原名 AutoMCHUB。{renamed} 起改名为 MineDeck，2.x 版本的文件名仍是 AutoMCHUB.exe。"
     ],
     "contribH": "作者与贡献者",
@@ -738,16 +725,10 @@
     "searchCount": "找到 {n} 篇相关文档",
     "searchZhBadge": "正文为中文",
     "searchResultsAria": "搜索结果",
-    "featuredH": "新手必读",
-    "featuredP": "安装、创建服务器、内网穿透与报错索引的入门文章。",
     "categoriesH": "按主题浏览",
-    "categoriesP": "共 8 个主题分类，界面术语与程序当前版本对应。",
     "sinceLabel": "{version} 起",
     "betaLabel": "测试版功能",
-    "relBandH": "版本更新说明",
-    "relBandP": "各版本下载文件、SHA-256 校验值与变更详情见更新日志。",
-    "relBandLink": "查看更新日志",
-    "helpQuickLink": "快速开始（帮助页）",
+    "helpQuickLink": "帮助页的快速开始",
     "treeTitle": "文档目录",
     "treeAria": "文档分类导航",
     "treeToggleHint": "展开 / 切换",
@@ -779,8 +760,12 @@
       "warning": "注意",
       "caution": "警示"
     },
-    "startH": "第一次开服",
-    "fixH": "出了问题",
-    "fixMore": "反馈问题"
+    "taskH": "按要做的事找",
+    "taskFirst": "第一次开服",
+    "taskBring": "已有整合包、存档或服务器",
+    "taskCloud": "在云服务器上开",
+    "taskFix": "出了问题",
+    "pathNext": "新手路线 第 {i} 篇，共 {n} 篇。下一篇：[{title} →](next)",
+    "pathEnd": "新手路线到这里结束。"
   }
 }

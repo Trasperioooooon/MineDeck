@@ -13,13 +13,12 @@ export default function feedback(ctx) {
   const direct = publicChannels(cfg).some((ch) => ch.type === 'endpoint');
   const appDoc = ctx.hasDoc('troubleshooting', 'diagnostics-and-feedback') ? `${ctx.docHref('troubleshooting', 'diagnostics-and-feedback')}#in-app-report` : '';
 
-  const headBand = band(pageHead(ctx, { h: F.h, lead: esc(direct ? F.leadDirect : F.lead), crumbs: [ctx.crumb('home', L.crumbHome), ctx.crumb('feedback', L.nav.feedback)] }), { tone: 'tint', cls: 'page-band-head' });
+  const headBand = band(pageHead(ctx, { h: F.h, lead: esc(F.lead), crumbs: [ctx.crumb('home', L.crumbHome), ctx.crumb('feedback', L.nav.feedback)] }), { tone: 'tint', cls: 'page-band-head' });
 
   // 先写明报告怎么送出去，免得填完才发现走不通
-  const ways = `<div class="nows">
- <div class="now"><h2>${esc(F.wayGh)}</h2><p>${esc(F.wayGhP)}</p></div>
- <div class="now"><h2>${esc(F.wayNo)}</h2><p>${esc(direct ? F.wayNoP : F.wayNoApp)}</p>${!direct && appDoc ? go(appDoc, F.wayNoMore) : ''}</div>
-</div>`;
+  const [gh, app, form] = F.ways;
+  const way = (w, p, more = '') => `<div><h2>${esc(w.h)}</h2><p>${esc(p)}</p>${more}</div>`;
+  const ways = `<div class="ways">${way(gh, gh.p)}${direct ? way(app, F.wayDirect) : way(app, app.p, appDoc ? go(appDoc, app.more) : '')}${way(form, form.p)}</div>`;
   const bodyBand = band(`${ways}
 <div class="fb-layout">
  <div>${feedbackForm(ctx)}</div>

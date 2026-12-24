@@ -3,8 +3,20 @@
   "desc": "MineDeck features: 12 server types, Java management, modpack and server pack import, handover packs, map import, install list, console, players, backups, toolbox, tunnels, remote admin, and optional AI and music sharing.",
   "lead": "All features listed below are included in stable {stable}. The Windows app interface is in Chinese, so UI labels include the original Chinese text.",
   "toc": "On this page",
-  "moreDetails": "More details",
-  "shotsLabel": "Screenshots",
+  "cores": [
+    "Vanilla",
+    "Paper",
+    "Purpur",
+    "Leaves",
+    "Folia",
+    "Fabric",
+    "NeoForge",
+    "Forge",
+    "Mohist",
+    "Taiyitist (formerly Banner)",
+    "Velocity",
+    "Waterfall"
+  ],
   "groups": [
     {
       "id": "cores",
@@ -352,32 +364,14 @@
       ]
     }
   ],
-  "more": {
-    "h": "继续查阅",
-    "p": "每项功能的完整步骤都在文档里。",
-    "download": "下载 MineDeck"
-  },
-  "cores": [
-    "Vanilla",
-    "Paper",
-    "Purpur",
-    "Leaves",
-    "Folia",
-    "Fabric",
-    "NeoForge",
-    "Forge",
-    "Mohist",
-    "Taiyitist (formerly Banner)",
-    "Velocity",
-    "Waterfall"
-  ],
   "cats": [
     {
       "id": "build",
-      "h": "建服",
-      "lead": "从零新建，或者把整合包、存档、已有的服务器接进来。",
+      "h": "Create a server",
+      "lead": "Start from scratch, or bring in a modpack, a save or an existing server.",
       "img": "wizard.png",
-      "alt": "新建向导第一步：选择原版、插件、模组或其他核心，再选游戏版本",
+      "phone": "kinds.png",
+      "alt": "First step of the creation wizard: Vanilla (原版), Plugins (插件), Mods (模组) or Other (其他), then a game version",
       "groups": [
         "create",
         "cores",
@@ -391,10 +385,10 @@
     },
     {
       "id": "friends",
-      "h": "朋友进来",
-      "lead": "取得联机地址，管理谁能进服。",
-      "img": "network.png",
-      "alt": "「联机」页：局域网、OpenFrp、樱花穿透三种方式，下面是公网联机地址",
+      "h": "Friends join",
+      "lead": "Get the address friends connect to, and decide who can join.",
+      "img": "address-lan.png",
+      "alt": "The LAN address (局域网联机地址) on the Connectivity tab (联机), with a copy button beside it",
       "groups": [
         "tunnel",
         "players"
@@ -402,10 +396,10 @@
     },
     {
       "id": "manage",
-      "h": "日常管理",
-      "lead": "控制台、备份、定时任务和远程管理。",
+      "h": "Day-to-day",
+      "lead": "Console, backups, schedules and remote admin.",
       "img": "backup.png",
-      "alt": "「世界与备份」页：三份存档备份和「立即备份存档」按钮",
+      "alt": "The World and backups page (世界与备份): three world backups and the button for backing up now (立即备份存档)",
       "groups": [
         "console",
         "backup",
@@ -416,24 +410,61 @@
     },
     {
       "id": "fix",
-      "h": "排错",
-      "lead": "启动失败时，控制台顶部写明原因和修复步骤。",
+      "h": "When something breaks",
+      "lead": "When a start fails, the console shows the cause and the fix steps.",
       "img": "diagnosis.png",
-      "alt": "控制台顶部的横幅：缺少前置模组 geckolib，下面是修复步骤和原始报错",
+      "phone": "diagnosis-phone.png",
+      "alt": "A banner above the console: the required mod geckolib is missing, with fix steps and the original error",
       "groups": [
         "diag"
       ]
     },
     {
       "id": "extra",
-      "h": "可选功能",
-      "lead": "不配置就不启用，不影响开服。",
-      "img": "03-assistant.png",
-      "alt": "AI 助手读取 server.properties 后，给出把最大人数从 20 改为 10 的确认卡片",
+      "h": "Optional",
+      "lead": "Off until you set them up. A server runs fine without them.",
+      "img": "assist.png",
+      "cap": "The AI Assistant asks before it changes a setting.",
+      "alt": "AI Assistant confirmation card: change max-players from 20 to 10, with buttons to decline (拒绝) or confirm (确认执行)",
       "groups": [
         "ai",
         "music"
       ]
     }
-  ]
+  ],
+  "arts": {
+    "handover": {
+      "svg": "demo-handover",
+      "alt": "Illustration: the server on your PC stops, is packed into a .mdpack file, is sent to another PC, and starts there",
+      "cap": "Illustration: a whole server packed into one file, then imported and started on another PC.",
+      "text": {
+        "a": "Your PC",
+        "b": "Another PC",
+        "file": ".mdpack",
+        "s1": "1 Pack",
+        "s2": "2 Send",
+        "s3": "3 Import and run",
+        "done": "Done"
+      }
+    },
+    "ai": {
+      "svg": "demo-gameai",
+      "alt": "Illustration: a player asks the AI in chat to make it day, the AI replies that it is done, and the sun is up",
+      "cap": "Illustration: an authorized player asks the AI in chat to change the time.",
+      "text": {
+        "q": "<Sam> @AI it is too dark, make it day",
+        "a": "[AI] Done. It is day now."
+      }
+    },
+    "music": {
+      "svg": "demo-music",
+      "alt": "Illustration: the host's music player is playing and the sound reaches three players on the server; the third has muted it",
+      "cap": "Illustration: sound from the host's PC reaches players through Simple Voice Chat.",
+      "text": {
+        "src": "Host's music player",
+        "dst": "Players on the server",
+        "mute": "own volume, own mute"
+      }
+    }
+  }
 }

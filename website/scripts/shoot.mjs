@@ -20,7 +20,8 @@ const { start } = need('./server.js');
 const FRIENDS = `#/inst/${encodeURIComponent('生存服 · 朋友')}`; // 示例数据里正在运行、有人在线的那台
 const PACK = `#/inst/${encodeURIComponent('机械动力整合包')}`; // 示例数据里启动失败的那台
 
-// clip：要拍的元素（可以多个，取外框的并集）；pad：四周多留多少，padX 只管左右；steps：拍之前点哪些；
+// clip：要拍的元素（可以多个，取外框的并集）；pad：四周多留多少，padX 只管左右；steps：拍之前点哪些，要打字时写成函数；
+// ai：先在仿真后端里配好一家 AI 服务商；
 // host：模拟 Windows 版窗口注入的函数，只在窗口里才有的页面要用；width、height：窗口大小。390 宽时界面换成手机排法，局部更紧凑，适合放在窄栏里；窗口矮一点，撑满高度的卡片会自己收紧
 const NARROW = { width: 320, height: 1300 };
 const SHOTS = {
@@ -44,6 +45,14 @@ const SHOTS = {
   'diagnosis-phone': { hash: `${PACK}/console`, width: 390, height: 1100, steps: ['.in-dgh button'], clip: ['.in-dgh', '.in-dg pre'], pad: 8 },
   wizard: { hash: '#/new', clip: ['.s3-plays', '.s3-pick'], pad: 12 },
   network: { hash: `${FRIENDS}/net`, width: 1040, height: 640, clip: ['.np-vias', '.np-vdet'], pad: 10 },
+  // 示例数据里的 AI 按关键字回话：提到人数时，它提议把 max-players 改成 10
+  assist: {
+    ai: true, hash: `${FRIENDS}/console`, clip: ['.as-dk'], pad: 6,
+    steps: ['[data-dock="ai"]', async (page) => {
+      await page.fill('.as-ta', '把最大人数改成 10');
+      await page.keyboard.press('Enter');
+    }],
+  },
   backup: { hash: `${FRIENDS}/world`, width: 1040, height: 600, clip: ['.in-head', '.in-body'] },
 };
 
@@ -57,8 +66,9 @@ try {
     const page = await browser.newPage({ viewport: { width: shot.width || 1440, height: shot.height || 900 }, deviceScaleFactor: 2, colorScheme: 'dark', reducedMotion: 'reduce', ...(shot.width < 600 ? { isMobile: true, hasTouch: true } : {}) });
     page.setDefaultTimeout(5000);
     if (shot.host) await page.addInitScript(() => { window.hostWinClose = window.hostWinMin = window.hostWinMaxToggle = window.hostWinDrag = () => {}; window.hostWinIsMax = async () => false; });
+    if (shot.ai) await fetch(new URL('/__mock/state', mock.url), { method: 'POST', body: JSON.stringify({ ai: { preset: 'deepseek', protocol: 'openai', baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-flash', key: 'example' } }) });
     await page.goto(mock.url + shot.hash);
-    for (const s of shot.steps || []) await page.click(s);
+    for (const s of shot.steps || []) await (typeof s === 'function' ? s(page) : page.click(s));
     await page.locator(shot.clip[0]).first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(400);

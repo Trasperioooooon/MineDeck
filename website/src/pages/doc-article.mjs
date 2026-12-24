@@ -1,10 +1,11 @@
 // 文档文章页（/docs/<cat>/<slug>/）：左分类树 + 中正文章节 + 右本页目录 + 上下篇/更新时间/GitHub 编辑/反馈预填。
 import { esc, fmt, zhAttr } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
-import { crumbs, extLink, toc } from '../partials/ui.mjs';
+import { crumbs, extLink, rich, toc } from '../partials/ui.mjs';
 import { repo } from '../routes.mjs';
 import { docSearch } from '../partials/doc-search.mjs';
 import { docTree } from '../partials/doc-tree.mjs';
+import { STARTER, docsOf } from '../partials/doc-paths.mjs';
 
 export default function docArticle(ctx) {
   const { L, cfg, data, page, lang } = ctx;
@@ -52,6 +53,10 @@ export default function docArticle(ctx) {
     ? `<nav class="pager doc-pager" aria-label="${esc(D.pagerAria)}">${pagerCard(doc.prev, D.prevDoc, 'prev')}${pagerCard(doc.next, D.nextDoc, 'next')}</nav>`
     : '';
 
+  // 新手路线上的几篇，正文末尾写明接着读哪一篇
+  const path = docsOf(ctx, STARTER), at = path.findIndex((d) => d.cat === doc.cat && d.slug === doc.slug), next = path[at + 1];
+  const starter = at < 0 ? '' : `<p class="doc-path">${next ? rich(ctx, fmt(D.pathNext, { i: at + 1, n: path.length, title: next.title }), { next: ctx.link(next.url) }) : esc(D.pathEnd)}</p>`;
+
   const branch = (data.repoInfo && data.repoInfo.default_branch) || 'main';
   const editUrl = doc.untranslated
     ? `${repo(cfg)}/new/${encodeURIComponent(branch)}/website/docs-content/en/${doc.cat}?filename=${encodeURIComponent(doc.slug + '.md')}`
@@ -89,6 +94,7 @@ export default function docArticle(ctx) {
   ${fallbackBanner}
   ${mobileToc}
   ${bodyHtml ? `<div class="doc-body doc-prose">${bodyHtml}</div>` : ''}
+  ${starter}
   ${footMeta}
   ${pager}
  </article>

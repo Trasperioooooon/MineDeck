@@ -3,8 +3,20 @@
   "desc": "MineDeck 全部功能：12 种核心、Java 管理、整合包与现成服务端、交接包、地图导入、待装清单、控制台、玩家、备份、工具箱、内网穿透、远程管理及可选 AI 与音乐共享。",
   "lead": "当前列表功能均已在稳定版 {stable} 中提供。",
   "toc": "本页目录",
-  "moreDetails": "更多细节",
-  "shotsLabel": "界面截图",
+  "cores": [
+    "Vanilla",
+    "Paper",
+    "Purpur",
+    "Leaves",
+    "Folia",
+    "Fabric",
+    "NeoForge",
+    "Forge",
+    "Mohist",
+    "Taiyitist（原 Banner）",
+    "Velocity",
+    "Waterfall"
+  ],
   "groups": [
     {
       "id": "cores",
@@ -352,31 +364,13 @@
       ]
     }
   ],
-  "more": {
-    "h": "继续查阅",
-    "p": "每项功能的完整步骤都在文档里。",
-    "download": "下载 MineDeck"
-  },
-  "cores": [
-    "Vanilla",
-    "Paper",
-    "Purpur",
-    "Leaves",
-    "Folia",
-    "Fabric",
-    "NeoForge",
-    "Forge",
-    "Mohist",
-    "Taiyitist（原 Banner）",
-    "Velocity",
-    "Waterfall"
-  ],
   "cats": [
     {
       "id": "build",
       "h": "建服",
       "lead": "从零新建，或者把整合包、存档、已有的服务器接进来。",
       "img": "wizard.png",
+      "phone": "kinds.png",
       "alt": "新建向导第一步：选择原版、插件、模组或其他核心，再选游戏版本",
       "groups": [
         "create",
@@ -419,6 +413,7 @@
       "h": "排错",
       "lead": "启动失败时，控制台顶部写明原因和修复步骤。",
       "img": "diagnosis.png",
+      "phone": "diagnosis-phone.png",
       "alt": "控制台顶部的横幅：缺少前置模组 geckolib，下面是修复步骤和原始报错",
       "groups": [
         "diag"
@@ -428,12 +423,48 @@
       "id": "extra",
       "h": "可选功能",
       "lead": "不配置就不启用，不影响开服。",
-      "img": "03-assistant.png",
-      "alt": "AI 助手读取 server.properties 后，给出把最大人数从 20 改为 10 的确认卡片",
+      "img": "assist.png",
+      "cap": "AI 助手改设置之前先给出确认卡。",
+      "alt": "AI 助手的确认卡：把 max-players 从 20 改成 10，下面是「拒绝」和「确认执行」",
       "groups": [
         "ai",
         "music"
       ]
     }
-  ]
+  ],
+  "arts": {
+    "handover": {
+      "svg": "demo-handover",
+      "alt": "示意图：你的电脑上的服务器停止后打包成 .mdpack 文件，发到对方电脑，导入并启动",
+      "cap": "示意：整台服务器打包成一个文件，对方导入后启动。",
+      "text": {
+        "a": "你的电脑",
+        "b": "对方电脑",
+        "file": ".mdpack",
+        "s1": "1 打包",
+        "s2": "2 发送",
+        "s3": "3 导入并启动",
+        "done": "完成"
+      }
+    },
+    "ai": {
+      "svg": "demo-gameai",
+      "alt": "示意图：玩家在聊天栏让 AI 改成白天，AI 回复已经改好，天亮了",
+      "cap": "示意：获授权的玩家在聊天栏让 AI 改时间。",
+      "text": {
+        "q": "<小明> @AI 天太黑了，改成白天",
+        "a": "[AI] 好，已经改成白天了。"
+      }
+    },
+    "music": {
+      "svg": "demo-music",
+      "alt": "示意图：房主的音乐软件正在播放，声音传给服务器里的三个人，第三个人自己静了音",
+      "cap": "示意：房主电脑的声音经 Simple Voice Chat 传给服务器里的人。",
+      "text": {
+        "src": "房主的音乐软件",
+        "dst": "服务器里的人",
+        "mute": "各自可以调小或静音"
+      }
+    }
+  }
 }

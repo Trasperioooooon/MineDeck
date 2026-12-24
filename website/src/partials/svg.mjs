@@ -1,5 +1,5 @@
-// SVG 组件接口。图标来自 src/svg/icons.svg（按 id 内联）；插图（A1、A6、A9）各一个文件，{{key}} 由调用方传入的文字替换。
-// 动画全部是 CSS（见 css/motion.css），默认画面就是最终帧；prefers-reduced-motion 时全部关闭。
+// SVG 组件接口。图标来自 src/svg/icons.svg（按 id 内联）；插图各一个文件，{{key}} 由调用方传入的文字替换。
+// 插图都是静止的，颜色在 css/components.css 的 .art 和 .nf-art。
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +25,7 @@ export function icon(name, { cls = '', label } = {}) {
 
 /**
  * 插图。
- * @param {'hero'|'smartscreen'|'broken-block'} name
+ * @param {'demo-handover'|'demo-music'|'demo-gameai'|'broken-block'} name
  * @param {{label:string, text?:Record<string,string>, attrs?:string}} o label 为整张图的替代文字
  */
 export function illustration(name, { label, text = {}, attrs = '' }) {

@@ -119,7 +119,7 @@
   // 日历、热力图默认显示最近几周
   $$('.cal-scroll').forEach(function (c) { c.scrollLeft = c.scrollWidth; });
 
-  // 复制（A8：按钮里的像素勾逐格画出）
+  // 复制。按钮里的像素勾逐格画出（motion.css）
   var live = document.getElementById('md-live');
   window.mdCopy = function (text, btn) {
     function done() { say('ok'); if (btn) { btn.classList.add('is-done'); setTimeout(function () { btn.classList.remove('is-done'); }, 1600); } }
@@ -142,34 +142,18 @@
     b.addEventListener('click', function () { window.mdCopy(b.getAttribute('data-copy'), b); });
   });
 
-  // 进入视口才播的动画（A4 方格依次放下、A5 数字计数）。减少动效时直接给最终状态。
-  function count(el) {
-    var target = parseInt(el.getAttribute('data-count'), 10);
-    if (!(target > 0) || still) return;
-    var t0 = null, dur = 600;
-    function step(t) { t0 = t0 || t; var p = Math.min(1, (t - t0) / dur); el.textContent = String(Math.round(target * p)); if (p < 1) requestAnimationFrame(step); }
-    el.textContent = '0'; requestAnimationFrame(step);
-  }
-  var targets = $$('[data-anim]').concat($$('[data-count]'));
+  // 进入视口才播的动画（只有首页的控制台日志）。减少动效时直接给最终状态
+  var targets = $$('[data-anim]');
   if (still || !('IntersectionObserver' in window)) targets.forEach(function (el) { el.classList.add('is-in'); });
   else {
     var io = new IntersectionObserver(function (es) {
       es.forEach(function (e) {
         if (!e.isIntersecting) return;
         io.unobserve(e.target); e.target.classList.add('is-in');
-        if (e.target.hasAttribute('data-count')) count(e.target);
       });
     }, { threshold: 0.2 });
     targets.forEach(function (el) { el.classList.add('will-anim'); io.observe(el); });
   }
-
-  // 点击播放的演示动画（A6）：重新加类以重启动画
-  $$('[data-play]').forEach(function (b) {
-    if (still) { b.hidden = true; return; }
-    var el = document.querySelector(b.getAttribute('data-play'));
-    if (!el) return;
-    b.addEventListener('click', function () { el.classList.remove('is-playing'); void el.getBoundingClientRect(); el.classList.add('is-playing'); });
-  });
 
   // 网址里的锚点落在没显示的面板或收起的折叠里：先切到那一边、展开，再滚过去
   function reveal() {
@@ -191,7 +175,7 @@
     if (to) location.replace(to);
   });
 
-  // 首页换起点：加上类以后，四步依次出现（motion.css 的 A1）。第一次打开不加，内容直接在
+  // 首页换起点：加上类以后，选中的小物跳一下（motion.css）。第一次打开不加
   $$('input[name=start]').forEach(function (r) {
     r.addEventListener('change', function () { r.closest('.home-hero').classList.add('is-live'); });
   });
@@ -208,39 +192,6 @@
   // 版本详情页：手机端选择版本即跳转
   $$('form[data-jump] select').forEach(function (s) {
     s.addEventListener('change', function () { location.href = s.value; });
-  });
-
-  // 首页亮点展示台：点标签换面板，不自动翻。无 JS 时所有面板依次排开；有 JS 时宽屏左纵栏、窄屏横胶囊切卡。
-  // 面板里的演示在进入视口、被切换到时各播一遍；减少动效时不播，画面本来就是最终帧。
-  $$('.showcase').forEach(function (box) {
-    var tabs = $$('.sc-tab', box), panels = $$('.sc-panel', box);
-    if (!tabs.length || !panels.length) return;
-    function play(panel) {
-      var d = panel.querySelector('.sc-demo');
-      if (!d || still) return;
-      d.classList.remove('is-playing'); void d.getBoundingClientRect(); d.classList.add('is-playing');
-    }
-    function show(id) {
-      tabs.forEach(function (t) {
-        var active = t.getAttribute('data-sc') === id;
-        if (active) {
-          t.setAttribute('aria-current', 'true');
-          if (t.scrollIntoView) { try { t.scrollIntoView({ behavior: still ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' }); } catch (e) {} }
-        } else {
-          t.removeAttribute('aria-current');
-        }
-      });
-      panels.forEach(function (p) { var on = p.id === 'sc-' + id; p.classList.toggle('is-on', on); if (on) play(p); });
-    }
-    box.classList.add('is-tabs');
-    panels[0].classList.add('is-on');
-    tabs.forEach(function (t) { t.addEventListener('click', function (e) { e.preventDefault(); show(t.getAttribute('data-sc')); }); });
-    if ('IntersectionObserver' in window) {
-      var seenIo = new IntersectionObserver(function (es) {
-        es.forEach(function (e) { if (e.isIntersecting) { seenIo.unobserve(e.target); play(e.target); } });
-      }, { threshold: 0.4 });
-      panels.forEach(function (p) { if (p.querySelector('.sc-demo')) seenIo.observe(p); });
-    }
   });
 
   // 页内目录：标出正在看的那一节。顶边避让 -76px（小于 scroll-padding-top: 84px），确保跳锚点即准确高亮目标节。

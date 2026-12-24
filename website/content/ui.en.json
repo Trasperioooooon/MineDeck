@@ -307,37 +307,16 @@
     "release": "Release",
     "cell": "{date}: {n} commits",
     "cellRel": "{date}: {n} commits, released {tags}",
-    "source": "Commit counts from {source}, up to {date}.",
-    "sumCommits": "Commits",
-    "sumReleases": "Releases",
-    "sumDays": "Active days"
+    "source": "Commit counts from {source}, up to {date}."
   },
   "log": {
     "h": "Changelog",
-    "homeSub": "Recent releases",
-    "sub": "{n} releases, latest on {date} (UTC+8).",
+    "sub": "{n} releases.",
     "all": "All",
     "stable": "Stable",
     "betaF": "Beta",
-    "latestStable": "Latest stable",
-    "latestBeta": "Latest beta",
-    "total": "Releases",
-    "lastRelease": "Last release",
-    "daysAgo": "{n} days ago",
-    "dayAgo": "yesterday",
-    "today": "today",
-    "calendar": "Release history",
-    "calendarRange": "{from} to {to}",
-    "showAll": "Show all {n} releases",
-    "viewAll": "Full changelog",
-    "expand": "Show more",
-    "collapse": "Show less",
-    "onGithub": "View on GitHub",
-    "mirror": "China mirror",
-    "github": "GitHub",
-    "otherFiles": "Other files",
+    "showAll": "Show all",
     "noNotes": "This release only has an auto-generated change list.",
-    "groupCurrent": "MineDeck",
     "groupLegacy": "2.x · AutoMCHUB era",
     "legacyNote": "MineDeck was formerly named AutoMCHUB; 2.x builds ship AutoMCHUB.exe. When upgrading from v2.6.1 or earlier, auto-update cannot locate the renamed executable, so place MineDeck.exe in the old folder manually.",
     "notesLang": "Release notes are written in Chinese.",
@@ -348,12 +327,10 @@
     "details": "Details",
     "allOnGithub": "All releases on GitHub",
     "groupMajor": "{v} series",
-    "filterNoJs": "",
-    "sizeLabel": "Size",
-    "nowStable": "Use this one for everyday servers.",
-    "nowBeta": "Use this one to try new features. Keep it in its own folder and back up existing servers first.",
-    "nowMore": "Downloads and release notes",
-    "groupCount": "{n} releases"
+    "nowStable": "Stable {tag} ({date})",
+    "nowBeta": "Beta {tag} ({date})",
+    "none": "No releases in this channel.",
+    "seriesAria": "Jump to a series"
   },
   "release": {
     "title": "{tag} · Changelog · MineDeck",
@@ -522,8 +499,7 @@
     "title": "Feedback · MineDeck",
     "desc": "Report a MineDeck bug, suggestion or beta feedback.",
     "h": "Report a problem",
-    "lead": "The form builds a report with private details removed. You choose where to send it.",
-    "leadDirect": "The form produces a redacted report. If you have a GitHub account you can open an issue with it; without one, you can send it to us directly.",
+    "lead": "The form gives you a report with private details removed. You decide where it goes.",
     "before": "Before you report",
     "beforeFaq": "FAQ",
     "beforeLimits": "Known limits",
@@ -602,10 +578,6 @@
     "downloadBtn": "Download .md",
     "githubBtn": "Open a GitHub issue",
     "githubNote": "GitHub may not load in mainland China.",
-    "wayGh": "With a GitHub account",
-    "wayGhP": "Fill in the form and press Open a GitHub issue. The issue opens with the report filled in, and you get notified of replies.",
-    "wayNo": "Without a GitHub account",
-    "wayNoP": "Sends the report directly to maintainers without an account. Reports are reviewed regularly (AI may be used to sort entries); leave a contact above if you want a reply.",
     "githubLong": "Logs were too long and have been copied to the clipboard; paste them into the issue.",
     "endpointBtn": "Send directly",
     "sending": "Sending…",
@@ -620,8 +592,22 @@
       "Crash reports: crash-reports\\ in the server folder",
       "Client log: logs\\latest.log in the game folder"
     ],
-    "wayNoApp": "In MineDeck, open Settings → About and others (设置 → 关于与其他) and press Report a problem (反馈问题). No account needed. Available from v3.5.0.",
-    "wayNoMore": "How to report from the app"
+    "ways": [
+      {
+        "h": "With a GitHub account",
+        "p": "Fill in the form and choose Open a GitHub issue. It opens an issue with the report filled in, and you are notified of progress."
+      },
+      {
+        "h": "Without a GitHub account",
+        "p": "From v3.5.0 (beta.7 onward) you can report inside the app. Open Settings → About and others (设置 → 关于与其他) and click Report a problem (反馈问题). No account is needed, and only the author can read what you submit.",
+        "more": "How to report inside the app"
+      },
+      {
+        "h": "What this form does",
+        "p": "This form only builds a redacted report in your browser. This site uploads nothing. You can copy or download the report to keep or pass on."
+      }
+    ],
+    "wayDirect": "Sends the report directly to maintainers without an account. Reports are reviewed regularly (AI may be used to sort entries); leave a contact below if you want a reply."
   },
   "about": {
     "title": "About · MineDeck",
@@ -629,8 +615,9 @@
     "h": "About MineDeck",
     "introH": "The project",
     "intro": [
-      "MineDeck is a Minecraft: Java Edition server manager for Windows for downloading Java and server software and creating, importing, and managing local servers.",
-      "It manages server processes and files on your own PC. It does not provide cloud servers, host worlds, or buy or run servers for you. AI features are optional; with no key set it connects to no AI service.",
+      "MineDeck is a tool for setting up and running Minecraft: Java Edition servers. It prepares Java and the server files, creates, imports or adopts servers, helps friends connect, and covers day-to-day management, backups and troubleshooting.",
+      "The Windows app has its own window and can stay in the tray while servers run. The Linux build is a headless system service managed from a browser, or from the Windows app under Cloud servers (云服务器).",
+      "MineDeck manages your own PC and your own cloud servers. It does not host servers or provide tunnel lines. AI features are optional; with nothing configured, it connects to no AI service.",
       "MineDeck was called AutoMCHUB. It was renamed with {renamed}; 2.x releases still ship AutoMCHUB.exe."
     ],
     "contribH": "Author and contributors",
@@ -747,16 +734,10 @@
     "searchCount": "{n} matching article(s)",
     "searchZhBadge": "Chinese text",
     "searchResultsAria": "Search results",
-    "featuredH": "Start here",
-    "featuredP": "Core guides for installation, server creation, tunnels, and console diagnostics.",
     "categoriesH": "Browse by topic",
-    "categoriesP": "Eight topic categories matching the current Windows app labels.",
     "sinceLabel": "Since {version}",
     "betaLabel": "Beta feature",
-    "relBandH": "Release notes",
-    "relBandP": "Download files, SHA-256 checksums, and per-version release notes are kept on the Changelog page.",
-    "relBandLink": "View Changelog",
-    "helpQuickLink": "Quick start (Help)",
+    "helpQuickLink": "Quick start on the Help page",
     "treeTitle": "Contents",
     "treeAria": "Documentation navigation",
     "treeToggleHint": "Toggle menu",
@@ -788,8 +769,12 @@
       "warning": "Warning",
       "caution": "Caution"
     },
-    "startH": "Your first server",
-    "fixH": "When something breaks",
-    "fixMore": "Report a problem"
+    "taskH": "Find by task",
+    "taskFirst": "Your first server",
+    "taskBring": "Bringing something in",
+    "taskCloud": "On a cloud server",
+    "taskFix": "When something goes wrong",
+    "pathNext": "Starter path, {i} of {n}. Next: [{title} →](next)",
+    "pathEnd": "This is the last article in the starter path."
   }
 }

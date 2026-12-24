@@ -72,6 +72,5 @@
     ],
     "_note": "通道按顺序显示。endpoint 默认关闭，开启后按 minedeck.feedback/v1 POST JSON（见 ARCH.md 6.5）；email、community 留空时隐藏。"
   },
-  "feedCount": 20,
-  "homeHeatWeeks": 26
+  "feedCount": 20
 }

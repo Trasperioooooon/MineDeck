@@ -1,8 +1,11 @@
-// 版本详情（ARCH 4.5）：/releases/<tag>/。版本头（带跳到其他版本的下拉）、状态提示、下载格、发布说明全文和右侧目录、上一版/下一版、底部操作。
+// 版本详情：/releases/<tag>/。版本头（带跳到其他版本的下拉）、这一版的摘要、状态提示、文件表、发布说明全文和右侧目录、上一版/下一版、底部操作。
 import { esc, fmt, zhAttr } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
 import { crumbs, versionBadge, extLink, toc, go } from '../partials/ui.mjs';
 import { fileTable, localBody } from '../partials/release.mjs';
+
+/** 摘要是发布说明开头截下来的一段，截断时退到最后一个整句 */
+const whole = (s) => (/(…|\.\.\.)$/.test(s) && s.includes('。') ? s.slice(0, s.lastIndexOf('。') + 1) : s);
 
 export default function release(ctx) {
   const { L, data, cfg, page } = ctx;
@@ -29,9 +32,10 @@ export default function release(ctx) {
    <h1 class="pix page-title">${esc(r.tag)}</h1>
    <div class="meta">${versionBadge(L, r)}<time datetime="${esc(r.published_at)}">${esc(r.date_local)} ${esc(L.tzLabel)}</time><span>${esc(since)}</span>${r.exe ? `<span>${esc(r.exe.name)} · ${esc(r.exe.size_label)}</span>` : ''}</div>
    ${jump}
+   ${r.summary ? `<p class="rel-sum"${zhAttr(ctx)}>${esc(whole(r.summary))}</p>` : ''}
   </header>
   ${notice}
-  <section class="sec-s" id="files"><h2 class="sub-h">${esc(R.files)}</h2>${fileTable(ctx, r)}</section>
+  <section class="sec-s" id="files"><h2 class="sub-h">${esc(R.files)}</h2>${L.home.start.uiZh ? `<p class="muted">${esc(L.home.start.uiZh)}</p>` : ''}${fileTable(ctx, r)}</section>
   <div class="rel-body${notesToc ? ' has-toc' : ''}">
   ${notesToc ? `<aside class="rel-toc">${notesToc}</aside>` : ''}
   <section class="sec-s" id="notes"><h2 class="sub-h">${esc(R.notes)}</h2>
