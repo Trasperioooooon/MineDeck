@@ -20,7 +20,7 @@ import { setTip } from "../../kit/tip.js";
 import { errSummary, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { svg as coreSvg } from "../../lib/pixel16.js";
-import { setPendingDraft } from "../stage3-shared/handoff.js";
+import { setPendingDraft } from "../../parts/create/handoff.js";
 
 const SS_KEY = "md_tb_serverpack";
 const SS_PLAN = "md_tb_serverpack_plan"; // 这一页的选择 { sid, choices, opts }

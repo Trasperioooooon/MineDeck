@@ -19,7 +19,7 @@ import { shake } from "../../kit/shake.js";
 import { errorState } from "../../kit/states.js";
 import { setTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
-import { coreLabel } from "../stage3-shared/core-picker.js";
+import { coreLabel } from "../../parts/create/core-picker.js";
 import {
   activateFormDraft,
   carryHandoff,
@@ -28,7 +28,7 @@ import {
   hasFormDraft,
   peekModCartHandoff,
   saveTaskMeta,
-} from "../stage3-shared/handoff.js";
+} from "../../parts/create/handoff.js";
 
 export const styles = ["pages/task.css"];
 

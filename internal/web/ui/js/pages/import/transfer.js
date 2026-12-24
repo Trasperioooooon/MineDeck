@@ -16,17 +16,17 @@ import { showTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { HYBRID_CORES, nounOfCore } from "../../parts/inst-util.js";
 import { createMemGrid } from "../../parts/mem-grid.js";
-import { coreLabel, isProxyCore } from "../stage3-shared/core-picker.js";
-import { createCoverCard } from "../stage3-shared/cover-card.js";
-import { consumePendingDraft, saveFormDraft, saveTaskMeta } from "../stage3-shared/handoff.js";
-import { createPortField, validPortNum } from "../stage3-shared/port-field.js";
+import { coreLabel, isProxyCore } from "../../parts/create/core-picker.js";
+import { createCoverCard } from "../../parts/create/cover-card.js";
+import { consumePendingDraft, saveFormDraft, saveTaskMeta } from "../../parts/create/handoff.js";
+import { createPortField, validPortNum } from "../../parts/create/port-field.js";
 import {
   renderPathDisplay,
   resolveServersRoot,
   rootPickWhy,
   validateServerName,
-} from "../stage3-shared/path-name.js";
-import { submitTask } from "../stage3-shared/submit.js";
+} from "../../parts/create/path-name.js";
+import { submitTask } from "../../parts/create/submit.js";
 import {
   bindArchiveDrop,
   createJavaPicker,
