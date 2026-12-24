@@ -53,7 +53,7 @@ After restarting the server, turn on the **「AI 伙伴」** (AI Companions) swi
 - **Companion cap**: Defaults to **4** concurrent companions, configurable from **1 to 16**.
 - **Spawn, stop, and remove**: Click **「刷出伙伴」** (Spawn Companion) and enter a name (1–16 characters without spaces, `@`, `/`, `、`, or `:`) and owner username; use **「停止」** (Stop), **「全部停止」** (Stop All), or **「移除伙伴」** (Remove Companion) from the companion list (spawning and removing require the web UI or an AI Assistant confirmation card, not game chat).
 - **Protected mobs and no-dig zones**:
-  - Players, other companions, tamed mobs, named mobs, and leashed mobs are always protected regardless of the list; the default **「攻击时不许打的生物」** (Protected Mobs) list includes villagers, wandering traders, iron golems, snow golems, and allays.
+  - Players, other companions, tamed mobs, named mobs, and leashed mobs are always protected regardless of the list; the default **「禁止攻击的生物」** (Mobs Not to Attack) list includes villagers, wandering traders, iron golems, snow golems, and allays.
   - Define rectangular **「禁挖区域」** (No-Dig Zones) by coordinates per dimension (Overworld, Nether, End, or custom mod dimensions); companions may walk through these zones without breaking blocks, placing blocks, or emptying buckets.
 
 ## In-Game Chat Commands and Actions {#commands}

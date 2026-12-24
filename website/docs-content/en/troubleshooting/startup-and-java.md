@@ -39,7 +39,7 @@ Adding legacy GC flags (such as Java 8's `-XX:+UseConcMarkSweepGC`) or typos int
 
 ## Creation or Legacy Forge / NeoForge Installer Failures {#installer-fail}
 
-- **Upstream timeouts**: Mojang Vanilla and Fabric support the BMCLAPI China mirror, whereas **Paper, Purpur, Leaves, Folia, Mohist, Taiyitist (formerly Banner), Velocity, and Waterfall have no China mirror**; Forge and NeoForge installers still make upstream verification checks even with mirrors enabled. If creation stalls or times out, switch **「下载源」** (Download Source: **「自动（推荐）」**, **「仅国内镜像」**, or **「仅官方源」**) under **「设置 → 下载与网络」** (Settings → Downloads & Network) and retry.
+- **Upstream timeouts**: Mojang Vanilla and Fabric support the BMCLAPI China mirror, whereas **Paper, Purpur, Leaves, Folia, Mohist, Taiyitist (formerly Banner), Velocity, and Waterfall have no China mirror**; Forge and NeoForge installers still make upstream verification checks even with mirrors enabled. If creation stalls or times out, switch among **「自动（推荐）」**, **「仅国内镜像」**, and **「仅官方源」** under **「设置 → 下载与网络」** (Settings → Downloads & Network) and retry.
 - **Incomplete legacy Forge installs**: Some older Forge installers exit `0` even when library downloads fail. MineDeck detects incomplete installations and retries up to 3 times automatically; if creation still fails, read the log on the task page (it retains the first 40 lines) or click **「复制报错信息」** (Copy Error Info) to identify the failing library.
 
 ## Non-ASCII Path Rejection on Mohist / Taiyitist {#ascii-path}

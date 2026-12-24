@@ -22,7 +22,7 @@ Pre-installing Java is not required. On startup, MineDeck scans system Java inst
 
 ## Supported Minecraft Versions and Server Cores {#cores}
 
-MineDeck supports Minecraft **1.12.2 through current releases including `26.x`** across **12 server cores**, plus direct import of Modrinth (`.mrpack`), CurseForge (`.zip`), and pre-built server archives (see [Create a Server from Scratch](../server-setup/create-server.md)):
+MineDeck supports Minecraft **1.12.2 through current releases including `26.x`** across **12 server cores**, plus direct import of Modrinth (`.mrpack`), CurseForge (`.zip`), and pre-built server archives (see [Create a Server](../server-setup/create-server.md)):
 
 - Vanilla, Paper, Purpur, Leaves, Folia
 - Fabric, NeoForge, Forge (Quilt is not supported)

@@ -22,7 +22,7 @@ draft: false
 
 ## 支持的 Minecraft 版本与服务端核心 {#versions}
 
-支持 Minecraft **1.12.2 至最新正式版**（含按年份编号的 `26.x`），内置 12 种服务端核心：原版 `Vanilla`，插件服 `Paper`、`Purpur`、`Leaves`、`Folia`，模组服 `Fabric`、`NeoForge`、`Forge`，混合服 `Mohist`、`Taiyitist`（原 Banner，所在路径不可含中文或非 ASCII 字符），以及代理端 `Velocity` 和 `Waterfall`（不支持 `Quilt`）。同时支持直接导入 Modrinth（`.mrpack`）与 CurseForge（`.zip`）整合包及现成服务端压缩包，详情见 [新建服务器：从零创建](../server-setup/create-server.md)。
+支持 Minecraft **1.12.2 至最新正式版**（含按年份编号的 `26.x`），内置 12 种服务端核心：原版 `Vanilla`，插件服 `Paper`、`Purpur`、`Leaves`、`Folia`，模组服 `Fabric`、`NeoForge`、`Forge`，混合服 `Mohist`、`Taiyitist`（原 Banner，所在路径不可含中文或非 ASCII 字符），以及代理端 `Velocity` 和 `Waterfall`（不支持 `Quilt`）。同时支持直接导入 Modrinth（`.mrpack`）与 CurseForge（`.zip`）整合包及现成服务端压缩包，详情见 [新建服务器](../server-setup/create-server.md)。
 
 ## 新建服务器默认关闭白名单 {#whitelist}
 

@@ -34,7 +34,7 @@ MineDeck detects `level.dat` and standard Java world layouts regardless of folde
 
 ## Pre-Import Scan and Version Checks {#preview}
 
-After choosing a map, MineDeck displays a preview listing **last saved Minecraft version, dimensions, datapack/resource-pack clues, detected mod loader hints, target folders to replace, disk usage**, and **suggested server settings** (difficulty, gamemode, etc., unchecked by default).
+After choosing a map, MineDeck displays a preview listing **last saved Minecraft version, dimensions, datapack/resource-pack clues, detected mod loader hints, target folders to replace, disk usage**, and **「可同时调整的设置」** (Settings You Can Adjust Together: difficulty, gamemode, etc., unchecked by default). After confirming the map, click **「下一步：核对计划」** (Next: Review Plan).
 
 > [!SHOT]
 > Capture: 「世界与备份 → 换地图」plan review showing detected version, dimensions, datapack clues, required space, the two switches「我已了解上述版本或存档提示」and「先停止服务器再替换地图」, and the「停服并导入」button

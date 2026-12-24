@@ -39,7 +39,7 @@ draft: false
 
 ## 创建阶段或老版本 Forge / NeoForge 安装失败 {#installer-fail}
 
-- **官方源连通超时**：Mojang 原版与 Fabric 支持通过 BMCLAPI 国内镜像下载；**Paper、Purpur、Leaves、Folia、Mohist、Taiyitist（原 Banner）、Velocity 与 Waterfall 没有国内镜像**；Forge / NeoForge 安装器即使开启镜像仍需访问官方校验源。若创建任务在拉取清单或下载阶段超时失败，到左侧栏 **「设置 → 下载与网络」** 切换下载源（**「自动（推荐）」**、**「仅国内镜像」** 或 **「仅官方源」**）后重新创建。
+- **官方源连通超时**：Mojang 原版与 Fabric 支持通过 BMCLAPI 国内镜像下载；**Paper、Purpur、Leaves、Folia、Mohist、Taiyitist（原 Banner）、Velocity 与 Waterfall 没有国内镜像**；Forge / NeoForge 安装器即使开启镜像仍需访问官方校验源。若创建任务在拉取清单或下载阶段超时失败，到 **「设置 → 下载与网络」** 切换下载源（**「自动（推荐）」**、**「仅国内镜像」** 或 **「仅官方源」**）后重新创建。
 - **老版本 Forge 半截安装识别**：部分旧版 Forge 安装器在联网拉取失败时仍返回退出码 `0`。MineDeck 会识别这种不完整安装并自动重试最多 3 次；仍失败时在任务页查看日志（保留开头前 40 行）或点击 **「复制报错信息」**，查看具体失败的库文件。
 
 ## Mohist / Taiyitist 提示路径不合法 {#ascii-path}
