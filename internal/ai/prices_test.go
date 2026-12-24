@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -268,7 +269,7 @@ func TestPriceBookCacheAndRefresh(t *testing.T) {
 	}
 }
 
-// 自家下载镜像排在第一位以后的几种不顺：没有这个文件、回了一页网页、给了截断的或条目太少的 JSON、下到一半断开。
+// 自家下载镜像排在第一位以后的几种不顺：没有这个文件、回了一页网页、给了截断的或条目太少的 JSON、没传完就断开。
 // 都接着试下一个地址，用的是合格的那一份；三个地址都不行时报错带着自填单价的办法。
 func TestPriceBookFallsBackToNextSource(t *testing.T) {
 	good := samplePrices(t)
@@ -276,20 +277,25 @@ func TestPriceBookFallsBackToNextSource(t *testing.T) {
 		return func(w http.ResponseWriter) { _, _ = w.Write(b) }
 	}
 	bad := map[string]func(w http.ResponseWriter){
-		"没有这个文件": func(w http.ResponseWriter) { w.WriteHeader(404) },
+		// 正文是合格的价格文件：不用它，靠的只能是状态码
+		"没有这个文件": func(w http.ResponseWriter) {
+			w.WriteHeader(404)
+			_, _ = w.Write(good)
+		},
 		"回了一页网页": send([]byte("<html>404</html>")),
 		"截断的":    send(good[:len(good)/2]),
 		"条目太少":   send([]byte(`{"gpt-5":{"mode":"chat","litellm_provider":"openai","input_cost_per_token":1e-6,"output_cost_per_token":1e-5}}`)),
-		"下到一半断开": func(w http.ResponseWriter) {
-			w.Header().Set("Content-Length", strconv.Itoa(len(good)))
-			_, _ = w.Write(good[:len(good)/2])
+		// 收到的那一段本身是合格的 JSON，只是比声明的少：不用它，靠的只能是传输没完
+		"没传完就断开": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", strconv.Itoa(len(good)+100))
+			_, _ = w.Write(good)
 		},
 	}
 	for name, reply := range bad {
 		t.Run(name, func(t *testing.T) {
-			allBad := false
+			var allBad atomic.Bool // 用例这边改，假服务的处理协程读
 			f := newFake(t, func(_ int, r recorded, w http.ResponseWriter) {
-				if allBad || r.Path == "/site" {
+				if allBad.Load() || r.Path == "/site" {
 					reply(w)
 					return
 				}
@@ -313,7 +319,7 @@ func TestPriceBookFallsBackToNextSource(t *testing.T) {
 				t.Errorf("应用合格的那一份：%+v", st)
 			}
 
-			allBad = true
+			allBad.Store(true)
 			err := b.Refresh(context.Background())
 			if err == nil || !strings.HasPrefix(err.Error(), "价格数据取不到：") || errhint.FromError(err) != "请检查网络，或直接填写自填单价" {
 				t.Errorf("都取不到时的报错：%v（提示 %q）", err, errhint.FromError(err))
@@ -339,8 +345,12 @@ func TestPriceRequestCarriesNothingExtra(t *testing.T) {
 	}
 	s.prices.wait()
 	reqs := f.requests()
-	if len(reqs) != 3 {
-		t.Fatalf("三个地址各试一次：%d 次", len(reqs))
+	var paths []string
+	for _, r := range reqs {
+		paths = append(paths, r.Path)
+	}
+	if !slices.Equal(paths, []string{"/site", "/proxy", "/direct"}) {
+		t.Fatalf("三个地址应按先后各试一次：%v", paths)
 	}
 	want := http.Header{"User-Agent": {"MineDeck (price estimate)"}, "Accept-Encoding": {"gzip"}}
 	for _, r := range reqs {
