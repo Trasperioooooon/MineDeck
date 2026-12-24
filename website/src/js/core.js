@@ -196,10 +196,12 @@
     r.addEventListener('change', function () { r.closest('.home-hero').classList.add('is-live'); });
   });
 
-  // 点了下载以后页面不动，接着要做的第一步亮起来
+  // 点了下载以后页面不跳走：给出另一个来源，草皮下的第一步标成当前步。页面不知道下载有没有真的开始，不说「已开始」
   $$('[data-dl]').forEach(function (a) {
     a.addEventListener('click', function () {
       $$('[data-dl-note]').forEach(function (n) { n.hidden = false; });
+      var step = document.querySelector('[data-os=windows] .path-steps li');
+      if (step) step.setAttribute('aria-current', 'step');
     });
   });
 

@@ -38,6 +38,16 @@ export const secHead = ({ h, p, level = 2, more, id }) =>
 /** 站内「→」文字链接 */
 export const go = (href, label) => `<a class="read-more" href="${esc(href)}">${esc(label)} →</a>`;
 
+/**
+ * 文案里的行内标记：`代码` 和 [文字](键)。键在 links 里查地址（字符串，或带 ext 标记的下载来源），外站按外链输出，查不到时只留文字。
+ */
+export const rich = (ctx, s, links = {}) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\[([^\]]+)\]\((\w+)\)/g, (m, t, k) => {
+  const to = links[k];
+  if (!to) return t;
+  const { href, ext } = typeof to === 'string' ? { href: to, ext: /^https?:/.test(to) } : to;
+  return ext ? extLink(ctx, href, '', { html: t }) : `<a href="${esc(href)}">${t}</a>`;
+});
+
 /** 二级页页头：面包屑 + 标题 + 导语 */
 export function pageHead(ctx, { h, lead, crumbs: cr, extra = '' }) {
   return `<header class="page-head">${cr ? crumbs(ctx, cr) : ''}<h1 class="pix page-title">${esc(h)}</h1>${lead ? `<p class="page-lead">${lead}</p>` : ''}${extra}</header>`;
@@ -90,13 +100,23 @@ export function shotPlaceholder(ctx, { what, size }) {
   return `<div class="doc-placeholder" role="note"><div class="doc-placeholder-head">${icon('window')}<span class="doc-placeholder-badge">${esc(S.badge)}</span></div><p class="doc-placeholder-what"><strong>${esc(S.whatLabel.trim())}</strong>${whatSep}${esc(what)}</p>${size ? `<p class="doc-placeholder-size"><span>${esc(S.sizeLabel.trim())}</span>${sizeSep}${esc(size)}</p>` : ''}</div>`;
 }
 
-/** 截图：WebP 分几档宽度，原 PNG 兜底。sizes 写它在页面上占多宽；lead 只给首屏那一张 */
-export function picture(ctx, file, { alt = '', sizes = '100vw', lead = false } = {}) {
-  const im = ctx.data.images[file];
-  if (!im) throw new Error(`没有这张截图：${file}`);
+/**
+ * 截图：WebP 分几档宽度，原 PNG 兜底。sizes 写它在页面上占多宽；lead 只给首屏那一张；
+ * phone 是窄屏换用的另一张（同一处界面的手机排法），宽高写在 source 上，换图时不跳动。
+ */
+export function picture(ctx, file, { alt = '', sizes = '100vw', lead = false, phone } = {}) {
+  const get = (f) => {
+    if (!ctx.data.images[f]) throw new Error(`没有这张截图：${f}`);
+    return ctx.data.images[f];
+  };
+  const webp = (im) => im.webp.map((v) => `${ctx.a(v.asset)} ${v.w}w`).join(', ');
+  const im = get(file), ph = phone && get(phone);
+  const sources = [
+    ph && `<source media="(max-width: ${ctx.tokens.breakpoint.sm})"${ph.webp.length ? ` type="image/webp" srcset="${webp(ph)}" sizes="92vw"` : ` srcset="${ctx.a(phone)}"`} width="${ph.width}" height="${ph.height}">`,
+    im.webp.length && `<source type="image/webp" srcset="${webp(im)}" sizes="${esc(sizes)}">`,
+  ].filter(Boolean);
   const img = `<img src="${ctx.a(file)}" alt="${esc(alt)}" width="${im.width}" height="${im.height}"${lead ? ' fetchpriority="high"' : ' loading="lazy" decoding="async"'}>`;
-  if (!im.webp.length) return img;
-  return `<picture><source type="image/webp" srcset="${im.webp.map((v) => `${ctx.a(v.asset)} ${v.w}w`).join(', ')}" sizes="${esc(sizes)}">${img}</picture>`;
+  return sources.length ? `<picture>${sources.join('')}${img}</picture>` : img;
 }
 
 /** 复制按钮里的两个图标：平时是复制，复制成功换成勾 */

@@ -11,9 +11,7 @@
   "copyCmd": "复制命令",
   "copyFail": "没能复制，请选中文字手动复制",
   "phone": {
-    "h": "这是一个 Windows 程序",
-    "p": "无法在手机上运行，请在 Windows 电脑上打开以下地址下载：",
-    "copy": "复制这个地址"
+    "p": "MineDeck 在电脑上运行。"
   },
   "theme": {
     "label": "外观",
@@ -38,7 +36,6 @@
       "dlBtn": "下载 Windows 版",
       "linuxBtn": "查看安装命令",
       "sign": "程序没有代码签名，首次运行的处理方法见[下载页]。",
-      "phoneP": "MineDeck 在电脑上运行。",
       "phoneCopy": "复制下载页地址",
       "phoneGo": "下载页",
       "get": {
@@ -391,98 +388,46 @@
   },
   "download": {
     "title": "下载 · MineDeck",
-    "desc": "下载 MineDeck 稳定版与测试版，优先提供国内镜像下载与 SHA-256 校验。",
-    "h": "下载与安装",
-    "lead": "选好系统，照着往下做。",
-    "recommended": "推荐：稳定版",
-    "beta": "测试版",
-    "betaDiff": "测试版包含尚未合入稳定版的功能，稳定性仍在验证中，具体变更见该版本发布说明。",
-    "betaWarn": "请放在单独文件夹运行，测试已有服务器前先备份存档。正式版发布后，可在「设置 → 关于与其他」切换回稳定版更新。",
-    "mirrorBtn": "国内镜像下载",
-    "githubBtn": "从 GitHub 下载",
-    "notesLink": "本版更新内容",
-    "published": "发布于 {date}",
-    "companionH": "伙伴模组（给玩家客户端）",
-    "companionP": "使用 AI 伙伴时，好友客户端需安装对应加载器与游戏版本的伙伴模组，放入客户端 mods 文件夹即可（无需额外安装 PlayerEngine 或 Architectury API）。房主在服务器「扩展 → AI 伙伴」中安装的是服务端模组，不替代好友客户端文件。",
-    "companionNeo": "NeoForge 1.21.1",
-    "companionForge": "Forge 1.20.1",
-    "companionShot": {
-      "what": "服务器详情「扩展 → AI 伙伴 → 好友的客户端」清单界面，区分服务端自动安装与客户端手动放置",
-      "size": "1280×800"
-    },
-    "installH": "首次运行步骤",
-    "install": [
-      "将 MineDeck.exe 放入单独的空文件夹，服务器、便携 Java、缓存与备份默认存于该文件夹内。",
-      "双击运行 MineDeck.exe。",
-      "若 Windows 弹出「已保护你的电脑」，点击「更多信息」，再点击「仍要运行」（程序未签名）。"
-    ],
-    "demo": "播放演示",
-    "smartAria": "SmartScreen 示意：点击「更多信息」后出现「仍要运行」",
-    "verifyH": "校验文件",
-    "verifyP": "在 exe 所在文件夹打开 PowerShell，运行以下命令并将输出结果与上方 SHA-256 对比：",
-    "verifyNote": "每个版本的全部文件与 SHA-256 见对应版本详情页，也可下载 SHA256SUMS 核对。",
-    "reqH": "系统要求与说明",
-    "req": [
-      "系统要求：Windows 10 / 11 64 位（音乐共享需 Windows 10 2004 及以上，单进程录音需 Windows 11）；无需预装 Java。",
-      "界面运行在 WebView2 窗口中，缺少 WebView2 时自动改用系统默认浏览器。",
-      "单文件免安装，无需管理员权限；开启开机自启仅写入当前用户启动项。",
-      "从 v2.6.1 及更早（AutoMCHUB.exe）升级或彻底卸载步骤，见文档中心「下载与安装」「数据位置、搬家与卸载」。"
-    ],
-    "linux": {
-      "h": "Linux 无界面版",
-      "p": "作为 systemd 服务运行，没有窗口，在其他电脑上用浏览器管理。支持 Debian 与 Ubuntu（amd64、arm64）。",
-      "pBeta": "目前随测试版提供，作为 systemd 服务运行，没有窗口，在其他电脑上用浏览器管理。支持 Debian 与 Ubuntu（amd64、arm64）。",
-      "jump": "Linux 无界面版",
-      "arch": {
-        "amd64": "amd64（x86-64）",
-        "arm64": "arm64（aarch64）"
-      },
-      "steps": [
-        "将对应架构的压缩包下载到服务器：`uname -m` 输出 `x86_64` 时选 amd64，输出 `aarch64` 时选 arm64。",
-        "解压到单独的文件夹，在该文件夹中运行 `sudo bash install.sh`。脚本会创建系统服务并设为开机启动，数据保存在 `/var/lib/minedeck`。",
-        "运行 `sudo minedeck setup` 选择访问方式并设置访问密码，再运行 `sudo systemctl restart minedeck` 重启服务。",
-        "按所选的访问方式放行管理页端口（默认 27333）与游戏端口，然后在浏览器中打开管理页。"
-      ],
-      "doc": "完整的安装与设置说明",
-      "archH": "处理器架构",
-      "cmdAria": "安装命令",
-      "nextH": "装好以后",
-      "next": [
-        "`uname -m` 输出 `x86_64` 选 amd64，输出 `aarch64` 选 arm64。",
-        "Windows 版的「设置 → 云服务器」可以添加这台服务器，在同一个窗口里管理。"
-      ]
-    },
-    "historyH": "最近的版本",
-    "channel": "渠道",
-    "date": "日期",
-    "allVersions": "全部版本",
-    "mirrorH": "关于国内镜像",
-    "mirrorP": "国内镜像上的文件与 GitHub 相同，SHA-256 一致。镜像缺某个文件时，按钮会改指 GitHub。",
-    "mirrorPlaceholder": "镜像地址目前是占位，上线前会替换。",
-    "version": "版本",
-    "smart": {
-      "title": "Windows 已保护你的电脑",
-      "body": "SmartScreen 阻止了无法识别的应用启动。",
-      "more": "更多信息",
-      "run": "仍要运行",
-      "dont": "不运行"
-    },
+    "desc": "下载 MineDeck 的 Windows 版和 Linux 服务器版，附 SHA-256 校验值、首次运行的处理方法和接下来的四步。",
+    "h": "下载",
     "osLegend": "选择系统",
     "osWin": "Windows 电脑",
     "osLinux": "Linux 服务器",
+    "notesLink": "本版更新",
     "winBtn": "下载 Windows 版",
-    "from": "{source}",
     "mirrorName": "国内镜像",
-    "altFrom": "从 {source} 下载",
-    "winNeed": "Windows 10 / 11 64 位，免安装，无需预装 Java。",
-    "guardH": "首次打开时的安全提示",
-    "guardP": "程序没有商业代码签名，Windows 会先拦一下。确认文件来自 minedeck.cn 或官方 GitHub，再点「更多信息」和「仍要运行」。",
-    "smartCap": "示意图，以实际弹窗为准。",
+    "altGithub": "从 GitHub 下载",
+    "altMirror": "从国内镜像下载",
+    "started": "浏览器没有开始下载时，改[{alt}](alt)。",
+    "noExe": "这个版本没有 Windows 程序。",
+    "winNeed": "Windows 10 / 11 64 位，不用安装，不用先装 Java。",
+    "phoneCopy": "复制这一页的地址",
+    "phoneMore": "仍在手机上下载",
+    "verifyH": "校验文件",
+    "verifyP": "在 exe 所在的文件夹打开 PowerShell，运行下面的命令。输出的 Hash 与上面的值一致即可，不区分大小写。",
+    "verifyMore": "每个版本的全部文件和校验值在[版本页](release)。",
+    "reqH": "系统要求",
+    "req": [
+      "Windows 10 / 11 64 位，不需要管理员权限。",
+      "界面在 WebView2 窗口里运行，没有 WebView2 时改用系统默认浏览器。",
+      "给服务器分配的内存在新建向导里设置：原版或轻插件服一般 2–4 GB，大型模组服建议 6–8 GB。",
+      "音乐共享需要 Windows 10 2004 及以上。",
+      "目前没有 Mac 版。",
+      "从 v2.6.1 及更早版本（AutoMCHUB.exe）升级，见文档[「下载与安装」](install)。"
+    ],
+    "mirrorH": "关于国内镜像",
+    "mirrorP": "镜像和 GitHub 上的文件相同，SHA-256 一致。镜像缺某个文件时，按钮改指 GitHub。",
+    "guardH": "首次运行",
+    "guardP": "MineDeck 没有商业代码签名，首次运行时 Windows 可能拦截。确认文件来自 minedeck.cn 或官方 GitHub 后：",
+    "guardSteps": [
+      "弹出「Windows 已保护你的电脑」时，点「更多信息」。",
+      "再点「仍要运行」。"
+    ],
+    "guardFirewall": "第一次启动服务器时，Windows 防火墙会询问，选「允许访问」。",
     "unsignedH": "没有签名时怎样确认来源",
-    "unsignedP": "每个版本的 SHA-256 都公布在版本页，和下载到的文件一致，就说明没有被改过。",
+    "unsignedP": "MineDeck 没有商业代码签名，Windows 显示不出发布者。每个版本的 SHA-256 公布在[本页](verify)和版本页，下载到的文件算出的值与之相同，就是发布的那一份。源码公开在 [GitHub](source)。",
     "avH": "被杀毒软件拦截时",
-    "avP": "MineDeck.exe 和内网穿透用的 frpc 可能被误报。核对 SHA-256 后再加入信任区；隧道启动失败时，报错旁有「加入排除项…」。",
-    "started": "已开始下载。下载完成后，从第 1 步接着做。",
+    "avP": "MineDeck.exe 和内网穿透用的 frpc 可能被误报。核对 [SHA-256](verify) 后，把 MineDeck.exe 加入杀毒软件的信任或排除项。隧道启动失败并提示 [frpc 被拦截](frpc)时，点报错旁的「加入排除项…」。",
     "winSteps": [
       {
         "t": "放进空文件夹",
@@ -507,25 +452,56 @@
         "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
       }
     ],
+    "friendsMore": "朋友进服前核对四项",
+    "linux": {
+      "h": "Linux 服务器版",
+      "beta": "Linux 版目前随测试版 {tag} 提供。",
+      "p": "没有窗口，作为 systemd 服务运行，在别的电脑上用浏览器管理。支持 Debian 和 Ubuntu（amd64、arm64）。",
+      "archH": "处理器架构",
+      "arch": {
+        "amd64": "amd64（x86-64）",
+        "arm64": "arm64（aarch64）"
+      },
+      "archHint": "`uname -m` 输出 `x86_64` 选 amd64，输出 `aarch64` 选 arm64。",
+      "cmdAria": "安装命令",
+      "nextH": "装好以后",
+      "next": "Windows 版的「设置 → 云服务器」可以添加这台服务器，在同一个窗口里管理。",
+      "doc": "完整的安装与设置说明"
+    },
     "linuxSteps": [
       {
         "t": "安装",
         "d": "在服务器上运行上面的命令。校验值对不上时会停下，不会安装。"
       },
       {
-        "t": "设置访问密码",
-        "d": "运行 `sudo minedeck setup` 选择访问方式，再运行 `sudo systemctl restart minedeck`。"
+        "t": "设置访问方式",
+        "d": "运行下面两条命令：第一条选访问方式、设访问密码，第二条重启服务。",
+        "cmds": [
+          "sudo minedeck setup",
+          "sudo systemctl restart minedeck"
+        ]
       },
       {
         "t": "放行端口",
-        "d": "管理页默认 27333，游戏从 25565 起。云服务器还要在控制台的安全组里放行。"
+        "d": "管理页默认 27333（local 方式不用放行），游戏从 25565 起。云服务器还要在安全组里放行。"
       },
       {
         "t": "打开管理页",
-        "d": "浏览器里新建服务器，步骤和 Windows 版相同。朋友用服务器的地址和端口进服，不需要内网穿透。"
+        "d": "在浏览器里新建服务器，步骤和 Windows 版相同。朋友用服务器的地址和端口进服，不需要内网穿透。"
       }
     ],
-    "otherH": "其他下载"
+    "otherH": "其他下载",
+    "allVersions": "全部版本",
+    "betaT": "测试版 {tag}",
+    "betaP": "测试版包含还没进稳定版的功能。放在单独的文件夹运行，测试已有的服务器前先备份。",
+    "companionH": "伙伴模组",
+    "companionP": "使用 AI 伙伴时，朋友的客户端要装对应版本的伙伴模组，放进客户端的 mods 文件夹。房主在服务器「扩展 → AI 伙伴」里装的是服务端的那一份。",
+    "companionNeo": "NeoForge 1.21.1",
+    "companionForge": "Forge 1.20.1",
+    "companionShot": {
+      "what": "服务器详情「扩展 → AI 伙伴 → 好友的客户端」清单界面，区分服务端自动安装与客户端手动放置",
+      "size": "1280×800"
+    }
   },
   "features": {
     "title": "功能 · MineDeck"

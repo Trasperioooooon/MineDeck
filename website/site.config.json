@@ -5,7 +5,14 @@
     "enabled": true,
     "template": "https://dl.minedeck.cn/releases/{tag}/{file}",
     "placeholder": false,
-    "_note": "镜像已上线，地址是 dl.minedeck.cn。placeholder 设为 true 时下载页会注明镜像地址是占位；enabled 设为 false 时主按钮改指 GitHub。"
+    "_note": "镜像已上线，地址是 dl.minedeck.cn。placeholder 只写进 /data/latest.json；enabled 设为 false 时下载按钮都改指 GitHub。"
+  },
+  "download": {
+    "primary": {
+      "zh": "mirror",
+      "en": "github"
+    },
+    "_note": "下载按钮和 Linux 安装命令先用哪个来源：mirror 或 github。镜像缺文件时改用 GitHub。"
   },
   "beian": {
     "icp": "浙ICP备2026030166号-3",

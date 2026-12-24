@@ -1,7 +1,6 @@
-// 版本相关组件：下载按钮、版本元信息、摘要卡片、下载格（文件表）、发布日历。
+// 版本相关组件：下载来源、手机上的复制地址、版本元信息、更新日志的一行、文件表、Linux 安装命令。
 import { esc, fmt, zhAttr } from './util.mjs';
-import { versionBadge, button, extLink, copyable, go } from './ui.mjs';
-import { icon } from './svg.mjs';
+import { versionBadge, button, copyIcon, extLink, copyable } from './ui.mjs';
 
 /** 正文里的站内占位链接 md-release:<tag> 换成当前页面的相对地址，外链统一经由 extLink() */
 export const localBody = (ctx, r) => r.body_html
@@ -9,29 +8,17 @@ export const localBody = (ctx, r) => r.body_html
   .replace(/<a href="(https?:\/\/[^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (m, href, inner) =>
     extLink(ctx, href.replace(/&amp;/g, '&'), '', { html: inner }));
 
-/**
- * exe 的主下载按钮：镜像（主）+ GitHub（备用，外链）。
- * quiet=true 时两个按钮都用次要样式（测试版用，免得和稳定版一样显眼）。
- */
-export function dlButtons(ctx, r, { size, big, quiet } = {}) {
-  const { L } = ctx;
-  const exe = r.exe;
-  if (!exe) return extLink(ctx, r.html_url, L.release.viewGithub, { cls: 'btn sm' });
-  const primary = exe.mirror_url
-    ? button({ href: exe.mirror_url, label: big ? fmt(L.home.download, { version: r.tag }) : L.download.mirrorBtn, sub: big ? fmt(L.home.downloadSub, { file: exe.name, size: exe.size_label, date: r.day_local }) : `${exe.name} · ${exe.size_label}`, primary: !quiet, pix: big, size, icon: 'arrow' })
-    : '';
-  const gh = button({ href: exe.github_url, label: L.download.githubBtn, sub: primary ? L.fallback : `${exe.name} · ${exe.size_label}`, primary: !primary && !quiet, size, ext: true, ctx });
-  return primary + gh;
+/** 一个文件的下载来源，排在前面的是主来源。先后由 site.config.json 的 download.primary 按语言决定，镜像没有这个文件时只剩 GitHub */
+export function sources(ctx, f) {
+  const mirror = f.mirror_url && { href: f.mirror_url, name: ctx.L.download.mirrorName };
+  const gh = { href: f.github_url, name: 'GitHub', ext: true };
+  return (ctx.cfg.download.primary[ctx.lang] === 'github' ? [gh, mirror] : [mirror, gh]).filter(Boolean);
 }
 
-/**
- * 手机上的提示：MineDeck 是 Windows 程序，给出下载页地址和复制按钮。
- * 默认隐藏，只在窄屏的触屏设备上显示（pages.css 的 .on-phone）；紧跟其后的 .cta 加 has-phone-note，届时主按钮降为次要样式。
- */
-export function phoneNote(ctx) {
-  const { L, cfg } = ctx;
-  const url = cfg.siteUrl.replace(/\/$/, '') + ctx.crumb('download', '').url;
-  return `<div class="card on-phone"><div><b>${esc(L.phone.h)}</b>${esc(L.phone.p)} <code>${esc(url.replace(/^https?:\/\//, ''))}</code></div><button type="button" class="btn sm js-only" data-copy="${esc(url)}">${icon('copy', { cls: 'i-copy' })}${icon('check', { cls: 'i-check' })}<span>${esc(L.phone.copy)}</span></button></div>`;
+/** 手机装不了 exe：一句说明、复制下载页地址的按钮和地址本身。放在 .on-phone 里，只在窄屏的触屏设备上显示 */
+export function phoneCopy(ctx, label, after = '') {
+  const url = ctx.cfg.siteUrl.replace(/\/$/, '') + ctx.crumb('download', '').url;
+  return `<p>${esc(ctx.L.phone.p)}</p><button type="button" class="btn primary js-only" data-copy="${esc(url)}">${copyIcon()}<span>${esc(label)}</span></button><p><code>${esc(url.replace(/^https?:\/\//, ''))}</code>${after}</p>`;
 }
 
 /** 版本元信息行：版本号、徽章、发布时间、体积 */
@@ -66,13 +53,12 @@ export function fileTable(ctx, r) {
 
 /**
  * Linux 安装命令。与文档「在 Linux 服务器上安装」同一套步骤，用 && 串起来：校验值对不上时停在解压之前。
- * 中文站从镜像下载，英文站从 GitHub 下载。
+ * 从哪里下载见 sources()。
  * @param {{name:string, sha256?:string, mirror_url?:string, github_url:string}} f 某一架构的压缩包
  */
 export function linuxInstall(ctx, f) {
-  const url = (ctx.lang === 'zh' && f.mirror_url) || f.github_url;
   return [
-    `curl -fLO ${url}`,
+    `curl -fLO ${sources(ctx, f)[0].href}`,
     f.sha256 && `echo "${f.sha256}  ${f.name}" | sha256sum -c -`,
     `mkdir -p minedeck-linux`,
     `tar -xzf ${f.name} -C minedeck-linux`,

@@ -3,90 +3,92 @@
 // 旧锚点 #install、#verify、#requirements、#mirror、#linux、#companion、#history 都保留，指到折叠里的会自动展开。
 import { esc, fmt } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
-import { pageHead, secHead, copyable, cmdBlock, go, button, extLink, versionBadge, band, shotPlaceholder } from '../partials/ui.mjs';
-import { linuxInstall, phoneNote, releaseMeta } from '../partials/release.mjs';
-import { illustration } from '../partials/svg.mjs';
+import { pageHead, secHead, copyable, cmdBlock, go, button, extLink, rich, versionBadge, band, shotPlaceholder } from '../partials/ui.mjs';
+import { linuxInstall, phoneCopy, sources } from '../partials/release.mjs';
 import { ground } from '../partials/pixel.mjs';
-import { stepList } from '../partials/starts.mjs';
-
-const codeSpans = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+import { linuxRelease, stepList } from '../partials/starts.mjs';
+import { repo } from '../routes.mjs';
 
 export default function download(ctx) {
-  const { L, data } = ctx;
+  const { L, data, cfg } = ctx;
   const D = L.download;
   const st = data.latest_stable, bt = data.show_beta ? data.latest_beta : null;
   const exe = st && st.exe;
-  // Linux 压缩包优先取正式版的，正式版没带时取正在展示的测试版的
-  const lin = [st, bt].find((r) => r && Object.keys(r.linux).length);
-  const zh = ctx.lang === 'zh';
-  // 中文站先给镜像，英文站先给 GitHub；另一个来源放在按钮下面一行
-  const sources = (f) => {
-    const mirror = f.mirror_url && { href: f.mirror_url, name: D.mirrorName }, gh = { href: f.github_url, name: 'GitHub', ext: true };
-    return zh ? [mirror || gh, mirror && gh] : [gh, mirror];
-  };
-  const altLink = (s) => (!s ? '' : `<p class="dl-alt">${s.ext ? extLink(ctx, s.href, fmt(D.altFrom, { source: s.name })) : `<a href="${esc(s.href)}">${esc(fmt(D.altFrom, { source: s.name }))}</a>`}</p>`);
+  const lin = linuxRelease(data);
+  const doc = (cat, slug, hash) => (ctx.hasDoc(cat, slug) ? ctx.docHref(cat, slug) + (hash ? `#${hash}` : '') : ctx.href('docs'));
+  const altLabel = (s) => (s.ext ? D.altGithub : D.altMirror);
+  const altLink = (s, attrs = '') => (s.ext ? extLink(ctx, s.href, altLabel(s)) : `<a href="${esc(s.href)}"${attrs}>${esc(altLabel(s))}</a>`);
+  // 一个文件的几个来源，写成一行文字链接
+  const srcLine = (f) => sources(ctx, f).map((s) => (s.ext ? extLink(ctx, s.href, s.name) : `<a href="${esc(s.href)}">${esc(s.name)}</a>`)).join(' · ');
   const fold = (id, h, body) => `<details class="fold"${id ? ` id="${id}"` : ''}><summary>${esc(h)}</summary><div class="fold-body">${body}</div></details>`;
+  const p = (s, links) => `<p>${rich(ctx, s, links)}</p>`;
 
   // ---------- Windows ----------
-  const [main, alt] = exe ? sources(exe) : [];
-  const win = !exe ? '' : `<section class="os-panel" data-os="windows" aria-label="Windows">
+  const [main, alt] = exe ? sources(ctx, exe) : [];
+  const notes = st ? ctx.href('release', { tag: st.tag }) : '';
+  const winFile = !exe ? `<p>${esc(D.noExe)}</p><p>${go(notes, D.notesLink)}</p>` : `
+   <div class="off-phone"><div class="cta">${button({ href: main.href, label: D.winBtn, sub: main.name, primary: true, icon: 'arrow', ext: main.ext, ctx, attrs: { 'data-dl': true } })}</div>
+    ${alt ? `<p class="dl-alt">${altLink(alt)}</p>` : ''}</div>
+   <div class="on-phone">${phoneCopy(ctx, D.phoneCopy)}
+    ${fold('', D.phoneMore, `<p class="dl-alt">${[main, alt].filter(Boolean).map((s) => altLink(s, ' data-dl')).join('　')}</p>`)}</div>
+   ${alt ? `<p class="dl-started" role="status"><span data-dl-note hidden>${rich(ctx, fmt(D.started, { alt: altLabel(alt) }), { alt })}</span></p>` : ''}
+   <p class="dl-need">${esc(D.winNeed)}${D.uiZh ? `<br>${esc(D.uiZh)}` : ''}</p>`;
+  const win = !st ? '' : `<section class="os-panel" data-os="windows" aria-label="${esc(D.osWin)}">
  <div class="wrap dl-top">
   <div class="card dl-main">
    <h2>MineDeck.exe</h2>
-   <p class="dl-meta">${esc(st.tag)} · ${esc(exe.size_label)} · ${esc(st.day_local)}　${go(ctx.href('release', { tag: st.tag }), D.notesLink)}</p>
-   ${phoneNote(ctx)}
-   <div class="cta has-phone-note">${button({ href: main.href, label: D.winBtn, sub: fmt(D.from, { source: main.name }), primary: true, icon: 'arrow', ext: main.ext, ctx, attrs: { 'data-dl': true } })}</div>
-   ${altLink(alt)}
-   <p class="dl-need">${esc(D.winNeed)}</p>
+   <p class="dl-meta">${[st.tag, exe && exe.size_label, st.day_local].filter(Boolean).map(esc).join(' · ')} ${go(notes, D.notesLink)}</p>${winFile}
    <div class="folds">
-    ${fold('verify', D.verifyH, `<p>${esc(D.verifyP)}</p>${exe.sha256 ? `<p class="sha-row"><small>SHA-256</small>${copyable(ctx, exe.sha256, { label: L.release.copySha })}</p>` : ''}${cmdBlock(ctx, `Get-FileHash .\\${exe.name} -Algorithm SHA256`)}`)}
-    ${fold('requirements', D.reqH, `<ul>${D.req.map((s) => `<li>${codeSpans(s)}</li>`).join('')}</ul>`)}
-    ${zh ? fold('mirror', D.mirrorH, `<p>${esc(D.mirrorP)}</p>`) : '<span id="mirror"></span>'}
+    ${fold('verify', D.verifyH, `${exe && exe.sha256 ? `<p class="sha-row"><small>SHA-256</small>${copyable(ctx, exe.sha256, { label: L.release.copySha })}</p>${p(D.verifyP)}${cmdBlock(ctx, `Get-FileHash .\\${exe.name} -Algorithm SHA256`, { label: D.verifyH })}` : ''}${p(D.verifyMore, { release: notes })}`)}
+    ${fold('requirements', D.reqH, `<ul>${D.req.map((s) => `<li>${rich(ctx, s, { install: doc('getting-started', 'download-install') })}</li>`).join('')}</ul>`)}
+    ${fold('mirror', D.mirrorH, p(D.mirrorP))}
    </div>
   </div>
   <div class="dl-guard" id="install">
    <h2>${esc(D.guardH)}</h2>
-   <p>${esc(D.guardP)}</p>
-   <figure class="smart">${illustration('smartscreen', { label: D.smartAria, text: D.smart })}<figcaption>${esc(D.smartCap)}</figcaption></figure>
+   ${p(D.guardP)}
+   <ol>${D.guardSteps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+   ${p(D.guardFirewall)}
    <div class="folds">
-    ${fold('', D.unsignedH, `<p>${esc(D.unsignedP)}</p>`)}
-    ${fold('', D.avH, `<p>${codeSpans(D.avP)}</p>`)}
+    ${fold('', D.unsignedH, p(D.unsignedP, { verify: '#verify', source: repo(cfg) }))}
+    ${fold('', D.avH, p(D.avP, { verify: '#verify', frpc: doc('troubleshooting', 'port-firewall-frpc', 'frpc-blocked') }))}
    </div>
   </div>
  </div>
  ${ground('ground-win')}
- <div class="under"><div class="wrap"><p class="dl-started" role="status" data-dl-note hidden>${esc(D.started)}</p>${stepList(ctx, D.winSteps)}</div></div>
+ <div class="under"><div class="wrap">${stepList(ctx, D.winSteps)}<p class="under-more">${go(ctx.href('home') + '#friends', D.friendsMore)}</p></div></div>
 </section>`;
 
   // ---------- Linux ----------
   const archs = lin ? Object.entries(lin.linux) : [];
-  const linux = !lin ? '' : `<section class="os-panel" data-os="linux" id="linux" aria-label="Linux">
+  const linux = !lin ? '' : `<section class="os-panel" data-os="linux" id="linux" aria-label="${esc(D.osLinux)}">
  <div class="wrap dl-top">
   <div class="card dl-main">
    <h2>${esc(D.linux.h)}</h2>
-   <p class="dl-meta">${esc(lin.tag)}${lin.prerelease ? ' ' + versionBadge(L, lin) : ''} · ${esc(lin.day_local)}　${go(ctx.href('release', { tag: lin.tag }), D.notesLink)}</p>
-   <p class="dl-need">${esc(lin.prerelease ? D.linux.pBeta : D.linux.p)}</p>
+   <p class="dl-meta">${esc(lin.tag)}${lin.prerelease ? ' ' + versionBadge(L, lin) : ''} · ${esc(lin.day_local)} ${go(ctx.href('release', { tag: lin.tag }), D.notesLink)}</p>
+   <p class="dl-need">${lin.prerelease ? esc(fmt(D.linux.beta, { tag: lin.tag })) + (ctx.lang === 'en' ? ' ' : '') : ''}${esc(D.linux.p)}</p>
    <fieldset class="seg"><legend>${esc(D.linux.archH)}</legend>${archs.map(([a], i) => `<label class="chip-r"><input type="radio" name="arch" value="${esc(a)}"${i ? '' : ' checked'}><span>${esc(D.linux.arch[a] || a)}</span></label>`).join('')}</fieldset>
+   <p class="dl-hint">${rich(ctx, D.linux.archHint)}</p>
    ${archs.map(([a, f]) => `<div class="arch arch-${esc(a)}">${cmdBlock(ctx, linuxInstall(ctx, f), { label: D.linux.cmdAria })}
-    <p class="dl-alt">${extLink(ctx, f.github_url, `${f.name}`)} ${esc(f.size_label)}</p></div>`).join('\n   ')}
+    <p class="dl-file"><span>${esc(f.name)}</span><span>${esc(f.size_label)}</span><span>${srcLine(f)}</span>${f.sha256 ? `<span>SHA-256 ${copyable(ctx, f.sha256, { short: true, label: L.release.copySha })}</span>` : ''}</p></div>`).join('\n   ')}
   </div>
   <div class="dl-guard">
    <h2>${esc(D.linux.nextH)}</h2>
-   ${D.linux.next.map((s) => `<p>${codeSpans(s)}</p>`).join('\n   ')}
-   ${ctx.hasDoc('getting-started', 'linux-install') ? `<p>${go(ctx.docHref('getting-started', 'linux-install'), D.linux.doc)}</p>` : ''}
+   ${p(D.linux.next)}
+   <p>${go(doc('getting-started', 'linux-install'), D.linux.doc)}</p>
   </div>
  </div>
  ${ground('ground-linux')}
- <div class="under"><div class="wrap">${stepList(ctx, D.linuxSteps)}</div></div>
+ <div class="under"><div class="wrap">${stepList(ctx, D.linuxSteps, { extra: (i) => (D.linuxSteps[i].cmds || []).map((c) => `<p>${copyable(ctx, c, { label: `${L.copy} ${c}` })}</p>`).join('') })}<p class="under-more">${go(ctx.href('home') + '#friends', D.friendsMore)}</p></div></div>
 </section>`;
 
-  const head = `<div class="wrap">${pageHead(ctx, { h: D.h, lead: esc(D.lead), crumbs: [ctx.crumb('home', L.crumbHome), ctx.crumb('download', D.h)] })}
+  const head = `<div class="wrap">${pageHead(ctx, { h: D.h, crumbs: [ctx.crumb('home', L.crumbHome), ctx.crumb('download', D.h)] })}
 ${linux && win ? `<fieldset class="os-tabs js-only"><legend class="sr">${esc(D.osLegend)}</legend>${[['windows', D.osWin], ['linux', D.osLinux]].map(([v, t], i) => `<label class="os-tab"><input type="radio" name="os" value="${v}"${i ? '' : ' checked'}><span>${esc(t)}</span></label>`).join('')}</fieldset>` : ''}</div>`;
 
-  // ---------- 其他版本、伙伴模组 ----------
+  // ---------- 其他下载：测试版（比稳定版新时才有）和伙伴模组 ----------
   const companions = st ? st.assets.filter((a) => a.kind.startsWith('companion')) : [];
-  const beta = bt && bt.exe ? `<div class="dl-beta"><h3>${esc(D.beta)}</h3>${releaseMeta(ctx, bt)}<p>${esc(D.betaWarn)}</p><div class="cta">${sources(bt.exe).filter(Boolean).map((s) => button({ href: s.href, label: fmt(D.from, { source: s.name }), size: 'sm', ext: s.ext, ctx })).join('')}</div>${go(ctx.href('release', { tag: bt.tag }), D.notesLink)}</div>` : '';
-  const mods = companions.length ? `<div class="dl-mods" id="companion"><h3>${esc(D.companionH)}</h3><p>${esc(D.companionP)}</p><ul>${companions.map((f) => `<li><b>${esc(f.kind === 'companion-neoforge' ? D.companionNeo : D.companionForge)}</b> ${sources(f).filter(Boolean).map((s) => (s.ext ? extLink(ctx, s.href, s.name) : `<a href="${esc(s.href)}">${esc(s.name)}</a>`)).join(' · ')} <small>${esc(f.size_label)}</small></li>`).join('')}</ul>${D.companionShot ? shotPlaceholder(ctx, D.companionShot) : ''}</div>` : '';
+  const beta = !bt ? '' : `<div id="beta"><h3>${esc(fmt(D.betaT, { tag: bt.tag }))}</h3>${p(D.betaP)}<p class="dl-src">${bt.exe ? `${srcLine(bt.exe)} ` : ''}${go(ctx.href('release', { tag: bt.tag }), D.notesLink)}</p></div>`;
+  const mods = !companions.length ? '' : `<div id="companion"><h3>${esc(D.companionH)}</h3>${p(D.companionP)}<ul class="dl-src">${companions.map((f) => `<li><b>${esc(f.kind === 'companion-neoforge' ? D.companionNeo : D.companionForge)}</b> ${srcLine(f)} <small>${esc(f.size_label)}</small></li>`).join('')}</ul>${D.companionShot ? shotPlaceholder(ctx, D.companionShot) : ''}</div>`;
   const other = band(`${secHead({ h: D.otherH, more: go(ctx.href('releases'), D.allVersions) })}
 <div class="dl-other">${beta}${mods}</div>`, { tone: 'base', id: 'history' });
 

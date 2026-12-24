@@ -33,6 +33,7 @@ const SHOTS = {
   // 云服务器只在 Windows 版窗口里有，没有手机排法：从桌面宽度裁列表的左半边
   'cloud-list': { host: true, width: 1040, height: 700, hash: '#/settings/cloud', clip: ['.sc-hd'], pad: 12, size: { width: 296, height: 184 } },
   online: { ...NARROW, width: 390, hash: `${FRIENDS}/net`, clip: ['.in-head'] },
+  'address-card': { ...NARROW, hash: `${FRIENDS}/net`, steps: ['.np-vcard-1'], clip: ['.np-lbody > .np-lb', '.np-lbody > .np-bigaddr'], pad: 14 },
   // ---- 控制台：从启动完成到朋友打招呼，桌面宽度下正好四行 ----
   done: { hash: `${FRIENDS}/console`, clip: ['.in-ln:has-text("Done (")', '.in-ln:has-text("大家好")'], padX: 8, size: { width: 416, height: 80 } },
   // ---- 「联机」页里的两种地址，裁成一样大，首页换着显示 ----
@@ -40,6 +41,7 @@ const SHOTS = {
   'address-lan': { hash: `${FRIENDS}/net`, steps: ['.np-vcard-1'], clip: ['.np-lbody > .np-lb'], pad: 16, size: { width: 420, height: 78 } },
   // ---- 大图 ----
   diagnosis: { hash: `${PACK}/console`, width: 1040, steps: ['.in-dgh button'], clip: ['.in-dgh', '.in-dg pre'], pad: 8 },
+  'diagnosis-phone': { hash: `${PACK}/console`, width: 390, height: 1100, steps: ['.in-dgh button'], clip: ['.in-dgh', '.in-dg pre'], pad: 8 },
   wizard: { hash: '#/new', clip: ['.s3-plays', '.s3-pick'], pad: 12 },
   network: { hash: `${FRIENDS}/net`, width: 1040, height: 640, clip: ['.np-vias', '.np-vdet'], pad: 10 },
   backup: { hash: `${FRIENDS}/world`, width: 1040, height: 600, clip: ['.in-head', '.in-body'] },

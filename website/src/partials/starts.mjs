@@ -2,10 +2,10 @@
 // 切换靠单选按钮加 CSS 的 :has()，关掉脚本也能换；不支持 :has() 的浏览器里四条路依次排开（pages.css）。
 // 文案和步骤在 content/ui.*.json 的 home.start，配图是真界面的局部（scripts/shoot.mjs）。
 import { esc } from './util.mjs';
-import { button, copyIcon, go, picture, uiCaption } from './ui.mjs';
+import { button, go, picture, rich, uiCaption } from './ui.mjs';
+import { phoneCopy } from './release.mjs';
 import { ground, pixelArt } from './pixel.mjs';
 
-const codeSpans = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 // 起点标题里的 | 是允许断行的位置，窄屏上不把「服务器」拆开
 const soft = (s) => esc(s).replace(/\|/g, '<wbr>');
 const flat = (s) => esc(s).replace(/\|/g, '');
@@ -18,18 +18,19 @@ function action(ctx, item, S) {
   const dl = ctx.href('download');
   if (item.id === 'cloud') return `<div class="cta">${button({ href: `${dl}#linux`, label: S.linuxBtn, primary: true })}</div>`;
   const st = ctx.data.latest_stable;
-  const url = ctx.cfg.siteUrl.replace(/\/$/, '') + ctx.crumb('download', '').url;
   const tour = ctx.hasDoc('getting-started', 'first-launch-tour') ? go(ctx.docHref('getting-started', 'first-launch-tour'), S.tour) : '';
   const zhOnly = S.uiZh ? `<p class="step-note">${esc(S.uiZh)}</p><p class="step-note step-links">${tour}${go(`${ctx.root}feed.xml`, S.follow)}</p>` : '';
   return `<div class="off-phone"><div class="cta">${button({ href: dl, label: S.dlBtn, primary: true })}</div>
     <p class="step-note">${st ? `${esc(st.tag)}<br>` : ''}${esc(S.sign).replace(/\[([^\]]+)\]/, `<a href="${dl}#install">$1</a>`)}</p>${zhOnly}</div>
-   <div class="on-phone"><p>${esc(S.phoneP)}</p><button type="button" class="btn primary js-only" data-copy="${esc(url)}">${copyIcon()}<span>${esc(S.phoneCopy)}</span></button><p><code>${esc(url.replace(/^https?:\/\//, ''))}</code>${go(dl, S.phoneGo)}</p></div>`;
+   <div class="on-phone">${phoneCopy(ctx, S.phoneCopy, go(dl, S.phoneGo))}</div>`;
 }
 
 /** 带配图的步骤，首页和下载页共用。extra(i) 可以在某一步后面插入按钮之类的内容 */
 export function stepList(ctx, steps, { extra = () => '', lead = false, level = 2 } = {}) {
+  // 本来就宽的图在手机上占满一栏，不然字缩得看不清
+  const wide = (img) => (ctx.data.images[`${img}.png`] || {}).width > 320;
   return `<ol class="path-steps">${steps.map((s, i) => `
-   <li><h${level}>${esc(s.t)}</h${level}><p>${codeSpans(s.d)}</p>${extra(i)}${s.img ? `<figure>${picture(ctx, `${s.img}.png`, { alt: s.alt || '', sizes: '(max-width: 560px) 260px, (max-width: 900px) 44vw, 296px', lead })}${uiCaption(ctx)}</figure>` : ''}</li>`).join('')}
+   <li><h${level}>${esc(s.t)}</h${level}><p>${rich(ctx, s.d)}</p>${extra(i)}${s.img ? `<figure${wide(s.img) ? ' class="is-wide"' : ''}>${picture(ctx, `${s.img}.png`, { alt: s.alt || '', sizes: '(max-width: 560px) 260px, (max-width: 900px) 44vw, 296px', lead })}${uiCaption(ctx)}</figure>` : ''}</li>`).join('')}
   </ol>`;
 }
 

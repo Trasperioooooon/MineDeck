@@ -16,9 +16,7 @@
     "close": "Close and stay on the Chinese site"
   },
   "phone": {
-    "h": "This is a Windows program",
-    "p": "This program cannot run on a phone. Open this address on a Windows PC to download it:",
-    "copy": "Copy this address"
+    "p": "MineDeck runs on a computer."
   },
   "theme": {
     "label": "Theme",
@@ -46,7 +44,6 @@
       "uiZh": "The app interface is currently in Simplified Chinese only.",
       "tour": "Interface tour",
       "follow": "Follow releases (Atom)",
-      "phoneP": "MineDeck runs on a computer.",
       "phoneCopy": "Copy the download page address",
       "phoneGo": "Download page",
       "get": {
@@ -399,98 +396,47 @@
   },
   "download": {
     "title": "Download · MineDeck",
-    "desc": "Download MineDeck stable and beta builds from a China mirror, with SHA-256 checksums.",
-    "h": "下载与安装",
-    "lead": "选好系统，照着往下做。",
-    "recommended": "Recommended: stable",
-    "beta": "Beta",
-    "betaDiff": "Beta builds contain features not yet merged into stable and are still under testing. See that release's notes for details.",
-    "betaWarn": "Run a beta from its own folder and back up existing saves before testing. Once a stable release ships, switch back to stable under Settings → About and others (设置 → 关于与其他).",
-    "mirrorBtn": "Download from mirror",
-    "githubBtn": "Download from GitHub",
-    "notesLink": "What's new in this release",
-    "published": "Released {date}",
-    "companionH": "Companion mods (for player clients)",
-    "companionP": "When AI companions are enabled, friends install the matching companion mod into their client mods folder (PlayerEngine and Architectury API are not needed on clients). What the host installs under Extensions → AI Companion (扩展 → AI 伙伴) applies to the server only.",
-    "companionNeo": "NeoForge 1.21.1",
-    "companionForge": "Forge 1.20.1",
-    "companionShot": {
-      "what": "Extensions -> AI Companion -> Friend client mod list inside server details",
-      "size": "1280×800"
-    },
-    "installH": "First run steps",
-    "install": [
-      "Place MineDeck.exe in its own empty folder. Servers, portable Java, cache, and backups are stored there by default.",
-      "Double-click MineDeck.exe to launch.",
-      "If Windows shows “Windows protected your PC”, click More info and then Run anyway (the executable is unsigned)."
-    ],
-    "demo": "Play demo",
-    "smartAria": "SmartScreen illustration: More info reveals Run anyway",
+    "desc": "Download MineDeck for Windows or Linux servers, with SHA-256 checksums, first-run steps and what to do next.",
+    "h": "Download",
+    "osLegend": "Choose a system",
+    "osWin": "Windows PC",
+    "osLinux": "Linux server",
+    "notesLink": "What's new",
+    "winBtn": "Download for Windows",
+    "mirrorName": "China mirror",
+    "altGithub": "Download from GitHub",
+    "altMirror": "Download from the China mirror",
+    "started": "If the download does not start, use [the other source](alt).",
+    "noExe": "This release has no Windows build.",
+    "winNeed": "Windows 10 / 11, 64-bit. No installer, and no Java to install first.",
+    "uiZh": "The app interface is currently in Simplified Chinese only.",
+    "phoneCopy": "Copy this page's address",
+    "phoneMore": "Download on this phone anyway",
     "verifyH": "Verify the file",
-    "verifyP": "Open PowerShell in the exe's folder, run the command below, and compare the output with the SHA-256 above:",
-    "verifyNote": "Every file and its SHA-256 is on the release page; you can also download SHA256SUMS.",
-    "reqH": "System requirements and notes",
+    "verifyP": "Open PowerShell in the folder that holds the .exe and run the command below. The Hash it prints should match the value above; letter case does not matter.",
+    "verifyMore": "Every file and checksum for each release is on its [release page](release).",
+    "reqH": "System requirements",
     "req": [
-      "Requirements: Windows 10 / 11 64-bit (music sharing requires Windows 10 2004 or later; per-process audio capture requires Windows 11). Java does not need to be pre-installed.",
-      "The interface opens in a WebView2 window, falling back to the system default browser if WebView2 is absent.",
-      "Single portable executable requiring no administrator rights; enabling autostart writes a current-user startup entry only.",
-      "For upgrading from v2.6.1 or earlier (AutoMCHUB.exe) and full uninstall steps, see Download & Install and Data, Migration & Uninstall in Documentation."
+      "Windows 10 / 11, 64-bit. Administrator rights are not required.",
+      "The interface runs in a WebView2 window and falls back to the default browser when WebView2 is missing.",
+      "Memory for a server is set in the creation wizard: 2–4 GB is typical for Vanilla or light plugin servers, and 6–8 GB is suggested for large modded servers.",
+      "Music sharing needs Windows 10 version 2004 or later.",
+      "There is no Mac version at present.",
+      "To upgrade from v2.6.1 or earlier (AutoMCHUB.exe), see [Download & Install](install) in the docs."
     ],
-    "linux": {
-      "h": "Headless Linux build",
-      "p": "Runs as a systemd service without a window and is managed from a browser on another computer. Supports Debian and Ubuntu (amd64, arm64).",
-      "pBeta": "Currently available in beta releases. Runs as a systemd service without a window and is managed from a browser on another computer. Supports Debian and Ubuntu (amd64, arm64).",
-      "jump": "Headless Linux build",
-      "arch": {
-        "amd64": "amd64 (x86-64)",
-        "arm64": "arm64 (aarch64)"
-      },
-      "steps": [
-        "Download the package for your architecture to the server: pick amd64 when `uname -m` prints `x86_64`, or arm64 when it prints `aarch64`.",
-        "Extract it into its own folder and run `sudo bash install.sh` there. The script creates a system service that starts at boot and stores data in `/var/lib/minedeck`.",
-        "Run `sudo minedeck setup` to choose how the web panel is reached and set the access password, then run `sudo systemctl restart minedeck`.",
-        "Open the panel port (27333 by default) and the game port as required by the chosen access mode, then open the panel in a browser."
-      ],
-      "doc": "Full installation and setup guide",
-      "archH": "处理器架构",
-      "cmdAria": "安装命令",
-      "nextH": "装好以后",
-      "next": [
-        "`uname -m` 输出 `x86_64` 选 amd64，输出 `aarch64` 选 arm64。",
-        "Windows 版的「设置 → 云服务器」可以添加这台服务器，在同一个窗口里管理。"
-      ]
-    },
-    "historyH": "Recent releases",
-    "channel": "Channel",
-    "date": "Date",
-    "allVersions": "All releases",
-    "mirrorH": "About the mirror",
-    "mirrorP": "Files on the China mirror are identical to GitHub, with the same SHA-256. If the mirror lacks a file, the button points to GitHub instead.",
-    "mirrorPlaceholder": "The mirror address is a placeholder until launch.",
-    "version": "Version",
-    "smart": {
-      "title": "Windows protected your PC",
-      "body": "SmartScreen stopped an unrecognized app.",
-      "more": "More info",
-      "run": "Run anyway",
-      "dont": "Don't run"
-    },
-    "osLegend": "选择系统",
-    "osWin": "Windows 电脑",
-    "osLinux": "Linux 服务器",
-    "winBtn": "下载 Windows 版",
-    "from": "{source}",
-    "mirrorName": "国内镜像",
-    "altFrom": "从 {source} 下载",
-    "winNeed": "Windows 10 / 11 64 位，免安装，无需预装 Java。",
-    "guardH": "首次打开时的安全提示",
-    "guardP": "程序没有商业代码签名，Windows 会先拦一下。确认文件来自 minedeck.cn 或官方 GitHub，再点「更多信息」和「仍要运行」。",
-    "smartCap": "示意图，以实际弹窗为准。",
-    "unsignedH": "没有签名时怎样确认来源",
-    "unsignedP": "每个版本的 SHA-256 都公布在版本页，和下载到的文件一致，就说明没有被改过。",
-    "avH": "被杀毒软件拦截时",
-    "avP": "MineDeck.exe 和内网穿透用的 frpc 可能被误报。核对 SHA-256 后再加入信任区；隧道启动失败时，报错旁有「加入排除项…」。",
-    "started": "已开始下载。下载完成后，从第 1 步接着做。",
+    "mirrorH": "About the China mirror",
+    "mirrorP": "Files on the China mirror are identical to those on GitHub, with the same SHA-256. If the mirror lacks a file, the button points to GitHub.",
+    "guardH": "First run",
+    "guardP": "MineDeck is not code-signed, so Windows may stop it on first run. Once you are sure the file came from minedeck.cn or the official GitHub page:",
+    "guardSteps": [
+      "When “Windows protected your PC” appears, click More info.",
+      "Then click Run anyway."
+    ],
+    "guardFirewall": "The first time a server starts, Windows Firewall asks for network access. Choose Allow access.",
+    "unsignedH": "Checking the source without a signature",
+    "unsignedP": "MineDeck has no commercial code-signing certificate, so Windows cannot show a verified publisher. The SHA-256 of every release is published [on this page](verify) and on the release page; if the file you downloaded gives the same value, it is the published file. The source code is public on [GitHub](source).",
+    "avH": "If antivirus software blocks it",
+    "avP": "Antivirus tools may flag MineDeck.exe and frpc, the tunnel client. After checking the [SHA-256](verify), add MineDeck.exe to your antivirus exclusions. If a tunnel fails to start because [frpc was blocked](frpc), click Add exclusions… (加入排除项…) next to the error.",
     "winSteps": [
       {
         "t": "Put it in its own folder",
@@ -511,29 +457,60 @@
       {
         "t": "Send the address",
         "d": "Copy the address on the Connectivity tab (联机). On the same network, use the LAN address; other cases are covered on the home page.",
-        "img": "address-lan",
+        "img": "address-card",
         "alt": "The LAN address on the Connectivity tab (联机), with a copy button beside it"
       }
     ],
+    "friendsMore": "What to check before friends join",
+    "linux": {
+      "h": "MineDeck for Linux servers",
+      "beta": "The Linux build currently ships with beta {tag}.",
+      "p": "No window: it runs as a systemd service and is managed from a browser on another computer. Debian and Ubuntu, amd64 and arm64.",
+      "archH": "Architecture",
+      "arch": {
+        "amd64": "amd64 (x86-64)",
+        "arm64": "arm64 (aarch64)"
+      },
+      "archHint": "Run `uname -m`: `x86_64` means amd64, `aarch64` means arm64.",
+      "cmdAria": "Install commands",
+      "nextH": "After installing",
+      "next": "The Windows app can add this server under Settings → Cloud servers (设置 → 云服务器) and manage it from the same window.",
+      "doc": "Full installation and setup guide"
+    },
     "linuxSteps": [
       {
-        "t": "安装",
-        "d": "在服务器上运行上面的命令。校验值对不上时会停下，不会安装。"
+        "t": "Install",
+        "d": "Run the commands above on the server. If the checksum does not match, they stop before installing."
       },
       {
-        "t": "设置访问密码",
-        "d": "运行 `sudo minedeck setup` 选择访问方式，再运行 `sudo systemctl restart minedeck`。"
+        "t": "Set up access",
+        "d": "Run these two commands: the first sets how the panel is reached and its password, the second restarts the service.",
+        "cmds": [
+          "sudo minedeck setup",
+          "sudo systemctl restart minedeck"
+        ]
       },
       {
-        "t": "放行端口",
-        "d": "管理页默认 27333，游戏从 25565 起。云服务器还要在控制台的安全组里放行。"
+        "t": "Open the ports",
+        "d": "The panel uses 27333 by default (not needed in local mode); game servers start at 25565. On a cloud server, open them in the security group as well."
       },
       {
-        "t": "打开管理页",
-        "d": "浏览器里新建服务器，步骤和 Windows 版相同。朋友用服务器的地址和端口进服，不需要内网穿透。"
+        "t": "Open the panel",
+        "d": "Create a server in the browser; the steps match the Windows app. Friends join with the server's address and port. No tunnel is needed."
       }
     ],
-    "otherH": "其他下载"
+    "otherH": "Other downloads",
+    "allVersions": "All releases",
+    "betaT": "Beta {tag}",
+    "betaP": "Beta builds contain features that are not in stable yet. Run a beta from its own folder and back up existing servers before testing.",
+    "companionH": "Companion mods",
+    "companionP": "When AI companions are used, each friend installs the matching companion mod into the client's mods folder. What the host installs under Extensions → AI Companion (扩展 → AI 伙伴) is the server-side copy.",
+    "companionNeo": "NeoForge 1.21.1",
+    "companionForge": "Forge 1.20.1",
+    "companionShot": {
+      "what": "Extensions -> AI Companion -> Friend client mod list inside server details",
+      "size": "1280×800"
+    }
   },
   "features": {
     "title": "Features · MineDeck"

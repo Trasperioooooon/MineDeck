@@ -35,7 +35,7 @@ export default function home(ctx) {
 
   const diagBand = band(`<div class="split is-media" id="sc-banner">
  <div class="split-h"><h2>${esc(H.diag.h)}</h2><p>${esc(H.diag.p)}</p>${go(doc(['troubleshooting', 'error-banner-index']), H.diag.more)}</div>
- <figure class="ui-shot">${picture(ctx, 'diagnosis.png', { alt: H.diag.alt, sizes: '(max-width: 900px) 92vw, 695px' })}${uiCaption(ctx, H.diag.cap)}</figure>
+ <figure class="ui-shot">${picture(ctx, 'diagnosis.png', { phone: 'diagnosis-phone.png', alt: H.diag.alt, sizes: '(max-width: 900px) 92vw, 695px' })}${uiCaption(ctx, H.diag.cap)}</figure>
 </div>`, { tone: 'surface', id: 'highlights' });
 
   const veteranBand = band(`<div class="split">
