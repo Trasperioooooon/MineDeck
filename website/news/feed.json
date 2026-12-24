@@ -34,21 +34,6 @@
    "body": "分别解决权限管理、破坏追查、常用指令和地图生成，适合刚建好的生存服务器。\n\n先用 LuckPerms 分好权限组，再决定哪些指令开放给普通玩家。CoreProtect 只能追查安装之后的改动，应在开放服务器之前装好。"
   },
   {
-   "id": "topic-offline-mode",
-   "kind": "topic",
-   "title": "离线模式服务器常用插件",
-   "summary": "登录验证、皮肤、权限和方块记录",
-   "updated": "2026-12-23",
-   "fit": "Paper、Purpur",
-   "members": [
-    "authmereloaded",
-    "skinsrestorer",
-    "luckperms",
-    "coreprotect"
-   ],
-   "body": "`online-mode=false` 的服务器不做正版验证，任何人都能用别人的名字进入，皮肤也无法正常显示。这一组补上登录密码、皮肤、权限和方块记录。\n\n装好 AuthMeReloaded 之后，先用自己的名字进服注册，再开放给其他人。Fabric、NeoForge 服务器的登录验证可以改用 EasyAuth。"
-  },
-  {
    "id": "topic-crossplay",
    "kind": "topic",
    "title": "跨版本和基岩版互通",
