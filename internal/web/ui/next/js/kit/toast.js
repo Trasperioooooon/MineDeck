@@ -60,7 +60,8 @@ export function errSummary(what, err) {
     !ERR_TRACES.some(re => re.test(say)) &&
     !ERR_FALLBACKS.has(say)
   ) {
-    text = what + (say.includes("：") ? "。" : "：") + say;
+    // 后端的原句自己就以这个结论开头的（「压缩失败：文件被占用…」）直接用它，不说两遍
+    text = say.startsWith(what) ? say : what + (say.includes("：") ? "。" : "：") + say;
   }
   return { text, raw: raw || what };
 }

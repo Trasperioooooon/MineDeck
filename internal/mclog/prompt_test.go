@@ -39,6 +39,26 @@ func TestStripPrompt(t *testing.T) {
 			want: "plain",
 		},
 		{
+			name: "Velocity 给 WARN 行上色",
+			in:   "\x1b[33;1m[18:24:41 WARN]: Player info forwarding is disabled!",
+			want: "[18:24:41 WARN]: Player info forwarding is disabled!",
+		},
+		{
+			name: "复位码落在下一行开头",
+			in:   "\x1b[m[18:24:41 INFO]: Loading localizations...",
+			want: "[18:24:41 INFO]: Loading localizations...",
+		},
+		{
+			name: "复位码后面还有提示符",
+			in:   "\x1b[m> \r  \r[18:24:42 INFO]: Done (1.3s)!",
+			want: "[18:24:42 INFO]: Done (1.3s)!",
+		},
+		{
+			name: "§ 格式码原样保留",
+			in:   "\x1b[0;33m[20:15:03 INFO]: §e小明 joined the game\x1b[m",
+			want: "[20:15:03 INFO]: §e小明 joined the game",
+		},
+		{
 			name: "空串",
 			in:   "",
 			want: "",

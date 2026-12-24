@@ -81,9 +81,13 @@ func TestFileReadJunctionsResolveToRealLocation(t *testing.T) {
 	mkJunction(t, filepath.Join(baseDir, "linkout"), docs)
 	mkJunction(t, filepath.Join(docs, "sshlink"), ssh)
 	mkJunction(t, filepath.Join(baseDir, "sshj"), ssh)
+	tokens := filepath.Join(baseDir, "servers", "s1", "config", "minedeck")
+	mustWrite(t, filepath.Join(tokens, "voicebridge.properties"), "token=1234567890123456 TOKEN_MARKER\n")
+	mkJunction(t, filepath.Join(baseDir, "tokenj"), tokens)
 
 	cases := []struct{ path, want string }{
-		{filepath.Join(baseDir, "linkout", "notes.txt"), "pending"}, // 程序目录里的联接指到外面：按外面的文件问，没批准前不读
+		{filepath.Join(baseDir, "tokenj", "voicebridge.properties"), "secret"}, // 写法里看不出是 config/minedeck
+		{filepath.Join(baseDir, "linkout", "notes.txt"), "pending"},            // 程序目录里的联接指到外面：按外面的文件问，没批准前不读
 		{filepath.Join(docs, "sshlink", "config"), "secret"},
 		{filepath.Join(baseDir, "sshj", "config"), "secret"},
 	}

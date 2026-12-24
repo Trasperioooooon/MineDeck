@@ -64,6 +64,45 @@ module.exports = {
     await t.until(async () => (await page.locator(`${DLG} .csr-m span`).textContent()) === "装上 Flywheel · 已提交", "列表里写已提交");
   },
 
+  "打开弹窗直接按回车：不提交，弹窗还在，用键盘照样走得到「提交」（故障报告、反馈问题都一样）": async t => {
+    const page = await open(t, { names: [] });
+    const enterDoesNothing = async what => {
+      await t.until(async () => (await btn(page, "send").getAttribute("aria-disabled")) !== "true", what + "：读出来以后「提交」点得了");
+      for (let i = 0; i < 3; i++) await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+      t.eq([calls(t, "submit").length, S(t).sent.length], [0, 0], what + "：直接按回车没有提交");
+      t.eq(await note(page), "提交后仅 MineDeck 作者可见", what + "：弹窗原样开着");
+      t.eq(await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle), "none", what + "：弹窗外面不画一圈焦点框");
+    };
+    // 整个用键盘：横幅上的键按回车打开，手快又按了几下
+    await page.waitForSelector(BAN);
+    await page.focus(`${BAN} .in-dga`);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(`${DLG} [data-sec="mods"]`);
+    await enterDoesNothing("故障报告");
+    await page.keyboard.press("Shift+Tab");
+    t.ok(await btn(page, "send").evaluate(el => el === document.activeElement), "Tab 走得到「提交」");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(`${DLG} .csr-ok`);
+    t.eq(S(t).sent.length, 1, "自己走到「提交」上按回车才发");
+    await page.keyboard.press("Enter"); // 提交成功后焦点在「完成」上
+    await t.until(async () => (await page.locator(DLG).count()) === 0, "按「完成」关掉");
+
+    // 写到一半的反馈再打开：光标不在框里，同样不能一按回车就发
+    await page.evaluate(() => { location.hash = "#/settings/about"; });
+    await page.click(".sab-gtf button");
+    await page.waitForSelector(`${DLG} [data-sec="env"]`);
+    await page.fill(`${DLG} [data-sec="problem"] textarea`, "点按钮没反应");
+    await page.keyboard.press("Escape");
+    await t.until(async () => (await page.locator(".sab-gtf button").textContent()) === "反馈问题（1）", "草稿留着");
+    S(t).calls.length = 0;
+    S(t).sent.length = 0;
+    await page.click(".sab-gtf button");
+    await page.locator(`${DLG} [aria-label="查看并提交"]`).click();
+    await page.waitForSelector(`${DLG} [data-sec="env"]`);
+    await enterDoesNothing("反馈问题");
+  },
+
   "写进去的名字被后端隐去：先停下来给人看，再点才发": async t => {
     const page = await open(t, { names: ["小明"] });
     await openShare(t, page);

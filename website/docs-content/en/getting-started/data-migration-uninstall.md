@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["folders", "data location", "migration", "uninstall", "secrets.json", "DPAPI", "AppData", "runtimes"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -32,14 +32,14 @@ When `MineDeck.exe` is placed in `D:\Games\MineDeck\`, these folders and files a
 Only two locations outside the MineDeck folder are used:
 
 - `%LocalAppData%\MineDeck`: WebView2 browser cache and local device appearance preferences.
-- `HKCU\...\Run` startup entry: Created only when **「设置 → 启动与托盘 → 开机自动启动」** (Start with Windows) is enabled; requires no admin rights.
+- `HKCU\...\Run` startup entry: Created only when **「开机自动启动 MineDeck」** (Launch MineDeck at Sign-in) under **「设置 → 关于与其他」** (Settings → About & Others) is enabled; requires no admin rights.
 
 ## Changing default storage locations {#change-roots}
 
 To store future servers or backups on a different drive:
 
 1. On the host PC, open **「设置 → 存储位置」** (Settings → Storage; host-only, blocked on LAN browsers).
-2. Click **「更改…」** (Change…) next to **「服务器存放文件夹」** (Server Storage Folder) or **「备份存放文件夹」** (Backup Storage Folder).
+2. Click the path box of **「服务器存放文件夹」** (Server Storage Folder) or **「备份存放文件夹」** (Backup Storage Folder) and choose the new location; the button to the right of the box restores the default folder.
 
 > [!SHOT]
 > Capture: Settings → Storage screen showing Server Storage Folder, Backup Storage Folder, App Data Folder, Open/Change buttons, and backup retention settings
@@ -57,7 +57,7 @@ To store future servers or backups on a different drive:
 
 ## Uninstalling completely {#uninstall}
 
-1. If start-with-Windows was enabled, disable **「开机自动启动」** under **「设置 → 启动与托盘」** (Settings → Startup & Tray) to remove the `HKCU\...\Run` entry.
+1. If start-with-Windows was enabled, disable **「开机自动启动 MineDeck」** under **「设置 → 关于与其他」** (Settings → About & Others) to remove the `HKCU\...\Run` entry.
 2. Stop all servers and click **「退出 MineDeck」** (Quit MineDeck).
 3. Delete the folder containing `MineDeck.exe`.
 4. Delete `%LocalAppData%\MineDeck` if present.

@@ -255,6 +255,7 @@ func (c *cat) fileOps() {
 			"代理端根目录的主配置也能读：Velocity 的 velocity.toml、forwarding.secret，Waterfall 的 config.yml。" +
 			"这个操作不给 AI 调这些主配置（读文件之前就拒绝，报错不随文件内容变化）。" +
 			"已登录的远程管理读不到 forwarding.secret 这类整份密钥的原文，只能看到它在不在和指纹；velocity.toml / config.yml 里的 forwarding-secret 那一行换成 ***。" +
+			"config/minedeck 里有 MineDeck 与模组之间的令牌，AI 和远程管理都不能读。" +
 			"符号链接、目录联接、硬链接如果实际就是这些文件，远程和 AI 都按那份文件认，不能只看路径上的名字。" +
 			"不是文件管理器，服务器文件夹里别的路径一律不读。",
 		Params: withInst(map[string]*ops.Schema{
@@ -288,6 +289,9 @@ func (c *cat) fileOps() {
 			if err != nil {
 				return nil, err
 			}
+			if err := refuseModToken(caller, i, rel, abs); err != nil {
+				return nil, err
+			}
 			kind := proxyFileKind(i, abs, rel)
 			if err := refuseProxyMainAI(caller, kind); err != nil {
 				return nil, err
@@ -297,7 +301,7 @@ func (c *cat) fileOps() {
 				return nil, ops.Errorf(404, "没有 %s", rel)
 			}
 			if st.IsDir() {
-				return map[string]any{"path": rel, "files": listConfigs(i.Dir, abs, 500)}, nil
+				return map[string]any{"path": rel, "files": listConfigs(i.Dir, abs, 500, modTokenHidden(caller))}, nil
 			}
 			if st.Size() > 1<<20 {
 				return nil, ops.Errorf(400, "%s 太大（%s），只读 1 MB 以内的配置文件", rel, fmtSize(st.Size()))
@@ -364,6 +368,9 @@ func (c *cat) fileOps() {
 		}
 		i := pl.i
 		if pl.rel, pl.abs, err = configPath(i, p.Path, true); err != nil {
+			return
+		}
+		if err = refuseModToken(caller, i, pl.rel, pl.abs); err != nil {
 			return
 		}
 		pl.kind = proxyFileKind(i, pl.abs, pl.rel)
@@ -468,7 +475,7 @@ func (c *cat) fileOps() {
 			"mode：edit（默认，按 edits 逐处替换，每处的 find 要和文件里一字不差且只出现一次）、replace（用 content 整体替换或新建）、" +
 			"reset（备份后删掉，让模组下次启动时重新生成默认配置）、undo（恢复到上一次修改之前）。" +
 			"代理端根目录的主配置（Velocity 的 velocity.toml、forwarding.secret，Waterfall 的 config.yml）同样能改，规则一样：先备份，可以撤销，但不能 reset 删掉。" +
-			"这个操作不给 AI 改这些主配置（读文件之前就拒绝）。不是文件管理器，白名单以外的路径一律不写。" +
+			"这个操作不给 AI 改这些主配置（读文件之前就拒绝）；config/minedeck 里有 MineDeck 与模组之间的令牌，AI 和远程管理都不能改。不是文件管理器，白名单以外的路径一律不写。" +
 			"forwarding.secret 这类整份都是密钥的文件，远程管理要带 ack=true，表示界面上问过；ack 本身不是防线，远程本来就读不到原文、只能整份换，不能用 edit 逐处改。" +
 			"保存 velocity.toml / config.yml 时，没改过的 forwarding-secret 行留着磁盘上的原文，不会把 *** 写进去。远程的提案对比也不带密钥原文。" +
 			"给了 base（打开时的内容指纹）且和现在的文件对不上就拒绝。",
@@ -844,14 +851,21 @@ func realInside(root, p string) error {
 
 func isDir(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
 
-// listConfigs 列出目录下（最多四层）的配置文件。
-func listConfigs(base, dir string, limit int) []map[string]any {
+// listConfigs 列出目录下（最多四层）的配置文件。skip 说不列的（相对 base、正斜杠）跳过，是文件夹就不进去。
+func listConfigs(base, dir string, limit int, skip func(rel string) bool) []map[string]any {
 	out := []map[string]any{}
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil || len(out) >= limit {
 			return filepath.SkipDir
 		}
 		rel, _ := filepath.Rel(dir, p)
+		r, _ := filepath.Rel(base, p)
+		if skip(filepath.ToSlash(r)) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
 			if strings.Count(rel, string(filepath.Separator)) >= 3 {
 				return filepath.SkipDir
@@ -865,7 +879,6 @@ func listConfigs(base, dir string, limit int) []map[string]any {
 		if err != nil {
 			return nil
 		}
-		r, _ := filepath.Rel(base, p)
 		out = append(out, map[string]any{"path": filepath.ToSlash(r), "size": st.Size()})
 		return nil
 	})
@@ -1013,8 +1026,9 @@ func (c *cat) prepareProxyConfigLog(args ops.Args, res any, _ error) ops.Args {
 	strip := !ok || ops.ProxyMainLogPath(clean)
 	if !strip {
 		if name, _ := obj["inst"].(string); name != "" {
-			if i, err := c.get(name); err == nil && inodeKind(i, filepath.Join(i.Dir, filepath.FromSlash(clean))) != ops.ProxyConfigOther {
-				strip = true
+			if i, err := c.get(name); err == nil {
+				abs := filepath.Join(i.Dir, filepath.FromSlash(clean))
+				strip = inodeKind(i, abs) != ops.ProxyConfigOther || isModToken(i, clean, abs)
 			}
 		}
 	}

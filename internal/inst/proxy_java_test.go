@@ -124,6 +124,43 @@ func TestProxyUsesJavaItsVersionNeeds(t *testing.T) {
 	}
 }
 
+// 没写构建号（空的、latest）时装的是当时最新的，要把实际装的那个记下来：不记的话以后重新安装核心会说「未记录该服务器的构建号」。
+// 写了构建号的照写的记。走真的新建流水线，只替换网络上的回答。
+func TestCreateRecordsActualBuild(t *testing.T) {
+	for _, asked := range []string{"", "latest", "59"} {
+		t.Run("构建="+asked, func(t *testing.T) {
+			m, _ := adoptEnv(t)
+			putPortable(t, 21)
+			stubProxyFill(t, "velocity", "3.4.0", 17)
+			id, err := m.CreateAsync(CreateReq{Name: "代理", Core: mcsrc.CoreVelocity, MC: "3.4.0", Build: asked})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sn := waitTask(t, m, id)
+			if sn.Err != "" {
+				t.Fatalf("新建失败：%s\n%s", sn.Err, strings.Join(sn.Log, "\n"))
+			}
+			i, err := m.Get("代理")
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved, err := readSettings(i.Dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s := i.SettingsSnapshot(); s.Build != "59" || saved.Build != "59" {
+				t.Errorf("应记下实际装的构建 59：内存 %q，instance.json %q", s.Build, saved.Build)
+			}
+			if why := ReinstallBlock(saved); why != "" {
+				t.Errorf("记下构建以后应能重新安装核心：%s", why)
+			}
+			if said := strings.Contains(strings.Join(sn.Log, "\n"), "没有指定构建，用最新的 59"); said != (asked != "59") {
+				t.Errorf("任务日志该不该说「没有指定构建」：%q", sn.Log)
+			}
+		})
+	}
+}
+
 // 重装代理端走真的安装流水线（只替换网络上的回答）：服务器现在用的 Java 够这个版本真的要求（PaperMC 写的最低版本）就原样留着，
 // 不换、也不去准备别的；不够才换。MineDeck 自己的默认（Velocity 21、Waterfall 17）不是版本的要求，不能拿来比。
 func TestReinstallProxyKeepsUsableJava(t *testing.T) {
@@ -243,7 +280,10 @@ func TestReinstallProxyJavaFileGone(t *testing.T) {
 			if !c.offline { // 真的去下要几份假的官方清单，这里只换掉「装好一套便携 Java」这一步
 				old := ensurePortable
 				t.Cleanup(func() { ensurePortable = old })
-				ensurePortable = func(_ context.Context, major int, _ func(string, ...any), _ dl.Progress) (string, error) {
+				ensurePortable = func(_ context.Context, major int, _ func(string, ...any), _ dl.Progress, onSwitch java.SwitchFunc) (string, error) {
+					if onSwitch == nil {
+						return "", errors.New("补 Java 时没有接上换线路的提示")
+					}
 					refilled = append(refilled, major)
 					return putPortable(t, major), nil
 				}

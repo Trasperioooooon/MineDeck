@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"minedeck/internal/app"
@@ -235,8 +236,10 @@ func main() {
 	if !*nogui {
 		cloudFrameOK = WebViewMessageGuardEnabled
 	}
+	newsSvc := catalog.NewNews()
+	newsSvc.Start() // 后台取一次资讯，胶囊上的新内容小点靠它；缓存不到 6 小时不取，还没同意协议时也不取
 	env := catalog.Env{
-		Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: tok, Accounts: accounts,
+		Mgr: mgr, Tun: tun, AI: aiSvc, Port: addr.Port, Token: tok, Accounts: accounts, News: newsSvc,
 		CloudFrameOK: cloudFrameOK,
 		Shutdown: func() {
 			if web.OnShutdown != nil {
@@ -338,6 +341,21 @@ func main() {
 		return n
 	}
 
+	// 退出前的收尾：正常退出时在下面执行，Windows 关机、重启、注销时由 sessionend_windows.go 先执行。
+	// 两边撞上时只做一遍，后到的等先到的做完。
+	stopAll := sync.OnceFunc(func() {
+		log.Println("正在停止所有运行中的服务器与隧道...")
+		// 先删掉 MCP 的运行时文件：stdio 桥马上知道 MineDeck 关了
+		mcpSvc.Stop()
+		env.Cloud.Close()
+		accounts.Close()
+		musicshare.ShutdownAll("MineDeck 已退出") // 音乐共享（第五阶段）：先停广播（给桥接模组发 END、停采集），再关服
+		companion.ShutdownAll("MineDeck 已退出")  // AI 伙伴（第七阶段）：给伙伴模组发 END 断开（伙伴和任务留在游戏里）
+		tun.StopAll()
+		mgr.ShutdownForExit(30 * time.Second)
+	})
+	startSessionEndGuard(runningServers, stopAll, web.OnShutdown)
+
 	if *nogui {
 		<-sig
 	} else if !openWebView(url, sig, *minimized) {
@@ -346,15 +364,7 @@ func main() {
 		<-sig
 	}
 
-	log.Println("正在停止所有运行中的服务器与隧道...")
-	// 先删掉 MCP 的运行时文件：stdio 桥马上知道 MineDeck 关了
-	mcpSvc.Stop()
-	env.Cloud.Close()
-	accounts.Close()
-	musicshare.ShutdownAll("MineDeck 已退出") // 音乐共享（第五阶段）：先停广播（给桥接模组发 END、停采集），再关服
-	companion.ShutdownAll("MineDeck 已退出")  // AI 伙伴（第七阶段）：给伙伴模组发 END 断开（伙伴和任务留在游戏里）
-	tun.StopAll()
-	mgr.ShutdownAll(30 * time.Second)
+	stopAll()
 	if code := update.ExitCode(); code != 0 {
 		if releaseInstance != nil {
 			releaseInstance()

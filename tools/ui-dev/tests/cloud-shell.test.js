@@ -159,7 +159,8 @@ module.exports = {
     t.ok(failed, "引导的那次保存确实失败了");
     t.errors = t.errors.filter(e => !e.includes("status of 500")); // 预期的那一条 500
     t.ok(await page.evaluate(() => { const p = document.querySelector(".cs-pill"); return !p || p.hidden; }), "引导没走完时本机不出胶囊");
-    // 从设置里连到东京
+    // 从设置里连到东京。先等首页装好：路由正要落到首页的那一刻改地址栏，会被它写回 #/，设置页就不来了
+    await page.waitForSelector("#pages > .pg:not([inert]) .hm-hd");
     await page.evaluate(() => { location.hash = "#/settings/cloud"; });
     await page.waitForSelector(`.sc-row[data-id="${TOKYO}"] .sc-conn`);
     await page.click(`.sc-row[data-id="${TOKYO}"] .sc-conn`);

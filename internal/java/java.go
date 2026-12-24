@@ -1,5 +1,5 @@
 // Package java 负责便携式 Java 运行时的自动下载与部署。
-// 三级来源：清华 TUNA 镜像（压缩包快）→ Adoptium 官方 API → Mojang 官方运行时（BMCLAPI 镜像，逐文件）。
+// 两级来源：Adoptium（高校镜像站和官方地址，测速后挑快的，见 adoptium.go）→ Mojang 官方运行时（BMCLAPI 镜像，逐文件）。
 // 运行时安装于程序目录 runtimes/java-{major}/，不修改系统环境变量。
 package java
 
@@ -12,14 +12,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"minedeck/internal/app"
 	"minedeck/internal/diskguard"
@@ -152,13 +150,17 @@ var (
 // Busy 报告当前是否正在下载或安装 MineDeck 的 Java 运行时（用于清理缓存时的并发保护）。
 func Busy() bool { return activeDownloads.Load() > 0 }
 
-// Ensure 确保指定 major 版本的便携 Java 就绪，返回 java.exe 绝对路径。
 const (
 	javaDownloadHint  = "可在「设置 → 下载与网络」切换下载源，或手动添加 Java"
 	javaMarkCleanHint = "Java 已装好，但临时标记没删掉，请检查文件夹权限"
 )
 
-func Ensure(ctx context.Context, major int, logf func(string, ...any), prog dl.Progress) (string, error) {
+// SwitchFunc 下载中因为太慢换了线路时调用，from、to 只到主机名；后台任务传 tasks.Task 的 NetSwitch（任务页那条提示），不需要的传 nil。
+// 任务日志里那一句由本包用 logf 记，调用方不用再记。
+type SwitchFunc = func(from, to string)
+
+// Ensure 确保指定 major 版本的便携 Java 就绪，返回 java.exe 绝对路径。
+func Ensure(ctx context.Context, major int, logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc) (string, error) {
 	ensureMu.Lock()
 	defer ensureMu.Unlock()
 	if IsInstalled(major) {
@@ -177,67 +179,42 @@ func Ensure(ctx context.Context, major int, logf func(string, ...any), prog dl.P
 	if err := os.WriteFile(incompleteMark(major), nil, 0o644); err != nil {
 		return "", fmt.Errorf("准备安装 Java %d 失败：%w", major, err)
 	}
-	errs, ok := fromAdoptiumBuilds(ctx, major, logf, prog)
-	if ok {
-		return finalize(major)
+	if err := fetchRuntime(ctx, major, Dir(major), logf, prog, onSwitch); err != nil {
+		return "", err
 	}
-	if err := fromMojang(ctx, major, logf, prog); err == nil {
-		return finalize(major)
-	} else {
-		errs = append(errs, fmt.Errorf("Mojang 运行时: %w", err))
+	return finalize(major)
+}
+
+// fetchRuntime 下载并解压到 dest：先 Adoptium，不成再用 Mojang 官方运行时。两边都没成时返回各自的原因。
+func fetchRuntime(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc) error {
+	if err := autoInstallErr(major); err != nil {
+		return err
 	}
-	rawErr := fmt.Errorf("Java %d 全部下载源均失败: %w", major, errors.Join(errs...))
+	adoptErr := fromAdoptium(ctx, major, dest, logf, prog, onSwitch)
+	if adoptErr == nil {
+		return nil
+	}
+	if ctx.Err() == nil {
+		why := fmt.Sprintf("从 Adoptium 下载没有成功（%v）", adoptErr)
+		if errors.Is(adoptErr, errAdoptiumUnreachable) {
+			why = "Adoptium 的接口连不上"
+		}
+		if _, err := javaPlat.mojangKey(major); err == nil {
+			logf("%s，改用 Mojang 官方运行时（BMCLAPI 镜像）", why)
+		} else {
+			logf("%s（当前平台无 Mojang 官方运行时可兜底）", why)
+		}
+	}
+	mojangErr := fromMojangTo(ctx, major, dest, logf, prog)
+	if mojangErr == nil {
+		return nil
+	}
+	rawErr := fmt.Errorf("Java %d 全部下载源均失败: %w", major,
+		errors.Join(fmt.Errorf("Adoptium: %w", adoptErr), fmt.Errorf("Mojang 运行时: %w", mojangErr)))
 	if ctx.Err() != nil {
-		return "", rawErr
+		return rawErr
 	}
-	return "", errhint.Wrap(rawErr, javaDownloadHint)
-}
-
-// fromAdoptiumBuilds 前两个来源：清华镜像（下载源选「官方」时不用），再是 Adoptium 官方源。两条路都要问 Adoptium 的接口
-// （清华那条要官方校验值），前面已经确认接口连不上，后面那条就不再走、直接改用 Mojang 运行时，免得同一个主机再空等一轮（A35）。
-// 装好了返回 ok；没装成返回每条路没走通的原因。
-func fromAdoptiumBuilds(ctx context.Context, major int, logf func(string, ...any), prog dl.Progress) (errs []error, ok bool) {
-	return fromAdoptiumBuildsTo(ctx, major, Dir(major), logf, prog)
-}
-
-func fromAdoptiumBuildsTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) (errs []error, ok bool) {
-	_, mojangErr := javaPlat.mojangKey(major)
-	hasMojang := mojangErr == nil
-	if !app.OfficialOnly() {
-		err := fromTUNATo(ctx, major, dest, logf, prog)
-		if err == nil {
-			return nil, true
-		}
-		errs = append(errs, fmt.Errorf("清华镜像: %w", err))
-		if errors.Is(err, errAdoptiumUnreachable) {
-			if hasMojang {
-				logf("Adoptium 的接口连不上，清华镜像和 Adoptium 官方源都用不了，直接改用 Mojang 官方运行时（BMCLAPI 镜像）")
-			} else {
-				logf("Adoptium 的接口连不上，清华镜像和 Adoptium 官方源都用不了（当前平台无 Mojang 官方运行时可兜底）")
-			}
-			return errs, false
-		}
-		logf("清华镜像这条路没走通（%v），切换 Adoptium 官方源", err)
-	}
-	err := fromAdoptiumTo(ctx, major, dest, logf, prog)
-	if err == nil {
-		return nil, true
-	}
-	errs = append(errs, fmt.Errorf("Adoptium: %w", err))
-	if errors.Is(err, errAdoptiumUnreachable) {
-		if hasMojang {
-			logf("Adoptium 的接口连不上，直接改用 Mojang 官方运行时（BMCLAPI 镜像）")
-		} else {
-			logf("Adoptium 的接口连不上（当前平台无 Mojang 官方运行时可兜底）")
-		}
-	} else {
-		if hasMojang {
-			logf("Adoptium 官方源失败（%v），切换 Mojang 官方运行时（BMCLAPI 镜像）", err)
-		} else {
-			logf("Adoptium 官方源失败（%v），当前平台无 Mojang 官方运行时可兜底", err)
-		}
-	}
-	return errs, false
+	return errhint.Wrap(rawErr, javaDownloadHint)
 }
 
 func finalize(major int) (string, error) {
@@ -251,13 +228,7 @@ func finalize(major int) (string, error) {
 	return exe, nil
 }
 
-// ---------- 来源 1：清华 TUNA Adoptium 镜像 ----------
-
-var (
-	tunaAdoptiumBase = "https://mirrors.tuna.tsinghua.edu.cn/Adoptium"
-	adoptiumAPIBase  = "https://api.adoptium.net/v3/assets"
-	javaMinZipSize   = int64(10 << 20)
-)
+// ---------- 来源 1：Adoptium（下载见 adoptium.go，这里是文件名和接口的小工具） ----------
 
 func safeJavaArchiveName(name, ext string) bool {
 	if ext == "" || len(name) <= len(ext) {
@@ -340,134 +311,6 @@ func extractNums(s string) []int {
 	return out
 }
 
-func fromTUNA(ctx context.Context, major int, logf func(string, ...any), prog dl.Progress) error {
-	return fromTUNATo(ctx, major, Dir(major), logf, prog)
-}
-
-func fromTUNATo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
-	tgt, err := javaPlat.target()
-	if err != nil {
-		return err
-	}
-	base := fmt.Sprintf("%s/%d/jre/%s/%s/", strings.TrimRight(tunaAdoptiumBase, "/"), major, tgt.adoptiumArch, tgt.adoptiumOS)
-	b, err := dl.FetchBytes(ctx, []string{base})
-	if err != nil {
-		return err
-	}
-	re := regexp.MustCompile(`href="(OpenJDK[^"]*jre[^"]*(?i:` + regexp.QuoteMeta(tgt.archiveExt) + `))"`)
-	ms := re.FindAllStringSubmatch(string(b), -1)
-	var names []string
-	seen := map[string]bool{}
-	for _, m := range ms {
-		cand := m[1]
-		if safeJavaArchiveName(cand, tgt.archiveExt) && !seen[cand] {
-			seen[cand] = true
-			names = append(names, cand)
-		}
-	}
-	if len(names) == 0 {
-		return fmt.Errorf("这个镜像里没有 Java %d 的运行时压缩包", major)
-	}
-	sort.Slice(names, func(i, j int) bool { return javaZipLess(names[i], names[j]) })
-	// 校验值只认 Adoptium 官方 API 对得上这一个文件名的 SHA-256，不采用镜像站自证的 .sha256.txt。
-	// 官方接口一共只问一次（两个地址、各有短时限），连不上就直接结束，不按文件名一个个重试。
-	sums, err := adoptiumChecksums(ctx, major, tgt)
-	if err != nil {
-		logf("取不到 Adoptium 公布的官方 SHA-256（%v），不用清华镜像上的压缩包", err)
-		return err
-	}
-	name, sha := "", ""
-	for i := len(names) - 1; i >= 0; i-- {
-		if sum, ok := sums[names[i]]; ok {
-			name, sha = names[i], sum
-			break
-		}
-	}
-	if sha == "" {
-		latest := names[len(names)-1]
-		logf("清华镜像上的 %s 对不上 Adoptium 公布的官方 SHA-256，不在没有官方校验值的情况下使用这份压缩包", latest)
-		return fmt.Errorf("清华镜像的 %s 没有匹配的官方校验值", latest)
-	}
-	logf("按 Adoptium 公布的 SHA-256 从清华镜像下载 %s", name)
-	archivePath := filepath.Join(app.CacheDir, "java", name)
-	if err := dl.Fetch(ctx, dl.Request{
-		URLs: []string{base + name}, Dest: archivePath, SHA256: sha, MinSize: javaMinZipSize,
-	}, prog); err != nil {
-		return err
-	}
-	return extractArchiveCtx(ctx, archivePath, tgt.archiveExt, dest, logf)
-}
-
-// ---------- 来源 2：Adoptium 官方 API ----------
-
-func fromAdoptium(ctx context.Context, major int, logf func(string, ...any), prog dl.Progress) error {
-	return fromAdoptiumTo(ctx, major, Dir(major), logf, prog)
-}
-
-func fromAdoptiumTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
-	tgt, err := javaPlat.target()
-	if err != nil {
-		return err
-	}
-	apiRoot := strings.TrimRight(adoptiumAPIBase, "/")
-	tunaRoot := strings.TrimRight(tunaAdoptiumBase, "/")
-	for _, imageType := range []string{"jre", "jdk"} {
-		api := fmt.Sprintf(
-			"%s/latest/%d/hotspot?os=%s&architecture=%s&image_type=%s&vendor=eclipse",
-			apiRoot, major, tgt.adoptiumOS, tgt.adoptiumArch, imageType)
-		var assets []struct {
-			Binary struct {
-				Package struct {
-					Link     string `json:"link"`
-					Checksum string `json:"checksum"`
-					Name     string `json:"name"`
-				} `json:"package"`
-			} `json:"binary"`
-		}
-		if err := fetchAdoptiumJSON(ctx, api, &assets); err != nil {
-			if adoptiumDown(err) { // 接口连不上：jdk 那一问是同一个主机，不再空等
-				return fmt.Errorf("%w：%v", errAdoptiumUnreachable, err)
-			}
-			continue
-		}
-		for _, a := range assets {
-			p := a.Binary.Package
-			if p.Link == "" || !safeJavaArchiveName(p.Name, tgt.archiveExt) {
-				continue
-			}
-			if !looksLikeSHA256(p.Checksum) {
-				logf("Adoptium 没有给出 %s 的 SHA-256，跳过这一条", p.Name)
-				continue
-			}
-			urls := []string{p.Link}
-			if !app.OfficialOnly() {
-				// 同一文件名先试清华。校验值仍是 Adoptium 公布的，对不上就换官方地址（多半在 GitHub）。
-				// 没有把华为云、阿里云写进来：2026-11-20 抽查时，缺文件的地址也返回 200 的网页，不能当镜像。
-				urls = []string{
-					fmt.Sprintf("%s/%d/%s/%s/%s/%s", tunaRoot, major, imageType, tgt.adoptiumArch, tgt.adoptiumOS, p.Name),
-					p.Link,
-				}
-				logf("按 Adoptium 公布的 SHA-256 下载 %s（先试清华镜像上的同名文件）", p.Name)
-			} else {
-				logf("从 Adoptium 官方源下载 %s", p.Name)
-			}
-			archivePath := filepath.Join(app.CacheDir, "java", p.Name)
-			if err := dl.Fetch(ctx, dl.Request{
-				URLs: urls, Dest: archivePath, SHA256: p.Checksum, MinSize: javaMinZipSize,
-				// B5-40：清华和官方两个地址，慢了会换。说法同 inst.SwitchLogger（dl.SwitchLine）；这里用不了它（inst 依赖本包），
-				// 手里只有任务日志的 logf，所以只记这一行，任务快照里没有 netSwitch。
-				OnSwitch: func(from, to string, bps int64) {
-					logf("%s", dl.SwitchLine(p.Name, from, to, bps))
-				},
-			}, prog); err != nil {
-				return err
-			}
-			return extractArchiveCtx(ctx, archivePath, tgt.archiveExt, dest, logf)
-		}
-	}
-	return fmt.Errorf("Adoptium 没有 Java %d 的 %s 版本", major, tgt.label)
-}
-
 func extractArchiveCtx(ctx context.Context, archivePath, ext, destDir string, logf func(string, ...any)) error {
 	switch strings.ToLower(ext) {
 	case ".zip":
@@ -492,14 +335,6 @@ func looksLikeSHA256(s string) bool {
 	return true
 }
 
-// errAdoptiumUnreachable Adoptium 的接口连不上（连接被拒、DNS 解析失败、超时，见 adoptiumDown）。
-// 清华那条路因此不用；Ensure 看到它就不再走同一个接口的 Adoptium 官方源，免得再空等一轮。
-var errAdoptiumUnreachable = errors.New("连不上 Adoptium 的接口")
-
-// adoptiumIndexWait 向 Adoptium 的接口要清单（校验值、下载地址）时每一问最多等多久。
-// 清单很小；国内连不上 api.adoptium.net 时不该让开服白等几分钟（普通下载是两轮、每轮 30 秒）。
-var adoptiumIndexWait = 10 * time.Second
-
 // fetchAdoptiumJSON 向 Adoptium 的接口问一个清单，最多等 adoptiumIndexWait。
 func fetchAdoptiumJSON(ctx context.Context, u string, out any) error {
 	cctx, cancel := context.WithTimeout(ctx, adoptiumIndexWait)
@@ -517,81 +352,9 @@ func adoptiumDown(err error) bool {
 	return errors.As(err, &ne)
 }
 
-// adoptiumChecksums 向 Adoptium API 要「文件名 → 官方 SHA-256」。
-// 先看当前发布，再看最近几份正式版：清华镜像经常比「最新」晚一个小版本，
-// 用的时候必须对上同一个文件名，不能拿另一份的校验值去套。
-func adoptiumChecksums(ctx context.Context, major int, tgt javaTarget) (map[string]string, error) {
-	apiRoot := strings.TrimRight(adoptiumAPIBase, "/")
-	sums := map[string]string{}
-	add := func(name, sum string) {
-		if name != "" && looksLikeSHA256(sum) {
-			sums[name] = strings.ToLower(sum)
-		}
-	}
-
-	latest := fmt.Sprintf(
-		"%s/latest/%d/hotspot?os=%s&architecture=%s&image_type=jre&vendor=eclipse",
-		apiRoot, major, tgt.adoptiumOS, tgt.adoptiumArch)
-	var current []struct {
-		Binary struct {
-			Package struct {
-				Checksum string `json:"checksum"`
-				Name     string `json:"name"`
-			} `json:"package"`
-		} `json:"binary"`
-	}
-	errLatest := fetchAdoptiumJSON(ctx, latest, &current)
-	if errLatest == nil {
-		for _, a := range current {
-			add(a.Binary.Package.Name, a.Binary.Package.Checksum)
-		}
-	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if adoptiumDown(errLatest) { // 第二问是同一个主机，不再空等
-		return nil, fmt.Errorf("%w：%v", errAdoptiumUnreachable, errLatest)
-	}
-
-	page := fmt.Sprintf(
-		"%s/feature_releases/%d/ga?os=%s&architecture=%s&image_type=jre&vendor=eclipse&page=0&page_size=20",
-		apiRoot, major, tgt.adoptiumOS, tgt.adoptiumArch)
-	var releases []struct {
-		Binaries []struct {
-			Package struct {
-				Checksum string `json:"checksum"`
-				Name     string `json:"name"`
-			} `json:"package"`
-		} `json:"binaries"`
-	}
-	errPage := fetchAdoptiumJSON(ctx, page, &releases)
-	if errPage == nil {
-		for _, rel := range releases {
-			for _, b := range rel.Binaries {
-				add(b.Package.Name, b.Package.Checksum)
-			}
-		}
-	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	switch {
-	case errLatest == nil || errPage == nil:
-		return sums, nil
-	case adoptiumDown(errPage):
-		return nil, fmt.Errorf("%w：%v", errAdoptiumUnreachable, errPage)
-	}
-	// 两问都回了话、却都没给出清单（404、回的不是 JSON）：接口还在，Adoptium 官方源那条路照常试
-	return nil, fmt.Errorf("Adoptium 的接口没给出校验值清单：%v", errLatest)
-}
-
-// ---------- 来源 3：Mojang 官方 Java 运行时（BMCLAPI 可镜像，逐文件下载） ----------
+// ---------- 来源 2：Mojang 官方 Java 运行时（BMCLAPI 可镜像，逐文件下载） ----------
 
 var mojangRuntimeAll = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json"
-
-func fromMojang(ctx context.Context, major int, logf func(string, ...any), prog dl.Progress) error {
-	return fromMojangTo(ctx, major, Dir(major), logf, prog)
-}
 
 func safeMojangRel(cleanDest, raw string) (string, string, error) {
 	if raw == "" || strings.HasPrefix(raw, "/") || hasDrivePrefix(raw) {

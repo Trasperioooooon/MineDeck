@@ -9,10 +9,10 @@ import (
 )
 
 var (
-	levelRe     = regexp.MustCompile(`/(WARN|ERROR|FATAL)\]|^\[\d{2}:\d{2}:\d{2} (WARN|ERROR|FATAL)\]`)
+	levelRe     = regexp.MustCompile(`/(WARN|ERROR|FATAL)\]|^\[\d{2}:\d{2}:\d{2}(?:\.\d{3})? (WARN|ERROR|FATAL)\]`)
 	exceptionRe = regexp.MustCompile(`^\s*(?:Exception in thread|Caused by: |Suppressed: |[\w.$]+(?:Exception|Error)(?::|$)|\S.*\b[\w.$]+(?:Exception|Error): )`)
 	frameLineRe = regexp.MustCompile(`^\s+at |^\s*\.\.\. \d+ more`)
-	tsPrefixRe  = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}(?: \w+)?\] ?`)
+	tsPrefixRe  = regexp.MustCompile(`^\[\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?: \w+)?\] ?`) // 毫秒：NeoForge 加载阶段的行，不去掉的话重复的行合并不起来
 )
 
 // Condense 把一次启动的控制台精简成发给 AI 的样子（§5.3、B4-04）：先展开 Java「... N more」，

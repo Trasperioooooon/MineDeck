@@ -414,7 +414,7 @@ module.exports = {
   },
 
   "任务页认得 voice：进行中、失败（返回服务器，没有重试）": async t => {
-    t.allowErrors = true; // 下面故意撞一次 409，浏览器控制台记一条加载失败
+    t.allowStatus(409); // 下面故意撞一次 409，浏览器控制台记一条加载失败，只放过这一条
     await t.state({ accounts: { openfrp: { state: "connected" } }, startflow: { stepMs: 60000 },
       tunnels: [gameTunnel(CREATE), gameTunnel(SURV, { id: "g-surv", nodeId: 12, nodeName: "宿迁电信" })] });
     let page = await t.open("#/");

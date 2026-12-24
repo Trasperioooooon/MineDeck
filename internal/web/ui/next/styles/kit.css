@@ -187,6 +187,7 @@
   background: var(--surface); box-shadow: var(--elev-4);
   display: flex; flex-direction: column; gap: var(--gap-col); text-align: left;
 }
+.k-dlg:focus-visible { outline: none; } /* 焦点落在弹窗自己身上时（没有合适的键可落），不画一圈外框 */
 .k-dlg-col {
   border-radius: calc(var(--r-panel) - var(--pad-panel));
   padding: var(--sp-18) var(--sp-20) var(--sp-20);
@@ -295,8 +296,10 @@
 @keyframes k-dm-in-up { from { opacity: 0; transform: translateY(5px); } }
 @keyframes k-dm-out-up { to { opacity: 0; transform: translateY(5px); } }
 
-.k-menu-list {
-  display: flex; flex-direction: column; gap: 1px; max-height: 360px;
+/* 写上 .k-menu：列表同时是滚动区（.k-scroll-body），那边的 max-height: 100% 排在后面，只写一层会被它盖掉，项目多时伸出屏幕。
+   372 放得下现有最长的操作菜单（文件页的压缩包，9 项加两条分隔线，362） */
+.k-menu .k-menu-list {
+  display: flex; flex-direction: column; gap: 1px; max-height: 372px;
   padding: calc(var(--sp-6) - 1px);
 }
 .k-menu-hd {
@@ -323,6 +326,35 @@
   font-size: var(--fs-small); color: var(--faint);
 }
 .k-menu-ck { margin-left: auto; color: var(--accent-text); display: grid; place-items: center; }
+/* 一项里东西多的（选服务器：头像、名字、右边的核心和版本）：44 高，名字太长用省略号 */
+.k-menu-tall { width: 320px; }
+.k-menu-tall .k-menu-list { gap: var(--sp-2); }
+.k-menu-tall .k-menu-it { height: var(--h-nav); }
+.k-menu-tall .k-menu-lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: var(--fw-medium); }
+.k-menu-trail {
+  flex: none; display: inline-flex; align-items: center; gap: var(--sp-6);
+  font-family: var(--mono); font-size: var(--fs-mini); line-height: var(--lh-tight); color: var(--faint);
+}
+.k-menu-trail .ico { width: 13px; height: 13px; display: block; }
+.k-menu-av {
+  flex: none; width: 28px; height: var(--h-chip); border-radius: var(--sp-8);
+  display: grid; place-items: center; background: var(--av-unknown);
+}
+.k-menu-av svg { display: block; }
+.k-menu-av[data-core="vanilla"] { background: var(--av-vanilla); }
+.k-menu-av[data-core="paper"] { background: var(--av-paper); }
+.k-menu-av[data-core="purpur"] { background: var(--av-purpur); }
+.k-menu-av[data-core="leaves"] { background: var(--av-leaves); }
+.k-menu-av[data-core="folia"] { background: var(--av-folia); }
+.k-menu-av[data-core="fabric"] { background: var(--av-fabric); }
+.k-menu-av[data-core="forge"] { background: var(--av-forge); }
+.k-menu-av[data-core="neoforge"] { background: var(--av-neoforge); }
+.k-menu-av[data-core="mohist"] { background: var(--av-mohist); }
+.k-menu-av[data-core="banner"] { background: var(--av-banner); }
+.k-menu-av[data-core="velocity"] { background: var(--av-velocity); }
+.k-menu-av[data-core="waterfall"] { background: var(--av-waterfall); }
+.k-menu-it[aria-busy="true"] { cursor: default; }
+.k-menu-it[aria-busy="true"]:hover, .k-menu-it[aria-busy="true"]:active { background: transparent; }
 
 /* 自绘下拉触发框：40 高圆角 10，按下 --control-act */
 .k-select {

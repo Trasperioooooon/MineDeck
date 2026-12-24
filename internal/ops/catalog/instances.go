@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,6 +93,45 @@ type instSummary struct {
 	MCDRNoticeDismissed bool `json:"mcdrNoticeDismissed,omitempty"`
 }
 
+var (
+	reVelocityMaxPlayers  = regexp.MustCompile(`(?m)^[ \t]*show-max-players[ \t]*=[ \t]*(\d[\d_]*)[ \t]*(?:#.*)?\r?$`)
+	reWaterfallMaxPlayers = regexp.MustCompile(`(?m)^[ \t]*-?[ \t]*max_players:[ \t]*(\d[\d_]*)[ \t]*(?:#.*)?\r?$`)
+)
+
+// proxyMaxPlayers 代理端在服务器列表里显示的人数上限。代理端没有 server.properties，写在它自己的主配置里（文件同代理配置页那两份）：
+// Velocity 是 velocity.toml 的 show-max-players，Waterfall 是 config.yml 里 listeners 的 max_players。
+// 还没启动过、读不出来、没写时返回 0，界面只显示在线人数，不拿一个猜的数冒充（同 inst 的 ConnectPort）。
+func proxyMaxPlayers(dir string, core mcsrc.Core) int {
+	name, re := "velocity.toml", reVelocityMaxPlayers
+	if core == mcsrc.CoreWaterfall {
+		name, re = "config.yml", reWaterfallMaxPlayers
+	}
+	f, err := inst.OpenFileInside(filepath.Join(dir, name), dir)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	if err != nil {
+		return 0
+	}
+	s := string(b)
+	if core == mcsrc.CoreWaterfall { // 只看 listeners 下面的（同读监听端口那边）
+		if _, rest, ok := strings.Cut(s, "listeners:"); ok {
+			s = rest
+		}
+	}
+	m := re.FindStringSubmatch(s)
+	if m == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(m[1], "_", "")) // 两种配置都允许写成 1_000
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
 func summarize(i *inst.Instance) instSummary {
 	return summarizeWith(nil, nil, i)
 }
@@ -105,6 +146,9 @@ func summarizeWith(mgr *inst.Manager, mcdrCache *mcdr.Cache, i *inst.Instance) i
 				maxP = n
 			}
 		}
+	}
+	if mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
+		maxP = proxyMaxPlayers(i.Dir, i.Core)
 	}
 	xmx, xms, enc := i.MemSnapshot() // 加锁快照，避免与并发的 UpdateSettings 写入构成数据竞争
 	javaMajor, javaPath := i.JavaSnapshot()
@@ -343,8 +387,11 @@ func (c *cat) instanceOps() {
 		}
 	}
 	importParams["localSource"] = ops.String("本地来源目录（可选）：用户还留着的老服务器目录，待决文件凡在这里有的按原样保留，不要求线上匹配（仅本机生效）")
+	// 单步导入。界面早已改用两步导入（instance.import.scan → instance.import.create），这个操作留着是因为两步导入建的任务
+	// 失败以后，「重试」回放的就是它（见 stage3_modpack.go 的 SetRetry，记录存盘、升级以后还在），POST /api/import/modpack 也走它。
+	// 谁能用和两步导入一样：仅本机，加上无界面版的远程管理员。
 	c.reg.Register(&ops.Op{
-		Name: "instance.import", Title: "导入整合包", Level: ops.HumanOnly,
+		Name: "instance.import", Title: "导入整合包", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
 		Desc: "从已上传的 Modrinth / CurseForge 整合包创建实例（核心、版本、加载器由整合包决定），返回任务编号。" +
 			"没有清单、但看得出是现成服务端的压缩包（mods、plugins、libraries 文件夹，server.properties、eula.txt，或认得出名字的服务端 jar；" +
 			"可以套在文件夹里），按现成服务端解压，核心和版本用接管已有服务器的同一套识别，jar 里没写版本时最后看压缩包里的 logs/latest.log（pack.mcFromLog）。" +
@@ -383,12 +430,8 @@ func (c *cat) instanceOps() {
 			if err := checkModpackPortsNonLocal(c, caller, pack, req.Port); err != nil {
 				return nil, err
 			}
-			if !caller.Local {
-				// 同 instance.create：远程 / 局域网请求不得指定主机任意路径（存放根、本地来源目录），非远程管理员不得创建穿透隧道
+			if !caller.Local { // 远程管理员不得指定主机任意路径（存放根、本地来源目录）
 				req.Root, req.LocalSource = "", ""
-				if req.Tunnel != nil && !caller.RemoteAdmin {
-					return nil, localOrRemoteAdminErr("配置内网穿透隧道", "操作")
-				}
 			}
 			if req.Tunnel != nil {
 				req.Tunnel.NonLocal = !caller.Local

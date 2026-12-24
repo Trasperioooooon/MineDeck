@@ -18,9 +18,9 @@ import { createSwitch } from "../../kit/switch.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { svg as coreSvg } from "../../lib/pixel16.js";
+import { MOD_CORES } from "../../parts/inst-util.js";
 import { createModCart } from "../../parts/mod-cart.js";
 
-const MOD_CORES = new Set(["fabric", "forge", "neoforge", "mohist", "banner"]);
 const EXPORT_AS = { mohist: "forge", banner: "fabric" };
 const CORE_NAME = {
   fabric: "Fabric",

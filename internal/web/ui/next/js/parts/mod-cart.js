@@ -13,10 +13,10 @@ import { emptyState, errorState } from "../kit/states.js";
 import { removeRow, swapBatch } from "../kit/swap.js";
 import { setTip } from "../kit/tip.js";
 import { toastErr } from "../kit/toast.js";
+import { nounOfCore } from "./inst-util.js";
 
 export const styles = ["parts/mod-cart.css"];
 
-const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]);
 const PAGE_SIZE = 20;
 const CAP = 100;
 const sharedHitMeta = new Map(); // projectId -> { client_side, server_side, description, icon_url }
@@ -49,11 +49,8 @@ const PLUGIN_CATS = [
   ["library", "前置库"],
 ];
 
-function nounOf(core) {
-  return PLUGIN_CORES.has(String(core || "").toLowerCase()) ? "插件" : "模组";
-}
-
-function fmtDownloads(n) {
+/** 下载量：152925564 →「1.5 亿」。 */
+export function fmtDownloads(n) {
   const v = Number(n) || 0;
   if (v >= 1e8) return `${+(v / 1e8).toFixed(1)} 亿`;
   if (v >= 1e4) return `${Math.round(v / 1e4)} 万`;
@@ -66,7 +63,8 @@ function hueOf(key) {
   return sum % 10;
 }
 
-function makeTile(title, key, iconUrl) {
+/** 项目的图标瓦片：没有图、图取不到时用首字母加十种深色之一（按 key 定）。资讯页也用。 */
+export function makeTile(title, key, iconUrl) {
   const clean = String(title || "?");
   const first = (clean.replace(/^[^A-Za-z]*\s?/, "")[0] || clean[0] || "?").toUpperCase();
   const tile = h("span", {
@@ -216,7 +214,7 @@ export function createModCart(opts = {}) {
   }
 
   function noun() {
-    return mode === "toolbox" ? "模组" : nounOf(st.core);
+    return mode === "toolbox" ? "模组" : nounOfCore(st.core);
   }
 
   function catsOf() {

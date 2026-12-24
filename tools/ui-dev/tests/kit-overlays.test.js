@@ -250,6 +250,12 @@ module.exports = {
     await page.waitForSelector(".k-toast.is-err");
     t.eq(await page.textContent(".k-toast-msg"), "无法启动服务器：找不到 Java", "报错摘要拼上后端中文 hint");
 
+    // 原句自己带着结论开头的不说两遍；不是同一个结论的照旧拼在后面
+    t.eq(await page.evaluate(() => [
+      ["压缩失败", "压缩失败：文件被占用"], ["解压失败", "解压失败（a.zip）：文件被占用"], ["无法压缩", "压缩失败：文件被占用"], ["无法删除", "服务器正在运行"], ["压缩失败", "压缩失败"],
+    ].map(([what, raw]) => window.K.errSummary(what, new window.K.ApiError({ raw })).text)),
+    ["压缩失败：文件被占用", "解压失败（a.zip）：文件被占用", "无法压缩。压缩失败：文件被占用", "无法删除：服务器正在运行", "压缩失败"], "报错摘要的拼法");
+
     // 点「详情」弹出 520 宽只读框，含完整英文原文
     await page.click('.k-toast-acts button:has-text("详情")');
     await page.waitForSelector(".k-raw-text");

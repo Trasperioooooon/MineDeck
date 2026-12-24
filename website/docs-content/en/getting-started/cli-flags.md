@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["CLI", "flags", "nogui", "minimized", "port", "mcp", "run.bat", "headless"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -18,7 +18,7 @@ For standard desktop use, double-click `MineDeck.exe`. Pass command-line flags w
 | Flag | Behavior | Use case |
 | --- | --- | --- |
 | `-nogui` | Starts backend services and web panel without a WebView2 window | Headless background hosting and LAN mobile access |
-| `-minimized` | Launches minimized into the Windows system tray without taking focus | Added by **「开机自动启动」** (Start with Windows) |
+| `-minimized` | Launches minimized into the Windows system tray without taking focus | Added by **「开机自动启动 MineDeck」** (Launch MineDeck at Sign-in) |
 | `-port <n>` | Sets preferred local web UI port (default `27333`; picks a random port if busy) | Keeping the local panel port predictable |
 | `-mcp` | Starts a stdio JSON-RPC bridge without opening a window or initializing servers | Launched by an external AI tool, for example Claude Desktop, Cursor, or Claude Code |
 
@@ -37,7 +37,7 @@ Wait a few seconds and open `minedeck-out.log` to find `MineDeck 已启动: http
 
 ## System tray auto-start (`-minimized`) {#minimized}
 
-Enabling **「开机自动启动」** (Start with Windows) under **「设置 → 启动与托盘」** writes the following `HKCU\...\Run` entry:
+Enabling **「开机自动启动 MineDeck」** (Launch MineDeck at Sign-in) under **「设置 → 关于与其他」** (Settings → About & Others) writes the following `HKCU\...\Run` entry:
 
 ```text
 "<MineDeck-folder>\MineDeck.exe" -minimized

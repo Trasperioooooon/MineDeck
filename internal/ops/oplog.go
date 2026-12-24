@@ -455,11 +455,21 @@ func endSingleQuoted(s string, i int) int {
 // ProxyMainLogPath 规范路径是不是写操作记录时不能留正文的代理端主配置或密钥文件：
 // 根目录的三份主配置（查 ProxyMainFiles），以及不论在哪一层、名字像整份密钥的文件（secretFileName）。
 // 后一种 instance.config.write 写不进去（扩展名不在白名单里），但写失败的调用也会记一条，调用方给的正文不能留在记录里。
+// 配套模组的配置（InModTokenDir）里有令牌，正文同样不留。
 func ProxyMainLogPath(clean string) bool {
 	if _, ok := LookupProxyMainFile(strings.ToLower(clean)); ok {
 		return true
 	}
-	return secretFileName(clean)
+	return secretFileName(clean) || InModTokenDir(clean)
+}
+
+// ModTokenDir MineDeck 的配套模组（音乐桥接、AI 伙伴）放配置的文件夹，相对服务器文件夹：里面有 MineDeck 连模组用的令牌。
+const ModTokenDir = "config/minedeck"
+
+// InModTokenDir 规范路径 clean（见 CleanConfigRel）是不是 ModTokenDir 或者在它里面，不分大小写。
+func InModTokenDir(clean string) bool {
+	low := strings.ToLower(clean)
+	return low == ModTokenDir || strings.HasPrefix(low, ModTokenDir+"/")
 }
 
 // secretFileName 文件名是不是整份都是转发密钥或令牌：forwarding.secret、forwarding-secret、forwarding_secret，或以 .secret 结尾。

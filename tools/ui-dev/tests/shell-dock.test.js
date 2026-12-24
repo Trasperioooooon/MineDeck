@@ -147,11 +147,11 @@ module.exports = {
     t.ok(Math.abs(m.centerX - 640) <= 1, "胶囊应水平居中：" + m.centerX);
     t.eq(m.pad, ["5px", "5px", "5px", "5px"], "半透明外壳内边距应为 5px");
     t.ok(m.blur.includes("blur("), "胶囊应带背景模糊以适配壁纸：" + m.blur);
-    t.eq(m.order, ["home", "toolbox", "settings", "ai", "new"], "胶囊五项顺序");
-    t.eq(m.sizes, [[40, 40], [40, 40], [40, 40], [40, 40], [40, 40]], "每项应为 40×40 的圆");
-    t.eq(m.gaps, [4, 4, 4, 4], "相邻两项间距应为 4");
+    t.eq(m.order, ["home", "toolbox", "news", "settings", "ai", "new"], "胶囊六项顺序");
+    t.eq(m.sizes, [[40, 40], [40, 40], [40, 40], [40, 40], [40, 40], [40, 40]], "每项应为 40×40 的圆");
+    t.eq(m.gaps, [4, 4, 4, 4, 4], "相邻两项间距应为 4");
     t.eq(m.hasDataTip, false, "胶囊按钮不能写 data-tip，避免撞全局悬停提示");
-    t.eq(m.tips, ["服务器", "工具箱", "设置", "AI 助手", "新建服务器"], "悬停提示文案");
+    t.eq(m.tips, ["服务器", "工具箱", "资讯", "设置", "AI 助手", "新建服务器"], "悬停提示文案");
     t.eq(m.logoOk, true, "主页按钮应显示 20×20 应用图标");
     t.eq(m.solidCount, 1, "最右的「新建」应是唯一实心强调色项");
     t.eq(m.pgPadBottom, "86px", "页面容器底边至少留 86");

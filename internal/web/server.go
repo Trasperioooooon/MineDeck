@@ -178,6 +178,7 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	s.stage6Routes(mux)
 	s.filesRoutes(mux) // 详情页「文件」（文件管理，2026-12-16）
 	s.cloudRoutes(mux) // 「云服务器」列表（2026-12-15 草图，见 cloud.go）
+	s.newsRoutes(mux)  // 资讯，见 news.go
 
 	return guardUploads(guardRequestBody(secure(s, readSmallBody(mux))))
 }

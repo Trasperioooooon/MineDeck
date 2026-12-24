@@ -24,6 +24,7 @@ import (
 	"minedeck/internal/mcdr"
 	"minedeck/internal/modcart"
 	"minedeck/internal/musicshare"
+	"minedeck/internal/news"
 	"minedeck/internal/ops"
 	"minedeck/internal/toolbox"
 	"minedeck/internal/tunnel"
@@ -59,6 +60,9 @@ type Env struct {
 
 	// Toolbox 工具箱（离线皮肤包、导出 Modrinth 整合包）；nil 时按程序目录自动建一个。
 	Toolbox *toolbox.Service
+
+	// News 资讯；nil 时建一个（见 NewNews）。main 自己建好传进来，启动后调 Start。
+	News *news.Service
 
 	// Accounts 穿透平台账户（OpenFrp、樱花穿透）；nil 时建一个（见 NewAccounts）。main 自己建好传进来，退出时调 Close。
 	Accounts *frpacct.Service
@@ -151,6 +155,9 @@ func New(env Env) *ops.Registry {
 	if env.Toolbox == nil {
 		env.Toolbox = toolbox.New(toolbox.Options{Mgr: env.Mgr, Cart: env.ModCart})
 	}
+	if env.News == nil {
+		env.News = NewNews()
+	}
 	if env.Accounts == nil {
 		env.Accounts = NewAccounts(env.Tun, env.Port)
 	}
@@ -180,6 +187,7 @@ func New(env Env) *ops.Registry {
 	c.gameChatOps()          // 第四阶段
 	c.companionOps()         // 第七阶段
 	c.modcartOps()           // 自选模组 + 购物车
+	c.newsOps()              // 资讯
 	c.worldOps()             // 地图导入
 	c.toolboxOps()           // 工具箱（皮肤包、导出 .mrpack）
 	c.toolboxServerPackOps() // 工具箱：整合包转服务端包

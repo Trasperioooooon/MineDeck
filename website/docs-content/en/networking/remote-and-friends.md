@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Remote Admin", "QR Code", "Access Password", "LAN Management", "Friend Checklist", "Joining", "Security Boundary"]
-updated: 2026-11-18
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -29,8 +29,10 @@ Open **「设置 → 手机远程管理」** (Settings → Phone Remote Manageme
 
 Even with a valid access password, actions touching host filesystem paths or sensitive credentials remain restricted to the host PC (read-only or hidden in remote browsers):
 
-- **Host-only (blocked over LAN)**: Changing **「存储位置」** (Storage) paths, registering local Java paths, **「接管已有服务器」** (Adopt Existing Server), resolving local-path pending items, saving Toolbox exports straight to host folders, picking host folders in **「换地图」** (Replace World; `.zip` uploads remain available), modifying AI provider settings and keys, toggling/resetting MCP tokens, and connecting/disconnecting OpenFrp or SakuraFrp platform accounts or creating/importing platform tunnels. Webhook secret paths are masked as `***`.
+- **Host-only (blocked over LAN)**: Changing **「存储位置」** (Storage) paths, registering local Java paths, **「接管本地服」** (Adopt Local Server), resolving local-path pending items, saving Toolbox exports straight to host folders, picking host folders in **「换地图」** (Replace World; `.zip` uploads remain available), modifying AI provider settings and keys, toggling/resetting MCP tokens, and connecting/disconnecting OpenFrp or SakuraFrp platform accounts or creating/importing platform tunnels. Webhook secret paths are masked as `***`.
 - **Allowed over LAN**: Viewing servers, starting/stopping/restarting, sending console commands, editing Common/All Properties, switching existing Java and memory, toggling/deleting/uploading `.jar` mods, creating/restoring backups, checking configured tunnel statuses, and using the AI Assistant (when **「局域网可用 AI 助手」** is enabled).
+
+- **File permissions for LAN devices** (`v3.5.0` beta): Whether LAN devices can use the **「文件」** (Files) tab on a server's detail page is decided by two switches under **「局域网设备的文件权限」** (File Permissions for LAN Devices) on this page, **「浏览和下载文件」** (Browse & Download Files) and **「上传、修改和删除文件」** (Upload, Modify & Delete Files). Both are off by default and can only be changed on the host PC. Uploading a plugin or mod lets it run when the server starts, so enable this only on a trusted network.
 
 > [!CAUTION]
 > LAN dashboard access lets remote users start/stop servers, add plugins, and edit JVM flags (which executes programs on the host PC). Share the access password only with trusted co-admins.

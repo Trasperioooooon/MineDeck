@@ -81,6 +81,9 @@ func ExportAsync(m *inst.Manager, req ExportReq) (string, error) {
 	if i.Core == mcsrc.CoreOther && !req.Full {
 		return "", fmt.Errorf("核心为「其他（按原样启动）」的服务器不支持瘦身模式，请勾选完整模式连服务端文件一起打包")
 	}
+	if name := loaderWithoutBuild(CoreRef{Core: i.Core, Build: i.Build}); name != "" && !req.Full {
+		return "", fmt.Errorf("没有记录这台服务器的 %s 构建号，对方导入时无法下载对应的核心，请勾选完整模式连服务端文件一起打包", name)
+	}
 	dest := strings.TrimSpace(req.Dest)
 	if req.RemoteDownload {
 		dest = RemoteDownloadsDir()

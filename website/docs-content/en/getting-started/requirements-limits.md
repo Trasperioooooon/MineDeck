@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["requirements", "limits", "Windows", "WebView2", "mirrors", "backups", "updates", "DPAPI"]
-updated: 2026-11-18
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -30,11 +30,11 @@ Stable MineDeck releases run on 64-bit Windows with a Simplified Chinese interfa
 
 - **Download mirror differences**: Mojang vanilla servers and Fabric support the China mirror (`BMCLAPI`). **Paper, Purpur, Leaves, Folia, Mohist, Taiyitist (formerly Banner), Velocity, and Waterfall have no domestic mirror** and connect directly to upstream APIs; Forge and NeoForge installers still require upstream checks even when mirrors are active.
 - **Backups exclude mods, plugins, and configs**: World backups archive the world save folder only. To package mods, plugins, configs, and saves together, use [Adopt Existing Servers and Handover Packs](../server-setup/adopt-and-handover.md).
-- **Stop servers before updating**: Applying an in-app update under **「设置 → 更新与关于」** (Settings → Updates & About) requires stopping all running servers first.
+- **Servers stop for updates**: Applying an in-app update under **「设置 → 关于与其他」** (Settings → About & Others) requires all running servers to stop first; MineDeck asks before saving the worlds and stopping them.
 - **Port avoidance scope**: Server creation and port edits skip ports claimed by other MineDeck servers and currently listening sockets, but cannot detect TCP port ranges reserved by Windows Hyper-V, WSL2, or Docker Desktop during form entry (those fail during the pre-launch bind probe).
 - **Windows 10 vs. Windows 11 music sharing**: Per-process audio capture (excluding the game itself to prevent echo) requires Windows 11; Windows 10 2004 or newer supports system-wide loopback only and captures game audio alongside other playback (prompts for confirmation before first use).
 - **Phone remote admin boundaries**: LAN clients accessing the panel with the access password can start/stop servers, run console commands, manage or upload mods, and create/restore backups. Changing storage folders, adding local `java.exe` paths, adopting local server folders, changing AI or MCP settings, and saving Toolbox outputs locally remain restricted to host requests.
-- **Mod configuration editing**: The Mods / Plugins tab handles enable, disable, and delete actions, without a visual form editor for `.toml` or `.yml` config files. Open the folder to edit manually, or review and confirm proposals made by the AI Assistant or MCP tools.
+- **Mod configuration editing**: The Mods / Plugins tab handles enable, disable, and delete actions, without a visual form editor for `.toml` or `.yml` config files. Open the folder to edit manually (the `v3.5.0` beta can edit text files directly on the **「文件」** / Files tab), or review and confirm proposals made by the AI Assistant or MCP tools.
 - **Proxy core omissions**: **Velocity** and **Waterfall** have no `eula.txt` or `server.properties`, omit **「玩家」** (Players), **「世界与备份」** (World & Backups), and **「扩展」** (Extensions), and skip the pre-launch game port bind check.
 
 ## Scenarios awaiting wider real-world testing {#untested-notes}

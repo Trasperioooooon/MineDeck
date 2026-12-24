@@ -146,7 +146,8 @@ type Config struct {
 	DefenderExclusion *DefenderExclusion `json:"defenderExclusion,omitempty"`
 
 	// DefenderAsk 首次引导里「建议将 MineDeck 加入 Windows 安全中心排除项」那一页走过没有：DefenderAskPending 是还没走
-	// （新用户同意协议的那一次写上，搬家时跟着写进新位置的配置），DefenderAskDone 是走过了（跳过、加好以后点「开始使用」）。
+	// （新用户同意协议的那一次写上，搬家时跟着写进新位置的配置），DefenderAskDone 是走过了（跳过、加好以后点「开始使用」；
+	// 加入排除项成功时也会记上，加好以后直接关窗口的不再出这一页）。
 	// 空 = 当走过：升级上来、早就同意过协议的老用户没有这一项，不出这一页（作者 12-06 定）。
 	// 出不出由窗口版的页面判断（还没走、能加排除项、配置里没有 DefenderExclusion），只在本机改得了。
 	DefenderAsk string `json:"defenderAsk,omitempty"`

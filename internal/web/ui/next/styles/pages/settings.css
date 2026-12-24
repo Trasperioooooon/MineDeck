@@ -3411,7 +3411,8 @@ html.sj-dragging * {
   flex: none;
   padding-bottom: var(--sp-14);
 }
-.sat-sec + .sat-sec {
+/* 没有待确认时那一段藏着，「最近操作」就是第一段，上面不画线（草图里整段不出） */
+.sat-sec:not([hidden]) + .sat-sec {
   border-top: 1px solid var(--border);
   padding-top: var(--sp-4);
 }

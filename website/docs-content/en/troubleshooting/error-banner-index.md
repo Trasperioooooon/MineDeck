@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["Error Banner", "Console", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "Port Busy", "Missing Prerequisites", "Wrong Java", "JVM Option"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -88,7 +88,7 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
 ## 8. Unsupported JVM Option (`JVM 参数不被支持`) {#jvm-option}
 
 - **Clue**: `Unrecognized VM option '...'` / `Unrecognized option:` + `Could not create the Java Virtual Machine`
-- **Cause**: Incompatible legacy GC flags or typos in Extra JVM Arguments.
+- **Cause**: Incompatible legacy GC flags or typos in **「JVM 参数」** (JVM Arguments).
 - **Fix**: Open **「设置 → 启动与内存」** (Settings → Launch & Memory) and remove the flagged JVM argument, or switch Java versions.
 
 ## 9. Port Busy (`端口被占`) {#port-in-use}
@@ -96,7 +96,7 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
 - **Clue**: `**** FAILED TO BIND TO PORT`, `Address already in use`, `java.net.BindException`, `Unable to initialize query/rcon`
 - **Cause**: Leftover processes, two servers using the same port simultaneously, or another program / OS reserved range holding the port. If logs specify `Unable to initialize query` or `Unable to initialize rcon` / `RCON`, the Query or RCON port is busy rather than the player game port.
 - **Fix**: Port-fix buttons sit in the **header startup-failure notice bar** rather than the banner:
-  - When another MineDeck server claims the port and an available port suggestion exists, the header shows **「改成 N 并启动」** (Switch to N and Start), saving `server-port` and booting (friends must use the updated port).
+  - When another MineDeck server claims the port and an available port suggestion exists, the header shows **「改为 N 并启动」** (Switch to N and Start), saving `server-port` and booting (friends must use the updated port).
   - Otherwise, click **「改端口」** (Change Port) to jump to `server-port` in **「设置 → 常用」** (or close the conflicting program).
   - For Query/RCON conflicts, update `query.port` or `rcon.port` under **「设置 → 常用」** so the player join address stays unchanged.
 
@@ -108,7 +108,7 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
 - **Fix**:
   - Launch heap allocation failure: Lower Max Memory under **「设置 → 启动与内存」** (leave `1–2 GB` headroom below available RAM) or close memory-heavy programs.
   - Runtime `Java heap space`: Increase Max Memory (heavy modpacks typically need `6144–8192 MB`).
-  - `Metaspace`: Remove restrictive `-XX:MaxMetaspaceSize` flags from Extra JVM Arguments and raise total memory slightly.
+  - `Metaspace`: Remove restrictive `-XX:MaxMetaspaceSize` flags from **「JVM 参数」** (JVM Arguments) and raise total memory slightly.
 
 ## 11. Frozen / Watchdog Shutdown (`卡死被看门狗关掉`) {#watchdog}
 

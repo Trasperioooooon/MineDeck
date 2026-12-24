@@ -6,14 +6,14 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Startup Failed", "Wrong Java", "Switch Java", "UnsupportedClassVersionError", "runtimes", "Forge", "NeoForge", "Mohist", "Taiyitist", "Banner", "Non-ASCII Path"]
-updated: 2026-11-18
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
 
 When a server exits before launching, check the persistent notice bar in the server header and the error banner at the top of **「控制台」** (Console) for the detected cause and action shortcut.
 
-## Header "Switch Java" or `UnsupportedClassVersionError` {#java-mismatch}
+## Header "更换 Java" (Change Java) or `UnsupportedClassVersionError` {#java-mismatch}
 
 **Common log clues**:
 
@@ -22,25 +22,25 @@ When a server exits before launching, check the persistent notice bar in the ser
 - `Mod ... requires java 21 or above`
 
 > [!SHOT]
-> Capture: Server detail header "Last launch failed" persistent alert bar showing the "Switch Java" and "Copy Error Info" buttons
+> Capture: Server detail header「上次启动失败」(Last Start Failed) persistent alert bar with the "Copy Error Info" button, plus the alert with the「更换 Java」button shown when the configured Java cannot be found
 > Recommended size: 1200×360
 
 **Fix steps**:
 
-1. Click **「去换 Java」** (Switch Java) on the console banner or header alert to open **「设置 → 启动与内存」** (Settings → Launch & Memory).
+1. Open the server's **「设置 → 启动与内存」** (Settings → Launch & Memory). When the Java configured for the server cannot be found, the header alert shows **「更换 Java」** (Change Java), which takes you there.
 2. Select the matching major runtime per [Java Version Map](../server-setup/java-and-jvm.md#version-map) (`1.16.5` & earlier → **Java 8**, `1.18–1.20.4` → **Java 17**, `1.20.5–1.21.x` → **Java 21**, `26.1+` → **Java 25**), or download a portable runtime directly on that page.
 3. **Damaged or missing portable Java folder**: If the header reports that the configured Java is missing (such as after deleting `runtimes\java-N\`), pick another runtime or trigger a fresh download under **「设置 → 启动与内存」**, or rescan system installs under **「设置 → Java 运行时」** (Settings → Java Runtimes).
 
 ## Unsupported JVM Options (`Unrecognized VM option`) {#bad-jvm-args}
 
-Adding legacy GC flags (such as Java 8's `-XX:+UseConcMarkSweepGC`) or typos into Extra JVM Arguments under Java 17 / Java 21 causes the JVM to exit before launching Minecraft.
+Adding legacy GC flags (such as Java 8's `-XX:+UseConcMarkSweepGC`) or typos into **「JVM 参数」** (JVM Arguments) under Java 17 / Java 21 causes the JVM to exit before launching Minecraft.
 
-**Fix steps**: Open **「设置 → 启动与内存」** (Settings → Launch & Memory), remove the unrecognized option named in the log, and click **「启动」** (Start).
+**Fix steps**: Open **「设置 → 启动与内存」** (Settings → Launch & Memory), remove the unrecognized option named in the log from **「JVM 参数」** (JVM Arguments), save, and click **「启动」** (Start).
 
 ## Creation or Legacy Forge / NeoForge Installer Failures {#installer-fail}
 
-- **Upstream timeouts**: Mojang Vanilla and Fabric support the BMCLAPI China mirror, whereas **Paper, Purpur, Leaves, Folia, Mohist, Taiyitist (formerly Banner), Velocity, and Waterfall have no China mirror**; Forge and NeoForge installers still make upstream verification checks even with mirrors enabled. If creation stalls or times out, switch **「下载源」** (Download Source: **「自动（推荐）」**, **「仅国内镜像」**, or **「仅官方源」**) under **「设置 → 下载与网络」** (Settings → Downloads & Network) and retry.
-- **Incomplete legacy Forge installs**: Some older Forge installers exit `0` even when library downloads fail. MineDeck detects incomplete installations and retries up to 3 times automatically; if creation still fails, inspect **「查看日志」** (View Log, retains the first 40 lines) or **「复制报错信息」** (Copy Error Info) on the task screen to identify the failing library.
+- **Upstream timeouts**: Mojang Vanilla and Fabric support the BMCLAPI China mirror, whereas **Paper, Purpur, Leaves, Folia, Mohist, Taiyitist (formerly Banner), Velocity, and Waterfall have no China mirror**; Forge and NeoForge installers still make upstream verification checks even with mirrors enabled. If creation stalls or times out, switch among **「自动（推荐）」**, **「仅国内镜像」**, and **「仅官方源」** under **「设置 → 下载与网络」** (Settings → Downloads & Network) and retry.
+- **Incomplete legacy Forge installs**: Some older Forge installers exit `0` even when library downloads fail. MineDeck detects incomplete installations and retries automatically, running the installer at most 3 times; if creation still fails, read the log on the task page (it retains the first 40 lines) or click **「复制报错信息」** (Copy Error Info) to identify the failing library.
 
 ## Non-ASCII Path Rejection on Mohist / Taiyitist {#ascii-path}
 

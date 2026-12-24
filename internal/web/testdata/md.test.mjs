@@ -198,6 +198,26 @@ test("安全回归：链接拼不出别的属性，代码块语言只认普通�
   lacks(d, "href=\"javascript");
 });
 
+test("资讯的正文也用它画（内容从网上取）：标签、事件属性、坏协议、超长的行和很深的嵌套都出不来", () => {
+  const evil = [
+    '<script>alert(1)</script><img src=x onerror="alert(1)"><svg/onload=alert(1)><iframe src=javascript:alert(1)>',
+    '![x](x"onerror="alert(1)) ![](javascript:alert(1))',
+    '[a](javascript:alert(1)) [b](JaVaScRiPt:alert(1)) [c](data:text/html,<script>alert(1)</script>) [d](&#106;avascript:alert(1)) [e](\tjavascript:alert(1))',
+    '["><img src=x onerror=alert(1)>](https://ex.com/) [f](https://ex.com/"onmouseover="alert(1)) [g](https://ex.com/\'onclick=\'alert(1))',
+    "- <a href=javascript:alert(1)>x</a>\n  - <details open ontoggle=alert(1)>",
+    "> <b onclick=alert(1)>x</b>", "### <img src=x onerror=alert(1)>", "| <script> | b |\n| --- | --- |\n| <img src=x onerror=alert(1)> | [h](javascript:1) |",
+    "[长](https://ex.com/" + "a".repeat(5000) + ")", "x".repeat(20000) + "<img src=x onerror=alert(1)>",
+    "> ".repeat(300) + "<script>alert(1)</script>", "**".repeat(3000) + "<script>", "  ".repeat(200) + "- <script>",
+  ].join("\n\n");
+  const html = render(evil);
+  for (const [tag] of html.matchAll(/<[^>]*>/g)) {
+    assert.match(tag, /^<\/?[a-z][a-z0-9]*(?: (?:class|href|target|rel|type|style|start)="[^"<>]*"| disabled| checked)*>$/, "多出来的标签或属性：" + tag);
+    assert.ok(!/^<\/?(script|img|svg|iframe|details|object|embed|form|style|link|meta|base)\b/.test(tag), tag);
+  }
+  for (const [, href] of html.matchAll(/href="([^"]*)"/g)) assert.match(href, /^https:\/\/ex\.com\//, href);
+  assert.ok(!/[<>"']/.test(html.replace(/<[^>]*>/g, "")), "文字里不能有裸的尖括号和引号");
+});
+
 test("已完成的块签名在后续增长时不变", () => {
   const a = parts("第一段\n\n第二");
   const b = parts("第一段\n\n第二段还在长");

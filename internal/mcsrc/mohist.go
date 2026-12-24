@@ -90,6 +90,7 @@ func mohistArtifact(ctx context.Context, project, mc, build string) (Artifact, e
 		SHA256:   chosen.FileSHA256,
 		FileName: fmt.Sprintf("%s-%s-%d.jar", project, mc, chosen.ID),
 		MinSize:  1 << 20,
+		Build:    strconv.FormatInt(chosen.ID, 10),
 	}, nil
 }
 

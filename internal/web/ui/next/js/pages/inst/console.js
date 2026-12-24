@@ -27,7 +27,8 @@ const FS_KEY = "amh_console_fs";
 const HIST_KEY_PREFIX = "amh_console_hist_";
 const MAX_LINES = 50000;
 const TRACK_NAME = "[^\\s<>\\[\\]]{1,16}";
-const LOG_PREFIX_RE = /^\[\d{2}:\d{2}:\d{2}(?: [A-Z]+|\] \[[^\]]+\/[A-Z]+(?:\] \[[^\]]*)?)\]: (.*)$/;
+// 时间后面的毫秒：NeoForge 加载阶段的行才有（[11:51:02.264]），同后端 internal/mclog 的几条前缀
+const LOG_PREFIX_RE = /^\[\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?: [A-Z]+|\] \[[^\]]+\/[A-Z]+(?:\] \[[^\]]*)?)\]: (.*)$/;
 const BODY_JOIN_RE = new RegExp(`^(${TRACK_NAME})(?: \\(formerly known as ${TRACK_NAME}\\))? joined the game$`);
 const BODY_LOGIN_RE = new RegExp(`^(${TRACK_NAME})\\[[^\\]]*\\] logged in with entity id \\d+ at \\(.*\\)$`);
 const BODY_LEFT_RE = new RegExp(`^(${TRACK_NAME}) left the game$`);
@@ -838,16 +839,21 @@ export function mountConsole(ctx, shell) {
     ro.observe(outEl);
   }
 
+  // 连上以后先把历史从头放一遍，放完没有只能看「有一小段时间没来新行」。这一小段从连上才开始算：远程打开、电脑忙的时候连得慢，
+  // 从打开页面就算的话，历史会被当成新来的行，里面早就离开的玩家就混进了命令补全
   let replayDone = false;
   let stopReplayTimer = null;
-  function armReplaySettle() {
+  function stopReplaySettle() {
     if (stopReplayTimer) stopReplayTimer();
+    stopReplayTimer = null;
+  }
+  function armReplaySettle() {
+    stopReplaySettle();
     stopReplayTimer = ctx.timer(() => {
       stopReplayTimer = null;
       replayDone = true;
     }, REPLAY_SETTLE_MS);
   }
-  armReplaySettle();
 
   ctx.stream(`/api/instances/${encName}/console?expand=1`, data => {
     const raw = typeof data === "string" ? data : (data && typeof data.line === "string" ? data.line : null);
@@ -855,9 +861,10 @@ export function mountConsole(ctx, shell) {
     if (!replayDone) armReplaySettle();
     pushLine(raw, replayDone);
   }, {
-    onError: () => {
+    onOpen: armReplaySettle,
+    onError: () => { // 断了会自己重连，连上以后又从头放一遍
       replayDone = false;
-      armReplaySettle();
+      stopReplaySettle();
     },
   });
 
@@ -885,6 +892,7 @@ export function mountConsole(ctx, shell) {
     onInstUpdate(nextInst, nextLocal, nextCanManage) {
       const prevStatus = inst ? inst.status : "";
       const prevErr = inst ? inst.lastStartError : "";
+      const prevStarted = inst ? inst.lastStartedAt : "";
       inst = nextInst;
       local = nextLocal;
       canManage = typeof nextCanManage === "boolean"
@@ -895,7 +903,8 @@ export function mountConsole(ctx, shell) {
       syncStoppedState();
       syncJbBtn();
       syncRcBtn();
-      if ((inst && inst.status) !== prevStatus || (inst && inst.lastStartError) !== prevErr) {
+      // 在别处（AI 助手、定时任务、别的设备）启动、一两秒就报错退出的，两次刷新看到的都是「已停止」：上次启动的时间变了也算
+      if ((inst && inst.status) !== prevStatus || (inst && inst.lastStartError) !== prevErr || (inst && inst.lastStartedAt) !== prevStarted) {
         diagClosed = false;
         ctx.run(loadExtras);
       }

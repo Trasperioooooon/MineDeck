@@ -392,7 +392,11 @@ func (p *placer) close() error {
 	return nil
 }
 
-// walkFiles 遍历一项（文件或文件夹）里的普通文件和文件夹，不顺着链接、目录联接走，跳过隐藏的（临时文件）。
+// sessionLock 存档里的运行锁。服务端开着时锁着它的内容：打得开，读不了，带上它整个文件夹都复制、打包不成。
+// 里面没有存档数据，服务端每次打开存档都会重写，不带也不缺东西（备份、打包交接包也都不带）。
+const sessionLock = "session.lock"
+
+// walkFiles 遍历一项（文件或文件夹）里的普通文件和文件夹，不顺着链接、目录联接走，跳过隐藏的（临时文件）和文件夹里的 session.lock。
 // fn 的 rel 是相对这一项所在那一层的路径（斜杠），isDir 为 true 时是文件夹；links 数跳过了几个链接。
 func (s *Space) walkFiles(t *Target, fn func(abs, rel string, d fs.DirEntry) error) (links int, err error) {
 	base := filepath.Dir(t.Abs)
@@ -412,6 +416,10 @@ func (s *Space) walkFiles(t *Target, fn func(abs, rel string, d fs.DirEntry) err
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		// 单独选中它时照常读，读不了就报出来，不当成做完了
+		if p != t.Abs && !d.IsDir() && strings.EqualFold(d.Name(), sessionLock) {
 			return nil
 		}
 		return fn(p, rel, d)

@@ -1,0 +1,191 @@
+/* 资讯页的样式（草图 design-system/redesign/news.css 的 entry=dock 那一版）。只引用 tokens.css，自动检查见 internal/web/next_styles_test.go。
+   图标瓦片是 parts/mod-cart.css 的 .mc-tile，确认框、菜单、分段、搜索框、滚动条都是共用件。 */
+
+/* ================= 页面骨架：版心 1080，页面不滚，滚的只有面板里的列表和正文 ================= */
+.nw-page {
+  height: 100%; min-height: 474px;
+  max-width: calc(var(--w-page) + var(--sp-40) * 2); margin: 0 auto; padding: 0 var(--sp-40);
+  display: flex; flex-direction: column;
+}
+.nw-q {
+  flex: none; margin: var(--sp-40) 0 var(--sp-32); text-align: center;
+  font-size: var(--fs-h1); line-height: var(--lh-h1); font-weight: var(--fw-bold); color: var(--text);
+}
+/* 左边一栏列表，右边上中下三块：封面 80、正文、底下一条 52 */
+.nw-panel {
+  flex: 1; min-height: 0; padding: var(--pad-panel); border-radius: var(--r-panel);
+  background: var(--surface); box-shadow: var(--elev-1);
+  display: grid; grid-template-columns: 352px minmax(0, 1fr); grid-template-rows: 80px minmax(0, 1fr) var(--h-bar); gap: var(--gap-col);
+}
+.nw-panel[hidden] { display: none; }
+.nw-panel.is-failed { grid-template: 1fr / 1fr; place-items: center; }
+.nw-col { min-width: 0; min-height: 0; position: relative; border-radius: var(--r-col); background: var(--col); }
+
+/* ================= 左栏 ================= */
+.nw-left { grid-row: 1 / -1; padding: var(--sp-8); display: flex; flex-direction: column; gap: var(--sp-8); }
+.nw-left .k-seg-pill { display: flex; flex: none; }
+.nw-left .k-seg-pill .k-seg-opt { flex: 1 1 0; padding: 0; }
+.nw-left .k-field-search .k-field-box:not(:focus-within) { background: var(--field); border-color: var(--border); }
+.nw-left .k-field-search .k-field-box:focus-within { background: var(--field); }
+.nw-left .k-field-note { display: none; }
+.nw-listw { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.nw-listw > .k-scroll { flex: 1; }
+.nw-rows { position: relative; }
+.nw-rows > .k-slide-hl { right: 0; }
+.nw-list { display: flex; flex-direction: column; gap: var(--sp-2); }
+
+/* 选中框是单独的一块，在行的下面滑过去；行本身透明 */
+.nw-row {
+  position: relative; z-index: var(--z-raised); flex: none; height: 60px; padding: 0 var(--sp-10); border-radius: var(--r-block);
+  display: flex; align-items: center; gap: var(--sp-10); cursor: pointer;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.nw-row:focus-visible { outline-offset: calc(0px - var(--sp-2)); }
+.nw-row:hover:not(.is-on) { background: var(--hover); }
+.nw-row.k-skel { pointer-events: none; }
+.nw-row.k-skel .mc-tile { background: var(--skeleton); }
+.nw-row-tx { flex: 1; min-width: 0; display: block; }
+.nw-row-t { display: flex; align-items: center; gap: var(--sp-6); font-size: var(--fs-title); line-height: var(--lh-small); font-weight: var(--fw-bold); }
+.nw-row-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nw-row-s {
+  display: block; margin-top: var(--sp-2); font-size: var(--fs-small); line-height: var(--lh-tight); color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.nw-row.is-on .nw-row-t { color: var(--accent-text); }
+.nw-dot { flex: none; width: 7px; height: 7px; border-radius: var(--r-pill); corner-shape: round; background: var(--accent); }
+.nw-kind {
+  flex: none; height: 18px; padding: 0 var(--sp-6); border-radius: var(--r-chip); background: var(--tag-plain-bg); color: var(--muted);
+  font-size: var(--fs-tag); line-height: var(--lh-small); font-weight: var(--fw-medium); white-space: nowrap;
+}
+.nw-row.is-on .nw-kind { background: none; box-shadow: var(--ring-selected); color: var(--accent-text); } /* 底色再叠一层，字就看不清了 */
+
+.nw-none { padding: var(--sp-18) var(--sp-10); text-align: center; font-size: var(--fs-label); line-height: var(--lh-small); color: var(--faint); }
+.nw-none .nw-quiet { margin-left: var(--sp-6); color: var(--accent-text); }
+
+/* 栏底：更新于……没取到、显示的是本机缓存时前面多一个警告色小方点 */
+.nw-foot { flex: none; height: var(--h-chip); padding-left: var(--sp-8); display: flex; align-items: center; gap: var(--sp-6); font-size: var(--fs-small); line-height: var(--lh-tight); color: var(--faint); }
+.nw-upd { display: inline-flex; align-items: center; gap: var(--sp-6); white-space: nowrap; }
+.nw-warn { display: none; width: 7px; height: 7px; border-radius: var(--r-hair); background: var(--warning); }
+.nw-foot.is-stale .nw-warn { display: block; }
+.nw-foot.is-stale .nw-upd { color: var(--muted); }
+.nw-quiet { color: var(--muted); text-decoration: none; white-space: nowrap; cursor: pointer; transition: color var(--dur-hover) var(--ease-std); }
+.nw-quiet:hover { color: var(--text); text-decoration: underline; }
+
+/* ================= 右上：封面 ================= */
+/* 类别色的底加 16 像素淡棋盘格，同首页大卡。换一条时底色跟着过渡 */
+.nw-cover {
+  grid-column: 2; overflow: hidden; padding: var(--sp-8) var(--sp-12) var(--sp-8) var(--sp-8);
+  display: flex; align-items: center; gap: var(--sp-14);
+  background: var(--cover-unknown); transition: background-color var(--dur-slide) var(--ease-slide);
+}
+.nw-cover[data-kind="topic"] { background: var(--cover-purpur); }
+.nw-cover[data-kind="mod"] { background: var(--cover-neoforge); }
+.nw-cover[data-kind="plugin"] { background: var(--cover-waterfall); }
+.nw-cover[data-kind="modplugin"] { background: var(--cover-fabric); }
+.nw-cover[data-kind="guide"] { background: var(--cover-vanilla); }
+.nw-cover::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image:
+    linear-gradient(45deg, var(--cover-checker) 25%, transparent 25%, transparent 75%, var(--cover-checker) 75%),
+    linear-gradient(45deg, var(--cover-checker) 25%, transparent 25%, transparent 75%, var(--cover-checker) 75%);
+  background-size: 16px 16px; background-position: 0 0, 8px 8px;
+}
+.nw-cover > * { position: relative; z-index: var(--z-raised); }
+.nw-cover .mc-tile { width: 64px; height: 64px; font-size: var(--fs-addr); }
+.nw-cover .mc-tile.k-skel { background: var(--skeleton); }
+.nw-cover .mc-tile .ico { width: var(--sp-28); height: var(--sp-28); }
+.nw-ct { flex: 1; min-width: 0; }
+.nw-title { font-size: var(--fs-h2); line-height: var(--lh-title); font-weight: var(--fw-bold); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nw-meta { margin-top: var(--sp-2); font-size: var(--fs-label); line-height: var(--lh-small); color: var(--cover-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nw-kvs { flex: none; display: flex; gap: var(--sp-6); }
+.nw-kv {
+  height: var(--h-bar); min-width: 76px; padding: 0 var(--sp-12); border-radius: var(--r-block); background: var(--cover-tools);
+  display: flex; flex-direction: column; justify-content: center;
+}
+.nw-kv b { font-family: var(--mono); font-size: var(--fs-sub); line-height: var(--lh-text); font-weight: var(--fw-bold); color: var(--text); }
+.nw-kv span { font-size: var(--fs-mini); line-height: var(--lh-tight); color: var(--cover-meta); }
+
+/* ================= 右中：正文 ================= */
+.nw-read { grid-column: 2; display: flex; }
+.nw-read-w { flex: 1; min-width: 0; min-height: 0; margin: var(--sp-8) var(--sp-6) var(--sp-8) 0; display: flex; flex-direction: column; }
+.nw-read-w > .k-scroll { flex: 1; }
+.nw-text { padding: var(--sp-10) var(--sp-14) var(--sp-10) var(--sp-20); }
+
+.nw-md { font-size: var(--fs-text); line-height: var(--lh-body); color: var(--text); overflow-wrap: anywhere; }
+.nw-md p, .nw-md ul, .nw-md ol, .nw-md blockquote, .nw-md .md-table, .nw-md .md-pre { margin: 0 0 var(--sp-10); }
+.nw-md .md-h { margin: var(--sp-14) 0 var(--sp-4); font-size: var(--fs-title); line-height: var(--lh-text); font-weight: var(--fw-bold); }
+.nw-md .md-h4, .nw-md .md-h5, .nw-md .md-h6 { font-size: var(--fs-label); color: var(--muted); }
+.nw-md > .md-h:first-child { margin-top: 0; }
+.nw-md > :last-child { margin-bottom: 0; }
+.nw-md ul, .nw-md ol { padding-left: var(--sp-20); }
+.nw-md li { margin: var(--sp-2) 0; }
+.nw-md li::marker { color: var(--faint); }
+.nw-md b { font-weight: var(--fw-bold); }
+.nw-md code { padding: 1px var(--sp-5); border-radius: var(--r-mini); background: var(--hover-act); font-family: var(--mono); font-size: var(--fs-small); }
+.nw-md a { color: var(--accent-text); text-decoration: none; cursor: pointer; }
+.nw-md a:not([href]):not([role]) { color: inherit; cursor: auto; }
+.nw-md a[href]:hover, .nw-md a[role]:hover { text-decoration: underline; }
+.nw-md blockquote { padding-left: var(--sp-12); border-left: var(--sp-2) solid var(--border-strong); color: var(--muted); }
+/* 内容的写法里没有这几样，万一出现也不撑坏版面 */
+.nw-md hr { height: 1px; margin: var(--sp-14) 0; border: 0; background: var(--border); }
+.nw-md .md-pre, .nw-md .md-table { overflow-x: auto; }
+.nw-md th, .nw-md td { padding: var(--sp-4) var(--sp-10); border: 1px solid var(--border); text-align: left; }
+
+/* 专题的成员：一行一个，点了看它自己的介绍 */
+.nw-mems { margin: var(--sp-4) 0 var(--sp-12); display: flex; flex-direction: column; gap: var(--sp-6); }
+.nw-mem {
+  height: 48px; padding: 0 var(--sp-10); border-radius: var(--r-block); background: var(--card-sub); text-align: left;
+  display: flex; align-items: center; gap: var(--sp-10); cursor: pointer; transition: background-color var(--dur-hover) var(--ease-std);
+}
+.nw-mem:hover { background: var(--control-hov); }
+.nw-mem:active { background: var(--control-act); }
+.nw-mem .mc-tile { width: 32px; height: var(--h-pill); font-size: var(--fs-text); }
+.nw-mem-t { display: block; font-size: var(--fs-text); line-height: var(--lh-small); font-weight: var(--fw-bold); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nw-mem .nw-row-s { margin-top: 0; }
+.nw-go { flex: none; color: var(--faint); }
+.nw-go .ico { display: block; width: 14px; height: 14px; }
+
+/* ================= 右下：外链和主键 ================= */
+.nw-strip { grid-column: 2; padding: 0 var(--sp-8); display: flex; align-items: center; gap: var(--sp-4); }
+.nw-site { margin: 0 var(--sp-4) 0 var(--sp-6); font-family: var(--mono); font-size: var(--fs-small); color: var(--muted); overflow-wrap: anywhere; }
+.nw-strip .k-btn-ico { cursor: pointer; }
+.nw-main { flex: none; text-decoration: none; }
+.nw-main.is-open { background: var(--accent-solid-hov); }
+.nw-main[aria-busy="true"] { opacity: var(--op-dim); cursor: progress; }
+.nw-res { min-width: 0; margin-right: var(--sp-8); display: flex; align-items: center; gap: var(--sp-6); font-size: var(--fs-label); line-height: var(--lh-small); color: var(--muted); white-space: nowrap; }
+.nw-res .ico { flex: none; width: 14px; height: 14px; color: var(--success-text); }
+.nw-res-t { overflow: hidden; text-overflow: ellipsis; }
+.nw-res a { flex: none; color: var(--accent-text); font-weight: var(--fw-medium); text-decoration: none; }
+.nw-res a:hover { text-decoration: underline; }
+
+/* 服务器菜单右边的字、确认框里的域名 */
+.nw-n { font-family: var(--font); color: var(--muted); }
+.nw-in { color: var(--success-text); }
+.nw-site-ask { font-family: var(--mono); overflow-wrap: anywhere; }
+
+/* ================= 骨架 ================= */
+.nw-text .k-skel, .nw-ct.k-skel { display: flex; flex-direction: column; gap: var(--sp-10); }
+.nw-sk-t { width: 46%; height: 12px; }
+.nw-sk-s { width: 78%; height: 10px; margin-top: var(--sp-8); }
+.nw-sk-a { width: 180px; height: 18px; }
+.nw-sk-b { width: 240px; height: 11px; }
+.nw-sk-c { width: 62%; height: 11px; }
+.nw-sk-d { width: 88%; height: 11px; }
+.nw-sk-e { width: 74%; height: 11px; }
+
+/* ================= 窄屏：一栏往下排，列表和正文都不限高，整页滚 ================= */
+html[data-narrow] .nw-page { height: auto; min-height: 0; width: var(--w-page); max-width: none; padding: 0; }
+html[data-narrow] .nw-q { margin: var(--sp-20) 0 var(--sp-16); }
+html[data-narrow] .nw-panel { grid-template: none / minmax(0, 1fr); }
+html[data-narrow] .nw-panel.is-failed { min-height: 320px; }
+html[data-narrow] .nw-left { grid-row: auto; }
+html[data-narrow] .nw-cover, html[data-narrow] .nw-read, html[data-narrow] .nw-strip { grid-column: 1; }
+html[data-narrow] .nw-listw .k-scroll-body, html[data-narrow] .nw-read-w .k-scroll-body { max-height: none; overflow: visible; }
+html[data-narrow] .nw-cover { flex-wrap: wrap; scroll-margin-top: var(--sp-8); }
+html[data-narrow] .nw-ct { flex-basis: 60%; }
+html[data-narrow] .nw-title, html[data-narrow] .nw-meta { white-space: normal; }
+html[data-narrow] .nw-kvs { width: 100%; }
+html[data-narrow] .nw-kv { flex: 1; }
+html[data-narrow] .nw-strip { flex-wrap: wrap; row-gap: var(--sp-8); padding: var(--sp-8); }
+html[data-narrow] .nw-res { order: 1; width: 100%; margin: 0; padding: 0 var(--sp-6); }
+html[data-narrow] .nw-quiet, html[data-narrow] .nw-res a { padding: var(--sp-8) var(--sp-4); }

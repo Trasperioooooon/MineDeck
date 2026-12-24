@@ -69,6 +69,19 @@ body { display: flex; flex-direction: column; }
 .dock-ic .ico { width: 18px; height: 18px; }
 .dock-logo { width: 20px; height: 20px; image-rendering: pixelated; }
 
+/* 新内容小点：图标右上角，外面一圈浮层底色和图标隔开（草图 news.html） */
+.dock-dot {
+  position: absolute;
+  top: 7px;
+  left: calc(50% + var(--sp-6));
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  corner-shape: round;
+  background: var(--accent);
+  box-shadow: 0 0 0 var(--sp-2) var(--overlay);
+}
+
 .dock-ai { color: var(--text); background: var(--surface-2); box-shadow: var(--ring-border); }
 .dock-ai .dock-ic { color: var(--accent-text); }
 .dock-ai:hover { background: var(--control-hov); }

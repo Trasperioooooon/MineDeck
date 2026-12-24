@@ -56,15 +56,15 @@ module.exports = {
     await t.until(() => empty.evaluate(() => location.hash === "#/new"), "点加号去新建");
   },
 
-  "窄屏·底部胶囊：五项铺开、图标下面有字，点得到，页面底部的东西不会被它永远盖住": async t => {
+  "窄屏·底部胶囊：六项铺开、图标下面有字，点得到，页面底部的东西不会被它永远盖住": async t => {
     const page = await openNarrow(t, "#/");
     const items = await page.$$eval("#dock .dock-item:not([hidden])", els => els.map(el => {
       const r = el.getBoundingClientRect(), tip = el.querySelector(".dock-tip"), s = getComputedStyle(tip);
       return { text: tip.textContent, w: r.width, h: r.height, shown: s.opacity === "1" && s.position === "static" };
     }));
-    t.eq(items.map(x => x.text), ["服务器", "工具箱", "设置", "AI 助手", "新建服务器"], "五项的字");
+    t.eq(items.map(x => x.text), ["服务器", "工具箱", "资讯", "设置", "AI 助手", "新建服务器"], "六项的字");
     t.ok(items.every(x => x.shown && x.w >= 44 && x.h >= 44), "字一直看得见，每项至少 44 见方：" + JSON.stringify(items));
-    for (const [key, hash] of [["settings", "#/settings/tunnels"], ["toolbox", "#/toolbox"], ["new", "#/new"]]) {
+    for (const [key, hash] of [["settings", "#/settings/tunnels"], ["toolbox", "#/toolbox"], ["news", "#/news"], ["new", "#/new"]]) {
       await page.tap(`#dock [data-dock="${key}"]`);
       await t.until(() => page.evaluate(h => location.hash === h, hash), "点胶囊去 " + hash);
       if (key !== "new") await t.until(() => page.$eval(`#dock [data-dock="${key}"]`, el => el.classList.contains("on")), key + " 亮起来");
@@ -275,7 +275,7 @@ module.exports = {
   "窄屏·登录框：Linux 版和 Windows 版的局域网设备第一次打开都排得下，输对密码进得去": async t => {
     for (const linux of [true, false]) {
       const page = await openNarrow(t, "#/", { token: null, viewport: linux ? PHONES[0] : SMALL,
-        state: { platform: linux ? "linux" : "windows", headless: linux, requireLogin: true } }).catch(e => { throw e; });
+        state: { platform: linux ? "linux" : "windows", headless: linux, requireLogin: true, listenMode: "lan" } }).catch(e => { throw e; }); // 局域网设备在访问，就是开着局域网
       await page.waitForSelector(".k-dlg input[type=password]");
       await page.waitForTimeout(350);
       t.eq(await audit(page, { root: ".k-dlg" }), [], "登录框");

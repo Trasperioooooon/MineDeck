@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Error Info", "Details", "Copy Error", "Logs", "crash-reports", "Feedback", "Bug Report", "Redaction", "Crash Report", "Withdraw"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -20,12 +20,12 @@ For failures not covered by console error banners, collect the reproduction step
 - **AI analysis preview**: With an AI provider configured, click **「让 AI 分析」** (Ask AI to Analyze) to assemble redacted config, error, and tail log context. MineDeck opens **「发送预览」** (Send Preview) first and sends only after you confirm.
 
 > [!SHOT]
-> Capture: Error Details modal showing the "Copy Error Info" button, or server header "Open Folder" dropdown menu listing logs and crash-reports
+> Capture: Error Details modal showing the "Copy Error Info" button, or the「打开日志文件夹」and「打开崩溃报告文件夹」buttons in the console toolbar
 > Recommended size: 880×560
 
 ## Locating Full Log Files on Disk {#log-files}
 
-On the host PC, click **「打开文件夹」** (Open Folder) in the server header to open key folders directly (host-only):
+On the host PC, open the server's **「控制台」** (Console) tab: **「打开日志文件夹」** (Open Logs Folder) and **「打开崩溃报告文件夹」** (Open Crash Reports Folder) in the toolbar open the first two locations below, and **「打开服务器文件夹」** (Open Server Folder) in the header **「···」** menu opens the server folder itself (all host-only):
 
 | Entry / path | Contents | When useful |
 | --- | --- | --- |

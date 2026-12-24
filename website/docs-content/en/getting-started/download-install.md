@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["download", "install", "SmartScreen", "SHA-256", "upgrade", "AutoMCHUB", "release channel"]
-updated: 2026-11-18
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -21,7 +21,7 @@ MineDeck is a single portable executable with no installer. This page covers the
 | **Beta** | Early testing of upcoming changes | Listed separately on the Download page when newer than stable. Run betas in a separate empty folder and back up existing servers first. |
 
 > [!TIP]
-> Starting in `v3.2.0`, switch update channels under **「设置 → 更新与关于」** (Settings → Updates & About): **「跟随当前版本（默认）」** (Follow current version), **「稳定版」** (Stable), or **「最新版（包括测试版）」** (Latest including betas). Builds at or before `v3.2.0-beta.2` must be replaced manually.
+> Starting in `v3.2.0`, switch channels with **「更新渠道」** (Update Channel) under **「设置 → 关于与其他」** (Settings → About & Others): **「跟随当前版本」** (Follow current version, the default), **「稳定版」** (Stable), or **「最新版」** (Latest, including betas). Builds at or before `v3.2.0-beta.2` must be replaced manually.
 
 ## Download and folder placement
 
@@ -62,13 +62,13 @@ MineDeck was named AutoMCHUB prior to `v3.0.0`. Because the executable filename 
 1. Stop all running servers and exit the old program.
 2. Place the new `MineDeck.exe` into the folder holding `AutoMCHUB.exe` and double-click to launch. Existing servers, portable Java runtimes, and settings remain intact.
 3. Confirm normal startup, then delete `AutoMCHUB.exe`.
-4. Previous startup entries are removed automatically; re-enable auto-start under **「设置 → 启动与托盘」** (Settings → Startup & Tray) if needed.
+4. Previous startup entries are removed automatically; re-enable **「开机自动启动 MineDeck」** (Launch MineDeck at Sign-in) under **「设置 → 关于与其他」** (Settings → About & Others) if needed.
 
 ## Updating inside MineDeck
 
-Stop all running servers before applying an update.
+Applying an update requires stopping all running servers.
 
-1. Open **「设置 → 更新与关于」** (Settings → Updates & About) and click **「检查更新」** (Check for Updates).
-2. Apply the update when prompted; MineDeck verifies the download against official `SHA256SUMS` before replacing the executable and restarting.
+1. Open **「设置 → 关于与其他」** (Settings → About & Others) and click **「检查更新」** (Check for Updates).
+2. When a new version is found, click **「下载更新」** (Download Update); MineDeck verifies the download against official `SHA256SUMS`. Then click **「重启并更新」** (Restart & Update) to replace the executable and restart. If servers are running you are asked first; confirming **「停止服务器并更新」** (Stop Servers & Update) saves the worlds, stops the servers, and then updates.
 
-Next: [Create Server — From Scratch](../server-setup/create-server.md) and [FAQ](../faq/general-faq.md).
+Next: [Create a Server](../server-setup/create-server.md) and [FAQ](../faq/general-faq.md).
