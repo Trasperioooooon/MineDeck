@@ -1,5 +1,52 @@
 [
  {
+  "tag_name": "v3.5.0-beta.8",
+  "name": "v3.5.0-beta.8",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-24T15:45:00Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.5.0-beta.8",
+  "body": "> **这是测试版。** 正式版 v3.5.0 将在测试后发布。\n> - 正式版默认不收测试版更新。可在「设置 → 关于与其他」将「更新渠道」改为「最新版」（含测试版）后更新；或手动升级：Windows 替换 `MineDeck.exe`，Linux 下载新的压缩包后重新运行其中的安装脚本（用 `--readonly-bin` 安装的须带同一选项）。\n> - 试用前请备份 MineDeck 文件夹（Linux 为 `/var/lib/minedeck`）。\n\n本版新增「资讯」页与 Windows 关机停服，改进 Java 下载、备份还原与上传保护，修复 Linux 更新及安装器启动等问题。\n\n## 主要变化\n\n### 新增\n\n- **「资讯」页**：底部导航新增「资讯」，首批 38 条模组、插件、专题与教程，支持分类搜索和「加入待装清单…」逐台核对；随官网更新、离线用缓存，常见站点直开，其余先确认域名。\n- **关机停服**：Windows 关机、重启或注销时，先停服存盘再退出。\n- **上传询问**：「文件」上传中换页、切标签、刷新、关窗、托盘「全部停止并退出」，或云服务器界面切回本机、换服务器，均先弹「文件正在上传」确认（「最小化到托盘」关窗不中断）。\n- **密钥提醒与根地址**：服务器文件夹里有转发密钥（`forwarding.secret`）时，导出交接包会多一行提醒；管理页可直接从根地址打开，原 `/next/` 仍可用。\n\n### 改进\n\n- **Java 与自家镜像**：便携 Java 新增三家高校和教育网镜像站，下载前测速、仅认官方 SHA-256、磁盘不足即停；frp 包与 AI 价格数据优先走自家镜像。\n- **还原仅换世界**：不再覆盖 `server.properties`、名单、模组与配置，改过世界名的还原至现名下；自动清理不删刚生成的备份。\n- **版本、穿透与排错**：Fabric 默认改为 1.21.1，其「常用」及「工具箱」快捷版本同步更新；穿透断开或未连上时，首页、页头和「联机」页不显示上次公网地址；模组与服务器版本不符时，横幅改题为「模组与服务器版本不符」。\n- **Linux 联网与登录**：连不上 GitHub 时，安装脚本与程序内更新改用官网校验值与镜像；仅本机访问时登录提示更明确。\n\n### 修复\n\n- **改名安装器卡在「启动中」**：接管与导入不再选改名的 Forge / NeoForge 安装器（如 `forge.jar`）；已接管的启动时立即提示，可在「设置 → 启动与内存」的「构建」重选安装。\n- **存档与多余文件夹**：修复开服时存档无法下载、压缩、复制；启动时清理 v3.3.0 安装 Forge 留下的多余文件夹。\n- **Linux 故障**：修复 `--readonly-bin` 改密码不生效及程序内更新后页面不自动恢复。\n- **其他**：代理端控制台不再显示颜色控制符，人数上限按代理端自己的配置显示；手动添加的 Java 重新扫描后不再丢失；更正几处与实际不符的说明文字和入口名称，以及若干界面问题。\n\n## 升级须知\n\n- **Linux 手动刷新**：从 beta.7 更新后仍需手动刷新一次页面，此后版本自动恢复。\n- **Linux 只读安装**：用过 `--readonly-bin` 的须用新的安装脚本带同一选项重新安装一次，再重新运行 `sudo minedeck setup` 并重启服务；这种安装方式不能在管理页更新。\n- **还原仅换世界**：整服包还原时不再覆盖配置、名单与模组。\n- **未记构建号的服务器**（多为接管而来）：「设置 → 启动与内存」的「构建」显示「未指定」，选任一项保存均会重装核心。\n- **上传退出**：上传中关窗或从托盘退出会先询问。\n\n## 尚未实测的部分\n\n- **关机停服**：仅用模拟消息验证，未做真实关机、重启或注销。\n- **大陆网络**：Java 新增三家镜像站和自家镜像未在大陆网络实测；连不上 GitHub 时程序内更新改用官网校验值这一路尚未试过，安装脚本一路已试通。\n- **安装器恢复**：被拦后经「构建」重装已用真实的 Forge 1.20.1 安装器走通；NeoForge 未试，提示在真窗口里的显示未看。\n- **上传询问**：真窗口已验各情形，但未实际点托盘菜单或按刷新键；云服务器界面仅用仿真远端验证，未连真云服务器。\n- **Linux 与「资讯」**：Linux 仅测 Ubuntu x86_64，arm64 未测；「资讯」页未在真窗口走查，加入待装清单后未实际安装。\n- **与上一版相同**：Forge / NeoForge / Velocity 故障报告、Paper 看门狗、AI 协助记录与大陆提交速度；Claude 与多家真实服务商切换、VS Code / Trae / Cherry Studio「添加」、新版 AI 真手机与平板、老式 Forge 依赖库大陆下载、平台隧道断线恢复。\n\n\n## What's Changed\n* 官网：全站版面重构、深浅双主题与中英文文案重写 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/38\n* fix: beta.7 之后的修复批次（Linux 更新、文件管理、Java 下载、关机停服等） by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/74\n* feat(news): 资讯板块第一期 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/62\n* docs(website): 文档中心与功能页按现行界面更正 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/75\n* fix(diag)、feat(dl): 版本不符时的排错标题；frp 包与价格数据优先走自家下载镜像 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/77\n* fix(modpack): 提示里的入口名称改为现行的「接管本地服」；放宽一条计时用例 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/78\n* refactor: 界面目录整理（ui/next 迁至根目录、阶段文件改名、设置样式表拆分） by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/76\n* fix(inst): 还原备份只替换世界并放入当前世界名下；滚动清理不删刚做好的备份 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/79\n* fix(inst): 不把改名后的 Forge 安装器当成服务端启动 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/80\n* fix(news): 外链只解析一次，确认框写的网站与打开的地址保持一致 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/82\n* docs(news): 按内容审查更正六条资讯里的七处说法 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/84\n* feat(ui): 六处界面改动，以及上传途中离开、关窗和托盘退出时的询问 by @Trasperioooooon in https://github.com/Trasperioooooon/MineDeck/pull/83\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.5.0-beta.7...v3.5.0-beta.8",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.8/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.8/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-linux-amd64.tar.gz",
+    "size": 12202209,
+    "digest": "sha256:86837755f2d7a4876eab893ec43fdc41666b3c3476914d1f8665bc005f5868cd",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.8/minedeck-linux-amd64.tar.gz"
+   },
+   {
+    "name": "minedeck-linux-arm64.tar.gz",
+    "size": 11454048,
+    "digest": "sha256:452f1a7bc7766e4bff6bb322a332eea65eb40485cc2af4c91f955e5222a2b914",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.8/minedeck-linux-arm64.tar.gz"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 27661824,
+    "digest": "sha256:c6655b6452f1832c9ae9eb14cfe2b5335c98a3b86347eb8a97390b5be24b25d5",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.8/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 491,
+    "digest": "sha256:f394f25934e126c2e4f72361045588940be51bc2f3d3d952a0cef01843f7d007",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.0-beta.8/SHA256SUMS"
+   }
+  ]
+ },
+ {
   "tag_name": "v3.5.0-beta.7",
   "name": "v3.5.0-beta.7",
   "draft": false,

@@ -35,6 +35,7 @@ func (c *cat) toolboxServerPackOps() {
 			"options": described(ops.Object(map[string]*ops.Schema{
 				"stripResourcePacks": ops.Boolean("去掉纯资源包（带 data/ 的留着）"),
 				"stripShaders":       ops.Boolean("去掉光影包"),
+				"world":              ops.String("选择的存档文件夹名").Len(0, 255),
 				"promoteWorld":       ops.Boolean("把 saves 里的存档提成服务端的世界"),
 			}), "净化选项；不给时三项都开"),
 		}
@@ -72,6 +73,24 @@ func (c *cat) toolboxServerPackOps() {
 	})
 
 	c.reg.Register(&ops.Op{
+		Name: "toolbox.serverpack.select", Title: "选择客户端游戏版本", Level: ops.HumanOnly,
+		Params: ops.Object(map[string]*ops.Schema{
+			"session": spSessionParam, "candidate": ops.String("候选编号").Len(1, 16),
+			"core": ops.String("加载器").Len(0, 20), "mc": ops.String("游戏版本").Len(0, 48), "loader": ops.String("加载器版本").Len(0, 64),
+		}, "session", "candidate"),
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			req, err := bind[toolbox.SPSelection](a)
+			if err != nil {
+				return nil, err
+			}
+			res, err := c.Toolbox.SelectServerPack(ctx, req, spLocal(caller))
+			if err != nil {
+				return nil, toolboxErr(err)
+			}
+			return res, nil
+		},
+	})
+	c.reg.Register(&ops.Op{
 		Name: "toolbox.serverpack.get", Title: "读取整合包转换的状态", Level: ops.HumanOnly, NoLog: true,
 		Desc: "返回一次转换的状态：整合包信息、三栏模组清单（每个带默认处置和中文理由）、要去掉的东西、没下载到的文件、" +
 			"最近一次开服验证和生成的结果、按默认处置算的产物大小、开服验证大约要占的磁盘和缓存盘的余量。",
@@ -91,6 +110,21 @@ func (c *cat) toolboxServerPackOps() {
 		},
 	})
 
+	c.reg.Register(&ops.Op{
+		Name: "toolbox.serverpack.check", Title: "核对转换后的模组依赖", Level: ops.HumanOnly, NoLog: true,
+		Params: planParams(nil),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			req, err := bind[toolbox.SPPlanReq](a)
+			if err != nil {
+				return nil, err
+			}
+			checks, err := c.Toolbox.CheckServerPack(req)
+			if err != nil {
+				return nil, toolboxErr(err)
+			}
+			return checks, nil
+		},
+	})
 	c.reg.Register(&ops.Op{
 		Name: "toolbox.serverpack.verify", Title: "开服验证转换后的服务端包", Level: ops.HumanOnly,
 		Desc: "在缓存里的临时文件夹用新建服务器的流水线装好核心、放上转换后的文件，只在本机的空闲端口起一次服，看到「启动完成」就停服，" +
@@ -176,6 +210,27 @@ func (c *cat) toolboxServerPackOps() {
 		},
 	})
 
+	c.reg.Register(&ops.Op{
+		Name: "toolbox.serverpack.supplement", Title: "从本机补齐整合包模组", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
+		Params: ops.Object(map[string]*ops.Schema{"session": spSessionParam, "dir": ops.String("本机模组文件夹").Len(1, 600)}, "session", "dir"),
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			if !spLocal(caller) {
+				return nil, ops.Errorf(403, "%s", spLocalOnly)
+			}
+			req, err := bind[struct {
+				Session string `json:"session"`
+				Dir     string `json:"dir"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			r, err := c.Toolbox.SupplementServerPack(req.Session, req.Dir)
+			if err != nil {
+				return nil, toolboxErr(err)
+			}
+			return r, nil
+		},
+	})
 	c.reg.Register(&ops.Op{
 		Name: "toolbox.serverpack.trust", Title: "信任整合包里的下载站点并重新分析", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
 		LocalMsg: "信任下载站点仅支持在本机操作",

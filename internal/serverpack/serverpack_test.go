@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"minedeck/internal/clientpack"
 	"minedeck/internal/diag"
 	"minedeck/internal/dl"
 	"minedeck/internal/inst"
@@ -611,6 +612,30 @@ func TestStagePackHashMismatch(t *testing.T) {
 	}
 }
 
+func TestStagePackControlDownload(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "pack.mrpack")
+	const rel = "config/minedeck/settings.json"
+	index := fmt.Sprintf(`{"formatVersion":1,"dependencies":{"minecraft":"1.20.1","fabric-loader":"0.16.9"},"files":[
+{"path":%q,"hashes":{"sha1":%q},"downloads":["https://cdn.modrinth.com/data/settings.json"]}]}`, rel, sha1Hex([]byte("{}")))
+	if err := os.WriteFile(file, zipBytes(t, map[string][]byte{"modrinth.index.json": []byte(index)}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, _, err := InspectPack(file)
+	if err != nil || len(p.Files) != 1 {
+		t.Fatalf("清单下载项：%v %v", p, err)
+	}
+	var skipped []string
+	_, err = StagePack(t.Context(), p, t.TempDir(), StageOptions{
+		Fetch: func(context.Context, modpack.File, string) error {
+			return fmt.Errorf("不应下载控制文件")
+		},
+		OnSkip: func(name string) { skipped = append(skipped, name) },
+	})
+	if err != nil || !slices.Equal(skipped, []string{rel}) {
+		t.Fatalf("应在下载前拦截并记录控制文件：%v %v", skipped, err)
+	}
+}
+
 // 已经是服务端包的、加载器装不了的，在下载之前就拒绝。
 func TestInspectPackRejects(t *testing.T) {
 	dir := t.TempDir()
@@ -644,16 +669,16 @@ func TestFolderSource(t *testing.T) {
 		os.WriteFile(p, []byte(body), 0o644)
 	}
 	os.MkdirAll(filepath.Join(root, "versions", "Vanilla"), 0o755)
-	game, err := ResolveGameDir(root)
-	if err != nil || game != ver {
-		t.Fatalf("应找到版本隔离文件夹：%q %v", game, err)
+	cs, err := clientpack.Discover(t.Context(), root, true)
+	if err != nil || len(cs) != 1 || filepath.Join(root, cs[0].Game) != ver {
+		t.Fatalf("应找到版本隔离文件夹：%+v %v", cs, err)
 	}
-	info, err := InspectFolder(game)
+	info, err := ClientInfo(cs[0], true)
 	if err != nil || info.Core != mcsrc.CoreForge || info.MC != "1.20.1" || info.Loader != "47.4.29" || info.Name != "MyPack" {
 		t.Fatalf("认版本：%+v %v", info, err)
 	}
 	stage := filepath.Join(t.TempDir(), "stage")
-	skipped, err := StageFolder(context.Background(), game, stage, StageOptions{})
+	skipped, err := StageClient(t.Context(), ClientSource{root, true, cs[0]}, stage, StageOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -670,7 +695,13 @@ func TestFolderSource(t *testing.T) {
 	}
 	two := filepath.Join(root, "versions", "Other", "mods")
 	os.MkdirAll(two, 0o755)
-	if _, err := ResolveGameDir(root); err == nil || !strings.Contains(err.Error(), "请直接选") {
-		t.Errorf("两个版本都带模组时应让用户直接选：%v", err)
+	if got, err := clientpack.Discover(t.Context(), root, true); err != nil || len(got) != 1 || got[0].Game != cs[0].Game {
+		t.Fatalf("空 mods 不应成为候选：%+v %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(two, "b.jar"), []byte("jar"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := clientpack.Discover(t.Context(), root, true); err != nil || len(got) != 2 || got[0].Game != cs[0].Game || got[1].Game != "versions/Other" {
+		t.Errorf("两个版本都带模组时应让用户选择：%+v %v", got, err)
 	}
 }

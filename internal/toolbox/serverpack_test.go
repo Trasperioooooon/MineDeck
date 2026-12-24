@@ -396,14 +396,133 @@ func TestServerPackVerifyFailedToRun(t *testing.T) {
 	}
 }
 
-// 「信任并重新下载」没做完（下载出错、取消）时退回第一轮的结果：会话、整合包原件、工作区、生成的记录和产物原样在，还能再点一次。
-// 新一轮先摆在旁边的文件夹里，做完才换上：做到一半时磁盘上的会话记录还是第一轮的，这时关掉程序，下次启动第一轮的结果照旧在、旁边那份扫掉。
-func TestServerPackTrustFailKeepsSession(t *testing.T) {
+func TestSupplementServerPackAcrossFolders(t *testing.T) {
+	s, file, tm := spEnv(t)
+	a, b := validMinimalJar("first", "fabric"), validMinimalJar("second", "fabric")
+	index := fmt.Sprintf(`{"formatVersion":1,"name":"补齐","dependencies":{"minecraft":"1.20.1","fabric-loader":"0.16.9"},"files":[
+{"path":"mods/a.jar","hashes":{"sha1":"%s"},"downloads":["https://mods.example.org/a.jar"]},
+{"path":"mods/b.jar","hashes":{"sha1":"%s"},"downloads":["https://mods.example.org/b.jar"]}]}`, spSHA(a), spSHA(b))
+	if err := os.WriteFile(file, spZip(t, map[string][]byte{"modrinth.index.json": []byte(index)}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := spReady(t, s, tm, file)
+	check := func(want []string, missing int) {
+		t.Helper()
+		v, err := s.GetServerPack(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.State != "ready" || len(v.Missing) != missing || len(v.Mods) != len(want) {
+			t.Fatalf("应有 %d 个模组、缺 %d 个，实际有 %d 个、缺 %d 个", len(want), missing, len(v.Mods), len(v.Missing))
+		}
+		for _, name := range want {
+			if !slices.ContainsFunc(v.Mods, func(m SPMod) bool { return m.File == name }) {
+				t.Errorf("缺少上次补入的 %s", name)
+			}
+		}
+	}
+	add := func(dir, name string, data []byte, wantErr string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		task, err := s.SupplementServerPack(id, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sn := waitTask(t, tm, task.TaskID)
+		if (wantErr == "" && sn.Err != "") || !strings.Contains(sn.Err, wantErr) {
+			t.Fatalf("补入 %s 的结果：%q，预期 %q", name, sn.Err, wantErr)
+		}
+	}
+	first, second := t.TempDir(), t.TempDir()
+	check(nil, 2)
+	add(first, "a.jar", a, "")
+	check([]string{"a.jar"}, 1)
+	// 再次分析应从已有工作区读取，不应重新打开用户上一次选择的文件夹。
+	if err := os.WriteFile(filepath.Join(first, "a.jar"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	add(second, "other.jar", b, "未找到可按清单校验的同名模组")
+	check([]string{"a.jar"}, 1)
+	add(second, "b.jar", a, "校验值不符")
+	check([]string{"a.jar"}, 1)
+	add(second, "b.jar", b, "")
+	check([]string{"a.jar", "b.jar"}, 0)
+}
+
+func spIsolateTrust(t *testing.T) {
+	t.Helper()
 	oldBase := app.Base
-	app.Base = t.TempDir() // 成功那一回会记信任站点、写配置
+	app.Base = t.TempDir() // 下载成功会把信任站点写进配置。
 	resetTrust := func() { app.UpdateConfig(func(c *app.Config) error { c.TrustedHosts = nil; return nil }) }
 	resetTrust()
 	t.Cleanup(func() { resetTrust(); app.Base = oldBase })
+}
+
+func TestServerPackTrustKeepsSupplement(t *testing.T) {
+	spIsolateTrust(t)
+	s, file, tm := spEnv(t)
+	local, remote := validMinimalJar("local", "fabric"), validMinimalJar("remote", "fabric")
+	// 两个文件来自不同站点。只信任第二个站点，才能确定第一个文件沿用了本地副本。
+	index := fmt.Sprintf(`{"formatVersion":1,"name":"补齐","dependencies":{"minecraft":"1.20.1","fabric-loader":"0.16.9"},"files":[
+{"path":"mods/local.jar","hashes":{"sha1":"%s"},"downloads":["https://mods.example.org/local.jar"]},
+{"path":"mods/remote.jar","hashes":{"sha1":"%s"},"downloads":["https://files.example.org/remote.jar"]}]}`, spSHA(local), spSHA(remote))
+	if err := os.WriteFile(file, spZip(t, map[string][]byte{"modrinth.index.json": []byte(index)}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.hooks.hostPublic = func(string) bool { return true }
+	s.hooks.fetch = func(_ context.Context, f modpack.File, dest string) error {
+		if f.Path != "mods/remote.jar" {
+			return fmt.Errorf("不应下载 %s", f.Path)
+		}
+		return os.WriteFile(dest, remote, 0o644)
+	}
+	id := spReady(t, s, tm, file)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "local.jar"), local, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	add, err := s.SupplementServerPack(id, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, add.TaskID); sn.Err != "" {
+		t.Fatal(sn.Err)
+	}
+	v, err := s.GetServerPack(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Mods) != 1 || v.Mods[0].File != "local.jar" || !slices.Equal(v.PendingHosts, []string{"files.example.org"}) {
+		t.Fatalf("本地补齐后：模组 %v，待信任 %v", v.Mods, v.PendingHosts)
+	}
+	tr, err := s.TrustServerPackHosts(id, v.PendingHosts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitTask(t, tm, tr.TaskID); sn.Err != "" {
+		t.Fatal(sn.Err)
+	}
+	v, err = s.GetServerPack(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.State != "ready" || len(v.Mods) != 2 || len(v.Missing) != 0 {
+		t.Errorf("重新下载后应有两个模组，实际有 %d 个，缺 %d 个", len(v.Mods), len(v.Missing))
+	}
+	for name, want := range map[string][]byte{"local.jar": local, "remote.jar": remote} {
+		got, err := os.ReadFile(filepath.Join(s.spWork(), id, spStage, "mods", name))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("重新下载后 %s 缺失或内容不符", name)
+		}
+	}
+}
+
+// 「信任并重新下载」没做完（下载出错、取消）时退回第一轮的结果：会话、整合包原件、工作区、生成的记录和产物原样在，还能再点一次。
+// 新一轮先摆在旁边的文件夹里，做完才换上：做到一半时磁盘上的会话记录还是第一轮的，这时关掉程序，下次启动第一轮的结果照旧在、旁边那份扫掉。
+func TestServerPackTrustFailKeepsSession(t *testing.T) {
+	spIsolateTrust(t)
 	s, _, tm := spEnv(t)
 	extra := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"extra\"\nversion=\"1\"\n"), "data/extra/recipes/a.json": []byte("{}")})
 	srv := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"srv\"\nversion=\"1\"\n"), "data/srv/recipes/a.json": []byte("{}")})
@@ -746,12 +865,7 @@ func TestServerPackSweepOnStart(t *testing.T) {
 // 下载地址不在内置名单里的文件：列出站点；只信任这次转换里出现过的、公网的站点；信任以后重新下载、重新分析。
 // 真的下好了文件的站点记进全局的信任站点（和导入整合包共用，作者 12-05 定的第 6 条）；点了信任却一个都没下成的不记。
 func TestServerPackTrustHosts(t *testing.T) {
-	// 记信任站点会写配置：单元测试默认允许落盘，配置文件放进临时文件夹，别写到包目录里
-	oldBase := app.Base
-	app.Base = t.TempDir()
-	resetTrust := func() { app.UpdateConfig(func(c *app.Config) error { c.TrustedHosts = nil; return nil }) }
-	resetTrust()
-	t.Cleanup(func() { resetTrust(); app.Base = oldBase })
+	spIsolateTrust(t)
 	s, _, tm := spEnv(t)
 	extra := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"extra\"\nversion=\"1\"\n"), "data/extra/recipes/a.json": []byte("{}")})
 	srv := spZip(t, map[string][]byte{"META-INF/mods.toml": []byte("modLoader=\"javafml\"\n[[mods]]\nmodId=\"srv\"\nversion=\"1\"\n"), "data/srv/recipes/a.json": []byte("{}")})

@@ -439,6 +439,9 @@ func noteMCFromLog(t *tasks.Task, mc string) {
 			"版本号决定用哪个 Java、要不要加 log4shell 防护；要是后来换过服务端，这里就不对了，可以先解压，用「新建服务器 → 接管本地服」自己填版本。", mc)})
 }
 
+// ImportWorldPropsMarker 随导入副本保留设置来源，任务重试时也能识别。仅用于选择日志，不能据此覆盖包内配置。
+const ImportWorldPropsMarker = "# minedeck-import-world-props"
+
 // applyServerProps 端口按导入页上填的改。压缩包里本来就有 server.properties 时，正版验证和允许飞行保留原样：
 // 正版和离线下同一个名字的 UUID 不同，改了以后玩家的背包、进度、白名单、管理员都对不上；接管、导入交接包也都不动这两项。
 // 压缩包里没有 server.properties 时，三项都按导入页写，离线的 1.19 起和新建一样关掉 enforce-secure-profile。
@@ -450,6 +453,14 @@ func applyServerProps(ctx context.Context, t *tasks.Task, dir string, req Create
 	if err != nil {
 		t.Logf("没改 server.properties（%v）", err)
 		return
+	}
+	online, _ := props.Get("online-mode")
+	flight, _ := props.Get("allow-flight")
+	// 转换器只写了世界名时，这两项由导入页填进副本。核对实际值后去掉临时标记。
+	fromImport := len(props.lines) > 0 && props.lines[0].raw == ImportWorldPropsMarker &&
+		online == strconv.FormatBool(req.OnlineMode) && flight == strconv.FormatBool(req.AllowFlight)
+	if fromImport {
+		props.lines = props.lines[1:]
 	}
 	props.Set("server-port", fmt.Sprintf("%d", req.Port))
 	if !had {
@@ -474,9 +485,7 @@ func applyServerProps(ctx context.Context, t *tasks.Task, dir string, req Create
 	} else if wlHad && !strings.EqualFold(strings.TrimSpace(wlBefore), wl) {
 		wlNote = fmt.Sprintf("白名单按导入页的开关从「%s」改成了「%s」", onOff(wlBefore, false), onOff(wl, false))
 	}
-	if had {
-		online, _ := props.Get("online-mode")
-		flight, _ := props.Get("allow-flight")
+	if had && !fromImport {
 		t.Logf("端口已设为 %d，%s。正版验证（%s）和允许飞行（%s）沿用压缩包里 server.properties 的设置，导入页上的这两项没有用上，要改到「设置 → 常用」里改",
 			req.Port, wlNote, onOff(online, true), onOff(flight, false))
 		return
