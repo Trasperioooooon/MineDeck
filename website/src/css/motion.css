@@ -44,7 +44,7 @@
 .anim-smart .ss-win{fill:var(--color-surface-sky);stroke:var(--color-border);stroke-width:3}
 .anim-smart .ss-bar{fill:var(--color-surface-subtle);stroke:var(--color-border);stroke-width:3}
 .anim-smart text{font-family:var(--font-sans);fill:var(--color-text)}
-.anim-smart .ss-h{font-size:var(--fs-lg);font-weight:var(--fw-bold)}
+.anim-smart .ss-h{font-size:var(--fs-xl);font-weight:var(--fw-bold)}
 .anim-smart .ss-p{font-size:var(--fs-sm)}
 .anim-smart .ss-link{font-size:var(--fs-sm);text-decoration:underline;fill:var(--color-accent-text)}
 .anim-smart .ss-run{fill:var(--color-accent-btn);stroke:var(--color-border);stroke-width:2}
