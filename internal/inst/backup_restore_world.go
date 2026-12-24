@@ -137,48 +137,45 @@ func packDir(p string) string {
 	return p[:max(strings.LastIndexByte(p, '/'), 0)]
 }
 
-// pickWorld 认出该还原哪个世界，返回它在包里的文件夹。依次看：
+// pickWorld 认出该还原哪个世界，返回它在包里的文件夹。先按名字找，都对不上时，包里恰好只有一个世界的就是它。名字依次是：
 //  1. 包里的 server.properties 写的世界（见 packedLevel）：打包时在用的就是它；
-//  2. 现在的世界名：MineDeck 自己做的备份，没改过名字的都在这一步认出来；
-//  3. 包里只有一个世界的，就是它；
-//  4. 一个世界都没有、但有现在这个世界名的文件夹：世界还没存过盘，没有 level.dat。
+//  2. 现在的世界名：MineDeck 自己做的备份，没改过名字的都在这一步认出来。
 //
-// 前两步也只在认出来的世界里找（见 worlds）：level-name 写着 world_nether、包里又有 world 的，不能把下界当成主世界。
-// 名字正好对上一个单独的下界、末地的照用：原版的世界也可以起这样的名字。
+// 名字只跟认出来的世界比（见 worlds）：level-name 写着 world_nether、包里又有 world 的，不能把下界当成主世界。
+// 正好对上一个单独的下界、末地的照用：原版的世界也可以起这样的名字。
 func (p *backupPack) pickWorld(level string) (string, error) {
 	worlds, dims := p.worlds()
-	find := func(name string) (string, bool) {
+	names := []string{level}
+	if packed, ok := p.packedLevel(); ok {
+		names = []string{packed, level}
+	}
+	for _, name := range names {
 		for _, w := range slices.Concat(worlds, dims) {
 			if winname.Fold(w) == winname.Fold(name) {
-				return w, true
+				return w, nil
 			}
 		}
-		return "", false
 	}
-	if packed, ok := p.packedLevel(); ok {
-		if w, ok := find(packed); ok {
-			return w, nil
+	// 名字对得上的文件夹在包里、只是没有 level.dat（还没存过盘，或者 level.dat 丢了），也算一个候选：
+	// 只有它的话就用它；还有别的世界的话，不能拿别的（比如插件自带的地图）顶替它
+	for _, name := range names {
+		if p.dirs[winname.Fold(name)] {
+			worlds = append(worlds, name)
+			break
 		}
 	}
-	if w, ok := find(level); ok {
-		return w, nil
-	}
 	switch {
+	case len(worlds) > 1:
+		return "", errSeveralWorlds(worlds...)
 	case len(worlds) == 1 && worlds[0] == "":
 		return "", errors.New("备份里的世界文件直接放在压缩包最外层，没有放在世界文件夹里，没有还原")
 	case len(worlds) == 1:
 		return worlds[0], nil
-	case len(worlds) > 1:
-		return "", errSeveralWorlds(worlds...)
 	case len(dims) > 0:
 		return "", fmt.Errorf("备份里只有「%s」，没有主世界，没有还原", strings.Join(dims, "」「"))
-	case p.dirs[winname.Fold(level)]:
-		return level, nil
 	}
-	return "", errNoWorld
+	return "", errors.New("备份里没有找到世界，没有还原")
 }
-
-var errNoWorld = errors.New("备份里没有找到世界，没有还原")
 
 func errSeveralWorlds(names ...string) error {
 	shown := make([]string, len(names))
@@ -197,7 +194,7 @@ func (p *backupPack) packedLevel() (string, bool) {
 	if p.props[root] == nil {
 		root = p.onlyTop()
 	}
-	f := p.props[root]
+	f := p.props[winname.Fold(root)]
 	if f == nil {
 		return "", false
 	}
@@ -208,13 +205,12 @@ func (p *backupPack) packedLevel() (string, bool) {
 	return path.Join(root, levelNameOf(b)), true
 }
 
-// onlyTop 包的最外层恰好只有一样东西时，返回它的名字（winname.Fold 的写法），有两样以上时返回空串。
+// onlyTop 包的最外层恰好只有一样东西时，返回它的名字，有两样以上时返回空串。
 func (p *backupPack) onlyTop() string {
 	only := ""
 	for _, e := range p.ents {
 		top, _, _ := strings.Cut(e.path, "/")
-		top = winname.Fold(top)
-		if only != "" && top != only {
+		if only != "" && winname.Fold(top) != winname.Fold(only) {
 			return ""
 		}
 		only = top
@@ -283,7 +279,7 @@ func (p *backupPack) take(from, level string) (*worldRestore, error) {
 		into[winname.Fold(from+s)] = level + s
 	}
 	r := &worldRestore{from: from}
-	files := 0
+	files := 0 // 主世界里的
 	depth := strings.Count(from, "/") + 1
 	for _, e := range p.ents {
 		// 按段数切，不按字节数切：换大小写会改变个别字符的字节长度
@@ -302,7 +298,9 @@ func (p *backupPack) take(from, level string) (*worldRestore, error) {
 			if err := checkReadable(e.f); err != nil {
 				return nil, err
 			}
-			files++
+			if folder == level {
+				files++
+			}
 		}
 		target := path.Join(folder, strings.Join(segs[depth:], "/"))
 		r.entries = append(r.entries, restoreEntry{f: e.f, name: target, dir: e.dir, checkSelf: e.dir})
@@ -310,8 +308,8 @@ func (p *backupPack) take(from, level string) (*worldRestore, error) {
 			r.folders = append(r.folders, folder)
 		}
 	}
-	if files == 0 { // 只有空文件夹的不算世界，不能拿它换掉现在的
-		return nil, errNoWorld
+	if files == 0 { // 只有空文件夹，或者东西都在下界、末地里：不能拿它换掉现在的
+		return nil, fmt.Errorf("备份里的世界「%s」是空的，没有还原", from)
 	}
 	return r, nil
 }
