@@ -82,3 +82,12 @@ export function shotPlaceholder(ctx, { what, size }) {
   const sizeSep = S.sizeLabel.endsWith(' ') ? ' ' : '';
   return `<div class="doc-placeholder" role="note"><div class="doc-placeholder-head">${icon('window')}<span class="doc-placeholder-badge">${esc(S.badge)}</span></div><p class="doc-placeholder-what"><strong>${esc(S.whatLabel.trim())}</strong>${whatSep}${esc(what)}</p>${size ? `<p class="doc-placeholder-size"><span>${esc(S.sizeLabel.trim())}</span>${sizeSep}${esc(size)}</p>` : ''}</div>`;
 }
+
+/** 截图：WebP 分几档宽度，原 PNG 兜底。sizes 写它在页面上占多宽；lead 只给首屏那一张 */
+export function picture(ctx, file, { alt = '', sizes = '100vw', lead = false } = {}) {
+  const im = ctx.data.images[file];
+  if (!im) throw new Error(`没有这张截图：${file}`);
+  const img = `<img src="${ctx.a(file)}" alt="${esc(alt)}" width="${im.width}" height="${im.height}"${lead ? ' fetchpriority="high"' : ' loading="lazy" decoding="async"'}>`;
+  if (!im.webp.length) return img;
+  return `<picture><source type="image/webp" srcset="${im.webp.map((v) => `${ctx.a(v.asset)} ${v.w}w`).join(', ')}" sizes="${esc(sizes)}">${img}</picture>`;
+}

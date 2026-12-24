@@ -11,7 +11,7 @@
 //   --out <dir>                 指定输出目录
 // 环境变量：GITHUB_TOKEN 或 GH_TOKEN（可选）；SOURCE_DATE_EPOCH（可选，固定构建时间）
 
-import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync, existsSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve, basename, extname, relative } from 'node:path';
@@ -24,6 +24,7 @@ import { outputKey } from './lib/doc-checks.mjs';
 import { ROUTES, LANGS, NAV, FOOTER } from './src/routes.mjs';
 import { renderDocAlias } from './src/pages/doc-alias.mjs';
 import { markZh } from './lib/lang-mark.mjs';
+import { pngSize, webpVariants } from './lib/images.mjs';
 import { checkDist } from './lib/checks.mjs';
 import { writeNewsFeed } from './news/build-feed.mjs';
 
@@ -79,7 +80,21 @@ function emit(logical, buf) {
   assetMap[logical] = name;
   return name;
 }
-for (const s of CONTENT.zh.ui.shots.items) emit(s.f, readFileSync(join(REPO_ROOT, 'docs/images', s.f)));
+// 截图两处来源：docs/images 是 README 也在用的整窗截图；shots/ 是官网自己裁的局部（scripts/shoot.mjs 拍的）
+data.images = {}; // 文件名 -> { width, height, webp: [{ w, asset }] }，页面里用 ui.mjs 的 picture() 取
+{
+  const dir = join(HERE, 'shots');
+  const files = [
+    ...CONTENT.zh.ui.shots.items.map((s) => join(REPO_ROOT, 'docs/images', s.f)),
+    ...(existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.png')).map((f) => join(dir, f)) : []),
+  ];
+  const webp = webpVariants(files.map((src) => ({ src, widths: [480, 720, 1080, 1440] })), log);
+  for (const src of files) {
+    const name = basename(src), png = readFileSync(src);
+    emit(name, png);
+    data.images[name] = { ...pngSize(png), webp: webp.get(src).map(({ w, buf }) => ({ w, asset: emit(`${name.slice(0, -4)}-${w}.webp`, buf) && `${name.slice(0, -4)}-${w}.webp` })) };
+  }
+}
 emit('logo-144.png', readFileSync(join(REPO_ROOT, 'internal/web/ui/img/logo-144.png')));
 emit('social-preview.png', readFileSync(join(REPO_ROOT, 'assets/social-preview.png')));
 copyFileSync(join(REPO_ROOT, 'assets/icon.ico'), join(OUT, 'favicon.ico'));
@@ -188,10 +203,15 @@ if (!hasSubset) log('未找到 pyftsubset（pip install fonttools brotli），�
 function subset(key, chars) {
   const src = FONT_SRC[key];
   if (!hasSubset) return readFileSync(src);
-  const tmp = join(tmpdir(), `md-${key}-${process.pid}`);
-  writeFileSync(tmp + '.txt', [...chars].join(''));
-  const r = spawnSync('pyftsubset', [src, `--text-file=${tmp}.txt`, '--flavor=woff2', `--output-file=${tmp}.woff2`, '--layout-features=*', '--no-hinting'], { stdio: 'inherit' });
+  // 同样的字、同样的源字体切出来的结果一样，按内容缓存在临时目录
+  const text = [...chars].sort().join('');
+  const tmp = join(tmpdir(), `md-font-${key}-${hash(Buffer.concat([readFileSync(src), Buffer.from(text)]))}`);
+  if (existsSync(tmp + '.woff2')) return readFileSync(tmp + '.woff2');
+  const part = `${tmp}.${process.pid}`; // 写完再改名，中途打断不会留下半截的缓存
+  writeFileSync(part + '.txt', text);
+  const r = spawnSync('pyftsubset', [src, `--text-file=${part}.txt`, '--flavor=woff2', `--output-file=${part}.woff2`, '--layout-features=*', '--no-hinting'], { stdio: 'inherit' });
   if (r.status !== 0) { log(`子集化 ${key} 失败，改用完整字体`); return readFileSync(src); }
+  renameSync(part + '.woff2', tmp + '.woff2');
   return readFileSync(tmp + '.woff2');
 }
 emit('pixel.woff2', subset('pixel', pixelChars));

@@ -1,7 +1,7 @@
 // 首页：五段通栏色带（首屏下载 → 核心能力 4 格 → 功能演示台 → 最近在更新 → 开源与问题入口）。
 import { esc, fmt } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
-import { featCard, secHead, stat, go, button, band } from '../partials/ui.mjs';
+import { featCard, secHead, stat, go, button, band, picture } from '../partials/ui.mjs';
 import { dlButtons, miniRelease, phoneNote } from '../partials/release.mjs';
 import { heatmap } from '../partials/heatmap.mjs';
 import { peopleSplit } from '../partials/people.mjs';
@@ -35,7 +35,7 @@ export default function home(ctx) {
  </div>
  <figure class="card shot">
   <div class="grass-strip" aria-hidden="true"></div>
-  <img src="${ctx.a('01-servers.png')}" alt="${esc(H.shotAlt)}" width="1440" height="900">
+  ${picture(ctx, '01-servers.png', { alt: H.shotAlt, sizes: '(max-width: 900px) 92vw, 560px', lead: true })}
   ${shotCaption ? `<figcaption>${esc(shotCaption)}</figcaption>` : ''}
  </figure>
 </div>`, { tone: 'hero' });
