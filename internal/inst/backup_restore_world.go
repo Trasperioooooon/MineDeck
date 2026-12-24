@@ -59,14 +59,14 @@ type packEntry struct {
 // Windows 和 Mac 默认的磁盘不分大小写，包里的 World 和现在的 world 是同一个文件夹。
 type backupPack struct {
 	ents   []packEntry
-	dirs   map[string]bool      // 包里有的文件夹，含各级上级
 	levels map[string]string    // 直接装着 level.dat 的文件夹 → 包里的写法
 	props  map[string]*zip.File // 直接装着 server.properties 的文件夹 → 那个文件
 	eula   map[string]bool      // 直接装着 eula.txt 的文件夹
+	chunks map[string]bool      // 有区块文件的世界文件夹（见 chunkWorld）
 }
 
 func readBackupPack(files []*zip.File) (*backupPack, error) {
-	p := &backupPack{dirs: map[string]bool{}, levels: map[string]string{}, props: map[string]*zip.File{}, eula: map[string]bool{}}
+	p := &backupPack{levels: map[string]string{}, props: map[string]*zip.File{}, eula: map[string]bool{}, chunks: map[string]bool{}}
 	for _, f := range files {
 		name, dir, err := packPath(f)
 		if err != nil {
@@ -76,18 +76,12 @@ func readBackupPack(files []*zip.File) (*backupPack, error) {
 			continue
 		}
 		p.ents = append(p.ents, packEntry{f: f, path: name, dir: dir})
-		folder := name
-		if !dir {
-			folder = packDir(name)
-		}
-		key := winname.Fold(folder)
-		for k := key; k != "" && !p.dirs[k]; k = packDir(k) {
-			p.dirs[k] = true
-		}
 		if dir {
 			continue
 		}
-		switch winname.Fold(path.Base(name)) {
+		folder := packDir(name)
+		key := winname.Fold(folder)
+		switch base := winname.Fold(path.Base(name)); base {
 		case "LEVEL.DAT":
 			if strings.Contains("/"+key+"/", "/.MINEDECK/") {
 				continue // MineDeck 换地图时留下的旧世界，不是这台服务器在用的
@@ -104,6 +98,10 @@ func readBackupPack(files []*zip.File) (*backupPack, error) {
 			}
 		case "EULA.TXT":
 			p.eula[key] = true
+		default:
+			if w := chunkWorld(key); w != "" && strings.HasPrefix(base, "R.") {
+				p.chunks[w] = true
+			}
 		}
 	}
 	return p, nil
@@ -143,17 +141,30 @@ func packDir(p string) string {
 	return p[:max(strings.LastIndexByte(p, '/'), 0)]
 }
 
-// isWorld 文件夹 k 是不是一个世界：直接有 level.dat，或者有放区块的 region（26.1 起是 dimensions）。没有 level.dat 的是还没存过盘，
-// 或者 level.dat 丢了。不能只看有没有这个文件夹：外面那一层服务器文件夹也可能正好和世界同名，主世界也可能只剩数据包。
+// chunkWorld 区块文件（r.0.0.mca 这类）放在文件夹 dir 里时，是哪个世界的；dir 不是放区块的返回空串。
+// 主世界的在「世界/region」里，26.1 起在「世界/dimensions/minecraft/overworld/region」里。都是 winname.Fold 的写法。
+func chunkWorld(dir string) string {
+	w, ok := strings.CutSuffix(dir, "/REGION")
+	if !ok {
+		return ""
+	}
+	if i := strings.LastIndex(w, "/DIMENSIONS/"); i >= 0 {
+		return w[:i]
+	}
+	return w
+}
+
+// isWorld 文件夹 k 是不是一个世界：直接有 level.dat，或者有区块文件。只有区块的是还没存过盘，或者 level.dat 丢了。
+// 不能只看有没有这个文件夹：外面那一层服务器文件夹可能正好和世界同名，主世界也可能只剩数据包。
 //
-// server.properties 和 eula.txt 都在的是服务器文件夹，里面就算误放了 level.dat、region 也不算。只有 server.properties 的
-// 说不准，照算：地图作者会把它放在世界里，让人照着设（见 insideWorld）。
+// server.properties 和 eula.txt 都在的是服务器文件夹，里面就算误放了一张地图也不算。只有 server.properties 的说不准，照算：
+// 地图作者会把它放在世界里，让人照着设（见 insideWorld）。
 func (p *backupPack) isWorld(k string) bool {
 	if p.props[k] != nil && p.eula[k] {
 		return false
 	}
 	_, saved := p.levels[k]
-	return saved || p.dirs[k+"/REGION"] || p.dirs[k+"/DIMENSIONS"]
+	return saved || p.chunks[k]
 }
 
 // pickWorld 认出该还原哪个世界，返回它在包里的文件夹。先按名字找，都不在包里时，包里恰好只有一个世界的就是它。名字依次是：
@@ -298,7 +309,6 @@ func (p *backupPack) take(from, level string) (*worldRestore, error) {
 		into[winname.Fold(from+s)] = level + s
 	}
 	r := &worldRestore{from: from}
-	files := 0 // 主世界里的
 	depth := strings.Count(from, "/") + 1
 	for _, e := range p.ents {
 		// 按段数切，不按字节数切：换大小写会改变个别字符的字节长度
@@ -317,18 +327,12 @@ func (p *backupPack) take(from, level string) (*worldRestore, error) {
 			if err := checkReadable(e.f); err != nil {
 				return nil, err
 			}
-			if folder == level {
-				files++
-			}
 		}
 		target := path.Join(folder, strings.Join(segs[depth:], "/"))
 		r.entries = append(r.entries, restoreEntry{f: e.f, name: target, dir: e.dir, checkSelf: e.dir})
 		if !slices.Contains(r.folders, folder) {
 			r.folders = append(r.folders, folder)
 		}
-	}
-	if files == 0 { // 只有空文件夹，或者东西都在下界、末地里：不能拿它换掉现在的
-		return nil, fmt.Errorf("备份里的世界「%s」是空的，没有还原", from)
 	}
 	if err := checkClash(r.entries); err != nil {
 		return nil, err
