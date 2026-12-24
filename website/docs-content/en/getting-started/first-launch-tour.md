@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["interface", "tour", "onboarding", "bottom navigation", "sidebar", "shortcuts", "themes", "tabs", "connectivity", "background image", "AI assistant"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -31,11 +31,11 @@ The main navigation sits at the bottom of the window; there are no number-key sh
 | Entry (Chinese UI) | Purpose |
 | --- | --- |
 | **「服务器」** (Servers) | Home view. See every server's status, start or stop servers, and copy connect addresses; the notice area at the top lists background tasks, unfinished folders, and security reminders. |
-| **「工具箱」** (Toolbox) | Build offline skin packs, export client modpacks, and convert a modpack into a server pack, without modifying existing servers. |
+| **「工具箱」** (Toolbox) | Build offline skin packs, export client modpacks, or [convert modpacks and full clients into server packs](../management/toolbox.md#serverpack) without modifying existing servers. |
 | **「资讯」** (News) | Browse and search mods, plugins, collections, and server tutorials. For mods and plugins listed on Modrinth, check compatibility and add them to the install list. |
 | **「设置」** (Settings) | Tunnels, Downloads & Network, Java Runtimes, Storage Locations, AI (optional), Phone Remote Admin, Cloud Servers (Windows desktop app only), Appearance, About & Others. |
 | **「AI 助手」** (AI Assistant) | Opens or closes the AI Assistant panel on the right side of the window; see [below](#titlebar-ai). |
-| **「新建服务器」** (New Server) | The creation wizard; its first step also offers Import Modpack, Import Map Save, Import Handover Pack, and Adopt Local Server. |
+| **「新建服务器」** (New Server) | The first step of the wizard also offers Import Modpack, Import Map Save, Import Handover Pack, and Adopt Local Server. Use [「导入整合包」 (Import Modpack)](../server-setup/modpack-and-serverpack.md) for full PCL and HMCL clients too. |
 
 Tunnels are no longer a separate top-level view: platform accounts, self-hosted frps, and the list of all tunnels live under **「设置 → 内网穿透」** (Settings → Tunnels), while a tunnel for a specific server is created on that server's **「联机」** (Connectivity) tab or in the last step of the creation wizard. See [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md).
 

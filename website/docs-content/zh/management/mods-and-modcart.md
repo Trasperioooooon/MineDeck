@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["模组", "插件", "待装清单", "购物车", "Modrinth", "停用", "启用", "前置", "从电脑添加", "mods", "plugins"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: ["/docs/management/cart/"]
 draft: false
 ---
@@ -33,7 +33,7 @@ draft: false
 
 ### 整合包里「没装上的文件」 {#pending}
 
-通过整合包导入且仍有未安装文件的服务器，本页与服务器页头都会提示「有 N 个整合包文件没装上」，点击 **「处理」** 打开 **「没装上的文件」** 窗口（跳过的条目日后可重新处理；网络下载失败的文件不进入此列表，重试导入即可），操作步骤见 [导入整合包与现成服务端](../server-setup/modpack-and-serverpack.md#pending)。
+通过整合包导入且仍有未安装文件的服务器，本页与服务器页头都会提示「有 N 个整合包文件没装上」，点击 **「处理」** 打开 **「没装上的文件」** 窗口（跳过的条目日后可重新处理；网络下载失败的文件不进入此列表，重试导入即可），操作步骤见 [导入整合包与现成服务端](../server-setup/modpack-and-serverpack.md#pending)。[转换客户端整包](./toolbox.md#serverpack) 时禁用的仅客户端模组已保留为 `.jar.disabled`，无需在此补装。
 
 ### 「待装清单」与「没装上的文件」的区别 {#cart-vs-pending}
 

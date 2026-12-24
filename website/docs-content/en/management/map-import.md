@@ -6,7 +6,7 @@ since: v3.2.0
 beta: false
 featured: false
 tags: ["Replace World", "Existing World", "World Import", "World & Backups", "Restore Points", "Revert World", "Retry Recovery", "level.dat", "Singleplayer Save"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -29,7 +29,7 @@ MineDeck detects `level.dat` and standard Java world layouts regardless of folde
 | `.mcworld` or mobile / console / Bedrock saves | Not supported | Incompatible format; renaming extensions does not convert Bedrock saves |
 | `.schem` / `.schematic` / `.litematic` schematics | Not supported | Paste schematics in-game using WorldEdit or Litematica |
 | `.rar`, `.7z`, encrypted, or split archives | Unpack first | Extract to a regular folder or unencrypted `.zip` first |
-| Resource packs, datapacks, modpacks, or `.mdpack` handover packs | Wrong entry | Use Create Server modpack/handover entries, or place datapacks in `datapacks/` |
+| Resource packs, datapacks, modpacks, or `.mdpack` handover packs | Wrong entry | Use the corresponding New Server entry for modpacks and handover packs. To bring both mods and a singleplayer save from a full PCL or HMCL client to a new server, select the save in [「导入整合包」 (Import Modpack)](../server-setup/modpack-and-serverpack.md#import-flow). Place datapacks in the save’s `datapacks/` folder. |
 | Only `region/` without `level.dat`, or a parent folder containing >256 saves (such as `.minecraft\saves`) | Not supported | Select the inner folder containing the single target `level.dat` |
 
 ## Pre-Import Scan and Version Checks {#preview}

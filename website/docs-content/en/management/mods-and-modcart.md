@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Mods", "Plugins", "Install Queue", "Cart", "Modrinth", "Disable", "Enable", "Prerequisites", "Add from PC", "mods", "plugins"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -33,7 +33,7 @@ The **「已安装」** (Installed) view lists files inside `mods` or `plugins` 
 
 ### Files Not Installed from a Modpack {#pending}
 
-For modpack servers with skipped, untrusted, or unresolved entries, this page and the server header both show how many modpack files were not installed; click **「处理」** (Handle) to open the **「没装上的文件」** (Files Not Installed) window (network download failures are not queued here; retry the import instead). See [Import Modpacks and Existing Server Packs](../server-setup/modpack-and-serverpack.md#pending).
+For modpack servers with skipped, untrusted, or unresolved entries, this page and the server header both show how many modpack files were not installed; click **「处理」** (Handle) to open the **「没装上的文件」** (Files Not Installed) window (network download failures are not queued here; retry the import instead). See [Import Modpacks and Existing Server Packs](../server-setup/modpack-and-serverpack.md#pending). Client-only mods disabled during [full client conversion](./toolbox.md#serverpack) are kept as `.jar.disabled` files. You do not need to reinstall them here.
 
 ### Install Queue vs. Files Not Installed {#cart-vs-pending}
 

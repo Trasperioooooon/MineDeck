@@ -67,15 +67,15 @@
    "id": "modpack",
    "h": "整合包导入",
    "icon": "pack",
-   "lead": "支持直接导入 Modrinth 整合包、CurseForge 整合包，以及作者提供的现成服务端压缩包。",
+   "lead": "可导入 Modrinth、CurseForge 整合包及现成服务端压缩包。自 v3.5.0 起，还可将 PCL、HMCL 客户端整包转为服务器。",
    "points": [
     "Modrinth 的 .mrpack 可直接导入并识别核心、版本与加载器，自动跳过仅客户端文件并在结果中列出。",
     "CurseForge 的 zip 填上自有 CurseForge API Key 后自动下载文件；未填 Key 亦可导入，待补文件列入「没装上的文件」及未解析模组清单.txt。",
     "下载地址不在允许站点或缺少校验值的文件不会中断导入，均列入任务页「没装上的文件」，逐项选择「跳过」或「本地文件」；带校验值的 https 链接还可选择「信任下载」。"
    ],
    "details": [
-    "上传上限 4 GiB；CurseForge Key 使用 Windows DPAPI 加密保存于 secrets.json。",
-    "CurseForge 清单按类别放入 mods、resourcepacks、shaderpacks、datapacks；识别结果提示有文件无法自动下载时，可指定「本地来源文件夹（选填）」优先匹配同名文件（未填 CurseForge Key 时这里显示的是「去设置」入口）。",
+    "单个文件上传上限为 4 GiB。可上传客户端 ZIP，也可在 Windows 本机直接选择游戏文件夹，程序只读取文件。Windows 版使用 DPAPI 加密保存 CurseForge Key，存入 secrets.json。",
+    "CurseForge 文件按类别放入 mods、resourcepacks、shaderpacks、datapacks。若有文件无法自动下载，Windows 本机可指定「本地来源文件夹（选填）」优先匹配同名文件。未填 CurseForge Key 时，此处显示「去设置」。",
     "未安装文件记录保存在服务器文件夹的 .minedeck/import-pending.json 中，重启后可在详情页继续处理（每次最多处理 500 项，超出分批提交）。",
     "现成服务端压缩包可直接解压成新服务器，自动识别核心并带入原启动脚本或 user_jvm_args.txt 中安全的性能类与 -D 参数，剔除不安全参数并在结果中列出；只带启动脚本、但在 variables.txt 或 ServerPackCreator 的 manifest.json 中写明加载器与版本的服务端包也可直接导入，导入时自动安装加载器；暂不支持 Quilt。"
    ],
@@ -232,14 +232,14 @@
    "id": "toolbox",
    "h": "工具箱",
    "icon": "pack",
-   "lead": "在不改动任何服务器文件的前提下，生成离线皮肤资源包、导出 .mrpack 整合包，或把整合包转为服务端包。",
+   "lead": "制作离线皮肤包、导出 .mrpack，或将整合包和客户端整包转为服务端包，不改动已有服务器。",
    "points": [
     "离线皮肤包：按离线 UUID 规则将上传的 64×64 或 64×32 PNG 打包为对应版本的皮肤资源包并附 SHA-1（支持按玩家名映射或按顺序替换，单张上限 2 MB、一次最多 18 张）。",
     "导出整合包：支持从已有模组服务器或工具箱独立清单导出标准 .mrpack 文件，自动补齐必装前置，并在打包预览中过滤疑似含密钥或密码的配置文件。",
-    "整合包转服务端包（v3.3.1 起）：识别只在客户端使用的模组并默认禁用，去除光影与纯资源包，可先开服验证，再下载或直接导入为服务器。"
+    "「整合包转服务端包」（v3.3.1 起）默认禁用仅客户端模组并改名保留，可去除光影和纯资源包。转换 PCL、HMCL 客户端整包时，选定版本后可新建世界或选用一个单机存档。可先开服验证，再下载或直接导入为服务器。"
    ],
    "details": [
-    "生成产物暂存于 cache/toolbox/（最多留最近 24 份），供浏览器下载或本机直接另存，不修改任何现有服务器文件夹。",
+    "cache/toolbox/ 最多保留最近 24 份皮肤包和 .mrpack 导出文件。服务端包按转换任务单独暂存，可下载或在 Windows 本机另存。",
     "导出 .mrpack 时，Modrinth 可识别文件写入 modrinth.index.json（含 sha1/sha512 与端侧标记），其余放进 overrides/；MineDeck 内置语音桥接模组会自动排除。",
     "工具箱全部操作仅限界面人工触发，不对 AI 助手或外部 MCP 开放。"
    ],

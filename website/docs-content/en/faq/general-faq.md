@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["FAQ", "Java", "tunnels", "OpenFrp", "SakuraFrp", "firewall", "SmartScreen", "whitelist", "backups", "AI", "companion mod", "music sharing"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -22,7 +22,7 @@ Pre-installing Java is not required. On startup, MineDeck scans system Java inst
 
 ## Supported Minecraft Versions and Server Cores {#cores}
 
-MineDeck supports Minecraft **1.12.2 through current releases including `26.x`** across **12 server cores**, plus direct import of Modrinth (`.mrpack`), CurseForge (`.zip`), and pre-built server archives (see [Create a Server](../server-setup/create-server.md)):
+When you [create a server](../server-setup/create-server.md), you can import Modrinth (`.mrpack`) or CurseForge (`.zip`) modpacks and ready-made server archives. Since `v3.5.0`, [「导入整合包」 (Import Modpack)](../server-setup/modpack-and-serverpack.md) also converts full PCL and HMCL clients into servers. MineDeck supports Minecraft **1.12.2 through current releases including `26.x`** across **12 server cores**.
 
 - Vanilla, Paper, Purpur, Leaves, Folia
 - Fabric, NeoForge, Forge (Quilt is not supported)

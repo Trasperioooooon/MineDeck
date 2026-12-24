@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Error Info", "Details", "Copy Error", "Logs", "crash-reports", "Feedback", "Bug Report", "Redaction", "Crash Report", "Withdraw"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -16,7 +16,7 @@ For failures not covered by console error banners, collect the reproduction step
 ## Copy Full Error Details Straight from the UI {#ui-copy}
 
 - **Error toasts and cards**: Click **「详情」** (Details) to inspect the full uncropped message, and use **「复制报错信息」** (Copy Error Info) to copy complete backend error text and stack context rather than a shortened summary.
-- **Background task logs**: When server creation, modpack import, or handover import fails, open the task details screen to inspect or copy full installer output and download retry logs (the first 40 lines are preserved on long logs).
+- **Background task logs**: When server creation, modpack import, or handover import fails, open the task details screen to inspect or copy full installer output and download retry logs (the first 40 lines are preserved on long logs). If **「开服验证」** (Launch Verification) fails while converting a full client, check the log under **「验证结果」** (Verification Results) in [Toolbox](../management/toolbox.md#serverpack). If a crash report is available, click **「复制崩溃报告摘要」** (Copy Crash Report Summary).
 - **AI analysis preview**: With an AI provider configured, click **「让 AI 分析」** (Ask AI to Analyze) to assemble redacted config, error, and tail log context. MineDeck opens **「发送预览」** (Send Preview) first and sends only after you confirm.
 
 > [!SHOT]
