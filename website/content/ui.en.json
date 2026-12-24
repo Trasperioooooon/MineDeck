@@ -597,6 +597,7 @@
     "githubBtn": "Open a GitHub issue",
     "githubNote": "GitHub may not load in mainland China.",
     "githubLong": "Logs were too long and have been copied to the clipboard; paste them into the issue.",
+    "githubLongFail": "Logs were too long for the issue and could not be copied. Select them in the report preview, copy them and paste them into the issue.",
     "endpointBtn": "Send directly",
     "sending": "Sending…",
     "sent": "Received, ID {id}.",
