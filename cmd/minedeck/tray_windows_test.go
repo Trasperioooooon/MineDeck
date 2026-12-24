@@ -191,8 +191,18 @@ func TestTrayMenuCommandReachesTheAsk(t *testing.T) {
 }
 
 func TestCloseAskJS(t *testing.T) {
-	if got, want := closeAskJS(true, 2, false), "window.__mdCloseAsk && window.__mdCloseAsk({tray: true, running: 2, quit: false})"; got != want {
-		t.Errorf("得到 %s，应为 %s", got, want)
+	for _, c := range []struct {
+		tray    bool
+		running int
+		quit    bool
+		want    string
+	}{
+		{true, 2, false, "window.__mdCloseAsk && window.__mdCloseAsk({tray: true, running: 2, quit: false})"},
+		{false, 0, true, "window.__mdCloseAsk && window.__mdCloseAsk({tray: false, running: 0, quit: true})"},
+	} {
+		if got := closeAskJS(c.tray, c.running, c.quit); got != c.want {
+			t.Errorf("得到 %s，应为 %s", got, c.want)
+		}
 	}
 }
 
