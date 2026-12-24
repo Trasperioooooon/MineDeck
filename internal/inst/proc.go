@@ -136,6 +136,9 @@ func (m *Manager) startInstance(i *Instance) error {
 				i.Console.Append(note)
 			}
 		}
+		if err := installerLaunchError(i.Dir, i.LaunchTarget); err != nil {
+			return i.startFailed(err, true)
+		}
 		return nil
 	}
 	if err := checkReadyLocked(); err != nil {
