@@ -9381,8 +9381,8 @@ function fmSetLan(state, { read, write }) {
 }
 
 const fmTree = (state, i) => state.files.trees[i.name] || (state.files.trees[i.name] = fmDefaultTree(i));
-// 服务器列表的 forwardingSecret（同 catalog.hasForwardingSecret）：Velocity 的文件夹根下有 forwarding.secret 这个文件时为 true，没有时、别的核心不带这一项
-const fmHasForwardingSecret = (state, i) => i.core === "velocity" &&
+// 服务器列表的 forwardingSecret（同 catalog.hasForwardingSecret）：文件夹根下有 forwarding.secret 这个文件时为 true，不分核心，没有时不带这一项
+const fmHasForwardingSecret = (state, i) =>
   ((state.files && state.files.trees[i.name]) || fmDefaultTree(i)).some(x => x.n === "forwarding.secret" && !x.d);
 // 请求里的路径：斜杠分隔的相对路径，空串是服务器文件夹本身。不合规的回 null
 function fmParse(raw) {

@@ -250,7 +250,7 @@ module.exports = {
     await t.until(() => t.mock.state.lastTransferExport && t.mock.state.lastTransferExport.inst === "机械动力整合包", "成功触发交接包导出接口");
   },
 
-  "导出交接包：Velocity 的文件夹里有转发密钥时多一行提醒，瘦身、完整和两种用途都在，局域网也有；没有这个文件、别的核心不出": async t => {
+  "导出交接包：文件夹里有转发密钥时多一行提醒，瘦身、完整和两种用途都在，局域网也有，别的核心留着这个文件的也有；没有这个文件不出": async t => {
     const PROXY = "群组代理", LINE = "交接包包含转发密钥（forwarding.secret），仅发给接手的人；转交后建议更换。";
     const COMMON = "交接包包含存档、白名单及配置文件中的密码或令牌，交接前请确认内容并征得成员同意。";
     const openExport = async name => {
@@ -276,7 +276,10 @@ module.exports = {
     t.eq(await rows(await openExport(PROXY)), [COMMON, LINE], "局域网设备也看得到");
     await t.state({ local: true });
 
-    t.eq(await rows(await openExport("机械动力整合包")), [COMMON], "Forge 服务器没有这一行");
+    const FORGE = "机械动力整合包";
+    t.eq(await rows(await openExport(FORGE)), [COMMON], "Forge 服务器没有这个文件：没有这一行");
+    await t.state({ files: { tree: { [FORGE]: [{ n: "server.properties", s: 10, t: 0 }, { n: "forwarding.secret", s: 12, t: 0 }] } } });
+    t.eq(await rows(await openExport(FORGE)), [COMMON, LINE], "Forge 服务器的文件夹里留着这个文件：一样提醒");
     await t.state({ files: { tree: { [PROXY]: [{ n: "velocity.toml", s: 10, t: 0 }, { n: "forwarding.secret", d: true, t: 0, c: [] }] } } });
     t.eq(await rows(await openExport(PROXY)), [COMMON], "没有这个文件（同名的是文件夹）时没有这一行");
   },

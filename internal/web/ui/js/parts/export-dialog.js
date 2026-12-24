@@ -88,7 +88,7 @@ export async function openExportDialog(ctx, inst, { local = true } = {}) {
     h("span", { text }),
   );
   const warnBox = warnRow("交接包包含存档、白名单及配置文件中的密码或令牌，交接前请确认内容并征得成员同意。");
-  // Velocity 的转发密钥在文件夹里时，瘦身、完整两种模式都会带上它，所以不跟着上面的开关变（后端只说在不在）
+  // 转发密钥文件在文件夹里时，不管什么核心，瘦身、完整两种模式都会带上它，所以不跟着上面的开关变（后端只说在不在）
   const secretBox = inst.forwardingSecret
     ? warnRow("交接包包含转发密钥（forwarding.secret），仅发给接手的人；转交后建议更换。")
     : null;

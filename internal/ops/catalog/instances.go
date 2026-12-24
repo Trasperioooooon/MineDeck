@@ -85,8 +85,8 @@ type instSummary struct {
 	// 记着的原服这一项，老版本导出的包没记的算是）：
 	// 重新安装核心的确认框多一句提醒（见 inst.CoreForeignOf）
 	CoreForeign bool `json:"coreForeign,omitempty"`
-	// ForwardingSecret Velocity 的文件夹根下有整份都是转发密钥的文件（forwarding.secret）：导出交接包时瘦身、完整两种模式都会带上它
-	// （transfer 的 slimFiles），界面据此在导出框里多一句提醒。只说在不在，不带路径和内容；别的核心不查，没有时省略
+	// ForwardingSecret 文件夹根下有整份都是转发密钥的文件（forwarding.secret）：导出交接包时瘦身、完整两种模式都会带上它，也不分核心
+	// （transfer 的 slimFiles），界面据此在导出框里多一句提醒。只说在不在，不带路径和内容，没有时省略
 	ForwardingSecret bool `json:"forwardingSecret,omitempty"`
 	// AutoStart 随 MineDeck 启动（#47，策略里的 autoStart）：界面拿它判断「另一台也开着、端口相同」、在全局设置的悬停里列出这几台
 	AutoStart bool `json:"autoStart,omitempty"`
@@ -135,12 +135,15 @@ func proxyMaxPlayers(dir string, core mcsrc.Core) int {
 	return n
 }
 
-// hasForwardingSecret 这种核心有没有「整份都是转发密钥」的文件（现在只有 Velocity 有）、有的话在不在。只看一眼在不在，不读它。
-func hasForwardingSecret(dir string, core mcsrc.Core) bool {
+// hasForwardingSecret 文件夹根下有没有「整份都是转发密钥」的文件。不看核心：接管、换过核心的服务器里可能留着它，打包时照样带上
+// （transfer 的 slimFiles）。只看一眼在不在，不读它；是链接的也算有，打包会照它指到的文件带。
+func hasForwardingSecret(dir string) bool {
 	for _, f := range ops.ProxyMainFiles {
-		if f.Kind == ops.ProxyConfigSecret && f.Core == string(core) {
-			st, err := os.Lstat(filepath.Join(dir, f.Name))
-			return err == nil && !st.IsDir()
+		if f.Kind != ops.ProxyConfigSecret {
+			continue
+		}
+		if st, err := os.Lstat(filepath.Join(dir, f.Name)); err == nil && !st.IsDir() {
+			return true
 		}
 	}
 	return false
@@ -202,7 +205,7 @@ func summarizeWith(mgr *inst.Manager, mcdrCache *mcdr.Cache, i *inst.Instance) i
 		LanBroadcast:  i.LanBroadcastSnapshot() && lanHold == "", LanBroadcastHold: lanHold,
 		IconURL:      iconURL,
 		ReinstallWhy: inst.ReinstallBlock(snap), ReinstallJava: reJavaTo, ReinstallJavaFrom: reJavaFrom, CoreForeign: inst.CoreForeignOf(snap),
-		ForwardingSecret:    hasForwardingSecret(i.Dir, snap.Core),
+		ForwardingSecret:    hasForwardingSecret(i.Dir),
 		AutoStart:           snap.Policies.AutoStart,
 		MCDR:                mcdrCache.Inspect(i.Dir),
 		MCDRNoticeDismissed: snap.MCDRNoticeDismissed,

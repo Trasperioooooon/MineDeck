@@ -98,8 +98,8 @@ func TestCreateAndImportParamsHaveWhitelist(t *testing.T) {
 	}
 }
 
-// 服务器列表的 forwardingSecret：Velocity 的文件夹根下有转发密钥文件时为 true，本机、局域网、远程管理员看到的一样，只有一个是与否，
-// 不带文件名和内容；没有这个文件、同名的是文件夹、别的核心放了同名文件的，这一项都不出现。
+// 服务器列表的 forwardingSecret：文件夹根下有转发密钥文件时为 true，不分核心（导出交接包时不分核心都会带上它），
+// 本机、局域网、远程管理员看到的一样，只有一个是与否，不带文件名和内容；没有这个文件、同名的是文件夹的，这一项不出现。
 func TestListForwardingSecret(t *testing.T) {
 	reg, _, dirs := newFilesCatalog(t)
 	list := func(c ops.Caller) (map[string]map[string]any, string) {
@@ -119,17 +119,20 @@ func TestListForwardingSecret(t *testing.T) {
 		}
 		return out, string(b)
 	}
+	local := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	if got, _ := list(local); got["生存服"]["forwardingSecret"] != nil {
+		t.Errorf("Paper 没有这个文件时不该有这一项：%v", got["生存服"]["forwardingSecret"])
+	}
+	// 接管、换过核心的服务器里留着这份文件的
 	if err := os.WriteFile(filepath.Join(dirs["生存服"], "forwarding.secret"), []byte("paper-side-value\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	local := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
 	for who, c := range map[string]ops.Caller{"本机": local, "局域网": fmLAN, "远程管理员": {Source: ops.SrcLAN, Actor: "198.51.100.10", SessionID: "s-rem", RemoteAdmin: true}} {
 		got, raw := list(c)
-		if got["大厅"]["forwardingSecret"] != true {
-			t.Errorf("%s：Velocity 有转发密钥时应为 true：%v", who, got["大厅"]["forwardingSecret"])
-		}
-		if v, has := got["生存服"]["forwardingSecret"]; has {
-			t.Errorf("%s：别的核心不该有这一项：%v", who, v)
+		for _, name := range []string{"大厅", "生存服"} { // Velocity、Paper
+			if got[name]["forwardingSecret"] != true {
+				t.Errorf("%s：「%s」有转发密钥文件时应为 true：%v", who, name, got[name]["forwardingSecret"])
+			}
 		}
 		for _, leak := range []string{"root-secret-value", "paper-side-value", "forwarding.secret"} {
 			if strings.Contains(raw, leak) {
