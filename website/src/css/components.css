@@ -232,7 +232,7 @@
 .field input:focus,.field select:focus,.field textarea:focus{outline:var(--border-thick) solid var(--color-focus);outline-offset:var(--space-1)}
 fieldset.field{border:0;padding:0;margin:0;min-width:0}
 fieldset.field legend{font-weight:var(--fw-bold);font-size:var(--fs-body-sm);padding:0;margin-bottom:var(--space-6)}
-.req{color:var(--color-danger)}
+.req{color:var(--color-callout-danger-title)}
 .radios,.checks{display:flex;flex-wrap:wrap;gap:var(--space-8)}
 .chip-r{position:relative;cursor:pointer}
 .chip-r input{position:absolute;opacity:0;pointer-events:none}
