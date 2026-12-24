@@ -1,0 +1,241 @@
+/* 全局设置「存储位置」分类的样式。外壳在 settings.css，各分类各一个 settings-*.css，
+   由 js/pages/settings/index.js 按固定的先后一起挂上。数值与颜色一律引用 tokens.css（自动检查见 internal/web/next_styles_test.go）。 */
+
+/* ================= 存储位置（.ss-*） ================= */
+.ss {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ss-col {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--r-col);
+  padding: var(--pad-col) var(--sp-20) var(--sp-20);
+  background: var(--col);
+}
+.ss-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--sp-16);
+  row-gap: var(--sp-24);
+}
+.ss-f {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-label);
+  min-width: 0;
+}
+.ss-f.is-full {
+  grid-column: 1 / -1;
+}
+.ss-lb {
+  height: 18px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+}
+.ss-lb > span:first-child {
+  white-space: nowrap;
+  cursor: default;
+}
+.ss-sp {
+  flex: 1;
+}
+.ss-hr {
+  grid-column: 1 / -1;
+  display: block;
+  height: 1px;
+  margin: calc(0px - var(--sp-6)) 0;
+  background: var(--border);
+}
+.ss-same {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
+  font-weight: var(--fw-regular);
+  color: var(--warning-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+.ss-same .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.ss-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-hair);
+  flex: none;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--dur-state) var(--ease-std);
+}
+.ss-keep.is-mod .ss-dot {
+  opacity: 1;
+}
+.ss-pb {
+  height: var(--h-field);
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: 0 calc(var(--sp-6) - 1px) 0 var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--field);
+  border: 1px solid var(--border);
+  transition: border-color var(--dur-state) var(--ease-std), box-shadow var(--dur-state) var(--ease-std);
+}
+.ss-pb.is-pick {
+  cursor: pointer;
+}
+.ss-pb.is-pick:not([aria-disabled="true"]):hover {
+  border-color: var(--line-hover);
+}
+.ss-pb[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+.ss-pb > .ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted);
+}
+.ss-pt {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  color: var(--text);
+  white-space: nowrap;
+}
+.ss-pt .hd,
+.ss-pt .tl {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ss-pt .tl {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.ss-pt .hd {
+  flex-shrink: 1000;
+  color: var(--muted);
+}
+.ss-pt .hd:not(:empty) {
+  min-width: 1.6ch;
+}
+.ss-pb .k-btn-ico + .k-btn-ico {
+  margin-left: calc(0px - var(--sp-6));
+}
+/* Windows 安全中心排除项：和路径框一样的框，里面锁图标、状态那一句、一颗 28 高胶囊（草图 settings-storage.css 的 .ss-db） */
+.ss-db {
+  position: relative;
+  height: var(--h-field);
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: 0 calc(var(--sp-6) - 1px) 0 var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--field);
+  border: 1px solid var(--border);
+}
+.ss-db > .ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted);
+}
+.ss-ds {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-text);
+  line-height: var(--lh-small);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+.ss-ds.is-warn {
+  color: var(--warning-text);
+}
+.ss-def-btn,
+.ss-def-del {
+  flex: none;
+}
+/* 只加了一部分时框里两颗（「加入…」「撤销…」，草图 settings-storage.css 的 .ss-btn + .ss-btn）：挨着，框里的 gap 8 收成 4 */
+.ss-def-del {
+  margin-left: calc(0px - var(--sp-4));
+}
+/* 从联机页隧道报错里的「加入排除项…」跳过来：框外一圈强调色亮两下（--ring-key：隔一道底色再一圈强调色；
+   --dur-blink 1.2 秒，只动这一圈的透明度）。这一层盖住框的边框（inset -1），圆角同框 */
+.ss-db::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--r-block);
+  box-shadow: var(--ring-key);
+  opacity: 0;
+  pointer-events: none;
+}
+.ss-db.is-flash::after {
+  animation: ss-flash var(--dur-blink) var(--ease-std) 1;
+}
+@keyframes ss-flash {
+  0%, 100% { opacity: 0; }
+  18%, 62% { opacity: 1; }
+  40% { opacity: .2; }
+}
+.ss-keep {
+  grid-column: 1 / -1;
+}
+.ss-kr {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-14);
+  height: var(--h-field);
+}
+.ss-stp-wrap {
+  width: 136px;
+  flex: none;
+}
+.ss-pre {
+  display: flex;
+  gap: var(--sp-6);
+  flex-wrap: wrap;
+}
+.ss-save {
+  min-width: 84px;
+  padding: 0 var(--sp-18);
+}
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 存储位置：两栏网格改一栏；保留份数那一行折成「步进器 + 保存」一行、快捷预设另起一行 */
+html[data-narrow] .ss { flex: none; }
+html[data-narrow] .ss-col { flex: none; padding-left: var(--sp-12); padding-right: var(--sp-12); }
+html[data-narrow] .ss-grid { grid-template-columns: minmax(0, 1fr); }
+html[data-narrow] .ss-lb { height: auto; min-height: 18px; flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .ss-kr { height: auto; flex-wrap: wrap; row-gap: var(--sp-8); }
+html[data-narrow] .ss-stp-wrap { width: auto; flex: 1 1 128px; }
+html[data-narrow] .ss-save { order: 1; }
+html[data-narrow] .ss-pre { order: 2; flex: 1 1 100%; }

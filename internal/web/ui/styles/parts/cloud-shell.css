@@ -149,5 +149,5 @@ body.cs-on .pages { visibility: hidden; }
 .cs-spin { animation: cs-spin var(--dur-spin) linear infinite; }
 @keyframes cs-spin { to { transform: rotate(360deg); } }
 
-/* ---- 设置 → 云服务器：每行的「连接 / 切换」键（行样式在 pages/settings.css，这里只补键本身） ---- */
+/* ---- 设置 → 云服务器：每行的「连接 / 切换」键（行样式在 pages/settings-cloud.css，这里只补键本身） ---- */
 .sc-conn { flex: none; }

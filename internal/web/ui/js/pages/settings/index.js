@@ -12,7 +12,12 @@ import { createSlider } from "../../kit/slide.js";
 import { icon } from "../../lib/icons.js";
 import { styles as caseStyles } from "../../parts/case-share.js";
 
-export const styles = ["pages/settings.css", ...caseStyles];
+// 外壳一份、分类各一份，一进设置就全部挂上，先后固定：分类的样式不跟着点开的先后挂，层叠的次序才不会因人而异
+export const styles = [
+  "pages/settings.css", "pages/settings-appearance.css", "pages/settings-tunnels.css", "pages/settings-download.css",
+  "pages/settings-storage.css", "pages/settings-java.css", "pages/settings-remote.css", "pages/settings-cloud.css",
+  "pages/settings-ai.css", "pages/settings-about.css", ...caseStyles,
+];
 
 const SECS = [
   { id: "tunnels", label: "内网穿透", ic: "link", load: () => import("./tunnels.js") },
