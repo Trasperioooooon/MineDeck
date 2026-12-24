@@ -513,7 +513,8 @@ func rootHasLoaderInstaller(dir string) bool {
 // 安装器没带 --installServer 会打开图形窗口；MineDeck 启动时隐藏了窗口，状态又要等到 Done 才变成运行中，界面会一直停在「启动中」。
 // 登记成 Forge、NeoForge 的，报错指向选择构建，不指向「重新安装核心」：从 forge.jar 认来的服务器没有构建号，ReinstallBlock 会拦下；
 // 手动装好服务端也不改 LaunchTarget，再启动仍是安装器。选择构建会重新安装，并更新构建号和启动方式。
-// 登记成别的核心的（原版、「其他」等，启动文件后来被换成了安装器）没有「构建」这一项，只能请人把启动文件换回去。
+// 登记成别的核心的（原版、「其他」等）没有「构建」这一项，只能请人把启动文件换成服务端 jar。
+// 这类服务器有两种来历：启动文件后来被换成了安装器；或者接管时就没认出核心。说法要两种都讲得通，所以不说「换回原来的」。
 // 原文较长，另给一句短的提示：界面的提示框只放得下一句。
 func installerLaunchError(dir, launchTarget string, core mcsrc.Core) error {
 	if !strings.HasPrefix(launchTarget, "jar:") {
@@ -530,8 +531,8 @@ func installerLaunchError(dir, launchTarget string, core mcsrc.Core) error {
 			"启动文件是安装器，还没有装成服务端。请在「设置 → 启动与内存」的「构建」里选择构建")
 	}
 	return errhint.Wrap(
-		fmt.Errorf("启动文件是 Forge 或 NeoForge 安装器，还没有装成服务端。请把启动文件换回这台服务器原来的服务端 jar；要改用 Forge 或 NeoForge，先用安装器装好，再重新接管这个文件夹。"),
-		"启动文件是 Forge 或 NeoForge 安装器，不是服务端。请换回原来的服务端 jar")
+		fmt.Errorf("启动文件是 Forge 或 NeoForge 安装器，还没有装成服务端。安装器不能当服务端启动，请把启动文件换成这台服务器的服务端 jar。"),
+		"启动文件是 Forge 或 NeoForge 安装器，不是服务端。请换成服务端 jar")
 }
 
 // inspectJar 打开一个 jar，从清单和几个固定的文件里认出它是什么。
