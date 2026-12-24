@@ -9880,8 +9880,10 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     // 占着这台服务器，答复以前放开；对面半路断开的，真后端要过十几毫秒才发现、才放开，紧接着来的请求还会被挡住
     const why0 = fmUploadWhy(i, dest.parts), release = () => { delete f.uploading[i.name]; };
     if (why0) f.uploading[i.name] = why0;
-    const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs))); });
-    const parts = fmMultipart(raw, req.headers["content-type"]);
+    // 请求体没收完也会断（出错、取消都以 close 收场，不会再有 end）：算断开，和停在半路时断开的一样收尾
+    const cs = [];
+    const whole = await new Promise(r => { req.on("data", c => cs.push(c)); req.once("end", () => r(true)); req.once("close", () => r(false)); });
+    const parts = fmMultipart(Buffer.concat(cs), req.headers["content-type"]); // 收到一半的那个没有结尾的分界，不在里面
     const incoming = parts.map(part => { let rel; try { rel = decodeURIComponent(part.name); } catch { rel = ""; } return { segs: rel.split("/"), size: part.data.length, dir: false, part }; });
     const chk = fmCheckIn(dest, incoming);
     const pl = fmPlacer(dest, mode), saved = [], renamed = [];
@@ -9899,11 +9901,11 @@ async function filesHandler(state, req, res, p, m, seg, u) {
         size += data.length;
       }
     };
-    // 同真后端（instfiles.Upload）：收完一个放一个。停在半路时前几个已经放好了，断开、报错都不收回
-    const first = f.uploadHold ? chk.ok.slice(0, f.uploadHold) : [];
+    // 同真后端（instfiles.Upload）：收完一个放一个。断在请求体里、停在半路时前几个已经放好了，断开、报错都不收回
+    const first = !whole ? chk.ok : f.uploadHold ? chk.ok.slice(0, f.uploadHold) : [];
     put(first);
-    let cut = false, why = "";
-    if (f.uploadHold) {
+    let cut = !whole, why = "";
+    if (whole && f.uploadHold) {
       cut = await new Promise(r => { f.uploadGo = () => r(false); res.once("close", () => r(true)); });
       f.uploadGo = null;
       if (!cut) { why = f.uploadErr; f.uploadErr = ""; }

@@ -978,6 +978,35 @@ module.exports = {
     await t.state({ files: { busy: { [FORGE]: "" } } });
   },
 
+  "请求体还没发完就取消上传（大文件传到一半）：收完的那个留下，这台服务器照样放开，接着能传": async t => {
+    const page = await openFiles(t, FORGE);
+    const cdp = await t.ctx.newCDPSession(page);
+    const speed = bytes => cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: bytes });
+    await cdp.send("Network.enable");
+    await speed(200 * 1024);
+    await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", [
+      { name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("a") },
+      { name: "big.bin", mimeType: "application/octet-stream", buffer: Buffer.alloc(8 << 20) },
+    ]);
+    await waitDlg(page, "上传文件");
+    await page.click('#dialogs [data-key="ok"]');
+    const f = t.mock.state.files;
+    await t.until(() => f.uploading[FORGE] === "修改存档文件", "开始收了，占着这台服务器");
+    await t.until(async () => (await foot(page)).includes("正在上传"), "栏底下写着正在上传");
+    await page.waitForTimeout(500); // 小的那个收完了，大的要四十秒
+    t.eq([f.uploading[FORGE], f.uploads.length], ["修改存档文件", 0], "请求体还没收完");
+    await page.click('.fm-foot [aria-label="取消上传"]');
+    await t.until(() => !f.uploading[FORGE], "断开以后放开这台服务器", 3000);
+    await t.until(async () => (await names(page)).includes("a.txt"), "收完的那个在列表里");
+    t.eq([(await names(page)).includes("big.bin"), lastUpload(t).names, lastUpload(t).cut], [false, ["a.txt"], true], "没收完的不留");
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold") || "") === "", "「上传」能用了");
+    await speed(-1);
+    await settle(page);
+    await startUpload(t, page, ["c.txt"]);
+    await t.state({ files: { uploadHold: 0 } });
+    await t.until(async () => (await foot(page)).includes("已上传 1 个文件"), "接着又能传");
+  },
+
   "往根文件夹传着的时候进了别的文件夹：那里的按钮这时灰着，传完就能用": async t => {
     const page = await openFiles(t, FORGE);
     const hold = async () => (await page.getAttribute('.fm-acts [aria-label="新建文件夹"]', "data-hold")) || "";
