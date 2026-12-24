@@ -9347,7 +9347,7 @@ function fmDefaultTree(i) {
 }
 
 function newFilesState() {
-  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", failWhy: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, uploadHold: 0, uploadErr: "", uploadGo: null, saveAs: "", seq: 0, trashSeq: 0,
+  return { trees: {}, trash: {}, bak: {}, busy: {}, hold: false, failNext: "", failWhy: "", listMax: FM_LIST_MAX, uploadLimit: FM_UPLOAD_LIMIT, uploadHold: 0, uploadErr: "", uploadGo: null, uploading: {}, saveAs: "", seq: 0, trashSeq: 0,
     last: null, downloads: [], uploads: [] };
 }
 function filesMockState(state, b) {
@@ -9454,9 +9454,16 @@ function fmInto(state, i, parts) {
 // 整页的写被拦的原因（局域网没开修改、任务占着）
 function fmWriteHold(state, i) {
   if (fmLan(state) && !state.config.lanFilesWrite) return "开服电脑未允许局域网设备修改文件";
-  const busy = state.files.busy[i.name];
+  const busy = state.files.busy[i.name] || state.files.uploading[i.name];
   if (busy) return `正在${busy}，完成后方可修改文件`;
   return "";
+}
+// 往 parts 这个文件夹上传时占着这台服务器的什么（同 instfiles.Space.PlanUpload）：停着服时，往根文件夹、存档里传按「修改存档文件」占（代理端也是），
+// 往 mods、plugins 里传按「修改插件或核心文件」占，占着时别的写都被挡住；往别处传、开着服时只登记，不挡别的修改
+function fmUploadWhy(i, parts) {
+  if (fmRunning(i)) return "";
+  if (!parts.length || FM_WORLDS.has(parts[0])) return "修改存档文件";
+  return ["mods", "plugins"].includes(parts[0]) ? "修改插件或核心文件" : "";
 }
 function fmNameBad(v, sibs, self) {
   if (!v) return "请输入名称";
@@ -9868,6 +9875,9 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     const dest = look(u.searchParams.get("path") || "", { dir: true, readable: true }); if (!dest) return true;
     if (!intoOrErr(dest.parts)) return true;
     const mode = ["overwrite", "skip", "rename"].includes(u.searchParams.get("mode")) ? u.searchParams.get("mode") : "rename";
+    // 占着这台服务器，答复以前放开；对面半路断开的，真后端要过十几毫秒才发现、才放开，紧接着来的请求还会被挡住
+    const why0 = fmUploadWhy(i, dest.parts), release = () => { delete f.uploading[i.name]; };
+    if (why0) f.uploading[i.name] = why0;
     const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs))); });
     const parts = fmMultipart(raw, req.headers["content-type"]);
     const incoming = parts.map(part => { let rel; try { rel = decodeURIComponent(part.name); } catch { rel = ""; } return { segs: rel.split("/"), size: part.data.length, dir: false, part }; });
@@ -9900,7 +9910,8 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     if (pl.old.length) fmTrashPush(state, i, pl.old);
     f.uploads.push({ inst: i.name, path: dest.parts.join("/"), mode, names: (cut || why ? first : incoming).map(x => x.segs.join("/")), ...(cut ? { cut: true } : {}) });
     record("upload", { path: dest.parts.join("/"), mode });
-    if (cut) return true; // 对面已经断开，没有回答可给
+    if (cut) return setTimeout(release, 15), true; // 对面已经断开，没有回答可给
+    release();
     if (why) return err(res, 507, `已保存 ${saved.length} 个文件；${why}`), true;
     return ok(res, { saved, skipped, renamed, size, count: saved.length }), true;
   }

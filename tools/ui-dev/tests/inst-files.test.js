@@ -954,6 +954,43 @@ module.exports = {
     t.eq(await page.getAttribute(".px-ro", "data-tip"), "正在还原备份，完成后方可修改文件", "左下说为什么");
   },
 
+  "取消上传：传完的留下、没传完的不留，按钮马上能用（后端过一会儿才放开这台服务器，不会一直灰着）": async t => {
+    const page = await openFiles(t, FORGE);
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await page.click('.fm-foot [aria-label="取消上传"]');
+    await t.until(async () => (await foot(page)).includes("已取消上传，已完成的文件已保留"), "栏底下写着已取消");
+    await t.until(async () => (await names(page)).includes("a.txt"), "传完的那个在列表里");
+    t.eq([(await names(page)).includes("b.txt"), lastUpload(t).cut], [false, true], "没传完的不留");
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold") || "") === "", "「上传」能用了");
+    await settle(page);
+    await startUpload(t, page, ["c.txt"]);
+    await t.state({ files: { uploadHold: 0 } });
+    await t.until(async () => (await foot(page)).includes("已上传 1 个文件"), "接着又能传");
+
+    // 真有别的任务占着的：照样灰着，写着原因
+    await settle(page);
+    await startUpload(t, page, ["d.txt", "e.txt"]);
+    await t.state({ files: { busy: { [FORGE]: "还原备份" } } });
+    await page.click('.fm-foot [aria-label="取消上传"]');
+    await t.until(async () => (await foot(page)).includes("已取消上传"), "取消了");
+    await page.waitForTimeout(1800);
+    t.eq(await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold"), "正在还原备份，完成后方可修改文件", "别的任务占着：还是灰的");
+    await t.state({ files: { busy: { [FORGE]: "" } } });
+  },
+
+  "往根文件夹传着的时候进了别的文件夹：那里的按钮这时灰着，传完就能用": async t => {
+    const page = await openFiles(t, FORGE);
+    const hold = async () => (await page.getAttribute('.fm-acts [aria-label="新建文件夹"]', "data-hold")) || "";
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await page.click(`${row("config")} .fm-nm`);
+    await page.waitForSelector(row("fml.toml"));
+    await t.until(async () => (await hold()) === "正在修改存档文件，完成后方可修改文件", "上传占着：灰着");
+    await t.state({ files: { uploadHold: 0 } });
+    await t.until(async () => (await foot(page)).includes("已上传 2 个文件"), "传完了");
+    await t.until(async () => (await hold()) === "", "传完就能用了");
+    t.eq((await names(page)).includes("fml.toml"), true, "还在 config 里");
+  },
+
   "正在上传时离开先问：框照定好的样子；继续上传、Esc、点遮罩都留在原处，传完照常提示；传完以后再走不问": async t => {
     const page = await openFiles(t, FORGE);
     await goTabBtn(page, "console");
@@ -1091,10 +1128,14 @@ module.exports = {
 
   "编辑区有没保存的修改、又正在上传：一次一个框，先问修改；都答完才动手，留下时改的还在；只关编辑区不问上传": async t => {
     const page = await openFiles(t, FORGE);
+    // 往 config 里传：后端只登记、不挡别的修改，传着的时候照样能存（往根文件夹传时不行，见下一条）
+    await page.click(`${row("config")} .fm-nm`);
+    await page.waitForSelector(row("fml.toml"));
+    await settle(page);
     await startUpload(t, page, ["a.txt", "b.txt"]);
-    await page.click(`${row("eula.txt")} .fm-nm`);
+    await page.click(`${row("fml.toml")} .fm-nm`);
     await page.waitForSelector(".fm-ed .px-ed");
-    await page.fill(".px-ed", "eula=true\n# 改了\n");
+    await page.fill(".px-ed", "# 改了\n");
     await page.waitForSelector(".k-sbar.is-dirty");
 
     await goTabBtn(page, "console");
@@ -1104,32 +1145,68 @@ module.exports = {
     await waitDlg(page, "文件正在上传");
     await page.click('#dialogs .k-mask:not(.is-leave) [data-key="stay"]');
     await noDlg(page);
-    t.eq([await page.inputValue(".px-ed"), await page.locator(".k-sbar.is-dirty").count(), uploading(t)], ["eula=true\n# 改了\n", 1, true], "选了「不保存」又留下：改的还在，还在传");
+    t.eq([await page.inputValue(".px-ed"), await page.locator(".k-sbar.is-dirty").count(), uploading(t)], ["# 改了\n", 1, true], "选了「不保存」又留下：改的还在，还在传");
 
     // 只关编辑区：人还在这一页，不断上传，只问没保存的修改
     await page.click('.fm-acts [aria-label="关闭文件"]');
     await waitDlg(page, "有未保存的修改");
     await page.click('#dialogs [data-key="discard"]');
-    await page.waitForSelector(row("eula.txt"));
+    await page.waitForSelector(row("fml.toml"));
     await noDlg(page);
     t.ok(uploading(t), "关掉编辑区以后还在传");
     await t.until(async () => (await foot(page)).includes("正在上传"), "栏底下接着写进度");
 
     // 都选走：存上、断掉、离开
     await settle(page);
-    await page.click(`${row("eula.txt")} .fm-nm`);
+    await page.click(`${row("fml.toml")} .fm-nm`);
     await page.waitForSelector(".fm-ed .px-ed");
-    await page.fill(".px-ed", "eula=true\n# 存上\n");
+    await page.fill(".px-ed", "# 存上\n");
     await page.waitForSelector(".k-sbar.is-dirty");
     await goTabBtn(page, "console");
     await waitDlg(page, "有未保存的修改");
     await page.click('#dialogs [data-key="save"]');
     await waitDlg(page, "文件正在上传");
-    t.ok(!node(t.mock.state, FORGE, "eula.txt").text.includes("# 存上"), "后一个框还没答，先不存");
+    const saved = () => node(t.mock.state, FORGE, "config/fml.toml").text === "# 存上\n";
+    t.ok(!saved(), "后一个框还没答，先不存");
     await page.click('#dialogs .k-mask:not(.is-leave) [data-key="leave"]');
     await onTab(page, "console");
     await t.until(() => (lastUpload(t) || {}).cut === true, "上传断了");
-    t.ok(node(t.mock.state, FORGE, "eula.txt").text.includes("# 存上"), "修改存上了");
+    t.ok(saved(), "修改存上了");
+  },
+
+  "往根文件夹传着的时候存不了编辑（上传占着这台服务器）：直接保存、离开时选保存都没存成，留在原处，改的和上传都还在": async t => {
+    t.allowStatus(400); // 被挡住的两次保存
+    const page = await openFiles(t, FORGE);
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await page.click(`${row("eula.txt")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    await page.fill(".px-ed", "eula=true\n# 改了\n");
+    await page.waitForSelector(".k-sbar.is-dirty");
+    const kept = async what => {
+      t.eq([await page.inputValue(".px-ed"), await page.locator(".k-sbar.is-dirty").count(), uploading(t), await dlgTitle(page)], ["eula=true\n# 改了\n", 1, true, ""], `${what}：改的还在、还在传、没有别的框`);
+      t.ok(!node(t.mock.state, FORGE, "eula.txt").text.includes("# 改了"), `${what}：没有存进去`);
+      await onTab(page, "files");
+    };
+    const refused = async n => {
+      await t.until(async () => (await page.locator("#toasts .k-toast.is-err").count()) >= n, `第 ${n} 次报错`);
+      t.ok((await page.locator("#toasts .k-toast.is-err .k-toast-msg").last().textContent()).includes("正在修改存档文件"), "说清被什么占着");
+    };
+    await page.click(".k-sbar .k-btn-pri");
+    await refused(1);
+    await kept("直接保存");
+    await goTabBtn(page, "console");
+    await waitDlg(page, "有未保存的修改");
+    await page.click('#dialogs [data-key="save"]');
+    await waitDlg(page, "文件正在上传");
+    await page.click('#dialogs .k-mask:not(.is-leave) [data-key="leave"]');
+    await noDlg(page);
+    await refused(2);
+    await kept("离开时选保存");
+    // 传完就放开，再存就存得上
+    await t.state({ files: { uploadHold: 0 } });
+    await t.until(() => !uploading(t) && lastUpload(t) && !lastUpload(t).cut, "传完了");
+    await page.click(".k-sbar .k-btn-pri");
+    await t.until(() => node(t.mock.state, FORGE, "eula.txt").text.includes("# 改了"), "传完以后存上了");
   },
 
   "正在上传时点页头提示里的「改端口」：只问一次，选离开就到那一项、光标落好": async t => {
