@@ -104,7 +104,14 @@ for (const c of data.contributors.list) {
 }
 
 try {
-  data.docs = loadDocsModel({ here: HERE, repoRoot: REPO_ROOT, emit, tzHours: cfg.timezoneOffsetHours, log });
+  // 正文最宽约 720px，两倍屏用 1440 就够；转不出 WebP 时用原图
+  const emitImage = (abs, logical, buf) => {
+    const v = extname(abs) === '.png' && webpVariants([{ src: abs, widths: [1440] }]).get(abs).find((x) => x.w >= Math.min(1440, pngSize(buf).width));
+    const name = v ? logical.replace(/\.png$/, '.webp') : logical;
+    emit(name, v ? v.buf : buf);
+    return name;
+  };
+  data.docs = loadDocsModel({ here: HERE, repoRoot: REPO_ROOT, emit, emitImage, tzHours: cfg.timezoneOffsetHours, log });
 } catch (e) {
   console.error(e.message || e);
   process.exit(1);
