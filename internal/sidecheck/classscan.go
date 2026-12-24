@@ -79,7 +79,6 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 	// 2. Scan .class files safely within bounded memory/file budgets.
 	parsedClasses := map[string]ParsedClass{}
 	var totalClassBytes int64
-	allLegacyModsClientOnly := true
 	clientRefClasses := map[string]struct{}{}
 	unguardedClient := map[string]struct{}{}
 	isolatedClient := map[string]struct{}{}
@@ -116,16 +115,21 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 		if className == "" {
 			className = strings.TrimSuffix(f.Name, ".class")
 		}
-		parsedClasses[className] = pc
-
 		if pc.legacyModID != "" {
 			if sig.legacyModID == "" {
 				sig.legacyModID = pc.legacyModID
 			}
-			if !pc.sideOnlyClient {
-				allLegacyModsClientOnly = false
+			// Forge 跳过的入口也不应计入客户端引用占比，否则会误禁用同包的通用模组。
+			if pc.legacyClientSideOnly {
+				continue
+			}
+			// 其余入口逐个加载，只要一个被 @SideOnly(CLIENT) 剔除，专用服务端就无法加载这个 jar。
+			if pc.sideOnlyClient {
+				sig.legacyClientEntry = true
+				sig.HasClientEntrypointOnly = true
 			}
 		}
+		parsedClasses[className] = pc
 
 		isClientMixin := pc.HasMixinAnnotation && isDeclaredClientMixin(className, meta)
 		isClientStripped := pc.OnlyInClient || pc.EnvironmentClient || pc.EventBusSubscriberClient
@@ -162,9 +166,6 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 			sig.ServerClassCount++
 		}
 	}
-
-	// 旧版 Forge 只剔除 @SideOnly(CLIENT) 类。同包的主模组和子模组入口都被剔除时才能据此禁用整个 jar。
-	sig.HasClientEntrypointOnly = sig.legacyModID != "" && allLegacyModsClientOnly
 
 	// 2b. Propagate intra-JAR @OnlyIn(Dist.CLIENT) / @Environment(CLIENT) references:
 	// loading a stripped client class from an unguarded @Mod or common class throws RuntimeDistCleaner error on DEDICATED_SERVER.

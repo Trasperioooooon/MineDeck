@@ -13,7 +13,43 @@ import (
 
 	"minedeck/internal/modpack"
 	"minedeck/internal/ops"
+	"minedeck/internal/serverpack"
 )
+
+func TestModpackPortsCleanPaths(t *testing.T) {
+	forceLinuxPlatform(t)
+	caller := ops.Caller{Source: ops.SrcLAN, RemoteAdmin: true}
+	for _, tc := range []struct {
+		name, root, body string
+		override         bool
+	}{
+		{"overrides/./server.properties", "", "server-port=80\n", true},
+		{"overrides/sub/../server.properties", "", "server-port=80\n", true},
+		{"a/../velocity.toml", "", "bind = \":80\"\n", false},
+		{"srv/./config.yml", "srv", "listeners:\n- host: ':80'\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string][]byte{tc.name: []byte(tc.body)}
+			if tc.override {
+				files["modrinth.index.json"] = []byte(`{"formatVersion":1,"dependencies":{"minecraft":"1.20.1","forge":"47.4.29"},"files":[]}`)
+			} else {
+				prefix := tc.root
+				if prefix != "" {
+					prefix += "/"
+				}
+				files[prefix+"variables.txt"] = serverpack.RenderVariables("forge", "1.20.1", "47.4.29", "")
+				files[prefix+"mods/a.jar"] = []byte("jar")
+			}
+			p, err := modpack.Parse(makeStage3Zip(t, t.TempDir(), files))
+			if err != nil || p.Root != tc.root || (p.Format == modpack.FormatServer) == tc.override {
+				t.Fatalf("整合包识别错误：%+v %v", p, err)
+			}
+			if err := checkModpackPortsNonLocal(&cat{}, caller, p, 25565); ops.CodeOf(err) != 403 {
+				t.Errorf("化简后位于根目录的端口配置应返回 403，实际为 %v", err)
+			}
+		})
+	}
+}
 
 func TestModpackPortsDecodedNames(t *testing.T) {
 	forceLinuxPlatform(t)

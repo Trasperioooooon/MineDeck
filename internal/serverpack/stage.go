@@ -245,10 +245,13 @@ func cfWhy(why string) string {
 // 清单下载和覆盖文件共用落盘检查，避免一条路径在解压前已被下载写入。
 func (o *StageOptions) packPath(stageDir, rel string) string {
 	dest, err := stagePath(stageDir, rel)
-	if err == nil {
+	// LiteLoader 只在客户端运行，分发清单里的模组也要与完整客户端一样跳过。
+	first, _, _ := strings.Cut(rel, "/")
+	if err != nil {
+		o.logf("跳过名字不能用的文件：%s", rel)
+	} else if !strings.EqualFold(first, "mods") || !strings.EqualFold(path.Ext(rel), ".litemod") {
 		return dest
 	}
-	o.logf("跳过名字不能用的文件：%s", rel)
 	if o.OnSkip != nil {
 		o.OnSkip(rel)
 	}

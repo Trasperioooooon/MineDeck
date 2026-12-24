@@ -68,8 +68,14 @@ func TestSupplementResolvedCurseForge(t *testing.T) {
 		t.Fatalf("下载校验失败的模组应能补齐：%+v %v", list, err)
 	}
 	writeFiles(t, dir, map[string]string{"cf.jar": "wrong"})
-	if _, err := Supplement(t.Context(), list, dir, t.TempDir(), opt); err == nil || !strings.Contains(err.Error(), "校验值不符") {
+	if _, err := Supplement(t.Context(), list, dir, stage, opt); err == nil || !strings.Contains(err.Error(), "校验值不符") {
 		t.Fatalf("应拒绝错误的同名模组：%v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(stage, "mods", "cf.jar")); !os.IsNotExist(err) {
+		t.Errorf("校验失败后工作区不应保留该文件：%v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "cf.jar")); err != nil || string(b) != "wrong" {
+		t.Fatalf("不应修改本机来源文件：%q %v", b, err)
 	}
 	writeFiles(t, dir, map[string]string{"cf.jar": string(want)})
 	left, err := Supplement(t.Context(), list, dir, stage, opt)
@@ -92,5 +98,8 @@ func TestSupplementRechecksPrevious(t *testing.T) {
 	writeFiles(t, prev, map[string]string{"a.jar": "changed"})
 	if _, err := Supplement(t.Context(), list, "", stage, StageOptions{PriorMods: prev}); err == nil || !strings.Contains(err.Error(), "校验值不符") {
 		t.Fatalf("复用前应再次校验：%v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(stage, "mods", "a.jar")); !os.IsNotExist(err) {
+		t.Errorf("复用失败后工作区不应保留该文件：%v", err)
 	}
 }

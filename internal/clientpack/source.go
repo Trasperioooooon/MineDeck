@@ -76,6 +76,15 @@ func (s *Source) Close() error {
 	return s.archive.Close()
 }
 
+// FileLike 允许普通文件和仅带 ModeIrregular 的云同步文件。后者在 Windows 上
+// 即使跟随链接再查一次也可能保留 ModeIrregular。
+func FileLike(m fs.FileMode) bool { return m.Type()&^fs.ModeIrregular == 0 }
+
+// CloudFileModes 目录联接也可能只报 ModeIrregular，但跟随它查到的是目录。
+func CloudFileModes(typ, followed fs.FileMode) bool {
+	return typ.Type() == fs.ModeIrregular && FileLike(followed)
+}
+
 // 选中的根可以是联接，子目录逐段检查，元数据和游戏内容走相同规则。
 func (s *Source) check(n string) error {
 	if n == "." {
@@ -96,7 +105,7 @@ func (s *Source) check(n string) error {
 		}
 		if linkmode.IsLink(st.Mode()) {
 			if st.Mode().Type() == fs.ModeIrregular {
-				if followed, err := s.root.Stat(filepath.FromSlash(dir)); err == nil && followed.Mode().Type()&^fs.ModeIrregular == 0 {
+				if followed, err := s.root.Stat(filepath.FromSlash(dir)); err == nil && CloudFileModes(st.Mode(), followed.Mode()) {
 					continue
 				}
 			}
@@ -124,7 +133,7 @@ func (s *Source) read(n string, limit int64) []byte {
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || info.IsDir() || info.Size() < 0 || info.Size() > limit || info.Size() > s.budget {
+	if err != nil || !FileLike(info.Mode()) || info.Size() < 0 || info.Size() > limit || info.Size() > s.budget {
 		return nil
 	}
 	s.budget -= max(info.Size(), 4096)
@@ -189,7 +198,7 @@ func (s *Source) Visit(ctx context.Context, game string, accept func(string, boo
 		if e.IsDir() {
 			return nil
 		}
-		if e.Type()&^fs.ModeIrregular != 0 {
+		if !FileLike(e.Type()) {
 			return nil
 		}
 		if s.root != nil {

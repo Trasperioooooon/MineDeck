@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"strings"
 
+	"minedeck/internal/clientpack"
 	"minedeck/internal/winname"
 )
 
@@ -24,7 +27,14 @@ func hasMod(root *os.Root, base string, limit int64) bool {
 		return false
 	}
 	st, err := root.Lstat(base)
-	return err == nil && st.Mode().IsRegular() && st.Size() <= limit
+	if err != nil || !clientpack.FileLike(st.Mode()) {
+		return false
+	}
+	if st.Mode().Type() == fs.ModeIrregular {
+		followed, err := root.Stat(base)
+		return err == nil && clientpack.CloudFileModes(st.Mode(), followed.Mode()) && followed.Size() <= limit
+	}
+	return st.Size() <= limit
 }
 
 // Supplement 先沿用上一轮工作区里同名的模组，再从本次选择的文件夹补齐。
@@ -87,7 +97,9 @@ func Supplement(ctx context.Context, missing []Missing, dir, stage string, opt S
 			return nil, err
 		}
 		if !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), m.expectedSHA1) {
-			return nil, fmt.Errorf("%s 与整合包声明的校验值不符", base)
+			// 已存在的目标不会再次补入，校验失败的副本必须先清理。
+			mismatch := fmt.Errorf("%s 与整合包声明的校验值不符", base)
+			return nil, errors.Join(mismatch, os.Remove(dest))
 		}
 		added = added || root == local
 		limit -= written

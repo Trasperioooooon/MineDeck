@@ -57,11 +57,16 @@ func planWarnings(info serverpack.PackInfo, mods []SPMod, choices map[string]boo
 				continue
 			}
 			host := ""
-			switch strings.ToLower(d.ID) {
+			id := strings.ToLower(d.ID)
+			switch id {
 			case "minecraft":
 				host = info.MC
-			case "forge", "neoforge", "fabricloader", "fabric-loader":
-				if d.ID == string(info.Core) || info.Core == mcsrc.CoreFabric && strings.HasPrefix(d.ID, "fabric") {
+			case "forge", "neoforge":
+				if id == string(info.Core) {
+					host = info.Loader
+				}
+			case "fabricloader", "fabric-loader":
+				if info.Core == mcsrc.CoreFabric {
 					host = info.Loader
 				}
 			}
@@ -69,7 +74,7 @@ func planWarnings(info serverpack.PackInfo, mods []SPMod, choices map[string]boo
 				warn(m.File, "host-version", fmt.Sprintf("%s 要求 %s %s，当前为 %s", m.File, d.ID, d.Range, host))
 			}
 			if d.Kind == "incompatible" {
-				if v, ok := versions[strings.ToLower(d.ID)]; ok && (d.Range == "" || d.Range == "*" || v == d.Range || v != "" && (strings.HasPrefix(d.Range, "[") || strings.HasPrefix(d.Range, ">") || strings.HasPrefix(d.Range, "<")) && modcart.InRange(v, d.Range)) {
+				if v, ok := versions[id]; ok && (d.Range == "" || d.Range == "*" || v == d.Range || v != "" && (strings.HasPrefix(d.Range, "[") || strings.HasPrefix(d.Range, ">") || strings.HasPrefix(d.Range, "<")) && modcart.InRange(v, d.Range)) {
 					warn(m.File, "incompatible", fmt.Sprintf("%s 声明与 %s %s 不兼容", m.File, d.ID, v))
 				}
 			}
@@ -77,7 +82,8 @@ func planWarnings(info serverpack.PackInfo, mods []SPMod, choices map[string]boo
 	}
 	missing, stale, _ := modcart.CheckMods(enabled)
 	for _, d := range missing {
-		if sidecheck.IsBuiltinLoaderID(d.ID) {
+		// 分类时 fabric 可指加载器类型，依赖声明中的 fabric 则由 Fabric API 提供。
+		if sidecheck.IsBuiltinLoaderID(d.ID) && !strings.EqualFold(strings.TrimSpace(d.ID), "fabric") {
 			continue
 		}
 		warn(d.File, "missing-dependency", fmt.Sprintf("%s 缺少必需前置 %s", d.RequiredBy, d.ID))

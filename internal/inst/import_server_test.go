@@ -225,14 +225,17 @@ func TestImportServerWorldPropsLog(t *testing.T) {
 			pack, err := modpack.Parse(zipOf(t, map[string]string{
 				"variables.txt":     spcVariables,
 				"Map/level.dat":     "map",
-				"server.properties": tc.prefix + "level-name=Map\nonline-mode=false\nallow-flight=true\nenforce-secure-profile=false\n",
+				"server.properties": tc.prefix + "level-name=Map\nonline-mode=false\nallow-flight=true\nenforce-secure-profile=false\nmotd=Welcome\\nMap\ndifficulty=hard\ngamemode=creative\n",
 			}))
 			if err != nil {
 				t.Fatal(err)
 			}
 			i, dir := installedForge(t, "worldpack", "25570")
 			tk, ctx := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
-			req := CreateReq{Port: 25570, OnlineMode: false, AllowFlight: true, Whitelist: true}
+			req := CreateReq{Port: 25570, OnlineMode: false, AllowFlight: true, Whitelist: true, MOTD: "Welcome\nMap", Difficulty: "hard", Gamemode: "creative"}
+			if !tc.fromImport {
+				req.MOTD, req.Difficulty, req.Gamemode = "Other", "easy", "survival"
+			}
 			if err := applyServerPack(ctx, tk, len(createSteps), pack, req, i); err != nil {
 				t.Fatal(err)
 			}
@@ -244,6 +247,7 @@ func TestImportServerWorldPropsLog(t *testing.T) {
 			data := readFile(t, filepath.Join(dir, "server.properties"))
 			p := JavaProps([]byte(data))
 			if strings.Contains(data, ImportWorldPropsMarker) || p["level-name"] != "Map" || p["online-mode"] != "false" ||
+				p["motd"] != "Welcome\nMap" || p["difficulty"] != "hard" || p["gamemode"] != "creative" ||
 				p["allow-flight"] != "true" || p["enforce-secure-profile"] != "false" || p["white-list"] != "true" || p["server-port"] != "25570" {
 				t.Errorf("导入后的配置不符：%s", data)
 			}

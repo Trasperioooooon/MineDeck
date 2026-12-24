@@ -18,6 +18,7 @@ func TestLauncherManifests(t *testing.T) {
 		{"旧 MCBBS", FormatMCBBS, map[string]string{"manifest.json": meta, "overrides/mods/a.jar": "a"}},
 		{"HMCL", FormatHMCL, map[string]string{"modpack.json": `{"name":"测试"}`, "minecraft/pack.json": `{"jar":"1.20.1","libraries":[{"name":"net.minecraftforge:forge:1.20.1-47.4.29"}]}`, "minecraft/mods/a.jar": "a"}},
 		{"HMCL 更新包", FormatHMCLServer, map[string]string{"server-manifest.json": `{"addons":` + addons + `,"files":[{"path":"mods/a.jar"}]}`, "overrides/mods/a.jar": "a"}},
+		{"更新清单不充当版本描述", FormatHMCLServer, map[string]string{"server-manifest.json": `{"addons":` + addons + `,"files":[{"path":"mods/a.jar"}]}`, "overrides/mods/a.jar": "a", "mods/b.jar": "b"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, err := Parse(mkZip(t, tc.files))
@@ -48,6 +49,7 @@ func TestManifestNeedsInstalledVersion(t *testing.T) {
 	}{
 		{"没有同层模组", "X.json", `{"clientVersion":"1.20.1"}`, "overrides/mods/a.jar", false},
 		{"描述文件不同名", "other.json", `{"clientVersion":"1.20.1"}`, "mods/a.jar", true},
+		{"模组目录大小写", "X.json", `{"clientVersion":"1.20.1"}`, "MODS/a.jar", true},
 		{"普通配置", "X.json", `{"enabled":true}`, "mods/a.jar", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

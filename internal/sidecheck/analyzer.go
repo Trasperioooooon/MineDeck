@@ -199,6 +199,15 @@ func classifySingleCore(meta ModMetadata, sig ScanSignals, hint *IndexHint) ModR
 		Layer:       LayerDefaultKeep,
 	}
 
+	// 这是入口声明决定的加载失败。其他入口的服务端内容或整包依赖不能使该类重新可用。
+	if sig.legacyClientEntry {
+		rep.Disposition = DispositionClientOnly
+		rep.Confidence = "high"
+		rep.Layer = LayerL1
+		rep.Reasons = append(rep.Reasons, "旧版 Forge 需要加载标有 @SideOnly(CLIENT) 的模组入口")
+		return rep
+	}
+
 	// Effective server data check: ignore nested-only tag data (e.g. embedded client API tags)
 	// when the outer jar has zero data/, zero gameplay registrations, and signals client-only behavior
 	// (such as displayTest=IGNORE_ALL_VERSION + common mixins crashing on client classes).

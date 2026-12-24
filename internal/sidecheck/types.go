@@ -102,6 +102,7 @@ type ModMetadata struct {
 // ScanSignals 从 jar 的条目、class 常量池、注解和 mixin 配置里收集到的证据。
 type ScanSignals struct {
 	legacyModID              string   // 旧版 Forge 允许只在主类注解里写模组 ID
+	legacyClientEntry        bool     // 旧版 Forge 将尝试加载已被专用服务端剔除的入口
 	ServerDataDirs           []string `json:"serverDataDirs,omitempty"`
 	GameplayRegs             []string `json:"gameplayRegs,omitempty"`
 	ClientClassRefs          []string `json:"clientClassRefs,omitempty"`

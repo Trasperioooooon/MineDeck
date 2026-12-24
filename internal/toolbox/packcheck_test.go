@@ -115,6 +115,49 @@ func TestPackCheckBuiltinDependency(t *testing.T) {
 	}
 }
 
+func TestPackCheckFabricAPI(t *testing.T) {
+	jars := map[string][]byte{
+		"consumer.jar": spZip(t, map[string][]byte{"fabric.mod.json": []byte(`{"id":"consumer","depends":{"fabric":"*","mixinextras":"*"}}`)}),
+		"api.jar":      spZip(t, map[string][]byte{"fabric.mod.json": []byte(`{"id":"fabric-api","provides":["fabric"]}`)}),
+	}
+	s, v := checkPack(t, "1.20.4", "fabric-loader", "0.16.9", jars)
+	if len(v.Warnings) != 0 {
+		t.Fatalf("已启用 Fabric API 时不应提示缺失：%v", v.Warnings)
+	}
+	ws, err := s.CheckServerPack(SPPlanReq{Session: v.ID, Choices: map[string]bool{"api.jar": true}})
+	if err != nil || len(ws) != 1 || ws[0].Code != "missing-dependency" || ws[0].File != "consumer.jar" || !strings.HasSuffix(ws[0].Message, " fabric") {
+		t.Fatalf("禁用后应只提醒缺少 fabric：%v %v", ws, err)
+	}
+	delete(jars, "api.jar")
+	_, v = checkPack(t, "1.20.4", "fabric-loader", "0.16.9", jars)
+	if len(v.Warnings) != 1 || v.Warnings[0].Code != "missing-dependency" || !strings.HasSuffix(v.Warnings[0].Message, " fabric") {
+		t.Fatalf("未安装时应只提醒缺少 fabric：%v", v.Warnings)
+	}
+}
+
+func TestPackCheckLoaderIDCase(t *testing.T) {
+	for _, tc := range []struct{ mc, id, version, descriptor string }{
+		{"1.20.1", "Forge", "47.4.29", "META-INF/mods.toml"},
+		{"1.21.1", "NeoForge", "21.1.1", "META-INF/neoforge.mods.toml"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			body := fmt.Sprintf(`[[mods]]
+modId="consumer"
+[[dependencies.consumer]]
+modId=%q
+mandatory=true
+type="required"
+versionRange="[99,)"`, tc.id)
+			_, v := checkPack(t, tc.mc, strings.ToLower(tc.id), tc.version, map[string][]byte{
+				"consumer.jar": spZip(t, map[string][]byte{tc.descriptor: []byte(body)}),
+			})
+			if len(v.Warnings) != 1 || v.Warnings[0].Code != "host-version" {
+				t.Fatalf("应提示加载器版本不符：%v", v.Warnings)
+			}
+		})
+	}
+}
+
 func TestPackCheckLegacyForge(t *testing.T) {
 	jar := spZip(t, map[string][]byte{
 		"mcmod.info": []byte(`[{"modid":"legacy","version":"1"}]`),

@@ -22,9 +22,17 @@ type Profile struct {
 
 var release = regexp.MustCompile(`^(?:1\.\d{1,2}(?:\.\d+)?|[2-9]\d\.\d+(?:\.\d+)?)(?:-(?:pre|rc|snapshot-)\d+)?$`)
 
-func (p *Profile) assign(dst *string, value, label, source string) {
+func versionLiteral(value string) string {
 	value = strings.TrimSpace(value)
-	if value == "" || len(value) > 96 {
+	if len(value) > 96 {
+		return ""
+	}
+	return value
+}
+
+func (p *Profile) assign(dst *string, value, label, source string) {
+	value = versionLiteral(value)
+	if value == "" {
 		return
 	}
 	if *dst != "" {
@@ -57,10 +65,20 @@ func (p *Profile) component(id, ver, src string) {
 		core = mcsrc.CoreFabric
 	case "quilt", "org.quiltmc.quilt-loader":
 		core = "quilt"
-	case "legacyfabric", "cleanroom", "liteloader":
+	case "liteloader":
+		// LiteLoader 没有服务端。单独出现时保留它供后续报不支持，与主加载器并存时只用主加载器。
+		if p.Core == "" {
+			p.Core = "liteloader"
+			p.Loader = versionLiteral(ver)
+		}
+		return
+	case "legacyfabric", "cleanroom":
 		core = mcsrc.Core(strings.ToLower(id))
 	default:
 		return
+	}
+	if p.Core == "liteloader" {
+		p.Core, p.Loader = "", ""
 	}
 	if p.Core != "" && p.Core != core {
 		p.Conflict = fmt.Sprintf("加载器不一致（%s、%s）", p.Core, core)

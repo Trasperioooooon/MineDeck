@@ -4,10 +4,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
@@ -60,6 +62,9 @@ func TestLauncherVersionMatrix(t *testing.T) {
 		{"HMCL", `{"patches":[{"id":"game","version":"1.20.1"},{"id":"forge","version":"47.3.0"}]}`, "1.20.1", "forge", "47.3.0"},
 		{"HMCL 组件", `{"patches":[{"id":"game","version":"1.21.1"},{"id":"neoforge","version":"21.1.7"}]}`, "1.21.1", "neoforge", "21.1.7"},
 		{"旧 Forge", `{"libraries":[{"name":"net.minecraftforge:forge:1.12.2-14.23.5.2860"}]}`, "1.12.2", "forge", "14.23.5.2860"},
+		{"Forge 加 LiteLoader", `{"patches":[{"id":"game","version":"1.12.2"},{"id":"forge","version":"14.23.5.2860"},{"id":"liteloader","version":"1.12.2"}]}`, "1.12.2", "forge", "14.23.5.2860"},
+		{"先声明 LiteLoader", `{"patches":[{"id":"liteloader","version":"1.7.10"}],"libraries":[{"name":"net.minecraftforge:forge:1.7.10-10.13.4.1614"}]}`, "1.7.10", "forge", "10.13.4.1614"},
+		{"只有 LiteLoader", `{"clientVersion":"1.12.2","patches":[{"id":"liteloader","version":"1.12.2"}]}`, "1.12.2", "liteloader", "1.12.2"},
 		{"版本名不是游戏版本", `{"id":"养老 3.2.1","libraries":[{"name":"net.fabricmc:fabric-loader:0.16.9"}]}`, "", "fabric", "0.16.9"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
@@ -68,6 +73,23 @@ func TestLauncherVersionMatrix(t *testing.T) {
 				t.Fatalf("%+v", p)
 			}
 		})
+	}
+}
+
+func TestCloudClientFiles(t *testing.T) {
+	tree := fstest.MapFS{
+		"mods":                  {Mode: fs.ModeDir | fs.ModeIrregular},
+		"mods/a.jar":            {Mode: fs.ModeIrregular | 0o644},
+		"mods/b.jar.disabled":   {Mode: fs.ModeIrregular},
+		"mods/link.jar":         {Mode: fs.ModeSymlink},
+		"mods/device.jar":       {Mode: fs.ModeDevice},
+		"saves/Map/level.dat":   {Mode: fs.ModeIrregular},
+		"saves/Other/level.dat": {Mode: fs.ModeDir | fs.ModeIrregular},
+	}
+	sc := scanner{Source: &Source{tree: tree}, ctx: t.Context()}
+	sc.search(".", 0)
+	if len(sc.found) != 1 || sc.found[0].ModCount != 1 || sc.found[0].DisabledCount != 1 || sc.found[0].WorldCount != 1 {
+		t.Fatalf("云同步文件的模组或存档计数错误：%+v", sc.found)
 	}
 }
 
@@ -151,6 +173,10 @@ func TestExplicitParentAndConflict(t *testing.T) {
 	p := ParseProfile([]byte(`{"clientVersion":"1.20.1","libraries":[{"name":"net.minecraftforge:forge:1.19.2-43.1.0"}]}`))
 	if p.Conflict == "" {
 		t.Fatal("不能静默混用冲突声明")
+	}
+	p = ParseProfile([]byte(`{"patches":[{"id":"forge"},{"id":"liteloader"},{"id":"fabric"}]}`))
+	if p.Conflict == "" {
+		t.Fatal("LiteLoader 不能掩盖主加载器之间的冲突")
 	}
 }
 

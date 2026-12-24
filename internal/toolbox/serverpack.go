@@ -372,7 +372,7 @@ func (s *Service) AnalyzeServerPack(req SPAnalyzeReq) (SPStart, error) {
 		if !filepath.IsAbs(p) {
 			return SPStart{}, ErrBadRequest("请选择整合包文件")
 		}
-		if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
+		if st, err := os.Stat(p); err != nil || !clientpack.FileLike(st.Mode()) {
 			return SPStart{}, ErrBadRequest("找不到这个整合包文件")
 		}
 		packPath = p

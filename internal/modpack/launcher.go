@@ -35,7 +35,18 @@ type launcherMeta struct {
 	}
 }
 
-// HMCL 安装后会在版本目录保留分发清单。此时应读取同层的 mods、config，而不是重新下载原包。
+// HMCL 安装后会在版本目录保留分发清单。此时应读取同层的 mods、config。
+func (l zipLayout) installedClient(files []*zip.File, dir string) bool {
+	if lv := l[dir]; lv != nil {
+		for d := range lv.dirs {
+			if strings.EqualFold(d, "mods") {
+				return hasVersionProfile(files, dir)
+			}
+		}
+	}
+	return false
+}
+
 // 版本文件夹可能在压缩前改过名，限量读取同层 JSON，按内容识别版本描述。
 func hasVersionProfile(files []*zip.File, dir string) bool {
 	budget := indexSniffMax
@@ -44,7 +55,7 @@ func hasVersionProfile(files []*zip.File, dir string) bool {
 		if !ok || strings.Contains(base, "/") || !strings.HasSuffix(base, ".json") || !f.Mode().IsRegular() {
 			continue
 		}
-		if _, index := indexKind(base); index {
+		if _, index := indexKind(base); index || base == "server-manifest.json" {
 			continue
 		}
 		if f.UncompressedSize64 > 4<<20 {
@@ -137,6 +148,9 @@ func launcherIndex(file string, files []*zip.File, l zipLayout) (*Pack, error) {
 		if legacy && !bytes.Contains(raw, []byte(`"addons"`)) {
 			continue
 		}
+		if l.installedClient(files, dir) {
+			return nil, unrecognizedPackError()
+		}
 		var m launcherMeta
 		if err != nil || json.Unmarshal(raw, &m) != nil || legacy && len(m.Addons) == 0 {
 			if legacy {
@@ -197,12 +211,18 @@ func launcherIndex(file string, files []*zip.File, l zipLayout) (*Pack, error) {
 func applyLauncherFiles(p *Pack, m launcherMeta, files []*zip.File) error {
 	present := map[string]bool{}
 	for _, f := range files {
-		if rel, ok := strings.CutPrefix(zipNameOf(f), p.OverrideDirs[0]+"/"); ok && f.Mode().IsRegular() {
-			if present[winname.Fold(rel)] {
-				return fmt.Errorf("整合包内有重复的覆盖文件：%s", rel)
-			}
-			present[winname.Fold(rel)] = true
+		rel, err := EntryRel(f, p.OverrideDirs[0])
+		if err != nil {
+			return err
 		}
+		if rel == "" {
+			continue
+		}
+		key := winname.Fold(rel)
+		if present[key] {
+			return fmt.Errorf("整合包内有重复的覆盖文件：%s", rel)
+		}
+		present[key] = true
 	}
 	p.OverrideHashes = map[string]string{}
 	for _, f := range m.Files {

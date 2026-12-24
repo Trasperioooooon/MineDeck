@@ -180,6 +180,76 @@ func TestToolboxServerPackImportViaScan(t *testing.T) {
 	})
 }
 
+func TestImportWorldPropsCleanPaths(t *testing.T) {
+	for _, duplicate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("duplicate=%t", duplicate), func(t *testing.T) {
+			var buf bytes.Buffer
+			zw := zip.NewWriter(&buf)
+			add := func(name string, body []byte) {
+				t.Helper()
+				w, err := zw.Create(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.Write(body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			add("variables.txt", serverpack.RenderVariables("forge", "1.20.1", "47.4.29", ""))
+			add(serverpack.ReadmeName, []byte("说明"))
+			add("mods/a.jar", []byte("jar"))
+			add("Map/level.dat", []byte("map"))
+			add("a/../eula.txt", []byte("eula=true\n"))
+			add("././server-icon.png", makeStage3PNG(t, 64, 64))
+			if duplicate {
+				add("server.properties", []byte("level-name=Map\n"))
+				add("a/../server.properties", []byte("server-port=25570\nmotd=Hello\n"))
+			} else {
+				add("a/../server.properties", []byte("level-name=Map\n"))
+			}
+			if err := zw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			src := filepath.Join(t.TempDir(), "pack.zip")
+			if err := os.WriteFile(src, buf.Bytes(), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			pack, err := modpack.Parse(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			extra := modpack.InspectScan(pack)
+			if !extra.HasServerProps || !extra.EULA || extra.Icon == "" || !slices.Contains(extra.Files, "server.properties") ||
+				duplicate && (extra.Port != 25570 || extra.MOTD != "Hello") {
+				t.Errorf("扫描未采用解压后的路径：%+v", extra)
+			}
+			if editable, err := importWorldProps(t.Context(), pack, nil); err != nil || editable == duplicate {
+				t.Errorf("扫描时的可编辑状态错误：%v %v", editable, err)
+			}
+			if copied, err := importWorldProps(t.Context(), pack, &inst.CreateReq{AllowFlight: true}); err != nil || copied == duplicate || (pack.ZipPath == src) != duplicate {
+				t.Fatalf("导入副本错误：%v %v", copied, err)
+			}
+			if duplicate {
+				return
+			}
+			count := 0
+			_, err = modpack.ExtractServer(pack, nil, func(rel string, r io.Reader) error {
+				if rel == "server.properties" {
+					count++
+					b, err := io.ReadAll(r)
+					if err != nil || inst.JavaProps(b)["allow-flight"] != "true" {
+						t.Errorf("替换后的配置错误：%q %v", b, err)
+					}
+				}
+				return nil
+			})
+			if err != nil || count != 1 {
+				t.Fatalf("解压后的配置文件数量错误：%d %v", count, err)
+			}
+		})
+	}
+}
+
 func TestImportConvertedWorldProps(t *testing.T) {
 	for _, tc := range []struct {
 		name, original string
@@ -207,6 +277,11 @@ func TestImportConvertedWorldProps(t *testing.T) {
 				t.Fatalf("扫描时的设置判断错误：%v %v", editable, err)
 			}
 			req := &inst.CreateReq{OnlineMode: tc.online, AllowFlight: tc.flight}
+			wantMOTD := "MineDeck 服务器"
+			if !tc.online {
+				req.MOTD, req.Difficulty, req.Gamemode = "Welcome\n欢迎", "hard", "creative"
+				wantMOTD = req.MOTD
+			}
 			if copied, err := importWorldProps(ctx, pack, req); err != nil || copied != wantEditable || (pack.ZipPath != src) != wantEditable {
 				t.Fatalf("导入副本错误：%v %v", copied, err)
 			}
@@ -229,6 +304,14 @@ func TestImportConvertedWorldProps(t *testing.T) {
 				t.Fatal("导入副本未记录设置来源")
 			}
 			props := inst.JavaProps([]byte(files["server.properties"]))
+			if props["motd"] != wantMOTD || props["difficulty"] != req.Difficulty || props["gamemode"] != req.Gamemode {
+				t.Fatalf("简介、难度或游戏模式错误：%v", props)
+			}
+			for _, k := range []string{"difficulty", "gamemode"} {
+				if _, ok := props[k]; tc.online && ok {
+					t.Errorf("未指定时不应写入 %s", k)
+				}
+			}
 			if props["level-name"] != "Map" || props["online-mode"] != fmt.Sprint(tc.online) || props["allow-flight"] != fmt.Sprint(tc.flight) ||
 				!tc.online && props["enforce-secure-profile"] != "false" {
 				t.Fatalf("导入设置未生效：%v", props)

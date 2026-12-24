@@ -175,7 +175,7 @@ func parseLayout(zipPath string, files []*zip.File, layout zipLayout, outer bool
 
 // parseIndex 按找到的那份清单解析整合包。
 func parseIndex(zipPath string, loc *indexLoc, files []*zip.File, layout zipLayout) (*Pack, error) {
-	if lv := layout[loc.root]; lv != nil && lv.dirs["mods"] && hasVersionProfile(files, loc.root) {
+	if layout.installedClient(files, loc.root) {
 		return nil, unrecognizedPackError()
 	}
 	if loc.kind == FormatMrpack {
@@ -567,13 +567,12 @@ type overrideEntry struct {
 func overrideEntries(files []*zip.File, dirs []string) (ents []overrideEntry, total int64, err error) {
 	for _, prefix := range dirs {
 		for _, f := range files {
-			name := zipNameOf(f)
-			if !strings.HasPrefix(name, prefix+"/") || isZipDir(f, name) || !f.Mode().IsRegular() {
-				continue
-			}
-			rel, err := safeRelPath(strings.TrimPrefix(name, prefix+"/"))
+			rel, err := EntryRel(f, prefix)
 			if err != nil {
 				return nil, 0, err
+			}
+			if rel == "" {
+				continue
 			}
 			size := int64(f.UncompressedSize64)
 			if size < 0 || total+size < total {

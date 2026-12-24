@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"minedeck/internal/clientpack"
@@ -31,6 +32,54 @@ func TestStageClientFolderParents(t *testing.T) {
 		if b, err := os.ReadFile(filepath.Join(stage, rel)); err != nil || string(b) != want {
 			t.Errorf("父目录切换后 %s 内容错误：%q %v", rel, b, err)
 		}
+	}
+}
+
+func TestLiteLoaderConversion(t *testing.T) {
+	const parts = `[{"id":"game","version":"1.12.2"},{"id":"liteloader","version":"1.12.2"},{"id":"forge","version":"14.23.5.2860"}]`
+	only := clientpack.ParseProfile([]byte(`{"clientVersion":"1.12.2","patches":[{"id":"liteloader","version":"1.12.2"}]}`))
+	if _, err := ClientInfo(clientpack.Candidate{Profile: only}, true); err == nil {
+		t.Fatal("只有 LiteLoader 时不能转换")
+	}
+	for _, manifest := range []bool{false, true} {
+		t.Run(fmt.Sprintf("manifest=%t", manifest), func(t *testing.T) {
+			stage := t.TempDir()
+			var skipped []string
+			var err error
+			if manifest {
+				file := filepath.Join(t.TempDir(), "pack.zip")
+				b := zipBytes(t, map[string][]byte{
+					"mcbbs.packmeta":             []byte(`{"addons":` + parts + `}`),
+					"overrides/mods/main.jar":    []byte("jar"),
+					"overrides/mods/map.litemod": []byte("map"),
+				})
+				if err := os.WriteFile(file, b, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				p, info, e := InspectPack(file)
+				if e != nil || info.Core != "forge" || info.Loader != "14.23.5.2860" {
+					t.Fatalf("整合包加载器错误：%+v %v", info, e)
+				}
+				_, err = StagePack(t.Context(), p, stage, StageOptions{OnSkip: func(rel string) { skipped = append(skipped, rel) }})
+			} else {
+				root := t.TempDir()
+				writeFiles(t, root, map[string]string{"X.json": `{"patches":` + parts + `}`, "mods/main.jar": "jar", "mods/map.litemod": "map"})
+				cs, e := clientpack.Discover(t.Context(), root, true)
+				if e != nil || len(cs) != 1 || cs[0].Core != "forge" || cs[0].ModCount != 1 {
+					t.Fatalf("客户端加载器或模组数错误：%+v %v", cs, e)
+				}
+				skipped, err = StageClient(t.Context(), ClientSource{root, true, cs[0]}, stage, StageOptions{})
+			}
+			if err != nil || !slices.Contains(skipped, "mods/map.litemod") {
+				t.Fatalf("未忽略 LiteLoader 模组：%v %v", skipped, err)
+			}
+			if _, err := os.Stat(filepath.Join(stage, "mods", "map.litemod")); !os.IsNotExist(err) {
+				t.Errorf("不应写入 LiteLoader 模组：%v", err)
+			}
+			if _, err := os.Stat(filepath.Join(stage, "mods", "main.jar")); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

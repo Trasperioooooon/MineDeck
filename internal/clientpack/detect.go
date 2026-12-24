@@ -169,7 +169,12 @@ func (sc *scanner) inspect(dir string, entries []fs.DirEntry) {
 	// 版本目录可以被重命名，不能用 ZIP 文件名推断 Minecraft 版本。
 	var files []string
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".json") && len(files) < 64 {
+		// 分发清单的 addons 也能解析出加载器，但可能与已安装的版本不同。
+		low := strings.ToLower(e.Name())
+		if low == "server-manifest.json" || low == "manifest.json" || low == "modrinth.index.json" {
+			continue
+		}
+		if !e.IsDir() && strings.HasSuffix(low, ".json") && len(files) < 64 {
 			files = append(files, path.Join(dir, e.Name()))
 		}
 	}
@@ -213,7 +218,7 @@ func (sc *scanner) add(c Candidate, file, label, launcher string, p Profile, iso
 	c.Name, c.Launcher, c.Descriptor, c.Isolated = label, launcher, file, isolated
 	for _, d := range sc.list(path.Join(c.Game, "saves")) {
 		if linkmode.IsPlainDirEntry(d) && sc.check(path.Join(c.Game, "saves", d.Name(), "level.dat")) == nil {
-			if st, err := fs.Stat(sc.tree, path.Join(c.Game, "saves", d.Name(), "level.dat")); err == nil && st.Mode().IsRegular() {
+			if st, err := fs.Stat(sc.tree, path.Join(c.Game, "saves", d.Name(), "level.dat")); err == nil && FileLike(st.Mode()) {
 				c.WorldCount++
 			}
 		}
@@ -221,11 +226,24 @@ func (sc *scanner) add(c Candidate, file, label, launcher string, p Profile, iso
 	sc.found = append(sc.found, c)
 }
 
+// ZIP 的只读文件系统区分大小写，使用与识别时相同的目录名。
+func (sc *scanner) modsDir(dir string) string {
+	for _, e := range sc.list(dir) {
+		if linkmode.IsPlainDirEntry(e) && strings.EqualFold(e.Name(), "mods") {
+			return path.Join(dir, e.Name())
+		}
+	}
+	return path.Join(dir, "mods")
+}
+
 func (sc *scanner) mods(dir, mc string) Candidate {
 	c := Candidate{Game: dir}
 	count := func(folder string) {
 		for _, e := range sc.list(folder) {
-			if e.IsDir() || !e.Type().IsRegular() || !modinfo.IsJar(e.Name()) {
+			if !FileLike(e.Type()) || !modinfo.IsJar(e.Name()) {
+				continue
+			}
+			if e.Type() == fs.ModeIrregular && sc.check(path.Join(folder, e.Name())) != nil {
 				continue
 			}
 			if strings.HasSuffix(strings.ToLower(e.Name()), ".disabled") {
@@ -235,9 +253,10 @@ func (sc *scanner) mods(dir, mc string) Candidate {
 			}
 		}
 	}
-	count(path.Join(dir, "mods"))
+	mods := sc.modsDir(dir)
+	count(mods)
 	if LegacyMods(mc) {
-		count(path.Join(dir, "mods", mc))
+		count(path.Join(mods, mc))
 	}
 	return c
 }
@@ -352,7 +371,8 @@ func (sc *scanner) inferMods(game string, p *Profile) {
 	cores := map[string]bool{}
 	versions := map[string]bool{}
 	count := 0
-	for _, f := range sc.list(path.Join(game, "mods")) {
+	mods := sc.modsDir(game)
+	for _, f := range sc.list(mods) {
 		if count >= 64 || sc.budget <= 0 || sc.ctx.Err() != nil {
 			break
 		}
@@ -360,7 +380,7 @@ func (sc *scanner) inferMods(game string, p *Profile) {
 			continue
 		}
 		count++
-		b := sc.read(path.Join(game, "mods", f.Name()), 16<<20)
+		b := sc.read(path.Join(mods, f.Name()), 16<<20)
 		if len(b) == 0 {
 			continue
 		}

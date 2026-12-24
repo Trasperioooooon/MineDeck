@@ -235,7 +235,10 @@ func TestClientInvalidNamesSkipped(t *testing.T) {
 func TestInstalledHMCLVersionZip(t *testing.T) {
 	const cf = `{"manifestType":"minecraftModpack","minecraft":{"version":"1.20.1","modLoaders":[{"id":"forge-47.4.29","primary":true}]},"files":[]}`
 	const mr = `{"formatVersion":1,"dependencies":{"minecraft":"1.20.1","forge":"47.4.29"},"files":[]}`
+	const addons = `"addons":[{"id":"game","version":"1.20.1"},{"id":"forge","version":"47.4.29"}]`
 	for _, tc := range []struct{ prefix, name, index string }{
+		{"科技/", "mcbbs.packmeta", `{` + addons + `,"files":[{"path":"mods/main.jar"}]}`},
+		{"", "server-manifest.json", `{` + addons + `,"files":[{"type":"curse","projectID":1,"fileID":2}]}`},
 		{"科技/", "manifest.json", cf},
 		{"科技/", "modrinth.index.json", mr},
 		{"改名/", "manifest.json", cf},
@@ -245,10 +248,14 @@ func TestInstalledHMCLVersionZip(t *testing.T) {
 	} {
 		t.Run(tc.prefix+tc.name, func(t *testing.T) {
 			s, file, tm := spEnv(t)
+			mods := "mods/"
+			if tc.name == "server-manifest.json" {
+				mods = "Mods/"
+			}
 			blob := spZip(t, map[string][]byte{
 				tc.prefix + tc.name:            []byte(tc.index),
 				tc.prefix + "科技.json":          []byte(`{"id":"科技","patches":[{"id":"game","version":"1.21.1"},{"id":"fabric","version":"0.16.9"}]}`),
-				tc.prefix + "mods/main.jar":    validMinimalJar("main", "fabric"),
+				tc.prefix + mods + "main.jar":  validMinimalJar("main", "fabric"),
 				tc.prefix + "config/main.toml": []byte("installed"),
 			})
 			if err := os.WriteFile(file, blob, 0o644); err != nil {

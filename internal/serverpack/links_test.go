@@ -99,6 +99,25 @@ func TestFolderSourceLinks(t *testing.T) {
 	}
 }
 
+func TestClientModJunction(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{"mods/a.jar": "a", "data/file": "x"})
+	mods := filepath.Join(root, "mods")
+	mkJunction(t, filepath.Join(mods, "link.jar"), filepath.Join(root, "data"))
+	got, err := clientpack.Discover(t.Context(), root, true)
+	if err != nil || len(got) != 1 || got[0].ModCount != 1 {
+		t.Fatalf("目录联接不能计作模组：%+v %v", got, err)
+	}
+	r, err := os.OpenRoot(mods)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if hasMod(r, "link.jar", 1024) || !hasMod(r, "a.jar", 1024) {
+		t.Error("本地补齐应排除目录联接、保留普通文件")
+	}
+}
+
 // OneDrive 这类云同步的文件在 Windows 上报 ModeIrregular，和目录联接分不开，测试里造不出来：只测判断本身。
 func TestCloudFileModes(t *testing.T) {
 	for _, c := range []struct {
@@ -109,15 +128,17 @@ func TestCloudFileModes(t *testing.T) {
 		{"云同步的文件：跟过去还是它自己", fs.ModeIrregular, fs.ModeIrregular, true},
 		{"云同步的文件：跟过去是普通文件", fs.ModeIrregular, 0, true},
 		{"目录联接：跟过去是文件夹", fs.ModeIrregular, fs.ModeDir, false},
+		{"云同步目录", fs.ModeIrregular, fs.ModeDir | fs.ModeIrregular, false},
+		{"带链接标志的重解析点", fs.ModeIrregular | fs.ModeSymlink, 0, false},
 		{"符号链接", fs.ModeSymlink, 0, false},
 		{"设备", fs.ModeIrregular, fs.ModeDevice, false},
 		{"普通文件不走这一条", 0, 0, false},
 	} {
-		if got := cloudFileModes(c.typ, c.followed); got != c.want {
+		if got := clientpack.CloudFileModes(c.typ, c.followed); got != c.want {
 			t.Errorf("%s：%v", c.name, got)
 		}
 	}
-	if !fileLike(fs.ModeIrregular|0o644) || !fileLike(0o644) || fileLike(fs.ModeDir) || fileLike(fs.ModeSymlink) {
+	if !clientpack.FileLike(fs.ModeIrregular|0o644) || !clientpack.FileLike(0o644) || clientpack.FileLike(fs.ModeDir) || clientpack.FileLike(fs.ModeSymlink) {
 		t.Error("fileLike：普通文件和只带 ModeIrregular 的才算")
 	}
 }
