@@ -75,7 +75,7 @@ func TestRestoreWholeServerZipReplacesOnlyWorld(t *testing.T) {
 	if got := restoredTree(t, dir); !maps2Equal(got, want) {
 		t.Errorf("还原以后服务器文件夹里是\n%q\n应为\n%q", got, want)
 	}
-	if !consoleHas(m.insts["s"], "5 个") {
+	if !consoleHas(m.insts["s"], "另有 5 个文件") {
 		t.Errorf("控制台应说明有 5 个文件没有还原：%q", m.insts["s"].Console.Lines())
 	}
 }
@@ -100,7 +100,7 @@ func TestRestoreWrappedServerZipWithSeveralWorlds(t *testing.T) {
 	if got := restoredTree(t, dir); !maps2Equal(got, want) {
 		t.Errorf("还原以后服务器文件夹里是\n%q\n应为\n%q", got, want)
 	}
-	if i := m.insts["s"]; !consoleHas(i, "「我的服务器/lobby」") || !consoleHas(i, "5 个") {
+	if i := m.insts["s"]; !consoleHas(i, "「我的服务器/lobby」") || !consoleHas(i, "另有 5 个文件") {
 		t.Errorf("控制台应说明还原的是哪个世界、跳过了 5 个文件：%q", i.Console.Lines())
 	}
 }
@@ -222,6 +222,23 @@ func TestRestoreCreatesEmptyFolders(t *testing.T) {
 	}
 }
 
+// treeWithDirs 同 treeOf，另外列上文件夹（以斜杠结尾）。
+func treeWithDirs(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := treeOf(t, root)
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			rel, _ := filepath.Rel(root, p)
+			out[filepath.ToSlash(rel)+"/"] = ""
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 // addRawEntry 往备份 file 里再加一项，条目头照 h 原样写：符号链接、加了密码的、压缩方式不认识的，正常写不出来。
 func addRawEntry(t *testing.T, file string, h *zip.FileHeader) {
 	t.Helper()
@@ -273,7 +290,7 @@ func TestRestoreRefusalsLeaveEverythingUntouched(t *testing.T) {
 		msg   string
 	}{
 		{name: "没有世界", pack: map[string]string{"server.properties": "online-mode=true\n", "ops.json": "[]"}, msg: "没有找到世界"},
-		{name: "世界里只有空文件夹", pack: map[string]string{"world/": "", "world/datapacks/": "", "ops.json": "[]"}, msg: "世界「world」是空的"},
+		{name: "世界里只有空文件夹", pack: map[string]string{"world/": "", "world/region/": "", "ops.json": "[]"}, msg: "世界「world」是空的"},
 		{name: "主世界是空的，东西都在下界里", pack: map[string]string{"world/": "", "world_nether/level.dat": "n"}, msg: "世界「world」是空的"},
 		{name: "在用的世界没有 level.dat，插件里倒有一个",
 			pack: map[string]string{"server.properties": "level-name=main\n", "main/region/r.0.0.mca": "r", "plugins/Arena/map/level.dat": "模板"},
@@ -281,6 +298,21 @@ func TestRestoreRefusalsLeaveEverythingUntouched(t *testing.T) {
 		{name: "现在这个世界名的文件夹没有 level.dat，插件里倒有一个",
 			pack: map[string]string{"world/region/r.0.0.mca": "r", "plugins/Arena/map/level.dat": "模板"},
 			msg:  "有好几个世界（plugins/Arena/map、world）"},
+		{name: "在用的世界没有 level.dat，旁边留着和现在同名的旧世界",
+			pack: map[string]string{"server.properties": "level-name=main\n", "main/region/r.0.0.mca": "r", world: "旧的", "world/region/r.0.0.mca": "旧的"},
+			msg:  "有好几个世界（world、main）"},
+		{name: "外面一层和现在的世界同名，里面没有世界",
+			pack: map[string]string{"world/server.properties": "level-name=main\n", "world/mods/a.jar": "x", "world/ops.json": "[]"}, msg: "没有找到世界"},
+		{name: "外面一层和现在的世界同名，里面只有下界",
+			pack: map[string]string{"world/server.properties": "level-name=main\n", "world/mods/a.jar": "x", "world/main_nether/level.dat": "n"},
+			msg:  "只有「world/main_nether」，没有主世界"},
+		{name: "服务器文件夹里误放了一张地图，又没带世界",
+			pack: map[string]string{"srv/server.properties": "x=1\n", "srv/eula.txt": "eula=true\n", "srv/level.dat": "l", "srv/region/r.0.0.mca": "r"}, msg: "没有找到世界"},
+		{name: "同上，这个文件夹还和现在的世界同名",
+			pack: map[string]string{"world/server.properties": "x=1\n", "world/eula.txt": "eula=true\n", world: "l", "world/region/r.0.0.mca": "r"}, msg: "没有找到世界"},
+		{name: "两个只差大小写的文件夹里有同一个文件",
+			pack: map[string]string{"World/level.dat": "l", "World/region/r.0.0.mca": "A", "world/region/r.0.0.mca": "B"}, msg: "会还原到同一个位置"},
+		{name: "同一个位置既是文件又是文件夹", pack: map[string]string{world: "backup", "world/data": "x", "world/data/raids.dat": "x"}, msg: "会还原到同一个位置"},
 		{name: "好几个世界，名字都对不上", pack: map[string]string{"a/level.dat": "a", "b/level.dat": "b"}, msg: "有好几个世界（a、b）"},
 		{name: "两个只差大小写的世界", pack: map[string]string{"World/level.dat": "a", world: "b"}, msg: "有好几个世界"},
 		{name: "只有下界和末地", pack: map[string]string{"world_nether/level.dat": "n", "world_the_end/level.dat": "e"}, msg: "只有「world_nether」「world_the_end」，没有主世界"},
@@ -337,13 +369,13 @@ func TestRestoreRefusalsLeaveEverythingUntouched(t *testing.T) {
 			}
 			writeTree(t, backupDirOf("s"), map[string]string{"20190101-000000.zip": "更早的一份"})
 			setConfig(t, func(c *app.Config) { c.BackupKeep = 1 })
-			tree, list := treeOf(t, dir), backupFiles(t, m)
+			tree, list := treeWithDirs(t, dir), backupFiles(t, m)
 
 			err := m.RestoreBackup("s", file)
 			if err == nil || !strings.Contains(err.Error(), tc.msg) || !strings.Contains(err.Error(), "没有还原") && !strings.Contains(err.Error(), "备份内含") {
 				t.Fatalf("应当不还原并说明「%s」：%v", tc.msg, err)
 			}
-			if got := treeOf(t, dir); !maps2Equal(got, tree) {
+			if got := treeWithDirs(t, dir); !maps2Equal(got, tree) {
 				t.Errorf("服务器文件夹被动了：\n之前 %q\n之后 %q", tree, got)
 			}
 			if got := backupFiles(t, m); !slices.Equal(got, list) {
@@ -353,7 +385,7 @@ func TestRestoreRefusalsLeaveEverythingUntouched(t *testing.T) {
 	}
 }
 
-// 世界里没有还原的那几个文件加了密码、压缩方式不认识，不影响还原世界。
+// 世界外面、本来就不还原的文件加了密码、压缩方式不认识，不影响还原世界。
 func TestRestoreIgnoresUnreadableFilesOutsideWorld(t *testing.T) {
 	m, dir := tempInstance(t)
 	file := putBackup(t, map[string]string{"world/level.dat": "backup"})
@@ -491,6 +523,9 @@ func TestPlanWorldRestore(t *testing.T) {
 		{"包根的 server.properties 写的世界不在包里，再看现在的世界名", "world",
 			map[string]string{"server.properties": "level-name=gone\n", "world/level.dat": x, "creative/level.dat": x},
 			"world", []string{"world/level.dat"}, 2},
+		{"包根的 server.properties 写的世界还没生成过，只有数据包", "world",
+			map[string]string{"server.properties": "level-name=main\n", "main/datapacks/a.zip": x, "world/level.dat": x},
+			"world", []string{"world/level.dat"}, 2},
 		{"包根的 server.properties 大得不正常：当没有", "world",
 			map[string]string{"server.properties": "level-name=lobby\n#" + strings.Repeat("x", 64<<10), "lobby/level.dat": x, "world/level.dat": x},
 			"world", []string{"world/level.dat"}, 2},
@@ -511,6 +546,9 @@ func TestPlanWorldRestore(t *testing.T) {
 		{"同上，那一层误放了 level.dat", "survival",
 			map[string]string{"srv/server.properties": "level-name=world\n", "srv/level.dat": x, "srv/world/level.dat": x},
 			"srv/world", []string{"survival/level.dat"}, 2},
+		{"误放了 level.dat 的服务器文件夹，旁边还有别的东西", "survival",
+			map[string]string{"srv/server.properties": "level-name=world\n", "srv/eula.txt": x, "srv/level.dat": x, "srv/world/level.dat": x, "说明.txt": x},
+			"srv/world", []string{"survival/level.dat"}, 4},
 		{"文件夹名不是 UTF-8 的（有的工具按 GBK 写）", "我的世界", map[string]string{"\xce\xd2\xb5\xc4\xca\xc0\xbd\xe7/level.dat": x},
 			"\xce\xd2\xb5\xc4\xca\xc0\xbd\xe7", []string{"我的世界/level.dat"}, 0},
 		{"没存过盘、没有 level.dat", "world", map[string]string{"world/region/r.0.0.mca": x, "ops.json": x},
@@ -574,5 +612,29 @@ func TestPlanWorldRestore(t *testing.T) {
 				t.Errorf("认成 %q，解出 %q，跳过 %d 个；应为 %q，%q，%d 个", world.from, got, world.skipped, tc.from, tc.want, tc.skipped)
 			}
 		})
+	}
+}
+
+// Linux 上打的包里可以有两份只差大小写的 server.properties，服务端只认全小写的那一份：结果不能看它们在包里谁先谁后。
+// 写法一模一样出现两次的文件，是同一个文件打了两遍，照旧以后一个为准。
+func TestPlanWorldRestoreIgnoresEntryOrder(t *testing.T) {
+	lower, upper := [2]string{"server.properties", "level-name=lobby\n"}, [2]string{"Server.properties", "level-name=creative\n"}
+	worlds := [][2]string{{"lobby/level.dat", "旧的"}, {"lobby/level.dat", "新的"}, {"creative/level.dat", "x"}}
+	for _, entries := range [][][2]string{
+		append([][2]string{lower, upper}, worlds...),
+		append([][2]string{upper, lower}, worlds...),
+	} {
+		zr, err := zip.OpenReader(zipOrdered(t, entries))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { zr.Close() })
+		world, err := planWorldRestore(zr.File, "survival")
+		if err != nil {
+			t.Fatalf("%q：%v", entries[0][0], err)
+		}
+		if world.from != "lobby" || len(world.entries) != 2 || world.entries[1].name != "survival/level.dat" {
+			t.Errorf("%s 在前：认成 %q，解出 %d 项；应为 lobby、2 项", entries[0][0], world.from, len(world.entries))
+		}
 	}
 }

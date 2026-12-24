@@ -62,10 +62,11 @@ type backupPack struct {
 	dirs   map[string]bool      // 包里有的文件夹，含各级上级
 	levels map[string]string    // 直接装着 level.dat 的文件夹 → 包里的写法
 	props  map[string]*zip.File // 直接装着 server.properties 的文件夹 → 那个文件
+	eula   map[string]bool      // 直接装着 eula.txt 的文件夹
 }
 
 func readBackupPack(files []*zip.File) (*backupPack, error) {
-	p := &backupPack{dirs: map[string]bool{}, levels: map[string]string{}, props: map[string]*zip.File{}}
+	p := &backupPack{dirs: map[string]bool{}, levels: map[string]string{}, props: map[string]*zip.File{}, eula: map[string]bool{}}
 	for _, f := range files {
 		name, dir, err := packPath(f)
 		if err != nil {
@@ -97,7 +98,12 @@ func readBackupPack(files []*zip.File) (*backupPack, error) {
 			}
 			p.levels[key] = folder
 		case "SERVER.PROPERTIES":
-			p.props[key] = f
+			// Linux 上打的包里可能另有一份 Server.properties，服务端只认全小写的
+			if p.props[key] == nil || path.Base(name) == "server.properties" {
+				p.props[key] = f
+			}
+		case "EULA.TXT":
+			p.eula[key] = true
 		}
 	}
 	return p, nil
@@ -137,7 +143,7 @@ func packDir(p string) string {
 	return p[:max(strings.LastIndexByte(p, '/'), 0)]
 }
 
-// pickWorld 认出该还原哪个世界，返回它在包里的文件夹。先按名字找，都对不上时，包里恰好只有一个世界的就是它。名字依次是：
+// pickWorld 认出该还原哪个世界，返回它在包里的文件夹。先按名字找，都不在包里时，包里恰好只有一个世界的就是它。名字依次是：
 //  1. 包里的 server.properties 写的世界（见 packedLevel）：打包时在用的就是它；
 //  2. 现在的世界名：MineDeck 自己做的备份，没改过名字的都在这一步认出来。
 //
@@ -155,14 +161,15 @@ func (p *backupPack) pickWorld(level string) (string, error) {
 				return w, nil
 			}
 		}
-	}
-	// 名字对得上的文件夹在包里、只是没有 level.dat（还没存过盘，或者 level.dat 丢了），也算一个候选：
-	// 只有它的话就用它；还有别的世界的话，不能拿别的（比如插件自带的地图）顶替它
-	for _, name := range names {
-		if p.dirs[winname.Fold(name)] {
-			worlds = append(worlds, name)
-			break
+		if !p.hasChunks(name) {
+			continue
 		}
+		// 名字对得上，只是没有 level.dat（还没存过盘，或者 level.dat 丢了）：包里没有别的世界就用它；
+		// 有的话不能拿别的顶替它，哪怕那一个和现在的世界同名
+		if len(worlds) > 0 {
+			return "", errSeveralWorlds(append(worlds, name)...)
+		}
+		return name, nil
 	}
 	switch {
 	case len(worlds) > 1:
@@ -176,6 +183,17 @@ func (p *backupPack) pickWorld(level string) (string, error) {
 	}
 	return "", errors.New("备份里没有找到世界，没有还原")
 }
+
+// hasChunks 文件夹 dir 里直接有放区块的 region，或者 26.1 起的 dimensions：没有 level.dat 时靠这个认世界。
+// 不能只看有没有这个文件夹：外面那一层服务器文件夹也可能正好和世界同名。
+func (p *backupPack) hasChunks(dir string) bool {
+	k := winname.Fold(dir)
+	return !p.isServer(k) && (p.dirs[k+"/REGION"] || p.dirs[k+"/DIMENSIONS"])
+}
+
+// isServer 文件夹 k 是不是服务器文件夹：server.properties 和 eula.txt 都在。里面就算误放了 level.dat、region，也不是世界。
+// 只有 server.properties 的说不准：地图作者会把它放在世界里，让人照着设（见 insideWorld）。
+func (p *backupPack) isServer(k string) bool { return p.props[k] != nil && p.eula[k] }
 
 func errSeveralWorlds(names ...string) error {
 	shown := make([]string, len(names))
@@ -224,7 +242,7 @@ func (p *backupPack) onlyTop() string {
 func (p *backupPack) worlds() (worlds, dims []string) {
 	found := map[string]bool{}
 	for _, k := range slices.Sorted(maps.Keys(p.levels)) { // 排好序：报错里列出来的先后每次都一样
-		if p.insideWorld(k) {
+		if p.isServer(k) || p.insideWorld(k) {
 			continue
 		}
 		name, main := p.levels[k], mainWorldOf(k)
@@ -258,8 +276,8 @@ func mainWorldOf(k string) string {
 
 // insideWorld 文件夹 k 是不是套在包里另一个世界（或者它的下界、末地文件夹）里面。
 //
-// 既有 level.dat 又有 server.properties 的一层，也可能是误放了 level.dat 的服务器文件夹，里面套着的才是世界。
-// 这种不算套在里面，两边都当世界列出来：名字对不上时按有好几个世界办，不会拿整个服务器文件夹去换掉现在的世界。
+// 外面那一层既有 level.dat 又有 server.properties 的，也可能是误放了 level.dat 的服务器文件夹，里面套着的才是世界。
+// 这种不算套在里面：两边都当世界列出来，名字对不上时按有好几个世界办，不会拿整个服务器文件夹去换掉现在的世界。
 func (p *backupPack) insideWorld(k string) bool {
 	for k != "" {
 		k = packDir(k)
@@ -311,7 +329,41 @@ func (p *backupPack) take(from, level string) (*worldRestore, error) {
 	if files == 0 { // 只有空文件夹，或者东西都在下界、末地里：不能拿它换掉现在的
 		return nil, fmt.Errorf("备份里的世界「%s」是空的，没有还原", from)
 	}
+	if err := checkClash(r.entries); err != nil {
+		return nil, err
+	}
 	return r, nil
+}
+
+// checkClash 换名以后有没有撞在一起的：包里两个不同的文件落到同一个位置，解的时候后一个会悄悄盖掉前一个；
+// 同一个位置既是文件又是文件夹，要到删了旧世界以后才解不出来。Linux 上 World 和 world 可以是两个文件夹，合到一起就会这样。
+// 写法一模一样出现两次的，是同一个文件打了两遍，照旧以后一个为准。
+func checkClash(ents []restoreEntry) error {
+	taken := map[string]string{} // 落点 → 哪个文件要放在这里；要建文件夹的是空串
+	clash := func(name string) error {
+		return fmt.Errorf("备份里有不同的内容会还原到同一个位置（%s），没有还原", name)
+	}
+	for _, e := range ents {
+		dir := e.name
+		if !e.dir {
+			dir = packDir(e.name)
+			if prev, ok := taken[e.name]; ok && prev != e.f.Name {
+				return clash(e.name)
+			}
+			taken[e.name] = e.f.Name
+		}
+		for ; dir != ""; dir = packDir(dir) {
+			prev, ok := taken[dir]
+			if prev != "" {
+				return clash(dir)
+			}
+			if ok {
+				break // 上面几级已经记过
+			}
+			taken[dir] = ""
+		}
+	}
+	return nil
 }
 
 // checkReadable 加了密码的、压缩方式不认识的，标准库解不开。看文件清单就知道，不等删了旧世界才发现。
