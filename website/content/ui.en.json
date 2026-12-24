@@ -9,6 +9,11 @@
   "copy": "Copy",
   "copied": "Copied",
  "copyFail": "Could not copy. Select the text and copy it manually.",
+ "langHint": {
+  "p": "This site is also in English. The app itself is currently in Simplified Chinese only.",
+  "go": "Read in English",
+  "close": "Close and stay on the Chinese site"
+ },
   "phone": {
     "h": "This is a Windows program",
     "p": "This program cannot run on a phone. Open this address on a Windows PC to download it:",

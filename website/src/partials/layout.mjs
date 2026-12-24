@@ -28,7 +28,7 @@ ${alt('en', 'en')}
 ${ctx.preview ? '' : `<link rel="preload" href="${a('pixel.woff2')}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="${a('geist.woff2')}" as="font" type="font/woff2" crossorigin>${page.lang === 'en' ? '' : `
 <link rel="preload" href="${a('noto.woff2')}" as="font" type="font/woff2" crossorigin>`}`}
-<script>(function(){var d=document.documentElement;d.classList.add('js');try{var t=localStorage.getItem('md-theme');if(t==='light'||t==='dark')d.setAttribute('data-theme',t)}catch(e){}})()</script>
+<script>(function(){var d=document.documentElement;d.classList.add('js');try{var t=localStorage.getItem('md-theme');if(t==='light'||t==='dark')d.setAttribute('data-theme',t)${page.lang === 'zh' && !page.noAlt ? ";if(!localStorage.getItem('md-lang')&&!localStorage.getItem('md-lang-hint')&&!/^zh/i.test(navigator.language||'zh'))d.classList.add('ask-en')" : ''}}catch(e){}})()</script>
 <link rel="stylesheet" href="${a('style.css')}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="MineDeck">

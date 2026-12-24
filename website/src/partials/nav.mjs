@@ -35,5 +35,13 @@ export function nav(ctx) {
   <summary aria-label="${esc(L.menu)}">${icon('menu')}<span>${esc(L.menu)}</span></summary>
   <div class="menu-panel card">${menuDl}<nav class="nav nav-menu" aria-label="MineDeck">${links}</nav><div class="menu-row">${gh}<span class="menu-tools">${lang}${themeBtn}</span></div></div>
  </details>
-</div></header>`;
+</div></header>${langHint(ctx)}`;
+}
+
+/** 给浏览器不是中文的访客：中文页顶部一条英文提示，点叉以后不再出现（只记「不再提示」，不当成选了中文）。默认藏着，由 layout.mjs 行内脚本加的 ask-en 显示，不会先出现再跳动 */
+function langHint(ctx) {
+  const { page, L2 } = ctx;
+  if (page.lang !== 'zh' || page.noAlt) return '';
+  const H = L2.langHint;
+  return `<div class="lang-hint" lang="en"><div class="wrap"><p>${esc(H.p)}</p><a href="${ctx.link(page.urls.en)}" hreflang="en" data-set-lang="en">${esc(H.go)}</a><button type="button" data-hint-off aria-label="${esc(H.close)}">${icon('close')}</button></div></div>`;
 }

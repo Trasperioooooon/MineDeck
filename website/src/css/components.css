@@ -40,6 +40,15 @@
 @media (min-width:{{bp:md+1}}) and (max-width:{{bp:lg}}){.top{gap:var(--space-10)}.top-r{gap:var(--space-6)}.nav a{padding:var(--space-6)}}
 @media (min-width:{{bp:md+1}}) and (max-width:{{bp:nav}}){.gh-txt{display:none}.nav a{padding:var(--space-6) var(--space-5)}}
 
+/* 浏览器不是中文时的英文提示 */
+.lang-hint{display:none;background:var(--color-text);color:var(--color-surface);font-size:var(--fs-md)}
+.ask-en .lang-hint{display:block}
+.lang-hint .wrap{display:flex;align-items:center;gap:var(--space-6) var(--space-18);min-height:var(--size-tap)}
+.lang-hint p{margin:0;padding:var(--space-8) 0}
+.lang-hint a{font-weight:var(--fw-bold);white-space:nowrap;text-underline-offset:var(--space-4);padding:var(--space-10) 0}
+.lang-hint button{display:grid;place-items:center;width:var(--size-tap);height:var(--size-tap);margin-left:auto;border:0;background:none;color:inherit;cursor:pointer;flex:none}
+.lang-hint .icon{width:var(--size-legend);height:var(--size-legend);color:currentColor}
+
 /* 通栏色带 */
 .band-full{width:100%;padding:var(--space-64) 0}
 .band-hero{background:var(--color-bg);border-bottom:var(--border-hair) solid var(--color-divider);padding:var(--space-48) 0 var(--space-64)}
@@ -326,6 +335,9 @@ footer a:hover{color:var(--color-text)}
  .menu .gh-ico{min-height:var(--size-tap)}
 }
 @media (max-width:{{bp:sm}}){
+ .lang-hint .wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 var(--space-8);align-items:start}
+ .lang-hint p{padding:var(--space-10) 0 0}
+ .lang-hint a{grid-row:2;justify-self:start}
  .band-full,.sec{padding:var(--space-40) 0}
  .band-hero{padding:var(--space-32) 0 var(--space-40)}
  .top{gap:var(--space-8)}

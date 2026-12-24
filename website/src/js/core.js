@@ -24,6 +24,14 @@
     });
   });
 
+  // 英文提示上的叉：以后不再提示。不能写进 md-lang，否则之后打开英文页会被带回中文
+  $$('[data-hint-off]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      try { localStorage.setItem('md-lang-hint', 'off'); } catch (e) {}
+      doc.classList.remove('ask-en');
+    });
+  });
+
   // 外观深浅切换：默认跟随系统；点一次切到与当前相反的显式主题，再点切另一主题，第三次回到跟随系统
   var THEME_KEY = 'md-theme';
   var themeBtns = $$('[data-theme-toggle]');
