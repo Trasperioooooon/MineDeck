@@ -564,6 +564,12 @@ func TestPlanWorldRestore(t *testing.T) {
 			"maps/region", []string{"survival/level.dat", "survival/uid.dat", "survival/region/r.0.0.mca"}, 0},
 		{"子文件夹里的世界正好叫 dimensions", "survival", map[string]string{"maps/Dimensions/level.dat": x, "maps/Dimensions/dimensions/a/b/region/r.mca": x},
 			"maps/Dimensions", []string{"survival/level.dat", "survival/dimensions/a/b/region/r.mca"}, 0},
+		{"同上，旧版布局，去过下界", "survival",
+			map[string]string{"world/Dimensions/level.dat": x, "world/Dimensions/region/r.0.0.mca": x, "world/Dimensions/DIM-1/region/r.0.0.mca": x},
+			"world/Dimensions", []string{"survival/level.dat", "survival/region/r.0.0.mca", "survival/DIM-1/region/r.0.0.mca"}, 0},
+		{"同上，现在的世界和上一级文件夹同名", "world",
+			map[string]string{"world/Dimensions/level.dat": x, "world/Dimensions/region/r.0.0.mca": x, "world/Dimensions/DIM-1/region/r.0.0.mca": x},
+			"world/Dimensions", []string{"world/level.dat", "world/region/r.0.0.mca", "world/DIM-1/region/r.0.0.mca"}, 0},
 		{"没存过盘、没有 level.dat", "world", map[string]string{"world/region/r.0.0.mca": x, "ops.json": x},
 			"world", []string{"world/region/r.0.0.mca"}, 1},
 		{"同上，26.1 起的布局", "world", map[string]string{"world/dimensions/minecraft/overworld/region/r.0.0.mca": x, "ops.json": x},
@@ -652,6 +658,32 @@ func TestPlanWorldRestoreIgnoresEntryOrder(t *testing.T) {
 		}
 		if world.from != "lobby" || len(world.entries) != 2 || world.entries[1].name != "survival/level.dat" {
 			t.Errorf("%s 在前：认成 %q，解出 %d 项；应为 lobby、2 项", entries[0][0], world.from, len(world.entries))
+		}
+	}
+}
+
+// Windows 上的 server.properties 可以用反斜杠写世界名（worlds\\main）。包拿到 Linux 上还原时，那边不把反斜杠当分隔符，
+// 认世界和取文件要用同一种算法：只有一边当它是分隔符的话，世界认出来了，文件却一个都取不到。
+func TestPlanWorldRestoreBackslashLevelName(t *testing.T) {
+	for _, file := range []string{"worlds/main/level.dat", "worlds/main/region/r.0.0.mca"} {
+		world, err := planWorldRestore(packFiles(t, map[string]string{"server.properties": `level-name=worlds\\main` + "\n", file: "x"}), "survival")
+		if err != nil {
+			t.Errorf("%s：%v", file, err)
+		} else if want := "survival" + strings.TrimPrefix(file, "worlds/main"); len(world.entries) != 1 || world.entries[0].name != want {
+			t.Errorf("%s：应解出 %s，实际 %d 项", file, want, len(world.entries))
+		}
+	}
+}
+
+// 最后一道兜底：主世界里一个文件都没取到，不管前面怎么认出来的都不还原。不然旧世界整个删掉，却什么也没解出来。
+func TestTakeRefusesWorldWithoutFiles(t *testing.T) {
+	p, err := readBackupPack(packFiles(t, map[string]string{"world/": "", "world/region/": "", "world_nether/level.dat": "n", "ops.json": "[]"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range []string{"world", "gone"} {
+		if _, err := p.take(from, "world"); err == nil || !strings.Contains(err.Error(), "世界「"+from+"」是空的，没有还原") {
+			t.Errorf("%s 里没有主世界的文件，应当拒绝：%v", from, err)
 		}
 	}
 }

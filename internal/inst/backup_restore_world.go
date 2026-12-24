@@ -141,16 +141,14 @@ func packDir(p string) string {
 	return p[:max(strings.LastIndexByte(p, '/'), 0)]
 }
 
-// chunkWorld 区块文件（r.0.0.mca 这类）放在文件夹 dir 里时，是哪个世界的；dir 不是放区块的返回空串。
+// chunkWorld 区块文件（r.0.0.mca 这类）放在文件夹 dir 里时，是哪个世界的主世界；dir 不是放区块的返回空串。
 // 主世界的在「世界/region」里，26.1 起在「世界/dimensions/minecraft/overworld/region」里。都是 winname.Fold 的写法。
 func chunkWorld(dir string) string {
 	w, ok := strings.CutSuffix(dir, "/REGION")
 	if !ok {
 		return ""
 	}
-	if i := strings.LastIndex(w, "/DIMENSIONS/"); i >= 0 {
-		return w[:i]
-	}
+	w, _ = strings.CutSuffix(w, "/DIMENSIONS/MINECRAFT/OVERWORLD")
 	return w
 }
 
@@ -309,7 +307,8 @@ func (p *backupPack) take(from, level string) (*worldRestore, error) {
 		into[winname.Fold(from+s)] = level + s
 	}
 	r := &worldRestore{from: from}
-	depth := strings.Count(from, "/") + 1
+	files := 0                                          // 主世界里的
+	depth := strings.Count(winname.Fold(from), "/") + 1 // 世界名里的反斜杠也算分隔符，和 into 的写法一致
 	for _, e := range p.ents {
 		// 按段数切，不按字节数切：换大小写会改变个别字符的字节长度
 		segs := strings.SplitN(e.path, "/", depth+1)
@@ -327,12 +326,20 @@ func (p *backupPack) take(from, level string) (*worldRestore, error) {
 			if err := checkReadable(e.f); err != nil {
 				return nil, err
 			}
+			if folder == level {
+				files++
+			}
 		}
 		target := path.Join(folder, strings.Join(segs[depth:], "/"))
 		r.entries = append(r.entries, restoreEntry{f: e.f, name: target, dir: e.dir, checkSelf: e.dir})
 		if !slices.Contains(r.folders, folder) {
 			r.folders = append(r.folders, folder)
 		}
+	}
+	// 兜底：认出来的世界本来都有文件，走不到这里。留着它，是因为后面会先删掉旧世界，前面但凡认错一点、一个文件都没取到，
+	// 就成了旧世界删了、什么也没还原
+	if files == 0 {
+		return nil, fmt.Errorf("备份里的世界「%s」是空的，没有还原", from)
 	}
 	if err := checkClash(r.entries); err != nil {
 		return nil, err
