@@ -71,13 +71,13 @@
    "points": [
     "Modrinth .mrpack files import directly with core, version, and loader detection, skipping client-only files and listing them in the result.",
     "CurseForge .zip packs download automatically when your own CurseForge API key is entered; without a key, the import finishes and remaining mods are listed under Files not installed (没装上的文件) and unresolved text lists.",
-    "Files outside allowed hosts or lacking checksums do not fail the import; each item appears under Files not installed (没装上的文件) to Skip (跳过), Use local file (用本地文件代替), or Trust site and download (信任站点并下载)."
+    "Files outside allowed hosts or lacking checksums do not fail the import; each item appears under Files not installed (没装上的文件) to Skip (跳过), use a Local file (本地文件), or Trust download (信任下载)."
    ],
    "details": [
     "Upload limit is 4 GiB; the CurseForge API key is encrypted with Windows DPAPI in secrets.json.",
     "CurseForge files are sorted into mods, resourcepacks, shaderpacks, and datapacks; an optional Local source folder (本地来源文件夹) fills matching filenames automatically.",
     "Pending items persist in .minedeck/import-pending.json so handling can resume from the server detail view after restart (up to 500 items per batch).",
-    "Pre-built server packs extract into a new server, auto-detect the core, carry over safe performance and -D JVM flags from launch scripts or user_jvm_args.txt, and report filtered flags. Quilt is not currently supported."
+    "Pre-built server packs extract into a new server, auto-detect the core, carry over safe performance and -D JVM flags from launch scripts or user_jvm_args.txt, and report filtered flags. Server packs that ship only launch scripts but declare their loader and version in variables.txt or ServerPackCreator's manifest.json can also be imported directly, with the loader installed during import. Quilt is not currently supported."
    ],
    "placeholder": {
     "what": "Modpack import task page and Files not installed (没装上的文件) per-item resolver panel",
@@ -111,7 +111,7 @@
    "icon": "pack",
    "lead": "Bundle a stopped server into a single .mdpack file so another MineDeck installation can import and run it.",
    "points": [
-    "When stopped, choose Export handover pack (导出交接包…) from the card menu or header, selecting handover to a new host or copy for friends.",
+    "When stopped, choose Export handover pack (导出交接包…) from the ··· menu in the detail header and pick the purpose: Pass to next owner (交给下一任服主) or Share with a friend to host (分享给朋友开服).",
     "On the receiving PC, select Import handover pack (导入交接包) under New server (新建服务器), set a name and port, and start.",
     "Includes world saves, configs, mods, plugins, whitelist, ops, and ban lists while excluding logs and crash reports; the server jar is excluded by default and re-downloaded on import.",
     "Security notes: config files are packed verbatim (change reused passwords before exporting); mods and plugins execute on the receiver PC, so import packs from trusted sources only."
