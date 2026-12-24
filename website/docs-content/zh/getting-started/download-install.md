@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["下载", "安装", "SmartScreen", "Windows 已保护你的电脑", "SHA-256", "升级", "更新渠道", "AutoMCHUB"]
-updated: 2026-11-18
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -71,4 +71,4 @@ MineDeck 原名 AutoMCHUB，自 `v3.0.0` 起更名为 `MineDeck.exe`。旧版内
 1. 进入 **「设置 → 关于与其他」**，点击 **「检查更新」**。
 2. 检测到新版本后点击 **「下载更新」**，程序核对官方 `SHA256SUMS` 校验值；下载完成后点击 **「重启并更新」** 完成替换与重启。有服务器正在运行时会先询问，确认 **「停止服务器并更新」** 后保存存档、停止服务器再更新。
 
-相关文档：[新建服务器：从零创建](../server-setup/create-server.md)、[常见问题](../faq/general-faq.md)。
+相关文档：[新建服务器](../server-setup/create-server.md)、[常见问题](../faq/general-faq.md)。

@@ -6,12 +6,12 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Server Cores", "Vanilla", "Paper", "Purpur", "Leaves", "Folia", "Fabric", "NeoForge", "Forge", "Mohist", "Taiyitist", "Banner", "Velocity", "Waterfall", "26.x"]
-updated: 2026-11-18
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
 
-Under **「新建服务器 → 从零创建」** (New Server → Create from Scratch), MineDeck arranges 12 server cores into five groups: Vanilla, Plugin Servers, Modded Servers, Hybrid Servers, and Proxies. Select the core matching your gameplay, plugin, or mod needs.
+On the first step of the **「新建服务器」** (New Server) wizard, MineDeck places 12 server cores under four categories: **「原版」** (Vanilla), **「插件」** (Plugins), **「模组」** (Mods), and **「其他」** (Other: hybrid cores and proxies). The table below groups them into five by purpose. Select the core matching your gameplay, plugin, or mod needs.
 
 ## Overview of the 12 Server Cores {#core-table}
 
@@ -32,14 +32,14 @@ Selection guidance:
 ## Version Span and `26.x` Releases {#versions}
 
 - **Minecraft version range**: Creation supports **`1.12.2` through the latest release**, including year-based **`26.x`** versions.
-- **Version list differences**: Most cores list only versions with published loader builds. **`NeoForge` is the exception**: step 2 lists Mojang releases from `1.20.2` onward first, and warns during build selection if a version has no NeoForge build yet.
+- **Version list differences**: Most cores list only versions with published loader builds. **`NeoForge` is the exception**: its list shows every Mojang release from `1.20.2` onward, and a version that has no NeoForge build yet cannot be created.
 - **Independent proxy versions**: `Velocity` and `Waterfall` show their own proxy release versions (e.g., Velocity `3.4.0`), not Minecraft versions.
-- **Specific builds**: Step 3 selects the recommended build by default; expand **「高级：换一个构建」** (Advanced: Switch Build) to pick a specific build.
+- **Specific builds**: The wizard installs the latest build and has no separate build step; after creation, stop the server and change **「构建」** (Build) under its **「设置 → 启动与内存」** (Settings → Startup & Memory) to switch to an earlier build.
 
 ## Key Constraints Before Selecting a Core {#constraints}
 
 1. **ASCII-only paths for Mohist & Taiyitist (formerly Banner)**: During Create, Modpack Import, and Adopt Server, MineDeck rejects absolute paths containing Chinese or other non-ASCII characters (such as `D:\我的世界\MineDeck`) and reports the reason directly.
-2. **Proxy omissions**: `Velocity` and `Waterfall` have no Minecraft EULA or `server.properties`, and show Console, Plugins, Schedules, Settings → Launch & Memory, and Settings → Proxy Config (omitting Players, World & Backups, and Extensions). Proxy Config edits only the main files (`velocity.toml` / `forwarding.secret` or `config.yml`) and text files sitting directly inside a plugin folder, with a backup before each save; it is not a full file manager.
+2. **Proxy omissions**: `Velocity` and `Waterfall` have no Minecraft EULA or `server.properties`, and show Console, Connectivity, Plugins, Schedules, Settings → Launch & Memory, and Settings → Proxy Config (omitting Players, World & Backups, and Extensions). Proxy Config edits only the main files (`velocity.toml` / `forwarding.secret` or `config.yml`) and text files sitting directly inside a plugin folder, with a backup before each save; it is not a full file manager.
 3. **Official vs. China Mirror routes**: Paper, Purpur, Leaves, Folia, Mohist, Taiyitist, Velocity, and Waterfall **have no China mirror**. When version lists or downloads time out, switch **「下载源」** (Download Source: **「自动（推荐）」**, **「仅国内镜像」**, or **「仅官方源」**) under **「设置 → 下载与网络」** (Settings → Downloads & Network). See [Startup Failures and Java Version Mismatches](../troubleshooting/startup-and-java.md).
 
-Next step: [Create Server — From Scratch](./create-server.md).
+Next step: [Create a Server](./create-server.md).

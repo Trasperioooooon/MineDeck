@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Java", "JVM", "Memory", "JVM Arguments", "runtimes", "Java 8", "Java 17", "Java 21", "Java 25", "log4shell", "JAVA_HOME"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -32,23 +32,26 @@ When a version manifest declares `javaVersion`, MineDeck follows it; otherwise i
 1. On startup, MineDeck scans the Windows Registry, `JAVA_HOME`, `PATH`, and common install folders for existing `java.exe` binaries.
 2. Matching local installations are reused directly without duplicate downloads.
 3. When no local match exists, MineDeck downloads a portable runtime into `runtimes/java-<major>/` inside the MineDeck folder without altering system environment variables:
-   - Under **「自动（推荐）」** (Auto), MineDeck tries **Tsinghua TUNA Adoptium Mirror (verified against official Adoptium SHA-256) → Official Adoptium API → Mojang Runtime (via BMCLAPI)**. Requests to the Adoptium API wait at most 10 seconds; if unreachable, MineDeck skips both TUNA and Adoptium and uses the Mojang runtime directly.
-   - Under **「仅官方源」** (Official Only), MineDeck skips the Tsinghua TUNA mirror and downloads from official upstream sources directly.
+   - Portable Java comes from Adoptium (Eclipse Temurin). MineDeck first asks the official Adoptium API for the file name and SHA-256; whichever address the file is downloaded from, it must match the SHA-256 Adoptium publishes, and checksum files offered by mirrors are not used.
+   - With the download route set to **「自动（推荐）」** (Auto), MineDeck speed-tests four mirrors (Tsinghua University, Nanjing University, Lanzhou University, and the Henan Education and Research Network) together with the official Adoptium address, prefers the faster one, and switches automatically when the download stays too slow (versions after `v3.5.0-beta.7`; `v3.5.0-beta.7` and earlier use only the Tsinghua mirror and then fall back to official Adoptium).
+   - With **「仅国内镜像」** (China Mirrors Only), only those mirrors are used, and the official address is tried only after all of them fail; with **「仅官方源」** (Official Only), no mirror is used.
+   - If the official Adoptium API is unreachable, the checksum is taken from Adoptium's official release on GitHub and the mirrors remain usable. If the Adoptium path does not succeed, MineDeck falls back to the Mojang runtime (via the BMCLAPI mirror).
 
 ### Managing the Global Java List {#global-java}
 
-On the host PC, open **「设置 → Java 运行时」** (Settings → Java Runtimes; adding paths, uninstalling portable Java, and cleaning incomplete folders require host access) to inspect detected runtimes, rescan system Java, register a custom `java.exe` full path, or remove unused portable runtimes.
+On the host PC, open **「设置 → Java 运行时」** (Settings → Java Runtimes; downloading, adding paths, uninstalling portable Java, and cleaning incomplete folders require host access). The page has two columns, **「MineDeck 下载的 Java」** (Java Downloaded by MineDeck) and **「本机装的 Java」** (Java Installed on This PC): in the first, click **「下载 Java」** (Download Java) to fetch another major version in advance, re-download a runtime that fails to start, or uninstall unused portable runtimes and clean up incomplete folders; in the second, click **「重新扫描本机 Java」** (Rescan Local Java) or use **「添加 Java」** (Add Java) to register a custom `java.exe` full path.
 
 ## Switching Java and Tuning Memory Per Server {#per-server}
 
 Open a server's **「设置 → 启动与内存」** (Settings → Startup & Memory) tab:
 
-- **Java runtime**: Switch among local runtimes, downloaded portable runtimes, or trigger a fresh portable download (header alerts provide a direct shortcut when mods request a higher Java version).
-- **Memory allocation (`-Xmx`)**: Tune max heap via slider or numeric input against detected physical RAM (`1024 MB` minimum on existing servers; `512 MB` in the creation wizard).
-- **Extra JVM arguments**: Enter one flag per line (such as Aikar's Flags, G1GC flags, or `-javaagent`). **「实际启动参数预览」** (Actual Launch Command Preview) below displays the full effective command line including automatically added protection flags.
+- **「服务器 Java 版本」** (Server Java Version): Switch among local runtimes, runtimes MineDeck has downloaded, or another major version not downloaded yet (it is downloaded automatically on save); when installed mods require a higher Java version, the **「模组」** (Mods) tab shows a notice with a **「前往更换」** (Go Change) shortcut.
+- **「内存分配」** (Memory Allocation, `-Xmx`): Adjust max heap on a block grid, one block per `0.5 GB`, or type a value; the minimum is `0.5 GB` and the maximum is the memory currently available.
+- **「构建」** (Build): With the server stopped, switch to another build of the same game version.
+- **「JVM 参数」** (JVM Arguments): One advanced flag per line (such as G1GC flags or `-javaagent`); `-Xmx` and `-Xms` are generated from the memory allocation and need not be entered. Aikar's Flags can be applied in one click. Click **「查看实际启动参数」** (View Actual Launch Arguments) to view and copy the full effective command line, including automatically added protection flags.
 
 > [!SHOT]
-> Capture: Server Settings → Launch & Memory screen showing Java dropdown, RAM slider, Extra JVM Arguments input, and Actual Launch Command Preview
+> Capture: Server Settings → 启动与内存 screen showing the Memory Allocation grid, the Server Java Version dropdown, the JVM Arguments list, and the View Actual Launch Arguments entry
 > Recommended size: 1200×760
 
 ### Environment Isolation and Log4Shell Flags

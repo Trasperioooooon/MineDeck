@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["download", "install", "SmartScreen", "SHA-256", "upgrade", "AutoMCHUB", "release channel"]
-updated: 2026-11-18
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -71,4 +71,4 @@ Applying an update requires stopping all running servers.
 1. Open **「设置 → 关于与其他」** (Settings → About & Others) and click **「检查更新」** (Check for Updates).
 2. When a new version is found, click **「下载更新」** (Download Update); MineDeck verifies the download against official `SHA256SUMS`. Then click **「重启并更新」** (Restart & Update) to replace the executable and restart. If servers are running you are asked first; confirming **「停止服务器并更新」** (Stop Servers & Update) saves the worlds, stops the servers, and then updates.
 
-Next: [Create Server — From Scratch](../server-setup/create-server.md) and [FAQ](../faq/general-faq.md).
+Next: [Create a Server](../server-setup/create-server.md) and [FAQ](../faq/general-faq.md).
