@@ -6,13 +6,13 @@
  "start": {
   "h": "Quick start",
   "steps": [
-   "Launch MineDeck and open New server → From scratch (新建服务器 → 从零创建).",
-   "Choose a server type, game version, and build, set memory and port, accept the EULA, and create the server.",
+   "Launch MineDeck and click New server (新建服务器) in the bottom navigation.",
+   "Choose a server core and game version, set memory and port, accept the EULA (proxies have neither a port nor an EULA item), pick the connection method in the last step, and click Create server (创建服务器).",
    "Press Start after setup finishes. When the console prints <code>Done</code> with startup timing, the server is ready.",
-   "LAN players join via <code>host LAN IP:port</code>. For remote players, add a tunnel under Tunnels (内网穿透), bind it to the server, enable Start with server (跟随服务器启动), and share the public address."
+   "LAN players join via <code>host LAN IP:port</code>. For remote players, create a tunnel on the server's Connectivity (联机) tab (or in the last step of the creation wizard) and share the public address once the tunnel is running."
   ],
   "shot": {
-   "what": "From scratch wizard through Console displaying the Done startup line",
+   "what": "New server wizard through Console displaying the Done startup line",
    "size": "1440×900"
   }
  },
@@ -36,7 +36,7 @@
    { "id": "faq-crash", "q": "Startup failures and the console error banner", "a": "Check the error banner above the console first; it detects 13 common causes without AI (missing required mods, client-only mods, port busy, wrong Java). With AI configured, click Let AI analyse (让 AI 分析)." },
    { "id": "faq-ai", "q": "AI confirmation cards and cost limits", "a": "AI is optional and makes no network requests without an API key. Your chosen provider bills usage; daily token quotas can be set per feature. Edits and restarts require confirming a card, and in-game AI commands are limited to allowlisted players and commands." },
    { "id": "faq-friends", "q": "Client requirements for AI companions and music sharing", "a": "For AI companions, friends install the matching companion mod from the Download page into their client mods folder. For music sharing, server and friends need the same Simple Voice Chat version; the bridge mod installs on the server only." },
-   { "id": "faq-beta", "q": "Choosing between stable and beta releases", "a": "Use stable builds for regular hosting. Betas include unverified features and should run from a separate folder with world backups first; update channels can be switched under Settings → Updates and about (设置 → 更新与关于)." },
+   { "id": "faq-beta", "q": "Choosing between stable and beta releases", "a": "Use stable builds for regular hosting. Betas include unverified features and should run from a separate folder with world backups first; update channels can be switched under Settings → About and others (设置 → 关于与其他)." },
    { "id": "faq-smartscreen", "q": "Windows SmartScreen warning on first run", "a": "MineDeck.exe is unsigned, so SmartScreen may block launch. Verify the SHA-256 first, then click More info → Run anyway." },
    { "id": "faq-firewall", "q": "Allowing LAN friends through Windows Firewall", "a": "Choose Allow access when Windows Firewall prompts on first server launch so friends on the same LAN can connect." }
   ]
@@ -47,7 +47,7 @@
    "By default all files live alongside the exe in <code>servers</code>, <code>backups</code>, <code>runtimes</code>, <code>cache</code>, <code>logs</code>, <code>data</code>, <code>config.json</code>, <code>secrets.json</code>, and <code>tunnels.json</code>; UI preferences sit in <code>%LocalAppData%\\MineDeck</code>.",
    "Copy the program folder to move PCs. Because <code>secrets.json</code> and <code>tunnels.json</code> are encrypted with DPAPI for the current Windows user, re-enter credentials after moving and re-select portable Java if the path changed.",
    "Do not delete the <code>runtimes</code> folder; servers using portable Java require it to start.",
-   "Before uninstalling, turn off autostart under Settings → Startup and tray (设置 → 启动与托盘), then delete the program folder, <code>%LocalAppData%\\MineDeck</code>, and any custom server or backup folders."
+   "Before uninstalling, turn off Launch MineDeck at sign-in (开机自动启动 MineDeck) under Settings → About and others (设置 → 关于与其他), then delete the program folder, <code>%LocalAppData%\\MineDeck</code>, and any custom server or backup folders."
   ]
  },
  "limits": {
@@ -56,7 +56,7 @@
    "The app interface is in Chinese only, and builds are Windows 64-bit only.",
    "Paper, Purpur, and several other types download directly from official addresses with no China mirror; Forge and NeoForge installers still fetch some upstream artifacts.",
    "Backups and restores cover world saves only, excluding mods, plugins, and configs.",
-   "Stop all running servers before applying an update under Settings → Updates and about (设置 → 更新与关于).",
+   "Applying an update under Settings → About and others (设置 → 关于与其他) requires all running servers to stop first; MineDeck asks before stopping them.",
    "On Windows 10 (2004 or later), music sharing captures whole-system audio; per-app capture requires Windows 11."
   ]
  },

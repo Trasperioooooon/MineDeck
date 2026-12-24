@@ -6,15 +6,15 @@ since: v3.2.0
 beta: false
 featured: false
 tags: ["Replace World", "Existing World", "World Import", "World & Backups", "Restore Points", "Revert World", "Retry Recovery", "level.dat", "Singleplayer Save"]
-updated: 2026-11-18
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
 
 Import a downloaded map, a singleplayer save (a specific folder under `.minecraft\saves\`), or an older server world using two entry points:
 
-- **Create a new server**: Open **「新建服务器 → 用已有地图开服」** (Create Server → From Existing World). MineDeck scans the map first and pre-selects the matching Minecraft version and core instead of upgrading to the latest release.
-- **Replace an existing server's world save**: Open **「世界与备份 → 换地图」** (World & Backups → Replace World) and click **「导入并替换当前地图」** (Import and Replace Current World).
+- **Create a new server**: Open **「新建服务器 → 导入地图存档」** (New Server → Import Map Save). MineDeck scans the map first and pre-selects the version the map was saved in: the same version when the chosen core offers it, otherwise the closest newer version, rather than jumping to the latest release. The core defaults to Paper and can be changed. On the PC running MineDeck you can also click **「从启动器中查找」** (Find in Launchers) to list singleplayer saves from the official launcher, HMCL, PCL, and similar launchers and pick one directly.
+- **Replace an existing server's world save**: Open **「世界与备份 → 换地图」** (World & Backups → Replace World) and, under **「替换当前存档」** (Replace Current Save), drop in a map archive, or type the path of a map folder or ZIP and click **「检测」** (Detect).
 
 > [!NOTE]
 > **Selection and access rules**: On the host PC, you can pick an uncompressed world folder or a `.zip` archive; over Phone & LAN Remote Management, only `.zip` uploads (up to **8 GB**) are accepted. Map replacement, rollback, and restore-point deletion are human-only actions; AI Assistant and MCP can inspect status only.
@@ -34,23 +34,23 @@ MineDeck detects `level.dat` and standard Java world layouts regardless of folde
 
 ## Pre-Import Scan and Version Checks {#preview}
 
-After choosing a map, MineDeck displays a preview listing **last saved Minecraft version, dimensions, datapack/resource-pack clues, detected mod loader hints, target folders to replace, disk usage**, and **suggested server settings** (difficulty, gamemode, etc., unchecked by default).
+After choosing a map, MineDeck displays a preview listing **last saved Minecraft version, dimensions, datapack/resource-pack clues, and player progress**. After confirming the map, click **「下一步：核对计划」** (Next: Review Plan) and review **the folders to replace and the required space**, plus **「可同时调整的设置」** (Settings You Can Adjust Together: difficulty, gamemode, etc., unchecked by default).
 
 > [!SHOT]
-> Capture: 「世界与备份 → 换地图」pre-import preview showing detected version, dimensions, datapack clues, disk space, and the「我已了解上面需要确认的事项」「停服并导入」checkboxes
+> Capture: 「世界与备份 → 换地图」plan review showing detected version, dimensions, datapack clues, required space, the two switches「我已了解上述版本或存档提示」and「先停止服务器再替换地图」, and the「停服并导入」button
 > Recommended size: 1280×860
 
 Version comparison follows these rules:
 
-- **Map is newer than the server** (for example, importing a `26.3` map into a `1.21.11` server): Blocked in red. Create a matching server with **「用已有地图开服」** (From Existing World).
-- **Map is older / snapshot / loader mismatch**: Yellow warning requiring **「我已了解上面需要确认的事项」** (I Understand the Items Above). Starting the server upgrades older chunks permanently so older clients can no longer load them, and missing mods remove modded blocks and dimensions.
+- **Map is newer than the server** (for example, importing a `26.3` map into a `1.21.11` server): Blocked in red. Create a matching server with **「导入地图存档」** (Import Map Save).
+- **Map is older / snapshot / loader mismatch**: Yellow warning requiring the **「我已了解上述版本或存档提示」** (I Understand the Version or Save Notices Above) switch. Starting the server upgrades older chunks permanently so older clients can no longer load them, and missing mods remove modded blocks and dimensions.
 - **Drives without free-space telemetry**: An extra confirmation checkbox verifies sufficient disk space.
 
 ## Swap Flow, Singleplayer Saves, and Restore Points {#replace-flow}
 
 ### Swap Flow and Interruption Safeguards
 
-- With **「停服并导入」** (Stop Server and Import) checked, copying and verification run in a staging folder inside the server folder while the server stays online and cancelable via **「取消导入」** (Cancel Import).
+- When the server is running, turn on **「先停止服务器再替换地图」** (Stop the Server Before Replacing), click **「停服并导入」** (Stop Server and Import), and click **「停服并替换」** (Stop Server and Replace) in the confirmation dialog to begin (for a stopped server the two buttons read **「开始导入」** / Start Import and **「开始替换」** / Start Replacing). Copying and verification run in a staging folder inside the server folder while the server stays online, and the device that started the import can click **「取消换地图」** (Cancel Map Replacement).
 - During replacement, MineDeck sends save and stop commands; if the server does not stop within 2 minutes, the swap aborts and preserves the original world save without force-terminating the process.
 - After replacement, the server remains stopped pending first launch verification. The server core, Java, memory, port, `uid.dat`, whitelist, operators, mods/plugins, and extra worlds created by multi-world plugins stay unchanged.
 
@@ -62,12 +62,12 @@ Version comparison follows these rules:
 ### Rolling Back with Restore Points {#restore-points}
 
 > [!SHOT]
-> Capture: Restore point history cards at the bottom of「换地图」showing「恢复导入前的地图」and「删除恢复点」on the latest entry
+> Capture: The「恢复点」(Restore Points) list at the bottom of「换地图」showing「换回导入前的存档」and「删除恢复点」on the latest entry
 > Recommended size: 1280×560
 
 - Every completed replacement moves the previous world save (including Nether and End) into a Restore Point, which does not count toward backup retention caps and remains until you click **「删除恢复点」** (Delete Restore Point).
-- **Step-by-step rollback**: After multiple replacements, only the most recent restore point offers **「恢复导入前的地图」** (Restore Previous World), which also reverts settings applied by that import; older restore points become available after rolling back the latest one. The swapped-out active save remains alongside until deleted manually.
-- Servers created via **「用已有地图开服」** (From Existing World) have no previous save to revert to and provide **「删除恢复点」** (Delete Restore Point) only.
+- **Step-by-step rollback** (switching back and deleting restore points both require the server to be stopped): After multiple replacements, only the most recent restore point offers **「换回导入前的存档」** (Switch Back to the Pre-import Save; **「换回原存档」** in the confirmation dialog), which also reverts settings applied by that import; older restore points become available after rolling back the latest one. The swapped-out active save remains alongside until deleted manually.
+- Servers created via **「导入地图存档」** (Import Map Save) have no previous save to revert to and provide **「删除恢复点」** (Delete Restore Point) only.
 
 ### Power Loss or Forced Close Mid-Swap {#crash-recovery}
 

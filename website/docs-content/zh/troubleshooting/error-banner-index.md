@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["报错横幅", "控制台", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "端口被占", "缺少前置模组", "Java 版本不对", "JVM 参数不被支持"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -88,7 +88,7 @@ draft: false
 ## 8. JVM 参数不被支持 {#jvm-option}
 
 - **原文线索**：`Unrecognized VM option '...'` / `Unrecognized option:` + `Could not create the Java Virtual Machine`
-- **原因**：额外 JVM 参数中包含了当前 Java 版本不支持的 GC 开关或拼写错误的选项。
+- **原因**：JVM 参数中包含了当前 Java 版本不支持的 GC 开关或拼写错误的选项。
 - **处理方法**：打开 **「设置 → 启动与内存」**，删除日志中指出的无效 JVM 参数，或更换支持该参数的 Java 版本。
 
 ## 9. 端口被占 {#port-in-use}
@@ -96,9 +96,9 @@ draft: false
 - **原文线索**：`**** FAILED TO BIND TO PORT`、`Address already in use`、`java.net.BindException`、`Unable to initialize query/rcon`
 - **原因**：上次进程未退出、多台服务器共用同一端口且同时启动，或被本机其他软件/系统保留区间占用。日志中若出现 `Unable to initialize query` 或 `Unable to initialize rcon` / `RCON`，被占用的是查询端口或 RCON 端口，而非游戏连接端口。
 - **处理方法**：改端口按钮位于页头的启动失败提示区，不在横幅中：
-  - 被 MineDeck 内其他服务器占用且计算出了空闲端口时，页头显示 **「改成 N 并启动」**，点击后会修改 `server-port`（界面称「服务器端口」）并启动，好友须使用新连接地址。
+  - 被 MineDeck 内其他服务器占用且计算出了空闲端口时，页头显示 **「改为 N 并启动」**，点击后会修改 `server-port`（界面称「服务器端口」）并启动，好友须使用新的联机地址。
   - 被外部程序占用或无建议端口时，页头显示 **「改端口」**，点击后跳转 **「设置 → 常用」** 修改端口（或先关闭占用端口的程序）。
-  - 查询端口或 RCON 端口冲突时，在 **「设置 → 常用」** 中修改 `query.port` 或 `rcon.port`，游戏连接地址保持不变。
+  - 查询端口或 RCON 端口冲突时，在 **「设置 → 常用」** 中修改 `query.port` 或 `rcon.port`，游戏的联机地址保持不变。
 
 ## 10. 内存不够 {#out-of-memory}
 
@@ -108,7 +108,7 @@ draft: false
 - **处理方法**：
   - 无法分配堆内存导致无法启动：在 **「设置 → 启动与内存」** 调小最大内存（低于本机当前可用物理内存 `1–2 GB`），或关闭其他占用内存的程序。
   - 运行中出现 `Java heap space`：适当提高最大内存（大型模组服通常需 `6144–8192 MB`）。
-  - 出现 `Metaspace`：在额外 JVM 参数中移除 `-XX:MaxMetaspaceSize` 类上限参数并适当增大总内存。
+  - 出现 `Metaspace`：在 JVM 参数中移除 `-XX:MaxMetaspaceSize` 类上限参数并适当增大总内存。
 
 ## 11. 卡死被看门狗关掉 {#watchdog}
 

@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["In-Game AI", "@AI", "/私", "/问", "/额度", "/帮助", "Command Templates", "Whitelisted Commands", "Rate Limit", "Anti-Spam"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -20,7 +20,7 @@ On non-proxy servers (**Velocity and Waterfall exclude this tab because they hav
 
 ## Chat Prefix and Built-In Options {#usage}
 
-The default prefix is `@AI` (case-insensitive, also matching full-width `＠AI`), configurable under **「触发前缀」** (Trigger Prefix) with extra keywords under **「别名（可以不填）」** (Aliases, Optional).
+The default prefix is `@AI` (case-insensitive, also matching full-width `＠AI`), configurable under **「触发前缀」** (Trigger Prefix) with extra keywords under **「别名」** (Aliases).
 
 Players type commands in game chat:
 
@@ -36,7 +36,7 @@ Players type commands in game chat:
 
 In-game command execution is gated by two layers:
 
-1. **Player Allowlist (**「能让 AI 执行命令的玩家」**)**: Only checked usernames can trigger commands or command [AI Companions](./companion-mod.md); unchecked players can ask text questions only. When `online-mode=false`, offline usernames can be spoofed; an **「开启白名单」** (Enable Whitelist) warning card appears when whitelisting is off.
+1. **Player Allowlist (**「能执行命令的玩家」**)**: Only checked usernames can trigger commands or command [AI Companions](./companion-mod.md); unchecked players can ask text questions only. When `online-mode=false`, offline usernames can be spoofed; an **「开启白名单」** (Enable Whitelist) warning card appears when whitelisting is off.
 2. **Command Templates (**「命令模板」**)**: Toggle safe command categories individually; generated commands pass strict parameter validation before reaching the console:
    - **Enabled by default**: time, weather, teleport self, self status effects, set own spawnpoint, locate structure/biome, `list`.
    - **Disabled by default**: change own gamemode, give self items, change world difficulty, reveal world seed.
@@ -56,8 +56,8 @@ Default limits (`0` disables a limit):
 | **Concurrency & queue** | `1 active, up to 3 queued` | Requests beyond the queue cap are rejected |
 
 > [!SHOT]
-> Capture: Bottom of「扩展 → 游戏内 AI」showing「识别测试」and expanded「高级识别」with「填入示例」「识别」and parsed output table
+> Capture: The「识别测试」view of「扩展 → 游戏内 AI」with「高级识别」below it, showing「填入示例」「识别」and parsed output table
 > Recommended size: 1280×720
 
 > [!TIP]
-> If chat-formatting plugins modify log lines so default matching fails, paste a console log line into **「识别测试」** (Pattern Tester) at the bottom of the page and click **「识别」** (Recognize) or **「填入示例」** (Fill Sample) to inspect the auto-detected format (`原版 / Fabric / Quilt`, `Paper / Purpur`, `Forge / NeoForge`, or `自定义正则`). To adjust rules, expand **「高级识别」** (Advanced Recognition) to toggle **「放宽名字规则」** (Relax Name Rules), **「不看线程名」** (Ignore Thread Name), or set **「自定义正则（可以不填）」** (Custom Regex); testing does not modify saved settings.
+> If chat-formatting plugins modify log lines so default matching fails, switch to the **「识别测试」** (Pattern Tester) view at the top of the page, paste a console log line, and click **「识别」** (Recognize) or **「填入示例」** (Fill Sample) to inspect the auto-detected format (`原版 / Fabric / Quilt`, `Paper / Purpur`, `Forge / NeoForge`, or `自定义正则`). To adjust rules, use **「高级识别」** (Advanced Recognition) below in the same view to toggle **「放宽名字规则」** (Relax Name Rules), **「忽略线程名」** (Ignore Thread Name), or set **「自定义正则」** (Custom Regex); testing does not modify saved settings.

@@ -29,12 +29,12 @@
    "points": [
     "Default mapping: Java 8 before 1.17, 16 for 1.17.x, 17 for 1.18 to 1.20.4, 21 for 1.20.5 to 1.21.x, and 25 from 26.1 on (version metadata takes precedence).",
     "Portable Java runtimes are saved in runtimes/java-{major}/ inside the program folder without altering system environment variables or existing Java installs.",
-    "Each server can switch Java under Settings → Startup and memory (设置 → 启动与内存); modpacks declaring a newer Java trigger a notice without blocking launch."
+    "Each server can switch Java under Settings → Startup and memory (设置 → 启动与内存); installed mods requiring a newer Java trigger a notice without blocking launch."
    ],
    "details": [
     "Scans the Windows registry, JAVA_HOME, PATH, and common install folders in the background at startup.",
-    "Download order: Tsinghua TUNA Adoptium mirror, Adoptium official API, then Mojang official runtime. Selecting Official under Settings → Download and network (设置 → 下载与网络) skips the TUNA mirror.",
-    "Under Settings → Java runtimes (设置 → Java 运行时), you can rescan, register a local java.exe, or uninstall and clean up portable Java downloads (blocked if in use or containing symlinks/junctions)."
+    "Portable Java comes from Adoptium and is checked against the officially published SHA-256. Versions after v3.5.0-beta.7 speed-test four mirrors (Tsinghua University, Nanjing University, Lanzhou University, and the Henan Education and Research Network) together with the official address and pick the faster one; earlier versions use only the Tsinghua mirror. If the Adoptium path fails, MineDeck falls back to the Mojang official runtime. Selecting Official only (仅官方源) under Settings → Download and network (设置 → 下载与网络) uses no mirror.",
+    "Under Settings → Java runtimes (设置 → Java 运行时), you can rescan, register a local java.exe, download another major version in advance, or uninstall and clean up portable Java downloads (blocked if in use or containing symlinks/junctions)."
    ],
    "placeholder": {
     "what": "Settings -> Java runtimes (设置 -> Java 运行时) listing detected system and portable Java runtimes",
@@ -47,9 +47,9 @@
    "icon": "block",
    "lead": "New server (新建服务器) provides five creation paths, with automated runtime setup, core download, and initial config.",
    "points": [
-    "Five entry points: New (From scratch, Import modpack, Open with an existing map) and Migrate (Import handover pack, Adopt existing server).",
-    "The From scratch wizard picks type, version, build, optional mods/plugins, memory, port, difficulty, game mode, and EULA. Online mode defaults to off (since v3.2.0) and flight defaults to allowed.",
-    "Downloads retry across sources up to 3 rounds and verify SHA-1, SHA-256, or MD5 checksums; Forge and NeoForge installers retry up to 3 times.",
+    "Five entry points: the New server (新建服务器) page is the creation wizard itself, and its first step also offers Import modpack (导入整合包), Import map save (导入地图存档), Import handover pack (导入交接包), and Adopt local server (接管本地服).",
+    "The wizard picks the core and version (the recommended or latest build is used automatically), optional mods or plugins to pre-install, then memory, port, difficulty, game mode, and EULA, and in the last step the connection method, online mode, and whitelist (proxies have no port, game rules, EULA, online mode, or whitelist items). Online mode defaults to off (since v3.2.0) and flight defaults to allowed.",
+    "Downloads retry across sources up to 3 rounds and verify SHA-1, SHA-256, or MD5 checksums; Forge and NeoForge installers retry automatically and run at most 3 times.",
     "Exiting MineDeck stops running servers and tunnels cleanly, leaving no orphaned Java processes."
    ],
    "details": [
@@ -59,7 +59,7 @@
     "Each server folder contains an equivalent run.bat; long task logs keep the first 40 lines, and interrupted setup folders appear above the server list for explicit cleanup."
    ],
    "placeholder": {
-    "what": "New server (新建服务器) 5-mode selector and From scratch (从零创建) wizard",
+    "what": "First step of the New server (新建服务器) wizard: core and version, with the four import entries below",
     "size": "1440×900"
    }
   },
@@ -71,13 +71,13 @@
    "points": [
     "Modrinth .mrpack files import directly with core, version, and loader detection, skipping client-only files and listing them in the result.",
     "CurseForge .zip packs download automatically when your own CurseForge API key is entered; without a key, the import finishes and remaining mods are listed under Files not installed (没装上的文件) and unresolved text lists.",
-    "Files outside allowed hosts or lacking checksums do not fail the import; each item appears under Files not installed (没装上的文件) to Skip (跳过), Use local file (用本地文件代替), or Trust site and download (信任站点并下载)."
+    "Files outside allowed hosts or lacking checksums do not fail the import; each item appears under Files not installed (没装上的文件) to Skip (跳过) or use a Local file (本地文件); https links with a checksum can also use Trust download (信任下载)."
    ],
    "details": [
     "Upload limit is 4 GiB; the CurseForge API key is encrypted with Windows DPAPI in secrets.json.",
-    "CurseForge files are sorted into mods, resourcepacks, shaderpacks, and datapacks; an optional Local source folder (本地来源文件夹) fills matching filenames automatically.",
+    "CurseForge files are sorted into mods, resourcepacks, shaderpacks, and datapacks; when the detection result reports files that cannot be downloaded automatically, an optional Local source folder (本地来源文件夹（选填）) fills matching filenames (without a CurseForge key, a Go to settings (去设置) shortcut is shown there instead).",
     "Pending items persist in .minedeck/import-pending.json so handling can resume from the server detail view after restart (up to 500 items per batch).",
-    "Pre-built server packs extract into a new server, auto-detect the core, carry over safe performance and -D JVM flags from launch scripts or user_jvm_args.txt, and report filtered flags. Quilt is not currently supported."
+    "Pre-built server packs extract into a new server, auto-detect the core, carry over safe performance and -D JVM flags from launch scripts or user_jvm_args.txt, and report filtered flags. Server packs that ship only launch scripts but declare their loader and version in variables.txt or ServerPackCreator's manifest.json can also be imported directly, with the loader installed during import. Quilt is not currently supported."
    ],
    "placeholder": {
     "what": "Modpack import task page and Files not installed (没装上的文件) per-item resolver panel",
@@ -88,20 +88,20 @@
    "id": "takeover",
    "h": "Adopting an existing server",
    "icon": "folder",
-   "lead": "Point MineDeck at an existing local server folder to manage it in place without rebuilding or moving files.",
+   "lead": "Point MineDeck at an existing local server folder to adopt it: by default a copy is made in MineDeck's servers folder and the original stays untouched, or you can adopt it in place.",
    "points": [
     "Performs a read-only scan to detect core, game version, launch file, memory, and port.",
-    "Files remain in place; existing run.bat and user_jvm_args.txt files are backed up with .before-minedeck.* suffixes.",
-    "Deleting a server also deletes its folder (since v3.3.0) after you type the server name to confirm; for a server adopted in place this is the original folder, while world backups in the backup folder are kept."
+    "The entry is New server → Adopt local server (新建服务器 → 接管本地服). Copy adoption never modifies the original folder; in-place adoption leaves the files where they are. Either way, an existing run.bat in the adopted folder is backed up as run.before-minedeck.bat, and so is user_jvm_args.txt on Forge / NeoForge.",
+    "Deleting a server also deletes its folder (since v3.3.0) after you type the server name to confirm; for a server adopted in place this is the original folder, for one adopted by copying only the copy is deleted, and world backups in the backup folder are kept."
    ],
    "details": [
     "If the EULA was not yet accepted, eula.txt is written only when ticked in the form; failed adoption rolls back touched files.",
     "Refuses whole drives, MineDeck program, cache, runtime, and overlapping backup folders, as well as already registered paths (after resolving symlinks and junctions).",
-    "Space-free JVM flags in user_jvm_args.txt are imported automatically; extra launch-script flags such as external auth -javaagent can be added under Settings → Startup and memory (设置 → 启动与内存).",
+    "Space-free, non-memory JVM flags in a Forge / NeoForge user_jvm_args.txt are imported automatically; extra launch-script flags such as external auth -javaagent can be added under Settings → Startup and memory (设置 → 启动与内存).",
     "Registers only the chosen server folder; sibling servers in the same parent folder are not added automatically."
    ],
    "placeholder": {
-    "what": "Adopt existing server (接管已有服务器) scan and detection summary page",
+    "what": "Adopt local server (接管本地服) detection result with the two placement options",
     "size": "1440×900"
    }
   },
@@ -111,15 +111,15 @@
    "icon": "pack",
    "lead": "Bundle a stopped server into a single .mdpack file so another MineDeck installation can import and run it.",
    "points": [
-    "When stopped, choose Export handover pack (导出交接包…) from the card menu or header, selecting handover to a new host or copy for friends.",
+    "When stopped, choose Export handover pack (导出交接包…) from the ··· menu in the detail header and pick the purpose: Pass to next owner (交给下一任服主) or Share with a friend to host (分享给朋友开服).",
     "On the receiving PC, select Import handover pack (导入交接包) under New server (新建服务器), set a name and port, and start.",
     "Includes world saves, configs, mods, plugins, whitelist, ops, and ban lists while excluding logs and crash reports; the server jar is excluded by default and re-downloaded on import.",
     "Security notes: config files are packed verbatim (change reused passwords before exporting); mods and plugins execute on the receiver PC, so import packs from trusted sources only."
    ],
    "details": [
-    "Tick Full mode (完整模式) to include the server jar and libraries inside the archive.",
+    "Turn on Full mode (完整模式（一并打包服务端核心）) to include the server jar and libraries inside the archive.",
     "Original JVM arguments, schedules, crash auto-restart, in-game AI, AI companions, and music sharing settings are not transferred; RCON is turned off automatically.",
-    "Upload limit is 8 GiB; for larger world saves, copy the server folder directly and use Adopt existing server (接管已有服务器).",
+    "Upload limit is 8 GiB; for larger world saves, copy the server folder directly and use Adopt local server (接管本地服).",
     "Proxy servers carry over their own configs, including Velocity's forwarding.secret."
    ],
    "placeholder": {
@@ -133,13 +133,13 @@
    "icon": "folder",
    "lead": "Start a new server from an existing Java Edition map, or replace a live server's world save under World and backups → Change map.",
    "points": [
-    "Creation entry: New server → Open with an existing map (新建服务器 → 用已有地图开服); replacement entry: World and backups → Change map → Import and replace current map (世界与备份 → 换地图 → 导入并替换当前地图).",
+    "Creation entry: New server → Import map save (新建服务器 → 导入地图存档), which can list singleplayer saves from local launchers; replacement entry: Replace current save (替换当前存档) under World and backups → Change map (世界与备份 → 换地图).",
     "Local sessions can select a folder or ZIP archive; LAN clients upload a ZIP up to 8 GB.",
     "Replacements save the previous world as a restore point first; any interruption triggers automatic rollback at next launch before the server may start."
    ],
    "details": [
     "Identifies maps by level.dat and layout and lists multiple worlds inside an archive for selection; Bedrock saves, schematics, resource packs, modpacks, and handover packs are detected and blocked.",
-    "Preview displays map vs server versions, dimensions, data packs, and mod hints, blocking maps newer than the server; new servers preset the matching core and version.",
+    "Preview displays map vs server versions, dimensions, data packs, and mod hints, blocking maps newer than the server; new servers preselect the map's game version (the core defaults to Paper and can be changed).",
     "Server core, Java, memory, port, whitelist, mods/plugins, and multi-world folders remain untouched; restore points can be reverted or deleted manually.",
     "Single-player builds and chests transfer completely; whether player inventory transfers depends on the joining account."
    ],
@@ -154,13 +154,13 @@
    "icon": "cart",
    "lead": "Search Modrinth for compatible content, automatically resolve required prerequisites in the Install list, and install them together.",
    "points": [
-    "Non-vanilla servers display a Plugins (插件), Mods (模组), or Plugins and mods (插件和模组) tab for enabling, disabling, or removing installed jars (moved to .minedeck/已删除/) and browsing popular items.",
-    "Selected Modrinth items and Add from PC (从电脑添加) jars share the Install list (待装清单, up to 200 items, 256 MB per file); Check requirements (检查前置) and Install all (全部安装) add missing required prerequisites."
+    "Non-vanilla servers display a Plugins (插件), Mods (模组), or Plugins and mods (插件和模组) tab with Installed (已安装) and Add (添加) views (servers adopted with the Other core only have the installed list) for enabling, disabling, updating, or removing installed jars (moved to .minedeck/已删除/, keeping files from the 5 most recent deletions or updates) and browsing popular items.",
+    "Selected Modrinth items and dropped-in local jars share the Install list (待装清单, up to 200 items, 256 MB per file); required prerequisites are added automatically, then click Install all (全部安装)."
    ],
    "details": [
     "Plugins filter by server type only; client-only mods are omitted from search results and duplicates already on the server are skipped.",
     "Local jars are matched by file hash against Modrinth to resolve prerequisites; unrecognized jars report declared requirement names for manual lookup.",
-    "Items picked in the new-server wizard remain in a draft list and can be installed or discarded from the server's detail tab.",
+    "Items picked in the wizard's pre-install step remain in a draft list; if not installed yet, use Install together (一并安装) or Clear (清除) on the server's detail tab.",
     "The AI Assistant and MCP tools can inspect and edit mod config files (subject to symlink and folder boundary checks) using confirmation cards."
    ],
    "placeholder": {
@@ -174,15 +174,15 @@
    "icon": "terminal",
    "lead": "Stream live console output, run commands, preview colored MOTDs, and adjust server.properties or launch settings in one place.",
    "points": [
-    "Live SSE console colors warnings and errors and supports log filtering, UTF-8/GBK encoding switching, command history, and Tab completion.",
+    "Live SSE console colors warnings and errors and supports log filtering, font size and UTF-8/GBK encoding switching, export to TXT, command history, and Tab completion.",
     "Settings → Common (设置 → 常用) organizes 78 properties into 7 labeled groups with restart badges and live MOTD color preview; Settings → All config (设置 → 全部配置) searches every key.",
-    "Settings → Startup and memory (设置 → 启动与内存) configures heap size (1024 MB min; 512 MB min in wizard), extra JVM flags, and a live preview of the final launch command."
+    "Settings → Startup and memory (设置 → 启动与内存) configures heap size in 0.5 GB steps (0.5 GB min), the Java version and build (Vanilla, proxies, and the Other core have no build item), and JVM flags, and can show the actual launch arguments."
    ],
    "details": [
     "On Minecraft 1.21.9+, properties converted to game rules (such as PVP, command blocks, and mob spawning) switch live while the server runs.",
-    "Before startup, MineDeck test-binds server-ip and server-port to catch conflicts and Windows excluded ranges; launch failures persist on the card and detail header.",
+    "Before startup, MineDeck test-binds server-ip and server-port to catch conflicts and Windows excluded ranges; launch failures persist on the card and detail header as Last start failed (上次启动失败).",
     "Damaged or unnamed instance.json files appear as read-only unreadable cards with a local Open folder (打开文件夹) action (since v3.2.8).",
-    "Header actions open the server root folder as well as mods, plugins, world, logs, crash-reports, and backup folders (local PC only)."
+    "··· → Open folder (打开文件夹) on a server card on the home view opens the server folder as well as the mods, plugins, world, logs, crash-reports, and backup folders; ··· in the detail header opens the server folder (local PC only)."
    ],
    "placeholder": {
     "what": "Console view and Settings -> Common (设置 -> 常用) 78-property layout",
@@ -211,14 +211,15 @@
    "id": "backup",
    "h": "Backups and schedules",
    "icon": "backup",
-   "lead": "Create on-demand world backups, restore safely, and schedule daily server actions or crash recovery.",
+   "lead": "Create on-demand world backups, restore safely, and set up schedules, crash auto-restart, and start-with-MineDeck.",
    "points": [
-    "Back up, restore, and delete anytime (hot backups supported while running); backups cover world saves only, excluding mods, plugins, and configs.",
-    "Daily schedules execute a restart, a single console command, or a world backup at a set HH:MM time.",
+    "Back up, restore, download, and delete anytime, with an optional daily automatic backup (hot backups supported while running); backups cover world saves only, excluding mods, plugins, and configs.",
+    "Schedules run a restart, a single console command, or a world backup at a set HH:MM time each day or at a fixed interval, with one-click Hourly save (每小时存档) and Hourly sweep (每小时扫地) presets.",
     "Crash auto-restart is off by default; when enabled, it retries at 10s, 30s, and 60s intervals and stops after 3 consecutive failures (counter resets after 10 minutes of uptime)."
    ],
    "details": [
-    "Keeps 10 backups per server by default (global setting configurable from 1 to 1000); restoring stops a running server and takes an automatic safety backup first.",
+    "Manual and scheduled backups are counted separately: 10 and 24 per server by default (global settings configurable from 1 to 1000; after an upgrade from an older version the scheduled limit is never lower than the limit before the upgrade); restoring stops a running server and takes an automatic safety backup first.",
+    "Servers with Start with MineDeck (随 MineDeck 启动) on start automatically after MineDeck starts; versions after v3.5.0-beta.7 stop the servers and save their worlds first when Windows shuts down, restarts, or signs out.",
     "Pre-restore validation checks folder junctions, symlinks, and archive symlink entries before deleting the current save (since v3.2.9).",
     "Normal stop commands in chat or console do not trigger crash restart; manual start or stop cancels pending retries."
    ],
@@ -231,10 +232,11 @@
    "id": "toolbox",
    "h": "Toolbox",
    "icon": "pack",
-   "lead": "Build offline skin resource packs or export .mrpack modpacks without altering any server folder.",
+   "lead": "Build offline skin resource packs, export .mrpack modpacks, or convert a modpack into a server pack without altering any server folder.",
    "points": [
     "Offline skin pack: maps uploaded 64×64 or 64×32 PNG skins via offline UUID slots (or in order) into a versioned resource pack with SHA-1 (up to 18 skins, 2 MB each).",
-    "Export modpack: packages mods/ from an existing modded server or Toolbox's own mod list into a standard .mrpack with automatic required prerequisites and secret filtering in config previews."
+    "Export modpack: packages mods/ from an existing modded server or Toolbox's own mod list into a standard .mrpack with automatic required prerequisites and secret filtering in config previews.",
+    "Modpack to server pack (since v3.3.1): detects client-only mods and disables them by default, removes shaders and pure resource packs, and can verify by launching once before you download the result or import it directly as a server."
    ],
    "details": [
     "Generated archives are stored temporarily in cache/toolbox/ (up to the 24 most recent) for download or local saving.",
@@ -242,7 +244,7 @@
     "All Toolbox actions require manual UI interaction and are hidden from AI Assistant and MCP tools."
    ],
    "placeholder": {
-    "what": "Toolbox (工具箱) home and offline skin pack / .mrpack exporter views",
+    "what": "Toolbox (工具箱) home and the offline skin pack, .mrpack exporter, and server pack converter views",
     "size": "1440×900"
    }
   },
@@ -250,18 +252,18 @@
    "id": "tunnel",
    "h": "Tunnels",
    "icon": "tunnel",
-   "lead": "Create public addresses with OpenFrp, SakuraFrp, or a custom frps server so remote friends can join.",
+   "lead": "Create a tunnel for a server with OpenFrp, SakuraFrp, or a self-hosted frps server to get a public address so remote friends can join.",
    "points": [
-    "Supports OpenFrp, SakuraFrp (樱花穿透), and custom frps; bind any tunnel to a server and enable Start with server (跟随服务器启动).",
-    "Connect OpenFrp via Authorize in browser (浏览器授权) without passwords, or SakuraFrp by pasting an access key and clicking Connect (连接), to inspect traffic and create or import tunnels."
+    "Supports OpenFrp, SakuraFrp (樱花穿透), and self-hosted frps; create the tunnel in the last step of the creation wizard or on the server's Connectivity (联机) tab, and optionally enable Follow server start (跟随服务器启动).",
+    "Connect OpenFrp via Authorize in browser (浏览器授权) without passwords, or SakuraFrp by pasting an access key and clicking Connect (连接), ; accounts, self-hosted frps, and all tunnels are managed under Settings → Tunnels (设置 → 内网穿透), where you can inspect traffic, and tunnels are created on the platform or picked from existing ones."
    ],
    "details": [
     "frpc downloads automatically to runtimes/frpc/ for all three options; OpenFrp and SakuraFrp clients are checked against the platform's current version before every tunnel start and replaced when a newer one is out.",
-    "Public SakuraFrp servers require ticking This is a public server (这是公开服务器) and using public-ready nodes; check-in and purchases open provider sites directly.",
+    "When creating a new tunnel on SakuraFrp, servers that recruit publicly must turn on Public recruiting (公开招人) and use public-game nodes; check-in and purchases open provider sites directly.",
     "Credentials are encrypted with Windows DPAPI in tunnels.json and secrets.json; account actions are local-only, and voice tunnel addresses auto-populate voice_host."
    ],
    "placeholder": {
-    "what": "Tunnels (内网穿透) provider account connection cards and bound tunnel list",
+    "what": "Platform account cards and the All tunnels (全部隧道) list under Settings → Tunnels (设置 → 内网穿透)",
     "size": "1440×900"
    }
   },
@@ -272,16 +274,16 @@
    "lead": "Desktop window hosting with system tray minimize, user autostart, 7 themes, and built-in app updates.",
    "points": [
     "Closing the window can minimize MineDeck to the system tray while servers stay online; current-user autostart requires no admin rights and launches minimized.",
-    "Includes 7 color schemes (light, dark, or system), 8 accent colors, custom bg folder backgrounds, and cross-drive server/backup root selection.",
-    "Check for updates under Settings → Updates and about (设置 → 更新与关于), pick Stable or Latest (including betas), verify SHA-256, and restart to update."
+    "Includes 7 color schemes (light, dark, or system), 8 accent colors, a background image chosen under Settings → Appearance (设置 → 外观) with adjustable card transparency, and cross-drive server/backup root selection.",
+    "Check for updates under Settings → About and others (设置 → 关于与其他), pick the Follow current version (跟随当前版本), Stable (稳定版), or Latest (最新版) channel, download with SHA-256 verification, and restart to update."
    ],
    "details": [
     "Uses a WebView2 window on port 27333 by default (random fallback if busy), or opens in the default browser if WebView2 is absent; only one running process is allowed per program folder.",
     "External links and cross-origin navigations open in the system default browser; active tasks remain inspectable from the task list across page changes.",
-    "Optional silent startup update check highlights Settings when a newer build is found; all running servers must be stopped before applying an update."
+    "Optional silent startup update check highlights Settings when a newer build is found; applying an update requires all running servers to stop, and MineDeck asks first; the download route is chosen under Software update (软件更新) in Settings → Download and network (设置 → 下载与网络)."
    ],
    "placeholder": {
-    "what": "Settings -> Appearance (设置 -> 外观) and Settings -> Updates and about (设置 -> 更新与关于)",
+    "what": "Settings -> Appearance (设置 -> 外观) and Settings -> About and others (设置 -> 关于与其他)",
     "size": "1440×900"
    }
   },
