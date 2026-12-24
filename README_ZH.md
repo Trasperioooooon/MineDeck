@@ -6,7 +6,7 @@
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">适用于 Windows 与 Linux 的 Minecraft: Java Edition 开服与管理工具</p>
+<p align="center">单文件免安装、零前置依赖的 Minecraft: Java Edition 开服与管理工具，支持 Windows 与 Linux</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="最新正式版" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>

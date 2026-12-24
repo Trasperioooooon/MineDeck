@@ -6,7 +6,7 @@
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">Windows와 Linux용 Minecraft: Java Edition 서버 배포·관리 도구</p>
+<p align="center">설치 과정과 사전 환경 구성 없이 단일 파일로 실행하는 Minecraft: Java Edition 서버 배포·관리 도구 (Windows · Linux 지원)</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="최신 정식 버전" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>

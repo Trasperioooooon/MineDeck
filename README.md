@@ -6,7 +6,7 @@ English | [简体中文](README_ZH.md) | [日本語](README_JA.md) | [한국어]
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">A Minecraft: Java Edition server deployment and management tool for Windows and Linux</p>
+<p align="center">A portable, single-file Minecraft: Java Edition server deployment and management tool with zero prerequisites, for Windows and Linux</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>

@@ -6,7 +6,7 @@
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">Werkzeug zum Bereitstellen und Verwalten von Minecraft: Java Edition-Servern unter Windows und Linux</p>
+<p align="center">Portables Einzeldatei-Werkzeug ohne Vorinstallationen zum Bereitstellen und Verwalten von Minecraft: Java Edition-Servern, für Windows und Linux</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="Aktuelle stabile Version" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>

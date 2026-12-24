@@ -6,7 +6,7 @@
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">Windows と Linux に対応した Minecraft: Java Edition サーバー構築・管理ツール</p>
+<p align="center">インストール不要・単一実行ファイルで動作する Minecraft: Java Edition サーバー構築・管理ツール（Windows / Linux 対応）</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="最新安定版" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>
