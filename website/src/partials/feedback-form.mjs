@@ -4,8 +4,9 @@ import { esc } from './util.mjs';
 import { icon } from './svg.mjs';
 import { extLink } from './ui.mjs';
 
-const field = (id, label, control, { hint, req, cls = '', show } = {}) =>
-  `<div class="field ${cls}"${show ? ` data-show="${esc(show)}"` : ''}><label for="${id}">${esc(label)}${req ? ' <span class="req" aria-hidden="true">*</span>' : ''}</label>${control}${hint ? `<span class="hint" id="${id}-hint">${esc(hint)}</span>` : ''}</div>`;
+// show：只在这些类型下出现，空格分开（bug beta）；labelFor：某个类型下换用的标签文字
+const field = (id, label, control, { hint, req, cls = '', show, labelFor } = {}) =>
+  `<div class="field ${cls}"${show ? ` data-show="${esc(show)}"` : ''}><label for="${id}">${labelFor ? `<span data-show="${labelFor.not}">${esc(label)}</span><span data-show="${labelFor.kind}">${esc(labelFor.text)}</span>` : esc(label)}${req ? ' <span class="req" aria-hidden="true">*</span>' : ''}</label>${control}${hint ? `<span class="hint" id="${id}-hint">${esc(hint)}</span>` : ''}</div>`;
 
 /** 只把启用的通道交给前端；endpoint 未启用时不输出地址 */
 export function publicChannels(cfg) {
@@ -61,25 +62,35 @@ export function feedbackForm(ctx) {
   ${field('fb-version', F.version, `<select id="fb-version" name="version" required aria-describedby="fb-version-hint">${versions}</select>`, { hint: F.versionHint, req: true, cls: 'need-ver' })}
   ${field('fb-os', F.os, `<select id="fb-os" name="os"><option>Windows 11</option><option>Windows 10</option><option>Debian</option><option>Ubuntu</option><option value="other">${esc(F.osOther)}</option></select>`, { req: true })}
  </div>
- <div class="row2">
-  ${field('fb-osbuild', F.osBuild, '<input id="fb-osbuild" name="osBuild" type="text" maxlength="40" placeholder="26100.2314">', { hint: F.osBuildHint })}
-  ${field('fb-mem', F.mem, '<input id="fb-mem" name="memoryGB" type="number" min="1" max="1024" inputmode="numeric">')}
+ ${field('fb-steps', F.steps, '<textarea id="fb-steps" name="steps" rows="4">1. </textarea>', { cls: 'need-bug', req: true, show: 'bug beta' })}
+ ${field('fb-expected', F.expected, '<textarea id="fb-expected" name="expected" rows="2"></textarea>', { cls: 'need-bug', req: true, show: 'bug beta' })}
+ ${field('fb-actual', F.actual, '<textarea id="fb-actual" name="actual" rows="3"></textarea>', { cls: 'need-bug', req: true, labelFor: { not: 'bug beta', kind: 'suggestion', text: F.detail } })}
+ <div>
+ <details class="fold" data-fold="env">
+  <summary>${esc(F.envH)}</summary>
+  <div class="fold-body form">
+   <div class="row2">
+    ${field('fb-osbuild', F.osBuild, '<input id="fb-osbuild" name="osBuild" type="text" maxlength="40" placeholder="26100.2314">', { hint: F.osBuildHint })}
+    ${field('fb-mem', F.mem, '<input id="fb-mem" name="memoryGB" type="number" min="1" max="1024" inputmode="numeric">')}
+   </div>
+   <div class="row3">
+    ${field('fb-core', F.core, `<select id="fb-core" name="core"><option value="">${esc(F.coreNone)}</option>${C.features.cores.map((c) => `<option>${esc(c)}</option>`).join('')}</select>`)}
+    ${field('fb-mc', F.mc, '<input id="fb-mc" name="mcVersion" type="text" maxlength="20" placeholder="1.21.1">')}
+    ${field('fb-corever', F.coreVer, '<input id="fb-corever" name="coreVersion" type="text" maxlength="40" placeholder="21.1.77">')}
+   </div>
+   ${field('fb-modpack', F.modpack, '<input id="fb-modpack" name="modpack" type="text" maxlength="120">')}
+   <fieldset class="field"><legend>${esc(F.areas)}</legend><div class="checks">${Object.entries(F.areaNames).map(([v, t]) => `<label class="chip-r"><input type="checkbox" name="areas" value="${v}"><span>${esc(t)}</span></label>`).join('')}</div></fieldset>
+   <div data-show-area="ai">${field('fb-ai', F.aiModel, '<input id="fb-ai" name="ai" type="text" maxlength="80" placeholder="DeepSeek · deepseek-chat">', { hint: F.aiHint })}</div>
+  </div>
+ </details>
+ <details class="fold" data-fold="logs">
+  <summary>${esc(F.logs)}</summary>
+  <div class="fold-body form">
+   ${field('fb-logs', F.logsPaste, '<textarea id="fb-logs" name="logs" rows="6" class="mono" maxlength="60000" spellcheck="false"></textarea>', { hint: has('endpoint') ? F.logsHintDirect : F.logsHint, cls: 'drop' })}
+   <p class="hint">${esc(F.shots)}</p>
+  </div>
+ </details>
  </div>
- <div class="row3">
-  ${field('fb-core', F.core, `<select id="fb-core" name="core"><option value="">${esc(F.coreNone)}</option>${C.features.cores.map((c) => `<option>${esc(c)}</option>`).join('')}</select>`)}
-  ${field('fb-mc', F.mc, '<input id="fb-mc" name="mcVersion" type="text" maxlength="20" placeholder="1.21.1">')}
-  ${field('fb-corever', F.coreVer, '<input id="fb-corever" name="coreVersion" type="text" maxlength="40" placeholder="21.1.77">')}
- </div>
- ${field('fb-modpack', F.modpack, '<input id="fb-modpack" name="modpack" type="text" maxlength="120">')}
- <fieldset class="field"><legend>${esc(F.areas)}</legend><div class="checks">${Object.entries(F.areaNames).map(([v, t]) => `<label class="chip-r"><input type="checkbox" name="areas" value="${v}"><span>${esc(t)}</span></label>`).join('')}</div></fieldset>
- <div data-show-area="ai">${field('fb-ai', F.aiModel, '<input id="fb-ai" name="ai" type="text" maxlength="80" placeholder="DeepSeek · deepseek-chat">', { hint: F.aiHint })}</div>
- ${field('fb-steps', F.steps, '<textarea id="fb-steps" name="steps" rows="4">1. </textarea>', { cls: 'need-bug', req: true })}
- <div class="row2">
-  ${field('fb-expected', F.expected, '<textarea id="fb-expected" name="expected" rows="3"></textarea>', { cls: 'need-bug', req: true })}
-  ${field('fb-actual', F.actual, '<textarea id="fb-actual" name="actual" rows="3"></textarea>', { cls: 'need-bug', req: true })}
- </div>
- ${field('fb-logs', F.logs, '<textarea id="fb-logs" name="logs" rows="6" class="mono" maxlength="60000" spellcheck="false"></textarea>', { hint: has('endpoint') ? F.logsHintDirect : F.logsHint, cls: 'drop' })}
- <p class="hint">${esc(F.shots)}</p>
  ${field('fb-contact', F.contact, '<input id="fb-contact" name="contact" type="text" maxlength="80">', { hint: F.contactHint, show: 'endpoint' })}
  <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
  <div class="field"><label class="confirm"><input type="checkbox" id="fb-confirm" name="confirm" required> <span>${esc(F.confirm)}</span></label></div>

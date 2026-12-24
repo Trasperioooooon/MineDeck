@@ -282,6 +282,15 @@ fieldset.field legend{font-weight:var(--fw-bold);font-size:var(--fs-body-sm);pad
 .is-drag{outline:var(--border-thick) dashed var(--color-accent)!important}
 [hidden]{display:none!important}
 
+/* 折叠块：细节按需展开。加号和减号写在右边，整行都能点 */
+.fold{border-top:var(--border-hair) solid var(--color-divider)}
+.fold>summary{display:flex;align-items:center;justify-content:space-between;gap:var(--space-12);min-height:var(--size-tap);cursor:pointer;list-style:none;font-weight:var(--fw-bold);font-size:var(--fs-body-sm)}
+.fold>summary::-webkit-details-marker{display:none}
+.fold>summary::after{content:'+';font:var(--fs-lg)/var(--lh-none) var(--font-mono);color:var(--color-text-muted)}
+.fold[open]>summary::after{content:'\2212'}
+.fold>summary:hover{color:var(--color-accent-text)}
+.fold-body{padding:var(--space-6) 0 var(--space-20)}
+
 /* 全站共用的状态播报。平时只给读屏；复制失败时显示出来 */
 .live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .live.is-shown{position:fixed;left:50%;bottom:var(--space-24);transform:translateX(-50%);width:auto;height:auto;clip:auto;padding:var(--space-10) var(--space-18);border-radius:var(--radius-lg);background:var(--color-text);color:var(--color-surface);font-size:var(--fs-md);z-index:var(--z-skip)}

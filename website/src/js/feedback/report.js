@@ -24,7 +24,8 @@
       core: v('core'), mcVersion: v('mcVersion'), coreVersion: v('coreVersion'), modpack: v('modpack'),
       areas: areas, ai: areas.indexOf('ai') >= 0 ? v('ai') : '', caseId: v('caseId'),
       result: (form.querySelector('input[name=result]:checked') || {}).value || 'fail',
-      steps: v('steps'), expected: v('expected'), actual: v('actual'), logs: v('logs'), contact: v('contact'),
+      // 提建议时没有步骤和预期两格，切换类型之前填过的也不带上
+      steps: kind === 'suggestion' ? '' : v('steps'), expected: kind === 'suggestion' ? '' : v('expected'), actual: v('actual'), logs: v('logs'), contact: v('contact'),
       honeypot: v('website'), confirm: !!(form.elements.confirm && form.elements.confirm.checked),
     };
   };
@@ -48,9 +49,12 @@
     md.push('【服务器】' + server);
     md.push('【涉及】' + f.areas.map(function (a) { return L.areas[a] || a; }).join('、'));
     md.push('【AI】' + clean(f.ai));
-    md.push('【步骤】\n' + steps);
-    md.push('【预期】\n' + expected);
-    md.push('【实际】\n' + actual);
+    if (f.kind === 'suggestion') md.push('【说明】\n' + actual);
+    else {
+      md.push('【步骤】\n' + steps);
+      md.push('【预期】\n' + expected);
+      md.push('【实际】\n' + actual);
+    }
     md.push('【附件】' + (logs ? '\n```\n' + logs + '\n```' : ''));
     md.push('\n<!-- 来自 minedeck.cn 反馈页 · ' + meta.siteBuild + ' -->');
     var markdown = md.join('\n');
