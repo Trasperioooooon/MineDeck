@@ -34,7 +34,7 @@ Selection guidance:
 - **Minecraft version range**: Creation supports **`1.12.2` through the latest release**, including year-based **`26.x`** versions.
 - **Version list differences**: Most cores list only versions with published loader builds. **`NeoForge` is the exception**: its list shows every Mojang release from `1.20.2` onward, and a version that has no NeoForge build yet cannot be created.
 - **Independent proxy versions**: `Velocity` and `Waterfall` show their own proxy release versions (e.g., Velocity `3.4.0`), not Minecraft versions.
-- **Specific builds**: The wizard has no separate build step and uses the recommended build when one exists, otherwise the latest build; after creation, stop the server and change **「构建」** (Build) under its **「设置 → 启动与内存」** (Settings → Startup & Memory) to switch to an earlier build.
+- **Specific builds**: The wizard has no separate build step and uses the recommended build when one exists, otherwise the latest build; after creation, stop the server and change **「构建」** (Build) under its **「设置 → 启动与内存」** (Settings → Startup & Memory) to switch to an earlier build (Vanilla and proxies have no such item).
 
 ## Key Constraints Before Selecting a Core {#constraints}
 

@@ -53,11 +53,11 @@ Package a client `.mrpack` modpack without bundling server world saves:
 
 ## Convert a Modpack into a Server Pack {#serverpack}
 
-Available since `v3.3.1`, this tool turns a client modpack into a server pack that can host a server. It only works on the PC running MineDeck:
+Available since `v3.3.1`, this tool turns a client modpack into a server pack that can host a server. Uploading a modpack, converting it, and downloading the result also work from LAN devices; choosing a local game folder, saving the result into a local folder, and importing it directly as a server only work on the PC running MineDeck:
 
 1. **「选择要转换的整合包」** (Choose the Modpack to Convert): Pick or drop in a Modrinth (`.mrpack`) or CurseForge (`.zip`) modpack (up to 4 GB), or click **「选择客户端游戏文件夹」** (Choose Client Game Folder) to read a local `.minecraft` folder or a launcher's version folder (read-only, nothing is modified).
 2. **「确认服务端使用的模组」** (Confirm Mods Used on the Server): MineDeck sorts mods into **「服务端也要的」** (Needed on the Server), **「只给客户端的」** (Client-only; disabled by default by renaming to `.jar.disabled`, not deleted), and **「拿不准的」** (Uncertain), each adjustable one by one; you can also remove pure resource packs and shaders, and promote a save bundled in the modpack to the server world.
-3. **「开服验证」** (Launch Verification, optional): Installs the server core in a temporary folder inside the cache and starts it once, listening on a local port only, then deletes the temporary folder; you can also click **「跳过验证」** (Skip Verification).
+3. **「开服验证」** (Launch Verification, optional): Requires accepting the Minecraft EULA first. Installs the server core in a temporary folder inside the cache and starts it once, listening on a local port only, then deletes the temporary folder; you can also click **「跳过验证」** (Skip Verification).
 4. **「生成服务端包」** (Build Server Pack): The result can be downloaded or saved to a local folder, or imported directly as a server.
 
 To choose between `.mrpack` modpacks and `.mdpack` handover packs, see [Sharing with Friends — Handover Pack vs. Modpack Export](../networking/share-with-friends.md).

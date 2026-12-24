@@ -7,7 +7,7 @@
   "h": "Quick start",
   "steps": [
    "Launch MineDeck and click New server (新建服务器) in the bottom navigation.",
-   "Choose a server core and game version, set memory and port, accept the EULA, pick the connection method in the last step, and click Create server (创建服务器).",
+   "Choose a server core and game version, set memory and port, accept the EULA (proxies have neither a port nor an EULA item), pick the connection method in the last step, and click Create server (创建服务器).",
    "Press Start after setup finishes. When the console prints <code>Done</code> with startup timing, the server is ready.",
    "LAN players join via <code>host LAN IP:port</code>. For remote players, create a tunnel on the server's Connectivity (联机) tab (or in the last step of the creation wizard) and share the public address once the tunnel is running."
   ],

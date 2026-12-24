@@ -34,7 +34,7 @@ MineDeck detects `level.dat` and standard Java world layouts regardless of folde
 
 ## Pre-Import Scan and Version Checks {#preview}
 
-After choosing a map, MineDeck displays a preview listing **last saved Minecraft version, dimensions, datapack/resource-pack clues, detected mod loader hints, target folders to replace, disk usage**, and **「可同时调整的设置」** (Settings You Can Adjust Together: difficulty, gamemode, etc., unchecked by default). After confirming the map, click **「下一步：核对计划」** (Next: Review Plan).
+After choosing a map, MineDeck displays a preview listing **last saved Minecraft version, dimensions, datapack/resource-pack clues, and player progress**. After confirming the map, click **「下一步：核对计划」** (Next: Review Plan) and review **the folders to replace and the required space**, plus **「可同时调整的设置」** (Settings You Can Adjust Together: difficulty, gamemode, etc., unchecked by default).
 
 > [!SHOT]
 > Capture: 「世界与备份 → 换地图」plan review showing detected version, dimensions, datapack clues, required space, the two switches「我已了解上述版本或存档提示」and「先停止服务器再替换地图」, and the「停服并导入」button
@@ -66,7 +66,7 @@ Version comparison follows these rules:
 > Recommended size: 1280×560
 
 - Every completed replacement moves the previous world save (including Nether and End) into a Restore Point, which does not count toward backup retention caps and remains until you click **「删除恢复点」** (Delete Restore Point).
-- **Step-by-step rollback**: After multiple replacements, only the most recent restore point offers **「换回导入前的存档」** (Switch Back to the Pre-import Save; **「换回原存档」** in the confirmation dialog), which also reverts settings applied by that import; older restore points become available after rolling back the latest one. The swapped-out active save remains alongside until deleted manually.
+- **Step-by-step rollback** (switching back and deleting restore points both require the server to be stopped): After multiple replacements, only the most recent restore point offers **「换回导入前的存档」** (Switch Back to the Pre-import Save; **「换回原存档」** in the confirmation dialog), which also reverts settings applied by that import; older restore points become available after rolling back the latest one. The swapped-out active save remains alongside until deleted manually.
 - Servers created via **「导入地图存档」** (Import Map Save) have no previous save to revert to and provide **「删除恢复点」** (Delete Restore Point) only.
 
 ### Power Loss or Forced Close Mid-Swap {#crash-recovery}

@@ -26,7 +26,7 @@ Click **「立即备份存档」** (Back Up Save Now) whether the server is stop
 
 - **Live hot backup**: Pauses automatic world saving, compresses the world save, and resumes saving once finished. If the server restarts or stops mid-backup, the in-flight archive is discarded so inconsistent chunk data is never written.
 - **Per-volume queuing**: World backups, map-import copies, and archive extractions on the same disk volume queue sequentially; tasks on separate volumes run in parallel.
-- **Automatic backup**: With **「自动备份」** (Automatic Backup) on, the save is backed up once a day at `04:00`; change the time on the **「定时任务」** (Schedules) tab. Turning it off removes the corresponding scheduled backup tasks and leaves existing backups untouched. Backups created by schedules carry the **「定时」** (Scheduled) tag.
+- **Automatic backup**: With **「自动备份」** (Automatic Backup) on, the save is backed up once a day at `04:00`; change the time on the **「定时任务」** (Schedules) tab. Turning it off removes all of this server's scheduled backup tasks (including backup tasks you added yourself and Hourly Save) and leaves existing backups untouched. Backups created by schedules carry the **「定时」** (Scheduled) tag.
 - **Download a backup**: Click **「下载备份」** (Download Backup) on a backup entry to save a `.zip` copy elsewhere.
 - **Atomic writes**: Archives write to `.minedeck-backup-<id>.tmp` first and rename on completion, preventing partial files or name collisions.
 
@@ -49,7 +49,7 @@ Manage both settings under **「设置 → 存储位置」** (Settings → Stora
 
 - **Retention**: Manual and scheduled backups are counted separately and never crowd each other out; both limits are configurable from **1 to 1000** and apply globally across all servers.
   - **「每台服务器手动备份保留份数」** (Manual backups kept per server): Defaults to **10**. Covers **「立即备份存档」**, backups created by the AI Assistant, and automatic pre-restore backups; when exceeded, a new backup prunes the oldest manual one.
-  - **「每台服务器定时备份保留份数」** (Scheduled backups kept per server): Defaults to **24** (about one day at one backup per hour). Covers backups created by schedules; when exceeded, the oldest scheduled backup is pruned.
+  - **「每台服务器定时备份保留份数」** (Scheduled backups kept per server): Defaults to **24** (about one day at one backup per hour; if the manual limit was raised above that and this one was never set separately, it takes the same number). Covers backups created by schedules; when exceeded, the oldest scheduled backup is pruned.
   - [Restore points](./map-import.md#restore-points) created when replacing worlds count toward neither limit and must be deleted manually.
 - **Custom 「备份存放文件夹」 (Backup Folder) and 「服务器存放文件夹」 (Servers Folder)**:
   - Changes take effect immediately for newly created servers and newly generated backups.

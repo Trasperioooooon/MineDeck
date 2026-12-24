@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-On every non-Vanilla server (including proxies), starting in `v3.2.0-beta.3` the former Resources and Queue ("Cart") views share a single tab labeled by server core:
+On every non-Vanilla server (including proxies), starting in `v3.2.0-beta.3` the former Resources and Queue ("Cart") views share a single tab labeled by server core, with **「已安装」** (Installed) and **「添加」** (Add) views (servers adopted with the "其他（按原样启动）" core only have the installed list, with no online install or update):
 
 - **Paper / Purpur / Leaves / Folia / Velocity / Waterfall**: **「插件」** (Plugins).
 - **Fabric / NeoForge / Forge**: **「模组」** (Mods).
@@ -27,7 +27,7 @@ The **「已安装」** (Installed) view lists files inside `mods` or `plugins` 
 
 - **Disable / Enable**: Toggles `.jar.disabled` vs. `.jar` while keeping existing config files intact.
 - **Update**: When Modrinth has a newer version, the row shows the available version and an **「更新」** (Update) button; **「全部更新」** (Update All) updates everything at once. The old file moves into `.minedeck\已删除\`.
-- **Delete**: Moves removed `.jar` files into `.minedeck\已删除\` inside that server folder rather than the Recycle Bin; only the files from the 5 most recent deletions are kept, and they can be moved back manually.
+- **Delete**: Moves removed `.jar` files into `.minedeck\已删除\` inside that server folder rather than the Recycle Bin; they can be moved back manually. Only the files from the 5 most recent operations are kept; manual deletions and updates share this quota (`mods` and `plugins` are counted separately), so repeated updates also clear files deleted earlier.
 - **Missing prerequisites**: When an installed file lacks a prerequisite, its row is marked "缺前置" (missing prerequisite); click it to search for that prerequisite in the **「添加」** (Add) view.
 - **Editing mod config files**: MineDeck does not provide form editors for `.toml` / `.yml` / `.json` mod configs. Use the open-folder button on this page to edit manually (the `v3.5.0` beta can also edit them on the **「文件」** / Files tab), or ask [AI Assistant](../ai-and-mcp/ai-assistant.md) / [MCP](../ai-and-mcp/mcp-setup.md) to generate a confirmation card (AI skips `config/` if it points outside via symlink or directory junction).
 

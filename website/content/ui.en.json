@@ -136,7 +136,7 @@
         {
           "id": "pending",
           "t": "Handle modpack files that did not install",
-          "d": "Files outside allowed hosts or lacking checksums are listed under Files not installed (没装上的文件) so you can skip, replace locally, or trust and download each one.",
+          "d": "Files outside allowed hosts or lacking checksums are listed under Files not installed (没装上的文件) so you can skip or replace each one locally, or trust and download those that come with a checksum.",
           "more": "modpack",
           "demo": "demo-pending",
           "aria": "Illustration: three files that could not be downloaded; one is skipped, one uses a local file, and one is downloaded after trusting the host.",

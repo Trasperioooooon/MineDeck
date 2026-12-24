@@ -38,10 +38,13 @@ Pick a play-style category first, then a core. The wizard offers 12 cores coveri
 
 Each core card lists its typical use, supported extensions, and client requirements.
 
+> [!NOTE]
+> The wizard differs for proxies (Velocity / Waterfall): the version list shows the proxy software's own version numbers, and the later steps have no server description, port, game rules, EULA, online mode, or whitelist. Set the listening port and forwarding rules under the server's **「设置 → 代理配置」** (Settings → Proxy Config) after the first start generates the config file.
+
 ### Game Version, Build, and Java {#version}
 
 1. Select the target Minecraft version in the **「游戏版本」** (Game Version) list (fetched from the core's metadata; searchable).
-2. The wizard has no separate build step: cores with a recommended build (such as Forge) use it, and the others use the latest build for that version. To switch to another build, stop the server after creation and change **「构建」** (Build) under the server's **「设置 → 启动与内存」** (Settings → Startup & Memory).
+2. The wizard has no separate build step: cores with a recommended build (such as Forge) use it, and the others use the latest build for that version. To switch to another build, stop the server after creation and change **「构建」** (Build) under the server's **「设置 → 启动与内存」** (Settings → Startup & Memory); Vanilla and proxies have no such item.
 3. **Java**: MineDeck selects a matching installed Java automatically, or downloads an isolated portable Java into `runtimes/` without altering system environment variables.
 
 ## Step 2: Pre-install Mods or Plugins (non-Vanilla) {#modcart}
@@ -59,8 +62,8 @@ Non-Vanilla cores add a **「选择预装模组」** (Choose Mods to Pre-install
 ## Step 3: Server Settings and EULA {#settings}
 
 - **Name, description & icon**: Click the card to edit the server name and the description shown in the multiplayer list, or replace the server icon.
-- **Memory**: Adjusted in `0.5 GB` steps, with a minimum of `0.5 GB` and a maximum set by the memory currently available (`2–4 GB` suits vanilla or light plugin servers; `6–8 GB` suits heavy modpacks).
-- **Storage path**: By default a subfolder named after the server is created under MineDeck's servers folder; click to change it.
+- **Memory**: The plus and minus buttons adjust it by `0.5 GB` at a time, or you can type a value; the minimum is `0.5 GB` and the maximum is the memory currently available (`2–4 GB` suits vanilla or light plugin servers; `6–8 GB` suits heavy modpacks).
+- **Storage path**: By default a subfolder is created under MineDeck's servers folder; click to change it. The folder name uses only the English letters and digits in the server name, or the creation time when the name has none.
 - **Port**: Automatically skips ports used by other MineDeck servers or active listening sockets (starting from `25565`).
 
 > [!NOTE]
@@ -85,7 +88,7 @@ Non-Vanilla cores add a **「选择预装模组」** (Choose Mods to Pre-install
 Done (2.418s)! For help, type "help"
 ```
 
-4. Friends on the same LAN join using the copyable connect address (`LAN_IP:Port`) in the header (all addresses are on the **「联机」** tab); for Internet play, configure [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md).
+4. Friends on the same LAN join using the copyable connect address in the header (`LAN_IP:Port` when there is no public tunnel); the other addresses are on the **「联机」** tab; for Internet play, configure [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md).
 
 ![MineDeck servers list overview](../../../../docs/images/01-servers.png)
 

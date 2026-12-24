@@ -27,8 +27,8 @@ Open a server's **「定时任务」** (Schedules) tab, choose a task type and r
 - **Three task types**:
   1. **「重启」** (Restart): Broadcasts countdown notices in game chat, stops the server, and relaunches it (waits a few seconds if the port has not released yet).
   2. **「命令」** (Command): Sends a console command while the server is running (such as `say Maintenance notice` or `save-all`).
-  3. **「备份」** (Backup): Triggers a world save backup at the configured time and is skipped when the server is not running. Since `v3.2.0-beta.5`, if the server is starting or stopping when triggered, MineDeck waits briefly for state to settle before running and records the action in the audit log. Scheduled backups are counted separately; see [World Backups, Restore, and Storage Paths](./backups-and-storage.md#storage) for retention.
-- **One-click presets**: **「每小时存档」** (Hourly Save: back up the save every hour) and **「每小时扫地」** (Hourly Sweep: clear dropped items every hour).
+  3. **「备份」** (Backup): Triggers a world save backup at the configured time. **「每天」** backups run even when the server is stopped; **「每隔」** backups are skipped while the server is stopped and has not run since the last scheduled backup (the save has not changed), with one catch-up backup after it stops. Since `v3.2.0-beta.5`, if the server is starting or stopping when triggered, MineDeck waits briefly for state to settle before running and records the action in the audit log. Scheduled backups are counted separately; see [World Backups, Restore, and Storage Paths](./backups-and-storage.md#storage) for retention.
+- **One-click presets**: **「每小时存档」** (Hourly Save: back up the save every hour) and **「每小时扫地」** (Hourly Sweep: clear dropped items every hour; skipped when the server is not running).
 - **Folders**: Tasks can be grouped into folders; choose one when adding a task or click **「新建文件夹…」** (New Folder…).
 
 > [!NOTE]
@@ -42,7 +42,7 @@ Toggle **「崩溃自动重启」** (Crash Auto-Restart) on the **「定时任�
 - **Stable runtime reset**: If the server ran continuously for over **10 minutes** before crashing, the failure counter resets to zero first.
 - **Port-busy retries**: If the port is still held during auto-restart, MineDeck retries at the same backoff intervals (logging the wait in console) and counts each attempt toward the 3-try cap.
 - **Manual stops excluded**: Clicking **「停止」** (Stop) in the UI, typing `stop` in console, running `/stop` in game as OP, or clicking Start/Stop during a backoff wait cancels auto-restart.
-- **Linked tunnels**: Any [tunnel set to Follow Server Start](../networking/tunnels-and-accounts.md) stays active across crash restarts (tunnels stop only if the server stays down for ~5 seconds).
+- **Linked tunnels**: Any [tunnel set to Follow Server Start](../networking/tunnels-and-accounts.md) comes back up after a crash auto-restart: the tunnel closes when the server has been down for ~5 seconds, and a crash auto-restart waits at least 10 seconds, so the tunnel closes first and returns with the server.
 
 ## Start with MineDeck and Stopping at Shutdown {#autostart}
 

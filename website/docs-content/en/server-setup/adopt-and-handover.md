@@ -19,8 +19,8 @@ Open **「新建服务器」** (New Server) in the bottom navigation and choose 
 
 1. Click **「选择服务器文件夹」** (Select Server Folder) and pick the **server folder** itself (the folder containing the server jar, `run.bat`, or `libraries/`), or type its full path below and click **「识别」** (Detect).
 2. A read-only scan lists **「启动文件」** (Launch Target) and **「识别结果」** (Detection Result): core and Minecraft version (click **「识别有误？更改」** / Wrong? Change if they are incorrect), the world save, and the current EULA and whitelist state.
-3. In the **「放在」** (Place) bar at the bottom, choose **「复制到 MineDeck 的服务器文件夹（原文件夹保持不变）」** (Copy into MineDeck's servers folder, original untouched; the default) or **「在原位置接管」** (Adopt in Place). If the target drive lacks room for a full copy, only in-place adoption is available.
-4. Click **「下一步」** (Next). Under **「配置服务器参数」** (Configure Server), verify the name, memory, port, and Java runtime, and accept the EULA (not asked again when `eula.txt` is already accepted). When copying, click **「存储路径」** (Storage Path) to change the destination folder. Finally click **「接管服务器」** (Adopt Server).
+3. In the **「放在」** (Place) bar at the bottom, choose **「复制到 MineDeck 的服务器文件夹（原文件夹保持不变）」** (Copy into MineDeck's servers folder, original untouched; the default) or **「在原位置接管」** (Adopt in Place). If the target drive lacks room for a full copy (about 512 MB of headroom is also required), only in-place adoption is available.
+4. Click **「下一步」** (Next). Under **「配置服务器参数」** (Configure Server), verify the name, memory, port, and Java runtime, and accept the EULA (not asked again when `eula.txt` is already accepted; proxies have neither a port nor an EULA item). When copying, click **「存储路径」** (Storage Path) to change the destination folder. Finally click **「接管服务器」** (Adopt Server).
 
 > [!SHOT]
 > Capture: New Server → 接管本地服 after detection, showing the Launch Target and Detection Result columns and the two placement options in the bottom Place bar
@@ -28,7 +28,7 @@ Open **「新建服务器」** (New Server) in the bottom navigation and choose 
 
 ### Protection and Backup Behavior During Adoption {#adopt-notes}
 
-- **Copy adoption**: The whole folder is copied into MineDeck's servers folder and then registered; the original folder is neither moved nor modified. The copy is a separate, independent server, and later changes or deletion affect only that copy.
+- **Copy adoption**: The files in the folder are copied into MineDeck's servers folder and then registered; the original folder is neither moved nor modified. The copy is a separate, independent server, and later changes or deletion affect only that copy. Symbolic links and directory junctions are skipped (what they point to does not enter the copy), as is `session.lock`; if mods or worlds are linked into the folder, adopt in place instead, or confirm the copy is complete before doing anything with the original folder.
 - **Adopt in place**: Files stay in the original folder, and only that single folder is registered (sibling folders remain excluded).
 - **Backup of prior launch scripts**: Before writing `instance.json`, the existing `run.bat` in the adopted folder is saved as `run.before-minedeck.bat`, and Forge/NeoForge `user_jvm_args.txt` is backed up first. Common non-memory JVM flags import into server launch settings, while **flags with spaces or extra custom flags in `run.bat` (such as external auth `-javaagent:...`) are skipped**—the detection result notifies you so you can re-add them under the server's **「设置 → 启动与内存」** (Settings → Startup & Memory).
 - **High-risk path guard & port conflicts**: Adopting drive roots, MineDeck's own program/runtime folders, the global backup folder, or already-registered folders is blocked. When the original port is already used by another listed server, MineDeck switches to a free port and says so in the port field; you can also change it manually (only this server's `server-port` is updated).
@@ -64,7 +64,7 @@ Package a server's world save, player inventories, mods or plugins, whitelist, a
 
 ### Import steps (recipient) {#import}
 
-On another PC running MineDeck (`v3.1.0+`), open **「新建服务器 → 导入交接包」** (New Server → Import Handover Pack), drop in or pick the `.mdpack` without unpacking it, verify the pack purpose, core, version, and world size, click **「下一步」** (Next), set your local name, memory, and port, and click **「导入交接包」** (Import Handover Pack). If the import fails or is canceled, click **「返回修改」** (Back to Edit) on the task page; entered values are kept.
+On another PC running MineDeck (`v3.1.0+`), open **「新建服务器 → 导入交接包」** (New Server → Import Handover Pack), drop in or pick the `.mdpack` without unpacking it, verify the pack purpose, core, version, and world size, click **「下一步」** (Next), set your local name, memory, and port (proxies have no port item), and click **「导入交接包」** (Import Handover Pack). If the import fails or is canceled, click **「返回修改」** (Back to Edit) on the task page; entered values are kept.
 
 ### Included vs. Excluded Contents {#handover-rules}
 

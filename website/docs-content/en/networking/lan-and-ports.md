@@ -17,7 +17,7 @@ When host and friends share the same router, Wi-Fi, or virtual LAN tool, connect
 
 1. Click **「启动」** (Start) on **「服务器」** (Servers) or the server detail screen and wait for `Done (...)!` in the console.
 2. On the host PC itself, join using `127.0.0.1` (or `127.0.0.1:<port>` if changed from `25565`).
-3. Friends on the same LAN join with the connect address (`LAN_IP:Port`, copyable) displayed on the server card or detail header; the **「局域网」** (LAN) section of the **「联机」** (Connectivity) tab also shows **「局域网联机地址」** (LAN Connect Address) and the address on each virtual LAN.
+3. Friends on the same LAN join with the connect address displayed on the server card or detail header (`LAN_IP:Port` when there is no public tunnel; copyable); the **「局域网」** (LAN) section of the **「联机」** (Connectivity) tab also shows **「局域网联机地址」** (LAN Connect Address) and the address on each virtual LAN.
 
 > [!SHOT]
 > Capture: The「局域网」section of a server's「联机」tab showing「局域网联机地址」, the「在局域网列表中显示」switch, and the addresses under「虚拟局域网」
