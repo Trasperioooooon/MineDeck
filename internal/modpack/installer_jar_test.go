@@ -96,6 +96,14 @@ func TestCandFromJarBytesSkipsInstaller(t *testing.T) {
 	if c.launch != "" || c.core != "" {
 		t.Fatalf("安装器不应成为启动候选：%+v", c)
 	}
+	// 较新的 NeoForge 安装器是另一个包名。撤掉主类判断时它会落进「认不出核心的 jar」，照样拿到一个启动候选，
+	// 所以这里直接看候选是不是空的；只看整包解析的报错分不出这两种情形
+	c = candFromJarBytes("neoforge.jar", map[string][]byte{
+		"META-INF/MANIFEST.MF": []byte("Manifest-Version: 1.0\r\nMain-Class: net.neoforged.installer.SimpleInstaller\r\n\r\n"),
+	})
+	if c.launch != "" || c.core != "" {
+		t.Fatalf("NeoForge 安装器不应成为启动候选：%+v", c)
+	}
 	c = candFromJarBytes("forge.jar", map[string][]byte{
 		"META-INF/MANIFEST.MF": []byte("Manifest-Version: 1.0\r\nMain-Class: net.minecraftforge.fml.relauncher.ServerLaunchWrapper\r\n\r\n"),
 	})

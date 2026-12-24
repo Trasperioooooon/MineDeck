@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
+	"minedeck/internal/errhint"
 	"minedeck/internal/mcsrc"
 )
 
@@ -125,6 +127,7 @@ func TestScanKeepsRealForgeJars(t *testing.T) {
 func TestStartRejectsLoaderInstallerJar(t *testing.T) {
 	t.Setenv(fakeServerEnv, "1")
 	m, i := portInst(t, "安装器当服务端", "server-ip=127.0.0.1\nserver-port=25565\n", mcsrc.CoreForge)
+	i.MC = "1.20.1" // 版本认出来了，缺的只是构建号：下面核对的就是这一种
 	i.LaunchTarget = "jar:forge.jar"
 	writeTree(t, i.Dir, map[string]string{"forge.jar": installerJar(forgeInstallerMF)})
 	err := m.Start(i.Name)
@@ -135,11 +138,15 @@ func TestStartRejectsLoaderInstallerJar(t *testing.T) {
 		t.Fatalf("应说明这是安装器：%v", err)
 	}
 	// 从 forge.jar 认来的没有构建号，「重新安装核心」是灰的，说明里不能叫人去点它
-	if ReinstallBlock(i.SettingsSnapshot()) == "" {
-		t.Fatal("没有构建号时应不能重新安装核心")
+	if why := ReinstallBlock(i.SettingsSnapshot()); !strings.Contains(why, "构建号") {
+		t.Fatalf("没有构建号时应因为构建号不能重新安装核心：%q", why)
 	}
 	if !strings.Contains(err.Error(), "「构建」") || strings.Contains(err.Error(), "重新安装核心") {
 		t.Fatalf("应指向选择构建，不指向重新安装核心：%v", err)
+	}
+	// 界面的提示框只放得下一句（kit/toast.js 的 errSummary 以 60 个字为限）：另给的短提示要放得下，也要指到同一处
+	if hint := errhint.FromError(err); hint == "" || utf8.RuneCountInString(hint) > 60 || !strings.Contains(hint, "「构建」") {
+		t.Fatalf("短提示应不超过 60 个字并指向选择构建：%q", hint)
 	}
 	if st := i.Status(); st != "stopped" {
 		t.Fatalf("没启动，状态应还是 stopped：%s", st)
@@ -152,6 +159,36 @@ func TestStartRejectsLoaderInstallerJar(t *testing.T) {
 	}
 	if slices.ContainsFunc(i.Console.Lines(), func(l string) bool { return strings.Contains(l, "[MineDeck] 启动: java") }) {
 		t.Fatalf("不该起 Java 进程：%q", i.Console.Lines())
+	}
+}
+
+// 登记成原版、「其他」的服务器，启动文件后来被换成了安装器：同样拦住，但这些核心没有「构建」这一项，不能叫人去那里。
+func TestStartRejectsInstallerJarOnOtherCores(t *testing.T) {
+	t.Setenv(fakeServerEnv, "1")
+	for _, core := range []mcsrc.Core{mcsrc.CoreVanilla, mcsrc.CoreOther} {
+		t.Run(string(core), func(t *testing.T) {
+			m, i := portInst(t, "换成了安装器-"+string(core), "server-ip=127.0.0.1\nserver-port=25565\n", core)
+			i.MC = "1.20.1"
+			i.LaunchTarget = "jar:server.jar"
+			writeTree(t, i.Dir, map[string]string{"server.jar": installerJar(forgeInstallerMF)})
+			if CanSwitchBuild(core) {
+				t.Fatalf("%s 应没有更换构建这一项，否则这条用例没有意义", core)
+			}
+			err := m.Start(i.Name)
+			if err == nil || !strings.Contains(err.Error(), "安装器") {
+				t.Fatalf("用安装器 jar 启动应失败并说明原因：%v", err)
+			}
+			hint := errhint.FromError(err)
+			if strings.Contains(err.Error(), "「构建」") || strings.Contains(hint, "「构建」") {
+				t.Fatalf("这种核心没有「构建」，不能指到那里：%v（提示 %q）", err, hint)
+			}
+			if hint == "" || utf8.RuneCountInString(hint) > 60 {
+				t.Fatalf("短提示应不超过 60 个字：%q", hint)
+			}
+			if st := i.Status(); st != "stopped" {
+				t.Fatalf("没启动，状态应还是 stopped：%s", st)
+			}
+		})
 	}
 }
 
