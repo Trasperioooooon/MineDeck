@@ -39,7 +39,7 @@ type Options struct {
 	Dir      string                // 数据目录，一般是 <程序目录>/data/ai
 	Keys     KeyStore              // Key 的存放处
 	HTTP     *http.Client          // nil 用 DefaultHTTPClient（测试里换成一拨号就报错的）
-	Mirrors  func(string) []string // GitHub 加速镜像（dl.GHMirrors）；nil 只直连
+	Mirrors  func(string) []string // 价格文件的候选地址（dl.PriceMirrors）；nil 只直连
 	PriceURL string                // 价格文件地址，默认 PriceURL
 	Now      func() time.Time
 }

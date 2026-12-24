@@ -7,7 +7,7 @@
 #
 # 它做的事：用 Windows 自带的 curl 去连一批候选的下载站，每个站只下一小段（3MB），
 # 记下连没连上、用了多久、速度多少、最后被分到了哪台下载服务器（只记服务器的名字）。
-# 这些站里有 MineDeck 现在就在用的（GitHub、gh-proxy.com、ghfast.top、清华镜像、Adoptium），
+# 这些站里有 MineDeck 现在就在用的（GitHub、gh-proxy.com、清华镜像、Adoptium），
 # 也有还没采用、这次想比一比的：别的 GitHub 加速站、GitCode、jsDelivr 和它的镜像、Gitee、
 # 几所高校和阿里云、腾讯云、华为云的镜像站，还有别家的 Java（Azul、Amazon、微软、BellSoft、阿里 Dragonwell）。
 # 它不做的事：不记你的 IP、电脑名、用户名、系统版本；不读你电脑上的任何文件；
@@ -140,13 +140,13 @@ Write-Host ''; Write-Host '一、对照（MineDeck 自己的下载镜像，软�
 Test-Url '对照' 'MineDeck 官网下载镜像' 'https://dl.minedeck.cn/releases/v3.3.1/MineDeck.exe' 45 $part 24487424
 
 # ---------- 二、frp 官方的包 ----------
-# 自建 frps 用的 frpc 就从这个包里来。MineDeck 现在依次试 ghfast.top、gh-proxy.com、GitHub 直连。
+# 自建 frps 用的 frpc 就从这个包里来。MineDeck 现在依次试自己的下载镜像（dl.minedeck.cn）、gh-proxy.com、GitHub 直连。
 $frp = 'https://github.com/fatedier/frp/releases/download/v0.61.1/frp_0.61.1_windows_amd64.zip'
 $frpSize = 13266299
 Write-Host ''; Write-Host '二、frp 官方的包（约 13MB，每个站只下前 3MB）' -ForegroundColor Cyan
 Test-Url 'frp' 'GitHub 直连' $frp 45 $part $frpSize
 Test-Url 'frp' 'GitCode 上的镜像（不经 GitHub）' 'https://gitcode.com/gh_mirrors/fr/frp/releases/download/v0.61.1/frp_0.61.1_windows_amd64.zip' 45 $part $frpSize
-# 下面这些是「在原地址前面加一段」的 GitHub 加速站。前两个 MineDeck 现在在用，其余是候选。
+# 下面这些是「在原地址前面加一段」的 GitHub 加速站。MineDeck 现在用的是 gh-proxy.com；ghfast.top 以前用过，已经不用了；其余是候选。
 $ghSites = @(
   'ghfast.top', 'gh-proxy.com', 'gh-proxy.org', 'hk.gh-proxy.org', 'cdn.gh-proxy.org', 'edgeone.gh-proxy.org',
   'ghproxy.net', 'wget.la', 'gh.ddlc.top', 'g.blfrp.cn', 'fastgit.cc', 'gh.monlor.com'
@@ -160,7 +160,7 @@ foreach ($m in @(@('南京大学', 'https://mirror.nju.edu.cn/github-release/fat
 }
 
 # ---------- 三、AI 价格数据 ----------
-# 一份 JSON，压缩以后三百来 KB，整份取。MineDeck 现在依次试 ghfast.top、gh-proxy.com、GitHub 直连。
+# 一份 JSON，压缩以后三百来 KB，整份取。MineDeck 现在依次试自己的下载镜像（dl.minedeck.cn）、gh-proxy.com、GitHub 直连。
 $raw = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json'
 $jsd = '/gh/BerriAI/litellm@main/model_prices_and_context_window.json'
 $jsonMin = 150000

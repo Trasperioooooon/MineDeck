@@ -568,7 +568,7 @@ func TestCustomDarwinDownloadChecksHash(t *testing.T) {
 	evil := tarGz(t, tarEntry{name: "frpc", body: string(fakeMachO(4096)) + "被换过"}, tarEntry{name: "pad", body: incompressible(1 << 20)})
 	f.set(func(f *frpcFake) {
 		f.files[file] = evil
-		f.files["/https://github.com"+file] = evil // ghfast.top / gh-proxy.com 是把 GitHub 地址整个接在后面
+		f.files["/https://github.com"+file] = evil // gh-proxy.com 是把 GitHub 地址整个接在后面
 	})
 	useFrpSHA256(t, sha256Hex(pkg))
 	dltest.FastRetry(t) // 下不成的三轮照走，轮与轮之间不等
