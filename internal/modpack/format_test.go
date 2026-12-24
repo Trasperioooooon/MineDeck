@@ -173,7 +173,7 @@ func TestDeepManifestIsNotCurseForge(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "9.9.9") || strings.Contains(err.Error(), "无法识别整合包加载器") {
 		t.Fatalf("mods 深处的 manifest.json 被当成了整合包: %v", err)
 	}
-	if !strings.Contains(err.Error(), "接管已有服务器") {
+	if !strings.Contains(err.Error(), "「新建服务器 → 接管本地服」") {
 		t.Fatalf("认不出核心时应告诉用户去接管: %v", err)
 	}
 

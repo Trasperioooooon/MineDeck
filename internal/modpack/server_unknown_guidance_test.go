@@ -28,7 +28,7 @@ func TestUninstalledServerPackGuidance(t *testing.T) {
 			}
 			detail := err.Error()
 			previous := -1
-			for _, step := range []string{"先解压", "启动脚本或安装器", "把加载器装好", "接管已有服务器"} {
+			for _, step := range []string{"先解压", "启动脚本或安装器", "把加载器装好", "「新建服务器 → 接管本地服」"} {
 				position := strings.Index(detail, step)
 				if position <= previous {
 					t.Fatalf("详情应依次说明解压、安装加载器、再接管；缺少或顺序不对：%q；原文：%s", step, detail)
