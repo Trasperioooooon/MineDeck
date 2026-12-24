@@ -1523,10 +1523,8 @@ export async function mount(ctx, shell) {
       } else {
         if (buildFieldEl) buildFieldEl.hidden = false;
         if (javaBuildRowEl) javaBuildRowEl.classList.remove("is-one");
-        if (!base.build) {
-          base.build = builds[0].id;
-          if (!cur.build) cur.build = builds[0].id;
-        }
+        // 没记构建号的（接管来的、从改了名的 jar 认来的）不拿第一项充当「当前使用」：那样选最新的一项不算改动，存不了，
+        // 也就没法靠选构建把核心重新装一遍。留空显示「未指定」，选了哪一项都算改动
       }
       paintBuild();
       paintSaveNote();
