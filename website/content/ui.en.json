@@ -571,7 +571,7 @@
     "thanksH": "Credits and third parties",
     "thanks": [
       "Fonts: Fusion Pixel (pixel headings), Geist, Geist Mono and Noto Sans SC, all under the SIL Open Font License 1.1.",
-      "Mirror services in China: BMCLAPI, the Tsinghua TUNA mirror, NJU Mirror (Nanjing University), Lanzhou University Open Source Mirror, and HERNET Mirror (Henan Education and Research Network).",
+      "Mirror services in China: BMCLAPI, the Tsinghua TUNA mirror, and the mirrors of Nanjing University, Lanzhou University, and the Henan Education and Research Network.",
       "Third-party notices for the companion mod are in companion/LICENSE-NOTICE.md in the repository."
     ],
     "disclaimerH": "Disclaimer"
