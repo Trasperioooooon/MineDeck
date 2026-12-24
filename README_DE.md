@@ -21,7 +21,7 @@
   <a href="https://minedeck.cn/en/docs/">Dokumentation (EN)</a>
 </p>
 
-MineDeck v3.5.0 richtet Java und den Server-Kern automatisch ein. Es unterstützt den Import von Modpacks und Welten, NAT-Tunnel, lokale Startdiagnosen und optionale KI-Funktionen.
+MineDeck v3.5.0 ist ein lokales Bereitstellungs- und Verwaltungswerkzeug für Minecraft: Java Edition-Server unter Windows und Linux. Die Windows-Version besteht aus einer einzelnen portablen Datei (`MineDeck.exe`). Die Linux-Version läuft ohne grafische Oberfläche und wird im Browser verwaltet. MineDeck übernimmt automatisch die Java- und Server-Einrichtung, den Import von Modpacks und Welten, NAT-Tunnel, lokale Startdiagnosen sowie optionale KI-Funktionen mit eigenem API-Schlüssel.
 
 > **Hinweis zur Oberfläche**: Die Programmoberfläche ist derzeit **ausschließlich auf vereinfachtem Chinesisch** verfügbar.
 
@@ -29,30 +29,30 @@ MineDeck v3.5.0 richtet Java und den Server-Kern automatisch ein. Es unterstütz
 
 ## Highlights
 
-- Unter **Windows** läuft `MineDeck.exe` ohne Installation. Unter **Linux** läuft MineDeck als systemd-Dienst ohne grafische Oberfläche und wird im Browser verwaltet. Java muss auf keinem der beiden Systeme vorinstalliert sein.
+- **Eine Datei, keine Vorbedingungen**: Kein Installer und kein vorinstalliertes Java nötig. Alle Server, portablen Laufzeiten, Backups und Einstellungen bleiben im Programmordner, ohne System-Umgebungsvariablen zu verändern. Unter Debian oder Ubuntu lässt sich die Linux-Version ohne vorinstalliertes Java als systemd-Dienst installieren und im Browser verwalten.
 - **12 Server-Kerne & automatische Java-Verwaltung**: Unterstützt Vanilla, Paper, Purpur, Leaves, Folia, Fabric, NeoForge, Forge, Mohist, Taiyitist (ehemals Banner), Velocity und Waterfall ab Minecraft 1.12.2 bis zur aktuellen Version (inkl. 26.x) inklusive isolierter Java-Laufzeiten. Im Automatikmodus misst MineDeck vor dem Java-Download die Geschwindigkeit der verfügbaren Quellen.
 - **Modpacks, Welten & Server-Migration**: Importiert Modrinth- und CurseForge-Modpacks sowie fertige Serverpakete, startet Server aus bestehenden Welten, übernimmt vorhandene Serverordner und überträgt Instanzen per `.mdpack`-Archiv auf andere Rechner.
 - **Alltagsbetrieb & Absicherung**: Farbige Live-Konsole, visueller Editor für `server.properties` und Proxy-Konfigurationen, Dateiverwaltung mit Texteditor und Dateiübertragung, Online-Backups, Zeitpläne sowie automatischer Neustart nach Abstürzen. Beim Wiederherstellen wird nur die Welt ersetzt. Vor dem Herunterfahren von Windows speichert MineDeck die Welten und stoppt die Server.
 - **Tunneling & Fernverwaltung**: Integrierte Verwaltung für OpenFrp, SakuraFrp und eigene `frps`-Server, LAN-Broadcast, passwortgeschützte LAN-Weboberfläche sowie lokale HTTP-API und Webhooks.
-- **Cloud-Server und Mobilgeräte** — Im Windows-Fenster verwaltest du MineDeck auf Linux-Servern per URL und Zugangspasswort oder über einen SSH-Tunnel. Auf schmalen Smartphone- und Tablet-Bildschirmen erscheint die Weboberfläche einspaltig.
-- **Offline-Diagnose und optionale KI** — MineDeck erkennt 13 häufige Startfehler lokal. In den KI-Einstellungen kannst du mehrere Anbieter speichern und wechseln. Im Assistenten wählst du Server und Modell aus. Auch `@AI` im Spiel und KI-Begleiter nutzen den aktiven Anbieter.
-- **Externe KI-Tools** nutzen über MCP ihre eigenen Modelle. Unter Windows kannst du MineDeck mit einem Klick zu unterstützten Tools hinzufügen.
-- **Neuigkeiten** (`资讯`) bieten durchsuchbare Beiträge zu Mods und Plugins, thematische Sammlungen und Anleitungen zur Servereinrichtung.
-- **Anonymisierte Fehlerberichte und Feedback** kannst du vor dem Absenden in MineDeck prüfen. Ein GitHub-Konto ist dafür nicht erforderlich.
+- **Cloud-Server und Mobilgeräte**: Im Windows-Fenster verwaltest du MineDeck auf Linux-Servern per URL und Zugangspasswort oder über einen SSH-Tunnel. Auf schmalen Smartphone- und Tablet-Bildschirmen erscheint die Weboberfläche einspaltig.
+- **Offline-Diagnose und optionale KI**: MineDeck erkennt 13 häufige Startfehler lokal. In den KI-Einstellungen kannst du mehrere Anbieter speichern und wechseln. Im Assistenten wählst du Server und Modell aus. Auch `@AI` im Spiel und KI-Begleiter nutzen den aktiven Anbieter.
+- **Externe KI-Tools**: Über MCP verbundene Tools verwenden ihre eigenen Modelle. Unter Windows kannst du MineDeck mit einem Klick zu unterstützten Tools hinzufügen.
+- **Neuigkeiten**: Auf der Seite `资讯` kannst du Beiträge zu Mods und Plugins, thematische Sammlungen und Anleitungen zur Servereinrichtung durchsuchen.
+- **Anonymisierte Fehlerberichte und Feedback**: Du kannst Berichte und Feedback vor dem Absenden in MineDeck prüfen. Ein GitHub-Konto ist dafür nicht erforderlich.
 
 ## Download & Schnellstart
 
 Lade die passende Version von [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases/latest) herunter.
 
-- **Windows** — Lege `MineDeck.exe` in einen eigenen leeren Ordner und starte die Datei. Da die Datei keine kommerzielle Codesignatur besitzt, erscheint ggf. eine Windows-SmartScreen-Meldung – wähle **Weitere Informationen → Trotzdem ausführen** oder kompiliere direkt aus dem Quellcode.
-- **Linux** — Vergleiche die SHA-256-Prüfsumme des Archivs für deine Architektur mit der veröffentlichten Prüfsumme und entpacke das Archiv. Führe im entpackten Ordner nacheinander `sudo bash install.sh`, `sudo minedeck setup` und `sudo systemctl restart minedeck` aus. Öffne die Verwaltungsseite im Browser. Die [Installationsanleitung](https://minedeck.cn/docs/getting-started/linux-install/) (Chinesisch) beschreibt auch den Zugriff und die Updates.
+- **Windows**: Lege `MineDeck.exe` in einen eigenen leeren Ordner und starte die Datei. Da die Datei keine kommerzielle Codesignatur besitzt, erscheint ggf. eine Windows-SmartScreen-Meldung – wähle **Weitere Informationen → Trotzdem ausführen** oder kompiliere direkt aus dem Quellcode.
+- **Linux**: Vergleiche die SHA-256-Prüfsumme des Archivs für deine Architektur mit der veröffentlichten Prüfsumme und entpacke das Archiv. Führe im entpackten Ordner nacheinander `sudo bash install.sh`, `sudo minedeck setup` und `sudo systemctl restart minedeck` aus. Öffne die Verwaltungsseite im Browser. Die [Installationsanleitung](https://minedeck.cn/docs/getting-started/linux-install/) (Chinesisch) beschreibt auch den Zugriff und die Updates.
 
-1. Klicke auf **Neuen Server erstellen** (`新建服务器`), wähle Kern, Minecraft-Version und Build, stimme der Minecraft-EULA zu und starte nach Abschluss der Einrichtung den Server über **Start** (`启动`).
-2. Spieler im lokalen Netzwerk verbinden sich über `LAN-IP:Port`. Für externe Spieler lässt sich im Assistenten oder im Tab **Online** (`联机`) ein Tunnel einrichten.
+1. **Servereinrichtung und Start**: Klicke auf **Neuen Server erstellen** (`新建服务器`), wähle Kern, Minecraft-Version und Build, stimme der Minecraft-EULA zu und starte nach Abschluss der Einrichtung den Server über **Start** (`启动`).
+2. **Spielerzugang**: Spieler im lokalen Netzwerk verbinden sich über `LAN-IP:Port`. Für externe Spieler lässt sich im Assistenten oder im Tab **Online** (`联机`) ein Tunnel einrichten.
 
 ## Systemanforderungen
 
-- **Betriebssystem** — Windows 10 / 11 (64 Bit) oder Debian / Ubuntu mit systemd (`amd64` / `arm64`). Musikfreigabe ist nur unter Windows verfügbar. Windows 11 unterstützt die Aufnahme einzelner Anwendungen, Windows 10 nur die des gesamten Systemtons.
+- **Betriebssystem**: MineDeck unterstützt Windows 10 / 11 (64 Bit) und Debian / Ubuntu mit systemd (`amd64` / `arm64`). Musikfreigabe ist nur unter Windows verfügbar. Windows 11 unterstützt die Aufnahme einzelner Anwendungen, Windows 10 nur die des gesamten Systemtons.
 - **Laufzeitumgebung**: Kein vorinstalliertes Java erforderlich. Das Windows-Fenster nutzt Microsoft Edge WebView2 und weicht automatisch auf den Standardbrowser aus, falls WebView2 fehlt.
 - **Sprache der Oberfläche**: Derzeit nur vereinfachtes Chinesisch.
 - **Netzwerk & optionale Schlüssel**: Internetzugang wird zum Herunterladen von Kernen und Java benötigt. Für automatische CurseForge-Downloads ist ein eigener CurseForge-API-Schlüssel erforderlich. Die integrierte KI nutzt einen eigenen API-Schlüssel oder lokales Ollama. Unter Linux sind lokale KI-Adressen standardmäßig gesperrt.
