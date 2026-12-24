@@ -250,6 +250,37 @@ module.exports = {
     await t.until(() => t.mock.state.lastTransferExport && t.mock.state.lastTransferExport.inst === "机械动力整合包", "成功触发交接包导出接口");
   },
 
+  "导出交接包：Velocity 的文件夹里有转发密钥时多一行提醒，瘦身、完整和两种用途都在，局域网也有；没有这个文件、别的核心不出": async t => {
+    const PROXY = "群组代理", LINE = "交接包包含转发密钥（forwarding.secret），仅发给接手的人；转交后建议更换。";
+    const COMMON = "交接包包含存档、白名单及配置文件中的密码或令牌，交接前请确认内容并征得成员同意。";
+    const openExport = async name => {
+      const page = await t.open(instUrl(name, "console"));
+      await page.click('.in-tools .in-rb[aria-label="更多操作"]');
+      await page.click('#menus .k-menu-it:has-text("导出交接包…")');
+      await page.waitForSelector("#dialogs .k-dlg");
+      return page;
+    };
+    const rows = page => page.$$eval("#dialogs .k-dlg-warn", els => els.map(e => e.textContent.trim()));
+
+    const page = await openExport(PROXY);
+    t.eq(await rows(page), [COMMON, LINE], "瘦身模式（默认）");
+    await page.click("#dialogs .k-sw");
+    t.eq(await rows(page), [COMMON, LINE], "完整模式");
+    await page.click('#dialogs [data-value="distributable"]');
+    t.eq(await rows(page), [COMMON, LINE], "分享给朋友开服");
+    await page.click('#dialogs [data-key="ok"]');
+    await t.until(() => t.mock.state.lastTransferExport, "照常提交");
+    t.eq(t.mock.state.lastTransferExport, { inst: PROXY, full: true, mode: "distributable" }, "提交的内容不变");
+
+    await t.state({ local: false });
+    t.eq(await rows(await openExport(PROXY)), [COMMON, LINE], "局域网设备也看得到");
+    await t.state({ local: true });
+
+    t.eq(await rows(await openExport("机械动力整合包")), [COMMON], "Forge 服务器没有这一行");
+    await t.state({ files: { tree: { [PROXY]: [{ n: "velocity.toml", s: 10, t: 0 }, { n: "forwarding.secret", d: true, t: 0, c: [] }] } } });
+    t.eq(await rows(await openExport(PROXY)), [COMMON], "没有这个文件（同名的是文件夹）时没有这一行");
+  },
+
   "控制台识别 javaBroken 显示重新下载 Java 按钮并自动滤除 rule=start-failed（C3/B4-02）": async t => {
     await t.state({
       inst: {

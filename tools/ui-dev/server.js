@@ -5633,6 +5633,7 @@ function handler(state, ui, portOf) {
             backupDir: i.backupDir ?? "D:\\MineDeck\\backups\\" + i.name,
             ...(pend > 0 ? { importPending: pend } : {}),
             ...(mcdrNoticeDismissed ? { mcdrNoticeDismissed: true } : {}),
+            ...(fmHasForwardingSecret(state, x) ? { forwardingSecret: true } : {}),
           };
         });
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
@@ -9377,6 +9378,9 @@ function fmSetLan(state, { read, write }) {
 }
 
 const fmTree = (state, i) => state.files.trees[i.name] || (state.files.trees[i.name] = fmDefaultTree(i));
+// 服务器列表的 forwardingSecret（同 catalog.hasForwardingSecret）：Velocity 的文件夹根下有 forwarding.secret 这个文件时为 true，没有时、别的核心不带这一项
+const fmHasForwardingSecret = (state, i) => i.core === "velocity" &&
+  ((state.files && state.files.trees[i.name]) || fmDefaultTree(i)).some(x => x.n === "forwarding.secret" && !x.d);
 // 请求里的路径：斜杠分隔的相对路径，空串是服务器文件夹本身。不合规的回 null
 function fmParse(raw) {
   const s = String(raw ?? "");

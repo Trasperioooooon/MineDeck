@@ -546,6 +546,7 @@ func TestExportCarriesCoreConfigs(t *testing.T) {
 	dir := fakeInstance(t, "A 的服")
 	writeFile(t, filepath.Join(dir, "spigot.yml"), "settings:\n  bungeecord: true\n")
 	writeFile(t, filepath.Join(dir, "bukkit.yml"), "spawn-limits:\n  monsters: 50\n")
+	writeFile(t, filepath.Join(dir, "forwarding.secret"), "Velocity 的转发密钥\n") // 两种模式都带：界面的导出框照这个提醒，不分模式
 	writeFile(t, filepath.Join(dir, "kubejs", "server_scripts", "recipes.js"), "// 配方")
 	writeFile(t, filepath.Join(dir, "lobby", "level.dat"), "多世界插件建的大厅") // level-name 之外的世界
 	writeFile(t, filepath.Join(dir, "lobby", "region", "r.0.0.mca"), "大厅的区块")
@@ -576,7 +577,7 @@ func TestExportCarriesCoreConfigs(t *testing.T) {
 			t.Fatalf("导出失败：%s\n日志：%s", snap.Err, strings.Join(snap.Log, "\n"))
 		}
 		ents := strings.Join(packEntries(t, snap.Result), "\n")
-		for _, want := range []string{"instance/spigot.yml", "instance/bukkit.yml", "instance/kubejs/server_scripts/recipes.js",
+		for _, want := range []string{"instance/spigot.yml", "instance/bukkit.yml", "instance/forwarding.secret", "instance/kubejs/server_scripts/recipes.js",
 			"instance/lobby/level.dat", "instance/lobby/region/r.0.0.mca"} {
 			if !strings.Contains(ents, want) {
 				t.Errorf("full=%v：%s 应该进包", full, want)
