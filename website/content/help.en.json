@@ -1,20 +1,10 @@
 {
  "title": "Help",
- "desc": "MineDeck quick start, common tasks, documentation shortcuts, and known limits.",
- "lead": "Four-step server launch, common tasks, documentation links, and core limits. The Windows app interface is in Chinese.",
+ "desc": "MineDeck quick start, common tasks, FAQ and known limits.",
+ "lead": "Quick start, common tasks, FAQ and known limits.",
  "toc": "On this page",
  "start": {
-  "h": "Quick start",
-  "steps": [
-   "Launch MineDeck and click New server (新建服务器) in the bottom navigation.",
-   "Choose a server core and game version, set memory and port, accept the EULA (proxies have neither a port nor an EULA item), pick the connection method in the last step, and click Create server (创建服务器).",
-   "Press Start after setup finishes. When the console prints <code>Done</code> with startup timing, the server is ready.",
-   "LAN players join via <code>host LAN IP:port</code>. For remote players, create a tunnel on the server's Connectivity (联机) tab (or in the last step of the creation wizard) and share the public address once the tunnel is running."
-  ],
-  "shot": {
-   "what": "New server wizard through Console displaying the Done startup line",
-   "size": "1440×900"
-  }
+  "h": "Quick start"
  },
  "entries": {
   "h": "Common tasks",
@@ -52,8 +42,9 @@
  },
  "limits": {
   "h": "Known limits",
+  "first": "The app interface is currently in Simplified Chinese only.",
+  "firstBeta": "The app interface is currently in Simplified Chinese only. Stable releases are for 64-bit Windows; the headless Linux build currently ships with beta releases.",
   "items": [
-   "The app interface is in Chinese only; stable builds are Windows 64-bit only, and the headless Linux build currently ships with beta releases.",
    "Paper, Purpur, and several other types download directly from official addresses with no China mirror; Forge and NeoForge installers still fetch some upstream artifacts.",
    "Backups and restores cover world saves only, excluding mods, plugins, and configs.",
    "Applying an update under Settings → About and others (设置 → 关于与其他) requires all running servers to stop first; MineDeck asks before stopping them.",

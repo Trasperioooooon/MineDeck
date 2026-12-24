@@ -21,26 +21,28 @@ const FRIENDS = `#/inst/${encodeURIComponent('生存服 · 朋友')}`; // 示例
 const PACK = `#/inst/${encodeURIComponent('机械动力整合包')}`; // 示例数据里启动失败的那台
 
 // clip：要拍的元素（可以多个，取外框的并集）；pad：四周多留多少，padX 只管左右；steps：拍之前点哪些；
-// width、height：窗口大小。390 宽时界面换成手机排法，局部更紧凑，适合放在窄栏里；窗口矮一点，撑满高度的卡片会自己收紧
-const PHONE = { width: 390, height: 1300 };
+// host：模拟 Windows 版窗口注入的函数，只在窗口里才有的页面要用；width、height：窗口大小。390 宽时界面换成手机排法，局部更紧凑，适合放在窄栏里；窗口矮一点，撑满高度的卡片会自己收紧
+const NARROW = { width: 320, height: 1300 };
 const SHOTS = {
-  // 首页四步
-  kinds: { ...PHONE, hash: '#/new', clip: ['.s3-plays'] },
-  booting: { ...PHONE, hash: '#/', clip: ['article.hm-lc:nth-child(1)'] },
-  // 控制台里从启动完成到朋友打招呼的几行；英文站少拍最后一行中文聊天
-  joined: { ...PHONE, hash: `${FRIENDS}/console`, clip: ['.in-ln:has-text("Done (")', '.in-ln:has-text("大家好")'], padX: 8 },
-  'joined-en': { ...PHONE, hash: `${FRIENDS}/console`, clip: ['.in-ln:has-text("Done (")', '.in-ln:has-text("Alex joined")'], padX: 8 },
-  pack: { ...PHONE, hash: '#/import/modpack', clip: ['.imp-srcp'] },
-  save: { ...PHONE, hash: '#/import/map', clip: ['.imp-srcp'] },
-  online: { ...PHONE, hash: `${FRIENDS}/net`, clip: ['.in-head'] },
-  // 大图
+  // ---- 窄栏里的配图：首页和下载页的步骤 ----
+  kinds: { ...NARROW, hash: '#/new', clip: ['.s3-plays'] },
+  booting: { ...NARROW, hash: '#/', clip: ['article.hm-lc:nth-child(1)'] },
+  'pack-card': { ...NARROW, hash: '#/', clip: ['article.hm-lc:nth-child(3)'] },
+  'import-pack': { ...NARROW, hash: '#/import/modpack', clip: ['.imp-dzc'], padX: 28, pad: 14 },
+  entries: { ...NARROW, height: 1700, hash: '#/new', clip: ['.s3-alt-link:nth-child(1)', '.s3-alt-link:nth-child(4)'], pad: 10 },
+  // 云服务器只在 Windows 版窗口里有，没有手机排法：从桌面宽度裁列表的左半边
+  'cloud-list': { host: true, width: 1040, height: 700, hash: '#/settings/cloud', clip: ['.sc-hd'], pad: 12, size: { width: 296, height: 184 } },
+  online: { ...NARROW, width: 390, hash: `${FRIENDS}/net`, clip: ['.in-head'] },
+  // ---- 控制台：从启动完成到朋友打招呼，桌面宽度下正好四行 ----
+  done: { hash: `${FRIENDS}/console`, clip: ['.in-ln:has-text("Done (")', '.in-ln:has-text("大家好")'], padX: 8, size: { width: 416, height: 80 } },
+  // ---- 「联机」页里的两种地址，裁成一样大，首页换着显示 ----
+  'address-wan': { hash: `${FRIENDS}/net`, clip: ['.nt-lb'], pad: 16, size: { width: 420, height: 78 } },
+  'address-lan': { hash: `${FRIENDS}/net`, steps: ['.np-vcard-1'], clip: ['.np-lbody > .np-lb'], pad: 16, size: { width: 420, height: 78 } },
+  // ---- 大图 ----
   diagnosis: { hash: `${PACK}/console`, width: 1040, steps: ['.in-dgh button'], clip: ['.in-dgh', '.in-dg pre'], pad: 8 },
   wizard: { hash: '#/new', clip: ['.s3-plays', '.s3-pick'], pad: 12 },
   network: { hash: `${FRIENDS}/net`, width: 1040, height: 640, clip: ['.np-vias', '.np-vdet'], pad: 10 },
-  backup: { hash: `${FRIENDS}/world`, width: 1040, height: 600, clip: ['.in-head', '.in-body'], pad: 0 },
-  // 「联机」页里的两种地址，裁成一样大，首页清单里换着显示
-  'address-wan': { hash: `${FRIENDS}/net`, clip: ['.nt-lb'], pad: 16, size: { width: 420, height: 80 } },
-  'address-lan': { hash: `${FRIENDS}/net`, steps: ['.np-vcard-1'], clip: ['.np-lbody > .np-lb'], pad: 16, size: { width: 420, height: 80 } },
+  backup: { hash: `${FRIENDS}/world`, width: 1040, height: 600, clip: ['.in-head', '.in-body'] },
 };
 
 const only = process.argv[2] ? new RegExp(process.argv[2]) : null;
@@ -52,6 +54,7 @@ try {
     if (only && !only.test(name)) continue;
     const page = await browser.newPage({ viewport: { width: shot.width || 1440, height: shot.height || 900 }, deviceScaleFactor: 2, colorScheme: 'dark', reducedMotion: 'reduce', ...(shot.width < 600 ? { isMobile: true, hasTouch: true } : {}) });
     page.setDefaultTimeout(5000);
+    if (shot.host) await page.addInitScript(() => { window.hostWinClose = window.hostWinMin = window.hostWinMaxToggle = window.hostWinDrag = () => {}; window.hostWinIsMax = async () => false; });
     await page.goto(mock.url + shot.hash);
     for (const s of shot.steps || []) await page.click(s);
     await page.locator(shot.clip[0]).first().waitFor();

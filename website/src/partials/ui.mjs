@@ -98,3 +98,14 @@ export function picture(ctx, file, { alt = '', sizes = '100vw', lead = false } =
   if (!im.webp.length) return img;
   return `<picture><source type="image/webp" srcset="${im.webp.map((v) => `${ctx.a(v.asset)} ${v.w}w`).join(', ')}" sizes="${esc(sizes)}">${img}</picture>`;
 }
+
+/** 复制按钮里的两个图标：平时是复制，复制成功换成勾 */
+export const copyIcon = () => icon('copy', { cls: 'btn-ico i-copy' }) + icon('check', { cls: 'btn-ico i-check' });
+
+/** 真界面配图的图注。稳定版还没到截图的那一版时，写明界面取自哪个测试版 */
+export function uiCaption(ctx, lead = '', { part = true } = {}) {
+  const S = ctx.L.shots, st = ctx.data.latest_stable;
+  const num = (t) => t.replace(/^v/, '').split(/[.-]/).slice(0, 3).map(Number);
+  const older = !st || num(st.tag).some((n, i, a) => n < num(S.uiVersion)[i] && a.slice(0, i).every((m, j) => m === num(S.uiVersion)[j]));
+  return `<figcaption>${esc([lead, part && S.part, older && S.from.replace('{version}', S.uiVersion)].filter(Boolean).join(ctx.lang === 'en' ? ' ' : ''))}</figcaption>`;
+}

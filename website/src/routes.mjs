@@ -14,7 +14,8 @@ import docArticle from './pages/doc-article.mjs';
 import feedback from './pages/feedback.mjs';
 import about from './pages/about.mjs';
 import notFound from './pages/not-found.mjs';
-import redirect, { helpAnchors } from './pages/redirect.mjs';
+import help from './pages/help.mjs';
+import redirect from './pages/redirect.mjs';
 
 export const LANGS = { zh: '', en: '/en' };
 
@@ -28,21 +29,21 @@ export const ROUTES = [
   { id: 'doc', path: '/docs/{cat}/{slug}/', section: 'docs', scripts: ['docs.js'], params: (data) => data.docs.routeParams, render: docArticle },
   { id: 'feedback', path: '/feedback/', render: feedback, scripts: ['feedback.js'] },
   { id: 'about', path: '/about/', render: about },
-  // 帮助页并进了文档，单页版更新日志换成了 /releases/：旧地址都留跳转
-  { id: 'help', path: '/help/', render: redirect('docs', { anchors: helpAnchors }), noSitemap: true },
+  { id: 'help', path: '/help/', render: help },
+  // 单页版的旧地址，跳到 /releases/
   { id: 'changelog', path: '/changelog/', render: redirect('releases'), noSitemap: true },
   { id: '404', path: '/404.html', render: notFound, langs: ['zh'], absolute: true, noAlt: true, noSitemap: true },
 ];
 
 const repo = (cfg) => `https://github.com/${cfg.repo}`;
 
-// 顶栏主导航（站内）。GitHub、语言、下载按钮在 nav.mjs 里固定输出。
+// 顶栏主导航（站内）。GitHub、语言、下载按钮在 nav.mjs 里固定输出，窄屏菜单里另有帮助和反馈。
 export const NAV = ['features', 'docs', 'releases'];
 
-// 页脚分组：route 为站内页面，hash 为页内锚点，doc 为文档文章，ext 为外站（会标 ↗）
+// 页脚分组：route 为站内页面，hash 为页内锚点，ext 为外站（会标 ↗）
 export const FOOTER = [
   { h: 'product', links: [{ route: 'download', label: 'nav.download' }, { route: 'features', label: 'nav.features' }, { route: 'releases', label: 'nav.releases' }, { file: 'feed.xml', label: 'footer.feed' }] },
-  { h: 'support', links: [{ route: 'docs', label: 'nav.docs' }, { doc: ['faq', 'general-faq'], label: 'footer.faq' }, { doc: ['getting-started', 'requirements-limits'], label: 'footer.knownIssues' }, { route: 'feedback', label: 'nav.feedback' }] },
+  { h: 'support', links: [{ route: 'docs', label: 'nav.docs' }, { route: 'help', label: 'nav.help' }, { route: 'feedback', label: 'nav.feedback' }, { route: 'help', hash: 'limits', label: 'footer.knownIssues' }] },
   { h: 'project', links: [{ route: 'about', label: 'nav.about' }, { route: 'about', hash: 'contributors', label: 'footer.contributors' }, { route: 'about', hash: 'license', label: 'footer.license' }, { ext: repo, label: 'footer.source' }] },
 ];
 export { repo };

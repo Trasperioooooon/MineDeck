@@ -4,6 +4,7 @@ import { layout } from '../partials/layout.mjs';
 import { pageHead, extLink, go, band } from '../partials/ui.mjs';
 import { heatmap, monthlyBars } from '../partials/heatmap.mjs';
 import { peopleSplit } from '../partials/people.mjs';
+import { openfrpCredit } from '../partials/footer.mjs';
 import { repo } from '../routes.mjs';
 
 export default function about(ctx) {
@@ -21,7 +22,7 @@ export default function about(ctx) {
     row('activity', A.activityH, `${heatmap(ctx, { weeks: 52 })}<h3>${esc(A.monthly)}</h3>${monthlyBars(ctx)}`, A.activitySub),
     row('contribute', A.joinH, `<ul class="about-join">${A.join.map((j) => `<li>${j.ext ? extLink(ctx, repo(cfg) + '/pulls', j.t) : go(ctx.href(j.to) + (j.q || ''), j.t)}<p>${esc(j.d)}</p></li>`).join('')}</ul>${stars}`),
     row('license', A.licenseH, `${p(A.licenseP)}<details class="fold license-box"><summary>${esc(A.licenseToggle)}</summary><pre class="license" tabindex="0">${esc(data.license)}</pre></details>`),
-    row('thanks', A.thanksH, `<ul>${A.thanks.map((t) => `<li>${esc(t)}</li>`).join('')}<li><a href="${ctx.link('/assets/licenses/')}">${esc(L.footer.fontLicenses)}</a></li></ul>`),
+    row('thanks', A.thanksH, `<ul>${A.thanks.map((t) => `<li>${esc(t)}</li>`).join('')}<li>${openfrpCredit(ctx)}</li><li><a href="${ctx.link('/assets/licenses/')}">${esc(L.footer.fontLicenses)}</a></li></ul>`),
     row('disclaimer', A.disclaimerH, p(L.footer.disclaimer)),
   ].join('\n');
 

@@ -33,446 +33,213 @@
   },
   "tocTitle": "On this page",
   "home": {
-    "eyebrow": "Windows · Minecraft: Java Edition · GNU AGPL-3.0",
-    "h1": "Run a Minecraft server on Windows",
-    "lead": "A Minecraft: Java Edition server manager for Windows. Downloads Java and server software to create, import, and manage local servers.",
-    "download": "Download {version}",
-    "downloadSub": "{file} · {size} · {date}",
-    "otherWays": "Other downloads and betas",
-    "tagline": "Single exe · no installer · runs locally",
-    "shotAlt": "MineDeck server list showing Vanilla, Paper, and Forge servers and a Velocity proxy with their statuses",
-    "shotCaption": "Interface screenshot (captured in a v3.5.0 beta; the Windows app interface is in Chinese)",
-    "heroAnimAria": "Animation: three blocks stack into a server and its light turns green",
-    "statsAria": "Project at a glance",
-    "stars": "GitHub stars",
-    "starsAsOf": "as of {date}",
-    "coreH": "Core capabilities",
-    "coreSub": "Full specifications on the Features page.",
-    "allFeatures": "All features",
-    "show": {
-      "h": "Feature demos",
-      "sub": "Interactive diagrams of key workflows.",
-      "tabsAria": "Feature demos",
-      "beta": "Beta",
-      "betaNote": "Currently available in beta builds only.",
-      "betaLink": "See the beta on the download page",
-      "moreLink": "Details on the Features page",
-      "replay": "Replay",
-      "shotNote": "Interface screenshot",
-      "items": [
-        {
-          "id": "banner",
-          "t": "Automatic startup error diagnosis",
-          "d": "Missing prerequisites, wrong loaders, port conflicts, and Java mismatches appear in a banner above the console, with no AI required.",
-          "more": "diag",
-          "demo": "demo-banner",
-          "aria": "Illustration: the console prints an error, the status changes to stopped, a banner drops in above the console noting a missing required mod (geckolib), and the pointer clicks Let AI analyse (让 AI 分析).",
-          "text": {
-            "tab": "Console",
-            "tab2": "Players",
-            "tab3": "World & backups",
-            "run": "Running",
-            "stop": "Stopped",
-            "l1": "[main/INFO] Loading 42 mods",
-            "l2": "[main/INFO] Preparing level \"world\"",
-            "l3": "[main/ERROR] Missing or unsupported",
-            "l4": "  mandatory dependencies: geckolib",
-            "l5": "[main/ERROR] Failed to start the server",
-            "title": "Missing required mod",
-            "sum": "A required mod is missing or has the wrong version: geckolib",
-            "btn": "Let AI analyse",
-            "more": "Details and fixes"
-          }
-        },
-        {
-          "id": "gameai",
-          "t": "In-game @AI chat and commands",
-          "d": "Players ask questions in chat; authorized players can trigger allowlisted commands or direct AI companions. Uses your own API key and stays offline until configured.",
-          "more": "ai",
-          "demo": "demo-gameai",
-          "aria": "Illustration: at night, a player asks AI in chat to set daytime; the AI replies and daytime arrives.",
-          "text": {
-            "q": "<Sam> @AI it is too dark, make it day",
-            "a": "[AI] Done. It is day now."
-          }
-        },
-        {
-          "id": "music",
-          "t": "Share local music with the server",
-          "d": "Audio from a music player on the host PC streams to everyone via Simple Voice Chat; each player controls volume or mute.",
-          "more": "music",
-          "demo": "demo-music",
-          "aria": "Illustration: the host music player plays audio, notes reach three players on the server; two show active volume bars and the third is muted.",
-          "text": {
-            "src": "Host's music player",
-            "dst": "Players on the server",
-            "mute": "own volume, own mute"
-          }
-        },
-        {
-          "id": "handover",
-          "t": "Pack a server into a handover file",
-          "d": "Pack the world saves, mods, and configs into one .mdpack file and send it. The receiver imports it to keep running the server.",
-          "more": "handover",
-          "demo": "demo-handover",
-          "aria": "Illustration: the server on your PC stops, is packed into a .mdpack file, is sent to another PC, and starts there.",
-          "text": {
-            "a": "Your PC",
-            "b": "Receiver PC",
-            "file": ".mdpack",
-            "s1": "1 Pack",
-            "s2": "2 Send",
-            "s3": "3 Import and run",
-            "done": "Done"
-          }
-        },
-        {
-          "id": "cart",
-          "t": "Install list resolves prerequisites",
-          "d": "Search Modrinth or add local files; required prerequisites are listed and added before installation.",
-          "more": "mods",
-          "demo": "demo-cart",
-          "aria": "Illustration: click Add (加入清单) to put REI on the install list (待装清单), three required prerequisites are added automatically, then click Install all (全部安装) and four items are ticked off.",
-          "text": {
-            "add": "Add",
-            "cart": "Install list",
-            "dep": "Req",
-            "install": "Install all"
-          }
-        },
-        {
-          "id": "pending",
-          "t": "Handle modpack files that did not install",
-          "d": "Files outside allowed hosts or lacking checksums are listed under Files not installed (没装上的文件) so you can skip or replace each one locally, or trust and download those that come with a checksum.",
-          "more": "modpack",
-          "demo": "demo-pending",
-          "aria": "Illustration: three files that could not be downloaded; one is skipped, one uses a local file, and one is downloaded after trusting the host.",
-          "text": {
-            "title": "Files not installed (3)",
-            "skip": "Skip",
-            "local": "Local file",
-            "trust": "Trust download"
-          }
-        },
-        {
-          "id": "adopt",
-          "t": "Adopt an existing local server",
-          "d": "Select an existing server folder to adopt it with core, version, and memory detection; a copy is made by default and the original folder stays untouched, or you can adopt it in place.",
-          "more": "takeover",
-          "demo": "demo-adopt",
-          "aria": "Illustration: an existing server folder is scanned and recognised as Paper 1.20.1 with 4 GB of memory, then added to the server list on the right.",
-          "text": {
-            "keep": "Original folder untouched",
-            "list": "Servers",
-            "added": "Just adopted"
-          }
-        },
-        {
-          "id": "world",
-          "t": "Start from an existing map",
-          "d": "Import a downloaded map, single-player save, or another world folder or ZIP to create a new server or replace an existing save.",
-          "more": "world",
-          "demo": "demo-world",
-          "aria": "Illustration: the pointer clicks Import map save (导入地图存档) under a map folder, and a server using that save appears in the list on the right.",
-          "text": {
-            "map": "Skyblock",
-            "open": "Import map save"
-          }
-        },
-        {
-          "id": "account",
-          "t": "Connect tunnel provider accounts",
-          "d": "OpenFrp uses Authorize in browser (浏览器授权) without passwords; SakuraFrp pastes an access key and clicks Connect (连接) to manage tunnels in MineDeck.",
-          "more": "tunnel",
-          "demo": "demo-account",
-          "aria": "Illustration: two provider cards on the left; the pointer clicks Authorize in browser (浏览器授权) on the first card, and a public tunnel appears in the list on the right.",
-          "text": {
-            "auth": "Authorize in browser",
-            "key": "Connect"
-          }
-        }
-      ]
-    },
-    "core": [
-      {
-        "t": "Multiple server types",
-        "d": "12 server types from 1.12.2 to 26.x. Choose a type, version, and port in the wizard to create a server.",
-        "icon": "server"
-      },
-      {
-        "t": "Java and download mirrors",
-        "d": "Finds installed Java or downloads a portable copy without changing system settings; official servers and loaders prefer BMCLAPI and other China mirrors, and portable Java can come from university mirrors.",
-        "icon": "java"
-      },
-      {
-        "t": "Console and backups",
-        "d": "Live logs with UTF-8/GBK switching and 78 labeled properties; hot backups, scheduled backups, and pre-restore safety checks.",
-        "icon": "backup"
-      },
-      {
-        "t": "Remote admin and safety",
-        "d": "Optional LAN remote admin page; credentials use Windows DPAPI encryption, and AI or MCP edits require confirmation and log to ops.",
-        "icon": "lan"
-      }
-    ],
-    "activityH": "Releases and activity",
-    "activitySub": "Commits and releases over the past 26 weeks",
-    "latestCards": "Latest releases",
-    "details": "View release",
-    "allReleases": "Full changelog",
-    "ossH": "Open source and contributors",
-    "ossP": "MineDeck is licensed under GNU AGPL-3.0; the source code is hosted on GitHub.",
-    "star": "GitHub repository",
-    "contribute": "Contribute",
-    "moreContributors": "+{n}",
-    "helpH": "Support and feedback",
-    "reportT": "Report a problem",
-    "reportD": "Fill in the form to generate a redacted report, open a GitHub issue, or copy and download the text.",
-    "faqT": "FAQ",
-    "faqD": "Java, tunnels, versions, error troubleshooting, AI cost controls, and SmartScreen.",
-    "sensitive": "Never include API keys, remote admin access passwords, MCP tokens, tunnel credentials, or CurseForge keys in a report.",
     "start": {
-      "h1": "从建服到朋友进来|都包了",
-      "lead": "在自己的电脑或云服务器上开 Minecraft Java 版服务器。Java 与服务端自动准备，朋友不在同一个网络也能连进来。",
-      "legend": "选择起点",
-      "dlBtn": "下载 Windows 版",
-      "dlSub": "{version} · {size} · 免安装",
-      "linuxBtn": "查看安装命令",
+      "h1": [
+        "Set up a Minecraft server",
+        "and help your friends join"
+      ],
+      "lead": "For Minecraft: Java Edition, on your own PC or a cloud server. MineDeck prepares Java and the server files, and shows the address your friends connect to.",
+      "legend": "Choose a starting point",
+      "dlBtn": "Download for Windows",
+      "linuxBtn": "See the install commands",
+      "sign": "The app is not code-signed. First-run steps are on the [download page].",
+      "uiZh": "The app interface is currently in Simplified Chinese only.",
+      "tour": "Interface tour",
+      "follow": "Follow releases (Atom)",
+      "phoneP": "MineDeck runs on a computer.",
+      "phoneCopy": "Copy the download page address",
+      "phoneGo": "Download page",
+      "get": {
+        "t": "Get MineDeck",
+        "d": "A single .exe. No installer, and no Java to install first."
+      },
       "items": [
         {
           "id": "new",
           "art": "grass",
-          "t": "从头开一台",
-          "d": "原版、插件服、模组服",
+          "t": "Start from scratch",
+          "d": "Vanilla, plugins or mods",
+          "join": "On the same network, send the LAN address. Other cases are covered in the next section.",
           "steps": [
             {
-              "t": "装上 MineDeck",
-              "d": "单个 exe，放进空文件夹双击打开，不用先装 Java。"
+              "t": "Pick a type and version",
+              "d": "Click New Server (新建服务器), choose Vanilla, plugins or mods, then a game version.",
+              "img": "kinds",
+              "alt": "First step of the creation wizard, four cards: Vanilla (原版), Plugins (插件), Mods (模组), Other (其他)"
             },
             {
-              "t": "选玩法和版本",
-              "d": "在「新建服务器」里选原版、插件或模组，再选游戏版本。",
-              "img": "kinds.png",
-              "alt": "新建向导的第一步：原版、插件、模组、其他四种玩法"
-            },
-            {
-              "t": "启动",
-              "d": "Java 和服务端自动备好。控制台出现 Done，服务器就开好了。",
-              "img": "booting.png",
-              "alt": "服务器卡片：正在加载存档，已用 12 秒"
-            },
-            {
-              "t": "朋友进来",
-              "d": "同一网络发局域网地址；不在同一网络，用内置的内网穿透取得公网地址。",
-              "img": "online.png",
-              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址",
-              "log": "joined-en.png",
-              "logAlt": "Console log: startup done, then Steve and Alex join the game",
-              "logLines": 4
+              "t": "Start it",
+              "d": "MineDeck downloads Java and the server files. Done in the console means it is up.",
+              "img": "booting",
+              "alt": "A server card while starting: Java is ready and the world is loading"
             }
           ]
         },
         {
           "id": "pack",
           "art": "anvil",
-          "t": "有整合包",
-          "d": "Modrinth、CurseForge、服务端包",
+          "t": "From a modpack",
+          "d": "Modrinth, CurseForge, server packs",
+          "join": "Friends install the same modpack and join with your address.",
           "steps": [
             {
-              "t": "装上 MineDeck",
-              "d": "单个 exe，放进空文件夹双击打开，不用先装 Java。"
+              "t": "Import the modpack",
+              "d": "On the New Server page, click Import modpack (导入整合包) and drop in a .mrpack or .zip.",
+              "img": "import-pack",
+              "alt": "The modpack drop area: drop a pack here or click to choose one"
             },
             {
-              "t": "拖入整合包",
-              "d": "支持 .mrpack、CurseForge 的 zip 和作者给的服务端包，核心与版本自动识别。",
-              "img": "pack.png",
-              "alt": "导入整合包：拖入或点击选择 .mrpack、.zip"
-            },
-            {
-              "t": "启动",
-              "d": "只给客户端用的模组自动跳过，没装上的文件逐项列出。",
-              "img": "booting.png",
-              "alt": "服务器卡片：正在加载存档，已用 12 秒"
-            },
-            {
-              "t": "朋友进来",
-              "d": "把同一个整合包和联机地址发给朋友。",
-              "img": "online.png",
-              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址",
-              "log": "joined-en.png",
-              "logAlt": "Console log: startup done, then Steve and Alex join the game",
-              "logLines": 4
+              "t": "Check and start",
+              "d": "The server type, version and loader are detected. Files that did not install are listed.",
+              "img": "pack-card",
+              "alt": "A modpack server card: Forge 1.20.1, with a badge showing that 3 files did not install"
             }
           ]
         },
         {
           "id": "save",
           "art": "map",
-          "t": "有存档或旧服务器",
-          "d": "单人存档、地图、服务器文件夹",
+          "t": "From a save or a server",
+          "d": "Worlds, maps, server folders",
+          "join": "Send friends the address and carry on with the same world.",
           "steps": [
             {
-              "t": "装上 MineDeck",
-              "d": "单个 exe，放进空文件夹双击打开，不用先装 Java。"
+              "t": "Import or adopt",
+              "d": "Use Import map save (导入地图存档) for worlds, or Adopt local server (接管本地服) for a server folder.",
+              "img": "entries",
+              "alt": "Four entries at the bottom of the New Server page: import modpack, import map save, import handover pack, adopt local server"
             },
             {
-              "t": "选中存档或文件夹",
-              "d": "存档和地图走「导入地图存档」，已有的服务器走「接管本地服」。",
-              "img": "save.png",
-              "alt": "导入地图：拖入压缩包，填文件夹路径，或者从启动器中查找"
-            },
-            {
-              "t": "启动",
-              "d": "默认复制一份再用，原来的文件夹不动。",
-              "img": "booting.png",
-              "alt": "服务器卡片：正在加载存档，已用 12 秒"
-            },
-            {
-              "t": "朋友进来",
-              "d": "把联机地址发给朋友。",
-              "img": "online.png",
-              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址",
-              "log": "joined-en.png",
-              "logAlt": "Console log: startup done, then Steve and Alex join the game",
-              "logLines": 4
+              "t": "Start it",
+              "d": "Adopting copies the folder by default and leaves the original untouched.",
+              "img": "booting",
+              "alt": "A server card while starting: Java is ready and the world is loading"
             }
           ]
         },
         {
           "id": "cloud",
           "art": "cloud",
-          "t": "有云服务器",
-          "d": "Debian、Ubuntu",
+          "t": "On a cloud server",
+          "d": "Debian, Ubuntu",
+          "join": "Open the game port and send friends the server's address. No tunnel is needed.",
+          "first": {
+            "t": "Install on the server",
+            "d": "Follow the commands on the download page to download, verify and install."
+          },
           "steps": [
             {
-              "t": "在服务器上安装",
-              "d": "一段命令完成下载、校验和安装。"
+              "t": "Set up access",
+              "d": "Run `sudo minedeck setup` to choose how the panel is reached and set a password."
             },
             {
-              "t": "设置访问密码",
-              "d": "运行 sudo minedeck setup，选择访问方式。"
-            },
-            {
-              "t": "在浏览器里开服",
-              "d": "管理页和 Windows 版是同一套界面，也能从 Windows 版里管理。",
-              "img": "kinds.png",
-              "alt": "新建向导的第一步：原版、插件、模组、其他四种玩法"
-            },
-            {
-              "t": "朋友进来",
-              "d": "放行游戏端口，把服务器地址发给朋友，不需要内网穿透。",
-              "img": "online.png",
-              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址",
-              "log": "joined-en.png",
-              "logAlt": "Console log: startup done, then Steve and Alex join the game",
-              "logLines": 4
+              "t": "Open the panel",
+              "d": "The panel is the same interface as the Windows app, which can also manage it.",
+              "img": "cloud-list",
+              "alt": "The cloud server list in the Windows app, with two sample servers"
             }
           ]
         }
-      ]
+      ],
+      "joinT": "Friends join",
+      "logAlt": "MineDeck console log: Done (6.812s)!, Steve joined the game, Alex joined the game, and Steve says hello in chat",
+      "logCap": "Console log: the server finishes starting, then Steve and Alex join. Sample data.",
+      "joinMore": "What to check before friends join"
     },
     "friends": {
-      "h": "朋友进服前核对四项",
-      "p": "把这四项一起发过去，朋友照着就能进来。",
+      "h": "Four things to check before friends join",
+      "p": "Send your friends the first three. The fourth is done on your side.",
+      "legend": "Your friends' network",
+      "lan": "Same network",
+      "wan": "Different networks",
+      "lanAlt": "The LAN address 192.168.1.23:25565 on the Connectivity tab (联机), with a copy button beside it",
+      "wanAlt": "",
       "rows": [
         {
-          "t": "游戏版本",
-          "d": "朋友的游戏版本要和服务器一致。模组服还要装同样的加载器和模组。",
-          "more": "完整的进服清单",
+          "t": "Game version and loader",
+          "d": "Friends need the same game version as the server, and the same mod loader on a modded server."
+        },
+        {
+          "t": "Client mods",
+          "d": "On a modded server they need the same mods. The Toolbox can export a .mrpack to send them.",
+          "more": "Sharing a pack with friends",
           "doc": [
             "networking",
-            "remote-and-friends",
-            "friends-checklist"
+            "share-with-friends"
           ]
         },
         {
-          "t": "白名单",
-          "d": "开了白名单时，先在「玩家」里加上朋友的游戏名。",
-          "more": "白名单设置",
-          "doc": [
-            "management",
-            "players-whitelist-ban"
-          ]
-        },
-        {
-          "t": "确认进服",
-          "d": "「玩家」里能看到谁在线。连不上时按端口、防火墙和隧道的顺序排查。",
-          "more": "朋友连不上时",
-          "doc": [
-            "troubleshooting",
-            "port-firewall-frpc"
-          ]
-        }
-      ],
-      "address": {
-        "t": "联机地址",
-        "legend": "朋友和服务器的网络",
-        "options": [
-          {
-            "id": "lan",
-            "t": "同一局域网",
-            "d": "在「联机」里复制局域网联机地址，直接发给朋友。",
-            "img": "address-lan.png",
-            "alt": "「联机」页里的局域网联机地址 192.168.1.23:25565，旁边是复制按钮",
-            "more": "局域网联机步骤",
+          "t": "Address",
+          "lan": {
+            "d": "Copy the LAN address (局域网联机地址) on the Connectivity tab (联机).",
+            "more": "LAN play, firewall and ports",
             "doc": [
               "networking",
               "lan-and-ports",
               "lan-address"
             ]
           },
-          {
-            "id": "wan",
-            "t": "不同网络",
-            "d": "先在「联机」里开内网穿透，隧道启动后复制公网联机地址。支持 OpenFrp、樱花穿透和自建 frps。",
-            "img": "address-wan.png",
-            "alt": "「联机」页里的公网联机地址，旁边是复制按钮",
-            "more": "内网穿透步骤",
+          "wan": {
+            "d": "If your PC has a public IP address, or you forward the game port on your router, friends use that address. A cloud server only needs its game port opened. You can also use your own frps server. The built-in tunnel providers, OpenFrp and SakuraFrp, are services based in China. MineDeck has no built-in provider for other regions.",
+            "more": "Tunnels and platform accounts",
             "doc": [
               "networking",
               "tunnels-and-accounts"
             ]
           }
-        ]
-      }
+        },
+        {
+          "t": "Whitelist",
+          "d": "If the whitelist is on, add your friends' player names on the Players tab (玩家) first.",
+          "more": "Players and whitelist",
+          "doc": [
+            "management",
+            "players-whitelist-ban"
+          ]
+        }
+      ],
+      "all": "The full checklist",
+      "trouble": "If friends cannot connect"
     },
     "diag": {
-      "h": "启动失败时直接写明原因",
-      "p": "缺前置模组、端口被占、Java 不符这类常见问题，由程序自带的规则识别，给出原因和修复步骤。不联网，也不需要 AI。",
-      "more": "按报错原文查",
-      "alt": "控制台顶部的横幅：缺少前置模组 geckolib，下面是修复步骤和原始报错"
+      "h": "When a start fails, the console says why",
+      "p": "Common problems such as a missing required mod, a port already in use or the wrong Java version are recognised by local rules. The console shows the cause and the fix steps. No internet connection and no AI are needed.",
+      "more": "Look up an error message",
+      "alt": "The banner at the top of the console: a required mod, geckolib, is missing, followed by the fix steps and the original error",
+      "cap": "Example: a required mod (geckolib) is missing."
     },
     "veteran": {
-      "h": "已经在开服",
-      "p": "旧服务器接进来接着用，日常维护在一个窗口里做完。",
+      "h": "Already running a server",
+      "p": "Bring an existing server in and keep running it. Day-to-day upkeep happens in the same app.",
+      "all": "All features",
       "items": [
         {
-          "t": "接管已有服务器",
-          "d": "选中文件夹，自动识别核心、版本和内存。默认复制一份，原文件夹不动。",
+          "t": "Adopt an existing server",
+          "d": "Select the folder; the server type, version and memory are detected. A copy is made by default and the original stays untouched.",
           "doc": [
             "server-setup",
             "adopt-and-handover"
           ]
         },
         {
-          "t": "备份和还原",
-          "d": "开服时也能备份存档，可以每天自动做，还原前先留一份。",
+          "t": "Backups and restore",
+          "d": "Back up the world while the server runs, schedule automatic backups, and keep a safety copy before a restore. Backups cover the world only; use a handover pack to move a whole server.",
           "doc": [
             "management",
             "backups-and-storage"
           ]
         },
         {
-          "t": "定时任务",
-          "d": "定点重启、发命令、存档，崩溃后自动重启。",
+          "t": "Schedules",
+          "d": "Timed restarts, commands and backups, with automatic restart after a crash.",
           "doc": [
             "management",
             "schedules-and-notify"
           ]
         },
         {
-          "t": "手机远程管理",
-          "d": "同一局域网里用手机打开管理页，启停、看日志、发命令。",
+          "t": "Remote admin from a phone",
+          "d": "Open the panel in a phone browser on the same network to start, stop, read logs and send commands.",
           "doc": [
             "networking",
             "remote-and-friends"
@@ -481,13 +248,21 @@
       ]
     },
     "end": {
-      "h": "第一次开服",
-      "p": "从选核心到朋友进来，文档里有每一步的说明。",
-      "download": "下载 MineDeck",
-      "guide": "新建服务器的步骤",
-      "license": "以 GNU AGPL-3.0 开源。",
-      "source": "GitHub 源码",
-      "latest": "最近更新 {tag}"
+      "h": "Your first server",
+      "p": "The docs walk through every step, from picking a server type to friends joining.",
+      "download": "Download MineDeck",
+      "guide": "How to create a server",
+      "helpLead": "If something goes wrong",
+      "docs": "Docs",
+      "faq": "FAQ",
+      "feedback": "Feedback",
+      "stable": "Stable {tag}, released {date}.",
+      "stableMore": "What's new",
+      "beta": "Beta {tag}, released {date}.",
+      "betaMore": "Release notes",
+      "license": "Open source under GNU AGPL-3.0.",
+      "source": "Source on GitHub",
+      "about": "About and contributors"
     }
   },
   "tzLabel": "UTC+8",
@@ -526,7 +301,7 @@
     "fonts": "Fonts: Fusion Pixel, Geist, Geist Mono, and Noto Sans SC (SIL OFL 1.1).",
     "fontLicenses": "Font licenses",
     "dataAsOf": "Data updated {date} (UTC+8)",
-    "faq": "FAQ"
+    "openfrp": "OpenFrp integration is built on [OpenFrp OPENAPI]. This is a community-developed project; OpenFrp does not provide official technical support beyond node issues."
   },
   "heat": {
     "aria": "Activity heatmap: commits per day over {weeks} weeks; release days are outlined",
@@ -718,29 +493,26 @@
     "started": "已开始下载。下载完成后，从第 1 步接着做。",
     "winSteps": [
       {
-        "t": "放进空文件夹",
-        "d": "新建一个文件夹放 MineDeck.exe，双击打开。服务器、Java 和备份都存在这个文件夹里。"
+        "t": "Put it in its own folder",
+        "d": "Create a folder for MineDeck.exe and open it from there. Servers, Java and backups are stored in that folder."
       },
       {
-        "t": "新建服务器",
-        "d": "点底部的「新建服务器」，选玩法和版本，同意 EULA。",
-        "img": "kinds.png",
-        "alt": "新建向导的第一步：原版、插件、模组、其他四种玩法"
+        "t": "Create a server",
+        "d": "Click New Server (新建服务器) at the bottom and pick a type and version. You accept the Minecraft EULA yourself.",
+        "img": "kinds",
+        "alt": "First step of the creation wizard, four cards: Vanilla (原版), Plugins (插件), Mods (模组), Other (其他)"
       },
       {
-        "t": "启动并允许联网",
-        "d": "点「启动」。Windows 防火墙弹窗里选「允许访问」，朋友才连得进来。",
-        "img": "booting.png",
-        "alt": "服务器卡片：正在加载存档，已用 12 秒"
+        "t": "Start it and allow network access",
+        "d": "Click Start (启动). When Windows Firewall asks, choose Allow access, or friends on your network cannot connect.",
+        "img": "booting",
+        "alt": "A server card while starting: Java is ready and the world is loading"
       },
       {
-        "t": "把地址发给朋友",
-        "d": "在「联机」里复制地址。同一网络用局域网地址，不同网络先开内网穿透。",
-        "img": "online.png",
-        "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址",
-        "log": "joined-en.png",
-        "logAlt": "Console log: startup done, then Steve and Alex join the game",
-        "logLines": 4
+        "t": "Send the address",
+        "d": "Copy the address on the Connectivity tab (联机). On the same network, use the LAN address; other cases are covered on the home page.",
+        "img": "address-lan",
+        "alt": "The LAN address on the Connectivity tab (联机), with a copy button beside it"
       }
     ],
     "linuxSteps": [
@@ -920,7 +692,6 @@
     "thanks": [
       "Fonts: Fusion Pixel (pixel headings), Geist, Geist Mono and Noto Sans SC, all under the SIL Open Font License 1.1.",
       "Mirror services in China: BMCLAPI, the Tsinghua TUNA mirror, and the mirrors of Nanjing University, Lanzhou University, and the Henan Education and Research Network.",
-      "OpenFrp integration is built on OpenFrp OPENAPI. This is a community-developed project; OpenFrp does not provide official technical support beyond node issues.",
       "Third-party notices for the companion mod are in companion/LICENSE-NOTICE.md in the repository."
     ],
     "disclaimerH": "Disclaimer"
@@ -973,7 +744,10 @@
         "c": "AI settings (v2.9.0-beta.1)",
         "alt": "MineDeck v2.9.0-beta.1 AI settings page with DeepSeek enabled and connection test passed"
       }
-    ]
+    ],
+    "uiVersion": "v3.5.0",
+    "part": "Part of the app interface, sample data.",
+    "from": "The interface shown is from the {version} beta."
   },
   "crumbHome": "Home",
   "people": {

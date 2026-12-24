@@ -36,6 +36,7 @@
 .nav a:hover,.nav a[aria-current=page]{color:var(--color-text)}
 .nav a[aria-current=page]{font-weight:var(--fw-bold);text-decoration:underline;text-decoration-color:var(--color-accent);text-decoration-thickness:var(--border-thick);text-underline-offset:var(--space-8)}
 .nav-dl{white-space:nowrap;flex:none}
+.menu-dl{display:none}
 @media (min-width:{{bp:md+1}}) and (max-width:{{bp:lg}}){.top{gap:var(--space-10)}.top-r{gap:var(--space-6)}.nav a{padding:var(--space-6)}}
 @media (min-width:{{bp:md+1}}) and (max-width:{{bp:nav}}){.gh-txt{display:none}.nav a{padding:var(--space-6) var(--space-5)}}
 
@@ -377,8 +378,8 @@ footer a:hover{color:var(--color-text)}
  .stat b{font-size:var(--fs-xl)}
  .pager{grid-template-columns:1fr}
  .row2,.row3{grid-template-columns:1fr}
- .top-r .nav-dl{display:none}
- .nav-dl{padding:var(--space-6) var(--space-10);font-size:var(--fs-sm);white-space:nowrap}
+ .nav-dl{display:none}
+ .menu-dl{display:flex;min-height:var(--size-tap)}
  .files-table thead{display:none}
  .files-table tr{display:grid;padding:var(--space-12) var(--space-14);border-bottom:var(--border-hair) solid var(--color-divider)}
  .files-table td{border:0;padding:var(--space-2) 0}
