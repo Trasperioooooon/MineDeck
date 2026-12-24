@@ -48,7 +48,7 @@
    "lead": "New server (新建服务器) provides five creation paths, with automated runtime setup, core download, and initial config.",
    "points": [
     "Five entry points: the New server (新建服务器) page is the creation wizard itself, and its first step also offers Import modpack (导入整合包), Import map save (导入地图存档), Import handover pack (导入交接包), and Adopt local server (接管本地服).",
-    "The wizard picks the core and version (the latest build is used), optional mods or plugins to pre-install, then memory, port, difficulty, game mode, and EULA, and in the last step the connection method, online mode, and whitelist. Online mode defaults to off (since v3.2.0) and flight defaults to allowed.",
+    "The wizard picks the core and version (the recommended or latest build is used automatically), optional mods or plugins to pre-install, then memory, port, difficulty, game mode, and EULA, and in the last step the connection method, online mode, and whitelist. Online mode defaults to off (since v3.2.0) and flight defaults to allowed.",
     "Downloads retry across sources up to 3 rounds and verify SHA-1, SHA-256, or MD5 checksums; Forge and NeoForge installers retry up to 3 times.",
     "Exiting MineDeck stops running servers and tunnels cleanly, leaving no orphaned Java processes."
    ],

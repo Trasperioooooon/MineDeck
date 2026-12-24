@@ -41,7 +41,7 @@ Each core card lists its typical use, supported extensions, and client requireme
 ### Game Version, Build, and Java {#version}
 
 1. Select the target Minecraft version in the **「游戏版本」** (Game Version) list (fetched from the core's metadata; searchable).
-2. The wizard has no separate build step and installs the latest build for that version. To switch to an older build, stop the server after creation and change **「构建」** (Build) under the server's **「设置 → 启动与内存」** (Settings → Startup & Memory).
+2. The wizard has no separate build step: cores with a recommended build (such as Forge) use it, and the others use the latest build for that version. To switch to another build, stop the server after creation and change **「构建」** (Build) under the server's **「设置 → 启动与内存」** (Settings → Startup & Memory).
 3. **Java**: MineDeck selects a matching installed Java automatically, or downloads an isolated portable Java into `runtimes/` without altering system environment variables.
 
 ## Step 2: Pre-install Mods or Plugins (non-Vanilla) {#modcart}
