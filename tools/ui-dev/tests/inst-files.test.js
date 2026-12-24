@@ -1030,6 +1030,36 @@ module.exports = {
     await t.until(() => lastUpload(t).cut && failed.length === 2, "这一次也断了");
   },
 
+  "正在上传时连着后退两次：只弹一个框，继续上传就留在原处、不再弹第二次；这时上传失败也不会被带走": async t => {
+    t.allowStatus(507); // 第二段故意让它传不成
+    const page = await openFiles(t, FORGE);
+    for (const tab of ["console", "net", "files"]) { await goTabBtn(page, tab); await onTab(page, tab); }
+    await page.waitForSelector(row("mods"));
+    await settle(page);
+    const here = await page.evaluate(() => [location.hash, history.state.mdIdx]);
+    const backTwice = async () => {
+      await page.evaluate(() => history.back());
+      await waitDlg(page, "文件正在上传");
+      await page.evaluate(() => history.back());
+      await t.until(() => page.evaluate(() => location.hash.endsWith("/console")), "第二次后退也动了地址");
+    };
+    const stayed = async what => {
+      await t.until(async () => (await page.evaluate(() => location.hash)) === here[0], `${what}：地址回来了`);
+      await page.waitForTimeout(300); // 等可能冒出来的第二个框
+      t.eq([await dlgTitle(page), await page.evaluate(() => [location.hash, history.state.mdIdx])], ["", here], `${what}：没有第二个框，还在文件页`);
+    };
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await backTwice();
+    await page.click('#dialogs [data-key="stay"]');
+    await stayed("继续上传");
+    t.ok(uploading(t), "还在传");
+
+    await backTwice();
+    await t.state({ files: { uploadErr: "磁盘空间不足", uploadHold: 0 } });
+    await page.waitForSelector("#toasts .k-toast.is-err");
+    await stayed("上传失败");
+  },
+
   "问着的时候上传自己结束了：传完的收掉框、去要去的地方；没传成的收掉框、留在原处、看得见报错": async t => {
     t.allowStatus(507); // 第二段故意让它传不成
     const page = await openFiles(t, FORGE);

@@ -368,8 +368,8 @@ function restore() {
 }
 
 // ---------- 换页 ----------
-// 换页的请求排着一个一个办，最后一个说了算：问「有未保存的修改」的时候、新页的脚本或样式表还在加载时、旧页还在淡出时
-// 又来了新的，这一次就不落地了（地址也不写），原页留着交给下一轮，直接去最后要去的那一页。
+// 换页的请求排着一个一个办，最后一个说了算：问离开的时候、新页的脚本或样式表还在加载时、旧页还在淡出时
+// 又来了新的，这一次就不落地了（地址也不写），原页留着交给下一轮，直接去最后要去的那一页。问了以后选的是留下，排着的一起作废。
 
 let want = null; // 最近一次要去的 { path, how: "push" | "replace" | "url" | "reload", after }（after 只有 reload 带，见 reload）
 let busy = false;
@@ -412,8 +412,8 @@ async function visit(w) {
   if (reloading && (!cur || cur.path !== target.path || heldUp(cur.life))) return;
   if (cur && !reloading) {
     const ok = await mayLeave(cur.life);
-    if (want) return; // 问的时候又来了新的：这一页留给下一轮
-    if (!ok) { restore(); return; }
+    if (!ok) { want = null; restore(); return; } // 留下：问着的时候又来的那几次（连按后退、又点了别的）也是同一个回答，不再问一遍、更不能趁机走掉
+    if (want) return; // 问的时候又来了新的：这一页留给下一轮，直接去最后要去的那一页
   }
 
   // 同一页，只是参数变了（或者再点一次），页面给了 update：只换里面那一块
