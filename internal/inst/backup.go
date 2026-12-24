@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -565,7 +566,7 @@ func (m *Manager) createBackupWith(i *Instance, label, spare string, lease *disk
 		}
 		return "", fmt.Errorf("压缩备份失败: %w", err)
 	}
-	m.pruneBackups(name, spare)
+	m.pruneBackups(name, spare, fname)
 	events.Publish("backup.done", map[string]any{"instance": name, "file": fname})
 	return fname, nil
 }
@@ -691,8 +692,12 @@ func (m *Manager) DeleteBackup(name, file string) error {
 // pruneBackups 按保留份数滚动清理：与列表一致，跨全部已知备份根计数，超出的最旧备份不论在哪个根都删。
 // 定时备份（见 isScheduledBackup）和别的备份分开算，谁也挤不掉谁：定时备份按 app.ScheduledBackupKeep 留，
 // 别的（手动备份、「还原前自动」、自己放进来的 zip）按 app.BackupKeep 留。不管这次做的是哪种，两类都清一遍，
-// 改小了哪个份数，下一次备份时就生效。spare 见 createBackup：在哪一类里都不删，排在最新的那几份里时照样占一个名额（同以前）。
-func (m *Manager) pruneBackups(name, spare string) {
+// 改小了哪个份数，下一次备份时就生效。
+//
+// spare 里的在哪一类里都不删，排在最新的那几份里时照样占一个名额（同以前）：待还原的源备份（见 createBackup），和这一次
+// 刚做好的那份。列表按文件名排，刚做好的也可能排到份数以外：自己放进来的 zip 名字不是日期开头的总在前面，电脑时钟往回
+// 拨过也会这样。只是不删它，不多删别的来顶数：宁可暂时多留一份，也不能因此去删用户自己放进来的 zip。
+func (m *Manager) pruneBackups(name string, spare ...string) {
 	list, err := m.ListBackups(name)
 	if err != nil {
 		return
@@ -705,7 +710,7 @@ func (m *Manager) pruneBackups(name, spare string) {
 			k = 1
 		}
 		seen[k]++
-		if seen[k] <= keep[k] || b.File == spare {
+		if seen[k] <= keep[k] || slices.Contains(spare, b.File) {
 			continue
 		}
 		copies, _ := backupCopies(name, b.File)
