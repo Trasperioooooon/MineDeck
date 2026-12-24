@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["CLI", "flags", "nogui", "minimized", "port", "mcp", "run.bat", "headless"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -37,7 +37,7 @@ Wait a few seconds and open `minedeck-out.log` to find `MineDeck 已启动: http
 
 ## System tray auto-start (`-minimized`) {#minimized}
 
-Enabling **「开机自动启动」** (Start with Windows) under **「设置 → 启动与托盘」** writes the following `HKCU\...\Run` entry:
+Enabling **「开机自动启动 MineDeck」** (Launch MineDeck at Sign-in) under **「设置 → 关于与其他」** (Settings → About & Others) writes the following `HKCU\...\Run` entry:
 
 ```text
 "<MineDeck-folder>\MineDeck.exe" -minimized

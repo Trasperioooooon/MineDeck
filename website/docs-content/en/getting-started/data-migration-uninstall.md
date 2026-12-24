@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["folders", "data location", "migration", "uninstall", "secrets.json", "DPAPI", "AppData", "runtimes"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -32,7 +32,7 @@ When `MineDeck.exe` is placed in `D:\Games\MineDeck\`, these folders and files a
 Only two locations outside the MineDeck folder are used:
 
 - `%LocalAppData%\MineDeck`: WebView2 browser cache and local device appearance preferences.
-- `HKCU\...\Run` startup entry: Created only when **「设置 → 启动与托盘 → 开机自动启动」** (Start with Windows) is enabled; requires no admin rights.
+- `HKCU\...\Run` startup entry: Created only when **「开机自动启动 MineDeck」** (Launch MineDeck at Sign-in) under **「设置 → 关于与其他」** (Settings → About & Others) is enabled; requires no admin rights.
 
 ## Changing default storage locations {#change-roots}
 
@@ -57,7 +57,7 @@ To store future servers or backups on a different drive:
 
 ## Uninstalling completely {#uninstall}
 
-1. If start-with-Windows was enabled, disable **「开机自动启动」** under **「设置 → 启动与托盘」** (Settings → Startup & Tray) to remove the `HKCU\...\Run` entry.
+1. If start-with-Windows was enabled, disable **「开机自动启动 MineDeck」** under **「设置 → 关于与其他」** (Settings → About & Others) to remove the `HKCU\...\Run` entry.
 2. Stop all servers and click **「退出 MineDeck」** (Quit MineDeck).
 3. Delete the folder containing `MineDeck.exe`.
 4. Delete `%LocalAppData%\MineDeck` if present.

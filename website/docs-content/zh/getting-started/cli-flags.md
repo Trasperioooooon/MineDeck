@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["命令行", "CLI", "nogui", "minimized", "port", "mcp", "后台运行", "run.bat", "token"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -37,7 +37,7 @@ draft: false
 
 ## 开机自启与 `-minimized` {#minimized}
 
-在 **「设置 → 启动与托盘」** 打开 **「开机自动启动」** 后，MineDeck 会在当前用户的 Windows 启动项写入：
+在 **「设置 → 关于与其他」** 打开 **「开机自动启动 MineDeck」** 后，MineDeck 会在当前用户的 Windows 启动项写入：
 
 ```text
 "<程序文件夹>\MineDeck.exe" -minimized
