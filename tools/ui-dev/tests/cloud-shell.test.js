@@ -475,9 +475,10 @@ module.exports = {
       frame = page.frames().find(f => f !== page.mainFrame() && f.url().includes("/__test/cloud-entry"));
       return !!frame;
     }, "框里的测试页出现");
-    // 框里发 minedeck:leave → 同在胶囊菜单里选「本机」：切回本机、发 leave（连接留十分钟）
-    await frame.evaluate(() => window.parent.postMessage({ type: "minedeck:leave" }, "*"));
+    // 框里发 minedeck:leave → 同在胶囊菜单里选「本机」：切回本机、发 leave（连接留十分钟）。它说自己在上传也不问，是它自己要走
+    await frame.evaluate(() => { for (const m of [{ type: "minedeck:held", on: true }, { type: "minedeck:leave" }]) window.parent.postMessage(m, "*"); });
     await t.until(() => overlayHidden(page), "框里要求切回本机，整块收起");
+    t.eq([await boxOf(page), await heldNow(page)], ["", false], "没有问，告诉宿主没有了");
     t.ok(t.mock.state.cloudOps.some(o => o.op === "leave" && o.id === TOKYO), "切回本机发了 leave");
     t.eq(await pillName(page), "本机", "胶囊回到「本机」");
     t.eq(await page.evaluate(() => document.querySelectorAll(".cs-iframe").length), 0, "框移除了");
@@ -951,7 +952,7 @@ module.exports = {
     await waitBox(t, page, "");
   },
 
-  "云服务器外壳：别的来源说在上传不认；状态卡盖着框时，卡上的「切回本机」照样先问，留下时卡还在": async t => {
+  "云服务器外壳：别的来源说在上传不认；状态卡盖着框时，卡上的「切回本机」「取消」「编辑…」照样先问，留下时卡还在、还在传": async t => {
     const page = await openWithPill(t);
     await pickFromMenu(page, "东京 VPS");
     await page.waitForSelector(".cs-iframe");
@@ -972,17 +973,24 @@ module.exports = {
     await pressBox(page, "stay");
     await waitBox(t, page, "");
 
-    // 会话过期：密码卡盖住了框
-    await t.state({ cloudConn: { [TOKYO]: { state: "needPassword" } } });
-    await t.until(async () => (await cardTitle(page)) === "登录「东京 VPS」", "盖上密码卡", 9000);
-    for (const key of ["stay", "leave"]) {
-      await page.click('.cs-card-acts .k-btn:has-text("切回本机")');
+    // 会话过期、正在重连、连不上：卡盖住了框，框还在下面接着传
+    const press = async btn => {
+      await page.click(`.cs-card-acts .k-btn:has-text("${btn}")`);
       await waitBox(t, page, "文件正在上传");
-      await pressBox(page, key);
+    };
+    for (const [state, title, btn] of [["needPassword", "登录「东京 VPS」", "切回本机"], ["connecting", "正在连接「东京 VPS」", "取消"], ["unreachable", "无法连接到「东京 VPS」", "编辑…"]]) {
+      await t.state({ cloudConn: { [TOKYO]: { state } } });
+      await t.until(async () => (await cardTitle(page)) === title, `盖上「${title}」`, 9000);
+      await press(btn);
+      await pressBox(page, "stay");
       await waitBox(t, page, "");
-      if (key === "stay") t.eq([await pillName(page), await cardTitle(page)], ["东京 VPS", "登录「东京 VPS」"], "留下：卡还在");
+      await page.waitForTimeout(150);
+      t.eq([await pillName(page), await cardTitle(page), !!t.mock.state.files.uploadGo], ["东京 VPS", title, true], `${btn}：留下，卡还在、还在传`);
     }
-    await t.until(() => overlayHidden(page), "离开：切回本机");
+    await press("编辑…");
+    await pressBox(page, "leave");
+    await t.until(() => overlayHidden(page), "离开：收起");
+    await page.waitForFunction(() => location.hash === "#/settings/cloud");
     await cutUpload(t, "a.txt");
   },
 
