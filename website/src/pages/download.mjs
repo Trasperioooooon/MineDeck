@@ -39,7 +39,7 @@ export default function download(ctx) {
  <div class="wrap dl-top">
   <div class="card dl-main">
    <h2>MineDeck.exe</h2>
-   <p class="dl-meta">${[st.tag, exe && exe.size_label, st.day_local].filter(Boolean).map(esc).join(' · ')} ${go(notes, D.notesLink)}</p>${winFile}
+   <p class="dl-meta">${[st.tag, exe && exe.size_label, st.day_local].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join(' · ')} ${go(notes, D.notesLink)}</p>${winFile}
    <div class="folds">
     ${fold('verify', D.verifyH, `${exe && exe.sha256 ? `<p class="sha-row"><small>SHA-256</small>${copyable(ctx, exe.sha256, { label: L.release.copySha })}</p>${p(D.verifyP)}${cmdBlock(ctx, `Get-FileHash .\\${exe.name} -Algorithm SHA256`, { label: D.verifyH })}` : ''}${p(D.verifyMore, { release: notes })}`)}
     ${fold('requirements', D.reqH, `<ul>${D.req.map((s) => `<li>${rich(ctx, s, { install: doc('getting-started', 'download-install') })}</li>`).join('')}</ul>`)}
@@ -67,7 +67,7 @@ export default function download(ctx) {
  <div class="wrap dl-top">
   <div class="card dl-main">
    <h2>${esc(D.linux.h)}</h2>
-   <p class="dl-meta">${esc(lin.tag)}${lin.prerelease ? ' ' + versionBadge(L, lin) : ''} · ${esc(lin.day_local)} ${go(ctx.href('release', { tag: lin.tag }), D.notesLink)}</p>
+   <p class="dl-meta"><span>${esc(lin.tag)}</span>${lin.prerelease ? ' ' + versionBadge(L, lin) : ''} · <span>${esc(lin.day_local)}</span> ${go(ctx.href('release', { tag: lin.tag }), D.notesLink)}</p>
    <p class="dl-need">${lin.prerelease ? esc(fmt(D.linux.beta, { tag: lin.tag })) + (ctx.lang === 'en' ? ' ' : '') : ''}${esc(D.linux.p)}${D.uiZh ? ` ${esc(D.uiZh)}` : ''}</p>
    <fieldset class="seg"><legend>${esc(D.linux.archH)}</legend>${archs.map(([a], i) => `<label class="chip-r"><input type="radio" name="arch" value="${esc(a)}"${i ? '' : ' checked'}><span>${esc(D.linux.arch[a] || a)}</span></label>`).join('')}</fieldset>
    <p class="dl-hint">${rich(ctx, D.linux.archHint)}</p>

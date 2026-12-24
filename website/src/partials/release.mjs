@@ -18,7 +18,7 @@ export function sources(ctx, f) {
 /** 手机装不了 exe：一句说明、复制下载页地址的按钮和地址本身。放在 .on-phone 里，只在窄屏的触屏设备上显示 */
 export function phoneCopy(ctx, label, after = '') {
   const url = ctx.cfg.siteUrl.replace(/\/$/, '') + ctx.crumb('download', '').url;
-  return `<p>${esc(ctx.L.phone.p)}</p><button type="button" class="btn primary js-only" data-copy="${esc(url)}">${copyIcon()}<span>${esc(label)}</span></button><p><code>${esc(url.replace(/^https?:\/\//, ''))}</code>${after}</p>`;
+  return `<p>${esc(ctx.L.phone.p)}</p><button type="button" class="btn primary js-only" data-copy="${esc(url)}">${copyIcon()}<span>${esc(label)}</span></button><p class="phone-url"><code>${esc(url.replace(/^https?:\/\//, ''))}</code>${after}</p>`;
 }
 
 /** 版本元信息行：版本号、徽章、发布时间、体积 */

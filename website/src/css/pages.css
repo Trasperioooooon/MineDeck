@@ -70,7 +70,7 @@
 /* 给已经在开服的人：四条带链接的说明，不用卡片 */
 .veteran{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:var(--space-28) var(--space-36)}
 .veteran a{font-weight:var(--fw-bold);font-size:var(--fs-xl);text-decoration-color:var(--color-accent);text-decoration-thickness:var(--border-thin);text-underline-offset:var(--space-5)}
-.veteran p{margin:var(--space-6) 0 0;line-height:var(--lh-body);color:var(--color-text-muted);font-size:var(--fs-body-sm)}
+.veteran p{margin:var(--space-6) 0 0;max-width:var(--size-measure-prose);line-height:var(--lh-body);color:var(--color-text-muted);font-size:var(--fs-body-sm)}
 
 /* 功能页：左边分层目录，右边一件事一段：标题、一句话、一张真界面、每组一行 */
 .toc.is-tree>ol{gap:var(--space-12)}
@@ -154,6 +154,7 @@
 .dl-main{padding:var(--space-24);border:var(--border-thin) solid var(--color-border)}
 .dl-main h2,.dl-guard h2{margin:0 0 var(--space-6);font:var(--fs-px-1)/var(--lh-heading) var(--font-pixel)}
 .dl-meta{margin:0 0 var(--space-18);font-size:var(--fs-md);color:var(--color-text-muted)}
+.dl-meta span{white-space:nowrap}
 .dl-meta .read-more{margin-left:var(--space-6);white-space:nowrap}
 /* 落到面板上时把上面的系统切换也露出来 */
 .os-panel{scroll-margin-top:var(--space-80)}
@@ -203,7 +204,7 @@ ul.dl-src{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-8);fon
 .ways{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-36);margin-bottom:var(--space-48)}
 .ways>div{border-top:var(--border-thin) solid var(--color-border);padding-top:var(--space-14)}
 .ways h2{margin:0 0 var(--space-6);font:var(--fw-bold) var(--fs-xl)/var(--lh-ui) var(--font-sans)}
-.ways p{margin:0 0 var(--space-8);font-size:var(--fs-body-sm);line-height:var(--lh-body)}
+.ways p{margin:0 0 var(--space-8);max-width:var(--size-measure-prose);font-size:var(--fs-body-sm);line-height:var(--lh-body)}
 .rel-main .notice{margin:0 0 var(--space-18)}
 .rel-main .sec-s{margin-bottom:var(--space-28)}
 .rel-main .notes{border-top:0;margin:0;padding:0}
@@ -261,7 +262,7 @@ ul.dl-src{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-8);fon
 .on-phone p{margin:0}
 .on-phone .btn{flex-direction:row;align-items:center;gap:var(--space-8)}
 .on-phone .btn .icon{width:var(--size-legend);height:var(--size-legend)}
-.on-phone .read-more{margin-left:var(--space-10)}
+.phone-url{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-6) var(--space-14)}
 .on-phone .fold{width:100%;border-bottom:var(--border-hair) solid var(--color-divider)}
 @media (max-width:{{bp:sm}}) and (pointer:coarse){
  .on-phone{display:grid}
@@ -440,11 +441,11 @@ body.page-doc,body.page-release,body.page-feedback{background-image:none}
 .doc-prose thead th{background:var(--color-surface-subtle);border-bottom:var(--border-thin) solid var(--color-divider);font-weight:var(--fw-bold)}
 /* 界面上的按钮和菜单名：正文里已经写了「」，只加粗，不再套方框 */
 .ui-btn{font-weight:var(--fw-medium)}
-.callout{margin:var(--space-24) 0;padding:var(--space-14) var(--space-18);border:var(--border-hair) solid var(--color-callout-info-edge);border-radius:var(--radius-lg);background:var(--color-callout-info-bg);max-width:calc(var(--size-measure-prose) + var(--space-36))}
+.callout{margin:var(--space-24) 0;padding:var(--space-14) var(--space-18);border:var(--border-hair) solid var(--color-callout-info-border);border-radius:var(--radius-lg);background:var(--color-callout-info-bg);max-width:calc(var(--size-measure-prose) + var(--space-36))}
 .callout-note .callout-title,.callout-tip .callout-title{color:var(--color-callout-info-title)}
-.callout-warning{background:var(--color-callout-warn-bg);border-color:var(--color-callout-warn-edge)}
+.callout-warning{background:var(--color-callout-warn-bg);border-color:var(--color-callout-warn-border)}
 .callout-warning .callout-title{color:var(--color-callout-warn-title)}
-.callout-caution{background:var(--color-callout-danger-bg);border-color:var(--color-callout-danger-edge)}
+.callout-caution{background:var(--color-callout-danger-bg);border-color:var(--color-callout-danger-border)}
 .callout-caution .callout-title{color:var(--color-callout-danger-title)}
 .callout-title{display:flex;align-items:center;gap:var(--space-8);margin:0 0 var(--space-8);font-weight:var(--fw-bold);font-size:var(--fs-md);max-width:none}
 .callout-title .icon{width:var(--size-btn-ico);height:var(--size-btn-ico);flex:none;color:currentColor}
