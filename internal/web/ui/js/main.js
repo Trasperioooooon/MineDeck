@@ -17,9 +17,9 @@ import { installTip } from "./kit/tip.js";
 import { toastErr } from "./kit/toast.js";
 import { needsAsk as needsDefenderAsk } from "./parts/defender.js";
 import { mountCloudShell } from "./shell/cloud.js";
-import { installCloseAsk } from "./shell/close-ask.js";
+import { installCloseAsk, markWindowDialog } from "./shell/close-ask.js";
 import { mountDock } from "./shell/dock.js";
-import { askLeave } from "./shell/guard.js";
+import { askLeave, askLeaveUpload } from "./shell/guard.js";
 import { finishLogin, openLogin } from "./shell/login.js";
 import { mountScale } from "./shell/scale.js";
 import { mountSplash } from "./shell/splash.js";
@@ -72,7 +72,9 @@ configure({
 host.onOpenURLFailed(e => { toastErr("无法打开链接", e); });
 host.handOffLinks();
 host.guardDrops();
-installCloseAsk({ confirmLeave: router.confirmLeave });
+// 关窗口、从托盘退出、按刷新键以前要问的：正看着的云服务器那一页在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
+const confirmLeave = async o => await cloud.confirmLeave(o) && router.confirmLeave(o);
+installCloseAsk({ confirmLeave, onStay: () => cloud.stay() });
 
 installTip();
 installHold();
@@ -85,14 +87,23 @@ if (env.isWindow) router.loadStyles(["parts/cloud-shell.css"]).catch(reportError
 // 胶囊也在，菜单里是「本机」和「添加云服务器…」），别处标题栏和原来一样。页面经 ctx.shell.cloud 调它（设置里每行的「连接 / 切换」键）。
 // needsWelcome 交进去：本机还没走完首次引导时不出胶囊，走完引导后不用刷新页面就出现（契约 12-19 第 3 条）
 // 引导页（包括同意协议以后的排除项那一页）还开着时也算没走完：那时主路由还没起，胶囊里的「管理云服务器…」会落空（12-19 Codex 审查）
-const cloud = mountCloudShell({ pages, needsWelcome: () => welcomeActive || needsWelcome(appInfo.value) });
+// 有没有离开就会中断的事：本机这一页的（路由报的）和框里那一页的（外壳报的）合起来告诉宿主
+const held = { page: false, frame: false };
+const tellHeld = (which, on) => { held[which] = on; host.reportHeld(held.page || held.frame); };
+const cloud = mountCloudShell({
+  pages,
+  needsWelcome: () => welcomeActive || needsWelcome(appInfo.value),
+  onHeld: on => tellHeld("frame", on),
+});
 mountTitlebar(document.getElementById("titlebar"), {
-  beforeClose: () => (appInfo.value?.config?.minimizeToTray ? true : router.confirmLeave()),
+  // 云服务器那一页在上传时不在这里问：宿主也知道（tellHeld），关窗的消息一到它就来问，由那一次一起问全。这里先问的话，框还在，宿主来的时候又要问一遍
+  beforeClose: () => (appInfo.value?.config?.minimizeToTray || cloud.held() ? true : router.confirmLeave({ onAsk: markWindowDialog })),
   afterLogo: bar => cloud.mountPill(bar),
 });
 // 启动画面（窗口版冷启动）：先挂上第一帧（--bg 底色和第一行方块）再调 host.ready()，避免窗口现身时先闪空页面
 mountSplash(document.getElementById("splash"), { pages });
 host.ready(); // 冷启动：画出两帧再叫窗口现身，不等后端的数据
+host.reportHeld(false); // 刚加载，没有离开就会中断的事：刷新以前还没传完的不能一直算着
 
 function startApp() {
   if (appStarted) return;
@@ -174,6 +185,14 @@ function startApp() {
     fallback: "/",
     shell,
     ask: askLeave,
+    askStop: askLeaveUpload,
+    onRunning: on => tellHeld("page", on),
+    // 看着云服务器时整页刷新，框也跟着没了。只有焦点在标题栏、菜单上时按键才到这里，焦点在框里的由里面那一页自己拦
+    elsewhere: {
+      held: () => cloud.held(),
+      asking: () => cloud.asking(),
+      confirm: () => confirmLeave({ onAsk: markWindowDialog }).then(ok => { if (!ok) cloud.stay(); return ok; }),
+    },
   });
 }
 

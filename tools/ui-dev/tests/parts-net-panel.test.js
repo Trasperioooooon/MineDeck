@@ -156,6 +156,7 @@ module.exports = {
 
     await page.click('[data-via="natfrp"]');
     await t.until(() => page.evaluate(() => !!document.querySelector('.np-keyrow input[type="password"]')), "未连接樱花时应展示访问密钥框");
+    t.ok((await page.getAttribute(".np-keyb .k-sw", "data-tip")).endsWith("若关闭此项，当前隧道仍可正常使用（凭据随隧道单独保存），密钥只保留到 MineDeck 退出，重启后新建隧道时需重新输入。"), "「记住密钥」关掉以后的说明");
 
     // 空密钥点连接应拦截不提交（aria-disabled 拦停态按钮需 force 点击，同用户真实点击）
     await page.click(".np-kbtn", { force: true });

@@ -16,7 +16,8 @@ import { configure } from "./js/core/api.js";
 import * as router from "./js/core/router.js";
 const T = window.T = {
   asks: [], answer: "cancel", askWait: null, failedAfterLeave: [], pages: {}, prevA: null,
-  go: router.go, current: router.current, confirmLeave: router.confirmLeave,
+  stopAsks: 0, answerStop: null, running: [], other: false, otherOpen: false, otherAsks: 0, answerOther: null, confirms: 0,
+  go: router.go, current: router.current, confirmLeave: router.confirmLeave, reload: router.reload,
 };
 configure({ failedAfterLeave: e => T.failedAfterLeave.push({ name: e.name, status: e.status, raw: e.raw }) });
 router.start({
@@ -34,6 +35,28 @@ router.start({
     if (T.askWait) await T.askWait;
     return T.answer;
   },
+  // 离开就会中断的事：由用例答（answerStop），那件事自己结束了就照 over 的 reason 答（同 shell/guard.js 的框自己收掉）
+  askStop: ({ over }) => new Promise(r => {
+    T.stopAsks++;
+    T.answerStop = r;
+    over.addEventListener("abort", () => r(over.reason), { once: true });
+  }),
+  onRunning: on => { T.running.push(on); },
+  // 本页以外、整页刷新会中断的事（云服务器外壳）：要它的用例先设 window.__far。T.other 有没有，问的时候由用例答，答了能走再问本页的（同 main.js）
+  elsewhere: window.__far && {
+    held: () => T.other,
+    asking: () => T.otherOpen,
+    confirm: async () => {
+      T.confirms++;
+      if (T.other) {
+        T.otherOpen = true;
+        const ok = await new Promise(r => { T.otherAsks++; T.answerOther = r; });
+        T.otherOpen = false;
+        if (!ok) return false;
+      }
+      return router.confirmLeave();
+    },
+  },
 });
 </script></body></html>`;
 
@@ -45,7 +68,9 @@ export function mount(ctx) {
   const s = window.T.pages.a = {
     id: ++n, styled: getComputedStyle(ctx.el).getPropertyValue("--fx-a").trim(), shell: ctx.shell.tag,
     get: [], put: [], waited: "", polls: 0, timer: false, pings: 0,
-    dirty: 0, saveOK: true, saveThrow: false, saved: 0, discarded: 0, unmounted: false,
+    dirty: 0, saveOK: true, saveThrow: false, saved: 0, discarded: 0, unmounted: false, stopped: 0, off: null,
+    run: () => { s.off = ctx.guard({ stop: () => { s.stopped++; } }); }, // 开始一件离开就会中断的事；做完由用例调 off
+    runInKid: () => { const kid = ctx.child(); kid.guard({ stop: () => { s.stopped++; } }); s.endKid = () => kid.end(); }, // 由页里的一块来做；那一块收掉由用例调 endKid
     runThrow: () => ctx.run(() => { throw new Error("普通错误"); }),
     putBad: () => ctx.run(async () => { await ctx.api.put("/api/config", { chromeColor: "not-hex" }); }),
     armTimer: ms => { ctx.timer(() => { s.timer = true; }, ms); },
@@ -66,6 +91,7 @@ export function mount(ctx) {
     dirty: () => s.dirty,
     save: async () => {
       s.saved++;
+      if (s.holdSave) await s.holdSave; // 停在「正在存」
       if (s.saveThrow) throw new Error("保存炸了");
       if (s.leftOver) { s.dirty = --s.leftOver; return true; } // 存上了，途中又改出来的还剩着
       if (s.saveOK) s.dirty = 0;
@@ -106,7 +132,7 @@ export function mount(ctx) {
     ctx.el.textContent = "C" + x;
   };
   show(ctx.params.x);
-  return { update(p, o) { s.updates.push(p.x + (o.again ? "!" : "")); show(p.x); } };
+  return { update(p, o) { s.updates.push(p.x + (o.again ? "!" : "")); show(p.x); if (s.onUpdate) s.onUpdate(ctx); } };
 }`;
 
 async function harness(t, hash, extraSetup) {
@@ -347,6 +373,321 @@ module.exports = {
     t.eq([await page.evaluate(() => window.T.pages.a.saved), await page.evaluate(() => window.T.asks.length), ...await at(page)], [2, 2, "#/b", "B1"], "第二遍存干净，只问一次就走");
   },
 
+  "离开就会中断的事：选留下不停它，选离开停一次再走；问着时自己做完了直接走，没做成的留下；重装和刷新键也拦": async t => {
+    const page = await harness(t, "#/a");
+    const stopAsked = n => t.until(() => page.evaluate(k => window.T.stopAsks === k, n), async () => `问到第 ${n} 次，现在 ${await page.evaluate(() => window.T.stopAsks)}`);
+    const toA = async id => { await page.click("#to-a"); await page.waitForFunction(n => window.T.pages.a.id === n && document.querySelectorAll("#pages > .pg").length === 1, id); };
+    const toB = id => page.waitForFunction(n => window.T.pages.b && window.T.pages.b.id === n && document.querySelectorAll("#pages > .pg").length === 1, id);
+
+    // 1. 留下：不停它，还在原页；再走一次选离开：停一次，走了
+    await page.evaluate(() => window.T.pages.a.run());
+    await page.click("#to-b");
+    await stopAsked(1);
+    await page.evaluate(() => window.T.answerStop("stay"));
+    await page.click("#to-b");
+    await stopAsked(2);
+    t.eq([...await at(page), await page.evaluate(() => window.T.pages.a.stopped)], ["#/a", "A1", 0], "选留下：还在 A，没停它");
+    await page.evaluate(() => window.T.answerStop("leave"));
+    await toB(1);
+    t.eq(await page.evaluate(() => [window.T.pages.a.stopped, window.T.asks]), [1, []], "选离开：停了一次；没有没存的修改，不问那一样");
+
+    // 2. 问着的时候做完了：不用答，直接走，不再调 stop
+    await toA(2);
+    await page.evaluate(() => window.T.pages.a.run());
+    await page.click("#to-b");
+    await stopAsked(3);
+    await page.evaluate(() => window.T.pages.a.off());
+    await toB(2);
+    t.eq(await page.evaluate(() => window.T.pages.a.stopped), 0, "做完了的不用停");
+
+    // 3. 问着的时候没做成：留在原处；它已经不在做了，再走不问
+    await toA(3);
+    await page.evaluate(() => window.T.pages.a.run());
+    await page.click("#to-b");
+    await stopAsked(4);
+    await page.evaluate(() => window.T.pages.a.off({ stay: true }));
+    t.eq(await page.evaluate(() => window.T.confirmLeave()), true, "注销以后没有要问的了");
+    t.eq(await at(page), ["#/a", "A3"], "没做成：还在 A");
+    await page.click("#to-b");
+    await toB(3);
+    t.eq(await page.evaluate(() => window.T.stopAsks), 4, "再走时不问");
+
+    // 4. 重新登录以后的重装、刷新键：正在做的时候都不打断
+    await toA(4);
+    await page.evaluate(() => { window.T.pages.a.run(); window.__stay = true; window.T.reload(); });
+    await page.keyboard.press("F5");
+    await stopAsked(5);
+    await page.evaluate(() => window.T.answerStop("stay"));
+    await page.waitForTimeout(100);
+    t.eq([await page.evaluate(() => window.__stay), ...await at(page)], [true, "#/a", "A4"], "没重装、没刷新");
+    // 正在问的时候再调，拿到的是同一次；onAsk 在弹出来那一下当场调，后来的那个当场拿到已经开着的框
+    const r = await page.evaluate(() => {
+      const shown = [];
+      const p1 = window.T.confirmLeave({ onAsk: q => shown.push(typeof q.then) });
+      const now = shown.length, p2 = window.T.confirmLeave({ onAsk: () => shown.push("又一个") });
+      window.T.answerStop("stay");
+      return Promise.all([p1, p2]).then(v => [now, shown, v]);
+    });
+    t.eq(r, [1, ["function", "又一个"], [false, false]], "同时只问一次");
+
+    // 5. 选了离开以后紧接着再问一次（关窗口会问两次），页面那边还没来得及注销：不再问，也不再停一次
+    const twice = await page.evaluate(async () => {
+      const p = window.T.confirmLeave();
+      window.T.answerStop("leave");
+      const first = await p, late = new Promise(r => setTimeout(r, 1000, "又问了一次"));
+      return [first, await Promise.race([window.T.confirmLeave(), late]), window.T.stopAsks, window.T.pages.a.stopped];
+    });
+    t.eq(twice, [true, true, 7, 1], "紧接着的第二次不再问");
+  },
+
+  "没保存的修改和离开就会中断的事都有：先问前一样、再问后一样，都答完了才存、丢、停": async t => {
+    const page = await harness(t, "#/a");
+    const stopAsked = n => t.until(() => page.evaluate(k => window.T.stopAsks === k, n), `问到第 ${n} 次`);
+    const st = () => page.evaluate(() => { const a = window.T.pages.a; return { asks: window.T.asks.length, dirty: a.dirty, saved: a.saved, discarded: a.discarded, stopped: a.stopped }; });
+
+    // 前一个框就取消：后一个不问
+    await page.evaluate(() => { const a = window.T.pages.a; a.dirty = 2; a.run(); window.T.answer = "cancel"; });
+    await page.click("#to-b");
+    await t.until(async () => (await st()).asks === 1, "问了没保存的修改");
+    t.eq([await page.evaluate(() => window.T.confirmLeave()), await page.evaluate(() => window.T.stopAsks)], [false, 0], "取消了就不再往下问");
+
+    // 选「不保存」、后一个框选留下：人没走，改动还在
+    await page.evaluate(() => { window.T.answer = "discard"; });
+    await page.click("#to-b");
+    await stopAsked(1);
+    t.eq(await st(), { asks: 3, dirty: 2, saved: 0, discarded: 0, stopped: 0 }, "后一个框还没答：什么都没动");
+    await page.evaluate(() => window.T.answerStop("stay"));
+    await page.waitForTimeout(80);
+    t.eq([await st(), ...await at(page)], [{ asks: 3, dirty: 2, saved: 0, discarded: 0, stopped: 0 }, "#/a", "A1"], "留下：改动没丢、没停它");
+
+    // 选「保存」没存成：留下，也不停它
+    await page.evaluate(() => { window.T.answer = "save"; window.T.pages.a.saveOK = false; });
+    await page.click("#to-b");
+    await stopAsked(2);
+    await page.evaluate(() => window.T.answerStop("leave"));
+    await t.until(async () => (await st()).saved === 1, "存过一次");
+    await page.waitForTimeout(80);
+    t.eq([await st(), ...await at(page)], [{ asks: 4, dirty: 2, saved: 1, discarded: 0, stopped: 0 }, "#/a", "A1"], "没存成：还在 A，没停它");
+
+    // 都选走：先存上、再停、再走
+    await page.evaluate(() => { window.T.pages.a.saveOK = true; });
+    await page.click("#to-b");
+    await stopAsked(3);
+    await page.evaluate(() => window.T.answerStop("leave"));
+    await page.waitForFunction(() => window.T.pages.b);
+    t.eq(await st(), { asks: 5, dirty: 0, saved: 2, discarded: 0, stopped: 1 }, "存上了、停了、走了");
+
+    // 后一个框开着时那件事做完了：照前一个框选的「不保存」丢掉，走
+    await page.click("#to-a");
+    await page.waitForFunction(() => window.T.pages.a.id === 2);
+    await page.evaluate(() => { const a = window.T.pages.a; a.dirty = 1; a.run(); window.T.answer = "discard"; });
+    await page.click("#to-b");
+    await stopAsked(4);
+    await page.evaluate(() => window.T.pages.a.off());
+    await page.waitForFunction(() => window.T.pages.b.id === 2);
+    t.eq(await st(), { asks: 6, dirty: 0, saved: 0, discarded: 1, stopped: 0 }, "丢掉了草稿，不用停");
+  },
+
+  "问着的时候又换页：选了留下，后来那几次一并作废、只问一次、回到原来那条历史；选了离开，直接去最后那一页": async t => {
+    const page = await harness(t, "#/b");
+    await page.click("#to-c2");
+    await page.waitForFunction(() => window.T.pages.c);
+    await page.click("#to-a"); // 历史：B、C2、A，停在 A
+    await page.waitForFunction(() => window.T.pages.a && document.querySelectorAll("#pages > .pg").length === 1);
+    const st = () => page.evaluate(() => { const a = window.T.pages.a; return { asks: window.T.asks.length, stopAsks: window.T.stopAsks, dirty: a.dirty, stopped: a.stopped }; });
+    const idx = () => page.evaluate(() => history.state.mdIdx);
+    const home = await idx();
+    const back = hash => page.evaluate(() => history.back()).then(() => t.until(() => page.evaluate(h => location.hash === h, hash), `后退到 ${hash}`));
+    const settled = async what => {
+      await t.until(async () => (await at(page))[0] === "#/a", `${what}：地址回到 A`);
+      await page.waitForTimeout(120); // 等可能冒出来的第二次询问
+      t.eq([...await at(page), await idx()], ["#/a", "A1", home], `${what}：还在原来那一页、原来那条历史上`);
+    };
+
+    // 没保存的修改：连着后退两次，取消
+    await page.evaluate(() => {
+      window.T.pages.a.dirty = 1;
+      window.T.answer = "cancel";
+      window.T.askWait = new Promise(r => { window.__resolveAsk = r; });
+    });
+    await back("#/c/2");
+    await t.until(async () => (await st()).asks === 1, "问了一次");
+    await back("#/b");
+    await page.evaluate(() => { window.T.askWait = null; window.__resolveAsk(); });
+    await settled("取消");
+    t.eq(await st(), { asks: 1, stopAsks: 0, dirty: 1, stopped: 0 }, "取消：没有再问第二次，修改还在");
+
+    // 离开就会中断的事：连着后退两次，留下；问着时又点了别的入口，也一样
+    await page.evaluate(() => { const a = window.T.pages.a; a.dirty = 0; a.run(); });
+    await back("#/c/2");
+    await t.until(async () => (await st()).stopAsks === 1, "问了一次");
+    await back("#/b");
+    await page.evaluate(() => window.T.go("/c/2"));
+    await page.evaluate(() => window.T.answerStop("stay"));
+    await settled("留下");
+    t.eq(await st(), { asks: 1, stopAsks: 1, dirty: 0, stopped: 0 }, "留下：没有再问第二次，没停它");
+
+    // 问着的时候它没做成：框收掉、留在原处，排着的那次也不能把人带走
+    await back("#/c/2");
+    await t.until(async () => (await st()).stopAsks === 2, "又问了一次");
+    await back("#/b");
+    await page.evaluate(() => window.T.pages.a.off({ stay: true }));
+    await settled("没做成");
+    t.eq(await st(), { asks: 1, stopAsks: 2, dirty: 0, stopped: 0 }, "没做成：留在原处");
+
+    // 选离开：只问一次，直接去最后要去的那一页，中途那页不装
+    await page.evaluate(() => window.T.pages.a.run());
+    await back("#/c/2");
+    await t.until(async () => (await st()).stopAsks === 3, "再问一次");
+    await page.click("#to-b");
+    await page.evaluate(() => window.T.answerStop("leave"));
+    await page.waitForFunction(() => window.T.pages.b.id === 2 && document.querySelectorAll("#pages > .pg").length === 1);
+    t.eq([await st(), await page.evaluate(() => window.T.pages.c.id)], [{ asks: 1, stopAsks: 3, dirty: 0, stopped: 1 }, 1], "离开：停了一次，没有再问，C 没有再装");
+  },
+
+  "后来加入的也认得出正开着的框（onAsk）：框开着当场交给它、下一个框再交一次；没有框、正在存的时候不交": async t => {
+    const page = await harness(t, "#/a");
+    const seen = () => page.evaluate(() => window.__seen);
+    // 两样都有：换页先把「没保存的修改」问出来，这时加入
+    await page.evaluate(() => {
+      window.__seen = [];
+      window.__join = tag => window.T.confirmLeave({ onAsk: q => window.__seen.push(tag + " " + typeof q.then) });
+      const a = window.T.pages.a;
+      a.dirty = 1;
+      a.run();
+      window.T.answer = "discard";
+      window.T.askWait = new Promise(r => { window.__resolveAsk = r; });
+    });
+    await page.click("#to-b");
+    await t.until(() => page.evaluate(() => window.T.asks.length === 1), "第一个框开着");
+    await page.evaluate(() => { window.__late = window.__join("后来的"); });
+    t.eq(await seen(), ["后来的 function"], "框开着：当场交");
+    await page.evaluate(() => { window.T.askWait = null; window.__resolveAsk(); });
+    await t.until(() => page.evaluate(() => window.T.stopAsks === 1), "第二个框开着");
+    t.eq(await seen(), ["后来的 function", "后来的 function"], "第二个框也交给它");
+    await page.evaluate(() => { window.__third = window.__join("再来的"); });
+    t.eq((await seen()).slice(2), ["再来的 function"], "第二个框开着时才来的：交现在这个");
+    await page.evaluate(() => window.T.answerStop("stay"));
+    t.eq(await page.evaluate(() => Promise.all([window.__late, window.__third])), [false, false], "拿到的是同一次的结果");
+    t.eq([await page.evaluate(() => [window.T.asks.length, window.T.stopAsks]), await at(page)], [[1, 1], ["#/a", "A1"]], "没有另问一遍");
+
+    // 正在存（框已经收了）：没有框可认，不交
+    await page.evaluate(() => {
+      const a = window.T.pages.a;
+      a.off();
+      a.holdSave = new Promise(r => { window.__saved = r; });
+      window.__seen = [];
+      window.T.answer = "save";
+      window.__first = window.T.confirmLeave();
+    });
+    await t.until(() => page.evaluate(() => window.T.pages.a.saved === 1), "正在存");
+    await page.evaluate(() => { window.__late = window.__join("存着时来的"); });
+    t.eq(await seen(), [], "没有框：不交");
+    await page.evaluate(() => window.__saved());
+    t.eq(await page.evaluate(() => Promise.all([window.__first, window.__late])), [true, true], "存完一起放行");
+
+    // 只收起页里的一块时弹出来的框也认：真要离开的接在它后面，这时就该知道有框开着
+    await page.evaluate(() => {
+      window.T.pages.a.dirty = 1;
+      window.T.answer = "cancel";
+      window.T.askWait = new Promise(r => { window.__resolveAsk = r; });
+      window.__inner = window.T.confirmLeave({ within: true });
+      window.__outer = window.__join("真要离开的");
+    });
+    t.eq(await seen(), ["真要离开的 function"], "收起那一块的框开着：当场交");
+    await page.evaluate(() => { window.T.askWait = null; window.__resolveAsk(); });
+    t.eq(await page.evaluate(() => Promise.all([window.__inner, window.__outer])), [false, false], "取消：两边都不走");
+    t.eq((await seen()).length, 1, "没有接着再问");
+  },
+
+  "重新登录以后的重装：问着时来的不顶掉正要去的那一页；排进去以后才有没保存的修改、正在做的事，也不装": async t => {
+    const page = await harness(t, "#/a");
+    // 问着的时候来的：不排进去，答了离开照样去 B
+    await page.evaluate(() => window.T.pages.a.run());
+    await page.click("#to-b");
+    await t.until(() => page.evaluate(() => window.T.stopAsks === 1), "问了");
+    await page.evaluate(() => { window.T.reload(); window.T.answerStop("leave"); });
+    await page.waitForFunction(() => window.T.pages.b && document.querySelectorAll("#pages > .pg").length === 1);
+    t.eq([...await at(page), await page.evaluate(() => window.T.pages.a.id)], ["#/b", "B1", 1], "去了 B，A 没有重装");
+    // 排进去的时候还没有要问的，轮到它的时候有了：不装，修改还在
+    await page.click("#to-a");
+    await page.waitForFunction(() => window.T.pages.a.id === 2 && document.querySelectorAll("#pages > .pg").length === 1);
+    await page.evaluate(() => { window.T.go("/b"); window.T.reload(); window.T.pages.a.dirty = 1; });
+    await page.waitForTimeout(150);
+    t.eq([...await at(page), await page.evaluate(() => [window.T.pages.a.id, window.T.pages.a.dirty])], ["#/a", "A2", [2, 1]], "A 没有重装，修改还在");
+    // 正在做的事也一样。要在排进去以后、轮到它以前开始，中间又不能经过一次询问（问完会把它停掉）：借 C 换参数的那一刻
+    await page.evaluate(() => { window.T.pages.a.dirty = 0; });
+    await page.click("#to-c2");
+    await page.waitForFunction(() => window.T.pages.c && document.querySelectorAll("#pages > .pg").length === 1);
+    await page.evaluate(() => {
+      const c = window.T.pages.c;
+      c.onUpdate = ctx => { c.onUpdate = null; window.T.reload(); ctx.guard({ stop: () => { c.stopped = true; } }); };
+      window.T.go("/c/3");
+    });
+    await page.waitForTimeout(150);
+    t.eq([...await at(page), await page.evaluate(() => [window.T.pages.c.id, window.T.pages.c.updates, !!window.T.pages.c.stopped, window.T.stopAsks])],
+      ["#/c/3", "C3", [1, ["3"], false, 1]], "C 换了参数、没有重装，没有停它、也没有问");
+  },
+
+  "有没有离开就会中断的事（onRunning）：从没有变成有、从有变回没有各报一次；做完、没做成、选离开、整块换走都会变回没有": async t => {
+    const page = await harness(t, "#/a");
+    const told = () => page.evaluate(() => window.T.running.splice(0));
+    t.eq(await told(), [], "一开始没有，不报");
+    // 两件一起做：只报一次有，都做完才报没有
+    await page.evaluate(() => { const a = window.T.pages.a; a.run(); window.__off1 = a.off; a.run(); });
+    t.eq(await told(), [true], "两件一起：报一次有");
+    await page.evaluate(() => window.__off1());
+    t.eq(await told(), [], "还有一件在做");
+    await page.evaluate(() => { const a = window.T.pages.a; a.off({ stay: true }); a.off(); window.__off1(); });
+    t.eq(await told(), [false], "都完了才报没有；重复注销不再报");
+    // 选离开：答完的那一刻已经报过没有了（关窗口紧接着就要用）
+    await page.evaluate(() => window.T.pages.a.run());
+    t.eq(await told(), [true], "又有了");
+    t.eq(await page.evaluate(async () => {
+      const p = window.T.confirmLeave().then(ok => [ok, ...window.T.running.splice(0)]);
+      window.T.answerStop("leave");
+      return p;
+    }), [true, false], "选离开：答完就是没有");
+    // 做着它的那一块收掉了、没人注销：跟着没有了；正为它问着的，收框放行
+    await page.evaluate(() => window.T.pages.a.runInKid());
+    t.eq(await told(), [true], "页里的一块在做");
+    await page.evaluate(() => window.T.pages.a.endKid());
+    t.eq(await told(), [false], "那一块收掉了：跟着没有了");
+    await page.evaluate(() => window.T.pages.a.runInKid());
+    await page.click("#to-b");
+    await t.until(() => page.evaluate(() => window.T.stopAsks === 2), "问了");
+    await page.evaluate(() => window.T.pages.a.endKid());
+    await page.waitForFunction(() => window.T.pages.b);
+    t.eq([await told(), await page.evaluate(() => window.T.prevA === null && window.T.pages.a.stopped)], [[true, false], 1], "问着时那一块收掉了：不用再答，照走；没有再去停它");
+    // 没保存的修改不算
+    await page.evaluate(() => { window.T.pages.b.dirty = 1; });
+    t.eq([await page.evaluate(() => { window.T.answer = "cancel"; return window.T.confirmLeave(); }), await told()], [false, []], "没保存的修改不报");
+  },
+
+  "只收起页里的一块（within）：只问没保存的修改；这时又真要离开的，等它答完接着问离开就会中断的事": async t => {
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => {
+      const a = window.T.pages.a;
+      a.run();
+      a.dirty = 1;
+      window.T.answer = "discard";
+    });
+    t.eq(await page.evaluate(() => window.T.confirmLeave({ within: true })), true, "收起一块：答完就行");
+    t.eq(await page.evaluate(() => [window.T.stopAsks, window.T.pages.a.discarded, window.T.pages.a.stopped]), [0, 1, 0], "没问、也没停正在做的那件事");
+    await page.evaluate(() => {
+      window.T.pages.a.dirty = 1;
+      window.T.askWait = new Promise(r => { window.__resolveAsk = r; });
+      window.__inner = window.T.confirmLeave({ within: true });
+      window.__outer = window.T.confirmLeave();
+      window.__resolveAsk();
+    });
+    t.eq(await page.evaluate(() => window.__inner), true, "收起那一块的先答完");
+    await t.until(() => page.evaluate(() => window.T.stopAsks === 1), "真要离开的接着问");
+    await page.evaluate(() => window.T.answerStop("stay"));
+    t.eq(await page.evaluate(() => window.__outer), false, "选了留下");
+    t.eq(await page.evaluate(() => [window.T.asks, window.T.pages.a.stopped]), [[1, 1], 0], "没保存的修改只问了那一次");
+  },
+
   "刷新键：取消、保存失败、连发和带 Alt 都不刷新；不保存和保存成功真的刷新": async t => {
     const page = await harness(t, "#/a");
     await page.evaluate(() => {
@@ -388,6 +729,45 @@ module.exports = {
     await Promise.all([page.waitForNavigation(), page.keyboard.press("Control+r")]);
     await page.waitForFunction(() => window.T && window.T.pages.a);
     t.eq(await page.evaluate(() => window.__stay2 === undefined), true, "选「保存」且成功应真的刷新");
+  },
+
+  "刷新键也看本页以外的（elsewhere）：有就照它问，问着时再按只拦下；答留下不刷新，答离开再问本页的，都过了才刷新；只有本页有事也由它问；换页不看它": async t => {
+    const page = await harness(t, "#/a", ctx => ctx.addInitScript(() => { window.__far = true; }));
+    const press = key => page.evaluate(k => document.body.dispatchEvent(new KeyboardEvent("keydown", { ...k, bubbles: true, cancelable: true })), key); // 没拦回 true
+    const F5 = { key: "F5" }, R = { key: "r", ctrlKey: true };
+    const n = () => page.evaluate(() => [window.T.otherAsks, window.T.asks.length, window.__stay === true]);
+    await page.evaluate(() => { window.__stay = true; });
+    t.eq([await press(F5), await press(R), await n()], [true, true, [0, 0, true]], "哪边都没有：不拦");
+    await page.evaluate(() => { window.T.other = true; });
+    t.eq([await press(F5), await press(F5), await press(R), await n()], [false, false, false, [1, 0, true]], "有：拦下、问一次，问着时再按只拦下");
+    await page.evaluate(() => window.T.answerOther(false));
+    await page.waitForTimeout(80);
+    t.eq([await press({ key: "F5", repeat: true }), await n()], [false, [1, 0, true]], "留下：没刷新；按住不放的连发只拦下");
+    // 本页也有没保存的修改：先问那边、再问本页；本页取消就不刷新
+    await page.evaluate(() => { window.T.pages.a.dirty = 1; window.T.answer = "cancel"; });
+    await press(R);
+    t.eq(await n(), [2, 0, true], "先问那边");
+    await page.evaluate(() => window.T.answerOther(true));
+    await t.until(async () => (await n())[1] === 1, "再问本页");
+    await page.waitForTimeout(80);
+    t.eq([await n(), await page.evaluate(() => window.T.pages.a.dirty)], [[2, 1, true], 1], "本页取消：没刷新，修改还在");
+    // 只有本页有事：也经它问（外壳要把框标成窗口本身的事）
+    await page.evaluate(() => { window.T.other = false; });
+    t.eq([await press(F5), await page.evaluate(() => window.T.confirms)], [false, 3], "只有本页有事：也经它问");
+    await t.until(async () => (await n())[1] === 2, "问了本页");
+    await page.waitForTimeout(80);
+    t.eq(await n(), [2, 2, true], "没去问那边，取消了没刷新");
+    // 那边的框不是刷新键问出来的，开着时按也只拦下
+    await page.evaluate(() => { window.T.pages.a.dirty = 0; window.T.otherOpen = true; });
+    t.eq([await press(F5), await n(), await page.evaluate(() => window.T.confirms)], [false, [2, 2, true], 3], "那边正开着框：只拦下、不去问");
+    await page.evaluate(() => { window.T.otherOpen = false; window.T.other = true; });
+    // 换页不拿掉那边的东西，不看它
+    await page.click("#to-b");
+    await page.waitForFunction(() => window.T.pages.b);
+    t.eq((await n())[0], 2, "换页不问那边");
+    await press(F5);
+    await page.evaluate(() => window.T.answerOther(true));
+    await page.waitForFunction(() => window.__stay === undefined && window.T && window.T.current());
   },
 
   "参数变了走 update（含中文参数）、子块 params 跟着变；整页离开停掉未手收的子块和整页轮询；再点当前地址重装": async t => {

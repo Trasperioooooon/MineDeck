@@ -242,6 +242,8 @@ module.exports = {
     // 樱花的 frpc 改成自动下载：卡片上不再叫人首次手动放置，提示里不再教人自己起文件名
     t.ok(btnAndAddr.frpcLabel.includes("自动下载") && !btnAndAddr.frpcLabel.includes("手动")
       && btnAndAddr.frpcTip.includes("自动下载") && !btnAndAddr.frpcTip.includes("命名为"), "樱花 frpc 应说自动下载：" + btnAndAddr.frpcLabel + " / " + btnAndAddr.frpcTip);
+    // 文件被安全软件删掉以后：加排除项、重新启动隧道就会重新下载，不叫人去翻保护历史记录
+    t.ok(btnAndAddr.frpcTip.includes("若文件无故消失，多为安全软件误拦截。在「设置 → 存储位置」加入 Windows 安全中心排除项后重新启动隧道，会自动重新下载。"), "樱花 frpc 文件消失时的说明：" + btnAndAddr.frpcTip);
 
     // OpenFrp 浏览器授权防连点
     let authCalls = 0;

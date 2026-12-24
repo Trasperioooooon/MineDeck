@@ -3,6 +3,7 @@ package catalog
 // beta.3 第一层：可用性走查整改 P0（R01、R02、R03、U30）在服务器列表和新建参数上的样子。
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/ops"
 )
 
 // 服务器列表：代理端的连接端口读它自己的配置（port 仍是旧的 25565）；接管来的服务器带上移出后会留下的文件；没失败过时没有 lastStartError。
@@ -93,5 +95,62 @@ func TestCreateAndImportParamsHaveWhitelist(t *testing.T) {
 		if o := reg.Op(op); o == nil || o.Params == nil || o.Params.Properties["whitelist"] == nil {
 			t.Fatalf("%s 的参数里应有 whitelist", op)
 		}
+	}
+}
+
+// 服务器列表的 forwardingSecret：文件夹根下有转发密钥文件时为 true，不分核心（导出交接包时不分核心都会带上它），
+// 本机、局域网、远程管理员看到的一样，只有一个是与否，不带文件名和内容；没有这个文件、同名的是文件夹的，这一项不出现。
+func TestListForwardingSecret(t *testing.T) {
+	reg, _, dirs := newFilesCatalog(t)
+	list := func(c ops.Caller) (map[string]map[string]any, string) {
+		t.Helper()
+		res, err := reg.Do(context.Background(), c, "instance.list", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(res)
+		var all []map[string]any
+		if err := json.Unmarshal(b, &all); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]map[string]any{}
+		for _, s := range all {
+			out[s["name"].(string)] = s
+		}
+		return out, string(b)
+	}
+	local := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	if got, _ := list(local); got["生存服"]["forwardingSecret"] != nil {
+		t.Errorf("Paper 没有这个文件时不该有这一项：%v", got["生存服"]["forwardingSecret"])
+	}
+	// 接管、换过核心的服务器里留着这份文件的
+	if err := os.WriteFile(filepath.Join(dirs["生存服"], "forwarding.secret"), []byte("paper-side-value\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for who, c := range map[string]ops.Caller{"本机": local, "局域网": fmLAN, "远程管理员": {Source: ops.SrcLAN, Actor: "198.51.100.10", SessionID: "s-rem", RemoteAdmin: true}} {
+		got, raw := list(c)
+		for _, name := range []string{"大厅", "生存服"} { // Velocity、Paper
+			if got[name]["forwardingSecret"] != true {
+				t.Errorf("%s：「%s」有转发密钥文件时应为 true：%v", who, name, got[name]["forwardingSecret"])
+			}
+		}
+		for _, leak := range []string{"root-secret-value", "paper-side-value", "forwarding.secret"} {
+			if strings.Contains(raw, leak) {
+				t.Errorf("%s：列表里不该出现 %q", who, leak)
+			}
+		}
+	}
+	secret := filepath.Join(dirs["大厅"], "forwarding.secret")
+	if err := os.Remove(secret); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := list(local); got["大厅"]["forwardingSecret"] != nil {
+		t.Errorf("没有这个文件时不该有这一项：%v", got["大厅"]["forwardingSecret"])
+	}
+	if err := os.Mkdir(secret, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := list(local); got["大厅"]["forwardingSecret"] != nil {
+		t.Errorf("同名的是文件夹时不该有这一项：%v", got["大厅"]["forwardingSecret"])
 	}
 }

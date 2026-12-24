@@ -83,10 +83,15 @@ export async function openExportDialog(ctx, inst, { local = true } = {}) {
     });
   }
 
-  const warnBox = h("div", { class: "k-dlg-warn" },
+  const warnRow = text => h("div", { class: "k-dlg-warn" },
     h("span", { html: icon("warn") }).firstElementChild,
-    h("span", { text: "交接包包含存档、白名单及配置文件中的密码或令牌，交接前请确认内容并征得成员同意。" }),
+    h("span", { text }),
   );
+  const warnBox = warnRow("交接包包含存档、白名单及配置文件中的密码或令牌，交接前请确认内容并征得成员同意。");
+  // 转发密钥文件在文件夹里时，不管什么核心，瘦身、完整两种模式都会带上它，所以不跟着上面的开关变（后端只说在不在）
+  const secretBox = inst.forwardingSecret
+    ? warnRow("交接包包含转发密钥（forwarding.secret），仅发给接手的人；转交后建议更换。")
+    : null;
 
   async function submitExport(payload) {
     return ctx.api.post(`/api/instances/${encodeURIComponent(name)}/transfer/export`, payload);
@@ -97,7 +102,7 @@ export async function openExportDialog(ctx, inst, { local = true } = {}) {
     body: "打包存档、server.properties、核心配置、模组或插件、脚本目录与玩家名单（不含日志和崩溃报告）。",
     icon: "share",
     width: 480,
-    content: [modeField, fullSw.el, destBlock, warnBox],
+    content: [modeField, fullSw.el, destBlock, warnBox, secretBox],
     okText: "开始导出",
     okIcon: "share",
     onErrorDetail: raw => errDetail(raw),

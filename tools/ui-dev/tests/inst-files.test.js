@@ -38,6 +38,22 @@ async function waitDlg(page, text) {
   await page.waitForSelector("#dialogs .k-dlg");
   if (text) await page.waitForFunction(s => document.querySelector("#dialogs .k-dlg").textContent.includes(s), text);
 }
+// 传几个文本文件，停在前 hold 个已经放好的样子（仿真后端的 uploadHold，写 0 放行）
+async function startUpload(t, page, files, hold = 1) {
+  await t.state({ files: { uploadHold: hold } });
+  await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", files.map(n => ({ name: n, mimeType: "text/plain", buffer: Buffer.from(n) })));
+  await waitDlg(page, "上传文件");
+  await page.click('#dialogs [data-key="ok"]');
+  await t.until(() => !!t.mock.state.files.uploadGo, "上传停在半路");
+  await noDlg(page);
+  await t.until(async () => (await foot(page)).includes("正在上传"), "栏底下写着正在上传");
+}
+const uploading = t => !!t.mock.state.files.uploadGo; // 请求还没断、也还没传完
+const lastUpload = t => t.mock.state.files.uploads[t.mock.state.files.uploads.length - 1];
+const goTabBtn = (page, tab) => page.click(`.in-snav .in-tab[data-tab="${tab}"]`);
+const onTab = (page, tab) => page.waitForSelector(`.in-snav .in-tab.is-on[data-tab="${tab}"]`);
+const noDlg = page => page.waitForFunction(() => !document.querySelector("#dialogs .k-dlg"));
+const dlgTitle = page => page.evaluate(() => (document.querySelector("#dialogs .k-mask:not(.is-leave) .k-dlg-title") || {}).textContent || "");
 
 module.exports = {
   "列出一层，点文件夹进去，路径点哪一段回到哪一层": async t => {
@@ -936,5 +952,540 @@ module.exports = {
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await t.until(async () => (await page.getAttribute(".px-ed", "readonly")) === "", "编辑区变成只读");
     t.eq(await page.getAttribute(".px-ro", "data-tip"), "正在还原备份，完成后方可修改文件", "左下说为什么");
+  },
+
+  "取消上传：传完的留下、没传完的不留，按钮马上能用（后端过一会儿才放开这台服务器，不会一直灰着）": async t => {
+    const page = await openFiles(t, FORGE);
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await page.click('.fm-foot [aria-label="取消上传"]');
+    await t.until(async () => (await foot(page)).includes("已取消上传，已完成的文件已保留"), "栏底下写着已取消");
+    await t.until(async () => (await names(page)).includes("a.txt"), "传完的那个在列表里");
+    t.eq([(await names(page)).includes("b.txt"), lastUpload(t).cut], [false, true], "没传完的不留");
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold") || "") === "", "「上传」能用了");
+    await settle(page);
+    await startUpload(t, page, ["c.txt"]);
+    await t.state({ files: { uploadHold: 0 } });
+    await t.until(async () => (await foot(page)).includes("已上传 1 个文件"), "接着又能传");
+
+    // 真有别的任务占着的：照样灰着，写着原因
+    await settle(page);
+    await startUpload(t, page, ["d.txt", "e.txt"]);
+    await t.state({ files: { busy: { [FORGE]: "还原备份" } } });
+    await page.click('.fm-foot [aria-label="取消上传"]');
+    await t.until(async () => (await foot(page)).includes("已取消上传"), "取消了");
+    await page.waitForTimeout(1800);
+    t.eq(await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold"), "正在还原备份，完成后方可修改文件", "别的任务占着：还是灰的");
+    await t.state({ files: { busy: { [FORGE]: "" } } });
+  },
+
+  "请求体还没发完就取消上传（大文件传到一半）：收完的那个留下，这台服务器照样放开，接着能传": async t => {
+    const page = await openFiles(t, FORGE);
+    const cdp = await t.ctx.newCDPSession(page);
+    const speed = bytes => cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: bytes });
+    await cdp.send("Network.enable");
+    await speed(200 * 1024);
+    await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", [
+      { name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("a") },
+      { name: "big.bin", mimeType: "application/octet-stream", buffer: Buffer.alloc(8 << 20) },
+    ]);
+    await waitDlg(page, "上传文件");
+    await page.click('#dialogs [data-key="ok"]');
+    const f = t.mock.state.files;
+    await t.until(() => f.uploading[FORGE] === "修改存档文件", "开始收了，占着这台服务器");
+    await t.until(async () => (await foot(page)).includes("正在上传"), "栏底下写着正在上传");
+    await page.waitForTimeout(500); // 小的那个收完了，大的要四十秒
+    t.eq([f.uploading[FORGE], f.uploads.length], ["修改存档文件", 0], "请求体还没收完");
+    await page.click('.fm-foot [aria-label="取消上传"]');
+    await t.until(() => !f.uploading[FORGE], "断开以后放开这台服务器", 3000);
+    await t.until(async () => (await names(page)).includes("a.txt"), "收完的那个在列表里");
+    t.eq([(await names(page)).includes("big.bin"), lastUpload(t).names, lastUpload(t).cut], [false, ["a.txt"], true], "没收完的不留");
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold") || "") === "", "「上传」能用了");
+    await speed(-1);
+    await settle(page);
+    await startUpload(t, page, ["c.txt"]);
+    await t.state({ files: { uploadHold: 0 } });
+    await t.until(async () => (await foot(page)).includes("已上传 1 个文件"), "接着又能传");
+  },
+
+  "往根文件夹传着的时候进了别的文件夹：那里的按钮这时灰着，传完就能用": async t => {
+    const page = await openFiles(t, FORGE);
+    const hold = async () => (await page.getAttribute('.fm-acts [aria-label="新建文件夹"]', "data-hold")) || "";
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await page.click(`${row("config")} .fm-nm`);
+    await page.waitForSelector(row("fml.toml"));
+    await t.until(async () => (await hold()) === "正在修改存档文件，完成后方可修改文件", "上传占着：灰着");
+    await t.state({ files: { uploadHold: 0 } });
+    await t.until(async () => (await foot(page)).includes("已上传 2 个文件"), "传完了");
+    await t.until(async () => (await hold()) === "", "传完就能用了");
+    t.eq((await names(page)).includes("fml.toml"), true, "还在 config 里");
+  },
+
+  "正在上传时离开先问：框照定好的样子；继续上传、Esc、点遮罩都留在原处，传完照常提示；传完以后再走不问": async t => {
+    const page = await openFiles(t, FORGE);
+    await goTabBtn(page, "console");
+    await onTab(page, "console");
+    await goTabBtn(page, "files"); // 前面有一条历史，下面试后退
+    await page.waitForSelector(row("mods"));
+    await settle(page);
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+
+    await goTabBtn(page, "console");
+    await waitDlg(page, "文件正在上传");
+    t.eq(await page.evaluate(() => {
+      const d = document.querySelector("#dialogs .k-dlg"), f = document.activeElement;
+      return {
+        w: Math.round(d.getBoundingClientRect().width), title: d.querySelector(".k-dlg-title").textContent, body: d.querySelector(".k-dlg-body").textContent,
+        btns: [...d.querySelectorAll(".k-dlg-acts .k-btn")].map(b => [b.dataset.key, b.textContent, b.classList.contains("k-btn-sdg"), b.classList.contains("k-btn-pri")]),
+        focus: [f.dataset.key, f.classList.contains("k-fk")],
+      };
+    }), {
+      w: 380, title: "文件正在上传", body: "离开此页将取消尚未传完的文件，已传完的文件会保留。",
+      btns: [["leave", "离开", true, false], ["stay", "继续上传", false, true]], focus: ["stay", true],
+    }, "框的宽、标题、正文、两颗键和默认焦点");
+
+    // 留下的四种：按键、Esc、点遮罩、（后退进来的）按键。换页、后退、刷新键、点底部胶囊都问
+    const stays = async (what, leave, stay) => {
+      if (leave) await leave();
+      await waitDlg(page, "文件正在上传");
+      await stay();
+      await noDlg(page);
+      t.eq([await page.evaluate(() => location.hash), uploading(t), (await foot(page)).includes("正在上传")], [instUrl(FORGE, "files").replace(FORGE, encodeURIComponent(FORGE)), true, true], `${what}：留在原处，还在传`);
+    };
+    const press = () => page.click('#dialogs [data-key="stay"]');
+    await stays("换标签，点「继续上传」", null, press);
+    await stays("换标签，按 Esc", () => goTabBtn(page, "console"), () => page.keyboard.press("Escape"));
+    await stays("点底部胶囊，点遮罩", () => page.click('#dock [data-dock="home"]'), () => page.mouse.click(12, 90));
+    await stays("后退", () => page.evaluate(() => history.back()), press);
+    await page.evaluate(() => { window.__same = true; });
+    await stays("刷新键", () => page.keyboard.press("F5"), press);
+    t.eq(await page.evaluate(() => window.__same), true, "没有刷新");
+
+    await t.state({ files: { uploadHold: 0 } });
+    await t.until(async () => (await names(page)).includes("b.txt"), "传完，两行都进来了");
+    await t.until(async () => (await foot(page)).includes("已上传 2 个文件"), "照常提示");
+    t.eq(lastUpload(t).cut, undefined, "没有断过");
+    await goTabBtn(page, "console");
+    await onTab(page, "console");
+    t.eq(await dlgTitle(page), "", "传完以后再走不问");
+  },
+
+  "正在上传时选「离开」：请求断掉，传完的留下、没传完的不留，去原本要去的地方；连点两次只走一次": async t => {
+    const page = await openFiles(t, FORGE);
+    const failed = [];
+    page.on("requestfailed", r => { if (/\/files\/upload\?/.test(r.url())) failed.push(r.failure().errorText); });
+    await startUpload(t, page, ["first.txt", "second.txt"]);
+    const len = await page.evaluate(() => history.length);
+    await goTabBtn(page, "console");
+    await waitDlg(page, "文件正在上传");
+    await page.dblclick('#dialogs [data-key="leave"]');
+    await onTab(page, "console");
+    await t.until(() => (lastUpload(t) || {}).cut === true, "后端那边断开了");
+    t.eq([failed, lastUpload(t).names], [["net::ERR_ABORTED"], ["first.txt"]], "只断了这一次，传完的那个留下");
+    t.eq([await page.evaluate(() => [location.hash, history.length]), await dlgTitle(page)], [[instUrl(FORGE, "console").replace(FORGE, encodeURIComponent(FORGE)), len + 1], ""], "到了控制台，历史只多一条，没有第二个框");
+    await goTabBtn(page, "files");
+    await page.waitForSelector(row("first.txt"));
+    t.ok(!(await names(page)).includes("second.txt"), "没传完的不留");
+
+    // 换到别的页面也一样
+    await settle(page);
+    await startUpload(t, page, ["third.txt"]);
+    await page.click('#dock [data-dock="home"]');
+    await waitDlg(page, "文件正在上传");
+    await page.click('#dialogs [data-key="leave"]');
+    await page.waitForSelector(".hm-hd");
+    await t.until(() => lastUpload(t).cut && failed.length === 2, "这一次也断了");
+  },
+
+  "正在上传时连着后退两次：只弹一个框，继续上传就留在原处、不再弹第二次；这时上传失败也不会被带走": async t => {
+    t.allowStatus(507); // 第二段故意让它传不成
+    const page = await openFiles(t, FORGE);
+    for (const tab of ["console", "net", "files"]) { await goTabBtn(page, tab); await onTab(page, tab); }
+    await page.waitForSelector(row("mods"));
+    await settle(page);
+    const here = await page.evaluate(() => [location.hash, history.state.mdIdx]);
+    const backTwice = async () => {
+      await page.evaluate(() => history.back());
+      await waitDlg(page, "文件正在上传");
+      await page.evaluate(() => history.back());
+      await t.until(() => page.evaluate(() => location.hash.endsWith("/console")), "第二次后退也动了地址");
+    };
+    const stayed = async what => {
+      await t.until(async () => (await page.evaluate(() => location.hash)) === here[0], `${what}：地址回来了`);
+      await page.waitForTimeout(300); // 等可能冒出来的第二个框
+      t.eq([await dlgTitle(page), await page.evaluate(() => [location.hash, history.state.mdIdx])], ["", here], `${what}：没有第二个框，还在文件页`);
+    };
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await backTwice();
+    await page.click('#dialogs [data-key="stay"]');
+    await stayed("继续上传");
+    t.ok(uploading(t), "还在传");
+
+    await backTwice();
+    await t.state({ files: { uploadErr: "磁盘空间不足", uploadHold: 0 } });
+    await page.waitForSelector("#toasts .k-toast.is-err");
+    await stayed("上传失败");
+  },
+
+  "问着的时候上传自己结束了：传完的收掉框、去要去的地方；没传成的收掉框、留在原处、看得见报错": async t => {
+    t.allowStatus(507); // 第二段故意让它传不成
+    const page = await openFiles(t, FORGE);
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await goTabBtn(page, "console");
+    await waitDlg(page, "文件正在上传");
+    await t.state({ files: { uploadHold: 0 } });
+    await onTab(page, "console");
+    await noDlg(page);
+    t.eq([lastUpload(t).names, lastUpload(t).cut], [["a.txt", "b.txt"], undefined], "两个都传完了，没有断过");
+
+    await goTabBtn(page, "files");
+    await page.waitForSelector(row("a.txt"));
+    await settle(page);
+    await startUpload(t, page, ["c.txt", "d.txt"]);
+    await goTabBtn(page, "console");
+    await waitDlg(page, "文件正在上传");
+    await t.state({ files: { uploadErr: "磁盘空间不足", uploadHold: 0 } });
+    await noDlg(page);
+    await page.waitForSelector("#toasts .k-toast.is-err");
+    t.eq(await page.textContent("#toasts .k-toast.is-err .k-toast-msg"), "上传失败：已保存 1 个文件；磁盘空间不足", "报错");
+    await onTab(page, "files");
+    await t.until(async () => (await names(page)).includes("c.txt"), "留在文件页，传完的那个在列表里");
+    t.ok(!(await foot(page)).includes("正在上传") && !(await names(page)).includes("d.txt"), "没传成的不在");
+    await goTabBtn(page, "console");
+    await onTab(page, "console");
+    t.eq(await dlgTitle(page), "", "已经不在传了，再走不问");
+  },
+
+  "编辑区有没保存的修改、又正在上传：一次一个框，先问修改；都答完才动手，留下时改的还在；只关编辑区不问上传": async t => {
+    const page = await openFiles(t, FORGE);
+    // 往 config 里传：后端只登记、不挡别的修改，传着的时候照样能存（往根文件夹传时不行，见下一条）
+    await page.click(`${row("config")} .fm-nm`);
+    await page.waitForSelector(row("fml.toml"));
+    await settle(page);
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await page.click(`${row("fml.toml")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    await page.fill(".px-ed", "# 改了\n");
+    await page.waitForSelector(".k-sbar.is-dirty");
+
+    await goTabBtn(page, "console");
+    await waitDlg(page, "有未保存的修改");
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 1, "一次只有一个框");
+    await page.click('#dialogs [data-key="discard"]');
+    await waitDlg(page, "文件正在上传");
+    await page.click('#dialogs .k-mask:not(.is-leave) [data-key="stay"]');
+    await noDlg(page);
+    t.eq([await page.inputValue(".px-ed"), await page.locator(".k-sbar.is-dirty").count(), uploading(t)], ["# 改了\n", 1, true], "选了「不保存」又留下：改的还在，还在传");
+
+    // 只关编辑区：人还在这一页，不断上传，只问没保存的修改
+    await page.click('.fm-acts [aria-label="关闭文件"]');
+    await waitDlg(page, "有未保存的修改");
+    await page.click('#dialogs [data-key="discard"]');
+    await page.waitForSelector(row("fml.toml"));
+    await noDlg(page);
+    t.ok(uploading(t), "关掉编辑区以后还在传");
+    await t.until(async () => (await foot(page)).includes("正在上传"), "栏底下接着写进度");
+
+    // 都选走：存上、断掉、离开
+    await settle(page);
+    await page.click(`${row("fml.toml")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    await page.fill(".px-ed", "# 存上\n");
+    await page.waitForSelector(".k-sbar.is-dirty");
+    await goTabBtn(page, "console");
+    await waitDlg(page, "有未保存的修改");
+    await page.click('#dialogs [data-key="save"]');
+    await waitDlg(page, "文件正在上传");
+    const saved = () => node(t.mock.state, FORGE, "config/fml.toml").text === "# 存上\n";
+    t.ok(!saved(), "后一个框还没答，先不存");
+    await page.click('#dialogs .k-mask:not(.is-leave) [data-key="leave"]');
+    await onTab(page, "console");
+    await t.until(() => (lastUpload(t) || {}).cut === true, "上传断了");
+    t.ok(saved(), "修改存上了");
+  },
+
+  "往根文件夹传着的时候存不了编辑（上传占着这台服务器）：直接保存、离开时选保存都没存成，留在原处，改的和上传都还在": async t => {
+    t.allowStatus(400); // 被挡住的两次保存
+    const page = await openFiles(t, FORGE);
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await page.click(`${row("eula.txt")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    await page.fill(".px-ed", "eula=true\n# 改了\n");
+    await page.waitForSelector(".k-sbar.is-dirty");
+    const kept = async what => {
+      t.eq([await page.inputValue(".px-ed"), await page.locator(".k-sbar.is-dirty").count(), uploading(t), await dlgTitle(page)], ["eula=true\n# 改了\n", 1, true, ""], `${what}：改的还在、还在传、没有别的框`);
+      t.ok(!node(t.mock.state, FORGE, "eula.txt").text.includes("# 改了"), `${what}：没有存进去`);
+      await onTab(page, "files");
+    };
+    const refused = async n => {
+      await t.until(async () => (await page.locator("#toasts .k-toast.is-err").count()) >= n, `第 ${n} 次报错`);
+      t.ok((await page.locator("#toasts .k-toast.is-err .k-toast-msg").last().textContent()).includes("正在修改存档文件"), "说清被什么占着");
+    };
+    await page.click(".k-sbar .k-btn-pri");
+    await refused(1);
+    await kept("直接保存");
+    await goTabBtn(page, "console");
+    await waitDlg(page, "有未保存的修改");
+    await page.click('#dialogs [data-key="save"]');
+    await waitDlg(page, "文件正在上传");
+    await page.click('#dialogs .k-mask:not(.is-leave) [data-key="leave"]');
+    await noDlg(page);
+    await refused(2);
+    await kept("离开时选保存");
+    // 传完就放开，再存就存得上
+    await t.state({ files: { uploadHold: 0 } });
+    await t.until(() => !uploading(t) && lastUpload(t) && !lastUpload(t).cut, "传完了");
+    await page.click(".k-sbar .k-btn-pri");
+    await t.until(() => node(t.mock.state, FORGE, "eula.txt").text.includes("# 改了"), "传完以后存上了");
+  },
+
+  "正在上传时点页头提示里的「改端口」：只问一次，选离开就到那一项、光标落好": async t => {
+    await t.state({ inst: { name: FORGE, status: "stopped", lastStartError: "端口 25566 被别的程序占着", startPortBusy: { port: 25566 } } });
+    const page = await openFiles(t, FORGE);
+    await startUpload(t, page, ["a.txt"]);
+    await page.click('.in-ntc .k-btn:has-text("改端口")');
+    await waitDlg(page, "文件正在上传");
+    await page.click('#dialogs [data-key="leave"]');
+    await onTab(page, "settings");
+    await t.until(() => page.evaluate(() => !!document.activeElement.closest('.in-cp') && document.activeElement.tagName === "INPUT"), "光标落到端口那一格");
+    t.eq(await dlgTitle(page), "", "没有再问第二次");
+    await t.until(() => (lastUpload(t) || {}).cut === true, "上传断了");
+  },
+
+  "只在上传时问：弹着上传的单子、压缩这类后台任务跑着时离开，和以前一样直接走": async t => {
+    const page = await openFiles(t, FORGE);
+    await t.state({ files: { hold: true } });
+    await menuOf(page, "logs");
+    await menuItem(page, "压缩为 zip").click();
+    await t.until(async () => (await foot(page)).includes("正在压缩"), "压缩跑着");
+    await goTabBtn(page, "console");
+    await onTab(page, "console");
+    t.eq(await dlgTitle(page), "", "压缩时离开不问");
+    await goTabBtn(page, "files");
+    await page.waitForSelector(row("mods"));
+    await settle(page);
+    await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", [{ name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("a") }]);
+    await waitDlg(page, "上传文件");
+    t.eq(await page.evaluate(async () => (await import("./js/core/router.js")).confirmLeave()), true, "还没点「上传」：没有要问的");
+  },
+
+  "窗口版关窗口：正在上传先问，框弹出来就回宿主；继续上传不关，离开断掉它再关；关到托盘的不问；问着时传完了接着往下走": async t => {
+    const page = await openFiles(t, FORGE, { host: true });
+    const host = () => page.evaluate(() => window.__host.splice(0));
+    const setTray = on => page.evaluate(async v => {
+      const { appInfo } = await import("./js/core/data.js");
+      appInfo.set({ ...appInfo.value, config: { ...appInfo.value.config, minimizeToTray: v } });
+    }, on);
+    const closeAsk = running => page.evaluate(r => { window.__mdCloseAsk({ tray: true, running: r }); }, running);
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await host();
+
+    // 设了关窗到托盘：页面还在、接着传，不问
+    await setTray(true);
+    await page.click("#titlebar .tb-close");
+    t.eq([await host(), await dlgTitle(page), uploading(t)], [["hostWinClose"], "", true], "关到托盘不问");
+    await setTray(false);
+
+    // 标题栏的 ×
+    await page.click("#titlebar .tb-close");
+    await waitDlg(page, "文件正在上传");
+    await page.click('#dialogs [data-key="stay"]');
+    await noDlg(page);
+    t.eq([await host(), uploading(t)], [[], true], "继续上传：不关窗口");
+
+    // 宿主来问（Alt+F4 这类，有服务器开着）：框弹出来就回一声，再来问时框还在也回；继续上传就到此为止
+    await closeAsk(2);
+    await waitDlg(page, "文件正在上传");
+    t.eq(await host(), ["hostCloseAck"], "框弹出来就回");
+    await closeAsk(2);
+    t.eq([await host(), await page.locator("#dialogs .k-dlg").count()], [["hostCloseAck"], 1], "再问一次：照样回，不叠框");
+    await page.click('#dialogs [data-key="stay"]');
+    await noDlg(page);
+    t.eq([await host(), uploading(t)], [[], true], "继续上传：不再往下问");
+
+    // 问着的时候传完了：框收掉，接着问服务器停不停
+    await closeAsk(2);
+    await waitDlg(page, "文件正在上传");
+    await t.state({ files: { uploadHold: 0 } });
+    await waitDlg(page, "有 2 台服务器正在运行");
+    t.eq(lastUpload(t).cut, undefined, "传完的，没断过");
+    await page.click('#dialogs .k-mask:not(.is-leave) [data-key="cancel"]');
+    await noDlg(page);
+    await host();
+
+    // × 选「离开」：断掉上传、交给宿主关；宿主接着来问时不再问上传。在后一个框点了「取消」的，人还在这一页，能再传
+    await settle(page);
+    await startUpload(t, page, ["e.txt", "f.txt"]);
+    await page.click("#titlebar .tb-close");
+    await waitDlg(page, "文件正在上传");
+    await page.click('#dialogs [data-key="leave"]');
+    await t.until(async () => (await page.evaluate(() => window.__host.slice())).includes("hostWinClose"), "交给宿主关");
+    await closeAsk(2);
+    await waitDlg(page, "有 2 台服务器正在运行");
+    t.eq(await page.locator("#dialogs .k-mask:not(.is-leave)").count(), 1, "只有关窗确认，不再问上传");
+    await page.click('#dialogs .k-mask:not(.is-leave) [data-key="cancel"]');
+    await noDlg(page);
+    await t.until(async () => (await names(page)).includes("e.txt"), "传完的那个在列表里");
+    t.eq([(await names(page)).includes("f.txt"), lastUpload(t).cut], [false, true], "没传完的不留");
+    await host();
+
+    // 又有没保存的修改、又在上传：两个框一个接一个，都算这次关窗的；都答完了关窗口，上传断掉
+    await settle(page);
+    await startUpload(t, page, ["c.txt", "d.txt"]);
+    await page.click(`${row("eula.txt")} .fm-nm`);
+    await page.waitForSelector(".fm-ed .px-ed");
+    await page.fill(".px-ed", "eula=true\n# 改了\n");
+    await page.waitForSelector(".k-sbar.is-dirty");
+    await closeAsk(0);
+    await waitDlg(page, "有未保存的修改");
+    await page.click('#dialogs [data-key="discard"]');
+    await waitDlg(page, "文件正在上传");
+    t.eq(await page.evaluate(() => [...document.querySelectorAll("#dialogs .k-mask")].every(m => m.classList.contains("is-window"))), true, "两个框都是窗口本身的事");
+    t.eq(await host(), ["hostCloseAck", "hostCloseAck"], "两个框弹出来时都回了");
+    await page.click('#dialogs .k-mask:not(.is-leave) [data-key="leave"]');
+    await t.until(async () => (await page.evaluate(() => window.__host.slice())).includes("hostWinQuit"), "没有服务器开着：直接退出");
+    await t.until(() => lastUpload(t).names[0] === "c.txt", "这一次上传有了结果");
+    t.eq([lastUpload(t).names, lastUpload(t).cut], [["c.txt"], true], "上传断了，传完的那个留下");
+  },
+
+  "正在上传时告诉宿主，传完、失败、取消、离开以后告诉它没有了；每次加载页面先报一次没有": async t => {
+    t.allowStatus(507); // 故意让它传不成的那一次
+    const page = await openFiles(t, FORGE, { host: true });
+    const held = () => page.evaluate(() => window.__held.splice(0));
+    t.eq(await held(), [false], "页面一加载就报没有");
+    const done = async what => { await t.until(async () => (await page.evaluate(() => window.__held.length)) === 2, `${what}：报了两次`); t.eq(await held(), [true, false], what); };
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    t.eq(await page.evaluate(() => window.__held), [true], "开始传：报有（只说有没有，不带别的）");
+    await t.state({ files: { uploadHold: 0 } });
+    await done("传完");
+    await settle(page);
+    await startUpload(t, page, ["c.txt", "d.txt"]);
+    await t.state({ files: { uploadErr: "磁盘空间不足", uploadHold: 0 } });
+    await done("没传成");
+    await settle(page);
+    await startUpload(t, page, ["e.txt", "f.txt"]);
+    await page.click('.fm-foot [aria-label="取消上传"]');
+    await done("取消");
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold") || "") === "", "又能传了");
+    await settle(page);
+    await startUpload(t, page, ["g.txt", "h.txt"]);
+    await goTabBtn(page, "console");
+    await waitDlg(page, "文件正在上传");
+    t.eq(await page.evaluate(() => window.__held), [true], "问着的时候还算有");
+    await page.click('#dialogs [data-key="leave"]');
+    await onTab(page, "console");
+    await done("离开");
+    await page.reload();
+    await page.waitForSelector("#pages > .pg");
+    t.eq(await held(), [false], "重新加载：先报没有");
+  },
+
+  "从托盘选了「全部停止并退出」：正在上传先问；继续上传就不退，选离开直接停服退出、不再问关窗；问着的时候改从托盘退、问着时传完了也一样": async t => {
+    const page = await openFiles(t, FORGE, { host: true });
+    const host = () => page.evaluate(() => window.__host.splice(0));
+    const ask = o => page.evaluate(x => { window.__mdCloseAsk({ tray: true, running: 2, ...x }); }, o);
+    const quit = async what => {
+      await t.until(async () => (await page.evaluate(() => window.__host.slice())).includes("hostWinQuit"), `${what}：退出`);
+      await noDlg(page);
+      t.eq((await host()).filter(x => x !== "hostCloseAck"), ["hostWinQuit"], `${what}：直接退出，没有别的框`);
+    };
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await host();
+    await ask({ quit: true });
+    await waitDlg(page, "文件正在上传");
+    t.eq(await host(), ["hostCloseAck"], "框弹出来就回");
+    await ask({ quit: true });
+    t.eq([await host(), await page.locator("#dialogs .k-dlg").count()], [["hostCloseAck"], 1], "又点一次：照样回，不叠框");
+    await page.click('#dialogs [data-key="stay"]');
+    await noDlg(page);
+    t.eq([await host(), uploading(t)], [[], true], "继续上传：不退出");
+    await ask({ quit: true });
+    await waitDlg(page, "文件正在上传");
+    await host();
+    await page.click('#dialogs [data-key="leave"]');
+    await quit("选离开");
+    await t.until(() => (lastUpload(t) || {}).cut === true, "上传断了");
+
+    // 先是关窗口问出来的框，开着时又从托盘选了退出：照后一次的意思，不再问服务器停不停
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold") || "") === "", "又能传了");
+    await settle(page);
+    await startUpload(t, page, ["c.txt", "d.txt"]);
+    await ask({});
+    await waitDlg(page, "文件正在上传");
+    await ask({ quit: true });
+    await ask({}); // 再按一次关窗，不会把托盘那次的意思冲掉
+    t.eq(await page.locator("#dialogs .k-dlg").count(), 1, "还是一个框");
+    await host();
+    await page.click('#dialogs [data-key="leave"]');
+    await quit("关窗的框开着时改从托盘退");
+
+    // 问着的时候传完了：接着退出
+    await t.until(async () => (await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold") || "") === "", "又能传了");
+    await settle(page);
+    await startUpload(t, page, ["e.txt", "f.txt"]);
+    await ask({ quit: true });
+    await waitDlg(page, "文件正在上传");
+    await host();
+    await t.state({ files: { uploadHold: 0 } });
+    await quit("问着时传完了");
+    t.eq([lastUpload(t).names, lastUpload(t).cut], [["e.txt", "f.txt"], undefined], "都传完了，没断过");
+  },
+
+  "换标签、标题栏的 × 已经把确认框问出来了，宿主又来问关窗：框开着就回一声，答完接着走这次关窗；页面上别的框不算": async t => {
+    const page = await openFiles(t, FORGE, { host: true });
+    const host = () => page.evaluate(() => window.__host.splice(0));
+    const closeAsk = running => page.evaluate(r => { window.__mdCloseAsk({ tray: true, running: r }); }, running);
+    await startUpload(t, page, ["a.txt", "b.txt"]);
+    await host();
+
+    // 换标签问出来的框
+    await goTabBtn(page, "console");
+    await waitDlg(page, "文件正在上传");
+    await closeAsk(1);
+    t.eq([await host(), await page.locator("#dialogs .k-dlg").count()], [["hostCloseAck"], 1], "换标签的框开着：认它、回一声，不叠框");
+    await page.click('#dialogs [data-key="stay"]');
+    await noDlg(page);
+    await page.waitForTimeout(150);
+    t.eq([await host(), await dlgTitle(page), uploading(t)], [[], "", true], "继续上传：换标签和关窗口都到此为止");
+    await onTab(page, "files");
+
+    // 标题栏 × 问出来的框；选离开：× 自己接着关，宿主那次也接着往下走
+    await page.click("#titlebar .tb-close");
+    await waitDlg(page, "文件正在上传");
+    await closeAsk(1);
+    t.eq(await host(), ["hostCloseAck"], "× 的框开着：认它、回一声");
+    await page.click('#dialogs [data-key="leave"]');
+    await waitDlg(page, "有 1 台服务器正在运行");
+    t.eq((await host()).sort(), ["hostCloseAck", "hostWinClose"], "接着是关窗确认，也回了一声");
+    await page.click('#dialogs .k-mask:not(.is-leave) [data-key="cancel"]');
+    await noDlg(page);
+    await t.until(() => lastUpload(t).cut === true, "上传断了");
+
+    // 页面上开着别的框（删除确认）：不是问离开的，不能当成关窗的回应
+    await settle(page);
+    await menuOf(page, "a.txt");
+    await menuItem(page, "删除").click();
+    await waitDlg(page, "删除");
+    await host();
+    await closeAsk(0);
+    await t.until(async () => (await page.evaluate(() => window.__host.slice())).includes("hostWinQuit"), "没有要问的：直接退出");
+    t.eq(await host(), ["hostWinQuit"], "删除确认不算，没有回执");
+  },
+
+  "浏览器里关标签页、刷新：正在上传时用浏览器自带的离开确认兜底，传完了不拦": async t => {
+    const page = await openFiles(t, FORGE);
+    const seen = [];
+    page.on("dialog", d => { seen.push(d.type()); d.dismiss(); });
+    await startUpload(t, page, ["a.txt"]);
+    await page.close({ runBeforeUnload: true });
+    await t.until(() => seen.length === 1, "关标签页时拦了");
+    await page.evaluate(() => { window.__same = true; location.reload(); });
+    await t.until(() => seen.length === 2, "刷新时拦了");
+    t.eq([seen, await page.evaluate(() => window.__same), uploading(t)], [["beforeunload", "beforeunload"], true, true], "选了留下：页面还在，还在传");
+    await t.state({ files: { uploadHold: 0 } });
+    await t.until(async () => (await foot(page)).includes("已上传 1 个文件"), "传完了");
+    const closed = page.waitForEvent("close");
+    await page.close({ runBeforeUnload: true });
+    await closed;
+    t.eq(seen.length, 2, "传完以后关标签页不拦");
   },
 };

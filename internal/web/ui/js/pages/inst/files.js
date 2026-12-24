@@ -696,7 +696,7 @@ export function mount(ctx, shell) {
   async function closeFile({ quiet = false } = {}) {
     if (view !== "edit" || !ed) return true;
     if (ed.dirty()) {
-      const okLeave = await ctx.wait(router.confirmLeave());
+      const okLeave = await ctx.wait(router.confirmLeave({ within: true })); // 人还在这一页：正在上传的不受影响，不问它
       if (!okLeave) return false;
     }
     const sb = ed.savebar;
@@ -1158,6 +1158,17 @@ export function mount(ctx, shell) {
   }
   // 做完以后重取这一层：比做之前多出来的就是新的，只把它们淡进来（接口不回新名字，同名加了编号的也认得出）
   const reloadAdding = before => refreshList({ before: new Set(before) });
+  /**
+   * 半路断掉的上传，后端过一会儿（十几毫秒，机器忙时更久）才发现、才放开这台服务器：断开以后马上重取的列表还说被占着，不再问的话
+   * 按钮就一直灰着。隔一会儿再问，放开了就停；真有别的任务占着的，问完这几次照实留着。
+   */
+  async function recheckHold() {
+    for (const ms of [50, 250, 1000]) {
+      if (prog || !listing || !listing.write) return;
+      await ctx.wait(new Promise(r => setTimeout(r, ms)));
+      if (!prog) await refreshList();
+    }
+  }
 
   // 移过去：移走的行往右划掉（菜单、批量的「移动到…」和把行拖到文件夹上都走这里）
   async function moveTo(names, to) {
@@ -1388,11 +1399,14 @@ export function mount(ctx, shell) {
     const ac = new AbortController();
     const sizes = okFiles.map(f => f.file.size);
     prog = { what: "上传", i: 1, n: okFiles.length, name: okFiles[0] ? okFiles[0].rel.split("/").pop() : "", done: 0, total, canCancel: true, cancel: () => ac.abort() };
+    // 传着的时候离开（换页、换标签、关窗口、刷新）会断掉它：先问一声，选了离开才停。打开、关掉编辑区和换文件夹不断它，不问
+    const offGuard = ctx.guard({ stop: () => ac.abort() });
     paintActs();
     paintFoot();
     const before = entries().map(x => x.name);
     let res = null;
     let cancelled = false;
+    let failed = false;
     try {
       res = await ctx.api.upload(`${API}/upload?path=${enc(here)}&mode=${enc(sheet.mode())}`, fd, {
         signal: ac.signal,
@@ -1408,13 +1422,16 @@ export function mount(ctx, shell) {
     } catch (e) {
       if (isLeft(e)) throw e;
       if (e && e.name === "AbortError") cancelled = true;
-      else toastErr("上传失败", e);
+      else { failed = true; toastErr("上传失败", e); }
     } finally {
       prog = null;
       footKey = "";
       if (alive) { paintActs(); paintFoot(); }
+      offGuard({ stay: failed });
     }
     if (path.join("/") === here) await reloadAdding(before);
+    else if (listing && listing.write) await refreshList(); // 传着的时候换了文件夹：那时取的列表说被这次上传占着
+    if (!res) ctx.run(recheckHold);
     if (cancelled) { flash("已取消上传，已完成的文件已保留"); return; }
     if (res) {
       const n = (res.saved || []).length;

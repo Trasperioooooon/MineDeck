@@ -410,6 +410,32 @@ module.exports = {
     await t.until(async () => (await head())[0] === PUB, "连上以后页头换回公网地址", 6000);
   },
 
+  "隧道停着：frpc 意外退出、带着报错的，首页卡片、详情页页头和联机页都不给上次的公网地址；正常停下的三处照旧给，正在连和连上的不变": async t => {
+    const NAME = "生存服 · 朋友", PUB = "cn-sz-bgp-1.openfrp.top:23456", LAN = "192.168.1.23:25565";
+    const EXIT = "frpc 意外退出（退出码 1），检查凭据和隧道 ID，或者点「日志」看 frpc 的输出";
+    for (const [what, tunnel, pub, state] of [
+      ["意外退出", { running: false, lastError: EXIT }, false, "连接失败"],
+      ["没启动起来", { running: false, lastError: "启动失败：没有找到 frpc" }, false, "连接失败"],
+      ["正常停下", { running: false, lastError: "" }, true, "已停止"],
+      ["正在连", { running: true, online: false, lastError: "" }, true, "连接中"],
+      ["连上了", { running: true, online: true, lastError: "" }, true, "运行中"],
+      ["连着、记过本机没开的错", { running: true, online: true, lastError: "[mc] connect to local service [127.0.0.1:25565] error: refused" }, true, "运行中"],
+    ]) {
+      await t.state({ tunnel: { id: "t1", ...tunnel } });
+      const home = await t.open("#/");
+      await waitReady(home);
+      t.eq(await home.getAttribute(`.hm-lc[data-inst="${NAME}"] .hm-act-copy`, "data-tip"), pub ? `复制公网联机地址 ${PUB}` : `复制局域网联机地址 ${LAN}`, `${what}：首页卡片`);
+      const page = await t.open(`#/inst/${encodeURIComponent(NAME)}/net`);
+      await page.waitForSelector(".nt-bound .nt-card");
+      t.eq(await page.evaluate(() => [document.querySelector(".in-addr-v").textContent, document.querySelector(".in-addr .k-btn-ico").getAttribute("aria-label")]),
+        pub ? [PUB, "复制公网联机地址"] : [LAN, "复制局域网联机地址"], `${what}：详情页页头`);
+      t.eq(await page.evaluate(() => {
+        const card = document.querySelector(".nt-bound .nt-card"), bar = card.querySelector(".nt-err-bar");
+        return [card.querySelector(".nt-addr-val").textContent, !!card.querySelector(".nt-copy-slot .k-btn-ico"), card.querySelector(".nt-st").textContent, bar.hidden ? "" : bar.querySelector(".nt-err-txt").textContent];
+      }), [pub ? PUB : "启动后显示公网地址", pub, state, tunnel.lastError], `${what}：联机页的地址、复制键、状态和红条`);
+    }
+  },
+
   "大卡更多菜单打开文件夹（本机 / 备份未建提示 / 局域网全置灰）及隧道出错静默降级": async t => {
     // 1) 本机 + 隧道 503 故障：首页不阻断，打开文件夹菜单按核心列子目录并调 /opendir 与 /openpath
     await t.state({ tunnelsLoadFail: "corrupt" });

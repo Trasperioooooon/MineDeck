@@ -90,7 +90,8 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	w.Bind("hostWinClose", func() { postWindowClose(hwnd) })
 	w.Bind("hostWinIsMax", func() bool { return isZoomed(hwnd) })
 	w.Bind("hostDblClickTime", func() int { return doubleClickTime() }) // 前端标题栏认双击用的系统双击间隔
-	// 关窗确认（见 tray_windows.go 的 onClose）：界面回应一声、收进托盘、停止服务器并退出
+	// 关窗确认（见 tray_windows.go 的 onClose、onTrayQuit）：界面报有没有离开就会中断的事、回应一声、收进托盘、停止服务器并退出
+	w.Bind("hostPageHeld", func(on bool) { hostPageHeld(on) })
 	w.Bind("hostCloseAck", func() { hostCloseAck() })
 	w.Bind("hostWinHide", func() { hideToTray(hwnd) })
 	w.Bind("hostWinQuit", func() { postTrayQuit(hwnd) })
@@ -148,9 +149,7 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 		time.Sleep(3 * time.Second)
 		w.Dispatch(ready)
 	}()
-	askCloseUI = func(tray bool, running int) {
-		w.Eval(fmt.Sprintf("window.__mdCloseAsk && window.__mdCloseAsk({tray: %t, running: %d})", tray, running))
-	}
+	askCloseUI = func(tray bool, running int, quit bool) { w.Eval(closeAskJS(tray, running, quit)) }
 	// 退出信号（Ctrl-C / 「退出程序」按钮）线程安全地投递到窗口线程，避免跨线程 Terminate
 	go func() {
 		<-sig
@@ -161,4 +160,9 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	w.Navigate(url)
 	w.Run()
 	return true
+}
+
+// closeAskJS 请界面确认关窗或退出的那一句（ui/js/shell/close-ask.js 接），参数见 askCloseUI。
+func closeAskJS(tray bool, running int, quit bool) string {
+	return fmt.Sprintf("window.__mdCloseAsk && window.__mdCloseAsk({tray: %t, running: %d, quit: %t})", tray, running, quit)
 }

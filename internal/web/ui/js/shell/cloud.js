@@ -1,6 +1,6 @@
 // 云服务器外壳（草图 design-system/redesign/cloud.js、cloud.css，说明 docs/计划/2026-12-15-云服务器连接-草图说明.md 第二、三节）：
 // 标题栏的「现在管的是哪台」切换胶囊、点开的菜单、标题栏下面装远端界面的框、各种连接状态卡、切回本机、
-// 看着云服务器时的状态轮询，以及框里发来的 minedeck:open-url、minedeck:leave 消息。
+// 看着云服务器时的状态轮询，以及框里那一页发来的 minedeck:… 消息（外链、切回本机、有没有在上传）。
 // 只在本机的 Windows 窗口里出现（程序信息到了、env.isWindow && env.isLocal && !env.isLinux、不是无界面版、平台是 Windows，
 // 同设置页「云服务器」这一类的可见条件，判断共用 core/env.js 的 cloudEligible）；条件成立胶囊就一直显示
 // （一台都没登记时菜单里是「本机」和「添加云服务器…」），只有本机还没走完首次引导时不出。
@@ -34,6 +34,8 @@ import { createCopyButton } from "../kit/copy.js";
 import { setHold } from "../kit/hold.js";
 import { createSwitch } from "../kit/switch.js";
 import { errSummary, toast } from "../kit/toast.js";
+import { markWindowDialog, showDeferred } from "./close-ask.js";
+import { askLeaveUpload } from "./guard.js";
 
 const POLL_MS = 5000; // 看着云服务器时每 5 秒同步一次状态
 const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-downloads"; // 不给 allow-top-navigation 和 allow-popups
@@ -87,7 +89,11 @@ const addrOf = s => {
   return s.url || "";
 };
 
-export function mountCloudShell({ pages, needsWelcome } = {}) {
+/**
+ * o：pages 本机页面的容器；needsWelcome() 本机还没走完首次引导；
+ * onHeld(有没有) 框里那一页有没有离开就会中断的事（正在上传），变了就调。
+ */
+export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   let barEl = null;
   let pill = null;
   let servers = [];          // 登记的云服务器列表
@@ -109,10 +115,14 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
   let pendingEntry = null;   // { id, seq }：窗口藏着时到了 connected，等窗口回来再取入口
   let rememberPick = null;   // 这一次切台流程里用户在密码卡上拨过的「记住访问密码」（null = 还没拨过，取这台的设置）
   let dialogWatch = null;    // 看着云服务器时盯着本机新弹的对话框
+  let frameHeld = false;     // 框里那一页说它有离开就会中断的事（正在上传）
+  let asked = null;          // 正开着的「文件正在上传」：{ box, over, p }，见 askFrame
+  let passed = false;        // 这一次关窗、刷新里已经答过离开框里那一页
+  let goSeq = 0;             // 用户要去别处的序号（问着时又选了别的，最后一次算数）
 
   const serverOf = id => servers.find(s => s.id === id) || null;
 
-  // 本机的业务对话框（删除确认、表单之类）。窗口本身的关窗确认和关窗时的「有未保存的修改」打了 is-window，不算
+  // 本机的业务对话框（删除确认、表单之类）。窗口本身的关窗确认和关窗时问离开的框（「有未保存的修改」「文件正在上传」）打了 is-window，不算
   const localDialogs = () => [...document.querySelectorAll("#dialogs > .k-mask:not(.is-leave):not(.is-window)")];
 
   // 看着云服务器时，本机新弹的对话框不在云服务器界面上弹：藏起来（display: none + inert，按键也不接），
@@ -123,30 +133,22 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
     if (m.querySelector(".k-copy-fb")) return;
     m.classList.add("cs-deferred");
     m.inert = true;
+    dialogWatch.observe(m, { attributeFilter: ["inert"] }); // 关窗时放出来了（markWindowDialog）：重画胶囊上的小点
   }
   function watchDialogs() {
     const box = document.getElementById("dialogs");
     if (!box || dialogWatch) return;
-    for (const m of localDialogs()) deferDialog(m);
     dialogWatch = new MutationObserver(() => {
       for (const m of localDialogs()) deferDialog(m);
       paintPill();
     });
+    for (const m of localDialogs()) deferDialog(m);
     dialogWatch.observe(box, { childList: true });
   }
   function releaseDialogs() {
     if (dialogWatch) { dialogWatch.disconnect(); dialogWatch = null; }
-    const deferred = [...document.querySelectorAll("#dialogs > .k-mask.cs-deferred")];
-    for (const m of deferred) {
-      m.classList.remove("cs-deferred");
-      m.inert = false;
-    }
-    // 最上面那个放出来的框把焦点拿回去（它弹出来时是 inert，当时聚焦没成）
-    const top = deferred[deferred.length - 1];
-    if (top) {
-      const f = top.querySelector(".k-fk") || top.querySelector(".k-dlg-acts .k-btn:last-child") || top.querySelector("button");
-      if (f) f.focus({ preventScroll: true });
-    }
+    // 从下往上放，最上面那个最后拿到焦点
+    for (const m of document.querySelectorAll("#dialogs > .k-mask.cs-deferred")) showDeferred(m);
   }
   const hasDeferred = () => !!document.querySelector("#dialogs > .k-mask.cs-deferred");
   const stateOf = id => states.get(id) || null;
@@ -261,8 +263,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
           if (off) return;
           closeMenu();
           if (here) return;
-          if (id === "local") openLocal().catch(reportError);
-          else open(id).catch(reportError);
+          leaveFrame(() => (id === "local" ? openLocal() : open(id)));
         },
       },
         h("span", { class: "cs-mi-ic", html: icon(s ? "cloud" : "monitor") }),
@@ -278,7 +279,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
     if (servers.length) items.push(h("div", { class: "cs-sep" }));
     items.push(h("button", {
       type: "button", class: "cs-mi", role: "menuitem",
-      onclick: () => { closeMenu(); openLocal().catch(reportError); router.go("/settings/cloud"); },
+      onclick: () => { closeMenu(); leaveFrame(goSettings); },
     },
       h("span", { class: "cs-mi-ic", html: icon(servers.length ? "gear" : "plus") }),
       h("span", { class: "cs-mi-n", text: servers.length ? "管理云服务器…" : "添加云服务器…" }),
@@ -374,12 +375,56 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
 
   // 收起框：先清掉 src 再移除，免得后台还在跑
   function removeFrame() {
+    setHeld(false); // 里面的上传跟着断；问着的时候框没了（自动重连换了新的框、这台被删了）也在这里放行
     if (frameEl) frameEl.hidden = true;
     if (!iframe) return;
     try { iframe.src = "about:blank"; } catch { /* 忽略 */ }
     iframe.remove();
     iframe = null;
     frameStamp = null;
+  }
+
+  // ================= 收起框以前先问一声 =================
+  // 切回本机、换一台、关窗口、整页刷新都会直接拿掉框，里面正在上传的跟着断。有没有在上传由里面那一页自己报（minedeck:held），
+  // 从没报过的（包括不认识这个消息的旧版本）不问，和以前一样直接收起。
+  // 框由这边弹，不请里面那一页弹、也不等它答：那是远端服务器的界面，可信程度比本机的低，它不答复的话，这边就切不走、关不掉窗口了。
+  function setHeld(on) {
+    if (frameHeld === on) return;
+    frameHeld = on;
+    if (!on) {
+      passed = false;
+      if (asked) asked.over.abort("leave"); // 问着的时候传完了、框没了：没有什么要留的了，收框放行
+    }
+    if (onHeld) onHeld(on);
+  }
+  const held = () => frameHeld && !passed;
+
+  /**
+   * 框里那一页在上传时弹「文件正在上传」，返回 Promise<能不能走>；没有在上传、这一次关窗或刷新里已经答过离开的，直接能走。
+   * 同时只弹一个，正开着时再来的拿到同一个结果。答了离开也不去停里面的上传，框拿掉它就断了。onAsk 同 router.confirmLeave。
+   */
+  function askFrame({ onAsk } = {}) {
+    if (!held()) return Promise.resolve(true);
+    if (!asked) {
+      const over = new AbortController();
+      const box = askLeaveUpload({ over: over.signal });
+      markWindowDialog(box); // 不标的话会被当成本机的对话框，看着云服务器时藏起来（deferDialog）
+      asked = { box, over, p: box.then(v => { asked = null; return v === "leave"; }) };
+    }
+    if (onAsk) onAsk(asked.box);
+    return asked.p;
+  }
+
+  // 用户要离开框里那一页（切回本机、换一台、去设置）：问过、能走才去。问着的时候又选了别的，答了离开就去最后选的那一个，答了留下都作废
+  async function leaveFrame(go) {
+    const my = ++goSeq;
+    try {
+      if (await askFrame() && my === goSeq) await go();
+    } catch (e) { reportError(e); }
+  }
+  async function goSettings() {
+    await openLocal();
+    router.go("/settings/cloud");
   }
 
   // ================= 切台流程 =================
@@ -597,7 +642,8 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
 
   // ================= 框里发来的消息 =================
   // 只接这个 iframe 的 contentWindow 发来的消息：minedeck:open-url 交给现有的打开外部链接的函数（地址只认 http / https）；
-  // minedeck:leave（框里要求切回本机，契约 12-19 第 2 条）走同在胶囊菜单里选「本机」的流程（发 leave，连接留十分钟）。
+  // minedeck:leave（框里要求切回本机，契约 12-19 第 2 条）走同在胶囊菜单里选「本机」的流程（发 leave，连接留十分钟），是它自己要走，不再问它；
+  // minedeck:held { on } 它有没有离开就会中断的事（见 askFrame，里面那一侧是 core/host.js 的 reportHeld）。
   // 别的来源、别的类型一律忽略。
   window.addEventListener("message", e => {
     if (!iframe || e.source !== iframe.contentWindow) return;
@@ -607,6 +653,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
       openLocal().catch(reportError);
       return;
     }
+    if (d.type === "minedeck:held") { setHeld(d.on === true); return; }
     if (d.type !== "minedeck:open-url") return;
     let u = null;
     try { u = new URL(String(d.url || "")); } catch { return; }
@@ -658,8 +705,9 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
     const name = `「${s.name}」`;
     const sub = addrOf(s);
     // 「切回本机」「编辑…」也只作用于这一次流程：留住旧卡的键、换台以后再点，不能把新台撤掉或给新台发 leave（12-19 审查）
-    const goBack = () => { if (live()) openLocal().catch(reportError); };
-    const goEdit = () => { if (!live()) return; openLocal().catch(reportError); router.go("/settings/cloud"); };
+    // 卡可能盖在还开着的框上面（会话过期、断线）：框里正在上传的照样先问
+    const goBack = () => { if (live()) leaveFrame(() => openLocal()); };
+    const goEdit = () => { if (live()) leaveFrame(goSettings); };
     const back = cardBtn("切回本机", "", goBack);
     const S = (st && st.state) || "idle";
     let card = null;
@@ -1052,7 +1100,7 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
 
   // 取消：先让这次流程作废、回本机（之后到的连接结果一律不再取入口），再告诉后端断开
   function cancelConnect() {
-    openLocal({ disconnect: true }).catch(reportError);
+    leaveFrame(() => openLocal({ disconnect: true }));
   }
 
   // 卡上的错误写在卡上，不出提示：看着云服务器时屏幕上出现的提示都当成本机的（见 cloud-shell.css 的 body.cs-on #toasts）
@@ -1171,8 +1219,18 @@ export function mountCloudShell({ pages, needsWelcome } = {}) {
   // ================= 对外面（main.js 交给页面）的接口 =================
   return {
     mountPill,
-    open: id => open(id).catch(reportError),
-    openLocal: () => openLocal().catch(reportError),
+    open: id => leaveFrame(() => open(id)),
+    openLocal: () => leaveFrame(() => openLocal()),
+    // 关窗口、从托盘退出、整页刷新以前先过这里（main.js）。答了离开以后还要问本机这一页、问服务器停不停，这时框还在、还在上传，记着答过了，不再问一遍；
+    // 最后没有关成、没刷新（选了留下、取消、最小化到托盘）的调 stay()，下次从头问起
+    confirmLeave: async o => {
+      const ok = await askFrame(o);
+      passed = ok && frameHeld;
+      return ok;
+    },
+    stay: () => { passed = false; },
+    held, // 框里那一页在上传、收起以前要先问
+    asking: () => !!asked, // 问它的框正开着
     current: () => cur,
     stateOf: id => (stateOf(id) || {}).state || "",
     refresh: () => refresh().catch(reportError),

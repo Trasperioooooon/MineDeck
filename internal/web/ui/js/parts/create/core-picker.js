@@ -407,6 +407,7 @@ export function createCorePicker(opts = {}) {
     requestAnimationFrame(() => { if (!destroyed) coreSlider.place(animate); });
   }
 
+  // 标「常用」的版本，按各核心上插件、模组最多的版本定；模组核心新建时默认选其中最新的一个（pickDefaultVersion）
   const COMMON_VERSIONS = {
     vanilla: new Set(["1.21.4", "1.20.1"]),
     paper: new Set(["1.21.4", "1.20.1"]),
@@ -414,7 +415,7 @@ export function createCorePicker(opts = {}) {
     leaves: new Set(["1.21.4", "1.20.1"]),
     folia: new Set(["1.21.4", "1.20.1"]),
     neoforge: new Set(["1.21.1"]),
-    fabric: new Set(["1.21.4", "1.20.1"]),
+    fabric: new Set(["1.21.1", "1.20.1"]),
     forge: new Set(["1.20.1"]),
     mohist: new Set(["1.20.1"]),
     banner: new Set(["1.20.1"]),

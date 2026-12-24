@@ -33,7 +33,8 @@ const CORE_NOTE = {
   mohist: "Mohist 是 Forge + Bukkit 混合端：导出时将按 Forge 客户端整合包写入依赖，仅包含模组，不会打包服务端插件。",
   banner: "Banner 是 Fabric + Bukkit 混合端：导出时将按 Fabric 客户端整合包写入依赖，仅包含模组，不会打包服务端插件。",
 };
-const MC_CHIPS = ["1.21.4", "1.21.1", "1.20.4", "1.20.1"];
+// 按 Modrinth 上支持 Fabric 的项目数从多到少（2026-12-23 查的）。没存过草稿时的默认版本由后端给（toolbox 的 readDraft），不在这里定
+const MC_CHIPS = ["1.21.1", "1.20.1", "1.21.11", "26.2"];
 const ENV_CN = { required: "必需", optional: "可选", unsupported: "不支持" };
 const SRC_TIP = {
   draft: "从 Modrinth 挑选模组加入导出清单，同时支持添加仅客户端模组（如小地图、光影加载器）；该清单仅用于导出整合包，不会安装至任何服务器，且会自动保存",
