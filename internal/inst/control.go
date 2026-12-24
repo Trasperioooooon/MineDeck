@@ -223,11 +223,17 @@ func LevelNameStrict(dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("读不了 server.properties，没法确定这台服务器用的是哪个世界：%w", err)
 	}
-	if v, ok := JavaProps(b)["level-name"]; ok && SafeLevelName(v) {
-		// 统一成斜杠分隔、去掉 ./ 和重复的分隔符：./world、worlds\main 和 world、worlds/main 是同一个文件夹
-		return filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.TrimSpace(v)))), nil
+	return levelNameOf(b), nil
+}
+
+// levelNameOf 一份 server.properties 的内容里写的世界名（Java 的读法）。没写、或者不能照着用（见 SafeLevelName）时是 world。
+// 统一成斜杠分隔、去掉 ./ 和重复的分隔符：./world、worlds\main 和 world、worlds/main 是同一个文件夹。
+func levelNameOf(props []byte) string {
+	v := JavaProps(props)["level-name"]
+	if !SafeLevelName(v) {
+		return "world"
 	}
-	return "world", nil
+	return filepath.ToSlash(filepath.Clean(filepath.FromSlash(strings.TrimSpace(v))))
 }
 
 // CheckLevelName 看 dir 里 server.properties 的 level-name 有没有指到实例目录外面。没有这个文件、没写这一项都算没问题。

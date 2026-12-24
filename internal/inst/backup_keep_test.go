@@ -217,3 +217,69 @@ func TestScheduleMakesScheduledBackup(t *testing.T) {
 		t.Fatalf("列表、详情页显示的标签照旧是「定时」：%q", label)
 	}
 }
+
+// 自己放进来的 zip 名字不是日期开头的，总排在 MineDeck 起的名字前面。份数被它们占满时，还原前自动做的那一份
+// 也要留着：确认框里写着需要时可再次还原。
+func TestRestoreKeepsAutoBackupWhenQuotaIsFull(t *testing.T) {
+	m, dir := tempInstance(t)
+	bdir := filepath.Join(app.BackupsDir, "s")
+	mine := []string{"旧存档.zip", "整服打包.zip"}
+	for _, f := range mine {
+		zipWorld(t, dir, "包里的", filepath.Join(bdir, f))
+	}
+	writeLevel(t, dir, "current")
+	setConfig(t, func(c *app.Config) { c.BackupKeep = 2 })
+	if err := m.RestoreBackup("s", "整服打包.zip"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLevel(t, dir); got != "包里的" {
+		t.Fatalf("测试前提：应还原成包里的，实际 %q", got)
+	}
+	got := backupFiles(t, m)
+	if len(got) != 3 || !slices.Equal(got[:2], mine) {
+		t.Fatalf("应有自己放进来的两份和刚做好的「还原前自动」：%v", got)
+	}
+	if _, label, _ := parseBackupName(got[2]); label != "还原前自动" {
+		t.Fatalf("第三份应是「还原前自动」：%v", got)
+	}
+	if err := m.RestoreBackup("s", got[2]); err != nil {
+		t.Fatal(err)
+	}
+	if lv := readLevel(t, dir); lv != "current" {
+		t.Errorf("还原「还原前自动」应回到原来的世界，实际 %q", lv)
+	}
+}
+
+// 刚做好的那一份不清，手动的、定时的都是；别的照原来的规则清，不因为多留了它就去删自己放进来的 zip。
+// 多留只在这一次：下一次备份时它不再是刚做好的，该清就清。
+func TestPruneSparesJustMadeBackup(t *testing.T) {
+	const future = "20991231-040000-定时.zip" // 电脑时钟往回拨过：已有的定时备份排在新做的前面
+	for _, tc := range []struct {
+		name     string
+		existing []string
+		make     func(*Manager) (string, error)
+		stay     []string // 清理以后还在的（不算刚做好的那份）
+	}{
+		{"手动", []string{"旧存档.zip", "整服打包.zip", "20200101-000000.zip"},
+			func(m *Manager) (string, error) { return m.CreateBackup("s", "") }, []string{"旧存档.zip", "整服打包.zip"}},
+		{"定时", []string{future}, func(m *Manager) (string, error) { return m.createScheduledBackup("s") }, []string{future}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, dir := tempInstance(t)
+			tickingBackupClock(t)
+			for _, f := range tc.existing {
+				zipWorld(t, dir, "x", filepath.Join(app.BackupsDir, "s", f))
+			}
+			setConfig(t, func(c *app.Config) { c.BackupKeep, c.ScheduledBackupKeep = 2, 1 })
+			for n := range 2 {
+				file, err := tc.make(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, want := backupFiles(t, m), append(slices.Clone(tc.stay), file); !slices.Equal(got, want) {
+					t.Fatalf("第 %d 次备份以后应是 %v，实际 %v", n+1, want, got)
+				}
+			}
+		})
+	}
+}

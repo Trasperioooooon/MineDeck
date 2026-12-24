@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -189,6 +190,9 @@ func CopyBackupTo(ctx context.Context, src, dst string) error {
 	return nil
 }
 
+// worldSuffixes 一个世界的几个文件夹，在世界名后面各接什么：Bukkit 系的服务端把下界和末地另放两个文件夹，原版放在世界里面。
+var worldSuffixes = []string{"", "_nether", "_the_end"}
+
 // worldDirs 返回实例的世界存档目录（vanilla 单目录 / bukkit 三目录）。
 // level-name 指到实例目录外面、或者指回实例目录自己的不认，按 world 算：备份会把这些目录打包，
 // 还原之前还会把它们删掉，而 server.properties 可以是别人给的（交接包、整合包的覆盖目录），也可以是手改的。
@@ -196,7 +200,8 @@ func CopyBackupTo(ctx context.Context, src, dst string) error {
 func (i *Instance) worldDirs() []string {
 	level := LevelName(i.Dir)
 	var out []string
-	for _, d := range []string{level, level + "_nether", level + "_the_end"} {
+	for _, s := range worldSuffixes {
+		d := level + s
 		full := filepath.Join(i.Dir, d)
 		if st, err := os.Stat(full); err == nil && st.IsDir() {
 			out = append(out, d)
@@ -212,9 +217,15 @@ func (i *Instance) worldDirsStrict() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return worldDirsOf(i.Dir, level)
+}
+
+// worldDirsOf 服务器文件夹 dir 里，世界 level 现有的那几个文件夹；看不了在不在时返回错误（见 worldDirsStrict）。
+func worldDirsOf(dir, level string) ([]string, error) {
 	var out []string
-	for _, d := range []string{level, level + "_nether", level + "_the_end"} {
-		st, err := os.Stat(filepath.Join(i.Dir, d))
+	for _, s := range worldSuffixes {
+		d := level + s
+		st, err := os.Stat(filepath.Join(dir, d))
 		switch {
 		case err == nil:
 			if st.IsDir() {
@@ -555,12 +566,16 @@ func (m *Manager) createBackupWith(i *Instance, label, spare string, lease *disk
 		}
 		return "", fmt.Errorf("压缩备份失败: %w", err)
 	}
-	m.pruneBackups(name, spare)
+	m.pruneBackups(name, spare, fname)
 	events.Publish("backup.done", map[string]any{"instance": name, "file": fname})
 	return fname, nil
 }
 
 // RestoreBackup 还原备份（仅停止状态；还原前自动再备份一次当前世界）。
+//
+// 只换世界：从包里认出世界，放进现在的世界名下面，包里别的文件一概不解（见 planWorldRestore）。
+// 整包解进服务器文件夹的话，把整个服务器文件夹打成的包一还原，server.properties、名单、模组都会回到打包的时候；
+// 改过世界名的，世界又会落到旧名字下，服务器读不到。
 func (m *Manager) RestoreBackup(name, file string) error {
 	i, err := m.Get(name)
 	if err != nil {
@@ -583,17 +598,17 @@ func (m *Manager) RestoreBackup(name, file string) error {
 		return err
 	}
 	src := copies[0]
-	// 先按「看不了就停下」的读法定下现在的世界目录：这份清单决定下面删哪些文件夹
-	worlds, err := i.worldDirsStrict()
+	// 先按「看不了就停下」的读法定下现在的世界名和世界目录：包里的世界放到这个名字下面，这份清单决定下面删哪些文件夹
+	level, err := LevelNameStrict(i.Dir)
 	if err != nil {
 		return fmt.Errorf("没有还原，什么都没动：%w", err)
 	}
-	if len(worlds) > 0 {
-		if _, err := m.createBackup(name, "还原前自动", filepath.Base(src)); err != nil {
-			return fmt.Errorf("还原前自动备份失败，已中止: %w", err)
-		}
+	worlds, err := worldDirsOf(i.Dir, level)
+	if err != nil {
+		return fmt.Errorf("没有还原，什么都没动：%w", err)
 	}
-	// 预检和空间租约都必须先于删旧世界，拒绝损坏或过大的包时旧世界仍在。
+	// 打开备份、认世界、查落点都排在「还原前自动」之前：不能还原的包什么都不动，也不多做一份备份
+	// （份数满了的话，多做一份就会清掉一份最旧的）
 	zr, err := zipguard.Open(src, zipguard.Default)
 	if err != nil {
 		wrapErr := fmt.Errorf("备份打不开，没有还原：%w", err)
@@ -603,9 +618,25 @@ func (m *Manager) RestoreBackup(name, file string) error {
 		return wrapErr
 	}
 	defer zr.Close()
-	if err := checkBackupPaths(zr.File, i.Dir); err != nil {
+	world, err := planWorldRestore(zr.File, level)
+	if err != nil {
 		return err
 	}
+	// 先看世界文件夹本身，再逐条查落点。反过来的话，世界文件夹的位置上是个普通文件时，Mac 和 Linux 上解真实路径
+	// 会先报「查不清实际在哪里」，盖住更准的「是一个文件」
+	if err := checkWorldFolders(i.Dir, world.folders); err != nil {
+		return err
+	}
+	if err := checkEntryPaths(world.entries, i.Dir); err != nil {
+		return err
+	}
+	if len(worlds) > 0 {
+		if _, err := m.createBackup(name, "还原前自动", filepath.Base(src)); err != nil {
+			return fmt.Errorf("还原前自动备份失败，已中止: %w", err)
+		}
+	}
+	// 空间租约必须先于删旧世界，盘已经快满时旧世界仍在；又必须排在自动备份之后：两边多半在同一个盘上，
+	// 一个盘只有一个写入名额，先占着的话自动备份就等不到了
 	lease, err := diskguard.Acquire(context.Background(), i.Dir, diskguard.Options{AllowUnknown: true})
 	if err != nil {
 		return err
@@ -616,7 +647,7 @@ func (m *Manager) RestoreBackup(name, file string) error {
 			return fmt.Errorf("清理旧世界失败: %w", err)
 		}
 	}
-	if err := unzipReaderTo(zr.Reader, i.Dir, lease); err != nil {
+	if err := unzipEntriesTo(world.entries, i.Dir, lease); err != nil {
 		wrapErr := fmt.Errorf("解压备份失败: %w", err)
 		if errors.Is(err, zip.ErrFormat) || errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrAlgorithm) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return errhint.Wrap(wrapErr, "这份备份可能损坏或没写完整，请检查备份文件")
@@ -624,6 +655,12 @@ func (m *Manager) RestoreBackup(name, file string) error {
 		return wrapErr
 	}
 	i.Console.Append("[MineDeck] 世界已还原至备份 " + filepath.Base(file))
+	if !strings.EqualFold(world.from, level) {
+		i.Console.Append(fmt.Sprintf("[MineDeck] 备份里的世界是「%s」，已放进现在的世界「%s」", world.from, level))
+	}
+	if world.skipped > 0 {
+		i.Console.Append(fmt.Sprintf("[MineDeck] 备份里另有 %d 个文件不属于世界，没有还原", world.skipped))
+	}
 	// 记下现在的世界是从哪份备份来的（R11）：详情页「世界与备份」页顶照着写，重开程序后仍在
 	wf := &WorldFrom{Backup: filepath.Base(src), At: time.Now().Format("2006-01-02 15:04:05")}
 	if t, label, ok := parseBackupName(wf.Backup); ok {
@@ -655,8 +692,12 @@ func (m *Manager) DeleteBackup(name, file string) error {
 // pruneBackups 按保留份数滚动清理：与列表一致，跨全部已知备份根计数，超出的最旧备份不论在哪个根都删。
 // 定时备份（见 isScheduledBackup）和别的备份分开算，谁也挤不掉谁：定时备份按 app.ScheduledBackupKeep 留，
 // 别的（手动备份、「还原前自动」、自己放进来的 zip）按 app.BackupKeep 留。不管这次做的是哪种，两类都清一遍，
-// 改小了哪个份数，下一次备份时就生效。spare 见 createBackup：在哪一类里都不删，排在最新的那几份里时照样占一个名额（同以前）。
-func (m *Manager) pruneBackups(name, spare string) {
+// 改小了哪个份数，下一次备份时就生效。
+//
+// spare 里的在哪一类里都不删，排在最新的那几份里时照样占一个名额（同以前）：待还原的源备份（见 createBackup），和这一次
+// 刚做好的那份。列表按文件名排，刚做好的也可能排到份数以外：自己放进来的 zip 名字不是日期开头的总在前面，电脑时钟往回
+// 拨过也会这样。只是不删它，不多删别的来顶数：宁可暂时多留一份，也不能因此去删用户自己放进来的 zip。
+func (m *Manager) pruneBackups(name string, spare ...string) {
 	list, err := m.ListBackups(name)
 	if err != nil {
 		return
@@ -669,7 +710,7 @@ func (m *Manager) pruneBackups(name, spare string) {
 			k = 1
 		}
 		seen[k]++
-		if seen[k] <= keep[k] || b.File == spare {
+		if seen[k] <= keep[k] || slices.Contains(spare, b.File) {
 			continue
 		}
 		copies, _ := backupCopies(name, b.File)
@@ -851,14 +892,37 @@ func unzipTo(src, destDir string) error {
 	return unzipReaderTo(zr.Reader, destDir, lease)
 }
 
+// restoreEntry 要从备份里解出来的一项，和它落到服务器文件夹里的位置（斜杠分隔的相对路径）。
+type restoreEntry struct {
+	f    *zip.File
+	name string
+	dir  bool // 文件夹：建出来就行
+	// checkSelf 落点本身也不能是链接（见 checkBackupTargetPath）
+	checkSelf bool
+}
+
+// wholePack 整个包原样解：每一项落到它在包里的路径，反斜杠按分隔符算。
+func wholePack(files []*zip.File) []restoreEntry {
+	out := make([]restoreEntry, len(files))
+	for k, f := range files {
+		out[k] = restoreEntry{f: f, name: strings.ReplaceAll(f.Name, "\\", "/"), dir: f.FileInfo().IsDir()}
+	}
+	return out
+}
+
 func checkBackupPaths(files []*zip.File, destDir string) error {
+	return checkEntryPaths(wholePack(files), destDir)
+}
+
+// checkEntryPaths 逐条查落点（见 checkBackupTargetPath），有一条不行就报错。只看不写。
+func checkEntryPaths(ents []restoreEntry, destDir string) error {
 	cleanDest := filepath.Clean(destDir)
 	realDest, err := RealPathStrict(cleanDest)
 	if err != nil {
 		return fmt.Errorf("备份还原目标文件夹不可用: %w", err)
 	}
-	for _, f := range files {
-		if _, err := checkBackupTargetPath(cleanDest, realDest, f); err != nil {
+	for _, e := range ents {
+		if _, err := checkBackupTargetPath(cleanDest, realDest, e); err != nil {
 			return err
 		}
 	}
@@ -866,26 +930,34 @@ func checkBackupPaths(files []*zip.File, destDir string) error {
 }
 
 // checkBackupTargetPath 校验备份条目不会借由 ..、符号链接或目录联接落到 destDir 之外（A12）。
-func checkBackupTargetPath(cleanDest, realDest string, f *zip.File) (string, error) {
-	if f.Mode()&fs.ModeSymlink != 0 {
-		return "", fmt.Errorf("备份内含符号链接: %s", f.Name)
+func checkBackupTargetPath(cleanDest, realDest string, e restoreEntry) (string, error) {
+	if e.f.Mode()&fs.ModeSymlink != 0 {
+		return "", fmt.Errorf("备份内含符号链接: %s", e.f.Name)
 	}
-	rel := filepath.FromSlash(strings.ReplaceAll(f.Name, "\\", "/"))
+	// 反斜杠不在这里换成斜杠，包里的路径在前面已经换过（packPath、wholePack）：还原世界时 e.name 开头是现在的世界名，
+	// Linux、Mac 上世界名里可以有反斜杠，换掉的话就和删旧世界时用的不是同一个文件夹了
+	rel := filepath.FromSlash(e.name)
 	target := filepath.Join(cleanDest, rel)
 	if target == cleanDest || !strings.HasPrefix(target, cleanDest+string(os.PathSeparator)) {
-		return "", fmt.Errorf("备份内含非法路径: %s", f.Name)
+		return "", fmt.Errorf("备份内含非法路径: %s", e.f.Name)
 	}
 	// 从上一级文件夹查起，逐级看已存在的部分是不是符号链接、目录联接。不查目标本身：OneDrive 这类云同步的文件
 	// 在 Go 里可能也只报 ModeIrregular，和联接分不开，查它会让现有的世界文件挡住整次还原；目标本身指到外面的，
 	// 由下面的 RealPathStrict + InsideReal 拦住。
-	for cur := filepath.Dir(target); cur != cleanDest; {
+	// 还原世界时的文件夹（checkSelf）从目标本身查起：解的时候对它只建不删，目标本身是链接的话会被当成已经建好了，
+	// 原样留在还原出来的世界里。文件夹没有上面说的误报，云同步的真文件夹不算链接（见 linkmode.IsLink）。
+	cur := filepath.Dir(target)
+	if e.checkSelf {
+		cur = target
+	}
+	for cur != cleanDest {
 		if st, err := os.Lstat(cur); err == nil {
 			if linkmode.IsLink(st.Mode()) {
 				rel, _ := filepath.Rel(cleanDest, cur)
 				return "", fmt.Errorf("服务器文件夹里的「%s」是指向别处的链接，没有还原", filepath.ToSlash(rel))
 			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("检查备份落点失败: %s（%w）", f.Name, err)
+			return "", fmt.Errorf("检查备份落点失败: %s（%w）", e.name, err)
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -903,28 +975,36 @@ func checkBackupTargetPath(cleanDest, realDest string, f *zip.File) (string, err
 }
 
 func unzipReaderTo(zr *zip.Reader, destDir string, lease *diskguard.Lease) error {
+	return unzipEntriesTo(wholePack(zr.File), destDir, lease)
+}
+
+// unzipEntriesTo 把 ents 里的每一项解到它的落点；落点在写之前再查一遍。空文件夹也建出来。
+func unzipEntriesTo(ents []restoreEntry, destDir string, lease *diskguard.Lease) error {
 	cleanDest := filepath.Clean(destDir)
 	realDest, err := RealPathStrict(cleanDest)
 	if err != nil {
 		return fmt.Errorf("备份还原目标文件夹不可用: %w", err)
 	}
-	for _, f := range zr.File {
+	for _, e := range ents {
 		if lease != nil {
 			if err := lease.Check(0); err != nil {
 				return err
 			}
 		}
-		target, err := checkBackupTargetPath(cleanDest, realDest, f)
+		target, err := checkBackupTargetPath(cleanDest, realDest, e)
 		if err != nil {
 			return err
 		}
-		if f.FileInfo().IsDir() {
+		if e.dir {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		rc, err := f.Open()
+		rc, err := e.f.Open()
 		if err != nil {
 			return err
 		}
