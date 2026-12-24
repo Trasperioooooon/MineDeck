@@ -168,7 +168,7 @@ func attackSeedEnv(t *testing.T, listenMode string, trustedProxies, allowedHosts
 		Dir:     filepath.Join(app.Base, "data", "ai"),
 		Keys:    app.Secrets(),
 		HTTP:    attackNoDial{}.client(),
-		Mirrors: dl.GHMirrors,
+		Mirrors: dl.PriceMirrors,
 	})
 	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: 27333})
 	asst := catalog.NewAssistant(reg, aiSvc, localTok)

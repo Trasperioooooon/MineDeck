@@ -93,7 +93,7 @@ func newAcctEnv(t *testing.T) *acctEnv {
 	acc := frpacct.New(frpacct.Options{Keys: app.Secrets(), Tun: tun, WebPort: 27333, HTTP: &http.Client{Transport: plat}})
 	t.Cleanup(acc.Close)
 	nd := &noDial{}
-	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), HTTP: nd.client(), Mirrors: dl.GHMirrors})
+	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), HTTP: nd.client(), Mirrors: dl.PriceMirrors})
 	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: 27333, Accounts: acc})
 	e := &acctEnv{h: New(mgr, tun, reg, catalog.NewAssistant(reg, aiSvc, Token)), plat: plat}
 	e.call(t, "PUT", "/api/config", `{"lanPassword":"`+lanPass+`","listenLan":true}`, 200)

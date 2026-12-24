@@ -438,7 +438,7 @@ AI 是可选功能。没配置时（`enabled` 为 false）MineDeck 不连接任�
   - `cost` 是 `{币种: 金额}`，都是估算。人民币和美元分开合计，不做汇率换算。
 
   按本地时间的自然日和自然月统计。记录存在 `<程序目录>/data/ai/usage.json`，保留 400 天。某项功能当天的 `tokens` 达到额度后，这项功能暂停到第二天 0 点。
-- **价格**：公开价格来自 LiteLLM 的 `model_prices_and_context_window.json`（MIT 许可）。下载时整份下载，依次试 ghfast.top、gh-proxy.com，最后直连 GitHub；下载的内容当作不可信数据严格校验，再缓存到 `<程序目录>/data/ai/prices.json`，7 天刷新一次。只有配置了要花钱的服务商才去取。
+- **价格**：公开价格来自 LiteLLM 的 `model_prices_and_context_window.json`（MIT 许可）。下载时整份下载，依次试 MineDeck 的下载镜像（`dl.minedeck.cn`）、gh-proxy.com，最后直连 GitHub；镜像上的那份可能比上游旧；下载的内容当作不可信数据严格校验，再缓存到 `<程序目录>/data/ai/prices.json`，7 天刷新一次。只有配置了要花钱的服务商才去取。
   - `prices` 的字段是 `{source, updated?, count, fetching?, error?}`。
   - `modelPrice` 的字段是 `{found, local?, source, currency, input, output, cacheRead?, cacheWrite?, tiered?, note?}`，单价按每百万 token。`source` 是 `litellm` 或 `custom`；`tiered` 表示按输入长度分档，显示的是最低一档；国内四家的 `note` 提示「按国际站美元价估算」。查不到价格时 `found` 为 false，只显示 token。
   - 自填单价优先于公开价格，也能补上查不到的模型。

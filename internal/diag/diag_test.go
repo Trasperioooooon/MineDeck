@@ -420,6 +420,22 @@ func TestAdviceFollowsCase(t *testing.T) {
 		class66    = "java.lang.UnsupportedClassVersionError: com/example/Main has been compiled by a more recent version of the Java Runtime (class file version 66.0), this version of the Java Runtime only recognizes class file versions up to 65.0"
 		javaNotDot = "example_core 要求的 Java 版本和当前使用的 Java 25 不符"
 	)
+	// 标题：报出来的全是 Minecraft 或加载器的版本对不上时，不再说「缺少前置模组」「模组之间声明不兼容」。键是下表的用例名
+	titles := map[string]string{
+		"只有没装的": "缺少前置模组",
+		"只有版本不对的：不说去搜、加入待装清单":                   "缺少前置模组",
+		"没装的和加载器都有：搜只针对没装的":                     "缺少前置模组",
+		"只有加载器的版本不对":                            hostMismatchTitle,
+		"只有 Minecraft 的版本不对":                    hostMismatchTitle,
+		"NeoForge 自己的版本不对":                      hostMismatchTitle,
+		"要别的加载器的和加载器版本不对的都有：按版本不符说":             hostMismatchTitle,
+		"混合端（按原样启动）不判装错加载器":                     hostMismatchTitle,
+		"NeoForge 上装了要 Forge 的模组":               wrongLoaderTitle,
+		"两个模组":                                  "模组之间声明不兼容",
+		"只和 Minecraft 不兼容：没有「留一个」，只提 Minecraft": hostMismatchTitle,
+		"只和 Minecraft 不兼容（NeoForge）":            hostMismatchTitle,
+		"和 Minecraft 的范围不算模组之间的范围":              "模组之间声明不兼容",
+	}
 	for _, c := range []struct {
 		name    string
 		core    string
@@ -465,6 +481,9 @@ func TestAdviceFollowsCase(t *testing.T) {
 		if f == nil {
 			t.Errorf("%s：没认出来", c.name)
 			continue
+		}
+		if want, ok := titles[c.name]; ok && f.Title != want {
+			t.Errorf("%s：标题是「%s」，应为「%s」", c.name, f.Title, want)
 		}
 		if c.summary != "" && f.Summary != c.summary {
 			t.Errorf("%s：摘要是「%s」，应为「%s」", c.name, f.Summary, c.summary)

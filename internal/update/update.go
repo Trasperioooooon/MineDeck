@@ -620,7 +620,7 @@ func downloadURLsOf(r *Release) []string {
 }
 
 // updateMirrors 软件更新的 GitHub 加速候选：gh-proxy.com，最后直连。ghfast.top 不再用：12-05 两份大陆实测里
-// 一份很慢（301 字节等了 8 秒）、一份超时。下载 frpc、取 AI 价格数据那两处还走 dl.GHMirrors，不在这次改动里。
+// 一份很慢（301 字节等了 8 秒）、一份超时。下载 frpc、取 AI 价格数据另有自己的候选（dl.SiteMirrors），同样不用它。
 func updateMirrors(u string) []string {
 	return []string{"https://gh-proxy.com/" + u, u}
 }

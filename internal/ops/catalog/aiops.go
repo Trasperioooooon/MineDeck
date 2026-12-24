@@ -206,7 +206,7 @@ func (c *cat) aiOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "ai.prices.refresh", Title: "刷新 AI 公开价格", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg, NoLog: true,
-		Desc: "马上重新下载 LiteLLM 的公开价格（经 GitHub 加速镜像）。没配置 AI 或只配了本机模型时不取。",
+		Desc: "马上重新下载 LiteLLM 的公开价格（先试 MineDeck 的下载镜像，再经 GitHub 加速站、直连）。没配置 AI 或只配了本机模型时不取。",
 		Run: func(ctx context.Context, caller ops.Caller, _ ops.Args) (any, error) {
 			if err := c.AI.RefreshPrices(ctx); err != nil {
 				if errors.Is(err, ai.ErrDisabled) {

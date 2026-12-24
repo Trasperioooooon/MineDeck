@@ -44,15 +44,28 @@ func userAgentFor(goos string) string {
 // 调用方可以用 errors.Is 认出它，把这样的文件降级成「待用户处置」而不是整次失败。
 var ErrVerify = errors.New("哈希校验失败")
 
-// GHMirrors 把 GitHub 直链（github.com 的 Release 资产、raw.githubusercontent.com 的文件）包装成国内加速候选，
-// 依次尝试 ghfast.top、gh-proxy.com，最后直连。自动更新、下载 frp、取 AI 价格数据三处共用。
-// 经镜像取到的内容可能被改过：exe 和 frp 要对上官方 SHA-256，价格数据只用来显示估算、按不可信数据严格校验。
+// downloadSite MineDeck 自己的下载镜像。主机名只写在这一处；软件更新的下载地址由官网的版本清单给出，不从这里拼。
+const downloadSite = "https://dl.minedeck.cn"
+
+// GHMirrors 把 GitHub 直链（github.com 的 Release 资产、raw.githubusercontent.com 的文件）包装成候选地址：
+// 先经 gh-proxy.com 加速，最后直连。自家下载镜像上另有一份的用 SiteMirrors。
 func GHMirrors(u string) []string {
 	return []string{
-		"https://ghfast.top/" + u,
 		"https://gh-proxy.com/" + u,
 		u,
 	}
+}
+
+// SiteMirrors 一个 GitHub 文件的候选地址：先试自家下载镜像上的 path，再按 GHMirrors 的先后试 u。
+// 镜像上不一定有这个文件（没放这个平台的、还没来得及放的），回 404 就换下一个。
+// 自家镜像和第三方加速站一样不当可信来源：frp 的包要对上官方 SHA-256，价格文件按不可信数据严格校验（用在哪里见 ai 包的 prices.go）。
+func SiteMirrors(path, u string) []string {
+	return append([]string{downloadSite + "/" + path}, GHMirrors(u)...)
+}
+
+// PriceMirrors AI 价格文件（u 是 LiteLLM 的 GitHub 直链，见 ai.PriceURL）的候选地址。
+func PriceMirrors(u string) []string {
+	return SiteMirrors("data/litellm/model_prices_and_context_window.json", u)
 }
 
 var Client = &http.Client{

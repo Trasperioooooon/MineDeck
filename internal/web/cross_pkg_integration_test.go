@@ -159,7 +159,7 @@ func TestCrossPackageRemoteAdminFullChain(t *testing.T) {
 	}
 	tun := tunnel.NewManager()
 	nd := &noDial{}
-	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(base, "data", "ai"), Keys: app.Secrets(), HTTP: nd.client(), Mirrors: dl.GHMirrors})
+	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(base, "data", "ai"), Keys: app.Secrets(), HTTP: nd.client(), Mirrors: dl.PriceMirrors})
 	var shutdownCalled atomic.Bool
 	reg := catalog.New(catalog.Env{
 		Mgr:   mgr,

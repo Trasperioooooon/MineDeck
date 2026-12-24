@@ -15,7 +15,7 @@ import (
 
 // AI 设置的接口：没配置时没有任何对外连接（一拨号就报错的客户端证明），也不取价格；修改类的仅本机，局域网只能看；
 // Key 用 DPAPI 加密存进 secrets.json（键名 ai.key.<id>），任何响应、设置文件和操作记录里都没有明文；
-// 改了接口地址旧 Key 自动清掉；配好要花钱的服务商之后，才去 GitHub（经加速镜像）取价格。
+// 改了接口地址旧 Key 自动清掉；配好要花钱的服务商之后，才去取价格（自家下载镜像、GitHub 加速站、GitHub 直连）。
 func TestAISettingsAPI(t *testing.T) {
 	e := newFullEnv(t)
 	type view struct {
@@ -119,12 +119,12 @@ func TestAISettingsAPI(t *testing.T) {
 	if settings, _ := os.ReadFile(filepath.Join(app.Base, "data", "ai", "settings.json")); strings.Contains(string(settings), aiKey) || !strings.Contains(string(settings), `"preset": "deepseek"`) {
 		t.Errorf("settings.json：%s", settings)
 	}
-	// 配好要花钱的服务商之后才去取价格：先试两个加速镜像，最后直连 GitHub
+	// 配好要花钱的服务商之后才去取价格：先试自家下载镜像，再试加速站，最后直连 GitHub
 	deadline := time.Now().Add(3 * time.Second)
 	for len(e.dials.list()) < 3 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if d := e.dials.list(); strings.Join(d, ",") != "ghfast.top:443,gh-proxy.com:443,raw.githubusercontent.com:443" {
+	if d := e.dials.list(); strings.Join(d, ",") != "dl.minedeck.cn:443,gh-proxy.com:443,raw.githubusercontent.com:443" {
 		t.Errorf("取价格的连接：%v", d)
 	}
 	// 操作记录：改 Key 的那一条，Key 写成 ***

@@ -130,7 +130,7 @@ func newFullEnv(t *testing.T) *fullEnv {
 		t.Fatal(err)
 	}
 	nd := &noDial{}
-	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), HTTP: nd.client(), Mirrors: dl.GHMirrors})
+	aiSvc := ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), HTTP: nd.client(), Mirrors: dl.PriceMirrors})
 	reg := catalog.New(catalog.Env{Mgr: mgr, Tun: tun, AI: aiSvc, Port: 27333})
 	asst := catalog.NewAssistant(reg, aiSvc, Token)
 	mcpSvc := catalog.NewMCP(reg, Token, aiSvc, mcp.Links{})
