@@ -343,6 +343,8 @@
     "noFiles": "这个版本没有附件。",
     "fileDesc": {
       "exe": "Windows 程序",
+      "linux-amd64": "Linux 无界面版（x86-64）",
+      "linux-arm64": "Linux 无界面版（ARM64）",
       "companion-neoforge": "AI 伙伴模组（NeoForge 1.21.1，客户端/服务端共用）",
       "companion-forge": "AI 伙伴模组（Forge 1.20.1，客户端/服务端共用）",
       "sums": "所有文件的 SHA-256 列表"
@@ -387,6 +389,23 @@
       "单文件免安装，无需管理员权限；开启开机自启仅写入当前用户启动项。",
       "从 v2.6.1 及更早（AutoMCHUB.exe）升级或彻底卸载步骤，见文档中心「下载与安装」「数据位置、搬家与卸载」。"
     ],
+    "linux": {
+      "h": "Linux 无界面版",
+      "p": "作为 systemd 服务运行，没有窗口，在其他电脑上用浏览器管理。支持 Debian 与 Ubuntu（amd64、arm64）。",
+      "pBeta": "目前随测试版提供，作为 systemd 服务运行，没有窗口，在其他电脑上用浏览器管理。支持 Debian 与 Ubuntu（amd64、arm64）。",
+      "jump": "Linux 无界面版",
+      "arch": {
+        "amd64": "amd64（x86-64）",
+        "arm64": "arm64（aarch64）"
+      },
+      "steps": [
+        "将对应架构的压缩包下载到服务器：`uname -m` 输出 `x86_64` 时选 amd64，输出 `aarch64` 时选 arm64。",
+        "解压到单独的文件夹，在该文件夹中运行 `sudo bash install.sh`。脚本会创建系统服务并设为开机启动，数据保存在 `/var/lib/minedeck`。",
+        "运行 `sudo minedeck setup` 选择访问方式并设置访问密码，再运行 `sudo systemctl restart minedeck` 重启服务。",
+        "按所选的访问方式放行管理页端口（默认 27333）与游戏端口，然后在浏览器中打开管理页。"
+      ],
+      "doc": "完整的安装与设置说明"
+    },
     "historyH": "最近的版本",
     "channel": "渠道",
     "date": "日期",

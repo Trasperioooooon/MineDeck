@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-MineDeck 为单文件绿色程序，不需要安装器。目前仅提供 **Windows 64 位** 构建，界面语言为简体中文，优先通过系统内置 WebView2 窗口运行（缺少 WebView2 时自动改用默认浏览器打开）。
+MineDeck 为单文件绿色程序，不需要安装器。本页介绍 **Windows 64 位** 版本；测试版另提供 Linux 无界面版，见 [在 Linux 服务器上安装](./linux-install.md)。界面语言为简体中文，优先通过系统内置 WebView2 窗口运行（缺少 WebView2 时自动改用默认浏览器打开）。
 
 ## 版本渠道 {#channel}
 
