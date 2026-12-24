@@ -58,7 +58,7 @@ func GHMirrors(u string) []string {
 
 // SiteMirrors 一个 GitHub 文件的候选地址：先试自家下载镜像上的 path，再按 GHMirrors 的先后试 u。
 // 镜像上不一定有这个文件（没放这个平台的、还没来得及放的），回 404 就换下一个。
-// 自家镜像和第三方加速站一样不当可信来源：frp 的包要对上官方 SHA-256，价格数据只用来显示估算、按不可信数据严格校验。
+// 自家镜像和第三方加速站一样不当可信来源：frp 的包要对上官方 SHA-256，价格文件按不可信数据严格校验（用在哪里见 ai 包的 prices.go）。
 func SiteMirrors(path, u string) []string {
 	return append([]string{downloadSite + "/" + path}, GHMirrors(u)...)
 }
