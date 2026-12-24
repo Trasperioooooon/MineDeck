@@ -11,14 +11,16 @@ aliases: []
 draft: false
 ---
 
-在窗口底部导航 **「新建服务器」** 页的第一步选择 **「导入整合包」**，可导入 Modrinth（`.mrpack`）、CurseForge（`.zip`）与现成服务端压缩包（`.zip`），单个上传文件上限为 **4 GiB**。导入整合包只能在运行 MineDeck 的电脑上操作。
+在窗口底部导航 **「新建服务器」** 页的第一步选择 **「导入整合包」**，可导入 Modrinth（`.mrpack`）、CurseForge、客户端整包和现成服务端压缩包（`.zip`），单个上传文件上限为 **4 GiB**。导入整合包只能在运行 MineDeck 的电脑上操作。
 
 - **Modrinth 整合包（`.mrpack`）**：自动识别核心、游戏版本并下载服务端文件，仅客户端使用的模组会自动跳过并在结果中列出。
 - **CurseForge 整合包（`.zip`）**：支持清单位于压缩包最外层或外层包名文件夹内（`整合包名/manifest.json`，最多识别三层单一套嵌），按类别分别写入 `mods`、`resourcepacks`、`shaderpacks` 与 `datapacks`。
+- **PCL、HMCL 客户端整包（`.zip`）**：可上传包含 `.minecraft` 的客户端、共享 `mods` 的游戏目录或单独打包的版本文件夹。多个版本需要先选择一个。确认模组后，可进行开服验证或跳过验证。生成服务端包后会返回「配置服务器参数」，无需再次上传。
+- **启动器导出包**：支持含本地覆盖文件的 MCBBS、旧版 HMCL、HMCL 更新整合包，以及带 `mmc-pack.json` 和本地模组的 MultiMC / Prism 游戏目录。缺少远端更新文件时，先在启动器中安装完整，再选实际的游戏文件夹。带启动器的分发包可识别最外层或一层包装中的单个 `modpack.zip` 或 `modpack.mrpack`。
 - **现成服务端压缩包（`.zip`）**：无整合包清单但已包含 `mods`、`plugins`、`server.properties` 或服务端 jar 的整套包（同样支持套层，会剔除 `__MACOSX` 等系统夹带文件）。只带启动脚本、尚未安装加载器的服务端包，只要包内写明了加载器与版本，也可以直接导入，见 [下文](#serverpack)。
 
 > [!WARNING]
-> **客户端整合包与服务端 Server Pack 区别**：CurseForge 上许多 `.zip` 为玩家客户端打包，内含小地图、光影菜单等仅客户端模组。导入时不会提前剔除它们；若启动崩溃，控制台会由 [报错横幅](../troubleshooting/error-banner-index.md#client-only) 指明文件，停服后在 **「模组」** 标签点击 **「停用」**。大型整合包优先下载作者提供的 **Server Pack**。
+> **客户端整合包与服务端 Server Pack 区别**：CurseForge 上许多 `.zip` 为玩家客户端打包，内含小地图、光影菜单等仅客户端模组。可在整合包概览选择「检查客户端模组」，确认分类后再创建服务器。选择直接导入时不会提前剔除它们。若启动崩溃，控制台会由 [报错横幅](../troubleshooting/error-banner-index.md#client-only) 指明文件，停服后在 **「模组」** 标签点击 **「停用」**。大型整合包优先下载作者提供的 **Server Pack**。
 
 ## 导入流程与 CurseForge API Key {#import-flow}
 

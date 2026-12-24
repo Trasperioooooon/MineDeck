@@ -3,13 +3,17 @@ package modpack
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 	"time"
@@ -60,23 +64,24 @@ const (
 )
 
 type Pack struct {
-	Format       string // mrpack | curseforge | server
-	Name         string
-	Version      string // 整合包版本号（mrpack versionId / curseforge version）
-	Summary      string // 整合包简介（mrpack summary）
-	MC           string
-	Core         mcsrc.Core
-	Loader       string // 加载器/核心构建版本
-	Files        []File
-	Pending      []PendingFile // 解析时就无法自动下载的文件，逐项交给用户处置（不再整包拒绝）
-	CFRefs       []CFRef
-	ZipPath      string
-	OverrideDirs []string // 依序应用。清单外面若套了一层目录，这里已经带上那一层
-	Root         string   // 清单或服务端文件外面多套的那一层；空表示就在压缩包最外层
-	Launch       string   // 仅 server：认出来的启动方式（jar:… 或 args:…）。导入时还会用接管已有服务器的识别再对一遍
-	MCFromLog    bool     // 仅 server：MC 是从压缩包里的 logs/latest.log 认出来的（A44），别的地方都没写
-	InstallCore  bool     // 仅 server：包里没带装好的核心，只写明了要哪个加载器（见 declared.go）：导入时按 Core、MC、Loader 下载安装，Launch 是空的
-	ClientOnly   []string // 仅 mrpack：清单里写明服务端用不上（env.server 是 unsupported）、没有装的文件，导入结果里列出来（A46）
+	OverrideHashes map[string]string // 启动器清单声明的覆盖文件 SHA-1，按目标路径核对
+	Format         string            // mrpack | curseforge | server
+	Name           string
+	Version        string // 整合包版本号（mrpack versionId / curseforge version）
+	Summary        string // 整合包简介（mrpack summary）
+	MC             string
+	Core           mcsrc.Core
+	Loader         string // 加载器/核心构建版本
+	Files          []File
+	Pending        []PendingFile // 解析时就无法自动下载的文件，逐项交给用户处置（不再整包拒绝）
+	CFRefs         []CFRef
+	ZipPath        string
+	OverrideDirs   []string // 依序应用。清单外面若套了一层目录，这里已经带上那一层
+	Root           string   // 清单或服务端文件外面多套的那一层；空表示就在压缩包最外层
+	Launch         string   // 仅 server：认出来的启动方式（jar:… 或 args:…）。导入时还会用接管已有服务器的识别再对一遍
+	MCFromLog      bool     // 仅 server：MC 是从压缩包里的 logs/latest.log 认出来的（A44），别的地方都没写
+	InstallCore    bool     // 仅 server：包里没带装好的核心，只写明了要哪个加载器（见 declared.go）：导入时按 Core、MC、Loader 下载安装，Launch 是空的
+	ClientOnly     []string // 仅 mrpack：清单里写明服务端用不上（env.server 是 unsupported）、没有装的文件，导入结果里列出来（A46）
 }
 
 // Parse 识别并解析整合包 zip，或一份现成的服务端压缩包。
@@ -85,7 +90,7 @@ func Parse(zipPath string) (*Pack, error) {
 	if err != nil {
 		wrapErr := fmt.Errorf("无法打开整合包（需为 .mrpack 或 zip）: %w", err)
 		if errors.Is(err, zip.ErrFormat) || errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrAlgorithm) || errors.Is(err, zipguard.ErrTooLarge) {
-			return nil, errhint.Wrap(wrapErr, "打不开这个整合包，请确认是完整的压缩包后再试")
+			return nil, errhint.Wrap(wrapErr, archiveHint(zipPath, err))
 		}
 		return nil, wrapErr
 	}
@@ -93,11 +98,40 @@ func Parse(zipPath string) (*Pack, error) {
 	return parseFiles(zipPath, zr.File)
 }
 
+func archiveHint(name string, err error) string {
+	if errors.Is(err, zipguard.ErrTooLarge) {
+		return err.Error()
+	}
+	f, e := os.Open(name)
+	if e == nil {
+		defer f.Close()
+		var head [8]byte
+		_, _ = f.Read(head[:])
+		switch {
+		case bytes.HasPrefix(head[:], []byte("Rar!\x1a\x07")):
+			return "这是 RAR 文件，请先解压再选择游戏文件夹"
+		case bytes.HasPrefix(head[:], []byte("7z\xbc\xaf\x27\x1c")):
+			return "这是 7z 文件，请先解压再选择游戏文件夹"
+		case bytes.HasPrefix(head[:], []byte("PK\x03\x04")):
+			return "压缩包不完整或已损坏，请重新下载"
+		}
+	}
+	return "打不开这个整合包，请确认是完整的压缩包后再试"
+}
+
 // parseFiles 认压缩包里的条目（Parse 打开以后的那一步）。zipPath 只记进 Pack，后面解压时再打开。
 // 最外层像服务端时只按最外层认（A40）；它的凭据只有 eula.txt、mods、plugins、libraries 这类旁证、又认不出核心的，
 // 再往里看一层（parseInside），里面也认不出就照旧说最外层认不出核心。
 func parseFiles(zipPath string, files []*zip.File) (*Pack, error) {
+	for _, f := range files {
+		if f.Flags&1 != 0 {
+			return nil, errors.New("暂不支持加密压缩包，请先解压再选择游戏文件夹")
+		}
+	}
 	layout := newZipLayout(files)
+	if p, e := launcherIndex(zipPath, files, layout); p != nil || e != nil {
+		return p, e
+	}
 	outer := layout.looksLikeServer("")
 	p, err := parseLayout(zipPath, files, layout, outer)
 	if !outer || !layout.weakServer("") || !errors.Is(err, errServerUnknown) {
@@ -118,7 +152,7 @@ func parseInside(zipPath string, files []*zip.File, layout zipLayout, outerErr e
 		if loc == nil {
 			return nil, outerErr
 		}
-		return parseIndex(zipPath, loc)
+		return parseIndex(zipPath, loc, files, layout)
 	}
 	inner, err := parseLayout(zipPath, files, layout, false)
 	if errors.Is(err, errUnrecognized) {
@@ -134,13 +168,16 @@ func parseLayout(zipPath string, files []*zip.File, layout zipLayout, outer bool
 		return nil, err
 	}
 	if loc != nil {
-		return parseIndex(zipPath, loc)
+		return parseIndex(zipPath, loc, files, layout)
 	}
 	return recognizeServer(zipPath, files, layout, outer)
 }
 
 // parseIndex 按找到的那份清单解析整合包。
-func parseIndex(zipPath string, loc *indexLoc) (*Pack, error) {
+func parseIndex(zipPath string, loc *indexLoc, files []*zip.File, layout zipLayout) (*Pack, error) {
+	if layout.installedClient(files, loc.root) {
+		return nil, unrecognizedPackError()
+	}
 	if loc.kind == FormatMrpack {
 		return parseMrpack(zipPath, loc.file, loc.root)
 	}
@@ -157,7 +194,7 @@ func readZipFile(f *zip.File, out any) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(b, out)
+	return json.Unmarshal(bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf}), out)
 }
 
 // safeRelPath 校验整合包内文件路径，防目录穿越。
@@ -530,13 +567,12 @@ type overrideEntry struct {
 func overrideEntries(files []*zip.File, dirs []string) (ents []overrideEntry, total int64, err error) {
 	for _, prefix := range dirs {
 		for _, f := range files {
-			name := zipNameOf(f)
-			if !strings.HasPrefix(name, prefix+"/") || isZipDir(f, name) || !f.Mode().IsRegular() {
-				continue
-			}
-			rel, err := safeRelPath(strings.TrimPrefix(name, prefix+"/"))
+			rel, err := EntryRel(f, prefix)
 			if err != nil {
 				return nil, 0, err
+			}
+			if rel == "" {
+				continue
 			}
 			size := int64(f.UncompressedSize64)
 			if size < 0 || total+size < total {
@@ -599,7 +635,21 @@ func ExtractOverrides(p *Pack, destDir string, writeFile func(rel string, r io.R
 		if err != nil {
 			return err
 		}
-		werr := writeFile(e.rel, io.LimitReader(rc, e.size+1))
+		var werr error
+		r := io.LimitReader(rc, e.size+1)
+		if want := p.OverrideHashes[winname.Fold(e.rel)]; want != "" {
+			h := sha1.New()
+			tee := io.TeeReader(r, h)
+			werr = writeFile(e.rel, tee)
+			if werr == nil {
+				_, werr = io.Copy(io.Discard, tee)
+			}
+			if werr == nil && !strings.EqualFold(want, hex.EncodeToString(h.Sum(nil))) {
+				werr = fmt.Errorf("整合包文件校验失败：%s", e.rel)
+			}
+		} else {
+			werr = writeFile(e.rel, r)
+		}
 		rc.Close()
 		if werr != nil {
 			return werr

@@ -17,6 +17,10 @@ import (
 
 // AnalyzeJar 看一个 jar：声明、名单、class 和 mixin。打不开的 jar 留着（结论是「拿不准」），同时返回错误。
 func AnalyzeJar(ctx context.Context, path string, relPath string, hint *IndexHint) (ModReport, error) {
+	return AnalyzeOptions{}.analyzeJar(ctx, path, relPath, hint)
+}
+
+func (opts AnalyzeOptions) analyzeJar(ctx context.Context, path string, relPath string, hint *IndexHint) (ModReport, error) {
 	if err := ctx.Err(); err != nil {
 		return ModReport{}, err
 	}
@@ -45,8 +49,7 @@ func AnalyzeJar(ctx context.Context, path string, relPath string, hint *IndexHin
 		return rep, err
 	}
 	defer zr.Close()
-	meta, idx := parseJar(zr.File, base, relPath, size, 0)
-	sig := scanJarSignals(idx, meta)
+	meta, sig := opts.parseJar(zr.File, base, relPath, size, 0)
 	return classifySingle(meta, sig, hint), nil
 }
 
@@ -125,7 +128,7 @@ func AnalyzeFiles(ctx context.Context, files []ModInput, opts AnalyzeOptions) (*
 					if hint == nil {
 						hint = lookupHint(opts.IndexHints, in.RelPath, filepath.Base(in.Path))
 					}
-					rep, _ := AnalyzeJar(ctx, in.Path, in.RelPath, hint)
+					rep, _ := opts.analyzeJar(ctx, in.Path, in.RelPath, hint)
 					reports[i] = rep
 				}
 			}()
@@ -194,6 +197,15 @@ func classifySingleCore(meta ModMetadata, sig ScanSignals, hint *IndexHint) ModR
 		Disposition: DispositionKeep,
 		Confidence:  "medium",
 		Layer:       LayerDefaultKeep,
+	}
+
+	// 这是入口声明决定的加载失败。其他入口的服务端内容或整包依赖不能使该类重新可用。
+	if sig.legacyClientEntry {
+		rep.Disposition = DispositionClientOnly
+		rep.Confidence = "high"
+		rep.Layer = LayerL1
+		rep.Reasons = append(rep.Reasons, "旧版 Forge 需要加载标有 @SideOnly(CLIENT) 的模组入口")
+		return rep
 	}
 
 	// Effective server data check: ignore nested-only tag data (e.g. embedded client API tags)
@@ -441,7 +453,7 @@ func resolveDependencyGraph(reports []ModReport) {
 				continue
 			}
 			for _, d := range reports[i].Meta.Deps {
-				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || isBuiltinLoaderID(d.ID) {
+				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || IsBuiltinLoaderID(d.ID) {
 					continue
 				}
 				for _, pIdx := range lookupProviders(providers, d.ID) {
@@ -478,7 +490,7 @@ func resolveDependencyGraph(reports []ModReport) {
 				continue
 			}
 			for _, d := range reports[i].Meta.Deps {
-				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || isBuiltinLoaderID(d.ID) {
+				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || IsBuiltinLoaderID(d.ID) {
 					continue
 				}
 				provs := lookupProviders(providers, d.ID)
@@ -512,7 +524,7 @@ func resolveDependencyGraph(reports []ModReport) {
 		for i := range reports {
 			consumerName := displayID(reports[i].Meta)
 			for _, d := range reports[i].Meta.Deps {
-				if d.Kind != "" || isBuiltinLoaderID(d.ID) {
+				if d.Kind != "" || IsBuiltinLoaderID(d.ID) {
 					continue
 				}
 				for _, pIdx := range lookupProviders(providers, d.ID) {
@@ -624,7 +636,7 @@ func buildPackWarnings(reports []ModReport) []PackWarning {
 		}
 		if r.Disposition == DispositionKeep {
 			for _, d := range r.Meta.Deps {
-				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || isBuiltinLoaderID(d.ID) {
+				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || IsBuiltinLoaderID(d.ID) {
 					continue
 				}
 				provs := lookupProviders(providers, d.ID)

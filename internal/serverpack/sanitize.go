@@ -73,7 +73,7 @@ var modsJunkDirs = map[string]string{
 	"mcef-cache":     "MCEF 浏览器的缓存",
 }
 
-// rootJunkFiles 游戏目录根上去掉的文件（小写）。manifest.json、modrinth.index.json 留在产物里会让导入把它认成客户端整合包。
+// rootJunkFiles 游戏目录根上去掉的文件（小写）。整合包清单留在产物里会干扰服务端包的识别。
 var rootJunkFiles = map[string]string{
 	"hmclversion.cfg":         "HMCL 启动器的记录",
 	"pcl.ini":                 "PCL 启动器的设置",
@@ -89,6 +89,8 @@ var rootJunkFiles = map[string]string{
 	"modlist.html":            "启动器导出的模组列表",
 	"modrinth.index.json":     "Modrinth 整合包的清单（留着会被当成客户端整合包）",
 	"manifest.json":           "CurseForge 整合包的清单（留着会被当成客户端整合包）",
+	"mcbbs.packmeta":          "MCBBS 整合包的清单（留着会被当成客户端整合包）",
+	"server-manifest.json":    "HMCL 更新包的清单（留着会被当成客户端整合包）",
 	"mmc-pack.json":           "MultiMC 的实例记录",
 	"instance.cfg":            "MultiMC 的实例设置",
 }

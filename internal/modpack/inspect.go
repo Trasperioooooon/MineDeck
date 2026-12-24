@@ -41,67 +41,42 @@ func InspectScan(p *Pack) ScanExtra {
 	}
 	defer zr.Close()
 
-	// 准备候选图标路径（越靠前优先级越高）
-	iconCandidates := []string{
-		joinRoot(p.Root, "server-icon.png"),
-		joinRoot(p.Root, "icon.png"),
-	}
-	for _, ov := range p.OverrideDirs {
-		iconCandidates = append(iconCandidates, joinRoot(ov, "server-icon.png"))
-	}
-	iconRank := map[string]int{}
-	for idx, cand := range iconCandidates {
-		iconRank[strings.ToLower(cand)] = idx
-	}
-	bestIconRank := len(iconCandidates) + 1
+	// 根目录的服务器图标和整合包图标优先，其次按覆盖目录顺序选择。
+	bestIconRank := len(p.OverrideDirs) + 2
 	var bestIconFile *zip.File
-
-	// 覆盖目录前缀集合
-	ovPrefixes := make([]string, 0, len(p.OverrideDirs))
-	for _, ov := range p.OverrideDirs {
-		if ov != "" {
-			ovPrefixes = append(ovPrefixes, strings.ToLower(ov)+"/")
+	considerIcon := func(f *zip.File, rank int) {
+		if rank < bestIconRank {
+			bestIconRank, bestIconFile = rank, f
 		}
-	}
-
-	rootPrefix := ""
-	if p.Root != "" {
-		rootPrefix = p.Root + "/"
 	}
 	dirCounts := map[string]int{}
 	var rootFiles []string
 	seenRootFile := map[string]bool{}
 
 	for _, f := range zr.File {
-		name := zipNameOf(f)
-		if name == "" || isZipDir(f, name) {
+		rel, err := EntryRel(f, p.Root)
+		if err != nil || rel == "" {
 			continue
 		}
-		low := strings.ToLower(name)
-		if r, ok := iconRank[low]; ok && r < bestIconRank {
-			bestIconRank = r
-			bestIconFile = f
+		lowRel := strings.ToLower(rel)
+		switch lowRel {
+		case "server-icon.png":
+			considerIcon(f, 0)
+		case "icon.png":
+			considerIcon(f, 1)
 		}
-		for _, pref := range ovPrefixes {
-			if strings.HasPrefix(low, pref) {
+		for i, ov := range p.OverrideDirs {
+			if dest, err := EntryRel(f, ov); err == nil && dest != "" {
 				extra.OverridesCount++
+				if strings.EqualFold(dest, "server-icon.png") {
+					considerIcon(f, 2+i)
+				}
 				break
 			}
 		}
 		if p.Format != FormatServer {
 			continue
 		}
-		rel := name
-		if rootPrefix != "" {
-			if !strings.HasPrefix(name, rootPrefix) {
-				continue
-			}
-			rel = strings.TrimPrefix(name, rootPrefix)
-		}
-		if rel == "" {
-			continue
-		}
-		lowRel := strings.ToLower(rel)
 		switch lowRel {
 		case "server.properties":
 			extra.HasServerProps = true

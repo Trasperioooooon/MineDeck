@@ -30,6 +30,7 @@ type annSpec struct {
 	desc   string
 	enumKV map[string][2]string // key -> [enumTypeDesc, constName]
 	strKV  map[string]string
+	boolKV map[string]bool
 	clsArr map[string][]string // key -> []classDesc
 	strArr map[string][]string // key -> []string
 }
@@ -102,7 +103,7 @@ func (cb *classBuilder) build() []byte {
 		_ = binary.Write(&ab, binary.BigEndian, uint16(len(anns)))
 		for _, a := range anns {
 			_ = binary.Write(&ab, binary.BigEndian, addUtf8(a.desc))
-			pairCount := len(a.enumKV) + len(a.strKV) + len(a.clsArr) + len(a.strArr)
+			pairCount := len(a.enumKV) + len(a.strKV) + len(a.boolKV) + len(a.clsArr) + len(a.strArr)
 			_ = binary.Write(&ab, binary.BigEndian, uint16(pairCount))
 			for k, ev := range a.enumKV {
 				_ = binary.Write(&ab, binary.BigEndian, addUtf8(k))
@@ -114,6 +115,16 @@ func (cb *classBuilder) build() []byte {
 				_ = binary.Write(&ab, binary.BigEndian, addUtf8(k))
 				ab.WriteByte('s')
 				_ = binary.Write(&ab, binary.BigEndian, addUtf8(sv))
+			}
+			for k, v := range a.boolKV {
+				_ = binary.Write(&ab, binary.BigEndian, addUtf8(k))
+				ab.WriteByte('Z')
+				var n uint16
+				if v {
+					n = 1
+				}
+				items = append(items, cpItem{tag: 3, i2: n})
+				_ = binary.Write(&ab, binary.BigEndian, uint16(len(items)-1))
 			}
 			for k, ca := range a.clsArr {
 				_ = binary.Write(&ab, binary.BigEndian, addUtf8(k))
@@ -169,7 +180,7 @@ func (cb *classBuilder) build() []byte {
 			buf.WriteString(it.s)
 		case 7:
 			_ = binary.Write(&buf, binary.BigEndian, it.i1)
-		case 10, 12:
+		case 3, 10, 12:
 			_ = binary.Write(&buf, binary.BigEndian, it.i1)
 			_ = binary.Write(&buf, binary.BigEndian, it.i2)
 		}
@@ -259,6 +270,72 @@ func TestClassFileParser(t *testing.T) {
 	}
 	if !pc.HasMixinAnnotation || len(pc.MixinTargets) != 2 {
 		t.Fatalf("expected 2 mixin targets, got %v", pc.MixinTargets)
+	}
+}
+
+func TestLegacyForgeSideOnlyMod(t *testing.T) {
+	mod := annSpec{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"modid": "voice"}}
+	gui := annSpec{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"modid": "voice_gui"}}
+	clientOnly, common := gui, gui
+	clientOnly.boolKV = map[string]bool{"clientSideOnly": true}
+	common.boolKV = map[string]bool{"clientSideOnly": false}
+	side := func(value string) annSpec {
+		return annSpec{desc: "Lnet/minecraftforge/fml/relauncher/SideOnly;", enumKV: map[string][2]string{"value": {"Lnet/minecraftforge/fml/relauncher/Side;", value}}}
+	}
+	for _, tc := range []struct {
+		name         string
+		main, helper []annSpec
+		client       bool
+		helperRef    string
+	}{
+		{"客户端主类", []annSpec{mod, side("CLIENT")}, nil, true, ""},
+		{"仅主入口标为客户端", []annSpec{mod, side("CLIENT")}, []annSpec{gui}, true, ""},
+		{"子入口引用服务端类", []annSpec{mod, side("CLIENT")}, []annSpec{gui}, true, "net/minecraft/server/dedicated/DedicatedServer"},
+		{"子入口由加载器跳过", []annSpec{mod}, []annSpec{clientOnly, side("CLIENT")}, false, ""},
+		{"跳过的子入口引用客户端类", []annSpec{mod}, []annSpec{clientOnly, side("CLIENT")}, false, "net/minecraft/client/Minecraft"},
+		{"仅子模组标为客户端", []annSpec{mod}, []annSpec{gui, side("CLIENT")}, true, ""},
+		{"子入口显式声明两端加载", []annSpec{mod}, []annSpec{side("CLIENT"), common}, true, ""},
+		{"跳过子入口仍需加载主入口", []annSpec{mod, side("CLIENT")}, []annSpec{clientOnly, side("CLIENT")}, true, ""},
+		{"两个模组都标为客户端", []annSpec{mod, side("CLIENT")}, []annSpec{gui, side("CLIENT")}, true, ""},
+		{"仅辅助类标为客户端", []annSpec{mod}, []annSpec{side("CLIENT")}, false, ""},
+		{"服务端主类", []annSpec{side("SERVER"), mod}, nil, false, ""},
+		{"只有模组声明", []annSpec{mod}, nil, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			helper := classBuilder{major: 52, thisClass: "example/Helper", visAnns: tc.helper}
+			if tc.helperRef != "" {
+				helper.cpClasses = []string{tc.helperRef}
+			}
+			jar := writeTestJar(t, t.TempDir(), "voice.jar", map[string][]byte{
+				"mcmod.info":           []byte(`[{"modid":"voice","version":"1"}]`),
+				"example/Voice.class":  (&classBuilder{major: 52, thisClass: "example/Voice", visAnns: tc.main}).build(),
+				"example/Helper.class": helper.build(),
+			})
+			r, err := AnalyzeJar(context.Background(), jar, "", nil)
+			if err != nil || r.DefaultDisable() != tc.client || (r.Group() == GroupClient) != tc.client {
+				t.Fatalf("客户端判定错误：%v %v %v", r.Group(), r.Reasons, err)
+			}
+		})
+	}
+}
+
+func TestLegacyForgeModAnnotation(t *testing.T) {
+	dir := t.TempDir()
+	writeTestJar(t, dir, "legacy.jar", map[string][]byte{
+		"META-INF/mods.toml": []byte("[[mods]]\nmodId=\"modern\"\n[[dependencies.modern]]\nmodId=\"minecraft\"\nmandatory=true\nversionRange=\"[1.14.4]\"\n"),
+		"example/Legacy.class": (&classBuilder{major: 52, thisClass: "example/Legacy", visAnns: []annSpec{
+			{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"modid": "legacy"}},
+		}}).build(),
+	})
+	for _, legacy := range []bool{true, false} {
+		r, err := AnalyzeDir(context.Background(), dir, AnalyzeOptions{Loader: "forge", LegacyForge: legacy})
+		if err != nil || len(r.Mods) != 1 {
+			t.Fatalf("读取模组失败：%v %v", r, err)
+		}
+		m := r.Mods[0].Meta
+		if legacy && (m.ID != "legacy" || len(m.Deps) != 0) || !legacy && (m.ID != "modern" || len(m.Deps) != 1) {
+			t.Errorf("应按 Forge 版本选择声明：legacy=%t %+v", legacy, m)
+		}
 	}
 }
 
@@ -884,6 +961,41 @@ func TestExtraDeclarationsReachClassification(t *testing.T) {
 	}
 	if len(rep.Meta.Deps) != 1 || rep.Meta.Deps[0].ID != "qsl" || !slices.Contains(rep.Meta.Mixins, "qm.mixins.json") {
 		t.Errorf("Quilt 的依赖和 mixin：%+v", rep.Meta)
+	}
+}
+
+func TestTargetLoaderClientSignals(t *testing.T) {
+	for _, target := range []struct{ loader, descriptor, wantLoader string }{
+		{"forge", "META-INF/mods.toml", "forge"},
+		{"neoforge", "META-INF/neoforge.mods.toml", "neoforge"},
+		{"neoforge", "META-INF/mods.toml", "forge"},
+	} {
+		for _, tc := range []struct{ name, signal string }{
+			{"environment", `"environment":"client"`},
+			{"entrypoint", `"entrypoints":{"client":["example.Hud"]}`},
+			{"mixin", `"mixins":[{"config":"configs/hud.json","environment":"client"}]`},
+		} {
+			t.Run(target.loader+"/"+target.wantLoader+"/"+tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				writeTestJar(t, dir, "dual.jar", map[string][]byte{
+					target.descriptor:  []byte("[[mods]]\nmodId=\"hud\"\nversion=\"1\"\n[[dependencies.hud]]\nmodId=\"minecraft\"\nmandatory=true\n"),
+					"fabric.mod.json":  []byte(`{"id":"fab_hud","version":"2","provides":["fab_api"],"depends":{"fab_lib":"*"},` + tc.signal + `}`),
+					"configs/hud.json": []byte(`{"mixins":["Overlay"]}`),
+				})
+				pack, err := AnalyzeDir(context.Background(), dir, AnalyzeOptions{Loader: target.loader})
+				if err != nil || len(pack.Mods) != 1 {
+					t.Fatalf("读取模组失败：%v %v", pack, err)
+				}
+				r := pack.Mods[0]
+				m := r.Meta
+				if m.Loader != target.wantLoader || m.ID != "hud" || m.Version != "1" || len(m.Also) != 0 || len(m.Deps) != 1 || m.Deps[0].ID != "minecraft" {
+					t.Errorf("模组身份和依赖应取自目标加载器：%+v", m)
+				}
+				if r.Group() != GroupClient || !r.DefaultDisable() {
+					t.Errorf("应判为仅客户端并默认禁用，实际为 %s", r.Group())
+				}
+			})
+		}
 	}
 }
 

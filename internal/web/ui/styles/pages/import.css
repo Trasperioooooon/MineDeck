@@ -27,6 +27,13 @@
   gap: var(--gap-col);
 }
 
+.imp-client-actions {
+  display: flex;
+  justify-content: center;
+  gap: var(--sp-10);
+  flex-wrap: wrap;
+}
+
 /* 虚线拖放/选择框 */
 .imp-dz {
   flex: 1;
