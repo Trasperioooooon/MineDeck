@@ -675,6 +675,34 @@ func TestPlanWorldRestoreBackslashLevelName(t *testing.T) {
 	}
 }
 
+// 现在的世界名就带着反斜杠。Windows 上它是分隔符；Linux、Mac 上是名字的一部分，世界文件夹就叫 worlds\main。
+// 删旧世界、备份、解压要落在同一个文件夹，不然旧世界删了，备份却解到了别处。
+func TestRestoreIntoLevelNameWithBackslash(t *testing.T) {
+	const folder = `worlds\main`
+	m, dir := tempInstance(t)
+	if err := os.RemoveAll(filepath.Join(dir, "world")); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, dir, map[string]string{"server.properties": `level-name=worlds\\main` + "\n", folder + "/level.dat": "current"})
+	own, err := m.CreateBackup("s", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	level := filepath.Join(dir, folder, "level.dat")
+	for file, want := range map[string]string{own: "current", putBackup(t, map[string]string{"worlds/main/level.dat": "Windows 上打的包"}): "Windows 上打的包"} {
+		writeTree(t, dir, map[string]string{folder + "/level.dat": "之后又玩了一阵"})
+		if err := m.RestoreBackup("s", file); err != nil {
+			t.Fatalf("%s：%v", file, err)
+		}
+		if got := readFile(t, level); got != want {
+			t.Errorf("%s：世界应是 %q，实际 %q", file, want, got)
+		}
+		if tree := restoredTree(t, dir); len(tree) != 2 {
+			t.Errorf("%s：不该在别处多出文件：%q", file, tree)
+		}
+	}
+}
+
 // 最后一道兜底：主世界里一个文件都没取到，不管前面怎么认出来的都不还原。不然旧世界整个删掉，却什么也没解出来。
 func TestTakeRefusesWorldWithoutFiles(t *testing.T) {
 	p, err := readBackupPack(packFiles(t, map[string]string{"world/": "", "world/region/": "", "world_nether/level.dat": "n", "ops.json": "[]"}))

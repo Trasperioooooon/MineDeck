@@ -901,11 +901,11 @@ type restoreEntry struct {
 	checkSelf bool
 }
 
-// wholePack 整个包原样解：每一项落到它在包里的路径。
+// wholePack 整个包原样解：每一项落到它在包里的路径，反斜杠按分隔符算。
 func wholePack(files []*zip.File) []restoreEntry {
 	out := make([]restoreEntry, len(files))
 	for k, f := range files {
-		out[k] = restoreEntry{f: f, name: f.Name, dir: f.FileInfo().IsDir()}
+		out[k] = restoreEntry{f: f, name: strings.ReplaceAll(f.Name, "\\", "/"), dir: f.FileInfo().IsDir()}
 	}
 	return out
 }
@@ -934,7 +934,9 @@ func checkBackupTargetPath(cleanDest, realDest string, e restoreEntry) (string, 
 	if e.f.Mode()&fs.ModeSymlink != 0 {
 		return "", fmt.Errorf("备份内含符号链接: %s", e.f.Name)
 	}
-	rel := filepath.FromSlash(strings.ReplaceAll(e.name, "\\", "/"))
+	// 反斜杠不在这里换成斜杠，包里的路径在前面已经换过（packPath、wholePack）：还原世界时 e.name 开头是现在的世界名，
+	// Linux、Mac 上世界名里可以有反斜杠，换掉的话就和删旧世界时用的不是同一个文件夹了
+	rel := filepath.FromSlash(e.name)
 	target := filepath.Join(cleanDest, rel)
 	if target == cleanDest || !strings.HasPrefix(target, cleanDest+string(os.PathSeparator)) {
 		return "", fmt.Errorf("备份内含非法路径: %s", e.f.Name)
