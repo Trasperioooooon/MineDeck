@@ -143,12 +143,24 @@ func packDir(p string) string {
 	return p[:max(strings.LastIndexByte(p, '/'), 0)]
 }
 
+// isWorld 文件夹 k 是不是一个世界：直接有 level.dat，或者有放区块的 region（26.1 起是 dimensions）。没有 level.dat 的是还没存过盘，
+// 或者 level.dat 丢了。不能只看有没有这个文件夹：外面那一层服务器文件夹也可能正好和世界同名，主世界也可能只剩数据包。
+//
+// server.properties 和 eula.txt 都在的是服务器文件夹，里面就算误放了 level.dat、region 也不算。只有 server.properties 的
+// 说不准，照算：地图作者会把它放在世界里，让人照着设（见 insideWorld）。
+func (p *backupPack) isWorld(k string) bool {
+	if p.props[k] != nil && p.eula[k] {
+		return false
+	}
+	_, saved := p.levels[k]
+	return saved || p.dirs[k+"/REGION"] || p.dirs[k+"/DIMENSIONS"]
+}
+
 // pickWorld 认出该还原哪个世界，返回它在包里的文件夹。先按名字找，都不在包里时，包里恰好只有一个世界的就是它。名字依次是：
 //  1. 包里的 server.properties 写的世界（见 packedLevel）：打包时在用的就是它；
 //  2. 现在的世界名：MineDeck 自己做的备份，没改过名字的都在这一步认出来。
 //
-// 名字只跟认出来的世界比（见 worlds）：level-name 写着 world_nether、包里又有 world 的，不能把下界当成主世界。
-// 正好对上一个单独的下界、末地的照用：原版的世界也可以起这样的名字。
+// 名字正好对上一个单独的下界、末地的照用：原版的世界也可以起这样的名字。
 func (p *backupPack) pickWorld(level string) (string, error) {
 	worlds, dims := p.worlds()
 	names := []string{level}
@@ -161,11 +173,11 @@ func (p *backupPack) pickWorld(level string) (string, error) {
 				return w, nil
 			}
 		}
-		if !p.hasChunks(name) {
-			continue
+		if !p.isWorld(winname.Fold(name)) {
+			continue // 不在包里，看下一个名字
 		}
-		// 名字对得上，只是没有 level.dat（还没存过盘，或者 level.dat 丢了）：包里没有别的世界就用它；
-		// 有的话不能拿别的顶替它，哪怕那一个和现在的世界同名
+		// 在包里，却没有列成候选：没有 level.dat，或者是别的世界的下界、末地，或者套在别的世界里面。
+		// 包里没有别的世界就用它；有的话不能拿别的顶替它，哪怕那一个和现在的世界同名
 		if len(worlds) > 0 {
 			return "", errSeveralWorlds(append(worlds, name)...)
 		}
@@ -183,17 +195,6 @@ func (p *backupPack) pickWorld(level string) (string, error) {
 	}
 	return "", errors.New("备份里没有找到世界，没有还原")
 }
-
-// hasChunks 文件夹 dir 里直接有放区块的 region，或者 26.1 起的 dimensions：没有 level.dat 时靠这个认世界。
-// 不能只看有没有这个文件夹：外面那一层服务器文件夹也可能正好和世界同名。
-func (p *backupPack) hasChunks(dir string) bool {
-	k := winname.Fold(dir)
-	return !p.isServer(k) && (p.dirs[k+"/REGION"] || p.dirs[k+"/DIMENSIONS"])
-}
-
-// isServer 文件夹 k 是不是服务器文件夹：server.properties 和 eula.txt 都在。里面就算误放了 level.dat、region，也不是世界。
-// 只有 server.properties 的说不准：地图作者会把它放在世界里，让人照着设（见 insideWorld）。
-func (p *backupPack) isServer(k string) bool { return p.props[k] != nil && p.eula[k] }
 
 func errSeveralWorlds(names ...string) error {
 	shown := make([]string, len(names))
@@ -238,15 +239,15 @@ func (p *backupPack) onlyTop() string {
 
 // worlds 按装着 level.dat 的文件夹认出包里有哪几个世界（包里的写法；"" 是包的最外层）：
 //   - 套在别的世界里面的不算，那是玩家、模组在世界里放的副本；
-//   - X_nether、X_the_end 算进 X，X 自己没有 level.dat 也算。包里没有 X 的，是单独的下界、末地，另放进 dims。
+//   - X_nether、X_the_end 算进 X，X 自己没有 level.dat、只有区块的也算。包里没有 X 的，是单独的下界、末地，另放进 dims。
 func (p *backupPack) worlds() (worlds, dims []string) {
 	found := map[string]bool{}
 	for _, k := range slices.Sorted(maps.Keys(p.levels)) { // 排好序：报错里列出来的先后每次都一样
-		if p.isServer(k) || p.insideWorld(k) {
+		if !p.isWorld(k) || p.insideWorld(k) {
 			continue
 		}
 		name, main := p.levels[k], mainWorldOf(k)
-		if main != k && !p.dirs[main] {
+		if !p.isWorld(main) {
 			dims = append(dims, name)
 			continue
 		}
@@ -276,13 +277,13 @@ func mainWorldOf(k string) string {
 
 // insideWorld 文件夹 k 是不是套在包里另一个世界（或者它的下界、末地文件夹）里面。
 //
-// 外面那一层既有 level.dat 又有 server.properties 的，也可能是误放了 level.dat 的服务器文件夹，里面套着的才是世界。
+// 外面那一层是世界、又有 server.properties 的，也可能是误放了地图的服务器文件夹，里面套着的才是世界。
 // 这种不算套在里面：两边都当世界列出来，名字对不上时按有好几个世界办，不会拿整个服务器文件夹去换掉现在的世界。
 func (p *backupPack) insideWorld(k string) bool {
 	for k != "" {
 		k = packDir(k)
 		for _, w := range []string{k, mainWorldOf(k)} {
-			if _, ok := p.levels[w]; ok && p.props[w] == nil {
+			if p.isWorld(w) && p.props[w] == nil {
 				return true
 			}
 		}
