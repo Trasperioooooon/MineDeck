@@ -68,51 +68,65 @@ func (idx jarFileIndex) readText(name string) (string, bool) {
 	return strings.TrimPrefix(string(b), "\xef\xbb\xbf"), true
 }
 
-// descriptors 只把目标加载器会读的声明和清单交给 modinfo。没有对应声明时仍按原规则识别，供复查提示装错加载器。
-func (idx jarFileIndex) descriptors(loader string) []*zip.File {
+// modInfo 按目标加载器取模组身份和依赖，分类时仍看整个 jar，避免丢掉另一份声明中的客户端线索。
+func (idx jarFileIndex) modInfo(loader, fileName string, size int64) (identity, clues modinfo.Mod) {
+	fabric := idx.files["fabric.mod.json"]
+	forge := idx.files["META-INF/mods.toml"]
+	neo := idx.files["META-INF/neoforge.mods.toml"]
 	var desc *zip.File
 	switch loader {
 	case "fabric":
-		desc = idx.files["fabric.mod.json"]
+		desc = fabric
 	case "forge":
-		desc = idx.files["META-INF/mods.toml"]
+		desc = forge
 	case "neoforge":
-		desc = idx.files["META-INF/neoforge.mods.toml"]
+		desc = neo
 		if desc == nil {
-			desc = idx.files["META-INF/mods.toml"]
+			desc = forge
 		}
 	}
 	if desc == nil {
-		return idx.list
+		// 没有对应声明时仍按原规则识别，供复查提示装错加载器。
+		all := modinfo.FromZip(idx.list, fileName, size)
+		return all, all
 	}
 	files := []*zip.File{desc}
 	if mf := idx.files["META-INF/MANIFEST.MF"]; mf != nil {
 		files = append(files, mf)
 	}
-	return files
+	identity = modinfo.FromZip(files, fileName, size)
+	for _, other := range []*zip.File{fabric, forge, neo} {
+		if other != nil && other != desc {
+			return identity, modinfo.FromZip(idx.list, fileName, size)
+		}
+	}
+	return identity, identity
 }
 
 // parseJar 读一个 jar 的声明：模组描述交给 modinfo，这里补上老式 coremod、mixin 配置的内容和 jar 里套的 jar。
 func (opts AnalyzeOptions) parseJar(list []*zip.File, fileName, relPath string, size int64, depth int) (ModMetadata, ScanSignals) {
 	idx := indexZipFiles(list)
-	mi := modinfo.FromZip(idx.descriptors(opts.Loader), fileName, size)
-	// 模组页看的那几项，加上模组页不看、分类要看的 Extra*（mods.toml 旁边那份 fabric.mod.json、quilt.mod.json 里的）
-	env := mi.Env
+	mi, clues := idx.modInfo(opts.Loader, fileName, size)
+	env := clues.Env
 	if env == "" {
-		env = mi.ExtraEnv
+		env = clues.ExtraEnv
 	}
 	m := ModMetadata{
 		File: fileName, RelPath: relPath, Size: size, Disabled: mi.Disabled,
-		Loader: mi.Loader, ID: mi.ID, Name: mi.Name, Version: mi.Version, Env: strings.ToLower(strings.TrimSpace(env)),
-		ClientSideOnly: mi.ClientSideOnly, DisplayTest: mi.DisplayTest,
-		Also: append([]string(nil), mi.Also...), Deps: append(append([]Dep(nil), mi.Deps...), mi.ExtraDeps...), Entrypoints: mi.Entrypoints,
-		Mixins: append([]string(nil), mi.Mixins...),
-		Err:    mi.Err,
+		Loader: mi.Loader, ID: mi.ID, Name: mi.Name, Version: mi.Version, Err: mi.Err,
+		Also: append([]string(nil), mi.Also...),
+		Deps: append(append([]Dep(nil), mi.Deps...), mi.ExtraDeps...),
+
+		Env:            strings.ToLower(strings.TrimSpace(env)),
+		ClientSideOnly: clues.ClientSideOnly,
+		DisplayTest:    clues.DisplayTest,
+		Entrypoints:    clues.Entrypoints,
+		Mixins:         append([]string(nil), clues.Mixins...),
 	}
 	for _, a := range mi.ExtraAlso {
 		m.Also = appendUnique(m.Also, a)
 	}
-	for _, c := range mi.ExtraMixins {
+	for _, c := range clues.ExtraMixins {
 		m.Mixins = appendUnique(m.Mixins, c)
 	}
 	manifest, _ := idx.readText("META-INF/MANIFEST.MF")
@@ -170,7 +184,7 @@ func (opts AnalyzeOptions) parseJar(list []*zip.File, fileName, relPath string, 
 			continue
 		}
 		mc := parseMixinConfigJSON(clean, raw)
-		if env := mi.MixinEnv[clean]; env != "" && mc.Env == "" {
+		if env := clues.MixinEnv[clean]; env != "" && mc.Env == "" {
 			mc.Env = env
 		}
 		m.MixinConfigs = append(m.MixinConfigs, mc)

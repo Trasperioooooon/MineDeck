@@ -66,7 +66,8 @@ func importWorldProps(ctx context.Context, pack *modpack.Pack, req *inst.CreateR
 			p.Set("enforce-secure-profile", "false")
 		}
 	}
-	path, err := copyWithWorldProps(ctx, pack.ZipPath, zr.File, props, p.Bytes())
+	data := append([]byte(inst.ImportWorldPropsMarker+"\n"), p.Bytes()...)
+	path, err := copyWithWorldProps(ctx, pack.ZipPath, zr.File, props, data)
 	if err != nil {
 		return false, err
 	}

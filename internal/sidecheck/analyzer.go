@@ -444,7 +444,7 @@ func resolveDependencyGraph(reports []ModReport) {
 				continue
 			}
 			for _, d := range reports[i].Meta.Deps {
-				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || isBuiltinLoaderID(d.ID) {
+				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || IsBuiltinLoaderID(d.ID) {
 					continue
 				}
 				for _, pIdx := range lookupProviders(providers, d.ID) {
@@ -481,7 +481,7 @@ func resolveDependencyGraph(reports []ModReport) {
 				continue
 			}
 			for _, d := range reports[i].Meta.Deps {
-				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || isBuiltinLoaderID(d.ID) {
+				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || IsBuiltinLoaderID(d.ID) {
 					continue
 				}
 				provs := lookupProviders(providers, d.ID)
@@ -515,7 +515,7 @@ func resolveDependencyGraph(reports []ModReport) {
 		for i := range reports {
 			consumerName := displayID(reports[i].Meta)
 			for _, d := range reports[i].Meta.Deps {
-				if d.Kind != "" || isBuiltinLoaderID(d.ID) {
+				if d.Kind != "" || IsBuiltinLoaderID(d.ID) {
 					continue
 				}
 				for _, pIdx := range lookupProviders(providers, d.ID) {
@@ -627,7 +627,7 @@ func buildPackWarnings(reports []ModReport) []PackWarning {
 		}
 		if r.Disposition == DispositionKeep {
 			for _, d := range r.Meta.Deps {
-				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || isBuiltinLoaderID(d.ID) {
+				if !d.Required || d.Kind != "" || d.Side == "CLIENT" || IsBuiltinLoaderID(d.ID) {
 					continue
 				}
 				provs := lookupProviders(providers, d.ID)

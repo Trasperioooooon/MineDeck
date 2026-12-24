@@ -264,6 +264,7 @@ func TestClassFileParser(t *testing.T) {
 
 func TestLegacyForgeSideOnlyMod(t *testing.T) {
 	mod := annSpec{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"modid": "voice"}}
+	gui := annSpec{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"modid": "voice_gui"}}
 	side := func(value string) annSpec {
 		return annSpec{desc: "Lnet/minecraftforge/fml/relauncher/SideOnly;", enumKV: map[string][2]string{"value": {"Lnet/minecraftforge/fml/relauncher/Side;", value}}}
 	}
@@ -273,6 +274,8 @@ func TestLegacyForgeSideOnlyMod(t *testing.T) {
 		client       bool
 	}{
 		{"客户端主类", []annSpec{mod, side("CLIENT")}, nil, true},
+		{"仅子模组标为客户端", []annSpec{mod}, []annSpec{gui, side("CLIENT")}, false},
+		{"两个模组都标为客户端", []annSpec{mod, side("CLIENT")}, []annSpec{gui, side("CLIENT")}, true},
 		{"仅辅助类标为客户端", []annSpec{mod}, []annSpec{side("CLIENT")}, false},
 		{"服务端主类", []annSpec{side("SERVER"), mod}, nil, false},
 		{"只有模组声明", []annSpec{mod}, nil, false},
@@ -933,6 +936,41 @@ func TestExtraDeclarationsReachClassification(t *testing.T) {
 	}
 	if len(rep.Meta.Deps) != 1 || rep.Meta.Deps[0].ID != "qsl" || !slices.Contains(rep.Meta.Mixins, "qm.mixins.json") {
 		t.Errorf("Quilt 的依赖和 mixin：%+v", rep.Meta)
+	}
+}
+
+func TestTargetLoaderClientSignals(t *testing.T) {
+	for _, target := range []struct{ loader, descriptor, wantLoader string }{
+		{"forge", "META-INF/mods.toml", "forge"},
+		{"neoforge", "META-INF/neoforge.mods.toml", "neoforge"},
+		{"neoforge", "META-INF/mods.toml", "forge"},
+	} {
+		for _, tc := range []struct{ name, signal string }{
+			{"environment", `"environment":"client"`},
+			{"entrypoint", `"entrypoints":{"client":["example.Hud"]}`},
+			{"mixin", `"mixins":[{"config":"configs/hud.json","environment":"client"}]`},
+		} {
+			t.Run(target.loader+"/"+target.wantLoader+"/"+tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				writeTestJar(t, dir, "dual.jar", map[string][]byte{
+					target.descriptor:  []byte("[[mods]]\nmodId=\"hud\"\nversion=\"1\"\n[[dependencies.hud]]\nmodId=\"minecraft\"\nmandatory=true\n"),
+					"fabric.mod.json":  []byte(`{"id":"fab_hud","version":"2","provides":["fab_api"],"depends":{"fab_lib":"*"},` + tc.signal + `}`),
+					"configs/hud.json": []byte(`{"mixins":["Overlay"]}`),
+				})
+				pack, err := AnalyzeDir(context.Background(), dir, AnalyzeOptions{Loader: target.loader})
+				if err != nil || len(pack.Mods) != 1 {
+					t.Fatalf("读取模组失败：%v %v", pack, err)
+				}
+				r := pack.Mods[0]
+				m := r.Meta
+				if m.Loader != target.wantLoader || m.ID != "hud" || m.Version != "1" || len(m.Also) != 0 || len(m.Deps) != 1 || m.Deps[0].ID != "minecraft" {
+					t.Errorf("模组身份和依赖应取自目标加载器：%+v", m)
+				}
+				if r.Group() != GroupClient || !r.DefaultDisable() {
+					t.Errorf("应判为仅客户端并默认禁用，实际为 %s", r.Group())
+				}
+			})
+		}
 	}
 }
 

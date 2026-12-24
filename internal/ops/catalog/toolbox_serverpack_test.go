@@ -225,6 +225,9 @@ func TestImportConvertedWorldProps(t *testing.T) {
 				}
 				return
 			}
+			if !strings.HasPrefix(files["server.properties"], inst.ImportWorldPropsMarker+"\n") {
+				t.Fatal("导入副本未记录设置来源")
+			}
 			props := inst.JavaProps([]byte(files["server.properties"]))
 			if props["level-name"] != "Map" || props["online-mode"] != fmt.Sprint(tc.online) || props["allow-flight"] != fmt.Sprint(tc.flight) ||
 				!tc.online && props["enforce-secure-profile"] != "false" {

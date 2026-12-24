@@ -77,6 +77,9 @@ func planWarnings(info serverpack.PackInfo, mods []SPMod, choices map[string]boo
 	}
 	missing, stale, _ := modcart.CheckMods(enabled)
 	for _, d := range missing {
+		if sidecheck.IsBuiltinLoaderID(d.ID) {
+			continue
+		}
 		warn(d.File, "missing-dependency", fmt.Sprintf("%s 缺少必需前置 %s", d.RequiredBy, d.ID))
 	}
 	for _, d := range stale {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -97,6 +98,20 @@ func TestPackCheckNestedProviders(t *testing.T) {
 				t.Fatalf("应识别 Jar-in-Jar：%+v %v", v.Mods, v.Warnings)
 			}
 		})
+	}
+}
+
+func TestPackCheckBuiltinDependency(t *testing.T) {
+	s, v := checkPack(t, "1.20.4", "fabric-loader", "0.16.9", map[string][]byte{
+		"consumer.jar": spZip(t, map[string][]byte{"fabric.mod.json": []byte(`{"id":"consumer","depends":{"mixinextras":"*","extra_api":"*"}}`)}),
+		"api.jar":      spZip(t, map[string][]byte{"fabric.mod.json": []byte(`{"id":"extra_api"}`)}),
+	})
+	if len(v.Warnings) != 0 {
+		t.Errorf("加载器自带的前置无需单独安装：%v", v.Warnings)
+	}
+	ws, err := s.CheckServerPack(SPPlanReq{Session: v.ID, Choices: map[string]bool{"api.jar": true}})
+	if err != nil || len(ws) != 1 || ws[0].Code != "missing-dependency" || ws[0].File != "consumer.jar" || !strings.Contains(ws[0].Message, "extra_api") {
+		t.Fatalf("复查应只报告已禁用的前置：%v %v", ws, err)
 	}
 }
 
