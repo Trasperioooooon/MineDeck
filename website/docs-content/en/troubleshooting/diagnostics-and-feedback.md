@@ -25,7 +25,7 @@ For failures not covered by console error banners, collect the reproduction step
 
 ## Locating Full Log Files on Disk {#log-files}
 
-On the host PC, open the server's **「控制台」** (Console) tab: **「打开日志文件夹」** (Open Logs Folder) and **「打开崩溃报告文件夹」** (Open Crash Reports Folder) in the toolbar open the first two locations below, and **「打开服务器文件夹」** (Open Server Folder) in the header **「···」** menu opens the server folder itself (all host-only):
+On the Windows host PC, open the server's **「控制台」** (Console) tab: **「打开日志文件夹」** (Open Logs Folder) and **「打开崩溃报告文件夹」** (Open Crash Reports Folder) in the toolbar open the first two locations below, and **「打开服务器文件夹」** (Open Server Folder) in the header **「···」** menu opens the server folder itself (all host-only):
 
 | Entry / path | Contents | When useful |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ On the host PC, open the server's **「控制台」** (Console) tab: **「打开
 ## Submit a Crash Report or Feedback from the App {#in-app-report}
 
 > [!NOTE]
-> Not available in v3.5.0-beta.6 or earlier.
+> Starting with `v3.5.0`, you can submit crash reports and feedback from the app. If you use `v3.3.x`, visit the [Feedback page](/feedback/).
 
 Neither needs a GitHub account, and nothing is sent automatically: content leaves the PC only after you review it and click **「提交」** (Submit). Only the MineDeck author can read the original submission.
 
@@ -70,4 +70,4 @@ Include these four items in any bug report:
 1. **Steps taken**: Buttons clicked, server core, and Minecraft version.
 2. **Expected behavior**: What should have occurred.
 3. **Actual result**: Paste **「复制报错信息」** (Copy Error Info) output or attach relevant `latest.log` / `crash-reports` excerpts and screenshots.
-4. **System info**: Windows version (e.g., Windows 11) and current MineDeck version.
+4. For **system information**, include the operating system and version, along with the MineDeck version. On Linux, name the distribution.

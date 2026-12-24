@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-在窗口底部导航 **「新建服务器」** 页的第一步选择 **「导入整合包」**，可导入 Modrinth（`.mrpack`）、CurseForge（`.zip`）与现成服务端压缩包（`.zip`），单个上传文件上限为 **4 GiB**。导入整合包只能在运行 MineDeck 的电脑上操作。
+在窗口底部导航 **「新建服务器」** 页的第一步选择 **「导入整合包」**，可导入 Modrinth（`.mrpack`）、CurseForge（`.zip`）与现成服务端压缩包（`.zip`），单个上传文件上限为 **4 GiB**。Windows 版仅限在开服电脑上导入整合包。Linux 无界面版也允许远程管理员导入。
 
 - **Modrinth 整合包（`.mrpack`）**：自动识别核心、游戏版本并下载服务端文件，仅客户端使用的模组会自动跳过并在结果中列出。
 - **CurseForge 整合包（`.zip`）**：支持清单位于压缩包最外层或外层包名文件夹内（`整合包名/manifest.json`，最多识别三层单一套嵌），按类别分别写入 `mods`、`resourcepacks`、`shaderpacks` 与 `datapacks`。
@@ -31,7 +31,7 @@ draft: false
 
 CurseForge 官方接口下载文件要求提供 API Key：
 
-- 常导入 CurseForge 整合包时，可在 **「设置 → 下载与网络 → CurseForge API Key（选填）」** 申请并保存自己的 Key（使用 Windows DPAPI 本地加密保存）。
+- 常导入 CurseForge 整合包时，可在 **「设置 → 下载与网络 → CurseForge API Key（选填）」** 申请并保存自己的 Key（本地加密保存，Windows 版使用 DPAPI）。
 - **未填 Key 仍可执行导入**：识别结果会提示有多少个文件无法自动下载，并提供 **「去设置」** 入口；这些条目不会令整次导入失败，而是统一列进 **「没装上的文件」**（同时写入服务器文件夹的 `未解析模组清单.txt`）。
 - Modrinth `.mrpack` 不需要 API Key。
 

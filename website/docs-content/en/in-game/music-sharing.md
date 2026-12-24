@@ -17,7 +17,7 @@ draft: false
 
 > [!NOTE]
 > **Compatibility and Control Boundaries**
-> - **Supported cores & versions**: Supports **`NeoForge 1.20.5+`**, **`Forge 1.20.1+`**, and **`Mohist 1.20.1+`** only. `Fabric` and `Taiyitist` (formerly Banner) have no bridge mod and hide this tab under **「扩展」** (Extensions).
+> - **Supported cores & versions**: Music Sharing is available on Windows with **`NeoForge 1.20.5+`**, **`Forge 1.20.1+`**, and **`Mohist 1.20.1+`** only. `Fabric` and `Taiyitist` (formerly Banner) have no bridge mod and hide this tab under **「扩展」** (Extensions).
 > - **Network compatibility**: Multi-client playback over OpenFrp UDP voice relays remains under ongoing real-world verification.
 > - **Host-only broadcast start**: Only one server may broadcast at a time, and **「开始广播」** (Start Broadcast) is restricted to the host desktop (hidden from AI Assistant and MCP; LAN devices may only stop an active broadcast).
 

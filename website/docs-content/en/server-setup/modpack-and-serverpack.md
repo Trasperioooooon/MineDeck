@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-Open **「新建服务器」** (New Server) in the bottom navigation and choose **「导入整合包」** (Import Modpack) on the first step to import Modrinth (`.mrpack`), CurseForge (`.zip`), or pre-built Server Pack (`.zip`) archives up to **4 GiB**. Modpack import only works on the PC running MineDeck.
+Open **「新建服务器」** (New Server) in the bottom navigation and choose **「导入整合包」** (Import Modpack) on the first step to import Modrinth (`.mrpack`), CurseForge (`.zip`), or pre-built Server Pack (`.zip`) archives up to **4 GiB**. On Windows, import modpacks on the PC running MineDeck. The headless Linux build also allows remote administrators to import them.
 
 - **Modrinth Modpacks (`.mrpack`)**: Detects loader and Minecraft version automatically, downloads server files, and skips client-only mods while listing them in the import summary.
 - **CurseForge Modpacks (`.zip`)**: Detects `manifest.json` at the root or nested up to three single-folder levels deep (e.g., `PackName/manifest.json`), routing items into `mods/`, `resourcepacks/`, `shaderpacks/`, and `datapacks/`.
@@ -31,7 +31,7 @@ Open **「新建服务器」** (New Server) in the bottom navigation and choose 
 
 CurseForge's official API requires an API Key for automated downloads:
 
-- If you import CurseForge packs often, apply for an API Key and enter it under **「设置 → 下载与网络 → CurseForge API Key（选填）」** (Settings → Downloads & Network; encrypted locally with Windows DPAPI).
+- If you import CurseForge packs often, apply for an API Key and enter it under **「设置 → 下载与网络 → CurseForge API Key（选填）」** (Settings → Downloads & Network; encrypted locally, using DPAPI on Windows).
 - **Imports proceed without a Key**: The detection result states how many files cannot be downloaded automatically and offers a **「去设置」** (Go to Settings) shortcut. These entries do not fail the import; they move to **「没装上的文件」** (Files Not Installed) and are listed in `未解析模组清单.txt` inside the server folder.
 - Modrinth `.mrpack` imports require no API Key.
 

@@ -49,7 +49,7 @@ Toggle **「崩溃自动重启」** (Crash Auto-Restart) on the **「定时任�
 With **「随 MineDeck 启动」** (Start with MineDeck) on in the **「定时任务」** tab, the server starts automatically every time MineDeck starts (including when MineDeck is launched at sign-in); several servers start one after another. A failed start is not retried, and the reason is shown in that server's notice.
 
 - **「开机自动启动 MineDeck」** (Launch MineDeck at Sign-in) is turned on under **「设置 → 关于与其他」** (Settings → About & Others) and takes effect only after you sign in to Windows. If the PC powers on by schedule and stays at the sign-in screen, neither MineDeck nor the servers start.
-- **Servers stop first at shutdown, restart, or sign-out** (versions after `v3.5.0-beta.7`): When Windows shuts down, restarts, or signs out, MineDeck first stops the running servers and saves their worlds, then exits. With a large world, Windows shows "正在停止服务器" (Stopping servers); wait for it to finish, because choosing "Shut down anyway" may lose recent progress. A scheduled shutdown may force programs to close, so leave time for the servers to stop before it.
+- **Servers stop first at shutdown, restart, or sign-out** (since `v3.5.0`): When Windows shuts down, restarts, or signs out, MineDeck first stops the running servers and saves their worlds, then exits. With a large world, Windows shows "正在停止服务器" (Stopping servers); wait for it to finish, because choosing "Shut down anyway" may lose recent progress. A scheduled shutdown may force programs to close, so leave time for the servers to stop before it.
 
 ## Global Webhook Notifications {#webhook}
 

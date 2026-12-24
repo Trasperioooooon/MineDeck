@@ -17,7 +17,7 @@ Turning on the switch under **「设置 → AI（可选）→ 外部 AI 工具�
 > **Off by Default, and What Has Been Tested**
 > - It is off by default and accepts requests **only from localhost** (`127.0.0.1` / `localhost` / `[::1]`), rejecting all LAN and Internet connections.
 > - **Codex** has been connected end-to-end, and **Cursor**'s Add button has been tried in practice. Install links, commands, and configs for the other tools follow each tool's documentation or source code and **have not been individually tested on a real desktop**.
-> - This page describes the v3.5.0 interface. In v3.5.0-beta.5 and earlier, the switch is called **「开启 MCP 接口」** (Enable MCP Interface) in the lower part of the **「设置 → AI（可选）」** page, and every tool requires copying a config and pasting it yourself.
+> - This page describes the Windows desktop app in `v3.5.0`. In `v3.3.x`, turn on **「开启 MCP 接口」** (Enable MCP Interface) near the bottom of **「设置 → AI（可选）」** (Settings → AI (Optional)). Click **「复制配置…」** (Copy Config…) and paste the configuration into each tool manually.
 
 ## Choosing Between the Two Transports {#transports}
 

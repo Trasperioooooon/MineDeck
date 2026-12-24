@@ -32,7 +32,8 @@ The main navigation sits at the bottom of the window; there are no number-key sh
 | --- | --- |
 | **「服务器」** (Servers) | Home view. See every server's status, start or stop servers, and copy connect addresses; the notice area at the top lists background tasks, unfinished folders, and security reminders. |
 | **「工具箱」** (Toolbox) | Build offline skin packs, export client modpacks, and convert a modpack into a server pack, without modifying existing servers. |
-| **「设置」** (Settings) | Tunnels, Downloads & Network, Java Runtimes, Storage Locations, AI (optional), Phone Remote Admin, Appearance, About & Others (the `v3.5.0` beta adds Cloud Servers). |
+| **「资讯」** (News) | Browse and search mods, plugins, collections, and server tutorials. For mods and plugins listed on Modrinth, check compatibility and add them to the install list. |
+| **「设置」** (Settings) | Tunnels, Downloads & Network, Java Runtimes, Storage Locations, AI (optional), Phone Remote Admin, Cloud Servers (Windows desktop app only), Appearance, About & Others. |
 | **「AI 助手」** (AI Assistant) | Opens or closes the AI Assistant panel on the right side of the window; see [below](#titlebar-ai). |
 | **「新建服务器」** (New Server) | The creation wizard; its first step also offers Import Modpack, Import Map Save, Import Handover Pack, and Adopt Local Server. |
 
@@ -54,7 +55,7 @@ Tabs depend on the server core (tabs that do not apply to proxies or Vanilla are
 4. **「世界与备份」** (World & Backups): **「备份」** (Backups: back up now, restore, download, delete, and automatic backup) and **「换地图」** (Replace World: import maps, preview, revert across restore points; omitted on proxies).
 5. **「插件」** / **「模组」** / **「插件和模组」** (Plugins / Mods; omitted on Vanilla): The **「已安装」** (Installed) view manages installed files (enable, disable, update, delete); the **「添加」** (Add) view searches Modrinth, browses popular entries, and collects picks in **「待装清单」** (Install List) to install together.
 6. **「定时任务」** (Schedules): Restarts, commands, or backups at a fixed time each day or at a fixed interval, plus the **「崩溃自动重启」** (Crash Auto-Restart) and **「随 MineDeck 启动」** (Start with MineDeck) switches.
-7. **「文件」** (Files; `v3.5.0` beta): Browse, edit, upload, download, compress, extract, copy, and move files in the server folder; deleted files go to **「最近删除」** (Recently Deleted). A world save downloaded while the server is running may be incomplete, so prefer backups; in versions after `v3.5.0-beta.7`, downloading as zip, compressing, or copying a folder while the server is running skips the `session.lock` file held by the server instead of failing the whole operation.
+7. **「文件」** (Files, available since `v3.5.0`): Browse, edit, upload, download, compress, extract, copy, and move files in the server folder; deleted files go to **「最近删除」** (Recently Deleted). A world save downloaded while the server is running may be incomplete, so use a backup instead. MineDeck skips `session.lock` when downloading a folder as a ZIP, compressing it, or copying it.
 8. **「设置」** (Server Settings): **「常用」** (78 `server.properties` fields in 7 groups), **「启动与内存」** (memory, Java, JVM flags), and **「全部配置」** (All Properties). Proxies have no `server.properties`; they show **「启动与内存」** and **「代理配置」** (Proxy Config: main proxy files and one level of plugin text files, backed up before each save).
 9. **「扩展」** (Extensions): Shown when core and version qualify, housing **「游戏内 AI」** (In-Game AI), **「AI 伙伴」** (AI Companions), and **「音乐共享」** (Music Sharing).
 
