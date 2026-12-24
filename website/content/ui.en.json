@@ -143,19 +143,19 @@
           "text": {
             "title": "Files not installed (3)",
             "skip": "Skip",
-            "local": "Use local file",
-            "trust": "Trust site and download"
+            "local": "Local file",
+            "trust": "Trust download"
           }
         },
         {
           "id": "adopt",
           "t": "Adopt an existing local server",
-          "d": "Select an existing server folder to manage it in place with core, version, and memory detection, without moving files.",
+          "d": "Select an existing server folder to adopt it with core, version, and memory detection; a copy is made by default and the original folder stays untouched, or you can adopt it in place.",
           "more": "takeover",
           "demo": "demo-adopt",
           "aria": "Illustration: an existing server folder is scanned and recognised as Paper 1.20.1 with 4 GB of memory, then added to the server list on the right.",
           "text": {
-            "keep": "Files stay where they are",
+            "keep": "Original folder untouched",
             "list": "Servers",
             "added": "Just adopted"
           }
@@ -166,10 +166,10 @@
           "d": "Import a downloaded map, single-player save, or another world folder or ZIP to create a new server or replace an existing save.",
           "more": "world",
           "demo": "demo-world",
-          "aria": "Illustration: the pointer clicks Open with an existing map (用已有地图开服) under a map folder, and a server using that save appears in the list on the right.",
+          "aria": "Illustration: the pointer clicks Import map save (导入地图存档) under a map folder, and a server using that save appears in the list on the right.",
           "text": {
             "map": "Skyblock",
-            "open": "Open with an existing map"
+            "open": "Import map save"
           }
         },
         {
@@ -189,12 +189,12 @@
     "core": [
       {
         "t": "Multiple server types",
-        "d": "12 server types from 1.12.2 to 26.x. Choose a type, version, build, and port in the wizard to create a server.",
+        "d": "12 server types from 1.12.2 to 26.x. Choose a type, version, and port in the wizard to create a server.",
         "icon": "server"
       },
       {
         "t": "Java and download mirrors",
-        "d": "Finds installed Java or downloads a portable copy without changing system settings; official servers and loaders prefer BMCLAPI and Tsinghua TUNA.",
+        "d": "Finds installed Java or downloads a portable copy without changing system settings; official servers and loaders prefer BMCLAPI and other China mirrors, and portable Java can come from university mirrors.",
         "icon": "java"
       },
       {
@@ -356,7 +356,7 @@
     "recommended": "Recommended: stable",
     "beta": "Beta",
     "betaDiff": "Beta builds contain features not yet merged into stable and are still under testing. See that release's notes for details.",
-    "betaWarn": "Run a beta from its own folder and back up existing saves before testing. Once a stable release ships, switch back to stable under Settings → Updates and about (设置 → 更新与关于).",
+    "betaWarn": "Run a beta from its own folder and back up existing saves before testing. Once a stable release ships, switch back to stable under Settings → About and others (设置 → 关于与其他).",
     "mirrorBtn": "Download from mirror",
     "githubBtn": "Download from GitHub",
     "notesLink": "What's new in this release",
@@ -437,7 +437,7 @@
     "titleF": "Title",
     "titleHint": "One line, up to 80 characters",
     "version": "MineDeck version",
-    "versionHint": "See Settings → Update & About",
+    "versionHint": "See Settings → About and others (设置 → 关于与其他)",
     "unsure": "Not sure",
     "os": "Windows version",
     "osOther": "Other",
@@ -505,7 +505,7 @@
       "Client log: logs\\latest.log in the game folder"
     ],
     "verH": "Finding the version",
-    "verP": "In MineDeck, open Settings → Update & About."
+    "verP": "In MineDeck, open Settings → About and others (设置 → 关于与其他)."
   },
   "about": {
     "title": "About · MineDeck",
