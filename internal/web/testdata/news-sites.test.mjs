@@ -1,9 +1,9 @@
-// 资讯外链的网站名单（ui/next/js/lib/news-sites.js）：点了直接打开，还是先弹确认框。
+// 资讯外链的网站名单（ui/js/lib/news-sites.js）：点了直接打开，还是先弹确认框。
 // node internal/web/testdata/news-sites.test.mjs；go test ./internal/web 会带上它（md_render_test.go）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { SITES, isTrusted, parseLink } from "../ui/next/js/lib/news-sites.js";
+import { SITES, isTrusted, parseLink } from "../ui/js/lib/news-sites.js";
 
 test("名单里的网站和它们的子域名直接打开", () => {
   for (const u of ["https://modrinth.com/project/gvQqBUqZ", "https://docs.papermc.io/paper/", "https://www.minecraft.net/zh-hans/eula", "https://MineDeck.CN/docs/", "https://github.com/a/b/wiki#c"]) {

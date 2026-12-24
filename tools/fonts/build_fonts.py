@@ -87,7 +87,7 @@ UI_EXT = (".js", ".html", ".css")
 
 
 def ui_chars():
-    """界面文案用到的全部非 ASCII 字符（扫描 internal/web/ui 下的 js / html / css，连子文件夹一起，如新界面 next/；ui/fonts/ 除外）。"""
+    """界面文案用到的全部非 ASCII 字符（扫描 internal/web/ui 下的 js / html / css，连子文件夹一起；ui/fonts/ 除外）。"""
     chars = set()
     for d, dirs, files in os.walk(UI):
         if d == UI:

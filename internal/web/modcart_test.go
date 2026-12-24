@@ -236,7 +236,7 @@ func (e *fullEnv) uploadLocal(t *testing.T, fields map[string]string, filename s
 	return rec
 }
 
-// 热门清单和本地文件的接口：响应的形状就是界面（next/js/parts/mod-cart.js）读的那些字段，这里按字段名逐个核对——
+// 热门清单和本地文件的接口：响应的形状就是界面（ui/js/parts/mod-cart.js）读的那些字段，这里按字段名逐个核对——
 // 界面测试用的是仿真后端，字段名对不上只有这里查得出来。
 func TestModCartHotListAndLocalRoutes(t *testing.T) {
 	e, _, dir := newCartEnv(t)

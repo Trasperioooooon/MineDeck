@@ -4,7 +4,7 @@
 // 不走第三方加速站，经它们取到的内容可能被改过。两处都取不到时用上一次存在本机的那一份。
 //
 // 取回来的一律当不可信数据：限大小、条数和正文长度，只认认识的字段和类别，地址只收 https。页面拿到的是校验过的结构，
-// 正文仍是 Markdown 原文，由界面的受限渲染器去画（next/js/lib/md.js）。
+// 正文仍是 Markdown 原文，由界面的受限渲染器去画（ui/js/lib/md.js）。
 //
 // 这个包只管取、校验和缓存。图标、下载量、装不装得上由操作层向 Modrinth 现问（ops/catalog/news.go）。
 package news
@@ -225,7 +225,7 @@ func goodText(s, allow string) bool {
 	})
 }
 
-// webURL 只收 https 的绝对地址（见 webRe），整串是可打印的 ASCII。点开以前界面还要按网站名单再判一次（next/js/lib/news-sites.js），
+// webURL 只收 https 的绝对地址（见 webRe），整串是可打印的 ASCII。点开以前界面还要按网站名单再判一次（ui/js/lib/news-sites.js），
 // 两边认的地址要一样，样例在 testdata/links.json。
 func webURL(s string) bool {
 	if !webRe.MatchString(s) || len(s) > maxURL || strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r > '~' || strings.ContainsRune(`"'\<>`, r) }) {

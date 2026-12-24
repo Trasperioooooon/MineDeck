@@ -12,7 +12,7 @@ async function openSecondPage(t, hash) {
   p.setDefaultTimeout(5000);
   p.on("pageerror", e => t.errors.push(String(e.stack || e.message)));
   p.on("console", m => { if (m.type() === "error") t.errors.push("控制台：" + m.text()); });
-  await p.goto(t.url("/next/" + hash));
+  await p.goto(t.url("/" + hash));
   return p;
 }
 

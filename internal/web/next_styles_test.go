@@ -1,7 +1,7 @@
 package web
 
 // 新界面的样式只引用 token（design-system/前端结构.md 第六节、MASTER.md 第 12 节最后一段）：
-// 扫 ui/next 下除 styles/tokens.css 以外的样式表，和 ui/next 下所有 .html 里的 <style>、style="…"，写了裸数值的报出文件和行。
+// 扫 ui/styles 下除 tokens.css 以外的样式表，和外壳页 ui/index.html 里的 <style>、style="…"，写了裸数值的报出文件和行。
 //
 // 查的：
 //   - 颜色，哪个属性都查：#rgb 这类色值、rgb() / hsl() / color-mix() 这类现写的颜色；颜色名（red、white…）在跟颜色有关的属性
@@ -459,8 +459,27 @@ func lintHTMLVarRefs(html string, defined map[string]bool) []styleIssue {
 	return out
 }
 
-// collectNextCSSVarDefs 收集 themes.css、fonts/*.css、next/styles 顶层公共样式表与 next/js 中
-// setProperty 动态注入的自定义属性（global），以及 next/styles 各子目录样式表自己定义的局部变量（byDir）。
+// uiStyleRoots 这条检查管的范围：外壳页、脚本、样式表。ui 根下另有配色（themes.css）、字体（fonts/）、图片（img/），
+// 不在范围里：配色和字体本来就是写数值的地方，只取它们定义的变量名。
+var uiStyleRoots = []string{"ui/index.html", "ui/js", "ui/styles"}
+
+// walkUIStyleFiles 依次走 uiStyleRoots 里的每个文件。
+func walkUIStyleFiles(fn func(p string) error) error {
+	for _, root := range uiStyleRoots {
+		if err := fs.WalkDir(uiFS, root, func(p string, d fs.DirEntry, werr error) error {
+			if werr != nil || d.IsDir() {
+				return werr
+			}
+			return fn(p)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// collectNextCSSVarDefs 收集 themes.css、fonts/*.css、ui/styles 顶层公共样式表与 ui/js 中
+// setProperty 动态注入的自定义属性（global），以及 ui/styles 各子目录样式表自己定义的局部变量（byDir）。
 func collectNextCSSVarDefs() (global map[string]bool, byDir map[string]map[string]bool, err error) {
 	global = map[string]bool{}
 	byDir = map[string]map[string]bool{}
@@ -483,13 +502,10 @@ func collectNextCSSVarDefs() (global map[string]bool, byDir map[string]map[strin
 	}); err != nil {
 		return nil, nil, err
 	}
-	if err := fs.WalkDir(uiFS, "ui/next", func(p string, d fs.DirEntry, werr error) error {
-		if werr != nil || d.IsDir() {
-			return werr
-		}
+	if err := walkUIStyleFiles(func(p string) error {
 		switch path.Ext(p) {
 		case ".css":
-			if path.Dir(p) == "ui/next/styles" {
+			if path.Dir(p) == "ui/styles" {
 				return addCSS(p, global)
 			}
 			dir := path.Dir(p)
@@ -523,10 +539,7 @@ func TestNextStylesUseTokens(t *testing.T) {
 	}
 
 	css, html := 0, 0
-	err = fs.WalkDir(uiFS, "ui/next", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
+	err = walkUIStyleFiles(func(p string) error {
 		ext := path.Ext(p)
 		if ext != ".css" && ext != ".html" {
 			return nil
@@ -542,7 +555,7 @@ func TestNextStylesUseTokens(t *testing.T) {
 		}
 		var issues []styleIssue
 		if ext == ".css" {
-			if p != "ui/next/styles/tokens.css" {
+			if p != "ui/styles/tokens.css" {
 				css++
 				issues = lintTokenStyles(string(b), 1)
 			}
@@ -561,7 +574,7 @@ func TestNextStylesUseTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	if css < 2 || html < 1 { // 至少 base.css、shell.css 和 index.html：路径写错了会一个都扫不到、白白通过
-		t.Fatalf("只扫到 %d 个样式表、%d 个 html，ui/next 的路径不对？", css, html)
+		t.Fatalf("只扫到 %d 个样式表、%d 个 html，uiStyleRoots 的路径不对？", css, html)
 	}
 }
 

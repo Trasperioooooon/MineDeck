@@ -1,4 +1,4 @@
-// 界面（internal/web/ui/next/，地址 /next/）的测试运行器：在 tools/ui-dev 下 node tests/run.js [正则] [--jobs=N]
+// 界面（internal/web/ui/，地址 /）的测试运行器：在 tools/ui-dev 下 node tests/run.js [正则] [--jobs=N]
 // 只跑「文件名 · 用例名」匹配正则的用例（如 node tests/run.js 标题栏、node tests/run.js router）。全部通过时退出码为 0。
 //
 // 一页一个文件：tests/<页面>.test.js 导出 { "用例名": async t => { … } }，t 的用法见 helpers.js 的 Case。

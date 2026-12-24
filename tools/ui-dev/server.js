@@ -237,10 +237,10 @@ function updateCheck(state) {
     channel: ch, prerelease: pre, currentPrerelease: isPreVer(state.version), ahead: !!rel.tag && cmpVer(state.version, rel.tag) > 0 };
 }
 
-// server.properties 的目录和界面用同一份（next/js/lib/props-catalog.js），取默认值生成一份「已首启」的 server.properties。
+// server.properties 的目录和界面用同一份（ui/js/lib/props-catalog.js），取默认值生成一份「已首启」的 server.properties。
 // 它是 ES module、不引用别的文件，这里又要同步地拿到：去掉 export 当普通脚本求值，最后一个表达式就是那张表。
 function catalog(ui) {
-  const src = fs.readFileSync(path.join(ui, "next/js/lib/props-catalog.js"), "utf8").replace(/^export /gm, "");
+  const src = fs.readFileSync(path.join(ui, "js/lib/props-catalog.js"), "utf8").replace(/^export /gm, "");
   return JSON.parse(vm.runInNewContext(src + "\n;JSON.stringify(PROPS_CATALOG)"));
 }
 
@@ -2673,7 +2673,7 @@ async function modcartHandler(state, req, res, p, m, u) {
 const VERSIONS = ["26.2", "26.1", "1.21.4", "1.21.3", "1.21.1", "1.21", "1.20.6", "1.20.4", "1.20.2", "1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.17.1", "1.16.5", "1.12.2"];
 const SNAPS = ["26.3-snapshot-2", "26.3-snapshot-1", "26.2-rc1"];
 
-// ---------- 地图导入（仿 internal/worldimport 与 internal/web/worldimport.go，界面在 next/js/pages/import/map.js 和 next/js/pages/inst/world-map.js）----------
+// ---------- 地图导入（仿 internal/worldimport 与 internal/web/worldimport.go，界面在 ui/js/pages/import/map.js 和 ui/js/pages/inst/world-map.js）----------
 // 来源是按名字装样子的（本机路径的最后一段，或者上传的文件名），不分大小写：
 //   带 bedrock 或以 .mcworld 结尾 → 基岩版；.rar / .7z → 读不了的压缩包；带 schem → 建筑蓝图；带 resource → 资源包；
 //   带 modpack 或以 .mrpack 结尾 → 整合包；带 missing → 找不到这个文件夹（这几种都不能导入，只给原因）；
@@ -4891,18 +4891,22 @@ function handler(state, ui, portOf) {
     // ---- 静态 ----
     // 同 internal/web/server.go 挂 ui 的 http.FileServer（Go 的 net/http/fs.go serveFile）：
     //   文件夹回里面的 index.html；没有 index.html 的文件夹 Go 会列出里面的文件，这里也列（同 dirList 的样子）。
-    //   重定向一律 301、地址是相对的、带上原来的查询串：…/index.html（根上的也算）→ ./；文件夹不带斜杠（/next）→ next/；文件带了斜杠（/themes.css/）→ ../themes.css。
+    //   重定向一律 301、地址是相对的、带上原来的查询串：…/index.html（根上的也算）→ ./；文件夹不带斜杠（/js）→ js/；文件带了斜杠（/themes.css/）→ ../themes.css。
     //   找不到回 404「404 page not found」。类型表同 staticTypes，没登记的（字体的许可原文 .txt）同 Go 内置的表。
     if (!p.startsWith("/api/") && !p.startsWith("/bg/")) {
       const moved = to => { res.writeHead(301, { Location: to + u.search, "Cache-Control": "no-store" }); return res.end(); };
       const notFound = () => { res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }); return res.end("404 page not found\n"); };
-      if (p.endsWith("/index.html")) return moved("./");
+      // 旧地址 /next/… 是同一套文件的另一个入口（同 server.go 的 StripPrefix("/next")）：不带斜杠的 /next 照文件夹的规矩转到 next/，
+      // 其余去掉这一层以后照下面的规矩办；重定向的地址是相对的，所以仍落在 /next/ 下
+      if (p === "/next") return moved("next/");
+      const sp = p.startsWith("/next/") ? p.slice("/next".length) : p;
+      if (sp.endsWith("/index.html")) return moved("./");
       let rel;
-      try { rel = path.posix.normalize(decodeURIComponent(p)); } catch { res.writeHead(400); return res.end("bad request"); }
+      try { rel = path.posix.normalize(decodeURIComponent(sp)); } catch { res.writeHead(400); return res.end("bad request"); }
       let fp = path.resolve(ui, "." + rel);
       if ((fp !== ui && !fp.startsWith(ui + path.sep)) || !fs.existsSync(fp)) return notFound(); // 不许越出 ui
       if (fs.statSync(fp).isDirectory()) {
-        if (!p.endsWith("/")) return moved(path.posix.basename(p) + "/");
+        if (!sp.endsWith("/")) return moved(path.posix.basename(sp) + "/");
         const index = path.join(fp, "index.html");
         if (!fs.existsSync(index) || !fs.statSync(index).isFile()) {
           const names = fs.readdirSync(fp, { withFileTypes: true }).map(d => d.name + (d.isDirectory() ? "/" : "")).sort();
@@ -4911,7 +4915,7 @@ function handler(state, ui, portOf) {
           return res.end("<!doctype html>\n<meta name=\"viewport\" content=\"width=device-width\">\n<pre>\n" + names.map(n => `<a href="${encodeURI(n).replace(/[?#]/g, encodeURIComponent)}">${escHTML(n)}</a>\n`).join("") + "</pre>\n");
         }
         fp = index;
-      } else if (p.endsWith("/")) return moved("../" + path.posix.basename(p));
+      } else if (sp.endsWith("/")) return moved("../" + path.posix.basename(sp));
       const type = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
         ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" }[path.extname(fp)] || "application/octet-stream";
       res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
@@ -5601,8 +5605,9 @@ function handler(state, ui, portOf) {
       if (p.startsWith("/api/tasks/")) {
         const ce = state.taskList.find(t => t.id === seg[3]);
         if (!ce) {
-          const fromNext = String(req.headers.referer || "").includes("/next/");
-          if (fromNext || !/^task-\d+$/.test(seg[3])) return err(res, 404, "任务不存在");
+          // 界面发的请求都带着来路（页面在根地址，夹具页也托管在根地址下）；用例从 Node 直接发的不带
+          const fromUI = !!req.headers.referer;
+          if (fromUI || !/^task-\d+$/.test(seg[3])) return err(res, 404, "任务不存在");
         }
         if (ce && ce.kind === "serverpack") spTick(state, ce); // 整合包转服务端包：每查一次往前走一步（取消也在里面收尾）
         if (ce && ce.kind !== "serverpack" && ce.cancelling && ++ce.cancelPolls >= 2) { // 整合包转服务端包的取消由 spTick 收尾（再数一遍就提前结束了，会话不退回）

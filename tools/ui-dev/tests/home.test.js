@@ -1,4 +1,4 @@
-// 新界面首页（internal/web/ui/next/js/pages/home/）与 16×16 核心像素头像（js/lib/pixel16.js）界面测试。
+// 新界面首页（internal/web/ui/js/pages/home/）与 16×16 核心像素头像（js/lib/pixel16.js）界面测试。
 // 覆盖：三态、深浅两色与 1280×800 不出滚动条、几何尺寸同心圆角、概览与实时搜索、三种模式与横向滑动、
 // 启停与在线玩家确认、复制地址（公网/局域网/偏好/无可用）、打开文件夹（本机/备份未建/局域网）、方案 1 删除服务器、
 // B2-15 未装文件/缺 Java/上次启动失败警告、B2-03 爱心与赞赏浮层、B2-07 提示胶囊三栏与损坏配置小块、zoom=0.8 坐标、轮询不重绘 DOM。
@@ -58,10 +58,10 @@ const STUB_MOD = `export function mount(ctx) {
 async function openNavHarness(t, hash = "#/", o = {}) {
   const page = await t.open(hash, {
     ...o,
-    path: "/next/home-nav.html",
+    path: "/home-nav.html",
     setup: async ctx => {
-      await ctx.route("**/next/home-nav.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: NAV_HARNESS }));
-      await ctx.route("**/next/nav-fx/stub.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: STUB_MOD }));
+      await ctx.route("**/home-nav.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: NAV_HARNESS }));
+      await ctx.route("**/nav-fx/stub.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: STUB_MOD }));
       if (o.setup) await o.setup(ctx);
     },
   });

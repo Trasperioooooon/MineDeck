@@ -29,9 +29,9 @@ module.exports = {
     const win = await t.open("#/", { host: true, viewport: { width: 700, height: 800 } });
     await win.waitForSelector("#pages > .pg");
     t.eq(await rootState(win), { narrow: false, zoom: "", scale: undefined }, "窗口版");
-    const page = await t.open("", { path: "/__test/frame", query: "?src=" + encodeURIComponent("/next/?embed=cloud#/") });
+    const page = await t.open("", { path: "/__test/frame", query: "?src=" + encodeURIComponent("/?embed=cloud#/") });
     let frame = null;
-    await t.until(() => { frame = page.frames().find(f => f !== page.mainFrame() && f.url().includes("/next/")); return !!frame; }, "框里的页面");
+    await t.until(() => { frame = page.frames().find(f => f !== page.mainFrame() && /^https?:/.test(f.url())); return !!frame; }, "框里的页面");
     await frame.waitForSelector("#pages > .pg");
     await page.$eval("iframe", el => { el.style.width = "700px"; });
     await t.until(async () => (await rootState(frame)).zoom !== "", "框压窄以后照旧整页缩小");

@@ -21,7 +21,7 @@
 
   // ---- 二维码 ----
   let QR = null;
-  const QR_READY = import("../../internal/web/ui/next/js/lib/qrcode.js").then(m => { QR = { encode: m.encodeQR }; })
+  const QR_READY = import("../../internal/web/ui/js/lib/qrcode.js").then(m => { QR = { encode: m.encodeQR }; })
     .catch(e => console.warn("没取到 qrcode.js", e));
   const DUMMY = "MineDeck";
   function qrSVG(text) {

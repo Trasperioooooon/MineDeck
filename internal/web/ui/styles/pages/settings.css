@@ -1,0 +1,156 @@
+/* 全局设置外壳的样式；各分类的在 settings-*.css（MASTER 第 4.2、4.4、12 节，草图 settings.html 及 settings-*.css）。
+   数值与颜色一律引用 tokens.css（自动检查见 internal/web/next_styles_test.go）。 */
+
+/* ================= 设置外壳 ================= */
+.st-page {
+  width: var(--w-page);
+  max-width: calc(100% - var(--sp-32));
+  margin: 0 auto;
+  height: 100%;
+  padding-top: var(--sp-16);
+  display: flex;
+  gap: var(--sp-12);
+}
+
+.st-nav {
+  flex: none;
+  width: var(--w-side);
+  position: relative;
+  border-radius: var(--r-panel);
+  padding: var(--pad-panel);
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.st-nav > .k-slide-hl {
+  position: absolute;
+  left: var(--pad-panel);
+  right: var(--pad-panel);
+  top: 0;
+  height: var(--h-btn);
+  border-radius: var(--r-col);
+  background: var(--accent-subtle);
+  pointer-events: none;
+  transition: transform var(--dur-slide) var(--ease-slide);
+}
+.st-nav-item {
+  position: relative;
+  z-index: var(--z-raised);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: var(--h-btn);
+  padding: 0 var(--sp-14);
+  border-radius: var(--r-col);
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+  cursor: pointer;
+  text-align: left;
+  flex: none;
+  transition: color var(--dur-state) var(--ease-std);
+}
+.st-nav-item:hover {
+  color: var(--text);
+}
+.st-nav-item.is-on {
+  color: var(--accent-text);
+}
+.st-nav-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  margin-left: auto;
+  flex: none;
+}
+
+/* 子页：做法同详情页的 .in-subs/.in-sub（缩进列在分类下面，只展开选中的那一个） */
+.st-subs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.st-sub {
+  position: relative;
+  z-index: var(--z-raised);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  height: var(--h-pill);
+  padding: 0 var(--sp-14) 0 var(--sp-40);
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  color: var(--faint);
+  cursor: pointer;
+  text-align: left;
+  flex: none;
+  transition: color var(--dur-hover) var(--ease-std);
+}
+.st-sub:hover { color: var(--text); }
+.st-sub.is-on { color: var(--text); font-weight: var(--fw-bold); }
+.st-sub.is-on::before {
+  content: "";
+  position: absolute;
+  left: 22px;
+  top: 13px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-hair);
+  background: var(--accent);
+}
+/* 「外部 AI 工具」后面的待确认数量 */
+.st-cnt {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--sp-5);
+  border-radius: var(--r-pill);
+  box-sizing: border-box;
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+  font-size: var(--fs-tiny);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-bold);
+  text-align: center;
+  flex: none;
+}
+.st-cnt[hidden] { display: none; }
+
+.st-cp {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--r-panel);
+  padding: var(--pad-panel);
+  background: var(--surface);
+  box-shadow: var(--elev-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-col);
+}
+.st-empty {
+  flex: 1;
+  border-radius: var(--r-col);
+  background: var(--col);
+}
+
+/* 换分类：旧的往上淡掉，新的从下面浮上来（MASTER 第 5 节） */
+@keyframes st-sw-out { to { opacity: 0; transform: translateY(-5px); } }
+@keyframes st-cp-in { from { opacity: 0; transform: translateY(5px); } }
+.st-cp > .is-fade-out { animation: st-sw-out var(--dur-out) var(--ease-in) both; }
+.st-cp > .is-fade-in { animation: st-cp-in var(--dur-in) var(--ease-out) both; }
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 分类横过来吸在顶上（kit.css 的 .k-side），下面一块内容面板不限高、跟着整页滚 */
+html[data-narrow] .st-page { max-width: none; height: auto; padding-top: var(--sp-8); display: block; }
+html[data-narrow] .st-nav-item { gap: var(--sp-6); padding: 0 var(--sp-12); border-radius: var(--r-pill); white-space: nowrap; }
+html[data-narrow] .st-nav-dot { margin-left: 0; }
+html[data-narrow] .st-empty { min-height: 40vh; }

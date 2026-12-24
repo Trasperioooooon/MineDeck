@@ -27,12 +27,11 @@ module.exports = {
     await page.evaluate(h => { location.hash = h; }, instUrl("原版快照测试", "addons"));
     await t.until(() => page.evaluate(() => location.hash.endsWith("/console")), "原版服访问 addons 回退 console");
 
-    // 老书签从根地址打开（宽屏分流到 /next/ 只带 # 后面的地址）：落到 addons，不是退回控制台
+    // 老书签从旧地址 /next/ 打开（同一套界面的另一个入口）：落到 addons，不是退回控制台
     for (const from of ["res", "cart"]) {
-      const p2 = await t.open(instUrl("生存服 · 朋友", from), { path: "/" });
-      await p2.waitForURL(u => new URL(u).pathname === "/next/");
+      const p2 = await t.open(instUrl("生存服 · 朋友", from), { path: "/next/" });
       await p2.waitForSelector(".in-head");
-      await t.until(() => p2.evaluate(() => location.hash.endsWith("/addons")), async () => `根地址打开 ${from} 应落到 addons：` + await p2.evaluate(() => location.hash));
+      await t.until(() => p2.evaluate(() => location.hash.endsWith("/addons")), async () => `旧地址打开 ${from} 应落到 addons：` + await p2.evaluate(() => location.hash));
     }
   },
 

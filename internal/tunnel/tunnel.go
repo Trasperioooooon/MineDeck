@@ -700,7 +700,7 @@ func (e *SaveError) Error() string {
 
 func (e *SaveError) Unwrap() error { return e.Err }
 
-// Hint 界面报错正文接的那句话（原文带着路径和系统的英文报错，接不上）。规矩见 next/js/kit/toast.js 的 errSummary：60 字以内，不带路径和英文句子。
+// Hint 界面报错正文接的那句话（原文带着路径和系统的英文报错，接不上）。规矩见 ui/js/kit/toast.js 的 errSummary：60 字以内，不带路径和英文句子。
 func (e *SaveError) Hint() string {
 	return "隧道配置写不进磁盘，这次没有保存。请检查磁盘是否已满、MineDeck 所在的文件夹是否只读"
 }
@@ -1276,7 +1276,7 @@ func (m *Manager) busyLocked(id string) error {
 
 // errStarting 隧道正在准备启动（m.starting：第一次用要先下载 frpc，可能要一阵子）时拒绝修改、删除的说法，what 是「改」或「删」。
 // 启动在准备之前就拍下了配置，准备期间改了的话，存下的（跟随关系、卡片上的内容）和之后实际起来的那份就对不上了（2026-11-16 Codex 复审 beta.3）。
-// 界面直接把这句接在「没能保存修改」后面，所以要短、不带英文和冒号（见 next/js/kit/toast.js 的 errSummary）。
+// 界面直接把这句接在「没能保存修改」后面，所以要短、不带英文和冒号（见 ui/js/kit/toast.js 的 errSummary）。
 func errStarting(what string) error {
 	return fmt.Errorf("这条隧道正在启动，等它起来或停掉以后再%s", what)
 }

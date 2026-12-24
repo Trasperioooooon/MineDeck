@@ -1,0 +1,374 @@
+/* 全局设置「关于与其他」分类的样式。外壳在 settings.css，各分类各一个 settings-*.css，
+   由 js/pages/settings/index.js 按固定的先后一起挂上。数值与颜色一律引用 tokens.css（自动检查见 internal/web/next_styles_test.go）。 */
+
+/* ================= 关于与其他（.sab-*） ================= */
+.sab {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: var(--gap-col);
+}
+.sab-col {
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--r-col);
+  background: var(--col);
+}
+.sab-main {
+  padding: var(--pad-col) var(--sp-20) var(--sp-20);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-14);
+}
+.sab-grp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10);
+  min-width: 0;
+}
+.sab-gt {
+  height: 20px;
+  display: flex;
+  align-items: center;
+  font-size: var(--fs-title);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  cursor: default;
+  flex: none;
+}
+.sab-hr {
+  display: block;
+  height: 1px;
+  flex: none;
+  background: var(--border);
+}
+.sab-f {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-label);
+  min-width: 0;
+}
+.sab-lb {
+  height: 18px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+}
+.sab-lb > span {
+  white-space: nowrap;
+  cursor: default;
+}
+.sab-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-14);
+  height: 48px;
+  flex: none;
+}
+.sab-brand img {
+  width: 48px;
+  height: 48px;
+  image-rendering: pixelated;
+  flex: none;
+}
+.sab-name {
+  font-size: var(--fs-h2);
+  line-height: var(--lh-title);
+  font-weight: var(--fw-bold);
+  letter-spacing: -.01em;
+}
+.sab-tag {
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  color: var(--muted);
+}
+.sab-up {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  height: 64px;
+  padding: 0 var(--sp-12) 0 var(--sp-16);
+  border-radius: var(--r-block);
+  background: var(--surface);
+  flex: none;
+}
+.sab-txt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.sab-v {
+  font-family: var(--mono);
+  font-size: var(--fs-body);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-bold);
+}
+.sab-s {
+  height: 18px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sab-sx {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+.sab-sx .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.sab-sx.is-ok {
+  color: var(--success-text);
+}
+.sab-sx.is-new {
+  color: var(--accent-text);
+  font-weight: var(--fw-medium);
+}
+.sab-sx.is-err {
+  color: var(--danger-text);
+}
+.sab-mb {
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.sab-mb b {
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+}
+.sab-act {
+  flex: none;
+  display: flex;
+}
+.sab-bar {
+  position: absolute;
+  left: var(--sp-16);
+  right: var(--sp-16);
+  bottom: var(--sp-8);
+  height: 3px;
+  border-radius: var(--r-hair);
+  overflow: hidden;
+  background: var(--bar-track);
+  opacity: 0;
+  transition: opacity var(--dur-in) var(--ease-std);
+}
+.sab-bar.is-on {
+  opacity: 1;
+}
+.sab-bar > i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: var(--r-hair);
+  background: var(--accent);
+}
+.sab-sws {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.sab-sw-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  height: var(--h-btn);
+  min-width: 0;
+}
+.sab-sw-row .k-sw-row {
+  min-width: 0;
+}
+.sab-sm {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
+  color: var(--danger-text);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--dur-state) var(--ease-std);
+}
+.sab-sw-row.is-bad .sab-sm {
+  opacity: 1;
+}
+.sab-in {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: var(--h-field);
+  min-width: 0;
+  padding: 0 calc(var(--sp-6) - 1px) 0 var(--sp-12);
+  border-radius: var(--r-block);
+  cursor: text;
+  background: var(--field);
+  border: 1px solid var(--border);
+  transition: border-color var(--dur-state) var(--ease-std), box-shadow var(--dur-state) var(--ease-std);
+}
+.sab-in:focus-within {
+  border-color: var(--line-focus);
+  box-shadow: var(--ring-focus);
+}
+.sab-in.is-bad {
+  border-color: var(--line-danger);
+}
+.sab-in.is-bad:focus-within {
+  box-shadow: var(--ring-danger);
+}
+.sab-in input {
+  flex: 1;
+  min-width: 0;
+  height: var(--h-chip);
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  color: var(--text);
+}
+.sab-in input::placeholder {
+  color: var(--faint);
+}
+.sab-in.is-dirty .sab-hsave:not([aria-disabled="true"]) {
+  color: var(--accent-text);
+}
+.sab-in .sab-hsave.is-done {
+  color: var(--success-text);
+}
+.sab-ie {
+  display: none;
+  flex: none;
+  padding-right: var(--sp-6);
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
+  color: var(--danger-text);
+  white-space: nowrap;
+  cursor: default;
+}
+.sab-in.is-bad .sab-ie:not(:empty) {
+  display: block;
+}
+.sab-in.is-bad .sab-ie:not(:empty) ~ .sab-hsave {
+  display: none;
+}
+.sab-quit {
+  margin-top: auto;
+  align-self: flex-start;
+}
+.sab-ab {
+  padding: var(--pad-col) var(--pad-panel) var(--pad-panel);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+}
+.sab-ab > .sab-gt {
+  padding-left: var(--sp-12);
+}
+.sab-gtf {
+  justify-content: space-between;
+}
+.sab-lw {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sab-lw > .k-scroll {
+  flex: 1;
+  min-height: 0;
+}
+.sab-ablist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.sab-it {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-6);
+  padding: var(--sp-10) var(--sp-6) var(--sp-10) var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--surface);
+}
+.sab-it p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: var(--sp-4) 0;
+  font-size: var(--fs-label);
+  line-height: var(--lh-text);
+  color: var(--muted);
+}
+.sab-it p b {
+  color: var(--text);
+  font-weight: var(--fw-bold);
+}
+.sab-tx {
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+  color: var(--accent-text);
+  text-decoration: none;
+}
+.sab-tx:hover {
+  text-decoration: underline;
+}
+.sab-dis {
+  flex-direction: column;
+  gap: 0;
+  background: transparent;
+}
+.sab-dis p {
+  padding: 0;
+  color: var(--faint);
+  font-size: var(--fs-small);
+  line-height: var(--lh-small);
+}
+.sab-dis p.is-en {
+  margin-top: var(--sp-6);
+  font-size: var(--fs-tiny);
+  line-height: var(--lh-tight);
+  letter-spacing: .02em;
+}
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* 关于与其他：左右两栏改成上下排（版本与更新、启动与托盘、通知在上，「关于」在下）；右栏列表不限高、跟着整页滚。
+   版本卡片原来写死高，窄屏里放开、状态文字与按钮放不下一行时折成两行；开关行的名字允许换行 */
+html[data-narrow] .sab { flex: none; grid-template-columns: minmax(0, 1fr); gap: var(--sp-12); }
+html[data-narrow] .sab-main { padding-left: var(--sp-12); padding-right: var(--sp-12); }
+html[data-narrow] .sab-ab { padding-left: var(--sp-12); padding-right: var(--sp-12); }
+html[data-narrow] .sab-lw { flex: none; }
+html[data-narrow] .sab-lw > .k-scroll { flex: none; }
+html[data-narrow] .sab-lb { height: auto; min-height: 18px; flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .sab-brand { height: auto; min-height: 48px; }
+html[data-narrow] .sab-up { height: auto; min-height: 64px; flex-wrap: wrap; row-gap: var(--sp-8); padding-top: var(--sp-8); padding-bottom: var(--sp-14); }
+html[data-narrow] .sab-txt { flex: 1 1 140px; }
+html[data-narrow] .sab-act { margin-left: auto; }
+html[data-narrow] .sab-s { height: auto; min-height: 18px; white-space: normal; flex-wrap: wrap; row-gap: var(--sp-2); }
+html[data-narrow] .sab-sw-row { height: auto; min-height: var(--h-btn); }
+html[data-narrow] .sab-f .k-seg-opt { padding: 0 var(--sp-4); }

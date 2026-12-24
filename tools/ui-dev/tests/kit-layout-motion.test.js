@@ -116,11 +116,11 @@ const PAGE_OTHER = `export function mount(ctx) { ctx.el.textContent = "另一页
 async function openHarness(t, { theme = "dark", reducedMotion = "no-preference" } = {}) {
   const page = await t.open("#/edit", {
     theme,
-    path: "/next/kit-layout.html",
+    path: "/kit-layout.html",
     setup: async ctx => {
-      await ctx.route("**/next/kit-layout.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
-      await ctx.route("**/next/fixture-kit/edit.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: PAGE_EDIT }));
-      await ctx.route("**/next/fixture-kit/other.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: PAGE_OTHER }));
+      await ctx.route("**/kit-layout.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+      await ctx.route("**/fixture-kit/edit.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: PAGE_EDIT }));
+      await ctx.route("**/fixture-kit/other.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: PAGE_OTHER }));
     },
   });
   await page.emulateMedia({ reducedMotion });

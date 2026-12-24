@@ -39,9 +39,9 @@ document.getElementById("fake-close").addEventListener("click", () => { window._
 async function openHarness(t, { theme = "dark", reducedMotion = "no-preference" } = {}) {
   const page = await t.open("#/", {
     theme,
-    path: "/next/kit-overlays.html",
+    path: "/kit-overlays.html",
     setup: async ctx => {
-      await ctx.route("**/next/kit-overlays.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+      await ctx.route("**/kit-overlays.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
     },
   });
   await page.emulateMedia({ reducedMotion });

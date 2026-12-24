@@ -1,0 +1,153 @@
+/* 云服务器外壳（2026-12，草图 design-system/redesign/cloud.js、cloud.css，说明 docs/计划/2026-12-15-云服务器连接-草图说明.md）：
+   标题栏的「现在管的是哪台」切换胶囊与菜单、标题栏下面装远端界面的框、连接状态卡、设置里每行的「连接 / 切换」键。
+   只在本机的 Windows 窗口里挂（js/shell/cloud.js 控制装卸），数值一律引用 tokens.css。
+   状态卡的样子照共用确认框（kit.css 的 .k-dlg 一套）来，不另起一套视觉。 */
+
+/* ---- 标题栏胶囊：本机时淡字「本机」，换到云服务器以后是强调色浅底加状态小方点 ---- */
+.cs-pill {
+  display: inline-flex; align-items: center; gap: var(--sp-6);
+  height: var(--h-chip); max-width: 300px; margin-left: var(--sp-10); padding: 0 var(--sp-8) 0 var(--sp-10);
+  border: 0; border-radius: var(--r-pill); background: none;
+  font-size: var(--fs-label); line-height: var(--lh-small); font-weight: var(--fw-medium); color: var(--muted);
+  cursor: pointer; transition: background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std), box-shadow var(--dur-hover) var(--ease-std);
+}
+.cs-pill[hidden] { display: none; }
+.cs-pill:hover, .cs-pill.open { background: var(--hover); color: var(--text); }
+.cs-pill-ic, .cs-pill-chev { display: grid; place-items: center; flex: none; }
+.cs-pill-ic .ico { width: var(--ico); height: var(--ico); }
+.cs-pill-chev .ico { width: 12px; height: 12px; }
+.cs-pill-nm { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cs-pill.cs-remote { background: var(--accent-subtle); color: var(--accent-text); font-weight: var(--fw-bold); }
+.cs-pill.cs-remote:hover, .cs-pill.cs-remote.open { background: var(--accent-subtle); color: var(--accent-text); box-shadow: var(--ring-selected); }
+
+/* 状态小方点：连上了成功色；连接中、等用户核对（证书、密码）警告色；出错危险色；还没连过淡色 */
+.cs-dot { width: 7px; height: 7px; border-radius: var(--r-hair); flex: none; background: var(--faint); }
+.cs-dot.ok { background: var(--success); }
+.cs-dot.warm { background: var(--warning); }
+.cs-dot.bad { background: var(--danger); }
+/* 看着云服务器时本机有对话框推迟着：胶囊上一个提醒小点（12-19） */
+/* 空心圆圈：和实心方形的连接状态点（同样可能是黄色）一眼分开 */
+.cs-pill-wait { width: 8px; height: 8px; border-radius: var(--r-pill); flex: none; border: 2px solid var(--warning); background: none; }
+
+/* 看着云服务器时：本机新弹的对话框推迟到切回本机再显示（脚本给它加 cs-deferred 和 inert）；
+   本机的提示不带可点的操作，文字前标「本机：」（外壳自己的错误写在状态卡上，不出提示） */
+#dialogs > .k-mask.cs-deferred { display: none; }
+body.cs-on #toasts .k-toast-acts { display: none; }
+body.cs-on #toasts .k-toast-msg::before { content: "本机："; }
+
+/* ---- 切换菜单（挂在 #menus 里，层叠次序同共用菜单） ---- */
+.cs-menu {
+  position: fixed; z-index: var(--z-menu); width: 340px; max-width: calc(100vw - var(--sp-16));
+  padding: var(--sp-5); display: flex; flex-direction: column; gap: 1px; pointer-events: auto;
+  border-radius: var(--r-menu); border: 1px solid var(--border); background: var(--overlay); box-shadow: var(--elev-3);
+  overflow-y: auto; /* 台数多时按脚本给的 max-height 滚动 */
+}
+.cs-mi[aria-disabled="true"] { opacity: var(--op-disabled); cursor: not-allowed; }
+.cs-menu > * { flex: none; } /* 纵向 flex 里子项默认会被压扁去塞满 max-height；不压，超出的部分滚动 */
+.cs-mi {
+  display: flex; align-items: center; gap: var(--sp-10);
+  height: var(--h-btn); padding: 0 var(--sp-10); border: 0; border-radius: var(--r-block); background: none;
+  font-size: var(--fs-text); line-height: var(--lh-text); color: var(--text); text-align: left; white-space: nowrap; cursor: pointer;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.cs-mi:hover { background: var(--hover); }
+.cs-mi.here { cursor: default; }
+.cs-mi.here:hover { background: none; }
+.cs-mi-ic { display: grid; place-items: center; flex: none; color: var(--muted); }
+.cs-mi-ic .ico { width: var(--ico); height: var(--ico); }
+.cs-mi-n { flex: none; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.cs-mi.here .cs-mi-n { font-weight: var(--fw-bold); }
+.cs-mi-a { flex: 1; min-width: 0; text-align: right; font-family: var(--mono); font-size: var(--fs-mini); line-height: var(--lh-small); color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
+.cs-mi-ck { display: grid; place-items: center; flex: none; color: var(--accent-text); }
+.cs-mi-ck .ico { width: var(--ico); height: var(--ico); }
+.cs-mi-ck.no { visibility: hidden; }
+.cs-sep { height: 1px; margin: var(--sp-4) var(--sp-6); background: var(--border); }
+
+/* ---- 标题栏下面的整块：远端界面的框 + 状态卡 ----
+   层叠次序取 --z-drawer：盖得住本机页面、底部胶囊和 AI 抽屉，弹窗、菜单、提示仍在它上面。
+   显示时脚本把它接到 body 末尾（那时框已经卸掉），确保比后挂的抽屉根节点先画。 */
+.cs-overlay { position: fixed; top: var(--h-titlebar); left: 0; right: 0; bottom: 0; z-index: var(--z-drawer); background: var(--bg); }
+.cs-overlay[hidden] { display: none; }
+.cs-frame { position: absolute; inset: 0; }
+.cs-frame[hidden] { display: none; }
+.cs-iframe { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
+.cs-card-layer { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--sp-24); background: var(--bg); overflow: auto; }
+.cs-card-layer[hidden] { display: none; }
+/* 看着云服务器时本机页面藏起来但不销毁（脚本同时置 inert，键盘焦点也进不去） */
+body.cs-on .pages { visibility: hidden; }
+
+/* ---- 连接状态卡：样子同共用确认框（外层 panel 圆角内边，里面一块 col 底） ---- */
+.cs-card {
+  width: 520px; max-width: 100%;
+  border-radius: var(--r-panel); padding: var(--pad-panel);
+  background: var(--surface); box-shadow: var(--elev-2);
+  display: flex; flex-direction: column; gap: var(--gap-col); text-align: left;
+}
+.cs-card.is-wide { width: 560px; }
+.cs-card-col {
+  border-radius: calc(var(--r-panel) - var(--pad-panel));
+  padding: var(--sp-18) var(--sp-20) var(--sp-20);
+  background: var(--col);
+  display: flex; flex-direction: column; gap: var(--sp-12); min-height: 0;
+}
+.cs-card-head { display: flex; align-items: center; gap: var(--sp-12); }
+.cs-card-ic {
+  width: var(--h-field); height: var(--h-field); flex: none;
+  border-radius: calc(var(--r-col) - var(--pad-panel));
+  display: grid; place-items: center;
+  background: var(--accent-subtle); color: var(--accent-text);
+}
+.cs-card-ic.is-warn { background: var(--warning-subtle); color: var(--warning-text); }
+.cs-card-ic.is-danger { background: var(--danger-subtle); color: var(--danger-text); }
+.cs-card-ic .ico { width: 20px; height: 20px; }
+.cs-card-ttl { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cs-card-title { margin: 0; font-size: var(--fs-h3); line-height: var(--lh-body); font-weight: var(--fw-bold); color: var(--text); overflow-wrap: anywhere; }
+.cs-card-sub { font-family: var(--mono); font-size: var(--fs-small); line-height: var(--lh-small); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cs-card-body { display: flex; flex-direction: column; gap: var(--sp-12); font-size: var(--fs-text); line-height: var(--lh-dialog); color: var(--muted); overflow-wrap: anywhere; }
+.cs-card-body b { color: var(--text); font-weight: var(--fw-bold); }
+.cs-card-acts { display: flex; gap: var(--sp-8); flex: none; }
+.cs-card-acts .k-btn { flex: 1; }
+.cs-p { margin: 0; }
+.cs-faint { margin: 0; font-size: var(--fs-small); line-height: var(--lh-small); color: var(--faint); }
+/* 一格：小标题 + 内容（同表单一行） */
+.cs-f { display: flex; flex-direction: column; gap: var(--gap-label); min-width: 0; }
+.cs-lb { display: flex; align-items: center; gap: var(--sp-6); min-height: var(--lh-small); font-size: var(--fs-label); line-height: var(--lh-small); font-weight: var(--fw-medium); color: var(--muted); white-space: nowrap; }
+/* 指纹、命令：一块等宽字（输入框的底和细边）；指纹按冒号分好两行原样显示 */
+.cs-code {
+  position: relative; min-width: 0; padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-block); background: var(--field); border: 1px solid var(--border);
+  font-family: var(--mono); font-size: var(--fs-small); line-height: var(--lh-text); color: var(--text);
+  white-space: pre-line; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all;
+}
+.cs-code.is-old { color: var(--faint); }
+/* 新旧指纹对照（证书变了那一屏）：上下各一格，小标题写「上次记录」「本次」 */
+.cs-pair { display: flex; flex-direction: column; gap: var(--sp-8); }
+/* 报错一行：危险色底 */
+.cs-err { padding: var(--sp-8) var(--sp-12); border-radius: var(--r-block); background: var(--danger-subtle); color: var(--danger-text); font-size: var(--fs-label); line-height: var(--lh-small); overflow-wrap: anywhere; }
+/* 一行原文（原始报错、要运行的命令）+ 右边一颗复制键 */
+.cs-copy-row { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; }
+.cs-copy-row > :first-child { flex: 1; min-width: 0; }
+/* 卡里的输入框（访问密码）：同共用输入框高，填错描危险色 */
+.cs-in {
+  width: 100%; height: var(--h-field); padding: 0 var(--sp-12);
+  border-radius: var(--r-block); background: var(--field); border: 1px solid var(--border);
+  color: var(--text); font-family: var(--font); font-size: var(--fs-title); line-height: var(--lh-text); outline: none;
+  transition: border-color var(--dur-state) var(--ease-std), box-shadow var(--dur-state) var(--ease-std);
+}
+.cs-in::placeholder { color: var(--faint); }
+.cs-in:focus { border-color: var(--line-focus); box-shadow: var(--ring-focus); }
+.cs-in.is-bad { border-color: var(--line-danger); }
+.cs-msg { font-size: var(--fs-small); line-height: var(--lh-small); color: var(--danger-text); }
+.cs-msg:empty { display: none; }
+/* 密码错要等 N 秒再试那一行（契约 12-19 第 1 条）：不说成报错，用淡色；数到 0 时字清空、整行隐藏（cs-msg:empty） */
+.cs-wait { color: var(--muted); }
+/* 倒计时（登录尝试过多）：大号等宽数字 + 说明 */
+.cs-count { display: flex; align-items: baseline; gap: var(--sp-8); }
+.cs-count-num { font-family: var(--mono); font-size: var(--fs-addr); line-height: var(--lh-title); font-weight: var(--fw-bold); color: var(--text); }
+.cs-count-lb { font-size: var(--fs-text); line-height: var(--lh-text); color: var(--muted); }
+/* 连接中的转圈图标 */
+.cs-spin { animation: cs-spin var(--dur-spin) linear infinite; }
+@keyframes cs-spin { to { transform: rotate(360deg); } }
+
+/* ---- 设置 → 云服务器：每行的「连接 / 切换」键（行样式在 pages/settings-cloud.css，这里只补键本身） ---- */
+.sc-conn { flex: none; }

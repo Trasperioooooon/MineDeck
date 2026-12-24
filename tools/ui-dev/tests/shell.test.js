@@ -1,4 +1,4 @@
-// 新界面的外壳：/next/ 打得开、标题栏、和窗口宿主打交道、仿真后端怎么托管 next/ 这个文件夹
+// 界面的外壳：根地址和旧地址 /next/ 两个入口都打得开、标题栏、和窗口宿主打交道、仿真后端怎么托管 ui 这个文件夹
 "use strict";
 const http = require("http");
 
@@ -6,13 +6,15 @@ const ready = page => page.waitForSelector("#pages > .pg", { state: "attached" }
 // 长得像本机令牌的值（后端 newRandomHex：64 位十六进制；isValidLocalTokenHex 也认 32 位）
 const TOK64 = "0123456789abcdef".repeat(4);
 const TOK32 = "fedcba9876543210".repeat(2);
+// 界面的两个入口：根地址，和旧地址 /next/（同一套文件的另一个入口，见 internal/web/server.go；minedeck url 打出来的是后一个）
+const ENTRANCES = ["/", "/next/"];
 const hexToRgb = h => {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(h.trim());
   return m ? `rgb(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)})` : "";
 };
 
 module.exports = {
-  "深浅两色打开 /next/：经路由装上首页，没有报错，1280×800 不出竖向滚动条，字体和配色都挂上了": async t => {
+  "深浅两色打开根地址 /：经路由装上首页，没有报错，1280×800 不出竖向滚动条，字体和配色都挂上了": async t => {
     const bgs = {};
     for (const theme of ["dark", "light"]) {
       const page = await t.open("#/", { theme });
@@ -129,7 +131,7 @@ module.exports = {
       setup: async ctx => { await ctx.addInitScript(() => { window.__hist0 = history.length; }); },
     });
     await ready(page);
-    t.eq(await page.evaluate(() => [location.hash, location.pathname, history.length === window.__hist0]), ["#/", "/next/", true], "一开始就打开旧地址：转到 #/ 且不新增历史");
+    t.eq(await page.evaluate(() => [location.hash, location.pathname, history.length === window.__hist0]), ["#/", "/", true], "一开始就打开旧地址：转到 #/ 且不新增历史");
     // 打开以后改地址到旧地址：改地址那一下多一条历史，转过去的那一下不再多
     const len = await page.evaluate(() => history.length);
     await page.evaluate(() => { location.hash = "#/instances"; });
@@ -140,15 +142,17 @@ module.exports = {
   "地址里的 ?token= 记下来以后从地址里拿掉，不留历史、别的参数留着、只有一个参数时不留孤零零的 ?": async t => {
     // 令牌的值用本机令牌的样子（64、32 位十六进制）：格式不对的不存，见下一条
     const recHist = async ctx => { await ctx.addInitScript(() => { window.__hist0 = history.length; }); };
-    const page = await t.open("#/", { query: `?token=${TOK64}&theme=light`, theme: null, token: null, setup: recHist });
-    await ready(page);
-    t.eq(await page.evaluate(() => [localStorage.getItem("amh_token"), location.pathname + location.search + location.hash, document.documentElement.dataset.theme, history.length === window.__hist0]),
-      [TOK64, "/next/?theme=light#/", "light", true], "带别的参数时：令牌、地址、外观、不新增历史");
+    for (const path of ENTRANCES) {
+      const page = await t.open("#/", { path, query: `?token=${TOK64}&theme=light`, theme: null, token: null, setup: recHist });
+      await ready(page);
+      t.eq(await page.evaluate(() => [localStorage.getItem("amh_token"), location.pathname + location.search + location.hash, document.documentElement.dataset.theme, history.length === window.__hist0]),
+        [TOK64, path + "?theme=light#/", "light", true], path + " 带别的参数时：令牌、地址、外观、不新增历史");
 
-    const page2 = await t.open("#/", { query: `?token=${TOK32}`, token: null, setup: recHist });
-    await ready(page2);
-    t.eq(await page2.evaluate(() => [localStorage.getItem("amh_token"), location.search, location.href.includes("?"), location.pathname + location.hash, history.length === window.__hist0]),
-      [TOK32, "", false, "/next/#/", true], "只有一个参数时不留孤零零的 ? 且不新增历史");
+      const page2 = await t.open("#/", { path, query: `?token=${TOK32}`, token: null, setup: recHist });
+      await ready(page2);
+      t.eq(await page2.evaluate(() => [localStorage.getItem("amh_token"), location.search, location.href.includes("?"), location.pathname + location.hash, history.length === window.__hist0]),
+        [TOK32, "", false, path + "#/", true], path + " 只有一个参数时不留孤零零的 ? 且不新增历史");
+    }
   },
 
   "地址里 ?token= 的值不像本机令牌（不是 32 或 64 位十六进制）或者是空的：不存，照样从地址里拿掉；已有令牌时不覆盖": async t => {
@@ -156,91 +160,127 @@ module.exports = {
       const page = await t.open("#/", { query: `?token=${encodeURIComponent(bad)}&theme=light`, theme: null, token: null });
       await ready(page);
       t.eq(await page.evaluate(() => [localStorage.getItem("amh_token"), location.pathname + location.search + location.hash]),
-        [null, "/next/?theme=light#/"], `${bad || "（空的）"}：不存、地址里拿掉`);
+        [null, "/?theme=light#/"], `${bad || "（空的）"}：不存、地址里拿掉`);
     }
     const page = await t.open("#/", { query: `?token=${TOK64}` });
     await ready(page);
     t.eq(await page.evaluate(() => [localStorage.getItem("amh_token"), location.search]), ["mock", ""], "已有令牌：不覆盖，地址里照样拿掉");
   },
 
-  "根地址收 ?token=：第一次收下、已有的不覆盖、格式不对的不存；手机和电脑一样": async t => {
-    const toNext = page => page.waitForURL(u => new URL(u).pathname === "/next/");
+  "两个入口（根地址 / 和旧地址 /next/）收 ?token=：第一次收下、已有的不覆盖、格式不对的不存，别的参数留着；手机和电脑一样": async t => {
     const stored = page => page.evaluate(() => localStorage.getItem("amh_token"));
-    for (const o of [{}, { viewport: { width: 390, height: 844 }, mobile: true }]) {
-      const who = o.mobile ? "手机" : "电脑";
-      const refs = [];
-      let page = await t.open("#/settings/about", { path: "/", query: `?token=${TOK64}&x=1`, token: null, ...o,
-        setup: ctx => ctx.on("request", r => { refs.push(r.headers().referer || ""); }) });
-      await toNext(page);
-      t.eq([await page.evaluate(() => document.referrer), refs.filter(x => x.includes("token"))], ["", []], who + "：来路里也不带令牌");
-      t.eq([await stored(page), new URL(page.url()).search, new URL(page.url()).hash], [TOK64, "", "#/settings/about"], who + "：第一次收下，地址里不带令牌和别的参数");
+    const where = page => page.evaluate(() => location.pathname + location.search + location.hash);
+    for (const path of ENTRANCES) {
+      for (const o of [{}, { viewport: { width: 390, height: 844 }, mobile: true }]) {
+        const who = path + (o.mobile ? " 手机" : " 电脑");
+        let page = await t.open("#/settings/about", { path, query: `?token=${TOK64}&x=1`, token: null, ...o });
+        await ready(page);
+        t.eq([await stored(page), await where(page)], [TOK64, path + "?x=1#/settings/about"], who + "：第一次收下，地址里拿掉令牌、别的参数留着，不跳走");
 
-      page = await t.open("#/", { path: "/", query: `?token=${TOK32}`, ...o });
-      await toNext(page);
-      t.eq(await stored(page), "mock", who + "：已有令牌，不覆盖");
+        page = await t.open("#/", { path, query: `?token=${TOK32}`, ...o });
+        await ready(page);
+        t.eq([await stored(page), await where(page)], ["mock", path + "#/"], who + "：已有令牌，不覆盖");
 
-      page = await t.open("#/", { path: "/", query: "?token=abc", token: null, ...o });
-      await toNext(page);
-      t.eq([await stored(page), new URL(page.url()).search], [null, ""], who + "：格式不对，不存、也不带过去");
-    }
-  },
-
-  "浏览器不让用 localStorage / sessionStorage：根地址照样跳，令牌放在 # 后面带去 /next/（请求里没有）、记在这一页里，地址里拿掉；手机和电脑一样": async t => {
-    for (const o of [{}, { viewport: { width: 390, height: 844 }, mobile: true }]) {
-      const who = o.mobile ? "手机" : "电脑";
-      const xTokens = [], navs = [];
-      const page = await t.open("#/settings/about", {
-        path: "/", query: `?token=${TOK64}`, token: null, theme: null, ...o,
-        setup: async ctx => {
-          await ctx.addInitScript(() => {
-            const deny = () => { throw new DOMException("denied", "SecurityError"); };
-            Object.defineProperty(window, "localStorage", { configurable: true, get: deny });
-            Object.defineProperty(window, "sessionStorage", { configurable: true, get: deny });
-          });
-          ctx.on("request", r => {
-            if (r.isNavigationRequest()) navs.push(r.url());
-            if (new URL(r.url()).pathname.startsWith("/api/")) xTokens.push(r.headers()["x-token"] || "");
-          });
-        },
-      });
-      await page.waitForURL(u => new URL(u).pathname === "/next/" && !new URL(u).hash.includes("token"));
-      await t.until(() => xTokens.length > 0, "新界面发出了请求");
-      t.eq(xTokens[0], TOK64, who + "：令牌记在这一页里，请求照样带上");
-      const toNextNavs = navs.filter(u => new URL(u).pathname === "/next/");
-      t.ok(toNextNavs.length > 0 && toNextNavs.every(u => !u.includes(TOK64)), who + "：去 /next/ 的请求不带令牌（Codex r3 第 3 条）：" + navs.join(" | "));
-      t.eq(new URL(page.url()).search, "", who + "：地址里不留令牌");
-      t.eq(new URL(page.url()).hash, "#/settings/about", who + "：原来要去的页面照样去");
-    }
-  },
-
-  "根地址 / 只做跳转：多宽都去 /next/，只带 # 后面的地址，?classic=1 不再有用，后退不会又回到根地址": async t => {
-    for (const viewport of [{ width: 1280, height: 800 }, { width: 1023, height: 800 }, { width: 390, height: 844 }]) {
-      for (const query of ["", "?theme=light", "?classic=1"]) {
-        const page = await t.open("#/settings/about", { path: "/", query, viewport });
-        await page.waitForURL(u => new URL(u).pathname === "/next/");
-        await page.waitForSelector('script[src="js/main.js"]', { state: "attached" });
-        t.eq([new URL(page.url()).search, new URL(page.url()).hash], ["", "#/settings/about"], `${viewport.width} 宽 ${query || "不带参数"}：`);
-        t.eq(await page.evaluate(() => history.length), 2, "根地址不留在历史里（about:blank 和这一页）");
+        page = await t.open("#/", { path, query: "?token=abc", token: null, ...o });
+        await page.waitForFunction(() => !location.search);
+        t.eq([await stored(page), await where(page)], [null, path + "#/"], who + "：格式不对，不存，地址里照样拿掉");
       }
     }
   },
 
-  "根地址带 embed=cloud：只认这一个值，addr 合格才带、不合格整个不带，手机宽度下也一样": async t => {
-    const table = [
-      ["?embed=cloud&addr=203.0.113.9&x=1", "?embed=cloud&addr=203.0.113.9"], ["?embed=cloud&addr=[2001:db8::1]", "?embed=cloud&addr=%5B2001%3Adb8%3A%3A1%5D"],
-      ["?embed=cloud&addr=" + encodeURIComponent("a\"><b>"), "?embed=cloud"], ["?embed=cloud&addr=" + "a".repeat(256), "?embed=cloud"],
-      ["?embed=other&addr=203.0.113.9", ""], ["?addr=203.0.113.9", ""],
+  "浏览器不让用 localStorage / sessionStorage：两个入口带 ?token= 或 #token=…&to=… 打开，令牌记在这一页里（请求照样带上）、地址里拿掉、原来要去的页面照样去；手机和电脑一样": async t => {
+    for (const path of ENTRANCES) {
+      for (const o of [{}, { viewport: { width: 390, height: 844 }, mobile: true }]) {
+        // 第二种是以前根地址的跳转页存不下令牌时用的写法（令牌和原来要去的地址都放在 # 后面），照旧认
+        for (const [query, hash] of [[`?token=${TOK64}`, "#/settings/about"], ["", `#token=${TOK64}&to=${encodeURIComponent("/settings/about")}`]]) {
+          const who = path + (o.mobile ? " 手机 " : " 电脑 ") + (query ? "?token=" : "#token=…&to=…");
+          const xTokens = [], navs = [];
+          const page = await t.open(hash, {
+            path, query, token: null, theme: null, ...o,
+            setup: async ctx => {
+              await ctx.addInitScript(() => {
+                const deny = () => { throw new DOMException("denied", "SecurityError"); };
+                Object.defineProperty(window, "localStorage", { configurable: true, get: deny });
+                Object.defineProperty(window, "sessionStorage", { configurable: true, get: deny });
+              });
+              ctx.on("request", r => {
+                if (r.isNavigationRequest()) navs.push(r.url());
+                if (new URL(r.url()).pathname.startsWith("/api/")) xTokens.push(r.headers()["x-token"] || "");
+              });
+            },
+          });
+          await page.waitForURL(u => !new URL(u).search && !new URL(u).hash.includes("token"));
+          await t.until(() => xTokens.length > 0, "界面发出了请求");
+          t.eq(xTokens[0], TOK64, who + "：令牌记在这一页里，请求照样带上");
+          t.eq(await page.evaluate(() => location.pathname + location.search + location.hash), path + "#/settings/about", who + "：不跳走，地址里不留令牌，原来要去的页面照样去");
+          t.eq(navs.length, 1, who + "：页面只载入一次：" + navs.join(" | "));
+        }
+      }
+    }
+  },
+
+  "两个入口多宽都是同一套界面：不跳走，查询串和 # 后面的地址原样留着、地址里的外观参数照样生效，?classic=1 没有用，不多留历史": async t => {
+    const look = page => page.evaluate(() => { const d = document.documentElement.dataset; return [d.theme, d.scheme, d.accent]; });
+    for (const path of ENTRANCES) {
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 1023, height: 800 }, { width: 390, height: 844 }]) {
+        // 开页时记下的是深色、默认方案（t.open 的 theme 默认 dark）；地址里给了外观参数的以地址为准
+        for (const [query, want] of [["", ["dark", "craft", "auto"]], ["?theme=light", ["light", "craft", "auto"]],
+          ["?theme=light&scheme=nord&accent=teal", ["light", "nord", "teal"]], ["?classic=1", ["dark", "craft", "auto"]]]) {
+          const page = await t.open("#/settings/about", { path, query, viewport });
+          await page.waitForSelector('script[src="js/main.js"]', { state: "attached" });
+          await ready(page);
+          const who = `${path} ${viewport.width} 宽 ${query || "不带参数"}`;
+          t.eq(await page.evaluate(() => location.pathname + location.search + location.hash), path + query + "#/settings/about", who);
+          t.eq(await look(page), want, who + "：外观");
+          t.eq(await page.evaluate(() => history.length), 2, "不多留历史（about:blank 和这一页）");
+        }
+      }
+    }
+  },
+
+  "旧地址 /next/#token=…（minedeck url 打出来的那一行）：就在 /next/ 下打开界面、不跳走，令牌收下、地址里拿掉，脚本样式字体都从 /next/ 下取到；老书签照样去那一页": async t => {
+    const xTokens = [], assets = [];
+    const watch = ctx => {
+      ctx.on("request", r => { if (new URL(r.url()).pathname.startsWith("/api/")) xTokens.push(r.headers()["x-token"] || ""); });
+      ctx.on("response", r => { const u = new URL(r.url()); if (/\.(js|css|woff2|png|svg)$/.test(u.pathname)) assets.push([u.pathname, r.status()]); });
+    };
+    let page = await t.open("#token=" + TOK64, { path: "/next/", token: null, setup: watch });
+    await page.waitForURL(u => !new URL(u).hash.includes("token"));
+    await ready(page);
+    t.eq(await page.evaluate(() => [localStorage.getItem("amh_token"), location.pathname + location.search + location.hash]), [TOK64, "/next/#/"], "令牌收下，落在首页，还在 /next/ 下");
+    await t.until(() => xTokens.length > 0, "界面发出了请求");
+    t.eq(xTokens[0], TOK64, "请求带的是地址里给的令牌");
+    t.eq(await page.evaluate(() => history.length), 2, "不多留历史（about:blank 和这一页）");
+    const off = assets.filter(([p, st]) => !p.startsWith("/next/") || (st !== 200 && st !== 304));
+    t.ok(assets.length > 20 && off.length === 0, `脚本、样式表、字体都从 /next/ 下取到（共 ${assets.length} 个）：` + JSON.stringify(off.slice(0, 5)));
+    t.ok(assets.some(([p]) => p.startsWith("/next/fonts/")) && assets.some(([p]) => p.startsWith("/next/styles/")), "字体和样式表都在里面");
+
+    // 老书签：旧地址后面是页面的地址
+    page = await t.open("#/settings/about", { path: "/next/" });
+    await ready(page);
+    await page.waitForSelector(".st-page");
+    t.eq(await page.evaluate(() => location.pathname + location.search + location.hash), "/next/#/settings/about", "就在 /next/ 下打开原来要去的那一页");
+  },
+
+  "两个入口带 embed=cloud 和 addr：不跳走、地址原样留着；顶层页面不进嵌入模式（合不合格由界面自己判），手机宽度下也一样": async t => {
+    const queries = [
+      "?embed=cloud&addr=203.0.113.9&x=1", "?embed=cloud&addr=[2001:db8::1]", "?embed=cloud&addr=" + encodeURIComponent("a\"><b>"),
+      "?embed=cloud&addr=" + "a".repeat(256), "?embed=other&addr=203.0.113.9", "?addr=203.0.113.9",
     ];
-    for (const viewport of [{ width: 1280, height: 760 }, { width: 390, height: 844 }]) {
-      for (const [query, want] of table) {
-        const page = await t.open("#/", { path: "/", query, viewport });
-        await page.waitForURL(u => new URL(u).pathname === "/next/");
-        t.eq([new URL(page.url()).search, new URL(page.url()).hash], [want, "#/"], `${viewport.width} 宽 ${query.slice(0, 60)}`);
+    for (const path of ENTRANCES) {
+      for (const viewport of [{ width: 1280, height: 760 }, { width: 390, height: 844 }]) {
+        for (const query of queries) {
+          const page = await t.open("#/", { path, query, viewport });
+          await ready(page);
+          const want = new URL("http://x" + path + query);
+          t.eq(await page.evaluate(() => [location.pathname, location.search, location.hash]), [path, want.search, "#/"], `${path} ${viewport.width} 宽 ${query.slice(0, 60)}`);
+          t.eq(await page.evaluate(async () => (await import("./js/core/env.js")).env.isEmbed), false, "顶层页面不进嵌入模式");
+        }
       }
     }
   },
 
-  "旧界面的老地址从根地址打开，落到新界面对应的页": async t => {
+  "旧界面的老地址从两个入口打开，都落到现在对应的页": async t => {
     const I = "/inst/" + encodeURIComponent("生存服 · 朋友"), F = "/inst/" + encodeURIComponent("机械动力整合包"); // 后者是 Forge：伙伴和音乐只有模组端有
     const table = [
       ["#/instances", "/"], ["#/create", "/new"], ["#/create/new", "/new"], ["#/create/import", "/import/modpack"], ["#/create/world", "/import/map"],
@@ -251,13 +291,15 @@ module.exports = {
       [`#${I}/common`, `${I}/settings/common`], [`#${I}/raw`, `${I}/settings/raw`], [`#${I}/jvm`, `${I}/settings/jvm`],
       [`#${I}/gameai`, `${I}/ext/gameai`], [`#${F}/companion`, `${F}/ext/companion`], [`#${F}/music`, `${F}/ext/music`],
     ];
-    const page = await t.open("#/", { path: "/" });
-    await page.waitForURL(u => new URL(u).pathname === "/next/");
-    for (const [from, to] of table) {
-      await page.goto("about:blank");
-      await page.goto(t.url("/" + from));
-      await t.until(() => page.evaluate(want => location.pathname === "/next/" && location.hash === "#" + want, to).catch(() => false),
-        async () => `${decodeURIComponent(from)} 应落到 ${decodeURIComponent(to)}，现在是 ${decodeURIComponent(page.url())}`);
+    for (const path of ENTRANCES) {
+      const page = await t.open("#/", { path });
+      await ready(page);
+      for (const [from, to] of table) {
+        await page.goto("about:blank");
+        await page.goto(t.url(path + from));
+        await t.until(() => page.evaluate(([at, want]) => location.pathname === at && location.hash === "#" + want, [path, to]).catch(() => false),
+          async () => `${path} ${decodeURIComponent(from)} 应落到 ${decodeURIComponent(to)}，现在是 ${decodeURIComponent(page.url())}`);
+      }
     }
   },
 
@@ -267,20 +309,24 @@ module.exports = {
       const r = await fetch(t.url(p), { redirect: "manual" });
       return { s: r.status, loc: r.headers.get("location"), type: r.headers.get("content-type"), cc: r.headers.get("cache-control"), body: await r.text() };
     };
-    for (const [p, loc] of [["/next", "next/"], ["/next?theme=dark", "next/?theme=dark"], ["/next/index.html", "./"], ["/index.html", "./"], ["/next/js", "js/"], ["/themes.css/", "../themes.css"]]) {
+    for (const [p, loc] of [["/next", "next/"], ["/next?theme=dark", "next/?theme=dark"], ["/next/index.html", "./"], ["/index.html", "./"], ["/js", "js/"], ["/next/js", "js/"], ["/themes.css/", "../themes.css"], ["/next/themes.css/", "../themes.css"]]) {
       const r = await get(p);
       t.eq([r.s, r.loc, r.cc], [301, loc, "no-store"], p + " 的重定向");
     }
-    const idx = await get("/next/");
-    t.eq([idx.s, idx.type], [200, "text/html; charset=utf-8"], "/next/ 的状态和类型");
-    t.ok(idx.body.includes('<script type="module" src="js/main.js">'), "/next/ 回的应是 next/index.html");
-    for (const [p, type] of [["/next/js/main.js", "text/javascript; charset=utf-8"], ["/next/styles/tokens.css", "text/css; charset=utf-8"], ["/img/logo-16.png", "image/png"], ["/fonts/Geist-latin.woff2", "font/woff2"]]) {
+    const idx = await get("/");
+    t.eq([idx.s, idx.type], [200, "text/html; charset=utf-8"], "/ 的状态和类型");
+    t.ok(idx.body.includes('<script type="module" src="js/main.js">'), "/ 回的应是界面的外壳 index.html");
+    const old = await get("/next/");
+    t.eq([old.s, old.type, old.body === idx.body], [200, "text/html; charset=utf-8", true], "/next/ 回的是同一个外壳页，不跳走");
+    for (const [p, type] of [["/js/main.js", "text/javascript; charset=utf-8"], ["/next/js/main.js", "text/javascript; charset=utf-8"], ["/styles/tokens.css", "text/css; charset=utf-8"],
+      ["/next/styles/tokens.css", "text/css; charset=utf-8"], ["/next/img/logo-16.png", "image/png"], ["/next/fonts/Geist-latin.woff2", "font/woff2"], ["/img/logo-16.png", "image/png"], ["/fonts/Geist-latin.woff2", "font/woff2"]]) {
       const r = await get(p);
       t.eq([r.s, r.type], [200, type], p + " 的类型");
     }
     const list = await get("/next/js/");
     t.ok(list.s === 200 && list.body.includes('<a href="core/">core/</a>') && list.body.includes('<a href="main.js">main.js</a>'), "没有 index.html 的文件夹列出里面的文件：" + list.body.slice(0, 120));
-    t.eq((await get("/next/nope.js")).s, 404, "不存在的文件");
+    t.eq([(await get("/nope.js")).s, (await get("/next/nope.js")).s], [404, 404], "不存在的文件");
+    t.eq((await get("/next/next/")).s, 404, "/next/ 这一层只套一次");
     // 不许越出 ui：编码过的反斜杠在 Windows 上是路径分隔符，浏览器和 fetch 都会把它规整掉，这里直接发原始请求
     const raw = await new Promise((ok, fail) => http.get({ host: "127.0.0.1", port: t.mock.port, path: "/..%5C..%5C..%5Ctools%5Cui-dev%5Cserver.js" }, r => { r.resume(); ok(r.statusCode); }).on("error", fail));
     t.eq(raw, 404, "越出 ui 的路径");

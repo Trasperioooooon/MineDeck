@@ -604,7 +604,7 @@ func TestIncompatiblePairCountedOnce(t *testing.T) {
 
 // 修复建议里说的「MineDeck 下载的 Java N」，N 得是设置页上真能下载的：名单在界面代码里，这里对一遍。
 func TestJavaDownloadsMatchUI(t *testing.T) {
-	b, err := os.ReadFile("../web/ui/next/js/pages/inst/settings-jvm.js")
+	b, err := os.ReadFile("../web/ui/js/pages/inst/settings-jvm.js")
 	if err != nil {
 		t.Fatal(err)
 	}

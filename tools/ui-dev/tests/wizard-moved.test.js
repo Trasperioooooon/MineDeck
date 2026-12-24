@@ -1124,7 +1124,7 @@ module.exports = {
 
     // 读一次 /api/modcart（回包带 local: [] 数组），之后再开导出弹窗仍保持远程态、不出路径框
     await pRem.evaluate(async () => {
-      const { api } = await import("/next/js/core/api.js");
+      const { api } = await import("./js/core/api.js");
       await api.get("/api/modcart");
     });
     await openExportFromInst(pRem, PACK);
@@ -2031,7 +2031,7 @@ module.exports = {
     const p2 = await t.ctx.newPage();
     p2.setDefaultTimeout(5000);
     await p2.route("**/api/modcart?*", () => {}); // 一直不回
-    await p2.goto(t.url("/next/#/new"));
+    await p2.goto(t.url("/#/new"));
     await wizardToPaperCart(p2);
     await p2.click("#wnav .wbtn-next");
     await p2.waitForSelector(".s3-cov");

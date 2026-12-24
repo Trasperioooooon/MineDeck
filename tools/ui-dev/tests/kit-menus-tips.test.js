@@ -80,9 +80,9 @@ bIdle.addEventListener("click", () => { window.__clicks.idle++; });
 async function openHarness(t, { theme = "dark" } = {}) {
   const page = await t.open("#/", {
     theme,
-    path: "/next/kit-menus-tips.html",
+    path: "/kit-menus-tips.html",
     setup: async ctx => {
-      await ctx.route("**/next/kit-menus-tips.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+      await ctx.route("**/kit-menus-tips.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
     },
   });
   await page.waitForFunction(() => !!window.K);

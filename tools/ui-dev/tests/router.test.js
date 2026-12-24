@@ -1,5 +1,5 @@
 // 路由和页面的生命周期（js/core/router.js）。
-// 产品代码里不加只有测试才走的分支：测试用 Playwright 的 route 在 /next/ 下托管一张夹具页（router-harness.html）和几个夹具页面，
+// 产品代码里不加只有测试才走的分支：测试用 Playwright 的 route 在根地址下托管一张夹具页（router-harness.html）和几个夹具页面，
 // 夹具页照 main.js 的写法直接引真的 js/core/router.js 另起一个路由，自己登记路由表、旧地址和「离开前拦」的回调。
 // 这些夹具只在浏览器里出现，不落进仓库的 internal/web/ui。
 "use strict";
@@ -111,12 +111,12 @@ export function mount(ctx) {
 
 async function harness(t, hash, extraSetup) {
   const page = await t.open(hash, {
-    path: "/next/router-harness.html",
+    path: "/router-harness.html",
     setup: async ctx => {
-      await ctx.route("**/next/router-harness.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+      await ctx.route("**/router-harness.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
       const js = { "a.js": PAGE_A, "b.js": PAGE_B, "c.js": PAGE_C };
-      await ctx.route("**/next/fixture/*.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: js[r.request().url().split("/").pop()] || "" }));
-      await ctx.route("**/next/styles/fixture/a.css", r => r.fulfill({ contentType: "text/css; charset=utf-8", body: ".pg { --fx-a: 1; }" }));
+      await ctx.route("**/fixture/*.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: js[r.request().url().split("/").pop()] || "" }));
+      await ctx.route("**/styles/fixture/a.css", r => r.fulfill({ contentType: "text/css; charset=utf-8", body: ".pg { --fx-a: 1; }" }));
       if (extraSetup) await extraSetup(ctx);
     },
   });
@@ -177,12 +177,12 @@ module.exports = {
     const cssReady = new Promise(r => { cssSeen = r; });
     const cssGate = new Promise(r => { releaseCSS = r; });
     const page = await t.open("#/a", {
-      path: "/next/router-harness.html",
+      path: "/router-harness.html",
       setup: async ctx => {
-        await ctx.route("**/next/router-harness.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+        await ctx.route("**/router-harness.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
         const js = { "a.js": PAGE_A, "b.js": PAGE_B, "c.js": PAGE_C };
-        await ctx.route("**/next/fixture/*.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: js[r.request().url().split("/").pop()] || "" }));
-        await ctx.route("**/next/styles/fixture/a.css", async r => {
+        await ctx.route("**/fixture/*.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: js[r.request().url().split("/").pop()] || "" }));
+        await ctx.route("**/styles/fixture/a.css", async r => {
           cssSeen();
           await cssGate;
           await r.fulfill({ contentType: "text/css; charset=utf-8", body: ".pg { --fx-a: 1; }" });
@@ -242,7 +242,7 @@ module.exports = {
     const bHit = new Promise(r => { bRequested = r; });
     const bGate = new Promise(r => { releaseB = r; });
     const page = await harness(t, "#/a", async ctx => {
-      await ctx.route("**/next/fixture/b.js", async r => {
+      await ctx.route("**/fixture/b.js", async r => {
         bRequested();
         await bGate;
         await r.fulfill({ contentType: "text/javascript; charset=utf-8", body: PAGE_B });

@@ -1,5 +1,5 @@
 {
- "说明": "外链认不认的样例。后端的 webURL（internal/news/feed.go）和界面、构建脚本共用的 parseLink（next/js/lib/news-sites.js）各跑一遍，两边要说一样的话",
+ "说明": "外链认不认的样例。后端的 webURL（internal/news/feed.go）和界面、构建脚本共用的 parseLink（ui/js/lib/news-sites.js）各跑一遍，两边要说一样的话",
  "ok": [
   "https://modrinth.com/project/gvQqBUqZ",
   "https://modrinth.com",
