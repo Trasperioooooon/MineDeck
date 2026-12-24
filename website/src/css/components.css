@@ -388,5 +388,6 @@ footer a:hover{color:var(--color-text)}
 
 /* Windows 高对比度模式会换掉底色：选中状态改用系统强调色描边，不然看不出选了哪个 */
 @media (forced-colors:active){
- .chip[aria-pressed=true],.chip-r input:checked+span,.lang [aria-current],.toc a[aria-current]{outline:var(--border-thick) solid Highlight;outline-offset:calc(-1 * var(--border-thick))}
+ .btn .icon{color:ButtonText}
+ .os-tab input:checked+span,.chip[aria-pressed=true],.chip-r input:checked+span,.lang [aria-current],.toc a[aria-current]{outline:var(--border-thick) solid Highlight;outline-offset:calc(-1 * var(--border-thick))}
 }

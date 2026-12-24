@@ -264,8 +264,8 @@
   },
   "tzLabel": "UTC+8",
   "site": {
-    "title": "MineDeck · Minecraft server manager for Windows",
-    "description": "A Minecraft: Java Edition server manager for Windows. Download Java and server software, then create, import, and manage local servers. Open source under GNU AGPL-3.0."
+    "title": "MineDeck · Minecraft: Java Edition server manager",
+    "description": "Set up and run a Minecraft: Java Edition server on your own PC or a cloud server. MineDeck prepares Java and the server files and handles creating, importing, backups and troubleshooting. Windows and Linux, open source under AGPL-3.0. The app interface is currently in Simplified Chinese."
   },
   "nav": {
     "download": "Download",

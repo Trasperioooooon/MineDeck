@@ -116,5 +116,7 @@ export function uiCaption(ctx, lead = '', { part = true } = {}) {
   const S = ctx.L.shots, st = ctx.data.latest_stable;
   const num = (t) => t.replace(/^v/, '').split(/[.-]/).slice(0, 3).map(Number);
   const older = !st || num(st.tag).some((n, i, a) => n < num(S.uiVersion)[i] && a.slice(0, i).every((m, j) => m === num(S.uiVersion)[j]));
-  return `<figcaption>${esc([lead, part && S.part, older && S.from.replace('{version}', S.uiVersion)].filter(Boolean).join(ctx.lang === 'en' ? ' ' : ''))}</figcaption>`;
+  // 一句一块，窄栏里在句子之间换行，不从词中间断开
+  const lines = [lead, part && S.part, older && S.from.replace('{version}', S.uiVersion)].filter(Boolean).flatMap((s) => s.split(/(?<=。)|(?<=\.) (?=[A-Z])/)).filter(Boolean);
+  return `<figcaption>${lines.map((s) => `<span>${esc(s)}</span>`).join(ctx.lang === 'en' ? ' ' : '')}</figcaption>`;
 }

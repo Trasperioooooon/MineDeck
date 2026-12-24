@@ -256,8 +256,8 @@
   },
   "tzLabel": "北京时间",
   "site": {
-    "title": "MineDeck · 我的世界 Windows 开服工具",
-    "description": "Windows 上的 Minecraft Java 版服务器管理工具，提供 Java 与服务端下载、服务器创建导入及本地管理。以 GNU AGPL-3.0 协议开源。"
+    "title": "MineDeck · Minecraft Java 版开服工具",
+    "description": "在自己的电脑或云服务器上开 Minecraft Java 版服务器：准备 Java 和服务端，新建、导入、联机、备份和排错在一个程序里做完。支持 Windows 和 Linux，以 AGPL-3.0 开源。"
   },
   "nav": {
     "download": "下载",
