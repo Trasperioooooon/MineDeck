@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// 前端没有单独的构建和单元测试，其中管安全的两个独立小库（Markdown 渲染器 ui/next/js/lib/md.js、资讯外链的网站名单 news-sites.js）
+// 前端没有单独的构建和单元测试，其中管安全的两个独立小库（Markdown 渲染器 ui/js/lib/md.js、资讯外链的网站名单 news-sites.js）
 // 在这里用本机的 node 跑 testdata/ 下的用例（Windows 的 CI 镜像带 node）。没有 node 就跳过，不因此失败。
 //
 // 外面套一个宽松的超时：渲染器是同步的，真在某种输入上停不下来时，md.test.mjs 里的计时断言根本走不到，

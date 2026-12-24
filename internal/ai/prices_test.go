@@ -5,14 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"minedeck/internal/atomicfile"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"minedeck/internal/atomicfile"
+	"minedeck/internal/errhint"
 )
 
 // 价格样本是从 LiteLLM 1.106.5 安装包里的 model_prices_and_context_window_backup.json 裁出来的一小份
@@ -260,6 +266,97 @@ func TestPriceBookCacheAndRefresh(t *testing.T) {
 	b2.wait()
 	if len(f.requests()) != n {
 		t.Error("失败后 6 小时内不该自动重试")
+	}
+}
+
+// 自家下载镜像排在第一位以后的几种不顺：没有这个文件、回了一页网页、给了截断的或条目太少的 JSON、没传完就断开。
+// 都接着试下一个地址，用的是合格的那一份；三个地址都不行时报错带着自填单价的办法。
+func TestPriceBookFallsBackToNextSource(t *testing.T) {
+	good := samplePrices(t)
+	send := func(b []byte) func(w http.ResponseWriter) {
+		return func(w http.ResponseWriter) { _, _ = w.Write(b) }
+	}
+	bad := map[string]func(w http.ResponseWriter){
+		// 正文是合格的价格文件：不用它，靠的只能是状态码
+		"没有这个文件": func(w http.ResponseWriter) {
+			w.WriteHeader(404)
+			_, _ = w.Write(good)
+		},
+		"回了一页网页": send([]byte("<html>404</html>")),
+		"截断的":    send(good[:len(good)/2]),
+		"条目太少":   send([]byte(`{"gpt-5":{"mode":"chat","litellm_provider":"openai","input_cost_per_token":1e-6,"output_cost_per_token":1e-5}}`)),
+		// 收到的那一段本身是合格的 JSON，只是比声明的少：不用它，靠的只能是传输没完
+		"没传完就断开": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", strconv.Itoa(len(good)+100))
+			_, _ = w.Write(good)
+		},
+	}
+	for name, reply := range bad {
+		t.Run(name, func(t *testing.T) {
+			var allBad atomic.Bool // 用例这边改，假服务的处理协程读
+			f := newFake(t, func(_ int, r recorded, w http.ResponseWriter) {
+				if allBad.Load() || r.Path == "/site" {
+					reply(w)
+					return
+				}
+				_, _ = w.Write(good)
+			})
+			urls := []string{f.srv.URL + "/site", f.srv.URL + "/proxy", f.srv.URL + "/direct"}
+			paths := func(from int) (out []string) {
+				for _, r := range f.requests()[from:] {
+					out = append(out, r.Path)
+				}
+				return out
+			}
+			b := newPriceBook(filepath.Join(t.TempDir(), "prices.json"), f.srv.Client(), urls, time.Now)
+			if err := b.Refresh(context.Background()); err != nil {
+				t.Fatalf("应换到下一个地址取到：%v", err)
+			}
+			if p := paths(0); !slices.Equal(p, []string{"/site", "/proxy"}) {
+				t.Errorf("试的先后：%v", p)
+			}
+			if st := b.Status(); st.Count != 24 || st.Error != "" {
+				t.Errorf("应用合格的那一份：%+v", st)
+			}
+
+			allBad.Store(true)
+			err := b.Refresh(context.Background())
+			if err == nil || !strings.HasPrefix(err.Error(), "价格数据取不到：") || errhint.FromError(err) != "请检查网络，或直接填写自填单价" {
+				t.Errorf("都取不到时的报错：%v（提示 %q）", err, errhint.FromError(err))
+			}
+			if p := paths(2); !slices.Equal(p, []string{"/site", "/proxy", "/direct"}) {
+				t.Errorf("三个地址都应试过：%v", p)
+			}
+			if st := b.Status(); st.Count != 24 {
+				t.Errorf("取不到时应留着旧数据：%+v", st)
+			}
+		})
+	}
+}
+
+// 取价格的请求对每个地址都一样：整份取，不带查询参数和正文，请求头也看不出在用哪个服务商、哪个模型。
+func TestPriceRequestCarriesNothingExtra(t *testing.T) {
+	f := newFake(t, func(_ int, _ recorded, w http.ResponseWriter) { w.WriteHeader(404) })
+	urls := []string{f.srv.URL + "/site", f.srv.URL + "/proxy", f.srv.URL + "/direct"}
+	s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client(),
+		Mirrors: func(string) []string { return urls }})
+	if err := saveActiveProfile(s, ProfilePatch{Preset: strp("deepseek"), Key: strp("sk-deepseek-123456")}); err != nil {
+		t.Fatal(err)
+	}
+	s.prices.wait()
+	reqs := f.requests()
+	var paths []string
+	for _, r := range reqs {
+		paths = append(paths, r.Path)
+	}
+	if !slices.Equal(paths, []string{"/site", "/proxy", "/direct"}) {
+		t.Fatalf("三个地址应按先后各试一次：%v", paths)
+	}
+	want := http.Header{"User-Agent": {"MineDeck (price estimate)"}, "Accept-Encoding": {"gzip"}}
+	for _, r := range reqs {
+		if len(r.Query) != 0 || len(r.Body) != 0 || !reflect.DeepEqual(r.Header, want) {
+			t.Errorf("%s 的请求多带了东西：查询 %v 正文 %q 请求头 %v", r.Path, r.Query, r.Body, r.Header)
+		}
 	}
 }
 

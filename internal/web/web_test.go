@@ -244,6 +244,102 @@ func TestStaticFilesServedWithRegisteredTypes(t *testing.T) {
 	}
 }
 
+// 界面在根地址 /，旧地址 /next/… 是同一套文件的另一个入口（server.go 的 StripPrefix），不是跳转。minedeck url 打出来的地址、
+// 老书签、更新以前就开着的页面都还在 /next/ 下：这一层看着多余，拿掉以后这些地址全是 404；改成跳转的话，登录框开着时
+// 把 minedeck url 那一行贴进同一个标签页会整页重新载入、没保存的修改就没了（界面那一头的用例在
+// tools/ui-dev/tests/remote-auth.test.js「同一个标签页里粘贴」、shell.test.js 的「两个入口」几条）。所以在这里盯住：
+// 两个地址回的是同一个外壳页、不跳走；/next/ 下取得到脚本、样式表、图片，字体照样带 ETag；别的地址不受这一层影响。
+func TestOldUIAddressStillServed(t *testing.T) {
+	oldBase, oldKeyDir := app.Base, secret.KeyDir()
+	t.Cleanup(func() {
+		app.Base = oldBase
+		secret.SetKeyDir(oldKeyDir)
+	})
+	app.Base = t.TempDir()
+	secret.SetKeyDir(app.Base)
+	h := bareServer()
+	get := func(target, inm string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest("GET", target, nil)
+		req.Host = "127.0.0.1"
+		req.RemoteAddr = "127.0.0.1:52000"
+		if inm != "" {
+			req.Header.Set("If-None-Match", inm)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	// 两个入口下同一个文件：内容、类型、缓存和安全头都一样
+	same := func(file, wantType string) string {
+		t.Helper()
+		root, old := get("/"+file, ""), get("/next/"+file, "")
+		for name, rec := range map[string]*httptest.ResponseRecorder{"/" + file: root, "/next/" + file: old} {
+			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != wantType || rec.Header().Get("Referrer-Policy") != "no-referrer" {
+				t.Fatalf("%s: HTTP %d, Content-Type %q, Referrer-Policy %q", name, rec.Code, rec.Header().Get("Content-Type"), rec.Header().Get("Referrer-Policy"))
+			}
+		}
+		if root.Body.String() != old.Body.String() || root.Header().Get("Cache-Control") != old.Header().Get("Cache-Control") {
+			t.Errorf("/%s 和 /next/%s 回的不一样", file, file)
+		}
+		return root.Body.String()
+	}
+	const shellMark = `<script type="module" src="js/main.js">`
+	if shell := same("", "text/html; charset=utf-8"); !strings.Contains(shell, shellMark) || strings.Contains(shell, "location.replace(") {
+		t.Errorf("根地址和 /next/ 都应是界面的外壳，不跳走")
+	}
+	if cc := get("/next/", "").Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("/next/ 的页面应保持 no-store，实际 %q", cc)
+	}
+	// 带着令牌、嵌入模式、外观的查询串来，回的也是同一页，类型、缓存和安全头照旧（参数由页面里的脚本处理，服务端不看）
+	for _, target := range []string{
+		"/next/?embed=cloud&addr=203.0.113.9", "/next/?token=" + strings.Repeat("a", 32), "/next/?theme=light&scheme=nord&accent=teal",
+		"/?embed=cloud&addr=203.0.113.9", "/?token=" + strings.Repeat("a", 32),
+	} {
+		rec := get(target, "")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), shellMark) {
+			t.Errorf("%s: HTTP %d，应是界面的外壳", target, rec.Code)
+		}
+		if ct, cc, rp := rec.Header().Get("Content-Type"), rec.Header().Get("Cache-Control"), rec.Header().Get("Referrer-Policy"); ct != "text/html; charset=utf-8" || cc != "no-store" || rp != "no-referrer" {
+			t.Errorf("%s: Content-Type %q, Cache-Control %q, Referrer-Policy %q", target, ct, cc, rp)
+		}
+	}
+	same("js/main.js", "text/javascript; charset=utf-8")
+	same("js/core/api.js", "text/javascript; charset=utf-8")
+	same("styles/tokens.css", "text/css; charset=utf-8")
+	same("themes.css", "text/css; charset=utf-8")
+	same("img/logo-16.png", "image/png")
+	// 字体在 /next/ 下照样带 ETag、允许缓存，同一 ETag 再请求回 304
+	font := get("/next/fonts/Geist-latin.woff2", "")
+	tag := font.Header().Get("ETag")
+	if font.Code != http.StatusOK || font.Header().Get("Content-Type") != "font/woff2" || !strings.HasPrefix(tag, `"`) || font.Header().Get("Cache-Control") != "no-cache" {
+		t.Errorf("/next/ 下的字体: HTTP %d, Content-Type %q, ETag %q, Cache-Control %q", font.Code, font.Header().Get("Content-Type"), tag, font.Header().Get("Cache-Control"))
+	}
+	if tag != get("/fonts/Geist-latin.woff2", "").Header().Get("ETag") {
+		t.Errorf("两个入口下同一个字体的 ETag 应当一样")
+	}
+	if again := get("/next/fonts/Geist-latin.woff2", tag); again.Code != http.StatusNotModified {
+		t.Errorf("/next/ 下的字体带 If-None-Match 再请求应回 304，实际 %d", again.Code)
+	}
+	for target, want := range map[string]string{
+		"/next":                        "next/",
+		"/next?embed=cloud&addr=a.b":   "next/?embed=cloud&addr=a.b",
+		"/next/index.html":             "./",
+		"/next/index.html?embed=cloud": "./?embed=cloud",
+		"/next/js":                     "js/",
+	} {
+		if rec := get(target, ""); rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != want {
+			t.Errorf("%s: HTTP %d, Location %q，应 301 到 %q", target, rec.Code, rec.Header().Get("Location"), want)
+		}
+	}
+	// 这一层只套一次，也不把接口带进来
+	for _, target := range []string{"/next/next/", "/next/nope.js", "/next/api/app", "/next/bg/x.png", "/next/_local/passwd", "/next/mcp"} {
+		if rec := get(target, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: HTTP %d，应为 404", target, rec.Code)
+		}
+	}
+}
+
 // chromeColor 只收 #rrggbb（存为小写），格式不对整次拒绝、原值不变；空串清除。
 func TestConfigChromeColor(t *testing.T) {
 	oldBase, oldKeyDir := app.Base, secret.KeyDir()

@@ -55,11 +55,11 @@ func newCatalog(t *testing.T) (*ops.Registry, string) {
 	return New(Env{Mgr: mgr, Tun: tunnel.NewManager(), Port: 27333}), props
 }
 
-// stageLevels v3.3.0 阶段 3 到 6 并行开发时各阶段新操作的风险等级，由 stageN_levels_test.go 的 init 加进来，
+// stageLevels v3.3.0 阶段 3 到 6 并行开发时各阶段新操作的风险等级，由各自的 *_levels_test.go 的 init 加进来，
 // 省得几个阶段同时改下面这张大表（并行约定第四节）。
 var stageLevels []map[ops.Level][]string
 
-// stageLocalOnly 同上，各阶段新加的「仅本机」操作名，由 stageN_levels_test.go 的 init 加进来。
+// stageLocalOnly 同上，各阶段新加的「仅本机」操作名，由各自的 *_levels_test.go 的 init 加进来。
 var stageLocalOnly []string
 
 // 风险等级和「仅本机」按设计文档 §3.3、§5.2 定。
@@ -141,7 +141,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 		"toolbox.serverpack.analyze", "toolbox.serverpack.get", "toolbox.serverpack.verify", "toolbox.serverpack.build",
 		"toolbox.serverpack.save", "toolbox.serverpack.import", "toolbox.serverpack.discard", "toolbox.serverpack.download",
 		"toolbox.serverpack.trust")
-	// v3.3.0 阶段 3 到 6：各阶段的等级写在 stageN_levels_test.go 里
+	// v3.3.0 阶段 3 到 6：各阶段的等级写在各自的 *_levels_test.go 里
 	for _, extra := range stageLevels {
 		for level, names := range extra {
 			want[level] = append(want[level], names...)

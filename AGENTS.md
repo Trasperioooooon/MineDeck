@@ -41,7 +41,7 @@ commit、push、合并 PR 由主会话自行决定，被派来的 worker 不做�
 | `cmd/minedeck/` | 程序入口、窗口、托盘 |
 | `internal/inst/` | 服务器的创建、启停、备份 |
 | `internal/ops/` | 所有操作的目录和权限，界面、AI、MCP 都走这里 |
-| `internal/web/` | 接口；界面在 `internal/web/ui/next/`，无框架 |
+| `internal/web/` | 接口；界面在 `internal/web/ui/`，无框架 |
 | `internal/dl/`、`internal/java/`、`internal/mcsrc/` | 下载、Java、各核心的版本来源 |
 | `internal/tunnel/`、`internal/frpacct/` | 内网穿透和平台账户 |
 | `internal/cloudconn/`、`internal/cloudssh/`、`internal/cloudrelay/` | 管理云服务器 |

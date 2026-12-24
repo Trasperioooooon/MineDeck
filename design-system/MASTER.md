@@ -44,9 +44,9 @@
 | `data-scheme` | `craft`（方块，默认）/ `fluent` / `github` / `graphite` / `nord` / `catppuccin` / `solarized` | 配色方案：中性色、语义色、默认强调色 |
 | `data-accent` | `auto`（跟随方案）/ `blue` / `indigo` / `violet` / `teal` / `green` / `orange` / `rose` / `graphite` | 强调色覆盖 |
 
-- 偏好存 `localStorage`（`amh_theme` / `amh_scheme` / `amh_accent`），每台设备各自记忆；`next/index.html` 在样式表生效前写入属性，首帧无闪烁；非法值回退默认。
+- 偏好存 `localStorage`（`amh_theme` / `amh_scheme` / `amh_accent`），每台设备各自记忆；`ui/index.html` 在样式表生效前写入属性，首帧无闪烁；非法值回退默认。
 - `themes.css` 的选择器不带 `:root`：任何元素带上这三个属性就按该方案渲染，「设置 → 外观」的方案预览卡正是这样实现的。强调色覆盖块写在方案块之后，同等特异性下后者生效；`:root` 只留一份没有属性时的兜底。
-- 方案列表在 `next/index.html`（首帧前落属性）与外观页各有一份，必须与 `themes.css` 一致，默认值都是 `craft`，`internal/themes` 的测试会核对。
+- 方案列表在 `ui/index.html`（首帧前落属性）与外观页各有一份，必须与 `themes.css` 一致，默认值都是 `craft`，`internal/themes` 的测试会核对。
 
 ### 2.2 方案一览
 
@@ -272,7 +272,7 @@
 
 ## 12. token 表
 
-数值只在 `internal/web/ui/next/styles/tokens.css` 里出现一次，别的样式表一律引用。下面是第一版：数值取自全部草图样式的统计（主会话和评审各数过一遍，对得上）和规范定稿的尺寸。写 `tokens.css` 时逐个回草图核对，有出入照本文件开头说的先后处理，并回来改这张表。新增 token 先改这张表。
+数值只在 `internal/web/ui/styles/tokens.css` 里出现一次，别的样式表一律引用。下面是第一版：数值取自全部草图样式的统计（主会话和评审各数过一遍，对得上）和规范定稿的尺寸。写 `tokens.css` 时逐个回草图核对，有出入照本文件开头说的先后处理，并回来改这张表。新增 token 先改这张表。
 
 **圆角**
 

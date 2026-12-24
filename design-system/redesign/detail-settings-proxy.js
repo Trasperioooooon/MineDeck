@@ -1,4 +1,4 @@
-// 服务器详情页 →「设置 → 代理配置」草图（2026-12-09，等作者看过再改 internal/web/ui/next/ 里的程序）。
+// 服务器详情页 →「设置 → 代理配置」草图（2026-12-09，等作者看过再改 internal/web/ui/ 里的程序）。
 // 外壳：detail.html 里代理端的设置子页多了「代理配置」。地址 ?kind=proxy&tab=settings&sub=proxy
 // 几种样子用 &px= ：
 //   （不写）本机打开 velocity.toml，编辑区是深色底、浅色字
@@ -6,7 +6,7 @@
 //   missing 还没有这份文件
 //   error   这一份读不出来，文件列表还在
 // 说明性的话放在悬停里，不铺在页上。保存条复用 detail-settings.css 的 .st-bar，保存按钮的字是「保存」。
-// 编辑框不出系统滚动条：同程序（internal/web/ui/next 里用 kit/scroll.js），外面套一层 .px-edw，右边是自己画的细条（ctx.thinBar）。
+// 编辑框不出系统滚动条：同程序（internal/web/ui 里用 kit/scroll.js），外面套一层 .px-edw，右边是自己画的细条（ctx.thinBar）。
 // 恢复上一份与远程保存密钥都走共用的 KIT.confirm（危险样式，默认聚焦「取消」）；缺失/读取失败时「恢复上一份」按 kit.js 第 9 条置灰并悬停/点击说明原因。
 (() => {
   window.DETAIL_TABS = window.DETAIL_TABS || {};

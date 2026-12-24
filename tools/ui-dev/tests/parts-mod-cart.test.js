@@ -47,10 +47,10 @@ async function openHarness(t, { theme = "dark", host = true, query = "" } = {}) 
   const page = await t.open("#/", {
     theme,
     host,
-    path: "/next/parts-mod-cart.html",
+    path: "/parts-mod-cart.html",
     query,
     setup: async ctx => {
-      await ctx.route("**/next/parts-mod-cart.html*", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+      await ctx.route("**/parts-mod-cart.html*", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
     },
   });
   await page.waitForFunction(() => !!window.MC);
@@ -132,10 +132,10 @@ module.exports = {
     const offsets = [];
     let addCalls = 0;
     const page = await t.open("#/", {
-      path: "/next/parts-mod-cart.html",
+      path: "/parts-mod-cart.html",
       query: "?mode=draft&core=fabric&mc=1.21.4",
       setup: async ctx => {
-        await ctx.route("**/next/parts-mod-cart.html*", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+        await ctx.route("**/parts-mod-cart.html*", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
         await ctx.route("**/api/modcart/search*", async route => {
           const url = new URL(route.request().url());
           const off = Number(url.searchParams.get("offset") || 0);

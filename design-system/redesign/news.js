@@ -1,8 +1,8 @@
 // 「资讯」草图的脚本（12-19 第一稿）。参数和画了什么写在 news.html 开头，方案在 docs/计划/2026-12-19-资讯板块-方案.md。
-// 正文用程序现成的受限 Markdown 渲染器（internal/web/ui/next/js/lib/md.js）：先把整段转义成文本再认写法，链接只认 http(s)，不出图片。
+// 正文用程序现成的受限 Markdown 渲染器（internal/web/ui/js/lib/md.js）：先把整段转义成文本再认写法，链接只认 http(s)，不出图片。
 // 动效照规范第七节：选中框单独一块滑过去；右边封面、正文、底下一条逐项换；换分类、搜索时列表一批换；只给看得见的做。
 
-import { render as md } from "../../internal/web/ui/next/js/lib/md.js";
+import { render as md } from "../../internal/web/ui/js/lib/md.js";
 import { ITEMS, SERVERS } from "./news-data.js";
 
 await window.KIT_READY;

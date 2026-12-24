@@ -22,7 +22,7 @@
     左栏：32 高的分段「全部 / 模组 / 插件 / 教程」、搜索框、列表（60 高的行：图标、名字、一句话、类别小签；没看过的名字前一个强调色小点），
       底下一行「更新于 …」和刷新键。专题只在「全部」里，排最前。
     右边上中下：封面条（图标 64、名字、类别和支持的加载器；Modrinth 上有的，右边两个数：累计下载、最近更新）、
-      正文（受限的 Markdown，用程序现成的 internal/web/ui/next/js/lib/md.js 渲染：先整段转义，链接只认 http(s)，不出图片）、
+      正文（受限的 Markdown，用程序现成的 internal/web/ui/js/lib/md.js 渲染：先整段转义，链接只认 http(s)，不出图片）、
       吸底的一条（左边外链，右边一颗主键）。
     主键按类别：模组和插件「加入待装清单…」，弹出这台电脑上的服务器，逐台核对装不装得上（装不上的灰着、悬停说原因），
       选一台就放进那台的待装清单，那一条自己变成「已加入「某某」的待装清单 · 前往安装」；专题「全部加入待装清单…」；
@@ -35,7 +35,7 @@
   「前往安装」跳到 detail.html 的「模组 / 插件」标签；那份草图只有 Paper、Forge、原版、代理端四台示例，Fabric、NeoForge 的落到 Forge 那台。
 -->
 <script>
-// 程序图标里没有、草图要用的：工具箱、列表、云（照 internal/web/ui/next/js/lib/icons.js），窗口三键（照 home.html），资讯（新画，同一画法：16 格、1.3 粗、圆头）
+// 程序图标里没有、草图要用的：工具箱、列表、云（照 internal/web/ui/js/lib/icons.js），窗口三键（照 home.html），资讯（新画，同一画法：16 格、1.3 粗、圆头）
 window.EXTRA_ICONS = {
   toolbox: '<path d="M5.5 4V2.8A.8.8 0 016.3 2h3.4a.8.8 0 01.8.8V4"/><rect x="2" y="4" width="12" height="9.5" rx="1.6"/><path d="M2 8h12M6.5 8v1.6h3V8"/>',
   list: '<path d="M5.5 4.5h8M5.5 8h8M5.5 11.5h8"/><circle cx="3" cy="4.5" r=".8" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r=".8" fill="currentColor" stroke="none"/><circle cx="3" cy="11.5" r=".8" fill="currentColor" stroke="none"/>',

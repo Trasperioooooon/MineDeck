@@ -11,7 +11,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseFrontMatter } from '../lib/markdown.mjs';
-import { isTrusted, parseLink } from '../../internal/web/ui/next/js/lib/news-sites.js';
+import { isTrusted, parseLink } from '../../internal/web/ui/js/lib/news-sites.js';
 
 const KINDS = ['topic', 'mod', 'plugin', 'modplugin', 'guide'];
 const MOD_KINDS = ['mod', 'plugin', 'modplugin'];
@@ -66,7 +66,7 @@ function isRealDate(s) {
   return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === s;
 }
 
-// 下一行是不是表格的分隔行，认法同程序的渲染器（next/js/lib/md.js）
+// 下一行是不是表格的分隔行，认法同程序的渲染器（ui/js/lib/md.js）
 function isTableHead(line, next) {
   return line.includes('|') && /^[\s|:-]+$/.test(next) && /-{2,}/.test(next);
 }

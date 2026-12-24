@@ -82,9 +82,9 @@ module.exports = {
   },
 
   "资讯·嵌入模式：名单外的确认以前外层页面收不到消息，确认以后只收到一条": async t => {
-    const page = await t.open("", { path: "/__test/frame", query: "?src=" + encodeURIComponent("/next/?embed=cloud#/") });
+    const page = await t.open("", { path: "/__test/frame", query: "?src=" + encodeURIComponent("/?embed=cloud#/") });
     let frame = null;
-    await t.until(() => { frame = page.frames().find(f => f !== page.mainFrame() && f.url().includes("/next/")); return !!frame; }, "框里的页面出现");
+    await t.until(() => { frame = page.frames().find(f => f !== page.mainFrame() && /^https?:/.test(f.url())); return !!frame; }, "框里的页面出现");
     await ready(frame);
     await draw(frame, LINKS);
     const msgs = () => page.evaluate(() => window.__msgs.map(m => m.url));
@@ -114,7 +114,7 @@ module.exports = {
     await page.click('#dialogs [data-key="ok"]');
     await t.until(() => tabs.length === 1, "确认以后开新标签页");
     await t.until(() => tabs[0].url() === "https://evil.example.com/a?b=1#c", () => "新标签页的地址：" + tabs[0].url());
-    t.eq(await page.evaluate(() => location.pathname), "/next/", "本页没有被带走");
+    t.eq(await page.evaluate(() => location.pathname), "/", "本页没有被带走");
   },
 
   "资讯·正文里的恶意写法只显示成字：没有脚本、图片、事件属性，也没有能点的坏链接": async t => {

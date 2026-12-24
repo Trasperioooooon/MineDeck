@@ -1,7 +1,7 @@
 // 窄屏（手机）下服务器详情页「定时任务」「设置 → 常用 / 启动与内存 / 全部配置」和代理端「设置 → 代理配置」的排法与要紧操作。
 // 每页一条「两种手机上排得下」（PHONES 两种都量，checkPage 连滚到底一起量），再加这一页要紧的一两件事走得通；
 // 很多条数据、空态、出错态、弹窗、展开的块、换了分段以后这些状态用仿真后端摆出来再量。
-// 样式规则在 internal/web/ui/next/styles/pages/inst-tasks.css、inst-settings.css、parts/mem-grid.css 末尾「窄屏」一段；
+// 样式规则在 internal/web/ui/styles/pages/inst-tasks.css、inst-settings.css、parts/mem-grid.css 末尾「窄屏」一段；
 // 脚本只在 settings-common.js（分组片滚到整页、填错项滚到屏幕中间）和 settings-jvm.js（新加的参数行滚进视野）里按 env.isNarrow 分了支。
 "use strict";
 const { PHONES, SMALL, openNarrow, audit, checkPage, touch } = require("./narrow");

@@ -281,11 +281,11 @@ var (
 
 // ServerUnknownError 能看出是服务端、但核心或版本认不出来时给用户的说明。
 func ServerUnknownError() error {
-	return &hintError{kind: errServerUnknown, hint: "看着像现成服务端，但没认出核心和版本", msg: "这个压缩包像是一台现成的服务端（有 mods、plugins、server.properties 或服务端 jar），但没认出核心和 Minecraft 版本。请确认 Forge / NeoForge 的 libraries，或 Fabric / Paper / 原版的服务端 jar 就在里面（可以套在文件夹里：套一层的随便套，只有一个文件夹一层层套着的最多认三层）。只有启动脚本或加载器安装器的 Server Pack，需要先解压，按包作者的说明运行包里的启动脚本或安装器，把加载器装好，再用「新建服务器 → 接管已有服务器」选中那个文件夹。加载器已装好但仍认不出时，也可以解压后用接管，类型和版本可以自己填。"}
+	return &hintError{kind: errServerUnknown, hint: "看着像现成服务端，但没认出核心和版本", msg: "这个压缩包像是一台现成的服务端（有 mods、plugins、server.properties 或服务端 jar），但没认出核心和 Minecraft 版本。请确认 Forge / NeoForge 的 libraries，或 Fabric / Paper / 原版的服务端 jar 就在里面（可以套在文件夹里：套一层的随便套，只有一个文件夹一层层套着的最多认三层）。只有启动脚本或加载器安装器的 Server Pack，需要先解压，按包作者的说明运行包里的启动脚本或安装器，把加载器装好，再用「新建服务器 → 接管本地服」选中那个文件夹。加载器已装好但仍认不出时，也可以解压后用接管，类型和版本可以自己填。"}
 }
 
 func quiltUnsupported() error {
-	return hinted("暂不支持 Quilt，可以换用 Fabric 版", "暂不支持 Quilt 加载器。可以换用 Fabric 版，或者解压后用「新建服务器 → 接管已有服务器」手动选一个接近的类型。")
+	return hinted("暂不支持 Quilt，可以换用 Fabric 版", "暂不支持 Quilt 加载器。可以换用 Fabric 版，或者解压后用「新建服务器 → 接管本地服」手动选一个接近的类型。")
 }
 
 // quiltPackUnsupported 只带启动脚本、写明要 Quilt 的服务端包（Declared.Quilt）：包里没有装好的核心，解压以后直接接管也认不出来，
@@ -293,7 +293,7 @@ func quiltUnsupported() error {
 func quiltPackUnsupported() error {
 	return hinted("暂不支持 Quilt：先运行包里的启动脚本装好再接管，或换用 Fabric 版",
 		"这个服务端包写明要 Quilt 加载器，MineDeck 暂不支持安装 Quilt。包里没有装好的核心，解压以后直接接管也认不出来："+
-			"可以先解压，运行包里的启动脚本把 Quilt 装好，再用「新建服务器 → 接管已有服务器」选中那个文件夹；或者换用这个整合包的 Fabric 版。")
+			"可以先解压，运行包里的启动脚本把 Quilt 装好，再用「新建服务器 → 接管本地服」选中那个文件夹；或者换用这个整合包的 Fabric 版。")
 }
 
 // oldNeoUnsupported 写明要 1.20.1 那一代 NeoForge 的服务端包（Declared.OldNeo，加载器版本一定写了，见 declaredOf）。
@@ -304,7 +304,7 @@ func oldNeoUnsupported(mc, loader string) error {
 }
 
 func unrecognizedPackError() error {
-	return &hintError{kind: errUnrecognized, hint: "没认出这个压缩包，既没有整合包清单，也看不出是服务端", msg: "无法识别这个压缩包。Modrinth 整合包要有 modrinth.index.json，CurseForge 整合包要有 manifest.json，放在最外层，或套在文件夹里（例如「整合包名/manifest.json」；只有一个文件夹一层层套着的，最多认三层）。如果这是作者给的现成服务端，压缩包里应能看到 mods、plugins、libraries、server.properties、eula.txt 或服务端 jar。也可以先解压，再用「新建服务器 → 接管已有服务器」选中那个文件夹。"}
+	return &hintError{kind: errUnrecognized, hint: "没认出这个压缩包，既没有整合包清单，也看不出是服务端", msg: "无法识别这个压缩包。Modrinth 整合包要有 modrinth.index.json，CurseForge 整合包要有 manifest.json，放在最外层，或套在文件夹里（例如「整合包名/manifest.json」；只有一个文件夹一层层套着的，最多认三层）。如果这是作者给的现成服务端，压缩包里应能看到 mods、plugins、libraries、server.properties、eula.txt 或服务端 jar。也可以先解压，再用「新建服务器 → 接管本地服」选中那个文件夹。"}
 }
 
 func ambiguousServerError(dirs []string) error {
@@ -313,7 +313,7 @@ func ambiguousServerError(dirs []string) error {
 	if len(shown) > 4 {
 		shown = append(append([]string{}, dirs[:4]...), "…")
 	}
-	return hinted("压缩包里有好几台服务端，一次只能导入一台", "压缩包里有好几个看起来像服务端的文件夹（%s），没法判断该导入哪一个。请只打包其中一台，或用「新建服务器 → 接管已有服务器」选中具体的文件夹。", strings.Join(shown, "、"))
+	return hinted("压缩包里有好几台服务端，一次只能导入一台", "压缩包里有好几个看起来像服务端的文件夹（%s），没法判断该导入哪一个。请只打包其中一台，或用「新建服务器 → 接管本地服」选中具体的文件夹。", strings.Join(shown, "、"))
 }
 
 // recognizeServer 没有整合包清单时，看是不是一台现成的服务端（可能也套在文件夹里）。outer 见 serverRoot。

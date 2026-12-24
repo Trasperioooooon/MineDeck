@@ -80,9 +80,12 @@ func (env *Env) InitCloud() {
 }
 
 // NewAI 按程序目录建 AI 接入层：设置、价格缓存和用量放在 <程序目录>/data/ai/，各家 Key 分别加密存进
-// secrets.json，价格数据经 GitHub 加速镜像下载。只读设置，不联网。
-func NewAI() *ai.Service {
-	return ai.NewService(ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), Mirrors: dl.GHMirrors})
+// secrets.json，价格数据先从自家下载镜像取，取不到再经 GitHub 加速站、直连。只读设置，不联网。
+func NewAI() *ai.Service { return ai.NewService(aiOptions()) }
+
+// aiOptions NewAI 的构造选项。单独成一个函数，是为了用例能核对程序实际用的价格下载地址，不必真的联网。
+func aiOptions() ai.Options {
+	return ai.Options{Dir: filepath.Join(app.Base, "data", "ai"), Keys: app.Secrets(), Mirrors: dl.PriceMirrors}
 }
 
 type cat struct {
@@ -191,7 +194,7 @@ func New(env Env) *ops.Registry {
 	c.worldOps()             // 地图导入
 	c.toolboxOps()           // 工具箱（皮肤包、导出 .mrpack）
 	c.toolboxServerPackOps() // 工具箱：整合包转服务端包
-	// v3.3.0 阶段 3 到 6 并行开发：每个阶段新加的操作登记在自己的文件里（stage3.go … stage6.go），见并行约定第四节
+	// v3.3.0 阶段 3 到 6 并行开发：每个阶段新加的操作登记在自己的文件里（create_import_ops.go、inst_detail_ops.go、settings_ops.go、assistant_toolbox_ops.go），见并行约定第四节
 	c.stage3Ops()
 	c.stage4Ops()
 	c.stage5Ops()

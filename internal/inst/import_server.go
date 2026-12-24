@@ -139,7 +139,7 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 		}
 	}
 	if major < 8 {
-		return fmt.Errorf("认出了 %s %s，但没法确定该用哪个 Java（服务端没写，本地也没有版本清单）。请先解压，用「新建服务器 → 接管已有服务器」自己选 Java。", core, mc)
+		return fmt.Errorf("认出了 %s %s，但没法确定该用哪个 Java（服务端没写，本地也没有版本清单）。请先解压，用「新建服务器 → 接管本地服」自己选 Java。", core, mc)
 	}
 	t.Logf("使用 Java %d", major)
 	javaPath, err := resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch)
@@ -436,7 +436,7 @@ func noteMCFromLog(t *tasks.Task, mc string) {
 	t.Logf("版本号 %s 是从压缩包里的 logs/latest.log 认出来的（服务端 jar 里没写）", mc)
 	t.AddWarning(tasks.Warning{Kind: "mc-from-log", Title: "版本号是从日志里认出来的",
 		Note: fmt.Sprintf("服务端 jar 里没写 Minecraft 版本，%s 是从压缩包里的 logs/latest.log 认出来的，是这台服务器上一次开服时的版本。"+
-			"版本号决定用哪个 Java、要不要加 log4shell 防护；要是后来换过服务端，这里就不对了，可以先解压，用「新建服务器 → 接管已有服务器」自己填版本。", mc)})
+			"版本号决定用哪个 Java、要不要加 log4shell 防护；要是后来换过服务端，这里就不对了，可以先解压，用「新建服务器 → 接管本地服」自己填版本。", mc)})
 }
 
 // applyServerProps 端口按导入页上填的改。压缩包里本来就有 server.properties 时，正版验证和允许飞行保留原样：

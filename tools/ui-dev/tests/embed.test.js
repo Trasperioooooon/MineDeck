@@ -12,9 +12,9 @@ async function openFramed(t, src, o = {}) {
   const page = await t.open("", { path: "/__test/frame", query: "?src=" + encodeURIComponent(src), ...o });
   let frame = null;
   await t.until(() => {
-    frame = page.frames().find(f => f !== page.mainFrame() && f.url().includes("/next/"));
+    frame = page.frames().find(f => f !== page.mainFrame() && /^https?:/.test(f.url()));
     return !!frame;
-  }, "框里的 /next/ 页面出现");
+  }, "框里的页面出现");
   return { page, frame };
 }
 
@@ -52,7 +52,7 @@ module.exports = {
   },
 
   "嵌入·iframe 里带 ?embed=cloud 进嵌入模式：不画标题栏，1280×760 下比例为 1，压小按 760 的基准缩": async t => {
-    const { page, frame } = await openFramed(t, "/next/?embed=cloud#/");
+    const { page, frame } = await openFramed(t, "/?embed=cloud#/");
     await ready(frame);
     await t.until(() => frame.evaluate(() => document.documentElement.style.zoom === ""), "框正好 1280×760 时不缩放");
     const r = await frame.evaluate(async () => {
@@ -83,7 +83,7 @@ module.exports = {
   },
 
   "嵌入·iframe 里注入宿主函数（模拟 WebView2 把包装注入进框）仍不算窗口版：isWindow 为 false，不画三键、照常缩放、不报窗口底色": async t => {
-    const { page, frame } = await openFramed(t, "/next/?embed=cloud#/", { host: true, boot: "embed-boot-1" });
+    const { page, frame } = await openFramed(t, "/?embed=cloud#/", { host: true, boot: "embed-boot-1" });
     await ready(frame);
     const r = await frame.evaluate(async () => {
       const { env } = await import("./js/core/env.js");
@@ -115,7 +115,7 @@ module.exports = {
   },
 
   "嵌入·框里点外部链接：外层页面收到 minedeck:open-url 且不开新窗口，非 http/https 的地址不发": async t => {
-    const { page, frame } = await openFramed(t, "/next/?embed=cloud#/");
+    const { page, frame } = await openFramed(t, "/?embed=cloud#/");
     await ready(frame);
     const popups = [];
     t.ctx.on("page", p => popups.push(p.url()));
@@ -140,7 +140,7 @@ module.exports = {
       const host = await import("./js/core/host.js");
       host.openURL("ftp://example.com/x");          // 别的协议：不发
       host.openURL("mailto:a@example.com");         // 别的协议：不发
-      host.openURL("/next/?embed=cloud#/settings"); // 同源：不发
+      host.openURL("/?embed=cloud#/settings"); // 同源：不发
       host.openURL("https://example.com/two");      // 发
       const w = window.open("https://example.com/three"); // 发，且没有窗口对象可给
       return { winOpenNull: w === null };
@@ -155,7 +155,7 @@ module.exports = {
   },
 
   "嵌入·点带点击处理函数的真实外链（新建页 EULA 与卡片内外链）只发一条消息": async t => {
-    const { page, frame } = await openFramed(t, "/next/?embed=cloud#/new");
+    const { page, frame } = await openFramed(t, "/?embed=cloud#/new");
     await ready(frame);
     const popups = [];
     t.ctx.on("page", p => popups.push(p.url()));
@@ -206,7 +206,7 @@ module.exports = {
   },
 
   "嵌入·框内保留拖放保护：拦截空白处和输入框文件拖放，放行局部拖放区和输入框文字拖入": async t => {
-    const { frame } = await openFramed(t, "/next/?embed=cloud#/", { host: true });
+    const { frame } = await openFramed(t, "/?embed=cloud#/", { host: true });
     await ready(frame);
     const res = await frame.evaluate(() => {
       const box = document.createElement("div");
@@ -240,34 +240,25 @@ module.exports = {
     t.eq(res.zoneOver, { prevented: true, effect: "copy" }, "局部已接管的拖放区应放行且保留 dropEffect");
   },
 
-  "嵌入·根地址 /?embed=cloud 宽屏下跳到 /next/?embed=cloud 并保留 # 部分，不带 embed 时照旧不带查询串": async t => {
-    let page = await t.open("#/settings/about", { path: "/", query: "?embed=cloud" });
-    await page.waitForURL(u => new URL(u).pathname === "/next/");
-    await ready(page);
-    let u = new URL(page.url());
-    t.eq([u.pathname, u.search, u.hash], ["/next/", "?embed=cloud", "#/settings/about"], "带 embed=cloud 去 /next/，# 后面的地址保留");
-
-    // 还带别的参数时：只有 embed=cloud 被带过去
-    page = await t.open("#/settings/about", { path: "/", query: "?embed=cloud&theme=light" });
-    await page.waitForURL(u => new URL(u).pathname === "/next/");
-    u = new URL(page.url());
-    t.eq([u.search, u.hash], ["?embed=cloud", "#/settings/about"], "别的查询参数仍然不带");
-
-    // 不带 embed：和现在一样，查询串丢掉、只带 # 后面的地址
-    page = await t.open("#/settings/about", { path: "/", query: "?theme=light" });
-    await page.waitForURL(u => new URL(u).pathname === "/next/");
-    u = new URL(page.url());
-    t.eq([u.search, u.hash], ["", "#/settings/about"], "不带 embed 时跳转和现在一样");
+  "嵌入·两个入口（根地址和旧地址 /next/）顶层带 ?embed=cloud 打开：不跳走，查询串和 # 后面的地址原样留着": async t => {
+    for (const path of ["/", "/next/"]) {
+      for (const query of ["?embed=cloud", "?embed=cloud&theme=light", "?theme=light"]) {
+        const page = await t.open("#/settings/about", { path, query });
+        await ready(page);
+        const u = new URL(page.url());
+        t.eq([u.pathname, u.search, u.hash], [path, query, "#/settings/about"], `${path}${query}：地址原样留着`);
+      }
+    }
   },
 
   "嵌入·框里换页只改 #，?embed=cloud 一直留在地址上，刷新以后仍是嵌入模式": async t => {
-    const { frame } = await openFramed(t, "/next/?embed=cloud#/");
+    const { frame } = await openFramed(t, "/?embed=cloud#/");
     await ready(frame);
     // 经底部胶囊换页（路由只改 # 后面的）
     await frame.click('#dock [data-dock="settings"]');
     await frame.waitForFunction(() => location.hash === "#/settings/tunnels");
     let u = new URL(frame.url());
-    t.eq([u.pathname, u.search, u.hash], ["/next/", "?embed=cloud", "#/settings/tunnels"], "换页只改 #，查询串留着");
+    t.eq([u.pathname, u.search, u.hash], ["/", "?embed=cloud", "#/settings/tunnels"], "换页只改 #，查询串留着");
 
     // 真正刷新框里的页面（用 location.reload 并确认旧文档已被替换）：参数还在，仍是嵌入模式
     await frame.evaluate(() => { window.__beforeReload = true; });
@@ -317,10 +308,10 @@ module.exports = {
   "嵌入·带 addr 时联机页取本机给的地址：是「直连」且地址就是它；addr 不合格当没有；刷新后地址栏没了也还在": async t => {
     await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
     const inst = encodeURIComponent("机械动力整合包");
-    // 从根地址进（中转口的一次性入口最后跳的就是「/?embed=cloud&addr=…」）：根页分流到新界面时要把 addr 一起带过去（12-19 Codex 复审补的）
+    // 从根地址进（中转口的一次性入口最后跳的就是「/?embed=cloud&addr=…」）：界面就在根地址，addr 原样留在地址里
     const { frame } = await openFramed(t, `/?embed=cloud&addr=mc.example.com#/inst/${inst}/net`);
-    await t.until(() => frame.evaluate(() => location.pathname.startsWith("/next/")).catch(() => false), "根地址应分流到新界面", 8000);
-    t.eq(await frame.evaluate(() => location.search), "?embed=cloud&addr=mc.example.com", "分流时带上了 embed 和 addr，别的不带");
+    await t.until(() => frame.evaluate(() => location.pathname === "/" && !!document.querySelector('script[src="js/main.js"]')).catch(() => false), "根地址就是界面，不再跳走", 8000);
+    t.eq(await frame.evaluate(() => location.search), "?embed=cloud&addr=mc.example.com", "embed 和 addr 都还在地址里");
     await frame.waitForSelector(".nt-page .np-lan-split");
     t.eq(await frame.locator(".np-direct").count(), 1, "带 addr 时联机页是「直连」");
     t.eq(await frame.textContent(".np-direct .np-bigaddr-mono"), "mc.example.com:25566", "地址就是本机给的 addr");
@@ -330,7 +321,7 @@ module.exports = {
     // 整页刷新、地址栏里没有 addr 了：sessionStorage 里还在，仍然是「直连」
     await frame.evaluate(() => {
       window.__beforeReload = 1;
-      history.replaceState(null, "", "/next/?embed=cloud#/inst/" + encodeURIComponent("机械动力整合包") + "/net");
+      history.replaceState(null, "", "/?embed=cloud#/inst/" + encodeURIComponent("机械动力整合包") + "/net");
       location.reload();
     }).catch(() => {}); // 刷新会毁掉执行上下文，reject 是预期的
     await t.until(() => frame.evaluate(() => !window.__beforeReload).catch(() => false), "框应整页刷新", 8000);
@@ -340,15 +331,15 @@ module.exports = {
 
     // 判断函数的几处边界（Codex 12-19 复审）：末尾带根域点的本机名、IPv6 回环的别种写法不算公网；半截 IPv6 不算合法
     const edge = await frame.evaluate(async () => {
-      const { isPublicHost } = await import("/next/js/core/public-host.js");
-      const { isIPv6 } = await import("/next/js/core/host.js");
+      const { isPublicHost } = await import("./js/core/public-host.js");
+      const { isIPv6 } = await import("./js/core/host.js");
       return [isPublicHost("nas.local."), isPublicHost("localhost."), isPublicHost("::01"), isPublicHost("mc.example.com."), isIPv6("192.168.1.1::"), isIPv6("2001:db8::1")];
     });
     t.eq(edge, [false, false, false, true, false, true], "末尾带点、IPv6 回环别写法、半截 IPv6 的判断");
 
     // addr 不合格（带端口、带空格和 <、前后带空白、半截 IPv6）：当没有（每次开页都是全新上下文，sessionStorage 是空的）
     for (const bad of ["mc.example.com:25565", "a b<c", " mc.example.com", "192.168.1.1::"]) {
-      const w = await openFramed(t, `/next/?embed=cloud&addr=${encodeURIComponent(bad)}#/inst/${inst}/net`);
+      const w = await openFramed(t, `/?embed=cloud&addr=${encodeURIComponent(bad)}#/inst/${inst}/net`);
       await w.frame.waitForSelector(".nt-page .np-lan-split");
       t.eq(await w.frame.locator(".np-direct").count(), 0, `addr=${JSON.stringify(bad)} 不合格，当没有`);
       t.eq(await w.frame.textContent('.np-vcard[data-via="lan"] .np-vcard-name'), "局域网 / 自建 frps", "卡片名字照旧");
@@ -358,7 +349,7 @@ module.exports = {
 
   "嵌入·Linux 上「仅本机」的说法换成「用 SSH 方式连接这台云服务器」（localOnly 只改说法）": async t => {
     await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
-    const { frame } = await openFramed(t, "/next/?embed=cloud#/");
+    const { frame } = await openFramed(t, "/?embed=cloud#/");
     await ready(frame);
     const r = await frame.evaluate(async () => {
       const { env, localOnly } = await import("./js/core/env.js");

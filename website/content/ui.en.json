@@ -343,6 +343,8 @@
     "noFiles": "This release has no attachments.",
     "fileDesc": {
       "exe": "Windows app",
+      "linux-amd64": "Headless Linux build (x86-64)",
+      "linux-arm64": "Headless Linux build (ARM64)",
       "companion-neoforge": "AI companion mod (NeoForge 1.21.1, shared by server and client)",
       "companion-forge": "AI companion mod (Forge 1.20.1, shared by server and client)",
       "sums": "SHA-256 list of all files"
@@ -387,6 +389,23 @@
       "Single portable executable requiring no administrator rights; enabling autostart writes a current-user startup entry only.",
       "For upgrading from v2.6.1 or earlier (AutoMCHUB.exe) and full uninstall steps, see Download & Install and Data, Migration & Uninstall in Documentation."
     ],
+    "linux": {
+      "h": "Headless Linux build",
+      "p": "Runs as a systemd service without a window and is managed from a browser on another computer. Supports Debian and Ubuntu (amd64, arm64).",
+      "pBeta": "Currently available in beta releases. Runs as a systemd service without a window and is managed from a browser on another computer. Supports Debian and Ubuntu (amd64, arm64).",
+      "jump": "Headless Linux build",
+      "arch": {
+        "amd64": "amd64 (x86-64)",
+        "arm64": "arm64 (aarch64)"
+      },
+      "steps": [
+        "Download the package for your architecture to the server: pick amd64 when `uname -m` prints `x86_64`, or arm64 when it prints `aarch64`.",
+        "Extract it into its own folder and run `sudo bash install.sh` there. The script creates a system service that starts at boot and stores data in `/var/lib/minedeck`.",
+        "Run `sudo minedeck setup` to choose how the web panel is reached and set the access password, then run `sudo systemctl restart minedeck`.",
+        "Open the panel port (27333 by default) and the game port as required by the chosen access mode, then open the panel in a browser."
+      ],
+      "doc": "Full installation and setup guide"
+    },
     "historyH": "Recent releases",
     "channel": "Channel",
     "date": "Date",

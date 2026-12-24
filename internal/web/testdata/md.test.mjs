@@ -1,8 +1,8 @@
-// 助手回复的 Markdown 渲染器（ui/next/js/lib/md.js）的行为测试：转义、链接、嵌套、故意构造的输入停得下来。
+// 助手回复的 Markdown 渲染器（ui/js/lib/md.js）的行为测试：转义、链接、嵌套、故意构造的输入停得下来。
 // Node 自带 test runner，不引库：node internal/web/testdata/md.test.mjs。go test ./internal/web 会带上它（md_render_test.go）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { render, parts, maxInput } from "../ui/next/js/lib/md.js";
+import { render, parts, maxInput } from "../ui/js/lib/md.js";
 
 const has = (html, s) => assert.ok(html.includes(s), `缺少 ${s}\n${html}`);
 const lacks = (html, s) => assert.ok(!html.includes(s), `不该有 ${s}\n${html}`);

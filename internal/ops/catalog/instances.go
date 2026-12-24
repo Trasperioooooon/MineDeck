@@ -388,7 +388,7 @@ func (c *cat) instanceOps() {
 	}
 	importParams["localSource"] = ops.String("本地来源目录（可选）：用户还留着的老服务器目录，待决文件凡在这里有的按原样保留，不要求线上匹配（仅本机生效）")
 	// 单步导入。界面早已改用两步导入（instance.import.scan → instance.import.create），这个操作留着是因为两步导入建的任务
-	// 失败以后，「重试」回放的就是它（见 stage3_modpack.go 的 SetRetry，记录存盘、升级以后还在），POST /api/import/modpack 也走它。
+	// 失败以后，「重试」回放的就是它（见 import_modpack.go 的 SetRetry，记录存盘、升级以后还在），POST /api/import/modpack 也走它。
 	// 谁能用和两步导入一样：仅本机，加上无界面版的远程管理员。
 	c.reg.Register(&ops.Op{
 		Name: "instance.import", Title: "导入整合包", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,

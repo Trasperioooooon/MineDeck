@@ -352,7 +352,7 @@ SSH 首次核对自动令牌遇到 401 时只重读一次。手贴令牌被拒�
 
 ### 远程语音（#48，2026-12-09）
 
-点「启动」时问一次「开启远程语音」、联机页的语音卡一键开启，共用下面三个接口（界面见 `internal/web/ui/next/js/parts/voice-setup.js`，草图 `design-system/redesign/voice-ask.js`）。点「启动」时，界面在本机打开（或 Linux 无界面版远程管理员登录后）、核心一键装得了 SVC 时去取 `GET …/voice`，`askNow` 为 true 才问；联机页对原版、代理端以外的核心都取（别的核心上自己装好了 SVC 的，照样给新建语音隧道的入口）。
+点「启动」时问一次「开启远程语音」、联机页的语音卡一键开启，共用下面三个接口（界面见 `internal/web/ui/js/parts/voice-setup.js`，草图 `design-system/redesign/voice-ask.js`）。点「启动」时，界面在本机打开（或 Linux 无界面版远程管理员登录后）、核心一键装得了 SVC 时去取 `GET …/voice`，`askNow` 为 true 才问；联机页对原版、代理端以外的核心都取（别的核心上自己装好了 SVC 的，照样给新建语音隧道的入口）。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -403,7 +403,7 @@ SSH 首次核对自动令牌遇到 401 时只重读一次。手贴令牌被拒�
 - **从哪取**：依次试 `https://minedeck.cn/data/news.json` 和 GitHub 上仓库里的 `website/news/feed.json`（直连），前一个不能用才试后一个；都取不到时用本机缓存 `<程序目录>/data/news/cache.json`。不经过第三方加速站。只跟随 https 的跳转，每个地址从连接到下完最多 10 秒，带上次的 ETag。
 - **什么时候取**：程序启动后在后台取一次，`GET /api/news` 时也取，两处都只在缓存超过 6 小时时才取；失败以后隔 10 分钟才自动再试（重开程序时重新计）。`POST /api/news/refresh` 马上取，但 10 分钟内取成功过就不重复取。首次运行、还没有同意协议时不联网，也不写文件。
 - **校验**：整份超过 512 KB、超过 300 条、有一条正文超过 8000 字、`schema` 不认识、或者一条能显示的都没有时，整份不用，保留缓存。单条的字段类型不对、类别不认识、地址不是 https（或者带账号、含空白和引号）、文字里有控制字符或改变文字方向的字符时，只丢掉这一条。`minVersion` 高于当前版本的条目不返回。缓存读回来时按同样的规则再校验一遍。
-- **正文**：是 Markdown 原文，由界面的受限渲染器（`next/js/lib/md.js`）显示。用这个接口写别的界面时要自己转义，不要当 HTML 插进页面。
+- **正文**：是 Markdown 原文，由界面的受限渲染器（`ui/js/lib/md.js`）显示。用这个接口写别的界面时要自己转义，不要当 HTML 插进页面。
 - 四个操作都是「仅人工」，不限本机，局域网设备和远程管理员可用；AI 助手、MCP 客户端和游戏内 AI 调不了，工具清单里也没有。都不写操作记录。加入待装清单用 `POST /api/modcart`。
 
 | 方法 | 路径 | 说明 |
@@ -438,7 +438,7 @@ AI 是可选功能。没配置时（`enabled` 为 false）MineDeck 不连接任�
   - `cost` 是 `{币种: 金额}`，都是估算。人民币和美元分开合计，不做汇率换算。
 
   按本地时间的自然日和自然月统计。记录存在 `<程序目录>/data/ai/usage.json`，保留 400 天。某项功能当天的 `tokens` 达到额度后，这项功能暂停到第二天 0 点。
-- **价格**：公开价格来自 LiteLLM 的 `model_prices_and_context_window.json`（MIT 许可）。下载时整份下载，依次试 ghfast.top、gh-proxy.com，最后直连 GitHub；下载的内容当作不可信数据严格校验，再缓存到 `<程序目录>/data/ai/prices.json`，7 天刷新一次。只有配置了要花钱的服务商才去取。
+- **价格**：公开价格来自 LiteLLM 的 `model_prices_and_context_window.json`（MIT 许可）。下载时整份下载，依次试 MineDeck 的下载镜像（`dl.minedeck.cn`）、gh-proxy.com，最后直连 GitHub；镜像上的那份可能比上游旧；下载的内容当作不可信数据严格校验，再缓存到 `<程序目录>/data/ai/prices.json`，7 天刷新一次。只有配置了要花钱的服务商才去取。
   - `prices` 的字段是 `{source, updated?, count, fetching?, error?}`。
   - `modelPrice` 的字段是 `{found, local?, source, currency, input, output, cacheRead?, cacheWrite?, tiered?, note?}`，单价按每百万 token。`source` 是 `litellm` 或 `custom`；`tiered` 表示按输入长度分档，显示的是最低一档；国内四家的 `note` 提示「按国际站美元价估算」。查不到价格时 `found` 为 false，只显示 token。
   - 自填单价优先于公开价格，也能补上查不到的模型。

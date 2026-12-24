@@ -118,7 +118,7 @@ module.exports = {
     await t.until(() => page.locator("#dialogs .k-dlg").isHidden(), "参数弹窗应关闭");
     // 对话里的读取行 renderKv 照旧截到 600 字
     const readTrunc = await page.evaluate(async longStr => {
-      const { renderKv } = await import("/next/js/shell/assistant/render.js");
+      const { renderKv } = await import("./js/shell/assistant/render.js");
       return renderKv({ text: longStr }).textContent;
     }, "字".repeat(700));
     t.ok(readTrunc.includes("…（共 700 字）"), "默认 renderKv（读取行）仍应截到 600 字");
@@ -675,7 +675,7 @@ module.exports = {
     // 2. 调用 analyze("机械动力整合包") 打开预览弹窗并确认发送
     await page.click('.as-hd button[aria-label="关闭 AI 助手"]');
     await t.until(() => page.locator(".as-dw").isHidden(), "先收起抽屉");
-    const analyzePromise = page.evaluate(() => import("/next/js/shell/assistant.js").then(m => m.analyze("机械动力整合包")));
+    const analyzePromise = page.evaluate(() => import("./js/shell/assistant.js").then(m => m.analyze("机械动力整合包")));
     await t.until(() => page.locator('#dialogs .k-dlg:has-text("发送预览 · 机械动力整合包")').isVisible(), "应打开排错资料发送预览弹窗");
     t.ok((await page.locator("#dialogs .as-pre").textContent() || "").length > 10, "预览弹窗应展示脱敏后的排错资料");
     await page.click('#dialogs button:has-text("发送并开始分析")');
@@ -779,7 +779,7 @@ module.exports = {
   "读文件工具从「执行中」变成被拦下或待确认时就地换掉那一行，不留下转圈的旧行": async t => {
     const page = await t.open("#/");
     const rows = await page.evaluate(async () => {
-      const { syncAsstItem } = await import("/next/js/shell/assistant/render.js");
+      const { syncAsstItem } = await import("./js/shell/assistant/render.js");
       const cb = { onSent() {}, onDecideGuide() {} };
       const args = { path: "D:\\x\\notes.txt", reason: "看看" };
       const run = (tool, busy) => {

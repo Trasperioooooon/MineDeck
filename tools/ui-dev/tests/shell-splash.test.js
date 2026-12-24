@@ -89,7 +89,7 @@ module.exports = {
       host: true,
       boot: "boot-click",
       setup: async ctx => {
-        await ctx.route("**/next/js/pages/home/index.js", async r => { await homeGate; await r.continue(); });
+        await ctx.route("**/js/pages/home/index.js", async r => { await homeGate; await r.continue(); });
       },
     });
     await page.waitForSelector("#splash:not([hidden])");
@@ -106,7 +106,7 @@ module.exports = {
       host: true,
       boot: "boot-key",
       setup: async ctx => {
-        await ctx.route("**/next/js/pages/home/index.js", async r => { await homeGate2; await r.continue(); });
+        await ctx.route("**/js/pages/home/index.js", async r => { await homeGate2; await r.continue(); });
       },
     });
     await page2.waitForSelector("#splash:not([hidden])");
@@ -132,7 +132,7 @@ module.exports = {
       boot: "boot-reduced",
       reducedMotion: "reduce",
       setup: async ctx => {
-        await ctx.route("**/next/js/pages/home/index.js", async r => { await homeGate; await r.continue(); });
+        await ctx.route("**/js/pages/home/index.js", async r => { await homeGate; await r.continue(); });
       },
     });
     await page.waitForSelector("#splash:not([hidden])");
@@ -166,7 +166,7 @@ module.exports = {
       host: true,
       boot: "boot-cap",
       setup: async ctx => {
-        await ctx.route("**/next/js/pages/home/index.js", async r => { await homeGate; await r.continue(); });
+        await ctx.route("**/js/pages/home/index.js", async r => { await homeGate; await r.continue(); });
       },
     });
     await page.waitForSelector("#splash:not([hidden])");

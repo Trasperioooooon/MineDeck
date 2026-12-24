@@ -53,7 +53,7 @@ async function openSecondPage(t, hash) {
   p.setDefaultTimeout(5000);
   p.on("pageerror", e => t.errors.push(String(e.stack || e.message)));
   p.on("console", m => { if (m.type() === "error") t.errors.push("控制台：" + m.text()); });
-  await p.goto(t.url("/next/" + hash));
+  await p.goto(t.url("/" + hash));
   return p;
 }
 
@@ -129,8 +129,8 @@ module.exports = {
     t.eq(map1["max-players"], wantMax, "后端保留 B 改过的 max-players");
 
     // 全部配置双窗口同样只发本页改过的那一项
-    await pa.goto(t.url("/next/" + instUrl(SURV, "settings/raw")));
-    await pb.goto(t.url("/next/" + instUrl(SURV, "settings/raw")));
+    await pa.goto(t.url("/" + instUrl(SURV, "settings/raw")));
+    await pb.goto(t.url("/" + instUrl(SURV, "settings/raw")));
     await Promise.all([
       pa.waitForSelector('.rw-row[data-k="pvp"] .k-seg-opt'),
       pb.waitForSelector('.rw-row[data-k="view-distance"] input.rw-v'),

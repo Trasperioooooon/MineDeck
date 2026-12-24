@@ -1,0 +1,420 @@
+/* 全局设置「Java 运行时」分类的样式。外壳在 settings.css，各分类各一个 settings-*.css，
+   由 js/pages/settings/index.js 按固定的先后一起挂上。数值与颜色一律引用 tokens.css（自动检查见 internal/web/next_styles_test.go）。 */
+
+/* ================= Java 运行时（.sj-*） ================= */
+.sj {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: clamp(332px, calc((100% - var(--gap-col)) * var(--sj-r)), calc(100% - 308px)) var(--gap-col) minmax(0, 1fr);
+}
+.sj-split {
+  position: relative;
+  z-index: var(--z-raised);
+  margin: 0 calc(0px - var(--sp-2));
+  cursor: ew-resize;
+  touch-action: none;
+}
+.sj-split::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: var(--sp-18);
+  bottom: var(--sp-18);
+  width: 2px;
+  margin-left: -1px;
+  border-radius: var(--r-hair);
+  pointer-events: none;
+  background: var(--line-dash);
+  opacity: 0;
+  transition: opacity var(--dur-hover) var(--ease-std), background-color var(--dur-hover) var(--ease-std);
+}
+.sj-split:hover::before {
+  opacity: 1;
+}
+.sj-split.is-drag::before,
+.sj-split:focus-visible::before {
+  opacity: 1;
+  background: var(--key-ring-color);
+}
+html.sj-dragging,
+html.sj-dragging * {
+  cursor: ew-resize !important;
+  user-select: none !important;
+}
+.sj-col {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  padding: var(--pad-panel);
+  border-radius: var(--r-col);
+  background: var(--col);
+}
+.sj-hd {
+  flex: none;
+  height: var(--h-chip);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding-left: var(--sp-6);
+  padding-right: var(--sp-36);
+  min-width: 0;
+}
+.sj-t {
+  font-size: var(--fs-title);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+  cursor: default;
+}
+.sj-corner {
+  position: absolute;
+  top: var(--pad-panel);
+  right: var(--pad-panel);
+  z-index: var(--z-raised);
+  width: var(--h-chip);
+  height: var(--h-chip);
+  border-radius: var(--r-block);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std);
+}
+.sj-corner:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.sj-corner.is-busy {
+  cursor: default;
+  color: var(--text);
+}
+.sj-corner.is-busy .ico {
+  animation: k-spin var(--dur-spin) linear infinite;
+}
+.sj-lw {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sj-lw > .k-scroll {
+  flex: 1;
+  min-height: 0;
+}
+.sj-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.sj-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  color: var(--faint);
+  pointer-events: none;
+}
+.sj-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  height: var(--h-bar);
+  padding: 0 var(--sp-12);
+  border-radius: var(--r-block);
+  min-width: 0;
+  transition: background-color var(--dur-hover) var(--ease-std);
+}
+.sj-row:hover {
+  background: var(--hover);
+}
+.sj-row.is-flash {
+  animation: sj-flash var(--dur-spin) var(--ease-out);
+}
+@keyframes sj-flash {
+  0%, 30% { background: var(--accent-subtle); }
+  100% { background: transparent; }
+}
+.sj-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sj-l1 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  height: 20px;
+  min-width: 0;
+}
+.sj-nm {
+  flex: none;
+  font-size: var(--fs-title);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+}
+.sj-ver {
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sj-path {
+  display: block;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-mini);
+  line-height: var(--lh-tight);
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sj-prog {
+  font-size: var(--fs-mini);
+  line-height: var(--lh-tight);
+  color: var(--accent-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sj-tg {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-tiny);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-small);
+  white-space: nowrap;
+  background: var(--pill-off);
+  color: var(--muted);
+  cursor: default;
+}
+.sj-tg.is-warn {
+  background: var(--warning-subtle);
+  color: var(--warning-text);
+}
+.sj-tg.is-bad {
+  background: var(--danger-subtle);
+  color: var(--danger-text);
+}
+.sj-chk {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--faint);
+}
+.sj-use {
+  flex: none;
+  display: flex;
+  gap: var(--sp-4);
+  min-width: 0;
+  overflow: hidden;
+}
+.sj-sv {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 20px;
+  padding: 0 var(--sp-8);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-mini);
+  line-height: var(--lh-tight);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  background: var(--pill-off);
+  color: var(--muted);
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std);
+}
+.sj-sv:hover,
+.sj-sv.is-open {
+  color: var(--text);
+  background: var(--bar-track);
+}
+.sj-sv > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sj-sv > i {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-hair);
+  flex: none;
+  background: var(--success-text);
+}
+.sj-sv > b {
+  flex: none;
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.sj-use .sj-fold {
+  display: none;
+}
+.sj-use.is-fold > a.sj-sv {
+  display: none;
+}
+.sj-use.is-fold > .sj-fold {
+  display: inline-flex;
+}
+.sj-row .sj-rm {
+  margin-right: calc(0px - var(--sp-6));
+}
+.sj-rd.is-hot {
+  color: var(--danger-text);
+}
+.sj-rd.is-busy[aria-disabled="true"] {
+  opacity: 1;
+  cursor: default;
+}
+.sj-add {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: var(--h-field);
+  min-width: 0;
+  padding: 0 calc(var(--sp-6) - 1px) 0 var(--sp-12);
+  border-radius: var(--r-block);
+  cursor: text;
+  background: var(--field);
+  border: 1px solid var(--border);
+  margin-top: var(--sp-2);
+  transition: border-color var(--dur-state) var(--ease-std), box-shadow var(--dur-state) var(--ease-std);
+}
+.sj-add:focus-within {
+  border-color: var(--line-focus);
+  box-shadow: var(--ring-focus);
+}
+.sj-add.is-bad {
+  border-color: var(--line-danger);
+}
+.sj-add.is-bad:focus-within {
+  box-shadow: var(--ring-danger);
+}
+.sj-add input {
+  flex: 1;
+  min-width: 0;
+  height: var(--h-chip);
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  line-height: var(--lh-small);
+  color: var(--text);
+}
+.sj-add input::placeholder {
+  color: var(--faint);
+  font-family: var(--font);
+  font-size: var(--fs-text);
+}
+.sj-add.is-has .sj-plus {
+  color: var(--accent-text);
+}
+.sj-msg {
+  display: none;
+  flex: none;
+  padding-right: var(--sp-6);
+  font-size: var(--fs-small);
+  line-height: var(--lh-tight);
+  color: var(--danger-text);
+  white-space: nowrap;
+  cursor: default;
+}
+.sj-add.is-bad .sj-msg:not(:empty) {
+  display: block;
+}
+.sj-add.is-bad .sj-msg:not(:empty) ~ .sj-plus {
+  display: none;
+}
+.sj-dlb {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  height: var(--h-field);
+  min-width: 0;
+  margin-top: var(--sp-2);
+  padding: 0 calc(var(--sp-6) - 1px) 0 var(--sp-12);
+  border-radius: var(--r-block);
+  background: var(--field);
+  border: 1px solid var(--border);
+  font-size: var(--fs-text);
+  line-height: var(--lh-text);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-state) var(--ease-std), color var(--dur-hover) var(--ease-std);
+}
+.sj-dlb > span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sj-dlb > .ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.sj-dlb .sj-chev {
+  width: 28px;
+  height: 15px;
+  color: var(--faint);
+  transition: transform var(--dur-slide) var(--ease-slide), color var(--dur-hover) var(--ease-std);
+}
+.sj-dlb:hover:not([aria-disabled="true"]),
+.sj-dlb.is-open {
+  color: var(--text);
+  border-color: var(--line-hover);
+}
+.sj-dlb.is-open .sj-chev {
+  transform: rotate(180deg);
+}
+.sj-dlb[aria-disabled="true"] {
+  opacity: var(--op-disabled);
+  cursor: not-allowed;
+}
+
+/* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
+/* Java 运行时：左右两栏改成上下排（「MineDeck 下载的」在上、「本机装的」在下），拖栏宽的手柄窄屏里没有意义、不画；
+   每行折成名字一行、使用中的服务器胶囊与操作键一行；两个列表都不限高、跟着整页滚 */
+html[data-narrow] .sj { flex: none; display: flex; flex-direction: column; gap: var(--sp-12); }
+html[data-narrow] .sj-split { display: none; }
+html[data-narrow] .sj-col { flex: none; }
+html[data-narrow] .sj-lw { flex: none; min-height: var(--h-bar); }
+html[data-narrow] .sj-lw > .k-scroll { flex: none; }
+html[data-narrow] .sj-row { height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-4); padding: var(--sp-6) var(--sp-12); }
+html[data-narrow] .sj-main { flex: 1 1 100%; }
+/* 「正在使用」的服务器胶囊桌面上只有 20 高：窄屏里长到和旁边的图标键一样高，手指点得到 */
+html[data-narrow] .sj-sv { height: var(--h-chip); }
+html[data-narrow] .sj-use { margin-right: auto; }
+html[data-narrow] .sj-row > [data-sj-act="clean"] { margin-left: auto; }

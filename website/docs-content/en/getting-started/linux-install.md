@@ -1,0 +1,145 @@
+---
+title: Install on a Linux Server
+description: Install the headless Linux build on Debian or Ubuntu, choose an access mode and password, open the required ports, and update or uninstall it.
+order: 15
+since: v3.5.0-beta.1
+beta: true
+featured: false
+tags: ["Linux", "Debian", "Ubuntu", "systemd", "install.sh", "VPS", "cloud server", "headless", "minedeck setup", "SSH", "HTTPS", "SHA-256"]
+updated: 2026-12-24
+aliases: []
+draft: false
+---
+
+The headless Linux build runs in the background as a systemd service without a window and is managed from a browser on another computer. The main features — starting and creating servers, imports, tunnels, and the AI Assistant — match the Windows version; see [Differences from the Windows Version](#differences) for what differs. It currently ships with the `v3.5.0` beta releases and is not part of a stable release yet.
+
+> [!NOTE]
+> Supports systemd-based **Debian** and **Ubuntu** (`amd64`, `arm64`). RHEL-family distributions with SELinux are not supported yet. See the [release notes](/releases/) of each beta for what has been tested in practice.
+
+## Download and Install {#install}
+
+1. Download the package for your architecture from the [Download](/download/#linux) page and upload it to the server: pick `amd64` when `uname -m` prints `x86_64`, or `arm64` when it prints `aarch64`. If the download page has no Linux section, get the package from the matching beta release under [Releases](/releases/).
+2. In the folder that holds the package, check its SHA-256 against the value on the download page or on that release's page, extract it into its own folder, and run the bundled install script. The commands below use `amd64`; for `arm64`, replace `amd64` in the file name with `arm64`:
+
+```bash
+sha256sum minedeck-linux-amd64.tar.gz
+mkdir minedeck-linux
+tar -xzf minedeck-linux-amd64.tar.gz -C minedeck-linux
+sudo bash minedeck-linux/install.sh
+```
+
+The script creates the system user `minedeck` and the data folder `/var/lib/minedeck`, registers `minedeck.service` to start at boot, and starts the service.
+
+### Let the Script Download the Package {#script-download}
+
+The install script can also download the package of a specific version itself, check its SHA-256, and stop if it does not match. The first command below fetches the script from the [GitHub repository](https://github.com/Trasperioooooon/MineDeck/blob/main/deploy/linux/install.sh); if you already extracted a copy, run only the second command in the folder that holds it:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/deploy/linux/install.sh
+sudo bash install.sh --version v3.5.0-beta.7
+```
+
+- Stable releases have no Linux package yet, so the beta version must be given explicitly; use the one shown on the download page.
+- When GitHub cannot be reached, the checksum in the website's version list is used instead. That list only covers the latest stable and beta releases.
+
+### Read-Only Install {#readonly-bin}
+
+With `--readonly-bin`, the program is owned by root, so the `minedeck` user that runs the service cannot overwrite it. The install script bundled in `v3.5.0-beta.7` and earlier packages is faulty in this mode: commands such as `sudo minedeck setup` and `sudo minedeck passwd` report success but do not affect the data the service actually uses. Use the install script downloaded from the GitHub repository in the previous section instead:
+
+```bash
+sudo bash install.sh --version v3.5.0-beta.7 --readonly-bin
+```
+
+- The program is placed in `/usr/local/lib/minedeck/`.
+- Do not update the program from the web panel: running Minecraft servers are stopped first, and only then is the update refused. To update, install the newer version with the same install script and `--readonly-bin`; without the option, the install switches back to the regular mode.
+- If you already made a read-only install with the old script, reinstall once with the command above, then run `sudo minedeck setup` again and restart the service. Running only `sudo minedeck passwd` resets the password but does not restore the access mode, the certificate, or the agreement confirmation.
+
+## First-Time Setup {#setup}
+
+```bash
+sudo minedeck setup
+sudo systemctl restart minedeck
+```
+
+Follow the prompts to accept the user agreement, choose an access mode, and set an access password (at least 12 characters). The settings take effect after the service restarts. There are three access modes:
+
+| Access mode | When to use it |
+| --- | --- |
+| `local` (default) | Accepts connections from the server itself only; open the panel through SSH port forwarding or a reverse proxy on the same machine |
+| `lan` | Open the panel directly within a LAN or private network, optionally with a self-signed HTTPS certificate |
+| `public` | Open the panel over the Internet; HTTPS is required through your own certificate, an HTTPS reverse proxy, or a self-signed certificate generated by MineDeck |
+
+When you choose `public` without providing your own certificate and without a trusted reverse proxy, enter the server's public IP or domain when prompted; MineDeck then generates a self-signed certificate and prints its SHA-256 fingerprint. The browser warns that the certificate is not trusted on first use, so check that the fingerprint matches first. Run `sudo minedeck tls-fingerprint` to see it again later (since `v3.5.0-beta.3`). When HTTPS is provided only by a reverse proxy and MineDeck's built-in HTTPS is off, MineDeck generates no certificate and this command is unavailable; check the certificate on the proxy.
+
+## Open the Web Panel {#open}
+
+- **`lan` and `public`**: Open `https://<server address>:27333` in a browser (`http://` when `lan` runs without HTTPS) and sign in with the access password. When a reverse proxy provides HTTPS, open the address the proxy serves instead.
+- **`local`**: Set up SSH port forwarding on your own computer, then open the address printed by `sudo minedeck url` on the server:
+
+```bash
+ssh -L 27333:127.0.0.1:27333 <user>@<server address>
+```
+
+The first port in the command is the port on your own computer, and the port in the browser address must match it; the second is the local admin port on the server, which follows the address printed by `sudo minedeck url`.
+
+- If port `27333` is already in use on your own computer (for example because MineDeck is running there), change the first port to another one and use that same port in the printed address.
+- When the trusted reverse proxy addresses include the loopback address, MineDeck opens a separate local admin port, `27334` by default, and `minedeck url` prints that one. Use `27334` for both ports (`ssh -L 27334:127.0.0.1:27334 <user>@<server address>`), then open the printed address.
+
+In `local` mode the web panel does not accept the access password (unless a trusted reverse proxy is configured); it can only be opened through the address printed by `sudo minedeck url`. The access password is kept for when you switch to `lan` or `public`, or put a reverse proxy on the same machine in front of it. If you enter the password on the sign-in page in this mode, versions after `v3.5.0-beta.7` show 「当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址」 (local access only; password sign-in is unavailable; run `sudo minedeck url` on the server and open the printed address), while `v3.5.0-beta.7` and earlier show 「还没有开启远程访问或尚未设置访问密码」 (remote access is off or no access password is set) for the same reason.
+
+- **From the Windows app**: Since `v3.5.0-beta.2`, **「设置 → 云服务器」** (Settings → Cloud Servers) in the Windows version can add this server and connect by URL with the access password or through an SSH tunnel.
+
+> [!WARNING]
+> The address printed by `minedeck url` contains an access token. Anyone who can reach the server's local admin port (including through SSH port forwarding) gets the same control as on the server itself with it, so do not share it.
+
+## Open the Required Ports {#firewall}
+
+The web panel uses `27333/TCP` by default (not needed in `local` mode), and game servers start from `25565/TCP`. Allow the ports in the system firewall if one is active:
+
+```bash
+sudo ufw allow 27333/tcp
+```
+
+```bash
+sudo firewall-cmd --permanent --add-port=27333/tcp
+sudo firewall-cmd --reload
+```
+
+On a cloud server, allow the same ports in the provider's security group as well. Remote voice additionally needs its UDP port.
+
+## Common Commands {#commands}
+
+| Command | Purpose |
+| --- | --- |
+| `sudo systemctl status minedeck` | Show the service status |
+| `sudo journalctl -u minedeck -f` | Follow the live log |
+| `sudo minedeck passwd` | Reset the access password; remote devices must sign in again |
+| `sudo minedeck url` | Print the local panel address |
+| `sudo minedeck config <options>` | Change the access mode, allowed addresses, trusted reverse proxies, and other settings; at least one option is required. Run `sudo minedeck config --help` for the list |
+| `sudo minedeck tls-fingerprint` | Print the SHA-256 fingerprint of the current HTTPS certificate (only when MineDeck's built-in HTTPS is in use) |
+
+## Update and Uninstall {#update-uninstall}
+
+- **Update**: Check for updates under **「设置 → 关于与其他」** (Settings → About & Others) in the web panel; the service restarts itself after updating. You can also download a newer package and run its install script again. Either way, running Minecraft servers are saved and stopped first, and data is kept. After an update from the web panel, versions after `v3.5.0-beta.7` reload the page automatically; when updating from `v3.5.0-beta.7` or earlier, refresh the page once by hand. A [read-only install](#readonly-bin) can only be updated with the install script.
+- **Uninstall**: Run the install script with `--uninstall`, for example `sudo bash minedeck-linux/install.sh --uninstall` from the folder where you extracted the package. It removes only the system service and the program; servers, backups, and settings in `/var/lib/minedeck` are kept until you delete them yourself.
+
+## Differences from the Windows Version {#differences}
+
+- Music Sharing, folder pickers, and opening folders are not available; wherever a path is needed, enter the full path on the server.
+- To adopt an existing server (**「新建服务器 → 接管本地服」**, New Server → Adopt Local Server), first place its folder in `/var/lib/minedeck/imports` and run `sudo chown -R minedeck:minedeck /var/lib/minedeck/imports/<folder>`, then enter the path in the web panel as the input box suggests. When signed in with the access password, only servers in that folder can be adopted, and they are copied first.
+- When signed in with the access password, a world can only be imported by uploading a ZIP archive; a path on the server cannot be entered.
+- The AI Assistant cannot read other files on the server. The local Ollama preset is disabled by default, and AI service addresses cannot point to the machine itself or a private network; run `sudo minedeck config --allow-local-ai-url=true` if you do need a local address.
+- Each server's launch script is `run.sh`.
+- API Keys and tunnel credentials are encrypted with the master key file `secret.key` in the data folder. Copy that file along when moving to another machine; if it is lost, they must be entered again.
+- The service runs in a sandbox by default: it can write only to `/var/lib/minedeck` and cannot access `/home`.
+
+### Keep Servers or Backups on Another Disk {#other-disk}
+
+1. Create the folder and make the `minedeck` user its owner: `sudo chown minedeck:minedeck /your/folder`. It cannot be inside `/home`, `/root`, or `/tmp`, which the sandboxed service cannot access.
+2. Run `sudo minedeck config --servers-dir /your/folder`, or `--backups-dir` for backups. The setting affects only servers and backups created afterwards.
+3. Run `sudo systemctl edit minedeck`, add the following, then restart the service with `sudo systemctl restart minedeck`:
+
+```ini
+[Service]
+ReadWritePaths=/your/folder
+```

@@ -228,7 +228,7 @@ func main() {
 	tok := web.CurrentLocalToken()
 	url := uiURL(effectiveLocalPort, tok)
 	if app.RuntimeTLS && app.RuntimeLocalPort == 0 {
-		url = fmt.Sprintf("https://127.0.0.1:%d/next/#token=%s", effectiveLocalPort, tok)
+		url = fmt.Sprintf("https://127.0.0.1:%d/#token=%s", effectiveLocalPort, tok)
 	}
 	accounts := catalog.NewAccounts(tun, addr.Port)
 	// 云服务器框只能开在装好了宿主来源过滤的窗口里；-nogui 不开窗口，也就不许开框
