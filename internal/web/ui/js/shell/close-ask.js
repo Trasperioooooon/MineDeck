@@ -11,7 +11,7 @@ import { createSwitch } from "../kit/switch.js";
 import { toastErr } from "../kit/toast.js";
 
 let active = null; // 已经打开的关窗确认：{ promise, focusSafe }
-let flow = null; // 正在走的这一次关窗（离开前拦、关窗确认）：宿主给的 { tray, running, quit }
+let flow = null; // 正在走的这一次关窗（离开前拦、关窗确认）：宿主给的 { tray, running, quit }，和问离开的框 box
 
 /**
  * 关窗引出来的框（kit/confirm.js 的 confirm 返回的那个）记成窗口本身的事：正看着云服务器时也照常显示在最上面，不被推迟
@@ -109,14 +109,12 @@ export function openCloseAsk({ tray = true, running = 0 } = {}) {
 
 /**
  * 挂接宿主关窗确认入口（window.__mdCloseAsk）。
- * confirmLeave：关窗前先过离开前拦的回调（router.confirmLeave），返回 Promise<boolean>（false 表示留在当前页）。
+ * confirmLeave：关窗前先过离开前拦的回调（main.js 的 confirmLeave，onAsk 同 router.confirmLeave），返回 Promise<boolean>（false 表示留在当前页）。
+ * onStay：这一次走完了、没有退出（选了留下、取消、最小化到托盘）时调。
  */
-export function installCloseAsk({ confirmLeave } = {}) {
+export function installCloseAsk({ confirmLeave, onStay } = {}) {
   // 回执只表示「框弹出来了、页面活着」：问离开的框（「有未保存的修改」「文件正在上传」，都有时一个接一个）开着才回，
-  // 换页、标题栏的 × 先问出来的也算——答的是同一件事。页面上别的框（删除确认这类）不算；没有框（正在保存）也不回，宿主的 3 秒兜底照样起作用
-  const askLeave = () => (typeof confirmLeave === "function"
-    ? confirmLeave({ onAsk: p => { markWindowDialog(p); host.closeAck(); } })
-    : true);
+  // 换页、标题栏的 × 先问出来的也算，答的是同一件事。页面上别的框（删除确认这类）不算；没有框（正在保存）也不回，宿主的 3 秒兜底照样起作用
   host.onCloseAsk(async (opts = {}) => {
     if (active) {
       active.focusSafe();
@@ -125,14 +123,19 @@ export function installCloseAsk({ confirmLeave } = {}) {
     }
     const now = { tray: opts.tray !== false, running: Number(opts.running) || 0, quit: opts.quit === true };
     if (flow) {
-      // 上一次还没走完：不另起一次，照这一次给的情形接着办（从托盘选过退出的一直算）；加入正在问的那一次，只为了回执
+      // 上一次还没走完：不另起一次，照这一次给的情形接着办（从托盘选过退出的一直算）；问离开的框还开着就再回一声
       Object.assign(flow, now, { quit: flow.quit || now.quit });
-      askLeave();
+      if (flow.box && !flow.box.api.closed) host.closeAck();
       return;
     }
     flow = now;
+    const onAsk = p => {
+      markWindowDialog(p);
+      now.box = p;
+      host.closeAck();
+    };
     try {
-      if (!(await askLeave())) return;
+      if (typeof confirmLeave === "function" && !(await confirmLeave({ onAsk }))) return;
       // 从托盘选了「全部停止并退出」的已经拿过主意，不再问服务器停不停；没有服务器在运行的也没什么要问
       if (flow.quit || flow.running <= 0) {
         host.winQuit();
@@ -143,6 +146,7 @@ export function installCloseAsk({ confirmLeave } = {}) {
       await shown;
     } finally {
       flow = null;
+      if (onStay) onStay();
     }
   });
 }

@@ -1,6 +1,6 @@
 // 云服务器外壳（草图 design-system/redesign/cloud.js、cloud.css，说明 docs/计划/2026-12-15-云服务器连接-草图说明.md 第二、三节）：
 // 标题栏的「现在管的是哪台」切换胶囊、点开的菜单、标题栏下面装远端界面的框、各种连接状态卡、切回本机、
-// 看着云服务器时的状态轮询，以及和框里那一页来往的 minedeck:… 消息（外链、切回本机、有没有在上传、能不能走）。
+// 看着云服务器时的状态轮询，以及框里那一页发来的 minedeck:… 消息（外链、切回本机、有没有在上传）。
 // 只在本机的 Windows 窗口里出现（程序信息到了、env.isWindow && env.isLocal && !env.isLinux、不是无界面版、平台是 Windows，
 // 同设置页「云服务器」这一类的可见条件，判断共用 core/env.js 的 cloudEligible）；条件成立胶囊就一直显示
 // （一台都没登记时菜单里是「本机」和「添加云服务器…」），只有本机还没走完首次引导时不出。
@@ -34,10 +34,10 @@ import { createCopyButton } from "../kit/copy.js";
 import { setHold } from "../kit/hold.js";
 import { createSwitch } from "../kit/switch.js";
 import { errSummary, toast } from "../kit/toast.js";
+import { markWindowDialog } from "./close-ask.js";
+import { askLeaveUpload } from "./guard.js";
 
 const POLL_MS = 5000; // 看着云服务器时每 5 秒同步一次状态
-const FRAME_REPLY_MS = 500; // 来问框里那一页能不能走，这么久没应一声就当它没反应了，照常收起（见 askFrame）
-const FRAME_STUCK_MS = 3000; // 应了声、却过了这么久还没有框弹出来：再要走就放行。同宿主等回执的时限（cmd/minedeck/tray_windows.go 的 closeAckTimeout）
 const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-downloads"; // 不给 allow-top-navigation 和 allow-popups
 
 // 状态小方点：连上了绿；连接中、等用户拿主意（核对证书/主机密钥、填密码/口令、贴令牌）黄；出错红；还没连过淡
@@ -116,8 +116,9 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   let rememberPick = null;   // 这一次切台流程里用户在密码卡上拨过的「记住访问密码」（null = 还没拨过，取这台的设置）
   let dialogWatch = null;    // 看着云服务器时盯着本机新弹的对话框
   let frameHeld = false;     // 框里那一页说它有离开就会中断的事（正在上传）
-  let asked = null;          // 正在问框里那一页能不能走：{ id, p, done, at: 什么时候开始问的, said: 这一声应了没有, timer, watch: 要知道框弹出来的 onAsk, card: 状态卡为它让开了 }
-  let askSeq = 0, goSeq = 0; // 问的编号；用户要去别处的序号（问着时又选了别的，最后一次算数）
+  let asked = null;          // 正开着的「文件正在上传」：{ box, over, p }，见 askFrame
+  let passed = false;        // 这一次关窗里已经答过离开框里那一页
+  let goSeq = 0;             // 用户要去别处的序号（问着时又选了别的，最后一次算数）
 
   const serverOf = id => servers.find(s => s.id === id) || null;
 
@@ -382,8 +383,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
 
   // 收起框：先清掉 src 再移除，免得后台还在跑
   function removeFrame() {
-    setHeld(false);
-    endAsk(true); // 问着的时候框没了（自动重连换了新的框、这台被删了）：没有什么要留的了
+    setHeld(false); // 里面的上传跟着断；问着的时候框没了（自动重连换了新的框、这台被删了）也在这里放行
     if (frameEl) frameEl.hidden = true;
     if (!iframe) return;
     try { iframe.src = "about:blank"; } catch { /* 忽略 */ }
@@ -392,54 +392,36 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     frameStamp = null;
   }
 
-  // ================= 收起框以前先问里面的页面 =================
-  // 切回本机、换一台、关窗口都会直接拿掉框，里面正在上传的跟着断。框里是那台服务器自己的界面，版本可能比这边旧：
-  // 它有没有在上传由它自己说（minedeck:held），没说过的不问、一点也不等，和以前一样直接收起。
+  // ================= 收起框以前先问一声 =================
+  // 切回本机、换一台、关窗口都会直接拿掉框，里面正在上传的跟着断。有没有在上传由里面那一页自己报（minedeck:held），
+  // 从没报过的（包括不认识这个消息的旧版本）不问，和以前一样直接收起。
+  // 框由这边弹，不请里面那一页弹、也不等它答：那是远端服务器的界面，可信程度比本机的低，它不答复的话，这边就切不走、关不掉窗口了。
   function setHeld(on) {
     if (frameHeld === on) return;
     frameHeld = on;
+    if (!on) {
+      passed = false;
+      if (asked) asked.over.abort("leave"); // 问着的时候传完了、框没了：没有什么要留的了，收框放行
+    }
     if (onHeld) onHeld(on);
   }
 
   /**
-   * 问框里那一页能不能走，返回 Promise<能不能走>。它在自己的界面里照自己的离开前拦弹「文件正在上传」。
-   * 同时只问一次，正在问时再来的拿到同一个结果，另外再叫它一声。两种情形不等它，免得把人困在里面：说过在上传、来问却没有应声的
-   * （卡住了、已经换成别的页面），过 FRAME_REPLY_MS 照常放行；应了声却没有框的（选了保存，连接断了一直存不完），
-   * 过了 FRAME_STUCK_MS 又来要走时放行。框开着的一直等它答。
-   * onAsk 同 router.confirmLeave：框弹出来时调，已经开着的马上调。框在里面，没有东西可以交，不带参数。
+   * 框里那一页在上传时弹「文件正在上传」，返回 Promise<能不能走>；没有在上传、这一次关窗里已经答过离开的，直接能走。
+   * 同时只弹一个，正开着时再来的拿到同一个结果。答了离开也不去停里面的上传，框拿掉它就断了。onAsk 同 router.confirmLeave。
    */
   function askFrame({ onAsk } = {}) {
-    if (!iframe || !(frameHeld || asked)) return Promise.resolve(true);
+    if (!held()) return Promise.resolve(true);
     if (!asked) {
-      const turn = asked = { id: ++askSeq, at: Date.now(), said: false, timer: 0, watch: new Set(), card: false };
-      turn.p = new Promise(r => { turn.done = r; });
+      const over = new AbortController();
+      const box = askLeaveUpload({ over: over.signal });
+      markWindowDialog(box); // 不标的话会被当成本机的对话框，看着云服务器时藏起来（deferDialog）
+      asked = { box, over, p: box.then(v => { asked = null; return v === "leave"; }) };
     }
-    const turn = asked;
-    if (onAsk) turn.watch.add(onAsk);
-    turn.said = false;
-    clearTimeout(turn.timer);
-    turn.timer = setTimeout(() => { if (!turn.said || Date.now() - turn.at > FRAME_STUCK_MS) endAsk(true); }, FRAME_REPLY_MS);
-    try { iframe.contentWindow.postMessage({ type: "minedeck:ask-leave", id: turn.id }, new URL(iframe.src).origin); } catch { /* 发不过去的，到时限照常放行 */ }
-    return turn.p;
+    if (onAsk) onAsk(asked.box);
+    return asked.p;
   }
-  function endAsk(ok) {
-    if (!asked) return;
-    const turn = asked;
-    asked = null;
-    clearTimeout(turn.timer);
-    if (turn.card && !ok && cardEl) cardLayer.hidden = false;
-    turn.done(ok);
-  }
-  function onFrameReply(d) {
-    if (!asked || d.id !== asked.id) return;
-    asked.said = true;
-    if (d.state === "go" || d.state === "stay") { endAsk(d.state === "go"); return; }
-    if (d.state !== "box") return;
-    clearTimeout(asked.timer);
-    if (cardLayer && !cardLayer.hidden) { cardLayer.hidden = true; asked.card = true; } // 状态卡盖在框上面，看不见里面的确认
-    // 焦点不用这边管：里面的框弹出来时自己落在默认的那颗键上，跟着就进了框里。这边再 iframe.focus() 一次，反而会把它清掉
-    for (const f of asked.watch) f();
-  }
+  const held = () => frameHeld && !passed;
 
   // 用户要离开框里那一页（切回本机、换一台、去设置）：问过、能走才去。问着的时候又选了别的，答了离开就去最后选的那一个，答了留下都作废
   async function leaveFrame(go) {
@@ -669,7 +651,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   // ================= 框里发来的消息 =================
   // 只接这个 iframe 的 contentWindow 发来的消息：minedeck:open-url 交给现有的打开外部链接的函数（地址只认 http / https）；
   // minedeck:leave（框里要求切回本机，契约 12-19 第 2 条）走同在胶囊菜单里选「本机」的流程（发 leave，连接留十分钟），是它自己要走，不再问它；
-  // minedeck:held { on } 它有没有离开就会中断的事；minedeck:leave-reply { id, state } 答能不能走（见 askFrame，里面那一侧在 core/host.js）。
+  // minedeck:held { on } 它有没有离开就会中断的事（见 askFrame，里面那一侧是 core/host.js 的 reportHeld）。
   // 别的来源、别的类型一律忽略。
   window.addEventListener("message", e => {
     if (!iframe || e.source !== iframe.contentWindow) return;
@@ -680,7 +662,6 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
       return;
     }
     if (d.type === "minedeck:held") { setHeld(d.on === true); return; }
-    if (d.type === "minedeck:leave-reply") { onFrameReply(d); return; }
     if (d.type !== "minedeck:open-url") return;
     let u = null;
     try { u = new URL(String(d.url || "")); } catch { return; }
@@ -1248,7 +1229,15 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     mountPill,
     open: id => leaveFrame(() => open(id)),
     openLocal: () => leaveFrame(() => openLocal()),
-    confirmLeave: askFrame, // 关窗口、从托盘退出以前（main.js）
+    // 关窗口、从托盘退出以前先过这里（main.js）。答了离开以后还要问本机这一页、问服务器停不停，这时框还在、还在上传，记着答过了，不再问一遍；
+    // 最后没有关成（选了留下、取消、最小化到托盘）的调 stay()，下次从头问起
+    confirmLeave: async o => {
+      const ok = await askFrame(o);
+      passed = ok && frameHeld;
+      return ok;
+    },
+    stay: () => { passed = false; },
+    held, // 框里那一页在上传、收起以前要先问
     current: () => cur,
     stateOf: id => (stateOf(id) || {}).state || "",
     refresh: () => refresh().catch(reportError),

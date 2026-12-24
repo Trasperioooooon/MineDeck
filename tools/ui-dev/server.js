@@ -4864,8 +4864,8 @@ function handler(state, ui, portOf) {
         "<link rel=\"icon\" href=\"data:,\">\n" + // 空 favicon：免得浏览器去请求 /favicon.ico、404 进测试收集的控制台报错
         "<body style=\"margin:0\">\n" +
         `<iframe id="f" src="${src}" style="display:block;width:1280px;height:760px;border:0"></iframe>\n` +
-        // 里面的页面报「有没有离开就会中断的事」和问答离开的消息另记在 window.__leave，别的（外链、切回本机）记在 window.__msgs
-        "<script>window.__msgs=[];window.__leave=[];addEventListener(\"message\",function(e){(/^minedeck:(held|leave-reply)$/.test(e.data&&e.data.type)?window.__leave:window.__msgs).push(e.data);});</script>\n" +
+        // 里面的页面报「有没有离开就会中断的事」的消息另记在 window.__heldMsgs，别的（外链、切回本机）记在 window.__msgs
+        "<script>window.__msgs=[];window.__heldMsgs=[];addEventListener(\"message\",function(e){(e.data&&e.data.type===\"minedeck:held\"?window.__heldMsgs:window.__msgs).push(e.data);});</script>\n" +
         "</body>\n");
     }
     // ---- 云服务器连接外壳的 entry 测试页（只在测试里用，正式后端没有）：POST /api/cloud/servers/{id}/entry 回的地址指向这里。

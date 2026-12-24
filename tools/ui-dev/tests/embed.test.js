@@ -114,43 +114,29 @@ module.exports = {
     t.eq(await frame.evaluate(() => window.__host), [], "嵌入模式不调用 hostReady 等宿主函数");
   },
 
-  "嵌入·外层来问能不能走：没有在上传马上答能走；正在上传先应一声、弹框、再答去留，问着时再来只应不叠框；不是外层发来的不理": async t => {
+  "嵌入·有没有在上传只报给外层（有、没有各一次，不带别的），框里自己不为外层弹框，外层发来的消息不理": async t => {
     const NAME = "机械动力整合包";
     const { page, frame } = await openFramed(t, `/?embed=cloud#/inst/${encodeURIComponent(NAME)}/files`);
     await frame.waitForSelector(".fm-list .fm-row[data-n]", { timeout: 8000 });
-    const said = () => page.evaluate(() => window.__leave.splice(0));
-    const ask = id => page.evaluate(n => document.getElementById("f").contentWindow.postMessage({ type: "minedeck:ask-leave", id: n }, "*"), id);
-    const reply = (id, state) => ({ type: "minedeck:leave-reply", id, state });
-    const waitSaid = async (n, msg) => { await t.until(() => page.evaluate(k => window.__leave.length >= k, n), msg); return said(); };
-    const box = () => frame.evaluate(() => [...document.querySelectorAll("#dialogs .k-mask:not(.is-leave) .k-dlg-title")].map(e => e.textContent));
-    t.eq(await waitSaid(1, "一加载就说没有"), [{ type: "minedeck:held", on: false }], "一加载先说没有");
-    await ask(1);
-    t.eq(await waitSaid(2, "答了"), [reply(1, "wait"), reply(1, "go")], "没有在上传：能走，不弹框");
-
+    const said = () => page.evaluate(() => window.__heldMsgs.splice(0));
+    const saw = async (want, msg) => { await t.until(() => page.evaluate(() => window.__heldMsgs.length > 0), msg); t.eq(await said(), want, msg); };
+    await saw([{ type: "minedeck:held", on: false }], "一加载先说没有");
     await page.waitForTimeout(400);
-    await t.state({ files: { uploadHold: 1 } });
-    await frame.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", ["a.txt", "b.txt"].map(n => ({ name: n, mimeType: "text/plain", buffer: Buffer.from(n) })));
-    await frame.click('#dialogs [data-key="ok"]');
-    await t.until(() => !!t.mock.state.files.uploadGo, "上传停在半路");
-    await frame.waitForFunction(() => !document.querySelector("#dialogs .k-dlg"));
-    t.eq(await waitSaid(1, "说了有"), [{ type: "minedeck:held", on: true }], "开始传：说有，不带别的");
-    await frame.evaluate(() => window.postMessage({ type: "minedeck:ask-leave", id: 2 }, "*")); // 框里那一页自己发的，不是外层
-    await page.waitForTimeout(200);
-    t.eq([await said(), await box()], [[], []], "不是外层来问的：不理");
-
-    await ask(3);
-    t.eq(await waitSaid(2, "应了、弹了"), [reply(3, "wait"), reply(3, "box")], "先应一声，框弹出来再说一声");
-    t.eq(await box(), ["文件正在上传"], "框在里面");
-    await ask(3);
-    t.eq([await waitSaid(2, "又应了"), await box()], [[reply(3, "wait"), reply(3, "box")], ["文件正在上传"]], "问着时再来：照样应，不叠框");
-    await frame.click('#dialogs [data-key="stay"]');
-    t.eq([...new Set((await waitSaid(2, "答了留")).map(m => m.state))], ["stay"], "继续上传：留");
-    await ask(4);
-    await waitSaid(2, "又弹了");
-    await frame.waitForFunction(() => !!document.querySelector("#dialogs .k-mask:not(.is-leave) .k-dlg"));
-    await frame.click('#dialogs .k-mask:not(.is-leave) [data-key="leave"]');
-    t.eq(await waitSaid(2, "答了走"), [{ type: "minedeck:held", on: false }, reply(4, "go")], "离开：先说没有了，再答能走");
-    await t.until(() => (t.mock.state.files.uploads.slice(-1)[0] || {}).cut === true, "上传断了");
+    for (const end of ["传完", "取消"]) {
+      await t.state({ files: { uploadHold: 1 } });
+      await frame.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", ["a.txt", "b.txt"].map(n => ({ name: n, mimeType: "text/plain", buffer: Buffer.from(n) })));
+      await frame.click('#dialogs [data-key="ok"]');
+      await t.until(() => !!t.mock.state.files.uploadGo, "上传停在半路");
+      await saw([{ type: "minedeck:held", on: true }], "开始传：说有");
+      await page.evaluate(() => { for (const type of ["minedeck:other", "minedeck:held", "minedeck:leave"]) document.getElementById("f").contentWindow.postMessage({ type, id: 1, on: false }, "*"); });
+      await page.waitForTimeout(200);
+      t.eq([await said(), await page.evaluate(() => window.__msgs), await frame.evaluate(() => document.querySelectorAll("#dialogs .k-dlg").length)], [[], [], 0], "外层发什么都不理、不答、不弹框");
+      if (end === "传完") await t.state({ files: { uploadHold: 0 } });
+      else await frame.click('.fm-foot [aria-label="取消上传"]');
+      await saw([{ type: "minedeck:held", on: false }], `${end}：说没有了`);
+      await frame.waitForFunction(() => !(document.querySelector('.fm-acts [aria-label="上传…"]') || {}).dataset?.hold);
+      await page.waitForTimeout(400);
+    }
   },
 
   "嵌入·框里点外部链接：外层页面收到 minedeck:open-url 且不开新窗口，非 http/https 的地址不发": async t => {

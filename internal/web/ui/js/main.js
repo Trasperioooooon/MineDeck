@@ -72,10 +72,9 @@ configure({
 host.onOpenURLFailed(e => { toastErr("无法打开链接", e); });
 host.handOffLinks();
 host.guardDrops();
-// 关窗口、从托盘退出以前要问的：正看着云服务器、它的界面在上传时先问它（框弹在里面），答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
+// 关窗口、从托盘退出以前要问的：正看着的云服务器那一页在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
 const confirmLeave = async o => await cloud.confirmLeave(o) && router.confirmLeave(o);
-installCloseAsk({ confirmLeave });
-host.onFrameLeave(router.confirmLeave); // 自己装在别人的框里时，外层页面收起这个框以前来问
+installCloseAsk({ confirmLeave, onStay: () => cloud.stay() });
 
 installTip();
 installHold();
@@ -97,7 +96,8 @@ const cloud = mountCloudShell({
   onHeld: on => tellHeld("frame", on),
 });
 mountTitlebar(document.getElementById("titlebar"), {
-  beforeClose: () => (appInfo.value?.config?.minimizeToTray ? true : confirmLeave({ onAsk: markWindowDialog })),
+  // 云服务器那一页在上传时不在这里问：宿主也知道（tellHeld），关窗的消息一到它就来问，由那一次一起问全。这里先问的话，框还在，宿主来的时候又要问一遍
+  beforeClose: () => (appInfo.value?.config?.minimizeToTray || cloud.held() ? true : router.confirmLeave({ onAsk: markWindowDialog })),
   afterLogo: bar => cloud.mountPill(bar),
 });
 // 启动画面（窗口版冷启动）：先挂上第一帧（--bg 底色和第一行方块）再调 host.ready()，避免窗口现身时先闪空页面

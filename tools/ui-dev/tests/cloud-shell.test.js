@@ -82,11 +82,22 @@ const cutUpload = (t, first) => t.until(() => { const u = t.mock.state.files.upl
 const boxOf = at => at.evaluate(() => (document.querySelector("#dialogs .k-mask:not(.is-leave):not(.cs-deferred) .k-dlg-title") || {}).textContent || "");
 const waitBox = (t, at, title) => t.until(async () => (await boxOf(at)) === title, `框「${title}」`);
 const pressBox = (at, key) => at.click(`#dialogs .k-mask:not(.is-leave) [data-key="${key}"]`);
-// 键盘落在哪：外面是不是框那一块、里面是哪颗键（回车、Esc 要落进里面的框）
-const focusIn = async (page, frame) => [await page.evaluate(() => document.activeElement === document.querySelector(".cs-iframe")), await frame.evaluate(() => document.hasFocus() && (document.activeElement.dataset || {}).key)];
 const hostCalls = page => page.evaluate(() => window.__host.filter(x => /Close|Quit|Hide/.test(x)));
 const clearHost = page => page.evaluate(() => { window.__host.length = 0; });
 const heldNow = page => page.evaluate(() => window.__held[window.__held.length - 1]);
+// 照宿主的规矩关一次窗、从托盘退一次（cmd/minedeck/tray_windows.go 的 onClose、onTrayQuit，真的判断由那边的 Go 用例盯着）：
+// 有服务器在运行（只算关窗）、或者页面报过有离开就会中断的事，来问页面；都没有就直接退出
+const hostClose = (page, o) => page.evaluate(({ running = 0, quit = false }) => {
+  if (window.__held[window.__held.length - 1] || (running > 0 && !quit)) window.__mdCloseAsk({ tray: true, running, quit });
+  else window.__host.push("宿主直接退出");
+}, o);
+// 标题栏的 × 接到上面那一套：hostWinClose 投一条关窗消息，宿主随后处理
+const wireClose = (page, running) => page.evaluate(n => {
+  window.hostWinClose = () => { window.__host.push("hostWinClose"); setTimeout(() => {
+    if (window.__held[window.__held.length - 1] || n > 0) window.__mdCloseAsk({ tray: true, running: n, quit: false });
+    else window.__host.push("宿主直接退出");
+  }); };
+}, running);
 
 module.exports = {
   "云服务器外壳：一台都没登记时胶囊照样出现（菜单里是「本机」和「添加云服务器…」，点它去设置）；Linux、局域网设备和普通浏览器上没有": async t => {
@@ -646,42 +657,51 @@ module.exports = {
     t.eq([await page.evaluate(() => window.__host.includes("hostWinClose")), !!t.mock.state.files.uploadGo], [false, true], "没关窗口，还在传");
   },
 
-  "云服务器外壳：里面正在上传时切回本机、换一台先问，框弹在里面；继续上传留下，问着时又选别的只问一次，离开就去最后选的那一个": async t => {
+  "云服务器外壳：里面正在上传时切回本机、换一台、去设置先问，框弹在外层最上面；继续上传、Esc、点遮罩都留下，问着时又选别的只问一次、离开就去最后选的那一个": async t => {
     const page = await openWithPill(t);
     let frame = await openRemoteFiles(t, page, "东京 VPS");
     t.eq(await heldNow(page), false, "里面还没在传");
     await uploadHalf(t, frame, ["a.txt", "b.txt"]);
     await t.until(async () => (await heldNow(page)) === true, "里面开始传：外壳告诉宿主有");
     const inTokyo = async what => {
-      t.eq([await pillName(page), await overlayHidden(page), await boxOf(page), !!t.mock.state.files.uploadGo], ["东京 VPS", false, "", true], `${what}：还看着东京、外面没有框、还在传`);
+      t.eq([await pillName(page), await overlayHidden(page), !!t.mock.state.files.uploadGo], ["东京 VPS", false, true], `${what}：还看着东京、还在传`);
     };
-    // 切回本机：问，继续上传
+    // 切回本机：框照定好的样子，在外层、看得见点得到，焦点落在「继续上传」上；里面没有框
     await pickFromMenu(page, "本机");
-    await waitBox(t, frame, "文件正在上传");
+    await waitBox(t, page, "文件正在上传");
+    await page.waitForTimeout(300); // 等入场动画走完再量点不点得到
+    t.eq(await page.evaluate(() => {
+      const d = document.querySelector("#dialogs .k-mask:not(.is-leave) .k-dlg"), b = d.querySelector('[data-key="stay"]'), r = b.getBoundingClientRect();
+      return [d.offsetWidth, d.querySelector(".k-dlg-body").textContent, [...d.querySelectorAll(".k-dlg-acts .k-btn")].map(x => x.textContent),
+        b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)), document.activeElement === b];
+    }), [380, "离开此页将取消尚未传完的文件，已传完的文件会保留。", ["离开", "继续上传"], true, true], "宽、正文、两颗键、最上层、默认焦点");
+    t.eq(await boxOf(frame), "", "里面没有框");
     await inTokyo("问着");
-    await page.waitForTimeout(100);
-    t.eq(await focusIn(page, frame), [true, "stay"], "焦点进了里面的框，落在「继续上传」上");
-    await pressBox(frame, "stay");
-    await t.until(async () => (await boxOf(frame)) === "", "框收掉");
-    await page.waitForTimeout(700); // 比等里面应声的时限长：不会过一会儿又自己切走
-    await inTokyo("继续上传");
+    // 留下的三种
+    for (const [what, how] of [["继续上传", () => pressBox(page, "stay")], ["Esc", () => page.keyboard.press("Escape")], ["点遮罩", () => page.mouse.click(30, 400)]]) {
+      if (!(await boxOf(page))) { await pickFromMenu(page, "本机"); await waitBox(t, page, "文件正在上传"); }
+      await how();
+      await waitBox(t, page, "");
+      await page.waitForTimeout(150);
+      await inTokyo(what);
+    }
     // 「管理云服务器…」也一样，留下就不去设置
     const hash = await page.evaluate(() => location.hash);
     await pickFromMenu(page, "管理云服务器…");
-    await waitBox(t, frame, "文件正在上传");
-    await pressBox(frame, "stay");
+    await waitBox(t, page, "文件正在上传");
+    await pressBox(page, "stay");
     await page.waitForTimeout(200);
     await inTokyo("管理云服务器");
     t.eq(await page.evaluate(() => location.hash), hash, "没去设置页");
-    // 问着的时候又选了别的：里面还是一个框；离开以后只去最后选的那一个
+    // 问着的时候又选了别的：还是一个框；离开以后只去最后选的那一个
     const ops = () => t.mock.state.cloudOps.filter(o => o.op === "connect" || o.op === "leave").map(o => o.op + " " + o.id);
     await pickFromMenu(page, "杭州 VPS");
-    await waitBox(t, frame, "文件正在上传");
+    await waitBox(t, page, "文件正在上传");
     await pickFromMenu(page, "本机");
     await page.waitForTimeout(200);
-    t.eq(await frame.evaluate(() => document.querySelectorAll("#dialogs .k-dlg").length), 1, "还是一个框");
+    t.eq(await page.evaluate(() => document.querySelectorAll("#dialogs .k-dlg").length), 1, "还是一个框");
     await inTokyo("又选了别的");
-    await pressBox(frame, "leave");
+    await pressBox(page, "leave");
     await t.until(() => overlayHidden(page), "回到本机");
     await cutUpload(t, "a.txt");
     await t.until(async () => (await heldNow(page)) === false, "离开以后告诉宿主没有了");
@@ -693,184 +713,246 @@ module.exports = {
     await uploadHalf(t, frame, ["c.txt", "d.txt"]);
     await t.state({ cloudEntry: "" });
     await pickFromMenu(page, "杭州 VPS");
-    await waitBox(t, frame, "文件正在上传");
+    await waitBox(t, page, "文件正在上传");
     await inTokyo("换一台");
-    await pressBox(frame, "leave");
+    await pressBox(page, "leave");
     await t.until(async () => (await pillName(page)) === "杭州 VPS", "换过去了");
     await cutUpload(t, "c.txt");
     await t.until(() => ops().length >= 4, "连杭州的请求发出去了"); // 胶囊先换，请求随后才发
     t.eq(ops().slice(2), ["leave " + TOKYO, "connect " + HZ], "离开东京、连上杭州");
   },
 
-  "云服务器外壳：里面正在上传时关窗口、从托盘退出，问的是里面的上传；离开以后再走本机自己的关窗；两边都在传的先里后外": async t => {
-    const page = await openWithPill(t, `#/inst/${encodeURIComponent("生存服 · 朋友")}/files`);
-    await page.waitForSelector(".fm-list .fm-row[data-n]");
-    const ask = o => page.evaluate(x => { window.__mdCloseAsk({ tray: true, running: 0, ...x }); }, o);
-    let frame = await openRemoteFiles(t, page, "东京 VPS");
+  "云服务器外壳：里面正在上传时关窗口（标题栏的 ×、宿主来问）、从托盘退出：只问一次上传，再走本机自己的关窗；没关成的，框和上传都还在，下次再问": async t => {
+    const page = await openWithPill(t);
+    const frame = await openRemoteFiles(t, page, "东京 VPS");
     await uploadHalf(t, frame, ["a.txt", "b.txt"]);
     await t.until(async () => (await heldNow(page)) === true, "告诉宿主有");
+    const still = async what => t.eq([await pillName(page), !!t.mock.state.files.uploadGo, await heldNow(page)], ["东京 VPS", true, true], `${what}：还看着东京、还在传`);
+    const acts = async () => (await hostCalls(page)).filter(x => x !== "hostCloseAck" && x !== "hostWinClose");
 
-    // 标题栏的 ×
+    // 标题栏的 ×，没有服务器在运行：交给宿主，由它来问。只弹一次；继续上传就不关
+    await wireClose(page, 0);
     await clearHost(page);
     await page.click("#titlebar .tb-close");
-    await waitBox(t, frame, "文件正在上传");
-    await pressBox(frame, "stay");
-    await page.waitForTimeout(700);
-    t.eq([await hostCalls(page), await boxOf(page), !!t.mock.state.files.uploadGo], [[], "", true], "继续上传：不关窗口、还在传");
-
-    // 宿主来问（没有服务器在运行时的 Alt+F4、任务栏关闭）：里面弹出来就回一声，再问照样回，不叠框
-    await ask({});
-    await waitBox(t, frame, "文件正在上传");
-    await t.until(async () => (await hostCalls(page)).length === 1, "回了一声");
-    await page.waitForTimeout(100);
-    t.eq(await focusIn(page, frame), [true, "stay"], "宿主来问的也一样：焦点落在里面的「继续上传」上");
-    await ask({});
-    await t.until(async () => (await hostCalls(page)).length >= 2, "再问再回");
-    t.eq([[...new Set(await hostCalls(page))], await frame.evaluate(() => document.querySelectorAll("#dialogs .k-dlg").length), await boxOf(page)], [["hostCloseAck"], 1, ""], "只有里面一个框");
-    // 有服务器在运行：离开以后外面接着问关窗，这个框看得见
-    await ask({ running: 2 });
-    await pressBox(frame, "leave");
-    await waitBox(t, page, "有 2 台服务器正在运行");
-    await cutUpload(t, "a.txt");
-    t.eq([await boxOf(frame), await page.evaluate(() => { const b = document.querySelector("#dialogs .k-mask:not(.is-leave) .k-btn"), r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })],
-      ["", true], "里面的收了，外面的在最上层、点得到");
-    await pressBox(page, "cancel");
-    t.eq((await hostCalls(page)).filter(x => x !== "hostCloseAck"), [], "取消：没关");
-
-    // 托盘退出：离开以后直接退，不再问服务器停不停
-    await frame.waitForFunction(() => !(document.querySelector('.fm-acts [aria-label="上传…"]') || {}).dataset?.hold);
-    await uploadHalf(t, frame, ["c.txt", "d.txt"]);
+    await waitBox(t, page, "文件正在上传");
+    t.eq([await hostCalls(page), await boxOf(frame)], [["hostWinClose", "hostCloseAck"], ""], "宿主来问的、框弹出来就回了一声；里面没有框");
+    await hostClose(page, { running: 0 }); // 框开着又关一次：再回一声，不叠框
+    t.eq([(await hostCalls(page)).slice(2), await page.evaluate(() => document.querySelectorAll("#dialogs .k-dlg").length)], [["hostCloseAck"], 1], "再问再回，不叠框");
+    await pressBox(page, "stay");
+    await waitBox(t, page, "");
+    await page.waitForTimeout(150);
+    t.eq(await acts(), [], "继续上传：不退出");
+    await still("继续上传");
     await clearHost(page);
-    await ask({ running: 2, quit: true });
-    await waitBox(t, frame, "文件正在上传");
-    await pressBox(frame, "leave");
-    await t.until(async () => (await hostCalls(page)).includes("hostWinQuit"), "退出");
-    t.eq([await boxOf(page), await boxOf(frame)], ["", ""], "没有别的框");
-    await cutUpload(t, "c.txt");
+    await page.click("#titlebar .tb-close");
+    await waitBox(t, page, "文件正在上传");
+    await pressBox(page, "leave");
+    await t.until(async () => (await acts()).length === 1, "退出");
+    await page.waitForTimeout(200);
+    t.eq([await acts(), await boxOf(page), (await hostCalls(page)).filter(x => x === "hostCloseAck").length], [["hostWinQuit"], "", 1], "选离开：直接退出，前后只弹过一个框");
+
+    // 有服务器在运行：离开以后接着问关窗。选了取消，框和上传都还在；下次关窗从头问起
+    for (const [key, call] of [["cancel", []], ["tray", ["hostWinHide"]]]) {
+      await clearHost(page);
+      await hostClose(page, { running: 2 });
+      await waitBox(t, page, "文件正在上传");
+      await pressBox(page, "leave");
+      await waitBox(t, page, "有 2 台服务器正在运行");
+      await pressBox(page, key);
+      await waitBox(t, page, "");
+      await page.waitForTimeout(150);
+      t.eq(await acts(), call, `关窗确认选了 ${key}`);
+      await still(`关窗确认选了 ${key}`);
+    }
+    // 关窗确认开着时又去切回本机：这一次关窗里已经答过离开了，不在它上面再叠一个框
+    await hostClose(page, { running: 2 });
+    await waitBox(t, page, "文件正在上传");
+    await pressBox(page, "leave");
+    await waitBox(t, page, "有 2 台服务器正在运行");
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "切回了本机");
+    t.eq(await page.evaluate(() => document.querySelectorAll("#dialogs .k-mask:not(.is-leave)").length), 1, "只有关窗确认");
+    await cutUpload(t, "a.txt");
+    await pressBox(page, "cancel");
+    await waitBox(t, page, "");
+
+    // 从托盘退出：离开以后直接退，不再问服务器停不停
+    const f2 = await openRemoteFiles(t, page, "东京 VPS");
+    await uploadHalf(t, f2, ["c.txt", "d.txt"]);
+    await t.until(async () => (await heldNow(page)) === true, "又在传");
+    await clearHost(page);
+    await hostClose(page, { running: 2, quit: true });
+    await waitBox(t, page, "文件正在上传");
+    await pressBox(page, "leave");
+    await t.until(async () => (await acts()).length === 1, "退出");
+    t.eq([await acts(), await boxOf(page)], [["hostWinQuit"], ""], "没有别的框");
   },
 
-  "云服务器外壳：本机这一页和里面都在上传时关窗口：先问里面的，再问本机的，一次一个框；后一个选了留下就不关": async t => {
+  "云服务器外壳：本机这一页和里面都在上传时关窗口：先问里面的，再问本机的，一次一个框；问着本机的时候宿主再来只回一声；后一个选了留下就不关，两边都还在传": async t => {
     // 两边传到同一个仿真后端：本机传的是另一台服务器，先扣住它的请求
     const LOCAL = "生存服 · 朋友";
     const page = await openWithPill(t, `#/inst/${encodeURIComponent(LOCAL)}/files`);
     await page.waitForSelector(".fm-list .fm-row[data-n]");
     await page.waitForTimeout(400);
     await page.route("**/files/upload?*", async route => { if (route.request().frame() === page.mainFrame()) return; await route.continue(); }); // 本机的那一个一直不放
+    let localCut = 0; // 本机那一次上传断过没有：两个框文字一样，靠它认先问的是哪边（答了离开就会停掉本机的）
+    page.on("requestfailed", r => { if (/\/files\/upload\?/.test(r.url()) && r.frame() === page.mainFrame()) localCut++; });
     await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])", [{ name: "local.txt", mimeType: "text/plain", buffer: Buffer.from("x") }]);
     await page.click('#dialogs [data-key="ok"]');
     await t.until(async () => (await heldNow(page)) === true, "本机在传");
     const frame = await openRemoteFiles(t, page, "东京 VPS");
     await uploadHalf(t, frame, ["a.txt", "b.txt"]);
+    // 两个框文字一样：记下弹过几个，按先后认
+    await page.evaluate(() => { window.__boxes = 0; new MutationObserver(l => { for (const m of l) for (const n of m.addedNodes) if (n.classList && n.classList.contains("k-mask")) window.__boxes++; }).observe(document.getElementById("dialogs"), { childList: true }); });
+    const boxes = () => page.evaluate(() => [window.__boxes, document.querySelectorAll("#dialogs .k-mask:not(.is-leave)").length]);
+    await wireClose(page, 0);
     await clearHost(page);
     await page.click("#titlebar .tb-close");
-    await waitBox(t, frame, "文件正在上传");
-    t.eq(await boxOf(page), "", "先只有里面的");
-    await pressBox(frame, "leave");
-    await waitBox(t, page, "文件正在上传");
-    t.eq([await boxOf(frame), await heldNow(page)], ["", true], "再是本机的；本机还在传，仍算有");
+    await t.until(async () => (await boxes())[0] === 1, "第一个框");
+    await pressBox(page, "leave");
+    await t.until(async () => (await boxes())[0] === 2, "第二个框");
+    t.eq([await boxes(), !!t.mock.state.files.uploadGo, localCut, await boxOf(page)], [[2, 1], true, 0, "文件正在上传"], "问完里面的再问本机的，这时两边都还在传");
+    await hostClose(page, { running: 0 });
+    await page.waitForTimeout(150);
+    t.eq([await boxes(), (await hostCalls(page)).slice(-1)], [[2, 1], ["hostCloseAck"]], "宿主再来：只回一声，不把里面的又问一遍");
     await pressBox(page, "stay");
-    await page.waitForTimeout(200);
-    t.eq([await hostCalls(page), await heldNow(page)], [[], true], "继续上传：不关");
+    await waitBox(t, page, "");
+    await page.waitForTimeout(150);
+    t.eq([(await hostCalls(page)).includes("hostWinQuit"), localCut, !!t.mock.state.files.uploadGo], [false, 0, true], "继续上传：不关，两边都还在传");
+    await hostClose(page, { running: 0 });
+    await t.until(async () => (await boxes())[0] === 3, "再关一次：又从里面的问起");
+    await pressBox(page, "stay");
+    await waitBox(t, page, "");
+    t.eq((await boxes())[0], 3, "选了留下就不再问本机的");
   },
 
-  "云服务器外壳：里面的页面不认识这些消息（旧版本）时一点不等、照常切走；说过在上传、来问却没有应声的，过半秒照常切走、关窗": async t => {
+  "云服务器外壳：从没报过在上传的（旧版本）不问、一点不等；一直报有、报完不再出声、忽有忽无的，选离开都切得走、关得掉": async t => {
     const page = await openWithPill(t);
     const entry = () => page.frames().find(f => f !== page.mainFrame() && f.url().includes("/__test/cloud-entry"));
-    const enter = async () => {
+    // how：里面的页面怎么报。它什么都不答，也不理外层
+    const enter = async how => {
       await pickFromMenu(page, "东京 VPS");
       await page.waitForSelector(".cs-iframe");
       await t.until(() => !!entry(), "里面的测试页出现");
       await entry().waitForSelector("#cs-open-url");
-      await entry().evaluate(() => { window.__got = []; addEventListener("message", e => window.__got.push(e.data)); });
+      await entry().evaluate(kind => {
+        window.__got = 0;
+        addEventListener("message", () => { window.__got++; });
+        const say = on => parent.postMessage({ type: "minedeck:held", on }, "*");
+        if (kind) say(true);
+        if (kind === "一直报有") setInterval(() => say(true), 10);
+        if (kind === "忽有忽无") { let on = true; setInterval(() => say(on = !on), 40); }
+      }, how);
+      if (how) await t.until(async () => (await page.evaluate(() => window.__held.includes(true))), "报到了宿主那边");
     };
-    // 从点下菜单到整块收起过了多少毫秒（在页面里量，不算测试自己的来回）
-    const goLocal = () => page.evaluate(async () => {
+    const goLocal = () => page.evaluate(async () => { // 从点下菜单到整块收起过了多少毫秒（在页面里量，不算测试自己的来回）
       document.querySelector(".cs-pill").click();
       const t0 = performance.now();
       [...document.querySelectorAll(".cs-menu .cs-mi")].find(b => b.textContent.includes("本机")).click();
-      while (!document.querySelector(".cs-overlay").hidden) { if (performance.now() - t0 > 4000) return -1; await new Promise(r => setTimeout(r, 5)); }
+      while (!document.querySelector(".cs-overlay").hidden) { if (performance.now() - t0 > 2000) return -1; await new Promise(r => setTimeout(r, 5)); }
       return performance.now() - t0;
     });
-    await enter();
-    let ms = await goLocal();
-    t.ok(ms >= 0 && ms < 150, `旧版本：马上切走（用了 ${Math.round(ms)} 毫秒）`);
+    await enter("");
+    const ms = await goLocal();
+    t.ok(ms >= 0 && ms < 150, `从没报过：马上切走（用了 ${Math.round(ms)} 毫秒）`);
+    t.eq(await boxOf(page), "", "没有框");
 
-    await enter();
-    await entry().evaluate(() => parent.postMessage({ type: "minedeck:held", on: true }, "*"));
-    await t.until(async () => (await heldNow(page)) === true, "里面说在上传");
-    ms = await goLocal();
-    t.ok(ms >= 400 && ms < 1500, `来问没应声：过半秒照常切走（用了 ${Math.round(ms)} 毫秒）`);
-    t.eq(await heldNow(page), false, "切走以后没有了");
-
-    // 关窗口也一样：不困住
-    await enter();
-    await entry().evaluate(() => parent.postMessage({ type: "minedeck:held", on: true }, "*"));
-    await t.until(async () => (await heldNow(page)) === true, "里面说在上传");
-    await clearHost(page);
-    await page.evaluate(() => { window.__mdCloseAsk({ tray: true, running: 0 }); });
-    await t.until(async () => (await hostCalls(page)).includes("hostWinQuit"), "没应声：照常退出");
-    t.eq([await hostCalls(page), await entry().evaluate(() => window.__got.map(m => m.type))], [["hostWinQuit"], ["minedeck:ask-leave"]], "没有框，不回执；问过一声");
+    for (const how of ["报完不再出声", "一直报有"]) {
+      await page.evaluate(() => { window.__held.length = 0; });
+      await enter(how);
+      // 关窗：继续上传留下，离开退得掉
+      await clearHost(page);
+      await hostClose(page, { running: 0 });
+      await waitBox(t, page, "文件正在上传");
+      await page.waitForTimeout(700); // 里面不出声、或者一直报，都不会替用户拿主意
+      t.eq(await boxOf(page), "文件正在上传", `${how}：等用户选`);
+      await pressBox(page, "stay");
+      await waitBox(t, page, "");
+      await hostClose(page, { running: 0 });
+      await waitBox(t, page, "文件正在上传");
+      await pressBox(page, "leave");
+      await t.until(async () => (await hostCalls(page)).includes("hostWinQuit"), `${how}：关得掉`);
+      // 切走
+      await pickFromMenu(page, "本机");
+      await waitBox(t, page, "文件正在上传");
+      t.eq(await entry().evaluate(() => window.__got), 0, `${how}：外层不向里面发什么、也不等它`);
+      await pressBox(page, "leave");
+      await t.until(() => overlayHidden(page), `${how}：切得走`);
+      await page.waitForTimeout(150);
+      t.eq([await pillName(page), await boxOf(page), await heldNow(page)], ["本机", "", false], `${how}：回到本机，没有别的框，告诉宿主没有了`);
+    }
+    // 忽有忽无：报没有的那一下框就收掉、照用户要去的地方走
+    await page.evaluate(() => { window.__held.length = 0; });
+    await enter("忽有忽无");
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "忽有忽无：切得走", 3000);
+    await waitBox(t, page, "");
   },
 
-  "云服务器外壳：里面应了声、却一直没有框弹出来（正在保存、连接断了存不完）：刚问时等着，过几秒再要走就放行": async t => {
+  "云服务器外壳：问着的时候里面传完了、这台被删了、自动重连换了新的框：框自己收掉，照用户要去的地方走": async t => {
+    t.allowStatus(404); // 切回本机时照例告诉后端离开那一台，它已经被删了
+    let page = await openWithPill(t);
+    let frame = await openRemoteFiles(t, page, "东京 VPS");
+    const start = async names => {
+      await uploadHalf(t, frame, names);
+      await t.until(async () => (await heldNow(page)) === true, "在传");
+      await pickFromMenu(page, "本机");
+      await waitBox(t, page, "文件正在上传");
+    };
+    await start(["a.txt", "b.txt"]);
+    await t.state({ files: { uploadHold: 0 } });
+    await t.until(() => overlayHidden(page), "传完了：切回本机");
+    await waitBox(t, page, "");
+    t.eq([t.mock.state.files.uploads.slice(-1)[0].names, t.mock.state.files.uploads.slice(-1)[0].cut], [["a.txt", "b.txt"], undefined], "两个都传完了，没断过");
+
+    frame = await openRemoteFiles(t, page, "东京 VPS");
+    await start(["c.txt", "d.txt"]);
+    await t.state({ cloudServers: SERVERS.filter(s => s.id !== TOKYO) });
+    await page.evaluate(async () => { const { appInfo } = await import("./js/core/data.js"); appInfo.set({ ...appInfo.value, touched: 1 }); }); // 程序信息变了，列表跟着重取
+    await t.until(() => overlayHidden(page), "这台被删了：回到本机");
+    await waitBox(t, page, "");
+
+    await t.state({ cloudServers: SERVERS });
+    page = await openWithPill(t);
+    frame = await openRemoteFiles(t, page, "东京 VPS");
+    await start(["e.txt", "f.txt"]);
+    await t.state({ cloudConn: { [TOKYO]: { state: "connecting" } } });
+    await t.state({ cloudConn: { [TOKYO]: { state: "connected" } } }); // 断过又连上：下一次轮询换新的框
+    await t.until(() => overlayHidden(page), "换了新的框：原来那一页没了，切回本机", 9000);
+    await waitBox(t, page, "");
+  },
+
+  "云服务器外壳：别的来源说在上传不认；状态卡盖着框时，卡上的「切回本机」照样先问，留下时卡还在": async t => {
     const page = await openWithPill(t);
     await pickFromMenu(page, "东京 VPS");
     await page.waitForSelector(".cs-iframe");
-    let frame = null;
-    await t.until(() => { frame = page.frames().find(f => f !== page.mainFrame() && f.url().includes("/__test/cloud-entry")); return !!frame; }, "里面的测试页出现");
-    await frame.waitForSelector("#cs-open-url");
-    await frame.evaluate(() => {
-      addEventListener("message", e => { if (e.data.type === "minedeck:ask-leave") parent.postMessage({ type: "minedeck:leave-reply", id: e.data.id, state: "wait" }, "*"); });
-      parent.postMessage({ type: "minedeck:held", on: true }, "*");
-    });
-    await t.until(async () => (await heldNow(page)) === true, "里面说在上传");
-    await pickFromMenu(page, "本机");
-    await page.waitForTimeout(900);
-    t.eq(await pillName(page), "东京 VPS", "应了声：等它");
-    await pickFromMenu(page, "本机");
-    await page.waitForTimeout(900);
-    t.eq(await pillName(page), "东京 VPS", "没过多久再点：还等着");
-    await page.waitForTimeout(1500); // 离第一次问已经过了 3 秒
-    t.eq(await pillName(page), "东京 VPS", "没人再要走时不会自己切走");
-    await pickFromMenu(page, "本机");
-    await t.until(() => overlayHidden(page), "过了几秒还没有框，再要走就放行");
-  },
-
-  "云服务器外壳：问离开的消息只认这个框发来的；状态卡盖着框时先让开，留下再盖回来": async t => {
-    const page = await openWithPill(t);
-    // 别的来源（顶层页面自己）说在上传：不理
-    await pickFromMenu(page, "东京 VPS");
-    await page.waitForSelector(".cs-iframe");
-    await page.evaluate(() => window.postMessage({ type: "minedeck:held", on: true }, "*"));
+    await page.evaluate(() => window.postMessage({ type: "minedeck:held", on: true }, "*")); // 顶层页面自己发的
     await page.waitForTimeout(200);
     t.eq(await heldNow(page), false, "别的来源说在上传：不理");
     await pickFromMenu(page, "本机");
-    await t.until(() => overlayHidden(page), "切回本机");
+    await t.until(() => overlayHidden(page), "没有问，直接切回本机");
 
     const frame = await openRemoteFiles(t, page, "东京 VPS");
     await uploadHalf(t, frame, ["a.txt", "b.txt"]);
     await t.until(async () => (await heldNow(page)) === true, "里面在传");
     await pickFromMenu(page, "本机");
-    await waitBox(t, frame, "文件正在上传");
-    // 别的来源替它答「能走」：不理。编号从 1 起，多试几个
-    await page.evaluate(() => { for (let id = 0; id < 9; id++) window.postMessage({ type: "minedeck:leave-reply", id, state: "go" }, "*"); });
+    await waitBox(t, page, "文件正在上传");
+    await page.evaluate(() => window.postMessage({ type: "minedeck:held", on: false }, "*")); // 别的来源替它说传完了
     await page.waitForTimeout(200);
-    t.eq([await pillName(page), await boxOf(frame)], ["东京 VPS", "文件正在上传"], "别的来源答的不算");
-    await pressBox(frame, "stay");
-    await t.until(async () => (await boxOf(frame)) === "", "框收掉");
+    t.eq([await pillName(page), await boxOf(page)], ["东京 VPS", "文件正在上传"], "别的来源说没有了：也不理");
+    await pressBox(page, "stay");
+    await waitBox(t, page, "");
 
-    // 会话过期：密码卡盖住了框。点卡上的「切回本机」，框里的确认要看得见
+    // 会话过期：密码卡盖住了框
     await t.state({ cloudConn: { [TOKYO]: { state: "needPassword" } } });
     await t.until(async () => (await cardTitle(page)) === "登录「东京 VPS」", "盖上密码卡", 9000);
-    const cardShown = () => page.evaluate(() => !document.querySelector(".cs-card-layer").hidden);
-    await page.click('.cs-card-acts .k-btn:has-text("切回本机")');
-    await waitBox(t, frame, "文件正在上传");
-    await t.until(async () => !(await cardShown()), "卡让开了");
-    await pressBox(frame, "stay");
-    await t.until(cardShown, "留下：卡盖回来");
-    await page.click('.cs-card-acts .k-btn:has-text("切回本机")');
-    await waitBox(t, frame, "文件正在上传");
-    await pressBox(frame, "leave");
+    for (const key of ["stay", "leave"]) {
+      await page.click('.cs-card-acts .k-btn:has-text("切回本机")');
+      await waitBox(t, page, "文件正在上传");
+      await pressBox(page, key);
+      await waitBox(t, page, "");
+      if (key === "stay") t.eq([await pillName(page), await cardTitle(page)], ["东京 VPS", "登录「东京 VPS」"], "留下：卡还在");
+    }
     await t.until(() => overlayHidden(page), "离开：切回本机");
     await cutUpload(t, "a.txt");
   },
