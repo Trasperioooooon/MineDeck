@@ -77,7 +77,7 @@
           "art": "anvil",
           "t": "From a modpack",
           "d": "Modrinth, CurseForge, server packs",
-          "join": "Friends install the same modpack and join with your address.",
+          "join": "Send friends the matching client modpack and your address.",
           "steps": [
             {
               "t": "Import the modpack",
@@ -127,13 +127,19 @@
           "steps": [
             {
               "t": "Set up access",
-              "d": "Run `sudo minedeck setup` to choose how the panel is reached and set a password."
+              "d": "Run `sudo minedeck setup` to pick an access mode and set a password, then restart the service."
             },
             {
               "t": "Open the panel",
               "d": "The panel is the same interface as the Windows app, which can also manage it.",
               "img": "cloud-list",
-              "alt": "The cloud server list in the Windows app, with two sample servers"
+              "alt": "The cloud server list in the Windows app, with two sample servers",
+              "more": "How to open the panel",
+              "doc": [
+                "getting-started",
+                "linux-install",
+                "open"
+              ]
             }
           ]
         }
@@ -158,7 +164,7 @@
         },
         {
           "t": "Client mods",
-          "d": "On a modded server they need the same mods. The Toolbox can export a .mrpack to send them.",
+          "d": "On a modded server they need the client mods it requires. The Toolbox can export a .mrpack to send them.",
           "more": "Sharing a pack with friends",
           "doc": [
             "networking",
@@ -199,8 +205,8 @@
       "trouble": "If friends cannot connect"
     },
     "diag": {
-      "h": "When a start fails, the console says why",
-      "p": "Common problems such as a missing required mod, a port already in use or the wrong Java version are recognised by local rules. The console shows the cause and the fix steps. No internet connection and no AI are needed.",
+      "h": "If a server fails to start, the console says why",
+      "p": "Common problems such as a missing required mod, a port already in use or the wrong Java version are recognised by local rules. The console shows the cause and how to fix it. No internet connection and no AI are needed.",
       "more": "Look up an error message",
       "alt": "The banner at the top of the console: a required mod, geckolib, is missing, followed by the fix steps and the original error",
       "cap": "Example: a required mod (geckolib) is missing."
@@ -318,7 +324,7 @@
     "showAll": "Show all",
     "noNotes": "This release only has an auto-generated change list.",
     "groupLegacy": "2.x · AutoMCHUB era",
-    "legacyNote": "MineDeck was formerly named AutoMCHUB; 2.x builds ship AutoMCHUB.exe. When upgrading from v2.6.1 or earlier, auto-update cannot locate the renamed executable, so place MineDeck.exe in the old folder manually.",
+    "legacyNote": "MineDeck was formerly named AutoMCHUB; v2.6.1 and earlier ship as AutoMCHUB.exe. Auto-update in those versions cannot find the renamed file, so download MineDeck.exe and place it in the old folder yourself.",
     "notesLang": "Release notes are written in Chinese.",
     "filterAria": "Filter by type",
     "title": "Changelog · MineDeck",
@@ -383,7 +389,10 @@
     "mirrorName": "China mirror",
     "altGithub": "Download from GitHub",
     "altMirror": "Download from the China mirror",
-    "started": "If the download does not start, use [the other source](alt).",
+    "started": {
+      "mirror": "If the download does not start, [download from GitHub](alt) instead.",
+      "github": "If the download does not start, [use the China mirror](alt) instead."
+    },
     "noExe": "This release has no Windows build.",
     "winNeed": "Windows 10 / 11, 64-bit. No installer, and no Java to install first.",
     "uiZh": "The app interface is currently in Simplified Chinese only.",
@@ -402,7 +411,7 @@
       "To upgrade from v2.6.1 or earlier (AutoMCHUB.exe), see [Download & Install](install) in the docs."
     ],
     "mirrorH": "About the China mirror",
-    "mirrorP": "Files on the China mirror are identical to those on GitHub, with the same SHA-256. If the mirror lacks a file, the button points to GitHub.",
+    "mirrorP": "Files on the China mirror are identical to those on GitHub, with the same SHA-256. If one source does not load, use the other.",
     "guardH": "First run",
     "guardP": "MineDeck is not code-signed, so Windows may stop it on first run. Once you are sure the file came from minedeck.cn or the official GitHub page:",
     "guardSteps": [
@@ -417,23 +426,23 @@
     "winSteps": [
       {
         "t": "Put it in its own folder",
-        "d": "Create a folder for MineDeck.exe and open it from there. Servers, Java and backups are stored in that folder."
+        "d": "Create a folder for MineDeck.exe and open it there. Servers, Java and backups stay in that folder."
       },
       {
         "t": "Create a server",
-        "d": "Click New Server (新建服务器) at the bottom and pick a type and version. You accept the Minecraft EULA yourself.",
+        "d": "Click New Server (新建服务器), then pick a type and version. You accept the Minecraft EULA yourself.",
         "img": "kinds",
         "alt": "First step of the creation wizard, four cards: Vanilla (原版), Plugins (插件), Mods (模组), Other (其他)"
       },
       {
         "t": "Start it and allow network access",
-        "d": "Click Start (启动). When Windows Firewall asks, choose Allow access, or friends on your network cannot connect.",
+        "d": "Click Start (启动). When Windows Firewall asks, choose Allow access so friends can connect.",
         "img": "booting",
         "alt": "A server card while starting: Java is ready and the world is loading"
       },
       {
         "t": "Send the address",
-        "d": "Copy the address on the Connectivity tab (联机). On the same network, use the LAN address; other cases are covered on the home page.",
+        "d": "Copy the address on the Connectivity tab (联机). Friends on your network use the LAN address.",
         "img": "address-card",
         "alt": "The LAN address on the Connectivity tab (联机), with a copy button beside it"
       }
@@ -451,7 +460,10 @@
       "archHint": "Run `uname -m`: `x86_64` means amd64, `aarch64` means arm64.",
       "cmdAria": "Install commands",
       "nextH": "After installing",
-      "next": "The Windows app can add this server under Settings → Cloud servers (设置 → 云服务器) and manage it from the same window.",
+      "next": [
+        "From v3.5.0, the Windows app can add this server under Settings → Cloud servers (设置 → 云服务器) and manage it from the same window.",
+        "On a cloud server, allow the ports in the provider's security group as well. Friends join with the server's address and port; no tunnel is needed."
+      ],
       "doc": "Full installation and setup guide"
     },
     "linuxSteps": [
@@ -461,7 +473,7 @@
       },
       {
         "t": "Set up access",
-        "d": "Run these two commands: the first sets how the panel is reached and its password, the second restarts the service.",
+        "d": "The first command sets the access mode and password. The second restarts the service.",
         "cmds": [
           "sudo minedeck setup",
           "sudo systemctl restart minedeck"
@@ -469,16 +481,22 @@
       },
       {
         "t": "Open the ports",
-        "d": "The panel uses 27333 by default (not needed in local mode); game servers start at 25565. On a cloud server, open them in the security group as well."
+        "d": "Allow the game port (25565 and up) and 27333 for the panel. Local mode does not need 27333."
       },
       {
         "t": "Open the panel",
-        "d": "Create a server in the browser; the steps match the Windows app. Friends join with the server's address and port. No tunnel is needed."
+        "d": "Local mode, the default, opens through an SSH tunnel. The other two open in a browser.",
+        "more": "How to open the panel",
+        "doc": [
+          "getting-started",
+          "linux-install",
+          "open"
+        ]
       }
     ],
     "otherH": "Other downloads",
     "allVersions": "All releases",
-    "betaT": "Beta {tag}",
+    "betaT": "Beta {tag} for Windows",
     "betaP": "Beta builds contain features that are not in stable yet. Run a beta from its own folder and back up existing servers before testing.",
     "companionH": "Companion mods",
     "companionP": "When AI companions are used, each friend installs the matching companion mod into the client's mods folder. What the host installs under Extensions → AI Companion (扩展 → AI 伙伴) is the server-side copy.",
@@ -618,7 +636,7 @@
       "MineDeck is a tool for setting up and running Minecraft: Java Edition servers. It prepares Java and the server files, creates, imports or adopts servers, helps friends connect, and covers day-to-day management, backups and troubleshooting.",
       "The Windows app has its own window and can stay in the tray while servers run. The Linux build is a headless system service managed from a browser, or from the Windows app under Cloud servers (云服务器).",
       "MineDeck manages your own PC and your own cloud servers. It does not host servers or provide tunnel lines. AI features are optional; with nothing configured, it connects to no AI service.",
-      "MineDeck was called AutoMCHUB. It was renamed with {renamed}; 2.x releases still ship AutoMCHUB.exe."
+      "MineDeck was called AutoMCHUB. It was renamed with {renamed}; v2.6.1 and earlier ship as AutoMCHUB.exe."
     ],
     "contribH": "Author and contributors",
     "contribAsOf": "as of {date}",

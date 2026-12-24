@@ -22,8 +22,8 @@ export function button({ href, label, sub, primary, size, pix, ext, cls, icon: i
  * 外站链接（ARCH 3.4）：统一 target=_blank、rel=noopener、↗ 和读屏提示。站内有同等内容时应优先给站内链接。
  * @param {{fallback?:boolean, cls?:string, aria?:string, title?:string, html?:string}} o fallback=true 时追加「备用」标记
  */
-export const extLink = (ctx, href, label, { fallback, cls, aria, title, html } = {}) =>
-  `<a class="${['ext', cls].filter(Boolean).join(' ')}" href="${esc(href)}" data-ext target="_blank" rel="noopener"${aria ? ` aria-label="${esc(aria)}"` : ''}${title ? ` title="${esc(title)}"` : ''}>${html ?? esc(label)}${fallback ? ` <span class="fallback">${esc(ctx.L.fallback)}</span>` : ''}<span class="sr">${esc(ctx.L.extSr)}</span></a>`;
+export const extLink = (ctx, href, label, { fallback, cls, aria, title, html, attrs: more = {} } = {}) =>
+  `<a class="${['ext', cls].filter(Boolean).join(' ')}" href="${esc(href)}" data-ext target="_blank" rel="noopener"${attrs(more)}${aria ? ` aria-label="${esc(aria)}"` : ''}${title ? ` title="${esc(title)}"` : ''}>${html ?? esc(label)}${fallback ? ` <span class="fallback">${esc(ctx.L.fallback)}</span>` : ''}<span class="sr">${esc(ctx.L.extSr)}</span></a>`;
 
 /** 卡片容器 */
 export const card = (body, { tag = 'div', cls = '', ...rest } = {}) => `<${tag} class="card${cls ? ' ' + cls : ''}"${attrs(rest)}>${body}</${tag}>`;
@@ -62,9 +62,9 @@ export function crumbs(ctx, items) {
 <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>`;
 }
 
-/** 可复制的文本（SHA-256、命令等）。无 JS 时按钮隐藏，文本可选中 */
+/** 可复制的文本（SHA-256、命令等）。short 时平时只显示头尾；没有脚本或复制失败时显示全文，可以手选 */
 export const copyable = (ctx, text, { short, cls = '', label } = {}) =>
-  `<span class="copyable ${cls}"><code title="${esc(text)}">${esc(short ? text.slice(0, 12) + '…' + text.slice(-6) : text)}</code><button type="button" class="copy-btn" data-copy="${esc(text)}" aria-label="${esc(label || ctx.L.copy)}" data-done="${esc(ctx.L.copied)}">${icon('copy', { cls: 'i-copy' })}${icon('check', { cls: 'i-check' })}</button></span>`;
+  `<span class="copyable ${cls}"><code title="${esc(text)}">${short ? `<span class="cp-short">${esc(text.slice(0, 12))}…${esc(text.slice(-6))}</span><span class="cp-full">${esc(text)}</span>` : esc(text)}</code><button type="button" class="copy-btn" data-copy="${esc(text)}" aria-label="${esc(label || ctx.L.copy)}" data-done="${esc(ctx.L.copied)}">${icon('copy', { cls: 'i-copy' })}${icon('check', { cls: 'i-check' })}</button></span>`;
 
 /** 一段可以整体复制的命令。多行，长行横向滚动；没有脚本时按钮不出现，文本可选中 */
 export const cmdBlock = (ctx, text, { label } = {}) =>
@@ -91,9 +91,9 @@ export function shotPlaceholder(ctx, { what, size }) {
 
 /**
  * 截图：WebP 分几档宽度，原 PNG 兜底。sizes 写它在页面上占多宽；lead 只给首屏那一张；
- * phone 是窄屏换用的另一张（同一处界面的手机排法），宽高写在 source 上，换图时不跳动。
+ * phone 是窄屏换用的另一张（同一处界面的手机排法），宽高写在 source 上，换图时不跳动；phoneAt 是从哪个断点开始换，默认 sm。
  */
-export function picture(ctx, file, { alt = '', sizes = '100vw', lead = false, phone } = {}) {
+export function picture(ctx, file, { alt = '', sizes = '100vw', lead = false, phone, phoneAt = 'sm' } = {}) {
   const get = (f) => {
     if (!ctx.data.images[f]) throw new Error(`没有这张截图：${f}`);
     return ctx.data.images[f];
@@ -101,7 +101,7 @@ export function picture(ctx, file, { alt = '', sizes = '100vw', lead = false, ph
   const webp = (im) => im.webp.map((v) => `${ctx.a(v.asset)} ${v.w}w`).join(', ');
   const im = get(file), ph = phone && get(phone);
   const sources = [
-    ph && `<source media="(max-width: ${ctx.tokens.breakpoint.sm})"${ph.webp.length ? ` type="image/webp" srcset="${webp(ph)}" sizes="92vw"` : ` srcset="${ctx.a(phone)}"`} width="${ph.width}" height="${ph.height}">`,
+    ph && `<source media="(max-width: ${ctx.tokens.breakpoint[phoneAt]})"${ph.webp.length ? ` type="image/webp" srcset="${webp(ph)}" sizes="92vw"` : ` srcset="${ctx.a(phone)}"`} width="${ph.width}" height="${ph.height}">`,
     im.webp.length && `<source type="image/webp" srcset="${webp(im)}" sizes="${esc(sizes)}">`,
   ].filter(Boolean);
   const img = `<img src="${ctx.a(file)}" alt="${esc(alt)}" width="${im.width}" height="${im.height}"${lead ? ' fetchpriority="high"' : ' loading="lazy" decoding="async"'}>`;

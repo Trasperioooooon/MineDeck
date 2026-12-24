@@ -2,7 +2,7 @@
 import { esc } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
 import { pageHead, toc, secHead, go, band } from '../partials/ui.mjs';
-import { stepList } from '../partials/starts.mjs';
+import { linuxRelease, stepList } from '../partials/starts.mjs';
 
 export default function help(ctx) {
   const { L, C, data } = ctx;
@@ -36,9 +36,9 @@ export default function help(ctx) {
   const dataBody = ctx.hasDoc('getting-started', 'data-migration-uninstall')
     ? moveCard(D.helpDataMoved, D.helpDataCta, ctx.docHref('getting-started', 'data-migration-uninstall'))
     : `<ul class="card list">${H.data.items.map((s) => `<li>${s}</li>`).join('')}</ul>`;
-  // #limits 直接列出来，页脚的链接一次就到，下面再给完整的文档入口。稳定版还没带 Linux 包时，第一条多说一句
-  const stable = data.latest_stable;
-  const first = stable && !Object.keys(stable.linux).length ? H.limits.firstBeta : H.limits.first;
+  // #limits 直接列出来，页脚的链接一次就到，下面再给完整的文档入口。Linux 包只在测试版里有时，第一条多说一句
+  const lin = linuxRelease(data);
+  const first = lin && lin.prerelease ? H.limits.firstBeta : H.limits.first;
   const limitsList = `<ul class="card list">${[first, ...H.limits.items].map((s) => `<li>${esc(s)}</li>`).join('')}</ul>`;
   const limitsBody = ctx.hasDoc('getting-started', 'requirements-limits')
     ? limitsList + moveCard(D.helpLimitsMoved, D.helpLimitsCta, ctx.docHref('getting-started', 'requirements-limits'))

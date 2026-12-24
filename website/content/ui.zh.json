@@ -39,7 +39,7 @@
       "phoneCopy": "复制下载页地址",
       "phoneGo": "下载页",
       "get": {
-        "t": "装上 MineDeck",
+        "t": "下载 MineDeck",
         "d": "单个 exe，不用安装，不用先装 Java。"
       },
       "items": [
@@ -69,7 +69,7 @@
           "art": "anvil",
           "t": "有|整合包",
           "d": "Modrinth、CurseForge、服务端包",
-          "join": "把同一个整合包和联机地址发给朋友。",
+          "join": "把对应的客户端整合包和联机地址发给朋友。",
           "steps": [
             {
               "t": "导入整合包",
@@ -119,13 +119,19 @@
           "steps": [
             {
               "t": "设置访问方式",
-              "d": "运行 `sudo minedeck setup`，选访问方式，设访问密码。"
+              "d": "运行 `sudo minedeck setup` 选访问方式、设密码，再重启服务。"
             },
             {
               "t": "在浏览器里开服",
               "d": "管理页和 Windows 版是同一套界面，也能从 Windows 版里管理。",
               "img": "cloud-list",
-              "alt": "Windows 版里的云服务器列表：东京 VPS 和杭州 VPS"
+              "alt": "Windows 版里的云服务器列表：东京 VPS 和杭州 VPS",
+              "more": "打开管理页的步骤",
+              "doc": [
+                "getting-started",
+                "linux-install",
+                "open"
+              ]
             }
           ]
         }
@@ -150,7 +156,7 @@
         },
         {
           "t": "客户端模组",
-          "d": "模组服要装和服务器一致的模组，可以用工具箱导出 .mrpack 发过去。",
+          "d": "模组服要装服务器要求的客户端模组，可以用工具箱导出 .mrpack 发过去。",
           "more": "打包发给朋友",
           "doc": [
             "networking",
@@ -310,7 +316,7 @@
     "showAll": "查看全部",
     "noNotes": "这个版本的发布页只有自动生成的变更记录。",
     "groupLegacy": "2.x · AutoMCHUB 时期",
-    "legacyNote": "MineDeck 原名 AutoMCHUB，2.x 版本可执行文件为 AutoMCHUB.exe。从 v2.6.1 及更早版本升级时，自动更新无法识别新文件名，需手动下载 MineDeck.exe 放入原文件夹。",
+    "legacyNote": "MineDeck 原名 AutoMCHUB，v2.6.1 及更早版本的可执行文件是 AutoMCHUB.exe。从这些版本升级时，自动更新无法识别新文件名，需手动下载 MineDeck.exe 放入原文件夹。",
     "notesLang": "",
     "filterAria": "按类型筛选",
     "title": "更新日志 · MineDeck",
@@ -375,7 +381,10 @@
     "mirrorName": "国内镜像",
     "altGithub": "从 GitHub 下载",
     "altMirror": "从国内镜像下载",
-    "started": "浏览器没有开始下载时，改[{alt}](alt)。",
+    "started": {
+      "mirror": "浏览器没有开始下载时，改[从 GitHub 下载](alt)。",
+      "github": "浏览器没有开始下载时，改[从国内镜像下载](alt)。"
+    },
     "noExe": "这个版本没有 Windows 程序。",
     "winNeed": "Windows 10 / 11 64 位，不用安装，不用先装 Java。",
     "phoneCopy": "复制这一页的地址",
@@ -393,7 +402,7 @@
       "从 v2.6.1 及更早版本（AutoMCHUB.exe）升级，见文档[「下载与安装」](install)。"
     ],
     "mirrorH": "关于国内镜像",
-    "mirrorP": "镜像和 GitHub 上的文件相同，SHA-256 一致。镜像缺某个文件时，按钮改指 GitHub。",
+    "mirrorP": "镜像和 GitHub 上的文件相同，SHA-256 一致。其中一个打不开时，换另一个下载。",
     "guardH": "首次运行",
     "guardP": "MineDeck 没有商业代码签名，首次运行时 Windows 可能拦截。确认文件来自 minedeck.cn 或官方 GitHub 后：",
     "guardSteps": [
@@ -408,23 +417,23 @@
     "winSteps": [
       {
         "t": "放进空文件夹",
-        "d": "新建一个文件夹放 MineDeck.exe，双击打开。服务器、Java 和备份都存在这个文件夹里。"
+        "d": "放进新建的文件夹，双击打开。服务器、Java 和备份都存在这里。"
       },
       {
         "t": "新建服务器",
-        "d": "点底部的「新建服务器」，选玩法和版本。Minecraft EULA 由本人勾选同意。",
+        "d": "点底部的「新建服务器」，选玩法和版本，勾选同意 Minecraft EULA。",
         "img": "kinds",
         "alt": "新建向导第一步的四张卡：原版、插件、模组、其他"
       },
       {
         "t": "启动并允许联网",
-        "d": "点「启动」。Windows 防火墙询问时选「允许访问」，否则局域网里的朋友连不进来。",
+        "d": "点「启动」。防火墙询问时选「允许访问」，否则局域网朋友连不进来。",
         "img": "booting",
         "alt": "服务器卡片正在启动：准备 Java 已完成，正在加载存档"
       },
       {
         "t": "把地址发给朋友",
-        "d": "在「联机」页复制地址。同一局域网用局域网地址，不同网络先开内网穿透。",
+        "d": "在「联机」页复制地址。同一局域网直接用，不同网络先开内网穿透。",
         "img": "online",
         "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
       }
@@ -442,7 +451,10 @@
       "archHint": "`uname -m` 输出 `x86_64` 选 amd64，输出 `aarch64` 选 arm64。",
       "cmdAria": "安装命令",
       "nextH": "装好以后",
-      "next": "Windows 版的「设置 → 云服务器」可以添加这台服务器，在同一个窗口里管理。",
+      "next": [
+        "Windows 版从 v3.5.0 起可以在「设置 → 云服务器」添加这台服务器，在同一个窗口里管理。",
+        "云服务器的端口还要在云厂商的安全组里放行。朋友用服务器的地址和端口进服，不需要内网穿透。"
+      ],
       "doc": "完整的安装与设置说明"
     },
     "linuxSteps": [
@@ -452,7 +464,7 @@
       },
       {
         "t": "设置访问方式",
-        "d": "运行下面两条命令：第一条选访问方式、设访问密码，第二条重启服务。",
+        "d": "第一条选访问方式、设访问密码，第二条重启服务。",
         "cmds": [
           "sudo minedeck setup",
           "sudo systemctl restart minedeck"
@@ -460,16 +472,22 @@
       },
       {
         "t": "放行端口",
-        "d": "管理页默认 27333（local 方式不用放行），游戏从 25565 起。云服务器还要在安全组里放行。"
+        "d": "放行游戏端口（25565 起）。管理页用 27333，local 方式不用放行。"
       },
       {
         "t": "打开管理页",
-        "d": "在浏览器里新建服务器，步骤和 Windows 版相同。朋友用服务器的地址和端口进服，不需要内网穿透。"
+        "d": "默认的 local 方式要经 SSH 转发打开，另两种直接用浏览器。",
+        "more": "打开管理页的步骤",
+        "doc": [
+          "getting-started",
+          "linux-install",
+          "open"
+        ]
       }
     ],
     "otherH": "其他下载",
     "allVersions": "全部版本",
-    "betaT": "测试版 {tag}",
+    "betaT": "测试版 {tag}（Windows）",
     "betaP": "测试版包含还没进稳定版的功能。放在单独的文件夹运行，测试已有的服务器前先备份。",
     "companionH": "伙伴模组",
     "companionP": "使用 AI 伙伴时，朋友的客户端要装对应版本的伙伴模组，放进客户端的 mods 文件夹。房主在服务器「扩展 → AI 伙伴」里装的是服务端的那一份。",
@@ -609,7 +627,7 @@
       "MineDeck 是 Minecraft Java 版的开服和管服工具：准备 Java 和服务端，新建、导入或接管服务器，让朋友连进来，以及之后的日常管理、备份和排错。",
       "Windows 版有自己的窗口，可以留在托盘继续运行服务器。Linux 版是无界面的系统服务，用浏览器管理，也可以在 Windows 版的「云服务器」里管理。",
       "MineDeck 管理的是你自己的电脑和云服务器，不托管服务器，也不提供穿透线路。AI 功能可选，不配置就不连接任何 AI 服务。",
-      "MineDeck 原名 AutoMCHUB。{renamed} 起改名为 MineDeck，2.x 版本的文件名仍是 AutoMCHUB.exe。"
+      "MineDeck 原名 AutoMCHUB。{renamed} 起改名为 MineDeck，v2.6.1 及更早版本的文件名是 AutoMCHUB.exe。"
     ],
     "contribH": "作者与贡献者",
     "contribAsOf": "截至 {date}",

@@ -53,7 +53,7 @@ export default function features(ctx) {
   const cats = F.cats.map((c) => `<section class="feat-cat" id="cat-${esc(c.id)}">
   <h2>${esc(c.h)}</h2>
   <p>${esc(c.lead)}</p>
-  <figure class="feat-shot">${picture(ctx, c.img, { alt: c.alt, phone: c.phone, sizes: `(max-width: 900px) 92vw, ${Math.min(ctx.data.images[c.img].width, 930)}px` })}${uiCaption(ctx, c.cap)}</figure>
+  <figure class="feat-shot">${picture(ctx, c.img, { alt: c.alt, phone: c.phone, phoneAt: c.phoneAt, sizes: `(max-width: 900px) 92vw, ${Math.min(ctx.data.images[c.img].width, 930)}px` })}${uiCaption(ctx, c.cap)}</figure>
   <div class="folds">${c.groups.map(group).join('\n  ')}</div>
  </section>`).join('\n ');
 

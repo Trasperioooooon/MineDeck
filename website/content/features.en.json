@@ -371,6 +371,7 @@
    "lead": "Start from scratch, or bring in a modpack, a save or an existing server.",
    "img": "wizard.png",
    "phone": "kinds.png",
+   "phoneAt": "md",
    "alt": "First step of the creation wizard: Vanilla (原版), Plugins (插件), Mods (模组) or Other (其他), then a game version",
    "groups": [
     "create",
@@ -412,7 +413,7 @@
   {
    "id": "fix",
    "h": "When something breaks",
-   "lead": "When a start fails, the console shows the cause and the fix steps.",
+   "lead": "When a server fails to start, the console shows the cause and how to fix it.",
    "img": "diagnosis.png",
    "phone": "diagnosis-phone.png",
    "alt": "A banner above the console: the required mod geckolib is missing, with fix steps and the original error",

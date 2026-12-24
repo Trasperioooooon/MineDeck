@@ -371,6 +371,7 @@
    "lead": "从零新建，或者把整合包、存档、已有的服务器接进来。",
    "img": "wizard.png",
    "phone": "kinds.png",
+   "phoneAt": "md",
    "alt": "新建向导第一步：选择原版、插件、模组或其他核心，再选游戏版本",
    "groups": [
     "create",

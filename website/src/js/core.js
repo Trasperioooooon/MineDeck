@@ -131,11 +131,18 @@
     }
     if (navigator.clipboard && window.isSecureContext !== false) return navigator.clipboard.writeText(text).then(function () { done(); return true; }, function () { return fallback(); });
     return Promise.resolve(fallback());
+    // 复制不了：把截短的文字换成全文并选中，剩下按 Ctrl+C
+    function expose() {
+      var code = btn && btn.previousElementSibling;
+      if (!code || code.tagName !== 'CODE') return;
+      code.classList.add('is-open');
+      getSelection().selectAllChildren(code.querySelector('.cp-full') || code);
+    }
     function fallback() {
       var ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select();
       var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
-      document.body.removeChild(ta); if (ok) done(); else say('fail'); return ok;
+      document.body.removeChild(ta); if (ok) done(); else { say('fail'); expose(); } return ok;
     }
   };
   $$('[data-copy]').forEach(function (b) {
@@ -170,9 +177,20 @@
   window.addEventListener('hashchange', reveal);
 
   // 内容搬走以后，旧锚点带去新地方
-  $$('[data-legacy]').forEach(function (el) {
-    var to; try { to = JSON.parse(el.getAttribute('data-legacy'))[decodeURIComponent(location.hash.slice(1))]; } catch (e) {}
-    if (to) location.replace(to);
+  function legacy() {
+    $$('[data-legacy]').forEach(function (el) {
+      var to; try { to = JSON.parse(el.getAttribute('data-legacy'))[decodeURIComponent(location.hash.slice(1))]; } catch (e) {}
+      if (to) location.replace(to);
+    });
+  }
+  legacy();
+  window.addEventListener('hashchange', legacy);
+
+  // 下载页换系统：网址跟着换，复制网址、切换语言时还在同一边
+  $$('input[name=os]').forEach(function (r) {
+    r.addEventListener('change', function () {
+      try { history.replaceState(null, '', location.pathname + location.search + (r.value === 'linux' ? '#linux' : '')); } catch (e) {}
+    });
   });
 
   // 首页换起点：加上类以后，选中的小物跳一下（motion.css）。第一次打开不加
@@ -183,7 +201,7 @@
   // 点了下载以后页面不跳走：给出另一个来源，草皮下的第一步标成当前步。页面不知道下载有没有真的开始，不说「已开始」
   $$('[data-dl]').forEach(function (a) {
     a.addEventListener('click', function () {
-      $$('[data-dl-note]').forEach(function (n) { n.hidden = false; });
+      $$('[data-dl-note]').forEach(function (n) { n.hidden = n.getAttribute('data-dl-note') !== a.getAttribute('data-dl'); });
       var step = document.querySelector('[data-os=windows] .path-steps li');
       if (step) step.setAttribute('aria-current', 'step');
     });
@@ -224,7 +242,9 @@
     function mark() {
       if (pinnedId) { setCurrent(pinnedId); return; }
       var cur = null;
-      ids.forEach(function (id) { if (seen[id]) cur = cur || id; });
+      // 分层目录（功能页）的各组一行挨一行，上一行总还露着一点，改用最后一个越过顶栏的，标到具体的组
+      var tree = toc.classList.contains('is-tree');
+      if (!tree) ids.forEach(function (id) { if (seen[id]) cur = cur || id; });
       if (!cur) {
         var threshold = 92;
         for (var i = 0; i < ids.length; i++) {
@@ -232,6 +252,7 @@
           if (el && el.getBoundingClientRect().top <= threshold) cur = ids[i];
         }
       }
+      if (!cur && tree && seen[ids[0]]) cur = ids[0];
       setCurrent(cur);
     }
     var spy = new IntersectionObserver(function (es) {

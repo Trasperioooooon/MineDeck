@@ -12,7 +12,7 @@
       "zh": "mirror",
       "en": "github"
     },
-    "_note": "下载按钮和 Linux 安装命令先用哪个来源：mirror 或 github。镜像缺文件时改用 GitHub。"
+    "_note": "下载按钮和 Linux 安装命令先用哪个来源：mirror 或 github。镜像关掉时一律用 GitHub。"
   },
   "beian": {
     "icp": "浙ICP备2026030166号-3",

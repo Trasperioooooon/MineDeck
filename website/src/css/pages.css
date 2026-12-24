@@ -64,7 +64,8 @@
 .net{display:none}
 .friends:has(input[value=lan]:checked) .net-lan,.friends:has(input[value=wan]:checked) .net-wan{display:block}
 .friends .ui-shot{margin-top:var(--space-24)}
-@supports not selector(:has(*)){.net{display:block}}
+.net-t{display:none}
+@supports not selector(:has(*)){.net,.net-t{display:block}}
 
 /* 给已经在开服的人：四条带链接的说明，不用卡片 */
 .veteran{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:var(--space-28) var(--space-36)}
@@ -150,7 +151,7 @@
 .js .dl-page:has(input[value=windows]:checked) [data-os=linux],.js .dl-page:has(input[value=linux]:checked) [data-os=windows]{display:none}
 .dl-top{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:var(--space-44);align-items:start;padding-bottom:var(--space-44)}
 .dl-top>*{min-width:0}
-.dl-main{padding:var(--space-24);border:var(--border-thin) solid var(--color-border);box-shadow:var(--shadow-4)}
+.dl-main{padding:var(--space-24);border:var(--border-thin) solid var(--color-border)}
 .dl-main h2,.dl-guard h2{margin:0 0 var(--space-6);font:var(--fs-px-1)/var(--lh-heading) var(--font-pixel)}
 .dl-meta{margin:0 0 var(--space-18);font-size:var(--fs-md);color:var(--color-text-muted)}
 .dl-meta .read-more{margin-left:var(--space-6);white-space:nowrap}
@@ -167,7 +168,8 @@
 .dl-guard>p{margin:0 0 var(--space-14);font-size:var(--fs-body-sm);line-height:var(--lh-body);max-width:var(--size-measure-prose)}
 .dl-guard ol{margin:0 0 var(--space-14);padding-left:1.4em;display:grid;gap:var(--space-6);font-size:var(--fs-body-sm);line-height:var(--lh-body)}
 .dl-started{margin:0;font-size:var(--fs-md)}
-.dl-started span:not([hidden]){display:block;margin-top:var(--space-12)}
+.dl-both span{display:block}
+.dl-started span:not([hidden]):not(.sr){display:block;margin-top:var(--space-12)}
 .under-more{margin:var(--space-28) 0 0}
 .path-steps [aria-current=step] h2{text-decoration:underline;text-decoration-color:var(--color-accent);text-decoration-thickness:var(--border-thick);text-underline-offset:var(--space-6)}
 .dl-other{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-44)}
@@ -311,12 +313,15 @@ ul.dl-src{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-8);fon
  .start-txt b{font-size:var(--fs-md);line-height:var(--lh-snug)}
  .start-txt{align-self:end}
  .start-txt small{display:none}
+ .start .badge{margin-top:var(--space-2)}
  .under{padding:var(--space-20) 0 var(--space-36)}
  .paths{gap:var(--space-24)}
  .path-steps p{margin-bottom:var(--space-10)}
  .path-steps,.path .path-steps{grid-template-columns:minmax(0,1fr);gap:var(--space-24)}
  .path .path-steps li:first-child,.path-end li{display:block}
  .path .cta .btn{width:auto;align-self:flex-start}
+ /* 英文页第一步多几行说明，第三步不放图，日志仍在两屏以内 */
+ .path:lang(en) li:nth-child(3) figure{display:none}
  .path-steps figure:not(.log,.is-wide){max-width:var(--size-shot-phone)}
  .split-h h2{font-size:var(--fs-px-1)}
  .ck-row{grid-template-columns:minmax(0,1fr);gap:var(--space-4)}

@@ -32,14 +32,13 @@ export default function release(ctx) {
    <h1 class="pix page-title">${esc(r.tag)}</h1>
    <div class="meta">${versionBadge(L, r)}<time datetime="${esc(r.published_at)}">${esc(r.date_local)} ${esc(L.tzLabel)}</time><span>${esc(since)}</span>${r.exe ? `<span>${esc(r.exe.name)} · ${esc(r.exe.size_label)}</span>` : ''}</div>
    ${jump}
-   ${r.summary ? `<p class="rel-sum"${zhAttr(ctx)}>${esc(whole(r.summary))}</p>` : ''}
+   ${R.notesLang ? `<p class="rel-sum muted">${esc(R.notesLang)}</p>` : ''}${r.summary ? `<p class="rel-sum"${zhAttr(ctx)}>${esc(whole(r.summary))}</p>` : ''}
   </header>
   ${notice}
   <section class="sec-s" id="files"><h2 class="sub-h">${esc(R.files)}</h2>${L.home.start.uiZh ? `<p class="muted">${esc(L.home.start.uiZh)}</p>` : ''}${fileTable(ctx, r)}</section>
   <div class="rel-body${notesToc ? ' has-toc' : ''}">
   ${notesToc ? `<aside class="rel-toc">${notesToc}</aside>` : ''}
   <section class="sec-s" id="notes"><h2 class="sub-h">${esc(R.notes)}</h2>
-   ${R.notesLang ? `<p class="muted">${esc(R.notesLang)}</p>` : ''}
    ${r.body_html ? `<div class="notes"${zhAttr(ctx)}>${localBody(ctx, r)}</div>` : `<p class="muted">${esc(L.log.noNotes)}</p>`}
   </section>
   </div>

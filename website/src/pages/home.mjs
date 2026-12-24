@@ -23,7 +23,7 @@ export default function home(ctx) {
 
   // 朋友进服前核对四项：左边选网络，联机地址那一行和左边的实图一起换，只用单选按钮和 CSS
   const line = (r) => `<p>${esc(r.d)}</p>${r.more ? go(doc(r.doc), r.more) : ''}`;
-  const rows = F.rows.map((r) => `<div class="ck-row"${r.lan ? ' id="sc-account"' : ''}><dt>${esc(r.t)}</dt><dd>${r.lan ? ['lan', 'wan'].map((k) => `<div class="net net-${k}">${line(r[k])}</div>`).join('') : line(r)}</dd></div>`).join('');
+  const rows = F.rows.map((r) => `<div class="ck-row"${r.lan ? ' id="sc-account"' : ''}><dt>${esc(r.t)}</dt><dd>${r.lan ? ['lan', 'wan'].map((k) => `<div class="net net-${k}"><b class="net-t">${esc(F[k])}</b>${line(r[k])}</div>`).join('') : line(r)}</dd></div>`).join('');
   const shot = (k, alt) => (alt ? `<figure class="ui-shot net net-${k}">${picture(ctx, `address-${k}.png`, { alt, sizes: '(max-width: 560px) 92vw, 420px' })}${uiCaption(ctx)}</figure>` : '');
   const friendsBand = band(`<div class="split friends">
  <div class="split-h"><h2>${esc(F.h)}</h2><p>${esc(F.p)}</p>

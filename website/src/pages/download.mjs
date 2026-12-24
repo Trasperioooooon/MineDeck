@@ -17,7 +17,9 @@ export default function download(ctx) {
   const lin = linuxRelease(data);
   const doc = (cat, slug, hash) => (ctx.hasDoc(cat, slug) ? ctx.docHref(cat, slug) + (hash ? `#${hash}` : '') : ctx.href('docs'));
   const altLabel = (s) => (s.ext ? D.altGithub : D.altMirror);
-  const altLink = (s, attrs = '') => (s.ext ? extLink(ctx, s.href, altLabel(s)) : `<a href="${esc(s.href)}"${attrs}>${esc(altLabel(s))}</a>`);
+  // data-dl 写明点的是哪个来源，core.js 据此给出另一个
+  const key = (s) => (s.ext ? 'github' : 'mirror');
+  const altLink = (s) => (s.ext ? extLink(ctx, s.href, altLabel(s), { attrs: { 'data-dl': key(s) } }) : `<a href="${esc(s.href)}" data-dl="${key(s)}">${esc(altLabel(s))}</a>`);
   // 一个文件的几个来源，写成一行文字链接
   const srcLine = (f) => sources(ctx, f).map((s) => (s.ext ? extLink(ctx, s.href, s.name) : `<a href="${esc(s.href)}">${esc(s.name)}</a>`)).join(' · ');
   const fold = (id, h, body) => `<details class="fold"${id ? ` id="${id}"` : ''}><summary>${esc(h)}</summary><div class="fold-body">${body}</div></details>`;
@@ -27,11 +29,11 @@ export default function download(ctx) {
   const [main, alt] = exe ? sources(ctx, exe) : [];
   const notes = st ? ctx.href('release', { tag: st.tag }) : '';
   const winFile = !exe ? `<p>${esc(D.noExe)}</p><p>${go(notes, D.notesLink)}</p>` : `
-   <div class="off-phone"><div class="cta">${button({ href: main.href, label: D.winBtn, sub: main.name, primary: true, icon: 'arrow', ext: main.ext, ctx, attrs: { 'data-dl': true } })}</div>
+   <div class="off-phone"><div class="cta">${button({ href: main.href, label: D.winBtn, sub: main.name, primary: true, icon: 'arrow', ext: main.ext, ctx, attrs: { 'data-dl': key(main) } })}</div>
     ${alt ? `<p class="dl-alt">${altLink(alt)}</p>` : ''}</div>
    <div class="on-phone">${phoneCopy(ctx, D.phoneCopy)}
-    ${fold('', D.phoneMore, `<p class="dl-alt">${[main, alt].filter(Boolean).map((s) => altLink(s, ' data-dl')).join('　')}</p>`)}</div>
-   ${alt ? `<p class="dl-started" role="status"><span data-dl-note hidden>${rich(ctx, fmt(D.started, { alt: altLabel(alt) }), { alt })}</span></p>` : ''}
+    ${fold('', D.phoneMore, `<p class="dl-alt dl-both">${[main, alt].filter(Boolean).map((s) => `<span>${altLink(s)}</span>`).join('')}</p>`)}</div>
+   ${alt ? `<p class="dl-started" role="status">${[[main, alt], [alt, main]].map(([from, to]) => `<span data-dl-note="${key(from)}" hidden>${rich(ctx, D.started[key(from)], { alt: to })}</span>`).join('')}</p>` : ''}
    <p class="dl-need">${esc(D.winNeed)}${D.uiZh ? `<br>${esc(D.uiZh)}` : ''}</p>`;
   const win = !st ? '' : `<section class="os-panel" data-os="windows" aria-label="${esc(D.osWin)}">
  <div class="wrap dl-top">
@@ -74,7 +76,7 @@ export default function download(ctx) {
   </div>
   <div class="dl-guard">
    <h2>${esc(D.linux.nextH)}</h2>
-   ${p(D.linux.next)}
+   ${D.linux.next.map((x) => p(x)).join('\n   ')}
    <p>${go(doc('getting-started', 'linux-install'), D.linux.doc)}</p>
   </div>
  </div>

@@ -16,21 +16,22 @@ export const linuxRelease = (data) => [data.latest_stable, data.show_beta ? data
 /** 每条路第一步里的动作。都去下载页，不直接下文件：未签名的处理和首次运行的步骤在那一页 */
 function action(ctx, item, S) {
   const dl = ctx.href('download');
-  if (item.id === 'cloud') return `<div class="cta">${button({ href: `${dl}#linux`, label: S.linuxBtn, primary: true })}</div>`;
-  const st = ctx.data.latest_stable;
   const tour = ctx.hasDoc('getting-started', 'first-launch-tour') ? go(ctx.docHref('getting-started', 'first-launch-tour'), S.tour) : '';
   const zhOnly = S.uiZh ? `<p class="step-note">${esc(S.uiZh)}</p><p class="step-note step-links">${tour}${go(`${ctx.root}feed.xml`, S.follow)}</p>` : '';
+  if (item.id === 'cloud') return `<div class="cta">${button({ href: `${dl}#linux`, label: S.linuxBtn, primary: true })}</div>${zhOnly}`;
+  const st = ctx.data.latest_stable;
   return `<div class="off-phone"><div class="cta">${button({ href: dl, label: S.dlBtn, primary: true })}</div>
-    <p class="step-note">${st ? `${esc(st.tag)}<br>` : ''}${esc(S.sign).replace(/\[([^\]]+)\]/, `<a href="${dl}#install">$1</a>`)}</p>${zhOnly}</div>
-   <div class="on-phone">${phoneCopy(ctx, S.phoneCopy, go(dl, S.phoneGo))}</div>`;
+    <p class="step-note">${st ? `${esc(st.tag)}<br>` : ''}${esc(S.sign).replace(/\[([^\]]+)\]/, `<a href="${dl}#install">$1</a>`)}</p></div>
+   <div class="on-phone">${phoneCopy(ctx, S.phoneCopy, go(dl, S.phoneGo))}</div>${zhOnly}`;
 }
 
 /** 带配图的步骤，首页和下载页共用。extra(i) 可以在某一步后面插入按钮之类的内容 */
 export function stepList(ctx, steps, { extra = () => '', lead = false, level = 2 } = {}) {
+  const more = (s) => (s.more && ctx.hasDoc(s.doc[0], s.doc[1]) ? go(ctx.docHref(s.doc[0], s.doc[1]) + (s.doc[2] ? `#${s.doc[2]}` : ''), s.more) : '');
   // 本来就宽的图在手机上占满一栏，不然字缩得看不清
   const wide = (img) => (ctx.data.images[`${img}.png`] || {}).width > 320;
   return `<ol class="path-steps">${steps.map((s, i) => `
-   <li><h${level}>${esc(s.t)}</h${level}><p>${rich(ctx, s.d)}</p>${extra(i)}${s.img ? `<figure${wide(s.img) ? ' class="is-wide"' : ''}>${picture(ctx, `${s.img}.png`, { alt: s.alt || '', sizes: '(max-width: 560px) 260px, (max-width: 900px) 44vw, 296px', lead })}${uiCaption(ctx)}</figure>` : ''}</li>`).join('')}
+   <li><h${level}>${esc(s.t)}</h${level}><p>${rich(ctx, s.d)}</p>${extra(i)}${s.img ? `<figure${wide(s.img) ? ' class="is-wide"' : ''}>${picture(ctx, `${s.img}.png`, { alt: s.alt || '', sizes: '(max-width: 560px) 260px, (max-width: 900px) 44vw, 296px', lead })}${uiCaption(ctx)}</figure>` : ''}${more(s)}</li>`).join('')}
   </ol>`;
 }
 
@@ -38,8 +39,8 @@ export function starts(ctx) {
   const S = ctx.L.home.start;
   const lin = linuxRelease(ctx.data);
   const items = S.items.filter((it) => it.id !== 'cloud' || lin);
-  const beta = (it) => (it.id === 'cloud' && lin.prerelease ? ` <span class="badge bt">${esc(ctx.L.log.betaF)}</span>` : '');
-  const options = items.map((it, i) => `<label class="start"><input type="radio" name="start" value="${esc(it.id)}"${i ? '' : ' checked'}><span class="start-art">${pixelArt(it.art)}</span><span class="start-txt"><b>${soft(it.t)}</b><small>${esc(it.d)}${beta(it)}</small></span></label>`).join('\n  ');
+  const beta = (it) => (it.id === 'cloud' && lin.prerelease ? `<span class="badge bt">${esc(ctx.L.log.betaF)}</span>` : '');
+  const options = items.map((it, i) => `<label class="start"><input type="radio" name="start" value="${esc(it.id)}"${i ? '' : ' checked'}><span class="start-art">${pixelArt(it.art)}</span><span class="start-txt"><b>${soft(it.t)}</b><small>${esc(it.d)}</small>${beta(it)}</span></label>`).join('\n  ');
   const paths = items.map((it) => `<section class="path path-${esc(it.id)}"><h2 class="path-t">${flat(it.t)}</h2>
   ${stepList(ctx, [it.first || S.get, ...it.steps], { extra: (i) => (i === 0 ? action(ctx, it, S) : ''), lead: it.id === 'new', level: 3 })}
  </section>`).join('\n ');
