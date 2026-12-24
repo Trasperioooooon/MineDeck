@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Port Busy", "FAILED TO BIND TO PORT", "Excluded Port Range", "Hyper-V", "LAN Blocked", "Firewall", "frpc", "Antivirus", "HTTP 567", "OpenFrp", "SakuraFrp"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -15,7 +15,7 @@ Use these checks for occupied ports, LAN connection timeouts, and tunnel `frpc` 
 
 ## Port Busy / `FAILED TO BIND TO PORT` {#port-busy}
 
-- **Occupied by another MineDeck server on this host**: Click **「改成 N 并启动」** (Switch to N and Start, when an open port suggestion exists) or **「改端口」** (Change Port) in the header startup-failure notice bar to move `server-port` to an open port (e.g., `25566`) and start.
+- **Occupied by another MineDeck server on this host**: Click **「改为 N 并启动」** (Switch to N and Start, when an open port suggestion exists) or **「改端口」** (Change Port) in the header startup-failure notice bar to move `server-port` to an open port (e.g., `25566`) and start.
 - **Leftover process or third-party app**: Check Task Manager for stray `java.exe` processes and end any leftover server process; also ensure `query.port` and `rcon.port` do not collide with `server-port`.
 - **Windows excluded TCP port ranges**: Enabling Hyper-V, WSL2, Docker Desktop, or Android emulators reserves OS-level TCP port blocks (often intersecting `25565`) that cannot be detected in the creation wizard. Inspect active reserved blocks in PowerShell and enter a port outside those ranges (such as `35565`) under **「设置 → 常用 → 服务器端口」** (Settings → Common → Server Port):
 
@@ -28,7 +28,7 @@ netsh interface ipv4 show excludedportrange protocol=tcp
 When `127.0.0.1` joins locally while friends on the same router time out, check these four items in order:
 
 1. **Allow Java through Windows Defender Firewall**: If the initial firewall prompt was canceled, open *Windows Security → Firewall & network protection → Allow an app through firewall*, locate **`OpenJDK Platform binary`** (or your active `java.exe`), and allow both **Private** and **Public** networks.
-2. **Verify the active NIC IP**: Click **「换一个 IP」** (Switch IP) next to the header address—or **「···」** on the server card—to copy your router subnet (`192.168.x.x`) instead of `127.0.0.1` or virtual adapters (`192.168.56.x`).
+2. **Verify the active NIC IP**: Check **「局域网联机地址」** (LAN Connect Address) on the server's **「联机」** (Connectivity) tab; it should be an address on your router subnet (`192.168.x.x`), not `127.0.0.1` or a virtual adapter (`192.168.56.x`). If it is not the address you need, run `ipconfig` in Command Prompt on the host to find the IPv4 address of the right adapter.
 3. **Keep `server-ip` empty**: Confirm `server-ip` under **「设置 → 常用」** (Settings → Common) is blank unless restricting a multi-NIC host to one internal address.
 4. **AP isolation or campus Wi-Fi**: Guest Wi-Fi, dorm networks, and routers with AP/client isolation block device-to-device LAN traffic; use [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md) instead.
 
