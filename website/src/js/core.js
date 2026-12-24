@@ -107,16 +107,7 @@
     nf.forEach(function (s) { s.hidden = s.getAttribute('data-nf') !== want; });
   }
 
-  // 「N 天前」
-  $$('[data-ago]').forEach(function (el) {
-    var t = Date.parse(el.getAttribute('data-ago'));
-    if (!t) return;
-    var day = function (ms) { return Math.floor((ms + 8 * 3600000) / 86400000); };
-    var n = day(Date.now()) - day(t);
-    el.textContent = n <= 0 ? el.getAttribute('data-today') : n === 1 ? el.getAttribute('data-one') : el.getAttribute('data-tpl').replace('{n}', n);
-  });
-
-  // 日历、热力图默认显示最近几周
+  // 热力图默认显示最近几周
   $$('.cal-scroll').forEach(function (c) { c.scrollLeft = c.scrollWidth; });
 
   // 复制。按钮里的像素勾逐格画出（motion.css）
