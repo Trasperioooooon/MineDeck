@@ -1,6 +1,6 @@
 // 窄屏（手机）下全局设置四类的排法：内网穿透、下载与网络、Java 运行时、存储位置。
 // 每页一条「两种手机上排得下」（PHONES 两种都量，checkPage 连滚到底一起量），再加这一页要紧的一两件事走得通。
-// 样式规则在 internal/web/ui/next/styles/pages/settings.css 末尾「窄屏」一段。
+// 样式规则在 internal/web/ui/styles/pages/settings.css 末尾「窄屏」一段。
 "use strict";
 const { PHONES, openNarrow, audit, checkPage } = require("./narrow");
 

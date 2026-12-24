@@ -532,7 +532,7 @@ module.exports = {
     // 2. 切为 Linux 远程管理员（local: false, headless: true -> canManage: true），就地刷新 appInfo 后应主动解除灰态
     await t.state({ platform: "linux", headless: true, local: false });
     await page.evaluate(async () => {
-      const { appInfo } = await import("/next/js/core/data.js");
+      const { appInfo } = await import("./js/core/data.js");
       await appInfo.refresh();
     });
     await t.until(() => page.evaluate(() => {
@@ -556,7 +556,7 @@ module.exports = {
     });
     // 等程序信息落定（链接是否出现要等 appInfo，负向断言不能等不到数据就当通过）
     const appReady = page => page.evaluate(async () => {
-      const { appInfo } = await import("/next/js/core/data.js");
+      const { appInfo } = await import("./js/core/data.js");
       await appInfo.load();
     });
 

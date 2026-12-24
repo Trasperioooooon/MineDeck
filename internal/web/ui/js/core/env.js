@@ -68,5 +68,5 @@ export function linuxFirewall(port, proto = "tcp") {
   return `执行 sudo ufw allow ${p}，或 sudo firewall-cmd --permanent --add-port=${p} && sudo firewall-cmd --reload；云服务器还要在安全组里放行该端口`;
 }
 
-/** 放在 ui 根下的东西（img/、fonts/、themes.css）的地址，末尾带斜杠。以后 next/ 挪到 ui 根下时，这里跟着改成 "../../"。 */
-export const SHARED = new URL("../../../", import.meta.url).href;
+/** ui 根下的东西（img/、fonts/、themes.css）的地址，末尾带斜杠。脚本里拼这几样的地址都走它，不各自数 ../。 */
+export const SHARED = new URL("../../", import.meta.url).href;

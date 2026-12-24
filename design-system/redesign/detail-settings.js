@@ -81,7 +81,7 @@
 
   // ---- 程序的中文目录：同「全部配置」，用程序的 props-catalog.js ----
   let CAT = null;
-  const CAT_READY = import("../../internal/web/ui/next/js/lib/props-catalog.js")
+  const CAT_READY = import("../../internal/web/ui/js/lib/props-catalog.js")
     .then(m => { CAT = m.PROPS_CATALOG; })
     .catch(e => { console.warn("没取到 props-catalog.js", e); CAT = []; });
   const verParts = v => String(v).split(".").map(s => parseInt(s, 10) || 0);

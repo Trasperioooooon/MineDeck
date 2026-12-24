@@ -32,7 +32,7 @@ module.exports = {
 
     // 缺少分类、无效分类与 downloads 别名：原地规范且不白屏、无页面报错
     for (const [raw, wantSec] of [["#/settings", "tunnels"], ["#/settings/xxx", "tunnels"], ["#/settings/downloads", "download"]]) {
-      await page.goto(t.url("/next/" + raw));
+      await page.goto(t.url("/" + raw));
       await t.until(() => page.evaluate(sec => {
         const on = document.querySelector(".st-nav-item.is-on");
         const cp = document.querySelector(".st-cp");

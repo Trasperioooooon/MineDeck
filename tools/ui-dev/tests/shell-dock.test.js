@@ -93,11 +93,11 @@ const FX_WIZARD = `export function mount(ctx) {
 async function dockHarness(t, hash = "#/", o = {}) {
   const page = await t.open(hash, {
     ...o,
-    path: "/next/dock-harness.html",
+    path: "/dock-harness.html",
     setup: async ctx => {
-      await ctx.route("**/next/dock-harness.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: DOCK_HARNESS }));
+      await ctx.route("**/dock-harness.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: DOCK_HARNESS }));
       const mods = { "home.js": FX_HOME, "inst.js": FX_INST, "toolbox.js": FX_TOOLBOX, "settings.js": FX_SETTINGS, "wizard.js": FX_WIZARD };
-      await ctx.route("**/next/dock-fx/*.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: mods[r.request().url().split("/").pop()] || "" }));
+      await ctx.route("**/dock-fx/*.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: mods[r.request().url().split("/").pop()] || "" }));
       if (o.setup) await o.setup(ctx);
     },
   });

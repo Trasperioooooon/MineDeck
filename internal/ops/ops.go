@@ -291,7 +291,7 @@ func (r *Registry) Available(c Caller) []*Op {
 }
 
 // 「仅本机」的操作在 Linux 无界面版上去哪儿做（作者 12-16 定）：那里没有桌面窗口，「本机」指在服务器上经 SSH 转发
-// 打开的管理页（地址用 minedeck url 看）。界面上同一个说法在 next/js/core/env.js 的 localOnly。
+// 打开的管理页（地址用 minedeck url 看）。界面上同一个说法在 ui/js/core/env.js 的 localOnly。
 // 装在云服务器框里的界面（嵌入模式）说的是「用 SSH 方式连接这台云服务器时」；后端看不出请求来自框里，这里只有一种说法。
 const localOnlyWhereLinux = "仅支持在经 SSH 转发打开的管理页里"
 

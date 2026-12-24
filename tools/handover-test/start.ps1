@@ -116,7 +116,7 @@ foreach ($k in 'A', 'B') {
     }
     $copies[$k] = [ordered]@{ url = $url; token = $token; dir = $dir; pid = $procId }
     # 双击就能在浏览器里打开这份副本的界面（#token= 仅放在 URL 片段中，不发往服务端）
-    $entryUrl = if ($token) { "$url/next/#token=$token" } else { "$url/next/" }
+    $entryUrl = if ($token) { "$url/#token=$token" } else { "$url/" }
     $shortcut = "[InternetShortcut]`r`nURL=$entryUrl`r`n"
     [IO.File]::WriteAllText((Join-Path $Root "打开副本${k}的界面.url"), $shortcut, [Text.Encoding]::ASCII)
 }

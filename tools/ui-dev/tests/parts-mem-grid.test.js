@@ -42,9 +42,9 @@ window.MG = { grid, mc, createMemGrid, api };
 async function openHarness(t, { theme = "dark" } = {}) {
   const page = await t.open("#/", {
     theme,
-    path: "/next/parts-mem-grid.html",
+    path: "/parts-mem-grid.html",
     setup: async ctx => {
-      await ctx.route("**/next/parts-mem-grid.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+      await ctx.route("**/parts-mem-grid.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
     },
   });
   await page.waitForFunction(() => !!window.MG);

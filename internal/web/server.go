@@ -65,6 +65,21 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	mux.Handle("GET /", noCache(fileServer))
 	// 内嵌字体约 1.9 MB：带 ETag 可缓存，局域网手机再次打开只需一次 304
 	mux.Handle("GET /fonts/", revalidate(sub, fileServer))
+	// 旧地址 /next/…：界面原来放在 ui/next/ 下，地址带着这一层；2026-12-24 文件挪到了 ui 根下，这一层留作同一套文件的另一个入口。
+	// 不做成跳转：minedeck url 打出来的地址仍是 …/next/#token=…（那一行的格式是和 Windows 版云服务器约好的，
+	// 见 internal/cloudssh/localurl.go），登录框开着时把它贴进同一个标签页，要只变 # 后面、不重新载入页面
+	// （ui/js/core/api.js 的 hashchange），页面就得也在 /next/ 下；老书签、更新以前就开着的页面也还在这个地址上取脚本。
+	mux.Handle("GET /next/", http.StripPrefix("/next", noCache(fileServer)))
+	mux.Handle("GET /next/fonts/", http.StripPrefix("/next", revalidate(sub, fileServer)))
+	// 不带末尾斜杠的 /next：照文件服务对文件夹的做法 301 到 next/、带着查询串（next 还是文件夹的时候就是这样回的）
+	mux.Handle("GET /next", noCache(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		target := "next/"
+		if q := r.URL.RawQuery; q != "" {
+			target += "?" + q
+		}
+		w.Header().Set("Location", target)
+		w.WriteHeader(http.StatusMovedPermanently)
+	})))
 	mux.HandleFunc("GET /bg/{name}", s.handleBGImage) // 用户壁纸（程序旁 bg/ 目录），免 token 供 CSS url() 引用
 
 	mux.HandleFunc("GET /api/app", s.handleApp)
@@ -565,7 +580,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 // writeErr 报错：error 是完整原文。报错链上有错误另给了一句给人看的话（Hint()，例如 AI 服务商的「Key 不对或已失效」）时，
-// 放进 hint：原文带着状态码和服务商的英文原话，界面的报错正文整句接不上，就接这一句（next/js/kit/toast.js 的 errSummary），原文照旧进「详情」。
+// 放进 hint：原文带着状态码和服务商的英文原话，界面的报错正文整句接不上，就接这一句（ui/js/kit/toast.js 的 errSummary），原文照旧进「详情」。
 // 报错链上有错误另带了几项（ErrorFields()，比如穿透平台账户「平台上已经有了」的 alreadyOnPlatform）时一并合进来，
 // 界面靠它们分辨该怎么说；ok、error、hint 三项不被它盖掉。没有这几项的错误，响应和以前一字不差。
 func writeErr(w http.ResponseWriter, code int, err error) {

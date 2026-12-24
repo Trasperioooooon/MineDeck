@@ -38,9 +38,9 @@ async function openFramed(t, src, o = {}) {
   const page = await t.open("", { path: "/__test/frame", query: "?src=" + encodeURIComponent(src), ...o });
   let frame = null;
   await t.until(() => {
-    frame = page.frames().find(f => f !== page.mainFrame() && f.url().includes("/next/"));
+    frame = page.frames().find(f => f !== page.mainFrame() && /^https?:/.test(f.url()));
     return !!frame;
-  }, "框里的 /next/ 页面出现");
+  }, "框里的页面出现");
   return { page, frame };
 }
 
@@ -547,9 +547,9 @@ module.exports = {
   },
 
   "欢迎页（嵌入模式）：「不同意并退出」改叫「不同意，切回本机」，点了向外壳发 minedeck:leave、不调 shutdown、不存设置；非嵌入模式照旧（契约 12-19 第 2 条）": async t => {
-    // 远端那一头也是同一套新界面，以嵌入模式装在本机窗口的框里：外层 /__test/frame 套一个 iframe，框里是 /next/?embed=cloud
+    // 远端那一头也是同一套新界面，以嵌入模式装在本机窗口的框里：外层 /__test/frame 套一个 iframe，框里是 /?embed=cloud
     await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
-    const { page, frame } = await openFramed(t, "/next/?embed=cloud#/");
+    const { page, frame } = await openFramed(t, "/?embed=cloud#/");
     await frame.waitForSelector(".wl-page");
     // 记下点键期间有没有写配置的请求（父页和框里的请求都经这个 page 走）
     const writes = [];

@@ -95,9 +95,9 @@ window.K = { stpSteps, stpStep, segField, segPill, sw, fldBox, fldInline, fldSea
 async function openHarness(t, { theme = "dark" } = {}) {
   const page = await t.open("#/", {
     theme,
-    path: "/next/kit-controls.html",
+    path: "/kit-controls.html",
     setup: async ctx => {
-      await ctx.route("**/next/kit-controls.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+      await ctx.route("**/kit-controls.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
     },
   });
   await page.waitForFunction(() => !!window.K);

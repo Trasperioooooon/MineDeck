@@ -317,7 +317,7 @@ func TestLoadMigrationSurvivesSaveFailure(t *testing.T) {
 	}
 }
 
-// 报错提示接的那句话要守界面的规矩（next/js/kit/toast.js 的 errSummary）：60 字以内、有中文、不带「: 」和路径，不然界面不用它。
+// 报错提示接的那句话要守界面的规矩（ui/js/kit/toast.js 的 errSummary）：60 字以内、有中文、不带「: 」和路径，不然界面不用它。
 func TestSaveHintsFitErrorToast(t *testing.T) {
 	h := (&SaveError{Err: os.ErrPermission}).Hint()
 	if n := utf8.RuneCountInString(h); n == 0 || n > 60 {

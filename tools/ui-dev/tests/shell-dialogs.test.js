@@ -228,7 +228,7 @@ module.exports = {
       host: true,
       theme: "dark",
       setup: async ctx => {
-        await ctx.route("**/next/js/pages/home/index.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: dirtyHome }));
+        await ctx.route("**/js/pages/home/index.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: dirtyHome }));
       },
     });
     await page.waitForFunction(() => !!window.__dirty && typeof window.__mdCloseAsk === "function");
@@ -311,7 +311,7 @@ module.exports = {
       token: null,
       theme: "dark",
       setup: async ctx => {
-        await ctx.route("**/next/js/pages/home/index.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: lanHome }));
+        await ctx.route("**/js/pages/home/index.js", r => r.fulfill({ contentType: "text/javascript; charset=utf-8", body: lanHome }));
       },
     });
 
@@ -506,7 +506,7 @@ module.exports = {
     t.ok(Date.parse(list3[3].lastStartedAt) > Date.parse(prevProxy), "/__mock/state 切为 starting 应更新 lastStartedAt");
 
     // 验证静态托管对 .jpg 返回 image/jpeg
-    const jpg = await fetch(t.url("/next/img/donate/99.jpg"));
+    const jpg = await fetch(t.url("/img/donate/99.jpg"));
     t.eq([jpg.status, jpg.headers.get("content-type")], [200, "image/jpeg"], ".jpg 应返回 image/jpeg");
   },
 };

@@ -181,7 +181,7 @@ func accentChecks() []check {
 	)
 }
 
-// defaultScheme 是默认配色方案（next/index.html 和外观页的默认值与它一致，见 TestSchemeListsInSync）。
+// defaultScheme 是默认配色方案（ui/index.html 和外观页的默认值与它一致，见 TestSchemeListsInSync）。
 const defaultScheme = "craft"
 
 // v5 起每个方案 × 明暗都必须定义的层级令牌（样式直接引用，缺了会回退到别的方案的值）。
@@ -272,7 +272,7 @@ func TestThemeContrast(t *testing.T) {
 	t.Logf("校验 %d 个方案 × 2 模式 + %d 种强调色，共 %d 组对比度", len(schemes), len(accents), n)
 }
 
-// next/index.html（首帧前落属性）与 next/js/pages/settings/appearance.js（「设置 → 外观」的方案卡）各有一份方案列表与默认值：
+// ui/index.html（首帧前落属性）与 ui/js/pages/settings/appearance.js（「设置 → 外观」的方案卡）各有一份方案列表与默认值：
 // 两份列表都必须与 themes.css 里定义的方案一一对应，默认值都必须是 defaultScheme。
 func TestSchemeListsInSync(t *testing.T) {
 	schemes, _ := parseThemes(t)
@@ -306,7 +306,7 @@ func TestSchemeListsInSync(t *testing.T) {
 			}
 		}
 	}
-	page := "next/index.html"
+	page := "index.html"
 	html := read(page)
 	if m := regexp.MustCompile(`var SCHEMES = \[([^\]]*)\]`).FindStringSubmatch(html); m == nil {
 		t.Errorf("%s 里找不到 SCHEMES 列表", page)
@@ -318,7 +318,7 @@ func TestSchemeListsInSync(t *testing.T) {
 			t.Errorf("%s 的默认方案应为 %s：%v", page, defaultScheme, m)
 		}
 	}
-	file := "next/js/pages/settings/appearance.js"
+	file := "js/pages/settings/appearance.js"
 	js := read(file)
 	if m := regexp.MustCompile(`(?s)const SCHEMES = \[(.*?)\];`).FindStringSubmatch(js); m == nil {
 		t.Errorf("%s 里找不到 SCHEMES 列表", file)
@@ -354,7 +354,7 @@ func TestDefaultWindowBackground(t *testing.T) {
 	}
 }
 
-// ---------- 界面自己混出来的派生色（next/styles/tokens.css） ----------
+// ---------- 界面自己混出来的派生色（ui/styles/tokens.css） ----------
 // 调色板是「方案的令牌 + tokens.css 里算出来的派生色」，同名的以派生色为准（同 CSS）。
 
 // nextChecks 新界面要核对的几对（MASTER 第 2.4 节）。派生色的混法不在这里抄，从 tokens.css 读出来算，改了 tokens.css 这里跟着变。
@@ -637,7 +637,7 @@ func parseNextTokens(src string) (defs []nextDef, errs []string) {
 // nextTokens 读真的 tokens.css，认不出的地方报错。
 func nextTokens(t *testing.T) []nextDef {
 	t.Helper()
-	raw, err := os.ReadFile("../web/ui/next/styles/tokens.css")
+	raw, err := os.ReadFile("../web/ui/styles/tokens.css")
 	if err != nil {
 		t.Fatal(err)
 	}

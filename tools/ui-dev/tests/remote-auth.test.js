@@ -77,7 +77,7 @@ module.exports = {
     let n = 0; // 每次地址都不一样（?step=），goto 才是整页重开、不是只换 # 后面
     for (const linux of [true, false, true]) {
       await host(linux);
-      await page.goto(t.url(`/next/?step=${++n}#/`));
+      await page.goto(t.url(`/?step=${++n}#/`));
       await page.waitForSelector(".k-dlg .k-field-note");
       const note = (await page.textContent(".k-dlg .k-field-note")).trim();
       if (linux) t.ok(note.includes("minedeck passwd"), "新界面连 Linux：" + note);
@@ -149,12 +149,13 @@ module.exports = {
     t.allowStatus(401);
     const linux = { platform: "linux", headless: true, requireLogin: true, local: true, listenMode: "local", lanSet: true, lanPassword: "remote-pass-123" };
     const LOGIN = ".k-mask:not(.is-leave) .k-dlg .lg-brand";
-    // 粘贴以后回车：只有 # 后面变了，浏览器不重新载入这一页
-    const paste = (page, tok) => page.evaluate(x => { location.href = location.href.replace(/#.*$/, "") + "#token=" + x; }, tok);
+    // 粘贴以后回车。贴的是 minedeck url 打出来的原样（cmd/minedeck/cli_subcmd.go：…/next/#token=…），不拿当前地址去拼：
+    // 页面开在 /next/ 下（从那一行进来的人就在这里），只有 # 后面变了，浏览器不重新载入这一页
+    const paste = (page, tok) => page.evaluate(x => { location.href = location.origin + "/next/#token=" + x; }, tok);
     const urlOf = page => page.evaluate(() => location.pathname + location.search + location.hash);
 
     await t.state(linux);
-    let page = await t.open("#/settings/java", { token: null });
+    let page = await t.open("#/settings/java", { token: null, path: "/next/" });
     await page.waitForSelector(LOGIN);
     await page.evaluate(() => { window.__same = true; });
     await paste(page, "mock");
@@ -171,7 +172,7 @@ module.exports = {
     t.eq(await page.locator("#pages > .pg:not([inert]) .sj-row").first().isVisible(), true, "页面照常");
 
     // 令牌失效时正好有没保存的修改：粘贴新的以后修改还在，接着就能存
-    page = await t.open(`#/inst/${encodeURIComponent("机械动力整合包")}/settings/common`);
+    page = await t.open(`#/inst/${encodeURIComponent("机械动力整合包")}/settings/common`, { path: "/next/" });
     const inp = page.locator('.st-f[data-k="server-port"] input');
     await inp.fill("25599");
     await inp.blur();
@@ -187,7 +188,7 @@ module.exports = {
     await page.waitForSelector(".k-sbar:not(.is-dirty)");
 
     // 本来就登录着、向导填了一半时粘贴：页面不重装，填的都在
-    page = await t.open("#/new");
+    page = await t.open("#/new", { path: "/next/" });
     await page.waitForSelector(".s3-vrow.is-on");
     await page.click('.s3-play[data-play="vanilla"]');
     await page.waitForSelector(".s3-vrow.is-on");
@@ -201,12 +202,22 @@ module.exports = {
     t.eq(await page.inputValue("#nw-port"), "25599", "向导还在这一步，填的端口还在");
 
     // 令牌不对（重置过、抄错了）：照旧要登录，地址里也不留
-    page = await t.open("#/settings/java", { token: null });
+    page = await t.open("#/settings/java", { token: null, path: "/next/" });
     await page.waitForSelector(LOGIN);
     await paste(page, "0".repeat(64));
     await t.until(async () => (await urlOf(page)) === "/next/#/settings/java", "地址换回来");
     await page.waitForTimeout(600);
     t.eq(await page.locator(LOGIN).count(), 1, "照旧要登录，只有一个登录框");
+
+    // 从根地址进来的页面贴这一行：地址换到 /next/ 下、整页重新载入（路径不一样，浏览器不会只换 # 后面），令牌照样收下、登录框不再出来
+    page = await t.open("#/settings/java", { token: null });
+    await page.waitForSelector(LOGIN);
+    await paste(page, "mock");
+    await page.waitForURL(u => new URL(u).pathname === "/next/" && !new URL(u).hash.includes("token"));
+    await page.waitForSelector("#pages > .pg");
+    t.eq(await page.evaluate(() => localStorage.getItem("amh_token")), "mock", "令牌记下来了");
+    await page.waitForTimeout(600);
+    t.eq(await page.locator(LOGIN).count(), 0, "没有再弹登录框");
   },
 
   "登录前发出的请求拖到登录成功以后才回 401：不再弹一次登录框，服务器列表照样拿得到；之后会话真的失效照样弹": async t => {
@@ -519,7 +530,7 @@ module.exports = {
     t.ok(!cliInfo.body.includes("实例"), "远程访问页不得出现「实例」称呼");
 
     // 3. 任务页导出完成 -> 下载交接包按钮 + 真实下载响应（无需 ?token=）
-    await page.goto(t.url("/next/#/task/t-exp-linux"));
+    await page.goto(t.url("/#/task/t-exp-linux"));
     await page.waitForSelector("#t-dl-transfer");
     t.eq((await page.textContent("#t-dl-transfer")).trim(), "下载交接包", "导出交接包完成时左侧主辅按钮应为「下载交接包」");
     t.eq(await page.getAttribute("#t-dl-transfer", "data-tip"), "将已导出的 .mdpack 交接包下载到当前设备", "下载交接包悬停文案应与草图一致");
@@ -542,7 +553,7 @@ module.exports = {
 
     // 4. 设置 -> 关于与其他：无界面文案 + 隐藏启动与托盘 + 退出后台服务校验 currentPassword
     await t.state({ requireLogin: true, local: false });
-    await page.goto(t.url("/next/#/settings/about"));
+    await page.goto(t.url("/#/settings/about"));
     await page.waitForSelector(".sab");
     const aboutInfo = await page.evaluate(() => ({
       tag: document.querySelector(".sab-tag")?.textContent || "",
@@ -726,15 +737,15 @@ module.exports = {
     await page.waitForSelector(".sr-tg-row:not([hidden])");
     t.ok((await page.textContent("[data-sr-cli]")).includes("已配置自定义证书"), "非自签 HTTPS 证书应显示「已配置自定义证书」");
 
-    // 3. /next/ 全部管理页按 canManage 放开、纯本机路径保持 local 限制
-    await page.goto(t.url("/next/#/settings/ai"));
+    // 3. / 全部管理页按 canManage 放开、纯本机路径保持 local 限制
+    await page.goto(t.url("/#/settings/ai"));
     // AI 设置的三个子页：服务商和局域网开关能改，MCP 只读，读取本机文件那一项不出现
     const held = sel => page.locator(sel).first().evaluate(x => x.getAttribute("aria-disabled") === "true");
     await page.waitForSelector(".sap .k-btn-pri:visible");
     const connectHeld = await held(".sap .k-btn-pri:visible");
-    await page.goto(t.url("/next/#/settings/ai/tools"));
+    await page.goto(t.url("/#/settings/ai/tools"));
     await page.waitForSelector('.sat-sw [role="switch"][aria-disabled="true"]');
-    await page.goto(t.url("/next/#/settings/ai/usage"));
+    await page.goto(t.url("/#/settings/ai/usage"));
     await page.waitForSelector(".sau-q");
     const aiCheck = { connectHeld, readFilesHidden: await page.locator(".sau-rd").isHidden(), asstDisabled: await held('.sau-sw [role="switch"]') };
     t.eq(aiCheck, { connectHeld: false, readFilesHidden: true, asstDisabled: false }, "Linux headless 会话 AI 页应可编辑、隐藏读本机文件并保持 MCP 只读");
@@ -742,7 +753,7 @@ module.exports = {
     await page.waitForTimeout(120);
     await saveShot(page, "headless-ai-canmanage.png");
 
-    await page.goto(t.url("/next/#/settings/tunnels"));
+    await page.goto(t.url("/#/settings/tunnels"));
     await page.waitForSelector(".stn");
     const tunState = await page.evaluate(() => ({
       authHeld: document.querySelector('[data-acc="openfrp"] [data-a="auth"]')?.getAttribute("aria-disabled") === "true",
@@ -750,7 +761,7 @@ module.exports = {
     }));
     t.eq(tunState, { authHeld: false, frpsReadOnly: false }, "内网穿透账户与自建 frps 应对 Linux RemoteAdmin 放开");
 
-    await page.goto(t.url("/next/#/settings/java"));
+    await page.goto(t.url("/#/settings/java"));
     await page.waitForSelector('.sj-row[data-sj-k="p16"]');
     const javaState = await page.evaluate(() => ({
       dlHeld: document.querySelector('[data-sj-act="dl"]')?.getAttribute("aria-disabled") === "true",
@@ -760,7 +771,7 @@ module.exports = {
     }));
     t.eq(javaState, { dlHeld: false, rmHeld: false, redlHeld: false, addDisabled: true }, "便携 Java 下载/重下/卸载应放开，手动添加本机路径应保持禁用");
 
-    await page.goto(t.url("/next/#/settings/download"));
+    await page.goto(t.url("/#/settings/download"));
     await page.waitForSelector(".sd");
     const dlPage = await page.evaluate(() => ({
       untrustHeld: document.querySelector('[data-sd="untrust"]')?.getAttribute("aria-disabled") === "true",
@@ -768,11 +779,11 @@ module.exports = {
     }));
     t.eq(dlPage, { untrustHeld: false, cleanHeld: false }, "下载设置信任站点删除与清缓存应放开");
 
-    await page.goto(t.url("/next/#/settings/appearance"));
+    await page.goto(t.url("/#/settings/appearance"));
     await page.waitForSelector(".sa-bg");
     t.eq(await page.evaluate(() => document.querySelector(".sa-bg")?.tabIndex), 0, "外观页背景图上传应放开");
 
-    await page.goto(t.url("/next/#/import/modpack"));
+    await page.goto(t.url("/#/import/modpack"));
     await page.waitForSelector(".imp-dz");
     t.ok(await page.evaluate(() => document.querySelector(".imp-dz")?.getAttribute("aria-disabled") !== "true"), "导入整合包拖放区应放开");
     await page.setInputFiles('.imp-srcp input[type="file"]', { name: "pack.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
@@ -781,7 +792,7 @@ module.exports = {
     await page.waitForSelector(".s3-pathf");
     t.ok(await page.evaluate(() => !!document.querySelector(".s3-pathf")?.classList.contains("is-ro")), "两步导入扫描后目标存储路径选择应保持本机只读");
 
-    await page.goto(t.url("/next/#/import/adopt"));
+    await page.goto(t.url("/#/import/adopt"));
     await page.waitForSelector("#imp-adopt-path");
     const adoptUi = await page.evaluate(() => ({
       zoneGone: !document.querySelector(".imp-zone"), // Linux 上挑文件夹区整块不出（作者 12-16 定，不只是藏起来）
@@ -797,7 +808,7 @@ module.exports = {
       return inplaceBtn?.getAttribute("aria-disabled") === "true";
     }), "远程接管在识别后应禁用「在原位置接管」并强制复制接管");
 
-    await page.goto(t.url("/next/#/toolbox/serverpack"));
+    await page.goto(t.url("/#/toolbox/serverpack"));
     await page.waitForSelector(".tb-sp1");
     await page.setInputFiles('.tb-sp1 input[type="file"]', { name: "sp.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK") });
     await page.waitForSelector(".tb-sp2");
@@ -818,23 +829,23 @@ module.exports = {
     t.eq(spBtns, { saveGone: true, impFound: true, impOff: false }, "Linux 上服务端包不出「存入本机文件夹」（作者 12-16 定），「直接导入为服务器」应在且放开");
 
     const instEnc = encodeURIComponent("生存服 · 朋友");
-    await page.goto(t.url(`/next/#/inst/${instEnc}/ext/gameai`));
+    await page.goto(t.url(`/#/inst/${instEnc}/ext/gameai`));
     await page.waitForSelector(".ex-top");
     t.ok(await page.evaluate(() => document.querySelector('.ex-top [role="switch"]')?.getAttribute("aria-disabled") !== "true"), "实例游戏内 AI 应可编辑");
 
     await t.state({ accounts: { openfrp: { state: "connected" } } });
-    await page.goto(t.url(`/next/#/inst/${instEnc}/net`));
+    await page.goto(t.url(`/#/inst/${instEnc}/net`));
     await t.until(() => page.evaluate(() => {
       const btn = [...document.querySelectorAll(".nt-page button")].find(b => b.textContent.includes("更换节点"));
       return !!btn && btn.getAttribute("aria-disabled") !== "true" && !document.querySelector(".np-nph");
     }), "实例联机页应向 RemoteAdmin 放开更换节点与平台通道");
 
-    await page.goto(t.url("/next/#/task/t-pend-linux"));
+    await page.goto(t.url("/#/task/t-pend-linux"));
     await page.waitForSelector(".tk-pnd-seg");
     const pendOpts = await page.$$eval('.tk-pnd-seg [role="radio"]', els => els.map(e => e.textContent.trim()));
     t.ok(pendOpts.includes("信任站点并下载") && pendOpts.includes("跳过") && !pendOpts.includes("用本地文件代替"), "远程待处理文件应允许信任/跳过并隐藏本地替代：" + pendOpts.join(","));
 
-    await page.goto(t.url("/next/#/task/t-exp-linux"));
+    await page.goto(t.url("/#/task/t-exp-linux"));
     await page.waitForSelector("#t-dl-transfer");
     t.ok((await page.textContent(".tk-qs")).includes("24 小时"), "导出任务页应展示 24 小时远程缓存提示");
 
@@ -887,11 +898,11 @@ module.exports = {
     await page.click('[data-sr-act="save"]');
     await t.until(() => page.evaluate(() => document.querySelector(".sr-in input")?.value === ""), "Windows 本机应允许保存短密码");
 
-    await page.goto(t.url("/next/#/settings/about"));
+    await page.goto(t.url("/#/settings/about"));
     await page.waitForSelector(".sab-tag");
     t.eq(await page.textContent(".sab-tag"), "Windows 本地 Minecraft 开服工具", "Windows 本机关于标语不应变化");
 
-    await page.goto(t.url("/next/#/task/t-exp-win"));
+    await page.goto(t.url("/#/task/t-exp-win"));
     await page.waitForSelector('button[aria-label="打开所在文件夹"]');
     t.eq(await page.$("#t-dl-transfer"), null, "Windows 本机导出完成页不显示「下载交接包」");
 
@@ -926,20 +937,20 @@ module.exports = {
     await phonePage.click('.sr-tg-row [role="switch"]', { force: true });
     await t.until(() => phonePage.evaluate(() => document.querySelector('.sr-tg-row [role="switch"]')?.getAttribute("aria-checked") === "false"), "Windows 手机会话关闭远程管理不应要求 currentPassword");
 
-    await phonePage.goto(t.url("/next/#/settings/ai"));
+    await phonePage.goto(t.url("/#/settings/ai"));
     await phonePage.waitForSelector('.sap .k-btn-pri[aria-disabled="true"]:visible');
 
-    await phonePage.goto(t.url("/next/#/settings/java"));
+    await phonePage.goto(t.url("/#/settings/java"));
     await phonePage.waitForSelector('.sj [data-sj-act="dl"][aria-disabled="true"]');
 
-    await phonePage.goto(t.url("/next/#/import/adopt"));
+    await phonePage.goto(t.url("/#/import/adopt"));
     await phonePage.waitForSelector("#imp-adopt-path:disabled");
 
-    await phonePage.goto(t.url("/next/#/task/t-exp-win"));
+    await phonePage.goto(t.url("/#/task/t-exp-win"));
     await phonePage.waitForSelector("#t-go");
     t.eq(await phonePage.$("#t-dl-transfer"), null, "Windows 手机会话导出完成页也不得显示「下载交接包」");
 
-    await phonePage.goto(t.url("/next/#/settings/about"));
+    await phonePage.goto(t.url("/#/settings/about"));
     await phonePage.waitForSelector('[data-sab="quit"]');
     await phonePage.click('[data-sab="quit"]');
     await phonePage.waitForSelector(".k-dlg");
@@ -1015,7 +1026,7 @@ module.exports = {
     t.eq(await page.locator('.hm-ncol-auth .hm-nrow[data-auth-kind="weak"]').count(), 0, "Windows 手机短密码登录首页不得出现 12 位弱密码提醒");
 
     // 2. W3：Windows 远程设置页隐藏「当前为局域网明文访问」黄色横幅，但保留在线设备与最近登录记录
-    await page.goto(t.url("/next/#/settings/remote"));
+    await page.goto(t.url("/#/settings/remote"));
     await page.waitForSelector(".sr");
     const winNextRemote = await page.evaluate(() => ({
       visibleBanners: [...document.querySelectorAll(".sr-banners .sr-sec-note:not([hidden])")].map(e => e.textContent.trim()),

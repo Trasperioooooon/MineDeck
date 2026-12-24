@@ -2,9 +2,10 @@ package main
 
 import "fmt"
 
-// uiURL 窗口打开的界面地址：本机的端口，带上启动令牌。窗口打开新界面 /next/；
-// 根地址 / 只是一张跳转页（internal/web/ui/index.html），窗口不绕那一下。
+// uiURL 窗口打开的界面地址：本机的端口，带上启动令牌。界面在根地址 /。
 // 窗口用不了、退回默认浏览器时，还有 Mac 版（用默认浏览器打开界面），也打开同一个地址。
+// minedeck url 打出来的仍是 /next/ 的写法（cli_subcmd.go）：那一行是和 Windows 版云服务器约好的格式，
+// /next/ 是同一套界面的另一个入口（internal/web/server.go）。
 func uiURL(port int, token string) string {
-	return fmt.Sprintf("http://127.0.0.1:%d/next/#token=%s", port, token)
+	return fmt.Sprintf("http://127.0.0.1:%d/#token=%s", port, token)
 }

@@ -71,10 +71,10 @@ async function openHarness(t, { theme = "dark", host = true, query = "" } = {}) 
   const page = await t.open("#/", {
     theme,
     host,
-    path: "/next/parts-net-panel.html",
+    path: "/parts-net-panel.html",
     query,
     setup: async ctx => {
-      await ctx.route("**/next/parts-net-panel.html*", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
+      await ctx.route("**/parts-net-panel.html*", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
     },
   });
   await page.waitForFunction(() => !!window.NP);
@@ -237,9 +237,9 @@ module.exports = {
     await t.state({ stage3: { lanIps: ["192.168.1.23"], vlans: [] } });
     const page = await openHarness(t, { query: "?router=1" });
 
-    // 验证路由按 export const styles 自动注入了 /next/styles/parts/net-panel.css
-    const hasSheet = await page.evaluate(() => [...document.querySelectorAll('link[rel="stylesheet"]')].some(l => l.href.endsWith("/next/styles/parts/net-panel.css")));
-    t.ok(hasSheet, "router 应加载 /next/styles/parts/net-panel.css");
+    // 验证路由按 export const styles 自动注入了 /styles/parts/net-panel.css
+    const hasSheet = await page.evaluate(() => [...document.querySelectorAll('link[rel="stylesheet"]')].some(l => l.href.endsWith("/styles/parts/net-panel.css")));
+    t.ok(hasSheet, "router 应加载 /styles/parts/net-panel.css");
 
     // 先确认 child ctx 存活期间 window focus 会触发 /api/net/interfaces
     let ifaceReqs = 0;

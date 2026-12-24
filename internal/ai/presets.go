@@ -203,7 +203,7 @@ func (p Preset) matchURL(base string) (AltURL, bool) {
 
 // sameEndpoint http/https、主机、端口和路径都一样。末尾斜杠不算差别，默认端口写不写都一样
 // （https://a.com:443/x 和 https://a.com/x 是同一个；浏览器的 URL 也是这样规范化的）。
-// 前端 next/js/kit/ai-connect.js 的 sameUrl 只用来标出选中的接入点，去掉末尾斜杠后逐字比，不处理默认端口。
+// 前端 ui/js/kit/ai-connect.js 的 sameUrl 只用来标出选中的接入点，去掉末尾斜杠后逐字比，不处理默认端口。
 func sameEndpoint(a, b string) bool {
 	ua, err1 := ParseBaseURL(a)
 	ub, err2 := ParseBaseURL(b)
@@ -240,7 +240,7 @@ func KeyWarning(p Preset, baseURL, key string) string {
 	return best.Note
 }
 
-// sameHost 主机名一样（不分大小写，不看协议、端口和路径）。前端 next/js/kit/ai-connect.js 填 Key 时按前缀换接入点
+// sameHost 主机名一样（不分大小写，不看协议、端口和路径）。前端 ui/js/kit/ai-connect.js 填 Key 时按前缀换接入点
 // （buildEndpoints 的 autoEp），同样只比主机名。
 func sameHost(a, b string) bool {
 	ua, err1 := ParseBaseURL(a)

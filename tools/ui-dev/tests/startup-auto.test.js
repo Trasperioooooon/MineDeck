@@ -37,7 +37,7 @@ module.exports = {
     // 另一台关掉（经它自己的策略接口）：列表刷新以后能拨；拨了进草稿，保存只发 autoStart
     await page.evaluate(() => fetch("/api/instances/" + encodeURIComponent("机械动力整合包") + "/policies", {
       method: "PUT", headers: { "X-Token": "mock", "Content-Type": "application/json" }, body: JSON.stringify({ autoStart: false }) }));
-    await page.evaluate(() => import("/next/js/core/data.js").then(m => m.servers.refresh()));
+    await page.evaluate(() => import("./js/core/data.js").then(m => m.servers.refresh()));
     await t.until(async () => (await sw.getAttribute("aria-disabled")) !== "true", "另一台关掉以后能拨");
     await sw.click();
     await t.until(async () => (await page.locator(".tk .k-sbar-count").textContent()).includes("1 项修改未保存"), "保存条 1 项未保存");
@@ -56,7 +56,7 @@ module.exports = {
 
     // 已经开着的照常能关（另一台又开了、端口相同也一样）
     await t.state({ inst: { name: "机械动力整合包", autoStart: true } });
-    await page.evaluate(() => import("/next/js/core/data.js").then(m => m.servers.refresh()));
+    await page.evaluate(() => import("./js/core/data.js").then(m => m.servers.refresh()));
     await page.waitForTimeout(150);
     t.ok((await sw.getAttribute("aria-disabled")) !== "true", "开着的不拦");
     await sw.click();
