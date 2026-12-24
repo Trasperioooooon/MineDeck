@@ -6,7 +6,7 @@
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">설치 과정과 사전 환경 구성 없이 단일 파일로 실행하는 Minecraft: Java Edition 서버 배포·관리 도구</p>
+<p align="center">Windows와 Linux용 Minecraft: Java Edition 서버 배포·관리 도구</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="최신 정식 버전" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>
@@ -21,7 +21,7 @@
   <a href="https://minedeck.cn/en/docs/">문서 센터 (영어)</a>
 </p>
 
-MineDeck은 Windows용 포터블 Minecraft: Java Edition 로컬 서버 배포 및 관리 도구입니다. 단일 실행 파일 `MineDeck.exe` 하나로 Java 런타임과 서버 코어 자동 설치, 모드팩·월드 가져오기, 터널링, 오프라인 오류 진단, 선택형 AI 보조 기능까지 통합 관리할 수 있습니다.
+MineDeck v3.5.0은 Java 런타임과 서버 코어 자동 설치, 모드팩·월드 가져오기, 터널링, 오프라인 시작 오류 진단을 지원합니다. AI 보조 기능은 선택 사항입니다.
 
 > **UI 언어 안내**: 현재 프로그램 인터페이스는 **중국어 간체만 지원**합니다.
 
@@ -29,30 +29,37 @@ MineDeck은 Windows용 포터블 Minecraft: Java Edition 로컬 서버 배포 �
 
 ## 핵심 특징
 
-- **단일 실행 파일, 사전 설치 불필요**: 설치 프로그램이나 별도의 Java 설치 없이 빈 폴더에 `MineDeck.exe`만 넣어 바로 실행합니다. 데이터는 실행 폴더 안에 보관되며 시스템 환경 변수를 건드리지 않습니다.
-- **12종 서버 코어 및 Java 자동 구성**: Vanilla, Paper, Purpur, Leaves, Folia, Fabric, NeoForge, Forge, Mohist, Taiyitist(구 Banner), Velocity, Waterfall을 지원하며(Minecraft 1.12.2~최신 정식 버전, 26.x 포함) 버전에 맞는 포터블 Java를 자동으로 준비합니다.
+- **Windows 버전**은 `MineDeck.exe`를 별도 설치 없이 바로 실행할 수 있습니다. **Linux 버전**은 그래픽 화면 없이 systemd 서비스로 실행되며 브라우저에서 관리합니다. 두 버전 모두 Java를 미리 설치할 필요가 없습니다.
+- **12종 서버 코어 및 Java 자동 구성**: Vanilla, Paper, Purpur, Leaves, Folia, Fabric, NeoForge, Forge, Mohist, Taiyitist(구 Banner), Velocity, Waterfall을 지원하며(Minecraft 1.12.2~최신 정식 버전, 26.x 포함) 버전에 맞는 포터블 Java를 자동으로 준비합니다. 자동 모드에서는 Java를 내려받기 전에 각 다운로드 경로의 속도를 측정합니다.
 - **모드팩·월드 가져오기 및 기기 간 이전**: Modrinth·CurseForge 모드팩과 서버팩 가져오기, 기존 월드로 서버 생성 및 월드 교체, 로컬 기존 서버 가져오기, `.mdpack` 패키지를 통한 타 PC 이전을 지원합니다.
-- **일상 운영과 자동 복구**: 색상 콘솔, `server.properties` 및 프록시 설정 편집, 온라인 월드 백업, 예약 작업, 충돌 시 자동 재시작 기능을 기본 제공합니다.
+- **일상 운영과 자동 복구**: 색상 콘솔, `server.properties` 및 프록시 설정 편집, 서버 파일 관리, 온라인 월드 백업, 예약 작업, 충돌 시 자동 재시작 기능을 기본 제공합니다. 백업을 복원할 때는 월드만 교체합니다. Windows 종료 시에는 먼저 월드를 저장하고 서버를 중지합니다.
 - **터널링과 원격 관리**: OpenFrp, SakuraFrp, 사용자 지정 `frps` 터널을 내장 관리하며 LAN 브로드캐스트, 비밀번호로 보호되는 LAN 웹 관리, 로컬 HTTP API와 웹훅을 지원합니다.
-- **오프라인 진단과 선택형 BYOK AI**: AI 설정 없이도 13가지 주요 구동 오류를 로컬에서 진단합니다. 본인의 API 키나 로컬 Ollama를 연동할 때만 AI 어시스턴트, 인게임 `@AI`, AI 컴패니언, MCP 인터페이스가 활성화됩니다.
+- **클라우드 서버와 모바일 관리** — Windows 앱에서 관리 URL과 접속 비밀번호 또는 SSH 터널로 원격 Linux 서버의 MineDeck에 연결합니다. 스마트폰이나 태블릿의 좁은 화면에서는 관리 페이지가 한 열로 표시됩니다.
+- **오프라인 진단과 선택형 AI** — 13가지 주요 시작 오류를 로컬에서 진단합니다. AI 설정에서 여러 제공업체를 등록하고 전환할 수 있으며, AI 어시스턴트에서 서버와 모델을 선택합니다. 인게임 `@AI`와 AI 컴패니언도 같은 제공업체를 사용합니다.
+- **외부 AI 도구**는 MCP를 통해 각 도구의 모델을 사용합니다. Windows에서는 지원되는 도구에 클릭 한 번으로 MineDeck을 추가할 수 있습니다.
+- **소식**(`资讯`)에서 서버용 모드와 플러그인 소개, 주제별 추천, 서버 구축 가이드를 검색할 수 있습니다.
+- **익명화된 장애 보고서와 피드백**은 내용을 확인한 뒤 앱에서 직접 제출할 수 있습니다. GitHub 계정은 필요하지 않습니다.
 
 ## 다운로드 및 빠른 시작
 
-1. [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases/latest)에서 정식 버전(`Latest`)의 `MineDeck.exe`를 내려받아 전용 빈 폴더에 넣습니다.
-2. `MineDeck.exe`를 실행합니다. 상용 코드 서명이 없어 Windows SmartScreen 경고가 뜨면 **추가 정보 → 실행**을 선택하거나 소스 코드에서 직접 빌드하세요.
-3. **새 서버 만들기**(`新建服务器`)에서 서버 코어, Minecraft 버전, 빌드를 고르고 Minecraft EULA에 동의해 생성합니다. Java와 코어 설치가 끝나면 **시작**(`启动`)을 눌러 서버를 엽니다.
-4. 같은 LAN에서는 `호스트 LAN IP:포트`로 접속할 수 있으며, 외부 접속은 마법사 마지막 단계나 서버 상세 화면의 **멀티플레이**(`联机`) 탭에서 터널을 설정해 공개 주소를 공유하면 됩니다.
+[GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases/latest)에서 운영체제에 맞는 파일을 내려받습니다.
+
+- **Windows**에서는 `MineDeck.exe`를 전용 빈 폴더에 넣고 실행합니다. 상용 코드 서명이 없어 Windows SmartScreen 경고가 뜨면 **추가 정보 → 실행**을 선택하거나 소스 코드에서 직접 빌드하세요.
+- **Linux**에서는 시스템 아키텍처에 맞는 압축 파일의 SHA-256을 확인합니다. 압축을 푼 폴더에서 `sudo bash install.sh`, `sudo minedeck setup`, `sudo systemctl restart minedeck`을 차례로 실행하고 브라우저에서 관리 페이지를 엽니다. 접속 및 업데이트 방법은 [설치 안내서](https://minedeck.cn/docs/getting-started/linux-install/)(중국어 간체)를 참조하세요.
+
+1. **새 서버 만들기**(`新建服务器`)에서 서버 코어, Minecraft 버전, 빌드를 고르고 Minecraft EULA에 동의해 생성합니다. Java와 코어 설치가 끝나면 **시작**(`启动`)을 눌러 서버를 엽니다.
+2. 같은 LAN에서는 `호스트 LAN IP:포트`로 접속할 수 있으며, 외부 접속은 마법사 마지막 단계나 서버 상세 화면의 **멀티플레이**(`联机`) 탭에서 터널을 설정해 공개 주소를 공유하면 됩니다.
 
 ## 시스템 요구 사항
 
-- **운영체제**: Windows 10 / 11 (64비트, 정식 버전 기준). 음악 공유의 앱별 오디오 캡처는 Windows 11이 필요하며, Windows 10에서는 시스템 전체 오디오 캡처만 지원합니다.
-- **실행 환경**: Java 사전 설치 불필요. 데스크톱 창은 Microsoft Edge WebView2를 사용하며, 미설치 시 기본 브라우저로 자동 전환됩니다.
+- **지원 운영체제**는 Windows 10 / 11(64비트)과 systemd를 사용하는 Debian / Ubuntu(`amd64` / `arm64`)입니다. 음악 공유는 Windows에서만 지원합니다. Windows 11에서는 앱별 오디오를, Windows 10에서는 시스템 전체 오디오만 캡처할 수 있습니다.
+- **실행 환경**: Java 사전 설치 불필요. Windows 버전은 Microsoft Edge WebView2를 사용하며, 미설치 시 기본 브라우저로 자동 전환됩니다.
 - **인터페이스 언어**: 중국어 간체 전용.
-- **네트워크 및 선택형 키**: 서버 및 런타임 다운로드에 인터넷 연결이 필요합니다. CurseForge 모드 자동 다운로드에는 CurseForge API 키가, AI 기능에는 제공업체 API 키 또는 로컬 Ollama가 필요합니다.
+- **네트워크 및 선택형 키**: 서버 및 런타임 다운로드에 인터넷 연결이 필요합니다. CurseForge 모드 자동 다운로드에는 CurseForge API 키가, 내장 AI 기능에는 제공업체 API 키 또는 로컬 Ollama가 필요합니다. Linux 버전은 기본적으로 로컬 AI 서비스에 대한 연결을 차단합니다.
 
 ## 문서 및 링크
 
-- **전체 README**: [English](README.md) / [简体中文](README_ZH.md) (상세 기능, 소스 빌드 방법, 베타 미리보기 포함)
+- **전체 README**: [English](README.md) / [简体中文](README_ZH.md) (상세 기능, 소스 빌드 방법 포함)
 - **공식 문서 센터**: [minedeck.cn/en/docs/](https://minedeck.cn/en/docs/) (영어) / [minedeck.cn/docs/](https://minedeck.cn/docs/) (중국어 간체)
 - **릴리스 페이지**: [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases) (정식 `Latest` 및 테스트용 `Pre-release`)
 - **이슈 제보**: [GitHub Issues](https://github.com/Trasperioooooon/MineDeck/issues) (API 키, 토큰 등 민감한 정보는 절대 공개하지 마세요)

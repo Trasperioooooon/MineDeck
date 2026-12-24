@@ -5,8 +5,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MineDeck · One-click Minecraft server launcher for Windows</title>
-<meta name="description" content="MineDeck is a Minecraft (Java Edition) server tool for Windows. One exe file downloads Java and the server software and manages servers in a window. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in. The AI server assistant, in-game AI, AI companions and music sharing are optional and use your own API key. The interface is Chinese only for now.">
+<title>MineDeck · One-click Minecraft server launcher for Windows and Linux</title>
+<meta name="description" content="MineDeck is a Minecraft (Java Edition) server tool for Windows and Linux. It downloads Java and the server software automatically. Manage servers in the Windows app or in a browser on Linux. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in. The optional AI assistant, in-game AI and AI companions use your own API key or local Ollama. Music sharing is available on Windows. The interface is Chinese only for now.">
 <link rel="canonical" href="https://trasperioooooon.github.io/MineDeck/en/">
 <link rel="alternate" hreflang="zh-CN" href="https://trasperioooooon.github.io/MineDeck/">
 <link rel="alternate" hreflang="zh" href="https://trasperioooooon.github.io/MineDeck/">
@@ -21,8 +21,8 @@
 <link rel="stylesheet" href="../style.css">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="MineDeck">
-<meta property="og:title" content="MineDeck · One-click Minecraft server launcher for Windows">
-<meta property="og:description" content="One exe file downloads Java and the server software. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in. The AI server assistant, in-game AI, AI companions and music sharing are optional.">
+<meta property="og:title" content="MineDeck · One-click Minecraft server launcher for Windows and Linux">
+<meta property="og:description" content="MineDeck downloads Java and the server software on Windows and Linux. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in. The AI assistant, in-game AI and AI companions are optional. Music sharing is available on Windows.">
 <meta property="og:url" content="https://trasperioooooon.github.io/MineDeck/en/">
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="zh_CN">
@@ -30,24 +30,24 @@
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="MineDeck: a Minecraft server tool for Windows, with an AI server assistant, in-game AI, AI companions and music sharing">
+<meta property="og:image:alt" content="MineDeck: a Minecraft server tool for Windows and Linux, with an AI assistant, in-game AI, AI companions and music sharing on Windows">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="MineDeck · One-click Minecraft server launcher for Windows">
-<meta name="twitter:description" content="One exe file downloads Java and the server software. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in. The AI server assistant, in-game AI, AI companions and music sharing are optional.">
+<meta name="twitter:title" content="MineDeck · One-click Minecraft server launcher for Windows and Linux">
+<meta name="twitter:description" content="MineDeck downloads Java and the server software on Windows and Linux. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in. The AI assistant, in-game AI and AI companions are optional. Music sharing is available on Windows.">
 <meta name="twitter:image" content="https://trasperioooooon.github.io/MineDeck/images/social-preview.png">
-<meta name="twitter:image:alt" content="MineDeck: a Minecraft server tool for Windows, with an AI server assistant, in-game AI, AI companions and music sharing">
+<meta name="twitter:image:alt" content="MineDeck: a Minecraft server tool for Windows and Linux, with an AI assistant, in-game AI, AI companions and music sharing on Windows">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "@id": "https://trasperioooooon.github.io/MineDeck/#app",
   "name": "MineDeck",
-  "description": "MineDeck is a Minecraft (Java Edition) server tool for Windows. One exe file downloads Java and the server software and manages servers in a window. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in. The AI server assistant, in-game AI, AI companions and music sharing are optional and use your own API key. The interface is Chinese only for now.",
+  "description": "MineDeck is a Minecraft (Java Edition) server tool for Windows and Linux. It downloads Java and the server software automatically. Manage servers in the Windows app or in a browser on Linux. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in. The optional AI assistant, in-game AI and AI companions use your own API key or local Ollama. Music sharing is available on Windows. The interface is Chinese only for now.",
   "url": "https://trasperioooooon.github.io/MineDeck/",
   "sameAs": "https://github.com/Trasperioooooon/MineDeck",
   "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "Windows 10, Windows 11",
-  "softwareVersion": "3.3.5",
+  "operatingSystem": "Windows 10, Windows 11, Linux (Debian, Ubuntu)",
+  "softwareVersion": "3.5.0",
   "downloadUrl": "https://github.com/Trasperioooooon/MineDeck/releases",
   "license": "https://github.com/Trasperioooooon/MineDeck/blob/main/LICENSE",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -83,14 +83,14 @@
 <section class="hero" aria-labelledby="hero-title">
   <div class="wrap">
     <div class="hero-text">
-      <p class="eyebrow">v3.3.5<span class="sep" aria-hidden="true">·</span>Windows 10 / 11<span class="sep" aria-hidden="true">·</span>AGPL-3.0 licensed</p>
-      <h1 id="hero-title"><span class="name"><img class="hero-icon" src="../images/icon-256.png" width="84" height="84" alt="">MineDeck</span> <span class="tagline">One-click Minecraft server launcher for Windows</span></h1>
-      <p class="lead">One file, <code>MineDeck.exe</code>, about 23 MB. It downloads Java and the server software and manages servers in a window. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in, so friends who are not on the same network can join.</p>
+      <p class="eyebrow">v3.5.0<span class="sep" aria-hidden="true">·</span>Windows 10 / 11 and Linux<span class="sep" aria-hidden="true">·</span>AGPL-3.0 licensed</p>
+      <h1 id="hero-title"><span class="name"><img class="hero-icon" src="../images/icon-256.png" width="84" height="84" alt="">MineDeck</span> <span class="tagline">One-click Minecraft server launcher for Windows and Linux</span></h1>
+      <p class="lead">On Windows, run a single file, <code>MineDeck.exe</code> (about 27.7 MB). On Linux, manage the headless systemd service from a browser. Both versions download Java and the server software automatically. Modpacks can be imported directly. SakuraFrp and OpenFrp are built in, so friends who are not on the same network can join.</p>
       <p class="note"><span class="lamp" aria-hidden="true"></span><span><strong>The app's interface is Chinese only for now.</strong> Below, Chinese labels from the app are given with a translation.</span></p>
       <div class="chips">
         <span class="label" id="opt-label">Optional:</span>
         <ul aria-labelledby="opt-label">
-          <li class="chip">AI server assistant</li>
+          <li class="chip">AI assistant</li>
           <li class="chip">In-game AI</li>
           <li class="chip">AI companions</li>
           <li class="chip">Music sharing</li>
@@ -100,7 +100,7 @@
         <a class="btn primary" href="https://github.com/Trasperioooooon/MineDeck/releases"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M4.7 6.8 8 10l3.3-3.2M3 13h10"/></svg>Download</a>
         <a class="btn" href="https://github.com/Trasperioooooon/MineDeck"><svg class="ico solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>GitHub</a>
       </div>
-      <p class="hint">On the releases page, download <code>MineDeck.exe</code>, put it in its own folder and double-click it.</p>
+      <p class="hint">On the releases page, choose <code>MineDeck.exe</code> for Windows or the Linux archive for your architecture.</p>
     </div>
     <div class="hero-shot">
       <img src="../images/01-servers.png" width="1440" height="900" fetchpriority="high" alt="MineDeck main window (Chinese interface): the Minecraft server list, showing each server's type, version, status, online players and start button">
@@ -112,26 +112,26 @@
   <div class="wrap">
     <div class="sec-head">
       <p class="eyebrow">Three steps</p>
-      <h2 id="start-title">Pick a version and click create. The rest of the steps run on their own</h2>
+      <h2 id="start-title">Pick a version and click Create server. The rest of the steps run on their own</h2>
     </div>
     <ol class="steps">
       <li class="step card">
         <span class="sn" aria-hidden="true">1</span>
         <h3>Download</h3>
-        <p>Get <code>MineDeck.exe</code> from the releases page and put it in its own folder. Servers, the downloaded Java and the cache all stay in that folder, next to the program.</p>
+        <p>On Windows, get <code>MineDeck.exe</code> from the releases page and put it in its own folder. On Linux, verify the SHA-256 checksum and extract the archive. Run sudo bash install.sh, then sudo minedeck setup, then sudo systemctl restart minedeck.</p>
       </li>
       <li class="step card">
         <span class="sn" aria-hidden="true">2</span>
         <h3>Create a server</h3>
-        <p>Double-click it, then <span lang="zh-CN">新建服务器</span> (New server) → pick a server type → a version → a build → accept the EULA → create.</p>
+        <p>On Windows, double-click the file. For a Linux server, open the management page in your browser. The default local-only mode supports remote access via SSH port forwarding. Click <span lang="zh-CN">新建服务器</span> (New server) → pick a server type → a version → a build → accept the EULA → 创建服务器 (Create server).</p>
       </li>
       <li class="step card">
         <span class="sn" aria-hidden="true">3</span>
         <h3>Start it and invite friends</h3>
-        <p>Click <span lang="zh-CN">▶ 启动</span> (Start). When the console shows <code>Done (...)!</code>, the server is up. Friends on the same LAN connect to <code>your-LAN-IP:port</code>. Friends who are not on the same network add a tunnel on the <span lang="zh-CN">内网穿透</span> (tunnels) page, and you send them the public address.</p>
+        <p>Click <span lang="zh-CN">启动</span> (Start). When the console shows <code>Done (...)!</code>, the server is up. Friends on the same LAN connect to <code>your-LAN-IP:port</code>. For friends on other networks, create a tunnel in the server's <span lang="zh-CN">联机</span> (Online) tab and share the public address.</p>
       </li>
     </ol>
-    <p class="flow">After you click create, these steps finish on their own: <b>download Java for that game version</b>, <b>download the server</b>, <b>run the installer</b>, <b>accept the EULA</b>, <b>write the config and start script</b>. Downloads of Java and the server try mirrors in China first (BMCLAPI and Tsinghua TUNA). If a mirror is unavailable, MineDeck uses the official source.</p>
+    <p class="flow">When you click Create server, MineDeck automatically <b>prepares the right Java version</b>, <b>downloads the server</b>, <b>runs the installer</b>, <b>records your acceptance of the EULA</b> and <b>writes the config and start script</b>. In automatic mode, MineDeck tests available sources before downloading Java and the server software and prefers faster connections.</p>
   </div>
 </section>
 
@@ -140,15 +140,15 @@
     <div class="sec-head">
       <p class="eyebrow">Features</p>
       <h2 id="features-title">Hosting, troubleshooting and playing with friends, plus optional AI</h2>
-      <p>AI features are optional. To use them, enter your own API key and set them up under <span lang="zh-CN">设置 → AI（可选）</span> (Settings → AI). If you don't set up AI, MineDeck does not connect to any AI service, and hosting works as before.</p>
+      <p>AI features are optional. To use them, select 连接服务商 (Connect provider) under <span lang="zh-CN">设置 → AI（可选）→ 服务商</span> (Settings → AI (optional) → Providers). Use your own API key or a local Ollama instance. If you don't set up AI, MineDeck does not connect to any AI service, and hosting works as before.</p>
     </div>
     <div class="features">
       <article class="feature">
         <div class="f-text">
-          <p class="eyebrow">AI server assistant</p>
+          <p class="eyebrow">AI assistant</p>
           <h3>Checks the logs and configs first, and asks before changing anything</h3>
           <p>Open the assistant (<span lang="zh-CN">AI 助手</span>) from the bottom navigation. Ask why your server won't start, and it reads the logs, configs and crash reports before it answers.</p>
-          <p>To change a config, switch Java or restart the server, a confirmation card appears first and runs only after you click it. Paths on this PC, LAN addresses and keys are removed before anything is sent. You can always see the exact text that was sent.</p>
+          <p>To change a config, switch Java or restart the server, click 确认执行 (Confirm) on the card that appears in place of the input box. MineDeck redacts recognized local paths, LAN addresses and keys before sending text. You can always see the exact text that was sent.</p>
         </div>
         <a class="shot" href="../images/03-assistant.png"><img src="../images/03-assistant.png" width="1440" height="900" loading="lazy" decoding="async" alt="AI assistant panel (Chinese interface): after reading server.properties, the AI proposes changing max players from 20 to 10 with a confirmation card"></a>
       </article>
@@ -166,7 +166,7 @@
           <p class="eyebrow">In-game AI</p>
           <h3>Players ask @AI in chat</h3>
           <p>Players say <code>@AI</code> and then a question. Replies are visible to everyone by default. Options can go in front of the question. <code>/私</code> replies only to the asker. <code>/问</code> only answers and does not run commands. <code>/额度</code> shows how many questions are left today. <code>/帮助</code> shows how to use it.</p>
-          <p>Players you tick in the panel can have the AI run allowlisted commands. Each command's arguments are checked against the allowed form. Commands such as <code>op</code> and <code>execute</code> are not run. You can also turn on the server whitelist in the panel.</p>
+          <p>Players you select under 扩展 → 游戏内 AI (Extensions → In-game AI) can have the AI run allowlisted commands. Each command's arguments are checked against the allowed form. Commands such as <code>op</code> and <code>execute</code> are not run. You can also click 开启白名单 (Enable whitelist) there.</p>
         </div>
         <a class="shot" href="../images/04-gameai-log.png"><img src="../images/04-gameai-log.png" width="1440" height="900" loading="lazy" decoding="async" alt="In-game AI questions and command log (Chinese interface): weather clear was run, op was refused"></a>
       </article>
@@ -177,26 +177,26 @@
           <p>You can add AI companions on NeoForge 1.21.1 or Forge 1.20.1 servers. In chat, say <span lang="zh-CN">「@伙伴名 跟着我」</span> (follow me), <span lang="zh-CN">「砍 10 个橡木原木」</span> (chop 10 oak logs) or <span lang="zh-CN">「打附近的僵尸」</span> (fight the zombies nearby), and the companion does it.</p>
           <p>You can set areas it must not dig, and mobs it must not attack. Friends only need one companion mod on the client.</p>
         </div>
-        <a class="shot" href="../images/05-companion.png"><img src="../images/05-companion.png" width="1440" height="900" loading="lazy" decoding="async" alt="Companions tab (Chinese interface): connected to the companion mod; one companion is collecting oak logs, the other is idle; two no-dig zones"></a>
+        <a class="shot" href="../images/05-companion.png"><img src="../images/05-companion.png" width="1440" height="900" loading="lazy" decoding="async" alt="Extensions → AI companions (Chinese interface): connected to the companion mod; one companion is collecting oak logs, the other is idle; two no-dig zones"></a>
       </article>
       <article class="feature">
         <div class="f-text">
           <p class="eyebrow">Music sharing</p>
           <h3>Play the host's music to everyone on the server</h3>
-          <p>Stream the sound of a music player on the host's PC to everyone on the server through Simple Voice Chat; each player can turn it down or mute it in their voice settings.</p>
-          <p>On Windows 11 it can record only the music program you pick, without game sound or voice chat. The bridge mod is included in MineDeck. Install it on the music sharing page.</p>
+          <p>On Windows, stream the host's music player to everyone on the server through Simple Voice Chat. Each player can turn it down or mute it in their voice settings.</p>
+          <p>On Windows 11 it can record only the music program you pick, without game sound or voice chat. The bridge mod is included in MineDeck. Install it under 扩展 → 音乐共享 (Extensions → Music sharing).</p>
         </div>
-        <a class="shot" href="../images/06-music.png"><img src="../images/06-music.png" width="1440" height="900" loading="lazy" decoding="async" alt="Music sharing tab (Chinese interface): NetEase Cloud Music selected as the source, every checklist item passing"></a>
+        <a class="shot" href="../images/06-music.png"><img src="../images/06-music.png" width="1440" height="900" loading="lazy" decoding="async" alt="Extensions → Music sharing (Chinese interface): NetEase Cloud Music selected as the source, every checklist item passing"></a>
       </article>
       <article class="feature">
         <div class="f-text">
-          <p class="eyebrow">AI setup (optional)</p>
-          <h3>Eight presets: fill in a key and go</h3>
+          <p class="eyebrow">Settings → AI (optional)</p>
+          <h3>Eight presets and multiple saved providers</h3>
           <p>OpenAI-compatible and Claude protocols, with presets for DeepSeek, Qwen, Kimi, Zhipu, Xiaomi MiMo, OpenAI, Claude and Ollama (local), plus a custom address.</p>
-          <p>MineDeck estimates roughly how much each request costs, using public prices. Each feature can have a daily token limit. The key is stored encrypted on this PC and is sent only to the provider you chose, not to anyone else. If you don't set up AI, MineDeck does not connect to any AI service.</p>
-          <p>You can also turn on the MCP interface so Claude Desktop, Cherry Studio and Cursor can connect to MineDeck. Reading status and logs can happen directly. Changing the server still waits until you confirm in MineDeck.</p>
+          <p>MineDeck estimates roughly how much each request costs, using public prices. Set daily token limits for each feature under 用量与权限 (Usage and permissions). Each key is stored separately in encrypted form on the host and sent only to the corresponding provider. If you don't set up AI, MineDeck does not connect to any AI service.</p>
+          <p>You can also enable 允许外部 AI 工具连接 (Allow external AI tools to connect) under 外部 AI 工具 (External AI tools) so Claude Desktop, Cherry Studio and Grok Build (formerly Cursor) can connect via MCP. Reading status and logs can happen directly. Changing the server still waits until you confirm in MineDeck.</p>
         </div>
-        <a class="shot" href="../images/07-settings-ai.png"><img src="../images/07-settings-ai.png" width="1440" height="900" loading="lazy" decoding="async" alt="AI settings (Chinese interface): DeepSeek enabled, the connection test passed and tool calls are supported"></a>
+        <a class="shot" href="../images/07-settings-ai.png"><img src="../images/07-settings-ai.png" width="1440" height="900" loading="lazy" decoding="async" alt="AI (optional) → Providers (Chinese interface): DeepSeek in use, the connection test passed and tool calls are supported"></a>
       </article>
     </div>
   </div>
@@ -212,18 +212,18 @@
     <ul class="grid">
       <li class="card"><h3>12 server types</h3><p>Vanilla. Plugin servers: Paper, Purpur, Leaves, Folia. Mod servers: Fabric, NeoForge, Forge. Mods and plugins together: Mohist, Taiyitist (formerly Banner). Proxies: Velocity, Waterfall.</p></li>
       <li class="card"><h3>Java, without installing it yourself</h3><p>MineDeck picks a Java build for the game version. Common ones are 8, 16, 17, 21 and 25. If this PC already has a suitable Java, it uses that and does not download another. Otherwise it downloads one for MineDeck only. It does not change your system Java settings, and it does not affect a Java you already installed.</p></li>
-      <li class="card"><h3>Downloads and retries</h3><p>Downloads try sources in this order: mirrors in China (BMCLAPI and Tsinghua TUNA), then Adoptium and the official source, then the Java build from Mojang. If one source fails, MineDeck tries the next. It retries up to 3 rounds. After a download it checks that the file is complete.</p></li>
-      <li class="card"><h3>Modpack import</h3><p>Drop in a Modrinth modpack (<code>.mrpack</code>) and MineDeck creates the server. It detects the server type, version and loader, and skips files that belong only on the client. A CurseForge zip can be imported too. You need to fill in your own API key.</p></li>
-      <li class="card"><h3>Adopting an existing server</h3><p>A server you already run can be brought in to be managed with the rest: pick its folder under <span lang="zh-CN">新建服务器 → 接管已有服务器</span> (New server → Adopt an existing server). The server type, version, launch file, memory and port are detected. The files stay where they are, and the old launch script is backed up first.</p></li>
-      <li class="card"><h3>Handover packs</h3><p>While a server is stopped, <span lang="zh-CN">导出交接包</span> (Export handover pack) in its card menu packs it into one <code>.mdpack</code> file for MineDeck on another PC to keep running it. The pack holds the worlds, configs, mods, plugins and player lists. The server software is left out by default and downloaded again on import. Config files go in as they are, so any passwords written in them are handed over too. If you receive a pack, only import it from someone you trust.</p></li>
-      <li class="card"><h3>Starting from an existing map, or swapping maps</h3><p>A downloaded adventure or skyblock map, or your own single-player world, can start a new server under <span lang="zh-CN">新建服务器 → 用已有地图开服</span> (New server → Start from an existing map), or replace the world a server is using under <span lang="zh-CN">世界与备份 → 换地图</span> (World and backups → Change map). You see a preview before anything changes, and a map newer than the server is refused. The world it replaces is kept whole as a restore point, so you can switch back.</p></li>
+      <li class="card"><h3>Downloads and retries</h3><p>In automatic mode, MineDeck compares download speeds across mirrors and Adoptium's official source for the same Java package, then checks the file against Adoptium's SHA-256 checksum. If a transfer stays slow or fails, MineDeck switches sources and can fall back to a Mojang runtime on supported platforms.</p></li>
+      <li class="card"><h3>Import a modpack</h3><p>Under 新建服务器 → 导入整合包 (New server → Import modpack), drop in a Modrinth modpack (<code>.mrpack</code>) and click 导入并创建 (Import and create). MineDeck detects the server type, version and loader, and skips files that belong only on the client. A CurseForge zip can be imported too. You need to fill in your own API key.</p></li>
+      <li class="card"><h3>Adopt a local server</h3><p>To manage a server you already run, specify its folder under <span lang="zh-CN">新建服务器 → 接管本地服</span> (New server → Adopt a local server). The server type, version, launch file, memory and port are detected. MineDeck copies the folder by default. Local users can also choose 在原位置接管 (Adopt in place). On Linux, password-based access only allows copying from the imports folder.</p></li>
+      <li class="card"><h3>Handover packs</h3><p>Stop the server and choose <span lang="zh-CN">更多 → 导出交接包…</span> (More → Export handover pack…) on its details page to create a single <code>.mdpack</code> file for use on another PC. The pack holds the worlds, configs, mods, plugins and player lists. The server software is left out by default and downloaded again on import. Config files go in as they are, so any passwords written in them are handed over too. If you receive a pack, only import it from someone you trust.</p></li>
+      <li class="card"><h3>Import a world save or change maps</h3><p>A downloaded adventure or skyblock map, or your own single-player world, can start a new server under <span lang="zh-CN">新建服务器 → 导入地图存档</span> (New server → Import world save), or replace the world a server is using under <span lang="zh-CN">世界与备份 → 换地图</span> (World and backups → Change map). You see a preview before anything changes, and a map newer than the server is refused. The world it replaces is kept whole as a restore point, so you can switch back.</p></li>
       <li class="card"><h3>Built-in tunnels</h3><p>You can use OpenFrp or SakuraFrp, or fill in your own frps. The frpc client is downloaded for you and can start with the server. The public address can be copied on the page.</p></li>
-      <li class="card"><h3>Backups, restarts and schedules</h3><p>You can back up and restore the world, including while the server is running. After a crash it starts again, waiting 10 seconds, then 30, then 60. After 3 crashes in a row it stops trying and tells you. The count resets after the server has run normally for more than 10 minutes. You can also schedule a daily restart, command or backup.</p></li>
-      <li class="card"><h3>Player management</h3><p>You can see who is online, kick them or make them OP. The whitelist, operator list and ban list can be edited in the window. While the server is stopped, those edits go into the list files. Offline-mode UUIDs are filled in for you.</p></li>
-      <li class="card"><h3>To-install list</h3><p>A server's <span lang="zh-CN">插件</span> (Plugins) or <span lang="zh-CN">模组</span> (Mods) tab lists the most popular Modrinth projects for your server type; mods are also filtered by game version. You can search too. Add what you want to the to-install list (<span lang="zh-CN">待装清单</span>). When you click <span lang="zh-CN">全部安装</span> (Install all), missing required dependencies are listed for you to confirm, then everything is installed together. A jar you downloaded yourself can be added with <span lang="zh-CN">从电脑添加</span> (Add from PC). The new-server wizard also has an optional step for picking mods (<span lang="zh-CN">选模组</span>).</p></li>
-      <li class="card"><h3>All server settings</h3><p>About 60 entries in <code>server.properties</code>, in 7 groups. You can search. Each one has a description, an allowed range, and whether a restart is required. Entries the current game version does not use are hidden.</p></li>
+      <li class="card"><h3>Backups, restarts and schedules</h3><p>You can back up a running server. A restore stops the server first and replaces only the world. With 崩溃自动重启 (Auto-restart on crash) enabled, the server restarts after a crash, waiting 10 seconds, then 30, then 60. It stops after 3 failed attempts. The count resets after the server has run normally for more than 10 minutes. You can also schedule a daily restart, command or backup.</p></li>
+      <li class="card"><h3>Player management</h3><p>You can see who is online, kick them or make them OP. The whitelist, operator list and ban list can be edited under 玩家 (Players). While the server is stopped, those edits go into the list files. Offline-mode UUIDs are filled in for you.</p></li>
+      <li class="card"><h3>To-install list</h3><p>Open 添加 (Add) under <span lang="zh-CN">插件</span> (Plugins), <span lang="zh-CN">模组</span> (Mods) or 插件和模组 (Plugins and mods) to see popular Modrinth projects for your server type. Mods are also filtered by game version. You can search too. Add what you want to the to-install list (<span lang="zh-CN">待装清单</span>). MineDeck adds required dependencies automatically. Review the list and click <span lang="zh-CN">全部安装</span> (Install all). To add your own file, use <span lang="zh-CN">拖入 .jar 文件，或点击选择本地文件</span> (Drop a .jar file or click to select a local file). The wizard also offers <span lang="zh-CN">选择预装模组</span> (Select mods to preinstall) or 选择预装插件 (Select plugins to preinstall).</p></li>
+      <li class="card"><h3>Server settings</h3><p>设置 → 常用 (Settings → Common) organizes 78 <code>server.properties</code> entries into 7 groups. Each has a description, an allowed range and a restart indicator. Entries the current game version does not use are hidden. Search by Chinese name or key under 设置 → 全部配置 (Settings → All settings).</p></li>
       <li class="card"><h3>Console</h3><p>You can switch between GBK and UTF-8, which helps when an old modpack shows garbled text. Warnings and errors are colored. The log can be filtered, and commands have a history. Common commands and online player names can be completed with Tab.</p></li>
-      <li class="card"><h3>Remote management</h3><p>You can turn on LAN access and sign in with a password, including from a phone. There is also a REST API, and webhooks can send events to other programs.</p></li>
+      <li class="card"><h3>Remote management</h3><p>You can enable LAN access under 设置 → 手机远程管理 (Settings → Mobile remote management) and sign in with a password, including from a phone. There is also a REST API, and webhooks can send events to other programs.</p></li>
       <li class="card"><h3>Checks at startup</h3><p>Older versions turn on the official Log4Shell mitigation. When the server starts, MineDeck clears <code>JAVA_HOME</code> and similar variables so it does not pick up a different Java. Downloaded files are checked. The local interface uses a random token so other programs cannot call it freely.</p></li>
     </ul>
   </div>
@@ -256,11 +256,11 @@
       </article>
       <article class="card">
         <h3>Do the AI features cost money? Will MineDeck go online behind my back?</h3>
-        <p>AI is optional. If you don't set up AI, MineDeck does not connect to any AI service. To use it, enter your own API key. The provider you chose charges you directly. MineDeck estimates roughly how much each request costs, and each feature can have a daily usage limit. The key is stored encrypted on this PC. It is sent only to the provider you chose, not to anyone else.</p>
+        <p>AI is optional. If you don't set up AI, MineDeck does not connect to any AI service. If you use your own API key, your provider bills you directly. Local Ollama requires no key. MineDeck estimates roughly how much each request costs, and each feature can have a daily usage limit. Keys are stored encrypted on the host and sent only to the corresponding provider.</p>
       </article>
       <article class="card">
         <h3>Will the AI mess with my server?</h3>
-        <p>The AI will not change your server on its own. Reading logs and configs can happen directly. Before it changes a config, switches Java or restarts the server, it shows a confirmation card, and the change runs only after you confirm. Each step is written to an operation log on this PC (the <code>logs\ops</code> folder). The in-game AI only answers questions by default. Only players you tick can have it run commands, and only allowlisted ones. Commands such as <code>op</code> and <code>execute</code> are not run.</p>
+        <p>The AI will not change your server on its own. Reading logs and configs can happen directly. Before it changes a config, switches Java or restarts the server, it shows a confirmation card, and the change runs only after you click 确认执行 (Confirm). Each step is written to an operation log on the host (the <code>logs/ops</code> folder). The in-game AI only answers questions by default. Only players you tick can have it run commands, and only allowlisted ones. Commands such as <code>op</code> and <code>execute</code> are not run.</p>
       </article>
       <article class="card">
         <h3>What do friends need to install for AI companions and music sharing?</h3>
@@ -271,7 +271,7 @@
       </article>
       <article class="card">
         <h3>Where is my data, and how do I uninstall?</h3>
-        <p>Everything is in the folder that holds the exe; only interface preferences are stored in <code>%LocalAppData%\MineDeck</code>. To uninstall, delete those two folders.</p>
+        <p>On Windows, data stays next to the exe by default, with interface preferences in <code>%LocalAppData%\MineDeck</code>. Disable launch at startup and delete those two folders to uninstall. On Linux, run sudo bash install.sh --uninstall to remove MineDeck and keep servers, backups and settings.</p>
       </article>
       <article class="card">
         <h3>Windows says "Windows protected your PC"?</h3>
@@ -290,17 +290,17 @@
     </div>
     <div class="req">
       <dl class="card">
-        <div><dt><span class="lamp" aria-hidden="true"></span>System</dt><dd>Windows 10 / 11; Windows 11 recommended: music sharing can record a single program on Windows 11, while Windows 10 can only record all system sound.</dd></div>
+        <div><dt><span class="lamp" aria-hidden="true"></span>System</dt><dd>Windows 10 / 11 (64-bit) or Debian / Ubuntu with systemd (amd64, arm64). Music sharing is available on Windows. Windows 11 can capture individual apps. Windows 10 captures all system audio.</dd></div>
         <div><dt><span class="lamp" aria-hidden="true"></span>Language</dt><dd>The interface is Chinese only for now.</dd></div>
-        <div><dt><span class="lamp" aria-hidden="true"></span>Install</dt><dd>Nothing to install. Download one <code>MineDeck.exe</code>, about 23 MB. Data stays in the folder that holds the exe.</dd></div>
+        <div><dt><span class="lamp" aria-hidden="true"></span>Install</dt><dd>On Windows, run <code>MineDeck.exe</code> (about 27.7 MB) without installation. On Linux, extract the archive and run the included install.sh script.</dd></div>
         <div><dt><span class="lamp" aria-hidden="true"></span>Java</dt><dd>Not needed up front: MineDeck downloads a portable Java for each version and uses an installed one when it fits.</dd></div>
-        <div><dt><span class="lamp" aria-hidden="true"></span>Network</dt><dd>A network connection is needed to download Java and the server software. Mirrors in China (BMCLAPI and Tsinghua TUNA) are tried first. If a mirror is unavailable, MineDeck uses the official source.</dd></div>
-        <div><dt><span class="lamp" aria-hidden="true"></span>Window</dt><dd>The window uses WebView2. If this PC does not have WebView2, MineDeck opens in the browser.</dd></div>
-        <div><dt><span class="lamp" aria-hidden="true"></span>AI</dt><dd>Optional, with your own API key; without it, MineDeck doesn't connect to any AI service.</dd></div>
+        <div><dt><span class="lamp" aria-hidden="true"></span>Network</dt><dd>Java and server downloads require a network connection. Mirrors in China include BMCLAPI, Tsinghua TUNA, Nanjing University, Lanzhou University and the Henan Education and Research Network.</dd></div>
+        <div><dt><span class="lamp" aria-hidden="true"></span>Window</dt><dd>The Windows app uses WebView2 or the default browser if WebView2 is missing. Manage the headless Linux service from a browser.</dd></div>
+        <div><dt><span class="lamp" aria-hidden="true"></span>AI</dt><dd>Optional, with your own API key or local Ollama. Linux blocks local AI endpoints by default. MineDeck connects to AI services only after configuration.</dd></div>
       </dl>
       <div class="cta card">
         <h3>Download MineDeck</h3>
-        <p>The host downloads <code>MineDeck.exe</code>. On servers that use AI companions, friends also download the companion mod for that version and put it in their client's <code>mods</code> folder.</p>
+        <p>The host downloads <code>MineDeck.exe</code> for Windows or the appropriate Linux archive. On servers that use AI companions, friends also download the companion mod for that version and put it in their client's <code>mods</code> folder.</p>
         <div class="actions">
           <a class="btn primary" href="https://github.com/Trasperioooooon/MineDeck/releases"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M4.7 6.8 8 10l3.3-3.2M3 13h10"/></svg>Download</a>
           <a class="btn" href="https://github.com/Trasperioooooon/MineDeck"><svg class="ico solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.01 8.01 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A8 8 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>GitHub</a>
@@ -325,7 +325,7 @@
         <li><a href="../" hreflang="zh-CN" lang="zh-CN">中文</a></li>
       </ul>
     </div>
-    <p class="foot-note">MineDeck is open source under the GNU AGPL-3.0. Minecraft is a trademark of Mojang Synergies AB; MineDeck is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.</p>
+    <p class="foot-note">Thanks to BMCLAPI, Tsinghua TUNA, Nanjing University, Lanzhou University and the Henan Education and Research Network for providing mirrors. MineDeck is open source under the GNU AGPL-3.0. Minecraft is a trademark of Mojang Synergies AB; MineDeck is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.</p>
   </div>
 </footer>
 </body>

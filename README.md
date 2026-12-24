@@ -6,7 +6,7 @@ English | [简体中文](README_ZH.md) | [日本語](README_JA.md) | [한국어]
 
 <h1 align="center">MineDeck</h1>
 
-<p align="center">A portable, single-file Minecraft: Java Edition server deployment and management tool with zero prerequisites</p>
+<p align="center">A Minecraft: Java Edition server deployment and management tool for Windows and Linux</p>
 
 <p align="center">
   <a href="https://github.com/Trasperioooooon/MineDeck/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Trasperioooooon/MineDeck"></a>
@@ -21,18 +21,18 @@ English | [简体中文](README_ZH.md) | [日本語](README_JA.md) | [한국어]
   <a href="https://minedeck.cn/en/docs/">Documentation</a>
 </p>
 
-MineDeck is a local server deployment and management tool for Minecraft: Java Edition on Windows. Distributed as a single portable executable (`MineDeck.exe`), it handles Java runtime provisioning, server core installation, modpack and world imports, NAT traversal tunnels, offline startup diagnostics, optional bring-your-own-key AI assistance, and host audio streaming.
+MineDeck v3.5.0 is available as a portable Windows executable (`MineDeck.exe`) and a headless Linux service managed from a browser. It provisions Java and server cores, imports modpacks and worlds, manages NAT traversal tunnels, and diagnoses startup failures offline. AI assistance is optional. The Windows version also supports host music sharing.
 
-> **UI Language Note**: The application interface is currently available in **Simplified Chinese only**. Key on-screen labels below include the original Chinese text in parentheses for reference.
+> **UI Language Note**: The application interface is currently available in **Simplified Chinese only**. Key labels below include the Chinese text for reference.
 
 <p align="center"><img src="docs/images/01-servers.png" width="860" alt="MineDeck server list overview"></p>
 
 ## Why MineDeck
 
-- **Single portable executable, zero prerequisites**: No installer and no pre-installed Java required. Drop `MineDeck.exe` into an empty folder and run; instances, portable runtimes, backups, and settings stay self-contained without altering system environment variables.
+- **Windows and Linux** — Run `MineDeck.exe` from a dedicated folder or install MineDeck as a systemd service on Debian or Ubuntu. Neither platform requires a pre-installed Java runtime.
 - **Automated Java and server core provisioning**: Uses suitable local Java installations or downloads isolated runtimes (Java 8 / 11 / 16 / 17 / 21 / 25), covering 12 server cores from Minecraft 1.12.2 to the latest official release (including 26.x) with checksum verification.
 - **Modpack import, map setup, and `.mdpack` handover**: Import Modrinth, CurseForge, and prebuilt server packs, launch servers from existing worlds, adopt local server folders, or package an instance into a `.mdpack` archive for another PC.
-- **Offline startup diagnostics before AI**: Built-in console analysis identifies 13 common startup failure categories with actionable fixes without internet access or AI configuration. AI features are strictly optional and bring-your-own-key.
+- **Offline startup diagnostics before AI**: Built-in console analysis identifies 13 common startup failure categories with actionable fixes without internet access or AI configuration. The optional AI assistant can use your own API key or a local Ollama instance.
 
 ## Features
 
@@ -42,7 +42,7 @@ Automated setup for mainstream server software and isolated Java runtimes.
 
 - **12 server cores**: Vanilla, Paper, Purpur, Leaves, Folia, Fabric, NeoForge, Forge, Mohist, Taiyitist (formerly Banner), Velocity, and Waterfall, covering Minecraft 1.12.2 to the latest official release (including 26.x), plus an as-is mode for adopting custom servers.
 - **Isolated Java management**: Detects compatible local Java or downloads portable Java 8 / 11 / 16 / 17 / 21 / 25 without modifying system environment variables.
-- **Adaptive multi-source downloads**: Separate routes for cores/Java, mods/plugins, and app updates; auto mode benchmarks candidate sources—including mainland China mirrors and official endpoints—before downloading cores, mods, and updates, switches automatically when a route stalls or fails, and supports resumable checksum-verified transfers as well as an official-only mode.
+- **Adaptive multi-source downloads** — Choose download sources separately for cores and Java, for mods and plugins, and for app updates. In automatic mode, MineDeck tests the speed of available mirrors and official sources before downloading and switches if a transfer fails or stays slow. It supports resumable transfers, checksum verification, and an official-only mode.
 - **Core repair**: One-click core reinstallation when server files are missing or damaged, leaving worlds and settings intact.
 
 ### Modpacks, Worlds, and Migration
@@ -50,40 +50,46 @@ Automated setup for mainstream server software and isolated Java runtimes.
 Bring in modpacks, maps, or existing servers and transfer instances across machines.
 
 - **Modpack and server pack import**: Direct import for Modrinth, CurseForge, and prebuilt server archives, including script-only packs that declare loader metadata.
-- **World import and swapping**: Start a new server from an existing world save or swap an active world while keeping the previous world as a restore point.
-- **Adopt existing servers**: Import local server folders by copy or in-place, with automatic detection of MCDReforged directory layouts.
+- **World import and swapping**: Start a new server from an existing world save or stop a server to replace its world. MineDeck keeps the previous world as a restore point.
+- **Adopt existing servers**: Import local server folders by copying them or managing them in place. MineDeck recognizes MCDReforged directory layouts. Password-based access on Linux allows only copying from the `imports` folder.
 - **Cross-machine handover**: Export and import `.mdpack` handover archives to move stopped servers between MineDeck installations.
 
 ### Daily Operations and Safeguards
 
-Day-to-day server administration, backups, and unattended recovery in one window.
+Manage server files, configuration, backups, and unattended recovery from the same interface.
 
 - **Console and configuration**: Live color-coded console with filtering, Tab completion, and log export; visual `server.properties` editor and direct proxy config editing for Velocity and Waterfall.
+- **Server file management** — Use the Files (`文件`) tab to edit text, upload and download files and folders, work with ZIP archives, and restore recently deleted items.
 - **Players, mods, and plugins**: Online player controls, whitelist/OP/ban management, and a Modrinth staging list with automatic dependency checks and local `.jar` upload.
+- **News** (`资讯`) — Search server-side mods, plugins, themed collections, and hosting guides. Check compatibility with each server before adding projects to its staging list.
 - **Backups and schedules**: Online world backups plus daily or interval scheduled tasks organized in folders with independent scheduled backup retention.
-- **Unattended safeguards**: Crash backoff restarts, auto-start with MineDeck, and system tray operation.
+- **Unattended operation** — Servers can start with MineDeck and restart after a crash with increasing delays. The Windows app can run in the system tray and stops servers before system shutdown, restart, or sign-out.
 
 ### Tunnels and Remote Management
 
 Connect friends across LAN or the internet and manage instances remotely.
 
-- **Built-in NAT traversal**: Integrated OpenFrp, SakuraFrp, and custom `frps` management with automatic `frpc` setup, provider account binding, and server-linked auto-start.
+- **Built-in NAT traversal**: Integrated OpenFrp, SakuraFrp, and custom `frps` management with automatic `frpc` setup and updates, provider account binding, and server-linked start and stop.
 - **One-click remote voice**: Installs Simple Voice Chat and configures a linked UDP voice tunnel for supported mod and plugin servers.
-- **LAN discovery and web access**: Automatic LAN server broadcast alongside password-protected LAN web management.
+- **LAN discovery and web access** — Broadcast servers on the LAN and manage them through a password-protected web interface. Phones and tablets use a single-column layout on narrow screens.
+- **Cloud Servers** (`设置 → 云服务器`) — In the Windows desktop app, choose **URL and access password** (`网址与访问密码`) or **SSH tunnel** (`SSH 通道`) to manage MineDeck on a remote Linux server.
 - **Automation interfaces**: Local HTTP API and event webhooks for external tools and scripts.
 
 ### Local Diagnostics and Optional BYOK AI
 
-Offline startup failure detection out of the box, with strictly optional bring-your-own-key AI.
+Startup diagnostics work offline. MineDeck connects to AI services only after configuration.
 
 - **Offline startup diagnostics**: Identifies 13 common startup failure categories directly in the console with remediation steps, requiring neither internet access nor AI.
-- **Zero-connection default**: Makes no outbound AI connections unless configured; supports OpenAI-compatible and Claude protocols with 8 built-in presets (DeepSeek, Qwen, Kimi, Zhipu, Xiaomi MiMo, OpenAI, Claude, and local Ollama) plus custom endpoints.
-- **AI assistant and in-game tools**: Log-aware assistant drawer with file and image attachments, in-game `@AI` Q&A, AI companions (NeoForge 1.21.1 / Forge 1.20.1), and a local MCP server.
-- **Safety guardrails**: Redacts local paths and credentials before sending, and requires manual confirmation for every write action.
+- **Fault reports** — After a server recovers, review the anonymized report in the console. MineDeck sends it only when you select **Submit** (`提交`).
+- **AI settings** — **Settings → AI (optional)** (`设置 → AI（可选）`) includes Providers (`服务商`), External AI Tools (`外部 AI 工具`), and Usage and Permissions (`用量与权限`). Save multiple providers and switch without re-entering keys. The assistant, in-game AI, and companions share the active provider.
+- **Protocols and presets** — OpenAI-compatible and Claude protocols, custom endpoints, and eight presets (DeepSeek, Qwen, Kimi, Zhipu, Xiaomi MiMo, OpenAI, Claude, and local Ollama).
+- **AI assistant and in-game tools** — Select a server and model below the input box, attach logs or images, and let the assistant check results after background tasks finish. In-game options include `@AI` chat and AI companions (NeoForge 1.21.1 / Forge 1.20.1).
+- **External AI tools** (`外部 AI 工具`) — External tools use their own models through the local MCP server. Windows supports one-click setup for installed copies of Grok Build (formerly Cursor), VS Code, Trae, and Cherry Studio. Other tools can use a command or a configuration snippet.
+- **Privacy and confirmation** — MineDeck redacts recognized paths and credentials before sending text. Server changes proposed by the assistant or external tools require confirmation in MineDeck.
 
 ### Music Sharing and Toolbox
 
-Host audio broadcasting alongside standalone packaging utilities.
+The toolbox includes three packaging utilities. Music sharing is available on Windows.
 
 - **Host music sharing**: Streams host audio to players via Simple Voice Chat on supported servers (NeoForge 1.20.5+, Forge / Mohist 1.20.1+).
 - **Modpack-to-server-pack converter**: Converts client modpacks into server packs by disabling client-only mods, with optional test-launch verification.
@@ -95,35 +101,45 @@ Host audio broadcasting alongside standalone packaging utilities.
 
 For the complete feature breakdown and details, see the [Feature Specification](docs/功能清单.md) (in Chinese) and the [Documentation Center](https://minedeck.cn/en/docs/).
 
-## Beta Preview
-
-Pre-release builds (`v3.5.0-beta.x`) on [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases) preview upcoming capabilities that are not yet part of the stable release: a headless Linux daemon (`amd64` / `arm64` systemd service managed via browser), an in-app server file manager, Windows-side Cloud Servers (`云服务器`) management for connecting to remote Linux MineDeck instances via URL + access password or an SSH tunnel, a narrow-screen layout for phone browsers, a reworked AI foundation (multiple AI providers, redesigned AI settings and AI Assistant, one-click setup for external AI tools), in-app anonymous fault reports and feedback, and a News page with curated introductions to server-side mods and plugins, themed picks, and links to hosting guides. These builds are intended for testing; back up your MineDeck directory before trying them.
-
 ## Quick Start and Installation
 
-Download `MineDeck.exe` (marked `Latest` for the stable release) from the [Official Website](https://minedeck.cn/en/) or [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases).
+Download the stable **v3.5.0** release for your platform from the [official website](https://minedeck.cn/en/) or [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases/latest).
+
+### Windows
 
 1. **Place in a dedicated folder**: Put `MineDeck.exe` in an empty directory. Server instances, portable Java runtimes, backups, and configs are stored there by default; only WebView2 UI preferences are stored under `%LocalAppData%\MineDeck`.
-2. **Launch `MineDeck.exe`**: Because the binary is not commercially code-signed, Windows SmartScreen may show a warning; choose **More info → Run anyway** or build from source. During first-run setup (or later in **Settings → Storage** (`设置 → 存储位置`)), you can also add `MineDeck.exe` and `frpc` folders to Windows Defender exclusions to reduce false positives.
-3. **Create and start a server**: Click **New Server** (`新建服务器`), choose a server core, Minecraft version, and build, accept the Minecraft EULA, and submit. Once Java and the server core finish deploying, click **Start** (`启动`). When the console prints `Done (...)!`, the server is ready.
-4. **Connect players**: Players on the same LAN can join via `host-LAN-IP:port`. For remote players, configure a tunnel in the final wizard step or under the server's **Online** (`联机`) tab, enable **Start with server** (`跟随服务器启动`), and share the public address.
+2. **Launch `MineDeck.exe`**: Because the binary is not commercially code-signed, Windows SmartScreen may show a warning; choose **More info → Run anyway** or build from source. During first-run setup (or later in **Settings → Storage** (`设置 → 存储位置`)), you can also add `MineDeck.exe` and the `frpc` folders to Windows Defender exclusions to reduce false positives.
+
+### Linux
+
+1. Download `minedeck-linux-amd64.tar.gz` or `minedeck-linux-arm64.tar.gz` for your architecture. Verify its SHA-256 checksum, extract it to a dedicated folder, and run `sudo bash install.sh` there.
+2. Run `sudo minedeck setup` to choose an access mode and set a password, then run `sudo systemctl restart minedeck`. For remote access in the default local-only mode, forward the management port over SSH and open the address from `sudo minedeck url` in your browser. See the [Linux installation guide](https://minedeck.cn/docs/getting-started/linux-install/) (in Chinese).
+
+### Create a Server and Connect Players
+
+1. Click **New Server** (`新建服务器`), select a core, Minecraft version, and build, accept the Minecraft EULA, and click **Create Server** (`创建服务器`). Once Java and the server core are ready, click **Start** (`启动`). The console displays `Done (...)!` when the server is ready.
+2. LAN players can join via `host-LAN-IP:port`. On a Linux cloud server with a public address, open the game port and share the **Direct** (`直连`) address under **Online** (`联机`). For a tunnel, configure it in the final wizard step or under **Online**, enable **Start with server** (`跟随服务器启动`), and share its public address.
 
 - **AI companion client mod**: If you enable AI companions on a server, players must download the matching companion mod `.jar` (NeoForge 1.21.1 or Forge 1.20.1) from the same GitHub Release and place it in their client `mods` folder.
-- **Headless mode and standalone scripts**: Each server directory contains an equivalent `run.bat` script. To run MineDeck without a desktop window, execute `MineDeck.exe -nogui` and redirect stderr to a file to obtain the listening URL (default port `27333`) and access token.
-- **Upgrading and uninstalling**: Check for updates in **Settings → About and More** (`设置 → 关于与其他`; `设置 → 更新与关于` in v3.2.x and earlier) and stop all running servers before updating. Upgrading from v2.6.1 or earlier (formerly `AutoMCHUB.exe`) requires manually placing `MineDeck.exe` into the existing directory. To uninstall, disable launch-at-startup in Settings if enabled, then delete the MineDeck directory and `%LocalAppData%\MineDeck`.
+- **Standalone scripts** — Each server folder contains a launch script (`run.bat` on Windows, `run.sh` on Linux). To run the Windows app without a window, use `MineDeck.exe -nogui` and redirect stderr to a file for the listening URL (default port `27333`) and access token.
+
+### Updates and Removal
+
+- **Windows** — Stop all servers, then check for updates in **Settings → About and More** (`设置 → 关于与其他`, called `设置 → 更新与关于` in v3.2.x and earlier). To upgrade from v2.6.1 or earlier (`AutoMCHUB.exe`), manually place `MineDeck.exe` in the existing folder. To uninstall, disable launch at startup if enabled, then delete the program folder and `%LocalAppData%\MineDeck`.
+- **Linux** — Update under **Settings → About and More** (`设置 → 关于与其他`) in the web interface or rerun `sudo bash install.sh` from the new archive. For read-only installations, always use `sudo bash install.sh --readonly-bin`. Running `sudo bash install.sh --uninstall` removes MineDeck and keeps servers, backups, and settings.
 
 ## System Requirements and Notes
 
-- **Operating System**: Windows 10 / 11 (64-bit) for stable releases. Per-process audio capture for music sharing requires Windows 11; Windows 10 supports system-wide audio capture only.
-- **Runtime and Window**: No pre-installed Java is required. The desktop window uses Microsoft Edge WebView2 and automatically falls back to your default browser if WebView2 is not installed.
+- **Operating system** — Windows 10 / 11 (64-bit) or Debian / Ubuntu with systemd (`amd64` / `arm64`). Music sharing requires Windows. Windows 11 supports per-process audio capture and Windows 10 captures system audio only.
+- **Runtime and Window**: No pre-installed Java is required. The Windows desktop app uses Microsoft Edge WebView2 and automatically falls back to your default browser if WebView2 is not installed.
 - **Interface Language**: Simplified Chinese only.
-- **Network and Optional Credentials**: Internet access is needed to download server files and Java runtimes. Automated CurseForge mod downloads require a user-supplied CurseForge API key; AI features require a user-supplied provider API key or a local Ollama instance.
-- **Operational Notes**: Standard backups archive world directories only (excluding mods, plugins, and configuration files). Do not delete the `runtimes` directory containing portable Java runtimes and `frpc`. Allow Windows Firewall access when prompted on first launch so LAN players can connect.
+- **Network and credentials** — Internet access is needed to download server files and Java. Automatic CurseForge mod downloads require a CurseForge API key. Built-in AI features use your provider key or local Ollama. Linux blocks local AI endpoints by default.
+- **Backups and runtimes** — Standard backups contain only world data. Restoring even a full server archive replaces only the world, preserving settings, player lists, mods, and plugins. Keep the `runtimes` folder containing portable Java and `frpc`. On Windows, allow firewall access when prompted so LAN players can connect.
 
 ## Documentation and Support
 
 - **Documentation**: Visit the [Documentation Center](https://minedeck.cn/en/docs/) for setup guides, troubleshooting, and FAQs. In-repository references (in Chinese) include the [Feature Specification](docs/功能清单.md), [Map Import Guide](docs/使用指南/地图导入-使用说明.md), [Handover Receiver Guide](docs/使用指南/接收者上手指南.md), [Local HTTP API Reference](docs/设计与参考/API.md), and [Release Notes](docs/releases/).
-- **Feedback**: Report bugs and feature requests via [GitHub Issues](https://github.com/Trasperioooooon/MineDeck/issues). Never post API keys, MCP tokens, tunnel credentials, or CurseForge keys in public issues.
+- **Feedback** — Review and submit issues in **Settings → About and More → Report an issue** (`设置 → 关于与其他 → 反馈问题`). In-app reports and feedback require no GitHub account. You can also file bugs and feature requests on [GitHub Issues](https://github.com/Trasperioooooon/MineDeck/issues). Never post API keys, MCP tokens, tunnel credentials, or CurseForge keys in public issues.
 - **OpenFrp Attribution**: OpenFrp integration is built on [OpenFrp OPENAPI](https://github.com/ZGIT-Network/OPENFRP-APIDOC). This is a community-developed project; OpenFrp does not provide official technical support beyond node issues (`此项目由社区开发，OpenFrp 官方不负责除节点问题以外的技术支持`).
 
 ### Building from Source
