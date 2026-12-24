@@ -662,6 +662,22 @@ func TestPlanWorldRestoreIgnoresEntryOrder(t *testing.T) {
 	}
 }
 
+// 同一个位置既是文件又是文件夹，不管谁在前都要拒绝。
+func TestPlanWorldRestoreClashInEitherOrder(t *testing.T) {
+	file, inside, folder := [2]string{"world/data", "x"}, [2]string{"world/data/raids.dat", "x"}, [2]string{"world/data/", ""}
+	for _, entries := range [][][2]string{{file, inside}, {inside, file}, {file, folder}, {folder, file}} {
+		zr, err := zip.OpenReader(zipOrdered(t, append([][2]string{{"world/level.dat", "x"}}, entries...)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = planWorldRestore(zr.File, "survival")
+		zr.Close()
+		if err == nil || !strings.Contains(err.Error(), "会还原到同一个位置（survival/data），没有还原") {
+			t.Errorf("%s 在前、%s 在后：应当拒绝：%v", entries[0][0], entries[1][0], err)
+		}
+	}
+}
+
 // Windows 上的 server.properties 可以用反斜杠写世界名（worlds\\main）。包拿到 Linux 上还原时，那边不把反斜杠当分隔符，
 // 认世界和取文件要用同一种算法：只有一边当它是分隔符的话，世界认出来了，文件却一个都取不到。
 func TestPlanWorldRestoreBackslashLevelName(t *testing.T) {
