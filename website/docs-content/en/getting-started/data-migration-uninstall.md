@@ -39,7 +39,7 @@ Only two locations outside the MineDeck folder are used:
 To store future servers or backups on a different drive:
 
 1. On the host PC, open **「设置 → 存储位置」** (Settings → Storage; host-only, blocked on LAN browsers).
-2. Click **「更改…」** (Change…) next to **「服务器存放文件夹」** (Server Storage Folder) or **「备份存放文件夹」** (Backup Storage Folder).
+2. Click the path box of **「服务器存放文件夹」** (Server Storage Folder) or **「备份存放文件夹」** (Backup Storage Folder) and choose the new location; the button to the right of the box restores the default folder.
 
 > [!SHOT]
 > Capture: Settings → Storage screen showing Server Storage Folder, Backup Storage Folder, App Data Folder, Open/Change buttons, and backup retention settings

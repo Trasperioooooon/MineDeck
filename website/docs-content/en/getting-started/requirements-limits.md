@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["requirements", "limits", "Windows", "WebView2", "mirrors", "backups", "updates", "DPAPI"]
-updated: 2026-11-18
+updated: 2026-12-24
 aliases: []
 draft: false
 ---

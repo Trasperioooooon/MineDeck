@@ -56,8 +56,8 @@ Default limits (`0` disables a limit):
 | **Concurrency & queue** | `1 active, up to 3 queued` | Requests beyond the queue cap are rejected |
 
 > [!SHOT]
-> Capture: Bottom of「扩展 → 游戏内 AI」showing「识别测试」and expanded「高级识别」with「填入示例」「识别」and parsed output table
+> Capture: The「识别测试」view of「扩展 → 游戏内 AI」with「高级识别」below it, showing「填入示例」「识别」and parsed output table
 > Recommended size: 1280×720
 
 > [!TIP]
-> If chat-formatting plugins modify log lines so default matching fails, paste a console log line into **「识别测试」** (Pattern Tester) at the bottom of the page and click **「识别」** (Recognize) or **「填入示例」** (Fill Sample) to inspect the auto-detected format (`原版 / Fabric / Quilt`, `Paper / Purpur`, `Forge / NeoForge`, or `自定义正则`). To adjust rules, expand **「高级识别」** (Advanced Recognition) to toggle **「放宽名字规则」** (Relax Name Rules), **「忽略线程名」** (Ignore Thread Name), or set **「自定义正则」** (Custom Regex); testing does not modify saved settings.
+> If chat-formatting plugins modify log lines so default matching fails, switch to the **「识别测试」** (Pattern Tester) view at the top of the page, paste a console log line, and click **「识别」** (Recognize) or **「填入示例」** (Fill Sample) to inspect the auto-detected format (`原版 / Fabric / Quilt`, `Paper / Purpur`, `Forge / NeoForge`, or `自定义正则`). To adjust rules, use **「高级识别」** (Advanced Recognition) below in the same view to toggle **「放宽名字规则」** (Relax Name Rules), **「忽略线程名」** (Ignore Thread Name), or set **「自定义正则」** (Custom Regex); testing does not modify saved settings.

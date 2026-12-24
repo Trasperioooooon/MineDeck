@@ -13,7 +13,7 @@ draft: false
 
 Import a downloaded map, a singleplayer save (a specific folder under `.minecraft\saves\`), or an older server world using two entry points:
 
-- **Create a new server**: Open **「新建服务器 → 导入地图存档」** (New Server → Import Map Save). MineDeck scans the map first and pre-selects the matching Minecraft version and core instead of upgrading to the latest release. On the PC running MineDeck you can also click **「从启动器中查找」** (Find in Launchers) to list singleplayer saves from the official launcher, HMCL, PCL, and similar launchers and pick one directly.
+- **Create a new server**: Open **「新建服务器 → 导入地图存档」** (New Server → Import Map Save). MineDeck scans the map first and pre-selects the version the map was saved in: the same version when the chosen core offers it, otherwise the closest newer version, rather than jumping to the latest release. The core defaults to Paper and can be changed. On the PC running MineDeck you can also click **「从启动器中查找」** (Find in Launchers) to list singleplayer saves from the official launcher, HMCL, PCL, and similar launchers and pick one directly.
 - **Replace an existing server's world save**: Open **「世界与备份 → 换地图」** (World & Backups → Replace World) and, under **「替换当前存档」** (Replace Current Save), drop in a map archive, or type the path of a map folder or ZIP and click **「检测」** (Detect).
 
 > [!NOTE]
