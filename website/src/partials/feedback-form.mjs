@@ -37,17 +37,10 @@ export function feedbackForm(ctx) {
     email: `<button type="button" class="btn" data-channel="email"><span>Email</span></button>`,
     community: `<span class="ch-com"><b>${esc(c.label)}</b> ${esc(c.value || '')}</span>`,
   })[c.type] || '';
-  // 提交方式按有没有 GitHub 账号分两条路。没有账号的那条路走直接提交（endpoint 通道）；
-  // 这个通道还没开时，如实说明还没开通，给复制和下载。开了以后复制和下载放在下面，供人自己留一份。
+  // 送出去的办法写在页面最上面（pages/feedback.mjs），这里只放按钮。直接提交的通道开了以后排在最前
   const chs = publicChannels(cfg);
   const has = (t) => chs.find((c) => c.type === t);
-  const keep = ['copy', 'download'].map(has).filter(Boolean).map(btn).join('');
-  const extra = ['email', 'community'].map(has).filter(Boolean).map(btn).join('');
-  const wayGh = has('github') ? `<div class="card fb-way"><b>${esc(F.wayGh)}</b><p>${esc(F.wayGhP)}</p><div class="cta">${btn(has('github'))}</div><small>${esc(F.githubNote)}</small></div>` : '';
-  const wayNo = has('endpoint')
-    ? `<div class="card fb-way"><b>${esc(F.wayNo)}</b><p>${esc(F.wayNoP)}</p><div class="cta">${btn(has('endpoint'))}${extra}</div></div>`
-    : `<div class="card fb-way"><b>${esc(F.wayNo)}</b><p>${esc(F.wayNoOff)}</p><div class="cta">${keep}${extra}</div></div>`;
-  const submit = `<div class="fb-ways">${wayGh}${wayNo}</div>${has('endpoint') && keep ? `<p class="fb-keep"><span>${esc(F.keep)}</span>${keep}</p>` : ''}`;
+  const submit = `<div class="cta">${['endpoint', 'github', 'copy', 'download', 'email', 'community'].map(has).filter(Boolean).map(btn).join('')}</div>${has('github') ? `<p class="hint">${esc(F.githubNote)}</p>` : ''}`;
   return `<noscript><p class="notice">${esc(F.noJs)} ${extLink(ctx, `https://github.com/${cfg.repo}/issues/new`, 'GitHub Issues')}</p></noscript>
 <form class="form card js-only" id="fb" novalidate autocomplete="off">
  <script type="application/json" id="fb-config">${JSON.stringify(cfgJson).replace(/</g, '\\u003c')}</script>

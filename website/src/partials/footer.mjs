@@ -11,6 +11,7 @@ export function footer(ctx) {
     ? extLink(ctx, `https://beian.mps.gov.cn/#/query/webSearch?code=${cfg.beian.psbCode}`, cfg.beian.psb)
     : esc(L.footer.psbPending || L.footer.pending);
   const link = (n) => n.ext ? extLink(ctx, n.ext(cfg), get(L, n.label))
+    : n.doc ? (ctx.hasDoc(...n.doc) ? `<a href="${ctx.docHref(...n.doc)}">${esc(get(L, n.label))}</a>` : '')
     : n.file ? `<a href="${ctx.root}${n.file}">${esc(get(L, n.label))}</a>`
     : `<a href="${ctx.href(n.route)}${n.hash ? '#' + n.hash : ''}">${esc(get(L, n.label))}</a>`;
   const groups = ctx.footer.map((g) => `<div class="foot-col"><b>${esc(L.footer[g.h])}</b>${g.links.map(link).join('')}</div>`).join('');

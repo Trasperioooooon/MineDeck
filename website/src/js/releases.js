@@ -11,7 +11,10 @@
   }
   function apply(type) {
     entries.forEach(function (e) { e.classList.toggle('is-hidden', !(type === 'all' || e.getAttribute('data-type') === type)); });
-    groups.forEach(function (g) { g.classList.toggle('is-hidden', !g.querySelector('.entry:not(.is-hidden)')); });
+    groups.forEach(function (g) {
+      g.classList.toggle('is-hidden', !g.querySelector('.entry:not(.is-hidden)'));
+      if (type !== 'all') g.open = true; // 筛选时全部展开，不然看不全
+    });
     chips.forEach(function (c) { c.setAttribute('aria-pressed', String(c.getAttribute('data-type') === type)); });
   }
   chips.forEach(function (c) {
@@ -26,9 +29,12 @@
     var id; try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
     var target = id && document.getElementById(id);
     var entry = target && target.closest('.entry');
-    if (!entry || !entry.classList.contains('is-hidden')) return;
-    try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
-    apply('all');
+    if (!entry) return;
+    if (entry.classList.contains('is-hidden')) {
+      try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+      apply('all');
+    }
+    entry.closest('[data-group]').open = true;
     target.scrollIntoView();
   }
   apply(current());

@@ -8,14 +8,14 @@ import { icon } from './svg.mjs';
  *  ext=true：外站（GitHub 等），加 data-ext 和 ↗；构建检查要求所有 GitHub 链接都带 data-ext。
  *  icon='arrow'：下载按钮里的像素箭头，悬停时跳两格（A2）。
  */
-export function button({ href, label, sub, primary, size, pix, ext, cls, icon: ic, raw, ctx }) {
+export function button({ href, label, sub, primary, size, pix, ext, cls, icon: ic, raw, ctx, attrs: more = {} }) {
   const c = ['btn', size, primary && 'primary', ext && 'ext', cls].filter(Boolean).join(' ');
   const text = raw ? label : esc(label);
   const lead = ic ? icon(ic, { cls: 'btn-ico' }) : '';
   const body = sub != null ? `<span${pix ? ' class="pix"' : ''}>${text}</span><small>${esc(sub)}</small>` : `<span${pix ? ' class="pix"' : ''}>${text}</span>`;
   const extA = ext ? ` data-ext rel="noopener"` : '';
   const sr = ext && ctx ? `<span class="sr">${esc(ctx.L.extSr)}</span>` : '';
-  return `<a class="${c}" href="${esc(href)}"${extA}>${lead}${ic ? `<span class="btn-txt">${body}</span>` : body}${sr}</a>`;
+  return `<a class="${c}" href="${esc(href)}"${extA}${attrs(more)}>${lead}${ic ? `<span class="btn-txt">${body}</span>` : body}${sr}</a>`;
 }
 
 /**
@@ -70,6 +70,9 @@ export const cmdBlock = (ctx, text, { label } = {}) =>
 /** 功能卡片（首页 4 张）。图标悬停时有小动画（A3） */
 export const featCard = ({ t, d, icon: ic }, { badge, i = 0 } = {}) =>
   `<div class="card feat"><div class="ico" style="--c:var(--icon-${i % 12})">${icon(ic || 'block', { cls: 'feat-ico' })}</div><h3>${esc(t)}${badge ? ` <span class="badge bt">${esc(badge)}</span>` : ''}</h3><p>${esc(d)}</p></div>`;
+
+/** 搬走的锚点：{ 旧锚点: 新地址 }。core.js 发现网址里带着它们就转过去 */
+export const legacyAnchors = (map) => `<div hidden data-legacy="${esc(JSON.stringify(map))}"></div>`;
 
 /** 页内目录 */
 export const toc = (title, items) => `<nav class="toc card" aria-label="${esc(title)}"><b>${esc(title)}</b><ol>${items.map((it) => `<li><a href="#${esc(it.id)}">${esc(it.text)}</a></li>`).join('')}</ol></nav>`;

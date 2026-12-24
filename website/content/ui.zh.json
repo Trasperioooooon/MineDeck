@@ -8,8 +8,8 @@
   "menu": "菜单",
   "copy": "复制",
   "copied": "已复制",
- "copyCmd": "复制命令",
- "copyFail": "没能复制，请选中文字手动复制",
+  "copyCmd": "复制命令",
+  "copyFail": "没能复制，请选中文字手动复制",
   "phone": {
     "h": "这是一个 Windows 程序",
     "p": "无法在手机上运行，请在 Windows 电脑上打开以下地址下载：",
@@ -225,7 +225,249 @@
     "reportD": "填写表单生成脱敏报告，可通过 GitHub 提交 Issue，或复制、下载报告文本发送。",
     "faqT": "常见问题",
     "faqD": "Java、内网穿透、版本支持、报错排查、AI 费用与 SmartScreen 说明。",
-    "sensitive": "提交问题时请勿附带 API Key、手机远程管理访问密码、MCP 令牌、穿透凭据或 CurseForge Key。"
+    "sensitive": "提交问题时请勿附带 API Key、手机远程管理访问密码、MCP 令牌、穿透凭据或 CurseForge Key。",
+    "start": {
+      "h1": "从建服到朋友进来|都包了",
+      "lead": "在自己的电脑或云服务器上开 Minecraft Java 版服务器。Java 与服务端自动准备，朋友不在同一个网络也能连进来。",
+      "legend": "选择起点",
+      "dlBtn": "下载 Windows 版",
+      "dlSub": "{version} · {size} · 免安装",
+      "linuxBtn": "查看安装命令",
+      "items": [
+        {
+          "id": "new",
+          "art": "grass",
+          "t": "从头开一台",
+          "d": "原版、插件服、模组服",
+          "steps": [
+            {
+              "t": "装上 MineDeck",
+              "d": "单个 exe，放进空文件夹双击打开，不用先装 Java。"
+            },
+            {
+              "t": "选玩法和版本",
+              "d": "在「新建服务器」里选原版、插件或模组，再选游戏版本。",
+              "img": "kinds.png",
+              "alt": "新建向导的第一步：原版、插件、模组、其他四种玩法"
+            },
+            {
+              "t": "启动",
+              "d": "Java 和服务端自动备好。控制台出现 Done，服务器就开好了。",
+              "img": "booting.png",
+              "alt": "服务器卡片：正在加载存档，已用 12 秒"
+            },
+            {
+              "t": "朋友进来",
+              "d": "同一网络发局域网地址；不在同一网络，用内置的内网穿透取得公网地址。",
+              "img": "online.png",
+              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
+            }
+          ]
+        },
+        {
+          "id": "pack",
+          "art": "anvil",
+          "t": "有整合包",
+          "d": "Modrinth、CurseForge、服务端包",
+          "steps": [
+            {
+              "t": "装上 MineDeck",
+              "d": "单个 exe，放进空文件夹双击打开，不用先装 Java。"
+            },
+            {
+              "t": "拖入整合包",
+              "d": "支持 .mrpack、CurseForge 的 zip 和作者给的服务端包，核心与版本自动识别。"
+            },
+            {
+              "t": "启动",
+              "d": "只给客户端用的模组自动跳过，没装上的文件逐项列出。",
+              "img": "booting.png",
+              "alt": "服务器卡片：正在加载存档，已用 12 秒"
+            },
+            {
+              "t": "朋友进来",
+              "d": "把同一个整合包和联机地址发给朋友。",
+              "img": "online.png",
+              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
+            }
+          ]
+        },
+        {
+          "id": "save",
+          "art": "map",
+          "t": "有存档或旧服务器",
+          "d": "单人存档、地图、服务器文件夹",
+          "steps": [
+            {
+              "t": "装上 MineDeck",
+              "d": "单个 exe，放进空文件夹双击打开，不用先装 Java。"
+            },
+            {
+              "t": "选中存档或文件夹",
+              "d": "存档和地图走「导入地图存档」，已有的服务器走「接管本地服」。"
+            },
+            {
+              "t": "启动",
+              "d": "默认复制一份再用，原来的文件夹不动。",
+              "img": "booting.png",
+              "alt": "服务器卡片：正在加载存档，已用 12 秒"
+            },
+            {
+              "t": "朋友进来",
+              "d": "把联机地址发给朋友。",
+              "img": "online.png",
+              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "art": "cloud",
+          "t": "有云服务器",
+          "d": "Debian、Ubuntu",
+          "steps": [
+            {
+              "t": "在服务器上安装",
+              "d": "一段命令完成下载、校验和安装。"
+            },
+            {
+              "t": "设置访问密码",
+              "d": "运行 sudo minedeck setup，选择访问方式。"
+            },
+            {
+              "t": "在浏览器里开服",
+              "d": "管理页和 Windows 版是同一套界面，也能从 Windows 版里管理。",
+              "img": "kinds.png",
+              "alt": "新建向导的第一步：原版、插件、模组、其他四种玩法"
+            },
+            {
+              "t": "朋友进来",
+              "d": "放行游戏端口，把服务器地址发给朋友，不需要内网穿透。",
+              "img": "online.png",
+              "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
+            }
+          ]
+        }
+      ]
+    },
+    "friends": {
+      "h": "朋友进服前核对四项",
+      "p": "把这四项一起发过去，朋友照着就能进来。",
+      "rows": [
+        {
+          "t": "游戏版本",
+          "d": "朋友的游戏版本要和服务器一致。模组服还要装同样的加载器和模组。",
+          "more": "完整的进服清单",
+          "doc": [
+            "networking",
+            "remote-and-friends",
+            "friends-checklist"
+          ]
+        },
+        {
+          "t": "白名单",
+          "d": "开了白名单时，先在「玩家」里加上朋友的游戏名。",
+          "more": "白名单设置",
+          "doc": [
+            "management",
+            "players-whitelist-ban"
+          ]
+        },
+        {
+          "t": "确认进服",
+          "d": "「玩家」里能看到谁在线。连不上时按端口、防火墙和隧道的顺序排查。",
+          "more": "朋友连不上时",
+          "doc": [
+            "troubleshooting",
+            "port-firewall-frpc"
+          ]
+        }
+      ],
+      "address": {
+        "t": "联机地址",
+        "legend": "朋友和服务器的网络",
+        "options": [
+          {
+            "id": "lan",
+            "t": "同一局域网",
+            "d": "在「联机」里复制局域网联机地址，直接发给朋友。",
+            "img": "address-lan.png",
+            "alt": "「联机」页里的局域网联机地址 192.168.1.23:25565，旁边是复制按钮",
+            "more": "局域网联机步骤",
+            "doc": [
+              "networking",
+              "lan-and-ports",
+              "lan-address"
+            ]
+          },
+          {
+            "id": "wan",
+            "t": "不同网络",
+            "d": "先在「联机」里开内网穿透，隧道启动后复制公网联机地址。支持 OpenFrp、樱花穿透和自建 frps。",
+            "img": "address-wan.png",
+            "alt": "「联机」页里的公网联机地址，旁边是复制按钮",
+            "more": "内网穿透步骤",
+            "doc": [
+              "networking",
+              "tunnels-and-accounts"
+            ]
+          }
+        ]
+      }
+    },
+    "diag": {
+      "h": "启动失败时直接写明原因",
+      "p": "缺前置模组、端口被占、Java 不符这类常见问题，由程序自带的规则识别，给出原因和修复步骤。不联网，也不需要 AI。",
+      "more": "按报错原文查",
+      "alt": "控制台顶部的横幅：缺少前置模组 geckolib，下面是修复步骤和原始报错"
+    },
+    "veteran": {
+      "h": "已经在开服",
+      "p": "旧服务器接进来接着用，日常维护在一个窗口里做完。",
+      "items": [
+        {
+          "t": "接管已有服务器",
+          "d": "选中文件夹，自动识别核心、版本和内存。默认复制一份，原文件夹不动。",
+          "doc": [
+            "server-setup",
+            "adopt-and-handover"
+          ]
+        },
+        {
+          "t": "备份和还原",
+          "d": "开服时也能备份存档，可以每天自动做，还原前先留一份。",
+          "doc": [
+            "management",
+            "backups-and-storage"
+          ]
+        },
+        {
+          "t": "定时任务",
+          "d": "定点重启、发命令、存档，崩溃后自动重启。",
+          "doc": [
+            "management",
+            "schedules-and-notify"
+          ]
+        },
+        {
+          "t": "手机远程管理",
+          "d": "同一局域网里用手机打开管理页，启停、看日志、发命令。",
+          "doc": [
+            "networking",
+            "remote-and-friends"
+          ]
+        }
+      ]
+    },
+    "end": {
+      "h": "第一次开服",
+      "p": "从选核心到朋友进来，文档里有每一步的说明。",
+      "download": "下载 MineDeck",
+      "guide": "新建服务器的步骤",
+      "license": "以 GNU AGPL-3.0 开源。",
+      "source": "GitHub 源码",
+      "latest": "最近更新 {tag}"
+    }
   },
   "tzLabel": "北京时间",
   "site": {
@@ -262,7 +504,8 @@
     "disclaimer": "Minecraft 是 Mojang Synergies AB 的商标。MineDeck 与 Mojang Studios、Microsoft 无关。",
     "fonts": "字体：Fusion Pixel、Geist、Geist Mono、Noto Sans SC（SIL OFL 1.1 授权）。",
     "fontLicenses": "字体许可",
-    "dataAsOf": "数据更新于 {date}（北京时间）"
+    "dataAsOf": "数据更新于 {date}（北京时间）",
+    "faq": "常见问题"
   },
   "heat": {
     "aria": "活动热力图：近 {weeks} 周每天的提交数，发布日带描边",
@@ -313,7 +556,11 @@
     "allOnGithub": "在 GitHub 查看全部 Releases",
     "groupMajor": "{v} 系列",
     "filterNoJs": "",
-    "sizeLabel": "大小"
+    "sizeLabel": "大小",
+    "nowStable": "日常开服用这个版本。",
+    "nowBeta": "先体验新功能用这个版本。放在单独的文件夹，已有的服务器先备份。",
+    "nowMore": "下载和更新内容",
+    "groupCount": "{n} 个版本"
   },
   "release": {
     "title": "{tag} · 更新日志 · MineDeck",
@@ -357,8 +604,8 @@
   "download": {
     "title": "下载 · MineDeck",
     "desc": "下载 MineDeck 稳定版与测试版，优先提供国内镜像下载与 SHA-256 校验。",
-    "h": "下载",
-    "lead": "单个 exe，免安装。支持 Windows 10 / 11 64 位。",
+    "h": "下载与安装",
+    "lead": "选好系统，照着往下做。",
     "recommended": "推荐：稳定版",
     "beta": "测试版",
     "betaDiff": "测试版包含尚未合入稳定版的功能，稳定性仍在验证中，具体变更见该版本发布说明。",
@@ -408,7 +655,14 @@
         "运行 `sudo minedeck setup` 选择访问方式并设置访问密码，再运行 `sudo systemctl restart minedeck` 重启服务。",
         "按所选的访问方式放行管理页端口（默认 27333）与游戏端口，然后在浏览器中打开管理页。"
       ],
-      "doc": "完整的安装与设置说明"
+      "doc": "完整的安装与设置说明",
+      "archH": "处理器架构",
+      "cmdAria": "安装命令",
+      "nextH": "装好以后",
+      "next": [
+        "`uname -m` 输出 `x86_64` 选 amd64，输出 `aarch64` 选 arm64。",
+        "Windows 版的「设置 → 云服务器」可以添加这台服务器，在同一个窗口里管理。"
+      ]
     },
     "historyH": "最近的版本",
     "channel": "渠道",
@@ -424,7 +678,66 @@
       "more": "更多信息",
       "run": "仍要运行",
       "dont": "不运行"
-    }
+    },
+    "osLegend": "选择系统",
+    "osWin": "Windows 电脑",
+    "osLinux": "Linux 服务器",
+    "winBtn": "下载 Windows 版",
+    "from": "{source}",
+    "mirrorName": "国内镜像",
+    "altFrom": "从 {source} 下载",
+    "winNeed": "Windows 10 / 11 64 位，免安装，无需预装 Java。",
+    "guardH": "首次打开时的安全提示",
+    "guardP": "程序没有商业代码签名，Windows 会先拦一下。确认文件来自 minedeck.cn 或官方 GitHub，再点「更多信息」和「仍要运行」。",
+    "smartCap": "示意图，以实际弹窗为准。",
+    "unsignedH": "没有签名时怎样确认来源",
+    "unsignedP": "每个版本的 SHA-256 都公布在版本页，和下载到的文件一致，就说明没有被改过。",
+    "avH": "被杀毒软件拦截时",
+    "avP": "MineDeck.exe 和内网穿透用的 frpc 可能被误报。核对 SHA-256 后再加入信任区；隧道启动失败时，报错旁有「加入排除项…」。",
+    "started": "已开始下载。下载完成后，从第 1 步接着做。",
+    "winSteps": [
+      {
+        "t": "放进空文件夹",
+        "d": "新建一个文件夹放 MineDeck.exe，双击打开。服务器、Java 和备份都存在这个文件夹里。"
+      },
+      {
+        "t": "新建服务器",
+        "d": "点底部的「新建服务器」，选玩法和版本，同意 EULA。",
+        "img": "kinds.png",
+        "alt": "新建向导的第一步：原版、插件、模组、其他四种玩法"
+      },
+      {
+        "t": "启动并允许联网",
+        "d": "点「启动」。Windows 防火墙弹窗里选「允许访问」，朋友才连得进来。",
+        "img": "booting.png",
+        "alt": "服务器卡片：正在加载存档，已用 12 秒"
+      },
+      {
+        "t": "把地址发给朋友",
+        "d": "在「联机」里复制地址。同一网络用局域网地址，不同网络先开内网穿透。",
+        "img": "online.png",
+        "alt": "服务器运行中：在线 3 人，下面是可以复制的联机地址"
+      }
+    ],
+    "linuxSteps": [
+      {
+        "t": "安装",
+        "d": "在服务器上运行上面的命令。校验值对不上时会停下，不会安装。"
+      },
+      {
+        "t": "设置访问密码",
+        "d": "运行 `sudo minedeck setup` 选择访问方式，再运行 `sudo systemctl restart minedeck`。"
+      },
+      {
+        "t": "放行端口",
+        "d": "管理页默认 27333，游戏从 25565 起。云服务器还要在控制台的安全组里放行。"
+      },
+      {
+        "t": "打开管理页",
+        "d": "浏览器里新建服务器，步骤和 Windows 版相同。朋友用服务器的地址和端口进服，不需要内网穿透。"
+      }
+    ],
+    "otherH": "其他下载"
   },
   "features": {
     "title": "功能 · MineDeck"
@@ -435,8 +748,8 @@
   "feedback": {
     "title": "反馈 · MineDeck",
     "desc": "提交 MineDeck 的问题、建议或测试反馈。",
-    "h": "提交问题或建议",
-    "lead": "填完会生成一份脱敏的报告。有 GitHub 账号的可以直接开 Issue。",
+    "h": "反馈问题",
+    "lead": "填完会生成一份去掉隐私信息的报告，发到哪里由你决定。",
     "leadDirect": "填完会生成一份脱敏的报告。有 GitHub 账号的可以直接开 Issue；没有账号也可以直接提交给我们。",
     "before": "提交前先看",
     "beforeFaq": "常见问题",
@@ -462,7 +775,7 @@
     "version": "MineDeck 版本",
     "versionHint": "在「设置 → 关于与其他」里看",
     "choose": "请选择",
-  "unsure": "不确定",
+    "unsure": "不确定",
     "os": "系统",
     "osOther": "其他",
     "osBuild": "版本号（可选）",
@@ -503,25 +816,23 @@
     "warn": "请勿填写 API Key、手机远程管理访问密码、MCP 令牌、樱花穿透访问密钥或 CurseForge Key。生成报告时会自动脱敏日志中的用户名、IP 与常见密钥形态，请在预览中核对。",
     "draft": "草稿只保存在你的浏览器里。",
     "clear": "清空",
-  "undo": "撤销清空",
-  "cleared": "已清空。",
-  "restored": "已恢复。",
+    "undo": "撤销清空",
+    "cleared": "已清空。",
+    "restored": "已恢复。",
     "preview": "报告预览",
     "redacted": "已替换 {n} 处，可在预览里检查。",
     "required": "还有没填的：{fields}",
-  "need": "{field}还没填",
-  "needConfirm": "请先确认报告里没有密钥和密码",
-    "submitH": "提交方式",
+    "need": "{field}还没填",
+    "needConfirm": "请先确认报告里没有密钥和密码",
+    "submitH": "送出报告",
     "copyBtn": "复制报告",
     "downloadBtn": "下载为 .md",
     "githubBtn": "在 GitHub 提交 Issue",
     "githubNote": "GitHub 在国内可能打不开。",
     "wayGh": "有 GitHub 账号",
-    "wayGhP": "会打开一条预填好的 Issue。有进展时你能收到通知，别人也能看到。",
-    "wayNo": "没有账号",
+    "wayGhP": "填完点「在 GitHub 提交 Issue」，会打开一条写好的 Issue。有进展时能收到通知。",
+    "wayNo": "没有 GitHub 账号",
     "wayNoP": "直接发送给维护者，无需账号。反馈会定期查阅（整理过程可能使用 AI）；如需回复，请在上方填写联系方式。",
-    "wayNoOff": "直接提交通道暂未开通，请复制或下载报告后通过项目 GitHub 仓库主页或已知联系渠道发送。",
-    "keep": "也可以自己留一份：",
     "githubLong": "日志过长，已复制到剪贴板，请在 Issue 中粘贴。",
     "endpointBtn": "直接提交",
     "sending": "正在发送…",
@@ -536,8 +847,8 @@
       "崩溃报告：服务器文件夹的 crash-reports\\",
       "客户端日志：游戏文件夹的 logs\\latest.log"
     ],
-    "verH": "版本号位置",
-    "verP": "在 MineDeck 中打开「设置 → 关于与其他」。"
+    "wayNoApp": "在 MineDeck 里打开「设置 → 关于与其他」，点「反馈问题」提交，不需要账号。v3.5.0 起提供。",
+    "wayNoMore": "程序里提交的步骤"
   },
   "about": {
     "title": "关于 · MineDeck",
@@ -585,6 +896,7 @@
     "thanks": [
       "字体：Fusion Pixel（像素标题）、Geist、Geist Mono、Noto Sans SC，均为 SIL Open Font License 1.1。",
       "国内镜像服务：BMCLAPI、清华大学 TUNA 镜像站、南京大学镜像站、兰州大学镜像站、河南省教育科研网镜像站。",
+      "OpenFrp 相关能力基于 OpenFrp OPENAPI 实现。此项目由社区开发，OpenFrp 官方不负责除节点问题以外的技术支持。",
       "伙伴模组的第三方说明见仓库 companion/LICENSE-NOTICE.md。"
     ],
     "disclaimerH": "声明"
@@ -700,6 +1012,9 @@
       "tip": "建议",
       "warning": "注意",
       "caution": "警示"
-    }
+    },
+    "startH": "第一次开服",
+    "fixH": "出了问题",
+    "fixMore": "反馈问题"
   }
 }

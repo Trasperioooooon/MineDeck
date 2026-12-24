@@ -40,22 +40,15 @@ export function releaseMeta(ctx, r, { link = true } = {}) {
   return `<div class="meta">${ver}${versionBadge(ctx.L, r)}<time datetime="${esc(r.published_at)}">${esc(r.date_local)} ${esc(ctx.L.tzLabel)}</time>${r.exe ? `<span>${esc(r.exe.size_label)}</span>` : ''}</div>`;
 }
 
-/** 时间线上的摘要卡片（更新日志列表页）：左列日期 + 渠道，右列版本名、摘要、详情 */
+/** 更新日志列表里的一行：左边版本号、渠道和日期，右边一句摘要 */
 export function entry(ctx, r) {
   const { L } = ctx;
+  const href = ctx.href('release', { tag: r.tag });
   return `<article class="entry" id="${esc(r.tag)}" data-type="${r.channel}">
- <div class="av" aria-hidden="true"><img src="${ctx.a('logo-144.png')}" alt="" width="34" height="34"></div>
- <div class="card">
-  ${releaseMeta(ctx, r)}
-  <p class="summary"${zhAttr(ctx, !!r.summary)}>${esc(r.summary || L.log.noNotes)}</p>
-  ${go(ctx.href('release', { tag: r.tag }), L.log.details)}
- </div>
+ <h3><a class="ver" href="${href}">${esc(r.tag)}</a></h3>
+ <p class="entry-meta">${versionBadge(L, r)}<time datetime="${esc(r.published_at)}">${esc(r.day_local)}</time></p>
+ <p class="summary"${zhAttr(ctx, !!r.summary)}>${esc(r.summary || L.log.noNotes)}</p>
 </article>`;
-}
-
-/** 首页 / 下载页的小版本卡 */
-export function miniRelease(ctx, r, label) {
-  return `<div class="card mini-rel"><small>${esc(label)}</small>${releaseMeta(ctx, r)}<p class="summary"${zhAttr(ctx, !!r.summary)}>${esc(r.summary || ctx.L.log.noNotes)}</p>${go(ctx.href('release', { tag: r.tag }), ctx.L.home.details)}</div>`;
 }
 
 /** 下载格：每个文件一行，文件名、说明、大小、SHA-256（短显示，可复制）、镜像下载 + GitHub 备用 */
@@ -69,39 +62,6 @@ export function fileTable(ctx, r) {
   <td class="acts">${f.mirror_url ? button({ href: f.mirror_url, label: L.release.mirror, size: 'sm', primary: f.kind === 'exe', icon: 'arrow' }) : ''}${extLink(ctx, f.github_url, 'GitHub', { cls: 'gh-alt' })}</td>
  </tr>`).join('');
   return `<div class="tbl-wrap"><table class="files-table"><thead><tr><th>${esc(L.release.file)}</th><th>${esc(L.release.size)}</th><th>${esc(L.release.sha)}</th><th>${esc(L.release.actions)}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-}
-
-/** 发布日历：最近最多 52 周，按周排成列；有发布的日子可点（跳到列表里的卡片） */
-export function releaseCalendar(ctx) {
-  const { data, L } = ctx;
-  const day = data.localDay;
-  const map = {};
-  for (const r of data.releases) (map[r.day_local] ||= []).push(r);
-  const buildT = Date.parse(data.generated_at);
-  const first = data.releases.length ? Math.min(...data.releases.map((r) => Date.parse(r.published_at))) : buildT;
-  let start = Math.min(first - 14 * 86400e3, buildT - 26 * 7 * 86400e3);
-  start = Math.max(start, buildT - 52 * 7 * 86400e3);
-  let d = new Date(day(start) + 'T00:00:00Z');
-  d = new Date(d.getTime() - d.getUTCDay() * 86400e3);
-  const end = new Date(day(buildT) + 'T00:00:00Z');
-  const endWeek = new Date(end.getTime() + (6 - end.getUTCDay()) * 86400e3);
-  const cells = [];
-  const from = d.toISOString().slice(0, 10);
-  for (let i = 0; d <= endWeek; d = new Date(d.getTime() + 86400e3), i++) {
-    const k = d.toISOString().slice(0, 10);
-    const rs = map[k];
-    const w = ` style="--i:${Math.floor(i / 7)}"`;
-    if (d > end) cells.push(`<span class="x"${w}></span>`);
-    else if (rs) {
-      const cls = rs.some((r) => !r.prerelease) ? 's' : 'b';
-      const sep = ctx.lang === 'zh' ? '：' : ': ';
-      const joiner = ctx.lang === 'zh' ? '、' : ', ';
-      const t = `${k}${sep}${rs.map((r) => r.tag).join(joiner)}`;
-      cells.push(`<a class="${cls}" href="#${esc(rs[0].tag)}" title="${esc(t)}" aria-label="${esc(t)}"${w}></a>`);
-    } else cells.push(`<span title="${k}"${w}></span>`);
-  }
-  return `<div class="card cal" data-anim="drop"><div class="cal-scroll"><div class="cal-grid is-links" role="group" aria-label="${esc(L.log.calendar)}">${cells.join('')}</div></div>
- <div class="legend"><span><i class="lg-s"></i>${esc(L.log.stable)}</span><span><i class="lg-b"></i>${esc(L.log.betaF)}</span><span>${esc(fmt(L.log.calendarRange, { from, to: end.toISOString().slice(0, 10) }))}</span></div></div>`;
 }
 
 /**

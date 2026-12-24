@@ -171,6 +171,33 @@
     b.addEventListener('click', function () { el.classList.remove('is-playing'); void el.getBoundingClientRect(); el.classList.add('is-playing'); });
   });
 
+  // 网址里的锚点落在没显示的面板或收起的折叠里：先切到那一边、展开，再滚过去
+  function reveal() {
+    var id; try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
+    var el = id && document.getElementById(id);
+    if (!el) return;
+    var pane = el.closest('[data-os]');
+    var pick = pane && document.querySelector('input[name=os][value="' + pane.getAttribute('data-os') + '"]');
+    if (pick) pick.checked = true;
+    for (var d = el.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+    if (pick || el.closest('details')) el.scrollIntoView();
+  }
+  reveal();
+  window.addEventListener('hashchange', reveal);
+
+  // 内容搬走以后，旧锚点带去新地方
+  $$('[data-legacy]').forEach(function (el) {
+    var to; try { to = JSON.parse(el.getAttribute('data-legacy'))[decodeURIComponent(location.hash.slice(1))]; } catch (e) {}
+    if (to) location.replace(to);
+  });
+
+  // 点了下载以后页面不动，接着要做的第一步亮起来
+  $$('[data-dl]').forEach(function (a) {
+    a.addEventListener('click', function () {
+      $$('[data-dl-note]').forEach(function (n) { n.hidden = false; });
+    });
+  });
+
   // 版本详情页：手机端选择版本即跳转
   $$('form[data-jump] select').forEach(function (s) {
     s.addEventListener('change', function () { location.href = s.value; });
