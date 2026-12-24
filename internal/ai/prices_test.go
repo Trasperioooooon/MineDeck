@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -287,9 +288,9 @@ func TestPriceBookFallsBackToNextSource(t *testing.T) {
 	}
 	for name, reply := range bad {
 		t.Run(name, func(t *testing.T) {
-			allBad := false
+			var allBad atomic.Bool // 用例这边改，假服务的处理协程读
 			f := newFake(t, func(_ int, r recorded, w http.ResponseWriter) {
-				if allBad || r.Path == "/site" {
+				if allBad.Load() || r.Path == "/site" {
 					reply(w)
 					return
 				}
@@ -313,7 +314,7 @@ func TestPriceBookFallsBackToNextSource(t *testing.T) {
 				t.Errorf("应用合格的那一份：%+v", st)
 			}
 
-			allBad = true
+			allBad.Store(true)
 			err := b.Refresh(context.Background())
 			if err == nil || !strings.HasPrefix(err.Error(), "价格数据取不到：") || errhint.FromError(err) != "请检查网络，或直接填写自填单价" {
 				t.Errorf("都取不到时的报错：%v（提示 %q）", err, errhint.FromError(err))
