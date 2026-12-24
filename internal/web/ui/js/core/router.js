@@ -201,7 +201,7 @@ const dirtyOf = life => guardsOf(life).map(([g, l]) => [g, dirtyNow(g), l]).filt
 const runningOf = life => guardsOf(life).filter(([g]) => g.stop); // 离开就会中断的事
 const heldUp = life => dirtyOf(life).length > 0 || runningOf(life).length > 0; // 离开以前有没有要问的
 
-let opts = null; // start 交进来的：el、routes、aliases、fallback、shell、ask、askStop、onRunning
+let opts = null; // start 交进来的：el、routes、aliases、fallback、shell、ask、askStop、onRunning、elsewhere
 let cur = null; // 现在这一页：{ route, path, params, idx, life, ctx, el, inst }
 let bypass = false; // 问过了、要刷新时不让 beforeunload 再问一遍
 let leaving = null; // 正在问（或者正在存、正在丢）的那一次：{ p, within, box: 现在开着的框, watch: 要知道框开了的 onAsk }
@@ -516,6 +516,9 @@ function load(route) {
  *   askStop   有离开就会中断的事时问用户：askStop({ over }) → Promise<"leave" | "stay">。over 是信号：问着的时候那件事自己结束了就断开，
  *             reason 是该怎么收场（"leave" | "stay"），框照它自己收掉
  *   onRunning 现在这一页离开就会中断的事从没有变成有、从有变回没有时各调一次：onRunning(有没有)。窗口版据此告诉宿主（main.js）
+ *   elsewhere 本页以外、整页刷新也会中断的事（看着云服务器时，框里那一页正在上传）：{ held(), asking(), confirm() }。换页不碰它，只有刷新键看：
+ *             held() 有没有，asking() 它的框是不是正开着；confirm() 把那边的和本页的都问一遍，返回 Promise<能不能刷新>，
+ *             只有本页有事时也由它问（框要不要显示在云服务器界面上面，只有外壳知道）
  */
 export function start(o) {
   opts = {
@@ -536,16 +539,17 @@ export function start(o) {
     e.preventDefault();
     request(a.getAttribute("href"), "push");
   });
-  // 刷新（F5、Ctrl+R；带 Alt 的不算）以前也问。按住不放的连发、正在问或正在存、正在换页时再按，只拦下、不再问。
+  // 刷新（F5、Ctrl+R；带 Alt 的不算）以前也问，本页的和本页以外的（elsewhere）都算。按住不放的连发、正在问或正在存、正在换页时再按，只拦下、不再问。
   // 关窗口在窗口版里由宿主先问页面（共用件那一批接，用 confirmLeave），局域网的浏览器里靠 beforeunload 兜底
   addEventListener("keydown", e => {
     if (!(e.key === "F5" || ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R"))) || e.altKey) return;
-    const held = !!leaving || busy;
-    if (!held && !(cur && heldUp(cur.life))) return; // 没什么要问的：照常刷新
+    const far = opts.elsewhere;
+    const held = !!leaving || busy || !!(far && far.asking());
+    if (!held && !(far && far.held()) && !(cur && heldUp(cur.life))) return; // 没什么要问的：照常刷新
     e.preventDefault();
     e.stopPropagation();
     if (held || e.repeat) return;
-    confirmLeave().then(ok => { if (ok) { bypass = true; location.reload(); } });
+    (far ? far.confirm() : confirmLeave()).then(ok => { if (ok) { bypass = true; location.reload(); } });
   }, true);
   if (!env.isWindow) {
     addEventListener("beforeunload", e => {

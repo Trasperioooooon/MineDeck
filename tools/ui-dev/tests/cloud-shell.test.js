@@ -621,7 +621,7 @@ module.exports = {
     await page.evaluate(() => { document.querySelector("#dialogs > .k-mask .k-dlg-acts .k-btn")?.click(); });
   },
 
-  "云服务器外壳：看着云服务器时点标题栏的 ×，本机还在传文件、有没保存的修改时问离开的框照常显示，不藏在下面": async t => {
+  "云服务器外壳：看着云服务器时点标题栏的 ×、按刷新键，本机还在传文件、有没保存的修改时问离开的框照常显示，不藏在下面": async t => {
     const FORGE = "机械动力整合包";
     const page = await openWithPill(t, `#/inst/${encodeURIComponent(FORGE)}/files`);
     await page.waitForSelector(".fm-list .fm-row[data-n]");
@@ -645,8 +645,19 @@ module.exports = {
       const b = m.querySelector(".k-dlg-acts .k-btn"), r = b.getBoundingClientRect();
       return [m.querySelector(".k-dlg-title").textContent, getComputedStyle(m).display !== "none" && !m.inert, b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))];
     });
-    await page.click("#titlebar .tb-close");
+    // 刷新键：框里没有在传的，问的是本机这一页，也要看得见；取消就不刷新
+    await page.evaluate(() => { window.__same = true; });
+    await page.focus(".cs-pill");
+    await page.keyboard.press("F5");
     await page.waitForTimeout(300); // 等入场动画走完再量点不点得到
+    t.eq(await box(), ["有未保存的修改", true, true], "按刷新键：框看得见");
+    await page.keyboard.press("Escape");
+    await t.until(async () => (await box()) === null, "取消：框收掉");
+    await page.waitForTimeout(200);
+    t.eq(await page.evaluate(() => window.__same), true, "取消：没刷新");
+
+    await page.click("#titlebar .tb-close");
+    await page.waitForTimeout(300);
     t.eq(await box(), ["有未保存的修改", true, true], "没保存的修改先问，看得见");
     await page.click('#dialogs [data-key="discard"]');
     await t.until(async () => ((await box()) || [])[0] === "文件正在上传", "接着问上传");
@@ -815,6 +826,11 @@ module.exports = {
     await hostClose(page, { running: 0 });
     await page.waitForTimeout(150);
     t.eq([await boxes(), (await hostCalls(page)).slice(-1)], [[2, 1], ["hostCloseAck"]], "宿主再来：只回一声，不把里面的又问一遍");
+    await frame.evaluate(() => { for (const on of [false, true]) parent.postMessage({ type: "minedeck:held", on }, "*"); }); // 里面忽然说没有、又说有
+    await page.waitForTimeout(100);
+    await hostClose(page, { running: 0 });
+    await page.waitForTimeout(150);
+    t.eq([await boxes(), await heldNow(page)], [[2, 1], true], "里面改口也不在本机的框上再叠一个");
     await pressBox(page, "stay");
     await waitBox(t, page, "");
     await page.waitForTimeout(150);
@@ -824,6 +840,19 @@ module.exports = {
     await pressBox(page, "stay");
     await waitBox(t, page, "");
     t.eq((await boxes())[0], 3, "选了留下就不再问本机的");
+    // 刷新键也是这个先后：本机的选了留下就不刷新，对里面答过的离开也不算数了，下次照样两边都问
+    await page.evaluate(() => { window.__same = true; });
+    for (const at of [4, 6]) {
+      await page.focus(".cs-pill");
+      await page.keyboard.press("F5");
+      await t.until(async () => (await boxes())[0] === at, `刷新：第 ${at} 个框，里面的`);
+      await pressBox(page, "leave");
+      await t.until(async () => (await boxes())[0] === at + 1, `刷新：第 ${at + 1} 个框，本机的`);
+      await pressBox(page, "stay");
+      await waitBox(t, page, "");
+      await page.waitForTimeout(200);
+      t.eq([await page.evaluate(() => window.__same), (await boxes())[0], localCut, !!t.mock.state.files.uploadGo], [true, at + 1, 0, true], "没刷新，两边都还在传");
+    }
   },
 
   "云服务器外壳：从没报过在上传的（旧版本）不问、一点不等；一直报有、报完不再出声、忽有忽无的，选离开都切得走、关得掉": async t => {
@@ -955,6 +984,47 @@ module.exports = {
     }
     await t.until(() => overlayHidden(page), "离开：切回本机");
     await cutUpload(t, "a.txt");
+  },
+
+  "云服务器外壳：里面正在上传时在外层按刷新键先问：继续上传不刷新，离开才刷新；里面没在传的照常刷新": async t => {
+    const page = await openWithPill(t);
+    const frame = await openRemoteFiles(t, page, "东京 VPS");
+    // 没拦的话 dispatchEvent 回 true（测试里的按键不会触发浏览器自己的刷新，只看拦没拦）
+    const passes = () => page.evaluate(() => document.querySelector(".cs-pill").dispatchEvent(new KeyboardEvent("keydown", { key: "F5", bubbles: true, cancelable: true })));
+    t.eq([await passes(), await boxOf(page)], [true, ""], "里面没在传：不拦");
+    await uploadHalf(t, frame, ["a.txt", "b.txt"]);
+    await t.until(async () => (await heldNow(page)) === true, "里面在传");
+    await page.evaluate(() => { window.__same = true; });
+    for (const key of ["F5", "Control+r"]) {
+      await page.focus(".cs-pill");
+      await page.keyboard.press(key);
+      await waitBox(t, page, "文件正在上传");
+      t.eq([await passes(), await page.evaluate(() => document.querySelectorAll("#dialogs .k-dlg").length)], [false, 1], `${key}：框开着再按只拦下，不叠框`);
+      await pressBox(page, "stay");
+      await waitBox(t, page, "");
+      await page.waitForTimeout(200);
+      t.eq([await page.evaluate(() => window.__same), await pillName(page), !!t.mock.state.files.uploadGo], [true, "东京 VPS", true], `${key}：继续上传，没刷新`);
+    }
+    await page.focus(".cs-pill");
+    await page.keyboard.press("F5");
+    await waitBox(t, page, "文件正在上传");
+    await pressBox(page, "leave");
+    await page.waitForFunction(() => window.__same === undefined && document.querySelector("#pages > .pg"));
+    await cutUpload(t, "a.txt");
+    t.eq([await pillName(page), await heldNow(page)], ["本机", false], "刷新以后在本机，告诉宿主没有了");
+
+    // 框是切回本机问出来的，开着时按刷新：只拦下。答了离开只切回本机，不顺带刷新
+    const f2 = await openRemoteFiles(t, page, "东京 VPS");
+    await uploadHalf(t, f2, ["c.txt", "d.txt"]);
+    await t.until(async () => (await heldNow(page)) === true, "又在传");
+    await page.evaluate(() => { window.__same = true; });
+    await pickFromMenu(page, "本机");
+    await waitBox(t, page, "文件正在上传");
+    t.eq(await passes(), false, "框开着：拦下");
+    await pressBox(page, "leave");
+    await t.until(() => overlayHidden(page), "切回本机");
+    await page.waitForTimeout(300);
+    t.eq(await page.evaluate(() => window.__same), true, "没有顺带刷新");
   },
 
   "云服务器外壳：换台时旧台的卡立刻换掉，旧卡上的键不再作用到旧台": async t => {

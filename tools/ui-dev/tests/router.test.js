@@ -16,7 +16,7 @@ import { configure } from "./js/core/api.js";
 import * as router from "./js/core/router.js";
 const T = window.T = {
   asks: [], answer: "cancel", askWait: null, failedAfterLeave: [], pages: {}, prevA: null,
-  stopAsks: 0, answerStop: null, running: [],
+  stopAsks: 0, answerStop: null, running: [], other: false, otherOpen: false, otherAsks: 0, answerOther: null, confirms: 0,
   go: router.go, current: router.current, confirmLeave: router.confirmLeave, reload: router.reload,
 };
 configure({ failedAfterLeave: e => T.failedAfterLeave.push({ name: e.name, status: e.status, raw: e.raw }) });
@@ -42,6 +42,21 @@ router.start({
     over.addEventListener("abort", () => r(over.reason), { once: true });
   }),
   onRunning: on => { T.running.push(on); },
+  // 本页以外、整页刷新会中断的事（云服务器外壳）：要它的用例先设 window.__far。T.other 有没有，问的时候由用例答，答了能走再问本页的（同 main.js）
+  elsewhere: window.__far && {
+    held: () => T.other,
+    asking: () => T.otherOpen,
+    confirm: async () => {
+      T.confirms++;
+      if (T.other) {
+        T.otherOpen = true;
+        const ok = await new Promise(r => { T.otherAsks++; T.answerOther = r; });
+        T.otherOpen = false;
+        if (!ok) return false;
+      }
+      return router.confirmLeave();
+    },
+  },
 });
 </script></body></html>`;
 
@@ -697,6 +712,45 @@ module.exports = {
     await Promise.all([page.waitForNavigation(), page.keyboard.press("Control+r")]);
     await page.waitForFunction(() => window.T && window.T.pages.a);
     t.eq(await page.evaluate(() => window.__stay2 === undefined), true, "选「保存」且成功应真的刷新");
+  },
+
+  "刷新键也看本页以外的（elsewhere）：有就照它问，问着时再按只拦下；答留下不刷新，答离开再问本页的，都过了才刷新；只有本页有事也由它问；换页不看它": async t => {
+    const page = await harness(t, "#/a", ctx => ctx.addInitScript(() => { window.__far = true; }));
+    const press = key => page.evaluate(k => document.body.dispatchEvent(new KeyboardEvent("keydown", { ...k, bubbles: true, cancelable: true })), key); // 没拦回 true
+    const F5 = { key: "F5" }, R = { key: "r", ctrlKey: true };
+    const n = () => page.evaluate(() => [window.T.otherAsks, window.T.asks.length, window.__stay === true]);
+    await page.evaluate(() => { window.__stay = true; });
+    t.eq([await press(F5), await press(R), await n()], [true, true, [0, 0, true]], "哪边都没有：不拦");
+    await page.evaluate(() => { window.T.other = true; });
+    t.eq([await press(F5), await press(F5), await press(R), await n()], [false, false, false, [1, 0, true]], "有：拦下、问一次，问着时再按只拦下");
+    await page.evaluate(() => window.T.answerOther(false));
+    await page.waitForTimeout(80);
+    t.eq([await press({ key: "F5", repeat: true }), await n()], [false, [1, 0, true]], "留下：没刷新；按住不放的连发只拦下");
+    // 本页也有没保存的修改：先问那边、再问本页；本页取消就不刷新
+    await page.evaluate(() => { window.T.pages.a.dirty = 1; window.T.answer = "cancel"; });
+    await press(R);
+    t.eq(await n(), [2, 0, true], "先问那边");
+    await page.evaluate(() => window.T.answerOther(true));
+    await t.until(async () => (await n())[1] === 1, "再问本页");
+    await page.waitForTimeout(80);
+    t.eq([await n(), await page.evaluate(() => window.T.pages.a.dirty)], [[2, 1, true], 1], "本页取消：没刷新，修改还在");
+    // 只有本页有事：也经它问（外壳要把框标成窗口本身的事）
+    await page.evaluate(() => { window.T.other = false; });
+    t.eq([await press(F5), await page.evaluate(() => window.T.confirms)], [false, 3], "只有本页有事：也经它问");
+    await t.until(async () => (await n())[1] === 2, "问了本页");
+    await page.waitForTimeout(80);
+    t.eq(await n(), [2, 2, true], "没去问那边，取消了没刷新");
+    // 那边的框不是刷新键问出来的，开着时按也只拦下
+    await page.evaluate(() => { window.T.pages.a.dirty = 0; window.T.otherOpen = true; });
+    t.eq([await press(F5), await n(), await page.evaluate(() => window.T.confirms)], [false, [2, 2, true], 3], "那边正开着框：只拦下、不去问");
+    await page.evaluate(() => { window.T.otherOpen = false; window.T.other = true; });
+    // 换页不拿掉那边的东西，不看它
+    await page.click("#to-b");
+    await page.waitForFunction(() => window.T.pages.b);
+    t.eq((await n())[0], 2, "换页不问那边");
+    await press(F5);
+    await page.evaluate(() => window.T.answerOther(true));
+    await page.waitForFunction(() => window.__stay === undefined && window.T && window.T.current());
   },
 
   "参数变了走 update（含中文参数）、子块 params 跟着变；整页离开停掉未手收的子块和整页轮询；再点当前地址重装": async t => {

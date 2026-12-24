@@ -72,7 +72,7 @@ configure({
 host.onOpenURLFailed(e => { toastErr("无法打开链接", e); });
 host.handOffLinks();
 host.guardDrops();
-// 关窗口、从托盘退出以前要问的：正看着的云服务器那一页在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
+// 关窗口、从托盘退出、按刷新键以前要问的：正看着的云服务器那一页在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
 const confirmLeave = async o => await cloud.confirmLeave(o) && router.confirmLeave(o);
 installCloseAsk({ confirmLeave, onStay: () => cloud.stay() });
 
@@ -187,6 +187,12 @@ function startApp() {
     ask: askLeave,
     askStop: askLeaveUpload,
     onRunning: on => tellHeld("page", on),
+    // 看着云服务器时整页刷新，框也跟着没了。只有焦点在标题栏、菜单上时按键才到这里，焦点在框里的由里面那一页自己拦
+    elsewhere: {
+      held: () => cloud.held(),
+      asking: () => cloud.asking(),
+      confirm: () => confirmLeave({ onAsk: markWindowDialog }).then(ok => { if (!ok) cloud.stay(); return ok; }),
+    },
   });
 }
 

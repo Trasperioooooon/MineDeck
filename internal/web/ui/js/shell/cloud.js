@@ -117,7 +117,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   let dialogWatch = null;    // 看着云服务器时盯着本机新弹的对话框
   let frameHeld = false;     // 框里那一页说它有离开就会中断的事（正在上传）
   let asked = null;          // 正开着的「文件正在上传」：{ box, over, p }，见 askFrame
-  let passed = false;        // 这一次关窗里已经答过离开框里那一页
+  let passed = false;        // 这一次关窗、刷新里已经答过离开框里那一页
   let goSeq = 0;             // 用户要去别处的序号（问着时又选了别的，最后一次算数）
 
   const serverOf = id => servers.find(s => s.id === id) || null;
@@ -393,7 +393,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   }
 
   // ================= 收起框以前先问一声 =================
-  // 切回本机、换一台、关窗口都会直接拿掉框，里面正在上传的跟着断。有没有在上传由里面那一页自己报（minedeck:held），
+  // 切回本机、换一台、关窗口、整页刷新都会直接拿掉框，里面正在上传的跟着断。有没有在上传由里面那一页自己报（minedeck:held），
   // 从没报过的（包括不认识这个消息的旧版本）不问，和以前一样直接收起。
   // 框由这边弹，不请里面那一页弹、也不等它答：那是远端服务器的界面，可信程度比本机的低，它不答复的话，这边就切不走、关不掉窗口了。
   function setHeld(on) {
@@ -405,9 +405,10 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     }
     if (onHeld) onHeld(on);
   }
+  const held = () => frameHeld && !passed;
 
   /**
-   * 框里那一页在上传时弹「文件正在上传」，返回 Promise<能不能走>；没有在上传、这一次关窗里已经答过离开的，直接能走。
+   * 框里那一页在上传时弹「文件正在上传」，返回 Promise<能不能走>；没有在上传、这一次关窗或刷新里已经答过离开的，直接能走。
    * 同时只弹一个，正开着时再来的拿到同一个结果。答了离开也不去停里面的上传，框拿掉它就断了。onAsk 同 router.confirmLeave。
    */
   function askFrame({ onAsk } = {}) {
@@ -421,7 +422,6 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     if (onAsk) onAsk(asked.box);
     return asked.p;
   }
-  const held = () => frameHeld && !passed;
 
   // 用户要离开框里那一页（切回本机、换一台、去设置）：问过、能走才去。问着的时候又选了别的，答了离开就去最后选的那一个，答了留下都作废
   async function leaveFrame(go) {
@@ -1229,8 +1229,8 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     mountPill,
     open: id => leaveFrame(() => open(id)),
     openLocal: () => leaveFrame(() => openLocal()),
-    // 关窗口、从托盘退出以前先过这里（main.js）。答了离开以后还要问本机这一页、问服务器停不停，这时框还在、还在上传，记着答过了，不再问一遍；
-    // 最后没有关成（选了留下、取消、最小化到托盘）的调 stay()，下次从头问起
+    // 关窗口、从托盘退出、整页刷新以前先过这里（main.js）。答了离开以后还要问本机这一页、问服务器停不停，这时框还在、还在上传，记着答过了，不再问一遍；
+    // 最后没有关成、没刷新（选了留下、取消、最小化到托盘）的调 stay()，下次从头问起
     confirmLeave: async o => {
       const ok = await askFrame(o);
       passed = ok && frameHeld;
@@ -1238,6 +1238,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     },
     stay: () => { passed = false; },
     held, // 框里那一页在上传、收起以前要先问
+    asking: () => !!asked, // 问它的框正开着
     current: () => cur,
     stateOf: id => (stateOf(id) || {}).state || "",
     refresh: () => refresh().catch(reportError),
