@@ -82,6 +82,8 @@ const cutUpload = (t, first) => t.until(() => { const u = t.mock.state.files.upl
 const boxOf = at => at.evaluate(() => (document.querySelector("#dialogs .k-mask:not(.is-leave):not(.cs-deferred) .k-dlg-title") || {}).textContent || "");
 const waitBox = (t, at, title) => t.until(async () => (await boxOf(at)) === title, `框「${title}」`);
 const pressBox = (at, key) => at.click(`#dialogs .k-mask:not(.is-leave) [data-key="${key}"]`);
+// 键盘落在哪：外面是不是框那一块、里面是哪颗键（回车、Esc 要落进里面的框）
+const focusIn = async (page, frame) => [await page.evaluate(() => document.activeElement === document.querySelector(".cs-iframe")), await frame.evaluate(() => document.hasFocus() && (document.activeElement.dataset || {}).key)];
 const hostCalls = page => page.evaluate(() => window.__host.filter(x => /Close|Quit|Hide/.test(x)));
 const clearHost = page => page.evaluate(() => { window.__host.length = 0; });
 const heldNow = page => page.evaluate(() => window.__held[window.__held.length - 1]);
@@ -657,6 +659,8 @@ module.exports = {
     await pickFromMenu(page, "本机");
     await waitBox(t, frame, "文件正在上传");
     await inTokyo("问着");
+    await page.waitForTimeout(100);
+    t.eq(await focusIn(page, frame), [true, "stay"], "焦点进了里面的框，落在「继续上传」上");
     await pressBox(frame, "stay");
     await t.until(async () => (await boxOf(frame)) === "", "框收掉");
     await page.waitForTimeout(700); // 比等里面应声的时限长：不会过一会儿又自己切走
@@ -717,6 +721,8 @@ module.exports = {
     await ask({});
     await waitBox(t, frame, "文件正在上传");
     await t.until(async () => (await hostCalls(page)).length === 1, "回了一声");
+    await page.waitForTimeout(100);
+    t.eq(await focusIn(page, frame), [true, "stay"], "宿主来问的也一样：焦点落在里面的「继续上传」上");
     await ask({});
     await t.until(async () => (await hostCalls(page)).length >= 2, "再问再回");
     t.eq([[...new Set(await hostCalls(page))], await frame.evaluate(() => document.querySelectorAll("#dialogs .k-dlg").length), await boxOf(page)], [["hostCloseAck"], 1, ""], "只有里面一个框");

@@ -437,7 +437,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     if (d.state !== "box") return;
     clearTimeout(asked.timer);
     if (cardLayer && !cardLayer.hidden) { cardLayer.hidden = true; asked.card = true; } // 状态卡盖在框上面，看不见里面的确认
-    iframe.focus({ preventScroll: true }); // 按键（Esc、回车）落进里面的框
+    // 焦点不用这边管：里面的框弹出来时自己落在默认的那颗键上，跟着就进了框里。这边再 iframe.focus() 一次，反而会把它清掉
     for (const f of asked.watch) f();
   }
 
