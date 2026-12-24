@@ -963,6 +963,26 @@ module.exports = {
     }
   },
 
+  "云服务器外壳：里面的上传答过离开、正问着服务器停不停时又从托盘退出：收掉确认框直接退出，只退一次；只是又关一次窗的，照旧只回执": async t => {
+    const page = await openWithPill(t);
+    const frame = await openRemoteFiles(t, page, "东京 VPS");
+    await uploadHalf(t, frame, ["a.txt", "b.txt"]);
+    await t.until(async () => (await heldNow(page)) === true, "里面在传");
+    await hostClose(page, { running: 2 });
+    await waitBox(t, page, "文件正在上传");
+    await pressBox(page, "leave");
+    await waitBox(t, page, "有 2 台服务器正在运行");
+    await clearHost(page);
+    await hostClose(page, { running: 2 });
+    await page.waitForTimeout(150);
+    t.eq([await hostCalls(page), await boxOf(page), await heldNow(page)], [["hostCloseAck"], "有 2 台服务器正在运行", true], "又关一次窗：只回执，还等着选");
+    await clearHost(page);
+    await hostClose(page, { running: 2, quit: true });
+    await t.until(async () => (await hostCalls(page)).includes("hostWinQuit"), "退出");
+    await page.waitForTimeout(300);
+    t.eq([await hostCalls(page), await boxOf(page)], [["hostWinQuit"], ""], "从托盘退出：确认框收掉，只退出一次");
+  },
+
   "云服务器外壳：从没报过在上传的（旧版本）不问、一点不等；一直报有、报完不再出声、忽有忽无的，选离开都切得走、关得掉": async t => {
     const page = await openWithPill(t);
     const entry = () => page.frames().find(f => f !== page.mainFrame() && f.url().includes("/__test/cloud-entry"));
