@@ -323,7 +323,7 @@ func TestUploadTooLargeSaysSo(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(transferTooLarge, "接管已有服务器") {
+	if !strings.Contains(transferTooLarge, "选「接管本地服」") {
 		t.Errorf("交接包太大时要告诉用户还有接管这条路：%s", transferTooLarge)
 	}
 	for _, sub := range []string{filepath.Join("transfer", "import"), "import"} {
