@@ -100,6 +100,6 @@ export function releaseCalendar(ctx) {
       cells.push(`<a class="${cls}" href="#${esc(rs[0].tag)}" title="${esc(t)}" aria-label="${esc(t)}"${w}></a>`);
     } else cells.push(`<span title="${k}"${w}></span>`);
   }
-  return `<div class="card cal" data-anim="drop"><div class="cal-scroll"><div class="cal-grid" role="img" aria-label="${esc(L.log.calendar)}">${cells.join('')}</div></div>
+  return `<div class="card cal" data-anim="drop"><div class="cal-scroll"><div class="cal-grid is-links" role="group" aria-label="${esc(L.log.calendar)}">${cells.join('')}</div></div>
  <div class="legend"><span><i class="lg-s"></i>${esc(L.log.stable)}</span><span><i class="lg-b"></i>${esc(L.log.betaF)}</span><span>${esc(fmt(L.log.calendarRange, { from, to: end.toISOString().slice(0, 10) }))}</span></div></div>`;
 }

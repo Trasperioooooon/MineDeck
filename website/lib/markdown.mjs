@@ -570,6 +570,8 @@ function renderInlineDoc(src, lineNo, h) {
       ? `${pre}${h.renderExtLink ? h.renderExtLink(r.url, u) : `<a class="ext" href="${esc(r.url)}" data-ext target="_blank" rel="noopener">${u}<span class="sr">${esc(h.extSr || '')}</span></a>`}`
       : `${pre}<a href="${esc(r.url)}">${u}</a>`;
   });
+  // 加粗的按钮名和中文挨着时，去掉写作时为了断开星号留的空格
+  s = s.replace(/([\u3400-\u9fff，。、；：）]) (?=\*\*「)/g, '$1').replace(/(」\*\*) (?=[\u3400-\u9fff，。、；：（])/g, '$1');
   s = s.replace(/\*\*(「[^*]+」)\*\*/g, '<strong class="ui-btn">$1</strong>');
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
@@ -592,6 +594,7 @@ function renderBlocksDoc(blocks, h) {
       return `<h${b.level} id="${esc(b.id)}"><span>${inner}</span><a class="h-anchor" href="#${esc(b.id)}" aria-label="${esc(b.text)}">#</a></h${b.level}>`;
     }
     if (b.type === 'shot') {
+      if (!h.showPending) return ''; // 拍摄说明是写给作者看的，正式构建不输出
       const isEn = (h.copyLabel || '').toLowerCase() === 'copy'
         || b.lines.some((l) => /^(?:capture|recommended size)\s*:/i.test(l));
       const badgeText = isEn ? 'Screenshot pending' : '截图待补';

@@ -376,6 +376,7 @@ export function loadDocsModel({ here, repoRoot, emit, tzHours = 8, log = () => {
         caution: icon('alert', { cls: '' }),
       };
       return renderParsedDoc(doc.parsed, {
+        showPending: ctx.preview,
         copyIcon,
         doneIcon,
         copyLabel: L.copy,

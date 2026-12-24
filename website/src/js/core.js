@@ -91,6 +91,14 @@
     window.addEventListener('scroll', onScroll, { passive: true });
   }
 
+  // 404 中英文共用一份：/en/ 下的地址给英文，其余看记住的语言，再看浏览器语言
+  var nf = $$('[data-nf]');
+  if (nf.length) {
+    var saved = null; try { saved = localStorage.getItem(KEY); } catch (e) {}
+    var want = location.pathname.indexOf('/en/') === 0 ? 'en' : saved || (/^zh/i.test(navigator.language || 'zh') ? 'zh' : 'en');
+    nf.forEach(function (s) { s.hidden = s.getAttribute('data-nf') !== want; });
+  }
+
   // 「N 天前」
   $$('[data-ago]').forEach(function (el) {
     var t = Date.parse(el.getAttribute('data-ago'));

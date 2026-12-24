@@ -74,8 +74,9 @@ export const toc = (title, items) => `<nav class="toc card" aria-label="${esc(ti
 export const band = (body, { tone = 'base', id = '', cls = '', wrapCls = '' } = {}) =>
   `<section class="band-full band-${esc(tone)}${cls ? ' ' + cls : ''}"${id ? ` id="${esc(id)}"` : ''}><div class="wrap${wrapCls ? ' ' + wrapCls : ''}">${body}</div></section>`;
 
-/** 「截图待补」统一虚线占位块（与文档 Markdown > [!SHOT] 完全同构） */
+/** 「截图待补」统一虚线占位块（与文档 Markdown > [!SHOT] 完全同构）。写的是给作者的拍摄说明，只在 --preview 构建里输出 */
 export function shotPlaceholder(ctx, { what, size }) {
+  if (!ctx.preview) return '';
   const S = ctx.L.shotPending || { badge: '截图待补', whatLabel: '要拍什么：', sizeLabel: '建议尺寸：' };
   const whatSep = S.whatLabel.endsWith(' ') ? ' ' : '';
   const sizeSep = S.sizeLabel.endsWith(' ') ? ' ' : '';

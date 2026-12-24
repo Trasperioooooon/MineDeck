@@ -585,7 +585,7 @@
   },
   "notFound": {
     "title": "Page not found",
-    "p": "This URL does not exist or has moved. Continue from Home, Download, Changelog, or Documentation.",
+    "p": "There is no page at this address, or it has moved.",
     "back": "Back to home",
     "download": "Download",
     "releases": "Changelog",
@@ -658,7 +658,6 @@
     "featuredP": "Core guides for installation, server creation, tunnels, and console diagnostics.",
     "categoriesH": "Browse by topic",
     "categoriesP": "Eight topic categories matching the current Windows app labels.",
-    "sincePrefix": "Since",
     "sinceLabel": "Since {version}",
     "betaLabel": "Beta feature",
     "relBandH": "Release notes",

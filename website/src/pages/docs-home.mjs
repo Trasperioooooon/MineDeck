@@ -1,5 +1,5 @@
 // 文档中心首页（/docs/ 与 /en/docs/）：通栏搜索页头、热门与新手必读、8 个主题分类卡片与版本说明入口。
-import { esc } from '../partials/util.mjs';
+import { esc, fmt } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
 import { pageHead, secHead, go, band } from '../partials/ui.mjs';
 import { icon } from '../partials/svg.mjs';
@@ -19,7 +19,7 @@ export default function docsHome(ctx) {
   ${featured.map((d) => {
     const badges = [
       `<span class="eyebrow">${esc(d.catTitle)}</span>`,
-      d.since ? `<span class="badge st">${esc(D.sincePrefix)} ${esc(d.since)}</span>` : '',
+      d.since ? `<span class="badge st">${esc(fmt(D.sinceLabel, { version: d.since }))}</span>` : '',
       d.beta ? `<span class="badge bt">${esc(L.log.betaF)}</span>` : '',
     ].filter(Boolean).join('');
     return `<a class="card feat doc-feat-card" href="${esc(ctx.link(d.url))}">
