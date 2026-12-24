@@ -34,7 +34,7 @@ import { createCopyButton } from "../kit/copy.js";
 import { setHold } from "../kit/hold.js";
 import { createSwitch } from "../kit/switch.js";
 import { errSummary, toast } from "../kit/toast.js";
-import { markWindowDialog } from "./close-ask.js";
+import { markWindowDialog, showDeferred } from "./close-ask.js";
 import { askLeaveUpload } from "./guard.js";
 
 const POLL_MS = 5000; // 看着云服务器时每 5 秒同步一次状态
@@ -133,30 +133,22 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     if (m.querySelector(".k-copy-fb")) return;
     m.classList.add("cs-deferred");
     m.inert = true;
+    dialogWatch.observe(m, { attributeFilter: ["inert"] }); // 关窗时放出来了（markWindowDialog）：重画胶囊上的小点
   }
   function watchDialogs() {
     const box = document.getElementById("dialogs");
     if (!box || dialogWatch) return;
-    for (const m of localDialogs()) deferDialog(m);
     dialogWatch = new MutationObserver(() => {
       for (const m of localDialogs()) deferDialog(m);
       paintPill();
     });
+    for (const m of localDialogs()) deferDialog(m);
     dialogWatch.observe(box, { childList: true });
   }
   function releaseDialogs() {
     if (dialogWatch) { dialogWatch.disconnect(); dialogWatch = null; }
-    const deferred = [...document.querySelectorAll("#dialogs > .k-mask.cs-deferred")];
-    for (const m of deferred) {
-      m.classList.remove("cs-deferred");
-      m.inert = false;
-    }
-    // 最上面那个放出来的框把焦点拿回去（它弹出来时是 inert，当时聚焦没成）
-    const top = deferred[deferred.length - 1];
-    if (top) {
-      const f = top.querySelector(".k-fk") || top.querySelector(".k-dlg-acts .k-btn:last-child") || top.querySelector("button");
-      if (f) f.focus({ preventScroll: true });
-    }
+    // 从下往上放，最上面那个最后拿到焦点
+    for (const m of document.querySelectorAll("#dialogs > .k-mask.cs-deferred")) showDeferred(m);
   }
   const hasDeferred = () => !!document.querySelector("#dialogs > .k-mask.cs-deferred");
   const stateOf = id => states.get(id) || null;

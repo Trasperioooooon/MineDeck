@@ -13,13 +13,27 @@ import { toastErr } from "../kit/toast.js";
 let active = null; // 已经打开的关窗确认：{ promise, focusSafe }
 let flow = null; // 正在走的这一次关窗（离开前拦、关窗确认）：宿主给的 { tray, running, quit }，和问离开的框 box
 
+/** 把推迟的框（看着云服务器时本机弹的，见 shell/cloud.js 的 deferDialog）放出来，焦点落到它默认的那颗键上：它弹出来时是 inert，当时聚焦没成。 */
+export function showDeferred(mask) {
+  mask.classList.remove("cs-deferred");
+  mask.inert = false;
+  const f = mask.querySelector(".k-fk") || mask.querySelector(".k-dlg-acts .k-btn:last-child") || mask.querySelector("button");
+  if (f) f.focus({ preventScroll: true });
+}
+
 /**
  * 关窗引出来的框（kit/confirm.js 的 confirm 返回的那个）记成窗口本身的事：正看着云服务器时也照常显示在最上面，不被推迟
  * （见 shell/cloud.js）。标题栏的 × 自己先问离开前拦，也用它：不记的话框藏在下面，点了 × 像没反应。
+ * 本机在这以前自己先问出来、已经推迟了的（比如看着云服务器时后退），放出来。
  */
 export function markWindowDialog(p) {
-  if (p && p.api && p.api.mask) p.api.mask.classList.add("is-window");
+  const mask = p && p.api && p.api.mask;
+  if (!mask) return;
+  mask.classList.add("is-window");
+  if (mask.classList.contains("cs-deferred")) showDeferred(mask);
 }
+
+const shown = p => !p.api.closed && p.api.mask.getClientRects().length > 0; // 框真的显示着
 
 /**
  * 打开关窗确认弹窗（已打开时重新聚焦其安全按钮、不叠第二个）。
@@ -113,8 +127,8 @@ export function openCloseAsk({ tray = true, running = 0 } = {}) {
  * onStay：这一次走完了、没有退出（选了留下、取消、最小化到托盘）时调。
  */
 export function installCloseAsk({ confirmLeave, onStay } = {}) {
-  // 回执只表示「框弹出来了、页面活着」：问离开的框（「有未保存的修改」「文件正在上传」，都有时一个接一个）开着才回，
-  // 换页、标题栏的 × 先问出来的也算，答的是同一件事。页面上别的框（删除确认这类）不算；没有框（正在保存）也不回，宿主的 3 秒兜底照样起作用
+  // 回执只表示「框显示出来了、页面活着」：问离开的框（「有未保存的修改」「文件正在上传」，都有时一个接一个）看得见才回，
+  // 换页、标题栏的 × 先问出来的也算，答的是同一件事。页面上别的框（删除确认这类）不算；没有框（正在保存）、框没显示出来的也不回，宿主的 3 秒兜底照样起作用
   host.onCloseAsk(async (opts = {}) => {
     if (active) {
       active.focusSafe();
@@ -125,14 +139,14 @@ export function installCloseAsk({ confirmLeave, onStay } = {}) {
     if (flow) {
       // 上一次还没走完：不另起一次，照这一次给的情形接着办（从托盘选过退出的一直算）；问离开的框还开着就再回一声
       Object.assign(flow, now, { quit: flow.quit || now.quit });
-      if (flow.box && !flow.box.api.closed) host.closeAck();
+      if (flow.box && shown(flow.box)) host.closeAck();
       return;
     }
     flow = now;
     const onAsk = p => {
       markWindowDialog(p);
       now.box = p;
-      host.closeAck();
+      if (shown(p)) host.closeAck();
     };
     try {
       if (typeof confirmLeave === "function" && !(await confirmLeave({ onAsk }))) return;

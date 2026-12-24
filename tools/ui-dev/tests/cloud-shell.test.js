@@ -615,10 +615,14 @@ module.exports = {
     t.eq(toastLook.acts, "none", "本机提示的操作键藏起来");
     t.ok(toastLook.before.includes("本机："), "本机提示前标「本机：」：" + toastLook.before);
 
-    // 切回本机：推迟的框放出来、可操作，胶囊的点没了
+    // 切回本机：推迟的框都放出来、可操作，胶囊的点没了，焦点在最上面那个默认的键上
+    await page.evaluate(async () => { const { confirm } = await import(new URL("js/kit/confirm.js", document.baseURI).href); confirm({ title: "看云时后弹的框", body: "x" }); });
+    await t.until(() => page.evaluate(() => document.querySelectorAll("#dialogs > .cs-deferred").length === 2), "后弹的也推迟了");
     await pickFromMenu(page, "本机");
     await t.until(() => overlayHidden(page), "切回本机");
-    t.ok(await page.evaluate(() => { const m = document.querySelector("#dialogs > .k-mask:not(.is-leave)"); return !!m && !m.classList.contains("cs-deferred") && !m.inert && getComputedStyle(m).display !== "none"; }), "推迟的框放出来了");
+    t.eq(await page.evaluate(() => [...document.querySelectorAll("#dialogs > .k-mask:not(.is-leave)")].map(m => [m.querySelector(".k-dlg-title").textContent, m.classList.contains("cs-deferred"), m.inert,
+      getComputedStyle(m).display !== "none", m.contains(document.activeElement) ? document.activeElement.dataset.key : ""])),
+    [["看云时本机弹的框", false, false, true, ""], ["看云时后弹的框", false, false, true, "ok"]], "推迟的框放出来了");
     await page.evaluate(() => { document.querySelector("#dialogs > .k-mask .k-dlg-acts .k-btn")?.click(); });
   },
 
@@ -667,6 +671,109 @@ module.exports = {
     await page.click('#dialogs > .k-mask:not(.is-leave) [data-key="stay"]');
     await t.until(async () => (await box()) === null, "继续上传：框收掉");
     t.eq([await page.evaluate(() => window.__host.includes("hostWinClose")), !!t.mock.state.files.uploadGo], [false, true], "没关窗口，还在传");
+  },
+
+  "云服务器外壳：看着云服务器时本机先问出来的离开框是藏着的（后退引出来的）；关窗口、从托盘退出、点标题栏的 × 都把它放出来，看得见了才回执；没有显示出来的不回执": async t => {
+    const page = await openWithPill(t);
+    await page.evaluate(h => { location.hash = h; }, `#/inst/${encodeURIComponent(REMOTE)}/files`); // 前面留着一条历史
+    await page.waitForSelector(".fm-list .fm-row[data-n]");
+    await page.waitForTimeout(400);
+    const here = await page.evaluate(() => location.hash);
+    await uploadHalf(t, page, ["a.txt", "b.txt"]);
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-iframe");
+    // 后退：本机要换页，问离开的框弹了、但藏着，胶囊上有小点
+    const back = async title => {
+      await page.evaluate(() => history.back());
+      await t.until(() => page.evaluate(() => !!document.querySelector("#dialogs > .cs-deferred")), "后退：本机的框藏着");
+      t.eq(await page.evaluate(() => {
+        const m = document.querySelector("#dialogs > .k-mask:not(.is-leave)");
+        return [m.querySelector(".k-dlg-title").textContent, m.inert, getComputedStyle(m).display, !!document.querySelector(".cs-pill-wait")];
+      }), [title, true, "none", true], "藏着、点不了，胶囊上有小点");
+      await clearHost(page);
+    };
+    // 放出来以后：看得见、点得到，焦点在默认那颗键上，胶囊上的小点收掉
+    const out = async (title, key, what) => {
+      await waitBox(t, page, title);
+      await page.waitForTimeout(300); // 等入场动画走完再量点不点得到
+      t.eq(await page.evaluate(k => {
+        const all = [...document.querySelectorAll("#dialogs > .k-mask:not(.is-leave)")], m = all[0], b = m.querySelector(`[data-key="${k}"]`), r = b.getBoundingClientRect();
+        return [all.length, m.inert, b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)), document.activeElement === b, !!document.querySelector(".cs-pill-wait")];
+      }, key), [1, false, true, true, false], `${what}：放出来了，焦点在默认的键上`);
+    };
+    const still = async what => {
+      await page.waitForTimeout(200);
+      t.eq([await boxOf(page), await page.evaluate(() => location.hash), await pillName(page), !!t.mock.state.files.uploadGo], ["", here, "东京 VPS", true], `${what}：留下，都没变、还在传`);
+    };
+
+    for (const [what, ask, calls] of [
+      ["关窗口", () => hostClose(page, { running: 0 }), ["hostCloseAck"]],
+      ["从托盘退出", () => hostClose(page, { running: 0, quit: true }), ["hostCloseAck"]],
+      ["标题栏的 ×", () => page.click("#titlebar .tb-close"), []],
+    ]) {
+      await back("文件正在上传");
+      await ask();
+      await out("文件正在上传", "stay", what);
+      t.eq(await hostCalls(page), calls, `${what}：该回执的回一声`);
+      await page.keyboard.press("Escape"); // 按键也接得到了
+      await still(what);
+    }
+
+    // 框没有真的显示出来（这里拿样式盖掉）：不回执，宿主等不到回音，下一次就直接退出
+    await back("文件正在上传");
+    await page.evaluate(() => { const s = document.createElement("style"); s.id = "x-hide"; s.textContent = "#dialogs { display: none !important; }"; document.head.append(s); });
+    for (const n of ["问", "再问"]) {
+      await hostClose(page, { running: 0 });
+      await page.waitForTimeout(150);
+      t.eq(await hostCalls(page), [], `没有显示出来：${n}，不回执`);
+    }
+    await page.evaluate(() => document.getElementById("x-hide").remove());
+    await hostClose(page, { running: 0 });
+    t.eq(await hostCalls(page), ["hostCloseAck"], "显示出来了：回执");
+    await pressBox(page, "leave");
+    await t.until(async () => (await hostCalls(page)).includes("hostWinQuit"), "选离开：退出");
+    await cutUpload(t, "a.txt");
+  },
+
+  "云服务器外壳：看着云服务器时本机先问出来的「有未保存的修改」也一样放出来；接着问上传、再问关窗，每个框都看得见、各回一声": async t => {
+    const page = await openWithPill(t);
+    await page.evaluate(h => { location.hash = h; }, `#/inst/${encodeURIComponent(REMOTE)}/files`);
+    await page.waitForSelector(".fm-list .fm-row[data-n]");
+    await page.waitForTimeout(400);
+    await uploadHalf(t, page, ["a.txt", "b.txt"]);
+    await page.click('.fm-row[data-n="eula.txt"] .fm-nm');
+    await page.waitForSelector(".fm-ed .px-ed");
+    await page.fill(".px-ed", "eula=true\n# 改了\n");
+    await page.waitForSelector(".k-sbar.is-dirty");
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-iframe");
+    const back = async () => {
+      await page.evaluate(() => history.back());
+      await t.until(() => page.evaluate(() => (document.querySelector("#dialogs > .cs-deferred .k-dlg-title") || {}).textContent === "有未保存的修改"), "后退：本机的框藏着");
+      await clearHost(page);
+    };
+    const acks = async () => (await hostCalls(page)).filter(x => x === "hostCloseAck").length;
+    const focused = () => page.evaluate(() => (document.activeElement.dataset || {}).key || "");
+    await back();
+    await hostClose(page, { running: 1 });
+    await waitBox(t, page, "有未保存的修改");
+    t.eq([await acks(), await focused()], [1, "save"], "没保存的修改：放出来，回一声");
+    await pressBox(page, "cancel");
+    await waitBox(t, page, "");
+    await page.waitForTimeout(200);
+    t.eq([(await hostCalls(page)).slice(1), await page.inputValue(".px-ed"), !!t.mock.state.files.uploadGo], [[], "eula=true\n# 改了\n", true], "取消：没退出，修改和上传都在");
+    await back();
+    await hostClose(page, { running: 1 });
+    await waitBox(t, page, "有未保存的修改");
+    await pressBox(page, "discard");
+    await waitBox(t, page, "文件正在上传");
+    t.eq([await acks(), await focused()], [2, "stay"], "接着问上传：看得见，再回一声");
+    await pressBox(page, "leave");
+    await waitBox(t, page, "有 1 台服务器正在运行");
+    t.eq(await acks(), 3, "接着问关窗：又回一声");
+    await cutUpload(t, "a.txt");
+    await pressBox(page, "quit");
+    await t.until(async () => (await hostCalls(page)).includes("hostWinQuit"), "停止并退出");
   },
 
   "云服务器外壳：里面正在上传时切回本机、换一台、去设置先问，框弹在外层最上面；继续上传、Esc、点遮罩都留下，问着时又选别的只问一次、离开就去最后选的那一个": async t => {
