@@ -6,6 +6,7 @@ import { api as rawApi, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
+import { openConversion, pickClient } from "../../parts/clientpack.js";
 import { openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
@@ -182,7 +183,7 @@ export function mountModpack(ctx) {
     const isLast = st.step === 2;
     let disabled = st.submitting || st.uploading;
     let why = "";
-    if (st.step === 0 && !st.scan) {
+    if (st.step === 0 && (!st.scan || st.uploading)) {
       disabled = true;
       why = st.uploading ? "正在上传并识别整合包" : "请先选择整合包";
     } else if (st.step === 1) {
@@ -301,6 +302,7 @@ export function mountModpack(ctx) {
       });
       up.setScanning();
       st.uploading = false;
+      if (scan.action === "convert" && scan.conversion?.session) { openConversion(scan.conversion); return; }
       applyScanResult(scan, file.name);
       renderStep0();
       syncNav();
@@ -310,13 +312,25 @@ export function mountModpack(ctx) {
       if (e.name === "AbortError") {
         st.uploadErr = "";
       } else {
-        st.uploadErr = e.raw || e.message || "识别整合包失败";
+        st.uploadErr = e.hint || e.raw || e.message || "识别整合包失败";
       }
       renderStep0();
       syncNav();
     } finally {
       uploadAc = null;
     }
+  }
+
+  async function analyzeClient(path) {
+    if (st.uploading || !isLocal) return;
+    st.uploading = true;
+    syncNav();
+    try {
+      const result = await ctx.api.post("/api/toolbox/serverpack/analyze", { source: "folder", path });
+      if (stageEl.isConnected) openConversion(result);
+    } catch (e) {
+      if (!isLeft(e)) toastErr("识别客户端失败", e);
+    } finally { st.uploading = false; if (stageEl.isConnected) syncNav(); }
   }
 
   function renderStep0() {
@@ -403,6 +417,23 @@ export function mountModpack(ctx) {
           flist.appendChild(h("div", { class: "imp-fitem" + (txt.startsWith("需手动") ? " is-warn" : ""), text: txt }));
         }
       }
+      if (s.format !== "server" && ["forge", "neoforge", "fabric"].includes(s.core)) {
+        flist.prepend(h("button", {
+          class: "k-btn k-btn-sm", type: "button", text: "检查客户端模组",
+          onclick: async e => {
+            if (st.uploading || !canManage) return;
+            const button = e.currentTarget;
+            st.uploading = button.disabled = true;
+            syncNav();
+            try {
+              const start = await ctx.api.post("/api/import/modpack/convert", { uploadId: s.uploadId });
+              if (button.isConnected) { st.scan = null; openConversion(start); }
+            } catch (err) {
+              if (!isLeft(err)) toastErr("检查客户端模组失败", err);
+            } finally { button.disabled = st.uploading = false; if (button.isConnected) syncNav(); }
+          },
+        }));
+      }
       const listWrap = h("div", { class: "s3-lwrap" }, flist);
       if (listScroll) { listScroll.destroy(); listScroll = null; }
 
@@ -469,7 +500,7 @@ export function mountModpack(ctx) {
       tabindex: "0",
       role: "button",
       "aria-label": "拖入整合包，或点击选择",
-      "data-tip": "支持 Modrinth（.mrpack）、CurseForge（.zip）或现成服务端压缩包。清单与服务端文件可位于最外层，也可嵌套在文件夹内（每层仅含单个文件夹时，最多识别三层）。核心与版本将自动识别",
+      "data-tip": "支持 PCL、HMCL 客户端 ZIP、MCBBS、Modrinth、CurseForge 及现成服务端",
       onclick: () => { if (!st.uploading) fileInp.click(); },
       onkeydown: e => {
         if ((e.key === "Enter" || e.key === " ") && !st.uploading) {
@@ -484,7 +515,7 @@ export function mountModpack(ctx) {
         h("b", { class: "imp-dzt", text: st.uploadErr ? "无法识别这个文件" : "拖入整合包，或点击选择" }),
         h("div", {
           class: "imp-dzs" + (st.uploadErr ? " is-bad" : ""),
-          text: st.uploadErr || ".mrpack · .zip · 最大 4 GB",
+          text: st.uploadErr || "PCL · HMCL · .mrpack · .zip · 最大 4 GB",
         }),
       ),
     );
@@ -492,7 +523,14 @@ export function mountModpack(ctx) {
     dzEl = dz;
 
     const panel = h("div", { class: "imp-srcp" },
-      h("div", { class: "imp-zone" }, dz),
+      h("div", { class: "imp-zone" }, dz,
+        isLocal && canManage && !env.isLinux ? h("div", { class: "imp-client-actions" },
+          ...["选择游戏文件夹", "从启动器中查找"].map((text, i) => h("button", {
+            type: "button", class: "k-btn k-btn-sm", text,
+            onclick: e => { if (!st.uploading) pickClient(ctx.api, e.currentTarget, i === 1, analyzeClient); },
+          })),
+        ) : null,
+      ),
       fileInp,
     );
     stageEl.replaceChildren(panel);

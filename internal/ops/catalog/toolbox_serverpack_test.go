@@ -114,4 +114,31 @@ func TestToolboxServerPackImportViaScan(t *testing.T) {
 	} else if _, err := os.Stat(p); err != nil {
 		t.Errorf("会话里的产物不该动：%v", err)
 	}
+
+	t.Run("客户端只上传一次", func(t *testing.T) {
+		file := filepath.Join(app.CacheDir, "import", "pcl.zip")
+		fileBody := zipOf(map[string][]byte{"游戏/.minecraft/versions/科技/科技.json": []byte(`{"id":"科技","clientVersion":"1.20.1","libraries":[{"name":"net.minecraftforge:forge:1.20.1-47.4.29"}]}`), "游戏/.minecraft/versions/科技/mods/test.jar": jar})
+		if err := os.WriteFile(file, fileBody, 0644); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := reg.Do(context.Background(), local, "instance.import.scan", ops.ArgsOf(map[string]any{"file": file, "fileName": "科技.zip"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := reply.(map[string]any)
+		start, ok := result["conversion"].(toolbox.SPStart)
+		if result["action"] != "convert" || !ok || start.TaskID == "" {
+			t.Fatalf("未移交转换：%+v", reply)
+		}
+		if sn := wait(start.TaskID); sn.Err != "" {
+			t.Fatal(sn.Err)
+		}
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Fatal("暂存应转入转换会话")
+		}
+		v, err := tb.GetServerPack(start.Session)
+		if err != nil || v.Info.Format != "client" || len(v.Mods) != 1 || v.Info.MC != "1.20.1" {
+			t.Fatalf("%v %+v", err, v)
+		}
+	})
 }

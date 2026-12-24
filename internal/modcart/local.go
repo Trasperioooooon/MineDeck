@@ -38,6 +38,12 @@ func CheckLocal(dir string) (missing, stale []MissingMod, checked int, err error
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	missing, stale, checked = CheckMods(mods)
+	return missing, stale, checked, nil
+}
+
+// CheckMods 对已读取的模组声明执行和服务器模组页相同的依赖检查。
+func CheckMods(mods []modinfo.Mod) (missing, stale []MissingMod, checked int) {
 	have := map[string]string{} // 模组 ID → 版本
 	for _, m := range mods {
 		if m.Disabled || m.ID == "" {
@@ -71,7 +77,7 @@ func CheckLocal(dir string) (missing, stale []MissingMod, checked int, err error
 			}
 		}
 	}
-	return missing, stale, checked, nil
+	return missing, stale, checked
 }
 
 // InRange 版本 v 满不满足范围 r。认两种写法：

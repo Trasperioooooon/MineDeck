@@ -249,9 +249,7 @@ func joinRoot(root, dir string) string {
 	return root + "/" + dir
 }
 
-func zipNameOf(f *zip.File) string {
-	return strings.ReplaceAll(f.Name, "\\", "/")
-}
+func zipNameOf(f *zip.File) string { return zipguard.Name(f) }
 
 func isZipDir(f *zip.File, name string) bool {
 	return strings.HasSuffix(name, "/") || f.FileInfo().IsDir()
@@ -269,6 +267,11 @@ type hintError struct {
 func (e *hintError) Error() string { return e.msg }
 func (e *hintError) Hint() string  { return e.hint }
 func (e *hintError) Unwrap() error { return e.kind }
+
+// MayBeClient 仅在未认出格式或仅有服务端旁证时允许继续检查客户端目录。
+func MayBeClient(err error) bool {
+	return errors.Is(err, errUnrecognized) || errors.Is(err, errServerUnknown)
+}
 
 func hinted(hint, format string, a ...any) error {
 	return &hintError{hint: hint, msg: fmt.Sprintf(format, a...)}

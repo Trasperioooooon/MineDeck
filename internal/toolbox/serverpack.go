@@ -29,10 +29,12 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/clientpack"
 	"minedeck/internal/diag"
 	"minedeck/internal/diskguard"
 	"minedeck/internal/errhint"
 	"minedeck/internal/inst"
+	"minedeck/internal/modinfo"
 	"minedeck/internal/modpack"
 	"minedeck/internal/serverpack"
 	"minedeck/internal/sidecheck"
@@ -68,6 +70,11 @@ type spHooks struct {
 
 // SPMod 预览里的一个模组。
 type SPMod struct {
+	Loader     string          `json:"loader,omitempty"`
+	Env        string          `json:"environment,omitempty"`
+	Java       int             `json:"java,omitempty"`
+	Deps       []modinfo.Dep   `json:"dependencies,omitempty"`
+	Also       []string        `json:"also,omitempty"`
 	File       string          `json:"file"`
 	ID         string          `json:"id,omitempty"`
 	Name       string          `json:"name,omitempty"`
@@ -119,6 +126,7 @@ type SPBuild struct {
 
 // spSession 一次转换（存进 session.json）。
 type spSession struct {
+	Candidates []clientpack.Candidate  `json:"candidates,omitempty"`
 	ID         string                  `json:"id"`
 	Created    time.Time               `json:"created"`
 	Source     string                  `json:"source"` // upload、file、folder
@@ -140,6 +148,7 @@ type spSession struct {
 
 // SPView 接口返回的会话状态。
 type SPView struct {
+	CanCheck bool `json:"canCheck"`
 	*spSession
 	PrevDisabled int      `json:"prevDisabled"` // 整合包里本来就禁用的
 	StageBytes   int64    `json:"stageBytes"`   // 按默认处置算的产物大小（未压缩）
@@ -151,10 +160,11 @@ type SPView struct {
 
 // SPAnalyzeReq 开始分析。
 type SPAnalyzeReq struct {
-	Source   string `json:"source"` // upload、file、folder
-	File     string `json:"file"`   // upload：网页层收下的暂存文件
-	Path     string `json:"path"`   // file、folder：本机路径（只限本机，由操作层查）
-	FileName string `json:"fileName"`
+	fromImport bool
+	Source     string `json:"source"` // upload、file、folder
+	File       string `json:"file"`   // upload：网页层收下的暂存文件
+	Path       string `json:"path"`   // file、folder：本机路径（只限本机，由操作层查）
+	FileName   string `json:"fileName"`
 }
 
 // SPStart 开始了一个后台任务。
@@ -340,14 +350,16 @@ func (s *Service) AnalyzeServerPack(req SPAnalyzeReq) (SPStart, error) {
 		return SPStart{}, errors.New("没有缓存文件夹")
 	}
 	src := strings.TrimSpace(req.Source)
-	var packPath, gameDir string
+	var packPath string
+	var source *serverpack.ClientSource
+	var candidates []clientpack.Candidate
 	var pack *modpack.Pack
 	var info serverpack.PackInfo
 	var err error
 	switch src {
 	case "upload":
 		clean := filepath.Clean(req.File)
-		if filepath.Dir(clean) != filepath.Clean(s.ServerPackUploadDir()) {
+		if !req.fromImport && filepath.Dir(clean) != filepath.Clean(s.ServerPackUploadDir()) {
 			return SPStart{}, ErrBadRequest("上传的整合包不在暂存文件夹里")
 		}
 		if st, err := os.Lstat(clean); err != nil || !st.Mode().IsRegular() {
@@ -368,23 +380,49 @@ func (s *Service) AnalyzeServerPack(req SPAnalyzeReq) (SPStart, error) {
 		if !filepath.IsAbs(p) {
 			return SPStart{}, ErrBadRequest("请选择游戏文件夹")
 		}
-		if gameDir, err = serverpack.ResolveGameDir(p); err != nil {
-			return SPStart{}, ErrBadRequest(err.Error())
-		}
-		if info, err = serverpack.InspectFolder(gameDir); err != nil {
-			return SPStart{}, ErrBadRequest(err.Error())
-		}
+		packPath = p
 	default:
 		return SPStart{}, ErrBadRequest("来源只能是上传的文件、本机的整合包文件或游戏文件夹")
 	}
-	if packPath != "" {
+	folder := src == "folder"
+	if !folder {
 		pack, info, err = serverpack.InspectPack(packPath)
-		if err != nil {
-			if src == "upload" {
-				_ = os.Remove(packPath)
+		if src == "upload" && !req.fromImport && modpack.MayBeClient(err) {
+			ok, e := modpack.UnwrapLauncher(packPath)
+			if e != nil {
+				return SPStart{}, ErrBadRequest(e.Error())
 			}
-			return SPStart{}, &Error{Code: 400, Err: err}
+			if ok {
+				pack, info, err = serverpack.InspectPack(packPath)
+			}
 		}
+	}
+	if folder || modpack.MayBeClient(err) {
+		prior := err
+		candidates, err = clientpack.Discover(context.Background(), packPath, folder)
+		if errors.Is(err, clientpack.ErrNoClient) && prior != nil {
+			err = prior
+		}
+		if err == nil {
+			for i := range candidates {
+				if candidates[i].Name == strings.TrimSuffix(filepath.Base(packPath), filepath.Ext(packPath)) && req.FileName != "" {
+					candidates[i].Name = modpack.DisplayNameFromUpload(req.FileName)
+				}
+			}
+			if len(candidates) == 1 {
+				c := candidates[0]
+				info, err = serverpack.ClientInfo(c, folder)
+				if err == nil {
+					source = &serverpack.ClientSource{Path: packPath, Folder: folder, Candidate: c}
+					candidates = nil
+				} else if c.Conflict == "" && (c.Core == "" || c.Core == "forge" || c.Core == "neoforge" || c.Core == "fabric") && (c.Core == "" || c.MC == "" || c.Loader == "") {
+					err = nil
+				}
+			}
+		}
+	}
+	if err != nil {
+		return SPStart{}, &Error{Code: 400, Err: err}
 	}
 	id, err := newDownloadID()
 	if err != nil {
@@ -403,7 +441,13 @@ func (s *Service) AnalyzeServerPack(req SPAnalyzeReq) (SPStart, error) {
 			_ = os.RemoveAll(dir)
 			return SPStart{}, fmt.Errorf("整理上传的整合包失败：%w", err)
 		}
-		pack.ZipPath, packPath = moved, moved
+		packPath = moved
+		if pack != nil {
+			pack.ZipPath = moved
+		}
+		if source != nil {
+			source.Path = moved
+		}
 	}
 	name := info.Name
 	if name == "" {
@@ -415,22 +459,44 @@ func (s *Service) AnalyzeServerPack(req SPAnalyzeReq) (SPStart, error) {
 	info.Name = name
 	ss := &spSession{ID: id, Created: time.Now(), Source: src, FileName: filepath.Base(strings.TrimSpace(req.FileName)), Info: info, State: "analyzing", Mods: []SPMod{}, Busy: "analyze", SourcePath: packPath}
 	if src == "folder" {
-		ss.FileName = filepath.Base(gameDir)
+		ss.FileName = filepath.Base(packPath)
 	}
+	if len(candidates) > 0 {
+		ss.Busy, ss.State, ss.Candidates = "", "select", candidates
+		s.spMu.Lock()
+		s.spSessions[id] = ss
+		s.spMu.Unlock()
+		s.spPrune(id)
+		return SPStart{Session: id}, nil
+	}
+	return s.startAnalysis(ss, pack, source, false)
+}
+
+func (s *Service) startAnalysis(ss *spSession, pack *modpack.Pack, source *serverpack.ClientSource, selecting bool) (SPStart, error) {
+	id, src, info := ss.ID, ss.Source, ss.Info
+	dir := filepath.Join(s.spWork(), id)
+	ss.State, ss.Busy = "analyzing", "analyze"
 	steps := []string{"读取整合包", "下载整合包里的文件", "分析模组", "整理文件"}
 	if src == "folder" {
 		steps[0], steps[1] = "读取游戏文件夹", "复制游戏文件夹"
 	}
-	t, ctx := s.spTasks().New(fmt.Sprintf("转换整合包 %s（%s %s）", name, info.Core, info.MC), steps)
+	t, ctx := s.spTasks().New(fmt.Sprintf("转换整合包 %s（%s %s）", info.Name, info.Core, info.MC), steps)
 	t.EnableCancel()
 	t.SetKind(spTaskKind)
 	ss.TaskID = t.ID()
 	s.spMu.Lock()
+	if old := s.spSessions[id]; selecting && (old == nil || old.State != "select") {
+		s.spMu.Unlock()
+		t.Fail(errors.New("版本选择已过期"))
+		return SPStart{}, ErrBadRequest("版本选择已过期")
+	}
 	for _, o := range s.spSessions {
 		if o.Busy != "" {
 			s.spMu.Unlock()
 			t.Fail(errors.New("工具箱正在转换另一个整合包"))
-			_ = os.RemoveAll(dir)
+			if !selecting {
+				_ = os.RemoveAll(dir)
+			}
 			return SPStart{}, &Error{Code: 409, Err: errors.New("工具箱正在转换另一个整合包，等它做完再试")}
 		}
 	}
@@ -438,7 +504,7 @@ func (s *Service) AnalyzeServerPack(req SPAnalyzeReq) (SPStart, error) {
 	s.spMu.Unlock()
 	s.spPrune(id)
 	go func() {
-		err := s.runAnalyze(ctx, t, id, pack, gameDir, info, nil)
+		err := s.runAnalyze(ctx, t, id, pack, source, info, nil, "")
 		if err != nil {
 			s.spMu.Lock()
 			delete(s.spSessions, id)
@@ -515,7 +581,7 @@ func trimJarCache(dir string, max int64) {
 
 // runAnalyze 读整合包、下载、分类、看要去掉的东西。摆在旁边的 stage.new 里，提交时才换成 stage，同时换上新的处置清单、
 // 作废之前的验证和生成（删掉旧产物）；出错、取消都在提交之前返回，会话和 stage 还是原来的（重新分析时就是第一轮的结果）。
-func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack *modpack.Pack, gameDir string, info serverpack.PackInfo, trust []string) error {
+func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack *modpack.Pack, source *serverpack.ClientSource, info serverpack.PackInfo, trust []string, localMods string) error {
 	dir := filepath.Join(s.spWork(), id)
 	stage := filepath.Join(dir, spStageNew)
 	if err := os.RemoveAll(stage); err != nil {
@@ -559,8 +625,11 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 			return err
 		}
 		missing, err = serverpack.StagePack(ctx, pack, stage, opt)
+		if err == nil && localMods != "" {
+			missing, err = serverpack.Supplement(ctx, pack, missing, localMods, stage, opt)
+		}
 	} else {
-		skipped, err = serverpack.StageFolder(ctx, gameDir, stage, opt)
+		skipped, err = serverpack.StageClient(ctx, *source, stage, opt)
 	}
 	if err != nil {
 		return err
@@ -582,7 +651,7 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 		if r.Meta.Disabled {
 			continue // 整合包里本来就禁用的：照原样带着，不列进三栏
 		}
-		m := SPMod{File: r.Meta.File, ID: r.Meta.ID, Name: r.Meta.Name, Version: r.Meta.Version, Size: r.Meta.Size,
+		m := SPMod{Loader: r.Meta.Loader, Env: r.Meta.Env, Deps: r.Meta.Deps, Also: r.Meta.Also, Java: modinfo.JavaMajorOf(modinfo.Mod{Deps: r.Meta.Deps}), File: r.Meta.File, ID: r.Meta.ID, Name: r.Meta.Name, Version: r.Meta.Version, Size: r.Meta.Size,
 			Group: r.Group(), Disable: r.DefaultDisable(), Reasons: r.Reasons, Layer: string(r.Layer), Confidence: r.Confidence}
 		if r.Meta.Err != "" {
 			m.Reasons = append([]string{r.Meta.Err}, m.Reasons...)
@@ -599,7 +668,7 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 	if err != nil {
 		return err
 	}
-	if len(mods) == 0 {
+	if len(mods) == 0 && len(missing) == 0 {
 		return &Error{Code: 400, Err: errors.New("整合包里没有模组，不需要转换")}
 	}
 	if !t.BeginCommit() {
@@ -672,6 +741,22 @@ func (s *Service) TrustServerPackHosts(id string, hosts []string) (SPStart, erro
 			return SPStart{}, ErrBadRequest("站点 " + h + " 不是公网地址，不能信任")
 		}
 	}
+	return s.reanalyze(ss, hosts, "")
+}
+
+// SupplementServerPack 只限本机。沿用重新下载时的副本与回退机制。
+func (s *Service) SupplementServerPack(id, dir string) (SPStart, error) {
+	ss, err := s.spGet(id)
+	if err != nil {
+		return SPStart{}, err
+	}
+	if !filepath.IsAbs(dir) || ss.State != "ready" || len(ss.Missing) == 0 || ss.SourcePath == "" || ss.Source == "folder" {
+		return SPStart{}, ErrBadRequest("请选择本机模组文件夹")
+	}
+	return s.reanalyze(ss, nil, dir)
+}
+
+func (s *Service) reanalyze(ss *spSession, hosts []string, localMods string) (SPStart, error) {
 	pack, info, err := serverpack.InspectPack(ss.SourcePath)
 	if err != nil {
 		return SPStart{}, &Error{Code: 400, Err: err}
@@ -698,7 +783,7 @@ func (s *Service) TrustServerPackHosts(id string, hosts []string) (SPStart, erro
 	}
 	s.spMu.Unlock()
 	go func() {
-		if err := s.runAnalyze(ctx, t, ss.ID, pack, "", info, trust); err != nil {
+		if err := s.runAnalyze(ctx, t, ss.ID, pack, nil, info, trust, localMods); err != nil {
 			_ = os.RemoveAll(filepath.Join(dir, spStageNew))
 			s.spUpdate(ss.ID, func(x *spSession) { x.State, x.Busy = "ready", "" })
 			if ctx.Err() != nil && t.Cancelled() {
@@ -726,6 +811,8 @@ func (s *Service) GetServerPack(id string) (SPView, error) {
 	if ss.State != "ready" {
 		return v, nil
 	}
+	v.CanCheck = true
+	ss.Warnings = planWarnings(ss.Info, ss.Mods, nil, ss.Warnings)
 	if ss.Verify != nil && len(ss.Verify.Log) > spLogShow {
 		cp := *ss.Verify
 		cp.Log = cp.Log[len(cp.Log)-spLogShow:]
@@ -796,9 +883,13 @@ func choicesOf(ss *spSession, choices map[string]bool) ([]serverpack.ModChoice, 
 	return out, nil
 }
 
-func optsOf(o *serverpack.Options) serverpack.Options {
+func optsOf(ss *spSession, o *serverpack.Options) serverpack.Options {
 	if o == nil {
-		return serverpack.DefaultOptions()
+		opt := serverpack.DefaultOptions()
+		if ss.Info.Format == serverpack.FormatClient || ss.Info.Format == serverpack.FormatFolder || ss.Scan != nil && len(ss.Scan.Worlds) > 1 {
+			opt.PromoteWorld = false
+		}
+		return opt
 	}
 	return *o
 }
@@ -829,7 +920,9 @@ func planKey(ss *spSession, choices map[string]bool, o *serverpack.Options) stri
 			fmt.Fprintf(h, "%s\n", strings.ToLower(c.File))
 		}
 	}
-	op := optsOf(o)
+	fmt.Fprintf(h, "source=%q mc=%q core=%q loader=%q\n", ss.ID, ss.Info.MC, ss.Info.Core, ss.Info.Loader)
+	op := optsOf(ss, o)
+	fmt.Fprintf(h, "world=%q\n", op.World)
 	fmt.Fprintf(h, "rp=%v sh=%v w=%v", op.StripResourcePacks, op.StripShaders, op.PromoteWorld)
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
@@ -839,8 +932,11 @@ func (s *Service) spPlan(ctx context.Context, ss *spSession, choices map[string]
 	if err != nil {
 		return nil, err
 	}
+	if len(ss.Mods) == 0 && len(ss.Missing) > 0 {
+		return nil, ErrBadRequest("尚未取得可用模组，请先补齐缺失文件")
+	}
 	return serverpack.BuildPlan(ctx, serverpack.PlanInput{
-		Stage: filepath.Join(s.spWork(), ss.ID, spStage), Scan: ss.Scan, Info: ss.Info, Mods: cs, Missing: ss.Missing, Options: optsOf(o),
+		Stage: filepath.Join(s.spWork(), ss.ID, spStage), Scan: ss.Scan, Info: ss.Info, Mods: cs, Missing: ss.Missing, Options: optsOf(ss, o),
 	})
 }
 
@@ -884,7 +980,7 @@ func (s *Service) VerifyServerPack(req SPVerifyReq) (SPStart, error) {
 	t.SetKind(spTaskKind)
 	s.spUpdate(ss.ID, func(x *spSession) { x.TaskID, x.Verify = t.ID(), nil }) // 新一次开始，上一次的结果作废（失败、取消都不再回到它）
 	go func() {
-		v, err := s.runVerify(ctx, t, ss, plan, key, xmx, wait, req.Choices, optsOf(req.Options))
+		v, err := s.runVerify(ctx, t, ss, plan, key, xmx, wait, req.Choices, optsOf(ss, req.Options))
 		s.spUpdate(ss.ID, func(x *spSession) {
 			x.Busy = ""
 			if v != nil {
@@ -1071,7 +1167,7 @@ func (s *Service) BuildServerPack(req SPPlanReq) (SPStart, error) {
 	go func() {
 		b, err := s.runBuild(ctx, t, ss, plan, key)
 		if b != nil {
-			b.DisabledFiles, b.Options = disabledOf(ss, req.Choices), optsOf(req.Options)
+			b.DisabledFiles, b.Options = disabledOf(ss, req.Choices), optsOf(ss, req.Options)
 		}
 		s.spUpdate(ss.ID, func(x *spSession) {
 			x.Busy = ""
@@ -1349,6 +1445,10 @@ func (s *Service) DiscardServerPack(id string) error {
 		return &Error{Code: 409, Err: errors.New("这次转换正在进行，请先在任务里取消")}
 	}
 	s.spMu.Lock()
+	if cur := s.spSessions[ss.ID]; cur == nil || cur.Busy != "" {
+		s.spMu.Unlock()
+		return &Error{Code: 409, Err: errors.New("转换状态已变化")}
+	}
 	delete(s.spSessions, ss.ID)
 	s.spMu.Unlock()
 	return os.RemoveAll(filepath.Join(s.spWork(), ss.ID))

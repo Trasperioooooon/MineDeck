@@ -670,6 +670,12 @@ func TestFolderSource(t *testing.T) {
 	}
 	two := filepath.Join(root, "versions", "Other", "mods")
 	os.MkdirAll(two, 0o755)
+	if got, err := ResolveGameDir(root); err != nil || got != ver {
+		t.Fatalf("空 mods 不应成为候选：%q %v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(two, "b.jar"), []byte("jar"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := ResolveGameDir(root); err == nil || !strings.Contains(err.Error(), "请直接选") {
 		t.Errorf("两个版本都带模组时应让用户直接选：%v", err)
 	}

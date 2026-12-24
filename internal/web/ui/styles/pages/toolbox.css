@@ -1239,6 +1239,15 @@
 .tb-sphost { width: 100%; }
 
 /* 第 1 步：左来源、右进度 */
+.tb-client-pick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-10);
+  min-width: 0;
+}
+.tb-client-pick .k-select { width: 100%; flex: none; min-width: 0; }
+.tb-spopts > .k-select { max-width: 180px; }
+.tb-client-pick .tb-wrow:empty { display: none; }
 .tb-sp1 {
   height: 520px;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);

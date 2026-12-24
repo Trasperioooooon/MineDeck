@@ -236,6 +236,21 @@ func (c *cat) stage3ModpackOps() {
 				return nil, ops.Errorf(400, "整合包文件不在上传文件夹里")
 			}
 			pack, err := modpack.Parse(p.File)
+			if modpack.MayBeClient(err) {
+				if ok, e := modpack.UnwrapLauncher(p.File); e != nil {
+					err = e
+				} else if ok {
+					pack, err = modpack.Parse(p.File)
+				}
+			}
+			if modpack.MayBeClient(err) || pack != nil && pack.NeedsConversion() {
+				start, e := c.Toolbox.AnalyzeImport(p.File, p.FileName)
+				if e != nil {
+					_ = os.Remove(p.File)
+					return nil, toolboxErr(e)
+				}
+				return map[string]any{"action": "convert", "conversion": start}, nil
+			}
 			if err != nil {
 				_ = os.Remove(p.File)
 				return nil, err
@@ -303,6 +318,33 @@ func (c *cat) stage3ModpackOps() {
 				}
 			}
 			return res, nil
+		},
+	})
+
+	c.reg.Register(&ops.Op{
+		Name: "instance.import.convert", Title: "检查整合包中的客户端模组", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
+		Params: ops.Object(map[string]*ops.Schema{"uploadId": ops.String("扫描返回的暂存编号")}, "uploadId"),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			v, err := bind[struct {
+				UploadID string `json:"uploadId"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			staged, ok := store.get(strings.TrimSpace(v.UploadID))
+			if !ok {
+				return nil, ops.Errorf(404, "整合包暂存已过期，请重新选择")
+			}
+			if staged.pack.Format == modpack.FormatServer {
+				return nil, ops.Errorf(400, "现成服务端无需转换")
+			}
+			// 继续使用原上传，不把文件路径交给前端。只有成功移交后才摘除暂存记录。
+			start, err := c.Toolbox.AnalyzeImport(staged.zipPath, staged.fileName)
+			if err != nil {
+				return nil, toolboxErr(err)
+			}
+			store.delete(staged.id, false)
+			return start, nil
 		},
 	})
 

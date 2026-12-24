@@ -20,9 +20,10 @@ import (
 
 // Options 用户在预览里选的净化项。客户端模组一律是禁用（改名成 .jar.disabled），不删。
 type Options struct {
-	StripResourcePacks bool `json:"stripResourcePacks"` // 去掉纯资源包（带 data/ 的留着）
-	StripShaders       bool `json:"stripShaders"`       // 去掉光影包
-	PromoteWorld       bool `json:"promoteWorld"`       // 把 saves 里的存档提成服务端的世界
+	World              string `json:"world,omitempty"`    // 仅允许选择本次扫描列出的存档
+	StripResourcePacks bool   `json:"stripResourcePacks"` // 去掉纯资源包（带 data/ 的留着）
+	StripShaders       bool   `json:"stripShaders"`       // 去掉光影包
+	PromoteWorld       bool   `json:"promoteWorld"`       // 把 saves 里的存档提成服务端的世界
 }
 
 // DefaultOptions 三项都开。
@@ -127,6 +128,21 @@ func BuildPlan(ctx context.Context, in PlanInput) (*Plan, error) {
 	if in.Scan.SavesDir != "" {
 		if in.Options.PromoteWorld && len(in.Scan.Worlds) > 0 {
 			w := pickWorld(in.Scan.Worlds)
+			if in.Options.World != "" {
+				found := false
+				for _, candidate := range in.Scan.Worlds {
+					if candidate.Dir == in.Options.World {
+						w = candidate
+						found = true
+						break
+					}
+				}
+				if !found {
+					return nil, errors.New("选择的存档已不存在，请重新选择")
+				}
+			} else if len(in.Scan.Worlds) > 1 && (in.Info.Format == FormatFolder || in.Info.Format == FormatClient) {
+				return nil, errors.New("请选择要转为服务器世界的存档")
+			}
 			world = &w
 			name, err := levelNameFor(in.Stage, w.Dir)
 			if err != nil {

@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -35,22 +34,25 @@ const (
 
 // PackInfo 整合包是什么。
 type PackInfo struct {
-	Format  string     `json:"format"`
-	Name    string     `json:"name"`
-	Version string     `json:"version,omitempty"`
-	Core    mcsrc.Core `json:"core"`
-	MC      string     `json:"mc"`
-	Loader  string     `json:"loader,omitempty"` // 加载器版本，Fabric 可以空着
+	Format   string     `json:"format"`
+	Launcher string     `json:"launcher,omitempty"`
+	Evidence []string   `json:"evidence,omitempty"`
+	Name     string     `json:"name"`
+	Version  string     `json:"version,omitempty"`
+	Core     mcsrc.Core `json:"core"`
+	MC       string     `json:"mc"`
+	Loader   string     `json:"loader,omitempty"` // 加载器版本，Fabric 可以空着
 }
 
 // Missing 一个没放进工作区的文件（服务端包里也就没有它）。
 type Missing struct {
-	Path   string `json:"path"`             // 相对游戏目录，如 mods/xxx.jar；CurseForge 查不到文件名时是「CurseForge 文件 123」
-	Reason string `json:"reason"`           // 给人看的原因
-	Name   string `json:"name,omitempty"`   // 项目名（查得到的话）
-	URL    string `json:"url,omitempty"`    // 手动下载的页面（CurseForge）
-	Host   string `json:"host,omitempty"`   // 下载地址不在内置名单里时，那个站点（信任以后可以下载）
-	Client bool   `json:"client,omitempty"` // 清单写明服务端不需要（mrpack 的 env.server=unsupported）
+	Verifiable bool   `json:"verifiable,omitempty"`
+	Path       string `json:"path"`             // 相对游戏目录，如 mods/xxx.jar；CurseForge 查不到文件名时是「CurseForge 文件 123」
+	Reason     string `json:"reason"`           // 给人看的原因
+	Name       string `json:"name,omitempty"`   // 项目名（查得到的话）
+	URL        string `json:"url,omitempty"`    // 手动下载的页面（CurseForge）
+	Host       string `json:"host,omitempty"`   // 下载地址不在内置名单里时，那个站点（信任以后可以下载）
+	Client     bool   `json:"client,omitempty"` // 清单写明服务端不需要（mrpack 的 env.server=unsupported）
 }
 
 // ErrNotClientPack 已经是服务端包的压缩包：不用转换，直接导入。
@@ -67,7 +69,7 @@ func CheckDeclarable(core mcsrc.Core, mc, loader string) error {
 		return fmt.Errorf("暂不支持 %s 加载器的整合包", core)
 	}
 	d, ok := modpack.DeclaredCore(RenderVariables(core, mc, loader, ""), nil)
-	if !ok {
+	if !ok || d.MC != mc || d.Loader != loader {
 		if core != mcsrc.CoreFabric && strings.TrimSpace(loader) == "" {
 			return errors.New("整合包没有写明加载器版本，转换出来的服务端包装不上加载器")
 		}
@@ -184,6 +186,15 @@ func StagePack(ctx context.Context, p *modpack.Pack, stageDir string, opt StageO
 	var count int
 	var total int64
 	err = modpack.ExtractOverrides(p, stageDir, func(rel string, r io.Reader) error {
+		if p.NeedsConversion() {
+			if p.Format == modpack.FormatHMCL && rel == "pack.json" {
+				return nil
+			}
+			first, _, ok := strings.Cut(strings.ToLower(rel), "/")
+			if !ok || !gameDirs[first] {
+				return nil
+			}
+		}
 		count++
 		if count > maxFiles {
 			return fmt.Errorf("整合包的覆盖文件超过 %d 个", maxFiles)
@@ -199,6 +210,16 @@ func StagePack(ctx context.Context, p *modpack.Pack, stageDir string, opt StageO
 	})
 	if err != nil {
 		return nil, fmt.Errorf("解压整合包的覆盖文件失败：%w", err)
+	}
+	hashes := map[string]bool{}
+	for _, f := range p.Pending {
+		hashes[f.Path] = len(f.SHA1) == 40
+	}
+	for _, f := range files {
+		hashes[f.Path] = len(f.SHA1) == 40
+	}
+	for i, m := range missing {
+		missing[i].Verifiable = hashes[m.Path] && path.Dir(m.Path) == "mods" && strings.HasSuffix(strings.ToLower(m.Path), ".jar")
 	}
 	return missing, nil
 }
@@ -380,88 +401,4 @@ func isHex40(s string) bool {
 		}
 	}
 	return true
-}
-
-// 复制客户端文件夹时整个跳过的文件夹（小写）：启动器的版本、依赖库、资源索引，和运行时留下的日志、截图、缓存。
-// 服务端用不上，又常有好几 GB；这些在净化时本来也要去掉（见 sanitize.go 的 rootJunkDirs）。
-var folderSkipDirs = map[string]bool{
-	"versions": true, "libraries": true, "assets": true, "natives": true, "runtime": true,
-	"logs": true, "crash-reports": true, "screenshots": true, ".mixin.out": true, "downloads": true,
-	"backups": true, ".fabric": true, "pcl": true, "customskinloader": true,
-}
-
-// StageFolder 把客户端的游戏文件夹（gameDir）复制进 stageDir。只读 gameDir；跳过启动器和运行时的文件夹，不跟链接（遇到链接就跳过）。
-// gameDir 本身是目录联接的（ResolveGameDir 只在它是用户亲手选的文件夹时才会这样）照样跟进去。
-// 返回跳过的那几个文件夹（相对 gameDir）。
-func StageFolder(ctx context.Context, gameDir, stageDir string, opt StageOptions) ([]string, error) {
-	if err := os.MkdirAll(stageDir, 0o755); err != nil {
-		return nil, err
-	}
-	maxBytes, maxFiles := opt.limits()
-	var skipped []string
-	var count int
-	var total int64
-	// 末尾带上分隔符：WalkDir 对根做 Lstat，根是目录联接时拿到的不是文件夹，一个文件都不复制；带着分隔符的 Lstat 会跟进最后
-	// 这一段（Go 在 Windows 上照 POSIX 的规矩这样做，macOS 本来就是）。里面的链接照旧不跟
-	root := filepath.Clean(gameDir)
-	if !strings.HasSuffix(root, string(filepath.Separator)) {
-		root += string(filepath.Separator)
-	}
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if p == root {
-			return nil
-		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		switch {
-		case d.IsDir(): // 真文件夹，含云同步的（它带 ModeDir）；符号链接、目录联接在这里都不算文件夹，不会进去
-		case d.Type().IsRegular():
-		case cloudFile(p, d.Type()): // OneDrive 这类云同步的文件（见 cloudFileModes）
-		default:
-			return nil // 符号链接、目录联接、设备这些：不跟、不复制
-		}
-		if d.IsDir() {
-			if !strings.Contains(rel, "/") && folderSkipDirs[strings.ToLower(d.Name())] {
-				skipped = append(skipped, rel)
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		dest, perr := stagePath(stageDir, rel)
-		if perr != nil {
-			opt.logf("跳过名字不能用的文件：%s", rel)
-			return nil
-		}
-		count++
-		if count > maxFiles {
-			return fmt.Errorf("游戏文件夹里的文件超过 %d 个，请选版本文件夹或先清理不用的文件", maxFiles)
-		}
-		in, err := os.Open(p)
-		if err != nil {
-			return err
-		}
-		n, werr := writeStageFile(dest, in, maxBytes-total, &opt)
-		in.Close()
-		total += n
-		if werr != nil {
-			return werr
-		}
-		if opt.Progress != nil && count%200 == 0 {
-			opt.Progress("复制游戏文件夹", total, -1)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("复制游戏文件夹失败：%w", err)
-	}
-	return skipped, nil
 }
