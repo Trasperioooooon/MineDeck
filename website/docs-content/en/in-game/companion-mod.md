@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["AI Companions", "Companion Mod", "PlayerEngine", "Architectury", "NeoForge", "Forge", "Protected Zones", "minedeck-companion"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -18,7 +18,7 @@ With **「AI 伙伴」** (AI Companions) enabled, server-side companion entities
 > [!NOTE]
 > **Supported Loaders and UI Notes**
 > - Supports **`NeoForge 1.21.1`** (NeoForge `21.1.x`) and **`Forge 1.20.1`** (Forge `47.x`) only, bundled with companion mod version `0.2.1`. Other cores and versions are hidden or marked unsupported.
-> - Located under **「扩展 → AI 伙伴」** (Extensions → AI Companions), with internal subheadings labeled **「伙伴」** (Companions) and toggle **「打开伙伴」** (Enable Companion).
+> - Located under **「扩展 → AI 伙伴」** (Extensions → AI Companions), with two views, **「伙伴」** (Companions) and **「设置」** (Settings), and the master switch **「AI 伙伴」** (AI Companions).
 > - Test multi-client sessions in a separate save before adding companions to a long-term world.
 
 ## Prerequisites and Server-Side Installation {#install}
@@ -29,7 +29,7 @@ With **「AI 伙伴」** (AI Companions) enabled, server-side companion entities
 
 1. **Configure Global AI and Player Authorization**:
    - Connect an AI provider under **「设置 → AI（可选）→ 服务商」** (Settings → AI (Optional) → Providers).
-   - Open **「扩展 → 游戏内 AI」** (Extensions → In-Game AI) on the server and check player names under **「能让 AI 执行命令的玩家」** (Players Allowed to Run AI Commands). Unauthorized players are instructed to request permission from the host.
+   - Open **「扩展 → 游戏内 AI」** (Extensions → In-Game AI) on the server and check player names under **「能执行命令的玩家」** (Players Allowed to Run Commands). Unauthorized players are instructed to request permission from the host.
 2. **Install the 3 Required Server Mods**:
    Open **「扩展 → AI 伙伴」** (Extensions → AI Companions) and click **「安装」** (Install) in the top installation card:
    - **Companion Mod** (such as `minedeck-companion-neoforge-1.21.1-0.2.1.jar`): Extracted from MineDeck directly into the `mods` folder.
@@ -48,10 +48,10 @@ Friends only need the single companion mod `.jar` matching the server loader and
 
 ## Managing and Summoning Companions {#manage}
 
-After restarting the server, enable **「打开伙伴」** (Enable Companion) and wait for the connection status to show **「已连上」** (Connected) before spawning companions. When turned off, status displays **「没打开」** (Disabled). Stopping the server or exiting MineDeck preserves companions and inventory in the save for reconnection on next launch.
+After restarting the server, turn on the **「AI 伙伴」** (AI Companions) switch and wait for the connection status to show **「已连接」** (Connected) before spawning companions. When turned off, status displays **「未开启」** (Not Enabled). Stopping the server or exiting MineDeck preserves companions and inventory in the save for reconnection on next launch.
 
 - **Companion cap**: Defaults to **4** concurrent companions, configurable from **1 to 16**.
-- **Spawn, stop, and remove**: Click **「刷出伙伴」** (Spawn Companion) and enter a name (1–16 characters without spaces, `@`, `/`, `、`, or `:`) and owner username; use **「停下」** (Stop), **「全部停下」** (Stop All), or **「移除」** (Remove) from the companion list (spawning and removing require the web UI or an AI Assistant confirmation card, not game chat).
+- **Spawn, stop, and remove**: Click **「刷出伙伴」** (Spawn Companion) and enter a name (1–16 characters without spaces, `@`, `/`, `、`, or `:`) and owner username; use **「停止」** (Stop), **「全部停止」** (Stop All), or **「移除伙伴」** (Remove Companion) from the companion list (spawning and removing require the web UI or an AI Assistant confirmation card, not game chat).
 - **Protected mobs and no-dig zones**:
   - Players, other companions, tamed mobs, named mobs, and leashed mobs are always protected regardless of the list; the default **「攻击时不许打的生物」** (Protected Mobs) list includes villagers, wandering traders, iron golems, snow golems, and allays.
   - Define rectangular **「禁挖区域」** (No-Dig Zones) by coordinates per dimension (Overworld, Nether, End, or custom mod dimensions); companions may walk through these zones without breaking blocks, placing blocks, or emptying buckets.
