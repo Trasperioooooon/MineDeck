@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Players", "Whitelist", "OP", "Operators", "Ban", "Kick", "UUID", "Online Mode"]
-updated: 2026-11-18
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -14,25 +14,25 @@ draft: false
 Open a server's **「玩家」** (Players) tab (excluded on Velocity and Waterfall proxies) to view connected players and edit access lists.
 
 > [!SHOT]
-> Capture: 「玩家」tab overview showing online player「OP」and「踢」buttons, the「只允许白名单里的玩家进入」switch, and the Whitelist, OP, and Ban List sections
+> Capture: 「玩家」tab overview showing the make-operator, ban, and kick buttons in the online players section, the「白名单」switch, and the Whitelist, OP, and Ban List sections
 > Recommended size: 1440×900
 
 ## Main Sections {#features}
 
 Whitelist, OP, and Ban changes work whether the server is running or stopped: MineDeck sends live console commands when running, or edits the JSON list files inside the server folder when stopped.
 
-1. **Online Players**: View connected players and click **「OP」** to grant operator privileges or **「踢」** (Kick, available only while the server is running).
+1. **Online Players**: View connected players; each has three buttons, **「设为管理员」** (Make Operator; **「取消管理员」** / Remove Operator when already an operator), **「封禁玩家」** (Ban Player), and **「踢出玩家」** (Kick Player, available only while the server is running).
 2. **「白名单」** (Whitelist):
-   - Includes the **「只允许白名单里的玩家进入」** (Whitelist Only) toggle; when enabled, only listed players (and operators) can join.
+   - Includes the **「白名单」** (Whitelist) master switch; when on, only listed players (and operators) can join, and when off, anyone who knows the address can join.
    - Add or remove players by username.
 3. **「管理员 OP」** (Operators (OP)): Grant or revoke operator status by username.
 4. **「封禁名单」** (Ban List): Ban or pardon players by username.
 
 ## Default-Off Whitelist on New Servers {#default-whitelist}
 
-Starting with Minecraft 26.3, servers enable whitelisting by default when generating configs. Since `v3.2.0`, MineDeck defaults **「只允许白名单里的玩家进入」** (Whitelist Only) to off across Create Server, Import Modpack, and From Existing World so initial local or friend testing is not blocked.
+Starting with Minecraft 26.3, servers enable whitelisting by default when generating configs. Since `v3.2.0`, MineDeck defaults the **「白名单」** (Whitelist) switch to off across the creation wizard, Import Modpack, and Import Map Save so initial local or friend testing is not blocked.
 
-Before sharing a public tunnel address broadly or enabling [In-Game AI](../in-game/in-game-ai.md), enable **「只允许白名单里的玩家进入」** (Whitelist Only) under **「玩家」** (Players) and add trusted usernames (alongside `online-mode` or an auth plugin).
+Before sharing a public tunnel address broadly or enabling [In-Game AI](../in-game/in-game-ai.md), turn on the **「白名单」** (Whitelist) switch under **「玩家」** (Players) and add trusted usernames (alongside `online-mode` or an auth plugin).
 
 ## Online vs. Offline UUID Rules {#uuid}
 

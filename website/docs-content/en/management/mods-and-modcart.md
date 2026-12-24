@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Mods", "Plugins", "Install Queue", "Cart", "Modrinth", "Disable", "Enable", "Prerequisites", "Add from PC", "mods", "plugins"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -15,19 +15,21 @@ On every non-Vanilla server (including proxies), starting in `v3.2.0-beta.3` the
 
 - **Paper / Purpur / Leaves / Folia / Velocity / Waterfall**: **「插件」** (Plugins).
 - **Fabric / NeoForge / Forge**: **「模组」** (Mods).
-- **Mohist / Taiyitist (formerly Banner)**: **「插件和模组」** (Plugins & Mods; manages files in `mods/`, while plugins in `plugins/` are accessed via **「打开文件夹」** (Open Folder)).
+- **Mohist / Taiyitist (formerly Banner)**: **「插件和模组」** (Plugins & Mods; manages files in `mods/`, while plugins in `plugins/` are reached via **「插件」** under **「···」→「打开文件夹」** (Open Folder) on the server card on the home view).
 
-## Upper Section: Manage Installed Mods or Plugins {#installed}
+## The 「已安装」 View: Manage Installed Mods or Plugins {#installed}
 
-The top section lists files inside `mods` or `plugins` (the server must be stopped before modifying files):
+The **「已安装」** (Installed) view lists files inside `mods` or `plugins` (the server must be stopped before enabling, disabling, updating, or deleting):
 
 > [!SHOT]
-> Capture: Upper section of the「模组 / 插件」tab showing installed items with Enable/Disable/Delete controls and the stop-required notice when running
+> Capture: The「已安装」view of the「模组」or「插件」tab showing the enable/disable switch, the「更新」button and the delete button on each row, plus the filter box and「全部更新」at the top
 > Recommended size: 1280×720
 
 - **Disable / Enable**: Toggles `.jar.disabled` vs. `.jar` while keeping existing config files intact.
-- **Delete**: Moves removed `.jar` files into `.minedeck\已删除\` inside that server folder rather than the Recycle Bin.
-- **Editing mod config files**: MineDeck does not provide form editors for `.toml` / `.yml` / `.json` mod configs. Use **「打开文件夹」** (Open Folder) in the header to edit manually, or ask [AI Assistant](../ai-and-mcp/ai-assistant.md) / [MCP](../ai-and-mcp/mcp-setup.md) to generate a confirmation card (AI skips `config/` if it points outside via symlink or directory junction).
+- **Update**: When Modrinth has a newer version, the row shows the available version and an **「更新」** (Update) button; **「全部更新」** (Update All) updates everything at once. The old file moves into `.minedeck\已删除\`.
+- **Delete**: Moves removed `.jar` files into `.minedeck\已删除\` inside that server folder rather than the Recycle Bin; only the files from the 5 most recent deletions are kept, and they can be moved back manually.
+- **Missing prerequisites**: When an installed file lacks a prerequisite, its row is marked "缺前置" (missing prerequisite); click it to search for that prerequisite in the **「添加」** (Add) view.
+- **Editing mod config files**: MineDeck does not provide form editors for `.toml` / `.yml` / `.json` mod configs. Use the open-folder button on this page to edit manually (the `v3.5.0` beta can also edit them on the **「文件」** / Files tab), or ask [AI Assistant](../ai-and-mcp/ai-assistant.md) / [MCP](../ai-and-mcp/mcp-setup.md) to generate a confirmation card (AI skips `config/` if it points outside via symlink or directory junction).
 
 ### Files Not Installed from a Modpack {#pending}
 
@@ -40,24 +42,24 @@ Both are lists of files that are not on the server yet, with different sources a
 | | Install Queue (「待装清单」) | Files Not Installed (「没装上的文件」) |
 | --- | --- | --- |
 | Contents | Mods or plugins you picked and have not installed yet (from Modrinth, plus `.jar` files added from your PC) | Files a modpack import could not download automatically, handled one by one |
-| Location | Right of **「添加」** (Add) on this page; the preinstall step in the Create Server wizard | The "modpack files not installed" notice on this page and in the server header, and the import task page |
+| Location | Right side of the **「添加」** (Add) view on this page; the preinstall step in the Create Server wizard | The "modpack files not installed" notice on this page and in the server header, and the import task page |
 | Limit | Up to **200 items** per queue (Modrinth projects and local files combined), **256 MB** per local file | No limit on the count; up to **500 items** per submission, larger batches are split automatically |
 
-## Lower Section: Browse, Search, and Install Queue {#modcart}
+## The 「添加」 View: Browse, Search, and Install Queue {#modcart}
 
-The lower section provides Modrinth browsing, local file additions, and the **「待装清单」** (Install Queue; the Create Server wizard offers the same optional **「选模组」** / **「选插件」** step for non-Vanilla servers):
+The **「添加」** (Add) view provides Modrinth browsing, local file additions, and the **「待装清单」** (Install Queue; the Create Server wizard offers the same optional **「选择预装模组」** / **「选择预装插件」** step for non-Vanilla servers):
 
 > [!SHOT]
-> Capture: Lower two-column section of「模组 / 插件」with Modrinth popular/search results on the left and sticky「待装清单」on the right showing「从电脑添加…」「检查前置」「全部安装」
+> Capture: Two-column「添加」view of the「模组」or「插件」tab with Modrinth popular/search results on the left and「待装清单」on the right showing the local-file picker area, auto-added「前置」entries, and「全部安装」
 > Recommended size: 1440×900
 
 1. **Popular list & keyword search**: Queries **Modrinth** filtered by the server's core (modded servers also filter by Minecraft version; plugins do not restrict minor versions). Popular lists load 20 items per page (up to top 100), support category filters, and filter out client-side-only mods. Mod IDs (such as `fabric_api` or `kotlinforforge`) and jar file names also work as keywords: the project whose name matches goes first, and when it cannot go on this server (client-only, or no build for the loader or Minecraft version) or nothing is found on Modrinth, the results area states the reason and the next step.
 2. **Add local files**:
-   - Click **「从电脑添加…」** (Add from PC…) or drag `.jar` files into the queue (supported on host desktop and mobile remote browsers; unavailable to AI Assistant and MCP).
-   - Queue limit is **200 items** combined (online + local), max **256 MB** per local file, staged under `data\modcart\local\` in the app folder. With a full queue, the first prerequisite check and the install can take an extra minute or two: Modrinth allows 300 requests per minute, and MineDeck waits its turn and continues instead of failing.
+   - Drag local `.jar` files into the queue, or click the picker area inside it to choose files (supported on host desktop and mobile remote browsers; unavailable to AI Assistant and MCP).
+   - Queue limit is **200 items** combined (online + local), max **256 MB** per local file, staged under `data\modcart\local\` in the app folder. With a full queue, the first prerequisite resolution and the install can take an extra minute or two: Modrinth allows 300 requests per minute, and MineDeck waits its turn and continues instead of failing.
    - If a `.jar` with the same filename and different contents already exists in `mods/` or `plugins/`, MineDeck keeps the existing file and notes it in the task log.
-3. **Prerequisite check & completion**:
-   - Click **「检查前置」** (Check Prerequisites) to preview required libraries, or click **「全部安装」** (Install All) to run prerequisite resolution automatically and confirm before downloading.
+3. **Automatic prerequisite completion**:
+   - Once an item is added to the queue, its required prerequisites are added automatically and tagged **「前置」** (Prerequisite), with no separate check; the bottom of the queue warns about conflicts, prerequisites that could not be found (skipped on install), and items that must also be installed on clients. After reviewing, click **「全部安装」** (Install All).
    - For local `.jar` files, MineDeck hashes the file to look up Modrinth prerequisites automatically; unrecognized builds parse jar metadata and list missing mod IDs to supply manually. Loader mismatches show a warning without blocking addition.
 4. **Verified writes**: Every Modrinth download is verified against its official hash before writing to the target folder.
 
