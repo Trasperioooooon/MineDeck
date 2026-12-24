@@ -21,7 +21,7 @@ export function docTree(ctx, tree, { currentCat, currentSlug, searchHtml = '' } 
   }).join('\n');
 
   return `<aside class="doc-side">
- <details class="doc-tree-box card" open>
+ <details class="doc-tree-box" open>
   <summary class="doc-tree-mobile-bar"><span>${esc(D.treeTitle)}</span><small>${esc(D.treeToggleHint)}</small></summary>
   <div class="doc-tree-inner">
    ${searchHtml}

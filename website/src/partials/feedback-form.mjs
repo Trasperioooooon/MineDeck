@@ -42,7 +42,7 @@ export function feedbackForm(ctx) {
   const has = (t) => chs.find((c) => c.type === t);
   const submit = `<div class="cta">${['endpoint', 'github', 'copy', 'download', 'email', 'community'].map(has).filter(Boolean).map(btn).join('')}</div>${has('github') ? `<p class="hint">${esc(F.githubNote)}</p>` : ''}`;
   return `<noscript><p class="notice">${esc(F.noJs)} ${extLink(ctx, `https://github.com/${cfg.repo}/issues/new`, 'GitHub Issues')}</p></noscript>
-<form class="form card js-only" id="fb" novalidate autocomplete="off">
+<form class="form js-only" id="fb" novalidate autocomplete="off">
  <script type="application/json" id="fb-config">${JSON.stringify(cfgJson).replace(/</g, '\\u003c')}</script>
  <p class="notice">${esc(F.warn)}</p>
  <fieldset class="field"><legend>${esc(F.kind)} <span class="req" aria-hidden="true">*</span></legend>${radios('kind', F.kinds, 'bug')}</fieldset>

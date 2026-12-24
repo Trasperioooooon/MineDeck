@@ -36,7 +36,7 @@ export default function release(ctx) {
   ${notesToc ? `<aside class="rel-toc">${notesToc}</aside>` : ''}
   <section class="sec-s" id="notes"><h2 class="sub-h">${esc(R.notes)}</h2>
    ${R.notesLang ? `<p class="muted">${esc(R.notesLang)}</p>` : ''}
-   ${r.body_html ? `<div class="notes card"${zhAttr(ctx)}>${localBody(ctx, r)}</div>` : `<p class="muted">${esc(L.log.noNotes)}</p>`}
+   ${r.body_html ? `<div class="notes"${zhAttr(ctx)}>${localBody(ctx, r)}</div>` : `<p class="muted">${esc(L.log.noNotes)}</p>`}
   </section>
   </div>
   <nav class="pager" aria-label="${esc(R.versions)}">${pagerItem(r.prev, R.prev, 'prev')}${pagerItem(r.next, R.next, 'next')}</nav>

@@ -59,7 +59,7 @@ export function fileTable(ctx, r) {
   <td><b class="fname">${esc(f.name)}</b><small>${esc(L.release.fileDesc[f.kind] || '')}</small></td>
   <td>${esc(f.size_label)}</td>
   <td>${f.sha256 ? copyable(ctx, f.sha256, { short: true, label: L.release.copySha }) : '—'}</td>
-  <td class="acts">${f.mirror_url ? button({ href: f.mirror_url, label: L.release.mirror, size: 'sm', primary: f.kind === 'exe', icon: 'arrow' }) : ''}${extLink(ctx, f.github_url, 'GitHub', { cls: 'gh-alt' })}</td>
+  <td class="acts">${!f.mirror_url ? '' : f.kind === 'exe' ? button({ href: f.mirror_url, label: L.release.mirror, size: 'sm', primary: true, icon: 'arrow' }) : `<a class="dl-text" href="${esc(f.mirror_url)}">${esc(L.release.mirror)}</a>`}${extLink(ctx, f.github_url, 'GitHub', { cls: 'gh-alt' })}</td>
  </tr>`).join('');
   return `<div class="tbl-wrap"><table class="files-table"><thead><tr><th>${esc(L.release.file)}</th><th>${esc(L.release.size)}</th><th>${esc(L.release.sha)}</th><th>${esc(L.release.actions)}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }

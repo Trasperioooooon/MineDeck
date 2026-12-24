@@ -75,7 +75,7 @@ export const featCard = ({ t, d, icon: ic }, { badge, i = 0 } = {}) =>
 export const legacyAnchors = (map) => `<div hidden data-legacy="${esc(JSON.stringify(map))}"></div>`;
 
 /** 页内目录 */
-export const toc = (title, items) => `<nav class="toc card" aria-label="${esc(title)}"><b>${esc(title)}</b><ol>${items.map((it) => `<li><a href="#${esc(it.id)}">${esc(it.text)}</a></li>`).join('')}</ol></nav>`;
+export const toc = (title, items) => `<nav class="toc" aria-label="${esc(title)}"><b>${esc(title)}</b><ol>${items.map((it) => `<li><a href="#${esc(it.id)}">${esc(it.text)}</a></li>`).join('')}</ol></nav>`;
 
 /** 通栏色带容器：tone 可选 hero / base / surface / tint */
 export const band = (body, { tone = 'base', id = '', cls = '', wrapCls = '' } = {}) =>

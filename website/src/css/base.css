@@ -21,7 +21,7 @@ img{max-width:100%;height:auto}
 a{color:inherit}
 b,strong{font-weight:var(--fw-bold)}
 h1,h2,h3{text-wrap:balance}
-p,li{text-wrap:pretty}
+:lang(en) p,:lang(en) li{text-wrap:pretty}
 time{font-variant-numeric:tabular-nums}
 ::placeholder{color:var(--color-text-muted);opacity:1}
 :focus-visible{outline:var(--border-thick) solid var(--color-focus);outline-offset:var(--space-2)}

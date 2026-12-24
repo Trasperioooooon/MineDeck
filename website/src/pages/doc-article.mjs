@@ -40,7 +40,7 @@ export default function docArticle(ctx) {
   const tocItems = headings.map((h) => ({ id: h.id, text: h.level === 3 ? `· ${h.text}` : h.text }));
   const rightToc = hasToc ? `<aside class="doc-toc-col">${toc(D.toc, tocItems)}</aside>` : '';
   const mobileToc = hasToc
-    ? `<details class="toc card doc-toc-inline"><summary><b>${esc(D.toc)}</b></summary><ol>${tocItems.map((it) => `<li><a href="#${esc(it.id)}">${esc(it.text)}</a></li>`).join('')}</ol></details>`
+    ? `<details class="fold doc-toc-inline"><summary>${esc(D.toc)}</summary><ol class="fold-body">${tocItems.map((it) => `<li><a href="#${esc(it.id)}">${esc(it.text)}</a></li>`).join('')}</ol></details>`
     : '';
 
   const pagerCard = (item, label, cls) => {
@@ -88,7 +88,7 @@ export default function docArticle(ctx) {
   </header>
   ${fallbackBanner}
   ${mobileToc}
-  ${bodyHtml ? `<div class="card doc-body doc-prose">${bodyHtml}</div>` : ''}
+  ${bodyHtml ? `<div class="doc-body doc-prose">${bodyHtml}</div>` : ''}
   ${footMeta}
   ${pager}
  </article>
