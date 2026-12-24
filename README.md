@@ -32,7 +32,7 @@ MineDeck lets you create or import a server, help friends connect, make backups,
 - **Single portable executable, zero prerequisites**: No installer and no pre-installed Java required. Drop `MineDeck.exe` into an empty folder and run; instances, portable runtimes, backups, and settings stay self-contained without altering system environment variables. On Debian or Ubuntu, you can install the Linux version as a systemd service and manage it from a browser without pre-installing Java.
 - **Automated Java and server core provisioning**: Uses suitable local Java installations or downloads isolated runtimes (Java 8 / 11 / 16 / 17 / 21 / 25), covering 12 server cores from Minecraft 1.12.2 to the latest official release (including 26.x) with checksum verification.
 - **Built-in NAT traversal**: Use OpenFrp, SakuraFrp, or your own `frps` server so friends can join even when they're on a different network.
-- **Modpack import, map setup, and `.mdpack` handover**: Import Modrinth, CurseForge, and prebuilt server packs, launch servers from existing worlds, adopt local server folders, or package an instance into a `.mdpack` archive for another PC.
+- **Modpack import, map setup, and `.mdpack` handover**: Import Modrinth, CurseForge, and prebuilt server packs, convert full PCL or HMCL client packs into servers, launch servers from existing worlds, adopt local server folders, or package an instance into a `.mdpack` archive for another PC.
 - **Offline startup diagnostics before AI**: Built-in console analysis identifies 13 common startup failure categories with actionable fixes without internet access or AI configuration. The optional AI assistant can use your own API key or a local Ollama instance.
 
 ## Features
@@ -50,7 +50,7 @@ Automated setup for mainstream server software and isolated Java runtimes.
 
 Bring in modpacks, maps, or existing servers and transfer instances across machines.
 
-- **Modpack and server pack import**: Direct import for Modrinth, CurseForge, and prebuilt server archives, including script-only packs that declare loader metadata.
+- **Modpack and server pack import**: Direct import for Modrinth, CurseForge, and prebuilt server archives, including script-only packs that declare loader metadata. Import a PCL or HMCL client ZIP to start a new world or use a single-player save. By default, MineDeck disables mods it identifies as client-only. On Windows, you can also select a local game folder without changing the original files.
 - **World import and swapping**: Use an existing world save to start a new server or replace the world on an existing server. MineDeck stops a running server before replacing its world and keeps the previous world as a restore point.
 - **Adopt existing servers**: Import local server folders by copying them or managing them in place. MineDeck recognizes MCDReforged directory layouts. Password-based access on Linux allows only copying from the `imports` folder.
 - **Cross-machine handover**: Export and import `.mdpack` handover archives to move stopped servers between MineDeck installations.
