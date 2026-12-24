@@ -6,7 +6,7 @@ since: v3.5.0-beta.1
 beta: true
 featured: false
 tags: ["Linux", "Debian", "Ubuntu", "systemd", "install.sh", "VPS", "云服务器", "无界面版", "minedeck setup", "SSH", "HTTPS", "SHA-256"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -42,6 +42,17 @@ sudo bash install.sh --version v3.5.0-beta.7
 - 正式版尚无 Linux 压缩包，因此需要写明测试版的版本号，以下载页显示的为准。
 - 连不上 GitHub 时改用官网版本清单中的校验值，该清单只包含最新的正式版与测试版。
 
+### 只读安装 {#readonly-bin}
+
+安装时加上 `--readonly-bin`，程序放在 `/usr/local/lib/minedeck/` 中并归 root 所有，运行服务的 `minedeck` 用户无法改写：
+
+```bash
+sudo bash minedeck-linux/install.sh --readonly-bin
+```
+
+- 这种方式下不能在管理页更新程序，点击更新会被拒绝。更新时下载新的压缩包，再次带 `--readonly-bin` 运行其中的安装脚本；不带该选项会改回普通安装。
+- `v3.5.0-beta.7` 及更早版本压缩包中的安装脚本做只读安装后，`sudo minedeck passwd`、`sudo minedeck setup` 等命令提示成功，但没有作用于服务实际使用的数据。请按上一节从 GitHub 仓库下载安装脚本，带 `--readonly-bin` 重新安装一次，再运行 `sudo minedeck passwd` 重设访问密码。
+
 ## 首次设置 {#setup}
 
 ```bash
@@ -69,6 +80,8 @@ ssh -L 27333:127.0.0.1:27333 <用户名>@<服务器地址>
 ```
 
 自己电脑上的 `27333` 端口已被占用时（例如正在运行 MineDeck），将命令中的第一个 `27333` 改为其他端口，并同样修改地址中的端口。
+
+`local` 方式下管理页不接受访问密码登录（配置了可信反向代理时除外），只能通过 `sudo minedeck url` 输出的地址进入；访问密码留到改用 `lan`、`public` 或接入同机的反向代理后使用。此时在登录页输入密码，`v3.5.0-beta.7` 之后的版本提示「当前仅限本机访问，不能用密码登录」，`v3.5.0-beta.7` 及更早的版本提示「还没有开启远程访问或尚未设置访问密码」，原因相同。
 
 - **在 Windows 版窗口中管理**：`v3.5.0-beta.2` 起，Windows 版的 **「设置 → 云服务器」** 可以添加这台服务器，通过网址加访问密码或 SSH 通道连接。
 
@@ -103,13 +116,13 @@ sudo firewall-cmd --reload
 
 ## 更新与卸载 {#update-uninstall}
 
-- **更新**：在管理页的 **「设置 → 关于与其他」** 检查更新，更新后服务自动重启；也可以下载新的压缩包，重新运行其中的安装脚本。两种方式都会先保存存档并停止正在运行的 Minecraft 服务器，数据保留。
+- **更新**：在管理页的 **「设置 → 关于与其他」** 检查更新，更新后服务自动重启；也可以下载新的压缩包，重新运行其中的安装脚本。两种方式都会先保存存档并停止正在运行的 Minecraft 服务器，数据保留。在管理页更新后，`v3.5.0-beta.7` 之后的版本会自动重新加载页面；从 `v3.5.0-beta.7` 及更早的版本更新时，需手动刷新一次。[只读安装](#readonly-bin) 只能用安装脚本更新。
 - **卸载**：运行 `sudo bash install.sh --uninstall`。该命令只移除系统服务与程序，`/var/lib/minedeck` 中的服务器、备份与设置会保留，确认不再需要后自行删除。
 
 ## 与 Windows 版的差异 {#differences}
 
 - 不提供音乐共享、选择文件夹窗口与打开文件夹；需要填写路径的位置一律填写服务器上的完整路径。
-- 接管已有服务器时，先将服务器文件夹放入 `/var/lib/minedeck/imports`，运行 `sudo chown -R minedeck:minedeck /var/lib/minedeck/imports/<文件夹>`，再在管理页按输入框的提示填写路径。使用访问密码登录时，只能接管该文件夹中的服务器，并且会先复制一份再接管。
+- 接管已有服务器（**「新建服务器 → 接管本地服」**）时，先将服务器文件夹放入 `/var/lib/minedeck/imports`，运行 `sudo chown -R minedeck:minedeck /var/lib/minedeck/imports/<文件夹>`，再在管理页按输入框的提示填写路径。使用访问密码登录时，只能接管该文件夹中的服务器，并且会先复制一份再接管。
 - 每台服务器的启动脚本为 `run.sh`。
 - API Key 与隧道凭据使用数据文件夹中的主密钥文件 `secret.key` 加密保存；迁移到其他机器时需将该文件一并复制，丢失后需要重新填写。
 - 服务默认在沙箱中运行，只能写入 `/var/lib/minedeck`，也无法访问 `/home`。

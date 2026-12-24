@@ -6,7 +6,7 @@ since: v3.5.0-beta.1
 beta: true
 featured: false
 tags: ["Linux", "Debian", "Ubuntu", "systemd", "install.sh", "VPS", "cloud server", "headless", "minedeck setup", "SSH", "HTTPS", "SHA-256"]
-updated: 2026-12-23
+updated: 2026-12-24
 aliases: []
 draft: false
 ---
@@ -42,6 +42,17 @@ sudo bash install.sh --version v3.5.0-beta.7
 - Stable releases have no Linux package yet, so the beta version must be given explicitly; use the one shown on the download page.
 - When GitHub cannot be reached, the checksum in the website's version list is used instead. That list only covers the latest stable and beta releases.
 
+### Read-Only Install {#readonly-bin}
+
+With `--readonly-bin`, the program is placed in `/usr/local/lib/minedeck/` and owned by root, so the `minedeck` user that runs the service cannot overwrite it:
+
+```bash
+sudo bash minedeck-linux/install.sh --readonly-bin
+```
+
+- The program cannot be updated from the web panel in this mode; the update is refused. To update, download a newer package and run its install script with `--readonly-bin` again. Without the option, the install switches back to the regular mode.
+- After a read-only install made with the script bundled in `v3.5.0-beta.7` or earlier packages, commands such as `sudo minedeck passwd` and `sudo minedeck setup` report success but do not affect the data the service actually uses. Download the install script from the GitHub repository as described in the previous section, reinstall once with `--readonly-bin`, then run `sudo minedeck passwd` to set the access password again.
+
 ## First-Time Setup {#setup}
 
 ```bash
@@ -69,6 +80,8 @@ ssh -L 27333:127.0.0.1:27333 <user>@<server address>
 ```
 
 If port `27333` is already in use on your own computer (for example because MineDeck is running there), change the first `27333` in the command to another port and use the same port in the address.
+
+In `local` mode the web panel does not accept the access password (unless a trusted reverse proxy is configured); it can only be opened through the address printed by `sudo minedeck url`. The access password is kept for when you switch to `lan` or `public`, or put a reverse proxy on the same machine in front of it. If you enter the password on the sign-in page in this mode, versions after `v3.5.0-beta.7` show 「当前仅限本机访问，不能用密码登录」 (local access only; password sign-in is unavailable), while `v3.5.0-beta.7` and earlier show 「还没有开启远程访问或尚未设置访问密码」 (remote access is off or no access password is set) for the same reason.
 
 - **From the Windows app**: Since `v3.5.0-beta.2`, **「设置 → 云服务器」** (Settings → Cloud Servers) in the Windows version can add this server and connect by URL with the access password or through an SSH tunnel.
 
@@ -103,13 +116,13 @@ On a cloud server, allow the same ports in the provider's security group as well
 
 ## Update and Uninstall {#update-uninstall}
 
-- **Update**: Check for updates under **「设置 → 关于与其他」** (Settings → About & Others) in the web panel; the service restarts itself after updating. You can also download a newer package and run its install script again. Either way, running Minecraft servers are saved and stopped first, and data is kept.
+- **Update**: Check for updates under **「设置 → 关于与其他」** (Settings → About & Others) in the web panel; the service restarts itself after updating. You can also download a newer package and run its install script again. Either way, running Minecraft servers are saved and stopped first, and data is kept. After an update from the web panel, versions after `v3.5.0-beta.7` reload the page automatically; when updating from `v3.5.0-beta.7` or earlier, refresh the page once by hand. A [read-only install](#readonly-bin) can only be updated with the install script.
 - **Uninstall**: Run `sudo bash install.sh --uninstall`. It removes only the system service and the program; servers, backups, and settings in `/var/lib/minedeck` are kept until you delete them yourself.
 
 ## Differences from the Windows Version {#differences}
 
 - Music Sharing, folder pickers, and opening folders are not available; wherever a path is needed, enter the full path on the server.
-- To adopt an existing server, first place its folder in `/var/lib/minedeck/imports` and run `sudo chown -R minedeck:minedeck /var/lib/minedeck/imports/<folder>`, then enter the path in the web panel as the input box suggests. When signed in with the access password, only servers in that folder can be adopted, and they are copied first.
+- To adopt an existing server (**「新建服务器 → 接管本地服」**, New Server → Adopt Local Server), first place its folder in `/var/lib/minedeck/imports` and run `sudo chown -R minedeck:minedeck /var/lib/minedeck/imports/<folder>`, then enter the path in the web panel as the input box suggests. When signed in with the access password, only servers in that folder can be adopted, and they are copied first.
 - Each server's launch script is `run.sh`.
 - API Keys and tunnel credentials are encrypted with the master key file `secret.key` in the data folder. Copy that file along when moving to another machine; if it is lost, they must be entered again.
 - The service runs in a sandbox by default: it can write only to `/var/lib/minedeck` and cannot access `/home`.
