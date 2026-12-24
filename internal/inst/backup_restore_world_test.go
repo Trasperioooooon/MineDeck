@@ -1,9 +1,16 @@
 package inst
 
 import (
+	"archive/zip"
+	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+
+	"minedeck/internal/app"
 )
 
 // 还原备份只换世界：备份列表认得任何放进备份文件夹的 zip，包里可能还有 server.properties、名单、模组和配置。
@@ -138,5 +145,370 @@ func TestRestoreOwnBackupAfterRenamingWorld(t *testing.T) {
 	want := map[string]string{"server.properties": props, "survival/level.dat": "current"}
 	if got := restoredTree(t, dir); !maps2Equal(got, want) {
 		t.Errorf("还原以后服务器文件夹里是\n%q\n应为\n%q", got, want)
+	}
+}
+
+// 现在还没有世界的服务器也能还原：没有旧世界可备份，不做「还原前自动」。
+func TestRestoreIntoServerWithoutWorld(t *testing.T) {
+	m, dir := tempInstance(t)
+	if err := os.RemoveAll(filepath.Join(dir, "world")); err != nil {
+		t.Fatal(err)
+	}
+	const props = "level-name=survival\n"
+	writeTree(t, dir, map[string]string{"server.properties": props})
+	file := putBackup(t, map[string]string{"world/level.dat": "backup"})
+	if err := m.RestoreBackup("s", file); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"server.properties": props, "survival/level.dat": "backup"}
+	if got := restoredTree(t, dir); !maps2Equal(got, want) {
+		t.Errorf("还原以后服务器文件夹里是\n%q\n应为\n%q", got, want)
+	}
+	if got := backupFiles(t, m); !slices.Equal(got, []string{file}) {
+		t.Errorf("没有旧世界，不该多出备份：%v", got)
+	}
+}
+
+// 空文件夹（世界里的 datapacks 这类）照建。有的压缩工具写的文件夹条目以反斜杠结尾、不带文件夹属性，
+// 当成文件解出来的话，那里会多一个同名的空文件，服务器打不开这个世界。
+func TestRestoreCreatesEmptyFolders(t *testing.T) {
+	m, dir := tempInstance(t)
+	writeTree(t, dir, map[string]string{"server.properties": "level-name=survival\n", "survival/level.dat": "current"})
+	file := putBackup(t, map[string]string{
+		"world/level.dat":     "backup",
+		"world/datapacks/":    "",
+		`world\playerdata\`:   "",
+		"world_nether/DIM-1/": "",
+		"logs/":               "",
+	})
+	if err := m.RestoreBackup("s", file); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(dir, "survival", "level.dat")); got != "backup" {
+		t.Errorf("世界应还原成备份里的，实际 %q", got)
+	}
+	for _, d := range []string{"survival/datapacks", "survival/playerdata", "survival_nether/DIM-1"} {
+		if st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(d))); err != nil || !st.IsDir() {
+			t.Errorf("空文件夹 %s 应建出来：%v", d, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "logs")); !os.IsNotExist(err) {
+		t.Errorf("世界外面的空文件夹不该建出来：%v", err)
+	}
+}
+
+// addRawEntry 往备份 file 里再加一项，条目头照 h 原样写：符号链接、加了密码的、压缩方式不认识的，正常写不出来。
+func addRawEntry(t *testing.T, file string, h *zip.FileHeader) {
+	t.Helper()
+	const body = "x"
+	p := filepath.Join(backupDirOf("s"), file)
+	zr, err := zip.OpenReader(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, f := range zr.File {
+		if err := zw.Copy(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zr.Close()
+	h.CompressedSize64, h.UncompressedSize64 = uint64(len(body)), uint64(len(body))
+	w, err := zw.CreateRaw(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func symlinkHeader(name string) *zip.FileHeader {
+	h := &zip.FileHeader{Name: name}
+	h.SetMode(fs.ModeSymlink | 0o777)
+	return h
+}
+
+// 不能还原的包一开始就停下：服务器文件夹里的东西一个字节不变，也不先做「还原前自动」——份数满了的时候，
+// 多做的这一份会清掉一份最旧的备份。非法路径不管在不在世界里，整包都不还原。
+func TestRestoreRefusalsLeaveEverythingUntouched(t *testing.T) {
+	const world = "world/level.dat"
+	for _, tc := range []struct {
+		name  string
+		pack  map[string]string
+		raw   *zip.FileHeader   // 包里另加的一项（见 addRawEntry）
+		files map[string]string // 服务器文件夹里另外放的
+		msg   string
+	}{
+		{name: "没有世界", pack: map[string]string{"server.properties": "online-mode=true\n", "ops.json": "[]"}, msg: "没有找到世界"},
+		{name: "世界里只有空文件夹", pack: map[string]string{"world/": "", "world/datapacks/": "", "ops.json": "[]"}, msg: "没有找到世界"},
+		{name: "好几个世界，名字都对不上", pack: map[string]string{"a/level.dat": "a", "b/level.dat": "b"}, msg: "有好几个世界（a、b）"},
+		{name: "两个只差大小写的世界", pack: map[string]string{"World/level.dat": "a", world: "b"}, msg: "有好几个世界"},
+		{name: "只有下界和末地", pack: map[string]string{"world_nether/level.dat": "n", "world_the_end/level.dat": "e"}, msg: "只有「world_nether」「world_the_end」，没有主世界"},
+		{name: "只有没存过盘的下界", pack: map[string]string{"world_nether/DIM-1/region/r.0.0.mca": "n"}, msg: "没有找到世界"},
+		{name: "世界文件摊在最外层，里面还套着一份旧的",
+			pack: map[string]string{"level.dat": "l", "region/r.0.0.mca": "r", "backups/old/level.dat": "旧的"}, msg: "直接放在压缩包最外层"},
+		{name: "误放了 level.dat 的服务器文件夹",
+			pack: map[string]string{"srv/level.dat": "误放的", "srv/server.properties": "level-name=gone\n", "srv/world/level.dat": "w"},
+			msg:  "有好几个世界（srv、srv/world）"},
+
+		{name: "绕回上一级", pack: map[string]string{world: "backup", "other/../world/region/r.0.0.mca": "x"}, msg: "非法路径"},
+		{name: "绕到服务器文件夹外面", pack: map[string]string{world: "backup", "../evil": "x"}, msg: "非法路径"},
+		{name: "绝对路径", pack: map[string]string{world: "backup", "/etc/evil": "x"}, msg: "非法路径"},
+		{name: "反斜杠开头", pack: map[string]string{world: "backup", `\\host\share\evil`: "x"}, msg: "非法路径"},
+		{name: "盘符", pack: map[string]string{world: "backup", "C:/evil": "x"}, msg: "非法路径"},
+		{name: "带冒号", pack: map[string]string{world: "backup", "world/level.dat:evil": "x"}, msg: "非法路径"},
+		{name: "以点结尾", pack: map[string]string{world: "backup", "world./region/r.0.0.mca": "x"}, msg: "非法路径"},
+		{name: "以空格结尾", pack: map[string]string{world: "backup", "world /region/r.0.0.mca": "x"}, msg: "非法路径"},
+		{name: "世界外面的符号链接", pack: map[string]string{world: "backup"}, raw: symlinkHeader("plugins/evil"), msg: "符号链接"},
+
+		{name: "加了密码", pack: map[string]string{world: "backup"},
+			raw: &zip.FileHeader{Name: "world/region/r.0.0.mca", Method: zip.Deflate, Flags: 0x1}, msg: "加了密码"},
+		{name: "压缩方式不认识", pack: map[string]string{world: "backup"},
+			raw: &zip.FileHeader{Name: "world/region/r.0.0.mca", Method: 9}, msg: "不支持的压缩方式"},
+
+		{name: "末地文件夹的位置上是一个文件", pack: map[string]string{world: "backup", "world_the_end/level.dat": "e"},
+			files: map[string]string{"world_the_end": "一个普通文件"}, msg: "「world_the_end」是一个文件"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, dir := tempInstance(t)
+			writeTree(t, dir, map[string]string{"server.properties": propsNow, "world_nether/level.dat": "current nether"})
+			writeTree(t, dir, tc.files)
+			file := putBackup(t, tc.pack)
+			if tc.raw != nil {
+				addRawEntry(t, file, tc.raw)
+			}
+			writeTree(t, backupDirOf("s"), map[string]string{"20190101-000000.zip": "更早的一份"})
+			setConfig(t, func(c *app.Config) { c.BackupKeep = 1 })
+			tree, list := treeOf(t, dir), backupFiles(t, m)
+
+			err := m.RestoreBackup("s", file)
+			if err == nil || !strings.Contains(err.Error(), tc.msg) || !strings.Contains(err.Error(), "没有还原") && !strings.Contains(err.Error(), "备份内含") {
+				t.Fatalf("应当不还原并说明「%s」：%v", tc.msg, err)
+			}
+			if got := treeOf(t, dir); !maps2Equal(got, tree) {
+				t.Errorf("服务器文件夹被动了：\n之前 %q\n之后 %q", tree, got)
+			}
+			if got := backupFiles(t, m); !slices.Equal(got, list) {
+				t.Errorf("备份列表变了：%v → %v", list, got)
+			}
+		})
+	}
+}
+
+// 世界里没有还原的那几个文件加了密码、压缩方式不认识，不影响还原世界。
+func TestRestoreIgnoresUnreadableFilesOutsideWorld(t *testing.T) {
+	m, dir := tempInstance(t)
+	file := putBackup(t, map[string]string{"world/level.dat": "backup"})
+	addRawEntry(t, file, &zip.FileHeader{Name: "plugins/big.db", Method: 9})
+	if err := m.RestoreBackup("s", file); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLevel(t, dir); got != "backup" {
+		t.Errorf("世界应还原成备份里的，实际 %q", got)
+	}
+}
+
+// 要解进去的文件夹是指向别处的链接：删旧世界之前就停下，链接那头和现在的世界都不动，也不先做「还原前自动」。
+// 断掉的链接最要紧：看着像「不存在」，等删了旧世界才发现文件夹建不出来就晚了。
+func TestRestoreRefusesLinkedWorldFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name, link string
+		dangling   bool
+		pack       map[string]string
+	}{
+		{"指到外面，包里只有一个空文件夹", "world_the_end", false, map[string]string{"world/level.dat": "backup", "world_the_end/": ""}},
+		{"断掉的", "world_the_end", true, map[string]string{"world/level.dat": "backup", "world_the_end/level.dat": "end"}},
+		{"断掉的，包里只有一个空文件夹", "world_the_end", true, map[string]string{"world/level.dat": "backup", "world_the_end/": ""}},
+		{"世界里面的一级", "world/region", false, map[string]string{"world/level.dat": "backup", "world/region/r.0.0.mca": "region"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, dir := tempInstance(t)
+			outside := filepath.Join(t.TempDir(), "outside")
+			writeTree(t, outside, map[string]string{"keep.dat": "外面的东西"})
+			libDirLink(t, filepath.Join(dir, filepath.FromSlash(tc.link)), outside)
+			if tc.dangling {
+				if err := os.RemoveAll(outside); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file := putBackup(t, tc.pack)
+			err := m.RestoreBackup("s", file)
+			if err == nil || !strings.Contains(err.Error(), "「"+tc.link+"」是指向别处的链接，没有还原") {
+				t.Fatalf("应当不还原并说清是哪一个：%v", err)
+			}
+			if got := readLevel(t, dir); got != "current" {
+				t.Errorf("没有还原，世界不该动：%q", got)
+			}
+			if !tc.dangling && !maps2Equal(treeOf(t, outside), map[string]string{"keep.dat": "外面的东西"}) {
+				t.Errorf("链接那头被动了：%v", treeOf(t, outside))
+			}
+			if got := backupFiles(t, m); !slices.Equal(got, []string{file}) {
+				t.Errorf("没有还原，不该多出备份：%v", got)
+			}
+		})
+	}
+}
+
+// checkWorldFolders 单独看：世界文件夹和它上面的每一级，是链接（断掉的也算）、是普通文件都停下；不存在的、真文件夹放行。
+func TestCheckWorldFolders(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"world/level.dat": "x", "file": "x"})
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	libDirLink(t, filepath.Join(dir, "link"), target)
+	gone := filepath.Join(t.TempDir(), "gone")
+	if err := os.MkdirAll(gone, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	libDirLink(t, filepath.Join(dir, "dangling"), gone)
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	for folder, want := range map[string]string{
+		"world": "", "absent": "", "absent/main": "", "world/sub": "",
+		"link": "「link」是指向别处的链接", "link/main": "「link」是指向别处的链接",
+		"dangling": "「dangling」是指向别处的链接", "dangling/main": "「dangling」是指向别处的链接",
+		"file": "「file」是一个文件", "file/main": "「file」是一个文件",
+	} {
+		err := checkWorldFolders(dir, []string{"world", folder})
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s：%v，应为 %q", folder, err, want)
+		}
+	}
+}
+
+// packFiles 打一个包（路径 → 内容），返回里面的条目。
+func packFiles(t *testing.T, entries map[string]string) []*zip.File {
+	t.Helper()
+	zr, err := zip.OpenReader(zipOf(t, entries))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { zr.Close() })
+	return zr.File
+}
+
+// 还原世界时，文件夹条目的落点本身也不能是链接，哪怕它指回服务器文件夹里面：解的时候对文件夹只建不删，
+// 这个链接会原样留在还原出来的世界里。整包原样解（checkBackupPaths）只从上一级查起，
+// 见 TestBackupRestoreDoesNotLinkCheckTargetItself。
+func TestRestoreFolderEntryChecksTargetItself(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"world/level.dat": "current", "config/a.toml": "a"})
+	libDirLink(t, filepath.Join(dir, "world_the_end"), filepath.Join(dir, "config"))
+	files := packFiles(t, map[string]string{"world/level.dat": "backup", "world_the_end/": ""})
+	world, err := planWorldRestore(files, "world")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkEntryPaths(world.entries, dir); err == nil || !strings.Contains(err.Error(), "「world_the_end」是指向别处的链接") {
+		t.Errorf("还原世界时应当拦下：%v", err)
+	}
+	if err := checkBackupPaths(files, dir); err != nil {
+		t.Errorf("整包原样解的查法不变：%v", err)
+	}
+}
+
+// 认世界和换名字的各种情形。want 是解出来的东西各落到哪（文件夹以斜杠结尾），skipped 是不还原的文件个数。
+func TestPlanWorldRestore(t *testing.T) {
+	const x = "x"
+	for _, tc := range []struct {
+		name    string
+		level   string
+		pack    map[string]string
+		from    string
+		want    []string
+		skipped int
+	}{
+		// 认哪一个
+		{"有现在这个世界名的", "world", map[string]string{"world/level.dat": x, "creative/level.dat": x},
+			"world", []string{"world/level.dat"}, 1},
+		{"包根的 server.properties 写的优先于现在的世界名", "world",
+			map[string]string{"server.properties": "level-name=lobby\n", "lobby/level.dat": x, "world/level.dat": x},
+			"lobby", []string{"world/level.dat"}, 2},
+		{"包根的 server.properties 没写世界名：服务端用的是 world", "survival",
+			map[string]string{"server.properties": "motd=x\n", "world/level.dat": x, "creative/level.dat": x},
+			"world", []string{"survival/level.dat"}, 2},
+		{"包根的 server.properties 写的世界不在包里，再看现在的世界名", "world",
+			map[string]string{"server.properties": "level-name=gone\n", "world/level.dat": x, "creative/level.dat": x},
+			"world", []string{"world/level.dat"}, 2},
+		{"包根的 server.properties 大得不正常：当没有", "world",
+			map[string]string{"server.properties": "level-name=lobby\n#" + strings.Repeat("x", 64<<10), "lobby/level.dat": x, "world/level.dat": x},
+			"world", []string{"world/level.dat"}, 2},
+		{"只有一个世界，名字对不上", "survival", map[string]string{"world/level.dat": x, "ops.json": x},
+			"world", []string{"survival/level.dat"}, 1},
+		{"外面多套了一层", "world",
+			map[string]string{"srv/server.properties": "level-name=world\n", "srv/world/level.dat": x, "srv/world_nether/level.dat": x, "srv/mods/a.jar": x},
+			"srv/world", []string{"world/level.dat", "world_nether/level.dat"}, 2},
+		{"文件夹名不是 UTF-8 的（有的工具按 GBK 写）", "我的世界", map[string]string{"\xce\xd2\xb5\xc4\xca\xc0\xbd\xe7/level.dat": x},
+			"\xce\xd2\xb5\xc4\xca\xc0\xbd\xe7", []string{"我的世界/level.dat"}, 0},
+		{"没存过盘、没有 level.dat", "world", map[string]string{"world/region/r.0.0.mca": x, "ops.json": x},
+			"world", []string{"world/region/r.0.0.mca"}, 1},
+		{"最外层误放了 level.dat 的服务器文件夹", "survival",
+			map[string]string{"server.properties": "level-name=world\n", "level.dat": x, "world/level.dat": x},
+			"world", []string{"survival/level.dat"}, 2},
+
+		// 下界、末地算进主世界
+		{"主世界没有 level.dat，下界里有", "survival", map[string]string{"world/region/r.0.0.mca": x, "world_nether/level.dat": x},
+			"world", []string{"survival/region/r.0.0.mca", "survival_nether/level.dat"}, 0},
+		{"同上，旁边还有别的世界", "world",
+			map[string]string{"world/region/r.0.0.mca": x, "world_nether/level.dat": x, "lobby/level.dat": x},
+			"world", []string{"world/region/r.0.0.mca", "world_nether/level.dat"}, 1},
+		{"server.properties 写的是下界：不当主世界", "lobby",
+			map[string]string{"server.properties": "level-name=world_nether\n", "world/level.dat": x, "world_nether/level.dat": x, "lobby/level.dat": x},
+			"lobby", []string{"lobby/level.dat"}, 3},
+		{"原版的世界就叫 foo_nether", "foo_nether", map[string]string{"foo_nether/level.dat": x},
+			"foo_nether", []string{"foo_nether/level.dat"}, 0},
+
+		// 不算另一个世界的
+		{"世界里面套着的副本", "survival", map[string]string{"world/level.dat": x, "world/backups/old/level.dat": x},
+			"world", []string{"survival/level.dat", "survival/backups/old/level.dat"}, 0},
+		{"下界里面套着的副本", "survival", map[string]string{"world/level.dat": x, "world_nether/sub/level.dat": x},
+			"world", []string{"survival/level.dat", "survival_nether/sub/level.dat"}, 0},
+		{"换地图时留下的旧世界", "survival",
+			map[string]string{"srv/world/level.dat": x, "srv/.minedeck/world-import/1/old/world/level.dat": x},
+			"srv/world", []string{"survival/level.dat"}, 1},
+		{"地图作者在世界里放了 server.properties", "survival", map[string]string{"world/level.dat": x, "world/server.properties": "level-name=world\n"},
+			"world", []string{"survival/level.dat", "survival/server.properties"}, 0},
+
+		// 路径怎么比、怎么换
+		{"前缀到斜杠为止", "world", map[string]string{"world/level.dat": x, "world2/level.dat": x, "world2_nether/a": x, "worlds": x},
+			"world", []string{"world/level.dat"}, 3},
+		{"不分大小写，落进同一个文件夹", "world",
+			map[string]string{"World/level.dat": x, "world/region/r.0.0.mca": x, "WORLD_NETHER/DIM-1/r.mca": x},
+			"World", []string{"world/level.dat", "world/region/r.0.0.mca", "world_nether/DIM-1/r.mca"}, 0},
+		{"反斜杠分隔、./ 开头、重复的斜杠", "survival",
+			map[string]string{`world\level.dat`: x, "./world/region//r.0.0.mca": x, "./": "", "./ops.json": x},
+			"world", []string{"survival/level.dat", "survival/region/r.0.0.mca"}, 1},
+		{"空文件夹", "survival", map[string]string{"world/level.dat": x, "world/datapacks/": "", "world_the_end/": "", "logs/": ""},
+			"world", []string{"survival/level.dat", "survival/datapacks/", "survival_the_end/"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			world, err := planWorldRestore(packFiles(t, tc.pack), tc.level)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range world.entries {
+				if e.dir {
+					e.name += "/"
+				}
+				got = append(got, e.name)
+			}
+			slices.Sort(got)
+			slices.Sort(tc.want)
+			if world.from != tc.from || !slices.Equal(got, tc.want) || world.skipped != tc.skipped {
+				t.Errorf("认成 %q，解出 %q，跳过 %d 个；应为 %q，%q，%d 个", world.from, got, world.skipped, tc.from, tc.want, tc.skipped)
+			}
+		})
 	}
 }
