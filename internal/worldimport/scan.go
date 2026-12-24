@@ -373,7 +373,7 @@ func (r *scanResult) classify(ext string) {
 		}
 		if r.hasServerFiles() {
 			r.Issues = append(r.Issues, Issue{Sev: SevInfo, Code: "server-folder",
-				Msg: "这看起来是一整台服务器。这里只会导入你选的那张地图；要连核心、模组、插件和配置一起搬过来，请用「新建服务器」里的「接管已有服务器」或「导入现成服务端」"})
+				Msg: "这看起来是一整台服务器。这里只会导入你选的那张地图；要连核心、模组、插件和配置一起搬过来，请用「新建服务器」里的「接管本地服」；是压缩包时用「导入整合包」"})
 		}
 		return
 	}
@@ -399,7 +399,7 @@ func (r *scanResult) classify(ext string) {
 	case r.hasServerFiles():
 		r.Kind = KindServer
 		r.Issues = append(r.Issues, Issue{Sev: SevBlock, Code: "server-no-world",
-			Msg: "这是服务端文件，里面没有找到世界。整台服务器请用「新建服务器」里的「接管已有服务器」或「导入现成服务端」"})
+			Msg: "这是服务端文件，里面没有找到世界。整台服务器请用「新建服务器」里的「接管本地服」；是压缩包时用「导入整合包」"})
 	default:
 		r.Kind = KindUnknown
 		r.Issues = append(r.Issues, Issue{Sev: SevBlock, Code: "no-world",

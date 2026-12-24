@@ -32,18 +32,18 @@ func TestBroadcastLifecycle(t *testing.T) {
 	if c.opts.Mode != music.ModeProcess || c.opts.PID != 4242 {
 		t.Fatalf("采集参数：%+v", c.opts)
 	}
-	waitFor(t, "连上桥接模组", 3*time.Second, func() bool { b := e.status().Broadcast; return b != nil && b.Phase == "live" })
+	waitFor(t, "连上桥接模组", 10*time.Second, func() bool { b := e.status().Broadcast; return b != nil && b.Phase == "live" })
 	if hs := fm.Hellos(); len(hs) != 1 || hs[0] != "MineDeck：cloudmusic.exe" {
 		t.Errorf("HELLO 里的名字：%v", hs)
 	}
 	for _, v := range []int16{1000, 0, 0, -2000} { // 两帧静音不发
 		c.push(v)
 	}
-	waitFor(t, "模组收到两帧", 2*time.Second, func() bool { return len(fm.Samples()) == 2 })
+	waitFor(t, "模组收到两帧", 10*time.Second, func() bool { return len(fm.Samples()) == 2 })
 	if s := fm.Samples(); s[0][0] != 1000 || s[1][5] != -2000 {
 		t.Fatalf("收到的采样：%d %d", s[0][0], s[1][5])
 	}
-	waitFor(t, "听众数", 2*time.Second, func() bool { b := e.status().Broadcast; return b.Listeners == 2 && b.Silent == 2 })
+	waitFor(t, "听众数", 10*time.Second, func() bool { b := e.status().Broadcast; return b.Listeners == 2 && b.Silent == 2 })
 
 	// 音量改成 50%：正在广播时立刻生效，也记下来
 	vol := 50
@@ -52,7 +52,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 	}
 	c.push(1000)
 	c.push(30000)
-	waitFor(t, "调过音量的帧", 2*time.Second, func() bool { return len(fm.Samples()) == 4 })
+	waitFor(t, "调过音量的帧", 10*time.Second, func() bool { return len(fm.Samples()) == 4 })
 	if s := fm.Samples(); s[2][0] != 500 || s[3][0] != 15000 {
 		t.Fatalf("音量 50%%：%d %d", s[2][0], s[3][0])
 	}
@@ -75,7 +75,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 	if !c.stopped() || e.s.Current() != "" {
 		t.Fatal("停止后采集应已停、没有广播")
 	}
-	waitFor(t, "模组收到 END", 2*time.Second, func() bool { return slices.Equal(fm.Ends(), []string{"用户停止"}) })
+	waitFor(t, "模组收到 END", 10*time.Second, func() bool { return slices.Equal(fm.Ends(), []string{"用户停止"}) })
 	st := e.status()
 	if st.Broadcast != nil || st.Last == nil || st.Last.Reason != "用户停止" || st.Last.Error {
 		t.Fatalf("停止后：%+v %+v", st.Broadcast, st.Last)

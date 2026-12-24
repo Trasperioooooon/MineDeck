@@ -145,7 +145,7 @@ func TestParseMrpackStillRefusesPackLevelProblems(t *testing.T) {
 	}
 	// 认不出的 zip：要告诉用户缺什么、或者改走接管已有服务器
 	_, err = Parse(mkZip(t, map[string]string{"dummy.txt": "x"}))
-	if err == nil || !strings.Contains(err.Error(), "modrinth.index.json") || !strings.Contains(err.Error(), "接管已有服务器") {
+	if err == nil || !strings.Contains(err.Error(), "modrinth.index.json") || !strings.Contains(err.Error(), "「新建服务器 → 接管本地服」") {
 		t.Fatalf("无索引的 zip 应拒绝并说明怎么办: %v", err)
 	}
 }
