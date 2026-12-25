@@ -391,6 +391,7 @@ module.exports = {
     await page.focus('.mc-card[data-pid="create"] .mc-ext');
     await page.keyboard.press("Enter");
     await t.until(() => page.evaluate(() => (window.__host || []).some(x => x.includes("modrinth.com/mod/create"))), "外链上按回车应打开 Modrinth 项目页");
+    await page.evaluate(() => window.MC.cart.settled()); // 要是误加进了清单，等那次请求落定再看，免得读到还没变的旧数
     t.eq(await page.evaluate(() => [window.MC.cart.getSummary().count, document.querySelector('.mc-card[data-pid="create"]').classList.contains("is-in")]), [0, false],
       "外链上按回车不该把卡片加进清单");
 
