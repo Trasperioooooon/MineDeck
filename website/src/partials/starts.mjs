@@ -31,7 +31,7 @@ export function stepList(ctx, steps, { extra = () => '', lead = false, level = 2
   // 本来就宽的图在手机上占满一栏，不然字缩得看不清
   const wide = (img) => (ctx.data.images[`${img}.png`] || {}).width > 320;
   return `<ol class="path-steps">${steps.map((s, i) => `
-   <li><h${level}>${esc(s.t)}</h${level}><p>${rich(ctx, s.d)}</p>${extra(i)}${s.img ? `<figure${wide(s.img) ? ' class="is-wide"' : ''}>${picture(ctx, `${s.img}.png`, { alt: s.alt || '', sizes: '(max-width: 560px) 260px, (max-width: 900px) 44vw, 296px', lead })}${uiCaption(ctx)}</figure>` : ''}${more(s)}</li>`).join('')}
+   <li><h${level}>${esc(s.t)}</h${level}><p>${rich(ctx, s.d)}</p>${extra(i)}${s.img ? `<figure${wide(s.img) ? ' class="is-wide"' : ''}>${picture(ctx, `${s.img}.png`, { alt: s.alt || '', sizes: '(max-width: 560px) 260px, (max-width: 900px) 44vw, 296px', lead })}${uiCaption(ctx, s.cap)}</figure>` : ''}${more(s)}</li>`).join('')}
   </ol>`;
 }
 

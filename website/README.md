@@ -12,7 +12,7 @@ minedeck.cn 的源码。纯静态站，中英文各一套页面，构建后只�
 | --- | --- |
 | `/` | 首页：四个起点（从头开、有整合包、有存档或旧服务器、有云服务器）各走三步，第四步「朋友进来」共用；进服前核对四项、启动失败的横幅、已经在开服、收尾 |
 | `/download/` | Windows 和 Linux 两个面板，上面是文件与首次运行，下面是接着做的四步；另有测试版和伙伴模组。Linux 面板只在展示的版本带 Linux 压缩包时出现 |
-| `/features/` | 功能：18 组归进五类，每类一张界面，每组一行，点开看要点和细节；测试版功能单独标注 |
+| `/features/` | 功能：18 组归进五类，每类一张界面，每组一行，点开看要点和细节，个别组里另有示意图（`arts`）或界面（`shots`）；测试版功能单独标注 |
 | `/releases/` | 更新日志：按大版本分组，可按稳定版 / 测试版筛选（`?channel=beta`），有系列跳转 |
 | `/releases/<tag>/` | 单个版本：摘要、文件表、SHA-256、发布说明全文和目录、上一版 / 下一版、版本跳转 |
 | `/docs/` | 文档中心首页：静态搜索框、按要做的事找（四组链接）、8 个主题分类的全部文章 |
@@ -135,7 +135,7 @@ CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一�
 - **镜像链接**：按 `mirror.template` 生成，`{tag}`、`{file}` 会被替换。`https://dl.minedeck.cn/releases/{tag}/{file}` 已经上线，和官网在同一台服务器上。把 `mirror.enabled` 设为 false，下载按钮都改指 GitHub。下载按钮、文件表和 Linux 命令先用哪个来源由 `download.primary` 按语言决定，现在中文站先镜像，英文站先 GitHub。
 - **文案**：`content/*.json`。功能页的每一组有 `lead`（一句大白话）、`points`（直接显示的要点）和 `details`（折叠起来的细节）；带 `"channel": "beta"` 的条目和整组显示测试版标记，v3.1.0 正式发布后去掉这个字段即可。功能页和帮助页里的事实以仓库的 `docs/功能清单.md` 为准，程序改了行为时两边一起改。
 - **首页的四条路**：文案在 `content/ui.*.json` 的 `home.start`。`get` 是前三条路共用的第一步，云服务器那条用自己的 `first`；每条路的 `steps` 是第二、三步，`join` 是第四步按起点切换的那句说明。起点名里的 `|` 是允许断行的位置。
-- **界面截图**：`node scripts/shoot.mjs [名字的正则]` 在 `tools/ui-dev` 的仿真后端上拍程序真正的界面，只点击和截图，不改页面内容。界面改版后重跑，并把 `content/ui.*.json` 的 `shots.uiVersion` 改成对应的正式版号：稳定版低于它时，图注会注明「界面取自测试版」。
+- **界面截图**：`node scripts/shoot.mjs [名字的正则]` 在 `tools/ui-dev` 的仿真后端上拍程序真正的界面，只点击和截图，不改页面内容。界面改版后重跑，并把 `content/ui.*.json` 的 `shots.uiVersion` 改成对应的正式版号：稳定版低于它时，图注会注明界面取自哪一版。
 - **行内标记**：下载页等处的文案可以写 `` `代码` `` 和 `[文字](键)`，由 `ui.mjs` 的 `rich()` 渲染，键对应的地址在页面模板里给。
 - **`/data/latest.json`**：程序内检查更新和 Linux 安装脚本读取，`stable` 与 `beta` 各一项，字段含 tag、时间、SHA-256、大小、镜像地址、GitHub 地址、发布说明原文（`notes`）和摘要。附带 Linux 压缩包的版本另有 `linux`，按架构（`amd64`、`arm64`）给出校验值、大小和两个下载地址；`deploy/linux/install.sh` 连不上 GitHub 时靠它核对安装包。键名由 `install.sh` 和 `internal/update/site.go` 决定，这里不能单独改名。
 

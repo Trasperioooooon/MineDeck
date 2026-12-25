@@ -1,6 +1,6 @@
 {
  "title": "Features",
- "desc": "MineDeck features: 12 server types, Java management, modpack and server pack import, handover packs, map import, install list, console, players, backups, toolbox, tunnels, remote admin, and optional AI and music sharing.",
+ "desc": "MineDeck features: 12 server types, Java management, modpack, full client and server pack import, handover packs, map import, install list, console, players, backups, toolbox, tunnels, remote admin, and optional AI and music sharing.",
  "lead": "All features listed below are included in stable {stable}. The Windows app interface is in Chinese, so UI labels include the original Chinese text.",
  "toc": "On this page",
  "cores": [
@@ -79,15 +79,16 @@
    "id": "modpack",
    "h": "Modpack import",
    "icon": "pack",
-   "lead": "Import Modrinth modpacks, CurseForge modpacks, or pre-built server archives straight into a new server.",
+   "lead": "Import Modrinth or CurseForge modpacks and ready-made server archives. Since v3.5.0, you can also turn full PCL and HMCL clients into servers.",
    "points": [
     "Modrinth .mrpack files import directly with core, version, and loader detection, skipping client-only files and listing them in the result.",
     "CurseForge .zip packs download automatically when your own CurseForge API key is entered; without a key, the import finishes and remaining mods are listed under Files not installed (没装上的文件) and unresolved text lists.",
+    "If a full PCL or HMCL client contains several versions, pick one, then review its mods: client-only mods are disabled by default (renamed to .jar.disabled, not deleted). MineDeck creates a new world unless you choose a singleplayer save. You can verify startup before creating the server. Forge, NeoForge and Fabric are supported.",
     "Files outside allowed hosts or lacking checksums do not fail the import; each item appears under Files not installed (没装上的文件) to Skip (跳过) or use a Local file (本地文件); https links with a checksum can also use Trust download (信任下载)."
    ],
    "details": [
-    "Upload limit is 4 GiB; the CurseForge API key is encrypted with Windows DPAPI in secrets.json.",
-    "CurseForge files are sorted into mods, resourcepacks, shaderpacks, and datapacks; when the detection result reports files that cannot be downloaded automatically, an optional Local source folder (本地来源文件夹（选填）) fills matching filenames (without a CurseForge key, a Go to settings (去设置) shortcut is shown there instead).",
+    "The upload limit is 4 GiB per file. Upload a full client as a ZIP or select its game folder for read-only access on the Windows host. On Windows, MineDeck encrypts the CurseForge API key with DPAPI and stores it in secrets.json.",
+    "MineDeck sorts CurseForge files into mods, resourcepacks, shaderpacks, and datapacks. Files without a download URL can be added after the import under Files not installed (没装上的文件). If the scan already reports files that cannot be downloaded automatically, the Windows host can first check an optional Local source folder (本地来源文件夹（选填）) for matching filenames. Without a CurseForge key, Go to settings (去设置) appears instead.",
     "Pending items persist in .minedeck/import-pending.json so handling can resume from the server detail view after restart (up to 500 items per batch).",
     "Pre-built server packs extract into a new server, auto-detect the core, carry over safe performance and -D JVM flags from launch scripts or user_jvm_args.txt, and report filtered flags. Server packs that ship only launch scripts but declare their loader and version in variables.txt or ServerPackCreator's manifest.json can also be imported directly, with the loader installed during import. Quilt is not currently supported."
    ],
@@ -244,14 +245,14 @@
    "id": "toolbox",
    "h": "Toolbox",
    "icon": "pack",
-   "lead": "Build offline skin resource packs, export .mrpack modpacks, or convert a modpack into a server pack without altering any server folder.",
+   "lead": "Build offline skin packs, export .mrpack files, or convert modpacks and full clients into server packs without modifying existing servers.",
    "points": [
     "Offline skin pack: maps uploaded 64×64 or 64×32 PNG skins via offline UUID slots (or in order) into a versioned resource pack with SHA-1 (up to 18 skins, 2 MB each).",
     "Export modpack: packages mods/ from an existing modded server or Toolbox's own mod list into a standard .mrpack with automatic required prerequisites and secret filtering in config previews.",
-    "Modpack to server pack (since v3.3.1): detects client-only mods and disables them by default, removes shaders and pure resource packs, and can verify by launching once before you download the result or import it directly as a server."
+    "The modpack converter (整合包转服务端包, since v3.3.1) disables client-only mods by default and keeps the renamed files. Files the manifest marks as not needed on the server are not downloaded. It can remove shaders and resource-only packs. For full PCL and HMCL clients, choose a version and start a new world or use one singleplayer save. You can verify startup before downloading the pack or importing it directly as a server."
    ],
    "details": [
-    "Generated archives are stored temporarily in cache/toolbox/ (up to the 24 most recent) for download or local saving.",
+    "MineDeck keeps up to 24 recent skin pack and .mrpack exports in cache/toolbox/. Server packs are cached separately for each conversion. Download them or save them directly on the Windows host.",
     "Modrinth-verified mods go into modrinth.index.json with sha1/sha512 hashes and environment flags; remaining files go into overrides/, excluding MineDeck's built-in voice bridge mod.",
     "All Toolbox actions require manual UI interaction and are hidden from AI Assistant and MCP tools."
    ],
@@ -368,7 +369,7 @@
   {
    "id": "build",
    "h": "Create a server",
-   "lead": "Start from scratch, or bring in a modpack, a save or an existing server.",
+   "lead": "Start from scratch, or bring in a modpack, a modded client, a save or an existing server.",
    "img": "wizard.png",
    "phone": "kinds.png",
    "phoneAt": "md",
@@ -434,6 +435,14 @@
    ]
   }
  ],
+ "shots": {
+  "modpack": {
+   "img": "client-mods-wide.png",
+   "phone": "client-mods.png",
+   "alt": "Reviewing which mods the server uses: in the Client only group (只给客户端的), Oculus, Embeddium and Konkrete are disabled",
+   "cap": "When importing a full client, review which mods the server uses."
+  }
+ },
  "arts": {
   "handover": {
    "svg": "demo-handover",

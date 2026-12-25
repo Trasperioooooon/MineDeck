@@ -111,7 +111,7 @@ export function picture(ctx, file, { alt = '', sizes = '100vw', lead = false, ph
 /** 复制按钮里的两个图标：平时是复制，复制成功换成勾 */
 export const copyIcon = () => icon('copy', { cls: 'btn-ico i-copy' }) + icon('check', { cls: 'btn-ico i-check' });
 
-/** 真界面配图的图注。稳定版还没到截图的那一版时，写明界面取自哪个测试版 */
+/** 真界面配图的图注。稳定版还没到截图的那一版时，写明界面取自哪一版 */
 export function uiCaption(ctx, lead = '', { part = true } = {}) {
   const S = ctx.L.shots, st = ctx.data.latest_stable;
   const num = (t) => t.replace(/^v/, '').split(/[.-]/).slice(0, 3).map(Number);

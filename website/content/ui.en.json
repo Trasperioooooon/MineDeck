@@ -76,20 +76,26 @@
           "id": "pack",
           "art": "anvil",
           "t": "From a modpack",
-          "d": "Modrinth, CurseForge, server packs",
+          "d": "Modrinth, CurseForge, modded clients",
           "join": "Send friends the matching client modpack and your address.",
           "steps": [
             {
               "t": "Import the modpack",
-              "d": "On the New Server page, click Import modpack (导入整合包) and drop in a .mrpack or .zip.",
+              "d": "Under New Server → Import modpack (导入整合包), drop a file or choose a modded game folder.",
               "img": "import-pack",
-              "alt": "The modpack drop area: drop a pack here or click to choose one"
+              "alt": "The modpack drop area, with two buttons below: Choose game folder (选择游戏文件夹) and Find in launchers (从启动器中查找)",
+              "more": "Supported formats and launchers",
+              "doc": [
+                "server-setup",
+                "modpack-and-serverpack"
+              ]
             },
             {
               "t": "Check and start",
-              "d": "The server type, version and loader are detected. Files that did not install are listed.",
-              "img": "pack-card",
-              "alt": "A modpack server card: Forge 1.20.1, with a badge showing that 3 files did not install"
+              "d": "For a modded client, review its mods first. After setup, handle any missing files, then start.",
+              "img": "client-mods",
+              "alt": "The Client only group (只给客户端的) while reviewing mods: Oculus, Embeddium and Konkrete are switched off",
+              "cap": "Client only (只给客户端的) mods are disabled on the server by default."
             }
           ]
         },
@@ -165,7 +171,7 @@
         },
         {
           "t": "Client mods",
-          "d": "On a modded server they need the client mods it requires. The Toolbox can export a .mrpack to send them.",
+          "d": "On a modded server they need the client mods it requires. If you imported a pack, send the matching client pack. For mods you picked yourself, export a .mrpack from the Toolbox.",
           "more": "Sharing a pack with friends",
           "doc": [
             "networking",
@@ -555,12 +561,12 @@
     "coreNone": "Not related",
     "mc": "Minecraft version",
     "coreVer": "Server build",
-    "modpack": "Modpack",
+    "modpack": "Modpack or full client",
     "areas": "Areas",
     "areaNames": {
       "ai": "AI",
       "tunnel": "Tunnels",
-      "modpack": "Modpack import",
+      "modpack": "Modpack or full client import",
       "handover": "Handover packs",
       "takeover": "Adopting servers",
       "backup": "Backups",
@@ -736,7 +742,7 @@
     ],
     "uiVersion": "v3.5.0",
     "part": "Part of the app interface, sample data.",
-    "from": "The interface shown is from the {version} beta."
+    "from": "The interface shown is from {version}."
   },
   "crumbHome": "Home",
   "people": {

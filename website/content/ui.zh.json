@@ -68,20 +68,26 @@
           "id": "pack",
           "art": "anvil",
           "t": "有|整合包",
-          "d": "Modrinth、CurseForge、服务端包",
+          "d": "PCL、HMCL、CurseForge、Modrinth",
           "join": "把对应的客户端整合包和联机地址发给朋友。",
           "steps": [
             {
               "t": "导入整合包",
-              "d": "在「新建服务器」页点「导入整合包」，拖入 .mrpack 或 zip。",
+              "d": "在「新建服务器 → 导入整合包」拖入文件，或选带模组的游戏文件夹。",
               "img": "import-pack",
-              "alt": "导入整合包的拖放区：拖入整合包，或点击选择"
+              "alt": "导入整合包的拖放区，下面有「选择游戏文件夹」和「从启动器中查找」两个按钮",
+              "more": "支持的格式",
+              "doc": [
+                "server-setup",
+                "modpack-and-serverpack"
+              ]
             },
             {
               "t": "检查并启动",
-              "d": "核心、版本和加载器自动识别，没装上的文件逐项列出。",
-              "img": "pack-card",
-              "alt": "整合包服务器的卡片：Forge 1.20.1，名字旁标着有 3 个文件没装上"
+              "d": "PCL、HMCL 整包先确认模组。创建后处理没装上的文件，再启动。",
+              "img": "client-mods",
+              "alt": "确认模组时「只给客户端的」一组：Oculus、Embeddium、Konkrete 的开关都关着",
+              "cap": "「只给客户端的」在服务端默认禁用。"
             }
           ]
         },
@@ -157,7 +163,7 @@
         },
         {
           "t": "客户端模组",
-          "d": "模组服要装服务器要求的客户端模组，可以用工具箱导出 .mrpack 发过去。",
+          "d": "模组服要装服务器要求的客户端模组。用整合包开的服，发对应的客户端整合包。自己挑的模组，用工具箱导出 .mrpack 发过去。",
           "more": "打包发给朋友",
           "doc": [
             "networking",
@@ -546,12 +552,12 @@
     "coreNone": "未涉及",
     "mc": "游戏版本",
     "coreVer": "核心版本",
-    "modpack": "整合包",
+    "modpack": "整合包或客户端整包",
     "areas": "涉及模块",
     "areaNames": {
       "ai": "AI",
       "tunnel": "内网穿透",
-      "modpack": "整合包导入",
+      "modpack": "导入整合包或客户端整包",
       "handover": "交接包",
       "takeover": "接管已有服务器",
       "backup": "备份",
@@ -727,7 +733,7 @@
     ],
     "uiVersion": "v3.5.0",
     "part": "程序界面局部，示例数据。",
-    "from": "界面取自 {version} 测试版。"
+    "from": "界面取自 {version}。"
   },
   "crumbHome": "首页",
   "people": {

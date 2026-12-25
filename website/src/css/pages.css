@@ -41,7 +41,7 @@
 .path-steps li{counter-increment:step;min-width:0}
 .path-steps h2,.path-steps h3{display:flex;gap:var(--space-10);align-items:baseline;margin:0 0 var(--space-6);font:var(--fw-bold) var(--fs-xl)/var(--lh-ui) var(--font-sans)}
 .path-steps h2::before,.path-steps h3::before{content:counter(step);font:var(--fs-px-1)/var(--lh-none) var(--font-pixel);color:var(--color-accent-text)}
-.path-steps p{margin:0 0 var(--space-14);font-size:var(--fs-body-sm);line-height:var(--lh-body);color:var(--color-text-muted)}
+.path-steps p{text-wrap:pretty;margin:0 0 var(--space-14);font-size:var(--fs-body-sm);line-height:var(--lh-body);color:var(--color-text-muted)}
 .path-steps figure{margin:0}
 .path-steps figure+figure{margin-top:var(--space-8)}
 .path-steps img{display:block;width:100%;height:auto;border:var(--border-thin) solid var(--color-border);border-radius:var(--radius-xl)}

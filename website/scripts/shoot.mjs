@@ -20,16 +20,23 @@ const { start } = need('./server.js');
 const FRIENDS = `#/inst/${encodeURIComponent('生存服 · 朋友')}`; // 示例数据里正在运行、有人在线的那台
 const PACK = `#/inst/${encodeURIComponent('机械动力整合包')}`; // 示例数据里启动失败的那台
 
-// clip：要拍的元素（可以多个，取外框的并集）；pad：四周多留多少，padX 只管左右；steps：拍之前点哪些，要打字时写成函数；
+// clip：要拍的元素（可以多个，取外框的并集）；pad：四周多留多少，padX 只管左右；steps：拍之前点哪些，要打字或选文件时写成函数；
 // ai：先在仿真后端里配好一家 AI 服务商；
 // host：模拟 Windows 版窗口注入的函数，只在窗口里才有的页面要用；width、height：窗口大小。390 宽时界面换成手机排法，局部更紧凑，适合放在窄栏里；窗口矮一点，撑满高度的卡片会自己收紧
 const NARROW = { width: 320, height: 1300 };
+// 选一个客户端整包，停在「确认服务端使用的模组」。仿真后端按文件名认格式，内容不看
+const clientPack = async (page) => {
+  await page.setInputFiles('.imp-srcp input[type="file"]', { name: 'client-single.zip', mimeType: 'application/zip', buffer: Buffer.alloc(22) });
+  await page.locator('.tb-sp2').waitFor({ timeout: 20000 });
+  await page.mouse.move(0, 0);
+};
 const SHOTS = {
   // ---- 窄栏里的配图：首页和下载页的步骤 ----
   kinds: { ...NARROW, hash: '#/new', clip: ['.s3-plays'] },
   booting: { ...NARROW, hash: '#/', clip: ['article.hm-lc:nth-child(1)'] },
-  'pack-card': { ...NARROW, hash: '#/', clip: ['article.hm-lc:nth-child(3)'] },
-  'import-pack': { ...NARROW, hash: '#/import/modpack', clip: ['.imp-dzc'], padX: 28, pad: 14 },
+  // 340 宽：再窄一点，格式那一行末尾的「4 GB」会折开
+  'import-pack': { ...NARROW, width: 340, hash: '#/import/modpack', clip: ['.imp-dzc', '.imp-client-actions'], padX: 8, pad: 12 },
+  'client-mods': { ...NARROW, hash: '#/import/modpack', steps: [clientPack], clip: ['[data-group="client"]'] },
   entries: { ...NARROW, height: 1700, hash: '#/new', clip: ['.s3-alt-link:nth-child(1)', '.s3-alt-link:nth-child(4)'], pad: 10 },
   // 云服务器只在 Windows 版窗口里有，没有手机排法：从桌面宽度裁列表的左半边
   'cloud-list': { host: true, width: 1040, height: 700, hash: '#/settings/cloud', clip: ['.sc-hd'], pad: 12, size: { width: 296, height: 184 } },
@@ -44,6 +51,8 @@ const SHOTS = {
   diagnosis: { hash: `${PACK}/console`, width: 1040, steps: ['.in-dgh button'], clip: ['.in-dgh', '.in-dg pre'], pad: 8 },
   'diagnosis-phone': { hash: `${PACK}/console`, width: 390, height: 1100, steps: ['.in-dgh button'], clip: ['.in-dgh', '.in-dg pre'], pad: 8 },
   wizard: { hash: '#/new', clip: ['.s3-plays', '.s3-pick'], pad: 12 },
+  // 三栏都只拍到最后一行模组，不带下面的空白和选项条
+  'client-mods-wide': { hash: '#/import/modpack', width: 1040, height: 640, steps: [clientPack], clip: ['.tb-mcov', '[data-group="server"] .tb-sprow:last-child'], pad: 12 },
   'network-phone': { hash: `${FRIENDS}/net`, width: 390, height: 1100, clip: ['.np-vias', '.nt-card'], pad: 8 },
   'backup-phone': { hash: `${FRIENDS}/world`, width: 390, height: 1100, clip: ['.in-cp'] },
   network: { hash: `${FRIENDS}/net`, width: 1040, height: 640, clip: ['.np-vias', '.np-vdet'], pad: 10 },
