@@ -75,7 +75,7 @@
    ],
    "details": [
     "The upload limit is 4 GiB per file. Upload a full client as a ZIP or select its game folder for read-only access on the Windows host. On Windows, MineDeck encrypts the CurseForge API key with DPAPI and stores it in secrets.json.",
-    "MineDeck sorts CurseForge files into mods, resourcepacks, shaderpacks, and datapacks. If files cannot be downloaded automatically, the Windows host can check an optional Local source folder (本地来源文件夹（选填）) for matching filenames first. Without a CurseForge key, Go to settings (去设置) appears instead.",
+    "MineDeck sorts CurseForge files into mods, resourcepacks, shaderpacks, and datapacks. Files without a download URL can be added after the import under Files not installed (没装上的文件). If the scan already reports files that cannot be downloaded automatically, the Windows host can first check an optional Local source folder (本地来源文件夹（选填）) for matching filenames. Without a CurseForge key, Go to settings (去设置) appears instead.",
     "Pending items persist in .minedeck/import-pending.json so handling can resume from the server detail view after restart (up to 500 items per batch).",
     "Pre-built server packs extract into a new server, auto-detect the core, carry over safe performance and -D JVM flags from launch scripts or user_jvm_args.txt, and report filtered flags. Server packs that ship only launch scripts but declare their loader and version in variables.txt or ServerPackCreator's manifest.json can also be imported directly, with the loader installed during import. Quilt is not currently supported."
    ],
@@ -236,7 +236,7 @@
    "points": [
     "Offline skin pack: maps uploaded 64×64 or 64×32 PNG skins via offline UUID slots (or in order) into a versioned resource pack with SHA-1 (up to 18 skins, 2 MB each).",
     "Export modpack: packages mods/ from an existing modded server or Toolbox's own mod list into a standard .mrpack with automatic required prerequisites and secret filtering in config previews.",
-    "The modpack converter (整合包转服务端包, since v3.3.1) disables client-only mods by default and keeps the renamed files. It can remove shaders and resource-only packs. For full PCL and HMCL clients, choose a version and start a new world or use one singleplayer save. You can verify startup before downloading the pack or importing it directly as a server."
+    "The modpack converter (整合包转服务端包, since v3.3.1) disables client-only mods by default and keeps the renamed files. Files the manifest marks as not needed on the server are not downloaded. It can remove shaders and resource-only packs. For full PCL and HMCL clients, choose a version and start a new world or use one singleplayer save. You can verify startup before downloading the pack or importing it directly as a server."
    ],
    "details": [
     "MineDeck keeps up to 24 recent skin pack and .mrpack exports in cache/toolbox/. Server packs are cached separately for each conversion. Download them or save them directly on the Windows host.",
