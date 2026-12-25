@@ -1,6 +1,7 @@
 // 文档左侧目录树：按 _meta.json 分类折叠，当前分类默认展开、当前文章高亮，兼容无 JS <details>。
 import { esc } from './util.mjs';
 import { icon } from './svg.mjs';
+import { arrow } from './ui.mjs';
 
 export function docTree(ctx, tree, { currentCat, currentSlug, searchHtml = '' } = {}) {
   const { L } = ctx;
@@ -28,7 +29,7 @@ export function docTree(ctx, tree, { currentCat, currentSlug, searchHtml = '' } 
    <nav class="doc-tree" aria-label="${esc(D.treeAria)}">
     <div class="doc-tree-head"><b>${esc(D.treeTitle)}</b><a href="${esc(ctx.href('docs'))}">${esc(D.allDocs)}</a></div>
     ${cats}
-    <div class="doc-tree-rel"><a href="${esc(ctx.href('releases'))}">${esc(D.releasesLink)} →</a></div>
+    <div class="doc-tree-rel"><a href="${esc(ctx.href('releases'))}">${esc(D.releasesLink)} ${arrow()}</a></div>
    </nav>
   </div>
  </details>

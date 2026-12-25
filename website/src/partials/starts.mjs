@@ -2,7 +2,7 @@
 // 切换靠单选按钮加 CSS 的 :has()，关掉脚本也能换；不支持 :has() 的浏览器里四条路依次排开（pages.css）。
 // 文案和步骤在 content/ui.*.json 的 home.start，配图是真界面的局部（scripts/shoot.mjs）。
 import { esc } from './util.mjs';
-import { button, go, picture, rich, uiCaption } from './ui.mjs';
+import { arrow, button, go, picture, rich, uiCaption } from './ui.mjs';
 import { phoneCopy } from './release.mjs';
 import { ground, pixelArt } from './pixel.mjs';
 
@@ -31,7 +31,7 @@ export function stepList(ctx, steps, { extra = () => '', lead = false, level = 2
   // 本来就宽的图在手机上占满一栏，不然字缩得看不清
   const wide = (img) => (ctx.data.images[`${img}.png`] || {}).width > 320;
   return `<ol class="path-steps">${steps.map((s, i) => `
-   <li><h${level}>${esc(s.t)}</h${level}><p>${rich(ctx, s.d)}</p>${extra(i)}${s.img ? `<figure${wide(s.img) ? ' class="is-wide"' : ''}>${picture(ctx, `${s.img}.png`, { alt: s.alt || '', sizes: '(max-width: 560px) 260px, (max-width: 900px) 44vw, 296px', lead })}${uiCaption(ctx, s.cap)}</figure>` : ''}${more(s)}</li>`).join('')}
+   <li style="--i:${i}"><h${level}>${esc(s.t)}</h${level}><p>${rich(ctx, s.d)}</p>${extra(i)}${s.img ? `<figure${wide(s.img) ? ' class="is-wide"' : ''}>${picture(ctx, `${s.img}.png`, { alt: s.alt || '', sizes: '(max-width: 560px) 260px, (max-width: 900px) 44vw, 296px', lead })}${uiCaption(ctx, s.cap)}</figure>` : ''}${more(s)}</li>`).join('')}
   </ol>`;
 }
 
@@ -40,16 +40,18 @@ export function starts(ctx) {
   const lin = linuxRelease(ctx.data);
   const items = S.items.filter((it) => it.id !== 'cloud' || lin);
   const beta = (it) => (it.id === 'cloud' && lin.prerelease ? `<span class="badge bt">${esc(ctx.L.log.betaF)}</span>` : '');
-  const options = items.map((it, i) => `<label class="start"><input type="radio" name="start" value="${esc(it.id)}"${i ? '' : ' checked'}><span class="start-art">${pixelArt(it.art)}</span><span class="start-txt"><b>${soft(it.t)}</b><small>${esc(it.d)}</small>${beta(it)}</span></label>`).join('\n  ');
+  const options = items.map((it, i) => `<label class="start" style="--i:${i}"><input type="radio" name="start" value="${esc(it.id)}"${i ? '' : ' checked'}><span class="start-art">${pixelArt(it.art)}</span><span class="start-txt"><b>${soft(it.t)}</b><small>${esc(it.d)}</small>${beta(it)}</span></label>`).join('\n  ');
   // Linux 包只在测试版里有时，Windows 端的说法也按测试版写
   const step = (s) => (s.dBeta && lin.prerelease ? { ...s, d: s.dBeta } : s);
   const paths = items.map((it) => `<section class="path path-${esc(it.id)}"><h2 class="path-t">${flat(it.t)}</h2>
   ${stepList(ctx, [it.first || S.get, ...it.steps.map(step)], { extra: (i) => (i === 0 ? action(ctx, it, S) : ''), lead: it.id === 'new', level: 3 })}
  </section>`).join('\n ');
-  const join = `<div class="path-end"><ol class="path-steps" start="4"><li><h2>${esc(S.joinT)}</h2>
+  // 控制台上沿探出头的两个人：日志里 Steve、Alex 进来的那两行出现时各冒出来一个
+  const pals = `<span class="log-pals" aria-hidden="true">${pixelArt('pal1', { cls: 'pal' })}${pixelArt('pal2', { cls: 'pal' })}</span>`;
+  const join = `<div class="path-end"><ol class="path-steps" start="4"><li style="--i:3"><h2>${esc(S.joinT)}</h2>
    ${items.map((it) => `<p class="say say-${esc(it.id)}">${esc(it.join)}</p>`).join('')}
-   <figure class="log" data-anim="log">${picture(ctx, 'done.png', { alt: S.logAlt, sizes: '(max-width: 560px) 92vw, 416px', lead: true })}${uiCaption(ctx, S.logCap, { part: false })}</figure>
-   <a class="read-more" href="#friends">${esc(S.joinMore)} ↓</a></li></ol></div>`;
+   <figure class="log" data-anim="log"><span class="log-shot">${pals}${picture(ctx, 'done.png', { alt: S.logAlt, sizes: '(max-width: 560px) 92vw, 416px', lead: true })}</span>${uiCaption(ctx, S.logCap, { part: false })}</figure>
+   <a class="read-more" href="#friends">${esc(S.joinMore)} ${arrow('↓')}</a></li></ol></div>`;
   return `<fieldset class="starts"><legend class="sr">${esc(S.legend)}</legend>
   ${options}
  </fieldset>
