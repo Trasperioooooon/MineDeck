@@ -379,4 +379,26 @@ module.exports = {
     t.eq(t.mock.state.modcart.localDraft.map(x => x.fileName), ["a-1.0.jar"], "只传了放得下的那一个");
     t.ok(!(await page.textContent("#toasts")).includes("添加本地文件「b-1.0.jar」失败"), "不一个个报失败");
   },
+
+  "键盘：焦点在卡片的外链上按回车只打开介绍，不加进清单；清单空着时「清空」不能聚焦": async t => {
+    const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await t.until(() => page.evaluate(() => !!document.querySelector('.mc-card[data-pid="create"] .mc-ext')), "应显示 Create 卡片和它的外链");
+
+    // 清单空着：「清空」是透明的，Tab 也不该停上去
+    t.eq(await page.evaluate(() => { const b = document.querySelector(".mc-clr"); b.focus(); return [b.inert, document.activeElement === b]; }), [true, false],
+      "清单空着时「清空」不该能聚焦");
+
+    await page.focus('.mc-card[data-pid="create"] .mc-ext');
+    await page.keyboard.press("Enter");
+    await t.until(() => page.evaluate(() => (window.__host || []).some(x => x.includes("modrinth.com/mod/create"))), "外链上按回车应打开 Modrinth 项目页");
+    t.eq(await page.evaluate(() => [window.MC.cart.getSummary().count, document.querySelector('.mc-card[data-pid="create"]').classList.contains("is-in")]), [0, false],
+      "外链上按回车不该把卡片加进清单");
+
+    // 焦点在卡片自己身上，回车照常加进清单；有东西以后「清空」能聚焦
+    await page.focus('.mc-card[data-pid="create"]');
+    await page.keyboard.press("Enter");
+    await t.until(() => page.evaluate(() => document.querySelectorAll('.mc-crow[data-rk="mr:create"]').length === 1), "卡片上按回车应加进待装清单");
+    t.eq(await page.evaluate(() => { const b = document.querySelector(".mc-clr"); b.focus(); return [b.inert, document.activeElement === b]; }), [false, true],
+      "清单有东西以后「清空」能聚焦");
+  },
 };

@@ -575,4 +575,43 @@ module.exports = {
     await page2.waitForSelector(".k-page-state");
     t.eq(await page2.textContent(".k-page-t1"), "MineDeck 已退出", "非嵌入模式照旧显示已退出那一页");
   },
+
+  "沉下去的键看不见也按不到：Tab 不经过它们；排除项页上「不同意并退出」点了不退出": async t => {
+    await t.state({ onboarded: false, empty: true, stage5: { tosVersion: 0 } });
+    const page = await t.open("#/", WIN);
+    await page.waitForSelector(".wl-agree");
+    // 每颗键：[沉着没有, inert 没有]
+    const sunk = () => page.evaluate(() => Object.fromEntries(["quit", "stay", "skip"].map(k => {
+      const b = document.querySelector(`[data-wl="${k}"]`);
+      return [k, [b.classList.contains("is-off"), b.inert]];
+    })));
+    // 按一圈 Tab，记下经过了底下哪几颗键
+    const tabbed = async () => {
+      await page.evaluate(() => document.activeElement?.blur());
+      const seen = new Set();
+      for (let i = 0; i < 14; i++) {
+        await page.keyboard.press("Tab");
+        const k = await page.evaluate(() => document.activeElement?.getAttribute("data-wl") || "");
+        if (k) seen.add(k);
+      }
+      return [...seen].sort();
+    };
+
+    t.eq(await sunk(), { quit: [false, false], stay: [true, true], skip: [true, true] }, "协议页：「留在这里」「跳过」沉着，也不能聚焦");
+    t.eq(await tabbed(), ["next", "quit"], "协议页：Tab 只经过「不同意并退出」和主键");
+
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector(".wl-df");
+    await dfUntil(t, page, { next: "加入排除项", skip: "跳过" }, "到了排除项那一页");
+    t.eq(await sunk(), { quit: [true, true], stay: [true, true], skip: [false, false] }, "排除项页：「不同意并退出」「留在这里」沉着，也不能聚焦");
+    t.eq(await tabbed(), ["next", "skip"], "排除项页：Tab 只经过「跳过」和主键");
+
+    // 协议已经同意、配置已经写下：这时候就算点到了那颗沉下去的键，也不该退出程序
+    await page.evaluate(() => document.querySelector('[data-wl="quit"]').click());
+    await page.waitForTimeout(300);
+    t.eq([t.mock.state.stage5.shutdownCalled, await page.locator(".k-page-state").count(), t.mock.state.config.onboarded], [false, 0, true],
+      "排除项页上点「不同意并退出」：不调 /api/shutdown，不显示「MineDeck 已退出」");
+    t.eq((await dfLook(page)).head, DF_HEAD, "仍停在排除项那一页");
+  },
 };

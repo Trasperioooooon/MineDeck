@@ -1012,4 +1012,17 @@ module.exports = {
     const unexpected = t.errors.filter(e => !e.includes("403"));
     t.eq(unexpected, [], "除预期的 403 越界路径测试外不应有其他控制台报错");
   },
+
+  "导入页看不见的文件框不占 Tab 位：键盘走拖放区那颗键": async t => {
+    for (const [hash, label] of [["#/import/modpack", "选择整合包文件"], ["#/import/map", "选择地图压缩包"], ["#/import/transfer", "选择交接包文件"]]) {
+      const page = await t.open(hash);
+      await page.waitForSelector(".imp-dz");
+      const got = await page.evaluate(l => {
+        const inp = document.querySelector(`input[type="file"][aria-label="${l}"]`);
+        const dz = document.querySelector(".imp-dz");
+        return { found: !!inp, tab: inp ? inp.tabIndex : null, dzTab: dz.tabIndex, dzRole: dz.getAttribute("role") };
+      }, label);
+      t.eq(got, { found: true, tab: -1, dzTab: 0, dzRole: "button" }, `${hash}：文件框 tabindex 应为 -1，拖放区仍是可聚焦的按钮`);
+    }
+  },
 };
