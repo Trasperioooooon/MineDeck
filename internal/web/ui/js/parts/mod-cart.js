@@ -3,7 +3,7 @@
 
 import { api as rawApi, isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
-import { openURL } from "../core/host.js";
+import { openLink, openURL } from "../core/host.js";
 import { curve, ms, reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
 import { setHold } from "../kit/hold.js";
@@ -401,9 +401,8 @@ export function createModCart(opts = {}) {
       });
       setTip(extEl, "在 Modrinth 查看介绍");
       extEl.addEventListener("click", e => {
-        e.preventDefault();
-        e.stopPropagation();
-        openURL(url);
+        e.stopPropagation(); // 点外链不算点卡片
+        openLink(e, url);
       });
     }
 

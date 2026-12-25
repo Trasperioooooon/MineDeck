@@ -184,9 +184,18 @@ export function openURL(url) {
 }
 
 /**
+ * 带 href 的外链自己要接点击时用它，不要直接调 openURL。窗口版里 handOffLinks 先接下这次点击、已经交给宿主（默认动作也取消了），
+ * 再调 openURL 同一个地址就交出去两次；浏览器里没有人先接，由这里开新标签页。
+ */
+export function openLink(e, url) {
+  if (e.defaultPrevented) return;
+  e.preventDefault();
+  openURL(url);
+}
+
+/**
  * 窗口版里拦下界面上指向别的网站的链接（左键、带 Ctrl / Shift 的点、中键、键盘回车）和脚本里的 window.open，交给宿主打开；
  * 嵌入模式里同样拦下，改成发消息交给外层页面打开。main.js 启动时调一次。
- * 接下的点击不再往下传，链接自己和它外层的点击处理都收不到：带外站 href 的链接，除了打开以外还要做的事不能写在它的点击处理里。
  * 浏览器里（没有 hostOpenURL 且不在嵌入模式）什么都不做，链接照浏览器自己的规矩开。
  */
 export function handOffLinks() {
@@ -200,7 +209,7 @@ export function handOffLinks() {
     const url = href ? externalURL(href) : "";
     if (!url) return;
     e.preventDefault();
-    e.stopPropagation(); // 有的链接自己也接点击、再调 openURL（浏览器里靠它打开）：传下去的话，同一个地址会交出去两次
+    if (isEmbed) e.stopPropagation(); // 嵌入模式下不让链接自身的点击处理函数再调一次 openURL，免得外层收到两条消息
     send(url);
   };
   // 捕获阶段接：页面里别处 stopPropagation 也挡不住
