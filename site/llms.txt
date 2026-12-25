@@ -3,7 +3,7 @@
 > MineDeck 是适用于 Windows 和 Linux 的我的世界（Minecraft Java 版）一键开服工具。自动准备 Java 和服务端，支持整合包导入、服务器文件管理、樱花穿透和 OpenFrp。AI 助手、游戏内 AI 和 AI 伙伴为可选功能，Windows 版还支持音乐共享。MineDeck is a one-click Minecraft (Java Edition) server launcher for Windows and Linux. Its interface is available in Simplified Chinese only. Licensed under GNU AGPL-3.0 (v3.2.4 and earlier: MIT).
 
 - Platform: Windows 10 / 11 (64-bit desktop app) or Debian / Ubuntu (`amd64` / `arm64`, headless systemd service managed in a browser).
-- Distribution: portable `MineDeck.exe` for Windows at about 26 MB (27,661,824 bytes) and `minedeck-linux-amd64.tar.gz` or `minedeck-linux-arm64.tar.gz` for Linux, available from GitHub Releases. Current version: 3.5.0 (stable).
+- Distribution: portable `MineDeck.exe` for Windows at about 26 MB (27,881,472 bytes) and `minedeck-linux-amd64.tar.gz` or `minedeck-linux-arm64.tar.gz` for Linux, available from GitHub Releases. Current version: 3.5.1 (stable).
 - Server software: Vanilla, Paper, Purpur, Leaves, Folia, Fabric, NeoForge, Forge, Mohist, Taiyitist (formerly Banner), Velocity, Waterfall; Minecraft 1.12.2 to the latest release. Modrinth (`.mrpack`) and CurseForge (zip) modpacks can be imported. MineDeck can also create a server from a full PCL or HMCL client ZIP. On Windows, it can read the local game folder directly without changing the original files.
 - Java: uses a compatible installed runtime or downloads a portable one. Automatic mode compares speeds across Adoptium and mirror URLs for the same package, verifies the official SHA-256 checksum and switches sources if needed. A Mojang runtime is the fallback where available.
 - Bringing servers in: adopt an existing server folder by copying it or managing it in place. On Linux, password-based access only allows copying from the `imports` folder. Move a stopped server to MineDeck on another PC as a `.mdpack` handover pack. Start a new server from an existing Java Edition world, or swap the world of an existing server (the replaced world is kept as a restore point).
@@ -26,6 +26,7 @@
 
 - [README (English)](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/README.md): Features, quick start, system requirements, building from source, and license
 - [README (简体中文)](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/README_ZH.md): 核心功能、快速开始与安装、系统要求、从源码构建与许可证
+- [v3.5.1 发布说明](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/docs/releases/v3.5.1.md): 和 v3.5.0 相比的变化（补丁版：修复换页和关闭菜单、弹窗时列表伸出面板，键盘操作与隐藏控件的几处问题，Windows 窗口版点一次外部链接打开两次；没有新功能）
 - [v3.5.0 发布说明](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/docs/releases/v3.5.0.md): 和 v3.3.5 相比的变化（Linux 无界面版、服务器文件管理、Windows 窗口版管理云服务器、手机与平板窄屏布局、移除旧界面、AI 设置与助手改版、多家服务商切换、外部 AI 工具一键添加、匿名故障报告与问题反馈、资讯页、客户端整包导入（PCL、HMCL 等）、Windows 关机停服、Java 下载前测速、还原仅替换世界、上传中离开前确认）
 - [v3.3.5 发布说明](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/docs/releases/v3.3.5.md): 和 v3.3.4 相比的变化（补丁版：国内镜像返回的 Minecraft 版本清单不完整时自动改用官方源，修复全新安装后新建服务器可能失败）
 - [v3.3.4 发布说明](https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/docs/releases/v3.3.4.md): 和 v3.3.3 相比的变化（补丁版：修复 Minecraft 1.20.4 起的新版 Forge「重新安装核心」一直失败、老式 Forge 安装器用默认下载源装不上、1.7.10 等老版本部分 Forge 构建下载 404；装完 Forge、NeoForge 后核对启动文件）、怎么升级、还没实测的部分

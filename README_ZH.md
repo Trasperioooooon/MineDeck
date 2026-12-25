@@ -104,7 +104,7 @@ MineDeck 把开服和管服放进一个程序：新建、导入、联机、备�
 
 ## 快速开始与安装
 
-前往 [官方网站](https://minedeck.cn) 或 [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases/latest) 下载适用于当前平台的 **v3.5.0 正式版**。
+前往 [官方网站](https://minedeck.cn) 或 [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases/latest) 下载适用于当前平台的 **v3.5.1 正式版**。
 
 ### Windows
 

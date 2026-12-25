@@ -104,7 +104,7 @@ For the complete feature breakdown and details, see the [Feature Specification](
 
 ## Quick Start and Installation
 
-Download the stable **v3.5.0** release for your platform from the [official website](https://minedeck.cn/en/) or [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases/latest).
+Download the stable **v3.5.1** release for your platform from the [official website](https://minedeck.cn/en/) or [GitHub Releases](https://github.com/Trasperioooooon/MineDeck/releases/latest).
 
 ### Windows
 
