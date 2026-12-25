@@ -162,6 +162,70 @@ module.exports = {
     t.ok(await page.evaluate(() => document.getElementById("strip-track").scrollLeft > 0), "小横排框竖滚轮应横向滚动");
   },
 
+  // 页面的 unmount()、弹窗和菜单的关闭都是先收尾、再播退场动画：destroy() 拆了外层，列表就在还看得见的时候失去限高和裁剪
+  "滚动：destroy() 只解绑、不动 DOM；同一个元素再挂一次，认得出已有的外层、细滚动条和箭头": async t => {
+    const page = await openHarness(t);
+    const r = await page.evaluate(() => {
+      const { h, attachVScroll, attachRail } = window.K;
+      const st = window.__edit;
+      const vlist = document.getElementById("vlist"), wrap = st.vs.wrap;
+      const thumb = wrap.querySelector(":scope > .k-thumb");
+      const look = () => ({
+        wrapped: wrap.isConnected && wrap.classList.contains("k-scroll") && vlist.parentElement === wrap,
+        body: vlist.classList.contains("k-scroll-body"),
+        ov: getComputedStyle(vlist).overflowY,
+        thumbs: wrap.querySelectorAll(":scope > .k-thumb").length,
+        up: wrap.classList.contains("can-up"),
+      });
+      // 按住细滚动条往下拖 20 像素，返回列表滚没滚
+      const drag = () => {
+        const y = thumb.getBoundingClientRect().top + 2, top = vlist.scrollTop;
+        thumb.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientY: y, pointerId: 7, bubbles: true }));
+        thumb.dispatchEvent(new PointerEvent("pointermove", { clientY: y + 20, pointerId: 7, bubbles: true }));
+        thumb.dispatchEvent(new PointerEvent("pointerup", { pointerId: 7, bubbles: true }));
+        return vlist.scrollTop > top;
+      };
+      const out = { before: look() };
+
+      // 交裸元素的：收掉以后外层、类名、细滚动条都在，列表照旧限高、能滚；这一份不再管事（滚了不重画，细滚动条拖不动）
+      st.vs.destroy();
+      vlist.scrollTop = 200;
+      vlist.dispatchEvent(new Event("scroll"));
+      out.destroyed = { ...look(), top: vlist.scrollTop, drag: drag() };
+      // 再挂一次：用的还是那一层，不多包，细滚动条只有一根，由新的这一份管
+      const again = attachVScroll(vlist);
+      out.again = { ...look(), sameWrap: again.wrap === wrap, nested: !!again.wrap.parentElement.closest(".k-scroll"), drag: drag() };
+
+      // 交 { wrap, list } 的：收掉以后细滚动条留着，再挂不多出一根
+      const list2 = h("div", { style: "height:96px" }, ...Array.from({ length: 12 }, (_, i) => h("div", { style: "height:32px", text: "项 " + i })));
+      const wrap2 = h("div", { style: "width:200px" }, list2);
+      document.querySelector("#pages > .pg").append(wrap2);
+      const thumbs2 = () => wrap2.querySelectorAll(":scope > .k-thumb").length;
+      attachVScroll({ wrap: wrap2, list: list2 }).destroy();
+      out.pair = { kept: thumbs2(), body: list2.classList.contains("k-scroll-body") };
+      attachVScroll({ wrap: wrap2, list: list2 });
+      out.pair.again = thumbs2();
+
+      // 横向长排：收掉以后左右箭头留着，再挂不多出一对
+      const railWrap = document.getElementById("rail-wrap");
+      const navs = () => railWrap.querySelectorAll(":scope > .k-rail-nav").length;
+      st.rail.destroy();
+      out.rail = { kept: navs() };
+      st.rail = attachRail(railWrap, document.getElementById("rail-track"), { step: 152 });
+      out.rail.again = navs();
+      return out;
+    });
+    const kept = { wrapped: true, body: true, ov: "auto", thumbs: 1 };
+    t.eq(r.before, { ...kept, up: false }, "挂上以后：包了一层 k-scroll，列表在里面滚");
+    t.eq(r.destroyed, { ...kept, up: false, top: 200, drag: false }, "destroy() 以后：外层、类名、细滚动条都在，列表照旧能滚；旧的那一份不重画、细滚动条拖不动");
+    t.eq(r.again, { ...kept, up: true, sameWrap: true, nested: false, drag: true }, "再挂一次：还是那一层、细滚动条只有一根，重画和拖动都由新的这一份管");
+    t.eq(r.pair, { kept: 1, body: true, again: 1 }, "{ wrap, list }：destroy() 以后细滚动条留着，再挂还是一根");
+    t.eq(r.rail, { kept: 2, again: 2 }, "横向长排：destroy() 以后左右箭头留着，再挂还是一对");
+    // 留下来的那颗右箭头接着能用
+    await page.click("#rail-wrap .k-rail-nav.is-next", { force: true });
+    await t.until(() => page.evaluate(() => document.getElementById("rail-track").scrollLeft > 0), "再挂以后点右箭头照样滑动");
+  },
+
   "保存条：52 高圆角 18、干净无反应、填错中性灰拦下、与 ctx.guard 联动": async t => {
     const page = await openHarness(t);
     const geo = await page.evaluate(() => {

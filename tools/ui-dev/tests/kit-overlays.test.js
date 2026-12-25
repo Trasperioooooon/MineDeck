@@ -403,4 +403,42 @@ module.exports = {
     await page.waitForTimeout(200);
     t.eq(await dlgs(), 1, "报错详情只开一个");
   },
+
+  // 关闭时先收尾（细滚动条的 destroy()）、再播退场：收尾拆了滚动外层的话，原文框在退场里缩回去、内容溢出弹窗，滚动位置跳回顶上
+  "弹窗关闭的退场里，带滚动的内容不变样：报错详情的原文、限高的表单": async t => {
+    const page = await openHarness(t);
+    // 在页面里跑：把 sel 这一块滚下去 120，点 key 这颗键关掉弹窗，量退场刚开始时的样子。
+    // 收尾挂在弹窗的 Promise 上，是微任务，排在拿掉弹窗的定时器前面：等微任务跑完就量，不会量晚
+    const closeAndLook = (sel, key) => page.evaluate(async ({ sel, key }) => {
+      const mask = document.querySelector("#dialogs .k-mask:not(.is-leave)"), dlg = mask.querySelector(".k-dlg"), box = dlg.querySelector(sel);
+      box.scrollTop = 120;
+      const look = () => ({ wrapped: box.parentElement.classList.contains("k-scroll"), ov: getComputedStyle(box).overflowY, h: box.clientHeight, top: box.scrollTop, dlgH: dlg.offsetHeight });
+      const before = look();
+      [...dlg.querySelectorAll(".k-dlg-acts .k-btn")].find(b => b.textContent.trim() === key).click();
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      return { before, after: look(), leaving: mask.isConnected && mask.classList.contains("is-leave") };
+    }, { sel, key });
+
+    // 1) 报错详情：80 行原文，原文框在里面滚
+    await page.evaluate(() => { window.K.errDetail(Array.from({ length: 80 }, (_, i) => "第 " + (i + 1) + " 行 java.lang.IllegalStateException: failed to load world").join("\n")); });
+    await page.waitForSelector("#dialogs .k-raw .k-scroll > .k-raw-text");
+    const raw = await closeAndLook(".k-raw-text", "关闭");
+    t.ok(raw.leaving, "报错详情：关掉以后弹窗还在播退场");
+    t.eq([raw.before.wrapped, raw.before.ov, raw.before.top], [true, "auto", 120], "报错详情：关掉以前原文框在里面滚到 120");
+    t.eq(raw.after, raw.before, "报错详情：退场里原文框和弹窗的高度不变、照旧裁剪，滚到的位置不跳回顶上");
+    await t.until(() => page.evaluate(() => !document.querySelector("#dialogs .k-mask")), "报错详情关完");
+
+    // 2) 限高 200 的表单：30 行内容在里面滚
+    await page.evaluate(() => {
+      window.K.formDialog({
+        title: "很长的表单", scrollable: 200,
+        content: Array.from({ length: 30 }, (_, i) => window.K.h("div", { style: "height:32px", text: "第 " + (i + 1) + " 行" })),
+      });
+    });
+    await page.waitForSelector("#dialogs form .k-scroll > .k-scroll-body");
+    const form = await closeAndLook("form .k-scroll-body", "取消");
+    t.ok(form.leaving, "表单：关掉以后弹窗还在播退场");
+    t.eq([form.before.wrapped, form.before.ov, form.before.h, form.before.top], [true, "auto", 200, 120], "表单：关掉以前内容限高 200、在里面滚到 120");
+    t.eq(form.after, form.before, "表单：退场里内容照旧限高、裁剪，滚到的位置不跳回顶上");
+  },
 };
