@@ -1,7 +1,7 @@
 // 文档文章页（/docs/<cat>/<slug>/）：左分类树 + 中正文章节 + 右本页目录 + 上下篇/更新时间/GitHub 编辑/反馈预填。
 import { esc, fmt, zhAttr } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
-import { crumbs, extLink, rich, toc } from '../partials/ui.mjs';
+import { arrow, crumbs, extLink, rich, toc } from '../partials/ui.mjs';
 import { repo } from '../routes.mjs';
 import { docSearch } from '../partials/doc-search.mjs';
 import { docTree } from '../partials/doc-tree.mjs';
@@ -31,7 +31,7 @@ export default function docArticle(ctx) {
     ? `<div class="notice doc-fallback" role="note">
    <b>${esc(D.untranslatedTitle)}</b>
    <p>${esc(D.untranslatedBody)}</p>
-   <p><a class="read-more" href="${esc(ctx.link(doc.zhUrl))}" hreflang="zh-CN" lang="zh-CN" data-set-lang="zh">${esc(D.untranslatedCta)} →</a></p>
+   <p><a class="read-more" href="${esc(ctx.link(doc.zhUrl))}" hreflang="zh-CN" lang="zh-CN" data-set-lang="zh">${esc(D.untranslatedCta)} ${arrow()}</a></p>
   </div>`
     : '';
 
@@ -78,7 +78,7 @@ export default function docArticle(ctx) {
   <div class="doc-foot-meta">${doc.updated ? `<time datetime="${esc(doc.updated)}">${esc(fmt(D.updatedAt, { date: doc.updated }))}</time>` : ''}</div>
   <div class="doc-foot-acts">
    ${extLink(ctx, editUrl, doc.untranslated ? D.translateOnGithub : D.editOnGithub)}
-   <a class="read-more" href="${esc(feedbackUrl)}">${esc(D.reportDoc)} →</a>
+   <a class="read-more" href="${esc(feedbackUrl)}">${esc(D.reportDoc)} ${arrow()}</a>
   </div>
  </footer>`;
 

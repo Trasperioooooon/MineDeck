@@ -19,18 +19,19 @@ export function heatmap(ctx, { weeks = 52 } = {}) {
   const th = [q(0.25), q(0.5), q(0.75)];
   const level = (n) => (!n ? 0 : n <= th[0] ? 1 : n <= th[1] ? 2 : n <= th[2] ? 3 : 4);
   const cells = [];
-  for (; d <= endWeek; d = new Date(d.getTime() + 86400e3)) {
+  for (let n = 0; d <= endWeek; d = new Date(d.getTime() + 86400e3), n++) {
+    const wk = ` style="--i:${Math.floor(n / 7)}"`;
     const k = d.toISOString().slice(0, 10);
     if (d > end) { cells.push('<span class="x"></span>'); continue; }
-    const n = days[k] || 0;
+    const c = days[k] || 0;
     const rel = releases[k];
     const joiner = ctx.lang === 'zh' ? '、' : ', ';
-    const t = rel ? fmt(L.heat.cellRel, { date: k, n, tags: rel.join(joiner) }) : fmt(L.heat.cell, { date: k, n });
-    const cls = `h${level(n)}${rel ? ' r' : ''}`;
-    cells.push(`<span class="${cls}" title="${esc(t)}"></span>`);
+    const t = rel ? fmt(L.heat.cellRel, { date: k, n: c, tags: rel.join(joiner) }) : fmt(L.heat.cell, { date: k, n: c });
+    const cls = `h${level(c)}${rel ? ' r' : ''}`;
+    cells.push(`<span class="${cls}" title="${esc(t)}"${wk}></span>`);
   }
   const src = data.activity.source ? fmt(L.heat.source, { source: data.activity.source.replace(/ origin\/\S+| HEAD/, ''), date: ctx.fmtDate(data.activity.fetched_at || data.generated_at) }) : '';
-  return `<div class="heat${weeks > 26 ? ' is-year' : ''}">
+  return `<div class="heat${weeks > 26 ? ' is-year' : ''}" data-anim>
  <div class="cal-scroll"><div class="cal-grid heat-grid" role="img" aria-label="${esc(fmt(L.heat.aria, { weeks }))}">${cells.join('')}</div></div>
  <div class="legend"><span>${esc(L.heat.less)}</span><span class="scale"><i class="h0"></i><i class="h1"></i><i class="h2"></i><i class="h3"></i><i class="h4"></i></span><span>${esc(L.heat.more)}</span><span><i class="h2 r"></i>${esc(L.heat.release)}</span>${src ? `<span class="heat-src">${esc(src)}</span>` : ''}</div>
 </div>`;
@@ -47,5 +48,5 @@ export function monthlyBars(ctx) {
   const all = [];
   for (let [y, mo] = keys[0].split('-').map(Number); `${y}-${String(mo).padStart(2, '0')}` <= keys[keys.length - 1]; mo === 12 ? (y++, mo = 1) : mo++) all.push(`${y}-${String(mo).padStart(2, '0')}`);
   const max = Math.max(...Object.values(m));
-  return `<div class="bars" role="img" aria-label="${esc(L.about.monthlyAria)}">${all.map((k) => `<div class="bar"><b>${m[k] || ''}</b><span style="--h:${((m[k] || 0) / max).toFixed(3)}"></span><small>${k.slice(2)}</small></div>`).join('')}</div>`;
+  return `<div class="bars" role="img" aria-label="${esc(L.about.monthlyAria)}" data-anim>${all.map((k, i) => `<div class="bar" style="--i:${i}"><b>${m[k] || ''}</b><span style="--h:${((m[k] || 0) / max).toFixed(3)}"></span><small>${k.slice(2)}</small></div>`).join('')}</div>`;
 }
