@@ -37,11 +37,13 @@ function compareOld() {
   if (!pg.isConnected) return { gone: true, opacity: 0, bad: [] };
   const name = el => el.tagName.toLowerCase() + (typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\s+/).join(".") : "");
   const box = a => "[" + a.map(Math.round).join(",") + "]";
-  const bad = [], changed = new Set();
+  const bad = [], changed = new Set(), noted = new Set(snap.map(s => s.el));
   for (const s of snap) {
     const was = box([s.x, s.y, s.w, s.h]);
     if (!s.el.isConnected) {
-      if (!s.el.parentElement) bad.push(`拿掉了 ${name(s.el)}，原 ${was}`); // 一整块被拿掉时只报最外面那个
+      // 一整块被拿掉时只报记下的里面最外面那个：外面那一层也记着的，由它去报。
+      // 不能只看有没有父元素：细滚动条随拆掉的外层一起离开页面时，它的父元素还在，只是没被记下
+      if (!noted.has(s.el.parentElement)) bad.push(`拿掉了 ${name(s.el)}，原 ${was}`);
       continue;
     }
     const r = s.el.getBoundingClientRect(), ov = getComputedStyle(s.el).overflowY;
@@ -123,19 +125,24 @@ for (const p of PAGES) {
   };
 }
 
-module.exports["换页·鼠标停在列表上：现着的细滚动条跟着旧页面一起淡出，不提前消失"] = async t => {
-  // 两种挂法各一处：文件页交的是 { wrap, list }，资讯页交的是裸元素
-  for (const c of [{ name: "详情页的文件", hash: I("files"), wrap: ".fm-lw" }, { name: "资讯", hash: "#/news", wrap: ".nw-listw > .k-scroll" }]) {
+// 两种挂法各一处：修以前，交 { wrap, list } 的在收尾时删掉细滚动条，交裸元素的连外层带细滚动条一起拆走
+const HOVERED = [
+  { name: "详情页的文件（交的是 { wrap, list }）", hash: I("files"), wrap: ".fm-lw" },
+  { name: "资讯（交的是裸元素）", hash: "#/news", wrap: ".nw-listw > .k-scroll" },
+];
+
+for (const c of HOVERED) {
+  module.exports[`换页·鼠标停在列表上·${c.name}：现着的细滚动条跟着旧页面一起淡出，不提前消失`] = async t => {
     const thumb = c.wrap + " > .k-thumb";
     const page = await open(t, c.hash, { ready: thumb });
     const b = await page.locator(c.wrap).boundingBox();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-    await t.until(() => page.evaluate(s => getComputedStyle(document.querySelector(s)).opacity === "1", thumb), `${c.name}：鼠标停在列表上，细滚动条现身`);
+    await t.until(() => page.evaluate(s => getComputedStyle(document.querySelector(s)).opacity === "1", thumb), "鼠标停在列表上，细滚动条现身");
     const { seen, bad } = await leave(t, page, "#/settings/about", thumb);
-    t.eq(seen, 1, `${c.name}：离开以前细滚动条看得见`);
-    t.ok(!bad.length, `${c.name}：离开的那一刻细滚动条变了` + list(bad));
-  }
-};
+    t.eq(seen, 1, "离开以前细滚动条看得见");
+    t.ok(!bad.length, "离开的那一刻细滚动条变了" + list(bad));
+  };
+}
 
 module.exports["换页·首页：显示着的任务胶囊、鼠标停在长排上现着的箭头，都跟着旧页面一起淡出"] = async t => {
   const page = await open(t, "#/", {
