@@ -1,8 +1,9 @@
-// 文档中心首页（/docs/ 与 /en/docs/）：搜索 → 按要做的事找（四组文字链接）→ 八个分类的全部文章。
+// 文档中心首页（/docs/ 与 /en/docs/）：搜索 → 按要做的事找（四组文字链接）→ 八个分类的全部文章，每个分类一个图标方块（_meta.json 的 icon）。
 import { esc } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
 import { pageHead, secHead, go, band } from '../partials/ui.mjs';
 import { docSearch } from '../partials/doc-search.mjs';
+import { icon } from '../partials/svg.mjs';
 import { STARTER, docsOf } from '../partials/doc-paths.mjs';
 
 // 每一组放哪几篇。标题取文章自己的，文章不在时跳过
@@ -26,8 +27,8 @@ export default function docsHome(ctx) {
  <div>${group(D.taskCloud, CLOUD)}${group(D.taskFix, FIX, { extra: [`<a href="${ctx.href('help')}#start">${esc(D.helpQuickLink)}</a>`, `<a href="${ctx.href('feedback')}">${esc(L.nav.feedback)}</a>`] })}</div>
 </div>`, { tone: 'base' });
 
-  const cats = data.docs.treeByLang[lang].map((c) => `<section id="cat-${esc(c.id)}">
-  <h3>${esc(c.title)}</h3>
+  const cats = data.docs.treeByLang[lang].map((c, ci) => `<section id="cat-${esc(c.id)}">
+  <h3><span class="ico" style="--c:var(--icon-${ci % 12})">${icon(c.icon || 'block')}</span>${esc(c.title)}</h3>
   <p>${esc(c.desc)}</p>
   <ul>${c.items.map((it) => `<li>${link(it)}${it.beta ? ` <span class="badge bt">${esc(L.log.betaF)}</span>` : ''}<p>${esc(it.description)}</p></li>`).join('')}</ul>
  </section>`).join('\n ');

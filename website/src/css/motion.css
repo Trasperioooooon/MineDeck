@@ -1,22 +1,161 @@
-/* 动效。主要动效只有一处（首页的控制台日志），其余都是点按、悬停这类状态反馈，不超过 --motion-hop。
-   默认画面就是最终帧；位移用 steps() 保持像素感；prefers-reduced-motion 时全部关闭（文件末尾）。 */
+/* 动效。分四类，各有各的预算：
+   一、首页首屏的开场：起点落到草皮上 → 四步依次出现 → 控制台一行一行打出日志，Steve、Alex 进来时上沿各探出一个人。打开页面时播一次，前后约 2.4 秒。
+   二、滚到才播一次的：进服清单依次打勾、报错横幅落下、卡片依次出现、热力图和柱子长出来。
+   三、换一项时的过渡（换起点、换网络、换系统、展开折叠、筛选）：不超过 --motion-hop。只在动过一次以后才有（.is-live），第一次打开页面不播。
+   四、悬停和点按的反馈：小物跳一下、图标的部件动一下、箭头挪一格。
+   默认画面就是最终帧：动画都用 backwards 从起始帧过渡过来，没有脚本、动画没播时内容完整。位移用 steps() 保持像素感。
+   没有一直循环的动画。prefers-reduced-motion 时全部关闭（文件末尾）。 */
 
-/* 全站唯一的主要动效：首页第四步的控制台日志一行一行出现，第一行一开始就在，播一次停住。
-   没有脚本、减少动态时四行直接全在。换起点时选中的小物跳一下，只算状态反馈，不让日志重播 */
-.start-art{display:block}
-.home-hero.is-live .start:has(input:checked) .start-art{animation:md-jump var(--motion-hop) steps(4,end)}
+/* 通用的关键帧 */
+@keyframes md-in{from{opacity:0;transform:translateY(var(--space-8))}}
+@keyframes md-fade{from{opacity:0}}
+@keyframes md-drop{from{opacity:0;transform:translateY(calc(-1 * var(--space-24)))}}
+@keyframes md-fall{from{opacity:0;transform:translateY(calc(-1 * var(--space-12)))}}
+@keyframes md-pop{from{transform:scale(0)}}
+@keyframes md-grow{from{transform:scaleY(0)}}
 @keyframes md-jump{50%{transform:translateY(calc(-1 * var(--space-12)))}}
-.log.will-anim:not(.is-in) img{clip-path:inset(0 0 75% 0)}
-.log.will-anim.is-in img{animation:md-log var(--motion-hero) step-end}
+@keyframes md-skip{50%{transform:translateY(calc(-1 * var(--space-4)))}}
+@keyframes md-hop{50%{transform:translateY(2px)}}
+@keyframes md-blink{50%{opacity:.25}}
+@keyframes md-peek{from{transform:translateY(100%)}}
+@keyframes md-float{50%{transform:translateY(-6px)}}
+@keyframes md-tick{from{stroke-dashoffset:20}}
 @keyframes md-log{0%{clip-path:inset(0 0 75% 0)}25%{clip-path:inset(0 0 50% 0)}50%{clip-path:inset(0 0 25% 0)}75%,100%{clip-path:inset(0)}}
 
-/* 下载按钮：悬停时像素箭头向下跳两格 */
-.btn:hover .icon-arrow .arrow{animation:md-hop var(--motion-hop) steps(2,end)}
-@keyframes md-hop{50%{transform:translateY(2px)}}
+/* 一、首页首屏的开场。纯 CSS，打开页面就播；标签页在后台打开时 core.js 先按住（.is-held），看到了再从头播。
+   换过一次起点（.is-live）以后这一段不再适用，没播完的直接到最终帧 */
+.start-art{display:block}
+.home-hero{--log-at:0s}
+.home-hero:not(.is-live) .start-art{animation:md-drop var(--motion-hop) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-fast))}
+.home-hero:not(.is-live) .path-steps li{animation:md-in var(--motion-base) var(--motion-ease-step) backwards;animation-delay:calc(var(--motion-press) + var(--i,0) * var(--motion-beat))}
+/* 电脑上日志就在第一屏，接在四步后面播。第一行一开始就在，之后每半秒多一行 */
+@media (min-width:{{bp:md+1}}){
+ .home-hero{--log-at:.76s}
+ .home-hero:not(.is-live) .log img{animation:md-log var(--motion-hero) step-end var(--log-at) backwards}
+ .home-hero:not(.is-live) .pal{animation:md-peek var(--motion-press) steps(3,end) backwards}
+ .home-hero:not(.is-live) .pal:nth-child(1){animation-delay:calc(var(--log-at) + var(--motion-hero) * .25)}
+ .home-hero:not(.is-live) .pal:nth-child(2){animation-delay:calc(var(--log-at) + var(--motion-hero) * .5)}
+}
+/* 窄屏上日志在两屏以外，滚到了再播（core.js 加 is-in） */
+@media (max-width:{{bp:md}}){
+ .log.will-anim:not(.is-in) img{clip-path:inset(0 0 75% 0)}
+ .log.will-anim:not(.is-in) .pal{transform:translateY(100%)}
+ .log.will-anim.is-in img{animation:md-log var(--motion-hero) step-end}
+ .log.will-anim.is-in .pal{animation:md-peek var(--motion-press) steps(3,end) backwards}
+ .log.will-anim.is-in .pal:nth-child(1){animation-delay:calc(var(--motion-hero) * .25)}
+ .log.will-anim.is-in .pal:nth-child(2){animation-delay:calc(var(--motion-hero) * .5)}
+}
+.is-held,.is-held *{animation:none!important}
 
+/* 二、滚到才播一次的。core.js 给带 data-anim 的块先加 will-anim，进入视口时加 is-in */
+/* 进服清单：四个勾依次打上 */
+.checklist.will-anim:not(.is-in) .tick{stroke-dashoffset:20}
+.checklist.is-in .tick{animation:md-tick var(--motion-draw) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-press))}
+/* 报错横幅：像程序里那样从上面落下来 */
+.ui-shot.will-anim:not(.is-in){opacity:0}
+.ui-shot.will-anim.is-in{animation:md-fall var(--motion-hop) var(--motion-ease-step) backwards}
+/* 已经在开服的四张卡片：依次出现 */
+.veteran.will-anim:not(.is-in) .vet{opacity:0}
+.veteran.will-anim.is-in .vet{animation:md-in var(--motion-base) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-beat))}
+/* 关于页：热力图的方格按周依次放下，每月发布数的柱子依次长出来 */
+.heat.will-anim:not(.is-in) .cal-grid>*{transform:scale(0)}
+.heat.will-anim.is-in .cal-grid>*{animation:md-pop var(--motion-press) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-cell))}
+.bar span{transform-origin:bottom}
+.bars.will-anim:not(.is-in) .bar span{transform:scaleY(0)}
+.bars.will-anim.is-in .bar span{animation:md-grow var(--motion-hop) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-fast) / 2)}
+
+/* 三、换一项时的过渡。换上来的那一块原来是 display:none，一显示出来动画就从头播，不用脚本逐个触发 */
+.home-hero.is-live .path li:not(:first-child){animation:md-in var(--motion-base) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-fast))}
+/* 第一步只有云服务器那条路不一样，另外三条是同一个下载按钮：换到它、从它换走时第一步才跟着换，不让按钮白闪一下 */
+.home-hero.is-live .path-cloud li:first-child,.home-hero.is-live[data-from=cloud] .path li:first-child{animation:md-in var(--motion-base) var(--motion-ease-step) backwards}
+.home-hero.is-live .say,.friends.is-live .net,.dl-page.is-live .os-panel,.dl-main.is-live .arch,#releases.is-live .entry{animation:md-in var(--motion-base) var(--motion-ease-step) backwards}
+/* 选中的起点：小物跳一下 */
+.home-hero.is-live .start:has(input:checked) .pixel-art{animation:md-jump var(--motion-hop) var(--motion-ease-step)}
+/* 换了网络，联机地址那一行重新打一次勾。两个名字不同的关键帧，来回换都会重播 */
+.friends.is-live:has(input[value=lan]:checked) .ck-net .tick{animation:md-tick-lan var(--motion-draw) var(--motion-ease-step) backwards}
+.friends.is-live:has(input[value=wan]:checked) .ck-net .tick{animation:md-tick-wan var(--motion-draw) var(--motion-ease-step) backwards}
+@keyframes md-tick-lan{from{stroke-dashoffset:20}}
+@keyframes md-tick-wan{from{stroke-dashoffset:20}}
+/* 展开的折叠、弹出的菜单和搜索结果 */
+.fold[open]>.fold-body,.fold[open]>.license,.faq details[open]>p,.menu[open]>.menu-panel,.doc-search-pop{animation:md-in var(--motion-base) var(--motion-ease-step) backwards}
+.copy-btn.is-done::after,.live.is-shown{animation:md-fade var(--motion-press) steps(2,end) backwards}
+/* 选中状态的底色和字色 */
+.chip,.chip-r span,.os-tab span,.toc a,.nav a,.lang a,.start{transition:background-color var(--motion-fast),color var(--motion-fast),border-color var(--motion-fast)}
+.chip:active,.chip-r:active span,.os-tab:active span{transform:translate(var(--space-1),var(--space-1))}
+.vet{transition:box-shadow var(--motion-fast)}
+/* 外观按钮：换上来的图标弹出来 */
+.theme-btn.is-live .th-ico{animation:md-pop var(--motion-press) steps(3,end) backwards}
+/* 下载页：点了下载，草皮下第一步的序号跳一下 */
+.path-steps [aria-current=step] h2::before{animation:md-jump var(--motion-hop) var(--motion-ease-step)}
+
+/* 四、悬停和点按 */
+/* 起点的小物和顶栏的图标：悬停时小跳一下；会动的部件（火星、标记、指示灯）闪两下 */
+.start:hover .pixel-art,.brand:hover img{animation:md-skip var(--motion-press) steps(2,end)}
+.start:hover .pa-live,.home-hero.is-live .start:has(input:checked) .pa-live{animation:md-blink var(--motion-hop) steps(2,end) 2}
+/* 文字链接末尾的箭头往所指的方向挪一格 */
+.go-a{transition:transform var(--motion-fast) steps(2,end)}
+a:hover>.go-a{transform:translateX(var(--space-3))}
+a:hover>.go-down{transform:translateY(var(--space-3))}
+/* 下载按钮：像素箭头向下跳两格 */
+.btn:hover .icon-arrow .arrow{animation:md-hop var(--motion-hop) steps(2,end)}
 /* 复制成功：像素勾逐格画出 */
 .is-done .tick{animation:md-tick var(--motion-draw) steps(4,end) backwards}
-@keyframes md-tick{from{stroke-dashoffset:20}}
+/* 图标的部件：所在的那一行或卡片悬停、聚焦时动一下。灯亮、冒汽、开盖、数据包走过去、指针转一圈，其余的强调色块闪一下 */
+.icon .hand{transform-origin:8px 8px}
+:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .p-a{animation:md-blink var(--motion-slow) steps(2,end)}
+:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .lamp{animation:md-lamp var(--motion-slow) steps(2,end)}
+:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .steam{animation:md-steam var(--motion-slow) steps(3,end)}
+:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon :is(.lid,.sheet){animation:md-lid var(--motion-slow) steps(3,end)}
+:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .packet{animation:md-packet var(--motion-slow) steps(3,end)}
+:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .hand{animation:md-hand var(--motion-slow) var(--motion-ease-step)}
+:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon-clock .p-a{animation:none}
+@keyframes md-lamp{50%{fill:var(--color-accent)}}
+@keyframes md-steam{from{transform:translateY(3px);opacity:0}}
+@keyframes md-lid{50%{transform:translateY(-3px)}}
+@keyframes md-packet{to{transform:translateX(4px)}}
+@keyframes md-hand{to{transform:rotate(360deg)}}
+
+/* 示意图的时间线（功能页的交接包、游戏内 AI、音乐共享）。所在的折叠展开或点「重播」时，core.js 加 is-playing 播一遍 */
+.art .dh-new{transform-box:fill-box;transform-origin:center}
+.art .dh-fill,.art .dm-prog{transform-box:fill-box;transform-origin:left center}
+.art .dm-eq rect{transform-box:fill-box;transform-origin:center bottom}
+@keyframes d-pop{from{transform:scale(.5);opacity:0}}
+@keyframes d-grow{from{transform:scaleX(0)}}
+@keyframes d-was-ok{from{fill:var(--color-accent)}}
+@keyframes d-was-off{from{fill:var(--color-divider)}}
+/* 交接包：左边的灯灭掉 → 包出现并滑到中间 → 右边出现同一台服务器，进度条走完，灯亮 */
+.art-handover.is-playing .dh-l{animation:d-was-ok .01s steps(1,end) .12s backwards}
+.art-handover.is-playing .dh-box{animation:md-fade .15s ease-out .2s backwards,dh-ship .5s cubic-bezier(.5,0,.2,1) .4s backwards}
+.art-handover.is-playing .dh-new{animation:d-pop .2s var(--motion-ease) .95s backwards}
+.art-handover.is-playing .dh-fill{animation:d-grow .4s linear 1.05s backwards}
+.art-handover.is-playing .dh-r{animation:d-was-off .01s steps(1,end) 1.45s backwards}
+.art-handover.is-playing .dh-done{animation:md-fade .01s steps(1,end) 1.45s backwards}
+@keyframes dh-ship{from{transform:translateX(-58px)}}
+/* 游戏内 AI：夜里打出一句话 → AI 回话 → 天亮，太阳升起来 */
+.art-gameai.is-playing .dg-q{animation:md-type .45s steps(14,end) .1s backwards}
+.art-gameai.is-playing .dg-a{animation:md-fade .01s steps(1,end) .7s backwards}
+.art-gameai.is-playing .dg-night{animation:dg-dawn .55s ease-in-out .75s backwards}
+.art-gameai.is-playing .dg-sun{animation:dg-rise .55s var(--motion-ease) .75s backwards}
+@keyframes md-type{from{clip-path:inset(0 100% 0 0)}}
+@keyframes dg-dawn{from{opacity:1}to{opacity:0}}
+@keyframes dg-rise{from{transform:translateY(170px)}}
+/* 音乐共享：进度条在走 → 音符一个个飘过去 → 两个人的音量条跳起来 */
+.art-music.is-playing .dm-prog{animation:dm-prog 1.7s linear backwards}
+.art-music.is-playing .dm-n{animation:dm-fly .45s var(--motion-ease) backwards}
+.art-music.is-playing .dm-n1{animation-delay:.1s}
+.art-music.is-playing .dm-n2{animation-delay:.28s}
+.art-music.is-playing .dm-n3{animation-delay:.46s}
+.art-music.is-playing .dm-eq rect{animation:dm-eq .5s ease-in-out 2 backwards}
+.art-music.is-playing .dm-eq1 rect{animation-delay:.6s}
+.art-music.is-playing .dm-eq2 rect{animation-delay:.75s}
+.art-music.is-playing .dm-eq rect:nth-child(2){animation-duration:.42s}
+.art-music.is-playing .dm-eq rect:nth-child(3){animation-duration:.56s}
+@keyframes dm-prog{from{transform:scaleX(.3)}}
+@keyframes dm-fly{from{transform:translate(-34px,10px);opacity:0}}
+@keyframes dm-eq{0%{transform:scaleY(.2)}30%{transform:scaleY(1)}60%{transform:scaleY(.4)}100%{transform:scaleY(1)}}
+
+/* 404：缺块处的碎片上下浮动两次 */
+.nf-art .bb-chip{animation:md-float var(--motion-float) var(--motion-ease-step) 2}
 
 /* 整站禁用跨文档视图过渡，保留页内动效 */
 @view-transition{navigation:none}

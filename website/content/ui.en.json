@@ -7,6 +7,7 @@
   "extSr": " (external link)",
   "menu": "Menu",
   "copy": "Copy",
+  "replay": "Replay",
   "copied": "Copied",
   "copyCmd": "Copy commands",
   "copyFail": "Auto-copy failed. Select the text and copy it manually.",
@@ -224,6 +225,7 @@
       "all": "View all features",
       "items": [
         {
+          "icon": "folder",
           "t": "Adopt an existing server",
           "d": "Pick the server folder to detect its server type, version, and memory. Adopting copies the folder by default and leaves the original untouched.",
           "doc": [
@@ -232,6 +234,7 @@
           ]
         },
         {
+          "icon": "backup",
           "t": "Backups and restore",
           "d": "Back up the world while the server is running, or set automatic backups on a schedule. MineDeck saves a safety copy before restoring. Backups include the world only; use a handover pack to move an entire server.",
           "doc": [
@@ -240,6 +243,7 @@
           ]
         },
         {
+          "icon": "clock",
           "t": "Scheduled tasks",
           "d": "Schedule restarts, console commands, and backups, plus automatic restart after a crash.",
           "doc": [
@@ -248,6 +252,7 @@
           ]
         },
         {
+          "icon": "phone",
           "t": "Manage from a phone",
           "d": "Open the web panel in a phone browser on the same LAN to start or stop the server, view logs, and run commands.",
           "doc": [

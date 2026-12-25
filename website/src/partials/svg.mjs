@@ -1,5 +1,5 @@
 // SVG 组件接口。图标来自 src/svg/icons.svg（按 id 内联）；插图各一个文件，{{key}} 由调用方传入的文字替换。
-// 插图都是静止的，颜色在 css/components.css 的 .art 和 .nf-art。
+// 插图的默认画面就是最终帧，颜色在 css/components.css 的 .art 和 .nf-art，时间线在 css/motion.css。
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

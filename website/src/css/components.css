@@ -142,6 +142,7 @@
 .ver{font:var(--fs-px-1)/var(--lh-snug) var(--font-pixel);color:var(--color-text);text-decoration:none}
 .summary{margin:var(--space-10) 0 var(--space-8);font-size:var(--fs-body-sm);max-width:var(--size-measure-prose)}
 .read-more{font-size:var(--fs-md);font-weight:var(--fw-bold);color:var(--color-accent-text);text-underline-offset:var(--space-3)}
+.go-a{display:inline-block}
 
 /* Release 说明正文 */
 .notes{font-size:var(--fs-body);line-height:var(--lh-prose);overflow-wrap:anywhere}
@@ -279,7 +280,7 @@ p.list{padding:var(--space-18) var(--space-22);max-width:none}
 .toc a[aria-current]{color:var(--color-accent-text);font-weight:var(--fw-bold);background:var(--color-accent-soft)}
 .sub-h{font:var(--fs-px-1)/var(--lh-heading) var(--font-pixel);margin:0 0 var(--space-14)}
 .art,.nf-art{display:block;max-width:100%;height:auto;overflow:visible}
-/* 示意图（src/svg/demo-*.svg）：程序界面以外、拍不到的事，画成静止的图 */
+/* 示意图（src/svg/demo-*.svg）：程序界面以外、拍不到的事。默认画面是最终帧，时间线在 motion.css */
 .art text{font-family:var(--font-sans);font-size:var(--fs-xs);fill:var(--color-text)}
 .art .d-shadow{fill:var(--color-shadow)}
 .art .d-ink{fill:var(--color-text)}
@@ -304,7 +305,10 @@ p.list{padding:var(--space-18) var(--space-22);max-width:none}
 .art .d-tape{fill:var(--color-beta)}
 .art .d-mute{fill:none;stroke:var(--color-danger);stroke-width:3;stroke-linecap:round}
 .art .d-sky{fill:var(--color-surface-sky)}
-.art .d-cloud{fill:var(--color-surface)}
+.art .d-cloud,.art .d-moon{fill:var(--color-surface)}
+.art .d-night{fill:var(--color-night-bg);opacity:.88}
+/* 夜色只在播的时候出现，平时是白天 */
+.art .dg-night{opacity:0}
 .art .d-chatbg{fill:var(--color-term-bg);opacity:.82}
 .art .dg-body{fill:var(--icon-2)}
 .art .dg-head{fill:var(--palette-dirt-300)}

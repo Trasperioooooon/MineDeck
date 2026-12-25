@@ -24,11 +24,14 @@
     none.hidden = left > 0;
     buttons.forEach(function (b) { if (b.hasAttribute('aria-pressed')) b.setAttribute('aria-pressed', String(b.getAttribute('data-type') === type)); });
   }
+  // 点了筛选：留下的各行重新出现一遍（motion.css）。打开页面时按网址筛的那一次不播
+  function refresh() { list.classList.remove('is-live'); void list.offsetWidth; list.classList.add('is-live'); }
   buttons.forEach(function (b) {
     b.addEventListener('click', function () {
       var t = b.getAttribute('data-type');
       try { history.replaceState(null, '', location.pathname + (t === 'all' ? '' : '?channel=' + t) + location.hash); } catch (e) {}
       apply(t);
+      refresh();
     });
   });
   // 外来链接指到被筛掉的版本：先切回「全部」，不然点了没有反应

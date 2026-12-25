@@ -80,6 +80,7 @@
         if (cur === 'auto') next = isSysDark ? 'light' : 'dark';
         else if (cur === (isSysDark ? 'light' : 'dark')) next = isSysDark ? 'dark' : 'light';
         else next = 'auto';
+        btn.classList.add('is-live'); // 点过以后，换上来的图标才弹一下（motion.css）
         applyTheme(next);
       });
     });
@@ -140,7 +141,18 @@
     b.addEventListener('click', function () { window.mdCopy(b.getAttribute('data-copy'), b); });
   });
 
-  // 进入视口才播的动画（只有首页的控制台日志）。减少动效时直接给最终状态
+  // 首页首屏的开场是纯 CSS 的，打开页面就播。标签页在后台打开时先按住，等看到了再从头播
+  var hero = document.querySelector('.home-hero');
+  if (hero && document.hidden && !still) {
+    hero.classList.add('is-held');
+    document.addEventListener('visibilitychange', function show() {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', show);
+      hero.classList.remove('is-held');
+    });
+  }
+
+  // 进入视口才播一次的动画（进服清单、报错横幅、卡片、热力图，窄屏上还有控制台日志）。减少动效时直接给最终状态
   var targets = $$('[data-anim]');
   if (still || !('IntersectionObserver' in window)) targets.forEach(function (el) { el.classList.add('is-in'); });
   else {
@@ -184,9 +196,26 @@
     });
   });
 
-  // 首页换起点：加上类以后，选中的小物跳一下（motion.css）。第一次打开不加
-  $$('input[name=start]').forEach(function (r) {
-    r.addEventListener('change', function () { r.closest('.home-hero').classList.add('is-live'); });
+  // 换起点、换网络、换系统、换架构：给所在的块加上 is-live，之后换上来的内容才有过渡（motion.css）。第一次打开不加，免得一进页面就动
+  // 首页另外记下是从哪个起点换过来的（data-from）：第一步只在换到、换离云服务器时才不一样
+  var lastStart = (document.querySelector('input[name=start]:checked') || {}).value || '';
+  [['start', '.home-hero'], ['net', '.friends'], ['os', '.dl-page'], ['arch', '.dl-main']].forEach(function (p) {
+    $$('input[name=' + p[0] + ']').forEach(function (r) {
+      r.addEventListener('change', function () {
+        var box = r.closest(p[1]);
+        if (!box) return;
+        if (p[0] === 'start') { box.setAttribute('data-from', lastStart); lastStart = r.value; }
+        box.classList.add('is-live');
+      });
+    });
+  });
+
+  // 功能页的示意图：所在的折叠展开时播一遍，点「重播」再播一遍。减少动效时不播，画面本来就是最终帧
+  $$('.art-fig').forEach(function (fig) {
+    var art = fig.querySelector('.art'), btn = fig.querySelector('[data-replay]'), fold = fig.closest('details');
+    function play() { if (still || !art) return; art.classList.remove('is-playing'); void art.getBoundingClientRect(); art.classList.add('is-playing'); }
+    if (btn) { if (still) btn.hidden = true; else btn.addEventListener('click', play); }
+    if (fold) fold.addEventListener('toggle', function () { if (fold.open) play(); });
   });
 
   // 点了下载以后页面不跳走：给出另一个来源，草皮下的第一步标成当前步。页面不知道下载有没有真的开始，不说「已开始」
