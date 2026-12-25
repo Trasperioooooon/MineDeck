@@ -232,6 +232,8 @@
       if (calm()) return;
       if (!('IntersectionObserver' in window)) { play(); return; }
       restart(true);
+      // 每 2% 报一次：图比视口高时，能露出的最多只比要求高四分之一，档位太稀会正好落在两档之间，再也等不到回调
+      var steps = []; for (var i = 0; i <= 50; i++) steps.push(i / 50);
       seen = new IntersectionObserver(function (es) {
         // 要露出六成才算；视口比图还矮时（页面放大很多倍，或者等的时候窗口被拖矮了）六成够不着，
         // 按视口现在能装下的比例降低要求。每次回调现算，所以观察的是一串比例而不是一个
@@ -240,7 +242,7 @@
         clearTimeout(wait); wait = 0;
         // 等 0.2 秒让折叠的内容先到位；这期间又滚走了就不播，接着等
         if (on) wait = setTimeout(function () { disarm(); art.classList.remove('is-cued'); }, 200);
-      }, { threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1] });
+      }, { threshold: steps });
       seen.observe(art);
     }
     if (btn) btn.addEventListener('click', function () { disarm(); play(); });
