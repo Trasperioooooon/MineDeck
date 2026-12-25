@@ -30,11 +30,12 @@ const (
 )
 
 type stagedModpack struct {
-	id       string
-	pack     *modpack.Pack
-	zipPath  string
-	fileName string
-	created  time.Time
+	id            string
+	pack          *modpack.Pack
+	zipPath       string
+	fileName      string
+	created       time.Time
+	levelNameOnly bool
 }
 
 type modpackStageStore struct {
@@ -72,7 +73,7 @@ func (s *modpackStageStore) pruneLocked(now time.Time) {
 	}
 }
 
-func (s *modpackStageStore) put(pack *modpack.Pack, zipPath, fileName string) string {
+func (s *modpackStageStore) put(pack *modpack.Pack, zipPath, fileName string, levelNameOnly bool) string {
 	var buf [8]byte
 	_, _ = rand.Read(buf[:])
 	id := "mp_" + hex.EncodeToString(buf[:])
@@ -81,11 +82,12 @@ func (s *modpackStageStore) put(pack *modpack.Pack, zipPath, fileName string) st
 	defer s.mu.Unlock()
 	s.pruneLocked(now)
 	s.items[id] = &stagedModpack{
-		id:       id,
-		pack:     pack,
-		zipPath:  zipPath,
-		fileName: fileName,
-		created:  now,
+		id:            id,
+		pack:          pack,
+		zipPath:       zipPath,
+		fileName:      fileName,
+		created:       now,
+		levelNameOnly: levelNameOnly,
 	}
 	return id
 }
@@ -224,7 +226,7 @@ func (c *cat) stage3ModpackOps() {
 			"file":     ops.String("已上传到缓存目录的整合包文件"),
 			"fileName": ops.String("上传时的原文件名（只用来显示，不参与任何路径）"),
 		}, "file"),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				File     string `json:"file"`
 				FileName string `json:"fileName"`
@@ -236,6 +238,21 @@ func (c *cat) stage3ModpackOps() {
 				return nil, ops.Errorf(400, "整合包文件不在上传文件夹里")
 			}
 			pack, err := modpack.Parse(p.File)
+			if modpack.MayBeClient(err) {
+				if ok, e := modpack.UnwrapLauncher(p.File); e != nil {
+					err = e
+				} else if ok {
+					pack, err = modpack.Parse(p.File)
+				}
+			}
+			if modpack.MayBeClient(err) || pack != nil && pack.NeedsConversion() {
+				start, e := c.Toolbox.AnalyzeImport(p.File, p.FileName)
+				if e != nil {
+					_ = os.Remove(p.File)
+					return nil, toolboxErr(e)
+				}
+				return map[string]any{"action": "convert", "conversion": start}, nil
+			}
 			if err != nil {
 				_ = os.Remove(p.File)
 				return nil, err
@@ -247,7 +264,15 @@ func (c *cat) stage3ModpackOps() {
 			}
 			pack.Reclassify(app.TrustedHostFunc(app.TrustScopeModpack))
 			extra := modpack.InspectScan(pack)
-			uploadID := store.put(pack, p.File, p.FileName)
+			levelNameOnly := false
+			if extra.HasServerProps {
+				levelNameOnly, err = importWorldProps(ctx, pack, nil)
+				if err != nil {
+					_ = os.Remove(p.File)
+					return nil, err
+				}
+			}
+			uploadID := store.put(pack, p.File, p.FileName, levelNameOnly)
 
 			hostSet := map[string]bool{}
 			for _, pf := range pack.Pending {
@@ -291,6 +316,9 @@ func (c *cat) stage3ModpackOps() {
 				// 只带启动脚本的服务端包：核心不在包里，导入时按包里写明的版本下载安装（界面上说一声，这一步要联网、要几分钟）
 				res["installCore"] = pack.InstallCore
 				res["hasServerProps"] = extra.HasServerProps
+				if levelNameOnly {
+					res["levelNameOnly"] = true
+				}
 				res["eula"] = extra.EULA
 				if extra.Port > 0 {
 					res["port"] = extra.Port
@@ -303,6 +331,33 @@ func (c *cat) stage3ModpackOps() {
 				}
 			}
 			return res, nil
+		},
+	})
+
+	c.reg.Register(&ops.Op{
+		Name: "instance.import.convert", Title: "检查整合包中的客户端模组", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
+		Params: ops.Object(map[string]*ops.Schema{"uploadId": ops.String("扫描返回的暂存编号")}, "uploadId"),
+		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			v, err := bind[struct {
+				UploadID string `json:"uploadId"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			staged, ok := store.get(strings.TrimSpace(v.UploadID))
+			if !ok {
+				return nil, ops.Errorf(404, "整合包暂存已过期，请重新选择")
+			}
+			if staged.pack.Format == modpack.FormatServer {
+				return nil, ops.Errorf(400, "现成服务端无需转换")
+			}
+			// 继续使用原上传，不把文件路径交给前端。只有成功移交后才摘除暂存记录。
+			start, err := c.Toolbox.AnalyzeImport(staged.zipPath, staged.fileName)
+			if err != nil {
+				return nil, toolboxErr(err)
+			}
+			store.delete(staged.id, false)
+			return start, nil
 		},
 	})
 
@@ -338,7 +393,7 @@ func (c *cat) stage3ModpackOps() {
 		Name: "instance.import.create", Title: "从已扫描的整合包创建服务器", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
 		Desc:   "两步导入整合包第二步（B3-09）：按 uploadId 与确认后的参数启动导入任务，返回 taskId。",
 		Params: ops.Object(createTwoStepParams, "uploadId"),
-		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				UploadID string `json:"uploadId"`
 				inst.CreateReq
@@ -384,14 +439,26 @@ func (c *cat) stage3ModpackOps() {
 				return nil, err
 			}
 
-			stash, _ := c.Mgr.Tasks.StashUpload(staged.zipPath)
+			if staged.levelNameOnly {
+				copied, err := importWorldProps(ctx, pack, &req)
+				if err != nil {
+					return nil, err
+				}
+				if !copied {
+					return nil, ops.Errorf(404, "整合包暂存已过期，请重新选择")
+				}
+			}
+			stash, _ := c.Mgr.Tasks.StashUpload(pack.ZipPath)
 			id, err := c.Mgr.ImportModpackAsync(pack, req, app.CFKey())
 			if err != nil {
 				c.Mgr.Tasks.RemoveStash(stash)
+				if staged.levelNameOnly {
+					_ = os.Remove(pack.ZipPath)
+				}
 				return nil, err
 			}
-			// 任务已接管 temp zip 生命周期（ImportModpackAsync 结束时 os.Remove），从暂存表摘除但不删文件
-			store.delete(staged.id, false)
+			// 任务接管 pack.ZipPath。另写了导入副本时，原暂存包由暂存表清理。
+			store.delete(staged.id, staged.levelNameOnly)
 
 			// 构造重试参数，指向已存的 instance.import 以便 C2 重试
 			retryMap := map[string]any{}
@@ -401,14 +468,14 @@ func (c *cat) stage3ModpackOps() {
 				delete(retryMap, "root")
 				delete(retryMap, "localSource")
 			}
-			retryMap["file"] = staged.zipPath
+			retryMap["file"] = pack.ZipPath
 			retryMap["fileName"] = staged.fileName
 			if rb, merr := json.Marshal(retryMap); merr == nil {
 				c.Mgr.Tasks.SetRetry(id, tasks.RetrySpec{
 					Op:         "instance.import",
 					Args:       rb,
 					StashFile:  stash,
-					RestoreRel: filepath.ToSlash(filepath.Join("import", filepath.Base(staged.zipPath))),
+					RestoreRel: filepath.ToSlash(filepath.Join("import", filepath.Base(pack.ZipPath))),
 					Persist:    true,
 				})
 			}

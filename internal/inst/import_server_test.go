@@ -212,6 +212,49 @@ func TestImportServerArchiveKeepsOnlineMode(t *testing.T) {
 	}
 }
 
+func TestImportServerWorldPropsLog(t *testing.T) {
+	for _, tc := range []struct {
+		name, prefix string
+		fromImport   bool
+	}{
+		{"导入页选定", ImportWorldPropsMarker + "\n", true},
+		{"包内设置与导入页相同", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := importEnv(t)
+			pack, err := modpack.Parse(zipOf(t, map[string]string{
+				"variables.txt":     spcVariables,
+				"Map/level.dat":     "map",
+				"server.properties": tc.prefix + "level-name=Map\nonline-mode=false\nallow-flight=true\nenforce-secure-profile=false\nmotd=Welcome\\nMap\ndifficulty=hard\ngamemode=creative\n",
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			i, dir := installedForge(t, "worldpack", "25570")
+			tk, ctx := m.Tasks.New("导入服务端", append(slices.Clone(createSteps), serverImportSteps[0]))
+			req := CreateReq{Port: 25570, OnlineMode: false, AllowFlight: true, Whitelist: true, MOTD: "Welcome\nMap", Difficulty: "hard", Gamemode: "creative"}
+			if !tc.fromImport {
+				req.MOTD, req.Difficulty, req.Gamemode = "Other", "easy", "survival"
+			}
+			if err := applyServerPack(ctx, tk, len(createSteps), pack, req, i); err != nil {
+				t.Fatal(err)
+			}
+			log := strings.Join(tk.Snapshot().Log, "\n")
+			if strings.Contains(log, "按导入页新建：端口 25570，正版验证关，允许飞行开，白名单开") != tc.fromImport ||
+				strings.Contains(log, "导入页上的这两项没有用上") == tc.fromImport {
+				t.Errorf("日志中的设置来源错误：%s", log)
+			}
+			data := readFile(t, filepath.Join(dir, "server.properties"))
+			p := JavaProps([]byte(data))
+			if strings.Contains(data, ImportWorldPropsMarker) || p["level-name"] != "Map" || p["online-mode"] != "false" ||
+				p["motd"] != "Welcome\nMap" || p["difficulty"] != "hard" || p["gamemode"] != "creative" ||
+				p["allow-flight"] != "true" || p["enforce-secure-profile"] != "false" || p["white-list"] != "true" || p["server-port"] != "25570" {
+				t.Errorf("导入后的配置不符：%s", data)
+			}
+		})
+	}
+}
+
 // 压缩包里没有 server.properties：按导入页新建；离线时和新建一样关掉 enforce-secure-profile。
 func TestImportServerArchiveNewProps(t *testing.T) {
 	m, _ := importEnv(t)
