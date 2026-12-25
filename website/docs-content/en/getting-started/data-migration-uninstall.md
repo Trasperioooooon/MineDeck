@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-MineDeck keeps core data portable inside the folder holding `MineDeck.exe`. It does not alter system `JAVA_HOME` or scatter application settings across system folders.
+On Windows, MineDeck keeps core data portable inside the folder holding `MineDeck.exe`. It does not alter system `JAVA_HOME` or scatter application settings across system folders. For the Linux data folder and uninstall steps, see [Install on a Linux Server](./linux-install.md#update-uninstall).
 
 ## Default portable folder layout {#folders}
 
@@ -53,7 +53,7 @@ To store future servers or backups on a different drive:
 1. Stop all running servers and click **「退出 MineDeck」** (Quit MineDeck).
 2. Copy the entire folder containing `MineDeck.exe` (`servers\`, `backups\`, `runtimes\`, `config.json`, etc.) to the target location; to move a single server, export `.mdpack` via [Adopt Existing Servers and Handover Packs](../server-setup/adopt-and-handover.md).
 3. **Re-select Java if the folder path changed**: Servers configured to use MineDeck portable Java store absolute paths. If the drive or folder path moved, open **「设置 → 启动与内存」** (Settings → Startup & Memory) on each affected server (or click the header notice button) to re-select Java.
-4. **Re-enter secrets on a new PC or Windows user**: Because `secrets.json` and `tunnels.json` use Windows DPAPI keys tied to the original PC and Windows user, copying them onto another machine or account makes stored secrets unreadable. Re-enter your OpenFrp/SakuraFrp credentials, custom tunnel secrets, CurseForge API Key, AI provider API Key, and click **「重置令牌」** (Reset Token) on MCP settings.
+4. **Re-enter secrets on a new PC or Windows user**: Because `secrets.json` and `tunnels.json` use Windows DPAPI keys tied to the original PC and Windows user, copying them onto another machine or account makes stored secrets unreadable. Re-enter your OpenFrp/SakuraFrp credentials, custom tunnel secrets, CurseForge API Key, AI provider API Key, and click **「重置令牌」** (Reset Token) under **「设置 → AI（可选）→ 外部 AI 工具」** (Settings → AI (Optional) → External AI Tools).
 
 ## Uninstalling completely {#uninstall}
 

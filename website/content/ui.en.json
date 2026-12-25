@@ -204,7 +204,7 @@
       },
       {
         "t": "Remote admin and safety",
-        "d": "Optional LAN remote admin page; credentials use Windows DPAPI encryption, and AI or MCP edits require confirmation and log to ops.",
+        "d": "Optional LAN remote administration. Windows builds use DPAPI to encrypt credentials. AI and MCP edits require confirmation and are logged.",
         "icon": "lan"
       }
     ],
@@ -371,7 +371,7 @@
       "what": "Extensions -> AI Companion -> Friend client mod list inside server details",
       "size": "1280×800"
     },
-    "installH": "First run steps",
+    "installH": "First run on Windows",
     "install": [
       "Place MineDeck.exe in its own empty folder. Servers, portable Java, cache, and backups are stored there by default.",
       "Double-click MineDeck.exe to launch.",
@@ -382,7 +382,7 @@
     "verifyH": "Verify the file",
     "verifyP": "Open PowerShell in the exe's folder, run the command below, and compare the output with the SHA-256 above:",
     "verifyNote": "Every file and its SHA-256 is on the release page; you can also download SHA256SUMS.",
-    "reqH": "System requirements and notes",
+    "reqH": "Windows requirements and notes",
     "req": [
       "Requirements: Windows 10 / 11 64-bit (music sharing requires Windows 10 2004 or later; per-process audio capture requires Windows 11). Java does not need to be pre-installed.",
       "The interface opens in a WebView2 window, falling back to the system default browser if WebView2 is absent.",
@@ -392,7 +392,7 @@
     "linux": {
       "h": "Headless Linux build",
       "p": "Runs as a systemd service without a window and is managed from a browser on another computer. Supports Debian and Ubuntu (amd64, arm64).",
-      "pBeta": "Currently available in beta releases. Runs as a systemd service without a window and is managed from a browser on another computer. Supports Debian and Ubuntu (amd64, arm64).",
+      "pBeta": "The packages below are beta builds. The headless Linux build runs as a systemd service without a window and is managed from a browser on another computer. Supports Debian and Ubuntu (amd64, arm64).",
       "jump": "Headless Linux build",
       "arch": {
         "amd64": "amd64 (x86-64)",
@@ -458,21 +458,21 @@
     "version": "MineDeck version",
     "versionHint": "See Settings → About and others (设置 → 关于与其他)",
     "unsure": "Not sure",
-    "os": "Windows version",
+    "os": "Operating system",
     "osOther": "Other",
-    "osBuild": "Build (optional)",
-    "osBuildHint": "Press Win+R and run winver",
+    "osBuild": "OS version or build (optional)",
+    "osBuildHint": "On Windows, press Win+R and run winver. On Linux, select “Other” and enter the distribution and version here.",
     "mem": "Memory (GB)",
     "core": "Server type",
     "coreNone": "Not related",
     "mc": "Minecraft version",
     "coreVer": "Server build",
-    "modpack": "Modpack",
+    "modpack": "Modpack or full client",
     "areas": "Areas",
     "areaNames": {
       "ai": "AI",
       "tunnel": "Tunnels",
-      "modpack": "Modpack import",
+      "modpack": "Modpack or full client import",
       "handover": "Handover packs",
       "takeover": "Adopting servers",
       "backup": "Backups",

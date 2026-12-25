@@ -204,7 +204,7 @@
       },
       {
         "t": "手机远程与安全边界",
-        "d": "支持开启手机远程管理页；凭据以 Windows DPAPI 加密，AI 与 MCP 写操作均需界面确认并记入操作日志。",
+        "d": "支持开启手机远程管理页。Windows 版使用 DPAPI 加密凭据。AI 与 MCP 写操作均需界面确认并记入操作日志。",
         "icon": "lan"
       }
     ],
@@ -371,7 +371,7 @@
       "what": "服务器详情「扩展 → AI 伙伴 → 好友的客户端」清单界面，区分服务端自动安装与客户端手动放置",
       "size": "1280×800"
     },
-    "installH": "首次运行步骤",
+    "installH": "Windows 版首次运行步骤",
     "install": [
       "将 MineDeck.exe 放入单独的空文件夹，服务器、便携 Java、缓存与备份默认存于该文件夹内。",
       "双击运行 MineDeck.exe。",
@@ -382,7 +382,7 @@
     "verifyH": "校验文件",
     "verifyP": "在 exe 所在文件夹打开 PowerShell，运行以下命令并将输出结果与上方 SHA-256 对比：",
     "verifyNote": "每个版本的全部文件与 SHA-256 见对应版本详情页，也可下载 SHA256SUMS 核对。",
-    "reqH": "系统要求与说明",
+    "reqH": "Windows 版系统要求与说明",
     "req": [
       "系统要求：Windows 10 / 11 64 位（音乐共享需 Windows 10 2004 及以上，单进程录音需 Windows 11）；无需预装 Java。",
       "界面运行在 WebView2 窗口中，缺少 WebView2 时自动改用系统默认浏览器。",
@@ -392,7 +392,7 @@
     "linux": {
       "h": "Linux 无界面版",
       "p": "作为 systemd 服务运行，没有窗口，在其他电脑上用浏览器管理。支持 Debian 与 Ubuntu（amd64、arm64）。",
-      "pBeta": "目前随测试版提供，作为 systemd 服务运行，没有窗口，在其他电脑上用浏览器管理。支持 Debian 与 Ubuntu（amd64、arm64）。",
+      "pBeta": "以下压缩包为测试版。Linux 无界面版作为 systemd 服务运行，没有窗口，在其他电脑上用浏览器管理。支持 Debian 与 Ubuntu（amd64、arm64）。",
       "jump": "Linux 无界面版",
       "arch": {
         "amd64": "amd64（x86-64）",
@@ -458,21 +458,21 @@
     "version": "MineDeck 版本",
     "versionHint": "在「设置 → 关于与其他」里看",
     "unsure": "不确定",
-    "os": "Windows 版本",
+    "os": "操作系统",
     "osOther": "其他",
-    "osBuild": "版本号（可选）",
-    "osBuildHint": "Win+R 输入 winver 查看",
+    "osBuild": "系统版本号（可选）",
+    "osBuildHint": "Windows 可按 Win+R 输入 winver 查看。Linux 请选择「其他」，在此填写发行版和版本号。",
     "mem": "内存（GB）",
     "core": "服务端核心",
     "coreNone": "未涉及",
     "mc": "游戏版本",
     "coreVer": "核心版本",
-    "modpack": "整合包",
+    "modpack": "整合包或客户端整包",
     "areas": "涉及模块",
     "areaNames": {
       "ai": "AI",
       "tunnel": "内网穿透",
-      "modpack": "整合包导入",
+      "modpack": "导入整合包或客户端整包",
       "handover": "交接包",
       "takeover": "接管已有服务器",
       "backup": "备份",

@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["Error Banner", "Console", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "Port Busy", "Missing Prerequisites", "Wrong Java", "JVM Option"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -25,7 +25,7 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
 | Banner title | Common English log keywords | Action entry |
 | --- | --- | --- |
 | 缺少前置模组 (Missing Prerequisite Mods) | `MISSING` / `Missing or unsupported mandatory dependencies` | Search the mod ID under **「添加」** (Add) in the server's **「模组」** (Mods) tab and add it to **「待装清单」** (Install List) |
-| 客户端模组放进了服务端 (Client-Only Mod on Server) | `Attempted to load class ... for invalid dist DEDICATED_SERVER` | Server **「模组」** → **「停用」** (Disable) |
+| 客户端模组放进了服务端 (Client-Only Mod on Server) | `Attempted to load class ... for invalid dist DEDICATED_SERVER` / `invalid side SERVER` | Server **「模组」** → **「停用」** (Disable) |
 | 装错加载器 (Wrong Loader) | `is a Fabric mod` / `Bukkit` / `Could not load '.jar'` / `plugin.yml` | Replace with matching loader and game version |
 | 重复模组 (Duplicate Mods) | `Found duplicate mods` / `present in multiple files` | Keep newest version; **「停用」** or **「删除」** older copy |
 | 模组之间声明不兼容 (Incompatible Mods) | `Incompatibilities between mods` / `is incompatible with` | Disable one conflicting mod |
@@ -52,8 +52,8 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
 
 ## 2. Client-Only Mod on Server (`客户端模组放进了服务端`) {#client-only}
 
-- **Clue**: `Attempted to load class ... for invalid dist DEDICATED_SERVER`
-- **Cause**: Client-only mods (minimaps, HUD, shaders, audio enhancers) were dropped into server `mods/` (MineDeck automatically ignores the harmless `PlayerEngine` server probe notice used by AI Companions).
+- **Clue**: `Attempted to load class ... for invalid dist DEDICATED_SERVER` or, on older Forge versions such as `1.12.2`, `Attempted to load class ... for invalid side SERVER`. If the mod prevents startup, the banner shows the `.jar` filename when MineDeck can identify it.
+- **Cause**: Client-only mods (minimaps, HUD, shaders, audio enhancers) were dropped into server `mods/` (MineDeck automatically ignores the harmless `PlayerEngine` server probe notice used by AI Companions). When converting a full client, MineDeck disables mods by default if older Forge must load a main class marked `@SideOnly(CLIENT)`.
 - **Fix**: Stop the server, open **「模组」** (Mods), and click **「停用」** (Disable, renames to `.jar.disabled`); players keep the mod on their clients.
 
 ## 3. Wrong Loader (`装错加载器`) {#wrong-loader}

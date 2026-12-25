@@ -15,7 +15,7 @@ Adopt an existing local server folder into MineDeck: by default a copy is made i
 
 ## Adopt an Existing Server {#adopt}
 
-Open **「新建服务器」** (New Server) in the bottom navigation and choose **「接管本地服」** (Adopt Local Server) on the first step. Adoption only works on the PC running MineDeck; the management page on LAN devices cannot pick host folders.
+Open **「新建服务器」** (New Server) in the bottom navigation and choose **「接管本地服」** (Adopt Local Server) on the first step. The steps below cover Windows, where you must use the PC running MineDeck. If you sign in with an access password on Linux, you can only adopt servers under `imports`, and MineDeck copies them first. See [Install on a Linux Server](../getting-started/linux-install.md#differences).
 
 1. Click **「选择服务器文件夹」** (Select Server Folder) and pick the **server folder** itself (the folder containing the server jar, `run.bat`, or `libraries/`), or type its full path below and click **「识别」** (Detect).
 2. A read-only scan lists **「启动文件」** (Launch Target) and **「识别结果」** (Detection Result): core and Minecraft version (click **「识别有误？更改」** / Wrong? Change if they are incorrect), the world save, and the current EULA and whitelist state.

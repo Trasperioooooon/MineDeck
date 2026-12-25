@@ -32,7 +32,7 @@
   "items": [
    { "id": "faq-java", "q": "Automatic Java detection and download", "a": "Reuses suitable Java on the PC when present, or downloads a portable copy for the game version into the program folder without modifying system settings." },
    { "id": "faq-remote", "q": "Remote multiplayer over tunnels", "a": "Add a tunnel under Tunnels (内网穿透) via OpenFrp, SakuraFrp, or custom frps, bind it to the server, enable Start with server (跟随服务器启动), and share the public address. LAN players do not need a tunnel." },
-   { "id": "faq-versions", "q": "Supported Minecraft versions and server types", "a": "Supports Minecraft 1.12.2 up to current releases including 26.x across 12 server types, plus importing Modrinth .mrpack, CurseForge zip, and pre-built server packs." },
+   { "id": "faq-versions", "q": "Supported versions, server types, and imports (including full PCL and HMCL clients)", "a": "MineDeck supports Minecraft 1.12.2 up to current releases including 26.x across 12 server types. Import Modrinth .mrpack files, CurseForge .zip files, and ready-made server packs. To turn a full PCL or HMCL client into a server, use New Server → Import Modpack (新建服务器 → 导入整合包)." },
    { "id": "faq-crash", "q": "Startup failures and the console error banner", "a": "Check the error banner above the console first; it detects 13 common causes without AI (missing required mods, client-only mods, port busy, wrong Java). With AI configured, click Let AI analyse (让 AI 分析)." },
    { "id": "faq-ai", "q": "AI confirmation cards and cost limits", "a": "AI is optional and makes no network requests without an API key. Your chosen provider bills usage; daily token quotas can be set per feature. Edits and restarts require confirming a card, and in-game AI commands are limited to allowlisted players and commands." },
    { "id": "faq-friends", "q": "Client requirements for AI companions and music sharing", "a": "For AI companions, friends install the matching companion mod from the Download page into their client mods folder. For music sharing, server and friends need the same Simple Voice Chat version; the bridge mod installs on the server only." },
@@ -53,7 +53,7 @@
  "limits": {
   "h": "Known limits",
   "items": [
-   "The app interface is in Chinese only; stable builds are Windows 64-bit only, and the headless Linux build currently ships with beta releases.",
+   "The app interface is in Chinese only; stable builds are available for Windows 64-bit and, from v3.5.0, as a headless Linux build (Debian and Ubuntu, amd64 / arm64).",
    "Paper, Purpur, and several other types download directly from official addresses with no China mirror; Forge and NeoForge installers still fetch some upstream artifacts.",
    "Backups and restores cover world saves only, excluding mods, plugins, and configs.",
    "Applying an update under Settings → About and others (设置 → 关于与其他) requires all running servers to stop first; MineDeck asks before stopping them.",

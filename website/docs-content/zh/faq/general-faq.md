@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["FAQ", "常见问题", "Java", "内网穿透", "SmartScreen", "白名单", "备份", "AI 费用", "伙伴模组", "音乐共享", "稳定版", "测试版"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -22,7 +22,7 @@ draft: false
 
 ## 支持的 Minecraft 版本与服务端核心 {#versions}
 
-支持 Minecraft **1.12.2 至最新正式版**（含按年份编号的 `26.x`），内置 12 种服务端核心：原版 `Vanilla`，插件服 `Paper`、`Purpur`、`Leaves`、`Folia`，模组服 `Fabric`、`NeoForge`、`Forge`，混合服 `Mohist`、`Taiyitist`（原 Banner，所在路径不可含中文或非 ASCII 字符），以及代理端 `Velocity` 和 `Waterfall`（不支持 `Quilt`）。同时支持直接导入 Modrinth（`.mrpack`）与 CurseForge（`.zip`）整合包及现成服务端压缩包，详情见 [新建服务器](../server-setup/create-server.md)。
+支持 Minecraft **1.12.2 至最新正式版**（含按年份编号的 `26.x`），内置 12 种服务端核心：原版 `Vanilla`，插件服 `Paper`、`Purpur`、`Leaves`、`Folia`，模组服 `Fabric`、`NeoForge`、`Forge`，混合服 `Mohist`、`Taiyitist`（原 Banner，所在路径不可含中文或非 ASCII 字符），以及代理端 `Velocity` 和 `Waterfall`（不支持 `Quilt`）。在 [新建服务器](../server-setup/create-server.md) 时可导入 Modrinth（`.mrpack`）、CurseForge（`.zip`）整合包及现成服务端压缩包。自 `v3.5.0` 起，还可通过 [「导入整合包」](../server-setup/modpack-and-serverpack.md) 将 PCL、HMCL 客户端整包转为服务器。
 
 ## 新建服务器默认关闭白名单 {#whitelist}
 

@@ -2,8 +2,8 @@
 title: Install on a Linux Server
 description: Install the headless Linux build on Debian or Ubuntu, choose an access mode and password, open the required ports, and update or uninstall it.
 order: 15
-since: v3.5.0-beta.1
-beta: true
+since: v3.5.0
+beta: false
 featured: false
 tags: ["Linux", "Debian", "Ubuntu", "systemd", "install.sh", "VPS", "cloud server", "headless", "minedeck setup", "SSH", "HTTPS", "SHA-256"]
 updated: 2026-12-24
@@ -11,14 +11,14 @@ aliases: []
 draft: false
 ---
 
-The headless Linux build runs in the background as a systemd service without a window and is managed from a browser on another computer. The main features — starting and creating servers, imports, tunnels, and the AI Assistant — match the Windows version; see [Differences from the Windows Version](#differences) for what differs. It currently ships with the `v3.5.0` beta releases and is not part of a stable release yet.
+MineDeck has included a headless Linux build in stable releases since `v3.5.0`. It runs in the background as a systemd service without a window and is managed from a browser on another computer. The main features — starting and creating servers, imports, tunnels, and the AI Assistant — match the Windows version; see [Differences from the Windows Version](#differences) for what differs.
 
 > [!NOTE]
-> Supports systemd-based **Debian** and **Ubuntu** (`amd64`, `arm64`). RHEL-family distributions with SELinux are not supported yet. See the [release notes](/releases/) of each beta for what has been tested in practice.
+> Supports systemd-based **Debian** and **Ubuntu** (`amd64`, `arm64`). RHEL-family distributions with SELinux are not supported yet. See the [release notes](/releases/) for the environments tested with each version.
 
 ## Download and Install {#install}
 
-1. Download the package for your architecture from the [Download](/download/#linux) page and upload it to the server: pick `amd64` when `uname -m` prints `x86_64`, or `arm64` when it prints `aarch64`. If the download page has no Linux section, get the package from the matching beta release under [Releases](/releases/).
+1. Download the matching package from the [Headless Linux build section](/download/#linux) and upload it to your server. Choose `amd64` if `uname -m` prints `x86_64`, or `arm64` if it prints `aarch64`. Both packages are also available on the stable `v3.5.0` release page under [Releases](/releases/).
 2. In the folder that holds the package, check its SHA-256 against the value on the download page or on that release's page, extract it into its own folder, and run the bundled install script. The commands below use `amd64`; for `arm64`, replace `amd64` in the file name with `arm64`:
 
 ```bash
@@ -32,27 +32,27 @@ The script creates the system user `minedeck` and the data folder `/var/lib/mine
 
 ### Let the Script Download the Package {#script-download}
 
-The install script can also download the package of a specific version itself, check its SHA-256, and stop if it does not match. The first command below fetches the script from the [GitHub repository](https://github.com/Trasperioooooon/MineDeck/blob/main/deploy/linux/install.sh); if you already extracted a copy, run only the second command in the folder that holds it:
+Run the following commands in an empty folder to get the standalone installer from the [GitHub repository](https://github.com/Trasperioooooon/MineDeck/blob/main/deploy/linux/install.sh). By default, it downloads the latest stable package for the server's architecture and checks its SHA-256. Installation stops if the checksum does not match.
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/Trasperioooooon/MineDeck/main/deploy/linux/install.sh
-sudo bash install.sh --version v3.5.0-beta.7
+sudo bash install.sh
 ```
 
-- Stable releases have no Linux package yet, so the beta version must be given explicitly; use the one shown on the download page.
+- To install a specific release, use a tag that includes a Linux package for your architecture, for example `sudo bash install.sh --version v3.5.0`. If the script is in the same folder as the extracted `minedeck` and `minedeck.service` files, running it without `--version` installs that local copy.
 - When GitHub cannot be reached, the checksum in the website's version list is used instead. That list only covers the latest stable and beta releases.
 
 ### Read-Only Install {#readonly-bin}
 
-With `--readonly-bin`, the program is owned by root, so the `minedeck` user that runs the service cannot overwrite it. The install script bundled in `v3.5.0-beta.7` and earlier packages is faulty in this mode: commands such as `sudo minedeck setup` and `sudo minedeck passwd` report success but do not affect the data the service actually uses. Use the install script downloaded from the GitHub repository in the previous section instead:
+With `--readonly-bin`, the program is owned by root, so the `minedeck` user that runs the service cannot overwrite it. Run the following command in the folder where you extracted the stable release, or use the standalone script from the previous section.
 
 ```bash
-sudo bash install.sh --version v3.5.0-beta.7 --readonly-bin
+sudo bash install.sh --readonly-bin
 ```
 
 - The program is placed in `/usr/local/lib/minedeck/`.
-- Do not update the program from the web panel: running Minecraft servers are stopped first, and only then is the update refused. To update, install the newer version with the same install script and `--readonly-bin`; without the option, the install switches back to the regular mode.
-- If you already made a read-only install with the old script, reinstall once with the command above, then run `sudo minedeck setup` again and restart the service. Running only `sudo minedeck passwd` resets the password but does not restore the access mode, the certificate, or the agreement confirmation.
+- Do not update a read-only installation from the web panel. MineDeck stops running Minecraft servers before refusing the update. Use the script from the new package or the standalone script and include `--readonly-bin` every time. Omitting it switches back to a regular installation.
+- If you used the script bundled with `v3.5.0-beta.7` or an earlier beta for a read-only install, `sudo minedeck setup` and `sudo minedeck passwd` may have reported success without changing the settings used by the service. Reinstall with the new script using the command above, then run `sudo minedeck setup` again and restart the service. Running `sudo minedeck passwd` alone only resets the password. It does not restore the access mode, certificate, or agreement confirmation.
 
 ## First-Time Setup {#setup}
 
@@ -85,7 +85,7 @@ The first port in the command is the port on your own computer, and the port in 
 - If port `27333` is already in use on your own computer (for example because MineDeck is running there), change the first port to another one and use that same port in the printed address.
 - When the trusted reverse proxy addresses include the loopback address, MineDeck opens a separate local admin port, `27334` by default, and `minedeck url` prints that one. Use `27334` for both ports (`ssh -L 27334:127.0.0.1:27334 <user>@<server address>`), then open the printed address.
 
-In `local` mode the web panel does not accept the access password (unless a trusted reverse proxy is configured); it can only be opened through the address printed by `sudo minedeck url`. The access password is kept for when you switch to `lan` or `public`, or put a reverse proxy on the same machine in front of it. If you enter the password on the sign-in page in this mode, versions after `v3.5.0-beta.7` show 「当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址」 (local access only; password sign-in is unavailable; run `sudo minedeck url` on the server and open the printed address), while `v3.5.0-beta.7` and earlier show 「还没有开启远程访问或尚未设置访问密码」 (remote access is off or no access password is set) for the same reason.
+In `local` mode, open the web panel using the address from `sudo minedeck url`. Password sign-in is available only if you switch to `lan` or `public`, or configure a trusted reverse proxy on the same machine.
 
 - **From the Windows app**: Since `v3.5.0-beta.2`, **「设置 → 云服务器」** (Settings → Cloud Servers) in the Windows version can add this server and connect by URL with the access password or through an SSH tunnel.
 
@@ -120,7 +120,7 @@ On a cloud server, allow the same ports in the provider's security group as well
 
 ## Update and Uninstall {#update-uninstall}
 
-- **Update**: Check for updates under **「设置 → 关于与其他」** (Settings → About & Others) in the web panel; the service restarts itself after updating. You can also download a newer package and run its install script again. Either way, running Minecraft servers are saved and stopped first, and data is kept. After an update from the web panel, versions after `v3.5.0-beta.7` reload the page automatically; when updating from `v3.5.0-beta.7` or earlier, refresh the page once by hand. A [read-only install](#readonly-bin) can only be updated with the install script.
+- **Update**: Check for updates under **「设置 → 关于与其他」** (Settings → About & Others) in the web panel; the service restarts itself after updating. You can also download a newer package and run its install script again. Either way, running Minecraft servers are saved and stopped first, and data is kept. The web panel reloads automatically after an in-app update. If you are updating from `v3.5.0-beta.7` or an earlier beta, refresh the page manually once. A [read-only install](#readonly-bin) can only be updated with the install script.
 - **Uninstall**: Run the install script with `--uninstall`, for example `sudo bash minedeck-linux/install.sh --uninstall` from the folder where you extracted the package. It removes only the system service and the program; servers, backups, and settings in `/var/lib/minedeck` are kept until you delete them yourself.
 
 ## Differences from the Windows Version {#differences}

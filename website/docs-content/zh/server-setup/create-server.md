@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["新建服务器", "从零创建", "新建向导", "联机与访问", "核心", "Vanilla 原版", "Paper", "Fabric", "NeoForge", "Forge", "白名单", "EULA", "待装清单"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -16,7 +16,7 @@ draft: false
 | 方式 | 适用场景 |
 | --- | --- |
 | **新建向导**（本页） | 自选核心与版本，由 MineDeck 自动下载服务端与 Java。 |
-| **「导入整合包」** | 导入 Modrinth `.mrpack`、CurseForge `.zip` 或作者打包的现成服务端压缩包，见 [导入整合包与现成服务端](./modpack-and-serverpack.md)。 |
+| **「导入整合包」** | 导入 Modrinth `.mrpack`、CurseForge `.zip` 或现成服务端压缩包。也可将 PCL、HMCL 客户端整包转为服务器，按需选用一个单机存档。详见 [导入整合包与现成服务端](./modpack-and-serverpack.md)。 |
 | **「导入地图存档」** | 使用外部下载的地图或单人存档新建一台服务器，见 [用已有地图开服与换地图](../management/map-import.md)。 |
 | **「导入交接包」** | 导入其他电脑的 MineDeck 导出的 `.mdpack` 交接包（`v3.1.0` 起）。 |
 | **「接管本地服」** | 将本机已有的服务器文件夹接管进 MineDeck（`v3.1.0` 起），见 [接管已有服务器与交接包](./adopt-and-handover.md)。 |

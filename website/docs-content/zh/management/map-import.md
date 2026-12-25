@@ -6,7 +6,7 @@ since: v3.2.0
 beta: false
 featured: false
 tags: ["换地图", "用已有地图开服", "导入地图存档", "换回原存档", "地图导入", "世界与备份", "恢复点", "恢复导入前的地图", "重试恢复", "level.dat", "单人存档"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -29,7 +29,7 @@ MineDeck 通过识别 `level.dat` 与世界文件夹结构探测地图，不取�
 | `.mcworld`、手机 / 主机 / Windows 基岩版存档 | 不支持 | 格式不兼容，改后缀无法转为 Java 版 |
 | `.schem` / `.schematic` / `.litematic` 建筑蓝图 | 不支持 | 需在游戏内通过 WorldEdit 或 Litematica 粘贴 |
 | `.rar` / `.7z` / 加密或分卷压缩包 | 需先解压 | 需先解压为常规文件夹或无加密 `.zip` |
-| 资源包、数据包、整合包或 `.mdpack` 交接包 | 不支持在此导入 | 整合包与交接包使用新建页对应入口；数据包放入存档的 `datapacks/` |
+| 资源包、数据包、整合包或 `.mdpack` 交接包 | 不支持在此导入 | 整合包与交接包使用新建页对应入口。要将 PCL、HMCL 客户端整包中的模组和单机存档一起用于新服务器，请在 [「导入整合包」](../server-setup/modpack-and-serverpack.md#import-flow) 中选择存档。数据包放入存档的 `datapacks/` |
 | 仅有 `region` 无 `level.dat`，或包含超过 256 个存档的父文件夹（如整个 `saves`） | 不支持 | 需进入下层选择仅包含单个 `level.dat` 的文件夹 |
 
 ## 导入前预览与版本比对 {#preview}

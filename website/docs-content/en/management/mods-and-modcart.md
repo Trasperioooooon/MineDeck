@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Mods", "Plugins", "Install Queue", "Cart", "Modrinth", "Disable", "Enable", "Prerequisites", "Add from PC", "mods", "plugins"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -29,11 +29,11 @@ The **「已安装」** (Installed) view lists files inside `mods` or `plugins` 
 - **Update**: When Modrinth has a newer version, the row shows the available version and an **「更新」** (Update) button; **「全部更新」** (Update All) updates everything at once. The old file moves into `.minedeck\已删除\`.
 - **Delete**: Moves removed `.jar` files into `.minedeck\已删除\` inside that server folder rather than the Recycle Bin; they can be moved back manually. Only the files from the 5 most recent operations are kept; manual deletions and updates share this quota (`mods` and `plugins` are counted separately), so repeated updates also clear files deleted earlier.
 - **Missing prerequisites**: When an installed file lacks a prerequisite, its row is marked "缺前置" (missing prerequisite); click it to search for that prerequisite in the **「添加」** (Add) view.
-- **Editing mod config files**: MineDeck does not provide form editors for `.toml` / `.yml` / `.json` mod configs. Use the open-folder button on this page to edit manually (the `v3.5.0` beta can also edit them on the **「文件」** / Files tab), or ask [AI Assistant](../ai-and-mcp/ai-assistant.md) / [MCP](../ai-and-mcp/mcp-setup.md) to generate a confirmation card (AI skips `config/` if it points outside via symlink or directory junction).
+- **Editing mod config files**: MineDeck does not provide form editors for `.toml` / `.yml` / `.json` mod configs. Starting with `v3.5.0`, you can edit the text directly on the **「文件」** (Files) tab. On the Windows host, you can open the folder from this page and edit the files manually. You can also ask [AI Assistant](../ai-and-mcp/ai-assistant.md) or [MCP](../ai-and-mcp/mcp-setup.md) to propose changes for your confirmation (AI skips `config/` if it points outside via symlink or directory junction).
 
 ### Files Not Installed from a Modpack {#pending}
 
-For modpack servers with skipped, untrusted, or unresolved entries, this page and the server header both show how many modpack files were not installed; click **「处理」** (Handle) to open the **「没装上的文件」** (Files Not Installed) window (network download failures are not queued here; retry the import instead). See [Import Modpacks and Existing Server Packs](../server-setup/modpack-and-serverpack.md#pending).
+For modpack servers with skipped, untrusted, or unresolved entries, this page and the server header both show how many modpack files were not installed; click **「处理」** (Handle) to open the **「没装上的文件」** (Files Not Installed) window (network download failures are not queued here; retry the import instead). See [Import Modpacks and Existing Server Packs](../server-setup/modpack-and-serverpack.md#pending). Client-only mods disabled during [full client conversion](./toolbox.md#serverpack) are kept as `.jar.disabled` files. You do not need to reinstall them here.
 
 ### Install Queue vs. Files Not Installed {#cart-vs-pending}
 
