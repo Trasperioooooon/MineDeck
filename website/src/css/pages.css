@@ -46,7 +46,7 @@
 .path-steps figure+figure{margin-top:var(--space-8)}
 .path-steps img{display:block;width:100%;height:auto;border:var(--border-thin) solid var(--color-border);border-radius:var(--radius-xl);box-shadow:var(--shadow-3)}
 /* 第四步的控制台：框和底色在外面一层，日志在框里一行一行出现；上沿探出头的两个人夹在框后面 */
-.path-steps .log{margin-top:var(--space-20)}
+.path-steps .log{padding-top:calc(var(--space-10) * 3)}
 .log-shot{position:relative;display:block}
 .log-shot picture{display:block;overflow:hidden;border:var(--border-thin) solid var(--color-border);border-radius:var(--radius-xl);background:var(--color-log-bg);box-shadow:var(--shadow-3)}
 .path-steps .log-shot img{border:0;border-radius:0;box-shadow:none}

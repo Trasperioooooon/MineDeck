@@ -213,8 +213,12 @@
   // 功能页的示意图：所在的折叠展开时播一遍，点「重播」再播一遍。减少动效时不播，画面本来就是最终帧
   $$('.art-fig').forEach(function (fig) {
     var art = fig.querySelector('.art'), btn = fig.querySelector('[data-replay]'), fold = fig.closest('details');
-    function play() { if (still || !art) return; art.classList.remove('is-playing'); void art.getBoundingClientRect(); art.classList.add('is-playing'); }
-    if (btn) { if (still) btn.hidden = true; else btn.addEventListener('click', play); }
+    // 每次都现查系统设置：打开页面以后才开关「减少动态效果」也算数。按钮在那种设置下由样式藏起来
+    function play() {
+      if (!art || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+      art.classList.remove('is-playing'); void art.getBoundingClientRect(); art.classList.add('is-playing');
+    }
+    if (btn) btn.addEventListener('click', play);
     if (fold) fold.addEventListener('toggle', function () { if (fold.open) play(); });
   });
 

@@ -38,8 +38,6 @@
 }
 /* 窄屏上日志在两屏以外，滚到了再播（core.js 加 is-in） */
 @media (max-width:{{bp:md}}){
- .log.will-anim:not(.is-in) img{clip-path:inset(0 0 75% 0)}
- .log.will-anim:not(.is-in) .pal{transform:translateY(100%)}
  .log.will-anim.is-in img{animation:md-log var(--motion-hero) step-end}
  .log.will-anim.is-in .pal{animation:md-peek var(--motion-press) steps(3,end) backwards}
  .log.will-anim.is-in .pal:nth-child(1){animation-delay:calc(var(--motion-hero) * .25)}
@@ -47,21 +45,28 @@
 }
 .is-held,.is-held *{animation:none!important}
 
-/* 二、滚到才播一次的。core.js 给带 data-anim 的块先加 will-anim，进入视口时加 is-in */
+/* 二、滚到才播一次的。core.js 给带 data-anim 的块先加 will-anim，进入视口时加 is-in。
+   还没滚到时先藏着的起始状态都收在这一段：只在屏幕上、系统没有要求减少动态时才有。
+   打印、另存为 PDF，或者中途打开了「减少动态效果」，内容直接是最终画面，不会有东西一直藏着 */
+@media screen and (prefers-reduced-motion:no-preference){
+ .checklist.will-anim:not(.is-in) .tick{stroke-dashoffset:20}
+ .ui-shot.will-anim:not(.is-in),.veteran.will-anim:not(.is-in) .vet{opacity:0}
+ .heat.will-anim:not(.is-in) .cal-grid>*{transform:scale(0)}
+ .bars.will-anim:not(.is-in) .bar span{transform:scaleY(0)}
+}
+@media screen and (prefers-reduced-motion:no-preference) and (max-width:{{bp:md}}){
+ .log.will-anim:not(.is-in) img{clip-path:inset(0 0 75% 0)}
+ .log.will-anim:not(.is-in) .pal{transform:translateY(100%)}
+}
 /* 进服清单：四个勾依次打上 */
-.checklist.will-anim:not(.is-in) .tick{stroke-dashoffset:20}
 .checklist.is-in .tick{animation:md-tick var(--motion-draw) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-press))}
 /* 报错横幅：像程序里那样从上面落下来 */
-.ui-shot.will-anim:not(.is-in){opacity:0}
 .ui-shot.will-anim.is-in{animation:md-fall var(--motion-hop) var(--motion-ease-step) backwards}
 /* 已经在开服的四张卡片：依次出现 */
-.veteran.will-anim:not(.is-in) .vet{opacity:0}
 .veteran.will-anim.is-in .vet{animation:md-in var(--motion-base) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-beat))}
 /* 关于页：热力图的方格按周依次放下，每月发布数的柱子依次长出来 */
-.heat.will-anim:not(.is-in) .cal-grid>*{transform:scale(0)}
 .heat.will-anim.is-in .cal-grid>*{animation:md-pop var(--motion-press) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-cell))}
 .bar span{transform-origin:bottom}
-.bars.will-anim:not(.is-in) .bar span{transform:scaleY(0)}
 .bars.will-anim.is-in .bar span{animation:md-grow var(--motion-hop) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-fast) / 2)}
 
 /* 三、换一项时的过渡。换上来的那一块原来是 display:none，一显示出来动画就从头播，不用脚本逐个触发 */
@@ -71,9 +76,10 @@
 .home-hero.is-live .say,.friends.is-live .net,.dl-page.is-live .os-panel,.dl-main.is-live .arch,#releases.is-live .entry{animation:md-in var(--motion-base) var(--motion-ease-step) backwards}
 /* 选中的起点：小物跳一下 */
 .home-hero.is-live .start:has(input:checked) .pixel-art{animation:md-jump var(--motion-hop) var(--motion-ease-step)}
-/* 换了网络，联机地址那一行重新打一次勾。两个名字不同的关键帧，来回换都会重播 */
-.friends.is-live:has(input[value=lan]:checked) .ck-net .tick{animation:md-tick-lan var(--motion-draw) var(--motion-ease-step) backwards}
-.friends.is-live:has(input[value=wan]:checked) .ck-net .tick{animation:md-tick-wan var(--motion-draw) var(--motion-ease-step) backwards}
+/* 换了网络，联机地址那一行重新打一次勾。两个名字不同的关键帧，来回换都会重播。
+   清单还没滚到时不算：不然这一行的勾提前画完，等清单出现时反而不动了 */
+.friends.is-live:has(input[value=lan]:checked) .checklist.is-in .ck-net .tick{animation:md-tick-lan var(--motion-draw) var(--motion-ease-step) backwards}
+.friends.is-live:has(input[value=wan]:checked) .checklist.is-in .ck-net .tick{animation:md-tick-wan var(--motion-draw) var(--motion-ease-step) backwards}
 @keyframes md-tick-lan{from{stroke-dashoffset:20}}
 @keyframes md-tick-wan{from{stroke-dashoffset:20}}
 /* 展开的折叠、弹出的菜单和搜索结果 */
@@ -136,7 +142,7 @@ a:hover>.go-down{transform:translateY(var(--space-3))}
 .art-gameai.is-playing .dg-a{animation:md-fade .01s steps(1,end) .7s backwards}
 .art-gameai.is-playing .dg-night{animation:dg-dawn .55s ease-in-out .75s backwards}
 .art-gameai.is-playing .dg-sun{animation:dg-rise .55s var(--motion-ease) .75s backwards}
-@keyframes md-type{from{clip-path:inset(0 100% 0 0)}}
+@keyframes md-type{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}
 @keyframes dg-dawn{from{opacity:1}to{opacity:0}}
 @keyframes dg-rise{from{transform:translateY(170px)}}
 /* 音乐共享：进度条在走 → 音符一个个飘过去 → 两个人的音量条跳起来 */
@@ -212,6 +218,7 @@ body>footer{view-transition-name:site-footer}
 
 /* 减少动态效果时统一关闭所有动效与过渡 */
 @media (prefers-reduced-motion:reduce){
+ [data-replay]{display:none}
  @view-transition{navigation:none}
  ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
