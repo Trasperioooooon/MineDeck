@@ -75,7 +75,7 @@
 /* 关于页：热力图的方格按周依次放下，每月发布数的柱子依次长出来 */
 .heat.will-anim.is-in .cal-grid>*{animation:md-pop var(--motion-press) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-cell))}
 .bar span{transform-origin:bottom}
-.bars.will-anim.is-in .bar span{animation:md-grow var(--motion-hop) var(--motion-ease-step) backwards;animation-delay:calc(var(--i,0) * var(--motion-fast) / 2)}
+.bars.will-anim.is-in .bar span{animation:md-grow var(--motion-hop) var(--motion-ease-step) backwards;animation-delay:min(calc(var(--i,0) * var(--motion-fast) / 2),var(--motion-hop))}
 
 /* 三、换一项时的过渡。换上来的那一块原来是 display:none，一显示出来动画就从头播，不用脚本逐个触发。
    换上来的几块一起到位，不分先后；原来的内容直接撤走，没有退场。
@@ -102,7 +102,7 @@
 /* 四、悬停和点按 */
 /* 起点的小物和顶栏的图标：悬停时小跳一下；会动的部件（火星、标记、指示灯）灭两下 */
 .start:hover .pixel-art,.brand:hover img{animation:md-skip var(--motion-press) steps(2,end)}
-.start:hover .pa-live,.home-hero.is-live .start:has(input:checked) .pa-live{animation:md-blink var(--motion-hop) steps(1,end) 2}
+.start:hover .pa-live,.home-hero.is-live .start:has(input:checked) .pa-live{animation:md-blink calc(var(--motion-slow) / 2) steps(1,end) 2}
 /* 文字链接末尾的箭头往所指的方向挪一格 */
 .go-a{transition:transform var(--motion-fast) steps(2,end)}
 a:hover>.go-a{transform:translateX(var(--space-3))}
