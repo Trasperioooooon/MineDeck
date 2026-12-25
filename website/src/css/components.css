@@ -383,7 +383,7 @@ footer a:hover{color:var(--color-text)}
  .chip-r span{display:inline-flex;align-items:center;min-height:var(--size-tap)}
  .copy-btn{min-width:var(--size-tap);min-height:var(--size-tap)}
  .doc-search-in{min-height:var(--size-tap)}
- .read-more,.linkish,.crumbs a,.feed-link,.more>a,.about-body>ul:not([class]) a,.veteran a,.docs-cats li>a,.entry .ver,.dl-alt a{display:inline-block;padding-block:var(--space-12);margin-block:calc(-1 * var(--space-12))}
+ .read-more,.linkish,.crumbs a,.feed-link,.rel-main .notice a,.more>a,.about-body>ul:not([class]) a,.veteran a,.docs-cats li>a,.entry .ver,.dl-alt a{display:inline-block;padding-block:var(--space-12);margin-block:calc(-1 * var(--space-12))}
  .series{gap:0 var(--space-18)}
  .series a,.dl-src a,.dl-file a,.fb-side li a,.about-join a,.help-faq-legacy a,.rel-acts>a,.toc-fold .toc a,.with-toc .toc a{display:inline-flex;align-items:center;min-height:var(--size-tap)}
  .dl-src .read-more{margin-block:0;padding-block:0}
