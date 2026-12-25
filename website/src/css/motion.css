@@ -19,9 +19,11 @@
 @keyframes md-jump{50%{transform:translateY(calc(-1 * var(--space-12)))}}
 @keyframes md-skip{50%{transform:translateY(calc(-1 * var(--space-4)))}}
 @keyframes md-hop{50%{transform:translateY(2px)}}
-@keyframes md-blink{50%{opacity:.2}}
-@keyframes md-on{from,to{opacity:1}}
-@keyframes md-off{from,to{opacity:0}}
+/* 明灭用 visibility，不用 opacity：透明度动画会让那个部件单独分层绘制，图标是 16 格画在 24 像素里（一格 1.5 像素），
+   在一倍屏上分出去的那一层会差半个像素，边上出灰边 */
+@keyframes md-blink{50%{visibility:hidden}}
+@keyframes md-on{from,to{visibility:visible}}
+@keyframes md-off{from,to{visibility:hidden}}
 @keyframes md-peek{from{transform:translateY(100%)}}
 @keyframes md-float{50%{transform:translateY(-6px)}}
 @keyframes md-tick{from{stroke-dashoffset:20}}
@@ -85,9 +87,9 @@
 /* 选中的起点：小物跳一下 */
 .home-hero.is-live .start:has(input:checked) .pixel-art{animation:md-jump var(--motion-hop) var(--motion-ease-step)}
 /* 换了网络，联机地址那一行重新打一次勾。两个名字不同的关键帧，来回换都会重播。
-   清单还没滚到时不算：不然这一行的勾提前画完，等清单出现时反而不动了 */
-.friends.is-live:has(input[value=lan]:checked) .checklist.is-in .ck-net .tick{animation:md-tick-lan var(--motion-draw) var(--motion-ease-step) backwards}
-.friends.is-live:has(input[value=wan]:checked) .checklist.is-in .ck-net .tick{animation:md-tick-wan var(--motion-draw) var(--motion-ease-step) backwards}
+   清单还没滚到时换的不算（core.js 那时不加 is-reticking）：留给清单出现时四行按顺序打 */
+.friends.is-reticking:has(input[value=lan]:checked) .checklist.is-in .ck-net .tick{animation:md-tick-lan var(--motion-draw) var(--motion-ease-step) backwards}
+.friends.is-reticking:has(input[value=wan]:checked) .checklist.is-in .ck-net .tick{animation:md-tick-wan var(--motion-draw) var(--motion-ease-step) backwards}
 @keyframes md-tick-lan{from{stroke-dashoffset:20}}
 @keyframes md-tick-wan{from{stroke-dashoffset:20}}
 /* 按下去的一格 */
@@ -113,9 +115,9 @@ a:hover>.go-down{transform:translateY(var(--space-3))}
    时钟的指针是画好的四根（三点、六点、九点、十二点），轮流各亮一刻；不用旋转，转出来的矩形对不齐像素 */
 :is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .p-a{animation:md-blink var(--motion-slow) steps(1,end)}
 :is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .lamp{animation:md-lamp var(--motion-slow) steps(1,end)}
-:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .steam{animation:md-steam var(--motion-slow) steps(3,end)}
-:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon :is(.lid,.sheet){animation:md-lid var(--motion-slow) steps(3,end)}
-:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .packet{animation:md-packet var(--motion-slow) steps(3,end)}
+:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .steam{animation:md-steam var(--motion-slow) steps(1,end)}
+:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon :is(.lid,.sheet){animation:md-lid var(--motion-slow) steps(1,end)}
+:is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .packet{animation:md-packet var(--motion-slow) steps(2,end)}
 :is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon-clock .p-a{animation:none}
 :is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .hand rect:first-child{animation:md-off calc(var(--motion-slow) * .75) step-end calc(var(--motion-slow) * .25)}
 :is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .hand rect+rect{animation:md-on calc(var(--motion-slow) * .25) step-end}
@@ -123,11 +125,15 @@ a:hover>.go-down{transform:translateY(var(--space-3))}
 :is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .hand rect:nth-child(3){animation-delay:calc(var(--motion-slow) * .5)}
 :is(.vet,.feat-row>summary):is(:hover,:focus-within) .icon .hand rect:nth-child(4){animation-delay:calc(var(--motion-slow) * .75)}
 @keyframes md-lamp{50%{fill:var(--color-accent)}}
-@keyframes md-steam{from{transform:translateY(3px)}}
-@keyframes md-lid{50%{transform:translateY(-3px)}}
+/* 图标里的位移按格算，取偶数格：一格 1.5 像素，偶数格才落在整像素上 */
+@keyframes md-steam{from{transform:translateY(2px)}}
+@keyframes md-lid{50%{transform:translateY(-2px)}}
 @keyframes md-packet{to{transform:translateX(4px)}}
 
-/* 示意图的时间线（功能页的交接包、游戏内 AI、音乐共享）。所在的折叠展开或点「重播」时，core.js 加 is-playing 播一遍 */
+/* 示意图的时间线（功能页的交接包、游戏内 AI、音乐共享）。core.js 加 is-playing 播一遍；
+   折叠刚展开、图还没大半进视口时另加 is-cued：动画暂停在第一帧等着，不让人先看到结局再倒回去。打印时不停在第一帧 */
+.art.is-cued *{animation-play-state:paused!important}
+@media print{.art *{animation:none!important}}
 .art .dh-new{transform-box:fill-box;transform-origin:center}
 .art .dh-fill,.art .dm-prog{transform-box:fill-box;transform-origin:left center}
 .art .dm-eq rect{transform-box:fill-box;transform-origin:center bottom}

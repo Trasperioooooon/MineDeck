@@ -156,12 +156,14 @@
   var targets = $$('[data-anim]');
   if (still || !('IntersectionObserver' in window)) targets.forEach(function (el) { el.classList.add('is-in'); });
   else {
+    // 触发条件是「上沿进到视口下边往上一成多的地方」，不按露出的比例算：
+    // 页面放大到 400% 时，四张卡片这样的块比视口高好几倍，永远露不到两成，按比例触发就会一直藏着
     var io = new IntersectionObserver(function (es) {
       es.forEach(function (e) {
         if (!e.isIntersecting) return;
         io.unobserve(e.target); e.target.classList.add('is-in');
       });
-    }, { threshold: 0.2 });
+    }, { rootMargin: '0px 0px -12% 0px', threshold: 0 });
     targets.forEach(function (el) { el.classList.add('will-anim'); io.observe(el); });
   }
 
@@ -205,34 +207,44 @@
         var box = r.closest(p[1]);
         if (!box) return;
         if (p[0] === 'start') { box.setAttribute('data-from', lastStart); lastStart = r.value; }
+        // 进服清单滚到以后再换网络，联机地址那一行才重新打勾；滚到以前换的，留给清单出现时按顺序打
+        if (p[0] === 'net') { var ck = box.querySelector('.checklist'); box.classList.toggle('is-reticking', !!ck && ck.classList.contains('is-in')); }
         box.classList.add('is-live');
       });
     });
   });
 
-  // 功能页的示意图：所在的折叠展开以后，图大半进了视口再播一遍（展开时它常常还有一截在屏幕下面），点「重播」再播一遍。
-  // 减少动效时不播，画面本来就是最终帧
+  // 功能页的示意图：所在的折叠展开时先停在第一帧（is-cued，动画暂停），等图大半进了视口、折叠的内容也到位了再放开；
+  // 展开时它常常还有一截在屏幕下面，不等的话就在看不见的地方播完了。点「重播」再播一遍。
+  // 减少动效时不播也不停在第一帧，画面本来就是最终帧
   $$('.art-fig').forEach(function (fig) {
     var art = fig.querySelector('.art'), btn = fig.querySelector('[data-replay]'), fold = fig.closest('details'), seen = null, wait = 0;
+    if (!art) return;
     // 每次都现查系统设置：打开页面以后才开关「减少动态效果」也算数。按钮在那种设置下由样式藏起来
-    function play() {
-      if (!art || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
-      art.classList.remove('is-playing'); void art.getBoundingClientRect(); art.classList.add('is-playing');
-    }
+    function calm() { return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); }
+    function restart(cued) { art.classList.remove('is-playing', 'is-cued'); void art.getBoundingClientRect(); art.classList.add('is-playing'); if (cued) art.classList.add('is-cued'); }
+    function play() { if (!calm()) restart(false); }
     function disarm() { if (seen) { seen.disconnect(); seen = null; } clearTimeout(wait); }
     function arm() {
       disarm();
-      if (!art) return;
+      if (calm()) return;
       if (!('IntersectionObserver' in window)) { play(); return; }
+      restart(true);
+      // 要露出六成才算；视口比图还矮时（页面放大很多倍）六成够不着，按视口能装下的比例降低要求
+      var need = Math.min(0.6, 0.8 * window.innerHeight / Math.max(1, art.getBoundingClientRect().height));
       seen = new IntersectionObserver(function (es) {
-        if (!es[es.length - 1].isIntersecting) return;
-        disarm();
-        wait = setTimeout(play, 200); // 等折叠的内容先到位
-      }, { threshold: 0.6 });
+        var on = es[es.length - 1].intersectionRatio >= need;
+        clearTimeout(wait); wait = 0;
+        // 等 0.2 秒让折叠的内容先到位；这期间又滚走了就不播，接着等
+        if (on) wait = setTimeout(function () { disarm(); art.classList.remove('is-cued'); }, 200);
+      }, { threshold: need });
       seen.observe(art);
     }
     if (btn) btn.addEventListener('click', function () { disarm(); play(); });
-    if (fold) fold.addEventListener('toggle', function () { if (fold.open) arm(); else disarm(); });
+    if (fold) fold.addEventListener('toggle', function () {
+      if (fold.open) arm();
+      else { disarm(); art.classList.remove('is-playing', 'is-cued'); }
+    });
   });
 
   // 点了下载以后页面不跳走：给出另一个来源，草皮下的第一步标成当前步。页面不知道下载有没有真的开始，不说「已开始」
