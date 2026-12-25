@@ -1,5 +1,5 @@
 /* 动效。分四类，各有各的预算：
-   一、首页首屏的开场：起点落到草皮上 → 四步依次出现 → 控制台一行一行打出日志，Steve、Alex 进来时上沿各探出一个人。打开页面时播一次，前后约 2.3 秒。
+   一、首页首屏的开场：起点落到草皮上 → 四步依次出现 → 控制台一行一行打出日志，Steve、Alex 进来时上沿各探出一个人。打开页面时播一次，前后约 2.3 秒；电脑上日志要等它那张图到了才开始打，最多多等 --motion-wait。
    二、滚到才播一次的：进服清单依次打勾、报错横幅落下、卡片依次出现、热力图和柱子长出来。
    三、换一项时的过渡（换起点、换网络、换系统、展开折叠、筛选）：不超过 --motion-hop。只在动过一次以后才有（.is-live），第一次打开页面不播。
    四、悬停和点按的反馈：小物跳一下、图标的部件动一下、箭头挪一格。
@@ -36,9 +36,17 @@
 .home-hero{--log-at:0s}
 .home-hero:not(.is-live) .start-art{--at:calc(var(--i,0) * var(--motion-fast));animation:md-fade .01s steps(1,end) var(--at) backwards,md-drop var(--motion-base) var(--motion-ease-snap) var(--at) backwards}
 .home-hero:not(.is-live) .path-steps li{--at:calc(var(--motion-press) + var(--i,0) * var(--motion-beat));animation:md-fade .01s steps(1,end) var(--at) backwards,md-in var(--motion-press) var(--motion-ease-snap) var(--at) backwards}
-/* 电脑上日志就在第一屏，接在四步后面播。第一行一开始就在，之后每半秒多一行 */
+/* 电脑上日志就在第一屏，接在四步后面播。第一行一开始就在，之后每半秒多一行。
+   日志是一张图，图还没到时播了也看不见。有脚本时让日志和两个小人多等 --motion-wait：等的这段时间就是它们的起始帧
+   （只露第一行、小人藏着），core.js 在图到了的时候把这三条动画往前拨，图一到就播，但不早于原来排在四步后面的时刻。
+   等的时间写在动画自己的 delay 里，到点没有人拨也照样播完：脚本没加载下来、图一直不来，都不会有东西一直藏着。
+   --log-base 是日志原来排在四步后面的时刻，core.js 按秒读它，算 delay 里多等了多少 */
 @media (min-width:{{bp:md+1}}){
- .home-hero{--log-at:.76s}
+ .home-hero{--log-base:.76s;--log-at:var(--log-base)}
+ /* js-late：head 里的内联脚本没跑成，js 是 core.js 后补的。那时开场已经在播，不能再把 delay 加长 */
+ .js:not(.js-late) .home-hero{--log-at:calc(var(--log-base) + var(--motion-wait))}
+ /* 脚本还没到就换了起点（单选按钮加 :has()，没有脚本也能换）：不再多等，日志回到原来的时间线上 */
+ .js .home-hero:has(input[name=start]:not([checked]):checked){--log-at:var(--log-base)}
  .home-hero:not(.is-live) .log img{animation:md-log var(--motion-hero) step-end var(--log-at) backwards}
  .home-hero:not(.is-live) .pal{animation:md-peek var(--motion-press) steps(3,end) backwards}
  .home-hero:not(.is-live) .pal:nth-child(1){animation-delay:calc(var(--log-at) + var(--motion-hero) * .25)}
@@ -52,6 +60,9 @@
  .log.will-anim.is-in .pal:nth-child(2){animation-delay:calc(var(--motion-hero) * .5)}
 }
 .is-held,.is-held *{animation:none!important}
+/* 等图的那几秒里打印，不能只印出日志的第一行：打印时日志和小人直接是最终画面。
+   用 !important 盖过动画的效果，不取消动画：取消的话，打印完回到屏幕上动画会新建、从头再播一遍 */
+@media print{.home-hero .log img{clip-path:none!important}.home-hero .pal{transform:none!important}}
 
 /* 二、滚到才播一次的。core.js 给带 data-anim 的块先加 will-anim，进入视口时加 is-in。
    还没滚到时先藏着的起始状态都收在这一段：只在屏幕上、系统没有要求减少动态时才有。
