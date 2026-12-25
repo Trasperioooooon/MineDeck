@@ -38,7 +38,8 @@ export default function features(ctx) {
   const li = (it) => (typeof it === 'string' ? `<li>${esc(it)}</li>` : `<li class="is-beta">${badge} ${esc(it.t)}</li>`);
   const pending = (ph) => [ph].flat().filter((x) => x && x.what).map((x) => shotPlaceholder(ctx, x)).join('');
   // 真界面：每类一张（cats），个别组展开后还有一张（shots）
-  const shot = (s) => (s ? `<figure class="feat-shot">${picture(ctx, s.img, { alt: s.alt, phone: s.phone, phoneAt: s.phoneAt, sizes: `(max-width: 900px) 92vw, ${Math.min(data.images[s.img].width, 930)}px` })}${uiCaption(ctx, s.cap)}</figure>` : '');
+  // 第一类的那张在首屏，不懒加载，免得打开页面时图框先空着
+  const shot = (s, lead = false) => (s ? `<figure class="feat-shot">${picture(ctx, s.img, { alt: s.alt, phone: s.phone, phoneAt: s.phoneAt, lead, sizes: `(max-width: 900px) 92vw, ${Math.min(data.images[s.img].width, 930)}px` })}${uiCaption(ctx, s.cap)}</figure>` : '');
   // 画的是程序界面以外的事（两台电脑之间、声音、游戏里的聊天），拍不到，所以用示意图
   // 默认画面就是最终帧；折叠展开时播一遍，「重播」再播一遍（core.js、motion.css）
   const art = (a) => (a ? `<figure class="art-fig">${illustration(a.svg, { label: a.alt, text: a.text })}<figcaption><span>${esc(a.cap)}</span><button type="button" class="btn sm js-only" data-replay>${esc(L.replay)}</button></figcaption></figure>` : '');
@@ -56,10 +57,10 @@ export default function features(ctx) {
   </details>`;
   };
 
-  const cats = F.cats.map((c) => `<section class="feat-cat" id="cat-${esc(c.id)}">
+  const cats = F.cats.map((c, ci) => `<section class="feat-cat" id="cat-${esc(c.id)}">
   <h2><span class="ico" style="--c:var(--icon-${(CAT_ICON[c.id] || ['block', 0])[1]})">${icon((CAT_ICON[c.id] || ['block'])[0])}</span>${esc(c.h)}</h2>
   <p>${esc(c.lead)}</p>
-  ${shot(c)}
+  ${shot(c, ci === 0)}
   <div class="folds">${c.groups.map(group).join('\n  ')}</div>
  </section>`).join('\n ');
 

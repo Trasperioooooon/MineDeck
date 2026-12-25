@@ -305,7 +305,9 @@ p.list{padding:var(--space-18) var(--space-22);max-width:none}
 .art .d-tape{fill:var(--color-beta)}
 .art .d-mute{fill:none;stroke:var(--color-danger);stroke-width:3;stroke-linecap:round}
 .art .d-sky{fill:var(--color-surface-sky)}
-.art .d-cloud,.art .d-moon{fill:var(--color-surface)}
+.art .d-cloud{fill:var(--color-surface)}
+/* 月亮和星星在深浅两套配色下都要亮，不能跟着表面色变暗 */
+.art .d-moon{fill:var(--palette-sand-100)}
 .art .d-night{fill:var(--color-night-bg);opacity:.88}
 /* 夜色只在播的时候出现，平时是白天 */
 .art .dg-night{opacity:0}
