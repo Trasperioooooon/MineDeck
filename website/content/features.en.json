@@ -16,7 +16,7 @@
     "Supports Minecraft 1.12.2 through 26.x, reading version lists from upstream manifests."
    ],
    "details": [
-    "Available versions per server type follow each project's own manifest. NeoForge lists releases from 1.20.2 on and reports at the build step if a build is not yet published.",
+    "Available versions for most server types come from their own project manifests. NeoForge lists releases from 1.20.2 onward and tells you during server creation if a version has no build yet.",
     "Proxies have no EULA and no server.properties. Velocity uses Java 21 or later (Java 25 from version 4.0) and Waterfall always uses Java 17.",
     "Mohist and Taiyitist (formerly Banner) require a server folder path containing ASCII characters only."
    ]
@@ -33,7 +33,7 @@
    ],
    "details": [
     "Scans the Windows registry, JAVA_HOME, PATH, and common install folders in the background at startup.",
-    "Portable Java comes from Adoptium and is checked against the officially published SHA-256. From v3.5.0, MineDeck speed-tests four mirrors (Tsinghua University, Nanjing University, Lanzhou University, and the Henan Education and Research Network) together with the official address and picks the faster one; v3.3.x uses only the Tsinghua mirror. If the Adoptium path fails, MineDeck falls back to the Mojang official runtime. Selecting Official only (仅官方源) under Settings → Download and network (设置 → 下载与网络) uses no mirror.",
+    "Portable Java comes from Adoptium with official SHA-256 verification. Since v3.5.0, the auto route speed-tests four mirrors (Tsinghua University, Nanjing University, Lanzhou University, and the Henan Education and Research Network) alongside the official source and picks the fastest; in v3.3.x, Tsinghua is the only mirror. If Adoptium fails, it falls back to the official Mojang runtime where one is available. Choose Official only (仅官方源) under Settings → Download and network (设置 → 下载与网络) to skip mirrors.",
     "Under Settings → Java runtimes (设置 → Java 运行时), you can rescan, register a local java.exe, download another major version in advance, or uninstall and clean up portable Java downloads (blocked if in use or containing symlinks/junctions)."
    ],
    "placeholder": {
@@ -56,7 +56,7 @@
     "Mojang, Forge, NeoForge, and Fabric prefer BMCLAPI mirrors (configurable as auto, mirror, or official under Settings → Download and network); Paper, Purpur, Leaves, Folia, Mohist, Taiyitist, Velocity, and Waterfall download directly from official endpoints.",
     "Servers below 1.18.1 receive log4shell mitigation flags automatically, and 1.7 to 1.16.5 also get a protective logging config (Spigot and older Paper use the one bundled with MineDeck, so console output keeps working); JAVA_HOME and related variables are cleared before launch.",
     "Port conflicts and Windows excluded port ranges are checked at creation and before startup; stopping sends stop and forces termination after roughly 30 seconds if unresponsive.",
-    "Each server folder contains an equivalent run.bat; long task logs keep the first 40 lines, and interrupted setup folders appear above the server list for explicit cleanup."
+    "Every server folder gets an equivalent start script (run.bat on Windows, run.sh on Linux). Long task logs keep their first 40 lines. Incomplete folders from interrupted setups appear at the top of the server list for confirmation before cleanup."
    ],
    "placeholder": {
     "what": "First step of the New server (新建服务器) wizard: core and version, with the four import entries below",
@@ -91,7 +91,7 @@
    "lead": "Point MineDeck at an existing local server folder to adopt it: by default a copy is made in MineDeck's servers folder and the original stays untouched, or you can adopt it in place.",
    "points": [
     "Performs a read-only scan to detect core, game version, launch file, memory, and port.",
-    "The entry is New server → Adopt local server (新建服务器 → 接管本地服). Copy adoption never modifies the original folder; in-place adoption leaves the files where they are. Either way, an existing run.bat in the adopted folder is backed up as run.before-minedeck.bat, and so is user_jvm_args.txt on Forge / NeoForge.",
+    "Open New server → Adopt local server (新建服务器 → 接管本地服). Copying leaves the original folder untouched; adopting in place keeps files where they are. Both modes first back up the start script in the adopted folder (run.bat to run.before-minedeck.bat on Windows, run.sh to run.before-minedeck.sh on Linux), along with user_jvm_args.txt on Forge and NeoForge.",
     "Deleting a server also deletes its folder (since v3.3.0) after you type the server name to confirm; for a server adopted in place this is the original folder, for one adopted by copying only the copy is deleted, and world backups in the backup folder are kept."
    ],
    "details": [
@@ -175,7 +175,7 @@
    "lead": "Stream live console output, run commands, preview colored MOTDs, and adjust server.properties or launch settings in one place.",
    "points": [
     "Live SSE console colors warnings and errors and supports log filtering, font size and UTF-8/GBK encoding switching, export to TXT, command history, and Tab completion.",
-    "Settings → Common (设置 → 常用) organizes 78 properties into 7 labeled groups with restart badges and live MOTD color preview; Settings → All config (设置 → 全部配置) searches every key.",
+    "Settings → Common (设置 → 常用) groups 78 properties into 7 sections with a live MOTD color preview. While the server is running, a bar at the bottom tells you when a restart is needed. Settings → All config (设置 → 全部配置) searches by property key or Chinese name.",
     "Settings → Startup and memory (设置 → 启动与内存) configures heap size in 0.5 GB steps (0.5 GB min), the Java version and build (Vanilla, proxies, and the Other core have no build item), and JVM flags, and can show the actual launch arguments."
    ],
    "details": [
@@ -235,7 +235,7 @@
    "lead": "Build offline skin packs, export .mrpack files, or convert modpacks and full clients into server packs without modifying existing servers.",
    "points": [
     "Offline skin pack: maps uploaded 64×64 or 64×32 PNG skins via offline UUID slots (or in order) into a versioned resource pack with SHA-1 (up to 18 skins, 2 MB each).",
-    "Export modpack: packages mods/ from an existing modded server or Toolbox's own mod list into a standard .mrpack with automatic required prerequisites and secret filtering in config previews.",
+    "Export modpack: builds a standard .mrpack from an existing modded server or from mods you pick in Toolbox. Picked mods get their required dependencies automatically by default. If you include config files, ones that appear to contain keys or passwords are left out and listed in the preview.",
     "The modpack converter (整合包转服务端包, since v3.3.1) disables client-only mods by default and keeps the renamed files. Files the manifest marks as not needed on the server are not downloaded. It can remove shaders and resource-only packs. For full PCL and HMCL clients, choose a version and start a new world or use one singleplayer save. You can verify startup before downloading the pack or importing it directly as a server."
    ],
    "details": [
@@ -298,7 +298,7 @@
    ],
    "details": [
     "Access passwords are stored locally as bcrypt hashes; disabling remote admin or rotating the password invalidates existing LAN sessions.",
-    "Sensitive host actions (folder picker, Open folder, adopting servers, pending import files, adding local Java, AI settings, and Toolbox) reject LAN requests."
+    "On Windows, host-only actions, such as importing modpacks, adopting servers, picking or opening folders, handling files not installed, adding local Java, and changing AI settings, reject LAN requests. Toolbox works over LAN, except for picking or saving to host PC folders and importing directly as a server."
    ],
    "placeholder": {
     "what": "Settings -> Mobile remote admin (设置 -> 手机远程管理) QR access screen",
@@ -309,14 +309,14 @@
    "id": "ai",
    "h": "AI (optional)",
    "icon": "chip",
-   "lead": "Configure your own API key to enable the AI Assistant, in-game AI chat, AI companions, and MCP; stays offline until configured.",
+   "lead": "Set up an AI provider to use the AI Assistant, in-game AI Q&A, and AI companions. Online providers usually need your own API key. Until you set one up, MineDeck connects to no AI service.",
    "points": [
     "AI Assistant (AI 助手): reads logs, configs, and crash reports before answering; config edits, Java switches, and restarts propose a confirmation card first.",
     "In-game AI (游戏内 AI): players ask via @AI in chat (supporting /私, /问, /额度, /帮助); authorized players may invoke allowlisted commands (op and execute are blocked).",
     "AI companions (AI 伙伴): summon entities on NeoForge 1.21.1 or Forge 1.20.1 servers that follow, gather, attack, and deliver items from chat commands."
    ],
    "details": [
-    "Supports OpenAI-compatible and Claude APIs with 8 presets (including local Ollama) and custom endpoints; keys are DPAPI-encrypted and daily token quotas count input/output tokens per feature (since v3.2.8).",
+    "Supports OpenAI-compatible and Claude APIs with 8 built-in presets (including local Ollama, hidden by default on Linux) plus custom endpoints. Keys are encrypted locally, using DPAPI on Windows. Daily token caps can be set per feature and count input and output tokens only (since v3.2.8).",
     "Redacts Windows user names, machine names, LAN addresses, and secrets before sending, with raw payload preview; LAN AI access can be toggled off in Settings.",
     "Local MCP endpoint (HTTP /mcp or MineDeck.exe -mcp stdio bridge) lets external clients inspect logs/state and submit write proposals requiring confirmation inside MineDeck."
    ]
@@ -343,7 +343,7 @@
    "lead": "Identifies startup failures in a banner above the console without reading raw logs or calling AI.",
    "points": [
     "Detects 13 common failure patterns including missing required mods, client-only mods on the server, loader mismatches, busy ports, out-of-memory errors, and unaccepted EULA.",
-    "When AI is configured, click Let AI analyse (让 AI 分析) to pass redacted diagnostic context straight to the AI Assistant."
+    "If AI is set up, click Let AI analyze (让 AI 分析) to preview the redacted error details, then confirm to send them to the AI Assistant."
    ],
    "details": [
     "All 13 rules also cover duplicate mods, declared incompatibilities, Mixin conflicts, invalid Java/JVM flags, watchdog crashes, friend mod mismatches, and corrupt config files.",

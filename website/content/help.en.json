@@ -20,9 +20,9 @@
   "h": "Common tasks",
   "items": [
    "Send commands: open the server → Console (控制台) input bar at the bottom.",
-   "Change settings: open the server → Settings → Common (设置 → 常用) or Settings → All config (设置 → 全部配置); restart-required options are marked.",
+   "Change server settings: open the server and go to Settings → Common (设置 → 常用) or Settings → All config (设置 → 全部配置). While the server is running, a bar at the bottom tells you when a restart is needed.",
    "Adjust memory or switch Java: open the server → Settings → Startup and memory (设置 → 启动与内存).",
-   "Manual start: each server folder contains an equivalent <code>run.bat</code>.",
+   "Start outside MineDeck: each server folder includes an equivalent <code>run.bat</code> (<code>run.sh</code> on Linux).",
    "Headless mode: run <code>MineDeck.exe -nogui</code> (optional <code>-port</code>); see CLI Flags in Documentation for token output details.",
    "Local MCP stdio bridge: enable MCP under Settings → AI (设置 → AI（可选）) while MineDeck is running, then launch <code>MineDeck.exe -mcp</code>."
   ]
