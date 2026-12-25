@@ -19,7 +19,7 @@ export function footer(ctx) {
   return `<div class="dirt" aria-hidden="true"></div>
 <footer><div class="wrap">
  <div class="foot-nav">${groups}${langCol}</div>
- <div class="row"><span>${esc(L.footer.copyright)}</span><span>${fmt(esc(L.footer.icp), { v: icp })}</span><span>${fmt(esc(L.footer.psb), { v: psb })}</span></div>
+ <div class="row"><span>${esc(L.footer.copyright)}</span><span>${fmt(esc(L.footer.icp), { v: icp })}</span>${cfg.beian.psb || ctx.lang === 'zh' ? `<span>${fmt(esc(L.footer.psb), { v: psb })}</span>` : ''}</div>
  <p>${esc(L.footer.disclaimer)}</p>
  <p>${esc(L.footer.fonts)} <a href="${ctx.link('/assets/licenses/')}">${esc(L.footer.fontLicenses)}</a> · ${esc(asOf)}</p>
 </div></footer>

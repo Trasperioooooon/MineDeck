@@ -43,10 +43,13 @@ export function inline(src) {
 
 export function render(md) {
   const lines = (md || '').replace(/\r\n?/g, '\n').split('\n');
-  return renderLines(lines);
+  // 正文放在页面的 h2 之下：最浅的一级标题对应 h3，其余依次往下，不跳级
+  let fence = false;
+  const levels = lines.map((l) => { if (/^\s*```/.test(l)) fence = !fence; const m = !fence && l.match(/^(#{1,6})\s+/); return m ? m[1].length : 0; }).filter(Boolean);
+  return renderLines(lines, levels.length ? 3 - Math.min(...levels) : 2);
 }
 
-function renderLines(lines) {
+function renderLines(lines, shift = 2) {
   const out = [];
   let i = 0;
   while (i < lines.length) {
@@ -60,11 +63,11 @@ function renderLines(lines) {
       continue;
     }
     const h = line.match(/^(#{1,6})\s+(.*)$/);
-    if (h) { const lv = Math.min(6, h[1].length + 2); out.push(`<h${lv}>${inline(h[2].trim())}</h${lv}>`); i++; continue; }
+    if (h) { const lv = Math.min(6, h[1].length + shift); out.push(`<h${lv}>${inline(h[2].trim())}</h${lv}>`); i++; continue; }
     if (/^\s*>/.test(line)) {
       const buf = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
-      out.push(`<blockquote>${renderLines(buf)}</blockquote>`);
+      out.push(`<blockquote>${renderLines(buf, shift)}</blockquote>`);
       continue;
     }
     if (/^\s*\|/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1])) {
@@ -567,6 +570,8 @@ function renderInlineDoc(src, lineNo, h) {
       ? `${pre}${h.renderExtLink ? h.renderExtLink(r.url, u) : `<a class="ext" href="${esc(r.url)}" data-ext target="_blank" rel="noopener">${u}<span class="sr">${esc(h.extSr || '')}</span></a>`}`
       : `${pre}<a href="${esc(r.url)}">${u}</a>`;
   });
+  // 加粗的按钮名和中文挨着时，去掉写作时为了断开星号留的空格
+  s = s.replace(/([\u3400-\u9fff，。、；：）]) (?=\*\*「)/g, '$1').replace(/(」\*\*) (?=[\u3400-\u9fff，。、；：（])/g, '$1');
   s = s.replace(/\*\*(「[^*]+」)\*\*/g, '<strong class="ui-btn">$1</strong>');
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
@@ -589,6 +594,7 @@ function renderBlocksDoc(blocks, h) {
       return `<h${b.level} id="${esc(b.id)}"><span>${inner}</span><a class="h-anchor" href="#${esc(b.id)}" aria-label="${esc(b.text)}">#</a></h${b.level}>`;
     }
     if (b.type === 'shot') {
+      if (!h.showPending) return ''; // 拍摄说明是写给作者看的，正式构建不输出
       const isEn = (h.copyLabel || '').toLowerCase() === 'copy'
         || b.lines.some((l) => /^(?:capture|recommended size)\s*:/i.test(l));
       const badgeText = isEn ? 'Screenshot pending' : '截图待补';

@@ -3,6 +3,8 @@
 @font-face{font-family:"MD Geist";src:url("{{font:geist}}") format("woff2");font-weight:400 600;font-display:fallback;unicode-range:U+0020-007E,U+00A0-00FF,U+2013-2014,U+2018-201D,U+2022,U+2026,U+2190-2193}
 @font-face{font-family:"MD Geist Mono";src:url("{{font:geistmono}}") format("woff2");font-weight:400 600;font-display:fallback;unicode-range:U+0020-007E}
 @font-face{font-family:"MD Noto Sans SC";src:url("{{font:noto}}") format("woff2");font-weight:400 600;font-display:fallback}
+/* 英文页用：只含英文页出现的汉字，排在系统中文字体后面。用在 <html data-cjk="lite">，见 build.mjs 的 tokensCss */
+@font-face{font-family:"MD Noto Lite";src:url("{{font:noto-lite}}") format("woff2");font-weight:400 600;font-display:swap}
 
 /* 备用字体度量对齐：在字体尚未完成加载的短暂首帧内对齐字宽与行高，抑制换字抖动 */
 @font-face{font-family:"MD Pixel Fallback";src:local("Consolas"),local("Courier New");size-adjust:90.5%;ascent-override:102%;descent-override:31%;line-gap-override:0%}
@@ -18,6 +20,7 @@ body{margin:0;background:var(--color-bg);color:var(--color-text);font:var(--fs-b
 img{max-width:100%;height:auto}
 a{color:inherit}
 b,strong{font-weight:var(--fw-bold)}
+::placeholder{color:var(--color-text-muted);opacity:1}
 :focus-visible{outline:var(--border-thick) solid var(--color-focus);outline-offset:var(--space-2)}
 .wrap{max-width:var(--size-container);margin:0 auto;padding:0 var(--space-24)}
 body.page-doc .site-header .wrap{max-width:var(--size-doc-container)}

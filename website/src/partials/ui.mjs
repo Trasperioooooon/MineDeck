@@ -74,10 +74,20 @@ export const toc = (title, items) => `<nav class="toc card" aria-label="${esc(ti
 export const band = (body, { tone = 'base', id = '', cls = '', wrapCls = '' } = {}) =>
   `<section class="band-full band-${esc(tone)}${cls ? ' ' + cls : ''}"${id ? ` id="${esc(id)}"` : ''}><div class="wrap${wrapCls ? ' ' + wrapCls : ''}">${body}</div></section>`;
 
-/** 「截图待补」统一虚线占位块（与文档 Markdown > [!SHOT] 完全同构） */
+/** 「截图待补」统一虚线占位块（与文档 Markdown > [!SHOT] 完全同构）。写的是给作者的拍摄说明，只在 --preview 构建里输出 */
 export function shotPlaceholder(ctx, { what, size }) {
+  if (!ctx.preview) return '';
   const S = ctx.L.shotPending || { badge: '截图待补', whatLabel: '要拍什么：', sizeLabel: '建议尺寸：' };
   const whatSep = S.whatLabel.endsWith(' ') ? ' ' : '';
   const sizeSep = S.sizeLabel.endsWith(' ') ? ' ' : '';
   return `<div class="doc-placeholder" role="note"><div class="doc-placeholder-head">${icon('window')}<span class="doc-placeholder-badge">${esc(S.badge)}</span></div><p class="doc-placeholder-what"><strong>${esc(S.whatLabel.trim())}</strong>${whatSep}${esc(what)}</p>${size ? `<p class="doc-placeholder-size"><span>${esc(S.sizeLabel.trim())}</span>${sizeSep}${esc(size)}</p>` : ''}</div>`;
+}
+
+/** 截图：WebP 分几档宽度，原 PNG 兜底。sizes 写它在页面上占多宽；lead 只给首屏那一张 */
+export function picture(ctx, file, { alt = '', sizes = '100vw', lead = false } = {}) {
+  const im = ctx.data.images[file];
+  if (!im) throw new Error(`没有这张截图：${file}`);
+  const img = `<img src="${ctx.a(file)}" alt="${esc(alt)}" width="${im.width}" height="${im.height}"${lead ? ' fetchpriority="high"' : ' loading="lazy" decoding="async"'}>`;
+  if (!im.webp.length) return img;
+  return `<picture><source type="image/webp" srcset="${im.webp.map((v) => `${ctx.a(v.asset)} ${v.w}w`).join(', ')}" sizes="${esc(sizes)}">${img}</picture>`;
 }

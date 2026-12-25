@@ -28,14 +28,20 @@
     submit: function (r, cfg, ctx) {
       var ch = ctx.channel, base = 'https://github.com/' + cfg.repo + '/issues/new';
       var q = function (body) { return base + '?title=' + encodeURIComponent((r.payload.kind === 'beta' ? '[测试反馈] ' : '') + r.payload.title) + '&body=' + encodeURIComponent(body) + (ch.labels && ch.labels.length ? '&labels=' + encodeURIComponent(ch.labels.join(',')) : ''); };
-      var url = q(r.markdown), msg = '';
-      if (url.length > (ch.maxUrl || 7000)) {
-        url = q(r.markdown.replace(/【附件】[\s\S]*?(?=\n<!--)/, '【附件】（日志见下方粘贴）'));
-        window.mdCopy(r.logs || r.markdown);
-        msg = cfg.msg.githubLong;
+      var url = q(r.markdown), max = ch.maxUrl || 7000, copied = null, said = '';
+      if (url.length > max) {
+        // 先只去掉日志；没有日志、或正文本身就太长时，整份报告走剪贴板
+        var noLogs = r.logs ? q(r.markdown.replace(/【附件】[\s\S]*?(?=\n<!--)/, '【附件】（日志见下方粘贴）')) : '';
+        var onlyLogs = noLogs && noLogs.length <= max;
+        url = onlyLogs ? noLogs : q(cfg.msg.githubPaste);
+        copied = window.mdCopy(onlyLogs ? r.logs : r.markdown);
+        said = onlyLogs ? 'githubLong' : 'githubLongAll';
       }
       window.open(url, '_blank', 'noopener');
-      return Promise.resolve({ ok: true, message: msg, url: url });
+      // 剪贴板成没成要照实说
+      return Promise.resolve(copied).then(function (ok) {
+        return { ok: true, message: said ? cfg.msg[said + (ok ? '' : 'Fail')] : '', url: url };
+      });
     },
   };
   C.endpoint = {

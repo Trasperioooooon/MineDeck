@@ -17,7 +17,19 @@
     }
   } catch (e) {}
   $$('[data-set-lang]').forEach(function (a) {
-    a.addEventListener('click', function () { try { localStorage.setItem(KEY, a.getAttribute('data-set-lang')); } catch (e) {} });
+    a.addEventListener('click', function () {
+      try { localStorage.setItem(KEY, a.getAttribute('data-set-lang')); } catch (e) {}
+      // 带上当前的参数和锚点，切过去还在同一处
+      a.href = a.getAttribute('href').replace(/[?#].*$/, '') + location.search + location.hash;
+    });
+  });
+
+  // 英文提示上的叉：以后不再提示。不能写进 md-lang，否则之后打开英文页会被带回中文
+  $$('[data-hint-off]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      try { localStorage.setItem('md-lang-hint', 'off'); } catch (e) {}
+      doc.classList.remove('ask-en');
+    });
   });
 
   // 外观深浅切换：默认跟随系统；点一次切到与当前相反的显式主题，再点切另一主题，第三次回到跟随系统
@@ -41,6 +53,10 @@
       if (txt) txt.textContent = modeLabel;
     });
   }
+  var themeMetas = $$('meta[name=theme-color]'), themeVals = themeMetas.map(function (m) { return m.content; });
+  function syncMeta(mode) {
+    themeMetas.forEach(function (m, i) { m.content = mode === 'light' ? themeVals[0] : mode === 'dark' ? themeVals[1] : themeVals[i]; });
+  }
   function applyTheme(mode) {
     if (mode === 'light' || mode === 'dark') {
       doc.setAttribute('data-theme', mode);
@@ -51,7 +67,9 @@
       mode = 'auto';
     }
     syncThemeUI(mode);
+    syncMeta(mode);
   }
+  syncMeta(currentTheme());
   if (themeBtns.length) {
     syncThemeUI(currentTheme());
     themeBtns.forEach(function (btn) {
@@ -81,27 +99,43 @@
     window.addEventListener('scroll', onScroll, { passive: true });
   }
 
+  // 404 中英文共用一份：/en/ 下的地址给英文，其余看记住的语言，再看浏览器语言
+  var nf = $$('[data-nf]');
+  if (nf.length) {
+    var saved = null; try { saved = localStorage.getItem(KEY); } catch (e) {}
+    var want = location.pathname.indexOf('/en/') === 0 ? 'en' : saved || (/^zh/i.test(navigator.language || 'zh') ? 'zh' : 'en');
+    nf.forEach(function (s) { s.hidden = s.getAttribute('data-nf') !== want; });
+  }
+
   // 「N 天前」
   $$('[data-ago]').forEach(function (el) {
     var t = Date.parse(el.getAttribute('data-ago'));
     if (!t) return;
-    var n = Math.floor((Date.now() - t) / 86400000);
-    el.textContent = n <= 0 ? el.getAttribute('data-today') : el.getAttribute('data-tpl').replace('{n}', n);
+    var day = function (ms) { return Math.floor((ms + 8 * 3600000) / 86400000); };
+    var n = day(Date.now()) - day(t);
+    el.textContent = n <= 0 ? el.getAttribute('data-today') : n === 1 ? el.getAttribute('data-one') : el.getAttribute('data-tpl').replace('{n}', n);
   });
 
   // 日历、热力图默认显示最近几周
   $$('.cal-scroll').forEach(function (c) { c.scrollLeft = c.scrollWidth; });
 
   // 复制（A8：按钮里的像素勾逐格画出）
+  var live = document.getElementById('md-live');
   window.mdCopy = function (text, btn) {
-    function done() { if (btn) { btn.classList.add('is-done'); setTimeout(function () { btn.classList.remove('is-done'); }, 1600); } }
+    function done() { say('ok'); if (btn) { btn.classList.add('is-done'); setTimeout(function () { btn.classList.remove('is-done'); }, 1600); } }
+    function say(k) {
+      if (!live) return;
+      live.textContent = '';
+      setTimeout(function () { live.textContent = live.getAttribute('data-' + k); }, 30);
+      if (k === 'fail') { live.classList.add('is-shown'); setTimeout(function () { live.classList.remove('is-shown'); }, 5000); }
+    }
     if (navigator.clipboard && window.isSecureContext !== false) return navigator.clipboard.writeText(text).then(function () { done(); return true; }, function () { return fallback(); });
     return Promise.resolve(fallback());
     function fallback() {
       var ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select();
       var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
-      document.body.removeChild(ta); if (ok) done(); return ok;
+      document.body.removeChild(ta); if (ok) done(); else say('fail'); return ok;
     }
   };
   $$('[data-copy]').forEach(function (b) {
@@ -131,6 +165,7 @@
 
   // 点击播放的演示动画（A6）：重新加类以重启动画
   $$('[data-play]').forEach(function (b) {
+    if (still) { b.hidden = true; return; }
     var el = document.querySelector(b.getAttribute('data-play'));
     if (!el) return;
     b.addEventListener('click', function () { el.classList.remove('is-playing'); void el.getBoundingClientRect(); el.classList.add('is-playing'); });

@@ -40,6 +40,15 @@
 @media (min-width:{{bp:md+1}}) and (max-width:{{bp:lg}}){.top{gap:var(--space-10)}.top-r{gap:var(--space-6)}.nav a{padding:var(--space-6)}}
 @media (min-width:{{bp:md+1}}) and (max-width:{{bp:nav}}){.gh-txt{display:none}.nav a{padding:var(--space-6) var(--space-5)}}
 
+/* 浏览器不是中文时的英文提示 */
+.lang-hint{display:none;background:var(--color-text);color:var(--color-surface);font-size:var(--fs-md)}
+.ask-en .lang-hint{display:block}
+.lang-hint .wrap{display:flex;align-items:center;gap:var(--space-6) var(--space-18);min-height:var(--size-tap)}
+.lang-hint p{margin:0;padding:var(--space-8) 0}
+.lang-hint a{font-weight:var(--fw-bold);white-space:nowrap;text-underline-offset:var(--space-4);padding:var(--space-10) 0}
+.lang-hint button{display:grid;place-items:center;width:var(--size-tap);height:var(--size-tap);margin-left:auto;border:0;background:none;color:inherit;cursor:pointer;flex:none}
+.lang-hint .icon{width:var(--size-legend);height:var(--size-legend);color:currentColor}
+
 /* 通栏色带 */
 .band-full{width:100%;padding:var(--space-64) 0}
 .band-hero{background:var(--color-bg);border-bottom:var(--border-hair) solid var(--color-divider);padding:var(--space-48) 0 var(--space-64)}
@@ -128,6 +137,12 @@ a.feat:hover{transform:translateY(calc(-1 * var(--space-2)));border-color:var(--
 .cal-grid .b{background:var(--color-beta);box-shadow:var(--shadow-1)}
 .cal-grid .h0{background:var(--color-heat-0)}.cal-grid .h1{background:var(--color-heat-1)}.cal-grid .h2{background:var(--color-heat-2)}.cal-grid .h3{background:var(--color-heat-3)}.cal-grid .h4{background:var(--color-heat-4)}
 .cal-grid .x{visibility:hidden}
+/* 可以点的日历：格子不小于 24px，焦点描在格子外面，不和发布日的样式混在一起 */
+.cal-grid.is-links{grid-template-rows:repeat(7,var(--size-cell-tap))}
+.cal-grid.is-links span,.cal-grid.is-links a{width:var(--size-cell-tap);height:var(--size-cell-tap)}
+.cal-scroll:has(.is-links){padding:var(--space-4)}
+.cal-grid a:focus-visible{outline:var(--border-thick) solid var(--color-focus);outline-offset:var(--space-1)}
+.cal-grid a:hover{box-shadow:var(--shadow-2)}
 .heat.is-year .cal-grid{grid-template-rows:repeat(7,var(--size-cell-sm));gap:var(--space-2)}
 .heat.is-year .cal-grid span,.heat.is-year .cal-grid a{width:var(--size-cell-sm);height:var(--size-cell-sm)}
 .cal-grid .r{outline:var(--border-thin) solid var(--color-border);outline-offset:calc(-1 * var(--border-thin))}
@@ -187,7 +202,8 @@ a.feat:hover{transform:translateY(calc(-1 * var(--space-2)));border-color:var(--
 /* 可复制文本 */
 .copyable{display:inline-flex;align-items:center;gap:var(--space-6);max-width:100%}
 .copyable code{font:var(--fs-xs) var(--font-mono);color:var(--color-text-muted);overflow-wrap:anywhere}
-.copy-btn{display:none;border:var(--border-hair) solid var(--color-border-subtle);background:var(--color-surface);color:var(--color-text);border-radius:var(--radius-sm);padding:var(--space-4);cursor:pointer;flex:none}
+.copy-btn{position:relative;display:none;place-items:center;min-width:var(--space-28);min-height:var(--space-28);border:var(--border-hair) solid var(--color-border-subtle);background:var(--color-surface);color:var(--color-text);border-radius:var(--radius-sm);padding:var(--space-4);cursor:pointer;flex:none}
+.copy-btn.is-done:after{content:attr(data-done);position:absolute;bottom:calc(100% + var(--space-6));left:50%;transform:translateX(-50%);padding:var(--space-4) var(--space-8);border-radius:var(--radius-md);background:var(--color-text);color:var(--color-surface);font:var(--fw-bold) var(--fs-xs)/var(--lh-ui) var(--font-sans);white-space:nowrap;z-index:var(--z-sticky)}
 .copy-btn:hover{border-color:var(--color-border);background:var(--color-surface-subtle)}
 .js .copy-btn{display:inline-grid}
 .copy-btn .icon{width:var(--size-legend);height:var(--size-legend);grid-area:1/1}
@@ -240,7 +256,9 @@ a.feat:hover{transform:translateY(calc(-1 * var(--space-2)));border-color:var(--
 .field{display:grid;gap:var(--space-6);align-content:start}
 .field label{font-weight:var(--fw-bold);font-size:var(--fs-body-sm)}
 .field .hint{font-size:var(--fs-sm);color:var(--color-text-muted)}
-.field input[type=text],.field input[type=number],.field select,.field textarea{font:inherit;font-size:var(--fs-body-sm);color:var(--color-text);background:var(--color-surface);border:var(--border-hair) solid var(--color-border-subtle);border-radius:var(--radius-lg);padding:var(--space-10) var(--space-12);width:100%}
+.field input[type=text],.field input[type=number],.field select,.field textarea{font:inherit;font-size:var(--fs-body-sm);color:var(--color-text);background:var(--color-surface);border:var(--border-hair) solid var(--color-field-border);border-radius:var(--radius-lg);padding:var(--space-10) var(--space-12);width:100%}
+.field [aria-invalid=true]{border-color:var(--color-danger);border-width:var(--border-thin)}
+.field-err{font-size:var(--fs-sm);font-weight:var(--fw-bold);color:var(--color-callout-danger-title)}
 .field textarea{resize:vertical}
 .mono{font-family:var(--font-mono)!important;font-size:var(--fs-sm)!important}
 .field textarea.mono{min-height:var(--size-textarea)}
@@ -263,6 +281,10 @@ fieldset.field legend{font-weight:var(--fw-bold);font-size:var(--fs-body-sm);pad
 .linkish{background:none;border:0;padding:0;font:inherit;color:var(--color-accent-text);text-decoration:underline;cursor:pointer}
 .is-drag{outline:var(--border-thick) dashed var(--color-accent)!important}
 [hidden]{display:none!important}
+
+/* 全站共用的状态播报。平时只给读屏；复制失败时显示出来 */
+.live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.live.is-shown{position:fixed;left:50%;bottom:var(--space-24);transform:translateX(-50%);width:auto;height:auto;clip:auto;padding:var(--space-10) var(--space-18);border-radius:var(--radius-lg);background:var(--color-text);color:var(--color-surface);font-size:var(--fs-md);z-index:var(--z-skip)}
 
 /* 编号步骤、列表、目录 */
 .steps{list-style:none;counter-reset:step;margin:0;padding:0;display:grid;gap:var(--space-14);font-size:var(--fs-body-sm);line-height:var(--lh-body);max-width:var(--size-measure-prose)}
@@ -313,6 +335,9 @@ footer a:hover{color:var(--color-text)}
  .menu .gh-ico{min-height:var(--size-tap)}
 }
 @media (max-width:{{bp:sm}}){
+ .lang-hint .wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 var(--space-8);align-items:start}
+ .lang-hint p{padding:var(--space-10) 0 0}
+ .lang-hint a{grid-row:2;justify-self:start}
  .band-full,.sec{padding:var(--space-40) 0}
  .band-hero{padding:var(--space-32) 0 var(--space-40)}
  .top{gap:var(--space-8)}
@@ -335,6 +360,11 @@ footer a:hover{color:var(--color-text)}
  .nav-dl{padding:var(--space-6) var(--space-10);font-size:var(--fs-sm);white-space:nowrap}
  .files-table .acts{flex-wrap:wrap}
  .files-table thead{display:none}
- .files-table tr{display:grid;padding:var(--space-8) 0;border-bottom:var(--border-hair) solid var(--color-divider)}
+ .files-table tr{display:grid;padding:var(--space-12) var(--space-14);border-bottom:var(--border-hair) solid var(--color-divider)}
  .files-table td{border:0;padding:var(--space-2) 0}
+}
+
+/* Windows 高对比度模式会换掉底色：选中状态改用系统强调色描边，不然看不出选了哪个 */
+@media (forced-colors:active){
+ .chip[aria-pressed=true],.chip-r input:checked+span,.sc-tab[aria-current],.lang [aria-current],.toc a[aria-current],.seg-opt input:checked+span{outline:var(--border-thick) solid Highlight;outline-offset:calc(-1 * var(--border-thick))}
 }

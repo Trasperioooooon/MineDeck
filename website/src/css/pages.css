@@ -210,13 +210,13 @@
 .star-line{display:flex;flex-wrap:wrap;gap:var(--space-12);align-items:center;margin-top:var(--space-16)}
 .bars{display:flex;align-items:flex-end;gap:var(--space-6);padding:var(--space-16) var(--space-18);overflow-x:auto}
 .bar{display:flex;flex-direction:column;align-items:center;gap:var(--space-4);flex:1 0 auto;min-width:var(--size-ico)}
-.bar span{display:flex;align-items:flex-start;justify-content:center;width:100%;height:calc(var(--size-bar) * var(--h) + var(--space-2));background:var(--color-accent);border:var(--border-thin) solid var(--color-border);border-radius:var(--radius-xs) var(--radius-xs) 0 0}
-.bar b{font:var(--fs-xs)/var(--lh-none) var(--font-pixel);color:var(--color-text);padding-top:var(--space-2)}
+.bar span{display:block;width:100%;height:calc(var(--size-bar) * var(--h) + var(--space-2));background:var(--color-accent);border:var(--border-thin) solid var(--color-border);border-radius:var(--radius-xs) var(--radius-xs) 0 0}
+.bar b{font:var(--fs-sm)/var(--lh-none) var(--font-pixel);color:var(--color-text)}
 .bar small{font:var(--fs-xs) var(--font-mono);color:var(--color-text-muted)}
 
 /* 404 */
 .nf .anim-404{width:var(--size-hero-anim);margin:0 auto var(--space-10)}
-.nf-links{justify-content:center}
+.nf-links{justify-content:center;align-items:center;gap:var(--space-12) var(--space-20)}
 
 /* 手机上的提示：这是 Windows 程序。只在窄屏的触屏设备上出现，电脑上把窗口拖窄不受影响 */
 .on-phone{display:none;padding:var(--space-12) var(--space-14);margin-bottom:var(--space-14);font-size:var(--fs-md);gap:var(--space-10);background:var(--color-surface-sky)}
@@ -267,14 +267,14 @@
 
 /* 文档中心（宽屏三栏，正文净宽 >=720px，连续阅读段落限宽 40em） */
 .wrap-docs{max-width:var(--size-doc-container)}
-.doc-search{padding:var(--space-12) var(--space-16);position:relative;margin-bottom:var(--space-24)}
-.doc-search.is-compact{padding:var(--space-8) var(--space-10);margin-bottom:var(--space-12);border:var(--border-hair) solid var(--color-border-subtle);border-radius:var(--radius-lg);background:var(--color-surface-subtle)}
+.doc-search{border-color:var(--color-field-border);padding:var(--space-12) var(--space-16);position:relative;margin-bottom:var(--space-24)}
+.doc-search.is-compact{padding:var(--space-8) var(--space-10);margin-bottom:var(--space-12);border:var(--border-hair) solid var(--color-field-border);border-radius:var(--radius-lg);background:var(--color-surface-subtle)}
 .doc-search-row{display:flex;align-items:center;gap:var(--space-8)}
 .doc-search-ico .icon{width:var(--size-btn-ico);height:var(--size-btn-ico);color:var(--color-text-muted)}
 .doc-search-in{flex:1;min-width:0;border:0;background:transparent;color:var(--color-text);font:var(--fs-body)/var(--lh-ui) var(--font-sans);padding:var(--space-2) 0}
 .doc-search.is-compact .doc-search-in{font-size:var(--fs-md)}
 .doc-search-in:focus{outline:none}
-.doc-search:focus-within{outline:var(--border-thick) solid var(--color-accent);outline-offset:var(--space-2)}
+.doc-search:focus-within{outline:var(--border-thick) solid var(--color-focus);outline-offset:var(--space-2)}
 .doc-search-in::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .doc-search-clear{border:var(--border-hair) solid var(--color-border);background:var(--color-surface-muted);color:var(--color-text);border-radius:var(--radius-pill);width:var(--space-22);height:var(--space-22);line-height:var(--lh-none);cursor:pointer;flex:none}
 .doc-kbd{font:var(--fs-xs)/var(--lh-none) var(--font-mono);color:var(--color-text-muted);background:var(--color-surface-muted);border:var(--border-hair) solid var(--color-divider);border-radius:var(--radius-sm);padding:var(--space-4) var(--space-6);white-space:nowrap}
@@ -384,7 +384,8 @@
 .doc-prose th{white-space:nowrap}
 .doc-prose td:first-child{min-width:5em}
 .doc-prose thead th{background:var(--color-surface-subtle);border-bottom:var(--border-thin) solid var(--color-divider);font-weight:var(--fw-bold)}
-.ui-btn{background:var(--color-surface-subtle);border:var(--border-hair) solid var(--color-border-subtle);border-bottom-width:var(--border-thin);border-radius:var(--radius-sm);padding:var(--space-1) var(--space-6);font-weight:var(--fw-bold)}
+/* 界面上的按钮和菜单名：正文里已经写了「」，只加粗，不再套方框 */
+.ui-btn{font-weight:var(--fw-medium)}
 
 .callout{margin:var(--space-24) 0;padding:var(--space-14) var(--space-18);border:var(--border-hair) solid var(--color-callout-info-edge);border-left:var(--border-accent) solid var(--color-callout-info-border);border-radius:var(--radius-lg);background:var(--color-callout-info-bg)}
 .callout-note,.callout-tip{background:var(--color-callout-info-bg);border-color:var(--color-callout-info-edge);border-left-color:var(--color-callout-info-border)}

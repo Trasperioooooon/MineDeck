@@ -21,5 +21,22 @@
       apply(t);
     });
   });
+  // 日历或外来链接指到被筛掉的版本：先切回「全部」，不然点了没有反应
+  function reveal() {
+    var id; try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
+    var target = id && document.getElementById(id);
+    var entry = target && target.closest('.entry');
+    if (!entry || !entry.classList.contains('is-hidden')) return;
+    try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+    apply('all');
+    target.scrollIntoView();
+  }
   apply(current());
+  reveal();
+  window.addEventListener('hashchange', reveal);
+  // 点的就是当前锚点时不会有 hashchange
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (a && a.getAttribute('href') === location.hash) reveal();
+  });
 })();

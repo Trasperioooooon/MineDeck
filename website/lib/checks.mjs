@@ -1,6 +1,7 @@
 // 构建检查（ARCH.md 第 9 节）：扫描 dist，确保自动加载的资源只走同源相对地址或允许名单，防止第三方资源和国外 CDN 漏到浏览器运行时。
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { unmarkedZh } from './lang-mark.mjs';
 
 const CDN = /fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com/;
 
@@ -202,6 +203,13 @@ export function checkDist(out) {
           problems.push(`${rel}: 页面里出现了“${bad}”`);
         }
       }
+      let prevLevel = 0;
+      for (const m of noScript.matchAll(/<h([1-6])\b/gi)) {
+        const level = Number(m[1]);
+        if (prevLevel && level > prevLevel + 1) problems.push(`${rel}: 标题从 h${prevLevel} 跳到 h${level}`);
+        prevLevel = level;
+      }
+      if (rel.startsWith('en/')) for (const t of unmarkedZh(s).slice(0, 3)) problems.push(`${rel}: 英文页里的中文没有标语言：${t}`);
       for (const m of noScript.matchAll(/<a\b([^>]*)>/gi)) {
         const href = getAttr(m[1], 'href');
         if (href && /^https?:\/\/([\w-]+\.)?github(usercontent)?\.com/i.test(href) && !/\bdata-ext\b/.test(m[1])) {

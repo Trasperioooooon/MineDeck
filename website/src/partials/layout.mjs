@@ -9,7 +9,7 @@ function head(ctx, title, desc) {
   const alt = (lang, hreflang) => `<link rel="alternate" hreflang="${hreflang}" href="${abs(page.urls[lang])}"${page.lang !== lang ? ` data-local="${ctx.link(page.urls[lang])}"` : ''}>`;
   const scripts = ['core.js', ...page.scripts].map((s) => `<script src="${a(s)}" defer></script>`).join('\n');
   return `<!DOCTYPE html>
-<html lang="${L.lang}" data-lang="${page.lang}">
+<html lang="${L.lang}" data-lang="${page.lang}"${ctx.cjkLite ? ' data-cjk="lite"' : ''}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -26,9 +26,9 @@ ${alt('en', 'en')}
 <link rel="icon" type="image/png" href="${a('logo-144.png')}">
 <link rel="apple-touch-icon" href="${a('logo-144.png')}">
 ${ctx.preview ? '' : `<link rel="preload" href="${a('pixel.woff2')}" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="${a('geist.woff2')}" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="${a('noto.woff2')}" as="font" type="font/woff2" crossorigin>`}
-<script>(function(){var d=document.documentElement;d.classList.add('js');try{var t=localStorage.getItem('md-theme');if(t==='light'||t==='dark')d.setAttribute('data-theme',t)}catch(e){}})()</script>
+<link rel="preload" href="${a('geist.woff2')}" as="font" type="font/woff2" crossorigin>${page.lang === 'en' ? '' : `
+<link rel="preload" href="${a('noto.woff2')}" as="font" type="font/woff2" crossorigin>`}`}
+<script>(function(){var d=document.documentElement;d.classList.add('js');try{var t=localStorage.getItem('md-theme');if(t==='light'||t==='dark')d.setAttribute('data-theme',t)${page.lang === 'zh' && !page.noAlt ? ";if(!localStorage.getItem('md-lang')&&!localStorage.getItem('md-lang-hint')&&!/^zh/i.test(navigator.language||'zh'))d.classList.add('ask-en')" : ''}}catch(e){}})()</script>
 <link rel="stylesheet" href="${a('style.css')}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="MineDeck">
@@ -54,5 +54,6 @@ export function layout(ctx, { title, desc, main, mainClass = '', fullBleed = fal
 <main id="main"${cls ? ` class="${cls}"` : ''}>
 ${main}
 </main>
+<div id="md-live" class="live" role="status" data-ok="${esc(ctx.L.copied)}" data-fail="${esc(ctx.L.copyFail)}"></div>
 ` + footer(ctx);
 }

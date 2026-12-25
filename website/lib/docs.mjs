@@ -120,7 +120,7 @@ function collectSitePaths(here, docs, aliasIndex) {
   return paths;
 }
 
-export function loadDocsModel({ here, repoRoot, emit, tzHours = 8, log = () => {} }) {
+export function loadDocsModel({ here, repoRoot, emit, emitImage = (abs, logical, buf) => (emit(logical, buf), logical), tzHours = 8, log = () => {} }) {
   const docsDir = join(here, 'docs-content');
   const metaPath = join(docsDir, '_meta.json');
   const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
@@ -246,10 +246,10 @@ export function loadDocsModel({ here, repoRoot, emit, tzHours = 8, log = () => {
       const buf = readFileSync(abs);
       const ext = extname(abs).toLowerCase();
       const relDocs = relative(docsDir, abs).replace(/\\/g, '/');
-      const logical = relDocs.startsWith('..')
+      const name = relDocs.startsWith('..')
         ? `docs/${relative(resolve(repoRoot, 'docs/images'), abs).replace(/\\/g, '/')}`
         : `docs/${relDocs}`;
-      emit(logical, buf);
+      const logical = emitImage(abs, name, buf);
       const dims = readImageSize(buf, ext);
       imgMeta.set(abs, { logical, ...dims });
     }
@@ -376,6 +376,7 @@ export function loadDocsModel({ here, repoRoot, emit, tzHours = 8, log = () => {
         caution: icon('alert', { cls: '' }),
       };
       return renderParsedDoc(doc.parsed, {
+        showPending: ctx.preview,
         copyIcon,
         doneIcon,
         copyLabel: L.copy,

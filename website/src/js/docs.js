@@ -260,20 +260,21 @@
 
   function highlightHtml(text, query, terms) {
     var s = String(text || '');
-    var keys = [query.trim()].concat(terms || []).filter(function (k) { return k && k.length >= 1; });
+    var keys = [query.trim()].concat(terms || []).filter(function (k) { return k && !/^[a-z0-9]$/i.test(k); });
     keys.sort(function (a, b) { return b.length - a.length; });
     var unique = [];
     keys.forEach(function (k) {
       var low = k.toLowerCase();
       if (!unique.some(function (u) { return u.toLowerCase() === low; })) unique.push(k);
     });
-    if (!unique.length) return esc(s);
-    var re = new RegExp('(' + unique.map(escRe).join('|') + ')', 'gi');
-    var first = s.search(re);
+    // 只搜了单个字母时没有要标亮的词，摘要照样截短
+    var re = unique.length ? new RegExp('(' + unique.map(escRe).join('|') + ')', 'gi') : null;
+    var first = re ? s.search(re) : -1;
     if (s.length > 120) {
       var start = first > 24 ? first - 24 : 0;
       s = (start > 0 ? '…' : '') + s.slice(start, start + 115) + (start + 115 < s.length ? '…' : '');
     }
+    if (!re) return esc(s);
     var out = '', last = 0, m;
     re.lastIndex = 0;
     while ((m = re.exec(s))) {

@@ -19,7 +19,7 @@
     var verSel = form.elements.version;
     var ch = verSel && verSel.selectedOptions && verSel.selectedOptions[0] ? verSel.selectedOptions[0].getAttribute('data-channel') : null;
     return {
-      kind: kind, title: v('title'), version: v('version'), channel: ch,
+      kind: kind, title: v('title'), version: v('version') === 'unsure' ? '' : v('version'), versionChosen: !!v('version'), channel: ch,
       os: v('os'), osBuild: v('osBuild'), memoryGB: v('memoryGB') ? +v('memoryGB') : null,
       core: v('core'), mcVersion: v('mcVersion'), coreVersion: v('coreVersion'), modpack: v('modpack'),
       areas: areas, ai: areas.indexOf('ai') >= 0 ? v('ai') : '', caseId: v('caseId'),
