@@ -68,27 +68,65 @@ func (idx jarFileIndex) readText(name string) (string, bool) {
 	return strings.TrimPrefix(string(b), "\xef\xbb\xbf"), true
 }
 
+// modInfo 按目标加载器取模组身份和依赖，分类时仍看整个 jar，避免丢掉另一份声明中的客户端线索。
+func (idx jarFileIndex) modInfo(loader, fileName string, size int64) (identity, clues modinfo.Mod) {
+	fabric := idx.files["fabric.mod.json"]
+	forge := idx.files["META-INF/mods.toml"]
+	neo := idx.files["META-INF/neoforge.mods.toml"]
+	var desc *zip.File
+	switch loader {
+	case "fabric":
+		desc = fabric
+	case "forge":
+		desc = forge
+	case "neoforge":
+		desc = neo
+		if desc == nil {
+			desc = forge
+		}
+	}
+	if desc == nil {
+		// 没有对应声明时仍按原规则识别，供复查提示装错加载器。
+		all := modinfo.FromZip(idx.list, fileName, size)
+		return all, all
+	}
+	files := []*zip.File{desc}
+	if mf := idx.files["META-INF/MANIFEST.MF"]; mf != nil {
+		files = append(files, mf)
+	}
+	identity = modinfo.FromZip(files, fileName, size)
+	for _, other := range []*zip.File{fabric, forge, neo} {
+		if other != nil && other != desc {
+			return identity, modinfo.FromZip(idx.list, fileName, size)
+		}
+	}
+	return identity, identity
+}
+
 // parseJar 读一个 jar 的声明：模组描述交给 modinfo，这里补上老式 coremod、mixin 配置的内容和 jar 里套的 jar。
-func parseJar(list []*zip.File, fileName, relPath string, size int64, depth int) (ModMetadata, jarFileIndex) {
+func (opts AnalyzeOptions) parseJar(list []*zip.File, fileName, relPath string, size int64, depth int) (ModMetadata, ScanSignals) {
 	idx := indexZipFiles(list)
-	mi := modinfo.FromZip(list, fileName, size)
-	// 模组页看的那几项，加上模组页不看、分类要看的 Extra*（mods.toml 旁边那份 fabric.mod.json、quilt.mod.json 里的）
-	env := mi.Env
+	mi, clues := idx.modInfo(opts.Loader, fileName, size)
+	env := clues.Env
 	if env == "" {
-		env = mi.ExtraEnv
+		env = clues.ExtraEnv
 	}
 	m := ModMetadata{
 		File: fileName, RelPath: relPath, Size: size, Disabled: mi.Disabled,
-		Loader: mi.Loader, ID: mi.ID, Name: mi.Name, Version: mi.Version, Env: strings.ToLower(strings.TrimSpace(env)),
-		ClientSideOnly: mi.ClientSideOnly, DisplayTest: mi.DisplayTest,
-		Also: append([]string(nil), mi.Also...), Deps: append(append([]Dep(nil), mi.Deps...), mi.ExtraDeps...), Entrypoints: mi.Entrypoints,
-		Mixins: append([]string(nil), mi.Mixins...),
-		Err:    mi.Err,
+		Loader: mi.Loader, ID: mi.ID, Name: mi.Name, Version: mi.Version, Err: mi.Err,
+		Also: append([]string(nil), mi.Also...),
+		Deps: append(append([]Dep(nil), mi.Deps...), mi.ExtraDeps...),
+
+		Env:            strings.ToLower(strings.TrimSpace(env)),
+		ClientSideOnly: clues.ClientSideOnly,
+		DisplayTest:    clues.DisplayTest,
+		Entrypoints:    clues.Entrypoints,
+		Mixins:         append([]string(nil), clues.Mixins...),
 	}
 	for _, a := range mi.ExtraAlso {
 		m.Also = appendUnique(m.Also, a)
 	}
-	for _, c := range mi.ExtraMixins {
+	for _, c := range clues.ExtraMixins {
 		m.Mixins = appendUnique(m.Mixins, c)
 	}
 	manifest, _ := idx.readText("META-INF/MANIFEST.MF")
@@ -146,15 +184,30 @@ func parseJar(list []*zip.File, fileName, relPath string, size int64, depth int)
 			continue
 		}
 		mc := parseMixinConfigJSON(clean, raw)
-		if env := mi.MixinEnv[clean]; env != "" && mc.Env == "" {
+		if env := clues.MixinEnv[clean]; env != "" && mc.Env == "" {
 			mc.Env = env
 		}
 		m.MixinConfigs = append(m.MixinConfigs, mc)
 	}
 	if depth < maxNestedDepth {
-		parseNestedJars(&m, idx, depth)
+		opts.parseNestedJars(&m, idx, depth)
 	}
-	return m, idx
+	sig := scanJarSignals(idx, m)
+	// 有的模组同时支持新旧 Forge。旧版可能只有 @Mod(modid=...)，有旧版声明才排除新版的依赖。
+	if opts.LegacyForge && mi.Loader != "unknown" && mi.Loader != "plugin" {
+		legacy := ModMetadata{ID: sig.legacyModID}
+		if s, ok := idx.readText("mcmod.info"); ok {
+			parseMcmodInfo(&legacy, s)
+		}
+		if legacy.ID != "" {
+			m.ID, m.Name, m.Version = legacy.ID, legacy.Name, legacy.Version
+			m.Deps, m.Loader, m.Err = nil, "forge", ""
+			if m.Version == "" {
+				m.Version = implVersion
+			}
+		}
+	}
+	return m, sig
 }
 
 func fallbackModID(specTitle, fileName string) string {
@@ -205,7 +258,7 @@ func parseMixinConfigJSON(path, src string) MixinConfig {
 }
 
 // parseNestedJars 读 jar 里套的 jar（层数、个数、大小都有上限），要点记进 NestedJars，模组 ID 记进 Also。
-func parseNestedJars(m *ModMetadata, idx jarFileIndex, depth int) {
+func (opts AnalyzeOptions) parseNestedJars(m *ModMetadata, idx jarFileIndex, depth int) {
 	var nestedPaths []string
 	seen := map[string]bool{}
 	addPath := func(p string) {
@@ -239,10 +292,7 @@ func parseNestedJars(m *ModMetadata, idx jarFileIndex, depth int) {
 		}
 		if strings.HasPrefix(lower, "meta-inf/jarjar/") || strings.HasPrefix(lower, "meta-inf/jars/") ||
 			strings.HasPrefix(lower, "meta-inf/core/") || lower == "mod.jar" || (hasModLocator && !strings.Contains(lower, "/")) {
-			base := strings.ToLower(filepath.Base(lower))
-			if base == "fabric-mixin.jar" || strings.HasPrefix(base, "mixinextras-") { // 套着的 Mixin 库本身不算模组
-				continue
-			}
+			// 内嵌库也可能声明模组 ID 和 provides，是否提供前置以描述文件为准。
 			addPath(f.Name)
 		}
 	}
@@ -262,8 +312,7 @@ func parseNestedJars(m *ModMetadata, idx jarFileIndex, depth int) {
 		if err != nil {
 			continue
 		}
-		nm, nIdx := parseJar(nzr.File, filepath.Base(np), np, int64(len(b)), depth+1)
-		nSig := scanJarSignals(nIdx, nm)
+		nm, nSig := opts.parseJar(nzr.File, filepath.Base(np), np, int64(len(b)), depth+1)
 		m.NestedJars = append(m.NestedJars, JarJarEntry{
 			Path: np, ModID: nm.ID, Also: nm.Also, Loader: nm.Loader, Env: nm.Env,
 			HasServerData:            len(nSig.ServerDataDirs) > 0,

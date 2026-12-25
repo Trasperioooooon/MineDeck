@@ -14,6 +14,8 @@ import * as router from "../../core/router.js";
 import { createCopyButton } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
 import { attachVScroll } from "../../kit/scroll.js";
+import { candidatePicker, openLocalArchive, pickClient, takeConversion } from "../../parts/clientpack.js";
+import { createSelect, openMenu } from "../../kit/menu.js";
 import { createSeg } from "../../kit/seg.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
@@ -57,11 +59,13 @@ function sameList(a, b) {
 const defaultOpts = () => ({ stripResourcePacks: true, stripShaders: true, promoteWorld: true });
 
 function sameOpts(a, b) {
-  return !!a && !!b && a.stripResourcePacks === b.stripResourcePacks && a.stripShaders === b.stripShaders && a.promoteWorld === b.promoteWorld;
+  return !!a && !!b && a.stripResourcePacks === b.stripResourcePacks && a.stripShaders === b.stripShaders && a.promoteWorld === b.promoteWorld && (a.world || "") === (b.world || "");
 }
 
 export function mountServerPack(ctx) {
+  const incoming = takeConversion();
   const st = {
+    fromImport: !!incoming,
     step: 0,
     local: appInfo.value?.local !== false,
     canManage: appInfo.value ? (appInfo.value.canManage ?? appInfo.value.local) !== false : true,
@@ -83,6 +87,7 @@ export function mountServerPack(ctx) {
     err: null, // 这一页要说的报错：{ text: 一句中文结论, raw: 原文（进「复制报错信息」）}（errSummary）
   };
   let destroyed = false;
+  let analyzeCandidate = null;
   let stopPoll = null;
   let stepCleanup = [];
   let msgEl = null;
@@ -125,6 +130,7 @@ export function mountServerPack(ctx) {
   const showErr = (what, e) => { const er = errSummary(what, e); setMsg(er.text, er.raw); };
 
   function cleanStep() {
+    analyzeCandidate = null;
     for (const fn of stepCleanup) {
       try { fn(); } catch { /* ignore */ }
     }
@@ -200,6 +206,7 @@ export function mountServerPack(ctx) {
   // 后端这时还没有这一次的记录（可能还留着上一次的）。会话里已经没有的文件名丢掉，不然验证、生成会被拒。
   function restorePlan() {
     const v = st.view;
+    st.opts = defaultsFor(v);
     const rec = latestRecord(v);
     const saved = readPlan();
     const p = v.busy ? saved || (rec && planFrom(rec)) : (rec && planFrom(rec)) || saved;
@@ -211,10 +218,24 @@ export function mountServerPack(ctx) {
 
   // 新的一次转换建好了才丢掉上一次的：新来源被拒（没有 mods、原版包、已经是服务端包）时上一次的照旧能用。后端也只留最近两次。
   function adopt(sid) {
+    st.fromImport = false;
     const old = st.sid;
     forget();
     remember(sid);
     if (old && old !== sid) ctx.api.post(`/api/toolbox/serverpack/${encodeURIComponent(old)}/discard`, {}, { keepalive: true }).catch(() => {});
+  }
+
+  function defaultsFor(v) {
+    const client = ["folder", "client"].includes(v?.info?.format);
+    return { ...defaultOpts(), promoteWorld: !client && (v?.scan?.worlds || []).length <= 1 };
+  }
+
+  async function acceptSource(res) {
+    if (destroyed) return;
+    adopt(res.session);
+    if (res.taskId) watchTask(res.taskId, "analyze");
+    else await loadView();
+    renderStep();
   }
 
   function watchTask(taskId, what) {
@@ -246,6 +267,7 @@ export function mountServerPack(ctx) {
         } else if (!snap.error) {
           // 分析做完（含信任站点后的重新分析）：上一次的产物作废了，同 forget 的口径，「已保存」不留着、EULA 要重新同意
           st.eula = false;
+          if (v) st.opts = defaultsFor(v);
           st.savedPath = "";
         }
         st.trustPrev = null;
@@ -258,6 +280,7 @@ export function mountServerPack(ctx) {
           : errSummary(what === "build" ? "生成服务端包失败" : what === "verify" ? "开服验证没能完成" : "分析整合包失败", taskErr(snap));
       }
       renderStep();
+      if (what === "build" && st.fromImport && !snap.error && !snap.cancelled && v?.build && matches(v.build)) await importNow();
     }, POLL_MS);
   }
 
@@ -360,9 +383,7 @@ export function mountServerPack(ctx) {
       });
       if (destroyed) return;
       st.uploading = false;
-      adopt(res.session);
-      watchTask(res.taskId, "analyze");
-      renderStep();
+      await acceptSource(res);
     } catch (e) {
       st.uploading = false;
       if (isLeft(e)) return;
@@ -371,18 +392,13 @@ export function mountServerPack(ctx) {
     }
   }
 
-  async function pickFolder() {
+  async function analyzeFolder(path) {
     if (busy()) return;
     if (!st.local) return;
     try {
-      const res = await ctx.api.post("/api/pickdir", { title: "选择客户端的游戏文件夹（.minecraft 或版本文件夹）" });
-      if (!res || !res.path || destroyed) return;
+      if (!path || destroyed) return;
       st.err = null;
-      const r = await ctx.api.post("/api/toolbox/serverpack/analyze", { source: "folder", path: res.path });
-      if (destroyed) return;
-      adopt(r.session);
-      watchTask(r.taskId, "analyze");
-      renderStep();
+      await acceptSource(await ctx.api.post("/api/toolbox/serverpack/analyze", { source: "folder", path }));
     } catch (e) {
       if (isLeft(e)) return;
       st.err = errSummary("读取游戏文件夹失败", e);
@@ -408,7 +424,7 @@ export function mountServerPack(ctx) {
       type: "button",
       class: "tb-drop tb-spdrop" + (off ? " is-off" : ""),
       disabled: off,
-      "data-tip": "支持 Modrinth（.mrpack）与 CurseForge（.zip）整合包，最大 4 GB",
+      "data-tip": "支持 PCL、HMCL 客户端 ZIP、MCBBS、Modrinth、CurseForge，最大 4 GB",
       onclick: () => { if (!busy()) fileInp.click(); },
       ondragover: e => { if (busy()) return; e.preventDefault(); drop.classList.add("is-drag"); },
       ondragleave: () => drop.classList.remove("is-drag"),
@@ -425,13 +441,19 @@ export function mountServerPack(ctx) {
       class: "tb-drop tb-spdrop" + (st.local && !off ? "" : " is-off"),
       disabled: off,
       "data-tip": st.local ? "选择客户端的游戏文件夹（.minecraft 或启动器的版本文件夹），只读取、不改动" : LAN_TIP(),
-      onclick: () => pickFolder(),
+      onclick: e => pickClient(ctx.api, e.currentTarget, false, analyzeFolder),
     }, ico("folder"), h("span", { text: "选择客户端游戏文件夹" }));
     if (folderBtn && !st.local) setHold(folderBtn, LAN_TIP());
 
     const left = h("div", { class: "tb-col" },
       h("h3", { class: "tb-col-hd", text: "来源" }),
       drop, folderBtn, fileInp,
+      folderBtn && st.local ? h("div", { class: "imp-client-actions" },
+        h("button", { type: "button", class: "tb-tbtn", text: "从启动器中查找", disabled: off,
+          onclick: e => pickClient(ctx.api, e.currentTarget, true, analyzeFolder) }),
+        h("button", { type: "button", class: "tb-tbtn", text: "本机文件路径", disabled: off,
+          "data-tip": "直接读取本机整合包，适合超过 4 GB 的文件", onclick: () => openLocalArchive(ctx.api, acceptSource) }),
+      ) : null,
     );
     if (st.err) {
       left.append(h("div", { class: "tb-wrow is-err", role: "alert" }, ico("warn"), h("span", { text: st.err.text }), h("span", { class: "tb-sp" }), copyErr(st.err.raw)));
@@ -444,6 +466,23 @@ export function mountServerPack(ctx) {
           h("span", { class: "tb-col-cnt tb-spup-pct", text: `${st.upPct}%` }))));
     } else if (st.taskId && st.taskWhat === "analyze") {
       right.append(progBlock(), logBlock(st.snap?.log || []));
+    } else if (st.view?.state === "select") {
+      right.firstElementChild.textContent = "选择游戏版本";
+      const sid = st.sid;
+      let active = true;
+      stepCleanup.push(() => { active = false; });
+      right.append(candidatePicker(ctx.api, st.view, async choice => {
+        if (busy() || sid !== st.sid) return;
+        const res = await ctx.api.post("/api/toolbox/serverpack/" + encodeURIComponent(sid) + "/select", choice);
+        if (destroyed || sid !== st.sid) return;
+        watchTask(res.taskId, "analyze");
+        renderStep();
+      }, action => {
+        if (active && !destroyed && sid === st.sid) {
+          analyzeCandidate = action;
+          syncNav();
+        }
+      }));
     } else if (st.view && st.view.state === "ready") {
       right.append(coverBlock(), h("div", { class: "tb-rnone", text: "已分析完成，可进行下一步" }));
     } else {
@@ -457,15 +496,18 @@ export function mountServerPack(ctx) {
     const info = st.view?.info || {};
     const core = info.core || "forge";
     const sub = [`Minecraft ${info.mc || ""}`, `${CORE_NAME[core] || core} ${info.loader || ""}`.trim(),
-      info.format === "folder" ? "客户端游戏文件夹" : info.format === "curseforge" ? "CurseForge 整合包" : "Modrinth 整合包"];
+      info.launcher || ({ folder: "客户端游戏文件夹", client: "客户端整包", curseforge: "CurseForge 整合包", mrpack: "Modrinth 整合包", mcbbs: "MCBBS 整合包", hmcl: "HMCL 整合包", "hmcl-server": "HMCL 更新包" })[info.format] || "整合包"];
     return h("div", { class: "tb-mcov", "data-cover": core },
       h("span", { class: "tb-mcov-av", html: coreSvg(core, 32) }),
       h("div", { class: "tb-mcov-tt" },
         h("div", { class: "tb-mcov-nm" },
           h("span", { class: "tb-mcov-nm-t", text: info.name || "整合包" }),
           info.version ? h("span", { class: "tb-mcov-v", text: info.version }) : null),
-        h("div", { class: "tb-mcov-sb", text: sub.join(" · ") }),
+        h("div", { class: "tb-mcov-sb", text: sub.join(" · "), "data-tip": (info.evidence || []).join("\n") }),
       ),
+      st.view?.skipped?.length ? h("button", { type: "button", class: "tb-tbtn", text: "已忽略的文件",
+        onclick: e => openMenu(e.currentTarget, st.view.skipped.map(label => ({ label, tip: label })), { label: "已忽略的文件" }),
+      }) : null,
     );
   }
 
@@ -499,6 +541,7 @@ export function mountServerPack(ctx) {
             tag.hidden = !Object.prototype.hasOwnProperty.call(st.choices, m.file);
             paintCnt();
             savePlan();
+            refreshChecks();
           },
         });
         stepCleanup.push(() => sw.destroy && sw.destroy());
@@ -535,6 +578,37 @@ export function mountServerPack(ctx) {
     msgEl = h("span", { class: "tb-msg" });
     const miss = (v.missing || []).filter(m => !m.client);
     const warns = Array.isArray(v.warnings) ? v.warnings : []; // 分类的提醒：留下的模组缺前置、前置被判成只在客户端用、有没加保护的客户端引用
+    const checkEl = h("button", { type: "button", class: "tb-tbtn", hidden: true });
+    function paintChecks(items) {
+      checkEl.hidden = !items.length;
+      checkEl.classList.toggle("tb-spwarn", !!items.length);
+      checkEl.replaceChildren(ico("warn"), items.length + " 条提醒");
+      setTip(checkEl, items.map(w => w.message).join("\n"));
+      checkEl.onclick = () => openMenu(checkEl, items.map(w => ({
+        label: w.message, tip: w.message, onSelect: () => {
+          const row = [...panel.querySelectorAll(".tb-sprow")].find(r => r.dataset.file === w.file);
+          row?.scrollIntoView({ block: "nearest" });
+          row?.querySelector("button")?.focus({ preventScroll: true });
+        },
+      })), { label: "模组提醒" });
+    }
+    paintChecks(warns);
+    let checkTimer, checkSeq = 0;
+    function refreshChecks() {
+      if (!v.canCheck) return;
+      clearTimeout(checkTimer);
+      const seq = ++checkSeq;
+      checkTimer = setTimeout(async () => {
+        try {
+          const checks = await ctx.api.post("/api/toolbox/serverpack/" + encodeURIComponent(v.id) + "/check", planBody());
+          if (seq === checkSeq && !destroyed) paintChecks(checks || []);
+        } catch (err) {
+          if (!isLeft(err) && seq === checkSeq) setMsg("无法核对模组依赖");
+        }
+      }, 150);
+    }
+    stepCleanup.push(() => { clearTimeout(checkTimer); checkSeq++; });
+    if (Object.keys(st.choices).length) refreshChecks();
     const hosts = Array.isArray(v.pendingHosts) ? v.pendingHosts : [];
     let trustBtn = null;
     if (hosts.length) {
@@ -548,10 +622,22 @@ export function mountServerPack(ctx) {
       }, ico("shield"), "信任并重新下载");
       if (!st.canManage) setHold(trustBtn, LAN_TIP());
     }
+    const worlds = sc.worlds || [];
+    const world = worlds.length && (worlds.length > 1 || ["client", "folder"].includes(v.info?.format)) ? createSelect({
+      label: "服务器世界",
+      value: st.opts.promoteWorld ? st.opts.world || worlds[0].dir : "",
+      options: [["", "新建世界"], ...worlds.map(w => [w.dir, w.dir])],
+      onChange: value => {
+        st.opts.promoteWorld = !!value;
+        st.opts.world = value;
+        savePlan();
+      },
+    }) : null;
+    if (world) stepCleanup.push(() => world.close());
     const strip = h("div", { class: "tb-strip tb-spopts" },
       optSw("stripResourcePacks", "去除纯资源包", `纯资源包 ${rpOff} 个将被去除；带服务端数据（data/）的资源包保留`),
       optSw("stripShaders", "去除光影", `光影包 ${(sc.shaders || []).length} 个`),
-      optSw("promoteWorld", "存档提为世界", (sc.worlds || []).length
+      world ? world.el : optSw("promoteWorld", "存档提为世界", (sc.worlds || []).length
         ? `将 saves 中的存档（${sc.worlds.map(w => w.dir).join("、")}）作为服务端世界，去除单机玩家数据`
         : "整合包中没有自带存档"),
       h("span", { class: "tb-sp" }),
@@ -559,13 +645,31 @@ export function mountServerPack(ctx) {
         class: "tb-spwarn",
         "data-tip": miss.map(m => `${m.path}：${m.reason}`).join("\n"),
       }, ico("warn"), `${miss.length} 个文件未能下载`) : null,
-      warns.length ? h("span", { class: "tb-spwarn", "data-tip": warns.map(w => w.message).join("\n") }, ico("warn"), `${warns.length} 条提醒`) : null,
+      checkEl,
       trustBtn,
+      st.local && !env.isLinux && miss.some(m => m.verifiable) ? h("button", {
+        type: "button", class: "tb-tbtn", text: "本地补齐", "data-tip": "仅匹配同名且校验值一致的模组，重新分析后需再次确认分类",
+        onclick: supplement,
+      }) : null,
       v.prevDisabled ? h("span", { class: "tb-env", text: `原本已禁用 ${v.prevDisabled} 个`, "data-tip": "整合包中原本就禁用的模组，保持禁用" }) : null,
       msgEl,
     );
     panel.append(coverBlock(), ...cols, strip);
     panelHost.replaceChildren(panel);
+  }
+
+  async function supplement() {
+    if (busy() || !st.local) return;
+    try {
+      const pick = await ctx.api.post("/api/pickdir", { title: "选择同版本客户端的 mods 文件夹" });
+      if (!pick?.path || destroyed) return;
+      const res = await ctx.api.post("/api/toolbox/serverpack/" + encodeURIComponent(st.sid) + "/supplement", { dir: pick.path });
+      if (destroyed) return;
+      st.trustPrev = st.choices;
+      st.choices = {};
+      watchTask(res.taskId, "analyze");
+      toStep(0);
+    } catch (e) { if (!isLeft(e)) showErr("补齐模组失败", e); }
   }
 
   async function trustHosts(hosts) {
@@ -699,7 +803,7 @@ export function mountServerPack(ctx) {
       class: "tb-tbtn",
       text: "跳过验证",
       "data-tip": "不进行开服验证，直接生成服务端包",
-      onclick: () => { if (!busy()) toStep(3); },
+      onclick: () => { if (!busy()) proceedToBuild(); },
     });
     const strip = h("div", { class: "tb-strip" }, msgEl, h("span", { class: "tb-sp" }), running ? null : skip);
     panel.append(left, right, strip);
@@ -717,6 +821,14 @@ export function mountServerPack(ctx) {
   }
 
   // ---------- 第 4 步：生成 ----------
+
+  function proceedToBuild() {
+    toStep(3);
+    if (st.fromImport) {
+      if (st.view?.build && matches(st.view.build)) importNow();
+      else startBuild();
+    }
+  }
 
   async function startBuild() {
     try {
@@ -862,7 +974,10 @@ export function mountServerPack(ctx) {
     }
     navNext.disabled = false;
     if (st.step === 0) {
-      if (!v || v.state !== "ready") why = "请先选择整合包";
+      if (v?.state === "select") {
+        label = "分析此版本";
+        if (!analyzeCandidate) why = "请选择游戏版本";
+      } else if (!v || v.state !== "ready") why = "请先选择整合包";
     } else if (st.step === 2) {
       if (!verified()) {
         label = "开始验证";
@@ -905,7 +1020,7 @@ export function mountServerPack(ctx) {
   function handleBack() {
     if (st.taskId) return;
     if (st.step === 0) {
-      router.go("/toolbox");
+      router.go(st.fromImport ? "/import/modpack" : "/toolbox");
       return;
     }
     toStep(st.step - 1);
@@ -915,12 +1030,13 @@ export function mountServerPack(ctx) {
     if (busy()) return;
     const v = st.view;
     if (st.step === 0) {
-      if (v && v.state === "ready") toStep(1);
+      if (v?.state === "select") analyzeCandidate?.();
+      else if (v && v.state === "ready") toStep(1);
       return;
     }
     if (st.step === 1) { toStep(2); return; }
     if (st.step === 2) {
-      if (verified()) { toStep(3); return; }
+      if (verified()) { proceedToBuild(); return; }
       if (st.eula) startVerify();
       return;
     }
@@ -946,8 +1062,17 @@ export function mountServerPack(ctx) {
   ctx.run(async () => {
     let saved = "";
     try { saved = sessionStorage.getItem(SS_KEY) || ""; } catch { /* ignore */ }
-    if (!saved) return;
-    st.sid = saved;
+    if (incoming) {
+      remember(incoming.session);
+      if (incoming.taskId) {
+        watchTask(incoming.taskId, "analyze");
+        renderStep();
+        return;
+      }
+    } else {
+      if (!saved) return;
+      st.sid = saved;
+    }
     await loadView();
     if (destroyed || !st.view) { renderStep(); return; }
     const v = st.view;

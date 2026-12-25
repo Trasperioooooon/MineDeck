@@ -946,19 +946,24 @@ module.exports = {
     const up = (await call("/api/toolbox/serverpack/upload", "POST", fd)).body.data;
     const sp = `/api/toolbox/serverpack/${up.session}`;
     await until(up.taskId);
+    t.eq((await call(sp)).body.data.canCheck, true, "标准整合包分析完成后可复查依赖");
     await t.state({ toolbox: { spHold: true } });
     const first = await call(`${sp}/trust`, "POST", { hosts: ["mediafilez.forgecdn.net"] });
     t.eq(first.status, 200, "分析完的会话第一次信任应 200，进入重新分析");
+    t.eq((await call(sp)).body.data.canCheck, false, "重新分析期间不可复查依赖");
     const second = await call(`${sp}/trust`, "POST", { hosts: ["mediafilez.forgecdn.net"] });
     t.eq(second.status, 400, "正在重新分析时再信任应 400");
     t.eq(second.body.error, NO_TRUST, "重新分析中的报错同真后端");
 
     // 二、来源是游戏文件夹的会话没有压缩包可重新下载（同真后端 SourcePath 为空），分析完发 trust 也回 400 同一句
-    await t.state({ toolbox: { reset: true } });
+    // 等前一项结束，避免重置会话编号后轮询到之前的同名任务。
+    await t.state({ toolbox: { spHold: false } });
+    await until(first.body.data.taskId);
     const fa = await call("/api/toolbox/serverpack/analyze", "POST", { source: "folder", path: "D:\\Games\\pack" });
     t.eq(fa.status, 200, "本机分析游戏文件夹应 200");
     const fsp = `/api/toolbox/serverpack/${fa.body.data.session}`;
     await until(fa.body.data.taskId);
+    t.eq((await call(fsp)).body.data.canCheck, true, "游戏文件夹分析完成后可复查依赖");
     const ft = await call(`${fsp}/trust`, "POST", { hosts: ["mediafilez.forgecdn.net"] });
     t.eq(ft.status, 400, "来源是游戏文件夹时信任应 400");
     t.eq(ft.body.error, NO_TRUST, "游戏文件夹来源的报错同真后端");

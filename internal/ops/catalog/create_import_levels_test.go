@@ -7,12 +7,12 @@ func init() {
 	stageLevels = append(stageLevels, map[ops.Level][]string{
 		ops.HumanOnly: {
 			"app.memcap", "app.net.interfaces", "instance.lanbroadcast.set",
-			"instance.import.scan", "instance.import.discard", "instance.import.create",
+			"instance.import.scan", "instance.import.convert", "instance.import.discard", "instance.import.create",
 			"world.launchers.list", "world.launchers.add", "world.launchers.remove",
 		},
 	})
 	stageLocalOnly = append(stageLocalOnly,
-		"instance.import.scan", "instance.import.discard", "instance.import.create",
+		"instance.import.scan", "instance.import.convert", "instance.import.discard", "instance.import.create",
 		"world.launchers.list", "world.launchers.add", "world.launchers.remove",
 	)
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -21,6 +22,9 @@ type ParsedClass struct {
 	MemberRefs               []string // Owner + "." + Name from Fieldref/Methodref/InterfaceMethodref
 	Utf8Refs                 []string // Descriptor/class-like Utf8 strings
 	ModAnnotationID          string
+	legacyModID              string // 旧版 Forge 的 @Mod 用 modid，不参与新版入口引用的推断
+	legacyClientSideOnly     bool   // @Mod(clientSideOnly=true) 由 Forge 在专用服务端主动跳过
+	sideOnlyClient           bool
 	OnlyInClient             bool
 	EnvironmentClient        bool
 	EventBusSubscriberClient bool
@@ -32,15 +36,24 @@ type ParsedClass struct {
 }
 
 type cpEntry struct {
-	tag  byte
-	utf8 string
-	idx1 uint16
-	idx2 uint16
+	tag    byte
+	number uint32
+	utf8   string
+	idx1   uint16
+	idx2   uint16
 }
 
 type classReader struct {
-	b   []byte
-	pos int
+	b    []byte
+	pos  int
+	pool []cpEntry
+}
+
+func (r *classReader) utf8At(idx uint16) string {
+	if idx > 0 && int(idx) < len(r.pool) && r.pool[idx].tag == 1 {
+		return r.pool[idx].utf8
+	}
+	return ""
 }
 
 func (r *classReader) rem() int { return len(r.b) - r.pos }
@@ -138,7 +151,7 @@ func ParseClass(data []byte) (ParsedClass, error) {
 			}
 			cp[i].utf8 = string(raw)
 		case 3, 4: // Integer, Float
-			if err := r.skip(4); err != nil {
+			if cp[i].number, err = r.u4(); err != nil {
 				return pc, err
 			}
 		case 5, 6: // Long, Double (occupies two slots)
@@ -177,12 +190,8 @@ func ParseClass(data []byte) (ParsedClass, error) {
 		}
 	}
 
-	utf8At := func(idx uint16) string {
-		if int(idx) > 0 && int(idx) < len(cp) && cp[idx].tag == 1 {
-			return cp[idx].utf8
-		}
-		return ""
-	}
+	r.pool = cp
+	utf8At := r.utf8At
 	classNameAt := func(idx uint16) string {
 		if int(idx) > 0 && int(idx) < len(cp) && cp[idx].tag == 7 {
 			return utf8At(cp[idx].idx1)
@@ -257,19 +266,19 @@ func ParseClass(data []byte) (ParsedClass, error) {
 	}
 
 	// Parse field annotations (best-effort; stop gracefully if truncated).
-	if err := parseMembers(&r, utf8At, &pc, false); err != nil {
+	if err := parseMembers(&r, &pc, false); err != nil {
 		return pc, nil
 	}
 	// Parse method annotations.
-	if err := parseMembers(&r, utf8At, &pc, false); err != nil {
+	if err := parseMembers(&r, &pc, false); err != nil {
 		return pc, nil
 	}
 	// Parse class-level attributes (RuntimeVisibleAnnotations / RuntimeInvisibleAnnotations).
-	_ = parseAttributes(&r, utf8At, &pc, true)
+	_ = parseAttributes(&r, &pc, true)
 	return pc, nil
 }
 
-func parseMembers(r *classReader, utf8At func(uint16) string, pc *ParsedClass, isClass bool) error {
+func parseMembers(r *classReader, pc *ParsedClass, isClass bool) error {
 	count, err := r.u2()
 	if err != nil {
 		return err
@@ -278,14 +287,14 @@ func parseMembers(r *classReader, utf8At func(uint16) string, pc *ParsedClass, i
 		if err := r.skip(6); err != nil { // access_flags(2) + name_index(2) + descriptor_index(2)
 			return err
 		}
-		if err := parseAttributes(r, utf8At, pc, isClass); err != nil {
+		if err := parseAttributes(r, pc, isClass); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func parseAttributes(r *classReader, utf8At func(uint16) string, pc *ParsedClass, isClass bool) error {
+func parseAttributes(r *classReader, pc *ParsedClass, isClass bool) error {
 	attrCount, err := r.u2()
 	if err != nil {
 		return err
@@ -302,14 +311,14 @@ func parseAttributes(r *classReader, utf8At func(uint16) string, pc *ParsedClass
 		if int(attrLen) < 0 || int(attrLen) > r.rem() {
 			return errors.New("attribute length out of bounds")
 		}
-		attrName := utf8At(nameIdx)
+		attrName := r.utf8At(nameIdx)
 		if attrName == "RuntimeVisibleAnnotations" || attrName == "RuntimeInvisibleAnnotations" {
 			raw, err := r.bytes(int(attrLen))
 			if err != nil {
 				return err
 			}
-			ar := classReader{b: raw}
-			parseAnnotations(&ar, utf8At, pc, isClass)
+			ar := classReader{b: raw, pool: r.pool}
+			parseAnnotations(&ar, pc, isClass)
 		} else {
 			if err := r.skip(int(attrLen)); err != nil {
 				return err
@@ -324,13 +333,13 @@ type parsedAnnotation struct {
 	values   map[string][]string
 }
 
-func parseAnnotations(r *classReader, utf8At func(uint16) string, pc *ParsedClass, isClass bool) {
+func parseAnnotations(r *classReader, pc *ParsedClass, isClass bool) {
 	n, err := r.u2()
 	if err != nil {
 		return
 	}
 	for i := 0; i < int(n); i++ {
-		ann, err := readAnnotation(r, utf8At, 0)
+		ann, err := readAnnotation(r, 0)
 		if err != nil {
 			return
 		}
@@ -338,7 +347,7 @@ func parseAnnotations(r *classReader, utf8At func(uint16) string, pc *ParsedClas
 	}
 }
 
-func readAnnotation(r *classReader, utf8At func(uint16) string, depth int) (parsedAnnotation, error) {
+func readAnnotation(r *classReader, depth int) (parsedAnnotation, error) {
 	var ann parsedAnnotation
 	if depth > 16 {
 		return ann, errors.New("annotation recursion depth exceeded")
@@ -347,7 +356,7 @@ func readAnnotation(r *classReader, utf8At func(uint16) string, depth int) (pars
 	if err != nil {
 		return ann, err
 	}
-	ann.typeDesc = utf8At(typeIdx)
+	ann.typeDesc = r.utf8At(typeIdx)
 	ann.values = map[string][]string{}
 	numPairs, err := r.u2()
 	if err != nil {
@@ -358,8 +367,8 @@ func readAnnotation(r *classReader, utf8At func(uint16) string, depth int) (pars
 		if err != nil {
 			return ann, err
 		}
-		key := utf8At(nameIdx)
-		vals, err := readElementValue(r, utf8At, depth+1)
+		key := r.utf8At(nameIdx)
+		vals, err := readElementValue(r, depth+1)
 		if err != nil {
 			return ann, err
 		}
@@ -370,7 +379,7 @@ func readAnnotation(r *classReader, utf8At func(uint16) string, depth int) (pars
 	return ann, nil
 }
 
-func readElementValue(r *classReader, utf8At func(uint16) string, depth int) ([]string, error) {
+func readElementValue(r *classReader, depth int) ([]string, error) {
 	if depth > 16 {
 		return nil, errors.New("element value recursion depth exceeded")
 	}
@@ -384,8 +393,12 @@ func readElementValue(r *classReader, utf8At func(uint16) string, depth int) ([]
 		if err != nil {
 			return nil, err
 		}
+		// 注解的布尔值用 CONSTANT_Integer 存储，显式的 false 与未声明等效。
+		if tag == 'Z' && int(idx) < len(r.pool) && r.pool[idx].tag == 3 && r.pool[idx].number != 0 {
+			return []string{"true"}, nil
+		}
 		if tag == 's' {
-			if s := utf8At(idx); s != "" {
+			if s := r.utf8At(idx); s != "" {
 				return []string{s}, nil
 			}
 		}
@@ -399,8 +412,8 @@ func readElementValue(r *classReader, utf8At func(uint16) string, depth int) ([]
 		if err != nil {
 			return nil, err
 		}
-		t := utf8At(typeIdx)
-		c := utf8At(constIdx)
+		t := r.utf8At(typeIdx)
+		c := r.utf8At(constIdx)
 		if t != "" || c != "" {
 			return []string{t + "." + c}, nil
 		}
@@ -410,12 +423,12 @@ func readElementValue(r *classReader, utf8At func(uint16) string, depth int) ([]
 		if err != nil {
 			return nil, err
 		}
-		if s := utf8At(idx); s != "" {
+		if s := r.utf8At(idx); s != "" {
 			return []string{s}, nil
 		}
 		return nil, nil
 	case '@': // nested annotation
-		_, err := readAnnotation(r, utf8At, depth+1)
+		_, err := readAnnotation(r, depth+1)
 		return nil, err
 	case '[': // array_value
 		numValues, err := r.u2()
@@ -424,7 +437,7 @@ func readElementValue(r *classReader, utf8At func(uint16) string, depth int) ([]
 		}
 		var out []string
 		for i := 0; i < int(numValues); i++ {
-			vals, err := readElementValue(r, utf8At, depth+1)
+			vals, err := readElementValue(r, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -438,6 +451,10 @@ func readElementValue(r *classReader, utf8At func(uint16) string, depth int) ([]
 
 func applyAnnotation(pc *ParsedClass, ann parsedAnnotation, isClass bool) {
 	switch ann.typeDesc {
+	case "Lnet/minecraftforge/fml/relauncher/SideOnly;":
+		if isClass && slices.Contains(ann.values["value"], "Lnet/minecraftforge/fml/relauncher/Side;.CLIENT") {
+			pc.sideOnlyClient = true
+		}
 	case "Lnet/minecraftforge/api/distmarker/OnlyIn;", "Lnet/neoforged/api/distmarker/OnlyIn;":
 		for _, v := range ann.values["value"] {
 			if strings.HasSuffix(v, ".CLIENT") {
@@ -478,6 +495,10 @@ func applyAnnotation(pc *ParsedClass, ann parsedAnnotation, isClass bool) {
 		}
 	case "Lnet/minecraftforge/fml/common/Mod;", "Lnet/neoforged/fml/common/Mod;":
 		if isClass {
+			if ids := ann.values["modid"]; len(ids) > 0 {
+				pc.legacyModID = ids[0]
+				pc.legacyClientSideOnly = slices.Contains(ann.values["clientSideOnly"], "true")
+			}
 			for _, v := range ann.values["value"] {
 				if v != "" {
 					pc.ModAnnotationID = v

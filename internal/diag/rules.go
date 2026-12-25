@@ -246,7 +246,7 @@ func (c *ruleCtx) hostFix(id string) string {
 // ---------- 2 客户端模组放进了服务端 ----------
 
 var (
-	distRe = regexp.MustCompile(`Attempted to load class (\S+) for invalid dist DEDICATED_SERVER`)
+	distRe = regexp.MustCompile(`Attempted to load class (\S+) for invalid (?:dist DEDICATED_SERVER|side SERVER)\b`)
 	// 堆栈帧：「at com.example.Mod.init(Mod.java:42) ~[examplemod-1.0.jar%23123!/:?]」或「~[examplemod-1.0.jar:?]」
 	frameRe     = regexp.MustCompile(`^\s*at ([\w$.]+)\.[\w$<>]+\(.*?\)(?: ~?\[([^\]%!:]+\.jar))?`)
 	modFailRe   = regexp.MustCompile(`Mod (\S+) has failed to load correctly|for modid (\S+)|ModID: ([\w\-]+)`)

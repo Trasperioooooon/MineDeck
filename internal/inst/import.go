@@ -80,6 +80,9 @@ func ModpackFetcher(t *tasks.Task) func(ctx context.Context, f modpack.File, des
 // ImportModpackAsync 从解析好的整合包创建实例（核心/版本/加载器由整合包决定）。
 // 现成服务端压缩包不走下载核心那条流水线，解压后用接管已有服务器的识别来登记。
 func (m *Manager) ImportModpackAsync(pack *modpack.Pack, req CreateReq, cfKey string) (string, error) {
+	if pack.NeedsConversion() {
+		return "", fmt.Errorf("请先用工具箱转换客户端整合包")
+	}
 	if pack.Format == modpack.FormatServer {
 		return m.importServerAsync(pack, req)
 	}

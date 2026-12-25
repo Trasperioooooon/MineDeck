@@ -777,6 +777,25 @@ func TestLineLevel(t *testing.T) {
 	}
 }
 
+func TestLegacyForgeInvalidSide(t *testing.T) {
+	probe := "[12:00:00] [main/WARN] [mixin]: Error loading class: net/minecraft/server/integrated/IntegratedServer (java.lang.ClassNotFoundException: net.minecraft.server.integrated.IntegratedServer)"
+	in := Input{Core: "forge", Lines: []string{probe, "[12:00:00] [main/WARN] [mixin]: @Mixin target net.minecraft.server.integrated.IntegratedServer was not found example.json:ServerMixin"}}
+	if f := find(Analyze(in), "client-only"); f != nil {
+		t.Fatalf("探测集成服务器类不应命中：%+v", f)
+	}
+	in.Lines = append(in.Lines, "Caused by: java.lang.RuntimeException: Attempted to load class example/VoiceMod for invalid side SERVER")
+	in.FindClass = func(class string) string {
+		if class == "example/VoiceMod" {
+			return "voice.jar"
+		}
+		return ""
+	}
+	f := find(Analyze(in), "client-only")
+	if f == nil || !slices.Equal(f.Files, []string{"voice.jar"}) || len(f.Evidence) != 1 || !strings.Contains(f.Evidence[0], "invalid side SERVER") {
+		t.Fatalf("应只定位到加载客户端主类的一行：%+v", f)
+	}
+}
+
 // mixin 找不到目标类、跳过了（或事件总线找不到父类、跳过了）的那个类引起的 dist 报错不算「客户端模组放进了服务端」
 // （作者 12-05 定的，原来只放过 PlayerEngine）：哪个模组的 mixin 都认，但跳过的说法要紧跟在那一行后面 5 行以内、说的是同一个类；
 // 只有「Error loading class」没说跳过的、跳过的是别的类的、隔得远的、在前面的照常报。PlayerEngine 那几行和真正的客户端模组
