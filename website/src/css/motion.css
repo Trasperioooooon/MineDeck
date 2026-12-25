@@ -39,10 +39,14 @@
 /* 电脑上日志就在第一屏，接在四步后面播。第一行一开始就在，之后每半秒多一行。
    日志是一张图，图还没到时播了也看不见。有脚本时让日志和两个小人多等 --motion-wait：等的这段时间就是它们的起始帧
    （只露第一行、小人藏着），core.js 在图到了的时候把这三条动画往前拨，图一到就播，但不早于原来排在四步后面的时刻。
-   等的时间写在动画自己的 delay 里，到点没有人拨也照样播完：脚本没加载下来、图一直不来，都不会有东西一直藏着 */
+   等的时间写在动画自己的 delay 里，到点没有人拨也照样播完：脚本没加载下来、图一直不来，都不会有东西一直藏着。
+   --log-base 是日志原来排在四步后面的时刻，core.js 按秒读它，算 delay 里多等了多少 */
 @media (min-width:{{bp:md+1}}){
  .home-hero{--log-base:.76s;--log-at:var(--log-base)}
- .js .home-hero{--log-at:calc(var(--log-base) + var(--motion-wait))}
+ /* js-late：head 里的内联脚本没跑成，js 是 core.js 后补的。那时开场已经在播，不能再把 delay 加长 */
+ .js:not(.js-late) .home-hero{--log-at:calc(var(--log-base) + var(--motion-wait))}
+ /* 脚本还没到就换了起点（单选按钮加 :has()，没有脚本也能换）：不再多等，日志回到原来的时间线上 */
+ .js .home-hero:has(input[name=start]:not([checked]):checked){--log-at:var(--log-base)}
  .home-hero:not(.is-live) .log img{animation:md-log var(--motion-hero) step-end var(--log-at) backwards}
  .home-hero:not(.is-live) .pal{animation:md-peek var(--motion-press) steps(3,end) backwards}
  .home-hero:not(.is-live) .pal:nth-child(1){animation-delay:calc(var(--log-at) + var(--motion-hero) * .25)}
@@ -56,8 +60,9 @@
  .log.will-anim.is-in .pal:nth-child(2){animation-delay:calc(var(--motion-hero) * .5)}
 }
 .is-held,.is-held *{animation:none!important}
-/* 打印时开场直接是最终画面：等图的那几秒里打印，不能只印出日志的第一行 */
-@media print{.home-hero *{animation:none!important}}
+/* 等图的那几秒里打印，不能只印出日志的第一行：打印时日志和小人直接是最终画面。
+   用 !important 盖过动画的效果，不取消动画：取消的话，打印完回到屏幕上动画会新建、从头再播一遍 */
+@media print{.home-hero .log img{clip-path:none!important}.home-hero .pal{transform:none!important}}
 
 /* 二、滚到才播一次的。core.js 给带 data-anim 的块先加 will-anim，进入视口时加 is-in。
    还没滚到时先藏着的起始状态都收在这一段：只在屏幕上、系统没有要求减少动态时才有。

@@ -1,7 +1,8 @@
 /* MineDeck 官网全站脚本。全部是增强：关掉 JS 时阅读、下载、导航和系统深浅色都不受影响。 */
 (function () {
   var doc = document.documentElement;
-  doc.classList.add('js');
+  // head 里的内联脚本已经加过 js。它没跑成时在这里补上，另记 js-late：这时首页的开场已经在播，日志不能再多等（motion.css）
+  if (!doc.classList.contains('js')) doc.classList.add('js', 'js-late');
   var still = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   var $$ = function (s, root) { return [].slice.call((root || document).querySelectorAll(s)); };
 
@@ -162,15 +163,21 @@
     var own = function (el, name) { return el.getAnimations().filter(function (a) { return a.animationName === name; })[0]; };
     var log = own(logImg, 'md-log');
     if (!log || log === caught || !log.effect) return;
-    var w = getComputedStyle(hero).getPropertyValue('--motion-wait'), wait = parseFloat(w) * (/ms\s*$/.test(w) ? 1 : 1000);
-    var by = Math.min(wait, log.effect.getComputedTiming().delay - (log.currentTime || 0)); // 最多拨掉多等的那一段
-    if (!(by > 0)) return;
+    // delay 里多等的那一段 = delay 减去日志原来的时刻（--log-base，按秒写，只在电脑的宽度下有）。最多拨掉这一段，也不拨过日志的起点
+    var delay = log.effect.getComputedTiming().delay, base = parseFloat(getComputedStyle(hero).getPropertyValue('--log-base')) * 1000;
+    var by = Math.min(delay - base, delay - (log.currentTime || 0));
+    if (!(by > 1)) return; // 没有多等（窄屏、换过起点）或者已经开始了
     caught = log;
     [log].concat($$('.pal', logImg.closest('.log')).map(function (p) { return own(p, 'md-peek'); })).forEach(function (a) {
       if (a) a.currentTime = (a.currentTime || 0) + by;
     });
   }
-  if (logImg) { logImg.addEventListener('load', catchUp); logImg.addEventListener('error', catchUp); catchUp(); }
+  if (logImg) {
+    logImg.addEventListener('load', catchUp); logImg.addEventListener('error', catchUp);
+    // 窗口从窄拉宽、平板从竖屏转到横屏时，电脑宽度下的这几条动画是新建的，图早就到了，同样不用再等
+    window.addEventListener('resize', catchUp);
+    catchUp();
+  }
 
   // 进入视口才播一次的动画（进服清单、报错横幅、卡片、热力图，窄屏上还有控制台日志）。减少动效时直接给最终状态
   var targets = $$('[data-anim]');
