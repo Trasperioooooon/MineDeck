@@ -210,16 +210,29 @@
     });
   });
 
-  // 功能页的示意图：所在的折叠展开时播一遍，点「重播」再播一遍。减少动效时不播，画面本来就是最终帧
+  // 功能页的示意图：所在的折叠展开以后，图大半进了视口再播一遍（展开时它常常还有一截在屏幕下面），点「重播」再播一遍。
+  // 减少动效时不播，画面本来就是最终帧
   $$('.art-fig').forEach(function (fig) {
-    var art = fig.querySelector('.art'), btn = fig.querySelector('[data-replay]'), fold = fig.closest('details');
+    var art = fig.querySelector('.art'), btn = fig.querySelector('[data-replay]'), fold = fig.closest('details'), seen = null, wait = 0;
     // 每次都现查系统设置：打开页面以后才开关「减少动态效果」也算数。按钮在那种设置下由样式藏起来
     function play() {
       if (!art || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
       art.classList.remove('is-playing'); void art.getBoundingClientRect(); art.classList.add('is-playing');
     }
-    if (btn) btn.addEventListener('click', play);
-    if (fold) fold.addEventListener('toggle', function () { if (fold.open) play(); });
+    function disarm() { if (seen) { seen.disconnect(); seen = null; } clearTimeout(wait); }
+    function arm() {
+      disarm();
+      if (!art) return;
+      if (!('IntersectionObserver' in window)) { play(); return; }
+      seen = new IntersectionObserver(function (es) {
+        if (!es[es.length - 1].isIntersecting) return;
+        disarm();
+        wait = setTimeout(play, 200); // 等折叠的内容先到位
+      }, { threshold: 0.6 });
+      seen.observe(art);
+    }
+    if (btn) btn.addEventListener('click', function () { disarm(); play(); });
+    if (fold) fold.addEventListener('toggle', function () { if (fold.open) arm(); else disarm(); });
   });
 
   // 点了下载以后页面不跳走：给出另一个来源，草皮下的第一步标成当前步。页面不知道下载有没有真的开始，不说「已开始」

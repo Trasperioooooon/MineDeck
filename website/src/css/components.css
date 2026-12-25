@@ -95,6 +95,8 @@
 .ico{width:var(--size-ico-box);height:var(--size-ico-box);border:var(--border-thin) solid var(--color-border);border-radius:var(--radius-md);margin-bottom:var(--space-12);background:var(--c,var(--color-accent));display:grid;place-items:center;flex:none;box-shadow:var(--shadow-2)}
 .icon{display:block;width:var(--size-ico);height:var(--size-ico);color:var(--color-text);fill:currentColor;overflow:visible}
 .icon .p-a{fill:var(--color-surface)}.icon .p-b{fill:var(--color-text-muted)}.icon .lamp{fill:var(--color-accent-soft)}
+/* 时钟画了四根时针，平时只显示指向三点的那根，另外三根留给悬停时轮流亮（motion.css） */
+.icon .hand rect+rect{opacity:0}
 .ico .icon{color:var(--color-ink-fixed)}
 .ico .icon .p-a{fill:var(--palette-sand-100)}
 .ico .icon .p-b{fill:var(--color-ink-fixed)}

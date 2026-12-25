@@ -167,8 +167,11 @@ CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一�
 规矩：
 
 - 默认画面就是最终画面。动画一律从起始帧过渡到默认画面（`backwards`），没有脚本、脚本没加载、动画没播时内容完整。
-- 像素的东西用 `steps()`，不用缓动曲线。三张示意图不是像素画，用平滑的曲线。
-- 没有一直循环的动画。只动 `transform`、`opacity`、`clip-path` 和 `stroke-dashoffset`。
+- 画法是「放方块」：出现的东西第一帧就是实的，只有位置分三四格挪到位（`steps()`）。不做分格的透明度渐变，那样看上去只是掉帧。要等一会儿才出现的，等的时候用 `md-fade` 配 `steps(1,end)` 藏着，到点一下子出现。
+- 选中状态的底色、字色直接换，不过渡。原来的内容直接撤走，没有退场动画。
+- 三张示意图不是像素画，里面的东西用平滑的曲线。
+- 没有一直循环的动画。位移和出现只动 `transform`、`opacity`、`clip-path` 和 `stroke-dashoffset`；图标上的灯另外换一下 `fill`。
+- 还没滚到、先藏着的起始状态都写在 `@media screen and (prefers-reduced-motion:no-preference)` 里：打印和另存为 PDF 时内容直接是最终画面。
 - 系统设置了「减少动态效果」时全部关闭，画面直接是最终画面，「重播」不显示。
 - 加新动效时先归到上面某一类，守它的预算；要加新的一类，先改这张表。
 
@@ -176,7 +179,8 @@ CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一�
 
 - 开场是纯 CSS 的。标签页在后台打开时，`core.js` 先给 `.home-hero` 加 `is-held` 按住，看到了再从头播。
 - 滚到才播的：模板里给那一块加 `data-anim`，`core.js` 先加 `will-anim`（这时才藏起来），进入视口时加 `is-in`。窄屏上首页的日志在两屏以外，也走这一条。
-- 过渡：换上来的那一块原来是 `display:none`，一显示出来 CSS 动画就从头播。`core.js` 在第一次切换时给所在的块加 `is-live`，样式都写在 `.is-live` 下面；更新日志的筛选由 `releases.js` 重新加一次类。
+- 过渡：换上来的那一块原来是 `display:none`，一显示出来 CSS 动画就从头播。`core.js` 在第一次切换时给所在的块加 `is-live`，样式都写在 `.is-live` 下面。更新日志筛选时，`releases.js` 只给新露出来的行标 `is-new`，本来就在的行不动。
+- 示意图：所在的折叠展开以后，图有六成进了视口、再等 0.2 秒才播（`core.js`），免得在屏幕下面白播。
 - 像素画里要单独动的颜色，列在 `partials/pixel.mjs` 各幅画的 `live` 里。图标里要动的部件，在 `svg/icons.svg` 里起名（`lamp`、`steam`、`lid`、`sheet`、`packet`、`hand`）。
 
 功能页的三张示意图（`src/svg/demo-*.svg`）画的是程序界面以外、拍不到的事，图注写明「示意」。默认画面是最终帧，时间线在 `css/motion.css`。图里的文字从 `content/features.*.json` 的 `arts` 传进去，不直接写在 SVG 里，因为像素字体的子集只按文案里出现过的字来裁。能拍到的界面一律用截图，不画。
