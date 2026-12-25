@@ -277,6 +277,24 @@ module.exports = {
     t.ok(await page.evaluate(() => { const b = document.querySelectorAll(".k-menu-it")[29].getBoundingClientRect(), r = document.querySelector(".k-menu").getBoundingClientRect(); return b.top >= r.top && b.bottom <= r.bottom; }), "选着的第 30 项在里面");
   },
 
+  // 收起时先收尾（细滚动条的 destroy()）、再播退场：收尾拆了滚动外层的话，列表在退场里失去裁剪、滚动位置跳回顶上
+  "菜单收起的退场里列表不变样：照旧限高、裁剪，滚到哪还在哪": async t => {
+    const page = await openHarness(t);
+    await page.evaluate(() => window.K.openMenu(document.getElementById("menu-mid"), Array.from({ length: 40 }, (_, i) => ({ label: "第 " + (i + 1) + " 项" }))));
+    await t.until(() => page.evaluate(() => document.querySelector(".k-menu").getAnimations().every(a => a.playState === "finished")), "菜单进场放完");
+    const r = await page.evaluate(() => {
+      const menu = document.querySelector(".k-menu"), l = menu.querySelector(".k-menu-list");
+      l.scrollTop = 300;
+      const look = () => ({ ov: getComputedStyle(l).overflowY, h: l.clientHeight, top: l.scrollTop, menuH: menu.offsetHeight, thumb: !!l.parentElement.querySelector(":scope > .k-thumb") });
+      const before = look();
+      window.K.closeMenu();
+      return { before, after: look(), leaving: menu.isConnected && menu.classList.contains("is-leave") };
+    });
+    t.ok(r.leaving, "收起以后菜单还在播退场");
+    t.eq([r.before.ov, r.before.h, r.before.top, r.before.thumb], ["auto", 372, 300, true], "收起以前：列表限高 372、在里面滚到 300");
+    t.eq(r.after, r.before, "退场里列表照旧限高、裁剪，滚到的位置不跳回顶上，细滚动条还在");
+  },
+
   "高行菜单：两侧放东西、名字太长用省略号；核对中的点了没反应，结果到了用 setItem 换上": async t => {
     const page = await openHarness(t);
     await page.evaluate(() => {

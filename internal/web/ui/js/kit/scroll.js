@@ -4,6 +4,10 @@
 //   2. attachRail：横着滑的长排（伸进页边 40px 渐隐 + 圆形左右箭头 + 拖动超过 4px 才算拖 + 甩动无极惯性滑行）
 //   3. attachStrip：小的横排框（两头 28px 淡出 + 滚轮横滚 + 可选两头 44px 鼠标悬边自动滑）
 // 拖拽差值与悬边坐标全部除以 zoomK() 换算为设计像素。
+//
+// 三种控制器的 destroy() 都只解绑（监听、ResizeObserver、定时器和排着的帧），不动 DOM：包出来的外层、加上的类名、细滚动条和左右箭头
+// 留在原处，跟着所在的容器一起被拿掉。页面的 unmount()、弹窗和菜单的关闭都是先收尾、再播退场动画（前端结构第四节），
+// 收尾时拆掉这些东西，列表就在还看得见的时候失去限高和裁剪，伸出面板。
 
 import { h, viewH, zoomK } from "../core/dom.js";
 import { env } from "../core/env.js";
@@ -18,9 +22,10 @@ import { icon } from "../lib/icons.js";
  *              改看列表的底边离屏幕底边多远（外面那一页滚动时也算），页面不用管是谁在滚
  *   threshold  触发 onMore 的离底距离，默认 160（MASTER 第 6 节）
  *   fade       是否启用两头 28px 淡出，默认 true
+ * 返回的 destroy() 不把外层拆回原样（见文件开头）。同一个元素要接着用的，再 attachVScroll 一次：认得出已有的外层和细滚动条，不多包一层。
  */
 export function attachVScroll(target, { onMore = null, threshold = 160, fade = true } = {}) {
-  let wrap, list, wrappedByUs = false;
+  let wrap, list;
   if (target && target.wrap && target.list) {
     wrap = target.wrap;
     list = target.list;
@@ -37,7 +42,6 @@ export function attachVScroll(target, { onMore = null, threshold = 160, fade = t
       if (target.parentNode) target.parentNode.insertBefore(wrap, target);
       wrap.appendChild(target);
       list = target;
-      wrappedByUs = true;
     }
   }
   if (!wrap || !list) return { wrap: null, list: null, paint() {}, scrollTo() {}, destroy() {} };
@@ -169,13 +173,6 @@ export function attachVScroll(target, { onMore = null, threshold = 160, fade = t
       document.removeEventListener("scroll", onPageScroll, true);
       cancelAnimationFrame(rafPage);
       if (ro) ro.disconnect();
-      if (wrappedByUs && wrap.parentNode) {
-        wrap.parentNode.insertBefore(list, wrap);
-        wrap.remove();
-        list.classList.remove("k-scroll-body");
-      } else {
-        thumb.remove();
-      }
     },
   };
 }
@@ -324,8 +321,6 @@ export function attachRail(wrap, track, { step = 365, prevLabel = "向左滑动"
       track.removeEventListener("wheel", stopGlide);
       removeEventListener("resize", paint);
       if (ro) ro.disconnect();
-      prevBtn.remove();
-      nextBtn.remove();
     },
   };
 }

@@ -681,9 +681,10 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
     if (isOpen()) placePanel();
   });
 
+  // 胶囊留在页面里，跟着页面一起淡出、一起被拿掉：离开时页面还在屏幕上，先删它会比别的早一步消失
   function destroy() {
     closePanel({ instant: true });
-    if (pill) { pill.remove(); pill = null; }
+    pill = null;
   }
 
   return { attach, update, close: closePanel, isOpen, destroy };
