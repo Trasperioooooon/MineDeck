@@ -1,10 +1,11 @@
-// 帮助页：快速开始、常用入口、文档直达卡（保留旧 #faq-* 书签）与精简已知边界（#limits 直接可读）。
+// 帮助页：快速开始（和下载页 Windows 的四步同一份文案）、常用入口、常见问题和数据的文档入口（保留旧 #faq-* 书签）、已知限制。
 import { esc } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
-import { pageHead, toc, secHead, go, band, shotPlaceholder } from '../partials/ui.mjs';
+import { pageHead, toc, secHead, go, band } from '../partials/ui.mjs';
+import { linuxRelease, stepList } from '../partials/starts.mjs';
 
 export default function help(ctx) {
-  const { L, C } = ctx;
+  const { L, C, data } = ctx;
   const H = C.help;
   const D = L.docs;
   const moveCard = (msg, cta, href) => `<div class="card more-box"><span>${esc(msg)}</span><div class="help-doc-more">${go(href, cta)}</div></div>`;
@@ -35,18 +36,15 @@ export default function help(ctx) {
   const dataBody = ctx.hasDoc('getting-started', 'data-migration-uninstall')
     ? moveCard(D.helpDataMoved, D.helpDataCta, ctx.docHref('getting-started', 'data-migration-uninstall'))
     : `<ul class="card list">${H.data.items.map((s) => `<li>${s}</li>`).join('')}</ul>`;
-  // #limits 直接展示精简边界列表，让页脚链接一次直达内容，下方再附完整文档入口
-  const limitsList = `<ul class="card list">${H.limits.items.map((s) => `<li>${esc(s)}</li>`).join('')}</ul>`;
+  // #limits 直接列出来，页脚的链接一次就到，下面再给完整的文档入口。Linux 包只在测试版里有时，第一条多说一句
+  const lin = linuxRelease(data);
+  const first = lin && lin.prerelease ? H.limits.firstBeta : H.limits.first;
+  const limitsList = `<ul class="card list">${[first, ...H.limits.items].map((s) => `<li>${esc(s)}</li>`).join('')}</ul>`;
   const limitsBody = ctx.hasDoc('getting-started', 'requirements-limits')
     ? limitsList + moveCard(D.helpLimitsMoved, D.helpLimitsCta, ctx.docHref('getting-started', 'requirements-limits'))
     : limitsList;
-  const startShotCaption = (L.shots.items.find((s) => s.f === '01-servers.png') || {}).c || L.shots.sub;
   const sections = [
-    {
-      id: 'start',
-      h: H.start.h,
-      body: `<ol class="steps">${H.start.steps.map((s) => `<li><span>${s}</span></li>`).join('')}</ol><figure class="card help-shot"><img src="${ctx.a('01-servers.png')}" alt="${esc(L.home.shotAlt)}" width="1440" height="900" loading="lazy"><figcaption>${esc(startShotCaption)}</figcaption></figure>${(H.start.shot || H.start.placeholder) ? shotPlaceholder(ctx, H.start.shot || H.start.placeholder) : ''}`,
-    },
+    { id: 'start', h: H.start.h, body: stepList(ctx, L.download.winSteps.map(({ t, d }) => ({ t, d })), { level: 3 }) },
     { id: 'entries', h: H.entries.h, body: `<ul class="card list">${H.entries.items.map((s) => `<li>${s}</li>`).join('')}</ul>` },
     { id: 'faq', h: H.faq.h, body: faqBody },
     { id: 'data', h: H.data.h, body: dataBody },

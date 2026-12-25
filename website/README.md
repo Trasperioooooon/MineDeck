@@ -10,15 +10,15 @@ minedeck.cn 的源码。纯静态站，中英文各一套页面，构建后只�
 
 | 路径 | 内容 |
 | --- | --- |
-| `/` | 首页：下载、亮点展示台、核心功能、版本状态与近 26 周活动、贡献者、问题入口 |
-| `/download/` | 稳定版与测试版下载、伙伴模组、安装步骤（SmartScreen 演示）、校验、系统要求、Linux 无界面版（展示的版本带 Linux 压缩包时才出现）、最近版本 |
-| `/features/` | 功能：按组排列，每组先一句大白话和几条要点，细节和截图折叠起来；测试版功能单独标注 |
-| `/releases/` | 更新日志：按大版本分组，可按稳定版 / 测试版筛选（`?channel=beta`） |
-| `/releases/<tag>/` | 单个版本：文件表、SHA-256、发布说明全文和目录、上一版 / 下一版、版本跳转 |
-| `/docs/` | 文档中心首页：中文/英文静态搜索框、热门与新手必读、8 个主题分类卡片与版本说明入口 |
+| `/` | 首页：四个起点（从头开、有整合包、有存档或旧服务器、有云服务器）各走三步，第四步「朋友进来」共用；进服前核对四项、启动失败的横幅、已经在开服、收尾 |
+| `/download/` | Windows 和 Linux 两个面板，上面是文件与首次运行，下面是接着做的四步；另有测试版和伙伴模组。Linux 面板只在展示的版本带 Linux 压缩包时出现 |
+| `/features/` | 功能：18 组归进五类，每类一张界面，每组一行，点开看要点和细节，个别组里另有示意图（`arts`）或界面（`shots`）；测试版功能单独标注 |
+| `/releases/` | 更新日志：按大版本分组，可按稳定版 / 测试版筛选（`?channel=beta`），有系列跳转 |
+| `/releases/<tag>/` | 单个版本：摘要、文件表、SHA-256、发布说明全文和目录、上一版 / 下一版、版本跳转 |
+| `/docs/` | 文档中心首页：静态搜索框、按要做的事找（四组链接）、8 个主题分类的全部文章 |
 | `/docs/<分类>/<文章>/` | 文档正文页：三栏布局（左目录树 / 中正文 / 右本页目录）、上下篇翻页、最后更新时间与反馈预填 |
-| `/help/` | 精简快速开始、常用入口、并与文档中心同步引导至 FAQ / 数据位置 / 已知边界 |
-| `/feedback/` | 问题与建议表单：支持 `?version=` / `?kind=` / `?doc=` / `?title=` 预填并生成脱敏报告 |
+| `/help/` | 快速开始（与下载页的四步同一份文案）、常用入口、常见问题与数据位置的文档入口、已知限制 |
+| `/feedback/` | 三种送出方式的说明，以及问题与建议表单：支持 `?version=` / `?kind=` / `?doc=` / `?title=` 预填并生成脱敏报告 |
 | `/about/` | 项目简介、贡献者、52 周活动、每月发布数、许可证、致谢、声明 |
 | `/404.html` | 中英双语 404 |
 | `/feed.xml` | Atom 订阅，最多 20 个最近版本（`feedCount`） |
@@ -55,25 +55,27 @@ website/
 │   ├── zh/                中文文档，按分类/slug 存放
 │   └── en/                英文文档（缺篇时自动生成英文回退页）
 ├── scripts/
-│   └── check-docs-release.mjs  发版前检查 beta 标记、since 版本与缺译清单
+│   ├── check-docs-release.mjs  发版前检查 beta 标记、since 版本与缺译清单
+│   └── shoot.mjs          在仿真后端上拍程序界面的局部，输出到 shots/
+├── shots/                 界面局部的截图，两倍清晰度，由 shoot.mjs 生成
 ├── content/               文案：ui / features / help，各有 .zh.json 和 .en.json
 ├── src/
 │   ├── tokens.json        设计 token（颜色、字号、间距、圆角、阴影、尺寸、动效、断点）
 │   ├── routes.mjs         路由表、导航、页脚分组
-│   ├── partials/          layout、nav、footer、ui 组件、doc-tree、doc-search 等
+│   ├── partials/          layout、nav、footer、ui 组件、starts（首页的起点和步骤）、pixel（草皮线和像素小物）、doc-tree、doc-search 等
 │   ├── pages/             每个页面一个模块（含 docs-home / doc-article / doc-alias）
 │   ├── css/               base / components / pages / motion，构建时按 @layer 合并
 │   ├── js/                core.js（全站）、releases.js、docs.js（原生搜索）、feedback/*.js
-│   └── svg/               图标集、三幅插画（hero、smartscreen、broken-block）和七张首页亮点演示（demo-*）
+│   └── svg/               图标集、404 的方块和三张示意图（demo-*，用在功能页）
 ├── fonts/                 Fusion Pixel 原始字体与许可证
 └── ci/build-website.example.yml
 ```
 
-构建还会读取仓库里的这些文件，不另存副本：`docs/images/*.png`（截图）、`internal/web/ui/img/logo-144.png`、`internal/web/ui/fonts/`（Geist、Geist Mono、Noto Sans SC 及许可证）、`assets/icon.ico`、`assets/social-preview.png`、仓库根目录的 `LICENSE`。
+构建还会读取仓库里的这些文件，不另存副本：`docs/images/*.png`（整窗截图，文档正文和 README 用）、`internal/web/ui/img/logo-144.png`、`internal/web/ui/fonts/`（Geist、Geist Mono、Noto Sans SC 及许可证）、`assets/icon.ico`、`assets/social-preview.png`、仓库根目录的 `LICENSE`。
 
 ## 构建
 
-需要 Node 18 或更高。可选：fonttools（`pip install fonttools brotli`）用于字体子集，Pillow 用于压缩头像。没有时也能构建，只是字体更大。
+需要 Node 18 或更高。可选：fonttools（`pip install fonttools brotli`）用于字体子集，Pillow 用于压缩头像和把截图转成 WebP。没有时也能构建，只是文件更大。
 
 ```bash
 cd website
@@ -115,9 +117,11 @@ node scripts/check-docs-release.mjs
 - `palette`：原始色板（含浅色暖沙与深色暖板岩色阶），如 `--palette-grass-500`。
 - `color`：浅色语义色，写成 `{palette.grass-500}` 引用，如 `--color-accent`、`--color-accent-btn`、`--color-accent-text`、`--color-beta`、`--color-heat-0..4`。
 - `dark.color`：深色主题语义覆写，同时输出至 `@media (prefers-color-scheme: dark)` 与 `:root[data-theme="dark"]`（默认跟随系统，顶栏提供浅色 / 深色 / 跟随系统切换按钮；无 JS 时自动跟随系统）。
-- 其余：`font`、`fs`、`lh`、`fw`（与内嵌可变字体原生字重轴 `400–600` 对齐）、`space`、`radius`、`border`、`shadow`（绑定 `--color-shadow` / `--color-shadow-soft`，深色自动联动）、`size`（门户版心 `1240px`、文档三栏容器 `1360px`、阅读正文独立行宽 `40em = 640px`、吸顶顶栏 `60px`、粘性侧栏 `top: 80px`、锚点唯一偏移 `scroll-padding-top: 84px`）、`motion`、`z`、`breakpoint`。
+- 其余：`font`、`fs`、`lh`、`fw`（与内嵌可变字体原生字重轴 `400–600` 对齐）、`space`、`radius`、`border`、`shadow`（绑定 `--color-shadow` / `--color-shadow-soft`，深色自动联动）、`size`（门户版心 `1240px`、文档三栏容器 `1360px`、阅读正文独立行宽 `36em`（中文一行约 36 个字）、吸顶顶栏 `60px`、粘性侧栏 `top: 80px`、锚点唯一偏移 `scroll-padding-top: 84px`）、`motion`、`z`、`breakpoint`。
 
-CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一定义在 `tokens.json` 的 `breakpoint`，构建时通过 `{{bp:...}}` 注入 CSS 的 `@media` 与 `docs.js`：1260px（`doc-lg`）将文档正文页从三栏收为两栏（1261px 及以上宽屏始终保留左目录 `220px` 与右本页目录 `180px`，正文净宽恒 `>= 720px`；1260px 及以下隐藏右侧粘性目录、改在正文上方显示折叠目录）；1100px（`lg`）收紧顶栏间距与导航内边距、把首页大标题降一级字号；1000px（`nav`）在 901px–1000px 之间隐藏顶栏 GitHub 文字只留图标并进一步收窄导航内边距；900px（`md`）把顶栏收进折叠菜单、网格与两栏布局折行、版本页切为下拉跳转、首页展示台切换为顶部横向标签栏（无 JS 时全部展开），同时把文档页收为单栏、左侧目录改为顶部可折叠抽屉（`docs.js` 共用同一断点在窄屏自动折叠、放宽到桌面时恢复展开）；560px（`sm`）收窄容器边距、网格折成单栏、顶栏下载按钮移入菜单，并隐藏文档搜索快捷键提示。手机上那张「这是一个 Windows 程序」的提示另外加了 `pointer:coarse`，只在窄屏的触屏设备上出现，电脑上把窗口拖窄不受影响。
+CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一定义在 `tokens.json` 的 `breakpoint`，构建时通过 `{{bp:...}}` 注入 CSS 的 `@media` 与 `docs.js`：1260px（`doc-lg`）将文档正文页从三栏收为两栏（1261px 及以上宽屏始终保留左目录 `220px` 与右本页目录 `180px`，正文净宽恒 `>= 720px`；1260px 及以下隐藏右侧粘性目录、改在正文上方显示折叠目录）；1100px（`lg`）收紧顶栏间距与导航内边距；1000px（`nav`）在 901px–1000px 之间隐藏顶栏 GitHub 文字只留图标并进一步收窄导航内边距；900px（`md`）把顶栏收进折叠菜单、网格与两栏布局折行、标题降一级字号、功能页的目录收成折叠，同时把文档页收为单栏、左侧目录改为顶部可折叠抽屉（`docs.js` 共用同一断点在窄屏自动折叠、放宽到桌面时恢复展开）；560px（`sm`）收窄容器边距、网格折成单栏、顶栏下载按钮移入菜单，并隐藏文档搜索快捷键提示。手机上「复制下载页地址」代替下载按钮的那一段另外加了 `pointer:coarse`，只在窄屏的触屏设备上出现，电脑上把窗口拖窄不受影响。
+
+像素字体按 12 像素的网格画，只用 `fs.px-1` 到 `px-4`（24、36、48、60）和 12，其他字号会发虚。
 
 文档中心 Markdown 除支持 `> [!NOTE]` / `[!TIP]` / `[!IMPORTANT]`（说明）、`> [!WARNING]`（注意）、`> [!CAUTION]`（危险）三档语义提示框外，还支持 `> [!SHOT]` 统一虚线「截图待补」占位块（输出 `.doc-placeholder`，与门户 `shotPlaceholder()` 完全同构）。占位块写的是拍什么、多大尺寸，只在 `--preview` 构建中显示，正式构建不输出。
 
@@ -128,9 +132,11 @@ CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一�
 - **贡献者**：`contributors.exclude` 中的账号不显示（默认排除 `claude`），`type` 为 Bot 的账号总是排除。`showHiddenNote` 控制是否注明「已隐藏 AI 编码工具和机器人账号」。
 - **统计**：`stats.showStars` 现在是 false，Star 数还小的时候先不显示；改成 true 就显示构建时的快照并注明日期。`stats.showDownloads` 默认关闭。
 - **时间**：按 `timezoneOffsetHours`（默认 8，北京时间）显示。
-- **镜像链接**：按 `mirror.template` 生成，`{tag}`、`{file}` 会被替换。`https://dl.minedeck.cn/releases/{tag}/{file}` 已经上线，和官网在同一台服务器上。`mirror.placeholder` 设为 true 时下载页会注明镜像地址是占位；把 `mirror.enabled` 设为 false，主按钮改指 GitHub。
+- **镜像链接**：按 `mirror.template` 生成，`{tag}`、`{file}` 会被替换。`https://dl.minedeck.cn/releases/{tag}/{file}` 已经上线，和官网在同一台服务器上。把 `mirror.enabled` 设为 false，下载按钮都改指 GitHub。下载按钮、文件表和 Linux 命令先用哪个来源由 `download.primary` 按语言决定，现在中文站先镜像，英文站先 GitHub。
 - **文案**：`content/*.json`。功能页的每一组有 `lead`（一句大白话）、`points`（直接显示的要点）和 `details`（折叠起来的细节）；带 `"channel": "beta"` 的条目和整组显示测试版标记，v3.1.0 正式发布后去掉这个字段即可。功能页和帮助页里的事实以仓库的 `docs/功能清单.md` 为准，程序改了行为时两边一起改。
-- **首页亮点展示台**：内容在 `content/ui.*.json` 的 `home.show.items`，一项一个面板。面板里放三种东西之一：`demo`（`src/svg/` 里的演示文件名，文字从 `text` 传进去）、`shot`（`docs/images` 里的截图文件名）、`steps`（三步文字）。现在七项用的都是 `demo`。带 `"beta": true` 的项显示测试版标记和去下载页的链接。
+- **首页的四条路**：文案在 `content/ui.*.json` 的 `home.start`。`get` 是前三条路共用的第一步，云服务器那条用自己的 `first`；每条路的 `steps` 是第二、三步，`join` 是第四步按起点切换的那句说明。起点名里的 `|` 是允许断行的位置。
+- **界面截图**：`node scripts/shoot.mjs [名字的正则]` 在 `tools/ui-dev` 的仿真后端上拍程序真正的界面，只点击和截图，不改页面内容。界面改版后重跑，并把 `content/ui.*.json` 的 `shots.uiVersion` 改成对应的正式版号：稳定版低于它时，图注会注明界面取自哪一版。
+- **行内标记**：下载页等处的文案可以写 `` `代码` `` 和 `[文字](键)`，由 `ui.mjs` 的 `rich()` 渲染，键对应的地址在页面模板里给。
 - **`/data/latest.json`**：程序内检查更新和 Linux 安装脚本读取，`stable` 与 `beta` 各一项，字段含 tag、时间、SHA-256、大小、镜像地址、GitHub 地址、发布说明原文（`notes`）和摘要。附带 Linux 压缩包的版本另有 `linux`，按架构（`amd64`、`arm64`）给出校验值、大小和两个下载地址；`deploy/linux/install.sh` 连不上 GitHub 时靠它核对安装包。键名由 `install.sh` 和 `internal/update/site.go` 决定，这里不能单独改名。
 
 ## 反馈页
@@ -141,17 +147,19 @@ CSS 按 `@layer tokens, base, components, pages, motion` 排列。断点统一�
 - 日志可拖入 `.log` / `.txt`，过长时保留开头和结尾。草稿存在 `localStorage`（`md.feedback.draft`）。
 - 支持 `?version=v3.1.0-beta.2`、`?kind=beta|bug|suggestion` 预填，版本页的「反馈这个版本的问题」会带上这些参数。
 - 通道在 `site.config.json` 的 `feedback.channels` 里按顺序配置：
-  - `github`：「有 GitHub 账号」那张卡上的按钮。打开预填的 `issues/new`，`labels` 为标签。URL 超过 `maxUrl` 时去掉日志，并把日志复制到剪贴板。
-  - `endpoint`：「没有账号」那张卡上的「直接提交」。默认关闭；`enabled` 设为 true 并填上 `url` 以后，按 `minedeck.feedback/v1` 以 JSON POST 过去，超时 `timeoutMs`。服务端返回 `{ ok, id?, issueUrl?, message? }`。协议见 ARCH.md 第 6.5 节。这个通道没开时，那张卡如实写着还没开通，给复制和下载；构建时也会打一行提醒。
-  - `copy`、`download`：复制报告、下载为 `.md`。直接提交开着时，这两个排在两张卡下面，供人自己留一份。
+  - `github`：表单末尾的主按钮。打开预填的 `issues/new`，`labels` 为标签。URL 超过 `maxUrl` 时去掉日志，并把日志复制到剪贴板。
+  - `endpoint`：表单末尾的「直接提交」。默认关闭；`enabled` 设为 true 并填上 `url` 以后，按 `minedeck.feedback/v1` 以 JSON POST 过去，超时 `timeoutMs`。服务端返回 `{ ok, id?, issueUrl?, message? }`。协议见 ARCH.md 第 6.5 节。这个通道没开时，页面开头指向程序里的「反馈问题」；构建时也会打一行提醒。
+  - `copy`、`download`：复制报告、下载为 `.md`，供人自己留一份。
   - `email`、`community`（如 QQ 群）：默认关闭，地址留空时不显示。
 - 关掉 JavaScript 时表单不显示，改为提示和 GitHub Issues 链接。
 
 ## 动效
 
-插画和图标是内联 SVG。动效只用 CSS，少量由 `core.js` 触发（进入视口、数字计数、SmartScreen 演示、首页亮点演示）。默认画面就是最终画面，没有 JS 时内容完整。系统设置了「减少动态效果」时全部关闭。
+主要动效只有一处：首页第四步的控制台日志一行一行出现，2.4 秒，进入视口时播一次。其余都是悬停、复制成功、切换起点这类状态反馈，不超过 `motion.hop`（0.32 秒）。都写在 `css/motion.css`，由 `core.js` 加类触发。默认画面就是最终画面，没有 JS 时内容完整。系统设置了「减少动态效果」时全部关闭。
 
-首页的七张亮点演示（`src/svg/demo-*.svg`）共用一套画法，写在 `css/motion.css` 的 A10 一节：`d-` 开头的类是形状，`t-` 开头的是文字，后面是各张的时间线，每张两秒以内。图里的中文一律从 `content/ui.*.json` 传进去，不直接写在 SVG 里，因为像素字体的子集只按文案里出现过的字来裁。按钮名、面板标题要照程序界面的原文写。演示在进入视口、切到那一项、点「重播」时各播一遍。
+功能页的三张示意图（`src/svg/demo-*.svg`）画的是程序界面以外、拍不到的事，静止，图注写明「示意」。图里的文字从 `content/features.*.json` 的 `arts` 传进去，不直接写在 SVG 里，因为像素字体的子集只按文案里出现过的字来裁。能拍到的界面一律用截图，不画。
+
+首页的起点、下载页的系统和架构、进服清单的网络，都是单选按钮加 CSS 的 `:has()`，没有脚本也能切换；不支持 `:has()` 的浏览器里各项依次排开。
 
 ## 中英文
 

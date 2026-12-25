@@ -9,12 +9,12 @@ import download from './pages/download.mjs';
 import features from './pages/features.mjs';
 import releases from './pages/releases.mjs';
 import release from './pages/release.mjs';
-import help from './pages/help.mjs';
 import docsHome from './pages/docs-home.mjs';
 import docArticle from './pages/doc-article.mjs';
 import feedback from './pages/feedback.mjs';
 import about from './pages/about.mjs';
 import notFound from './pages/not-found.mjs';
+import help from './pages/help.mjs';
 import redirect from './pages/redirect.mjs';
 
 export const LANGS = { zh: '', en: '/en' };
@@ -27,9 +27,9 @@ export const ROUTES = [
   { id: 'release', path: '/releases/{tag}/', section: 'releases', params: (data) => data.releases.map((r) => ({ tag: r.tag })), render: release },
   { id: 'docs', path: '/docs/', section: 'docs', scripts: ['docs.js'], render: docsHome },
   { id: 'doc', path: '/docs/{cat}/{slug}/', section: 'docs', scripts: ['docs.js'], params: (data) => data.docs.routeParams, render: docArticle },
-  { id: 'help', path: '/help/', render: help },
   { id: 'feedback', path: '/feedback/', render: feedback, scripts: ['feedback.js'] },
   { id: 'about', path: '/about/', render: about },
+  { id: 'help', path: '/help/', render: help },
   // 单页版的旧地址，跳到 /releases/
   { id: 'changelog', path: '/changelog/', render: redirect('releases'), noSitemap: true },
   { id: '404', path: '/404.html', render: notFound, langs: ['zh'], absolute: true, noAlt: true, noSitemap: true },
@@ -37,8 +37,8 @@ export const ROUTES = [
 
 const repo = (cfg) => `https://github.com/${cfg.repo}`;
 
-// 顶栏主导航（站内）。GitHub、语言、下载按钮在 nav.mjs 里固定输出。
-export const NAV = ['download', 'features', 'releases', 'docs', 'help', 'feedback'];
+// 顶栏主导航（站内）。GitHub、语言、下载按钮在 nav.mjs 里固定输出，窄屏菜单里另有帮助和反馈。
+export const NAV = ['features', 'docs', 'releases'];
 
 // 页脚分组：route 为站内页面，hash 为页内锚点，ext 为外站（会标 ↗）
 export const FOOTER = [

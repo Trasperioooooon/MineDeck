@@ -81,7 +81,7 @@ function emit(logical, buf) {
   return name;
 }
 // 截图两处来源：docs/images 是 README 也在用的整窗截图；shots/ 是官网自己裁的局部（scripts/shoot.mjs 拍的）
-data.images = {}; // 文件名 -> { width, height, webp: [{ w, asset }] }，页面里用 ui.mjs 的 picture() 取
+data.images = {}; // 文件名 -> { width, height, webp: [{ w, asset }] }，页面里用 ui.mjs 的 picture() 取。shots/ 是两倍清晰度拍的，宽高记一倍的
 {
   const dir = join(HERE, 'shots');
   const files = [
@@ -92,7 +92,8 @@ data.images = {}; // 文件名 -> { width, height, webp: [{ w, asset }] }，页�
   for (const src of files) {
     const name = basename(src), png = readFileSync(src);
     emit(name, png);
-    data.images[name] = { ...pngSize(png), webp: webp.get(src).map(({ w, buf }) => ({ w, asset: emit(`${name.slice(0, -4)}-${w}.webp`, buf) && `${name.slice(0, -4)}-${w}.webp` })) };
+    const { width, height } = pngSize(png), dpr = src.startsWith(dir) ? 2 : 1;
+    data.images[name] = { width: Math.round(width / dpr), height: Math.round(height / dpr), webp: webp.get(src).map(({ w, buf }) => ({ w, asset: emit(`${name.slice(0, -4)}-${w}.webp`, buf) && `${name.slice(0, -4)}-${w}.webp` })) };
   }
 }
 emit('logo-144.png', readFileSync(join(REPO_ROOT, 'internal/web/ui/img/logo-144.png')));

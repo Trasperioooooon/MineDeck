@@ -1,10 +1,11 @@
 // 文档文章页（/docs/<cat>/<slug>/）：左分类树 + 中正文章节 + 右本页目录 + 上下篇/更新时间/GitHub 编辑/反馈预填。
 import { esc, fmt, zhAttr } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
-import { crumbs, extLink, toc } from '../partials/ui.mjs';
+import { crumbs, extLink, rich, toc } from '../partials/ui.mjs';
 import { repo } from '../routes.mjs';
 import { docSearch } from '../partials/doc-search.mjs';
 import { docTree } from '../partials/doc-tree.mjs';
+import { STARTER, docsOf } from '../partials/doc-paths.mjs';
 
 export default function docArticle(ctx) {
   const { L, cfg, data, page, lang } = ctx;
@@ -40,7 +41,7 @@ export default function docArticle(ctx) {
   const tocItems = headings.map((h) => ({ id: h.id, text: h.level === 3 ? `· ${h.text}` : h.text }));
   const rightToc = hasToc ? `<aside class="doc-toc-col">${toc(D.toc, tocItems)}</aside>` : '';
   const mobileToc = hasToc
-    ? `<details class="toc card doc-toc-inline"><summary><b>${esc(D.toc)}</b></summary><ol>${tocItems.map((it) => `<li><a href="#${esc(it.id)}">${esc(it.text)}</a></li>`).join('')}</ol></details>`
+    ? `<details class="fold doc-toc-inline"><summary>${esc(D.toc)}</summary><ol class="fold-body">${tocItems.map((it) => `<li><a href="#${esc(it.id)}">${esc(it.text)}</a></li>`).join('')}</ol></details>`
     : '';
 
   const pagerCard = (item, label, cls) => {
@@ -51,6 +52,10 @@ export default function docArticle(ctx) {
   const pager = (doc.prev || doc.next)
     ? `<nav class="pager doc-pager" aria-label="${esc(D.pagerAria)}">${pagerCard(doc.prev, D.prevDoc, 'prev')}${pagerCard(doc.next, D.nextDoc, 'next')}</nav>`
     : '';
+
+  // 新手路线上的几篇，正文末尾写明接着读哪一篇
+  const path = docsOf(ctx, STARTER), at = path.findIndex((d) => d.cat === doc.cat && d.slug === doc.slug), next = path[at + 1];
+  const starter = at < 0 ? '' : `<p class="doc-path">${next ? rich(ctx, fmt(D.pathNext, { i: at + 1, n: path.length, title: next.title }), { next: ctx.link(next.url) }) : esc(D.pathEnd)}</p>`;
 
   const branch = (data.repoInfo && data.repoInfo.default_branch) || 'main';
   const editUrl = doc.untranslated
@@ -88,7 +93,8 @@ export default function docArticle(ctx) {
   </header>
   ${fallbackBanner}
   ${mobileToc}
-  ${bodyHtml ? `<div class="card doc-body doc-prose">${bodyHtml}</div>` : ''}
+  ${bodyHtml ? `<div class="doc-body doc-prose">${bodyHtml}</div>` : ''}
+  ${starter}
   ${footMeta}
   ${pager}
  </article>

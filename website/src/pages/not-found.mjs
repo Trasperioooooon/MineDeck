@@ -1,4 +1,4 @@
-// 404（ARCH 4.9）：缺了一块的方块（A9）+ 几个去处。整站共用一份，中英文都写在页面里，
+// 404：缺了一角的方块和几个去处。整站共用一份，中英文都写在页面里，
 // core.js 按地址和浏览器语言只留一种；没有脚本时两种都显示。链接用绝对路径。
 import { esc } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';

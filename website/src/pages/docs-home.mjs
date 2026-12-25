@@ -1,75 +1,42 @@
-// 文档中心首页（/docs/ 与 /en/docs/）：通栏搜索页头、热门与新手必读、8 个主题分类卡片与版本说明入口。
-import { esc, fmt } from '../partials/util.mjs';
+// 文档中心首页（/docs/ 与 /en/docs/）：搜索 → 按要做的事找（四组文字链接）→ 八个分类的全部文章。
+import { esc } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
 import { pageHead, secHead, go, band } from '../partials/ui.mjs';
-import { icon } from '../partials/svg.mjs';
 import { docSearch } from '../partials/doc-search.mjs';
+import { STARTER, docsOf } from '../partials/doc-paths.mjs';
+
+// 每一组放哪几篇。标题取文章自己的，文章不在时跳过
+const BRING = ['server-setup/modpack-and-serverpack', 'management/map-import', 'server-setup/adopt-and-handover'];
+const CLOUD = ['getting-started/linux-install'];
+const FIX = ['troubleshooting/error-banner-index', 'troubleshooting/startup-and-java', 'troubleshooting/port-firewall-frpc', 'faq/general-faq', 'troubleshooting/diagnostics-and-feedback'];
 
 export default function docsHome(ctx) {
   const { L, data, lang } = ctx;
   const D = L.docs;
-  const docsModel = data.docs;
-  const tree = docsModel.treeByLang[lang];
-  const flat = docsModel.flatByLang[lang];
+  const raw = (d) => (d.untranslated ? ` <span class="doc-untr-tag">${esc(D.untranslatedBadge)}</span>` : '');
+  const link = (d) => `<a href="${esc(ctx.link(d.url))}"${lang === 'en' && d.untranslated ? ' lang="zh-CN"' : ''}>${esc(d.title)}</a>${raw(d)}`;
+  const group = (h, keys, { tag = 'ul', extra = [] } = {}) => {
+    const items = [...docsOf(ctx, keys).map(link), ...extra];
+    return items.length ? `<section><h3>${esc(h)}</h3><${tag}${tag === 'ol' ? ' class="is-steps"' : ''}>${items.map((x) => `<li>${x}</li>`).join('')}</${tag}></section>` : '';
+  };
 
-  const featured = flat.filter((d) => d.featured && !d.untranslated);
-  const featuredHtml = featured.length ? `<div class="doc-home-sec">
- ${secHead({ h: D.featuredH, p: esc(D.featuredP) })}
- <div class="grid cols-3 doc-featured">
-  ${featured.map((d) => {
-    const badges = [
-      `<span class="eyebrow">${esc(d.catTitle)}</span>`,
-      d.since ? `<span class="badge st">${esc(fmt(D.sinceLabel, { version: d.since }))}</span>` : '',
-      d.beta ? `<span class="badge bt">${esc(L.log.betaF)}</span>` : '',
-    ].filter(Boolean).join('');
-    return `<a class="card feat doc-feat-card" href="${esc(ctx.link(d.url))}">
-   <div class="doc-feat-meta">${badges}</div>
-   <h3>${esc(d.title)}</h3>
-   <p>${esc(d.description)}</p>
-  </a>`;
-  }).join('\n')}
- </div>
-</div>` : '';
+  const taskBand = band(`${secHead({ h: D.taskH })}
+<div class="docs-tasks">
+ <div>${group(D.taskFirst, STARTER, { tag: 'ol' })}${group(D.taskBring, BRING)}</div>
+ <div>${group(D.taskCloud, CLOUD)}${group(D.taskFix, FIX, { extra: [`<a href="${ctx.href('help')}#start">${esc(D.helpQuickLink)}</a>`, `<a href="${ctx.href('feedback')}">${esc(L.nav.feedback)}</a>`] })}</div>
+</div>`, { tone: 'base' });
 
-  const catsHtml = `<div class="doc-home-sec">
- ${secHead({ h: D.categoriesH, p: esc(D.categoriesP) })}
- <div class="grid cols-2 doc-cats">
-  ${tree.map((c, ci) => {
-    const items = c.items.map((it) => {
-      const beta = it.beta ? ` <span class="badge bt">${esc(L.log.betaF)}</span>` : '';
-      const untr = it.untranslated ? ` <span class="doc-untr-tag">${esc(D.untranslatedBadge)}</span>` : '';
-      return `<li><a href="${esc(ctx.link(it.url))}"><span>${esc(it.title)}</span>${beta}${untr}</a><small>${esc(it.description)}</small></li>`;
-    }).join('');
-    return `<section class="card doc-cat-card" id="cat-${esc(c.id)}">
-   <div class="doc-cat-head">
-    <span class="ico" style="--c:var(--icon-${ci % 12})">${icon(c.icon || 'block', { cls: 'feat-ico' })}</span>
-    <div>
-     <h3 class="pix">${esc(c.title)}</h3>
-     <p class="muted">${esc(c.desc)}</p>
-    </div>
-   </div>
-   <ul class="doc-cat-list">${items}</ul>
-  </section>`;
-  }).join('\n')}
- </div>
-</div>`;
+  const cats = data.docs.treeByLang[lang].map((c) => `<section id="cat-${esc(c.id)}">
+  <h3>${esc(c.title)}</h3>
+  <p>${esc(c.desc)}</p>
+  <ul>${c.items.map((it) => `<li>${link(it)}${it.beta ? ` <span class="badge bt">${esc(L.log.betaF)}</span>` : ''}<p>${esc(it.description)}</p></li>`).join('')}</ul>
+ </section>`).join('\n ');
+  const catBand = band(`${secHead({ h: D.categoriesH })}
+<div class="docs-cats">${cats}</div>
+<p class="docs-end">${go(ctx.href('releases'), L.nav.releases)}${go(ctx.href('help') + '#start', D.helpQuickLink)}</p>`, { tone: 'surface' });
 
   const headBand = band(`${pageHead(ctx, { h: D.h, lead: esc(D.lead), crumbs: [ctx.crumb('home', L.crumbHome), ctx.crumb('docs', D.h)] })}
 ${docSearch(ctx, { variant: 'hero', idPrefix: 'doc-home-s' })}`, { tone: 'tint', cls: 'page-band-head' });
 
-  const bodyBand = band(`${featuredHtml}
-${catsHtml}`, { tone: 'base' });
-
-  const extraBand = band(`<div class="card oss doc-home-rel">
- <div>
-  <h2 class="pix">${esc(D.relBandH)}</h2>
-  <p>${esc(D.relBandP)}</p>
- </div>
- <div class="row">
-  ${go(ctx.href('releases'), D.relBandLink)}
-  ${go(ctx.href('help'), D.helpQuickLink)}
- </div>
-</div>`, { tone: 'surface' });
-
-  return layout(ctx, { title: D.title, desc: D.desc, main: [headBand, bodyBand, extraBand].join('\n'), fullBleed: true });
+  return layout(ctx, { title: D.title, desc: D.desc, main: [headBand, taskBand, catBand].join('\n'), fullBleed: true });
 }

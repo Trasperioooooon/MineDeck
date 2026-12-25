@@ -107,19 +107,10 @@
     nf.forEach(function (s) { s.hidden = s.getAttribute('data-nf') !== want; });
   }
 
-  // 「N 天前」
-  $$('[data-ago]').forEach(function (el) {
-    var t = Date.parse(el.getAttribute('data-ago'));
-    if (!t) return;
-    var day = function (ms) { return Math.floor((ms + 8 * 3600000) / 86400000); };
-    var n = day(Date.now()) - day(t);
-    el.textContent = n <= 0 ? el.getAttribute('data-today') : n === 1 ? el.getAttribute('data-one') : el.getAttribute('data-tpl').replace('{n}', n);
-  });
-
-  // 日历、热力图默认显示最近几周
+  // 热力图默认显示最近几周
   $$('.cal-scroll').forEach(function (c) { c.scrollLeft = c.scrollWidth; });
 
-  // 复制（A8：按钮里的像素勾逐格画出）
+  // 复制。按钮里的像素勾逐格画出（motion.css）
   var live = document.getElementById('md-live');
   window.mdCopy = function (text, btn) {
     function done() { say('ok'); if (btn) { btn.classList.add('is-done'); setTimeout(function () { btn.classList.remove('is-done'); }, 1600); } }
@@ -131,82 +122,85 @@
     }
     if (navigator.clipboard && window.isSecureContext !== false) return navigator.clipboard.writeText(text).then(function () { done(); return true; }, function () { return fallback(); });
     return Promise.resolve(fallback());
+    // 复制不了：把截短的文字换成全文并选中，剩下按 Ctrl+C
+    function expose() {
+      var code = btn && btn.previousElementSibling;
+      if (!code || code.tagName !== 'CODE') return;
+      code.classList.add('is-open');
+      getSelection().selectAllChildren(code.querySelector('.cp-full') || code);
+    }
     function fallback() {
       var ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
       document.body.appendChild(ta); ta.select();
       var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
-      document.body.removeChild(ta); if (ok) done(); else say('fail'); return ok;
+      document.body.removeChild(ta); if (ok) done(); else { say('fail'); expose(); } return ok;
     }
   };
   $$('[data-copy]').forEach(function (b) {
     b.addEventListener('click', function () { window.mdCopy(b.getAttribute('data-copy'), b); });
   });
 
-  // 进入视口才播的动画（A4 方格依次放下、A5 数字计数）。减少动效时直接给最终状态。
-  function count(el) {
-    var target = parseInt(el.getAttribute('data-count'), 10);
-    if (!(target > 0) || still) return;
-    var t0 = null, dur = 600;
-    function step(t) { t0 = t0 || t; var p = Math.min(1, (t - t0) / dur); el.textContent = String(Math.round(target * p)); if (p < 1) requestAnimationFrame(step); }
-    el.textContent = '0'; requestAnimationFrame(step);
-  }
-  var targets = $$('[data-anim]').concat($$('[data-count]'));
+  // 进入视口才播的动画（只有首页的控制台日志）。减少动效时直接给最终状态
+  var targets = $$('[data-anim]');
   if (still || !('IntersectionObserver' in window)) targets.forEach(function (el) { el.classList.add('is-in'); });
   else {
     var io = new IntersectionObserver(function (es) {
       es.forEach(function (e) {
         if (!e.isIntersecting) return;
         io.unobserve(e.target); e.target.classList.add('is-in');
-        if (e.target.hasAttribute('data-count')) count(e.target);
       });
     }, { threshold: 0.2 });
     targets.forEach(function (el) { el.classList.add('will-anim'); io.observe(el); });
   }
 
-  // 点击播放的演示动画（A6）：重新加类以重启动画
-  $$('[data-play]').forEach(function (b) {
-    if (still) { b.hidden = true; return; }
-    var el = document.querySelector(b.getAttribute('data-play'));
+  // 网址里的锚点落在没显示的面板或收起的折叠里：先切到那一边、展开，再滚过去
+  function reveal() {
+    var id; try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
+    var el = id && document.getElementById(id);
     if (!el) return;
-    b.addEventListener('click', function () { el.classList.remove('is-playing'); void el.getBoundingClientRect(); el.classList.add('is-playing'); });
+    var pane = el.closest('[data-os]');
+    var pick = pane && document.querySelector('input[name=os][value="' + pane.getAttribute('data-os') + '"]');
+    if (pick) pick.checked = true;
+    for (var d = el.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+    if (pick || el.closest('details')) el.scrollIntoView();
+  }
+  reveal();
+  window.addEventListener('hashchange', reveal);
+
+  // 内容搬走以后，旧锚点带去新地方
+  function legacy() {
+    $$('[data-legacy]').forEach(function (el) {
+      var to; try { to = JSON.parse(el.getAttribute('data-legacy'))[decodeURIComponent(location.hash.slice(1))]; } catch (e) {}
+      if (to) location.replace(to);
+    });
+  }
+  legacy();
+  window.addEventListener('hashchange', legacy);
+
+  // 下载页换系统：网址跟着换，复制网址、切换语言时还在同一边
+  $$('input[name=os]').forEach(function (r) {
+    r.addEventListener('change', function () {
+      try { history.replaceState(null, '', location.pathname + location.search + (r.value === 'linux' ? '#linux' : '')); } catch (e) {}
+    });
+  });
+
+  // 首页换起点：加上类以后，选中的小物跳一下（motion.css）。第一次打开不加
+  $$('input[name=start]').forEach(function (r) {
+    r.addEventListener('change', function () { r.closest('.home-hero').classList.add('is-live'); });
+  });
+
+  // 点了下载以后页面不跳走：给出另一个来源，草皮下的第一步标成当前步。页面不知道下载有没有真的开始，不说「已开始」
+  $$('[data-dl]').forEach(function (a) {
+    a.addEventListener('click', function () {
+      $$('[data-dl-note]').forEach(function (n) { n.hidden = n.getAttribute('data-dl-note') !== a.getAttribute('data-dl'); });
+      var step = document.querySelector('[data-os=windows] .path-steps li');
+      if (step) step.setAttribute('aria-current', 'step');
+    });
   });
 
   // 版本详情页：手机端选择版本即跳转
   $$('form[data-jump] select').forEach(function (s) {
     s.addEventListener('change', function () { location.href = s.value; });
-  });
-
-  // 首页亮点展示台：点标签换面板，不自动翻。无 JS 时所有面板依次排开；有 JS 时宽屏左纵栏、窄屏横胶囊切卡。
-  // 面板里的演示在进入视口、被切换到时各播一遍；减少动效时不播，画面本来就是最终帧。
-  $$('.showcase').forEach(function (box) {
-    var tabs = $$('.sc-tab', box), panels = $$('.sc-panel', box);
-    if (!tabs.length || !panels.length) return;
-    function play(panel) {
-      var d = panel.querySelector('.sc-demo');
-      if (!d || still) return;
-      d.classList.remove('is-playing'); void d.getBoundingClientRect(); d.classList.add('is-playing');
-    }
-    function show(id) {
-      tabs.forEach(function (t) {
-        var active = t.getAttribute('data-sc') === id;
-        if (active) {
-          t.setAttribute('aria-current', 'true');
-          if (t.scrollIntoView) { try { t.scrollIntoView({ behavior: still ? 'auto' : 'smooth', inline: 'nearest', block: 'nearest' }); } catch (e) {} }
-        } else {
-          t.removeAttribute('aria-current');
-        }
-      });
-      panels.forEach(function (p) { var on = p.id === 'sc-' + id; p.classList.toggle('is-on', on); if (on) play(p); });
-    }
-    box.classList.add('is-tabs');
-    panels[0].classList.add('is-on');
-    tabs.forEach(function (t) { t.addEventListener('click', function (e) { e.preventDefault(); show(t.getAttribute('data-sc')); }); });
-    if ('IntersectionObserver' in window) {
-      var seenIo = new IntersectionObserver(function (es) {
-        es.forEach(function (e) { if (e.isIntersecting) { seenIo.unobserve(e.target); play(e.target); } });
-      }, { threshold: 0.4 });
-      panels.forEach(function (p) { if (p.querySelector('.sc-demo')) seenIo.observe(p); });
-    }
   });
 
   // 页内目录：标出正在看的那一节。顶边避让 -76px（小于 scroll-padding-top: 84px），确保跳锚点即准确高亮目标节。
@@ -239,7 +233,9 @@
     function mark() {
       if (pinnedId) { setCurrent(pinnedId); return; }
       var cur = null;
-      ids.forEach(function (id) { if (seen[id]) cur = cur || id; });
+      // 分层目录（功能页）的各组一行挨一行，上一行总还露着一点，改用最后一个越过顶栏的，标到具体的组
+      var tree = toc.classList.contains('is-tree');
+      if (!tree) ids.forEach(function (id) { if (seen[id]) cur = cur || id; });
       if (!cur) {
         var threshold = 92;
         for (var i = 0; i < ids.length; i++) {
@@ -247,6 +243,7 @@
           if (el && el.getBoundingClientRect().top <= threshold) cur = ids[i];
         }
       }
+      if (!cur && tree && seen[ids[0]]) cur = ids[0];
       setCurrent(cur);
     }
     var spy = new IntersectionObserver(function (es) {
@@ -254,6 +251,15 @@
       mark();
     }, { rootMargin: '-76px 0px -65% 0px' });
     ids.forEach(function (id) { spy.observe(document.getElementById(id)); });
+    // 分层目录看的是标题越过顶栏的位置，长的一组展开以后不会有进出视口的事件，滚动时再判断一次
+    if (toc.classList.contains('is-tree')) {
+      var queued = false;
+      window.addEventListener('scroll', function () {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(function () { queued = false; mark(); });
+      }, { passive: true });
+    }
   });
 
   // 菜单：点菜单外或按 Esc 关闭

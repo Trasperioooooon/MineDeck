@@ -1,71 +1,58 @@
-// 首页：五段通栏色带（首屏下载 → 核心能力 4 格 → 功能演示台 → 最近在更新 → 开源与问题入口）。
+// 首页：四个起点和四步（partials/starts.mjs）→ 朋友进服要核对的四项 → 启动失败时的诊断 → 已经在开服的人 → 收尾。
+// 旧锚点 #features、#highlights、#activity、#help 和 #sc-* 仍在对应的位置，或由 core.js 带去功能页。
 import { esc, fmt } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
-import { featCard, secHead, stat, go, button, band, picture } from '../partials/ui.mjs';
-import { dlButtons, miniRelease, phoneNote } from '../partials/release.mjs';
-import { heatmap } from '../partials/heatmap.mjs';
-import { peopleSplit } from '../partials/people.mjs';
-import { icon } from '../partials/svg.mjs';
-import { showcase } from '../partials/showcase.mjs';
+import { band, button, extLink, go, legacyAnchors, picture, uiCaption } from '../partials/ui.mjs';
+import { starts } from '../partials/starts.mjs';
 import { repo } from '../routes.mjs';
+
+// 原来首页九个演示的锚点，对应到功能页的哪一组
+const DEMOS = { banner: 'diag', gameai: 'ai', music: 'music', handover: 'handover', cart: 'mods', pending: 'modpack', adopt: 'takeover', world: 'world', account: 'tunnel' };
 
 export default function home(ctx) {
   const { L, data, cfg } = ctx;
-  const H = L.home;
-  const st = data.latest_stable, bt = data.latest_beta, last = data.releases[0];
-  const stars = cfg.stats.showStars && data.repoInfo;
-  const stats = [
-    st && stat({ label: L.log.latestStable, value: st.tag, href: ctx.href('release', { tag: st.tag }), cls: 's1' }),
-    data.show_beta && stat({ label: L.log.latestBeta, value: bt.tag, href: ctx.href('release', { tag: bt.tag }), cls: 's2' }),
-    stat({ label: L.log.total, value: String(data.releases.length), href: ctx.href('releases'), cls: 's3' }),
-    last && `<div class="card stat s4"><small>${esc(L.log.lastRelease)}</small><b data-ago="${esc(last.published_at)}" data-tpl="${esc(L.log.daysAgo)}" data-one="${esc(L.log.dayAgo)}" data-today="${esc(L.log.today)}">${esc(last.day_local)}</b></div>`,
-    stars && stat({ label: H.stars, value: String(data.repoInfo.stargazers_count), cls: 's5', note: fmt(H.starsAsOf, { date: ctx.fmtDate(data.repoInfo.fetched_at) }) }),
-  ].filter(Boolean);
+  const H = L.home, F = H.friends, E = H.end;
+  const doc = (d) => (ctx.hasDoc(d[0], d[1]) ? ctx.docHref(d[0], d[1]) + (d[2] ? `#${d[2]}` : '') : ctx.href('docs'));
+  const st = data.latest_stable, bt = data.show_beta ? data.latest_beta : null;
 
-  const shotCaption = H.shotCaption || L.shots.sub;
-  const heroBand = band(`<div class="hero">
- <div class="hero-copy">
-  <span class="eyebrow">${esc(H.eyebrow)}</span>
-  <h1>${H.h1}</h1>
-  <p class="lead">${esc(H.lead)}</p>
-  ${st ? phoneNote(ctx) : ''}
-  <div class="cta has-phone-note">${st ? dlButtons(ctx, st, { big: true }) : ''}</div>
-  <div class="sub-links">${go(ctx.href('download'), H.otherWays)}</div>
-  ${H.tagline ? `<p class="note">${esc(H.tagline)}</p>` : ''}
+  const startBand = `<section class="home-hero" id="start"><div class="wrap">
+ <h1 class="pix">${H.start.h1.map((x) => `<span>${esc(x)}</span>`).join(ctx.lang === 'en' ? ' ' : '<wbr>')}</h1>
+ <p class="lead">${esc(H.start.lead)}</p>
+ ${starts(ctx)}
+</div></section>`;
+
+  // 朋友进服前核对四项：左边选网络，联机地址那一行和左边的实图一起换，只用单选按钮和 CSS
+  const line = (r) => `<p>${esc(r.d)}</p>${r.more ? go(doc(r.doc), r.more) : ''}`;
+  const rows = F.rows.map((r) => `<div class="ck-row"${r.lan ? ' id="sc-account"' : ''}><dt>${esc(r.t)}</dt><dd>${r.lan ? ['lan', 'wan'].map((k) => `<div class="net net-${k}"><b class="net-t">${esc(F[k])}</b>${line(r[k])}</div>`).join('') : line(r)}</dd></div>`).join('');
+  const shot = (k, alt) => (alt ? `<figure class="ui-shot net net-${k}">${picture(ctx, `address-${k}.png`, { alt, sizes: '(max-width: 560px) 92vw, 420px' })}${uiCaption(ctx)}</figure>` : '');
+  const friendsBand = band(`<div class="split friends">
+ <div class="split-h"><h2>${esc(F.h)}</h2><p>${esc(F.p)}</p>
+  <fieldset class="seg"><legend class="sr">${esc(F.legend)}</legend>${['lan', 'wan'].map((k, i) => `<label class="chip-r"><input type="radio" name="net" value="${k}"${i ? '' : ' checked'}><span>${esc(F[k])}</span></label>`).join('')}</fieldset>
+  ${shot('lan', F.lanAlt)}${shot('wan', F.wanAlt)}
  </div>
- <figure class="card shot">
-  <div class="grass-strip" aria-hidden="true"></div>
-  ${picture(ctx, '01-servers.png', { alt: H.shotAlt, sizes: '(max-width: 900px) 92vw, 560px', lead: true })}
-  ${shotCaption ? `<figcaption>${esc(shotCaption)}</figcaption>` : ''}
- </figure>
-</div>`, { tone: 'hero' });
+ <div><dl class="checklist">${rows}</dl><p class="ck-more">${go(doc(['networking', 'remote-and-friends', 'friends-checklist']), F.all)}${go(doc(['troubleshooting', 'port-firewall-frpc']), F.trouble)}</p></div>
+</div>`, { tone: 'base', id: 'friends' });
 
-  const coreBand = band(`${secHead({ h: H.coreH, p: esc(H.coreSub), more: go(ctx.href('features'), H.allFeatures) })}
-<div class="grid cols-4">${H.core.map((it, i) => featCard(it, { i: [0, 6, 3, 2][i] })).join('\n')}</div>`, { tone: 'surface', id: 'features' });
+  const diagBand = band(`<div class="split is-media" id="sc-banner">
+ <div class="split-h"><h2>${esc(H.diag.h)}</h2><p>${esc(H.diag.p)}</p>${go(doc(['troubleshooting', 'error-banner-index']), H.diag.more)}</div>
+ <figure class="ui-shot">${picture(ctx, 'diagnosis.png', { phone: 'diagnosis-phone.png', alt: H.diag.alt, sizes: '(max-width: 900px) 92vw, 695px' })}${uiCaption(ctx, H.diag.cap)}</figure>
+</div>`, { tone: 'surface', id: 'highlights' });
 
-  const showBand = band(`${secHead({ h: H.show.h, p: H.show.sub ? esc(H.show.sub) : '' })}
-${showcase(ctx)}`, { tone: 'base', id: 'highlights' });
+  const veteranBand = band(`<div class="split">
+ <div class="split-h"><h2>${esc(H.veteran.h)}</h2><p>${esc(H.veteran.p)}</p><span id="sc-handover"></span><span id="sc-cart"></span><span id="sc-music"></span><span id="sc-gameai"></span>${go(ctx.href('features'), H.veteran.all)}</div>
+ <ul class="veteran">${H.veteran.items.map((it, i) => `<li${i ? '' : ' id="sc-adopt"'}><a href="${esc(doc(it.doc))}">${esc(it.t)}</a><p>${esc(it.d)}</p></li>`).join('')}</ul>
+</div>`, { tone: 'base', id: 'features' });
 
-  const activityBand = band(`${secHead({ h: H.activityH, p: esc(H.activitySub), more: go(ctx.href('releases'), H.allReleases) })}
-<div class="stats" role="group" aria-label="${esc(H.statsAria)}">${stats.join('')}</div>
-<div class="act">
- ${heatmap(ctx, { weeks: cfg.homeHeatWeeks || 26, summary: true })}
- <div class="act-r">${st ? miniRelease(ctx, st, L.log.latestStable) : ''}${data.show_beta ? miniRelease(ctx, bt, L.log.latestBeta) : ''}</div>
-</div>`, { tone: 'tint', id: 'activity' });
+  const rel = (r, text, more) => (r ? `<span>${esc(fmt(text, { tag: r.tag, date: r.day_local }))} ${go(ctx.href('release', { tag: r.tag }), more)}</span>` : '');
+  const endBand = band(`<div class="home-end">
+ <div><h2>${esc(E.h)}</h2><p>${esc(E.p)}</p></div>
+ <div class="cta">${button({ href: ctx.href('download'), label: E.download, primary: true })}${button({ href: doc(['server-setup', 'create-server']), label: E.guide })}</div>
+ <div class="home-meta"><p>${esc(E.helpLead)}${ctx.lang === 'en' ? ': ' : '：'}<a href="${ctx.href('docs')}">${esc(E.docs)}</a> · <a href="${esc(doc(['faq', 'general-faq']))}">${esc(E.faq)}</a> · <a href="${ctx.href('feedback')}">${esc(E.feedback)}</a></p>
+  <p id="activity">${rel(st, E.stable, E.stableMore)} ${rel(bt, E.beta, E.betaMore)}</p>
+  <p>${esc(E.license)} ${extLink(ctx, repo(cfg), E.source)} ${go(ctx.href('about'), E.about)}</p></div>
+</div>`, { tone: 'tint', id: 'help' });
 
-  const communityBand = band(`<div class="card oss">
- <div><h2>${esc(H.ossH)}</h2><p>${esc(H.ossP)}</p>${peopleSplit(ctx, { max: cfg.contributors.max || 12 })}</div>
- <div class="row">${button({ href: repo(cfg), label: H.star, primary: true, ext: true, ctx })}${button({ href: ctx.href('about') + '#contribute', label: H.contribute })}</div>
-</div>
-<div class="home-help" id="help">
- ${secHead({ h: H.helpH })}
- <div class="grid cols-2">
-  <a class="card help-card" href="${ctx.href('feedback')}">${icon('alert', { cls: 'feat-ico' })}<span><b>${esc(H.reportT)} →</b><small>${esc(H.reportD)}</small></span></a>
-  <a class="card help-card" href="${esc(ctx.hasDoc('faq', 'general-faq') ? ctx.docHref('faq', 'general-faq') : ctx.href('help') + '#faq')}">${icon('terminal', { cls: 'feat-ico' })}<span><b>${esc(H.faqT)} →</b><small>${esc(H.faqD)}</small></span></a>
- </div>
- ${H.sensitive ? `<p class="note">${esc(H.sensitive)}</p>` : ''}
-</div>`, { tone: 'surface' });
+  const legacy = legacyAnchors(Object.fromEntries(Object.entries(DEMOS).map(([k, g]) => [`sc-${k}`, `${ctx.href('features')}#${g}`])));
 
-  const main = [heroBand, coreBand, showBand, activityBand, communityBand].join('\n');
-  return layout(ctx, { title: L.site.title, desc: L.site.description, main, fullBleed: true });
+  return layout(ctx, { title: L.site.title, desc: L.site.description, main: [legacy, startBand, friendsBand, diagBand, veteranBand, endBand].join('\n'), fullBleed: true });
 }

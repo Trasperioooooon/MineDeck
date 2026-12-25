@@ -8,16 +8,15 @@
   "menu": "Menu",
   "copy": "Copy",
   "copied": "Copied",
- "copyFail": "Could not copy. Select the text and copy it manually.",
- "langHint": {
-  "p": "This site is also in English. The app itself is currently in Simplified Chinese only.",
-  "go": "Read in English",
-  "close": "Close and stay on the Chinese site"
- },
+  "copyCmd": "Copy commands",
+  "copyFail": "Auto-copy failed. Select the text and copy it manually.",
+  "langHint": {
+    "p": "This site is available in English. The app interface is currently in Simplified Chinese only.",
+    "go": "View in English",
+    "close": "Stay on the Chinese site"
+  },
   "phone": {
-    "h": "This is a Windows program",
-    "p": "This program cannot run on a phone. Open this address on a Windows PC to download it:",
-    "copy": "Copy this address"
+    "p": "MineDeck must run on a computer."
   },
   "theme": {
     "label": "Theme",
@@ -32,209 +31,254 @@
   },
   "tocTitle": "On this page",
   "home": {
-    "eyebrow": "Windows · Minecraft: Java Edition · GNU AGPL-3.0",
-    "h1": "Run a Minecraft server on Windows",
-    "lead": "A Minecraft: Java Edition server manager for Windows. Downloads Java and server software to create, import, and manage local servers.",
-    "download": "Download {version}",
-    "downloadSub": "{file} · {size} · {date}",
-    "otherWays": "Other downloads and betas",
-    "tagline": "Single exe · no installer · runs locally",
-    "shotAlt": "MineDeck server list showing Vanilla, Paper, and Forge servers and a Velocity proxy with their statuses",
-    "shotCaption": "Interface screenshot (captured in a v3.5.0 beta; the Windows app interface is in Chinese)",
-    "heroAnimAria": "Animation: three blocks stack into a server and its light turns green",
-    "statsAria": "Project at a glance",
-    "stars": "GitHub stars",
-    "starsAsOf": "as of {date}",
-    "coreH": "Core capabilities",
-    "coreSub": "Full specifications on the Features page.",
-    "allFeatures": "All features",
-    "show": {
-      "h": "Feature demos",
-      "sub": "Interactive diagrams of key workflows.",
-      "tabsAria": "Feature demos",
-      "beta": "Beta",
-      "betaNote": "Currently available in beta builds only.",
-      "betaLink": "See the beta on the download page",
-      "moreLink": "Details on the Features page",
-      "replay": "Replay",
-      "shotNote": "Interface screenshot",
+    "start": {
+      "h1": [
+        "Run a Minecraft server",
+        "and get your friends in"
+      ],
+      "lead": "Host Minecraft: Java Edition on your PC or a cloud server. MineDeck sets up Java and the server files, and gives you the address friends use to join.",
+      "legend": "Pick your starting point",
+      "dlBtn": "Download for Windows",
+      "linuxBtn": "View install commands",
+      "sign": "The app is not code-signed. If first launch is blocked, see the [download page].",
+      "uiZh": "The app interface is in Simplified Chinese only for now.",
+      "tour": "Interface tour",
+      "follow": "Release feed (Atom)",
+      "phoneCopy": "Copy download page link",
+      "phoneGo": "Download page",
+      "get": {
+        "t": "Get MineDeck",
+        "d": "Single .exe file. No installer needed, and no need to install Java first."
+      },
       "items": [
         {
-          "id": "banner",
-          "t": "Automatic startup error diagnosis",
-          "d": "Missing prerequisites, wrong loaders, port conflicts, and Java mismatches appear in a banner above the console, with no AI required.",
-          "more": "diag",
-          "demo": "demo-banner",
-          "aria": "Illustration: the console prints an error, the status changes to stopped, a banner drops in above the console noting a missing required mod (geckolib), and the pointer clicks Let AI analyse (让 AI 分析).",
-          "text": {
-            "tab": "Console",
-            "tab2": "Players",
-            "tab3": "World & backups",
-            "run": "Running",
-            "stop": "Stopped",
-            "l1": "[main/INFO] Loading 42 mods",
-            "l2": "[main/INFO] Preparing level \"world\"",
-            "l3": "[main/ERROR] Missing or unsupported",
-            "l4": "  mandatory dependencies: geckolib",
-            "l5": "[main/ERROR] Failed to start the server",
-            "title": "Missing required mod",
-            "sum": "A required mod is missing or has the wrong version: geckolib",
-            "btn": "Let AI analyse",
-            "more": "Details and fixes"
+          "id": "new",
+          "art": "grass",
+          "t": "Start a new server",
+          "d": "Vanilla, plugins, or mods",
+          "join": "Share the LAN address on the same network. Other setups are covered in the next section.",
+          "steps": [
+            {
+              "t": "Choose type and version",
+              "d": "Click New server (新建服务器), pick vanilla, plugins, or mods, then select a game version.",
+              "img": "kinds",
+              "alt": "First step of the New server wizard showing four cards: Vanilla (原版), Plugins (插件), Mods (模组), and Other (其他)"
+            },
+            {
+              "t": "Start up",
+              "d": "MineDeck sets up Java and server files. Click Start (启动). Done in the console means it is ready.",
+              "img": "booting",
+              "alt": "Server card during startup showing Java ready and the world loading"
+            }
+          ]
+        },
+        {
+          "id": "pack",
+          "art": "anvil",
+          "t": "Use a modpack",
+          "d": "Modrinth, CurseForge, modded clients",
+          "join": "Send friends the matching client modpack along with your server address.",
+          "steps": [
+            {
+              "t": "Import a modpack",
+              "d": "Open New server → Import modpack (新建服务器 → 导入整合包), drop a file, or pick a modded game folder.",
+              "img": "import-pack",
+              "alt": "Modpack drop zone with Choose game folder (选择游戏文件夹) and Find in launchers (从启动器中查找) buttons below",
+              "more": "Supported pack formats",
+              "doc": [
+                "server-setup",
+                "modpack-and-serverpack"
+              ]
+            },
+            {
+              "t": "Review and start",
+              "d": "For a modded client, confirm its mods first. Handle files not installed, then click Start (启动).",
+              "img": "client-mods",
+              "alt": "Client only (只给客户端的) mod group during review, with Oculus, Embeddium, and Konkrete turned off",
+              "cap": "Client only (只给客户端的) mods stay off on the server by default."
+            }
+          ]
+        },
+        {
+          "id": "save",
+          "art": "map",
+          "t": "Use a world or server",
+          "d": "Saves, maps, or server folders",
+          "join": "Share the server address with friends and keep playing in the same world.",
+          "steps": [
+            {
+              "t": "Import or adopt",
+              "d": "Pick Import map save (导入地图存档) for a save, or Adopt local server (接管本地服) for a server folder.",
+              "img": "entries",
+              "alt": "Four options at the bottom of New server: import modpack, import map save, import handover pack, and adopt local server"
+            },
+            {
+              "t": "Start up",
+              "d": "Click Start (启动). Adopting copies the folder by default and leaves the original untouched.",
+              "img": "booting",
+              "alt": "Server card during startup showing Java ready and the world loading"
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "art": "cloud",
+          "t": "Use a cloud server",
+          "d": "Debian, Ubuntu",
+          "join": "Open the game port in the firewall and security group, then share the address. No tunnel is needed.",
+          "first": {
+            "t": "Install MineDeck",
+            "d": "Run the commands from the download page on your server to download, verify, and install."
+          },
+          "steps": [
+            {
+              "t": "Configure access",
+              "d": "Run `sudo minedeck setup` to choose an access mode and password, then restart the service."
+            },
+            {
+              "t": "Open web panel",
+              "d": "Create and start a server in the web panel. The Windows app can manage it too.",
+              "img": "cloud-list",
+              "alt": "Cloud server list in the Windows app showing two sample servers",
+              "more": "Opening the web panel",
+              "doc": [
+                "getting-started",
+                "linux-install",
+                "open"
+              ],
+              "dBeta": "Create and start a server in the web panel. The Windows beta can manage it too."
+            }
+          ]
+        }
+      ],
+      "joinT": "Friends join",
+      "logAlt": "MineDeck console output: Done (6.812s), Steve and Alex join the game, and Steve greets the chat",
+      "logCap": "Console log: startup finishes, then Steve and Alex join. Sample data.",
+      "joinMore": "Four checks before friends join"
+    },
+    "friends": {
+      "h": "Four checks before friends join",
+      "p": "Share the first three items with friends. Set the fourth on your server.",
+      "legend": "Friends' network",
+      "lan": "Same local network",
+      "wan": "Across networks",
+      "lanAlt": "LAN address 192.168.1.23:25565 on the Connectivity (联机) tab with a copy button next to it",
+      "wanAlt": "",
+      "rows": [
+        {
+          "t": "Game version and mod loader",
+          "d": "Friends must run the same Minecraft version as the server, plus the same mod loader on a modded server."
+        },
+        {
+          "t": "Client mods",
+          "d": "Modded servers require matching client mods. If you started from a modpack, send the matching client modpack. If you chose mods yourself, export a .mrpack file from the Toolbox.",
+          "more": "Sharing packs with friends",
+          "doc": [
+            "networking",
+            "share-with-friends"
+          ]
+        },
+        {
+          "t": "Server address",
+          "lan": {
+            "d": "Open the Connectivity (联机) tab and copy the LAN address (局域网联机地址).",
+            "more": "LAN play, firewall, and ports",
+            "doc": [
+              "networking",
+              "lan-and-ports",
+              "lan-address"
+            ]
+          },
+          "wan": {
+            "d": "If your PC has a public IP or router port forwarding, share that address. Cloud servers only need the game port opened. You can also connect your own frps server. Built-in tunnel providers OpenFrp and SakuraFrp are Chinese services, and MineDeck includes no built-in providers for other regions.",
+            "more": "Tunnels and platform accounts",
+            "doc": [
+              "networking",
+              "tunnels-and-accounts"
+            ]
           }
         },
         {
-          "id": "gameai",
-          "t": "In-game @AI chat and commands",
-          "d": "Players ask questions in chat; authorized players can trigger allowlisted commands or direct AI companions. Uses your own API key and stays offline until configured.",
-          "more": "ai",
-          "demo": "demo-gameai",
-          "aria": "Illustration: at night, a player asks AI in chat to set daytime; the AI replies and daytime arrives.",
-          "text": {
-            "q": "<Sam> @AI it is too dark, make it day",
-            "a": "[AI] Done. It is day now."
-          }
+          "t": "Whitelist",
+          "d": "When the whitelist is enabled, add each friend's Minecraft username on the Players (玩家) tab first.",
+          "more": "Players and whitelist",
+          "doc": [
+            "management",
+            "players-whitelist-ban"
+          ]
+        }
+      ],
+      "all": "Full pre-join checklist",
+      "trouble": "When friends cannot connect"
+    },
+    "diag": {
+      "h": "Startup failures show the cause and fix",
+      "p": "Local rules identify common startup errors such as missing required mods, occupied ports, or incompatible Java versions. The cause and fix steps appear at the top of the console without internet access or AI.",
+      "more": "Search by error message",
+      "alt": "Error banner at the top of the console showing missing required mod geckolib, fix steps, and the raw error",
+      "cap": "Sample error: missing required mod (geckolib)."
+    },
+    "veteran": {
+      "h": "Already hosting a server",
+      "p": "Bring an existing server into MineDeck and keep running it. Handle daily maintenance in one app.",
+      "all": "View all features",
+      "items": [
+        {
+          "t": "Adopt an existing server",
+          "d": "Pick the server folder to detect its server type, version, and memory. Adopting copies the folder by default and leaves the original untouched.",
+          "doc": [
+            "server-setup",
+            "adopt-and-handover"
+          ]
         },
         {
-          "id": "music",
-          "t": "Share local music with the server",
-          "d": "Audio from a music player on the host PC streams to everyone via Simple Voice Chat; each player controls volume or mute.",
-          "more": "music",
-          "demo": "demo-music",
-          "aria": "Illustration: the host music player plays audio, notes reach three players on the server; two show active volume bars and the third is muted.",
-          "text": {
-            "src": "Host's music player",
-            "dst": "Players on the server",
-            "mute": "own volume, own mute"
-          }
+          "t": "Backups and restore",
+          "d": "Back up the world while the server is running, or set automatic backups on a schedule. MineDeck saves a safety copy before restoring. Backups include the world only; use a handover pack to move an entire server.",
+          "doc": [
+            "management",
+            "backups-and-storage"
+          ]
         },
         {
-          "id": "handover",
-          "t": "Pack a server into a handover file",
-          "d": "Pack the world saves, mods, and configs into one .mdpack file and send it. The receiver imports it to keep running the server.",
-          "more": "handover",
-          "demo": "demo-handover",
-          "aria": "Illustration: the server on your PC stops, is packed into a .mdpack file, is sent to another PC, and starts there.",
-          "text": {
-            "a": "Your PC",
-            "b": "Receiver PC",
-            "file": ".mdpack",
-            "s1": "1 Pack",
-            "s2": "2 Send",
-            "s3": "3 Import and run",
-            "done": "Done"
-          }
+          "t": "Scheduled tasks",
+          "d": "Schedule restarts, console commands, and backups, plus automatic restart after a crash.",
+          "doc": [
+            "management",
+            "schedules-and-notify"
+          ]
         },
         {
-          "id": "cart",
-          "t": "Install list resolves prerequisites",
-          "d": "Search Modrinth or add local files; required prerequisites are listed and added before installation.",
-          "more": "mods",
-          "demo": "demo-cart",
-          "aria": "Illustration: click Add (加入清单) to put REI on the install list (待装清单), three required prerequisites are added automatically, then click Install all (全部安装) and four items are ticked off.",
-          "text": {
-            "add": "Add",
-            "cart": "Install list",
-            "dep": "Req",
-            "install": "Install all"
-          }
-        },
-        {
-          "id": "pending",
-          "t": "Handle modpack files that did not install",
-          "d": "Files outside allowed hosts or lacking checksums are listed under Files not installed (没装上的文件) so you can skip or replace each one locally, or trust and download those that come with a checksum.",
-          "more": "modpack",
-          "demo": "demo-pending",
-          "aria": "Illustration: three files that could not be downloaded; one is skipped, one uses a local file, and one is downloaded after trusting the host.",
-          "text": {
-            "title": "Files not installed (3)",
-            "skip": "Skip",
-            "local": "Local file",
-            "trust": "Trust download"
-          }
-        },
-        {
-          "id": "adopt",
-          "t": "Adopt an existing local server",
-          "d": "Select an existing server folder to adopt it with core, version, and memory detection; a copy is made by default and the original folder stays untouched, or you can adopt it in place.",
-          "more": "takeover",
-          "demo": "demo-adopt",
-          "aria": "Illustration: an existing server folder is scanned and recognised as Paper 1.20.1 with 4 GB of memory, then added to the server list on the right.",
-          "text": {
-            "keep": "Original folder untouched",
-            "list": "Servers",
-            "added": "Just adopted"
-          }
-        },
-        {
-          "id": "world",
-          "t": "Start from an existing map",
-          "d": "Import a downloaded map, single-player save, or another world folder or ZIP to create a new server or replace an existing save.",
-          "more": "world",
-          "demo": "demo-world",
-          "aria": "Illustration: the pointer clicks Import map save (导入地图存档) under a map folder, and a server using that save appears in the list on the right.",
-          "text": {
-            "map": "Skyblock",
-            "open": "Import map save"
-          }
-        },
-        {
-          "id": "account",
-          "t": "Connect tunnel provider accounts",
-          "d": "OpenFrp uses Authorize in browser (浏览器授权) without passwords; SakuraFrp pastes an access key and clicks Connect (连接) to manage tunnels in MineDeck.",
-          "more": "tunnel",
-          "demo": "demo-account",
-          "aria": "Illustration: two provider cards on the left; the pointer clicks Authorize in browser (浏览器授权) on the first card, and a public tunnel appears in the list on the right.",
-          "text": {
-            "auth": "Authorize in browser",
-            "key": "Connect"
-          }
+          "t": "Manage from a phone",
+          "d": "Open the web panel in a phone browser on the same LAN to start or stop the server, view logs, and run commands.",
+          "doc": [
+            "networking",
+            "remote-and-friends"
+          ]
         }
       ]
     },
-    "core": [
-      {
-        "t": "Multiple server types",
-        "d": "12 server types from 1.12.2 to 26.x. Choose a type, version, and port in the wizard to create a server.",
-        "icon": "server"
-      },
-      {
-        "t": "Java and download mirrors",
-        "d": "Finds installed Java or downloads a portable copy without changing system settings; official servers and loaders prefer BMCLAPI and other China mirrors, and portable Java can come from university mirrors.",
-        "icon": "java"
-      },
-      {
-        "t": "Console and backups",
-        "d": "Live logs with UTF-8/GBK switching and 78 labeled properties; hot backups, scheduled backups, and pre-restore safety checks.",
-        "icon": "backup"
-      },
-      {
-        "t": "Remote admin and safety",
-        "d": "Optional LAN remote administration. Windows builds use DPAPI to encrypt credentials. AI and MCP edits require confirmation and are logged.",
-        "icon": "lan"
-      }
-    ],
-    "activityH": "Releases and activity",
-    "activitySub": "Commits and releases over the past 26 weeks",
-    "latestCards": "Latest releases",
-    "details": "View release",
-    "allReleases": "Full changelog",
-    "ossH": "Open source and contributors",
-    "ossP": "MineDeck is licensed under GNU AGPL-3.0; the source code is hosted on GitHub.",
-    "star": "GitHub repository",
-    "contribute": "Contribute",
-    "moreContributors": "+{n}",
-    "helpH": "Support and feedback",
-    "reportT": "Report a problem",
-    "reportD": "Fill in the form to generate a redacted report, open a GitHub issue, or copy and download the text.",
-    "faqT": "FAQ",
-    "faqD": "Java, tunnels, versions, error troubleshooting, AI cost controls, and SmartScreen.",
-    "sensitive": "Never include API keys, remote admin access passwords, MCP tokens, tunnel credentials, or CurseForge keys in a report."
+    "end": {
+      "h": "Start your first server",
+      "p": "The documentation covers every step, from choosing a server type to getting friends connected.",
+      "download": "Download MineDeck",
+      "guide": "Server creation guide",
+      "helpLead": "Running into trouble",
+      "docs": "Docs",
+      "faq": "FAQ",
+      "feedback": "Feedback",
+      "stable": "Stable {tag}, released on {date}.",
+      "stableMore": "Release changes",
+      "beta": "Beta {tag}, released on {date}.",
+      "betaMore": "Release notes",
+      "license": "Licensed under GNU AGPL-3.0.",
+      "source": "GitHub repository",
+      "about": "About and contributors"
+    }
   },
   "tzLabel": "UTC+8",
   "site": {
-    "title": "MineDeck · Minecraft server manager for Windows",
-    "description": "A Minecraft: Java Edition server manager for Windows. Download Java and server software, then create, import, and manage local servers. Open source under GNU AGPL-3.0."
+    "title": "MineDeck · Minecraft: Java Edition server tool",
+    "description": "Run a Minecraft: Java Edition server on your PC or a cloud server. MineDeck sets up Java and server files, and covers creation, imports, backups, and troubleshooting in one app. Open source under AGPL-3.0 for Windows and Linux. The app interface is currently in Simplified Chinese only."
   },
   "nav": {
     "download": "Download",
@@ -245,7 +289,7 @@
     "feedback": "Feedback",
     "about": "About",
     "github": "GitHub",
-    "githubAria": "GitHub source (external link)",
+    "githubAria": "GitHub repository (external link)",
     "downloadBtn": "Download {version}"
   },
   "footer": {
@@ -266,69 +310,52 @@
     "disclaimer": "Minecraft is a trademark of Mojang Synergies AB. MineDeck is not affiliated with Mojang Studios or Microsoft.",
     "fonts": "Fonts: Fusion Pixel, Geist, Geist Mono, and Noto Sans SC (SIL OFL 1.1).",
     "fontLicenses": "Font licenses",
-    "dataAsOf": "Data updated {date} (UTC+8)"
+    "dataAsOf": "Updated {date} (UTC+8)",
+    "openfrp": "OpenFrp integration is built on [OpenFrp OPENAPI]. This is a community-developed project; OpenFrp does not provide official technical support beyond node issues."
   },
   "heat": {
-    "aria": "Activity heatmap: commits per day over {weeks} weeks; release days are outlined",
+    "aria": "Activity heatmap showing daily commits over {weeks} weeks, with release dates outlined",
     "less": "Less",
     "more": "More",
     "release": "Release",
     "cell": "{date}: {n} commits",
-    "cellRel": "{date}: {n} commits, released {tags}",
-    "source": "Commit counts from {source}, up to {date}.",
-    "sumCommits": "Commits",
-    "sumReleases": "Releases",
-    "sumDays": "Active days"
+    "cellRel": "{date}: {n} commits, {tags} released",
+    "source": "Commit counts from {source} through {date}."
   },
   "log": {
     "h": "Changelog",
-    "homeSub": "Recent releases",
-    "sub": "{n} releases, latest on {date} (UTC+8).",
+    "sub": "{n} releases total.",
     "all": "All",
     "stable": "Stable",
     "betaF": "Beta",
-    "latestStable": "Latest stable",
-    "latestBeta": "Latest beta",
-    "total": "Releases",
-    "lastRelease": "Last release",
-    "daysAgo": "{n} days ago",
-    "dayAgo": "yesterday",
-    "today": "today",
-    "calendar": "Release history",
-    "calendarRange": "{from} to {to}",
-    "showAll": "Show all {n} releases",
-    "viewAll": "Full changelog",
-    "expand": "Show more",
-    "collapse": "Show less",
-    "onGithub": "View on GitHub",
-    "mirror": "China mirror",
-    "github": "GitHub",
-    "otherFiles": "Other files",
-    "noNotes": "This release only has an auto-generated change list.",
-    "groupCurrent": "MineDeck",
-    "groupLegacy": "2.x · AutoMCHUB era",
-    "legacyNote": "MineDeck was formerly named AutoMCHUB; v2.6.1 and earlier ship as AutoMCHUB.exe. When upgrading from those versions, auto-update cannot locate the renamed executable, so place MineDeck.exe in the old folder manually.",
+    "showAll": "Show all",
+    "noNotes": "Only an auto-generated change list exists for this release.",
+    "groupLegacy": "2.x · AutoMCHUB releases",
+    "legacyNote": "MineDeck was previously called AutoMCHUB, and v2.6.1 and earlier shipped as AutoMCHUB.exe. Built-in updates in those versions do not recognize the new filename, so download MineDeck.exe manually and place it in your existing folder.",
     "notesLang": "Release notes are written in Chinese.",
-    "filterAria": "Filter by type",
+    "filterAria": "Filter by channel",
     "title": "Changelog · MineDeck",
-    "desc": "Release notes for every MineDeck version, stable and beta.",
-    "feed": "Subscribe (Atom)",
+    "desc": "Release notes for all stable and beta versions of MineDeck.",
+    "feed": "Subscribe via Atom",
     "details": "Details",
-    "allOnGithub": "All releases on GitHub",
+    "allOnGithub": "View all releases on GitHub",
     "groupMajor": "{v} series",
-    "filterNoJs": "",
-    "sizeLabel": "Size"
+    "nowStable": "Stable {tag} ({date})",
+    "nowBeta": "Beta {tag} ({date})",
+    "none": "No releases in this channel yet.",
+    "seriesAria": "Jump to version series"
   },
   "release": {
     "title": "{tag} · Changelog · MineDeck",
-    "desc": "Release notes, files and SHA-256 for MineDeck {tag}.",
-    "sincePrev": "{n} days after the previous release",
-    "sameDay": "Same day as the previous release",
-    "first": "First release",
-    "newer": "A newer release ({channel}) is available: {tag}",
-    "betaNote": "This is a beta build. Run it from a separate folder and back up existing saves before testing.",
-    "legacyNote": "This is an AutoMCHUB-era release; the file is AutoMCHUB.exe.",
-    "files": "Files",
+    "desc": "Release notes, downloads, and SHA-256 for MineDeck {tag}.",
+    "sincePrev": "{n} days since previous release",
+    "sincePrev1": "1 day since previous release",
+    "sameDay": "Same day as previous release",
+    "first": "Initial release",
+    "newer": "Newer release available ({channel}): {tag}",
+    "betaNote": "This is a beta release. Run it in a separate folder and back up existing servers before testing them.",
+    "legacyNote": "Released under the former name AutoMCHUB as AutoMCHUB.exe.",
+    "files": "Downloads",
     "file": "File",
     "size": "Size",
     "sha": "SHA-256",
@@ -338,95 +365,155 @@
     "notes": "Release notes",
     "notesLang": "Release notes are written in Chinese.",
     "toc": "On this page",
-    "prev": "Previous (older)",
-    "next": "Next (newer)",
-    "prevSame": "Previous in channel",
-    "feedback": "Report a problem with this release",
-    "viewGithub": "View on GitHub",
-    "compare": "Code changes since the previous release",
+    "prev": "Older release",
+    "next": "Newer release",
+    "prevSame": "Previous in this channel",
+    "feedback": "Report an issue with this release",
+    "viewGithub": "View release on GitHub",
+    "compare": "Code changes since previous release",
     "versions": "All releases",
-    "jump": "Go to release",
+    "jump": "Jump to version",
     "jumpGo": "Go",
-    "noFiles": "This release has no attachments.",
+    "noFiles": "No files are attached to this release.",
     "fileDesc": {
-      "exe": "Windows app",
-      "linux-amd64": "Headless Linux build (x86-64)",
-      "linux-arm64": "Headless Linux build (ARM64)",
-      "companion-neoforge": "AI companion mod (NeoForge 1.21.1, shared by server and client)",
-      "companion-forge": "AI companion mod (Forge 1.20.1, shared by server and client)",
-      "sums": "SHA-256 list of all files"
+      "exe": "Windows executable",
+      "linux-amd64": "Headless Linux service (x86-64)",
+      "linux-arm64": "Headless Linux service (ARM64)",
+      "companion-neoforge": "AI companion mod (NeoForge 1.21.1, for both client and server)",
+      "companion-forge": "AI companion mod (Forge 1.20.1, for both client and server)",
+      "sums": "SHA-256 checksums for all files"
     }
   },
   "download": {
     "title": "Download · MineDeck",
-    "desc": "Download MineDeck stable and beta builds from a China mirror, with SHA-256 checksums.",
+    "desc": "Download MineDeck for Windows PCs or Linux servers, with SHA-256 checksums, first-launch steps, and setup instructions.",
     "h": "Download",
-    "lead": "Single executable, no installer. Supports Windows 10 / 11 64-bit. The app interface is in Chinese.",
-    "recommended": "Recommended: stable",
-    "beta": "Beta",
-    "betaDiff": "Beta builds contain features not yet merged into stable and are still under testing. See that release's notes for details.",
-    "betaWarn": "Run a beta from its own folder and back up existing saves before testing. Once a stable release ships, switch back to stable under Settings → About and others (设置 → 关于与其他).",
-    "mirrorBtn": "Download from mirror",
-    "githubBtn": "Download from GitHub",
-    "notesLink": "What's new in this release",
-    "published": "Released {date}",
-    "companionH": "Companion mods (for player clients)",
+    "osLegend": "Select platform",
+    "osWin": "Windows PC",
+    "osLinux": "Linux server",
+    "notesLink": "Release changes",
+    "winBtn": "Download for Windows",
+    "mirrorName": "China mirror",
+    "altGithub": "Download from GitHub",
+    "altMirror": "Download from China mirror",
+    "started": {
+      "mirror": "If the download does not begin, [switch to GitHub](alt).",
+      "github": "If the download does not begin, [switch to the China mirror](alt)."
+    },
+    "noExe": "No Windows build is in this release.",
+    "winNeed": "Windows 10 or 11 (64-bit). No installer required, and no Java setup first.",
+    "uiZh": "The app interface is in Simplified Chinese only for now.",
+    "phoneCopy": "Copy link to this page",
+    "phoneMore": "Download to this phone anyway",
+    "verifyH": "Verify checksum",
+    "verifyP": "Open PowerShell in the folder containing the .exe and run the command below. Confirm that the output Hash matches the value above (case-insensitive).",
+    "verifyMore": "All files and checksums for this release are on its [release page](release), where you can also jump to other versions.",
+    "reqH": "System requirements",
+    "req": [
+      "Windows 10 or 11 (64-bit). Administrator privileges are not required.",
+      "Runs in a WebView2 window, or opens in your default browser if WebView2 is unavailable.",
+      "Server memory is configured during creation: 2–4 GB suits vanilla or light plugin servers, while 6–8 GB is recommended for large modpacks.",
+      "Music sharing requires Windows 10 version 2004 or newer.",
+      "macOS is not currently supported.",
+      "When upgrading from v2.6.1 or earlier (AutoMCHUB.exe), follow [Download & Install](install) in the docs."
+    ],
+    "mirrorH": "China mirror details",
+    "mirrorP": "The China mirror serves the exact same files as GitHub with matching SHA-256 checksums. Switch to the other source if one fails to open.",
+    "guardH": "First launch",
+    "guardP": "MineDeck is not code-signed, so Windows SmartScreen may block it on first launch. After confirming the file came from minedeck.cn or the official GitHub repository:",
+    "guardSteps": [
+      "On the “Windows protected your PC” prompt, click More info.",
+      "Click Run anyway."
+    ],
+    "guardFirewall": "On first server startup, Windows Firewall prompts for network permission. Select Allow access.",
+    "unsignedH": "Verifying the source without a signature",
+    "unsignedP": "MineDeck does not use a commercial code-signing certificate, so Windows does not display a verified publisher. The SHA-256 checksum of this release is [on this page](verify), and other releases list theirs on their own release pages; a matching hash confirms you have the official build. The source code is open on [GitHub](source).",
+    "avH": "When antivirus software flags a file",
+    "avP": "Antivirus software may falsely flag MineDeck.exe or the frpc tunnel client. After verifying the [SHA-256](verify), add MineDeck.exe to your antivirus exclusions. If a tunnel fails because [frpc was blocked](frpc), click Add exclusions… (加入排除项…) beside the error in the MineDeck window.",
+    "winSteps": [
+      {
+        "t": "Place it in an empty folder",
+        "d": "Put MineDeck.exe in a dedicated folder and open it there. Servers, Java, and backups are stored inside that folder."
+      },
+      {
+        "t": "Create a server",
+        "d": "Click New server (新建服务器), choose a type and game version, and accept the Minecraft EULA.",
+        "img": "kinds",
+        "alt": "First step of the New server wizard showing four cards: Vanilla (原版), Plugins (插件), Mods (模组), and Other (其他)"
+      },
+      {
+        "t": "Start and allow firewall access",
+        "d": "Click Start (启动). When Windows Firewall prompts, select Allow access so friends on your LAN can join.",
+        "img": "booting",
+        "alt": "Server card during startup showing Java ready and the world loading"
+      },
+      {
+        "t": "Share the address",
+        "d": "Open the Connectivity (联机) tab to copy the address. Friends on the same LAN use the LAN address.",
+        "img": "address-card",
+        "alt": "LAN address on the Connectivity (联机) tab with a copy button beside it"
+      }
+    ],
+    "friendsMore": "Four checks before friends join",
+    "linux": {
+      "h": "Linux server build",
+      "beta": "The Linux build is currently distributed with beta {tag}.",
+      "p": "Runs headless as a systemd service and is managed through a browser from another device. Supports Debian and Ubuntu on amd64 and arm64.",
+      "archH": "CPU architecture",
+      "arch": {
+        "amd64": "amd64 (x86-64)",
+        "arm64": "arm64 (aarch64)"
+      },
+      "archHint": "Check `uname -m`: choose amd64 for `x86_64`, or arm64 for `aarch64`.",
+      "cmdAria": "Installation commands",
+      "nextH": "After installation",
+      "next": [
+        "Open the web panel to create and start a server using the same steps as on Windows. Share the server IP and game port with friends; no tunnel is required.",
+        "On a cloud server, open the required ports in your cloud provider's security group as well."
+      ],
+      "doc": "Complete Linux setup guide",
+      "app": "You can also add this server in the Windows app under Settings → Cloud servers (设置 → 云服务器) to manage it in the same window.",
+      "appBeta": "You can also add this server in Windows beta {tag} under Settings → Cloud servers (设置 → 云服务器) to manage it in the same window."
+    },
+    "linuxSteps": [
+      {
+        "t": "Install",
+        "d": "Run the commands above on your server. Installation aborts automatically if the checksum verification fails."
+      },
+      {
+        "t": "Configure access",
+        "d": "The first command sets the access mode and password; the second restarts the service.",
+        "cmds": [
+          "sudo minedeck setup",
+          "sudo systemctl restart minedeck"
+        ]
+      },
+      {
+        "t": "Allow ports",
+        "d": "Open the game port (assigned from 25565 by default), plus 27333 for direct access to the web panel. Local mode does not need it."
+      },
+      {
+        "t": "Open web panel",
+        "d": "Default local mode connects over SSH port forwarding; the other two modes open directly in a browser.",
+        "more": "Opening the web panel",
+        "doc": [
+          "getting-started",
+          "linux-install",
+          "open"
+        ]
+      }
+    ],
+    "otherH": "More downloads",
+    "allVersions": "All releases",
+    "betaT": "Windows beta {tag}",
+    "betaP": "Beta releases preview upcoming features before they reach stable. Run a beta in a separate folder and back up existing servers before testing them.",
+    "companionH": "AI companion mods",
     "companionP": "To use AI companions, each player must place the matching companion mod into their client mods folder. Installing under Extensions → AI Companion (扩展 → AI 伙伴) sets up the server-side copy only.",
     "companionNeo": "NeoForge 1.21.1",
     "companionForge": "Forge 1.20.1",
     "companionShot": {
       "what": "Extensions -> AI Companion -> Friend client mod list inside server details",
       "size": "1280×800"
-    },
-    "installH": "First run on Windows",
-    "install": [
-      "Place MineDeck.exe in its own empty folder. Servers, portable Java, cache, and backups are stored there by default.",
-      "Double-click MineDeck.exe to launch.",
-      "If Windows shows “Windows protected your PC”, click More info and then Run anyway (the executable is unsigned)."
-    ],
-    "demo": "Play demo",
-    "smartAria": "SmartScreen illustration: More info reveals Run anyway",
-    "verifyH": "Verify the file",
-    "verifyP": "Open PowerShell in the exe's folder, run the command below, and compare the output with the SHA-256 above:",
-    "verifyNote": "Every file and its SHA-256 is on the release page; you can also download SHA256SUMS.",
-    "reqH": "Windows requirements and notes",
-    "req": [
-      "Requirements: Windows 10 / 11 64-bit (music sharing requires Windows 10 2004 or later; per-process audio capture requires Windows 11). Java does not need to be pre-installed.",
-      "The interface opens in a WebView2 window, falling back to the system default browser if WebView2 is absent.",
-      "Single portable executable requiring no administrator rights; enabling autostart writes a current-user startup entry only.",
-      "For upgrading from v2.6.1 or earlier (AutoMCHUB.exe) and full uninstall steps, see Download & Install and Data, Migration & Uninstall in Documentation."
-    ],
-    "linux": {
-      "h": "Headless Linux build",
-      "p": "Runs as a systemd service without a window and is managed from a browser on another computer. Supports Debian and Ubuntu (amd64, arm64).",
-      "pBeta": "The packages below are beta builds. The headless Linux build runs as a systemd service without a window and is managed from a browser on another computer. Supports Debian and Ubuntu (amd64, arm64).",
-      "jump": "Headless Linux build",
-      "arch": {
-        "amd64": "amd64 (x86-64)",
-        "arm64": "arm64 (aarch64)"
-      },
-      "steps": [
-        "Download the package for your architecture to the server: pick amd64 when `uname -m` prints `x86_64`, or arm64 when it prints `aarch64`.",
-        "Extract it into its own folder and run `sudo bash install.sh` there. The script creates a system service that starts at boot and stores data in `/var/lib/minedeck`.",
-        "Run `sudo minedeck setup` to choose how the web panel is reached and set the access password, then run `sudo systemctl restart minedeck`.",
-        "Open the panel port (27333 by default) and the game port as required by the chosen access mode, then open the panel in a browser."
-      ],
-      "doc": "Full installation and setup guide"
-    },
-    "historyH": "Recent releases",
-    "channel": "Channel",
-    "date": "Date",
-    "allVersions": "All releases",
-    "mirrorH": "About the mirror",
-    "mirrorP": "Files on the China mirror are identical to GitHub, with the same SHA-256. If the mirror does not load, download from GitHub.",
-    "mirrorPlaceholder": "The mirror address is a placeholder until launch.",
-    "version": "Version",
-    "smart": {
-      "title": "Windows protected your PC",
-      "body": "SmartScreen stopped an unrecognized app.",
-      "more": "More info",
-      "run": "Run anyway",
-      "dont": "Don't run"
     }
   },
   "features": {
@@ -437,146 +524,157 @@
   },
   "feedback": {
     "title": "Feedback · MineDeck",
-    "desc": "Report a MineDeck bug, suggestion or beta feedback.",
-    "h": "Report a problem or suggestion",
-    "lead": "The form produces a redacted report. If you have a GitHub account you can open an issue with it.",
-    "leadDirect": "The form produces a redacted report. If you have a GitHub account you can open an issue with it; without one, you can send it to us directly.",
-    "before": "Before you report",
+    "desc": "Submit MineDeck bug reports, ideas, or beta feedback.",
+    "h": "Submit feedback",
+    "lead": "This form generates a privacy-scrubbed report in your browser. You choose how to submit it.",
+    "before": "Check first",
     "beforeFaq": "FAQ",
     "beforeLimits": "Known limits",
-    "beforeLatest": "Check fixes in latest release {tag}",
-    "noJs": "This form needs JavaScript. You can also open an issue on GitHub directly.",
-    "kind": "Type",
+    "beforeLatest": "Review fixes in latest release {tag}",
+    "noJs": "JavaScript is required for this form. Alternatively, open an issue directly on GitHub.",
+    "kind": "Category",
     "kinds": {
       "bug": "Bug",
       "suggestion": "Suggestion",
       "beta": "Beta feedback"
     },
     "caseId": "Test case ID",
-    "caseIdHint": "Test plan ID (e.g. F-08), or describe the action under test",
-    "result": "Result",
+    "caseIdHint": "ID from the test plan (such as F-08), or the action being tested",
+    "result": "Test outcome",
     "results": {
-      "fail": "Fail",
-      "partial": "Partial",
-      "blocked": "Could not test"
+      "fail": "Failed",
+      "partial": "Partial pass",
+      "blocked": "Blocked"
     },
-    "titleF": "Title",
-    "titleHint": "One line, up to 80 characters",
+    "titleF": "Summary",
+    "titleHint": "Brief summary, up to 80 characters",
     "version": "MineDeck version",
-    "versionHint": "See Settings → About and others (设置 → 关于与其他)",
-    "choose": "Choose a version",
-  "unsure": "Not sure",
+    "versionHint": "Listed under Settings → About and others (设置 → 关于与其他)",
+    "choose": "Select a version",
+    "unsure": "Unsure",
     "os": "Operating system",
     "osOther": "Other",
-    "osBuild": "Build (optional)",
-    "osBuildHint": "Windows: press Win+R and run winver. Linux: see /etc/os-release",
-    "mem": "Memory (GB)",
+    "osBuild": "OS version (optional)",
+    "osBuildHint": "On Windows, press Win+R and run winver; on Linux, check /etc/os-release",
+    "mem": "PC memory (GB)",
     "core": "Server type",
-    "coreNone": "Not related",
+    "coreNone": "Not applicable",
     "mc": "Minecraft version",
     "coreVer": "Server build",
-    "modpack": "Modpack or full client",
-    "areas": "Areas",
+    "modpack": "Modpack or modded client",
+    "areas": "Features",
     "areaNames": {
       "ai": "AI",
       "tunnel": "Tunnels",
-      "modpack": "Modpack or full client import",
+      "modpack": "Modpack or modded client import",
       "handover": "Handover packs",
-      "takeover": "Adopting servers",
+      "takeover": "Server adoption",
       "backup": "Backups",
       "music": "Music sharing",
       "companion": "AI companion",
       "other": "Other"
     },
     "aiModel": "AI provider and model",
-    "aiHint": "Never include the key",
+    "aiHint": "Do not enter your API key",
     "steps": "Steps to reproduce",
-    "expected": "Expected",
-    "actual": "Actual",
-    "logs": "Logs",
-    "logsHint": "Drop a .log or .txt file here. It is read in your browser and never uploaded. Long logs keep the first 200 and last 400 lines.",
-    "logsHintDirect": "Drop a .log or .txt file here. It is read in your browser. The log in the report is only sent if you press Send directly. Long logs keep the first 200 and last 400 lines.",
-    "shots": "Screenshots: the copy and GitHub channels cannot attach images; paste them into the issue.",
-    "contact": "Contact (optional)",
-    "contactHint": "Email or QQ. Only sent through the direct channel, never in copied or GitHub reports.",
-    "confirm": "I checked that the report contains no API keys, passwords or tunnel credentials",
+    "expected": "Expected result",
+    "actual": "Actual result",
+    "detail": "Description",
+    "envH": "Environment details (optional)",
+    "logs": "Attach logs (optional)",
+    "logsPaste": "Log output",
+    "logsHint": "Drop a .log or .txt file here. Files are read locally in your browser and never uploaded to this site. Long logs keep at most the first 200 and last 400 lines.",
+    "logsHintDirect": "Drop a .log or .txt file here. Files are read locally in your browser, and log text in the report is sent only if you click Send directly or Open a GitHub issue. Long logs keep at most the first 200 and last 400 lines.",
+    "shots": "Copy report and GitHub cannot attach images; paste screenshots directly into the GitHub issue.",
+    "contact": "Contact info (optional)",
+    "contactHint": "Email or QQ. Sent only with Send directly, never in copied reports or GitHub issues.",
+    "confirm": "I verified that this report contains no API keys, passwords, or tunnel credentials",
     "warn": "Do not enter API keys, mobile remote admin passwords, MCP tokens, SakuraFrp access keys, or CurseForge keys. In the summary, description, and logs, usernames in file paths, IPv4 addresses, and common key formats are redacted automatically. Everything else is kept as written, so review the preview before sending.",
-    "draft": "Drafts are stored only in your browser.",
-    "clear": "Clear",
-  "undo": "Undo clear",
-  "cleared": "Cleared.",
-  "restored": "Restored.",
+    "draft": "Form drafts stay saved in your browser only.",
+    "clear": "Clear form",
+    "undo": "Undo clear",
+    "cleared": "Form cleared.",
+    "restored": "Draft restored.",
     "preview": "Report preview",
-    "redacted": "Replaced {n} item(s); check the preview.",
-    "required": "Still missing: {fields}",
-  "need": "Fill in: {field}",
-  "needConfirm": "Confirm that the report contains no keys or passwords",
-    "submitH": "Send",
+    "redacted": "Redacted {n} item(s). Check the preview.",
+    "required": "Missing fields: {fields}",
+    "need": "Required: {field}",
+    "needConfirm": "Confirm first that the report contains no keys or passwords",
+    "submitH": "Submit report",
     "copyBtn": "Copy report",
     "downloadBtn": "Download .md",
     "githubBtn": "Open a GitHub issue",
-    "githubNote": "GitHub may not load in mainland China.",
-    "wayGh": "I have a GitHub account",
-    "wayGhP": "Opens an issue with the report filled in. You are notified of progress, and others can see it.",
-    "wayNo": "I do not have an account",
-    "wayNoP": "Sends the report directly to maintainers without an account. Reports are reviewed regularly (AI may be used to sort entries); leave a contact above if you want a reply.",
-    "wayNoOff": "Direct submission is not enabled yet. Copy or download the report and send it via the project GitHub repository or available contact channels.",
-    "keep": "You can also keep a copy:",
-    "githubLong": "Logs were too long and have been copied to the clipboard; paste them into the issue.",
-    "githubLongFail": "Logs were too long for the issue and could not be copied. Select them in the report preview, copy them and paste them into the issue.",
-    "githubLongAll": "The report was too long to fill in and has been copied to the clipboard; paste it into the issue body.",
-    "githubLongAllFail": "The report was too long to fill in and could not be copied. Select all of the report preview, copy it and paste it into the issue body.",
-    "githubPaste": "(The report was too long to fill in. Paste the full report here.)",
+    "githubNote": "GitHub may be unreachable from mainland China.",
+    "githubLong": "Logs exceeded the URL limit and were copied to your clipboard. Paste them into the issue.",
+    "githubLongFail": "Logs exceeded the URL limit and auto-copy failed. Copy the logs from Report preview and paste them into the issue.",
+    "githubLongAll": "The report exceeded the URL limit and was copied to your clipboard. Paste it into the issue body.",
+    "githubLongAllFail": "The report exceeded the URL limit and auto-copy failed. Select all text in Report preview, copy it, and paste it into the issue body.",
+    "githubPaste": "(Report too long to prefill automatically. Paste the full report here.)",
     "endpointBtn": "Send directly",
     "sending": "Sending…",
-    "sent": "Received, ID {id}.",
-    "sendFail": "Sending failed: {msg}. Your draft is kept; use Copy report instead.",
-    "copiedMsg": "Report copied. Paste it into an issue or feedback channel.",
-    "copyManual": "Could not copy automatically. The preview text is selected; press Ctrl+C.",
-    "logsH": "Log locations",
+    "sent": "Sent. ID: {id}.",
+    "sendFail": "Submission failed: {msg}. Your draft is still saved; use Copy report instead.",
+    "copiedMsg": "Copied to clipboard. Paste the report into an issue or chat.",
+    "copyManual": "Auto-copy failed. The preview text is selected; press Ctrl+C to copy.",
+    "logsH": "Where to find logs",
     "logsItems": [
-      "MineDeck operation log: logs\\ops in the program folder",
-      "Server log: logs\\latest.log in the server folder",
-      "Crash reports: crash-reports\\ in the server folder",
-      "Client log: logs\\latest.log in the game folder"
+      "MineDeck operation log: logs\\ops inside the app folder",
+      "Server log: logs\\latest.log inside the server folder",
+      "Crash reports: crash-reports\\ inside the server folder",
+      "Client log: logs\\latest.log inside the game folder"
     ],
-    "verH": "Finding the version",
-    "verP": "In MineDeck, open Settings → About and others (设置 → 关于与其他)."
+    "ways": [
+      {
+        "h": "Have a GitHub account",
+        "p": "Complete the form and click Open a GitHub issue to open a prefilled issue and receive progress updates."
+      },
+      {
+        "h": "No GitHub account",
+        "p": "Starting in v3.5.0 (beta.7 and later), you can submit feedback directly inside the app under Settings → About and others (设置 → 关于与其他) → Report a problem (反馈问题). No account is required, and only the author can view your submission.",
+        "more": "In-app reporting steps"
+      },
+      {
+        "h": "Purpose of this form",
+        "p": "This form generates a privacy-scrubbed report locally in your browser without uploading anything to this site. Copy or download the report to save or share it."
+      }
+    ],
+    "wayDirect": "Submits your report directly to the maintainers without an account. Submissions are reviewed regularly (AI may assist with triage); include contact details below if you want a reply."
   },
   "about": {
     "title": "About · MineDeck",
-    "desc": "About MineDeck: the project, contributors, activity, how to contribute and the license.",
+    "desc": "Project overview, contributors, commit activity, ways to contribute, and licensing for MineDeck.",
     "h": "About MineDeck",
-    "introH": "The project",
+    "introH": "Project overview",
     "intro": [
-      "MineDeck is a Minecraft: Java Edition server manager for Windows for downloading Java and server software and creating, importing, and managing local servers.",
-      "It manages server processes and files on your own PC. It does not provide cloud servers, host worlds, or buy or run servers for you. AI features are optional; with no key set it connects to no AI service.",
-      "MineDeck was called AutoMCHUB. It was renamed with {renamed}; v2.6.1 and earlier ship as AutoMCHUB.exe."
+      "MineDeck is a tool for creating and managing Minecraft: Java Edition servers. It sets up Java and server files, creates, imports, or adopts servers, gets friends connected, and handles daily administration, backups, and troubleshooting.",
+      "The Windows app runs in its own window and can stay in the system tray while servers run. The Linux build runs as a headless service managed in a browser or from the Windows app under Cloud servers (云服务器).",
+      "MineDeck runs on your own PC or cloud servers; it neither hosts game servers nor operates tunnel lines. AI features are optional; until you set them up, MineDeck connects to no AI service.",
+      "MineDeck was formerly named AutoMCHUB until {renamed}; v2.6.1 and earlier shipped as AutoMCHUB.exe."
     ],
     "contribH": "Author and contributors",
     "contribAsOf": "as of {date}",
     "commits": "{n} commits",
-    "hiddenNote": "AI coding tools and bot accounts are excluded from this list.",
+    "hiddenNote": "Excludes AI coding tools and automated bot accounts.",
     "activityH": "Activity",
-    "activitySub": "Commits per day over the last 52 weeks; release days are outlined.",
-    "monthly": "Releases per month",
-    "monthlyAria": "Bar chart of releases per month",
-    "joinH": "Contribute",
+    "activitySub": "Daily commits over the past 52 weeks, with release dates outlined.",
+    "monthly": "Monthly releases",
+    "monthlyAria": "Bar chart showing releases per month",
+    "joinH": "Get involved",
     "join": [
       {
-        "t": "Report a problem",
-        "d": "Complete the feedback form to generate a redacted issue report.",
+        "t": "Submit feedback",
+        "d": "Fill out the feedback form to create a privacy-scrubbed report.",
         "to": "feedback"
       },
       {
         "t": "Beta feedback",
-        "d": "Choose “Beta feedback” on the feedback page.",
+        "d": "Select “Beta feedback” on the feedback form.",
         "to": "feedback",
         "q": "?kind=beta"
       },
       {
-        "t": "Send code",
-        "d": "Open a pull request on GitHub.",
+        "t": "Contribute code",
+        "d": "Submit a pull request on GitHub.",
         "ext": "repo"
       }
     ],
@@ -584,8 +682,8 @@
     "starP": "{n} stars on GitHub as of {date}.",
     "licenseH": "License",
     "licenseP": "Starting with v3.2.5, MineDeck is licensed under the GNU AGPL-3.0 (v3.2.4 and earlier: MIT). The repository LICENSE file:",
-    "licenseToggle": "View full GNU AGPL-3.0 license text",
-    "thanksH": "Credits and third parties",
+    "licenseToggle": "Read full GNU AGPL-3.0 license",
+    "thanksH": "Credits and third-party notices",
     "thanks": [
       "Fonts: Fusion Pixel (pixel headings), Geist, Geist Mono and Noto Sans SC, all under the SIL Open Font License 1.1.",
       "Mirror services in China: BMCLAPI, the Tsinghua TUNA mirror, and the mirrors of Nanjing University, Lanzhou University, and the Henan Education and Research Network.",
@@ -594,13 +692,13 @@
     "disclaimerH": "Disclaimer"
   },
   "notFound": {
-    "title": "Page not found",
-    "p": "There is no page at this address, or it has moved.",
-    "back": "Back to home",
+    "title": "Address not found",
+    "p": "No page exists at this address, or it has moved.",
+    "back": "Return to home",
     "download": "Download",
     "releases": "Changelog",
     "docs": "Docs",
-    "aria": "A block missing one corner"
+    "aria": "Block icon missing one corner"
   },
   "shots": {
     "h": "Screenshots",
@@ -641,7 +739,10 @@
         "c": "AI settings (v2.9.0-beta.1)",
         "alt": "MineDeck v2.9.0-beta.1 AI settings page with DeepSeek enabled and connection test passed"
       }
-    ]
+    ],
+    "uiVersion": "v3.5.0",
+    "part": "Partial app view with sample data.",
+    "from": "Interface shown from {version}."
   },
   "crumbHome": "Home",
   "people": {
@@ -650,60 +751,61 @@
   },
   "docs": {
     "title": "Documentation · MineDeck",
-    "desc": "MineDeck documentation: installation, server setup, daily management, tunnels, AI & MCP, troubleshooting, and FAQ.",
+    "desc": "MineDeck guides covering installation, server types and Java, daily administration, tunnels, AI and MCP, troubleshooting, and FAQ.",
     "h": "Documentation",
-    "lead": "Browse guides by topic or search keywords and console error messages. The Windows app interface is in Chinese.",
+    "lead": "Browse guides by topic, or search by keyword or console error text. The app interface is currently in Simplified Chinese only.",
     "searchAria": "Search documentation",
-    "searchPlaceholder": "Search keywords or error text (e.g. port, Java, modpack, SmartScreen)",
-    "searchShortPlaceholder": "Search docs…",
+    "searchPlaceholder": "Search keywords or console errors (such as port, Java, modpack, SmartScreen)",
+    "searchShortPlaceholder": "Search guides…",
     "searchClear": "Clear search",
-    "searchNoJs": "JavaScript is disabled. Browse all articles from the category list below.",
-    "searchEmpty": "No matching articles found. Try another keyword or browse the categories below.",
+    "searchNoJs": "JavaScript is turned off. Browse all guides by topic below.",
+    "searchEmpty": "No matching guides found. Try a different keyword or browse the topics below.",
     "searchLoading": "Loading search index…",
-    "searchError": "Failed to load the search index. Refresh the page or use the category tree.",
-    "searchCount": "{n} matching article(s)",
-    "searchZhBadge": "Chinese text",
+    "searchError": "Could not load the search index. Refresh the page or browse the topic list.",
+    "searchCount": "{n} matching guide(s)",
+    "searchZhBadge": "In Chinese",
     "searchResultsAria": "Search results",
-    "featuredH": "Start here",
-    "featuredP": "Core guides for installation, server creation, tunnels, and console diagnostics.",
-    "categoriesH": "Browse by topic",
-    "categoriesP": "Eight topic categories matching the current Windows app labels.",
+    "categoriesH": "Topics",
     "sinceLabel": "Since {version}",
     "betaLabel": "Beta feature",
-    "relBandH": "Release notes",
-    "relBandP": "Download files, SHA-256 checksums, and per-version release notes are kept on the Changelog page.",
-    "relBandLink": "View Changelog",
-    "helpQuickLink": "Quick start (Help)",
+    "helpQuickLink": "Quick-start guide on Help",
     "treeTitle": "Contents",
-    "treeAria": "Documentation navigation",
-    "treeToggleHint": "Toggle menu",
-    "allDocs": "Docs home",
+    "treeAria": "Topic navigation",
+    "treeToggleHint": "Expand or collapse",
+    "allDocs": "Docs index",
     "releasesLink": "Release notes",
     "toc": "On this page",
     "prevDoc": "Previous",
     "nextDoc": "Next",
-    "pagerAria": "Article pagination",
-    "updatedAt": "Last updated {date}",
-    "editOnGithub": "Edit this page on GitHub",
-    "translateOnGithub": "Translate on GitHub",
-    "reportDoc": "Report a doc issue",
+    "pagerAria": "Guide pagination",
+    "updatedAt": "Updated {date}",
+    "editOnGithub": "Edit page on GitHub",
+    "translateOnGithub": "Help translate on GitHub",
+    "reportDoc": "Report doc error",
     "untranslatedBadge": "Chinese only",
     "untranslatedShort": "ZH",
-    "untranslatedTitle": "This page has not been translated yet",
-    "untranslatedBody": "This guide is currently available in Chinese only. Read the Chinese version or contribute a translation on GitHub.",
-    "untranslatedCta": "Read Chinese version",
-    "helpFaqMoved": "Full FAQ entries on Java, multiplayer, channels, backups, and AI costs are maintained in Documentation, with keyword search:",
-    "helpFaqCta": "Open FAQ",
+    "untranslatedTitle": "English translation pending",
+    "untranslatedBody": "This guide is currently available in Chinese only. Read the Chinese original or contribute an English translation on GitHub.",
+    "untranslatedCta": "View Chinese guide",
+    "helpFaqMoved": "Answers covering Java, multiplayer, release channels, backups, and AI billing live in Documentation with keyword search:",
+    "helpFaqCta": "Browse FAQ",
     "helpDataMoved": "Folder layout, moving to another PC, and full uninstall steps are covered in:",
-    "helpDataCta": "Data, moving & uninstalling guide",
-    "helpLimitsMoved": "Complete system requirements and per-feature boundaries are documented in:",
-    "helpLimitsCta": "Full requirements & known limits",
-    "featureMoreLink": "Read detailed guide",
+    "helpDataCta": "Data locations, migration, and uninstall",
+    "helpLimitsMoved": "Detailed system requirements and feature boundaries are listed in:",
+    "helpLimitsCta": "System requirements and known limits",
+    "featureMoreLink": "View full guide",
     "callouts": {
       "note": "Note",
       "tip": "Tip",
       "warning": "Warning",
       "caution": "Caution"
-    }
+    },
+    "taskH": "Browse by goal",
+    "taskFirst": "Start your first server",
+    "taskBring": "Import packs, saves, servers",
+    "taskCloud": "Use a cloud server",
+    "taskFix": "Troubleshoot an issue",
+    "pathNext": "Starter guide {i} of {n}. Next: [{title} →](next)",
+    "pathEnd": "End of the starter guide."
   }
 }

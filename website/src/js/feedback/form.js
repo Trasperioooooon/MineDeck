@@ -15,7 +15,7 @@
     var f = NS.collect(form);
     form.querySelectorAll('[data-show]').forEach(function (el) {
       var k = el.getAttribute('data-show');
-      el.hidden = k === 'endpoint' ? !hasEndpoint : f.kind !== k;
+      el.hidden = k === 'endpoint' ? !hasEndpoint : k.split(' ').indexOf(f.kind) < 0;
     });
     form.querySelectorAll('[data-show-area]').forEach(function (el) { el.hidden = f.areas.indexOf(el.getAttribute('data-show-area')) < 0; });
     form.querySelectorAll('.need-bug .req').forEach(function (el) { el.hidden = f.kind !== 'bug'; });
@@ -110,6 +110,10 @@
   function say(msg, ok) { status.textContent = msg || ''; status.classList.toggle('ok', !!ok); }
 
   load(); sync();
+  // 折叠里已经有内容（草稿带回来的）就先打开，免得以为丢了
+  form.querySelectorAll('[data-fold]').forEach(function (d) {
+    d.open = [].some.call(d.querySelectorAll('input,select,textarea'), function (el) { return el.type === 'checkbox' ? el.checked : !!el.value; });
+  });
   form.addEventListener('input', function (e) { unmark(e.target); undoOff(); sync(); save(); });
   form.addEventListener('change', function (e) {
     var el = e.target;

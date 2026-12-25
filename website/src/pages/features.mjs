@@ -1,15 +1,9 @@
-// 功能页：通栏页头带 + 左粘性目录（独立滚动）+ 18 组功能卡片（先结论后要点，技术细节与截图/占位块折叠）。
+// 功能页：18 组功能归进五件事（content/features.*.json 的 cats），每件事一张真界面，下面每组一行，点开看细节。
+// 每组的 id 就是旧锚点，网址里带着它时 core.js 会把那一组展开；没有脚本时落在那一行的标题上。
 import { esc, fmt } from '../partials/util.mjs';
 import { layout } from '../partials/layout.mjs';
-import { pageHead, toc, go, button, band, shotPlaceholder } from '../partials/ui.mjs';
-import { icon } from '../partials/svg.mjs';
-
-const SHOTS = {
-  cores: ['01-servers.png'],
-  diag: ['02-console-banner.png'],
-  ai: ['03-assistant.png', '04-gameai-log.png', '05-companion.png', '07-settings-ai.png'],
-  music: ['06-music.png'],
-};
+import { pageHead, go, band, picture, shotPlaceholder, uiCaption } from '../partials/ui.mjs';
+import { illustration } from '../partials/svg.mjs';
 
 const DOC_MAP = {
   cores: ['server-setup', 'cores-and-versions'],
@@ -23,10 +17,10 @@ const DOC_MAP = {
   console: ['management', 'console-and-tasks'],
   players: ['management', 'players-whitelist-ban'],
   backup: ['management', 'backups-and-storage'],
+  toolbox: ['management', 'toolbox'],
   tunnel: ['networking', 'tunnels-and-accounts'],
   window: ['getting-started', 'first-launch-tour'],
   lan: ['networking', 'remote-and-friends'],
-  toolbox: ['management', 'toolbox'],
   ai: ['ai-and-mcp', 'ai-assistant'],
   music: ['in-game', 'music-sharing'],
   diag: ['troubleshooting', 'error-banner-index'],
@@ -37,53 +31,47 @@ export default function features(ctx) {
   const F = C.features;
   const st = data.latest_stable;
   const badge = `<span class="badge bt">${esc(L.log.betaF)}</span>`;
-  const shotOf = (f) => L.shots.items.find((s) => s.f === f);
+  const byId = Object.fromEntries(F.groups.map((g) => [g.id, g]));
   const li = (it) => (typeof it === 'string' ? `<li>${esc(it)}</li>` : `<li class="is-beta">${badge} ${esc(it.t)}</li>`);
-  const renderPlaceholders = (ph) => {
-    if (!ph) return '';
-    const list = Array.isArray(ph) ? ph : [ph];
-    return list.filter((x) => x && x.what).map((x) => shotPlaceholder(ctx, x)).join('');
+  const pending = (ph) => [ph].flat().filter((x) => x && x.what).map((x) => shotPlaceholder(ctx, x)).join('');
+  // 真界面：每类一张（cats），个别组展开后还有一张（shots）
+  const shot = (s) => (s ? `<figure class="feat-shot">${picture(ctx, s.img, { alt: s.alt, phone: s.phone, phoneAt: s.phoneAt, sizes: `(max-width: 900px) 92vw, ${Math.min(data.images[s.img].width, 930)}px` })}${uiCaption(ctx, s.cap)}</figure>` : '');
+  // 画的是程序界面以外的事（两台电脑之间、声音、游戏里的聊天），拍不到，所以用示意图
+  const art = (a) => (a ? `<figure class="art-fig">${illustration(a.svg, { label: a.alt, text: a.text })}<figcaption>${esc(a.cap)}</figcaption></figure>` : '');
+
+  const known = F.cats.flatMap((c) => c.groups);
+  const wrong = [...known.filter((id) => !byId[id]), ...F.groups.map((g) => g.id).filter((id) => !known.includes(id))];
+  if (wrong.length) throw new Error(`features 的 cats 和 groups 对不上：${wrong.join('、')}`);
+
+  const group = (id) => {
+    const g = byId[id];
+    const [cat, slug] = DOC_MAP[id] || [];
+    return `<details class="fold feat-row" id="${esc(g.id)}">
+   <summary><span><b>${esc(g.h)}</b>${g.channel === 'beta' ? ' ' + badge : ''}<small>${esc(g.lead)}</small></span></summary>
+   <div class="fold-body">${art(F.arts[id])}${shot(F.shots[id])}<ul class="flist">${[...g.points, ...(g.details || [])].map(li).join('')}</ul>${pending(g.placeholder || g.placeholders)}${cat && ctx.hasDoc(cat, slug) ? go(ctx.docHref(cat, slug), L.docs.featureMoreLink) : ''}</div>
+  </details>`;
   };
 
-  const groups = F.groups.map((g, gi) => {
-    const shots = (SHOTS[g.id] || []).map(shotOf).filter(Boolean);
-    const phHtml = renderPlaceholders(g.placeholder || g.placeholders);
-    const hasMore = (g.details && g.details.length) || shots.length || phHtml;
-    const more = hasMore
-      ? `<details class="fmore">
-   <summary>${esc(F.moreDetails)}</summary>
-   ${g.details && g.details.length ? `<ul class="flist">${g.details.map(li).join('')}</ul>` : ''}
-   ${shots.length ? `<p class="fshots-h">${esc(F.shotsLabel)}</p><div class="fshots">${shots.map((s) => `<figure><a href="${ctx.a(s.f)}"><img src="${ctx.a(s.f)}" alt="${esc(s.alt)}" width="1440" height="900" loading="lazy"></a><figcaption>${esc(s.c)}</figcaption></figure>`).join('')}</div>` : ''}
-   ${phHtml}
-  </details>`
-      : '';
-    const docTarget = DOC_MAP[g.id];
-    const docLink = docTarget && ctx.hasDoc(docTarget[0], docTarget[1])
-      ? `<p class="feat-doc-link">${go(ctx.docHref(docTarget[0], docTarget[1]), L.docs.featureMoreLink)}</p>`
-      : '';
-    return `<section class="fgroup card" id="${esc(g.id)}">
-  <h2 class="fgroup-h"><span class="ico" style="--c:var(--icon-${gi % 12})">${icon(g.icon || 'block', { cls: 'feat-ico' })}</span><span class="pix">${esc(g.h)}</span>${g.channel === 'beta' ? ' ' + badge : ''}</h2>
-  <p class="fgroup-lead">${esc(g.lead)}</p>
-  <ul class="flist">${g.points.map(li).join('')}</ul>
-  ${docLink}
-  ${more}
- </section>`;
-  }).join('\n');
+  const cats = F.cats.map((c) => `<section class="feat-cat" id="cat-${esc(c.id)}">
+  <h2>${esc(c.h)}</h2>
+  <p>${esc(c.lead)}</p>
+  ${shot(c)}
+  <div class="folds">${c.groups.map(group).join('\n  ')}</div>
+ </section>`).join('\n ');
 
-  const lead = esc(fmt(F.lead, { stable: st ? st.tag : '', beta: data.latest_beta ? data.latest_beta.tag : '' }));
-  const dlBtnLabel = st ? fmt(L.nav.downloadBtn, { version: st.tag }) : L.nav.download;
-  const headExtra = `<div class="head-acts">${button({ href: ctx.href('download'), label: dlBtnLabel, primary: true, size: 'sm', icon: 'arrow' })}${go(ctx.href('docs'), L.docs.h)}</div>`;
-
-  const headBand = band(`${pageHead(ctx, { h: F.title, lead, crumbs: [ctx.crumb('home', L.crumbHome), ctx.crumb('features', F.title)], extra: headExtra })}`, { tone: 'tint', cls: 'page-band-head' });
-
-  const bodyBand = band(`<div class="with-toc">
- <aside class="toc-col">${toc(F.toc || L.tocTitle, F.groups.map((g) => ({ id: g.id, text: g.h })))}</aside>
+  // 目录按五件事分层；窄屏收成一个折叠
+  const tocTitle = F.toc || L.tocTitle;
+  const list = `<ol>${F.cats.map((c) => `<li><a href="#cat-${esc(c.id)}">${esc(c.h)}</a><ol>${c.groups.map((id) => `<li><a href="#${esc(id)}">${esc(byId[id].h)}</a></li>`).join('')}</ol></li>`).join('')}</ol>`;
+  const body = band(`<div class="with-toc">
+ <aside class="toc-col"><nav class="toc is-tree" aria-label="${esc(tocTitle)}"><b>${esc(tocTitle)}</b>${list}</nav></aside>
  <div class="toc-main">
- ${groups}
- <div class="card more-box"><b>${esc(F.more.h)}</b><div class="more-box-acts">${button({ href: ctx.href('download'), label: dlBtnLabel, primary: true, size: 'sm', icon: 'arrow' })}${go(ctx.href('docs'), L.docs.h)}${go(ctx.href('help'), F.more.help)}</div></div>
- <p class="note">${esc(L.shots.sub)}</p>
+ <details class="fold toc-fold"><summary>${esc(tocTitle)}</summary><div class="fold-body toc is-tree">${list}</div></details>
+ ${cats}
+ <p class="feat-end">${go(ctx.href('download'), L.nav.download)}${go(ctx.href('docs'), L.nav.docs)}${go(ctx.href('help'), L.nav.help)}</p>
  </div>
 </div>`, { tone: 'base' });
 
-  return layout(ctx, { title: L.features.title, desc: F.desc, main: [headBand, bodyBand].join('\n'), fullBleed: true });
+  const lead = esc(fmt(F.lead, { stable: st ? st.tag : '', beta: data.latest_beta ? data.latest_beta.tag : '' }));
+  const head = band(pageHead(ctx, { h: F.title, lead, crumbs: [ctx.crumb('home', L.crumbHome), ctx.crumb('features', F.title)] }), { tone: 'tint', cls: 'page-band-head' });
+  return layout(ctx, { title: L.features.title, desc: F.desc, main: `${head}\n${body}`, fullBleed: true });
 }

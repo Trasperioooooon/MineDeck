@@ -4,6 +4,9 @@ import { extLink } from './ui.mjs';
 
 const get = (L, path) => path.split('.').reduce((o, k) => o && o[k], L);
 
+/** OpenFrp 致谢，页脚和关于页共用。原文同 README，方括号里是链接 */
+export const openfrpCredit = (ctx) => esc(ctx.L.footer.openfrp).replace(/\[([^\]]+)\]/, (m, t) => extLink(ctx, 'https://github.com/ZGIT-Network/OPENFRP-APIDOC', '', { html: t }));
+
 export function footer(ctx) {
   const { L, cfg, page, data } = ctx;
   const icp = cfg.beian.icp ? extLink(ctx, 'https://beian.miit.gov.cn/', cfg.beian.icp) : esc(L.footer.pending);
@@ -21,6 +24,7 @@ export function footer(ctx) {
  <div class="foot-nav">${groups}${langCol}</div>
  <div class="row"><span>${esc(L.footer.copyright)}</span><span>${fmt(esc(L.footer.icp), { v: icp })}</span>${cfg.beian.psb || ctx.lang === 'zh' ? `<span>${fmt(esc(L.footer.psb), { v: psb })}</span>` : ''}</div>
  <p>${esc(L.footer.disclaimer)}</p>
+ <p>${openfrpCredit(ctx)}</p>
  <p>${esc(L.footer.fonts)} <a href="${ctx.link('/assets/licenses/')}">${esc(L.footer.fontLicenses)}</a> · ${esc(asOf)}</p>
 </div></footer>
 </body></html>
