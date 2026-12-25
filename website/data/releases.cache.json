@@ -1,5 +1,52 @@
 [
  {
+  "tag_name": "v3.5.1",
+  "name": "v3.5.1",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-12-25T17:52:55Z",
+  "html_url": "https://github.com/Trasperioooooon/MineDeck/releases/tag/v3.5.1",
+  "body": "这是 MineDeck v3.5.1 正式版。本版为补丁版本，只修复问题，没有新功能。主要修复了换页与关闭菜单、弹窗时退场一瞬间的显示异常，多处键盘操作、不可见控件焦点与「自建 frps」开关显示过淡的问题，以及 Windows 窗口版中点一次部分外部链接会打开两次的问题。\n\n## v3.5.0 的已知问题已解除：可以自动安装 Java 8\n\nv3.5.0 发布时，Eclipse Adoptium 的下载接口临时下线，电脑上没有 Java 8 时无法自动安装，Minecraft 1.16.5 及更早版本的服务器因此建不起来。该接口现已恢复。本版发布前在 Windows 上用全新安装实测：新建并启动 Forge 1.12.2 的服务器，Java 8 自动安装成功。\n\n这一恢复与 MineDeck 的版本无关，仍在使用 v3.5.0 及更早版本的用户同样不再受影响。当时按说明自行安装并添加的 Java 8 可以继续使用。Linux `arm64` 上的自动安装本次没有实测。\n\n## 升级方法\n\n- **使用 v3.5.0 的 Windows 用户**：更新前请先停止正在运行的服务器。在「设置 → 关于与其他」中点击「检查更新」，查到新版本后点击「下载更新」，下载完成后点击「重启并更新」。也可先停服并完全退出 MineDeck（开启「关闭窗口时最小化到托盘（不退出）」时须从托盘退出），再用附件中的 `MineDeck.exe` 替换原文件。更换程序不影响原有数据。\n- **使用 v3.5.0 的 Linux 用户**：普通安装可在管理页的「设置 → 关于与其他」检查更新，更新后服务会自动重启；也可下载对应架构的新压缩包，解压后重新运行其中的安装脚本（`/var/lib/minedeck` 中的数据会保留）。只读安装每次更新都须运行安装脚本并带上 `--readonly-bin`，否则会变回普通安装。\n- **使用 v3.5.0 测试版（v3.5.0-beta 系列）的用户**：同样在「设置 → 关于与其他」检查更新，无论「更新渠道」是哪一项都能检测到本版。从测试版升级的注意事项见 [v3.5.0 的发布说明](https://github.com/Trasperioooooon/MineDeck/blob/v3.5.0/docs/releases/v3.5.0.md)。\n- **使用 v3.3.x 及更早版本的用户**：可以直接在程序内更新到本版；升级前请先阅读 [v3.5.0 的发布说明](https://github.com/Trasperioooooon/MineDeck/blob/v3.5.0/docs/releases/v3.5.0.md) 中的「升级方法」和「升级须知」两节，本版在这些方面与 v3.5.0 相同。\n- **第一次在 Linux 上安装的用户**：支持基于 systemd 的 Debian 与 Ubuntu（`amd64`、`arm64`），启用 SELinux 的 RHEL 系发行版暂不支持。完整安装、首次设置与防火墙放行步骤请参阅 [在 Linux 服务器上安装](https://minedeck.cn/docs/getting-started/linux-install/)。\n\n本版没有新的升级须知：数据格式、设置项和接口都没有变化，升级后不需要做额外的操作。\n\n## 主要变化\n\n### 问题修复\n\n**换页和关闭菜单、弹窗时的显示**\n\n- **从「资讯」页切出时列表伸出面板**：从「资讯」页切到别的页面时，此前在旧页面淡出的一瞬间（约 0.14 秒），左侧的列表会伸出面板并盖住下面的内容（v3.5.0 上每个用户都会碰到）。现已修复。\n- **多处页面、菜单和弹窗退场时内容溢出或控件提前消失**：同一原因此前还会造成以下异常，现已一并修复：\n  - 离开工具箱的「离线皮肤包生成」页、任务进度页，以及「设置」里的「Java 运行时」「AI（可选）」「手机远程管理」「云服务器」「关于与其他」这几页时，页面里的列表在淡出的一瞬间会变高或使下面的内容跳动。\n  - 较长的菜单收起时，列表会在退场的一瞬间溢出，滚动位置跳回顶部。\n  - 报错详情弹窗、内容较长的表单弹窗关闭时，内容会在退场的一瞬间溢出，弹窗高度跳变。\n  - 首页上显示着待处理事项的提示时离开首页，提示会先于页面消失；首页收藏的服务器较多、鼠标停在那一排上换页时，那一排上显示着的左右箭头会先于页面消失。\n- **仅影响退场瞬间**：以上问题都只影响换页或关闭那一瞬间的显示，不影响功能，停稳以后的样子没有变化。\n\n**键盘操作和几处显示**\n\n- **数字框输入时按左右方向键会改数值**：带加减按钮的数字框（例如内存大小、服务器设置里的数值项、定时任务的间隔），点开中间的数字直接输入时，此前按左右方向键会把数值加减一档，光标也移不动（平时只用鼠标操作的用户，改数字时也会碰到）。现在方向键只移动光标。\n- **「设置 → 内网穿透」中按键盘触发「复制」按钮会跳页**：在「设置 → 内网穿透」里已绑定的隧道一行，焦点在「复制」按钮上按回车或空格时，此前会跳到该服务器的联机页。现在是复制。\n- **插件、模组卡片上的「在 Modrinth 查看介绍」按回车误加待装清单**：挑选插件、模组时，用键盘把焦点移到卡片上「在 Modrinth 查看介绍」的链接上按回车，此前会把这一项加进待装清单。现在是打开介绍页。\n- **首次启动引导中不可见的「不同意并退出」按钮仍可被选中**：在首次启动引导的 Windows 安全中心排除项那一步，此前用 Tab 键能选中一个看不见的「不同意并退出」按钮，按回车程序会直接退出，并显示一句与实际不符的「未同意协议」提示。现在这个按钮只在协议那一步可用，看不见的按钮不再能被选中。\n- **多处看不见的控件不再能被 Tab 键选中**：导入地图存档、导入整合包、导入交接包和工具箱「整合包转服务端包」页里隐藏的文件选择框，待装清单为空时的「清空」，以及白名单关闭时的名单输入框，此前仍能被 Tab 键选中，现在不再能被选中。\n- **未配置自建 frps 时开关名称过淡**：联机设置里没有配置自建 frps 时，「自建 frps」这个开关的名字此前淡得几乎看不见。现在与其他暂不可用的项目深浅一致。\n\n**点一次外部链接打开两次（仅 Windows 窗口版）**\n\n- **部分外部链接点一次会开出两个标签页**：在 Windows 窗口版里，此前点一次以下链接（用键盘按回车、按住 Ctrl 点击也一样），系统会被要求打开两次，浏览器因此开出两个相同的标签页：\n  - 新建服务器向导和四个导入页面里的《Minecraft 最终用户许可协议（EULA）》链接；\n  - 任务进度页「提示」里的下载地址；\n  - 插件和模组卡片上的外部链接。\n- **受影响版本与修复结果**：这个问题从 v3.3.0 起的正式版都有。现已修复，点一次只打开一次；在浏览器里使用（包括 Linux 无界面版的管理页）不受这个问题影响。\n\n## 下载哪个文件\n\n| 文件 | 适用对象 |\n|---|---|\n| `MineDeck.exe` | Windows 用户。放进一个单独的空文件夹双击运行；可在程序内更新，手动替换前须先停服并完全退出 MineDeck（开启「关闭窗口时最小化到托盘（不退出）」时须从托盘退出）。 |\n| `minedeck-linux-amd64.tar.gz` | Linux 无界面版，适用于 `x86_64`（`amd64`）架构的 Debian / Ubuntu 服务器。 |\n| `minedeck-linux-arm64.tar.gz` | Linux 无界面版，适用于 `aarch64`（`arm64`）架构的 Debian / Ubuntu 服务器。 |\n| `minedeck-companion-neoforge-1.21.1-0.2.1.jar` | 使用 AI 伙伴的 NeoForge 1.21.1 服务器玩家：放进客户端的 `mods` 文件夹。 |\n| `minedeck-companion-forge-1.20.1-0.2.1.jar` | 使用 AI 伙伴的 Forge 1.20.1 服务器玩家：放进客户端的 `mods` 文件夹。 |\n| `SHA256SUMS` | 各发布文件的 SHA-256 校验和，供自动更新与手动核对文件完整性使用。 |\n\nAI 伙伴模组仍为 0.2.1，与 v3.3.x 相同，已安装过的好友无需更换。\n\n## 尚未实测的部分\n\n- **换页的修复**：在真实窗口里只对「资讯 → 工具箱」这一步做了修复前后的对照，并在本版的程序上复核过；其余页面以及菜单、弹窗的关闭只在自动化测试的浏览器里验证过。\n- **外部链接的修复**：在真实窗口里验证了新建向导、接管本地服、导入整合包、导入地图存档的 EULA 链接和插件卡片上的外部链接；导入交接包的 EULA 链接、任务进度页的下载地址只在自动化测试里验证过。验证时统计的是程序向系统发出打开请求的次数，没有实际打开浏览器去数标签页。\n- **键盘操作和显示的修复**：数字框的方向键、首次启动引导里看不见的按钮、四处隐藏的文件选择框和「自建 frps」开关名称的深浅，已在本版程序的真实窗口里查看；已绑定隧道一行的「复制」按钮、待装清单的「清空」和白名单的名单输入框只在自动化测试里验证过。这些修复都没有用屏幕阅读器验证过。\n- **手机和平板的窄屏界面**：手机和平板的窄屏界面没有针对这几处修复单独查看；自动化测试里的窄屏用例通过。\n- **其他项目与 v3.5.0 相同**：本版没有改动 [v3.5.0 发布说明](https://github.com/Trasperioooooon/MineDeck/blob/v3.5.0/docs/releases/v3.5.0.md)「尚未实测的部分」里列出的其他项目，那些项目的状况不变。\n\n\n**Full Changelog**: https://github.com/Trasperioooooon/MineDeck/compare/v3.5.0...v3.5.1",
+  "assets": [
+   {
+    "name": "minedeck-companion-forge-1.20.1-0.2.1.jar",
+    "size": 121733,
+    "digest": "sha256:06449d8836017a8c2d4ee22a2bcb19b034c08db9877d029bf4f48c0d25014474",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.1/minedeck-companion-forge-1.20.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-companion-neoforge-1.21.1-0.2.1.jar",
+    "size": 122991,
+    "digest": "sha256:6ea730abf3616d0853ca07eedd6d3681c741e06f185d4bc5c9595cd5fe8c690e",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.1/minedeck-companion-neoforge-1.21.1-0.2.1.jar"
+   },
+   {
+    "name": "minedeck-linux-amd64.tar.gz",
+    "size": 12292417,
+    "digest": "sha256:58299fb6dff97a5dad81113912b4ee52eaa33471060d30cb0af91d0d4916d97c",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.1/minedeck-linux-amd64.tar.gz"
+   },
+   {
+    "name": "minedeck-linux-arm64.tar.gz",
+    "size": 11534446,
+    "digest": "sha256:932025f0e008f7de1508c902f53b825306e94a0e3e91f7cbfdb3c01e990448b7",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.1/minedeck-linux-arm64.tar.gz"
+   },
+   {
+    "name": "MineDeck.exe",
+    "size": 27881472,
+    "digest": "sha256:2572b76eeab9686874dd951769aabf1b6189ad8a95b0d7a1700dfdc2946c70bc",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.1/MineDeck.exe"
+   },
+   {
+    "name": "SHA256SUMS",
+    "size": 491,
+    "digest": "sha256:da21c150b2cc18184f1f39ae9dcd6b4aa882b4cb8ff27d307ea67b430a46f197",
+    "browser_download_url": "https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.1/SHA256SUMS"
+   }
+  ]
+ },
+ {
   "tag_name": "v3.5.0",
   "name": "v3.5.0",
   "draft": false,
