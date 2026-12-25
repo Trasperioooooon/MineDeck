@@ -149,8 +149,28 @@
       if (document.hidden) return;
       document.removeEventListener('visibilitychange', show);
       hero.classList.remove('is-held');
+      catchUp(); // 动画是新建的，图早就到了，不用再等一遍
     });
   }
+
+  // 首屏的日志是一张图，图还没到时播了也看不见。motion.css 让日志和上沿的两个小人多等一会儿（--motion-wait）再播；
+  // 图到了，就在这里把这三条动画一起往前拨：图一到就播，但不早于原来排在四步后面的时刻。
+  // 到点了图还没来，动画已经自己播了：这里什么都不做，图后来到了也不重播
+  var logImg = hero && !still && hero.querySelector('.log img'), caught;
+  function catchUp() {
+    if (!logImg || !logImg.complete || !logImg.getAnimations) return;
+    var own = function (el, name) { return el.getAnimations().filter(function (a) { return a.animationName === name; })[0]; };
+    var log = own(logImg, 'md-log');
+    if (!log || log === caught || !log.effect) return;
+    var w = getComputedStyle(hero).getPropertyValue('--motion-wait'), wait = parseFloat(w) * (/ms\s*$/.test(w) ? 1 : 1000);
+    var by = Math.min(wait, log.effect.getComputedTiming().delay - (log.currentTime || 0)); // 最多拨掉多等的那一段
+    if (!(by > 0)) return;
+    caught = log;
+    [log].concat($$('.pal', logImg.closest('.log')).map(function (p) { return own(p, 'md-peek'); })).forEach(function (a) {
+      if (a) a.currentTime = (a.currentTime || 0) + by;
+    });
+  }
+  if (logImg) { logImg.addEventListener('load', catchUp); logImg.addEventListener('error', catchUp); catchUp(); }
 
   // 进入视口才播一次的动画（进服清单、报错横幅、卡片、热力图，窄屏上还有控制台日志）。减少动效时直接给最终状态
   var targets = $$('[data-anim]');
