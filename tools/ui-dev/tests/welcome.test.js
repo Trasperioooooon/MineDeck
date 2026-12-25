@@ -609,7 +609,8 @@ module.exports = {
 
     // 协议已经同意、配置已经写下：这时候就算点到了那颗沉下去的键，也不该退出程序
     await page.evaluate(() => document.querySelector('[data-wl="quit"]').click());
-    await page.waitForTimeout(300);
+    // 退出的请求要是发了，会比下面这一问先到仿真后端：等这一问回来再看，不靠固定的等待
+    await page.evaluate(() => fetch("/__mock/state", { method: "POST", body: "{}" }).then(r => r.text()));
     t.eq([t.mock.state.stage5.shutdownCalled, await page.locator(".k-page-state").count(), t.mock.state.config.onboarded], [false, 0, true],
       "排除项页上点「不同意并退出」：不调 /api/shutdown，不显示「MineDeck 已退出」");
     t.eq((await dfLook(page)).head, DF_HEAD, "仍停在排除项那一页");
