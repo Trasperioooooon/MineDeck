@@ -595,4 +595,29 @@ module.exports = {
     await appReady(page);
     t.ok(!(await linkShown(page)), "Linux 上没有");
   },
+
+  "第 4 步白名单关着时，看不见的名单输入框聚焦不了；打开以后才行": async t => {
+    const page = await t.open("#/new");
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".mc-card");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-cov");
+    await page.click("#nw-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".np-root");
+
+    // [名单框 inert 没有, 输入框聚焦上了没有]
+    const look = () => page.evaluate(() => {
+      const box = document.querySelector(".s3-wnames"), inp = box.querySelector(".s3-wlin");
+      document.activeElement?.blur();
+      inp.focus();
+      return [box.inert, document.activeElement === inp];
+    });
+    t.eq(await look(), [true, false], "白名单关着：名单框是透明的，里面的输入框不该能聚焦");
+    await page.click(".s3-wt-wl .k-sw");
+    t.eq(await look(), [false, true], "白名单打开以后输入框能聚焦");
+    await page.click(".s3-wt-wl .k-sw");
+    t.eq(await look(), [true, false], "再关上，又聚焦不了");
+  },
 };

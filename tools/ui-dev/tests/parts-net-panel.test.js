@@ -286,4 +286,21 @@ module.exports = {
     for (const { h, got, want } of r.hosts) t.eq(got, want, `isPublicHost(${JSON.stringify(h)})`);
     for (const [got, want] of r.hp) t.eq(got, want, "hostPort 拼地址（IPv6 加方括号）");
   },
+
+  "自建 frps 还没配置时：开关那一行只变淡一档，不叠成两成": async t => {
+    const page = await openHarness(t, { theme: "dark" });
+    await page.waitForSelector(".np-frpp.is-off .np-lh .k-sw-row.is-disabled");
+    const got = await page.evaluate(() => {
+      const lbl = document.querySelector(".np-frpp .np-lh .k-sw-lbl");
+      let op = 1;
+      for (let p = lbl; p && p !== document.body; p = p.parentElement) op *= parseFloat(getComputedStyle(p).opacity);
+      return {
+        name: lbl.textContent,
+        op: Math.round(op * 100) / 100,
+        one: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--op-disabled")),
+      };
+    });
+    t.eq(got.name, "自建 frps", "量的是自建 frps 那个开关的名字");
+    t.eq(got.op, got.one, "这一行合起来的透明度应是「不可用」那一档，不是两层叠出来的");
+  },
 };

@@ -35,8 +35,11 @@ export const versionBadge = (L, r) => (r.prerelease ? `<span class="badge bt">${
 export const secHead = ({ h, p, level = 2, more, id }) =>
   `<div class="sec-h"><h${level}${id ? ` id="${esc(id)}"` : ''}>${esc(h)}</h${level}>${p ? `<p>${p}</p>` : ''}${more ? `<span class="more-link">${more}</span>` : ''}</div>`;
 
+/** 文字链接末尾的箭头。单独包一层，悬停时往所指的方向挪一格（motion.css） */
+export const arrow = (ch = '→') => `<span class="go-a${ch === '↓' ? ' go-down' : ''}">${ch}</span>`;
+
 /** 站内「→」文字链接 */
-export const go = (href, label) => `<a class="read-more" href="${esc(href)}">${esc(label)} →</a>`;
+export const go = (href, label) => `<a class="read-more" href="${esc(href)}">${esc(label)} ${arrow()}</a>`;
 
 /**
  * 文案里的行内标记：`代码` 和 [文字](键)。键在 links 里查地址（字符串，或带 ext 标记的下载来源），外站按外链输出，查不到时只留文字。

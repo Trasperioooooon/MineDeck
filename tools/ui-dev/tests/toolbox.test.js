@@ -1041,4 +1041,10 @@ module.exports = {
     const lanImport = await fetch(t.url(`/api/toolbox/serverpack/${sid}/import`), { method: "POST", headers: { "X-Token": "mock" }, body: "{}" });
     t.eq(lanImport.status, 403, "局域网直接导入应 403");
   },
+
+  "服务端包转换第 1 步看不见的文件框不占 Tab 位": async t => {
+    const page = await t.open("#/toolbox/serverpack");
+    await t.until(() => page.locator(".tb-sp1").isVisible(), "应进入第 1 步选择整合包");
+    t.eq(await page.evaluate(() => document.querySelector('.tb-sp1 input[type="file"]').tabIndex), -1, "文件框 tabindex 应为 -1");
+  },
 };

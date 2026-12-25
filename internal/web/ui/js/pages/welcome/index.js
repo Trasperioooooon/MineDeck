@@ -272,13 +272,21 @@ export function mountWelcome({ el, info, onDone, df = false }) {
     btn.innerHTML = icon("spinner", "k-spin");
   }
 
+  // 沉下去的键只是透明加下移（welcome.css 的 .is-off），还得从 Tab 顺序和读屏里拿掉：不然看不见也聚焦得到、按得到
+  function sink(btn, off) {
+    btn.classList.toggle("is-off", off);
+    btn.inert = off;
+  }
+  sink(stayBtn, true);
+  sink(skipBtn, true);
+
   function paintNav() {
     const inMove = state.mode === "move";
     const inDf = state.mode === "df";
-    quitBtn.classList.toggle("is-off", state.mode !== "main");
-    stayBtn.classList.toggle("is-off", !inMove || state.moving);
+    sink(quitBtn, state.mode !== "main");
+    sink(stayBtn, !inMove || state.moving);
     // 「跳过」：等系统确认时、加好以后、两条都关时（主键已经是「开始使用」，两颗做的是同一件事）沉下去
-    skipBtn.classList.toggle("is-off", !inDf || state.leaving || dfLocked() || dfNone());
+    sink(skipBtn, !inDf || state.leaving || dfLocked() || dfNone());
     const off = state.mode === "main" && !state.agree;
     nextBtn.setAttribute("aria-disabled", String(off));
     setTip(nextBtn, off ? "请先同意《用户服务协议与免责声明》及 Minecraft EULA"
@@ -754,8 +762,9 @@ export function mountWelcome({ el, info, onDone, df = false }) {
     leaveDf();
   });
 
+  // 只在协议页有效：到了搬家建议、排除项那两页，协议已经同意，这颗键也沉下去了
   quitBtn.addEventListener("click", async () => {
-    if (state.saving || state.moving || state.leaving) return;
+    if (state.mode !== "main" || state.saving || state.moving || state.leaving) return;
     state.leaving = true;
     // 嵌入模式：不同意只是切回本机——向外壳发 minedeck:leave（外壳只认框的 contentWindow 发来的），
     // 不调 /api/shutdown、不保存任何设置、不显示「MineDeck 已退出」那一页，下次切过来照样出协议

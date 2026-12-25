@@ -1378,6 +1378,7 @@ export function mount(ctx) {
         goInst();
       });
       row.addEventListener("keydown", e => {
+        if (e.target !== row) return; // 行里的「复制」键按回车、空格是复制，不是进联机页
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           goInst();

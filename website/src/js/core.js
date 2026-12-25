@@ -80,6 +80,7 @@
         if (cur === 'auto') next = isSysDark ? 'light' : 'dark';
         else if (cur === (isSysDark ? 'light' : 'dark')) next = isSysDark ? 'dark' : 'light';
         else next = 'auto';
+        btn.classList.add('is-live'); // 点过以后，换上来的图标才弹一下（motion.css）
         applyTheme(next);
       });
     });
@@ -140,16 +141,31 @@
     b.addEventListener('click', function () { window.mdCopy(b.getAttribute('data-copy'), b); });
   });
 
-  // 进入视口才播的动画（只有首页的控制台日志）。减少动效时直接给最终状态
+  // 首页首屏的开场是纯 CSS 的，打开页面就播。标签页在后台打开时先按住，等看到了再从头播
+  var hero = document.querySelector('.home-hero');
+  if (hero && document.hidden && !still) {
+    hero.classList.add('is-held');
+    document.addEventListener('visibilitychange', function show() {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', show);
+      hero.classList.remove('is-held');
+    });
+  }
+
+  // 进入视口才播一次的动画（进服清单、报错横幅、卡片、热力图，窄屏上还有控制台日志）。减少动效时直接给最终状态
   var targets = $$('[data-anim]');
   if (still || !('IntersectionObserver' in window)) targets.forEach(function (el) { el.classList.add('is-in'); });
   else {
+    // 触发条件是「上沿进到视口下边往上一小段的地方」，不按露出的比例算：
+    // 页面放大到 400% 时，四张卡片这样的块比视口高好几倍，永远露不到两成，按比例触发就会一直藏着。
+    // 这一小段写成像素（最多 72，视口很矮时取一成二）：百分比在规范里是按宽度算的，又宽又矮的窗口里会把观察范围挤没
+    var edge = Math.round(Math.min(72, window.innerHeight * 0.12));
     var io = new IntersectionObserver(function (es) {
       es.forEach(function (e) {
         if (!e.isIntersecting) return;
         io.unobserve(e.target); e.target.classList.add('is-in');
       });
-    }, { threshold: 0.2 });
+    }, { rootMargin: '0px 0px -' + edge + 'px 0px', threshold: 0 });
     targets.forEach(function (el) { el.classList.add('will-anim'); io.observe(el); });
   }
 
@@ -184,9 +200,56 @@
     });
   });
 
-  // 首页换起点：加上类以后，选中的小物跳一下（motion.css）。第一次打开不加
-  $$('input[name=start]').forEach(function (r) {
-    r.addEventListener('change', function () { r.closest('.home-hero').classList.add('is-live'); });
+  // 换起点、换网络、换系统、换架构：给所在的块加上 is-live，之后换上来的内容才有过渡（motion.css）。第一次打开不加，免得一进页面就动
+  // 首页另外记下是从哪个起点换过来的（data-from）：第一步只在换到、换离云服务器时才不一样
+  var lastStart = (document.querySelector('input[name=start]:checked') || {}).value || '';
+  [['start', '.home-hero'], ['net', '.friends'], ['os', '.dl-page'], ['arch', '.dl-main']].forEach(function (p) {
+    $$('input[name=' + p[0] + ']').forEach(function (r) {
+      r.addEventListener('change', function () {
+        var box = r.closest(p[1]);
+        if (!box) return;
+        if (p[0] === 'start') { box.setAttribute('data-from', lastStart); lastStart = r.value; }
+        // 进服清单滚到以后再换网络，联机地址那一行才重新打勾；滚到以前换的，留给清单出现时按顺序打
+        if (p[0] === 'net') { var ck = box.querySelector('.checklist'); box.classList.toggle('is-reticking', !!ck && ck.classList.contains('is-in')); }
+        box.classList.add('is-live');
+      });
+    });
+  });
+
+  // 功能页的示意图：所在的折叠展开时先停在第一帧（is-cued，动画暂停），等图大半进了视口、折叠的内容也到位了再放开；
+  // 展开时它常常还有一截在屏幕下面，不等的话就在看不见的地方播完了。点「重播」再播一遍。
+  // 减少动效时不播也不停在第一帧，画面本来就是最终帧
+  $$('.art-fig').forEach(function (fig) {
+    var art = fig.querySelector('.art'), btn = fig.querySelector('[data-replay]'), fold = fig.closest('details'), seen = null, wait = 0;
+    if (!art) return;
+    // 每次都现查系统设置：打开页面以后才开关「减少动态效果」也算数。按钮在那种设置下由样式藏起来
+    function calm() { return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); }
+    function restart(cued) { art.classList.remove('is-playing', 'is-cued'); void art.getBoundingClientRect(); art.classList.add('is-playing'); if (cued) art.classList.add('is-cued'); }
+    function play() { if (!calm()) restart(false); }
+    function disarm() { if (seen) { seen.disconnect(); seen = null; } clearTimeout(wait); }
+    function arm() {
+      disarm();
+      if (calm()) return;
+      if (!('IntersectionObserver' in window)) { play(); return; }
+      restart(true);
+      // 每 2% 报一次：图比视口高时，能露出的最多只比要求高四分之一，档位太稀会正好落在两档之间，再也等不到回调
+      var steps = []; for (var i = 0; i <= 50; i++) steps.push(i / 50);
+      seen = new IntersectionObserver(function (es) {
+        // 要露出六成才算；视口比图还矮时（页面放大很多倍，或者等的时候窗口被拖矮了）六成够不着，
+        // 按视口现在能装下的比例降低要求。每次回调现算，所以观察的是一串比例而不是一个
+        var need = Math.min(0.6, 0.8 * window.innerHeight / Math.max(1, art.getBoundingClientRect().height));
+        var on = es[es.length - 1].intersectionRatio >= need;
+        clearTimeout(wait); wait = 0;
+        // 等 0.2 秒让折叠的内容先到位；这期间又滚走了就不播，接着等
+        if (on) wait = setTimeout(function () { disarm(); art.classList.remove('is-cued'); }, 200);
+      }, { threshold: steps });
+      seen.observe(art);
+    }
+    if (btn) btn.addEventListener('click', function () { disarm(); play(); });
+    if (fold) fold.addEventListener('toggle', function () {
+      if (fold.open) arm();
+      else { disarm(); art.classList.remove('is-playing', 'is-cued'); }
+    });
   });
 
   // 点了下载以后页面不跳走：给出另一个来源，草皮下的第一步标成当前步。页面不知道下载有没有真的开始，不说「已开始」

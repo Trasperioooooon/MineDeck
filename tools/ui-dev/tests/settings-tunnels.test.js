@@ -398,4 +398,25 @@ module.exports = {
     t.eq(await page.locator(".stn-pub").count(), 0, "Windows 不出这一格");
     t.eq(await page.locator('input[aria-label="公网地址"]').count(), 0, "也没有这个输入框");
   },
+
+  "已绑定的隧道行：焦点在行里的「复制」上按回车、空格是复制，不跳去联机页；焦点在行上按回车才跳": async t => {
+    const page = await t.open("#/settings/tunnels", { theme: "dark" });
+    await page.waitForSelector('.stn-row.is-go [data-a="copy"]');
+    await page.evaluate(() => {
+      window.__copied = [];
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async txt => { window.__copied.push(txt); } } });
+    });
+    const addr = await page.evaluate(() => document.querySelector(".stn-row.is-go .stn-ad").textContent);
+
+    await page.focus('.stn-row.is-go [data-a="copy"]');
+    await page.keyboard.press("Enter");
+    await t.until(() => page.evaluate(() => window.__copied.length === 1), "「复制」上按回车应复制地址");
+    await page.keyboard.press(" ");
+    await t.until(() => page.evaluate(() => window.__copied.length === 2), "「复制」上按空格应复制地址");
+    t.eq(await page.evaluate(() => [window.__copied[0], location.hash]), [addr, "#/settings/tunnels"], "复制的是这一行的地址，页面没有跳走");
+
+    await page.focus(".stn-row.is-go");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => location.hash.endsWith("/net"));
+  },
 };

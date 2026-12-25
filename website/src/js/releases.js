@@ -10,8 +10,13 @@
     var m = /[?&](?:channel|type)=(stable|beta)/.exec(location.search);
     return m ? m[1] : 'all';
   }
-  function apply(type) {
-    entries.forEach(function (e) { e.classList.toggle('is-hidden', !(type === 'all' || e.getAttribute('data-type') === type)); });
+  // fresh 为真时，给这一次新露出来的行标上 is-new，它们才有出现的动画（motion.css）；本来就在的行不动
+  function apply(type, fresh) {
+    entries.forEach(function (e) {
+      var hide = !(type === 'all' || e.getAttribute('data-type') === type), was = e.classList.contains('is-hidden');
+      e.classList.toggle('is-hidden', hide);
+      e.classList.toggle('is-new', !!fresh && was && !hide);
+    });
     var left = 0;
     groups.forEach(function (g) {
       var empty = !g.querySelector('.entry:not(.is-hidden)');
@@ -28,7 +33,7 @@
     b.addEventListener('click', function () {
       var t = b.getAttribute('data-type');
       try { history.replaceState(null, '', location.pathname + (t === 'all' ? '' : '?channel=' + t) + location.hash); } catch (e) {}
-      apply(t);
+      apply(t, true);
     });
   });
   // 外来链接指到被筛掉的版本：先切回「全部」，不然点了没有反应

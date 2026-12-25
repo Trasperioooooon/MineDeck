@@ -181,6 +181,32 @@ module.exports = {
     t.eq(afterBlur, { v: 11, bad: false, stillEditing: false, text: "11 区块" }, "填错点别处照原样放回");
   },
 
+  "步进：就地打字时方向键只移光标，不加减；焦点在数上时方向键照常加减": async t => {
+    const page = await openHarness(t);
+    const valSel = ".k-step:nth-of-type(2) .k-step-val"; // 等距步进：1000，步长 512，范围 512..4096
+    const caret = () => page.evaluate(() => { const i = document.querySelector(".k-step-in"); return [i.value, i.selectionStart, i.selectionEnd]; });
+
+    await page.click(valSel);
+    await page.waitForSelector(".k-step-in");
+    await page.evaluate(() => { const i = document.querySelector(".k-step-in"); i.setSelectionRange(4, 4); });
+    await page.keyboard.press("ArrowLeft");
+    t.eq(await caret(), ["1000", 3, 3], "框里按左方向键，光标应左移一格");
+    await page.keyboard.press("ArrowRight");
+    t.eq(await caret(), ["1000", 4, 4], "框里按右方向键，光标应右移一格");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowDown");
+    t.eq(await page.evaluate(() => [window.K.stpStep.value, !!document.querySelector(".k-step-in"), window.__log.filter(x => x.startsWith("mem:"))]), [1000, true, []],
+      "框里按方向键不该加减，也不该退出打字");
+
+    // Esc 退出打字，焦点回到数上：这时方向键是加减（上、右加一档，下、左减一档）
+    await page.keyboard.press("Escape");
+    t.eq(await page.evaluate(() => document.activeElement === document.querySelector(".k-step:nth-of-type(2) .k-step-val")), true, "Esc 以后焦点应回到数上");
+    await page.keyboard.press("ArrowUp");
+    t.eq(await page.evaluate(() => window.K.stpStep.value), 1024, "焦点在数上按上方向键应加一档");
+    await page.keyboard.press("ArrowLeft");
+    t.eq(await page.evaluate(() => window.K.stpStep.value), 512, "焦点在数上按左方向键应减一档");
+  },
+
   "分段选与滑动选中框：两档尺寸、键盘方向键切换、zoom 下选中块精确对齐": async t => {
     const page = await openHarness(t);
     await page.waitForTimeout(50);
