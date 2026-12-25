@@ -1,7 +1,7 @@
 {
  "title": "Help",
- "desc": "MineDeck setup steps, common tasks, FAQ, and known limits.",
- "lead": "Setup steps, common tasks, FAQ, and known limits.",
+ "desc": "MineDeck quick start, common tasks, FAQ, and known limits.",
+ "lead": "Quick start, common tasks, FAQ, and known limits.",
  "toc": "On this page",
  "start": {
   "h": "Quick start"
@@ -10,9 +10,9 @@
   "h": "Common tasks",
   "items": [
    "Send commands: open the server and type in the bottom box of Console (控制台).",
-   "Change server settings: open the server and go to Settings → Common (设置 → 常用) or Settings → All config (设置 → 全部配置). Items needing a restart are marked.",
+   "Change server settings: open the server and go to Settings → Common (设置 → 常用) or Settings → All config (设置 → 全部配置). While the server is running, a bar at the bottom tells you when a restart is needed.",
    "Adjust memory or switch Java: open the server and go to Settings → Startup and memory (设置 → 启动与内存).",
-   "Start outside MineDeck: each server folder includes an equivalent <code>run.bat</code>.",
+   "Start outside MineDeck: each server folder includes an equivalent <code>run.bat</code> (<code>run.sh</code> on Linux).",
    "Run without a window: run <code>MineDeck.exe -nogui</code> (optional <code>-port</code>). See CLI Flags in Documentation for the web panel URL and token.",
    "Connect external AI tools: turn on MCP under Settings → AI (设置 → AI（可选）), keep MineDeck running, and connect via <code>MineDeck.exe -mcp</code>."
   ]
@@ -21,11 +21,11 @@
   "h": "FAQ",
   "items": [
    { "id": "faq-java", "q": "Finding or downloading Java automatically", "a": "MineDeck uses a suitable Java already on your PC, or downloads a portable copy for that game version into the app folder without changing system environment variables." },
-   { "id": "faq-remote", "q": "Playing with friends on other networks", "a": "Under Tunnels (内网穿透), add a tunnel via OpenFrp or SakuraFrp (Chinese services) or self-hosted frps, bind it to the server, turn on Start with server (跟随服务器启动), and send friends the public address. LAN friends do not need a tunnel." },
+   { "id": "faq-remote", "q": "Playing with friends on other networks", "a": "On the server's Connectivity (联机) tab, create a tunnel with OpenFrp or SakuraFrp (Chinese services), turn on Follow server start (跟随服务器启动), and send friends the public address. For self-hosted frps, enter your frps server under Settings → Tunnels (设置 → 内网穿透) first. LAN friends do not need a tunnel." },
    { "id": "faq-versions", "q": "Supported game versions, server types, and imports (including PCL and HMCL modded clients)", "a": "MineDeck supports Minecraft 1.12.2 through current releases (including 26.x) across 12 server types. Import Modrinth .mrpack files, CurseForge .zip packs, and ready-made server packs, or convert a PCL or HMCL modded client under New server → Import modpack (新建服务器 → 导入整合包)." },
    { "id": "faq-crash", "q": "Checking the error banner when a server fails to start", "a": "Check the error banner above the console first. Without AI, it spots 13 common causes, such as missing required mods, client-only mods on the server, busy ports, or the wrong Java version. With AI set up, click Let AI analyze (让 AI 分析)." },
-   { "id": "faq-ai", "q": "AI costs and confirmation cards", "a": "AI is optional and connects to no AI service without an API key. Your provider bills by usage, and you can set daily limits in the app. AI only reads logs and configs directly; changing settings or restarting requires a confirmation card. In-game AI runs only allowed commands for authorized players." },
-   { "id": "faq-friends", "q": "Mods friends need for AI companions and music sharing", "a": "For AI companions, friends put the matching companion mod from the Download page into their client mods folder. For music sharing, both the server and friends need the same version of Simple Voice Chat, while the bridge mod goes on the server only." },
+   { "id": "faq-ai", "q": "AI costs and confirmation cards", "a": "AI is optional, and MineDeck connects to no AI service until you set up a provider. Your provider bills you directly, and you can set daily limits in the app. The AI Assistant can read logs, configs, and server status directly; changing settings or restarting requires a confirmation card. In-game AI runs only allowed commands for authorized players." },
+   { "id": "faq-friends", "q": "Mods friends need for AI companions and music sharing", "a": "For AI companions, everyone who joins puts the matching companion mod from the Download page into their client mods folder. For music sharing, both the server and friends need the same version of Simple Voice Chat, while the bridge mod goes on the server only." },
    { "id": "faq-beta", "q": "Stable vs. beta releases and switching channels", "a": "Use stable releases for regular servers. Beta builds contain features still under testing, so run them in a separate folder and back up world saves first. Switch update channels under Settings → About and others (设置 → 关于与其他)." },
    { "id": "faq-smartscreen", "q": "Blocked by Windows SmartScreen on first run", "a": "MineDeck.exe is not code-signed, so Windows may block it on first run. Check the SHA-256 first, then click More info → Run anyway." },
    { "id": "faq-firewall", "q": "LAN friends unable to join and Windows Firewall", "a": "On first server start, click Allow access in the Windows Firewall prompt, or friends on the same LAN cannot join." }
@@ -34,7 +34,7 @@
  "data": {
   "h": "Data, moving, and uninstalling",
   "items": [
-   "By default, data stays in the .exe folder across the <code>servers</code>, <code>backups</code>, <code>runtimes</code>, <code>cache</code>, <code>logs</code>, and <code>data</code> folders plus <code>config.json</code>, <code>secrets.json</code>, and <code>tunnels.json</code>. Only UI preferences are stored in <code>%LocalAppData%\\MineDeck</code>.",
+   "By default, data stays in the .exe folder across the <code>servers</code>, <code>backups</code>, <code>runtimes</code>, <code>cache</code>, <code>logs</code>, and <code>data</code> folders plus <code>config.json</code>, <code>secrets.json</code>, and <code>tunnels.json</code>. UI preferences and the WebView2 cache are stored in <code>%LocalAppData%\\MineDeck</code>.",
    "To move PCs, copy the whole app folder. <code>secrets.json</code> and <code>tunnels.json</code> are encrypted with Windows DPAPI per user, so re-enter your keys on a new PC or user account, and re-select portable Java if the folder path changed.",
    "Do not delete the <code>runtimes</code> folder, or servers using portable Java will fail to start.",
    "Before uninstalling, if auto-start was enabled, turn off Launch MineDeck at sign-in (开机自动启动 MineDeck) under Settings → About and others (设置 → 关于与其他). Then delete the app folder, <code>%LocalAppData%\\MineDeck</code>, and any server or backup folders moved elsewhere."

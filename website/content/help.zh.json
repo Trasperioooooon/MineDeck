@@ -1,7 +1,7 @@
 {
  "title": "帮助",
- "desc": "MineDeck 开服起步四步、常用操作入口、常见问题与已知限制。",
- "lead": "开服起步四步、常用操作入口、常见问题与已知限制。",
+ "desc": "MineDeck 的快速开始、常用操作入口、常见问题和已知限制。",
+ "lead": "快速开始、常用操作入口、常见问题和已知限制。",
  "toc": "本页目录",
  "start": {
   "h": "快速开始"
@@ -10,9 +10,9 @@
   "h": "常用入口",
   "items": [
    "发命令：打开服务器，在「控制台」底部的输入框里输入。",
-   "改服务器设置：打开服务器，进「设置 → 常用」或「设置 → 全部配置」，要重启才生效的项会有标记。",
+   "改服务器设置：打开服务器，进「设置 → 常用」或「设置 → 全部配置」，服务器运行时改了要重启才生效的设置，底部会提示。",
    "调内存或换 Java：打开服务器，进「设置 → 启动与内存」。",
-   "脱离程序手动开服：每台服务器的文件夹里都会生成一份等效的 <code>run.bat</code>。",
+   "脱离程序手动开服：每台服务器的文件夹里都会生成一份等效的 <code>run.bat</code>（Linux 上是 <code>run.sh</code>）。",
    "无窗口运行：运行 <code>MineDeck.exe -nogui</code>（可加 <code>-port</code> 指定端口），管理地址和令牌的查看方法见文档「启动参数与无窗口运行」。",
    "接入外部 AI 工具：在「设置 → AI（可选）」里开启 MCP 接口并保持 MineDeck 运行，再用 <code>MineDeck.exe -mcp</code> 连接。"
   ]
@@ -21,11 +21,11 @@
   "h": "常见问题",
   "items": [
    { "id": "faq-java", "q": "自动识别和下载 Java", "a": "电脑上装有合适的 Java 时直接用，没有就按游戏版本自动下载便携版 Java 到程序文件夹，不改系统环境变量。" },
-   { "id": "faq-remote", "q": "和不同网络的朋友联机", "a": "在「内网穿透」里添加 OpenFrp、樱花穿透或自建 frps 隧道，绑定服务器并打开「跟随服务器启动」，再把公网地址发给朋友。同一局域网不用开隧道。" },
+   { "id": "faq-remote", "q": "和不同网络的朋友联机", "a": "在服务器的「联机」页用 OpenFrp 或樱花穿透建一条隧道，打开「跟随服务器启动」，再把公网地址发给朋友。用自建 frps 时，先在「设置 → 内网穿透」里填好服务端。同一局域网不用开隧道。" },
    { "id": "faq-versions", "q": "支持的核心、游戏版本与导入格式（含 PCL、HMCL 客户端整包）", "a": "支持 Minecraft 1.12.2 到最新正式版（含 26.x）和 12 种服务端核心。可以导入 Modrinth 的 .mrpack、CurseForge 的 .zip 和现成的服务端包，PCL、HMCL 客户端整包也能在「新建服务器 → 导入整合包」里转成服务器。" },
    { "id": "faq-crash", "q": "服务器启动失败时看报错横幅", "a": "先看控制台顶部的报错横幅。不用配 AI 就能认出缺前置模组、把客户端模组放进了服务端、端口被占、Java 版本不符等 13 类常见原因。配了 AI 还能点「让 AI 分析」。" },
-   { "id": "faq-ai", "q": "AI 的费用与操作确认", "a": "AI 是可选项，不填 API Key 就不连任何 AI 服务。费用由所选服务商按用量收取，程序里可设每日额度。AI 只能直接读日志和配置，改设置或重启都要经过确认卡片。游戏内 AI 只允许获授权的玩家执行允许名单里的命令。" },
-   { "id": "faq-friends", "q": "用 AI 伙伴或音乐共享时朋友要装的模组", "a": "用 AI 伙伴时，朋友的客户端要装对应版本的伙伴模组（见下载页）。用音乐共享时，服务器和朋友都要装同版本的 Simple Voice Chat，桥接模组只装在服务端。" },
+   { "id": "faq-ai", "q": "AI 的费用与操作确认", "a": "AI 是可选项，不配置服务商就不连任何 AI 服务。费用由所选服务商收取，程序里可设每日额度。AI 助手可以直接查看日志、配置和服务器状态，改设置或重启都要经过确认卡片。游戏内 AI 只允许获授权的玩家执行允许名单里的命令。" },
+   { "id": "faq-friends", "q": "用 AI 伙伴或音乐共享时朋友要装的模组", "a": "用 AI 伙伴时，每个进服的人都要在客户端装上对应版本的伙伴模组（见下载页）。用音乐共享时，服务器和朋友都要装同版本的 Simple Voice Chat，桥接模组只装在服务端。" },
    { "id": "faq-beta", "q": "稳定版和测试版的区别与切换", "a": "平时开服建议用稳定版。测试版带有还在验证的新功能，要放进单独的文件夹运行，测试前先备份存档。更新渠道在「设置 → 关于与其他」里切换。" },
    { "id": "faq-smartscreen", "q": "被 Windows SmartScreen 拦截时", "a": "MineDeck.exe 没有代码签名，第一次打开可能被 Windows 拦下。核对 SHA-256 后，点「更多信息 → 仍要运行」。" },
    { "id": "faq-firewall", "q": "局域网朋友连不上与防火墙放行", "a": "第一次启动服务器时，在 Windows 防火墙弹窗里选「允许访问」，否则同一局域网的朋友连不进来。" }
@@ -34,7 +34,7 @@
  "data": {
   "h": "数据位置、搬家与卸载",
   "items": [
-   "数据默认都存在 exe 所在的文件夹里，包含 <code>servers</code>、<code>backups</code>、<code>runtimes</code>、<code>cache</code>、<code>logs</code>、<code>data</code> 文件夹和 <code>config.json</code>、<code>secrets.json</code>、<code>tunnels.json</code>。只有界面偏好存在 <code>%LocalAppData%\\MineDeck</code>。",
+   "数据默认都存在 exe 所在的文件夹里，包含 <code>servers</code>、<code>backups</code>、<code>runtimes</code>、<code>cache</code>、<code>logs</code>、<code>data</code> 文件夹和 <code>config.json</code>、<code>secrets.json</code>、<code>tunnels.json</code>。界面偏好和 WebView2 缓存存在 <code>%LocalAppData%\\MineDeck</code>。",
    "换电脑时复制整个程序文件夹。<code>secrets.json</code> 和 <code>tunnels.json</code> 按当前 Windows 用户用 DPAPI 加密，换电脑或换用户后要重填密钥；文件夹路径改变后，要重新选一次便携版 Java。",
    "不要删除 <code>runtimes</code> 文件夹，删掉后用便携版 Java 的服务器会无法启动。",
    "卸载前如果开过开机自启，先到「设置 → 关于与其他」里关掉「开机自动启动 MineDeck」，再删掉程序文件夹、<code>%LocalAppData%\\MineDeck</code>，以及改到别处的服务器或备份文件夹。"

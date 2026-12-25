@@ -12,7 +12,7 @@
       "order": 20,
       "icon": "server",
       "zh": { "title": "新建与配置", "desc": "从头新建、12 种服务端核心、导入整合包与服务端包、接管与交接包、Java 和服务器设置。" },
-      "en": { "title": "Server setup", "desc": "New servers, 12 server types, modpacks, server packs, adopt and handover packs, Java, and settings." }
+      "en": { "title": "Server setup", "desc": "New servers, 12 server types, modpacks, server packs, server adoption, handover packs, Java, and settings." }
     },
     {
       "id": "management",
@@ -26,7 +26,7 @@
       "order": 40,
       "icon": "tunnel",
       "zh": { "title": "联机与分享", "desc": "局域网与防火墙端口、内网穿透与平台账户、手机远程管理，以及打包发给朋友。" },
-      "en": { "title": "Networking & sharing", "desc": "LAN and firewall ports, tunnels and platform accounts, phone remote access, and sharing with friends." }
+      "en": { "title": "Networking & sharing", "desc": "LAN and firewall ports, tunnels and platform accounts, phone remote admin, and sharing with friends." }
     },
     {
       "id": "in-game",

@@ -155,7 +155,8 @@
 .dl-main h2,.dl-guard h2{margin:0 0 var(--space-6);font:var(--fs-px-1)/var(--lh-heading) var(--font-pixel)}
 .dl-meta{margin:0 0 var(--space-18);font-size:var(--fs-md);color:var(--color-text-muted)}
 .dl-meta span{white-space:nowrap}
-.dl-meta .read-more{margin-left:var(--space-6);white-space:nowrap}
+.dl-meta > span:last-of-type{margin-right:var(--space-6)}
+.dl-meta .read-more{white-space:nowrap}
 /* 落到面板上时把上面的系统切换也露出来 */
 .os-panel{scroll-margin-top:var(--space-80)}
 .dl-alt{margin:var(--space-12) 0 0;font-size:var(--fs-md)}
