@@ -66,6 +66,20 @@ func freeLoopbackPort(t *testing.T) int {
 	return port
 }
 
+// checkWithFreePort 用一个空闲端口跑 check。取到端口和用它之间隔着一小段时间，别的进程正好占上时换一个重来，
+// 免得用例在并行跑着别的包的机器上偶发失败。
+func checkWithFreePort(t *testing.T, check func(port int) error) error {
+	t.Helper()
+	var err error
+	for range 5 {
+		err = check(freeLoopbackPort(t))
+		if err == nil || !strings.Contains(err.Error(), "已被主机上的其他服务占用") {
+			return err
+		}
+	}
+	return err
+}
+
 // portConfigSource 把一份配置放到接管目录、交接包或整合包里，返回对它做端口核验的函数。
 type portConfigSource struct {
 	name  string
@@ -133,15 +147,14 @@ func wantPortConfigRejected(t *testing.T, err error, reason string) {
 func TestPortConfigOverLimitRejected(t *testing.T) {
 	forceLinuxPlatform(t)
 	caller := ops.Caller{Source: ops.SrcLAN, RemoteAdmin: true}
-	okPort := freeLoopbackPort(t)
 	for _, src := range portConfigSources() {
 		for cfgName := range portConfigTails {
 			t.Run(src.name+"/"+cfgName, func(t *testing.T) {
-				// 前 1 MiB 全是注释，受限端口整段落在上限之后
+				// 前 1 MiB 全是注释，受限端口整段落在上限之后。请求里的端口填 0（沿用包内的端口），拒绝只能来自这份配置
 				cfg := paddedPortConfig(t, cfgName, portConfigLimit+len(fmt.Sprintf(portConfigTails[cfgName], 80)), 80)
-				wantPortConfigRejected(t, src.check(t, caller, cfgName, cfg, nil, okPort), "超过 1 MiB")
+				wantPortConfigRejected(t, src.check(t, caller, cfgName, cfg, nil, 0), cfgName+" 超过 1 MiB")
 				// 本机调用不受这条限制
-				if err := src.check(t, ops.Caller{Local: true}, cfgName, cfg, nil, okPort); err != nil {
+				if err := src.check(t, ops.Caller{Local: true}, cfgName, cfg, nil, 0); err != nil {
 					t.Errorf("本机调用不应被拦：%v", err)
 				}
 			})
@@ -153,20 +166,19 @@ func TestPortConfigOverLimitRejected(t *testing.T) {
 func TestPortConfigLimitBoundary(t *testing.T) {
 	forceLinuxPlatform(t)
 	caller := ops.Caller{Source: ops.SrcLAN, RemoteAdmin: true}
-	okPort := freeLoopbackPort(t)
 	for _, src := range portConfigSources() {
 		for cfgName := range portConfigTails {
 			t.Run(src.name+"/"+cfgName, func(t *testing.T) {
-				if err := src.check(t, caller, cfgName, paddedPortConfig(t, cfgName, portConfigLimit, okPort), nil, okPort); err != nil {
+				if err := checkWithFreePort(t, func(port int) error {
+					return src.check(t, caller, cfgName, paddedPortConfig(t, cfgName, portConfigLimit, port), nil, port)
+				}); err != nil {
 					t.Errorf("正好 1 MiB、端口合规的配置应通过：%v", err)
 				}
 				// 正好 1 MiB 时写在最后的受限端口读得到，按端口的规则拒绝。请求里的端口填 0（沿用包内的端口）：
 				// 交接包在请求另给了端口时会改写 server-port，包内的那一项本来就不核对
 				err := src.check(t, caller, cfgName, paddedPortConfig(t, cfgName, portConfigLimit, 80), nil, 0)
-				if ops.CodeOf(err) != 403 || strings.Contains(err.Error(), "无法核对") {
-					t.Errorf("正好 1 MiB、末尾写着 80 端口的配置应按端口规则返回 403，实际为 %v", err)
-				}
-				wantPortConfigRejected(t, src.check(t, caller, cfgName, paddedPortConfig(t, cfgName, portConfigLimit+1, okPort), nil, okPort), "超过 1 MiB")
+				wantPortConfigRejected(t, err, "端口设为 80")
+				wantPortConfigRejected(t, src.check(t, caller, cfgName, paddedPortConfig(t, cfgName, portConfigLimit+1, 25565), nil, 0), cfgName+" 超过 1 MiB")
 			})
 		}
 	}
@@ -176,7 +188,6 @@ func TestPortConfigLimitBoundary(t *testing.T) {
 func TestPortConfigLimitLeavesOtherFilesAlone(t *testing.T) {
 	forceLinuxPlatform(t)
 	caller := ops.Caller{Source: ops.SrcLAN, RemoteAdmin: true}
-	okPort := freeLoopbackPort(t)
 	big := bytes.Repeat([]byte("x"), 2*portConfigLimit)
 	extra := map[string][]byte{
 		"world/level.dat":          big,
@@ -185,8 +196,10 @@ func TestPortConfigLimitLeavesOtherFilesAlone(t *testing.T) {
 	}
 	for _, src := range portConfigSources() {
 		t.Run(src.name, func(t *testing.T) {
-			cfg := []byte(fmt.Sprintf(portConfigTails["server.properties"], okPort))
-			if err := src.check(t, caller, "server.properties", cfg, extra, okPort); err != nil {
+			if err := checkWithFreePort(t, func(port int) error {
+				cfg := []byte(fmt.Sprintf(portConfigTails["server.properties"], port))
+				return src.check(t, caller, "server.properties", cfg, extra, port)
+			}); err != nil {
 				t.Errorf("只有 server.properties、别处有大文件时应通过：%v", err)
 			}
 		})
@@ -200,7 +213,6 @@ func TestPortConfigLimitLeavesOtherFilesAlone(t *testing.T) {
 func TestPortConfigUnreadableRejected(t *testing.T) {
 	forceLinuxPlatform(t)
 	caller := ops.Caller{Source: ops.SrcLAN, RemoteAdmin: true}
-	okPort := freeLoopbackPort(t)
 
 	// rawZip 写一个压缩包，其中 badName 这一条的压缩方式是标准库不认识的。
 	rawZip := func(t *testing.T, badName string, others map[string][]byte) string {
@@ -238,8 +250,8 @@ func TestPortConfigUnreadableRejected(t *testing.T) {
 	}
 
 	t.Run("交接包", func(t *testing.T) {
-		err := checkTransferPackPortsNonLocal(&cat{}, caller, rawZip(t, "instance/server.properties", nil), nil, okPort)
-		wantPortConfigRejected(t, err, "读取失败")
+		err := checkTransferPackPortsNonLocal(&cat{}, caller, rawZip(t, "instance/server.properties", nil), nil, 0)
+		wantPortConfigRejected(t, err, "server.properties 读取失败")
 	})
 	t.Run("整合包", func(t *testing.T) {
 		p, err := modpack.Parse(rawZip(t, "overrides/server.properties", map[string][]byte{
@@ -248,21 +260,21 @@ func TestPortConfigUnreadableRejected(t *testing.T) {
 		if err != nil {
 			t.Fatalf("整合包识别错误：%v", err)
 		}
-		wantPortConfigRejected(t, checkModpackPortsNonLocal(&cat{}, caller, p, okPort), "读取失败")
+		wantPortConfigRejected(t, checkModpackPortsNonLocal(&cat{}, caller, p, 0), "server.properties 读取失败")
 	})
 	t.Run("接管目录", func(t *testing.T) {
 		dir := t.TempDir()
 		if err := os.Mkdir(filepath.Join(dir, "server.properties"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		wantPortConfigRejected(t, checkServerDirPortsNonLocal(&cat{}, caller, dir, true), "读取失败")
+		wantPortConfigRejected(t, checkServerDirPortsNonLocal(&cat{}, caller, dir, true), "server.properties 读取失败")
 	})
 	t.Run("压缩包打不开", func(t *testing.T) {
 		bad := filepath.Join(t.TempDir(), "pack.zip")
 		if err := os.WriteFile(bad, []byte("not a zip"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		wantPortConfigRejected(t, checkTransferPackPortsNonLocal(&cat{}, caller, bad, nil, okPort), "读取失败")
-		wantPortConfigRejected(t, checkModpackPortsNonLocal(&cat{}, caller, &modpack.Pack{ZipPath: bad, Format: modpack.FormatServer}, okPort), "读取失败")
+		wantPortConfigRejected(t, checkTransferPackPortsNonLocal(&cat{}, caller, bad, nil, 0), "交接包读取失败")
+		wantPortConfigRejected(t, checkModpackPortsNonLocal(&cat{}, caller, &modpack.Pack{ZipPath: bad, Format: modpack.FormatServer}, 0), "压缩包读取失败")
 	})
 }
