@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Error Info", "Details", "Copy Error", "Logs", "crash-reports", "Feedback", "Bug Report", "Redaction", "Crash Report", "Withdraw"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -16,7 +16,7 @@ For failures not covered by console error banners, collect the reproduction step
 ## Copy Full Error Details Straight from the UI {#ui-copy}
 
 - **Error toasts and cards**: Click **「详情」** (Details) to inspect the full uncropped message, and use **「复制报错信息」** (Copy Error Info) to copy complete backend error text and stack context rather than a shortened summary.
-- **Background task logs**: When server creation, modpack import, or handover import fails, open the task details screen to inspect or copy full installer output and download retry logs (the first 40 lines are preserved on long logs).
+- **Background task logs**: When server creation, modpack import, or handover import fails, open the task details screen to inspect or copy full installer output and download retry logs (the first 40 lines are preserved on long logs). If **「开服验证」** (Launch Verification) fails while converting a full client, check the log under **「验证结果」** (Verification Results) in [Toolbox](../management/toolbox.md#serverpack). If a crash report is available, click **「复制崩溃报告摘要」** (Copy Crash Report Summary).
 - **AI analysis preview**: With an AI provider configured, click **「让 AI 分析」** (Ask AI to Analyze) to assemble redacted config, error, and tail log context. MineDeck opens **「发送预览」** (Send Preview) first and sends only after you confirm.
 
 > [!SHOT]
@@ -25,7 +25,7 @@ For failures not covered by console error banners, collect the reproduction step
 
 ## Locating Full Log Files on Disk {#log-files}
 
-On the host PC, open the server's **「控制台」** (Console) tab: **「打开日志文件夹」** (Open Logs Folder) and **「打开崩溃报告文件夹」** (Open Crash Reports Folder) in the toolbar open the first two locations below, and **「打开服务器文件夹」** (Open Server Folder) in the header **「···」** menu opens the server folder itself (all host-only):
+On the Windows host PC, open the server's **「控制台」** (Console) tab: **「打开日志文件夹」** (Open Logs Folder) and **「打开崩溃报告文件夹」** (Open Crash Reports Folder) in the toolbar open the first two locations below, and **「打开服务器文件夹」** (Open Server Folder) in the header **「···」** menu opens the server folder itself (all host-only):
 
 | Entry / path | Contents | When useful |
 | --- | --- | --- |
@@ -36,7 +36,7 @@ On the host PC, open the server's **「控制台」** (Console) tab: **「打开
 ## Submit a Crash Report or Feedback from the App {#in-app-report}
 
 > [!NOTE]
-> Not available in v3.5.0-beta.6 or earlier.
+> Starting with `v3.5.0`, you can submit crash reports and feedback from the app. If you use `v3.3.x`, visit the [Feedback page](/feedback/).
 
 Neither needs a GitHub account, and nothing is sent automatically: content leaves the PC only after you review it and click **「提交」** (Submit). Only the MineDeck author can read the original submission.
 
@@ -70,4 +70,4 @@ Include these four items in any bug report:
 1. **Steps taken**: Buttons clicked, server core, and Minecraft version.
 2. **Expected behavior**: What should have occurred.
 3. **Actual result**: Paste **「复制报错信息」** (Copy Error Info) output or attach relevant `latest.log` / `crash-reports` excerpts and screenshots.
-4. **System info**: Windows version (e.g., Windows 11) and current MineDeck version.
+4. For **system information**, include the operating system and version, along with the MineDeck version. On Linux, name the distribution.

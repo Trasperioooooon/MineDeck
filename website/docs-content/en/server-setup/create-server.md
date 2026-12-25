@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["Create Server", "From Scratch", "Creation Wizard", "Connectivity & Access", "Core", "Vanilla", "Paper", "Fabric", "NeoForge", "Forge", "Whitelist", "EULA", "Install List"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -16,7 +16,7 @@ Click **「新建服务器」** (New Server) in the bottom navigation to open th
 | Mode | Intended use |
 | --- | --- |
 | **Creation wizard** (this page) | Choose a core and Minecraft version; MineDeck downloads Java and the server core automatically. |
-| **「导入整合包」** (Import Modpack) | Import Modrinth `.mrpack`, CurseForge `.zip`, or pre-built Server Pack archives; see [Import Modpacks and Ready-Made Server Packs](./modpack-and-serverpack.md). |
+| **「导入整合包」** (Import Modpack) | Import Modrinth `.mrpack`, CurseForge `.zip`, or ready-made server archives. You can also turn a full PCL or HMCL client into a server and optionally use one singleplayer save. See [Import Modpacks and Ready-Made Server Packs](./modpack-and-serverpack.md). |
 | **「导入地图存档」** (Import Map Save) | Build a new server around a downloaded map or singleplayer save; see [Create from an Existing World and Replace Maps](../management/map-import.md). |
 | **「导入交接包」** (Import Handover Pack) | Import an `.mdpack` handover archive exported by another MineDeck PC (`v3.1.0+`). |
 | **「接管本地服」** (Adopt Local Server) | Adopt an existing local server folder into MineDeck (`v3.1.0+`); see [Adopt Existing Servers and Handover Packs](./adopt-and-handover.md). |

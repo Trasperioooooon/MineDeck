@@ -140,7 +140,7 @@ func instanceMatchesPort(c *cat, i *inst.Instance, port int, allowVoice bool) bo
 	if gp := i.Port(); gp >= 1024 && gp == port {
 		return true
 	}
-	if raw, err := readFileCappedGuard(i.PropsPath(), 1<<20); err == nil {
+	if raw, err := readFileCappedGuard(i.PropsPath(), guardCfgLimit); err == nil {
 		jp := inst.JavaProps(raw)
 		if strings.EqualFold(strings.TrimSpace(jp["enable-query"]), "true") {
 			if qp, ok := parseGuardPortValue(jp["query.port"]); ok && qp >= 1024 && qp == port {
@@ -258,7 +258,7 @@ func (c *cat) checkNonLocalAllowedTunnelPort(port int, purpose string) error {
 			matched = true
 			break
 		}
-		if raw, err := readFileCappedGuard(i.PropsPath(), 1<<20); err == nil {
+		if raw, err := readFileCappedGuard(i.PropsPath(), guardCfgLimit); err == nil {
 			jp := inst.JavaProps(raw)
 			if strings.EqualFold(strings.TrimSpace(jp["enable-query"]), "true") {
 				if qp, ok := parseGuardPortValue(jp["query.port"]); ok && qp >= 1024 && qp == port {
@@ -429,25 +429,80 @@ func checkServerPropsBytesNonLocal(c *cat, caller ops.Caller, raw []byte, checkS
 	return nil
 }
 
+// guardCfgLimit 端口核验读一份配置文件的上限。
+const guardCfgLimit = 1 << 20
+
+// errGuardCfgTooLarge 配置文件超过 guardCfgLimit。
+var errGuardCfgTooLarge = errors.New("配置文件超过大小上限")
+
+// readFileCappedGuard 读出整份文件，超过 limit 时返回 errGuardCfgTooLarge。
+// 多读一个字节来判断超没超：只读前 limit 个字节的话，写在后面的内容就没有人看。
 func readFileCappedGuard(path string, limit int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, limit))
+	return readAllCappedGuard(f, limit)
 }
 
 func readZipFileCappedGuard(f *zip.File, limit int64) ([]byte, error) {
 	if f.UncompressedSize64 > uint64(limit) {
-		return nil, fmt.Errorf("配置文件超过大小上限")
+		return nil, errGuardCfgTooLarge
 	}
 	rc, err := f.Open()
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(io.LimitReader(rc, limit))
+	return readAllCappedGuard(rc, limit)
+}
+
+func readAllCappedGuard(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, errGuardCfgTooLarge
+	}
+	return b, nil
+}
+
+// guardCfgUnreadable 端口核验读不出配置文件时的拒绝，action 是「导入」「接管」。
+// 读不出来不能按通过处理：这份文件照样会落盘、被服务端读取，跳过就等于放行了里面的端口。
+func guardCfgUnreadable(name, action string, err error) error {
+	if errors.Is(err, errGuardCfgTooLarge) {
+		return ops.Errorf(403, "%s 超过 1 MiB，无法核对其中的端口，非本机请求不能%s", name, action)
+	}
+	return ops.Errorf(403, "%s 读取失败，无法核对其中的端口，非本机请求不能%s", name, action)
+}
+
+// isPortConfigName 是不是端口核验要看的配置文件名（小写）。
+func isPortConfigName(name string) bool {
+	return name == "velocity.toml" || name == "config.yml" || name == "server.properties"
+}
+
+// checkPortConfigNonLocal 核验一份配置文件里的监听端口，name 是 isPortConfigName 认得的名字。
+// 后两个参数只对 server.properties 有意义，含义同 checkServerPropsBytesNonLocal。
+func checkPortConfigNonLocal(c *cat, caller ops.Caller, name string, b []byte, checkServerPort, checkDuplicateServerPort bool) error {
+	switch name {
+	case "velocity.toml":
+		for _, p := range parseVelocityBindPorts(b) {
+			if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+				return err
+			}
+		}
+	case "config.yml":
+		for _, p := range parseWaterfallHostPorts(b) {
+			if err := checkInstancePortNonLocal(c, caller, p); err != nil {
+				return err
+			}
+		}
+	case "server.properties":
+		return checkServerPropsBytesNonLocal(c, caller, b, checkServerPort, checkDuplicateServerPort)
+	}
+	return nil
 }
 
 // checkServerDirPortsNonLocal 核验待接管目录里的 server.properties 及代理端配置文件（velocity.toml / config.yml）
@@ -456,23 +511,15 @@ func checkServerDirPortsNonLocal(c *cat, caller ops.Caller, dir string, checkSer
 	if caller.Local || !isLinuxHeadless() {
 		return nil
 	}
-	const maxCfg = 1 << 20
-	if b, err := readFileCappedGuard(filepath.Join(dir, "velocity.toml"), maxCfg); err == nil {
-		for _, p := range parseVelocityBindPorts(b) {
-			if err := checkInstancePortNonLocal(c, caller, p); err != nil {
-				return err
-			}
+	for _, name := range []string{"velocity.toml", "config.yml", "server.properties"} {
+		b, err := readFileCappedGuard(filepath.Join(dir, name), guardCfgLimit)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // 没有这份配置是常态：普通服务器没有代理端的两份
 		}
-	}
-	if b, err := readFileCappedGuard(filepath.Join(dir, "config.yml"), maxCfg); err == nil {
-		for _, p := range parseWaterfallHostPorts(b) {
-			if err := checkInstancePortNonLocal(c, caller, p); err != nil {
-				return err
-			}
+		if err != nil {
+			return guardCfgUnreadable(name, "接管", err)
 		}
-	}
-	if b, err := readFileCappedGuard(filepath.Join(dir, "server.properties"), maxCfg); err == nil {
-		if err := checkServerPropsBytesNonLocal(c, caller, b, checkServerPort, false); err != nil {
+		if err := checkPortConfigNonLocal(c, caller, name, b, checkServerPort, false); err != nil {
 			return err
 		}
 	}
@@ -495,35 +542,20 @@ func checkTransferPackPortsNonLocal(c *cat, caller ops.Caller, zipPath string, s
 	}
 	zr, err := zipguard.Open(zipPath, zipguard.Default)
 	if err != nil {
-		return nil
+		return ops.Errorf(403, "交接包读取失败，无法核对其中的端口，非本机请求不能导入")
 	}
 	defer zr.Close()
-	const maxCfg = 1 << 20
 	for _, f := range zr.File {
-		name := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(f.Name, `\`, "/"), "./"))
-		switch name {
-		case "instance/velocity.toml":
-			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
-				for _, p := range parseVelocityBindPorts(b) {
-					if err := checkInstancePortNonLocal(c, caller, p); err != nil {
-						return err
-					}
-				}
-			}
-		case "instance/config.yml":
-			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
-				for _, p := range parseWaterfallHostPorts(b) {
-					if err := checkInstancePortNonLocal(c, caller, p); err != nil {
-						return err
-					}
-				}
-			}
-		case "instance/server.properties":
-			if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
-				if err := checkServerPropsBytesNonLocal(c, caller, b, reqPort == 0 || isProxy, false); err != nil {
-					return err
-				}
-			}
+		name, ok := strings.CutPrefix(strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(f.Name, `\`, "/"), "./")), "instance/")
+		if !ok || !isPortConfigName(name) {
+			continue
+		}
+		b, rerr := readZipFileCappedGuard(f, guardCfgLimit)
+		if rerr != nil {
+			return guardCfgUnreadable(name, "导入", rerr)
+		}
+		if err := checkPortConfigNonLocal(c, caller, name, b, reqPort == 0 || isProxy, false); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -543,7 +575,7 @@ func checkModpackPortsNonLocal(c *cat, caller ops.Caller, pack *modpack.Pack, re
 	}
 	zr, err := zipguard.Open(pack.ZipPath, zipguard.Default)
 	if err != nil {
-		return nil
+		return ops.Errorf(403, "压缩包读取失败，无法核对其中的端口，非本机请求不能导入")
 	}
 	defer zr.Close()
 
@@ -553,38 +585,24 @@ func checkModpackPortsNonLocal(c *cat, caller ops.Caller, pack *modpack.Pack, re
 		roots = []string{pack.Root}
 	}
 	isProxy := mcsrc.KindOf(pack.Core) == mcsrc.KindProxy
-	const maxCfg = 1 << 20
+	// 覆盖目录的 server.properties 不会再被 applyServerProps 改写；FormatServer 传 port: 0 或含重复项时同样必须拦截
+	checkAll := fromOverride || reqPort == 0 || isProxy
 	for _, root := range roots {
 		for _, f := range zr.File {
 			rel, err := modpack.EntryRel(f, root)
 			if err != nil {
 				return err
 			}
-			switch strings.ToLower(rel) {
-			case "velocity.toml":
-				if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
-					for _, p := range parseVelocityBindPorts(b) {
-						if err := checkInstancePortNonLocal(c, caller, p); err != nil {
-							return err
-						}
-					}
-				}
-			case "config.yml":
-				if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
-					for _, p := range parseWaterfallHostPorts(b) {
-						if err := checkInstancePortNonLocal(c, caller, p); err != nil {
-							return err
-						}
-					}
-				}
-			case "server.properties":
-				if b, rerr := readZipFileCappedGuard(f, maxCfg); rerr == nil {
-					// 覆盖目录的 server.properties 不会再被 applyServerProps 改写；FormatServer 传 port: 0 或含重复项时同样必须拦截
-					checkAll := fromOverride || reqPort == 0 || isProxy
-					if err := checkServerPropsBytesNonLocal(c, caller, b, checkAll, !fromOverride); err != nil {
-						return err
-					}
-				}
+			name := strings.ToLower(rel)
+			if !isPortConfigName(name) {
+				continue
+			}
+			b, rerr := readZipFileCappedGuard(f, guardCfgLimit)
+			if rerr != nil {
+				return guardCfgUnreadable(name, "导入", rerr)
+			}
+			if err := checkPortConfigNonLocal(c, caller, name, b, checkAll, !fromOverride); err != nil {
+				return err
 			}
 		}
 	}

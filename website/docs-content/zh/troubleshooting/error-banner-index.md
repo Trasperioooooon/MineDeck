@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["报错横幅", "控制台", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "端口被占", "缺少前置模组", "Java 版本不对", "JVM 参数不被支持"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -25,7 +25,7 @@ draft: false
 | 横幅标题 | 日志常见英文关键词 | 处理入口 |
 | --- | --- | --- |
 | 缺少前置模组 | `MISSING` / `Missing or unsupported mandatory dependencies` | 详情页 **「模组」** 的 **「添加」** 按模组 ID 搜索，加入 **「待装清单」** |
-| 客户端模组放进了服务端 | `Attempted to load class ... for invalid dist DEDICATED_SERVER` | 详情页 **「模组」** → **「停用」** |
+| 客户端模组放进了服务端 | `Attempted to load class ... for invalid dist DEDICATED_SERVER` / `invalid side SERVER` | 详情页 **「模组」** → **「停用」** |
 | 装错加载器 | `is a Fabric mod` / `Bukkit` / `Could not load '.jar'` / `plugin.yml` | 更换为对应加载器与游戏版本的文件 |
 | 重复模组 | `Found duplicate mods` / `present in multiple files` | 保留最新版，旧版 **「停用」** 或 **「删除」** |
 | 模组之间声明不兼容 | `Incompatibilities between mods` / `is incompatible with` | 二选一停用其中一个 |
@@ -52,8 +52,8 @@ draft: false
 
 ## 2. 客户端模组放进了服务端 {#client-only}
 
-- **原文线索**：`Attempted to load class ... for invalid dist DEDICATED_SERVER`
-- **原因**：服务端 `mods` 文件夹中混入了仅客户端运行的模组（如小地图、界面美化、光影菜单或音效增强；AI 伙伴所需前置 `PlayerEngine` 的无害探测提示会被 MineDeck 自动放行）。
+- **原文线索**：`Attempted to load class ... for invalid dist DEDICATED_SERVER`，旧版 Forge（如 `1.12.2`）也会报 `Attempted to load class ... for invalid side SERVER`。若此类模组导致启动失败，横幅会在定位到对应的 `.jar` 时列出文件名。
+- **原因**：服务端 `mods` 文件夹中混入了仅客户端运行的模组（如小地图、界面美化、光影菜单或音效增强；AI 伙伴所需前置 `PlayerEngine` 的无害探测提示会被 MineDeck 自动放行）。若旧版 Forge 需要加载的模组主类标有 `@SideOnly(CLIENT)`，MineDeck 在转换客户端整包时会默认禁用该模组。
 - **处理方法**：停服后进入 **「模组」** 标签点击 **「停用」**（或在 `mods` 文件夹改名为 `.jar.disabled`）；玩家客户端保留该模组。
 
 ## 3. 装错加载器 {#wrong-loader}

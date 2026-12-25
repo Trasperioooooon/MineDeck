@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: false
 tags: ["Console", "Logs", "GBK", "UTF-8", "Tab Completion", "Background Tasks", "Audit Log", "logs/ops", "Open Folder"]
-updated: 2026-12-24
+updated: 2026-12-25
 aliases: []
 draft: false
 ---
@@ -34,7 +34,7 @@ Opening a server defaults to the **「控制台」** (Console) tab for start/sto
 
 ## Tracking Background Tasks {#tasks}
 
-Server creation, Java downloads, modpack imports, and `.mdpack` handover exports/imports run as background tasks:
+Server creation, Java downloads, modpack imports, and `.mdpack` handover exports and imports run as background tasks. When converting a full client, MineDeck also analyzes mods, verifies startup if requested, and builds the server pack in the background. Click **「返回工具箱」** (Back to Toolbox) on the task page to see the results.
 
 > [!SHOT]
 > Capture: The「后台任务」row in the notice area at the top of the home view and the step log on a task page showing preserved first 40 log lines and cancel state

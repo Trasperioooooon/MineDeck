@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-MineDeck is a single portable executable with no installer. This page covers the **64-bit Windows** version; beta releases also include a headless Linux build, see [Install on a Linux Server](./linux-install.md). The interface is in Simplified Chinese and runs inside Windows WebView2 (falling back to your default browser if WebView2 is absent).
+This page covers the **64-bit Windows** version of MineDeck, a single portable executable with no installer. The interface is in Simplified Chinese and runs inside Windows WebView2 (falling back to your default browser if WebView2 is absent). Starting with `v3.5.0`, stable releases also include a headless Linux build. See [Install on a Linux Server](./linux-install.md).
 
 ## Release channels {#channel}
 

@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-MineDeck 采用自包含（Portable）结构：**核心数据保存在 `MineDeck.exe` 所在文件夹下**，不改动系统 Java 环境变量，也不向注册表写入核心数据。
+MineDeck 的 Windows 版采用自包含（Portable）结构：**核心数据保存在 `MineDeck.exe` 所在文件夹下**，不改动系统 Java 环境变量，也不向注册表写入核心数据。Linux 版的数据位置与卸载步骤见 [在 Linux 服务器上安装](./linux-install.md#update-uninstall)。
 
 ## 默认数据文件夹结构 {#folders}
 
@@ -55,7 +55,7 @@ MineDeck 采用自包含（Portable）结构：**核心数据保存在 `MineDeck
 1. 停止所有运行中的服务器并点击 **「退出 MineDeck」**。
 2. 整套搬家请将包含 `MineDeck.exe`、`servers`、`backups`、`runtimes`、`config.json` 的整个主文件夹完整拷贝到目标位置；若仅迁移单台服务器，也可通过 [接管已有服务器与交接包](../server-setup/adopt-and-handover.md) 导出 `.mdpack`。
 3. **路径变化后核对 Java**：选用 MineDeck 便携 Java 的服务器在配置中记录了绝对路径，若盘符或文件夹路径改变，启动时页头会提示找不到 Java，打开对应服务器的 **「设置 → 启动与内存」** 重新选择一次即可。
-4. **换电脑或换 Windows 用户后重填凭据**：`secrets.json` 与 `tunnels.json` 基于当前电脑及当前 Windows 用户的 DPAPI 钥匙加密，迁移到新电脑或新系统用户后无法自动解密。启动后按界面提示重新填写 **OpenFrp / 樱花平台账户、自定义隧道凭据、CurseForge API Key、AI 服务商 API Key**，并在 **MCP 接口** 点击 **「重置令牌」**。
+4. **换电脑或换 Windows 用户后重填凭据**：`secrets.json` 与 `tunnels.json` 基于当前电脑及当前 Windows 用户的 DPAPI 钥匙加密，迁移到新电脑或新系统用户后无法自动解密。启动后按界面提示重新填写 **OpenFrp / 樱花平台账户、自定义隧道凭据、CurseForge API Key、AI 服务商 API Key**，并在 **「设置 → AI（可选）→ 外部 AI 工具」** 点击 **「重置令牌」**。
 
 ## 彻底卸载 MineDeck {#uninstall}
 
