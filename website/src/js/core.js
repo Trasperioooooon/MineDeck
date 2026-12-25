@@ -156,14 +156,16 @@
   var targets = $$('[data-anim]');
   if (still || !('IntersectionObserver' in window)) targets.forEach(function (el) { el.classList.add('is-in'); });
   else {
-    // 触发条件是「上沿进到视口下边往上一成多的地方」，不按露出的比例算：
-    // 页面放大到 400% 时，四张卡片这样的块比视口高好几倍，永远露不到两成，按比例触发就会一直藏着
+    // 触发条件是「上沿进到视口下边往上一小段的地方」，不按露出的比例算：
+    // 页面放大到 400% 时，四张卡片这样的块比视口高好几倍，永远露不到两成，按比例触发就会一直藏着。
+    // 这一小段写成像素（最多 72，视口很矮时取一成二）：百分比在规范里是按宽度算的，又宽又矮的窗口里会把观察范围挤没
+    var edge = Math.round(Math.min(72, window.innerHeight * 0.12));
     var io = new IntersectionObserver(function (es) {
       es.forEach(function (e) {
         if (!e.isIntersecting) return;
         io.unobserve(e.target); e.target.classList.add('is-in');
       });
-    }, { rootMargin: '0px 0px -12% 0px', threshold: 0 });
+    }, { rootMargin: '0px 0px -' + edge + 'px 0px', threshold: 0 });
     targets.forEach(function (el) { el.classList.add('will-anim'); io.observe(el); });
   }
 
@@ -230,14 +232,15 @@
       if (calm()) return;
       if (!('IntersectionObserver' in window)) { play(); return; }
       restart(true);
-      // 要露出六成才算；视口比图还矮时（页面放大很多倍）六成够不着，按视口能装下的比例降低要求
-      var need = Math.min(0.6, 0.8 * window.innerHeight / Math.max(1, art.getBoundingClientRect().height));
       seen = new IntersectionObserver(function (es) {
+        // 要露出六成才算；视口比图还矮时（页面放大很多倍，或者等的时候窗口被拖矮了）六成够不着，
+        // 按视口现在能装下的比例降低要求。每次回调现算，所以观察的是一串比例而不是一个
+        var need = Math.min(0.6, 0.8 * window.innerHeight / Math.max(1, art.getBoundingClientRect().height));
         var on = es[es.length - 1].intersectionRatio >= need;
         clearTimeout(wait); wait = 0;
         // 等 0.2 秒让折叠的内容先到位；这期间又滚走了就不播，接着等
         if (on) wait = setTimeout(function () { disarm(); art.classList.remove('is-cued'); }, 200);
-      }, { threshold: need });
+      }, { threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1] });
       seen.observe(art);
     }
     if (btn) btn.addEventListener('click', function () { disarm(); play(); });
