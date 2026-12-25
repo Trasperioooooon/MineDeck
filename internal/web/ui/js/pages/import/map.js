@@ -9,7 +9,7 @@ import { api as rawApi, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
-import { openURL } from "../../core/host.js";
+import { openLink } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
 import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
@@ -1253,7 +1253,7 @@ export function mountMap(ctx) {
           class: "k-link",
           href: EULA_URL,
           text: "Minecraft 最终用户许可协议（EULA）",
-          onclick: e => { e.preventDefault(); openURL(EULA_URL); },
+          onclick: e => openLink(e, EULA_URL),
         }),
       ),
       h("span", { class: "s3-eula-msg", text: "开服前需要同意 EULA" }),

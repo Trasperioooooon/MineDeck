@@ -7,7 +7,7 @@ import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env } from "../../core/env.js";
-import { openURL } from "../../core/host.js";
+import { openLink, openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
 import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
@@ -1291,7 +1291,7 @@ export function mount(ctx) {
                     h("a", {
                       class: "k-link",
                       href: url,
-                      onclick: e => { e.preventDefault(); openURL(url); },
+                      onclick: e => openLink(e, url),
                     }, name, h("span", { html: icon("share") })),
                   );
                 }
