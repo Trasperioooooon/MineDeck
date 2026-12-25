@@ -589,7 +589,7 @@
     "contact": "Contact info (optional)",
     "contactHint": "Email or QQ. Sent only with Send directly, never in copied reports or GitHub issues.",
     "confirm": "I verified that this report contains no API keys, passwords, or tunnel credentials",
-    "warn": "Do not enter API keys, mobile remote admin passwords, MCP tokens, SakuraFrp access keys, or CurseForge keys. In the title, description, and logs, usernames in file paths, IPv4 addresses, and common key formats are redacted automatically. Everything else is kept as written, so review the preview before sending.",
+    "warn": "Do not enter API keys, mobile remote admin passwords, MCP tokens, SakuraFrp access keys, or CurseForge keys. In the summary, description, and logs, usernames in file paths, IPv4 addresses, and common key formats are redacted automatically. Everything else is kept as written, so review the preview before sending.",
     "draft": "Form drafts stay saved in your browser only.",
     "clear": "Clear form",
     "undo": "Undo clear",
