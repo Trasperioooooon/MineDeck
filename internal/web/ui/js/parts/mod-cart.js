@@ -273,6 +273,7 @@ export function createModCart(opts = {}) {
   // 右栏：待装清单
   const cntEl = h("span", { class: "mc-cnt" });
   const clrBtn = h("button", { type: "button", class: "mc-clr", text: "清空" });
+  clrBtn.inert = true; // 清单画出来以前先当空的，见 paintCart 里 is-has 那一行
   const cartTitleEl = h("h3", { class: "mc-title" }, opts.cartTitle || "待装清单", cntEl);
   const cartHead = h("div", { class: "mc-head" },
     cartTitleEl,
@@ -437,6 +438,7 @@ export function createModCart(opts = {}) {
       const toggle = () => toggleProject(hit);
       card.addEventListener("click", toggle);
       card.addEventListener("keydown", e => {
+        if (e.target !== card) return; // 卡片里的外链按回车是打开介绍，不是加进清单
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           toggle();
@@ -796,6 +798,7 @@ export function createModCart(opts = {}) {
       + (st.deps.files || []).filter(f => f.fromDep && !(st.cart.items || []).some(i => i.projectId === f.projectId)).length;
     cntEl.textContent = totalCount ? ` · ${totalCount}` : "";
     cartCol.classList.toggle("is-has", totalCount > 0);
+    clrBtn.inert = totalCount === 0; // 清单空着时「清空」是透明的（mod-cart.css），Tab 也不该停上去
     // 上限写在标题的悬停里，数字用后端给的（modcart.MaxItems），不另抄一份
     const max = Number(st.cart.max) || 0;
     const limitTip = `最多 ${max} 项（Modrinth 上挑的和从电脑添加的合计）`;

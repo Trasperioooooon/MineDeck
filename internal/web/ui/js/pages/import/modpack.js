@@ -346,6 +346,7 @@ export function mountModpack(ctx) {
     const fileInp = h("input", {
       type: "file",
       class: "k-sr",
+      tabindex: "-1", // 看不见的文件框不占 Tab 位：键盘走上面那块拖放区（role="button"）
       accept: ".mrpack,.zip",
       "aria-label": "选择整合包文件",
       onchange: () => {
