@@ -839,6 +839,7 @@ export function mountMap(ctx) {
     const fileInp = h("input", {
       type: "file",
       class: "k-sr",
+      tabindex: "-1", // 看不见的文件框不占 Tab 位：键盘走上面那块拖放区（role="button"）
       accept: ".zip,.mcworld",
       "aria-label": "选择地图压缩包",
       onchange: () => {

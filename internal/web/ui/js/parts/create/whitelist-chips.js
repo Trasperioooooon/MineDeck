@@ -172,7 +172,10 @@ export function createWhoBar(opts = {}) {
       onChange: on => {
         whiteList = on;
         wlTile.classList.toggle("is-open", whiteList);
-        if (namesBox) namesBox.classList.remove("is-bad");
+        if (namesBox) {
+          namesBox.classList.remove("is-bad");
+          namesBox.inert = !whiteList;
+        }
         showNote("");
         if (whiteList && inputEl) {
           requestAnimationFrame(() => inputEl.focus({ preventScroll: true }));
@@ -218,6 +221,7 @@ export function createWhoBar(opts = {}) {
       class: "s3-wnames",
       onclick: () => { if (whiteList && inputEl) inputEl.focus({ preventScroll: true }); },
     }, scrollEl);
+    namesBox.inert = !whiteList; // 白名单关着时名单框是透明的（new.css），里面的输入框不该还能被 Tab 到
     strip = attachStrip(namesBox, scrollEl, { edgeScroll: true });
 
     noteEl = h("span", { class: "s3-wlnote", role: "alert" });

@@ -411,6 +411,7 @@ export function mountServerPack(ctx) {
     const fileInp = h("input", {
       type: "file",
       class: "k-sr",
+      tabindex: "-1", // 看不见的文件框不占 Tab 位：键盘走下面「选择或拖入整合包文件」那颗键
       accept: ".mrpack,.zip",
       "aria-label": "选择整合包文件",
       onchange: () => {

@@ -359,6 +359,10 @@
 .np-frpp.is-off .np-lh {
   opacity: var(--op-disabled);
 }
+/* 这一行已经整体变淡，里面灰着的开关不再叠一层（kit.css 的 .k-sw-row.is-disabled 也是这一档，叠起来只剩两成，名字就看不见了） */
+.np-frpp.is-off .np-lh .k-sw-row.is-disabled {
+  opacity: 1;
+}
 
 .np-frps-sec {
   display: flex;

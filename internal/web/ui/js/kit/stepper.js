@@ -224,7 +224,10 @@ export function createStepper(opts = {}) {
   });
   valEl.addEventListener("click", () => openEdit());
   valEl.addEventListener("keydown", e => {
-    if ((e.key === "Enter" || e.key === " ") && e.target === valEl) {
+    // 就地输入框是这个节点的子节点：在框里打字时的按键会冒泡上来，那些不归这里管，
+    // 不然左右方向键移不动光标，还会把值加减一档
+    if (e.target !== valEl) return;
+    if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       openEdit();
     } else if (e.key === "ArrowDown" || e.key === "ArrowLeft") {
