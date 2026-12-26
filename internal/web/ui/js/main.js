@@ -120,7 +120,8 @@ function startApp() {
   // AI 助手抽屉（阶段 6）：浮在页面上、跨路由常驻，不是地址。跟胶囊一起装，所以引导页没走完（没同意协议）时不装；
   // 按需加载，模块到了才挂，不挡路由起步；加载失败和挂的时候抛的错都报出来
   import("./shell/assistant.js").then(m => m.mountAssistant(shell)).catch(reportError);
-  // 节日飘雪：窗口版、日子到了才加载（日子由宿主定，见 core/host.js 的 season）。和胶囊一起装，引导页没走完时不下
+  // 节日飘雪：窗口版、日子到了才加载（日子由宿主定，见 core/host.js 的 season；只在一个半球下的日子由它自己按时区判断）。
+  // 和胶囊一起装，引导页没走完时不下
   if (host.season()) {
     import("./shell/season.js").then(m => m.mountSeason({
       titlebar: document.getElementById("titlebar"), dock: document.getElementById("dock"), pages,

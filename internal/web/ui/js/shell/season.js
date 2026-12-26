@@ -2,8 +2,9 @@
 // 画的部分在 shell/snow.js 和 lib/snow-field.js，到了首页、没关掉才 import()。用户关掉以后画的部分全部收掉，这里只留着开关。
 //
 // - 只在窗口版里下。浏览器和手机上不下：手机耗电，局域网的浏览器里标题栏没有地方放开关。
-// - 日子：12 月 24 日到 1 月 3 日（含），由宿主按本机的日期在建窗口时算一次、告诉页面（core/host.js 的 season()，
-//   cmd/minedeck/season.go）。放在宿主那边定，界面测试里的假宿主不给这个值，用例就不随日期变。
+// - 日子（首尾都含）：北半球 12 月 24 日到 2 月 3 日；南半球 12 月 24 日到 1 月 3 日，另加 6 月 24 日到 8 月 3 日。
+//   日期由宿主按本机的日期在建窗口时算一次、告诉页面（core/host.js 的 season()，cmd/minedeck/season.go）：放在宿主那边定，
+//   界面测试里的假宿主不给这个值，用例就不随日期变。半球在这里按系统时区判断（lib/hemisphere.js），宿主在 Windows 上拿不到时区名。
 // - 只在首页下。换到别的页面、正看着云服务器时淡出并停下，回到首页接着下（积的雪还在）。
 // - 窗口不在前台时停下、画面留着，回到前台接着下：MineDeck 是和游戏一起开着的，窗口收进托盘、最小化、被游戏盖住时不该还在算。
 // - 标题栏右边、窗口三键左边多一个雪花键：点一下关掉并记住，再点打开。
@@ -21,15 +22,23 @@ const KEY = "amh_snow";
 const pref = () => { try { return localStorage.getItem(KEY) || ""; } catch { return ""; } };
 const save = v => { try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch { /* 存不了就只管这一次 */ } };
 
+// 宿主给的这个值对本机算不算数：两个半球都下的日子不用问半球，也就不加载那张表
+async function inSeason() {
+  const v = host.season();
+  if (v !== "snow-north" && v !== "snow-south") return v === "snow";
+  const { isSouthern } = await import("../lib/hemisphere.js");
+  return isSouthern(Intl.DateTimeFormat().resolvedOptions().timeZone) === (v === "snow-south");
+}
+
 /**
- * 装上节日飘雪。
+ * 装上节日飘雪。这几天在本机所在的半球不下雪的，什么都不装。
  * @param {object} o
  * @param {HTMLElement} o.titlebar 标题栏，开关放在里面
  * @param {HTMLElement} o.dock 底部胶囊，下雪期间顶边积雪
  * @param {HTMLElement} o.pages 页面容器，看它知道什么时候换页
  */
-export function mountSeason({ titlebar, dock, pages }) {
-  if (host.season() !== "snow") return;
+export async function mountSeason({ titlebar, dock, pages }) {
+  if (!await inSeason()) return;
 
   let wanted = pref() !== "off"; // 用户要不要下
   let snow = null, layers = null, loading = false;

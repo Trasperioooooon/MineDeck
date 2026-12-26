@@ -94,7 +94,10 @@ export const dblClickTime = async () => {
 /** 每次启动的编号（宿主在文档创建时注入，刷新后不变）：启动画面靠它判断是不是冷启动。浏览器里是空串。 */
 export const bootId = () => String(window.__MD_BOOT || "");
 
-/** 今天有没有节日效果（宿主建窗口时按本机日期算好注入，见 cmd/minedeck/season.go）："snow" 是下雪，没有是空串。浏览器里恒为空串。 */
+/**
+ * 今天有没有节日效果（宿主建窗口时按本机日期算好注入，见 cmd/minedeck/season.go）："snow" 是两个半球都下雪，"snow-north"、"snow-south"
+ * 是只有那个半球下（本机在哪个半球由 shell/season.js 判断），没有是空串。浏览器里恒为空串。
+ */
 export const season = () => (isWindow ? String(window.__MD_SEASON || "") : "");
 
 /**

@@ -103,6 +103,7 @@ class Case {
    *   defender  要加进排除项的几处（数组）：再注入排除项那两个宿主函数（见 defenderStub），要和 host 一起给才算窗口版
    *   boot    可选，注入 window.__MD_BOOT（窗口版冷启动编号）
    *   reducedMotion  可选，"reduce" | "no-preference"（模拟系统「减少动态」）
+   *   timezone  可选，系统时区（IANA 名字，"Australia/Sydney"），不给就用本机的
    *   mobile  true 时照手机开：触屏、没有鼠标悬停、认 viewport 那行（窄屏用例用，见 narrow.js）
    *   path    默认 "/"；query 是查询串（"?theme=light"）
    *   setup   async (浏览器上下文) => {}：开页以前再做的事（比如用 route 托管夹具页）
@@ -126,7 +127,7 @@ class Case {
 
   /** open 的一次；lost 里记下没请求成的样式表。 */
   async openOnce(hash, o, lost) {
-    const { theme = "dark", token = "mock", host = false, dbl = 500, defender = null, boot = "", reducedMotion = undefined, path = "/", query = "", setup = null, viewport = VIEWPORT, mobile = false } = o;
+    const { theme = "dark", token = "mock", host = false, dbl = 500, defender = null, boot = "", reducedMotion = undefined, timezone = "", path = "/", query = "", setup = null, viewport = VIEWPORT, mobile = false } = o;
     await this.startMock();
     if (this.ctx) await this.ctx.close();
     const origin = new URL(this.mock.url).origin;
@@ -137,6 +138,7 @@ class Case {
       viewport,
       locale: "zh-CN",
       ...(reducedMotion ? { reducedMotion } : {}),
+      ...(timezone ? { timezoneId: timezone } : {}),
       ...(mobile ? { isMobile: true, hasTouch: true } : {}),
       storageState: { cookies: [], origins: [{ origin, localStorage }] },
     });
