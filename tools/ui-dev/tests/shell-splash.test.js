@@ -8,10 +8,34 @@ const hexToRgb = h => {
   return m ? `rgb(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)})` : "";
 };
 
-// 在 hostReady 被调那一瞬间抓下启动画面快照，验证窗口现身时已是启动画面第一帧
-const hookReadySnapshot = () => {
-  const orig = window.hostReady;
-  window.hostReady = () => {
+// 只量页面里真正发生的显示、点击、就绪和隐藏。浏览器上下文初始化、加载模块和 Node 调度不计入动画时长。
+function watchSplash(snapshot) {
+  // interactive 在宿主桩注入后、入口模块执行前触发，此时静态 DOM 已就绪。
+  document.addEventListener("readystatechange", () => {
+    const splash = document.getElementById("splash"), pages = document.getElementById("pages");
+    if (!splash || !pages) return;
+    const time = window.__splashTime = {};
+    const observer = new MutationObserver(() => {
+      const now = performance.now();
+      if (!splash.hidden) time.shown ??= now;
+      if (pages.querySelector(":scope > .pg")) time.ready ??= now;
+      if (splash.classList.contains("splash-fast")) time.fast = true;
+      if (splash.hidden && time.shown !== undefined) {
+        time.hidden = now;
+        observer.disconnect();
+      }
+    });
+    observer.observe(splash, { attributes: true, attributeFilter: ["class", "hidden"] });
+    observer.observe(pages, { childList: true });
+    splash.addEventListener("click", () => { time.click = performance.now(); }, { capture: true, once: true });
+    if (snapshot) {
+      const orig = window.hostReady;
+      window.hostReady = () => { capture(); orig(); };
+    }
+  }, { once: true });
+
+  // 在 hostReady 被调那一瞬间抓下启动画面快照，验证窗口现身时已是启动画面第一帧
+  function capture() {
     const sp = document.getElementById("splash");
     const cs = sp ? getComputedStyle(sp) : null;
     window.__atReady = sp ? {
@@ -26,18 +50,31 @@ const hookReadySnapshot = () => {
       row7Delay: sp.querySelector('.splash-blk[data-row="7"]')?.style.animationDelay || "",
       top: Math.round(sp.getBoundingClientRect().top),
     } : null;
-    if (orig) orig();
-  };
-};
+  }
+}
+
+// 挡住首页模块，分别验证用户跳过、首页就绪、超过时限这三种收起条件。
+async function holdHome(t, boot, reducedMotion) {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const page = await t.open("#/", {
+    host: true, boot, reducedMotion,
+    setup: async ctx => {
+      await ctx.addInitScript(watchSplash, false);
+      await ctx.route("**/js/pages/home/index.js", async r => { await gate; await r.continue(); });
+    },
+  });
+  await page.waitForSelector("#splash:not([hidden])");
+  return { page, release };
+}
 
 module.exports = {
   "窗口版冷启动：hostReady 时已是启动画面第一帧，播完淡出；同编号刷新不播、换编号又播": async t => {
-    const t0 = Date.now();
     const page = await t.open("#/", {
       host: true,
       boot: "boot-alpha",
       theme: "dark",
-      setup: async ctx => { await ctx.addInitScript(hookReadySnapshot); },
+      setup: async ctx => { await ctx.addInitScript(watchSplash, true); },
     });
     await t.until(() => page.evaluate(() => !!window.__atReady), "hostReady 应被调用");
     const snap = await page.evaluate(() => window.__atReady);
@@ -50,7 +87,7 @@ module.exports = {
 
     // 等待启动画面播完并淡出收起
     await t.until(() => page.evaluate(() => document.getElementById("splash").hidden && !document.documentElement.dataset.splash), "启动画面应自动淡出收起", 2500);
-    const elapsed = Date.now() - t0;
+    const elapsed = await page.evaluate(() => window.__splashTime.hidden - window.__splashTime.shown);
     t.ok(elapsed <= 2200, `冷启动画面总时长应约 1 秒内收完，实际 ${elapsed}ms`);
 
     // 同一编号刷新页面：不再播
@@ -65,7 +102,7 @@ module.exports = {
       host: true,
       boot: "boot-beta",
       theme: "light",
-      setup: async ctx => { await ctx.addInitScript(hookReadySnapshot); },
+      setup: async ctx => { await ctx.addInitScript(watchSplash, true); },
     });
     await t.until(() => page2.evaluate(() => !!window.__atReady), "新编号 hostReady 应被调用");
     const snap2 = await page2.evaluate(() => window.__atReady);
@@ -83,33 +120,15 @@ module.exports = {
 
   "点击和按任意键立即跳过，且跳过的按键不触发别的快捷键": async t => {
     // 1) 点击跳过
-    let releaseHome;
-    const homeGate = new Promise(r => { releaseHome = r; });
-    const page = await t.open("#/", {
-      host: true,
-      boot: "boot-click",
-      setup: async ctx => {
-        await ctx.route("**/js/pages/home/index.js", async r => { await homeGate; await r.continue(); });
-      },
-    });
-    await page.waitForSelector("#splash:not([hidden])");
-    const tClick = Date.now();
+    const { page, release } = await holdHome(t, "boot-click");
     await page.click("#splash");
     await t.until(() => page.evaluate(() => document.getElementById("splash").hidden), "点击应立即跳过启动画面", 800);
-    t.ok(Date.now() - tClick < 500, "点击跳过应在极短时间内完成");
-    releaseHome();
+    const click = await page.evaluate(() => window.__splashTime);
+    t.ok(click.fast && click.hidden - click.click < 500, "点击应在 500ms 内快速跳过，不能等到封顶自动收起");
+    release();
 
     // 2) 按键跳过且不触发别的快捷键
-    let releaseHome2;
-    const homeGate2 = new Promise(r => { releaseHome2 = r; });
-    const page2 = await t.open("#/", {
-      host: true,
-      boot: "boot-key",
-      setup: async ctx => {
-        await ctx.route("**/js/pages/home/index.js", async r => { await homeGate2; await r.continue(); });
-      },
-    });
-    await page2.waitForSelector("#splash:not([hidden])");
+    const { page: page2, release: release2 } = await holdHome(t, "boot-key");
     await page2.evaluate(() => {
       window.__shortcutHits = [];
       window.addEventListener("keydown", e => window.__shortcutHits.push("win:" + e.key));
@@ -121,21 +140,12 @@ module.exports = {
     // 跳过以后的正常按键应恢复
     await page2.keyboard.press("t");
     t.eq(await page2.evaluate(() => window.__shortcutHits), ["doc:t", "win:t"], "跳过完成后普通按键应恢复正常");
-    releaseHome2();
+    t.ok(await page2.evaluate(() => window.__splashTime.fast), "按键应触发快速跳过");
+    release2();
   },
 
   "减少动态：不播动画，直接显示拼好的图标和字标，第一页就绪即收": async t => {
-    let releaseHome;
-    const homeGate = new Promise(r => { releaseHome = r; });
-    const page = await t.open("#/", {
-      host: true,
-      boot: "boot-reduced",
-      reducedMotion: "reduce",
-      setup: async ctx => {
-        await ctx.route("**/js/pages/home/index.js", async r => { await homeGate; await r.continue(); });
-      },
-    });
-    await page.waitForSelector("#splash:not([hidden])");
+    const { page, release } = await holdHome(t, "boot-reduced", "reduce");
     const still = await page.evaluate(() => {
       const sp = document.getElementById("splash");
       const blks = [...sp.querySelectorAll(".splash-blk:not(.splash-empty)")];
@@ -152,27 +162,20 @@ module.exports = {
     });
     t.eq(still, { attr: "still", allOpaque: true, noAnim: true, wordOpaque: true, wordNoAnim: true, barsLit: true },
       "减少动态时应直接显示拼好的图标、字标和进度，不播动画");
-    const tRel = Date.now();
-    releaseHome();
+    release();
+    await page.waitForSelector("#pages > .pg", { state: "attached" });
     await t.until(() => page.evaluate(() => document.getElementById("splash").hidden), "第一页就绪后应立即收起", 600);
-    t.ok(Date.now() - tRel < 450, "减少动态就绪即收，不应等到 740ms 动画结束");
+    const time = await page.evaluate(() => window.__splashTime);
+    t.ok(time.hidden >= time.ready && time.hidden - time.ready < 450, "减少动态就绪即收，不应等到 740ms 动画结束");
   },
 
   "封顶约 1 秒：首页迟迟不就绪也会在封顶后自动淡出": async t => {
-    let releaseHome;
-    const homeGate = new Promise(r => { releaseHome = r; });
-    const t0 = Date.now();
-    const page = await t.open("#/", {
-      host: true,
-      boot: "boot-cap",
-      setup: async ctx => {
-        await ctx.route("**/js/pages/home/index.js", async r => { await homeGate; await r.continue(); });
-      },
-    });
-    await page.waitForSelector("#splash:not([hidden])");
+    const { page, release } = await holdHome(t, "boot-cap");
     await t.until(() => page.evaluate(() => document.getElementById("splash").hidden), "封顶时间到后应自动淡出隐藏", 2400);
-    const dt = Date.now() - t0;
+    const time = await page.evaluate(() => window.__splashTime);
+    t.eq(time.ready, undefined, "封顶收起时首页还未就绪");
+    const dt = time.hidden - time.shown;
     t.ok(dt >= 850 && dt <= 2200, `封顶淡出时间应在约 1 秒左右，实际 ${dt}ms`);
-    releaseHome();
+    release();
   },
 };

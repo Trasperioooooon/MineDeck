@@ -323,7 +323,7 @@ module.exports = {
 
     // 3. 剩 544：「你好」本身 2 个 token，加上历史里 1 张图 1600，共 1602，超出
     await t.state({ ai: { quota: { assistant: 10000 }, today: { assistant: { requests: 2, tokens: 9456 } } } });
-    await reopenDrawer(t);
+    await reopenDrawer(t, "今日已用 9,456 / 10.0k token");
     await page.fill(".as-ta", "你好");
     await t.until(async () => (await page.locator(".as-stl").textContent() || "").includes("本次约 1,602 token（含对话里每轮都会重发的 1 张图片），超出今日剩余的 544"),
       async () => "状态行应写明历史图片，现在是：" + await page.locator(".as-stl").textContent());
@@ -378,10 +378,11 @@ module.exports = {
     const page = await t.open("#/");
     await openDrawer(t);
     await t.until(() => page.locator(".as-ta").isVisible(), "应自动建好首条会话");
-    // 改名请求拖 600 毫秒，好在它回来以前切回对话
-    await page.route(/\/api\/assistant\/sessions\/[^/?]+(\?.*)?$/, async route => {
-      if (route.request().method() === "PUT") await new Promise(r => setTimeout(r, 600));
-      await route.continue();
+    // 确实切回对话以后再让改名请求返回。
+    let rename;
+    await page.route(/\/api\/assistant\/sessions\/[^/?]+(\?.*)?$/, route => {
+      if (route.request().method() === "PUT") { rename = route; return; }
+      return route.continue();
     });
     await page.click('.as-hd button[aria-label="会话记录"]');
     await t.until(async () => (await page.locator(".as-sr").count()) === 1, "历史列表应有 1 条会话");
@@ -391,8 +392,11 @@ module.exports = {
     await t.until(() => inp.evaluate(el => document.activeElement === el), "列表行改名框应拿到焦点");
     await inp.fill("改名途中切走");
     await page.click('.as-hd button[aria-label="返回对话"]');
+    await t.until(() => !!rename, "失焦时应发出改名请求");
+    await page.waitForSelector(".as-ta");
+    await rename.continue();
     await t.until(() => t.mock.state.asst.sessions[0].title === "改名途中切走", "点别处失焦时改名照常存上");
-    await page.waitForTimeout(200);
+    await page.waitForSelector('.as-hd .as-tn:text-is("改名途中切走")');
     t.ok(await page.locator(".as-ta").isVisible(), "改名请求回来以后应还是对话界面（输入框在）");
     t.eq(await page.locator("#assistant-root .as-sr").count(), 0, "对话界面里不应冒出会话列表");
     t.eq((await page.locator(".as-hd .as-tn").textContent() || "").trim(), "改名途中切走", "顶栏应显示新名字");

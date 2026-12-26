@@ -210,11 +210,13 @@ async function checkPage(t, page, title, { root, minTap, ignore = null, scroll =
   for (let i = 0; i < 12; i++) {
     const r = await page.evaluate(() => {
       const pg = document.querySelector("#pages > .pg:not([inert])");
+      const before = pg.scrollTop;
       pg.scrollTop = pg.scrollHeight;
-      return { left: pg.scrollLeft, h: pg.scrollHeight };
+      return { left: pg.scrollLeft, h: pg.scrollHeight, moved: pg.scrollTop !== before };
     });
     t.ok(r.left === 0, where + "页面被横着滚开了");
-    if (r.h === tall) break;
+    // 内容不满一屏或已经在底部时没有滚动事件，仍需执行下方的底部遮挡检查。
+    if (!r.moved || r.h === tall) break;
     tall = r.h;
     await page.waitForTimeout(250);
   }

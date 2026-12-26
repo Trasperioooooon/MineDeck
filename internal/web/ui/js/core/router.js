@@ -12,6 +12,7 @@ import { bindApi, isLeft, streamURL, untilLeft } from "./api.js";
 import { delegate } from "./dom.js";
 import { env } from "./env.js";
 import { play } from "./motion.js";
+import { normalize, createResolver } from "./route-paths.js";
 
 // 调页面给的函数（同步、异步都行）：「已离开」以外的错报出来
 function call(fn) {
@@ -201,7 +202,7 @@ const dirtyOf = life => guardsOf(life).map(([g, l]) => [g, dirtyNow(g), l]).filt
 const runningOf = life => guardsOf(life).filter(([g]) => g.stop); // 离开就会中断的事
 const heldUp = life => dirtyOf(life).length > 0 || runningOf(life).length > 0; // 离开以前有没有要问的
 
-let opts = null; // start 交进来的：el、routes、aliases、fallback、shell、ask、askStop、onRunning、elsewhere
+let opts = null; // 页面容器、外壳、离开前拦和地址解析函数
 let cur = null; // 现在这一页：{ route, path, params, idx, life, ctx, el, inst }
 let bypass = false; // 问过了、要刷新时不让 beforeunload 再问一遍
 let leaving = null; // 正在问（或者正在存、正在丢）的那一次：{ p, within, box: 现在开着的框, watch: 要知道框开了的 onAsk }
@@ -293,53 +294,7 @@ function mayLeave(life, { within = false, onAsk = null } = {}) {
   return turn.p;
 }
 
-// ---------- 地址 ----------
-// 路径一律整理成：以 / 开头、不带末尾的 /、每一段按 encodeURIComponent 编码（# 后面的中文浏览器会编码，这样比得上）。
-
-const encodeSeg = s => { try { return encodeURIComponent(decodeURIComponent(s)); } catch { return encodeURIComponent(s); } };
-const decodeSeg = s => { try { return decodeURIComponent(s); } catch { return s; } };
-
-function normalize(path) {
-  const segs = String(path || "").replace(/^#/, "").split("/").filter(Boolean);
-  return "/" + segs.map(encodeSeg).join("/");
-}
-
 const hashPath = () => normalize(String(location.hash || "").startsWith("#token=") ? "" : location.hash);
-
-// "/inst/:name/:tab"、"/toolbox/:tool?" 这样的写法 → 匹配函数（参数解码以后给）
-function compile(pattern) {
-  const parts = pattern.split("/").filter(Boolean);
-  return path => {
-    const segs = path.split("/").filter(Boolean);
-    const params = {};
-    for (let i = 0; i < Math.max(parts.length, segs.length); i++) {
-      const p = parts[i];
-      if (p === undefined) return null;
-      if (p.startsWith(":")) {
-        const opt = p.endsWith("?"), key = p.slice(1, opt ? -1 : undefined);
-        if (segs[i] === undefined) { if (opt) continue; return null; }
-        params[key] = decodeSeg(segs[i]);
-      } else if (segs[i] === undefined || decodeSeg(segs[i]) !== p) return null;
-    }
-    return params;
-  };
-}
-
-// 路径 → { path（转过旧地址以后的）, route, params }。旧地址最多转几层；哪条都不认的去 fallback
-function resolve(path) {
-  for (let hop = 0; hop < 8; hop++) {
-    const alias = opts.aliases.find(a => a.match(path));
-    if (!alias) break;
-    const params = alias.match(path);
-    path = normalize(typeof alias.to === "function" ? alias.to(params) : alias.to);
-  }
-  for (const route of opts.routes) {
-    const params = route.match(path);
-    if (params) return { path, route, params };
-  }
-  if (path === normalize(opts.fallback)) throw new Error("fallback 不是登记过的地址：" + opts.fallback);
-  return resolve(normalize(opts.fallback));
-}
 
 // ---------- 历史记录 ----------
 // 路由写的每一条历史都在 history.state 里记一个序号（同一个标签页里一条比一条大）。后退、前进来的换页被「取消」时，
@@ -419,7 +374,7 @@ const freshCarry = () => ({ focus: false, faded: false, fade: Promise.resolve() 
 let carry = freshCarry();
 
 async function visit(w) {
-  const target = resolve(normalize(w.path));
+  const target = opts.resolve(normalize(w.path));
   if (cur && w.how === "url" && target.path === cur.path) { land(w, target); cur.idx = pos; return; } // 转过来正好是这一页
   const again = !!cur && target.path === cur.path;
   const reloading = w.how === "reload"; // reload()：不问离开前拦、不走 update()，整页重装
@@ -521,11 +476,7 @@ function load(route) {
  *             只有本页有事时也由它问（框要不要显示在云服务器界面上面，只有外壳知道）
  */
 export function start(o) {
-  opts = {
-    ...o,
-    routes: o.routes.map(r => ({ ...r, match: compile(r.path) })),
-    aliases: (o.aliases || []).map(a => ({ ...a, match: compile(a.from) })),
-  };
+  opts = { ...o, resolve: createResolver(o) };
   pos = at() ?? -1;
   addEventListener("hashchange", () => {
     const back = restoring;

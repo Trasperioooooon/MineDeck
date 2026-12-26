@@ -8,6 +8,20 @@ const TOK64 = "0123456789abcdef".repeat(4);
 const TOK32 = "fedcba9876543210".repeat(2);
 // 界面的两个入口：根地址，和旧地址 /next/（同一套文件的另一个入口，见 internal/web/server.go；minedeck url 打出来的是后一个）
 const ENTRANCES = ["/", "/next/"];
+
+// 同一入口、同一宽度下只变查询串的场景共用一个标签页。每次都重新加载文档和模块，
+// 用 replace 保持两条历史（about:blank 和本页），仍能检查启动时有没有额外跳转。
+// 测令牌和存储的用例需要独立的浏览器状态，仍逐个 t.open。
+async function openVariant(t, page, hash, { path, viewport, query }) {
+  if (!page) return t.open(hash, { path, viewport, query });
+  const url = new URL(t.url(path + query + hash)).href;
+  await Promise.all([
+    page.waitForURL(u => u.href === url),
+    page.evaluate(href => location.replace(href), url),
+  ]);
+  return page;
+}
+
 const hexToRgb = h => {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(h.trim());
   return m ? `rgb(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)})` : "";
@@ -224,9 +238,10 @@ module.exports = {
     for (const path of ENTRANCES) {
       for (const viewport of [{ width: 1280, height: 800 }, { width: 1023, height: 800 }, { width: 390, height: 844 }]) {
         // 开页时记下的是深色、默认方案（t.open 的 theme 默认 dark）；地址里给了外观参数的以地址为准
+        let page;
         for (const [query, want] of [["", ["dark", "craft", "auto"]], ["?theme=light", ["light", "craft", "auto"]],
           ["?theme=light&scheme=nord&accent=teal", ["light", "nord", "teal"]], ["?classic=1", ["dark", "craft", "auto"]]]) {
-          const page = await t.open("#/settings/about", { path, query, viewport });
+          page = await openVariant(t, page, "#/settings/about", { path, query, viewport });
           await page.waitForSelector('script[src="js/main.js"]', { state: "attached" });
           await ready(page);
           const who = `${path} ${viewport.width} 宽 ${query || "不带参数"}`;
@@ -269,8 +284,9 @@ module.exports = {
     ];
     for (const path of ENTRANCES) {
       for (const viewport of [{ width: 1280, height: 760 }, { width: 390, height: 844 }]) {
+        let page;
         for (const query of queries) {
-          const page = await t.open("#/", { path, query, viewport });
+          page = await openVariant(t, page, "#/", { path, query, viewport });
           await ready(page);
           const want = new URL("http://x" + path + query);
           t.eq(await page.evaluate(() => [location.pathname, location.search, location.hash]), [path, want.search, "#/"], `${path} ${viewport.width} 宽 ${query.slice(0, 60)}`);
@@ -292,13 +308,25 @@ module.exports = {
       [`#${I}/gameai`, `${I}/ext/gameai`], [`#${F}/companion`, `${F}/ext/companion`], [`#${F}/music`, `${F}/ext/music`],
     ];
     for (const path of ENTRANCES) {
-      const page = await t.open("#/", { path });
-      await ready(page);
+      // 同一入口共用标签页。后续书签先离开文档，避免浏览器把访问变成只改 hash。
+      // 逐个冷启动，核对启动后的路由和历史；纯匹配规则另见 unit/route-paths.test.cjs。
+      let page;
       for (const [from, to] of table) {
-        await page.goto("about:blank");
-        await page.goto(t.url(path + from));
-        await t.until(() => page.evaluate(([at, want]) => location.pathname === at && location.hash === "#" + want, [path, to]).catch(() => false),
+        if (!page) {
+          page = await t.open(from, {
+            path, setup: ctx => ctx.addInitScript(() => { window.__hist0 = history.length; }),
+          });
+          await ready(page);
+        } else {
+          await page.goto("about:blank");
+          await page.goto(t.url(path + from));
+        }
+        await t.until(() => page.evaluate(async ([at, want]) => {
+          const { current } = await import("./js/core/router.js");
+          return location.pathname === at && location.hash === "#" + want && current()?.path === want;
+        }, [path, to]),
           async () => `${path} ${decodeURIComponent(from)} 应落到 ${decodeURIComponent(to)}，现在是 ${decodeURIComponent(page.url())}`);
+        t.ok(await page.evaluate(() => history.length === window.__hist0), path + from + " 转换时不增加历史");
       }
     }
   },

@@ -2,6 +2,7 @@
 "use strict";
 const util = require("node:util");
 const { start } = require("../server");
+const { lostAsset, causedByAsset } = require("./startup-assets");
 
 const VIEWPORT = { width: 1280, height: 800 }; // 基准窗口（MASTER 第 4.1 节），也是最小窗口
 
@@ -48,8 +49,6 @@ function defenderStub(targets) {
   };
 }
 
-// 缺了样式表才有的报错：浏览器记的样式表加载失败（连接出错的，不是状态码），和 router.js 的 loadStyles 报的那一句
-const LOST_SHEET_RE = /^控制台：Failed to load resource: net::.*\.css）$|样式表没加载上/;
 // 控制台的一条报错。连接出错的浏览器只说「net::ERR_…」，不说是哪个文件：补上路径（不带查询串）
 function consoleError(m) {
   const text = m.text(), path = text.includes("net::") ? (m.location().url || "").replace(/^\w+:\/\/[^/]+/, "").replace(/[?#].*$/, "") : "";
@@ -62,6 +61,9 @@ class Case {
     this.mock = null; // { url, port, state, close }：state 就是仿真后端的内存数据，可以直接读
     this.ctx = null;
     this.page = null;
+    this.opens = 0;
+    this.reopens = 0;
+    this.failedResources = [];
     this.errors = []; // 页面报错（没接住的异常和 Promise）和控制台的 error
     this.allowErrors = false; // 用例故意摆出 400、500 这类响应时设 true：控制台里的那几条不算；脚本自己抛出来的错照样查
     this.allowedStatus = new Set(); // allowStatus 登记的 HTTP 状态码：只放过浏览器为这几个状态码记的那条控制台报错
@@ -108,27 +110,33 @@ class Case {
    *   setup   async (浏览器上下文) => {}：开页以前再做的事（比如用 route 托管夹具页）
    * 每次开都换一个全新的浏览器上下文。令牌和外观只在开之前写一次（页面里改了、清了再刷新，不会被刷回去）。
    *
-   * 有样式表没请求成（不是 404，是连接出错）时重开一次：机器忙时本机的网络缓冲偶尔一时用光（net::ERR_NO_BUFFER_SPACE），
-   * 缺一份样式表页面就散了架——藏启动画面的规则在 base.css 里，缺了它整页都被盖住。第一次的报错只丢因此才有的（LOST_SHEET_RE），
-   * 别的留着照样算；第二次还缺就照常往下走，报错全算。
+   * 首次开页遇到本机样式表连接失败或静态资源网络缓冲耗尽时，可在没有写请求的前提下重开一次。
+   * 只剔除实际失败资源对应的报错，其余保留。测试中途的操作不重放。
    */
   async open(hash = "#/", o = {}) {
+    const writes = (await this.startMock()).writes;
     const before = this.errors.length;
     const lost = [];
     const page = await this.openOnce(hash, o, lost);
     if (!lost.length) return page;
-    console.log("样式表没请求成，重开一次：" + lost.join("，"));
+    const describe = files => files.map(f => f.path + " " + f.why).join("，");
     await this.ctx.close();
     this.ctx = null;
-    this.errors.push(...this.errors.splice(before).filter(e => !LOST_SHEET_RE.test(e)));
-    return this.openOnce(hash, o, []);
+    if (this.mock.writes !== writes) throw new Error("开页已发出写请求，不能重开：" + describe(lost));
+    console.log("静态文件没请求成，重开一次：" + describe(lost));
+    this.reopens++;
+    this.errors.push(...this.errors.splice(before).filter(e => !causedByAsset(e, lost)));
+    const again = [];
+    const reopened = await this.openOnce(hash, o, again);
+    if (again.length) this.errors.push("重开后静态文件仍未取到：" + describe(again));
+    return reopened;
   }
 
-  /** open 的一次；lost 里记下没请求成的样式表。 */
+  /** open 的一次，记录首航时符合恢复条件的资源故障。 */
   async openOnce(hash, o, lost) {
     const { theme = "dark", token = "mock", host = false, dbl = 500, defender = null, boot = "", reducedMotion = undefined, path = "/", query = "", setup = null, viewport = VIEWPORT, mobile = false } = o;
-    await this.startMock();
     if (this.ctx) await this.ctx.close();
+    this.opens++;
     const origin = new URL(this.mock.url).origin;
     const localStorage = [];
     if (token != null) localStorage.push({ name: "amh_token", value: token });
@@ -138,22 +146,38 @@ class Case {
       locale: "zh-CN",
       ...(reducedMotion ? { reducedMotion } : {}),
       ...(mobile ? { isMobile: true, hasTouch: true } : {}),
-      storageState: { cookies: [], origins: [{ origin, localStorage }] },
+      // setup 可能提前访问或禁用 Web Storage，保留 Playwright 原有的初始化顺序。
+      ...(setup && localStorage.length ? { storageState: { cookies: [], origins: [{ origin, localStorage }] } } : {}),
     });
     if (host) await this.ctx.addInitScript(hostStub, dbl);
     if (defender) await this.ctx.addInitScript(defenderStub, defender);
     if (boot) await this.ctx.addInitScript(b => { window.__MD_BOOT = b; }, boot);
     if (setup) await setup(this.ctx);
     const page = this.page = await this.ctx.newPage();
+    // storageState 会先新建并关闭一张临时页。普通用例在首张页面运行应用脚本前写入即可。
+    // 限定主框和仿真后端的来源，首航完成即撤销，不能在刷新、弹窗或后续导航时恢复旧值。
+    const seed = !setup && localStorage.length ? await page.addInitScript(({ origin, items }) => {
+      if (window.top === window && location.origin === origin) {
+        for (const { name, value } of items) window.localStorage.setItem(name, value);
+      }
+    }, { origin, items: localStorage }) : null;
     page.setDefaultTimeout(5000);
     // 报错带上出错的位置，偶发的不用复现也能定位
     page.on("pageerror", e => this.errors.push(String(e.stack || e.message)));
     page.on("console", m => { if (m.type() === "error") this.errors.push(consoleError(m)); });
     page.on("requestfailed", r => {
       const why = r.failure()?.errorText || "";
-      if (r.resourceType() === "stylesheet" && why !== "net::ERR_ABORTED") lost.push(`${new URL(r.url()).pathname} ${why}`); // ABORTED 是页面自己走开时取消的
+      if (why !== "net::ERR_ABORTED" && this.failedResources.length < 8) {
+        this.failedResources.push(`${r.method()} ${new URL(r.url()).pathname} ${why}`);
+      }
+      const resource = lostAsset(r, origin);
+      if (resource) lost.push(resource);
     });
-    await page.goto(this.url(path + query + hash));
+    try {
+      await page.goto(this.url(path + query + hash));
+    } finally {
+      await seed?.dispose();
+    }
     return page;
   }
 

@@ -5,10 +5,11 @@
   "scripts": {
     "mock": "node server.js",
     "test": "node tests/run.js",
+    "test:changed": "node changed.js",
     "look": "node narrow-look.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.7.0"
   },
   "devDependencies": {
     "playwright": "1.63.0"

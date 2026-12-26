@@ -12,14 +12,14 @@
 
 ## 准备（只需一次）
 
-需要 Node.js 22 或更新版本。在本目录下运行：
+需要 Node.js 22.7 或更高版本。CI 使用 Node.js 24。在本目录下安装锁文件指定的版本。
 
 ```powershell
-npm install
+npm ci
 npx playwright install chromium
 ```
 
-第二步可以省掉：找不到 Playwright 自带的 Chromium（没装，或者装的是别的版本）时，会自动改用本机装的 Google Chrome。要指定浏览器，设环境变量 `CHROME=<chrome.exe 的完整路径>` 或 `PW_CHANNEL=msedge`。
+找不到 Playwright 自带的 Chromium 时会自动使用本机安装的 Google Chrome，此时可省略第二步。要指定浏览器，设环境变量 `CHROME=<chrome.exe 的完整路径>` 或 `PW_CHANNEL=msedge`。
 
 ## 看界面
 
@@ -32,18 +32,28 @@ npm run mock      # 启动仿真后端，然后用浏览器打开 http://127.0.0
 ## 界面测试
 
 ```powershell
-npm test                            # 跑全部，全部通过时退出码为 0
-node tests/run.js router            # 只跑「文件名 · 用例名」匹配的（参数是正则），如 node tests/run.js 标题栏
-node tests/run.js --jobs=1          # 一条一条跑（查偶发、要看先后的时候用）
+npm test                                    # 单元测试和全部浏览器用例
+npm test -- --jobs=2 --report=timings.json  # 低配置机器限制并行数，保存各用例耗时
+node tests/run.js router --jobs=1           # 串行复现，「文件名 · 用例名」匹配正则
+npm run test:changed -- --list              # 只预览当前改动会选中哪些组
+npm run test:changed -- --base=origin/main  # 按基准提交至工作区的差异运行
 ```
 
-默认分几路同时跑（最多 4 路，`--jobs=N` 可以改）：每一路是一个单独的 node 进程，有自己的浏览器，结果谁先跑完谁先打出来。哪一路中途死了、用例没报回结果，算失败。
+**日常开发**可用 `npm run test:changed`。默认比较当前工作区和 `HEAD`，包括已暂存、未暂存和未跟踪的界面文件。脚本按页面、窄屏和跨页用例组筛选。改动公共模块、仿真后端、运行器或无法判断范围时，自动运行全量。无相关改动时以退出码 2 提示检查基准。筛选结果只用于开发自测。
 
-什么时候跑：`internal/web/ui/` 或 `tools/ui-dev/` 下只要有改动就跑全部；发版前在最终代码上必跑一次。只改了 Go、没碰这两处的不用跑。
+**合并前**，凡涉及 `internal/web/ui/` 或 `tools/ui-dev/` 的改动都要在本机运行全量。**发版前**在最终代码上再跑一次全量。Go 全量和界面全量分开运行。机器负载较高时建议先用 `--jobs=2`，诊断单个用例可用 `--jobs=1`。
+
+运行器先执行 `tests/unit/*.test.cjs`，再执行浏览器用例。默认并行数为可用处理器数量的一半，向下取整，最少 1 路，最多 4 路。每路有独立进程和浏览器，完成一条后领取下一条。单元测试跳过、用例为空、子进程提前退出、结果缺失或断言失败都会使测试返回非零退出码。运行结束时列出耗时最长的五条用例。可选的 `--report` 记录总耗时、各条用例耗时（毫秒）、创建上下文次数和首次加载失败后的重开次数。
+
+**CI** 在涉及上述两个目录或 `.github/workflows/ui.yml` 的 PR 和 `main` 推送上运行，也支持手动触发。三个 Ubuntu 任务分别运行 `--part=1/3`、`--part=2/3`、`--part=3/3`，每个任务两路并行。所有任务都运行单元测试，浏览器用例按固定顺序轮流分配，每条只归一个任务。任一任务失败不取消其他任务。各分片的耗时报告保留 7 天。CI 不使用本地改动筛选。
+
+### 编写与排查
 
 一页一个文件：`tests/<页面>.test.js` 导出 `{ "用例名": async t => { … } }`。每条用例都起一份自己的仿真后端、开一个全新的浏览器上下文（1280×800），跑完统一查页面报错。`t` 是 `tests/helpers.js` 里的 `Case`：`t.open(hash, { theme, host, mobile, query, setup })` 开页（`host: true` 模拟窗口版，宿主函数调过哪个记在 `window.__host`；`mobile: true` 照手机开，触屏、没有悬停），`t.state({...})` 摆仿真状态（同 `/__mock/state`），`t.mock.state` 直接读仿真后端的数据，`t.until`、`t.ok`、`t.eq` 等着和断言。用例故意摆出 400、500 这类响应时写 `t.allowStatus(400)`：只放过浏览器为这几个状态码记的那一条，别的报错照样算失败。`t.allowErrors = true` 放过控制台里的全部报错（页面脚本自己抛的错仍算），只在预期的报错不是状态码时用。`router.test.js` 用 Playwright 的 `route` 托管一张夹具页和几个夹具页面，直接引真的 `js/core/router.js` 测生命周期，夹具不落进 `internal/web/ui`。
 
-测试不要和 `go test ./...` 同时跑，也尽量别紧跟着它跑：那种时候偶尔会有一两条用例因为页面报 `net::ERR_NO_BUFFER_SPACE` 没过（2026-12-07 碰上三次，原因没查明，当时本机的连接数并不多）。碰上了单独重跑那一条（`node tests/run.js "<用例名里的几个字>"`），单跑都过。报错后面的括号里是没请求成的文件。正好落在样式表上时，`t.open` 会换一个浏览器上下文重开一次，并打印一行「样式表没请求成，重开一次」。
+对轮询、倒计时和防抖，可以在 `setup` 安装 Playwright 时钟并推进到指定时刻。对并发响应，先拦住请求，等另一次操作完成后再放行，核对最终状态。需要真实动画时长的断言应使用页面内事件计时。
+
+运行器不重跑失败用例。首次打开页面时，若同源样式表连接失败，或同源脚本、字体和图片发生 `net::ERR_NO_BUFFER_SPACE`，且仿真后端没有收到写请求，才换浏览器上下文重开一次。控制台记录文件路径和错误码。HTTP 失败、业务请求失败、其他页面错误和持续的加载故障仍按原有断言处理。排查时先看报告和报错中的文件路径，再串行复现。
 
 ## 手机上的样子（窄屏）
 

@@ -12,6 +12,7 @@ import { env } from "./core/env.js";
 import * as host from "./core/host.js";
 import { instant } from "./core/motion.js";
 import * as router from "./core/router.js";
+import { routePaths, legacyAliases } from "./core/route-paths.js";
 import { installHold } from "./kit/hold.js";
 import { installTip } from "./kit/tip.js";
 import { toastErr } from "./kit/toast.js";
@@ -121,67 +122,17 @@ function startApp() {
 
   router.start({
     el: pages,
-    // 阶段 3 到 6 并行开发：各阶段的路由和旧地址只加在自己的分区里（docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节）
     routes: [
-      { path: "/", page: () => import("./pages/home/index.js") },
-      // ---- 阶段 3：新建、导入、任务页 ----
-      { path: "/new", page: () => import("./pages/new/index.js") },
-      { path: "/import/:kind?", page: () => import("./pages/import/index.js") },
-      { path: "/task/:id", page: () => import("./pages/task/index.js") },
-      // ---- 阶段 3 结束 ----
-      // ---- 阶段 4：服务器详情页 ----
-      { path: "/inst/:name/:tab/:sub?", page: () => import("./pages/inst/index.js") },
-      // ---- 阶段 4 结束 ----
-      // ---- 阶段 5：全局设置、引导页、下载与更新 ----
-      { path: "/settings/:sec/:sub?", page: () => import("./pages/settings/index.js") },
-      // ---- 阶段 5 结束 ----
-      // ---- 阶段 6：工具箱（AI 助手抽屉不是地址，在上面跟胶囊一起装） ----
-      { path: "/toolbox/:tool?", page: () => import("./pages/toolbox/index.js") },
-      // ---- 阶段 6 结束 ----
-      { path: "/news", page: () => import("./pages/news/index.js") },
+      { path: routePaths.home, page: () => import("./pages/home/index.js") },
+      { path: routePaths.new, page: () => import("./pages/new/index.js") },
+      { path: routePaths.import, page: () => import("./pages/import/index.js") },
+      { path: routePaths.task, page: () => import("./pages/task/index.js") },
+      { path: routePaths.inst, page: () => import("./pages/inst/index.js") },
+      { path: routePaths.settings, page: () => import("./pages/settings/index.js") },
+      { path: routePaths.toolbox, page: () => import("./pages/toolbox/index.js") },
+      { path: routePaths.news, page: () => import("./pages/news/index.js") },
     ],
-    // 旧地址对照表（前端结构第四节）：目标页有了才登记，其余的跟着各页加
-    aliases: [
-      { from: "/instances", to: "/" },
-      // ---- 阶段 3 ----
-      { from: "/create", to: "/new" },
-      { from: "/create/new", to: "/new" },
-      { from: "/import", to: "/import/modpack" },
-      { from: "/import/world", to: "/import/map" },
-      { from: "/create/import", to: "/import/modpack" },
-      { from: "/create/world", to: "/import/map" },
-      { from: "/create/transfer", to: "/import/transfer" },
-      { from: "/create/adopt", to: "/import/adopt" },
-      // ---- 阶段 3 结束 ----
-      // ---- 阶段 4 ----
-      { from: "/inst/:name", to: p => `/inst/${encodeURIComponent(p.name)}/console` },
-      { from: "/inst/:name/backups", to: p => `/inst/${encodeURIComponent(p.name)}/world/backups` },
-      { from: "/inst/:name/worldmap", to: p => `/inst/${encodeURIComponent(p.name)}/world/map` },
-      { from: "/inst/:name/map", to: p => `/inst/${encodeURIComponent(p.name)}/world/map` },
-      { from: "/inst/:name/common", to: p => `/inst/${encodeURIComponent(p.name)}/settings/common` },
-      { from: "/inst/:name/jvm", to: p => `/inst/${encodeURIComponent(p.name)}/settings/jvm` },
-      { from: "/inst/:name/raw", to: p => `/inst/${encodeURIComponent(p.name)}/settings/raw` },
-      { from: "/inst/:name/props", to: p => `/inst/${encodeURIComponent(p.name)}/settings/raw` },
-      { from: "/inst/:name/gameai", to: p => `/inst/${encodeURIComponent(p.name)}/ext/gameai` },
-      { from: "/inst/:name/companion", to: p => `/inst/${encodeURIComponent(p.name)}/ext/companion` },
-      { from: "/inst/:name/music", to: p => `/inst/${encodeURIComponent(p.name)}/ext/music` },
-      { from: "/inst/:name/mods", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
-      { from: "/inst/:name/plugins", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
-      // 旧界面 beta.3 以前的标签编号：老书签落到 addons
-      { from: "/inst/:name/res", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
-      { from: "/inst/:name/cart", to: p => `/inst/${encodeURIComponent(p.name)}/addons` },
-      // ---- 阶段 4 结束 ----
-      // ---- 阶段 5 ----
-      { from: "/settings", to: "/settings/tunnels" }, // 裸 #/settings 落到第一个分类（路由改成 :sec/:sub? 后 :sec 必填）
-      { from: "/tunnels", to: "/settings/tunnels" },
-      { from: "/settings/startup", to: "/settings/about" },
-      { from: "/settings/notify", to: "/settings/about" },
-      // ---- 阶段 5 结束 ----
-      // ---- 阶段 6 ----
-      { from: "/toolbox/skin-pack", to: "/toolbox/skin" },
-      { from: "/toolbox/mrpack-export", to: "/toolbox/mrpack" },
-      // ---- 阶段 6 结束 ----
-    ],
+    aliases: legacyAliases,
     fallback: "/",
     shell,
     ask: askLeave,

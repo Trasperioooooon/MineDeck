@@ -1,5 +1,6 @@
 // 服务器详情页 →「文件」（2026-12-16）。仿真后端的文件树和规矩见 server.js 末尾「文件管理」那一段。
 "use strict";
+const { waitForMotion } = require("./motion");
 
 const instUrl = (name, tail = "") => `#/inst/${encodeURIComponent(name)}${tail ? "/" + tail : ""}`;
 const PAPER = "生存服 · 朋友"; // 运行中
@@ -17,21 +18,33 @@ const node = (state, inst, rel) => {
   for (const s of rel.split("/")) { n = (list || []).find(x => x.n === s); if (!n) return null; list = n.c; }
   return n;
 };
+// 扣住已经从后端取到的快照。等后发请求改完界面，再交回这份旧答复并等页面处理。
+async function holdResponse(page, route) {
+  const response = await route.fetch();
+  return async () => {
+    const [received] = await Promise.all([
+      page.waitForResponse(r => r.request() === route.request()),
+      route.fulfill({ response }),
+    ]);
+    await received.finished();
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+  };
+}
 async function openFiles(t, name, o) {
   const page = await t.open(instUrl(name, "files"), o);
   await page.waitForSelector(".fm-list .fm-row[data-n]");
   await settle(page);
   return page;
 }
-const settle = page => page.waitForTimeout(400); // 等整栏换完（换文件夹、换视图的动效）
+const settle = page => waitForMotion(page, ".fm-col, .fm-acts, .fm-crumb");
 // 打开一行的「···」菜单：先把那一行滚进来（Playwright 自己滚列表时发的 scroll 会把刚打开的菜单收掉）
 async function menuOf(page, name) {
   await page.locator(row(name)).scrollIntoViewIfNeeded();
-  await page.waitForTimeout(120);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
   await page.hover(row(name));
   await page.click(`${row(name)} .fm-more`);
   await page.waitForSelector(".k-menu");
-  await page.waitForTimeout(150);
+  await waitForMotion(page, ".k-menu");
 }
 const menuItem = (page, label) => page.locator(`.k-menu .k-menu-it:has(.k-menu-lbl:text-is("${label}"))`);
 async function waitDlg(page, text) {
@@ -234,8 +247,9 @@ module.exports = {
     await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("彻底删除")');
     await page.click('.fm-acts [aria-label="关闭最近删除"]');
     await t.until(async () => (t.mock.state.files.trash[FORGE] || []).length === 0, "后端那一批删了");
+    await page.waitForSelector(row("run.sh"));
     await settle(page);
-    await page.waitForTimeout(600);
+    t.eq(await page.locator(".fm-tr").count(), 0, "彻底删除后关闭最近删除，回到文件列表");
   },
   "代理端：转发密钥删掉、原处又有了一份时，恢复回 409、不加编号，这一批留着、列表重取": async t => {
     t.allowErrors = true; // 恢复回 409，控制台记一条
@@ -277,14 +291,12 @@ module.exports = {
   },
   "编辑区重问能不能写：先发的晚回来不能把后发的盖回去": async t => {
     const page = await openFiles(t, FORGE);
-    let n = -1; // 打开以后才开始数
+    let n = -1, late; // 打开以后才开始数
     await page.route("**/files/text?*", async route => {
       if (n < 0) { await route.continue(); return; }
       n++;
-      if (n === 1) { // 第一次重问：晚一秒回来，说能写
-        const resp = await route.fetch();
-        await new Promise(r => setTimeout(r, 1200));
-        await route.fulfill({ response: resp });
+      if (n === 1) { // 先取到能写的答复，等第二次重问的只读状态生效后再交给页面
+        late = await holdResponse(page, route);
       } else if (n === 2) { // 第二次重问：马上回来，说只读
         const resp = await route.fetch();
         const body = await resp.json();
@@ -296,13 +308,14 @@ module.exports = {
     await page.click(`${row("ops.json")} .fm-nm`);
     await page.waitForSelector(".fm-ed .px-ed");
     await settle(page);
-    await page.waitForTimeout(300);
+    await page.waitForSelector(".fm-ed .px-ed:not([readonly])");
     n = 0;
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await page.waitForTimeout(400);
+    await t.until(() => late, "第一次取到了可写的答复");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await t.until(async () => n >= 2, "重问了两次");
-    await page.waitForTimeout(1600);
+    await page.waitForSelector(".fm-ed .px-ed[readonly]");
+    await late();
     t.eq(await page.getAttribute(".px-ed", "readonly"), "", "照后发的那一次只读");
   },
   "最近删除重取的时候又彻底删除了一批：晚回来的旧清单不再把那一批列回来": async t => {
@@ -322,13 +335,11 @@ module.exports = {
     await page.press(".fm-in", "Enter");
     await t.until(async () => !!node(t.mock.state, PROXY, "forwarding.secret"), "原处新建了一份");
     await settle(page);
-    let n = 0;
+    let n = 0, late;
     await page.route("**/files/trash", async route => {
       n++;
       if (n === 2) { // 恢复回 409 以后的那次重取：拿的是彻底删除之前的清单，晚回来
-        const resp = await route.fetch();
-        await new Promise(r => setTimeout(r, 1500));
-        await route.fulfill({ response: resp });
+        late = await holdResponse(page, route);
       } else {
         await route.continue();
       }
@@ -337,12 +348,14 @@ module.exports = {
     await page.waitForSelector(".fm-tr");
     const [secretBatch, langBatch] = (t.mock.state.files.trash[PROXY] || []).slice().sort((a, b) => (a.items[0] === "forwarding.secret" ? -1 : 1));
     await page.click(`.fm-tr[data-id="${secretBatch.id}"] .fm-rst`);
-    await t.until(async () => n >= 2, "回 409 以后重取清单");
+    await t.until(() => late, "回 409 以后取到了删除之前的清单");
     await page.click(`.fm-tr[data-id="${langBatch.id}"] [aria-label="彻底删除"]`);
     await page.waitForSelector("#dialogs .k-dlg");
     await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("彻底删除")');
     await t.until(async () => !(t.mock.state.files.trash[PROXY] || []).some(b => b.id === langBatch.id), "后端那一批删了");
-    await page.waitForTimeout(2000);
+    await page.locator(`.fm-tr[data-id="${langBatch.id}"]`).waitFor({ state: "detached" });
+    await late();
+    await settle(page);
     t.eq(await page.locator(`.fm-tr[data-id="${langBatch.id}"]`).count(), 0, "旧清单晚回来也不再列出彻底删除的那一批");
     t.eq(await page.locator(`.fm-tr[data-id="${secretBatch.id}"]`).count(), 1, "恢复不了的那一批还在");
   },
@@ -465,7 +478,7 @@ module.exports = {
     const page = await openFiles(t, FORGE);
     const [fc] = await Promise.all([
       page.waitForEvent("filechooser"),
-      (async () => { await page.click('.fm-acts [aria-label="上传…"]'); await page.waitForSelector(".k-menu"); await page.waitForTimeout(150); await menuItem(page, "上传文件…").click(); })(),
+      (async () => { await page.click('.fm-acts [aria-label="上传…"]'); await page.waitForSelector(".k-menu"); await waitForMotion(page, ".k-menu"); await menuItem(page, "上传文件…").click(); })(),
     ]);
     await fc.setFiles([
       { name: "eula.txt", mimeType: "text/plain", buffer: Buffer.from("eula=false\n") },
@@ -971,9 +984,14 @@ module.exports = {
     await settle(page);
     await startUpload(t, page, ["d.txt", "e.txt"]);
     await t.state({ files: { busy: { [FORGE]: "还原备份" } } });
+    let lists = 0;
+    page.on("requestfinished", r => {
+      if (r.method() === "GET" && new URL(r.url()).pathname.endsWith("/files")) lists++;
+    });
     await page.click('.fm-foot [aria-label="取消上传"]');
     await t.until(async () => (await foot(page)).includes("已取消上传"), "取消了");
-    await page.waitForTimeout(1800);
+    await t.until(() => lists >= 4, "取消后立即刷新一次，另有三次占用复查");
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     t.eq(await page.getAttribute('.fm-acts [aria-label="上传…"]', "data-hold"), "正在还原备份，完成后方可修改文件", "别的任务占着：还是灰的");
     await t.state({ files: { busy: { [FORGE]: "" } } });
   },

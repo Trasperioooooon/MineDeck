@@ -39,7 +39,7 @@ module.exports = {
   // 旧「连接测试区分连续调用、第二轮失败和只提供建议」迁移：能力现在看连接弹窗的模型行与列表行的测试结论
   "连接弹窗的模型行与列表行的测试结论区分三种工具能力": async t => {
     await t.state({ ai: { profiles: [DEEPSEEK], active: "a" } });
-    const page = await t.open("#/settings/ai");
+    const page = await t.open("#/settings/ai", { setup: ctx => ctx.clock.install() });
     await page.waitForSelector(".sap-row");
 
     // 列表行：行菜单里「测试连接」，结论按真实后端行为区分 multi / single（ok: false + hint）/ none
@@ -55,7 +55,8 @@ module.exports = {
       await t.until(async () => (await page.locator('.sap-row[data-id="a"] .sap-ts').innerText()).includes(c.expected), `行上应显示${c.expected}`);
       t.eq(await page.locator('.sap-row[data-id="a"] .sap-ts').evaluate(el => el.classList.contains("is-err")), c.isErr, `${c.expected} 的错误样式`);
       cases.shift();
-      await page.waitForTimeout(3600); // 结论停留 3.5 秒后清掉，等下一轮
+      await page.clock.fastForward(3500);
+      t.ok(!(await page.textContent(".sap-row")).includes(c.expected), "3.5 秒后清掉上一次的结论");
     }
     await page.unroute("**/api/ai/test");
 
@@ -490,17 +491,18 @@ module.exports = {
 
   "服务商页：测试没结束时「正在测试」一直留着；移除时发现别的窗口改过，不删并换成新的": async t => {
     await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a" } });
-    const page = await t.open("#/settings/ai");
+    const page = await t.open("#/settings/ai", { setup: ctx => ctx.clock.install() });
     await page.waitForSelector(".sap-row");
     let release;
     await page.route("**/api/ai/test", async route => { await new Promise(r => { release = r; }); await route.continue(); });
     await page.click(".sap-more");
     await page.click('.k-menu .k-menu-it:has-text("测试连接")');
     await t.until(() => !!release, "应发出测试请求");
-    await page.waitForTimeout(3900); // 比结论的停留时间（3.5 秒）长
+    await page.clock.fastForward(3900); // 比结论的停留时间（3.5 秒）长
     t.ok((await page.textContent(".sap-row")).includes("正在测试"), "还没测完，字不该收掉");
     release();
     await t.until(() => page.textContent(".sap-row").then(x => x.includes("连接正常")), "测完显示结论");
+    await page.clock.fastForward(3500);
     await t.until(() => page.textContent(".sap-row").then(x => !x.includes("连接正常")), "结论停留一会儿收掉", 6000);
 
     t.allowErrors = true; // 故意碰一次 409
@@ -779,29 +781,34 @@ module.exports = {
   // 弹窗每次点「连接」都重新拉，不拿旧结果充数；迟到的旧结果不显示
   "连接弹窗：每次点连接都重新拉模型列表，迟到的旧结果不显示": async t => {
     await t.state({ ai: { reset: true } });
-    let n = 0;
-    await t.open("#/settings/ai", { setup: async ctx => {
-      await ctx.route("**/api/ai/models", async route => {
-        const k = ++n;
-        await new Promise(x => setTimeout(x, k === 1 ? 600 : 50)); // 第一次慢、第二次快
-        await route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, data: { models: [{ id: k === 1 ? "old-model" : "new-model" }], source: "live" } }) });
-      });
-    } });
-    const page = await t.page;
+    const page = await t.open("#/settings/ai");
+    const reply = (route, id) => route.fulfill({ json: { ok: true, data: { models: [{ id }], source: "live" } } });
+    let n = 0, first;
+    await page.route("**/api/ai/models", route => {
+      if (++n === 1) { first = route; return; }
+      return reply(route, "new-model");
+    });
     await page.waitForSelector(".sap-empty");
     // 第一次：慢请求在途时关掉弹窗
     await openConnect(t, page, "DeepSeek");
-    await submitKey(t, page, "sk-x");
-    await page.keyboard.press("Escape");
+    // submitKey 会等列表出现，在这里必须先关弹窗，不能等第一次的结果。
+    await page.fill('.aic-dlg input[aria-label="API Key"]', "sk-x");
+    await page.click(".aic-go");
+    await t.until(() => !!first, "第一次请求已经发出");
+    await page.click('.aic-dlg .k-dlg-head-act button[aria-label="关闭"]'); // 请求在途时 Esc 不关
     await page.waitForSelector(".aic-dlg", { state: "detached" });
     // 第二次：快请求先回来
     await openConnect(t, page, "DeepSeek");
     await submitKey(t, page, "sk-x");
     await t.until(async () => (await page.locator(".aic-dlg .aic-r-mono").count()) === 1, "第二次的结果应显示");
     t.eq(await page.locator(".aic-dlg .aic-r-mono .nm").innerText(), "new-model", "显示第二次拉到的");
-    await page.waitForTimeout(700); // 第一次（旧的）这时才回来
+    const [old] = await Promise.all([page.waitForResponse("**/api/ai/models"), reply(first, "old-model")]);
+    await old.finished();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     t.eq(await page.locator(".aic-dlg .aic-r-mono .nm").innerText(), "new-model", "迟到的旧结果不该覆盖");
     t.eq(n, 2, "每次点连接都重新拉，不拿缓存充数（请求 " + n + " 次）");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
   },
 
   // 旧 app-moved「模型列表拉的时候在搜索框打字」迁移：模型多于 8 个或 source=preset 时显示搜索框，支持手填模型名
@@ -960,7 +967,7 @@ module.exports = {
     t.eq([st.active, st.profiles[0].model], ["c1", "claude-opus-5-5"], "测试失败后模型应已改回原值，正在用的服务商不停摆");
 
     // 改回也失败时不再另外报错，仍显示原来的测试失败提示
-    t.allowErrors = true;
+    t.allowStatus(500);
     let putSeq = 0;
     await page.route("**/api/ai/profiles", route => {
       if (route.request().method() === "PUT" && ++putSeq === 2) {
@@ -968,7 +975,11 @@ module.exports = {
       }
       return route.continue();
     });
+    // 这两轮的提示文字相同，等原来的提示被换下，避免读到上一轮的结果。
+    const previousError = await page.waitForSelector(".aic-err .aic-err-tx");
     await page.click('.aic-dlg .aic-r-mono:has-text("claude-bad")');
+    await previousError.waitForElementState("hidden");
+    await t.until(() => putSeq === 2, "第二次选择模型也应发出保存和回滚两次请求");
     await t.until(() => page.locator(".aic-err .aic-err-tx").innerText().then(x => x.includes("模型不存在")), "回滚失败时仍应显示测试失败提示");
     t.ok(!(await page.locator(".aic-err").innerText()).includes("回滚写盘失败"), "回滚失败不应覆盖原报错");
     t.eq(await page.locator(".k-toast.is-err").count(), 0, "回滚失败不应另弹 toast");
@@ -1257,7 +1268,7 @@ module.exports = {
     await t.until(() => page.evaluate(() => !!document.querySelector('[data-sab="restart"]') && document.querySelector(".sab-s")?.textContent.includes("已下载")), "下载完成后应进入待重启就绪态并展示「重启并更新」");
 
     // 3. 开机自启写入失败：回弹开关并展示行尾「开启失败」
-    t.allowErrors = true;
+    t.allowStatus(500);
     await page.click('[data-sab-sw="autoStart"] [role="switch"]');
     await t.until(() => page.evaluate(() => {
       const row = document.querySelector('[data-sab-sw="autoStart"]');
@@ -1277,6 +1288,7 @@ module.exports = {
 
     await page.fill(".sab-in input", "https://example.com/hook");
     await page.click('[data-sab="hook"]');
+    await page.waitForSelector(".sab-in:not(.is-dirty)");
     await t.until(async () => (await t.state()).config.webhookUrl === "https://example.com/hook", "保存合法 Webhook 应写入配置");
 
     await page.fill(".sab-in input", "https://example.com/unsaved");
@@ -1309,7 +1321,8 @@ module.exports = {
     t.ok((await page.textContent(".k-mask:not(.is-leave) .k-dlg-body")).includes("生存服 · 朋友"), "停服确认框应列出正在运行的服务器");
     await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
     await t.until(() => page.evaluate(() => !!document.querySelector(".k-page-state") && document.querySelector(".k-page-t1")?.textContent.includes("正在更新")), "确认后应展示「正在更新」整页状态");
-    t.eq((await t.state()).lastUpdateApply?.stopRunning, true, "有运行中服务器确认更新应发送 stopRunning=true");
+    // 停服确认后先盖遮罩，再发送请求，看到遮罩时仿真后端未必已经收到。
+    await t.until(() => t.mock.state.lastUpdateApply?.stopRunning === true, "有运行中服务器确认更新应发送 stopRunning=true");
 
     // 8. 退出 MineDeck -> 确认 -> POST /api/shutdown -> 阻塞式整页退出状态
     await page.reload();
@@ -1329,7 +1342,7 @@ module.exports = {
         platform: "linux", headless: true, base: "/var/lib/minedeck", version: "3.2.9", instances: [],
         stage5: { updateStatus: { phase: "ready", tag: "v3.3.0", done: 12582912, total: 12582912, source: "site" } },
       });
-      const page = await t.open("#/settings/about");
+      const page = await t.open("#/settings/about", { setup: ctx => ctx.clock.install() });
       await page.waitForSelector('[data-sab="restart"]');
       let phase = "旧进程", asked = 0;
       await page.route("**/api/app", r => {
@@ -1338,7 +1351,13 @@ module.exports = {
         if (phase === "会话失效") return r.fulfill({ status: 401, contentType: "application/json", body: '{"ok":false,"error":"需要登录","headless":true}' });
         return r.continue();
       });
-      const more = async n => { const from = asked; await t.until(() => asked >= from + n, `${phase}时应一直在问`, 8000); };
+      const more = async n => {
+        const from = asked;
+        await t.until(async () => {
+          await page.clock.fastForward(1000);
+          return asked >= from + n;
+        }, `${phase}时应一直在问`, 8000);
+      };
       const stayed = () => page.evaluate(() => window.__stay === 1 && document.querySelector(".k-page-t1")?.textContent.trim() === "正在更新");
       await page.evaluate(() => { window.__stay = 1; });
       await page.click('[data-sab="restart"]');
@@ -1412,7 +1431,7 @@ module.exports = {
         version: "3.2.9", instances: [],
         stage5: { updateStatus: { phase: "ready", tag: "v3.3.0", done: 12582912, total: 12582912, source: "site" } },
       });
-      const page = await t.open("#/settings/about", { host });
+      const page = await t.open("#/settings/about", { host, setup: ctx => ctx.clock.install() });
       await page.waitForSelector('[data-sab="restart"]');
       await page.evaluate(() => { window.__stay = 1; });
       await page.click('[data-sab="restart"]');
@@ -1420,7 +1439,7 @@ module.exports = {
       await t.state({ version: "3.3.0" });
       let asked = 0;
       page.on("request", r => { if (new URL(r.url()).pathname === "/api/app") asked++; });
-      await page.waitForTimeout(3200);
+      await page.clock.runFor(3200);
       t.eq(asked, 0, `${host ? "窗口版" : "浏览器打开的"}：更新后不应去问程序信息`);
       t.eq(await page.evaluate(() => [window.__stay, document.querySelector(".k-page-t1")?.textContent.trim()]), [1, "正在更新"], `${host ? "窗口版" : "浏览器打开的"}：应照旧停在正在更新`);
     }
@@ -1462,31 +1481,31 @@ module.exports = {
     await page.reload();
     await page.waitForSelector('[data-sab="restart"]');
 
-    let instCalls = 0;
-    await page.route("**/api/instances", async r => {
+    let instCalls = 0, firstInstances;
+    await page.route("**/api/instances", r => {
       instCalls++;
-      await new Promise(s => setTimeout(s, 250));
+      if (instCalls === 1) { firstInstances = r; return; }
       return r.continue();
     });
-    let applyCalls = 0;
-    let resolveApply = null;
-    await page.route("**/api/update/apply", async r => {
+    let applyCalls = 0, firstApply;
+    await page.route("**/api/update/apply", r => {
       applyCalls++;
-      await new Promise(res => { resolveApply = res; });
+      if (applyCalls === 1) { firstApply = r; return; }
       return r.continue();
     });
 
     await page.click('[data-sab="restart"]');
     // 点下即置忙，在停服确认框弹出前连点第二下应被忽略
     t.eq(await page.getAttribute('[data-sab="restart"]', "aria-busy"), "true", "点下重启并更新后按钮应立即置忙");
+    await t.until(() => !!firstInstances, "应先请求服务器列表");
     await page.click('[data-sab="restart"]', { force: true });
+    await firstInstances.continue();
     await page.waitForSelector('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
     await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
     // 在 /api/update/apply 尚未返回前，页面上应已立即盖上「正在更新」
-    await t.until(() => page.evaluate(() => document.querySelector(".k-page-t1")?.textContent.trim() === "正在更新"), "确认后未等 apply 返回就应立即盖上「正在更新」", 400);
-    await t.until(() => typeof resolveApply === "function", "应已发出 /api/update/apply 请求");
-    resolveApply();
-    await page.waitForTimeout(200);
+    await t.until(() => !!firstApply, "应已发出 /api/update/apply 请求");
+    t.eq(await page.locator(".k-page-t1").allTextContents(), ["正在更新"], "确认后未等 apply 返回就应立即盖上「正在更新」");
+    await Promise.all([page.waitForResponse("**/api/update/apply"), firstApply.continue()]);
     t.eq(instCalls, 1, "连点两下只应触发 1 次重启更新流程");
     t.eq(applyCalls, 1, "重启并更新防连点：只应发送 1 次 apply 请求");
   },
