@@ -7,6 +7,7 @@ import { h } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import { reduced } from "../../core/motion.js";
 import { isUnread, loadNews, markSeen, refreshNews } from "../../core/news.js";
+import { atLeast, spinWhile } from "../../kit/busy.js";
 import { createField } from "../../kit/field.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
@@ -40,7 +41,7 @@ export function mount(ctx) {
   const box = h("div", { class: "nw-scroll", role: "listbox", "aria-label": "资讯" }, rows);
   const warnDot = h("i", { class: "nw-warn", "aria-hidden": "true" });
   const when = h("span", { class: "nw-when" });
-  const again = h("button", { type: "button", class: "k-btn-ico", "aria-label": "刷新", "data-tip": "刷新", html: icon("refresh"), onclick: () => ask(refreshNews) });
+  const again = h("button", { type: "button", class: "k-btn-ico", "aria-label": "刷新", "data-tip": "刷新", html: icon("refresh"), onclick: () => ctx.run(() => spinWhile(again, () => ask(refreshNews))) });
   const foot = h("div", { class: "nw-foot" }, h("span", { class: "nw-upd" }, warnDot, when), h("span", { class: "k-sp" }),
     h("a", { class: "nw-quiet", href: SUGGEST, target: "_blank", rel: "noopener noreferrer", text: "推荐收录" }), again);
   const left = h("div", { class: "nw-col nw-left" }, seg.el, search.el, h("div", { class: "nw-listw" }, box), foot);
@@ -52,26 +53,25 @@ export function mount(ctx) {
 
   const panel = h("div", { class: "nw-panel" }, left, reader.els);
   const failed = h("div", { class: "nw-panel is-failed", hidden: true },
-    emptyState({ icon: "globe", title: "暂时无法获取资讯", action: { label: "重试", icon: "refresh", onClick: () => ask(refreshNews) } }));
+    emptyState({ icon: "globe", title: "暂时无法获取资讯", action: { label: "重试", icon: "refresh", onClick: () => ctx.run(() => ask(() => atLeast(refreshNews()))) } }));
   ctx.el.append(h("div", { class: "nw-page" }, h("h1", { class: "nw-q", text: "资讯" }), panel, failed));
 
   // ---- 取内容 ----
-  function ask(load) {
+  // 正在取的时候再要一次的不理
+  async function ask(load) {
     if (asking) return;
     asking = true;
     paint();
-    ctx.run(async () => {
-      try {
-        await ctx.wait(load());
-        if (lacking) ctx.run(loadFacts);
-      } catch (e) {
-        if (isLeft(e)) throw e;
-        if (!e.needLogin) toastErr("获取资讯失败", e); // 和 MineDeck 自己断开了；官网连不上的不在这里，那写在 failed 里
-      } finally {
-        asking = false;
-        paint();
-      }
-    });
+    try {
+      await ctx.wait(load());
+      if (lacking) ctx.run(loadFacts);
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      if (!e.needLogin) toastErr("获取资讯失败", e); // 和 MineDeck 自己断开了；官网连不上的不在这里，那写在 failed 里
+    } finally {
+      asking = false;
+      paint();
+    }
   }
 
   // 整页按现在手上有的画：有内容、正在取、取不到
@@ -98,9 +98,6 @@ export function mount(ctx) {
     foot.classList.toggle("is-stale", stale);
     setTip(when.parentElement, stale ? `这次没有取到最新内容${v.offline ? "（连不上 minedeck.cn 和 GitHub）" : ""}，显示的是本机缓存` : "");
     when.textContent = loading ? "正在获取" : "更新于 " + fmtAt(v.checkedAt).slice(5);
-    again.classList.toggle("is-busy", asking);
-    if (asking) again.setAttribute("aria-busy", "true");
-    else again.removeAttribute("aria-busy");
   }
 
   function paintSkeleton() {
@@ -256,7 +253,7 @@ export function mount(ctx) {
   });
 
   ctx.sub(news, paint);
-  ask(loadNews);
+  ctx.run(() => spinWhile(again, () => ask(loadNews), false));
 
   return {
     // 又点了一次胶囊里亮着的「资讯」：回到这一页的起点

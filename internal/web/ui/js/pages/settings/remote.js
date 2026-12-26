@@ -9,11 +9,13 @@ import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env, linuxFirewall } from "../../core/env.js";
 import { curve, ms, reduced } from "../../core/motion.js";
+import { spinWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { closeMenu, openMenu } from "../../kit/menu.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { shake } from "../../kit/shake.js";
+import { skeletonRows } from "../../kit/states.js";
 import { swapEl } from "../../kit/swap.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
@@ -126,6 +128,7 @@ export function mount(ctx) {
     sessions: [],
     audit: [],
     authLoaded: false,
+    authGot: false, // 在线设备、登录记录第一次回来以前，两块列表放骨架
   };
 
   let saveTickTimer = 0;
@@ -341,7 +344,7 @@ export function mount(ctx) {
     "aria-label": "刷新在线设备",
     "data-tip": "刷新",
     html: icon("refresh"),
-    onclick: () => ctx.run(() => loadAuthPanels()),
+    onclick: () => ctx.run(() => refreshAuthPanels(sessRefreshBtn)),
   });
   const sessListEl = h("div", { class: "sr-list" });
   const sessSection = h("div", { class: "sr-sec", "data-sr-sec": "sessions", hidden: true },
@@ -374,7 +377,7 @@ export function mount(ctx) {
     "aria-label": "刷新登录记录",
     "data-tip": "刷新",
     html: icon("refresh"),
-    onclick: () => ctx.run(() => loadAuthPanels()),
+    onclick: () => ctx.run(() => refreshAuthPanels(auditRefreshBtn)),
   });
   const auditListEl = h("div", { class: "sr-list" });
   const auditSection = h("div", { class: "sr-sec", "data-sr-sec": "audit", hidden: true },
@@ -497,7 +500,9 @@ export function mount(ctx) {
 
     auditSeenBtn.hidden = !(st.unseenAuthAlerts > 0);
 
-    if (!st.sessions.length) {
+    if (!st.authGot) {
+      sessListEl.replaceChildren(skeletonRows({ count: 2 }));
+    } else if (!st.sessions.length) {
       sessListEl.replaceChildren(h("div", { class: "sr-empty", text: "暂无在线登录设备" }));
     } else {
       sessListEl.replaceChildren(...st.sessions.map(s => {
@@ -538,7 +543,9 @@ export function mount(ctx) {
     }
 
     const latestAudit = st.audit.slice(0, 12);
-    if (!latestAudit.length) {
+    if (!st.authGot) {
+      auditListEl.replaceChildren(skeletonRows({ count: 2 }));
+    } else if (!latestAudit.length) {
       auditListEl.replaceChildren(h("div", { class: "sr-empty", text: "暂无登录记录" }));
     } else {
       auditListEl.replaceChildren(...latestAudit.map(ev => {
@@ -570,6 +577,7 @@ export function mount(ctx) {
         ctx.api.get("/api/auth/audit").catch(e => { if (isLeft(e)) throw e; return null; }),
       ]);
       if (!alive) return;
+      st.authGot = true;
       if (sr && Array.isArray(sr.sessions)) st.sessions = sr.sessions;
       if (ar && Array.isArray(ar.items)) st.audit = ar.items;
       if (ar && "unseenAlerts" in ar) st.unseenAuthAlerts = Number(ar.unseenAlerts) || 0;
@@ -577,6 +585,12 @@ export function mount(ctx) {
     } catch (e) {
       if (isLeft(e)) throw e;
     }
+  }
+
+  // 两颗刷新键取的是同一份数据：正在取的时候点另一颗，跟着转、不另发
+  let refreshing = null;
+  function refreshAuthPanels(btn) {
+    return spinWhile(btn, () => refreshing ||= loadAuthPanels().finally(() => { refreshing = null; }));
   }
 
   // ---- 辅助反馈 ----

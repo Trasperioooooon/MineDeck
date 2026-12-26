@@ -35,7 +35,7 @@ module.exports = {
     });
 
     const page = await t.open("#/task/t-run", { query: "?slowMs=150" });
-    await page.waitForSelector(".tk-panel");
+    await page.waitForSelector(".tk-col");
 
     // 1280×800 下整页不出竖向滚动条
     const overflow = await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight);
@@ -195,7 +195,7 @@ module.exports = {
     });
 
     const page = await t.open("#/task/t-mp", { host: true });
-    await page.waitForSelector(".tk-panel");
+    await page.waitForSelector(".tk-col");
 
     // 拦截 POST import-pending 检查 trust 请求体是否带 url
     let lastPendBody = null;
@@ -696,12 +696,12 @@ module.exports = {
     await page.waitForSelector(".tk-slot-r #t-chain-cart");
     await page.click(".tk-slot-r #t-chain-cart");
     await page.waitForFunction(() => location.hash === "#/task/task-cart");
-    await page.waitForSelector(".tk-panel");
+    await page.waitForSelector(".tk-col");
     await page.waitForFunction(() => (document.querySelector("#t-title")?.textContent || "").includes("待装清单"));
 
     // #1：直接新开带核心标题的 mods 任务页（无 taskMeta 且实例不在列表中），parseMetaFromTitle 正常解析 fabric 不崩溃
     const directMods = await t.open("#/task/t-mods-direct");
-    await directMods.waitForSelector(".tk-panel");
+    await directMods.waitForSelector(".tk-col");
     t.ok((await directMods.getAttribute("#t-title span", "data-tip") || "").includes("mods 文件夹"), "#1 无 taskMeta 时 resolveInstCore 应由标题正确解析出 fabric 的 mods 提示");
 
     // #5：/modcart/install 返回 409 时消费失效 handoff 并恢复右侧主按钮 #t-go，不卡死
@@ -880,7 +880,7 @@ module.exports = {
     await t.state({ stage4: { coreReinstall: { hold: true } } });
     const id = await rcStart(t, "机械动力整合包");
     const page = await t.open(`#/task/${id}`);
-    await page.waitForSelector(".tk-panel");
+    await page.waitForSelector(".tk-col");
     await t.until(() => page.evaluate(() => (document.querySelector(".tk-lbl")?.textContent || "").includes("forge-1.20.1-47.3.0-installer.jar")),
       "停在下载服务端核心那一步", 5000);
     t.eq(await page.textContent("#t-title"), "正在重新安装核心", "进行中的标题");
@@ -915,7 +915,7 @@ module.exports = {
     await t.state({ stage4: { coreReinstall: { fail: "多次尝试后仍下载失败（api.papermc.io: 读取超时）" } } });
     const id = await rcStart(t, "群组代理");
     const page = await t.open(`#/task/${id}`);
-    await page.waitForSelector(".tk-panel");
+    await page.waitForSelector(".tk-col");
     await t.until(async () => (await page.textContent("#t-title")) === "重新安装核心失败", "任务失败", 6000);
     t.eq(await page.textContent("#t-sub"), "原有核心保持不变", "失败时标题下面写原有核心保持不变");
     t.eq((await page.textContent("#t-retry")).trim(), "重试", "失败了有重试");

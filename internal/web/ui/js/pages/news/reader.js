@@ -41,7 +41,12 @@ export function createReader(ctx, { facts, find, onGo }) {
     },
     onBusy(id, on) { if (cur?.id === id) setBusy(strip.querySelector(".nw-main"), on); },
   });
-  const setBusy = (btn, on) => (on ? btn?.setAttribute("aria-busy", "true") : btn?.removeAttribute("aria-busy"));
+  // 加入时后端要先问 Modrinth 才回话：加号换成转圈的
+  const setBusy = (btn, on) => {
+    if (!btn) return;
+    if (on) btn.setAttribute("aria-busy", "true"); else btn.removeAttribute("aria-busy");
+    btn.querySelector(".ico").outerHTML = on ? icon("spinner", "k-spin") : icon("plus");
+  };
 
   // ---- 封面 ----
   const kv = (n, label) => h("div", { class: "nw-kv" }, h("b", { text: n }), h("span", { text: label }));

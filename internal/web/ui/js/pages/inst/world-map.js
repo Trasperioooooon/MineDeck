@@ -7,6 +7,7 @@
 import { api as rawApi, isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
 import { env } from "../../core/env.js";
+import { busyWhile, spinWhile } from "../../kit/busy.js";
 import { confirm, openModal } from "../../kit/confirm.js";
 import { createCopyButton } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
@@ -444,7 +445,7 @@ export function mount(ctx, shell) {
       const retryBtn = h("button", {
         type: "button",
         class: "k-btn k-btn-sm",
-        onclick: () => ctx.run(retryBlocked),
+        onclick: () => ctx.run(() => spinWhile(retryBtn, retryBlocked)),
       }, h("span", { class: "k-btn-lbl", html: icon("refresh") }, "重试恢复"));
       if (isLive()) setHold(retryBtn, "请先停止服务器");
       dzContent.append(
@@ -710,7 +711,7 @@ export function mount(ctx, shell) {
     const nextBtn = h("button", {
       type: "button",
       class: "k-btn k-btn-pri",
-      onclick: () => ctx.run(openPlan),
+      onclick: () => ctx.run(() => busyWhile(nextBtn, openPlan)),
     }, "下一步：核对计划");
     if (isBlocked(cur)) setHold(nextBtn, "当前选中的地图损坏，无法导入");
 
@@ -839,11 +840,11 @@ export function mount(ctx, shell) {
       class: "k-btn",
       "data-wd-act": "again",
       hidden: true,
-      onclick: () => ctx.run(async () => {
+      onclick: () => ctx.run(() => busyWhile(againBtn, async () => {
         stopTaskPoll();
         taskRefs = null;
         await openPlan();
-      }),
+      })),
     }, h("span", { class: "k-btn-lbl", html: icon("refresh") }, "重新核对地图"));
 
     const cancelBtn = h("button", {

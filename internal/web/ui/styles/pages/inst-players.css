@@ -181,6 +181,8 @@
   opacity: 1;
   cursor: default;
 }
+.pl-add .pl-plus[aria-busy],
+.pl-add .pl-plus[aria-busy]:hover { color: var(--accent-text); }
 .pl-add .pl-msg {
   display: none;
   flex: none;

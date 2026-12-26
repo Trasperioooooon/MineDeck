@@ -13,7 +13,7 @@ import { confirm } from "../../kit/confirm.js";
 import { createCopyButton } from "../../kit/copy.js";
 import { setHold, setIdle } from "../../kit/hold.js";
 import { openMenu } from "../../kit/menu.js";
-import { errorState } from "../../kit/states.js";
+import { errorState, skeletonRows } from "../../kit/states.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
@@ -142,7 +142,7 @@ export async function mount(ctx, shell) {
   let lastLocal = canManage;
   const lastUnboundAcctState = { openfrp: "none", natfrp: "none" };
 
-  const root = h("div", { class: "nt-page" });
+  const root = h("div", { class: "nt-page" }, skeletonRows({ count: 6, widths: [66, 52, 70, 48, 60, 42] }));
   ctx.el.replaceChildren(root);
 
   function gamePortOf() {

@@ -13,6 +13,7 @@ import { openLink } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
 import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
+import { atLeast, busyWhile } from "../../kit/busy.js";
 import { openModal } from "../../kit/confirm.js";
 import { setHold } from "../../kit/hold.js";
 import { attachVScroll } from "../../kit/scroll.js";
@@ -477,14 +478,20 @@ export function mountMap(ctx) {
     }
   }
 
-  async function loadLaunchers() {
+  async function loadLaunchers(again = false) {
+    const shown = st.showLaunchers;
     st.showLaunchers = true;
+    if (st.launchersLoading) {
+      if (!shown) { renderStep0(); syncNav(); } // 扫着的时候返回、又点进来：接着看那一次，不另发
+      return;
+    }
     st.launchersLoading = true;
     st.launchersErr = "";
     renderStep0();
     syncNav();
     try {
-      const data = await ctx.api.get("/api/world/launchers");
+      const job = ctx.api.get("/api/world/launchers");
+      const data = await ctx.wait(again ? atLeast(job) : job);
       st.launchersLoading = false;
       st.launchers = data || { roots: [], saves: [] };
       renderStep0();
@@ -528,11 +535,12 @@ export function mountMap(ctx) {
 
     const refBtn = h("button", {
       type: "button",
-      class: "k-btn-ico",
+      class: "k-btn-ico" + (st.launchersLoading ? " is-busy" : ""),
       "aria-label": "重新扫描启动器存档",
+      "aria-busy": st.launchersLoading ? "true" : undefined,
       "data-tip": "重新扫描",
       html: icon("refresh"),
-      onclick: () => loadLaunchers(),
+      onclick: () => loadLaunchers(true),
     });
 
     const bar = h("div", { class: "imp-sv-bar" },
@@ -642,7 +650,7 @@ export function mountMap(ctx) {
       type: "button",
       class: "imp-sv-add",
       id: "imp-launcher-add",
-      onclick: async () => {
+      onclick: () => busyWhile(addBtn, async () => {
         try {
           const picked = await ctx.api.post("/api/pickdir", { title: "选择启动器或 .minecraft 文件夹" });
           if (picked && picked.path) {
@@ -651,7 +659,7 @@ export function mountMap(ctx) {
             renderStep0();
           }
         } catch (e) { if (!isLeft(e)) toastErr("添加启动器目录失败", e); }
-      },
+      }),
     }, h("span", { html: icon("plus") }), h("span", { text: "添加启动器文件夹…" }));
 
     stageEl.replaceChildren(h("div", { class: "imp-srcp is-tall" },

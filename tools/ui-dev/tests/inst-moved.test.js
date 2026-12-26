@@ -996,7 +996,7 @@ module.exports = {
     t.eq(await pStuck.locator('.wd-dz.is-hold button:has-text("重试恢复")').count(), 1, "重试失败仍停在阻断态");
 
     await t.state({ world: { inst: { [PACK]: { retryFail: false } } } });
-    await pStuck.click('.wd-dz.is-hold button:has-text("重试恢复")');
+    await pStuck.click('.wd-dz.is-hold button:has-text("重试恢复"):not([aria-busy])'); // 上一次的图标还在转时点了不算
     await t.until(async () => (await pStuck.locator(".wd-dz.is-hold").count()) === 0, "重试恢复成功后解除阻断");
     t.ok((await pStuck.textContent('.wd-pt[data-pt-id="w9aa10001"] .wd-tag')).includes("未生效"), "恢复后状态变为未生效");
 

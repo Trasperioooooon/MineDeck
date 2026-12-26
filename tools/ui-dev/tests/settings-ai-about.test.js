@@ -1232,6 +1232,45 @@ module.exports = {
     await page.keyboard.press("Escape");
   },
 
+  "检查更新：没回来时键上的和「正在检查…」前的两个图标都在转、键点不了；回来得快也看得出查过": async t => {
+    let ms = 1200, hits = 0;
+    const page = await t.open("#/settings/about", {
+      host: true,
+      setup: ctx => ctx.route("**/api/update/check", async r => { hits++; await new Promise(ok => setTimeout(ok, ms)); await r.continue(); }),
+    });
+    const btn = '[data-sab="check"]', word = () => page.textContent(".sab-s");
+    await page.click(btn);
+    await page.waitForSelector(`${btn}[aria-busy]`);
+    await t.until(async () => (await word()).includes("正在检查…"), "写着正在检查");
+    for (const when of ["刚换上", "过了 0.6 秒，请求还没回来"]) {
+      t.ok(await t.turned(page, `${btn} .ico`) > 10, `${when}：键上的图标在转`);
+      t.ok(await t.turned(page, ".sab-s .ico") > 10, `${when}：字前面的图标在转`);
+      if (when === "刚换上") await page.waitForTimeout(500);
+    }
+    await page.click(btn, { force: true });
+    t.eq([hits, await page.$eval(btn, e => e.disabled)], [1, true], "查着的时候点不了");
+    await page.waitForSelector(`${btn}:not([aria-busy])`);
+    await t.until(async () => (await word()).includes("已是最新"), "说已是最新");
+    t.eq(await t.turned(page, `${btn} .ico`), 0, "停下了");
+
+    // 马上回来：「正在检查…」和转着的图标至少露面 0.6 秒
+    ms = 0;
+    const took = await page.evaluate(b => new Promise(done => {
+      const t0 = performance.now();
+      let seen = false;
+      document.querySelector(b).click();
+      const look = () => {
+        const past = performance.now() - t0;
+        if (document.querySelector(b)?.hasAttribute("aria-busy")) seen = true;
+        else if (seen || past > 3000) return done(seen ? Math.round(past) : 0);
+        requestAnimationFrame(look);
+      };
+      look();
+    }), btn);
+    t.ok(took >= 580 && took < 1500, `回来得快也转满 0.6 秒：${took} 毫秒`);
+    t.eq(hits, 2, "查了两次");
+  },
+
   "关于与其他：无更新仓库框、两步更新与停服确认、渠道切换、自启失败回弹、Webhook 校验/局域网遮罩/离开前拦、退出遮罩（B5-07/15/16）": async t => {
     await t.state({
       version: "3.2.9",

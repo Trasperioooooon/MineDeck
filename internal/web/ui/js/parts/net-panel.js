@@ -9,6 +9,7 @@ import { openURL } from "../core/host.js";
 import { hostPort, isHeadless, publicHostInfo } from "../core/public-host.js";
 import * as router from "../core/router.js";
 import { icon } from "../lib/icons.js";
+import { atLeast, spinWhile } from "../kit/busy.js";
 import { createCopyButton } from "../kit/copy.js";
 import { setHold } from "../kit/hold.js";
 import { attachVScroll } from "../kit/scroll.js";
@@ -508,19 +509,7 @@ export function createNetPanel(opts = {}) {
       h("span", { text: "未检测到虚拟局域网，启动 Radmin、ZeroTier 等组网工具后将自动识别" }),
     );
 
-    vRefreshBtn.addEventListener("click", async () => {
-      if (vRefreshBtn.classList.contains("is-busy")) return;
-      vRefreshBtn.classList.add("is-busy");
-      vRefreshBtn.querySelector(".ico")?.classList.add("np-spin");
-      try {
-        await fetchInterfaces(true);
-      } finally {
-        if (!destroyed) {
-          vRefreshBtn.classList.remove("is-busy");
-          vRefreshBtn.querySelector(".ico")?.classList.remove("np-spin");
-        }
-      }
-    });
+    vRefreshBtn.addEventListener("click", () => spinWhile(vRefreshBtn, () => fetchInterfaces(true)));
 
     let lanPane = h("div", { class: "np-lanp" },
       lanHead,
@@ -1299,19 +1288,7 @@ export function createNetPanel(opts = {}) {
       html: icon("refresh"),
     });
     setTip(refreshBtn, tab === "use" ? "刷新隧道列表" : "刷新节点列表");
-    refreshBtn.addEventListener("click", async () => {
-      if (refreshBtn.classList.contains("is-busy")) return;
-      refreshBtn.classList.add("is-busy");
-      refreshBtn.querySelector(".ico")?.classList.add("np-spin");
-      try {
-        await loadPlatformData(prov, true);
-      } finally {
-        if (!destroyed) {
-          refreshBtn.classList.remove("is-busy");
-          refreshBtn.querySelector(".ico")?.classList.remove("np-spin");
-        }
-      }
-    });
+    refreshBtn.addEventListener("click", () => spinWhile(refreshBtn, () => loadPlatformData(prov, true)));
 
     const snapOf = () => ({
       tab: st.swapMode ? "new" : (st.tab[prov] || "new"),
@@ -1414,14 +1391,17 @@ export function createNetPanel(opts = {}) {
     st.loading[prov] = true;
     st.err[prov] = null;
     st.tunErr[prov] = null;
-    if (effectiveVia() === prov && detailRefs.listEl && (!st.nodes[prov] || !st.tunnels[prov])) {
+    const blank = !st.nodes[prov] || !st.tunnels[prov];
+    if (effectiveVia() === prov && detailRefs.listEl && blank) {
       renderListContents(prov, 0);
     }
-    const [ovRes, ndRes, tnRes] = await Promise.allSettled([
+    const job = Promise.allSettled([
       api.get(`/api/accounts/${prov}/overview${qs}`),
       api.get(`/api/accounts/${prov}/nodes${qs}`),
       api.get(`/api/accounts/${prov}/tunnels${qs}`),
     ]);
+    // 上次没取到、点了重试的：列表已经换成骨架，又马上失败的话一闪而过，看不出点过
+    const [ovRes, ndRes, tnRes] = await (refresh && blank ? atLeast(job) : job);
     if (destroyed) return;
     const errs = [ovRes, ndRes, tnRes].filter(r => r.status === "rejected").map(r => r.reason);
     if (errs.some(isLeft)) return;

@@ -7,6 +7,7 @@ import { isLeft } from "../../core/api.js";
 import { h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
+import { atLeast, spinWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
@@ -389,10 +390,10 @@ export function mount(ctx, shell) {
       hidden: !!(live || mode !== "process") || undefined,
       html: icon("refresh"),
     });
-    refreshBtn.addEventListener("click", () => ctx.run(async () => {
-      await refreshSources();
+    refreshBtn.addEventListener("click", () => ctx.run(() => spinWhile(refreshBtn, async () => {
+      await ctx.wait(atLeast(refreshSources())); // 整块重画会把这颗键换掉，转够了再画
       renderPage();
-    }));
+    })));
 
     const liveMeta = live ? liveViewMeta(live) : null;
     const pillTxt = live ? document.createTextNode(liveMeta.pillText) : null;

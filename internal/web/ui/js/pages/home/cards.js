@@ -5,6 +5,7 @@ import { isLeft, streamURL } from "../../core/api.js";
 import { esc, h } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import * as router from "../../core/router.js";
+import { busyWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { setIdle } from "../../kit/hold.js";
@@ -123,24 +124,27 @@ function buildFolderItems(inst, local, ctx) {
 export function createCardActions(ctx, { onRefresh, onTogglePin }) {
   const busy = new Set();
 
-  async function startServer(inst) {
+  // btn 是点的那颗键：后端先查过 Java 和端口才回话，等的时候图标转着
+  async function startServer(inst, btn) {
     if (busy.has(inst.name)) return;
     busy.add(inst.name);
-    try {
-      // 开启远程语音（#48）：该问的先问一次；点遮罩、按 Esc 是这次不开服
-      if (await askVoiceBeforeStart(ctx, inst) !== "start") return;
-      await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/start`);
-      await onRefresh();
-    } catch (e) {
-      if (isLeft(e)) throw e;
-      toastErr("无法启动服务器", e);
-      await onRefresh().catch(err => { if (isLeft(err)) throw err; });
-    } finally {
-      busy.delete(inst.name);
-    }
+    await busyWhile(btn, async () => {
+      try {
+        // 开启远程语音（#48）：该问的先问一次；点遮罩、按 Esc 是这次不开服
+        if (await askVoiceBeforeStart(ctx, inst) !== "start") return;
+        await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/start`);
+        await onRefresh();
+      } catch (e) {
+        if (isLeft(e)) throw e;
+        toastErr("无法启动服务器", e);
+        await onRefresh().catch(err => { if (isLeft(err)) throw err; });
+      } finally {
+        busy.delete(inst.name);
+      }
+    });
   }
 
-  async function stopServer(inst) {
+  async function stopServer(inst, btn) {
     if (busy.has(inst.name)) return;
     const online = Math.floor(Number(inst.onlineCount) || 0);
     if (online > 0) {
@@ -156,15 +160,17 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       if (choice !== "ok") return;
     }
     busy.add(inst.name);
-    try {
-      await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/stop`);
-      await onRefresh();
-    } catch (e) {
-      if (isLeft(e)) throw e;
-      toastErr("无法停止服务器", e);
-    } finally {
-      busy.delete(inst.name);
-    }
+    await busyWhile(btn, async () => {
+      try {
+        await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/stop`);
+        await onRefresh();
+      } catch (e) {
+        if (isLeft(e)) throw e;
+        toastErr("无法停止服务器", e);
+      } finally {
+        busy.delete(inst.name);
+      }
+    });
   }
 
   function openMore(anchor, inst, local) {
@@ -355,7 +361,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
         class: "k-btn k-btn-sdg hm-act-btn",
         "aria-label": named("停止", inst),
         html: `${icon("stop")}<span>停止</span>`,
-        onclick: e => { e.stopPropagation(); ctx.run(() => stopServer(cur.inst)); },
+        onclick: e => { e.stopPropagation(); ctx.run(() => stopServer(cur.inst, powerBtn)); },
       });
       if (isStop) setIdle(powerBtn, true, "服务器正在停止中");
     } else if (inst.status === "starting") {
@@ -379,7 +385,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
         class: "k-btn k-btn-sdg hm-act-btn",
         "aria-label": named("停止", inst),
         html: `${icon("stop")}<span>停止</span>`,
-        onclick: e => { e.stopPropagation(); ctx.run(() => stopServer(cur.inst)); },
+        onclick: e => { e.stopPropagation(); ctx.run(() => stopServer(cur.inst, powerBtn)); },
       });
     } else {
       mid = h("div", { class: "hm-stats" },
@@ -392,7 +398,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
         class: "k-btn hm-act-btn hm-btn-go",
         "aria-label": named("启动", inst),
         html: `${icon("play")}<span>启动</span>`,
-        onclick: e => { e.stopPropagation(); ctx.run(() => startServer(cur.inst)); },
+        onclick: e => { e.stopPropagation(); ctx.run(() => startServer(cur.inst, powerBtn)); },
       });
     }
 
@@ -482,7 +488,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       html: icon(isStopped ? "play" : "stop"),
       onclick: e => {
         e.stopPropagation();
-        ctx.run(() => (isStopped ? startServer(cur.inst) : stopServer(cur.inst)));
+        ctx.run(() => (isStopped ? startServer(cur.inst, actBtn) : stopServer(cur.inst, actBtn)));
       },
     });
     if (isStopping) setIdle(actBtn, true, "服务器正在停止中");

@@ -95,6 +95,7 @@
   --dur-remove: .18s;
   --dur-shake: .36s;
   --dur-spin: .9s;
+  --dur-refresh: .6s;
   --dur-skeleton: 1.1s;
   --stagger: 22ms;
   --ease-std: ease;

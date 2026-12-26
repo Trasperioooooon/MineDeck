@@ -15,6 +15,7 @@ import { h, zoomK } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import { curve, ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
+import { spinWhile } from "../../kit/busy.js";
 import { confirm, openModal } from "../../kit/confirm.js";
 import { setHold } from "../../kit/hold.js";
 import { closeMenu, openMenu } from "../../kit/menu.js";
@@ -163,12 +164,6 @@ export function mount(ctx, shell) {
     return el.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-5px)" }],
       { duration: ms("--dur-out") || 90, easing: curve("--ease-in"), fill: "forwards" }).finished.then(() => {}, () => {});
   }
-  function spin(btn) {
-    const svg = btn && btn.querySelector(".ico");
-    if (svg && !reduced() && typeof svg.animate === "function") {
-      svg.animate([{ transform: "none" }, { transform: "rotate(360deg)" }], { duration: 600, easing: curve("--ease-slide") });
-    }
-  }
   function tick(btn) {
     if (!btn) return;
     const old = btn.innerHTML;
@@ -195,7 +190,7 @@ export function mount(ctx, shell) {
     mkdir: ib("folderPlus", "新建文件夹", () => startEdit("mkdir")),
     mkfile: ib("filePlus", "新建文件", () => startEdit("mkfile")),
     upload: ib("upload", "上传…", (e, b) => openUpMenu(b)),
-    refresh: ib("refresh", "刷新", (e, b) => { spin(b); ctx.run(() => reloadSwap(0)); }),
+    refresh: ib("refresh", "刷新", (e, b) => ctx.run(() => spinWhile(b, () => reloadSwap(0)))),
     trash: ib("trashBack", "最近删除", () => ctx.run(openTrash)),
     opendir: ib("folder", "打开服务器文件夹", () => ctx.run(openDir)),
     dl: ib("download", "下载", (e, b) => ctx.run(() => download(picked().map(x => relOf(x.name)), b))),

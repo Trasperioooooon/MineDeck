@@ -15,6 +15,7 @@ import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
 import { showPageState } from "../../kit/states.js";
+import { atLeast } from "../../kit/busy.js";
 import { swapEl } from "../../kit/swap.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
@@ -392,6 +393,7 @@ export function mount(ctx) {
       class: "k-btn",
       "data-sab": "check",
       disabled: busy || undefined,
+      "aria-busy": busy ? "true" : undefined,
       onclick: () => ctx.run(() => checkUpdate()),
     }, makeIcon("refresh", busy ? "k-spin" : ""), "检查更新");
     return btn;
@@ -488,7 +490,7 @@ export function mount(ctx) {
     st.upErrorHint = "";
     paintUpdate(true);
     try {
-      const res = await ctx.api.post("/api/update/check", {});
+      const res = await ctx.wait(atLeast(ctx.api.post("/api/update/check", {}))); // 回来得快也看得出查过
       if (!alive) return;
       if (res && res.hasUpdate && res.latest && res.latest.tag) {
         st.upPhase = "found";

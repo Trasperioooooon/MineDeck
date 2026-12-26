@@ -841,8 +841,13 @@ module.exports = {
     await t.until(() => page.locator(".tb-sp4").isVisible(), "跳到第 4 步");
     await next();
     await t.until(() => page.locator(".tb-sp4 .tb-res-fn").isVisible(), "生成后显示结果", 15000);
+    // 选完文件夹还要抄一份过去，包大时要好一会儿：键上转着
+    await page.route("**/serverpack/*/save", async r => { await new Promise(ok => setTimeout(ok, 700)); await r.continue(); });
     await page.click('.tb-sp4 .tb-spdrop:has-text("存入本机文件夹")');
+    await page.waitForTimeout(200);
+    t.ok(await t.turned(page, ".tb-sp4 .tb-spdrop[aria-busy] .ico") > 10, "存着的时候键上转着");
     await t.until(() => page.locator(saved).isVisible(), "存好以后显示已保存");
+    t.eq(await page.locator(".tb-sp4 .tb-spdrop[aria-busy]").count(), 0, "存好以后收掉");
 
     // 一、回第 2 步改了模组开关：产物对不上现在的选择
     await back();

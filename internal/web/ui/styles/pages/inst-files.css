@@ -475,6 +475,10 @@ button.fm-cs.is-cur:hover {
 .fm-col > .fm-empty {
   min-height: 0;
 }
+.fm-empty > .k-skel-wrap {
+  width: 100%;
+  align-self: start; /* 从顶上排起，和随后出来的列表对得上 */
+}
 
 /* 从资源管理器拖进来：整栏一圈虚线（圆角同栏 18），正中一句传到哪 */
 .fm-drop {

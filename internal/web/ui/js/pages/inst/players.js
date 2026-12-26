@@ -5,6 +5,7 @@
 import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
 import { curve, ms, reduced } from "../../core/motion.js";
+import { busyWhile, spinWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { setHold } from "../../kit/hold.js";
 import { attachVScroll } from "../../kit/scroll.js";
@@ -153,7 +154,7 @@ export function mount(ctx, shell) {
     );
   }
 
-  async function confirmAction(action, name) {
+  async function confirmAction(action, name, run = runPlayerOp) {
     const isKick = action === "kick";
     const on = isRunning() && hasName(state.online, name);
     const body = isKick
@@ -170,7 +171,7 @@ export function mount(ctx, shell) {
       okText: isKick ? "踢出" : "封禁",
       cancelText: "取消",
     }));
-    if (choice === "ok") await runPlayerOp(action, name);
+    if (choice === "ok") await run(action, name);
   }
 
   async function runPlayerOp(action, name) {
@@ -287,6 +288,12 @@ export function mount(ctx, shell) {
       setTip(plus, why || cfg.add);
     };
 
+    // 服务器停着、开着正版验证时，后端要先向 Mojang 查这个人的 UUID（最多 15 秒）才回话，加号转着。
+    // 接着加下一个名字的不用等，照样发
+    const add = (action, name) => {
+      const op = () => runPlayerOp(action, name);
+      return plus.hasAttribute("aria-busy") ? op() : busyWhile(plus, op);
+    };
     const submit = () => {
       const v = inp.value.trim();
       const why = nameWhy(v);
@@ -305,8 +312,8 @@ export function mount(ctx, shell) {
         flashRow(k, v);
         return;
       }
-      if (k === "ban") ctx.run(() => confirmAction("ban", v));
-      else ctx.run(() => runPlayerOp(cfg.addAct, v));
+      if (k === "ban") ctx.run(() => confirmAction("ban", v, add));
+      else ctx.run(() => add(cfg.addAct, v));
     };
 
     inp.addEventListener("input", () => {
@@ -351,12 +358,7 @@ export function mount(ctx, shell) {
       "aria-label": "刷新玩家列表",
       "data-tip": "刷新",
       html: icon("refresh"),
-      onclick: () => ctx.run(async () => {
-        rfBtn.classList.add("is-busy");
-        try { await loadPlayers(); } finally {
-          if (rfBtn.isConnected) rfBtn.classList.remove("is-busy");
-        }
-      }),
+      onclick: () => ctx.run(() => spinWhile(rfBtn, loadPlayers)),
     });
 
     wlSwitch = createSwitch({
