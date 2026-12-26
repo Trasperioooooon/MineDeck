@@ -26,7 +26,7 @@ type bench struct {
 	emit  func(events.Event)
 	now   time.Time
 	probe Probe
-	mu    sync.Mutex // New 起的协程会读 files，和用例里改它的那几处错开
+	mu    sync.Mutex // New 起的协程会读 now、files、probe，和用例里改它们的那几处错开
 	files map[string]string
 	timer []*timer
 	dir   string
@@ -43,9 +43,13 @@ func newBench(t *testing.T, dir string) *bench {
 	b.probe.Env = Env{App: "3.5.0", OS: "Windows 11", Core: "forge", Build: "47.4.0", MC: "1.20.1", Java: 17, XmxMB: 4096,
 		Mods: []Mod{{ID: "create", Version: "0.5.1", File: "create.jar"}}, Props: map[string]string{"view-distance": "10", "motd": "周末生存服"}}
 	b.probe.Known = Known{Players: []string{"Steve_01"}, Servers: []string{"周末生存服"}}
-	b.s = New(Options{Dir: dir, Now: func() time.Time { return b.now },
+	b.s = New(Options{Dir: dir, Now: b.clock,
 		Subscribe: func(fn func(events.Event)) { b.emit = fn },
-		Probe:     func(string) (Probe, error) { return b.probe, nil },
+		Probe: func(string) (Probe, error) {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			return b.probe, nil
+		},
 		Configs: func(string) map[string]string {
 			b.mu.Lock()
 			defer b.mu.Unlock()
@@ -59,12 +63,21 @@ func newBench(t *testing.T, dir string) *bench {
 	return b
 }
 
-// write 改一个配置文件。
-func (b *bench) write(name, text string) {
+func (b *bench) clock() time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.files[name] = text
+	return b.now
 }
+
+// set 改测试桩里的数据。
+func (b *bench) set(fn func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	fn()
+}
+
+// write 改一个配置文件。
+func (b *bench) write(name, text string) { b.set(func() { b.files[name] = text }) }
 
 func (b *bench) ev(typ string) {
 	b.emit(events.Event{Type: "instance." + typ, Data: map[string]any{"instance": "周末生存服"}})
@@ -72,7 +85,7 @@ func (b *bench) ev(typ string) {
 
 // wait 时间往后走，到点的计时照先后执行。
 func (b *bench) wait(d time.Duration) {
-	b.now = b.now.Add(d)
+	b.set(func() { b.now = b.now.Add(d) })
 	for _, x := range b.timer {
 		if !x.dead && !x.at.After(b.now) {
 			x.dead = true
@@ -82,7 +95,7 @@ func (b *bench) wait(d time.Duration) {
 }
 
 func (b *bench) up() {
-	b.probe.Status, b.probe.Report, b.probe.Lines = "running", diag.Report{}, nil
+	b.set(func() { b.probe.Status, b.probe.Report, b.probe.Lines = "running", diag.Report{}, nil })
 	b.s.BeforeStart("周末生存服")
 	b.write("spigot.yml", b.files["spigot.yml"]+"Paper 每次启动都重写")
 	b.ev("start")
@@ -92,9 +105,13 @@ func (b *bench) up() {
 
 func (b *bench) crash(rule, title string, mods ...string) {
 	line := "[12:00:00] [main/ERROR]: " + title + " Steve_01 (/1.2.3.4:5678)"
-	b.probe.Status = "stopped"
-	b.probe.Lines = []string{line, "java.lang.IllegalStateException: x", "[MineDeck] 服务器进程已退出（exit status 1）"}
-	b.probe.Report = diag.Report{Crashed: true, Findings: []diag.Finding{{Rule: rule, Title: title, Summary: title, Mods: mods, Evidence: []string{line}, Severity: "error"}}}
+	b.set(func() { b.probe.Status = "stopped" })
+	b.set(func() {
+		b.probe.Lines = []string{line, "java.lang.IllegalStateException: x", "[MineDeck] 服务器进程已退出（exit status 1）"}
+	})
+	b.set(func() {
+		b.probe.Report = diag.Report{Crashed: true, Findings: []diag.Finding{{Rule: rule, Title: title, Summary: title, Mods: mods, Evidence: []string{line}, Severity: "error"}}}
+	})
 	b.ev("crash")
 }
 
@@ -122,7 +139,9 @@ func TestFixedAfterStartup(t *testing.T) {
 	if it := b.one(); it.State != Open || it.Change != "" || it.Confirm {
 		t.Fatalf("刚出故障：%+v", it)
 	}
-	b.probe.Env.Mods = append(b.probe.Env.Mods, Mod{ID: "flywheel", Version: "0.6.11", File: "f.jar"})
+	b.set(func() {
+		b.probe.Env.Mods = append(b.probe.Env.Mods, Mod{ID: "flywheel", Version: "0.6.11", File: "f.jar"})
+	})
 	b.up()
 	b.wait(50 * time.Second)
 	if it := b.one(); it.State != Open {
@@ -154,11 +173,15 @@ func TestFixedAfterStartup(t *testing.T) {
 // 被别的程序结束的：没认出问题，日志里也没有异常，不记。有虚拟机崩溃报告的要记。
 func TestKilledFromOutside(t *testing.T) {
 	b := newBench(t, t.TempDir())
-	b.probe.Lines = []string{"[12:00:00] [main/INFO]: x", "[MineDeck] 服务器进程已退出（exit status 1）"}
-	b.probe.Report = diag.Report{Crashed: true, Findings: []diag.Finding{{Rule: "crash", Title: "服务器异常退出", Severity: "error"}}}
+	b.set(func() {
+		b.probe.Lines = []string{"[12:00:00] [main/INFO]: x", "[MineDeck] 服务器进程已退出（exit status 1）"}
+	})
+	b.set(func() {
+		b.probe.Report = diag.Report{Crashed: true, Findings: []diag.Finding{{Rule: "crash", Title: "服务器异常退出", Severity: "error"}}}
+	})
 	b.ev("crash")
 	b.none("没有内容可分享")
-	b.probe.Crash = "# A fatal error has been detected by the Java Runtime Environment:"
+	b.set(func() { b.probe.Crash = "# A fatal error has been detected by the Java Runtime Environment:" })
 	b.ev("crash")
 	b.one()
 }
@@ -193,7 +216,7 @@ func TestMustOutlastPreviousRun(t *testing.T) {
 	b.up()
 	b.wait(10 * time.Minute)
 	b.crash("out-of-memory", "内存不够")
-	b.probe.Env.XmxMB = 6144
+	b.set(func() { b.probe.Env.XmxMB = 6144 })
 	b.up()
 	b.wait(5 * time.Minute)
 	if it := b.one(); it.State != Open || it.Confirm {
@@ -218,7 +241,7 @@ func TestLongRunNeedsConfirm(t *testing.T) {
 	if it := b.one(); it.State != Open || it.Confirm {
 		t.Fatalf("没改过东西，不该让人确认：%+v", it)
 	}
-	b.probe.Env.XmxMB = 6144
+	b.set(func() { b.probe.Env.XmxMB = 6144 })
 	it := b.one()
 	if !it.Confirm {
 		t.Fatalf("应等人确认：%+v", it)
@@ -258,7 +281,7 @@ func TestConfigEditedWhileStopped(t *testing.T) {
 func TestReopenWhenItComesBack(t *testing.T) {
 	b := newBench(t, t.TempDir())
 	b.crash("mixin", "Mixin 冲突", "a")
-	b.probe.Env.Java = 21
+	b.set(func() { b.probe.Env.Java = 21 })
 	b.up()
 	b.wait(2 * time.Minute)
 	if b.one().State != Fixed {
@@ -280,9 +303,9 @@ func TestReopenWhenItComesBack(t *testing.T) {
 func TestStillBroken(t *testing.T) {
 	b := newBench(t, t.TempDir())
 	b.crash("mixin", "Mixin 冲突", "a")
-	b.probe.Env.Java = 21
+	b.set(func() { b.probe.Env.Java = 21 })
 	b.up()
-	b.probe.Report = diag.Report{Findings: []diag.Finding{{Rule: "mixin", Severity: "error"}}}
+	b.set(func() { b.probe.Report = diag.Report{Findings: []diag.Finding{{Rule: "mixin", Severity: "error"}}} })
 	b.wait(2 * time.Minute)
 	if it := b.one(); it.State != Open {
 		t.Fatalf("%+v", it)
@@ -296,7 +319,7 @@ func TestNotRecorded(t *testing.T) {
 	b.crash("eula", "没同意 EULA")
 	b.none("这两种不记")
 	b.crash("mixin", "Mixin 冲突", "a")
-	b.probe.Env.Java = 21
+	b.set(func() { b.probe.Env.Java = 21 })
 	b.up()
 	b.ev("stop")
 	b.wait(time.Hour)
@@ -343,11 +366,15 @@ func TestLimitsAndEdits(t *testing.T) {
 
 func TestReport(t *testing.T) {
 	b := newBench(t, t.TempDir())
-	b.probe.Env.Mods = append(b.probe.Env.Mods, Mod{ID: "jei", Version: "15.2.0.27", File: "jei.jar"}, Mod{ID: "mekanism", Version: "10.4.9.61", File: "Mekanism-1.20.1-10.4.9.61.jar"})
+	b.set(func() {
+		b.probe.Env.Mods = append(b.probe.Env.Mods, Mod{ID: "jei", Version: "15.2.0.27", File: "jei.jar"}, Mod{ID: "mekanism", Version: "10.4.9.61", File: "Mekanism-1.20.1-10.4.9.61.jar"})
+	})
 	b.crash("missing-deps", "缺少前置模组", "flywheel")
-	b.probe.Env.Mods = append(b.probe.Env.Mods, Mod{ID: "flywheel", Version: "0.6.11", File: "f.jar"})
-	b.probe.Env.Mods[1].Version = "15.3.0.4" // 四段的版本号不能当成地址
-	b.probe.Env.Props = map[string]string{"view-distance": "8", "motd": "新名字"}
+	b.set(func() {
+		b.probe.Env.Mods = append(b.probe.Env.Mods, Mod{ID: "flywheel", Version: "0.6.11", File: "f.jar"})
+	})
+	b.set(func() { b.probe.Env.Mods[1].Version = "15.3.0.4" }) // 四段的版本号不能当成地址
+	b.set(func() { b.probe.Env.Props = map[string]string{"view-distance": "8", "motd": "新名字"} })
 	b.up()
 	b.wait(2 * time.Minute)
 	id := b.one().ID
@@ -358,7 +385,7 @@ func TestReport(t *testing.T) {
 	if err := b.s.Note("周末生存服", id, &cause, nil); err != nil {
 		t.Fatal(err)
 	}
-	b.probe.Known.Players = append(b.probe.Known.Players, "NewGuy") // 记下以后才认得的名字
+	b.set(func() { b.probe.Known.Players = append(b.probe.Known.Players, "NewGuy") }) // 记下以后才认得的名字
 	r, err := b.s.Report(id, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -446,7 +473,7 @@ func TestNeedNote(t *testing.T) {
 	need("", "没有故障")
 	b.crash("mixin", "Mixin 冲突", "a")
 	need("", "还什么都没改")
-	b.probe.Env.XmxMB = 6000
+	b.set(func() { b.probe.Env.XmxMB = 6000 })
 	need("Mixin 冲突", "改过东西")
 	x := "写了"
 	b.now = b.now.Add(time.Second)
@@ -458,14 +485,14 @@ func TestNeedNote(t *testing.T) {
 	if c := b.s.cases[0]; c.Cause != x || c.Fix != "" {
 		t.Fatalf("解决办法没用，应清掉：%+v", c)
 	}
-	b.probe.Env.Java = 21
+	b.set(func() { b.probe.Env.Java = 21 })
 	b.up()
 	b.wait(2 * time.Minute)
 	need("Mixin 冲突", "刚修好")
 	b.now = b.now.Add(time.Hour)
 	need("", "修好很久了，不该让不知情的 AI 来写")
 	b.crash("out-of-memory", "内存不够")
-	b.probe.Env.XmxMB = 7000
+	b.set(func() { b.probe.Env.XmxMB = 7000 })
 	need("内存不够", "又一种故障")
 	b.now = b.now.Add(3 * time.Hour)
 	need("", "搁了很久")
@@ -477,7 +504,7 @@ func TestStaleCaseReplaced(t *testing.T) {
 	b.crash("mixin", "Mixin 冲突", "a")
 	id := b.one().ID
 	b.now = b.now.Add(staleAfter + time.Hour)
-	b.probe.Env.Java = 21
+	b.set(func() { b.probe.Env.Java = 21 })
 	if it := b.one(); it.Change != "" || it.Confirm {
 		t.Fatalf("搁了很久的不比：%+v", it)
 	}
