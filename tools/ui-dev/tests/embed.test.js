@@ -130,6 +130,17 @@ module.exports = {
     t.eq(await page.evaluate(() => window.__unsavedMsgs), [], "没变就不再说");
     await frame.click(".k-sbar-discard");
     await saw(0, "放弃了：说没有了");
+    // 一改就说，不等每秒看的那一次：量十次里从打字到说出去最久的一次，靠每秒看的话总有几次要等大半秒
+    let worst = 0;
+    for (let k = 0; k < 10; k++) {
+      const at = page.evaluate(() => new Promise(done => addEventListener("message", function on(e) { if (e.data.type === "minedeck:unsaved") { removeEventListener("message", on); done(Date.now()); } })));
+      const typed = await frame.evaluate(n => { const el = document.querySelector(".px-ed"), now = Date.now(); el.value += "# " + n + "\n"; el.dispatchEvent(new Event("input", { bubbles: true })); return now; }, k);
+      worst = Math.max(worst, await at - typed);
+      await frame.click(".k-sbar-discard");
+      await t.until(() => page.evaluate(() => window.__unsavedMsgs.at(-1)?.count === 0), "又放弃了");
+      await page.waitForTimeout(110);
+    }
+    t.ok(worst < 400, `最久的一次隔了 ${worst} 毫秒`);
   },
 
   "嵌入·有没有在上传只报给外层（有、没有各一次，不带别的），框里自己不为外层弹框，外层发来的消息不理": async t => {

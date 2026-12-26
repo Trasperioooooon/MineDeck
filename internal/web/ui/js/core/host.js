@@ -125,6 +125,7 @@ export function reportHeld(on) {
 /**
  * 嵌入模式里把「有几项没保存的修改」告诉外层页面，它收起这个框以前据此先问（shell/cloud.js 的 askFrame）。count 返回现在的项数。
  * 各页自己记着改没改、不发通知，这里隔一秒看一次；焦点离开这一页时马上看，用户接着就可能去点外层的标题栏。
+ * 从没有变成有的那一下也马上看：刚打完字就按 Alt+F4 关窗口的，等不到下一秒。
  * 变了才说；页面一加载先说一次，上一次页面留下的不算数。
  */
 export function watchUnsaved(count) {
@@ -139,6 +140,9 @@ export function watchUnsaved(count) {
   look();
   setInterval(look, 1000);
   addEventListener("blur", look);
+  // 页面自己处理完这个事件才记下改了，晚一步再看。已经说过有的不用每敲一个字都看
+  const soon = () => { if (told <= 0) setTimeout(look); };
+  for (const type of ["input", "change", "click"]) addEventListener(type, soon, true);
 }
 
 let closeAsk = () => {};

@@ -1203,7 +1203,8 @@ module.exports = {
       let frame = await openRemoteFiles(t, page, "东京 VPS", far);
       t.ok(new URL(frame.url()).origin !== new URL(page.url()).origin, "两边不同源");
       await page.evaluate(() => { window.__same = true; });
-      await editDraft(frame); // 改完马上去点外层，不等里面每秒看的那一次
+      await editDraft(frame);
+      await t.until(async () => (await heldNow(page)) === true, "外层知道有没保存的了");
       const press = key => async () => { await page.focus(".cs-pill"); await page.keyboard.press(key); };
       for (const [what, go] of [["F5", press("F5")], ["Ctrl+R", press("Control+r")], ["切回本机", () => pickFromMenu(page, "本机")],
         ["换一台", () => pickFromMenu(page, "杭州 VPS")], ["去设置", () => pickFromMenu(page, "管理云服务器")]]) {
@@ -1232,6 +1233,7 @@ module.exports = {
       t.eq([await pillName(page), await heldNow(page)], ["本机", false], "回到本机，告诉宿主没有了");
       frame = await openRemoteFiles(t, page, "东京 VPS", far);
       await editDraft(frame, "eula=false\n");
+      await t.until(async () => (await heldNow(page)) === true, "外层知道有没保存的了");
       await page.focus(".cs-pill");
       await page.keyboard.press("F5");
       await waitBox(t, page, "有未保存的修改");
