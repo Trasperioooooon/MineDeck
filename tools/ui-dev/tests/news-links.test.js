@@ -57,7 +57,7 @@ module.exports = {
     await settle(page);
     t.eq((await opened()).length, 1, "取消了就不打开");
     await other.click({ button: "middle" });
-    await other.click({ modifiers: ["Control"] });
+    await other.click({ modifiers: ["ControlOrMeta"] });
     await settle(page);
     t.eq((await opened()).length, 1, "中键、Ctrl 加点也绕不过确认");
     await page.click('#dialogs [data-key="ok"]');

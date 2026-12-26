@@ -128,6 +128,9 @@ module.exports = {
     t.eq(map1.difficulty, targetDiff, "后端保留 A 改过的 difficulty");
     t.eq(map1["max-players"], wantMax, "后端保留 B 改过的 max-players");
 
+    // 保存收尾以前还算没保存的修改，这时换页会先弹框问
+    for (const p of [pa, pb]) await p.waitForSelector('.st-cm .k-sbar-note:has-text("已保存")');
+
     // 全部配置双窗口同样只发本页改过的那一项
     await pa.goto(t.url("/" + instUrl(SURV, "settings/raw")));
     await pb.goto(t.url("/" + instUrl(SURV, "settings/raw")));
@@ -1544,6 +1547,7 @@ module.exports = {
     t.eq(sysConfirms.length, 1, "确认后发 confirm-system");
     t.eq(sysStarts.length, 1, "确认后发 start");
     t.eq(sysStarts[0].body.mode, "system", "整机录音以 system 模式开播");
+    await pSys.waitForSelector("#dialogs .k-dlg", { state: "detached" }); // 等刚才的框退场，下面要数有没有再弹
     await pSys.click('[data-act="stop-cast"]');
     await pSys.waitForSelector('[data-act="start-cast"]');
 

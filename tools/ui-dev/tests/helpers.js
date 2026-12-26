@@ -206,16 +206,19 @@ class Case {
   }
 
   /**
-   * 选中的图标（svg）转没转：隔 100 毫秒取两次旋转角度，返回差了几度。停着是 0，页面上没有返回 null。
+   * 选中的图标（svg）转没转：动画的时间走过 100 毫秒以后再取一次旋转角度，返回差了几度。停着是 0，页面上没有返回 null。
    * 转圈的样子要用它查：动画被取消以后 class 还在，查 class 看不出来。
+   * 按帧等，不按钟点等：机器忙的时候 100 毫秒里可能一帧都没出，两次取到的是同一个角度。
    */
   turned(page, sel) {
     return page.evaluate(async s => {
       const el = document.querySelector(s);
       if (!el) return null;
       const deg = () => { const m = new DOMMatrixReadOnly(getComputedStyle(el).transform); return Math.atan2(m.b, m.a) * 180 / Math.PI; };
-      const a = deg();
-      await new Promise(r => setTimeout(r, 100));
+      const frame = () => new Promise(requestAnimationFrame);
+      await frame();
+      const a = deg(), from = document.timeline.currentTime;
+      do await frame(); while (document.timeline.currentTime - from < 100);
       return Math.round(Math.abs(((deg() - a + 540) % 360) - 180));
     }, sel);
   }

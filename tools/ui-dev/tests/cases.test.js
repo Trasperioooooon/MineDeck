@@ -95,6 +95,7 @@ module.exports = {
     await page.fill(`${DLG} [data-sec="problem"] textarea`, "点按钮没反应");
     await page.keyboard.press("Escape");
     await t.until(async () => (await page.locator(".sab-gtf button").textContent()) === "反馈问题（1）", "草稿留着");
+    await page.waitForSelector(DLG, { state: "detached" }); // 退场时旧框还在，里面也有一颗「提交」
     S(t).calls.length = 0;
     S(t).sent.length = 0;
     await page.click(".sab-gtf button");
@@ -349,6 +350,7 @@ module.exports = {
     await t.until(async () => (await note(page)) === "内容已更新，请确认后再次提交", "隐去名字以后先停下来");
     await page.keyboard.press("Escape");
     await t.until(async () => (await fb.textContent()) === "反馈问题（1）", "关掉以后草稿留着，键上写有几份");
+    await page.waitForSelector(DLG, { state: "detached" }); // 退场时旧框还在，里面也有一颗「提交」
 
     await fb.click();
     await page.waitForSelector(`${DLG} .csr-it`);
