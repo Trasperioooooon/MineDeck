@@ -35,6 +35,37 @@ func resetMemConfig(t *testing.T) {
 	}
 }
 
+func TestCustomFrpsPortRange(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		base := Tunnel{Name: "自建", Provider: "custom", LocalPort: 1, RemotePort: 65535}
+		if legacy {
+			base.ServerAddr, base.ServerPort = "frp.example", 65535
+		}
+		if err := validate(&base); err != nil {
+			t.Fatalf("合法端口被拒绝：%v", err)
+		}
+		for _, port := range []int{0, 65536} {
+			bad := base
+			bad.LocalPort = port
+			if validate(&bad) == nil {
+				t.Errorf("接受了无效本地端口 %d，独立服务端 %v", port, legacy)
+			}
+			bad = base
+			bad.RemotePort = port
+			if validate(&bad) == nil {
+				t.Errorf("接受了无效公网端口 %d，独立服务端 %v", port, legacy)
+			}
+			if legacy {
+				bad = base
+				bad.ServerPort = port
+				if validate(&bad) == nil {
+					t.Errorf("接受了无效服务端端口 %d", port)
+				}
+			}
+		}
+	}
+}
+
 func TestGlobalFrpsAddUpdateAndPublicAddr(t *testing.T) {
 	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("当前平台暂不支持密钥加密存储")
@@ -81,6 +112,33 @@ func TestGlobalFrpsAddUpdateAndPublicAddr(t *testing.T) {
 	for _, st := range m.List() {
 		if st.ID == legacy.ID && (!st.ServerFromSettings || st.HasCredential || st.ServerAddr != "" || st.ServerPort != 0) {
 			t.Fatalf("切到全局设置后的状态不对：%+v", st)
+		}
+	}
+}
+
+func TestMigrateGlobalFrpsConfigWriteFailureKeepsLegacy(t *testing.T) {
+	setupGlobalFrpsBase(t)
+	resetMemConfig(t)
+	m := NewManager()
+	if _, err := m.Add(Tunnel{Provider: "custom", Name: "独立", ServerAddr: "legacy.example", ServerPort: 7000,
+		RemotePort: 30001, LocalPort: 25565, Credential: "legacy-token"}); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟全局配置无法替换。迁移失败后重启仍须能读回独立服务端和凭据。
+	if err := os.Rename(app.ConfigFile(), app.ConfigFile()+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(app.ConfigFile(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m.MigrateGlobalFrps()
+	if cfg := app.GetConfig(); cfg.FrpsMigrated || cfg.FrpsAddr != "" || app.FrpsToken() != "" {
+		t.Error("全局配置未写入时不应迁移令牌或标记完成")
+	}
+	for _, manager := range []*Manager{m, NewManager()} {
+		list := manager.List()
+		if len(list) != 1 || list[0].ServerAddr != "legacy.example" || !list[0].HasCredential {
+			t.Error("全局设置保存失败后丢失独立服务端或凭据")
 		}
 	}
 }

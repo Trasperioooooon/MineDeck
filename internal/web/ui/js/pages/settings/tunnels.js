@@ -8,7 +8,7 @@ import { h } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
 import * as host from "../../core/host.js";
 import { reduced } from "../../core/motion.js";
-import { connectHost, isHeadless } from "../../core/public-host.js";
+import { connectHost, hostPort, isHeadless } from "../../core/public-host.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
@@ -138,9 +138,10 @@ function tierTagClass(ov) {
 function displayAddrOf(t) {
   if (t.credBroken) return "";
   if (t.running && !t.online) return ""; // 这次还没连上：上次的地址这时连不进来，不拿它充数
+  if (t.provider === "custom" && !t.online && t.lastError) return "";
   if (t.publicAddr) return t.publicAddr;
   if (t.provider === "custom" && t.serverAddr && t.remotePort) {
-    return `${t.serverAddr}:${t.remotePort}`;
+    return hostPort(t.serverAddr, t.remotePort);
   }
   return "";
 }
