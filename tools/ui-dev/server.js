@@ -3263,7 +3263,7 @@ function tbPreviewMrpack(state, b) {
 // ---- 整合包转服务端包（同 internal/toolbox/serverpack.go 与 ops 的 toolbox.serverpack.*，接口见 API.md「工具箱」）----
 // 会话存在 state.toolbox.sp.sessions；分析、开服验证、生成是 state.taskList 里 kind "serverpack" 的任务，每查一次往前走一步（spTick），
 // 能取消（同 tasks.EndCancelled）。同一时间只做一件（409）。读本机路径、存本机文件夹、直接导入只限本机（403 的说法同 ops）。
-// /__mock/state 的 toolbox 里可以摆：spVerifyPass（false 时开服验证不通过）、spRejectUpload（上传时回这句 400）、spMissing（作者不许下载的文件个数，默认 1）、
+// /__mock/state 的 toolbox 里可以摆：spVerifyPass（false 时开服验证不通过）、spRejectUpload（上传时回这句 400）、spMissing（作者不许下载的文件个数，默认 1）、spVerifiable（这些文件能不能用本机的同名文件补齐，默认不能）、
 // spVerifyError（开服验证没跑完：装核心时出这句原始报错，记一条带 error 的结果）、spVerifyFields（合进验证结果的字段，如 findings、crash、leftover）、
 // spWarnings（分析结果里的 warnings）、spTrustFail（信任站点以后的重新分析出这句错，退回上一次的结果）、spCacheFree（缓存盘还剩多少字节）。
 // 另外总有一个放在 mediafilez.forgecdn.net 上的文件没下载（pendingHosts），信任这个站点（POST …/trust）以后重新分析就有了；
@@ -3423,7 +3423,7 @@ function spTick(state, t) {
       scan: { junk: [{ path: "options.txt", reason: "客户端的画面和按键设置", size: 4096 }], resourcePacks: [{ path: "resourcepacks/faithful.zip", size: 1048576, dataFiles: 0, keep: false, reason: "纯资源包（只在客户端用）" }],
         shaders: [{ path: "shaderpacks", reason: "光影包（只在客户端用）", size: 2097152, dir: true }], worlds: [{ dir: "world", size: 52428800 }], savesDir: "saves", hasProps: false },
       missing: [
-        ...Array.from({ length: miss }, (_, i) => ({ path: `mods/nodist-${i + 1}.jar`, reason: "作者不允许第三方工具下载，要到 CurseForge 网站手动下载" })),
+        ...Array.from({ length: miss }, (_, i) => ({ path: `mods/nodist-${i + 1}.jar`, reason: "作者不允许第三方工具下载，要到 CurseForge 网站手动下载", ...(tb.spVerifiable ? { verifiable: true } : {}) })),
         ...((s.trustHosts || []).includes("mediafilez.forgecdn.net") ? [] : [{ path: "mods/cdn-only.jar", reason: "下载地址不在允许的站点里，没有下载", host: "mediafilez.forgecdn.net" }]),
       ],
       skipped: [], warnings: tb.spWarnings || [],

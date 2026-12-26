@@ -1104,6 +1104,9 @@ module.exports = {
     await pAgain.waitForSelector("#dialogs .k-dlg");
     await pAgain.click('#dialogs [data-key="ok"]');
     await pAgain.waitForSelector('.wd-foot [data-wd-act="again"]:not([hidden])');
+    await pAgain.route("**/api/world/plan", async r => { await new Promise(ok => setTimeout(ok, 700)); await r.continue(); });
+    await pAgain.click('.wd-foot [data-wd-act="again"]');
+    t.ok(await t.turned(pAgain, '.wd-foot [data-wd-act="again"] .ico') > 10, "核对着的时候键上转着");
     await pAgain.click('.wd-foot [data-wd-act="again"]');
     await pAgain.waitForSelector(".wd-rel");
     t.eq(plans2.length, 2, "重新核对地图再次调用 /api/world/plan");

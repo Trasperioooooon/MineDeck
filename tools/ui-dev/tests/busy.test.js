@@ -288,6 +288,61 @@ module.exports = {
     }
   },
 
+  "停止：确认以后、后端回话以前那颗键转着；再点不出确认框、不重复发": async t => {
+    for (const [what, hash, sel] of [
+      ["首页大卡", "#/", `.hm-lc[data-inst="${S}"] button:has-text("停止")`],
+      ["详情页头", inst(S, "tasks"), '.in-acts .k-btn:has-text("停止")'],
+    ]) {
+      const gate = gateOf(/\/stop$/);
+      gate.ms = 900;
+      gate.fail = true; // 不让仿真后端真的停下来，两处用同一个服务器
+      t.allowErrors = true;
+      const page = await t.open(hash, { host: true, setup: gate.setup });
+      await page.waitForSelector(sel);
+      await page.waitForTimeout(300); // 进页面自己的那几次重画先过去
+      await page.locator(sel).evaluate(e => { e.setAttribute("data-test-btn", ""); });
+      await page.click("[data-test-btn]");
+      await page.click('#dialogs [data-key="ok"]');
+      await t.until(() => gate.hits === 1, `${what}：发出请求`);
+      t.ok(await t.turned(page, "[data-test-btn] .ico") > 10, `${what}：在转`);
+      await page.waitForSelector("#dialogs .k-dlg", { state: "detached" });
+      await page.click("[data-test-btn]");
+      await page.waitForTimeout(150);
+      t.eq([gate.hits, await page.locator("#dialogs .k-dlg").count()], [1, 0], `${what}：再点不出确认框、不重复发`);
+      await t.until(async () => (await page.locator(sel).locator(".k-spin").count()) === 0, `${what}：回来以后收掉`);
+    }
+  },
+
+  "选文件夹以后还要等后端的：添加启动器文件夹、本地补齐，等的时候键上转着、不重复发": async t => {
+    await t.state({ toolbox: { spVerifiable: true } });
+    for (const [what, hash, sel, re, before] of [
+      ["添加启动器文件夹", "#/import/map", "#imp-launcher-add", /\/api\/world\/launchers$/, page => page.click('button:has-text("从启动器中查找")')],
+      ["本地补齐", "#/toolbox/serverpack", '.tb-sp2 .tb-tbtn:has-text("本地补齐")', /\/supplement$/,
+        page => page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "补齐.zip", mimeType: "application/zip", buffer: Buffer.from("PK") })],
+    ]) {
+      let hits = 0;
+      const page = await t.open(hash, {
+        host: true,
+        setup: ctx => ctx.route(u => re.test(u.pathname), async r => {
+          if (r.request().method() === "POST") { hits++; await new Promise(ok => setTimeout(ok, 800)); }
+          await r.continue().catch(() => {});
+        }),
+      });
+      await page.waitForSelector("#pages .pg > *");
+      await before(page);
+      await page.waitForSelector(sel, { timeout: 15000 });
+      await page.waitForTimeout(300);
+      await page.locator(sel).evaluate(e => { e.setAttribute("data-test-btn", ""); });
+      await page.click("[data-test-btn]");
+      await t.until(() => hits === 1, `${what}：发出请求`);
+      t.ok(await t.turned(page, "[data-test-btn] .ico") > 10, `${what}：在转`);
+      await page.click("[data-test-btn]");
+      await page.waitForTimeout(100);
+      t.eq(hits, 1, `${what}：再点不重复发`);
+      await t.until(async () => (await page.locator(sel).locator(".k-spin").count()) === 0, `${what}：回来以后收掉`);
+    }
+  },
+
   "删除隧道：连平台上的一起删时垃圾桶的位置转着，删完那一行划掉；删着的时候再点不出确认框": async t => {
     await t.state(CONNECTED);
     await t.state({ tunnel: { id: "t1", boundInstance: "", running: false, autoStart: false } });
