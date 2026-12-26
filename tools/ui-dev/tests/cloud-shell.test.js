@@ -458,7 +458,7 @@ module.exports = {
 
     await page.click('.cs-card-acts .k-btn:has-text("取消")');
     await t.until(() => overlayHidden(page), "取消后回本机");
-    t.ok(t.mock.state.cloudOps.some(o => o.op === "disconnect" && o.id === TOKYO), "取消调了 disconnect");
+    await t.until(() => t.mock.state.cloudOps.some(o => o.op === "disconnect" && o.id === TOKYO), "取消调了 disconnect"); // 发出去不等回话
     t.eq(await pillName(page), "本机", "胶囊回到「本机」");
   },
 
@@ -500,7 +500,7 @@ module.exports = {
     await frame.evaluate(() => { for (const m of [{ type: "minedeck:held", on: true }, { type: "minedeck:leave" }]) window.parent.postMessage(m, "*"); });
     await t.until(() => overlayHidden(page), "框里要求切回本机，整块收起");
     t.eq([await boxOf(page), await heldNow(page)], ["", false], "没有问，告诉宿主没有了");
-    t.ok(t.mock.state.cloudOps.some(o => o.op === "leave" && o.id === TOKYO), "切回本机发了 leave");
+    await t.until(() => t.mock.state.cloudOps.some(o => o.op === "leave" && o.id === TOKYO), "切回本机发了 leave"); // 发出去不等回话
     t.eq(await pillName(page), "本机", "胶囊回到「本机」");
     t.eq(await page.evaluate(() => document.querySelectorAll(".cs-iframe").length), 0, "框移除了");
 
@@ -523,7 +523,7 @@ module.exports = {
     // 切回本机
     await pickFromMenu(page, "本机");
     await t.until(() => overlayHidden(page), "切回本机，整块收起");
-    t.ok(t.mock.state.cloudOps.some(o => o.op === "leave" && o.id === TOKYO), "切回本机调了 leave");
+    await t.until(() => t.mock.state.cloudOps.some(o => o.op === "leave" && o.id === TOKYO), "切回本机调了 leave"); // 发出去不等回话
     t.eq(await page.evaluate(() => document.querySelectorAll(".cs-iframe").length), 0, "框移除了（免得后台还在跑）");
     t.eq(await page.evaluate(() => getComputedStyle(document.getElementById("pages")).visibility), "visible", "本机页面恢复显示");
     t.eq(await page.evaluate(() => document.getElementById("pages").inert), false, "本机页面重新可交互");
