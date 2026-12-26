@@ -181,6 +181,21 @@ class Case {
     }
   }
 
+  /**
+   * 选中的图标（svg）转没转：隔 100 毫秒取两次旋转角度，返回差了几度。停着是 0，页面上没有返回 null。
+   * 转圈的样子要用它查：动画被取消以后 class 还在，查 class 看不出来。
+   */
+  turned(page, sel) {
+    return page.evaluate(async s => {
+      const el = document.querySelector(s);
+      if (!el) return null;
+      const deg = () => { const m = new DOMMatrixReadOnly(getComputedStyle(el).transform); return Math.atan2(m.b, m.a) * 180 / Math.PI; };
+      const a = deg();
+      await new Promise(r => setTimeout(r, 100));
+      return Math.round(Math.abs(((deg() - a + 540) % 360) - 180));
+    }, sel);
+  }
+
   ok(cond, msg) { if (!cond) throw new Error(msg); }
   eq(got, want, msg) {
     if (!util.isDeepStrictEqual(got, want)) throw new Error(`${msg}：是 ${util.inspect(got, { depth: 5 })}，应为 ${util.inspect(want, { depth: 5 })}`);

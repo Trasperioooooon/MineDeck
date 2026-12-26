@@ -320,4 +320,35 @@ module.exports = {
       t.eq(swRes, { elTxt: "终态", elOp: "1", listTxt: "新A新B", listInlineW: "", batchTxt: "最新" }, `${cfg.theme}/${cfg.reducedMotion}：swap 连点落终点且清理临时宽`);
     }
   },
+
+  "换内容：换上去的转圈图标真的在转，旧的淡出时也还在转；连着换几次以后只剩它自己的动画，停在终点的样子上": async t => {
+    const page = await openHarness(t);
+    await page.evaluate(() => {
+      const spin = id => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("class", "ico k-spin"); s.id = id; return s; };
+      const put = id => el => el.replaceChildren(window.K.h("div", null, spin(id)), window.K.h("div", { text: "字" }));
+      window.__swaps = {
+        swapEl: id => window.K.swapEl(document.getElementById("swap-el"), put(id)),
+        swapItems: id => window.K.swapItems(document.getElementById("swap-list"), put(id)),
+        swapBatch: id => window.K.swapBatch(document.getElementById("batch-box"), put(id), { dir: 1 }),
+      };
+    });
+    for (const [fn, box] of [["swapEl", "#swap-el"], ["swapItems", "#swap-list"], ["swapBatch", "#batch-box"]]) {
+      await page.evaluate(f => window.__swaps[f](f + "1"), fn);
+      t.ok(await t.turned(page, `#${fn}1`) > 10, `${fn}：换上去的在转`);
+
+      // 连着换：上一次没换完的作废。旧的正在淡出的那一下，它的图标还在转
+      const old = await page.evaluate(async f => {
+        window.__swaps[f](f + "2");
+        const el = document.getElementById(f + "1");
+        return el.getAnimations().filter(a => a instanceof CSSAnimation && a.playState === "running").length;
+      }, fn);
+      t.eq(old, 1, `${fn}：旧的淡出时没有停住`);
+      await page.evaluate(async f => { window.__swaps[f](f + "3"); window.__swaps[f](f + "4"); await window.__swaps[f](f + "5"); }, fn);
+      t.ok(await t.turned(page, `#${fn}5`) > 10, `${fn}：连着换以后最后一次的在转`);
+      t.eq(await page.evaluate(b => {
+        const el = document.querySelector(b), css = getComputedStyle(el);
+        return { spins: el.querySelectorAll(".k-spin").length, left: el.getAnimations({ subtree: true }).map(a => a.animationName || a.constructor.name), op: css.opacity, tf: css.transform };
+      }, box), { spins: 1, left: ["k-spin"], op: "1", tf: "none" }, `${fn}：没有残留的动画，样子和直接画出来的一样`);
+    }
+  },
 };
