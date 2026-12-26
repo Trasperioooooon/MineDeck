@@ -109,6 +109,7 @@
 
   /* 层叠次序 */
   --z-raised: 1;
+  --z-snow: 4;
   --z-sticky: 5;
   --z-dock: 10;
   --z-drawer: 20;

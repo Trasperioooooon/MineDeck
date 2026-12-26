@@ -157,6 +157,8 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	}()
 	// 本次启动的 ID：前端据此只在冷启动后的第一次页面加载播放启动画面（刷新、托盘恢复都不再播）
 	w.Init("window.__MD_BOOT = " + strconv.Quote(bootID) + ";")
+	// 今天有没有节日效果（seasonAt，见 season.go）：页面的 ui/js/shell/season.js 照它决定下不下雪。建窗口时算一次
+	w.Init("window.__MD_SEASON = " + strconv.Quote(seasonAt(time.Now())) + ";")
 	w.Navigate(url)
 	w.Run()
 	return true

@@ -420,6 +420,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       class: "hm-lc",
       "data-core": coreKey,
       "data-inst": inst.name,
+      "data-snow": "", // 节日飘雪时顶边积雪（标记的用法见 shell/snow.js 开头）
     },
       cover,
       h("div", { class: "hm-inner" },

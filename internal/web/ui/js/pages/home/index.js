@@ -242,17 +242,20 @@ export function mount(ctx) {
       html: icon("plus"),
       onclick: () => router.go("/new"),
     });
+    // data-snow、data-snow-cube、data-snow-shade 是给节日飘雪认的标记（shell/snow.js 开头）：概览条顶边积雪、右上角放小方块，
+    // 大卡顶边积雪（cards.js），字标、小标题、「其他」这几处的字让雪粒经过时减淡。不下雪时这些标记没有任何作用
     const hero = h("div", { class: "hm-hero" },
       h("img", {
         class: "hm-hero-logo",
+        "data-snow-shade": "",
         src: `${SHARED}img/logo-48.png`,
         alt: "",
         draggable: "false",
         width: 112,
         height: 112,
       }),
-      h("div", { class: "hm-hero-mark", html: wordmarkSvg({ cell: 7 }) }),
-      h("p", { class: "hm-hero-tip" },
+      h("div", { class: "hm-hero-mark", "data-snow-shade": "", html: wordmarkSvg({ cell: 7 }) }),
+      h("p", { class: "hm-hero-tip", "data-snow-shade": "" },
         document.createTextNode("点击底部导航栏的"),
         plusBtn,
         document.createTextNode("开始创建服务器，或者……探索一下本应用？"),
@@ -275,7 +278,7 @@ export function mount(ctx) {
       onclick: () => sponsor.open(),
     });
 
-    const mark = h("div", { class: "hm-mark" },
+    const mark = h("div", { class: "hm-mark", "data-snow-shade": "" },
       h("span", { html: wordmarkSvg({ cell: 5 }) }).firstElementChild,
       heartBtn,
     );
@@ -373,7 +376,7 @@ export function mount(ctx) {
       paint();
     });
 
-    const strip = h("div", { class: "hm-strip" },
+    const strip = h("div", { class: "hm-strip", "data-snow": "main", "data-snow-cube": "" },
       h("div", { class: "hm-chip is-ok" }, h("span", { class: "hm-chip-dot", "aria-hidden": "true" }), runNum, document.createTextNode("台运行中")),
       h("div", { class: "hm-chip" }, onlineNum, document.createTextNode("人在线")),
       h("div", { class: "hm-chip" }, totalNum, document.createTextNode("台服务器")),
@@ -409,14 +412,14 @@ export function mount(ctx) {
       if (m) btn.insertAdjacentHTML("afterbegin", icon(m.icon, "hm-seg-ic"));
     }
 
-    const topSec = h("div", { class: "hm-sec" }, topTitle, topHint, h("span", { class: "hm-sec-sp" }), segCtrl.el);
+    const topSec = h("div", { class: "hm-sec", "data-snow-shade": "" }, topTitle, topHint, h("span", { class: "hm-sec-sp" }), segCtrl.el);
     const liveTrack = h("div", { class: "hm-live" });
     const topCar = h("div", { class: "hm-car" }, liveTrack);
     const noMatchEl = h("div", { class: "hm-no-match", hidden: true });
 
     // 第二节：「其他」小块区
-    const restSec = h("div", { class: "hm-sec" }, h("h2", { text: "其他" }));
-    const restTrack = h("div", { class: "hm-rest" });
+    const restSec = h("div", { class: "hm-sec", "data-snow-shade": "" }, h("h2", { text: "其他" }));
+    const restTrack = h("div", { class: "hm-rest", "data-snow-shade": "" });
     const restCar = h("div", { class: "hm-car hm-rest-car" }, restTrack);
 
     page.replaceChildren(hd, topSec, topCar, noMatchEl, restSec, restCar);

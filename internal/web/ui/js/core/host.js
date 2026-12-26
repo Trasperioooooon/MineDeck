@@ -94,6 +94,9 @@ export const dblClickTime = async () => {
 /** 每次启动的编号（宿主在文档创建时注入，刷新后不变）：启动画面靠它判断是不是冷启动。浏览器里是空串。 */
 export const bootId = () => String(window.__MD_BOOT || "");
 
+/** 今天有没有节日效果（宿主建窗口时按本机日期算好注入，见 cmd/minedeck/season.go）："snow" 是下雪，没有是空串。浏览器里恒为空串。 */
+export const season = () => (isWindow ? String(window.__MD_SEASON || "") : "");
+
 /**
  * 冷启动时宿主先把窗口藏着，等页面真画出两帧（主题的底色已经上去）再叫它现身，不然现身那一下会白一两帧。
  * 万一一直不出帧，宿主过 3 秒自己现身。浏览器里和嵌入的框里什么都不做。
