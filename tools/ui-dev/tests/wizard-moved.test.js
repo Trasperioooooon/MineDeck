@@ -1168,6 +1168,8 @@ module.exports = {
     await pLeft.click('#dialogs [data-key="cancel"]');
     await t.until(async () => (await pLeft.locator("#dialogs .k-mask:not(.is-leave)").count()) === 0, "取消关闭第一条确认框");
 
+    // 首个弹窗标记为离场后还在 DOM 中，完全移除后再打开同名文件夹的第二个确认框。
+    await pLeft.waitForSelector("#dialogs .k-dlg", { state: "detached" });
     await pLeft.click(".hm-ntc");
     await pLeft.waitForSelector('#menus [data-leftover-id="22/half-srv"] .hm-ndel');
     await pLeft.click('#menus [data-leftover-id="22/half-srv"] .hm-ndel');

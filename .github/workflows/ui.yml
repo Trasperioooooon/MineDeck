@@ -40,9 +40,12 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npx --no-install playwright install --with-deps chromium
+      # 与桌面 Chromium 保持相同的字体度量方式，使用完整浏览器的无头模式。
+      - run: npx --no-install playwright install --with-deps --no-shell chromium
       # 所有分片合起来执行全量，按改动筛选仅限本地开发。
       - run: node tests/run.js --jobs=2 --part=${{ matrix.part }}/${{ strategy.job-total }} --report=timings.json
+        env:
+          PW_CHANNEL: chromium
       - uses: actions/upload-artifact@v6
         if: ${{ !cancelled() }}
         with:
