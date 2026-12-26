@@ -359,7 +359,50 @@ module.exports = {
     await page.click('[data-act="start-cast"]');
     await t.until(() => starts.length === 1, "发出开始广播");
     t.eq([starts[0].mode, starts[0].pid], ["process", 5120], "交出去的就是画面上选的");
+  },
+
+  "音乐共享：保存以后的刷新还没取齐就开始了广播，那次晚到（取到或没取到）都不会变回没在广播": async t => {
+    t.allowErrors = true;
+    for (const end of ["go", "drop"]) {
+      await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, inst: { [PACK]: { bridge: "main" } } } });
+      const hold = holdOf(/\/api\/music\/sources$/);
+      hold.open = true;
+      const page = await t.open(inst(PACK, "ext/music"), { host: true, setup: hold.setup });
+      await page.click('.ex-src[data-pid="5120"]');
+      await page.fill('[aria-label="我在游戏里的名字"]', "Steve_01");
+      hold.open = false;
+      await page.click('[data-act="save-exclude"]');
+      await t.until(() => hold.held.length === 1, "名单存好了，在自动取音源");
+      hold.open = true;
+      await page.click('[data-act="start-cast"]');
+      await page.waitForSelector('[data-act="stop-cast"]:not([disabled])');
+      let polls = 0;
+      page.on("request", r => { if (r.method() === "GET" && r.url().endsWith("/music")) polls++; });
+      await hold.held[0][end]();
+      await page.waitForTimeout(500);
+      t.eq([await page.locator('[data-act="stop-cast"]').count(), await page.locator(".ex-live").count()], [1, 1], `${end}：还写着正在广播，停得了`);
+      await t.until(() => polls > 0, `${end}：广播时的轮询还在`);
+    }
+  },
+
+  "音乐共享：停止以前发出的轮询晚到，不会又变回正在广播": async t => {
+    await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, inst: { [PACK]: { bridge: "main" } } } });
+    const hold = holdOf(/\/api\/instances\/[^/]+\/music$/);
+    hold.open = true;
+    const page = await t.open(inst(PACK, "ext/music"), { host: true, setup: hold.setup });
+    await page.click('.ex-src[data-pid="5120"]');
+    await page.click('[data-act="start-cast"]');
+    await page.waitForSelector('[data-act="stop-cast"]:not([disabled])');
+    hold.open = false;
+    await t.until(() => hold.held.length === 1, "一次轮询在路上");
+    hold.open = true;
+    await page.click('[data-act="stop-cast"]');
+    await page.waitForSelector('[data-act="start-cast"]:not([disabled])');
     await hold.held[0].go();
+    await page.waitForTimeout(300);
+    await page.click('.ex-mus .k-seg[aria-label="采集方式"] .k-seg-opt[data-value="system"]'); // 整页照眼下的状态重画一次
+    await page.waitForTimeout(300);
+    t.eq([await page.locator('[data-act="start-cast"]').count(), await page.locator(".ex-live").count()], [1, 0], "还是没在广播");
   },
 
   "检查更新：换完渠道，原来那次检查才回来，同样不写在新渠道下面": async t => {

@@ -162,9 +162,10 @@ export function mount(ctx, shell) {
             return;
           }
           try {
-            const nextView = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/music`);
+            const next = await fetchView();
+            if (!next.latest()) return;
             const wasLive = !!(view && view.broadcast);
-            view = nextView;
+            view = next.data;
             if (!view.broadcast) {
               stopPolling();
               if (wasLive) {
@@ -820,6 +821,15 @@ export function mount(ctx, shell) {
     ensureLivePoll();
   }
 
+  // 这一页的状态好几处都会取：广播时的轮询，保存、开始、停止以后，服务器状态变了。都从这里取、都先问 latest() 再用：
+  // 已经又取过的整份不要。旧的「没在广播」要是写了回来，停止键和轮询都会跟着没了，后端却还在播
+  let viewAsk = 0;
+  async function fetchView() {
+    const my = ++viewAsk;
+    const data = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/music`);
+    return { data, latest: () => my === viewAsk };
+  }
+
   // 只取，不动选中的程序。latest() 说的是用的时候它还是不是最近取的一次。
   // say 是自己点的刷新：没取到要说一声。进页面、停播以后自动取的不说，都留着上次的
   let srcAsk = 0;
@@ -862,9 +872,10 @@ export function mount(ctx, shell) {
 
   // 状态和音源都取回来再一起换。先换一半的话，画面上还是单程序采集，这时点「开始广播」交出去的却是整机
   async function refreshAll() {
-    const next = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/music`);
-    const got = await fetchSources(next);
-    view = next;
+    const next = await fetchView();
+    const got = await fetchSources(next.data);
+    if (!next.latest()) return;
+    view = next.data;
     if (view.settings) {
       if (typeof view.settings.volume === "number") vol = view.settings.volume;
       if (view.settings.mode && !view.broadcast && !loaded) mode = view.settings.mode; // 上次用的只在进页面时照着来，之后以这一页选的为准
