@@ -301,15 +301,18 @@ module.exports = {
     const table = [
       ["#/instances", "/"], ["#/create", "/new"], ["#/create/new", "/new"], ["#/create/import", "/import/modpack"], ["#/create/world", "/import/map"],
       ["#/create/transfer", "/import/transfer"], ["#/create/adopt", "/import/adopt"], ["#/tunnels", "/settings/tunnels"],
+      ["#/import", "/import/modpack"], ["#/import/world", "/import/map"], ["#/settings", "/settings/tunnels"],
       ["#/settings/startup", "/settings/about"], ["#/settings/notify", "/settings/about"], ["#/settings/storage", "/settings/storage"],
       ["#/toolbox/skin-pack", "/toolbox/skin"], ["#/toolbox/mrpack-export", "/toolbox/mrpack"],
       [`#${I}`, `${I}/console`], [`#${I}/backups`, `${I}/world/backups`], [`#${I}/res`, `${I}/addons`], [`#${I}/cart`, `${I}/addons`],
       [`#${I}/common`, `${I}/settings/common`], [`#${I}/raw`, `${I}/settings/raw`], [`#${I}/jvm`, `${I}/settings/jvm`],
+      [`#${I}/worldmap`, `${I}/world/map`], [`#${I}/map`, `${I}/world/map`], [`#${I}/props`, `${I}/settings/raw`],
+      [`#${F}/mods`, `${F}/addons`], [`#${I}/plugins`, `${I}/addons`],
       [`#${I}/gameai`, `${I}/ext/gameai`], [`#${F}/companion`, `${F}/ext/companion`], [`#${F}/music`, `${F}/ext/music`],
     ];
     for (const path of ENTRANCES) {
       // 同一入口共用标签页。后续书签先离开文档，避免浏览器把访问变成只改 hash。
-      // 逐个冷启动，核对启动后的路由和历史；纯匹配规则另见 unit/route-paths.test.cjs。
+      // 逐个冷启动，核对所有旧地址转换、启动后的路由和历史。
       let page;
       for (const [from, to] of table) {
         if (!page) {
