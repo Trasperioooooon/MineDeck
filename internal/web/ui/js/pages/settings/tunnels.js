@@ -10,7 +10,7 @@ import * as host from "../../core/host.js";
 import { reduced } from "../../core/motion.js";
 import { connectHost, hostPort, isHeadless } from "../../core/public-host.js";
 import * as router from "../../core/router.js";
-import { atLeast, busyWhile } from "../../kit/busy.js";
+import { atLeast } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { setHold, setIdle } from "../../kit/hold.js";
@@ -224,6 +224,7 @@ export function mount(ctx) {
     lgId: "",
     authStarting: false,
     runPending: new Map(), // id -> "start" | "stop"
+    deleting: new Set(), // 正在删的隧道编号：行随时可能重画，不能只记在那颗键上
   };
 
   let stopAuthPoll = null;
@@ -561,6 +562,7 @@ export function mount(ctx) {
 
   ctx.guard({
     dirty: () => (!st.canManage || st.frps.saving ? 0 : isDirtyFrps()),
+    saving: () => st.frps.saving,
     save: saveFrps,
     discard: discardFrps,
   });
@@ -659,6 +661,7 @@ export function mount(ctx) {
 
   ctx.guard({
     dirty: () => (!pubCellOn || !st.canManage || st.pub.saving ? 0 : pubDirty()),
+    saving: () => st.pub.saving,
     save: savePub,
     discard: discardPub,
   });
@@ -1141,17 +1144,19 @@ export function mount(ctx) {
   async function loadOverview(prov, refresh = false) {
     if (!st.canManage) return;
     if ((st.accounts[prov]?.state || "") !== "connected") return;
-    st.ov[prov].loading = true;
-    st.ov[prov].err = "";
+    const ov = st.ov[prov];
+    ov.loading = true;
+    ov.err = "";
     if (prov === "openfrp") paintOpenFrpCard();
     else paintNatFrpCard();
 
     try {
       const job = ctx.api.get(`/api/accounts/${prov}/overview${refresh ? "?refresh=1" : ""}`);
       const data = await ctx.wait(refresh ? atLeast(job) : job); // 整张卡重画，刷新键跟着换掉
+      if (st.ov[prov] !== ov) return; // 途中断开、换了账户：这是原来那个账户的
       st.ov[prov] = { loading: false, data, err: "" };
     } catch (e) {
-      if (isLeft(e)) return;
+      if (isLeft(e) || st.ov[prov] !== ov) return;
       st.ov[prov].loading = false;
       if (e && e.status === 409 && e.fields && e.fields.reason === "expired") {
         st.ov[prov].data = null;
@@ -1258,7 +1263,7 @@ export function mount(ctx) {
       main: JSON.stringify([eff.name || "", eff.purpose || "", bound, eff.provider || "", eff.nodeName || "", eff.proxyId || "", eff.localPort || 0, !!eff.running, tunErrOf(eff)]),
       addr: JSON.stringify([addr, showLast]),
       state: JSON.stringify(pill),
-      act: JSON.stringify([bound, !!eff.running, !!eff.credBroken, eff.name || "", pend]),
+      act: JSON.stringify([bound, !!eff.running, !!eff.credBroken, eff.name || "", pend, st.deleting.has(t.id)]),
     };
   }
 
@@ -1368,14 +1373,16 @@ export function mount(ctx) {
       });
       if (isBusy) setHold(bindBtn, TIP.busyBind);
 
+      const deleting = st.deleting.has(t.id);
       const delBtn = h("button", {
         type: "button",
         class: "k-btn-ico",
         "data-a": "del",
         "aria-label": `删除隧道 ${eff.name}`,
+        "aria-busy": deleting ? "true" : undefined,
         "data-tip": isBusy ? TIP.busyDel : "删除",
-        html: icon("trash"),
-        onclick: () => deleteTunnel(t, row),
+        html: icon(deleting ? "spinner" : "trash", deleting ? "k-spin" : ""),
+        onclick: () => deleteTunnel(t),
       });
       if (isBusy) setHold(delBtn, TIP.busyDel);
 
@@ -1728,10 +1735,9 @@ export function mount(ctx) {
   }
 
   // ---- 删除隧道（B5-05） ----
-  function deleteTunnel(t, rowEl) {
+  function deleteTunnel(t) {
     const cur = st.tuns.find(x => x.id === t.id) || t;
-    const delBtn = rowEl.querySelector('[data-a="del"]');
-    if (cur.running || delBtn.hasAttribute("aria-busy")) return;
+    if (cur.running || st.deleting.has(t.id)) return;
     t = cur;
     const onPlat = t.provider === "openfrp" || t.provider === "natfrp";
     const provConnected = onPlat && (st.accounts[t.provider]?.state === "connected");
@@ -1767,13 +1773,19 @@ export function mount(ctx) {
       const url = withPlatform
         ? `/api/tunnels/${encodeURIComponent(t.id)}/with-platform`
         : `/api/tunnels/${encodeURIComponent(t.id)}`;
+      st.deleting.add(t.id);
+      paintTunnels(false);
       try {
-        await busyWhile(delBtn, () => ctx.api.del(url)); // 连平台上的一起删要等平台回话
-        if (rowEl.isConnected) await removeRow(rowEl);
+        await ctx.api.del(url); // 连平台上的一起删要等平台回话，垃圾桶的位置转着
+        const rowEl = [...listEl.children].find(r => r.dataset.t === t.id);
+        if (rowEl) await removeRow(rowEl);
         await loadTunnels();
         if (withPlatform && st.canManage) loadOverview(t.provider, true);
       } catch (e) {
         toastErr("删除隧道失败", e);
+      } finally {
+        st.deleting.delete(t.id);
+        paintTunnels(false);
       }
     });
   }

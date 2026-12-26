@@ -391,7 +391,9 @@ export function mount(ctx, shell) {
       html: icon("refresh"),
     });
     refreshBtn.addEventListener("click", () => ctx.run(() => spinWhile(refreshBtn, async () => {
-      await ctx.wait(atLeast(refreshSources(true))); // 整块重画会把这颗键换掉，转够了再画
+      const data = await ctx.wait(atLeast(fetchSources(true))); // 整块重画会把这颗键换掉，转够了再画
+      if (!data) return;
+      applySources(data);
       renderPage();
     })));
 
@@ -818,29 +820,40 @@ export function mount(ctx, shell) {
     ensureLivePoll();
   }
 
-  // say 是自己点的刷新：没取到要说一声。进页面、停播以后自动取的不说，都留着上次的
-  async function refreshSources(say = false) {
-    if (!view || !view.local) return;
+  // 只取，不动选中的程序。say 是自己点的刷新：没取到要说一声。进页面、停播以后自动取的不说，都留着上次的
+  async function fetchSources(say = false) {
+    if (!view || !view.local) return null;
     try {
-      const data = await ctx.api.get("/api/music/sources");
-      sources = Array.isArray(data.sources) ? data.sources : [];
-      devices = Array.isArray(data.devices) ? data.devices : [];
-      if (data.device && !selectedDev) selectedDev = data.device;
-      if (selectedPid && !sources.some(s => s.pid === selectedPid)) {
-        selectedPid = 0;
-        selectedExe = "";
-      }
-      if (!selectedPid && sources.length) {
-        const pref = sources.find(s => s.exe && view.settings && s.exe === view.settings.exe) || sources.find(s => s.active || s.playing) || sources[0];
-        if (pref) {
-          selectedPid = pref.pid;
-          selectedExe = pref.exe || "";
-        }
-      }
+      return await ctx.api.get("/api/music/sources");
     } catch (e) {
       if (isLeft(e)) throw e;
       if (say && !e.needLogin) toastErr("无法刷新音源列表", e);
+      return null;
     }
+  }
+
+  // 换上新的音源。原来选中的程序关掉了会改选别的，所以用完要马上重画：
+  // 画面上还亮着原来那个的时候点「开始广播」，播出去的不能是另一个程序的声音
+  function applySources(data) {
+    sources = Array.isArray(data.sources) ? data.sources : [];
+    devices = Array.isArray(data.devices) ? data.devices : [];
+    if (data.device && !selectedDev) selectedDev = data.device;
+    if (selectedPid && !sources.some(s => s.pid === selectedPid)) {
+      selectedPid = 0;
+      selectedExe = "";
+    }
+    if (!selectedPid && sources.length) {
+      const pref = sources.find(s => s.exe && view.settings && s.exe === view.settings.exe) || sources.find(s => s.active || s.playing) || sources[0];
+      if (pref) {
+        selectedPid = pref.pid;
+        selectedExe = pref.exe || "";
+      }
+    }
+  }
+
+  async function refreshSources() {
+    const data = await fetchSources();
+    if (data) applySources(data);
   }
 
   async function refreshAll() {

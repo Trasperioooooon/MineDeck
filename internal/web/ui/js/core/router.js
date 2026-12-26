@@ -92,7 +92,8 @@ function newLife(parent) {
  *   on(target, type, fn, opts)  挂在页面外面的事件（window、document、别的元素）
  *   sub(store, fn)  订阅 core/data.js 的共用数据
  *   guard({ dirty, save, discard })  登记没保存的修改：dirty() 返回没存的项数（0 是干净的）；save() 存下，返回 false 表示没存成、留在这页；
- *                   discard() 丢掉草稿。一页可以登记好几处，问的时候项数加在一起
+ *                   discard() 丢掉草稿。一页可以登记好几处，问的时候项数加在一起。存的时候 dirty() 就报 0 的（存着时可以离开，
+ *                   没存成另外提示），再给 saving()：正在存时返回真，嵌入模式里外层才知道要先问（见 unsaved）
  *   guard({ stop })  登记一件离开就会中断的事（文件页正在上传）：登记着就算正在做，stop() 真的停下它，用户选了「离开」才调。
  *                   做完了调返回的函数注销；没做成的注销时带 { stay: true }：这时正开着问它的框的，留在原处，不带着人走
  *   child(el)       给页里换来换去的一块（详情页的标签、向导的步）单开一个小的生命周期，返回同样一套成员，另加 end()；el 不给就沿用外面的
@@ -607,8 +608,11 @@ export function reload(after) {
   request(cur.path, "reload", after);
 }
 
-/** 现在这一页有几项没保存的修改（0 是干净的）。嵌入模式里据此告诉外层（core/host.js 的 watchUnsaved）。 */
-export const unsaved = () => (cur ? dirtyOf(cur.life).reduce((s, [, n]) => s + n, 0) : 0);
+/**
+ * 现在这一页有几项没保存的修改（0 是干净的）。嵌入模式里据此告诉外层（core/host.js 的 watchUnsaved）。
+ * 正在存的至少算一项：外层一走，框连同路上的请求一起没了，存没存成没有人知道。
+ */
+export const unsaved = () => (cur ? guardsOf(cur.life).reduce((s, [g]) => s + Math.max(dirtyNow(g), g.saving?.() ? 1 : 0), 0) : 0);
 
 /** 现在这一页的地址和参数（还没装上时是 null）。 */
 export const current = () => (cur ? { path: cur.path, params: cur.params } : null);

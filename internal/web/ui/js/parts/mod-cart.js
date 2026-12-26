@@ -549,6 +549,7 @@ export function createModCart(opts = {}) {
 
       clearTimeout(staleTimer);
       await swapBatch(gridEl, el => {
+        if (seq !== st.searchSeq && (st.searchErr || !st.hits.length)) return; // 淡出的时候又搜了别的，那一次已经报错或放了骨架：不盖上去
         setStale(false); // 这时旧的已经淡出
         if (!st.hits.length) {
           el.replaceChildren(makeEmptyEl(res));

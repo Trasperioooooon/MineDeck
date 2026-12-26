@@ -284,21 +284,23 @@ export function mount(ctx, shell) {
     }
   }
 
+  let planSeq = 0;
   async function openPlan() {
     if (!scan || !pickedCandId) return;
+    const my = ++planSeq, scanId = scan.id, candidate = pickedCandId;
+    // 等的时候改选了别的地图、退回去重新检测、或者又核对了一次：这一份不是眼下要的，不能拿来导入
+    const outdated = () => my !== planSeq || !scan || scan.id !== scanId || pickedCandId !== candidate;
     try {
-      plan = await ctx.api.post("/api/world/plan", {
-        scanId: scan.id,
-        candidate: pickedCandId,
-        inst: instName,
-      });
+      const got = await ctx.api.post("/api/world/plan", { scanId, candidate, inst: instName });
+      if (outdated()) return;
+      plan = got;
       ackChecked = false;
       stopChecked = false;
       selectedSettings = new Set();
       screen = "check";
       render();
     } catch (e) {
-      if (isLeft(e)) return;
+      if (isLeft(e) || outdated()) return;
       toastErr("无法生成导入计划", e);
     }
   }
@@ -312,6 +314,7 @@ export function mount(ctx, shell) {
       }
       return;
     }
+    const planId = plan.id;
     const choice = await ctx.wait(confirm({
       title: `替换「${instName}」的当前存档？`,
       body: `原存档将完整保留在恢复点中，随时可换回；${plan.mustStop ? "导入时将先停止服务器，完成后不会自动启动。" : "导入完成后请手动启动服务器检查。"}`,
@@ -325,7 +328,7 @@ export function mount(ctx, shell) {
 
     try {
       const res = await ctx.api.post("/api/world/import", {
-        planId: plan.id,
+        planId,
         confirm: "replace",
         acknowledge: ackChecked,
         stopFirst: stopChecked,

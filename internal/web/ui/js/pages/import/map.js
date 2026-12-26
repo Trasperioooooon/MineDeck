@@ -489,11 +489,12 @@ export function mountMap(ctx) {
     st.launchersErr = "";
     renderStep0();
     syncNav();
+    const before = st.launchers;
     try {
       const job = ctx.api.get("/api/world/launchers");
       const data = await ctx.wait(again ? atLeast(job) : job);
       st.launchersLoading = false;
-      st.launchers = data || { roots: [], saves: [] };
+      if (st.launchers === before) st.launchers = data || { roots: [], saves: [] }; // 途中添加、移除过文件夹的，那次回来的更新
       renderStep0();
       syncNav();
     } catch (e) {

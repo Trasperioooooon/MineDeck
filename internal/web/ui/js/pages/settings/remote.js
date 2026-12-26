@@ -570,13 +570,16 @@ export function mount(ctx) {
   }
 
   // say 是自己点的刷新：没取到要说一声（两份都没取到也只说一次）。自动取的不说。没取到的那份留着上次的
+  // 踢下线以后马上会再取一次：先发后到的那次还带着刚踢掉的设备，不能盖回来，只认最近一次
+  let authSeq = 0;
   async function loadAuthPanels(say = false) {
     if (!hasAuthMeta() || !alive) return;
+    const my = ++authSeq;
     let err = null;
     const get = url => ctx.api.get(url).catch(e => { if (isLeft(e)) throw e; err ||= e; return null; });
     try {
       const [sr, ar] = await Promise.all([get("/api/auth/sessions"), get("/api/auth/audit")]);
-      if (!alive) return;
+      if (!alive || my !== authSeq) return;
       st.authGot = true;
       if (sr && Array.isArray(sr.sessions)) st.sessions = sr.sessions;
       if (ar && Array.isArray(ar.items)) st.audit = ar.items;

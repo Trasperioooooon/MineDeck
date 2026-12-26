@@ -289,10 +289,13 @@ export function mount(ctx, shell) {
     };
 
     // 服务器停着、开着正版验证时，后端要先向 Mojang 查这个人的 UUID（最多 15 秒）才回话，加号转着。
-    // 接着加下一个名字的不用等，照样发
+    // 接着加下一个名字的不用等，照样发，最后一个查完才停
+    const adding = new Set();
     const add = (action, name) => {
-      const op = () => runPlayerOp(action, name);
-      return plus.hasAttribute("aria-busy") ? op() : busyWhile(plus, op);
+      const job = runPlayerOp(action, name).finally(() => adding.delete(job));
+      adding.add(job);
+      busyWhile(plus, async () => { while (adding.size) await Promise.allSettled(adding); }); // 已经转着的直接返回
+      return job;
     };
     const submit = () => {
       const v = inp.value.trim();

@@ -29,6 +29,7 @@ export function mount(ctx) {
   let local = true;
   let sessionCount = 0;
   let priceBusy = false;
+  let paintPriceDialog = () => {}; // 眼下开着的单价弹窗怎么重画
   // 正在就地改的上限：{ id, input, initVal }，改完即存；同一项的保存共用同一个进行中的 Promise
   let editing = null;
   const savingQuota = new Map();
@@ -379,14 +380,13 @@ export function mount(ctx) {
       priceBusy = true;
       render();
       try {
-        const v = await ctx.wait(atLeast(ctx.api.post("/api/ai/prices/refresh", {})));
-        if (!alive) return;
-        absorb(v);
+        // 数据一到就生效，只是键多转一会儿。等转够了才用的话，这中间删掉的单价会被这份旧的盖回来
+        await ctx.wait(atLeast(ctx.api.post("/api/ai/prices/refresh", {}).then(v => { if (alive) absorb(v); })));
       } catch (e) {
         if (!isLeft(e)) toastErr("刷新价格数据失败", e);
       } finally {
         priceBusy = false;
-        if (alive) render();
+        if (alive) paintPriceDialog();
       }
     };
     const deletePrice = async model => {
@@ -400,6 +400,7 @@ export function mount(ctx) {
         if (!isLeft(e)) toastErr("删除自填单价失败", e);
       }
     };
+    paintPriceDialog = render;
     render();
   }
 

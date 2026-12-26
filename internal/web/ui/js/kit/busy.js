@@ -11,7 +11,11 @@ import { h } from "../core/dom.js";
 import { ms, reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
 
-/** 等 job 落定，而且从现在起至少过了 --dur-refresh（「减少动态」开着也一样）。结果和报错照 job 的原样交出去。 */
+/**
+ * 等 job 落定，而且从现在起至少过了 --dur-refresh（「减少动态」开着也一样）。结果和报错照 job 的原样交出去。
+ * 数据早就回来、键还转着的这一小段里，人还能接着点别的：数据要么一到就生效（接在 job 的 then 里），要么等画面一起换，
+ * 不能只换一半，画面上看到的和真正会用的得是同一份；等完再用的，先看这中间有没有更新的。
+ */
 export async function atLeast(job) {
   const full = new Promise(ok => { setTimeout(ok, ms("--dur-refresh")); });
   try { return await job; } finally { await full; }

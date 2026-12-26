@@ -1389,8 +1389,13 @@ export function createNetPanel(opts = {}) {
   }
 
   // ---- 数据加载 ----
+  // 自己点的刷新是现向平台要的，自动取的可能是后端存着的旧数据：刷新在路上、或者发出以后又刷新过的，自动取到的不用
+  const platAsk = {}; // 平台 → { n: 刷新过几次, on: 正在刷新 }
   async function loadPlatformData(prov, refresh = false) {
     if (destroyed || !st.local) return;
+    const ask = platAsk[prov] ||= { n: 0, on: false };
+    if (refresh) { ask.n++; ask.on = true; }
+    const my = ask.n;
     const qs = refresh ? "?refresh=1" : "";
     st.loading[prov] = true;
     st.err[prov] = null;
@@ -1406,7 +1411,8 @@ export function createNetPanel(opts = {}) {
     ]);
     // 上次没取到、点了重试的：列表已经换成骨架，又马上失败的话一闪而过，看不出点过
     const [ovRes, ndRes, tnRes] = await (refresh && blank ? atLeast(job) : job);
-    if (destroyed) return;
+    if (destroyed || my !== ask.n || (!refresh && ask.on)) return;
+    if (refresh) ask.on = false;
     const errs = [ovRes, ndRes, tnRes].filter(r => r.status === "rejected").map(r => r.reason);
     if (errs.some(isLeft)) return;
     if (errs.some(e => e && (e.status === 409 || e.fields?.reason === "expired"))) {
@@ -1478,12 +1484,14 @@ export function createNetPanel(opts = {}) {
   }
 
   // say 是自己点的「重新检测」：没取到要说一声。自动取的不说，都留着上次的
+  let ifSeq = 0; // 定时、切回窗口、自己点的都会取：先发后到的不盖新的
   async function fetchInterfaces(animate = false, say = false) {
     // 「直连」那块不显示局域网地址：不轮询网卡，也免得网卡变化触发重画、打断公网端口框的输入
     if (destroyed || publicHostInfo().direct) return;
+    const my = ++ifSeq;
     try {
       const res = await api.get("/api/net/interfaces");
-      if (destroyed || !res) return;
+      if (destroyed || !res || my !== ifSeq) return;
       const nextLan = Array.isArray(res.lanIps) ? res.lanIps : [];
       const nextVlan = Array.isArray(res.vlans) ? res.vlans : [];
       const sameVlan = JSON.stringify(nextVlan) === JSON.stringify(st.vlans);
