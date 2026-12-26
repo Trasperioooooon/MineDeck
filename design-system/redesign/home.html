@@ -16,6 +16,8 @@ window.EXTRA_ICONS = {
   wechat: '<path d="M10.95 6.6A5 4.3 0 1 0 2.17 8.76L1.6 11.3l1.9-1.58A5 4.3 0 0 0 6.6 10.27"/><path d="M14.02 12.51A4.2 3.6 0 1 0 12.9 13.32l1.7 1.08z"/>'
     + '<circle cx="4.3" cy="5.3" r=".75" fill="currentColor" stroke="none"/><circle cx="7.7" cy="5.3" r=".75" fill="currentColor" stroke="none"/>'
     + '<circle cx="9.3" cy="9.5" r=".7" fill="currentColor" stroke="none"/><circle cx="12.3" cy="9.5" r=".7" fill="currentColor" stroke="none"/>',
+  // 12-26 下雪：标题栏上的开关（六瓣雪花）
+  snow: '<path d="M8 1.7v12.6M2.54 4.85l10.92 6.3M13.46 4.85L2.54 11.15M6.4 3.1L8 4.5l1.6-1.4M6.4 12.9L8 11.5l1.6 1.4M11.46 4.1V6l1.65.95M4.54 4.1V6l-1.65.95M11.46 11.9V10l1.65-.95M4.54 11.9V10l-1.65-.95"/>',
 };
 </script>
 <script src="kit.js"></script>
@@ -25,6 +27,8 @@ window.EXTRA_ICONS = {
 <!-- 12-09（#48）：点「启动」时问一次「开启远程语音」（同详情页、共用件页「语音」那一块） -->
 <script src="voice-ask.js"></script>
 <link rel="stylesheet" href="voice-ask.css">
+<!-- 12-26：下雪（?snow=1），仿 Claude 桌面版 Claude Code 页节日里的样子；画法和要注意的在 snow.js 开头 -->
+<script src="snow.js"></script>
 <style>
   body { background: var(--bg); overflow-x: hidden; }
 
@@ -36,6 +40,10 @@ window.EXTRA_ICONS = {
   .tb .sp { flex: 1; }
   .tb .win { display: flex; height: 40px; }
   .tb .win span { width: 46px; display: grid; place-items: center; color: var(--muted); }
+  .tb .tb-snow { display: none; width: 28px; height: 28px; margin-right: 6px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; place-items: center; }
+  body.snow .tb .tb-snow { display: grid; }
+  .tb .tb-snow:hover { background: var(--hover); color: var(--text); }
+  .tb .tb-snow.off { color: var(--faint); }
 
   /* 内容 */
   /* 基准窗口 1280×800（16:10，逻辑像素）：第一次打开不出竖向滚动条，胶囊不压住「其他」。底边留白 = 胶囊 52 + 离底 18 + 间隔 16 = 86 */
@@ -563,6 +571,7 @@ if (QS.get("authalert")) document.body.classList.add("authalert"); // 远程访�
   <div class="tb-stats" id="tb-stats"></div>
   <div class="tb-search"><i data-ic="search"></i>搜索服务器</div>
   <div class="sp"></div>
+  <button class="tb-snow" id="tb-snow" aria-label="飘雪" title="关闭飘雪"><i data-ic="snow"></i></button>
   <div class="win"><span><i data-ic="winMin"></i></span><span><i data-ic="winMax"></i></span><span><i data-ic="winClose"></i></span></div>
 </header>
 
@@ -618,7 +627,7 @@ if (QS.get("authalert")) document.body.classList.add("authalert"); // 远程访�
   <a class="new" href="#" aria-label="新建服务器" data-tip="新建服务器"><i data-ic="plus"></i></a>
 </nav>
 
-<div class="tip">草图 · 基准窗口 1280×800 · <a href="?empty=1">第一次打开（空）</a> · <a href="?ai=0">关掉 AI 按钮</a> · 点胶囊最右的 + 进向导 · 字标 <a href="?cell=7">大</a> <a href="?cell=6">中</a> <a href="?">小</a> · <a href="?mode=pin">收藏超过 3 台</a> · 页头 <a href="?head=0">原来</a> <a href="?head=a">A</a> <a href="?head=b">B</a> <a href="?head=c">C</a> <a href="?">D（定了）</a>（<a href="head-options.html">对比</a>）· 胶囊在下面 <a href="?nav=top">放进标题栏</a> · <a href="?">放回下面</a> · 配色 <a href="?scheme=craft&theme=light">方块浅色</a> <a href="?">Nord 深色</a> · 圆角 <a href="?">连续曲率</a> <a href="?corner=round">普通圆弧</a> · <a href="?guides=1">辅助线</a> · 爱心 <a href="?">跳</a> <a href="?hop=0">不跳（设置里关掉）</a> · 开启远程语音（点「机械动力整合包」的启动）<a href="?">都成</a> <a href="?vsk=svc">装 SVC 失败</a> <a href="?vsk=tunnel">建隧道失败</a> · config.json 读不出来 <a href="?empty=1&cfgbroken=1">另存了</a> <a href="?empty=1&cfgbroken=nokeep">没能另存</a> <a href="?notices=1&cfgbroken=1">和别的提示一起</a> · 顶部胶囊 <a href="?notices=1">含安全提醒</a> <a href="?notices=1&authalert=weak">弱密码提醒</a></div>
+<div class="tip">草图 · 基准窗口 1280×800 · <a href="?empty=1">第一次打开（空）</a> · <a href="?ai=0">关掉 AI 按钮</a> · 点胶囊最右的 + 进向导 · 字标 <a href="?cell=7">大</a> <a href="?cell=6">中</a> <a href="?">小</a> · <a href="?mode=pin">收藏超过 3 台</a> · 页头 <a href="?head=0">原来</a> <a href="?head=a">A</a> <a href="?head=b">B</a> <a href="?head=c">C</a> <a href="?">D（定了）</a>（<a href="head-options.html">对比</a>）· 胶囊在下面 <a href="?nav=top">放进标题栏</a> · <a href="?">放回下面</a> · 配色 <a href="?scheme=craft&theme=light">方块浅色</a> <a href="?">Nord 深色</a> · 圆角 <a href="?">连续曲率</a> <a href="?corner=round">普通圆弧</a> · <a href="?guides=1">辅助线</a> · 爱心 <a href="?">跳</a> <a href="?hop=0">不跳（设置里关掉）</a> · 开启远程语音（点「机械动力整合包」的启动）<a href="?">都成</a> <a href="?vsk=svc">装 SVC 失败</a> <a href="?vsk=tunnel">建隧道失败</a> · config.json 读不出来 <a href="?empty=1&cfgbroken=1">另存了</a> <a href="?empty=1&cfgbroken=nokeep">没能另存</a> <a href="?notices=1&cfgbroken=1">和别的提示一起</a> · 顶部胶囊 <a href="?notices=1">含安全提醒</a> <a href="?notices=1&authalert=weak">弱密码提醒</a> · 下雪 <a href="?snow=1">开</a> <a href="?snow=1&from=0">从头积</a> <a href="?snow=1&full=1">积满</a> <a href="?snow=1&man=0">不要雪人</a> <a href="?snow=1&scheme=craft&theme=light">浅色</a> <a href="?snow=1&scheme=craft&theme=dark">方块深色</a></div>
 
 <script>
 // 假数据：recent 越小越近（正在开着的算「现在」），hours 是一共开过的小时数，pin 是置顶，icon 是服务器自己的 server-icon.png（这里用 16 格的假图代替）
@@ -1126,6 +1135,34 @@ document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (spz) closeZoom(); else closeSponsor();
 });
+</script>
+<script>
+// 12-26 下雪（?snow=1，草图专用的参数，定了就删）：仿 Claude 桌面版 Claude Code 页节日里的样子。雪粒在面板后面落，落到下面这些元素的顶边会积起来。
+// from=0 从没有雪开始积；full=1 一上来就积满；man=0 不要雪人和小方块；den= 雪粒多少的倍数。max 是这一类元素最多积多高（像素）
+if (QS.has("snow")) {
+  document.body.classList.add("snow");
+  MDSnow.start({
+    titlebar: ".tb",
+    seed: QS.get("full") === "1" ? 1 : QS.get("from") === "0" ? 0 : 0.7,
+    density: +QS.get("den") || 1,
+    vignette: QS.get("man") === "0" ? null : { on: "#hd-strip", inset: 30, cube: "../../internal/web/ui/img/logo-16.png" },
+    targets: [
+      { sel: "#hd-mark > svg:not(.tipline)", kind: "pixel", max: 10 }, // 字标：按它自己的格子积
+      { sel: "#hd-mark .tipme svg", kind: "pixel", max: 8 }, // 爱心
+      { sel: "#hd-mark .tipcall", max: 4 },
+      { sel: "#hd-strip", max: 9 }, // 概览条
+      { sel: ".sec .seg", max: 4 },
+      { sel: "#live .lc", max: 9 }, // 大卡
+      { sel: "#rest .rc", max: 6 }, // 「其他」的小块
+      { sel: "nav.cap", max: 7 }, // 底部胶囊
+    ],
+  });
+  document.getElementById("tb-snow").addEventListener("click", e => {
+    const on = MDSnow.toggle(), b = e.currentTarget;
+    b.classList.toggle("off", !on);
+    b.title = on ? "关闭飘雪" : "开启飘雪";
+  });
+}
 </script>
 </body>
 </html>
