@@ -54,7 +54,7 @@ async function openNarrow(t, hash = "#/", { local = false, state = {}, ...o } = 
 function auditInPage({ root, minTap, atEnd }) {
   const W = document.documentElement.clientWidth, H = document.documentElement.clientHeight;
   const out = [], seen = new Set();
-  const TAP = 'button, a[href], input, textarea, select, [role="button"], [role="switch"], [role="tab"], [role="radio"], [role="checkbox"], [role="menuitem"], [role="option"]';
+  const TAP = 'button, a[href], input, textarea, select, [role="button"], [role="link"], [role="switch"], [role="tab"], [role="radio"], [role="checkbox"], [role="menuitem"], [role="option"]';
   const name = el => {
     const cls = typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\s+/).join(".") : "";
     const txt = (el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 24);
@@ -147,9 +147,10 @@ function auditInPage({ root, minTap, atEnd }) {
         put("截掉", el, `字比自己的框宽 ${el.scrollWidth - el.clientWidth}px，又没有省略号`);
     }
     if (tap && !el.matches('[aria-hidden="true"]')) {
-      // 按得到的大小：自己的框，加上 ::before 往外撑的那一圈（kit.css 给小图标键用的办法）
+      // 按得到的大小：自己的框，加上 ::before 往外撑的那一圈（kit.css 给小图标键用的办法）。
+      // 自己要裁字的（overflow 不是 visible）撑出去的会被一起裁掉，点不到，不算
       let w = r.width, hh = r.height;
-      for (const ps of ["::before", "::after"]) {
+      for (const ps of st.overflowX === "visible" && st.overflowY === "visible" ? ["::before", "::after"] : []) {
         const b = getComputedStyle(el, ps);
         if (b.content === "none" || b.position !== "absolute") continue;
         const px = k => parseFloat(b[k]) || 0;
