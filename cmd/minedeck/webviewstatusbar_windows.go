@@ -128,6 +128,7 @@ func disableSetting(w webview2.WebView, bs boolSetting) (err error) {
 
 // runtimeAtLeast 装着的 WebView2 运行时版本 ver（取的时候出的错是 verErr）是不是不旧于 min；不是、或者说不准，都返回错误。
 // compare 是 webviewloader.CompareBrowserVersions（测试里换成假的）：v1 < v2 回 -1，相等 0，大于 1。
+// 结果只取低 32 位：DLL 按 C 的 int 写 4 字节，库拿 Go 的 int 接，64 位上只写到了低一半，-1 读出来是 4294967295，太旧的反而会放行。
 func runtimeAtLeast(ver string, verErr error, min string, compare func(v1, v2 string) (int, error)) error {
 	if verErr != nil {
 		return fmt.Errorf("取不到 WebView2 运行时的版本，不动这一项：%w", verErr)
@@ -139,7 +140,7 @@ func runtimeAtLeast(ver string, verErr error, min string, compare func(v1, v2 st
 	if err != nil {
 		return fmt.Errorf("比不了 WebView2 运行时的版本 %s，不动这一项：%w", ver, err)
 	}
-	if c < 0 {
+	if int32(c) < 0 {
 		return fmt.Errorf("WebView2 运行时 %s 早于 %s，可能没有这一项，不动它", ver, min)
 	}
 	return nil

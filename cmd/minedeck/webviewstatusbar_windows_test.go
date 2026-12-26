@@ -166,12 +166,13 @@ func TestReadBoolSettingChecksLayout(t *testing.T) {
 
 // 基础接口以外的项先看运行时版本：太旧、取不到、比不了都不动，不往下调虚函数表；本机装着的真运行时够新
 func TestRuntimeAtLeast(t *testing.T) {
+	older := int32(-1)
 	fake := func(v1, v2 string) (int, error) {
 		switch {
 		case v1 == "bad":
 			return 0, errors.New("格式不对")
 		case v1 < v2: // 测试里的几个版本号按字面比就对
-			return -1, nil
+			return int(uint32(older)), nil // 和库在 64 位上给的一样：只有低 32 位是 -1
 		case v1 > v2:
 			return 1, nil
 		}
@@ -192,6 +193,13 @@ func TestRuntimeAtLeast(t *testing.T) {
 		if err := runtimeAtLeast(c.ver, c.verErr, "100.0.0.0", fake); (err == nil) != c.ok {
 			t.Errorf("版本 %q（取的时候出错 %v）应 ok=%v，得到 %v", c.ver, c.verErr, c.ok, err)
 		}
+	}
+	// 用库里真的比较函数：早一点的要认得出来
+	if err := runtimeAtLeast("93.0.961.44", nil, "100.0.0.0", webviewloader.CompareBrowserVersions); err == nil {
+		t.Error("真的比较函数：93 应早于 100，却放行了")
+	}
+	if err := runtimeAtLeast("131.0.2903.40", nil, "100.0.0.0", webviewloader.CompareBrowserVersions); err != nil {
+		t.Errorf("真的比较函数：131 应不早于 100：%v", err)
 	}
 	ver, err := webviewloader.GetInstalledVersion()
 	if err != nil || ver == "" {
@@ -241,6 +249,15 @@ func TestHostSettingsLive(t *testing.T) {
 	s, err := webviewSettings(w)
 	if err != nil {
 		t.Fatalf("取设置对象失败：%v", err)
+	}
+	ver, verErr := webviewloader.GetInstalledVersion()
+	for _, bs := range hostSettings {
+		if bs.minRuntime == "" {
+			continue
+		}
+		if err := runtimeAtLeast(ver, verErr, bs.minRuntime, webviewloader.CompareBrowserVersions); err != nil {
+			t.Skipf("下面要直接读%s那一格，本机的运行时可能没有：%v", bs.label, err)
+		}
 	}
 	for _, bs := range hostSettings {
 		if on, err := settingEnabled(s, bs); err != nil || !on {
