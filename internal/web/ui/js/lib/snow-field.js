@@ -10,6 +10,8 @@ const rand = (a, b) => mix(a, b, Math.random());
 const tau = Math.PI * 2;
 const gravity = 680; // px/s^2，悬空积雪、滚落的雪粒和飘雪共用。
 const powderDepth = 0.32; // 一颗浮雪占一列的高度，单位为点距
+const settledShare = 0.88; // 沉降以后的雪丘和刚打开时一样高，同 mountSnow 的 initial 默认值
+const settleTime = 600; // 高出轮廓的雪沉下去的快慢，单位为秒。大到看不出雪面在动
 
 // 每段从上一次的目标值接着走。停留和过渡分别计时，切换时不重置雪粒。
 class Transition {
@@ -163,6 +165,8 @@ class Snowbank {
   windLoad = 0;
   tunnels = new Map();
   trail = [];
+  phases = [rand(0, tau), rand(0, tau), rand(0, tau)];
+  unsettled = 0;
 
   fit(width, height, initial, flat) {
     const n = Math.max(1, Math.round(width / clamp(width / 173, 6.5, 10)));
@@ -185,21 +189,37 @@ class Snowbank {
     this.rest = new Float32Array(n);
     this.incoming = new Float32Array(n);
     this.slides = [];
-    // 只在首次加载时生成已有积雪。预留中间较低的区域，后续不再指定峰谷位置。
-    const a = rand(0, tau), b = rand(0, tau), c = rand(0, tau);
+    // 只在首次加载时生成已有积雪。
     for (let i = 0; i < n; i++) {
       if (old) {
         const x = i / n * old.length, j = Math.floor(x), k = (j + 1) % old.length;
         this.mass[i] = mix(old[j], old[k], x - j) / oldRows * rows;
         this.cut[i] = mix(oldCut[j], oldCut[k], x - j) / oldRows * rows;
       } else {
-        const u = (i + 0.5) / n;
-        const ridge = 0.41 + 0.45 * (2 * u - 1) ** 2 + 0.16 * Math.cos(3 * tau * u + a)
-          + 0.115 * Math.sin(5 * tau * u + b) + 0.06 * Math.cos(9 * tau * u + c);
-        this.mass[i] = (flat ? 1 : clamp(ridge, 0.07, 1)) * rows * initial;
+        this.mass[i] = (flat ? 1 : this.ridge(i, 0)) * rows * initial;
       }
       this.face[i] = this.level(i);
     }
+  }
+
+  // 雪丘的轮廓，占高度上限的比例。中间较低，给内容让出位置。hours 让三道波朝不同方向慢慢移动，几小时换一副样子。
+  ridge(i, hours) {
+    const u = (i + 0.5) / this.n, turn = tau * hours, [a, b, c] = this.phases;
+    return clamp(0.41 + 0.45 * (2 * u - 1) ** 2 + 0.16 * Math.cos(3 * tau * u + a + turn / 4)
+      + 0.115 * Math.sin(5 * tau * u + b - turn / 3) + 0.06 * Math.cos(9 * tau * u + c + turn / 2), 0.07, 1);
+  }
+
+  // 落雪只增不减，不压实的话约三小时就会填平。高出轮廓的部分慢慢沉下去，低于轮廓的地方只等落雪填上。
+  // 只按总量或厚度压实留不住雪丘：风会一直把雪往高处堆，最后不是顶到上限就是露出地面。
+  compact(dt, hours) {
+    this.unsettled += dt;
+    if (this.unsettled < 1) return;
+    for (let i = 0; i < this.n; i++) {
+      if (this.wait[i] || this.tunnels.has(i)) continue;
+      const extra = this.level(i) - this.ridge(i, hours) * this.rows * settledShare;
+      if (extra > 0) this.transfer(i, -extra * this.unsettled / settleTime);
+    }
+    this.unsettled = 0;
   }
 
   level(i) {
@@ -894,7 +914,7 @@ function fitCanvas(ctx, box) {
   ctx.setTransform(box.scale, 0, 0, box.scale, box.x, box.y);
 }
 
-export function createSnowField({ groundCanvas, airCanvas, initial, flat, density, lull }) {
+export function createSnowField({ groundCanvas, airCanvas, initial, flat, density, lull, settle }) {
   const ground = groundCanvas.getContext("2d"), air = airCanvas.getContext("2d");
   const weather = new Weather(lull), bank = new Snowbank(), ledges = new Ledges(initial);
   const damage = new Damage();
@@ -987,6 +1007,7 @@ export function createSnowField({ groundCanvas, airCanvas, initial, flat, densit
   function step(dt) {
     weather.step(dt);
     bank.step(dt, weather, emit);
+    if (settle) bank.compact(dt, weather.time / 3600);
     const carved = bank.carve(pointer);
     if (weather.amount > 0) {
       for (const p of flakes) {

@@ -686,7 +686,7 @@ if (QS.get("authalert")) document.body.classList.add("authalert"); // 远程访�
   <a class="new" href="#" aria-label="新建服务器" data-tip="新建服务器"><i data-ic="plus"></i></a>
 </nav>
 
-<div class="tip">草图 · 基准窗口 1280×800 · <a href="?empty=1">第一次打开（空）</a> · <a href="?ai=0">关掉 AI 按钮</a> · 点胶囊最右的 + 进向导 · 字标 <a href="?cell=7">大</a> <a href="?cell=6">中</a> <a href="?">小</a> · <a href="?mode=pin">收藏超过 3 台</a> · 页头 <a href="?head=0">原来</a> <a href="?head=a">A</a> <a href="?head=b">B</a> <a href="?head=c">C</a> <a href="?">D（定了）</a>（<a href="head-options.html">对比</a>）· 胶囊在下面 <a href="?nav=top">放进标题栏</a> · <a href="?">放回下面</a> · 配色 <a href="?scheme=craft&theme=light">方块浅色</a> <a href="?">Nord 深色</a> · 圆角 <a href="?">连续曲率</a> <a href="?corner=round">普通圆弧</a> · <a href="?guides=1">辅助线</a> · 爱心 <a href="?">跳</a> <a href="?hop=0">不跳（设置里关掉）</a> · 开启远程语音（点「机械动力整合包」的启动）<a href="?">都成</a> <a href="?vsk=svc">装 SVC 失败</a> <a href="?vsk=tunnel">建隧道失败</a> · config.json 读不出来 <a href="?empty=1&cfgbroken=1">另存了</a> <a href="?empty=1&cfgbroken=nokeep">没能另存</a> <a href="?notices=1&cfgbroken=1">和别的提示一起</a> · 顶部胶囊 <a href="?notices=1">含安全提醒</a> <a href="?notices=1&authalert=weak">弱密码提醒</a> · 下雪 <a href="?snow=1">开</a> <a href="?snow=1&from=0">从头积</a> <a href="?snow=1&full=1">积满</a> <a href="?snow=1&man=0">不要雪人</a> <a href="?snow=1&scheme=craft&theme=light">浅色</a> <a href="?snow=1&scheme=craft&theme=dark">方块深色</a></div>
+<div class="tip">草图 · 基准窗口 1280×800 · <a href="?empty=1">第一次打开（空）</a> · <a href="?ai=0">关掉 AI 按钮</a> · 点胶囊最右的 + 进向导 · 字标 <a href="?cell=7">大</a> <a href="?cell=6">中</a> <a href="?">小</a> · <a href="?mode=pin">收藏超过 3 台</a> · 页头 <a href="?head=0">原来</a> <a href="?head=a">A</a> <a href="?head=b">B</a> <a href="?head=c">C</a> <a href="?">D（定了）</a>（<a href="head-options.html">对比</a>）· 胶囊在下面 <a href="?nav=top">放进标题栏</a> · <a href="?">放回下面</a> · 配色 <a href="?scheme=craft&theme=light">方块浅色</a> <a href="?">Nord 深色</a> · 圆角 <a href="?">连续曲率</a> <a href="?corner=round">普通圆弧</a> · <a href="?guides=1">辅助线</a> · 爱心 <a href="?">跳</a> <a href="?hop=0">不跳（设置里关掉）</a> · 开启远程语音（点「机械动力整合包」的启动）<a href="?">都成</a> <a href="?vsk=svc">装 SVC 失败</a> <a href="?vsk=tunnel">建隧道失败</a> · config.json 读不出来 <a href="?empty=1&cfgbroken=1">另存了</a> <a href="?empty=1&cfgbroken=nokeep">没能另存</a> <a href="?notices=1&cfgbroken=1">和别的提示一起</a> · 顶部胶囊 <a href="?notices=1">含安全提醒</a> <a href="?notices=1&authalert=weak">弱密码提醒</a> · 下雪 <a href="?snow=1">开</a> <a href="?snow=1&from=0">从头积</a> <a href="?snow=1&full=1">积满</a> <a href="?snow=1&settle=1">缓慢沉降</a> <a href="?snow=1&full=1&flat=1">不沉降时开三小时以后</a> <a href="?snow=1&man=0">不要雪人</a> <a href="?snow=1&scheme=craft&theme=light">浅色</a> <a href="?snow=1&scheme=craft&theme=dark">方块深色</a></div>
 
 <script>
 // 假数据：recent 越小越近（正在开着的算「现在」），hours 是一共开过的小时数，pin 是置顶，icon 是服务器自己的 server-icon.png（这里用 16 格的假图代替）
@@ -1224,7 +1224,7 @@ if (document.body.classList.contains("snow")) KIT_READY.then(async () => {
     return el;
   }
   const back = layer("snow-back"), front = layer("snow-front");
-  const options = { back, front, flat: QS.get("flat") === "1", lull: QS.get("lull"), density: Number(QS.get("den")) || 1 };
+  const options = { back, front, flat: QS.get("flat") === "1", lull: QS.get("lull"), density: Number(QS.get("den")) || 1, settle: QS.get("settle") === "1" };
   let snow = mountSnow({ ...options, initial: QS.get("full") === "1" ? 1 : QS.get("from") === "0" ? 0 : 0.88 });
 
   function setSnow(on) {

@@ -10,6 +10,7 @@
  * 可选初值：initial = 0.88（已有积雪的比例，0 从空地开始），flat = false（平整起步），
  * density = 1（雪粒数量倍数），lull 默认随机天气，可指定首次停雪为 1、calm、gusts、wind
  * （随机间歇、短暂无风、连续阵风、由弱到强）。后续天气均随机。
+ * settle = false（积雪慢慢沉降，一直开着也留得住雪丘。关着时约三小时填平）。
  */
 import { h } from "../core/dom.js";
 import { reduced } from "../core/motion.js";
@@ -158,9 +159,10 @@ function offscreen(ground, air, options) {
  * @param {boolean} [o.flat=false]
  * @param {number} [o.density=1]
  * @param {string} [o.lull]
+ * @param {boolean} [o.settle=false]
  * @returns {{ pause(): void, resume(): void, destroy(): void }}
  */
-export function mountSnow({ back, front = back, root = document, initial = 0.88, flat = false, density = 1, lull }) {
+export function mountSnow({ back, front = back, root = document, initial = 0.88, flat = false, density = 1, lull, settle = false }) {
   active?.destroy();
   const ground = layer(back, true), air = layer(front, false);
   const events = new AbortController();
@@ -170,7 +172,7 @@ export function mountSnow({ back, front = back, root = document, initial = 0.88,
   let frame = 0, timer = 0, base, upper, ratio, reset = true;
   let scan = true, colors = true;
   const moves = [];
-  const options = { initial: Math.max(0, Math.min(1, initial)), flat, density, lull };
+  const options = { initial: Math.max(0, Math.min(1, initial)), flat, density, lull, settle };
   let output = offscreen(ground, air, options);
   if (!output) {
     import("../lib/snow-field.js").then(({ createSnowField }) => {
