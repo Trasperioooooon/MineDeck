@@ -3,11 +3,13 @@ package cases
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +26,7 @@ type bench struct {
 	emit  func(events.Event)
 	now   time.Time
 	probe Probe
+	mu    sync.Mutex // New 起的协程会读 files，和用例里改它的那几处错开
 	files map[string]string
 	timer []*timer
 	dir   string
@@ -44,11 +47,9 @@ func newBench(t *testing.T, dir string) *bench {
 		Subscribe: func(fn func(events.Event)) { b.emit = fn },
 		Probe:     func(string) (Probe, error) { return b.probe, nil },
 		Configs: func(string) map[string]string {
-			m := map[string]string{}
-			for k, v := range b.files {
-				m[k] = v
-			}
-			return m
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			return maps.Clone(b.files)
 		},
 		AfterFunc: func(d time.Duration, fn func()) func() {
 			x := &timer{at: b.now.Add(d), fn: fn}
@@ -56,6 +57,13 @@ func newBench(t *testing.T, dir string) *bench {
 			return func() { x.dead = true }
 		}})
 	return b
+}
+
+// write 改一个配置文件。
+func (b *bench) write(name, text string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.files[name] = text
 }
 
 func (b *bench) ev(typ string) {
@@ -76,7 +84,7 @@ func (b *bench) wait(d time.Duration) {
 func (b *bench) up() {
 	b.probe.Status, b.probe.Report, b.probe.Lines = "running", diag.Report{}, nil
 	b.s.BeforeStart("周末生存服")
-	b.files["spigot.yml"] += "Paper 每次启动都重写"
+	b.write("spigot.yml", b.files["spigot.yml"]+"Paper 每次启动都重写")
 	b.ev("start")
 	b.wait(20 * time.Second)
 	b.ev("ready")
@@ -227,9 +235,9 @@ func TestLongRunNeedsConfirm(t *testing.T) {
 func TestConfigEditedWhileStopped(t *testing.T) {
 	b := newBench(t, t.TempDir())
 	b.crash("crash", "服务器异常退出")
-	b.files["config/a.toml"] = "2"
+	b.write("config/a.toml", "2")
 	b.up()
-	b.files["config/b.toml"] = "模组自己生成的"
+	b.write("config/b.toml", "模组自己生成的")
 	b.wait(2 * time.Minute)
 	if it := b.one(); it.State != Fixed || it.Change != "修改文件 config/a.toml" {
 		t.Fatalf("%+v", it)
@@ -239,7 +247,7 @@ func TestConfigEditedWhileStopped(t *testing.T) {
 	b2.crash("crash", "服务器异常退出")
 	b2.s.OnOp("周末生存服", "instance.config.write", "修改模组配置文件", json.RawMessage(`{"path":"config\\a.toml"}`))
 	b2.s.OnOp("周末生存服", "instance.start", "启动服务器", nil)
-	b2.files["config/a.toml"] = "2"
+	b2.write("config/a.toml", "2")
 	b2.up()
 	if n := len(b2.s.cases[0].Steps); n != 1 {
 		t.Fatalf("应只有一步：%+v", b2.s.cases[0].Steps)
@@ -418,7 +426,7 @@ func TestConfigBaselineSurvivesIgnoredCrash(t *testing.T) {
 	b.crash("crash", "服务器异常退出")
 	b.s.BeforeStart("周末生存服")
 	b.crash("port-in-use", "端口被占")
-	b.files["config/a.toml"] = "2"
+	b.write("config/a.toml", "2")
 	b.up()
 	b.wait(2 * time.Minute)
 	if it := b.one(); it.State != Fixed || it.Change != "修改文件 config/a.toml" {
@@ -676,7 +684,7 @@ func TestRestartIsNotAnEdit(t *testing.T) {
 	b := newBench(t, t.TempDir())
 	b.crash("mixin", "Mixin 冲突", "a")
 	b.up()
-	b.files["spigot.yml"] += "运行中又改写"
+	b.write("spigot.yml", b.files["spigot.yml"]+"运行中又改写")
 	b.up() // 中间没有 stop 事件
 	b.wait(2 * time.Minute)
 	b.none("什么都没改")
