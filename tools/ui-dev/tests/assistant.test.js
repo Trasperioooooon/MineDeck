@@ -659,10 +659,15 @@ module.exports = {
     await page.click('.as-hd button[aria-label="新会话"]');
     await page.click('#menus .k-menu .k-menu-it:has-text("通用问答")');
     await t.until(() => t.mock.state.asst.sessions.length === 2, "应建好 S2");
+    // 后端建好会话到页面切换之间有一段间隔，旧会话的输入框、撤回键此时都还在。
+    const s2 = t.mock.state.asst.sessions.find(s => s.id !== s1Id);
+    await t.until(() => s2.subs.size > 0, "S2 事件流已连接");
+    await page.waitForSelector(".as-u.is-wd", { state: "detached" });
     await page.fill(".as-ta", "模拟报错 只要文字");
     await page.keyboard.press("Enter");
-    await t.until(() => page.locator(".as-u.is-wd").isVisible(), "S2 首轮失败应撤回");
-    await page.click('.as-u.is-wd button:has-text("放回输入框")');
+    const withdrawn = page.locator('.as-u.is-wd:has-text("模拟报错 只要文字")');
+    await t.until(() => withdrawn.isVisible(), "S2 首轮失败应撤回");
+    await withdrawn.getByRole("button", { name: "放回输入框" }).click();
     t.eq(await page.locator(".as-ta").inputValue(), "模拟报错 只要文字", "S2 放回输入框应恢复原提问");
     await page.waitForTimeout(80);
     t.eq(await page.locator(".as-fl .as-fc").count(), 0, "S2 不应拿到 S1 的附件");
@@ -1607,7 +1612,10 @@ module.exports = {
     await page.click('.as-hd button[aria-label="新会话"]');
     await page.click('#menus .k-menu .k-menu-it:has-text("生存服 · 朋友")');
     await t.until(() => t.mock.state.asst.sessions.length === 2, "S2 就绪");
-    const s2Id = t.mock.state.asst.sessions.find(s => s.id !== s1Id).id;
+    const s2 = t.mock.state.asst.sessions.find(s => s.id !== s1Id);
+    const s2Id = s2.id;
+    await t.until(() => s2.subs.size > 0, "S2 事件流已连接");
+    await page.waitForSelector('.as-ch-srv .as-ch-n:has-text("生存服 · 朋友")');
 
     // 1. doSend 途中切到 S1 并写草稿、挂附件：S2 发送成功后不清空 S1
     const sendURL = `**/api/assistant/sessions/${s2Id}/messages`;

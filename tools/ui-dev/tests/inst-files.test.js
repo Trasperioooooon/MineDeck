@@ -889,6 +889,9 @@ module.exports = {
       t.ok(node(t.mock.state, FORGE, "config/voicechat"), "文件夹是合并，原来别的东西还在");
       t.ok((t.mock.state.files.trash[FORGE] || []).some(b => b.items.includes("config/fml.toml")), "旧的那份进了最近删除");
       t.eq(t.mock.state.files.uploads.slice(-1)[0].mode, "overwrite", "按覆盖传的");
+      // 等本次上传的弹窗退出、列表刷新完毕。后端已落盘时，旧弹窗可能仍在淡出。
+      await noDlg(page);
+      await t.until(async () => (await foot(page)).includes("已上传 2 个文件"), "首次覆盖上传已完成");
       // 再传一次选「保留两份」：最上面一层加编号
       await page.setInputFiles(".fm > input[type=file][webkitdirectory]", path.join(tmp, "config"));
       await waitDlg(page, "上传文件");
@@ -1167,7 +1170,10 @@ module.exports = {
     t.eq(await page.textContent("#toasts .k-toast.is-err .k-toast-msg"), "上传失败：已保存 1 个文件；磁盘空间不足", "报错");
     await onTab(page, "files");
     await t.until(async () => (await names(page)).includes("c.txt"), "留在文件页，传完的那个在列表里");
-    t.ok(!(await foot(page)).includes("正在上传") && !(await names(page)).includes("d.txt"), "没传成的不在");
+    // 文件列表和底栏分开过渡。等底栏退出上传状态，再检查失败文件不能出现在列表里。
+    await t.until(async () => !(await foot(page)).includes("正在上传"), "失败后底栏退出上传状态");
+    t.ok(!(await names(page)).includes("d.txt"), "没传成的不在");
+    t.ok(!node(t.mock.state, FORGE, "d.txt"), "失败文件未写入仿真后端");
     await goTabBtn(page, "console");
     await onTab(page, "console");
     t.eq(await dlgTitle(page), "", "已经不在传了，再走不问");
