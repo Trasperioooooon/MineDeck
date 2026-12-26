@@ -29,10 +29,11 @@ function holdOf(re, method = "GET") {
 }
 
 // 在页面里点 first，等 url 的回应一到（键还转着）马上点 then。返回点 then 那一刻 read 选中的元素的 data-*
-const clickOnArrival = (page, first, url, then, read = "") => page.evaluate(([a, u, b, r]) => new Promise(done => {
-  const count = () => performance.getEntriesByType("resource").filter(e => e.name.includes(u)).length, had = count();
+const clickOnArrival = (page, first, url, then, read = "") => page.evaluate(([a, u, b, r]) => new Promise((done, fail) => {
+  const count = () => performance.getEntriesByType("resource").filter(e => e.name.includes(u)).length, had = count(), t0 = performance.now();
   document.querySelector(a).click();
   const look = () => {
+    if (performance.now() - t0 > 5000) return fail(new Error("5 秒没等到 " + u));
     if (count() === had) return requestAnimationFrame(look);
     setTimeout(() => { // 让页面先处理完这次回应
       const data = r ? { ...document.querySelector(r).dataset } : null, busy = !!document.querySelector(a)?.hasAttribute("aria-busy");
@@ -43,7 +44,27 @@ const clickOnArrival = (page, first, url, then, read = "") => page.evaluate(([a,
   look();
 }), [first, url, then, read]);
 
+// 删除平台隧道的时候正在刷新概览，删完又取一次：两次重叠，按 order 的先后回来，最后写的都该是删完以后的条数
+const overviewRace = order => async t => {
+  await t.state(CONNECTED);
+  await t.state({ tunnel: { id: "t1", boundInstance: "", running: false, autoStart: false } });
+  const hold = holdOf(/\/openfrp\/overview\?refresh=1/);
+  const page = await t.open("#/settings/tunnels", { host: true, setup: hold.setup });
+  const used = async () => (await page.textContent('[data-acc="openfrp"]')).match(/已用\s*(\d+)/)?.[1];
+  await t.until(used, "概览先画出来");
+  await page.click('[aria-label="刷新OpenFrp账户概览"]');
+  await t.until(() => hold.held.length === 1, "在刷新概览");
+  await page.click('.stn-row[data-t="t1"] [data-a="del"]');
+  await page.click('#dialogs [data-key="ok"]');
+  await t.until(() => hold.held.length === 2, "删完又取一次概览");
+  for (const k of order) { await hold.held[k].go(d => { d.tunnelsOnPlatform = k ? 3 : 4; }); await page.waitForTimeout(700); } // 删之前 4 条，删完 3 条
+  t.eq(await used(), "3", "写的是删完以后的条数");
+};
+
 module.exports = {
+  "删除平台隧道时正在刷新概览：删之前取的先回来，最后写的是删完以后的条数": overviewRace([0, 1]),
+  "删除平台隧道时正在刷新概览：删之前取的后回来，不盖掉删完以后的条数": overviewRace([1, 0]),
+
   "音乐共享：刷新时原来选中的程序已经关掉，画面还亮着它就点「开始广播」，播的不会是别的程序": async t => {
     await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, inst: { [PACK]: { bridge: "main" } } } });
     const page = await t.open(inst(PACK, "ext/music"), { host: true });
@@ -260,24 +281,99 @@ module.exports = {
     t.eq(await page.locator(kick).count(), had - 1, "没有带回来");
   },
 
-  "联机：自己点的刷新比自动取的先回来，晚到的旧节点不盖上去；刷新在路上时自动取到的也不用": async t => {
+  "联机：刷新节点和自动取的重叠，哪一个先回来，最后画的都是刷新要来的": async t => {
+    for (const first of ["自动取的", "刷新"]) {
+      await t.state(CONNECTED);
+      const auto = holdOf(/\/api\/accounts\/openfrp\/nodes$/), mine = holdOf(/\/api\/accounts\/openfrp\/nodes\?refresh=1/);
+      const page = await t.open(inst(PACK, "net"), { host: true, setup: async ctx => { await auto.setup(ctx); await mine.setup(ctx); } });
+      const nodes = () => page.locator(".np-nd").count(), one = d => { d.nodes = d.nodes.slice(0, 1); };
+      await page.click('[data-via="openfrp"]');
+      await t.until(() => auto.held.length >= 1, "自动取的还没回来");
+      await page.click('[aria-label="刷新节点列表"]');
+      await t.until(() => mine.held.length === 1, "又点了刷新");
+      if (first === "自动取的") {
+        for (const x of auto.held) await x.go(one);
+        await page.waitForTimeout(400);
+        t.eq(await nodes(), 0, "刷新在路上：自动取到的先不画");
+        await mine.held[0].go();
+        await t.until(async () => (await nodes()) > 1, "刷新回来了");
+      } else {
+        await mine.held[0].go();
+        await t.until(async () => (await nodes()) > 1, "刷新先回来");
+        const n = await nodes();
+        for (const x of auto.held) await x.go(one);
+        await page.waitForTimeout(400);
+        t.eq(await nodes(), n, "晚到的旧节点没有盖上去");
+      }
+      t.eq(await page.locator(".np-pane .k-sk, .np-root .k-sk").locator("visible=true").count(), 0, `${first}先回来：没有停在骨架`);
+    }
+  },
+
+  "樱花穿透：不断开、直接换成另一个账户的密钥，概览跟着换": async t => {
     await t.state(CONNECTED);
-    const auto = holdOf(/\/api\/accounts\/openfrp\/nodes$/), mine = holdOf(/\/api\/accounts\/openfrp\/nodes\?refresh=1/);
-    const page = await t.open(inst(PACK, "net"), { host: true, setup: async ctx => { await auto.setup(ctx); await mine.setup(ctx); } });
-    const nodes = () => page.locator(".np-nd").count();
-    await page.click('[data-via="openfrp"]');
-    await t.until(() => auto.held.length >= 1, "自动取的还没回来");
-    await page.click('[aria-label="刷新节点列表"]');
-    await t.until(() => mine.held.length === 1, "又点了刷新");
-    await auto.held[0].go(d => { d.nodes = d.nodes.slice(0, 1); });
-    await page.waitForTimeout(400);
-    t.eq(await nodes(), 0, "刷新在路上：自动取到的先不画");
-    await mine.held[0].go();
-    await t.until(async () => (await nodes()) > 1, "刷新回来了");
-    const n = await nodes();
-    for (const x of auto.held.slice(1)) await x.go(d => { d.nodes = d.nodes.slice(0, 1); });
-    await page.waitForTimeout(400);
-    t.eq(await nodes(), n, "晚到的旧节点没有盖上去");
+    let asked = 0;
+    const page = await t.open("#/settings/tunnels", { host: true, setup: ctx => ctx.route(/\/natfrp\/overview/, r => { asked++; return r.continue(); }) });
+    const card = '[data-acc="natfrp"]';
+    await t.until(async () => (await page.textContent(card)).includes("已用"), "原来那个账户的概览");
+    const before = asked;
+    await page.click('[aria-label="更换樱花穿透访问密钥"]');
+    await page.fill(`${card} .stn-kin`, "mock-sakura-key-654321");
+    await page.click(`${card} [data-a="skconnect"]`);
+    await t.until(() => asked > before, "换完重新取概览");
+    await t.until(async () => (await page.textContent(card)).includes("已用"), "画出来了");
+  },
+
+  "音乐共享：刷新键还转着的时候自动取过一次，更新的那份不会被盖回去": async t => {
+    await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, inst: { [PACK]: { bridge: "main" } } } });
+    const page = await t.open(inst(PACK, "ext/music"), { host: true });
+    await page.waitForSelector('.ex-src[data-pid="5120"]');
+    let n = 0;
+    await page.route("**/api/music/sources", async r => {
+      const res = await r.fetch(), body = await res.json();
+      if (++n > 1) body.data.sources = body.data.sources.filter(s => s.pid !== 5120); // 第二次（自动取的）QQ 音乐已经关了
+      await r.fulfill({ response: res, json: body });
+    });
+    await page.fill('[aria-label="我在游戏里的名字"]', "Steve_01");
+    await clickOnArrival(page, '[aria-label="刷新音源列表"]', "/api/music/sources", '[data-act="save-exclude"]');
+    await t.until(() => n === 2, "保存以后自动取了一次");
+    await page.waitForTimeout(1200);
+    t.eq(await page.locator('.ex-src[data-pid="5120"]').count(), 0, "关掉的程序没有又列出来");
+  },
+
+  "音乐共享：上次用的是整机录音，这次改选单程序采集，保存排除名单以后还是单程序，开始广播交出去的也是": async t => {
+    await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, systemConfirmed: true, inst: { [PACK]: { bridge: "main", mode: "system" } } } });
+    const hold = holdOf(/\/api\/music\/sources$/);
+    hold.open = true;
+    const page = await t.open(inst(PACK, "ext/music"), { host: true, setup: hold.setup });
+    const seg = v => `.ex-mus .k-seg[aria-label="采集方式"] .k-seg-opt[data-value="${v}"]`, on = v => page.locator(seg(v) + ".is-on").count(), starts = [];
+    page.on("request", r => { if (r.method() === "POST" && r.url().endsWith("/music/start")) starts.push(r.postDataJSON()); });
+    await page.waitForSelector(seg("system") + ".is-on");
+    await page.click(seg("process"));
+    await page.click('.ex-src[data-pid="5120"]');
+    await page.fill('[aria-label="我在游戏里的名字"]', "Steve_01");
+    hold.open = false;
+    await page.click('[data-act="save-exclude"]');
+    await t.until(() => hold.held.length === 1, "名单存好了，在自动取音源");
+    t.eq(await on("process"), 1, "画面上还是单程序采集");
+    hold.open = true;
+    await page.click('[data-act="start-cast"]');
+    await t.until(() => starts.length === 1, "发出开始广播");
+    t.eq([starts[0].mode, starts[0].pid], ["process", 5120], "交出去的就是画面上选的");
+    await hold.held[0].go();
+  },
+
+  "检查更新：换完渠道，原来那次检查才回来，同样不写在新渠道下面": async t => {
+    await t.state({ version: "3.2.9", releases: [{ tag: "v3.2.9" }, { tag: "v3.3.0", notes: "全新界面" }], stage5: { updateStatus: { phase: "idle" } } });
+    const hold = holdOf(/\/api\/update\/check$/, "POST");
+    const page = await t.open("#/settings/about", { host: true, setup: hold.setup });
+    await page.click('[data-sab="check"]');
+    await t.until(() => hold.held.length === 1, "在检查");
+    await page.click('.sab-grp[aria-label="版本与更新"] .k-seg [data-value="latest"]');
+    await t.until(async () => (await t.state()).config.updateChannel === "latest", "渠道存上了");
+    await hold.held[0].go();
+    await page.waitForSelector('[data-sab="check"]:not([aria-busy]):not([disabled])');
+    await page.waitForTimeout(300);
+    t.eq([(await page.textContent(".sab-s")).includes("发现新版本"), await page.locator('[data-sab="dl"]').count()], [false, 0], "不说发现新版本，也没有下载键");
   },
 
   "重启：等它停下来的时候页头重画过，新画出来的键接着转、不重复发；切到别的服务器看不到它转": async t => {
@@ -337,9 +433,11 @@ module.exports = {
     await page.click('.k-seg-opt:has-text("添加")');
     await page.waitForSelector(".mc-card[data-pid]");
     await page.waitForTimeout(700);
-    await page.evaluate(() => new Promise(done => {
+    await page.evaluate(() => new Promise((done, fail) => {
+      const t0 = performance.now();
       document.querySelector('.mc-chip[data-cat="optimization"]').click();
       const look = () => {
+        if (performance.now() - t0 > 5000) return fail(new Error("5 秒没等到旧列表淡出"));
         if (Number(getComputedStyle(document.querySelector(".mc-grid")).opacity) === 1) return requestAnimationFrame(look);
         document.querySelector('.mc-chip[data-cat="utility"]').click(); // 旧列表正在淡出
         done();

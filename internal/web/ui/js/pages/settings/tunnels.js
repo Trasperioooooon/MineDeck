@@ -735,7 +735,7 @@ export function mount(ctx) {
       if (choice !== "ok") return;
       try {
         await ctx.api.del(`/api/accounts/${prov}`);
-        st.ov[prov] = { loading: false, data: null, err: "" };
+        resetOverview(prov);
         if (isNat) {
           st.natfrpForm.replacing = false;
           st.natfrpForm.key = "";
@@ -1091,6 +1091,7 @@ export function mount(ctx) {
           s.replacing = false;
           s.key = "";
           s.badMsg = "";
+          resetOverview("natfrp"); // 直接换了密钥的：原来那个账户的名称、流量不能留着
           await loadAccounts();
         } catch (e) {
           s.busy = false;
@@ -1141,22 +1142,28 @@ export function mount(ctx) {
   }
 
   // ---- 平台账户与概览拉取 ----
+  // 重叠的只认最近一次。断开、换了账户也往前走一格：原来那个账户的晚到了不写进来
+  const ovAsk = { openfrp: 0, natfrp: 0 };
+  function resetOverview(prov) {
+    ovAsk[prov]++;
+    st.ov[prov] = { loading: false, data: null, err: "" };
+  }
   async function loadOverview(prov, refresh = false) {
     if (!st.canManage) return;
     if ((st.accounts[prov]?.state || "") !== "connected") return;
-    const ov = st.ov[prov];
-    ov.loading = true;
-    ov.err = "";
+    const my = ++ovAsk[prov];
+    st.ov[prov].loading = true;
+    st.ov[prov].err = "";
     if (prov === "openfrp") paintOpenFrpCard();
     else paintNatFrpCard();
 
     try {
       const job = ctx.api.get(`/api/accounts/${prov}/overview${refresh ? "?refresh=1" : ""}`);
       const data = await ctx.wait(refresh ? atLeast(job) : job); // 整张卡重画，刷新键跟着换掉
-      if (st.ov[prov] !== ov) return; // 途中断开、换了账户：这是原来那个账户的
+      if (my !== ovAsk[prov]) return;
       st.ov[prov] = { loading: false, data, err: "" };
     } catch (e) {
-      if (isLeft(e) || st.ov[prov] !== ov) return;
+      if (isLeft(e) || my !== ovAsk[prov]) return;
       st.ov[prov].loading = false;
       if (e && e.status === 409 && e.fields && e.fields.reason === "expired") {
         st.ov[prov].data = null;

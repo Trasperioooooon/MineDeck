@@ -391,9 +391,9 @@ export function mount(ctx, shell) {
       html: icon("refresh"),
     });
     refreshBtn.addEventListener("click", () => ctx.run(() => spinWhile(refreshBtn, async () => {
-      const data = await ctx.wait(atLeast(fetchSources(true))); // 整块重画会把这颗键换掉，转够了再画
-      if (!data) return;
-      applySources(data);
+      const got = await ctx.wait(atLeast(fetchSources(view, true))); // 整块重画会把这颗键换掉，转够了再画
+      if (!got?.latest()) return; // 没取到；或者转着的时候自动取过一次，那一份更新
+      applySources(got.data);
       renderPage();
     })));
 
@@ -820,11 +820,15 @@ export function mount(ctx, shell) {
     ensureLivePoll();
   }
 
-  // 只取，不动选中的程序。say 是自己点的刷新：没取到要说一声。进页面、停播以后自动取的不说，都留着上次的
-  async function fetchSources(say = false) {
-    if (!view || !view.local) return null;
+  // 只取，不动选中的程序。latest() 说的是用的时候它还是不是最近取的一次。
+  // say 是自己点的刷新：没取到要说一声。进页面、停播以后自动取的不说，都留着上次的
+  let srcAsk = 0;
+  async function fetchSources(v, say = false) {
+    if (!v || !v.local) return null;
+    const my = ++srcAsk;
     try {
-      return await ctx.api.get("/api/music/sources");
+      const data = await ctx.api.get("/api/music/sources");
+      return { data, latest: () => my === srcAsk };
     } catch (e) {
       if (isLeft(e)) throw e;
       if (say && !e.needLogin) toastErr("无法刷新音源列表", e);
@@ -852,15 +856,18 @@ export function mount(ctx, shell) {
   }
 
   async function refreshSources() {
-    const data = await fetchSources();
-    if (data) applySources(data);
+    const got = await fetchSources(view);
+    if (got?.latest()) applySources(got.data);
   }
 
+  // 状态和音源都取回来再一起换。先换一半的话，画面上还是单程序采集，这时点「开始广播」交出去的却是整机
   async function refreshAll() {
-    view = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/music`);
+    const next = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/music`);
+    const got = await fetchSources(next);
+    view = next;
     if (view.settings) {
       if (typeof view.settings.volume === "number") vol = view.settings.volume;
-      if (view.settings.mode && !view.broadcast) mode = view.settings.mode;
+      if (view.settings.mode && !view.broadcast && !loaded) mode = view.settings.mode; // 上次用的只在进页面时照着来，之后以这一页选的为准
       const serverEx = view.settings.exclude || "";
       if (!loaded || excludeDraft === excludeBase) excludeDraft = serverEx;
       excludeBase = serverEx;
@@ -870,7 +877,7 @@ export function mount(ctx, shell) {
     }
     if (systemOnly()) mode = "system";
     if (view.broadcast && view.broadcast.mode) mode = view.broadcast.mode;
-    await refreshSources();
+    if (got?.latest()) applySources(got.data);
     if (loaded) renderPage();
   }
 
