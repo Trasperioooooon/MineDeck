@@ -327,21 +327,21 @@ module.exports = {
   "云服务器：空态推广——列表还没读回来、或者读失败时不出（已经登记了云服务器的用户不该看到广告闪一下）": async t => {
     // Codex 12-20 复审：页面先按空列表画一次，列表读得慢时推广卡片会闪出来，读失败时会一直留着
     await t.state({ cloudServers: [{ id: "a1b2c3d4", name: "东京 VPS", method: "url", url: "https://203.0.113.10:27333", rememberPassword: true }] });
-    let release;
+    let release, pending = false;
     const gate = new Promise(r => { release = r; });
     let page = await t.open("#/settings/cloud", { host: true, setup: async p => {
       await promosSetup([{ id: "a", name: "甲云", desc: "甲的介绍", url: "https://example.com/a" }])(p);
-      await p.route("**/api/cloud/servers", async r => { if (r.request().method() === "GET") await gate; return r.continue(); });
+      await p.route("**/api/cloud/servers", async r => { if (r.request().method() === "GET") { pending = true; await gate; } return r.continue(); });
     } });
     await page.waitForSelector(".sc-col");
-    await page.waitForTimeout(800); // 列表还卡着没回来
+    await t.until(() => pending, "列表读取请求已发出，响应仍在等待");
     t.eq(await page.$$eval(".sc-promo-card", els => els.filter(e => e.offsetParent !== null).length), 0, "列表还没读回来时不出推广卡片");
     release();
     await page.waitForSelector(".sc-row");
     t.eq(await page.$$eval(".sc-promo-card", els => els.filter(e => e.offsetParent !== null).length), 0, "读回来有云服务器，推广卡片不出");
 
     // 列表读失败：也不出
-    t.allowErrors = true; // 读失败会在控制台记一条、弹一条提示
+    t.allowStatus(500); // 读失败会在控制台记一条、弹一条提示
     await t.state({ cloudServers: [] });
     page = await t.open("#/settings/cloud", { host: true, setup: async p => {
       await promosSetup([{ id: "a", name: "甲云", desc: "甲的介绍", url: "https://example.com/a" }])(p);
@@ -350,7 +350,7 @@ module.exports = {
         : r.continue());
     } });
     await page.waitForSelector(".sc-col");
-    await page.waitForTimeout(1200);
+    await page.waitForSelector('.k-toast.is-err:has-text("模拟读失败")');
     t.eq(await page.$$eval(".sc-promo-card", els => els.filter(e => e.offsetParent !== null).length), 0, "列表读失败时推广卡片不出");
   },
 

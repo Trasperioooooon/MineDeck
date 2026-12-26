@@ -124,6 +124,7 @@ function formatVlanTip(name) {
  * opts: {
  *   ctx?, mode?: "pick"|"manage", port?: number, proxy?: boolean, local?: boolean,
  *   lanIps?: string[], vlans?: Array<{name,ip}>, frps?: {addr,port,tokenSet}|null,
+ *   frpsTarget?: () => string, // 老隧道单独指定的服务端；未迁移时优先于全局设置
  *   lanBroadcast?: boolean, lanBroadcastHold?: string,
  *   via?: "lan"|"openfrp"|"natfrp", frpsOn?: boolean, remotePort?: string,
  *   portKnown?: boolean,  // 端口是不是真知道（默认是）；只影响「直连」那块，见 st.portKnown
@@ -382,15 +383,17 @@ export function createNetPanel(opts = {}) {
     });
   }
 
+  const frpsHost = () => opts.frpsTarget?.() || st.frps?.addr || "";
+
   function buildFrpsAddrNodes() {
-    const host = st.frps ? st.frps.addr : "";
+    const host = frpsHost();
     const portUnknown = st.proxy && mode === "pick";
     const rPort = st.remotePort.trim() || (portUnknown ? "" : String(st.port));
-    const full = host && rPort ? `${host}:${rPort}` : "";
+    const full = host && rPort ? hostPort(host, rPort) : "";
     const copyBtn = createCopyButton({ text: full, label: "复制", tip: "复制" });
-    copyBtn.disabled = !full;
+    copyBtn.disabled = !full || !remotePortOk(rPort);
     if (host) {
-      const sp = h("span", { class: "np-bigaddr-mono", text: `${host}:${rPort}` });
+      const sp = h("span", { class: "np-bigaddr-mono", text: full || `${hostPort(host, "")}:` });
       setTip(sp, full);
       return [sp, copyBtn];
     }
@@ -543,7 +546,7 @@ export function createNetPanel(opts = {}) {
       ? REMOTE_FRPS_TIP
       : portUnknown
         ? FRPS_PROXY_TIP
-        : !st.frps
+        : !frpsHost()
           ? FRPS_NONE_TIP
           : "";
     const frpsActive = st.frpsOn && !frpsDisabledWhy;
@@ -608,7 +611,7 @@ export function createNetPanel(opts = {}) {
           })()
           : null;
         const el = h("div", { class: "np-fsrv" },
-          h("span", {}, "frps 服务端：", h("span", { class: "mono", text: `${st.frps.addr}:${st.frps.port}` })),
+          h("span", {}, opts.frpsTarget?.() ? "全局 frps 服务端：" : "frps 服务端：", h("span", { class: "mono", text: hostPort(st.frps.addr, st.frps.port) })),
           gearBtn,
         );
         setTip(el, "在「设置 → 内网穿透」中修改");
@@ -616,7 +619,7 @@ export function createNetPanel(opts = {}) {
       })()
       : h("div", { class: "np-fsrv" },
         h("span", { html: icon("info") }),
-        h("span", { text: "尚未配置自建 frps" }),
+        h("span", { text: opts.frpsTarget?.() ? "尚未配置全局 frps 服务端" : "尚未配置自建 frps" }),
         mode === "manage" && typeof opts.onOpenSettings === "function"
           ? (() => {
             const link = h("button", { type: "button", class: "k-link", text: "前往设置" });
@@ -1525,7 +1528,7 @@ export function createNetPanel(opts = {}) {
     const lockFrps = (st.proxy || !st.local) && mode === "pick";
     let tunnel = null;
     if (v === "lan") {
-      if (st.frpsOn && st.frps && !lockFrps) {
+      if (st.frpsOn && frpsHost() && !lockFrps) {
         tunnel = { provider: "custom", remotePort: rPortStr ? Number(rPortStr) : st.port };
       }
     } else if (st.local && st.accounts[v]?.state === "connected") {
@@ -1553,7 +1556,7 @@ export function createNetPanel(opts = {}) {
     const v = effectiveVia();
     if (v === "lan") {
       const lockFrps = (st.proxy || !st.local) && mode === "pick";
-      if (!lockFrps && st.frpsOn && st.frps && !remotePortOk(st.remotePort)) {
+      if (!lockFrps && st.frpsOn && frpsHost() && !remotePortOk(st.remotePort)) {
         return "公网端口需为 1～65535 的整数";
       }
       return "";
@@ -1571,7 +1574,7 @@ export function createNetPanel(opts = {}) {
     const v = effectiveVia();
     if (v === "lan") {
       const lockFrps = (st.proxy || !st.local) && mode === "pick";
-      if (!lockFrps && st.frpsOn && st.frps && !remotePortOk(st.remotePort)) {
+      if (!lockFrps && st.frpsOn && frpsHost() && !remotePortOk(st.remotePort)) {
         st.remoteBad = true;
         if (detailRefs.remoteInp) {
           detailRefs.remoteInp.classList.add("is-bad");

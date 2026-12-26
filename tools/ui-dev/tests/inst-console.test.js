@@ -88,7 +88,7 @@ module.exports = {
     t.ok(paperTabs.some(([id, lbl]) => id === "addons" && lbl === "插件"), "Paper 显示「插件」");
     t.ok(paperTabs.some(([id]) => id === "players"), "Paper 显示「玩家」");
     await page.click('.in-snav .in-tab[data-tab="ext"]');
-    await page.waitForTimeout(80);
+    await page.waitForSelector('.in-snav .in-tab[data-tab="ext"][aria-current="page"]');
     t.eq(await page.locator(".in-snav .in-sub").count(), 0, "Paper 扩展只有游戏内 AI，不展开子页");
 
     // 原版：隐藏 addons
@@ -357,8 +357,10 @@ module.exports = {
     const page = await t.open(instUrl("生存服 · 朋友", "console"));
     await page.waitForSelector(".in-out .in-ln");
     await t.until(async () => page.evaluate(() => {
-      const nodes = document.querySelectorAll(".in-out .in-ln");
-      return nodes.length === 50000 && nodes[nodes.length - 1].textContent.includes("line-50000");
+      // 回放途中只看末行，等它出现再数全量，避免每轮都遍历几万行。
+      const out = document.querySelector(".in-out");
+      const last = out?.lastElementChild;
+      return last?.matches(".in-ln") && last.textContent.includes("line-50000") && out.querySelectorAll(".in-ln").length === 50000;
     }), "5 万行日志应全部渲染到位", 30000);
     const elapsed = Date.now() - t0;
     t.ok(elapsed < 30000, `5 万行回放耗时过长：${elapsed}ms`);
@@ -366,7 +368,7 @@ module.exports = {
     // 开着过滤：只有匹配行可见，且再推一条新匹配行时照样贴底（三.11）
     await page.fill(".in-cs .k-field-in", "BOSS_ALERT");
     await t.until(async () => page.evaluate(() => {
-      const visible = [...document.querySelectorAll(".in-out .in-ln")].filter(el => !el.hidden);
+      const visible = [...document.querySelectorAll(".in-out .in-ln:not([hidden])")];
       return visible.length === 11 && visible.every(el => el.textContent.includes("BOSS_ALERT"));
     }), "过滤后应只显示匹配的 11 行", 10000);
 
@@ -376,7 +378,7 @@ module.exports = {
       },
     });
     await t.until(async () => page.evaluate(() => {
-      const visible = [...document.querySelectorAll(".in-out .in-ln")].filter(el => !el.hidden);
+      const visible = document.querySelectorAll(".in-out .in-ln:not([hidden])");
       const last = visible[visible.length - 1];
       const out = document.querySelector(".in-out");
       const atBottom = Math.abs(out.scrollHeight - out.scrollTop - out.clientHeight) <= 24;
@@ -521,26 +523,30 @@ module.exports = {
       ck: !!el.querySelector(".in-boot-done .ico"),
     }));
     await t.state({ inst: { name: PROXY, status: "starting", uptimeSec: 3 } });
-    let page = await t.open(instUrl(PROXY));
+    let page = await t.open(instUrl(PROXY), { setup: ctx => ctx.clock.install() });
     await page.waitForSelector(".in-boot-steps");
     t.eq(await steps(page), { text: "准备Java·就绪N秒", bold: [], ck: true }, "代理端没有存档这一步");
 
     // 起来以后：上限读得到写「/上限」，读不到（0）只写在线人数
     const online = () => page.$eval(".in-head .in-kv-v.is-ok", el => el.textContent.trim());
     await t.state({ inst: { name: PROXY, status: "running", onlineCount: 2, maxPlayers: 500 } });
+    await page.clock.fastForward(3000);
     await t.until(async () => (await page.locator(".in-head .in-kv-v.is-ok").count()) === 1 && (await online()) === "2/500", "写在线人数和上限", 8000);
     await t.state({ inst: { name: PROXY, maxPlayers: 0 } });
+    await page.clock.fastForward(3000);
     await t.until(async () => (await online()) === "2", "读不到上限时只写在线人数", 8000);
     await t.state({ inst: { name: PROXY, onlineCount: 0 } });
+    await page.clock.fastForward(3000);
     await t.until(async () => (await online()) === "0", "没人在线写 0，不写 0/0", 8000);
     page = await t.open("#/");
     await page.waitForSelector(`.hm-lc[data-inst="${PROXY}"] .hm-stats-v.is-ok`);
     t.eq((await page.textContent(`.hm-lc[data-inst="${PROXY}"] .hm-stats-v.is-ok`)).trim(), "0", "首页大卡一样");
 
-    page = await t.open(instUrl(VAN));
+    page = await t.open(instUrl(VAN), { setup: ctx => ctx.clock.install() });
     await page.waitForSelector(".in-boot-steps");
     t.eq(await steps(page), { text: "准备Java·加载存档·就绪N秒", bold: ["加载存档"], ck: true }, "开始加载存档以后加粗");
     await t.state({ inst: { name: VAN, startStep: "" } });
+    await page.clock.fastForward(3000);
     await t.until(async () => (await steps(page)).bold.length === 0, "还没开始加载存档时不加粗", 8000);
     t.eq((await steps(page)).ck, true, "进了启动中，「准备 Java」就打勾");
   },
@@ -555,10 +561,10 @@ module.exports = {
       },
       holdReq: { method: "GET", path: `/api/instances/${NAME}/console` }, // 按住日志流：远程打开、电脑忙的时候连得慢
     });
-    const page = await t.open(instUrl(NAME, "console"));
+    const page = await t.open(instUrl(NAME, "console"), { setup: ctx => ctx.clock.install() });
     await page.waitForSelector(".in-cin input");
     await t.until(() => (t.mock.state.heldReqs || []).length === 1, "日志流应已按住");
-    await page.waitForTimeout(500); // 比页面判断「历史放完了」的那一小段长得多
+    await page.clock.runFor(500); // 比页面判断「历史放完了」的那一小段长得多
     await t.state({ releaseHold: true });
     await t.until(async () => (await page.textContent(".in-out")).includes("OldGhost joined the game"), "历史到了");
     await page.fill(".in-cin input", "op St");
@@ -566,7 +572,7 @@ module.exports = {
     await page.fill(".in-cin input", "op Ol");
     t.eq(await page.locator(".in-sg .in-si").allTextContents(), [], "晚到的历史不得当成新来的行、把早就离开的 OldGhost 放进补全");
 
-    await page.waitForTimeout(300); // 历史放完、过了那一小段
+    await page.clock.runFor(300); // 历史放完、过了那一小段
     await t.state({ stage4: { consolePush: { [NAME]: "[09:10:00 INFO]: Alex joined the game" } } });
     await t.until(async () => (await page.textContent(".in-out")).includes("Alex joined the game"), "收到新的加入日志");
     await page.fill(".in-cin input", "op Al");
@@ -580,18 +586,25 @@ module.exports = {
       stage4: { diag: { [NAME]: { findings: [{ rule: "crash", severity: "error", title, summary: "启动到一半退出" }], crashed: true, lines: 12 } } },
     });
     await t.state({ stage4: { diag: { [NAME]: { findings: [], crashed: false, lines: 0 } } } });
-    const page = await t.open(instUrl(NAME, "console"));
+    // 控制台画完诊断横幅才去取 cases。等到这一步再检查「没有横幅」。
+    let checkedDiag = false;
+    const page = await t.open(instUrl(NAME, "console"), { setup: async ctx => {
+      await ctx.clock.install();
+      ctx.on("request", r => { if (new URL(r.url()).pathname.endsWith("/cases")) checkedDiag = true; });
+    } });
     await page.waitForSelector(".in-cin.is-off");
-    await page.waitForTimeout(300);
+    await t.until(() => checkedDiag, "已处理第一轮诊断");
     t.eq(await page.locator(".in-dg").count(), 0, "一开始没有报错横幅");
 
     await t.state(crash("缺少前置模组", "2026-12-23T10:00:00+09:00"));
+    await page.clock.fastForward(3000);
     await t.until(async () => (await page.locator(".in-dgt b").allTextContents())[0] === "缺少前置模组", "下一次刷新后出报错横幅", 6000);
 
     // 忽略这一次以后又在别处启动、又马上退出：是新的一次，照样提示
     await page.click(".in-dgx");
     await t.until(async () => (await page.locator(".in-dg").count()) === 0, "忽略以后横幅收起");
     await t.state(crash("端口被占用", "2026-12-23T10:05:00+09:00"));
+    await page.clock.fastForward(3000);
     await t.until(async () => (await page.locator(".in-dgt b").allTextContents())[0] === "端口被占用", "再启动、再退出时换成这一次的结论", 6000);
   },
 
@@ -884,16 +897,14 @@ module.exports = {
 
     // 刷新页面不再出现
     await page.reload();
-    await page.waitForSelector(".in-head");
-    await page.waitForTimeout(200);
+    await page.waitForSelector(".in-head .in-nm");
     t.eq(await page.locator(".in-ntc").count(), 0, "刷新后已关闭的 MCDR 提示不应再出现");
 
     // 切走再重进详情页不再出现
     await page.evaluate(() => { location.hash = "#/"; });
     await page.waitForSelector(".hm-grid, .hm-empty, .hm-page");
     await page.evaluate(h => { location.hash = h; }, instUrl("机械动力整合包", "console"));
-    await page.waitForSelector(".in-head");
-    await page.waitForTimeout(200);
+    await page.waitForSelector(".in-head .in-nm");
     t.eq(await page.locator(".in-ntc").count(), 0, "离开再重进详情页后 MCDR 提示不应再出现");
   },
 

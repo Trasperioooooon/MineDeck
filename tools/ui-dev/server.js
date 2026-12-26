@@ -1737,8 +1737,9 @@ async function asstHandler(state, req, res, p, m, u) {
   if (sub === "stop" && m === "POST") { if (s.busy) s.stop = true; return ok(res, "ok"), true; }
   if (sub === "continue" && m === "POST") {
     const pendingTools = s.items.flatMap(it => (it.tools || []).filter(t => t.status === "pending").map(t => ({ it, t })));
+    const now = S.proposalNow ?? Date.now(); // 测试推进浏览器时钟时，按同一时刻判定到期。
     const allExpired = s.waiting && pendingTools.length > 0 && pendingTools.every(({ t }) =>
-      t.proposal && t.proposal.kind !== "read" && t.proposal.kind !== "guide" && Date.parse(t.proposal.expires) <= Date.now());
+      t.proposal && t.proposal.kind !== "read" && t.proposal.kind !== "guide" && Date.parse(t.proposal.expires) <= now);
     if (s.busy || (!s.needReply && !allExpired)) return err(res, 409, "没有要继续的回复"), true;
     if (allExpired) {
       for (const { it, t } of pendingTools) {
@@ -2686,7 +2687,7 @@ const SNAPS = ["26.3-snapshot-2", "26.3-snapshot-1", "26.2-rc1"];
 //   单人存档、资源包各给一条提醒；难度和默认模式跟服务器不一样时给设置建议；服务器没停时 mustStop。
 // 任务（kind "world"）按查询次数往前走：导入查到第 5 次结束（前两次在「复制地图到暂存区」，这时取消才有用），换回旧地图第 3 次结束。
 // 没结束的任务在世界状态里（task：编号、种类、能不能取消、不能的原因，同 worldimport.TaskOf；查世界状态不让任务往前走）。
-// /__mock/state 的 world：{ reset: true 回到初始数据, quick: true 任务第 2 次查询就结束, free: 目标盘剩下多少字节,
+// /__mock/state 的 world：{ reset: true 回到初始数据, quick: true 任务第 2 次查询就结束, holdCopy: true 让导入留在可取消的复制阶段, free: 目标盘剩下多少字节,
 //   foreignTask: { inst, kind } 造一个别的设备发起的任务（import 或 restore；这台设备取消不了它）,
 //   scanFail / planFail / importFail: 这一步直接报这句错, taskFail: 任务最后以这句话失败, dropPlans: true 存着的计划全部作废（同过期）,
 //   createFail: 新建服务器的请求在收下计划以后报这句错（同重名：计划放回去，改好还能用同一份）,
@@ -2722,7 +2723,7 @@ function newWorldState() {
 function worldMockState(state, b) {
   if (b.reset) state.world = newWorldState();
   const w = state.world;
-  for (const k of ["quick", "free", "scanFail", "planFail", "importFail", "taskFail", "createFail"]) if (k in b) w[k] = b[k];
+  for (const k of ["quick", "holdCopy", "free", "scanFail", "planFail", "importFail", "taskFail", "createFail"]) if (k in b) w[k] = b[k];
   if (b.dropPlans) w.plans = {}; // 存着的计划全部作废（同计划过期）
   for (const [name, patch] of Object.entries(b.inst || {})) Object.assign(worldInst(state, name), patch);
   if (b.foreignTask) { // 别的设备发起的：照着导入、换回那两处建任务，只是带上 foreign
@@ -2890,8 +2891,10 @@ function worldTask(state, id) {
   if (!t) return null;
   const isImport = t.kind === "import", names = isImport ? WORLD_IMPORT_STEPS : WORLD_RESTORE_STEPS;
   const iw = worldInst(state, t.inst), inst = state.instances.find(x => x.name === t.inst);
-  if (!t.ended) {
-    t.q++;
+  // 可将进度停在最后一次可取消的查询。已接受的取消要按当前步骤结束，不能先推进到停服再判定。
+  const holding = isImport && w.holdCopy && t.q >= 2 && !t.cancelled;
+  if (!t.ended && !holding) {
+    if (!t.cancelled) t.q++;
     // 导入：第 1、2 次查询在「复制地图到暂存区」（下标 1），第 3 次停服，第 4 次换地图，第 5 次结束；quick 时第 2 次就结束
     const last = w.quick ? 2 : isImport ? 5 : 3;
     t.step = isImport ? (t.q <= 2 ? 1 : Math.min(t.q - 1, 3)) : Math.min(t.q - 1, 2);
@@ -4537,15 +4540,13 @@ function tunnelRules(n) {
   if (n.provider === "custom") {
     n.platformName = ""; n.nodeId = 0; n.nodeName = ""; // 平台上的名字和节点只有樱花、OpenFrp 有
     n.serverAddr = String(n.serverAddr || "").trim().replace(/^[[\]]+|[[\]]+$/g, "");
-    if (!n.serverAddr && !(+n.serverPort > 0)) {
-      n.serverPort = 0;
-      if (!(+n.remotePort > 0 && +n.remotePort <= 65535)) return "自定义 frps 需填写服务器地址、端口与公网远程端口";
-      if (!(+n.localPort > 0)) return "请填写本地端口（MC 服务器端口）";
-    } else {
-      if (!n.serverAddr || !(+n.serverPort > 0) || !(+n.remotePort > 0)) return "自定义 frps 需填写服务器地址、端口与公网远程端口";
-      if (!isIP(n.serverAddr) && !([...n.serverAddr].length <= 253 && TUNNEL_HOSTNAME.test(n.serverAddr))) return "frps 地址只能填域名或 IP，比如 frp.example.com，不要带 http:// 和端口";
-      if (!(+n.localPort > 0)) return "请填写本地端口（MC 服务器端口）";
-    }
+    const global = !n.serverAddr && +(n.serverPort ?? 0) === 0;
+    const validPort = p => Number.isInteger(+p) && +p >= 1 && +p <= 65535;
+    if (!global && (!n.serverAddr || !validPort(n.serverPort))) return "自定义 frps 需填写服务器地址、端口与公网远程端口";
+    if (!validPort(n.remotePort)) return "公网端口需在 1–65535 之间";
+    if (!validPort(n.localPort)) return "本地端口需在 1–65535 之间";
+    if (global) n.serverPort = 0;
+    else if (!isIP(n.serverAddr) && !([...n.serverAddr].length <= 253 && TUNNEL_HOSTNAME.test(n.serverAddr))) return "frps 地址只能填域名或 IP，比如 frp.example.com，不要带 http:// 和端口";
   } else if (n.provider === "openfrp" || n.provider === "natfrp") {
     n.serverAddr = ""; n.serverPort = 0; n.remotePort = 0; n.localPort = 0;
   } else {
@@ -5740,8 +5741,7 @@ function handler(state, ui, portOf) {
         if (t.running) return err(res, 400, "隧道已在运行");
         if (t.startError) { t.lastError = "启动失败：" + t.startError; return err(res, 400, t.startError); }
         t.running = true; t.lastError = ""; t.online = false; // 上次的 publicAddr 留着（同真后端），这次还没连上
-        // 自建 frps（用全局设置里的服务端）连上以后，公网地址是「frps 地址:公网端口」（同 tunnel.handleLine）
-        if (t.provider === "custom" && !t.serverAddr && !+t.serverPort && sfFrpsAddr(state) && +t.remotePort) t.nextAddr = `${sfFrpsAddr(state)}:${+t.remotePort}`;
+        if (t.provider === "custom") t.nextAddr = sfFrpsPublicAddr(state, t);
         if (t.nextAddr) tunnelTimers.set(t, setTimeout(() => {
           if (!t.running) return;
           const old = t.publicAddr;
@@ -6182,12 +6182,19 @@ function backupsOf(i) {
 function start({ port = 0, ui = UI_DEFAULT } = {}) {
   ui = path.resolve(ui);
   const state = newState(ui);
-  const server = http.createServer(handler(state, ui, () => server.address().port));
+  const handle = handler(state, ui, () => server.address().port);
+  let writes = 0;
+  const server = http.createServer((req, res) => {
+    // 测试运行器只有在打开页面期间没发过写请求时，才能恢复本机静态文件的瞬时加载故障。
+    if (req.method !== "GET" && req.method !== "HEAD") writes++;
+    return handle(req, res);
+  });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
       const p = server.address().port;
-      resolve({ port: p, url: `http://127.0.0.1:${p}/`, state, close: () => new Promise(r => { server.closeAllConnections(); server.close(r); }) });
+      resolve({ port: p, url: `http://127.0.0.1:${p}/`, state, get writes() { return writes; },
+        close: () => new Promise(r => { server.closeAllConnections(); server.close(r); }) });
     });
   });
 }
@@ -9090,6 +9097,12 @@ function sfTunnels(state, name) {
   return { game, voice, others };
 }
 const sfFrpsAddr = state => String(stage3PublicCfg(state, publicCfg(state)).frpsAddr || "").trim();
+// 同 tunnel.handleLineMasked，未迁移的独立隧道仍用自己的服务端，IPv6 加方括号。
+function sfFrpsPublicAddr(state, t) {
+  const host = t.serverAddr || sfFrpsAddr(state);
+  if (!host || !+t.remotePort) return "";
+  return `${isIP(host) === 6 ? "[" + host + "]" : host}:${+t.remotePort}`;
+}
 // 同 catalog.voiceBlock：[原因, 状态码]
 function sfBlock(state, i, local, game, voice) {
   const [cap, why] = sfCapable(i);
@@ -9197,7 +9210,7 @@ function sfApply(state, i, key, x, t) {
     const running = !game.autoStart || i.status !== "stopped";
     const id = "t-voice-" + (++sfState(state).seq);
     if (prov === "custom") {
-      const addr = `${sfFrpsAddr(state)}:${game.remotePort}`;
+      const addr = sfFrpsPublicAddr(state, game);
       state.tunnels.push({ id, name: `${game.name}-voice`.slice(0, 30), provider: "custom", running, online: running, boundInstance: i.name, autoStart: !!game.autoStart,
         publicAddr: addr, purpose: "voice", proto: "udp", remotePort: +game.remotePort, localPort: port, lastError: "", hasCredential: false });
       t.log.push(`已新建自建 frps 语音隧道「${game.name}-voice」（UDP，公网端口 ${game.remotePort}）`);

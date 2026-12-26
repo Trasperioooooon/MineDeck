@@ -390,8 +390,8 @@ func (c *cat) appOps() {
 				}
 				newPassHash = string(h)
 			}
-			// 读-改-写在 UpdateConfig 的锁内一次完成，避免并发保存互相丢字段
-			if _, err := app.UpdateConfig(func(c *app.Config) error {
+			// 读、改、写在同一把配置锁内完成，避免并发保存互相丢字段。
+			mutate := func(c *app.Config) error {
 				if body.Source != nil {
 					c.Source = *body.Source
 				}
@@ -500,23 +500,29 @@ func (c *cat) appOps() {
 					c.PublicHost = publicHost
 				}
 				return nil
-			}); err != nil {
+			}
+			if touchFrps {
+				// 空白令牌沿用原值，只有显式清除才写空串。
+				var token *string
+				if body.FrpsTokenClear != nil && *body.FrpsTokenClear {
+					token = new(string)
+				} else if body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
+					token = body.FrpsToken
+				}
+				_, err = app.UpdateConfigWithFrpsToken(mutate, token)
+				if errors.Is(err, app.ErrConfigWrite) || errors.Is(err, app.ErrFrpsTokenWrite) {
+					return nil, ops.Wrap(500, err)
+				}
+			} else {
+				_, err = app.UpdateConfig(mutate)
+			}
+			if err != nil {
 				return nil, err
 			}
 			// CurseForge API Key 存在 secrets.json（不落 config.json），和开机自启一样放在配置保存成功之后再写
 			if body.CFApiKey != nil {
 				if err := app.SetCFKey(*body.CFApiKey); err != nil {
 					return nil, ops.Errorf(500, "保存 CurseForge API Key 失败: %w", err)
-				}
-			}
-			// 全局自建 frps 认证令牌存在 secrets.json（frps.token）：空串表示不改，frpsTokenClear=true 清除
-			if body.FrpsTokenClear != nil && *body.FrpsTokenClear {
-				if err := app.SetFrpsToken(""); err != nil {
-					return nil, ops.Errorf(500, "清除 frps 认证令牌失败: %w", err)
-				}
-			} else if body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
-				if err := app.SetFrpsToken(*body.FrpsToken); err != nil {
-					return nil, ops.Errorf(500, "保存 frps 认证令牌失败: %w", err)
 				}
 			}
 			// 开机自启是注册表副作用（不落 config.json）：放在所有校验与配置保存成功之后再执行，
