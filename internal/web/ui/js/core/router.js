@@ -505,6 +505,36 @@ function load(route) {
 
 // ---------- 对外 ----------
 
+let refreshWatched = false;
+/**
+ * 接刷新键。窗口版里浏览器自带的刷新键关掉了，主路由要等程序信息到了、引导走完才起来，在那以前也得能刷新，
+ * 所以 main.js 一开始就调；start 里再调一次不重复接。
+ */
+export function watchRefresh() {
+  if (refreshWatched) return;
+  refreshWatched = true;
+  // 刷新（F5、Ctrl+R；带 Alt 的不算）以前也问，本页的和本页以外的（elsewhere）都算。按住不放的连发、正在问或正在存、正在换页时再按，只拦下、不再问。
+  // 关窗口在窗口版里由宿主先问页面（共用件那一批接，用 confirmLeave），局域网的浏览器里靠 beforeunload 兜底
+  addEventListener("keydown", e => {
+    if (!(e.key === "F5" || ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R"))) || e.altKey) return;
+    const far = opts && opts.elsewhere;
+    const held = !!leaving || busy || !!(far && far.asking());
+    if (!held && !(far && far.held()) && !(cur && heldUp(cur.life))) {
+      // 没什么要问的。浏览器里照常由浏览器刷新。窗口版里宿主关掉了浏览器自带的功能键（cmd/minedeck/webviewstatusbar_windows.go 的
+      // AreBrowserAcceleratorKeysEnabled），按了不会自己刷新，由这里刷；按键一并拦下，哪怕宿主那一项没关成也只刷这一次。连发不重复刷
+      if (env.isWindow) {
+        e.preventDefault();
+        if (!e.repeat) location.reload();
+      }
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    if (held || e.repeat) return;
+    (far ? far.confirm() : confirmLeave()).then(ok => { if (ok) { bypass = true; location.reload(); } });
+  }, true);
+}
+
 /**
  * 启动路由，main.js 调一次。o：
  *   el        页面容器（每装一页在里面放一个 .pg）
@@ -539,26 +569,7 @@ export function start(o) {
     e.preventDefault();
     request(a.getAttribute("href"), "push");
   });
-  // 刷新（F5、Ctrl+R；带 Alt 的不算）以前也问，本页的和本页以外的（elsewhere）都算。按住不放的连发、正在问或正在存、正在换页时再按，只拦下、不再问。
-  // 关窗口在窗口版里由宿主先问页面（共用件那一批接，用 confirmLeave），局域网的浏览器里靠 beforeunload 兜底
-  addEventListener("keydown", e => {
-    if (!(e.key === "F5" || ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R"))) || e.altKey) return;
-    const far = opts.elsewhere;
-    const held = !!leaving || busy || !!(far && far.asking());
-    if (!held && !(far && far.held()) && !(cur && heldUp(cur.life))) {
-      // 没什么要问的。浏览器里照常由浏览器刷新。窗口版里宿主关掉了浏览器自带的功能键（cmd/minedeck/webviewstatusbar_windows.go 的
-      // AreBrowserAcceleratorKeysEnabled），按了不会自己刷新，由这里刷；按键一并拦下，哪怕宿主那一项没关成也只刷这一次。连发不重复刷
-      if (env.isWindow) {
-        e.preventDefault();
-        if (!e.repeat) location.reload();
-      }
-      return;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    if (held || e.repeat) return;
-    (far ? far.confirm() : confirmLeave()).then(ok => { if (ok) { bypass = true; location.reload(); } });
-  }, true);
+  watchRefresh();
   if (!env.isWindow) {
     addEventListener("beforeunload", e => {
       if (bypass || !cur || !heldUp(cur.life)) return;

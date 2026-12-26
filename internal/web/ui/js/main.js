@@ -104,6 +104,7 @@ mountTitlebar(document.getElementById("titlebar"), {
 // 启动画面（窗口版冷启动）：先挂上第一帧（--bg 底色和第一行方块）再调 host.ready()，避免窗口现身时先闪空页面
 mountSplash(document.getElementById("splash"), { pages });
 host.ready(); // 冷启动：画出两帧再叫窗口现身，不等后端的数据
+router.watchRefresh(); // 排在启动画面后面：它盖着的时候按键只用来跳过
 host.reportHeld(false); // 刚加载，没有离开就会中断的事：刷新以前还没传完的不能一直算着
 host.watchUnsaved(router.unsaved); // 装在外层的框里时，外层收起框以前要知道这里有没有没保存的修改
 

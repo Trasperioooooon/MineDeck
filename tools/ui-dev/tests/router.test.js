@@ -757,6 +757,36 @@ module.exports = {
     t.eq(await page.evaluate(() => window.__stay), true, "浏览器里页面自己不刷新");
   },
 
+  "主路由还没起来的时候刷新键也能用（窗口版里浏览器自带的关掉了）：程序信息迟迟不回、引导里的两页都刷得动；从引导进了首页，按一次只刷一次": async t => {
+    const DF = ["D:\\MineDeck\\runtimes\\frpc", "D:\\MineDeck\\cache\\frpc", "D:\\MineDeck\\MineDeck.exe"];
+    const reloads = async (page, key, sel, what) => {
+      let loads = 0;
+      const on = () => { loads++; };
+      page.on("load", on);
+      await page.keyboard.press(key);
+      await t.until(() => loads > 0, `${what}：${key} 刷新`);
+      await page.waitForSelector(sel, { state: "attached" });
+      await page.waitForTimeout(500);
+      page.off("load", on);
+      t.eq(loads, 1, `${what}：${key} 只刷一次`);
+    };
+    let page = await t.open("#/", { host: true, setup: ctx => ctx.route("**/api/app", () => { /* 一直不回 */ }) });
+    await reloads(page, "F5", "#pages", "程序信息没回来");
+    await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
+    page = await t.open("#/", { host: true, defender: DF });
+    await page.waitForSelector(".wl-agree");
+    for (const key of ["F5", "Control+r"]) await reloads(page, key, ".wl-agree", "协议那一页");
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector('[data-wl="skip"]:not(.is-off)');
+    await reloads(page, "F5", '[data-wl="skip"]:not(.is-off)', "排除项那一页");
+    await page.click('[data-wl="skip"]');
+    await page.waitForSelector("#dock:not([hidden])");
+    await page.waitForSelector("#pages > .pg");
+    await page.waitForTimeout(500);
+    for (const key of ["F5", "Control+r"]) await reloads(page, key, "#pages > .pg", "从引导进了首页");
+  },
+
   "刷新键也看本页以外的（elsewhere）：有就照它问，问着时再按只拦下；答留下不刷新，答离开再问本页的，都过了才刷新；只有本页有事也由它问；换页不看它": async t => {
     const page = await harness(t, "#/a", ctx => ctx.addInitScript(() => { window.__far = true; }));
     const press = key => page.evaluate(k => document.body.dispatchEvent(new KeyboardEvent("keydown", { ...k, bubbles: true, cancelable: true })), key); // 没拦回 true
