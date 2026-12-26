@@ -482,6 +482,15 @@ func UpdateConfig(mutate func(*Config) error) (Config, error) {
 // UpdateConfigStrict 与 UpdateConfig 逻辑一致，但在落盘失败时保持原内存配置不变并返回错误，
 // 供 CLI 子命令（setup / passwd / config）与本机管理套接字接口准确报告磁盘满或权限故障。
 func UpdateConfigStrict(mutate func(*Config) error) (Config, error) {
+	return UpdateConfigWithFrpsToken(mutate, nil)
+}
+
+// ErrFrpsTokenWrite 标识全局 frps 令牌保存或清除失败。
+var ErrFrpsTokenWrite = errors.New("保存 frps 认证令牌失败")
+
+// UpdateConfigWithFrpsToken 按 UpdateConfigStrict 保存设置，同时更新全局 frps 令牌。
+// token 为 nil 表示不改，指向空串表示清除。两份文件写完才对启动中的隧道公开新配置。
+func UpdateConfigWithFrpsToken(mutate func(*Config) error, token *string) (Config, error) {
 	cfgMu.Lock()
 	defer cfgMu.Unlock()
 	prev := cfg
@@ -494,6 +503,16 @@ func UpdateConfigStrict(mutate func(*Config) error) (Config, error) {
 	}
 	if err := saveConfigLocked(c); err != nil {
 		return prev, err
+	}
+	if token != nil {
+		if err := SetFrpsToken(*token); err != nil {
+			// secrets.json 写失败时原令牌仍在。持锁恢复 config.json，避免覆盖并发保存的其他设置。
+			writeErr := fmt.Errorf("%w：%w", ErrFrpsTokenWrite, err)
+			if rollbackErr := saveConfigLocked(prev); rollbackErr != nil {
+				return prev, fmt.Errorf("%w。恢复原配置失败，请在重启前重新保存：%w", writeErr, rollbackErr)
+			}
+			return prev, writeErr
+		}
 	}
 	cfg = c
 	return c, nil
@@ -648,6 +667,14 @@ func FrpsToken() string {
 // ReadFrpsToken 启动隧道时现读全局令牌，区分没有设置、主密钥文件不可用和令牌解不开。
 func ReadFrpsToken() (string, error) {
 	return Secrets().Get(frpsTokenName)
+}
+
+// ReadFrpsSettings 在同一把读锁下取得启动参数，避免保存操作插在取服务端和取令牌之间。
+func ReadFrpsSettings() (addr string, port int, token string, err error) {
+	cfgMu.RLock()
+	defer cfgMu.RUnlock()
+	token, err = ReadFrpsToken()
+	return cfg.FrpsAddr, cfg.FrpsPort, token, err
 }
 
 // FrpsTokenState 返回全局自建 frps 的认证令牌是否已设置，以及是否解不开（换了电脑或 Windows 用户）。
