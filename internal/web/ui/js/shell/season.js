@@ -1,5 +1,5 @@
-// 节日飘雪的接入：什么时候下、在哪一页下、什么时候停，都在这里定。
-// 画的部分在 shell/snow.js 和 lib/snow-field.js，到用的时候才 import()；日子不到、关掉以后、不是窗口版时，这两份不加载，这里也什么都不做。
+// 节日飘雪的接入：什么时候下、在哪一页下、什么时候停，都在这里定。日子到了、是窗口版，main.js 才加载这一份。
+// 画的部分在 shell/snow.js 和 lib/snow-field.js，到了首页、没关掉才 import()。用户关掉以后画的部分全部收掉，这里只留着开关。
 //
 // - 只在窗口版里下。浏览器和手机上不下：手机耗电，局域网的浏览器里标题栏没有地方放开关。
 // - 日子：12 月 24 日到 1 月 3 日（含），由宿主按本机的日期在建窗口时算一次、告诉页面（core/host.js 的 season()，
@@ -12,9 +12,9 @@
 // 哪些元素积雪由页面自己打 data-snow 标记（见 shell/snow.js 开头）。底部胶囊和窗口三键是外壳的东西，由这里在下雪期间打上标记。
 
 import { h } from "../core/dom.js";
-import { env } from "../core/env.js";
 import * as host from "../core/host.js";
 import { current, loadStyles } from "../core/router.js";
+import { setTip } from "../kit/tip.js";
 import { icon } from "../lib/icons.js";
 
 const KEY = "amh_snow";
@@ -22,14 +22,13 @@ const pref = () => { try { return localStorage.getItem(KEY) || ""; } catch { ret
 const save = v => { try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch { /* 存不了就只管这一次 */ } };
 
 /**
- * 装上节日飘雪（窗口版、日子到了才有动作）。
+ * 装上节日飘雪。
  * @param {object} o
  * @param {HTMLElement} o.titlebar 标题栏，开关放在里面
  * @param {HTMLElement} o.dock 底部胶囊，下雪期间顶边积雪
  * @param {HTMLElement} o.pages 页面容器，看它知道什么时候换页
  */
 export function mountSeason({ titlebar, dock, pages }) {
-  if (!env.isWindow) return;
   if (host.season() !== "snow") return;
 
   let wanted = pref() !== "off"; // 用户要不要下
@@ -40,7 +39,7 @@ export function mountSeason({ titlebar, dock, pages }) {
   const btn = h("button", { type: "button", class: "k-btn-ico tb-snow", "aria-label": "飘雪", "data-snow-shade": "" });
   const paintBtn = () => {
     btn.setAttribute("aria-pressed", String(wanted));
-    btn.dataset.tip = wanted ? "关闭飘雪" : "开启飘雪";
+    setTip(btn, wanted ? "关闭飘雪" : "开启飘雪"); // 用键盘按的时候提示可能正显示着，跟着换
     btn.innerHTML = icon(wanted ? "snow" : "snowOff");
   };
 

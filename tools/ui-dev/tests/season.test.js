@@ -23,9 +23,9 @@ const look = page => page.evaluate(() => {
     pref: localStorage.getItem("amh_snow"),
   };
 });
-// 这一次打开页面以来请求过哪些和下雪有关的文件
+// 这一次打开页面以来请求过哪些和下雪有关的文件（接入的、画的两份、样式）
 const fetched = page => page.evaluate(() => performance.getEntriesByType("resource")
-  .map(e => new URL(e.name).pathname).filter(p => /\/(shell\/snow|lib\/snow-field)\.js$|\/parts\/snow\.css$/.test(p)).sort());
+  .map(e => new URL(e.name).pathname).filter(p => /\/(shell\/season|shell\/snow|lib\/snow-field)\.js$|\/parts\/snow\.css$/.test(p)).sort());
 const shot = page => page.evaluate(() => Array.from(document.querySelectorAll(".fx-snow canvas"), c => c.toDataURL()).join());
 // 画面还在不在变：隔一会儿取两次比
 async function moving(page) {
@@ -61,7 +61,7 @@ module.exports = {
     const page = await open(t, { setup: SNOWING });
     await t.until(async () => (await look(page)).canvases === 2, "两张画布出现", 6000);
     t.eq(await look(page), { btn: ["true", "关闭飘雪"], layers: ["back", "front"], canvases: 2, dock: true, keys: true, pref: null }, "开着的样子");
-    t.eq(await fetched(page), ["/js/lib/snow-field.js", "/js/shell/snow.js", "/styles/parts/snow.css"], "到这时才请求下雪的三份文件");
+    t.eq(await fetched(page), ["/js/lib/snow-field.js", "/js/shell/season.js", "/js/shell/snow.js", "/styles/parts/snow.css"], "到这时才请求下雪的几份文件");
     t.eq(await page.evaluate(() => {
       const back = document.querySelector(".fx-snow-back"), front = document.querySelector(".fx-snow-front");
       return [document.body.firstElementChild === back, getComputedStyle(front).zIndex, getComputedStyle(back).pointerEvents, getComputedStyle(front).pointerEvents,
@@ -76,7 +76,7 @@ module.exports = {
     await page.reload();
     await page.waitForSelector(".tb-snow");
     await page.waitForTimeout(400);
-    t.eq([await look(page), await fetched(page)], [{ btn: ["false", "开启飘雪"], layers: [], canvases: 0, dock: false, keys: false, pref: "off" }, ["/styles/parts/snow.css"]], "刷新以后还是关着，只取了开关的样式");
+    t.eq([await look(page), await fetched(page)], [{ btn: ["false", "开启飘雪"], layers: [], canvases: 0, dock: false, keys: false, pref: "off" }, ["/js/shell/season.js", "/styles/parts/snow.css"]], "刷新以后还是关着，画的那两份没有取");
     // 再点打开
     await page.click(".tb-snow");
     await t.until(async () => (await look(page)).canvases === 2, "再点：又下了", 6000);
@@ -134,9 +134,29 @@ module.exports = {
     const page = await t.open("#/settings/about", { host: true, setup: SNOWING });
     await page.waitForSelector(".tb-snow");
     await page.waitForTimeout(400);
-    t.eq([(await look(page)).layers, await fetched(page)], [[], ["/styles/parts/snow.css"]], "设置页：有开关，没有层，没取脚本");
+    t.eq([(await look(page)).layers, await fetched(page)], [[], ["/js/shell/season.js", "/styles/parts/snow.css"]], "设置页：有开关，没有层，没取画的那两份");
     await page.evaluate(() => { location.hash = "#/"; });
     await t.until(async () => (await look(page)).canvases === 2, "到首页：下起来", 6000);
+  },
+
+  "接入的脚本迟迟不来也不挡首页，来了照样下起来": async t => {
+    let come;
+    const gate = new Promise(r => { come = r; });
+    const page = await open(t, { setup: async ctx => { await SNOWING(ctx); await ctx.route("**/js/shell/season.js", async r => { await gate; await r.continue(); }); } });
+    t.eq((await look(page)).btn, null, "首页已经起来，还没有开关");
+    come();
+    await t.until(async () => (await look(page)).canvases === 2, "来了：下起来", 6000);
+  },
+
+  "用键盘开关的时候，正显示着的悬停提示跟着换": async t => {
+    const page = await open(t, { setup: SNOWING });
+    await page.waitForSelector(".tb-snow");
+    await page.focus(".tb-snow");
+    await page.hover(".tb-snow");
+    const tip = () => page.evaluate(() => document.querySelector(".k-tip.is-on")?.textContent || "");
+    await t.until(async () => (await tip()) === "关闭飘雪", "提示出来");
+    await page.keyboard.press("Space");
+    await t.until(async () => (await tip()) === "开启飘雪", "关掉以后提示跟着换");
   },
 
   "窗口不在前台时停下、画面留着，回到前台接着下": async t => {
