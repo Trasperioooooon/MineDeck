@@ -135,8 +135,9 @@ export function mount(ctx) {
   return { update(p, o) { s.updates.push(p.x + (o.again ? "!" : "")); show(p.x); if (s.onUpdate) s.onUpdate(ctx); } };
 }`;
 
-async function harness(t, hash, extraSetup) {
+async function harness(t, hash, extraSetup, o = {}) {
   const page = await t.open(hash, {
+    ...o,
     path: "/router-harness.html",
     setup: async ctx => {
       await ctx.route("**/router-harness.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
@@ -729,6 +730,31 @@ module.exports = {
     await Promise.all([page.waitForNavigation(), page.keyboard.press("Control+r")]);
     await page.waitForFunction(() => window.T && window.T.pages.a);
     t.eq(await page.evaluate(() => window.__stay2 === undefined), true, "选「保存」且成功应真的刷新");
+  },
+
+  "窗口版里刷新键由页面自己刷新（宿主关掉了浏览器自带的功能键）：没什么要问时拦下按键并刷新，连发只拦下不重复刷，带 Alt 的不管；浏览器里照旧不拦": async t => {
+    const press = (page, key) => page.evaluate(k => document.body.dispatchEvent(new KeyboardEvent("keydown", { ...k, bubbles: true, cancelable: true })), key); // 没拦回 true
+    let page = await harness(t, "#/a", null, { host: true });
+    await page.evaluate(() => { window.__stay = true; });
+    t.eq([await press(page, { key: "F5", altKey: true }), await press(page, { key: "r", ctrlKey: true, altKey: true }), await press(page, { key: "F5", repeat: true })], [true, true, false], "带 Alt 的不管；连发拦下");
+    await page.waitForTimeout(150);
+    t.eq(await page.evaluate(() => window.__stay), true, "连发和带 Alt 的都没有刷新");
+    for (const key of ["F5", "Control+r"]) {
+      await page.evaluate(() => { window.__stay = true; });
+      await Promise.all([page.waitForNavigation(), page.keyboard.press(key)]);
+      await page.waitForFunction(() => window.T && window.T.current());
+      t.eq(await page.evaluate(() => window.__stay === undefined), true, `${key}：页面刷新了`);
+    }
+    // 刷新键被拦下（没有交给浏览器）：宿主那一项万一没关成，也不会刷两次
+    await page.evaluate(() => { window.__stay = true; });
+    const [passed] = await Promise.all([press(page, { key: "F5" }).catch(() => false), page.waitForNavigation()]);
+    t.eq(passed, false, "窗口版：按键拦下");
+    // 浏览器里（没有宿主）：不拦，由浏览器自己刷新
+    page = await harness(t, "#/a");
+    await page.evaluate(() => { window.__stay = true; });
+    t.eq([await press(page, { key: "F5" }), await press(page, { key: "r", ctrlKey: true })], [true, true], "浏览器里不拦");
+    await page.waitForTimeout(150);
+    t.eq(await page.evaluate(() => window.__stay), true, "浏览器里页面自己不刷新");
   },
 
   "刷新键也看本页以外的（elsewhere）：有就照它问，问着时再按只拦下；答留下不刷新，答离开再问本页的，都过了才刷新；只有本页有事也由它问；换页不看它": async t => {

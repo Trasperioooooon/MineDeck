@@ -2,7 +2,7 @@
 
 package main
 
-// 宿主在打开页面之前改 WebView2 的三项设置（ICoreWebView2Settings），都是关掉，见 applyHostSettings：
+// 宿主在打开页面之前改 WebView2 的五项设置（ICoreWebView2Settings），都是关掉，见 applyHostSettings：
 //   - IsStatusBarEnabled（默认 TRUE）：鼠标停在链接上时，WebView2 会在窗口左下角冒出一条网址（它的「状态栏」）。
 //     MineDeck 是一个程序窗口，不是浏览器：这条网址对用户没有用，还会盖住界面左下角。
 //   - IsZoomControlEnabled（默认 TRUE）：用户用 Ctrl+加号、Ctrl+减号、Ctrl+滚轮改页面缩放。作者 2026-11-30 定窗口版关掉：
@@ -11,15 +11,25 @@ package main
 //   - IsPinchZoomEnabled（ICoreWebView2Settings5，1.0.902.49 起有，默认 TRUE）：触摸屏、精确式触摸板上双指捏合放大页面。
 //     它是另一种缩放（页面比例，画完以后再放大、裁掉视口外的部分，不改排版），和 IsZoomControlEnabled、ZoomFactor 互不相干，
 //     关了上面那项它照样能捏。作者 2026-11-30 定一起关掉，理由同上。
+//   - AreBrowserAcceleratorKeysEnabled（ICoreWebView2Settings3，1.0.864.35 起有，默认 TRUE）：浏览器自带的功能键。
+//     开着的时候，在窗口里按 Ctrl+F 会弹出浏览器的查找条，Ctrl+P 进打印，F3、前进后退键也都按浏览器的意思走，
+//     和程序自己的按键打架。作者 2026-12-26 定窗口版关掉。关掉以后失效的是查找、打印、刷新、缩放、开发者工具、前进后退这一类；
+//     Home、End、翻页和 Ctrl+X、Ctrl+C、Ctrl+V、Ctrl+A、Ctrl+Z 这些移动和编辑的键不受影响，按键也照样送到页面。
+//     F5 和 Ctrl+R 跟着失效，改由页面自己刷新（ui/js/core/router.js 里接刷新键的那一段）。
+//   - IsSwipeNavigationEnabled（ICoreWebView2Settings6，1.0.992.28 起有，默认 TRUE）：触摸屏上左右滑动前进后退。
+//     程序窗口不是浏览器，和上一项一起关掉。
 //
 // 出处是微软的文档 https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/icorewebview2settings ：
 // 几项的默认值；IsZoomControlEnabled 关掉以后用户不能用 Ctrl++、Ctrl+-、Ctrl+鼠标滚轮缩放，缩放由 ZoomFactor 接口设；
 // 在 NavigationStarting 之后改的设置要到下一次顶层导航才生效，所以要在 Navigate 之前调。捏合那一项见
 // https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/icorewebview2settings5 ，同样是关了以后下一次导航起生效。
+// 浏览器功能键那一项见 https://learn.microsoft.com/microsoft-edge/webview2/reference/win32/icorewebview2settings3
+// （哪些键失效、哪些不受影响、默认值），滑动前进后退见 …/icorewebview2settings6（默认值，关了以后下一次导航起生效）。
 //
 // go-webview2 把这个设置对象封装成 edge.ICoreWebViewSettings，用导出的 (*edge.Chromium).GetSettings 取得，
-// 上面有导出的 PutIsStatusBarEnabled、PutIsZoomControlEnabled、PutIsPinchZoomEnabled。库把 ICoreWebView2Settings 到
-// ICoreWebView2Settings9 当成一张接在一起的虚函数表（各版本的接口一个接一个往后加格子），捏合那一项也按这张表调。
+// 上面有导出的 PutIsStatusBarEnabled、PutIsZoomControlEnabled、PutIsPinchZoomEnabled、PutAreBrowserAcceleratorKeysEnabled、
+// PutIsSwipeNavigationEnabled。库把 ICoreWebView2Settings 到 ICoreWebView2Settings9 当成一张接在一起的虚函数表
+// （各版本的接口一个接一个往后加格子），基础接口以外的几项也按这张表调。
 // 运行时太旧时表里没有这几格，调到就是访问违例、整个程序崩掉（recover 兜不住），所以基础接口以外的项先查装着的运行时版本
 // （go-webview2 的 webviewloader.GetInstalledVersion、CompareBrowserVersions），够新才动（boolSetting.minRuntime）。
 //
@@ -62,19 +72,23 @@ type boolSetting struct {
 // IUnknown 占 0..2，之后 IsScriptEnabled、IsWebMessageEnabled、AreDefaultScriptDialogsEnabled 各占一读一写（3..8），
 // IsStatusBarEnabled 的读在 9；IsStatusBarEnabled、AreDevToolsEnabled、AreDefaultContextMenusEnabled、AreHostObjectsAllowed
 // 各占一读一写（9..16），IsZoomControlEnabled 的读在 17；之后 IsZoomControlEnabled、IsBuiltInErrorPageEnabled、UserAgent、
-// AreBrowserAcceleratorKeysEnabled、IsPasswordAutosaveEnabled、IsGeneralAutofillEnabled 各占一读一写（17..28），IsPinchZoomEnabled 的读在 29。
+// AreBrowserAcceleratorKeysEnabled、IsPasswordAutosaveEnabled、IsGeneralAutofillEnabled 各占一读一写（17..28），IsPinchZoomEnabled 的读在 29，
+// IsSwipeNavigationEnabled 的读在 31。照这个数，AreBrowserAcceleratorKeysEnabled 的读在 23。
 var (
 	statusBarSetting   = boolSetting{"状态栏", "链接状态栏", "IsStatusBarEnabled", 9, (*edge.ICoreWebViewSettings).PutIsStatusBarEnabled, ""}
 	zoomControlSetting = boolSetting{"用户缩放", "用户缩放（Ctrl+滚轮、Ctrl+加减号）", "IsZoomControlEnabled", 17, (*edge.ICoreWebViewSettings).PutIsZoomControlEnabled, ""}
 	// 捏合那一项在 ICoreWebView2Settings5 里（文档说 1.0.902.49 起有）。门槛保守取 100（2022 年初的版本），
 	// 比它旧又真有这一项的运行时只是不关捏合，不会崩；常青版运行时自己会更新，正常用碰不到门槛
 	pinchZoomSetting = boolSetting{"捏合缩放", "双指捏合缩放", "IsPinchZoomEnabled", 29, (*edge.ICoreWebViewSettings).PutIsPinchZoomEnabled, "100.0.0.0"}
+	// 浏览器功能键在 ICoreWebView2Settings3 里，滑动前进后退在 ICoreWebView2Settings6 里，都比捏合那一项早或同期：门槛同样保守取 100
+	acceleratorKeysSetting = boolSetting{"浏览器功能键", "浏览器自带的功能键（Ctrl+F、Ctrl+P、F5 这一类）", "AreBrowserAcceleratorKeysEnabled", 23, (*edge.ICoreWebViewSettings).PutAreBrowserAcceleratorKeysEnabled, "100.0.0.0"}
+	swipeNavSetting        = boolSetting{"滑动前进后退", "触摸屏左右滑动前进后退", "IsSwipeNavigationEnabled", 31, (*edge.ICoreWebViewSettings).PutIsSwipeNavigationEnabled, "100.0.0.0"}
 
 	// hostSettings 打开页面之前要关掉的几项，按这个顺序关
-	hostSettings = []boolSetting{statusBarSetting, zoomControlSetting, pinchZoomSetting}
+	hostSettings = []boolSetting{statusBarSetting, zoomControlSetting, pinchZoomSetting, acceleratorKeysSetting, swipeNavSetting}
 )
 
-// applyHostSettings 打开页面之前关掉状态栏、用户缩放和捏合缩放（见文件开头）。哪一项没关掉只记一行日志，别的照做，窗口照常打开。
+// applyHostSettings 打开页面之前关掉状态栏、用户缩放、捏合缩放、浏览器功能键和滑动前进后退（见文件开头）。哪一项没关掉只记一行日志，别的照做，窗口照常打开。
 func applyHostSettings(w webview2.WebView) {
 	for _, bs := range hostSettings {
 		if err := disableSetting(w, bs); err != nil {

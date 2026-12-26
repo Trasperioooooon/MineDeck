@@ -545,7 +545,15 @@ export function start(o) {
     if (!(e.key === "F5" || ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R"))) || e.altKey) return;
     const far = opts.elsewhere;
     const held = !!leaving || busy || !!(far && far.asking());
-    if (!held && !(far && far.held()) && !(cur && heldUp(cur.life))) return; // 没什么要问的：照常刷新
+    if (!held && !(far && far.held()) && !(cur && heldUp(cur.life))) {
+      // 没什么要问的。浏览器里照常由浏览器刷新。窗口版里宿主关掉了浏览器自带的功能键（cmd/minedeck/webviewstatusbar_windows.go 的
+      // AreBrowserAcceleratorKeysEnabled），按了不会自己刷新，由这里刷；按键一并拦下，哪怕宿主那一项没关成也只刷这一次。连发不重复刷
+      if (env.isWindow) {
+        e.preventDefault();
+        if (!e.repeat) location.reload();
+      }
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     if (held || e.repeat) return;
