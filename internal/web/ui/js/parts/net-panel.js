@@ -9,6 +9,7 @@ import { openURL } from "../core/host.js";
 import { hostPort, isHeadless, publicHostInfo } from "../core/public-host.js";
 import * as router from "../core/router.js";
 import { icon } from "../lib/icons.js";
+import { inOrder } from "../lib/in-order.js";
 import { atLeast, spinWhile } from "../kit/busy.js";
 import { createCopyButton } from "../kit/copy.js";
 import { setHold } from "../kit/hold.js";
@@ -1484,14 +1485,14 @@ export function createNetPanel(opts = {}) {
   }
 
   // say 是自己点的「重新检测」：没取到要说一声。自动取的不说，都留着上次的
-  let ifSeq = 0; // 定时、切回窗口、自己点的都会取：先发后到的不盖新的
+  const ifOrder = inOrder(); // 定时、切回窗口、自己点的都会取：先发后到的不盖新的
   async function fetchInterfaces(animate = false, say = false) {
     // 「直连」那块不显示局域网地址：不轮询网卡，也免得网卡变化触发重画、打断公网端口框的输入
     if (destroyed || publicHostInfo().direct) return;
-    const my = ++ifSeq;
+    const n = ifOrder.ask();
     try {
       const res = await api.get("/api/net/interfaces");
-      if (destroyed || !res || my !== ifSeq) return;
+      if (destroyed || !res || !ifOrder.use(n)) return;
       const nextLan = Array.isArray(res.lanIps) ? res.lanIps : [];
       const nextVlan = Array.isArray(res.vlans) ? res.vlans : [];
       const sameVlan = JSON.stringify(nextVlan) === JSON.stringify(st.vlans);

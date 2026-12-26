@@ -385,6 +385,73 @@ module.exports = {
     }
   },
 
+  "音乐共享：开始广播以后的状态已经取到，紧接着的另一次刷新失败，照样写着正在广播": async t => {
+    t.allowErrors = true;
+    await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, inst: { [PACK]: { bridge: "main" } } } });
+    const src = holdOf(/\/api\/music\/sources$/), all = holdOf(/\/api\/instances\/[^/]+\/music$/);
+    src.open = all.open = true;
+    const page = await t.open(inst(PACK, "ext/music"), { host: true, setup: async ctx => { await src.setup(ctx); await all.setup(ctx); } });
+    await page.click('.ex-src[data-pid="5120"]');
+    await page.fill('[aria-label="我在游戏里的名字"]', "Steve_01");
+    src.open = false;
+    await page.click('[data-act="start-cast"]');
+    await t.until(() => src.held.length === 1, "已经取到正在广播，在取音源");
+    all.open = false;
+    await page.click('[data-act="save-exclude"]');
+    await t.until(() => all.held.length === 1, "保存以后又取一次状态");
+    await all.held[0].drop();
+    all.open = src.open = true;
+    await src.held[0].go();
+    await page.waitForSelector('[data-act="stop-cast"]:not([disabled])');
+    t.eq(await page.locator(".ex-live").count(), 1, "写着正在广播");
+  },
+
+  "音乐共享：广播时保存 voice_host，途中赶上一次轮询，检查清单照样换成新地址": async t => {
+    await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, inst: { [PACK]: { bridge: "main" } } } });
+    const hold = holdOf(/\/api\/instances\/[^/]+\/music$/);
+    hold.open = true;
+    const page = await t.open(inst(PACK, "ext/music"), { host: true, setup: hold.setup });
+    await page.click('.ex-src[data-pid="5120"]');
+    await page.click('[data-act="start-cast"]');
+    await page.waitForSelector('[data-act="stop-cast"]:not([disabled])');
+    await page.click('[data-act="vh-menu"]');
+    await page.click('#menus .k-menu-it:has-text("手动填写 voice_host")');
+    const box = page.locator(".ex-pop input");
+    await box.fill("frp.example.com:24454");
+    const saved = page.waitForResponse(r => r.request().method() === "PUT" && r.url().endsWith("/voicehost"));
+    hold.open = false;
+    await box.press("Enter");
+    await saved;
+    await t.until(() => hold.held.length === 1, "保存以后取状态，还没回来");
+    hold.open = true;
+    const from = hold.seen;
+    await t.until(() => hold.seen > from, "赶上一次轮询", 5000);
+    await page.waitForTimeout(200);
+    await hold.held[0].go();
+    await t.until(async () => (await page.textContent('.ex-ck2[data-ck="remote"] .ex-ckv')).includes("frp.example.com:24454"), "检查清单写着新地址");
+  },
+
+  "音乐共享：两次刷新重叠、前一次的状态晚到，新的音源照样列出来": async t => {
+    await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, inst: { [PACK]: { bridge: "main" } } } });
+    const src = holdOf(/\/api\/music\/sources$/), all = holdOf(/\/api\/instances\/[^/]+\/music$/), gone = d => { d.sources = d.sources.filter(x => x.pid !== 5120); };
+    src.open = all.open = true;
+    const page = await t.open(inst(PACK, "ext/music"), { host: true, setup: async ctx => { await src.setup(ctx); await all.setup(ctx); } });
+    await page.waitForSelector('.ex-src[data-pid="5120"]');
+    const save = async name => { await page.fill('[aria-label="我在游戏里的名字"]', name); await page.click('[data-act="save-exclude"]'); };
+    src.open = all.open = false;
+    await save("Steve_01");
+    await t.until(() => all.held.length === 1, "第一次取状态，还没回来");
+    all.open = true;
+    await save("Steve_02");
+    await t.until(() => src.held.length === 1, "第二次已经在取音源");
+    await all.held[0].go();
+    await page.waitForTimeout(200);
+    for (const x of src.held) await x.go(gone); // QQ 音乐已经关了
+    src.open = true;
+    await page.waitForTimeout(400);
+    t.eq(await page.locator('.ex-src[data-pid="5120"]').count(), 0, "关掉的程序不再列着");
+  },
+
   "音乐共享：停止以前发出的轮询晚到，不会又变回正在广播": async t => {
     await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, inst: { [PACK]: { bridge: "main" } } } });
     const hold = holdOf(/\/api\/instances\/[^/]+\/music$/);
