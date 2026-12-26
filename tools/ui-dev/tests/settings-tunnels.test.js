@@ -4,6 +4,19 @@
 "use strict";
 
 module.exports = {
+  "自建 frps 独立服务端的 IPv6 地址使用方括号，连接失败后隐藏旧地址": async t => {
+    const custom = { provider: "custom", serverAddr: "2001:db8::1", serverPort: 7000, remotePort: 30001,
+      localPort: 25565, running: false, online: false, boundInstance: "", purpose: "game" };
+    await t.state({ tunnels: [
+      { ...custom, id: "idle", name: "独立" },
+      { ...custom, id: "failed", name: "失败", lastError: "start error: port unavailable", publicAddr: "old.example:30001" },
+    ] });
+    const page = await t.open("#/settings/tunnels");
+    const row = id => page.locator(`.stn-row[data-t="${id}"]`);
+    t.ok((await row("idle").textContent()).includes("[2001:db8::1]:30001"), "独立隧道展示实际公网端口");
+    t.ok(!(await row("failed").textContent()).includes(":30001"), "不显示已失效的缓存地址或服务端地址");
+  },
+
   "平台账户：OpenFrp 声明与浏览器授权、樱花密钥与原值流量、自建 frps 校验/清除令牌/离开前拦": async t => {
     await t.state({
       accounts: {

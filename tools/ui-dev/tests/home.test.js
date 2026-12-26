@@ -451,6 +451,24 @@ module.exports = {
     }
   },
 
+  "自建 frps 开始重连或失败时隐藏旧地址，正常停服仍保留上次的地址": async t => {
+    const name = "生存服 · 朋友", pub = "[2001:db8::1]:30001", lan = "192.168.1.23:25565";
+    const tun = { id: "self", provider: "custom", boundInstance: name, purpose: "game", localPort: 25565,
+      remotePort: 30001, running: false, online: false, autoStart: true, publicAddr: pub };
+    await t.state({ tunnels: [tun] });
+    const page = await t.open("#/");
+    await waitReady(page);
+    const copy = page.locator(`.hm-lc[data-inst="${name}"] .hm-act-copy`);
+    t.eq(await copy.getAttribute("data-tip"), `复制公网联机地址 ${pub}`, "正常停止保留上次的公网地址");
+    await t.state({ tunnel: { id: tun.id, running: true, online: false } });
+    await t.until(async () => (await copy.getAttribute("data-tip")) === `复制局域网联机地址 ${lan}`, "重连期间不复制上次的公网地址", 6000);
+    await t.state({ tunnel: { id: tun.id, running: false, lastError: "start error: port unavailable" } });
+    const detail = await t.open(`#/inst/${encodeURIComponent(name)}/net`);
+    t.eq(await detail.textContent(".in-addr-v"), lan, "试连失败并停止后，页头不显示上次的地址");
+    await t.state({ tunnel: { id: tun.id, running: true, online: true, lastError: "" } });
+    await t.until(async () => (await detail.textContent(".in-addr-v")) === pub, "成功后恢复公网地址", 6000);
+  },
+
   "大卡更多菜单打开文件夹（本机 / 备份未建提示 / 局域网全置灰）及隧道出错静默降级": async t => {
     // 1) 本机 + 隧道 503 故障：首页不阻断，打开文件夹菜单按核心列子目录并调 /opendir 与 /openpath
     await t.state({ tunnelsLoadFail: "corrupt" });

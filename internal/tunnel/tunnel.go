@@ -1407,25 +1407,20 @@ func validateKeep(t *Tunnel, keepCred bool) error {
 			}
 		}
 		t.ServerAddr = normServerAddr(t.ServerAddr)
-		if t.ServerAddr == "" && t.ServerPort == 0 {
-			// 使用全局设置里的自建 frps 服务端：单条隧道只需公网远程端口和本地端口，凭据清空
-			if t.RemotePort <= 0 || t.RemotePort > 65535 {
-				return fmt.Errorf("自定义 frps 需填写服务器地址、端口与公网远程端口")
-			}
-			if t.LocalPort <= 0 {
-				return fmt.Errorf("请填写本地端口（MC 服务器端口）")
-			}
-			t.Credential = ""
-			break
-		}
-		if t.ServerAddr == "" || t.ServerPort <= 0 || t.RemotePort <= 0 {
+		global := t.UsesGlobalFrps()
+		if !global && (t.ServerAddr == "" || t.ServerPort < 1 || t.ServerPort > 65535) {
 			return fmt.Errorf("自定义 frps 需填写服务器地址、端口与公网远程端口")
 		}
-		if err := checkServerAddr(t.ServerAddr); err != nil {
-			return err
+		if t.RemotePort < 1 || t.RemotePort > 65535 {
+			return fmt.Errorf("公网端口需在 1–65535 之间")
 		}
-		if t.LocalPort <= 0 {
-			return fmt.Errorf("请填写本地端口（MC 服务器端口）")
+		if t.LocalPort < 1 || t.LocalPort > 65535 {
+			return fmt.Errorf("本地端口需在 1–65535 之间")
+		}
+		if global {
+			t.Credential = ""
+		} else if err := checkServerAddr(t.ServerAddr); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("未知服务商: %s", t.Provider)
@@ -1504,23 +1499,13 @@ func (m *Manager) start(id, why string) error {
 	var err error
 	global := snap.UsesGlobalFrps()
 	if global {
-		cfg := app.GetConfig()
-		addr := normServerAddr(cfg.FrpsAddr)
-		if addr == "" || cfg.FrpsPort < 1 || cfg.FrpsPort > 65535 {
+		snap.ServerAddr, snap.ServerPort, cred, err = app.ReadFrpsSettings()
+		snap.ServerAddr = normServerAddr(snap.ServerAddr)
+		if snap.ServerAddr == "" || snap.ServerPort < 1 || snap.ServerPort > 65535 {
 			return fail(fmt.Errorf("还未配置自建 frps 服务器，请先到「全局设置 → 内网穿透」填写服务器地址与端口"))
 		}
-		if err := checkServerAddr(addr); err != nil {
+		if err := checkServerAddr(snap.ServerAddr); err != nil {
 			return fail(err)
-		}
-		snap.ServerAddr = addr
-		snap.ServerPort = cfg.FrpsPort
-		if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
-			// 启动时按这次实际读令牌的结果判断，不能用缓存的可读状态代替。
-			cred, err = app.ReadFrpsToken()
-		} else if _, broken := app.FrpsTokenState(); broken {
-			err = secret.ErrUnreadable
-		} else {
-			cred = app.FrpsToken()
 		}
 	} else {
 		cred, err = secret.Unseal(snap.Credential)
@@ -1852,11 +1837,6 @@ func frpcReason(line string) string {
 	return strings.TrimSpace(s)
 }
 
-// frpcLostServer 这一行是不是说和服务端断着：起来时没连上，或者连上以后断了、正在重连。只认标准 frpc 的说法，只用在自建 frps 上。
-func frpcLostServer(low string) bool {
-	return strings.Contains(low, "connect to server error") || strings.Contains(low, "login to server failed")
-}
-
 // handleLine 解析 frpc 输出：提取公网地址、自动应答服务条款确认。
 func (m *Manager) handleLine(t *Tunnel, rs *runState, line string) {
 	m.handleLineMasked(t, rs, line, func(s string) string { return s })
@@ -1882,6 +1862,28 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 		rs.stdin.Flush()
 		return
 	}
+	if t.Provider == "custom" {
+		// 标准 frpc 的 proxy added 只表示本地已加载配置。frps 随后才会确认端口或报 start error。
+		// 每个进程只管一条映射，地址只取这次启动的配置，不从日志猜测服务端或本地地址。
+		if strings.Contains(low, "start proxy success") {
+			host := rs.serverAddr
+			if host == "" {
+				host = normServerAddr(t.ServerAddr)
+			}
+			m.setPublicAddrForRun(t, net.JoinHostPort(host, strconv.Itoa(t.RemotePort)), rs)
+			return
+		}
+		if strings.Contains(low, "try to connect to server") || strings.Contains(low, "proxy added") ||
+			strings.Contains(low, "connect to server error") || strings.Contains(low, "login to server failed") ||
+			strings.Contains(low, "start error") {
+			// 重连可能一次就登录成功，但端口已经被占用。连接本机游戏失败则不影响映射状态。
+			m.mu.Lock()
+			rs.online = false
+			m.mu.Unlock()
+		}
+		m.captureFrpcError(t.ID, line, low, mask)
+		return
+	}
 	success := strings.Contains(low, "start proxy success") ||
 		strings.Contains(line, "启动成功") || strings.Contains(line, "映射启动成功") ||
 		strings.Contains(line, "创建成功") || strings.Contains(low, "proxy added")
@@ -1891,22 +1893,6 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 		m.mu.Lock()
 		rs.online = true
 		m.mu.Unlock()
-	}
-	// 连上以后又断了的，不能还写着运行中；重新连上时上面会再标回来。平台自己改过的 frpc 不这样做：没见过它们重连以后打什么，
-	// 要是不再打「启动成功」，隧道明明好着却会一直显示没连上
-	if t.Provider == "custom" && !success && frpcLostServer(low) {
-		m.mu.Lock()
-		rs.online = false
-		m.mu.Unlock()
-	}
-	if t.Provider == "custom" && success {
-		host := rs.serverAddr
-		if host == "" {
-			host = t.ServerAddr
-		}
-		m.setPublicAddr(t, net.JoinHostPort(host, strconv.Itoa(t.RemotePort)))
-		m.setLastErr(t.ID, "") // 头几次没连上、重连成功的：上次的失败原因不再挂着
-		return
 	}
 	if len(addrs) > 0 && (success || strings.Contains(line, "连接") || strings.Contains(low, "remote")) {
 		// 域名优先：樱花同时打「使用 >>域名:端口<< 连接」和「或使用节点 IP 连接（不推荐）>>IP:端口<<」两行，
@@ -1935,10 +1921,16 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 	// 失败信息捕获（供隧道行内红字提示）；成功则清除
 	if success {
 		m.setLastErr(t.ID, "")
-	} else if strings.Contains(low, "error") || strings.Contains(low, "fail") || strings.Contains(line, "失败") ||
+	} else {
+		m.captureFrpcError(t.ID, line, low, mask)
+	}
+}
+
+func (m *Manager) captureFrpcError(id, line, low string, mask func(string) string) {
+	if strings.Contains(low, "error") || strings.Contains(low, "fail") || strings.Contains(line, "失败") ||
 		strings.Contains(low, "shutdown") || strings.Contains(low, "rejected") || strings.Contains(low, "invalid") ||
 		strings.Contains(line, "错误") {
-		m.setLastErr(t.ID, mask(frpcReason(line)))
+		m.setLastErr(id, mask(frpcReason(line)))
 	}
 }
 
@@ -1946,7 +1938,16 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 // 存不进去时内存里照样换成新地址：隧道确实连上了，地址是对的；只在日志和这条隧道的控制台里说一声，
 // 不记成卡片上的红字（隧道是好的）。之后哪次保存成功，这个地址会一起写进去。
 func (m *Manager) setPublicAddr(t *Tunnel, addr string) {
+	m.setPublicAddrForRun(t, addr, nil)
+}
+
+// 自建隧道在映射确认时一起更新在线状态和地址，让收到 tunnel.up 的调用方读到同一次连接的状态。
+func (m *Manager) setPublicAddrForRun(t *Tunnel, addr string, connected *runState) {
 	m.mu.Lock()
+	if connected != nil {
+		connected.online = true
+		delete(m.lastErr, t.ID)
+	}
 	changed := t.PublicAddr != addr
 	t.PublicAddr = addr
 	var saveErr error
@@ -2275,18 +2276,13 @@ func (m *Manager) MigrateGlobalFrps() {
 		if !found {
 			return
 		}
-		if gToken != "" {
-			if err := app.SetFrpsToken(gToken); err != nil {
-				log.Println("迁移自建 frps 认证令牌到全局设置失败:", err)
-				return
-			}
-		}
-		if _, err := app.UpdateConfig(func(c *app.Config) error {
+		// 先确认全局地址和令牌都已保存，再清除隧道自己的配置。
+		if _, err := app.UpdateConfigWithFrpsToken(func(c *app.Config) error {
 			c.FrpsAddr = gAddr
 			c.FrpsPort = gPort
 			c.FrpsMigrated = true
 			return nil
-		}); err != nil {
+		}, &gToken); err != nil {
 			log.Println("迁移自建 frps 服务端到全局设置失败:", err)
 			return
 		}
@@ -2295,7 +2291,7 @@ func (m *Manager) MigrateGlobalFrps() {
 			return
 		}
 		gToken = app.FrpsToken()
-		if _, err := app.UpdateConfig(func(c *app.Config) error {
+		if _, err := app.UpdateConfigStrict(func(c *app.Config) error {
 			c.FrpsMigrated = true
 			return nil
 		}); err != nil {

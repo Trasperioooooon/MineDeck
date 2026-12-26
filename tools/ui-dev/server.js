@@ -4539,15 +4539,13 @@ function tunnelRules(n) {
   if (n.provider === "custom") {
     n.platformName = ""; n.nodeId = 0; n.nodeName = ""; // 平台上的名字和节点只有樱花、OpenFrp 有
     n.serverAddr = String(n.serverAddr || "").trim().replace(/^[[\]]+|[[\]]+$/g, "");
-    if (!n.serverAddr && !(+n.serverPort > 0)) {
-      n.serverPort = 0;
-      if (!(+n.remotePort > 0 && +n.remotePort <= 65535)) return "自定义 frps 需填写服务器地址、端口与公网远程端口";
-      if (!(+n.localPort > 0)) return "请填写本地端口（MC 服务器端口）";
-    } else {
-      if (!n.serverAddr || !(+n.serverPort > 0) || !(+n.remotePort > 0)) return "自定义 frps 需填写服务器地址、端口与公网远程端口";
-      if (!isIP(n.serverAddr) && !([...n.serverAddr].length <= 253 && TUNNEL_HOSTNAME.test(n.serverAddr))) return "frps 地址只能填域名或 IP，比如 frp.example.com，不要带 http:// 和端口";
-      if (!(+n.localPort > 0)) return "请填写本地端口（MC 服务器端口）";
-    }
+    const global = !n.serverAddr && +(n.serverPort ?? 0) === 0;
+    const validPort = p => Number.isInteger(+p) && +p >= 1 && +p <= 65535;
+    if (!global && (!n.serverAddr || !validPort(n.serverPort))) return "自定义 frps 需填写服务器地址、端口与公网远程端口";
+    if (!validPort(n.remotePort)) return "公网端口需在 1–65535 之间";
+    if (!validPort(n.localPort)) return "本地端口需在 1–65535 之间";
+    if (global) n.serverPort = 0;
+    else if (!isIP(n.serverAddr) && !([...n.serverAddr].length <= 253 && TUNNEL_HOSTNAME.test(n.serverAddr))) return "frps 地址只能填域名或 IP，比如 frp.example.com，不要带 http:// 和端口";
   } else if (n.provider === "openfrp" || n.provider === "natfrp") {
     n.serverAddr = ""; n.serverPort = 0; n.remotePort = 0; n.localPort = 0;
   } else {
@@ -5742,8 +5740,7 @@ function handler(state, ui, portOf) {
         if (t.running) return err(res, 400, "隧道已在运行");
         if (t.startError) { t.lastError = "启动失败：" + t.startError; return err(res, 400, t.startError); }
         t.running = true; t.lastError = ""; t.online = false; // 上次的 publicAddr 留着（同真后端），这次还没连上
-        // 自建 frps（用全局设置里的服务端）连上以后，公网地址是「frps 地址:公网端口」（同 tunnel.handleLine）
-        if (t.provider === "custom" && !t.serverAddr && !+t.serverPort && sfFrpsAddr(state) && +t.remotePort) t.nextAddr = `${sfFrpsAddr(state)}:${+t.remotePort}`;
+        if (t.provider === "custom") t.nextAddr = sfFrpsPublicAddr(state, t);
         if (t.nextAddr) tunnelTimers.set(t, setTimeout(() => {
           if (!t.running) return;
           const old = t.publicAddr;
@@ -9099,6 +9096,12 @@ function sfTunnels(state, name) {
   return { game, voice, others };
 }
 const sfFrpsAddr = state => String(stage3PublicCfg(state, publicCfg(state)).frpsAddr || "").trim();
+// 同 tunnel.handleLineMasked，未迁移的独立隧道仍用自己的服务端，IPv6 加方括号。
+function sfFrpsPublicAddr(state, t) {
+  const host = t.serverAddr || sfFrpsAddr(state);
+  if (!host || !+t.remotePort) return "";
+  return `${isIP(host) === 6 ? "[" + host + "]" : host}:${+t.remotePort}`;
+}
 // 同 catalog.voiceBlock：[原因, 状态码]
 function sfBlock(state, i, local, game, voice) {
   const [cap, why] = sfCapable(i);
@@ -9206,7 +9209,7 @@ function sfApply(state, i, key, x, t) {
     const running = !game.autoStart || i.status !== "stopped";
     const id = "t-voice-" + (++sfState(state).seq);
     if (prov === "custom") {
-      const addr = `${sfFrpsAddr(state)}:${game.remotePort}`;
+      const addr = sfFrpsPublicAddr(state, game);
       state.tunnels.push({ id, name: `${game.name}-voice`.slice(0, 30), provider: "custom", running, online: running, boundInstance: i.name, autoStart: !!game.autoStart,
         publicAddr: addr, purpose: "voice", proto: "udp", remotePort: +game.remotePort, localPort: port, lastError: "", hasCredential: false });
       t.log.push(`已新建自建 frps 语音隧道「${game.name}-voice」（UDP，公网端口 ${game.remotePort}）`);
