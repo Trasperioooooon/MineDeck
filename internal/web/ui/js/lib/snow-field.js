@@ -666,12 +666,17 @@ const block = [
 ];
 function sleepingBlock(ctx, edge, t, still, ink) {
   const x = Math.round(edge.right) - 59, y = Math.round(edge.top) - 26;
+  // 每一格的边对齐到画布像素。系统缩放为 125%、150% 时一格不是整数个像素，不对齐的话相邻两格的边都是半透明，会透出一层网格线。
+  const { a: scale, e: dx, f: dy } = ctx.getTransform();
+  const snapX = v => (Math.round(v * scale + dx) - dx) / scale, snapY = v => (Math.round(v * scale + dy) - dy) / scale;
   block.forEach((line, j) => {
+    const top = snapY(y + j * 2), height = snapY(y + j * 2 + 2) - top;
     for (let i = 0; i < line.length; i++) {
       const color = colors[line[i]];
       if (!color) continue;
+      const left = snapX(x + i * 2);
       ctx.fillStyle = color;
-      ctx.fillRect(x + i * 2, y + j * 2, 2, 2);
+      ctx.fillRect(left, top, snapX(x + i * 2 + 2) - left, height);
     }
   });
   ctx.fillStyle = ink;

@@ -172,6 +172,31 @@ module.exports = {
     await page.waitForFunction(() => f.pixels(349, 78, 46, 26) > 50 && !f.pixels(259, 78, 46, 26));
   },
 
+  "缩放不是整数倍时，小方块逐格对齐画布像素，没有透出底色的接缝": async t => {
+    const page = await mount(t);
+    await page.evaluate(() => { f.a.dataset.snowCube = ""; });
+    // 整页缩放和系统缩放在画布里是同一个倍数。小方块的左边在 201，150% 时落在半个像素上
+    for (const zoom of [1.25, 1.5, 1.75]) {
+      await page.evaluate(z => { document.documentElement.style.zoom = z; }, zoom);
+      let seams;
+      await t.until(async () => (seams = await page.evaluate(z => {
+        const src = f.front.querySelector("canvas");
+        if (src.width !== Math.ceil(640 * z)) return "画布还没有换尺寸";
+        const dst = document.createElement("canvas");
+        dst.width = src.width;
+        dst.height = src.height;
+        const ctx = dst.getContext("2d");
+        ctx.drawImage(src, 0, 0);
+        // 只数中间每一格都填满的那几行，四周各让开一格
+        const x = Math.ceil(204 * z), y = Math.ceil(95 * z);
+        const data = ctx.getImageData(x, y, Math.floor(230 * z) - x, Math.floor(107 * z) - y).data;
+        let n = 0;
+        for (let i = 3; i < data.length; i += 4) if (data[i] < 255) n++;
+        return n;
+      }, zoom)) === 0, () => `缩放 ${zoom}：小方块里不该有半透明的像素，现在是 ${seams}`);
+    }
+  },
+
   "按层的实际位置和缩放换算指针。挖空时洞顶保留，移开后回填": async t => {
     const page = await open(t, "no-preference");
     const pos = await page.evaluate(async () => {
