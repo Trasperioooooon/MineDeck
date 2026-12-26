@@ -266,9 +266,11 @@ module.exports = {
     await page.evaluate(() => { location.hash = "#/settings/about"; });
     await t.until(async () => (await page.locator(DLG).count()) === 0, "分享弹窗关了");
     await t.until(() => S(t).list[INST][0].cause === "写了一半", "字存下了");
+    // 旧页先关闭弹窗，再淡出。等设置页真正挂上再返回，避免读到仍留在 DOM 里的旧横幅。
+    await page.waitForSelector("#pages > .pg:not([inert]) .st-page");
     // 列表上面叠着分享弹窗，两层一起关
     await page.evaluate(h => { location.hash = h; }, url());
-    await page.waitForSelector(BAN);
+    await page.waitForSelector("#pages > .pg:not([inert]) " + BAN);
     await openList(page);
     await page.click(`${DLG} [aria-label="查看并分享报告"]`);
     await page.waitForSelector(`${DLG} [data-sec="mods"]`);

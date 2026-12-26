@@ -6,6 +6,18 @@
 
 const waitReady = page => page.waitForSelector(".hm-hd");
 
+// 首页在上一轮请求结束后才开始计时。推进 3 秒，等本机轮询的最后一项返回。
+// 即使数据没变、没有 DOM 更新，也要证明确实跑了一轮再检查节点和焦点。
+async function nextHomePoll(page) {
+  const [last] = await Promise.all([
+    page.waitForResponse("**/api/creating-leftovers"),
+    page.clock.fastForward(3000),
+  ]);
+  if (!last.ok()) throw new Error(`首页轮询失败：HTTP ${last.status()}`);
+  await last.finished();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+}
+
 // 供导航跳转与离开页面清理验证用的多页夹具（挂真首页模块，附加目标占位页）
 const NAV_HARNESS = `<!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark" data-theme-pref="dark" data-scheme="craft" data-accent="auto">
@@ -392,21 +404,24 @@ module.exports = {
     const NAME = "生存服 · 朋友", PUB = "cn-sz-bgp-1.openfrp.top:23456", LAN = "192.168.1.23:25565";
     const FAIL = { id: "t1", running: true, online: false, lastError: "login to server failed: i/o timeout" }; // 没连上，frpc 还在重试
     const copy = `.hm-lc[data-inst="${NAME}"] .hm-act-copy`;
-    let page = await t.open("#/");
+    let page = await t.open("#/", { setup: ctx => ctx.clock.install() });
     await waitReady(page);
     const tip = () => page.getAttribute(copy, "data-tip");
     t.eq(await tip(), `复制公网联机地址 ${PUB}`, "正在连、还没报错：地址是平台分好的，照旧给");
     await t.state({ tunnel: FAIL });
+    await nextHomePoll(page);
     await t.until(async () => (await tip()) === `复制局域网联机地址 ${LAN}`, async () => "没连上：首页卡片应换成局域网地址，现在是：" + await tip(), 6000);
     await t.state({ tunnel: { id: "t1", online: true, lastError: "" } });
+    await nextHomePoll(page);
     await t.until(async () => (await tip()) === `复制公网联机地址 ${PUB}`, "连上以后换回公网地址", 6000);
 
     await t.state({ tunnel: FAIL });
-    page = await t.open(`#/inst/${encodeURIComponent(NAME)}/console`);
+    page = await t.open(`#/inst/${encodeURIComponent(NAME)}/console`, { setup: ctx => ctx.clock.install() });
     await page.waitForSelector(".in-addr .k-btn-ico");
     const head = () => page.evaluate(() => [document.querySelector(".in-addr-v").textContent, document.querySelector(".in-addr .k-btn-ico").getAttribute("aria-label")]);
     t.eq(await head(), [LAN, "复制局域网联机地址"], "没连上：详情页页头也是局域网地址");
     await t.state({ tunnel: { id: "t1", online: true, lastError: "" } });
+    await page.clock.fastForward(3000);
     await t.until(async () => (await head())[0] === PUB, "连上以后页头换回公网地址", 6000);
   },
 
@@ -789,7 +804,7 @@ module.exports = {
   },
 
   "3 秒轮询数据不变绝不重绘 DOM（保留卡片节点引用与搜索框焦点）": async t => {
-    const page = await t.open("#/", { theme: "dark" });
+    const page = await t.open("#/", { setup: ctx => ctx.clock.install() });
     await waitReady(page);
     await page.focus(".hm-find-in");
     await page.evaluate(() => {
@@ -798,7 +813,7 @@ module.exports = {
       window.__obs = new MutationObserver(() => { window.__mutations++; });
       window.__obs.observe(document.querySelector(".hm-live"), { childList: true, subtree: true, characterData: true, attributes: true });
     });
-    await page.waitForTimeout(3500);
+    await nextHomePoll(page);
     const res = await page.evaluate(() => {
       window.__obs.disconnect();
       return {
@@ -812,7 +827,7 @@ module.exports = {
 
   // 阶段 2 复审（11-30）：真后端运行中 uptimeSec、totalUptimeSec 每秒在涨，以前整排重建，焦点、开着的菜单、复制键的对勾都会丢
   "运行时间、在线人数在涨：卡片节点复用、只改那几个字，焦点、开着的菜单和复制键的对勾都留着": async t => {
-    const page = await t.open("#/", { theme: "dark" });
+    const page = await t.open("#/", { setup: ctx => ctx.clock.install() });
     await waitReady(page);
     const card = '.hm-lc[data-inst="生存服 · 朋友"]';
     const stats = () => page.$$eval(`${card} .hm-stats-v`, els => els.map(e => e.textContent.trim()));
@@ -822,6 +837,7 @@ module.exports = {
     // 1) 键盘焦点停在卡片里的「停止」键上时，人数和秒数涨了
     await page.focus(`${card} .hm-act-btn.k-btn-sdg`);
     await t.state({ inst: { name: "生存服 · 朋友", uptimeSec: 7980 + 120, totalUptimeSec: 460800 + 120, onlineCount: 4 } });
+    await nextHomePoll(page);
     await t.until(async () => (await stats()).join() === "4/20,2:15", "轮询以后在线人数、运行时间应就地更新");
     t.eq(await page.evaluate(sel => ({
       same: document.querySelector(sel) === window.__card,
@@ -832,6 +848,7 @@ module.exports = {
     await page.click(`${card} .hm-more`);
     await page.waitForSelector("#menus .k-menu");
     await t.state({ inst: { name: "生存服 · 朋友", uptimeSec: 7980 + 180, totalUptimeSec: 460800 + 180 } });
+    await nextHomePoll(page);
     await t.until(async () => (await stats())[1] === "2:16", "菜单开着时运行时间照样更新");
     t.eq(await page.evaluate(sel => ({
       menu: !!document.querySelector("#menus .k-menu:not(.is-leave)"),
@@ -848,6 +865,7 @@ module.exports = {
     await page.click(`${card} .hm-act-copy`);
     await t.until(() => page.$eval(`${card} .hm-act-copy`, el => el.classList.contains("is-copied")), "复制成功图标换勾");
     await t.state({ inst: { name: "生存服 · 朋友", uptimeSec: 7980 + 240, totalUptimeSec: 460800 + 240 } });
+    await nextHomePoll(page);
     await t.until(async () => (await stats())[1] === "2:17", "运行时间又更新了");
     t.eq(await page.evaluate(sel => document.querySelector(sel + " .hm-act-copy") === window.__copyBtn, card), true, "复制键不被轮询换掉");
   },
@@ -855,7 +873,7 @@ module.exports = {
   // 阶段 2 复审（11-30）：启动中的进度条以前恒为 62%、「加载存档」恒加粗，秒数在真后端上恒为 0；停止中那张卡草图里没有
   "启动中、停止中大卡：不定进度条、步骤照后端（加载存档、代理端两步）、停止中照运行中的卡": async t => {
     await t.state({ inst: { name: "群组代理", status: "starting", uptimeSec: 3 } });
-    const page = await t.open("#/", { theme: "dark" });
+    const page = await t.open("#/", { setup: ctx => ctx.clock.install() });
     await waitReady(page);
     const steps = name => page.$eval(`.hm-lc[data-inst="${name}"] .hm-steps`, el => ({
       text: el.textContent.replace(/\s+/g, ""),
@@ -868,17 +886,20 @@ module.exports = {
 
     // 还没开始加载存档、秒数在走
     await t.state({ inst: { name: "原版快照测试", startStep: "", uptimeSec: 20 } });
-    await t.until(async () => (await steps("原版快照测试")).text.endsWith("20秒"), "启动秒数照后端更新", 8000); // 首页 3 秒轮询一次，等的时间要比它宽
+    await nextHomePoll(page);
+    await t.until(async () => (await steps("原版快照测试")).text.endsWith("20秒"), "启动秒数照后端更新", 8000);
     t.eq((await steps("原版快照测试")).bold, [], "还没开始加载存档时不加粗");
     // 走到加载存档：就地标出来，不为它重建卡片
     await page.evaluate(() => { window.__bootCard = document.querySelector('.hm-lc[data-inst="原版快照测试"]'); });
     await t.state({ inst: { name: "原版快照测试", startStep: "world", uptimeSec: 26 } });
+    await nextHomePoll(page);
     await t.until(async () => (await steps("原版快照测试")).bold.join() === "加载存档", "开始加载存档以后就地加粗", 8000);
     t.eq(await page.evaluate(() => document.querySelector('.hm-lc[data-inst="原版快照测试"]') === window.__bootCard), true, "走到加载存档不重建卡片");
 
     // 停止中：照运行中那张卡画，状态写「停止中」，停止键灰着
     const sel = '.hm-lc[data-inst="生存服 · 朋友"]';
     await t.state({ inst: { name: "生存服 · 朋友", status: "stopping" } });
+    await nextHomePoll(page);
     await t.until(async () => (await page.$eval(`${sel} .hm-stbr`, el => el.textContent.trim())) === "停止中", "状态胶囊写「停止中」", 8000);
     t.eq(await page.evaluate(s => {
       const c = document.querySelector(s);
@@ -897,7 +918,7 @@ module.exports = {
     const done = { id: "t-done-pend", title: "导入整合包 匠魂", ended: true, error: "",
       warnings: [{ kind: "import-pending", title: "3 个文件没装上" }, { kind: "cf-unresolved", title: "CurseForge 上找不到" }] };
     await t.state({ taskList: [done, { id: "t-run", title: "导入整合包 机械动力", ended: false, label: "下载整合包文件" }] });
-    const page = await t.open("#/", { theme: "dark" });
+    const page = await t.open("#/", { setup: ctx => ctx.clock.install() });
     await waitReady(page);
     await page.waitForSelector(".hm-ntc:not([hidden])");
     const pill = await page.textContent(".hm-ntc");
@@ -914,6 +935,7 @@ module.exports = {
       window.__fold = document.querySelector("#menus .hm-nfold");
     });
     await t.state({ taskList: [done, { id: "t-run", title: "导入整合包 机械动力", ended: false, label: "下载模组 create-0.5.jar" }] });
+    await nextHomePoll(page);
     await t.until(() => page.evaluate(() => document.querySelector('#menus [data-task-id="t-run"] .hm-nrow-s')?.textContent === "下载模组 create-0.5.jar"),
       "进行中任务的第二行就地更新");
     t.eq(await page.evaluate(() => [
@@ -925,6 +947,7 @@ module.exports = {
   // 阶段 2 复审（11-30）：以前请求发出去以后按 Esc 能关掉弹窗，后台照删，删失败了报错挂在已经拆掉的弹窗上
   "删除服务器：删失败了报错留在框里；请求没回来时 Esc 关不掉弹窗": async t => {
     await t.state({ instDeleteFail: "文件正被占用，删不掉" });
+    t.allowStatus(400); // 刻意让第一次删除失败
     const page = await t.open("#/", { theme: "dark" });
     await waitReady(page);
     const openDel = async () => {
@@ -944,14 +967,15 @@ module.exports = {
     t.eq(await dlgCount(), 1, "删失败了框还开着");
     await page.keyboard.press("Escape");
     await t.until(async () => (await dlgCount()) === 0, "不忙的时候 Esc 照常关");
-    t.allowErrors = true; // 删失败的 400 会进控制台
+    // 退场时旧框的输入框还在，再打开会选中它。
+    await page.waitForSelector("#dialogs .k-dlg", { state: "detached" });
 
     // 2) 请求扣着没回来：Esc 关不掉，主键写「正在删除…」；放行以后删掉、框关掉
     await t.state({ instDeleteFail: "", holdReq: [{ method: "DELETE", path: "/api/instances/机械动力整合包", once: true }] });
     await openDel();
     await t.until(() => (t.mock.state.heldReqs || []).length === 1, "删除请求已经发出、被扣着");
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(250);
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     t.eq([await dlgCount(), (await page.textContent('#dialogs [data-key="ok"]')).trim()], [1, "正在删除…"], "请求没回来时 Esc 关不掉");
     await t.state({ releaseHold: true });
     await t.until(async () => (await dlgCount()) === 0, "删成以后框关掉");
@@ -977,7 +1001,7 @@ module.exports = {
       taskList: [{ id: "t-fail", title: "创建服务器 失败服", ended: true, error: "下载超时" }],
     });
     // 夹具里 /api/app 在首页装上以后才回来：晚到的也要画上
-    const page = await openNavHarness(t, "#/", { theme: "dark" });
+    const page = await openNavHarness(t, "#/", { setup: ctx => ctx.clock.install() });
     await waitReady(page);
     await t.until(async () => ((await page.textContent(".hm-ntc")) || "").includes("2 项待处理"), async () => "提示胶囊应把这一条算进待处理：" + await page.textContent(".hm-ntc"));
     await page.click(".hm-ntc");
@@ -1014,7 +1038,7 @@ module.exports = {
     t.eq(await page.$$eval("#menus .hm-ncol-h", els => els.map(e => e.textContent.trim())), ["后台任务"], "别的栏留着");
     t.ok((await page.textContent(".hm-ntc")).includes("1 项待处理"), "胶囊少算一项");
     // 3 秒轮询以后也不再出来
-    await page.waitForTimeout(3300);
+    await nextHomePoll(page);
     t.eq(await page.$("#menus .hm-ncol-cfg"), null, "收起以后轮询不再画回来");
 
     // 离开首页再回来：同收起的任务，只记在这次打开的首页里，又出来了

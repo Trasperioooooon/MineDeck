@@ -226,7 +226,7 @@ module.exports = {
         { id: "t3", name: "start_me", provider: "openfrp", proxyId: "103", nodeName: "节点B", running: false, online: false, boundInstance: "", autoStart: false, publicAddr: "", purpose: "game", hasCredential: true },
       ],
     });
-    const page = await t.open("#/settings/tunnels", { theme: "dark" });
+    const page = await t.open("#/settings/tunnels", { theme: "dark", setup: ctx => ctx.clock.install() });
     await t.until(() => page.evaluate(() => document.querySelectorAll(".stn-row").length === 3), "应渲染 3 条隧道");
 
     // 断言按钮文字和地址格不含 null
@@ -246,14 +246,15 @@ module.exports = {
     t.ok(btnAndAddr.frpcTip.includes("若文件无故消失，多为安全软件误拦截。在「设置 → 存储位置」加入 Windows 安全中心排除项后重新启动隧道，会自动重新下载。"), "樱花 frpc 文件消失时的说明：" + btnAndAddr.frpcTip);
 
     // OpenFrp 浏览器授权防连点
-    let authCalls = 0;
-    await page.route("**/api/accounts/openfrp/authorize", async r => {
-      authCalls++;
-      await new Promise(s => setTimeout(s, 600));
+    let authCalls = 0, auth;
+    await page.route("**/api/accounts/openfrp/authorize", r => {
+      if (++authCalls === 1) { auth = r; return; }
       return r.continue();
     });
     await page.click('[data-acc="openfrp"] [data-a="auth"]');
+    await t.until(() => !!auth, "浏览器授权请求已发出");
     await page.click('[data-acc="openfrp"] [data-a="auth"]', { force: true });
+    await Promise.all([page.waitForResponse("**/api/accounts/openfrp/authorize"), auth.continue()]);
     await t.until(() => page.evaluate(() => document.querySelector('[data-acc="openfrp"]')?.textContent.includes("授权中")), "点击授权后应进入授权中");
     t.eq(authCalls, 1, "连点浏览器授权只应发起 1 次请求");
     await page.unroute("**/api/accounts/openfrp/authorize");
@@ -267,7 +268,11 @@ module.exports = {
     await page.click('.stn-row[data-t="t2"] .stn-rn[data-a="ren"]');
     await page.waitForSelector('.stn-row[data-t="t2"] .stn-ri');
     await page.fill('.stn-row[data-t="t2"] .stn-ri', "half");
-    await page.waitForTimeout(2600);
+    for (let i = 0; i < 2; i++) {
+      const [response] = await Promise.all([page.waitForResponse("**/api/tunnels"), page.clock.fastForward(1000)]);
+      await response.finished();
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+    }
     const stillEditing = await page.evaluate(() => {
       const inp = document.querySelector('.stn-row[data-t="t2"] .stn-ri');
       return { exists: !!inp, val: inp ? inp.value : "" };
@@ -279,17 +284,17 @@ module.exports = {
     await page.unroute("**/api/tunnels/t2");
 
     // 3) 启停隧道防连点 + 点下立刻显示「连接中」
-    let startCalls = 0;
-    await page.route("**/api/tunnels/t3/start", async r => {
-      startCalls++;
-      await new Promise(s => setTimeout(s, 1200));
+    let startCalls = 0, start;
+    await page.route("**/api/tunnels/t3/start", r => {
+      if (++startCalls === 1) { start = r; return; }
       return r.continue();
     });
     await page.click('.stn-row[data-t="t3"] [data-a="run"]');
     // 点下后立即看到「连接中」（300ms 内）
     await t.until(() => page.evaluate(() => document.querySelector('.stn-row[data-t="t3"] .stn-pill')?.textContent.trim() === "连接中"), "点击启动后应立即显示「连接中」", 400);
+    await t.until(() => !!start, "启动请求已发出");
     await page.click('.stn-row[data-t="t3"] [data-a="run"]', { force: true });
-    await page.waitForTimeout(1400);
+    await Promise.all([page.waitForResponse("**/api/tunnels/t3/start"), start.continue()]);
     t.eq(startCalls, 1, "启动隧道请求途中连点两下只应发 1 次请求");
     await page.unroute("**/api/tunnels/t3/start");
 
@@ -310,9 +315,10 @@ module.exports = {
   "读错后自动重试：故障恢复无需手动点重试也能自动刷出隧道列表": async t => {
     t.allowErrors = true;
     await t.state({ tunnelsLoadFail: "locked" });
-    const page = await t.open("#/settings/tunnels", { theme: "dark" });
+    const page = await t.open("#/settings/tunnels", { theme: "dark", setup: ctx => ctx.clock.install() });
     await page.waitForSelector(".stn-err");
     await t.state({ tunnelsLoadFail: "" });
+    await page.clock.fastForward(5000);
     await t.until(() => page.evaluate(() => document.querySelectorAll(".stn-row").length >= 1), "读错态恢复后应在自动轮询中刷出列表", 7000);
     const unexpected = t.errors.filter(e => !e.includes("503"));
     t.eq(unexpected, [], "除预期 503 外不应有其他页面报错");
@@ -373,14 +379,18 @@ module.exports = {
     await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
     const page = await t.open("#/settings/tunnels");
     await page.waitForSelector(".stn-pub");
-    await page.route("**/api/config", async r => {
-      if (r.request().method() === "PUT") await new Promise(res => setTimeout(res, 1500)); // 慢网络：写请求晚 1.5 秒才到后端
+    let saving;
+    await page.route("**/api/config", r => {
+      if (r.request().method() === "PUT" && !saving) { saving = r; return; }
       return r.continue();
     });
     await page.fill('.stn-pub input[aria-label="公网地址"]', "mc.example.com");
     await page.click('.stn-pub [data-a="pubsave"]');
+    await t.until(() => !!saving, "保存请求已发出");
     await page.evaluate(() => { location.hash = "#/"; }); // 不等保存回来就走
     await page.waitForSelector(".hm-hd");
+    t.eq(t.mock.state.config.publicHost, "", "首页挂载时后端尚未写入");
+    await saving.continue();
     await t.until(() => page.evaluate(() => {
       const b = document.querySelector('.hm-lc[data-inst="机械动力整合包"] .hm-act-copy');
       return !!(b && b.dataset.tip === "复制公网联机地址 mc.example.com:25566");

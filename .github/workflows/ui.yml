@@ -1,0 +1,51 @@
+name: UI
+
+on:
+  pull_request:
+    paths:
+      - "internal/web/ui/**"
+      - "tools/ui-dev/**"
+      - ".github/workflows/ui.yml"
+  push:
+    branches: [main]
+    paths:
+      - "internal/web/ui/**"
+      - "tools/ui-dev/**"
+      - ".github/workflows/ui.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: tools/ui-dev
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx --no-install playwright install --with-deps chromium
+      # 所有分片合起来执行全量，按改动筛选仅限本地开发。
+      - run: node tests/run.js --jobs=2 --part=${{ matrix.part }}/${{ strategy.job-total }} --report=timings.json
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: ui-timings-${{ matrix.part }}
+          path: tools/ui-dev/timings.json
+          retention-days: 7

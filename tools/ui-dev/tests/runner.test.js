@@ -8,6 +8,24 @@ const CONSOLE_OTHER = "控制台：脚本自己打的 console.error";
 const PAGE_ERROR = "Error: 没接住的异常\n    at somewhere (page.js:1:1)";
 
 module.exports = {
+  "首个页面只写一次外观和令牌，刷新和新标签页不会恢复，下一次开页相互隔离": async t => {
+    const read = page => page.evaluate(() => [localStorage.getItem("amh_theme"), localStorage.getItem("amh_token")]);
+    const page = await t.open("#/", { theme: "light" });
+    t.eq(await read(page), ["light", "mock"], "首个页面的初值");
+    t.eq(await page.getAttribute("html", "data-theme"), "light", "应用读取到了外观");
+    await page.evaluate(() => {
+      localStorage.setItem("amh_theme", "dark");
+      localStorage.removeItem("amh_token");
+    });
+    await page.reload();
+    t.eq(await read(page), ["dark", null], "刷新不会写回初值");
+    const other = await t.ctx.newPage();
+    await other.goto(t.url("/next/"));
+    t.eq(await read(other), ["dark", null], "新标签页保持最新状态");
+    const fresh = await t.open("#/", { theme: null, token: null });
+    t.eq(await read(fresh), [null, null], "新上下文不沿用上次的外观");
+  },
+
   "allowStatus 只放过指定状态码的控制台报错，别的状态码、没接住的异常、别的控制台报错都让 noErrors 抛错": async t => {
     const expectThrow = (c, why) => {
       let threw = false;

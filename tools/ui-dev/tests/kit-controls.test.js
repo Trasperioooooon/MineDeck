@@ -160,6 +160,8 @@ module.exports = {
 
     // 填错按回车：整个步进框描红 + 马上出「请输入 2～16 之间的整数」提示且不退出编辑
     await page.click(valSel);
+    // 移开鼠标，避免输错后控件晃动触发悬停事件，盖掉键盘触发的错误提示。
+    await page.mouse.move(0, 0);
     await page.fill(".k-step-in", "99");
     await page.keyboard.press("Enter");
     await page.waitForSelector(".k-tip.is-on"); // 说明下一帧才亮起来
@@ -209,7 +211,9 @@ module.exports = {
 
   "分段选与滑动选中框：两档尺寸、键盘方向键切换、zoom 下选中块精确对齐": async t => {
     const page = await openHarness(t);
-    await page.waitForTimeout(50);
+    await page.waitForFunction(() => [window.K.segField, window.K.segPill].every(
+      seg => seg.el.querySelector(".k-slide-hl").getBoundingClientRect().width > 0,
+    ));
 
     const geo = await page.evaluate(() => {
       const f = window.K.segField.el, p = window.K.segPill.el;
