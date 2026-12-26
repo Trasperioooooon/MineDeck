@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>草图 · Mac 窗口</title>
+<!-- Mac 版闸口 A 的草图：红绿灯标题栏、关窗与退出、菜单栏图标、主菜单、设置里受影响的项。说明在 docs/计划/2026-12-27-Mac窗口-草图说明.md。
+     窗口里是现有的 home.html、settings.html（iframe），只在外面加 Mac 的东西，页面本身不另画。
+     ?s=<状态> 直接打开某个状态，?theme、?scheme 换配色，?logo=1 标题栏留小图标，?snow=1 飘雪的日子，?bare=1 只留屏幕。
+     红绿灯的位置是实测值（计划书 4.2 第 8 条）：14 见方，横坐标 12、35、58，纵坐标 13，标题区 40 高。
+     桌面、菜单栏、程序坞是示意，由系统画，不归程序管。 -->
+<script src="kit.js"></script>
+<script src="wordmark.js"></script>
+<link rel="stylesheet" href="kit.css">
+<style>
+  body { background: var(--chrome); overflow: hidden; display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100vh; }
+  body.bare { grid-template-columns: minmax(0, 1fr); } body.bare .side { display: none; }
+
+  /* 左边：草图自己的状态表，不是程序的界面 */
+  .side { overflow: auto; padding: 16px 12px; border-right: 1px solid var(--border); font-size: 12.5px; }
+  .side h1 { font-size: 14px; margin: 0 8px 10px; }
+  .side .st { display: block; width: 100%; text-align: left; padding: 5px 8px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+  .side .st:hover { background: var(--hover); } .side .st.on { background: var(--accent-subtle); color: var(--accent-text); }
+  .side .st:focus-visible { outline: 2px solid var(--accent); }
+  .side hr { border: 0; border-top: 1px solid var(--border); margin: 12px 8px; }
+  .side label { display: flex; align-items: center; gap: 8px; padding: 4px 8px; color: var(--muted); }
+  .side select { flex: 1; min-width: 0; background: var(--field); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 3px; font: inherit; }
+  .side .note { margin: 0 8px; color: var(--text); line-height: 20px; }
+
+  /* 屏幕：1512×945 逻辑像素（14 寸 MacBook Pro 的默认档大小），整块按窗口缩放 */
+  .stage { position: relative; overflow: hidden; }
+  .scr { position: absolute; left: 0; top: 0; width: 1512px; height: 945px; transform-origin: 0 0; overflow: hidden; border-radius: 12px;
+         background: linear-gradient(160deg, #46617c, #7d8ea0 55%, #b3a79b); font-family: -apple-system, "PingFang SC", sans-serif; }
+  .mb { position: absolute; inset: 0 0 auto; height: 33px; display: flex; align-items: center; padding: 0 14px; gap: 2px; font-size: 13.5px; color: #fff; background: rgb(0 0 0 / .22); z-index: 30; }
+  .mb.light { color: #111; background: rgb(255 255 255 / .55); }
+  .mb span, .mb button { padding: 3px 10px; border: 0; background: none; border-radius: 5px; color: inherit; font: inherit; }
+  .mb b { font-weight: 700; } .mb .sp { flex: 1; padding: 0; } .mb button { cursor: pointer; }
+  .mb .open { background: rgb(255 255 255 / .28); } .mb.light .open { background: rgb(0 0 0 / .14); }
+  .mb svg { display: block; width: 18px; height: 18px; }
+  .dockbar { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); display: flex; gap: 10px; padding: 7px 9px 9px; border-radius: 20px; corner-shape: round; background: rgb(255 255 255 / .24); }
+  .dockbar i { width: 44px; height: 44px; border-radius: 11px; corner-shape: round; background: rgb(255 255 255 / .28); position: relative; display: grid; place-items: center; }
+  .dockbar button { all: unset; cursor: pointer; display: block; }
+  .dockbar .me { background: #20262b; } .dockbar .me img { width: 32px; height: 32px; image-rendering: pixelated; }
+  .dockbar .me::after { content: ""; position: absolute; bottom: -6px; width: 4px; height: 4px; border-radius: 4px; background: #fff; }
+
+  /* 窗口 */
+  .win { position: absolute; left: 116px; top: 58px; width: 1280px; height: 800px; border-radius: 16px; corner-shape: round; overflow: hidden; background: var(--bg);
+         box-shadow: 0 0 0 .5px rgb(0 0 0 / .5), 0 26px 70px rgb(0 0 0 / .48); }
+  .win.back { box-shadow: 0 0 0 .5px rgb(0 0 0 / .35), 0 10px 26px rgb(0 0 0 / .28); }
+  .win.zoomed { left: 0; top: 33px; width: 1512px; height: 838px; }
+  .win[hidden] { display: none; }
+  .web { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; font-family: var(--font); clip-path: inset(0 round 16px); }
+  .web iframe { width: 100%; height: 100%; border: 0; display: block; }
+  /* 屏幕小：窗口 1024×640，页面仍按 1280×800 排、整页缩到 0.8；红绿灯是系统画的，不缩 */
+  .win.small { width: 1024px; height: 640px; left: 244px; top: 120px; }
+  .win.small .web { width: 1280px; height: 800px; transform: scale(.8); clip-path: inset(0 round 20px); }
+
+  .tl { position: absolute; left: 12px; top: 13px; z-index: 20; display: flex; gap: 9px; }
+  .tl button { width: 14px; height: 14px; padding: 0; border: 0; border-radius: 50%; corner-shape: round; box-shadow: inset 0 0 0 .5px rgb(0 0 0 / .2); display: grid; place-items: center; cursor: pointer; }
+  .tl .r { background: #ff5f57; } .tl .y { background: #febc2e; } .tl .g { background: #28c840; }
+  .tl svg { width: 8px; height: 8px; opacity: 0; stroke: rgb(0 0 0 / .6); stroke-width: 1.4; fill: none; stroke-linecap: round; }
+  .tl:hover svg, .tl.hov svg { opacity: 1; }
+  .tl.gray button, .tl.dis button { background: color-mix(in srgb, var(--text) 22%, var(--bg)); } .tl.gray:hover .r { background: #ff5f57; } .tl.gray:hover .y { background: #febc2e; } .tl.gray:hover .g { background: #28c840; }
+  .tl.dis button { cursor: default; } .tl.dis svg { display: none; }
+
+  /* 盖在页面上的：从标题栏下面盖起，同 MASTER 第 5 节 */
+  .full { position: absolute; left: 0; right: 0; top: 40px; bottom: 0; z-index: 10; display: grid; place-content: center; justify-items: center; gap: 16px; background: var(--bg); }
+  .full .lg { width: 96px; height: 96px; image-rendering: pixelated; } .full.q .lg { width: 64px; height: 64px; }
+  .full .t1 { font-size: 20px; line-height: 28px; font-weight: 600; }
+  .full .bars { display: flex; gap: 3px; } .full .bars i { width: 10px; height: 4px; background: var(--surface-2); } .full .bars .on { background: var(--accent); }
+  .full .skip { position: absolute; bottom: 18px; left: 0; right: 0; text-align: center; font-size: 12px; color: var(--muted); }
+  .web .kit-mask { position: absolute; }
+  .kit-b.sdg { background: var(--danger-subtle); color: var(--danger-text); border-color: transparent; }
+
+  /* 系统菜单（示意） */
+  .menu { position: absolute; z-index: 40; min-width: 224px; padding: 5px; border-radius: 10px; corner-shape: round; background: rgb(246 246 248 / .97); color: #111; font-size: 13.5px; box-shadow: 0 0 0 .5px rgb(0 0 0 / .25), 0 12px 34px rgb(0 0 0 / .32); }
+  .menu div { display: flex; justify-content: space-between; gap: 34px; padding: 3px 10px; border-radius: 5px; } .menu div:hover { background: #2f74e6; color: #fff; }
+  .menu small { font-size: 13px; opacity: .55; } .menu hr { border: 0; border-top: 1px solid rgb(0 0 0 / .13); margin: 5px 10px; }
+</style>
+</head>
+<body>
+<aside class="side"><h1>Mac 窗口</h1><div id="states"></div><hr>
+  <label>配色<select id="scheme"></select></label>
+  <label>明暗<select id="theme"><option value="dark">深色</option><option value="light">浅色</option></select></label>
+  <label><input type="checkbox" id="logo">标题栏留小图标</label>
+  <label><input type="checkbox" id="snow">飘雪的日子</label>
+  <hr><p class="note" id="note"></p></aside>
+<main class="stage" id="stage"><div class="scr" id="scr">
+  <div class="mb" id="mb"></div>
+  <div class="win" id="win"><div class="web" id="web"><iframe id="page" aria-label="MineDeck"></iframe></div><div class="tl" id="tl">
+    <button class="r" aria-label="关闭"><svg viewBox="0 0 8 8"><path d="M1.8 1.8l4.4 4.4M6.2 1.8L1.8 6.2"/></svg></button>
+    <button class="y" aria-label="最小化"><svg viewBox="0 0 8 8"><path d="M1.3 4h5.4"/></svg></button>
+    <button class="g" aria-label="缩放"><svg viewBox="0 0 8 8"><path d="M4 1.3v5.4M1.3 4h5.4"/></svg></button></div></div>
+  <div class="dockbar"><i></i><i></i><i></i><button id="dockme" aria-label="MineDeck"><i class="me"><img src="../../internal/web/ui/img/logo-32.png" alt=""></i></button><i></i><i></i></div>
+</div></main>
+<script>
+const $ = s => document.querySelector(s), Q = new URLSearchParams(location.search), root = document.documentElement;
+const SCHEMES = { craft: "方块", fluent: "Fluent", github: "GitHub", graphite: "石墨", nord: "Nord", catppuccin: "Catppuccin", solarized: "Solarized" };
+const S = {
+  front: ["1 · 标题栏", "红绿灯在左上角，右边不画三键。空白处照旧拖动，双击照系统设置缩放。小图标建议去掉：程序坞和底部胶囊里都有。"],
+  hover: ["2 · 鼠标停在红绿灯上", "三颗一起出符号，由系统画。"],
+  back: ["2 · 窗口在后台", "红绿灯变灰，页面不变。"],
+  zoomed: ["3 · 点绿灯以后", "窗口铺满菜单栏和程序坞之间，标题栏不变。首版只缩放，不进全屏。"],
+  dialog: ["4 · 弹窗开着", "遮罩从标题栏下面盖起，红绿灯照样能点。点红灯只隐藏窗口，弹窗留着，回来还在。"],
+  splash: ["5 · 启动画面", "从标题栏下面盖起，红绿灯留着，同 Windows。"],
+  quitting: ["5 · 正在退出", "也从标题栏下面盖起。红绿灯变灰、点不动，停完自己退出。不写「可以关闭此页面了」。"],
+  hidden: ["6 · 点红灯以后", "窗口隐藏，服务器照常运行。不弹提示。点程序坞或菜单栏图标里的「打开 MineDeck」回来。"],
+  quit: ["7 · ⌘Q，有服务器在运行", "两个键，默认聚焦「取消」。窗口隐藏着时先把窗口叫回来再问。没有服务器在运行时直接退出。"],
+  upload: ["7 · ⌘Q，正在上传", "沿用现有的框，先问上传，再问服务器。"],
+  small: ["8 · 屏幕放不下", "整页缩到 0.8，标题栏跟着变成 32 高，红绿灯不缩，仍在栏内。去掉小图标就看不出没对齐；勾上「留小图标」会压到绿灯。"],
+  tray: ["9 · 菜单栏图标", "单色图，跟着菜单栏变黑白。点一下出菜单，两项和 Windows 托盘一样。图标本身在闸口 B 再定。"],
+  mApp: ["10 · 应用菜单", "「设置…」是 Mac 的惯例，Windows 上没有对应的入口。"],
+  mEdit: ["10 · 编辑菜单", "复制粘贴的快捷键要靠这个菜单才生效。"],
+  mWin: ["10 · 窗口菜单", "⌘W 和红灯一样，只隐藏窗口。"],
+  settings: ["11 · 设置里受影响的项", "「关闭窗口时最小化到托盘」不显示。「开机自动启动」在做好以前灰着，悬停说「Mac 版暂不支持」。组名改成「启动」。"],
+  snow: ["12 · 飘雪的开关", "雪花键挪到标题栏最右边，离窗边 12。"],
+};
+const CUBE = '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M9 2l6 3.2v7.6L9 16l-6-3.2V5.2zM3 5.2l6 3.2 6-3.2M9 8.4V16"/></svg>';
+const MENUS = {
+  mApp: [["关于 MineDeck"], 0, ["设置…", "⌘,"], 0, ["隐藏 MineDeck", "⌘H"], ["隐藏其他", "⌥⌘H"], ["全部显示"], 0, ["退出 MineDeck", "⌘Q"]],
+  mEdit: [["撤销", "⌘Z"], ["重做", "⇧⌘Z"], 0, ["剪切", "⌘X"], ["拷贝", "⌘C"], ["粘贴", "⌘V"], ["全选", "⌘A"]],
+  mWin: [["最小化", "⌘M"], ["缩放"], ["关闭", "⌘W"], 0, ["MineDeck"]],
+  tray: [["打开 MineDeck"], ["全部停止并退出"]],
+};
+let s = S[Q.get("s")] ? Q.get("s") : "front";
+const opt = { theme: Q.get("theme") === "light" ? "light" : "dark", scheme: SCHEMES[Q.get("scheme")] ? Q.get("scheme") : "craft", logo: Q.get("logo") === "1", snow: Q.get("snow") === "1" };
+document.body.classList.toggle("bare", Q.get("bare") === "1");
+
+// 页面照旧用现有的草图，只藏掉 Windows 的三键和草图切换条
+function dress() {
+  const d = $("#page").contentDocument; if (!d || !d.head) return;
+  const css = d.createElement("style");
+  css.textContent = `.tb .win, body > .tip { display: none !important } .tb { padding-left: 84px !important; font-size: 0; backdrop-filter: none !important }`
+    + `.tb .brand { font-size: 0 !important; ${opt.logo ? "" : "display: none !important;"} } .tb > :not(.brand):not(.sp):not(.snow-tools) { display: none !important }`
+    + `.snow-tools { margin-right: 12px !important } #snow-clear, #snow-theme { display: none !important }`;
+  d.head.append(css);
+  if (s !== "settings") return;
+  const fix = () => {
+    const g = d.querySelector('[aria-label="启动与托盘"]'); if (!g || g.dataset.mac) return;
+    g.dataset.mac = "1"; g.setAttribute("aria-label", "启动"); g.querySelector(".sab-gt").textContent = "启动";
+    const rows = g.querySelector(".sab-sws").children;
+    rows[0].remove(); const auto = rows[0]; auto.style.opacity = ".45";
+    auto.querySelectorAll("[title], [data-tip]").forEach(e => { e.removeAttribute("title"); e.removeAttribute("data-tip"); });
+    auto.title = "Mac 版暂不支持"; auto.setAttribute("aria-disabled", "true"); auto.addEventListener("click", e => { e.stopPropagation(); e.preventDefault(); }, true);
+    const tag = d.querySelector(".sab-tag"); if (tag) tag.textContent = "Mac 本地 Minecraft 开服工具";
+    g.style.outline = "2px dashed var(--accent)"; g.style.outlineOffset = "8px"; g.scrollIntoView({ block: "center" });
+  };
+  fix(); new MutationObserver(fix).observe(d.body, { childList: true, subtree: true });
+}
+$("#page").addEventListener("load", dress);
+
+let src = "";
+function draw() {
+  root.dataset.theme = opt.theme; root.dataset.scheme = opt.scheme;
+  for (const k of ["theme", "scheme"]) $("#" + k).value = opt[k];
+  for (const k of ["logo", "snow"]) $("#" + k).checked = opt[k];
+  $("#states").innerHTML = Object.entries(S).map(([k, v]) => `<button class="st${k === s ? " on" : ""}" data-s="${k}">${v[0]}</button>`).join("");
+  $("#note").textContent = S[s][1];
+  const p = new URLSearchParams({ theme: opt.theme, scheme: opt.scheme }), snow = opt.snow || s === "snow";
+  if (s === "settings") p.set("sec", "about"); else if (snow) p.set("snow", "1");
+  const want = (s === "settings" ? "settings.html?" : "home.html?") + p + (opt.logo ? "&l=1" : "");
+  if (want !== src) { src = want; $("#page").src = want; }
+  // 菜单栏：深浅各看一眼
+  $("#mb").className = "mb" + (opt.theme === "light" ? " light" : "");
+  const it = (k, t) => `<button data-m="${k}" class="${s === k ? "open" : ""}">${t}</button>`;
+  $("#mb").innerHTML = `<span></span>${it("mApp", "<b>MineDeck</b>")}${it("mEdit", "编辑")}${it("mWin", "窗口")}<span class="sp"></span>${it("tray", CUBE)}<span>12月27日 周日 20:15</span>`;
+  $("#mb").querySelector('[data-m="tray"]').setAttribute("aria-label", "MineDeck 菜单栏图标");
+  const w = $("#win"); w.hidden = s === "hidden";
+  w.className = "win" + (s === "back" ? " back" : s === "zoomed" ? " zoomed" : s === "small" ? " small" : "");
+  $("#tl").className = "tl" + (s === "hover" ? " hov" : s === "back" ? " gray" : s === "quitting" ? " dis" : "");
+  document.querySelectorAll(".full, .kit-mask, .menu").forEach(e => e.remove());
+  const logo = '<img class="lg" src="../../internal/web/ui/img/logo-16.png" alt="">';
+  const add = html => $("#web").insertAdjacentHTML("beforeend", html);
+  const dlg = (width, title, body, acts) => add(`<div class="kit-mask"><div class="kit-md" role="dialog" aria-label="${title}" style="--w:${width}px"><div class="kit-mc"><h3>${title}</h3><div class="kit-mb">${body}</div></div><div class="kit-ma">${acts.map(([t, c]) => `<button class="kit-b ${c || ""}" data-x="${t}">${t}</button>`).join("")}</div></div></div>`);
+  if (s === "splash") add(`<div class="full">${logo}${MDWordmark.svg({ cell: 4 })}<div class="bars">${"<i class=on></i>".repeat(5)}${"<i></i>".repeat(3)}</div><div class="skip">点击任意处或按任意键跳过</div></div>`);
+  if (s === "quitting") add(`<div class="full q">${logo}<div class="t1">正在停止服务器并退出</div></div>`);
+  if (s === "quit") dlg(400, "有 2 台服务器正在运行", "退出 MineDeck 会先停止它们并保存世界。", [["取消", "fk"], ["停止服务器并退出", "sdg"]]);
+  if (s === "upload") dlg(380, UPLOAD.title, UPLOAD.body, UPLOAD.acts);
+  if (s === "dialog") dlg(400, "删除这台服务器？", "弹窗示意，内容不在这份草图里定。", [["取消", "fk"], ["删除", "dgr"]]);
+  if (MENUS[s]) {
+    $("#scr").insertAdjacentHTML("beforeend", `<div class="menu">${MENUS[s].map(m => m ? `<div><span>${m[0]}</span><small>${m[1] || ""}</small></div>` : "<hr>").join("")}</div>`);
+    const b = $(`#mb [data-m="${s}"]`), m = $(".menu");
+    m.style.top = "35px"; m.style.left = Math.min(b.offsetLeft, 1512 - m.offsetWidth - 8) + "px";
+  }
+  const q = new URLSearchParams({ s, theme: opt.theme, scheme: opt.scheme });
+  for (const k of ["logo", "snow"]) if (opt[k]) q.set(k, "1");
+  if (document.body.classList.contains("bare")) q.set("bare", "1");
+  history.replaceState(null, "", "?" + q);
+}
+const go = k => { s = k; draw(); };
+const UPLOAD = { title: "文件正在上传", body: "离开此页将取消尚未传完的文件，已传完的文件会保留。", acts: [["离开", "sdg"], ["继续上传", "acc fk"]] };
+
+$("#scheme").innerHTML = Object.entries(SCHEMES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+$("#states").addEventListener("click", e => { const b = e.target.closest("[data-s]"); if (b) go(b.dataset.s); });
+for (const k of ["theme", "scheme"]) $("#" + k).addEventListener("change", e => { opt[k] = e.target.value; draw(); });
+for (const k of ["logo", "snow"]) $("#" + k).addEventListener("change", e => { opt[k] = e.target.checked; draw(); });
+$("#mb").addEventListener("click", e => { const b = e.target.closest("[data-m]"); if (b) go(s === b.dataset.m ? "front" : b.dataset.m); });
+$("#tl").addEventListener("click", e => { const b = e.target.closest("button"); if (!b || s === "quitting") return; go(b.classList.contains("g") ? (s === "zoomed" ? "front" : "zoomed") : "hidden"); });
+$("#dockme").addEventListener("click", () => { if (s === "hidden") go("front"); });
+$("#web").addEventListener("click", e => { const x = e.target.closest("[data-x]"); if (x) go(x.dataset.x === "停止服务器并退出" ? "quitting" : x.dataset.x === "离开" ? "quit" : "front"); });
+$("#scr").addEventListener("click", e => { const m = e.target.closest(".menu div"); if (!m) return; const t = m.firstChild.textContent;
+  go(t === "退出 MineDeck" ? "quit" : t === "全部停止并退出" ? "quitting" : t === "关闭" || t === "隐藏 MineDeck" || t === "最小化" ? "hidden" : t === "缩放" ? "zoomed" : t === "设置…" ? "settings" : "front"); });
+const fit = () => { const b = $("#stage"), pad = document.body.classList.contains("bare") ? 0 : 16, k = Math.min((b.clientWidth - pad * 2) / 1512, (b.clientHeight - pad * 2) / 945);
+  $("#scr").style.transform = `translate(${(b.clientWidth - 1512 * k) / 2}px, ${(b.clientHeight - 945 * k) / 2}px) scale(${k})`; };
+addEventListener("resize", fit); fit(); draw();
+</script>
+</body>
+</html>
