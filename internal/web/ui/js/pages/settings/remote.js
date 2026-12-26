@@ -569,19 +569,20 @@ export function mount(ctx) {
     rightScroll.paint();
   }
 
-  async function loadAuthPanels() {
+  // say 是自己点的刷新：没取到要说一声（两份都没取到也只说一次）。自动取的不说。没取到的那份留着上次的
+  async function loadAuthPanels(say = false) {
     if (!hasAuthMeta() || !alive) return;
+    let err = null;
+    const get = url => ctx.api.get(url).catch(e => { if (isLeft(e)) throw e; err ||= e; return null; });
     try {
-      const [sr, ar] = await Promise.all([
-        ctx.api.get("/api/auth/sessions").catch(e => { if (isLeft(e)) throw e; return null; }),
-        ctx.api.get("/api/auth/audit").catch(e => { if (isLeft(e)) throw e; return null; }),
-      ]);
+      const [sr, ar] = await Promise.all([get("/api/auth/sessions"), get("/api/auth/audit")]);
       if (!alive) return;
       st.authGot = true;
       if (sr && Array.isArray(sr.sessions)) st.sessions = sr.sessions;
       if (ar && Array.isArray(ar.items)) st.audit = ar.items;
       if (ar && "unseenAlerts" in ar) st.unseenAuthAlerts = Number(ar.unseenAlerts) || 0;
       paintAuthPanels();
+      if (say && err && !err.needLogin) toastErr("无法刷新在线设备和登录记录", err);
     } catch (e) {
       if (isLeft(e)) throw e;
     }
@@ -590,7 +591,7 @@ export function mount(ctx) {
   // 两颗刷新键取的是同一份数据：正在取的时候点另一颗，跟着转、不另发
   let refreshing = null;
   function refreshAuthPanels(btn) {
-    return spinWhile(btn, () => refreshing ||= loadAuthPanels().finally(() => { refreshing = null; }));
+    return spinWhile(btn, () => refreshing ||= loadAuthPanels(true).finally(() => { refreshing = null; }));
   }
 
   // ---- 辅助反馈 ----

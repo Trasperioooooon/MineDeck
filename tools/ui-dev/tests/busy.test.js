@@ -189,6 +189,69 @@ module.exports = {
     t.ok(ms >= 580, `留了 ${ms} 毫秒`);
   },
 
+  "刷新失败：自己点的说一声，留着上次的内容；进页面、切回窗口时自动取的不说": async t => {
+    t.allowErrors = true;
+    await t.state({ stage3: { vlans: [{ name: "Radmin VPN", ip: "26.1.2.3" }] } });
+    for (const [name, say, rows] of [
+      ["音乐共享 · 音源", "无法刷新音源列表", ".ex-src"],
+      ["手机远程管理 · 在线设备", "无法刷新在线设备和登录记录", ".sr-item"],
+      ["手机远程管理 · 登录记录", "无法刷新在线设备和登录记录", ".sr-item"],
+      ["联机 · 虚拟局域网", "无法检测虚拟局域网", ".np-netrow"],
+    ]) {
+      const k = KEYS[name], gate = gateOf(k.re);
+      const page = await openKey(t, k, gate);
+      const had = await page.locator(rows).count();
+      t.ok(had > 0, `${name}：先取到了 ${had} 行`);
+      gate.fail = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.waitForTimeout(300);
+      t.eq(await page.textContent("#toasts"), "", `${name}：切回窗口时自动取的不出声`);
+      await page.click(k.sel);
+      await t.until(async () => (await page.textContent("#toasts")).includes(say), `${name}：「${say}」`);
+      await page.waitForSelector(k.sel + ":not([aria-busy])");
+      t.eq([(await page.textContent("#toasts")).split(say).length - 1, await page.locator(rows).count()], [1, had], `${name}：只说一次，上次的内容还在`);
+      await page.reload();
+      await page.waitForSelector(k.sel);
+      await page.waitForTimeout(500);
+      t.eq(await page.textContent("#toasts"), "", `${name}：进页面时没取到不出声`);
+    }
+  },
+
+  "刷新失败：登录过期时已经弹了登录框，不另报": async t => {
+    t.allowErrors = true;
+    const k = KEYS["联机 · 虚拟局域网"];
+    let expired = false;
+    const page = await t.open(k.hash, { setup: ctx => ctx.route(u => k.re.test(u.pathname), r => (expired
+      ? r.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ ok: false, error: "需要登录" }) }) : r.continue())) });
+    await page.waitForSelector(k.sel + ":not([aria-busy])");
+    await page.waitForTimeout(300);
+    expired = true;
+    await page.click(k.sel);
+    await page.waitForSelector('input[type="password"]');
+    await page.waitForTimeout(700);
+    t.eq(await page.textContent("#toasts"), "", "不出提示");
+  },
+
+  "重启：点下去键就转着，不再等到停完才弹「正在重启服务器…」；没重启成照样说": async t => {
+    t.allowErrors = true;
+    const gate = gateOf(/\/restart$/), btn = '.in-acts .k-btn:has-text("重启")';
+    gate.ms = 500;
+    gate.fail = true;
+    const page = await t.open(inst(S, "tasks"), { host: true, setup: gate.setup });
+    await page.waitForSelector(btn);
+    await page.click(btn);
+    await t.until(async () => (await page.textContent("#toasts")).includes("无法重启服务器"), "没重启成");
+    gate.fail = false;
+    // 从点下去起一直记着：提示里出没出过这句
+    await page.evaluate(() => { window.__said = []; new MutationObserver(() => window.__said.push(document.getElementById("toasts").textContent)).observe(document.getElementById("toasts"), { childList: true, subtree: true, characterData: true }); });
+    await page.locator(btn).evaluate(e => { e.setAttribute("data-test-btn", ""); });
+    await page.click("[data-test-btn]");
+    t.ok(await t.turned(page, "[data-test-btn] .ico") > 10, "键转着");
+    await t.until(() => (t.mock.state.lifecycle || []).some(x => x.inst === S && x.act === "restart"), "重启了");
+    await page.waitForTimeout(600);
+    t.eq(await page.evaluate(() => window.__said.filter(x => x.includes("正在重启"))), [], "没有弹过「正在重启服务器…」");
+  },
+
   "重试：读不出来时的「重试」没回来就一直转，不重复发": async t => {
     t.allowErrors = true;
     const gate = gateOf(/\/players$/);

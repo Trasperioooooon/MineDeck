@@ -20,6 +20,7 @@ import { errorState, skeletonRows } from "../kit/states.js";
 import { swapBatch, swapItems } from "../kit/swap.js";
 import { createSwitch } from "../kit/switch.js";
 import { setTip } from "../kit/tip.js";
+import { toastErr } from "../kit/toast.js";
 
 export const styles = ["parts/net-panel.css"];
 
@@ -509,7 +510,7 @@ export function createNetPanel(opts = {}) {
       h("span", { text: "未检测到虚拟局域网，启动 Radmin、ZeroTier 等组网工具后将自动识别" }),
     );
 
-    vRefreshBtn.addEventListener("click", () => spinWhile(vRefreshBtn, () => fetchInterfaces(true)));
+    vRefreshBtn.addEventListener("click", () => spinWhile(vRefreshBtn, () => fetchInterfaces(true, true)));
 
     let lanPane = h("div", { class: "np-lanp" },
       lanHead,
@@ -1473,7 +1474,8 @@ export function createNetPanel(opts = {}) {
     }
   }
 
-  async function fetchInterfaces(animate = false) {
+  // say 是自己点的「重新检测」：没取到要说一声。自动取的不说，都留着上次的
+  async function fetchInterfaces(animate = false, say = false) {
     // 「直连」那块不显示局域网地址：不轮询网卡，也免得网卡变化触发重画、打断公网端口框的输入
     if (destroyed || publicHostInfo().direct) return;
     try {
@@ -1499,7 +1501,7 @@ export function createNetPanel(opts = {}) {
         }
       }
     } catch (e) {
-      if (!isLeft(e) && !destroyed) { /* 静默保留上次检测结果 */ }
+      if (say && !destroyed && !e.needLogin) toastErr("无法检测虚拟局域网", e);
     }
   }
 

@@ -391,7 +391,7 @@ export function mount(ctx, shell) {
       html: icon("refresh"),
     });
     refreshBtn.addEventListener("click", () => ctx.run(() => spinWhile(refreshBtn, async () => {
-      await ctx.wait(atLeast(refreshSources())); // 整块重画会把这颗键换掉，转够了再画
+      await ctx.wait(atLeast(refreshSources(true))); // 整块重画会把这颗键换掉，转够了再画
       renderPage();
     })));
 
@@ -818,7 +818,8 @@ export function mount(ctx, shell) {
     ensureLivePoll();
   }
 
-  async function refreshSources() {
+  // say 是自己点的刷新：没取到要说一声。进页面、停播以后自动取的不说，都留着上次的
+  async function refreshSources(say = false) {
     if (!view || !view.local) return;
     try {
       const data = await ctx.api.get("/api/music/sources");
@@ -838,6 +839,7 @@ export function mount(ctx, shell) {
       }
     } catch (e) {
       if (isLeft(e)) throw e;
+      if (say && !e.needLogin) toastErr("无法刷新音源列表", e);
     }
   }
 

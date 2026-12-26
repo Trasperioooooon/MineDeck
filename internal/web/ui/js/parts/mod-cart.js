@@ -509,6 +509,13 @@ export function createModCart(opts = {}) {
   }
 
   // ---- 搜索与翻页 ----
+  // 换分类、换关键词时旧列表先留着：过了 150 毫秒新结果还没回来，旧的变淡、点不了，回来得快的看不出来。
+  // 变淡加在外面这层：换内容时淡出的是 gridEl 自己，而且从不透明开始，加在它身上换的那一下会先闪亮
+  let staleTimer = 0; // 只归最近一次搜索管：上一次的结果正在换上时又点了别的分类，换完不能把这一次的计时清掉
+  const setStale = on => {
+    gridWrap.classList.toggle("is-stale", on);
+    gridEl.inert = on;
+  };
   // retry 是点了重试：骨架至少露面 --dur-refresh，又马上失败的才看得出点过
   async function runSearch(dir = 0, retry = false) {
     const seq = ++st.searchSeq;
@@ -517,7 +524,11 @@ export function createModCart(opts = {}) {
     st.searchErr = null;
     st.offset = 0;
 
-    if (!st.hits.length) {
+    clearTimeout(staleTimer);
+    if (st.hits.length) {
+      staleTimer = setTimeout(setStale, 150, true);
+    } else {
+      setStale(false);
       gridEl.replaceChildren(makeSkeletonCards(6));
       gridScroll.paint();
     }
@@ -536,7 +547,9 @@ export function createModCart(opts = {}) {
       st.offset = (Number(res?.offset) || 0) + PAGE_SIZE;
       st.more = !!res?.more && st.offset < CAP;
 
+      clearTimeout(staleTimer);
       await swapBatch(gridEl, el => {
+        setStale(false); // 这时旧的已经淡出
         if (!st.hits.length) {
           el.replaceChildren(makeEmptyEl(res));
           return;
@@ -553,6 +566,10 @@ export function createModCart(opts = {}) {
       if (isLeft(e) || destroyed || seq !== st.searchSeq) return;
       st.loading = false;
       st.searchErr = e;
+      st.hits = []; // 旧列表换成了报错：重试时出骨架，也不再接着加载它的下一页
+      st.more = false;
+      clearTimeout(staleTimer);
+      setStale(false);
       gridEl.replaceChildren(h("div", { class: "mc-grid-msg" },
         errorState(`加载 Modrinth ${noun()}列表失败`, e, { onRetry: () => runSearch(0, true) }),
       ));
@@ -1100,6 +1117,7 @@ export function createModCart(opts = {}) {
     offCtx = null;
     if (off) off();
     clearTimeout(searchTimer);
+    clearTimeout(staleTimer);
     chipsStrip.destroy();
     chipsSlider.destroy();
     gridScroll.destroy();

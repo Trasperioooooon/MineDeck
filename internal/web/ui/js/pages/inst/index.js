@@ -295,7 +295,6 @@ export function mount(ctx) {
     await busyWhile(btn, async () => {
       try {
         await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/restart`);
-        toast("正在重启服务器…");
         await fetchAll();
       } catch (e) {
         if (isLeft(e)) throw e;
