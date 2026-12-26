@@ -12,6 +12,7 @@ const gravity = 680; // px/s^2，悬空积雪、滚落的雪粒和飘雪共用�
 const powderDepth = 0.32; // 一颗浮雪占一列的高度，单位为点距
 const settledShare = 0.88; // 沉降以后的雪丘和刚打开时一样高，同 mountSnow 的 initial 默认值
 const settleTime = 600; // 高出轮廓的雪沉下去的快慢，单位为秒。大到看不出雪面在动
+const holdTime = 20; // 光标停住以后还撑着洞多久，单位为秒
 
 // 每段从上一次的目标值接着走。停留和过渡分别计时，切换时不重置雪粒。
 class Transition {
@@ -130,9 +131,11 @@ class Weather {
 // 不依赖按键，也不接管页面的拖动。短距离采样避免高频鼠标产生过大的冲量。
 class PointerWind {
   last = null;
+  idle = 0;
   strokes = [];
 
   move(x, y, t) {
+    this.idle = 0;
     const a = this.last;
     let downward = false;
     if (a && t - a.t <= 0.16) {
@@ -409,8 +412,9 @@ class Snowbank {
   }
 
   // 从雪面向下划保留窄沟。横穿积雪时，笔划上方仍然有雪。
+  // 光标停久了就松手，让雪合上。洞顶的雪只进不出，一直撑着会在光标上方堆出一根细柱。
   carve(pointer) {
-    if (!pointer.last) {
+    if (!pointer.last || pointer.idle > holdTime) {
       this.trail.length = 0;
       return false;
     }
@@ -1018,6 +1022,7 @@ export function createSnowField({ groundCanvas, airCanvas, initial, flat, densit
     }
     ledges.step(dt, weather.wind, pointer, emit);
     pointer.strokes.length = 0;
+    pointer.idle += dt;
     return carved;
   }
 

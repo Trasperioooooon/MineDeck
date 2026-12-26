@@ -61,8 +61,8 @@ async function frozen(page) {
 }
 
 // 拨快时钟直接跑绘制代码，几十分钟的雪几秒钟下完。画布是假的，只记最后一帧积雪的点。随机数固定，每次结果一样。
-// 返回从左到右每一列积雪的高度，单位为像素。
-const fastForward = (page, minutes, options) => page.evaluate(async ([minutes, options]) => {
+// 光标可以停在 rest 处。返回从左到右每一列积雪的高度，单位为像素。
+const fastForward = (page, minutes, { rest, ...options }) => page.evaluate(async ([minutes, rest, options]) => {
   const { createSnowField } = await import("/js/lib/snow-field.js");
   const width = 640, height = 400, tops = new Map();
   let tick, now = 0, seed = 7, last = false;
@@ -82,6 +82,7 @@ const fastForward = (page, minutes, options) => page.evaluate(async ([minutes, o
     const run = frames => { for (let i = 0; i < frames; i++) tick(now += 50.001); };
     update({ still: false, view: { width, height, ground: box, air: box }, boxes: [], palette, reset: true, moves: [] });
     run(2);
+    if (rest) for (const x of [rest.x - 30, rest.x]) { update({ still: false, moves: [{ x, y: rest.y, t: now / 1000 }] }); run(1); }
     run(minutes * 60 * 20);
     last = true;
     update({ still: false, palette, moves: [] }); // 换一次颜色，整片重画
@@ -92,7 +93,7 @@ const fastForward = (page, minutes, options) => page.evaluate(async ([minutes, o
     window.requestAnimationFrame = raf;
   }
   return [...tops].sort((a, b) => a[0] - b[0]).map(([, h]) => Math.round(h));
-}, [minutes, options]);
+}, [minutes, rest, options]);
 
 module.exports = {
   "只导入不装载。首页没有自动请求模块，导入不改变页面或启动动画": async t => {
@@ -255,6 +256,14 @@ module.exports = {
     const average = heights.reduce((sum, h) => sum + h, 0) / heights.length, relief = Math.max(...heights) - Math.min(...heights);
     t.ok(average < full * 0.75, `应当沉下去：平均 ${Math.round(average)} 像素，积满是 ${full}`);
     t.ok(average > full * 0.3 && relief > full * 0.25, `雪丘应当还在：平均 ${Math.round(average)} 像素，高低相差 ${relief} 像素`);
+  },
+
+  "光标停在积雪里不动，过一会儿雪自己合上，上方不会独自越堆越高": async t => {
+    const page = await open(t);
+    const heights = await fastForward(page, 20, { rest: { x: 200, y: 370 } });
+    const at = Math.floor(200 / 640 * heights.length), column = Math.max(...heights.slice(at - 1, at + 2));
+    const beside = [...heights.slice(at - 8, at - 3), ...heights.slice(at + 4, at + 9)], level = beside.reduce((sum, h) => sum + h, 0) / beside.length;
+    t.ok(column - level < 25, `光标上方 ${column} 像素，两旁平均 ${Math.round(level)} 像素`);
   },
 
   "没有离屏画布时沿用同一套动效，跟随元素动画，隐藏容器可重新显示": async t => {
