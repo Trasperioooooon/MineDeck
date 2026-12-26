@@ -27,8 +27,6 @@ window.EXTRA_ICONS = {
 <!-- 12-09（#48）：点「启动」时问一次「开启远程语音」（同详情页、共用件页「语音」那一块） -->
 <script src="voice-ask.js"></script>
 <link rel="stylesheet" href="voice-ask.css">
-<!-- 12-26：下雪（?snow=1），仿 Claude 桌面版 Claude Code 页节日里的样子；画法和要注意的在 snow.js 开头 -->
-<script src="snow.js"></script>
 <style>
   body { background: var(--bg); overflow-x: hidden; }
 
@@ -40,10 +38,19 @@ window.EXTRA_ICONS = {
   .tb .sp { flex: 1; }
   .tb .win { display: flex; height: 40px; }
   .tb .win span { width: 46px; display: grid; place-items: center; color: var(--muted); }
-  .tb .tb-snow { display: none; width: 28px; height: 28px; margin-right: 6px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; place-items: center; }
-  body.snow .tb .tb-snow { display: grid; }
-  .tb .tb-snow:hover { background: var(--hover); color: var(--text); }
-  .tb .tb-snow.off { color: var(--faint); }
+  .snow-back, .snow-front { position: fixed; inset: 0; pointer-events: none; }
+  .snow-back { z-index: -1; }
+  .snow-front { z-index: 4; }
+  .snow-tools { display: none; }
+  body.snow .snow-tools { display: flex; gap: 4px; margin-right: 6px; }
+  .snow-tools button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; background: none; border: 0; border-radius: var(--r-sm); color: var(--muted); cursor: pointer; }
+  .snow-tools button:hover { color: var(--text); background: var(--hover); }
+  .snow-tools button:focus-visible { outline: 2px solid var(--accent); }
+  .snow-tools button[aria-pressed="false"] { color: var(--faint); }
+  .snow-tools button[aria-pressed="false"]::after { content: ""; position: absolute; width: 21px; height: 1.5px; background: currentColor; transform: rotate(45deg); }
+  body.snow:not(.show-tips) > .tip { display: none; }
+  body.snow { -webkit-user-select: none; user-select: none; }
+  @media (prefers-reduced-motion: reduce) { #snow-clear { display: none; } }
 
   /* 内容 */
   /* 基准窗口 1280×800（16:10，逻辑像素）：第一次打开不出竖向滚动条，胶囊不压住「其他」。底边留白 = 胶囊 52 + 离底 18 + 间隔 16 = 86 */
@@ -519,14 +526,62 @@ window.EXTRA_ICONS = {
   .rc button.play { border: 0; padding: 0; cursor: pointer; }
   .rc .play.open { color: var(--muted); background: var(--surface-2); }
   .rc .play.open:hover { color: var(--text); }
+
+  /* 下雪草图在小窗口里给底部留出空地。窄屏只露出一张大卡，仍能横向滚动。 */
+  @media (max-height: 840px) {
+    body.snow .hd { margin-top: 24px !important; margin-bottom: 16px; }
+    body.snow:not(.empty) #car { margin-bottom: 14px; }
+  }
+  @media (max-height: 765px) {
+    body.snow .car.scroll .rest { grid-template-rows: auto; }
+  }
+  @media (max-width: 1100px) {
+    body.snow .car .live { display: flex; overflow: auto; scrollbar-width: none; }
+    body.snow .car .live .lc { flex: 0 0 calc((100% - 16px) / 2); }
+    body.snow .car.scroll .rest { grid-auto-columns: calc((100% - 24px) / 3); }
+  }
+  @media (max-width: 800px) {
+    body.snow .page { padding-inline: 20px; padding-bottom: 132px; }
+    body.snow .car.scroll .track { margin-inline: -20px; padding-inline: 20px; }
+    body.snow .car .live .lc { flex-basis: min(100%, 353px); }
+    body.snow .car.scroll .rest { grid-auto-columns: min(100%, 255px); }
+    body.snow .hd .hb { width: min(100%, 624px); justify-content: center; }
+    body.snow .hd .chip { padding: 0 8px; white-space: nowrap; }
+    body.snow .hd .find { width: auto; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
+    body.snow .hd, body.snow .hero { margin-top: 26px !important; }
+    body.snow .mark > svg { max-width: 69vw; height: auto; }
+    body.snow .mark .tipme svg { max-width: 9vw; height: auto; }
+  }
+  @media (max-width: 560px) {
+    body.snow .tb .win, body.snow .hd .hb .sp, body.snow .hd .hb .find, body.snow .sec .hint { display: none; }
+    body.snow .snow-tools { margin-right: 12px; }
+    body.snow .snow-tools button { width: 40px; height: 40px; }
+    body.snow .hd .hb { width: 100%; gap: 4px; padding: 5px; }
+    body.snow .hd .chip { padding: 0; flex: 1; justify-content: center; gap: 4px; font-size: 12px; }
+    body.snow .hd .chip b { font-size: 15px; }
+    body.snow .seg button { padding: 0 6px; font-size: 12px; }
+    body.snow .seg button .ico { display: none; }
+    body.snow .car-nav { display: none; }
+    body.snow .lc .btn { padding-inline: 4px; }
+    body.snow .lc .stbr { padding-inline: 6px; }
+  }
 </style>
 </head>
 <body>
 <script>
 const QS = new URLSearchParams(location.search);
+if (QS.get("snow") === "1") {
+  document.body.classList.add("snow");
+  if (QS.has("tips")) document.body.classList.add("show-tips");
+  if (!QS.has("scheme")) document.documentElement.dataset.scheme = "graphite";
+  const viewport = document.createElement("meta");
+  viewport.name = "viewport";
+  viewport.content = "width=device-width, initial-scale=1";
+  document.head.appendChild(viewport);
+}
 if (QS.get("hop") === "0") document.body.classList.add("no-hop"); // 设置里关掉「爱心跳动」的样子（草图专用）
 // 赞赏的外挂标签：心的右上方「点击赞赏」，一条弯的虚线带箭头指向心；× 关掉（程序里关了就记住、不再出；草图刷新又会出来）
-let tipClosed = false;
+let tipClosed = document.body.classList.contains("snow");
 const tipCallHTML = () => tipClosed ? "" : `<svg class="tipline" aria-hidden="true"><path class="tl"/><path class="ta"/></svg>`
   + `<div class="tipcall" role="note">点击赞赏<button class="x" title="不再提示"><i data-ic="x"></i></button></div>`;
 // 量出心和标签的位置，画虚线：从标签左边中间出发，往左下弯过去，箭头落在心右上那一瓣旁边
@@ -571,7 +626,11 @@ if (QS.get("authalert")) document.body.classList.add("authalert"); // 远程访�
   <div class="tb-stats" id="tb-stats"></div>
   <div class="tb-search"><i data-ic="search"></i>搜索服务器</div>
   <div class="sp"></div>
-  <button class="tb-snow" id="tb-snow" aria-label="飘雪" title="关闭飘雪"><i data-ic="snow"></i></button>
+  <div class="snow-tools">
+    <button id="snow-clear" aria-label="从头积雪" data-tip="从头积雪"><i data-ic="refresh"></i></button>
+    <button id="snow-theme" aria-label="切换明暗" data-tip="切换明暗"><i data-ic="sun"></i></button>
+    <button id="tb-snow" aria-label="飘雪" aria-pressed="true" data-tip="关闭飘雪"><i data-ic="snow"></i></button>
+  </div>
   <div class="win"><span><i data-ic="winMin"></i></span><span><i data-ic="winMax"></i></span><span><i data-ic="winClose"></i></span></div>
 </header>
 
@@ -687,7 +746,7 @@ function big(s, i) {
     st = `<span class="stbr off"><i></i>已停止</span>`;
     acts = `${console_}${st}<span class="sp"></span><span class="btn go" data-start="${i}"><i data-ic="play"></i>启动</span>${link}`;
   }
-  return `<div class="lc" style="--c:${MDPixel16.CORE_COLORS[s.core]}">
+  return `<div class="lc"${document.body.classList.contains("snow") ? " data-snow" : ""} style="--c:${MDPixel16.CORE_COLORS[s.core]}">
     <div class="cover">${av(s)}<div class="title"><div class="nm">${s.name}</div><div class="meta">${s.label} · ${s.mc}</div></div><span class="tools">${star(s, i)}<span class="mini" title="更多"><i data-ic="more"></i></span></span></div>
     <div class="inner">${body}<div class="acts">${acts}</div></div></div>`;
 }
@@ -1137,32 +1196,56 @@ document.addEventListener("keydown", e => {
 });
 </script>
 <script>
-// 12-26 下雪（?snow=1，草图专用的参数，定了就删）：仿 Claude 桌面版 Claude Code 页节日里的样子。雪粒在面板后面落，落到下面这些元素的顶边会积起来。
-// from=0 从没有雪开始积；full=1 一上来就积满；man=0 不要雪人和小方块；den= 雪粒多少的倍数。max 是这一类元素最多积多高（像素）
-if (QS.has("snow")) {
-  document.body.classList.add("snow");
-  MDSnow.start({
-    titlebar: ".tb",
-    seed: QS.get("full") === "1" ? 1 : QS.get("from") === "0" ? 0 : 0.7,
-    density: +QS.get("den") || 1,
-    vignette: QS.get("man") === "0" ? null : { on: "#hd-strip", inset: 30, cube: "../../internal/web/ui/img/logo-16.png" },
-    targets: [
-      { sel: "#hd-mark > svg:not(.tipline)", kind: "pixel", max: 10 }, // 字标：按它自己的格子积
-      { sel: "#hd-mark .tipme svg", kind: "pixel", max: 8 }, // 爱心
-      { sel: "#hd-mark .tipcall", max: 4 },
-      { sel: "#hd-strip", max: 9 }, // 概览条
-      { sel: ".sec .seg", max: 4 },
-      { sel: "#live .lc", max: 9 }, // 大卡
-      { sel: "#rest .rc", max: 6 }, // 「其他」的小块
-      { sel: "nav.cap", max: 7 }, // 底部胶囊
-    ],
+// 只在下雪草图里加载。共用的 token 先于草图自己的样式，保留草图原有的圆角和投影。
+if (document.body.classList.contains("snow")) KIT_READY.then(async () => {
+  const tokens = document.createElement("link");
+  tokens.rel = "stylesheet";
+  tokens.href = "../../internal/web/ui/styles/tokens.css";
+  const loaded = new Promise((resolve, reject) => { tokens.onload = resolve; tokens.onerror = reject; });
+  document.head.insertBefore(tokens, document.querySelector('link[href="kit.css"]'));
+  const { mountSnow } = await import("../../internal/web/ui/js/shell/snow.js");
+  await loaded;
+
+  const root = document.documentElement;
+  const toggle = document.getElementById("tb-snow"), theme = document.getElementById("snow-theme");
+  document.querySelector('.tip a[href="?snow=1&man=0"]').textContent = "不显示小方块";
+  const strip = document.getElementById("hd-strip");
+  strip.dataset.snow = "main";
+  if (QS.get("man") !== "0") strip.dataset.snowCube = "";
+  document.querySelector("nav.cap").dataset.snow = "";
+  for (const el of document.querySelectorAll("#hd-mark, #hero-mark, #rest, .sec, .hero p, .hero-logo, .snow-tools, .tb .win"))
+    el.dataset.snowShade = "";
+
+  function layer(name) {
+    const el = document.createElement("div");
+    el.className = name;
+    el.setAttribute("aria-hidden", "true");
+    document.body.append(el);
+    return el;
+  }
+  const back = layer("snow-back"), front = layer("snow-front");
+  const options = { back, front, flat: QS.get("flat") === "1", lull: QS.get("lull"), density: Number(QS.get("den")) || 1 };
+  let snow = mountSnow({ ...options, initial: QS.get("full") === "1" ? 1 : QS.get("from") === "0" ? 0 : 0.88 });
+
+  function setSnow(on) {
+    back.hidden = front.hidden = !on;
+    if (on) snow.resume();
+    else snow.pause();
+    toggle.setAttribute("aria-pressed", String(on));
+    toggle.dataset.tip = on ? "关闭飘雪" : "开启飘雪";
+  }
+  function paintIcon() { theme.innerHTML = KIT.icon(root.dataset.theme === "light" ? "moon" : "sun"); }
+  paintIcon();
+  theme.addEventListener("click", () => {
+    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+    paintIcon();
   });
-  document.getElementById("tb-snow").addEventListener("click", e => {
-    const on = MDSnow.toggle(), b = e.currentTarget;
-    b.classList.toggle("off", !on);
-    b.title = on ? "关闭飘雪" : "开启飘雪";
+  toggle.addEventListener("click", () => setSnow(back.hidden));
+  document.getElementById("snow-clear").addEventListener("click", () => {
+    snow = mountSnow({ ...options, initial: 0 });
+    setSnow(true);
   });
-}
+});
 </script>
 </body>
 </html>

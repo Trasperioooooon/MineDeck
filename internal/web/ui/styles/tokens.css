@@ -428,3 +428,9 @@ html[data-narrow] {
 html[data-narrow][data-kb]:has(.wnav[hidden]) {
   --pad-page-bottom: calc(var(--sp-12) + var(--kb, 0px));
 }
+
+/* 飘雪的粒子和点阵用色。固定的两种雪色，透明度由雪粒的景深和雪层的厚度决定。 */
+:root {
+  --snow-ink-dark: #e2e0d9;
+  --snow-ink-light: #506780;
+}
