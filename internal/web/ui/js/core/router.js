@@ -596,5 +596,8 @@ export function reload(after) {
   request(cur.path, "reload", after);
 }
 
+/** 现在这一页有几项没保存的修改（0 是干净的）。嵌入模式里据此告诉外层（core/host.js 的 watchUnsaved）。 */
+export const unsaved = () => (cur ? dirtyOf(cur.life).reduce((s, [, n]) => s + n, 0) : 0);
+
 /** 现在这一页的地址和参数（还没装上时是 null）。 */
 export const current = () => (cur ? { path: cur.path, params: cur.params } : null);

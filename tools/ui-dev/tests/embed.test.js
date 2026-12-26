@@ -114,6 +114,24 @@ module.exports = {
     t.eq(await frame.evaluate(() => window.__host), [], "嵌入模式不调用 hostReady 等宿主函数");
   },
 
+  "嵌入·有几项没保存的修改只报给外层：一加载先说没有，改了、放弃了各说一次，没变不再说": async t => {
+    const { page, frame } = await openFramed(t, `/?embed=cloud#/inst/${encodeURIComponent("机械动力整合包")}/files`);
+    await frame.waitForSelector(".fm-list .fm-row[data-n]", { timeout: 8000 });
+    const saw = async (count, msg) => {
+      await t.until(() => page.evaluate(() => window.__unsavedMsgs.length > 0), msg);
+      t.eq(await page.evaluate(() => window.__unsavedMsgs.splice(0)), [{ type: "minedeck:unsaved", count }], msg);
+    };
+    await saw(0, "一加载先说没有");
+    await frame.click('.fm-row[data-n="eula.txt"] .fm-nm');
+    await frame.waitForSelector(".fm-ed .px-ed");
+    await frame.fill(".px-ed", "eula=true\n# 改了\n");
+    await saw(1, "改了：说有一项");
+    await page.waitForTimeout(1300);
+    t.eq(await page.evaluate(() => window.__unsavedMsgs), [], "没变就不再说");
+    await frame.click(".k-sbar-discard");
+    await saw(0, "放弃了：说没有了");
+  },
+
   "嵌入·有没有在上传只报给外层（有、没有各一次，不带别的），框里自己不为外层弹框，外层发来的消息不理": async t => {
     const NAME = "机械动力整合包";
     const { page, frame } = await openFramed(t, `/?embed=cloud#/inst/${encodeURIComponent(NAME)}/files`);

@@ -73,7 +73,7 @@ configure({
 host.onOpenURLFailed(e => { toastErr("无法打开链接", e); });
 host.handOffLinks();
 host.guardDrops();
-// 关窗口、从托盘退出、按刷新键以前要问的：正看着的云服务器那一页在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
+// 关窗口、从托盘退出、按刷新键以前要问的：正看着的云服务器那一页有没保存的修改、在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
 const confirmLeave = async o => await cloud.confirmLeave(o) && router.confirmLeave(o);
 installCloseAsk({ confirmLeave, onStay: () => cloud.stay() });
 
@@ -88,7 +88,7 @@ if (env.isWindow) router.loadStyles(["parts/cloud-shell.css"]).catch(reportError
 // 胶囊也在，菜单里是「本机」和「添加云服务器…」），别处标题栏和原来一样。页面经 ctx.shell.cloud 调它（设置里每行的「连接 / 切换」键）。
 // needsWelcome 交进去：本机还没走完首次引导时不出胶囊，走完引导后不用刷新页面就出现（契约 12-19 第 3 条）
 // 引导页（包括同意协议以后的排除项那一页）还开着时也算没走完：那时主路由还没起，胶囊里的「管理云服务器…」会落空（12-19 Codex 审查）
-// 有没有离开就会中断的事：本机这一页的（路由报的）和框里那一页的（外壳报的）合起来告诉宿主
+// 关窗以前要不要先来问：本机这一页在上传（路由报的）、框里那一页在上传或有没保存的修改（外壳报的），合起来告诉宿主
 const held = { page: false, frame: false };
 const tellHeld = (which, on) => { held[which] = on; host.reportHeld(held.page || held.frame); };
 const cloud = mountCloudShell({
@@ -97,7 +97,7 @@ const cloud = mountCloudShell({
   onHeld: on => tellHeld("frame", on),
 });
 mountTitlebar(document.getElementById("titlebar"), {
-  // 云服务器那一页在上传时不在这里问：宿主也知道（tellHeld），关窗的消息一到它就来问，由那一次一起问全。这里先问的话，框还在，宿主来的时候又要问一遍
+  // 云服务器那一页有要问的时不在这里问：宿主也知道（tellHeld），关窗的消息一到它就来问，由那一次一起问全。这里先问的话，框还在，宿主来的时候又要问一遍
   beforeClose: () => (appInfo.value?.config?.minimizeToTray || cloud.held() ? true : router.confirmLeave({ onAsk: markWindowDialog })),
   afterLogo: bar => cloud.mountPill(bar),
 });
@@ -105,6 +105,7 @@ mountTitlebar(document.getElementById("titlebar"), {
 mountSplash(document.getElementById("splash"), { pages });
 host.ready(); // 冷启动：画出两帧再叫窗口现身，不等后端的数据
 host.reportHeld(false); // 刚加载，没有离开就会中断的事：刷新以前还没传完的不能一直算着
+host.watchUnsaved(router.unsaved); // 装在外层的框里时，外层收起框以前要知道这里有没有没保存的修改
 
 function startApp() {
   if (appStarted) return;

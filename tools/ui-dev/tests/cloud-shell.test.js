@@ -4,6 +4,8 @@
 // 仿真接口见 server.js 的 cloudHandler 那一段。用例名都带「云服务器外壳」，跑法：node tests/run.js 云服务器外壳
 "use strict";
 
+const { start } = require("../server");
+
 const ready = page => page.waitForSelector("#pages > .pg", { state: "attached" });
 
 // 两台示例（同 server.js 的初始数据）
@@ -55,10 +57,12 @@ async function openWithPill(t, hash = "#/", o = {}) {
   return page;
 }
 
-// 里面装真的界面（嵌入模式）、停在文件管理上：切到 name 这台，返回里面那一页的 frame。仿真里两边是同一个后端
+// 里面装真的界面（嵌入模式）、停在文件管理上：切到 name 这台，返回里面那一页的 frame。
+// 不给 far 时两边是同一个后端；far 是另一个端口的仿真后端，两边不同源，和真的一样（开页时带上 FAR_TOKEN，里面才算登录着）
 const REMOTE = "机械动力整合包";
-async function openRemoteFiles(t, page, name) {
-  await t.state({ cloudEntry: `/?embed=cloud#/inst/${encodeURIComponent(REMOTE)}/files` });
+const FAR_TOKEN = { setup: ctx => ctx.addInitScript(() => { try { localStorage.setItem("amh_token", "mock"); } catch { /* 空白页不给存 */ } }) };
+async function openRemoteFiles(t, page, name, far) {
+  await t.state({ cloudEntry: `${far ? far.url.replace(/\/$/, "") : ""}/?embed=cloud#/inst/${encodeURIComponent(REMOTE)}/files` });
   await pickFromMenu(page, name);
   let frame = null;
   await t.until(() => {
@@ -77,6 +81,19 @@ async function uploadHalf(t, at, names) {
   await t.until(() => !!t.mock.state.files.uploadGo, "上传停在半路");
   await at.waitForFunction(() => !document.querySelector("#dialogs .k-dlg"));
 }
+// 在一页的文件管理里改一个文件、不保存
+const DRAFT = "eula=true\n# 没保存的一行\n";
+async function editDraft(at, text = DRAFT) {
+  await at.click('.fm-row[data-n="eula.txt"] .fm-nm');
+  await at.waitForSelector(".fm-ed .px-ed");
+  await at.fill(".px-ed", text);
+  await at.waitForSelector(".k-sbar.is-dirty");
+}
+// 外层正开着的框：[正文, 几颗键, 焦点在哪颗上]
+const boxLook = page => page.evaluate(() => {
+  const d = document.querySelector("#dialogs .k-mask:not(.is-leave):not(.cs-deferred) .k-dlg");
+  return d && [d.querySelector(".k-dlg-body").textContent, [...d.querySelectorAll(".k-dlg-acts .k-btn")].map(b => b.textContent), document.activeElement.textContent];
+});
 const cutUpload = (t, first) => t.until(() => { const u = t.mock.state.files.uploads.slice(-1)[0]; return u && u.cut === true && u.names[0] === first; }, `${first} 那一次上传断了`);
 // 一页里开着的框（不算正在收的）叫什么；没有是空串
 const boxOf = at => at.evaluate(() => (document.querySelector("#dialogs .k-mask:not(.is-leave):not(.cs-deferred) .k-dlg-title") || {}).textContent || "");
@@ -1166,6 +1183,129 @@ module.exports = {
     await t.until(() => overlayHidden(page), "切回本机");
     await page.waitForTimeout(300);
     t.eq(await page.evaluate(() => window.__same), true, "没有顺带刷新");
+  },
+
+  "云服务器外壳：里面有没保存的修改时（两边不同源），按刷新键、切回本机、换一台、去设置以前先问；取消留在原处、改的还在，存好了不再问，不保存才走": async t => {
+    const far = await start();
+    try {
+      const page = await openWithPill(t, "#/", FAR_TOKEN);
+      let frame = await openRemoteFiles(t, page, "东京 VPS", far);
+      t.ok(new URL(frame.url()).origin !== new URL(page.url()).origin, "两边不同源");
+      await page.evaluate(() => { window.__same = true; });
+      await editDraft(frame); // 改完马上去点外层，不等里面每秒看的那一次
+      const press = key => async () => { await page.focus(".cs-pill"); await page.keyboard.press(key); };
+      for (const [what, go] of [["F5", press("F5")], ["Ctrl+R", press("Control+r")], ["切回本机", () => pickFromMenu(page, "本机")],
+        ["换一台", () => pickFromMenu(page, "杭州 VPS")], ["去设置", () => pickFromMenu(page, "管理云服务器")]]) {
+        await go();
+        await waitBox(t, page, "有未保存的修改");
+        t.eq(await boxLook(page), ["「东京 VPS」的页面有修改尚未保存。", ["取消", "不保存"], "取消"], `${what}：写明是哪台，这边替它存不了，默认落在取消`);
+        await page.keyboard.press("Escape");
+        await waitBox(t, page, "");
+        await page.waitForTimeout(200);
+        t.eq([await page.evaluate(() => window.__same), await pillName(page), await frame.inputValue(".px-ed")], [true, "东京 VPS", DRAFT], `${what}：取消，留在原处，改的还在`);
+      }
+      // 里面存好了：不再问，直接刷新
+      await frame.click(".k-sbar-save");
+      await t.until(async () => (await heldNow(page)) === false, "存好了：告诉宿主没有了");
+      await page.focus(".cs-pill");
+      await Promise.all([page.waitForNavigation(), page.keyboard.press("F5")]);
+      await t.until(() => pillVisible(page), "刷新以后胶囊还在", 5000);
+      t.eq([await pillName(page), await boxOf(page)], ["本机", ""], "存好了：没有问，刷新以后在本机");
+      // 不保存：切回本机；再来一次，刷新
+      frame = await openRemoteFiles(t, page, "东京 VPS", far);
+      await editDraft(frame, "eula=false\n");
+      await pickFromMenu(page, "本机");
+      await waitBox(t, page, "有未保存的修改");
+      await pressBox(page, "discard");
+      await t.until(() => overlayHidden(page), "不保存：切回本机");
+      t.eq([await pillName(page), await heldNow(page)], ["本机", false], "回到本机，告诉宿主没有了");
+      frame = await openRemoteFiles(t, page, "东京 VPS", far);
+      await editDraft(frame, "eula=false\n");
+      await page.focus(".cs-pill");
+      await page.keyboard.press("F5");
+      await waitBox(t, page, "有未保存的修改");
+      await Promise.all([page.waitForNavigation(), pressBox(page, "discard")]);
+    } finally { await far.close(); }
+  },
+
+  "云服务器外壳：里面有没保存的修改时关窗口（标题栏的 ×、宿主来问）、从托盘退出都先问；接着问服务器停不停时选取消，下次从头问起": async t => {
+    const far = await start();
+    try {
+      const page = await openWithPill(t, "#/", FAR_TOKEN);
+      const frame = await openRemoteFiles(t, page, "东京 VPS", far);
+      await editDraft(frame);
+      await t.until(async () => (await heldNow(page)) === true, "告诉宿主关窗以前先来问");
+      await clearHost(page);
+      await wireClose(page, 0);
+      for (const [what, go] of [["标题栏的 ×", () => page.click("#titlebar .tb-close")], ["宿主来问", () => hostClose(page, { running: 0 })], ["从托盘退出", () => hostClose(page, { quit: true })]]) {
+        await clearHost(page);
+        await go();
+        await waitBox(t, page, "有未保存的修改");
+        await pressBox(page, "cancel");
+        await waitBox(t, page, "");
+        await page.waitForTimeout(200);
+        t.eq([(await hostCalls(page)).filter(x => x !== "hostWinClose"), await frame.inputValue(".px-ed")], [["hostCloseAck"], DRAFT], `${what}：回一声，取消以后没退出，改的还在`);
+      }
+      for (const last of ["cancel", "quit"]) {
+        await clearHost(page);
+        await hostClose(page, { running: 1 });
+        await waitBox(t, page, "有未保存的修改");
+        await pressBox(page, "discard");
+        await waitBox(t, page, "有 1 台服务器正在运行");
+        await pressBox(page, last);
+        await waitBox(t, page, "");
+      }
+      await t.until(async () => (await hostCalls(page)).includes("hostWinQuit"), "都答了离开：退出");
+    } finally { await far.close(); }
+  },
+
+  "云服务器外壳：里面有没保存的修改又在上传、本机也有没保存的修改：一次一个框，先里面的修改、再里面的上传、再本机的；最后一个选取消时都还在，再按从头问起": async t => {
+    const page = await openWithPill(t, `#/inst/${encodeURIComponent(REMOTE)}/files`);
+    await page.waitForSelector(".fm-list .fm-row[data-n]");
+    await page.waitForTimeout(400);
+    await editDraft(page);
+    const frame = await openRemoteFiles(t, page, "东京 VPS");
+    await uploadHalf(t, frame, ["a.txt", "b.txt"]);
+    await editDraft(frame);
+    await page.evaluate(() => { window.__same = true; });
+    const steps = [["「东京 VPS」的页面有修改尚未保存。", "discard"], ["离开此页将取消尚未传完的文件，已传完的文件会保留。", "leave"], ["当前页面有修改尚未保存。", ""]];
+    for (const last of ["cancel", "discard"]) {
+      await page.focus(".cs-pill");
+      await page.keyboard.press("F5");
+      for (const [body, key] of steps) {
+        await t.until(async () => ((await boxLook(page)) || [])[0] === body, `接着问：${body}`);
+        t.eq(await page.evaluate(() => document.querySelectorAll("#dialogs .k-mask:not(.is-leave)").length), 1, "一次一个框");
+        await (key || last === "cancel" ? pressBox(page, key || last) : Promise.all([page.waitForNavigation(), pressBox(page, last)]));
+      }
+      if (last === "discard") break;
+      await waitBox(t, page, "");
+      await page.waitForTimeout(200);
+      t.eq([await page.evaluate(() => window.__same), await frame.inputValue(".px-ed"), await page.inputValue(".px-ed"), !!t.mock.state.files.uploadGo], [true, DRAFT, DRAFT, true], "最后一个选取消：没刷新，两边改的都在，还在传");
+    }
+    await cutUpload(t, "a.txt");
+  },
+
+  "云服务器外壳：里面报来的未保存项数不对的当没有，别的来源报的不认；问着的时候存好了，框自己收掉、照用户要去的地方走": async t => {
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-iframe");
+    let entry;
+    await t.until(() => !!(entry = page.frames().find(f => f !== page.mainFrame() && f.url().includes("/__test/cloud-entry"))), "里面的测试页出现");
+    await entry.waitForSelector("#cs-open-url");
+    const say = count => entry.evaluate(n => parent.postMessage({ type: "minedeck:unsaved", count: n }, "*"), count);
+    const before = await page.evaluate(() => window.__held.length);
+    for (const bad of [-1, 1.5, "3", null, true, {}]) await say(bad);
+    await page.evaluate(() => window.postMessage({ type: "minedeck:unsaved", count: 2 }, "*"));
+    await page.waitForTimeout(200);
+    t.eq(await page.evaluate(() => window.__held.length), before, "都不算有");
+    await say(3);
+    await t.until(async () => (await heldNow(page)) === true, "报对了才算");
+    await pickFromMenu(page, "本机");
+    await waitBox(t, page, "有未保存的修改");
+    t.eq((await boxLook(page))[0], "「东京 VPS」的页面有 3 项修改尚未保存。", "写明几项");
+    await say(0);
+    await t.until(() => overlayHidden(page), "存好了：接着切回本机");
+    t.eq([await pillName(page), await heldNow(page)], ["本机", false], "回到本机，没有了");
   },
 
   "云服务器外壳：换台时旧台的卡立刻换掉，旧卡上的键不再作用到旧台": async t => {
