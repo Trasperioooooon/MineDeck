@@ -22,6 +22,7 @@ import { mountDock } from "./shell/dock.js";
 import { askLeave, askLeaveUpload } from "./shell/guard.js";
 import { finishLogin, openLogin } from "./shell/login.js";
 import { mountScale } from "./shell/scale.js";
+import { mountSeason } from "./shell/season.js";
 import { mountSplash } from "./shell/splash.js";
 import { mountTitlebar } from "./shell/titlebar.js";
 import { mountWallpaper, reloadWallpaper } from "./shell/wallpaper.js";
@@ -118,6 +119,8 @@ function startApp() {
   // AI 助手抽屉（阶段 6）：浮在页面上、跨路由常驻，不是地址。跟胶囊一起装，所以引导页没走完（没同意协议）时不装；
   // 按需加载，模块到了才挂，不挡路由起步；加载失败和挂的时候抛的错都报出来
   import("./shell/assistant.js").then(m => m.mountAssistant(shell)).catch(reportError);
+  // 节日飘雪：窗口版、日子到了才有动作，画的那部分到时再加载（见 shell/season.js）。和胶囊一起装，引导页没走完时不下
+  mountSeason({ titlebar: document.getElementById("titlebar"), dock: document.getElementById("dock"), pages });
 
   router.start({
     el: pages,

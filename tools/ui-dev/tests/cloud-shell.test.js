@@ -1123,10 +1123,16 @@ module.exports = {
 
   "云服务器外壳：里面正在上传时在外层按刷新键先问：继续上传不刷新，离开才刷新；里面没在传的照常刷新": async t => {
     const page = await openWithPill(t);
-    const frame = await openRemoteFiles(t, page, "东京 VPS");
-    // 没拦的话 dispatchEvent 回 true（测试里的按键不会触发浏览器自己的刷新，只看拦没拦）
+    await openRemoteFiles(t, page, "东京 VPS");
+    // 拦下的话 dispatchEvent 回 false
     const passes = () => page.evaluate(() => document.querySelector(".cs-pill").dispatchEvent(new KeyboardEvent("keydown", { key: "F5", bubbles: true, cancelable: true })));
-    t.eq([await passes(), await boxOf(page)], [true, ""], "里面没在传：不拦");
+    // 里面没在传：不问。窗口版里宿主关掉了浏览器自带的功能键，由页面自己刷新（按键拦下），刷新以后回到本机
+    await page.evaluate(() => { window.__same = true; });
+    t.eq(await passes().catch(() => false), false, "里面没在传：按键拦下，由页面自己刷新");
+    await page.waitForFunction(() => window.__same === undefined && document.querySelector("#pages > .pg"));
+    await t.until(() => pillVisible(page), "刷新以后胶囊还在", 5000);
+    t.eq([await pillName(page), await boxOf(page)], ["本机", ""], "里面没在传：没有问，刷新以后在本机");
+    const frame = await openRemoteFiles(t, page, "东京 VPS");
     await uploadHalf(t, frame, ["a.txt", "b.txt"]);
     await t.until(async () => (await heldNow(page)) === true, "里面在传");
     await page.evaluate(() => { window.__same = true; });

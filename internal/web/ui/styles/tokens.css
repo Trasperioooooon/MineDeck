@@ -109,6 +109,7 @@
 
   /* 层叠次序 */
   --z-raised: 1;
+  --z-snow: 4;
   --z-sticky: 5;
   --z-dock: 10;
   --z-drawer: 20;
@@ -427,4 +428,10 @@ html[data-narrow] {
    向导的「上一步 / 下一步」打字时不收，它在的时候（没有 hidden）照旧留 86，不然最后一截内容会压在它下面、点不到 */
 html[data-narrow][data-kb]:has(.wnav[hidden]) {
   --pad-page-bottom: calc(var(--sp-12) + var(--kb, 0px));
+}
+
+/* 飘雪的粒子和点阵用色。固定的两种雪色，透明度由雪粒的景深和雪层的厚度决定。 */
+:root {
+  --snow-ink-dark: #e2e0d9;
+  --snow-ink-light: #506780;
 }
