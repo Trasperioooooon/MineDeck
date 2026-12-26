@@ -9,6 +9,8 @@ import { openURL } from "../core/host.js";
 import { hostPort, isHeadless, publicHostInfo } from "../core/public-host.js";
 import * as router from "../core/router.js";
 import { icon } from "../lib/icons.js";
+import { inOrder } from "../lib/in-order.js";
+import { atLeast, spinWhile } from "../kit/busy.js";
 import { createCopyButton } from "../kit/copy.js";
 import { setHold } from "../kit/hold.js";
 import { attachVScroll } from "../kit/scroll.js";
@@ -19,6 +21,7 @@ import { errorState, skeletonRows } from "../kit/states.js";
 import { swapBatch, swapItems } from "../kit/swap.js";
 import { createSwitch } from "../kit/switch.js";
 import { setTip } from "../kit/tip.js";
+import { toastErr } from "../kit/toast.js";
 
 export const styles = ["parts/net-panel.css"];
 
@@ -511,19 +514,7 @@ export function createNetPanel(opts = {}) {
       h("span", { text: "未检测到虚拟局域网，启动 Radmin、ZeroTier 等组网工具后将自动识别" }),
     );
 
-    vRefreshBtn.addEventListener("click", async () => {
-      if (vRefreshBtn.classList.contains("is-busy")) return;
-      vRefreshBtn.classList.add("is-busy");
-      vRefreshBtn.querySelector(".ico")?.classList.add("np-spin");
-      try {
-        await fetchInterfaces(true);
-      } finally {
-        if (!destroyed) {
-          vRefreshBtn.classList.remove("is-busy");
-          vRefreshBtn.querySelector(".ico")?.classList.remove("np-spin");
-        }
-      }
-    });
+    vRefreshBtn.addEventListener("click", () => spinWhile(vRefreshBtn, () => fetchInterfaces(true, true)));
 
     let lanPane = h("div", { class: "np-lanp" },
       lanHead,
@@ -1302,19 +1293,7 @@ export function createNetPanel(opts = {}) {
       html: icon("refresh"),
     });
     setTip(refreshBtn, tab === "use" ? "刷新隧道列表" : "刷新节点列表");
-    refreshBtn.addEventListener("click", async () => {
-      if (refreshBtn.classList.contains("is-busy")) return;
-      refreshBtn.classList.add("is-busy");
-      refreshBtn.querySelector(".ico")?.classList.add("np-spin");
-      try {
-        await loadPlatformData(prov, true);
-      } finally {
-        if (!destroyed) {
-          refreshBtn.classList.remove("is-busy");
-          refreshBtn.querySelector(".ico")?.classList.remove("np-spin");
-        }
-      }
-    });
+    refreshBtn.addEventListener("click", () => spinWhile(refreshBtn, () => loadPlatformData(prov, true)));
 
     const snapOf = () => ({
       tab: st.swapMode ? "new" : (st.tab[prov] || "new"),
@@ -1411,21 +1390,30 @@ export function createNetPanel(opts = {}) {
   }
 
   // ---- 数据加载 ----
+  // 自己点的刷新是现向平台要的，自动取的可能是后端存着的旧数据：刷新在路上、或者发出以后又刷新过的，自动取到的不用
+  const platAsk = {}; // 平台 → { n: 刷新过几次, on: 正在刷新 }
   async function loadPlatformData(prov, refresh = false) {
     if (destroyed || !st.local) return;
+    const ask = platAsk[prov] ||= { n: 0, on: false };
+    if (refresh) { ask.n++; ask.on = true; }
+    const my = ask.n;
     const qs = refresh ? "?refresh=1" : "";
     st.loading[prov] = true;
     st.err[prov] = null;
     st.tunErr[prov] = null;
-    if (effectiveVia() === prov && detailRefs.listEl && (!st.nodes[prov] || !st.tunnels[prov])) {
+    const blank = !st.nodes[prov] || !st.tunnels[prov];
+    if (effectiveVia() === prov && detailRefs.listEl && blank) {
       renderListContents(prov, 0);
     }
-    const [ovRes, ndRes, tnRes] = await Promise.allSettled([
+    const job = Promise.allSettled([
       api.get(`/api/accounts/${prov}/overview${qs}`),
       api.get(`/api/accounts/${prov}/nodes${qs}`),
       api.get(`/api/accounts/${prov}/tunnels${qs}`),
     ]);
-    if (destroyed) return;
+    // 上次没取到、点了重试的：列表已经换成骨架，又马上失败的话一闪而过，看不出点过
+    const [ovRes, ndRes, tnRes] = await (refresh && blank ? atLeast(job) : job);
+    if (destroyed || my !== ask.n || (!refresh && ask.on)) return;
+    if (refresh) ask.on = false;
     const errs = [ovRes, ndRes, tnRes].filter(r => r.status === "rejected").map(r => r.reason);
     if (errs.some(isLeft)) return;
     if (errs.some(e => e && (e.status === 409 || e.fields?.reason === "expired"))) {
@@ -1496,12 +1484,15 @@ export function createNetPanel(opts = {}) {
     }
   }
 
-  async function fetchInterfaces(animate = false) {
+  // say 是自己点的「重新检测」：没取到要说一声。自动取的不说，都留着上次的
+  const ifOrder = inOrder(); // 定时、切回窗口、自己点的都会取：先发后到的不盖新的
+  async function fetchInterfaces(animate = false, say = false) {
     // 「直连」那块不显示局域网地址：不轮询网卡，也免得网卡变化触发重画、打断公网端口框的输入
     if (destroyed || publicHostInfo().direct) return;
+    const n = ifOrder.ask();
     try {
       const res = await api.get("/api/net/interfaces");
-      if (destroyed || !res) return;
+      if (destroyed || !res || !ifOrder.use(n)) return;
       const nextLan = Array.isArray(res.lanIps) ? res.lanIps : [];
       const nextVlan = Array.isArray(res.vlans) ? res.vlans : [];
       const sameVlan = JSON.stringify(nextVlan) === JSON.stringify(st.vlans);
@@ -1522,7 +1513,7 @@ export function createNetPanel(opts = {}) {
         }
       }
     } catch (e) {
-      if (!isLeft(e) && !destroyed) { /* 静默保留上次检测结果 */ }
+      if (say && !destroyed && !e.needLogin) toastErr("无法检测虚拟局域网", e);
     }
   }
 

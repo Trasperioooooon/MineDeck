@@ -3266,7 +3266,7 @@ function tbPreviewMrpack(state, b) {
 // ---- 整合包转服务端包（同 internal/toolbox/serverpack.go 与 ops 的 toolbox.serverpack.*，接口见 API.md「工具箱」）----
 // 会话存在 state.toolbox.sp.sessions；分析、开服验证、生成是 state.taskList 里 kind "serverpack" 的任务，每查一次往前走一步（spTick），
 // 能取消（同 tasks.EndCancelled）。同一时间只做一件（409）。读本机路径、存本机文件夹、直接导入只限本机（403 的说法同 ops）。
-// /__mock/state 的 toolbox 里可以摆：spVerifyPass（false 时开服验证不通过）、spRejectUpload（上传时回这句 400）、spMissing（作者不许下载的文件个数，默认 1）、
+// /__mock/state 的 toolbox 里可以摆：spVerifyPass（false 时开服验证不通过）、spRejectUpload（上传时回这句 400）、spMissing（作者不许下载的文件个数，默认 1）、spVerifiable（这些文件能不能用本机的同名文件补齐，默认不能）、
 // spVerifyError（开服验证没跑完：装核心时出这句原始报错，记一条带 error 的结果）、spVerifyFields（合进验证结果的字段，如 findings、crash、leftover）、
 // spWarnings（分析结果里的 warnings）、spTrustFail（信任站点以后的重新分析出这句错，退回上一次的结果）、spCacheFree（缓存盘还剩多少字节）。
 // 另外总有一个放在 mediafilez.forgecdn.net 上的文件没下载（pendingHosts），信任这个站点（POST …/trust）以后重新分析就有了；
@@ -3426,7 +3426,7 @@ function spTick(state, t) {
       scan: { junk: [{ path: "options.txt", reason: "客户端的画面和按键设置", size: 4096 }], resourcePacks: [{ path: "resourcepacks/faithful.zip", size: 1048576, dataFiles: 0, keep: false, reason: "纯资源包（只在客户端用）" }],
         shaders: [{ path: "shaderpacks", reason: "光影包（只在客户端用）", size: 2097152, dir: true }], worlds: [{ dir: "world", size: 52428800 }], savesDir: "saves", hasProps: false },
       missing: [
-        ...Array.from({ length: miss }, (_, i) => ({ path: `mods/nodist-${i + 1}.jar`, reason: "作者不允许第三方工具下载，要到 CurseForge 网站手动下载" })),
+        ...Array.from({ length: miss }, (_, i) => ({ path: `mods/nodist-${i + 1}.jar`, reason: "作者不允许第三方工具下载，要到 CurseForge 网站手动下载", ...(tb.spVerifiable ? { verifiable: true } : {}) })),
         ...((s.trustHosts || []).includes("mediafilez.forgecdn.net") ? [] : [{ path: "mods/cdn-only.jar", reason: "下载地址不在允许的站点里，没有下载", host: "mediafilez.forgecdn.net" }]),
       ],
       skipped: [], warnings: tb.spWarnings || [],
@@ -4221,6 +4221,7 @@ async function cloudHandler(state, req, res, p, m, seg) {
       if ((rec.state || "idle") !== "connected" || (state.cloudActive && state.cloudActive !== id)) return err(res, 400, "尚未连接该云服务器");
       const n = (state.cloudEntrySeq = (state.cloudEntrySeq || 0) + 1);
       const host = req.headers.host || "127.0.0.1";
+      if (/^http:/.test(state.cloudEntry)) return ok(res, { url: state.cloudEntry });
       return ok(res, { url: `http://${host}${state.cloudEntry || `/__test/cloud-entry?id=${encodeURIComponent(id)}&n=${n}`}` });
     }
     if (m === "POST" && action === "leave") {
@@ -4866,7 +4867,7 @@ function handler(state, ui, portOf) {
         }
       }
       if (Array.isArray(b.cloudOps)) state.cloudOps = b.cloudOps;
-      if ("cloudEntry" in b) state.cloudEntry = String(b.cloudEntry || ""); // 云服务器的一次性入口换成这个地址（以 / 开头），如 "/?embed=cloud#/…" 在框里装真的界面；空串还原成测试页
+      if ("cloudEntry" in b) state.cloudEntry = String(b.cloudEntry || ""); // 云服务器的一次性入口换成这个地址，如 "/?embed=cloud#/…" 在框里装真的界面；http: 开头的原样用（指到另一个端口的仿真后端，两边不同源）；空串还原成测试页
       if (b.tunnel) { const t = state.tunnels.find(x => x.id === b.tunnel.id); if (t) Object.assign(t, b.tunnel); }
       if (b.ai) aiMockState(state, b.ai);
       if (b.music) musicMockState(state, b.music); // 第五阶段
@@ -4904,8 +4905,8 @@ function handler(state, ui, portOf) {
         "<link rel=\"icon\" href=\"data:,\">\n" + // 空 favicon：免得浏览器去请求 /favicon.ico、404 进测试收集的控制台报错
         "<body style=\"margin:0\">\n" +
         `<iframe id="f" src="${src}" style="display:block;width:1280px;height:760px;border:0"></iframe>\n` +
-        // 里面的页面报「有没有离开就会中断的事」的消息另记在 window.__heldMsgs，别的（外链、切回本机）记在 window.__msgs
-        "<script>window.__msgs=[];window.__heldMsgs=[];addEventListener(\"message\",function(e){(e.data&&e.data.type===\"minedeck:held\"?window.__heldMsgs:window.__msgs).push(e.data);});</script>\n" +
+        // 里面的页面报「有没有离开就会中断的事」「有几项没保存的修改」的消息另记在 window.__heldMsgs、window.__unsavedMsgs，别的（外链、切回本机）记在 window.__msgs
+        "<script>window.__msgs=[];window.__heldMsgs=[];window.__unsavedMsgs=[];addEventListener(\"message\",function(e){var t=e.data&&e.data.type;(t===\"minedeck:held\"?window.__heldMsgs:t===\"minedeck:unsaved\"?window.__unsavedMsgs:window.__msgs).push(e.data);});</script>\n" +
         "</body>\n");
     }
     // ---- 云服务器连接外壳的 entry 测试页（只在测试里用，正式后端没有）：POST /api/cloud/servers/{id}/entry 回的地址指向这里。

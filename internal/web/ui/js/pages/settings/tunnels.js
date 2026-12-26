@@ -10,6 +10,7 @@ import * as host from "../../core/host.js";
 import { reduced } from "../../core/motion.js";
 import { connectHost, hostPort, isHeadless } from "../../core/public-host.js";
 import * as router from "../../core/router.js";
+import { atLeast } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { setHold, setIdle } from "../../kit/hold.js";
@@ -189,6 +190,7 @@ export function mount(ctx) {
       natfrp: { state: "none", reason: "", lastError: "" },
       links: FALLBACK_LINKS,
     },
+    acctFirst: true, // 账户状态第一次还没读回来
     ov: {
       openfrp: { loading: false, data: null, err: "" },
       natfrp: { loading: false, data: null, err: "" },
@@ -222,6 +224,7 @@ export function mount(ctx) {
     lgId: "",
     authStarting: false,
     runPending: new Map(), // id -> "start" | "stop"
+    deleting: new Set(), // 正在删的隧道编号：行随时可能重画，不能只记在那颗键上
   };
 
   let stopAuthPoll = null;
@@ -559,6 +562,7 @@ export function mount(ctx) {
 
   ctx.guard({
     dirty: () => (!st.canManage || st.frps.saving ? 0 : isDirtyFrps()),
+    saving: () => st.frps.saving,
     save: saveFrps,
     discard: discardFrps,
   });
@@ -657,6 +661,7 @@ export function mount(ctx) {
 
   ctx.guard({
     dirty: () => (!pubCellOn || !st.canManage || st.pub.saving ? 0 : pubDirty()),
+    saving: () => st.pub.saving,
     save: savePub,
     discard: discardPub,
   });
@@ -730,7 +735,7 @@ export function mount(ctx) {
       if (choice !== "ok") return;
       try {
         await ctx.api.del(`/api/accounts/${prov}`);
-        st.ov[prov] = { loading: false, data: null, err: "" };
+        resetOverview(prov);
         if (isNat) {
           st.natfrpForm.replacing = false;
           st.natfrpForm.key = "";
@@ -807,6 +812,7 @@ export function mount(ctx) {
     const refreshBtn = h("button", {
       type: "button",
       class: "k-btn-ico" + (ovSt.loading ? " is-busy" : ""),
+      "aria-busy": ovSt.loading ? "true" : undefined,
       "data-a": "ovrefresh",
       "aria-label": `刷新${PLAT[prov]}账户概览`,
       "data-tip": "刷新账户概览",
@@ -858,7 +864,18 @@ export function mount(ctx) {
     return [who, kvs, makeAccountActs(prov)];
   }
 
+  // 账户状态第一次回来以前：不知道连没连着，不画成「未连接」
+  function paintAccountLoading(card, name) {
+    card.replaceChildren(
+      h("div", { class: "stn-ah" }, h("span", { class: "stn-an", text: name })),
+      h("div", { class: "stn-abd" }, h("div", { class: "stn-ph" },
+        h("span", { class: "stn-phs" }, makeIcon("spinner", "k-spin"), "正在获取账户概览…"),
+      )),
+    );
+  }
+
   function paintOpenFrpCard() {
+    if (st.acctFirst) { paintAccountLoading(cardOpenFrp, "OpenFrp"); return; }
     const a = st.accounts.openfrp || { state: "none" };
     const head = h("div", { class: "stn-ah" },
       h("span", { class: "stn-an", "data-tip": TIP.openfrp, text: "OpenFrp" }),
@@ -965,6 +982,7 @@ export function mount(ctx) {
 
   // ---- 渲染樱花穿透（natfrp）卡 ----
   function paintNatFrpCard() {
+    if (st.acctFirst) { paintAccountLoading(cardNatFrp, "樱花穿透"); return; }
     const a = st.accounts.natfrp || { state: "none" };
     const head = h("div", { class: "stn-ah" },
       h("span", { class: "stn-an", "data-tip": TIP.natfrp, text: "樱花穿透" }),
@@ -1073,6 +1091,7 @@ export function mount(ctx) {
           s.replacing = false;
           s.key = "";
           s.badMsg = "";
+          resetOverview("natfrp"); // 直接换了密钥的：原来那个账户的名称、流量不能留着
           await loadAccounts();
         } catch (e) {
           s.busy = false;
@@ -1123,20 +1142,28 @@ export function mount(ctx) {
   }
 
   // ---- 平台账户与概览拉取 ----
+  // 重叠的只认最近一次。断开、换了账户也往前走一格：原来那个账户的晚到了不写进来
+  const ovAsk = { openfrp: 0, natfrp: 0 };
+  function resetOverview(prov) {
+    ovAsk[prov]++;
+    st.ov[prov] = { loading: false, data: null, err: "" };
+  }
   async function loadOverview(prov, refresh = false) {
     if (!st.canManage) return;
     if ((st.accounts[prov]?.state || "") !== "connected") return;
+    const my = ++ovAsk[prov];
     st.ov[prov].loading = true;
     st.ov[prov].err = "";
     if (prov === "openfrp") paintOpenFrpCard();
     else paintNatFrpCard();
 
     try {
-      const q = refresh ? "?refresh=1" : "";
-      const data = await ctx.api.get(`/api/accounts/${prov}/overview${q}`);
+      const job = ctx.api.get(`/api/accounts/${prov}/overview${refresh ? "?refresh=1" : ""}`);
+      const data = await ctx.wait(refresh ? atLeast(job) : job); // 整张卡重画，刷新键跟着换掉
+      if (my !== ovAsk[prov]) return;
       st.ov[prov] = { loading: false, data, err: "" };
     } catch (e) {
-      if (isLeft(e)) return;
+      if (isLeft(e) || my !== ovAsk[prov]) return;
       st.ov[prov].loading = false;
       if (e && e.status === 409 && e.fields && e.fields.reason === "expired") {
         st.ov[prov].data = null;
@@ -1153,6 +1180,7 @@ export function mount(ctx) {
     try {
       const res = await ctx.api.get("/api/accounts");
       if (!res) return;
+      st.acctFirst = false;
       st.accounts = {
         openfrp: res.openfrp || { state: "none" },
         natfrp: res.natfrp || { state: "none" },
@@ -1170,7 +1198,13 @@ export function mount(ctx) {
         }
       }
     } catch (e) {
-      if (!isLeft(e)) toastErr("读取穿透平台账户状态失败", e);
+      if (isLeft(e)) return;
+      if (st.acctFirst) {
+        st.acctFirst = false;
+        paintOpenFrpCard();
+        paintNatFrpCard();
+      }
+      toastErr("读取穿透平台账户状态失败", e);
     }
   }
 
@@ -1236,7 +1270,7 @@ export function mount(ctx) {
       main: JSON.stringify([eff.name || "", eff.purpose || "", bound, eff.provider || "", eff.nodeName || "", eff.proxyId || "", eff.localPort || 0, !!eff.running, tunErrOf(eff)]),
       addr: JSON.stringify([addr, showLast]),
       state: JSON.stringify(pill),
-      act: JSON.stringify([bound, !!eff.running, !!eff.credBroken, eff.name || "", pend]),
+      act: JSON.stringify([bound, !!eff.running, !!eff.credBroken, eff.name || "", pend, st.deleting.has(t.id)]),
     };
   }
 
@@ -1346,14 +1380,16 @@ export function mount(ctx) {
       });
       if (isBusy) setHold(bindBtn, TIP.busyBind);
 
+      const deleting = st.deleting.has(t.id);
       const delBtn = h("button", {
         type: "button",
         class: "k-btn-ico",
         "data-a": "del",
         "aria-label": `删除隧道 ${eff.name}`,
+        "aria-busy": deleting ? "true" : undefined,
         "data-tip": isBusy ? TIP.busyDel : "删除",
-        html: icon("trash"),
-        onclick: () => deleteTunnel(t, row),
+        html: icon(deleting ? "spinner" : "trash", deleting ? "k-spin" : ""),
+        onclick: () => deleteTunnel(t),
       });
       if (isBusy) setHold(delBtn, TIP.busyDel);
 
@@ -1416,12 +1452,15 @@ export function mount(ctx) {
         type: "button",
         class: "k-btn k-btn-sm",
         "data-a": "retry",
-        onclick: () => {
+        "aria-busy": st.retrying ? "true" : undefined,
+        onclick: () => ctx.run(async () => {
           if (st.retrying) return;
           st.retrying = true;
           renderListContent(true);
-          loadTunnels().finally(() => { st.retrying = false; });
-        },
+          await ctx.wait(atLeast(loadTunnels()));
+          st.retrying = false;
+          renderListContent(); // 又没读到的，图标停下来
+        }),
       }, makeIcon(st.retrying ? "spinner" : "refresh", st.retrying ? "k-spin" : ""), "重试");
       if (st.retrying) setIdle(retryBtn, true);
       listEl.replaceChildren(
@@ -1703,9 +1742,9 @@ export function mount(ctx) {
   }
 
   // ---- 删除隧道（B5-05） ----
-  function deleteTunnel(t, rowEl) {
+  function deleteTunnel(t) {
     const cur = st.tuns.find(x => x.id === t.id) || t;
-    if (cur.running) return;
+    if (cur.running || st.deleting.has(t.id)) return;
     t = cur;
     const onPlat = t.provider === "openfrp" || t.provider === "natfrp";
     const provConnected = onPlat && (st.accounts[t.provider]?.state === "connected");
@@ -1741,13 +1780,19 @@ export function mount(ctx) {
       const url = withPlatform
         ? `/api/tunnels/${encodeURIComponent(t.id)}/with-platform`
         : `/api/tunnels/${encodeURIComponent(t.id)}`;
+      st.deleting.add(t.id);
+      paintTunnels(false);
       try {
-        await ctx.api.del(url);
-        if (rowEl && rowEl.isConnected) await removeRow(rowEl);
+        await ctx.api.del(url); // 连平台上的一起删要等平台回话，垃圾桶的位置转着
+        const rowEl = [...listEl.children].find(r => r.dataset.t === t.id);
+        if (rowEl) await removeRow(rowEl);
         await loadTunnels();
         if (withPlatform && st.canManage) loadOverview(t.provider, true);
       } catch (e) {
         toastErr("删除隧道失败", e);
+      } finally {
+        st.deleting.delete(t.id);
+        paintTunnels(false);
       }
     });
   }

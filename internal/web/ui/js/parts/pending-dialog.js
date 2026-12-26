@@ -5,6 +5,7 @@ import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { env, localOnly } from "../core/env.js";
 import { openURL } from "../core/host.js";
+import { busyWhile } from "../kit/busy.js";
 import { confirm, openModal } from "../kit/confirm.js";
 import { attachVScroll } from "../kit/scroll.js";
 import { emptyState, errorState, skeletonRows } from "../kit/states.js";
@@ -93,39 +94,43 @@ export async function openPendingDialog(ctx, instName, { local = true, canManage
     }
   }
 
-  async function applyActions(actions, okMsg) {
+  // btn 是点的那颗键：要下载、要逐个核对文件的一做就是好一会儿，给了就在键上转着
+  async function applyActions(actions, okMsg, btn = null) {
     if (busy || !actions.length) return;
     busy = true;
-    if (modalApi) modalApi.setBusy(true);
-    try {
-      const res = await resolveBatches(ctx, instName, actions);
-      if (res.hasCommit) {
-        if (res.pending && res.skipped) {
-          pending = res.pending;
-          skipped = res.skipped;
-          notifyChanged();
-          render();
-        } else {
-          await reconcileFromServer();
+    const work = async () => {
+      if (modalApi) modalApi.setBusy(true);
+      try {
+        const res = await resolveBatches(ctx, instName, actions);
+        if (res.hasCommit) {
+          if (res.pending && res.skipped) {
+            pending = res.pending;
+            skipped = res.skipped;
+            notifyChanged();
+            render();
+          } else {
+            await reconcileFromServer();
+          }
         }
+        if (res.error) {
+          toastErr("无法处理文件清单", res.error);
+          return;
+        }
+        const fails = res.resolved.filter(r => !r.ok);
+        if (fails.length) {
+          toastErr(`有 ${fails.length} 项未处理成功`, fails.map(f => `${f.path || f.id}：${f.note}`).join("\n"));
+        } else if (okMsg) {
+          toast(okMsg);
+        }
+      } catch (e) {
+        if (isLeft(e)) throw e;
+        toastErr("无法处理文件清单", e);
+      } finally {
+        busy = false;
+        if (modalApi) modalApi.setBusy(false);
       }
-      if (res.error) {
-        toastErr("无法处理文件清单", res.error);
-        return;
-      }
-      const fails = res.resolved.filter(r => !r.ok);
-      if (fails.length) {
-        toastErr(`有 ${fails.length} 项未处理成功`, fails.map(f => `${f.path || f.id}：${f.note}`).join("\n"));
-      } else if (okMsg) {
-        toast(okMsg);
-      }
-    } catch (e) {
-      if (isLeft(e)) throw e;
-      toastErr("无法处理文件清单", e);
-    } finally {
-      busy = false;
-      if (modalApi) modalApi.setBusy(false);
-    }
+    };
+    await (btn ? busyWhile(btn, work) : work());
   }
 
   function buildItemRow(it, isSkipped) {
@@ -190,7 +195,7 @@ export async function openPendingDialog(ctx, instName, { local = true, canManage
               onclick: () => ctx.run(async () => {
                 const p = inp.value.trim();
                 if (!p) { inp.focus(); return; }
-                await applyActions([{ id: it.id, act: "local", path: p }], `已使用本地文件替换 ${it.path}`);
+                await applyActions([{ id: it.id, act: "local", path: p }], `已使用本地文件替换 ${it.path}`, applyBtn);
               }),
             });
             inlineArea.replaceChildren(...[inp, pickBtn, applyBtn].filter(Boolean));
@@ -201,7 +206,7 @@ export async function openPendingDialog(ctx, instName, { local = true, canManage
       }
 
       if (opts.includes("trust") && canTrust) {
-        acts.appendChild(h("button", {
+        const trustBtn = h("button", {
           type: "button",
           class: "k-btn k-btn-sm",
           text: "信任下载",
@@ -217,9 +222,10 @@ export async function openPendingDialog(ctx, instName, { local = true, canManage
               cancelText: "取消",
             }));
             if (choice !== "ok") return;
-            await applyActions([{ id: it.id, act: "trust", url, ack: true }], `已下载并安装 ${it.path}`);
+            await applyActions([{ id: it.id, act: "trust", url, ack: true }], `已下载并安装 ${it.path}`, trustBtn);
           }),
-        }));
+        });
+        acts.appendChild(trustBtn);
       }
 
       if (!isSkipped && opts.includes("skip")) {
@@ -266,12 +272,12 @@ export async function openPendingDialog(ctx, instName, { local = true, canManage
               type: "button",
               class: "k-btn k-btn-sm",
               text: "从文件夹批量匹配",
-              onclick: () => ctx.run(async () => {
+              onclick: ({ currentTarget: btn }) => ctx.run(async () => {
                 try {
                   const r = await ctx.api.post("/api/pickdir", {});
                   if (!r || !r.path) return;
                   const acts = pending.map(it => ({ id: it.id, act: "local", path: r.path }));
-                  await applyActions(acts, "已完成本地文件夹匹配");
+                  await applyActions(acts, "已完成本地文件夹匹配", btn);
                 } catch (e) {
                   if (isLeft(e)) throw e;
                   toastErr("无法选择文件夹", e);

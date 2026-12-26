@@ -9,8 +9,9 @@
 import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
-import { curve, reduced } from "../core/motion.js";
+import { reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
+import { atLeast, spinWhile } from "./busy.js";
 import { createCopyButton } from "./copy.js";
 import { errSummary } from "./toast.js";
 
@@ -96,31 +97,13 @@ export function errorState(what, err, { hint = "", onRetry = null, retryLabel = 
   const acts = [];
 
   if (typeof onRetry === "function") {
-    let busy = false;
     const lbl = h("span", { class: "k-btn-lbl", html: icon("refresh") }, retryLabel);
     const btn = h("button", { type: "button", class: "k-btn" }, lbl);
-    btn.addEventListener("click", async () => {
-      if (busy) return;
-      busy = true;
-      btn.setAttribute("aria-busy", "true");
-      if (reduced()) {
-        lbl.replaceChildren(document.createTextNode("正在重试…"));
-      } else {
-        const svg = lbl.querySelector(".ico");
-        if (svg && typeof svg.animate === "function") {
-          svg.animate([{ transform: "none" }, { transform: "rotate(360deg)" }], { duration: 600, easing: curve("--ease-slide") });
-        }
-      }
-      try {
-        await onRetry();
-      } finally {
-        busy = false;
-        if (btn.isConnected) {
-          btn.removeAttribute("aria-busy");
-          if (reduced()) lbl.replaceChildren(h("span", { html: icon("refresh") }).firstElementChild, document.createTextNode(retryLabel));
-        }
-      }
-    });
+    btn.addEventListener("click", () => spinWhile(btn, async () => {
+      if (!reduced()) return onRetry();
+      lbl.lastChild.data = "正在重试…"; // 图标不转，用字说明
+      try { await atLeast(onRetry()); } finally { lbl.lastChild.data = retryLabel; }
+    }));
     acts.push(btn);
   }
 

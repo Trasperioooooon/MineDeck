@@ -12,12 +12,13 @@ const nextTok = el => {
 };
 const stale = (el, tok) => tokens.get(el) !== tok;
 
+// 只收脚本起的（element.animate）。样式表里的动画和过渡不能动：CSS 动画被取消以后不会自己再起来，
+// 新内容里的转圈图标会就此停住。
 const cancelSubtree = el => {
   if (typeof el.getAnimations !== "function") return;
   for (const a of el.getAnimations({ subtree: true })) {
-    if (typeof CSSTransition === "undefined" || !(a instanceof CSSTransition)) {
-      try { a.cancel(); } catch { /* 已结束 */ }
-    }
+    if (a instanceof CSSTransition || a instanceof CSSAnimation) continue;
+    try { a.cancel(); } catch { /* 已结束 */ }
   }
 };
 

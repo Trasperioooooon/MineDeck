@@ -1,0 +1,11 @@
+/* 节日飘雪的两层容器和标题栏上的开关。shell/season.js 到了日子才加载这份样式，画的部分在 shell/snow.js。
+   后层放在 body 最前面：它是定位元素、不设层叠次序，照文档先后画在页面内容下面、底色和壁纸上面；
+   前层压在页面内容上面，吸着的条、底部胶囊和各种弹层都在它上面。两层都不接鼠标。 */
+.fx-snow { position: fixed; inset: 0; pointer-events: none; transition: opacity var(--dur-page-in) var(--ease-out); }
+.fx-snow-front { z-index: var(--z-snow); }
+/* 离开首页、看云服务器时：和页面一样的时长淡出，回来淡入 */
+.fx-snow.is-away { opacity: 0; transition: opacity var(--dur-page-out) var(--ease-in); }
+
+/* 开关：共用的图标按钮，在窗口三键左边 */
+.tb-snow { margin-right: var(--sp-6); }
+.tb-snow[aria-pressed="false"] { color: var(--faint); }

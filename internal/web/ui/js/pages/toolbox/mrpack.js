@@ -9,11 +9,13 @@ import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import * as router from "../../core/router.js";
+import { spinWhile } from "../../kit/busy.js";
 import { createCopyButton } from "../../kit/copy.js";
-import { setHold } from "../../kit/hold.js";
+import { setHold, setIdle } from "../../kit/hold.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { createSlider } from "../../kit/slide.js";
+import { skeletonRows } from "../../kit/states.js";
 import { createSwitch } from "../../kit/switch.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
@@ -334,9 +336,7 @@ export function mountMrpack(ctx) {
         "aria-label": "重新读取草稿",
         "data-tip": "重新读取草稿；读取成功后将恢复已保存内容，当前修改不会保留",
         html: icon("refresh"),
-        onclick: async () => {
-          retryBtn.disabled = true;
-          retryBtn.querySelector(".ico")?.classList.add("tb-spin");
+        onclick: () => spinWhile(retryBtn, async () => {
           try {
             await loadDraft(true);
             renderDraftErrNote();
@@ -348,11 +348,8 @@ export function mountMrpack(ctx) {
             toast("已恢复上次保存的草稿");
           } catch (e) {
             if (!isLeft(e)) toastErr("读取草稿失败", e);
-          } finally {
-            retryBtn.disabled = false;
-            retryBtn.querySelector(".ico")?.classList.remove("tb-spin");
           }
-        },
+        }),
       });
       const note = h("div", { class: "tb-dnote" },
         h("span", { html: icon("warn") }).firstElementChild,
@@ -1074,6 +1071,11 @@ export function mountMrpack(ctx) {
     h("div", { class: "tb-nav-in" }, navBackBtn, h("span", { class: "tb-sp" }), navNextBtn),
   );
   ctx.el.replaceChildren(pageWrap, navBar);
+  // 草稿回来以前：标题、按键照第一步画好，面板里放骨架，下一步先点不了
+  titleEl.textContent = stepsOf()[0];
+  panelHost.replaceChildren(h("div", { class: "tb-panel" }, skeletonRows({ count: 5 })));
+  syncNav();
+  setIdle(navNextBtn, true);
 
   // 初始化并行加载：程序信息、服务器列表与持久化草稿
   Promise.all([

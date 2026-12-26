@@ -2,6 +2,7 @@
 import { h } from "../core/dom.js";
 import { isLeft } from "../core/api.js";
 import { go } from "../core/router.js";
+import { busyWhile } from "../kit/busy.js";
 import { createSelect, openMenu } from "../kit/menu.js";
 import { createField } from "../kit/field.js";
 import { formDialog } from "../kit/form-dialog.js";
@@ -30,7 +31,7 @@ export async function pickClient(api, anchor, fromLauncher, accept) {
       if (pick?.path && anchor.isConnected) await accept(pick.path);
     };
     if (!fromLauncher) return await choose();
-    const data = await api.get("/api/world/launchers");
+    const data = await busyWhile(anchor, () => api.get("/api/world/launchers")); // 要扫一遍各启动器的文件夹
     if (!anchor.isConnected) return;
     const roots = (data?.roots || []).filter(r => r.exists);
     const items = roots.map(r => ({

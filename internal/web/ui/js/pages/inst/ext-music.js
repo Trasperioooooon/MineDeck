@@ -7,6 +7,7 @@ import { isLeft } from "../../core/api.js";
 import { h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
+import { atLeast, spinWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
@@ -19,6 +20,7 @@ import { emptyState, errorState, skeletonRows } from "../../kit/states.js";
 import { hideTip, setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { inOrder } from "../../lib/in-order.js";
 
 export const styles = ["pages/inst-ext.css"];
 
@@ -161,9 +163,10 @@ export function mount(ctx, shell) {
             return;
           }
           try {
-            const nextView = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/music`);
+            const next = await fetchView();
+            if (!next) return;
             const wasLive = !!(view && view.broadcast);
-            view = nextView;
+            view = next;
             if (!view.broadcast) {
               stopPolling();
               if (wasLive) {
@@ -389,10 +392,10 @@ export function mount(ctx, shell) {
       hidden: !!(live || mode !== "process") || undefined,
       html: icon("refresh"),
     });
-    refreshBtn.addEventListener("click", () => ctx.run(async () => {
-      await refreshSources();
-      renderPage();
-    }));
+    refreshBtn.addEventListener("click", () => ctx.run(() => spinWhile(refreshBtn, async () => {
+      const got = await ctx.wait(atLeast(fetchSources(true))); // 整块重画会把这颗键换掉，转够了再画
+      if (useSources(got)) renderPage(); // 没取到，或者转着的时候自动取过更新的，都不用换
+    })));
 
     const liveMeta = live ? liveViewMeta(live) : null;
     const pillTxt = live ? document.createTextNode(liveMeta.pillText) : null;
@@ -817,34 +820,69 @@ export function mount(ctx, shell) {
     ensureLivePoll();
   }
 
-  async function refreshSources() {
-    if (!view || !view.local) return;
+  // 状态和音源好几处都会取：广播时的轮询，保存、开始、停止以后，服务器状态变了。都从下面两个函数取，按先后用：
+  // 旧的「没在广播」要是写了回来，停止键和轮询都会跟着没了，后端却还在播
+  const viewOrder = inOrder(), srcOrder = inOrder();
+
+  // 已经用上更新的了，返回 null
+  async function fetchView() {
+    const n = viewOrder.ask();
+    const data = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/music`);
+    return viewOrder.use(n) ? data : null;
+  }
+
+  // 只取，不动选中的程序，取回来交给 useSources。
+  // say 是自己点的刷新：没取到要说一声。进页面、停播以后自动取的不说，都留着上次的
+  async function fetchSources(say = false) {
+    if (!view || !view.local) return null;
+    const n = srcOrder.ask();
     try {
-      const data = await ctx.api.get("/api/music/sources");
-      sources = Array.isArray(data.sources) ? data.sources : [];
-      devices = Array.isArray(data.devices) ? data.devices : [];
-      if (data.device && !selectedDev) selectedDev = data.device;
-      if (selectedPid && !sources.some(s => s.pid === selectedPid)) {
-        selectedPid = 0;
-        selectedExe = "";
-      }
-      if (!selectedPid && sources.length) {
-        const pref = sources.find(s => s.exe && view.settings && s.exe === view.settings.exe) || sources.find(s => s.active || s.playing) || sources[0];
-        if (pref) {
-          selectedPid = pref.pid;
-          selectedExe = pref.exe || "";
-        }
-      }
+      return { n, data: await ctx.api.get("/api/music/sources") };
     } catch (e) {
       if (isLeft(e)) throw e;
+      if (say && !e.needLogin) toastErr("无法刷新音源列表", e);
+      return null;
     }
   }
 
+  // 换上新的音源，返回换没换。原来选中的程序关掉了会改选别的，所以换完要马上重画：
+  // 画面上还亮着原来那个的时候点「开始广播」，播出去的不能是另一个程序的声音
+  function useSources(got) {
+    if (!got || !srcOrder.use(got.n)) return false;
+    const { data } = got;
+    sources = Array.isArray(data.sources) ? data.sources : [];
+    devices = Array.isArray(data.devices) ? data.devices : [];
+    if (data.device && !selectedDev) selectedDev = data.device;
+    if (selectedPid && !sources.some(s => s.pid === selectedPid)) {
+      selectedPid = 0;
+      selectedExe = "";
+    }
+    if (!selectedPid && sources.length) {
+      const pref = sources.find(s => s.exe && view.settings && s.exe === view.settings.exe) || sources.find(s => s.active || s.playing) || sources[0];
+      if (pref) {
+        selectedPid = pref.pid;
+        selectedExe = pref.exe || "";
+      }
+    }
+    return true;
+  }
+
+  const refreshSources = async () => useSources(await fetchSources());
+
+  // 哪怕自己取到的已经用不上了，最后也照眼下的状态画一遍：中间换上来的可能只画了一部分（广播时的轮询）
   async function refreshAll() {
-    view = await ctx.api.get(`/api/instances/${encodeURIComponent(inst.name)}/music`);
+    const next = await fetchView();
+    if (next) applyView(next);
+    await refreshSources();
+    if (loaded) renderPage();
+  }
+
+  function applyView(next) {
+    view = next;
     if (view.settings) {
       if (typeof view.settings.volume === "number") vol = view.settings.volume;
-      if (view.settings.mode && !view.broadcast) mode = view.settings.mode;
+      // 上次用的采集方式只在进页面时照着来，之后以这一页选的为准：保存个别的就换回整机录音的话，接着开始广播，播的是整机的声音
+      if (view.settings.mode && !view.broadcast && !loaded) mode = view.settings.mode;
       const serverEx = view.settings.exclude || "";
       if (!loaded || excludeDraft === excludeBase) excludeDraft = serverEx;
       excludeBase = serverEx;
@@ -854,8 +892,6 @@ export function mount(ctx, shell) {
     }
     if (systemOnly()) mode = "system";
     if (view.broadcast && view.broadcast.mode) mode = view.broadcast.mode;
-    await refreshSources();
-    if (loaded) renderPage();
   }
 
   function renderLoading() {

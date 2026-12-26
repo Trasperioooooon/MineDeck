@@ -16,7 +16,7 @@ import { createCopyButton } from "../../kit/copy.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
-import { errorState } from "../../kit/states.js";
+import { errorState, skeletonRows } from "../../kit/states.js";
 import { setTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { coreLabel } from "../../parts/create/core-picker.js";
@@ -2071,6 +2071,9 @@ export function mount(ctx) {
     if (!taskId) {
       renderGone();
       return;
+    }
+    if (!pillsRoot?.isConnected) {
+      ctx.el.replaceChildren(h("div", { class: "tk-page" }, h("h1", { class: "tk-q" }), h("section", { class: "tk-panel" }, skeletonRows({ count: 6 }))));
     }
     stopPoll = ctx.poll(() => pollOnce(), POLL_MS);
     const armSlowTick = () => {

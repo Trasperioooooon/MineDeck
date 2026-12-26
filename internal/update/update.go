@@ -73,11 +73,13 @@ var (
 	startupNotice *StartupNotice
 )
 
-// StartupUpdate 返回启动时后台检查记住的新版本通知；没有或已清除时返回 nil。
+// StartupUpdate 返回启动时后台检查记住的新版本通知；没有、已清除，或者不是当前渠道查到的，返回 nil。
+// 换渠道时会清掉通知，但检查可能在换渠道以前就发出、换完才回来，又把原渠道的结果记进来。
 func StartupUpdate() *StartupNotice {
+	ch := app.UpdateChannelFor(app.GetConfig().UpdateChannel, currentVersion)
 	startupMu.Lock()
 	defer startupMu.Unlock()
-	if startupNotice == nil {
+	if startupNotice == nil || startupNotice.Channel != ch {
 		return nil
 	}
 	cp := *startupNotice

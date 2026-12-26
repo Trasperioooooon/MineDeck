@@ -93,9 +93,6 @@ html.sj-dragging * {
   cursor: default;
   color: var(--text);
 }
-.sj-corner.is-busy .ico {
-  animation: k-spin var(--dur-spin) linear infinite;
-}
 .sj-lw {
   position: relative;
   flex: 1;

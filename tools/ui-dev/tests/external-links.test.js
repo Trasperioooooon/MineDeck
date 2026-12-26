@@ -83,7 +83,7 @@ const SPOTS = {
 
 const ACTS = {
   "鼠标点": (page, sel) => page.click(sel),
-  "按住 Ctrl 点": (page, sel) => page.click(sel, { modifiers: ["Control"] }),
+  "按住 Ctrl 点": (page, sel) => page.click(sel, { modifiers: ["ControlOrMeta"] }),
   "中键点": (page, sel) => page.click(sel, { button: "middle" }),
   "按回车": async (page, sel) => { await page.focus(sel); await page.keyboard.press("Enter"); },
 };

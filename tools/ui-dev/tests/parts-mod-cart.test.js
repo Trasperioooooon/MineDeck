@@ -318,6 +318,118 @@ module.exports = {
     t.eq(unexpected, [], "除预期的 500 响应日志外不应有其他页面报错");
   },
 
+  "换分类、换关键词：过了 150 毫秒没回来，旧列表变淡、点不了，换上新的那一下不闪亮；回来得快的不变淡": async t => {
+    const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".mc-card:not(.is-skel)").length >= 10), "应加载热门模组卡片");
+    await page.waitForTimeout(700); // 第一次的淡入先过去
+    let ms = 1000, adds = 0;
+    await page.route("**/api/modcart/search*", async r => { await new Promise(ok => setTimeout(ok, ms)); await r.continue().catch(() => { /* 页面已经走开 */ }); });
+    page.on("request", r => { if (r.method() === "POST") adds++; });
+    // 从点下去起逐帧记：换没换成新的、最前面那张卡看上去有多不透明（自己和外面各层相乘）、外层有没有变淡
+    const watch = cat => page.evaluate(c => new Promise(done => {
+      const first = () => document.querySelector(".mc-grid > *"), was = first(), seen = [], t0 = performance.now();
+      document.querySelector(`.mc-chip[data-cat="${c}"]`).click();
+      const look = () => {
+        let op = 1;
+        for (let el = first(); el && el !== document.body; el = el.parentElement) op *= Number(getComputedStyle(el).opacity);
+        seen.push({ at: Math.round(performance.now() - t0), old: first() === was, op: Math.round(op * 100) / 100, stale: !!document.querySelector(".mc-lwrap.is-stale") });
+        const swapped = seen.find(x => !x.old);
+        if (swapped && seen.at(-1).at > swapped.at + 500) done(seen); else requestAnimationFrame(look);
+      };
+      look();
+    }), cat);
+
+    // 换关键词
+    await page.fill(".mc-findin input", "hot");
+    await page.waitForSelector(".mc-lwrap.is-stale");
+    await page.waitForSelector(".mc-lwrap:not(.is-stale) .mc-card[data-pid]");
+    await page.fill(".mc-findin input", "");
+    await page.waitForSelector(".mc-lwrap.is-stale");
+    await page.waitForSelector(".mc-lwrap:not(.is-stale) .mc-card[data-pid]");
+    await page.waitForTimeout(500);
+
+    // 换分类
+    const run = watch("optimization");
+    await page.waitForTimeout(600);
+    t.eq(await page.evaluate(() => document.querySelector(".mc-grid").inert), true, "变淡以后点不了");
+    const plus = await page.locator(".mc-card[data-pid]:not(.is-done) .mc-add").first().boundingBox();
+    await page.mouse.click(plus.x + plus.width / 2, plus.y + plus.height / 2);
+    const slow = await run;
+    t.ok(slow.filter(x => x.at < 140).every(x => x.op === 1 && !x.stale), "刚点下去不变");
+    const waiting = slow.filter(x => x.old && x.at > 450);
+    t.ok(waiting.length > 5 && waiting.some(x => x.op === 0.45), "没回来时变淡");
+    t.ok(waiting.every(x => x.op <= 0.46), "一直淡到换走为止，中途不闪亮：最亮 " + Math.max(...waiting.map(x => x.op)));
+    t.eq([slow.at(-1).op, slow.at(-1).stale, await page.evaluate(() => document.querySelector(".mc-grid").inert)], [1, false, false], "新的换上以后照常");
+    t.eq(adds, 0, "变淡的时候点加号不算数");
+
+    // 回来得快的一帧都不变淡。机器忙时这一次可能赶不上，换个分类再量
+    ms = 0;
+    let quick = 0;
+    for (const cat of ["utility", "management", "worldgen", "technology", "magic"]) {
+      const seen = await watch(cat);
+      const took = await page.evaluate(() => performance.getEntriesByType("resource").filter(e => e.name.includes("/api/modcart/search")).at(-1).duration);
+      if (took > 100) continue;
+      quick++;
+      t.ok(!seen.some(x => x.stale), `${cat}：${Math.round(took)} 毫秒就回来了，不该变淡`);
+      break;
+    }
+    t.eq(quick, 1, "量到了一次回来得快的");
+  },
+
+  "连着换分类：变淡一直留到最后一次的换上；上一次的正在换上时又点了别的，照样会变淡": async t => {
+    const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".mc-card:not(.is-skel)").length >= 10), "应加载热门模组卡片");
+    const wait = { optimization: 700, utility: 900, management: 200, worldgen: 900 }, got = {};
+    await page.route("**/api/modcart/search*", async r => {
+      const cat = new URL(r.request().url()).searchParams.get("category") || "";
+      await new Promise(ok => setTimeout(ok, wait[cat] || 0));
+      const res = await r.fetch();
+      got[cat] = (await res.json()).data.hits.map(x => x.project_id);
+      await r.fulfill({ response: res }).catch(() => { /* 页面已经走开 */ });
+    });
+    const chip = c => page.click(`.mc-chip[data-cat="${c}"]`), stale = () => page.locator(".mc-lwrap.is-stale").count();
+    const shows = c => page.evaluate(ids => { const now = [...document.querySelectorAll(".mc-card[data-pid]")].map(e => e.dataset.pid); return now.length > 0 && now.every(x => ids.includes(x)); }, got[c]);
+
+    await chip("optimization");
+    await page.waitForSelector(".mc-lwrap.is-stale");
+    await chip("utility");
+    for (let i = 0; i < 6; i++) { t.eq(await stale(), 1, "前一次的回来了也不变回去"); await page.waitForTimeout(120); }
+    await page.waitForSelector(".mc-lwrap:not(.is-stale) .mc-card[data-pid]");
+    t.ok(await shows("utility"), "换上的是最后点的那一类");
+
+    // 「管理」的正在换上（旧的在淡出）时点「世界生成」
+    await page.waitForTimeout(500);
+    await page.evaluate(() => new Promise(done => {
+      document.querySelector('.mc-chip[data-cat="management"]').click();
+      const look = () => {
+        if (Number(getComputedStyle(document.querySelector(".mc-grid")).opacity) === 1) return requestAnimationFrame(look);
+        document.querySelector('.mc-chip[data-cat="worldgen"]').click();
+        done();
+      };
+      look();
+    }));
+    await page.waitForTimeout(450);
+    t.eq([await stale(), await shows("management")], [1, true], "换上「管理」以后，等「世界生成」时照样变淡");
+    await page.waitForSelector(".mc-lwrap:not(.is-stale) .mc-card[data-pid]");
+    t.ok(await shows("worldgen"), "最后换成「世界生成」的");
+  },
+
+  "换分类没取到：报错是清楚的、点得了；重试先出骨架": async t => {
+    t.allowErrors = true;
+    const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".mc-card:not(.is-skel)").length >= 10), "应加载热门模组卡片");
+    Object.assign(t.mock.state.modcart, { searchFail: "Modrinth 这边挂了", searchDelay: 500 });
+    await page.click('.mc-chip[data-cat="optimization"]');
+    await page.waitForSelector(".mc-lwrap.is-stale");
+    await page.waitForSelector(".mc-grid-msg .k-state");
+    t.eq(await page.evaluate(() => [document.querySelectorAll(".mc-lwrap.is-stale").length, document.querySelector(".mc-grid").inert]), [0, false], "报错不变淡、点得了");
+    t.mock.state.modcart.searchFail = "";
+    await page.click(".mc-grid-msg .k-state-acts > :first-child");
+    await page.waitForSelector(".mc-card.is-skel");
+    t.eq(await page.locator(".mc-lwrap.is-stale").count(), 0, "骨架不变淡");
+    await page.waitForSelector(".mc-card[data-pid]");
+  },
+
   "搜索认模组 ID，只在客户端用、搜不到、缺前置没有同名的都说明原因（#46）": async t => {
     const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
     await t.until(() => page.evaluate(() => document.querySelectorAll(".mc-card:not(.is-skel)").length >= 10), "应加载热门模组卡片");

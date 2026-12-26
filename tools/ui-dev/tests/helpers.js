@@ -105,6 +105,7 @@ class Case {
    *   defender  要加进排除项的几处（数组）：再注入排除项那两个宿主函数（见 defenderStub），要和 host 一起给才算窗口版
    *   boot    可选，注入 window.__MD_BOOT（窗口版冷启动编号）
    *   reducedMotion  可选，"reduce" | "no-preference"（模拟系统「减少动态」）
+   *   timezone  可选，系统时区（IANA 名字，"Australia/Sydney"），不给就用本机的
    *   mobile  true 时照手机开：触屏、没有鼠标悬停、认 viewport 那行（窄屏用例用，见 narrow.js）
    *   path    默认 "/"；query 是查询串（"?theme=light"）
    *   setup   async (浏览器上下文) => {}：开页以前再做的事（比如用 route 托管夹具页）
@@ -134,7 +135,7 @@ class Case {
 
   /** open 的一次，记录首航时符合恢复条件的资源故障。 */
   async openOnce(hash, o, lost) {
-    const { theme = "dark", token = "mock", host = false, dbl = 500, defender = null, boot = "", reducedMotion = undefined, path = "/", query = "", setup = null, viewport = VIEWPORT, mobile = false } = o;
+    const { theme = "dark", token = "mock", host = false, dbl = 500, defender = null, boot = "", reducedMotion = undefined, timezone = "", path = "/", query = "", setup = null, viewport = VIEWPORT, mobile = false } = o;
     if (this.ctx) await this.ctx.close();
     this.opens++;
     const origin = new URL(this.mock.url).origin;
@@ -145,6 +146,7 @@ class Case {
       viewport,
       locale: "zh-CN",
       ...(reducedMotion ? { reducedMotion } : {}),
+      ...(timezone ? { timezoneId: timezone } : {}),
       ...(mobile ? { isMobile: true, hasTouch: true } : {}),
       // setup 可能提前访问或禁用 Web Storage，保留 Playwright 原有的初始化顺序。
       ...(setup && localStorage.length ? { storageState: { cookies: [], origins: [{ origin, localStorage }] } } : {}),
@@ -201,6 +203,24 @@ class Case {
       if (Date.now() - t0 > timeout) throw new Error("等不到：" + (typeof msg === "function" ? await msg() : msg));
       await new Promise(r => setTimeout(r, 25));
     }
+  }
+
+  /**
+   * 选中的图标（svg）转没转：动画的时间走过 100 毫秒以后再取一次旋转角度，返回差了几度。停着是 0，页面上没有返回 null。
+   * 转圈的样子要用它查：动画被取消以后 class 还在，查 class 看不出来。
+   * 按帧等，不按钟点等：机器忙的时候 100 毫秒里可能一帧都没出，两次取到的是同一个角度。
+   */
+  turned(page, sel) {
+    return page.evaluate(async s => {
+      const el = document.querySelector(s);
+      if (!el) return null;
+      const deg = () => { const m = new DOMMatrixReadOnly(getComputedStyle(el).transform); return Math.atan2(m.b, m.a) * 180 / Math.PI; };
+      const frame = () => new Promise(requestAnimationFrame);
+      await frame();
+      const a = deg(), from = document.timeline.currentTime;
+      do await frame(); while (document.timeline.currentTime - from < 100);
+      return Math.round(Math.abs(((deg() - a + 540) % 360) - 180));
+    }, sel);
   }
 
   ok(cond, msg) { if (!cond) throw new Error(msg); }

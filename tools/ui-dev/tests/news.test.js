@@ -191,7 +191,7 @@ module.exports = {
     t.eq(calls(t).filter(x => x === "refresh").length, 1, "连点只发一次");
     t.eq([(await cover(page))[0], await page.$eval(".nw-md", e => e.dataset.same), await page.$eval(".nw-row.is-on", e => e.dataset.id)], ["Geyser", "1", "geyser"], "看着的那一条原样");
     t.eq(await page.$eval(".nw-scroll", e => e.scrollTop), top, "列表停在原来的地方");
-    t.eq(await page.$eval(btn, e => e.classList.contains("is-busy")), false, "转完停下");
+    await t.until(() => page.$eval(btn, e => !e.classList.contains("is-busy") && !e.hasAttribute("aria-busy")), "转完停下");
   },
 
   "资讯·小点：这台设备第一次打开时都算看过；后来新增的名字前和胶囊上各一个，看过就收，重开也记得": async t => {
@@ -487,6 +487,7 @@ module.exports = {
 
     // 一条都筛不出来了：右边不动，焦点落在「清除搜索」上
     await t.state({ news: { fetching: true, next: edit(third, { "topic-offline": { summary: "登录验证、权限和方块记录" } }) } });
+    await page.waitForSelector('.nw-foot [aria-label="刷新"]:not([aria-busy])'); // 上一次的图标还在转时点了不算
     await page.evaluate(() => { document.querySelector('.nw-foot [aria-label="刷新"]').click(); document.querySelector(".nw-row.is-on").focus(); });
     await t.state({ news: { fetching: false } });
     await page.waitForSelector(".nw-none button");

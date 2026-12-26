@@ -15,6 +15,7 @@ import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
 import { showPageState } from "../../kit/states.js";
+import { atLeast } from "../../kit/busy.js";
 import { swapEl } from "../../kit/swap.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
@@ -392,6 +393,7 @@ export function mount(ctx) {
       class: "k-btn",
       "data-sab": "check",
       disabled: busy || undefined,
+      "aria-busy": busy ? "true" : undefined,
       onclick: () => ctx.run(() => checkUpdate()),
     }, makeIcon("refresh", busy ? "k-spin" : ""), "检查更新");
     return btn;
@@ -483,13 +485,21 @@ export function mount(ctx) {
 
   async function checkUpdate() {
     if (st.upPhase === "checking") return;
+    const ch = st.chRaw;
+    // 查着的时候换了渠道：查到的是原来那个渠道的，不能写在新渠道下面
+    const outdated = () => {
+      if (st.chRaw === ch) return false;
+      st.upPhase = "idle";
+      paintUpdate(true);
+      return true;
+    };
     st.upPhase = "checking";
     st.upError = "";
     st.upErrorHint = "";
     paintUpdate(true);
     try {
-      const res = await ctx.api.post("/api/update/check", {});
-      if (!alive) return;
+      const res = await ctx.wait(atLeast(ctx.api.post("/api/update/check", {}))); // 回来得快也看得出查过
+      if (!alive || outdated()) return;
       if (res && res.hasUpdate && res.latest && res.latest.tag) {
         st.upPhase = "found";
         st.upTag = res.latest.tag;
@@ -504,7 +514,7 @@ export function mount(ctx) {
       paintUpdate(true);
       await appInfo.refresh().catch(() => {});
     } catch (e) {
-      if (!isLeft(e)) {
+      if (!isLeft(e) && !outdated()) {
         const sum = errSummary("检查更新失败", e);
         st.upPhase = "error";
         st.upError = sum.raw;

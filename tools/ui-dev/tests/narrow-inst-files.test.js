@@ -273,6 +273,23 @@ module.exports = {
     t.ok(!bad.length, "320 上选中以后排得下：\n" + showBad(bad));
   },
 
+  "添加模组：换分类没取到时，报错底下不再接着加载旧列表的下一页（窄屏里列表跟着整页滚，到底就取）": async t => {
+    t.allowErrors = true;
+    const page = await openNarrow(t, instUrl(FORGE, "addons"), { state: { stage4: { active: true }, modCart: {} } });
+    await page.waitForSelector(".ad-row");
+    await page.tap(".mc-browse .k-seg button:nth-of-type(2)");
+    await page.waitForSelector(".mc-card[data-pid]");
+    await settle(page);
+    const mc = t.mock.state.modcart;
+    mc.searchFail = "Modrinth 这边挂了";
+    mc.searches.length = 0;
+    await page.tap('.mc-chip[data-cat="optimization"]');
+    await page.waitForSelector(".mc-grid-msg .k-state");
+    await page.waitForTimeout(600);
+    t.eq(mc.searches.map(s => s.category), ["optimization"], "只取过一次");
+    t.eq(await page.evaluate(() => [...document.querySelector(".mc-grid").children].map(e => e.className)), ["mc-grid-msg"], "只有报错，底下没有别的");
+  },
+
   "两页出错的样子也排得下（搜索失败、文件夹读不出来）": async t => {
     t.allowErrors = true; // 502 和 404 在控制台各记一条，是这条用例故意摆出来的
     // 插件页「添加」搜索失败：卡片区换成出错状态带重试

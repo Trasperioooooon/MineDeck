@@ -414,6 +414,29 @@ func TestStableChannelSkipsPrereleaseLatest(t *testing.T) {
 	})
 }
 
+// 检查在换渠道以前发出、换完才回来：原渠道查到的又被记了进来，在新渠道下不能提示。
+func TestStartupUpdateIgnoresOtherChannel(t *testing.T) {
+	ClearStartupUpdate()
+	t.Cleanup(ClearStartupUpdate)
+	oldBase, oldCfg := app.Base, app.GetConfig()
+	app.Base = t.TempDir()
+	t.Cleanup(func() {
+		_, _ = app.UpdateConfig(func(c *app.Config) error { *c = oldCfg; return nil })
+		app.Base = oldBase
+	})
+	use := func(ch string) { _, _ = app.UpdateConfig(func(c *app.Config) error { c.UpdateChannel = ch; return nil }) }
+
+	use(app.UpdateStable)
+	SetStartupUpdate(&Release{Tag: "v9.9.9-beta.1", Prerelease: true, Channel: app.UpdateLatest})
+	if su := StartupUpdate(); su != nil {
+		t.Errorf("稳定版渠道下提示了测试版渠道查到的：%+v", su)
+	}
+	SetStartupUpdate(&Release{Tag: "v9.9.9", Channel: app.UpdateStable})
+	if su := StartupUpdate(); su == nil || su.Tag != "v9.9.9" {
+		t.Errorf("本渠道查到的应照常提示：%+v", su)
+	}
+}
+
 // A78：启动时后台检查在日志写明渠道和结果，查到新版本时记入内存通知，已是最新或清渠道时清掉。
 func TestRunStartupCheckLogsAndNotice(t *testing.T) {
 	ClearStartupUpdate()
