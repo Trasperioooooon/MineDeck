@@ -17,7 +17,7 @@ MineDeck 是 Minecraft 一键开服工具。Go 单文件程序，内嵌网页界
 
 commit、push、合并 PR 由主会话自行决定，被派来的 worker 不做。推 `main` 之前先 `git fetch`，不止一台电脑在推。合并 PR 的前提：
 
-- CI 通过，改动对应的测试在本机跑过，包括 CI 不覆盖的界面测试。
+- CI 通过，改动对应的测试在本机跑过，包括下文要求的界面全量测试。
   - GitHub 托管的 macOS runner 排不上时（`go-macos` 一直排队或被取消，没有步骤运行），不重试第二遍：主会话写一段自成一体的提示词，由作者拿到自己的 Mac 上，对同一个提交运行该任务的几条命令，结果写进合并说明。只改文档、官网的 PR 不需要。用例真的失败不适用这一条。
 - 重要改动经过另一家模型的独立审查，没有未解决的 blocking 意见。
 - 作者没有说过暂缓。
@@ -71,7 +71,7 @@ go build -o ..\MineDeck-dev\MineDeck.exe ./cmd/minedeck
 | 样式 | 另跑 `go test ./internal/web -run TestNextStylesUseTokens` 和 `go test ./internal/themes` |
 | `companion/`、`bridge/voicechat/` | 对应的 `update-embedded.sh --check` |
 
-- **CI 不跑界面测试**，合并前和发版前要在本机跑全量。
+- 界面改动的 PR 和推送至 `main` 的界面改动由 UI 工作流分片跑全量。合并前和发版前仍要在本机跑全量，开发时的 `npm run test:changed` 只作自测。
 - Go 全量和界面全量不要同时跑，会互相拖到超时。
 - 跳过的用例不算通过。验收安全相关的包时加 `-v`，看有没有 SKIP。
 - 改安装、下载、校验的流程，要用全新文件夹把支持的几代版本真装一遍。读代码和跑用例看不出能不能装上。
