@@ -63,9 +63,18 @@ module.exports = {
     t.eq(await pillText(page, "t2"), "已停止", "t2 初始已停止");
     await page.tap('.stn-row[data-t="t2"] [data-a="run"]');
     await t.until(async () => (await pillText(page, "t2")) === "连接中", "点启动后变连接中");
-    await page.tap('.stn-row[data-t="t2"] [data-a="run"]');
+    // 点启动后先显示「连接中」，等后端响应、停止按钮可用后再操作。
+    await page.tap('.stn-row[data-t="t2"] [data-a="run"][aria-label^="停止"]:not([aria-busy="true"])');
     await t.until(async () => (await pillText(page, "t2")) === "已停止", "再点停止变回已停止");
-    t.eq(await audit(page, { root: ".stn-tl" }), [], "启停以后隧道面板");
+    await page.waitForSelector('.stn-row[data-t="t2"] [data-a="run"][aria-label^="启动"]:not([aria-busy="true"])');
+    await page.waitForFunction(() => document.fonts.status === "loaded");
+    const issues = await audit(page, { root: ".stn-tl" });
+    const widths = await page.evaluate(() => {
+      const row = document.querySelector('.stn-row[data-t="t3"]');
+      return Object.fromEntries([".stn-row", ".stn-rm", ".stn-rn", ".stn-tag", ".stn-nb", ".stn-rs"].map(sel =>
+        [sel, (sel === ".stn-row" ? row : row.querySelector(sel)).getBoundingClientRect().width]));
+    });
+    t.eq(issues, [], "启停以后隧道面板，各栏宽度 " + JSON.stringify(widths));
 
     // 日志：t3 的日志整块打开，日志在自己里面滚，返回键收回列表
     await page.tap('.stn-row[data-t="t3"] [data-a="log"]');

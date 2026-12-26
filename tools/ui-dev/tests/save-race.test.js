@@ -8,7 +8,7 @@ const SURV = "生存服 · 朋友", PACK = "机械动力整合包";
 /* 把匹配 glob 的 PUT 扣住：body(发出去的请求体, 放行) 跑完才放行。返回发出去过的全部请求体。 */
 async function holdPut(page, glob, save, during) {
   const bodies = [];
-  let release, seen;
+  let release, seen, timer;
   const gate = new Promise(r => { release = r; }), requested = new Promise(r => { seen = r; });
   await page.route(glob, async route => {
     if (route.request().method() !== "PUT") return route.continue();
@@ -19,9 +19,9 @@ async function holdPut(page, glob, save, during) {
   });
   try {
     await save();
-    await Promise.race([requested, new Promise((_, no) => setTimeout(() => no(new Error("点了保存，5 秒没有发出 PUT " + glob)), 5000))]);
+    await Promise.race([requested, new Promise((_, no) => { timer = setTimeout(() => no(new Error("点了保存，5 秒没有发出 PUT " + glob)), 5000); })]);
     await during();
-  } finally { release(); }
+  } finally { clearTimeout(timer); release(); }
   return bodies;
 }
 const count = page => page.textContent(".k-sbar-count");

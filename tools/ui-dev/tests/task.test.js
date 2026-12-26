@@ -633,7 +633,9 @@ module.exports = {
     await page.waitForFunction(() => document.querySelector("#t-title")?.textContent.trim() === "正在创建服务器");
     await t.until(() => stalePolls >= 1, "应拉取 t-net-stale 快照");
     page.off("response", onStaleRes);
-    t.eq(await page.$(".tk-slow"), null, "#13 net.ago=65（> 60 秒）时应隐藏慢提示黄条");
+    // 两页标题相同，响应头到达时仍可能显示上一页的重试提示，须核对新快照独有的日志。
+    await page.waitForSelector('#pages > .pg:not([inert]) .tk-log-line:has-text("正在下载核心")');
+    t.eq(await page.locator(".tk-slow").count(), 0, "#13 net.ago=65（> 60 秒）时应隐藏慢提示黄条");
     t.eq(await page.$eval("#t-note", el => el.classList.contains("is-open")), false, "#13 net.ago=65 时提示折叠区不应展开");
 
     // 2. #11：build / mods-update / tunnel-move 均显示各自标题与主页胶囊高亮（不是「正在创建服务器」）

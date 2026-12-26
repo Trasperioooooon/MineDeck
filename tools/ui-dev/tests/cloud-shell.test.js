@@ -3,6 +3,7 @@
 // 切回本机与 leave、状态轮询、设置里每行的「连接 / 切换」键、SSH 连法的九种状态卡（契约 docs/计划/2026-12-19-云服务器SSH连法-契约.md）。
 // 仿真接口见 server.js 的 cloudHandler 那一段。用例名都带「云服务器外壳」，跑法：node tests/run.js 云服务器外壳
 "use strict";
+const { waitForMotion } = require("./motion");
 
 const ready = page => page.waitForSelector("#pages > .pg", { state: "attached" });
 
@@ -66,7 +67,7 @@ async function openRemoteFiles(t, page, name) {
     return !!frame;
   }, "里面的页面出现", 5000);
   await frame.waitForSelector(".fm-list .fm-row[data-n]", { timeout: 8000 });
-  await page.waitForTimeout(400);
+  await waitForMotion(frame, ".fm-col");
   return frame;
 }
 // 在一页（本机那一页或者里面的 frame）的文件管理里传两个文件，停在传完第一个的样子
@@ -332,7 +333,7 @@ module.exports = {
 
   "云服务器外壳：限流倒计时期间连接键不可点，倒计时结束后可用": async t => {
     await t.state({ cloudConn: { [TOKYO]: { connect: "rateLimited", retryAfter: 2 } } });
-    const page = await openWithPill(t);
+    const page = await openWithPill(t, "#/", { setup: ctx => ctx.clock.install() });
     await pickFromMenu(page, "东京 VPS");
     await t.until(async () => (await cardTitle(page)) === "登录尝试过多", "限流卡出现");
 
@@ -349,6 +350,7 @@ module.exports = {
     t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect").length, 1, "倒计时期间点重试不发请求（只有最初那次 connect）");
 
     // 倒计时结束（2 秒）后键可用
+    await page.clock.fastForward(2000);
     await t.until(() => page.evaluate(() => {
       const b = [...document.querySelectorAll(".cs-card-acts .k-btn")].find(x => x.textContent === "重试");
       return !!b && !b.disabled;
@@ -357,7 +359,7 @@ module.exports = {
 
   "云服务器外壳：密码错且带 retryAfter 时写「请等待 N 秒后重试」倒计时、连接键到点前不能点；不带时和现在一样（契约 12-19 第 1 条）": async t => {
     await t.state({ cloudConn: { [TOKYO]: { password: "pw-correct-123", badRetryAfter: 2 } } });
-    const page = await openWithPill(t);
+    const page = await openWithPill(t, "#/", { setup: ctx => ctx.clock.install() });
     await pickFromMenu(page, "东京 VPS");
     await t.until(async () => (await cardTitle(page)) === "登录「东京 VPS」", "密码卡出现");
     // 输错密码 → badPassword 带 retryAfter
@@ -380,6 +382,7 @@ module.exports = {
     await page.waitForTimeout(200);
     t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect").length, n0, "倒计时期间点连接不发请求");
     // 数到 0：那行字消失、键恢复
+    await page.clock.fastForward(2000);
     await t.until(async () => {
       const r = await look();
       return r.wait === "" && r.disabled === false;
@@ -397,6 +400,7 @@ module.exports = {
     await t.until(() => page.evaluate(() => !!document.querySelector(".cs-card .cs-wait")), "切回来直接是还在倒数的密码卡");
     t.eq((await look()).disabled, true, "切回来键仍不能点");
     t.eq(t.mock.state.cloudOps.filter(o => o.op === "connect").length, n1, "切回来没有提前去连");
+    await page.clock.fastForward(3000);
     await t.until(async () => { const r = await look(); return r.wait === "" && r.disabled === false; }, "到点以后键恢复", 8000);
 
     // 不带 retryAfter 时和现在一样：没有那行字、键能点
@@ -518,13 +522,14 @@ module.exports = {
   },
 
   "云服务器外壳：轮询发现 needPassword 时在框上盖密码卡；切回本机后停止轮询": async t => {
-    const page = await openWithPill(t);
+    const page = await openWithPill(t, "#/", { setup: ctx => ctx.clock.install() });
     await pickFromMenu(page, "东京 VPS");
     await page.waitForSelector(".cs-iframe");
 
     // 会话失效：后端状态变成 needPassword
     await t.state({ cloudConn: { [TOKYO]: { state: "needPassword" } } });
     // 等轮询（每 5 秒一次）发现，在框上面盖上密码卡
+    await page.clock.fastForward(5000);
     await t.until(() => page.evaluate(() => {
       const layer = document.querySelector(".cs-card-layer");
       return !!layer && !layer.hidden && !!document.querySelector(".cs-card .cs-in");
@@ -537,7 +542,11 @@ module.exports = {
     await t.until(() => overlayHidden(page), "切回本机");
     const getsBefore = t.mock.state.cloudConnGets || 0;
     await t.state({ cloudConn: { [TOKYO]: { state: "connected" } } });
-    await page.waitForTimeout(5500); // 超过一个轮询周期
+    const polls = [];
+    page.on("request", req => { if (new URL(req.url()).pathname === "/api/cloud/conn") polls.push(req.method()); });
+    await page.clock.fastForward(5500); // 超过一个轮询周期
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    t.eq(polls, [], "轮询计时器不再发出请求");
     t.eq(t.mock.state.cloudConnGets || 0, getsBefore, "切回本机后不再请求 /api/cloud/conn");
     t.ok(await overlayHidden(page), "切回本机后不弹卡");
   },
@@ -1070,17 +1079,18 @@ module.exports = {
     await waitBox(t, page, "");
 
     await t.state({ cloudServers: SERVERS });
-    page = await openWithPill(t);
+    page = await openWithPill(t, "#/", { setup: ctx => ctx.clock.install() });
     frame = await openRemoteFiles(t, page, "东京 VPS");
     await start(["e.txt", "f.txt"]);
     await t.state({ cloudConn: { [TOKYO]: { state: "connecting" } } });
     await t.state({ cloudConn: { [TOKYO]: { state: "connected" } } }); // 断过又连上：下一次轮询换新的框
+    await page.clock.fastForward(5000);
     await t.until(() => overlayHidden(page), "换了新的框：原来那一页没了，切回本机", 9000);
     await waitBox(t, page, "");
   },
 
   "云服务器外壳：别的来源说在上传不认；状态卡盖着框时，卡上的「切回本机」「取消」「编辑…」照样先问，留下时卡还在、还在传": async t => {
-    const page = await openWithPill(t);
+    const page = await openWithPill(t, "#/", { setup: ctx => ctx.clock.install() });
     await pickFromMenu(page, "东京 VPS");
     await page.waitForSelector(".cs-iframe");
     await page.evaluate(() => window.postMessage({ type: "minedeck:held", on: true }, "*")); // 顶层页面自己发的
@@ -1107,6 +1117,7 @@ module.exports = {
     };
     for (const [state, title, btn] of [["needPassword", "登录「东京 VPS」", "切回本机"], ["connecting", "正在连接「东京 VPS」", "取消"], ["unreachable", "无法连接到「东京 VPS」", "编辑…"]]) {
       await t.state({ cloudConn: { [TOKYO]: { state } } });
+      await page.clock.fastForward(5000);
       await t.until(async () => (await cardTitle(page)) === title, `盖上「${title}」`, 9000);
       await press(btn);
       await pressBox(page, "stay");

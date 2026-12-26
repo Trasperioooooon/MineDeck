@@ -4,6 +4,7 @@
 // C10 随建隧道参数提交、B3-20 待装清单建服后自动衔接、409 portBusy 跳回标红、
 // 失败任务「返回修改」恢复草稿、深浅色与 1280×800 无竖向滚动条。
 "use strict";
+const { waitForMotion } = require("./motion");
 
 // 构造一个 2×1 最小合法 PNG（浏览器 <canvas> 居中裁剪后会变为 64×64 PNG）
 const PNG_2X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEklEQVR4nGP4z8DwHwyYGBgAAAcBAQFXb5nAAAAAAElFTkSuQmCC";
@@ -514,9 +515,14 @@ module.exports = {
     t.ok((await lan.textContent(".k-tip")).includes("导入整合包仅支持在本机操作"), "点灰掉的捷径应弹出原因");
     t.eq(await lan.evaluate(() => location.hash), "#/new", "点灰掉的捷径不应跳转");
 
+    // 移开鼠标并关闭第一次提示。换页期间还会有滚动、焦点和指针事件，都会收起提示。
+    await lan.mouse.move(0, 0);
+    await lan.keyboard.press("Escape");
+    await lan.waitForSelector(".k-tip.is-on", { state: "hidden" });
     await lan.evaluate(() => { location.hash = "#/import/modpack"; });
-    await lan.waitForSelector('.imp-dz[aria-disabled="true"]');
-    await lan.setInputFiles('input[type="file"]', { name: "lan-pack.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK\x03\x04lan") });
+    await lan.waitForSelector('#pages > .pg:not([inert]) .imp-dz[aria-disabled="true"]');
+    await waitForMotion(lan, "#pages > .pg");
+    await lan.setInputFiles('#pages > .pg:not([inert]) input[aria-label="选择整合包文件"]', { name: "lan-pack.mrpack", mimeType: "application/zip", buffer: Buffer.from("PK\x03\x04lan") });
     await lan.waitForSelector(".k-tip.is-on");
     t.ok((await lan.textContent(".k-tip")).includes("导入整合包仅支持在本机操作"), "局域网选了文件应就地说原因");
     t.eq(uploads, [], "局域网上不应发出整合包上传请求");

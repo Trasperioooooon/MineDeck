@@ -211,7 +211,7 @@ module.exports = {
     // 2) (b) 用户取消：中性已取消态（.is-cx、非红），底栏给「重新核对地图」与「返回换地图」
     await t.state({
       stage4: { active: true },
-      world: { reset: true, quick: false },
+      world: { reset: true, quick: false, holdCopy: true },
     });
     await page.evaluate(h => { location.hash = h; }, instUrl("机械动力整合包", "world/backups"));
     await page.waitForSelector(".wd-bk");
@@ -229,8 +229,13 @@ module.exports = {
 
     await page.waitForSelector('.wd-foot [data-wd-act="cancel"]');
     await page.click('.wd-foot [data-wd-act="cancel"]');
-    await page.waitForSelector("#dialogs .k-dlg");
-    await page.click('#dialogs [data-key="ok"]');
+    await page.waitForSelector('#dialogs [data-key="ok"]:has-text("取消换地图")');
+    // 确认时已经过第二次轮询，复现原来收下取消后在第三次轮询跳到停服的时序。
+    const [id] = Object.keys(t.mock.state.world.tasks);
+    await t.until(() => t.mock.state.world.tasks[id]?.q >= 2, "确认取消前已查询两次进度");
+    await page.click('#dialogs [data-key="ok"]:has-text("取消换地图")');
+    await t.until(() => t.mock.state.world.tasks[id]?.cancelled, "仿真后端已接受取消");
+    t.eq(t.mock.state.world.cancels, [id], "只取消当前任务一次");
     await t.until(async () => (await page.locator(".wd-msg.is-cx").count()) === 1, "取消后进入中性已取消态（二.2 b）", 6000);
     t.eq(await page.locator(".wd-msg.is-err").count(), 0, "取消不应显示红色失败");
     t.ok((await page.textContent(".wd-msg.is-cx")).includes("已取消换地图"), "中性提示写明已取消");

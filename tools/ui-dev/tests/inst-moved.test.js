@@ -1481,7 +1481,7 @@ module.exports = {
 
   "音乐共享：局域网不列音源不给开始但能停播；选第二音源发对应 pid、整机确认默认取消且记住、非法输入拦下与音量即时保存": async t => {
     await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, inst: { [PACK]: { bridge: "main" } } } });
-    const page = await t.open(instUrl(PACK, "ext/music"));
+    const page = await t.open(instUrl(PACK, "ext/music"), { setup: ctx => ctx.clock.install() });
     await page.waitForSelector('.ex-src[data-pid="5120"]');
     const starts = watchReqs(page, (r, p) => r.method() === "POST" && p.endsWith("/music/start"));
     const srcReqs = watchReqs(page, (r, p) => r.method() === "GET" && p === "/api/music/sources");
@@ -1492,7 +1492,12 @@ module.exports = {
     await page.waitForSelector(".ex-live");
     t.eq(starts[0].body, { mode: "process", pid: 5120, exe: "QQMusic.exe" }, "按所选第 2 个程序发 pid 和 exe");
     const srcCountAtLive = srcReqs.length;
-    await page.waitForTimeout(2300);
+    const [poll] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).pathname.endsWith("/music")),
+      page.clock.fastForward(2300),
+    ]);
+    await poll.finished();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     t.eq(srcReqs.length, srcCountAtLive, "广播中轮询不再请求 /api/music/sources");
 
     // 2) 局域网打开：能看到正在广播并停止，停止后不列音源、不给开始

@@ -586,11 +586,13 @@ module.exports = {
     await page.locator(".as-fl .as-fcx").first().click();
     await t.state({ stage6: { vision: true } });
     await closeDrawer(t, page);
-    await openDrawer(t);
+    // 抽屉先显示，再同步模型能力，最后拉会话列表。等能力更新后再上传。
+    await Promise.all([page.waitForResponse("**/api/assistant/sessions"), openDrawer(t)]);
 
     const gzBuf = zlib.gzipSync(Buffer.from("[21:00:00 INFO]: Booting at C:\\Users\\alice\\mc on 192.168.1.23\n", "utf8"));
 
     await imgInput.setInputFiles({ name: "err-shot.png", mimeType: "image/png", buffer: PNG_1X1 });
+    await page.waitForSelector(".as-fl .as-fc.is-img img");
     await fileInput.setInputFiles([
       { name: "crash.log", mimeType: "text/plain", buffer: Buffer.from("Path: C:\\Users\\bob\\server\nIP: 192.168.1.99\n", "utf8") },
       { name: "2026-11-30-1.log.gz", mimeType: "application/gzip", buffer: gzBuf },
@@ -599,6 +601,7 @@ module.exports = {
 
     await t.until(async () => (await page.locator(".as-fl .as-fc").count()) === 4, "待发区应出现 4 张附件卡片");
     t.eq(await page.locator(".as-fl .as-fc.is-bad").count(), 1, "mods.zip 应标红为无法发送");
+    t.ok((await page.locator(".as-fl .as-fc.is-bad").textContent()).includes("mods.zip"), "被拦的是 mods.zip");
     t.eq(await page.locator(".as-snd").getAttribute("aria-disabled"), "true", "有坏附件时发送键应被 hold");
 
     // 移除坏附件后发送（允许空文本纯附件或带一句话）
@@ -620,6 +623,7 @@ module.exports = {
     await t.until(() => page.locator("#dialogs .as-pre").isHidden(), "发送内容弹窗应关闭");
 
     // 3. 发送前 token 估算超今日剩余额度时告警并拦截发送
+    await page.waitForSelector(".as-snd:not(.is-stop)");
     await t.state({
       ai: {
         ...AI_ON,
@@ -627,9 +631,8 @@ module.exports = {
         today: { assistant: { requests: 12, tokens: 123456 } },
       },
     });
-    await page.click('.as-hd button[aria-label="关闭 AI 助手"]');
-    await t.until(() => page.locator(".as-dw").isHidden(), "关闭抽屉刷新额度");
-    await openDrawer(t);
+    await closeDrawer(t, page);
+    await Promise.all([page.waitForResponse("**/api/assistant/sessions"), openDrawer(t)]);
     await page.fill(".as-ta", "查".repeat(1200));
     await t.until(async () => (await page.locator(".as-stl").textContent() || "").includes("超出今日剩余"), "超出剩余额度时应显示预估提醒行");
     t.eq(await page.locator(".as-snd").getAttribute("aria-disabled"), "true", "超额时发送键应被 hold");
@@ -656,10 +659,15 @@ module.exports = {
     await page.click('.as-hd button[aria-label="新会话"]');
     await page.click('#menus .k-menu .k-menu-it:has-text("通用问答")');
     await t.until(() => t.mock.state.asst.sessions.length === 2, "应建好 S2");
+    // 后端建好会话到页面切换之间有一段间隔，旧会话的输入框、撤回键此时都还在。
+    const s2 = t.mock.state.asst.sessions.find(s => s.id !== s1Id);
+    await t.until(() => s2.subs.size > 0, "S2 事件流已连接");
+    await page.waitForSelector(".as-u.is-wd", { state: "detached" });
     await page.fill(".as-ta", "模拟报错 只要文字");
     await page.keyboard.press("Enter");
-    await t.until(() => page.locator(".as-u.is-wd").isVisible(), "S2 首轮失败应撤回");
-    await page.click('.as-u.is-wd button:has-text("放回输入框")');
+    const withdrawn = page.locator('.as-u.is-wd:has-text("模拟报错 只要文字")');
+    await t.until(() => withdrawn.isVisible(), "S2 首轮失败应撤回");
+    await withdrawn.getByRole("button", { name: "放回输入框" }).click();
     t.eq(await page.locator(".as-ta").inputValue(), "模拟报错 只要文字", "S2 放回输入框应恢复原提问");
     await page.waitForTimeout(80);
     t.eq(await page.locator(".as-fl .as-fc").count(), 0, "S2 不应拿到 S1 的附件");
@@ -1020,10 +1028,11 @@ module.exports = {
 
   "确认框里的提案过期时换成下一件，对话里写明结果": async t => {
     await t.state({ ai: AI_ON });
-    const page = await t.open("#/");
+    const page = await t.open("#/", { setup: ctx => ctx.clock.install() });
     await openDrawer(t);
-    const soon = new Date(Date.now() + 2000).toISOString();
-    const later = new Date(Date.now() + 300e3).toISOString();
+    const now = await page.evaluate(() => Date.now());
+    const soon = new Date(now + 10000).toISOString();
+    const later = new Date(now + 300e3).toISOString();
     await pushSession(t, { waiting: true, items: [
       { id: "i1", kind: "assistant", t: new Date(Date.now() - 2000).toISOString(), tools: [{
         id: "c1", name: "instance_props_set", status: "pending", level: "W",
@@ -1040,13 +1049,14 @@ module.exports = {
     // 剩一分钟以内才显示倒计时
     await t.until(() => dock.locator(".as-exp").isVisible(), "剩一分钟以内应显示倒计时");
     // 到点以后后端不会主动推结局：确认框换成下一件，且对话里立刻画成「已过期」
+    await page.clock.fastForward(11000);
     await t.until(async () => ((await page.locator(".as-dock .as-dk").first().textContent()) || "").includes("后面才过期的提案"),
       "过期后应换成下一件", 8000);
     await t.until(() => page.locator(".as-oc.expired").isVisible(), "后端不推结局时对话里也应立刻出现已过期行");
     t.ok(((await page.locator(".as-oc.expired").textContent()) || "").includes("已过期"), "结局行应写「已过期」");
 
     // 只有这一件且自己过期（没有别的等着处理的）：回输入框、不写「作废」、给出「待确认的操作已过期」和「继续回复」
-    const onlySoon = new Date(Date.now() + 1800).toISOString();
+    const onlySoon = await page.evaluate(() => new Date(Date.now() + 10000).toISOString());
     await pushSession(t, { waiting: true, items: [
       { id: "i3", kind: "assistant", t: new Date(Date.now() - 1000).toISOString(), tools: [{
         id: "c3", name: "instance_props_set", status: "pending", level: "W",
@@ -1055,13 +1065,17 @@ module.exports = {
       }] },
     ] });
     await waitDock(t, page, "单独过期的提案");
+    await page.clock.fastForward(11000);
     await waitComposer(t, page);
     await t.until(() => page.locator('.as-oc.expired:has-text("单独过期的提案")').isVisible(), "过期后对话里应画出已过期行");
     await t.until(async () => ((await page.locator(".as-stl").textContent()) || "").includes("待确认的操作已过期"), "输入框上方应写待确认的操作已过期");
     t.ok(!((await page.locator(".as-stl").textContent()) || "").includes("直接发新消息会让未确认的卡片作废"), "没有别的等着处理时不应写卡片作废提示");
     const contBtn = page.locator('.as-stl button:has-text("继续回复")');
     t.ok(await contBtn.isVisible(), "应带继续回复按钮");
-    await contBtn.click();
+    // continue 还会在仿真后端判一次到期，同步时钟，保留两端各自的检查。
+    await t.state({ asst: { proposalNow: await page.evaluate(() => Date.now()) } });
+    const [response] = await Promise.all([page.waitForResponse("**/continue"), contBtn.click()]);
+    t.eq(response.status(), 200, "后端也应判定全部过期，允许继续回复");
     await t.until(() => page.locator('.as-md:has-text("接着说")').isVisible(), "点继续回复应走 continue 接口接着回复", 8000);
   },
 
@@ -1464,20 +1478,23 @@ module.exports = {
 
   "确认框：执行得比有效期还久，不当成过期": async t => {
     await t.state({ ai: AI_ON, asst: { reset: true } });
-    const page = await t.open("#/");
+    const page = await t.open("#/", { setup: ctx => ctx.clock.install() });
     await openDrawer(t);
     await t.until(() => page.locator(".as-ta").isVisible(), "输入框应就绪");
-    let release;
-    await page.route("**/confirm", async route => { await new Promise(r => { release = r; }); await route.fulfill({ json: { ok: true, data: {} } }); });
+    let confirm;
+    await page.route("**/confirm", route => { confirm = route; });
+    const expires = await page.evaluate(() => new Date(Date.now() + 10000).toISOString());
     await pushSession(t, { waiting: true, items: [{ id: "i1", kind: "assistant", tools: [{ id: "c1", name: "instance_backup_create", title: "创建备份", level: "W", status: "pending", args: {},
-      proposal: { id: "p-long", op: "instance.backup.create", title: "创建备份", level: "W", args: {}, expires: new Date(Date.now() + 1500).toISOString() } }] }] });
+      proposal: { id: "p-long", op: "instance.backup.create", title: "创建备份", level: "W", args: {}, expires } }] }] });
     await waitDock(t, page, "创建备份");
+    await page.waitForSelector(".as-dk .as-exp");
     await page.click('.as-dk button:has-text("确认执行")');
-    await t.until(() => !!release, "应发出确认");
-    await page.waitForTimeout(2700); // 过了有效期，再等一次每秒的检查
+    await t.until(() => !!confirm, "应发出确认");
+    await page.clock.fastForward(11000);
+    await page.waitForSelector(".as-dk .as-exp", { state: "hidden" });
     t.ok(await page.locator('.as-dk button:has-text("正在执行…")').isVisible(), "还在执行，确认框应留着");
     t.eq(await page.locator('.as-tr:has-text("已过期")').count(), 0, "对话里不该写已过期");
-    release();
+    await confirm.fulfill({ json: { ok: true, data: {} } });
   },
 
   "清空全部、删掉最后一条以后点返回对话：接上新会话，能直接发送": async t => {
@@ -1595,20 +1612,21 @@ module.exports = {
     await page.click('.as-hd button[aria-label="新会话"]');
     await page.click('#menus .k-menu .k-menu-it:has-text("生存服 · 朋友")');
     await t.until(() => t.mock.state.asst.sessions.length === 2, "S2 就绪");
-    const s2Id = t.mock.state.asst.sessions.find(s => s.id !== s1Id).id;
+    const s2 = t.mock.state.asst.sessions.find(s => s.id !== s1Id);
+    const s2Id = s2.id;
+    await t.until(() => s2.subs.size > 0, "S2 事件流已连接");
+    await page.waitForSelector('.as-ch-srv .as-ch-n:has-text("生存服 · 朋友")');
 
     // 1. doSend 途中切到 S1 并写草稿、挂附件：S2 发送成功后不清空 S1
-    let releaseSend;
-    await page.route(`**/api/assistant/sessions/${s2Id}/messages`, async route => {
-      await new Promise(r => { releaseSend = r; });
-      await route.continue();
-    });
+    const sendURL = `**/api/assistant/sessions/${s2Id}/messages`;
+    let send;
+    await page.route(sendURL, route => { send = route; });
     const fileInput = page.locator('#assistant-root input[type="file"]').nth(1);
     await fileInput.setInputFiles({ name: "s2.txt", mimeType: "text/plain", buffer: Buffer.from("s2", "utf8") });
     await t.until(async () => (await page.locator(".as-fl .as-fc").count()) === 1, "S2 挂上附件");
     await page.fill(".as-ta", "发给 S2");
     await page.click(".as-snd");
-    await t.until(() => !!releaseSend, "S2 发送请求已发出");
+    await t.until(() => !!send, "S2 发送请求已发出");
 
     await page.click('.as-hd button[aria-label="会话记录"]');
     await page.click(`.as-sr[data-sid="${s1Id}"]`);
@@ -1616,23 +1634,33 @@ module.exports = {
     await page.fill(".as-ta", "S1 的草稿");
     await fileInput.setInputFiles({ name: "s1.txt", mimeType: "text/plain", buffer: Buffer.from("s1", "utf8") });
     await t.until(async () => (await page.locator('.as-fl .as-fc:has-text("s1.txt")').count()) === 1, "S1 挂上附件");
-    releaseSend();
-    await page.waitForTimeout(200);
+    const [sent] = await Promise.all([page.waitForResponse(sendURL), send.continue()]);
+    t.ok(sent.ok(), "S2 发送成功");
+    await sent.finished();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     t.eq(await page.inputValue(".as-ta"), "S1 的草稿", "S2 发送完成不能清掉 S1 的草稿");
     t.eq(await page.locator('.as-fl .as-fc:has-text("s1.txt")').count(), 1, "S2 发送完成不能清掉 S1 的附件");
 
     // 2. addFiles 处理途中切走：处理完的附件丢掉，不落到新会话里
     await page.evaluate(() => {
       const orig = File.prototype.text;
-      File.prototype.text = function () {
-        return new Promise(r => setTimeout(() => r(orig.call(this)), 250));
+      File.prototype.text = async function () {
+        File.prototype.text = orig;
+        const text = await orig.call(this);
+        await new Promise(resolve => { window.__finishRead = resolve; });
+        return text;
       };
     });
     await fileInput.setInputFiles({ name: "slow.txt", mimeType: "text/plain", buffer: Buffer.from("slow", "utf8") });
+    await page.waitForFunction(() => !!window.__finishRead);
     await page.click('.as-hd button[aria-label="会话记录"]');
     await page.click(`.as-sr[data-sid="${s2Id}"]`);
     await t.until(async () => ((await page.locator(".as-ch-srv .as-ch-n").textContent()) || "").includes("生存服 · 朋友"), "切到 S2");
-    await page.waitForTimeout(350);
+    await page.evaluate(() => {
+      window.__finishRead();
+      delete window.__finishRead;
+      return new Promise(requestAnimationFrame);
+    });
     t.eq(await page.locator('.as-fl .as-fc:has-text("slow.txt")').count(), 0, "处理途中切走后慢附件应丢掉");
 
     // 3. 删除当前会话清掉待发附件

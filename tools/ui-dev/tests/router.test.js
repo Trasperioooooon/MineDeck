@@ -175,8 +175,14 @@ module.exports = {
     t.eq([a.styled, a.shell], ["1", "外壳"], "样式表和 ctx.shell");
     await t.until(async () => (await pageA(page)).polls >= 3, "轮询在跑");
 
-    // 离开前夕挂一个 120ms 定时器，避免前面的等待就超过定时器
-    await page.evaluate(() => { window.T.pages.a.armTimer(120); });
+    // 等到真实点击的捕获阶段再计时。Playwright 等待链接可点击时，页面还没开始离开。
+    // 同时挂一个不受生命周期管理的定时器，作为 120ms 已经过去的对照。
+    await page.evaluate(() => {
+      document.querySelector("#to-b").addEventListener("click", () => {
+        window.T.pages.a.armTimer(120);
+        setTimeout(() => { window.T.controlFired = true; }, 120);
+      }, { capture: true, once: true });
+    });
     await page.click("#to-b");
     await page.waitForFunction(() => window.T.pages.b && document.querySelectorAll("#pages > .pg").length === 1);
     a = await pageA(page);
@@ -185,7 +191,7 @@ module.exports = {
     const polls = a.polls;
     await page.evaluate(() => dispatchEvent(new Event("fx-ping")));
     // 等 B 的轮询跑过几轮（已超过 A 的 120ms 定时器），避免死等
-    await t.until(() => page.evaluate(() => window.T.pages.b.polls >= 6), "B 跑了多轮（已过 A 的 120ms 定时）");
+    await t.until(() => page.evaluate(() => window.T.controlFired && window.T.pages.b.polls >= 6), "对照定时器已触发，B 的轮询已跑多轮");
     a = await pageA(page);
     t.eq([a.polls, a.timer, a.pings], [polls, false, 0], "A 的轮询停了、定时器没响、外面的事件没再进来");
     t.ok(failed.includes("GET /api/instances"), "读的请求应连网络一起断掉：" + JSON.stringify(failed));
