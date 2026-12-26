@@ -215,7 +215,6 @@ class Snowbank {
     this.unsettled += dt;
     if (this.unsettled < 1) return;
     for (let i = 0; i < this.n; i++) {
-      if (this.wait[i] || this.tunnels.has(i)) continue;
       const extra = this.level(i) - this.ridge(i, hours) * this.rows * settledShare;
       if (extra > 0) this.transfer(i, -extra * this.unsettled / settleTime);
     }
@@ -628,6 +627,7 @@ class Snowbank {
     for (let i = 0; i < n; i++) {
       if (!this.wait[i] && !this.tunnels.has(i)) this.slideInto(i, dt, gust);
     }
+    this.compact(dt, weather.time / 3600);
   }
 
   paint(ctx, ink, light) {
@@ -914,7 +914,7 @@ function fitCanvas(ctx, box) {
   ctx.setTransform(box.scale, 0, 0, box.scale, box.x, box.y);
 }
 
-export function createSnowField({ groundCanvas, airCanvas, initial, flat, density, lull, settle }) {
+export function createSnowField({ groundCanvas, airCanvas, initial, flat, density, lull }) {
   const ground = groundCanvas.getContext("2d"), air = airCanvas.getContext("2d");
   const weather = new Weather(lull), bank = new Snowbank(), ledges = new Ledges(initial);
   const damage = new Damage();
@@ -1007,7 +1007,6 @@ export function createSnowField({ groundCanvas, airCanvas, initial, flat, densit
   function step(dt) {
     weather.step(dt);
     bank.step(dt, weather, emit);
-    if (settle) bank.compact(dt, weather.time / 3600);
     const carved = bank.carve(pointer);
     if (weather.amount > 0) {
       for (const p of flakes) {

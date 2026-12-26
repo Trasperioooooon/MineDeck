@@ -60,6 +60,40 @@ async function frozen(page) {
   return page.evaluate(() => f.saved === f.shot());
 }
 
+// 拨快时钟直接跑绘制代码，几十分钟的雪几秒钟下完。画布是假的，只记最后一帧积雪的点。随机数固定，每次结果一样。
+// 返回从左到右每一列积雪的高度，单位为像素。
+const fastForward = (page, minutes, options) => page.evaluate(async ([minutes, options]) => {
+  const { createSnowField } = await import("/js/lib/snow-field.js");
+  const width = 640, height = 400, tops = new Map();
+  let tick, now = 0, seed = 7, last = false;
+  const canvas = arc => {
+    const c = { width: 0, height: 0 }, ctx = { canvas: c, arc, getTransform: () => ({ a: 1, e: 0, f: 0 }) };
+    for (const name of ["save", "restore", "beginPath", "rect", "clip", "moveTo", "fill", "fillRect", "clearRect", "setTransform", "resetTransform"]) ctx[name] = () => {};
+    c.getContext = () => ctx;
+    return c;
+  };
+  const { random } = Math, raf = window.requestAnimationFrame;
+  Math.random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+  window.requestAnimationFrame = cb => { tick = cb; return 1; };
+  try {
+    const update = createSnowField({ initial: 0.88, flat: false, density: 1, ...options, airCanvas: canvas(() => {}),
+      groundCanvas: canvas((x, y) => { if (last) tops.set(Math.round(x), Math.max(tops.get(Math.round(x)) || 0, height - y)); }) });
+    const box = { width, height, scale: 1, x: 0, y: 0 }, palette = { light: false, ink: "#fff" };
+    const run = frames => { for (let i = 0; i < frames; i++) tick(now += 50.001); };
+    update({ still: false, view: { width, height, ground: box, air: box }, boxes: [], palette, reset: true, moves: [] });
+    run(2);
+    run(minutes * 60 * 20);
+    last = true;
+    update({ still: false, palette, moves: [] }); // 换一次颜色，整片重画
+    run(1);
+    update(null);
+  } finally {
+    Math.random = random;
+    window.requestAnimationFrame = raf;
+  }
+  return [...tops].sort((a, b) => a[0] - b[0]).map(([, h]) => Math.round(h));
+}, [minutes, options]);
+
 module.exports = {
   "只导入不装载。首页没有自动请求模块，导入不改变页面或启动动画": async t => {
     const page = await open(t);
@@ -213,6 +247,14 @@ module.exports = {
     await page.waitForFunction(() => !f.grain(42) && f.grain(75));
     await page.mouse.move(pos.x + 100, pos.y);
     await page.waitForFunction(() => f.grain(42));
+  },
+
+  "一直开着也留得住雪丘。从积满开始，四十分钟后沉下去一截，高低起伏还在": async t => {
+    const page = await open(t);
+    const full = 400 * 0.31, heights = await fastForward(page, 40, { initial: 1, flat: true });
+    const average = heights.reduce((sum, h) => sum + h, 0) / heights.length, relief = Math.max(...heights) - Math.min(...heights);
+    t.ok(average < full * 0.75, `应当沉下去：平均 ${Math.round(average)} 像素，积满是 ${full}`);
+    t.ok(average > full * 0.3 && relief > full * 0.25, `雪丘应当还在：平均 ${Math.round(average)} 像素，高低相差 ${relief} 像素`);
   },
 
   "没有离屏画布时沿用同一套动效，跟随元素动画，隐藏容器可重新显示": async t => {
