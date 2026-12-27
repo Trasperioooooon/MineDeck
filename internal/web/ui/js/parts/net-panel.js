@@ -4,7 +4,7 @@
 import { api as rawApi, isLeft } from "../core/api.js";
 import { appInfo } from "../core/data.js";
 import { h } from "../core/dom.js";
-import { env, linuxFirewall, localOnly } from "../core/env.js";
+import { env, linuxFirewall, localOnly, words } from "../core/env.js";
 import { openURL } from "../core/host.js";
 import { hostPort, isHeadless, publicHostInfo } from "../core/public-host.js";
 import * as router from "../core/router.js";
@@ -872,8 +872,7 @@ export function createNetPanel(opts = {}) {
     const saveSw = createSwitch({
       label: "记住密钥",
       checked: st.rememberKey,
-      // 密钥保存的说法（作者 12-16 定）：Linux 上用数据目录里的 secret.key 加密，不说 Windows
-      tip: (env.isLinux ? "加密保存，换机器或 secret.key 丢失后需要重填；" : "使用 Windows 加密保存在本机，") + "后续配置其他服务器时无需重复粘贴；可在「设置 → 内网穿透」中更换或删除。\n若关闭此项，当前隧道仍可正常使用（凭据随隧道单独保存），密钥只保留到 MineDeck 退出，重启后新建隧道时需重新输入。",
+      tip: words().tunnelKey + "后续配置其他服务器时无需重复粘贴；可在「设置 → 内网穿透」中更换或删除。\n若关闭此项，当前隧道仍可正常使用（凭据随隧道单独保存），密钥只保留到 MineDeck 退出，重启后新建隧道时需重新输入。",
       onChange: on => { st.rememberKey = on; },
     });
 

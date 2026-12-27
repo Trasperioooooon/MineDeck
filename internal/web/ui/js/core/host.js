@@ -197,6 +197,16 @@ export function onOpenURLFailed(fn) {
   if (isWindow) window.__mdOpenURLFailed = e => openFailed(e);
 }
 
+let downloadDone = () => {};
+/**
+ * Mac 窗口：WebKit 没有自带的下载条，一次下载存好或没存成时由宿主调 window.__mdDownloadDone({ folder, error })。
+ * folder 是存到的文件夹的显示名；error 不为空表示没存成。选了取消的不报。main.js 交进来，弹提示。
+ */
+export function onDownloadDone(fn) {
+  downloadDone = fn;
+  if (macFrame) window.__mdDownloadDone = r => downloadDone(r || {});
+}
+
 // 交给宿主的是浏览器整理过的绝对地址；不是别的网站的 http / https 地址时给空串
 const externalURL = href => {
   let u;

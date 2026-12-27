@@ -61,7 +61,7 @@ function resolveSub(secId, raw) {
 const secPath = (sec, sub = "") => "/settings/" + sec + (sub ? "/" + encodeURIComponent(sub) : "");
 
 function hasUpdateDot(info) {
-  if (!info || typeof info !== "object") return false;
+  if (env.isMac || !info || typeof info !== "object") return false; // Mac 版不在程序里更新
   return !!(info.startupUpdate && info.startupUpdate.tag);
 }
 

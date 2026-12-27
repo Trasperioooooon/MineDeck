@@ -2,7 +2,7 @@
 // 对齐 Go 端 internal/inst/install.go（slugify 与 Mohist / Banner 非 ASCII 路径拒绝）与 inst.go（validateName）。
 
 import { h } from "../../core/dom.js";
-import { env, localOnly } from "../../core/env.js";
+import { env, localOnly, words } from "../../core/env.js";
 import { setTip } from "../../kit/tip.js";
 
 const NON_ASCII_RE = /[^\x00-\x7f]/;
@@ -76,8 +76,7 @@ export function renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, opts = {}) {
     } else {
       pathTxtEl.replaceChildren(h("span", { class: "s3-path-tl", text: clean }));
     }
-    // 启动脚本同后端 inst.runScriptName：Linux 上是 run.sh，备份为 run.before-minedeck.sh
-    const [run, bak] = env.isLinux ? ["run.sh", "run.before-minedeck.sh"] : ["run.bat", "run.before-minedeck.bat"];
+    const { run, runBackup: bak } = words();
     const tip = `在原位置接管：文件保留在原路径，接管不会移动文件。MineDeck 仅在此写入 instance.json 与启动脚本 ${run}（原 ${run} 会备份为 ${bak}；Forge / NeoForge 还会更新并备份 user_jvm_args.txt），其余文件保持不变；接管失败时恢复原样`;
     if (pathBtnEl) setTip(pathBtnEl, tip);
     if (pathNoteEl) {

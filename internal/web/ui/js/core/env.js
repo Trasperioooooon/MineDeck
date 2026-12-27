@@ -11,6 +11,7 @@ import { isEmbed, isWindow, macFrame } from "./host.js";
  *   env.isLocal   是不是本机：以 GET /api/app 的 local 为准；还没取到时，窗口版算本机，浏览器里先不算
  *   env.isLinux   MineDeck 跑在 Linux 上（GET /api/app 的 platform，同后端 runtime.GOOS）：启动脚本是 run.sh、路径举例放在数据目录下这类说法看它；
  *                 还没取到时算 false（照 Windows 的说法）
+ *   env.isMac     MineDeck 跑在 Mac 上：窗口版看宿主同步给的标记，第一帧就有；浏览器里看 GET /api/app 的 platform，没取到时算 false
  *   env.isNarrow  正用窄屏排法（浏览器里宽度小于 1024，见 shell/scale.js；窗口版和嵌入模式恒为 false）。会随窗口大小变：
  *                 只在用到的那一刻读，别存起来；要跟着变的，挂 window 的 resize（scale.js 的监听最早装，轮到页面时已经更新过了）
  */
@@ -33,6 +34,57 @@ export function cloudEligible() {
   return !!info && env.isWindow && env.isLocal && !env.isLinux && !env.isMac &&
     !info.headless && (!info.platform || info.platform === "windows");
 }
+
+// 因系统而异的说法集中在这里，Mac 的一份照 docs/计划/2026-12-27-Mac平台说法-对照表.md。Linux 和 Mac 没有另写的，照 Windows。
+const WIN_WORDS = {
+  brand: "Windows 本地 Minecraft 开服工具",
+  run: "run.bat",
+  runBackup: "run.before-minedeck.bat",
+  runTip: "手动启动可双击该文件夹中的 run.bat，其参数与本页配置同步",
+  exportDir: "D:\\Exports",
+  mapDir: "D:\\Maps\\SkyCity",
+  link: "链接请在资源管理器里处理",
+  sameName: "Windows 不区分大小写，只差大小写的两个名称是同一个文件",
+  maskUser: "替换 Windows 用户名",
+  pathUser: "路径中的 Windows 用户名",
+  aiKey: "加密存储于本机，更换电脑或 Windows 用户后需重新填写",
+  tunnelKey: "使用 Windows 加密保存在本机，",
+  frpcGone: "若文件无故消失，多为安全软件误拦截。在「设置 → 存储位置」加入 Windows 安全中心排除项后重新启动隧道，会自动重新下载。",
+};
+const LINUX_WORDS = {
+  ...WIN_WORDS,
+  run: "run.sh", // 同后端 inst.runScriptName，写出来就带执行权限
+  runBackup: "run.before-minedeck.sh",
+  runTip: "手动启动可在该文件夹中运行 ./run.sh，参数与本页配置同步",
+  exportDir: "/var/lib/minedeck/exports", // 服务只能写数据目录，例子都放在它下面
+  mapDir: "/var/lib/minedeck/imports/SkyCity",
+  aiKey: "加密保存，换机器或 secret.key 丢失后需要重填", // 用数据目录里的 secret.key 加密（作者 12-16 定）
+  tunnelKey: "加密保存，换机器或 secret.key 丢失后需要重填；",
+  frpcGone: "若文件无故消失，重新启动隧道时会重新下载。", // 没有安全软件隔离文件这回事（同后端 tunnel.frpcBlockedHintFor）
+};
+const MAC_WORDS = {
+  ...WIN_WORDS,
+  brand: "Mac 本地 Minecraft 开服工具",
+  run: LINUX_WORDS.run,
+  runBackup: LINUX_WORDS.runBackup,
+  runTip: LINUX_WORDS.runTip,
+  exportDir: "/Volumes/Games/exports",
+  mapDir: "/Volumes/Games/SkyCity",
+  link: "链接请在访达里处理",
+  sameName: "Mac 默认不区分大小写，只差大小写的两个名称是同一个文件",
+  maskUser: "替换用户名",
+  pathUser: "路径中的用户名",
+  aiKey: "加密存储于本机，更换电脑或 macOS 用户后需重新填写",
+  tunnelKey: "使用系统钥匙串加密保存在本机，",
+  frpcGone: LINUX_WORDS.frpcGone,
+};
+
+/** MineDeck 所在系统的说法。平台要等程序信息，渲染时再取，不要在模块加载时存下来。 */
+export const words = () => (env.isLinux ? LINUX_WORDS : env.isMac ? MAC_WORDS : WIN_WORDS);
+
+/** 复制的快捷键。看的是正打开着界面的这台电脑，不是 MineDeck 所在的系统：从 Windows 电脑打开 Mac 上的 MineDeck，按的仍是 Ctrl+C。
+ *  Command 键的符号写成转义，不收进内嵌的字体子集：只在 Mac 上出现，由系统字体显示。 */
+export const copyKeys = () => (/^Mac/.test(navigator.platform) ? "\u2318C" : "Ctrl+C");
 
 const LOCAL_LINUX = "仅支持在经 SSH 转发打开的管理页里";
 const LOCAL_EMBED = "仅支持用 SSH 方式连接这台云服务器时";

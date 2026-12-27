@@ -5,7 +5,7 @@
 import { api, hasAuthMeta, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
-import { env, SHARED } from "../../core/env.js";
+import { env, SHARED, words } from "../../core/env.js";
 import * as host from "../../core/host.js";
 import { confirm } from "../../kit/confirm.js";
 import { createField } from "../../kit/field.js";
@@ -135,7 +135,7 @@ export function mount(ctx) {
   // =========================================================================
   // 左栏：品牌 + 三组设置 + 退出 MineDeck
   // =========================================================================
-  const brandTag = h("div", { class: "sab-tag", text: "Windows 本地 Minecraft 开服工具" });
+  const brandTag = h("div", { class: "sab-tag", text: words().brand });
   const brand = h("div", { class: "sab-brand" },
     h("img", { src: `${SHARED}img/logo-48.png`, alt: "", width: 48, height: 48, draggable: "false" }),
     h("div", null,
@@ -171,12 +171,18 @@ export function mount(ctx) {
     onChange: next => ctx.run(() => saveSimpleSwitch("checkUpdateOnStart", "silent", silentSw, next)),
   });
 
-  const grpUpdate = h("div", { class: "sab-grp", role: "group", "aria-label": "版本与更新" },
-    h("div", { class: "sab-gt", text: "版本与更新" }),
-    upCard,
-    h("div", { class: "sab-f" }, h("div", { class: "sab-lb" }, chLblSpan), chSeg.el),
-    h("div", { class: "sab-sws" }, h("div", { class: "sab-sw-row", "data-sab-sw": "checkUpdateOnStart" }, silentSw.el)),
-  );
+  const upTitle = h("div", { class: "sab-gt" });
+  const chField = h("div", { class: "sab-f" }, h("div", { class: "sab-lb" }, chLblSpan), chSeg.el);
+  const silentRow = h("div", { class: "sab-sws" }, h("div", { class: "sab-sw-row", "data-sab-sw": "checkUpdateOnStart" }, silentSw.el));
+  const grpUpdate = h("div", { class: "sab-grp", role: "group" }, upTitle, upCard, chField, silentRow);
+  // Mac 版还不能在程序里更新，这一组只留版本号
+  const paintUpdateScope = () => {
+    const title = env.isMac ? "版本" : "版本与更新";
+    upTitle.textContent = title;
+    grpUpdate.setAttribute("aria-label", title);
+    for (const el of [upActEl, chField, silentRow]) el.hidden = env.isMac;
+  };
+  paintUpdateScope();
 
   // ---- 组 2：启动与托盘 ----
   const traySw = createSwitch({
@@ -897,7 +903,8 @@ export function mount(ctx) {
     st.version = info.version || "";
     brandTag.textContent = headless
       ? "无界面服务端 · Minecraft 开服工具"
-      : "Windows 本地 Minecraft 开服工具";
+      : words().brand;
+    paintUpdateScope();
     quitBtn.dataset.tip = headless
       ? "先保存存档并停止正在运行的服务器，随后退出后台服务"
       : "先保存存档并停止正在运行的服务器，随后退出程序";
@@ -919,7 +926,7 @@ export function mount(ctx) {
     const nextHook = cfg.webhookUrl || "";
     if (!hookDirty()) st.hookSaved = nextHook;
 
-    if (st.upPhase === "idle" && info.startupUpdate && info.startupUpdate.tag) {
+    if (!env.isMac && st.upPhase === "idle" && info.startupUpdate && info.startupUpdate.tag) {
       st.upPhase = "found";
       st.upTag = info.startupUpdate.tag;
       st.upPre = !!info.startupUpdate.prerelease;

@@ -3,6 +3,7 @@
 // 剪贴板写不进去时不变成勾，弹出「请手动复制」只读对话框并预选中完整原文。
 
 import { h } from "../core/dom.js";
+import { copyKeys } from "../core/env.js";
 import { icon } from "../lib/icons.js";
 import { openModal } from "./confirm.js";
 
@@ -38,7 +39,7 @@ export async function writeClipboard(text) {
   }
 }
 
-/** 剪贴板写不进去时的手动复制对话框：全文已选中，可按 Ctrl+C 复制；返回关掉时落定的 Promise。 */
+/** 剪贴板写不进去时的手动复制对话框：全文已选中，可按快捷键复制；返回关掉时落定的 Promise。 */
 export function showCopyFallback(text) {
   const value = String(text ?? "");
   const ta = h("textarea", {
@@ -51,7 +52,7 @@ export function showCopyFallback(text) {
 
   const { promise } = openModal({
     title: "请手动复制",
-    body: "剪贴板写不进去。下面是完整原文，已经选中：电脑上按 Ctrl+C 复制。",
+    body: `剪贴板写不进去。下面是完整原文，已经选中：电脑上按 ${copyKeys()} 复制。`,
     width: 440,
     extra: ta,
     buttons: [{ key: "close", label: "关闭", tone: "primary" }],

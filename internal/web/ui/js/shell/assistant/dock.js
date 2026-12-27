@@ -13,7 +13,7 @@
 
 import { api } from "../../core/api.js";
 import { h } from "../../core/dom.js";
-import { env } from "../../core/env.js";
+import { env, words } from "../../core/env.js";
 import { confirm, openModal } from "../../kit/confirm.js";
 import { setHold } from "../../kit/hold.js";
 import { attachVScroll } from "../../kit/scroll.js";
@@ -23,7 +23,7 @@ import { icon } from "../../lib/icons.js";
 import { fmtExpires, fmtSize } from "./attachments.js";
 import { executing, isDockPending, isExpiredProposal, renderKv } from "./render.js";
 
-const READ_TIP = "MineDeck 文件夹以外的文件，需经你允许后才会读取；MineDeck 文件夹里的服务器日志与配置无需询问。读取的内容发送前同样会替换 Windows 用户名、局域网 IP、API Key 与令牌。存放密钥与密码的文件始终不读取。";
+const readTip = () => `MineDeck 文件夹以外的文件，需经你允许后才会读取；MineDeck 文件夹里的服务器日志与配置无需询问。读取的内容发送前同样会${words().maskUser}、局域网 IP、API Key 与令牌。存放密钥与密码的文件始终不读取。`;
 const ALWAYS_TIP = "以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外），可在「设置 → AI → 用量与权限」改回";
 
 function baseNameOf(p) {
@@ -349,7 +349,7 @@ export function createDock(ctx) {
     const name = p.label || baseNameOf(p.path);
     const head = h("div", { class: "as-dk-hd" },
       h("span", { class: "as-dk-ic", html: icon("doc") }),
-      h("span", { class: "as-dk-title", text: p.title || "读取本机文件", "data-tip": READ_TIP }),
+      h("span", { class: "as-dk-title", text: p.title || "读取本机文件", "data-tip": readTip() }),
       h("span", { class: "as-tag is-neu", text: "只读" }),
       total > 1 ? h("small", { class: "as-dk-pos", text: `1 / ${total}` }) : null,
     );

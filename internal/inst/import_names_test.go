@@ -114,7 +114,13 @@ func TestModpackImportListsCaseConflictsAndSkipped(t *testing.T) {
 		t.Fatalf("%v\n%s", err, strings.Join(task.Snapshot().Log, "\n"))
 	}
 
+	if got := []string{caseSystemFor("windows"), caseSystemFor("darwin")}; got[0] != "Windows" || got[1] != "Mac" {
+		t.Errorf("只差大小写的说法提到的系统：%v", got)
+	}
 	w := warningOf(task, "import-case")
+	if w != nil && !strings.HasPrefix(w.Note, caseSystem+" 上文件名不分大小写") {
+		t.Errorf("说明应提到本机的系统：%q", w.Note)
+	}
 	if w == nil || w.Title != "3 组文件名只差大小写" {
 		t.Fatalf("只差大小写的应写进结果：%+v", w)
 	}

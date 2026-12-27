@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -77,7 +78,7 @@ func TestMacDownload(t *testing.T) {
 	}
 	var f macFiles
 	for _, success := range []bool{false, true} {
-		tmp, err := f.begin("one", dst)
+		tmp, err := f.begin("one", dst, "文稿")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,6 +102,51 @@ func TestMacDownload(t *testing.T) {
 		}
 	}
 }
+
+// 每次下载只告诉页面一个结果。选了取消的不提示，服务器报错的不当成文件存下来。
+func TestMacDownloadReport(t *testing.T) {
+	const call = "evalwindow.__mdDownloadDone && window.__mdDownloadDone("
+	for _, c := range []struct {
+		name  string
+		start bool
+		done  machost.Event
+		want  string
+	}{
+		{"存好", true, machost.Event{Success: true}, `{"folder":"文稿"}`},
+		{"中途断开", true, machost.Event{Error: "网络连接已中断"}, `{"error":"网络连接已中断","folder":"文稿"}`},
+		{"没有原因", true, machost.Event{}, `{"error":"下载中断","folder":"文稿"}`},
+		{"选了取消", false, machost.Event{Error: "已取消"}, ""},
+		{"服务器报错", false, machost.Event{Status: 404}, `{"error":"服务器返回 HTTP 404","folder":""}`},
+	} {
+		dir, shell := t.TempDir(), &fakeMacShell{}
+		w := newMacWindow(shell, uiURL(27333, ""), nil)
+		if c.start {
+			tmp, err := w.event(machost.Event{Kind: "destination", ID: "1", Path: filepath.Join(dir, "a.txt"), Folder: "文稿"})
+			if err != nil {
+				t.Fatal(c.name, err)
+			}
+			if err := os.WriteFile(tmp.(string), []byte("new"), 0o600); err != nil {
+				t.Fatal(c.name, err)
+			}
+		}
+		c.done.Kind, c.done.ID = "complete", "1"
+		_, _ = w.event(c.done)
+		_, _ = w.event(machost.Event{Kind: "complete", ID: "1", Error: "已取消"}) // WebKit 取消以后还会再报一次失败
+		var want []string
+		if c.want != "" {
+			want = []string{call + c.want + ")"}
+		}
+		if !slices.Equal(shell.calls, want) {
+			t.Errorf("%s：%q，应为 %q", c.name, shell.calls, want)
+		}
+	}
+	shell := &fakeMacShell{}
+	w := newMacWindow(shell, uiURL(27333, ""), nil)
+	if _, err := w.event(machost.Event{Kind: "destination", ID: "1", Path: filepath.Join(t.TempDir(), "没有这个文件夹", "a.txt")}); err == nil || len(shell.calls) != 1 || !strings.Contains(shell.calls[0], `"error":`) {
+		t.Errorf("位置写不进去时应提示：%v %q", err, shell.calls)
+	}
+}
+
 func TestMacDownloadName(t *testing.T) {
 	for _, raw := range []string{"..", "..//a:b", "\x01a/b", strings.Repeat("长", 100) + ".zip"} {
 		name := macFileName(raw)

@@ -2,7 +2,7 @@
 
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
-import { env, localOnly } from "../../core/env.js";
+import { env, localOnly, words } from "../../core/env.js";
 import { icon } from "../../lib/icons.js";
 
 export const LOCAL_ONLY = () => localOnly("AI 设置仅支持在本机修改（含 Key 和接口地址）");
@@ -24,7 +24,7 @@ export const MCP_HEAD_TIP = () => (env.isLinux
   ? "允许同一台服务器上的 AI 工具通过 MCP 接入 MineDeck：可直接查询服务器、日志与配置；涉及修改操作时将在 MineDeck 中弹出确认卡片，确认后执行。默认关闭，仅接受这台服务器上的连接。\n"
     + "发送至外部 AI 的内容会先脱敏：路径中的用户名与程序文件夹、局域网 IP、主机名及 API Key 均会被替换，玩家名保留。删除服务器与修改设置不会开放给外部 AI。访问令牌仅供这台服务器上的程序使用，请勿泄露。"
   : "允许本机其他 AI 工具（Claude Desktop、Cherry Studio、Cursor、VS Code）通过 MCP 接入 MineDeck：可直接查询服务器、日志与配置；涉及修改操作时将在 MineDeck 中弹出确认卡片，确认后执行。默认关闭，仅接受本机连接。\n"
-    + "发送至外部 AI 的内容会先脱敏：路径中的 Windows 用户名与程序文件夹、局域网 IP、计算机名及 API Key 均会被替换，玩家名保留。删除服务器与修改设置不会开放给外部 AI。访问令牌仅供本机程序使用，请勿泄露。");
+    + `发送至外部 AI 的内容会先脱敏：${words().pathUser}与程序文件夹、局域网 IP、计算机名及 API Key 均会被替换，玩家名保留。删除服务器与修改设置不会开放给外部 AI。访问令牌仅供本机程序使用，请勿泄露。`);
 
 // 读取本机其他文件（后端值为 ask / always / never）
 export const READ_OPTS = [
@@ -32,7 +32,7 @@ export const READ_OPTS = [
   { value: "always", label: "总是允许", tip: "AI 读取本机文件时不再询问；存放密钥与密码的文件（MineDeck 的密钥文件、.ssh、浏览器配置、密码库等）始终不读取" },
   { value: "never", label: "不允许", tip: "AI 不读取 MineDeck 文件夹以外的文件，需要时会在回答中说明" },
 ];
-export const READ_TIP = "AI 回答时需要读取 MineDeck 文件夹以外的文件（如客户端日志）时如何处理。MineDeck 文件夹里的服务器日志与配置不受此项限制；读取的内容发送前同样会替换 Windows 用户名、局域网 IP、API Key 与令牌。\n"
+export const readTip = () => `AI 回答时需要读取 MineDeck 文件夹以外的文件（如客户端日志）时如何处理。MineDeck 文件夹里的服务器日志与配置不受此项限制；读取的内容发送前同样会${words().maskUser}、局域网 IP、API Key 与令牌。\n`
   + "仅对在本机使用的 AI 助手生效：从手机等局域网设备使用时，以及外部 AI（MCP），均不能读取本机其他文件。";
 export const READ_ALWAYS_BODY = "以后 AI 读取本机文件不再询问（存放密钥与密码的文件除外）。可在此处改回「每次询问」。";
 

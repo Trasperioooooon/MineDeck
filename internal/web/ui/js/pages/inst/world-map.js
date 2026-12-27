@@ -6,7 +6,7 @@
 
 import { api as rawApi, isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
-import { env } from "../../core/env.js";
+import { env, words } from "../../core/env.js";
 import { busyWhile, spinWhile } from "../../kit/busy.js";
 import { confirm, openModal } from "../../kit/confirm.js";
 import { createCopyButton } from "../../kit/copy.js";
@@ -511,8 +511,7 @@ export function mount(ctx, shell) {
     const pathInp = h("input", {
       type: "text",
       value: pathInputVal,
-      // Linux 上的例子放在数据目录下（MineDeck 服务只能写数据目录）
-      placeholder: `或输入文件夹 / ZIP 路径，如 ${env.isLinux ? "/var/lib/minedeck/imports/SkyCity" : "D:\\Maps\\SkyCity"}`,
+      placeholder: `或输入文件夹 / ZIP 路径，如 ${words().mapDir}`,
       "aria-label": "地图文件夹或 ZIP 文件的路径",
       readonly: pathWhy ? true : undefined,
       tabindex: pathWhy ? "-1" : undefined,

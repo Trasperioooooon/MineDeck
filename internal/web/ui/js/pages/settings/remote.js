@@ -40,6 +40,7 @@ const tipRestart = headless => (headless
   ? "手机远程管理已开启，执行 sudo systemctl restart minedeck 后生效；重启后此处将显示扫码地址与二维码。"
   : "手机远程管理已开启，重启 MineDeck 后生效；重启后此处将显示扫码地址与二维码。");
 const TIP_FW = "若局域网设备仍无法访问，请以管理员身份在 CMD 中运行此命令，放行防火墙端口。";
+const FW_MAC = "macOS 询问是否允许传入连接时，请选择「允许」"; // Mac 的防火墙按程序放行，没有要运行的命令
 const TIP_FW_LINUX = "Linux 环境可通过防火墙命令或路由器端口转发说明检查连通性。";
 const TIP_CLI = "Linux 无界面版中，监听模式、TLS 证书与可信反向代理通过服务器命令行（minedeck setup / minedeck config）管理；修改后重启服务生效。";
 const TIP_RO_LOCKED = "已配置可信反向代理或公网模式，不能在网页中开关；请在服务器命令行执行 minedeck config 修改并执行 sudo systemctl restart minedeck 重启服务生效。";
@@ -142,6 +143,7 @@ export function mount(ctx) {
         ? `公网 HTTPS 模式请放行端口 ${st.port}/tcp：${linuxFirewall(st.port, "tcp")}；并确认反向代理或 TLS 证书路径有效。`
         : `${linuxFirewall(st.port, "tcp")}。`;
     }
+    if (env.isMac) return FW_MAC;
     return `netsh advfirewall firewall add rule name="MineDeck" dir=in action=allow protocol=TCP localport=${st.port}`;
   };
   const isSwitchLocked = () => st.headless
@@ -668,10 +670,11 @@ export function mount(ctx) {
     if (pwInput.placeholder !== pwPh()) pwInput.placeholder = pwPh();
     setTip(pwLblSpan, pwTip());
     pwBox.classList.toggle("is-dirty", !!st.draft);
-    fwLabelSpan.textContent = st.headless ? "放行端口说明" : "放行防火墙";
-    setTip(fwLabelSpan, st.headless ? TIP_FW_LINUX : TIP_FW);
-    fwBox.classList.toggle("is-txt", st.headless);
-    fwCopyBtn.hidden = st.headless;
+    const fwText = st.headless || env.isMac; // 框里是一句说明，不是要复制去运行的命令
+    fwLabelSpan.textContent = st.headless ? "放行端口说明" : env.isMac ? "防火墙" : "放行防火墙";
+    setTip(fwLabelSpan, st.headless ? TIP_FW_LINUX : env.isMac ? "" : TIP_FW);
+    fwBox.classList.toggle("is-txt", fwText);
+    fwCopyBtn.hidden = fwText;
     fwTextNode.nodeValue = fwCmd();
     paintHoldState();
     paintAuthPanels();
