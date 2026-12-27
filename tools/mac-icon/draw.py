@@ -1,18 +1,19 @@
-"""Mac 图标的草图：用现有的像素画画出几版应用图标和菜单栏图标，给 mac-icon.html 用。
-用法（仓库根目录）：python design-system/redesign/mac-icon.py <输出文件夹>。需要 Pillow。
-草图页里的应用图标不是这里直接写出的图，是把它们做成 .app 以后系统显示的样子，办法见草图说明。
+"""画 Mac 版的应用图标和菜单栏图标，写进 deploy/macos/。
+用法（仓库根目录）：python3 tools/mac-icon/draw.py。需要 Pillow 和 macOS 自带的 iconutil。
+定稿的样子和当时的其他方案见 docs/计划/2026-12-27-Mac图标-草图说明.md。
 
 应用图标的画布照系统的图标模板：1024 里一块 824 的圆角底板，四周留 100，投影画在留白里。
 底板在每个尺寸里都要恰好是画布的 824/1024（64 里是 51.5，不能凑成 52）：macOS 27.3 上实测，差一点点系统就当它
 不合规矩，另外套一块灰底。像素画逐尺寸重画，每格都是整数个像素，不拿大图缩小。"""
 import os
 import re
-import sys
+import subprocess
+import tempfile
 
 from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SIZES = (16, 32, 64, 128, 256, 512, 1024)
+OUT = os.path.join(ROOT, "deploy", "macos")
 
 # 系统的连续圆角（SwiftUI RoundedRectangle，.continuous，824 见方、圆角 185.4）导出的路径
 PLATE = ("M824 412.00L824 540.59C824 622.19 824 663 810.11 706.92C792.66 754.88 754.88 792.66 706.92 810.11C663 824 "
@@ -138,45 +139,6 @@ def cube(n):
         bar(3, 1, 8, 5, LED)
         bar(6, 1, 8, 5, AMBER)
         vents((3, 5, 7), 8)
-    elif n == 8:
-        px[2, 5] = rgb(LED)
-    return im
-
-
-def tile(cells):
-    """方案 B：整块底板就是一块「机柜草方块」的正面，cells 格见方（16 给大尺寸，13 给小尺寸）。"""
-    n = cells
-    im = Image.new("RGBA", (n, n), rgb(BODY_L))
-    px = im.load()
-    drip = {16: (4, 4, 5, 4, 3, 4, 4, 6, 5, 4, 4, 5, 4, 3, 4, 4), 13: (3, 4, 3, 3, 4, 5, 4, 3, 3, 4, 3, 4, 3)}[n]
-    for x in range(n):
-        for y in range(n):
-            if y < drip[x]:
-                px[x, y] = rgb(LEFT_G if y == drip[x] - 1 else GRASS)
-            elif y == n - 1:
-                px[x, y] = rgb(EDGE_L)
-            elif y == drip[x] or x == n - 1:   # 草檐底下的一格阴影，和右边的暗面
-                px[x, y] = rgb(BODY_R)
-    spots = {16: ((2, 1), (9, 2), (13, 1)), 13: ((2, 1), (9, 1))}[n]
-    for x, y in spots:
-        px[x, y] = rgb(SPOT)
-    for x, y in {16: ((6, 1), (11, 2), (4, 2)), 13: ((6, 1), (4, 0))}[n]:
-        px[x, y] = rgb(LEFT_G)
-
-    def unit(y, t, led):
-        for x in range(2, n - 2):
-            for d in range(t):
-                px[x, y + d] = rgb(SLOT)
-        for x in range(n - 5, n - 3):
-            for d in range(t):
-                px[x, y + d] = rgb(led)
-
-    if n == 16:
-        unit(7, 2, LED)
-        unit(11, 2, AMBER)
-    else:
-        unit(6, 2, LED)
-        unit(9, 2, AMBER)
     return im
 
 
@@ -210,21 +172,10 @@ def rim(size, plate, top, bottom):
     return g
 
 
-# 每个尺寸：方案 A 的方块（几格、每格几像素）、方案 B 的格子（几格、每格几像素）
-SPEC = {
-    1024: (32, 20, 16, 52),
-    512: (32, 10, 16, 26),
-    256: (32, 5, 16, 13),
-    128: (40, 2, 13, 8),
-    64: (40, 1, 13, 4),
-    32: (20, 1, 13, 2),
-    16: (8, 1, 13, 1),
-}
-PLATES = {
-    "a-light": ("#fbf8f0", "#e4ddcb", (255, 255, 255, 200), (120, 104, 70, 50), 0.30),
-    "a-sky": ("#d9eefc", "#8fc4ee", (255, 255, 255, 200), (20, 60, 100, 50), 0.32),
-    "a-dark": ("#3a4943", "#161d19", (255, 255, 255, 55), (0, 0, 0, 100), 0.55),
-}
+# 每个尺寸的机柜：几格、每格几像素
+SPEC = {1024: (32, 20), 512: (32, 10), 256: (32, 5), 128: (40, 2), 64: (40, 1), 32: (20, 1)}
+# 浅底板：上下两色、上沿的高光、下沿的暗边、机柜投影的浓度
+PLATE_LIGHT = ("#fbf8f0", "#e4ddcb", (255, 255, 255, 200), (120, 104, 70, 50), 0.30)
 
 
 def on_plate(size, art, cell, top, bottom, hi, lo, ground):
@@ -249,19 +200,9 @@ def on_plate(size, art, cell, top, bottom, hi, lo, ground):
     return im
 
 
-def icon(kind, size):
-    n, cell, bn, bcell = SPEC[size]
-    if kind == "c":
-        n, cell = {1024: (32, 28), 512: (32, 14), 256: (32, 7), 128: (32, 3), 64: (32, 1), 32: (24, 1), 16: (16, 1)}[size]
-        if size == 64:
-            n, cell = 24, 2
-        im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        a = cube(n).resize((n * cell, n * cell), Image.NEAREST)
-        im.alpha_composite(a, ((size - a.width) // 2, (size - a.height) // 2))
-        return im
-    if kind == "b":
-        return on_plate(size, tile(bn), bcell, BODY_L, BODY_L, (255, 255, 255, 110), (0, 0, 0, 90), 0)
-    return on_plate(size, cube(n), cell, *PLATES[kind])
+def icon(size):
+    n, cell = SPEC[size]
+    return on_plate(size, cube(n), cell, *PLATE_LIGHT)
 
 
 # ---- 菜单栏图标：18×18 点的模板图，只有透明度有用，颜色由系统按菜单栏的深浅上 ----
@@ -284,18 +225,8 @@ def ink(size, draw):
     return out
 
 
-def bar_line(size):
-    """一：线框方块。"""
-    def draw(poly, line):
-        hexa = [(9, 1.7), (15.6, 5.3), (15.6, 12.7), (9, 16.3), (2.4, 12.7), (2.4, 5.3), (9, 1.7)]
-        line(hexa, 1.3)
-        line([(2.4, 5.3), (9, 8.9), (15.6, 5.3)], 1.3)
-        line([(9, 8.9), (9, 16.3)], 1.3)
-    return ink(size, draw)
-
-
-def bar_solid(size):
-    """二：三个实心面，中间留缝，左面开两道机柜槽。"""
+def status(size):
+    """三个实心面，中间留缝，左面开两道机柜槽。"""
     def draw(poly, line):
         poly([(9, 1.2), (15.9, 4.85), (9, 8.5), (2.1, 4.85)], 1)
         left = lambda x, y: (2.1 + x * 6.2, 6.35 + y * 6.9 + x * 3.28)
@@ -307,36 +238,19 @@ def bar_solid(size):
     return ink(size, draw)
 
 
-def bar_pixel(size):
-    """三：像素方块，直接由 16 格的原稿换成透明度：顶面最实，左面次之，右面最浅，槽是空的，指示灯最实。"""
-    tone = {RIM: 1, GRASS: 1, LEFT_G: 1, RIGHT_G: 1, SPOT: 1, LED: 1, AMBER: 1, SLOT: 0,
-            EDGE_L: 0.62, BODY_L: 0.62, MID: 0.62, EDGE_R: 0.36, BODY_R: 0.36, VENT: 0.36}
-    src, k = ico(16), size // 18
-    out = Image.new("RGBA", (18, 18), (0, 0, 0, 0))
-    for y in range(16):
-        for x in range(16):
-            r, g, b, a = src.getpixel((x, y))
-            if a:
-                out.putpixel((x + 1, y + 1), (0, 0, 0, round(255 * tone.get("#%02x%02x%02x" % (r, g, b), 0.62 if x < 8 else 0.36))))
-    return out.resize((18 * k, 18 * k), Image.NEAREST)
-
-
-BARS = {"line": bar_line, "solid": bar_solid, "pixel": bar_pixel}
-KINDS = ("a-light", "a-dark", "a-sky", "b", "c")
-
-
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("用法：python design-system/redesign/mac-icon.py <输出文件夹>")
-    out = sys.argv[1]
-    os.makedirs(out, exist_ok=True)
-    for kind in KINDS:
-        for size in SIZES:
-            icon(kind, size).save(os.path.join(out, f"{kind}-{size}.png"), optimize=True)
-    for name, draw in BARS.items():
-        for size in (18, 36, 180):
-            draw(size).save(os.path.join(out, f"bar-{name}-{size}.png"), optimize=True)
-    print("写到", out)
+    with tempfile.TemporaryDirectory() as tmp:
+        iconset = os.path.join(tmp, "MineDeck.iconset")
+        os.mkdir(iconset)
+        for pt in (16, 32, 128, 256, 512):
+            # 16、32 点不放 1 倍图：放了的话，1 倍屏上系统会给这两档套灰底，由系统从 2 倍图缩小则不会
+            if pt > 32:
+                icon(pt).save(os.path.join(iconset, f"icon_{pt}x{pt}.png"), optimize=True)
+            icon(pt * 2).save(os.path.join(iconset, f"icon_{pt}x{pt}@2x.png"), optimize=True)
+        subprocess.run(["/usr/bin/iconutil", "-c", "icns", "-o", os.path.join(OUT, "MineDeck.icns"), iconset], check=True)
+    status(18).save(os.path.join(OUT, "StatusTemplate.png"), optimize=True)
+    status(36).save(os.path.join(OUT, "StatusTemplate@2x.png"), optimize=True)
+    print("写到", OUT)
 
 
 if __name__ == "__main__":

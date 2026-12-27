@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -14,6 +15,23 @@ func TestDestination(t *testing.T) {
 	}
 	if _, err := destination(filepath.Join(t.TempDir(), "MineDeck.app")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestResources(t *testing.T) {
+	t.Chdir(filepath.Join("..", ".."))
+	dir := filepath.Join(t.TempDir(), "Resources")
+	if err := copyResources(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range resources {
+		if st, err := os.Stat(filepath.Join(dir, name)); err != nil || st.Size() == 0 {
+			t.Errorf("%s：%v", name, err)
+		}
+	}
+	plist, err := os.ReadFile(filepath.Join("deploy", "macos", "Info.plist"))
+	if err != nil || !strings.Contains(string(plist), "<key>CFBundleIconFile</key><string>MineDeck</string>") {
+		t.Errorf("Info.plist 没有指定应用图标：%v", err)
 	}
 }
 
