@@ -8,7 +8,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h, viewH, viewW, zoomK } from "../../core/dom.js";
-import { env } from "../../core/env.js";
+import { env, words } from "../../core/env.js";
 import { curve as ease, ms, reduced } from "../../core/motion.js";
 import { confirm } from "../../kit/confirm.js";
 import { setHold } from "../../kit/hold.js";
@@ -41,7 +41,7 @@ const CRASH_TIP = "异常退出后依次间隔 10 秒、30 秒、60 秒自动重
 // Linux 上 MineDeck 是 systemd 服务，开机时由 systemd 拉起（渲染时才看平台：appInfo 可能还没取到）
 const autoTip = () => (env.isLinux
   ? "MineDeck 服务启动后自动启动这台服务器（包括开机时由 systemd 拉起服务），多台时依次启动。启动失败不会重试，原因显示在这台服务器的提示中。"
-  : "MineDeck 启动后自动启动这台服务器（包括开机自动启动 MineDeck 时），多台时依次启动。启动失败不会重试，原因显示在这台服务器的提示中。");
+  : `MineDeck 启动后自动启动这台服务器（包括${words().autoStart} 时），多台时依次启动。启动失败不会重试，原因显示在这台服务器的提示中。`);
 // 另一台也随 MineDeck 启动、联机端口又相同：字同后端 PatchPolicies 拦下时那句
 const autoClashText = (other, port) => `「${other}」也随 MineDeck 启动，且端口同为 ${port}，两台无法同时运行`;
 const AT_TIP = "每天在指定时间执行一次（24 小时制）";
@@ -1390,6 +1390,7 @@ export function mount(ctx, shell) {
   }
 
   ctx.sub(servers, () => paintAuto());
+  ctx.sub(appInfo, () => autoSw?.setTip(autoTip()));
 
   function renderLoading() {
     ctx.el.replaceChildren(h("div", { class: "tk-state" }, skeletonRows({ count: 5, widths: [70, 56, 64, 48, 60] })));
