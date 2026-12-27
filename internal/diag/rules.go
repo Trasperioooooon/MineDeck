@@ -892,6 +892,11 @@ var coreMainClasses = map[string][]string{
 	"neoforge": {"cpw.mods.bootstraplauncher.BootstrapLauncher"},
 }
 
+const (
+	legacyForgeASM  = "org.objectweb.asm.Type"
+	missingCoreLibs = "找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除"
+)
+
 func ruleCoreBroken(c *ruleCtx) *Finding {
 	at, summary := -1, ""
 	for _, re := range []*regexp.Regexp{coreArgsFileRe, coreJarAccessRe, coreJarCorruptRe} {
@@ -908,7 +913,11 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 	if at < 0 {
 		var cls string
 		if at, cls = c.missingMainClass(); at >= 0 {
-			summary = fmt.Sprintf("找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏", cls)
+			if cls == legacyForgeASM {
+				summary = missingCoreLibs
+			} else {
+				summary = fmt.Sprintf("找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏", cls)
+			}
 		}
 	}
 	if at < 0 {
@@ -935,7 +944,7 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 // （12-05 真机实测：删掉 bootstraplauncher 的 jar 就是这样）。只认最近一次启动以后、服务端还没打出带时间戳的日志以前的这两种：
 //   - Java 启动器报的：上一行是「找不到或无法加载主类 类名」（随系统语言变，类名不一定在行尾，只看有没有完整地写着同一个类），
 //     这一行是「ClassNotFoundException: 类名」，下一行不是栈帧；
-//   - 老 Forge 的 ServerLaunchWrapper 报的 launchwrapper（见 forgeMissingLibsRe）。
+//   - 老 Forge 的 ServerLaunchWrapper 报的 launchwrapper 或 ASM（见 forgeMissingLibsRe）。
 //
 // 服务端起来以后再找不到这几个类，是模组引用了别的版本的东西（1.12 的老模组放进新版 Forge / NeoForge / Fabric 就报 launchwrapper），
 // 重装核心修不好。返回那一行的下标和类名，没有时下标是 -1。
@@ -957,12 +966,21 @@ func (c *ruleCtx) missingMainClass() (int, string) {
 			continue
 		}
 		m := cnfeTailRe.FindStringSubmatch(l.text)
-		if m == nil || !contains(classes, m[1]) {
+		if m == nil {
 			continue
 		}
 		prev, next := "", ""
 		if i > 0 {
 			prev = c.ls[i-1].text
+		}
+		// Forge 1.12.2 的 ServerLaunchWrapper 找到 Launch 后还会检查 ASM。
+		// ASM 不是启动主类，只有明确的缺库提示才算。
+		if c.in.Core == "forge" && (m[1] == "net.minecraft.launchwrapper.Launch" || m[1] == legacyForgeASM) &&
+			(forgeMissingLibsRe.MatchString(l.text) || forgeMissingLibsRe.MatchString(prev)) {
+			return i, m[1]
+		}
+		if !contains(classes, m[1]) {
+			continue
 		}
 		if i+1 < len(c.ls) {
 			next = strings.TrimSpace(c.ls[i+1].text)
@@ -970,8 +988,7 @@ func (c *ruleCtx) missingMainClass() (int, string) {
 		// 类名后面不能接着类名里的字符：栈帧里的「类名.main(」不算
 		named := regexp.MustCompile(regexp.QuoteMeta(m[1]) + `(?:[^\w.$]|$)`).MatchString(prev)
 		launcher := named && !strings.HasPrefix(next, "at ")
-		oldForge := m[1] == "net.minecraft.launchwrapper.Launch" && (forgeMissingLibsRe.MatchString(l.text) || forgeMissingLibsRe.MatchString(prev))
-		if launcher || oldForge {
+		if launcher {
 			return i, m[1]
 		}
 	}
@@ -986,7 +1003,7 @@ func (c *ruleCtx) forgeMissingFiles() (int, string) {
 		return -1, ""
 	}
 	if idx := c.find(forgeNeedInstallerRe); len(idx) > 0 {
-		return idx[0], "找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除"
+		return idx[0], missingCoreLibs
 	}
 	if idx := c.find(fmlMissingCoreRe); len(idx) > 0 {
 		file := strings.TrimRight(fmlMissingCoreRe.FindStringSubmatch(c.ls[idx[0]].text)[1], `\/`)

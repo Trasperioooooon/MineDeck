@@ -954,6 +954,16 @@ func TestCoreBroken(t *testing.T) {
 			"\tat net.minecraftforge.fml.relauncher.ServerLaunchWrapper.run(ServerLaunchWrapper.java:43)",
 			"\tat net.minecraftforge.fml.relauncher.ServerLaunchWrapper.main(ServerLaunchWrapper.java:27)", exit},
 			"找不到核心的启动类 net.minecraft.launchwrapper.Launch，核心的依赖库可能缺失或已损坏"},
+		{"老 Forge 缺 ASM", "forge", []string{"We appear to be missing one or more essential library files.",
+			"You will need to add them to your server before FML and Forge will run successfully.java.lang.ClassNotFoundException: org.objectweb.asm.Type",
+			"\tat net.minecraftforge.fml.relauncher.ServerLaunchWrapper.run(ServerLaunchWrapper.java:53)", exit},
+			"找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除"},
+		{"不能单凭 ASM 类名诊断", "forge", []string{"Error: Could not find or load main class org.objectweb.asm.Type",
+			"Caused by: java.lang.ClassNotFoundException: org.objectweb.asm.Type", exit}, ""},
+		{"启动后缺 ASM", "forge", []string{"[21:00:00] [Server thread/INFO]: Done (12.3s)!",
+			"We appear to be missing one or more essential library files.", "java.lang.ClassNotFoundException: org.objectweb.asm.Type"}, ""},
+		{"非 Forge 缺 ASM", "neoforge", []string{"We appear to be missing one or more essential library files.",
+			"java.lang.ClassNotFoundException: org.objectweb.asm.Type"}, ""},
 		// Forge 1.13–1.16.5 的启动 jar 主类是 ServerMain：找不到 modlauncher、forgespi 时只打这一句就退出
 		// （12-06 真机 Forge 1.16.5-36.2.34 删掉 modlauncher 的 jar，控制台原样就这一行）
 		{"Forge 1.16.5 缺启动要用的依赖库", "forge", []string{"FATAL ERROR, You need to run the installer. The libraries required to launch a server are missing", exit},
