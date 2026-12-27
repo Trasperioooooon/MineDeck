@@ -276,6 +276,10 @@ func TestClassFileParser(t *testing.T) {
 func TestLegacyForgeSideOnlyMod(t *testing.T) {
 	mod := annSpec{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"modid": "voice"}}
 	gui := annSpec{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"modid": "voice_gui"}}
+	mod1710 := annSpec{desc: "Lcpw/mods/fml/common/Mod;", strKV: map[string]string{"modid": "voice"}}
+	side1710 := func(value string) annSpec {
+		return annSpec{desc: "Lcpw/mods/fml/relauncher/SideOnly;", enumKV: map[string][2]string{"value": {"Lcpw/mods/fml/relauncher/Side;", value}}}
+	}
 	clientOnly, common := gui, gui
 	clientOnly.boolKV = map[string]bool{"clientSideOnly": true}
 	common.boolKV = map[string]bool{"clientSideOnly": false}
@@ -288,6 +292,9 @@ func TestLegacyForgeSideOnlyMod(t *testing.T) {
 		client       bool
 		helperRef    string
 	}{
+		{"1.7.10 客户端入口", []annSpec{mod1710, side1710("CLIENT")}, nil, true, ""},
+		{"1.7.10 服务端入口", []annSpec{mod1710, side1710("SERVER")}, nil, false, ""},
+		{"1.7.10 仅辅助类", []annSpec{mod1710}, []annSpec{side1710("CLIENT")}, false, ""},
 		{"客户端主类", []annSpec{mod, side("CLIENT")}, nil, true, ""},
 		{"仅主入口标为客户端", []annSpec{mod, side("CLIENT")}, []annSpec{gui}, true, ""},
 		{"子入口引用服务端类", []annSpec{mod, side("CLIENT")}, []annSpec{gui}, true, "net/minecraft/server/dedicated/DedicatedServer"},
