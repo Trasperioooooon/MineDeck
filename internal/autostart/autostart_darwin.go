@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/machost"
 )
 
 const loginFile = "com.minedeck.app.plist"
@@ -120,8 +121,11 @@ func Set(on bool) error {
 		}
 		return os.Remove(path)
 	}
-	exe, err := os.Executable()
+	exe, err := machost.Executable()
 	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(exe); err != nil {
 		return err
 	}
 	if exists {

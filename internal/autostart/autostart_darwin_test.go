@@ -31,8 +31,16 @@ func checkLoginItem(t *testing.T, path, exe string) {
 		"Label": "com.minedeck.app", "RunAtLoad": true,
 		"ProgramArguments": []any{exe, "-minimized"},
 	}
-	if err := json.Unmarshal(raw, &got); err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("登录项不符：%s %v", raw, err)
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		// 内核会将临时目录中的系统链接展开，os.Executable 可能保留原写法。
+		real, err := filepath.EvalSymlinks(exe)
+		want["ProgramArguments"] = []any{real, "-minimized"}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("登录项不符：%s %v", raw, err)
+		}
 	}
 }
 
@@ -71,7 +79,16 @@ func TestRefreshMovedLoginItem(t *testing.T) {
 	}
 	checkLoginItem(t, path, old)
 	if !Enabled() {
-		t.Fatal("移动应用后仍应能关闭旧登录项")
+		t.Fatal("移动应用后仍应能识别旧登录项")
+	}
+	if err := Set(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("关闭后仍有旧登录项：%v", err)
+	}
+	if err := os.WriteFile(path, loginPlist(old), 0600); err != nil {
+		t.Fatal(err)
 	}
 	exe, err := os.Executable()
 	if err != nil {
