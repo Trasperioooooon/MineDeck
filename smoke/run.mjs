@@ -63,6 +63,7 @@ async function launch(tag, exe, port, cdp) {
   const errors = [];
   page.on("pageerror", e => errors.push("pageerror " + e.message));
   page.on("console", m => { if (m.type() === "error") errors.push("console " + m.text()); });
+  page.setDefaultTimeout(12000);
   await page.waitForLoadState("load");
   const api = async (method, url, body) => {
     const r = await fetch(`http://127.0.0.1:${port}${url}`, { method, headers: { "X-Token": token, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -75,9 +76,11 @@ async function launch(tag, exe, port, cdp) {
   for (let i = 0; i < 50 && !(await main()); i++) await sleep(200);
   return app;
 }
-const front = async app => { const w = await app.main(); await win("front", { h: w.h }); await sleep(350); return app.main(); };
+const front = async app => { const w = await app.main(); if (!await win("front", { h: w.h })) console.log("  没能把窗口提到前面"); await sleep(200); return app.main(); };
 const hasFocus = app => limit(app.page.evaluate(() => document.hasFocus()), 3000, "hasFocus").catch(() => null);
-const origin = app => limit(app.page.evaluate(() => performance.timeOrigin), 5000, "timeOrigin").catch(() => null);
+// 在这一页上做个记号；记号没了就是重新加载过。页面没有回应时报「没有回应」，不和重新加载混在一起
+const mark = app => limit(app.page.evaluate(() => { window.__mark = 1; }), 5000, "做记号");
+const reloaded = app => limit(app.page.evaluate(() => window.__mark !== 1), 5000, "看记号").catch(() => "没有回应");
 // 页面里一个元素的中心，换算成屏幕上的像素
 async function at(app, sel) {
   const w = await app.main();
@@ -102,7 +105,7 @@ async function deadKeys(app) {
     const area = { l: w.l, t: w.t, w: w.r - w.l, h: w.b - w.t };
     await sleep(150);
     const h0 = await win("hash", area), h1 = (await sleep(250), await win("hash", area));
-    const before = await windows(), url0 = page.url(), o0 = await origin(app);
+    const before = await windows(), url0 = page.url(); await mark(app);
     await win("key", { vk, ctrl: mod.includes("c"), shift: mod.includes("s"), alt: mod.includes("a") });
     await sleep(900);
     const after = await windows(), why = [];
@@ -110,7 +113,7 @@ async function deadKeys(app) {
     if (fresh.length) why.push("新窗口 " + fresh.map(f => `${f.cls}「${f.title}」`).join("、"));
     const prints = await limit(page.evaluate(() => window.__prints), 2500, "prints").catch(() => "页面卡住");
     if (prints) why.push(`打印 ${prints}`);
-    const o1 = await origin(app); if (o1 !== o0) why.push("重新加载");
+    const o1 = await reloaded(app); if (o1) why.push(o1 === true ? "重新加载" : "页面" + o1);
     if (page.url() !== url0) why.push(`地址变成 ${page.url().split("#")[1] || page.url()}`);
     if (h0 === h1 && await win("hash", area) !== h1) why.push("画面变了");
     if (h0 !== h1) why.push("（按之前画面就在动，没比画面）");
@@ -134,9 +137,10 @@ const sample = app => limit(app.page.evaluate(() => [...document.querySelectorAl
 }).join(" ")), 8000, "sample");
 async function moving(app, ms = 5000) { const a = await sample(app), t = Date.now(); if (!/[1-9]\d*:/.test(a)) console.log("画面是空的：" + a); while (Date.now() - t < ms) { await sleep(300); if (await sample(app) !== a) return true; } return false; }
 
-async function step(name, fn) { if (!only.includes(name)) return; const t0 = Date.now(); try { await fn(); } catch (e) { note("FAIL", name, "脚本出错：" + e.message); await shot("error-" + name.replace(/[^\w\u4e00-\u9fa5]/g, "")).catch(() => {}); } console.log(`-- ${name} ${((Date.now() - t0) / 1000).toFixed(1)}s`); }
+async function step(name, fn) { if (!only.includes(name)) return; const t0 = Date.now(); try { await limit(fn(), name.startsWith("真建") ? 280000 : 120000, name); } catch (e) { note("FAIL", name, "脚本出错：" + e.message); await shot("error-" + name.replace(/[^\w\u4e00-\u9fa5]/g, "")).catch(() => {}); } console.log(`-- ${name} ${((Date.now() - t0) / 1000).toFixed(1)}s`); }
 
 const PART = process.argv[2] || "window";
+setTimeout(() => { console.log("FAIL  整份超过 5 分钟，停下"); process.exit(2); }, 300000).unref();
 const only = { window: ["启动", "首次引导时刷新", "首页飘雪", "首页刷新", "失去和取回焦点", "拖标题栏", "飘雪开关", "编辑键", "页面报错和退出"], keys: ["启动", "浏览器功能键"], server: ["启动", "真建一台并启动、停止", "页面报错和退出"], old: ["对照 v3.5.1"] }[PART];
 let a = null;
 await step("启动", async () => {
@@ -155,9 +159,9 @@ if (PART === "keys" || PART === "server") { await a.api("PUT", "/api/config", { 
 await step("首次引导时刷新", async () => {
   for (const [n, vk, ctrl] of [["F5", 0x74, false], ["Ctrl+R", 0x52, true]]) {
     await front(a);
-    const o = await origin(a); let navs = 0; const f = fr => { if (fr === a.page.mainFrame()) navs++; }; a.page.on("framenavigated", f);
+    await mark(a); let navs = 0; const f = fr => { if (fr === a.page.mainFrame()) navs++; }; a.page.on("framenavigated", f);
     await win("key", { vk, ctrl }); await sleep(1800); a.page.off("framenavigated", f);
-    check(`首次引导时按 ${n} 刷新一次`, await origin(a) !== o && navs === 1, `导航 ${navs} 次`);
+    check(`首次引导时按 ${n} 刷新一次`, await reloaded(a) === true && navs === 1, `导航 ${navs} 次`);
   }
 });
 
@@ -174,9 +178,9 @@ await step("首页飘雪", async () => {
 await step("首页刷新", async () => {
   for (const [n, vk, ctrl] of [["F5", 0x74, false], ["Ctrl+R", 0x52, true]]) {
     await front(a);
-    const o = await origin(a); let navs = 0; const f = fr => { if (fr === a.page.mainFrame()) navs++; }; a.page.on("framenavigated", f);
+    await mark(a); let navs = 0; const f = fr => { if (fr === a.page.mainFrame()) navs++; }; a.page.on("framenavigated", f);
     await win("key", { vk, ctrl }); await sleep(2200); a.page.off("framenavigated", f);
-    check(`首页按 ${n} 刷新一次`, await origin(a) !== o && navs === 1, `导航 ${navs} 次`);
+    check(`首页按 ${n} 刷新一次`, await reloaded(a) === true && navs === 1, `导航 ${navs} 次`);
   }
   await a.page.waitForSelector(".fx-snow canvas", { timeout: 10000 });
   check("刷新以后接着下", await moving(a));

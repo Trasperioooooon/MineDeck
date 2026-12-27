@@ -52,7 +52,18 @@ public static class W {
     for (int k = 1; k <= 12; k++) { SetCursorPos(x1 + (x2 - x1) * k / 12, y1 + (y2 - y1) * k / 12); var i = new INPUT(); i.type = 0; i.u.mi.dwFlags = 1; i.u.mi.dx = 0; Send(i); Thread.Sleep(30); }
     Thread.Sleep(150); M(4);
   }
-  public static void Front(IntPtr h) { Send(K(0x12, false)); Send(K(0x12, true)); SetForegroundWindow(h); }
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, IntPtr p, uint f);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  // 不用「先按一下 Alt」的老办法：那会让程序进系统菜单状态，吃掉后面的按键
+  public static bool Front(IntPtr h) {
+    if (GetForegroundWindow() == h) return true;
+    SystemParametersInfo(0x2001, 0, IntPtr.Zero, 0); SetForegroundWindow(h); Thread.Sleep(80);
+    if (GetForegroundWindow() == h) return true;
+    uint pid; uint other = GetWindowThreadProcessId(GetForegroundWindow(), out pid), me = GetCurrentThreadId();
+    AttachThreadInput(me, other, true); SetForegroundWindow(h); AttachThreadInput(me, other, false); Thread.Sleep(80);
+    return GetForegroundWindow() == h;
+  }
   public static void Show(IntPtr h, int c) { ShowWindow(h, c); }
   public static void Close(IntPtr h) { PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
 }
@@ -70,7 +81,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'key' { [W]::Key([int]$c.vk, [bool]$c.ctrl, [bool]$c.shift, [bool]$c.alt) }
       'click' { [W]::Click([int]$c.x, [int]$c.y, [int]$c.n) }
       'drag' { [W]::Drag([int]$c.x1, [int]$c.y1, [int]$c.x2, [int]$c.y2) }
-      'front' { [W]::Front([IntPtr][long]$c.h) }
+      'front' { $r = [W]::Front([IntPtr][long]$c.h) }
       'show' { [W]::Show([IntPtr][long]$c.h, [int]$c.c) }
       'close' { [W]::Close([IntPtr][long]$c.h) }
       'screen' { $r = @([W]::GetSystemMetrics(0), [W]::GetSystemMetrics(1)) }
