@@ -149,10 +149,6 @@ export async function fetchLatestBuild(api, core, mc) {
   }
 }
 
-export function clearCorePickerCache() {
-  versionsCache.clear();
-}
-
 /**
  * 4 张玩法大卡 + 3 列面板选择器（新建向导第一步 & 导入地图第二步）。
  * opts: {

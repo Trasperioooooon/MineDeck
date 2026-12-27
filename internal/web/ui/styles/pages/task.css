@@ -483,12 +483,6 @@
   color: var(--warning-text);
   margin-top: var(--sp-2);
 }
-.tk-wnote {
-  padding-left: var(--sp-24);
-  font-size: var(--fs-label);
-  line-height: var(--lh-small);
-  color: var(--muted);
-}
 .tk-wi {
   padding-left: var(--sp-24);
   list-style: none;

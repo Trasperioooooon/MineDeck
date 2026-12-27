@@ -51,11 +51,6 @@ export function hasFormDraft(taskId) {
   return !!(taskId && mem.drafts[taskId]);
 }
 
-export function getFormDraft(taskId) {
-  readStore();
-  return (taskId && mem.drafts[taskId]) || null;
-}
-
 /** 激活某任务的草稿并返回应跳转的路由（如 "/new" 或 "/import/modpack"）。 */
 export function activateFormDraft(taskId) {
   readStore();
@@ -131,13 +126,4 @@ export function carryHandoff(oldTaskId, newTaskId) {
   if (mem.modcart[oldTaskId]) mem.modcart[newTaskId] = mem.modcart[oldTaskId];
   if (mem.meta[oldTaskId]) mem.meta[newTaskId] = mem.meta[oldTaskId];
   flushStore();
-}
-
-/** 清空全部内存与 sessionStorage 交接状态（供测试隔离使用）。 */
-export function clearHandoff() {
-  for (const k of Object.keys(mem.drafts)) delete mem.drafts[k];
-  for (const k of Object.keys(mem.modcart)) delete mem.modcart[k];
-  for (const k of Object.keys(mem.meta)) delete mem.meta[k];
-  mem.pending = null;
-  try { sessionStorage.removeItem(KEY); } catch { /* 忽略 */ }
 }

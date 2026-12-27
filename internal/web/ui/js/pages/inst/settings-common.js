@@ -30,10 +30,6 @@ let pendingFocusKey = "";
 // 运行中拨过的游戏规则：服务器名 → { 键: { val 拨成什么, disk 拨的时候存档里是什么 } }。
 // 存档几分钟才落一次盘，离开这一页再回来时读到的还是旧值，在它变之前按拨的显示；停服就清掉。
 const liveRules = new Map();
-/** 供「启动与内存」点击端口跳转后聚焦指定属性（如 server-port）。 */
-export function requestPropFocus(key) {
-  pendingFocusKey = String(key || "");
-}
 
 const WHO = ["online-mode", "white-list"];
 const WHO_NAME = { "online-mode": "正版验证", "white-list": "白名单" };

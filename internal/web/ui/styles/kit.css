@@ -63,7 +63,6 @@
 .k-btn-ghost.k-btn-dgr-txt { color: var(--danger-text); }
 
 /* 向导的上一步、下一步：44 高胶囊 */
-.k-btn-nav { height: var(--h-nav); padding: 0 var(--sp-18); }
 
 /* 筛选片、快捷预设、提示条里的按钮：28 高胶囊 */
 .k-btn-sm {
@@ -419,9 +418,6 @@
   pointer-events: none; z-index: 0;
   transition: transform var(--dur-slide) var(--ease-slide), width var(--dur-slide) var(--ease-slide), height var(--dur-slide) var(--ease-slide), opacity var(--dur-state) var(--ease-std);
 }
-/* 卡片自带底色时的三层叠放：底色层 z-index 0，滑动选中框 z-index 0，内容层 --z-raised */
-.k-slide-stack { position: relative; }
-.k-slide-stack > .k-slide-item { position: relative; z-index: var(--z-raised); }
 
 .k-seg {
   position: relative; display: flex; height: var(--h-field);
