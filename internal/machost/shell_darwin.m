@@ -39,6 +39,8 @@ void MDAlert(const char *message) {
     @autoreleasepool {
         if (!NSThread.isMainThread || !NSScreen.mainScreen) return;
         [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp activateIgnoringOtherApps:YES];
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"MineDeck 启动失败";
         alert.informativeText = MDString([NSString stringWithUTF8String:message]);
@@ -190,16 +192,17 @@ int MDRun(const char *config) {
                 @"WebAutomaticTextReplacementEnabled":@NO, @"WebAutomaticSpellingCorrectionEnabled":@NO,
                 @"WebContinuousSpellCheckingEnabled":@NO }];
             [NSApplication sharedApplication];
-            [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
             active = [MDHost new];
             NSApp.delegate = active;
             if (![active prepare:decode(config)]) return 0;
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
             [active start];
             started = YES;
             [NSApp run];
         } @catch (NSException *ex) {
             NSLog(@"MineDeck 窗口异常 %@", ex.name);
         } @finally {
+            if (!started) [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
             [active detach];
             active = nil;
         }

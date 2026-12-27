@@ -26,22 +26,35 @@ func init() {
     window.webkit.messageHandlers.mineDeck.postMessage({fn:'hostReady',args:[]})
     .then(()=>parent.postMessage('allowed','*'),()=>parent.postMessage('denied','*'))
     </script>"></iframe><script>
-    window.onmessage=async e=>{if(e.data==='denied'&&window.__MD_HOST.platform==='darwin')await window.hostReady()}
+    window.onmessage=async e=>{
+      const host=window.__MD_HOST;
+      if(e.data==='denied'&&host.platform==='darwin'&&host.titleHeight>0&&host.trafficWidth>0){
+        document.documentElement.dataset.themePref="light";
+        await new Promise(resolve=>setTimeout(resolve,50));
+        await window.hostReady();
+      }
+    }
     </script>`)
 	}))
 	defer srv.Close()
 	shell := Native{}
-	passed := false
+	passed, appearance := false, false
 	time.AfterFunc(15*time.Second, func() { os.Exit(2) })
 	ok := shell.Run(Config{URL: srv.URL, Minimized: true, Width: 1280, Height: 800}, func(e Event) (any, error) {
 		if e.Kind == "navigate" {
 			return true, nil
 		}
 		if e.Kind == "bridge" {
-			var msg struct{ Fn string }
+			var msg struct {
+				Fn   string
+				Args []string
+			}
 			_ = json.Unmarshal(e.Body, &msg)
+			if msg.Fn == "appearance" && len(msg.Args) == 1 && msg.Args[0] == "light" {
+				appearance = true
+			}
 			if msg.Fn == "hostReady" {
-				passed = e.Main && e.Host == "127.0.0.1"
+				passed = appearance && e.Main && e.Host == "127.0.0.1"
 				shell.Post("stop", "")
 			}
 		}
