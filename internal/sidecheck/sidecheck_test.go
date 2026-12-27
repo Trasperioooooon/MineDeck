@@ -326,6 +326,25 @@ func TestLegacyForgeSideOnlyMod(t *testing.T) {
 	}
 }
 
+func TestParseWarningNamesJar(t *testing.T) {
+	dir := t.TempDir()
+	writeTestJar(t, dir, "unknown.jar", map[string][]byte{"other": nil})
+	writeTestJar(t, dir, "bad.jar", map[string][]byte{"fabric.mod.json": []byte("{")})
+	pack, err := AnalyzeDir(context.Background(), dir, AnalyzeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"unknown.jar": "没有模组", "bad.jar": "fabric.mod.json"}
+	for _, w := range pack.Warnings {
+		if w.Code == "parse-error" && strings.HasPrefix(w.Message, w.File+"：") && strings.Contains(w.Message, want[w.File]) {
+			delete(want, w.File)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("提醒中缺少文件名或原因：%+v", pack.Warnings)
+	}
+}
+
 func TestLegacyForgeModAnnotation(t *testing.T) {
 	dir := t.TempDir()
 	writeTestJar(t, dir, "legacy.jar", map[string][]byte{
