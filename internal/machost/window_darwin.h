@@ -46,3 +46,7 @@ NSDictionary *MDEvent(NSDictionary *event);
 - (void)removeMenus;
 - (void)cancelMenus;
 @end
+
+@interface MDHost (Files) <WKDownloadDelegate>
+- (void)panel:(NSDictionary *)config;
+@end

@@ -13,6 +13,8 @@ import (
 )
 
 type macWindow struct {
+	macFiles
+	register func() func()
 	macCloseState
 	shell   machost.Shell
 	base    *url.URL
@@ -33,8 +35,22 @@ func newMacWindow(shell machost.Shell, raw string, stop func()) *macWindow {
 
 func (w *macWindow) run(cfg machost.Config, sig <-chan os.Signal) bool {
 	defer close(w.done)
+	defer func() {
+		for id := range w.downloads {
+			_ = w.finish(id, false)
+		}
+	}()
+	var clear func()
+	defer func() {
+		if clear != nil {
+			clear()
+		}
+	}()
 	return w.shell.Run(cfg, func(e machost.Event) (any, error) {
 		if e.Kind == "started" {
+			if w.register != nil {
+				clear = w.register()
+			}
 			go w.watch(sig)
 			return nil, nil
 		}
@@ -119,7 +135,7 @@ func (w *macWindow) event(e machost.Event) (any, error) {
 		}
 		return w.bridge(e)
 	}
-	return nil, errors.New("未知窗口事件")
+	return w.fileEvent(e)
 }
 
 func (w *macWindow) bridge(e machost.Event) (any, error) {
@@ -130,6 +146,13 @@ func (w *macWindow) bridge(e machost.Event) (any, error) {
 	invalid := errors.New("无效的窗口调用")
 	if json.Unmarshal(e.Body, &call) != nil || call.Args == nil {
 		return nil, invalid
+	}
+	if call.Fn == "hostOpenURL" && len(call.Args) == 1 {
+		var raw string
+		if json.Unmarshal(call.Args[0], &raw) != nil {
+			return nil, invalid
+		}
+		return nil, w.external(raw)
 	}
 	if call.Fn == "hostPageHeld" && w.setPageHeld(call.Args) {
 		return nil, nil

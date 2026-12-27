@@ -149,7 +149,9 @@ void MDAlert(const char *message) {
 
 - (void)command:(NSString *)op value:(NSString *)value {
     MDWindow *w = self.window;
-    if ([op isEqual:@"active"] && !self.activity) {
+    if ([op isEqual:@"panel"]) {
+        [self panel:decode(value.UTF8String)];
+    } else if ([op isEqual:@"active"] && !self.activity) {
         self.activity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
             reason:@"服务器正在运行"];
     } else if ([op isEqual:@"idle"] && self.activity) {

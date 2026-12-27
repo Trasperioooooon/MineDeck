@@ -26,7 +26,7 @@ static NSInteger port(NSString *scheme, NSInteger value) {
         @"(() => {const host = %@; window.__MD_HOST = host; window.__MD_BOOT = host.boot; window.__MD_SEASON = host.season;"
          "const send = (fn,args) => window.webkit.messageHandlers.mineDeck.postMessage({fn,args});"
          "for(const fn of ['hostReady','hostWinDrag','hostWinMin','hostWinMaxToggle','hostWinClose','hostWinIsMax',"
-         "'hostDblClickTime','hostPageHeld','hostCloseAck','hostWinHide','hostWinQuit']) window[fn]=(...args)=>send(fn,args);"
+         "'hostOpenURL','hostDblClickTime','hostPageHeld','hostCloseAck','hostWinHide','hostWinQuit']) window[fn]=(...args)=>send(fn,args);"
          "const root = document.documentElement, update=()=>send('appearance',[root.dataset.themePref || 'auto']);"
          "if(root){new MutationObserver(update).observe(root,{attributes:true,attributeFilter:['data-theme-pref']});update();}"
          "})();",payload];
@@ -65,10 +65,24 @@ static NSInteger port(NSString *scheme, NSInteger value) {
 
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
  decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
-    if (!action.targetFrame) { decide(WKNavigationActionPolicyCancel); return; }
-    BOOL allow = !action.targetFrame.isMainFrame || [MDEvent(@{@"Kind":@"navigate",
-        @"URL":MDString(action.request.URL.absoluteString)})[@"value"] isEqual:@YES];
-    decide(allow ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+    if (action.targetFrame && !action.targetFrame.mainFrame) { decide(WKNavigationActionPolicyAllow); return; }
+    NSString *result = MDString(MDEvent(@{@"Kind":@"policy", @"URL":MDString(action.request.URL.absoluteString),
+        @"Popup":MDBool(!action.targetFrame), @"Download":MDBool(action.shouldPerformDownload)})[@"value"]);
+    decide([result isEqual:@"download"] ? WKNavigationActionPolicyDownload :
+        [result isEqual:@"allow"] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+- (void)webView:(WKWebView *)view decidePolicyForNavigationResponse:(WKNavigationResponse *)response
+ decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
+    if (!response.isForMainFrame) { decide(WKNavigationResponsePolicyAllow); return; }
+    NSURLResponse *res = response.response;
+    NSString *header = [res isKindOfClass:NSHTTPURLResponse.class] ?
+        [(NSHTTPURLResponse *)res valueForHTTPHeaderField:@"Content-Disposition"] : nil;
+    BOOL attachment = [header.lowercaseString hasPrefix:@"attachment"];
+    NSString *result = MDString(MDEvent(@{@"Kind":@"policy", @"URL":MDString(res.URL.absoluteString),
+        @"Response":@YES, @"Download":MDBool(attachment || !response.canShowMIMEType)})[@"value"]);
+    decide([result isEqual:@"download"] ? WKNavigationResponsePolicyDownload :
+        [result isEqual:@"allow"] ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
 }
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {

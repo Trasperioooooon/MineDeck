@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/hostdlg"
 	"minedeck/internal/machost"
 )
 
@@ -25,6 +26,8 @@ func openWebView(raw string, sig chan os.Signal, minimized bool) bool {
 		return false
 	}
 	w.running = runningServers
+	w.panel = make(chan string, 1)
+	w.register = func() func() { return hostdlg.RegisterPanels(w.panelRequest) }
 	return w.run(machost.Config{URL: raw, Minimized: minimized, Width: designW, Height: designH,
 		Boot: bootID, Season: seasonAt(time.Now()), Color: app.GetConfig().ChromeColor}, sig)
 }
