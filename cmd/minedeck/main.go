@@ -43,6 +43,9 @@ func minimizedUsage(goos string) string {
 }
 
 func main() {
+	if procutil.WatchdogMode() {
+		return
+	}
 	if handled, code := maybeRunSubcommand(os.Args[1:]); handled {
 		os.Exit(code)
 	}
@@ -110,6 +113,8 @@ func main() {
 			fatal("初始化本机安全令牌失败: " + err.Error())
 		}
 	}
+	stopWatching := procutil.StartWatchdog(app.Base)
+	defer stopWatching()
 	procutil.InitJob() // 确保程序退出后不残留 java/frpc 进程
 	if err := autostart.RemoveLegacy(); err != nil {
 		log.Println("删除旧版（AutoMCHUB）开机自启项失败:", err)

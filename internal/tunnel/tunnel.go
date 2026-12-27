@@ -1567,6 +1567,7 @@ func (m *Manager) start(id, why string) error {
 		return failFrpc(errhint.Wrap(fmt.Errorf("frpc 启动失败: %w", err), "可能被安全软件拦截，请点「详情」或查看日志确认"), filepath.Dir(exe))
 	}
 	procutil.AssignToJob(cmd.Process)
+	untrack := procutil.TrackChild(cmd)
 	rs := &runState{cmd: cmd, stdin: bufio.NewWriter(stdin), serverAddr: snap.ServerAddr}
 	m.mu.Lock()
 	// 准备期间改、删都被拦着（见 errStarting），这里再核对一遍：隧道还在、还是启动时拍下的那份配置，才登记成运行中。
@@ -1575,6 +1576,7 @@ func (m *Manager) start(id, why string) error {
 		m.mu.Unlock()
 		_ = procutil.KillProcess(cmd.Process)
 		_ = cmd.Wait()
+		untrack()
 		return fail(fmt.Errorf("启动的这段时间里这条隧道被改过或删掉了，这次没有启动，请再启动一次"))
 	}
 	m.running[id] = rs
@@ -1585,6 +1587,7 @@ func (m *Manager) start(id, why string) error {
 	go func() {
 		m.pumpOutput(t, rs, con, stdout, mask)
 		_ = cmd.Wait()
+		untrack()
 		exitMsg := "frpc 意外退出"
 		if ps := cmd.ProcessState; ps != nil {
 			exitMsg += fmt.Sprintf("（退出码 %d）", ps.ExitCode())
