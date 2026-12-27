@@ -88,7 +88,7 @@ func TestRetryPersistenceAcrossRestartAndStash(t *testing.T) {
 	if reloaded == nil || !reloaded.Snapshot().CanRetry {
 		t.Fatalf("重启后失败任务应可重试：%+v", reloaded)
 	}
-	// 新建任务编号必须排在已加载编号之后，不撞号
+	// 新建任务不能复用已加载的编号
 	nextT, _ := mg2.New("后续任务", []string{"步"})
 	if nextT.ID() == failT.ID() {
 		t.Fatalf("新任务编号撞号：%s", nextT.ID())

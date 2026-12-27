@@ -287,9 +287,6 @@ func (mg *Manager) loadFailed() {
 		}
 		mg.m[t.id] = t
 		mg.order = append(mg.order, t)
-		if n, ok := parseTaskSeq(rec.ID); ok && n > mg.seq {
-			mg.seq = n
-		}
 		if rs.StashFile != "" {
 			referenced[filepath.Base(rs.StashFile)] = true
 		}
@@ -398,14 +395,6 @@ func (mg *Manager) saveFailed(justFailed *Task) {
 	if err := atomicfile.Write(mg.failedPath(), b, 0o644); err != nil {
 		log.Printf("保存失败任务列表失败：%v", err)
 	}
-}
-
-func parseTaskSeq(id string) (int, bool) {
-	if !strings.HasPrefix(id, "t") {
-		return 0, false
-	}
-	n, err := strconv.Atoi(id[1:])
-	return n, err == nil && n > 0
 }
 
 func safeStashBase(name string) string {
