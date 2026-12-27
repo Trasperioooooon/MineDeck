@@ -5,10 +5,13 @@
 @implementation MDHost (Sizing)
 - (void)fitScreen {
     NSWindow *w = self.window;
+    // 最小化时 screen 可能为空，恢复后按实际所在的显示器计算。
+    if (!w || w.miniaturized || (w.styleMask & NSWindowStyleMaskFullScreen)) return;
     NSScreen *screen = w.screen ?: NSScreen.mainScreen;
     if (!screen || self.fitting || !self.page) return;
     self.fitting = YES;
     NSRect area = screen.visibleFrame;
+    // FullSizeContentView 让内容区覆盖标题栏，窗口和页面共用同一组逻辑尺寸。
     w.contentMinSize = NSMakeSize(MIN(self.design.width, NSWidth(area)), MIN(self.design.height, NSHeight(area)));
     NSRect frame = w.frame;
     frame.size.width = MIN(MAX(frame.size.width, w.contentMinSize.width), NSWidth(area));
