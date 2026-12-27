@@ -208,13 +208,13 @@ module.exports = {
     t.eq(popups, [], "仍然没有开新窗口");
   },
 
-  "嵌入·点带点击处理函数的真实外链（新建页 EULA 与卡片内外链）只发一条消息": async t => {
+  "嵌入·点击新建页 EULA 外链只发一条消息": async t => {
     const { page, frame } = await openFramed(t, "/?embed=cloud#/new");
     await ready(frame);
     const popups = [];
     t.ctx.on("page", p => popups.push(p.url()));
 
-    // 真实入口：新建服务器选择原版并走到配置步骤，点 EULA 链接（自身 onclick 也会调 openURL）
+    // 真实入口：新建服务器选择原版并走到配置步骤，点 EULA 链接（自身 onclick 调 openLink）
     await frame.click('[data-core="vanilla"]');
     await frame.waitForSelector("#wnav .wbtn-next");
     for (let i = 0; i < 4; i++) {
@@ -228,35 +228,51 @@ module.exports = {
     t.eq(await page.evaluate(() => window.__msgs), [
       { type: "minedeck:open-url", url: "https://aka.ms/MinecraftEULA" },
     ], "点击真实 EULA 链接只应发送一条消息");
-
-    // 模拟待装清单卡片内的 Modrinth 外链（外链自身绑定了 openURL，且位于可点击的卡片内）
-    await frame.evaluate(async () => {
-      const { openURL } = await import("./js/core/host.js");
-      window.__cardClicks = 0;
-      const card = document.createElement("div");
-      card.id = "test-mc-card";
-      card.style.cssText = "position:fixed;left:20px;top:20px;z-index:99;padding:8px;";
-      card.addEventListener("click", () => { window.__cardClicks++; });
-      const a = document.createElement("a");
-      a.id = "test-mc-ext";
-      a.href = "https://modrinth.com/mod/create";
-      a.target = "_blank";
-      a.textContent = "Modrinth";
-      a.addEventListener("click", e => {
-        e.preventDefault();
-        e.stopPropagation();
-        openURL(a.href);
-      });
-      card.append(a);
-      document.body.append(card);
-    });
-    await frame.click("#test-mc-ext");
-    await page.waitForTimeout(150);
-    t.eq(await page.evaluate(() => window.__msgs.slice(1)), [
-      { type: "minedeck:open-url", url: "https://modrinth.com/mod/create" },
-    ], "点击绑定了 openURL 的卡片外链也只应发送一条消息");
-    t.eq(await frame.evaluate(() => window.__cardClicks), 0, "点击卡片内外链不应触发外层卡片点击");
     t.eq(popups, [], "没有开新窗口");
+  },
+
+  "嵌入·点插件卡片外链只发一条消息，不加入清单": async t => {
+    const { page, frame } = await openFramed(t, "/?embed=cloud#/new");
+    const writes = [], popups = [];
+    t.ctx.on("page", p => popups.push(p.url()));
+    page.on("request", r => {
+      if (r.method() === "POST" && new URL(r.url()).pathname === "/api/modcart") writes.push(r.postDataJSON().projectIds);
+    });
+    await frame.waitForSelector(".s3-vrow.is-on");
+    await frame.click("#wnav .wbtn-next");
+    const link = frame.locator('.mc-card[data-pid="essentialsx"] .mc-ext');
+    const url = await link.evaluate(a => a.href);
+    await link.click();
+    await t.until(() => page.evaluate(() => window.__msgs.length > 0), "外层收到链接");
+    await frame.click('.mc-card[data-pid="luckperms"]');
+    await frame.waitForSelector('.mc-crow[data-rk="mr:luckperms"]');
+    t.eq(writes, [["luckperms"]], "只加入直接点击的卡片");
+    t.eq(await page.evaluate(() => window.__msgs), [{ type: "minedeck:open-url", url }], "卡片外链只打开一次");
+    t.eq(popups, [], "没有开新窗口");
+  },
+
+  "嵌入·点助手回答里的外链收起控制台和页头浮层，每次只交给外层一次": async t => {
+    const name = "机械动力整合包";
+    await t.state({ ai: { preset: "custom", model: "mock", baseUrl: "https://example.invalid" }, asst: { reset: true } });
+    const { page, frame } = await openFramed(t, "/?embed=cloud#/inst/" + encodeURIComponent(name) + "/console");
+    await frame.waitForSelector("#assistant-root", { state: "attached" });
+    await frame.click('[data-dock="ai"]');
+    await frame.fill(".as-ta", "端口连不上怎么办");
+    await frame.press(".as-ta", "Enter");
+    const link = frame.locator(".as-md a[href]").last();
+    await link.waitFor();
+    await frame.waitForSelector(".as-snd:not(.is-stop)");
+    const url = await link.evaluate(a => a.href);
+    const expected = [];
+    for (const [button, pop] of [['[aria-label="字号和编码"]', ".in-cpop"], [".in-ntc-t", ".in-ntp"]]) {
+      await frame.click(button);
+      await frame.waitForSelector(pop);
+      await link.click();
+      await t.until(async () => await frame.locator(pop).count() === 0, "点击外链收起 " + pop);
+      expected.push({ type: "minedeck:open-url", url });
+      await t.until(() => page.evaluate(n => window.__msgs.length >= n, expected.length), "外层收到链接");
+      t.eq(await page.evaluate(() => window.__msgs), expected, "每次点击只打开一次");
+    }
   },
 
   "嵌入·框内保留拖放保护：拦截空白处和输入框文件拖放，放行局部拖放区和输入框文字拖入": async t => {
