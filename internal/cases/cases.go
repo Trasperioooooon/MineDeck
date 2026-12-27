@@ -126,7 +126,7 @@ type Options struct {
 	// Redact 取一份通用脱敏（密钥、令牌、计算机名等），匿名化在它的基础上再加一层；可以为 nil。
 	// 每处理一次案例取一份：现有的密钥只读一遍
 	Redact func() func(string) string
-	// Subscribe 订阅服务器的启停事件；nil 用 events.Subscribe
+	// Subscribe 订阅服务器的启停事件；nil 只订阅启停和故障事件
 	Subscribe func(func(events.Event))
 	Now       func() time.Time
 	// Endpoint 报告提交到哪里；Client 发请求用
@@ -163,7 +163,9 @@ func New(o Options) *Service {
 		}
 	}
 	if o.Subscribe == nil {
-		o.Subscribe = events.Subscribe
+		o.Subscribe = func(fn func(events.Event)) {
+			events.SubscribeTypes(fn, "instance.start", "instance.stop", "instance.ready", "instance.crash")
+		}
 	}
 	if o.Common == nil {
 		o.Common = func() (Env, Known) { return Env{}, Known{} }
