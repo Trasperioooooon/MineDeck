@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [focus-before, focus-after]
+        part: [focus, window, keys, server]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -23,21 +23,11 @@ jobs:
           check-latest: true
       - name: Build
         run: go build -trimpath -ldflags="-s -w -H windowsgui" -o C:\md\new.exe ./cmd/minedeck
-      - uses: actions/checkout@v7
-        if: matrix.part == 'focus-before'
-        with:
-          ref: main
-          path: base
-          persist-credentials: false
-      - name: Build main (before the fixes)
-        if: matrix.part == 'focus-before'
-        working-directory: base
-        run: go build -trimpath -ldflags="-s -w -H windowsgui" -o C:\md\before.exe ./cmd/minedeck
       - name: Playwright client
         working-directory: tools/ui-dev
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Smoke
-        run: node smoke/run.mjs focus ${{ matrix.part == 'focus-before' && 'before.exe' || 'new.exe' }}
+        run: node smoke/run.mjs ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
