@@ -81,11 +81,6 @@ export async function mountSeason({ titlebar, dock, pages }) {
     }).catch(e => { loading = false; reportError(e); });
   }
 
-  // 窗口在不在前台。focus 事件来了就算在，不在那一刻问 document.hasFocus()：Windows 上 Chromium 先发 focus、后把页面标成活动的，
-  // 当场问到的还是假，之后又没有别的事件来，切走再切回来雪就一直停着。别的时候（刚进来、换页、从云服务器的界面出来）照 hasFocus 问
-  let focused = false;
-  const inFront = () => focused || document.hasFocus();
-
   function apply() {
     if (!wanted) return stop();
     const on = here();
@@ -94,7 +89,7 @@ export async function mountSeason({ titlebar, dock, pages }) {
       return;
     }
     for (const el of layers) el.classList.toggle("is-away", !on); // 跟着页面一起淡出淡入（parts/snow.css）
-    if (on && inFront()) snow.resume(); else snow.pause();
+    if (on && document.hasFocus()) snow.resume(); else snow.pause();
   }
 
   btn.addEventListener("click", () => {
@@ -107,8 +102,8 @@ export async function mountSeason({ titlebar, dock, pages }) {
   loadStyles(["parts/snow.css"]).then(() => {
     paintBtn();
     titlebar.insertBefore(btn, winKeys);
-    addEventListener("focus", () => { focused = true; apply(); });
-    addEventListener("blur", () => { focused = false; apply(); });
+    addEventListener("focus", apply);
+    addEventListener("blur", apply);
     // 换页（core/router.js）：旧页面一开始淡出就被标成 inert，新页面装上时容器里多一个子节点。路由用 pushState 写地址，不发 hashchange
     new MutationObserver(apply).observe(pages, { childList: true });
     new MutationObserver(apply).observe(pages, { attributes: true, attributeFilter: ["inert"], subtree: true });

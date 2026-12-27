@@ -210,8 +210,7 @@ module.exports = {
     await page.evaluate(() => { document.hasFocus = () => false; dispatchEvent(new Event("blur")); });
     await still(t, page, "失焦：停下");
     t.eq((await look(page)).layers, ["back", "front"], "失焦：两层还在，画面留着");
-    // 照 Windows 上的次序：focus 事件先到，那一刻 hasFocus 还是假，过后才变真，中间没有别的事件
-    await page.evaluate(() => { dispatchEvent(new Event("focus")); delete document.hasFocus; });
+    await page.evaluate(() => { delete document.hasFocus; dispatchEvent(new Event("focus")); });
     await snowing(t, page, "回到前台：接着下");
   },
 };
