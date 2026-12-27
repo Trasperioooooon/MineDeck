@@ -1,5 +1,5 @@
 // 真窗口冒烟：v3.5.2 走全套，v3.5.1 只跑一遍按键当对照（它没关浏览器功能键，应当有反应；没反应说明按键没送到，结论作废）。
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
@@ -39,6 +39,8 @@ async function launch(tag, exe, port, cdp) {
   fs.mkdirSync(path.join(dir, "p", "Local"), { recursive: true });
   fs.mkdirSync(path.join(dir, "p", "Roaming"), { recursive: true });
   fs.copyFileSync(exe, path.join(dir, "MineDeck.exe"));
+  // 这台机器上程序以管理员身份运行，WebView2 可能不认环境变量里的附加参数，改走策略注册表（只在这台一次性机器上设）
+  for (const name of ["MineDeck.exe", "*"]) spawnSync("reg", ["add", "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", name, "/t", "REG_SZ", "/d", `--remote-debugging-port=${cdp}`, "/f"], { stdio: "ignore" });
   const logFile = path.join(dir, "run.log"), fd = fs.openSync(logFile, "w");
   const p = spawn(path.join(dir, "MineDeck.exe"), ["-port", String(port)], {
     cwd: dir, stdio: ["ignore", fd, fd],
@@ -48,9 +50,14 @@ async function launch(tag, exe, port, cdp) {
   let token = "";
   for (let i = 0; i < 100 && !token; i++) { await sleep(200); token = (/token=([0-9A-Za-z_-]+)/.exec(fs.readFileSync(logFile, "utf8")) || [])[1] || ""; }
   if (!token) throw new Error(`${tag} 没有报出启动行：${fs.readFileSync(logFile, "utf8").slice(-800)}`);
-  let browser = null;
-  for (let i = 0; i < 60 && !browser; i++) { try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdp}`, { timeout: 4000 }); } catch { await sleep(500); } }
-  if (!browser) throw new Error(`${tag} 的窗口没有打开调试端口`);
+  let browser = null, why = "";
+  for (let i = 0; i < 40 && !browser; i++) { try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdp}`, { timeout: 15000 }); } catch (e) { why = String(e.message).split("\n")[0]; await sleep(500); } }
+  if (!browser) {
+    const ps = spawnSync("pwsh", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Select-Object -First 1 -ExpandProperty CommandLine"], { encoding: "utf8" });
+    console.log("WebView2 的命令行：", (ps.stdout || ps.stderr || "").slice(0, 1500));
+    console.log("程序日志：", fs.readFileSync(logFile, "utf8").replace(/token=\S+/g, "token=…").slice(-1500));
+    throw new Error(`${tag} 连不上调试端口：${why}`);
+  }
   let page = null;
   for (let i = 0; i < 50 && !page; i++) { page = browser.contexts()[0].pages().find(x => x.url().includes(`:${port}`)); if (!page) await sleep(200); }
   const errors = [];
