@@ -47,17 +47,17 @@ Two common causes prevent friends on the same LAN from joining a new server:
 
 ## Diagnosing Startup Failures with the Error Banner {#crashes}
 
-Open the **「控制台」** (Console) tab and check the top **error banner** first. MineDeck includes 13 built-in offline diagnostic rules covering 14 common startup and connection failures (wrong Java version and unsupported JVM flags share one rule), detecting missing prerequisites, client-only mods in server `mods/`, wrong loaders, duplicate or incompatible mods, Mixin errors, busy ports, OOM, watchdog hangs, EULA prompts, client mod mismatches, and broken config/TOML files—see [Console Error Banner Index](../troubleshooting/error-banner-index.md). If an AI provider is configured, click **「让 AI 分析」** (Ask AI to Analyze) or open **「AI 助手」** (AI Assistant).
+Open the **「控制台」** (Console) tab and check the top **error banner** first. MineDeck includes offline diagnostic rules for 13 categories of startup and connection problems, detecting missing prerequisites, client-only mods in server `mods/`, wrong loaders, duplicate or incompatible mods, Mixin errors, busy ports, OOM, watchdog hangs, EULA prompts, client mod mismatches, and broken config/TOML files—see [Console Error Banner Index](../troubleshooting/error-banner-index.md). If an AI provider is configured, click **「让 AI 分析」** (Ask AI to Analyze) to review the data and confirm sending it, or open **「AI 助手」** (AI Assistant).
 
 ## AI Feature Billing and Confirmation Safeguards {#ai-cost}
 
-- **No requests without setup**: Until you configure an AI provider and API Key, MineDeck sends zero AI requests and downloads no pricing data; all core server management functions work offline.
-- **Billing and daily caps**: Paid API usage bills to your configured provider account (local **Ollama** runs free on your PC), with per-feature daily token caps and cost estimates inside MineDeck.
-- **Manual confirmation for writes**: Read actions execute immediately, while config edits, Java changes, restarts, and installing, enabling, or disabling mods always generate an approval card in **「AI 助手」** (AI Assistant) requiring your click first. Deleting mods, backups, or servers is not available to AI. `In-Game AI` responds only to authorized players with high-risk commands such as `op` and `execute` disabled, and `eula.txt` always requires human agreement.
+- **No requests without setup**: Without an AI provider, MineDeck makes no AI requests and downloads no pricing data. You can still host and manage servers.
+- **Billing and daily caps**: Paid API usage bills to your configured provider account (local **Ollama** needs no API key and is hidden by default on Linux), with per-feature daily token caps and cost estimates inside MineDeck.
+- **Manual confirmation for writes**: Read actions execute immediately, while config edits, Java changes, restarts, and installing, enabling, or disabling mods always generate an approval card in **「AI 助手」** (AI Assistant) requiring your click first. Deleting mods, backups, or servers is not available to AI. Only authorized players can ask In-Game AI to run commands. Commands such as `op` and `execute` are disabled. A person must accept the EULA.
 
 ## Client Requirements for AI Companions and Music Sharing {#friends-mods}
 
-- **AI Companions** (NeoForge `1.21.1` and Forge `1.20.1`): Hosts deploy server components via **「安装」** (Install) under **「扩展 → AI 伙伴」** (Extensions → AI Companions); **joining friends only need the matching `minedeck-companion-*.jar` inside their client `mods` folder** from the [Download](/download/) page (they do **not** need `PlayerEngine` or `Architectury API` unless another mod requires them; modpack servers still require matching pack mods).
+- **AI Companions** (NeoForge `1.21.1` and Forge `1.20.1`): Hosts deploy server components via **「安装」** (Install) under **「扩展 → AI 伙伴」** (Extensions → AI Companions); **all players who join, including the host, need the matching `minedeck-companion-*.jar` inside their client `mods` folder** from the [Download](/download/) page (they do **not** need `PlayerEngine` or `Architectury API` unless another mod requires them; modpack servers still require matching pack mods).
 - **Music Sharing** (NeoForge `1.20.5+`, Forge `1.20.1+`, and Mohist `1.20.1+`): Both server and joining players need matching versions of **Simple Voice Chat**; MineDeck installs the bridge mod on the server side only. Windows 10 captures system-wide audio mix (Windows 11 supports single-app capture), and cross-network players also need a UDP voice tunnel linked to the server.
 
 ## Backup Scope vs. Server Package Export {#backups}
@@ -68,7 +68,7 @@ World backups do not include mods, plugins, or config files. Hot backups and res
 
 The interface was redesigned in `v3.3.0`, and the following entries and labels changed:
 
-- The main navigation moved from the left sidebar to the bottom of the window: **「服务器」** (Servers), **「工具箱」** (Toolbox), **「设置」** (Settings), **「AI 助手」** (AI Assistant), and **「新建服务器」** (New Server); number-key shortcuts are gone.
+- The main navigation moved from the left sidebar to the bottom of the window: **「服务器」** (Servers), **「工具箱」** (Toolbox), **「资讯」** (News), **「设置」** (Settings), **「AI 助手」** (AI Assistant), and **「新建服务器」** (New Server); number-key shortcuts are gone.
 - The former sidebar **「内网穿透」** (Tunnels) view was split in two: platform accounts, self-hosted frps, and all tunnels are under **「设置 → 内网穿透」** (Settings → Tunnels), while a tunnel for a specific server is created on that server's **「联机」** (Connectivity) tab or in the last step of the creation wizard.
 - The former "从零创建" (Create from Scratch) became the **「新建服务器」** wizard itself; "用已有地图开服" was renamed **「导入地图存档」** (Import Map Save), and "接管已有服务器" was renamed **「接管本地服」** (Adopt Local Server).
 - The former "设置 → 更新与关于", "设置 → 启动与托盘", and "设置 → 通知与集成" merged into **「设置 → 关于与其他」** (Settings → About & Others).

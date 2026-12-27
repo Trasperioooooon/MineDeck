@@ -1,6 +1,6 @@
 ---
 title: AI 伙伴与伙伴模组安装
-description: 在 NeoForge 1.21.1 或 Forge 1.20.1 服务器生成游戏内 AI 伙伴协助采集、跟随与战斗，并为好友客户端安装伙伴模组。
+description: 在 NeoForge 1.21.1 或 Forge 1.20.1 服务器生成游戏内 AI 伙伴协助采集、跟随与战斗，并为每位玩家的客户端安装伙伴模组。
 order: 10
 since: v3.0.0
 beta: false
@@ -35,13 +35,13 @@ draft: false
    - **伙伴模组**（如 `minedeck-companion-neoforge-1.21.1-0.2.1.jar`）：直接从 MineDeck 内置包写出到 `mods` 文件夹。
    - **PlayerEngine**（如 `1.21.1-1.4.0` / `1.20.1-1.4.0`）与 **Architectury API**：按兼容版本范围从 Modrinth 下载并安装，完成后重启服务器。
 
-## 好友客户端安装要求 {#client-install}
+## 客户端安装要求 {#client-install}
 
-好友客户端仅需安装与服务器相同加载器和版本的伙伴模组（`minedeck-companion-*.jar`），无需安装 PlayerEngine 与 Architectury API。
+每位进服者（包括房主本人）的客户端都要安装与服务器加载器和版本匹配的伙伴模组（`minedeck-companion-*.jar`）。伙伴模组的客户端无需 PlayerEngine 与 Architectury API。
 
 1. 从 [下载页](/download/)（展开附带模组文件）或对应版本的 GitHub Release 下载匹配加载器（`neoforge-1.21.1` 或 `forge-1.20.1`）与版本号的伙伴模组 `.jar`（若此前装有 `0.2.0` 旧版须先删除）。
 2. 将 `.jar` 放入客户端 `.minecraft\mods\` 文件夹（启用版本隔离时放入对应版本文件夹的 `mods\` 文件夹）。
-3. 若服务器运行整合包或包含其他必需模组，好友客户端仍需同步安装相同整合包及模组。
+3. 若服务器运行整合包或包含其他必需模组，每位玩家的客户端仍需同步安装相同整合包及模组。
 
 > [!NOTE]
 > 客户端未安装伙伴模组时，服务端会在进服连接阶段拦截并提示需要安装的伙伴模组文件名。
