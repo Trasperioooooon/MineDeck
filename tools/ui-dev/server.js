@@ -5550,6 +5550,7 @@ function handler(state, ui, portOf) {
       }
       // 导入整合包（同 web/instances.go 的 handleImportModpack）：记下表单里的各项（state.lastImport，不含文件内容），回一个 Modrinth 包的摘要
       if (p === "/api/import/modpack" && m === "POST") {
+        if (!callerCanManage) return err(res, 403, "「导入整合包」仅支持在本机操作");
         const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs).toString("utf8"))); });
         const fields = {};
         for (const mm of raw.matchAll(/name="([^"]+)"\r\n\r\n([^\r]*)\r\n/g)) fields[mm[1]] = mm[2];
