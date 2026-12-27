@@ -117,9 +117,9 @@ func TestStartShowsAntivirusHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 不见了的那种：Linux 上不提杀毒软件，说明里也不带下载缓存（见 frpcBlockedHintFor）
+	// 不见了的那种：Linux 和 Mac 上不提杀毒软件，说明里也不带下载缓存（见 frpcBlockedHintFor）
 	goneHead, goneCache := "启动失败：frpc 文件已消失，可能已被", true
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		goneHead, goneCache = "启动失败："+blockedHeadGoneLinux+"，重新启动隧道会重新下载", false
 	}
 	cases := []struct {
