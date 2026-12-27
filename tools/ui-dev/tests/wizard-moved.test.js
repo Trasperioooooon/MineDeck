@@ -215,6 +215,8 @@ module.exports = {
           steps: [{ name: "导入", status: "error" }], log: ["下载超时"] },
       } } });
       const page = await t.open("#/", { token: null });
+      // 首次路由会写回首页地址。先等首页挂载，再切到测试任务，避免覆盖刚写入的任务地址。
+      await page.waitForSelector(".hm-hd");
       await page.evaluate(async ({ id, kind }) => {
         const { saveFormDraft } = await import("./js/parts/create/handoff.js");
         saveFormDraft(id, { route: "/import/" + kind, flow: kind, state: {
