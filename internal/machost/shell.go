@@ -4,13 +4,14 @@ package machost
 import "encoding/json"
 
 type Config struct {
-	URL, Boot, Season, Color string
-	Width, Height            int
-	Minimized                bool
+	URL, Boot, Season, Color, Light, Dark string
+	Width, Height                         int
+	Minimized                             bool
 }
 
 // Event 的元数据由原生委托填写，页面只能提供 Body。
 type Event struct {
+	Width, Height                      float64
 	Path, Name, ID                     string
 	Popup, Download, Response, Success bool
 	Kind, Scheme, Host, URL, Reason    string

@@ -25,6 +25,8 @@ NSDictionary *MDEvent(NSDictionary *event);
 @property(strong) NSURL *base;
 @property(strong) NSEvent *down;
 @property(strong) id monitor;
+@property NSSize design;
+@property BOOL fitting;
 @property BOOL minimized;
 @property(strong) NSStatusItem *status;
 @property(strong) NSMutableSet<NSMenu *> *tracking;
@@ -49,4 +51,10 @@ NSDictionary *MDEvent(NSDictionary *event);
 
 @interface MDHost (Files) <WKDownloadDelegate>
 - (void)panel:(NSDictionary *)config;
+@end
+
+@interface MDHost (Sizing)
+- (void)fitScreen;
+- (void)applyBackground:(NSDictionary *)config;
+- (void)updateZoom;
 @end

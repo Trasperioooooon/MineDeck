@@ -334,18 +334,18 @@ func TestSchemeListsInSync(t *testing.T) {
 	}
 }
 
-// 原生窗口在页面画出来之前用的默认底色（webviewbg_windows.go，用户还没上报过界面底色时用）
+// 原生窗口在页面画出来之前用的默认底色（windowcolor.go，用户还没上报过界面底色时用）
 // 必须等于默认方案的窗口底色 --bg（新界面标题栏和页面同一张），否则冷启动会先闪一下别的颜色。
 func TestDefaultWindowBackground(t *testing.T) {
 	schemes, _ := parseThemes(t)
-	src, err := os.ReadFile("../../cmd/minedeck/webviewbg_windows.go")
+	src, err := os.ReadFile("../../cmd/minedeck/windowcolor.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for mode, name := range map[string]string{"light": "defaultBgLight", "dark": "defaultBgDark"} {
 		m := regexp.MustCompile(name + `\s*=\s*"(#[0-9a-f]{6})"`).FindSubmatch(src)
 		if m == nil {
-			t.Errorf("webviewbg_windows.go 里找不到 %s", name)
+			t.Errorf("windowcolor.go 里找不到 %s", name)
 			continue
 		}
 		if want := schemes[defaultScheme][mode]["--bg"]; string(m[1]) != want {

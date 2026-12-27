@@ -85,3 +85,13 @@ func TestMacRecoveryLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestMacZoom(t *testing.T) {
+	var w macWindow
+	for _, c := range []struct{ width, height, want float64 }{{1280, 800, 1}, {1024, 640, 0.799}, {0, 0, 0}} {
+		v, err := w.event(machost.Event{Kind: "zoom", Width: c.width, Height: c.height})
+		if err != nil || v != c.want {
+			t.Fatal(v, err)
+		}
+	}
+}

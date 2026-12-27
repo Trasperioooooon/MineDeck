@@ -28,8 +28,9 @@ func openWebView(raw string, sig chan os.Signal, minimized bool) bool {
 	w.running = runningServers
 	w.panel = make(chan string, 1)
 	w.register = func() func() { return hostdlg.RegisterPanels(w.panelRequest) }
+	color, _ := app.ParseHexColor(app.GetConfig().ChromeColor)
 	return w.run(machost.Config{URL: raw, Minimized: minimized, Width: designW, Height: designH,
-		Boot: bootID, Season: seasonAt(time.Now()), Color: app.GetConfig().ChromeColor}, sig)
+		Boot: bootID, Season: seasonAt(time.Now()), Color: color, Dark: defaultBgDark, Light: defaultBgLight}, sig)
 }
 
 func macFallback(raw string, minimized bool) {

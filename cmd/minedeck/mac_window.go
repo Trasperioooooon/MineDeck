@@ -120,6 +120,9 @@ func (w *macWindow) event(e machost.Event) (any, error) {
 		}
 		w.requestQuit(time.Now())
 		return nil, nil
+	case "zoom":
+		z, _ := logicalPageZoom(e.Width, e.Height)
+		return z, nil
 	case "crash":
 		w.held = false
 		w.ask = closeAsker{}
