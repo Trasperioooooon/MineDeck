@@ -604,16 +604,16 @@ func TestIncompatiblePairCountedOnce(t *testing.T) {
 
 // 修复建议里说的「MineDeck 下载的 Java N」，N 得是设置页上真能下载的：名单在界面代码里，这里对一遍。
 func TestJavaDownloadsMatchUI(t *testing.T) {
-	b, err := os.ReadFile("../web/ui/js/pages/inst/settings-jvm.js")
+	b, err := os.ReadFile("../web/ui/js/core/java-versions.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`const JAVA_DOWNLOADABLE = \[([\d, ]+)\];`).FindSubmatch(b)
-	if m == nil {
-		t.Fatal("settings-jvm.js 里找不到 JAVA_DOWNLOADABLE")
-	}
-	if want := strings.Trim(strings.ReplaceAll(fmt.Sprint(javaDownloads), " ", ", "), "[]"); string(m[1]) != want {
-		t.Errorf("设置页能下载的 Java 是 %s，javaDownloads 是 %s", m[1], want)
+	for name, majors := range map[string][]int{"JAVA_DOWNLOADABLE": javaDownloads, "MAC_DOWNLOADABLE": macJavaDownloads} {
+		m := regexp.MustCompile("const " + name + ` = \[([\d, ]+)\];`).FindSubmatch(b)
+		want := strings.Trim(strings.ReplaceAll(fmt.Sprint(majors), " ", ", "), "[]")
+		if m == nil || string(m[1]) != want {
+			t.Errorf("%s 与诊断列表不一致，期望 %s", name, want)
+		}
 	}
 }
 

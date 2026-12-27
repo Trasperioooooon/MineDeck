@@ -546,7 +546,7 @@ func javaFromCachedManifest(mc string) int {
 		return 17
 	}
 	if newer, ok := mcsrc.NewerOrEqualCached(mc, "1.17"); ok && newer {
-		return 16
+		return mcsrc.ServerJavaMajor(16)
 	}
 	if _, ok := mcsrc.NewerOrEqualCached(mc, "1.12.2"); ok {
 		return 8

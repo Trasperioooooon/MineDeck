@@ -4,14 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
 // Mac 上的 Java：程序名是 java，装在 JDK 包（xxx.jdk）的 Contents/Home 里。
 //
-// 第 0 步摸底只做「用本机已装的 Java」：扫描系统的 JVM 目录、Homebrew、SDKMAN、官方启动器自带的运行时。
-// 自动下载便携 Java 还没接上（Adoptium 的 Mac 包是 .tar.gz、Mojang 的运行时清单键是 mac-os-arm64，
-// 解出来的文件还要补可执行权限），见 autoInstallErr。
+// 本机扫描和自动下载都支持 Contents/Home 布局。
 
 const exeName = "java"
 
@@ -74,14 +73,11 @@ func commonJavaDirs(add func(string)) {
 	}
 }
 
-// autoInstallOK 自动下载便携 Java。Mac 版还没接上下载源，关着；是变量只为测试：下载、解压、记号那几步和平台无关，Mac 上跑测试时打开。
-var autoInstallOK = false
+var autoInstallOK = runtime.GOARCH == "arm64" || runtime.GOARCH == "amd64"
 
-// autoInstallErr Mac 版还不能自动下载便携 Java：说清楚怎么自己装。
 func autoInstallErr(major int) error {
-	if autoInstallOK {
+	if autoInstallOK && (javaPlat.OS != "darwin" || (major != 8 && major != 16)) {
 		return nil
 	}
-	return fmt.Errorf("Mac 版还不能自动下载 Java %d。请先自己装一个（比如在终端里执行 brew install openjdk@%d，"+
-		"或者到 adoptium.net 下载 Mac 的 .pkg 安装包），装好后到「设置 → Java 运行时」里点「重新扫描本机 Java」", major, major)
+	return fmt.Errorf("请自行安装 Java %d，再到「设置 → Java 运行时」重新扫描本机 Java", major)
 }

@@ -1018,8 +1018,9 @@ var (
 	javaDotRe = regexp.MustCompile(`\d\.\d`) // 要求里带小版本
 )
 
-// javaDownloads 「设置 → 启动与内存」里能下载的 Java 大版本，从低到高。名单是界面上的（settings-jvm.js 的 JAVA_DOWNLOADABLE），
+// javaDownloads 「设置 → 启动与内存」里能下载的 Java 大版本，从低到高。名单是界面上的（core/java-versions.js），
 // 后端没有；两边对不上时 TestJavaDownloadsMatchUI 会失败。
+var macJavaDownloads = []int{11, 17, 21, 25}
 var javaDownloads = []int{8, 11, 16, 17, 21, 25}
 
 // followJava 说不出该换成哪一版 Java 时的修法（要求是一段范围、带小版本……）。
@@ -1042,12 +1043,16 @@ func (c *ruleCtx) switchJava(need int) string {
 	if c.in.Temp {
 		return fmt.Sprintf("%s Java %d 或更高版本", tempJava, need)
 	}
-	i := slices.IndexFunc(javaDownloads, func(v int) bool { return v >= need })
+	downloads := javaDownloads
+	if hostOS == "darwin" {
+		downloads = macJavaDownloads
+	}
+	i := slices.IndexFunc(downloads, func(v int) bool { return v >= need })
 	switch {
 	case i < 0:
 		return fmt.Sprintf("请将此服务器切换为 Java %d 或更高版本（MineDeck 的下载列表里没有这样的版本，需自行安装）", need)
-	case javaDownloads[i] > need:
-		return fmt.Sprintf("请将此服务器切换为 Java %d 或更高版本（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java %d）", need, javaDownloads[i])
+	case downloads[i] > need:
+		return fmt.Sprintf("请将此服务器切换为 Java %d 或更高版本（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java %d）", need, downloads[i])
 	}
 	return fmt.Sprintf("请将此服务器切换为 Java %d（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）", need)
 }
