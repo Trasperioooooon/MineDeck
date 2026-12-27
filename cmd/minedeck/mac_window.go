@@ -32,6 +32,9 @@ func newMacWindow(shell machost.Shell, raw string, stop func()) *macWindow {
 }
 
 func (w *macWindow) run(cfg machost.Config, sig <-chan os.Signal) bool {
+	if w.stopAll == nil || w.running == nil {
+		return false
+	}
 	defer close(w.done)
 	return w.shell.Run(cfg, func(e machost.Event) (any, error) {
 		if e.Kind == "started" {
@@ -102,6 +105,8 @@ func (w *macWindow) event(e machost.Event) (any, error) {
 		w.requestQuit(time.Now())
 		return nil, nil
 	case "crash":
+		w.held = false
+		w.ask = closeAsker{}
 		return w.recoverPage(time.Now()), nil
 	case "navigate":
 		return classifyMainFrameNavigation(e.URL, w.base.String()) == navAllow, nil
