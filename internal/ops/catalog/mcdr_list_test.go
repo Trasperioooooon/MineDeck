@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -89,7 +88,7 @@ func TestInstanceListMCDR(t *testing.T) {
 }
 
 // TestMCDRNoticeDismiss 关掉详情页头的 MCDR 提示是单独一步操作 instance.mcdrnotice.dismiss（作者 12-16 定）：
-// 只给界面用、进操作记录、标题看得懂；世界被占着时照样能关；只改 instance.json 里这一项，不重写 run.bat。
+// 只给界面用、进操作记录、标题看得懂；世界被占着时照样能关；只改 instance.json 里这一项，不重写 启动脚本。
 func TestMCDRNoticeDismiss(t *testing.T) {
 	reg, mgr := newCatalogMgr(t)
 	ctx := t.Context()
@@ -125,15 +124,11 @@ func TestMCDRNoticeDismiss(t *testing.T) {
 		t.Fatalf("关之前应认出 MCDR、还没关：%+v", r)
 	}
 
-	// 先让 run.bat 存在（照常保存一次内存），再把它的修改时间拨回一小时前，好看出后面有没有被重写。
+	// 先让 启动脚本 存在（照常保存一次内存），再把它的修改时间拨回一小时前，好看出后面有没有被重写。
 	if _, err := reg.Do(ctx, localUI, "instance.settings.set", ops.ArgsOf(map[string]any{"inst": name, "xmxMb": 3072})); err != nil {
 		t.Fatal(err)
 	}
-	script := "run.bat"
-	if runtime.GOOS == "linux" { // Linux 上生成的启动脚本是 run.sh（见 writeRunScript）
-		script = "run.sh"
-	}
-	runBat := filepath.Join(dir, script)
+	runBat := filepath.Join(dir, testRunScript())
 	past := time.Now().Add(-time.Hour).Truncate(time.Second)
 	if err := os.Chtimes(runBat, past, past); err != nil {
 		t.Fatal(err)
@@ -167,7 +162,7 @@ func TestMCDRNoticeDismiss(t *testing.T) {
 	if r := list(); r.MCDRNoticeDismissed {
 		t.Fatalf("instance.settings.set 不该还能关掉 MCDR 提示：%+v", r)
 	}
-	if err := os.Chtimes(runBat, past, past); err != nil { // 上面那次设置保存会照常重写 run.bat，拨回去再比
+	if err := os.Chtimes(runBat, past, past); err != nil { // 上面那次设置保存会照常重写 启动脚本，拨回去再比
 		t.Fatal(err)
 	}
 	batBefore, _ = os.ReadFile(runBat)
@@ -199,14 +194,14 @@ func TestMCDRNoticeDismiss(t *testing.T) {
 		t.Fatalf("关提示不该再记成 instance.settings.set：前 %d 条，后 %d 条", len(settingsRecs), len(after))
 	}
 
-	// run.bat 没被重写：内容和修改时间都不变
+	// 启动脚本 没被重写：内容和修改时间都不变
 	st, err := os.Stat(runBat)
 	if err != nil {
 		t.Fatal(err)
 	}
 	batAfter, _ := os.ReadFile(runBat)
 	if !st.ModTime().Equal(past) || string(batAfter) != string(batBefore) {
-		t.Fatalf("关提示不该重写 run.bat：修改时间 %v（原来 %v），内容变了 %v", st.ModTime(), past, string(batAfter) != string(batBefore))
+		t.Fatalf("关提示不该重写 启动脚本：修改时间 %v（原来 %v），内容变了 %v", st.ModTime(), past, string(batAfter) != string(batBefore))
 	}
 
 	// 已经关了再点一次照常成功；服务器不存在照常报错
