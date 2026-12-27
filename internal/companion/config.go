@@ -256,14 +256,67 @@ func Disable(instDir string) (bool, error) {
 
 // Patch 改设置：只改传了的字段。
 type Patch struct {
-	MaxCompanions *int      `json:"maxCompanions"`
-	AttackDeny    *[]string `json:"attackDeny"`  // 整体替换；空数组表示没有额外限制（写成 attack_deny=）
-	DenyDefault   bool      `json:"denyDefault"` // 恢复默认（删掉 attack_deny 这一行）；和 AttackDeny 一起传时以它为准
-	Zones         *[]Zone   `json:"zones"`       // 整体替换
+	MaxCompanions    *int      `json:"maxCompanions"`
+	AttackDeny       *[]string `json:"attackDeny"`  // 整体替换；空数组表示没有额外限制（写成 attack_deny=）
+	DenyDefault      bool      `json:"denyDefault"` // 恢复默认（删掉 attack_deny 这一行）；和 AttackDeny 一起传时以它为准
+	RemoveAttackDeny []string  `json:"removeAttackDeny"`
+	AddAttackDeny    []string  `json:"addAttackDeny"`
+	Zones            *[]Zone   `json:"zones"` // 整体替换
 	// RemoveZones、AddZones 按条删、按条加禁挖区域（2026-11-17）。两个窗口同时开着「伙伴」页时，以前加一个区域要把整张表
 	// 发回来，没刷新的那一边一保存，就把另一边刚加的区域删掉了。顺序：Zones → RemoveZones → AddZones，见 MergeZones。
 	RemoveZones []string `json:"removeZones"` // 按名字删（不分大小写），找不到的不算错
 	AddZones    []Zone   `json:"addZones"`    // 按条加，名字和删完以后现有的不分大小写重了就报错
+}
+
+// EditsAttackDeny 整体替换、恢复默认和按条加删都改变同一项设置。
+func (pt Patch) EditsAttackDeny() bool {
+	return pt.AttackDeny != nil || pt.DenyDefault || len(pt.RemoveAttackDeny) > 0 || len(pt.AddAttackDeny) > 0
+}
+
+// MergeAttackDeny 供预览和写入共用，pt 已经 Check。恢复默认优先，否则先替换、再删、最后加。
+// 按条修改时从文件当前的名单开始，重复添加和删除不存在的 ID 不影响其他条目。
+func (pt Patch) MergeAttackDeny(cur []string) ([]string, error) {
+	if pt.DenyDefault {
+		return slices.Clone(DefaultAttackDeny), nil
+	}
+	if pt.AttackDeny != nil {
+		cur = *pt.AttackDeny
+	}
+	out := []string{}
+	for _, id := range cur {
+		if !slices.Contains(pt.RemoveAttackDeny, id) {
+			out = append(out, id)
+		}
+	}
+	for _, id := range pt.AddAttackDeny {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	if len(out) > MaxAttackDeny {
+		return nil, errorf(400, "不许打的生物最多 %d 种", MaxAttackDeny)
+	}
+	return out, nil
+}
+
+func normalizeDeny(ids []string) ([]string, error) {
+	out := []string{}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		n, err := NormalizeEntityID(id)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	if len(out) > MaxAttackDeny {
+		return nil, fmt.Errorf("不许打的生物最多 %d 种", MaxAttackDeny)
+	}
+	return out, nil
 }
 
 // EditsZones 这次改不改禁挖区域（三种写法给了哪一种都算）。
@@ -307,27 +360,21 @@ func (pt Patch) Check() (Patch, error) {
 	if pt.MaxCompanions != nil && (*pt.MaxCompanions < 1 || *pt.MaxCompanions > MaxCompanionsLimit) {
 		return pt, fmt.Errorf("伙伴上限要在 1 到 %d 之间", MaxCompanionsLimit)
 	}
-	if pt.AttackDeny != nil && !pt.DenyDefault {
-		var out []string
-		for _, id := range *pt.AttackDeny {
-			if strings.TrimSpace(id) == "" {
-				continue
-			}
-			n, err := NormalizeEntityID(id)
+	if !pt.DenyDefault {
+		if pt.AttackDeny != nil {
+			out, err := normalizeDeny(*pt.AttackDeny)
 			if err != nil {
 				return pt, err
 			}
-			if !slices.Contains(out, n) {
-				out = append(out, n)
-			}
+			pt.AttackDeny = &out
 		}
-		if len(out) > MaxAttackDeny {
-			return pt, fmt.Errorf("不许打的生物最多 %d 种", MaxAttackDeny)
+		var err error
+		if pt.RemoveAttackDeny, err = normalizeDeny(pt.RemoveAttackDeny); err != nil {
+			return pt, err
 		}
-		if out == nil {
-			out = []string{}
+		if pt.AddAttackDeny, err = normalizeDeny(pt.AddAttackDeny); err != nil {
+			return pt, err
 		}
-		pt.AttackDeny = &out
 	}
 	if pt.Zones != nil {
 		zs := slices.Clone(*pt.Zones)
@@ -404,8 +451,15 @@ func Update(instDir string, pt Patch) (Config, error) {
 		switch {
 		case pt.DenyDefault:
 			p.Delete("attack_deny")
-		case pt.AttackDeny != nil:
-			p.Set("attack_deny", strings.Join(*pt.AttackDeny, ","))
+		case pt.EditsAttackDeny():
+			deny, err := pt.MergeAttackDeny(cur.AttackDeny)
+			if err != nil {
+				return err
+			}
+			// 没有实际变化时不把默认名单写死。显式提交整份名单仍按旧接口写入。
+			if pt.AttackDeny != nil || !slices.Equal(deny, cur.AttackDeny) {
+				p.Set("attack_deny", strings.Join(deny, ","))
+			}
 		}
 		switch {
 		case pt.Zones != nil:

@@ -914,11 +914,14 @@ export function mount(ctx, shell) {
     else renderCompsPane();
   }
 
-  // 只发改过的项，禁挖区域按条加删：整份发过去会把别的窗口刚加的区域删掉、刚删的又存回来
+  // 只发改过的项，禁打名单和禁挖区域按条加删：整份发过去会把别的窗口刚加的区域删掉、刚删的又存回来
   function changedFields(keys) {
     const p = {};
     if (keys.includes("max")) p.maxCompanions = draft.maxCompanions;
-    if (keys.some(k => k.startsWith("deny:"))) p.attackDeny = [...draft.attackDeny];
+    const denyTouched = id => keys.includes("deny:" + id);
+    const removeDeny = base.attackDeny.filter(denyTouched), addDeny = draft.attackDeny.filter(denyTouched);
+    if (removeDeny.length) p.removeAttackDeny = removeDeny;
+    if (addDeny.length) p.addAttackDeny = addDeny;
     const touched = z => keys.includes("zone:" + z.name.toLowerCase());
     const gone = base.zones.filter(touched), add = draft.zones.filter(touched); // 改过的一条是先删旧的、再加新的
     if (gone.length) p.removeZones = gone.map(z => z.name);
@@ -936,7 +939,11 @@ export function mount(ctx, shell) {
       writes++;
       base = makeDraftFromView(view);
       const now = draft;
-      draft = { ...keepEdits(now, sent, base), zones: keepListEdits(now.zones, sent.zones, base.zones, z => z.name.toLowerCase()) };
+      draft = {
+        ...keepEdits(now, sent, base),
+        attackDeny: keepListEdits(now.attackDeny, sent.attackDeny, base.attackDeny, id => id),
+        zones: keepListEdits(now.zones, sent.zones, base.zones, z => z.name.toLowerCase()),
+      };
       paintTopStatus();
       // 正在这一块的框里打字、存回来的又和页面上一样：不重画，免得把光标和还没添加的那几个字弄没
       if (paneEl.contains(document.activeElement) && document.activeElement.matches("input, textarea") && JSON.stringify(draft) === JSON.stringify(now)) paintDraftIndicators();

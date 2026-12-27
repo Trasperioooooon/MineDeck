@@ -190,6 +190,33 @@ func TestMergeZonesOrder(t *testing.T) {
 	}
 }
 
+// 新窗口各自修改禁打名单，沿用配置文件已有的读改写互斥，不能写回提前读出的旧副本。
+func TestAttackDenyConcurrentEdits(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, companion.ConfigPath(dir), twBaseFile+"attack_deny=cow,sheep\n")
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	want := []string{"minecraft:sheep"}
+	for i := range 12 {
+		id := fmt.Sprintf("example:mob%d", i)
+		want = append(want, id)
+		wg.Go(func() {
+			<-start
+			if _, err := companion.Update(dir, companion.Patch{RemoveAttackDeny: []string{"cow"}, AddAttackDeny: []string{id}}); err != nil {
+				t.Errorf("添加 %s：%v", id, err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	got, err := companion.ReadConfig(dir)
+	slices.Sort(got.AttackDeny)
+	slices.Sort(want)
+	if err != nil || !slices.Equal(got.AttackDeny, want) || !strings.Contains(twRead(t, dir), twBaseFile) {
+		t.Fatalf("其他窗口的修改和无关配置应保留：%q %v", got.AttackDeny, err)
+	}
+}
+
 // 很多个窗口同时各加一个不同名字的区域：读-改-写在锁里一个一个来，全部都在，谁的也没丢。
 func TestZonesConcurrentAdds(t *testing.T) {
 	dir := t.TempDir()
