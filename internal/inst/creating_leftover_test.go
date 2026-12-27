@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -428,7 +427,10 @@ func TestAdoptLeftoverClearsMarkerAndRestoresOnFailure(t *testing.T) {
 // 两个位置的短哈希撞了：两边各有一个同名的半成品，编号一模一样，猜不出指的是哪个，删哪个都回「没有这一项」、文件都在（A38）。
 func TestLeftoverIDHashCollisionRefused(t *testing.T) {
 	adoptEnv(t)
-	a, b := collidingRoots(t, t.TempDir())
+	// 这两个相对目录名在位置编号使用的 FNV-32a 下有相同的值。
+	// 让临时目录只负责隔离文件，不参与编号，避免随机路径使固定次数的搜索落空。
+	t.Chdir(t.TempDir())
+	const a, b = "costarring", "liquid"
 	dirA, dirB := newCreatingLeftover(t, a, "生存服"), newCreatingLeftover(t, b, "生存服")
 	m, err := NewManager()
 	if err != nil {
@@ -448,22 +450,6 @@ func TestLeftoverIDHashCollisionRefused(t *testing.T) {
 			t.Fatalf("%s 不该被删", d)
 		}
 	}
-}
-
-// collidingRoots 在 base 下找两个短哈希（leftoverRootKey）相同的位置。FNV-32a 只有 32 位，按生日问题十来万个以内就能撞上。
-func collidingRoots(t *testing.T, base string) (string, string) {
-	t.Helper()
-	seen := map[string]string{}
-	for n := 0; n < 3_000_000; n++ {
-		p := filepath.Join(base, "r"+strconv.Itoa(n))
-		k := leftoverRootKey(p)
-		if q, ok := seen[k]; ok {
-			return q, p
-		}
-		seen[k] = p
-	}
-	t.Fatal("没找到短哈希相同的两个位置")
-	return "", ""
 }
 
 // 只在 Windows 上把只差大小写的两个位置当成同一个：区分大小写的卷上它们是两个文件夹，各列各的、编号不同，删一个不动另一个。
