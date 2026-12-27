@@ -122,9 +122,36 @@ func maybeRunSubcommand(args []string) (handled bool, code int) {
 	}
 }
 
+func subcommandUsage(w io.Writer, fs *flag.FlagSet) {
+	fmt.Fprintf(w, "用法：minedeck %s", fs.Name())
+	if fs.Name() != "tos" {
+		fmt.Fprint(w, " [选项]")
+	}
+	if fs.Name() == "auth-unban" {
+		fmt.Fprint(w, " [IP、CIDR 或 all]")
+	}
+	fmt.Fprintln(w)
+	fs.VisitAll(func(f *flag.Flag) {
+		kind, usage := flag.UnquoteUsage(f)
+		fmt.Fprintf(w, "  --%s", f.Name)
+		switch kind {
+		case "int":
+			fmt.Fprint(w, " <整数>")
+			if f.DefValue != "0" {
+				usage += "（默认 " + f.DefValue + "）"
+			}
+		case "string":
+			fmt.Fprint(w, " <文本>")
+		}
+		fmt.Fprintf(w, "\n      %s\n", usage)
+	})
+}
+
 // parseInterspersedFlags 支持位置参数与旗标混排（例如 `minedeck auth-unban all --datadir /dir`），
 // 并在遇到 `--` 时停止旗标解析。
 func parseInterspersedFlags(fs *flag.FlagSet, args []string) ([]string, error) {
+	// 区分主动查看帮助与解析失败，分别写入标准输出和错误输出。
+	fs.Usage = func() {}
 	var pos []string
 	rest := args
 	for len(rest) > 0 {
@@ -133,6 +160,11 @@ func parseInterspersedFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 			break
 		}
 		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				subcommandUsage(os.Stdout, fs)
+			} else {
+				subcommandUsage(fs.Output(), fs)
+			}
 			return nil, err
 		}
 		rem := fs.Args()
@@ -151,7 +183,7 @@ func parseInterspersedFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 }
 
 func exitOnErr(err error) int {
-	if err != nil {
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, "错误：", err)
 		return 1
 	}
