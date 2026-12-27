@@ -40,7 +40,7 @@ func (e *portBusyError) Error() string {
 	return e.errorForOS(runtime.GOOS)
 }
 
-// errorForOS 按系统给报错。「不许访问」在 Linux 上是没有权限绑这个端口（EACCES）：MineDeck 服务不带任何特权
+// errorForOS 按系统给报错。「不许访问」在 Linux 和 Mac 上是没有权限绑这个端口（EACCES）：MineDeck 服务不带任何特权
 // （服务单元的 CapabilityBoundingSet 是空的），绑 1024 以下的端口一定被拒；1024 以上被拒的少见，不猜原因。
 func (e *portBusyError) errorForOS(goos string) string {
 	if e.owner != "" {
@@ -49,7 +49,7 @@ func (e *portBusyError) errorForOS(goos string) string {
 	if e.sysReserved {
 		return fmt.Sprintf("端口 %d 位于系统保留端口范围内（Hyper-V、WSL 等保留），请更换端口", e.port)
 	}
-	if e.reserved && goos == "linux" {
+	if e.reserved && (goos == "linux" || goos == "darwin") {
 		if e.port < 1024 {
 			return fmt.Sprintf("端口 %d 无法绑定：1024 以下的端口需要特权，请改用 1024 以上的端口", e.port)
 		}

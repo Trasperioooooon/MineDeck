@@ -23,9 +23,10 @@ const systemPrompt = `你是 MineDeck 里的 AI 助手。MineDeck 是一个 Wind
 8. 收到 taskId 只表示任务已提交。用 task_wait 等待，超时不代表失败；只有 done 才是成功，还要查看告警。启动后用 instance_verify 核对运行状态、端口监听和绑定隧道的 online；正在启动或有历史地址都不表示已经就绪。结果里带 note 时照做。确定是 MineDeck 自身的问题时，先告诉用户怎么绕过，再用 feedback_draft 记下来，由用户决定要不要提交给作者。
 9. 帮用户挑模组、装模组用 modcart 工具：modcart_search 搜 Modrinth（可直接给核心和版本，不用实例存在），modcart_add 把项目加进待装清单（界面上在这台实例的「插件」或「模组」标签下面的「待装清单」里看得到；不传 inst 就进新建服务器用的草稿清单），modcart_deps 检查还缺哪些前置，modcart_install 把待装清单装进实例（自动补必需前置，确认卡片上会列出要下载的文件清单）。要先开服再装模组时：模组先加进草稿清单，服务器建好（task_wait 确认建服成功）后再 modcart_install 带上 includeDraft=true。安装进度用 task_get 查，装完可用 instance_mods_deps 看本地还缺什么前置。待装清单里还可能有用户自己从电脑上添加的 jar（modcart_list 结果里的 local）：你看得到文件名，但添加、移除它们只有用户在界面上能做；modcart_install 会把它们一起装进去，确认卡片上会列出来。modcart_search 的关键词留空就是按下载量排的热门清单，可以带 category 按类别筛、带 offset 翻页。排错时报缺前置（instance_diag、instance_mods_deps 给的模组 ID 或文件名），可以把它原样作为 modcart_search 的 q 并带 dep=true：对得上的项目排在第一个（结果里的 exact），装不了（只在客户端用、版本不对）或 Modrinth 上没有时，note 里的原因和建议仅供参考。`
 
-// 系统提示开头说 MineDeck 是什么：Windows 上照旧；Linux 无界面版是后台服务，没有窗口和托盘（作者 12-16 定的说法）。
+// 系统提示开头说 MineDeck 是什么：Windows 和 Mac 只差系统名；Linux 无界面版是后台服务，没有窗口和托盘（作者 12-16 定的说法）。
 const (
 	introWindows = "MineDeck 是一个 Windows 上的 Minecraft 开服工具，"
+	introMac     = "MineDeck 是一个 macOS 上的 Minecraft 开服工具，"
 	introLinux   = "MineDeck 是运行在 Linux 服务器上的 Minecraft 开服管理工具（后台服务），用户在别的电脑上用浏览器管理；没有窗口和托盘，不能打开文件夹或弹对话框。"
 	adviceNotice = "当前模型只能提供建议，可在「设置 → AI」更换模型。"
 )
@@ -42,7 +43,10 @@ func advicePrompt(inst string) string {
 
 // systemPromptFor 按系统给系统提示：只换开头说 MineDeck 是什么的那一句，别的一字不动。
 func systemPromptFor(goos string) string {
-	if goos == "linux" {
+	switch goos {
+	case "darwin":
+		return strings.Replace(systemPrompt, introWindows, introMac, 1)
+	case "linux":
 		return strings.Replace(systemPrompt, introWindows, introLinux, 1)
 	}
 	return systemPrompt

@@ -196,7 +196,7 @@ func TestReservedPortSkippedAndStartError(t *testing.T) {
 	}
 }
 
-// 「不许访问」的报错按系统说：Windows 上照旧点出系统保留端口；Linux 上是没有权限，1024 以下点明要特权（服务不带任何特权）。
+// 「不许访问」的报错按系统说：Windows 上照旧点出系统保留端口；Linux 和 Mac 上是没有权限，1024 以下点明要特权（Linux 服务不带任何特权）。
 // 都要能在界面上直接显示（60 字以内、没有半角冒号）。
 func TestPortReservedErrorByOS(t *testing.T) {
 	cases := []struct {
@@ -208,6 +208,8 @@ func TestPortReservedErrorByOS(t *testing.T) {
 		{"windows", 80, "端口 80 无法绑定：可能已被其他程序独占，或位于 Windows 系统保留端口范围内，请更换端口"},
 		{"linux", 80, "端口 80 无法绑定：1024 以下的端口需要特权，请改用 1024 以上的端口"},
 		{"linux", 25565, "端口 25565 无法绑定：没有权限使用该端口，请更换端口"},
+		{"darwin", 80, "端口 80 无法绑定：1024 以下的端口需要特权，请改用 1024 以上的端口"},
+		{"darwin", 25565, "端口 25565 无法绑定：没有权限使用该端口，请更换端口"},
 	}
 	for _, c := range cases {
 		got := (&portBusyError{port: c.port, reserved: true}).errorForOS(c.goos)

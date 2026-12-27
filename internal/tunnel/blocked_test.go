@@ -47,18 +47,20 @@ func TestFrpcBlockedHint(t *testing.T) {
 			t.Fatalf("%s：%q", c.name, hint)
 		}
 	}
-	// Linux：不见了的那种不提杀毒软件和 Windows 安全中心，说重新启动会重新下载；列表照旧认得出（frpcBlocked）。认不出的照旧认不出
-	for _, c := range cases {
-		hint, ok := frpcBlockedHintFor("linux", c.err, dir)
-		switch {
-		case c.head == "":
-			if ok {
-				t.Fatalf("Linux %s：不该认出来，得到 %q", c.name, hint)
-			}
-		case errors.Is(c.err, errFrpcGone):
-			want := "frpc 文件已消失（可能被其他程序删除），重新启动隧道会重新下载；frpc 位于：" + dir
-			if !ok || hint != want || !isFrpcBlockedMsg("启动失败："+hint) {
-				t.Fatalf("Linux %s：%q（列表认得出：%v）", c.name, hint, isFrpcBlockedMsg(hint))
+	// Linux 和 Mac：不见了的那种不提杀毒软件和 Windows 安全中心，说重新启动会重新下载；列表照旧认得出（frpcBlocked）。认不出的照旧认不出
+	for _, goos := range []string{"linux", "darwin"} {
+		for _, c := range cases {
+			hint, ok := frpcBlockedHintFor(goos, c.err, dir)
+			switch {
+			case c.head == "":
+				if ok {
+					t.Fatalf("%s %s：不该认出来，得到 %q", goos, c.name, hint)
+				}
+			case errors.Is(c.err, errFrpcGone):
+				want := "frpc 文件已消失（可能被其他程序删除），重新启动隧道会重新下载；frpc 位于：" + dir
+				if !ok || hint != want || !isFrpcBlockedMsg("启动失败："+hint) {
+					t.Fatalf("%s %s：%q（列表认得出：%v）", goos, c.name, hint, isFrpcBlockedMsg(hint))
+				}
 			}
 		}
 	}
