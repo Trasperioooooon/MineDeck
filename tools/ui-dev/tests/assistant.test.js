@@ -1476,6 +1476,39 @@ module.exports = {
     release();
   },
 
+  "助手确认后重新加载：操作执行中不再询问，不会过期，结束后只接一次结果": async t => {
+    await t.state({ ai: AI_ON, asst: { reset: true } });
+    const page = await t.open("#/", { setup: ctx => ctx.clock.install() });
+    await openDrawer(t);
+    await page.fill(".as-ta", "把人数改成 10");
+    await page.press(".as-ta", "Enter");
+    const dock = await waitDock(t, page, "修改 server.properties");
+    const asst = t.mock.state.asst;
+    let release;
+    asst.confirmGate = new Promise(r => { release = r; });
+    const running = page.locator('.as-tr.running:has-text("修改 server.properties")');
+    try {
+      await dock.getByText("确认执行", { exact: true }).click();
+      await t.until(() => asst.executed.length === 1, "后端已接受确认");
+      await t.until(() => running.isVisible(), "当前页面显示正在执行");
+      await page.reload();
+      await openDrawer(t);
+      await t.until(() => running.isVisible(), "刷新后仍显示正在执行");
+      t.eq(await page.locator(".as-dock .as-dk").count(), 0, "不再显示确认框");
+      await page.clock.fastForward(310000);
+      t.eq(await page.locator(".as-oc.expired").count(), 0, "超过原有效期没有变成过期");
+      t.ok(!/待确认|已过期|继续回复/.test(await page.textContent(".as-stl") || ""), "不提示待确认或继续");
+      await page.fill(".as-ta", "下一条草稿");
+      t.eq(await page.getAttribute(".as-snd", "aria-disabled"), "true", "本次操作完成前不能发新消息作废它");
+      t.eq(asst.executed.length, 1, "没有重复发起操作");
+    } finally { release(); }
+    await t.until(() => page.locator(".as-oc.confirmed").isVisible(), "收到真实结局");
+    await t.until(async () => (await page.getAttribute(".as-snd", "aria-label")) === "发送消息" && !(await page.getAttribute(".as-snd", "aria-disabled")), "自动接续后可以发送");
+    t.eq(await page.inputValue(".as-ta"), "下一条草稿", "期间草稿保留");
+    t.eq(await running.count(), 0, "执行中状态收起");
+    t.eq(await page.locator(".as-oc.confirmed").count(), 1, "结果只有一条");
+  },
+
   "确认框：执行得比有效期还久，不当成过期": async t => {
     await t.state({ ai: AI_ON, asst: { reset: true } });
     const page = await t.open("#/", { setup: ctx => ctx.clock.install() });

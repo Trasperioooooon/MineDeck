@@ -80,7 +80,7 @@ func (s *Service) publishItem(sess *Session, it *Item) {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	// 快照和推送保持同一顺序，避免旧的待处理卡片覆盖刚回报的结果。
-	sess.hub.publish(event{"type": "item", "item": slim(it)})
+	sess.hub.publish(event{"type": "item", "item": sess.slim(it)})
 }
 
 func (s *Service) publishState(sess *Session) {
@@ -218,6 +218,10 @@ func beginErr(err error) error {
 
 // blockedLocked 这个会话眼下能不能开始新的一轮：正在回复，或者 AI 设置改过、不能接着用（调用方持有 sess.mu）。
 func (s *Service) blockedLocked(sess *Session) error {
+	// 已确认的操作会自行回报结局。不能由新消息或「继续回复」把它当成过期卡片收掉。
+	if sess.Wait != nil && len(sess.Wait.executing) > 0 {
+		return ops.Errorf(409, "正在执行…")
+	}
 	if sess.busy {
 		return ErrBusy
 	}
@@ -486,7 +490,7 @@ func (s *Service) noticeLocked(sess *Session, level, text string) *Item {
 func (s *Service) noticeDetailLocked(sess *Session, level, text, detail string) *Item {
 	it := sess.newItem("notice", s.now())
 	it.Level, it.Text, it.Detail = level, text, detail
-	sess.hub.publish(event{"type": "item", "item": slim(it)})
+	sess.hub.publish(event{"type": "item", "item": sess.slim(it)})
 	return it
 }
 
@@ -693,14 +697,14 @@ func (s *Service) fail(sess *Session, it *Item, err error) {
 			sess.hub.publish(event{"type": "remove", "id": it.ID})
 		} else {
 			it.Partial, it.Think = true, capThink(it.Think)
-			sess.hub.publish(event{"type": "item", "item": slim(it)})
+			sess.hub.publish(event{"type": "item", "item": sess.slim(it)})
 		}
 	}
 	if sess.conv.UndoUser() {
 		for k := len(sess.Items) - 1; k >= 0; k-- {
 			if sess.Items[k].Kind == "user" && !sess.Items[k].Withdrawn {
 				sess.Items[k].Withdrawn = true
-				sess.hub.publish(event{"type": "item", "item": slim(sess.Items[k])})
+				sess.hub.publish(event{"type": "item", "item": sess.slim(sess.Items[k])})
 				break
 			}
 		}
@@ -941,18 +945,45 @@ func trimLines(red *Redactor, v any, body string) string {
 	return red.JSON(m)
 }
 
-// ---------- 提案处理完 ----------
+// ---------- 提案确认与处理结果 ----------
+
+func (s *Service) proposalSession(p *ops.Proposal) *Session {
+	if p == nil || p.Caller.Source != ops.SrcAssistant {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[p.Caller.Session]
+}
+
+// 确认后复查和执行期间，原订阅、重新取会话以及新订阅都应看到同一状态。
+func (s *Service) onConfirming(p *ops.Proposal) {
+	sess := s.proposalSession(p)
+	if sess == nil {
+		return
+	}
+	sess.mu.Lock()
+	w := sess.Wait
+	if w == nil {
+		sess.mu.Unlock()
+		return
+	}
+	if w.executing == nil {
+		w.executing = make(map[string]bool)
+	}
+	w.executing[p.ID] = true
+	it := sess.item(w.Item)
+	sess.mu.Unlock()
+	if it != nil {
+		s.publishItem(sess, it)
+	}
+	s.publishState(sess)
+}
 
 // onResolve 操作层通知：助手提出的提案处理完了（确认后执行完、执行失败、拒绝、过期、作废）。
 // 记进会话，这一轮的提案都处理完了就接着请求 AI。
 func (s *Service) onResolve(r ops.Resolution) {
-	p := r.Proposal
-	if p == nil || p.Caller.Source != ops.SrcAssistant {
-		return
-	}
-	s.mu.Lock()
-	sess := s.sessions[p.Caller.Session]
-	s.mu.Unlock()
+	sess := s.proposalSession(r.Proposal)
 	if sess == nil {
 		return
 	}
@@ -968,6 +999,7 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 	callID := ""
 	if w != nil {
 		callID = w.Props[r.Proposal.ID]
+		delete(w.executing, r.Proposal.ID)
 	}
 	if callID == "" { // 还没记下对照（确认得极快）：先存着
 		if w != nil || sess.busy {
@@ -1013,6 +1045,9 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 	sess.mu.Unlock()
 	if it != nil {
 		s.publishItem(sess, it)
+	}
+	if !all {
+		s.publishState(sess)
 	}
 	return all && !busy
 }
