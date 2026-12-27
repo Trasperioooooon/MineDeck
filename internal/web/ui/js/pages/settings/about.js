@@ -5,7 +5,7 @@
 import { api, hasAuthMeta, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
-import { SHARED } from "../../core/env.js";
+import { env, SHARED } from "../../core/env.js";
 import * as host from "../../core/host.js";
 import { confirm } from "../../kit/confirm.js";
 import { createField } from "../../kit/field.js";
@@ -188,16 +188,18 @@ export function mount(ctx) {
   const autoSw = createSwitch({
     label: "开机自动启动 MineDeck",
     checked: false,
-    tip: autoTip(servers.value),
+    disabled: env.isMac,
+    tip: env.isMac ? "Mac 版暂不支持" : autoTip(servers.value),
     onChange: next => ctx.run(() => saveAutoStart(next)),
   });
   const autoErrEl = h("span", { class: "sab-sm" });
   const autoRow = h("div", { class: "sab-sw-row", "data-sab-sw": "autoStart" }, autoSw.el, autoErrEl);
 
-  const grpStartup = h("div", { class: "sab-grp", role: "group", "aria-label": "启动与托盘" },
-    h("div", { class: "sab-gt", text: "启动与托盘" }),
+  const startupLabel = env.isMac ? "启动" : "启动与托盘";
+  const grpStartup = h("div", { class: "sab-grp", role: "group", "aria-label": startupLabel },
+    h("div", { class: "sab-gt", text: startupLabel }),
     h("div", { class: "sab-sws" },
-      h("div", { class: "sab-sw-row", "data-sab-sw": "minimizeToTray" }, traySw.el),
+      env.isMac ? null : h("div", { class: "sab-sw-row", "data-sab-sw": "minimizeToTray" }, traySw.el),
       autoRow,
     ),
   );
@@ -901,6 +903,13 @@ export function mount(ctx) {
       : "先保存存档并停止正在运行的服务器，随后退出程序";
     grpStartupHr.hidden = headless;
     grpStartup.hidden = headless;
+    // 首次请求失败时仍可进入设置，重试取得平台后再校正启动分组。
+    if (env.isMac && grpStartup.getAttribute("aria-label") !== "启动") {
+      grpStartup.setAttribute("aria-label", "启动");
+      grpStartup.querySelector(".sab-gt").textContent = "启动";
+      grpStartup.querySelector('[data-sab-sw="minimizeToTray"]')?.remove();
+      autoSw.setTip("Mac 版暂不支持");
+    }
     st.chRaw = cfg.updateChannel || "";
     st.chEff = info.updateChannel || (/-/.test(st.version) ? "latest" : "stable");
     st.silent = !!cfg.checkUpdateOnStart;
@@ -922,7 +931,8 @@ export function mount(ctx) {
     silentSw.setChecked(st.silent, { silent: true });
     traySw.setChecked(st.tray, { silent: true });
     autoSw.setChecked(st.autoStart, { silent: true });
-    if (!st.local) autoSw.setDisabled(true, "仅限本机操作；通过手机远程管理时需在主机上更改");
+    if (env.isMac) autoSw.setDisabled(true, "Mac 版暂不支持");
+    else if (!st.local) autoSw.setDisabled(true, "仅限本机操作；通过手机远程管理时需在主机上更改");
     else autoSw.setDisabled(false);
 
     paintUpdate(false);
@@ -930,7 +940,7 @@ export function mount(ctx) {
   };
 
   ctx.sub(appInfo, syncInfo);
-  ctx.sub(servers, list => autoSw.setTip(autoTip(list)));
+  ctx.sub(servers, list => autoSw.setTip(env.isMac ? "Mac 版暂不支持" : autoTip(list)));
   paintUpdate(false);
   paintHook();
 

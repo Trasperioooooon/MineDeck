@@ -2,7 +2,7 @@
 // 窗口版和嵌入模式的判断都在 core/host.js 里（宿主的函数只在那里碰），这里转交。
 
 import { appInfo } from "./data.js";
-import { isEmbed, isWindow } from "./host.js";
+import { isEmbed, isWindow, macFrame } from "./host.js";
 
 /**
  * 都是值（读属性，不带括号），免得一个是值、一个是函数，写成 if (env.isLocal) 恒为真：
@@ -16,6 +16,7 @@ import { isEmbed, isWindow } from "./host.js";
  */
 export const env = {
   get isWindow() { return isWindow; },
+  get isMac() { return isWindow ? !!macFrame : appInfo.value?.platform === "darwin"; },
   get isEmbed() { return isEmbed; },
   get isLocal() { return appInfo.value ? !!appInfo.value.local : isWindow; },
   get isLinux() { return !!appInfo.value && appInfo.value.platform === "linux"; },
@@ -29,7 +30,7 @@ export const env = {
  */
 export function cloudEligible() {
   const info = appInfo.value;
-  return !!info && env.isWindow && env.isLocal && !env.isLinux &&
+  return !!info && env.isWindow && env.isLocal && !env.isLinux && !env.isMac &&
     !info.headless && (!info.platform || info.platform === "windows");
 }
 

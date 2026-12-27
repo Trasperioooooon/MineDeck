@@ -8,7 +8,7 @@
 
 import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
-import { SHARED } from "../core/env.js";
+import { env, SHARED } from "../core/env.js";
 import { reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
 import { atLeast, spinWhile } from "./busy.js";
@@ -138,7 +138,7 @@ const PAGE_PRESETS = {
 export function pageState(kind, opts = {}) {
   const base = PAGE_PRESETS[kind] || {};
   const title = opts.title ?? (kind === "missing" && opts.name ? `找不到服务器「${opts.name}」` : base.title || "");
-  const subtitle = opts.subtitle ?? base.subtitle ?? "";
+  const subtitle = opts.subtitle ?? (kind === "quitting" && env.isWindow && env.isMac ? "" : base.subtitle ?? "");
   const useLogo = opts.logo ?? !!base.logo;
   const ic = opts.icon ?? base.icon ?? "";
   const spin = opts.spin ?? !!base.spin;
