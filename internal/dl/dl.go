@@ -81,9 +81,32 @@ var Client = &http.Client{
 	CheckRedirect: refuseRedirectSecrets,
 }
 
+// DownloadRedirect 让使用自有 HTTP 客户端的下载保留原来的跳转限制，同时移除跨源 Referer。
+func DownloadRedirect(check func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	if check == nil {
+		return refuseRedirectSecrets
+	}
+	return func(req *http.Request, via []*http.Request) error {
+		stripCrossOriginReferer(req, via)
+		return check(req, via)
+	}
+}
+
+// net/http 会自动填入上一跳的完整地址。跨源时不把下载参数带到另一个站点。
+func stripCrossOriginReferer(req *http.Request, via []*http.Request) {
+	if len(via) == 0 {
+		return
+	}
+	prev := via[len(via)-1]
+	if prev == nil || prev.URL == nil || req.URL == nil || prev.URL.Scheme != req.URL.Scheme || !strings.EqualFold(prev.URL.Host, req.URL.Host) {
+		req.Header.Del("Referer")
+	}
+}
+
 // refuseRedirectSecrets 默认客户端的重定向检查。次数沿用标准库的 10 次。
 // 地址里的 userinfo（user:password@host）不跟随：那是凭据，失败时也不该出现在日志里。
 func refuseRedirectSecrets(req *http.Request, via []*http.Request) error {
+	stripCrossOriginReferer(req, via)
 	if len(via) >= 10 {
 		return errors.New("重定向次数太多")
 	}

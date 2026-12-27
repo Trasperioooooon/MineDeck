@@ -360,6 +360,27 @@ func TestPriceRequestCarriesNothingExtra(t *testing.T) {
 	}
 }
 
+func TestPriceDownloadRedirect(t *testing.T) {
+	good := samplePrices(t)
+	cdn := newFake(t, func(_ int, _ recorded, w http.ResponseWriter) { _, _ = w.Write(good) })
+	source := newFake(t, func(_ int, _ recorded, w http.ResponseWriter) {
+		w.Header().Set("Location", cdn.srv.URL+"/price")
+		w.WriteHeader(http.StatusFound)
+	})
+	client := source.srv.Client()
+	b := newPriceBook(filepath.Join(t.TempDir(), "prices.json"), client, []string{source.srv.URL + "/source"}, time.Now)
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := cdn.requests(); len(got) != 1 || got[0].Header.Get("Referer") != "" || client.CheckRedirect != nil {
+		t.Fatalf("跨站跳转多带了请求头或改动了共用客户端：%+v", got)
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if err := b.Refresh(t.Context()); err == nil || len(cdn.requests()) != 1 {
+		t.Fatalf("必须尊重调用方的跳转限制：%v", err)
+	}
+}
+
 func TestPriceRefreshIncludesCacheWriteAndCancellation(t *testing.T) {
 	ps := &priceServer{body: samplePrices(t)}
 	f := ps.serve(t)

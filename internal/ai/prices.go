@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/dl"
 	"minedeck/internal/errhint"
 )
 
@@ -507,7 +508,9 @@ func (b *PriceBook) download(ctx context.Context, u string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "MineDeck (price estimate)")
-	resp, err := b.http.Do(req)
+	client := *b.http
+	client.CheckRedirect = dl.DownloadRedirect(client.CheckRedirect)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
