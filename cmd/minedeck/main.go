@@ -1,6 +1,6 @@
 // MineDeck — Windows 本地 Minecraft 服务器一键部署工具
 // GUI = 内嵌 Web 界面 + WebView2 原生窗口（缺失 WebView2 时自动回退默认浏览器；见 webview_windows.go）。
-// Mac 版（摸底阶段）还没有原生窗口，界面用默认浏览器打开（见 host_darwin.go）。
+// Mac 版使用 WKWebView，建窗失败时回退到默认浏览器（见 host_darwin.go）。
 package main
 
 import (
@@ -53,6 +53,7 @@ func main() {
 	mcpBridge := flag.Bool("mcp", false, "MCP 的 stdio 桥：由 AI 工具当子进程启动，把消息转给同一目录下运行着的 MineDeck（不打开窗口）")
 	allowRoot := flag.Bool("allow-root", false, "允许在特殊容器环境下以 root 身份启动远程监听")
 	flag.Parse()
+	showMacErrors = runtime.GOOS == "darwin" && !*nogui && !*mcpBridge && !*minimized
 	portExplicit := false
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "port" {
@@ -359,8 +360,12 @@ func main() {
 	if *nogui {
 		<-sig
 	} else if !openWebView(url, sig, *minimized) {
-		log.Println("WebView2 不可用，使用默认浏览器打开界面")
-		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+		if runtime.GOOS == "darwin" {
+			macFallback(url, *minimized)
+		} else {
+			log.Println("WebView2 不可用，使用默认浏览器打开界面")
+			_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+		}
 		<-sig
 	}
 
@@ -416,7 +421,12 @@ func rootWarning(goos string, euid int) string {
 	return ""
 }
 
+var showMacErrors bool
+
 func fatal(msg string) {
+	if showMacErrors {
+		macFatal(msg)
+	}
 	log.Println(msg)
 	if runtime.GOOS == "windows" {
 		// GUI 子系统下没有控制台，弹窗提示

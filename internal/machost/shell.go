@@ -1,0 +1,28 @@
+// Package machost 只负责 AppKit 事件循环及主线程派发。窗口策略由调用方提供。
+package machost
+
+import "encoding/json"
+
+type Config struct {
+	URL, Boot, Season, Color string
+	Width, Height            int
+	Minimized                bool
+}
+
+// Event 的元数据由原生委托填写，页面只能提供 Body。
+type Event struct {
+	Kind, Scheme, Host, URL string
+	Main, Zoomed            bool
+	Port, Millis            int
+	Body                    json.RawMessage
+}
+
+type Handler func(Event) (any, error)
+
+type Shell interface {
+	Run(Config, Handler) bool
+	// Post 可从任意 goroutine 调用，执行时窗口可能已关闭。
+	Post(action, value string)
+}
+
+type Native struct{}
