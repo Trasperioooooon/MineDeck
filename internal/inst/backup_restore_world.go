@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -110,8 +111,8 @@ func readBackupPack(files []*zip.File) (*backupPack, error) {
 // packPath 一项在包里的路径：反斜杠按分隔符算，去掉 ./ 和重复的斜杠。下面几种报错，整包都不还原，哪怕它不在世界里：
 //   - 符号链接；
 //   - 绝对路径，和绕回上一级的 ..；
-//   - 带冒号的：在 Windows 上是盘符，或者会写进文件的备用数据流；
-//   - 有一段以点或空格结尾的：Windows 落盘时会去掉，world. 就成了 world，和认世界时比的对不上。
+//   - 盘符开头的绝对路径；在 Windows 上还要拒绝所有冒号，避免写入备用数据流；
+//   - Windows 上有一段以点或空格结尾的：落盘时会去掉，world. 就成了 world，和认世界时比的对不上。
 //
 // 不用 path.Clean：other/../world/level.dat 化简以后看着就是世界里的文件，看不出它绕回过上一级。
 func packPath(f *zip.File) (name string, dir bool, err error) {
@@ -121,13 +122,18 @@ func packPath(f *zip.File) (name string, dir bool, err error) {
 	n := strings.ReplaceAll(f.Name, `\`, "/")
 	// 有的工具写的文件夹条目以反斜杠结尾，又不带文件夹属性，标准库当它是文件
 	dir = strings.HasSuffix(n, "/") || f.FileInfo().IsDir()
-	bad := strings.HasPrefix(n, "/") || strings.Contains(n, ":")
+	bad := strings.HasPrefix(n, "/") || strings.ContainsRune(n, 0)
 	var segs []string
 	for _, s := range strings.Split(n, "/") {
 		if s == "" || s == "." {
 			continue
 		}
-		bad = bad || strings.TrimRight(s, ". ") != s // 也挡住了 ..
+		if s == ".." || len(segs) == 0 && len(s) == 2 && hasDrivePrefix(s) {
+			bad = true
+		}
+		if runtime.GOOS == "windows" && (strings.Contains(s, ":") || strings.TrimRight(s, ". ") != s) {
+			bad = true
+		}
 		segs = append(segs, s)
 	}
 	if bad || len(segs) == 0 && !dir {

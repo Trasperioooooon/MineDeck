@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -358,9 +359,6 @@ func TestRestoreRefusalsLeaveEverythingUntouched(t *testing.T) {
 		{name: "绝对路径", pack: map[string]string{world: "backup", "/etc/evil": "x"}, msg: "非法路径"},
 		{name: "反斜杠开头", pack: map[string]string{world: "backup", `\\host\share\evil`: "x"}, msg: "非法路径"},
 		{name: "盘符", pack: map[string]string{world: "backup", "C:/evil": "x"}, msg: "非法路径"},
-		{name: "带冒号", pack: map[string]string{world: "backup", "world/level.dat:evil": "x"}, msg: "非法路径"},
-		{name: "以点结尾", pack: map[string]string{world: "backup", "world./region/r.0.0.mca": "x"}, msg: "非法路径"},
-		{name: "以空格结尾", pack: map[string]string{world: "backup", "world /region/r.0.0.mca": "x"}, msg: "非法路径"},
 		{name: "世界外面的符号链接", pack: map[string]string{world: "backup"}, raw: symlinkHeader("plugins/evil"), msg: "符号链接"},
 
 		{name: "加了密码", pack: map[string]string{world: "backup"},
@@ -737,6 +735,55 @@ func TestTakeRefusesWorldWithoutFiles(t *testing.T) {
 	for _, from := range []string{"world", "gone"} {
 		if _, err := p.take(from, "world"); err == nil || !strings.Contains(err.Error(), "世界「"+from+"」是空的，没有还原") {
 			t.Errorf("%s 里没有主世界的文件，应当拒绝：%v", from, err)
+		}
+	}
+}
+
+func TestRestorePlatformNames(t *testing.T) {
+	for _, name := range []string{"world/12:34.json", "world/folder./map", "world/file ", "world/x:note", "logs/10:05.log"} {
+		t.Run(name, func(t *testing.T) {
+			m, dir := tempInstance(t)
+			file := putBackup(t, map[string]string{"world/level.dat": "backup", name: "value"})
+			err := m.RestoreBackup("s", file)
+			if runtime.GOOS == "windows" {
+				if err == nil || !strings.Contains(err.Error(), "非法路径") || readLevel(t, dir) != "current" || len(backupFiles(t, m)) != 1 {
+					t.Fatalf("Windows 应在改动前拒绝：%v", err)
+				}
+				return
+			}
+			if err != nil || readLevel(t, dir) != "backup" {
+				t.Fatalf("应能还原：%v", err)
+			}
+			p := filepath.Join(dir, filepath.FromSlash(name))
+			if strings.HasPrefix(name, "world/") {
+				if got := mustRead(t, p); got != "value" {
+					t.Fatalf("文件内容不符：%q", got)
+				}
+			} else if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Fatalf("不应解开世界外的日志：%v", err)
+			}
+		})
+	}
+}
+
+func TestRestoreOwnUnixNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许这些文件名")
+	}
+	m, dir := tempInstance(t)
+	files := map[string]string{"world/data/12:34.json": "saved", "world/data/point.": "dot", "world/data/space ": "space"}
+	writeTree(t, dir, files)
+	file, err := m.CreateBackup("s", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, dir, map[string]string{"world/data/12:34.json": "changed"})
+	if err := m.RestoreBackup("s", file); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range files {
+		if got := mustRead(t, filepath.Join(dir, k)); got != want {
+			t.Fatalf("%s 还原为 %q", k, got)
 		}
 	}
 }
