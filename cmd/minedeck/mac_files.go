@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,6 +103,13 @@ func (w *macWindow) external(raw string) error {
 	return openExternalURL(raw, func(err error) { w.shell.Post("eval", openURLFailedJS(err)) })
 }
 
+// localTextFile 判断本机地址是否为随程序提供的文本，例如「关于」页的字体许可。这类链接要求打开新窗口，
+// 由默认浏览器显示。带查询或片段的地址可能含令牌，不交出。
+func localTextFile(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && !strings.ContainsAny(raw, "?#") && strings.HasSuffix(u.Path, ".txt")
+}
+
 func (w *macWindow) navigation(e machost.Event) string {
 	raw := e.URL
 	if e.Download {
@@ -114,6 +122,9 @@ func (w *macWindow) navigation(e machost.Event) string {
 		}
 		if !e.Popup {
 			return "allow"
+		}
+		if localTextFile(raw) {
+			_ = w.external(raw)
 		}
 	case navOpenExternal:
 		if !e.Download && !e.Response {

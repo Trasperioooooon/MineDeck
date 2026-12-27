@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"minedeck/internal/machost"
@@ -31,6 +32,43 @@ func TestMacNavigation(t *testing.T) {
 		t.Fatal("拒绝本地文件")
 	}
 }
+
+// 要开新窗口的地址：外链和随程序提供的文本交给默认浏览器，其余本机地址不交出，免得带出令牌。
+func TestMacPopupHandsOff(t *testing.T) {
+	old := launchURL
+	t.Cleanup(func() { launchURL = old })
+	opened := make(chan string, 1)
+	launchURL = func(s string) error { opened <- s; return nil }
+	w := newMacWindow(&fakeMacShell{}, uiURL(27333, ""), nil)
+	const local = "http://127.0.0.1:27333/"
+	for _, c := range []struct {
+		raw  string
+		open bool
+	}{
+		{local + "fonts/OFL-Geist.txt", true}, {"https://example.com/a", true},
+		{local, false}, {local + "#token=00ff", false}, {local + "fonts/OFL-Geist.txt?token=00ff", false},
+		{local + "fonts/OFL-Geist.txt#token=00ff", false}, {local + "api/app", false}, {"file:///tmp/a.txt", false},
+	} {
+		if got := w.navigation(machost.Event{URL: c.raw, Popup: true}); got != "cancel" {
+			t.Errorf("%s: %s", c.raw, got)
+		}
+		wait := 50 * time.Millisecond
+		if c.open {
+			wait = 2 * time.Second
+		}
+		select {
+		case got := <-opened:
+			if !c.open || got != c.raw {
+				t.Errorf("不应打开 %s", got)
+			}
+		case <-time.After(wait):
+			if c.open {
+				t.Errorf("没有打开 %s", c.raw)
+			}
+		}
+	}
+}
+
 func TestMacDownload(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "中文 空格.zip")
