@@ -101,6 +101,9 @@ func pack(out string) error {
 	if err = run("/usr/bin/plutil", "-lint", plist); err != nil {
 		return err
 	}
+	if err = copyResources(filepath.Join(contents, "Resources")); err != nil {
+		return err
+	}
 	bin := filepath.Join(binDir, "MineDeck")
 	if err = run("go", "build", "-o", bin, "./cmd/minedeck"); err != nil {
 		return err
@@ -115,6 +118,26 @@ func pack(out string) error {
 		return err
 	}
 	return os.Rename(bundle, target)
+}
+
+// 应用图标由 Info.plist 的 CFBundleIconFile 指定。菜单栏图标由 internal/machost 按名称加载，
+// 文件名以 Template 结尾时系统按模板图处理。三个文件由 tools/mac-icon/draw.py 生成。
+var resources = []string{"MineDeck.icns", "StatusTemplate.png", "StatusTemplate@2x.png"}
+
+func copyResources(dir string) error {
+	if err := os.Mkdir(dir, 0755); err != nil {
+		return err
+	}
+	for _, name := range resources {
+		data, err := os.ReadFile(filepath.Join("deploy", "macos", name))
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(filepath.Join(dir, name), data, 0644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // 无 cgo 的构建只能打开浏览器，不应作为自用窗口版交付。
