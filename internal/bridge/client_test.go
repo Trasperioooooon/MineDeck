@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -387,18 +389,34 @@ func TestClientBusyAndVersion(t *testing.T) {
 // 还没连上过：连不上的话宽限期后放弃（模组没加载或端口没开）；NotBefore 之前不连接；
 // 端口在配置里改了，下次连接就连新端口；没有配置文件也算在宽限期里。
 func TestClientConnectRules(t *testing.T) {
-	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	deadPort := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	c := Start(fastOpts(instDir(t, deadPort, tok)))
-	select {
-	case <-c.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("一直连不上应放弃")
-	}
-	if err := c.Err(); err == nil || !strings.Contains(err.Error(), "连不上桥接模组") || !strings.Contains(err.Error(), "可能没有加载") {
-		t.Fatalf("连不上：%v", err)
-	}
+	// 刚释放的端口可能马上被其他监听器复用，把预期的拨号失败变成握手失败。
+	// 只在验证持续拒绝连接时替换拨号，下面的握手和换端口仍走回环连接。
+	unavailable := fastOpts(instDir(t, 31074, tok))
+	synctest.Test(t, func(t *testing.T) {
+		refused := errors.New("connection refused")
+		attempts := 0
+		unavailable.dial = func(_ context.Context, addr string) (net.Conn, error) {
+			if addr != "127.0.0.1:31074" {
+				t.Errorf("拨号地址与配置不一致：%s", addr)
+			}
+			attempts++
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: refused}
+		}
+		start := time.Now()
+		c := Start(unavailable)
+		defer c.Stop("测试结束")
+		select {
+		case <-c.Done():
+		case <-time.After(5 * time.Second):
+			t.Fatal("一直连不上应放弃")
+		}
+		if attempts < 2 || time.Since(start) < unavailable.Grace {
+			t.Fatalf("宽限期内应继续重试：%d 次，耗时 %v", attempts, time.Since(start))
+		}
+		if err := c.Err(); !errors.Is(err, refused) || !strings.Contains(err.Error(), "连不上桥接模组") || !strings.Contains(err.Error(), "可能没有加载") {
+			t.Fatalf("连不上：%v", err)
+		}
+	})
 
 	m := newFakeMod(t, tok)
 	o := fastOpts(instDir(t, m.port(), tok))

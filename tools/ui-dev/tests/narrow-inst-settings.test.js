@@ -370,19 +370,26 @@ module.exports = {
   "窄屏·内存条：长按看说明、竖着划过都不改数值；点一下、横着拖才改": async t => {
     const page = await openNarrow(t, instUrl(SURV, "settings/jvm"), { state: { stage4: { active: true } } });
     await page.waitForSelector(".mg-bar .mg-cell");
-    const now = () => page.getAttribute(".mg-bar", "aria-valuenow");
+    const bar = page.locator(".mg-bar");
+    const now = () => bar.getAttribute("aria-valuenow");
     const tip = () => page.evaluate(() => document.querySelector("#tips .k-tip.is-on")?.textContent || "");
-    const at = async f => { const b = await page.locator(".mg-bar").boundingBox(); return { x: b.x + b.width * f, y: b.y + b.height / 2 }; };
+    const at = async f => { const b = await bar.boundingBox(); return { x: b.x + b.width * f, y: b.y + b.height / 2 }; };
     const was = await now();
     await touch(t, page, await at(0.9), { hold: 700 });
     t.ok((await tip()) !== "", "长按弹出说明");
     t.eq(await now(), was, "长按不改数值");
+    // 松手后页面还会惯性滚动，内存条可能滑到固定标签栏下面。等实际滚完再定位下一次触摸。
+    await bar.evaluate(el => {
+      const pg = el.closest(".pg"), start = pg.scrollTop;
+      pg.addEventListener("scrollend", () => { window.__memScrolled = pg.scrollTop > start; }, { once: true });
+    });
     const p = await at(0.9);
     await touch(t, page, p, { path: [8, 20, 40, 70].map(d => ({ x: p.x, y: p.y - d })) });
+    await page.waitForFunction(() => window.__memScrolled);
     t.eq(await now(), was, "竖着划过去是滚页面，不改数值");
-    await page.waitForTimeout(400);
-    const q = await at(0.62);
-    await page.touchscreen.tap(q.x, q.y);
+    await bar.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    const b = await bar.boundingBox();
+    await bar.tap({ position: { x: b.width * 0.62, y: b.height / 2 } });
     const tapped = await now();
     t.ok(tapped !== was, `点一下改到点的地方：${was} → ${tapped}`);
     const r = await at(0.62), to = await at(0.7);
