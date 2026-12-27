@@ -103,6 +103,12 @@ export function mount(ctx) {
     submitting: false,
   };
 
+  // 首次进入就要求登录时版本列表还没有读到，要让路由照常重装。退回第一步也可能已有草稿。
+  ctx.guard({
+    keepOnReload: () => !!restored || st.stepId !== "core" || !!st.mc || st.core !== "paper"
+      || st.nameTouched || st.memTouched || st.portTouched,
+  });
+
   let stepCtx = null;
   let corePicker = null;
   let modCart = null;

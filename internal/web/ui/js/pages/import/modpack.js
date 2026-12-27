@@ -79,6 +79,8 @@ export function mountModpack(ctx) {
     created: false,
   };
 
+  ctx.guard({ keepOnReload: () => !!st.scan || st.uploading });
+
   let stepCtx = null;
   let coverCard = null;
   let memGrid = null;

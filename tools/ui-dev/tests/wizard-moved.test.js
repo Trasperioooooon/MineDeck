@@ -91,7 +91,126 @@ async function wizardToConfig(page, { play = "vanilla", core = "" } = {}) {
   await page.waitForSelector("#nw-port");
 }
 
+// 用仿真后端触发过期，走页面现有的登录框。等共享数据重新取回，避免只检查退场中的旧节点。
+async function loginAgain(t, page, { paste = false, trigger } = {}) {
+  t.allowStatus(401);
+  await t.state({ requireLogin: true, listenMode: "lan", lanSet: true, lanPassword: "mock-password" });
+  if (trigger) await trigger();
+  else await page.evaluate(async () => {
+    const { api } = await import("./js/core/api.js");
+    await api.get("/api/app").catch(e => { if (!e.needLogin) throw e; });
+  });
+  const pw = '.k-dlg input[type="password"]';
+  await page.waitForSelector(pw);
+  const fresh = ["/api/app", "/api/instances"].map(path => page.waitForResponse(r => new URL(r.url()).pathname === path && r.status() === 200));
+  if (paste) await page.evaluate(() => { location.hash = "#token=mock"; });
+  else {
+    await page.fill(pw, "mock-password");
+    await page.click('.k-dlg [data-key="ok"]');
+  }
+  await Promise.all(fresh);
+  await page.waitForSelector(pw, { state: "detached" });
+  await page.waitForSelector("#pages > .pg:not([inert])");
+}
+
 module.exports = {
+  "登录失效后保留新建向导参数，刷新服务器列表且可以继续创建": async t => {
+    await t.state({ local: false });
+    const page = await t.open("#/new", { token: null });
+    await wizardToConfig(page);
+    await page.fill(".s3-ie.is-title", "重登后创建");
+    await page.fill("#nw-port", "25749");
+    await page.click("#nw-eula .k-sw");
+    await loginAgain(t, page);
+    t.ok(await page.isVisible("#nw-port"), "停在参数步骤");
+    t.eq(await page.inputValue("#nw-port"), "25749", "端口保留");
+    t.eq(await page.inputValue(".s3-ie.is-title"), "重登后创建", "名称保留");
+    t.eq(await page.getAttribute("#nw-eula .k-sw", "aria-checked"), "true", "手动勾选的协议仍在");
+    t.ok(!t.mock.state.lastCreate, "登录不自动提交");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".np-root");
+    await page.click("#wnav .wbtn-next");
+    await t.until(() => t.mock.state.lastCreate?.name === "重登后创建", "可以继续提交");
+    t.eq(t.mock.state.lastCreate.port, 25749, "提交用的仍是原端口");
+  },
+
+  "登录失效后保留最后一步：创建请求回 401，重新登录不自动重发": async t => {
+    await t.state({ local: false });
+    const page = await t.open("#/new", { token: null });
+    const posts = watchReqs(page, (r, p) => r.method() === "POST" && p === "/api/instances");
+    await wizardToConfig(page);
+    await page.fill(".s3-ie.is-title", "手动重提");
+    await page.click("#nw-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".np-root");
+    await loginAgain(t, page, { trigger: () => page.click("#wnav .wbtn-next") });
+    t.ok(await page.isVisible(".np-root"), "仍在联机步骤");
+    t.eq(posts.length, 1, "登录本身不重试写请求");
+    await page.click("#wnav .wbtn-next");
+    await t.until(() => t.mock.state.lastCreate?.name === "手动重提", "手动重试后才创建");
+    t.eq(posts.map(x => x.body.name), ["手动重提", "手动重提"], "提交使用原来的名称");
+  },
+
+  "登录失效后保留地图和接管页未送出的路径，正常离开不拦截": async t => {
+    for (const kind of ["map", "adopt"]) {
+      await t.state({ requireLogin: false, local: true, headless: true, platform: "linux" });
+      const page = await t.open("#/import/" + kind, { token: null, path: "/next/" });
+      const input = `#imp-${kind}-path`;
+      await page.fill(input, "imports/my-server");
+      await loginAgain(t, page, { paste: true });
+      t.eq(await page.inputValue(input), "imports/my-server", kind + " 未送出的路径还在");
+      await page.evaluate(() => { location.hash = "#/"; });
+      await page.waitForSelector(".hm-lc");
+      t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "不额外询问是否保存");
+      await page.evaluate(k => { location.hash = "#/import/" + k; }, kind);
+      t.eq(await page.inputValue(input), "", "离开后不带回上一份草稿");
+    }
+  },
+
+  "登录失效后保留导入整合包和交接包的扫描结果与参数": async t => {
+    for (const [kind, file] of [["modpack", "pack.mrpack"], ["transfer", "server.mdpack"]]) {
+      await t.state({ requireLogin: false, local: true });
+      const page = await t.open("#/import/" + kind, { token: null, path: "/next/" });
+      const discard = watchReqs(page, (r, p) => p === "/api/import/modpack/discard");
+      await page.waitForSelector(".imp-dz");
+      await page.setInputFiles('input[type="file"]', fakeZip(file));
+      await page.waitForSelector(".imp-cov");
+      await page.click("#wnav .wbtn-next");
+      await page.fill(".s3-ie.is-title", "待导入服务器");
+      await page.fill("#imp-port", "25750");
+      await loginAgain(t, page, { paste: true });
+      t.eq(discard.length, 0, "重登期间不能丢弃暂存包");
+      t.ok(await page.isVisible("#imp-port"), kind + " 停在参数步骤");
+      t.eq(await page.inputValue("#imp-port"), "25750", "导入端口保留");
+      t.eq(await page.inputValue(".s3-ie.is-title"), "待导入服务器", "导入名称保留");
+      await page.click("#wnav .wbtn-back");
+      await page.waitForSelector(".imp-cov");
+      if (kind === "modpack") {
+        await page.evaluate(() => { location.hash = "#/"; });
+        await t.until(() => discard.length === 1, "真正离开时才清理暂存包");
+      }
+    }
+  },
+
+  "登录失效后保留地图扫描和选中的核心版本": async t => {
+    await t.state({ local: false, world: { reset: true } });
+    const page = await t.open("#/import/map", { token: null });
+    const discard = watchReqs(page, (r, p) => p === "/api/world/discard");
+    await page.waitForSelector(".imp-dz");
+    await page.setInputFiles('input[type="file"]', fakeZip("skycity.zip", "sky"));
+    await page.waitForSelector(".imp-cov");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector('.s3-vrow[data-ver="1.19.4"].is-on');
+    await page.click('.s3-vrow[data-ver="1.21.4"]');
+    await page.click("#imp-map-ack .k-sw");
+    await loginAgain(t, page);
+    t.eq(discard.length, 0, "重新登录没有丢弃地图");
+    t.ok(await page.isVisible('.s3-vrow[data-ver="1.21.4"].is-on'), "仍是选定的版本");
+    t.eq(await page.getAttribute("#imp-map-ack .k-sw", "aria-checked"), "true", "没有重置已选的升级确认");
+    await page.evaluate(() => { location.hash = "#/"; });
+    await t.until(() => discard.length === 1, "离开后正常清理扫描结果");
+  },
+
   "默认端口避开已有服务器与外部程序，向导失焦查外部占用不拦创建，返回修改保留已填端口": async t => {
     // 1) 新建向导、用已有地图开服、导入整合包三处默认端口均调用 /api/ports/suggest 避开 25565~25567 -> 25568
     await t.state({ instReset: true, taskStage: 4, modCart: { reset: true } });

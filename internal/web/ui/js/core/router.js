@@ -94,6 +94,7 @@ function newLife(parent) {
  *   guard({ dirty, save, discard })  登记没保存的修改：dirty() 返回没存的项数（0 是干净的）；save() 存下，返回 false 表示没存成、留在这页；
  *                   discard() 丢掉草稿。一页可以登记好几处，问的时候项数加在一起。存的时候 dirty() 就报 0 的（存着时可以离开，
  *                   没存成另外提示），再给 saving()：正在存时返回真，嵌入模式里外层才知道要先问（见 unsaved）
+ *   guard({ keepOnReload })  仅阻止重新登录后的重装。向导草稿没有单独的保存动作，正常离开时不询问。
  *   guard({ stop })  登记一件离开就会中断的事（文件页正在上传）：登记着就算正在做，stop() 真的停下它，用户选了「离开」才调。
  *                   做完了调返回的函数注销；没做成的注销时带 { stay: true }：这时正开着问它的框的，留在原处，不带着人走
  *   child(el)       给页里换来换去的一块（详情页的标签、向导的步）单开一个小的生命周期，返回同样一套成员，另加 end()；el 不给就沿用外面的
@@ -201,6 +202,7 @@ const guardsOf = life => {
 const dirtyOf = life => guardsOf(life).map(([g, l]) => [g, dirtyNow(g), l]).filter(([, n]) => n > 0);
 const runningOf = life => guardsOf(life).filter(([g]) => g.stop); // 离开就会中断的事
 const heldUp = life => dirtyOf(life).length > 0 || runningOf(life).length > 0; // 离开以前有没有要问的
+const keepOnReload = life => heldUp(life) || guardsOf(life).some(([g]) => g.keepOnReload?.());
 
 let opts = null; // start 交进来的：el、routes、aliases、fallback、shell、ask、askStop、onRunning、elsewhere
 let cur = null; // 现在这一页：{ route, path, params, idx, life, ctx, el, inst }
@@ -425,7 +427,7 @@ async function visit(w) {
   const again = !!cur && target.path === cur.path;
   const reloading = w.how === "reload"; // reload()：不问离开前拦、不走 update()，整页重装
   // 排队等着的时候已经换了页、或者这一页有了离开前要问的：这次重装作废（reload() 进队时查过一次，这里再查一次）
-  if (reloading && (!cur || cur.path !== target.path || heldUp(cur.life))) return;
+  if (reloading && (!cur || cur.path !== target.path || keepOnReload(cur.life))) return;
   if (cur && !reloading) {
     const ok = await mayLeave(cur.life);
     if (!ok) { want = null; restore(); return; } // 留下：问着的时候又来的那几次（连按后退、又点了别的）也是同一个回答，不再问一遍、更不能趁机走掉
@@ -599,12 +601,12 @@ export function confirmLeave(o) {
 
 /**
  * 把现在这一页整页重装一遍、数据重取（局域网里重新登录以后用）：不问离开前拦、不走页面的 update()。
- * 这一页有没存的修改时什么都不做——修改留着，数据本来就是登录前取到的，用户再点一次保存就能存上；正在上传的也不打断。
+ * 正在上传、存在未保存的修改或页面要求保留向导草稿时，不重装。共享数据照常刷新。
  * after：可选的 Promise。旧页照样马上拆掉，新页等它落定（成功、失败都算）再装——登录以后等程序信息刷新完，
  * 新页一装上就照着对的平台、对的本机与否画。
  */
 export function reload(after) {
-  if (!cur || heldUp(cur.life)) return;
+  if (!cur || keepOnReload(cur.life)) return;
   request(cur.path, "reload", after);
 }
 

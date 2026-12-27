@@ -61,6 +61,8 @@ export function mountTransfer(ctx) {
     submitting: false,
   };
 
+  ctx.guard({ keepOnReload: () => !!st.summary || st.uploading });
+
   let stepCtx = null;
   let coverCard = null;
   let memGrid = null;

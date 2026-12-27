@@ -69,6 +69,8 @@ export function mountAdopt(ctx) {
     submitting: false,
   };
 
+  ctx.guard({ keepOnReload: () => !!st.scan || !!st.dirInput || st.scanning });
+
   // 所有部件句柄提前声明，避免 ctx.sub 同步回调触发 TDZ
   let stepCtx = null;
   let coreEditor = null;
