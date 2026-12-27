@@ -15,6 +15,16 @@ export function mountTitlebar(bar, { beforeClose, afterLogo } = {}) {
     document.documentElement.style.setProperty("--h-titlebar", "0px");
     return;
   }
+  if (host.macFrame) {
+    const root = document.documentElement;
+    root.dataset.macWindow = "";
+    const { trafficWidth, titleHeight } = host.macFrame;
+    if (trafficWidth > 0) root.style.setProperty("--mac-traffic", trafficWidth + "px");
+    if (titleHeight > 0) root.style.setProperty("--h-titlebar", titleHeight + "px");
+    bar.append(h("span", { class: "tb-sp" }));
+    mountDrag(bar);
+    return;
+  }
   // 应用图标是逐尺寸画的像素画：按显示缩放取最接近的一张，最近邻放大。不让拖（浏览器里按住会拖出图片的残影）
   const img = name => SHARED + "img/" + name;
   bar.append(h("img", {
@@ -77,7 +87,10 @@ export function mountTitlebar(bar, { beforeClose, afterLogo } = {}) {
   // 最大化、还原以后（点了键、双击了标题栏、Win+↑ 这类系统操作）窗口大小会变，跟着换图标
   addEventListener("resize", paintMax);
   paintMax();
+  mountDrag(bar);
+}
 
+function mountDrag(bar) {
   // 空白处按下 → 交给系统拖动；双击 → 最大化或还原。键、链接、输入框上按下的不算。
   // 第一下按下就进了系统的拖动循环，松开被它收走，网页收不到 dblclick，所以双击在 mousedown 里自己认：
   // 离上一下不超过系统的双击间隔、屏幕上几乎没动（拖过窗口的不算），第二下改成最大化或还原，不再拖。

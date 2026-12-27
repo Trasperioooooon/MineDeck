@@ -152,6 +152,9 @@ class Case {
       ...(setup && localStorage.length ? { storageState: { cookies: [], origins: [{ origin, localStorage }] } } : {}),
     });
     if (host) await this.ctx.addInitScript(hostStub, dbl);
+    if (host === "mac") await this.ctx.addInitScript(() => {
+      window.__MD_HOST = { platform: "darwin", titleHeight: 40, trafficWidth: 72, fullscreen: false };
+    });
     if (defender) await this.ctx.addInitScript(defenderStub, defender);
     if (boot) await this.ctx.addInitScript(b => { window.__MD_BOOT = b; }, boot);
     if (setup) await setup(this.ctx);

@@ -12,6 +12,8 @@ const isTop = () => {
 
 /** 窗口版：宿主注入了 hostWin… 那几个函数，并且是顶层页面（WebView2 会把宿主函数的包装注入进框里，框里不算窗口）。别处经 core/env.js 的 env.isWindow 读，不直接碰 window.host…。 */
 export const isWindow = typeof window.hostWinClose === "function" && isTop();
+// 首帧标题栏早于 /api/app。只在实际的顶层窗口读取原生几何。
+export const macFrame = isWindow && window.__MD_HOST?.platform === "darwin" ? window.__MD_HOST : null;
 
 /**
  * 嵌入模式：地址查询串里 embed 等于 cloud，并且不是顶层页面（远端 MineDeck 装进本机窗口的框里，中转口的一次性入口最后 location.replace 到这儿）。
