@@ -64,6 +64,8 @@ public static class W {
     AttachThreadInput(me, other, true); SetForegroundWindow(h); AttachThreadInput(me, other, false); Thread.Sleep(80);
     return GetForegroundWindow() == h;
   }
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int hh, uint f);
+  public static void Move(IntPtr h, int x, int y, int w, int hh) { SetWindowPos(h, IntPtr.Zero, x, y, w, hh, w == 0 ? 0x15u : 0x14u); }
   public static void Show(IntPtr h, int c) { ShowWindow(h, c); }
   public static void Close(IntPtr h) { PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
 }
@@ -82,6 +84,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'click' { [W]::Click([int]$c.x, [int]$c.y, [int]$c.n) }
       'drag' { [W]::Drag([int]$c.x1, [int]$c.y1, [int]$c.x2, [int]$c.y2) }
       'front' { $r = [W]::Front([IntPtr][long]$c.h) }
+      'move' { [W]::Move([IntPtr][long]$c.h, [int]$c.x, [int]$c.y, [int]$c.w, [int]$c.hh) }
       'show' { [W]::Show([IntPtr][long]$c.h, [int]$c.c) }
       'close' { [W]::Close([IntPtr][long]$c.h) }
       'screen' { $r = @([W]::GetSystemMetrics(0), [W]::GetSystemMetrics(1)) }

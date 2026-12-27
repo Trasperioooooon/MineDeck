@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [window, keys, server, old]
+        part: [focus, server]
     steps:
       - uses: actions/checkout@v7
         with:

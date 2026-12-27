@@ -141,7 +141,7 @@ async function step(name, fn) { if (!only.includes(name)) return; const t0 = Dat
 
 const PART = process.argv[2] || "window";
 setTimeout(() => { console.log("FAIL  整份超过 5 分钟，停下"); process.exit(2); }, 300000).unref();
-const only = { window: ["启动", "首次引导时刷新", "首页飘雪", "首页刷新", "失去和取回焦点", "拖标题栏", "飘雪开关", "编辑键", "页面报错和退出"], keys: ["启动", "浏览器功能键"], server: ["启动", "真建一台并启动、停止", "页面报错和退出"], old: ["对照 v3.5.1"] }[PART];
+const only = { window: ["启动", "首次引导时刷新", "首页飘雪", "首页刷新", "飘雪开关", "编辑键", "页面报错和退出"], keys: ["启动", "浏览器功能键"], focus: ["启动", "断开以后看焦点"], server: ["启动", "真建一台并启动、停止", "页面报错和退出"], old: ["对照 v3.5.1"] }[PART];
 let a = null;
 await step("启动", async () => {
   try { const { execSync } = await import("node:child_process"); execSync("pwsh -NoProfile -Command \"Set-DisplayResolution -Width 1600 -Height 900 -Force\"", { stdio: "ignore" }); } catch { /* 换不了就用原来的 */ }
@@ -217,6 +217,47 @@ await step("拖标题栏", async () => {
   const s = await at(a, ".tb-sp"); await sleep(700);
   await win("click", { x: s.x, y: s.y, n: 2 }); await sleep(1200);
   check("再双击还原，不点页面接着下", !(await a.main()).max && await moving(a), `最大化 ${(await a.main()).max}，焦点 ${await hasFocus(a)}`);
+});
+
+// Playwright 连着的时候会模拟焦点（页面以为自己一直在前台），所以这一份先断开，之后只用系统按键和截屏。
+// 看窗口右下一块（底部的积雪和落下的雪粒），别的窗口挪到左上角，不盖住它
+await step("断开以后看焦点", async () => {
+  await a.api("PUT", "/api/config", { onboarded: true, tosAccepted: true });
+  await a.page.reload(); await a.page.waitForSelector(".fx-snow canvas", { timeout: 15000 });
+  await front(a);
+  let w = await a.main(); await win("move", { h: w.h, x: 300, y: 40, w: 0, hh: 0 }); await sleep(500);
+  const bar = await at(a, ".tb-sp"); w = await a.main();
+  const off = { x: bar.x - w.l, y: bar.y - w.t };
+  await a.browser.close(); await sleep(1500);
+  const area = async () => { const m = await a.main(); return { l: m.r - 620, t: m.b - 330, w: 600, h: 300 }; };
+  const live = async (ms = 4000) => { const r = await area(), h = await win("hash", r), t = Date.now(); while (Date.now() - t < ms) { await sleep(250); if (await win("hash", r) !== h) return true; } return false; };
+  const fg = async () => { const f = (await windows()).find(x => x.fg); return f ? f.title || f.cls : "没有"; };
+  check("断开以后，前台时在下雪", await live(), `前台 ${await fg()}`);
+
+  spawn("notepad.exe", [], { stdio: "ignore", detached: true }).unref(); await sleep(2500);
+  const note1 = (await windows()).find(x => /notepad/i.test(x.cls) || /notepad/i.test(x.title));
+  await win("move", { h: note1.h, x: 0, y: 0, w: 280, hh: 300 }); await win("front", { h: note1.h }); await sleep(900);
+  const paused = !(await live(2500)); check("别的窗口在前面时停下", paused, `前台 ${await fg()}`);
+  await shot("focus-away");
+  await front(a); check("切回来（不点页面）接着下", await live(), `前台 ${await fg()}`);
+  await win("close", { h: note1.h }); await sleep(600);
+
+  w = await a.main(); await win("show", { h: w.h, c: 6 }); await sleep(900); await win("show", { h: w.h, c: 9 }); await sleep(900);
+  check("最小化再还原，不点页面接着下", await live(), `前台 ${await fg()}`);
+
+  w = await a.main(); await win("drag", { x1: w.l + off.x, y1: w.t + off.y, x2: w.l + off.x - 60, y2: w.t + off.y + 25 }); await sleep(700);
+  const m = await a.main(); check("拖标题栏能移动窗口", m.l !== w.l, `(${w.l},${w.t}) → (${m.l},${m.t})`);
+  check("拖完松手，不点页面接着下", await live(), `前台 ${await fg()}`);
+
+  await win("click", { x: m.l + off.x, y: m.t + off.y, n: 2 }); await sleep(1300);
+  check("双击标题栏最大化，不点页面接着下", (await a.main()).max && await live(), `最大化 ${(await a.main()).max}`);
+  const z = await a.main(); await win("click", { x: Math.round((z.l + z.r) / 2), y: z.t + off.y + 4, n: 2 }); await sleep(1300);
+  check("再双击还原，不点页面接着下", !(await a.main()).max && await live(), `最大化 ${(await a.main()).max}`);
+
+  // 单按一下 Alt：老版本上冒烟第三次运行时发现，按完以后程序像停住了。只记录，不算通过与否
+  await front(a); await win("key", { vk: 0x12 }); await sleep(700); const alt = await live(2500);
+  await win("key", { vk: 0x1B }); await sleep(500); console.log("日志：单按 Alt 以后雪", alt ? "照常下" : "停住了", "；再按 Esc", await live(2500) ? "接着下" : "仍停着");
+  a.p.kill();
 });
 
 await step("飘雪开关", async () => {
