@@ -12,7 +12,7 @@ import { env, localOnly } from "../../core/env.js";
 import { openLink } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
-import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
+import { svg as pixelSvg } from "../../lib/pixel16.js";
 import { atLeast, busyWhile } from "../../kit/busy.js";
 import { openModal } from "../../kit/confirm.js";
 import { setHold } from "../../kit/hold.js";
@@ -57,9 +57,6 @@ import {
 } from "./index.js";
 
 const EULA_URL = "https://aka.ms/MinecraftEULA";
-const KNOWN_PIXEL = new Set(PIXEL_CORES);
-const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
-
 const GAME_TYPES = ["survival", "creative", "adventure", "spectator"];
 const GAME_TYPE_LABELS = { survival: "生存", creative: "创造", adventure: "冒险", spectator: "旁观" };
 const DIFFICULTIES = ["peaceful", "easy", "normal", "hard"];

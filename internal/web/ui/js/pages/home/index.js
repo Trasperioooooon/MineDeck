@@ -2,7 +2,7 @@
 
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
-import { h } from "../../core/dom.js";
+import { h, zoomK } from "../../core/dom.js";
 import { SHARED } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import { publicHostInfo } from "../../core/public-host.js";
@@ -17,16 +17,8 @@ import { createCardActions, partitionInstances } from "./cards.js";
 import { styles as voiceStyles } from "../../parts/voice-setup.js";
 import { createNotices } from "./notices.js";
 import { createSponsor } from "./sponsor.js";
-import {
-  getMode,
-  getPins,
-  pickLanIP,
-  readStorage,
-  setMode,
-  togglePin,
-  writeStorage,
-  zoomK,
-} from "./util.js";
+import { getMode, setMode } from "./util.js";
+import { getPins, pickLanIP, readStorage, togglePin, writeStorage } from "../../parts/inst-util.js";
 
 export const styles = ["pages/home.css", ...voiceStyles];
 

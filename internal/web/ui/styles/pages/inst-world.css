@@ -293,18 +293,6 @@ button.wd-tag:hover { background: var(--hover); color: var(--text); }
   color: var(--faint);
 }
 .wd-dz-s.is-bad { color: var(--danger-text); }
-.wd-stk {
-  max-width: 100%;
-  padding: var(--sp-6) var(--sp-10);
-  border-radius: var(--r-chip);
-  background: var(--skeleton-soft);
-  font-family: var(--mono);
-  font-size: var(--fs-mini);
-  line-height: var(--lh-small);
-  color: var(--muted);
-  text-align: left;
-  overflow-wrap: anywhere;
-}
 
 .wd-upbar, .wd-xp {
   display: flex;

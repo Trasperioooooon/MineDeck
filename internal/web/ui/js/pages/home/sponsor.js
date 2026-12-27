@@ -4,10 +4,9 @@
 // - Esc 逐层关闭（大图 -> 赞赏浮层），若上层 #dialogs / #menus 有弹层则先让它们处理；离开页面自动清理。
 // - 键盘：打开浮层焦点落到第一颗收款码键、Tab 关在最上面那一层里转；大图打开聚焦它的 ×，关掉还给原来那颗键。
 
-import { h } from "../../core/dom.js";
+import { h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { curve, ms, reduced } from "../../core/motion.js";
 import { icon } from "../../lib/icons.js";
-import { viewH, viewW, zoomK } from "./util.js";
 
 const QR_DIR = new URL("../../../img/donate/", import.meta.url).href;
 const QR_MAIN = [

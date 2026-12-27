@@ -620,20 +620,24 @@ module.exports = {
     await page.click("#to-a");
     await page.waitForFunction(() => window.T.pages.a.id === 2 && document.querySelectorAll("#pages > .pg").length === 1);
     await page.evaluate(() => { window.T.go("/b"); window.T.reload(); window.T.pages.a.dirty = 1; });
-    await page.waitForTimeout(150);
-    t.eq([...await at(page), await page.evaluate(() => [window.T.pages.a.id, window.T.pages.a.dirty])], ["#/a", "A2", [2, 1]], "A 没有重装，修改还在");
+    // 排队的重装会在微任务中执行。淡出时旧节点仍在，直接核对路由和生命周期。
+    t.eq(await page.evaluate(() => [window.T.current()?.path, window.T.pages.a.id, window.T.pages.a.dirty, window.T.pages.a.unmounted]),
+      ["/a", 2, 1, false], "A 没有重装，修改还在");
+    t.eq(await at(page), ["#/a", "A2"], "地址和页面仍是 A");
     // 正在做的事也一样。要在排进去以后、轮到它以前开始，中间又不能经过一次询问（问完会把它停掉）：借 C 换参数的那一刻
     await page.evaluate(() => { window.T.pages.a.dirty = 0; });
     await page.click("#to-c2");
     await page.waitForFunction(() => window.T.pages.c && document.querySelectorAll("#pages > .pg").length === 1);
     await page.evaluate(() => {
       const c = window.T.pages.c;
+      window.T.running.length = 0;
       c.onUpdate = ctx => { c.onUpdate = null; window.T.reload(); ctx.guard({ stop: () => { c.stopped = true; } }); };
       window.T.go("/c/3");
     });
-    await page.waitForTimeout(150);
-    t.eq([...await at(page), await page.evaluate(() => [window.T.pages.c.id, window.T.pages.c.updates, !!window.T.pages.c.stopped, window.T.stopAsks])],
-      ["#/c/3", "C3", [1, ["3"], false, 1]], "C 换了参数、没有重装，没有停它、也没有问");
+    await page.waitForFunction(() => window.T.running.length > 0);
+    t.eq([...await at(page), await page.evaluate(() => [window.T.current()?.path, window.T.pages.c.id, window.T.pages.c.updates,
+      !!window.T.pages.c.stopped, window.T.stopAsks, window.T.running])],
+      ["#/c/3", "C3", ["/c/3", 1, ["3"], false, 1, [true]]], "换参后仍是原页面，上传未停止、没有询问或结束通知");
   },
 
   "有没有离开就会中断的事（onRunning）：从没有变成有、从有变回没有各报一次；做完、没做成、选离开、整块换走都会变回没有": async t => {

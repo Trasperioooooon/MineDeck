@@ -509,6 +509,8 @@ func TestServiceSettings(t *testing.T) {
 	if err != nil || v.Settings.Enabled || v.Link.State != "off" {
 		t.Fatalf("关掉：%+v %v", v, err)
 	}
+	// Stop 等的是发送方退出，仿真模组可能还没有在接收协程中记录 END。
+	waitFor(t, "模组收到 END", func() bool { return len(e.mod.Ends()) > 0 })
 	if ends := e.mod.Ends(); len(ends) != 1 || !strings.Contains(ends[0], "关掉了伙伴") {
 		t.Errorf("关掉时应先发 END：%v", ends)
 	}

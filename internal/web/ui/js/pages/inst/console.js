@@ -9,7 +9,6 @@ import { isLeft, streamURL } from "../../core/api.js";
 import { h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
-import * as router from "../../core/router.js";
 import { copyText } from "../../kit/copy.js";
 import { createField } from "../../kit/field.js";
 import { setHold } from "../../kit/hold.js";

@@ -109,6 +109,37 @@ func fillArtifact(ctx context.Context, project, mc, build string) (Artifact, err
 			return Artifact{}, fmt.Errorf("未找到 %s 构建 #%s", project, build)
 		}
 	}
+	return fillDownloadArtifact(project, chosen)
+}
+
+// MatchProxyArtifact 用本机 jar 的 SHA-256 找回未记录的代理端构建。仅查询指定版本，
+// 不回退到最新构建，也不把文件内容或摘要发送给上游。
+func MatchProxyArtifact(ctx context.Context, core Core, version, sum string) (Artifact, error) {
+	if core != CoreVelocity && core != CoreWaterfall || len(sum) != 64 {
+		return Artifact{}, fmt.Errorf("未记录该服务器的构建号，无法按原样重新安装")
+	}
+	project := string(core)
+	builds, err := fillBuildList(ctx, project, version)
+	if err != nil {
+		return Artifact{}, err
+	}
+	var match *fillBuild
+	for i := range builds {
+		b := &builds[i]
+		if b.ID > 0 && strings.EqualFold(b.Downloads["server:default"].Checksums.SHA256, sum) {
+			if match != nil && match.ID != b.ID {
+				return Artifact{}, fmt.Errorf("未记录该服务器的构建号，无法按原样重新安装")
+			}
+			match = b
+		}
+	}
+	if match == nil {
+		return Artifact{}, fmt.Errorf("未找到与启动文件一致的 %s %s 构建，无法按原样重新安装", project, version)
+	}
+	return fillDownloadArtifact(project, match)
+}
+
+func fillDownloadArtifact(project string, chosen *fillBuild) (Artifact, error) {
 	d, ok := chosen.Downloads["server:default"]
 	if !ok || d.URL == "" {
 		return Artifact{}, fmt.Errorf("%s 构建 #%d 缺少服务端下载信息", project, chosen.ID)

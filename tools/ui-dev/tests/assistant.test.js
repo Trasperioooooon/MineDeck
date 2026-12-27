@@ -32,7 +32,7 @@ async function closeDrawer(t, page) {
 // 两家服务商：DeepSeek（OpenAI 协议）正在使用 + 通义千问（OpenAI 协议）候选
 const TWO_PROVIDERS = {
   profiles: [
-    { id: "main", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-ds" },
+    { id: "main", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-flash", key: "sk-ds" },
     { id: "p2", preset: "qwen", protocol: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", key: "sk-qw" },
   ],
   active: "main",
@@ -1278,8 +1278,8 @@ module.exports = {
     await t.until(() => page.locator(".as-snd:not(.is-stop)").isVisible(), "回复完", 8000);
     await page.click(".as-ch-model");
     await t.until(() => page.locator(".as-pop").isVisible(), "应打开选模型浮层");
-    await page.locator(".as-pop-it", { hasText: "qwen-flash" }).first().click();
-    await t.until(() => t.mock.state.ai.profiles.find(p => p.id === "p2").model === "qwen-flash", "同家换模型应直接生效");
+    await page.locator(".as-pop-it", { hasText: "qwen3.8-flash" }).first().click();
+    await t.until(() => t.mock.state.ai.profiles.find(p => p.id === "p2").model === "qwen3.8-flash", "同家换模型应直接生效");
     t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "同家换模型不弹确认框");
     t.eq(t.mock.state.asst.sessions.length, 1, "同家换模型不新建会话");
   },
@@ -1327,7 +1327,7 @@ module.exports = {
     await t.until(async () => ((await page.locator(".as-stl").textContent()) || "").includes("不能接着用"), "旧会话应说明不能接着用");
     t.eq(await page.inputValue(".as-ta"), "", "字是给新会话打的，不带进旧会话");
     await page.click(".as-ch-model");
-    await page.locator(".as-pop-it", { hasText: "deepseek-v4-flash" }).first().click();
+    await page.locator(".as-pop-it", { hasText: "deepseek-flash" }).first().click();
     await t.until(() => t.mock.state.ai.active === "main", "应直接换回原来那家");
     t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "换回原来那家不用先问");
     await t.until(async () => !((await page.locator(".as-stl").textContent()) || "").includes("不能接着用"), "旧会话又能接着用");
@@ -1337,7 +1337,7 @@ module.exports = {
   "选模型：两份自定义接口是两家，换 Claude 模型也接不上，都要先问；取失败的列表下次打开再试": async t => {
     const custom = (id, port, model, more) => ({ id, preset: "custom", protocol: "openai", baseUrl: `http://${id}.example.com:${port}/v1`, model, key: "sk-" + id, ...more });
     await t.state({ ai: { reset: true, profiles: [custom("c1", 7001, "one"), custom("c2", 7002, "two"),
-      { id: "cl", preset: "claude", protocol: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-opus-5-5", key: "sk-cl" }], active: "c1" }, asst: { reset: true } });
+      { id: "cl", preset: "claude", protocol: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-opus-5-6", key: "sk-cl" }], active: "c1" }, asst: { reset: true } });
     const page = await t.open("#/");
     let fails = 0;
     await page.route("**/api/ai/models", async route => {
@@ -1373,7 +1373,7 @@ module.exports = {
     await asked.waitFor({ state: "detached" });
     await page.click(".as-ch-model");
     await t.until(() => fails === 2, "取失败的下次打开应再试");
-    await page.locator(".as-pop-it", { hasText: "claude-opus-5-5" }).first().click();
+    await page.locator(".as-pop-it", { hasText: "claude-opus-5-6" }).first().click();
     await asked.waitFor();
     await page.click('#dialogs .k-dlg button:has-text("切换并新建")');
     await t.until(() => t.mock.state.ai.active === "cl", "切到 Claude");
@@ -1413,7 +1413,7 @@ module.exports = {
     await page.click(".as-snd");
     await t.until(() => page.locator(".as-a").count(), "带图回复完成");
     await t.until(() => page.locator(".as-snd:not(.is-stop)").isVisible(), "带图回复结束", 8000);
-    await pick("qwen-flash"); // qwen-flash vision === false
+    await pick("qwen3.8-flash"); // qwen3.8-flash vision === false
     await asked.waitFor();
     await page.click('#dialogs .k-dlg button:has-text("取消")');
   },
@@ -1816,7 +1816,7 @@ module.exports = {
       ai: {
         reset: true,
         profiles: [
-          { id: "main", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-ds" },
+          { id: "main", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-flash", key: "sk-ds" },
           { id: "p2", preset: "qwen", protocol: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", key: "" },
         ],
         active: "main",
@@ -1876,7 +1876,7 @@ module.exports = {
       ai: {
         reset: true,
         profiles: [
-          { id: "main", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", echo: "", key: "sk-ds" },
+          { id: "main", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-flash", echo: "", key: "sk-ds" },
           { id: "p2", preset: "qwen", protocol: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", echo: "", key: "sk-qw" },
         ],
         active: "main",
@@ -1895,11 +1895,11 @@ module.exports = {
     await page.route("**/api/ai/models", async route => {
       const b = JSON.parse(route.request().postData() || "{}");
       if (b.id === "main") {
-        if (phase === "v1") return route.fulfill({ json: { ok: true, data: { models: [{ id: "deepseek-v4-flash", tools: true, vision: false }, { id: "old-model-a", tools: true, vision: false }] } } });
-        if (phase === "v2") return route.fulfill({ json: { ok: true, data: { models: [{ id: "deepseek-v4-flash", tools: true, vision: false }, { id: "after-key-model", tools: true, vision: false }] } } });
+        if (phase === "v1") return route.fulfill({ json: { ok: true, data: { models: [{ id: "deepseek-flash", tools: true, vision: false }, { id: "old-model-a", tools: true, vision: false }] } } });
+        if (phase === "v2") return route.fulfill({ json: { ok: true, data: { models: [{ id: "deepseek-flash", tools: true, vision: false }, { id: "after-key-model", tools: true, vision: false }] } } });
         if (phase === "rev2") {
           await new Promise(r => { holdRev2 = r; });
-          return route.fulfill({ json: { ok: true, data: { models: [{ id: "deepseek-v4-flash", tools: true, vision: false }, { id: "after-rev2-model", tools: true, vision: false }] } } });
+          return route.fulfill({ json: { ok: true, data: { models: [{ id: "deepseek-flash", tools: true, vision: false }, { id: "after-rev2-model", tools: true, vision: false }] } } });
         }
       }
       if (b.id === "p2" && phase === "p2race") {
@@ -1923,8 +1923,8 @@ module.exports = {
     await page.fill('.aic-dlg input[aria-label="API Key"]', "sk-ds-rotated");
     phase = "v2";
     await page.click('.aic-dlg button:has-text("连接")');
-    await t.until(() => page.locator('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")').isVisible(), "选模型步", 8000);
-    await page.locator('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")').first().click();
+    await t.until(() => page.locator('.aic-dlg .aic-r-mono:has-text("deepseek-flash")').isVisible(), "选模型步", 8000);
+    await page.locator('.aic-dlg .aic-r-mono:has-text("deepseek-flash")').first().click();
     await t.until(() => page.locator(".aic-dlg").isHidden(), "换 Key 完成", 8000);
     const revAfter = (await fetch(t.url("/api/ai/settings")).then(r => r.json())).data.profiles.find(p => p.id === "main").rev;
     t.eq(revAfter, revBefore, "只换 Key 时 rev 确实不变");

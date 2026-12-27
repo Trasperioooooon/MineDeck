@@ -1,6 +1,6 @@
-//go:build !windows
+//go:build !windows && !darwin
 
-// 非 Windows 平台桩：本项目仅面向 Windows，此桩仅为保证 internal/web 等包跨平台可编译。
+// 无界面版由系统服务管理启动。
 package autostart
 
 import "errors"

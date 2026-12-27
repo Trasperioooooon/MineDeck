@@ -59,3 +59,28 @@ func TestGenericArtifactReportsBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchProxyArtifact(t *testing.T) {
+	sum := strings.Repeat("a", 64)
+	other := strings.Repeat("b", 64)
+	old := dl.Client.Transport
+	t.Cleanup(func() { dl.Client.Transport = old })
+	reply := func(id, hash string) string {
+		return `{"id":` + id + `,"downloads":{"server:default":{"name":"proxy-` + id + `.jar","url":"https://files.example/proxy.jar","checksums":{"sha256":"` + hash + `"}}}}`
+	}
+	list := "[" + reply("10", other) + "," + reply("9", sum) + "]"
+	dl.Client.Transport = forgeRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != fillRoot+"velocity/versions/3.4.0/builds" {
+			t.Errorf("非预期请求：%s", r.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(list)), Request: r}, nil
+	})
+	a, err := MatchProxyArtifact(t.Context(), CoreVelocity, "3.4.0", sum)
+	if err != nil || a.Build != "9" || a.SHA256 != sum || a.FileName != "proxy-9.jar" {
+		t.Fatalf("应按摘要匹配较早的构建：%+v %v", a, err)
+	}
+	list = "[" + reply("10", sum) + "," + reply("9", sum) + "]"
+	if _, err := MatchProxyArtifact(t.Context(), CoreVelocity, "3.4.0", sum); err == nil {
+		t.Fatal("不能猜测对应多个构建号的摘要")
+	}
+}
