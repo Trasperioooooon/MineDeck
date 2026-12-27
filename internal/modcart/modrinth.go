@@ -161,12 +161,7 @@ func (s *Service) doJSON(ctx context.Context, method, u string, body []byte, out
 		if err := s.acquire(ctx, host); err != nil {
 			return err
 		}
-		sentAt := s.now()
-		code, hdr, b, err := s.roundTrip(ctx, method, u, body)
-		wait := time.Duration(0)
-		if err == nil {
-			wait = s.observe(host, hdr, code, sentAt)
-		}
+		code, wait, b, err := s.roundTrip(ctx, method, u, host, body)
 		switch {
 		case err != nil:
 			if ctx.Err() != nil {
@@ -236,7 +231,7 @@ func validID(id string) bool {
 	})
 }
 
-func (s *Service) roundTrip(ctx context.Context, method, u string, body []byte) (int, http.Header, []byte, error) {
+func (s *Service) roundTrip(ctx context.Context, method, u, host string, body []byte) (int, time.Duration, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var rd io.Reader
@@ -245,20 +240,22 @@ func (s *Service) roundTrip(ctx context.Context, method, u string, body []byte) 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, 0, nil, err
 	}
 	req.Header.Set("User-Agent", dl.UA)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	sentAt := s.now()
 	resp, err := dl.Client.Do(req)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, 0, nil, err
 	}
 	defer resp.Body.Close()
+	wait := s.observe(host, resp.Header, resp.StatusCode, sentAt)
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	return resp.StatusCode, resp.Header, b, err
+	return resp.StatusCode, wait, b, err
 }
 
 func jsonList(ss []string) string {
