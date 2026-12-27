@@ -14,16 +14,16 @@ import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { avatar, CORE_COLORS } from "../../lib/pixel16.js";
-import { HYBRID_CORES, MOD_CORES, PLUGIN_CORES } from "../../parts/inst-util.js";
 import { askVoiceBeforeStart } from "../../parts/voice-setup.js";
 import { openDeleteDialog } from "./delete.js";
 import {
+  HYBRID_CORES, MOD_CORES, PLUGIN_CORES,
   coreLabel,
   formatRelativeTime,
   formatTotalHours,
   formatUptime,
   getAddrInfo,
-} from "./util.js";
+} from "../../parts/inst-util.js";
 
 const isActive = s => s.status === "running" || s.status === "starting" || s.status === "stopping";
 const lastStartTs = s => Date.parse(s.lastStartedAt || s.createdAt || "") || 0;
@@ -63,6 +63,12 @@ export function partitionInstances(list, mode, pins) {
   const top = manyPinned ? pinned : arr.slice(0, 3);
   const rest = manyPinned ? arr.filter(s => !pins.has(s.name)) : arr.slice(3);
   return { top, rest, manyPinned, pinnedCount: pinned.length };
+}
+
+// 首页的「其他」核心沿用原来的标识，详情页才展示完整名称。
+function coreMeta({ core, mc }) {
+  const label = core === "other" ? core : coreLabel(core);
+  return mc ? `${label} · ${mc}` : label;
 }
 
 function coreKeyOf(core) {
@@ -334,7 +340,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
           h("a", { class: "hm-lc-nm", href: consoleHref, text: inst.name }),
           ...badges,
         ),
-        h("div", { class: "hm-meta", text: `${coreLabel(inst.core)}${inst.mc ? ` · ${inst.mc}` : ""}` }),
+        h("div", { class: "hm-meta", text: coreMeta(inst) }),
       ),
       h("div", { class: "hm-tools" }, pinBtn, moreBtn),
     );
@@ -473,7 +479,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     } else if (inst.status === "starting" || inst.status === "stopping") {
       metaEl = h("div", { class: "hm-rc-meta is-warm", html: `<i></i>${inst.status === "stopping" ? "停止中" : "启动中"}` });
     } else {
-      metaEl = h("div", { class: "hm-rc-meta", text: `${coreLabel(inst.core)}${inst.mc ? ` · ${inst.mc}` : ""}` });
+      metaEl = h("div", { class: "hm-rc-meta", text: coreMeta(inst) });
     }
 
     const pinBtn = pinButton(inst.name);
