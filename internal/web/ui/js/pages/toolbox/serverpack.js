@@ -777,7 +777,9 @@ export function mountServerPack(ctx) {
       const det = h("div");
       if (stale) det.append(h("div", { class: "tb-wrow", text: "分类或选项已改动，验证结果不再对应当前选择" }));
       for (const f of r.findings || []) {
-        det.append(h("div", { class: "tb-wrow", "data-tip": [f.summary, ...(f.files || []), ...(f.fixes || [])].filter(Boolean).join("\n") },
+        // 不兼容摘要只列前三处，悬停使用完整的逐项说明。旧结果可能没有 details。
+        const reasons = f.rule === "incompatible-mods" && f.details?.length ? f.details : [f.summary];
+        det.append(h("div", { class: "tb-wrow", "data-tip": [...reasons, ...(f.files || []), ...(f.fixes || [])].filter(Boolean).join("\n") },
           ico("warn"), h("span", { text: `${f.title}${f.files && f.files.length ? "：" + f.files.join("、") : ""}` })));
       }
       if (r.crash) det.append(crashRow(r.crash));
