@@ -841,6 +841,23 @@ module.exports = {
     t.allowErrors = true;
   },
 
+  "重新安装核心：代理端的确认框不把 latest 或空白当成原构建号": async t => {
+    for (const [core, mc, build, label] of [
+      ["velocity", "3.4.0", "latest", "Velocity 3.4.0"],
+      ["waterfall", "1.21", " LATEST ", "Waterfall 1.21"],
+      ["velocity", "3.4.0", "  ", "Velocity 3.4.0"],
+    ]) {
+      await t.state({ inst: { name: "群组代理", core, mc, build, reinstallWhy: "" } });
+      const page = await t.open(instUrl("群组代理", "console"));
+      await page.waitForSelector(".in-head");
+      await rcOpenMore(page);
+      await page.click(RC_ITEM);
+      await page.waitForSelector("#dialogs .k-dlg");
+      t.eq((await rcDialog(page)).ps[0], ["in-rc-p", "将重新下载 " + label + "，替换核心文件。"], "只显示已经确定的版本");
+      await page.click('#dialogs [data-key="cancel"]');
+    }
+  },
+
   "重新安装核心：代理端的 Java 不够时确认框写明从几换成几、重装完换上；够用的（含低于默认的）不提也不换": async t => {
     const listed = page => page.evaluate(() => fetch("/api/instances").then(r => r.json()).then(j => j.data.find(x => x.name === "群组代理")));
     const askReinstall = async patch => {

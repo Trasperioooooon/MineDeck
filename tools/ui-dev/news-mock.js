@@ -16,8 +16,8 @@ const item = (id, kind, title, summary, more) => ({ id, kind, title, summary, up
 const ITEMS = [
   item("topic-fabric", "topic", "Fabric 服务端优化组合", "开新 Fabric 服务器时常一起装的五个模组", { fit: "Fabric", members: ["lithium", "ferrite-core", "krypton", "chunky", "spark"],
     body: "这一组都只需要装在服务端，玩家不用跟着装。建议先装前三个，开服以后用 spark 看还卡在哪里，再决定要不要加别的。\n\n地图要预先生成的，开服前用 Chunky 跑一遍。" }),
-  item("topic-offline", "topic", "离线模式服务器常用插件", "登录验证、皮肤、权限和方块记录", { fit: "Paper、Purpur", members: ["authmereloaded", "skinsrestorer", "luckperms", "coreprotect"],
-    body: "`online-mode=false` 的服务器不经过正版验证，登录和皮肤要靠插件补上。这一组适用于 Paper、Purpur 等插件核心。" }),
+  item("topic-paper-start", "topic", "Paper 服务器起步插件", "权限、破坏追查、常用指令和地图预生成", { fit: "Paper、Purpur", members: ["luckperms", "coreprotect", "essentialsx", "chunky"],
+    body: "分别解决权限管理、破坏追查、常用指令和地图生成，适合刚建好的生存服务器。\n\n先用 LuckPerms 分好权限组，再决定哪些指令开放给普通玩家。CoreProtect 只能追查安装之后的改动，应在开放服务器之前装好。" }),
   item("lithium", "mod", "Lithium", "通用的服务端性能优化，不改变原版机制", { modrinth: "gvQqBUqZ",
     body: "通用的性能优化模组，改进实体、方块、区块等方面的运算，不改变原版的游戏机制。只装在服务端即可，玩家无需安装。\n\n### 适合\n- 大多数 Fabric、NeoForge 服务器\n- 红石和生电玩法较多、对原版机制有要求的服务器\n\n### 注意\n- 和其他修改同一部分逻辑的优化模组一起用时，先看双方的兼容说明\n- 发现和原版不一致的行为，可到项目的问题追踪页反馈" }),
   item("ferrite-core", "mod", "FerriteCore", "降低内存占用，大型整合包效果明显", { modrinth: "uXXizFIs",

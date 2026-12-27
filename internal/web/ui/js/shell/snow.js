@@ -81,7 +81,7 @@ function describe(node, id, styles) {
 }
 
 // 每个滚动祖先都可能只露出一部分。裁剪顶边而非把整条积雪压缩到可见宽度。
-function measure(item, base, scrollports) {
+function measure(item, base, scrollports, sliding) {
   const { node, id, surface, main, cube } = item;
   const r = node.getBoundingClientRect();
   const left = (r.left - base.x) / base.k, top = (r.top - base.y) / base.k;
@@ -89,8 +89,10 @@ function measure(item, base, scrollports) {
   const right = left + width, bottom = top + height;
   let minX = Math.max(0, left), maxX = Math.min(base.width, right);
   let minY = Math.max(0, top), maxY = Math.min(base.height, bottom);
+  let moving = false;
   for (const clip of item.clips) {
     const p = clip.node;
+    if (clip.x && sliding.has(p)) moving = true;
     let box = scrollports.get(p);
     if (!box) {
       const b = bounds(p);
@@ -106,7 +108,7 @@ function measure(item, base, scrollports) {
     (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
   const radius = Math.min(item.radius * width / (node.offsetWidth || 1), width / 2, height / 2);
   return { id, surface, main, cube, left, top, right, width, radius, minX, maxX, minY, maxY,
-    visible, exposed: visible && top >= minY - 0.5 };
+    visible, exposed: visible && !moving && top >= minY - 0.5 };
 }
 
 function surfaces(root, resize) {
@@ -122,9 +124,9 @@ function surfaces(root, resize) {
       });
       for (const node of previous) resize.unobserve(node);
     },
-    read(base) {
+    read(base, sliding) {
       const clips = new Map();
-      const boxes = items.map(item => measure(item, base, clips));
+      const boxes = items.map(item => measure(item, base, clips, sliding));
       if (last.length === boxes.length && boxes.every((b, i) =>
         Object.keys(b).every(key => b[key] === last[i][key]))) return;
       last = boxes;
@@ -183,6 +185,22 @@ export function mountSnow({ back, front = back, root = document, initial = 0.88,
   const resize = new ResizeObserver(invalidate);
   const targets = surfaces(root, resize);
   const blocked = () => !output || paused || dead || document.hidden;
+  // 滚动过程中绘制线程拿到的是前几帧的位置。保留表面和雪量，仅暂停移动区域的顶边积雪。
+  const scrollX = new WeakMap();
+  const sliding = new Map();
+  function onScroll(e) {
+    if (blocked()) return;
+    const el = e.target;
+    if (el instanceof Element && el.scrollLeft !== (scrollX.get(el) || 0)) {
+      scrollX.set(el, el.scrollLeft);
+      clearTimeout(sliding.get(el));
+      sliding.set(el, setTimeout(() => {
+        sliding.delete(el);
+        invalidate(); // 减少动态时没有持续绘制，也要在停下后恢复
+      }, 120));
+    }
+    invalidate();
+  }
 
   function invalidate() {
     if (timer) clearTimeout(timer);
@@ -209,7 +227,7 @@ export function mountSnow({ back, front = back, root = document, initial = 0.88,
     base = b;
     upper = f;
     ratio = dpr;
-    const boxes = targets.read(b);
+    const boxes = targets.read(b, sliding);
     const view = changed ? viewSize(b, f, dpr, ground) : undefined;
     if (view || boxes || colors || reset || moves.length) {
       output.draw({ still, view, boxes, palette: colors ? palette() : undefined, reset, moves: moves.splice(0) });
@@ -275,7 +293,7 @@ export function mountSnow({ back, front = back, root = document, initial = 0.88,
   window.addEventListener("blur", leave, passive);
   document.addEventListener("pointerleave", leave, passive);
   document.addEventListener("visibilitychange", sync, passive);
-  document.addEventListener("scroll", invalidate, { ...passive, capture: true });
+  document.addEventListener("scroll", onScroll, { ...passive, capture: true });
   window.addEventListener("resize", sync, passive);
   for (const event of ["animationstart", "animationend", "transitionstart", "transitionend"])
     document.addEventListener(event, invalidate, passive);
@@ -289,6 +307,8 @@ export function mountSnow({ back, front = back, root = document, initial = 0.88,
       dead = true;
       if (frame) cancelAnimationFrame(frame);
       if (timer) clearTimeout(timer);
+      for (const id of sliding.values()) clearTimeout(id);
+      sliding.clear();
       events.abort();
       resize.disconnect();
       mutations.disconnect();

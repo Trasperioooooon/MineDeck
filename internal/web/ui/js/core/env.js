@@ -38,6 +38,9 @@ export function cloudEligible() {
 // 因系统而异的说法集中在这里，Mac 的一份照 docs/计划/2026-12-27-Mac平台说法-对照表.md。Linux 和 Mac 没有另写的，照 Windows。
 const WIN_WORDS = {
   brand: "Windows 本地 Minecraft 开服工具",
+  autoStart: "开机自动启动 MineDeck",
+  autoStartTip: "登录 Windows 后在系统托盘中静默启动 MineDeck，无需管理员权限（若移动过程序文件夹，需重新切换此开关以更新启动路径）。",
+  autoStartLocal: "仅限本机操作；通过手机远程管理时需在主机上更改",
   run: "run.bat",
   runBackup: "run.before-minedeck.bat",
   runTip: "手动启动可双击该文件夹中的 run.bat，其参数与本页配置同步",
@@ -65,6 +68,9 @@ const LINUX_WORDS = {
 const MAC_WORDS = {
   ...WIN_WORDS,
   brand: "Mac 本地 Minecraft 开服工具",
+  autoStart: "登录时打开 MineDeck",
+  autoStartTip: "登录 macOS 后静默启动 MineDeck，不显示窗口（若移动过应用，需重新切换此开关以更新启动路径）。",
+  autoStartLocal: "登录时打开仅支持在本机修改",
   run: LINUX_WORDS.run,
   runBackup: LINUX_WORDS.runBackup,
   runTip: LINUX_WORDS.runTip,

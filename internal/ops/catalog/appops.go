@@ -153,7 +153,7 @@ func NormPublicHost(s string) (string, error) {
 // pickFolder 弹选择文件夹的对话框；测试里换成不弹窗的。
 var pickFolder = hostdlg.PickFolder
 
-// setAutoStart 写或删开机自启的注册表项；测试里换成不碰注册表的。
+// setAutoStart 管理当前用户的启动项，测试中替换为不修改系统设置的实现。
 var setAutoStart = autostart.Set
 
 // mkdirConfigDir 修改 ServersDir / BackupsDir 时建目录；测试里可替换以模拟只读文件系统等场景。
@@ -229,7 +229,7 @@ func (c *cat) appOps() {
 				"frpsTokenBroken": frpsBroken,
 				// 生效的更新渠道：config.updateChannel 为空（没选过）时按正在用的版本定，测试版按 latest、正式版按 stable
 				"updateChannel": app.UpdateChannel(),
-				"autoStart":     autostart.Enabled(), // 开机自启真值以注册表为准
+				"autoStart":     autostart.Enabled(), // 以当前用户的启动项为准
 				"ips":           localIPs(),
 			}
 			ni := collectNetIfaces()
@@ -322,9 +322,12 @@ func (c *cat) appOps() {
 			if body.ListenLAN != nil && app.IsRemoteSwitchLocked(app.GetConfig()) {
 				return nil, ops.Errorf(403, "当前已配置反向代理或公网访问模式，不能在网页中切换远程开关；请在服务器命令行执行 minedeck config --listen-mode 修改并重启服务")
 			}
-			// 开机自动启动写的是这台电脑当前用户的启动项（注册表）：同存放目录，局域网带着这个键整次拒绝（作者 2026-12-09 定，#47）。
+			// 自动启动会修改这台电脑当前用户的启动项，局域网带着这个键整次拒绝。
 			// 界面在局域网里本来就灰着这个开关；直接调接口的会收到这句报错
 			if body.AutoStart != nil && !caller.Local {
+				if runtime.GOOS == "darwin" {
+					return nil, ops.Errorf(403, "登录时打开仅支持在本机修改")
+				}
 				return nil, ops.Errorf(403, "%s", unsupportedOnLinuxMsg("开机自动启动仅支持在本机修改", "开机自动启动"))
 			}
 			if body.FrpsTokenClear != nil && *body.FrpsTokenClear && body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
@@ -525,10 +528,16 @@ func (c *cat) appOps() {
 					return nil, ops.Errorf(500, "保存 CurseForge API Key 失败: %w", err)
 				}
 			}
-			// 开机自启是注册表副作用（不落 config.json）：放在所有校验与配置保存成功之后再执行，
-			// 避免上面任一校验失败提前 return 时已经改动了注册表（否则会「报错却已悄悄改了自启」）
+			// 启动项不写入 config.json，校验与配置保存全部成功后才修改。
 			if body.AutoStart != nil {
 				if err := setAutoStart(*body.AutoStart); err != nil {
+					if runtime.GOOS == "darwin" {
+						action := "关闭"
+						if *body.AutoStart {
+							action = "开启"
+						}
+						return nil, ops.Errorf(500, "无法%s「登录时打开 MineDeck」：%w", action, err)
+					}
 					return nil, ops.Errorf(500, "设置开机自启失败: %w", err)
 				}
 			}

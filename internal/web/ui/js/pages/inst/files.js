@@ -448,11 +448,15 @@ export function mount(ctx, shell) {
     return [emptyBox("lock", LAN_OFF, "可在开服电脑的「设置 → 手机远程管理」中开启")];
   }
   let colScrolls = []; // 中间那一块里另外挂的细滚动条（最近删除的清单），换掉时收掉
-  function paintCol(nodes, dir = 1, after = null) {
+  function destroyColScrolls() {
     if (listScroll) { listScroll.destroy(); listScroll = null; }
     for (const s of colScrolls) s.destroy();
     colScrolls = [];
+  }
+  function paintCol(nodes, dir = 1, after = null) {
+    destroyColScrolls();
     return swapBatch(colEl, el => {
+      if (!alive) return; // 离开时旧页仍在淡出，不能重新挂回控制器
       el.replaceChildren(...nodes);
       if (nodes.includes(lwEl)) listScroll = attachVScroll({ wrap: lwEl, list: listEl }, { onMore: () => paintMore() });
       if (after) after();
@@ -1111,8 +1115,10 @@ export function mount(ctx, shell) {
     });
     treeScroll = attachVScroll({ wrap: treeWrap, list: tree });
     paintTree();
-    const k = await ctx.wait(p.promise);
-    if (treeScroll) treeScroll.destroy();
+    const k = await ctx.wait(p.promise).finally(() => {
+      treeScroll.destroy();
+      p.api.close();
+    });
     if (k !== "ok" || badOf(target)) return null;
     return target;
   }
@@ -1242,10 +1248,11 @@ export function mount(ctx, shell) {
     // 没列出同名的就按「保留两份」提交：核对以后才冒出来的同名项（另一个窗口刚放进去的）不会被不声不响地覆盖（2026-12-17 Codex 第二轮复审）
     let mode = conflicts.length ? "overwrite" : "rename";
     const parts = [h("p", { class: "fm-sh-p" }, ...lead)];
+    const lists = [];
     const ul = (items, side) => {
       const list = h("div", { class: "fm-ul" }, ...items.map(it => h("div", { class: "fm-li" }, h("span", { class: "fm-mono", text: it.name }), h("span", { class: "fm-why", text: side(it) }))));
       const wrap = h("div", { class: "fm-ulw" }, list);
-      queueMicrotask(() => { if (wrap.isConnected) attachVScroll({ wrap, list }); });
+      lists.push({ wrap, list });
       return wrap;
     };
     let seg = null;
@@ -1262,7 +1269,21 @@ export function mount(ctx, shell) {
         ul(refused, it => it.why || "")));
     }
     parts.push(h("span", { class: "fm-lim" + (limitBad ? " is-bad" : ""), text: limitLine.text }));
-    return { el: h("div", { class: "fm-sh" }, ...parts), mode: () => mode };
+    async function ask(title, icon, label, hold) {
+      const { promise, api } = openModal({
+        title, icon, width: 460, body: h("div", { class: "fm-sh" }, ...parts),
+        buttons: [{ key: "cancel", label: "取消" }, { key: "ok", label, tone: "primary", hold }],
+      });
+      const scrolls = lists.map(pair => attachVScroll(pair));
+      try {
+        return await ctx.wait(promise) === "ok";
+      } finally {
+        for (const sc of scrolls) sc.destroy();
+        seg?.destroy();
+        api.close(); // 页面先离开时，确认单也随之关闭
+      }
+    }
+    return { ask, mode: () => mode };
   }
 
   // ---- 解压 ----
@@ -1292,14 +1313,7 @@ export function mount(ctx, shell) {
       limitLine: { verb: "解出", text: "解压后合计不超过 8 GB、10 万个文件；压缩包中的链接与 MineDeck 内部文件不会解出" },
       limitBad: false,
     });
-    const p = openModal({
-      title: `解压「${name}」`,
-      icon: "unzip",
-      width: 460,
-      body: sheet.el,
-      buttons: [{ key: "cancel", label: "取消" }, { key: "ok", label: "解压", tone: "primary", hold: count ? "" : "压缩包中没有可以解出的文件" }],
-    });
-    if (await ctx.wait(p.promise) !== "ok" || !count) return;
+    if (!await sheet.ask(`解压「${name}」`, "unzip", "解压", count ? "" : "压缩包中没有可以解出的文件") || !count) return;
     let res;
     try {
       res = await ctx.api.post(`${API}/unzip`, { path: zipRel, to, mode: sheet.mode() });
@@ -1380,14 +1394,7 @@ export function mount(ctx, shell) {
       limitBad: over,
     });
     const why = over ? `超过单次 ${fmtLimit(limit)} 的上限` : !okFiles.length ? "没有可以上传的文件" : "";
-    const p = openModal({
-      title: "上传文件",
-      icon: "upload",
-      width: 460,
-      body: sheet.el,
-      buttons: [{ key: "cancel", label: "取消" }, { key: "ok", label: "上传", tone: "primary", hold: why }],
-    });
-    if (await ctx.wait(p.promise) !== "ok" || why) return;
+    if (!await sheet.ask("上传文件", "upload", "上传", why) || why) return;
     const fd = new FormData();
     for (const f of okFiles) fd.append(enc(f.rel), f.file, f.file.name);
     const ac = new AbortController();
@@ -1742,7 +1749,7 @@ export function mount(ctx, shell) {
       clearTimeout(backTimer);
       closeMenu({ instant: true });
       dropPt();
-      if (listScroll) listScroll.destroy();
+      destroyColScrolls();
       if (ed) ed.destroy();
     },
   };
