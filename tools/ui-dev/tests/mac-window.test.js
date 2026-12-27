@@ -1,6 +1,24 @@
 "use strict";
 
 module.exports = {
+  "退出确认只问停服，默认选取消，退出后不重复遮罩": async t => {
+    const p = await t.open("#/", { host: "mac" });
+    await p.waitForSelector(".hm-strip");
+    await p.evaluate(() => { window.__mdCloseAsk({ tray: false, running: 2 }); });
+    await p.waitForSelector("#dialogs [data-key=cancel]:focus");
+    t.eq(await p.evaluate(() => {
+      const dlg = document.querySelector("#dialogs .k-dlg");
+      return [Array.from(dlg.querySelectorAll("[data-key]"), el => el.textContent.trim()), dlg.textContent.includes("托盘"), window.__host.includes("hostCloseAck")];
+    }), [["取消", "停止服务器并退出"], false, true], "Mac 退出确认");
+    await p.keyboard.press("Escape");
+    await p.waitForSelector("#dialogs .k-dlg", { state: "detached" });
+    t.ok(!await p.evaluate(() => window.__host.includes("hostWinQuit")), "取消后不退");
+    await p.evaluate(() => { window.__mdCloseAsk({ tray: false, running: 1 }); });
+    await p.click("#dialogs [data-key=quit]");
+    await t.until(() => p.evaluate(() => window.__host.includes("hostWinQuit")), "确认后通知退出");
+    await p.evaluate(() => { window.__mdQuitting(); window.__mdQuitting(); });
+    t.eq(await p.locator(".k-page-state.is-block").count(), 1, "只显示一次");
+  },
   "原生标题栏保留拖动与双击，飘雪键靠右": async t => {
     for (const theme of ["light", "dark"]) {
       const p = await t.open("#/", { host: "mac", theme, setup: ctx => ctx.addInitScript(() => { window.__MD_SEASON = "snow"; }) });

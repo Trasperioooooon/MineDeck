@@ -152,6 +152,10 @@ let closeAsk = () => {};
  * 窗口版里关窗确认入口：宿主在关窗、从托盘退出以前调 window.__mdCloseAsk({ tray, running, quit })，
  * quit 为真是从托盘菜单选了「全部停止并退出」。浏览器里不挂全局回调。
  */
+export function onMacQuitting(fn) {
+  if (macFrame) window.__mdQuitting = fn;
+}
+
 export function onCloseAsk(fn) {
   closeAsk = typeof fn === "function" ? fn : () => {};
   if (isWindow) window.__mdCloseAsk = opts => closeAsk(opts || {});

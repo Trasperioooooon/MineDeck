@@ -11,10 +11,10 @@ type Config struct {
 
 // Event 的元数据由原生委托填写，页面只能提供 Body。
 type Event struct {
-	Kind, Scheme, Host, URL string
-	Main, Zoomed            bool
-	Port, Millis            int
-	Body                    json.RawMessage
+	Kind, Scheme, Host, URL, Reason string
+	Main, Zoomed                    bool
+	Port, Millis                    int
+	Body                            json.RawMessage
 }
 
 type Handler func(Event) (any, error)

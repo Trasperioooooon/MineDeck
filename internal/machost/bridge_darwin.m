@@ -26,7 +26,7 @@ static NSInteger port(NSString *scheme, NSInteger value) {
         @"(() => {const host = %@; window.__MD_HOST = host; window.__MD_BOOT = host.boot; window.__MD_SEASON = host.season;"
          "const send = (fn,args) => window.webkit.messageHandlers.mineDeck.postMessage({fn,args});"
          "for(const fn of ['hostReady','hostWinDrag','hostWinMin','hostWinMaxToggle','hostWinClose','hostWinIsMax',"
-         "'hostDblClickTime','hostWinHide','hostWinQuit']) window[fn]=(...args)=>send(fn,args);"
+         "'hostDblClickTime','hostPageHeld','hostCloseAck','hostWinHide','hostWinQuit']) window[fn]=(...args)=>send(fn,args);"
          "const root = document.documentElement, update=()=>send('appearance',[root.dataset.themePref || 'auto']);"
          "if(root){new MutationObserver(update).observe(root,{attributes:true,attributeFilter:['data-theme-pref']});update();}"
          "})();",payload];
