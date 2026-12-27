@@ -41,6 +41,9 @@ func init() {
 	passed, appearance := false, false
 	time.AfterFunc(15*time.Second, func() { os.Exit(2) })
 	ok := shell.Run(Config{URL: srv.URL, Minimized: true, Width: 1280, Height: 800}, func(e Event) (any, error) {
+		if e.Kind == "policy" {
+			return "allow", nil
+		}
 		if e.Kind == "navigate" {
 			return true, nil
 		}
