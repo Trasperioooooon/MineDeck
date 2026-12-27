@@ -105,7 +105,7 @@ func (m *Manager) startInstance(i *Instance) error {
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
 	checkReadyLocked := func() error {
-		if m.noStart.Load() {
+		if m.isClosing() {
 			return errExiting
 		}
 		if i.state != "" && i.state != "stopped" {
@@ -758,18 +758,58 @@ func decodeConsole(b []byte, enc string) string {
 // errExiting 程序要退出了，不能再启动服务器。
 var errExiting = errors.New("MineDeck 正在退出，请重新打开后再操作")
 
+func (m *Manager) isClosing() bool {
+	return m.closing.Load() || m.updating.Load()
+}
+
+// ApplyUpdate 在确定停服名单之前阻止新启动。更新失败（包括停服超时）后恢复，
+// 成功时保持到退出；若同时开始真正的退出，绝不撤销退出标记。
+func (m *Manager) ApplyUpdate(stopRunning bool, wait time.Duration, apply func() error) error {
+	if m.closing.Load() || !m.updating.CompareAndSwap(false, true) {
+		return errExiting
+	}
+	success := false
+	defer func() {
+		if !success {
+			m.updating.Store(false)
+		}
+	}()
+	for _, i := range m.List() {
+		if i.Status() == "stopped" {
+			continue
+		}
+		if !stopRunning {
+			return fmt.Errorf("服务器「%s」仍在运行，请先停止所有服务器再更新", i.Name)
+		}
+		m.ShutdownAll(wait)
+		for _, running := range m.List() {
+			if running.Status() != "stopped" {
+				return fmt.Errorf("服务器「%s」未能及时停止，已取消更新", running.Name)
+			}
+		}
+		break
+	}
+	if m.closing.Load() {
+		return errExiting
+	}
+	if err := apply(); err != nil {
+		return err
+	}
+	success = true
+	return nil
+}
+
 // ShutdownForExit 退出程序用：先不让任何服务器再启动，再停掉在运行的，最多等 wait。停哪几台在 ShutdownAll 一开始就定下来了，
 // 之后才起来的没人去停，程序一退出就被强行结束。启动请求已经收下、还在检查 Java 的，正在重启的，崩溃以后等着自动重启的，
 // 都会碰上；Windows 关机在停服途中被用户取消时，窗口还开着，也点得到「启动」。
-// 启动那边拿着 procMu 查 noStart，过了关的会一直占着锁到进程登记完，所以随后定名单时一定看得到它，两边不会错开。
+// 启动那边拿着 procMu 检查退出和更新标记，过了关的会一直占着锁到进程登记完，所以随后定名单时一定看得到它，两边不会错开。
 func (m *Manager) ShutdownForExit(wait time.Duration) {
-	m.noStart.Store(true)
+	m.closing.Store(true)
 	m.ShutdownAll(wait)
 }
 
-// ShutdownAll 程序退出前优雅停止所有运行中的服务器。
+// ShutdownAll 优雅停止所有运行中的服务器。是否退出或更新由调用方分别维护。
 func (m *Manager) ShutdownAll(wait time.Duration) {
-	m.closing.Store(true)
 	var running []string
 	for _, i := range m.List() {
 		i.stopLanBroadcast()

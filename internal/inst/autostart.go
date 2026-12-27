@@ -100,7 +100,7 @@ func (m *Manager) AutoStartAll(opt AutoStartOptions) []AutoStartFailure {
 	}
 	var fails []AutoStartFailure
 	for _, i := range list {
-		if m.closing.Load() {
+		if m.isClosing() {
 			break
 		}
 		if cur, err := m.Get(i.Name); err != nil || cur != i || i.Status() != "stopped" {
@@ -189,7 +189,7 @@ func (m *Manager) autoStartOne(i *Instance, wait time.Duration) string {
 // autoSleep 等 d；程序正在退出时提前返回 false。
 func (m *Manager) autoSleep(d time.Duration) bool {
 	for end := time.Now().Add(d); ; {
-		if m.closing.Load() {
+		if m.isClosing() {
 			return false
 		}
 		left := time.Until(end)

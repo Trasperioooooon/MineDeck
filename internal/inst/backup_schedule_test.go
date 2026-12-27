@@ -265,3 +265,22 @@ func TestScheduledBackupRetriesWhenZipFailsDuringRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduledBackupWaitAfterShutdownAll(t *testing.T) {
+	m, _ := tempInstance(t)
+	i, _ := m.Get("s")
+	m.ShutdownAll(0)
+	fakeSettleClock(t, func(n int) {
+		if n == 1 {
+			setState(i, "running")
+		}
+	})
+	setState(i, "starting")
+	if !m.waitSettled(i) {
+		t.Fatal("非退出的停服完成后应继续等待定时备份")
+	}
+	m.ShutdownForExit(0)
+	if m.waitSettled(i) {
+		t.Fatal("真正退出时不应继续等待")
+	}
+}
