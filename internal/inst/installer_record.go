@@ -15,7 +15,9 @@ import (
 // 旧版可能把改过名的 NeoForge 安装器当作 Forge 服务端接管。主类可能仍在
 // net.minecraftforge 下，只在安装配置、游戏版本和构建系列一致时更正。
 func recordedNeoInstaller(s Settings, dir string) bool {
-	if s.Core != mcsrc.CoreForge || !CoreForeignOf(s) || s.Build != "" || s.MC == "" || versionLess(s.MC, mcsrc.NeoFloor) {
+	// 旧版复制接管和导入的记录可能既没有 CoreForeign，也没有 Adopted。
+	// 仍需核实安装器本身。明确由 MineDeck 安装过的记录不更正。
+	if s.Core != mcsrc.CoreForge || (s.CoreForeign != nil && !*s.CoreForeign) || s.Build != "" || s.MC == "" || versionLess(s.MC, mcsrc.NeoFloor) {
 		return false
 	}
 	jar := rootLaunchJar(s.LaunchTarget)
@@ -52,7 +54,7 @@ func recordedNeoInstaller(s Settings, dir string) bool {
 			}
 			b, err := io.ReadAll(io.LimitReader(rc, limit+1))
 			rc.Close()
-			if err != nil || len(b) > limit || json.Unmarshal(b, &profile) != nil || profile.Profile != "NeoForge" {
+			if err != nil || len(b) > limit || json.Unmarshal(b, &profile) != nil || !strings.EqualFold(profile.Profile, "NeoForge") {
 				return false
 			}
 		}

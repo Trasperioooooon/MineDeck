@@ -89,33 +89,18 @@ func NeoBuilds(ctx context.Context, mc string) ([]BuildInfo, map[string]string, 
 	return out, paths, nil
 }
 
-// mcToNeoPrefixes MC 版本号 → NeoForge 版本前缀的启发式映射
-// （如 1.21.1 → 21.1.，26.2 → 26.2. 或 26.2-）。
-func mcToNeoPrefixes(mc string) []string {
-	if strings.HasPrefix(mc, "1.") {
-		rest := strings.TrimPrefix(mc, "1.")
-		parts := strings.SplitN(rest, ".", 2)
-		minor := parts[0]
-		patch := "0"
-		if len(parts) == 2 {
-			patch = parts[1]
-		}
-		return []string{minor + "." + patch + "."}
-	}
-	return []string{mc + ".", mc + "-"}
-}
-
-// NeoBuildMatches 按 NeoForge 的构建命名规则检查安装配置中的构建与游戏版本是否一致。
+// NeoBuildMatches 对照安装配置和官方 Maven 的构建格式。旧版本去掉 1.，
+// 两种格式的游戏版本都要补齐缺省的补丁号：1.21 对应 21.0，26.1 对应 26.1.0。
 func NeoBuildMatches(mc, build string) bool {
-	if !validNeoVersion(build) {
+	if !validNeoVersion(build) || mc == "" {
 		return false
 	}
-	for _, prefix := range mcToNeoPrefixes(mc) {
-		if rest, found := strings.CutPrefix(build, prefix); found && rest != "" && rest[0] >= '0' && rest[0] <= '9' {
-			return true
-		}
+	version := strings.TrimPrefix(mc, "1.")
+	if strings.Count(mc, ".") == 1 {
+		version += ".0"
 	}
-	return false
+	rest, found := strings.CutPrefix(build, version+".")
+	return found && rest != "" && rest[0] >= '0' && rest[0] <= '9'
 }
 
 func neoMavenVersions(ctx context.Context, mc string) ([]string, error) {
@@ -133,14 +118,10 @@ func neoMavenVersions(ctx context.Context, mc string) ([]string, error) {
 	if err := xml.Unmarshal(b, &meta); err != nil {
 		return nil, err
 	}
-	prefixes := mcToNeoPrefixes(mc)
 	var out []string
 	for _, v := range meta.Versioning.Versions.Version {
-		for _, p := range prefixes {
-			if strings.HasPrefix(v, p) {
-				out = append(out, v)
-				break
-			}
+		if NeoBuildMatches(mc, v) {
+			out = append(out, v)
 		}
 	}
 	return out, nil

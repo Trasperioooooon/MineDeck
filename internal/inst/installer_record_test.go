@@ -1,6 +1,7 @@
 package inst
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -72,5 +73,32 @@ func TestRecordedInstallerSaveFailure(t *testing.T) {
 	i, err := loadManager(t).Get(c.name)
 	if err != nil || i.Core != mcsrc.CoreForge || mustRead(t, filepath.Join(dir, "instance.json")) != original {
 		t.Fatalf("保存失败时应保留原记录：%v", err)
+	}
+}
+
+func TestRecordedNeoInstallerVersionsAndOrigin(t *testing.T) {
+	mine, external := false, true
+	for _, tc := range []struct {
+		name, mc, profile, build string
+		foreign                  *bool
+		want                     bool
+	}{
+		{"旧复制接管未记来源", "1.21", "NeoForge", "21.0.167", nil, true},
+		{"旧版小写安装配置", "1.20.2", "neoforge", "20.2.93", &external, true},
+		{"未支持的旧游戏版本", "1.20.1", "NeoForge", "47.1.0", &external, false},
+		{"已知是程序安装的核心", "1.21", "NeoForge", "21.0.167", &mine, false},
+		{"两段游戏版本", "26.1", "NeoForge", "26.1.0.19-beta", &external, true},
+		{"补丁版本冲突", "26.1", "NeoForge", "26.1.2.130", &external, false},
+		{"三段游戏版本", "26.1.2", "NeoForge", "26.1.2.130", &external, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			profile := fmt.Sprintf(`{"profile":%q,"version":"neoforge-%s","minecraft":%q}`, tc.profile, tc.build, tc.mc)
+			writeTree(t, dir, map[string]string{"server.jar": installerJar(forgeInstallerMF) + "|install_profile.json=" + profile})
+			s := Settings{Name: "legacy", Core: mcsrc.CoreForge, MC: tc.mc, LaunchTarget: "jar:server.jar", CoreForeign: tc.foreign}
+			if got := recordedNeoInstaller(s, dir); got != tc.want {
+				t.Fatalf("应更正为 NeoForge=%t，实际 %t", tc.want, got)
+			}
+		})
 	}
 }
