@@ -1,6 +1,7 @@
 package inst
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,10 +51,17 @@ func TestReinstallMissingProxyBuild(t *testing.T) {
 			} else if sn.Err != "" || saved.Build != "59" || i.Build != "59" || saved.LaunchTarget != "jar:renamed.jar" {
 				t.Fatalf("没有按原构建重装并补齐记录：%s %+v", sn.Err, saved)
 			}
+			downloaded := false
 			for _, u := range asked() {
+				if strings.HasSuffix(u, ".jar") {
+					downloaded = true
+				}
 				if strings.HasSuffix(u, "/latest") || (tc.changed && strings.HasSuffix(u, ".jar")) {
 					t.Errorf("不应请求 %s", u)
 				}
+			}
+			if !tc.changed && !downloaded {
+				t.Fatalf("匹配原构建后应重新下载核心：%v", asked())
 			}
 			for file, want := range map[string]string{"renamed.jar": string(jar), "config.yml": "keep", "plugins/a.jar": "keep"} {
 				if got, err := os.ReadFile(filepath.Join(i.Dir, file)); err != nil || string(got) != want {
@@ -61,5 +69,25 @@ func TestReinstallMissingProxyBuild(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReinstallProxyWithoutBuildOrJar(t *testing.T) {
+	adoptEnv(t)
+	asked := stubProxyFill(t, "velocity", "3.4.0", 17)
+	m, i := reinstallManager(t, Settings{Name: "proxy", Core: mcsrc.CoreVelocity, MC: "3.4.0", Build: "latest", LaunchTarget: "jar:lost.jar", JavaMajor: 21, JavaPath: putPortable(t, 21)}, map[string]string{"velocity.toml": "keep"})
+	if err := m.saveInstance(i); err != nil {
+		t.Fatal(err)
+	}
+	before := serverTree(t, i.Dir)
+	id, err := m.ReinstallCoreAsync(i.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sn := waitReinstall(t, m, id); !strings.Contains(sn.Err, "构建号") || i.Build != "latest" {
+		t.Fatalf("文件缺失时不能猜测构建：%+v", sn)
+	}
+	if got := serverTree(t, i.Dir); !maps.Equal(got, before) || len(asked()) != 0 {
+		t.Fatalf("不应下载或修改服务器文件：%v，%v", asked(), got)
 	}
 }
