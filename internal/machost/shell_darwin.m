@@ -179,11 +179,12 @@ void MDAlert(const char *message) {
     self.page.UIDelegate = nil;
     self.window.delegate = nil;
     [self.window orderOut:nil];
+    [self.window close];
     NSApp.delegate = nil;
 }
 @end
 
-int MDRun(const char *config) {
+static BOOL runWindow(const char *config) {
     @autoreleasepool {
         BOOL started = NO;
         @try {
@@ -202,10 +203,21 @@ int MDRun(const char *config) {
         } @catch (NSException *ex) {
             NSLog(@"MineDeck 窗口异常 %@", ex.name);
         } @finally {
-            if (!started) [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
             [active detach];
             active = nil;
         }
         return started;
     }
+}
+
+int MDRun(const char *config) {
+    if (runWindow(config)) return 1;
+    // 先释放窗口及其自动释放池，再撤掉程序坞入口。浏览器回退模式没有 AppKit 循环。
+    @autoreleasepool {
+        if (![NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited] &&
+            ![NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]) {
+            NSLog(@"MineDeck 无法切换到后台模式");
+        }
+    }
+    return 0;
 }
