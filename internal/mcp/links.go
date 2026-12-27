@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"runtime"
 	"strings"
 	"unicode/utf16"
 
@@ -18,7 +19,7 @@ const (
 	KindConfig  = "config"  // 复制配置，自己粘贴
 )
 
-// Links 交给系统打开别家程序的安装链接，由宿主提供（只有 Windows 有）。没有时一律退回复制配置。
+// Links 交给系统打开别家程序的安装链接，由宿主提供（Windows 和 Mac）。没有时一律退回复制配置。
 type Links struct {
 	Ready func(scheme string) bool // 系统里有没有程序认领这个协议：没装的不给「添加」，免得点了没反应
 	Open  func(link string) error
@@ -41,7 +42,7 @@ func (s *Service) linkReady(id string) bool {
 	return ok && s.exe != "" && s.links.Open != nil && s.links.Ready != nil && s.links.Ready(scheme)
 }
 
-// OpenLink 打开一家客户端的安装链接。链接里只有 MineDeck.exe 的路径和 -mcp，走本机的 stdio 桥：
+// OpenLink 打开一家客户端的安装链接。链接里只有程序路径和启动参数，走本机的 stdio 桥：
 // 令牌不进链接（链接会经过系统，还可能留在对方的记录里），换端口、重置令牌以后也不用重新添加。
 func (s *Service) OpenLink(id string) error {
 	if !s.Enabled() {
@@ -50,7 +51,8 @@ func (s *Service) OpenLink(id string) error {
 	if !s.linkReady(id) {
 		return ops.Errorf(400, "没有找到这个 AI 工具，请先安装，或复制配置后手动添加")
 	}
-	if err := s.links.Open(installLink(id, s.exe, []string{"-mcp"})); err != nil {
+	args, _ := s.stdioArgs(runtime.GOOS)
+	if err := s.links.Open(installLink(id, s.exe, args)); err != nil {
 		return ops.Wrap(500, err)
 	}
 	return nil
