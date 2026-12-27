@@ -31,15 +31,29 @@ func newCaseBench(t *testing.T) (*ops.Registry, *cases.Service, *inst.Manager, *
 	}
 	i := mgr.List()[0]
 	var emit func(events.Event)
-	red := NewRedactor("", nil)
-	red.SkipIPs = true
-	svc := cases.New(cases.Options{Dir: t.TempDir(), Redact: red.Snapshot, Subscribe: func(fn func(events.Event)) { emit = fn },
-		Probe:   func(n string) (cases.Probe, error) { return probeInstance(mgr, nil, n) },
-		Common:  func() (cases.Env, cases.Known) { return commonProbe(mgr, nil) },
-		Configs: func(n string) map[string]string { return configStamps(mgr, n) }})
+	opts := caseOptions(mgr, nil, NewRedactor("", nil))
+	opts.Dir, opts.Ready = t.TempDir(), nil
+	opts.Subscribe = func(fn func(events.Event)) { emit = fn }
+	opts.Endpoint, opts.Client = "", nil
+	svc := cases.New(opts)
 	reg := New(Env{Mgr: mgr, Tun: tunnel.NewManager(), Port: 27333, Cases: svc})
 	return reg, svc, mgr, i, func(typ string) {
 		emit(events.Event{Type: "instance." + typ, Data: map[string]any{"instance": i.Name}})
+	}
+}
+
+func TestCaseCreationTimeWiring(t *testing.T) {
+	_, mgr := newCatalogMgr(t)
+	i := mgr.List()[0]
+	created := time.Date(2026, 12, 20, 12, 34, 56, 123, time.UTC)
+	i.CreatedAt = created
+	opts := caseOptions(mgr, nil, NewRedactor("", nil))
+	if !opts.Instances[i.Name].Equal(created) {
+		t.Fatalf("启动清单缺少创建时间：%v", opts.Instances)
+	}
+	current, err := opts.Probe(i.Name)
+	if err != nil || !current.CreatedAt.Equal(created) {
+		t.Fatalf("运行时读取的创建时间不符：%v，%v", current.CreatedAt, err)
 	}
 }
 

@@ -35,24 +35,27 @@ var caseEndpoint = "https://minedeck.cn/api/cases"
 
 // NewCases 故障案例（见 internal/cases）：存在 <程序目录>/data/cases/。red 是发给 AI 的那套脱敏，公开前另加一层。
 func NewCases(mgr *inst.Manager, tun *tunnel.Manager, red *assistant.Redactor) *cases.Service {
+	return cases.New(caseOptions(mgr, tun, red))
+}
+
+func caseOptions(mgr *inst.Manager, tun *tunnel.Manager, red *assistant.Redactor) cases.Options {
 	red.SkipIPs = true
 	instances := map[string]time.Time{}
 	for _, i := range mgr.List() {
 		settings := i.SettingsSnapshot()
 		instances[settings.Name] = settings.CreatedAt
 	}
-	return cases.New(cases.Options{
+	return cases.Options{
 		Instances: instances,
-
-		Dir:      filepath.Join(app.Base, "data", "cases"),
-		Ready:    app.StorageReady,
-		Redact:   red.Snapshot,
-		Endpoint: caseEndpoint,
-		Client:   dl.Client,
-		Probe:    func(name string) (cases.Probe, error) { return probeInstance(mgr, tun, name) },
-		Configs:  func(name string) map[string]string { return configStamps(mgr, name) },
-		Common:   func() (cases.Env, cases.Known) { return commonProbe(mgr, tun) },
-	})
+		Dir:       filepath.Join(app.Base, "data", "cases"),
+		Ready:     app.StorageReady,
+		Redact:    red.Snapshot,
+		Endpoint:  caseEndpoint,
+		Client:    dl.Client,
+		Probe:     func(name string) (cases.Probe, error) { return probeInstance(mgr, tun, name) },
+		Configs:   func(name string) map[string]string { return configStamps(mgr, name) },
+		Common:    func() (cases.Env, cases.Known) { return commonProbe(mgr, tun) },
+	}
 }
 
 // probeInstance 一台服务器此刻的样子：诊断、控制台、设置，和匿名化要用的已知名字。
