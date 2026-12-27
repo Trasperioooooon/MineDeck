@@ -176,6 +176,7 @@ func (m *Manager) startInstance(i *Instance) error {
 	i.startErr, i.startBusy = "", nil // 进程起来了：上次没启动成功的原因不再算数
 	clearStartFail(i.Dir)
 	assignToJob(cmd.Process)
+	untrack := procutil.TrackChild(cmd)
 	pr := &proc{cmd: cmd, stdin: bufio.NewWriter(stdin)}
 	i.proc = pr
 	i.state = "starting"
@@ -235,6 +236,7 @@ func (m *Manager) startInstance(i *Instance) error {
 			}
 		})
 		err := cmd.Wait()
+		untrack()
 		i.procMu.Lock()
 		wasUser := i.userStop
 		crashPolicy := i.Policies.CrashRestart

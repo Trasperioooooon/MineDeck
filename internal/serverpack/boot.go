@@ -101,6 +101,7 @@ func Boot(ctx context.Context, opt BootOptions) (BootResult, error) {
 		return BootResult{}, fmt.Errorf("启动 Java 失败：%w", err)
 	}
 	procutil.AssignToJob(cmd.Process) // MineDeck 退出时连它一起结束
+	untrack := procutil.TrackChild(cmd)
 	var res BootResult
 	var mu sync.Mutex
 	readyCh := make(chan struct{})
@@ -135,7 +136,9 @@ func Boot(ctx context.Context, opt BootOptions) (BootResult, error) {
 	exited := make(chan error, 1)
 	go func() {
 		<-readDone
-		exited <- cmd.Wait()
+		err := cmd.Wait()
+		untrack()
+		exited <- err
 	}()
 	kill := func() { _ = procutil.KillProcess(cmd.Process) }
 	finish := func(werr error) (BootResult, error) {
