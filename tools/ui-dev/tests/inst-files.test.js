@@ -1129,7 +1129,8 @@ module.exports = {
     await waitDlg(page, "文件正在上传");
     await page.dblclick('#dialogs [data-key="leave"]');
     await onTab(page, "console");
-    await t.until(() => (lastUpload(t) || {}).cut === true, "后端那边断开了");
+    // 后端得知连接断开与浏览器送达 requestfailed 没有固定先后。两边都到齐再核对次数和错误。
+    await t.until(() => lastUpload(t)?.cut === true && failed.length > 0, "后端和浏览器都收到了上传中断");
     t.eq([failed, lastUpload(t).names], [["net::ERR_ABORTED"], ["first.txt"]], "只断了这一次，传完的那个留下");
     t.eq([await page.evaluate(() => [location.hash, history.length]), await dlgTitle(page)], [[instUrl(FORGE, "console").replace(FORGE, encodeURIComponent(FORGE)), len + 1], ""], "到了控制台，历史只多一条，没有第二个框");
     await goTabBtn(page, "files");
