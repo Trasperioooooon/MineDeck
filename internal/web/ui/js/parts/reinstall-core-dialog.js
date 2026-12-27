@@ -25,7 +25,9 @@ export function reinstallWhyOf(inst) {
 function targetOf(inst) {
   const core = inst.core || "";
   const mc = String(inst.mc || "");
-  const build = String(inst.build || "");
+  let build = String(inst.build || "").trim();
+  // 旧代理端记录里的 latest 不指明原构建，任务会按启动文件核对。
+  if (inst.kind === "proxy" && build.toLowerCase() === "latest") build = "";
   if (core === "forge") return `Forge ${build ? (build.startsWith(mc + "-") ? build : `${mc}-${build}`) : mc}`;
   if (core === "neoforge") return `NeoForge ${build || mc}`;
   if (core === "vanilla") return `原版 ${mc}`;

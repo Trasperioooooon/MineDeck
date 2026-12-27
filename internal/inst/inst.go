@@ -393,6 +393,7 @@ func NewManager() (*Manager, error) {
 		} else if n > 0 {
 			inst.Console.Append(fmt.Sprintf("[MineDeck] 上次重新安装核心没有走完，已把挪开的 %d 个原有文件放回原处", n))
 		}
+		m.fixRecordedInstaller(inst)
 		// 记下的构建和启动方式对不上的 Forge / NeoForge（v3.3.0、v3.3.1 换构建没生效留下的）：把记录改成实际在启动的那个，
 		// 启动方式不动（见 build_record.go）。放在上面那一步后面：上次重装没走完时，启动文件要先放回原处才看得到
 		m.fixRecordedBuild(inst)

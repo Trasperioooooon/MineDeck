@@ -24,7 +24,7 @@ func (c *cat) registerReinstallOps() {
 		Desc: "只重新下载这台服务器的核心、重跑 Forge / NeoForge 官方安装器，存档、模组、插件、配置和启动设置不动（B5-34）；" +
 			"只有代理端现有的 Java 低于这个版本的要求时，会连 Java 一起换上。" +
 			"先在服务器文件夹的 .minedeck/reinstall 里另装一份，装好、核对过启动要用的文件都在才换进去；失败或取消不改服务器文件夹。" +
-			"服务器须已停止（否则 409）；核心为「其他」、没记下版本或构建号的不能装（400）。在后台进行，返回 {taskId}，失败可重试。",
+			"服务器须已停止（否则 409）；核心为「其他」或未记录版本时不能装（400）。未记录构建号的代理端按启动文件核对原构建，其他需要构建号的核心仍拒绝。在后台进行，返回 {taskId}，失败可重试。",
 		Params: withInst(map[string]*ops.Schema{}),
 		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[reinstallArgs](a)
@@ -43,7 +43,11 @@ func (c *cat) registerReinstallOps() {
 			if from, to := inst.ReinstallJava(s); to > 0 {
 				kept = fmt.Sprintf("当前的 Java %d 低于该版本的要求，将一并更换为 Java %d；插件、配置和其他启动设置不变", from, to)
 			}
-			pl := &ops.Plan{Summary: fmt.Sprintf("重新安装「%s」的核心（%s %s，构建 %s）；%s", i.Name, s.Core, s.MC, s.Build, kept)}
+			target := fmt.Sprintf("%s %s", s.Core, s.MC)
+			if !inst.MissingBuild(s.Build) {
+				target += "，构建 " + s.Build
+			}
+			pl := &ops.Plan{Summary: fmt.Sprintf("重新安装「%s」的核心（%s）；%s", i.Name, target, kept)}
 			if i.Status() != "stopped" {
 				pl.Warning = inst.ErrReinstallRunning.Error()
 			}

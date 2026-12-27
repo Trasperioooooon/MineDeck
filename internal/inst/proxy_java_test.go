@@ -24,9 +24,7 @@ import (
 	"minedeck/internal/mcsrc"
 )
 
-// stubProxyFill 让 Fill v3 有一个 ver 版本的代理端 project（构建 59），写着要 Java need（0 = 查不到这个版本要什么）；
-// 别的地址一律不通，Java 的下载源也是。返回问过哪些地址。
-func stubProxyFill(t *testing.T, project, ver string, need int) func() []string {
+func proxyFillJar(t *testing.T) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -37,7 +35,14 @@ func stubProxyFill(t *testing.T, project, ver string, need int) func() []string 
 	if err = errors.Join(err, zw.Close()); err != nil {
 		t.Fatal(err)
 	}
-	jar := buf.Bytes()
+	return buf.Bytes()
+}
+
+// stubProxyFill 让 Fill v3 有一个 ver 版本的代理端 project（构建 59），写着要 Java need（0 = 查不到这个版本要什么）；
+// 别的地址一律不通，Java 的下载源也是。返回问过哪些地址。
+func stubProxyFill(t *testing.T, project, ver string, need int) func() []string {
+	t.Helper()
+	jar := proxyFillJar(t)
 	sum := sha256.Sum256(jar)
 	root := "https://fill.papermc.io/v3/projects/" + project + "/versions/" + ver
 	build := fmt.Sprintf(`{"id":59,"channel":"BETA","downloads":{"server:default":{"name":"%s.jar","url":"https://fill-data.example/%s.jar","size":%d,"checksums":{"sha256":%q}}}}`,
