@@ -764,7 +764,7 @@ func (m *Manager) isClosing() bool {
 
 // ApplyUpdate 在确定停服名单之前阻止新启动。更新失败（包括停服超时）后恢复，
 // 成功时保持到退出；若同时开始真正的退出，绝不撤销退出标记。
-func (m *Manager) ApplyUpdate(stopRunning bool, wait time.Duration, apply func() error) error {
+func (m *Manager) ApplyUpdate(stopRunning bool, wait time.Duration, preflight, apply func() error) error {
 	if m.closing.Load() || !m.updating.CompareAndSwap(false, true) {
 		return errExiting
 	}
@@ -780,6 +780,10 @@ func (m *Manager) ApplyUpdate(stopRunning bool, wait time.Duration, apply func()
 		}
 		if !stopRunning {
 			return fmt.Errorf("服务器「%s」仍在运行，请先停止所有服务器再更新", i.Name)
+		}
+		// 预检失败时服务器仍在运行。实际安装前更新器还会检查一次。
+		if err := preflight(); err != nil {
+			return err
 		}
 		m.ShutdownAll(wait)
 		for _, running := range m.List() {

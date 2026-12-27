@@ -514,6 +514,9 @@ func TestLinuxSelfUpdateReadOnlyDirRejectedBeforeReplace(t *testing.T) {
 	}
 
 	currentExePath = func() (string, error) { return realBin, nil }
+	if err := CheckInstallLocation(); err == nil || !strings.Contains(err.Error(), "只读目录") {
+		t.Fatalf("停服前应识别只读安装：%v", err)
+	}
 	err := applyLinuxArchive(archivePath)
 	if err == nil || !strings.Contains(err.Error(), "只读目录") || !strings.Contains(err.Error(), "安装脚本") {
 		t.Fatalf("只读目录应提前干净报错提示重跑安装脚本，实际：%v", err)

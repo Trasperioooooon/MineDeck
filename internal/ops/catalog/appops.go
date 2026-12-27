@@ -611,6 +611,11 @@ func (c *cat) appOps() {
 				}
 			}
 			err := c.Mgr.ApplyUpdate(p.StopRunning, 40*time.Second, func() error {
+				if err := update.CheckInstallLocation(); err != nil {
+					return ops.Wrap(502, err)
+				}
+				return nil
+			}, func() error {
 				ctx := context.Background() // 独立于请求生命周期
 				if err := update.ApplyReady(ctx, app.GetConfig().UpdateRepo); err != nil {
 					if err.Error() == "已是最新版本" {
