@@ -66,7 +66,7 @@ func TestWatchParent(t *testing.T) {
 	if guard.writer == nil {
 		t.Fatal("missing watcher")
 	}
-	child := exec.Command(filepath.Join(root, "java"), "-test.run=^TestWatchChild$")
+	child := exec.Command(filepath.Join(root, "current", "bin", "java"), "-test.run=^TestWatchChild$")
 	child.Env = append(os.Environ(), "MD_WATCH_ROLE=child")
 	child.Dir = root
 	HideWindow(child)
@@ -89,10 +89,12 @@ func TestWatchParent(t *testing.T) {
 	time.Sleep(20 * time.Second)
 }
 
+// 照实际情形布置：Java 经符号链接启动（Homebrew、SDKMAN），服务器文件夹带中文和空格，
+// MineDeck 从访达打开，环境里没有区域设置。
 func TestWatchOrphan(t *testing.T) {
 	for _, mode := range []string{"pipe", "restart"} {
 		t.Run(mode, func(t *testing.T) {
-			root := t.TempDir()
+			root := filepath.Join(t.TempDir(), "我的 服务器")
 			self, err := os.Executable()
 			if err != nil {
 				t.Fatal(err)
@@ -101,12 +103,19 @@ func TestWatchOrphan(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = os.WriteFile(filepath.Join(root, "java"), b, 0700); err != nil {
+			bin := filepath.Join(root, "jdk", "bin")
+			if err = os.MkdirAll(bin, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(bin, "java"), b, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Symlink("jdk", filepath.Join(root, "current")); err != nil {
 				t.Fatal(err)
 			}
 			parent := exec.Command(self, "-test.run=^TestWatchParent$")
 			parent.Dir = root
-			parent.Env = append(os.Environ(), "MD_WATCH_ROLE=parent")
+			parent.Env = []string{"HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.TempDir(), "MD_WATCH_ROLE=parent"}
 			if mode == "restart" {
 				parent.Env = append(parent.Env, "MD_WATCH_RECOVER=yes")
 			}

@@ -1,6 +1,7 @@
 package procutil
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -34,21 +35,47 @@ func startStamp(pid, parent int) (int64, bool) {
 	return ts.Sec*1000000 + int64(ts.Usec), ts.Sec > 0
 }
 
+// processPaths 向系统查询进程的程序路径和工作目录。登记和核对都用它，两边的写法才一致：
+// Homebrew、SDKMAN 的 Java 经符号链接启动。从访达打开的 MineDeck 没有区域设置，lsof 会转义中文路径。
+func processPaths(pid int) (exe, dir string, ok bool) {
+	// 开头 4 个字节是参数个数，随后是程序路径。再往后的启动参数可能带令牌，不读取。
+	raw, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil || len(raw) <= 4 {
+		return "", "", false
+	}
+	path, _, found := bytes.Cut(raw[4:], []byte{0})
+	if !found {
+		return "", "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn0")
+	cmd.Env = []string{"LC_ALL=en_US.UTF-8"}
+	out, err := cmd.Output()
+	if err != nil {
+		return "", "", false
+	}
+	// 各字段以 NUL 结尾，保留路径中的空格。
+	for _, field := range strings.Split(string(out), "\x00") {
+		if name, ok := strings.CutPrefix(strings.TrimPrefix(field, "\n"), "n/"); ok {
+			dir = "/" + name
+		}
+	}
+	return string(path), dir, dir != ""
+}
+
 func childRecord(cmd *exec.Cmd) (childIdentity, bool) {
 	pid := cmd.Process.Pid
-	stamp, ok := startStamp(pid, os.Getpid())
+	before, ok := startStamp(pid, os.Getpid())
 	if !ok {
 		return childIdentity{}, false
 	}
-	exe, err := filepath.EvalSymlinks(cmd.Path)
-	if err != nil {
+	exe, dir, ok := processPaths(pid)
+	if !ok {
 		return childIdentity{}, false
 	}
-	dir, err := filepath.EvalSymlinks(cmd.Dir)
-	if err != nil {
-		return childIdentity{}, false
-	}
-	return childIdentity{pid, stamp, exe, dir}, true
+	after, ok := startStamp(pid, os.Getpid())
+	return childIdentity{pid, before, exe, dir}, ok && before == after
 }
 
 func (c childIdentity) valid() bool {
@@ -67,25 +94,10 @@ func (c childIdentity) orphan() bool {
 	if !ok || before != c.Started || !c.valid() {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	pid := strconv.Itoa(c.PID)
-	// comm 只取可执行路径，不能读取带令牌的启动参数。cwd 使用 NUL 终止，保留空格。
-	exe, err := exec.CommandContext(ctx, "/bin/ps", "-ww", "-p", pid, "-o", "comm=").Output()
-	if err != nil {
+	exe, dir, ok := processPaths(c.PID)
+	if !ok {
 		return false
 	}
-	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-a", "-p", pid, "-d", "cwd", "-Fn0").Output()
-	if err != nil {
-		return false
-	}
-	cwd := ""
-	for _, field := range strings.Split(string(out), "\x00") {
-		if name, ok := strings.CutPrefix(strings.TrimPrefix(field, "\n"), "n/"); ok {
-			cwd = "/" + name
-		}
-	}
-	path := strings.TrimSuffix(string(exe), "\n")
 	after, ok := startStamp(c.PID, 1)
-	return ok && c.matches(childIdentity{c.PID, after, path, cwd})
+	return ok && c.matches(childIdentity{c.PID, after, exe, dir})
 }
