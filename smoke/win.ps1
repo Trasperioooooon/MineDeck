@@ -71,6 +71,9 @@ public static class W {
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref GTI g);
   public static string Focus() { var g = new GTI(); g.cb = Marshal.SizeOf(typeof(GTI)); if (!GetGUIThreadInfo(0, ref g)) return "?"; return (g.focus == IntPtr.Zero ? "无" : Text(g.focus, true)) + (g.menu != IntPtr.Zero ? "（菜单中）" : ""); }
   public static void AltTab() { Send(K(0x12, false)); Thread.Sleep(60); Send(K(0x09, false)); Thread.Sleep(40); Send(K(0x09, true)); Thread.Sleep(500); Send(K(0x12, true)); }
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool SpiGet(uint a, uint b, ref int v, uint f);
+  // 系统的「动画效果」：Windows Server 默认关着，页面会当成减少动态。返回原来的值，再打开
+  public static int Animate() { int was = 0; SpiGet(0x1042, 0, ref was, 0); SystemParametersInfo(0x1043, 0, new IntPtr(1), 3); return was; }
   public static void Close(IntPtr h) { PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
 }
 '@
@@ -91,6 +94,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'move' { [W]::Move([IntPtr][long]$c.h, [int]$c.x, [int]$c.y, [int]$c.w, [int]$c.hh) }
       'show' { [W]::Show([IntPtr][long]$c.h, [int]$c.c) }
       'close' { [W]::Close([IntPtr][long]$c.h) }
+      'animate' { $r = [W]::Animate() }
       'focus' { $r = [W]::Focus() }
       'alttab' { [W]::AltTab() }
       'screen' { $r = @([W]::GetSystemMetrics(0), [W]::GetSystemMetrics(1)) }
