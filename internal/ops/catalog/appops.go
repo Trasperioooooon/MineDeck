@@ -306,7 +306,7 @@ func (c *cat) appOps() {
 				return nil, localOrRemoteAdminModifyErr("公网地址设置")
 			}
 			if body.DefenderAsk != nil && !caller.Local {
-				return nil, ops.Errorf(403, "安全中心排除项设置仅支持在本机修改")
+				return nil, ops.Errorf(403, "%s", unsupportedOnLinuxMsg("安全中心排除项设置仅支持在本机修改", "Windows 安全中心排除项"))
 			}
 			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil) && !caller.Local && !caller.RemoteAdmin {
 				return nil, localOrRemoteAdminModifyErr("协议与首次使用设置")
@@ -328,7 +328,7 @@ func (c *cat) appOps() {
 				if runtime.GOOS == "darwin" {
 					return nil, ops.Errorf(403, "登录时打开仅支持在本机修改")
 				}
-				return nil, ops.Errorf(403, "开机自动启动仅支持在本机修改")
+				return nil, ops.Errorf(403, "%s", unsupportedOnLinuxMsg("开机自动启动仅支持在本机修改", "开机自动启动"))
 			}
 			if body.FrpsTokenClear != nil && *body.FrpsTokenClear && body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
 				return nil, ops.Errorf(400, "要清除认证令牌，就不要同时填新的认证令牌")

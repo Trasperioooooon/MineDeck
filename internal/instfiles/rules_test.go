@@ -2,6 +2,7 @@ package instfiles
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -32,6 +33,25 @@ func ownTree(t *testing.T) string {
 		"plugins/.minedeck-download-42.part": "half",
 		".minedeck/文件管理临时/1-1/f-1.part":      "half",
 	})
+}
+
+func TestFileMgrShellScripts(t *testing.T) {
+	dir := newServerDir(t, map[string]string{"run.sh": "start", "run.before-minedeck.sh": "backup", "sub/run.sh": "other"})
+	s := openSpace(t, dir, false, false)
+	for _, name := range []string{"run.sh", "run.before-minedeck.sh", "sub/run.sh"} {
+		target := resolve(t, s, name)
+		item, _ := s.ItemWrite(target)
+		content, _ := s.ContentWrite(target)
+		wantLocked := runtime.GOOS != "windows" && name != "sub/run.sh"
+		for _, why := range []string{item, content} {
+			if wantLocked && !strings.Contains(why, "启动脚本") || !wantLocked && why != "" {
+				t.Errorf("%s 文件管理提示不正确：%q", name, why)
+			}
+		}
+		if name != "sub/run.sh" && !inst.IsControlFile(name) {
+			t.Errorf("导入规则不能受文件管理影响：%s", name)
+		}
+	}
 }
 
 // MineDeck 自己的文件只读：不能改名、删除、移走，也不能在编辑区整份换（方案第四节「MineDeck 自己的文件」，第八节第 6 条）。
