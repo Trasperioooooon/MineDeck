@@ -4,12 +4,32 @@ package atomicfile
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
-func replace(tmp, path string, _ fs.FileInfo) error { return os.Rename(tmp, path) }
+func replace(tmp, path string, old fs.FileInfo) error {
+	if runtime.GOOS == "darwin" {
+		// macOS 的 rename 不检查目标文件的写权限位。与 Windows 的只读退路一致，
+		// 只有调用方允许、且目标仍是原来那份只读文件，才可将其替换。
+		// 用 Lstat 检查将被替换的目录项，不跟随文件符号链接。
+		current, err := os.Lstat(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if readOnlyFile(current) && (!readOnlyFile(old) || !os.SameFile(old, current)) {
+			return &os.PathError{Op: "目标文件只读，无法替换", Path: path, Err: fs.ErrPermission}
+		}
+	}
+	return os.Rename(tmp, path)
+}
+
+func readOnlyFile(info fs.FileInfo) bool {
+	return info != nil && info.Mode().IsRegular() && info.Mode().Perm()&0o222 == 0
+}
 
 func replaceCtx(_ context.Context, tmp, path string, old fs.FileInfo) error {
 	return replace(tmp, path, old)

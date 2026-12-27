@@ -53,7 +53,8 @@ func CopyWith(path string, r io.Reader, perm fs.FileMode, wrap func(io.Writer) i
 	return copyChecked(path, r, perm, nil, wrap, true)
 }
 
-// WriteProtected 保留原有只读保护：配置/密钥缓存等以前拒绝覆盖的文件不能因采用原子写就被强行覆盖（目标只读时当场拒绝、不重试；非只读目标被短暂占用照常重试）。
+// WriteProtected 保留原有只读保护。Windows 目标有只读属性或 macOS 普通文件没有写权限位时拒绝替换。
+// Linux 沿用目录的改名权限。WriteChecked 和 WriteCheckedWith 也使用这项保护。
 func WriteProtected(path string, data []byte, perm fs.FileMode) error {
 	return copyChecked(path, bytes.NewReader(data), perm, nil, nil, false)
 }
