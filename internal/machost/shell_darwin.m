@@ -55,7 +55,7 @@ void MDAlert(const char *message) {
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     CGFloat y = self.isFlipped ? p.y : NSHeight(self.bounds) - p.y;
-    return y < self.titleHeight || [super acceptsFirstMouse:event];
+    return y < self.titleHeight * self.pageZoom || [super acceptsFirstMouse:event];
 }
 @end
 
@@ -85,9 +85,12 @@ void MDAlert(const char *message) {
     w.delegate = self;
     w.alphaValue = 0;
     w.ignoresMouseEvents = YES;
+    self.design = NSMakeSize(width.doubleValue,height.doubleValue);
     [w center];
     [self installBridge:cfg];
     if (!self.page) return NO;
+    [self applyBackground:cfg];
+    [self fitScreen];
     __weak MDHost *host = self;
     self.monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp
         handler:^NSEvent *(NSEvent *e) {
@@ -162,6 +165,7 @@ void MDAlert(const char *message) {
         [self.page evaluateJavaScript:value completionHandler:nil];
         if (!NSApp.active) [NSApp requestUserAttention:NSInformationalRequest];
     } else if ([op isEqual:@"reveal"] && !self.revealed) {
+        [self updateZoom];
         self.revealed = YES;
         if (self.minimized) [w orderOut:nil];
         w.ignoresMouseEvents = NO;
