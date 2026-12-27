@@ -49,7 +49,11 @@ func main() {
 	nogui := flag.Bool("nogui", false, "仅启动本地服务，不打开窗口")
 	minimized := flag.Bool("minimized", false, minimizedUsage(runtime.GOOS))
 	port := flag.Int("port", app.DefaultWebPort, "本地 Web 端口（Windows/macOS 未显式指定且被占用时自动改用随机端口）")
-	dataDir := flag.String("datadir", "", "数据目录（仅 Linux、macOS，默认使用程序所在目录；也可用环境变量 MINEDECK_DATA_DIR 指定）")
+	dataHelp := "数据目录（仅 Linux、macOS，默认使用程序所在目录；也可用环境变量 MINEDECK_DATA_DIR 指定）"
+	if runtime.GOOS == "darwin" {
+		dataHelp = "数据目录（优先于 MINEDECK_DATA_DIR。应用包默认使用用户资料库的 Application Support/MineDeck，裸程序默认使用程序所在目录）"
+	}
+	dataDir := flag.String("datadir", "", dataHelp)
 	mcpBridge := flag.Bool("mcp", false, "MCP 的 stdio 桥：由 AI 工具当子进程启动，把消息转给同一目录下运行着的 MineDeck（不打开窗口）")
 	allowRoot := flag.Bool("allow-root", false, "允许在特殊容器环境下以 root 身份启动远程监听")
 	flag.Parse()
