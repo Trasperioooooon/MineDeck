@@ -26,6 +26,8 @@ NSDictionary *MDEvent(NSDictionary *event);
 @property(strong) id monitor;
 @property BOOL minimized;
 @property BOOL ending;
+@property BOOL systemExit;
+@property(strong) id activity;
 @property BOOL revealed;
 - (void)show;
 - (void)command:(NSString *)op value:(NSString *)value;

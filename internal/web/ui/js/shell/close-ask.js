@@ -6,6 +6,7 @@ import { api } from "../core/api.js";
 import { appInfo } from "../core/data.js";
 import { h } from "../core/dom.js";
 import * as host from "../core/host.js";
+import { showPageState } from "../kit/states.js";
 import { confirm } from "../kit/confirm.js";
 import { createSwitch } from "../kit/switch.js";
 import { toastErr } from "../kit/toast.js";
@@ -46,11 +47,11 @@ export function openCloseAsk({ tray = true, running = 0 } = {}) {
     return active.promise;
   }
 
-  const hasTray = tray !== false;
+  const hasTray = !host.macFrame && tray !== false;
   const count = Number(running) || 0;
   const title = count > 0 ? `有 ${count} 台服务器正在运行` : "有服务器正在运行";
   const line1 = `退出 MineDeck 会先停止${count > 1 ? "它们" : "它"}并保存世界。`;
-  const body = hasTray
+  const body = host.macFrame || hasTray
     ? line1
     : [
         document.createTextNode(line1),
@@ -77,7 +78,7 @@ export function openCloseAsk({ tray = true, running = 0 } = {}) {
       ];
 
   const dlg = confirm({
-    width: 460,
+    width: host.macFrame ? 400 : 460,
     title,
     body,
     extra: sw ? sw.el : null,
@@ -129,6 +130,9 @@ export function openCloseAsk({ tray = true, running = 0 } = {}) {
 export function installCloseAsk({ confirmLeave, onStay } = {}) {
   // 回执只表示「框显示出来了、页面活着」：问离开的框（「有未保存的修改」「文件正在上传」，都有时一个接一个）看得见才回，
   // 换页、标题栏的 × 先问出来的也算，答的是同一件事。页面上别的框（删除确认这类）不算；没有框（正在保存）、框没显示出来的也不回，宿主的 3 秒兜底照样起作用
+  host.onMacQuitting(() => {
+    if (!document.querySelector(".k-page-state.is-block")) showPageState("quitting");
+  });
   host.onCloseAsk(async (opts = {}) => {
     const now = { tray: opts.tray !== false, running: Number(opts.running) || 0, quit: opts.quit === true };
     if (active && !now.quit) {

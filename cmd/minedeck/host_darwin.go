@@ -24,6 +24,7 @@ func openWebView(raw string, sig chan os.Signal, minimized bool) bool {
 	if w == nil {
 		return false
 	}
+	w.running = runningServers
 	return w.run(machost.Config{URL: raw, Minimized: minimized, Width: designW, Height: designH,
 		Boot: bootID, Season: seasonAt(time.Now()), Color: app.GetConfig().ChromeColor}, sig)
 }

@@ -13,6 +13,7 @@ import (
 )
 
 type macWindow struct {
+	macCloseState
 	shell   machost.Shell
 	base    *url.URL
 	ready   sync.Once
@@ -31,7 +32,7 @@ func newMacWindow(shell machost.Shell, raw string, stop func()) *macWindow {
 }
 
 func (w *macWindow) run(cfg machost.Config, sig <-chan os.Signal) bool {
-	if w.stopAll == nil {
+	if w.stopAll == nil || w.running == nil {
 		return false
 	}
 	defer close(w.done)
@@ -45,6 +46,10 @@ func (w *macWindow) run(cfg machost.Config, sig <-chan os.Signal) bool {
 }
 
 func (w *macWindow) watch(sig <-chan os.Signal) {
+	var active bool
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	w.updateActivity(&active)
 	timer := time.NewTimer(3 * time.Second)
 	defer timer.Stop()
 	for {
@@ -54,6 +59,8 @@ func (w *macWindow) watch(sig <-chan os.Signal) {
 		case <-sig:
 			w.quit()
 			return
+		case <-ticker.C:
+			w.updateActivity(&active)
 		case <-timer.C:
 			w.reveal()
 		}
@@ -92,9 +99,14 @@ func (w *macWindow) recoverPage(now time.Time) bool {
 func (w *macWindow) event(e machost.Event) (any, error) {
 	switch e.Kind {
 	case "quit":
-		w.quit()
+		if w.systemQuit(e.Reason) {
+			return true, nil
+		}
+		w.requestQuit(time.Now())
 		return nil, nil
 	case "crash":
+		w.held = false
+		w.ask = closeAsker{}
 		return w.recoverPage(time.Now()), nil
 	case "navigate":
 		return classifyMainFrameNavigation(e.URL, w.base.String()) == navAllow, nil
@@ -124,6 +136,9 @@ func (w *macWindow) bridge(e machost.Event) (any, error) {
 	if json.Unmarshal(e.Body, &call) != nil || call.Args == nil {
 		return nil, invalid
 	}
+	if call.Fn == "hostPageHeld" && w.setPageHeld(call.Args) {
+		return nil, nil
+	}
 	if call.Fn == "appearance" && len(call.Args) == 1 {
 		var pref string
 		if json.Unmarshal(call.Args[0], &pref) != nil || (pref != "auto" && pref != "light" && pref != "dark") {
@@ -136,6 +151,8 @@ func (w *macWindow) bridge(e machost.Event) (any, error) {
 		return nil, invalid
 	}
 	switch call.Fn {
+	case "hostCloseAck":
+		w.ask.acked = true
 	case "hostReady":
 		w.reveal()
 	case "hostWinIsMax":

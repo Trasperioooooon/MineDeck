@@ -1,6 +1,7 @@
 //go:build darwin && cgo
 
 #import "shell_darwin.h"
+#import <CoreServices/CoreServices.h>
 #import "window_darwin.h"
 #import "_cgo_export.h"
 
@@ -127,23 +128,55 @@ void MDAlert(const char *message) {
 }
 - (void)requestQuit { MDEvent(@{@"Kind":@"quit"}); }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
-    [self requestQuit];
-    return NSTerminateCancel;
+    NSAppleEventDescriptor *event = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+    NSAppleEventDescriptor *reason = [event paramDescriptorForKeyword:kAEQuitReason] ?:
+        [event attributeDescriptorForKeyword:kAEQuitReason];
+    OSType code = 0;
+    switch (reason.descriptorType) {
+        case typeEnumerated: code = reason.enumCodeValue; break;
+        case typeType: code = reason.typeCodeValue; break;
+        case typeSInt32:
+        case typeUInt32: code = (OSType)reason.int32Value; break;
+    }
+    uint32_t bytes = CFSwapInt32HostToBig(code);
+    NSString *value = code ? [[NSString alloc] initWithBytes:&bytes length:4 encoding:NSISOLatin1StringEncoding] : @"";
+    if (![MDEvent(@{@"Kind":@"quit", @"Reason":value})[@"value"] isEqual:@YES]) return NSTerminateCancel;
+    self.systemExit = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (self.systemExit) [NSApp replyToApplicationShouldTerminate:YES];
+    });
+    return NSTerminateLater;
 }
 
 - (void)command:(NSString *)op value:(NSString *)value {
     MDWindow *w = self.window;
-    if ([op isEqual:@"reveal"] && !self.revealed) {
+    if ([op isEqual:@"active"] && !self.activity) {
+        self.activity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+            reason:@"服务器正在运行"];
+    } else if ([op isEqual:@"idle"] && self.activity) {
+        [NSProcessInfo.processInfo endActivity:self.activity];
+        self.activity = nil;
+    } else if ([op isEqual:@"ask"] && !self.ending) {
+        [self show];
+        [self.page evaluateJavaScript:value completionHandler:nil];
+        if (!NSApp.active) [NSApp requestUserAttention:NSInformationalRequest];
+    } else if ([op isEqual:@"reveal"] && !self.revealed) {
         self.revealed = YES;
         if (self.minimized) [w orderOut:nil];
         w.ignoresMouseEvents = NO;
         w.alphaValue = 1;
     } else if ([op isEqual:@"ending"]) {
         self.ending = YES;
+        [self.page evaluateJavaScript:@"window.__mdQuitting?.()" completionHandler:nil];
         for (NSInteger i = NSWindowCloseButton; i <= NSWindowZoomButton; i++)
             [w standardWindowButton:i].enabled = NO;
     } else if ([op isEqual:@"stop"]) {
         [NSApp.mainMenu cancelTracking];
+        if (self.systemExit) {
+            self.systemExit = NO;
+            [NSApp replyToApplicationShouldTerminate:YES];
+            return;
+        }
         if (w.attachedSheet) [w endSheet:w.attachedSheet];
         // stop: 必须在外层事件循环中执行，否则只退出菜单或面板。
         CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
@@ -173,6 +206,7 @@ void MDAlert(const char *message) {
 }
 
 - (void)detach {
+    if (self.activity) [NSProcessInfo.processInfo endActivity:self.activity];
     if (self.monitor) [NSEvent removeMonitor:self.monitor];
     [self.page.configuration.userContentController removeScriptMessageHandlerForName:@"mineDeck"];
     self.page.navigationDelegate = nil;
