@@ -60,6 +60,10 @@ func main() {
 	mcpBridge := flag.Bool("mcp", false, "MCP 的 stdio 桥：由 AI 工具当子进程启动，把消息转给同一目录下运行着的 MineDeck（不打开窗口）")
 	allowRoot := flag.Bool("allow-root", false, "允许在特殊容器环境下以 root 身份启动远程监听")
 	flag.Parse()
+	// 服务启动参数不包含位置参数，避免误拼的命令在 -nogui 等选项之后被忽略。
+	if flag.NArg() != 0 {
+		os.Exit(unknownSubcommand(flag.Arg(0)))
+	}
 	showMacErrors = runtime.GOOS == "darwin" && !*nogui && !*mcpBridge && !*minimized
 	portExplicit := false
 	flag.Visit(func(f *flag.Flag) {

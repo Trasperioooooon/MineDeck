@@ -306,7 +306,7 @@ func (c *cat) appOps() {
 				return nil, localOrRemoteAdminModifyErr("公网地址设置")
 			}
 			if body.DefenderAsk != nil && !caller.Local {
-				return nil, ops.Errorf(403, "安全中心排除项设置仅支持在本机修改")
+				return nil, ops.Errorf(403, "%s", unsupportedOnLinuxMsg("安全中心排除项设置仅支持在本机修改", "Windows 安全中心排除项"))
 			}
 			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil) && !caller.Local && !caller.RemoteAdmin {
 				return nil, localOrRemoteAdminModifyErr("协议与首次使用设置")
@@ -325,7 +325,7 @@ func (c *cat) appOps() {
 			// 开机自动启动写的是这台电脑当前用户的启动项（注册表）：同存放目录，局域网带着这个键整次拒绝（作者 2026-12-09 定，#47）。
 			// 界面在局域网里本来就灰着这个开关；直接调接口的会收到这句报错
 			if body.AutoStart != nil && !caller.Local {
-				return nil, ops.Errorf(403, "开机自动启动仅支持在本机修改")
+				return nil, ops.Errorf(403, "%s", unsupportedOnLinuxMsg("开机自动启动仅支持在本机修改", "开机自动启动"))
 			}
 			if body.FrpsTokenClear != nil && *body.FrpsTokenClear && body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
 				return nil, ops.Errorf(400, "要清除认证令牌，就不要同时填新的认证令牌")

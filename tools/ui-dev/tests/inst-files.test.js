@@ -1,5 +1,6 @@
 // 服务器详情页 →「文件」（2026-12-16）。仿真后端的文件树和规矩见 server.js 末尾「文件管理」那一段。
 "use strict";
+const { trackResize, observed } = require("./observe-resize");
 const { waitForMotion } = require("./motion");
 
 const instUrl = (name, tail = "") => `#/inst/${encodeURIComponent(name)}${tail ? "/" + tail : ""}`;
@@ -69,6 +70,33 @@ const noDlg = page => page.waitForFunction(() => !document.querySelector("#dialo
 const dlgTitle = page => page.evaluate(() => (document.querySelector("#dialogs .k-mask:not(.is-leave) .k-dlg-title") || {}).textContent || "");
 
 module.exports = {
+  "文件页收尾：上传确认单的同名、拒绝列表和分段关闭时释放": async t => {
+    const page = await openFiles(t, FORGE, { setup: trackResize });
+    await page.setInputFiles(".fm > input[type=file]:not([webkitdirectory])",
+      ["eula.txt", "instance.json"].map(name => ({ name, mimeType: "text/plain", buffer: Buffer.from("abc") })));
+    await waitDlg(page, "上传文件");
+    const lists = ".fm-ul, .fm-sh .k-seg";
+    t.eq(await observed(page, lists), 3, "两个列表、同名处理各有一个控制器");
+    await page.click('#dialogs [data-key="cancel"]');
+    await noDlg(page);
+    t.eq(await observed(page, lists), 0, "取消上传后释放全部控制器");
+  },
+
+  "文件页收尾：最近删除有记录时切走也释放滚动控制器": async t => {
+    const page = await openFiles(t, FORGE, { setup: trackResize });
+    await menuOf(page, "ops.json");
+    await menuItem(page, "删除").click();
+    await waitDlg(page, "删除「ops.json」");
+    await page.click('#dialogs .k-dlg .k-btn-dgr:has-text("删除")');
+    await t.until(async () => !(await names(page)).includes("ops.json"), "仿真文件移到最近删除");
+    await page.click('.fm-acts [aria-label="最近删除"]');
+    await page.waitForSelector(".fm-tr");
+    t.eq(await observed(page, ".fm-list:has(.fm-tr)"), 1, "最近删除列表已挂上");
+    await goTabBtn(page, "console");
+    await page.waitForSelector(".in-out");
+    t.eq(await observed(page, ".fm-list:has(.fm-tr)"), 0, "换标签后释放最近删除列表");
+  },
+
   "列出一层，点文件夹进去，路径点哪一段回到哪一层": async t => {
     const page = await openFiles(t, PAPER);
     const top = await names(page);
@@ -409,7 +437,7 @@ module.exports = {
   },
 
   "压缩、解压是后台任务：进度在栏底下，解压先核对再弹单子，同名的选保留两份": async t => {
-    const page = await openFiles(t, FORGE);
+    const page = await openFiles(t, FORGE, { setup: trackResize });
     await menuOf(page, "eula.txt");
     await menuItem(page, "压缩为 zip").click();
     await t.until(async () => (await names(page)).includes("eula.zip"), "压出来 eula.zip", 5000);
@@ -426,6 +454,7 @@ module.exports = {
     await page.click('#dialogs [data-key="ok"]');
     await t.until(async () => (await names(page)).includes("eula (2).txt"), "保留两份：解出来的加编号", 5000);
     t.eq(t.mock.state.files.last.body.mode, "rename", "按选的同名处理");
+    t.eq(await observed(page, ".fm-ul, .fm-sh .k-seg"), 0, "确认解压后释放同名列表和分段");
     // 再解一次、同名的选跳过：一个都没解出来，那一句照任务结果说，不退回核对时的个数
     await settle(page);
     await menuOf(page, "eula.zip");

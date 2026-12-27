@@ -793,6 +793,12 @@ func (s *Server) handleLocalConfigUpdate(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	restartRequired := body.ListenMode != nil || body.LocalPort != nil || body.TLSCertFile != nil || body.TLSKeyFile != nil || body.TrustedProxies != nil
+	// setup 总会提交全部监听字段。普通本机模式没有分口，未使用的 localPort 不影响监听。
+	// 磁盘配置可能已修改但尚未重启，以当前运行的监听方式为准。
+	if app.RuntimeListenMode == app.ListenModeLocal && !app.RuntimeTLS && app.RuntimeLocalPort == 0 && !app.RuntimeTrustLoopbackProx &&
+		updated.EffectiveListenMode() == app.ListenModeLocal && !updated.HasTLS() && len(updated.TrustedProxies) == 0 {
+		restartRequired = false
+	}
 	writeJSON(w, map[string]any{"ok": true, "restartRequired": restartRequired})
 }
 
