@@ -91,7 +91,8 @@ export function mountConsole(ctx, shell) {
   let local = shell.isLocal();
   let canManage = typeof shell.canManage === "function" ? shell.canManage() : local;
   let aiConfigured = false;
-  let onlinePlayers = [];
+  const onlinePlayers = new Map(); // 小写名 → 补全显示名
+  let playerChanges = null; // 取在线名单期间收到的实时进出记录
 
   let fontSize = Math.min(22, Math.max(9, Number(readStorage(FS_KEY, "12.5")) || 12.5));
   let encoding = (inst && inst.consoleEncoding) || "auto";
@@ -101,7 +102,9 @@ export function mountConsole(ctx, shell) {
   let visibleCount = 0;
   let pendingRaw = [];
   let flushRaf = 0;
-  let programScrolling = false;
+  let replaceHistory = false;
+  let restoreTop = null;
+  let programScrollTop = null;
   const hist = loadCmdHistory(instName);
   let hi = -1;
   let draft = "";
@@ -204,6 +207,7 @@ export function mountConsole(ctx, shell) {
     className: "in-ctb-sw",
     onChange: on => {
       autoScroll = on;
+      restoreTop = null;
       if (autoScroll) stickBottom();
     },
   });
@@ -289,16 +293,18 @@ export function mountConsole(ctx, shell) {
 
   function stickBottom() {
     if (!outEl.isConnected) return;
-    if (autoScroll) {
-      programScrolling = true;
-      outEl.scrollTop = outEl.scrollHeight;
-      programScrolling = false;
+    if (autoScroll || restoreTop !== null) {
+      outEl.scrollTop = autoScroll ? outEl.scrollHeight : restoreTop;
+      // 浏览器延后派发 scroll。分批回放还不够一屏时，位置会暂时被限制为 0。
+      programScrollTop = outEl.scrollTop;
+      if (autoScroll || programScrollTop >= restoreTop) restoreTop = null;
     }
     vscroll.paint();
   }
 
   ctx.on(outEl, "scroll", () => {
-    if (programScrolling) return;
+    if (outEl.scrollTop === programScrollTop) return;
+    programScrollTop = restoreTop = null;
     const dist = outEl.scrollHeight - outEl.scrollTop - outEl.clientHeight;
     if (dist > 24 && autoScroll) {
       autoScroll = false;
@@ -319,24 +325,14 @@ export function mountConsole(ctx, shell) {
     const body = extractLogBody(text);
     if (!body) return false;
     const jm = BODY_JOIN_RE.exec(body) || BODY_LOGIN_RE.exec(body);
-    if (jm) {
-      const p = jm[1];
-      if (p && !onlinePlayers.some(x => x.toLowerCase() === p.toLowerCase())) {
-        onlinePlayers.push(p);
-        return true;
-      }
-      return false;
-    }
-    const lm = BODY_LEFT_RE.exec(body) || BODY_LOST_RE.exec(body);
-    if (lm) {
-      const p = lm[1];
-      const next = onlinePlayers.filter(x => x.toLowerCase() !== p.toLowerCase());
-      if (next.length !== onlinePlayers.length) {
-        onlinePlayers = next;
-        return true;
-      }
-    }
-    return false;
+    const p = (jm || BODY_LEFT_RE.exec(body) || BODY_LOST_RE.exec(body))?.[1];
+    if (!p) return false;
+    const key = p.toLowerCase();
+    playerChanges?.set(key, jm ? p : null);
+    if (!jm) return onlinePlayers.delete(key);
+    if (onlinePlayers.has(key)) return false;
+    onlinePlayers.set(key, p);
+    return true;
   }
 
   function applyFilter() {
@@ -359,9 +355,14 @@ export function mountConsole(ctx, shell) {
 
   function flushPendingLines() {
     flushRaf = 0;
-    if (!pendingRaw.length || !outEl.isConnected) {
+    if ((!pendingRaw.length && !replaceHistory) || !outEl.isConnected) {
       pendingRaw.length = 0;
       return;
+    }
+    if (replaceHistory) {
+      if (!autoScroll) restoreTop = outEl.scrollTop;
+      lines.length = 0;
+      visibleCount = 0;
     }
     const batch = pendingRaw;
     pendingRaw = [];
@@ -388,7 +389,10 @@ export function mountConsole(ctx, shell) {
       }
     }
 
-    outEl.appendChild(frag);
+    if (replaceHistory) {
+      outEl.replaceChildren(filler, frag);
+      replaceHistory = false;
+    } else outEl.appendChild(frag);
     if (q && visibleCount === 0) {
       nomatchEl.textContent = `没有包含「${filterQ.trim()}」的日志`;
       nomatchEl.hidden = false;
@@ -695,7 +699,7 @@ export function mountConsole(ctx, shell) {
     const lastSpace = val.lastIndexOf(" ");
     const head = val.slice(0, lastSpace + 1);
     const token = val.slice(lastSpace + 1).toLowerCase();
-    const matchPlayers = t => onlinePlayers
+    const matchPlayers = t => [...onlinePlayers.values()]
       .filter(n => n.toLowerCase().startsWith(t))
       .slice(0, 8)
       .map(n => ({ label: n, insert: head + n }));
@@ -853,6 +857,8 @@ export function mountConsole(ctx, shell) {
     stopReplayTimer = ctx.timer(() => {
       stopReplayTimer = null;
       replayDone = true;
+      if (replaceHistory && !flushRaf) flushPendingLines(); // 空历史也要替换
+      restoreTop = null;
     }, REPLAY_SETTLE_MS);
   }
 
@@ -863,12 +869,11 @@ export function mountConsole(ctx, shell) {
     pushLine(raw, replayDone);
   }, {
     onOpen() {
-      // 每次连上都会回放完整历史。断线期间保留原文，重连成功才连同上一帧待画的行一起清掉。
+      // 每次连上都会回放完整历史。旧行和新一批在同一帧替换，断线时仍可查看原文。
       if (opened) {
         pendingRaw.length = 0;
-        lines.length = 0;
-        outEl.replaceChildren(filler);
-        applyFilter();
+        replaceHistory = true;
+        ctx.run(loadPlayers);
       }
       opened = true;
       armReplaySettle();
@@ -879,18 +884,39 @@ export function mountConsole(ctx, shell) {
     },
   });
 
+  async function loadPlayers() {
+    if (!inst || inst.kind === "proxy") return;
+    // 断线期间的进退服也会随历史回放，不能从历史推断谁还在线。只接收最近一次请求，
+    // 并把请求发出以后实时收到的变化应用到名单上，避免迟到的快照覆盖新日志。
+    const changes = new Map();
+    playerChanges = changes;
+    try {
+      const res = await ctx.api.get(`/api/instances/${encName}/players`);
+      if (playerChanges !== changes || !Array.isArray(res?.online)) return;
+      onlinePlayers.clear();
+      for (const item of res.online) {
+        const name = typeof item === "string" ? item : item?.name;
+        if (name) onlinePlayers.set(name.toLowerCase(), name);
+      }
+      for (const [key, name] of changes) {
+        if (name) onlinePlayers.set(key, name);
+        else onlinePlayers.delete(key);
+      }
+      if (document.activeElement === cmdInput) updateSugg();
+    } catch (e) {
+      if (isLeft(e)) throw e;
+    } finally {
+      if (playerChanges === changes) playerChanges = null;
+    }
+  }
+
   async function loadExtras() {
-    const [dRes, aiRes, plRes] = await Promise.all([
+    ctx.run(loadPlayers);
+    const [dRes, aiRes] = await Promise.all([
       ctx.api.get(`/api/instances/${encName}/diag`).catch(e => { if (isLeft(e)) throw e; return null; }),
       ctx.api.get("/api/ai/settings").catch(e => { if (isLeft(e)) throw e; return null; }),
-      inst && inst.kind !== "proxy"
-        ? ctx.api.get(`/api/instances/${encName}/players`).catch(e => { if (isLeft(e)) throw e; return null; })
-        : Promise.resolve(null),
     ]);
     aiConfigured = !!(aiRes && !aiRes.disabled && aiRes.enabled && (local || aiRes.lanAssistant !== false));
-    if (plRes && Array.isArray(plRes.online)) {
-      onlinePlayers = plRes.online.map(p => (typeof p === "string" ? p : p && p.name)).filter(Boolean);
-    }
     if (dRes) {
       diagData = dRes;
       renderDiag();

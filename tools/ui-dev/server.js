@@ -7029,7 +7029,10 @@ function stage4MockState(state, b) {
   if (b.consoleDisconnect) {
     // 正常结束响应，让浏览器自己的 EventSource 重连并从头读取历史。
     const subs = stage4ConsoleSubSet(state, b.consoleDisconnect);
-    for (const res of subs || []) res.end("retry: 50\n\n");
+    for (const res of subs || []) {
+      subs.delete(res);
+      if (!res.writableEnded && !res.destroyed) res.end("retry: 50\n\n");
+    }
   }
   if (b.consoleFill && typeof b.consoleFill === "object") {
     s4.consoleLines = s4.consoleLines || {};
