@@ -621,7 +621,7 @@ func buildPackWarnings(reports []ModReport) []PackWarning {
 				Code:     "parse-error",
 				ModID:    r.Meta.ID,
 				File:     r.Meta.File,
-				Message:  r.Meta.Err,
+				Message:  r.Meta.File + "：" + r.Meta.Err,
 			})
 		}
 		if r.Disposition == DispositionKeep && r.SidednessRisk {

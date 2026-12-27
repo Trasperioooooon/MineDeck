@@ -451,8 +451,9 @@ func readElementValue(r *classReader, depth int) ([]string, error) {
 
 func applyAnnotation(pc *ParsedClass, ann parsedAnnotation, isClass bool) {
 	switch ann.typeDesc {
-	case "Lnet/minecraftforge/fml/relauncher/SideOnly;":
-		if isClass && slices.Contains(ann.values["value"], "Lnet/minecraftforge/fml/relauncher/Side;.CLIENT") {
+	case "Lnet/minecraftforge/fml/relauncher/SideOnly;", "Lcpw/mods/fml/relauncher/SideOnly;":
+		side := strings.TrimSuffix(ann.typeDesc, "Only;") + ";.CLIENT"
+		if isClass && slices.Contains(ann.values["value"], side) {
 			pc.sideOnlyClient = true
 		}
 	case "Lnet/minecraftforge/api/distmarker/OnlyIn;", "Lnet/neoforged/api/distmarker/OnlyIn;":
@@ -493,7 +494,7 @@ func applyAnnotation(pc *ParsedClass, ann parsedAnnotation, isClass bool) {
 				pc.EventBusSubscriberCommon = true
 			}
 		}
-	case "Lnet/minecraftforge/fml/common/Mod;", "Lnet/neoforged/fml/common/Mod;":
+	case "Lcpw/mods/fml/common/Mod;", "Lnet/minecraftforge/fml/common/Mod;", "Lnet/neoforged/fml/common/Mod;":
 		if isClass {
 			if ids := ann.values["modid"]; len(ids) > 0 {
 				pc.legacyModID = ids[0]
