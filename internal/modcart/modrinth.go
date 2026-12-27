@@ -263,6 +263,9 @@ func jsonList(ss []string) string {
 	return string(b)
 }
 
+// ProjectsPerRequest 是一次 /projects 查询能核对的项目数，待装清单据此分配总时限。
+const ProjectsPerRequest = 100
+
 // projects 批量查项目（每次最多 100 个）。查不到的不在结果里。查到过的记几分钟（按 ID 和 slug，见 cache.go），只问没记着的。
 func (s *Service) projects(ctx context.Context, ids []string) (projectSet, error) {
 	var out projectSet
@@ -283,7 +286,7 @@ func (s *Service) projects(ctx context.Context, ids []string) (projectSet, error
 		}
 	}
 	for len(need) > 0 {
-		n := min(len(need), 100)
+		n := min(len(need), ProjectsPerRequest)
 		var ps []mrProject
 		if err := s.getJSON(ctx, "/projects", url.Values{"ids": {jsonList(need[:n])}}, &ps); err != nil {
 			return nil, err

@@ -453,7 +453,7 @@ func (c *cat) modcartOps() {
 				}
 			}
 			p.Core, p.MC = draftOrigin(p.Core, p.MC)
-			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, cartAddTimeout(len(p.ProjectIDs)))
 			defer cancel()
 			_, skipped, err := c.ModCart.AddFor(ctx, p.key, p.Core, p.MC, p.ProjectIDs)
 			if err != nil {
@@ -891,6 +891,12 @@ func (c *cat) modcartOps() {
 			return map[string]any{"count": len(missing), "missing": missing, "stale": stale, "checked": n}, nil
 		},
 	})
+}
+
+// 加入前按项目分批串行核对，给每批保留原先单次操作的时限。
+func cartAddTimeout(n int) time.Duration {
+	batches := (n + modcart.ProjectsPerRequest - 1) / modcart.ProjectsPerRequest
+	return time.Duration(max(1, batches)) * 30 * time.Second
 }
 
 // closureTimeout 检查前置（界面、AI、安装前的确认卡片）最多等多久；installClosureTimeout 安装任务里那一次。
