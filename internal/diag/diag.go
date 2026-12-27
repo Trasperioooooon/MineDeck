@@ -247,7 +247,7 @@ func (c *ruleCtx) evidence(idx []int) []string {
 // modByMixin 按 mixin 配置文件名找模组。
 func (c *ruleCtx) modByMixin(cfg string) (id, file string) {
 	for _, m := range c.in.Mods {
-		if c.in.Core == "fabric" && m.Disabled {
+		if m.Disabled {
 			continue
 		}
 		if contains(m.Mixins, cfg) || c.in.Core == "fabric" && contains(m.ExtraMixins, cfg) {
@@ -260,7 +260,7 @@ func (c *ruleCtx) modByMixin(cfg string) (id, file string) {
 // modFile 按模组 ID 找 jar。
 func (c *ruleCtx) modFile(id string) string {
 	for _, m := range c.in.Mods {
-		if c.in.Core == "fabric" && m.Disabled {
+		if m.Disabled {
 			continue
 		}
 		if m.ID == id || contains(m.Also, id) || c.in.Core == "fabric" && contains(m.ExtraAlso, id) {

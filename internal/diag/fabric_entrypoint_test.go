@@ -67,8 +67,12 @@ func TestFabricSuppressedEntries(t *testing.T) {
 		if f == nil || !slices.Equal(f.Mods, tc.want) {
 			t.Fatalf("内外层异常归属错误：%+v", rep)
 		}
-		if len(tc.want) == 2 && (!strings.Contains(f.Summary, "overlay.jar") || !strings.Contains(f.Summary, "other")) {
-			t.Fatalf("摘要应同时列出已找到的文件和其余模组 ID：%+v", f)
+		if len(tc.want) == 2 && !strings.HasPrefix(f.Summary, "overlay.jar、other ") {
+			t.Fatalf("已找到的文件和其余模组 ID 应各列一次：%+v", f)
+		}
+		hint := slices.ContainsFunc(f.Fixes, func(fix string) bool { return strings.Contains(fix, "认不出是哪个 jar") })
+		if hint != slices.Contains(tc.want, "other") {
+			t.Fatalf("仍有未定位模组时应保留查找 jar 的提示：%+v", f)
 		}
 	}
 }

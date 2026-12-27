@@ -420,10 +420,12 @@ func (c *ruleCtx) clientOnlyFinding(cls string, idx []int, mods, files []string)
 	f := &Finding{Rule: "client-only", Title: "客户端模组放进了服务端", Evidence: c.evidence(idx)}
 	// Fabric 的多个入口可能只有一部分能找到独立文件，其余仍要按 ID 点名。
 	names := slices.Clone(files)
+	unresolved := false
 	for _, m := range mods {
 		file := c.modFile(m)
 		files = append(files, file)
 		names = append(names, cmp.Or(file, m))
+		unresolved = unresolved || file == ""
 	}
 	f.Files, f.Mods = uniq(files), uniq(mods)
 	if c.in.Core != "fabric" && len(f.Files) > 0 {
@@ -432,7 +434,7 @@ func (c *ruleCtx) clientOnlyFinding(cls string, idx []int, mods, files []string)
 	who := cmp.Or(strings.Join(uniq(names), "、"), "某个模组")
 	f.Summary = fmt.Sprintf("%s 只能装在客户端（小地图、界面美化、光影一类），服务端加载它时用到了客户端才有的类 %s", who, strings.ReplaceAll(cls, "/", "."))
 	f.Fixes = []string{"把这个模组从服务端禁用（mods 文件夹里改名成 .jar.disabled），客户端照常装着就行"}
-	if len(f.Files) == 0 {
+	if len(f.Files) == 0 || (c.in.Core == "fabric" && unresolved) {
 		f.Fixes = append(f.Fixes, "认不出是哪个 jar：看报错下面的堆栈，第一个不是 net.minecraft、net.neoforged、net.minecraftforge、net.fabricmc 开头的类属于哪个模组")
 	}
 	return f

@@ -1157,3 +1157,34 @@ func TestLinuxWordingInFindings(t *testing.T) {
 		}
 	}
 }
+
+func TestModLookupSkipsDisabledFiles(t *testing.T) {
+	const cfg = "screen.mixins.json"
+	mods := []modinfo.Mod{
+		{ID: "hud", File: "hud-1.jar.disabled", Disabled: true, Mixins: []string{cfg}},
+		{ID: "hud", File: "hud-2.jar", Mixins: []string{cfg}, ExtraMixins: []string{"fabric.mixins.json"}, ExtraAlso: []string{"hud_fabric"}},
+	}
+	for _, core := range []string{"fabric", "forge", "neoforge"} {
+		t.Run(core, func(t *testing.T) {
+			c := ruleCtx{in: Input{Core: core, Mods: mods}}
+			if got := c.modFile("hud"); got != "hud-2.jar" {
+				t.Errorf("按 ID 应命中启用文件，实际 %q", got)
+			}
+			if id, file := c.modByMixin(cfg); id != "hud" || file != "hud-2.jar" {
+				t.Errorf("按 Mixin 应命中启用文件，实际 %q %q", id, file)
+			}
+			_, extra := c.modByMixin("fabric.mixins.json")
+			want := ""
+			if core == "fabric" {
+				want = "hud-2.jar"
+			}
+			if extra != want || c.modFile("hud_fabric") != want {
+				t.Errorf("额外的 Fabric 描述不应影响其他加载器：%q、%q", extra, c.modFile("hud_fabric"))
+			}
+			c.in.Mods = mods[:1]
+			if _, file := c.modByMixin(cfg); file != "" || c.modFile("hud") != "" {
+				t.Error("只有已禁用的文件时不应提示再次禁用它")
+			}
+		})
+	}
+}
