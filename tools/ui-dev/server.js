@@ -1433,6 +1433,7 @@ function asstOverQuota(state, s, { text = "", attach = false, blocks = [], imgs 
 }
 // 发消息前先查这个会话现在能不能开始（同后端 canStart，在估额度之前）：会话不能接着用回 409，今天的额度用完回 429
 function asstCannotStart(state, s) {
+  if (asstHasProposal(s, "running")) return [409, "正在执行…"];
   const stale = asstStale(state, s);
   if (stale) return [409, stale];
   const q = asstQuota(state);
@@ -8820,7 +8821,7 @@ async function stage6Handler(state, req, res, p, m, seg, u) {
     s.updated = new Date().toISOString();
     asstEmit(s, { type: "item", item: asstSlim(targetItem) });
     asstState(state, s);
-    if (!s.waiting && !s.busy) {
+    if (!s.waiting && !s.busy && !asstHasProposal(s, "running")) {
       asstTurn(state, s, [{
         text: decision === "reject"
           ? "好的，未读取客户端日志。可在客户端「多人游戏」中选中这台服务器、点「编辑」，核对地址末尾的端口是否为 25565。"

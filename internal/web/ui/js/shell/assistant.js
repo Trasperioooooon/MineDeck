@@ -250,13 +250,20 @@ export function mountAssistant(shell) {
       } else {
         s.items.push(d.item);
       }
-      if (state.view === "chat") ctx.ui.patchItemDom(d.item);
+      if (state.view === "chat") {
+        ctx.ui.patchItemDom(d.item);
+        // 工具行和会话状态分别推送，确认框收起时发送键与提示应当已经反映当前操作。
+        if (d.item.tools?.length) composer.sync();
+      }
       ctx.ui.syncFoot();
       return;
     }
     if (d.type === "remove" && d.id) {
       s.items = s.items.filter(x => x.id !== d.id);
-      if (state.view === "chat") ctx.ui.removeItemDom(d.id);
+      if (state.view === "chat") {
+        ctx.ui.removeItemDom(d.id);
+        composer.sync();
+      }
       ctx.ui.syncFoot();
       return;
     }
