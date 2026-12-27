@@ -13,7 +13,7 @@ static NSInteger port(NSString *scheme, NSInteger value) {
     WKUserContentController *controller = settings.userContentController;
     [controller addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"mineDeck"];
     NSWindow *w = self.window;
-    [w.contentView layoutSubtreeIfNeeded];
+    [w.contentView.superview layoutSubtreeIfNeeded];
     NSButton *green = [w standardWindowButton:NSWindowZoomButton];
     NSRect button = [green convertRect:green.bounds toView:nil];
     CGFloat height = NSHeight(w.frame) - NSHeight(w.contentLayoutRect);
@@ -27,8 +27,9 @@ static NSInteger port(NSString *scheme, NSInteger value) {
          "const send = (fn,args) => window.webkit.messageHandlers.mineDeck.postMessage({fn,args});"
          "for(const fn of ['hostReady','hostWinDrag','hostWinMin','hostWinMaxToggle','hostWinClose','hostWinIsMax',"
          "'hostOpenURL','hostDblClickTime','hostPageHeld','hostCloseAck','hostWinHide','hostWinQuit']) window[fn]=(...args)=>send(fn,args);"
-         "const root = document.documentElement, update=()=>send('appearance',[root.dataset.themePref || 'auto']);"
-         "if(root){new MutationObserver(update).observe(root,{attributes:true,attributeFilter:['data-theme-pref']});update();}"
+         "const observe=()=>{const root = document.documentElement, update=()=>send('appearance',[root.dataset.themePref || 'auto']);"
+         "if(root){new MutationObserver(update).observe(root,{attributes:true,attributeFilter:['data-theme-pref']});update();}};"
+         "if(document.documentElement)observe();else document.addEventListener('DOMContentLoaded',observe,{once:true});"
          "})();",payload];
     [controller addUserScript:[[WKUserScript alloc] initWithSource:script
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];

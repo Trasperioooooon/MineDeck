@@ -36,6 +36,8 @@ func (w *macWindow) setPageHeld(args []json.RawMessage) bool {
 }
 
 func (w *macWindow) systemQuit(reason string) bool {
+	// AERegistry.h 对 kAEQuitReason 列出四个值。其中批量退出仍由用户确认。
+	// 打开注销或重启对话框的事件本身不能作为跳过确认的理由。
 	switch reason {
 	case "rlgo", "rest", "shut":
 		log.Printf("系统请求退出，kAEQuitReason=%q", reason)
