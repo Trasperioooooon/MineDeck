@@ -48,7 +48,7 @@ const (
 	ByUser = "user"
 )
 
-// Case 一个案例。除 Inst 外，文字都已经匿名化。
+// Case 一个案例。除 Inst 外，文字都已经匿名化。实例名及创建时间仅在本机使用。
 type Case struct {
 	V       int       `json:"v"`
 	ID      string    `json:"id"`
@@ -65,6 +65,9 @@ type Case struct {
 	NotedAt time.Time `json:"notedAt,omitzero"` // 原因和解决办法最近一次写的时间
 	FixedAt time.Time `json:"fixedAt,omitzero"`
 	FixedBy string    `json:"fixedBy,omitempty"`
+
+	InstCreated time.Time `json:"instCreated,omitzero"` // 用于区分同名实例
+
 	// Token 提交用的凭证：发送之前先存下，没收到回应时重发一次不会变成两份，撤回也靠它
 	Token       string    `json:"token,omitempty"`
 	SubmittedAt time.Time `json:"submittedAt,omitzero"`
@@ -102,6 +105,8 @@ type Step struct {
 
 // Probe 一台服务器此刻的样子，由 Options.Probe 取。
 type Probe struct {
+	CreatedAt time.Time
+
 	Status string
 	Report diag.Report
 	Lines  []string // 最近一次启动以来的控制台原文
@@ -115,6 +120,9 @@ var ErrNoCase = errors.New("没有这条故障记录")
 
 // Options 见各字段。
 type Options struct {
+	// Instances 启动时已经登记的实例及创建时间。只在读取旧记录时使用，nil 表示不筛选。
+	Instances map[string]time.Time
+
 	Dir   string                           // 案例存在这个文件夹，一条一个文件，用到才建
 	Ready func() bool                      // 能不能落盘（首次同意协议以前不能）；nil 表示总能
 	Probe func(inst string) (Probe, error) // 取服务器此刻的样子
@@ -211,6 +219,22 @@ func newID() string {
 	return "c_" + hex.EncodeToString(b)
 }
 
+// 服务器文件夹可能在程序关闭后被删除。再次遇到同名服务器时不把旧故障记在它名下。
+// 老记录没有创建时间，只能排除早于本次创建的故障。产品反馈与实例生命周期无关。
+func (c *Case) belongsTo(instances map[string]time.Time) bool {
+	if instances == nil || c.Bug != nil {
+		return true
+	}
+	created, ok := instances[c.Inst]
+	if !ok {
+		return false
+	}
+	if c.InstCreated.IsZero() {
+		return !c.Opened.Before(created)
+	}
+	return c.InstCreated.Equal(created)
+}
+
 // loadLocked 第一次用到时读盘。读不懂的文件留在原处、不管它：可能是新版本写的。
 func (s *Service) loadLocked() {
 	if s.loaded {
@@ -229,6 +253,9 @@ func (s *Service) loadLocked() {
 		}
 		var c Case
 		if err := json.Unmarshal(b, &c); err != nil || c.V != fileVersion || c.ID+".json" != e.Name() || !c.valid() {
+			continue
+		}
+		if !c.belongsTo(s.o.Instances) {
 			continue
 		}
 		s.cases = append(s.cases, &c)
