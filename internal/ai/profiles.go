@@ -49,7 +49,7 @@ type Settings struct {
 	BaseURL        string   `json:"baseUrl,omitempty"`
 	Model          string   `json:"model,omitempty"`
 	MaxOutput      int      `json:"maxOutput,omitempty"` // 模型列表给的输出上限（Claude 的 max_tokens 不超过它）
-	Effort         string   `json:"effort,omitempty"`    // Claude 的思考深度；空 = 模型默认（claude-opus-5-5 是 medium）
+	Effort         string   `json:"effort,omitempty"`    // Claude 的思考深度，留空时不发送 effort，采用模型默认值
 	// Claude 走中转时这两项默认不开，测试连接时试过、能用才打开；官方地址默认开
 	Eager    *bool `json:"eager,omitempty"`
 	Fallback *bool `json:"fallback,omitempty"`

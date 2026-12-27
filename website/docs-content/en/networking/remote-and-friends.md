@@ -30,7 +30,7 @@ These steps apply to Windows. For the headless Linux build, see [First-Time Setu
 On Windows, even with a valid access password, actions touching host filesystem paths or sensitive credentials remain restricted to the host PC (read-only or hidden in remote browsers):
 
 - **Host-only (blocked over LAN)**: Changing **「存储位置」** (Storage) paths, registering local Java paths, **「接管本地服」** (Adopt Local Server), resolving local-path pending items, saving Toolbox exports straight to host folders, picking host folders in **「换地图」** (Replace World; `.zip` uploads remain available), modifying AI provider settings and keys, toggling/resetting MCP tokens, and connecting/disconnecting OpenFrp or SakuraFrp platform accounts or creating/importing platform tunnels. Webhook secret paths are masked as `***`.
-- **Allowed over LAN**: Viewing servers, starting/stopping/restarting, sending console commands, editing Common/All Properties, switching existing Java and memory, toggling/deleting/uploading `.jar` mods, creating/restoring backups, checking configured tunnel statuses, and using the AI Assistant (when **「局域网可用 AI 助手」** is enabled).
+- **Allowed over LAN**: Viewing servers, starting/stopping/restarting, sending console commands, editing Common/All Properties, switching existing Java and memory, toggling/deleting/uploading `.jar` mods, creating/restoring backups, checking configured tunnel statuses, uploading, converting and downloading packs in the Toolbox, and using the AI Assistant (when **「局域网可用 AI 助手」** is enabled).
 
 - **File permissions for LAN devices** (since `v3.5.0`): Whether LAN devices can use the **「文件」** (Files) tab on a server's detail page is decided by two switches under **「局域网设备的文件权限」** (File Permissions for LAN Devices) on this page, **「浏览和下载文件」** (Browse & Download Files) and **「上传、修改和删除文件」** (Upload, Modify & Delete Files). Both are off by default. Only local users and, on Linux, remote administrators can change them. Uploading a plugin or mod lets it run when the server starts, so enable this only on a trusted network.
 
@@ -46,7 +46,7 @@ Share these four details with friends before they join:
 1. **Minecraft version & loader**: e.g., Java Edition `1.21.1` with `NeoForge` (Vanilla clients join Vanilla and pure plugin servers directly).
 2. **Required client mods**:
    - **Modded servers**: Clients need matching mods (export via [Toolbox `.mrpack`](../management/toolbox.md); compare methods in [Sharing with Friends](./share-with-friends.md)).
-   - **AI Companions enabled**: Friends must install the matching Companion Mod `.jar` on their clients (see [AI Companions](../in-game/companion-mod.md)).
+   - **AI Companions enabled**: Everyone who joins, including the host, must install the matching Companion Mod `.jar` on their clients (see [AI Companions](../in-game/companion-mod.md)).
    - **Music Sharing enabled**: Friends need matching `Simple Voice Chat` (not the bridge mod) to hear shared audio (see [Music Sharing](../in-game/music-sharing.md)).
 3. **Connect address**: Send `LAN_IP:Port` on the same LAN, or the tunnel's public address over the Internet.
 4. **Whitelist username**: If whitelist is enabled under **「玩家」** (Players), add exact Minecraft usernames beforehand (case-sensitive in offline mode).

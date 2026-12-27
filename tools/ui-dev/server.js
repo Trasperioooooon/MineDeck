@@ -7058,6 +7058,14 @@ function stage4MockState(state, b) {
   if ("failBuild" in b) s4.failBuild = !!b.failBuild;
   if (b.coreReinstall && typeof b.coreReinstall === "object") Object.assign(s4.coreRe || (s4.coreRe = {}), b.coreReinstall); // 重新安装核心：fail / hold / busy
   if (b.consoleLines && typeof b.consoleLines === "object") Object.assign(s4.consoleLines || (s4.consoleLines = {}), b.consoleLines);
+  if (b.consoleDisconnect) {
+    // 正常结束响应，让浏览器自己的 EventSource 重连并从头读取历史。
+    const subs = stage4ConsoleSubSet(state, b.consoleDisconnect);
+    for (const res of subs || []) {
+      subs.delete(res);
+      if (!res.writableEnded && !res.destroyed) res.end("retry: 50\n\n");
+    }
+  }
   if (b.consoleFill && typeof b.consoleFill === "object") {
     s4.consoleLines = s4.consoleLines || {};
     for (const [k, spec] of Object.entries(b.consoleFill)) {
@@ -7844,7 +7852,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     if (expanded.length) {
       const chunk = expanded.map(l => `data: ${JSON.stringify(l)}\n\n`).join("");
       res.write(chunk);
-    }
+    } else res.flushHeaders(); // 和真后端一样，历史为空也立即连上
     const subs = stage4ConsoleSubSet(state, name, true);
     subs.add(res);
     req.on("close", () => subs.delete(res));

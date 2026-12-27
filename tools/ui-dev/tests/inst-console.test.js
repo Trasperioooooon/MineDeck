@@ -2,8 +2,122 @@
 "use strict";
 
 const instUrl = (name, tail = "") => `#/inst/${encodeURIComponent(name)}${tail ? "/" + tail : ""}`;
+const { openNarrow } = require("./narrow");
+
+async function checkConsoleReplay(t, mode) {
+  const name = "生存服 · 朋友", url = instUrl(name, "console");
+  const first = ["旧记录", "同一行", "同一行"];
+  await t.state({ stage4: { active: true, consoleLines: { [name]: first } } });
+  const page = mode === "窄屏" ? await openNarrow(t, url)
+    : await t.open(url, { host: mode === "窗口", theme: mode === "窗口" ? "light" : "dark" });
+  const rows = page.locator(".in-out .in-ln");
+  await t.until(async () => await rows.count() === first.length, "收到第一份历史");
+  await page.fill(".in-cs input", "旧记录");
+  await page.fill(".in-cin input", "say 草稿");
+  const replay = ["同一行", "同一行", "断线期间新增"];
+  await t.state({
+    holdReq: { method: "GET", path: `/api/instances/${name}/console` },
+    stage4: { consoleDisconnect: name, consoleLines: { [name]: replay } },
+  });
+  await t.until(() => t.mock.state.heldReqs?.length === 1, "浏览器已发起重连");
+  t.eq(await rows.allTextContents(), first, "断开期间仍可查看已有日志");
+  await t.state({ releaseHold: true });
+  await t.until(async () => (await rows.allTextContents()).includes("断线期间新增"), "收到重连后的历史");
+  t.eq(await rows.allTextContents(), replay, "整份历史只有一份，原本相同的两行都要保留");
+  t.eq(await page.inputValue(".in-cin input"), "say 草稿", "未发送的命令保留");
+  t.eq(await page.inputValue(".in-cs input"), "旧记录", "过滤条件保留");
+  t.ok(await page.isVisible(".in-nomatch"), "已移出历史的匹配行不再计数");
+  await t.state({ stage4: { consolePush: { [name]: "旧记录再次出现" } } });
+  await page.waitForSelector(".in-out .in-ln:not([hidden])");
+  t.eq(await rows.allTextContents(), [...replay, "旧记录再次出现"], "重连后继续接收新行");
+  await t.state({ stage4: { consoleDisconnect: name, consoleLines: { [name]: [] } } });
+  await t.until(async () => await rows.count() === 0, "再次重连，空历史清除全部旧行");
+  t.ok(await page.isVisible(".in-nomatch"), "空历史仍按当前条件显示无匹配");
+  t.eq(await page.locator(".in-out .in-ofill").count(), 1, "终端占位仍在");
+}
 
 module.exports = {
+  "控制台重连只保留一份历史（窗口）": t => checkConsoleReplay(t, "窗口"),
+  "控制台重连只保留一份历史（浏览器）": t => checkConsoleReplay(t, "浏览器"),
+  "控制台重连只保留一份历史（窄屏）": t => checkConsoleReplay(t, "窄屏"),
+
+  "控制台重连：暂停自动滚动时保留阅读位置，仍能手动滚回底部": async t => {
+    const name = "生存服 · 朋友";
+    await t.state({ stage4: { active: true, consoleFill: { [name]: 100 } } });
+    const page = await t.open(instUrl(name, "console"));
+    const log = page.locator(".in-out");
+    const auto = () => page.getAttribute(".in-ctb .k-sw", "aria-checked");
+    await t.until(async () => await log.locator(".in-ln").count() === 100, "初始回放完成");
+    await log.evaluate(el => { el.scrollTop = 120; });
+    await t.until(async () => await auto() === "false", "上翻后暂停");
+    await t.state({ stage4: { consoleFill: { [name]: 104 }, consoleDisconnect: name } });
+    await t.until(async () => (await log.textContent()).includes("line-104"), "收到新一轮历史");
+    await log.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    t.eq([await auto(), await log.evaluate(el => el.scrollTop)], ["false", 120], "重连没有跳回底部");
+    await log.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await t.until(async () => await auto() === "true", "滚到底部恢复自动滚动");
+  },
+
+  "控制台重连：同步断线期间进退服的玩家，不把历史当作在线名单": async t => {
+    const name = "生存服 · 朋友";
+    const players = online => ({ [name]: { online, whitelist: [], ops: [], banned: [] } });
+    await t.state({ stage4: { active: true, consoleLines: { [name]: ["启动完成"] }, players: players(["Steve"]) } });
+    const page = await t.open(instUrl(name, "console"));
+    await page.waitForSelector(".in-out .in-ln");
+    await page.fill(".in-cin input", "op ");
+    const suggestions = page.locator(".in-sg .in-si");
+    await t.until(async () => (await suggestions.allTextContents()).includes("Steve"), "重连前有 Steve");
+    await t.state({ stage4: {
+      consoleDisconnect: name, players: players(["Bob"]),
+      consoleLines: { [name]: ["[09:00:00 INFO]: OldGhost joined the game", "[09:01:00 INFO]: Steve left the game", "[09:02:00 INFO]: Bob joined the game"] },
+    } });
+    await t.until(async () => (await page.textContent(".in-out")).includes("Bob joined"), "已重连");
+    await t.until(async () => (await suggestions.allTextContents()).join() === "Bob", "输入不变也刷新为当前的在线名单");
+  },
+
+  "控制台重连：在线名单晚到不覆盖新日志和下一次重连": async t => {
+    const name = "生存服 · 朋友";
+    const state = (line, online) => ({ stage4: {
+      active: true, consoleLines: { [name]: [line] }, players: { [name]: { online } }, consoleDisconnect: name,
+    } });
+    await t.state(state("首次", ["Steve"]));
+    const page = await t.open(instUrl(name, "console"), { setup: ctx => ctx.clock.install() });
+    await page.waitForSelector(".in-out .in-ln");
+    await page.fill(".in-cin input", "op ");
+    const names = () => page.locator(".in-sg .in-si").allTextContents().then(a => a.sort().join());
+    await t.until(async () => await names() === "Steve", "初次收到名单");
+    for (const repeat of [false, true]) {
+      let release, ready = false;
+      const hold = new Promise(r => { release = r; });
+      await page.route("**/api/instances/*/players", async route => {
+        const response = await route.fetch();
+        ready = true;
+        await hold;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      try {
+        const label = repeat ? "再次断开" : "第二次";
+        await t.state(state(label, ["Alex", "Steve"]));
+        await t.until(async () => ready && (await page.textContent(".in-out")).includes(label), "新历史已到，名单在路上");
+        if (repeat) {
+          await t.state(state("最后一次", ["Eve"]));
+          await t.until(async () => await names() === "Eve", "下一次重连已经收到新的名单");
+        } else {
+          await page.clock.runFor(300);
+          await t.state({ stage4: { consolePush: { [name]: ["[09:03:00 INFO]: Steve left the game", "[09:03:01 INFO]: Bob joined the game"] } } });
+          await t.until(async () => await names() === "Bob", "先处理实时进退服");
+        }
+        const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/players"));
+        release();
+        await (await response).finished();
+        await page.clock.runFor(100);
+        t.eq(await names(), repeat ? "Eve" : "Alex,Bob", "晚回的名单不能覆盖新记录");
+      } finally {
+        release();
+      }
+    }
+  },
+
   "旧地址别名与无权限标签回退": async t => {
     const page = await t.open(instUrl("生存服 · 朋友"));
     await page.waitForSelector(".in-head");

@@ -54,7 +54,7 @@ MineDeck 会按 Minecraft 版本自动对齐所需 Java 大版本，并在缺少
 > 要拍什么：服务器详情页「设置 → 启动与内存」界面（展示「内存分配」、「服务器 Java 版本」下拉框、「JVM 参数」列表及「查看实际启动参数」入口）
 > 建议尺寸：1200×760
 
-### 环境变量隔离与 Log4Shell 防护
+### 环境变量隔离与 Log4Shell 防护 {#environment-isolation-and-log4shell-flags}
 
 - **环境变量剥离**：启动 Java 与 `frpc` 进程时，MineDeck 会从子进程环境中移除外部系统的 `JAVA_HOME`、`JAVA_OPTS`、`JAVA_TOOL_OPTIONS`、`_JAVA_OPTIONS`、`JDK_JAVA_OPTIONS` 与 `CLASSPATH`，避免全局参数干扰。
 - **Log4Shell 防护参数**：对于 `1.18.1` 以下的非代理端游戏服，MineDeck 会保留 `-Dlog4j2.formatMsgNoLookups=true`（误删会在保存时补回）。`1.7～1.16.5` 且服务端内置 Log4j 尚未修补时，另外下载并引用 Mojang 的日志配置：`log4j2_112-116.xml`（`1.12～1.16.5`）或 `log4j2_17-111.xml`（接管 `1.7～1.11.2` 老服时适用）。文件夹中已有同名但内容不同的文件时，不覆盖也不引用，并在控制台说明；自带 Log4j 已修补的构建会自动摘除多余的配置引用。
