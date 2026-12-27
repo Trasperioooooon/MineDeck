@@ -16,6 +16,7 @@ NSDictionary *MDEvent(NSDictionary *event);
 
 @interface MDPage : WKWebView
 @property CGFloat titleHeight;
+@property(strong) NSMenu *context;
 @end
 
 @interface MDHost : NSObject <NSApplicationDelegate, NSWindowDelegate>
@@ -25,6 +26,8 @@ NSDictionary *MDEvent(NSDictionary *event);
 @property(strong) NSEvent *down;
 @property(strong) id monitor;
 @property BOOL minimized;
+@property(strong) NSStatusItem *status;
+@property(strong) NSMutableSet<NSMenu *> *tracking;
 @property BOOL ending;
 @property BOOL systemExit;
 @property(strong) id activity;
@@ -36,4 +39,10 @@ NSDictionary *MDEvent(NSDictionary *event);
 
 @interface MDHost (Bridge) <WKNavigationDelegate, WKScriptMessageHandlerWithReply, WKUIDelegate>
 - (void)installBridge:(NSDictionary *)config;
+@end
+
+@interface MDHost (Menus)
+- (void)installMenus;
+- (void)removeMenus;
+- (void)cancelMenus;
 @end

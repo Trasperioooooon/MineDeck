@@ -100,6 +100,7 @@ void MDAlert(const char *message) {
 }
 
 - (void)start {
+    [self installMenus];
     if (self.minimized) [self.window orderBack:nil];
     else {
         [self.window makeKeyAndOrderFront:nil];
@@ -171,7 +172,7 @@ void MDAlert(const char *message) {
         for (NSInteger i = NSWindowCloseButton; i <= NSWindowZoomButton; i++)
             [w standardWindowButton:i].enabled = NO;
     } else if ([op isEqual:@"stop"]) {
-        [NSApp.mainMenu cancelTracking];
+        [self cancelMenus];
         if (self.systemExit) {
             self.systemExit = NO;
             [NSApp replyToApplicationShouldTerminate:YES];
@@ -206,6 +207,7 @@ void MDAlert(const char *message) {
 }
 
 - (void)detach {
+    [self removeMenus];
     if (self.activity) [NSProcessInfo.processInfo endActivity:self.activity];
     if (self.monitor) [NSEvent removeMonitor:self.monitor];
     [self.page.configuration.userContentController removeScriptMessageHandlerForName:@"mineDeck"];
