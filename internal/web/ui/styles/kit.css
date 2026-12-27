@@ -341,18 +341,19 @@
   display: grid; place-items: center; background: var(--av-unknown);
 }
 .k-menu-av svg { display: block; }
-.k-menu-av[data-core="vanilla"] { background: var(--av-vanilla); }
-.k-menu-av[data-core="paper"] { background: var(--av-paper); }
-.k-menu-av[data-core="purpur"] { background: var(--av-purpur); }
-.k-menu-av[data-core="leaves"] { background: var(--av-leaves); }
-.k-menu-av[data-core="folia"] { background: var(--av-folia); }
-.k-menu-av[data-core="fabric"] { background: var(--av-fabric); }
-.k-menu-av[data-core="forge"] { background: var(--av-forge); }
-.k-menu-av[data-core="neoforge"] { background: var(--av-neoforge); }
-.k-menu-av[data-core="mohist"] { background: var(--av-mohist); }
-.k-menu-av[data-core="banner"] { background: var(--av-banner); }
-.k-menu-av[data-core="velocity"] { background: var(--av-velocity); }
-.k-menu-av[data-core="waterfall"] { background: var(--av-waterfall); }
+/* 核心头像按 data-core 取底色。尺寸、图框和用户图片的底色由各页决定。 */
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="vanilla"] { background: var(--av-vanilla); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="paper"] { background: var(--av-paper); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="purpur"] { background: var(--av-purpur); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="leaves"] { background: var(--av-leaves); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="folia"] { background: var(--av-folia); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="fabric"] { background: var(--av-fabric); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="forge"] { background: var(--av-forge); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="neoforge"] { background: var(--av-neoforge); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="mohist"] { background: var(--av-mohist); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="banner"] { background: var(--av-banner); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="velocity"] { background: var(--av-velocity); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="waterfall"] { background: var(--av-waterfall); }
 .k-menu-it[aria-busy="true"] { cursor: default; }
 .k-menu-it[aria-busy="true"]:hover, .k-menu-it[aria-busy="true"]:active { background: transparent; }
 
