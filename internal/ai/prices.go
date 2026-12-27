@@ -466,8 +466,10 @@ func (b *PriceBook) fetch(ctx context.Context) (result error) {
 		b.mu.Unlock()
 	}()
 	var lastErr error
-	for _, u := range b.urls {
-		raw, err := b.download(ctx, u)
+	for i, u := range b.urls {
+		attempt, cancel := dl.ShareDeadline(ctx, len(b.urls)-i)
+		raw, err := b.download(attempt, u)
+		cancel()
 		if err == nil {
 			var entries map[string]Price
 			if entries, err = ParsePrices(raw); err == nil {

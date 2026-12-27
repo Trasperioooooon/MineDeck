@@ -16,6 +16,28 @@ import (
 	"time"
 )
 
+func TestSharedDeadlineContinuesAfterTimeout(t *testing.T) {
+	var tried atomic.Int32
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tried.Add(1)
+		<-r.Context().Done()
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tried.Add(1)
+		_, _ = w.Write([]byte("done"))
+	}))
+	defer second.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	dest := filepath.Join(t.TempDir(), "pkg")
+	err := Fetch(ctx, Request{URLs: []string{first.URL, second.URL}, Dest: dest, MinSize: 4, ShareDeadline: true}, nil)
+	if b, readErr := os.ReadFile(dest); err != nil || readErr != nil || string(b) != "done" || tried.Load() != 2 {
+		t.Fatalf("首个候选超时后应由备用线路完成：%v %v %q %d", err, readErr, b, tried.Load())
+	}
+}
+
 // 多源都没下成：errors.Is 只认最后一个地址（ErrVerify 的老语义不变），AnyFailure 逐个看每个地址。
 // 例子是下载 frpc 时第一个源写盘被杀毒软件拦下（Windows 225 号错误），后面的源只是 404。
 func TestAnyFailure(t *testing.T) {

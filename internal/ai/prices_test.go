@@ -360,6 +360,30 @@ func TestPriceRequestCarriesNothingExtra(t *testing.T) {
 	}
 }
 
+type priceTransport func(*http.Request) (*http.Response, error)
+
+func (fn priceTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func TestPriceReservesTimeForDirect(t *testing.T) {
+	var deadlines []time.Time
+	client := &http.Client{Transport: priceTransport(func(r *http.Request) (*http.Response, error) {
+		at, _ := r.Context().Deadline()
+		deadlines = append(deadlines, at)
+		return nil, errors.New("离线")
+	})}
+	urls := []string{"https://a.example", "https://b.example", "https://c.example"}
+	b := newPriceBook(filepath.Join(t.TempDir(), "prices.json"), client, urls, time.Now)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	if err := b.Refresh(ctx); err == nil {
+		t.Fatal("三个地址都离线时应失败")
+	}
+	last, _ := ctx.Deadline()
+	if len(deadlines) != 3 || deadlines[0].IsZero() || !deadlines[0].Before(deadlines[1]) || !deadlines[1].Before(deadlines[2]) || !deadlines[2].Equal(last) {
+		t.Fatalf("最后的直连应能用完余下时间：%v", deadlines)
+	}
+}
+
 func TestPriceDownloadRedirect(t *testing.T) {
 	good := samplePrices(t)
 	cdn := newFake(t, func(_ int, _ recorded, w http.ResponseWriter) { _, _ = w.Write(good) })

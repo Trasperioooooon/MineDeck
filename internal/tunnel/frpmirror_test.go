@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"minedeck/internal/dl"
 	"minedeck/internal/dl/dltest"
@@ -61,6 +62,27 @@ func checkOwnMirrorFirst(t *testing.T, file string, pkg []byte) {
 	}
 	if got := f.hitList(); !slices.Equal(got, want[:1]) {
 		t.Fatalf("应只从自家镜像下：%q", got)
+	}
+}
+
+func TestFrpcReservesTimeForFallback(t *testing.T) {
+	f := newFrpcFake(t)
+	pkg := frpZip(t, frpEntry{"frp/frpc.exe", string(fakeFrpcExe())}, frpEntry{"frp/pad", frpPad})
+	useFrpSHA256(t, sha256Hex(pkg))
+	want := frpCandidates("frp_" + frpVersion + "_windows_amd64.zip")
+	f.set(func(f *frpcFake) { f.files[pathOf(want[2])] = pkg })
+	next := dl.Client.Transport
+	var deadlines []time.Time
+	dl.Client = &http.Client{Transport: openfrpRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		at, _ := r.Context().Deadline()
+		deadlines = append(deadlines, at)
+		return next.RoundTrip(r)
+	})}
+	if _, err := (customProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil {
+		t.Fatal(err)
+	}
+	if len(deadlines) != 3 || deadlines[0].IsZero() || !deadlines[0].Before(deadlines[1]) || !deadlines[1].Before(deadlines[2]) {
+		t.Fatalf("三个地址应依次获得更晚的截止时间：%v", deadlines)
 	}
 }
 
