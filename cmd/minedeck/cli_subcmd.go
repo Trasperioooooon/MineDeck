@@ -547,6 +547,8 @@ func runSetupCmd(globalDir string, args []string) error {
 				RestartRequired bool `json:"restartRequired"`
 			} `json:"data"`
 		}
+		// 旧服务没有返回该字段时仍提示重启。明确返回 false 时以服务端的实际监听状态为准。
+		res.Data.RestartRequired = true
 		cfgErr := callLocalSocketFn(dataDir, "/_local/config", payload, &res)
 		if cfgErr != nil && !isConfigWrittenErr(cfgErr) {
 			return cfgErr
@@ -598,11 +600,6 @@ func runSetupCmd(globalDir string, args []string) error {
 	})
 	if err != nil {
 		return err
-	}
-	if !restartRequired {
-		if _, running := readListenRuntime(dataDir); running {
-			restartRequired = true
-		}
 	}
 
 	fmt.Printf("初始化完成：监听模式 = %s，数据目录 = %s\n", mode, dataDir)
@@ -1146,6 +1143,7 @@ func runConfigCmd(globalDir string, args []string) error {
 				RestartRequired bool `json:"restartRequired"`
 			} `json:"data"`
 		}
+		res.Data.RestartRequired = visited["listen-mode"] || visited["local-port"] || visited["trusted-proxies"]
 		if err := callLocalSocketFn(dataDir, "/_local/config", payload, &res); err != nil {
 			return err
 		}
@@ -1202,10 +1200,6 @@ func runConfigCmd(globalDir string, args []string) error {
 	})
 	if err != nil {
 		return err
-	}
-	listenChanged := visited["listen-mode"] || visited["local-port"] || visited["trusted-proxies"]
-	if !restartRequired && running && listenChanged {
-		restartRequired = true
 	}
 	fmt.Printf("配置已更新：%s\n", strings.Join(changed, ", "))
 	if restartRequired {
