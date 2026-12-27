@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -11,10 +14,83 @@ import (
 	"minedeck/internal/ops"
 )
 
+// 操作还在执行时先处理同批的另一张卡片，原订阅应与重新读取的会话一起结束等待。
+func checkOtherDecision(t *testing.T, f *fixture, id, other string, v *View) {
+	t.Helper()
+	second := tool(v, other)
+	if second == nil || second.Status != "pending" || second.Proposal == nil {
+		t.Fatalf("另一项仍应可以处理：%s", dump(v))
+	}
+	_, events, cancel, err := f.as.Subscribe(local, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	pid := second.Proposal.ID
+	switch other {
+	case "file_read":
+		_, err = f.as.DecideFileRead(local, id, pid, "reject")
+	case "ui_guide":
+		err = f.as.DecideGuide(local, id, pid, "skip")
+	default:
+		err = f.reg.Reject(local, pid, "跳过")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	get, err := f.as.Get(local, id)
+	if err != nil || get.Waiting || get.Busy || len(f.ai.requests()) != 1 {
+		t.Fatalf("只剩执行中的操作时不能继续回复或保持待确认：%v %s", err, dump(get))
+	}
+	// 操作由测试阻塞，卡片处理函数返回前已把变更写入订阅通道。
+	for len(events) > 0 {
+		var e struct {
+			Type    string `json:"type"`
+			Waiting *bool  `json:"waiting"`
+		}
+		if err := json.Unmarshal(<-events, &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Type == "state" && e.Waiting != nil && !*e.Waiting {
+			return
+		}
+	}
+	t.Fatal("原订阅没有收到待确认状态解除的通知")
+}
+
+func runningCalls(t *testing.T, other string) (*fixture, []call) {
+	t.Helper()
+	calls := []call{{"a", "t_delayed", "{}"}}
+	if other == "file_read" {
+		f, _, home, _ := newFileReadFixture(t)
+		const name = "sample.log"
+		if err := os.WriteFile(filepath.Join(home, name), []byte("测试日志"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args := js(map[string]string{"path": filepath.Join("<用户目录>", name), "reason": "核对日志"})
+		return f, append(calls, call{"b", other, args})
+	}
+	if other == "ui_guide" {
+		calls = append(calls, guideCall)
+	} else if other != "" {
+		calls = append(calls, call{"b", other, "{}"})
+	}
+	return newFixture(t), calls
+}
+
 func TestConfirmedProposalRunningAcrossRefresh(t *testing.T) {
-	for _, multiple := range []bool{false, true} {
-		t.Run(map[bool]string{false: "单项成功", true: "两项中一项失败"}[multiple], func(t *testing.T) {
-			f := newFixture(t)
+	others := []string{"", "t_localw", "ui_guide"}
+	if runtime.GOOS != "linux" { // Linux 无界面版不提供本机文件确认卡
+		others = append(others, "file_read")
+	}
+	for _, other := range others {
+		name := "单项成功"
+		if other != "" {
+			name = "同批_" + other
+		}
+		t.Run(name, func(t *testing.T) {
+			f, calls := runningCalls(t, other)
+			multiple := len(calls) > 1
 			started, release := make(chan struct{}), make(chan struct{})
 			finish := sync.OnceFunc(func() { close(release) })
 			f.reg.Register(&ops.Op{Name: "t.delayed", Title: "保存测试设置", Level: ops.Write,
@@ -31,10 +107,6 @@ func TestConfirmedProposalRunningAcrossRefresh(t *testing.T) {
 					}
 				}})
 			id := f.open(local)
-			calls := []call{{"a", "t_delayed", "{}"}}
-			if multiple {
-				calls = append(calls, call{"b", "t_localw", "{}"})
-			}
 			f.ai.queue(toolReply("", calls...), textReply("已经处理。"))
 			if err := f.as.Send(local, id, "修改设置", false); err != nil {
 				t.Fatal(err)
@@ -108,13 +180,7 @@ func TestConfirmedProposalRunningAcrossRefresh(t *testing.T) {
 				}
 			}
 			if multiple {
-				second := tool(snap, "t_localw")
-				if second == nil || second.Status != "pending" {
-					t.Fatal("另一项仍应可以处理")
-				}
-				if err := f.reg.Reject(local, second.Proposal.ID, "跳过"); err != nil {
-					t.Fatal(err)
-				}
+				checkOtherDecision(t, f, id, other, snap)
 			}
 			if err := f.as.Continue(local, id); ops.CodeOf(err) != 409 {
 				t.Fatalf("不能把执行中的操作当作过期后继续：%v", err)

@@ -157,7 +157,9 @@ func (s *Service) DecideGuide(who ops.Caller, sessionID, id, decision string) er
 	sess.Updated = s.now()
 	_ = s.saveLocked(sess)
 	sess.mu.Unlock()
-	if resume {
+	if !all {
+		s.publishState(sess)
+	} else if resume {
 		s.resume(sess)
 	}
 	return nil
