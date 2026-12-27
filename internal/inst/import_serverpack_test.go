@@ -406,6 +406,28 @@ func TestUserJVMArgsRefsExpandBudget(t *testing.T) {
 	}
 }
 
+func TestImportJVMWarningSource(t *testing.T) {
+	const vars = "MINECRAFT_VERSION=1.20.1\nMODLOADER=Forge\nMODLOADER_VERSION=47.4.29\n"
+	for _, tc := range []struct{ file, args, want string }{
+		{"variables.txt", "JAVA_ARGS=-XX:+UseG1GC -jar", "带过来 1 个，没带 1 个"},
+		{"user_jvm_args.txt", "-XX:+UseG1GC", "1 个 JVM 参数带过来了"},
+		{"start.bat", "java -Dfile.encoding=UTF-8 -jar server.jar", "1 个 JVM 参数没带过来"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			m, _ := importEnv(t)
+			files := map[string]string{"variables.txt": vars, "mods/a.jar": "mod"}
+			files[tc.file] += tc.args + "\n"
+			i, pack := jvmPackInst(t, "jvmwarn", files)
+			tk, _ := m.Tasks.New("导入服务端", []string{"解压服务端文件"})
+			applyVariablesJVM(tk, i, pack)
+			w := warningOf(tk, "script-jvm")
+			if w == nil || !strings.HasPrefix(w.Title, tc.file+" 里") || !strings.Contains(w.Title, tc.want) {
+				t.Fatalf("告警应包含实际来源和数量：%+v", w)
+			}
+		})
+	}
+}
+
 // 没写 JAVA_ARGS 的：先按启动脚本认；没有启动脚本、或者脚本里没有启动 Java 的那一行时，才单看压缩包里的 user_jvm_args.txt
 // （脚本里有那一行、又没引用它的，服务端启动时不读它）。
 // ServerPackCreator 的 start.bat 只是转去跑 start.ps1：这时参数本来就写在 variables.txt 里，不报「认不出启动 Java 的那一行」。
