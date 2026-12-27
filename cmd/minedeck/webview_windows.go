@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"log"
 	"os"
 	"runtime"
@@ -162,9 +161,4 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 	w.Navigate(url)
 	w.Run()
 	return true
-}
-
-// closeAskJS 请界面确认关窗或退出的那一句（ui/js/shell/close-ask.js 接），参数见 askCloseUI。
-func closeAskJS(tray bool, running int, quit bool) string {
-	return fmt.Sprintf("window.__mdCloseAsk && window.__mdCloseAsk({tray: %t, running: %d, quit: %t})", tray, running, quit)
 }

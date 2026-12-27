@@ -205,17 +205,6 @@ func trayWndProc(hwnd, msg, wparam, lparam uintptr) (ret uintptr) {
 // （最小化到托盘 / 停止服务器并退出 / 取消），没有服务器在跑就照旧直接关。
 // 界面正在上传文件时，关窗、托盘菜单的「全部停止并退出」都会断掉它，这时不管有没有服务器在跑，也先请界面问（文件正在上传）。
 
-type closeAction int
-
-const (
-	closeDefault closeAction = iota // 交给原窗口过程：销毁窗口 → 程序退出（停掉服务器）
-	closeToTray                     // 隐藏到托盘，服务器继续运行
-	closeConfirm                    // 先请界面弹确认框
-)
-
-// closeAckTimeout 请界面确认后等它回应的时长：页面失联（没加载完、脚本出错）时，超时后的下一次关窗直接退出，不把窗口困住
-const closeAckTimeout = 3 * time.Second
-
 var (
 	runningServers func() int // 正在运行（含启动中、停止中）的服务器台数，由 main 注入
 	// askCloseUI 请界面弹确认框，由 openWebView 注入（WebView2 建好之后才有）。quit：从托盘菜单选的「全部停止并退出」，界面问完上传就直接退，不再问关窗
@@ -224,39 +213,6 @@ var (
 	// pageHeld 界面说有离开就会中断的事（文件管理正在上传，见 hostPageHeld）。只在窗口线程上读写（同 closeAsk）
 	pageHeld bool
 )
-
-// closeAsker 记着上一次请界面确认的情况，关窗和托盘退出共用。只在窗口线程上读写（WM_CLOSE、托盘菜单与 Bind 回调都在这个线程）。
-type closeAsker struct {
-	askedAt time.Time // 上一次请界面确认的时间（零值 = 还没请过）
-	acked   bool      // 界面回应了（确认框弹出来了）
-}
-
-// closeAskStale 一次没得到回应的请求过了这么久就作废：那多半是页面还没加载完时的一次关窗，
-// 不能让几小时后正常点 × 也被当成「页面失联」直接退出、停掉服务器
-const closeAskStale = 30 * time.Second
-
-// usable 界面现在能不能接确认请求：没请过、上次回应了、上次请求还没等满超时，或者那次请求已经作废，都算能。
-// 只有「请求发出 3～30 秒内还没回应」时不能：用户正在连着点关闭（或托盘退出），而页面没反应，这次直接退出。
-func (a *closeAsker) usable(now time.Time) bool {
-	if a.askedAt.IsZero() || a.acked {
-		return true
-	}
-	el := now.Sub(a.askedAt)
-	return el < closeAckTimeout || el >= closeAskStale
-}
-
-// decideClose 决定一次关窗请求怎么处理。minToTray：设置里开了「最小化到托盘」；trayOK：托盘图标登记成功；
-// running：在运行的服务器台数；held：界面有离开就会中断的事（正在上传）；askable：界面能弹确认框。
-// 托盘图标登记失败时不隐藏，免得窗口藏起来却没有图标可恢复。
-func decideClose(minToTray, trayOK bool, running int, held, askable bool) closeAction {
-	if minToTray && trayOK {
-		return closeToTray
-	}
-	if (running > 0 || held) && askable {
-		return closeConfirm
-	}
-	return closeDefault
-}
 
 // onClose 处理一次 WM_CLOSE：要确认时顺带把请求发给界面。visible：窗口当前显示着（含最小化）。
 // 窗口藏着时（-minimized 静默启动后没开托盘开关）收到的关闭多半来自别的程序（taskkill、安装程序），
