@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 
+	"golang.org/x/text/unicode/norm"
+
 	"minedeck/internal/diskguard"
 	"minedeck/internal/linkmode"
 )
@@ -80,6 +82,21 @@ func isStrictlyUnder(cleanBase, target string) bool {
 		prefix += string(os.PathSeparator)
 	}
 	return strings.HasPrefix(cleanTarget, prefix)
+}
+
+// APFS 默认同时忽略大小写和规范等价的 Unicode 拼写。预检和链接模拟须使用同一套键。
+func archiveFold(name string) string {
+	if runtime.GOOS == "darwin" {
+		name = norm.NFD.String(name)
+	}
+	return strings.ToLower(name)
+}
+
+func tarKey(name string) string {
+	if runtime.GOOS == "darwin" {
+		return archiveFold(name)
+	}
+	return name
 }
 
 func pathDirSlash(rel string) string {
@@ -202,7 +219,7 @@ func validateSymlinkGraph(label string, symlinks map[string]string) error {
 	if foldCase {
 		lowerMap = make(map[string]string, len(symlinks))
 		for _, k := range keys {
-			lk := strings.ToLower(k)
+			lk := archiveFold(k)
 			if _, dup := lowerMap[lk]; dup {
 				return fmt.Errorf("%s含大小写冲突路径: %s", label, k)
 			}
@@ -214,7 +231,7 @@ func validateSymlinkGraph(label string, symlinks map[string]string) error {
 			return v, true
 		}
 		if foldCase {
-			v, ok := lowerMap[strings.ToLower(rel)]
+			v, ok := lowerMap[archiveFold(rel)]
 			return v, ok
 		}
 		return "", false
@@ -485,13 +502,13 @@ func scanTarGz(ctx context.Context, tarGzPath, cleanDest string) (total int64, t
 			}
 			continue
 		}
-		if prev, dup := seenNorm[norm]; dup {
+		if prev, dup := seenNorm[tarKey(norm)]; dup {
 			if prev == tar.TypeDir && hdr.Typeflag == tar.TypeDir {
 				continue
 			}
 			return 0, "", fmt.Errorf("tar.gz 内含重复路径条目: %s", hdr.Name)
 		}
-		seenNorm[norm] = hdr.Typeflag
+		seenNorm[tarKey(norm)] = hdr.Typeflag
 		hasNonEmpty = true
 		first, _, slash := strings.Cut(norm, "/")
 		if slash {
@@ -549,7 +566,7 @@ func scanTarGz(ctx context.Context, tarGzPath, cleanDest string) (total int64, t
 		if !isStrictlyUnder(cleanDest, target) {
 			return 0, "", fmt.Errorf("tar.gz 内含非法路径: %s", it.origName)
 		}
-		relType[rel] = it.typ
+		relType[tarKey(rel)] = it.typ
 		switch it.typ {
 		case tar.TypeSymlink:
 			lnk, err := validateTarLink(cleanDest, top, it.norm, it.origName, it.typ, it.linkOrig)
@@ -569,7 +586,7 @@ func scanTarGz(ctx context.Context, tarGzPath, cleanDest string) (total int64, t
 		return 0, "", err
 	}
 	for _, hl := range hardlinks {
-		t, ok := relType[hl.linkRel]
+		t, ok := relType[tarKey(hl.linkRel)]
 		if !ok || (t != tar.TypeReg && t != tar.TypeRegA) {
 			return 0, "", fmt.Errorf("tar.gz 硬链接源不是归档内普通文件: %s -> %s", hl.rel, hl.linkRel)
 		}
@@ -700,7 +717,7 @@ func extractTarGzCtx(ctx context.Context, tarGzPath, destDir string, logf func(s
 				return fmt.Errorf("tar.gz 文件与已有条目同名冲突: %s", rel)
 			}
 			mode := os.FileMode(0o644)
-			if hdr.Mode&0o111 != 0 || rel == "bin/java" || strings.HasSuffix(rel, "/jspawnhelper") || rel == "jspawnhelper" {
+			if hdr.Mode&0o111 != 0 || rel == "bin/java" || (javaPlat.OS == "darwin" && strings.HasSuffix(rel, "/bin/java")) || strings.HasSuffix(rel, "/jspawnhelper") || rel == "jspawnhelper" {
 				mode = 0o755
 			}
 			w, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)

@@ -2,6 +2,7 @@
 // 左右可拖双栏：左栏「MineDeck 下载的」（含残留、使用中的服务器胶囊、检查/重下/卸载、底部下载菜单）；
 // 右栏「本机装的」（含重新扫描与底部手动添加路径）。
 
+import { downloadableJava } from "../../core/java-versions.js";
 import { isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h, zoomK } from "../../core/dom.js";
@@ -26,7 +27,7 @@ const R_MIN = 300;
 const GAP = 8;
 const STEP = 16;
 const CAP_MIN = 76;
-const DL_MAJORS = [25, 21, 17, 16, 11, 8];
+
 
 const REMOTE_MSG = () => localOnly("仅限本机操作；通过手机远程管理时需在主机上操作");
 const TIP_P = "由 MineDeck 独立下载的 Java 运行时。新建服务器缺少合适版本时会自动下载，不影响系统已安装的 Java。\n"
@@ -859,7 +860,7 @@ export function mount(ctx) {
   // ---- 下载菜单 ----
   dlBtn.addEventListener("click", () => {
     if (!st.canManage) return;
-    const items = DL_MAJORS.map(m => {
+    const items = downloadableJava().reverse().map(m => {
       const job = st.jobs.get(m);
       const has = st.portable.some(j => j.major === m);
       const inc = !has && st.incomplete.includes(m);

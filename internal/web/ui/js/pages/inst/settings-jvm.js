@@ -4,6 +4,7 @@
 // 右栏：自定义 JVM 参数清单（就地编辑、空格多添、Aikar's Flags 12G 分档、实际启动参数预览浮层、清空保留 log4j 缓解、B4-19 堆内存参数标红拦截）。
 // 底部：createSavebar 统一脏状态、运行中重启提示与离开前拦截。
 
+import { downloadableJava } from "../../core/java-versions.js";
 import { isLeft } from "../../core/api.js";
 import { h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { env } from "../../core/env.js";
@@ -25,7 +26,7 @@ import { createMemGrid, styles as memGridStyles } from "../../parts/mem-grid.js"
 
 export const styles = [...memGridStyles, "pages/inst-settings.css"];
 
-const JAVA_DOWNLOADABLE = [8, 11, 16, 17, 21, 25];
+
 const LOG4J_FIX = [
   "-Dlog4j2.formatMsgNoLookups=true",
   "-Dlog4j.configurationFile=log4j2_112-116.xml",
@@ -203,7 +204,7 @@ function buildJavaOptions(inst, javasResp) {
   }
 
   const haveMajors = new Set(list.filter(x => !x.missing).map(x => x.major));
-  for (const m of JAVA_DOWNLOADABLE) {
+  for (const m of downloadableJava()) {
     if (!haveMajors.has(m)) {
       list.push({
         key: `dl:${m}`,

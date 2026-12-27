@@ -2,6 +2,7 @@ package mcsrc
 
 import (
 	"context"
+	"runtime"
 	"testing"
 )
 
@@ -67,6 +68,10 @@ func TestVersionOrderAndMinJavaCached(t *testing.T) {
 		t.Fatalf("未知版本 order = %d, want 0", got)
 	}
 
+	java117 := 16
+	if runtime.GOOS == "darwin" {
+		java117 = 17
+	}
 	cases := []struct {
 		core Core
 		mc   string
@@ -80,7 +85,7 @@ func TestVersionOrderAndMinJavaCached(t *testing.T) {
 		{CorePaper, "1.21.4", 21},
 		{CorePaper, "1.20.5", 21},
 		{CorePaper, "1.20.4", 17},
-		{CorePaper, "1.17", 16},
+		{CorePaper, "1.17", java117},
 		{CoreForge, "1.16.5", 8},
 		{CoreOther, "1.21.4", 21},
 		// 不在清单里时走版本号兜底

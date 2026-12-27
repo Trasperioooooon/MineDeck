@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -275,7 +276,7 @@ func fallbackJavaForVersion(mc string) int {
 	case major == 1 && minor >= 18:
 		return 17
 	case major == 1 && minor == 17:
-		return 16
+		return ServerJavaMajor(16)
 	default:
 		return 8
 	}
@@ -381,7 +382,7 @@ func GetVersionMeta(ctx context.Context, id string) (*VersionMeta, error) {
 	}
 	return &VersionMeta{
 		ID:         id,
-		JavaMajor:  major,
+		JavaMajor:  ServerJavaMajor(major),
 		ServerURL:  vj.Downloads.Server.URL,
 		ServerSHA1: vj.Downloads.Server.SHA1,
 	}, nil
@@ -398,7 +399,7 @@ func staticJavaFor(idx map[string]int, id string) int {
 	case after("1.18"):
 		return 17
 	case after("1.17"):
-		return 16
+		return ServerJavaMajor(16)
 	default:
 		return 8
 	}
@@ -421,4 +422,12 @@ func LatestRelease(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return m.Latest.Release, nil
+}
+
+// ServerJavaMajor 为需要 Java 16 的 1.17 系列选择可在 Mac 上获取的运行时。
+func ServerJavaMajor(major int) int {
+	if runtime.GOOS == "darwin" && major == 16 {
+		return 17
+	}
+	return major
 }

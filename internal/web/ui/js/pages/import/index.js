@@ -1,6 +1,7 @@
 // 四条导入流程入口分发（#/import/:kind）与共用小工具（格式化、上传进度条、Java 列表、文件拖放）。
 // kind: "modpack"（默认）| "map" | "transfer" | "adopt"
 
+import { downloadableJava } from "../../core/java-versions.js";
 import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
 import { icon } from "../../lib/icons.js";
@@ -205,7 +206,7 @@ export function createJavaPicker(opts = {}) {
         tip: why || (allowPath && j.path ? j.path : ""),
       });
     }
-    for (const m of [8, 11, 16, 17, 21, 25]) {
+    for (const m of downloadableJava()) {
       if (!seenMajor.has(m)) {
         items.push({ key: `dl:${m}`, label: `Java ${m}`, major: m, path: "", tag: "自动下载", disabled: false, tip: "" });
       }

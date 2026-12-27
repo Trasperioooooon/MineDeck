@@ -49,6 +49,10 @@ func (p javaPlatform) exeName() string {
 
 func (p javaPlatform) target() (javaTarget, error) {
 	switch p {
+	case javaPlatform{"darwin", "arm64"}:
+		return javaTarget{adoptiumOS: "mac", adoptiumArch: "aarch64", archiveExt: ".tar.gz", label: "macOS ARM64"}, nil
+	case javaPlatform{"darwin", "amd64"}:
+		return javaTarget{adoptiumOS: "mac", adoptiumArch: "x64", archiveExt: ".tar.gz", label: "macOS x86_64"}, nil
 	case javaPlatform{"windows", "amd64"}:
 		return javaTarget{adoptiumOS: "windows", adoptiumArch: "x64", archiveExt: ".zip", label: "Windows 64 位"}, nil
 	case javaPlatform{"linux", "amd64"}:
@@ -64,6 +68,10 @@ func (p javaPlatform) mojangKey(major int) (string, error) {
 	switch p {
 	case javaPlatform{"windows", "amd64"}:
 		return "windows-x64", nil
+	case javaPlatform{"darwin", "arm64"}:
+		return "mac-os-arm64", nil
+	case javaPlatform{"darwin", "amd64"}:
+		return "mac-os", nil
 	case javaPlatform{"linux", "amd64"}:
 		return "linux", nil
 	case javaPlatform{"linux", "arm64"}:
@@ -166,7 +174,7 @@ func Ensure(ctx context.Context, major int, logf func(string, ...any), prog dl.P
 	if IsInstalled(major) {
 		return Exe(major), nil
 	}
-	if err := autoInstallErr(major); err != nil { // Mac 版还没接上下载源（见 scan_darwin.go）
+	if err := autoInstallErr(major); err != nil {
 		return "", err
 	}
 	activeDownloads.Add(1)
@@ -474,7 +482,7 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 			return fmt.Errorf("Mojang 运行时清单含重复路径: %s", normRel)
 		}
 		if seenLower != nil {
-			lk := strings.ToLower(normRel)
+			lk := archiveFold(normRel)
 			if _, dup := seenLower[lk]; dup {
 				return fmt.Errorf("Mojang 运行时清单含大小写冲突路径: %s", normRel)
 			}
@@ -514,7 +522,7 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 		for parent := pathDirSlash(rel); parent != ""; parent = pathDirSlash(parent) {
 			pt, ok := seen[parent]
 			if !ok && seenLower != nil {
-				pt, ok = seenLower[strings.ToLower(parent)]
+				pt, ok = seenLower[archiveFold(parent)]
 			}
 			if !ok || pt == "directory" {
 				continue
@@ -602,7 +610,7 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 		return e
 	}
 	for _, j := range jobs {
-		if j.executable || (javaPlat.OS != "windows" && (strings.HasPrefix(j.rel, "bin/") || strings.HasSuffix(j.rel, "/jspawnhelper") || j.rel == "jspawnhelper")) {
+		if j.executable || (javaPlat.OS != "windows" && (strings.HasPrefix(j.rel, "bin/") || (javaPlat.OS == "darwin" && strings.HasSuffix(j.rel, "/bin/java")) || strings.HasSuffix(j.rel, "/jspawnhelper") || j.rel == "jspawnhelper")) {
 			if err := os.Chmod(j.target, 0o755); err != nil {
 				return err
 			}
@@ -644,7 +652,7 @@ func pruneMojangDest(cleanDest string, dirs, fileRels, linkRels []string) error 
 	foldCase := runtime.GOOS != "linux"
 	keyFn := func(rel string) string {
 		if foldCase {
-			return strings.ToLower(rel)
+			return archiveFold(rel)
 		}
 		return rel
 	}
