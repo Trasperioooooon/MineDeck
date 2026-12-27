@@ -35,7 +35,7 @@ Turning on the switch under **「设置 → AI（可选）→ 外部 AI 工具�
    - **「复制配置」** (Copy Config): Claude Desktop and other tools. The dialog explains where to paste it. For Claude Desktop, paste into `claude_desktop_config.json` (opened from Claude's Settings → Developer → Edit Config), save, then fully quit and reopen Claude Desktop.
 3. Run a test query such as listing servers in the external tool. Once connected, its row shows when it was last used (**「最近调用」**). Actions proposed by external tools are listed on the same page under **「待确认」** (Pending) and **「最近操作」** (Recent Actions).
 
-### Sample Config Structure
+### Sample Config Structure {#sample-config-structure}
 
 ```json
 {

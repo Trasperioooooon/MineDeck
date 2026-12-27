@@ -64,6 +64,52 @@ function gitUpdatedDay(repoRoot, fileRelFromRepo, tzHours, fallback) {
   return fallback || null;
 }
 
+// 中英文切换会原样保留片段。旧书签在两种语言都须可达，目录和搜索只使用主锚点。
+const LEGACY_HEADINGS = {
+  'ai-and-mcp/mcp-setup': {
+    'sample-config-structure': '配置结构示意',
+  },
+  'faq/general-faq': {
+    'versions': 'cores',
+    'remote': 'remote-play',
+    'crash': 'crashes',
+    'ai': 'ai-cost',
+    'friends': 'friends-mods',
+    'backup': 'backups',
+    'beta': 'channels',
+  },
+  'getting-started/download-install': {
+    'download-and-folder-placement': '下载与放置位置',
+    'upgrading-from-automchub-v2-6-1-or-earlier': '从旧版-automchub-v2-6-1-及更早-升级',
+    'updating-inside-minedeck': '日常更新',
+  },
+  'management/map-import': {
+    'swap-flow-and-interruption-safeguards': '替换流程与保护机制',
+    'moving-a-singleplayer-save': '单人存档转服务器',
+  },
+  'management/schedules-and-notify': {
+    'sample-json-payload': '推送-json-示例',
+    'supported-event-types-9-total': '支持推送的-9-类事件',
+  },
+  'server-setup/java-and-jvm': {
+    'environment-isolation-and-log4shell-flags': '环境变量隔离与-log4shell-防护',
+  },
+};
+
+function keepHeadingLinks(item, parsed) {
+  const path = `${item.cat}/${item.slug}`;
+  const aliases = LEGACY_HEADINGS[path];
+  if (!aliases) return;
+  for (const [id, legacy] of Object.entries(aliases)) {
+    const heading = parsed.blocks.find((b) => b.type === 'heading' && b.id === id);
+    if (!heading || parsed.headingIds.has(legacy)) {
+      throw new Error(`${item.lang}/${path}.md: 旧锚点 #${legacy} 重复或缺少对应标题 #${id}`);
+    }
+    heading.legacyId = legacy;
+    parsed.headingIds.add(legacy);
+  }
+}
+
 function buildSearchPayload(treeDocs) {
   return {
     v: 1,
@@ -141,6 +187,7 @@ export function loadDocsModel({ here, repoRoot, emit, emitImage = (abs, logical,
       const repoRel = relative(repoRoot, item.fullPath).replace(/\\/g, '/');
       const fmRes = parseFrontMatter(rawSrc);
       const parsed = parseDoc(fmRes.body, { bodyStartLine: fmRes.bodyStartLine });
+      keepHeadingLinks(item, parsed);
       const fm = fmRes.data;
       const draft = fm.draft === true;
       docs.push({

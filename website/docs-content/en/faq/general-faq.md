@@ -20,7 +20,7 @@ Pre-installing Java is not required. On startup, MineDeck scans system Java inst
 > [!CAUTION]
 > Do not manually delete the `runtimes` folder inside the app folder. Servers pointing to that runtime fail to start if it is removed; re-select or re-download Java under **「设置 → 启动与内存」** (Settings → Startup & Memory) if deleted or damaged.
 
-## Supported Minecraft Versions and Server Cores {#cores}
+## Supported Minecraft Versions and Server Cores {#versions}
 
 When you [create a server](../server-setup/create-server.md), you can import Modrinth (`.mrpack`) or CurseForge (`.zip`) modpacks and ready-made server archives. Since `v3.5.0`, [「导入整合包」 (Import Modpack)](../server-setup/modpack-and-serverpack.md) also converts full PCL and HMCL clients into servers. MineDeck supports Minecraft **1.12.2 through current releases including `26.x`** across **12 server cores**.
 
@@ -33,7 +33,7 @@ When you [create a server](../server-setup/create-server.md), you can import Mod
 
 Minecraft 26.3+ servers enable the whitelist by default upstream. Since `v3.2.0`, MineDeck's creation wizard, Import Modpack, and Import Map Save flows provide a **「白名单」** (Whitelist) switch defaulting to off so local testing stays unobstructed (handover pack imports keep pack settings, and adopting existing servers keeps their existing state). Before opening a server publicly, enable the whitelist in the **「玩家」** (Players) tab and add allowed usernames.
 
-## Cross-Network and LAN Multiplayer Setup {#remote-play}
+## Cross-Network and LAN Multiplayer Setup {#remote}
 
 - **Same LAN / Wi-Fi**: No tunnel is needed—share the `LAN-IP:port` shown in the server header or card (allow Java through Windows Firewall on first start).
 - **Different networks**: On the server's **「联机」** (Connectivity) tab (or in the last step of the creation wizard), choose OpenFrp, SakuraFrp, or self-hosted `frps` to create a tunnel, turn on **「跟随服务器启动」** (Follow Server Start) if needed, and once the tunnel is running share its **「公网联机地址」** (Public Address). See [Tunnels and Platform Accounts](../networking/tunnels-and-accounts.md).
@@ -45,22 +45,22 @@ Two common causes prevent friends on the same LAN from joining a new server:
 1. **Windows Firewall blocks inbound connections**: Click **Allow access** when Windows Firewall prompts on first server launch. If previously canceled, open Windows Firewall and allow the corresponding `java.exe` through Private and Public networks.
 2. **Using the remote management port instead of the game port**: Port `27333` serves MineDeck's web console and **「手机远程管理」** (Phone Remote Management). Players join using the server's own game port (usually `25565`, or the connect address shown in the server header).
 
-## Diagnosing Startup Failures with the Error Banner {#crashes}
+## Diagnosing Startup Failures with the Error Banner {#crash}
 
 Open the **「控制台」** (Console) tab and check the top **error banner** first. MineDeck includes offline diagnostic rules for 13 categories of startup and connection problems, detecting missing prerequisites, client-only mods in server `mods/`, wrong loaders, duplicate or incompatible mods, Mixin errors, busy ports, OOM, watchdog hangs, EULA prompts, client mod mismatches, and broken config/TOML files—see [Console Error Banner Index](../troubleshooting/error-banner-index.md). If an AI provider is configured, click **「让 AI 分析」** (Ask AI to Analyze) to review the data and confirm sending it, or open **「AI 助手」** (AI Assistant).
 
-## AI Feature Billing and Confirmation Safeguards {#ai-cost}
+## AI Feature Billing and Confirmation Safeguards {#ai}
 
 - **No requests without setup**: Without an AI provider, MineDeck makes no AI requests and downloads no pricing data. You can still host and manage servers.
 - **Billing and daily caps**: Paid API usage bills to your configured provider account (local **Ollama** needs no API key and is hidden by default on Linux), with per-feature daily token caps and cost estimates inside MineDeck.
 - **Manual confirmation for writes**: Read actions execute immediately, while config edits, Java changes, restarts, and installing, enabling, or disabling mods always generate an approval card in **「AI 助手」** (AI Assistant) requiring your click first. Deleting mods, backups, or servers is not available to AI. Only authorized players can ask In-Game AI to run commands. Commands such as `op` and `execute` are disabled. A person must accept the EULA.
 
-## Client Requirements for AI Companions and Music Sharing {#friends-mods}
+## Client Requirements for AI Companions and Music Sharing {#friends}
 
 - **AI Companions** (NeoForge `1.21.1` and Forge `1.20.1`): Hosts deploy server components via **「安装」** (Install) under **「扩展 → AI 伙伴」** (Extensions → AI Companions); **all players who join, including the host, need the matching `minedeck-companion-*.jar` inside their client `mods` folder** from the [Download](/download/) page (they do **not** need `PlayerEngine` or `Architectury API` unless another mod requires them; modpack servers still require matching pack mods).
 - **Music Sharing** (NeoForge `1.20.5+`, Forge `1.20.1+`, and Mohist `1.20.1+`): Both server and joining players need matching versions of **Simple Voice Chat**; MineDeck installs the bridge mod on the server side only. Windows 10 captures system-wide audio mix (Windows 11 supports single-app capture), and cross-network players also need a UDP voice tunnel linked to the server.
 
-## Backup Scope vs. Server Package Export {#backups}
+## Backup Scope vs. Server Package Export {#backup}
 
 World backups do not include mods, plugins, or config files. Hot backups and restores under **「世界与备份 → 备份」** (Worlds & Backups → Backups) archive only the active world save folder. To migrate or hand over a complete server (world save, `mods`, `plugins`, and configs), use **「···」→「导出交接包…」** (Export Handover Pack…) in the server detail header.
 
@@ -80,6 +80,6 @@ The following interface labels were renamed starting in `v3.2.0-beta.3`:
 - Former "Pending Files" entries were renamed **「没装上的文件」** (Uninstalled Files), persisting in the server header across restarts until resolved.
 - The former "Allow LAN Access" settings section became **「设置 → 手机远程管理」** (Settings → Phone Remote Management).
 
-## Stable vs. Beta Release Channels {#channels}
+## Stable vs. Beta Release Channels {#beta}
 
 Use **Stable** for long-term worlds. Test **Beta** builds in a separate clean folder with backed-up world saves. Switch channels with **「更新渠道」** (Update Channel) under **「设置 → 关于与其他」** (Settings → About & Others); applying an update requires stopping all running servers, and check [Download & Install (Including SmartScreen)](../getting-started/download-install.md) for channel and SmartScreen details.

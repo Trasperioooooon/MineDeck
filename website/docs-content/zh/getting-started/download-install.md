@@ -23,7 +23,7 @@ draft: false
 > [!TIP]
 > 自 `v3.2.0` 起，可在 **「设置 → 关于与其他」** 的 **「更新渠道」** 中切换：**「跟随当前版本」**（默认）、**「稳定版」** 或 **「最新版」**（含测试版）。使用 `v3.2.0-beta.2` 或更早测试版时，需手动下载新版本覆盖原文件。
 
-## 下载与放置位置
+## 下载与放置位置 {#download-and-folder-placement}
 
 1. 前往官网 [下载页](/download/) 下载 `MineDeck.exe`（国内镜像文件与 GitHub Release 一致；镜像缺文件时页面按钮自动切换至 GitHub）。
 2. 新建专门的空文件夹（例如 `D:\Games\MineDeck\`），将 `MineDeck.exe` 放入其中。
@@ -55,7 +55,7 @@ Get-FileHash .\MineDeck.exe -Algorithm SHA256
 > [!WARNING]
 > 首次启动具体某台 Minecraft 服务器时，Windows 防火墙会弹出联网确认框。勾选对应网络类型并点击 **「允许访问」**，否则局域网好友无法连入。
 
-## 从旧版 AutoMCHUB（v2.6.1 及更早）升级
+## 从旧版 AutoMCHUB（v2.6.1 及更早）升级 {#upgrading-from-automchub-v2-6-1-or-earlier}
 
 MineDeck 原名 AutoMCHUB，自 `v3.0.0` 起更名为 `MineDeck.exe`。旧版内置自动更新无法识别新文件名，升级方法如下：
 
@@ -64,7 +64,7 @@ MineDeck 原名 AutoMCHUB，自 `v3.0.0` 起更名为 `MineDeck.exe`。旧版内
 3. 确认运行正常后删除旧的 `AutoMCHUB.exe`。
 4. 原先开启过开机自启的旧启动项会被清理，需要时在 **「设置 → 关于与其他」** 重新开启 **「开机自动启动 MineDeck」**。
 
-## 日常更新
+## 日常更新 {#updating-inside-minedeck}
 
 应用更新时需要停止所有正在运行的服务器。
 

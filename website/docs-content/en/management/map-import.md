@@ -48,13 +48,13 @@ Version comparison follows these rules:
 
 ## Swap Flow, Singleplayer Saves, and Restore Points {#replace-flow}
 
-### Swap Flow and Interruption Safeguards
+### Swap Flow and Interruption Safeguards {#swap-flow-and-interruption-safeguards}
 
 - When the server is running, turn on **「先停止服务器再替换地图」** (Stop the Server Before Replacing), click **「停服并导入」** (Stop Server and Import), and click **「停服并替换」** (Stop Server and Replace) in the confirmation dialog to begin (for a stopped server the two buttons read **「开始导入」** / Start Import and **「开始替换」** / Start Replacing). Copying and verification run in a staging folder inside the server folder while the server stays online, and the device that started the import can click **「取消换地图」** (Cancel Map Replacement).
 - During replacement, MineDeck sends save and stop commands; if the server does not stop within 2 minutes, the swap aborts and preserves the original world save without force-terminating the process.
 - After replacement, the server remains stopped pending first launch verification. The server core, Java, memory, port, `uid.dat`, whitelist, operators, mods/plugins, and extra worlds created by multi-world plugins stay unchanged.
 
-### Moving a Singleplayer Save
+### Moving a Singleplayer Save {#moving-a-singleplayer-save}
 
 - World terrain, builds, and containers carry over intact. Original player inventories and XP depend on UUID matching: with `online-mode=true` and the same official account, data maps automatically; on offline-mode servers (`online-mode=false`), join once briefly to create the offline UUID file, stop the server, and rename the old `playerdata` file following the filename shown in the preview (keep a backup first).
 - Bundled `resources.zip` files are not served automatically to players; enable command blocks or other map requirements manually per the map instructions.
