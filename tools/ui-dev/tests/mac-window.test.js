@@ -23,9 +23,10 @@ module.exports = {
       return [group.getAttribute("aria-label"), group.querySelectorAll("[data-sab-sw]").length, group.querySelector(".k-sw-lbl").dataset.tip];
     }), ["启动", 1, "Mac 版暂不支持"], "启动设置");
     t.eq(await p.evaluate(async () => {
-      const { showPageState } = await import("/js/kit/states.js");
+      const { showPageState, pageState } = await import("/js/kit/states.js");
       const { el } = showPageState("quitting");
-      return [el.getBoundingClientRect().top, el.textContent.includes("可以关闭此页面了")];
-    }), [40, false], "退出状态");
+      const custom = pageState("quitting", { subtitle: "未同意协议", block: false });
+      return [el.getBoundingClientRect().top, el.textContent.includes("可以关闭此页面了"), custom.textContent.includes("未同意协议")];
+    }), [40, false, true], "退出状态");
   },
 };
