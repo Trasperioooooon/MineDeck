@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"debug/macho"
 	"flag"
 	"fmt"
 	"os"
@@ -102,6 +103,9 @@ func pack(out string) error {
 	if err = run("go", "build", "-o", bin, "./cmd/minedeck"); err != nil {
 		return err
 	}
+	if err = checkWindow(bin); err != nil {
+		return err
+	}
 	if err = run("/usr/bin/codesign", "--force", "--sign", "-", "--identifier", "com.minedeck.app", bundle); err != nil {
 		return err
 	}
@@ -109,4 +113,23 @@ func pack(out string) error {
 		return err
 	}
 	return os.Rename(bundle, target)
+}
+
+// 无 cgo 的构建只能打开浏览器，不应作为自用窗口版交付。
+func checkWindow(bin string) error {
+	f, err := macho.Open(bin)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	libs, err := f.ImportedLibraries()
+	if err != nil {
+		return err
+	}
+	for _, lib := range libs {
+		if filepath.Base(lib) == "WebKit" {
+			return nil
+		}
+	}
+	return fmt.Errorf("未链接 WebKit，请启用 cgo 构建窗口版")
 }

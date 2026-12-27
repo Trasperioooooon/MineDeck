@@ -10,8 +10,6 @@ package main
 // 按 Windows「应用使用浅色模式」取默认方案「方块」的窗口底色。页面里的启动画面也用同一个颜色铺底，两者无缝衔接。
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"os"
 	"strconv"
 	"strings"
@@ -82,11 +80,3 @@ func paintHostBackground(hwnd uintptr) {
 	pSetClassLongPtr.Call(hwnd, uintptr(idx), brush) // 画刷跟窗口类走，进程退出时随之释放
 	pInvalidateRect.Call(hwnd, 0, 1)
 }
-
-// bootID 每次进程启动生成一次，经 WebView2 的文档创建脚本注入为 window.__MD_BOOT。
-// 前端用它和 sessionStorage 比对：只在本次启动后第一次加载页面时播放启动画面，刷新页面不再播。
-var bootID = func() string {
-	b := make([]byte, 8)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}()
