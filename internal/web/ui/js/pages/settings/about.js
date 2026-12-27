@@ -903,6 +903,13 @@ export function mount(ctx) {
       : "先保存存档并停止正在运行的服务器，随后退出程序";
     grpStartupHr.hidden = headless;
     grpStartup.hidden = headless;
+    // 首次请求失败时仍可进入设置，重试取得平台后再校正启动分组。
+    if (env.isMac && grpStartup.getAttribute("aria-label") !== "启动") {
+      grpStartup.setAttribute("aria-label", "启动");
+      grpStartup.querySelector(".sab-gt").textContent = "启动";
+      grpStartup.querySelector('[data-sab-sw="minimizeToTray"]')?.remove();
+      autoSw.setTip("Mac 版暂不支持");
+    }
     st.chRaw = cfg.updateChannel || "";
     st.chEff = info.updateChannel || (/-/.test(st.version) ? "latest" : "stable");
     st.silent = !!cfg.checkUpdateOnStart;

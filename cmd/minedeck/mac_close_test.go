@@ -1,6 +1,7 @@
 package main
 
 import (
+	"minedeck/internal/machost"
 	"testing"
 	"time"
 )
@@ -56,5 +57,19 @@ func TestMacQuitTimeoutAndSession(t *testing.T) {
 			t.Fatal(reason)
 		}
 		close(w.done)
+	}
+}
+
+func TestMacOtherQuitReasonsRequireConfirmation(t *testing.T) {
+	for _, reason := range []string{"logo", "rrst", "rsdn", "quia", ""} {
+		w := newMacWindow(&fakeMacShell{}, uiURL(27333, ""), func() {})
+		w.running = func() int { return 1 }
+		if w.systemQuit(reason) {
+			t.Fatalf("unexpected system termination %q", reason)
+		}
+		w.held = true
+		if _, err := w.event(machost.Event{Kind: "crash"}); err != nil || w.held {
+			t.Fatal("未清理失效页面状态")
+		}
 	}
 }

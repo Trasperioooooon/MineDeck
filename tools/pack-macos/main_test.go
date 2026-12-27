@@ -7,7 +7,7 @@ import (
 )
 
 func TestDestination(t *testing.T) {
-	for _, out := range []string{"", ".app", "MineDeck", "MineDeck.app", filepath.Join("..", "pack-macos", "MineDeck.app")} {
+	for _, out := range []string{"", filepath.Join(t.TempDir(), ".app"), "MineDeck", "MineDeck.app", filepath.Join("..", "pack-macos", "MineDeck.app")} {
 		if _, err := destination(out); err == nil {
 			t.Errorf("应拒绝 %q", out)
 		}
