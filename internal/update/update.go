@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -637,6 +638,44 @@ func updateMirrors(u string) []string {
 	return []string{"https://gh-proxy.com/" + u, u}
 }
 
+// releaseRequest 让一步更新和先下载后安装共用同一组日志、校验值和线路选项。
+func releaseRequest(r *Release, dest string) dl.Request {
+	return dl.Request{
+		URLs: downloadURLsOf(r), Dest: dest, MinSize: minUpdateExeSize, SHA256: r.SHA256,
+		Probe: app.ProbeUpdate(), OnSwitch: switchLog(r.Tag),
+		OnSource: func(raw string) { logUpdateSource(r, raw) },
+	}
+}
+
+func logUpdateSource(r *Release, raw string) {
+	from := "本地缓存"
+	if raw != "" {
+		from = updateLogURL(raw)
+	}
+	sum := "未知"
+	switch r.SHA256Source {
+	case "site":
+		sum = "官网版本清单"
+	case "github":
+		sum = "GitHub 发布附件"
+	}
+	log.Printf("软件更新：安装包来源 %s，SHA-256 来源 %s", from, sum)
+}
+
+// 记录实际完成下载的候选地址，不记录重定向后的临时链接或查询参数。
+// 加速站路径中可能嵌套另一条 URL，带账号或参数时只记外层站点。
+func updateLogURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http" {
+		return "未知"
+	}
+	origin := u.Scheme + "://" + u.Host
+	if strings.ContainsAny(u.Path, "@?#\r\n") {
+		return origin
+	}
+	return origin + u.EscapedPath()
+}
+
 // Apply 下载新版并完成换血准备；调用方随后应触发程序退出。
 func Apply(ctx context.Context, r *Release) error {
 	if err := ensureSelfUpdateSupported(); err != nil {
@@ -649,10 +688,7 @@ func Apply(ctx context.Context, r *Release) error {
 		archivePath := filepath.Join(linuxUpdateDir(), platformAssetName())
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
-		if err := dl.Fetch(cctx, dl.Request{
-			URLs: downloadURLsOf(r), Dest: archivePath, MinSize: minUpdateExeSize, SHA256: r.SHA256,
-			Probe: app.ProbeUpdate(), OnSwitch: switchLog(r.Tag),
-		}, nil); err != nil {
+		if err := dl.Fetch(cctx, releaseRequest(r, archivePath), nil); err != nil {
 			return wrapUpdateFallbackHint(fmt.Errorf("下载新版本失败: %w", err), "请检查网络后重试，或去发布页手动下载")
 		}
 		if err := applyLinuxArchive(archivePath); err != nil {
@@ -669,10 +705,7 @@ func Apply(ctx context.Context, r *Release) error {
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	// 经官方源/镜像下载并以 SHA-256 强校验：任何伪造或损坏的 exe 都会校验失败、绝不落地执行
-	if err := dl.Fetch(cctx, dl.Request{
-		URLs: downloadURLsOf(r), Dest: newExe, MinSize: minUpdateExeSize, SHA256: r.SHA256,
-		Probe: app.ProbeUpdate(), OnSwitch: switchLog(r.Tag), // 「自动」时先测速（B5-39），慢了换线路（B5-40）
-	}, nil); err != nil {
+	if err := dl.Fetch(cctx, releaseRequest(r, newExe), nil); err != nil {
 		return wrapUpdateFallbackHint(fmt.Errorf("下载新版本失败: %w", err), "请检查网络后重试，或去发布页手动下载")
 	}
 	// 换 exe 的脚本等本进程退出以后才动手，怎么写的、为什么这么写见 run_windows.go 的 swapScript
