@@ -273,7 +273,7 @@ func IsDevBinary(exe, base string) bool {
 	return strings.Contains(base, "go-build") || strings.HasSuffix(low, ".test.exe") || strings.HasSuffix(low, ".test")
 }
 
-// EnvDataDir 指定数据目录的环境变量名；命令行参数 -datadir 优先于它，均未设置时使用程序所在目录。
+// EnvDataDir 指定数据目录的环境变量名；命令行参数 -datadir 优先于它，均未设置时使用平台默认目录。
 const EnvDataDir = "MINEDECK_DATA_DIR"
 
 var (
@@ -289,32 +289,21 @@ func SetDataDir(dir string) {
 }
 
 // ResolveDataDir 统一解析本次运行的数据目录：
-// 优先取 -datadir（SetDataDir），其次环境变量 MINEDECK_DATA_DIR，均未设置时退回程序所在目录（开发/测试二进制退回工作目录）。
+// 优先取 -datadir（SetDataDir），其次环境变量 MINEDECK_DATA_DIR，均未设置时按应用包和平台选择默认位置。
 func ResolveDataDir() (string, error) {
+	dir, _, err := resolveDataDir()
+	return dir, err
+}
+
+func resolveDataDir() (string, string, error) {
 	dataDirMu.RLock()
 	flagDir := customDataDir
 	dataDirMu.RUnlock()
-	if flagDir != "" {
-		return filepath.Abs(flagDir)
-	}
-	if envDir := strings.TrimSpace(os.Getenv(EnvDataDir)); envDir != "" {
-		return filepath.Abs(envDir)
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	base := filepath.Dir(exe)
-	if IsDevBinary(exe, base) {
-		if wd, werr := os.Getwd(); werr == nil {
-			base = wd
-		}
-	}
-	return filepath.Clean(base), nil
+	return platformDataDir(flagDir, strings.TrimSpace(os.Getenv(EnvDataDir)))
 }
 
 func Init() error {
-	base, err := ResolveDataDir()
+	base, source, err := resolveDataDir()
 	if err != nil {
 		return err
 	}
@@ -324,6 +313,9 @@ func Init() error {
 		}
 	} else if !errors.Is(serr, fs.ErrNotExist) {
 		return serr
+	}
+	if runtime.GOOS == "darwin" {
+		log.Printf("数据目录（%s）：%s", source, base)
 	}
 	Base = base
 	secret.SetKeyDir(base)
