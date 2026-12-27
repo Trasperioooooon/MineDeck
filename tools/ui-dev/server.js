@@ -511,10 +511,13 @@ const AI_PRESETS = [
     "name": "DeepSeek",
     "protocol": "openai",
     "baseUrl": "https://api.deepseek.com",
-    "model": "deepseek-v4-flash",
+    "model": "deepseek-flash",
+    "models": [
+      "deepseek-v4-pro"
+    ],
     "domestic": true,
     "echo": "on",
-    "note": "官方文档写明 deepseek-chat、deepseek-reasoner 已于 2026-07-24 下线，换成 deepseek-v4-flash、deepseek-v4-pro（摘要）。思考模式下请求带工具时，每条助手消息都要把 reasoning_content 原样传回，没调用工具的那几轮也要，否则会 400（核实：官方思考模式文档）；这里总是传回，没有的补空串（空串是否被接受未核实，需实测）。",
+    "note": "官方文档现在写的模型名是 deepseek-flash 和 deepseek-v4-pro；旧名 deepseek-v4-flash 对应的模型已经下线，为了兼容暂时转给 deepseek-flash 应答、按同样的价格计费；deepseek-chat、deepseek-reasoner 已于 2026-07-24 下线（核实：官方更新日志，2026-12-23）。思考模式下请求带工具时，每条助手消息都要把 reasoning_content 原样传回，没调用工具的那几轮也要，否则会 400（核实：官方思考模式文档）；这里总是传回，没有的补空串（空串是否被接受未核实，需实测）。",
     "verified": "摘要"
   },
   {
@@ -529,9 +532,14 @@ const AI_PRESETS = [
       }
     ],
     "model": "qwen-plus",
+    "models": [
+      "qwen3.7-plus",
+      "qwen3.8-flash",
+      "qwen4-max"
+    ],
     "domestic": true,
     "echo": "auto",
-    "note": "默认是北京地域；Key 只能配对应地域的地址（摘要）。官方建议改用工作空间专属域名，可以在地址里改。思考模型由 preserve_thinking 决定读不读历史里的思考内容，缺了不报错（核实），这里收到过就传回。",
+    "note": "默认是北京地域；Key 只能配对应地域的地址（摘要）。官方建议改用工作空间专属域名，可以在地址里改。qwen-plus 仍可用，但官方文档已把它列在旧版模型里，现在推荐 qwen4-max、qwen3.7-plus、qwen3.8-flash（核实，2026-12-23）；默认模型没有跟着换：它们不是改名，qwen3.7-plus 默认开着思考，输入在 128K 以内时单价也更高（北京地域每百万 token：输入 2 元对 0.8 元，非思考输出 8 元对 2 元）。思考模型由 preserve_thinking 决定读不读历史里的思考内容，缺了不报错（核实），这里收到过就传回。",
     "verified": "摘要"
   },
   {
@@ -623,7 +631,7 @@ const AI_PRESETS = [
           "https://api.xiaomimimo.com/v1",
           "https://api.xiaomimimo.com/anthropic"
         ],
-        "note": "sk- 开头的是按量付费 Key，只能用在 api.xiaomimimo.com。填到 Token Plan 的地址上会 401。"
+        "note": "sk- 开头的是按量付费 Key，只能用在 api.xiaomimimo.com，填到 Token Plan 的地址上会被拒。"
       },
       {
         "prefixes": [
@@ -667,8 +675,8 @@ const AI_PRESETS = [
     "name": "Claude",
     "protocol": "anthropic",
     "baseUrl": "https://api.anthropic.com",
-    "model": "claude-opus-5-5",
-    "note": "支持地区不含中国大陆（摘要），国内一般也连不上（推断）。默认开启服务端回退（拒答时自动换模型，beta）。",
+    "model": "claude-opus-5-6",
+    "note": "支持地区不含中国大陆（摘要），国内一般也连不上（推断）。默认开启服务端回退（拒答时自动换模型，beta）。官方文档建议先用 claude-opus-5-6，价格、默认思考深度和 claude-opus-5-5 一样，后者仍可用；claude-opus-5-6 要求数据保留 30 天，签了零数据保留的组织用不了时改回 claude-opus-5-5（核实：官方迁移指南，2026-12-23）。",
     "verified": "核实"
   },
   {
@@ -681,29 +689,29 @@ const AI_PRESETS = [
     "verified": "—"
   }
 ];
-// 几个模型的公开价格（每百万 token，美元；只为显示「当前模型的单价」）
+// 单价为界面用例的固定样本（每百万 token，美元），不代表服务商实时报价。
 const AI_MODEL_PRICES = {
-  "deepseek-v4-flash": { input: 0.3, output: 1.2, cacheRead: 0.006 },
+  "deepseek-flash": { input: 0.3, output: 1.2, cacheRead: 0.006 },
   "qwen-plus": { input: 0.4, output: 1.2, tiered: true },
   "gpt-5": { input: 1.25, output: 10, cacheRead: 0.125 },
-  "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 };
 // 模型的能力（tools：能不能调用工具；vision：能不能看图），模拟 LiteLLM 数据里的 supports_function_calling；
 // 查不到的写 null（界面显示「能力未知」）。本机模型工具能力按条目给。
 const AI_MODEL_ABILITIES = {
-  deepseek: { "deepseek-v4-flash": { tools: true, vision: false }, "deepseek-v4-pro": { tools: true, vision: false } },
-  qwen: { "qwen-plus": { tools: true, vision: true }, "qwen-flash": { tools: true, vision: false }, "qwen3-max": { tools: true, vision: false } },
+  deepseek: { "deepseek-flash": { tools: true, vision: false }, "deepseek-v4-pro": { tools: true, vision: false } },
+  qwen: { "qwen-plus": { tools: true, vision: true }, "qwen3.8-flash": { tools: true, vision: false }, "qwen4-max": { tools: true, vision: false } },
   kimi: { "kimi-k2.6": { tools: true, vision: true }, "kimi-k3": { tools: true, vision: true } },
   zhipu: { "glm-4.5": { tools: true, vision: false }, "glm-5.3": { tools: true, vision: true } },
   openai: { "gpt-5": { tools: true, vision: true }, "gpt-5.5": { tools: true, vision: true } },
   ollama: { "qwen3:8b": { tools: false, vision: false }, "llama3.1": { tools: true, vision: false } },
   mimo: { "mimo-v2.6-pro": { tools: true, vision: true }, "mimo-v2.6-flash": { tools: true, vision: true } },
-  claude: { "claude-opus-5-5": { tools: true, vision: true }, "claude-sonnet-5-5": { tools: true, vision: true }, "claude-haiku-5-5": { tools: true, vision: true } },
+  claude: { "claude-opus-5-6": { tools: true, vision: true }, "claude-sonnet-5-5": { tools: true, vision: true }, "claude-haiku-5-5": { tools: true, vision: true } },
 };
 const AI_MODELS = {
-  deepseek: ["deepseek-v4-flash", "deepseek-v4-pro"], qwen: ["qwen-flash", "qwen-plus", "qwen3-max"], kimi: ["kimi-k2.6", "kimi-k3"],
+  deepseek: ["deepseek-flash", "deepseek-v4-pro"], qwen: ["qwen-plus", "qwen3.7-plus", "qwen3.8-flash", "qwen4-max"], kimi: ["kimi-k2.6", "kimi-k3"],
   zhipu: ["glm-4.5", "glm-5.3"], openai: ["gpt-5", "gpt-5.5", "gpt-5-mini", "gpt-5-nano", "gpt-4.1", "gpt-4.1-mini", "o4-mini", "o3", "o3-mini", "chatgpt-4o-latest"], ollama: ["qwen3:8b", "llama3.1"], custom: ["my-model"], mimo: ["mimo-v2.6-pro", "mimo-v2.6-flash"],
-  claude: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5", maxOutput: 128000 }, { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", maxOutput: 128000 }, { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", maxOutput: 128000 }],
+  claude: [{ id: "claude-opus-5-6", name: "Claude Opus 5.6", maxOutput: 128000 }, { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", maxOutput: 128000 }, { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", maxOutput: 128000 }],
 };
 const AI_LOCAL_MSG = "AI 设置仅支持在本机修改（含 Key 和接口地址）";
 const AI_DISABLED = "AI 未启用：先在「设置 → AI」里选择服务商，填好 Key 和模型";
