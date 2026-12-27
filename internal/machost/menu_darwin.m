@@ -62,9 +62,12 @@ static void item(NSMenu *menu, NSString *title, NSString *key, SEL action, id ta
     item(window, @"MineDeck", @"", @selector(restore:), self);
 
     self.status = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-    // 模板图随应用图标定稿。在此之前沿用系统提供的应用图标。
-    NSImage *image = NSApp.applicationIconImage.copy;
-    image.size = NSMakeSize(18,18);
+    // 图标在应用包的 Resources 里。直接运行的裸程序没有这个文件夹，沿用系统提供的图标。
+    NSImage *image = [NSImage imageNamed:@"StatusTemplate"];
+    if (!image) {
+        image = NSApp.applicationIconImage.copy;
+        image.size = NSMakeSize(18,18);
+    }
     self.status.button.image = image;
     self.status.button.toolTip = @"MineDeck";
     NSMenu *menu = [NSMenu new];
