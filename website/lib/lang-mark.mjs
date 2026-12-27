@@ -5,7 +5,7 @@ const TOKEN = /<!--[\s\S]*?-->|<(script|style|title|textarea|option|svg)\b[\s\S]
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 // 一段中文：汉字开头，中间允许夹着中文标点、数字、空格和「→」，仍以汉字或中文标点收尾；外面的「」一起包进去
 const HAN = '\\u3400-\\u4dbf\\u4e00-\\u9fff';
-const RUN = new RegExp(`[「（《]?[${HAN}](?:[${HAN}\\u3000-\\u303f\\uff00-\\uffef]|[ 0-9A-Za-z→·/]+(?=[${HAN}]))*`, 'g');
+export const ZH_RUN = new RegExp(`[「（《]?[${HAN}](?:[${HAN}\\u3000-\\u303f\\uff00-\\uffef]|[ 0-9A-Za-z→·/]+(?=[${HAN}]))*`, 'g');
 export const HAS_HAN = new RegExp(`[${HAN}]`);
 
 /** 遍历文字节点。fn(text, inZh) 返回替换后的文字 */
@@ -26,7 +26,7 @@ function mapText(html, fn) {
   });
 }
 
-export const markZh = (html) => mapText(html, (text, inZh) => (inZh || !HAS_HAN.test(text) ? text : text.replace(RUN, (m) => `<span lang="zh-CN">${m}</span>`)));
+export const markZh = (html) => mapText(html, (text, inZh) => (inZh || !HAS_HAN.test(text) ? text : text.replace(ZH_RUN, (m) => `<span lang="zh-CN">${m}</span>`)));
 
 /** 没标语言的中文片段，给构建检查用 */
 export function unmarkedZh(html) {

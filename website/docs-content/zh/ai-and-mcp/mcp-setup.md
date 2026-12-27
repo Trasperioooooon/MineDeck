@@ -35,7 +35,7 @@ draft: false
    - **「复制配置」**：Claude Desktop 与其他工具。弹窗中写明粘贴位置；Claude Desktop 粘贴到 `claude_desktop_config.json`（在 Claude 的「设置 → 开发者 → 编辑配置」中打开），保存后完全退出再重新打开。
 3. 在外部工具中查询当前服务器列表。接通后，列表中该工具旁显示 **「最近调用」** 时间；外部工具提出的操作列在同一页的 **「待确认」** 与 **「最近操作」** 中。
 
-### 配置结构示意
+### 配置结构示意 {#sample-config-structure}
 
 ```json
 {

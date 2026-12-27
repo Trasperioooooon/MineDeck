@@ -59,7 +59,7 @@ draft: false
 > 要拍什么：全局「设置 → 关于与其他」页面的「通知与集成」一栏，展示「Webhook 事件推送（选填）」输入框与保存按钮
 > 建议尺寸：1120×480
 
-### 推送 JSON 示例
+### 推送 JSON 示例 {#sample-json-payload}
 
 ```json
 {
@@ -69,7 +69,7 @@ draft: false
 }
 ```
 
-### 支持推送的 9 类事件
+### 支持推送的 9 类事件 {#supported-event-types-9-total}
 
 | 事件 `type` | 触发时机 |
 | --- | --- |

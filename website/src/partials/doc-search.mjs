@@ -1,4 +1,5 @@
 // 文档搜索框组件（ARIA combobox + 无 JS 降级提示 + --preview file:// 兼容属性）。
+import { ZH_RUN } from '../../lib/lang-mark.mjs';
 import { esc } from './util.mjs';
 import { icon } from './svg.mjs';
 
@@ -10,7 +11,7 @@ export function docSearch(ctx, { variant = 'hero', initialQuery = '', idPrefix =
   const inputId = `${idPrefix}-in`;
   const cls = variant === 'hero' ? 'doc-search card is-hero' : 'doc-search is-compact';
   return `<div class="${cls}" data-doc-search
-  data-lang="${esc(lang)}"
+  data-lang="${esc(lang)}"${lang === 'en' ? ` data-zh-run="${esc(ZH_RUN.source)}"` : ''}
   data-docs-root="${esc(docsBase)}"
   data-preview="${preview ? '1' : ''}"
   data-index-json="${esc(root + `data/docs-index.${lang}.json`)}"
