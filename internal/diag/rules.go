@@ -428,7 +428,7 @@ func (c *ruleCtx) clientOnlyFinding(cls string, idx []int, mods, files []string)
 	f.Summary = fmt.Sprintf("%s 只能装在客户端（小地图、界面美化、光影一类），服务端加载它时用到了客户端才有的类 %s", who, strings.ReplaceAll(cls, "/", "."))
 	f.Fixes = []string{"把这个模组从服务端禁用（mods 文件夹里改名成 .jar.disabled），客户端照常装着就行"}
 	if len(f.Files) == 0 {
-		f.Fixes = append(f.Fixes, "认不出是哪个 jar：看报错下面的堆栈，第一个不是 net.minecraft、net.neoforged、net.minecraftforge 开头的类属于哪个模组")
+		f.Fixes = append(f.Fixes, "认不出是哪个 jar：看报错下面的堆栈，第一个不是 net.minecraft、net.neoforged、net.minecraftforge、net.fabricmc 开头的类属于哪个模组")
 	}
 	return f
 }

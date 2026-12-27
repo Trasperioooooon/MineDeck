@@ -132,24 +132,40 @@ func Analyze(in Input) Report {
 	return rep
 }
 
-// Fabric 会把内嵌的可选模组一起列入版本冲突。只有非独立模组提出服务器版本要求时，
-// 优先显示明确的 Java 版本错误。仅凭日志无法确认依赖是否可选，保留全部结论和证据。
+// Fabric 会把内嵌的可选模组一起列入版本冲突。无法定位独立模组的服务器版本提示
+// 排到 Java 结论之后，保留其他诊断的原有顺序和全部证据。
 func prioritizeFabricJava(fs []Finding, mods []modinfo.Mod) {
-	if len(fs) < 2 || fs[0].Title != hostMismatchTitle {
+	for i, f := range fs {
+		if f.Rule != "java-version" {
+			continue
+		}
+		var later []Finding
+		ordered := fs[:0]
+		for _, candidate := range fs[:i] {
+			if candidate.Title == hostMismatchTitle && !directFabricMod(candidate.Mods, mods) {
+				later = append(later, candidate)
+			} else {
+				ordered = append(ordered, candidate)
+			}
+		}
+		ordered = append(ordered, f)
+		copy(fs[len(ordered):], later)
 		return
 	}
+}
+
+func directFabricMod(ids []string, mods []modinfo.Mod) bool {
 	for _, m := range mods {
-		if !m.Disabled && contains(fs[0].Mods, m.ID) {
-			return
+		if m.Disabled {
+			continue
+		}
+		for _, id := range ids {
+			if m.ID == id || contains(m.ExtraAlso, id) || contains(m.Also, id) {
+				return true
+			}
 		}
 	}
-	for i, f := range fs {
-		if f.Rule == "java-version" {
-			copy(fs[1:i+1], fs[:i])
-			fs[0] = f
-			return
-		}
-	}
+	return false
 }
 
 // sayRe /say 的广播「[Server] …」「[Steve] …」和 /me 的「* Steve …」。
@@ -243,7 +259,10 @@ func (c *ruleCtx) modByMixin(cfg string) (id, file string) {
 // modFile 按模组 ID 找 jar。
 func (c *ruleCtx) modFile(id string) string {
 	for _, m := range c.in.Mods {
-		if m.ID == id || contains(m.Also, id) {
+		if c.in.Core == "fabric" && m.Disabled {
+			continue
+		}
+		if m.ID == id || contains(m.Also, id) || c.in.Core == "fabric" && contains(m.ExtraAlso, id) {
 			return m.File
 		}
 	}

@@ -3,24 +3,30 @@ package diag
 import (
 	"regexp"
 	"strings"
+
+	"minedeck/internal/sidecheck"
 )
 
 var (
-	fabricEntryRe   = regexp.MustCompile(`^(?:Caused by: )?(?:java\.lang\.RuntimeException: )?Could not execute entrypoint stage '[^']+' due to errors, provided by '([a-z0-9_-]+)'`)
-	fabricNoClassRe = regexp.MustCompile(`^(?:Caused by: )?java\.lang\.NoClassDefFoundError: (net[./]minecraft[./][\w$./]+)\s*$`)
+	fabricEntryRe   = regexp.MustCompile(`^(?:Caused by: |Suppressed: |Exception in thread "[^"]+" )?(?:java\.lang\.RuntimeException: )?Could not execute entrypoint stage '[^']+' due to errors, provided by '([a-z0-9_-]+)'`)
+	fabricNoClassRe = regexp.MustCompile(`^(?:Caused by: )?java\.lang\.NoClassDefFoundError: ([\w$./]+)\s*$`)
 )
 
 // Fabric 的 class_NNN 也可能是两端共用的类。只认已核对的客户端类及其内部类。
 // 对照 Yarn 1.21.1+build.3 的 net/minecraft/client 映射。
 func fabricClientClass(cls string) bool {
-	if strings.HasPrefix(cls, "net/minecraft/client/") {
+	if sidecheck.IsHardClientPackage(cls) {
 		return true
 	}
 	base, _, _ := strings.Cut(cls, "$")
-	switch strings.TrimPrefix(base, "net/minecraft/class_") {
-	case "304", "309", "310", "312", "315", "1041": // 按键、客户端、鼠标、设置、窗口
+	id, ok := strings.CutPrefix(base, "net/minecraft/class_")
+	if !ok {
+		return false
+	}
+	switch id {
+	case "304", "309", "310", "312", "315", "1041", "3675": // 按键、客户端、鼠标、设置、窗口
 		return true
-	case "327", "329", "332", "340", "368", "437", "465", "4185", "5684", "7919": // 字体与界面
+	case "327", "329", "332", "339", "340", "368", "437", "465", "1074", "4185", "5684", "7919": // 字体与界面
 		return true
 	case "634", "635", "636", "637", "638", "742", "746": // 连接、客户端世界与玩家
 		return true
@@ -32,32 +38,60 @@ func fabricClientClass(cls string) bool {
 	return false
 }
 
-// 入口异常可能先于进程退出很久。只关联同一条异常链，不跨越其他日志或被抑制的异常。
+// Java 先输出 Suppressed，再输出外层 Caused by。按缩进分别记录入口，
+// 没有提供者的内层异常不能借用外层模组的名字。
 func (c *ruleCtx) fabricClientEntry() *Finding {
 	if c.in.Core != "fabric" {
 		return nil
 	}
-	entry, mod := -1, ""
+	type entry struct {
+		mod, class   string
+		start, cause int
+	}
+	var entries []entry
+	active := map[int]int{} // 当前异常链在各缩进层级对应的入口下标
 	for i, l := range c.ls {
-		s := strings.TrimSpace(l.text)
-		switch {
-		case l.skip || l.level != "":
-			entry = -1
-		case strings.Contains(s, "Could not execute entrypoint"):
-			entry = -1
-			if m := fabricEntryRe.FindStringSubmatch(s); m != nil {
-				entry, mod = i, m[1]
-			}
-		case entry < 0 || strings.HasPrefix(s, "at ") || strings.HasPrefix(s, "... "):
+		s := strings.TrimLeft(l.text, " \t")
+		depth := len(l.text) - len(s)
+		if l.skip || l.level != "" {
+			clear(active)
 			continue
-		case strings.Contains(s, "NoClassDefFoundError:"):
-			if m := fabricNoClassRe.FindStringSubmatch(s); m != nil && fabricClientClass(slashed(m[1])) {
-				return c.clientOnlyFinding(m[1], []int{entry, i}, []string{mod}, nil)
+		}
+		if strings.HasPrefix(s, "at ") || strings.HasPrefix(s, "... ") {
+			continue
+		}
+		suppressed := strings.HasPrefix(s, "Suppressed: ")
+		if !suppressed && !strings.HasPrefix(s, "Caused by: ") && !strings.HasPrefix(s, "java.lang.NoClassDefFoundError: ") {
+			clear(active)
+		}
+		for d := range active {
+			if d > depth || d == depth && suppressed {
+				delete(active, d)
 			}
-			entry = -1
-		case !strings.HasPrefix(s, "Caused by: "):
-			entry = -1
+		}
+		if m := fabricEntryRe.FindStringSubmatch(s); m != nil {
+			active[depth] = len(entries)
+			entries = append(entries, entry{mod: m[1], start: i})
+			continue
+		}
+		if j, ok := active[depth]; ok && !suppressed {
+			if m := fabricNoClassRe.FindStringSubmatch(s); m != nil && fabricClientClass(slashed(m[1])) {
+				entries[j].class, entries[j].cause = slashed(m[1]), i
+				delete(active, depth)
+			}
 		}
 	}
-	return nil
+	var idx []int
+	var classes, mods []string
+	for _, e := range entries {
+		if e.class != "" {
+			idx = append(idx, e.start, e.cause)
+			classes = append(classes, e.class)
+			mods = append(mods, e.mod)
+		}
+	}
+	if len(idx) == 0 {
+		return nil
+	}
+	return c.clientOnlyFinding(strings.Join(uniq(classes), "、"), idx, mods, nil)
 }

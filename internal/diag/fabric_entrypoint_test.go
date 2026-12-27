@@ -26,7 +26,12 @@ func TestFabricEntrypointClient(t *testing.T) {
 		{"无原因", "fabric", []string{entry}, false},
 		{"聊天", "fabric", []string{"[12:00:00] [Server thread/INFO]: <Steve> " + entry, cause + "class_310"}, false},
 		{"另一异常", "fabric", []string{entry, frame, "java.lang.RuntimeException: other", cause + "class_310"}, false},
-		{"被抑制的异常", "fabric", []string{entry, "\tSuppressed: java.lang.IllegalStateException", cause + "class_310"}, false},
+		{"被抑制的异常", "fabric", []string{entry, "\tSuppressed: java.lang.IllegalStateException", "\t" + cause + "class_310"}, false},
+		{"外层原因", "fabric", []string{entry, "\tSuppressed: java.lang.IllegalStateException", "\t" + cause + "class_2378", cause + "class_310"}, true},
+		{"内层包装", "fabric", []string{entry, "Caused by: java.lang.RuntimeException: java.lang.NoClassDefFoundError: net/minecraft/class_310", frame, cause + "class_310"}, true},
+		{"直接抛出", "fabric", []string{`Exception in thread "main" ` + entry, cause + "class_339"}, true},
+		{"Fabric API", "fabric", []string{entry, "Caused by: java.lang.NoClassDefFoundError: net/fabricmc/fabric/api/client/event/lifecycle/v1/ClientTickEvents"}, true},
+		{"无关模组类", "fabric", []string{entry, "Caused by: java.lang.NoClassDefFoundError: example/client/Helper"}, false},
 		{"新日志", "fabric", []string{entry, "[12:00:00] [main/ERROR]: other", cause + "class_310"}, false},
 		{"其他核心", "forge", []string{entry, frame, cause + "class_310"}, false},
 	} {
@@ -40,5 +45,36 @@ func TestFabricEntrypointClient(t *testing.T) {
 				t.Fatalf("应根据入口和缺少的类定位模组：%+v", rep)
 			}
 		})
+	}
+}
+
+func TestFabricSuppressedEntries(t *testing.T) {
+	const first = "java.lang.RuntimeException: Could not execute entrypoint stage 'main' due to errors, provided by 'overlay' at 'example.Overlay'!"
+	const second = "\tSuppressed: java.lang.RuntimeException: Could not execute entrypoint stage 'main' due to errors, provided by 'other' at 'example.Other'!"
+	const cause = "Caused by: java.lang.NoClassDefFoundError: net/minecraft/"
+	for _, tc := range []struct {
+		inner, outer string
+		want         []string
+	}{
+		{"310", "437", []string{"overlay", "other"}},
+		{"2378", "437", []string{"overlay"}},
+		{"310", "2378", []string{"other"}},
+	} {
+		rep := Analyze(Input{Core: "fabric", Lines: []string{first, second, "\t" + cause + "class_" + tc.inner, "\t\tat example.Other.run(Other.java:10)", cause + "class_" + tc.outer}})
+		f := find(rep, "client-only")
+		if f == nil || !slices.Equal(f.Mods, tc.want) {
+			t.Fatalf("内外层异常归属错误：%+v", rep)
+		}
+	}
+}
+
+func TestFabricDualLoaderEntry(t *testing.T) {
+	rep := Analyze(Input{Core: "fabric", Lines: []string{
+		"java.lang.RuntimeException: Could not execute entrypoint stage 'main' due to errors, provided by 'hud'!",
+		"\tSuppressed: java.lang.NoClassDefFoundError: net/minecraft/class_310",
+		"Caused by: java.lang.NoClassDefFoundError: net/minecraft/class_437",
+	}, Mods: []modinfo.Mod{{ID: "hud", File: "old.jar.disabled", Disabled: true}, {ID: "forge_hud", ExtraAlso: []string{"hud"}, File: "dual.jar"}}})
+	if f := find(rep, "client-only"); f == nil || !slices.Equal(f.Files, []string{"dual.jar"}) || strings.Contains(f.Summary, "class_310") {
+		t.Fatalf("应定位启用的多加载器文件并排除无归属的旁支：%+v", rep)
 	}
 }

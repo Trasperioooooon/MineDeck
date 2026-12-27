@@ -11,7 +11,8 @@ func TestFabricNestedRequirementOrder(t *testing.T) {
 	const host = " - Mod 'Sub' (sub) 1.0 requires version 1.21.6 or later of minecraft, but only the wrong version is present: 1.21.1!"
 	const java = " - Mod 'Main' (main) 1.0 requires version 21 or later of java, but only the wrong version is present: 17!"
 	const dep = " - Mod 'Sub' (sub) 1.0 requires version 1.2 of api, which is missing!"
-	main := modinfo.Mod{ID: "main", File: "main.jar", Also: []string{"sub"}}
+	const conflict = " - Mod 'Main' (main) 1.0 is incompatible with version 1.21.1 of minecraft, but a matching version is present: 1.21.1!"
+	main := modinfo.Mod{ID: "main", File: "main.jar"}
 	sub := modinfo.Mod{ID: "sub", File: "sub.jar"}
 	for _, tc := range []struct {
 		name  string
@@ -20,6 +21,9 @@ func TestFabricNestedRequirementOrder(t *testing.T) {
 		want  []string
 	}{
 		{"内嵌子模组", []string{host, java}, []modinfo.Mod{main}, []string{"java-version", "missing-deps"}},
+		{"已禁用的独立副本", []string{host, java}, []modinfo.Mod{main, {ID: "sub", Disabled: true}}, []string{"java-version", "missing-deps"}},
+		{"双加载器的 Fabric ID", []string{host, java}, []modinfo.Mod{{ID: "forge_id", ExtraAlso: []string{"sub"}}}, []string{"missing-deps", "java-version"}},
+		{"独立模组冲突保留优先级", []string{host, conflict, java}, []modinfo.Mod{main}, []string{"incompatible-mods", "java-version", "missing-deps"}},
 		{"仅日志", []string{host, java}, nil, []string{"java-version", "missing-deps"}},
 		{"保留独立模组顺序", []string{host, java}, []modinfo.Mod{sub, main}, []string{"missing-deps", "java-version"}},
 		{"不隐藏子模组", []string{host}, []modinfo.Mod{main}, []string{"missing-deps"}},
