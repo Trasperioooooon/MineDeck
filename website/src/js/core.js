@@ -8,6 +8,33 @@
 
   // 语言：点切换时记住；之后打开另一种语言的页面时，按记住的语言跳一次（每个标签页一次）
   var KEY = 'md-lang', pageLang = doc.getAttribute('data-lang');
+  // 404 共用一个文件。先选整页语言，再给实际显示的菜单、主题按钮等绑定事件。
+  var nfEn = document.querySelector('template[data-nf-en]');
+  if (nfEn) {
+    var pref;
+    try { pref = localStorage.getItem(KEY); } catch (e) {}
+    if (pref !== 'en' && pref !== 'zh') pref = /^zh/i.test(navigator.language || 'zh') ? 'zh' : 'en';
+    pageLang = /^\/en(?:\/|$)/.test(location.pathname) ? 'en' : pref;
+    $$('[data-nf]').forEach(function (s) { s.hidden = s.getAttribute('data-nf') !== pageLang; });
+    if (pageLang === 'en') {
+      doc.lang = 'en';
+      doc.dataset.lang = 'en';
+      document.title = nfEn.dataset.title;
+      document.querySelector('meta[name=description]').content = nfEn.dataset.desc;
+      document.querySelector('meta[property="og:title"]').content = document.title;
+      document.querySelector('meta[property="og:description"]').content = nfEn.dataset.desc;
+      document.querySelector('meta[property="og:locale"]').content = 'en_US';
+      document.querySelector('.skip').textContent = nfEn.dataset.skip;
+      document.querySelector('.nf-art').setAttribute('aria-label', nfEn.dataset.art);
+      var nfLive = document.getElementById('md-live');
+      nfLive.dataset.ok = nfEn.dataset.ok;
+      nfLive.dataset.fail = nfEn.dataset.fail;
+      ['.site-header', 'footer'].forEach(function (sel) {
+        document.querySelector(sel).replaceWith(nfEn.content.querySelector(sel));
+      });
+    }
+    nfEn.remove();
+  }
   var alt = document.querySelector('link[rel=alternate][data-local]');
   try {
     var saved = localStorage.getItem(KEY);
@@ -99,14 +126,6 @@
     }
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
-  }
-
-  // 404 中英文共用一份：/en/ 下的地址给英文，其余看记住的语言，再看浏览器语言
-  var nf = $$('[data-nf]');
-  if (nf.length) {
-    var saved = null; try { saved = localStorage.getItem(KEY); } catch (e) {}
-    var want = location.pathname.indexOf('/en/') === 0 ? 'en' : saved || (/^zh/i.test(navigator.language || 'zh') ? 'zh' : 'en');
-    nf.forEach(function (s) { s.hidden = s.getAttribute('data-nf') !== want; });
   }
 
   // 热力图默认显示最近几周

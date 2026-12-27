@@ -477,6 +477,21 @@ module.exports = {
     await t.until(() => page.evaluate(() => (document.querySelector("#tips")?.textContent || "").includes("最多 200 项")), "悬停能看到");
   },
 
+  "待装清单只剩一个位置：一次加入两项提示位置不足，最后一项仍能加入": async t => {
+    const draft = Array.from({ length: 199 }, (_, i) => ({ projectId: `item${i}` }));
+    await t.state({ modCart: { reset: true, draft } });
+    const add = ids => fetch(t.url("/api/modcart"), {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Token": "mock" },
+      body: JSON.stringify({ projectIds: ids }),
+    }).then(r => r.json());
+    const over = await add(["jei", "create"]);
+    t.eq(over.ok, false, "两项一起加不下");
+    t.ok(over.hint.includes("待装清单剩余位置不足"), "不能误报已满");
+    t.eq(t.mock.state.modcart.draft.length, 199, "不部分加入");
+    t.ok((await add(["jei"])).ok, "最后一个位置仍可用");
+    t.ok((await add(["create"])).hint.includes("待装清单已满"), "真正满了照旧说明");
+  },
+
   "从电脑一次拖进很多个、清单满了：剩下的不再上传，只出一条说明（#45）": async t => {
     const at = new Date().toISOString();
     const draft = Array.from({ length: 199 }, (_, i) => ({ projectId: `full${i}`, slug: `full-${i}`, title: `Full ${i}`, icon: "", kind: "mod", license: "MIT", addedAt: at }));

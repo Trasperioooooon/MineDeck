@@ -591,7 +591,8 @@ function renderBlocksDoc(blocks, h) {
     }
     if (b.type === 'heading') {
       const inner = renderInlineDoc(b.rawText, b.line, h);
-      return `<h${b.level} id="${esc(b.id)}"><span>${inner}</span><a class="h-anchor" href="#${esc(b.id)}" aria-label="${esc(b.text)}">#</a></h${b.level}>`;
+      const alias = b.legacyId ? ` id="${esc(b.legacyId)}"` : '';
+      return `<h${b.level} id="${esc(b.id)}"><span${alias}>${inner}</span><a class="h-anchor" href="#${esc(b.id)}" aria-label="${esc(b.text)}">#</a></h${b.level}>`;
     }
     if (b.type === 'shot') {
       if (!h.showPending) return ''; // 拍摄说明是写给作者看的，正式构建不输出

@@ -59,7 +59,7 @@ Under **「通知与集成」** (Notifications & Integrations) in global **「�
 > Capture: The「通知与集成」section of the global「设置 → 关于与其他」page showing the「Webhook 事件推送（选填）」input and the save button
 > Recommended size: 1120×480
 
-### Sample JSON Payload
+### Sample JSON Payload {#sample-json-payload}
 
 ```json
 {
@@ -69,7 +69,7 @@ Under **「通知与集成」** (Notifications & Integrations) in global **「�
 }
 ```
 
-### Supported Event Types (9 Total)
+### Supported Event Types (9 Total) {#supported-event-types-9-total}
 
 | Event `type` | Trigger |
 | --- | --- |

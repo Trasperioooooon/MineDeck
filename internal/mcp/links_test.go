@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,6 +33,35 @@ func linkService(t *testing.T, ready ...string) (*Service, *[]string) {
 		Open: func(link string) error { opened = append(opened, link); return nil },
 	}
 	return s, &opened
+}
+
+func TestInstallLinkStdioDataDir(t *testing.T) {
+	s, opened := linkService(t, "vscode")
+	base := filepath.Join(t.TempDir(), "我的 数据")
+	s.exe = filepath.Join(t.TempDir(), "MineDeck.app", "Contents", "MacOS", "MineDeck")
+	s.dir = DataDir(base)
+	if err := s.OpenLink("vscode"); err != nil || len(*opened) != 1 {
+		t.Fatalf("打开链接：%v %v", *opened, err)
+	}
+	_, query, _ := strings.Cut((*opened)[0], "?")
+	raw, err := url.PathUnescape(query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry struct {
+		Command string
+		Args    []string
+	}
+	if err := json.Unmarshal([]byte(raw), &entry); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"-mcp"}
+	if runtime.GOOS != "windows" {
+		want = append(want, "-datadir", base)
+	}
+	if entry.Command != s.exe || !slices.Equal(entry.Args, want) {
+		t.Errorf("安装链接未使用当前数据目录：%+v", entry)
+	}
 }
 
 // 每家的链接都按对方的规则解得回来：命令是 MineDeck.exe 的完整路径（带空格和中文），参数是 -mcp，里面没有令牌。
@@ -68,6 +100,7 @@ func TestInstallLinks(t *testing.T) {
 			"minedeck": map[string]any{"type": "stdio", "command": linkExe, "args": []any{"-mcp"}}}}},
 	} {
 		s, opened := linkService(t, linkSchemes[c.id])
+		s.dir = DataDir(filepath.Dir(s.exe))
 		if err := s.OpenLink(c.id); err != nil || len(*opened) != 1 {
 			t.Fatalf("%s：%v %v", c.id, err, *opened)
 		}
@@ -121,7 +154,7 @@ func TestLinkOnlyWhenInstalled(t *testing.T) {
 	if err := s.OpenLink("vscode"); ops.CodeOf(err) != 400 {
 		t.Errorf("接口关着时不该打开：%v", err)
 	}
-	s.enabled, s.links = true, Links{} // 不是 Windows：一律复制
+	s.enabled, s.links = true, Links{} // 没有宿主支持时一律复制
 	if cfg, err = s.config("linux"); err != nil {
 		t.Fatal(err)
 	}

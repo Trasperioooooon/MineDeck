@@ -2,8 +2,122 @@
 "use strict";
 
 const instUrl = (name, tail = "") => `#/inst/${encodeURIComponent(name)}${tail ? "/" + tail : ""}`;
+const { openNarrow } = require("./narrow");
+
+async function checkConsoleReplay(t, mode) {
+  const name = "生存服 · 朋友", url = instUrl(name, "console");
+  const first = ["旧记录", "同一行", "同一行"];
+  await t.state({ stage4: { active: true, consoleLines: { [name]: first } } });
+  const page = mode === "窄屏" ? await openNarrow(t, url)
+    : await t.open(url, { host: mode === "窗口", theme: mode === "窗口" ? "light" : "dark" });
+  const rows = page.locator(".in-out .in-ln");
+  await t.until(async () => await rows.count() === first.length, "收到第一份历史");
+  await page.fill(".in-cs input", "旧记录");
+  await page.fill(".in-cin input", "say 草稿");
+  const replay = ["同一行", "同一行", "断线期间新增"];
+  await t.state({
+    holdReq: { method: "GET", path: `/api/instances/${name}/console` },
+    stage4: { consoleDisconnect: name, consoleLines: { [name]: replay } },
+  });
+  await t.until(() => t.mock.state.heldReqs?.length === 1, "浏览器已发起重连");
+  t.eq(await rows.allTextContents(), first, "断开期间仍可查看已有日志");
+  await t.state({ releaseHold: true });
+  await t.until(async () => (await rows.allTextContents()).includes("断线期间新增"), "收到重连后的历史");
+  t.eq(await rows.allTextContents(), replay, "整份历史只有一份，原本相同的两行都要保留");
+  t.eq(await page.inputValue(".in-cin input"), "say 草稿", "未发送的命令保留");
+  t.eq(await page.inputValue(".in-cs input"), "旧记录", "过滤条件保留");
+  t.ok(await page.isVisible(".in-nomatch"), "已移出历史的匹配行不再计数");
+  await t.state({ stage4: { consolePush: { [name]: "旧记录再次出现" } } });
+  await page.waitForSelector(".in-out .in-ln:not([hidden])");
+  t.eq(await rows.allTextContents(), [...replay, "旧记录再次出现"], "重连后继续接收新行");
+  await t.state({ stage4: { consoleDisconnect: name, consoleLines: { [name]: [] } } });
+  await t.until(async () => await rows.count() === 0, "再次重连，空历史清除全部旧行");
+  t.ok(await page.isVisible(".in-nomatch"), "空历史仍按当前条件显示无匹配");
+  t.eq(await page.locator(".in-out .in-ofill").count(), 1, "终端占位仍在");
+}
 
 module.exports = {
+  "控制台重连只保留一份历史（窗口）": t => checkConsoleReplay(t, "窗口"),
+  "控制台重连只保留一份历史（浏览器）": t => checkConsoleReplay(t, "浏览器"),
+  "控制台重连只保留一份历史（窄屏）": t => checkConsoleReplay(t, "窄屏"),
+
+  "控制台重连：暂停自动滚动时保留阅读位置，仍能手动滚回底部": async t => {
+    const name = "生存服 · 朋友";
+    await t.state({ stage4: { active: true, consoleFill: { [name]: 100 } } });
+    const page = await t.open(instUrl(name, "console"));
+    const log = page.locator(".in-out");
+    const auto = () => page.getAttribute(".in-ctb .k-sw", "aria-checked");
+    await t.until(async () => await log.locator(".in-ln").count() === 100, "初始回放完成");
+    await log.evaluate(el => { el.scrollTop = 120; });
+    await t.until(async () => await auto() === "false", "上翻后暂停");
+    await t.state({ stage4: { consoleFill: { [name]: 104 }, consoleDisconnect: name } });
+    await t.until(async () => (await log.textContent()).includes("line-104"), "收到新一轮历史");
+    await log.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    t.eq([await auto(), await log.evaluate(el => el.scrollTop)], ["false", 120], "重连没有跳回底部");
+    await log.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await t.until(async () => await auto() === "true", "滚到底部恢复自动滚动");
+  },
+
+  "控制台重连：同步断线期间进退服的玩家，不把历史当作在线名单": async t => {
+    const name = "生存服 · 朋友";
+    const players = online => ({ [name]: { online, whitelist: [], ops: [], banned: [] } });
+    await t.state({ stage4: { active: true, consoleLines: { [name]: ["启动完成"] }, players: players(["Steve"]) } });
+    const page = await t.open(instUrl(name, "console"));
+    await page.waitForSelector(".in-out .in-ln");
+    await page.fill(".in-cin input", "op ");
+    const suggestions = page.locator(".in-sg .in-si");
+    await t.until(async () => (await suggestions.allTextContents()).includes("Steve"), "重连前有 Steve");
+    await t.state({ stage4: {
+      consoleDisconnect: name, players: players(["Bob"]),
+      consoleLines: { [name]: ["[09:00:00 INFO]: OldGhost joined the game", "[09:01:00 INFO]: Steve left the game", "[09:02:00 INFO]: Bob joined the game"] },
+    } });
+    await t.until(async () => (await page.textContent(".in-out")).includes("Bob joined"), "已重连");
+    await t.until(async () => (await suggestions.allTextContents()).join() === "Bob", "输入不变也刷新为当前的在线名单");
+  },
+
+  "控制台重连：在线名单晚到不覆盖新日志和下一次重连": async t => {
+    const name = "生存服 · 朋友";
+    const state = (line, online) => ({ stage4: {
+      active: true, consoleLines: { [name]: [line] }, players: { [name]: { online } }, consoleDisconnect: name,
+    } });
+    await t.state(state("首次", ["Steve"]));
+    const page = await t.open(instUrl(name, "console"), { setup: ctx => ctx.clock.install() });
+    await page.waitForSelector(".in-out .in-ln");
+    await page.fill(".in-cin input", "op ");
+    const names = () => page.locator(".in-sg .in-si").allTextContents().then(a => a.sort().join());
+    await t.until(async () => await names() === "Steve", "初次收到名单");
+    for (const repeat of [false, true]) {
+      let release, ready = false;
+      const hold = new Promise(r => { release = r; });
+      await page.route("**/api/instances/*/players", async route => {
+        const response = await route.fetch();
+        ready = true;
+        await hold;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      try {
+        const label = repeat ? "再次断开" : "第二次";
+        await t.state(state(label, ["Alex", "Steve"]));
+        await t.until(async () => ready && (await page.textContent(".in-out")).includes(label), "新历史已到，名单在路上");
+        if (repeat) {
+          await t.state(state("最后一次", ["Eve"]));
+          await t.until(async () => await names() === "Eve", "下一次重连已经收到新的名单");
+        } else {
+          await page.clock.runFor(300);
+          await t.state({ stage4: { consolePush: { [name]: ["[09:03:00 INFO]: Steve left the game", "[09:03:01 INFO]: Bob joined the game"] } } });
+          await t.until(async () => await names() === "Bob", "先处理实时进退服");
+        }
+        const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/players"));
+        release();
+        await (await response).finished();
+        await page.clock.runFor(100);
+        t.eq(await names(), repeat ? "Eve" : "Alex,Bob", "晚回的名单不能覆盖新记录");
+      } finally {
+        release();
+      }
+    }
+  },
+
   "旧地址别名与无权限标签回退": async t => {
     const page = await t.open(instUrl("生存服 · 朋友"));
     await page.waitForSelector(".in-head");
@@ -817,6 +931,33 @@ module.exports = {
     t.eq(dlg.ps[0], ["in-rc-p", "将重新下载 Forge 1.20.1-47.3.0，重新运行官方安装器，替换核心文件与依赖库。"], "确认框正文同菜单那一项");
     await page.click('#dialogs [data-key="ok"]');
     await t.until(() => page.evaluate(() => location.hash === "#/task/task-core-1"), "确认以后去任务页");
+  },
+
+  "重新安装核心：先处理 Java 草稿，按保存或放弃后的设置确认，取消不发请求": async t => {
+    const name = "群组代理";
+    for (const choice of ["cancel", "discard", "save"]) {
+      await t.state({ inst: { name, javaMajor: 11, javaPath: "" } });
+      const page = await t.open(instUrl(name, "settings/jvm"));
+      await page.click(".st-java");
+      await page.click('.st-jit[data-jkey="portable:21"]');
+      await rcOpenMore(page);
+      await page.click(RC_ITEM);
+      await page.waitForSelector("#dialogs .k-dlg-title");
+      t.eq(await page.textContent("#dialogs .k-dlg-title"), "有未保存的修改", "确认前先决定要使用的 Java");
+      await page.click(`#dialogs [data-key="${choice}"]`);
+      if (choice === "cancel") {
+        await page.waitForSelector("#dialogs .k-dlg", { state: "detached" });
+        t.ok(await page.isVisible(".k-sbar-save"), "取消时草稿还在");
+      } else {
+        await page.waitForSelector("#dialogs .in-rc-p");
+        const text = await page.textContent("#dialogs .k-dlg-body:has(.in-rc-p)");
+        t.eq(text.includes("当前的 Java 11 低于该版本的要求，将一并更换为 Java 21"), choice === "discard", "只有放弃修改后才需要更换 Java");
+        t.eq(text.includes("插件、配置和启动设置不变"), choice === "save", "保存以后不再提示更换 Java");
+        await page.click('#dialogs .k-dlg:has(.in-rc-p) [data-key="cancel"]');
+      }
+      t.eq(t.mock.state.lastJava?.major, choice === "save" ? 21 : undefined, "只按选择保存");
+      t.ok(!t.mock.state.stage4?.coreRe?.last, "未确认重装前不发请求");
+    }
   },
 
   "重新安装核心：设置子页有没保存的修改时，确认以后先问「有未保存的修改」，存好或丢掉才发请求（取消不发、留在设置页）": async t => {

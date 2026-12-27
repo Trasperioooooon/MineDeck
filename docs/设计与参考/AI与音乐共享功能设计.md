@@ -33,6 +33,8 @@ MineDeck 现在能开服、管服，但遇到报错、要改配置时，用户�
 
 ### 2.1 AI 服务商
 
+下表记录调研时的模型和接口资料。现行程序的预设见第 4.2 节，价格样本见第 2.10 节。
+
 | 服务商 | 协议 | 接口地址 | 要点 | 核实情况 |
 |---|---|---|---|---|
 | DeepSeek | OpenAI 兼容 | `https://api.deepseek.com`（也可写 `/v1`，和模型版本无关） | 文档写明 `deepseek-chat` / `deepseek-reasoner` 于 2026-07-24 下线，换成 `deepseek-v4-flash`、`deepseek-v4-pro` | 摘要：[官方文档](https://api-docs.deepseek.com/zh) |
@@ -41,7 +43,7 @@ MineDeck 现在能开服、管服，但遇到报错、要改配置时，用户�
 | 智谱 | OpenAI 兼容 | `https://open.bigmodel.cn/api/paas/v4/` | 官方说兼容，但"部分场景仍有差异"；模型已到 glm-5.x | 摘要：[官方文档](https://docs.bigmodel.cn/cn/guide/develop/openai/introduction) |
 | OpenAI | 本身就是这个协议 | `https://api.openai.com/v1` | 带 `include_usage` 时多发一块：`choices` 为空、带 `usage` | 摘要：[OpenAI 社区公告](https://community.openai.com/t/usage-stats-now-available-when-using-streaming-with-the-chat-completions-api-or-completions-api/738156) |
 | 本机 Ollama | OpenAI 兼容 | `http://localhost:11434/v1/`，Key 必填但会被忽略 | 支持 tools、`stream_options.include_usage`、`/v1/models` | 核实：[Ollama 仓库文档](https://github.com/ollama/ollama/blob/main/docs/api/openai-compatibility.mdx) |
-| Claude | Anthropic 原生 | `https://api.anthropic.com/v1/messages`，请求头 `x-api-key`、`anthropic-version: 2026-10-21` | 当前模型 `claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-5-5`；新版本起发送 `temperature`/`top_p`/`top_k` 会返回 400 | 核实：Anthropic 官方参考资料（2026-10-06 版）、[版本说明](https://platform.claude.com/docs/en/api/versioning) |
+| Claude | Anthropic 原生 | `https://api.anthropic.com/v1/messages`，请求头 `x-api-key`、`anthropic-version: 2026-10-21` | 调研时的模型 `claude-opus-5-5`、`claude-sonnet-5-5`、`claude-haiku-5-5`；新版本起发送 `temperature`/`top_p`/`top_k` 会返回 400 | 核实：Anthropic 官方参考资料（2026-10-06 版）、[版本说明](https://platform.claude.com/docs/en/api/versioning) |
 
 另外几条：
 
@@ -292,17 +294,20 @@ AI 发起写操作时的确认流程：
 
 ### 4.2 预设
 
+下表按 [内置预设](../../internal/ai/presets.go) 列出 MineDeck 的默认值。实际可选模型取决于服务商、接入点和账户。
+
 预设只是方便填写的模板（已定）：选一个预设，就把协议、地址和建议模型填好，用户都可以改。第一次打开时不预选任何一家，界面上也不推荐哪一家。
 
 | 预设 | 协议 | 默认地址 | 建议模型（可改） | 备注 |
 |---|---|---|---|---|
-| DeepSeek | OpenAI | `https://api.deepseek.com` | `deepseek-v4-flash` | 旧名已下线（摘要）；思考模式下工具循环可能要把 `reasoning_content` 原样传回（摘要，需实测） |
+| DeepSeek | OpenAI | `https://api.deepseek.com` | `deepseek-flash` | 另列 `deepseek-v4-pro`，预设开启思考内容回传 |
 | 通义千问 | OpenAI | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | 可切到新加坡地址；Key 分地域 |
 | Kimi | OpenAI | `https://api.moonshot.cn/v1` | 从模型列表里选 | 可切到 `api.moonshot.ai`；Key 分平台 |
 | 智谱 | OpenAI | `https://open.bigmodel.cn/api/paas/v4/` | 从模型列表里选 | 地址末尾的斜杠原样保留 |
+| 小米 MiMo | OpenAI | `https://api.xiaomimimo.com/v1` | `mimo-v2.6-pro` | 另有 Claude 协议及 Token Plan 接入点 |
 | OpenAI | OpenAI | `https://api.openai.com/v1` | 从模型列表里选 | 国内一般要代理（推断） |
-| Ollama（本机） | OpenAI | `http://localhost:11434/v1/` | 本机已下载的模型 | 不用 Key；数据不出本机 |
-| Claude | Anthropic | `https://api.anthropic.com` | `claude-opus-5-5` | 支持地区不含中国大陆（摘要） |
+| Ollama（本机） | OpenAI | `http://localhost:11434/v1/` | 本机已下载的模型 | 无需 Key，Linux 默认严格出站模式下隐藏此预设 |
+| Claude | Anthropic | `https://api.anthropic.com` | `claude-opus-5-6` | 可从服务商的模型列表改选 |
 | 自定义 | 二选一 | 用户填 | 用户填 | 给中转服务和其他 OpenAI 兼容服务用；要提示"中转方能看到全部对话和 Key" |
 
 - 模型列表：OpenAI 兼容的走 `GET {地址}/models`，Claude 走 `GET /v1/models`（核实）。有的服务商不支持，就让用户手填。
@@ -315,7 +320,7 @@ AI 发起写操作时的确认流程：
   - 流式时给工具打开 `eager_input_streaming`，执行前同样按参数说明校验；
   - 处理 `stop_reason` 为 `refusal` 的情况，默认开启服务端回退（beta 功能，请求头 `anthropic-beta: server-side-fallback-2026-07-01`，参数 `fallbacks: "default"`）；
   - 不发送 `temperature` 等采样参数；
-  - `claude-opus-5-5` 的思考深度（effort）默认是 medium，设置里可以调；
+  - 思考深度（`effort`）可在设置中调整。留空时[请求](../../internal/ai/anthropic.go)省略 `output_config.effort`，采用模型默认值。
   - 不用强制工具调用（这个模型不支持），用 `auto`。
 - **自己写 Claude 客户端要守的规矩**（核实：Anthropic 官方参考资料；标了推断的除外）：
   - 历史只追加、不改写。回复里的每个内容块（包括 `thinking` 思考块，和服务端回退留下的块）原样存下、原样带回。同一个会话里，系统提示、工具清单和之前的每条消息都要和当时一字不差，否则思考块失效；2026-08-31 以后注册的账号会直接报 400。用户拿自己的 Key 来用，新注册的账号最先碰到，所以测试要按"强制检查"的情况来做。

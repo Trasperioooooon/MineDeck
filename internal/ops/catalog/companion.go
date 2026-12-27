@@ -90,12 +90,14 @@ type companionZoneArg struct {
 }
 
 type companionSettingsArgs struct {
-	Inst          string              `json:"inst"`
-	Enabled       *bool               `json:"enabled"`
-	MaxCompanions *int                `json:"maxCompanions"`
-	AttackDeny    *[]string           `json:"attackDeny"`
-	DenyDefault   bool                `json:"denyDefault"`
-	Zones         *[]companionZoneArg `json:"zones"`
+	Inst             string              `json:"inst"`
+	Enabled          *bool               `json:"enabled"`
+	MaxCompanions    *int                `json:"maxCompanions"`
+	AttackDeny       *[]string           `json:"attackDeny"`
+	RemoveAttackDeny []string            `json:"removeAttackDeny"`
+	AddAttackDeny    []string            `json:"addAttackDeny"`
+	DenyDefault      bool                `json:"denyDefault"`
+	Zones            *[]companionZoneArg `json:"zones"`
 	// 按条删、按条加禁挖区域（两个窗口同时开着时，没刷新的那一边不把另一边刚加的区域删掉，2026-11-17）
 	RemoveZones []string           `json:"removeZones"`
 	AddZones    []companionZoneArg `json:"addZones"`
@@ -116,7 +118,7 @@ func zonesOf(args []companionZoneArg) ([]companion.Zone, error) {
 // patch 转成 companion.SettingsPatch。
 func (a companionSettingsArgs) patch() (companion.SettingsPatch, error) {
 	p := companion.SettingsPatch{Enabled: a.Enabled, Patch: companion.Patch{MaxCompanions: a.MaxCompanions, AttackDeny: a.AttackDeny, DenyDefault: a.DenyDefault,
-		RemoveZones: a.RemoveZones}}
+		RemoveAttackDeny: a.RemoveAttackDeny, AddAttackDeny: a.AddAttackDeny, RemoveZones: a.RemoveZones}}
 	if a.Zones != nil {
 		zs, err := zonesOf(*a.Zones)
 		if err != nil {
@@ -273,18 +275,21 @@ func (c *cat) companionOps() {
 		Name: "companion.settings.set", Title: "修改 AI 伙伴的设置", Level: ops.Write,
 		Desc: "只改传了的字段。enabled：打开伙伴（伙伴模组在 127.0.0.1 上打开控制端口，MineDeck 写好端口和令牌，服务器开着就去连）或者关掉" +
 			"（伙伴还在游戏里，只是指挥不了）；maxCompanions：同时最多几个伙伴（1–16）；attackDeny：attack 不许打的生物种类（整体替换，空数组表示没有额外限制）；" +
-			"denyDefault：恢复默认的不许打名单；zones：禁挖区域（整体替换，伙伴不拆也不放区域里的方块）；" +
+			"removeAttackDeny、addAttackDeny：按生物 ID 先删后加，给了 attackDeny 时先整体替换，合完最多 64 种。" +
+			"denyDefault：恢复默认的不许打名单，优先于其他名单改动；zones：禁挖区域（整体替换，伙伴不拆也不放区域里的方块）；" +
 			"removeZones：按名字删禁挖区域（不分大小写，没有这个名字的不算错）；addZones：按条加禁挖区域（名字和现有的不分大小写重了就报错，整次不改）。" +
 			"只加、删几个区域时用 removeZones、addZones，不用把整张表发回来（改一个区域 = 删掉旧名字、再加上新的）；" +
 			"几样一起给时先按 zones 整体替换、再删、再加，合完最多 64 个。约 2 秒内生效，不用重启。",
 		Params: withInst(map[string]*ops.Schema{
-			"enabled":       ops.Boolean("打开伙伴"),
-			"maxCompanions": ops.Integer("同时最多几个伙伴").Range(1, 16),
-			"attackDeny":    ops.Array("attack 不许打的生物种类 ID", ops.String("生物 ID，如 minecraft:villager").Len(1, 100)).MaxLen(64),
-			"denyDefault":   ops.Boolean("恢复默认的不许打名单（村民、流浪商人、铁傀儡、雪傀儡、悦灵）"),
-			"zones":         ops.Array("禁挖区域（整体替换）", zone).MaxLen(64),
-			"removeZones":   ops.Array("要删的禁挖区域的名字（不分大小写，没有的不算错）", ops.String("区域名").Len(1, 32)).MaxLen(64),
-			"addZones":      ops.Array("要加的禁挖区域（名字不能和删完以后现有的重，不分大小写）", zone).MaxLen(64),
+			"enabled":          ops.Boolean("打开伙伴"),
+			"maxCompanions":    ops.Integer("同时最多几个伙伴").Range(1, 16),
+			"attackDeny":       ops.Array("attack 不许打的生物种类 ID", ops.String("生物 ID，如 minecraft:villager").Len(1, 100)).MaxLen(companion.MaxAttackDeny),
+			"removeAttackDeny": ops.Array("从禁打名单移除的生物 ID", ops.String("生物 ID").Len(1, 100)).MaxLen(companion.MaxAttackDeny),
+			"addAttackDeny":    ops.Array("加入禁打名单的生物 ID", ops.String("生物 ID").Len(1, 100)).MaxLen(companion.MaxAttackDeny),
+			"denyDefault":      ops.Boolean("恢复默认的不许打名单（村民、流浪商人、铁傀儡、雪傀儡、悦灵）"),
+			"zones":            ops.Array("禁挖区域（整体替换）", zone).MaxLen(64),
+			"removeZones":      ops.Array("要删的禁挖区域的名字（不分大小写，没有的不算错）", ops.String("区域名").Len(1, 32)).MaxLen(64),
+			"addZones":         ops.Array("要加的禁挖区域（名字不能和删完以后现有的重，不分大小写）", zone).MaxLen(64),
 		}),
 		Preview: func(_ context.Context, _ ops.Caller, a ops.Args) (*ops.Plan, error) {
 			p, err := bind[companionSettingsArgs](a)
@@ -316,10 +321,14 @@ func (c *cat) companionOps() {
 			if sp.MaxCompanions != nil && *sp.MaxCompanions != cur.MaxCompanions {
 				plan.Changes = append(plan.Changes, ops.Change{What: "伙伴上限", Before: fmt.Sprint(cur.MaxCompanions), After: fmt.Sprint(*sp.MaxCompanions)})
 			}
-			if sp.DenyDefault || sp.AttackDeny != nil {
-				after := strings.Join(companion.DefaultAttackDeny, "、") + "（默认）"
-				if !sp.DenyDefault {
-					after = orEmpty(strings.Join(*sp.AttackDeny, "、"))
+			if chk.EditsAttackDeny() {
+				deny, err := chk.MergeAttackDeny(cur.AttackDeny)
+				if err != nil {
+					return nil, companionErr(err)
+				}
+				after := orEmpty(strings.Join(deny, "、"))
+				if chk.DenyDefault {
+					after += "（默认）"
 				}
 				plan.Changes = append(plan.Changes, ops.Change{What: "attack 不许打的生物", Before: orEmpty(strings.Join(cur.AttackDeny, "、")), After: after})
 			}

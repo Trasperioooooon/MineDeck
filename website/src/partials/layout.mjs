@@ -55,5 +55,5 @@ export function layout(ctx, { title, desc, main, mainClass = '', fullBleed = fal
 ${main}
 </main>
 <div id="md-live" class="live" role="status" data-ok="${esc(ctx.L.copied)}" data-fail="${esc(ctx.L.copyFail)}"></div>
-` + footer(ctx);
+` + footer(ctx) + '</body></html>\n';
 }

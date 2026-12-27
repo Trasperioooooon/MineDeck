@@ -2187,7 +2187,7 @@ function cpView(state, i) {
   ];
   const needed = mods.some(x => x.state !== "ok" && x.state !== "inrange" || (x.files || []).some(f => !f.keep));
   const live = cpLive(i, c);
-  return {
+  const view = {
     inst: i.name, serverStatus: i.status, online: i.status === "running" ? GC_ONLINE : [],
     install: { supported: true, loader: i.core, mc: i.mc, loaderWarn: c.loaderWarn, java: 17, mods, ready: mods.every(x => x.state === "ok" || x.state === "inrange"), needed,
       download: mods.filter(x => x.kind === "dependency" && x.state !== "ok" && x.state !== "inrange").reduce((n, x) => n + x.size, 0) },
@@ -2201,7 +2201,41 @@ function cpView(state, i) {
     ai: { enabled: !missing, missing, quotaUsed: (a.today.companion || {}).tokens || 0, quotaLimit: a.quota.companion || 0 },
     gameai: { enabled: g.settings.enabled, prefix: g.settings.prefix, allowed: g.settings.allowed }, local: a.local,
   };
+  // 连接状态覆盖只改变返回的视图，设置写入仍经同一套校验与合并。
+  const override = state.stage4?.active && state.stage4.companionLink?.[i.name];
+  if (override) {
+    Object.assign(view.link, override);
+    if (view.link.state !== "live") view.companions = [];
+  }
+  return view;
 }
+
+function cpDenyPatch(settings, b) {
+  const fields = ["attackDeny", "removeAttackDeny", "addAttackDeny"];
+  const ids = {};
+  for (const key of fields) {
+    if (b[key] == null) continue;
+    if (!Array.isArray(b[key]) || b[key].length > 64) return { error: "不许打的生物最多 64 种" };
+    ids[key] = new Set();
+    for (const raw of b[key]) {
+      const id = String(raw).trim();
+      if (typeof raw !== "string" || !raw || raw.length > 100 || (!b.denyDefault && id && !/^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/.test(id))) {
+        return { error: `「${id}」不是生物种类的 ID（如 minecraft:villager）` };
+      }
+      if (id) ids[key].add(id.includes(":") ? id : "minecraft:" + id);
+    }
+  }
+  if (b.denyDefault) return { attackDeny: [...CP_DENY], attackDenyDefault: true };
+  if (!ids.attackDeny && !ids.removeAttackDeny?.size && !ids.addAttackDeny?.size) return {};
+  const merged = new Set(ids.attackDeny || settings.attackDeny);
+  for (const id of ids.removeAttackDeny || []) merged.delete(id);
+  for (const id of ids.addAttackDeny || []) merged.add(id);
+  if (merged.size > 64) return { error: "不许打的生物最多 64 种" };
+  const attackDeny = [...merged];
+  if (!ids.attackDeny && JSON.stringify(attackDeny) === JSON.stringify(settings.attackDeny)) return {};
+  return { attackDeny, attackDenyDefault: false };
+}
+
 async function cpHandler(state, req, res, m, seg) {
   const i = state.instances.find(x => x.name === seg[3]);
   if (!i) return err(res, 404, "服务器不存在");
@@ -2222,10 +2256,8 @@ async function cpHandler(state, req, res, m, seg) {
   if (sub === "settings" && m === "PUT") {
     if (b.enabled === true && c.mods.minedeck_companion.state === "missing") return err(res, 400, "先装伙伴模组，再打开");
     if (b.maxCompanions != null && !(Number.isInteger(b.maxCompanions) && b.maxCompanions >= 1 && b.maxCompanions <= 16)) return err(res, 400, "参数 maxCompanions 应在 1 到 16 之间");
-    if (Array.isArray(b.attackDeny)) {
-      const bad = b.attackDeny.find(x => !/^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/.test(x));
-      if (bad) return err(res, 400, `「${bad}」不是生物种类的 ID（如 minecraft:villager）`);
-    }
+    const deny = cpDenyPatch(c.settings, b);
+    if (deny.error) return err(res, 400, deny.error);
     for (const [list, isAdd] of [[b.zones, false], [b.addZones, true]]) {
       if (!Array.isArray(list)) continue;
       if (list.length > 64) return err(res, 400, "禁挖区域最多 64 个");
@@ -2260,8 +2292,7 @@ async function cpHandler(state, req, res, m, seg) {
     }
     if ("enabled" in b) { c.settings.enabled = !!b.enabled; c.settings.exists = true; cpEvent(c, b.enabled ? "MineDeck 打开了伙伴" : "MineDeck 关掉了伙伴"); }
     if (b.maxCompanions != null) c.settings.maxCompanions = b.maxCompanions;
-    if (b.denyDefault) { c.settings.attackDeny = [...CP_DENY]; c.settings.attackDenyDefault = true; }
-    else if (Array.isArray(b.attackDeny)) { c.settings.attackDeny = [...new Set(b.attackDeny.map(x => (x.includes(":") ? x : "minecraft:" + x)))]; c.settings.attackDenyDefault = false; }
+    Object.assign(c.settings, deny);
     if (zones) c.settings.zones = zones.sort((x, y) => (x.name < y.name ? -1 : 1));
     return ok(res, cpView(state, i));
   }
@@ -2355,7 +2386,8 @@ const PLUGIN_CATALOG = [
 ];
 const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]); // 搜出来的是插件，其余是模组（同后端 resourceSpec：Mohist、Banner 按模组算）
 const MODCART_PAGE = 20, MODCART_MAX_OFFSET = 80, MODCART_MAX_ITEMS = 200; // 同后端 modcart.PageSize / MaxOffset / MaxItems
-// 待装清单满了（同后端 modcart.fullErr：原话 + 一句放得进报错正文的 hint）
+// 同后端 modcart.fullErr：批量添加放不下时，清单可能还有空位。
+const modcartFullHint = n => `${n < MODCART_MAX_ITEMS ? "待装清单剩余位置不足" : "待装清单已满"}（最多 ${MODCART_MAX_ITEMS} 项）。先安装这一批，装完清单会空出来`;
 const modcartFullMsg = n => `待装清单最多放 ${MODCART_MAX_ITEMS} 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 ${n} 项。先安装这一批，装完清单会空出来`;
 const modCartItem = (id, pickedCore = "", pickedMc = "") => {
   const m = [...MOD_CATALOG, ...PLUGIN_CATALOG].find(x => x.projectId === id) || { slug: id, title: id, kind: "mod", license: "" };
@@ -2599,7 +2631,7 @@ async function modcartHandler(state, req, res, p, m, u) {
     const adding = [...new Set(b.projectIds)].filter(id => !mc.addSkip[id] && !cart.some(x => x.projectId === id));
     // 本地文件和 Modrinth 项目合起来算（同后端 AddFor）
     const n = cart.length + modcartLocals(state, key).length;
-    if (n + adding.length > MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), `待装清单已满（最多 ${MODCART_MAX_ITEMS} 项）。先安装这一批，装完清单会空出来`);
+    if (n + adding.length > MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), modcartFullHint(n));
     for (const id of adding) cart.push(modCartItem(id, known ? pickedCore : "", known ? String(b.mc || "").trim() : ""));
     return ok(res, { ...modcartView(state, key, b.core), ...(skipped.length ? { skipped } : {}) });
   }
@@ -2640,7 +2672,7 @@ async function modcartHandler(state, req, res, p, m, u) {
       const clash = locals.find(x => x.fileName.toLowerCase() === low);
       if (clash) return err(res, 409, `清单里已经有一个叫「${clash.fileName}」的文件，内容和这个不一样。想换成这一份，先把清单里那个移除，再添加一次`);
       const n = bucket(inst).length + locals.length;
-      if (n >= MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), `待装清单已满（最多 ${MODCART_MAX_ITEMS} 项）。先安装这一批，装完清单会空出来`);
+      if (n >= MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), modcartFullHint(n));
       const core = modcartCore(state, inst, fields.core);
       const loader = low.includes("unknown") ? "unknown" : low.includes("neoforge") ? "neoforge" : low.includes("forge") ? "forge" : low.includes("fabric") ? "fabric"
         : low.includes("plugin") ? "plugin" : PLUGIN_CORES.has(core) ? "plugin" : ["fabric", "forge", "neoforge"].includes(core) ? core : "fabric";
@@ -7026,6 +7058,14 @@ function stage4MockState(state, b) {
   if ("failBuild" in b) s4.failBuild = !!b.failBuild;
   if (b.coreReinstall && typeof b.coreReinstall === "object") Object.assign(s4.coreRe || (s4.coreRe = {}), b.coreReinstall); // 重新安装核心：fail / hold / busy
   if (b.consoleLines && typeof b.consoleLines === "object") Object.assign(s4.consoleLines || (s4.consoleLines = {}), b.consoleLines);
+  if (b.consoleDisconnect) {
+    // 正常结束响应，让浏览器自己的 EventSource 重连并从头读取历史。
+    const subs = stage4ConsoleSubSet(state, b.consoleDisconnect);
+    for (const res of subs || []) {
+      subs.delete(res);
+      if (!res.writableEnded && !res.destroyed) res.end("retry: 50\n\n");
+    }
+  }
   if (b.consoleFill && typeof b.consoleFill === "object") {
     s4.consoleLines = s4.consoleLines || {};
     for (const [k, spec] of Object.entries(b.consoleFill)) {
@@ -7812,7 +7852,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     if (expanded.length) {
       const chunk = expanded.map(l => `data: ${JSON.stringify(l)}\n\n`).join("");
       res.write(chunk);
-    }
+    } else res.flushHeaders(); // 和真后端一样，历史为空也立即连上
     const subs = stage4ConsoleSubSet(state, name, true);
     subs.add(res);
     req.on("close", () => subs.delete(res));
@@ -8112,26 +8152,6 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   }
   if (sub === "companion" && s4.companionLink && s4.companionLink[name]) {
     const ov = s4.companionLink[name];
-    if (!seg[5] && m === "GET") {
-      const v = cpView(state, i);
-      v.link = { ...(v.link || {}), ...ov };
-      if (v.link.state !== "live") v.companions = [];
-      ok(res, v);
-      return true;
-    }
-    if (seg[5] === "settings" && m === "PUT") {
-      const b = await readBody(req);
-      const c = cpInst(state, name);
-      if (typeof b.enabled === "boolean") c.settings.enabled = b.enabled;
-      if (b.maxCompanions != null) c.settings.maxCompanions = b.maxCompanions;
-      if (Array.isArray(b.attackDeny)) c.settings.attackDeny = b.attackDeny.slice();
-      if (Array.isArray(b.zones)) c.settings.zones = JSON.parse(JSON.stringify(b.zones));
-      const v = cpView(state, i);
-      v.link = { ...(v.link || {}), ...ov };
-      if (v.link.state !== "live") v.companions = [];
-      ok(res, v);
-      return true;
-    }
     if (["spawn", "despawn", "stop"].includes(seg[5]) && m === "POST" && ov.state !== "live") {
       err(res, 409, "伙伴模组尚未连接");
       return true;
