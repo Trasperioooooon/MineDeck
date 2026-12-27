@@ -109,6 +109,9 @@ func Analyze(in Input) Report {
 			rep.Findings = append(rep.Findings, *f)
 		}
 	}
+	if in.Core == "fabric" {
+		prioritizeFabricJava(rep.Findings, in.Mods)
+	}
 	if rep.Crashed {
 		hasErr := false
 		for _, f := range rep.Findings {
@@ -127,6 +130,26 @@ func Analyze(in Input) Report {
 			Fixes:   []string{"按提示原因处理后重新启动", "启动成功后此提示将自动消失"}}}, rep.Findings...)
 	}
 	return rep
+}
+
+// Fabric 会把内嵌的可选模组一起列入版本冲突。只有非独立模组提出服务器版本要求时，
+// 优先显示明确的 Java 版本错误。仅凭日志无法确认依赖是否可选，保留全部结论和证据。
+func prioritizeFabricJava(fs []Finding, mods []modinfo.Mod) {
+	if len(fs) < 2 || fs[0].Title != hostMismatchTitle {
+		return
+	}
+	for _, m := range mods {
+		if !m.Disabled && contains(fs[0].Mods, m.ID) {
+			return
+		}
+	}
+	for i, f := range fs {
+		if f.Rule == "java-version" {
+			copy(fs[1:i+1], fs[:i])
+			fs[0] = f
+			return
+		}
+	}
 }
 
 // sayRe /say 的广播「[Server] …」「[Steve] …」和 /me 的「* Steve …」。
