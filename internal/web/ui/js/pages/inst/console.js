@@ -841,6 +841,7 @@ export function mountConsole(ctx, shell) {
 
   // 连上以后先把历史从头放一遍，放完没有只能看「有一小段时间没来新行」。这一小段从连上才开始算：远程打开、电脑忙的时候连得慢，
   // 从打开页面就算的话，历史会被当成新来的行，里面早就离开的玩家就混进了命令补全
+  let opened = false;
   let replayDone = false;
   let stopReplayTimer = null;
   function stopReplaySettle() {
@@ -861,7 +862,17 @@ export function mountConsole(ctx, shell) {
     if (!replayDone) armReplaySettle();
     pushLine(raw, replayDone);
   }, {
-    onOpen: armReplaySettle,
+    onOpen() {
+      // 每次连上都会回放完整历史。断线期间保留原文，重连成功才连同上一帧待画的行一起清掉。
+      if (opened) {
+        pendingRaw.length = 0;
+        lines.length = 0;
+        outEl.replaceChildren(filler);
+        applyFilter();
+      }
+      opened = true;
+      armReplaySettle();
+    },
     onError: () => { // 断了会自己重连，连上以后又从头放一遍
       replayDone = false;
       stopReplaySettle();

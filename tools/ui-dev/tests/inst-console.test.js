@@ -2,8 +2,45 @@
 "use strict";
 
 const instUrl = (name, tail = "") => `#/inst/${encodeURIComponent(name)}${tail ? "/" + tail : ""}`;
+const { openNarrow } = require("./narrow");
+
+async function checkConsoleReplay(t, mode) {
+  const name = "生存服 · 朋友", url = instUrl(name, "console");
+  const first = ["旧记录", "同一行", "同一行"];
+  await t.state({ stage4: { active: true, consoleLines: { [name]: first } } });
+  const page = mode === "窄屏" ? await openNarrow(t, url)
+    : await t.open(url, { host: mode === "窗口", theme: mode === "窗口" ? "light" : "dark" });
+  const rows = page.locator(".in-out .in-ln");
+  await t.until(async () => await rows.count() === first.length, "收到第一份历史");
+  await page.fill(".in-cs input", "旧记录");
+  await page.fill(".in-cin input", "say 草稿");
+  const replay = ["同一行", "同一行", "断线期间新增"];
+  await t.state({
+    holdReq: { method: "GET", path: `/api/instances/${name}/console` },
+    stage4: { consoleDisconnect: name, consoleLines: { [name]: replay } },
+  });
+  await t.until(() => t.mock.state.heldReqs?.length === 1, "浏览器已发起重连");
+  t.eq(await rows.allTextContents(), first, "断开期间仍可查看已有日志");
+  await t.state({ releaseHold: true });
+  await t.until(async () => (await rows.allTextContents()).includes("断线期间新增"), "收到重连后的历史");
+  t.eq(await rows.allTextContents(), replay, "整份历史只有一份，原本相同的两行都要保留");
+  t.eq(await page.inputValue(".in-cin input"), "say 草稿", "未发送的命令保留");
+  t.eq(await page.inputValue(".in-cs input"), "旧记录", "过滤条件保留");
+  t.ok(await page.isVisible(".in-nomatch"), "已移出历史的匹配行不再计数");
+  await t.state({ stage4: { consolePush: { [name]: "旧记录再次出现" } } });
+  await page.waitForSelector(".in-out .in-ln:not([hidden])");
+  t.eq(await rows.allTextContents(), [...replay, "旧记录再次出现"], "重连后继续接收新行");
+  await t.state({ stage4: { consoleDisconnect: name, consoleLines: { [name]: [] } } });
+  await t.until(async () => await rows.count() === 0, "再次重连，空历史清除全部旧行");
+  t.ok(await page.isVisible(".in-nomatch"), "空历史仍按当前条件显示无匹配");
+  t.eq(await page.locator(".in-out .in-ofill").count(), 1, "终端占位仍在");
+}
 
 module.exports = {
+  "控制台重连只保留一份历史（窗口）": t => checkConsoleReplay(t, "窗口"),
+  "控制台重连只保留一份历史（浏览器）": t => checkConsoleReplay(t, "浏览器"),
+  "控制台重连只保留一份历史（窄屏）": t => checkConsoleReplay(t, "窄屏"),
+
   "旧地址别名与无权限标签回退": async t => {
     const page = await t.open(instUrl("生存服 · 朋友"));
     await page.waitForSelector(".in-head");
