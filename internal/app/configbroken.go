@@ -16,16 +16,21 @@ import (
 )
 
 // config.json 读不出来（手改出了错、内容不是 MineDeck 的设置）时，程序照默认设置跑，这次运行一保存设置就把它整份重写：
-// 接管来的服务器、另加的存放位置、局域网密码、备份保留份数这些都会丢，下一次定时备份还会按默认的份数删掉多出来的旧备份
-// （待修清单 A114）。所以读不出来时先把原文件原样另存一份、日志里说一句，再照常往下走。
+// 接管来的服务器、另加的存放位置、局域网密码、备份保留份数这些都会丢。读不出来时先把原文件原样另存一份，
+// 本次运行暂停按份数清理旧备份。
 
 var (
 	utf8BOM = []byte("\xef\xbb\xbf")
 	// brokenConfigNow 另存的文件名里的时间取哪个钟（测试里钉住）。
 	brokenConfigNow = time.Now
 	// configBroken 这次启动时 config.json 读不出来、照默认设置运行的情况（见 ConfigBroken）；别的情况是 nil。
-	configBroken atomic.Pointer[BrokenConfig]
+	configBroken      atomic.Pointer[BrokenConfig]
+	backupKeepUnknown atomic.Bool
 )
+
+// CanPruneBackups 仅在新安装或此次启动成功读取了保留设置时允许按份数清理。
+// 与 ConfigBroken 提示不同，空白配置和文件读取失败时同样暂停清理。
+func CanPruneBackups() bool { return !backupKeepUnknown.Load() }
 
 // BrokenConfig 这次启动时 config.json 在、却读不出来（keepBrokenConfig 处理过的）。发布版里日志看不见，
 // 界面靠它在引导页和首页提示一句（GET /api/app 的 configBroken）。只记在内存里，下次启动读得出来就没有了。

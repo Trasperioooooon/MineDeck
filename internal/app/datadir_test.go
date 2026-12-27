@@ -17,6 +17,7 @@ func restoreAppState(t *testing.T) {
 	oldKeyDir := secret.KeyDir()
 	oldReady := storageReady.Load()
 	oldHad := hadConfigOnStart.Load()
+	oldUnknown := backupKeepUnknown.Load()
 	oldBroken := configBroken.Load()
 	cfgMu.Lock()
 	oldCfg := cfg
@@ -32,6 +33,7 @@ func restoreAppState(t *testing.T) {
 		storageReady.Store(oldReady)
 		hadConfigOnStart.Store(oldHad)
 		configBroken.Store(oldBroken)
+		backupKeepUnknown.Store(oldUnknown)
 		cfgMu.Lock()
 		cfg = oldCfg
 		cfgMu.Unlock()

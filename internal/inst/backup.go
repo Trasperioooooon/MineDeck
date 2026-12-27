@@ -698,6 +698,9 @@ func (m *Manager) DeleteBackup(name, file string) error {
 // 刚做好的那份。列表按文件名排，刚做好的也可能排到份数以外：自己放进来的 zip 名字不是日期开头的总在前面，电脑时钟往回
 // 拨过也会这样。只是不删它，不多删别的来顶数：宁可暂时多留一份，也不能因此去删用户自己放进来的 zip。
 func (m *Manager) pruneBackups(name string, spare ...string) {
+	if !app.CanPruneBackups() {
+		return
+	}
 	list, err := m.ListBackups(name)
 	if err != nil {
 		return

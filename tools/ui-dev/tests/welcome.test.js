@@ -286,7 +286,7 @@ module.exports = {
   "config.json 读不出来：两格下面一行说一句（另存了 / 没能另存 / 读得出来不出），悬停是怎么用回原来的设置，进首页后提示胶囊里接着有一条": async t => {
     const KEPT = "config.json 无法读取，本次按默认设置运行；原设置已另存为 config.json.broken-20261206-153012";
     const KEPT_TIP = "如需用回原设置，请先关闭 MineDeck，将另存的文件修正后重命名为 config.json。在此之前，接管的服务器和其他存放位置中的服务器不会显示。\n"
-      + "按默认设置运行期间，备份保留份数为默认值（手动 10 份、定时 24 份），下次备份时将删除超出的旧备份。";
+      + "本次运行期间，不会按保留份数自动删除旧备份。";
     const look = page => page.evaluate(() => {
       const nt = document.querySelector(".wl-cfg");
       const se = document.scrollingElement;
