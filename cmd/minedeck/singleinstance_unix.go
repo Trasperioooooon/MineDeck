@@ -19,6 +19,7 @@ const (
 )
 
 var singleInstanceStderr = io.Writer(os.Stderr)
+var singleInstanceAlert = macFatal // 无窗口的平台保留标准错误输出
 
 func lockPermissionHint(err error) string {
 	if errors.Is(err, os.ErrPermission) {
@@ -28,7 +29,7 @@ func lockPermissionHint(err error) string {
 }
 
 // ensureSingleInstance 在数据目录 dir 内对锁文件使用非阻塞独占 flock，保证同一数据目录同时只开一份 MineDeck。
-func ensureSingleInstance(dir string, _ bool) (release func(), ok bool) {
+func ensureSingleInstance(dir string, quiet bool) (release func(), ok bool) {
 	rel, acquired, err := acquireSingleInstance(dir)
 	if err != nil {
 		_, _ = fmt.Fprintf(singleInstanceStderr, "无法在数据目录（%s）加单实例锁，已停止启动：%v%s\n", dir, err, lockPermissionHint(err))
@@ -36,6 +37,10 @@ func ensureSingleInstance(dir string, _ bool) (release func(), ok bool) {
 	}
 	if !acquired {
 		_, _ = fmt.Fprintln(singleInstanceStderr, alreadyRunningMsg)
+		// -nogui 和登录时静默启动不能等待用户关闭弹窗。
+		if !quiet {
+			singleInstanceAlert(alreadyRunningMsg)
+		}
 		return nil, false
 	}
 	return rel, true
