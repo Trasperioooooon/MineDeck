@@ -92,10 +92,14 @@ func errorf(code int, format string, a ...any) error {
 	return &Error{Code: code, Err: fmt.Errorf(format, a...)}
 }
 
-// fullErr 待装清单满了（现在有 n 项）：说清上限和算法，再给下一步（作者 12-10 定：只说先装这一批，不引导直接往 mods 里拷，
+// fullErr 待装清单剩余位置不足（现在有 n 项）：说清上限和算法，再给下一步（作者 12-10 定：只说先装这一批，不引导直接往 mods 里拷，
 // 那样绕过了前置检查）。原话太长、界面的报错正文放不下，另带一句短的。
 func fullErr(n int) error {
-	return hinted(400, fmt.Sprintf("待装清单已满（最多 %d 项）。先安装这一批，装完清单会空出来", MaxItems),
+	why := "待装清单已满"
+	if n < MaxItems {
+		why = "待装清单剩余位置不足"
+	}
+	return hinted(400, fmt.Sprintf("%s（最多 %d 项）。先安装这一批，装完清单会空出来", why, MaxItems),
 		"待装清单最多放 %d 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 %d 项。先安装这一批，装完清单会空出来", MaxItems, n)
 }
 
