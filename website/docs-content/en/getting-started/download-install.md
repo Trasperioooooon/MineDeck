@@ -17,7 +17,7 @@ This page covers the **64-bit Windows** version of MineDeck, a single portable e
 
 | Channel | Intended use | Download & update behavior |
 | --- | --- | --- |
-| **Stable** | Everyday hosting and long-running worlds | Select the stable build on the [Download](/download/) page (uses the China mirror first, with GitHub fallback). |
+| **Stable** | Everyday hosting and long-running worlds | Select the stable build on the [Download](/download/) page (choose the China mirror or the GitHub link). |
 | **Beta** | Early testing of upcoming changes | Listed separately on the Download page when newer than stable. Run betas in a separate empty folder and back up existing servers first. |
 
 > [!TIP]
@@ -25,7 +25,7 @@ This page covers the **64-bit Windows** version of MineDeck, a single portable e
 
 ## Download and folder placement {#download-and-folder-placement}
 
-1. Download `MineDeck.exe` from the [Download](/download/) page (the mirror binary matches GitHub Releases; buttons fall back to GitHub if a mirror lacks the file).
+1. Download `MineDeck.exe` from the [Download](/download/) page (the mirror binary matches GitHub Releases). If the mirror lacks the file, select the GitHub link manually.
 2. Create a dedicated empty folder (such as `D:\Games\MineDeck\`) and move `MineDeck.exe` into it.
 
 > [!NOTE]

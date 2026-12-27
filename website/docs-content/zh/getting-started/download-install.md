@@ -25,7 +25,7 @@ draft: false
 
 ## 下载与放置位置 {#download-and-folder-placement}
 
-1. 前往官网 [下载页](/download/) 下载 `MineDeck.exe`（国内镜像文件与 GitHub Release 一致；镜像缺文件时页面按钮自动切换至 GitHub）。
+1. 前往官网 [下载页](/download/) 下载 `MineDeck.exe`（国内镜像文件与 GitHub Release 一致；镜像缺少文件时，请手动选择 GitHub 下载链接）。
 2. 新建专门的空文件夹（例如 `D:\Games\MineDeck\`），将 `MineDeck.exe` 放入其中。
 
 > [!NOTE]
