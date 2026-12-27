@@ -819,6 +819,33 @@ module.exports = {
     await t.until(() => page.evaluate(() => location.hash === "#/task/task-core-1"), "确认以后去任务页");
   },
 
+  "重新安装核心：先处理 Java 草稿，按保存或放弃后的设置确认，取消不发请求": async t => {
+    const name = "群组代理";
+    for (const choice of ["cancel", "discard", "save"]) {
+      await t.state({ inst: { name, javaMajor: 11, javaPath: "" } });
+      const page = await t.open(instUrl(name, "settings/jvm"));
+      await page.click(".st-java");
+      await page.click('.st-jit[data-jkey="portable:21"]');
+      await rcOpenMore(page);
+      await page.click(RC_ITEM);
+      await page.waitForSelector("#dialogs .k-dlg-title");
+      t.eq(await page.textContent("#dialogs .k-dlg-title"), "有未保存的修改", "确认前先决定要使用的 Java");
+      await page.click(`#dialogs [data-key="${choice}"]`);
+      if (choice === "cancel") {
+        await page.waitForSelector("#dialogs .k-dlg", { state: "detached" });
+        t.ok(await page.isVisible(".k-sbar-save"), "取消时草稿还在");
+      } else {
+        await page.waitForSelector("#dialogs .in-rc-p");
+        const text = await page.textContent("#dialogs .k-dlg-body:has(.in-rc-p)");
+        t.eq(text.includes("当前的 Java 11 低于该版本的要求，将一并更换为 Java 21"), choice === "discard", "只有放弃修改后才需要更换 Java");
+        t.eq(text.includes("插件、配置和启动设置不变"), choice === "save", "保存以后不再提示更换 Java");
+        await page.click('#dialogs .k-dlg:has(.in-rc-p) [data-key="cancel"]');
+      }
+      t.eq(t.mock.state.lastJava?.major, choice === "save" ? 21 : undefined, "只按选择保存");
+      t.ok(!t.mock.state.stage4?.coreRe?.last, "未确认重装前不发请求");
+    }
+  },
+
   "重新安装核心：设置子页有没保存的修改时，确认以后先问「有未保存的修改」，存好或丢掉才发请求（取消不发、留在设置页）": async t => {
     const props = [{ key: "pvp", value: "true" }, { key: "max-players", value: "20" }];
     await t.state({ stage4: { active: true, props: { "机械动力整合包": props, "生存服 · 朋友": props } }, status: { "生存服 · 朋友": "stopped" } });

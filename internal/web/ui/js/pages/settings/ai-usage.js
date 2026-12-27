@@ -19,7 +19,7 @@ import { errorState, skeletonRows } from "../../kit/states.js";
 import { icon } from "../../lib/icons.js";
 import {
   ASST_HEAD_TIP, FEATS, LOCAL_ONLY, PRICE_HEAD_TIP, QUOTA_HEAD_TIP, READ_ALWAYS_BODY, READ_OPTS, readTip,
-  canManageOf, fmtCost, fmtTokens, isHeadless, makeIcon, priceLineText, quotaErr, sumCost,
+  canManageOf, fmtCost, fmtTokens, isHeadless, makeIcon, onPlatformChange, priceLineText, quotaErr, sumCost,
 } from "./ai-shared.js";
 
 export function mount(ctx) {
@@ -570,6 +570,12 @@ export function mount(ctx) {
       if (!isLeft(e)) toastErr("清空会话记录失败", e);
     }
   }
+
+  onPlatformChange(ctx, () => {
+    setTip(readField.querySelector(".sau-lt"), readTip());
+    readField.hidden = isHeadless();
+    if (view && !canManage) paintAll();
+  });
 
   // ---- 首次载入 ----
   ctx.run(async () => {

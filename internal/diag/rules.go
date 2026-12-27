@@ -210,6 +210,9 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 		// 模组 ID 和 Modrinth 上的名字常常不一样（fabric_api / Fabric API），拿到 Modrinth 网站上原样搜多半搜不到；
 		// 程序里的搜索认模组 ID，搜不到也会说明原因（modcart 的 lookup.go）。所以指去程序里搜
 		fix := "在这台服务器的「模组」标签切到「添加」，按模组 ID 搜索该前置，加入待装清单后安装；搜不到时那里会说明原因"
+		if c.in.Temp {
+			fix = "在整合包中补齐该前置，再重新选择整合包转换"
+		}
 		if wrong || len(hosts) > 0 { // 装着的搜出来是「已安装」，minecraft 和加载器搜不到
 			fix = "没有装的前置：" + fix
 		}
@@ -838,17 +841,24 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 			fmt.Sprintf("重新下载 Java %d：先下载至临时位置，检查通过后再替换，服务器设置无需修改", major),
 			"或在「设置 → 启动与内存」中更换其他 Java",
 		}
+		if c.in.Temp {
+			f.Fixes = []string{fmt.Sprintf("在「设置 → Java 运行时」中重新下载 Java %d", major)}
+		}
 	} else {
+		source := "这台服务器配置的本机 Java"
+		fix := "在「设置 → 启动与内存」中更换其他 Java（可选用或自动下载 MineDeck 的 Java 运行时）"
+		if c.in.Temp {
+			source = "开服验证使用的 Java"
+			fix = "在「设置 → Java 运行时」中检查 MineDeck 下载的 Java"
+		}
 		if missingPart != "" && hostOS == "linux" {
-			f.Summary = fmt.Sprintf("这台服务器配置的本机 Java 缺少 %s，文件可能被误删或已损坏", missingPart)
+			f.Summary = fmt.Sprintf("%s 缺少 %s，文件可能被误删或已损坏", source, missingPart)
 		} else if missingPart != "" {
-			f.Summary = fmt.Sprintf("这台服务器配置的本机 Java 缺少 %s，文件可能已被杀毒软件删除或损坏", missingPart)
+			f.Summary = fmt.Sprintf("%s 缺少 %s，文件可能已被杀毒软件删除或损坏", source, missingPart)
 		} else {
-			f.Summary = "这台服务器配置的本机 Java 无法启动，运行时文件可能已损坏或被删除"
+			f.Summary = source + " 无法启动，运行时文件可能已损坏或被删除"
 		}
-		f.Fixes = []string{
-			"在「设置 → 启动与内存」中更换其他 Java（可选用或自动下载 MineDeck 的 Java 运行时）",
-		}
+		f.Fixes = []string{fix}
 	}
 	return f
 }
@@ -1103,9 +1113,13 @@ func ruleJava(c *ruleCtx) *Finding {
 			opts = append(opts, m[1]+m[2])
 		}
 		opts = uniq(opts)
+		fix := "在「设置 → 启动与内存」中移除这些 JVM 参数，或更换支持它们的 Java 版本"
+		if c.in.Temp {
+			fix = "正式开服时移除这些 JVM 参数，或更换支持它们的 Java 版本"
+		}
 		return &Finding{Rule: "jvm-option", Title: "JVM 参数不被支持", Evidence: c.evidence(append(idx, c.find(noJVMRe)...)),
 			Summary: "当前 Java 不支持这些启动参数，Java 虚拟机未能启动：" + strings.Join(opts, " "),
-			Fixes:   []string{"在「设置 → 启动与内存」中移除这些 JVM 参数，或更换支持它们的 Java 版本"}}
+			Fixes:   []string{fix}}
 	}
 	return nil
 }
@@ -1206,7 +1220,9 @@ func ruleMemory(c *ruleCtx) *Finding {
 	if idx := c.find(reserveRe); len(idx) > 0 {
 		f := &Finding{Rule: "out-of-memory", Title: "内存不够", Evidence: c.evidence(idx)}
 		f.Summary = "最大内存设置过高，本机可用内存不足，Java 虚拟机未能启动"
-		if s := c.suggestMB(false); s > 0 {
+		if c.in.Temp {
+			f.Fixes = []string{"在「验证设置」中调小内存"}
+		} else if s := c.suggestMB(false); s > 0 {
 			f.Fixes = []string{fmt.Sprintf("将最大内存调低至 %d MB 左右（当前 %d MB，本机可用约 %d MB）", s, c.in.XmxMB, c.in.AvailMB)}
 		} else {
 			f.Fixes = []string{"在「设置 → 启动与内存」中调小最大内存，低于本机可用内存 1–2 GB"}
@@ -1227,10 +1243,15 @@ func ruleMemory(c *ruleCtx) *Finding {
 	if kind == "Metaspace" {
 		f.Summary = "类元数据空间（Metaspace）用完了：模组太多，或者 JVM 参数里给 Metaspace 设了上限"
 		f.Fixes = []string{"在「设置 → 启动与内存」里去掉 -XX:MaxMetaspaceSize 这类限制", "同时适当调高最大内存"}
+		if c.in.Temp {
+			f.Fixes[0] = "正式开服时去掉 -XX:MaxMetaspaceSize 这类限制"
+		}
 		return f
 	}
 	f.Summary = fmt.Sprintf("服务器运行中内存用完了（%s），最大内存设得太小", kind)
-	if s := c.suggestMB(true); s > 0 {
+	if c.in.Temp {
+		f.Fixes = []string{"在「验证设置」中调高内存（模组服一般 6–8 GB）"}
+	} else if s := c.suggestMB(true); s > 0 {
 		f.Fixes = []string{fmt.Sprintf("把最大内存调到 %d MB（现在是 %d MB，本机共 %d MB）", s, c.in.XmxMB, c.in.RAMMB)}
 	} else {
 		f.Fixes = []string{"在「设置 → 启动与内存」里调高最大内存（模组服一般 6–8 GB）"}

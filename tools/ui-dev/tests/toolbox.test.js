@@ -975,6 +975,7 @@ module.exports = {
   },
 
   "整合包转服务端包：第 2 步说分类提醒，第 3 步说崩溃摘要和没删掉的临时文件夹，结论多时日志框不被挤没": async t => {
+    const details = ["a 和 b 不兼容", "a 和 c 不兼容", "a 和 d 不兼容", "a 和 e 不兼容", "a 和 f 不兼容"];
     const finding = i => ({ rule: "r" + i, title: `第 ${i} 条本地规则认出的问题，原因写得比较长会折行`, summary: "s", files: [`mod-${i}-a.jar`, `mod-${i}-b.jar`, `mod-${i}-c.jar`], severity: "error" });
     await t.state({ toolbox: {
       spVerifyPass: false,
@@ -983,7 +984,10 @@ module.exports = {
         { severity: "high", code: "sidedness-risk", modId: "sophisticatedcore", file: "sophisticatedcore-0.6.4.jar", message: "sophisticatedcore 有服务端内容，也有没加保护的客户端引用" },
       ],
       spVerifyFields: {
-        findings: Array.from({ length: 8 }, (_, i) => finding(i + 1)),
+        findings: [
+          { rule: "incompatible-mods", title: "模组之间声明不兼容", summary: details.slice(0, 3).join("；") + " 等 5 处", details, fixes: ["两个里面留一个"], files: ["a.jar"] },
+          ...Array.from({ length: 7 }, (_, i) => finding(i + 2)),
+        ],
         crash: "---- Minecraft Crash Report ----\n// Oops.\n\nTime: 2026-12-06 10:21:33\nDescription: Exception in server tick loop\n\njava.lang.NoClassDefFoundError: net/minecraft/client/gui/screens/Screen\n\tat a.b.C.<clinit>(C.java:42)",
         leftover: "remove C:\\MineDeck\\cache\\toolbox\\serverpack\\verify\\abc\\world\\session.lock: The process cannot access the file",
       },
@@ -1000,6 +1004,11 @@ module.exports = {
     await page.click("#sp-eula .k-sw");
     await page.click(".tb-nav .wbtn-next");
     await t.until(() => page.locator(".tb-spres.is-bad").isVisible(), "验证不通过显示结果", 15000);
+    const issues = page.locator('.tb-sp3 .tb-wrow:has-text("模组之间声明不兼容")');
+    await issues.hover();
+    await page.waitForSelector("#tips .k-tip.is-on");
+    const tip = await page.textContent("#tips .k-tip");
+    for (const item of [...details, "a.jar", "两个里面留一个"]) t.eq(tip.split(item).length, 2, item + " 在悬停提示中显示一次");
     const crash = page.locator('.tb-sp3 .tb-wrow:has-text("崩溃报告")');
     t.ok(((await crash.textContent()) || "").includes("Exception in server tick loop"), "崩溃报告只写一句摘要");
     t.ok(await crash.locator('[aria-label="复制崩溃报告摘要"]').count() === 1, "崩溃摘要能复制");
