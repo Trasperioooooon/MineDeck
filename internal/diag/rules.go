@@ -377,10 +377,9 @@ func ruleClientOnly(c *ruleCtx) *Finding {
 		}
 	}
 	if len(idx) == 0 {
-		return nil
+		return c.fabricClientEntry()
 	}
 	cls := distRe.FindStringSubmatch(c.ls[idx[0]].text)[1]
-	f := &Finding{Rule: "client-only", Title: "客户端模组放进了服务端", Evidence: c.evidence(idx)}
 	var files, mods []string
 	// 往下看堆栈：第一个不属于游戏本体、加载器和 Java 的帧就是装错的模组（帧里常带着 jar 名）
 	for _, i := range idx {
@@ -411,6 +410,11 @@ func ruleClientOnly(c *ruleCtx) *Finding {
 	if !strings.HasPrefix(cls, "net/minecraft/") && !strings.HasPrefix(cls, "com/mojang/") && c.in.FindClass != nil {
 		files = append(files, c.in.FindClass(cls))
 	}
+	return c.clientOnlyFinding(cls, idx, mods, files)
+}
+
+func (c *ruleCtx) clientOnlyFinding(cls string, idx []int, mods, files []string) *Finding {
+	f := &Finding{Rule: "client-only", Title: "客户端模组放进了服务端", Evidence: c.evidence(idx)}
 	for _, m := range mods {
 		files = append(files, c.modFile(m))
 	}
