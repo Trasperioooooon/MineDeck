@@ -1081,6 +1081,9 @@ func pendingDestination(i *Instance, rel string) (string, error) {
 
 // localSourceExample 「给完整路径」后面举的例子：Linux 上放在数据目录下（MineDeck 服务读写都在那里）。
 func localSourceExample(goos string) string {
+	if goos == "darwin" {
+		return "/Volumes/Games/mods/xxx.jar"
+	}
 	if goos == "linux" {
 		return "/var/lib/minedeck/imports/mods/xxx.jar"
 	}

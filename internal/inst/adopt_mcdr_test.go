@@ -13,9 +13,9 @@ import (
 )
 
 // wantRunScript 启动脚本的名字，期望独立写死（不调 runScriptName 算：它的平台判断写反了也查得出来）：
-// Linux 上是 run.sh，别的系统是 run.bat。
+// Linux 和 Mac 上是 run.sh，别的系统是 run.bat。
 func wantRunScript() string {
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		return "run.sh"
 	}
 	return "run.bat"

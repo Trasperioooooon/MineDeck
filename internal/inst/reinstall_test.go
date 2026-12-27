@@ -726,7 +726,7 @@ func TestReinstallForge(t *testing.T) {
 		t.Errorf("依赖库应换成新装的：%v", got)
 	}
 	otherScript := "run.sh"
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		otherScript = "run.bat"
 	}
 	if _, ok := got[otherScript]; ok {
@@ -736,7 +736,7 @@ func TestReinstallForge(t *testing.T) {
 	if !strings.Contains(got[scriptName], "win_args.txt") || !strings.Contains(got[scriptName], "-Xmx4096M") || !strings.Contains(got[scriptName], "UseG1GC") {
 		t.Errorf("%s 应按这台服务器的设置重新生成：%q", scriptName, got[scriptName])
 	}
-	if runtime.GOOS == "linux" && !isOurRunSh([]byte(got[scriptName])) {
+	if (runtime.GOOS == "linux" || runtime.GOOS == "darwin") && !isOurRunSh([]byte(got[scriptName])) {
 		t.Errorf("Linux 上生成的 run.sh 应带有 MineDeck 标记：%q", got[scriptName])
 	}
 	if !strings.Contains(got["user_jvm_args.txt"], "-Xmx4096M") {

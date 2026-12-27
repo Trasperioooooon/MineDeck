@@ -258,7 +258,7 @@ func runBatNote(err error) string {
 	if err == nil {
 		return ""
 	}
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		return fmt.Sprintf("。run.sh 没能重写（%v），手动运行它启动时还是旧的，到「设置 → 启动与内存」里保存一次就会重写", err)
 	}
 	return fmt.Sprintf("。run.bat 没能重写（%v），手动双击它启动时还是旧的，到「设置 → 启动与内存」里保存一次就会重写", err)

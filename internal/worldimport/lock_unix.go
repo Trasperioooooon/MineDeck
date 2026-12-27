@@ -18,11 +18,17 @@ import (
 // 打开时带 O_NONBLOCK 并用 Fstat 检查普通文件，防止 session.lock 被换成命名管道时阻塞；打开阶段遇到 EINTR 重试。
 // 注意：Mac 上文件开着也能改名，Windows 上「有文件被打开时不让改名」那道兜底在这里不存在，不锁这个文件的老版本（1.16 以前）认不出来。
 func sessionLockHeld(worldDir string) (bool, error) {
+	// 调用方只有在没有错误且确实持锁时才会阻止换图。无法确认时同样阻止。
+	held, err := probeSessionLock(worldDir)
+	return held || err != nil, nil
+}
+
+func probeSessionLock(worldDir string) (bool, error) {
 	p := filepath.Join(worldDir, "session.lock")
 	var fd int
 	var err error
 	for {
-		fd, err = unix.Open(p, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		fd, err = unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		if !errors.Is(err, unix.EINTR) {
 			break
 		}

@@ -265,7 +265,7 @@ func checkExe(ctx context.Context, exePath string, expectedMajor int, strictMajo
 
 // javaFilesLostWhy Java 的文件缺了时猜的原因：Windows 上常是杀毒软件删的；Linux 上没有这回事，只说误删或磁盘异常。
 func javaFilesLostWhy(goos string) string {
-	if goos == "linux" {
+	if goos == "linux" || goos == "darwin" {
 		return "文件可能被误删或磁盘异常"
 	}
 	return "文件可能已被杀毒软件删除或磁盘异常"

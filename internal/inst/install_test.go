@@ -40,7 +40,7 @@ var testJava17 string // 假的本机 Java 17 的路径，TestMain 里准备
 var testJava26 string // 扫描结果里是 Java 26 的本机路径：看「路径上实际是哪个版本」用，TestMain 里准备
 
 func quoteRunScriptArg(s string) string {
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		return shQuoteArg(s)
 	}
 	return batQuoteArg(s)

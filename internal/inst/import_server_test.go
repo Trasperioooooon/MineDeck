@@ -144,7 +144,7 @@ func TestImportServerArchive(t *testing.T) {
 		t.Fatalf("%s 应是 MineDeck 按这个 jar 生成的，不是包里那份: %v %s", scriptName, err, script)
 	}
 	otherScript := "run.sh"
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		otherScript = "run.bat"
 	}
 	if _, err := os.Stat(filepath.Join(dir, otherScript)); !os.IsNotExist(err) {

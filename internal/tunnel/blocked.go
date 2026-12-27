@@ -50,7 +50,7 @@ func isVirusErr(err error) bool {
 const (
 	blockedHeadVirus = "frpc 被杀毒软件拦截"
 	blockedHeadGone  = "frpc 文件已消失，可能已被杀毒软件删除"
-	// blockedHeadGoneLinux Linux 上的开头：那里没有杀毒软件隔离文件这回事（225、226 也只有 Windows 有），frpc 不见了多半是被别的程序删了
+	// blockedHeadGoneLinux Linux 和 Mac 上的开头：那里没有杀毒软件隔离文件这回事（225、226 也只有 Windows 有），frpc 不见了多半是被别的程序删了
 	blockedHeadGoneLinux = "frpc 文件已消失（可能被其他程序删除）"
 )
 
@@ -61,7 +61,7 @@ func frpcBlockedHint(err error, dir string) (hint string, ok bool) {
 	return frpcBlockedHintFor(runtime.GOOS, err, dir)
 }
 
-// frpcBlockedHintFor 同 frpcBlockedHint，按 goos 给说明。Linux 上不提 Windows 安全中心和杀毒软件：再启动隧道时
+// frpcBlockedHintFor 同 frpcBlockedHint，按 goos 给说明。Linux 和 Mac 上不提 Windows 安全中心和杀毒软件：再启动隧道时
 // MineDeck 会重新下载 frpc（同下面的排除项那句），说一句就够了。
 func frpcBlockedHintFor(goos string, err error, dir string) (hint string, ok bool) {
 	var head string
@@ -69,7 +69,7 @@ func frpcBlockedHintFor(goos string, err error, dir string) (hint string, ok boo
 	case dl.AnyFailure(err, isVirusErr):
 		head = blockedHeadVirus
 	case errors.Is(err, errFrpcGone):
-		if goos == "linux" {
+		if goos == "linux" || goos == "darwin" {
 			return blockedHeadGoneLinux + "，重新启动隧道会重新下载；frpc 位于：" + dir, true
 		}
 		head = blockedHeadGone

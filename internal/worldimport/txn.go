@@ -276,7 +276,7 @@ func explainMove(err error, s Step) error {
 // busyWhy 改名时被占用的说法。Windows 上多半是手动启动的服务器、资源管理器或杀毒软件开着里面的文件；
 // Linux 上开着的文件不妨碍改名，报 EBUSY 的多半是挂载点（或者别的程序正用着它）。
 func busyWhy(goos string) string {
-	if goos == "linux" {
+	if goos == "linux" || goos == "darwin" {
 		return "正被占用（可能是挂载点或其他程序）"
 	}
 	return "正被别的程序占用（可能是手动启动的服务器、打开着的资源管理器或杀毒软件）"

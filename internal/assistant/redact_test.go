@@ -103,10 +103,15 @@ func TestContentTruncation(t *testing.T) {
 	}
 }
 
-// 系统提示开头按系统：Windows 上一字不变；Linux 上说是后台服务、没有窗口和托盘，别的一字不动。
+// 系统提示开头按系统：Windows 上一字不变；Mac 上只换系统名；Linux 上说是后台服务、没有窗口和托盘，别的一字不动。
 func TestSystemPromptIntroByOS(t *testing.T) {
 	if systemPromptFor("windows") != systemPrompt || !strings.Contains(systemPrompt, introWindows) {
 		t.Error("Windows 的系统提示变了")
+	}
+	mac := systemPromptFor("darwin")
+	if !strings.Contains(mac, introMac) || strings.Contains(mac, "Windows") ||
+		strings.Replace(mac, introMac, introWindows, 1) != systemPrompt {
+		t.Errorf("Mac 的系统提示只该换开头那一句：%.120s", mac)
 	}
 	lx := systemPromptFor("linux")
 	if !strings.Contains(lx, introLinux) || strings.Contains(lx, "Windows") ||

@@ -1560,7 +1560,7 @@ func runScriptName() string {
 }
 
 func runScriptNameForOS(goos string) string {
-	if goos == "linux" {
+	if goos == "linux" || goos == "darwin" {
 		return "run.sh"
 	}
 	return "run.bat"
@@ -1571,7 +1571,7 @@ func runScriptBackup() string {
 }
 
 func runScriptBackupForOS(goos string) string {
-	if goos == "linux" {
+	if goos == "linux" || goos == "darwin" {
 		return runShBackup
 	}
 	return runBatBackup
@@ -1584,7 +1584,7 @@ func shQuoteArg(s string) string {
 	return "'" + strings.ReplaceAll(clean, "'", `'\''`) + "'"
 }
 
-// writeRunSh 生成可在 Linux 上直接执行的启动脚本（纯 LF、0o755 权限，与 GUI 内启动等效）。
+// writeRunSh 生成可在 Linux 和 macOS 上直接执行的启动脚本（纯 LF、0o755 权限，与 GUI 内启动等效）。
 func writeRunSh(i *Instance) error {
 	var sb strings.Builder
 	sb.WriteString("#!/usr/bin/env sh\n")
@@ -1604,9 +1604,9 @@ func writeRunSh(i *Instance) error {
 	return atomicfile.WriteProtected(filepath.Join(i.Dir, "run.sh"), []byte(sb.String()), 0o755)
 }
 
-// writeRunScript 按当前操作系统生成启动脚本：Linux 写 run.sh，Windows 与 macOS 写 run.bat。
+// writeRunScript 按当前操作系统生成启动脚本：Linux 和 macOS 写 run.sh，Windows 写 run.bat。
 func writeRunScript(i *Instance) error {
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		return writeRunSh(i)
 	}
 	return writeRunBat(i)

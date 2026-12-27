@@ -30,14 +30,14 @@ func testJavaBin() string {
 }
 
 func testRunScript() string {
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		return "run.sh"
 	}
 	return "run.bat"
 }
 
 func testRunScriptBackup() string {
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		return "run.before-minedeck.sh"
 	}
 	return "run.before-minedeck.bat"
