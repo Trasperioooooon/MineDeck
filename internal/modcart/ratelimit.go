@@ -143,7 +143,8 @@ func (s *Service) observe(host string, hdr http.Header, code int, sentAt time.Ti
 	}
 	now := s.now()
 	resetAt := now.Add(wait)
-	if h.known && !now.Before(h.resetAt) {
+	newWindow := !h.known || !now.Before(h.resetAt) || sentAt.Add(wait).Sub(h.resetAt) > time.Second
+	if h.known && newWindow {
 		h.previous = h.resetAt
 	}
 	// 跨窗口返回的普通响应不能让已经等过的请求再等一次。明确的 429 仍按本次提示等待。
@@ -162,17 +163,13 @@ func (s *Service) observe(host string, hdr http.Header, code int, sentAt time.Ti
 		return resetAt.Sub(now)
 	case errR != nil || errS != nil || reset < 0:
 		return 0
-	case !h.known || !now.Before(h.resetAt) || sentAt.Add(wait).Sub(h.resetAt) > time.Second:
+	case newWindow:
 		// 第一次见、上一分钟已经过去、或者头里的重置时间明显更晚（新的一分钟）：以头为准
 		h.known, h.remaining, h.resetAt, h.limit = true, remaining, resetAt, limit
-	case h.resetAt.Sub(resetAt) > time.Second:
-		// 上一分钟发出去的、这一分钟才回来：它说的「还剩几个」是上一分钟的，不管
 	default:
-		// 同一分钟里：几个并发的响应回来的先后不定，取小的（本地发出去时已经先减过）
+		// 同一窗口内回程耗时会抖动。保留首个响应的截止时间，接受更低的余量，
+		// 既不能丢掉更快的耗尽通知，也不能因旧请求迟到而反复延后重置。
 		h.remaining = min(h.remaining, remaining)
-		if resetAt.After(h.resetAt) {
-			h.resetAt = resetAt
-		}
 		if limit > 0 {
 			h.limit = limit
 		}

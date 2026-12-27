@@ -44,7 +44,7 @@ func TestRateResetRetryAfter(t *testing.T) {
 	}
 }
 
-func TestLateRateResponseDoesNotShortenWait(t *testing.T) {
+func TestLateRateResponseKeepsWindow(t *testing.T) {
 	clock := newFakeClock()
 	s := New(t.TempDir(), "")
 	useClock(s, clock)
@@ -54,8 +54,8 @@ func TestLateRateResponseDoesNotShortenWait(t *testing.T) {
 	s.observe(host, http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"30"}}, http.StatusOK, clock.now())
 	s.observe(host, http.Header{"X-Ratelimit-Remaining": {"100"}, "X-Ratelimit-Reset": {"35"}}, http.StatusOK, earlier)
 	start := clock.now()
-	if err := s.acquire(t.Context(), host); err != nil || clock.now().Sub(start) < 30*time.Second {
-		t.Fatalf("迟到的响应不应提前放行：%v %v", clock.now().Sub(start), err)
+	if err := s.acquire(t.Context(), host); err != nil || clock.now().Sub(start) != 30*time.Second {
+		t.Fatalf("迟到的响应不应改变已确定的重置时刻：%v %v", clock.now().Sub(start), err)
 	}
 }
 
@@ -77,5 +77,37 @@ func TestRateIgnoresPreviousWindow(t *testing.T) {
 		if err := s.acquire(t.Context(), host); err != nil || !clock.now().Equal(start) {
 			t.Fatalf("上一窗口的响应不应重复触发等待：%v %v", clock.now().Sub(start), err)
 		}
+	}
+}
+
+func TestRateFasterResponseStillExhaustsWindow(t *testing.T) {
+	clock := newFakeClock()
+	s := New(t.TempDir(), "")
+	useClock(s, clock)
+	const host = "example.test"
+	sent := clock.now()
+	clock.advance(5 * time.Second)
+	s.observe(host, http.Header{"X-Ratelimit-Remaining": {"20"}, "X-Ratelimit-Reset": {"30"}}, http.StatusOK, sent)
+	s.observe(host, http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"25"}}, http.StatusOK, clock.now())
+	start := clock.now()
+	if err := s.acquire(t.Context(), host); err != nil || clock.now().Sub(start) != 30*time.Second {
+		t.Fatalf("同一窗口的快响应报告耗尽时必须等待：%v %v", err, clock.now().Sub(start))
+	}
+}
+
+func TestRateEarlyNewWindowIgnoresLateOldWindow(t *testing.T) {
+	clock := newFakeClock()
+	s := New(t.TempDir(), "")
+	useClock(s, clock)
+	const host = "example.test"
+	sent := clock.now()
+	clock.advance(5 * time.Second)
+	s.observe(host, http.Header{"X-Ratelimit-Remaining": {"20"}, "X-Ratelimit-Reset": {"30"}}, http.StatusOK, sent)
+	clock.advance(26 * time.Second)
+	s.observe(host, http.Header{"X-Ratelimit-Remaining": {"90"}, "X-Ratelimit-Reset": {"59"}}, http.StatusOK, clock.now())
+	s.observe(host, http.Header{"X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"30"}}, http.StatusOK, sent)
+	start := clock.now()
+	if err := s.acquire(t.Context(), host); err != nil || !clock.now().Equal(start) {
+		t.Fatalf("应以新窗口为准：%v %v", err, clock.now().Sub(start))
 	}
 }
