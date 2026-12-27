@@ -35,6 +35,13 @@ func (Native) Post(action, value string) {
 	C.MDPost(a, v)
 }
 
+// HandlesScheme 只查询 Launch Services 认领情况，不启动目标应用。
+func HandlesScheme(scheme string) bool {
+	p := C.CString(scheme)
+	defer C.free(unsafe.Pointer(p))
+	return C.MDHandlesScheme(p) != 0
+}
+
 func Alert(msg string) {
 	p := C.CString(msg)
 	defer C.free(unsafe.Pointer(p))
