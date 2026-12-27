@@ -17,7 +17,7 @@ import { toastErr } from "../../kit/toast.js";
 import { errorState, skeletonRows } from "../../kit/states.js";
 import { icon } from "../../lib/icons.js";
 import {
-  MCP_HEAD_TIP, MCP_LOCAL_ONLY, canManageOf, fmtAgo, makeIcon,
+  MCP_HEAD_TIP, MCP_LOCAL_ONLY, canManageOf, fmtAgo, makeIcon, onPlatformChange,
 } from "./ai-shared.js";
 
 const POLL_MS = 5000;
@@ -459,6 +459,15 @@ export function mount(ctx) {
       return false;
     }
   }
+
+  onPlatformChange(ctx, () => {
+    setTip(head.querySelector(".sat-hi"), MCP_HEAD_TIP());
+    if (mcpLoaded && !canEdit()) {
+      paintSwitch();
+      paintLink();
+      paintTools();
+    }
+  });
 
   // ---- 首次载入 ----
   paintSwitch();

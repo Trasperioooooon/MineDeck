@@ -726,11 +726,11 @@ func reportScriptJVM(t *tasks.Task, inst *Instance, sj scriptJVM) {
 	var title string
 	switch {
 	case len(sj.carried) > 0 && len(sj.dropped) > 0:
-		title = fmt.Sprintf("启动脚本里的 JVM 参数带过来 %d 个，没带 %d 个", len(sj.carried), len(sj.dropped))
+		title = fmt.Sprintf("%s 里的 JVM 参数带过来 %d 个，没带 %d 个", sj.script, len(sj.carried), len(sj.dropped))
 	case len(sj.carried) > 0:
-		title = fmt.Sprintf("启动脚本里的 %d 个 JVM 参数带过来了", len(sj.carried))
+		title = fmt.Sprintf("%s 里的 %d 个 JVM 参数带过来了", sj.script, len(sj.carried))
 	default:
-		title = fmt.Sprintf("启动脚本里有 %d 个 JVM 参数没带过来", len(sj.dropped))
+		title = fmt.Sprintf("%s 里有 %d 个 JVM 参数没带过来", sj.script, len(sj.dropped))
 	}
 	note := "只带调性能的几类（-XX: 的开关和数值、-Xss 这几样、-D 里不是 Java 自己的设置的）；内存按导入页上填的；" +
 		"能让 Java 另外加载程序、执行命令、往别处写文件、改代理的和日志配置一律不带，需要的话确认可信以后到「设置 → 启动与内存」里自己加。"
