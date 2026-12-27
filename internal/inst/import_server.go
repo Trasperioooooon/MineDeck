@@ -232,7 +232,7 @@ func (res serverExtract) report(t *tasks.Task) {
 		for _, c := range res.dups {
 			names = append(names, c.names[len(c.names)-1])
 		}
-		t.Logf("这些文件和压缩包里前面的文件只差大小写，在 Windows 上是同一个文件，没有解压（留的是前面那个）：%s", shortNamesOf(names, res.nDups, 20))
+		t.Logf("这些文件和压缩包里前面的文件只差大小写，在 %s 上是同一个文件，没有解压（留的是前面那个）：%s", caseSystem, shortNamesOf(names, res.nDups, 20))
 		addCaseWarning(t, res.dups, res.nDups)
 	}
 }

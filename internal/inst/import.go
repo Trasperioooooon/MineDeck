@@ -236,7 +236,7 @@ func (m *Manager) applyModpack(ctx context.Context, t *tasks.Task, pack *modpack
 	}
 	files, dupDL := dedupeDownloads(files)
 	if len(dupDL) > 0 {
-		t.Logf("整合包清单里的这些文件和前面的落点只差大小写，在 Windows 上是同一个文件，没有下载（留的是前面那个）：%s", shortNames(dupDL, 8))
+		t.Logf("整合包清单里的这些文件和前面的落点只差大小写，在 %s 上是同一个文件，没有下载（留的是前面那个）：%s", caseSystem, shortNames(dupDL, 8))
 	}
 	if overrides, err := modpack.OverrideFiles(pack); err == nil { // 读不了的，应用覆盖目录那一步会报出来
 		conflicts := modpackCaseConflicts(files, dupDL, overrides)
@@ -307,7 +307,7 @@ func (m *Manager) applyModpack(ctx context.Context, t *tasks.Task, pack *modpack
 		t.Logf("整合包覆盖文件夹里的这些文件没有采用（由 MineDeck 自己生成，或者名字写不成普通文件）：%s", shortNames(sink.notTaken, 8))
 	}
 	if len(sink.dups) > 0 {
-		t.Logf("整合包覆盖文件夹里的这些文件和前面的文件只差大小写，在 Windows 上是同一个文件，用的是后面这个：%s", shortNames(sink.dups, 8))
+		t.Logf("整合包覆盖文件夹里的这些文件和前面的文件只差大小写，在 %s 上是同一个文件，用的是后面这个：%s", caseSystem, shortNames(sink.dups, 8))
 	}
 	// 覆盖目录可以带 server.properties：世界目录的名字指到服务器文件夹外面的整合包不要
 	// （服务器一启动就会去动那个文件夹，备份和还原也跟着找过去）。
@@ -430,6 +430,16 @@ func warnItems(names []string, total int, unit string) []tasks.WarnItem {
 	return items
 }
 
+// caseSystem 说「只差大小写的是同一个文件」时提到的系统。Linux 区分大小写，没有这种情形。
+var caseSystem = caseSystemFor(runtime.GOOS)
+
+func caseSystemFor(goos string) string {
+	if goos == "darwin" {
+		return "Mac"
+	}
+	return "Windows"
+}
+
 // addCaseWarning 只差大小写的落点写进任务结果（A13、A47）。total 是一共几组（conflicts 可能只记了前面一部分）。
 func addCaseWarning(t *tasks.Task, conflicts []caseConflict, total int) {
 	if total == 0 {
@@ -440,7 +450,7 @@ func addCaseWarning(t *tasks.Task, conflicts []caseConflict, total int) {
 		names = append(names, fmt.Sprintf("%s：留下的是「%s」（%s）", strings.Join(c.names, "、"), c.kept, c.why))
 	}
 	t.AddWarning(tasks.Warning{Kind: "import-case", Title: fmt.Sprintf("%d 组文件名只差大小写", total),
-		Note: "Windows 上文件名不分大小写，每一组都是同一个文件，只留下一份：内容是下面写的那一个，文件名可能还是最先写的那种写法。" +
+		Note: caseSystem + " 上文件名不分大小写，每一组都是同一个文件，只留下一份：内容是下面写的那一个，文件名可能还是最先写的那种写法。" +
 			"要另一份的话，导入完成以后到服务器文件夹里自己换。",
 		Items: warnItems(names, total, "组")})
 }

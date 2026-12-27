@@ -43,10 +43,11 @@ type VoiceInfo struct {
 	Remote   RemoteView `json:"remote"`
 }
 
-// musicShareOn 能不能用音乐共享（对话框里出不出「同时安装音乐共享组件」）：核心支持，且不在 Linux 上。
+// musicShareOn 能不能用音乐共享（对话框里出不出「同时安装音乐共享组件」）：核心支持，且不在 Linux 和 Mac 上。
 // Linux 无界面版不开放音乐共享（作者 12-16 定：那里采集不了房主电脑上的声音，界面上整页藏掉）。
+// Mac 版还没有采集声音的实现，同样先藏掉（作者 2026-12-28 定）。
 func musicShareOn(goos string, supported bool) bool {
-	return supported && goos != "linux"
+	return supported && goos != "linux" && goos != "darwin"
 }
 
 // Voice 汇总远程语音的状态（SVC、配置、语音隧道和 voice_host、问过没有）。

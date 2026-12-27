@@ -8,7 +8,7 @@
 
 import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
-import { SHARED, env } from "../core/env.js";
+import { SHARED, words } from "../core/env.js";
 import { icon } from "../lib/icons.js";
 import { buildModelStep, modelAbility, normalizeModels } from "./ai-connect-model.js";
 import { openModal } from "./confirm.js";
@@ -37,10 +37,7 @@ const EP_DEFAULT = { qwen: "北京", kimi: "国内站", mimo: "按量付费" };
 const PROTOS = [["openai", "OpenAI 兼容"], ["anthropic", "Claude"]];
 const AUTHS = [["", "默认"], ["bearer", "仅 Bearer"], ["api-key", "仅 api-key"], ["both", "同时发送"]];
 const ECHOS = [["auto", "自动"], ["on", "总是回传"], ["off", "不回传"]];
-// Key 的说法分平台（同现在设置页）：Linux 无界面版说 secret.key，Windows 说换 Windows 用户
-const keyTip = () => (env.isLinux
-  ? "加密保存，换机器或 secret.key 丢失后需要重填"
-  : "加密存储于本机，更换电脑或 Windows 用户后需重新填写");
+const keyTip = () => words().aiKey;
 
 // ---- 地址的小工具 ----
 export function hostOf(u) {

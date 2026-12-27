@@ -12,7 +12,7 @@
 import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h, zoomK } from "../../core/dom.js";
-import { env } from "../../core/env.js";
+import { env, words } from "../../core/env.js";
 import { curve, ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { spinWhile } from "../../kit/busy.js";
@@ -41,8 +41,8 @@ const RESERVED = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]|
 const ERR_TIP = {
   "不能以点或空格结尾": "Windows 会自动去掉名称结尾的点和空格，保存下来就不是这个名称了",
   "不能使用 Windows 设备名": "Windows 不允许 CON、PRN、AUX、NUL、COM1～COM9、LPT1～LPT9 这些名称，带扩展名的（如 CON.txt）也不行",
-  "已存在仅大小写不同的同名项": "Windows 不区分大小写，只差大小写的两个名称是同一个文件",
 };
+const errTip = msg => (msg === "已存在仅大小写不同的同名项" ? words().sameName : ERR_TIP[msg]) || msg;
 // 同名的怎么办：按最上面一层算（同后端）。覆盖时同名的文件夹合并、里面同名的文件旧的那份移入「最近删除」；跳过是整项不放；保留两份是最上面一层加编号
 const MODES = [["overwrite", "覆盖", "旧的一份移入「最近删除」；同名的文件夹合并"], ["skip", "跳过", "同名的整项不放"], ["rename", "保留两份", "新的一份名称后面加「 (2)」"]];
 const RESTORE_TIP = "恢复至原位置；原位置已有同名项时，加编号放回（代理端的转发密钥与主配置除外，需先处理原位置的那一份）";
@@ -909,7 +909,7 @@ export function mount(ctx, shell) {
     editRow.classList.add("is-bad");
     const errEl = editRow.querySelector(".fm-err");
     errEl.textContent = msg;
-    setTip(errEl, ERR_TIP[msg] || msg);
+    setTip(errEl, errTip(msg));
     shake(editRow);
     const inp = editRow.querySelector(".fm-in");
     if (inp) inp.focus({ preventScroll: true });
@@ -1544,16 +1544,16 @@ export function mount(ctx, shell) {
       it(x.dir ? "folder" : "doc", "打开", openWhy, () => openItem(name)),
       { ...it("download", x.dir ? "下载（打包为 zip）" : "下载", x.read, () => download([relOf(name)])), tip: dlTip },
       { sep: true },
-      it("pencil", "重命名", wh || x.lock || (x.link ? "链接请在资源管理器里处理" : ""), () => startEdit("rename", name)),
+      it("pencil", "重命名", wh || x.lock || (x.link ? words().link : ""), () => startEdit("rename", name)),
       it("copy", "复制到…", wh || ph || x.read, () => copyOrMove([name], false)),
-      it("moveTo", "移动到…", wh || x.lock || (x.link ? "链接请在资源管理器里处理" : ""), () => copyOrMove([name], true)),
+      it("moveTo", "移动到…", wh || x.lock || (x.link ? words().link : ""), () => copyOrMove([name], true)),
       it("archive", "压缩为 zip", wh || ph || x.read || ih, () => zipItems([name])),
     ];
     if (x.zip) {
       items.push(it("unzip", "解压到此处", wh || ph || x.read || ih, () => unzip(name, false)));
       items.push(it("unzip", "解压到…", wh || ph || x.read, () => unzip(name, true)));
     }
-    items.push({ sep: true }, it("trash", "删除", wh || x.lock || (x.link ? "链接请在资源管理器里处理" : ""), () => del([name]), true));
+    items.push({ sep: true }, it("trash", "删除", wh || x.lock || (x.link ? words().link : ""), () => del([name]), true));
     openMenu(anchor, items, { align: anchor === ptAnchor ? "left" : "right", minWidth: 188, onClose: () => { if (anchor === ptAnchor) setTimeout(dropPt, 0); } });
   }
 
@@ -1614,7 +1614,7 @@ export function mount(ctx, shell) {
     if (!r || view !== "list" || edit || r.classList.contains("is-edit")) { if (r) e.preventDefault(); return; }
     const moving = sel.has(r.dataset.n) ? [...sel] : [r.dataset.n];
     const items = moving.map(entryOf).filter(Boolean);
-    const why = writeHold() || firstOf(items, "lock") || (items.some(x => x.link) ? "链接请在资源管理器里处理" : "");
+    const why = writeHold() || firstOf(items, "lock") || (items.some(x => x.link) ? words().link : "");
     if (why) { e.preventDefault(); showTip(r.querySelector(".fm-nm") || r, why); return; }
     dragMove = moving;
     if (e.dataTransfer) {

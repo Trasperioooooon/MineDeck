@@ -52,7 +52,6 @@ const StageDir = ".minedeck/文件管理临时"
 // 给人看的几句原因：列表的 lock、read、into，以及写被拦时的报错。
 const (
 	whyRoot       = "不能对服务器文件夹本身这样做"
-	whyLink       = "这是链接或目录联接，请在资源管理器中处理"
 	whyOutside    = "指到了服务器文件夹外面，或查不清实际在哪里"
 	whyWorldLive  = "服务器运行中，存档仅可查看和下载"
 	whyLevelLive  = "读不了 server.properties，查不清存档在哪个文件夹；服务器运行中不能修改文件"
@@ -84,6 +83,16 @@ var ownRootWhy = map[string]string{
 var ownDirs = []struct{ rel, why string }{
 	{".minedeck", "MineDeck 的配置备份、换地图恢复点与已删除的文件，仅可查看和下载；已删除的文件请在「最近删除」中处理"},
 	{"config/minedeck", "MineDeck 与模组通信所用的端口和令牌，仅可查看和下载"},
+}
+
+// whyLink 链接本身不能改名、移动、删除时的原因：去系统的文件管理程序里处理。
+var whyLink = whyLinkFor(runtime.GOOS)
+
+func whyLinkFor(goos string) string {
+	if goos == "darwin" {
+		return "这是链接，请在访达中处理"
+	}
+	return "这是链接或目录联接，请在资源管理器中处理"
 }
 
 // Space 一台服务器的文件夹，带上判断规矩要用的几样。每个请求现开一个（服务器开没开、存档叫什么都可能变）。

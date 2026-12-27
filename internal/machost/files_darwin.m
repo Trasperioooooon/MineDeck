@@ -53,11 +53,21 @@ static NSString *transferID(WKDownload *download) {
     NSString *decision = MDString(MDEvent(@{@"Kind":@"policy", @"Download":@YES, @"Response":@YES,
         @"URL":MDString(response.URL.absoluteString)})[@"value"]);
     if (self.ending || self.window.attachedSheet || ![decision isEqual:@"download"]) { complete(nil); return; }
+    // 服务端拒绝时 WebKit 照样当成文件往下走，存下来的会是一段报错。
+    NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 200;
+    if (status >= 400) {
+        complete(nil);
+        MDEvent(@{@"Kind":@"complete", @"ID":transferID(download), @"Success":@NO, @"Status":@(status)});
+        return;
+    }
     NSSavePanel *panel = NSSavePanel.savePanel;
     panel.nameFieldStringValue = MDString(MDEvent(@{@"Kind":@"suggest", @"Name":MDString(suggested)})[@"value"]);
     [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse answer) {
         if (answer != NSModalResponseOK || self.ending) { complete(nil); return; }
-        NSDictionary *result = MDEvent(@{@"Kind":@"destination", @"ID":transferID(download), @"Path":MDString(panel.URL.path)});
+        // 提示里用访达显示的文件夹名，例如「文稿」而不是 Documents
+        NSString *folder = [NSFileManager.defaultManager displayNameAtPath:panel.URL.URLByDeletingLastPathComponent.path ?: @""];
+        NSDictionary *result = MDEvent(@{@"Kind":@"destination", @"ID":transferID(download),
+            @"Path":MDString(panel.URL.path), @"Folder":MDString(folder)});
         NSString *path = MDString(result[@"value"]);
         complete(path.length ? [NSURL fileURLWithPath:path] : nil);
     }];
@@ -66,6 +76,6 @@ static NSString *transferID(WKDownload *download) {
     MDEvent(@{@"Kind":@"complete", @"ID":transferID(download), @"Success":@YES});
 }
 - (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)data {
-    MDEvent(@{@"Kind":@"complete", @"ID":transferID(download), @"Success":@NO});
+    MDEvent(@{@"Kind":@"complete", @"ID":transferID(download), @"Success":@NO, @"Error":MDString(error.localizedDescription)});
 }
 @end

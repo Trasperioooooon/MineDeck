@@ -14,7 +14,7 @@ import { instant } from "./core/motion.js";
 import * as router from "./core/router.js";
 import { installHold } from "./kit/hold.js";
 import { installTip } from "./kit/tip.js";
-import { toastErr } from "./kit/toast.js";
+import { toast, toastErr } from "./kit/toast.js";
 import { needsAsk as needsDefenderAsk } from "./parts/defender.js";
 import { mountCloudShell } from "./shell/cloud.js";
 import { installCloseAsk, markWindowDialog } from "./shell/close-ask.js";
@@ -70,6 +70,10 @@ configure({
 });
 // 窗口版里打开外链失败：经右上角报错提示报出来
 host.onOpenURLFailed(e => { toastErr("无法打开链接", e); });
+host.onDownloadDone(({ folder, error }) => {
+  if (error) toastErr("下载失败", error);
+  else toast(`已保存到 ${folder}`);
+});
 host.handOffLinks();
 host.guardDrops();
 // 关窗口、从托盘退出、按刷新键以前要问的：正看着的云服务器那一页有没保存的修改、在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走

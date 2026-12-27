@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,10 +21,11 @@ type macFiles struct {
 	downloads map[string]macTransfer
 }
 
-type macTransfer struct{ tmp, dest string }
+type macTransfer struct{ tmp, dest, folder string }
 
 // WKDownload 要求目标不存在。先在目标旁创建私有目录，下载成功才替换用户所选文件。
-func (f *macFiles) begin(id, path string) (string, error) {
+// folder 是目标文件夹的显示名，提示里用。
+func (f *macFiles) begin(id, path, folder string) (string, error) {
 	if !filepath.IsAbs(path) || id == "" {
 		return "", errors.New("无效的下载目标")
 	}
@@ -37,7 +39,7 @@ func (f *macFiles) begin(id, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	t := macTransfer{filepath.Join(dir, "payload"), path}
+	t := macTransfer{filepath.Join(dir, "payload"), path, folder}
 	f.downloads[id] = t
 	return t.tmp, nil
 }
@@ -134,6 +136,33 @@ func (w *macWindow) navigation(e machost.Event) string {
 	return "cancel"
 }
 
+// complete 收尾一次下载，并把结果告诉页面。没有选定位置的是用户取消，不提示。
+func (w *macWindow) complete(e machost.Event) error {
+	t, started := w.downloads[e.ID]
+	err := w.finish(e.ID, e.Success)
+	switch {
+	case e.Status >= 400:
+		err = fmt.Errorf("服务器返回 HTTP %d", e.Status)
+	case !started:
+		return nil
+	case err == nil && !e.Success:
+		err = errors.New(cmp.Or(e.Error, "下载中断"))
+	}
+	w.reportDownload(t.folder, err)
+	return err
+}
+
+// reportDownload 的接收方是页面的 core/host.js。WebKit 没有自带的下载条，由界面弹提示。
+func (w *macWindow) reportDownload(folder string, err error) {
+	result := map[string]string{"folder": folder}
+	if err != nil {
+		log.Printf("保存下载失败：%v", err)
+		result["error"] = err.Error()
+	}
+	data, _ := json.Marshal(result)
+	w.shell.Post("eval", "window.__mdDownloadDone && window.__mdDownloadDone("+string(data)+")")
+}
+
 func (w *macWindow) fileEvent(e machost.Event) (any, error) {
 	switch e.Kind {
 	case "policy":
@@ -147,13 +176,13 @@ func (w *macWindow) fileEvent(e machost.Event) (any, error) {
 	case "suggest":
 		return macFileName(e.Name), nil
 	case "destination":
-		return w.begin(e.ID, e.Path)
-	case "complete":
-		err := w.finish(e.ID, e.Success)
+		tmp, err := w.begin(e.ID, e.Path, e.Folder)
 		if err != nil {
-			log.Printf("保存下载失败：%v", err)
+			w.reportDownload("", err)
 		}
-		return nil, err
+		return tmp, err
+	case "complete":
+		return nil, w.complete(e)
 	}
 	return nil, fmt.Errorf("未知的窗口事件 %q", e.Kind)
 }

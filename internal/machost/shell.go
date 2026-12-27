@@ -12,11 +12,11 @@ type Config struct {
 // Event 的元数据由原生委托填写，页面只能提供 Body。
 type Event struct {
 	Width, Height                      float64
-	Path, Name, ID                     string
+	Path, Name, ID, Folder, Error      string
 	Popup, Download, Response, Success bool
 	Kind, Scheme, Host, URL, Reason    string
 	Main, Zoomed                       bool
-	Port, Millis                       int
+	Port, Millis, Status               int
 	Body                               json.RawMessage
 }
 

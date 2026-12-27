@@ -18,7 +18,7 @@ import { toastErr } from "../../kit/toast.js";
 import { errorState, skeletonRows } from "../../kit/states.js";
 import { icon } from "../../lib/icons.js";
 import {
-  ASST_HEAD_TIP, FEATS, LOCAL_ONLY, PRICE_HEAD_TIP, QUOTA_HEAD_TIP, READ_ALWAYS_BODY, READ_OPTS, READ_TIP,
+  ASST_HEAD_TIP, FEATS, LOCAL_ONLY, PRICE_HEAD_TIP, QUOTA_HEAD_TIP, READ_ALWAYS_BODY, READ_OPTS, readTip,
   canManageOf, fmtCost, fmtTokens, isHeadless, makeIcon, priceLineText, quotaErr, sumCost,
 } from "./ai-shared.js";
 
@@ -68,7 +68,7 @@ export function mount(ctx) {
     onChange: (next, prev) => ctx.run(() => saveReadFiles(next, prev)),
   });
   const readField = h("div", { class: "sau-f sau-rd" },
-    h("div", { class: "sau-lb" }, h("span", { class: "sau-lt", "data-tip": READ_TIP, text: "读取本机其他文件" })),
+    h("div", { class: "sau-lb" }, h("span", { class: "sau-lt", "data-tip": readTip(), text: "读取本机其他文件" })),
     readSeg.el,
   );
   const sessVal = h("span", { class: "sau-v" });
