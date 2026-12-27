@@ -294,6 +294,8 @@ func TestRestoreRefusalsLeaveEverythingUntouched(t *testing.T) {
 		msg   string
 	}{
 		{name: "没有世界", pack: map[string]string{"server.properties": "online-mode=true\n", "ops.json": "[]"}, msg: "没有找到世界"},
+		{name: "只有插件模板", pack: map[string]string{"server.properties": "level-name=main\n", "plugins/Arena/map/level.dat": "template"}, msg: "没有找到世界"},
+		{name: "包装中的插件模板", pack: map[string]string{"server/PLUGINS/Arena/map/level.dat": "template"}, msg: "没有找到世界"},
 		{name: "世界里只有空文件夹", pack: map[string]string{"world/": "", "world/region/": "", "ops.json": "[]"}, msg: "没有找到世界"},
 		{name: "主世界是空的，东西都在下界里", pack: map[string]string{"world/region/": "", "world_nether/level.dat": "n"}, msg: "只有「world_nether」，没有主世界"},
 		{name: "主世界只剩数据包，下界还在",
@@ -522,6 +524,10 @@ func TestPlanWorldRestore(t *testing.T) {
 		skipped int
 	}{
 		// 认哪一个
+		{"世界改名时不选插件模板", "new", map[string]string{"old/level.dat": x, "plugins/Arena/map/level.dat": x, "plugins/Arena/map_nether/level.dat": x},
+			"old", []string{"new/level.dat"}, 2},
+		{"服务器明确指定的世界优先", "new", map[string]string{"server.properties": "level-name=plugins/maps/main\n", "plugins/maps/main/level.dat": x, "plugins/maps/second/level.dat": x},
+			"plugins/maps/main", []string{"new/level.dat"}, 2},
 		{"有现在这个世界名的", "world", map[string]string{"world/level.dat": x, "creative/level.dat": x},
 			"world", []string{"world/level.dat"}, 1},
 		{"包根的 server.properties 写的优先于现在的世界名", "world",

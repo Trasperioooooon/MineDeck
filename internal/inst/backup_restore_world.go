@@ -198,6 +198,13 @@ func (p *backupPack) pickWorld(level string) (string, error) {
 		}
 		return name, nil
 	}
+	// 只凭「包里唯一的世界」推断时，排除插件保存的地图模板。
+	// 上面已经按明确的世界名匹配过，也保留了只有区块时的多候选保护。
+	inPlugins := func(folder string) bool {
+		return strings.Contains("/"+winname.Fold(folder), "/PLUGINS/")
+	}
+	worlds = slices.DeleteFunc(worlds, inPlugins)
+	dims = slices.DeleteFunc(dims, inPlugins)
 	switch {
 	case len(worlds) > 1:
 		return "", errSeveralWorlds(worlds...)
