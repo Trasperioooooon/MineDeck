@@ -732,6 +732,15 @@ func frpPackage() (file, sum string, ok bool) {
 	return fmt.Sprintf("frp_%s_%s%s", frpVersion, frpcPlat.key(), frpcPlat.archiveExt()), sum, ok
 }
 
+func customFrpSources(file string) []string {
+	official := fmt.Sprintf("https://github.com/fatedier/frp/releases/download/v%s/%s", frpVersion, file)
+	// 站点镜像尚未收录 macOS 包。
+	if frpcPlat.OS == "darwin" {
+		return []string{official}
+	}
+	return dl.SiteMirrors("frp/v"+frpVersion+"/"+file, official)
+}
+
 // customManual 自动下载一直不成时手动放的办法：frp 官方的包里，frpc 就叫 frpc（Windows 上 frpc.exe）。
 func customManual(file, dir string) string {
 	return fmt.Sprintf("可以自己从 frp 的 GitHub 发布页下载 %s，把里面的 %s 放入 %s 文件夹", file, frpcPlat.exe("frpc"), dir)
@@ -756,12 +765,11 @@ func (customProvider) EnsureFrpc(con *procutil.Console) (string, error) {
 	con.Append(fmt.Sprintf("[MineDeck] 下载 frp 官方的 frpc（%s）...", file))
 	ctx, cancel := context.WithTimeout(context.Background(), frpcFreshTimeout)
 	defer cancel()
-	ghPath := fmt.Sprintf("https://github.com/fatedier/frp/releases/download/v%s/%s", frpVersion, file)
 	// 先试自家下载镜像，再试 GitHub 加速站，最后直连；镜像上没有这个平台的包时回 404，换下一个。
 	// 这里的跳转不限 https：下回来的包要对上官方的 SHA-256（frpSHA256），内容换不了；
 	// 加速站可能跳到 http 的地址，限了反而下不下来
 	pkg := filepath.Join(frpcCacheDir(), file)
-	urls := dl.SiteMirrors("frp/v"+frpVersion+"/"+file, ghPath)
+	urls := customFrpSources(file)
 	if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: pkg, SHA256: sum, MinSize: 1 << 20}, nil); err != nil {
 		_ = os.MkdirAll(dir, 0o755)
 		return "", frpcFetchFailed("下载 frp 官方的 frpc 没成", err, customManual(file, dir))

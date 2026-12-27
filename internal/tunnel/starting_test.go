@@ -84,24 +84,11 @@ func TestEditRefusedWhileStarting(t *testing.T) {
 // 登记成运行中之前再核对一遍：隧道还在、配置还是启动时拍下的那份。准备期间改、删已经被拦着，这里兜住以后别的路径改了配置的情况——
 // 对不上就把刚起来的 frpc 结束掉、不登记，报一句能直接显示的话（Codex 复审 beta.3 的建议）。
 func TestStartDropsFrpcWhenConfigChanged(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("frpc 结构检查只认 Windows PE 程序（Mac 版 frpc 见 D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("此处验证 Windows 和 macOS 的进程退出")
 	}
 	tempBase(t)
-	ping, err := exec.LookPath("ping") // 替 frpc：参数不对，马上退出
-	if err != nil {
-		t.Skip("没有 ping")
-	}
-	b, err := os.ReadFile(ping)
-	if err != nil {
-		t.Skip(err)
-	}
-	if err := os.MkdirAll(frpcDir("custom"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(frpcDir("custom"), "frpc.exe"), b, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	installExitingFrpc(t)
 	m := NewManager()
 	tun, err := m.Add(Tunnel{Provider: "custom", Name: "MC", ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 30001, LocalPort: 25565, Bound: "S1"})
 	if err != nil {

@@ -164,8 +164,8 @@ func TestStage3ModpackScanAndDiscard(t *testing.T) {
 }
 
 func TestStage3GlobalCustomTunnelCreator(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("需要已接入凭据存储的平台")
 	}
 	oldBase := app.Base
 	oldKeyDir := secret.KeyDir()

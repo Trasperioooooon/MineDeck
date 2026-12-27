@@ -539,24 +539,11 @@ func TestLastErrorTruncatesByRune(t *testing.T) {
 
 // frpc 跑起来时清掉上一次的失败原因；没报错就自己退出时，记一条「意外退出」（卡片上看得到，不用点开日志）。
 func TestUnexpectedExitShownAsLastError(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("借系统的 ping 冒充 frpc，用例里平台钉成 Windows（见 TestMain），别的系统上的 ping 过不了 frpc 的结构检查")
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("此处验证 Windows 和 macOS 的进程退出")
 	}
 	tempBase(t)
-	ping, err := exec.LookPath("ping") // 替 frpc：参数不对，马上退出
-	if err != nil {
-		t.Skip("没有 ping")
-	}
-	b, err := os.ReadFile(ping)
-	if err != nil {
-		t.Skip(err)
-	}
-	if err := os.MkdirAll(frpcDir("custom"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(frpcDir("custom"), "frpc.exe"), b, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	installExitingFrpc(t)
 	m := NewManager()
 	tt, err := m.Add(Tunnel{Provider: "custom", Name: "自建", ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 25566, LocalPort: 25565})
 	if err != nil {
@@ -697,8 +684,8 @@ func TestUnusedPortsNotStored(t *testing.T) {
 // Stop 要等「运行中」的登记撤掉再返回：界面上停了紧接着就改（改公网端口、解绑），登记还在会被「请先停止隧道再修改」拒掉。
 // 这里让撤登记故意慢 150 毫秒（真的是 frpc 退出以后由等它的协程撤，机器忙时也会慢），Stop 返回以后马上改应当改得成。
 func TestStopWaitsUntilDeregistered(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("此用例覆盖 Windows 和 macOS")
 	}
 	tempBase(t)
 	old := stopWait
