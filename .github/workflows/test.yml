@@ -55,6 +55,34 @@ jobs:
         run: go vet ./...
       - name: go build
         run: go build ./...
+      - name: 打包并校验签名
+        shell: bash
+        run: |
+          out=$(mktemp -d "$RUNNER_TEMP/minedeck.XXXXXX")
+          bundle="$out/MineDeck.app"
+          go build -o "$out/pack-macos" ./tools/pack-macos
+          "$out/pack-macos" -out "$bundle"
+          codesign --verify --strict --verbose=2 "$bundle"
+
+          plist="$bundle/Contents/Info.plist"
+          version=$(awk -F'"' '/^const Version = / {print $2}' internal/app/app.go)
+          test -n "$version"
+          check_plist() {
+            local actual
+            actual=$(plutil -extract "$1" raw -expect string "$plist")
+            if [[ "$actual" != "$2" ]]; then
+              echo "$1 应为 $2，实际为 $actual" >&2
+              exit 1
+            fi
+          }
+          check_plist CFBundleIdentifier com.minedeck.app
+          check_plist CFBundleShortVersionString "$version"
+          check_plist CFBundleVersion "$version"
+          check_plist CFBundleIconFile MineDeck
+          for icon in MineDeck.icns StatusTemplate.png StatusTemplate@2x.png; do
+            test -s "$bundle/Contents/Resources/$icon"
+            cmp "deploy/macos/$icon" "$bundle/Contents/Resources/$icon"
+          done
       - name: go test
         run: go test ./... -count=1
       # 真钥匙串那条用例在登录钥匙串锁着时会自己跳过，上面那步的输出看不出来。单独带 -v 跑一遍，日志里写明是过了还是跳过了
