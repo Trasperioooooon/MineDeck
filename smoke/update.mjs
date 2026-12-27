@@ -51,7 +51,7 @@ const ask = async () => {
   const t = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find(x => x.type === "page"), ws = new WebSocket(t.webSocketDebuggerUrl);
   return new Promise((ok, no) => { ws.onerror = no; ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { awaitPromise: true, returnByValue: true, expression: `(async () => { const h = { "X-Token": sessionStorage.getItem("amh_token") || localStorage.getItem("amh_token") }; const g = async u => (await (await fetch(u, { headers: h })).json()).data; return JSON.stringify([await g("/api/app"), await g("/api/tunnels")]); })()` } })); ws.onmessage = e => { ok(JSON.parse(JSON.parse(e.data).result.result.value)); ws.close(); }; });
 };
-let r = null; for (let i = 0; i < 20 && !r; i++) { try { r = await ask(); } catch { await sleep(1000); } }
+let r = null; for (let i = 0; i < 30 && !r; i++) { try { const x = await ask(); if (x[0] && x[1]) r = x; } catch { /* 页面还没起来 */ } if (!r) await sleep(1000); }
 check(`更新后报 ${WANT}`, !!r && r[0].version === WANT, r ? r[0].version : "问不到");
 if (r) { check("设置保留", pick(r[0].config) === pick(a0.config), pick(r[0].config)); check("隧道保留", r[1].map(t => `${t.name}:${t.localPort}:${t.remotePort}`).join() === t0, t0); }
 const left = fs.readdirSync(dir).filter(f => /new|update\.bat|\.old/i.test(f)); check("没有残留的临时文件", !left.length, left.join());
