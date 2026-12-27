@@ -227,7 +227,10 @@ func TestNoticeRejectsSiteChecksumConflict(t *testing.T) {
 			return noticeResponse(r, strings.Repeat("b", 64)+"  "+platformAssetName())
 		}
 	})}
-	if _, _, err := CheckNotice(t.Context(), app.DefaultUpdateRepo); !errors.Is(err, errChecksumMismatch) {
-		t.Fatalf("通知不能忽略官网校验值冲突：%v", err)
-	}
+	// 官网先报告冲突时检查可以提前返回。恢复测试用客户端和地址前，等另一条查询响应取消。
+	synctest.Test(t, func(t *testing.T) {
+		if _, _, err := CheckNotice(t.Context(), app.DefaultUpdateRepo); !errors.Is(err, errChecksumMismatch) {
+			t.Fatalf("通知不能忽略官网校验值冲突：%v", err)
+		}
+	})
 }
