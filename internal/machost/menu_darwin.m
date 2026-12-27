@@ -25,7 +25,9 @@ static void item(NSMenu *menu, NSString *title, NSString *key, SEL action, id ta
 - (void)trackMenu:(NSNotification *)note {
     if ([note.object isKindOfClass:NSMenu.class]) [self.tracking addObject:note.object];
 }
-- (void)untrackMenu:(NSNotification *)note { [self.tracking removeObject:note.object]; }
+- (void)untrackMenu:(NSNotification *)note {
+    if ([note.object isKindOfClass:NSMenu.class]) [self.tracking removeObject:note.object];
+}
 
 - (void)installMenus {
     NSApp.mainMenu = [NSMenu new];
@@ -53,9 +55,9 @@ static void item(NSMenu *menu, NSString *title, NSString *key, SEL action, id ta
     NSMenu *window = section(@"窗口");
     NSApp.windowsMenu = window;
     self.window.excludedFromWindowsMenu = YES;
-    item(window, @"最小化", @"m", @selector(performMiniaturize:), self.window);
-    item(window, @"缩放", @"", @selector(performZoom:), self.window);
-    item(window, @"关闭", @"w", @selector(performClose:), self.window);
+    item(window, @"最小化", @"m", @selector(performMiniaturize:), nil);
+    item(window, @"缩放", @"", @selector(performZoom:), nil);
+    item(window, @"关闭", @"w", @selector(performClose:), nil);
     [window addItem:NSMenuItem.separatorItem];
     item(window, @"MineDeck", @"", @selector(restore:), self);
 
@@ -87,6 +89,7 @@ static void item(NSMenu *menu, NSString *title, NSString *key, SEL action, id ta
     [NSNotificationCenter.defaultCenter removeObserver:self];
     if (self.status) [NSStatusBar.systemStatusBar removeStatusItem:self.status];
     self.status = nil;
+    NSApp.windowsMenu = nil;
     NSApp.mainMenu = nil;
 }
 @end
