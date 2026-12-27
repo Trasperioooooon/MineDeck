@@ -563,7 +563,7 @@ func TestLinuxArm64MojangRefusedExplicitlyAndUnsupportedArch(t *testing.T) {
 			mu.Unlock()
 		}
 
-		if err := fromMojangTo(context.Background(), 21, Dir(21), logf, nil); err == nil || !strings.Contains(err.Error(), "Linux ARM64") {
+		if err := fromMojangTo(context.Background(), 21, Dir(21), logf, nil, nil); err == nil || !strings.Contains(err.Error(), "Linux ARM64") {
 			t.Fatalf("linux/arm64 应明确报错不支持 Mojang：%v", err)
 		}
 		if n := dials.count("launchermeta.mojang.com"); n != 0 {
@@ -591,7 +591,7 @@ func TestLinuxArm64MojangRefusedExplicitlyAndUnsupportedArch(t *testing.T) {
 		if err := fromAdoptium(context.Background(), 21, t.TempDir(), func(string, ...any) {}, nil, nil); err == nil {
 			t.Fatal("linux/386 Adoptium 应拒绝")
 		}
-		if err := fromMojangTo(context.Background(), 21, t.TempDir(), func(string, ...any) {}, nil); err == nil {
+		if err := fromMojangTo(context.Background(), 21, t.TempDir(), func(string, ...any) {}, nil, nil); err == nil {
 			t.Fatal("linux/386 Mojang 应拒绝")
 		}
 	})
@@ -672,7 +672,7 @@ func TestLinuxAmd64MojangManifestFilesLinksAndSecurity(t *testing.T) {
 		t.Run(bad.name, func(t *testing.T) {
 			manifestFiles = bad.files
 			dest := filepath.Join(t.TempDir(), "java-21")
-			if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err == nil {
+			if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil, nil); err == nil {
 				t.Fatalf("%s 应拒绝", bad.name)
 			}
 			if _, err := os.Stat(dest); !os.IsNotExist(err) {
@@ -693,7 +693,7 @@ func TestLinuxAmd64MojangManifestFilesLinksAndSecurity(t *testing.T) {
 		},
 	}
 	dest := filepath.Join(t.TempDir(), "java-21")
-	if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err != nil {
+	if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil, nil); err != nil {
 		t.Fatalf("linux/amd64 Mojang 目录与文件下载失败：%v", err)
 	}
 	if b, err := os.ReadFile(filepath.Join(dest, "bin", "java")); err != nil || string(b) != string(javaBody) {
@@ -714,7 +714,7 @@ func TestLinuxAmd64MojangManifestFilesLinksAndSecurity(t *testing.T) {
 		"target": "../java.base/LICENSE",
 	}
 	destLink := filepath.Join(t.TempDir(), "java-21-link")
-	err := fromMojangTo(context.Background(), 21, destLink, func(string, ...any) {}, nil)
+	err := fromMojangTo(context.Background(), 21, destLink, func(string, ...any) {}, nil, nil)
 	if err != nil {
 		if os.Getenv("CI") == "" && runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
 			t.Skip("当前 Windows 环境无建符号链接权限：" + err.Error())
@@ -1004,7 +1004,7 @@ func TestMojangManifestSymlinkGraphDuplicatesAndCleanup(t *testing.T) {
 				destName = "java-21"
 			}
 			dest := filepath.Join(t.TempDir(), destName)
-			if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err == nil {
+			if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil, nil); err == nil {
 				t.Fatalf("%s 应被拦截", tc.name)
 			}
 			if _, err := os.Stat(dest); !os.IsNotExist(err) {
@@ -1027,7 +1027,7 @@ func TestMojangManifestSymlinkGraphDuplicatesAndCleanup(t *testing.T) {
 		manifestFiles = map[string]any{
 			"bin/java": fileEntry("/files/java"),
 		}
-		if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err != nil {
+		if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil, nil); err != nil {
 			t.Fatalf("正常清单应成功：%v", err)
 		}
 		if _, err := os.Lstat(stale); !os.IsNotExist(err) {
@@ -1049,7 +1049,7 @@ func TestMojangManifestSymlinkGraphDuplicatesAndCleanup(t *testing.T) {
 			"bin/java":   fileEntry("/files/java"),
 			"lib/broken": fileEntry("/files/not-found"),
 		}
-		if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err == nil {
+		if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil, nil); err == nil {
 			t.Fatal("缺少文件时应返回错误")
 		}
 		if b, err := os.ReadFile(filepath.Join(dest, "bin", "java")); err != nil || string(b) != string(javaBody) {
@@ -1159,7 +1159,7 @@ func TestFromMojangToReusesVerifiedFilesAndPrunesStaleEntries(t *testing.T) {
 	}
 
 	dest := filepath.Join(t.TempDir(), "java-21")
-	if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err == nil {
+	if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil, nil); err == nil {
 		t.Fatal("第 1 次下载第 3 个文件返回 500，应当失败")
 	}
 
@@ -1190,7 +1190,7 @@ func TestFromMojangToReusesVerifiedFilesAndPrunesStaleEntries(t *testing.T) {
 
 	// 恢复正常，第 2 次重试
 	failThird.Store(false)
-	if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil); err != nil {
+	if err := fromMojangTo(context.Background(), 21, dest, func(string, ...any) {}, nil, nil); err != nil {
 		t.Fatalf("第 2 次重试应成功：%v", err)
 	}
 

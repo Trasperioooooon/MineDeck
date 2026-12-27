@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/dl"
 	"minedeck/internal/mcsrc"
 )
 
@@ -306,7 +307,9 @@ func (m *Manager) migrateLog4j(ctx context.Context, i *Instance) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, log4jMigrateTimeout)
 		defer cancel()
-		conflict, err := fetchAndPublishLog4jXML(ctx, i.Dir, xml)
+		conflict, err := fetchAndPublishLog4jXML(ctx, i.Dir, xml, func(from, to string, speed int64) {
+			note(dl.SwitchLine(xml, from, to, speed))
+		})
 		if err != nil {
 			note(log4jFetchErrNote(i.MC, xml, fix, err))
 			return
@@ -438,24 +441,24 @@ func (m *Manager) applyLog4jFixLocked(i *Instance, fix log4jFix, xml string, jar
 
 // fetchAndPublishLog4jXML 确保实例目录里有官方日志配置；需要下载时先下到临时目录，落进实例目录前拿着路径锁再看一次目标文件
 // （A25 下载并发保护）：下载期间用户如果自己保存了同名、但不是官方那份的日志配置，绝不覆盖，返回 conflict=true。
-func fetchAndPublishLog4jXML(ctx context.Context, dir, name string) (conflict bool, err error) {
+func fetchAndPublishLog4jXML(ctx context.Context, dir, name string, onSwitch log4jSwitch) (conflict bool, err error) {
 	if _, official := log4jXMLOnDisk(dir, name); official {
 		return false, nil
 	}
-	data, err := stageLog4jXML(ctx, name)
+	data, err := stageLog4jXML(ctx, name, onSwitch)
 	if err != nil {
 		return false, err
 	}
 	return publishLog4jXMLIfAbsent(ctx, dir, name, data)
 }
 
-func stageLog4jXML(ctx context.Context, name string) ([]byte, error) {
+func stageLog4jXML(ctx context.Context, name string, onSwitch log4jSwitch) ([]byte, error) {
 	stageDir, err := os.MkdirTemp("", "minedeck-log4j-*")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(stageDir)
-	if err := fetchLog4jXML(ctx, stageDir, name); err != nil {
+	if err := fetchLog4jXML(ctx, stageDir, name, onSwitch); err != nil {
 		return nil, err
 	}
 	return os.ReadFile(filepath.Join(stageDir, name))

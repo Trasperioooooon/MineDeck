@@ -28,7 +28,7 @@ func stubLog4jFetch(t *testing.T, fail func() error) *[]string {
 	old := fetchLog4jXML
 	t.Cleanup(func() { fetchLog4jXML = old })
 	var got []string
-	fetchLog4jXML = func(_ context.Context, dir, name string) error {
+	fetchLog4jXML = func(_ context.Context, dir, name string, _ log4jSwitch) error {
 		got = append(got, name)
 		if fail != nil {
 			if err := fail(); err != nil {
@@ -373,6 +373,25 @@ func waitConsole(t *testing.T, i *Instance, sub string) {
 	}
 }
 
+func TestLog4jSwitchLog(t *testing.T) {
+	old := fetchLog4jXML
+	t.Cleanup(func() { fetchLog4jXML = old })
+	fetchLog4jXML = func(_ context.Context, dir, name string, report log4jSwitch) error {
+		report("a.example", "b.example", 38000)
+		return nil
+	}
+	i := &Instance{Settings: Settings{Name: "t", Core: mcsrc.CoreVanilla, MC: "1.12.2"}, Dir: t.TempDir()}
+	for _, step := range []func(context.Context, *tasks.Task, *Instance){applyImportLog4j, restoreLog4jXML} {
+		tk, _ := tasks.NewManager().New("导入", []string{"导入"})
+		tk.StartStep(0)
+		step(t.Context(), tk, i)
+		s := tk.Snapshot()
+		if s.NetSwitch == nil || s.NetSwitch.Host != "b.example" || !strings.Contains(strings.Join(s.Log, "\n"), "从 a.example 下载 "+log4jXML) {
+			t.Fatalf("缺少换线记录：%v", s.Log)
+		}
+	}
+}
+
 // 整合包导入收尾：引用着 17-111 的也要确认那份还是官方的。
 func TestRestoreLog4jXML17(t *testing.T) {
 	fetched := stubLog4jFetch(t, nil)
@@ -413,16 +432,16 @@ func TestFetchLog4jXMLVerifies(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, log4jXML17)
 	ctx := context.Background()
-	if err := fetchLog4jXML(ctx, dir, log4jXML17); err != nil || mustRead(t, path) != string(body) || hits.Load() != 1 {
+	if err := fetchLog4jXML(ctx, dir, log4jXML17, nil); err != nil || mustRead(t, path) != string(body) || hits.Load() != 1 {
 		t.Fatalf("第一次下载：%v hits=%d", err, hits.Load())
 	}
-	if err := fetchLog4jXML(ctx, dir, log4jXML17); err != nil || hits.Load() != 1 {
+	if err := fetchLog4jXML(ctx, dir, log4jXML17, nil); err != nil || hits.Load() != 1 {
 		t.Fatalf("对得上不该重新下载：%v hits=%d", err, hits.Load())
 	}
 	if err := os.WriteFile(path, []byte("<Configuration>别人换的</Configuration>"+strings.Repeat(" ", 100)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := fetchLog4jXML(ctx, dir, log4jXML17); err != nil || mustRead(t, path) != string(body) || hits.Load() != 2 {
+	if err := fetchLog4jXML(ctx, dir, log4jXML17, nil); err != nil || mustRead(t, path) != string(body) || hits.Load() != 2 {
 		t.Fatalf("被换掉了应重新下载：%v hits=%d", err, hits.Load())
 	}
 
@@ -431,7 +450,7 @@ func TestFetchLog4jXMLVerifies(t *testing.T) {
 	if err := os.WriteFile(path, []byte("原来的"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := fetchLog4jXML(ctx, dir, log4jXML17); err == nil || mustRead(t, path) != "原来的" {
+	if err := fetchLog4jXML(ctx, dir, log4jXML17, nil); err == nil || mustRead(t, path) != "原来的" {
 		t.Fatalf("内容对不上应报错、不动原来的文件：%v %q", err, mustRead(t, path))
 	}
 }
