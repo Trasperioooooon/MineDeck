@@ -140,6 +140,10 @@ func TestWatchOrphan(t *testing.T) {
 			if len(saved) != 1 {
 				t.Fatal("missing registration")
 			}
+			// 转义后的路径两边也能相等，另行确认登记的是实际路径
+			if filepath.Base(saved[0].Directory) != "我的 服务器" {
+				t.Fatalf("登记的工作目录不是实际路径 %q", saved[0].Directory)
+			}
 			if saved[0].orphan() {
 				t.Fatal("仍由父进程管理")
 			}
