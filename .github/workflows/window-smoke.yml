@@ -1,4 +1,4 @@
-# 临时：v3.5.2 发版前在 GitHub 的 Windows 机器上开一次真的 WebView2 窗口，用系统级按键和鼠标走一遍。不进 main。
+# 临时：v3.5.2 发布以后，在 GitHub 的 Windows 机器上从旧版本在程序里更新过来。不进 main。
 name: Window smoke (temporary)
 on:
   push:
@@ -6,30 +6,16 @@ on:
 permissions:
   contents: read
 jobs:
-  window:
+  update:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        part: [focus, window, keys, server]
+        from: [v3.5.1, v3.5.0-beta.8, v3.3.5]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version: "1.27"
-          check-latest: true
-      - name: Build
-        run: go build -trimpath -ldflags="-s -w -H windowsgui" -o C:\md\new.exe ./cmd/minedeck
-      - name: Playwright client
-        working-directory: tools/ui-dev
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Smoke
-        run: node smoke/run.mjs ${{ matrix.part }}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shots-${{ matrix.part }}
-          path: C:\md\out
+      - name: In-app update
+        run: node smoke/update.mjs ${{ matrix.from }} v3.5.2
