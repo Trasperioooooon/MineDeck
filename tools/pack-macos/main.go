@@ -1,5 +1,5 @@
 // Command pack-macos 从仓库根目录构建自用的 Apple 芯片应用包。
-// 先将工具编译到仓库外，再在根目录执行该工具并指定 -out。
+// 每次打包先从同一检出重新将工具编译到仓库外，再在根目录执行该工具并指定 -out。
 package main
 
 import (
@@ -26,7 +26,8 @@ func main() {
 
 // 在解析过的父目录创建新包。已有的应用可能还在运行，不能就地覆盖。
 func destination(out string) (string, error) {
-	if filepath.Ext(out) != ".app" {
+	out = filepath.Clean(out)
+	if filepath.Ext(out) != ".app" || filepath.Base(out) == ".app" {
 		return "", fmt.Errorf("请指定 -out 应用包路径")
 	}
 	root, err := os.Stat(".")
@@ -60,7 +61,8 @@ func destination(out string) (string, error) {
 func run(tool string, args ...string) error {
 	cmd := exec.Command(tool, args...)
 	if tool == "go" {
-		cmd.Env = append(os.Environ(), "GOOS=darwin", "GOARCH=arm64")
+		cmd.Env = append(os.Environ(), "GOOS=darwin", "GOARCH=arm64", "MACOSX_DEPLOYMENT_TARGET=13.0",
+			"CGO_CFLAGS=-O2 -g -mmacosx-version-min=13.0", "CGO_LDFLAGS=-O2 -g -mmacosx-version-min=13.0")
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
