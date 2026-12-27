@@ -32,6 +32,9 @@ func newMacWindow(shell machost.Shell, raw string, stop func()) *macWindow {
 }
 
 func (w *macWindow) run(cfg machost.Config, sig <-chan os.Signal) bool {
+	if w.stopAll == nil {
+		return false
+	}
 	defer close(w.done)
 	return w.shell.Run(cfg, func(e machost.Event) (any, error) {
 		if e.Kind == "started" {
