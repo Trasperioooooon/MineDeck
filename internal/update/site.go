@@ -260,8 +260,14 @@ func checkSite(ctx context.Context, repo, channel, current string) (*Release, bo
 	var ghSum string
 	st := checksumMissing
 	if wantAsset != "" {
-		sumCtx, cancel := context.WithTimeout(ctx, siteChecksumTimeout)
+		wait := sumsRoute.wait(ctx, githubWebBase)
+		sumCtx, cancel := context.WithTimeout(ctx, wait)
 		ghSum, st = fetchChecksumStrict(sumCtx, ghSumURL, wantAsset)
+		if st != checksumUnreachable {
+			sumsRoute.reachable(githubWebBase)
+		} else if sumCtx.Err() == context.DeadlineExceeded {
+			sumsRoute.timeout(ctx, githubWebBase, wait)
+		}
 		cancel()
 	}
 

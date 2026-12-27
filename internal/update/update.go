@@ -140,7 +140,7 @@ func Check(ctx context.Context, repo string) (*Release, bool, error) {
 func RunStartupCheck(ctx context.Context, repo string, logf func(string, ...any)) {
 	ch := app.UpdateChannelFor(app.GetConfig().UpdateChannel, currentVersion)
 	label := ChannelLabel(ch)
-	rel, has, err := check(ctx, repo, ch, currentVersion)
+	rel, has, err := check(context.WithValue(ctx, noticeKey{}, true), repo, ch, currentVersion)
 	if err != nil {
 		if logf != nil {
 			logf("%s：后台检查更新失败：%v", label, err)
@@ -254,11 +254,13 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 		}
 		if siteRes.err == nil {
 			// 官网已拿到结果：给 GitHub 有限时间窗口，超时或不可达就直接用官网结果
-			timer := time.NewTimer(siteChecksumTimeout)
+			wait := apiRoute.wait(ctx, apiBase)
+			timer := time.NewTimer(wait)
 			select {
 			case ghRes = <-ghCh:
 				gotGH = true
 			case <-timer.C:
+				apiRoute.timeout(ctx, apiBase, wait)
 				cancelGH()
 			case <-ctx.Done():
 				cancelGH()
@@ -271,11 +273,13 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 	case ghRes = <-ghCh:
 		gotGH = true
 		if ghRes.err == nil {
-			timer := time.NewTimer(siteChecksumTimeout)
+			wait := siteRoute.wait(ctx, siteBase)
+			timer := time.NewTimer(wait)
 			select {
 			case siteRes = <-siteCh:
 				gotSite = true
 			case <-timer.C:
+				siteRoute.timeout(ctx, siteBase, wait)
 			case <-ctx.Done():
 			}
 			timer.Stop()
@@ -290,6 +294,12 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 	}
 	siteOK := gotSite && siteRes.err == nil && siteRes.rel != nil
 	ghOK := gotGH && ghRes.err == nil && ghRes.rel != nil
+	if siteOK {
+		siteRoute.reachable(siteBase)
+	}
+	if ghOK {
+		apiRoute.reachable(apiBase)
+	}
 	switch {
 	case siteOK && ghOK:
 		if ghRes.rel.Tag != "" && (siteRes.rel.Tag == "" || compare(ghRes.rel.Tag, siteRes.rel.Tag) > 0) {
