@@ -74,8 +74,11 @@ func TestFrpcReservesTimeForFallback(t *testing.T) {
 	next := dl.Client.Transport
 	var deadlines []time.Time
 	dl.Client = &http.Client{Transport: openfrpRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		at, _ := r.Context().Deadline()
-		deadlines = append(deadlines, at)
+		// 测速请求可并发发出，只统计串行的整包下载。
+		if !strings.HasPrefix(r.Header.Get("Range"), "bytes=0-") {
+			at, _ := r.Context().Deadline()
+			deadlines = append(deadlines, at)
+		}
 		return next.RoundTrip(r)
 	})}
 	if _, err := (customProvider{}).EnsureFrpc(procutil.NewConsole()); err != nil {

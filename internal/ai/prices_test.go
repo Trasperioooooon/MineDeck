@@ -399,8 +399,12 @@ func TestPriceDownloadRedirect(t *testing.T) {
 	if got := cdn.requests(); len(got) != 1 || got[0].Header.Get("Referer") != "" || client.CheckRedirect != nil {
 		t.Fatalf("跨站跳转多带了请求头或改动了共用客户端：%+v", got)
 	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return nil }
+	if err := b.Refresh(t.Context()); err != nil || len(cdn.requests()) != 2 || cdn.requests()[1].Header.Get("Referer") != "" {
+		t.Fatalf("调用方允许跳转时仍应清除跨源 Referer：%v", err)
+	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	if err := b.Refresh(t.Context()); err == nil || len(cdn.requests()) != 1 {
+	if err := b.Refresh(t.Context()); err == nil || len(cdn.requests()) != 2 {
 		t.Fatalf("必须尊重调用方的跳转限制：%v", err)
 	}
 }

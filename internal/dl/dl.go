@@ -87,7 +87,9 @@ func DownloadRedirect(check func(*http.Request, []*http.Request) error) func(*ht
 		return refuseRedirectSecrets
 	}
 	return func(req *http.Request, via []*http.Request) error {
-		stripCrossOriginReferer(req, via)
+		if err := refuseRedirectSecrets(req, via); err != nil {
+			return err
+		}
 		return check(req, via)
 	}
 }

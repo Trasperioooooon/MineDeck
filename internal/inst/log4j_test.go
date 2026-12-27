@@ -378,7 +378,7 @@ func TestLog4jSwitchLog(t *testing.T) {
 	t.Cleanup(func() { fetchLog4jXML = old })
 	fetchLog4jXML = func(_ context.Context, dir, name string, report log4jSwitch) error {
 		report("a.example", "b.example", 38000)
-		return nil
+		return os.WriteFile(filepath.Join(dir, name), []byte("<Configuration/>"), 0o644)
 	}
 	i := &Instance{Settings: Settings{Name: "t", Core: mcsrc.CoreVanilla, MC: "1.12.2"}, Dir: t.TempDir()}
 	for _, step := range []func(context.Context, *tasks.Task, *Instance){applyImportLog4j, restoreLog4jXML} {
@@ -389,6 +389,12 @@ func TestLog4jSwitchLog(t *testing.T) {
 		if s.NetSwitch == nil || s.NetSwitch.Host != "b.example" || !strings.Contains(strings.Join(s.Log, "\n"), "从 a.example 下载 "+log4jXML) {
 			t.Fatalf("缺少换线记录：%v", s.Log)
 		}
+	}
+	i = &Instance{Settings: Settings{Name: "migrate", Core: mcsrc.CoreVanilla, MC: "1.12.2"}, Dir: t.TempDir(), Console: newConsole()}
+	m := &Manager{insts: map[string]*Instance{i.Name: i}}
+	m.MigrateLog4j(t.Context())
+	if lines := strings.Join(i.Console.Lines(), "\n"); !strings.Contains(lines, "从 a.example 下载 "+log4jXML) {
+		t.Fatalf("后台整理缺少换线记录：%s", lines)
 	}
 }
 

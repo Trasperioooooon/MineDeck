@@ -160,6 +160,14 @@ func TestRedirectReferer(t *testing.T) {
 	}
 }
 
+func TestDownloadRedirectKeepsDefaultChecks(t *testing.T) {
+	check := DownloadRedirect(func(*http.Request, []*http.Request) error { return nil })
+	target := &url.URL{Scheme: "https", Host: "files.example", User: url.User("example")}
+	if err := check(&http.Request{URL: target}, nil); err == nil {
+		t.Fatal("调用方允许跳转也不能使用带账号的地址")
+	}
+}
+
 // TestGuardedClientFollowsCDN 整条链路走一遍：白名单站点跳到名单外的 CDN 要跟过去拿到文件；
 // 跳到 http 的中断。这两条是真实整合包里天天发生的事（2026-11-10 实测 github.com 的发布文件
 // 跳 release-assets.githubusercontent.com，edge.forgecdn.net 跳 mediafilez.forgecdn.net）。
