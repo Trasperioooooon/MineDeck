@@ -6,6 +6,7 @@
 import { isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { atLeast } from "../../kit/busy.js";
 import { confirm, openModal } from "../../kit/confirm.js";
 import { formDialog } from "../../kit/form-dialog.js";
 import { setHold, setIdle } from "../../kit/hold.js";
@@ -28,6 +29,7 @@ export function mount(ctx) {
   let local = true;
   let sessionCount = 0;
   let priceBusy = false;
+  let paintPriceDialog = () => {}; // 眼下开着的单价弹窗怎么重画
   // 正在就地改的上限：{ id, input, initVal }，改完即存；同一项的保存共用同一个进行中的 Promise
   let editing = null;
   const savingQuota = new Map();
@@ -331,9 +333,9 @@ export function mount(ctx) {
             ? `公开价格 · ${meta.updated} 更新 · ${(meta.count || 0).toLocaleString("en-US")} 个模型`
             : "公开价格尚未下载";
       const refreshBtn = h("button", {
-        type: "button", class: "k-btn-ico", "aria-label": "刷新价格数据", "data-tip": "刷新价格数据", html: icon("refresh"),
+        type: "button", class: "k-btn-ico", "aria-label": "刷新价格数据", "data-tip": "刷新价格数据", html: icon("refresh", priceBusy ? "k-spin" : ""),
+        "aria-busy": priceBusy ? "true" : undefined,
       });
-      if (refreshBtn.querySelector(".ico")) refreshBtn.querySelector(".ico").classList.toggle("k-spin", priceBusy);
       refreshBtn.addEventListener("click", () => ctx.run(refreshPrices));
       if (!canManage || !need || priceBusy) setHold(refreshBtn, !canManage ? LOCAL_ONLY() : priceBusy ? "正在刷新…" : "当前无需下载公开价格");
       const mp = view.modelPrice;
@@ -378,14 +380,13 @@ export function mount(ctx) {
       priceBusy = true;
       render();
       try {
-        const v = await ctx.api.post("/api/ai/prices/refresh", {});
-        if (!alive) return;
-        absorb(v);
+        // 数据一到就生效，只是键多转一会儿。等转够了才用的话，这中间删掉的单价会被这份旧的盖回来
+        await ctx.wait(atLeast(ctx.api.post("/api/ai/prices/refresh", {}).then(v => { if (alive) absorb(v); })));
       } catch (e) {
         if (!isLeft(e)) toastErr("刷新价格数据失败", e);
       } finally {
         priceBusy = false;
-        if (alive) render();
+        if (alive) paintPriceDialog();
       }
     };
     const deletePrice = async model => {
@@ -399,6 +400,7 @@ export function mount(ctx) {
         if (!isLeft(e)) toastErr("删除自填单价失败", e);
       }
     };
+    paintPriceDialog = render;
     render();
   }
 

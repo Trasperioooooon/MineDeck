@@ -106,6 +106,55 @@ func TestGlobalFrpsConfigOps(t *testing.T) {
 	}
 }
 
+// 端口和令牌分两个文件保存。第二个文件写不进去时，重试前不能拿新服务端配旧令牌。
+func TestGlobalFrpsSaveFailureKeepsPair(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("本用例使用本机密钥存储")
+	}
+	for _, tc := range []struct {
+		name  string
+		block string
+		patch string
+	}{
+		{"更换令牌失败", "secrets.json.tmp", `"frpsToken":"next-test-value"`},
+		{"清除令牌失败", "secrets.json.tmp", `"frpsTokenClear":true`},
+		{"保存地址失败", "config.json", `"frpsToken":"next-test-value"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg, _ := newCatalog(t)
+			save := func(body string) error {
+				_, err := reg.Do(t.Context(), ops.Caller{Source: ops.SrcUI, Local: true}, "app.config.set", ops.Args(body))
+				return err
+			}
+			if err := save(`{"frpsAddr":"old.example.com","frpsPort":7000,"frpsToken":"previous-test-value"}`); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(app.Base, tc.block)
+			if tc.block == "config.json" {
+				if err := os.Rename(path, path+".previous"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := save(`{"frpsAddr":"new.example.com","frpsPort":7001,` + tc.patch + `}`); err == nil || ops.CodeOf(err) != 500 {
+				t.Errorf("写入失败应返回 500：%v", err)
+			}
+			if c := app.GetConfig(); c.FrpsAddr != "old.example.com" || c.FrpsPort != 7000 || app.FrpsToken() != "previous-test-value" {
+				t.Error("写入失败后服务端和令牌应保留原值")
+			}
+			if tc.block != "config.json" {
+				raw, err := os.ReadFile(app.ConfigFile())
+				var disk app.Config
+				if err != nil || json.Unmarshal(raw, &disk) != nil || disk.FrpsAddr != "old.example.com" || disk.FrpsPort != 7000 {
+					t.Error("令牌保存失败后磁盘上的配置仍应指向原服务端")
+				}
+			}
+		})
+	}
+}
+
 func TestStage5TaskRetryOpAndRestart(t *testing.T) {
 	reg, mgr := newCatalogMgr(t)
 	ctx := context.Background()

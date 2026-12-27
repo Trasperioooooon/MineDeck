@@ -158,7 +158,7 @@ module.exports = {
     for (const v of PHONES) {
       const where = `（${v.width}×${v.height}）`;
       const page = await openNarrow(t, "#/task/t-run", { viewport: v, state: taskState(), query: "?slowMs=60000" });
-      await page.waitForSelector(".tk-panel");
+      await page.waitForSelector(".tk-col");
       await page.waitForSelector(".tk-slow");
       await checkPage(t, page, "任务页·进行中" + where);
 

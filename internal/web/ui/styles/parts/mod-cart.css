@@ -156,6 +156,12 @@
   min-height: 0;
 }
 
+/* 换分类、换关键词，新结果还没回来：旧列表变淡。撤掉时不过渡，那时旧的已经淡出，新的自己会淡入 */
+.mc-lwrap.is-stale {
+  opacity: var(--op-disabled);
+  transition: opacity var(--dur-hover) var(--ease-std);
+}
+
 .mc-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

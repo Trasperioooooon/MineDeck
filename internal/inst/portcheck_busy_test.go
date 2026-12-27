@@ -7,6 +7,7 @@ package inst
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,12 +19,28 @@ import (
 	"minedeck/internal/tasks"
 )
 
+// quietPort 在系统的临时端口段以外找一个空端口，往上几个也空着。go test 同时跑好几个包，它们绑 0 号端口时拿到的都在临时
+// 端口段里（Windows、macOS 从 49152 起，Linux 从 32768 起）：从那一段里挑，「建议的端口」刚挑好就可能被抢走。
+func quietPort(t *testing.T) int {
+	t.Helper()
+	for p := 20000 + rand.IntN(8000); p < 32000; p += 10 {
+		free := true
+		for q := p; q < p+5 && free; q++ {
+			free = checkBindPort(bindTarget{"tcp", "127.0.0.1", q}) == nil
+		}
+		if free {
+			return p
+		}
+	}
+	t.Skip("临时端口段以外找不到空端口")
+	return 0
+}
+
 // 两台服务器配了同一个端口：第一台开着（占着端口）时启动第二台，报错点第一台的名字，不说「别的程序」；
 // 记下的 startPortBusy 有占着它的服务器和一个能改成的端口（往上找、跳过本软件别的服务器配的、现在绑得上）。
 func TestStartPortBusyNamesOtherServer(t *testing.T) {
 	t.Setenv(fakeServerEnv, "1")
-	ln, port := occupy(t, "127.0.0.1")
-	ln.Close() // 先拿到一个空端口：第一台服务器配它
+	port := quietPort(t)
 	props := fmt.Sprintf("server-ip=127.0.0.1\nserver-port=%d\n", port)
 	m, a := portInst(t, "生存服", props, mcsrc.CoreVanilla)
 	_, b := portInst(t, "第二台", props, mcsrc.CoreVanilla)

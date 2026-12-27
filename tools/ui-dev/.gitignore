@@ -1,6 +1,8 @@
-# npm install 产物（依赖只有固定版本的 playwright，不提交锁文件）
+# npm 依赖目录，保留 npm ci 所需的锁文件
 node_modules/
-package-lock.json
 
 # npm run shots 的输出
 shots/
+
+# 本地测试耗时报告
+/timings.json

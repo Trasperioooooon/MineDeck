@@ -475,6 +475,10 @@ button.fm-cs.is-cur:hover {
 .fm-col > .fm-empty {
   min-height: 0;
 }
+.fm-empty > .k-skel-wrap {
+  width: 100%;
+  align-self: start; /* 从顶上排起，和随后出来的列表对得上 */
+}
 
 /* 从资源管理器拖进来：整栏一圈虚线（圆角同栏 18），正中一句传到哪 */
 .fm-drop {
@@ -865,8 +869,8 @@ html[data-narrow] .fm-sz:empty + .fm-tm { justify-self: start; } /* 文件夹没
 html[data-narrow] .fm-err { grid-column: 3 / span 2; grid-row: 2; padding-left: 0; }
 html[data-narrow] .fm-cb { position: relative; opacity: 1; }
 html[data-narrow] .fm-cb::before { content: ""; position: absolute; inset: -8px; }
-html[data-narrow] .fm-nm.is-go { position: relative; }
-html[data-narrow] .fm-nm.is-go::before { content: ""; position: absolute; inset: -6px -4px; }
+/* 文件夹名字自己要裁字，用 ::before 往外撑的会被一起裁掉，点不到：撑大框本身，再用负的外边距收回来 */
+html[data-narrow] .fm-nm.is-go { padding: var(--sp-6) var(--sp-4); margin: calc(0px - var(--sp-6)) calc(0px - var(--sp-4)); }
 
 /* 最底下一行：放不下一行就折行，进度条自己伸缩 */
 html[data-narrow] .fm-foot { flex-wrap: wrap; height: auto; min-height: var(--h-chip); row-gap: var(--sp-4); padding: var(--sp-4) var(--sp-8) var(--sp-4) var(--sp-14); }

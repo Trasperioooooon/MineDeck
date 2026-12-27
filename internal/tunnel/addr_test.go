@@ -345,19 +345,20 @@ func TestPublicAddrSkipsLocalAndMasked(t *testing.T) {
 	}
 }
 
-// 同一行里 IP 在前、域名在后：只写一次域名。控制台那句「公网地址」和 tunnel.up 事件是同一个条件下发的，
+// 控制台那句「公网地址」和 tunnel.up 事件是同一个条件下发的，
 // 这里数控制台的句子，就是在数往外推了几次（webhook、voice_host）。
-func TestPublicAddrSameLineWritesOnce(t *testing.T) {
-	countAddrLines := func(m *Manager, id string) int {
-		n := 0
-		for _, l := range m.Console(id).Lines() {
-			if strings.Contains(l, "公网地址: ") {
-				n++
-			}
+func countAddrLines(m *Manager, id string) int {
+	n := 0
+	for _, l := range m.Console(id).Lines() {
+		if strings.Contains(l, "公网地址: ") {
+			n++
 		}
-		return n
 	}
+	return n
+}
 
+// 同一行里 IP 在前、域名在后：只写一次域名。
+func TestPublicAddrSameLineWritesOnce(t *testing.T) {
 	m, tun := newBareTunnel(t, "natfrp")
 	rs := &runState{}
 	m.handleLine(tun, rs, "[client/control_ext.go:37] 使用 203.0.113.7:12345 或 frp-abc.natfrp.cloud:12345 连接")
@@ -423,6 +424,74 @@ func TestCustomPublicAddrIgnoresLogNoise(t *testing.T) {
 	m.handleLine(tun, rs, "[client/control.go:168] [mc] start proxy success")
 	if tun.PublicAddr != "frp.example.com:25566" {
 		t.Fatalf("成功后应用配置里的地址：%q", tun.PublicAddr)
+	}
+}
+
+// frpc 0.61.1 在 frps 返回端口检查结果之前就打印 proxy added。
+// 即使登录成功，该端口也可能不在允许范围内，或者已经被占用。
+func TestCustomWaitsForProxySuccess(t *testing.T) {
+	for _, proto := range []string{"tcp", "udp"} {
+		t.Run(proto, func(t *testing.T) {
+			m, tun := newBareTunnel(t, "custom")
+			tun.Proto, tun.RemotePort = proto, 25566
+			rs := &runState{serverAddr: "2001:db8::1"}
+			m.running[tun.ID] = rs
+			const added = "[proxy/proxy_manager.go:173] proxy added: [minedeck-tun1]"
+			const ok = "[client/control.go:168] [minedeck-tun1] start proxy success"
+			for _, line := range []string{
+				"[client/service.go:287] login to server success, get run id [1234567890abcdef]",
+				added,
+				"[client/control.go:166] [minedeck-tun1] start error: port not allowed",
+				"remote server frp.example.com:7000",
+			} {
+				m.handleLine(tun, rs, line)
+				st := m.List()[0]
+				if st.Online || !st.Running || st.PublicAddr != "" || countAddrLines(m, tun.ID) != 0 {
+					t.Errorf("映射成功前不应上线或发布地址，日志 %q，状态 %+v", line, st)
+				}
+			}
+			if !strings.Contains(m.lastError(tun.ID), "port not allowed") {
+				t.Error("端口被拒的原因未保留")
+			}
+			m.handleLine(tun, rs, ok)
+			if st := m.List()[0]; !st.Online || st.PublicAddr != "[2001:db8::1]:25566" || st.LastError != "" {
+				t.Fatalf("映射成功未更新状态：%+v", st)
+			}
+
+			// 服务端重启后可能立即重新登录成功，但上次的端口已经被占用。
+			for _, line := range []string{
+				"[client/service.go:295] try to connect to server...",
+				added,
+				"[client/control.go:166] [minedeck-tun1] start error: port unavailable",
+			} {
+				m.handleLine(tun, rs, line)
+				if m.List()[0].Online {
+					t.Errorf("重连未成功时仍显示在线：%q", line)
+				}
+			}
+			if !strings.Contains(m.lastError(tun.ID), "port unavailable") {
+				t.Error("未记录重连时的端口错误")
+			}
+			m.handleLine(tun, rs, ok)
+			if st := m.List()[0]; !st.Online || st.LastError != "" {
+				t.Fatalf("重连成功后状态不正确：%+v", st)
+			}
+			m.handleLine(tun, rs, "[client/control.go:166] [minedeck-tun1] start error: port unavailable")
+			if m.List()[0].Online {
+				t.Error("单独收到映射启动错误仍然在线")
+			}
+		})
+	}
+}
+
+func TestPlatformProxyAddedStillOnline(t *testing.T) {
+	for _, provider := range []string{"openfrp", "natfrp"} {
+		m, tun := newBareTunnel(t, provider)
+		rs := &runState{}
+		m.handleLine(tun, rs, "[proxy/proxy_manager.go:173] proxy added: [mc] remote frp.example.com:25566")
+		if !rs.online || tun.PublicAddr != "frp.example.com:25566" {
+			t.Errorf("%s 没能识别平台客户端的映射日志", provider)
+		}
 	}
 }
 

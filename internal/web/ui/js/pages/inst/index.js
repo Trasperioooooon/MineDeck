@@ -8,6 +8,7 @@ import { esc, h, viewW, zoomK } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
+import { busyWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText, createCopyButton } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
@@ -141,7 +142,7 @@ export function mount(ctx) {
   let lanIP = pickLanIP(appInfo.value && appInfo.value.ips);
   let pins = getPins();
   let firstLoaded = false;
-  let actionBusy = false;
+  const acting = new Map(); // 服务器名 → 正在做的启停操作（start、stop、restart），一台同时只做一件
 
   // 壳层常驻节点
   let shellNodes = null;
@@ -239,29 +240,42 @@ export function mount(ctx) {
   }
 
   // ---- 服务器操作 ----
-  async function startServer() {
-    if (actionBusy || !inst) return;
-    actionBusy = true;
-    try {
-      // 开启远程语音（#48）：该问的先问一次；点遮罩、按 Esc 是这次不开服（「改成 N 并启动」不问）
-      if (await askVoiceBeforeStart(ctx, inst) !== "start") return;
-      await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/start`);
-      await fetchAll();
-    } catch (e) {
-      if (isLeft(e)) throw e;
-      toastErr("无法启动服务器", e);
-      await fetchAll().catch(err => { if (isLeft(err)) throw err; });
-    } finally {
-      actionBusy = false;
-    }
+  // 启动要先查 Java 和端口，重启要等它真的停下来（最多 40 秒），后端才回话，等的时候点的那颗键（btn）转着。
+  // 这中间页头随时可能重画，画出来的新键照 acting 接着转（见 paintHeader），做完再画一次收掉。
+  // target 是点的时候那一台：等的时候可能已经换到别的服务器，不能拿 inst 现取
+  async function act(kind, btn, target, run) {
+    acting.set(target.name, kind);
+    await busyWhile(btn, () => run(`/api/instances/${encodeURIComponent(target.name)}`)).finally(() => {
+      acting.delete(target.name);
+      lastHeadSig = "";
+      paintHeader();
+    });
   }
 
-  async function stopServer() {
-    if (actionBusy || !inst) return;
-    const online = Math.floor(Number(inst.onlineCount) || 0);
+  async function startServer(btn) {
+    if (!inst || acting.has(inst.name)) return;
+    const target = inst;
+    await act("start", btn, target, async url => {
+      try {
+        // 开启远程语音（#48）：该问的先问一次；点遮罩、按 Esc 是这次不开服（「改成 N 并启动」不问）
+        if (await askVoiceBeforeStart(ctx, target) !== "start") return;
+        await ctx.api.post(url + "/start");
+        await fetchAll();
+      } catch (e) {
+        if (isLeft(e)) throw e;
+        toastErr("无法启动服务器", e);
+        await fetchAll().catch(err => { if (isLeft(err)) throw err; });
+      }
+    });
+  }
+
+  async function stopServer(btn) {
+    if (!inst || acting.has(inst.name)) return;
+    const target = inst;
+    const online = Math.floor(Number(target.onlineCount) || 0);
     if (online > 0) {
       const choice = await ctx.wait(confirm({
-        title: `停止「${inst.name}」？`,
+        title: `停止「${target.name}」？`,
         body: `当前有 ${online} 名玩家在线，停止前会先保存存档。`,
         icon: "warn",
         danger: true,
@@ -271,50 +285,49 @@ export function mount(ctx) {
       }));
       if (choice !== "ok") return;
     }
-    actionBusy = true;
-    try {
-      await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/stop`);
-      await fetchAll();
-    } catch (e) {
-      if (isLeft(e)) throw e;
-      toastErr("无法停止服务器", e);
-    } finally {
-      actionBusy = false;
-    }
+    await act("stop", btn, target, async url => {
+      try {
+        await ctx.api.post(url + "/stop");
+        await fetchAll();
+      } catch (e) {
+        if (isLeft(e)) throw e;
+        toastErr("无法停止服务器", e);
+      }
+    });
   }
 
-  async function restartServer() {
-    if (actionBusy || !inst) return;
-    actionBusy = true;
-    try {
-      await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/restart`);
-      toast("正在重启服务器…");
-      await fetchAll();
-    } catch (e) {
-      if (isLeft(e)) throw e;
-      toastErr("无法重启服务器", e);
-    } finally {
-      actionBusy = false;
-    }
+  async function restartServer(btn) {
+    if (!inst || acting.has(inst.name)) return;
+    await act("restart", btn, inst, async url => {
+      try {
+        await ctx.api.post(url + "/restart");
+        await fetchAll();
+      } catch (e) {
+        if (isLeft(e)) throw e;
+        toastErr("无法重启服务器", e);
+      }
+    });
   }
 
   async function fixPortAndStart(nextPort) {
-    if (actionBusy || !inst || !nextPort) return;
-    actionBusy = true;
+    if (!inst || !nextPort || acting.has(inst.name)) return;
+    // 点的那颗可能在已经收起的浮层里：让页头的「启动」转着。没有「启动」就是已经不在停着的状态了，不用再启动
+    const goBtn = shellNodes.head.querySelector(".in-btn-go");
+    if (!goBtn) return;
     closeNtp({ instant: true });
-    try {
-      await ctx.api.put(`/api/instances/${encodeURIComponent(inst.name)}/properties`, {
-        pairs: [{ key: "server-port", value: String(nextPort) }],
-      });
-      await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/start`);
-      toast(`端口已改为 ${nextPort} 并开始启动`);
-      await fetchAll();
-    } catch (e) {
-      if (isLeft(e)) throw e;
-      toastErr("无法更换端口并启动", e);
-    } finally {
-      actionBusy = false;
-    }
+    await act("start", goBtn, inst, async url => {
+      try {
+        await ctx.api.put(url + "/properties", {
+          pairs: [{ key: "server-port", value: String(nextPort) }],
+        });
+        await ctx.api.post(url + "/start");
+        toast(`端口已改为 ${nextPort} 并开始启动`);
+        await fetchAll();
+      } catch (e) {
+        if (isLeft(e)) throw e;
+        toastErr("无法更换端口并启动", e);
+      }
+    });
   }
 
   async function dismissStartError() {
@@ -704,24 +717,20 @@ export function mount(ctx) {
     const stLabel = st === "running" ? "运行中" : st === "starting" ? "启动中" : st === "stopping" ? "停止中" : "已停止";
     const stBadge = h("span", { class: `in-stbr ${stCls}` }, h("i", { "aria-hidden": "true" }), document.createTextNode(stLabel));
 
-    const restartBtn = h("button", {
-      type: "button",
-      class: "k-btn",
-      onclick: () => ctx.run(restartServer),
-    }, h("span", { class: "k-btn-lbl", html: icon("refresh") }, "重启"));
-    if (st !== "running") setHold(restartBtn, "服务器运行中才能重启");
+    // 操作做到一半页头重画的，对应的那颗接着转
+    const doing = acting.get(inst.name);
+    const actBtn = (kind, cls, ico, text, go) => {
+      const on = doing === kind;
+      const btn = h("button", { type: "button", class: cls, "aria-busy": on ? "true" : undefined, onclick: () => ctx.run(() => go(btn)) },
+        h("span", { class: "k-btn-lbl", html: on ? icon("spinner", "k-spin") : icon(ico) }, text));
+      return btn;
+    };
+    const restartBtn = actBtn("restart", "k-btn", "refresh", "重启", restartServer);
+    if (st !== "running" && doing !== "restart") setHold(restartBtn, "服务器运行中才能重启");
 
     const mainBtn = st === "stopped"
-      ? h("button", {
-          type: "button",
-          class: "k-btn in-btn-go",
-          onclick: () => ctx.run(startServer),
-        }, h("span", { class: "k-btn-lbl", html: icon("play") }, "启动"))
-      : h("button", {
-          type: "button",
-          class: "k-btn k-btn-sdg",
-          onclick: () => ctx.run(stopServer),
-        }, h("span", { class: "k-btn-lbl", html: icon("stop") }, "停止"));
+      ? actBtn("start", "k-btn in-btn-go", "play", "启动", startServer)
+      : actBtn("stop", "k-btn k-btn-sdg", "stop", "停止", stopServer);
 
     const addrGo = h("button", {
       type: "button",

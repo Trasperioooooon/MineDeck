@@ -92,7 +92,8 @@ function newLife(parent) {
  *   on(target, type, fn, opts)  挂在页面外面的事件（window、document、别的元素）
  *   sub(store, fn)  订阅 core/data.js 的共用数据
  *   guard({ dirty, save, discard })  登记没保存的修改：dirty() 返回没存的项数（0 是干净的）；save() 存下，返回 false 表示没存成、留在这页；
- *                   discard() 丢掉草稿。一页可以登记好几处，问的时候项数加在一起
+ *                   discard() 丢掉草稿。一页可以登记好几处，问的时候项数加在一起。存的时候 dirty() 就报 0 的（存着时可以离开，
+ *                   没存成另外提示），再给 saving()：正在存时返回真，嵌入模式里外层才知道要先问（见 unsaved）
  *   guard({ stop })  登记一件离开就会中断的事（文件页正在上传）：登记着就算正在做，stop() 真的停下它，用户选了「离开」才调。
  *                   做完了调返回的函数注销；没做成的注销时带 { stay: true }：这时正开着问它的框的，留在原处，不带着人走
  *   child(el)       给页里换来换去的一块（详情页的标签、向导的步）单开一个小的生命周期，返回同样一套成员，另加 end()；el 不给就沿用外面的
@@ -505,6 +506,36 @@ function load(route) {
 
 // ---------- 对外 ----------
 
+let refreshWatched = false;
+/**
+ * 接刷新键。窗口版里浏览器自带的刷新键关掉了，主路由要等程序信息到了、引导走完才起来，在那以前也得能刷新，
+ * 所以 main.js 一开始就调；start 里再调一次不重复接。
+ */
+export function watchRefresh() {
+  if (refreshWatched) return;
+  refreshWatched = true;
+  // 刷新（F5、Ctrl+R；带 Alt 的不算）以前也问，本页的和本页以外的（elsewhere）都算。按住不放的连发、正在问或正在存、正在换页时再按，只拦下、不再问。
+  // 关窗口在窗口版里由宿主先问页面（共用件那一批接，用 confirmLeave），局域网的浏览器里靠 beforeunload 兜底
+  addEventListener("keydown", e => {
+    if (!(e.key === "F5" || ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R"))) || e.altKey) return;
+    const far = opts && opts.elsewhere;
+    const held = !!leaving || busy || !!(far && far.asking());
+    if (!held && !(far && far.held()) && !(cur && heldUp(cur.life))) {
+      // 没什么要问的。浏览器里照常由浏览器刷新。窗口版里宿主关掉了浏览器自带的功能键（cmd/minedeck/webviewstatusbar_windows.go 的
+      // AreBrowserAcceleratorKeysEnabled），按了不会自己刷新，由这里刷；按键一并拦下，哪怕宿主那一项没关成也只刷这一次。连发不重复刷
+      if (env.isWindow) {
+        e.preventDefault();
+        if (!e.repeat) location.reload();
+      }
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    if (held || e.repeat) return;
+    (far ? far.confirm() : confirmLeave()).then(ok => { if (ok) { bypass = true; location.reload(); } });
+  }, true);
+}
+
 /**
  * 启动路由，main.js 调一次。o：
  *   el        页面容器（每装一页在里面放一个 .pg）
@@ -539,18 +570,7 @@ export function start(o) {
     e.preventDefault();
     request(a.getAttribute("href"), "push");
   });
-  // 刷新（F5、Ctrl+R；带 Alt 的不算）以前也问，本页的和本页以外的（elsewhere）都算。按住不放的连发、正在问或正在存、正在换页时再按，只拦下、不再问。
-  // 关窗口在窗口版里由宿主先问页面（共用件那一批接，用 confirmLeave），局域网的浏览器里靠 beforeunload 兜底
-  addEventListener("keydown", e => {
-    if (!(e.key === "F5" || ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R"))) || e.altKey) return;
-    const far = opts.elsewhere;
-    const held = !!leaving || busy || !!(far && far.asking());
-    if (!held && !(far && far.held()) && !(cur && heldUp(cur.life))) return; // 没什么要问的：照常刷新
-    e.preventDefault();
-    e.stopPropagation();
-    if (held || e.repeat) return;
-    (far ? far.confirm() : confirmLeave()).then(ok => { if (ok) { bypass = true; location.reload(); } });
-  }, true);
+  watchRefresh();
   if (!env.isWindow) {
     addEventListener("beforeunload", e => {
       if (bypass || !cur || !heldUp(cur.life)) return;
@@ -587,6 +607,12 @@ export function reload(after) {
   if (!cur || heldUp(cur.life)) return;
   request(cur.path, "reload", after);
 }
+
+/**
+ * 现在这一页有几项没保存的修改（0 是干净的）。嵌入模式里据此告诉外层（core/host.js 的 watchUnsaved）。
+ * 正在存的至少算一项：外层一走，框连同路上的请求一起没了，存没存成没有人知道。
+ */
+export const unsaved = () => (cur ? guardsOf(cur.life).reduce((s, [g]) => s + Math.max(dirtyNow(g), g.saving?.() ? 1 : 0), 0) : 0);
 
 /** 现在这一页的地址和参数（还没装上时是 null）。 */
 export const current = () => (cur ? { path: cur.path, params: cur.params } : null);

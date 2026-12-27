@@ -24,6 +24,7 @@ import { formDialog } from "../../kit/form-dialog.js";
 import { closeMenu, openMenu } from "../../kit/menu.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
+import { skeletonRows } from "../../kit/states.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { CLOUD_PROMOS } from "./cloud-promos.js";
@@ -120,7 +121,7 @@ export function mount(ctx) {
   let alive = true;
   // conn：id → 最近一次 GET /api/cloud/conn 同步到的单台状态；loaded：列表成功读回来过（推广卡片要等确认是空的才出，
   // 不能在列表还没读回来、或读失败时先当成空的闪出来——已经登记了云服务器的用户不该看到，Codex 12-20 复审）
-  const st = { list: [], conn: new Map(), loaded: false };
+  const st = { list: [], conn: new Map(), loaded: false, first: true }; // first：第一次还没读回来，列表放骨架
   const rowEls = new Map();
   const openDlgs = new Set();
   function trackDlg(p) {
@@ -236,6 +237,11 @@ export function mount(ctx) {
   }
 
   function paint() {
+    if (st.first) {
+      headEl.hidden = emptyEl.hidden = true;
+      listEl.replaceChildren(skeletonRows({ count: 3 }));
+      return;
+    }
     const L = st.list;
     const empty = L.length === 0;
     headEl.hidden = empty;
@@ -254,6 +260,7 @@ export function mount(ctx) {
     if (!alive) return;
     st.list = Array.isArray(r && r.servers) ? r.servers : [];
     st.loaded = true;
+    st.first = false;
     paint();
     refreshConn();
     // 列表变了（添加、编辑、删除）也通知外壳，标题栏胶囊的菜单跟着更新
@@ -541,7 +548,12 @@ export function mount(ctx) {
 
   paint();
   ctx.run(async () => {
-    try { await refresh(); } catch (e) { if (!isLeft(e)) toastErr("读取云服务器列表失败", e); }
+    try { await refresh(); } catch (e) {
+      if (isLeft(e)) throw e;
+      st.first = false;
+      paint();
+      toastErr("读取云服务器列表失败", e);
+    }
   });
 
   return {

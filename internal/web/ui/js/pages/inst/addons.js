@@ -7,6 +7,7 @@ import { isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
+import { spinWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { createField } from "../../kit/field.js";
 import { setHold } from "../../kit/hold.js";
@@ -857,10 +858,7 @@ export async function mount(ctx, shell) {
       "aria-label": "刷新已安装列表",
       "data-tip": "刷新列表并重新检查更新",
       html: icon("refresh"),
-      onclick: () => ctx.run(async () => {
-        if (refBtn.classList.contains("is-busy")) return;
-        refBtn.classList.add("is-busy");
-        refBtn.querySelector(".ico")?.classList.add("k-spin");
+      onclick: () => ctx.run(() => spinWhile(refBtn, async () => {
         try {
           bgInFlight = false;
           checkingUpdates = false;
@@ -872,11 +870,8 @@ export async function mount(ctx, shell) {
           }
         } catch (e) {
           if (!isLeft(e)) toastErr("刷新已安装列表失败", e);
-        } finally {
-          refBtn.classList.remove("is-busy");
-          refBtn.querySelector(".ico")?.classList.remove("k-spin");
         }
-      }),
+      })),
     });
 
     return h("div", { class: "ad-head-acts" },

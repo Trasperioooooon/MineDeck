@@ -128,6 +128,9 @@ module.exports = {
     t.eq(map1.difficulty, targetDiff, "后端保留 A 改过的 difficulty");
     t.eq(map1["max-players"], wantMax, "后端保留 B 改过的 max-players");
 
+    // 保存收尾以前还算没保存的修改，这时换页会先弹框问
+    for (const p of [pa, pb]) await p.waitForSelector('.st-cm .k-sbar-note:has-text("已保存")');
+
     // 全部配置双窗口同样只发本页改过的那一项
     await pa.goto(t.url("/" + instUrl(SURV, "settings/raw")));
     await pb.goto(t.url("/" + instUrl(SURV, "settings/raw")));
@@ -996,7 +999,7 @@ module.exports = {
     t.eq(await pStuck.locator('.wd-dz.is-hold button:has-text("重试恢复")').count(), 1, "重试失败仍停在阻断态");
 
     await t.state({ world: { inst: { [PACK]: { retryFail: false } } } });
-    await pStuck.click('.wd-dz.is-hold button:has-text("重试恢复")');
+    await pStuck.click('.wd-dz.is-hold button:has-text("重试恢复"):not([aria-busy])'); // 上一次的图标还在转时点了不算
     await t.until(async () => (await pStuck.locator(".wd-dz.is-hold").count()) === 0, "重试恢复成功后解除阻断");
     t.ok((await pStuck.textContent('.wd-pt[data-pt-id="w9aa10001"] .wd-tag')).includes("未生效"), "恢复后状态变为未生效");
 
@@ -1104,6 +1107,9 @@ module.exports = {
     await pAgain.waitForSelector("#dialogs .k-dlg");
     await pAgain.click('#dialogs [data-key="ok"]');
     await pAgain.waitForSelector('.wd-foot [data-wd-act="again"]:not([hidden])');
+    await pAgain.route("**/api/world/plan", async r => { await new Promise(ok => setTimeout(ok, 700)); await r.continue(); });
+    await pAgain.click('.wd-foot [data-wd-act="again"]');
+    t.ok(await t.turned(pAgain, '.wd-foot [data-wd-act="again"] .ico') > 10, "核对着的时候键上转着");
     await pAgain.click('.wd-foot [data-wd-act="again"]');
     await pAgain.waitForSelector(".wd-rel");
     t.eq(plans2.length, 2, "重新核对地图再次调用 /api/world/plan");
@@ -1481,7 +1487,7 @@ module.exports = {
 
   "音乐共享：局域网不列音源不给开始但能停播；选第二音源发对应 pid、整机确认默认取消且记住、非法输入拦下与音量即时保存": async t => {
     await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, inst: { [PACK]: { bridge: "main" } } } });
-    const page = await t.open(instUrl(PACK, "ext/music"));
+    const page = await t.open(instUrl(PACK, "ext/music"), { setup: ctx => ctx.clock.install() });
     await page.waitForSelector('.ex-src[data-pid="5120"]');
     const starts = watchReqs(page, (r, p) => r.method() === "POST" && p.endsWith("/music/start"));
     const srcReqs = watchReqs(page, (r, p) => r.method() === "GET" && p === "/api/music/sources");
@@ -1492,7 +1498,12 @@ module.exports = {
     await page.waitForSelector(".ex-live");
     t.eq(starts[0].body, { mode: "process", pid: 5120, exe: "QQMusic.exe" }, "按所选第 2 个程序发 pid 和 exe");
     const srcCountAtLive = srcReqs.length;
-    await page.waitForTimeout(2300);
+    const [poll] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).pathname.endsWith("/music")),
+      page.clock.fastForward(2300),
+    ]);
+    await poll.finished();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     t.eq(srcReqs.length, srcCountAtLive, "广播中轮询不再请求 /api/music/sources");
 
     // 2) 局域网打开：能看到正在广播并停止，停止后不列音源、不给开始
@@ -1536,6 +1547,7 @@ module.exports = {
     t.eq(sysConfirms.length, 1, "确认后发 confirm-system");
     t.eq(sysStarts.length, 1, "确认后发 start");
     t.eq(sysStarts[0].body.mode, "system", "整机录音以 system 模式开播");
+    await pSys.waitForSelector("#dialogs .k-dlg", { state: "detached" }); // 等刚才的框退场，下面要数有没有再弹
     await pSys.click('[data-act="stop-cast"]');
     await pSys.waitForSelector('[data-act="start-cast"]');
 

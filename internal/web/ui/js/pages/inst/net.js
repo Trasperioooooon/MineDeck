@@ -8,12 +8,13 @@ import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
+import { hostPort } from "../../core/public-host.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
 import { createCopyButton } from "../../kit/copy.js";
 import { setHold, setIdle } from "../../kit/hold.js";
 import { openMenu } from "../../kit/menu.js";
-import { errorState } from "../../kit/states.js";
+import { errorState, skeletonRows } from "../../kit/states.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
@@ -130,6 +131,7 @@ export async function mount(ctx, shell) {
   let moveWarnText = "";
   let busyOp = false;
   let busyLabel = "";
+  let frpsConnecting = false;
   let panel = null;
   let boundRefs = null;
   let frpsMetaRefs = null;
@@ -142,7 +144,7 @@ export async function mount(ctx, shell) {
   let lastLocal = canManage;
   const lastUnboundAcctState = { openfrp: "none", natfrp: "none" };
 
-  const root = h("div", { class: "nt-page" });
+  const root = h("div", { class: "nt-page" }, skeletonRows({ count: 6, widths: [66, 52, 70, 48, 60, 42] }));
   ctx.el.replaceChildren(root);
 
   function gamePortOf() {
@@ -766,6 +768,43 @@ export async function mount(ctx, shell) {
     }
   }
 
+  // /start 只保证进程已启动。切换平台前等 frps 确认映射，不能凭上次的公网地址判定成功。
+  async function waitForFrpsSwitch(id) {
+    const deadline = Date.now() + 25000;
+    for (;;) {
+      const list = await ctx.api.get("/api/tunnels");
+      const t = (list || []).find(x => x.id === id && x.provider === "custom" && x.boundInstance === inst.name);
+      if (!t || !t.running) throw new Error(t?.lastError || "自建 frps 隧道未运行");
+      if (t.online) return;
+      if (t.lastError || Date.now() >= deadline) {
+        // 失败后不能让本次试连继续重试，避免修好服务端时两条游戏隧道同时开启。保留记录以便改端口重试。
+        await ctx.api.post(`/api/tunnels/${encodeURIComponent(id)}/stop`);
+        throw new Error(t.lastError || "等待自建 frps 连接超时");
+      }
+      await ctx.wait(new Promise(resolve => setTimeout(resolve, 300)));
+    }
+  }
+
+  async function startCustomGame(custom, localPort, remotePort) {
+    let id = custom?.id;
+    if (!custom) {
+      const added = await ctx.api.post("/api/tunnels", {
+        provider: "custom", name: nextCustomFrpsName(), serverAddr: "", serverPort: 0,
+        localPort, remotePort, boundInstance: inst.name, purpose: "game", proto: "tcp", autoStart: false,
+      });
+      id = added?.id;
+      if (!id) throw new Error("未取得自建 frps 隧道编号");
+    } else {
+      const path = `/api/tunnels/${encodeURIComponent(id)}`;
+      if (custom.running) await ctx.api.post(path + "/stop");
+      if (Number(custom.remotePort) !== remotePort || Number(custom.localPort) !== localPort) {
+        await ctx.api.put(path, { remotePort, localPort });
+      }
+    }
+    await ctx.api.post(`/api/tunnels/${encodeURIComponent(id)}/start`);
+    return id;
+  }
+
   // ---- 自建 frps 保存 / 迁移老独立服务端（C1 + 补 2） ----
   async function handleSaveFrps({ frpsOn, remotePort }) {
     if (busyOp) return;
@@ -774,7 +813,7 @@ export async function mount(ctx, shell) {
       toast("正在开启远程语音，请稍后再保存");
       return;
     }
-    const { custom, customVoice } = boundTunnelsOf(tunnels, inst.name);
+    const { game, custom, customVoice } = boundTunnelsOf(tunnels, inst.name);
     // 语音那一条算不算「跟着这条游戏隧道」：两条用的都得是设置里的 frps 服务端。游戏隧道还是老的单独填服务端的那种时
     // （它下面也不出「语音 UDP」那一行），语音隧道哪怕端口碰巧一样也不带。还没有游戏隧道（马上新建）的照设置里的算
     const cv = followsFrps(customVoice) && (!custom || followsFrps(custom)) ? customVoice : null;
@@ -782,6 +821,9 @@ export async function mount(ctx, shell) {
     const rPort = remotePort ? Number(remotePort) : localPort;
 
     busyOp = true;
+    frpsConnecting = frpsOn;
+    syncFrpsFoot();
+    panel?.paintMeta();
     try {
       if (!frpsOn) {
         // 语音那一条跟着一起关（#48）：不然它还连着、还跟随服务器启动，这一页上却没有地方管它了
@@ -806,23 +848,12 @@ export async function mount(ctx, shell) {
         }
         fvRun = null;
         toast("已关闭自建 frps");
-      } else if (!custom) {
-        const res = await ctx.api.post("/api/tunnels", {
-          provider: "custom",
-          name: nextCustomFrpsName(),
-          serverAddr: "",
-          serverPort: 0,
-          localPort,
-          remotePort: rPort,
-          boundInstance: inst.name,
-          purpose: "game",
-          proto: "tcp",
-          autoStart: false,
-        });
-        const id = res && res.id ? res.id : "";
+      } else {
+        const id = await startCustomGame(custom, localPort, rPort);
+        // 只有从平台切过来才需要等。单独使用自建 frps 时保留 frpc 的自动重连，状态由隧道列表刷新。
+        if (game) await waitForFrpsSwitch(id);
         let autoErr = null;
-        if (id) {
-          await ctx.api.post(`/api/tunnels/${encodeURIComponent(id)}/start`);
+        if (!custom?.autoStart) {
           try {
             await ctx.api.put(`/api/tunnels/${encodeURIComponent(id)}/autostart`, { autoStart: true });
           } catch (ae) {
@@ -830,42 +861,12 @@ export async function mount(ctx, shell) {
             autoErr = ae;
           }
         }
-        // 真的从平台换过来的，平台的语音隧道也解绑；以前留下、还绑着的自建 frps 语音隧道跟着新的这条走
-        const gone = await unbindOtherGameTunnels("custom");
+        const gone = game ? await unbindOtherGameTunnels("custom") : [];
         const goneVoices = gone.length ? await unbindVoiceTunnelsOf("platform") : [];
-        const voiceErr = await bringCustomVoiceAlong(cv, rPort, null);
-        if (autoErr) toastErr("自建 frps 隧道已连接，但开启跟随服务器启动失败", autoErr);
-        else if (voiceErr) toastErr("自建 frps 隧道已连接，但语音隧道未能一起启动", voiceErr);
-        else toast("自建 frps 隧道已连接，并已开启跟随服务器启动" + (goneVoices.length ? "；原平台语音隧道已停止并解除本机绑定，如需语音请在下方重新开启" : ""));
-      } else {
-        const needPatch = Number(custom.remotePort) !== rPort || Number(custom.localPort) !== localPort;
-        const oldGamePort = Number(custom.remotePort);
-        if (custom.running) {
-          await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/stop`);
-        }
-        if (needPatch) {
-          await ctx.api.put(`/api/tunnels/${encodeURIComponent(custom.id)}`, {
-            remotePort: rPort,
-            localPort,
-          });
-        }
-        await ctx.api.post(`/api/tunnels/${encodeURIComponent(custom.id)}/start`);
-        let autoErr = null;
-        if (!custom.autoStart) {
-          try {
-            await ctx.api.put(`/api/tunnels/${encodeURIComponent(custom.id)}/autostart`, { autoStart: true });
-          } catch (ae) {
-            if (isLeft(ae)) throw ae;
-            autoErr = ae;
-          }
-        }
-        const gone = await unbindOtherGameTunnels("custom");
-        const goneVoices = gone.length ? await unbindVoiceTunnelsOf("platform") : [];
-        // 语音那一条跟着：一起连上、一起跟随，公网端口原来和游戏一样的一起改
-        const voiceErr = await bringCustomVoiceAlong(cv, rPort, oldGamePort);
-        if (autoErr) toastErr("自建 frps 隧道已更新并启动，但开启跟随服务器启动失败", autoErr);
-        else if (voiceErr) toastErr("自建 frps 隧道已更新并启动，但语音隧道未能一起启动", voiceErr);
-        else toast("自建 frps 隧道已更新并启动，已开启跟随服务器启动" + (goneVoices.length ? "；原平台语音隧道已停止并解除本机绑定，如需语音请在下方重新开启" : ""));
+        const voiceErr = await bringCustomVoiceAlong(cv, rPort, custom ? Number(custom.remotePort) : null);
+        if (autoErr) toastErr("自建 frps 隧道已启动，但开启跟随服务器启动失败", autoErr);
+        else if (voiceErr) toastErr("自建 frps 隧道已启动，但语音隧道未能一起启动", voiceErr);
+        else if (goneVoices.length) toast("原平台语音隧道已停止并解除本机绑定，如需语音请在下方重新开启");
       }
       await syncAll({ skipRerender: true });
     } catch (e) {
@@ -875,6 +876,8 @@ export async function mount(ctx, shell) {
       }
     } finally {
       busyOp = false;
+      frpsConnecting = false;
+      syncFrpsFoot();
       panel?.rerender();
     }
   }
@@ -1211,7 +1214,7 @@ export async function mount(ctx, shell) {
   // 哪几行出现由 frpsExtraRows 定（老服务端提示带着地址）；frpsExtraEl 是上一次画的那块（一行都没有时为 null），frpsExtraSigNow 是它的 frpsExtraSig
   function frpsExtraRows(custom) {
     return {
-      legacy: custom && !custom.serverFromSettings && custom.serverAddr ? `${custom.serverAddr}:${custom.serverPort}` : "",
+      legacy: custom && !custom.serverFromSettings && custom.serverAddr ? hostPort(custom.serverAddr, custom.serverPort) : "",
       meta: !!(custom && (custom.running || custom.autoStart || custom.lastError)),
       hint: !custom && !!frpsCfg,
       voice: fvoiceSig(custom),
@@ -1334,6 +1337,12 @@ export async function mount(ctx, shell) {
     else if (next) body.insertBefore(next, body.querySelector(":scope > .np-frps-foot"));
   }
 
+  function frpsSaveLabel() {
+    if (frpsConnecting) return "连接中…";
+    const { custom } = boundTunnelsOf(tunnels, inst.name);
+    return custom && (custom.running || custom.autoStart) ? "保存" : "保存并连接";
+  }
+
   function syncFrpsFoot(frpsOnOverride) {
     const frpsPane = root.querySelector(".np-frpp");
     const frpsFoot = root.querySelector(".np-frps-foot");
@@ -1344,6 +1353,9 @@ export async function mount(ctx, shell) {
     frpsFoot.inert = isOff || (!isOn && !hasCustomActive);
     const btn = frpsFoot.querySelector("button");
     if (btn) {
+      btn.disabled = frpsConnecting;
+      const label = frpsSaveLabel();
+      if (btn.textContent !== label) btn.textContent = label;
       setTip(btn, isOn ? "保存配置，并跟随服务器启动" : "保存配置并关闭自建 frps");
     }
   }
@@ -1370,19 +1382,18 @@ export async function mount(ctx, shell) {
       lanIps,
       vlans,
       frps: frpsCfg,
+      frpsTarget: () => boundTunnelsOf(tunnels, inst.name).custom?.serverAddr,
       lanBroadcast: lastLanB,
       lanBroadcastHold: lastLanHold,
       via: initVia,
       frpsOn: !!(initBound.custom && (initBound.custom.running || initBound.custom.autoStart)),
       remotePort: initBound.custom && initBound.custom.remotePort ? String(initBound.custom.remotePort) : "",
-      frpsSaveLabel: () => {
-        const { custom } = boundTunnelsOf(tunnels, inst.name);
-        return custom && (custom.running || custom.autoStart) ? "保存" : "保存并连接";
-      },
+      frpsSaveLabel,
       viaMeta: (key) => {
         const { game, custom } = boundTunnelsOf(tunnels, inst.name);
         if (key === "lan") {
-          if (custom && (custom.running || custom.autoStart)) {
+          if (frpsConnecting) return [h("i", { class: "np-dot is-warn" }), "自建 frps 连接中"];
+          if (custom && (custom.running || custom.autoStart || custom.lastError)) {
             const st = tunState(custom);
             const follow = custom.autoStart ? " · 跟随启动" : "";
             return [h("i", { class: `np-dot ${st.cls}` }), `自建 frps ${st.text}${follow}`];

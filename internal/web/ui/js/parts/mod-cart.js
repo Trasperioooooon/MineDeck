@@ -6,6 +6,7 @@ import { h } from "../core/dom.js";
 import { openLink, openURL } from "../core/host.js";
 import { curve, ms, reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
+import { atLeast, busyWhile } from "../kit/busy.js";
 import { setHold } from "../kit/hold.js";
 import { attachStrip, attachVScroll } from "../kit/scroll.js";
 import { createSlider } from "../kit/slide.js";
@@ -163,6 +164,7 @@ export function createModCart(opts = {}) {
   let searchTimer = 0;
   const pendingProjects = new Set();
   const pendingLocals = new Set();
+  const adding = new Set(); // 正在加入清单的项目：后端要先问 Modrinth 才回话，卡片上的图标转着
   let clearing = false;
 
   // 点了「加入」「移除」「清空」、选了本地文件，清单还没跟着变的有几下；settled() 等它们都落定（失败也算）。
@@ -430,10 +432,11 @@ export function createModCart(opts = {}) {
       ),
       isDone
         ? h("span", { class: "mc-done-lbl", text: "已安装" })
-        : h("span", { class: "mc-add", html: icon(isIn ? "check" : "plus") }),
+        : h("span", { class: "mc-add" }),
     );
 
     if (!isDone) {
+      paintAdd(card.querySelector(".mc-add"), id, isIn);
       const toggle = () => toggleProject(hit);
       card.addEventListener("click", toggle);
       card.addEventListener("keydown", e => {
@@ -494,30 +497,46 @@ export function createModCart(opts = {}) {
     gridEl.querySelectorAll(".mc-card[data-pid]").forEach(el => {
       if (el.classList.contains("is-done")) return;
       const on = pickedSet.has(el.dataset.pid);
-      if (el.classList.contains("is-in") !== on) {
-        el.classList.toggle("is-in", on);
-        const add = el.querySelector(".mc-add");
-        if (add) add.innerHTML = icon(on ? "check" : "plus");
-      }
+      el.classList.toggle("is-in", on);
+      paintAdd(el.querySelector(".mc-add"), el.dataset.pid, on);
     });
+  }
+  function paintAdd(el, id, isIn) {
+    const look = isIn ? "check" : adding.has(id) ? "spinner" : "plus";
+    if (!el || el._look === look) return;
+    el._look = look;
+    el.innerHTML = icon(look, look === "spinner" ? "k-spin" : "");
   }
 
   // ---- 搜索与翻页 ----
-  async function runSearch(dir = 0) {
+  // 换分类、换关键词时旧列表先留着：过了 150 毫秒新结果还没回来，旧的变淡、点不了，回来得快的看不出来。
+  // 变淡加在外面这层：换内容时淡出的是 gridEl 自己，而且从不透明开始，加在它身上换的那一下会先闪亮
+  let staleTimer = 0; // 只归最近一次搜索管：上一次的结果正在换上时又点了别的分类，换完不能把这一次的计时清掉
+  const setStale = on => {
+    gridWrap.classList.toggle("is-stale", on);
+    gridEl.inert = on;
+  };
+  // retry 是点了重试：骨架至少露面 --dur-refresh，又马上失败的才看得出点过
+  async function runSearch(dir = 0, retry = false) {
     const seq = ++st.searchSeq;
     st.loading = true;
     st.loadingMore = false;
     st.searchErr = null;
     st.offset = 0;
 
-    if (!st.hits.length) {
+    clearTimeout(staleTimer);
+    if (st.hits.length) {
+      staleTimer = setTimeout(setStale, 150, true);
+    } else {
+      setStale(false);
       gridEl.replaceChildren(makeSkeletonCards(6));
       gridScroll.paint();
     }
 
     try {
       const qs = queryParams({ q: st.q.trim(), category: st.cat, offset: 0, dep: st.dep && st.q.trim() ? "1" : "" });
-      const res = await api.get(`/api/modcart/search?${qs}`);
+      const job = api.get(`/api/modcart/search?${qs}`);
+      const res = await (retry ? atLeast(job) : job);
       if (destroyed || seq !== st.searchSeq) return;
       st.loading = false;
       const rawHits = Array.isArray(res?.hits) ? res.hits : [];
@@ -528,7 +547,10 @@ export function createModCart(opts = {}) {
       st.offset = (Number(res?.offset) || 0) + PAGE_SIZE;
       st.more = !!res?.more && st.offset < CAP;
 
+      clearTimeout(staleTimer);
       await swapBatch(gridEl, el => {
+        if (seq !== st.searchSeq && (st.searchErr || !st.hits.length)) return; // 淡出的时候又搜了别的，那一次已经报错或放了骨架：不盖上去
+        setStale(false); // 这时旧的已经淡出
         if (!st.hits.length) {
           el.replaceChildren(makeEmptyEl(res));
           return;
@@ -545,8 +567,12 @@ export function createModCart(opts = {}) {
       if (isLeft(e) || destroyed || seq !== st.searchSeq) return;
       st.loading = false;
       st.searchErr = e;
+      st.hits = []; // 旧列表换成了报错：重试时出骨架，也不再接着加载它的下一页
+      st.more = false;
+      clearTimeout(staleTimer);
+      setStale(false);
       gridEl.replaceChildren(h("div", { class: "mc-grid-msg" },
-        errorState(`加载 Modrinth ${noun()}列表失败`, e, { onRetry: () => runSearch(0) }),
+        errorState(`加载 Modrinth ${noun()}列表失败`, e, { onRetry: () => runSearch(0, true) }),
       ));
       gridScroll.paint();
     }
@@ -643,7 +669,7 @@ export function createModCart(opts = {}) {
       setTip(addBtn, "加入待装清单");
       addBtn.addEventListener("click", e => {
         e.stopPropagation();
-        entry.onAdd();
+        busyWhile(addBtn, entry.onAdd);
       });
       row.appendChild(addBtn);
     }
@@ -898,12 +924,15 @@ export function createModCart(opts = {}) {
   async function addProjectById(projectId) {
     if (pendingProjects.has(projectId) || clearing) return;
     pendingProjects.add(projectId);
+    adding.add(projectId);
+    paintCardStates();
     const done = beginChange();
     try {
       await awaitPendingClear();
       if (destroyed) return;
       const res = await api.post("/api/modcart", bodyTarget({ projectIds: [projectId] }));
       if (destroyed) return;
+      adding.delete(projectId);
       cartChanged(res);
       paintCart(false);
       done(); // 后面算前置要连 Modrinth，不用等
@@ -913,6 +942,7 @@ export function createModCart(opts = {}) {
     } finally {
       done();
       pendingProjects.delete(projectId);
+      if (adding.delete(projectId) && !destroyed) paintCardStates(); // 没加成
     }
   }
 
@@ -1088,6 +1118,7 @@ export function createModCart(opts = {}) {
     offCtx = null;
     if (off) off();
     clearTimeout(searchTimer);
+    clearTimeout(staleTimer);
     chipsStrip.destroy();
     chipsSlider.destroy();
     gridScroll.destroy();

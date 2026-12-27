@@ -9,16 +9,19 @@ import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env, linuxFirewall } from "../../core/env.js";
 import { curve, ms, reduced } from "../../core/motion.js";
+import { spinWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { closeMenu, openMenu } from "../../kit/menu.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { shake } from "../../kit/shake.js";
+import { skeletonRows } from "../../kit/states.js";
 import { swapEl } from "../../kit/swap.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { inOrder } from "../../lib/in-order.js";
 import { qrSvg } from "../../lib/qrcode.js";
 
 const IP_STORE_KEY = "amh_lan_ip";
@@ -126,6 +129,7 @@ export function mount(ctx) {
     sessions: [],
     audit: [],
     authLoaded: false,
+    authGot: false, // 在线设备、登录记录第一次回来以前，两块列表放骨架
   };
 
   let saveTickTimer = 0;
@@ -341,7 +345,7 @@ export function mount(ctx) {
     "aria-label": "刷新在线设备",
     "data-tip": "刷新",
     html: icon("refresh"),
-    onclick: () => ctx.run(() => loadAuthPanels()),
+    onclick: () => ctx.run(() => refreshAuthPanels(sessRefreshBtn)),
   });
   const sessListEl = h("div", { class: "sr-list" });
   const sessSection = h("div", { class: "sr-sec", "data-sr-sec": "sessions", hidden: true },
@@ -374,7 +378,7 @@ export function mount(ctx) {
     "aria-label": "刷新登录记录",
     "data-tip": "刷新",
     html: icon("refresh"),
-    onclick: () => ctx.run(() => loadAuthPanels()),
+    onclick: () => ctx.run(() => refreshAuthPanels(auditRefreshBtn)),
   });
   const auditListEl = h("div", { class: "sr-list" });
   const auditSection = h("div", { class: "sr-sec", "data-sr-sec": "audit", hidden: true },
@@ -497,7 +501,9 @@ export function mount(ctx) {
 
     auditSeenBtn.hidden = !(st.unseenAuthAlerts > 0);
 
-    if (!st.sessions.length) {
+    if (!st.authGot) {
+      sessListEl.replaceChildren(skeletonRows({ count: 2 }));
+    } else if (!st.sessions.length) {
       sessListEl.replaceChildren(h("div", { class: "sr-empty", text: "暂无在线登录设备" }));
     } else {
       sessListEl.replaceChildren(...st.sessions.map(s => {
@@ -538,7 +544,9 @@ export function mount(ctx) {
     }
 
     const latestAudit = st.audit.slice(0, 12);
-    if (!latestAudit.length) {
+    if (!st.authGot) {
+      auditListEl.replaceChildren(skeletonRows({ count: 2 }));
+    } else if (!latestAudit.length) {
       auditListEl.replaceChildren(h("div", { class: "sr-empty", text: "暂无登录记录" }));
     } else {
       auditListEl.replaceChildren(...latestAudit.map(ev => {
@@ -562,21 +570,32 @@ export function mount(ctx) {
     rightScroll.paint();
   }
 
-  async function loadAuthPanels() {
+  // say 是自己点的刷新：没取到要说一声（两份都没取到也只说一次）。自动取的不说。没取到的那份留着上次的
+  // 踢下线以后马上会再取一次：先发后到的那次还带着刚踢掉的设备，不能盖回来
+  const authOrder = inOrder();
+  async function loadAuthPanels(say = false) {
     if (!hasAuthMeta() || !alive) return;
+    const n = authOrder.ask();
+    let err = null;
+    const get = url => ctx.api.get(url).catch(e => { if (isLeft(e)) throw e; err ||= e; return null; });
     try {
-      const [sr, ar] = await Promise.all([
-        ctx.api.get("/api/auth/sessions").catch(e => { if (isLeft(e)) throw e; return null; }),
-        ctx.api.get("/api/auth/audit").catch(e => { if (isLeft(e)) throw e; return null; }),
-      ]);
-      if (!alive) return;
+      const [sr, ar] = await Promise.all([get("/api/auth/sessions"), get("/api/auth/audit")]);
+      if (!alive || ((sr || ar) && !authOrder.use(n))) return;
+      st.authGot = true;
       if (sr && Array.isArray(sr.sessions)) st.sessions = sr.sessions;
       if (ar && Array.isArray(ar.items)) st.audit = ar.items;
       if (ar && "unseenAlerts" in ar) st.unseenAuthAlerts = Number(ar.unseenAlerts) || 0;
       paintAuthPanels();
+      if (say && err && !err.needLogin) toastErr("无法刷新在线设备和登录记录", err);
     } catch (e) {
       if (isLeft(e)) throw e;
     }
+  }
+
+  // 两颗刷新键取的是同一份数据：正在取的时候点另一颗，跟着转、不另发
+  let refreshing = null;
+  function refreshAuthPanels(btn) {
+    return spinWhile(btn, () => refreshing ||= loadAuthPanels(true).finally(() => { refreshing = null; }));
   }
 
   // ---- 辅助反馈 ----

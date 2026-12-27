@@ -71,12 +71,46 @@ module.exports = {
     // 老独立服务端提示与「改用设置里的」
     await page.waitForSelector(".nt-legacy-frps");
     t.ok((await page.textContent(".nt-legacy-txt")).includes("old.frps.example:7001"), "展示老独立服务端地址");
+    t.eq(await page.textContent(".np-frpp .np-bigaddr-mono"), "old.frps.example:25566", "迁移前公网联机地址取独立服务端");
     await page.click('.nt-legacy-frps button:has-text("改用设置里的")');
     await t.until(() => {
       const tun = t.mock.state.tunnels.find(x => x.id === "tun-legacy");
       return tun && tun.serverAddr === "" && tun.serverPort === 0;
     }, "老独立隧道已改用全局设置里的 frps");
     await t.until(async () => (await page.locator(".nt-legacy-frps").count()) === 0, "改用后老提示条消失");
+    await t.until(async () => await page.textContent(".np-frpp .np-bigaddr-mono") === "frp.global.example:25566", "迁移后公网联机地址改用全局服务端");
+  },
+
+  "自建 frps 的 IPv6 地址显示和复制，未配置全局服务端时仍可管理独立隧道": async t => {
+    const name = "机械动力整合包";
+    for (const legacy of [false, true]) {
+      const host = "2001:db8::1";
+      await t.state({
+        stage3: { frps: { addr: legacy ? "" : host, port: legacy ? 0 : 7000 } },
+        tunnels: legacy ? [{ id: "legacy", name: "独立", provider: "custom", boundInstance: name, autoStart: true,
+          serverAddr: host, serverPort: 7000, purpose: "game", localPort: 25566, remotePort: 25566 }] : [],
+      });
+      const page = await t.open(netUrl(name));
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async s => { window.__copied = s; } } }));
+      const sw = page.locator(".np-frpp .k-sw");
+      if (!legacy) await sw.click();
+      t.eq(await sw.getAttribute("aria-checked"), "true", "自建开关可用");
+      const addr = page.locator(".np-frpp .np-bigaddr-mono");
+      t.eq(await addr.textContent(), "[2001:db8::1]:25566", "默认公网端口与本地端口一致");
+      if (legacy) t.ok((await page.textContent(".nt-legacy-txt")).includes("[2001:db8::1]:7000"), "独立服务端带方括号");
+      else t.eq(await page.textContent(".np-frpp .np-fsrv .mono"), "[2001:db8::1]:7000", "服务端带方括号");
+      const port = page.locator(".np-frps-sec input");
+      const copy = page.locator(".np-frpp .np-bigaddr button");
+      await port.fill("65536");
+      t.ok(await copy.isDisabled(), "端口无效时不能复制");
+      await port.fill("30001");
+      await copy.click();
+      t.eq(await page.evaluate(() => window.__copied), "[2001:db8::1]:30001", "复制的是公网联机地址");
+      await page.click(".np-frps-foot button");
+      await t.until(async () => (await page.textContent(".nt-frps-meta")).includes("连接中"), "进程启动后等待端口确认");
+      await t.until(async () => (await page.textContent(".nt-frps-meta")).includes("运行中"), "映射确认后显示运行中", 6000);
+      t.eq(t.mock.state.tunnels[0].publicAddr, "[2001:db8::1]:30001", "运行时公网地址与复制地址一致");
+    }
   },
 
   "OpenFrp 新建隧道、运行中切跟随启动、Simple Voice Chat 语音隧道与 C9 更换节点": async t => {
@@ -375,6 +409,40 @@ module.exports = {
       x.running === false &&
       x.autoStart === false
     ), "关闭自建 frps 后停止隧道并取消跟随服务器启动");
+  },
+
+  "切换到自建 frps 要等端口映射成功，失败时保留原平台游戏与语音，重试复用新记录": async t => {
+    const name = "机械动力整合包";
+    const old = purpose => ({ id: purpose, provider: "openfrp", name: purpose, purpose, proxyId: purpose === "game" ? "42" : "43",
+      boundInstance: name, running: true, online: true, autoStart: true, publicAddr: "old.example.com:25566" });
+    await t.state({
+      accounts: { openfrp: { state: "connected" } },
+      stage3: { frps: { addr: "frp.example.com", port: 7000 } },
+      tunnels: [old("game"), old("voice")],
+    });
+    const page = await t.open(netUrl(name));
+    const current = () => t.mock.state.tunnels.find(x => x.provider === "custom");
+    const previous = () => t.mock.state.tunnels.filter(x => x.provider === "openfrp");
+    const kept = () => previous().length === 2 && previous().every(x => x.running && x.autoStart && x.boundInstance === name);
+    await page.click('.np-vcard[data-via="lan"]');
+    await page.click(".np-frpp .k-sw");
+    await page.fill(".np-frps-sec input", "30001");
+    const save = page.locator(".np-frps-foot button");
+    await save.click();
+    await t.until(() => current()?.running, "新 frpc 已启动");
+    const id = current().id;
+    t.ok(kept() && !current().autoStart, "连接中，原平台隧道仍在运行");
+    t.ok((await save.textContent()).includes("连接中") && await save.isDisabled(), "连接中不能重复保存");
+    await t.state({ tunnel: { id, lastError: "start error: port not allowed", online: false } });
+    await t.until(async () => (await page.textContent(".nt-frps-meta")).includes("连接失败"), "端口被拒后显示连接失败");
+    t.ok(kept() && !current().autoStart && !current().running, "失败的隧道不会在后台继续切换");
+    t.eq(await page.inputValue(".np-frps-sec input"), "30001", "可从上次的端口继续改");
+    await page.fill(".np-frps-sec input", "30002");
+    await save.click();
+    await t.until(() => current()?.running && +current().remotePort === 30002, "重试启动");
+    t.ok(kept() && !current().online, "重试同样等待端口映射");
+    await t.until(() => current().online && current().autoStart && previous().every(x => !x.running && !x.autoStart && !x.boundInstance), "上线后才解绑原平台游戏与语音", 6000);
+    t.eq(t.mock.state.tunnels.filter(x => x.provider === "custom").map(x => x.id), [id], "重试没有增加重复记录");
   },
 
   "跨途径切换（自建 frps 与平台隧道互切）停止解绑旧游戏隧道且保留平台记录（阻塞-3）": async t => {

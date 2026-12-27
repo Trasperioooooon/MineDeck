@@ -1,6 +1,6 @@
 // 云服务器外壳（草图 design-system/redesign/cloud.js、cloud.css，说明 docs/计划/2026-12-15-云服务器连接-草图说明.md 第二、三节）：
 // 标题栏的「现在管的是哪台」切换胶囊、点开的菜单、标题栏下面装远端界面的框、各种连接状态卡、切回本机、
-// 看着云服务器时的状态轮询，以及框里那一页发来的 minedeck:… 消息（外链、切回本机、有没有在上传）。
+// 看着云服务器时的状态轮询，以及框里那一页发来的 minedeck:… 消息（外链、切回本机、有没有在上传、有几项没保存的修改）。
 // 只在本机的 Windows 窗口里出现（程序信息到了、env.isWindow && env.isLocal && !env.isLinux、不是无界面版、平台是 Windows，
 // 同设置页「云服务器」这一类的可见条件，判断共用 core/env.js 的 cloudEligible）；条件成立胶囊就一直显示
 // （一台都没登记时菜单里是「本机」和「添加云服务器…」），只有本机还没走完首次引导时不出。
@@ -35,7 +35,7 @@ import { setHold } from "../kit/hold.js";
 import { createSwitch } from "../kit/switch.js";
 import { errSummary, toast } from "../kit/toast.js";
 import { markWindowDialog, showDeferred } from "./close-ask.js";
-import { askLeaveUpload } from "./guard.js";
+import { askLeave, askLeaveUpload } from "./guard.js";
 
 const POLL_MS = 5000; // 看着云服务器时每 5 秒同步一次状态
 const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-downloads"; // 不给 allow-top-navigation 和 allow-popups
@@ -91,7 +91,7 @@ const addrOf = s => {
 
 /**
  * o：pages 本机页面的容器；needsWelcome() 本机还没走完首次引导；
- * onHeld(有没有) 框里那一页有没有离开就会中断的事（正在上传），变了就调。
+ * onHeld(有没有) 框里那一页有没有离开以前要问的（正在上传、没保存的修改），变了就调。
  */
 export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   let barEl = null;
@@ -116,7 +116,8 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   let rememberPick = null;   // 这一次切台流程里用户在密码卡上拨过的「记住访问密码」（null = 还没拨过，取这台的设置）
   let dialogWatch = null;    // 看着云服务器时盯着本机新弹的对话框
   let frameHeld = false;     // 框里那一页说它有离开就会中断的事（正在上传）
-  let asked = null;          // 正开着的「文件正在上传」：{ box, over, p }，见 askFrame
+  let frameUnsaved = 0;      // 框里那一页说它有几项没保存的修改
+  let asked = null;          // 正在问能不能离开框里那一页：{ p, watch, box: 正开着的框, recheck }，见 askFrame
   let passed = false;        // 这一次关窗、刷新里已经答过离开框里那一页
   let goSeq = 0;             // 用户要去别处的序号（问着时又选了别的，最后一次算数）
 
@@ -375,7 +376,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
 
   // 收起框：先清掉 src 再移除，免得后台还在跑
   function removeFrame() {
-    setHeld(false); // 里面的上传跟着断；问着的时候框没了（自动重连换了新的框、这台被删了）也在这里放行
+    frameSays({ held: false, unsaved: 0 }); // 里面的跟着没了；问着的时候框没了（自动重连换了新的框、这台被删了）也在这里放行
     if (frameEl) frameEl.hidden = true;
     if (!iframe) return;
     try { iframe.src = "about:blank"; } catch { /* 忽略 */ }
@@ -385,34 +386,53 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   }
 
   // ================= 收起框以前先问一声 =================
-  // 切回本机、换一台、关窗口、整页刷新都会直接拿掉框，里面正在上传的跟着断。有没有在上传由里面那一页自己报（minedeck:held），
-  // 从没报过的（包括不认识这个消息的旧版本）不问，和以前一样直接收起。
+  // 切回本机、换一台、去设置、关窗口、整页刷新都会直接拿掉框，里面没保存的修改跟着丢、正在上传的跟着断。两样都由里面那一页自己报
+  // （minedeck:unsaved、minedeck:held），从没报过的（包括不认识这两个消息的旧版本）不问，和以前一样直接收起。
   // 框由这边弹，不请里面那一页弹、也不等它答：那是远端服务器的界面，可信程度比本机的低，它不答复的话，这边就切不走、关不掉窗口了。
-  function setHeld(on) {
-    if (frameHeld === on) return;
-    frameHeld = on;
-    if (!on) {
-      passed = false;
-      if (asked) asked.over.abort("leave"); // 问着的时候传完了、框没了：没有什么要留的了，收框放行
-    }
-    if (onHeld) onHeld(on);
+  // 所以没保存的修改也没法在这里替它存，框上只有「取消」和「不保存」。
+  const frameBusy = () => frameHeld || frameUnsaved > 0;
+  function frameSays({ held = frameHeld, unsaved = frameUnsaved }) {
+    const before = frameBusy();
+    frameHeld = held;
+    frameUnsaved = unsaved;
+    const now = frameBusy();
+    if (!now) passed = false;
+    if (asked && asked.box) asked.recheck();
+    if (onHeld && now !== before) onHeld(now);
   }
-  const held = () => frameHeld && !passed;
+  const held = () => frameBusy() && !passed;
 
   /**
-   * 框里那一页在上传时弹「文件正在上传」，返回 Promise<能不能走>；没有在上传、这一次关窗或刷新里已经答过离开的，直接能走。
-   * 同时只弹一个，正开着时再来的拿到同一个结果。答了离开也不去停里面的上传，框拿掉它就断了。onAsk 同 router.confirmLeave。
+   * 框里那一页有没保存的修改、正在上传时弹框问，返回 Promise<能不能走>；都没有、这一次关窗或刷新里已经答过离开的，直接能走。
+   * 同时只问一次，正问着时再来的拿到同一个结果。答了离开也不去动里面，框拿掉它们就没了。onAsk 同 router.confirmLeave。
    */
   function askFrame({ onAsk } = {}) {
     if (!held()) return Promise.resolve(true);
     if (!asked) {
-      const over = new AbortController();
-      const box = askLeaveUpload({ over: over.signal });
-      markWindowDialog(box); // 不标的话会被当成本机的对话框，看着云服务器时藏起来（deferDialog）
-      asked = { box, over, p: box.then(v => { asked = null; return v === "leave"; }) };
+      const turn = asked = { p: null, watch: new Set(), box: null, recheck: null };
+      turn.p = askInTurn(turn).finally(() => { asked = null; });
     }
-    if (onAsk) onAsk(asked.box);
+    if (onAsk) {
+      asked.watch.add(onAsk);
+      if (asked.box) onAsk(asked.box);
+    }
     return asked.p;
+  }
+
+  // 两样都有时一次一个框，先问没保存的修改（丢了找不回来），再问上传，先后同路由问本机那一页（core/router.js 的 ask）
+  async function askInTurn(turn) {
+    const s = serverOf(cur);
+    const one = async (still, open, leave) => {
+      if (!still()) return true;
+      const over = new AbortController();
+      const box = turn.box = open(over.signal);
+      turn.recheck = () => { if (!still()) over.abort(leave); }; // 问着的时候存好了、传完了、框没了：没有什么要留的了，收框放行
+      markWindowDialog(box); // 不标的话会被当成本机的对话框，看着云服务器时藏起来（deferDialog）
+      for (const f of turn.watch) f(box);
+      try { return (await box) === leave; } finally { turn.box = null; }
+    };
+    return await one(() => frameUnsaved > 0, over => askLeave({ count: frameUnsaved, where: s ? s.name : "云服务器", over }), "discard")
+      && one(() => frameHeld, over => askLeaveUpload({ over }), "leave");
   }
 
   // 用户要离开框里那一页（切回本机、换一台、去设置）：问过、能走才去。问着的时候又选了别的，答了离开就去最后选的那一个，答了留下都作废
@@ -643,7 +663,8 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   // ================= 框里发来的消息 =================
   // 只接这个 iframe 的 contentWindow 发来的消息：minedeck:open-url 交给现有的打开外部链接的函数（地址只认 http / https）；
   // minedeck:leave（框里要求切回本机，契约 12-19 第 2 条）走同在胶囊菜单里选「本机」的流程（发 leave，连接留十分钟），是它自己要走，不再问它；
-  // minedeck:held { on } 它有没有离开就会中断的事（见 askFrame，里面那一侧是 core/host.js 的 reportHeld）。
+  // minedeck:held { on } 它有没有离开就会中断的事，minedeck:unsaved { count } 它有几项没保存的修改
+  // （见 askFrame，里面那一侧是 core/host.js 的 reportHeld、watchUnsaved）。
   // 别的来源、别的类型一律忽略。
   window.addEventListener("message", e => {
     if (!iframe || e.source !== iframe.contentWindow) return;
@@ -653,7 +674,8 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
       openLocal().catch(reportError);
       return;
     }
-    if (d.type === "minedeck:held") { setHeld(d.on === true); return; }
+    if (d.type === "minedeck:held") { frameSays({ held: d.on === true }); return; }
+    if (d.type === "minedeck:unsaved") { frameSays({ unsaved: Number.isInteger(d.count) && d.count > 0 ? d.count : 0 }); return; }
     if (d.type !== "minedeck:open-url") return;
     let u = null;
     try { u = new URL(String(d.url || "")); } catch { return; }
@@ -1221,15 +1243,15 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     mountPill,
     open: id => leaveFrame(() => open(id)),
     openLocal: () => leaveFrame(() => openLocal()),
-    // 关窗口、从托盘退出、整页刷新以前先过这里（main.js）。答了离开以后还要问本机这一页、问服务器停不停，这时框还在、还在上传，记着答过了，不再问一遍；
+    // 关窗口、从托盘退出、整页刷新以前先过这里（main.js）。答了离开以后还要问本机这一页、问服务器停不停，这时框还在，记着答过了，不再问一遍；
     // 最后没有关成、没刷新（选了留下、取消、最小化到托盘）的调 stay()，下次从头问起
     confirmLeave: async o => {
       const ok = await askFrame(o);
-      passed = ok && frameHeld;
+      passed = ok && frameBusy();
       return ok;
     },
     stay: () => { passed = false; },
-    held, // 框里那一页在上传、收起以前要先问
+    held, // 框里那一页在上传、有没保存的修改，收起以前要先问
     asking: () => !!asked, // 问它的框正开着
     current: () => cur,
     stateOf: id => (stateOf(id) || {}).state || "",

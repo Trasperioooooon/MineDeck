@@ -11,6 +11,7 @@ import { h } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import * as router from "../../core/router.js";
+import { busyWhile } from "../../kit/busy.js";
 import { createCopyButton } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
 import { attachVScroll } from "../../kit/scroll.js";
@@ -650,7 +651,7 @@ export function mountServerPack(ctx) {
       trustBtn,
       st.local && !env.isLinux && miss.some(m => m.verifiable) ? h("button", {
         type: "button", class: "tb-tbtn", text: "本地补齐", "data-tip": "仅匹配同名且校验值一致的模组，重新分析后需再次确认分类",
-        onclick: supplement,
+        onclick: e => { const b = e.currentTarget; busyWhile(b, supplement); },
       }) : null,
       v.prevDisabled ? h("span", { class: "tb-env", text: `原本已禁用 ${v.prevDisabled} 个`, "data-tip": "整合包中原本就禁用的模组，保持禁用" }) : null,
       msgEl,
@@ -928,7 +929,7 @@ export function mountServerPack(ctx) {
           onChange: x => { st.saveForm = x; },
         });
         stepCleanup.push(() => formSeg.destroy());
-        const saveBtn = h("button", { type: "button", class: "tb-drop tb-spdrop" + (st.local && b ? "" : " is-off"), onclick: () => saveToFolder() },
+        const saveBtn = h("button", { type: "button", class: "tb-drop tb-spdrop" + (st.local && b ? "" : " is-off"), onclick: () => busyWhile(saveBtn, saveToFolder) },
           ico("folder"), h("span", { text: "存入本机文件夹" }));
         if (!st.local) setHold(saveBtn, LAN_TIP());
         else if (!b) setHold(saveBtn, "请先生成服务端包");

@@ -76,6 +76,7 @@ module.exports = {
     const inView = async sel => { const b = await box(page, sel); return b.l >= 0 && b.r <= 375; };
     await t.until(() => inView(".in-sub.is-on"), "打开「设置 → 全部配置」时，选中的那个子页在屏幕里");
     t.eq(await page.textContent(".in-sub.is-on"), "全部配置", "选中的是全部配置");
+    await page.waitForSelector(".rw-row"); // 配置取回来以前这一页还不够长，滚不下去
     await page.evaluate(() => { document.querySelector("#pages > .pg").scrollTop = 600; });
     await t.until(async () => { const b = await box(page, ".in-snav"); return b.t >= 0 && b.t <= 12; }, "往下滚以后标签条吸在顶上");
     await page.$eval(".in-snav", el => { el.scrollLeft = 0; });

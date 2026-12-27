@@ -8,11 +8,13 @@ import { h, zoomK } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
 import { reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
+import { spinWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { setHold, setIdle } from "../../kit/hold.js";
 import { closeMenu, openMenu } from "../../kit/menu.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { shake } from "../../kit/shake.js";
+import { skeletonRows } from "../../kit/states.js";
 import { removeRow, swapBatch } from "../../kit/swap.js";
 import { setTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
@@ -634,7 +636,6 @@ export function mount(ctx) {
   }
 
   function paintChrome() {
-    checkBtn.classList.toggle("is-busy", st.checkingAll);
     if (!st.canManage) {
       setIdle(checkBtn, false);
       setHold(checkBtn, REMOTE_MSG());
@@ -647,7 +648,6 @@ export function mount(ctx) {
       setTip(checkBtn, "重新检查");
     }
 
-    scanBtn.classList.toggle("is-busy", st.scanning);
     if (st.scanning) {
       setIdle(scanBtn, true, "扫描中…（约数秒）");
     } else {
@@ -703,7 +703,9 @@ export function mount(ctx) {
       paintRight(animateRight);
       return true;
     } catch (e) {
-      if (!isLeft(e)) toastErr("读取 Java 列表失败", e);
+      if (isLeft(e)) return false;
+      if (!st.loaded) { paintLeft(); paintRight(); } // 收掉骨架
+      toastErr("读取 Java 列表失败", e);
       return false;
     }
   }
@@ -723,24 +725,27 @@ export function mount(ctx) {
     }
   }
 
-  async function checkAll() {
+  // asked：点了「重新检查」的；进页面、扫描完自己查的那次不用让图标转满
+  async function checkAll(asked = false) {
     if (!st.canManage || st.checkingAll) return;
     const paths = [...st.portable, ...st.scanned].map(j => j.path).filter(Boolean);
     if (!paths.length) return;
-    st.checkingAll = true;
-    paintChrome();
-    paintLeft();
-    paintRight();
-    try {
-      await Promise.all(paths.map(p => checkOnePath(p)));
-    } finally {
-      st.checkingAll = false;
-      if (alive) {
-        paintChrome();
-        paintLeft();
-        paintRight();
+    await spinWhile(checkBtn, async () => {
+      st.checkingAll = true;
+      paintChrome();
+      paintLeft();
+      paintRight();
+      try {
+        await Promise.all(paths.map(p => checkOnePath(p)));
+      } finally {
+        st.checkingAll = false;
+        if (alive) {
+          paintChrome();
+          paintLeft();
+          paintRight();
+        }
       }
-    }
+    }, asked);
   }
 
   // ---- 卸载 / 清理（POST /api/javas/remove） ----
@@ -875,14 +880,13 @@ export function mount(ctx) {
   // ---- 重新检查 / 重新扫描 ----
   checkBtn.addEventListener("click", () => {
     if (!st.canManage || st.checkingAll) return;
-    ctx.run(() => checkAll());
+    ctx.run(() => checkAll(true));
   });
 
   scanBtn.addEventListener("click", () => {
-    if (st.scanning) return;
-    st.scanning = true;
-    paintChrome();
-    ctx.run(async () => {
+    ctx.run(() => spinWhile(scanBtn, async () => {
+      st.scanning = true;
+      paintChrome();
       try {
         await ctx.api.post("/api/javas/scan", {});
         if (!alive) return;
@@ -894,7 +898,7 @@ export function mount(ctx) {
         st.scanning = false;
         if (alive) paintChrome();
       }
-    });
+    }));
   });
 
   // ---- 手动添加本机 Java ----
@@ -992,6 +996,7 @@ export function mount(ctx) {
   };
   ctx.sub(appInfo, syncInfo);
   paintChrome();
+  for (const el of [leftList, rightList]) el.replaceChildren(skeletonRows({ count: 3 }));
 
   async function resumeRunningJavaTasks() {
     let list;

@@ -8,6 +8,7 @@ import { env } from "../../core/env.js";
 import { curve, ms, reduced } from "../../core/motion.js";
 import { icon } from "../../lib/icons.js";
 import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
+import { atLeast } from "../../kit/busy.js";
 import { keepPlaced, placeBox } from "../../kit/place.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { shake } from "../../kit/shake.js";
@@ -440,7 +441,7 @@ export function createCorePicker(opts = {}) {
     }
     if (verError) {
       verHl.style.opacity = "0";
-      const errNode = errorState("加载版本列表失败", verError, { onRetry: () => loadVersionsForCore(core) });
+      const errNode = errorState("加载版本列表失败", verError, { onRetry: () => loadVersionsForCore(core, true) });
       verListEl.replaceChildren(...(errNode ? [verHl, errNode] : [verHl]));
       verScroll.paint();
       return;
@@ -487,14 +488,16 @@ export function createCorePicker(opts = {}) {
     requestAnimationFrame(() => { if (!destroyed) verSlider.place(animate); });
   }
 
-  async function loadVersionsForCore(k) {
+  // retry 是点了重试：骨架至少露面 --dur-refresh，又马上失败的才看得出点过
+  async function loadVersionsForCore(k, retry = false) {
     const tok = ++verReqTok;
     verLoading = true;
     verError = null;
     paintVersions(false);
     emit();
     try {
-      const list = await fetchVersions(api, k, { snapshots: k === "vanilla" });
+      const job = fetchVersions(api, k, { snapshots: k === "vanilla" });
+      const list = await (retry ? atLeast(job) : job);
       if (destroyed || tok !== verReqTok) return;
       versions = list;
       verLoading = false;

@@ -135,8 +135,9 @@ export function mount(ctx) {
   return { update(p, o) { s.updates.push(p.x + (o.again ? "!" : "")); show(p.x); if (s.onUpdate) s.onUpdate(ctx); } };
 }`;
 
-async function harness(t, hash, extraSetup) {
+async function harness(t, hash, extraSetup, o = {}) {
   const page = await t.open(hash, {
+    ...o,
     path: "/router-harness.html",
     setup: async ctx => {
       await ctx.route("**/router-harness.html", r => r.fulfill({ contentType: "text/html; charset=utf-8", body: HARNESS }));
@@ -175,8 +176,14 @@ module.exports = {
     t.eq([a.styled, a.shell], ["1", "外壳"], "样式表和 ctx.shell");
     await t.until(async () => (await pageA(page)).polls >= 3, "轮询在跑");
 
-    // 离开前夕挂一个 120ms 定时器，避免前面的等待就超过定时器
-    await page.evaluate(() => { window.T.pages.a.armTimer(120); });
+    // 等到真实点击的捕获阶段再计时。Playwright 等待链接可点击时，页面还没开始离开。
+    // 同时挂一个不受生命周期管理的定时器，作为 120ms 已经过去的对照。
+    await page.evaluate(() => {
+      document.querySelector("#to-b").addEventListener("click", () => {
+        window.T.pages.a.armTimer(120);
+        setTimeout(() => { window.T.controlFired = true; }, 120);
+      }, { capture: true, once: true });
+    });
     await page.click("#to-b");
     await page.waitForFunction(() => window.T.pages.b && document.querySelectorAll("#pages > .pg").length === 1);
     a = await pageA(page);
@@ -185,7 +192,7 @@ module.exports = {
     const polls = a.polls;
     await page.evaluate(() => dispatchEvent(new Event("fx-ping")));
     // 等 B 的轮询跑过几轮（已超过 A 的 120ms 定时器），避免死等
-    await t.until(() => page.evaluate(() => window.T.pages.b.polls >= 6), "B 跑了多轮（已过 A 的 120ms 定时）");
+    await t.until(() => page.evaluate(() => window.T.controlFired && window.T.pages.b.polls >= 6), "对照定时器已触发，B 的轮询已跑多轮");
     a = await pageA(page);
     t.eq([a.polls, a.timer, a.pings], [polls, false, 0], "A 的轮询停了、定时器没响、外面的事件没再进来");
     t.ok(failed.includes("GET /api/instances"), "读的请求应连网络一起断掉：" + JSON.stringify(failed));
@@ -729,6 +736,61 @@ module.exports = {
     await Promise.all([page.waitForNavigation(), page.keyboard.press("Control+r")]);
     await page.waitForFunction(() => window.T && window.T.pages.a);
     t.eq(await page.evaluate(() => window.__stay2 === undefined), true, "选「保存」且成功应真的刷新");
+  },
+
+  "窗口版里刷新键由页面自己刷新（宿主关掉了浏览器自带的功能键）：没什么要问时拦下按键并刷新，连发只拦下不重复刷，带 Alt 的不管；浏览器里照旧不拦": async t => {
+    const press = (page, key) => page.evaluate(k => document.body.dispatchEvent(new KeyboardEvent("keydown", { ...k, bubbles: true, cancelable: true })), key); // 没拦回 true
+    let page = await harness(t, "#/a", null, { host: true });
+    await page.evaluate(() => { window.__stay = true; });
+    t.eq([await press(page, { key: "F5", altKey: true }), await press(page, { key: "r", ctrlKey: true, altKey: true }), await press(page, { key: "F5", repeat: true })], [true, true, false], "带 Alt 的不管；连发拦下");
+    await page.waitForTimeout(150);
+    t.eq(await page.evaluate(() => window.__stay), true, "连发和带 Alt 的都没有刷新");
+    for (const key of ["F5", "Control+r"]) {
+      await page.evaluate(() => { window.__stay = true; });
+      await Promise.all([page.waitForNavigation(), page.keyboard.press(key)]);
+      await page.waitForFunction(() => window.T && window.T.current());
+      t.eq(await page.evaluate(() => window.__stay === undefined), true, `${key}：页面刷新了`);
+    }
+    // 刷新键被拦下（没有交给浏览器）：宿主那一项万一没关成，也不会刷两次
+    await page.evaluate(() => { window.__stay = true; });
+    const [passed] = await Promise.all([press(page, { key: "F5" }).catch(() => false), page.waitForNavigation()]);
+    t.eq(passed, false, "窗口版：按键拦下");
+    // 浏览器里（没有宿主）：不拦，由浏览器自己刷新
+    page = await harness(t, "#/a");
+    await page.evaluate(() => { window.__stay = true; });
+    t.eq([await press(page, { key: "F5" }), await press(page, { key: "r", ctrlKey: true })], [true, true], "浏览器里不拦");
+    await page.waitForTimeout(150);
+    t.eq(await page.evaluate(() => window.__stay), true, "浏览器里页面自己不刷新");
+  },
+
+  "主路由还没起来的时候刷新键也能用（窗口版里浏览器自带的关掉了）：程序信息迟迟不回、引导里的两页都刷得动；从引导进了首页，按一次只刷一次": async t => {
+    const DF = ["D:\\MineDeck\\runtimes\\frpc", "D:\\MineDeck\\cache\\frpc", "D:\\MineDeck\\MineDeck.exe"];
+    const reloads = async (page, key, sel, what) => {
+      let loads = 0;
+      const on = () => { loads++; };
+      page.on("load", on);
+      await page.keyboard.press(key);
+      await t.until(() => loads > 0, `${what}：${key} 刷新`);
+      await page.waitForSelector(sel, { state: "attached" });
+      await page.waitForTimeout(500);
+      page.off("load", on);
+      t.eq(loads, 1, `${what}：${key} 只刷一次`);
+    };
+    let page = await t.open("#/", { host: true, setup: ctx => ctx.route("**/api/app", () => { /* 一直不回 */ }) });
+    await reloads(page, "F5", "#pages", "程序信息没回来");
+    await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
+    page = await t.open("#/", { host: true, defender: DF });
+    await page.waitForSelector(".wl-agree");
+    for (const key of ["F5", "Control+r"]) await reloads(page, key, ".wl-agree", "协议那一页");
+    await page.click(".wl-agree .k-sw");
+    await page.click('[data-wl="next"]');
+    await page.waitForSelector('[data-wl="skip"]:not(.is-off)');
+    await reloads(page, "F5", '[data-wl="skip"]:not(.is-off)', "排除项那一页");
+    await page.click('[data-wl="skip"]');
+    await page.waitForSelector("#dock:not([hidden])");
+    await page.waitForSelector("#pages > .pg");
+    await page.waitForTimeout(500);
+    for (const key of ["F5", "Control+r"]) await reloads(page, key, "#pages > .pg", "从引导进了首页");
   },
 
   "刷新键也看本页以外的（elsewhere）：有就照它问，问着时再按只拦下；答留下不刷新，答离开再问本页的，都过了才刷新；只有本页有事也由它问；换页不看它": async t => {

@@ -16,6 +16,8 @@ window.EXTRA_ICONS = {
   wechat: '<path d="M10.95 6.6A5 4.3 0 1 0 2.17 8.76L1.6 11.3l1.9-1.58A5 4.3 0 0 0 6.6 10.27"/><path d="M14.02 12.51A4.2 3.6 0 1 0 12.9 13.32l1.7 1.08z"/>'
     + '<circle cx="4.3" cy="5.3" r=".75" fill="currentColor" stroke="none"/><circle cx="7.7" cy="5.3" r=".75" fill="currentColor" stroke="none"/>'
     + '<circle cx="9.3" cy="9.5" r=".7" fill="currentColor" stroke="none"/><circle cx="12.3" cy="9.5" r=".7" fill="currentColor" stroke="none"/>',
+  // 12-26 下雪：标题栏上的开关（六瓣雪花）
+  snow: '<path d="M8 1.7v12.6M2.54 4.85l10.92 6.3M13.46 4.85L2.54 11.15M6.4 3.1L8 4.5l1.6-1.4M6.4 12.9L8 11.5l1.6 1.4M11.46 4.1V6l1.65.95M4.54 4.1V6l-1.65.95M11.46 11.9V10l1.65-.95M4.54 11.9V10l-1.65-.95"/>',
 };
 </script>
 <script src="kit.js"></script>
@@ -36,6 +38,19 @@ window.EXTRA_ICONS = {
   .tb .sp { flex: 1; }
   .tb .win { display: flex; height: 40px; }
   .tb .win span { width: 46px; display: grid; place-items: center; color: var(--muted); }
+  .snow-back, .snow-front { position: fixed; inset: 0; pointer-events: none; }
+  .snow-back { z-index: -1; }
+  .snow-front { z-index: 4; }
+  .snow-tools { display: none; }
+  body.snow .snow-tools { display: flex; gap: 4px; margin-right: 6px; }
+  .snow-tools button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; background: none; border: 0; border-radius: var(--r-sm); color: var(--muted); cursor: pointer; }
+  .snow-tools button:hover { color: var(--text); background: var(--hover); }
+  .snow-tools button:focus-visible { outline: 2px solid var(--accent); }
+  .snow-tools button[aria-pressed="false"] { color: var(--faint); }
+  .snow-tools button[aria-pressed="false"]::after { content: ""; position: absolute; width: 21px; height: 1.5px; background: currentColor; transform: rotate(45deg); }
+  body.snow:not(.show-tips) > .tip { display: none; }
+  body.snow { -webkit-user-select: none; user-select: none; }
+  @media (prefers-reduced-motion: reduce) { #snow-clear { display: none; } }
 
   /* 内容 */
   /* 基准窗口 1280×800（16:10，逻辑像素）：第一次打开不出竖向滚动条，胶囊不压住「其他」。底边留白 = 胶囊 52 + 离底 18 + 间隔 16 = 86 */
@@ -511,14 +526,62 @@ window.EXTRA_ICONS = {
   .rc button.play { border: 0; padding: 0; cursor: pointer; }
   .rc .play.open { color: var(--muted); background: var(--surface-2); }
   .rc .play.open:hover { color: var(--text); }
+
+  /* 下雪草图在小窗口里给底部留出空地。窄屏只露出一张大卡，仍能横向滚动。 */
+  @media (max-height: 840px) {
+    body.snow .hd { margin-top: 24px !important; margin-bottom: 16px; }
+    body.snow:not(.empty) #car { margin-bottom: 14px; }
+  }
+  @media (max-height: 765px) {
+    body.snow .car.scroll .rest { grid-template-rows: auto; }
+  }
+  @media (max-width: 1100px) {
+    body.snow .car .live { display: flex; overflow: auto; scrollbar-width: none; }
+    body.snow .car .live .lc { flex: 0 0 calc((100% - 16px) / 2); }
+    body.snow .car.scroll .rest { grid-auto-columns: calc((100% - 24px) / 3); }
+  }
+  @media (max-width: 800px) {
+    body.snow .page { padding-inline: 20px; padding-bottom: 132px; }
+    body.snow .car.scroll .track { margin-inline: -20px; padding-inline: 20px; }
+    body.snow .car .live .lc { flex-basis: min(100%, 353px); }
+    body.snow .car.scroll .rest { grid-auto-columns: min(100%, 255px); }
+    body.snow .hd .hb { width: min(100%, 624px); justify-content: center; }
+    body.snow .hd .chip { padding: 0 8px; white-space: nowrap; }
+    body.snow .hd .find { width: auto; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
+    body.snow .hd, body.snow .hero { margin-top: 26px !important; }
+    body.snow .mark > svg { max-width: 69vw; height: auto; }
+    body.snow .mark .tipme svg { max-width: 9vw; height: auto; }
+  }
+  @media (max-width: 560px) {
+    body.snow .tb .win, body.snow .hd .hb .sp, body.snow .hd .hb .find, body.snow .sec .hint { display: none; }
+    body.snow .snow-tools { margin-right: 12px; }
+    body.snow .snow-tools button { width: 40px; height: 40px; }
+    body.snow .hd .hb { width: 100%; gap: 4px; padding: 5px; }
+    body.snow .hd .chip { padding: 0; flex: 1; justify-content: center; gap: 4px; font-size: 12px; }
+    body.snow .hd .chip b { font-size: 15px; }
+    body.snow .seg button { padding: 0 6px; font-size: 12px; }
+    body.snow .seg button .ico { display: none; }
+    body.snow .car-nav { display: none; }
+    body.snow .lc .btn { padding-inline: 4px; }
+    body.snow .lc .stbr { padding-inline: 6px; }
+  }
 </style>
 </head>
 <body>
 <script>
 const QS = new URLSearchParams(location.search);
+if (QS.get("snow") === "1") {
+  document.body.classList.add("snow");
+  if (QS.has("tips")) document.body.classList.add("show-tips");
+  if (!QS.has("scheme")) document.documentElement.dataset.scheme = "graphite";
+  const viewport = document.createElement("meta");
+  viewport.name = "viewport";
+  viewport.content = "width=device-width, initial-scale=1";
+  document.head.appendChild(viewport);
+}
 if (QS.get("hop") === "0") document.body.classList.add("no-hop"); // 设置里关掉「爱心跳动」的样子（草图专用）
 // 赞赏的外挂标签：心的右上方「点击赞赏」，一条弯的虚线带箭头指向心；× 关掉（程序里关了就记住、不再出；草图刷新又会出来）
-let tipClosed = false;
+let tipClosed = document.body.classList.contains("snow");
 const tipCallHTML = () => tipClosed ? "" : `<svg class="tipline" aria-hidden="true"><path class="tl"/><path class="ta"/></svg>`
   + `<div class="tipcall" role="note">点击赞赏<button class="x" title="不再提示"><i data-ic="x"></i></button></div>`;
 // 量出心和标签的位置，画虚线：从标签左边中间出发，往左下弯过去，箭头落在心右上那一瓣旁边
@@ -563,6 +626,11 @@ if (QS.get("authalert")) document.body.classList.add("authalert"); // 远程访�
   <div class="tb-stats" id="tb-stats"></div>
   <div class="tb-search"><i data-ic="search"></i>搜索服务器</div>
   <div class="sp"></div>
+  <div class="snow-tools">
+    <button id="snow-clear" aria-label="从头积雪" data-tip="从头积雪"><i data-ic="refresh"></i></button>
+    <button id="snow-theme" aria-label="切换明暗" data-tip="切换明暗"><i data-ic="sun"></i></button>
+    <button id="tb-snow" aria-label="飘雪" aria-pressed="true" data-tip="关闭飘雪"><i data-ic="snow"></i></button>
+  </div>
   <div class="win"><span><i data-ic="winMin"></i></span><span><i data-ic="winMax"></i></span><span><i data-ic="winClose"></i></span></div>
 </header>
 
@@ -618,7 +686,7 @@ if (QS.get("authalert")) document.body.classList.add("authalert"); // 远程访�
   <a class="new" href="#" aria-label="新建服务器" data-tip="新建服务器"><i data-ic="plus"></i></a>
 </nav>
 
-<div class="tip">草图 · 基准窗口 1280×800 · <a href="?empty=1">第一次打开（空）</a> · <a href="?ai=0">关掉 AI 按钮</a> · 点胶囊最右的 + 进向导 · 字标 <a href="?cell=7">大</a> <a href="?cell=6">中</a> <a href="?">小</a> · <a href="?mode=pin">收藏超过 3 台</a> · 页头 <a href="?head=0">原来</a> <a href="?head=a">A</a> <a href="?head=b">B</a> <a href="?head=c">C</a> <a href="?">D（定了）</a>（<a href="head-options.html">对比</a>）· 胶囊在下面 <a href="?nav=top">放进标题栏</a> · <a href="?">放回下面</a> · 配色 <a href="?scheme=craft&theme=light">方块浅色</a> <a href="?">Nord 深色</a> · 圆角 <a href="?">连续曲率</a> <a href="?corner=round">普通圆弧</a> · <a href="?guides=1">辅助线</a> · 爱心 <a href="?">跳</a> <a href="?hop=0">不跳（设置里关掉）</a> · 开启远程语音（点「机械动力整合包」的启动）<a href="?">都成</a> <a href="?vsk=svc">装 SVC 失败</a> <a href="?vsk=tunnel">建隧道失败</a> · config.json 读不出来 <a href="?empty=1&cfgbroken=1">另存了</a> <a href="?empty=1&cfgbroken=nokeep">没能另存</a> <a href="?notices=1&cfgbroken=1">和别的提示一起</a> · 顶部胶囊 <a href="?notices=1">含安全提醒</a> <a href="?notices=1&authalert=weak">弱密码提醒</a></div>
+<div class="tip">草图 · 基准窗口 1280×800 · <a href="?empty=1">第一次打开（空）</a> · <a href="?ai=0">关掉 AI 按钮</a> · 点胶囊最右的 + 进向导 · 字标 <a href="?cell=7">大</a> <a href="?cell=6">中</a> <a href="?">小</a> · <a href="?mode=pin">收藏超过 3 台</a> · 页头 <a href="?head=0">原来</a> <a href="?head=a">A</a> <a href="?head=b">B</a> <a href="?head=c">C</a> <a href="?">D（定了）</a>（<a href="head-options.html">对比</a>）· 胶囊在下面 <a href="?nav=top">放进标题栏</a> · <a href="?">放回下面</a> · 配色 <a href="?scheme=craft&theme=light">方块浅色</a> <a href="?">Nord 深色</a> · 圆角 <a href="?">连续曲率</a> <a href="?corner=round">普通圆弧</a> · <a href="?guides=1">辅助线</a> · 爱心 <a href="?">跳</a> <a href="?hop=0">不跳（设置里关掉）</a> · 开启远程语音（点「机械动力整合包」的启动）<a href="?">都成</a> <a href="?vsk=svc">装 SVC 失败</a> <a href="?vsk=tunnel">建隧道失败</a> · config.json 读不出来 <a href="?empty=1&cfgbroken=1">另存了</a> <a href="?empty=1&cfgbroken=nokeep">没能另存</a> <a href="?notices=1&cfgbroken=1">和别的提示一起</a> · 顶部胶囊 <a href="?notices=1">含安全提醒</a> <a href="?notices=1&authalert=weak">弱密码提醒</a> · 下雪 <a href="?snow=1">开</a> <a href="?snow=1&from=0">从头积</a> <a href="?snow=1&full=1">积满</a> <a href="?snow=1&man=0">不要雪人</a> <a href="?snow=1&scheme=craft&theme=light">浅色</a> <a href="?snow=1&scheme=craft&theme=dark">方块深色</a></div>
 
 <script>
 // 假数据：recent 越小越近（正在开着的算「现在」），hours 是一共开过的小时数，pin 是置顶，icon 是服务器自己的 server-icon.png（这里用 16 格的假图代替）
@@ -678,7 +746,7 @@ function big(s, i) {
     st = `<span class="stbr off"><i></i>已停止</span>`;
     acts = `${console_}${st}<span class="sp"></span><span class="btn go" data-start="${i}"><i data-ic="play"></i>启动</span>${link}`;
   }
-  return `<div class="lc" style="--c:${MDPixel16.CORE_COLORS[s.core]}">
+  return `<div class="lc"${document.body.classList.contains("snow") ? " data-snow" : ""} style="--c:${MDPixel16.CORE_COLORS[s.core]}">
     <div class="cover">${av(s)}<div class="title"><div class="nm">${s.name}</div><div class="meta">${s.label} · ${s.mc}</div></div><span class="tools">${star(s, i)}<span class="mini" title="更多"><i data-ic="more"></i></span></span></div>
     <div class="inner">${body}<div class="acts">${acts}</div></div></div>`;
 }
@@ -1125,6 +1193,58 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (spz) closeZoom(); else closeSponsor();
+});
+</script>
+<script>
+// 只在下雪草图里加载。共用的 token 先于草图自己的样式，保留草图原有的圆角和投影。
+if (document.body.classList.contains("snow")) KIT_READY.then(async () => {
+  const tokens = document.createElement("link");
+  tokens.rel = "stylesheet";
+  tokens.href = "../../internal/web/ui/styles/tokens.css";
+  const loaded = new Promise((resolve, reject) => { tokens.onload = resolve; tokens.onerror = reject; });
+  document.head.insertBefore(tokens, document.querySelector('link[href="kit.css"]'));
+  const { mountSnow } = await import("../../internal/web/ui/js/shell/snow.js");
+  await loaded;
+
+  const root = document.documentElement;
+  const toggle = document.getElementById("tb-snow"), theme = document.getElementById("snow-theme");
+  document.querySelector('.tip a[href="?snow=1&man=0"]').textContent = "不显示小方块";
+  const strip = document.getElementById("hd-strip");
+  strip.dataset.snow = "main";
+  if (QS.get("man") !== "0") strip.dataset.snowCube = "";
+  document.querySelector("nav.cap").dataset.snow = "";
+  for (const el of document.querySelectorAll("#hd-mark, #hero-mark, #rest, .sec, .hero p, .hero-logo, .snow-tools, .tb .win"))
+    el.dataset.snowShade = "";
+
+  function layer(name) {
+    const el = document.createElement("div");
+    el.className = name;
+    el.setAttribute("aria-hidden", "true");
+    document.body.append(el);
+    return el;
+  }
+  const back = layer("snow-back"), front = layer("snow-front");
+  const options = { back, front, flat: QS.get("flat") === "1", lull: QS.get("lull"), density: Number(QS.get("den")) || 1 };
+  let snow = mountSnow({ ...options, initial: QS.get("full") === "1" ? 1 : QS.get("from") === "0" ? 0 : 0.88 });
+
+  function setSnow(on) {
+    back.hidden = front.hidden = !on;
+    if (on) snow.resume();
+    else snow.pause();
+    toggle.setAttribute("aria-pressed", String(on));
+    toggle.dataset.tip = on ? "关闭飘雪" : "开启飘雪";
+  }
+  function paintIcon() { theme.innerHTML = KIT.icon(root.dataset.theme === "light" ? "moon" : "sun"); }
+  paintIcon();
+  theme.addEventListener("click", () => {
+    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+    paintIcon();
+  });
+  toggle.addEventListener("click", () => setSnow(back.hidden));
+  document.getElementById("snow-clear").addEventListener("click", () => {
+    snow = mountSnow({ ...options, initial: 0 });
+    setSnow(true);
+  });
 });
 </script>
 </body>
