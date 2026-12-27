@@ -275,10 +275,14 @@ function instPendingOf(state, name) {
    同一个任务在这几处「结束没结束」说法一样 */
 function taskSnapshotOf(state, id) {
   const st = state.taskStage;
-  const names = ["下载 Java 21 运行时", "下载 Paper 1.21.4 核心", "同意 EULA 并生成配置", "生成启动脚本"];
+  const { _proxy, ...entry } = state.taskList.find(t => t.id === id) || {};
+  const java = _proxy?.java || 21;
+  const core = _proxy ? `${_proxy.name} ${_proxy.mc}` : "Paper 1.21.4";
+  const jar = _proxy ? `${_proxy.core}-${_proxy.mc}${_proxy.build ? "-" + _proxy.build : ""}.jar` : "paper-1.21.4-232.jar";
+  const names = [`下载 Java ${java} 运行时`, `下载 ${core} 核心`, _proxy ? "写入配置文件" : "同意 EULA 并生成配置", "生成启动脚本"];
   const steps = names.map((name, i) => ({ name, status: st === "error" ? (i < 1 ? "done" : i === 1 ? "error" : "pending") : i < st ? "done" : i === st ? "running" : "pending" }));
   const ended = st === "error" || st >= names.length;
-  const sn = { id, title: "创建 Paper 服务器", steps, label: ended ? "" : "下载 paper-1.21.4-232.jar", done: 31457280, total: 52428800, error: st === "error" ? "下载 paper-1.21.4-232.jar 失败：所有下载源均不可用（BMCLAPI 超时、官方源 403）" : "", ...(st === "error" ? { errHint: "网络请求超时，请检查网络或代理后再试" } : {}), warnings: [], log: ["[1/4] 检测到本机 Java 21，复用", "[2/4] 正在从 api.papermc.io 下载核心…", "  已下载 30.0 MB / 50.0 MB"], ended, result: "生存服 · 朋友", net: !ended && state.taskNet ? state.taskNet : undefined, netSwitch: !ended && state.taskNetSwitch ? state.taskNetSwitch : undefined, ...state.taskList.find(t => t.id === id) };
+  const sn = { id, title: "创建 Paper 服务器", steps, label: ended ? "" : `下载 ${jar}`, done: 31457280, total: 52428800, error: st === "error" ? `下载 ${jar} 失败：所有下载源均不可用（BMCLAPI 超时、官方源 403）` : "", ...(st === "error" ? { errHint: "网络请求超时，请检查网络或代理后再试" } : {}), warnings: [], log: [_proxy ? `代理端 ${_proxy.core} 使用 Java ${java}` : "[1/4] 检测到本机 Java 21，复用", "[2/4] 正在从 api.papermc.io 下载核心…", "  已下载 30.0 MB / 50.0 MB"], ended, result: "生存服 · 朋友", net: !ended && state.taskNet ? state.taskNet : undefined, netSwitch: !ended && state.taskNetSwitch ? state.taskNetSwitch : undefined, ...entry };
   sn.canRetry = sn.canRetry !== undefined ? !!sn.canRetry : !!(sn.ended && sn.error && !sn.cancelled && sn.kind !== "world");
   return sn;
 }
@@ -511,10 +515,13 @@ const AI_PRESETS = [
     "name": "DeepSeek",
     "protocol": "openai",
     "baseUrl": "https://api.deepseek.com",
-    "model": "deepseek-v4-flash",
+    "model": "deepseek-flash",
+    "models": [
+      "deepseek-v4-pro"
+    ],
     "domestic": true,
     "echo": "on",
-    "note": "官方文档写明 deepseek-chat、deepseek-reasoner 已于 2026-07-24 下线，换成 deepseek-v4-flash、deepseek-v4-pro（摘要）。思考模式下请求带工具时，每条助手消息都要把 reasoning_content 原样传回，没调用工具的那几轮也要，否则会 400（核实：官方思考模式文档）；这里总是传回，没有的补空串（空串是否被接受未核实，需实测）。",
+    "note": "官方文档现在写的模型名是 deepseek-flash 和 deepseek-v4-pro；旧名 deepseek-v4-flash 对应的模型已经下线，为了兼容暂时转给 deepseek-flash 应答、按同样的价格计费；deepseek-chat、deepseek-reasoner 已于 2026-07-24 下线（核实：官方更新日志，2026-12-23）。思考模式下请求带工具时，每条助手消息都要把 reasoning_content 原样传回，没调用工具的那几轮也要，否则会 400（核实：官方思考模式文档）；这里总是传回，没有的补空串（空串是否被接受未核实，需实测）。",
     "verified": "摘要"
   },
   {
@@ -529,9 +536,14 @@ const AI_PRESETS = [
       }
     ],
     "model": "qwen-plus",
+    "models": [
+      "qwen3.7-plus",
+      "qwen3.8-flash",
+      "qwen4-max"
+    ],
     "domestic": true,
     "echo": "auto",
-    "note": "默认是北京地域；Key 只能配对应地域的地址（摘要）。官方建议改用工作空间专属域名，可以在地址里改。思考模型由 preserve_thinking 决定读不读历史里的思考内容，缺了不报错（核实），这里收到过就传回。",
+    "note": "默认是北京地域；Key 只能配对应地域的地址（摘要）。官方建议改用工作空间专属域名，可以在地址里改。qwen-plus 仍可用，但官方文档已把它列在旧版模型里，现在推荐 qwen4-max、qwen3.7-plus、qwen3.8-flash（核实，2026-12-23）；默认模型没有跟着换：它们不是改名，qwen3.7-plus 默认开着思考，输入在 128K 以内时单价也更高（北京地域每百万 token：输入 2 元对 0.8 元，非思考输出 8 元对 2 元）。思考模型由 preserve_thinking 决定读不读历史里的思考内容，缺了不报错（核实），这里收到过就传回。",
     "verified": "摘要"
   },
   {
@@ -623,7 +635,7 @@ const AI_PRESETS = [
           "https://api.xiaomimimo.com/v1",
           "https://api.xiaomimimo.com/anthropic"
         ],
-        "note": "sk- 开头的是按量付费 Key，只能用在 api.xiaomimimo.com。填到 Token Plan 的地址上会 401。"
+        "note": "sk- 开头的是按量付费 Key，只能用在 api.xiaomimimo.com，填到 Token Plan 的地址上会被拒。"
       },
       {
         "prefixes": [
@@ -667,8 +679,8 @@ const AI_PRESETS = [
     "name": "Claude",
     "protocol": "anthropic",
     "baseUrl": "https://api.anthropic.com",
-    "model": "claude-opus-5-5",
-    "note": "支持地区不含中国大陆（摘要），国内一般也连不上（推断）。默认开启服务端回退（拒答时自动换模型，beta）。",
+    "model": "claude-opus-5-6",
+    "note": "支持地区不含中国大陆（摘要），国内一般也连不上（推断）。默认开启服务端回退（拒答时自动换模型，beta）。官方文档建议先用 claude-opus-5-6，价格、默认思考深度和 claude-opus-5-5 一样，后者仍可用；claude-opus-5-6 要求数据保留 30 天，签了零数据保留的组织用不了时改回 claude-opus-5-5（核实：官方迁移指南，2026-12-23）。",
     "verified": "核实"
   },
   {
@@ -681,29 +693,29 @@ const AI_PRESETS = [
     "verified": "—"
   }
 ];
-// 几个模型的公开价格（每百万 token，美元；只为显示「当前模型的单价」）
+// 单价为界面用例的固定样本（每百万 token，美元），不代表服务商实时报价。
 const AI_MODEL_PRICES = {
-  "deepseek-v4-flash": { input: 0.3, output: 1.2, cacheRead: 0.006 },
+  "deepseek-flash": { input: 0.3, output: 1.2, cacheRead: 0.006 },
   "qwen-plus": { input: 0.4, output: 1.2, tiered: true },
   "gpt-5": { input: 1.25, output: 10, cacheRead: 0.125 },
-  "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 };
 // 模型的能力（tools：能不能调用工具；vision：能不能看图），模拟 LiteLLM 数据里的 supports_function_calling；
 // 查不到的写 null（界面显示「能力未知」）。本机模型工具能力按条目给。
 const AI_MODEL_ABILITIES = {
-  deepseek: { "deepseek-v4-flash": { tools: true, vision: false }, "deepseek-v4-pro": { tools: true, vision: false } },
-  qwen: { "qwen-plus": { tools: true, vision: true }, "qwen-flash": { tools: true, vision: false }, "qwen3-max": { tools: true, vision: false } },
+  deepseek: { "deepseek-flash": { tools: true, vision: false }, "deepseek-v4-pro": { tools: true, vision: false } },
+  qwen: { "qwen-plus": { tools: true, vision: true }, "qwen3.8-flash": { tools: true, vision: false }, "qwen4-max": { tools: true, vision: false } },
   kimi: { "kimi-k2.6": { tools: true, vision: true }, "kimi-k3": { tools: true, vision: true } },
   zhipu: { "glm-4.5": { tools: true, vision: false }, "glm-5.3": { tools: true, vision: true } },
   openai: { "gpt-5": { tools: true, vision: true }, "gpt-5.5": { tools: true, vision: true } },
   ollama: { "qwen3:8b": { tools: false, vision: false }, "llama3.1": { tools: true, vision: false } },
   mimo: { "mimo-v2.6-pro": { tools: true, vision: true }, "mimo-v2.6-flash": { tools: true, vision: true } },
-  claude: { "claude-opus-5-5": { tools: true, vision: true }, "claude-sonnet-5-5": { tools: true, vision: true }, "claude-haiku-5-5": { tools: true, vision: true } },
+  claude: { "claude-opus-5-6": { tools: true, vision: true }, "claude-sonnet-5-5": { tools: true, vision: true }, "claude-haiku-5-5": { tools: true, vision: true } },
 };
 const AI_MODELS = {
-  deepseek: ["deepseek-v4-flash", "deepseek-v4-pro"], qwen: ["qwen-flash", "qwen-plus", "qwen3-max"], kimi: ["kimi-k2.6", "kimi-k3"],
+  deepseek: ["deepseek-flash", "deepseek-v4-pro"], qwen: ["qwen-plus", "qwen3.7-plus", "qwen3.8-flash", "qwen4-max"], kimi: ["kimi-k2.6", "kimi-k3"],
   zhipu: ["glm-4.5", "glm-5.3"], openai: ["gpt-5", "gpt-5.5", "gpt-5-mini", "gpt-5-nano", "gpt-4.1", "gpt-4.1-mini", "o4-mini", "o3", "o3-mini", "chatgpt-4o-latest"], ollama: ["qwen3:8b", "llama3.1"], custom: ["my-model"], mimo: ["mimo-v2.6-pro", "mimo-v2.6-flash"],
-  claude: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5", maxOutput: 128000 }, { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", maxOutput: 128000 }, { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", maxOutput: 128000 }],
+  claude: [{ id: "claude-opus-5-6", name: "Claude Opus 5.6", maxOutput: 128000 }, { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", maxOutput: 128000 }, { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", maxOutput: 128000 }],
 };
 const AI_LOCAL_MSG = "AI 设置仅支持在本机修改（含 Key 和接口地址）";
 const AI_DISABLED = "AI 未启用：先在「设置 → AI」里选择服务商，填好 Key 和模型";
@@ -5581,6 +5593,7 @@ function handler(state, ui, portOf) {
       }
       // 导入整合包（同 web/instances.go 的 handleImportModpack）：记下表单里的各项（state.lastImport，不含文件内容），回一个 Modrinth 包的摘要
       if (p === "/api/import/modpack" && m === "POST") {
+        if (!callerCanManage) return err(res, 403, "「导入整合包」仅支持在本机操作");
         const raw = await new Promise(r => { const cs = []; req.on("data", c => cs.push(c)); req.on("end", () => r(Buffer.concat(cs).toString("utf8"))); });
         const fields = {};
         for (const mm of raw.matchAll(/name="([^"]+)"\r\n\r\n([^\r]*)\r\n/g)) fields[mm[1]] = mm[2];
@@ -5686,7 +5699,7 @@ function handler(state, ui, portOf) {
         }
         if (ce && ce.kind === "serverpack") spTick(state, ce); // 整合包转服务端包：每查一次往前走一步（取消也在里面收尾）
         if (ce && ce.kind !== "serverpack" && ce.cancelling && ++ce.cancelPolls >= 2) { // 整合包转服务端包的取消由 spTick 收尾（再数一遍就提前结束了，会话不退回）
-          const steps = (ce.steps || [{ name: "下载 Java 21 运行时", status: "done" }, { name: "下载 Paper 1.21.4 核心", status: "running" }, { name: "同意 EULA 并生成配置", status: "pending" }])
+          const steps = taskSnapshotOf(state, ce.id).steps
             .map(x => x.status === "running" ? { ...x, status: "cancelled" } : x);
           Object.assign(ce, { cancelling: false, ended: true, cancelled: true, error: "已取消，没有创建服务器", steps, label: "", log: [...(ce.log || []), "已取消，没有创建服务器"] });
         }
@@ -5714,7 +5727,7 @@ function handler(state, ui, portOf) {
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         return res.end(JSON.stringify({ ok: true, data, duplicates: state.empty ? [] : (state.duplicateDirs || []), broken: state.empty ? [] : (state.brokenInstances || []), local: callerLocal }));
       }
-      // 创建实例（向导提交）：真的登记进列表（Java 21 / 已停止等按表单补全），
+      // 创建实例（向导提交）：真的登记进列表（Java 版本、已停止等按表单补全），
       // 这样紧接着带上草稿车的 POST .../modcart/install 才能按名字找到这台实例（真后端此时也已经建好了）
       if (p === "/api/instances" && m === "POST") {
         const b = await readBody(req);
@@ -5744,8 +5757,10 @@ function handler(state, ui, portOf) {
           javaMajor: java, xmxMb: +b.xmxMb || 4096, xmsMb: 0, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
           dir: stage3ServerDir(state, b.root, instName), createdAt: new Date().toISOString(), consoleEncoding: "auto",
           onlineCount: 0, uptimeSec: 0, maxPlayers: kind === "proxy" ? 0 : 20, extraJvm: [],
-          javaSource: "portable", javaPath: mockJavaPath(java), adopted: false });
-        const t1 = { id: "task-1", title: `创建服务器 ${instName}`, kind: "", result: instName };
+          javaSource: "portable", javaPath: mockPortableJava(state, java), adopted: false });
+        // 任务保留创建时的选择，后续更换 Java 不改写原来的任务记录。
+        const t1 = { id: "task-1", title: `创建服务器 ${instName}`, kind: "", result: instName,
+          _proxy: kind === "proxy" ? { name: c.name, core: c.id, mc: b.mc, build: b.build, java } : undefined };
         const t1Idx = state.taskList.findIndex(t => t.id === "task-1");
         if (t1Idx >= 0) state.taskList[t1Idx] = { ...state.taskList[t1Idx], ...t1 };
         else state.taskList.push(t1);
@@ -6645,6 +6660,14 @@ function stage3MinJavaOf(core, mc) {
 }
 // 新建、接管、导入时没指定 Java 用哪个：代理端同 mcsrc.ProxyJava；游戏服在仿真里一律写 21，不按版本算
 const mockNewJava = (core, mc) => core === "velocity" || core === "waterfall" ? stage3MinJavaOf(core, mc) : 21;
+function mockPortableJava(state, major) {
+  const installed = state.portableJavas.find(j => j.major === major);
+  if (installed) return installed.path;
+  const exe = mockJavaPath(major);
+  state.portableJavas.push({ major, path: exe });
+  state.portableJavas.sort((a, b) => a.major - b.major);
+  return exe;
+}
 const mockJavaPath = major => `D:\\MineDeck\\runtimes\\java-${major}\\bin\\java.exe`;
 // 代理端这个版本真的要求的最低 Java，0 = 不知道（同 mcsrc.ProxyNeedJavaCached：Velocity 照 PaperMC 写的，Waterfall 不看）
 function mockProxyNeedJava(core, mc) {
@@ -6821,7 +6844,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
       javaMajor: java, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
       dir: stage3ServerDir(state, b.root, instName), createdAt: new Date().toISOString(), consoleEncoding: "auto",
       onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
-      javaSource: "portable", javaPath: mockJavaPath(java), adopted: false,
+      javaSource: "portable", javaPath: mockPortableJava(state, java), adopted: false,
     });
     const entry = {
       id: tid,
@@ -6967,7 +6990,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
         javaMajor: java, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: "",
         dir: stage3ServerDir(state, b.root, b.name), createdAt: new Date().toISOString(), consoleEncoding: "auto",
         onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
-        javaSource: "portable", javaPath: mockJavaPath(java), adopted: false,
+        javaSource: "portable", javaPath: mockPortableJava(state, java), adopted: false,
         coreForeign: true, // 同后端：复制来的核心不是 MineDeck 装的（重新安装核心的确认框多一句提醒）
       });
       return ok(res, { taskId: tid }), true;
@@ -6996,7 +7019,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
       javaMajor: java, xmxMb: +b.xmxMb || 4096, xmsMb: 1024, port: +b.port || 25565, status: "stopped", motd: b.motd || "",
       dir: stage3ServerDir(state, b.root, instName), createdAt: new Date().toISOString(), consoleEncoding: "auto",
       onlineCount: 0, uptimeSec: 0, maxPlayers: 20, extraJvm: [],
-      javaSource: "portable", javaPath: mockJavaPath(java), adopted: false,
+      javaSource: "portable", javaPath: mockPortableJava(state, java), adopted: false,
     });
     const entry = {
       id: tid, title: `创建服务器 ${instName}（${b.core || "paper"} ${b.mc || "1.21.4"}）`, kind: "",
@@ -7391,7 +7414,7 @@ function coreReinstallPoll(state, t) {
       ...(c.newJava ? [`这个版本需要 Java ${c.need} 或更高，已从 Java ${c.java} 换成 Java ${c.newJava}`] : []),
       `核心已重新安装 ✔ ${c.kept}均未改动，下次启动生效`] });
     const i = state.instances.find(x => x.name === t.inst);
-    if (i && c.newJava) Object.assign(i, { javaMajor: c.newJava, javaSource: "portable", javaPath: mockJavaPath(c.newJava) });
+    if (i && c.newJava) Object.assign(i, { javaMajor: c.newJava, javaSource: "portable", javaPath: mockPortableJava(state, c.newJava) });
     if (i) i.coreForeign = false; // 同后端：现在的核心是 MineDeck 装的了，确认框不再多那句黄字
   }
 }
@@ -8294,8 +8317,10 @@ function defenderMockAction(state, b) {
     return { action, kind, paths, msg, detail: `${msg}\n位置：${paths.join("、")}\n原因：config.json 里没写进去（写盘失败，原因没有报出来）\n`
       + "这次运行里照改过以后的样子显示；下次打开 MineDeck 时可能显示不对，到时候点一次「加入」或「撤销」就对上了。" };
   }
-  if (add) state.config.defenderExclusion = { paths, at: new Date().toISOString() };
-  else delete state.config.defenderExclusion;
+  if (add) {
+    state.config.defenderExclusion = { paths, at: new Date().toISOString() };
+    if (state.config.defenderAsk === "pending") state.config.defenderAsk = "done";
+  } else delete state.config.defenderExclusion;
   return { action, kind: "ok", paths };
 }
 async function stage5Handler(state, req, res, p, m, seg, u) {
@@ -8432,10 +8457,7 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
       });
       return ok(res, { taskId: tid }), true;
     }
-    const exePath = `D:\\MineDeck\\runtimes\\java-${major}\\bin\\java.exe`;
-    if (!(state.portableJavas || []).some(j => j.major === major)) {
-      state.portableJavas = [...(state.portableJavas || []), { major, path: exePath }].sort((a, b2) => a.major - b2.major);
-    }
+    const exePath = mockPortableJava(state, major);
     state.incompleteJavas = (state.incompleteJavas || []).filter(m2 => m2 !== major);
     delete s5.javaBrokenPaths[exePath.toLowerCase()];
     s5.javaChecks[exePath.toLowerCase()] = { ok: true };
@@ -8540,10 +8562,7 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
       });
       return ok(res, { taskId: tid }), true;
     }
-    const exePath = `D:\\MineDeck\\runtimes\\java-${major}\\bin\\java.exe`;
-    if (!(state.portableJavas || []).some(j => j.major === major)) {
-      state.portableJavas = [...(state.portableJavas || []), { major, path: exePath }];
-    }
+    const exePath = mockPortableJava(state, major);
     delete s5.javaBrokenPaths[exePath.toLowerCase()];
     s5.javaChecks[exePath.toLowerCase()] = { ok: true };
     state.taskList.push({

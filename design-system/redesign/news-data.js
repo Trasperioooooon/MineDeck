@@ -13,9 +13,9 @@ export const ITEMS = [
     body: "这一组都只需要装在服务端，玩家不用跟着装。建议先装前三个，开服以后用 spark 看还卡在哪里，再决定要不要加别的。\n\n地图要预先生成的，开服前用 Chunky 跑一遍。",
   },
   {
-    id: "topic-offline", kind: "topic", title: "离线模式服务器常用插件", summary: "登录验证、皮肤、权限和方块记录", unread: true, fit: "Paper、Purpur",
-    loaders: ["paper"], members: ["authmereloaded", "skinsrestorer", "luckperms", "coreprotect"],
-    body: "`online-mode=false` 的服务器不经过正版验证，登录和皮肤要靠插件补上。这一组适用于 Paper、Purpur 等插件核心。",
+    id: "topic-paper-start", kind: "topic", title: "Paper 服务器起步插件", summary: "权限、破坏追查、常用指令和地图预生成", unread: true, fit: "Paper、Purpur",
+    loaders: ["paper"], members: ["luckperms", "coreprotect", "essentialsx", "chunky"],
+    body: "分别解决权限管理、破坏追查、常用指令和地图生成，适合刚建好的生存服务器。\n\n先用 LuckPerms 分好权限组，再决定哪些指令开放给普通玩家。CoreProtect 只能追查安装之后的改动，应在开放服务器之前装好。",
   },
   {
     id: "lithium", kind: "mod", title: "Lithium", summary: "通用的服务端性能优化，不改变原版机制",
