@@ -36,6 +36,14 @@ void MDPost(const char *op, const char *arg) {
     }
 }
 
+int MDHandlesScheme(const char *scheme) {
+    @autoreleasepool {
+        NSString *name = [NSString stringWithUTF8String:scheme];
+        NSURL *url = [NSURL URLWithString:[name stringByAppendingString:@"://minedeck"]];
+        return url && [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:url] != nil;
+    }
+}
+
 void MDAlert(const char *message) {
     @autoreleasepool {
         if (!NSThread.isMainThread || !NSScreen.mainScreen) return;

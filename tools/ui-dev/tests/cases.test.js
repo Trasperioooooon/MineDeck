@@ -1,6 +1,7 @@
 // 故障记录和「分享故障报告」：控制台横幅、预览弹窗、「···」里的列表、AI 助手对话末尾的入口。
 // 最要紧的一条是「屏幕上的就是发出去的」：改过的字、去掉的段、后端又隐去的名字，提交上去的都要和看到的一样。
 "use strict";
+const { trackResize, observed } = require("./observe-resize");
 const { openNarrow } = require("./narrow");
 
 const INST = "生存服 · 朋友";
@@ -31,6 +32,22 @@ async function openList(page) {
 }
 
 module.exports = {
+  "报告正文收尾：折叠立即释放，其他展开的段保留，关闭时全部释放": async t => {
+    const page = await open(t, {}, { setup: trackResize });
+    await openShare(t, page);
+    const toggle = id => page.click(`${DLG} [data-sec="${id}"] .csr-x`);
+    await toggle("env");
+    for (let i = 0; i < 3; i++) {
+      await toggle("log");
+      t.eq(await observed(page, ".csr-pre"), 2, "两段展开");
+      await toggle("log");
+      t.eq(await observed(page, ".csr-pre"), 1, "只保留仍展开的环境段");
+    }
+    await page.click(`${DLG} [aria-label="关闭"]`);
+    await page.waitForSelector(DLG, { state: "detached" });
+    t.eq(await observed(page, ".csr-list, .csr-pre"), 0, "弹窗内外列表全部释放");
+  },
+
   "修好以后控制台出横幅，逐段预览，去掉的段不发，提交后横幅收起、列表里写已提交": async t => {
     const page = await open(t, {}, { list: [{ fix: "装上 Flywheel" }] });
     await page.waitForSelector(BAN);

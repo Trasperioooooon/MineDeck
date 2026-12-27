@@ -57,7 +57,7 @@ The author turns crash reports into general solutions and publishes those withou
 
 ## Redacting Secrets Before Posting Publicly {#feedback}
 
-When posting publicly in a community or on GitHub, use the [Feedback](/feedback/) page to format environment details and redacted templates cleanly (you can copy or download the report locally even without a GitHub account; the form uploads nothing on its own).
+When posting publicly in a community or on GitHub, use the [Feedback](/feedback/) page to format environment details and redacted templates cleanly (you can copy or download the report locally even without a GitHub account; the form uploads nothing on its own). The web form masks usernames in paths, IPv4 addresses and some credential patterns in fields such as the title, description and logs. Check for standalone usernames and IPv6 addresses yourself.
 
 > [!CAUTION]
 > **Verify three secret categories are removed before sharing screenshots or logs**:

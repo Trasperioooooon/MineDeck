@@ -187,6 +187,38 @@ module.exports = {
     t.ok(await frozen(page), "中途开启减少动态后恢复静止");
   },
 
+  "横向滚动只暂停移动卡片的顶边积雪，停下后按原雪形恢复": async t => {
+    const page = await mount(t);
+    await page.evaluate(() => {
+      f.track = f.div(f.root, "position:absolute;left:20px;top:64px;width:300px;height:116px;overflow:auto");
+      f.div(f.track, "width:800px;height:1px");
+      f.track.append(f.a);
+      f.a.style.cssText = "position:absolute;left:0;top:46px;width:220px;height:60px";
+      f.a.dataset.snow = f.b.dataset.snow = "main";
+      f.a.dataset.snowCube = "";
+      f.b.style.top = "210px";
+    });
+    const cover = () => page.evaluate(() => [f.pixels(20, 68, 220, 42), f.pixels(340, 200, 220, 10)]);
+    await t.until(async () => (await cover()).every(n => n > 0), "滚动区内外都有积雪");
+    const before = await cover();
+    await page.evaluate(() => {
+      let left = 0;
+      f.move = () => {
+        f.track.scrollLeft = 1 + (left++ % 70);
+        f.raf = requestAnimationFrame(f.move);
+      };
+      f.move();
+    });
+    try {
+      await t.until(async () => (await cover())[0] === 0, "移动中不在滞后的坐标绘制顶边积雪");
+      t.eq((await cover())[1], before[1], "不影响静止区域的积雪");
+    } finally {
+      await page.evaluate(() => { cancelAnimationFrame(f.raf); f.track.scrollLeft = 0; });
+    }
+    await t.until(async () => (await cover())[0] === before[0], "回到原位不重置雪量，减少动态时也会恢复");
+    t.ok(await frozen(page), "静止后无需循环绘制");
+  },
+
   "整页缩放、容器偏移、横向裁剪和滚动": async t => {
     const page = await mount(t);
     await page.evaluate(() => {

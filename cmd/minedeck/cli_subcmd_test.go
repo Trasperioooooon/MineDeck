@@ -950,6 +950,27 @@ func TestWriteListenRuntimeNonLinuxCreatesNothingAndConfigAndTLSGuards(t *testin
 	}
 	_ = os.WriteFile(filepath.Join(rtDir, "data", listenRuntimeFilename), []byte(`{"pid":1,"port":27333}`), 0o600)
 
+	// 同为本机模式时，setup 会提交完整监听配置，但普通本机监听没有发生变化。
+	app.RuntimeListenMode, app.RuntimeTLS, app.RuntimeLocalPort, app.RuntimeTrustLoopbackProx = app.ListenModeLocal, false, 0, false
+	for _, tc := range []struct {
+		mode string
+		tls  bool
+		port int
+		want bool
+	}{
+		{app.ListenModeLocal, false, 0, false},
+		{app.ListenModeLAN, false, 0, true},
+		{app.ListenModeLocal, true, 0, true},
+		{app.ListenModeLocal, false, app.DefaultLocalPort, true},
+	} {
+		app.RuntimeListenMode, app.RuntimeTLS, app.RuntimeLocalPort = tc.mode, tc.tls, tc.port
+		handled, code, out, stderr := runSubcmdWithAllIO(t, strongPw+"\n", "setup", "--datadir", rtDir, "--accept-tos", "--password-stdin", "--mode", "local")
+		if !handled || code != 0 || strings.Contains(out, "systemctl restart") != tc.want {
+			t.Errorf("运行中的监听状态 %+v，得到 %v %d %s %s", tc, handled, code, out, stderr)
+		}
+	}
+	app.RuntimeListenMode, app.RuntimeTLS, app.RuntimeLocalPort = app.ListenModeLocal, false, 0
+
 	// 在线无 TLS/反代切 public 被 /_local/config 拒绝
 	if handled, code, _ := runSubcmdWithIO(t, "", "config", "--datadir", rtDir, "--listen-mode", "public"); !handled || code == 0 {
 		t.Fatalf("running daemon config --listen-mode public without TLS or proxy+hosts must fail")

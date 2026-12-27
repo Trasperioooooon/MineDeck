@@ -130,7 +130,7 @@ draft: false
 - **原文线索**：`Channel of mod ... failed to connect`、`You are trying to connect to a server that is running Forge/NeoForge, but you are not`、`has incompatible voice chat version`、`Mod rejections`、`mismatched mod channel list`
 - **处理方法**：
   - 确保好友使用与服务端一致的加载器与完全匹配的模组版本。
-  - 报错涉及 `Simple Voice Chat`（`voicechat`）时，确保客户端与服务端安装兼容协议号的版本；启用 AI 伙伴时，好友客户端须加装对应版本伙伴模组。
+  - 报错涉及 `Simple Voice Chat`（`voicechat`）时，确保客户端与服务端安装兼容协议号的版本；启用 AI 伙伴时，所有进服者（包括房主本人）的客户端均须加装对应版本伙伴模组。
 
 ## 14. 配置文件被改坏 {#broken-config}
 
