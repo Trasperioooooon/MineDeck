@@ -270,6 +270,9 @@ await step("冷启动看焦点", async () => {
   w = await me.main(); await win("drag", { x1: w.r - 3, y1: w.b - 3, x2: w.r + 40, y2: w.b + 20 }); await sleep(700);
   const z = await me.main(); check("拖右下角能改大小", z.r - z.l !== w.r - w.l, `${w.r - w.l}×${w.b - w.t} → ${z.r - z.l}×${z.b - z.t}`); await look("改完大小接着下");
   await win("show", { h: (await me.main()).h, c: 6 }); await sleep(900); await win("alttab"); await sleep(1200); await look("最小化、再用 Alt+Tab 还原接着下");
+  // 单按一下 Alt：早先一次冒烟里按完以后程序像停住了，v3.5.1 也一样。只记录，不算通过与否
+  await win("key", { vk: 0x12 }); await sleep(800); const f1 = await win("focus"), l1 = await live(3000), h1 = await peek(cdp);
+  await win("key", { vk: 0x1B }); await sleep(600); console.log(`日志：单按 Alt 以后雪${l1 ? "照常" : "停住"}，hasFocus=${h1}，键盘焦点在 ${f1}；再按 Esc 以后雪${await live(3000) ? "照常" : "停住"}`);
   p.kill();
 });
 
