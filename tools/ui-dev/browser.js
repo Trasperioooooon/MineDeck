@@ -4,9 +4,11 @@
 // 想指定的话：CHROME=<chrome.exe 的完整路径> 或 PW_CHANNEL=chrome / msedge。
 "use strict";
 const fs = require("fs");
-const { chromium } = require("playwright");
+const { chromium, webkit } = require("playwright");
 
 async function launch(opts = {}) {
+  // PW_ENGINE=webkit 用于兼容性检查，不复用 Chromium 的渠道和可执行文件。
+  if (process.env.PW_ENGINE === "webkit") return webkit.launch(opts);
   if (process.env.CHROME) return chromium.launch({ ...opts, executablePath: process.env.CHROME });
   if (process.env.PW_CHANNEL) return chromium.launch({ ...opts, channel: process.env.PW_CHANNEL });
   let bundled = "";
