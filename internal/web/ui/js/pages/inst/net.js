@@ -22,6 +22,7 @@ import { icon } from "../../lib/icons.js";
 import * as defender from "../../parts/defender.js";
 import { tunnelAddr } from "../../parts/inst-util.js";
 import { createNetPanel, styles as netPanelStyles } from "../../parts/net-panel.js";
+import { withTunnelChanges } from "../../parts/tunnel-changes.js";
 import { createVoiceSteps, failWhat, runVoiceSetup, STEP_DOING, styles as voiceStyles, voiceErrEl } from "../../parts/voice-setup.js";
 
 export const styles = [...netPanelStyles, ...voiceStyles, "pages/inst-net.css"];
@@ -777,15 +778,13 @@ export async function mount(ctx, shell) {
       if (!t || !t.running) throw new Error(t?.lastError || "自建 frps 隧道未运行");
       if (t.online) return;
       if (t.lastError || Date.now() >= deadline) {
-        // 失败后不能让本次试连继续重试，避免修好服务端时两条游戏隧道同时开启。保留记录以便改端口重试。
-        await ctx.api.post(`/api/tunnels/${encodeURIComponent(id)}/stop`);
         throw new Error(t.lastError || "等待自建 frps 连接超时");
       }
       await ctx.wait(new Promise(resolve => setTimeout(resolve, 300)));
     }
   }
 
-  async function startCustomGame(custom, localPort, remotePort) {
+  async function startCustomGame(custom, localPort, remotePort, switching) {
     let id = custom?.id;
     if (!custom) {
       const added = await ctx.api.post("/api/tunnels", {
@@ -801,7 +800,15 @@ export async function mount(ctx, shell) {
         await ctx.api.put(path, { remotePort, localPort });
       }
     }
-    await ctx.api.post(`/api/tunnels/${encodeURIComponent(id)}/start`);
+    if (switching) {
+      // 映射未确认就离开或请求失败，停掉这次启动的 frpc。保留记录，便于改端口重试。
+      await withTunnelChanges(ctx, async changes => {
+        await changes.start({ id, provider: "custom", boundInstance: inst.name, localPort, remotePort, autoStart: !!custom?.autoStart });
+        await waitForFrpsSwitch(id);
+      });
+    } else {
+      await ctx.api.post(`/api/tunnels/${encodeURIComponent(id)}/start`);
+    }
     return id;
   }
 
@@ -849,9 +856,7 @@ export async function mount(ctx, shell) {
         fvRun = null;
         toast("已关闭自建 frps");
       } else {
-        const id = await startCustomGame(custom, localPort, rPort);
-        // 只有从平台切过来才需要等。单独使用自建 frps 时保留 frpc 的自动重连，状态由隧道列表刷新。
-        if (game) await waitForFrpsSwitch(id);
+        const id = await startCustomGame(custom, localPort, rPort, !!game);
         let autoErr = null;
         if (!custom?.autoStart) {
           try {
