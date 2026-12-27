@@ -25,6 +25,8 @@ func TestFabricEntrypointClient(t *testing.T) {
 		{"无入口", "fabric", []string{cause + "class_310"}, false},
 		{"无原因", "fabric", []string{entry}, false},
 		{"聊天", "fabric", []string{"[12:00:00] [Server thread/INFO]: <Steve> " + entry, cause + "class_310"}, false},
+		{"另一异常直接缺类", "fabric", []string{entry, frame, "java.lang.NoClassDefFoundError: net/minecraft/class_310"}, false},
+		{"另一异常间接缺类", "fabric", []string{entry, frame, "java.lang.NoClassDefFoundError: other/Class", cause + "class_310"}, false},
 		{"另一异常", "fabric", []string{entry, frame, "java.lang.RuntimeException: other", cause + "class_310"}, false},
 		{"被抑制的异常", "fabric", []string{entry, "\tSuppressed: java.lang.IllegalStateException", "\t" + cause + "class_310"}, false},
 		{"外层原因", "fabric", []string{entry, "\tSuppressed: java.lang.IllegalStateException", "\t" + cause + "class_2378", cause + "class_310"}, true},
@@ -60,10 +62,13 @@ func TestFabricSuppressedEntries(t *testing.T) {
 		{"2378", "437", []string{"overlay"}},
 		{"310", "2378", []string{"other"}},
 	} {
-		rep := Analyze(Input{Core: "fabric", Lines: []string{first, second, "\t" + cause + "class_" + tc.inner, "\t\tat example.Other.run(Other.java:10)", cause + "class_" + tc.outer}})
+		rep := Analyze(Input{Core: "fabric", Mods: []modinfo.Mod{{ID: "overlay", File: "overlay.jar"}}, Lines: []string{first, second, "\t" + cause + "class_" + tc.inner, "\t\tat example.Other.run(Other.java:10)", cause + "class_" + tc.outer}})
 		f := find(rep, "client-only")
 		if f == nil || !slices.Equal(f.Mods, tc.want) {
 			t.Fatalf("内外层异常归属错误：%+v", rep)
+		}
+		if len(tc.want) == 2 && (!strings.Contains(f.Summary, "overlay.jar") || !strings.Contains(f.Summary, "other")) {
+			t.Fatalf("摘要应同时列出已找到的文件和其余模组 ID：%+v", f)
 		}
 	}
 }
@@ -76,5 +81,16 @@ func TestFabricDualLoaderEntry(t *testing.T) {
 	}, Mods: []modinfo.Mod{{ID: "hud", File: "old.jar.disabled", Disabled: true}, {ID: "forge_hud", ExtraAlso: []string{"hud"}, File: "dual.jar"}}})
 	if f := find(rep, "client-only"); f == nil || !slices.Equal(f.Files, []string{"dual.jar"}) || strings.Contains(f.Summary, "class_310") {
 		t.Fatalf("应定位启用的多加载器文件并排除无归属的旁支：%+v", rep)
+	}
+}
+
+func TestFabricDualLoaderMixin(t *testing.T) {
+	const cfg = "screen.mixins.json"
+	rep := Analyze(Input{Core: "fabric", Lines: []string{"MixinApplyError in config [" + cfg + "]"}, Mods: []modinfo.Mod{
+		{ID: "old", File: "old.jar.disabled", Disabled: true, Mixins: []string{cfg}},
+		{ID: "hud", File: "dual.jar", ExtraMixins: []string{cfg}},
+	}})
+	if f := find(rep, "mixin"); f == nil || !slices.Equal(f.Files, []string{"dual.jar"}) || !slices.Equal(f.Mods, []string{"hud"}) {
+		t.Fatalf("应定位启用文件中的 Fabric 配置：%+v", rep)
 	}
 }

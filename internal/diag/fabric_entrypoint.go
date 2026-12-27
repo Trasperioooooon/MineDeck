@@ -9,7 +9,7 @@ import (
 
 var (
 	fabricEntryRe   = regexp.MustCompile(`^(?:Caused by: |Suppressed: |Exception in thread "[^"]+" )?(?:java\.lang\.RuntimeException: )?Could not execute entrypoint stage '[^']+' due to errors, provided by '([a-z0-9_-]+)'`)
-	fabricNoClassRe = regexp.MustCompile(`^(?:Caused by: )?java\.lang\.NoClassDefFoundError: ([\w$./]+)\s*$`)
+	fabricNoClassRe = regexp.MustCompile(`^Caused by: java\.lang\.NoClassDefFoundError: ([\w$./]+)\s*$`)
 )
 
 // Fabric 的 class_NNN 也可能是两端共用的类。只认已核对的客户端类及其内部类。
@@ -61,7 +61,7 @@ func (c *ruleCtx) fabricClientEntry() *Finding {
 			continue
 		}
 		suppressed := strings.HasPrefix(s, "Suppressed: ")
-		if !suppressed && !strings.HasPrefix(s, "Caused by: ") && !strings.HasPrefix(s, "java.lang.NoClassDefFoundError: ") {
+		if !suppressed && !strings.HasPrefix(s, "Caused by: ") {
 			clear(active)
 		}
 		for d := range active {
