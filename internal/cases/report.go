@@ -62,8 +62,9 @@ func (s *Service) Report(id string, omit []string) (*Report, error) {
 	r := &Report{ID: cp.ID}
 	if cp.Bug != nil {
 		var env Env
-		pub, env = s.publicBug(cp.Inst)
-		r.Sections = s.bugSections(&cp, env)
+		var probe *Probe
+		pub, env, probe = s.publicBug(cp.Inst)
+		r.Sections = cp.bugSections(env, probe)
 	} else {
 		pub, r.Sections = s.public(cp.Inst, keep...), cp.sections()
 	}

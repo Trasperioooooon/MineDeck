@@ -220,19 +220,24 @@ func newID() string {
 }
 
 // 服务器文件夹可能在程序关闭后被删除。再次遇到同名服务器时不把旧故障记在它名下。
-// 老记录没有创建时间，只能排除早于本次创建的故障。产品反馈与实例生命周期无关。
+// 老记录没有创建时间，只能排除早于本次创建的记录。
 func (c *Case) belongsTo(instances map[string]time.Time) bool {
-	if instances == nil || c.Bug != nil {
+	if instances == nil || c.Inst == "" {
 		return true
 	}
 	created, ok := instances[c.Inst]
-	if !ok {
-		return false
-	}
+	return ok && c.sameInstance(created)
+}
+
+func (c *Case) sameInstance(created time.Time) bool {
 	if c.InstCreated.IsZero() {
 		return !c.Opened.Before(created)
 	}
 	return c.InstCreated.Equal(created)
+}
+
+func (c *Case) detachInstance() {
+	c.Inst, c.InstCreated = "", time.Time{}
 }
 
 // loadLocked 第一次用到时读盘。读不懂的文件留在原处、不管它：可能是新版本写的。
@@ -256,7 +261,11 @@ func (s *Service) loadLocked() {
 			continue
 		}
 		if !c.belongsTo(s.o.Instances) {
-			continue
+			if c.Bug == nil {
+				continue
+			}
+			// 离线删除与 Forget 一致，保留产品反馈，但不引用新服务器的环境。
+			c.detachInstance()
 		}
 		s.cases = append(s.cases, &c)
 	}
@@ -550,7 +559,7 @@ func (s *Service) Forget(inst string) {
 			continue
 		}
 		if c.Bug != nil { // 反馈说的是 MineDeck，不跟着服务器走
-			c.Inst = ""
+			c.detachInstance()
 			s.keepLocked(c)
 			continue
 		}
