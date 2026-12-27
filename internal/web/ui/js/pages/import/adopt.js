@@ -33,6 +33,7 @@ import {
   validateServerName,
 } from "../../parts/create/path-name.js";
 import { submitTask } from "../../parts/create/submit.js";
+import { wizardContext } from "../../parts/create/reauth.js";
 import {
   createJavaPicker,
   fmtBytes,
@@ -45,6 +46,7 @@ const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
 export function mountAdopt(ctx) {
   const restored = consumePendingDraft("/import/adopt", "adopt");
+  let hasDraft = !!restored;
 
   const st = {
     step: restored?.scan ? (restored.step || 1) : 0,
@@ -69,7 +71,7 @@ export function mountAdopt(ctx) {
     submitting: false,
   };
 
-  ctx.guard({ keepOnReload: () => !!st.scan || !!st.dirInput || st.scanning });
+  ctx = wizardContext(ctx, () => hasDraft || !!st.dirInput || st.scanning);
 
   // 所有部件句柄提前声明，避免 ctx.sub 同步回调触发 TDZ
   let stepCtx = null;
@@ -176,6 +178,7 @@ export function mountAdopt(ctx) {
   }
 
   function applyScan(scan, port) {
+    hasDraft = true;
     st.scan = scan;
     st.dirInput = scan.dir || st.dirInput;
     st.launchTarget = scan.launchTarget || scan.targets?.[0]?.target || "";

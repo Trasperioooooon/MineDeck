@@ -40,6 +40,7 @@ import {
   validateServerName,
 } from "../../parts/create/path-name.js";
 import { createDraftCheck, handOffCart, submitTask } from "../../parts/create/submit.js";
+import { wizardContext } from "../../parts/create/reauth.js";
 import { createWhoBar } from "../../parts/create/whitelist-chips.js";
 
 export const styles = ["pages/new.css", ...memStyles, ...cartStyles, ...netStyles];
@@ -64,6 +65,8 @@ function memInfoFromApp(info) {
 
 export function mount(ctx) {
   const restored = consumePendingDraft("/new");
+  let hasDraft = !!restored;
+  ctx = wizardContext(ctx, () => hasDraft);
 
   const st = {
     stepId: restored?.stepId || "core",
@@ -103,11 +106,10 @@ export function mount(ctx) {
     submitting: false,
   };
 
-  // 首次进入就要求登录时版本列表还没有读到，要让路由照常重装。退回第一步也可能已有草稿。
-  ctx.guard({
-    keepOnReload: () => !!restored || st.stepId !== "core" || !!st.mc || st.core !== "paper"
-      || st.nameTouched || st.memTouched || st.portTouched,
-  });
+  // 版本可能由缓存自动填入。用户选择、输入或离开过第一步以后，退回选核心也要保留草稿。
+  const edited = () => { hasDraft = true; };
+  ctx.on(ctx.el, "input", edited);
+  ctx.on(ctx.el, "click", e => { if (e.target.closest(".s3-cpicker")) edited(); });
 
   let stepCtx = null;
   let corePicker = null;
@@ -687,6 +689,7 @@ export function mount(ctx) {
 
   function goStep(nextId) {
     if (nextId === st.stepId) return;
+    hasDraft = true;
     st.stepId = nextId;
     renderStep();
   }

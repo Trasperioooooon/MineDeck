@@ -46,6 +46,7 @@ import {
   validateServerName,
 } from "../../parts/create/path-name.js";
 import { createDraftCheck, handOffCart, submitTask } from "../../parts/create/submit.js";
+import { wizardContext } from "../../parts/create/reauth.js";
 import { createWhoBar } from "../../parts/create/whitelist-chips.js";
 import {
   bindArchiveDrop,
@@ -76,6 +77,7 @@ function candBlocked(c) {
 
 export function mountMap(ctx) {
   const restored = consumePendingDraft("/import/map", "map");
+  let hasDraft = !!restored;
 
   const st = {
     stepId: restored?.scan ? (restored.stepId || "core") : "source",
@@ -131,7 +133,7 @@ export function mountMap(ctx) {
     created: false,
   };
 
-  ctx.guard({ keepOnReload: () => !!st.scan || !!st.pathInput || st.uploading || st.scanning });
+  ctx = wizardContext(ctx, () => hasDraft || !!st.pathInput || st.uploading || st.scanning);
 
   // 所有部件句柄提前声明，避免 ctx.sub 同步回调触发 TDZ
   let stepCtx = null;
@@ -252,6 +254,7 @@ export function mountMap(ctx) {
   }
 
   function applyScan(scan) {
+    hasDraft = true;
     st.scan = scan;
     st.plan = null;
     st.planErr = "";
@@ -1027,7 +1030,7 @@ export function mountMap(ctx) {
     paintPlanCheck();
     syncNav();
     try {
-      const plan = await stepCtx.api.post("/api/world/plan", {
+      const plan = await stepCtx.worldPlan({
         scanId: st.scan.id,
         candidate: st.candidateId,
         newInst: true,

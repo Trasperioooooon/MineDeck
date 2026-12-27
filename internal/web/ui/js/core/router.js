@@ -94,7 +94,7 @@ function newLife(parent) {
  *   guard({ dirty, save, discard })  登记没保存的修改：dirty() 返回没存的项数（0 是干净的）；save() 存下，返回 false 表示没存成、留在这页；
  *                   discard() 丢掉草稿。一页可以登记好几处，问的时候项数加在一起。存的时候 dirty() 就报 0 的（存着时可以离开，
  *                   没存成另外提示），再给 saving()：正在存时返回真，嵌入模式里外层才知道要先问（见 unsaved）
- *   guard({ keepOnReload })  仅阻止重新登录后的重装。向导草稿没有单独的保存动作，正常离开时不询问。
+ *   guard({ keepOnReload, onReload })  重新登录时保留向导草稿，调用 onReload() 补取数据。正常离开时不询问。
  *   guard({ stop })  登记一件离开就会中断的事（文件页正在上传）：登记着就算正在做，stop() 真的停下它，用户选了「离开」才调。
  *                   做完了调返回的函数注销；没做成的注销时带 { stay: true }：这时正开着问它的框的，留在原处，不带着人走
  *   child(el)       给页里换来换去的一块（详情页的标签、向导的步）单开一个小的生命周期，返回同样一套成员，另加 end()；el 不给就沿用外面的
@@ -202,7 +202,15 @@ const guardsOf = life => {
 const dirtyOf = life => guardsOf(life).map(([g, l]) => [g, dirtyNow(g), l]).filter(([, n]) => n > 0);
 const runningOf = life => guardsOf(life).filter(([g]) => g.stop); // 离开就会中断的事
 const heldUp = life => dirtyOf(life).length > 0 || runningOf(life).length > 0; // 离开以前有没有要问的
-const keepOnReload = life => heldUp(life) || guardsOf(life).some(([g]) => g.keepOnReload?.());
+function keepOnReload(life) {
+  let keep = heldUp(life);
+  for (const [g] of guardsOf(life)) {
+    if (!g.keepOnReload?.()) continue;
+    keep = true;
+    g.onReload?.();
+  }
+  return keep;
+}
 
 let opts = null; // start 交进来的：el、routes、aliases、fallback、shell、ask、askStop、onRunning、elsewhere
 let cur = null; // 现在这一页：{ route, path, params, idx, life, ctx, el, inst }
