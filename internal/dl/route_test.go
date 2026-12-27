@@ -17,11 +17,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 // 下载整改第二批（B5-39 测速、B5-40 慢了换线路、连不上的下载站排后）的用例。
-// 都用本机的假服务器：首字节很慢、下得很慢、连接建立不起来（拨号挡住），断言看的是各服务器收到了哪些请求、带没带 Range，不看墙钟时间。
+// 用本机的假服务器或虚拟时钟下的内存响应：首字节很慢、下得很慢、连接建立不起来（拨号挡住），断言看的是各服务器收到了哪些请求、带没带 Range，不看墙钟时间。
 
 const probeRange = "bytes=0-65535" // 测速请求的 Range（probeBytes = 64 KB）
 
@@ -407,24 +408,25 @@ func TestSlowHostDemotedForNextFile(t *testing.T) {
 	quickRoutes(t)
 	data, sum := randomData(t, 1<<20)
 	var slowLog, fastLog reqLog
-	slow := serveSlow(&slowLog, data, 2<<10, 40*time.Millisecond)
-	defer slow.Close()
-	fast := serveFast(&fastLog, data, 0)
-	defer fast.Close()
+	client := routeClient(data, testRoute{log: &slowLog, chunk: 2 << 10, every: 40 * time.Millisecond}, testRoute{log: &fastLog})
 	dir := t.TempDir()
-	urls := []string{slow.URL + "/f", fast.URL + "/f"}
-	var switched int
-	for i := range 2 {
-		dest := filepath.Join(dir, "f"+strconv.Itoa(i)+".bin")
-		if err := Fetch(context.Background(), Request{URLs: urls, Dest: dest, SHA1: sum,
-			OnSwitch: func(string, string, int64) { switched++ }}, nil); err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		var switched int
+		for i := range 2 {
+			dest := filepath.Join(dir, "f"+strconv.Itoa(i)+".bin")
+			if err := Fetch(t.Context(), Request{URLs: []string{firstRoute, secondRoute}, Client: client, Dest: dest, SHA1: sum,
+				OnSwitch: func(string, string, int64) { switched++ }}, nil); err != nil {
+				t.Fatal(err)
+			}
+			checkFile(t, dest, data)
+			if switched != 1 || len(slowLog.all()) != 1 || !hostSlow(firstRoute) {
+				t.Fatalf("下载第 %d 个文件后应只换过一次线路并记住慢站：换了 %d 次，慢站请求 %q，已记慢 %t", i+1, switched, slowLog.all(), hostSlow(firstRoute))
+			}
 		}
-		checkFile(t, dest, data)
-	}
-	if switched != 1 || len(slowLog.all()) != 1 {
-		t.Fatalf("第二个文件应直接从快的下、不再先在慢的上面等：换了 %d 次，慢的收到 %v", switched, slowLog.all())
-	}
+		if len(fastLog.resumes()) != 1 || fastLog.full() != 1 {
+			t.Fatalf("第一个文件续传，第二个文件直接从快的下载：%q", fastLog.all())
+		}
+	})
 }
 
 // 没有校验值的文件换线路以后从头下（新线路收到的是不带 Range 的整份请求）。
@@ -559,29 +561,26 @@ func TestNoSwitchUnderRatio(t *testing.T) {
 	slowWindow, probeWindow = 600*time.Millisecond, 800*time.Millisecond
 	data, sum := randomData(t, 320<<10)
 	var curLog, altLog reqLog
-	cur := serveSlow(&curLog, data, 8<<10, 50*time.Millisecond) // 约 160 KB/秒，低于用例里的下限 256 KB/秒，要下两秒
-	defer cur.Close()
-	// 比原线路慢得多：测速窗口里只拿得到头一块 8 KB，约 10 KB/秒。两边差十几倍，机器忙、原线路跟着慢下来也判不成「别的快一倍」
-	// （以前差四倍，12-06 本机压着 CPU 跑时换过线路）
-	alt := serveSlow(&altLog, data, 8<<10, time.Second)
-	defer alt.Close()
-
-	var switched int
+	// 当前线路低于看门下限。备选线路在测速窗口里只送出一块，达不到切换条件。
+	client := routeClient(data, testRoute{log: &curLog, chunk: 8 << 10, every: 50 * time.Millisecond}, testRoute{log: &altLog, chunk: 8 << 10, every: time.Second})
 	dest := filepath.Join(t.TempDir(), "f.bin")
-	err := Fetch(context.Background(), Request{
-		URLs: []string{cur.URL + "/f", alt.URL + "/f"}, Dest: dest, SHA1: sum,
-		OnSwitch: func(string, string, int64) { switched++ },
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkFile(t, dest, data)
-	if switched != 0 {
-		t.Fatalf("别的线路快不到一倍时不该换（换了 %d 次）", switched)
-	}
-	if altLog.probes() < 1 || altLog.full() != 0 {
-		t.Fatalf("别的线路应只收到测速请求：%v", altLog.all())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var switched int
+		err := Fetch(t.Context(), Request{
+			URLs: []string{firstRoute, secondRoute}, Client: client, Dest: dest, SHA1: sum,
+			OnSwitch: func(string, string, int64) { switched++ },
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkFile(t, dest, data)
+		if switched != 0 {
+			t.Fatalf("别的线路快不到一倍时不该换（换了 %d 次）", switched)
+		}
+		if altLog.probes() < 1 || altLog.probes() != len(altLog.all()) {
+			t.Fatalf("别的线路应只收到测速请求：%q", altLog.all())
+		}
+	})
 }
 
 // 值不值得换（worth）：快一倍以上才换；原线路一个字节都不出时有能用的就换；
@@ -621,28 +620,23 @@ func TestSwitchWhenHeadersNeverCome(t *testing.T) {
 	quickRoutes(t)
 	data, sum := randomData(t, 256<<10)
 	var hangLog, fastLog reqLog
-	hang := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hangLog.add(r)
-		<-r.Context().Done() // 一个字节都不回
-	}))
-	defer hang.Close()
-	fast := serveFast(&fastLog, data, 0)
-	defer fast.Close()
-
-	var switched int
+	client := routeClient(data, testRoute{log: &hangLog, hang: true}, testRoute{log: &fastLog})
 	dest := filepath.Join(t.TempDir(), "f.bin")
-	err := Fetch(context.Background(), Request{URLs: []string{hang.URL + "/f", fast.URL + "/f"}, Dest: dest, SHA1: sum,
-		OnSwitch: func(string, string, int64) { switched++ }}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkFile(t, dest, data)
-	if switched != 1 || len(hangLog.all()) != 1 {
-		t.Fatalf("首字节等不来时应换一次线路：换了 %d 次，卡住的收到 %v", switched, hangLog.all())
-	}
-	if HostDown(hang.URL) {
-		t.Fatal("连上了只是不回话，不该记成连不上")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var switched int
+		err := Fetch(t.Context(), Request{URLs: []string{firstRoute, secondRoute}, Client: client, Dest: dest, SHA1: sum,
+			OnSwitch: func(string, string, int64) { switched++ }}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkFile(t, dest, data)
+		if switched != 1 || len(hangLog.all()) != 1 || fastLog.probes() != 1 || fastLog.full() != 1 {
+			t.Fatalf("首字节等不来时应换一次线路：换了 %d 次，卡住的收到 %q，快的收到 %q", switched, hangLog.all(), fastLog.all())
+		}
+		if HostDown(firstRoute) {
+			t.Fatal("连上了只是不回话，不该记成连不上")
+		}
+	})
 }
 
 // 下到一半不动了（连接还开着）：15 秒没有新数据，换过去从断的地方续。
