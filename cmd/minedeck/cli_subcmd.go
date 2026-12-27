@@ -118,8 +118,13 @@ func maybeRunSubcommand(args []string) (handled bool, code int) {
 	case "tos":
 		return true, exitOnErr(runTOSCmd(rest))
 	default:
-		return false, 0
+		return true, unknownSubcommand(cmd)
 	}
+}
+
+func unknownSubcommand(cmd string) int {
+	fmt.Fprintf(os.Stderr, "未知子命令 %q。可用子命令：setup、passwd、auth-unban、url、token-reset、tls-regen、tls-fingerprint、config、tos。\n", cmd)
+	return 2
 }
 
 func subcommandUsage(w io.Writer, fs *flag.FlagSet) {

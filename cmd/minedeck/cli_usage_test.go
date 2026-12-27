@@ -20,3 +20,17 @@ func TestSubcommandHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownSubcommand(t *testing.T) {
+	for _, args := range [][]string{{"urll"}, {"--datadir", t.TempDir(), "urll"}, {"-datadir=dir", "urll", "--help"}} {
+		handled, code, out, stderr := runSubcmdWithAllIO(t, "", args...)
+		if !handled || code != 2 || out != "" || !strings.Contains(stderr, "未知子命令") || !strings.Contains(stderr, "urll") {
+			t.Fatalf("%v 不能回退到启动：%v %d %q %q", args, handled, code, out, stderr)
+		}
+	}
+	for _, args := range [][]string{nil, {"--datadir", "dir"}, {"-port", "29873"}, {"-nogui"}, {"-mcp"}} {
+		if handled, _ := maybeRunSubcommand(args); handled {
+			t.Errorf("应保留普通启动选项 %v", args)
+		}
+	}
+}
