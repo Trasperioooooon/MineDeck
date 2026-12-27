@@ -685,7 +685,7 @@ func TestUnusedPortsNotStored(t *testing.T) {
 // 这里让撤登记故意慢 150 毫秒（真的是 frpc 退出以后由等它的协程撤，机器忙时也会慢），Stop 返回以后马上改应当改得成。
 func TestStopWaitsUntilDeregistered(t *testing.T) {
 	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
-		t.Skip("需要已接入凭据存储的平台")
+		t.Skip("此用例覆盖 Windows 和 macOS")
 	}
 	tempBase(t)
 	old := stopWait

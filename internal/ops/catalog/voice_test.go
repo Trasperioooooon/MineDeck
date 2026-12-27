@@ -669,7 +669,7 @@ func TestVoiceSetupDoesNotReuseOtherProvidersVoiceTunnel(t *testing.T) {
 // 游戏走平台、语音另走自建 frps（平台节点不支持 UDP 时有人这样配）：已经绑着语音隧道，点「启动」时不问。
 func TestVoiceAskNowFalseWhenVoiceGoesThroughAnotherProvider(t *testing.T) {
 	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
-		t.Skip("需要已接入凭据存储的平台")
+		t.Skip("此用例覆盖 Windows 和 macOS")
 	}
 	reg, _ := newCatalog(t)
 	stubFrps(t, "frps.example.com")

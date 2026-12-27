@@ -615,9 +615,16 @@ func TestUnsupportedPlatformDoesNotDownload(t *testing.T) {
 }
 
 func TestDarwinFrpOfficialOnly(t *testing.T) {
-	useFrpcPlatform(t, "darwin", "arm64")
-	urls := customFrpSources("test.tar.gz", "https://example.org/test.tar.gz")
-	if len(urls) != 1 || urls[0] != "https://example.org/test.tar.gz" {
-		t.Fatalf("错误的下载源 %v", urls)
+	for _, arch := range []string{"arm64", "amd64"} {
+		useFrpcPlatform(t, "darwin", arch)
+		file, sum, ok := frpPackage()
+		if !ok || len(sum) != 64 {
+			t.Fatal("缺少 Mac 包校验值")
+		}
+		urls := customFrpSources(file)
+		want := "https://github.com/fatedier/frp/releases/download/v" + frpVersion + "/frp_" + frpVersion + "_darwin_" + arch + ".tar.gz"
+		if len(urls) != 1 || urls[0] != want {
+			t.Fatalf("错误的下载源 %v", urls)
+		}
 	}
 }
