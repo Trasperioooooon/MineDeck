@@ -8,7 +8,11 @@ permissions:
 jobs:
   window:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [window, keys, server, old]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,9 +30,9 @@ jobs:
         working-directory: tools/ui-dev
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Smoke
-        run: node smoke/run.mjs
+        run: node smoke/run.mjs ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: shots
+          name: shots-${{ matrix.part }}
           path: C:\md\out

@@ -126,14 +126,18 @@ async function deadKeys(app) {
 // ---- 雪在不在动 ----
 const sample = app => limit(app.page.evaluate(() => [...document.querySelectorAll(".fx-snow canvas")].map(c => {
   if (!c.width || !c.height) return "0";
-  const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0, k = 0;
+  const t = document.createElement("canvas"); t.width = c.width; t.height = c.height;
+  const x = t.getContext("2d", { willReadFrequently: true }); x.drawImage(c, 0, 0);
+  const d = x.getImageData(0, 0, t.width, t.height).data; let n = 0, k = 0;
   for (let i = 3; i < d.length; i += 4) if (d[i]) { n++; k = (k * 31 + d[i] + i) | 0; }
   return n + ":" + k;
 }).join(" ")), 8000, "sample");
-async function moving(app, ms = 5000) { const a = await sample(app), t = Date.now(); while (Date.now() - t < ms) { await sleep(300); if (await sample(app) !== a) return true; } return false; }
+async function moving(app, ms = 5000) { const a = await sample(app), t = Date.now(); if (!/[1-9]\d*:/.test(a)) console.log("画面是空的：" + a); while (Date.now() - t < ms) { await sleep(300); if (await sample(app) !== a) return true; } return false; }
 
-async function step(name, fn) { try { await fn(); } catch (e) { note("FAIL", name, "脚本出错：" + e.message); await shot("error-" + name.replace(/[^\w\u4e00-\u9fa5]/g, "")).catch(() => {}); } }
+async function step(name, fn) { if (!only.includes(name)) return; const t0 = Date.now(); try { await fn(); } catch (e) { note("FAIL", name, "脚本出错：" + e.message); await shot("error-" + name.replace(/[^\w\u4e00-\u9fa5]/g, "")).catch(() => {}); } console.log(`-- ${name} ${((Date.now() - t0) / 1000).toFixed(1)}s`); }
 
+const PART = process.argv[2] || "window";
+const only = { window: ["启动", "首次引导时刷新", "首页飘雪", "首页刷新", "失去和取回焦点", "拖标题栏", "飘雪开关", "编辑键", "页面报错和退出"], keys: ["启动", "浏览器功能键"], server: ["启动", "真建一台并启动、停止", "页面报错和退出"], old: ["对照 v3.5.1"] }[PART];
 let a = null;
 await step("启动", async () => {
   try { const { execSync } = await import("node:child_process"); execSync("pwsh -NoProfile -Command \"Set-DisplayResolution -Width 1600 -Height 900 -Force\"", { stdio: "ignore" }); } catch { /* 换不了就用原来的 */ }
@@ -145,7 +149,8 @@ await step("启动", async () => {
   console.log("WebView2", await a.page.evaluate(() => navigator.userAgent), "DPR", await a.page.evaluate(() => devicePixelRatio), "时区", await a.page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone));
   await sleep(1500); await shot("welcome");
 });
-if (!a) process.exit(1);
+if (!a && PART !== "old") process.exit(1);
+if (PART === "keys" || PART === "server") { await a.api("PUT", "/api/config", { onboarded: true, tosAccepted: true }); await a.page.reload(); await sleep(2500); }
 
 await step("首次引导时刷新", async () => {
   for (const [n, vk, ctrl] of [["F5", 0x74, false], ["Ctrl+R", 0x52, true]]) {
@@ -238,9 +243,8 @@ await step("编辑键", async () => {
   await a.page.evaluate(() => document.querySelector("#zz").remove());
 });
 
-let mine = null;
 await step("浏览器功能键", async () => {
-  mine = await deadKeys(a);
+  const mine = await deadKeys(a);
   check("浏览器自带的快捷键都没有反应", Object.keys(mine).length === 0, JSON.stringify(mine));
 });
 
