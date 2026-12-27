@@ -329,8 +329,8 @@ func TestPropsProposalFlow(t *testing.T) {
 // 隧道跟着实例自动启停也写操作记录（测试报告第五轮）：来源 schedule、actor「跟随实例」、带实例名，失败的带上错误。
 // 这里是樱花还没有 frpc 时的跟随启动：测试里不连外网（见 TestMain），查樱花的下载信息马上失败。
 func TestTunnelFollowWritesOpLog(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("需要已接入凭据存储的平台")
 	}
 	newCatalog(t) // 只用它准备好临时程序目录
 	mgr, err := inst.NewManager()

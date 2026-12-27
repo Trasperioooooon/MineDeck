@@ -21,8 +21,8 @@ import (
 )
 
 func TestGlobalFrpsConfigOps(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("钥匙串还没做（D01）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("需要已接入凭据存储的平台")
 	}
 	reg, _ := newCatalog(t)
 	ctx := context.Background()
@@ -108,7 +108,7 @@ func TestGlobalFrpsConfigOps(t *testing.T) {
 
 // 端口和令牌分两个文件保存。第二个文件写不进去时，重试前不能拿新服务端配旧令牌。
 func TestGlobalFrpsSaveFailureKeepsPair(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("本用例使用本机密钥存储")
 	}
 	for _, tc := range []struct {

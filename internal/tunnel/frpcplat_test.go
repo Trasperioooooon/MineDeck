@@ -477,12 +477,12 @@ func TestOpenfrpLinuxDownload(t *testing.T) {
 }
 
 func TestFrpcDownloadableDefaultAndOpenfrpManual(t *testing.T) {
-	want := runtime.GOOS == "windows" || runtime.GOOS == "linux"
+	want := runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 	if defaultFrpcDownloadable != want {
 		t.Fatalf("frpcDownloadable 默认值 = %v, want %v (GOOS=%s)", defaultFrpcDownloadable, want, runtime.GOOS)
 	}
 	if !strings.Contains(errFrpcNotWindows.Error(), "内网穿透目前只支持 Windows") ||
-		!strings.Contains(errFrpcNotWindows.Error(), "Windows 和 Linux") {
+		!strings.Contains(errFrpcNotWindows.Error(), "Windows、Linux 和 macOS") {
 		t.Fatalf("errFrpcNotWindows 文案不符合预期：%q", errFrpcNotWindows.Error())
 	}
 
@@ -611,5 +611,13 @@ func TestUnsupportedPlatformDoesNotDownload(t *testing.T) {
 	}
 	if n := f.hitCount(""); n != 0 {
 		t.Fatalf("不该联网：%d 次", n)
+	}
+}
+
+func TestDarwinFrpOfficialOnly(t *testing.T) {
+	useFrpcPlatform(t, "darwin", "arm64")
+	urls := customFrpSources("test.tar.gz", "https://example.org/test.tar.gz")
+	if len(urls) != 1 || urls[0] != "https://example.org/test.tar.gz" {
+		t.Fatalf("错误的下载源 %v", urls)
 	}
 }

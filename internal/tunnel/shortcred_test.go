@@ -20,28 +20,7 @@ func TestShortCredentialTunnelStillLoadsAndStarts(t *testing.T) {
 		t.Skip("当前平台暂不支持密钥加密存储")
 	}
 	tempBase(t)
-	useFrpcPlatform(t, runtime.GOOS, runtime.GOARCH)
-	stubName := "ping" // 替 frpc：参数不对，马上退出
-	if runtime.GOOS != "windows" {
-		stubName = "false"
-	}
-	stub, err := exec.LookPath(stubName)
-	if err != nil && runtime.GOOS != "windows" {
-		stub, err = exec.LookPath("true")
-	}
-	if err != nil {
-		t.Skipf("没有 %s: %v", stubName, err)
-	}
-	b, err := os.ReadFile(stub)
-	if err != nil {
-		t.Skip(err)
-	}
-	if err := os.MkdirAll(frpcDir("custom"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(frpcDir("custom"), frpcPlat.exe("frpc")), b, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	installExitingFrpc(t)
 	// 一条是老版本存的明文短令牌，一条是这一版加密存的短令牌
 	legacy := `{"seq":1,"tunnels":[{"id":"tun1","provider":"custom","name":"老的","credential":"abc","serverAddr":"frp.example.com","serverPort":7000,"remotePort":25566,"localPort":25565,"autoStart":false}]}`
 	if err := os.WriteFile(filepath.Join(app.Base, "tunnels.json"), []byte(legacy), 0o600); err != nil {
@@ -113,5 +92,31 @@ func TestShortCredentialTunnelStillLoadsAndStarts(t *testing.T) {
 			t.Fatalf("替身 frpc 没有退出：%+v", m.List())
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func installExitingFrpc(t *testing.T) {
+	t.Helper()
+	useFrpcPlatform(t, runtime.GOOS, runtime.GOARCH)
+	stubName := "ping" // 替 frpc：参数不对，马上退出
+	if runtime.GOOS != "windows" {
+		stubName = "false"
+	}
+	stub, err := exec.LookPath(stubName)
+	if err != nil && runtime.GOOS != "windows" {
+		stub, err = exec.LookPath("true")
+	}
+	if err != nil {
+		t.Skipf("没有 %s: %v", stubName, err)
+	}
+	b, err := os.ReadFile(stub)
+	if err != nil {
+		t.Skip(err)
+	}
+	if err := os.MkdirAll(frpcDir("custom"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(frpcDir("custom"), frpcPlat.exe("frpc")), b, 0o755); err != nil {
+		t.Fatal(err)
 	}
 }
