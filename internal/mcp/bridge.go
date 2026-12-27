@@ -41,6 +41,9 @@ var (
 )
 
 func bridgeNotRunningMsg(goos string) string {
+	if goos == "darwin" {
+		return "没有找到运行着的 MineDeck。请先打开 MineDeck，在「设置 → AI（可选）→ 外部 AI 工具」里打开「允许外部 AI 工具连接」，再让 AI 重试。"
+	}
 	if goos == "linux" {
 		return "没有找到运行着的 MineDeck：先启动 MineDeck 服务（sudo systemctl start minedeck），在「设置 → AI（可选）→ 外部 AI 工具」里打开「允许外部 AI 工具连接」，再让 AI 重试。"
 	}
@@ -48,6 +51,9 @@ func bridgeNotRunningMsg(goos string) string {
 }
 
 func bridgeNoSecretMsg(goos string) string {
+	if goos == "darwin" {
+		return "读不出 MineDeck 的 MCP 令牌。请确认两个程序使用同一 macOS 用户，且登录钥匙串已解锁。"
+	}
 	if goos == "linux" {
 		return "读不出 MineDeck 的 MCP 令牌：这个 AI 工具要以运行 MineDeck 服务的用户启动，才能读到数据目录下的 secret.key；也可以在 MineDeck 的「设置 → AI（可选）→ 外部 AI 工具」里重置令牌。"
 	}

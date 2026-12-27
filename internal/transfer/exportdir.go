@@ -20,6 +20,9 @@ const ErrExportDirMissing = "导出文件夹不可用（找不到这个文件夹
 // exportDirExample 「请填完整的文件夹路径」后面举的例子。Linux 上 MineDeck 服务只能写数据目录（服务单元的 ReadWritePaths），
 // 例子放在数据目录下面。
 func exportDirExample(goos string) string {
+	if goos == "darwin" {
+		return "/Volumes/Games/exports"
+	}
 	if goos == "linux" {
 		return "/var/lib/minedeck/exports"
 	}

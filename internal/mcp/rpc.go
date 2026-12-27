@@ -460,6 +460,9 @@ func (s *Service) serverInfo(ver string) map[string]any {
 
 // instructionsFor 按系统给使用说明：只换开头说 MineDeck 是什么的那一句（同 assistant 的系统提示），别的一字不动。
 func instructionsFor(goos string) string {
+	if goos == "darwin" {
+		return strings.Replace(instructions, "MineDeck 是 Windows 上的 Minecraft 开服工具，", "MineDeck 是 macOS 上的 Minecraft 开服工具，", 1)
+	}
 	if goos == "linux" {
 		return strings.Replace(instructions, "MineDeck 是 Windows 上的 Minecraft 开服工具，",
 			"MineDeck 是运行在 Linux 服务器上的 Minecraft 开服管理工具（后台服务），用户在别的电脑上用浏览器管理；没有窗口和托盘，不能打开文件夹或弹对话框。", 1)

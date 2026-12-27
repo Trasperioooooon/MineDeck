@@ -193,6 +193,9 @@ func applyAdoptedPrevAndArgs(t *tasks.Task, inst *Instance, sc *AdoptScan, req A
 // adoptDirExample 「请填完整的路径」后面举的例子。Linux 上 MineDeck 服务只能写数据目录（服务单元的 ReadWritePaths），
 // 原位置接管要往文件夹里写启动脚本，所以例子放在数据目录的 imports 下面。
 func adoptDirExample(goos string) string {
+	if goos == "darwin" {
+		return "/Volumes/Games/MyServer"
+	}
 	if goos == "linux" {
 		return "/var/lib/minedeck/imports/MyServer"
 	}
@@ -751,7 +754,7 @@ func ensureAdoptedEULA(t *tasks.Task, dir string, agreed bool) error {
 }
 
 func backupAdoptedScripts(t *tasks.Task, inst *Instance) error {
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		if b, err := os.ReadFile(filepath.Join(inst.Dir, "run.sh")); err == nil && !isOurRunSh(b) {
 			if saved, err := backupOnce(inst.Dir, "run.sh", runShBackup); err != nil {
 				return withReadOnlyFSSandboxDetail(fmt.Errorf("备份原来的 run.sh 失败: %w", err))

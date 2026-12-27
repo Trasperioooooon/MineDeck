@@ -19,7 +19,7 @@ func isDiskFull(err error) bool {
 }
 
 func isReadOnlyFS(err error) bool {
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		return false
 	}
 	var errno syscall.Errno

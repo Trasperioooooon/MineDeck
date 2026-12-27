@@ -389,7 +389,7 @@ func TestAdoptNeoForge(t *testing.T) {
 	const userBat = "@echo off\r\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt %*\r\npause\r\n"
 	const userSh = "#!/usr/bin/env sh\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt \"$@\"\n"
 	userScript := userBat
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		userScript = userSh
 	}
 	const userArgs = "-Xmx6G\r\n-XX:+UseG1GC\r\n-Dfoo=bar\r\n"
@@ -440,10 +440,10 @@ func TestAdoptNeoForge(t *testing.T) {
 	if got := mustRead(t, filepath.Join(dir, jvmArgsBackup)); got != userArgs {
 		t.Errorf("原来的 user_jvm_args.txt 没原样另存：%q", got)
 	}
-	// 参数文件按本机的分隔符写（launchArgs 用 filepath.FromSlash）：Windows 上是反斜杠；Mac 上生成的也是 run.bat，里面是正斜杠；Linux 生成 run.sh
+	// 参数文件按本机的分隔符写（launchArgs 用 filepath.FromSlash）：Windows 上是反斜杠；Mac 和 Linux 生成 run.sh
 	argsArg := "@" + filepath.FromSlash("libraries/net/neoforged/neoforge/21.1.265/win_args.txt")
 	script := mustRead(t, filepath.Join(dir, runScriptName()))
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		if !isOurRunSh([]byte(script)) || !strings.Contains(script, shQuoteArg(java)) || !strings.Contains(script, shQuoteArg("-Xmx6144M")) ||
 			!strings.Contains(script, shQuoteArg("-Dfoo=bar")) || !strings.Contains(script, shQuoteArg(argsArg)) {
 			t.Errorf("生成的 run.sh：%s", script)

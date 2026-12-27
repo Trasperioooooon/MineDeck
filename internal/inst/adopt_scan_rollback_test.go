@@ -240,7 +240,7 @@ func TestAdoptRollsBackOnFailure(t *testing.T) {
 	dir := filepath.Join(user, "pack")
 	scriptName := runScriptName()
 	scriptBody := "@echo off\r\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt %*\r\n"
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		scriptBody = "#!/usr/bin/env sh\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt \"$@\"\n"
 	}
 	before := map[string]string{

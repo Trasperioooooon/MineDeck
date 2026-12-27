@@ -1146,7 +1146,7 @@ func uninstalledPackErr(dir string) error {
 
 // packStartScriptForOS 服务端包自带的启动脚本在报错里举的例子：Linux 上运行的是 start.sh，别的系统照旧写 start.bat。
 func packStartScriptForOS(goos string) string {
-	if goos == "linux" {
+	if goos == "linux" || goos == "darwin" {
 		return "start.sh"
 	}
 	return "start.bat"

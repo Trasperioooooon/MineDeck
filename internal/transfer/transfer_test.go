@@ -151,7 +151,7 @@ func writeJar(t *testing.T, path, modID, name, version string) {
 }
 
 func transferRunScriptName() string {
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		return "run.sh"
 	}
 	return "run.bat"
