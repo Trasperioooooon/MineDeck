@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [focus, server]
+        part: [focus-before, focus-after, server]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -23,14 +23,21 @@ jobs:
           check-latest: true
       - name: Build
         run: go build -trimpath -ldflags="-s -w -H windowsgui" -o C:\md\new.exe ./cmd/minedeck
-      - name: v3.5.1 (control)
-        shell: bash
-        run: curl -fsSL --retry 3 -o /c/md/old.exe https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.1/MineDeck.exe
+      - uses: actions/checkout@v7
+        if: matrix.part == 'focus-before'
+        with:
+          ref: main
+          path: base
+          persist-credentials: false
+      - name: Build main (before the focus fix)
+        if: matrix.part == 'focus-before'
+        working-directory: base
+        run: go build -trimpath -ldflags="-s -w -H windowsgui" -o C:\md\before.exe ./cmd/minedeck
       - name: Playwright client
         working-directory: tools/ui-dev
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Smoke
-        run: node smoke/run.mjs ${{ matrix.part }}
+        run: node smoke/run.mjs ${{ matrix.part == 'server' && 'server' || 'focus' }} ${{ matrix.part == 'focus-before' && 'before.exe' || 'new.exe' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

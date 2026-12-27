@@ -67,6 +67,10 @@ public static class W {
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int hh, uint f);
   public static void Move(IntPtr h, int x, int y, int w, int hh) { SetWindowPos(h, IntPtr.Zero, x, y, w, hh, w == 0 ? 0x15u : 0x14u); }
   public static void Show(IntPtr h, int c) { ShowWindow(h, c); }
+  [StructLayout(LayoutKind.Sequential)] struct GTI { public int cb; public uint flags; public IntPtr active, focus, capture, menu, move, caret; public RECT rc; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref GTI g);
+  public static string Focus() { var g = new GTI(); g.cb = Marshal.SizeOf(typeof(GTI)); if (!GetGUIThreadInfo(0, ref g)) return "?"; return (g.focus == IntPtr.Zero ? "无" : Text(g.focus, true)) + (g.menu != IntPtr.Zero ? "（菜单中）" : ""); }
+  public static void AltTab() { Send(K(0x12, false)); Thread.Sleep(60); Send(K(0x09, false)); Thread.Sleep(40); Send(K(0x09, true)); Thread.Sleep(500); Send(K(0x12, true)); }
   public static void Close(IntPtr h) { PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero); }
 }
 '@
@@ -87,6 +91,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'move' { [W]::Move([IntPtr][long]$c.h, [int]$c.x, [int]$c.y, [int]$c.w, [int]$c.hh) }
       'show' { [W]::Show([IntPtr][long]$c.h, [int]$c.c) }
       'close' { [W]::Close([IntPtr][long]$c.h) }
+      'focus' { $r = [W]::Focus() }
+      'alttab' { [W]::AltTab() }
       'screen' { $r = @([W]::GetSystemMetrics(0), [W]::GetSystemMetrics(1)) }
       'shot' { $b = Grab 0 0 ([W]::GetSystemMetrics(0)) ([W]::GetSystemMetrics(1)); $b.Save($c.file, [Drawing.Imaging.ImageFormat]::Png); $b.Dispose() }
       'hash' {

@@ -154,9 +154,10 @@ func trayWndProc(hwnd, msg, wparam, lparam uintptr) (ret uintptr) {
 		applyDPIChange(hwnd, wparam, lparam)
 		updatePageZoom(hwnd)
 		return 0
-	case _WM_EXITSIZEMOVE: // 拖动、拖边结束：按窗口现在所在显示器的工作区收一次（见 minsize_windows.go 的 fitAfterMoveSize）
+	case _WM_EXITSIZEMOVE: // 拖动、拖边结束：按窗口现在所在显示器的工作区收一次（见 minsize_windows.go 的 fitAfterMoveSize），再把焦点还给页面（见 pagefocus_windows.go）
 		r, _, _ := pCallWindowProc.Call(origWndProc, hwnd, msg, wparam, lparam)
 		fitAfterMoveSize(hwnd)
+		returnPageFocus(hwnd)
 		return r
 	case _WM_DISPLAYCHANGE, _WM_SETTINGCHANGE: // 换分辨率、接拔显示器、挪任务栏：窗口大小不在范围里了就收一次（见 minsize_windows.go 的 refitWindow）
 		r, _, _ := pCallWindowProc.Call(origWndProc, hwnd, msg, wparam, lparam)

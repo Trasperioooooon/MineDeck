@@ -141,7 +141,7 @@ async function step(name, fn) { if (!only.includes(name)) return; const t0 = Dat
 
 const PART = process.argv[2] || "window";
 setTimeout(() => { console.log("FAIL  整份超过 5 分钟，停下"); process.exit(2); }, 300000).unref();
-const only = { window: ["启动", "首次引导时刷新", "首页飘雪", "首页刷新", "飘雪开关", "编辑键", "页面报错和退出"], keys: ["启动", "浏览器功能键"], focus: ["启动", "断开以后看焦点"], server: ["启动", "真建一台并启动、停止", "页面报错和退出"], old: ["对照 v3.5.1"] }[PART];
+const only = { window: ["启动", "首次引导时刷新", "首页飘雪", "首页刷新", "飘雪开关", "编辑键", "页面报错和退出"], keys: ["启动", "浏览器功能键"], focus: ["冷启动看焦点"], server: ["启动", "真建一台并启动、停止", "页面报错和退出"], old: ["对照 v3.5.1"] }[PART];
 let a = null;
 await step("启动", async () => {
   try { const { execSync } = await import("node:child_process"); execSync("pwsh -NoProfile -Command \"Set-DisplayResolution -Width 1600 -Height 900 -Force\"", { stdio: "ignore" }); } catch { /* 换不了就用原来的 */ }
@@ -153,7 +153,7 @@ await step("启动", async () => {
   console.log("WebView2", await a.page.evaluate(() => navigator.userAgent), "DPR", await a.page.evaluate(() => devicePixelRatio), "时区", await a.page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone));
   await sleep(1500); await shot("welcome");
 });
-if (!a && PART !== "old") process.exit(1);
+if (!a && PART !== "old" && PART !== "focus") process.exit(1);
 if (PART === "keys" || PART === "server") { await a.api("PUT", "/api/config", { onboarded: true, tosAccepted: true }); await a.page.reload(); await sleep(2500); }
 
 await step("首次引导时刷新", async () => {
@@ -219,45 +219,58 @@ await step("拖标题栏", async () => {
   check("再双击还原，不点页面接着下", !(await a.main()).max && await moving(a), `最大化 ${(await a.main()).max}，焦点 ${await hasFocus(a)}`);
 });
 
-// Playwright 连着的时候会模拟焦点（页面以为自己一直在前台），所以这一份先断开，之后只用系统按键和截屏。
-// 看窗口右下一块（底部的积雪和落下的雪粒），别的窗口挪到左上角，不盖住它
-await step("断开以后看焦点", async () => {
-  await a.api("PUT", "/api/config", { onboarded: true, tosAccepted: true });
-  await a.page.reload(); await a.page.waitForSelector(".fx-snow canvas", { timeout: 15000 });
-  await front(a);
-  let w = await a.main(); await win("move", { h: w.h, x: 300, y: 40, w: 0, hh: 0 }); await sleep(500);
-  const bar = await at(a, ".tb-sp"); w = await a.main();
-  const off = { x: bar.x - w.l, y: bar.y - w.t };
-  await a.browser.close(); await sleep(1500);
-  const area = async () => { const m = await a.main(); return { l: m.r - 620, t: m.b - 330, w: 600, h: 300 }; };
-  const live = async (ms = 4000) => { const r = await area(), h = await win("hash", r), t = Date.now(); while (Date.now() - t < ms) { await sleep(250); if (await win("hash", r) !== h) return true; } return false; };
-  const fg = async () => { const f = (await windows()).find(x => x.fg); return f ? f.title || f.cls : "没有"; };
-  check("断开以后，前台时在下雪", await live(), `前台 ${await fg()}`);
+// 焦点：像用户那样冷启动，全程不连 Playwright（它连着时会模拟焦点）。雪动没动看屏幕，焦点用一次性的原始调试连接读
+async function peek(cdp) {
+  try {
+    const t = (await (await fetch(`http://127.0.0.1:${cdp}/json/list`)).json()).find(x => x.type === "page");
+    const ws = new WebSocket(t.webSocketDebuggerUrl);
+    return await limit(new Promise((ok, no) => {
+      ws.onerror = no; ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "document.hasFocus()", returnByValue: true } }));
+      ws.onmessage = m => { ok(JSON.parse(m.data).result.result.value); ws.close(); };
+    }), 3000, "读焦点");
+  } catch (e) { return "读不到"; }
+}
+await step("冷启动看焦点", async () => {
+  const exe = path.join(ROOT, process.argv[3] || "new.exe"), dir = path.join(ROOT, "cold"), port = 27483, cdp = 9343;
+  spawnSync("pwsh", ["-NoProfile", "-Command", "Set-DisplayResolution -Width 1600 -Height 900 -Force"], { stdio: "ignore" });
+  const run = args => {
+    const log = path.join(dir, "run.log"), fd = fs.openSync(log, "w");
+    const p = spawn(path.join(dir, "MineDeck.exe"), ["-port", String(port), ...args], { cwd: dir, stdio: ["ignore", fd, fd], env: { ...process.env, LOCALAPPDATA: path.join(dir, "p", "Local"), APPDATA: path.join(dir, "p", "Roaming") } });
+    return { p, log };
+  };
+  fs.mkdirSync(path.join(dir, "p", "Local"), { recursive: true }); fs.mkdirSync(path.join(dir, "p", "Roaming"), { recursive: true }); fs.copyFileSync(exe, path.join(dir, "MineDeck.exe"));
+  for (const name of ["MineDeck.exe", "*"]) spawnSync("reg", ["add", "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments", "/v", name, "/t", "REG_SZ", "/d", `--remote-debugging-port=${cdp}`, "/f"], { stdio: "ignore" });
+  // 先不开窗口起一次，把首次引导记成走完
+  const s0 = run(["-nogui"]); let tok = "";
+  for (let i = 0; i < 100 && !tok; i++) { await sleep(150); tok = (/token=([0-9A-Za-z_-]+)/.exec(fs.readFileSync(s0.log, "utf8")) || [])[1] || ""; }
+  await fetch(`http://127.0.0.1:${port}/api/config`, { method: "PUT", headers: { "X-Token": tok, "Content-Type": "application/json" }, body: JSON.stringify({ onboarded: true, tosAccepted: true }) });
+  await sleep(500); s0.p.kill(); await sleep(1500);
 
-  spawn("notepad.exe", [], { stdio: "ignore", detached: true }).unref(); await sleep(2500);
-  const note1 = (await windows()).find(x => /notepad/i.test(x.cls) || /notepad/i.test(x.title));
-  await win("move", { h: note1.h, x: 0, y: 0, w: 280, hh: 300 }); await win("front", { h: note1.h }); await sleep(900);
-  const paused = !(await live(2500)); check("别的窗口在前面时停下", paused, `前台 ${await fg()}`);
-  await shot("focus-away");
-  await front(a); check("切回来（不点页面）接着下", await live(), `前台 ${await fg()}`);
-  await win("close", { h: note1.h }); await sleep(600);
+  const { p } = run([]), me = { p, main: async () => (await windows()).find(w => w.pid === p.pid && w.title.startsWith("MineDeck")) };
+  let w = null; for (let i = 0; i < 100 && !(w = await me.main()); i++) await sleep(200);
+  await sleep(6000);
+  const live = async (ms = 7000) => { const m = await me.main(), r = { l: m.r - 620, t: m.b - 330, w: 600, h: 300 }, h = await win("hash", r), t = Date.now(); while (Date.now() - t < ms) { await sleep(250); if (await win("hash", r) !== h) return true; } return false; };
+  const look = async (name, want = true, ms) => { const on = await live(ms), f = (await windows()).find(x => x.fg) || {}; check(name, on === want, `雪${on ? "在动" : "没动"}，hasFocus=${await peek(cdp)}，键盘焦点在 ${await win("focus")}，前台 ${f.title || f.cls}`); };
+  const bar = async () => { const m = await me.main(); return { x: Math.round((m.l + m.r) / 2) + 40, y: m.t + (m.max ? 26 : 20) }; };
 
-  w = await a.main(); await win("show", { h: w.h, c: 6 }); await sleep(900); await win("show", { h: w.h, c: 9 }); await sleep(900);
-  check("最小化再还原，不点页面接着下", await live(), `前台 ${await fg()}`);
+  await look("冷启动以后不点窗口就在下"); await shot("cold");
+  const np = async () => { spawn("notepad.exe", [], { stdio: "ignore", detached: true }).unref(); await sleep(2200); const n = (await windows()).find(x => /notepad/i.test(x.cls + x.title)); await win("move", { h: n.h, x: 0, y: 0, w: 140, hh: 300 }); await sleep(300); return n; };
+  let n = await np(); await look("打开记事本，停下", false, 2500);
+  await win("close", { h: n.h }); await sleep(1000); await look("关掉记事本，回到前面接着下");
+  n = await np(); await win("alttab"); await sleep(900); await look("用 Alt+Tab 切回来接着下"); await win("close", { h: n.h }); await sleep(500);
 
-  w = await a.main(); await win("drag", { x1: w.l + off.x, y1: w.t + off.y, x2: w.l + off.x - 60, y2: w.t + off.y + 25 }); await sleep(700);
-  const m = await a.main(); check("拖标题栏能移动窗口", m.l !== w.l, `(${w.l},${w.t}) → (${m.l},${m.t})`);
-  check("拖完松手，不点页面接着下", await live(), `前台 ${await fg()}`);
-
-  await win("click", { x: m.l + off.x, y: m.t + off.y, n: 2 }); await sleep(1300);
-  check("双击标题栏最大化，不点页面接着下", (await a.main()).max && await live(), `最大化 ${(await a.main()).max}`);
-  const z = await a.main(); await win("click", { x: Math.round((z.l + z.r) / 2), y: z.t + off.y + 4, n: 2 }); await sleep(1300);
-  check("再双击还原，不点页面接着下", !(await a.main()).max && await live(), `最大化 ${(await a.main()).max}`);
-
-  // 单按一下 Alt：老版本上冒烟第三次运行时发现，按完以后程序像停住了。只记录，不算通过与否
-  await front(a); await win("key", { vk: 0x12 }); await sleep(700); const alt = await live(2500);
-  await win("key", { vk: 0x1B }); await sleep(500); console.log("日志：单按 Alt 以后雪", alt ? "照常下" : "停住了", "；再按 Esc", await live(2500) ? "接着下" : "仍停着");
-  a.p.kill();
+  let b = await bar(); w = await me.main(); await win("drag", { x1: b.x, y1: b.y, x2: b.x + 50, y2: b.y + 20 }); await sleep(600);
+  const m = await me.main(); check("拖标题栏能移动窗口", m.l !== w.l, `(${w.l},${w.t}) → (${m.l},${m.t})`); await look("拖标题栏松手以后接着下");
+  await win("alttab"); await sleep(500); await win("alttab"); await sleep(900);
+  await sleep(700); b = await bar(); await win("click", { x: b.x, y: b.y, n: 1 }); await sleep(900); await look("单击标题栏以后接着下");
+  await win("alttab"); await sleep(500); await win("alttab"); await sleep(900);
+  b = await bar(); await win("click", { x: b.x, y: b.y, n: 2 }); await sleep(1300); check("双击标题栏最大化", (await me.main()).max); await look("最大化以后接着下"); await shot("cold-max");
+  b = await bar(); await win("click", { x: b.x, y: b.y, n: 2 }); await sleep(1300); check("再双击还原", !(await me.main()).max); await look("还原以后接着下");
+  await win("alttab"); await sleep(500); await win("alttab"); await sleep(900);
+  w = await me.main(); await win("drag", { x1: w.r - 3, y1: w.b - 3, x2: w.r + 40, y2: w.b + 20 }); await sleep(700);
+  const z = await me.main(); check("拖右下角能改大小", z.r - z.l !== w.r - w.l, `${w.r - w.l}×${w.b - w.t} → ${z.r - z.l}×${z.b - z.t}`); await look("改完大小接着下");
+  await win("show", { h: (await me.main()).h, c: 6 }); await sleep(900); await win("alttab"); await sleep(1200); await look("最小化、再用 Alt+Tab 还原接着下");
+  p.kill();
 });
 
 await step("飘雪开关", async () => {
@@ -299,16 +312,18 @@ await step("真建一台并启动、停止", async () => {
   for (let i = 0; i < 150; i++) { t = await a.api("GET", `/api/tasks/${id}`); if (t.ended) break; await sleep(2000); }
   check("新建 Paper 1.21.10", t.ended && !t.error, t.error || "");
   await a.page.evaluate(() => { location.hash = "#/inst/smoke/console"; });
-  const state = async () => ((await a.api("GET", "/api/instances")).find(x => x.name === "smoke") || {}).state;
+  const state = async () => ((await a.api("GET", "/api/instances")).find(x => x.name === "smoke") || {}).status;
   const until = async (want, s) => { for (let i = 0; i < s * 2; i++) { if (await state() === want) return true; await sleep(500); } return false; };
-  const press = async (label, sel) => { await a.page.waitForSelector(sel, { timeout: 15000 }); await front(a); const p = await at(a, sel); await win("click", { x: p.x, y: p.y, n: 1 }); await sleep(60); return a.page.evaluate(() => !!document.querySelector('.in-cb [aria-busy="true"], [aria-busy="true"] .k-spin')); };
+  const press = async (label, sel) => { await a.page.waitForSelector(sel, { timeout: 15000 }); await front(a); const p = await at(a, sel);
+    await a.page.evaluate(() => { window.__spin = null; const t0 = {}; addEventListener("click", () => { t0.t = performance.now(); }, { capture: true, once: true }); new MutationObserver((_, o) => { if (document.querySelector(".k-btn .k-spin")) { window.__spin = Math.round(performance.now() - t0.t); o.disconnect(); } }).observe(document.body, { subtree: true, childList: true, attributes: true }); });
+    await win("click", { x: p.x, y: p.y, n: 1 }); await sleep(400); const ms = await a.page.evaluate(() => window.__spin); return ms === null ? "没转" : `转了（点下去 ${ms} 毫秒后）`; };
   await sleep(1500);
   const spin1 = await press("启动", ".in-btn-go");
-  check("点启动：起来了", await until("running", 150), `点下去就转 ${spin1}`);
+  check("点启动：起来了", await until("running", 150), spin1);
   await sleep(1200); await shot("server-running");
   const stopSel = ".k-btn-sdg";
   const spin2 = await press("停止", stopSel);
-  check("点停止：停下来了", await until("stopped", 60), `点下去就转 ${spin2}`);
+  check("点停止：停下来了", await until("stopped", 60), spin2);
   await sleep(1200); await shot("server-stopped");
 });
 
