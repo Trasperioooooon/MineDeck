@@ -493,6 +493,11 @@ func (m *Manager) Stop(name string) error {
 		i.procMu.Unlock()
 		return fmt.Errorf("服务器未在运行")
 	}
+	// 命令可能来自停止按钮、换地图或控制台。后到的请求不再发命令或另起强制停止计时。
+	if i.state == "stopping" || i.killing {
+		i.procMu.Unlock()
+		return nil
+	}
 	i.state = "stopping"
 	i.userStop = true
 	i.procMu.Unlock()
@@ -569,8 +574,9 @@ func (m *Manager) CommandEcho(name, cmd, echo string) error {
 	if echo == "" {
 		echo = "> " + cmd
 	}
-	if stopCommand(i.Core, cmd) {
-		i.markUserStop(p) // 发之前就记下：这次退出是用户要停的，不是崩溃（测试报告：控制台 stop 后被崩溃自动重启拉起来）
+	// 发之前标明是用户停服。同一进程正在关闭时不重复写入，也不回显未发出的命令。
+	if stopCommand(i.Core, cmd) && i.markUserStop(p) {
+		return nil
 	}
 	i.Console.Append(echo)
 	return writeLine(p, cmd)

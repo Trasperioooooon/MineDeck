@@ -362,6 +362,10 @@ func (m *Manager) StopAndWait(name string, timeout time.Duration) error {
 		i.procMu.Unlock()
 		return nil
 	}
+	if i.state == "stopping" || i.killing {
+		i.procMu.Unlock()
+		return i.waitForStop(p, timeout)
+	}
 	prevState, prevUser := i.state, i.userStop
 	i.state = "stopping"
 	i.userStop = true
@@ -376,6 +380,10 @@ func (m *Manager) StopAndWait(name string, timeout time.Duration) error {
 		i.procMu.Unlock()
 		return fmt.Errorf("没能给服务器发停止命令：%w", err)
 	}
+	return i.waitForStop(p, timeout)
+}
+
+func (i *Instance) waitForStop(p *proc, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		i.procMu.Lock()
