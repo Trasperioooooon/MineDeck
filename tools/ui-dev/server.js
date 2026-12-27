@@ -8275,8 +8275,10 @@ function defenderMockAction(state, b) {
     return { action, kind, paths, msg, detail: `${msg}\n位置：${paths.join("、")}\n原因：config.json 里没写进去（写盘失败，原因没有报出来）\n`
       + "这次运行里照改过以后的样子显示；下次打开 MineDeck 时可能显示不对，到时候点一次「加入」或「撤销」就对上了。" };
   }
-  if (add) state.config.defenderExclusion = { paths, at: new Date().toISOString() };
-  else delete state.config.defenderExclusion;
+  if (add) {
+    state.config.defenderExclusion = { paths, at: new Date().toISOString() };
+    if (state.config.defenderAsk === "pending") state.config.defenderAsk = "done";
+  } else delete state.config.defenderExclusion;
   return { action, kind: "ok", paths };
 }
 async function stage5Handler(state, req, res, p, m, seg, u) {
