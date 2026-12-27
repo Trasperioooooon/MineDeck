@@ -125,11 +125,13 @@ On a cloud server, allow the same ports in the provider's security group as well
 
 ## Differences from the Windows Version {#differences}
 
-- Music Sharing, folder pickers, and opening folders are not available; wherever a path is needed, enter the full path on the server.
+- Music Sharing, folder pickers and opening folders are unavailable. Follow the input field’s instructions for paths on the server.
 - To adopt an existing server (**「新建服务器 → 接管本地服」**, New Server → Adopt Local Server), first place its folder in `/var/lib/minedeck/imports` and run `sudo chown -R minedeck:minedeck /var/lib/minedeck/imports/<folder>`, then enter the path in the web panel as the input box suggests. When signed in with the access password, only servers in that folder can be adopted, and they are copied first.
 - When signed in with the access password, a world can only be imported by uploading a ZIP archive; a path on the server cannot be entered.
 - The AI Assistant cannot read other files on the server. The local Ollama preset is disabled by default, and AI service addresses cannot point to the machine itself or a private network; run `sudo minedeck config --allow-local-ai-url=true` if you do need a local address.
 - Each server's launch script is `run.sh`.
+- When creating or renaming items in **「文件」** (Files), MineDeck applies Windows naming rules for portability. Device names such as `CON` and `NUL` and names ending in a period or space are rejected. Names that differ only in case are treated as duplicates within the same folder.
+- Remote administrators signed in with the access password cannot read the contents of Velocity's `forwarding.secret` under **「设置 → 代理配置」** (Settings → Proxy Config). They can replace the entire file after confirmation. Partial edits are unavailable.
 - API Keys and tunnel credentials are encrypted with the master key file `secret.key` in the data folder. Copy that file along when moving to another machine; if it is lost, they must be entered again.
 - The service runs in a sandbox by default: it can write only to `/var/lib/minedeck` and cannot access `/home`.
 
