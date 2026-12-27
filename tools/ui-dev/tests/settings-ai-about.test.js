@@ -36,6 +36,37 @@ async function aiState(t) {
 }
 
 module.exports = {
+  "AI 设置：平台晚到后服务商和外部工具按 Linux 说明本机操作": async t => {
+    for (const [route, ready, control] of [
+      ["ai", ".sap-row", ".sap-more"],
+      ["ai/tools", ".sat-tools .sat-em", '.sat-sw [role="switch"]'],
+    ]) {
+      await t.state({ platform: "windows", headless: false, local: false, ai: { local: false, profiles: [DEEPSEEK], active: "a" } });
+      const page = await t.open("#/settings/" + route);
+      await page.waitForSelector(ready);
+      await t.state({ platform: "linux", headless: true });
+      await page.evaluate(() => import("./js/core/data.js").then(m => m.appInfo.refresh(true)));
+      const btn = page.locator(control);
+      t.eq(await btn.getAttribute("aria-disabled"), "true", "仍为只读");
+      t.ok((await btn.getAttribute("data-hold") || "").includes("经 SSH 转发"), route + " 的操作提示更新");
+      if (route === "ai/tools") t.ok((await page.getAttribute(".sat-hi", "data-tip")).includes("同一台服务器"), "MCP 提示改用 Linux 的说法");
+    }
+  },
+
+  "AI 设置：平台晚到后用量页更新文件读取权限的说明，不中断编辑": async t => {
+    const page = await t.open("#/settings/ai/usage");
+    await page.click(".sau-q .sau-lim");
+    await page.fill(".sau-lim-input", "3.21");
+    for (const platform of ["darwin", "linux"]) {
+      await t.state({ platform, headless: platform === "linux" });
+      await page.evaluate(() => import("./js/core/data.js").then(m => m.appInfo.refresh(true)));
+      t.eq(await page.inputValue(".sau-lim-input"), "3.21", "额度草稿保留");
+      t.ok(await page.locator(".sau-lim-input").evaluate(e => document.activeElement === e), "焦点保留");
+      t.eq(await page.isHidden(".sau-rd"), platform === "linux", "无界面版不显示读取本机文件");
+      if (platform === "darwin") t.ok((await page.getAttribute(".sau-rd .sau-lt", "data-tip")).includes("替换用户名"), "Mac 不再写 Windows 用户名");
+    }
+  },
+
   // 旧「连接测试区分连续调用、第二轮失败和只提供建议」迁移：能力现在看连接弹窗的模型行与列表行的测试结论
   "连接弹窗的模型行与列表行的测试结论区分三种工具能力": async t => {
     await t.state({ ai: { profiles: [DEEPSEEK], active: "a" } });

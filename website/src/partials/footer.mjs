@@ -27,6 +27,5 @@ export function footer(ctx) {
  <p>${openfrpCredit(ctx)}</p>
  <p>${esc(L.footer.fonts)} <a href="${ctx.link('/assets/licenses/')}">${esc(L.footer.fontLicenses)}</a> · ${esc(asOf)}</p>
 </div></footer>
-</body></html>
 `;
 }

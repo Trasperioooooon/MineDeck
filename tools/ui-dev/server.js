@@ -2355,7 +2355,8 @@ const PLUGIN_CATALOG = [
 ];
 const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", "velocity", "waterfall"]); // 搜出来的是插件，其余是模组（同后端 resourceSpec：Mohist、Banner 按模组算）
 const MODCART_PAGE = 20, MODCART_MAX_OFFSET = 80, MODCART_MAX_ITEMS = 200; // 同后端 modcart.PageSize / MaxOffset / MaxItems
-// 待装清单满了（同后端 modcart.fullErr：原话 + 一句放得进报错正文的 hint）
+// 同后端 modcart.fullErr：批量添加放不下时，清单可能还有空位。
+const modcartFullHint = n => `${n < MODCART_MAX_ITEMS ? "待装清单剩余位置不足" : "待装清单已满"}（最多 ${MODCART_MAX_ITEMS} 项）。先安装这一批，装完清单会空出来`;
 const modcartFullMsg = n => `待装清单最多放 ${MODCART_MAX_ITEMS} 项（Modrinth 上挑的和从电脑添加的合计），现在已经有 ${n} 项。先安装这一批，装完清单会空出来`;
 const modCartItem = (id, pickedCore = "", pickedMc = "") => {
   const m = [...MOD_CATALOG, ...PLUGIN_CATALOG].find(x => x.projectId === id) || { slug: id, title: id, kind: "mod", license: "" };
@@ -2599,7 +2600,7 @@ async function modcartHandler(state, req, res, p, m, u) {
     const adding = [...new Set(b.projectIds)].filter(id => !mc.addSkip[id] && !cart.some(x => x.projectId === id));
     // 本地文件和 Modrinth 项目合起来算（同后端 AddFor）
     const n = cart.length + modcartLocals(state, key).length;
-    if (n + adding.length > MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), `待装清单已满（最多 ${MODCART_MAX_ITEMS} 项）。先安装这一批，装完清单会空出来`);
+    if (n + adding.length > MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), modcartFullHint(n));
     for (const id of adding) cart.push(modCartItem(id, known ? pickedCore : "", known ? String(b.mc || "").trim() : ""));
     return ok(res, { ...modcartView(state, key, b.core), ...(skipped.length ? { skipped } : {}) });
   }
@@ -2640,7 +2641,7 @@ async function modcartHandler(state, req, res, p, m, u) {
       const clash = locals.find(x => x.fileName.toLowerCase() === low);
       if (clash) return err(res, 409, `清单里已经有一个叫「${clash.fileName}」的文件，内容和这个不一样。想换成这一份，先把清单里那个移除，再添加一次`);
       const n = bucket(inst).length + locals.length;
-      if (n >= MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), `待装清单已满（最多 ${MODCART_MAX_ITEMS} 项）。先安装这一批，装完清单会空出来`);
+      if (n >= MODCART_MAX_ITEMS) return err(res, 400, modcartFullMsg(n), modcartFullHint(n));
       const core = modcartCore(state, inst, fields.core);
       const loader = low.includes("unknown") ? "unknown" : low.includes("neoforge") ? "neoforge" : low.includes("forge") ? "forge" : low.includes("fabric") ? "fabric"
         : low.includes("plugin") ? "plugin" : PLUGIN_CORES.has(core) ? "plugin" : ["fabric", "forge", "neoforge"].includes(core) ? core : "fabric";
@@ -7026,6 +7027,14 @@ function stage4MockState(state, b) {
   if ("failBuild" in b) s4.failBuild = !!b.failBuild;
   if (b.coreReinstall && typeof b.coreReinstall === "object") Object.assign(s4.coreRe || (s4.coreRe = {}), b.coreReinstall); // 重新安装核心：fail / hold / busy
   if (b.consoleLines && typeof b.consoleLines === "object") Object.assign(s4.consoleLines || (s4.consoleLines = {}), b.consoleLines);
+  if (b.consoleDisconnect) {
+    // 正常结束响应，让浏览器自己的 EventSource 重连并从头读取历史。
+    const subs = stage4ConsoleSubSet(state, b.consoleDisconnect);
+    for (const res of subs || []) {
+      subs.delete(res);
+      if (!res.writableEnded && !res.destroyed) res.end("retry: 50\n\n");
+    }
+  }
   if (b.consoleFill && typeof b.consoleFill === "object") {
     s4.consoleLines = s4.consoleLines || {};
     for (const [k, spec] of Object.entries(b.consoleFill)) {
@@ -7812,7 +7821,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     if (expanded.length) {
       const chunk = expanded.map(l => `data: ${JSON.stringify(l)}\n\n`).join("");
       res.write(chunk);
-    }
+    } else res.flushHeaders(); // 和真后端一样，历史为空也立即连上
     const subs = stage4ConsoleSubSet(state, name, true);
     subs.add(res);
     req.on("close", () => subs.delete(res));

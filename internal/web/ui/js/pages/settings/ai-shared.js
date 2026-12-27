@@ -111,6 +111,16 @@ export function canManageOf(v) {
   return info ? (info.canManage ?? info.local) !== false : true;
 }
 
+// 页面可能先于程序信息装好。只在平台信息变化时更新已有控件，避免其他设置刷新打断编辑。
+export function onPlatformChange(ctx, sync) {
+  let last = appInfo.value;
+  ctx.sub(appInfo, info => {
+    const changed = info?.platform !== last?.platform || info?.headless !== last?.headless;
+    last = info;
+    if (changed) sync();
+  });
+}
+
 export function isHeadless() {
   return Boolean(appInfo.value?.headless || appInfo.value?.platform === "linux");
 }

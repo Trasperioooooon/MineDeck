@@ -507,6 +507,24 @@ export function mount(ctx) {
 
   let headLiveNodes = null;
 
+  async function askReinstall() {
+    if (!activeTabHandle?.reinstallTargetDirty?.()) return openReinstallCoreDialog(ctx, inst);
+    // 重装说明取决于实际保存的 Java 和构建。先处理草稿，再取后端的判断，不能沿用轮询缓存。
+    const tab = activeTabCtx, name = inst.name;
+    if (!await tab.wait(router.confirmLeave({ within: true }))) return;
+    try {
+      const list = await tab.api.get("/api/instances");
+      const current = (list || []).find(x => x.name === name);
+      if (!current || router.unsaved()) return;
+      const why = reinstallWhyOf(current);
+      if (why) return toast(why);
+      return openReinstallCoreDialog(tab, current);
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("无法重新安装核心", e);
+    }
+  }
+
   function getAvatarNode(targetInst) {
     const url = targetInst.iconUrl || "";
     const key = `${targetInst.name}|${targetInst.core}|${url}`;
@@ -691,7 +709,7 @@ export function mount(ctx) {
             icon: "refresh",
             disabled: !!rcWhy,
             reason: rcWhy,
-            onSelect: () => ctx.run(() => openReinstallCoreDialog(ctx, inst)),
+            onSelect: () => ctx.run(askReinstall),
           },
           {
             label: "故障记录…",

@@ -54,6 +54,33 @@ func fixture(t *testing.T, files map[string]string, gbk bool) (string, string) {
 	return dir, file
 }
 
+func TestMultipleNestedArchives(t *testing.T) {
+	for _, tc := range []struct {
+		name, second, want string
+	}{
+		{"多份分发包", "乙.mrpack", "多份内层"},
+		{"包装目录", "分发/乙.ZIP", "多份内层"},
+		{"资源包不计入", "resourcepacks/乙.zip", "未找到已启用"},
+		{"模组目录不计入", "mods/乙.zip", "未找到已启用"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{"versions/A/A.json": "{}", "甲.zip": "a", tc.second: "b"}
+			dir, file := fixture(t, files, false)
+			if _, err := Discover(t.Context(), file, false); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("压缩包应提示 %s，得到 %v", tc.want, err)
+			}
+			if _, err := Discover(t.Context(), dir, true); err == nil || !strings.Contains(err.Error(), "未找到已启用") {
+				t.Fatalf("本机文件夹不检查内层压缩包：%v", err)
+			}
+			files["mods/enabled.jar"] = "mod"
+			_, file = fixture(t, files, false)
+			if found, err := Discover(t.Context(), file, false); err != nil || len(found) != 1 {
+				t.Fatalf("可用的客户端应优先：%v %v", found, err)
+			}
+		})
+	}
+}
+
 func TestLauncherVersionMatrix(t *testing.T) {
 	for _, tc := range []struct{ label, json, mc, core, build string }{
 		{"PCL Forge", `{"id":"生存 3.2.1","arguments":{"game":["--fml.mcVersion","1.20.1","--fml.forgeVersion","47.4.29"]}}`, "1.20.1", "forge", "47.4.29"},

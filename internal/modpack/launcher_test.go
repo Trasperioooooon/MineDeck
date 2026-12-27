@@ -1,9 +1,14 @@
 package modpack
 
 import (
+	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"minedeck/internal/diskguard"
 )
 
 func TestLauncherManifests(t *testing.T) {
@@ -66,6 +71,30 @@ func TestManifestNeedsInstalledVersion(t *testing.T) {
 				t.Fatalf("应识别为原始整合包：%+v %v", p, err)
 			}
 		})
+	}
+}
+
+func TestUnwrapLauncherDiskSpace(t *testing.T) {
+	body := strings.Repeat("a", 4096)
+	name := mkZip(t, map[string]string{"modpack.zip": body})
+	before, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, err := unwrapLauncher(name, func(string) (int64, error) { return diskguard.Reserve + int64(len(body)) - 1, nil })
+	var space *diskguard.NoSpace
+	if ok || !errors.As(err, &space) || space.Need != diskguard.Reserve+int64(len(body)) {
+		t.Fatalf("应按解开后的大小检查余量：%v %v", ok, err)
+	}
+	after, err := os.ReadFile(name)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("空间不足时不应替换原文件：%v", err)
+	}
+	if files, err := filepath.Glob(filepath.Join(filepath.Dir(name), "nested-*.zip")); err != nil || len(files) != 0 {
+		t.Fatalf("临时文件：%v %v", files, err)
+	}
+	if ok, err := unwrapLauncher(name, func(string) (int64, error) { return 0, errors.New("无法查询") }); !ok || err != nil {
+		t.Fatalf("查不到余量时应允许解包：%v %v", ok, err)
 	}
 }
 

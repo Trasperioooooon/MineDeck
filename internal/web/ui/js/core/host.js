@@ -230,7 +230,7 @@ export function openURL(url) {
 }
 
 /**
- * 带 href 的外链自己要接点击时用它，不要直接调 openURL。窗口版里 handOffLinks 先接下这次点击、已经交给宿主（默认动作也取消了），
+ * 带 href 的外链自己要接点击时用它，不要直接调 openURL。窗口版和嵌入模式的 handOffLinks 已将点击交给宿主或外层页面（默认动作也取消了），
  * 再调 openURL 同一个地址就交出去两次；浏览器里没有人先接，由这里开新标签页。
  */
 export function openLink(e, url) {
@@ -255,7 +255,7 @@ export function handOffLinks() {
     const url = href ? externalURL(href) : "";
     if (!url) return;
     e.preventDefault();
-    if (isEmbed) e.stopPropagation(); // 嵌入模式下不让链接自身的点击处理函数再调一次 openURL，免得外层收到两条消息
+    // 链接自身的 openLink 会检查 defaultPrevented。保留冒泡，让浮层收到点在外面的这次点击。
     send(url);
   };
   // 捕获阶段接：页面里别处 stopPropagation 也挡不住

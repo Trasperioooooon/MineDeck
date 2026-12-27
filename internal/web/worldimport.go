@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -278,7 +279,15 @@ func uploadError(r *http.Request, err error, tooLarge string) error {
 	return err
 }
 
-const worldTooLarge = "这个压缩包超过了 8 GB 的上限。这么大的地图，请在运行 MineDeck 的那台电脑上直接选择地图文件夹导入。"
+var worldTooLarge = worldTooLargeFor(runtime.GOOS)
+
+func worldTooLargeFor(goos string) string {
+	const limit = "这个压缩包超过了 8 GB 的上限。"
+	if goos == "linux" {
+		return limit + "请在经 SSH 转发打开的管理页里填写服务器上的地图文件夹路径。"
+	}
+	return limit + "这么大的地图，请在运行 MineDeck 的那台电脑上直接选择地图文件夹导入。"
+}
 
 // handleWorldUpload 接收地图上传（multipart，字段名 file），流式写进缓存目录，再交给 world.import.scan 认。
 func (s *Server) handleWorldUpload(w http.ResponseWriter, r *http.Request) {

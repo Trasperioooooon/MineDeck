@@ -537,6 +537,43 @@ func TestForeignLoaderIsWrongLoader(t *testing.T) {
 	}
 }
 
+func TestTempServerRepairTargets(t *testing.T) {
+	for _, tc := range []struct {
+		sample, rule, inst, temp string
+	}{
+		{"missing-deps@fabric-1.21.1", "missing-deps", "「模组」标签", "整合包"},
+		{"out-of-memory@vanilla-startup", "out-of-memory", "调小最大内存", "「验证设置」中调小内存"},
+		{"out-of-memory@forge-runtime", "out-of-memory", "调高最大内存", "「验证设置」中调高内存"},
+		{"jvm-option@paper-1.21.4", "jvm-option", "设置 → 启动与内存", "正式开服时"},
+		{"java-broken@forge-1.20.1", "java-broken", "重新下载 Java 17", "Java 运行时"},
+		{"", "java-broken", "设置 → 启动与内存", "Java 运行时"},
+		{"", "out-of-memory", "设置 → 启动与内存", "正式开服时"},
+	} {
+		t.Run(tc.rule+"/"+tc.sample, func(t *testing.T) {
+			var in Input
+			switch {
+			case tc.sample != "":
+				in = input(t, "testdata/positive/"+tc.sample+".log")
+				in.XmxMB, in.RAMMB, in.AvailMB = 0, 0, 0 // 与开服验证传入的字段一致
+			case tc.rule == "java-broken":
+				in.Lines = []string{"Error: could not find java.dll"}
+			default:
+				in.Lines = []string{"java.lang.OutOfMemoryError: Metaspace"}
+			}
+			inst := find(Analyze(in), tc.rule)
+			in.Temp = true
+			temp := find(Analyze(in), tc.rule)
+			if inst == nil || temp == nil || !strings.Contains(strings.Join(inst.Fixes, "\n"), tc.inst) {
+				t.Fatalf("登记服务器的修复建议不符或未识别：%+v，%+v", inst, temp)
+			}
+			fixes := strings.Join(temp.Fixes, "\n")
+			if !strings.Contains(fixes, tc.temp) || strings.Contains(fixes, "设置 → 启动与内存") || strings.Contains(fixes, "「模组」标签") {
+				t.Errorf("开服验证的修复建议不符：%s", fixes)
+			}
+		})
+	}
+}
+
 // 加载器、Java 版本不对：登记了的服务器指到设置页去换；开服验证的临时服务器（Input.Temp）没有设置页，说那里走得通的办法。
 // NeoForge 的两行取自 testdata/positive/missing-deps@neoforge-1.21.1.log，Fabric 的照语言文件拼。
 func TestTempServerAdvice(t *testing.T) {

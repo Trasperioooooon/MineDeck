@@ -54,6 +54,9 @@ func Discover(ctx context.Context, name string, folder bool) ([]Candidate, error
 		return nil, errors.New("游戏目录过多，请直接选择要转换的版本文件夹")
 	}
 	if len(sc.found) == 0 {
+		if sc.archive != nil && (sc.problem == nil || sc.problem == errNoEnabledMods) && sc.multipleArchives() {
+			return nil, errors.New("有多份内层压缩包，请单独选择要导入的文件")
+		}
 		if sc.problem != nil {
 			return nil, sc.problem
 		}
@@ -63,6 +66,35 @@ func Discover(ctx context.Context, name string, folder bool) ([]Candidate, error
 }
 
 var ErrNoClient = errors.New("未找到客户端游戏文件夹，请选择带 mods 的游戏文件夹或版本文件夹")
+
+var errNoEnabledMods = errors.New("未找到已启用的模组，请检查选择的版本或游戏目录")
+
+// 找不到可用客户端时只看外层和包装文件夹的文件名，不递归解包，也不把资源包当成整合包。
+func (sc *scanner) multipleArchives() bool {
+	count := 0
+	for _, f := range sc.archive.File {
+		name := strings.ToLower(f.Name)
+		if !f.Mode().IsRegular() || !(strings.HasSuffix(name, ".zip") || strings.HasSuffix(name, ".mrpack")) {
+			continue
+		}
+		if dir, base, ok := strings.Cut(name, "/"); ok && (strings.Contains(base, "/") || gameContentDir(dir)) {
+			continue
+		}
+		count++
+		if count == 2 {
+			return true
+		}
+	}
+	return false
+}
+
+func gameContentDir(low string) bool {
+	switch low {
+	case "assets", "libraries", "natives", "java", "jdk", "jre", "runtime", "pcl", "config", "logs", "resourcepacks", "shaderpacks", "saves", "overrides", "__macosx", "kubejs", "plugins", "backups", "mods", "versions":
+		return true
+	}
+	return false
+}
 
 func (sc *scanner) search(dir string, depth int) {
 	if depth > 4 || sc.ctx.Err() != nil || sc.visited > 512 {
@@ -86,9 +118,10 @@ func (sc *scanner) search(dir string, depth int) {
 			game = true
 		case ".minecraft", "minecraft":
 			roots = append(roots, sub)
-		case "assets", "libraries", "natives", "java", "jdk", "jre", "runtime", "pcl", "config", "logs", "resourcepacks", "shaderpacks", "saves", "overrides", "__macosx", "kubejs", "plugins", "backups":
 		default:
-			wrappers = append(wrappers, sub)
+			if !gameContentDir(low) {
+				wrappers = append(wrappers, sub)
+			}
 		}
 	}
 	if game {
@@ -205,7 +238,7 @@ func (sc *scanner) inspect(dir string, entries []fs.DirEntry) {
 		sc.add(shared, "", label, "", Profile{}, false)
 	}
 	if len(sc.found) == start && (shared.DisabledCount > 0 || len(profiles) > 0) && sc.problem == nil {
-		sc.problem = errors.New("未找到已启用的模组，请检查选择的版本或游戏目录")
+		sc.problem = errNoEnabledMods
 	}
 }
 
