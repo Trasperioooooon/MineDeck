@@ -2,11 +2,14 @@ package update
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -62,5 +65,40 @@ func TestUpdateLogURL(t *testing.T) {
 		if got := updateLogURL(raw); got != want {
 			t.Errorf("%s：%q，应为 %q", raw, got, want)
 		}
+	}
+}
+
+func TestStartDownloadLogsStagedPackage(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("仅 Windows、Linux 支持程序内更新")
+	}
+	setupNotice(t, app.UpdateSourceSite)
+	currentVersion = "3.2.9"
+	minUpdateExeSize = 1
+	data := []byte("verified staged package")
+	sum := sha256Hex(data)
+	if err := os.WriteFile(stagedDownloadPath(), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Host {
+		case "site.example":
+			return noticeResponse(r, noticeSiteDoc("v99.0.0", sum))
+		case "sums.example":
+			return noticeResponse(r, sum+"  "+platformAssetName())
+		default:
+			return nil, fmt.Errorf("不应请求安装包：%s", r.URL)
+		}
+	})}
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(old) })
+	st, err := StartDownload(t.Context(), app.DefaultUpdateRepo)
+	if err != nil || st.Phase != "ready" {
+		t.Fatalf("应当直接复用暂存文件：%+v，%v", st, err)
+	}
+	if got := buf.String(); !strings.Contains(got, "本地缓存") || !strings.Contains(got, "SHA-256 来源 GitHub") || strings.Contains(got, "file.example") {
+		t.Fatalf("缓存来源错误：%q", got)
 	}
 }

@@ -189,11 +189,15 @@ func resolveSiteAssetFor(chosen *siteLatestEntry, goos, goarch string) (download
 	return downloadURL, githubURL, siteSum, size, wantAsset
 }
 
-func checkSite(ctx context.Context, repo, channel, current string) (*Release, bool, error) {
+func checkSite(ctx context.Context, repo, channel, current string, indexReady chan<- struct{}) (*Release, bool, error) {
 	latestURL := strings.TrimRight(siteBase, "/") + "/data/latest.json"
 	var doc siteLatestDoc
 	if err := dl.FetchJSON(ctx, []string{latestURL}, &doc); err != nil {
 		return nil, false, wrapUpdateFallbackHint(fmt.Errorf("检查更新失败（连不上官网）：%w", err), "请检查网络后重试，或在「设置 → 下载与网络」切换更新源")
+	}
+
+	if indexReady != nil {
+		close(indexReady)
 	}
 
 	var chosen *siteLatestEntry

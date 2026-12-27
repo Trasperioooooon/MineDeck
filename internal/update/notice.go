@@ -37,15 +37,25 @@ func (r *checkRoute) wait(ctx context.Context, base string) time.Duration {
 		return siteChecksumTimeout
 	}
 	t := r.last.Load()
-	if (t != nil && t.base == base && time.Now().Before(t.until)) || dl.HostDown(base) {
+	if t != nil && t.base == base && time.Now().Before(t.until) {
 		return siteChecksumTimeout / 6
 	}
 	return siteChecksumTimeout
 }
 
 func (r *checkRoute) timeout(ctx context.Context, base string, wait time.Duration) {
-	if ctx.Err() == nil && wait == siteChecksumTimeout {
+	if ctx.Value(noticeKey{}) == true && ctx.Err() == nil && wait == siteChecksumTimeout {
 		r.last.Store(&timeoutRecord{base, time.Now().Add(time.Minute)})
+	}
+}
+
+// 下载器的降级记录保留十分钟。只在本次查询确实连接失败时参考它，
+// 不让其他下载的记录反复缩短已恢复站点的检查时间。
+func (r *checkRoute) result(ctx context.Context, base string, err error) {
+	if err == nil {
+		r.reachable(base)
+	} else if dl.HostDown(base) {
+		r.timeout(ctx, base, r.wait(ctx, base))
 	}
 }
 

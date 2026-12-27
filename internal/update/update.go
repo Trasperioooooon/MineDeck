@@ -212,7 +212,7 @@ func check(ctx context.Context, repo, channel, current string) (*Release, bool, 
 	if strings.EqualFold(repo, app.DefaultUpdateRepo) {
 		switch app.UpdateSourceOf() {
 		case app.UpdateSourceSite:
-			return checkSite(ctx, repo, channel, current)
+			return checkSite(ctx, repo, channel, current, nil)
 		case app.UpdateSourceAuto:
 			return checkAutoBoth(ctx, repo, channel, current)
 		}
@@ -235,8 +235,18 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 	ghCtx, cancelGH := context.WithCancel(ctx)
 	defer cancelGH()
 
+	// 通知检查分别计量官网清单和 GitHub 校验文件，避免把后者的等待归到官网。
+	// 下载前的完整检查沿用原来的时间预算。
+	siteCtx := ctx
+	var indexReady chan struct{}
+	if ctx.Value(noticeKey{}) == true {
+		var cancelSite context.CancelFunc
+		siteCtx, cancelSite = context.WithCancel(ctx)
+		defer cancelSite()
+		indexReady = make(chan struct{})
+	}
 	go func() {
-		r, h, e := checkSite(ctx, repo, channel, current)
+		r, h, e := checkSite(siteCtx, repo, channel, current, indexReady)
 		siteCh <- res{r, h, e}
 	}()
 	go func() {
@@ -279,6 +289,13 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 			select {
 			case siteRes = <-siteCh:
 				gotSite = true
+			case <-indexReady:
+				// 官网已响应，校验文件有自己的独立时限。
+				select {
+				case siteRes = <-siteCh:
+					gotSite = true
+				case <-ctx.Done():
+				}
 			case <-timer.C:
 				siteRoute.timeout(ctx, siteBase, wait)
 			case <-ctx.Done():
@@ -295,11 +312,11 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 	}
 	siteOK := gotSite && siteRes.err == nil && siteRes.rel != nil
 	ghOK := gotGH && ghRes.err == nil && ghRes.rel != nil
-	if siteOK {
-		siteRoute.reachable(siteBase)
+	if gotSite {
+		siteRoute.result(ctx, siteBase, siteRes.err)
 	}
-	if ghOK {
-		apiRoute.reachable(apiBase)
+	if gotGH {
+		apiRoute.result(ctx, apiBase, ghRes.err)
 	}
 	switch {
 	case siteOK && ghOK:
@@ -392,7 +409,8 @@ func checkGitHub(ctx context.Context, repo, channel, current string) (*Release, 
 			r.DownloadURLs = updateMirrors(r.AssetURL)
 		}
 	}
-	if r.AssetURL != "" && r.checksumURL != "" && wantAsset != "" {
+	// GitHub 通知只用发布元数据，没有官网校验值要比对。下载前的 Check 会单独取附件。
+	if ctx.Value(noticeKey{}) != true && r.AssetURL != "" && r.checksumURL != "" && wantAsset != "" {
 		r.SHA256 = fetchChecksum(ctx, r.checksumURL, wantAsset)
 		if r.SHA256 != "" {
 			r.SHA256Source = "github"
