@@ -3,6 +3,7 @@ package java
 import (
 	"archive/tar"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,5 +41,19 @@ func TestMacArchiveAliases(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMacMojangBundle(t *testing.T) {
+	runtimesIn(t)
+	exe := filepath.Join(Dir(21), "jre.bundle", "Contents", "Home", "bin", "java")
+	if err := os.MkdirAll(filepath.Dir(exe), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, []byte("runtime"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := finalize(21); err != nil || got != exe {
+		t.Fatalf("Mojang bundle: %q %v", got, err)
 	}
 }

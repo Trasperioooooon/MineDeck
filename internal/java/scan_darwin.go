@@ -22,6 +22,10 @@ func homeExe(home string) string {
 	if p := filepath.Join(home, "Contents", "Home", "bin", "java"); fileExists(p) {
 		return p
 	}
+	// Mojang 清单比 Adoptium 解包后的结构多一层 jre.bundle。
+	if p := filepath.Join(home, "jre.bundle", "Contents", "Home", "bin", "java"); fileExists(p) {
+		return p
+	}
 	return filepath.Join(home, "bin", "java")
 }
 
