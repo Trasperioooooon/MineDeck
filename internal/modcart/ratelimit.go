@@ -33,8 +33,9 @@ type hostRate struct {
 	known     bool      // 收到过带限流头的响应
 	limit     int       // 当前窗口的请求上限，响应未给出时为 0
 	remaining int       // 这一分钟还剩几个（本地发出去时先减一）
-	previous  time.Time // 上一个已结束窗口的截止时刻，用于排除迟到的响应
-	resetAt   time.Time // 什么时候重置
+	previous  time.Time // 上个窗口的截止时刻
+	earliest  time.Time // 本窗口首个响应对应的发出时刻加剩余秒数，仅用于识别旧响应
+	resetAt   time.Time // 按收到响应头的时刻计算的放行时间
 }
 
 type rateGate struct {
@@ -114,24 +115,34 @@ func (s *Service) acquire(ctx context.Context, host string) error {
 	}
 }
 
-// observe 收到响应以后按限流头更新这个主机的状态（sentAt 是请求发出去的时刻）。返回 429 时该等多久（头里没写返回 0）。
-// 用收到响应头的时刻计算等待，避免把请求到达上游前的耗时算进重置倒计时。
-// 仅判断是不是新窗口时用发出时刻估算最早重置时间，迟到的旧响应不能把剩余额度调高。
+// 普通响应必须同时有余量和重置秒数。网关返回的 503 也可能带 Retry-After，
+// 它不表示配额已刷新，只有 429 才能单独采用该字段。
+func rateHeaders(hdr http.Header, limited bool) (remaining int, wait time.Duration, ok bool) {
+	remaining, err := strconv.Atoi(hdr.Get("X-Ratelimit-Remaining"))
+	if !limited && (err != nil || remaining < 0) {
+		return 0, 0, false
+	}
+	reset, err := strconv.Atoi(hdr.Get("X-Ratelimit-Reset"))
+	if limited && (err != nil || reset < 0) {
+		reset, err = strconv.Atoi(hdr.Get("Retry-After"))
+	}
+	if err != nil || reset < 0 {
+		return 0, 0, false
+	}
+	return remaining, time.Duration(min(reset, int(rateMaxWait/time.Second))) * time.Second, true
+}
+
+// observe 收到响应头时更新余量，返回 429 时该等多久（头里没写返回 0）。
+// 用接收时刻计算等待，避免把请求到达上游前的耗时算进重置倒计时。
 func (s *Service) observe(host string, hdr http.Header, code int, sentAt time.Time) time.Duration {
-	limit, errL := strconv.Atoi(hdr.Get("X-Ratelimit-Limit"))
-	if errL != nil || limit < 0 {
+	limited := code == http.StatusTooManyRequests
+	remaining, wait, ok := rateHeaders(hdr, limited)
+	if !ok {
+		return 0
+	}
+	limit, err := strconv.Atoi(hdr.Get("X-Ratelimit-Limit"))
+	if err != nil || limit < 0 {
 		limit = 0
-	}
-	remaining, errR := strconv.Atoi(hdr.Get("X-Ratelimit-Remaining"))
-	reset, errS := strconv.Atoi(hdr.Get("X-Ratelimit-Reset"))
-	wait := time.Duration(0)
-	if errS == nil && reset >= 0 {
-		wait = time.Duration(min(reset, int(rateMaxWait/time.Second))) * time.Second
-	} else if ra, err := strconv.Atoi(hdr.Get("Retry-After")); err == nil && ra >= 0 {
-		wait = time.Duration(min(ra, int(rateMaxWait/time.Second))) * time.Second
-	}
-	if code == http.StatusTooManyRequests && wait == 0 && errS != nil && hdr.Get("Retry-After") == "" {
-		return 0 // 没说等多久：照旧短等一下再试一次（doJSON）
 	}
 	g := s.gate
 	g.mu.Lock()
@@ -142,17 +153,28 @@ func (s *Service) observe(host string, hdr http.Header, code int, sentAt time.Ti
 		g.hosts[host] = h
 	}
 	now := s.now()
-	resetAt := now.Add(wait)
-	newWindow := !h.known || !now.Before(h.resetAt) || sentAt.Add(wait).Sub(h.resetAt) > time.Second
+	earliest, resetAt := sentAt.Add(wait), now.Add(wait)
+	newWindow := !h.known || !now.Before(h.resetAt) || earliest.Sub(h.resetAt) > time.Second
+	previous := h.previous
 	if h.known && newWindow {
-		h.previous = h.resetAt
+		previous = h.resetAt
 	}
-	// 跨窗口返回的普通响应不能让已经等过的请求再等一次。明确的 429 仍按本次提示等待。
-	if code != http.StatusTooManyRequests && sentAt.Before(h.previous) && sentAt.Add(wait).Sub(h.previous) <= time.Second {
-		return 0
+	if !limited && h.known {
+		// 响应头用整秒。发出时刻恰在上次估计的边界，也可能仍属于旧窗口。
+		// 若按接收时刻推算仍早于当前窗口最早的重置时间，就算上回程延迟也对不上。
+		// 两边只差一秒以内时允许取整误差，不能把本窗口较快的耗尽通知丢掉。
+		if h.earliest.Sub(resetAt) > time.Second {
+			return 0
+		}
+		if sentAt.Before(previous) && earliest.Sub(previous) <= time.Second {
+			return 0
+		}
+	}
+	if newWindow {
+		h.previous, h.earliest = previous, earliest
 	}
 	switch {
-	case code == http.StatusTooManyRequests:
+	case limited:
 		if wait == 0 {
 			resetAt = now.Add(time.Second)
 		}
@@ -161,8 +183,6 @@ func (s *Service) observe(host string, hdr http.Header, code int, sentAt time.Ti
 		}
 		h.known, h.remaining, h.resetAt, h.limit = true, 0, resetAt, limit
 		return resetAt.Sub(now)
-	case errR != nil || errS != nil || reset < 0:
-		return 0
 	case newWindow:
 		// 第一次见、上一分钟已经过去、或者头里的重置时间明显更晚（新的一分钟）：以头为准
 		h.known, h.remaining, h.resetAt, h.limit = true, remaining, resetAt, limit
