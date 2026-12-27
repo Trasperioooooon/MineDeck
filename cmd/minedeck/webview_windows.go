@@ -70,6 +70,8 @@ func openWebView(url string, sig chan os.Signal, minimized bool) (ok bool) {
 		log.Println("页面缩放用不了，屏幕放不下 1280×800 时不会整页缩小:", err)
 	}
 	defer stopPageZoom()
+	setupPageFocus(w) // 按过标题栏、边框以后把焦点还给页面（见 pagefocus_windows.go）
+	defer stopPageFocus()
 	setupTray(hwnd)          // 子类化窗口过程（含去标题栏、最小尺寸、页面缩放）+ 挂托盘图标（关窗最小化 / 右键菜单）
 	placeInitialWindow(hwnd) // 默认窗口：客户区 1280×800，放不下时铺满工作区，在窗口所在显示器的工作区里居中（见 minsize_windows.go）
 	// 随 MineDeck 启动有服务器没开成时的托盘气泡（见 autostart_notice_windows.go）：交给窗口线程弹，点气泡打开窗口
