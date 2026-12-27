@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>草图 · Mac 图标</title>
+<!-- Mac 版闸口 B 的草图：应用图标和菜单栏图标。说明在 docs/计划/2026-12-27-Mac图标-草图说明.md。
+     图由 mac-icon.py 画。应用图标放的是 macOS 27.3 实际显示出来的样子（做成 .app 再向系统要图标），不是原图。
+     点一张卡片，上面的屏幕里就换成它。?app=a-light|a-dark|a-sky|b|c、?bar=line|solid|pixel、?theme=light 直接打开某一种。
+     屏幕、程序坞和旁边的图标都是示意。 -->
+<script src="kit.js"></script>
+<link rel="stylesheet" href="kit.css">
+<style>
+  body { background: var(--bg); }
+  main { width: 1160px; margin: 0 auto; padding: 24px 0 60px; }
+  .scr { position: relative; height: 470px; border-radius: 16px; corner-shape: round; overflow: hidden; background: linear-gradient(160deg, #46617c, #7d8ea0 55%, #b3a79b); }
+  [data-theme="light"] .scr { background: linear-gradient(160deg, #9db9d6, #c9d3dc 55%, #e6d9cb); }
+  .mb { position: absolute; inset: 0 0 auto; height: 33px; display: flex; align-items: center; gap: 18px; padding: 0 18px; color: #fff; background: rgb(0 0 0 / .28); font: 500 13.5px -apple-system, "PingFang SC", sans-serif; }
+  [data-theme="light"] .mb { color: #111; background: rgb(255 255 255 / .55); }
+  .mb .sp { flex: 1; }
+  .ink { display: block; background: currentColor; -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat; }
+  .mb .ink { width: 18px; height: 18px; }
+  .big { position: absolute; left: 0; right: 0; top: 62px; display: flex; justify-content: center; align-items: flex-end; gap: 56px; color: #fff; font: 500 12.5px -apple-system, "PingFang SC", sans-serif; text-align: center; text-shadow: 0 1px 3px rgb(0 0 0 / .5); }
+  .big img { display: block; margin: 0 auto 4px; }
+  .dockbar { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 6px; padding: 6px 8px; border-radius: 22px; corner-shape: round; background: rgb(255 255 255 / .22); }
+  [data-theme="dark"] .dockbar { background: rgb(20 20 24 / .45); }
+  .dockbar i, .dockbar img { width: 64px; height: 64px; display: block; }
+  .dockbar i { padding: 6.25px; }
+  .dockbar i::before { content: ""; display: block; width: 100%; height: 100%; border-radius: 12px; background: var(--c); }
+
+  h2 { font-size: 15px; font-weight: 600; margin: 30px 0 12px; }
+  .cards { display: grid; gap: 12px; }
+  .cards.app { grid-template-columns: repeat(5, minmax(0, 1fr)); } .cards.bar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .card { text-align: left; padding: 14px 14px 16px; border: 0; border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--elev-1); cursor: pointer; color: var(--text); display: flex; flex-direction: column; gap: 10px; }
+  .card.on { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .card .im { display: flex; align-items: flex-end; gap: 6px; }
+  .card b { font-size: 14px; font-weight: 600; } .card p { margin: 0; font-size: 12.5px; line-height: 19px; color: var(--muted); }
+  .rec { margin-left: 8px; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 500; background: var(--accent-subtle); color: var(--accent-text); }
+  .strip { display: grid; grid-template-columns: 1fr 1fr; border-radius: 10px; overflow: hidden; }
+  .strip > div { display: flex; align-items: center; gap: 22px; padding: 14px 16px; } .strip .l { background: #ececee; color: #151515; } .strip .d { background: #232327; color: #f4f4f4; }
+  .strip .s { width: 18px; height: 18px; } .strip .x { width: 72px; height: 72px; }
+  .styles { border-radius: var(--r-lg); padding: 14px; background: linear-gradient(100deg, #6b8095, #a39a93); display: grid; grid-template-columns: repeat(6, 1fr); justify-items: center; font-size: 12.5px; color: #fff; text-align: center; row-gap: 6px; }
+  .styles span { width: 100px; height: 100px; background: url("img/mac-icon/styles.png") calc(var(--i) * -100px) 0 / 600px 100px; }
+  .foot { margin: 10px 2px 0; font-size: 12.5px; color: var(--muted); }
+  .sw { position: absolute; right: 14px; top: 46px; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: rgb(0 0 0 / .32); color: #fff; font-size: 12.5px; cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <div class="scr">
+    <div class="mb"><b>MineDeck</b><span>编辑</span><span>窗口</span><span class="sp"></span><span class="ink" id="mbi" role="img" aria-label="菜单栏图标"></span><span>12月27日 周日 20:15</span></div>
+    <button class="sw" id="sw">换明暗</button>
+    <div class="big" id="big"></div>
+    <div class="dockbar" id="dock"></div>
+  </div>
+  <h2>应用图标</h2><div class="cards app" id="app"></div>
+  <h2>菜单栏图标</h2><div class="cards bar" id="bar"></div>
+  <h2>系统换成别的图标样式时</h2>
+  <div class="styles" id="styles"></div>
+  <p class="foot">这六种要用苹果的新图标格式才能各自画好，建议留到公开发布前再做。</p>
+</main>
+<script>
+const $ = s => document.querySelector(s), Q = new URLSearchParams(location.search), P = "img/mac-icon/";
+const APP = {
+  "a-light": ["A · 浅底板", "原来的方块不变，放在一块骨白底板上。深浅程序坞里都清楚。", 1],
+  "a-dark": ["A · 深底板", "和程序的深色界面一致。放在深色程序坞里底板不太显。"],
+  "a-sky": ["A · 天蓝底板", "最显眼，像方块立在天空下。蓝色是程序里没有的颜色。"],
+  b: ["B · 整块机柜", "重新画一块正面，铺满整个图标。小尺寸最清楚，但和程序里的方块标志不是同一张图。"],
+  c: ["C · 不加底板", "和 Windows 一样只放方块。系统会自己套一块灰底，方块也缩小了。"],
+};
+const BAR = {
+  line: ["1 · 线框", "最轻，粗细和系统图标一致。但和常见的方块符号几乎一样，认不出是谁。"],
+  solid: ["2 · 实心加机柜槽", "左面两道槽来自应用图标，实际大小也看得出。", 1],
+  pixel: ["3 · 像素", "最像应用图标。灰阶多，在菜单栏里比别的图标花。"],
+};
+const st = { app: APP[Q.get("app")] ? Q.get("app") : "a-light", bar: BAR[Q.get("bar")] ? Q.get("bar") : "solid", theme: Q.get("theme") === "light" ? "light" : "dark" };
+const img = (k, px, alt = "") => `<img src="${P}sys-${k}-${px}.png" width="${px / 2}" height="${px / 2}" alt="${alt}">`;
+const ink = (k, px, cls) => `<span class="ink ${cls}" style="--m:url(${P}bar-${k}-${px}.png)"></span>`;
+const card = (k, on, [t, d, r], body) => `<button class="card${on ? " on" : ""}" data-k="${k}" aria-pressed="${on}">${body}<span><b>${t}</b>${r ? '<span class="rec">推荐</span>' : ""}</span><p>${d}</p></button>`;
+function draw() {
+  const r = document.documentElement; r.dataset.theme = st.theme; r.dataset.scheme = "craft";
+  $("#mbi").style.setProperty("--m", `url(${P}bar-${st.bar}-36.png)`);
+  $("#big").innerHTML = `<div>${img(st.app, 512, "应用图标")}MineDeck</div><div>${img(st.app, 128)}MineDeck</div><div>${img(st.app, 64)}32</div><div>${img(st.app, 32)}16</div>`;
+  $("#dock").innerHTML = ["#f5f5f7", "#1a8cff", "#ffd23c"].map(c => `<i style="--c:${c}"></i>`).join("") + img(st.app, 128) + ["#2c2c30", "#34c759", "#f5f5f7"].map(c => `<i style="--c:${c}"></i>`).join("");
+  $("#app").innerHTML = Object.entries(APP).map(([k, v]) => card(k, k === st.app, v, `<span class="im"><img src="${P}sys-${k}-512.png" width="112" height="112" alt="">${img(k, 64)}${img(k, 32)}</span>`)).join("");
+  $("#bar").innerHTML = Object.entries(BAR).map(([k, v]) => card(k, k === st.bar, v, `<span class="strip"><span class="l" style="display:contents"></span></span>`.replace(/<span class="l".*?<\/span>/, ["l", "d"].map(c => `<div class="${c}">${ink(k, 36, "s")}${ink(k, 180, "x")}</div>`).join("")))).join("");
+  $("#styles").innerHTML = ["默认", "深色", "染色 · 浅", "染色 · 深", "透明 · 浅", "透明 · 深"].map((t, i) => `<div><span style="--i:${i};display:block"></span>${t}</div>`).join("");
+  history.replaceState(null, "", "?" + new URLSearchParams(st));
+}
+for (const id of ["app", "bar"]) $("#" + id).addEventListener("click", e => { const b = e.target.closest("[data-k]"); if (b) { st[id] = b.dataset.k; draw(); $(`#${id} [data-k="${st[id]}"]`).focus({ preventScroll: true }); } });
+$("#sw").addEventListener("click", () => { st.theme = st.theme === "dark" ? "light" : "dark"; draw(); });
+draw();
+</script>
+</body>
+</html>
