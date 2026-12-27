@@ -22,7 +22,7 @@ func TestConfigAutoStartLocalOnly(t *testing.T) {
 	local := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
 
 	_, err := reg.Do(ctx, lan, "app.config.set", ops.Args(`{"autoStart":true,"minimizeToTray":true}`))
-	if ops.CodeOf(err) != 403 || err == nil || err.Error() != "开机自动启动仅支持在本机修改" {
+	if ops.CodeOf(err) != 403 || err == nil || err.Error() != localOnlyWantFor("开机自动启动仅支持在本机修改", "Linux 无界面服务端模式不支持「开机自动启动」") {
 		t.Fatalf("局域网改开机自动启动应 403：%v", err)
 	}
 	if len(calls) != 0 {

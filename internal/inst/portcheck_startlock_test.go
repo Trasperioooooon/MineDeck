@@ -33,6 +33,19 @@ func TestCrashRestartPortBusyRetriesUpToLimit(t *testing.T) {
 
 	t.Run("第二次重试前端口释放则成功拉起", func(t *testing.T) {
 		ln, port := occupy(t, "127.0.0.1")
+		// 第一次实测占用。释放后原端口可能被同机的其他测试复用，后续对这个地址的
+		// 试绑改由系统分配空闲回环端口，确定性地模拟端口已放开。仍走真实的重试和启动。
+		target := ln.Addr().String()
+		listen := listenBindPort
+		t.Cleanup(func() { listenBindPort = listen })
+		var released, checked atomic.Bool
+		listenBindPort = func(ctx context.Context, network, address string) (net.Listener, error) {
+			if address == target && released.Load() {
+				checked.Store(true)
+				address = "127.0.0.1:0"
+			}
+			return listen(ctx, network, address)
+		}
 		m, i := portInst(t, "崩重等端口成功", fmt.Sprintf("server-ip=127.0.0.1\nserver-port=%d\n", port), mcsrc.CoreVanilla)
 		i.Policies.CrashRestart = true
 		i.startedAt = time.Now()
@@ -46,7 +59,10 @@ func TestCrashRestartPortBusyRetriesUpToLimit(t *testing.T) {
 			mu.Unlock()
 			if n == 1 {
 				// 第一次自动重启因为端口被占失败后释放端口，等第 2 次退避把它拉起来
-				_ = ln.Close()
+				if err := ln.Close(); err != nil {
+					t.Errorf("释放端口：%v", err)
+				}
+				released.Store(true)
 			}
 		})
 
@@ -58,6 +74,9 @@ func TestCrashRestartPortBusyRetriesUpToLimit(t *testing.T) {
 			}
 		})
 		waitStatus(t, i, "running")
+		if !checked.Load() {
+			t.Fatal("第一次失败后没有复查原端口")
+		}
 
 		mu.Lock()
 		gotAttempts := append([]AutoAction(nil), attempts...)
