@@ -265,18 +265,6 @@
   background: var(--av-unknown);
   box-shadow: var(--ring-av-cover);
 }
-.imp-cava[data-core="vanilla"] { background: var(--av-vanilla); }
-.imp-cava[data-core="paper"] { background: var(--av-paper); }
-.imp-cava[data-core="purpur"] { background: var(--av-purpur); }
-.imp-cava[data-core="leaves"] { background: var(--av-leaves); }
-.imp-cava[data-core="folia"] { background: var(--av-folia); }
-.imp-cava[data-core="fabric"] { background: var(--av-fabric); }
-.imp-cava[data-core="forge"] { background: var(--av-forge); }
-.imp-cava[data-core="neoforge"] { background: var(--av-neoforge); }
-.imp-cava[data-core="mohist"] { background: var(--av-mohist); }
-.imp-cava[data-core="banner"] { background: var(--av-banner); }
-.imp-cava[data-core="velocity"] { background: var(--av-velocity); }
-.imp-cava[data-core="waterfall"] { background: var(--av-waterfall); }
 .imp-cava.is-img { background: var(--icon-bg); }
 .imp-cava img {
   width: 100%;
@@ -312,7 +300,6 @@
   gap: var(--gap-col);
 }
 .imp-scols.is-c1 { grid-template-columns: minmax(0, 1fr); }
-.imp-scols.is-c2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
 .imp-scols.is-c2a { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
 .imp-scols > .s3-col {
   padding: var(--sp-14) var(--sp-12) var(--sp-10);

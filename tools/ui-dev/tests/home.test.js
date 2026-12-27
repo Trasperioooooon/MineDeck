@@ -117,6 +117,16 @@ function makeServer(idx, overrides = {}) {
 }
 
 module.exports = {
+  "核心信息：大卡和小块均保留 other 的原名，已知核心仍使用显示名称": async t => {
+    const servers = ["other", "paper", "vanilla", "other"].map((core, i) =>
+      makeServer(i, { name: "示例" + i, core, mc: "1.21.4", lastStartedAt: new Date(Date.now() - (i + 1) * 3600000).toISOString() }));
+    await t.state({ instances: servers });
+    const page = await t.open("#/");
+    await waitReady(page);
+    t.eq(await page.locator(".hm-lc .hm-meta").allTextContents(), ["other · 1.21.4", "Paper · 1.21.4", "原版 · 1.21.4"], "大卡");
+    t.eq(await page.locator(".hm-rc-meta").allTextContents(), ["other · 1.21.4"], "小块");
+  },
+
   "Linux：大卡「···」不出打开文件夹那一组（开头也不留分隔线），读不出配置的小块没有打开文件夹的键": async t => {
     await t.state({
       platform: "linux",

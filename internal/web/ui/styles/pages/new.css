@@ -481,18 +481,6 @@
   background: var(--av-unknown);
   box-shadow: var(--ring-av-cover);
 }
-.s3-sav[data-core="vanilla"] { background: var(--av-vanilla); }
-.s3-sav[data-core="paper"] { background: var(--av-paper); }
-.s3-sav[data-core="purpur"] { background: var(--av-purpur); }
-.s3-sav[data-core="leaves"] { background: var(--av-leaves); }
-.s3-sav[data-core="folia"] { background: var(--av-folia); }
-.s3-sav[data-core="fabric"] { background: var(--av-fabric); }
-.s3-sav[data-core="forge"] { background: var(--av-forge); }
-.s3-sav[data-core="neoforge"] { background: var(--av-neoforge); }
-.s3-sav[data-core="mohist"] { background: var(--av-mohist); }
-.s3-sav[data-core="banner"] { background: var(--av-banner); }
-.s3-sav[data-core="velocity"] { background: var(--av-velocity); }
-.s3-sav[data-core="waterfall"] { background: var(--av-waterfall); }
 .s3-sav.is-icon { background: var(--icon-bg); }
 .s3-sav.is-icon img {
   width: 100%;

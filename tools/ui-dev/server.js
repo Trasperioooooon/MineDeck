@@ -97,8 +97,8 @@ function isValidRemoteAdoptDirMock(dir, state) {
 // hint：同后端 writeErr，报错链上另给的一句人话（没有就不带）；extra 是错误自己另带的几项（同后端 ErrorFields），
 // 比如穿透平台账户的 { alreadyOnPlatform: {…} }、{ platformDeleted: true }、{ reason: "expired" }
 const err = (res, code, msg, hint, extra) => { if (!res.headersSent) res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify({ ok: false, error: msg, ...(hint ? { hint } : {}), ...extra })); };
-// 同 hostdlg.ErrBusy：「选择文件夹」和「另存为」共用一道锁，说的都是这一句
-const HOST_DLG_BUSY = "选择文件夹的窗口已经开着了，先在那个窗口里选好，或者把它关掉";
+// 同 hostdlg.SaveFile：保存对话框正忙时的原文。
+const SAVE_DLG_BUSY = "「另存为」窗口已经开着了，先在那个窗口里选好，或者把它关掉";
 const readBody = req => req._bodyPromise || (req._bodyPromise = new Promise(r => { let b = ""; req.on("data", c => b += c); req.on("end", () => { try { r(JSON.parse(b || "{}")); } catch { r({}); } }); }));
 // 同 ops/catalog 的 maskWebhook：只留协议和主机（含端口），后面常带着令牌，换成 ***；解析不了的整个遮掉，空串还是空串
 const maskWebhook = u => { if (!u) return ""; try { const x = new URL(u); return x.host ? `${x.protocol}//${x.host}/***` : "***"; } catch { return "***"; } };
@@ -7814,7 +7814,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     s4.lastSaveAs = { inst: name, file };
     if (linuxHost || s4.hasWindow === false) { ok(res, { saved: false, fallback: true }); return true; } // Linux 本机（经 SSH 转发）也改走浏览器下载
     if (s4.saveAsPath === "") { ok(res, { saved: false, cancelled: true }); return true; }
-    if (s4.saveAsPath === "busy") { err(res, 409, HOST_DLG_BUSY); return true; }
+    if (s4.saveAsPath === "busy") { err(res, 409, SAVE_DLG_BUSY); return true; }
     ok(res, { saved: true, path: s4.saveAsPath || `D:\\Downloads\\${name}-${file}` });
     return true;
   }
@@ -10051,7 +10051,7 @@ async function filesHandler(state, req, res, p, m, seg, u) {
     f.last = { op: "saveas", inst: i.name, body: b };
     if (f.saveAs === "fallback") return ok(res, { saved: false, fallback: true }), true;
     if (f.saveAs === "cancel") return ok(res, { saved: false, cancelled: true }), true;
-    if (f.saveAs === "busy") return err(res, 409, HOST_DLG_BUSY), true;
+    if (f.saveAs === "busy") return err(res, 409, SAVE_DLG_BUSY), true;
     return ok(res, { saved: true, path: f.saveAs || `D:\\Downloads\\${i.name}-${String(paths[0] || "").split("/").pop()}` }), true;
   }
   // 最近删除
