@@ -6,11 +6,12 @@ const S = "生存服 · 朋友", PACK = "机械动力整合包";
 const inst = (name, sub) => `#/inst/${encodeURIComponent(name)}/${sub}`;
 const CONNECTED = { accounts: { openfrp: { state: "connected" }, natfrp: { state: "connected" } } };
 
-// 让匹配的接口慢下来：gate.ms 是晚多少毫秒才回，gate.hits 是请求过几次，gate.fail 为真时断开（没连上）
+// gate.wait 等待用例放行，gate.ms 指定额外延迟。gate.hits 记录请求次数，gate.fail 模拟请求失败。
 function gateOf(re) {
-  const gate = { ms: 0, hits: 0, fail: false };
+  const gate = { ms: 0, hits: 0, fail: false, wait: null };
   gate.setup = ctx => ctx.route(u => re.test(decodeURIComponent(u.pathname + u.search)), async r => {
     gate.hits++;
+    if (gate.wait) await gate.wait;
     if (gate.ms) await new Promise(ok => setTimeout(ok, gate.ms));
     await (gate.fail ? r.abort() : r.continue()).catch(() => { /* 页面已经走开 */ });
   });
@@ -235,7 +236,6 @@ module.exports = {
   "重启：点下去键就转着，不再等到停完才弹「正在重启服务器…」；没重启成照样说": async t => {
     t.allowErrors = true;
     const gate = gateOf(/\/restart$/), btn = '.in-acts .k-btn:has-text("重启")';
-    gate.ms = 500;
     gate.fail = true;
     const page = await t.open(inst(S, "tasks"), { host: true, setup: gate.setup });
     await page.waitForSelector(btn);
@@ -244,11 +244,17 @@ module.exports = {
     gate.fail = false;
     // 从点下去起一直记着：提示里出没出过这句
     await page.evaluate(() => { window.__said = []; new MutationObserver(() => window.__said.push(document.getElementById("toasts").textContent)).observe(document.getElementById("toasts"), { childList: true, subtree: true, characterData: true }); });
-    await page.locator(btn).evaluate(e => { e.setAttribute("data-test-btn", ""); });
-    await page.click("[data-test-btn]");
-    t.ok(await t.turned(page, "[data-test-btn] .ico") > 10, "键转着");
+    // 请求返回时页头会重画。量完角度再放行，避免在新按钮上读到静止的图标。
+    let release;
+    gate.wait = new Promise(r => { release = r; });
+    try {
+      await page.click(btn);
+      await t.until(() => gate.hits === 2, "第二次点击已发出重启请求");
+      await page.locator(btn).evaluate(e => { e.setAttribute("data-test-btn", ""); });
+      t.ok(await t.turned(page, "[data-test-btn] .ico") > 10, "键转着");
+    } finally { release(); }
     await t.until(() => (t.mock.state.lifecycle || []).some(x => x.inst === S && x.act === "restart"), "重启了");
-    await page.waitForTimeout(600);
+    await page.waitForSelector(btn + ":not([aria-busy])");
     t.eq(await page.evaluate(() => window.__said.filter(x => x.includes("正在重启"))), [], "没有弹过「正在重启服务器…」");
   },
 

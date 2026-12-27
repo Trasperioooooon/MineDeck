@@ -18,11 +18,6 @@ const PROXY_PRESETS = [512, 1024, 2048];
 const HIGH_MEM_MB = 16384;
 const HIGH_MEM_TIP = "分配超过 16 GB 可能导致 Java 垃圾回收停顿变长，除非大型整合包或大量玩家，一般不需要分这么多";
 
-export function fmtGBShort(mb) {
-  const g = Math.round((mb / 1024) * 10) / 10;
-  return (Number.isInteger(g) ? String(g) : g.toFixed(1)) + "G";
-}
-
 export function fmtGB(mb) {
   const g = Math.round((mb / 1024) * 10) / 10;
   return (Number.isInteger(g) ? String(g) : g.toFixed(1)) + " GB";

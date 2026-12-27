@@ -2,7 +2,10 @@
 
 package machost
 
+import "os"
+
 func (Native) Run(Config, Handler) bool { return false }
 func (Native) Post(string, string)      {}
 func HandlesScheme(string) bool         { return false }
+func Executable() (string, error)       { return os.Executable() }
 func Alert(string)                      {}

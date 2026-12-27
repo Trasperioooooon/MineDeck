@@ -49,7 +49,7 @@ module.exports = {
     const page = await openNews(t);
     await ready(page);
     const all = await titles(page);
-    t.eq([all.length, all.slice(0, 3)], [19, ["Fabric 服务端优化组合", "离线模式服务器常用插件", "Lithium"]], "全部");
+    t.eq([all.length, all.slice(0, 3)], [19, ["Fabric 服务端优化组合", "Paper 服务器起步插件", "Lithium"]], "全部");
     const tab = async (v, want) => { await page.click(`.nw-left [data-value="${v}"]`); await t.until(async () => JSON.stringify(await titles(page)) === JSON.stringify(want), async () => v + " 列出：" + await titles(page)); };
     await tab("mod", ["Lithium", "FerriteCore", "Krypton", "Chunky", "spark", "LuckPerms", "ViaVersion", "Geyser", "SkinsRestorer"]);
     await shows(t, page, "Lithium");
@@ -57,12 +57,12 @@ module.exports = {
     await tab("guide", ["Paper 推荐的 JVM 启动参数", "Minecraft 使用准则", "服务器优化指南", "MineDeck 文档中心"]);
     await tab("all", all);
 
-    await page.fill(".nw-left input", "皮肤");
-    await t.until(async () => (await titles(page)).join() === "离线模式服务器常用插件,SkinsRestorer", "名称和说明里都搜");
+    await page.fill(".nw-left input", "常用指令");
+    await t.until(async () => (await titles(page)).join() === "Paper 服务器起步插件,EssentialsX", "名称和说明里都搜");
     await page.fill(".nw-left input", "没有这种东西");
     await page.waitForSelector(".nw-none");
     t.eq(await page.textContent(".nw-none"), "没有符合条件的内容清除搜索", "搜不到");
-    t.eq((await cover(page))[0], "离线模式服务器常用插件", "搜不到时右边留着原来的");
+    t.eq((await cover(page))[0], "Paper 服务器起步插件", "搜不到时右边留着原来的");
     await page.click(".nw-none button");
     await t.until(async () => (await titles(page)).length === 19, "清除以后回来");
     t.eq(await page.inputValue(".nw-left input"), "", "搜索框也清空");
@@ -463,18 +463,18 @@ module.exports = {
 
   "资讯·看着的时候内容更新了：选着的不合筛选了就看第一条，列表里的焦点接得住；专题里成员的说明跟着换，停在原来看到的地方": async t => {
     const edit = (list, changes) => list.map(x => (changes[x.id] ? { ...x, ...changes[x.id] } : x));
-    const first = edit(await itemsOf(t), { "topic-offline": { body: Array(40).fill("一段话。").join("\n\n") } });
-    const second = edit(first, { skinsrestorer: { summary: "离线服也能换一张脸" } });
+    const first = edit(await itemsOf(t), { "topic-paper-start": { body: Array(40).fill("一段话。").join("\n\n") } });
+    const second = edit(first, { essentialsx: { summary: "传送与家园管理" } });
     await t.state({ news: { items: first, fetching: true, next: second } });
     const page = await openNews(t);
     await ready(page);
-    await page.fill(".nw-left input", "皮肤");
+    await page.fill(".nw-left input", "常用指令");
     await t.until(async () => (await titles(page)).length === 2, "筛出两条");
-    await pick(t, page, "skinsrestorer", "SkinsRestorer");
+    await pick(t, page, "essentialsx", "EssentialsX");
     await page.focus(".nw-row.is-on");
     await t.state({ news: { fetching: false } });
-    await shows(t, page, "离线模式服务器常用插件");
-    t.eq(await page.$$eval(".nw-row", els => els.map(e => [e.dataset.id, e.tabIndex, e === document.activeElement])), [["topic-offline", 0, true]], "剩下的那一条选中、能用键盘进来，焦点在它上面");
+    await shows(t, page, "Paper 服务器起步插件");
+    t.eq(await page.$$eval(".nw-row", els => els.map(e => [e.dataset.id, e.tabIndex, e === document.activeElement])), [["topic-paper-start", 0, true]], "剩下的那一条选中、能用键盘进来，焦点在它上面");
 
     // 只改了专题的一个成员
     const top = await page.$eval(".nw-text", e => { e.scrollTop = 60; return e.scrollTop; });
@@ -486,12 +486,12 @@ module.exports = {
     t.eq(await page.$eval(".nw-text", e => e.scrollTop), top, "停在原来的地方");
 
     // 一条都筛不出来了：右边不动，焦点落在「清除搜索」上
-    await t.state({ news: { fetching: true, next: edit(third, { "topic-offline": { summary: "登录验证、权限和方块记录" } }) } });
+    await t.state({ news: { fetching: true, next: edit(third, { "topic-paper-start": { summary: "权限、破坏追查和地图预生成" } }) } });
     await page.waitForSelector('.nw-foot [aria-label="刷新"]:not([aria-busy])'); // 上一次的图标还在转时点了不算
     await page.evaluate(() => { document.querySelector('.nw-foot [aria-label="刷新"]').click(); document.querySelector(".nw-row.is-on").focus(); });
     await t.state({ news: { fetching: false } });
     await page.waitForSelector(".nw-none button");
-    t.eq([(await cover(page))[0], await page.evaluate(() => document.activeElement.textContent)], ["离线模式服务器常用插件", "清除搜索"], "搜不到时");
+    t.eq([(await cover(page))[0], await page.evaluate(() => document.activeElement.textContent)], ["Paper 服务器起步插件", "清除搜索"], "搜不到时");
   },
 
   "资讯·内容更新时项目信息会再问一次：先问的后回也不盖掉新的；没取到的点「刷新」再问": async t => {

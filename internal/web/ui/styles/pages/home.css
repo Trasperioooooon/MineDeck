@@ -121,19 +121,6 @@
   object-fit: cover;
   image-rendering: pixelated;
 }
-.px-avatar[data-core="vanilla"] { background: var(--av-vanilla); }
-.px-avatar[data-core="paper"] { background: var(--av-paper); }
-.px-avatar[data-core="purpur"] { background: var(--av-purpur); }
-.px-avatar[data-core="leaves"] { background: var(--av-leaves); }
-.px-avatar[data-core="folia"] { background: var(--av-folia); }
-.px-avatar[data-core="fabric"] { background: var(--av-fabric); }
-.px-avatar[data-core="forge"] { background: var(--av-forge); }
-.px-avatar[data-core="neoforge"] { background: var(--av-neoforge); }
-.px-avatar[data-core="mohist"] { background: var(--av-mohist); }
-.px-avatar[data-core="banner"] { background: var(--av-banner); }
-.px-avatar[data-core="velocity"] { background: var(--av-velocity); }
-.px-avatar[data-core="waterfall"] { background: var(--av-waterfall); }
-.px-avatar[data-core="unknown"] { background: var(--av-unknown); }
 
 /* ================= 方案 D 页头、像素爱心与赞赏外挂标签 ================= */
 .hm-hd {

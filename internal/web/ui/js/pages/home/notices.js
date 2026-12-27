@@ -3,7 +3,7 @@
 // 严格依据 design-system/redesign/home.html（第 792–959 行）与 docs/设计与参考/API.md 独立编写。
 
 import { isLeft } from "../../core/api.js";
-import { esc, h } from "../../core/dom.js";
+import { esc, h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { curve, ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
@@ -12,7 +12,6 @@ import { removeRow, swapEl } from "../../kit/swap.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { configBrokenText } from "../../parts/config-broken.js";
-import { viewH, viewW, zoomK } from "./util.js";
 
 const LEFTOVER_TIP = "创建过程中断而残留的文件夹（如程序关闭、崩溃、断电或失败后未清理）。\n已接管或手动放入的文件夹不会列出，也不会自动删除。";
 // 草图第二句「或先将列表中的服务器移出列表……」随方案 1（新界面没有「移出列表」）去掉，只留改名这一个办法（11-30 定）

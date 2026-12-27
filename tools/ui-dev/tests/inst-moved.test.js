@@ -62,6 +62,66 @@ function fakeZip(name) {
 }
 
 module.exports = {
+  "仿真伙伴禁打名单：覆盖连接状态时也检查合并上限，失败不写其他设置": async t => {
+    const path = `/api/instances/${encodeURIComponent(PACK)}/companion/settings`;
+    const put = b => fetch(t.url(path), { method: "PUT", headers: apiHeaders, body: JSON.stringify(b) });
+    await t.state({ stage4: { active: true, companionLink: { [PACK]: { state: "waiting" } } } });
+    const full = Array.from({ length: 64 }, (_, i) => `example:mob${i}`);
+    const init = await (await put({ maxCompanions: 3, attackDeny: full })).json();
+    t.eq(init.data.link.state, "waiting", "仍按指定连接状态显示");
+    for (const delta of [{ addAttackDeny: ["pig"] }, { removeAttackDeny: ["Bad Mob"] }]) {
+      const r = await put({ ...delta, maxCompanions: 5 });
+      t.eq(r.status, 400, "无效改动整次拒绝");
+      t.eq(t.mock.state.cp.insts[PACK].settings.maxCompanions, 3, "上限没有被改");
+      t.eq(t.mock.state.cp.insts[PACK].settings.attackDeny, full, "名单没有被改");
+    }
+    const next = await (await put({ removeAttackDeny: [full[0]], addAttackDeny: ["pig", "minecraft:pig"] })).json();
+    t.eq(next.data.settings.attackDeny, [...full.slice(1), "minecraft:pig"], "先删后加、补全 ID 后去重");
+    const reset = await (await put({ denyDefault: true, attackDeny: [], addAttackDeny: ["pig"] })).json();
+    t.eq(reset.data.settings.attackDeny, reset.data.settings.defaultDeny, "恢复默认优先");
+    t.eq(reset.data.settings.attackDenyDefault, true, "恢复默认标志");
+  },
+
+  "AI 伙伴禁打名单：两个页面各自加删，保存期间的修改留到下一次": async t => {
+    const url = instUrl(PACK, "ext/companion");
+    const settings = { enabled: true, exists: true, attackDeny: ["minecraft:cow", "minecraft:sheep", "minecraft:pig"], attackDenyDefault: false };
+    await t.state({ cp: { reset: true, inst: { [PACK]: { mods: CP_INSTALLED, settings } } } });
+    const a = await t.open(url), b = await openSecondPage(t, url);
+    const add = async (page, id) => {
+      const input = page.locator('input[aria-label="添加禁止攻击的生物"]');
+      await input.fill(id);
+      await input.press("Enter");
+    };
+    const remove = (page, id) => page.click(`button[aria-label="移除 minecraft:${id}"]`);
+    const saved = () => t.mock.state.cp.insts[PACK].settings.attackDeny;
+    const requests = watchReqs(b, (r, path) => r.method() === "PUT" && path.endsWith("/companion/settings"));
+    for (const p of [a, b]) await p.click('.ex-cpn .ex-top [data-value="set"]');
+    // 两个页面都改完了才依次保存，保证 B 还在用旧草稿。
+    await remove(a, "cow");
+    await add(a, "goat");
+    await remove(b, "sheep");
+    await add(b, "wolf");
+    await a.click(".k-sbar-save");
+    await t.until(() => saved().includes("minecraft:goat"), "A 已保存");
+
+    await t.state({ holdReq: { method: "PUT", path: `/api/instances/${PACK}/companion/settings` } });
+    try {
+      await b.click(".k-sbar-save");
+      await t.until(() => t.mock.state.heldReqs?.length === 1, "已按住 B 的保存请求");
+      await remove(b, "pig");
+      await add(b, "example:pet");
+    } finally { await t.state({ releaseHold: true }); }
+    await t.until(() => saved().includes("minecraft:wolf"), "B 已保存");
+    t.eq(saved(), ["minecraft:pig", "minecraft:goat", "minecraft:wolf"], "A 加的仍在、删的没有回来");
+    t.eq(requests[0].body, { removeAttackDeny: ["minecraft:sheep"], addAttackDeny: ["minecraft:wolf"] }, "只提交 B 动过的条目");
+    await b.waitForSelector('.ex-chip[data-id="minecraft:goat"]');
+    t.eq(await b.locator(".ex-chip[data-id]").evaluateAll(els => els.map(e => e.dataset.id)), ["minecraft:goat", "minecraft:wolf", "example:pet"], "途中加删保留，别处的修改也在");
+    await b.click(".k-sbar-save");
+    await t.until(() => saved().includes("example:pet"), "第二次保存生效");
+    t.eq(requests[1].body, { removeAttackDeny: ["minecraft:pig"], addAttackDeny: ["example:pet"] }, "只补交途中加删");
+    t.eq(saved(), ["minecraft:goat", "minecraft:wolf", "example:pet"], "最终名单");
+  },
+
   "常用设置：原来配置里没有的项填上保存后再清空，清空也会发出去": async t => {
     await t.state({ stage4: { active: true } });
     const page = await t.open(instUrl(SURV, "settings/common"), {

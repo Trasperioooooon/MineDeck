@@ -7,6 +7,15 @@ const tasksUrl = name => `#/inst/${encodeURIComponent(name)}/tasks`;
 const CLASH = "「机械动力整合包」也随 MineDeck 启动，且端口同为 25565，两台无法同时运行";
 
 module.exports = {
+  "定时任务：平台晚到时把随程序启动的悬停更新为登录时打开": async t => {
+    const page = await t.open(tasksUrl("生存服 · 朋友"));
+    const sw = page.getByRole("switch", { name: "随 MineDeck 启动" });
+    t.ok((await sw.getAttribute("data-tip")).includes("（包括开机自动启动 MineDeck 时）"), "Windows 说法不变");
+    await t.state({ platform: "darwin" });
+    await page.evaluate(() => import("./js/core/data.js").then(m => m.appInfo.refresh(true)));
+    t.ok((await sw.getAttribute("data-tip")).includes("（包括登录时打开 MineDeck 时）"), "Mac 使用登录时打开");
+  },
+
   "Linux：「随 MineDeck 启动」的悬停说开机时由 systemd 拉起服务；启动与内存页的路径悬停说运行 ./run.sh": async t => {
     await t.state({ platform: "linux" });
     const page = await t.open(tasksUrl("生存服 · 朋友"));

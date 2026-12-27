@@ -1,4 +1,4 @@
-// Package hostdlg 在这台电脑的桌面上弹系统对话框（目前只有「选择文件夹」）。
+// Package hostdlg 在这台电脑的桌面上弹系统对话框（「选择文件夹」和「另存为」）。
 //
 // 以前是起一个 PowerShell 去调 WinForms 的 FolderBrowserDialog：MineDeck 是窗口程序，PowerShell 是控制台程序，
 // 于是每次都多冒出一个黑色的终端窗口；把那个黑窗关掉，PowerShell 被杀，界面上报的是「exit status 0xc000013a」。
@@ -171,11 +171,25 @@ func PickFolder(title string, logf func(format string, a ...any)) (string, error
 	return path, nil
 }
 
+// 保存和选择文件夹共用忙碌与不可用两类错误。保留 errors.Is 的判断，让调用方沿用原来的响应码。
+type saveError struct {
+	cause error
+	text  string
+}
+
+func (e saveError) Error() string { return e.text }
+func (e saveError) Unwrap() error { return e.cause }
+
+var (
+	errSaveBusy        = saveError{ErrBusy, "「另存为」窗口已经开着了，先在那个窗口里选好，或者把它关掉"}
+	errSaveUnavailable = saveError{ErrUnavailable, "没能打开「另存为」窗口，请再试一次"}
+)
+
 // SaveFile 弹出「另存为」系统对话框，返回用户选择的保存路径；用户取消时返回空串、不报错。
 // 与 PickFolder 共用 busy 互斥锁，同一时间仅允许一个系统对话框。
 func SaveFile(title, defaultName string, logf func(format string, a ...any)) (string, error) {
 	if !busy.TryLock() {
-		return "", ErrBusy
+		return "", errSaveBusy
 	}
 	defer busy.Unlock()
 	if logf == nil {
@@ -186,7 +200,7 @@ func SaveFile(title, defaultName string, logf func(format string, a ...any)) (st
 	})
 	if stopped {
 		logf("另存为：主窗口已退出，取消等待弹窗")
-		return "", ErrUnavailable
+		return "", errSaveUnavailable
 	}
 	if err == nil {
 		return path, nil
@@ -195,7 +209,7 @@ func SaveFile(title, defaultName string, logf func(format string, a ...any)) (st
 	path, err = fallbackSaver(title, defaultName)
 	if err != nil {
 		logf("另存为：PowerShell 这条路也没走通：%v", err)
-		return "", ErrUnavailable
+		return "", errSaveUnavailable
 	}
 	return path, nil
 }

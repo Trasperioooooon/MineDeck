@@ -17,7 +17,7 @@ import { createSeg } from "../../kit/seg.js";
 import { shake } from "../../kit/shake.js";
 import { createSlider } from "../../kit/slide.js";
 import { emptyState, errorState, skeletonRows } from "../../kit/states.js";
-import { hideTip, setTip } from "../../kit/tip.js";
+import { hideTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { inOrder } from "../../lib/in-order.js";

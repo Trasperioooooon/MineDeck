@@ -5,6 +5,33 @@
 "use strict";
 
 module.exports = {
+  "仿真代理端新建：Java 版本与任务详情、任务列表和运行时清单一致": async t => {
+    await t.state({ taskStage: 0 });
+    const request = async (path, payload) => {
+      const r = await fetch(t.url(path), {
+        method: payload ? "POST" : "GET", headers: { "Content-Type": "application/json", "X-Token": "mock" },
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || path);
+      return j.data;
+    };
+    for (const [core, mc, java] of [["velocity", "4.3.2-SNAPSHOT", 25], ["velocity", "3.4.0-SNAPSHOT", 21], ["waterfall", "1.21", 17]]) {
+      const name = core + "-" + mc;
+      const { taskId } = await request("/api/instances", { name, core, mc, build: "59", xmxMb: 1024 });
+      const task = await request("/api/tasks/" + taskId);
+      const summary = (await request("/api/tasks")).find(x => x.id === taskId);
+      t.eq(task.steps[0].name, `下载 Java ${java} 运行时`, name + " 的任务步骤");
+      t.eq(summary.step, task.steps[0].name, "列表和详情相同");
+      t.ok(task.log.includes(`代理端 ${core} 使用 Java ${java}`), "任务日志使用同一版本");
+      t.ok(task.steps[1].name.includes(mc) && task.label.includes(core), "下载步骤使用实际代理端");
+      const inst = (await request("/api/instances")).find(x => x.name === name);
+      const runtimes = (await request("/api/javas")).portable.filter(j => j.major === java);
+      t.eq([inst.javaMajor, runtimes.length, runtimes[0]?.path], [java, 1, inst.javaPath], "便携运行时存在且不重复");
+      t.ok(runtimes[0].usedBy.some(x => x.name === name), "运行时清单包含刚创建的代理端");
+    }
+  },
+
   "运行中任务：步骤括号归一化、30格经验条、慢提示黄条、日志折行与取消确认": async t => {
     await t.state({
       stage3: {

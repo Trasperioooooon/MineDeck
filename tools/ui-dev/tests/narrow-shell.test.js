@@ -162,6 +162,45 @@ module.exports = {
     t.ok(!(await wide.$eval('meta[name="viewport"]', el => el.content)).includes("resizes-content"), "不让键盘压矮页面（宽屏的安卓平板会跟着整页缩小）");
   },
 
+  "窄屏·插件列表的骨架淡出时改变高度，首批内容尚未显示不能请求下一页": async t => {
+    const page = await openNarrow(t, "#/new", { viewport: { width: 375, height: 400 } });
+    const offsets = [];
+    page.on("request", r => {
+      const u = new URL(r.url());
+      if (u.pathname === "/api/modcart/search") offsets.push(Number(u.searchParams.get("offset")));
+    });
+    await page.waitForSelector(".s3-vrow.is-on");
+    // 让骨架先在屏幕外，等首批数据已返回、仍在淡出骨架时再把底边移入翻页范围。
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const a = animate.apply(this, args);
+        if (this.matches(".mc-grid") && this.querySelector(".is-skel")) {
+          a.pause();
+          window.__cartFade = a;
+          Element.prototype.animate = animate;
+        }
+        return a;
+      };
+    });
+    await page.tap("#wnav .wbtn-next");
+    await page.waitForFunction(() => !!window.__cartFade);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.waitForFunction(() => document.querySelector(".mc-grid").getBoundingClientRect().bottom <= innerHeight);
+    await page.evaluate(async () => {
+      window.dispatchEvent(new Event("resize"));
+      await new Promise(requestAnimationFrame);
+      window.__cartFade.finish();
+    });
+    await page.waitForSelector(".mc-card[data-pid]");
+    const count = () => page.locator(".mc-card[data-pid]").count();
+    const first = await count();
+    t.eq(offsets, [0], "只有首批请求");
+    await page.$eval(".mc-grid", el => { el.closest(".pg").scrollTop += el.getBoundingClientRect().bottom - innerHeight - 100; });
+    await t.until(async () => (await count()) > first, "滚到实际列表末尾能取到下一批");
+    t.eq(offsets, [0, 20], "只在滚到末尾以后取第二批");
+  },
+
   "窄屏·往后翻页：列表跟着整页滚也取得到下一批；取失败了停在那里，不会一遍遍重发，再滚一下才重试": async t => {
     let n = 0, fail = false;
     const page = await openNarrow(t, "#/new", { setup: ctx => ctx.route("**/api/modcart/search?**", async route => {
