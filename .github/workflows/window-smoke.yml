@@ -1,0 +1,34 @@
+# 临时：v3.5.2 发版前在 GitHub 的 Windows 机器上开一次真的 WebView2 窗口，用系统级按键和鼠标走一遍。不进 main。
+name: Window smoke (temporary)
+on:
+  push:
+    branches: ["ci/window-smoke-v3.5.2"]
+permissions:
+  contents: read
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27"
+          check-latest: true
+      - name: Build
+        run: go build -trimpath -ldflags="-s -w -H windowsgui" -o C:\md\new.exe ./cmd/minedeck
+      - name: v3.5.1 (control)
+        shell: bash
+        run: curl -fsSL --retry 3 -o /c/md/old.exe https://github.com/Trasperioooooon/MineDeck/releases/download/v3.5.1/MineDeck.exe
+      - name: Playwright client
+        working-directory: tools/ui-dev
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Smoke
+        run: node smoke/run.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: C:\md\out
