@@ -68,6 +68,8 @@ type CreateReq struct {
 	HaveJavaPath  string `json:"-"`
 	// neoPaths 自动选 NeoForge 构建时查到的安装器地址（见 mcsrc.DefaultLoaderBuild），下安装器时直接用；nil 是还没查过
 	neoPaths map[string]string
+	// 重装旧代理端时按原 jar 匹配的构建，沿用同一次查询的地址和校验值。
+	proxyArtifact *mcsrc.Artifact
 }
 
 // InstallerStartLog 跑官方安装器前任务日志里的那句。依赖库已由 MineDeck 先下好（见 installer_libs.go），不再说从网络下载。
@@ -434,9 +436,14 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 
 	default:
 		// 通用 jar 型核心（Paper/Purpur/Leaves/Folia/Mohist/Banner/Velocity/Waterfall）
-		art, err := mcsrc.GenericArtifact(ctx, req.Core, req.MC, req.Build)
-		if err != nil {
-			return nil, err
+		var art mcsrc.Artifact
+		if req.proxyArtifact != nil {
+			art = *req.proxyArtifact
+		} else {
+			art, err = mcsrc.GenericArtifact(ctx, req.Core, req.MC, req.Build)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if art.Build != req.Build {
 			// 没指定构建时下的是当时最新的：记下实际是哪个，不记的话以后没法按原样重新安装（见 ReinstallBlock）
