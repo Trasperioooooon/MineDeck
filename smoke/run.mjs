@@ -220,12 +220,12 @@ await step("拖标题栏", async () => {
 });
 
 // 焦点：像用户那样冷启动，全程不连 Playwright（它连着时会模拟焦点）。雪动没动看屏幕，焦点用一次性的原始调试连接读
-async function peek(cdp) {
+async function peek(cdp, expr = '`${document.hasFocus()}${matchMedia("(prefers-reduced-motion: reduce)").matches ? "，减少动态" : ""}`') {
   try {
     const t = (await (await fetch(`http://127.0.0.1:${cdp}/json/list`)).json()).find(x => x.type === "page");
     const ws = new WebSocket(t.webSocketDebuggerUrl);
     return await limit(new Promise((ok, no) => {
-      ws.onerror = no; ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: "document.hasFocus()", returnByValue: true } }));
+      ws.onerror = no; ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: expr, returnByValue: true } }));
       ws.onmessage = m => { ok(JSON.parse(m.data).result.result.value); ws.close(); };
     }), 3000, "读焦点");
   } catch (e) { return "读不到"; }
@@ -246,9 +246,12 @@ await step("冷启动看焦点", async () => {
   await fetch(`http://127.0.0.1:${port}/api/config`, { method: "PUT", headers: { "X-Token": tok, "Content-Type": "application/json" }, body: JSON.stringify({ onboarded: true, tosAccepted: true }) });
   await sleep(500); s0.p.kill(); await sleep(1500);
 
+  console.log("日志：系统动画原来是", await win("animate") ? "开着的" : "关着的，已打开");
   const { p } = run([]), me = { p, main: async () => (await windows()).find(w => w.pid === p.pid && w.title.startsWith("MineDeck")) };
   let w = null; for (let i = 0; i < 100 && !(w = await me.main()); i++) await sleep(200);
-  await sleep(6000);
+  // 等雪真的装上，再过一阵：启动画面和刚装上那几帧的变化不算
+  for (let i = 0; i < 60 && await peek(cdp, 'document.querySelectorAll(".fx-snow canvas").length') !== 2; i++) await sleep(500);
+  await sleep(5000);
   const live = async (ms = 7000) => { const m = await me.main(), r = { l: m.r - 620, t: m.b - 330, w: 600, h: 300 }, h = await win("hash", r), t = Date.now(); while (Date.now() - t < ms) { await sleep(250); if (await win("hash", r) !== h) return true; } return false; };
   const look = async (name, want = true, ms) => { const on = await live(ms), f = (await windows()).find(x => x.fg) || {}; check(name, on === want, `雪${on ? "在动" : "没动"}，hasFocus=${await peek(cdp)}，键盘焦点在 ${await win("focus")}，前台 ${f.title || f.cls}`); };
   const bar = async () => { const m = await me.main(); return { x: Math.round((m.l + m.r) / 2) + 40, y: m.t + (m.max ? 26 : 20) }; };
