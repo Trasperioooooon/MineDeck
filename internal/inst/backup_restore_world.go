@@ -16,6 +16,7 @@ import (
 
 	"minedeck/internal/linkmode"
 	"minedeck/internal/winname"
+	"minedeck/internal/zipguard"
 )
 
 // 还原备份时从压缩包里认出世界（RestoreBackup 用）。
@@ -77,7 +78,7 @@ func readBackupPack(files []*zip.File) (*backupPack, error) {
 			continue
 		}
 		p.ents = append(p.ents, packEntry{f: f, path: name, dir: dir})
-		if dir {
+		if dir || zipguard.MacMetadata(name, dir) {
 			continue
 		}
 		folder := packDir(name)
@@ -254,6 +255,9 @@ func (p *backupPack) packedLevel() (string, bool) {
 func (p *backupPack) onlyTop() string {
 	only := ""
 	for _, e := range p.ents {
+		if zipguard.MacMetadata(e.path, e.dir) {
+			continue
+		}
 		top, _, _ := strings.Cut(e.path, "/")
 		if only != "" && winname.Fold(top) != winname.Fold(only) {
 			return ""

@@ -505,7 +505,7 @@ func newZipLayout(files []*zip.File) zipLayout {
 		name := zipNameOf(f)
 		isDir := isZipDir(f, name)
 		name = strings.TrimSuffix(name, "/")
-		if name == "" || macJunk(name, isDir) {
+		if name == "" || zipguard.MacMetadata(name, isDir) {
 			continue
 		}
 		if clean, err := safeRelPath(name); err != nil || clean != name {
@@ -528,17 +528,6 @@ func newZipLayout(files []*zip.File) zipLayout {
 		}
 	}
 	return l
-}
-
-// macJunk Mac 上打 zip 时夹带的东西：最外层的 __MACOSX/（资源分支），各层的 .DS_Store 和 ._ 开头的 AppleDouble 文件。
-// 数一层里有什么时不算它们，不然最外层多出一个文件夹、中间一层多出一个文件，包装文件夹就剥不进去了（A41）。
-func macJunk(name string, isDir bool) bool {
-	first, _, _ := strings.Cut(name, "/")
-	if strings.EqualFold(first, "__MACOSX") {
-		return true
-	}
-	base := path.Base(name)
-	return !isDir && (base == ".DS_Store" || strings.HasPrefix(base, "._"))
 }
 
 // looksLikeServer 压缩包里 p 这一层看起来是不是一台服务端。

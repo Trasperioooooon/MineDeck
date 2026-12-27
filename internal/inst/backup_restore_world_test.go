@@ -294,6 +294,8 @@ func TestRestoreRefusalsLeaveEverythingUntouched(t *testing.T) {
 		msg   string
 	}{
 		{name: "没有世界", pack: map[string]string{"server.properties": "online-mode=true\n", "ops.json": "[]"}, msg: "没有找到世界"},
+		{name: "只有访达元数据", pack: map[string]string{"__MACOSX/world/level.dat": "不是世界"}, msg: "没有找到世界"},
+		{name: "访达元数据也检查路径", pack: map[string]string{world: "backup", "__MACOSX/../bad": "x"}, msg: "非法路径"},
 		{name: "只有插件模板", pack: map[string]string{"server.properties": "level-name=main\n", "plugins/Arena/map/level.dat": "template"}, msg: "没有找到世界"},
 		{name: "包装中的插件模板", pack: map[string]string{"server/PLUGINS/Arena/map/level.dat": "template"}, msg: "没有找到世界"},
 		{name: "世界里只有空文件夹", pack: map[string]string{"world/": "", "world/region/": "", "ops.json": "[]"}, msg: "没有找到世界"},
@@ -559,6 +561,9 @@ func TestPlanWorldRestore(t *testing.T) {
 		{"外面多套了一层，好几个世界：按里面的 server.properties 认", "survival",
 			map[string]string{"srv/": "", "srv/server.properties": "level-name=world\n", "srv/world/level.dat": x, "srv/creative/level.dat": x},
 			"srv/world", []string{"survival/level.dat"}, 2},
+		{"访达元数据不影响包装目录", "world",
+			map[string]string{"__MACOSX/": "", "__MACOSX/srv/._server.properties": x, ".DS_Store": x, "srv/server.properties": "level-name=main\n", "srv/main/level.dat": x, "srv/old/level.dat": x},
+			"srv/main", []string{"world/level.dat"}, 4},
 		{"同上，大小写不一样", "survival",
 			map[string]string{"SRV/Server.properties": "level-name=world\n", "srv/World/level.dat": x, "Srv/creative/level.dat": x},
 			"srv/World", []string{"survival/level.dat"}, 2},
