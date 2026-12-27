@@ -50,9 +50,6 @@ const (
 
 	_GUI_INMOVESIZE = 0x0002 // GUITHREADINFO.flags：线程的活动窗口正在移动或改大小的循环里
 
-	// 页面的设计尺寸，也是默认和最小的客户区（逻辑像素）。
-	designW = 1280
-	designH = 800
 )
 
 var (

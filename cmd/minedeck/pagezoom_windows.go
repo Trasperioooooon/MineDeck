@@ -51,10 +51,6 @@ const (
 	// 之后是 get_IsVisible、put_IsVisible、get_Bounds、put_Bounds（3..6），接着就是这两个。
 	ctlGetZoomFactor = 7
 	ctlPutZoomFactor = 8
-
-	// minPageZoom 缩放的下限。ICoreWebView2Controller 的文档只说内部有一个支持的范围、超出的会被拉回范围，没写数；
-	// 0.25 是这里自己定的，要工作区小到 320×200 逻辑像素以下才会碰到。
-	minPageZoom = 0.25
 )
 
 // 只在窗口线程上读写（openWebView 和子类化的窗口过程都在这个线程上）。
@@ -66,23 +62,12 @@ var (
 
 // pageZoom 客户区 clientW×clientH（物理像素）在 dpi 下该用的页面缩放。客户区是空的（最小化）时 ok 为 false，不改缩放。dpi 取不到（0）按 96 算。
 func pageZoom(clientW, clientH int32, dpi uint32) (z float64, ok bool) {
-	if clientW <= 0 || clientH <= 0 {
-		return 0, false
-	}
 	if dpi == 0 {
 		dpi = 96
 	}
 	w := float64(clientW) * 96 / float64(dpi) // 逻辑像素
 	h := float64(clientH) * 96 / float64(dpi)
-	if w >= designW && h >= designH {
-		return 1, true
-	}
-	// 按比设计尺寸多半个像素算，再往下取到千分之一。照「CSS 像素 = 逻辑像素 ÷ 缩放」推算，缩小以后视口至少是 1280.5×800.5，
-	// 网页量到的 innerWidth、innerHeight 往下取整也还有 1280×800（真 WebView2 上是往下取整的，见文件开头），不会因为浮点误差
-	// 变成 1279、让网页自己那份缩放再缩一点。碰到下面 minPageZoom 的下限时这一条不成立。
-	z = min(w/(designW+0.5), h/(designH+0.5), 1)
-	z = math.Floor(z*1000) / 1000
-	return max(z, minPageZoom), true
+	return logicalPageZoom(w, h)
 }
 
 // setupPageZoom 取出窗口的 WebView2 控制器备用。出了问题只返回错误：页面照常打开，只是屏幕放不下时不缩。
