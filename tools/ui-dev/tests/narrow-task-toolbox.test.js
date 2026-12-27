@@ -5,6 +5,7 @@
 // （照 welcome.test.js 摆，local: true 开——局域网设备不会进引导页）。
 "use strict";
 const zlib = require("node:zlib");
+const { waitForMotion } = require("./motion");
 const { PHONES, LANDSCAPE, openNarrow, audit, checkPage } = require("./narrow");
 
 // 生成 64×64 有效 RGBA PNG（纯 Node，零外部依赖，同 toolbox.test.js）
@@ -338,8 +339,9 @@ module.exports = {
         local: true,
         state: { onboarded: false, stage5: { tosVersion: 0 } },
       });
-      await page.waitForSelector(".wl-page");
-      await page.waitForSelector(".wl-tx");
+      // 引导页挂上节点两帧后才开始浮入。提前查动画可能一条都没有。
+      await page.waitForSelector(".wl-pg:not(.is-hide) .wl-tx");
+      await waitForMotion(page, ".wl-nav");
       // checkPage 会把整页滚到底：长协议能一行行看到最后一行
       await checkPage(t, page, "引导页（协议与下载源）" + where);
       const atEnd = await page.evaluate(() => {
