@@ -105,6 +105,19 @@ func mcToNeoPrefixes(mc string) []string {
 	return []string{mc + ".", mc + "-"}
 }
 
+// NeoBuildMatches 按 NeoForge 的构建命名规则检查安装配置中的构建与游戏版本是否一致。
+func NeoBuildMatches(mc, build string) bool {
+	if !validNeoVersion(build) {
+		return false
+	}
+	for _, prefix := range mcToNeoPrefixes(mc) {
+		if rest, found := strings.CutPrefix(build, prefix); found && rest != "" && rest[0] >= '0' && rest[0] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
 func neoMavenVersions(ctx context.Context, mc string) ([]string, error) {
 	b, err := dl.FetchBytes(ctx, []string{neoMaven + "/maven-metadata.xml"})
 	if err != nil {
