@@ -560,7 +560,7 @@ func hasServerSignal(pc ParsedClass) bool {
 
 func inspectClientClassRefs(pc ParsedClass) (hasClientRef bool, hasHardClientRef bool) {
 	check := func(s string) {
-		if isHardClientPackage(s) {
+		if IsHardClientPackage(s) {
 			hasClientRef = true
 			hasHardClientRef = true
 			return
@@ -580,7 +580,8 @@ func inspectClientClassRefs(pc ParsedClass) (hasClientRef bool, hasHardClientRef
 	return hasClientRef, hasHardClientRef
 }
 
-func isHardClientPackage(internalName string) bool {
+// IsHardClientPackage 判断 JVM 内部类名是否属于已知的客户端包，供转换和运行时诊断共用。
+func IsHardClientPackage(internalName string) bool {
 	return strings.HasPrefix(internalName, "net/minecraft/client/") ||
 		strings.HasPrefix(internalName, "com/mojang/blaze3d/") ||
 		strings.HasPrefix(internalName, "org/lwjgl/") ||
@@ -590,7 +591,7 @@ func isHardClientPackage(internalName string) bool {
 }
 
 func isClientOnlyPackage(internalName string) bool {
-	if isHardClientPackage(internalName) {
+	if IsHardClientPackage(internalName) {
 		return true
 	}
 	if strings.Contains(internalName, "/client/") {

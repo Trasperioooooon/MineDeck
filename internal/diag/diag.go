@@ -109,6 +109,9 @@ func Analyze(in Input) Report {
 			rep.Findings = append(rep.Findings, *f)
 		}
 	}
+	if in.Core == "fabric" {
+		prioritizeFabricJava(rep.Findings, in.Mods)
+	}
 	if rep.Crashed {
 		hasErr := false
 		for _, f := range rep.Findings {
@@ -127,6 +130,46 @@ func Analyze(in Input) Report {
 			Fixes:   []string{"按提示原因处理后重新启动", "启动成功后此提示将自动消失"}}}, rep.Findings...)
 	}
 	return rep
+}
+
+// Fabric 会把内嵌的可选模组一起列入版本冲突。无法定位独立模组的服务器版本提示
+// 排到 Java 结论之后，保留其他诊断的原有顺序和全部证据。
+func prioritizeFabricJava(fs []Finding, mods []modinfo.Mod) {
+	for i, f := range fs {
+		if f.Rule != "java-version" {
+			continue
+		}
+		// 提出 Java 要求的也只是内嵌的可选模组时，换 Java 未必有用，不提前
+		if len(mods) > 0 && len(f.Mods) > 0 && !directFabricMod(f.Mods, mods) {
+			return
+		}
+		var later []Finding
+		ordered := fs[:0]
+		for _, candidate := range fs[:i] {
+			if candidate.Title == hostMismatchTitle && !directFabricMod(candidate.Mods, mods) {
+				later = append(later, candidate)
+			} else {
+				ordered = append(ordered, candidate)
+			}
+		}
+		ordered = append(ordered, f)
+		copy(fs[len(ordered):], later)
+		return
+	}
+}
+
+func directFabricMod(ids []string, mods []modinfo.Mod) bool {
+	for _, m := range mods {
+		if m.Disabled {
+			continue
+		}
+		for _, id := range ids {
+			if m.ID == id || contains(m.ExtraAlso, id) || contains(m.Also, id) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sayRe /say 的广播「[Server] …」「[Steve] …」和 /me 的「* Steve …」。
@@ -208,10 +251,11 @@ func (c *ruleCtx) evidence(idx []int) []string {
 // modByMixin 按 mixin 配置文件名找模组。
 func (c *ruleCtx) modByMixin(cfg string) (id, file string) {
 	for _, m := range c.in.Mods {
-		for _, x := range m.Mixins {
-			if x == cfg {
-				return m.ID, m.File
-			}
+		if m.Disabled {
+			continue
+		}
+		if contains(m.Mixins, cfg) || c.in.Core == "fabric" && contains(m.ExtraMixins, cfg) {
+			return m.ID, m.File
 		}
 	}
 	return "", ""
@@ -220,7 +264,10 @@ func (c *ruleCtx) modByMixin(cfg string) (id, file string) {
 // modFile 按模组 ID 找 jar。
 func (c *ruleCtx) modFile(id string) string {
 	for _, m := range c.in.Mods {
-		if m.ID == id || contains(m.Also, id) {
+		if m.Disabled {
+			continue
+		}
+		if m.ID == id || contains(m.Also, id) || c.in.Core == "fabric" && contains(m.ExtraAlso, id) {
 			return m.File
 		}
 	}
