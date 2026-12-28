@@ -303,6 +303,56 @@ module.exports = {
     t.ok(!!after.world.lastPlan, "应生成地图导入计划");
   },
 
+  "导入交接包的 Java 选择器按运行时列表滚动，窄屏随整页滚动": async t => {
+    const scannedJavas = Array.from({ length: 12 }, (_, i) => ({ major: 9 + i }));
+    await t.state({ portableJavas: [], stage5: { scannedJavas } });
+    const page = await t.open("#/import/transfer", { reducedMotion: "reduce" });
+    await page.setInputFiles('.imp-srcp input[type="file"]', {
+      name: "handover.mdpack", mimeType: "application/zip", buffer: Buffer.from("PK"),
+    });
+    await page.waitForSelector("#imp-tr-addons");
+    await page.click("#wnav .wbtn-next");
+    const wrap = ".s3-setp .s3-lwrap.k-scroll";
+    const list = wrap + " > .imp-jlist.k-scroll-body";
+    await page.waitForSelector(list + ' [data-java-major="20"]');
+    const thumb = await page.waitForSelector(wrap + ".can-down:not(.can-up) > .k-thumb");
+    t.ok(await thumb.evaluate(el => el.offsetHeight > 0), "Java 运行时列表显示细条");
+    t.eq(await page.$eval(list, el => el.clientHeight), 220, "运行时列表保持原限高");
+    await page.$eval(list, el => { el.scrollTop = el.scrollHeight; });
+    await page.waitForSelector(wrap + ".can-up:not(.can-down) > .k-thumb");
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.waitForSelector("html[data-narrow] " + wrap + ".is-fits:not(.can-up):not(.can-down)");
+    t.ok(await page.$eval(list, el => el.clientHeight > 220 && el.scrollHeight <= el.clientHeight + 2), "窄屏展开全部运行时");
+    t.ok(await thumb.isHidden(), "窄屏的 Java 列表不显示细条");
+  },
+
+  "接管服务器的版本下拉跟随内层列表滚动，短版本列表和短 Java 列表隐藏细条": async t => {
+    await t.state({ platform: "darwin", portableJavas: [], stage5: { scannedJavas: [] } });
+    const page = await t.open("#/import/adopt", { reducedMotion: "reduce" });
+    await page.fill("#imp-adopt-path", "imports/MyServer");
+    await page.click("#imp-adopt-scan-btn");
+    await page.click("#imp-adopt-edit-core");
+    await page.click('.s3-cchip[data-core="paper"]');
+    await page.click(".s3-vcb-btn");
+    const wrap = ".s3-vdm > .s3-lwrap.k-scroll";
+    const list = wrap + " > .s3-vdm-list.k-scroll-body";
+    const thumb = await page.waitForSelector(wrap + ".can-down:not(.can-up) > .k-thumb");
+    t.ok(await thumb.evaluate(el => el.offsetHeight > 0), "版本下拉显示细条");
+    t.eq(await page.$eval(list, el => el.clientHeight), 280, "桌面版本下拉保持原限高");
+    await page.$eval(list, el => { el.scrollTop = el.scrollHeight; });
+    await page.waitForSelector(wrap + ".can-up:not(.can-down) > .k-thumb");
+    await page.click(".s3-vcb-btn");
+    await page.click('.s3-cchip[data-core="banner"]');
+    await page.click(".s3-vcb-btn");
+    await page.waitForSelector(wrap + ".is-fits:not(.can-up):not(.can-down) .s3-vit");
+    t.ok(await page.isHidden(wrap + " > .k-thumb"), "两项版本无需滚动");
+    await page.locator(".s3-vit").first().click();
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".s3-setp .s3-lwrap.k-scroll.is-fits > .imp-jlist.k-scroll-body > .imp-jrow");
+    t.ok(await page.isHidden(".imp-jlist + .k-thumb"), "没有本机运行时的 Mac 列表无需滚动");
+  },
+
   "导入交接包：2 步流程、B3-13 扩展与简介摘要、条件 EULA 显示与隐藏": async t => {
     // 1. 默认 TRANSFER_SUMMARY（eula: false）：应展示扩展清单、简介，且第 2 步显示 EULA 条
     const page = await t.open("#/import/transfer");
