@@ -118,7 +118,7 @@ func sanitizeUntrustedAdoptScan(sc *AdoptScan) {
 				names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
 			}
 			sc.Notes = append(sc.Notes, fmt.Sprintf("出于远程接管安全限制，目录中 %d 个高危或不受支持的 JVM 参数不会自动带入：%s",
-				len(names), shortNames(names, 12)))
+				len(names), tasks.ShortNames(names, 12)))
 		}
 	}
 	if sc.prev != nil && (len(sc.prev.Policies.Schedules) > 0 || sc.prev.Policies.CrashRestart) {
@@ -163,7 +163,7 @@ func applyAdoptedPrevAndArgs(t *tasks.Task, inst *Instance, sc *AdoptScan, req A
 				for _, d := range sj.dropped {
 					names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
 				}
-				t.Logf("远程接管已过滤旧 instance.json 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), shortNames(names, 12))
+				t.Logf("远程接管已过滤旧 instance.json 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), tasks.ShortNames(names, 12))
 			}
 			if n := len(p.Policies.Schedules); n > 0 || p.Policies.CrashRestart {
 				t.Logf("远程接管未带入原有的定时任务（%d 条）与崩溃自动重启设置，需要时请在设置中重新添加", n)
@@ -179,7 +179,7 @@ func applyAdoptedPrevAndArgs(t *tasks.Task, inst *Instance, sc *AdoptScan, req A
 				for _, d := range sj.dropped {
 					names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
 				}
-				t.Logf("远程接管已过滤 user_jvm_args.txt 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), shortNames(names, 12))
+				t.Logf("远程接管已过滤 user_jvm_args.txt 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), tasks.ShortNames(names, 12))
 			}
 			extra = sj.carried
 		}

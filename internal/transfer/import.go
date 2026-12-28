@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/forgeinstaller"
 	"minedeck/internal/inst"
 	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
@@ -523,7 +524,7 @@ func downloadCore(ctx context.Context, t *tasks.Task, mf *Manifest, dir, javaPat
 			}
 		} else {
 			t.Logf("预放置原版服务端（加速安装器）")
-			preDest := inst.ForgeVanillaRelPath(filepath.Join(dir, art.FileName), mc)
+			preDest := forgeinstaller.VanillaRelPath(filepath.Join(dir, art.FileName), mc)
 			if err := inst.FetchArtifact(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+mc, dir, preDest); err != nil {
 				return "", "", err
 			}

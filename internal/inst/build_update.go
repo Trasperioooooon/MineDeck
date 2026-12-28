@@ -183,7 +183,7 @@ var switchBuildInstall = func(ctx context.Context, t *tasks.Task, i *Instance, b
 			}
 		}
 		t.Logf("运行官方安装器（%s）...", installerName)
-		if err := runInstaller(ctx, t, javaPath, dir, installerName); err != nil {
+		if err := RunInstaller(ctx, t, javaPath, dir, installerName); err != nil {
 			return "", err
 		}
 		_ = os.Remove(filepath.Join(dir, installerName))

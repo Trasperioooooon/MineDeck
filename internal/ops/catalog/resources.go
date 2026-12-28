@@ -177,7 +177,7 @@ func (c *cat) resourceOps() {
 }
 
 // consoleSwitchLog 给不在后台任务里的下载（资源页装模组、插件）用作 dl.Request.OnSwitch（B5-40）：没有任务页，
-// 下载中换了线路往这台服务器的控制台写一行（同 AI 伙伴装伙伴模组）。在任务里的用 inst.SwitchLogger。
+// 下载中换了线路往这台服务器的控制台写一行（同 AI 伙伴装伙伴模组）。在任务里的用 dl.SwitchLogger。
 func consoleSwitchLog(i *inst.Instance, file string) func(from, to string, bytesPerSec int64) {
 	return func(from, to string, bytesPerSec int64) {
 		if i.Console != nil {

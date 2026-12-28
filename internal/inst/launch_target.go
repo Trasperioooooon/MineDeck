@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"minedeck/internal/forgeinstaller"
 	"minedeck/internal/mcsrc"
 )
 
@@ -78,7 +79,7 @@ func locateLaunchTargetForOS(dir string, core mcsrc.Core, ctx context.Context, m
 	if len(ms) > 0 {
 		return pickLaunchTarget("jar:", ms, mc, build)
 	}
-	if savedLog := preserveInstallerLog(dir, ""); savedLog != "" {
+	if savedLog := forgeinstaller.PreserveLog(dir, ""); savedLog != "" {
 		return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，安装日志已保存到 %s", savedLog)
 	}
 	return "", fmt.Errorf("安装器未生成可识别的服务端启动文件，请展开任务日志查看安装器输出")

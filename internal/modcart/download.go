@@ -23,7 +23,7 @@ var badName = regexp.MustCompile(`[\\/:*?"<>|\x00-\x1f]`)
 
 // Download 把文件装进 destDir（mods 或 plugins）：同名文件已经在了就跳过（skipped）；
 // 否则先下载到一个不以 .jar 结尾的临时文件（下载途中服务器重启也不会加载它），核对 SHA-1，再改成正式文件名。
-// 用真的 Modrinth 时下载地址只认它的 CDN。onSwitch 是下载中换了线路时的回调（dl.Request.OnSwitch，任务里用 inst.SwitchLogger），可以为 nil。
+// 用真的 Modrinth 时下载地址只认它的 CDN。onSwitch 是下载中换了线路时的回调（dl.Request.OnSwitch，任务里用 dl.SwitchLogger），可以为 nil。
 func (s *Service) Download(ctx context.Context, f File, destDir string, prog func(done, total int64), onSwitch func(from, to string, bytesPerSec int64)) (path string, skipped bool, err error) {
 	fn := f.FileName
 	if fn == "" || fn != filepath.Base(fn) || badName.MatchString(fn) || strings.HasPrefix(fn, ".") ||

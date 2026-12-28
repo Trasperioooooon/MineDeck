@@ -1,4 +1,4 @@
-package inst
+package forgeinstaller
 
 // installer_libs.go B5-32：Forge / NeoForge 的依赖库由 MineDeck 自己先下好，安装器只做本地处理。
 //
@@ -207,7 +207,7 @@ func prefetchInstallerLibraries(ctx context.Context, t *tasks.Task, dir, install
 						t.Logf("从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试", host, name, err)
 						t.NetRetry(host, "下载失败")
 					},
-					OnSwitch: SwitchLogger(t, name),
+					OnSwitch: dl.SwitchLogger(t, name),
 				}, func(done, _ int64) {
 					inflight[i].Store(done)
 					report()
@@ -262,18 +262,9 @@ feed:
 	}
 	if len(failed) > 0 {
 		sort.Strings(failed)
-		t.Logf("⚠ %d 个依赖库未能预先下载，将由安装器自行下载：%s", len(failed), shortNames(failed, 5))
+		t.Logf("⚠ %d 个依赖库未能预先下载，将由安装器自行下载：%s", len(failed), tasks.ShortNames(failed, 5))
 		return nil
 	}
 	t.Logf("依赖库已就绪")
 	return nil
-}
-
-// SwitchLogger 给 dl.Request.OnSwitch 用：下载中换了线路（B5-40），任务日志记一行，任务页那条「慢」写「已切换至 xxx（原线路速度过慢）」。
-// 待装清单、已装模组的在线更新也用它（ops/catalog）。
-func SwitchLogger(t *tasks.Task, name string) func(from, to string, bytesPerSec int64) {
-	return func(from, to string, bytesPerSec int64) {
-		t.Logf("%s", dl.SwitchLine(name, from, to, bytesPerSec))
-		t.NetSwitch(from, to)
-	}
 }

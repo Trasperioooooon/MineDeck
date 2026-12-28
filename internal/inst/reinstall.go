@@ -21,6 +21,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/forgeinstaller"
 	"minedeck/internal/java"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
@@ -449,7 +450,7 @@ func seedInstallerLibraries(ctx context.Context, t *tasks.Task, s Settings, inst
 	if err != nil || installer == "" {
 		return err
 	}
-	if n := copyListedLibraries(ctx, filepath.Join(instDir, "libraries"), newDir, installer); n > 0 {
+	if n := forgeinstaller.CopyListedLibraries(ctx, filepath.Join(instDir, "libraries"), newDir, installer, copyFileContext); n > 0 {
 		t.Logf("已从服务器原有的依赖库中复用 %d 个（校验通过）", n)
 	}
 	return nil
