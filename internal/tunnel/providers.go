@@ -394,11 +394,17 @@ func openfrpUnpackFailed(err error, cache string) error {
 	return &frpcInstallError{err}
 }
 
+func frpcSwitchLog(con *procutil.Console, file string) func(string, string, int64) {
+	return func(from, to string, speed int64) {
+		con.Append("[MineDeck] " + dl.SwitchLine(file, from, to, speed))
+	}
+}
+
 // openfrpDownloadArchive 下载 OpenFrp 的 frpc 压缩包（zip 或 tar.gz）：先用只报 TLS 1.3 的 openfrpHTTPClient；
 // 没下成、值得退回的（见 tlsFallbackWorth），换 openfrpCompatHTTPClient 把整次下载再来一遍，只退这一次。两次用的是同一个 dl.Request，大小检查一样，
 // 下回来以后的解压、结构检查也一样。
 func openfrpDownloadArchive(ctx context.Context, con *procutil.Console, urls []string, cache string) error {
-	req := dl.Request{URLs: urls, Dest: cache, MinSize: 1 << 20, Client: openfrpHTTPClient}
+	req := dl.Request{URLs: urls, Dest: cache, MinSize: 1 << 20, Client: openfrpHTTPClient, OnSwitch: frpcSwitchLog(con, "frpc")}
 	watched, handshakeErr := watchTLSHandshake(ctx)
 	err := dl.Fetch(watched, req, nil)
 	hsErr := handshakeErr()
@@ -770,7 +776,10 @@ func (customProvider) EnsureFrpc(con *procutil.Console) (string, error) {
 	// 加速站可能跳到 http 的地址，限了反而下不下来
 	pkg := filepath.Join(frpcCacheDir(), file)
 	urls := customFrpSources(file)
-	if err := dl.Fetch(ctx, dl.Request{URLs: urls, Dest: pkg, SHA256: sum, MinSize: 1 << 20}, nil); err != nil {
+	if err := dl.Fetch(ctx, dl.Request{
+		URLs: urls, Dest: pkg, SHA256: sum, MinSize: 1 << 20,
+		OnSwitch: frpcSwitchLog(con, file),
+	}, nil); err != nil {
 		_ = os.MkdirAll(dir, 0o755)
 		return "", frpcFetchFailed("下载 frp 官方的 frpc 没成", err, customManual(file, dir))
 	}

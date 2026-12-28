@@ -296,7 +296,7 @@ func TestColdClosureWaitsForRateLimit(t *testing.T) {
 	start := clock.now()
 	var notices []time.Duration
 	var nmu sync.Mutex
-	nctx := WithWaitNotice(ctx, func(d time.Duration) { nmu.Lock(); notices = append(notices, d); nmu.Unlock() })
+	nctx := WithWaitNotice(ctx, func(d time.Duration, _ string) { nmu.Lock(); notices = append(notices, d); nmu.Unlock() })
 	plan, err := s.Closure(nctx, rateItems(200), Local{}, fabric, "1.20.1")
 	if err != nil {
 		t.Fatalf("冷的检查不该报错：%v", err)

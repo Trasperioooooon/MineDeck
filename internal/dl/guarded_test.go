@@ -124,16 +124,48 @@ func TestGuardedClientRedirect(t *testing.T) {
 type hopTransport struct {
 	hops  map[string]string // 地址 → 跳转目标；不在表里的地址回 200
 	hosts []string
+	refs  []string
 }
 
 func (h *hopTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	h.hosts = append(h.hosts, req.URL.Hostname())
+	h.refs = append(h.refs, req.Referer())
 	resp := &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("jar")), Request: req}
 	if to, ok := h.hops[req.URL.String()]; ok {
 		resp.StatusCode = http.StatusFound
 		resp.Header.Set("Location", to)
 	}
 	return resp, nil
+}
+
+func TestRedirectReferer(t *testing.T) {
+	const first = "https://files.example/a?part=1"
+	const next = "https://files.example/b?part=2"
+	const cdn = "https://cdn.example/c"
+	for name, check := range map[string]func(*http.Request, []*http.Request) error{
+		"默认": Client.CheckRedirect, "仅 HTTPS": HTTPSRedirect,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := &hopTransport{hops: map[string]string{first: next, next: cdn, cdn: "https://cdn.example:8443/d"}}
+			client := &http.Client{Transport: rt, CheckRedirect: check}
+			resp, err := client.Get(first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if len(rt.refs) != 4 || rt.refs[1] != first || rt.refs[2] != "" || rt.refs[3] != "" {
+				t.Fatalf("只有同源跳转应保留上一跳：%q", rt.refs)
+			}
+		})
+	}
+}
+
+func TestDownloadRedirectKeepsDefaultChecks(t *testing.T) {
+	check := DownloadRedirect(func(*http.Request, []*http.Request) error { return nil })
+	target := &url.URL{Scheme: "https", Host: "files.example", User: url.User("example")}
+	if err := check(&http.Request{URL: target}, nil); err == nil {
+		t.Fatal("调用方允许跳转也不能使用带账号的地址")
+	}
 }
 
 // TestGuardedClientFollowsCDN 整条链路走一遍：白名单站点跳到名单外的 CDN 要跟过去拿到文件；

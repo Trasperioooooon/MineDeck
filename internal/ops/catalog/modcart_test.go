@@ -31,6 +31,14 @@ import (
 	"minedeck/internal/tunnel"
 )
 
+func TestCartAddTimeout(t *testing.T) {
+	for n, want := range map[int]time.Duration{1: 30 * time.Second, 100: 30 * time.Second, 101: time.Minute, 200: time.Minute} {
+		if got := cartAddTimeout(n); got != want {
+			t.Errorf("加入 %d 项应分配 %v，得到 %v", n, want, got)
+		}
+	}
+}
+
 // brokenDownloads 假 Modrinth 上下载不了的文件名（测试下载失败用）。
 var brokenDownloads sync.Map
 

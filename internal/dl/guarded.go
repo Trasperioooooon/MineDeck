@@ -140,6 +140,7 @@ func guardedRedirect(rt http.RoundTripper) *http.Client {
 // 最多 maxRedirects 次，跳到哪个主机不限。
 // 整合包文件下载（GuardedClient）、校验文件拉取（FetchBytesHTTPS）和 OpenFrp 的 frpc 下载共用。
 func HTTPSRedirect(req *http.Request, via []*http.Request) error {
+	stripCrossOriginReferer(req, via)
 	if len(via) >= maxRedirects {
 		return fmt.Errorf("跳转超过 %d 次，已中断", maxRedirects)
 	}

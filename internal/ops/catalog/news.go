@@ -25,7 +25,7 @@ func NewNews() *news.Service {
 	return news.New(news.Options{Dir: filepath.Join(app.Base, "data", "news"), Version: app.Version, Ready: app.StorageReady})
 }
 
-// newsTimeout 向 Modrinth 问一次最多多久。自动模式先问镜像、不行再问官方，两边各分一半（见 modcart 的 shareOf）。
+// newsTimeout 向 Modrinth 问一次最多多久。自动模式先问镜像、不行再问官方，两边各分一半（见 modcart 的 doJSONSub）。
 const newsTimeout = 60 * time.Second
 
 // 一个项目装不装得上一台服务器。装不上的原因另有直接沿用 modcart.Fit 的 client、loader、version、loader-version、missing、type。

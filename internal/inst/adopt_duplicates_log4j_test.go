@@ -373,7 +373,7 @@ func TestMigrateLog4jDoesNotOverwriteCustomXMLSavedDuringDownload(t *testing.T) 
 			customBody := "<Configuration><!-- 用户在迁移下载那两分钟里自己保存的配置 --></Configuration>"
 			oldFetch := fetchLog4jXML
 			t.Cleanup(func() { fetchLog4jXML = oldFetch })
-			fetchLog4jXML = func(_ context.Context, destDir, name string) error {
+			fetchLog4jXML = func(_ context.Context, destDir, name string, _ log4jSwitch) error {
 				// 模拟下载进行中，用户往实例目录里保存了自己的同名日志配置
 				if err := os.WriteFile(filepath.Join(dir, name), []byte(customBody), 0o644); err != nil {
 					return err

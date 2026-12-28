@@ -213,7 +213,7 @@ func fetchRuntime(ctx context.Context, major int, dest string, logf func(string,
 			logf("%s（当前平台无 Mojang 官方运行时可兜底）", why)
 		}
 	}
-	mojangErr := fromMojangTo(ctx, major, dest, logf, prog)
+	mojangErr := fromMojangTo(ctx, major, dest, logf, prog, onSwitch)
 	if mojangErr == nil {
 		return nil
 	}
@@ -396,7 +396,7 @@ func sanitizeMojangLinkTarget(rel, linkTarget string) error {
 	return validateSymlinkGraph("Mojang 运行时链接", map[string]string{rel: linkTarget})
 }
 
-func fromMojangTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress) error {
+func fromMojangTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc) error {
 	mojangKey, err := javaPlat.mojangKey(major)
 	if err != nil {
 		return err
@@ -595,7 +595,10 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 		go func(j job) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			err := dl.Fetch(ctx, dl.Request{URLs: mcsrc.URLPair(j.url), Dest: j.target, SHA1: j.sha1}, nil)
+			err := dl.Fetch(ctx, dl.Request{
+				URLs: mcsrc.URLPair(j.url), Dest: j.target, SHA1: j.sha1,
+				OnSwitch: noteSwitch(filepath.Base(j.target), logf, onSwitch),
+			}, nil)
 			if err != nil {
 				setErr(err)
 				return

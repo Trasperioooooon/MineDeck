@@ -130,7 +130,7 @@ func (s *Service) doJSONSub(ctx context.Context, method, sub string, body []byte
 	}
 	var last error
 	for idx, u := range urls {
-		tctx, cancel := shareOf(ctx, len(urls)-idx)
+		tctx, cancel := dl.ShareDeadline(ctx, len(urls)-idx)
 		err := s.doJSON(tctx, method, u, body, out)
 		cancel()
 		if err == nil {
@@ -148,16 +148,6 @@ func (s *Service) doJSONSub(ctx context.Context, method, sub string, body []byte
 	return last
 }
 
-// shareOf 从剩下的时间里分出一份给眼下这个地址，n 是连它在内还有几个可问。调用方没给时限的不分。
-// 同一个地址出错会重试一次：镜像一直不回时，两次各等 30 秒，不分的话时限全耗在它身上，轮不到官方。
-func shareOf(ctx context.Context, n int) (context.Context, context.CancelFunc) {
-	at, ok := ctx.Deadline()
-	if !ok || n <= 1 {
-		return ctx, func() {}
-	}
-	return context.WithTimeout(ctx, time.Until(at)/time.Duration(n))
-}
-
 // doJSON 发一个请求、解开回复。按限流头排队（见 ratelimit.go）：撞上带着重置时间的 429 等到重置再试（最多 rateRetries 次）；
 // 网络错误、5xx、没说等多久的 429 等 retryWait 再试一次。
 func (s *Service) doJSON(ctx context.Context, method, u string, body []byte, out any) error {
@@ -171,12 +161,7 @@ func (s *Service) doJSON(ctx context.Context, method, u string, body []byte, out
 		if err := s.acquire(ctx, host); err != nil {
 			return err
 		}
-		sentAt := s.now()
-		code, hdr, b, err := s.roundTrip(ctx, method, u, body)
-		wait := time.Duration(0)
-		if err == nil {
-			wait = s.observe(host, hdr, code, sentAt)
-		}
+		code, wait, b, err := s.roundTrip(ctx, method, u, host, body)
 		switch {
 		case err != nil:
 			if ctx.Err() != nil {
@@ -246,7 +231,7 @@ func validID(id string) bool {
 	})
 }
 
-func (s *Service) roundTrip(ctx context.Context, method, u string, body []byte) (int, http.Header, []byte, error) {
+func (s *Service) roundTrip(ctx context.Context, method, u, host string, body []byte) (int, time.Duration, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var rd io.Reader
@@ -255,26 +240,31 @@ func (s *Service) roundTrip(ctx context.Context, method, u string, body []byte) 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, 0, nil, err
 	}
 	req.Header.Set("User-Agent", dl.UA)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	sentAt := s.now()
 	resp, err := dl.Client.Do(req)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, 0, nil, err
 	}
 	defer resp.Body.Close()
+	wait := s.observe(host, resp.Header, resp.StatusCode, sentAt)
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	return resp.StatusCode, resp.Header, b, err
+	return resp.StatusCode, wait, b, err
 }
 
 func jsonList(ss []string) string {
 	b, _ := json.Marshal(ss)
 	return string(b)
 }
+
+// ProjectsPerRequest 是一次 /projects 查询能核对的项目数，待装清单据此分配总时限。
+const ProjectsPerRequest = 100
 
 // projects 批量查项目（每次最多 100 个）。查不到的不在结果里。查到过的记几分钟（按 ID 和 slug，见 cache.go），只问没记着的。
 func (s *Service) projects(ctx context.Context, ids []string) (projectSet, error) {
@@ -296,7 +286,7 @@ func (s *Service) projects(ctx context.Context, ids []string) (projectSet, error
 		}
 	}
 	for len(need) > 0 {
-		n := min(len(need), 100)
+		n := min(len(need), ProjectsPerRequest)
 		var ps []mrProject
 		if err := s.getJSON(ctx, "/projects", url.Values{"ids": {jsonList(need[:n])}}, &ps); err != nil {
 			return nil, err

@@ -1217,7 +1217,7 @@ func addLog4jFlags(ctx context.Context, t *tasks.Task, i *Instance, noLookups bo
 			return
 		}
 	}
-	if err := fetchLog4jXML(ctx, i.Dir, xml); err != nil {
+	if err := fetchLog4jXML(ctx, i.Dir, xml, SwitchLogger(t, xml)); err != nil {
 		t.Logf("log4j 防护配置没下载成（%v）。服务器照样能开，但 %s 只靠这份配置防 log4shell，现在等于没防，先别让不认识的人进服", err, i.MC)
 		return
 	}
@@ -1246,15 +1246,17 @@ func warnAdoptedCustomLog4j(t *tasks.Task, i *Instance, xml string) {
 // log4jObjects 两份官方配置的下载地址前缀，后面接 SHA-1 和文件名（是变量：测试里换成本机的假服务器）。
 var log4jObjects = "https://launcher.mojang.com/v1/objects/"
 
+type log4jSwitch = func(string, string, int64)
+
 // fetchLog4jXML 把 Mojang 的一份日志配置（log4jXML 或 log4jXML17）放进实例目录。已经在、内容也对得上的不重新下载；
 // 内容对不上的（被别的文件顶掉了）会重新下载。这份文件可能经镜像下载，按官方的 SHA-1 校验。
-var fetchLog4jXML = func(ctx context.Context, dir, name string) error { // 是变量：测试里换成不联网的
+var fetchLog4jXML = func(ctx context.Context, dir, name string, onSwitch log4jSwitch) error { // 是变量：测试里换成不联网的
 	sum, ok := log4jXMLSHA1[name]
 	if !ok {
 		return fmt.Errorf("没有 %s 这份官方日志配置", name)
 	}
 	xmlURL := log4jObjects + sum + "/" + name
-	return dl.Fetch(ctx, dl.Request{URLs: mcsrc.URLPair(xmlURL), Dest: filepath.Join(dir, name), MinSize: 100, SHA1: sum}, nil)
+	return dl.Fetch(ctx, dl.Request{URLs: mcsrc.URLPair(xmlURL), Dest: filepath.Join(dir, name), MinSize: 100, SHA1: sum, OnSwitch: onSwitch}, nil)
 }
 
 // restoreLog4jXML 启动参数里引用着官方日志配置的实例，确认那份文件还是官方的（不是就重新下载）；引用着自带那份的确认是原样（restoreCraftBukkitLog4j）。
@@ -1265,7 +1267,7 @@ func restoreLog4jXML(ctx context.Context, t *tasks.Task, i *Instance) {
 		if !slices.Contains(args, log4jConfigKey+name) {
 			continue
 		}
-		if err := fetchLog4jXML(ctx, i.Dir, name); err != nil {
+		if err := fetchLog4jXML(ctx, i.Dir, name, SwitchLogger(t, name)); err != nil {
 			t.Logf("⚠ 没能确认 log4j 防护配置是官方的那一份（%v）。联网以后可以删掉服务器文件夹里的 %s 再重新导入", err, name)
 		}
 	}
