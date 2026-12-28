@@ -184,8 +184,7 @@ class HostPage extends StatelessWidget {
           Rows([
             if (m.canRefresh) item('refresh', 'refresh', w.actionRefresh),
             if (!m.connecting) item('edit', 'pencil', w.hostEdit),
-            if (m.ready || m.canRefresh || m.profile.session != null)
-              item('disconnect', 'plug', w.hostDisconnect),
+            if (m.canDisconnect) item('disconnect', 'plug', w.hostDisconnect),
             item('forget', 'trash', w.hostRemove, note: w.hostRemoveNote, danger: true),
           ]),
         ],

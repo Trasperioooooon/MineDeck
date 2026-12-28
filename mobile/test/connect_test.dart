@@ -225,6 +225,50 @@ void main() {
     expect(camera.starts, 2);
   });
 
+  scenario('编辑 SSH 时换认证方式仍核对原来的主机密钥，密钥变了就新旧对照', () async {
+    const saved = Profile(
+      id: 'ssh',
+      name: 'sample',
+      mode: Access.ssh,
+      address: 'panel.example',
+      user: 'demo',
+      pin: 'ssh-ed25519 SHA256:aaaaBBBB',
+    );
+    final m = Machine(saved);
+    await fleet.connect(m, {'password': 'first'});
+    await t.pumpAndSettle();
+    unawaited(editHost(root(), m));
+    await t.pumpAndSettle();
+    await tap(w.actionContinue);
+    await tap(w.sshKeyFile);
+    await tap(w.sshPassword);
+    await tap(w.sshKeyFile);
+    await tap(w.sshPassword);
+    bridge.openError = const DeckError('pinChanged', fingerprint: 'ssh-ed25519 SHA256:ccccDDDD');
+    await enter(0, 'second');
+    await tap(w.connect);
+    expect(opens().last['pin'], saved.pin);
+    expect(find.text(w.verifyChanged), findsOneWidget);
+    expect(find.text('BBBB'), findsOneWidget);
+    expect(find.text('DDDD'), findsOneWidget);
+    bridge.openError = null;
+    await tap(w.verifyTrust);
+    // 核对之后要重新填写，不把先前填的直接发出去。
+    expect(find.text('second'), findsNothing);
+    expect(m.profile.pin, saved.pin);
+  });
+
+  scenario('读屏把输入框的名称只读一遍，报错单独播报', () async {
+    final semantics = t.ensureSemantics();
+    await tap(w.hostCloud);
+    await tap(w.methodHttps);
+    await enter(0, 'bad address!');
+    await tap(w.actionContinue);
+    expect(find.bySemanticsLabel(w.hostAddress), findsOneWidget);
+    expect(find.bySemanticsLabel(w.errorBadAddress), findsOneWidget);
+    semantics.dispose();
+  });
+
   scenario('相机不可用仍可手动输入', () async {
     camera.denied = true;
     await tap(w.hostLan);
@@ -254,14 +298,14 @@ void main() {
   });
 
   scenario('SSH 密码默认不保存，SHA256 前缀独立显示且摘要区分大小写', () async {
-    const fingerprint = 'SHA256:abCdE+fG/123';
+    const fingerprint = 'ssh-ed25519 SHA256:abCdE+fG/123'; // 与 internal/cloudssh 返回的格式一致
     bridge.askForPin = true;
     bridge.fingerprint = fingerprint;
     await cloud(ssh: true);
     expect(t.widget<SwitchLine>(find.byType(SwitchLine)).on, isFalse);
     await enter(0, 'sample');
     await tap(w.connect);
-    expect(find.text('SHA256:'), findsOneWidget);
+    expect(find.text('ssh-ed25519 SHA256:'), findsOneWidget);
     expect(find.text('abCd'), findsOneWidget);
     expect(find.text('E+fG'), findsOneWidget);
     expect(find.bySemanticsLabel(fingerprint), findsOneWidget);

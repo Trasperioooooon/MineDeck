@@ -78,9 +78,6 @@ class _AuthState extends State<_Auth> {
       _clearSecrets();
       keyAuth = key;
       error = null;
-      if (widget.from == null && widget.existing != null) {
-        pin = keyAuth == target.keyAuth ? target.pin : '';
-      }
     });
   }
 
@@ -252,10 +249,7 @@ class _AuthState extends State<_Auth> {
           const SizedBox(height: 8),
           SwitchLine(w.connectRemember, keep, locked ? null : (value) => setState(() => keep = value)),
           if (target.ssh) Footnote(w.sshLinuxOnly),
-          if (issue != null) ...[
-            const SizedBox(height: 12),
-            Notice(issue.code == 'storage' ? w.errorStorage : issueText(w, issue), danger: true),
-          ],
+          if (issue != null) ...[const SizedBox(height: 12), Notice(issueText(w, issue), danger: true)],
         ],
       ),
     );

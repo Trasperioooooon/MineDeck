@@ -57,11 +57,12 @@ class _Fingerprint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.skin;
-    // SSH 主机密钥的摘要是区分大小写的 Base64。仅对证书的十六进制做显示规范化。
-    final ssh = value.startsWith(_prefix);
-    final text = ssh
-        ? value.substring(_prefix.length)
-        : value.replaceAll(RegExp(r'[:\s-]'), '').toUpperCase();
+    // SSH 的形如「ssh-ed25519 SHA256:…」，摘要是区分大小写的 Base64，原样显示。
+    // 只对证书的十六进制统一大写、去掉分隔符。
+    final at = value.indexOf(_prefix);
+    final ssh = at >= 0;
+    final split = at + _prefix.length;
+    final text = ssh ? value.substring(split) : value.replaceAll(RegExp(r'[:\s-]'), '').toUpperCase();
     final color = warning ? s.warningText : s.text;
     final style = face(15, color: color, mono: true, weight: bold, height: 1);
     return Semantics(
@@ -74,7 +75,7 @@ class _Fingerprint extends StatelessWidget {
           if (ssh)
             Padding(
               padding: const EdgeInsets.only(left: 4, bottom: 8),
-              child: Text(_prefix, style: style),
+              child: Text(value.substring(0, split), style: style.copyWith(height: 1.3)),
             ),
           for (var row = 0; row < text.length; row += 16)
             Padding(

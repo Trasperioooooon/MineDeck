@@ -67,6 +67,10 @@ class Machine {
   bool get connecting => _linking || _linked && !_listed;
   bool get _linked => phase == Phase.ready;
   bool get _linking => phase == Phase.connecting;
+
+  /// 还有连接或保存的登录可以断开。
+  bool get canDisconnect =>
+      canRefresh || profile.session != null || profile.ssh && _saved && phase != Phase.disconnected;
   bool get _saved => profile.keep && (profile.ssh ? profile.pin.isNotEmpty : profile.session != null);
   void _settle() {
     _misses = _wait = 0;
@@ -92,7 +96,7 @@ class Fleet extends ChangeNotifier {
   final Vault vault;
   final LocalHost? local;
   final Machine _phone =
-      Machine(const Profile(id: 'device', name: '这台手机', mode: Access.lan, address: ''), local: true)
+      Machine(const Profile(id: 'device', name: '', mode: Access.lan, address: ''), local: true)
         ..phase = Phase.ready
         .._listed = true;
   Machine? get phone => local?.created == true ? _phone : null;
@@ -338,6 +342,7 @@ class Fleet extends ChangeNotifier {
       final data = jsonDecode(raw) as Json;
       // 列表与机密分开写入。即使两次写入之间被系统结束，也不能把凭据发给另一台主机。
       if (data['authority'] != p.authority || data['pin'] != p.pin || data['keyAuth'] != p.keyAuth) {
+        _deleting.add(p.id);
         throw const DeckError('expired');
       }
       return _sshLogin(p, data);
@@ -459,9 +464,11 @@ class Fleet extends ChangeNotifier {
     } finally {
       if (_opening[m] == attempt) _opening.remove(m);
     }
-    // 认证已完成。表单立即退出，列表加载不再占用可取消的连接按钮。
-    final ready = _activate(m, replacing);
-    if (waitForRefresh) await ready;
+    // 认证已完成。记录写好以后再关闭表单，紧接着划掉应用也不会丢。
+    // 列表另外加载，不占用可取消的连接按钮。
+    if (!await _activate(m, replacing)) return;
+    final listing = refresh(replacing ?? m, forceAddresses: true);
+    if (waitForRefresh) await listing;
   }
 
   Future<Profile> _authenticate(int id, Profile p, String pin, Json login) async {
@@ -487,8 +494,11 @@ class Fleet extends ChangeNotifier {
     m.error = error;
     // SSH 只有网络错误才退避重试，重复发送已经被拒绝的凭据可能导致来源 IP 被封禁。
     // 直连恢复时只有会话或指纹失效才需要登录。同一地址换了网络可能是别的设备，会话还有效。
+    // 安全存储暂时读不出来时还没有连接过对方，凭据仍然有效。
     final lost =
-        !restoring || m.profile.ssh || const {'expired', 'pinChanged', 'badPassword'}.contains(error.code);
+        !restoring ||
+        error.code != 'storage' &&
+            (m.profile.ssh || const {'expired', 'pinChanged', 'badPassword'}.contains(error.code));
     m.phase = error.unsettled || !lost ? Phase.offline : Phase.signIn;
     if (error.retryAfter != null) _limit(m, error.retryAfter!);
     if (error.code == 'storage') {
@@ -501,7 +511,8 @@ class Fleet extends ChangeNotifier {
     _changed();
   }
 
-  Future<void> _activate(Machine draft, Machine? replacing) async {
+  /// 换上新的连接并写入记录。期间被断开或移除时返回 false。
+  Future<bool> _activate(Machine draft, Machine? replacing) async {
     final m = replacing ?? draft;
     if (replacing != null) {
       // 保持原对象的身份，已打开的页面继续观察同一台开服机。
@@ -526,7 +537,7 @@ class Fleet extends ChangeNotifier {
     m._settle();
     final version = m.generation;
     await persist();
-    if (m.generation == version) await refresh(m, forceAddresses: true);
+    return m.generation == version;
   }
 
   Future<void> _close(int id) async {

@@ -203,6 +203,45 @@ void main() {
     expect(vault.secretWrites, 1);
   });
 
+  test('安全存储暂时读不出来时按断线处理，解锁后点重新连接或重启应用都能恢复', () async {
+    final m = Machine(savedSsh);
+    await fleet.connect(m, login);
+    vault.secretsLocked = true;
+    await fleet.disconnect(m, error: const DeckError('expired'));
+    await fleet.resumeSession(m);
+    expect(m.phase, Phase.offline);
+    fleet.theme = 'dark';
+    await fleet.persist();
+    expect(vault.value, isNot(contains('loginRequired')));
+    vault.secretsLocked = false;
+    final next = Fleet(FixtureBridge(), vault);
+    await next.initialize();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(next.hosts.single.ready, isTrue);
+    next.dispose();
+    expect(await fleet.reconnect(m), isTrue);
+    expect(m.ready, isTrue);
+  });
+
+  test('登录页关闭之前，新开服机已经写入存储', () async {
+    await fleet.connect(Machine(savedSsh), login, waitForRefresh: false);
+    expect(jsonDecode(vault.value!)['hosts'], hasLength(1));
+  });
+
+  test('保存的凭据与记录对不上时不使用，并一起删除', () async {
+    final m = Machine(savedSsh);
+    await fleet.connect(m, login);
+    // 两次写入之间应用被结束，凭据已经是新地址的，记录还是旧的。
+    vault.secrets[savedSsh.id] = vault.secrets[savedSsh.id]!.replaceFirst(savedSsh.address, 'other.example');
+    final next = Fleet(bridge, vault);
+    await next.initialize();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(next.hosts.single.phase, Phase.signIn);
+    expect(bridge.calls.where((c) => c['op'] == 'open'), hasLength(1));
+    expect(vault.secrets, isEmpty);
+    next.dispose();
+  });
+
   test('SSH 机密写入失败不替换原连接，删除失败后可重试', () async {
     final m = Machine(savedSsh);
     await fleet.connect(m, login);

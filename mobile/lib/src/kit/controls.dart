@@ -401,9 +401,12 @@ class Field extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 7),
-            child: Text(label, style: face(Scale.small, color: s.muted)),
+          // 输入框自己带着这个名称，读屏不重复读。
+          ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 7),
+              child: Text(label, style: face(Scale.small, color: s.muted)),
+            ),
           ),
           Focus(
             canRequestFocus: false,
@@ -445,6 +448,7 @@ class Field extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 7, 4, 0),
               child: Semantics(
+                container: true,
                 liveRegion: true,
                 child: Text(error!, style: face(Scale.small, color: s.dangerText)),
               ),
@@ -487,6 +491,7 @@ class PlainInput extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.skin;
     return Semantics(
+      container: true,
       label: label,
       child: TextField(
         controller: controller,

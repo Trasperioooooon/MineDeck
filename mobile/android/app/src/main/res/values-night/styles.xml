@@ -14,5 +14,7 @@
          This Theme is only used starting with V2 of Flutter's Android embedding. -->
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@color/launch_background</item>
+        <!-- 接上键盘后，系统会给整个 Flutter 视图画一圈焦点框。应用里的焦点由界面自己标出 -->
+        <item name="android:defaultFocusHighlightEnabled">false</item>
     </style>
 </resources>

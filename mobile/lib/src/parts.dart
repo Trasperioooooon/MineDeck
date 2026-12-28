@@ -44,6 +44,7 @@ String issueText(Words w, Object error) => switch (error is DeckError ? error.co
   'tooLarge' => w.errorTooLarge,
   'startFailed' => w.lastStartFailed,
   'logoutFailed' => w.errorLogoutFailed,
+  'storage' => w.errorStorage,
   'host.terms' => w.localEulaNeeded,
   'host.wifi' => w.hostErrorWifi,
   'host.java' => w.hostErrorJava,

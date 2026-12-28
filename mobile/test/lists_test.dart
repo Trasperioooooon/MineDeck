@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minedeck_mobile/l10n/words.dart';
 import 'package:minedeck_mobile/src/app.dart';
+import 'package:minedeck_mobile/src/bridge.dart';
 import 'package:minedeck_mobile/src/fleet.dart';
 import 'package:minedeck_mobile/src/kit/controls.dart';
 import 'package:minedeck_mobile/src/kit/routes.dart';
@@ -15,6 +16,7 @@ import 'package:minedeck_mobile/src/kit/sheet.dart';
 import 'package:minedeck_mobile/src/kit/skin.dart';
 import 'package:minedeck_mobile/src/kit/surfaces.dart';
 import 'package:minedeck_mobile/src/local_host.dart';
+import 'package:minedeck_mobile/src/models.dart';
 import 'package:minedeck_mobile/src/screens/backups.dart';
 import 'package:minedeck_mobile/src/screens/hosts.dart';
 import 'package:minedeck_mobile/src/screens/players.dart';
@@ -131,6 +133,36 @@ void main() {
       await tap(tester, find.text('关闭'));
       await finish(tester);
     });
+  });
+
+  testWidgets('保存过 SSH 凭据的开服机断线后仍可断开连接，凭据随之删除', (tester) async {
+    final bridge = FixtureBridge();
+    final vault = MemoryVault();
+    final fleet = Fleet(bridge, vault);
+    await show(tester, fleet);
+    final m = Machine(
+      const Profile(
+        id: 'ssh',
+        name: '云主机',
+        mode: Access.ssh,
+        address: 'cloud.example',
+        user: 'demo',
+        pin: 'ssh-ed25519 SHA256:sample',
+        keep: true,
+      ),
+    );
+    await fleet.connect(m, {'password': 'sample'});
+    bridge.failures['open'] = 'unreachable';
+    unawaited(fleet.disconnect(m, error: const DeckError('expired')));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('开服机').last);
+    await tap(tester, inPage(HostsPage, find.text('云主机')));
+    expect(vault.secrets, hasLength(1));
+    await tap(tester, moreKey());
+    await tap(tester, find.text('断开连接'));
+    expect(vault.secrets, isEmpty);
+    expect(m.phase, Phase.disconnected);
+    await finish(tester);
   });
 
   testWidgets('断线后，开服机详情仍列出服务器，状态写未知', (tester) async {
