@@ -28,7 +28,9 @@ class LocalHost extends ChangeNotifier {
   String get name => _data['name'] ?? '口袋小镇';
   String get version => _data['version'] ?? '';
   int get heap => _data['heap'] ?? 2;
-  int get maxHeap => _data['maxHeap'] ?? 3;
+
+  /// 可选的内存上限（GB），由原生层按设备内存给出。
+  List<int> get heaps => _data['heaps'] is List ? listOf<int>(_data['heaps']) : const [1, 2, 3];
   int get run => number(_data['run']);
   int get progress => number(_data['progress']).clamp(0, 100);
   String get error => _data['error'] ?? '';

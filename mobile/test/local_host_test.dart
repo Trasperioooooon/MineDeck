@@ -257,26 +257,29 @@ void main() {
     expect(host.lastExport, 'world.zip');
   });
 
-  for (final (limit, choices) in [
-    (1, <String>[]),
-    (2, ['1 GB', '2 GB']),
+  // 档位由原生层按设备内存给出，依次对应 4 GB、6 GB 和 16 GB 的手机。
+  for (final heaps in [
+    [1],
+    [1, 2],
+    [1, 2, 3, 4, 6],
   ]) {
-    testWidgets('内存上限为 $limit GB 的手机按上限开服', (tester) async {
-      phone.state.addAll({'heap': limit, 'maxHeap': limit});
+    testWidgets('内存档位为 $heaps 的手机按档位开服', (tester) async {
+      phone.state.addAll({'heap': heaps.length > 1 ? 2 : 1, 'heaps': heaps});
       await mount(tester);
       await tester.tap(find.text('用这台手机开服'));
       await tester.pumpAndSettle();
-      expect(find.text('3 GB'), findsNothing);
-      for (final label in choices) {
-        expect(find.text(label), findsOneWidget);
+      for (final gb in [1, 2, 3, 4, 6, 8]) {
+        expect(find.text('$gb GB'), heaps.contains(gb) ? findsOneWidget : findsNothing);
       }
+      if (heaps.length > 1) await tester.tap(find.text('${heaps.last} GB'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.byType(CupertinoSwitch));
       await tester.tap(find.byType(CupertinoSwitch));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('一键开服'));
       await tester.tap(find.text('一键开服'));
       await tester.pumpAndSettle();
-      expect((phone.calls.firstWhere((c) => c.method == 'start').arguments as Map)['heap'], limit);
+      expect((phone.calls.firstWhere((c) => c.method == 'start').arguments as Map)['heap'], heaps.last);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 2));
     });

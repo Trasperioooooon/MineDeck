@@ -159,7 +159,7 @@ class _LocalActions extends StatelessWidget {
   final VoidCallback openWorld;
   Future<void> _memory(BuildContext context) async {
     final selected = await choices(context, context.t('内存上限'), {
-      for (var gb = 1; gb <= host.maxHeap; gb++) gb: '$gb GB',
+      for (final gb in host.heaps) gb: '$gb GB',
     }, selected: host.heap);
     if (selected == null || selected == host.heap || !context.mounted) return;
     try {
@@ -177,7 +177,7 @@ class _LocalActions extends StatelessWidget {
         context.t('内存上限'),
         glyph: CupertinoIcons.settings,
         note: '${host.heap} GB',
-        onTap: host.busy || host.maxHeap == 1 ? null : () => _memory(context),
+        onTap: host.busy || host.heaps.length == 1 ? null : () => _memory(context),
       ),
     Option(context.t('导出存档'), glyph: CupertinoIcons.archivebox, note: 'ZIP', onTap: openWorld),
   ]);

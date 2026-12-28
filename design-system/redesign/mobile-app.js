@@ -383,9 +383,10 @@ KIT_READY.then(() => {
           <div class="cap">${t("verifyOld")}</div>${row4("9F2C 41D8 A07B E315 5C90 2BF6 88D1 4E3A 71C0 D92F 0A64 B7E8 3F15 C6A9 520D 07BE")}` };
     },
     local(p) {
+      // 档位按手机内存给出，这里以 16 GB 的手机为例。4 GB 的手机只有一档，直接显示
       const mem = p.form.mem ?? 2, ok = p.form.eula;
       return { cls: "step", bar: back(""), act: pill("create", "play", t("localCreate"), "solid big"),
-        body: `<h1>${t("localTitle")}</h1><p>${t("localDownload")}</p><div class="cap">${t("localMemory")}</div><div class="mem" style="margin:0">${[1, 2, 3].map(n => `<button type="button" data-act="mem:${n}" aria-pressed="${n === mem}">${n} GB</button>`).join("")}</div>
+        body: `<h1>${t("localTitle")}</h1><p>${t("localDownload")}</p><div class="cap">${t("localMemory")}</div><div class="mem" style="margin:0">${[1, 2, 3, 4, 6].map(n => `<button type="button" data-act="mem:${n}" aria-pressed="${n === mem}">${n} GB</button>`).join("")}</div>
           <div style="height:14px"></div>${list(row("", "package", t("localVersion"), "", { val: "1.21.11 · Java 21" }), row("", "wifi", t("localScope"), "", { val: t("localScopeNote") }), row("go:power", "bolt", t("power"), "", { val: this.S.power ? t("powerDone") : "" }))}
           <div class="list" style="${p.nag ? "box-shadow:var(--ring-held)" : ""}"><button type="button" class="row" role="switch" aria-checked="${!!ok}" data-act="eula"><span class="ic mute">${I("doc")}</span><span class="grow"><b>${t("localEula")}</b></span><i class="sw"></i></button></div>${p.nag ? `<p class="note" style="color:var(--danger-text)">${t("localEulaNeeded")}</p>` : ""}` };
     },

@@ -72,10 +72,12 @@ internal class EmbeddedJava(private val context: Context) {
     }
 
     private fun start(heap:Int, args:List<String>): Process {
-        check(heap in listOf(128,1024,2048,3072))
+        check(heap in 128..8192)
+        // 堆较大时串行回收的停顿明显，改用 G1。小堆沿用占用更低的串行回收。
+        val collector=if (heap>=4096) "-XX:+UseG1GC" else "-XX:+UseSerialGC"
         val cmd=listOf(
             launcher.path, "-Xms64M", "-Xmx${heap}M", "-XX:ActiveProcessorCount=4",
-            "-XX:+UseSerialGC", "-XX:-UsePerfData", "-XX:ErrorFile=${temp.path}/hs_err_pid%p.log",
+            collector, "-XX:-UsePerfData", "-XX:ErrorFile=${temp.path}/hs_err_pid%p.log",
             "-Djava.home=${home.path}", "-Djava.io.tmpdir=${temp.path}",
             "-Duser.home=${base.path}", "-Djava.awt.headless=true",
             "-Dfile.encoding=UTF-8", "-Djava.net.preferIPv4Stack=true",

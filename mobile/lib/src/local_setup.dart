@@ -38,7 +38,7 @@ class _SetupState extends State<_Setup> {
       error = null;
     });
     try {
-      await host.create(name, memory.clamp(1, host.maxHeap), agreed: consent);
+      await host.create(name, memory, agreed: consent);
     } catch (e) {
       if (mounted) await showIssue(context, e);
     } finally {
@@ -133,15 +133,15 @@ class _SetupState extends State<_Setup> {
                         children: [
                           Text(t('内存上限'), style: type(17, color: s.ink)),
                           const SizedBox(height: 5),
-                          // 上限由设备内存决定。只有一档可用时直接显示，不给选择。
-                          if (host.maxHeap == 1)
-                            Text('1 GB', style: type(17, color: s.muted))
+                          // 档位由设备内存决定。只有一档可用时直接显示，不给选择。
+                          if (host.heaps.length == 1)
+                            Text('${host.heaps.single} GB', style: type(17, color: s.muted))
                           else
                             Segments(
-                              [for (var gb = 1; gb <= host.maxHeap; gb++) '$gb GB'],
-                              memory.clamp(1, host.maxHeap) - 1,
+                              [for (final gb in host.heaps) '$gb GB'],
+                              host.heaps.indexOf(memory).clamp(0, host.heaps.length - 1),
                               (index) {
-                                if (!sending) setState(() => memory = index + 1);
+                                if (!sending) setState(() => memory = host.heaps[index]);
                               },
                             ),
                         ],

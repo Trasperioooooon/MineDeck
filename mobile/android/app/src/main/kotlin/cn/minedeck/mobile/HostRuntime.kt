@@ -51,12 +51,15 @@ internal class HostRuntime private constructor(private val context: Context) {
     private var elapsed = 0L
     private var started = 0L
     private var process: Process? = null
-    // 给系统和其他应用留出内存。4 GB 的手机最多分配 1 GB，6 GB 的 2 GB，8 GB 及以上 3 GB。
-    private val heapLimit = ActivityManager.MemoryInfo().let {
-        context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)
-        (it.totalMem * 0.45 / (1 shl 30)).toInt().coerceIn(1, 3)
+    // 可选的内存上限（GB）。堆以外 JVM 自身还要占近 1 GB，再给系统和其他应用留出余地，
+    // 按设备总内存的 45% 封顶，超出后系统容易直接结束进程。
+    // 4 GB 的手机只有 1 GB 一档，8 GB 的到 3 GB，12 GB 的到 4 GB，16 GB 的到 6 GB，24 GB 的到 8 GB。
+    private val heaps = ActivityManager.MemoryInfo().let { info ->
+        context.getSystemService(ActivityManager::class.java).getMemoryInfo(info)
+        val limit = info.totalMem * 0.45 / (1 shl 30)
+        listOf(1, 2, 3, 4, 6, 8).filter { it == 1 || it <= limit }
     }
-    private var heap = prefs.getInt("heap", 2).coerceIn(1, heapLimit)
+    private var heap = prefs.getInt("heap", 2).let { saved -> heaps.lastOrNull { it <= saved } ?: 1 }
     private var error = if (prefs.getBoolean("unclean", false)) "interrupted" else ""
     private var revision = 0L
     private var runId = 0L
@@ -97,7 +100,7 @@ internal class HostRuntime private constructor(private val context: Context) {
             "address" to (connected?.let { "${it.ip}:${VanillaServer.PORT}" } ?: ""),
             "wifi" to (current != null), "vivo" to isVivo,
             "confirmed" to prefs.getBoolean("powerConfirmed", false),
-            "agreed" to created, "heap" to heap, "maxHeap" to heapLimit, "version" to VanillaServer.VERSION,
+            "agreed" to created, "heap" to heap, "heaps" to heaps, "version" to VanillaServer.VERSION,
             "name" to prefs.getString("name", "口袋小镇").orEmpty(),
             "progress" to progress, "error" to error, "revision" to revision, "run" to runId,
             "world" to (level.length() > 0), "elapsed" to elapsed,
@@ -129,7 +132,7 @@ internal class HostRuntime private constructor(private val context: Context) {
 
     @Synchronized fun setMemory(gb: Int) {
         checkIdle()
-        require(gb in 1..heapLimit) { "invalid" }
+        require(gb in heaps) { "invalid" }
         prefs.edit().putInt("heap", gb).apply()
         heap = gb
     }
@@ -149,7 +152,7 @@ internal class HostRuntime private constructor(private val context: Context) {
     @Synchronized fun begin(agreed: Boolean, gb: Int, name: String) {
         checkIdle()
         check(supported(context)) { "unsupported" }
-        require(gb in 1..heapLimit) { "invalid" }
+        require(gb in heaps) { "invalid" }
         check(agreed || created) { "terms" }
         check(game.lan() != null) { "wifi" }
         if (!created) {
