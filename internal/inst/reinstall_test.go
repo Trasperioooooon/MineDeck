@@ -20,6 +20,7 @@ import (
 
 	"minedeck/internal/dl"
 	"minedeck/internal/java"
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -683,7 +684,7 @@ func forgeServer(t *testing.T) (*Manager, *Instance, map[string]string) {
 	files := map[string]string{
 		"world/level.dat": "world", "server.properties": "motd=keep\n", "mods/create.jar": "mod", "config/x.toml": "cfg", "eula.txt": "eula=true\n",
 		rcForgeArgs: "-p libraries/a/a.jar;libraries/b/b.jar\n", "libraries/a/a.jar": "OLD-A（坏的）", "libraries/keep/extra.jar": "EXTRA",
-		runScriptName(): "old", "user_jvm_args.txt": "# old\n",
+		launch.ScriptName(runtime.GOOS): "old", "user_jvm_args.txt": "# old\n",
 	}
 	m, i := reinstallManager(t, Settings{Name: "机械动力", Core: mcsrc.CoreForge, MC: "1.20.1", Build: "47.3.0", XmxMB: 4096, XmsMB: 1024,
 		JavaPath: `C:\Java\bin\java.exe`, LaunchTarget: "args:" + rcForgeArgs, ExtraJVM: []string{"-XX:+UseG1GC"}, Adopted: true}, files)
@@ -737,7 +738,7 @@ func TestReinstallForge(t *testing.T) {
 	if _, ok := got[otherScript]; ok {
 		t.Errorf("安装器自带的 %s 不该换进来", otherScript)
 	}
-	scriptName := runScriptName()
+	scriptName := launch.ScriptName(runtime.GOOS)
 	if !strings.Contains(got[scriptName], "win_args.txt") || !strings.Contains(got[scriptName], "-Xmx4096M") || !strings.Contains(got[scriptName], "UseG1GC") {
 		t.Errorf("%s 应按这台服务器的设置重新生成：%q", scriptName, got[scriptName])
 	}
@@ -762,7 +763,7 @@ func TestReinstallForge(t *testing.T) {
 	// 任务日志的说法同草图（task.js 的 coreOps）
 	logText := strings.Join(snap.Log, "\n")
 	for _, want := range []string{"先在临时文件夹中安装，装好之前不改动服务器文件夹", "已核对启动要用的 3 个文件，都在", "已替换核心文件 3 个",
-		"已按这台服务器的设置重新生成 " + runScriptName() + "、user_jvm_args.txt", "核心已重新安装 ✔ 存档、模组与配置均未改动，下次启动生效"} {
+		"已按这台服务器的设置重新生成 " + launch.ScriptName(runtime.GOOS) + "、user_jvm_args.txt", "核心已重新安装 ✔ 存档、模组与配置均未改动，下次启动生效"} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("任务日志应有「%s」：%q", want, snap.Log)
 		}
@@ -780,7 +781,7 @@ func TestReinstallRepointsStaleLaunchTarget(t *testing.T) {
 	const newArgs = "libraries/net/minecraftforge/forge/1.20.1-47.4.29/win_args.txt"
 	m, i := reinstallManager(t, Settings{Name: "换过构建", Core: mcsrc.CoreForge, MC: "1.20.1", Build: "47.4.29", XmxMB: 4096, XmsMB: 1024,
 		JavaPath: `C:\Java\bin\java.exe`, LaunchTarget: "args:" + oldArgs}, map[string]string{
-		oldArgs: "-p libraries/a/a.jar\n", newArgs: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "OLD-A", "world/level.dat": "world", runScriptName(): "old",
+		oldArgs: "-p libraries/a/a.jar\n", newArgs: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "OLD-A", "world/level.dat": "world", launch.ScriptName(runtime.GOOS): "old",
 	})
 	defer stubReinstallInstall(fakeInstall(map[string]string{newArgs: "-p libraries/a/a.jar\n", "libraries/a/a.jar": "NEW-A"}, "args:"+newArgs, nil, nil))()
 	id, err := m.ReinstallCoreAsync(i.Name)
@@ -794,8 +795,8 @@ func TestReinstallRepointsStaleLaunchTarget(t *testing.T) {
 		t.Errorf("启动方式应跟上记下的构建：%s、%s", s.Build, s.LaunchTarget)
 	}
 	got := treeOf(t, i.Dir)
-	if bat := got[runScriptName()]; !strings.Contains(bat, filepath.FromSlash(newArgs)) || strings.Contains(bat, filepath.FromSlash(oldArgs)) {
-		t.Errorf("%s 应启动 47.4.29：%q", runScriptName(), bat)
+	if bat := got[launch.ScriptName(runtime.GOOS)]; !strings.Contains(bat, filepath.FromSlash(newArgs)) || strings.Contains(bat, filepath.FromSlash(oldArgs)) {
+		t.Errorf("%s 应启动 47.4.29：%q", launch.ScriptName(runtime.GOOS), bat)
 	}
 	if _, ok := got[oldArgs]; !ok {
 		t.Error("旧版本的文件夹不该动")
@@ -952,8 +953,8 @@ func TestReinstallRaisesProxyJava(t *testing.T) {
 				t.Errorf("日志应含 %q：%s", c.log, log)
 			}
 			if c.want == 25 {
-				if got := mustRead(t, filepath.Join(i.Dir, runScriptName())); !strings.Contains(got, "java-25") {
-					t.Errorf("%s 应跟着换：%s", runScriptName(), got)
+				if got := mustRead(t, filepath.Join(i.Dir, launch.ScriptName(runtime.GOOS))); !strings.Contains(got, "java-25") {
+					t.Errorf("%s 应跟着换：%s", launch.ScriptName(runtime.GOOS), got)
 				}
 				if got := mustRead(t, filepath.Join(i.Dir, "instance.json")); !strings.Contains(got, `"javaMajor": 25`) {
 					t.Errorf("应存进 instance.json：%s", got)

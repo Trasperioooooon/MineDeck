@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -163,7 +165,7 @@ func TestAdoptRollsBackCraftBukkitLog4j(t *testing.T) {
 			dir := filepath.Join(user, "spigot")
 			writeJar(t, filepath.Join(dir, "spigot-1.12.2.jar"), map[string]string{"META-INF/MANIFEST.MF": craftMain, "org/apache/logging/log4j/core/LoggerContext.class": "x",
 				log4jCorePom: log4jPom("2.8.1")})
-			scriptName := runScriptName()
+			scriptName := launch.ScriptName(runtime.GOOS)
 			scriptBody := "@echo off\r\njava -jar spigot-1.12.2.jar\r\n"
 			if scriptName == "run.sh" {
 				scriptBody = "#!/usr/bin/env sh\njava -jar spigot-1.12.2.jar\n"

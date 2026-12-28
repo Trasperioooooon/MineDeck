@@ -16,6 +16,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/diskguard"
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/serverprops"
@@ -139,7 +140,7 @@ func TestImportServerArchive(t *testing.T) {
 	if err != nil || !strings.Contains(string(eula), "eula=true") {
 		t.Fatalf("应写上同意的 eula: %v %s", err, eula)
 	}
-	scriptName := runScriptName()
+	scriptName := launch.ScriptName(runtime.GOOS)
 	script, err := os.ReadFile(filepath.Join(dir, scriptName))
 	if err != nil || !strings.Contains(string(script), "paper-1.20.1-100.jar") || strings.TrimSpace(string(script)) == "evil" {
 		t.Fatalf("%s 应是 MineDeck 按这个 jar 生成的，不是包里那份: %v %s", scriptName, err, script)
@@ -392,8 +393,8 @@ func TestImportServerArchiveLog4j(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(dir, log4jXML)); err != nil || string(b) != "<Configuration/>" {
 		t.Fatalf("日志配置应是下载的那份：%v %q", err, b)
 	}
-	if script, err := os.ReadFile(filepath.Join(dir, runScriptName())); err != nil || !strings.Contains(string(script), log4jConfig) {
-		t.Fatalf("%s 里应带上日志配置：%v %s", runScriptName(), err, script)
+	if script, err := os.ReadFile(filepath.Join(dir, launch.ScriptName(runtime.GOOS))); err != nil || !strings.Contains(string(script), log4jConfig) {
+		t.Fatalf("%s 里应带上日志配置：%v %s", launch.ScriptName(runtime.GOOS), err, script)
 	}
 	if log := strings.Join(tk.Snapshot().Log, "\n"); strings.Contains(log, "保存一次设置") {
 		t.Fatalf("不该再有那句不成立的补救办法：%s", log)
@@ -643,7 +644,7 @@ func TestServerImportFailureDropsResultWarnings(t *testing.T) {
 	t.Cleanup(func() { atomicfile.Hook = old })
 	atomicfile.Hook = func(p string) {
 		if filepath.Base(p) == "server.properties" { // 改端口的时候：让收尾写启动脚本失败
-			_ = os.Mkdir(filepath.Join(filepath.Dir(p), runScriptName()), 0o755)
+			_ = os.Mkdir(filepath.Join(filepath.Dir(p), launch.ScriptName(runtime.GOOS)), 0o755)
 		}
 	}
 	id, err := m.importServerAsync(pack, CreateReq{Name: "收尾失败", XmxMB: 2048, Port: 25580, EULA: true})

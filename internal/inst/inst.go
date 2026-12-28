@@ -1054,7 +1054,7 @@ var invalidNameChars = `\/:*?"<>|`
 // 别的命令（v3.1.0 正式版前检查 B-7）。界面按空白拆参数，带不进换行，加了引号也拆不成一个参数；
 // 控制字符拦的是 AI、MCP 和直接调接口传进来的。
 // keep 是现在存着的参数，里面原样有的不查：界面每次保存都把整张参数表发过来，只改内存也一样，
-// 要是连老参数一起查，带双引号的老参数就让什么都存不了。老参数写进 run.bat 时照规矩转义（见 batQuoteArg），
+// 要是连老参数一起查，带双引号的老参数就让什么都存不了。老参数写进 run.bat 时照规矩转义（见 launch.WriteScript），
 // 不会多执行命令。
 func validateJVMArgs(args, keep []string) error {
 	old := make(map[string]bool, len(keep))

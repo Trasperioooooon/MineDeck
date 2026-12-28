@@ -110,6 +110,3 @@ func (i *Instance) WorldDirs() []string { return i.worldDirs() }
 
 // WorldDirsStrict 供交接包等需要完整世界清单的读取者使用；无法确定时明确失败。
 func (i *Instance) WorldDirsStrict() ([]string, error) { return i.worldDirsStrict() }
-
-// LaunchArgsOf 给出 JVM 启动参数（进程托管与 run.bat 共用的那份），供导入做完后做“到启动参数这一层”的校验。
-func LaunchArgsOf(i *Instance) []string { return launchArgs(i) }

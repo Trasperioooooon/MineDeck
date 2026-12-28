@@ -19,6 +19,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/dl"
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
@@ -399,7 +400,7 @@ func TestAdoptLeftoverClearsMarkerAndRestoresOnFailure(t *testing.T) {
 	}
 
 	bad := newCreatingLeftover(t, root, "half-bad")
-	scriptName := runScriptName()
+	scriptName := launch.ScriptName(runtime.GOOS)
 	scriptBody := "@echo off\r\njava -jar server.jar\r\n"
 	if runtime.GOOS == "linux" {
 		scriptBody = "#!/usr/bin/env sh\njava -jar server.jar\n"
@@ -607,8 +608,8 @@ func TestModpackImportCleanupFailureKeepsMarker(t *testing.T) {
 			return
 		}
 		dir = filepath.Dir(p)
-		held, _ = os.Open(filepath.Join(dir, "config", "a.txt")) // 别的程序占着这个文件
-		_ = os.Mkdir(filepath.Join(dir, runScriptName()), 0o755) // 收尾写启动脚本失败
+		held, _ = os.Open(filepath.Join(dir, "config", "a.txt"))                 // 别的程序占着这个文件
+		_ = os.Mkdir(filepath.Join(dir, launch.ScriptName(runtime.GOOS)), 0o755) // 收尾写启动脚本失败
 	}
 	id, err := m.ImportModpackAsync(testPendingPack(t), CreateReq{Name: "删不干净"}, "")
 	if err != nil {
@@ -1118,7 +1119,7 @@ func heldCleanupFailure(t *testing.T, base string) func() string {
 		if jars, _ := filepath.Glob(filepath.Join(dir, "*.jar")); len(jars) > 0 {
 			held, _ = os.Open(jars[0])
 		}
-		_ = os.Mkdir(filepath.Join(dir, runScriptName()), 0o755)
+		_ = os.Mkdir(filepath.Join(dir, launch.ScriptName(runtime.GOOS)), 0o755)
 	}
 	return func() string { mu.Lock(); defer mu.Unlock(); return dir }
 }
@@ -1164,7 +1165,7 @@ func TestServerImportAndCreateCleanupFailureKeepMarker(t *testing.T) {
 	t.Run("普通新建", func(t *testing.T) {
 		stubWaterfallDownloads(t)
 		m, _ := importEnv(t)
-		dirOf := heldCleanupFailure(t, runScriptName())
+		dirOf := heldCleanupFailure(t, launch.ScriptName(runtime.GOOS))
 		id, err := m.CreateAsync(CreateReq{Name: "create-half", Core: mcsrc.CoreWaterfall, MC: "1.20"})
 		if err != nil {
 			t.Fatal(err)
@@ -1271,7 +1272,7 @@ func TestAdoptClearsMarkerBeforeWritingSettings(t *testing.T) {
 	old := atomicfile.Hook
 	t.Cleanup(func() { atomicfile.Hook = old })
 	atomicfile.Hook = func(p string) {
-		if filepath.Base(p) == runScriptName() {
+		if filepath.Base(p) == launch.ScriptName(runtime.GOOS) {
 			mu.Lock()
 			markerAtWrite[filepath.Dir(p)] = pathExists(filepath.Join(filepath.Dir(p), CreatingMarker))
 			mu.Unlock()
