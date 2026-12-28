@@ -619,31 +619,23 @@ func (c *cat) appOps() {
 					return nil, err
 				}
 			}
-			// 防止换血期间新旧进程并发管理同一存档
-			runningName := ""
-			for _, i := range c.Mgr.List() {
-				if i.Status() != "stopped" {
-					runningName = i.Name
-					break
+			err := c.Mgr.ApplyUpdate(p.StopRunning, 40*time.Second, func() error {
+				if err := update.CheckInstallLocation(); err != nil {
+					return ops.Wrap(502, err)
 				}
-			}
-			if runningName != "" {
-				if !p.StopRunning {
-					return nil, fmt.Errorf("服务器「%s」仍在运行，请先停止所有服务器再更新", runningName)
-				}
-				c.Mgr.ShutdownAll(40 * time.Second)
-				for _, i := range c.Mgr.List() {
-					if i.Status() != "stopped" {
-						return nil, fmt.Errorf("服务器「%s」未能及时停止，已取消更新", i.Name)
+				return nil
+			}, func() error {
+				ctx := context.Background() // 独立于请求生命周期
+				if err := update.ApplyReady(ctx, app.GetConfig().UpdateRepo); err != nil {
+					if err.Error() == "已是最新版本" {
+						return err
 					}
+					return ops.Wrap(502, err)
 				}
-			}
-			ctx := context.Background() // 独立于请求生命周期
-			if err := update.ApplyReady(ctx, app.GetConfig().UpdateRepo); err != nil {
-				if err.Error() == "已是最新版本" {
-					return nil, err
-				}
-				return nil, ops.Wrap(502, err)
+				return nil
+			})
+			if err != nil {
+				return nil, err
 			}
 			if c.Shutdown != nil {
 				go func() {

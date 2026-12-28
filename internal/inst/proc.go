@@ -47,7 +47,14 @@ type proc struct {
 	cmd   *exec.Cmd
 	stdin *bufio.Writer
 	inMu  sync.Mutex
+
+	// 下面两个拿着 Instance.procMu 读写
+	stopSent  bool // MineDeck 自己已经发过停服命令，不重复发
+	killTimer bool // 已经起了超时强制结束的计时，不另起一个
 }
+
+// stopKillAfter 发出停服命令以后最多等多久，还不退出就强制结束（是变量：测试里缩短）。
+var stopKillAfter = 30 * time.Second
 
 // startBusyMsg 服务器没停下时又点启动的说法，状态的叫法和界面上的状态标签一致。
 func startBusyMsg(state string) string {
@@ -105,8 +112,8 @@ func (m *Manager) startInstance(i *Instance) error {
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
 	checkReadyLocked := func() error {
-		if m.noStart.Load() {
-			return errExiting
+		if err := m.haltErr(); err != nil {
+			return err
 		}
 		if i.state != "" && i.state != "stopped" {
 			return errors.New(startBusyMsg(i.state))
@@ -493,14 +500,22 @@ func (m *Manager) Stop(name string) error {
 		i.procMu.Unlock()
 		return fmt.Errorf("服务器未在运行")
 	}
+	// 只看这个进程有没有起过计时，不看状态：控制台、游戏里发的停服和换地图停服也会变成「停止中」，但它们都不强制结束。
+	if p.killTimer || i.killing {
+		i.procMu.Unlock()
+		return nil
+	}
+	p.killTimer = true
+	send := !p.stopSent
+	p.stopSent = true
 	i.state = "stopping"
 	i.userStop = true
 	i.procMu.Unlock()
 
-	i.Console.Append("[MineDeck] 正在保存存档并停止服务器…")
-	_ = writeLine(p, stopLine(i.Core))
+	limit := stopKillAfter
+	// 先开始计时再发命令：服务端卡死、不再读输入时，写命令会一直等下去
 	go func() {
-		deadline := time.After(30 * time.Second)
+		deadline := time.After(limit)
 		tick := time.NewTicker(500 * time.Millisecond)
 		defer tick.Stop()
 		for {
@@ -525,6 +540,10 @@ func (m *Manager) Stop(name string) error {
 			}
 		}
 	}()
+	if send {
+		i.Console.Append("[MineDeck] 正在保存存档并停止服务器…")
+		_ = writeLine(p, stopLine(i.Core))
+	}
 	return nil
 }
 
@@ -570,7 +589,7 @@ func (m *Manager) CommandEcho(name, cmd, echo string) error {
 		echo = "> " + cmd
 	}
 	if stopCommand(i.Core, cmd) {
-		i.markUserStop(p) // 发之前就记下：这次退出是用户要停的，不是崩溃（测试报告：控制台 stop 后被崩溃自动重启拉起来）
+		i.markUserStop(p) // 发之前就记下：这次退出是用户要停的，不是崩溃。用户打的命令一律照发，前一条服务端不一定认得（Paper 1.20.1 不认 /stop，原版不认大写的 STOP）
 	}
 	i.Console.Append(echo)
 	return writeLine(p, cmd)
@@ -752,18 +771,77 @@ func decodeConsole(b []byte, enc string) string {
 // errExiting 程序要退出了，不能再启动服务器。
 var errExiting = errors.New("MineDeck 正在退出，请重新打开后再操作")
 
+// errUpdating 正在安装新版本。没装成时程序接着用，所以不说成正在退出。
+var errUpdating = errors.New("MineDeck 正在更新，请稍后再操作")
+
+// haltErr 正在退出或更新时，不能再启动服务器的原因；都不是时返回 nil。
+func (m *Manager) haltErr() error {
+	if m.closing.Load() {
+		return errExiting
+	}
+	if m.updating.Load() {
+		return errUpdating
+	}
+	return nil
+}
+
+func (m *Manager) isClosing() bool { return m.haltErr() != nil }
+
+// ApplyUpdate 在确定停服名单之前阻止新启动。更新失败（包括停服超时）后恢复，
+// 成功时保持到退出；若同时开始真正的退出，绝不撤销退出标记。
+func (m *Manager) ApplyUpdate(stopRunning bool, wait time.Duration, preflight, apply func() error) error {
+	if m.closing.Load() {
+		return errExiting
+	}
+	if !m.updating.CompareAndSwap(false, true) {
+		return errUpdating
+	}
+	success := false
+	defer func() {
+		if !success {
+			m.updating.Store(false)
+		}
+	}()
+	for _, i := range m.List() {
+		if i.Status() == "stopped" {
+			continue
+		}
+		if !stopRunning {
+			return fmt.Errorf("服务器「%s」仍在运行，请先停止所有服务器再更新", i.Name)
+		}
+		// 预检失败时服务器仍在运行。实际安装前更新器还会检查一次。
+		if err := preflight(); err != nil {
+			return err
+		}
+		m.ShutdownAll(wait)
+		for _, running := range m.List() {
+			if running.Status() != "stopped" {
+				return fmt.Errorf("服务器「%s」未能及时停止，已取消更新", running.Name)
+			}
+		}
+		break
+	}
+	if m.closing.Load() {
+		return errExiting
+	}
+	if err := apply(); err != nil {
+		return err
+	}
+	success = true
+	return nil
+}
+
 // ShutdownForExit 退出程序用：先不让任何服务器再启动，再停掉在运行的，最多等 wait。停哪几台在 ShutdownAll 一开始就定下来了，
 // 之后才起来的没人去停，程序一退出就被强行结束。启动请求已经收下、还在检查 Java 的，正在重启的，崩溃以后等着自动重启的，
 // 都会碰上；Windows 关机在停服途中被用户取消时，窗口还开着，也点得到「启动」。
-// 启动那边拿着 procMu 查 noStart，过了关的会一直占着锁到进程登记完，所以随后定名单时一定看得到它，两边不会错开。
+// 启动那边拿着 procMu 检查退出和更新标记，过了关的会一直占着锁到进程登记完，所以随后定名单时一定看得到它，两边不会错开。
 func (m *Manager) ShutdownForExit(wait time.Duration) {
-	m.noStart.Store(true)
+	m.closing.Store(true)
 	m.ShutdownAll(wait)
 }
 
-// ShutdownAll 程序退出前优雅停止所有运行中的服务器。
+// ShutdownAll 优雅停止所有运行中的服务器。是否退出或更新由调用方分别维护。
 func (m *Manager) ShutdownAll(wait time.Duration) {
-	m.closing.Store(true)
 	var running []string
 	for _, i := range m.List() {
 		i.stopLanBroadcast()

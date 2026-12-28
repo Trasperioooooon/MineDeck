@@ -147,6 +147,15 @@ func linuxUpdateDir() string {
 	return app.Base
 }
 
+// CheckInstallLocation 在更新需要停止服务器前预检，替换时仍按当前路径再次检查。
+func CheckInstallLocation() error {
+	if err := ensureSelfUpdateSupported(); err != nil {
+		return err
+	}
+	_, _, err := resolveWritableLinuxBinary()
+	return err
+}
+
 func applyLinuxArchive(archivePath string) error {
 	realExe, dir, err := resolveWritableLinuxBinary()
 	if err != nil {
