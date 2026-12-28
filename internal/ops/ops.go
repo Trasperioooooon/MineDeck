@@ -291,19 +291,17 @@ func (r *Registry) Available(c Caller) []*Op {
 	return out
 }
 
-// 「仅本机」的操作在 Linux 无界面版上去哪儿做（作者 12-16 定）：那里没有桌面窗口，「本机」指在服务器上经 SSH 转发
-// 打开的管理页（地址用 minedeck url 看）。界面上同一个说法在 ui/js/core/env.js 的 localOnly。
-// 装在云服务器框里的界面（嵌入模式）说的是「用 SSH 方式连接这台云服务器时」；后端看不出请求来自框里，这里只有一种说法。
-const localOnlyWhereLinux = "仅支持在经 SSH 转发打开的管理页里"
+// LocalOnlyMsg 从完整提示中选取当前主机的说法。后端无法区分云端嵌入页，
+// 只有前端的 localOnly 需要单独处理这种访问方式。
+func LocalOnlyMsg(desktop, ssh string) string {
+	return localOnlyMsgFor(runtime.GOOS, desktop, ssh)
+}
 
-// LocalOnlyMsg 「仅本机」提示按平台说去哪儿做：Windows 上原样返回；Linux 上把「仅支持在本机」换成经 SSH 转发打开的管理页。
-func LocalOnlyMsg(msg string) string { return localOnlyMsgFor(runtime.GOOS, msg) }
-
-func localOnlyMsgFor(goos, msg string) string {
-	if goos != "linux" {
-		return msg
+func localOnlyMsgFor(goos, desktop, ssh string) string {
+	if goos == "linux" {
+		return ssh
 	}
-	return strings.Replace(msg, "仅支持在本机", localOnlyWhereLinux, 1)
+	return desktop
 }
 
 // allowLocalOnly 判断调用方是否满足 LocalOnly 操作（或确认）的身份门槛。
@@ -319,9 +317,10 @@ func (c Caller) allowLocalOnly(op *Op) bool {
 func allow(c Caller, op *Op) (propose bool, err error) {
 	if op.LocalOnly && !c.allowLocalOnly(op) {
 		if op.LocalMsg != "" {
-			return false, &Error{Code: 403, Err: errors.New(LocalOnlyMsg(op.LocalMsg))}
+			return false, &Error{Code: 403, Err: errors.New(op.LocalMsg)}
 		}
-		return false, &Error{Code: 403, Err: errors.New(LocalOnlyMsg(fmt.Sprintf("「%s」仅支持在本机操作", op.Title)))}
+		msg := LocalOnlyMsg("「%s」仅支持在本机操作", "「%s」仅支持在经 SSH 转发打开的管理页里操作")
+		return false, &Error{Code: 403, Err: fmt.Errorf(msg, op.Title)}
 	}
 	switch {
 	case c.Source.Human():

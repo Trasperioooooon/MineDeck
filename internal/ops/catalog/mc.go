@@ -169,7 +169,7 @@ func (c *cat) mcOps() {
 	// 只删 MineDeck 装在 runtimes/java-N 的便携运行时。系统里扫描到的 Java 不在这里，也没有路径参数可传。
 	c.reg.Register(&ops.Op{
 		Name: "java.remove", Title: "卸载便携 Java", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
-		LocalMsg: "卸载便携 Java 仅支持在本机操作",
+		LocalMsg: ops.LocalOnlyMsg("卸载便携 Java 仅支持在本机操作", "卸载便携 Java 仅支持在经 SSH 转发打开的管理页里操作"),
 		Desc: "删除 MineDeck 自己下载的某一版便携 Java（runtimes/java-N）。不删除系统里安装的 Java。" +
 			"有服务器还配着它、正在用它启动、或者正在换成它时拒绝。confirm 必须为 true。删到一半会留下「没装完」记号，不会把半截当成已装好。",
 		Params: ops.Object(map[string]*ops.Schema{
@@ -228,7 +228,7 @@ func (c *cat) mcOps() {
 	// 仅限本机：path 会被作为可执行文件运行（java -version），远程 / 局域网不得指定主机任意路径
 	c.reg.Register(&ops.Op{
 		Name: "java.add", Title: "添加本机 Java", Level: ops.HumanOnly, LocalOnly: true,
-		LocalMsg: "添加本机 Java 仅支持在本机操作",
+		LocalMsg: ops.LocalOnlyMsg("添加本机 Java 仅支持在本机操作", "添加本机 Java 仅支持在经 SSH 转发打开的管理页里操作"),
 		Params:   ops.Object(map[string]*ops.Schema{"path": ops.String("java.exe 或 JDK 目录的路径")}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {

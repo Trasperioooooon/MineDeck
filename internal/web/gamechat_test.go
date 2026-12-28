@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"minedeck/internal/app"
-	"minedeck/internal/ops"
 )
 
 // 五个接口都通、都走操作层：改设置、一键开白名单只能在本机；局域网能看设置和最近的问答、能做识别测试；
@@ -20,7 +19,7 @@ func TestGameChatRoutes(t *testing.T) {
 	ip := "/api/instances/%E7%94%9F%E5%AD%98%E6%9C%8D" // 生存服
 	line := `[20:15:31] [Server thread/INFO]: [Not Secure] <Steve> @AI /私 今晚怎么打末影龙`
 	test, _ := json.Marshal(map[string]any{"line": line, "aliases": []string{"@小助手"}})
-	lanPermCode, lanPermErr := 403, ops.LocalOnlyMsg("仅支持在本机修改")
+	lanPermCode, lanPermErr := 403, localOnlyWant("仅支持在本机修改", "仅支持在经 SSH 转发打开的管理页里修改")
 	if isRemoteAdminPlatformAllowed() {
 		lanPermCode, lanPermErr = 200, ""
 	}

@@ -121,9 +121,9 @@ func allowBGManage(w http.ResponseWriter, r *http.Request, action string) bool {
 		return false
 	}
 	if isRemoteAdminPlatformAllowed() {
-		writeErr(w, http.StatusForbidden, errors.New(ops.LocalOnlyMsg(action+"仅支持在本机或远程管理员会话下操作")))
+		writeErr(w, http.StatusForbidden, errors.New(ops.LocalOnlyMsg(action+"仅支持在本机或远程管理员会话下操作", action+"仅支持在经 SSH 转发打开的管理页里或远程管理员会话下操作")))
 	} else {
-		writeErr(w, http.StatusForbidden, errors.New(ops.LocalOnlyMsg(action+"仅支持在本机操作")))
+		writeErr(w, http.StatusForbidden, errors.New(ops.LocalOnlyMsg(action+"仅支持在本机操作", action+"仅支持在经 SSH 转发打开的管理页里操作")))
 	}
 	return false
 }

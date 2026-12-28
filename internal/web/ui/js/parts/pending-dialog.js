@@ -261,7 +261,7 @@ export async function openPendingDialog(ctx, instName, { local = true, canManage
     if (!canManage) {
       toolbar.appendChild(h("div", { class: "k-dlg-warn" },
         h("span", { html: icon("info") }).firstElementChild,
-        h("span", { text: localOnly("远程管理仅可查看清单；处理文件请在运行 MineDeck 的电脑上操作。") }),
+        h("span", { text: localOnly("pending") }),
       ));
     } else if (pending.length > 0) {
       toolbar.append(

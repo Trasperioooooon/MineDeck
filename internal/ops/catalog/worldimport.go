@@ -12,8 +12,7 @@ import (
 	"minedeck/internal/worldimport"
 )
 
-// worldScanLocalMsgFor 从别的设备调「检测本机的地图」时的说法。这句的措辞和「仅支持在本机」不同，ops.LocalOnlyMsg 换不到，
-// 这里按平台另写：Windows 上原样；Linux 无界面版没有选文件夹的框，路径要在经 SSH 转发打开的管理页里填（同 ops.LocalOnlyMsg 的说法）。
+// worldScanLocalMsgFor 在 Linux 上提示填写路径，桌面版提示选择文件夹。
 func worldScanLocalMsgFor(goos string) string {
 	if goos == "linux" {
 		return "填服务器上的地图路径仅支持在经 SSH 转发打开的管理页里操作；在别的设备上请上传地图的 ZIP 压缩包"

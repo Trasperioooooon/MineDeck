@@ -41,7 +41,7 @@ import {
 } from "./index.js";
 
 const EULA_URL = "https://aka.ms/MinecraftEULA";
-const LAN_TIP = () => localOnly("导入整合包仅支持在本机操作");
+const LAN_TIP = () => localOnly("importModpack");
 const KNOWN_PIXEL = new Set(PIXEL_CORES);
 const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 

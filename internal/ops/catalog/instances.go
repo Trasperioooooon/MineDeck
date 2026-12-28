@@ -490,7 +490,7 @@ func (c *cat) instanceOps() {
 
 	// 逐项处置导入的待决文件：跳过、保留本地已有 / 手动指定的文件、确认信任自定义站点后下载。
 	// 触到主机上的任意路径（local 的路径、来源目录），和接管一样只许本机的人操作。
-	const importPendingLocalMsg = "处理没装上的文件仅支持在本机操作（要读、要收这台电脑上的文件）"
+	importPendingLocalMsg := ops.LocalOnlyMsg("处理没装上的文件仅支持在本机操作（要读、要收这台电脑上的文件）", "处理没装上的文件仅支持在经 SSH 转发打开的管理页里操作（要读、要收这台电脑上的文件）")
 	c.reg.Register(&ops.Op{
 		Name: "instance.import.pending", Title: "处理导入任务里没装上的文件", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
 		LocalMsg: importPendingLocalMsg,
@@ -1191,7 +1191,7 @@ func (c *cat) instanceOps() {
 // adoptOps 接管已有的服务器：把用户自己以前开的服务器文件夹就地登记成实例（inst/adopt.go）。
 // 两个操作都要读主机上任意一个文件夹，和 host.pickdir、java.add 一样只许人在本机操作，AI 和别的设备都不行。
 func (c *cat) adoptOps() {
-	const localMsg = "接管已有服务器仅支持在本机操作（要读这台电脑上的文件夹）"
+	localMsg := ops.LocalOnlyMsg("接管已有服务器仅支持在本机操作（要读这台电脑上的文件夹）", "接管已有服务器仅支持在经 SSH 转发打开的管理页里操作（要读这台电脑上的文件夹）")
 	c.reg.Register(&ops.Op{
 		Name: "instance.adopt.scan", Title: "识别已有的服务器文件夹", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
 		LocalMsg: localMsg,

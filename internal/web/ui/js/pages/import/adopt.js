@@ -479,7 +479,7 @@ export function mountAdopt(ctx) {
 
     // 未扫描态：A4 无拖放，只提供挑文件夹按钮 + 路径输入框
     const pickBtn = async () => {
-      if (!isLocal) { toast(localOnly("接管本机服务器仅支持在本机操作")); return; }
+      if (!isLocal) { toast(localOnly("adopt")); return; }
       try {
         const res = await ctx.api.post("/api/pickdir", { title: "选择已有 Minecraft 服务器文件夹" });
         if (res && res.path) scanDir(res.path);
@@ -522,7 +522,7 @@ export function mountAdopt(ctx) {
         ? "输入服务器文件夹完整路径，按回车识别"
         : canManage
           ? "输入 imports/<子文件夹> 路径，按回车识别"
-          : localOnly("接管本机服务器仅支持在本机操作"),
+          : localOnly("adopt"),
       disabled: !canManage || st.scanning,
       "aria-label": "服务器文件夹路径",
       oninput: () => { st.dirInput = dirInp.value; },
@@ -549,7 +549,7 @@ export function mountAdopt(ctx) {
         class: "k-btn-ico",
         hidden: !isLocal,
         "aria-label": "浏览文件夹",
-        "data-tip": isLocal ? "浏览文件夹" : localOnly("仅支持在本机操作"),
+        "data-tip": isLocal ? "浏览文件夹" : localOnly("local"),
         disabled: !isLocal || st.scanning,
         html: icon("folder"),
         onclick: pickBtn,
@@ -643,7 +643,7 @@ export function mountAdopt(ctx) {
       type: "button",
       id: "imp-adopt-root",
       class: "s3-pathf" + (!canPickRoot ? " is-ro" : ""),
-      "data-tip": st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : (env.isLinux ? rootPickWhy(isLocal) : isLocal ? "点击更改复制目标文件夹" : localOnly("仅支持在本机操作")),
+      "data-tip": st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : (env.isLinux ? rootPickWhy(isLocal) : isLocal ? "点击更改复制目标文件夹" : localOnly("local")),
       onclick: async () => {
         const why = st.place === "inplace" ? "在原位置接管，文件保持在原文件夹中" : rootPickWhy(isLocal);
         if (why) {

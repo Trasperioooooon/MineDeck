@@ -31,7 +31,7 @@ func refuseModToken(c ops.Caller, i *inst.Instance, rel, abs string) error {
 		return nil
 	}
 	if c.Source.Human() {
-		return ops.Errorf(403, "%s", ops.LocalOnlyMsg("config/minedeck 中有 MineDeck 与模组之间的令牌，仅支持在本机查看和修改"))
+		return ops.Errorf(403, "%s", ops.LocalOnlyMsg("config/minedeck 中有 MineDeck 与模组之间的令牌，仅支持在本机查看和修改", "config/minedeck 中有 MineDeck 与模组之间的令牌，仅支持在经 SSH 转发打开的管理页里查看和修改"))
 	}
 	return ops.Errorf(403, "AI 不能查看或修改 config/minedeck 中的配置：其中有 MineDeck 与模组之间的令牌")
 }

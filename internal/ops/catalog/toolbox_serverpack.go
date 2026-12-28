@@ -169,7 +169,7 @@ func (c *cat) toolboxServerPackOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "toolbox.serverpack.save", Title: "把服务端包存进本机文件夹", Level: ops.HumanOnly, LocalOnly: true,
-		LocalMsg: "保存到本机文件夹仅支持在本机操作（远程管理时请直接下载）",
+		LocalMsg: ops.LocalOnlyMsg("保存到本机文件夹仅支持在本机操作（远程管理时请直接下载）", "保存到本机文件夹仅支持在经 SSH 转发打开的管理页里操作（远程管理时请直接下载）"),
 		Desc:     "把生成好的服务端包复制进本机的文件夹（form=zip，默认），或者解开成一个文件夹放进去（form=folder）；目标里已有同名的不覆盖。仅本机。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"session": spSessionParam,
@@ -191,7 +191,7 @@ func (c *cat) toolboxServerPackOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "toolbox.serverpack.import", Title: "把服务端包直接导入成服务器", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
-		LocalMsg: "导入整合包仅支持在本机操作",
+		LocalMsg: ops.LocalOnlyMsg("导入整合包仅支持在本机操作", "导入整合包仅支持在经 SSH 转发打开的管理页里操作"),
 		Desc: "「直接导入成服务器」的第一步：把生成好的服务端包复制一份进导入的上传文件夹，再走 instance.import.scan，返回扫描结果（同那个操作），" +
 			"由导入页接着走（导入页另有 EULA 开关，这里不替用户同意）。复制一份是因为导入完成后导入那边会删掉它收到的文件。",
 		Params: ops.Object(map[string]*ops.Schema{"session": spSessionParam}, "session"),
@@ -233,7 +233,7 @@ func (c *cat) toolboxServerPackOps() {
 	})
 	c.reg.Register(&ops.Op{
 		Name: "toolbox.serverpack.trust", Title: "信任整合包里的下载站点并重新分析", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
-		LocalMsg: "信任下载站点仅支持在本机操作",
+		LocalMsg: ops.LocalOnlyMsg("信任下载站点仅支持在本机操作", "信任下载站点仅支持在经 SSH 转发打开的管理页里操作"),
 		Desc: "整合包里有的文件下载地址不在内置名单里（比如 CurseForge 的 CDN），分析时没有下载。信任这些站点（站点要在这次没下载的文件里出现过、" +
 			"而且是公网地址）以后重新下载、重新分析，做完以后之前的处置和验证、生成的结果作废；没做完（下载出错、取消）时退回上一次的分析结果。" +
 			"真的下好了文件的站点，分析做完记进全局的信任站点" +

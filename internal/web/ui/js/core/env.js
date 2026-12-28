@@ -92,30 +92,136 @@ export const words = () => (env.isLinux ? LINUX_WORDS : env.isMac ? MAC_WORDS : 
  *  Command 键的符号写成转义，不收进内嵌的字体子集：只在 Mac 上出现，由系统字体显示。 */
 export const copyKeys = () => (/^Mac/.test(navigator.platform) ? "\u2318C" : "Ctrl+C");
 
-const LOCAL_LINUX = "仅支持在经 SSH 转发打开的管理页里";
-const LOCAL_EMBED = "仅支持用 SSH 方式连接这台云服务器时";
+// 访问方式只决定提示。权限仍由后端判断，平台信息到达后再选用完整句子。
+const LOCAL_MESSAGES = {
+  host: {
+    desktop: "仅支持在运行 MineDeck 的电脑上操作",
+    ssh: "仅支持在经 SSH 转发打开的管理页里操作",
+    embedded: "仅支持用 SSH 方式连接这台云服务器时操作",
+  },
+  local: {
+    desktop: "仅支持在本机操作",
+    ssh: "仅支持在经 SSH 转发打开的管理页里操作",
+    embedded: "仅支持用 SSH 方式连接这台云服务器时操作",
+  },
+  gameAI: {
+    desktop: "仅支持在本机修改游戏内 AI 设置",
+    ssh: "仅支持在经 SSH 转发打开的管理页里修改游戏内 AI 设置",
+    embedded: "仅支持用 SSH 方式连接这台云服务器时修改游戏内 AI 设置",
+  },
+  reinstallJava: {
+    desktop: "重新下载 Java 仅支持在运行 MineDeck 的电脑上操作",
+    ssh: "重新下载 Java 仅支持在经 SSH 转发打开的管理页里操作",
+    embedded: "重新下载 Java 仅支持用 SSH 方式连接这台云服务器时操作",
+  },
+  deleteTunnel: {
+    desktop: "仅支持在运行 MineDeck 的电脑上删除平台隧道，此处仅移除本机记录",
+    ssh: "仅支持在经 SSH 转发打开的管理页里删除平台隧道，此处仅移除本机记录",
+    embedded: "仅支持用 SSH 方式连接这台云服务器时删除平台隧道，此处仅移除本机记录",
+  },
+  swapNode: {
+    desktop: "更换节点仅支持在运行 MineDeck 的电脑上操作",
+    ssh: "更换节点仅支持在经 SSH 转发打开的管理页里操作",
+    embedded: "更换节点仅支持用 SSH 方式连接这台云服务器时操作",
+  },
+  selectNode: {
+    desktop: "仅支持在本机选择穿透节点",
+    ssh: "仅支持在经 SSH 转发打开的管理页里选择穿透节点",
+    embedded: "仅支持用 SSH 方式连接这台云服务器时选择穿透节点",
+  },
+  importModpack: {
+    desktop: "导入整合包仅支持在本机操作",
+    ssh: "导入整合包仅支持在经 SSH 转发打开的管理页里操作",
+    embedded: "导入整合包仅支持用 SSH 方式连接这台云服务器时操作",
+  },
+  selectFolder: {
+    desktop: "选择本机文件夹仅支持在本机操作，请上方上传 .zip",
+    ssh: "选择本机文件夹仅支持在经 SSH 转发打开的管理页里操作，请上方上传 .zip",
+    embedded: "选择本机文件夹仅支持用 SSH 方式连接这台云服务器时操作，请上方上传 .zip",
+  },
+  scanLauncher: {
+    desktop: "扫描本机启动器存档仅支持在本机操作",
+    ssh: "扫描本机启动器存档仅支持在经 SSH 转发打开的管理页里操作",
+    embedded: "扫描本机启动器存档仅支持用 SSH 方式连接这台云服务器时操作",
+  },
+  adopt: {
+    desktop: "接管本机服务器仅支持在本机操作",
+    ssh: "接管本机服务器仅支持在经 SSH 转发打开的管理页里操作",
+    embedded: "接管本机服务器仅支持用 SSH 方式连接这台云服务器时操作",
+  },
+  changePath: {
+    desktop: "更改存放路径仅支持在本机操作",
+    ssh: "更改存放路径仅支持在经 SSH 转发打开的管理页里操作",
+    embedded: "更改存放路径仅支持用 SSH 方式连接这台云服务器时操作",
+  },
+  pending: {
+    desktop: "远程管理仅可查看清单；处理文件请在运行 MineDeck 的电脑上操作。",
+    ssh: "远程管理仅可查看清单；处理文件请在经 SSH 转发打开的管理页里操作。",
+    embedded: "远程管理仅可查看清单；处理文件请用 SSH 方式连接这台云服务器后操作。",
+  },
+  storage: {
+    desktop: "仅限本机操作；通过手机远程管理时需在主机上更改",
+    ssh: "仅支持在经 SSH 转发打开的管理页里操作（在服务器上运行 minedeck url 查看地址）",
+    embedded: "仅支持用 SSH 方式连接这台云服务器时操作",
+  },
+  background: {
+    desktop: "仅支持在本机修改背景图",
+    ssh: "仅支持在经 SSH 转发打开的管理页里修改背景图",
+    embedded: "仅支持用 SSH 方式连接这台云服务器时修改背景图",
+  },
+  java: {
+    desktop: "仅限本机操作；通过手机远程管理时需在主机上操作",
+    ssh: "仅支持在经 SSH 转发打开的管理页里操作（在服务器上运行 minedeck url 查看地址）",
+    embedded: "仅支持用 SSH 方式连接这台云服务器时操作",
+  },
+  ai: {
+    desktop: "AI 设置仅支持在本机修改（含 Key 和接口地址）",
+    ssh: "AI 设置仅支持在经 SSH 转发打开的管理页里修改（含 Key 和接口地址）",
+    embedded: "AI 设置仅支持用 SSH 方式连接这台云服务器时修改（含 Key 和接口地址）",
+  },
+  mcp: {
+    desktop: "MCP 接口设置仅支持在本机修改",
+    ssh: "MCP 接口设置仅支持在经 SSH 转发打开的管理页里修改",
+    embedded: "MCP 接口设置仅支持用 SSH 方式连接这台云服务器时修改",
+  },
+  trust: {
+    desktop: "信任站点仅支持在本机修改",
+    ssh: "信任站点仅支持在经 SSH 转发打开的管理页里修改",
+    embedded: "信任站点仅支持用 SSH 方式连接这台云服务器时修改",
+  },
+  clearCache: {
+    desktop: "清理下载缓存仅支持在本机操作",
+    ssh: "清理下载缓存仅支持在经 SSH 转发打开的管理页里操作",
+    embedded: "清理下载缓存仅支持用 SSH 方式连接这台云服务器时操作",
+  },
+  setupAI: {
+    desktop: "请在运行 MineDeck 的电脑上前往「设置 → AI」完成配置",
+    ssh: "请在经 SSH 转发打开的管理页里前往「设置 → AI」完成配置",
+    embedded: "请用 SSH 方式连接这台云服务器后前往「设置 → AI」完成配置",
+  },
+  tunnels: {
+    desktop: "局域网访问时仅可查看连接状态；连接、签到、购买和自建 frps 的设置请在运行 MineDeck 的电脑上操作。",
+    ssh: "局域网访问时仅可查看连接状态；连接、签到、购买和自建 frps 的设置请在经 SSH 转发打开的管理页里操作。",
+    embedded: "局域网访问时仅可查看连接状态；连接、签到、购买和自建 frps 的设置请用 SSH 方式连接这台云服务器后操作。",
+  },
+  publicAddress: {
+    desktop: "公网地址仅支持在本机修改，或由远程管理员修改",
+    ssh: "公网地址仅支持在经 SSH 转发打开的管理页里修改，或由远程管理员修改",
+    embedded: "公网地址仅支持用 SSH 方式连接这台云服务器时修改，或由远程管理员修改",
+  },
+};
 
-/**
- * 「仅本机」的操作去哪儿做（作者 12-16 定，同后端 ops.LocalOnlyMsg）：Windows 上原样返回。Linux 无界面版没有桌面窗口，
- * 「本机」指在服务器上经 SSH 转发打开的管理页（地址用 minedeck url 看）：「仅支持在本机」「仅支持在运行 MineDeck 的电脑上」
- * 换成那个说法，「仅限本机操作；通过手机远程管理时需在主机上…」「请在运行 MineDeck 的电脑上」整句换掉。渲染时调用（平台要等 appInfo）。
- * 嵌入模式（env.isEmbed，远端界面装进本机 Windows 窗口的框里）下再说法要换（作者 12-19 定，做法说明第四节）：
- * 「经 SSH 转发打开的管理页」对框里的用户太绕，他能做的其实是把这台云服务器改用 SSH 连法连接，所以改说
- * 「仅支持用 SSH 方式连接这台云服务器时…」「请用 SSH 方式连接这台云服务器后…」。只是说法，不碰任何判断。
- */
-export function localOnly(text) {
-  const s = String(text || "");
-  if (!env.isLinux) return s;
-  if (env.isEmbed) {
-    return s
-      .replace(/仅限本机操作；通过手机远程管理时需在主机上(?:操作|更改)/, `${LOCAL_EMBED}操作`)
-      .replace(/仅支持在(?:本机|运行 MineDeck 的电脑上)/, LOCAL_EMBED)
-      .replace(/请在运行 MineDeck 的电脑上/, "请用 SSH 方式连接这台云服务器后");
-  }
-  return s
-    .replace(/仅限本机操作；通过手机远程管理时需在主机上(?:操作|更改)/, `${LOCAL_LINUX}操作（在服务器上运行 minedeck url 查看地址）`)
-    .replace(/仅支持在(?:本机|运行 MineDeck 的电脑上)/, LOCAL_LINUX)
-    .replace(/请在运行 MineDeck 的电脑上/, "请在经 SSH 转发打开的管理页里");
+// 穿透设置页仍传入这两条原文。只兼容完整旧值，不解析或改写句子。
+const legacyTunnelTips = new Map([
+  [LOCAL_MESSAGES.tunnels.desktop, LOCAL_MESSAGES.tunnels],
+  [LOCAL_MESSAGES.publicAddress.desktop, LOCAL_MESSAGES.publicAddress],
+]);
+
+export function localOnly(action) {
+  const messages = LOCAL_MESSAGES[action] || legacyTunnelTips.get(action);
+  if (!messages) return String(action || "");
+  const mode = !env.isLinux ? "desktop" : env.isEmbed ? "embedded" : "ssh";
+  return messages[mode];
 }
 
 /**

@@ -139,7 +139,7 @@ func (c *cat) cacheStage5Ops() {
 
 	c.reg.Register(&ops.Op{
 		Name: "app.cache.clean", Title: "清理下载缓存", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
-		LocalMsg: "清理下载缓存仅支持在本机操作",
+		LocalMsg: ops.LocalOnlyMsg("清理下载缓存仅支持在本机操作", "清理下载缓存仅支持在经 SSH 转发打开的管理页里操作"),
 		Desc:     "清理已下载的核心、Java 与模组安装包缓存（不影响已建好的服务器与暂存文件；有正在进行的创建或 Java 下载任务时回 409）。",
 		Run: func(_ context.Context, _ ops.Caller, _ ops.Args) (any, error) {
 			if c.Mgr.HasCreating() || java.Busy() {

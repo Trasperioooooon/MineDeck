@@ -30,7 +30,7 @@ export const styles = [...netPanelStyles, ...voiceStyles, "pages/inst-net.css"];
 // 语音那一块（草图 detail-net.js 的 VADD_TIP、voiceWhy、FV_TIP）
 const VADD_TIP_SVC = "Simple Voice Chat 语音使用 UDP 协议，需单独创建隧道。MineDeck 将在游戏隧道所在节点创建，并自动写入 voice_host，玩家无需手动填写";
 const VADD_TIP = "从 Modrinth 安装 Simple Voice Chat，在游戏隧道所在节点新建 UDP 隧道，并自动写入 voice_host，玩家无需手动填写";
-const VOICE_LOCAL = () => localOnly("仅支持在运行 MineDeck 的电脑上操作");
+const VOICE_LOCAL = () => localOnly("host");
 const VOICE_NO_UDP = "当前节点不支持 UDP，请先为游戏隧道更换支持 UDP 的节点";
 const RETRY_TIP = "从未完成的那一步继续";
 const FV_TIP = "Simple Voice Chat 的 UDP 隧道，与公网联机地址使用同一端口，开启后自动写入 voice_host；跟随服务器启动";
@@ -313,7 +313,7 @@ export async function mount(ctx, shell) {
       disabled: !acctOk,
       tip: `关闭时仅移除 MineDeck 中的记录，保留${platIn(prov)}上的隧道，后续可在「已有隧道」中重新绑定`,
       reason: !canManage
-        ? localOnly("仅支持在运行 MineDeck 的电脑上删除平台隧道，此处仅移除本机记录")
+        ? localOnly("deleteTunnel")
         : !acctOk
           ? `${pName} 账户未连接，仅移除 MineDeck 本机记录`
           : "",
@@ -942,7 +942,7 @@ export async function mount(ctx, shell) {
       "data-tip": "更换到其他节点：将在新节点创建隧道并连接，完成后删除平台上的原隧道",
       onclick: () => panel.setSwapMode(true, Number(gRef.curTun.nodeId) || 0),
     });
-    if (!canManage) setHold(swapBtn, localOnly("更换节点仅支持在运行 MineDeck 的电脑上操作"));
+    if (!canManage) setHold(swapBtn, localOnly("swapNode"));
     else if (pState?.accounts?.[prov]?.state !== "connected") setHold(swapBtn, `请先在「设置 → 内网穿透」连接${platIn(prov, " ", "")}账户`);
 
     const moreBtn = h("button", {

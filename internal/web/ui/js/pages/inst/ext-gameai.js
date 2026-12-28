@@ -707,7 +707,7 @@ export function mount(ctx, shell) {
       label: "放宽名字规则",
       checked: draft.looseNames,
       disabled: !canEdit,
-      reason: !canEdit ? localOnly("仅支持在本机修改游戏内 AI 设置") : "",
+      reason: !canEdit ? localOnly("gameAI") : "",
       tip: "允许离线服玩家名包含 - 或 . 等 ASCII 字符",
       onChange: on => ctx.run(async () => {
         draft.looseNames = on;
@@ -719,7 +719,7 @@ export function mount(ctx, shell) {
       label: "忽略线程名",
       checked: draft.anyThread,
       disabled: !canEdit,
-      reason: !canEdit ? localOnly("仅支持在本机修改游戏内 AI 设置") : "",
+      reason: !canEdit ? localOnly("gameAI") : "",
       tip: "模组修改了主线程名导致无法识别时可开启",
       onChange: on => ctx.run(async () => {
         draft.anyThread = on;
@@ -905,7 +905,7 @@ export function mount(ctx, shell) {
       label: "游戏内 AI",
       checked: !!view.settings.enabled,
       disabled: !canEdit,
-      reason: !canEdit ? localOnly("仅支持在本机修改游戏内 AI 设置") : "",
+      reason: !canEdit ? localOnly("gameAI") : "",
       tip: `玩家在聊天中使用「${view.settings.prefix || "@AI"} 问题」提问；关闭后不监听聊天。`,
       onChange: on => ctx.run(async () => {
         try {

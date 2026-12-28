@@ -425,16 +425,18 @@ module.exports = {
       const { env, localOnly } = await import("./js/core/env.js");
       return {
         isEmbed: env.isEmbed, isLinux: env.isLinux,
-        a: localOnly("仅支持在本机"),
-        b: localOnly("仅支持在运行 MineDeck 的电脑上操作"),
-        c: localOnly("请在运行 MineDeck 的电脑上操作"),
-        d: localOnly("仅限本机操作；通过手机远程管理时需在主机上更改"),
+        a: localOnly("changePath"),
+        old: localOnly("公网地址仅支持在本机修改，或由远程管理员修改"),
+        b: localOnly("host"),
+        c: localOnly("pending"),
+        d: localOnly("storage"),
       };
     });
     t.eq([r.isEmbed, r.isLinux], [true, true], "框里是嵌入模式且是 Linux");
-    t.eq(r.a, "仅支持用 SSH 方式连接这台云服务器时", "「仅支持在本机」换说法");
+    t.eq(r.old, "公网地址仅支持用 SSH 方式连接这台云服务器时修改，或由远程管理员修改", "兼容穿透设置页");
+    t.eq(r.a, "更改存放路径仅支持用 SSH 方式连接这台云服务器时操作", "「仅支持在本机」换说法");
     t.eq(r.b, "仅支持用 SSH 方式连接这台云服务器时操作", "「仅支持在运行 MineDeck 的电脑上」换说法");
-    t.eq(r.c, "请用 SSH 方式连接这台云服务器后操作", "「请在运行 MineDeck 的电脑上」换说法");
+    t.eq(r.c, "远程管理仅可查看清单；处理文件请用 SSH 方式连接这台云服务器后操作。", "「请在运行 MineDeck 的电脑上」换说法");
     t.eq(r.d, "仅支持用 SSH 方式连接这台云服务器时操作", "整句换掉");
   },
 };
