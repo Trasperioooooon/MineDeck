@@ -43,6 +43,9 @@ func (s *console) receive(c *client, server string) reply {
 	defer idle.Stop()
 	res, err := c.api.Request(s.ctx, http.MethodGet, "/api/instances/"+server+"/console", nil, "")
 	if err != nil {
+		if s.ctx.Err() == nil && c.lost() {
+			return fail("expired")
+		}
 		return failure(err)
 	}
 	defer res.Body.Close()

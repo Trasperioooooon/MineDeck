@@ -1,8 +1,11 @@
 package cn.minedeck.mobile
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -16,6 +19,7 @@ internal class HostChannel(private val activity: Activity) : MethodChannel.Metho
 
     companion object {
         const val CHOOSE_DOCUMENT = 4573
+        const val ASK_NOTIFICATIONS = 4574
     }
 
     private fun respond(result: MethodChannel.Result, action: () -> Any?) {
@@ -82,6 +86,7 @@ internal class HostChannel(private val activity: Activity) : MethodChannel.Metho
                 "start" -> {
                     runtime.begin(call.argument<Boolean>("agreed") == true, call.argument<Int>("heap") ?: 2,
                         call.argument<String>("name").orEmpty())
+                    askNotifications()
                     null
                 }
                 "stop", "restart" -> {
@@ -91,6 +96,14 @@ internal class HostChannel(private val activity: Activity) : MethodChannel.Metho
                 "command" -> runtime.send(call.argument<String>("command").orEmpty())
                 else -> throw IllegalArgumentException("invalid")
             }
+        }
+    }
+
+    // Android 13 起，没有授权时前台服务照常运行，但通知栏不显示通知，用户也就看不到停止入口。
+    private fun askNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) {
+            activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), ASK_NOTIFICATIONS)
         }
     }
 

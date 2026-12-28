@@ -112,6 +112,25 @@ void main() {
     expect(find.text('play.example:25565'), findsNothing);
     await finish(tester);
   });
+  testWidgets('玩家列表偶尔刷新失败时保留已有内容，并自动恢复', (tester) async {
+    final bridge = FixtureBridge();
+    final fleet = Fleet(bridge, MemoryVault(hosts: true));
+    await show(tester, fleet);
+    await tap(tester, '松林生存服');
+    await tap(tester, '玩家');
+    expect(find.text('Spruce_7'), findsOneWidget);
+    bridge.failures['players'] = 'timeout';
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pump();
+    expect(find.text('Spruce_7'), findsOneWidget);
+    expect(find.text('请求超时，请先核对结果'), findsOneWidget);
+    bridge.failures.clear();
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pump();
+    expect(find.text('请求超时，请先核对结果'), findsNothing);
+    expect(find.text('Spruce_7'), findsOneWidget);
+    await finish(tester);
+  });
   testWidgets('横屏软键盘弹出后可见控制台输入和发送按钮', (tester) async {
     final fleet = Fleet(FixtureBridge(), MemoryVault(hosts: true, large: true));
     await show(tester, fleet, width: 812, height: 375);

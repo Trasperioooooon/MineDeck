@@ -35,7 +35,7 @@ abstract class _Records<W extends StatefulWidget, T> extends State<W> {
     unawaited(load());
     if (poll) {
       timer = Timer.periodic(const Duration(seconds: 8), (_) {
-        if (!writing && error == null) unawaited(load());
+        if (!writing) unawaited(load());
       });
     }
   }
@@ -98,15 +98,27 @@ abstract class _Records<W extends StatefulWidget, T> extends State<W> {
 
   @override
   Widget build(BuildContext context) {
-    if (error != null) {
-      return ScrollBody([
-        Hint(context.issue(error!), error: true),
-        gap,
-        Pill(context.t('重试'), glyph: CupertinoIcons.arrow_clockwise, onTap: load),
-      ]);
+    final shown = data, problem = error;
+    if (shown != null) {
+      final body = content(context, shown);
+      if (problem == null) return body;
+      // 偶尔一次刷新失败时保留已有内容，只在上方说明，下一次成功后自动消失。
+      return Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(context.side, 0, context.side, 8),
+            child: Hint(context.issue(problem), warning: true),
+          ),
+          Expanded(child: body),
+        ],
+      );
     }
-    if (data == null) return const Center(child: CupertinoActivityIndicator());
-    return content(context, data as T);
+    if (problem == null) return const Center(child: CupertinoActivityIndicator());
+    return ScrollBody([
+      Hint(context.issue(problem), error: true),
+      gap,
+      Pill(context.t('重试'), glyph: CupertinoIcons.arrow_clockwise, onTap: load),
+    ]);
   }
 }
 

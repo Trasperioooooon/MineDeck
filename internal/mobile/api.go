@@ -67,6 +67,9 @@ func (c *client) json(ctx context.Context, method, path string, args map[string]
 	}
 	res, err := c.api.Request(ctx, method, path, data, c.csrf)
 	if err != nil {
+		if ctx.Err() == nil && c.lost() {
+			return fail("expired")
+		}
 		return failure(err)
 	}
 	defer res.Body.Close()

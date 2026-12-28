@@ -28,6 +28,7 @@ class LocalHost extends ChangeNotifier {
   String get name => _data['name'] ?? '口袋小镇';
   String get version => _data['version'] ?? '';
   int get heap => _data['heap'] ?? 2;
+  int get maxHeap => _data['maxHeap'] ?? 3;
   int get run => number(_data['run']);
   int get progress => number(_data['progress']).clamp(0, 100);
   String get error => _data['error'] ?? '';

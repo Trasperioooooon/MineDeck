@@ -38,6 +38,19 @@ type client struct {
 	csrf string
 }
 
+// lost 报告 SSH 连接是否已经断开。通道不会自行恢复，手机也不保存 SSH 凭据，只能重新登录。
+func (c *client) lost() bool {
+	if c.ssh == nil {
+		return false
+	}
+	select {
+	case <-c.ssh.Done():
+		return true
+	default:
+		return false
+	}
+}
+
 func (c *client) close() {
 	if c == nil {
 		return
@@ -173,8 +186,11 @@ func failure(err error) reply {
 		return fail("timeout")
 	case errors.As(err, &cert):
 		return reply{Code: "trustCert", Fingerprint: cert.Fingerprint}
-	case errors.As(err, &changed), errors.As(err, &replaced):
-		return fail("pinChanged")
+	case errors.As(err, &changed):
+		// 证书续期、重装系统都会换指纹。带回新指纹，由用户重新核对后决定是否信任。
+		return reply{Code: "pinChanged", Fingerprint: changed.Actual}
+	case errors.As(err, &replaced):
+		return reply{Code: "pinChanged", Fingerprint: replaced.SeenHostKey}
 	case errors.As(err, &key):
 		return reply{Code: "trustHost", Fingerprint: key.SeenHostKey}
 	case errors.As(err, &password):

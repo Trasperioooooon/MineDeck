@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -39,6 +40,7 @@ class Machine {
   int _generation = 0;
   int _readTicket = 0;
   bool _refreshing = false;
+  int _misses = 0, _wait = 0; // 断线后连续失败的次数，以及还要跳过几轮再试
   DateTime? _lastAddresses;
   DateTime? retryAt;
 
@@ -160,9 +162,47 @@ class Fleet extends ChangeNotifier {
     if (!_foreground || _disposed) return;
     _poll = Timer.periodic(const Duration(seconds: 4), (_) {
       for (final m in _hosts) {
-        if (m.ready && !m._refreshing) unawaited(refresh(m));
+        if (m._refreshing || m.connecting) continue;
+        if (m.ready) {
+          unawaited(refresh(m));
+        } else if (m.phase == Phase.offline && m._wait-- <= 0) {
+          unawaited(_recover(m));
+        }
       }
     });
+  }
+
+  /// 断线的开服机由轮询继续尝试，连续失败时间隔逐步拉长到一分钟。
+  /// 登录失效或用户主动断开的不自动尝试。
+  Future<void> _recover(Machine m) async {
+    if (m.canRefresh) {
+      await refresh(m, forceAddresses: true);
+    } else {
+      await resumeSession(m);
+    }
+    if (m.ready) {
+      m._misses = m._wait = 0;
+    } else {
+      m._wait = math.min(1 << m._misses, 14);
+      m._misses = math.min(m._misses + 1, 4);
+    }
+  }
+
+  /// 切回前台或换网后不等下一轮，马上核对一次。
+  void _wake(Machine m) {
+    if (m.connecting || !m.ready && m.phase != Phase.offline) return;
+    m._misses = 0;
+    unawaited(_recover(m));
+  }
+
+  /// 用户点「重新连接」。现有通道或已存会话可用时直接恢复，
+  /// 返回 false 表示登录已失效，需要重新填写凭据。
+  Future<bool> reconnect(Machine m) async {
+    if (m.connecting) return true;
+    if (!m.canRefresh && m.profile.session == null) return false;
+    m._misses = 0;
+    await _recover(m);
+    return m.phase != Phase.signIn;
   }
 
   void setForeground(bool active) {
@@ -170,11 +210,7 @@ class Fleet extends ChangeNotifier {
     _foreground = active;
     local?.setForeground(active);
     _startPoll();
-    if (active) {
-      for (final m in _hosts) {
-        if (m.canRefresh) unawaited(refresh(m, forceAddresses: true));
-      }
-    }
+    if (active) _hosts.toList().forEach(_wake);
     _changed();
   }
 
@@ -190,8 +226,8 @@ class Fleet extends ChangeNotifier {
     for (final m in _hosts.toList()) {
       if (m.profile.plain && m._handle != null) {
         unawaited(disconnect(m, error: const DeckError('networkChanged')));
-      } else if (m.canRefresh && _foreground) {
-        unawaited(refresh(m, forceAddresses: true));
+      } else if (_foreground) {
+        _wake(m);
       }
     }
   }
@@ -359,7 +395,8 @@ class Fleet extends ChangeNotifier {
       if (stale()) throw const DeckError('closed');
       if (e.code == 'expired' || e.code == 'pinChanged') {
         await disconnect(m, error: e);
-      } else if (e.code == 'unreachable' || e.code == 'timeout' || op == 'instances') {
+      } else if (e.code == 'unreachable' || op == 'instances') {
+        // 停止、备份等操作本身可能超时，不代表开服机断开，由下一次列表请求判断。
         m.phase = Phase.offline;
         m.error = e;
         m.addresses = const Addresses();
@@ -441,6 +478,10 @@ class Fleet extends ChangeNotifier {
       if (['start', 'stop', 'restart'].contains(action)) {
         await refresh(m, forceAddresses: true);
       }
+    } on DeckError catch (e) {
+      // 超时的操作可能已经执行，先取最新状态，再把超时报告给用户。
+      if (e.code == 'timeout' && !m.local) unawaited(refresh(m, forceAddresses: true));
+      rethrow;
     } finally {
       if (m._generation == version) m.pending.remove(server);
       _changed();

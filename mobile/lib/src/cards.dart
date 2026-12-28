@@ -228,13 +228,8 @@ class HostStatus extends StatelessWidget {
             context.t('重新连接'),
             glyph: CupertinoIcons.arrow_clockwise,
             onTap: () async {
-              if (host.canRefresh && !host.profile.ssh) {
-                await f.refresh(host, forceAddresses: true);
-              } else if (host.profile.session != null && error?.code != 'expired') {
-                await f.resumeSession(host);
-              } else {
-                await showConnection(context, host.profile.mode, existing: host);
-              }
+              if (await f.reconnect(host) || !context.mounted) return;
+              await showConnection(context, host.profile.mode, existing: host);
             },
           ),
         ],

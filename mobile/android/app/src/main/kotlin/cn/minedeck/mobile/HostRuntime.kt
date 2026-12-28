@@ -1,5 +1,6 @@
 package cn.minedeck.mobile
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -51,7 +52,12 @@ internal class HostRuntime private constructor(private val context: Context) {
     private var elapsed = 0L
     private var started = 0L
     private var process: Process? = null
-    private var heap = prefs.getInt("heap", 2).coerceIn(1, 3)
+    // 给系统和其他应用留出内存。4 GB 的手机最多分配 1 GB，6 GB 的 2 GB，8 GB 及以上 3 GB。
+    private val heapLimit = ActivityManager.MemoryInfo().let {
+        context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)
+        (it.totalMem * 0.45 / (1 shl 30)).toInt().coerceIn(1, 3)
+    }
+    private var heap = prefs.getInt("heap", 2).coerceIn(1, heapLimit)
     private var error = if (prefs.getBoolean("unclean", false)) "interrupted" else ""
     private var revision = 0L
     private var runId = 0L
@@ -91,7 +97,7 @@ internal class HostRuntime private constructor(private val context: Context) {
             "address" to (connected?.let { "${it.ip}:${VanillaServer.PORT}" } ?: ""),
             "wifi" to (current != null), "vivo" to isVivo,
             "confirmed" to prefs.getBoolean("powerConfirmed", false),
-            "agreed" to created, "heap" to heap, "version" to VanillaServer.VERSION,
+            "agreed" to created, "heap" to heap, "maxHeap" to heapLimit, "version" to VanillaServer.VERSION,
             "name" to prefs.getString("name", "口袋小镇").orEmpty(),
             "progress" to progress, "error" to error, "revision" to revision, "run" to runId,
             "world" to (level.length() > 0), "elapsed" to elapsed,
@@ -123,7 +129,7 @@ internal class HostRuntime private constructor(private val context: Context) {
 
     @Synchronized fun setMemory(gb: Int) {
         checkIdle()
-        require(gb in 1..3) { "invalid" }
+        require(gb in 1..heapLimit) { "invalid" }
         prefs.edit().putInt("heap", gb).apply()
         heap = gb
     }
@@ -157,7 +163,7 @@ internal class HostRuntime private constructor(private val context: Context) {
     @Synchronized fun begin(agreed: Boolean, gb: Int, name: String) {
         checkIdle()
         check(supported(context)) { "unsupported" }
-        require(gb in 1..3) { "invalid" }
+        require(gb in 1..heapLimit) { "invalid" }
         check(agreed || created) { "terms" }
         check(game.lan() != null) { "wifi" }
         if (!created) {
@@ -224,7 +230,7 @@ internal class HostRuntime private constructor(private val context: Context) {
     }
 
     private fun install(lan: VanillaServer.Lan) {
-        synchronized(this) { if (phase != "checking") state("checking") }
+        synchronized(this) { if (phase != "checking" && !cancel) state("checking") }
         val downloaded = game.install(lan.network) {
             synchronized(this) {
                 checkCancelled()
@@ -304,6 +310,12 @@ internal class HostRuntime private constructor(private val context: Context) {
     }
 
     @Synchronized fun stop(again: Boolean = false, flush: Boolean = false): Boolean {
+        if (!again && !flush && phase in setOf("preparing", "checking", "downloading")) {
+            // Java 进程还没有启动，取消准备或下载即可。
+            cancel = true
+            state("stopping")
+            return true
+        }
         if (phase != "running" && (again || flush || phase != "starting")) return false
         if (again && game.lan() == null) throw IllegalStateException("wifi")
         val proc = process ?: return false
@@ -317,8 +329,7 @@ internal class HostRuntime private constructor(private val context: Context) {
 
     @Synchronized fun cancelService() {
         restart = false
-        if (phase == "running" || phase == "starting") stop()
-        else if (phase != "stopping") cancel = true
+        stop()
     }
 
     @Synchronized fun stopForExport(allowStop: Boolean, expected: Long): CountDownLatch {

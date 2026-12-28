@@ -19,6 +19,25 @@ class HostService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0
     private var active = false
+    private val cpu by lazy {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MineDeck:LocalServer")
+            .apply { setReferenceCounted(false) }
+    }
+
+    // 唤醒锁带时限，应用异常退出后不会一直占用。运行期间定时续期，
+    // 否则开服超过时限后一熄屏，处理器休眠，服务器就停住了。
+    private val renew = object : Runnable {
+        override fun run() {
+            cpu.acquire(LOCK_MS)
+            main.postDelayed(this, LOCK_MS / 2)
+        }
+    }
+
+    private fun sleep() {
+        main.removeCallbacks(renew)
+        if (cpu.isHeld) cpu.release()
+    }
 
     override fun onBind(intent: Intent?) = null
 
@@ -53,18 +72,17 @@ class HostService : Service() {
         notifications.createNotificationChannel(
             NotificationChannel(channel, getString(R.string.host_channel), NotificationManager.IMPORTANCE_LOW))
         startForeground(41, notification(false))
-        val power = getSystemService(PowerManager::class.java)
-        val cpu = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MineDeck:LocalServer")
+        main.removeCallbacks(renew)
+        renew.run()
         thread(name = "minedeck-host") {
             try {
-                cpu.acquire(2 * 60 * 60 * 1000L)
                 runtime.serve { running -> notifications.notify(41, notification(running)) }
             } finally {
-                if (cpu.isHeld) cpu.release()
                 main.post {
                     // 先前的退出回调不能结束刚启动的新服务。
                     if (turn == generation) {
                         active = false
+                        sleep()
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }
@@ -81,6 +99,11 @@ class HostService : Service() {
 
     override fun onDestroy() {
         if (active) runtime.cancelService()
+        sleep()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val LOCK_MS = 60 * 60 * 1000L
     }
 }

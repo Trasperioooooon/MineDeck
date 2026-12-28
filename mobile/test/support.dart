@@ -71,6 +71,7 @@ class FixtureBridge implements Bridge {
   final allow = ['SnowSeed'];
   bool askForPin = false;
   String? failure;
+  final failures = <String, String>{}; // 只让指定的操作失败
   Completer<dynamic>? hold;
   String? heldOp;
   List<String> lines = ['Done (5.641s)!', 'Saved the game', 'Saved the game'];
@@ -87,6 +88,7 @@ class FixtureBridge implements Bridge {
       if (sub != null && !sub.isCompleted) sub.complete([]);
       return null;
     }
+    if (failures[op] case final code?) throw DeckError(code);
     if (failure != null) throw DeckError(failure!);
     switch (op) {
       case 'open':

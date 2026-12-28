@@ -88,6 +88,13 @@ func TestHTTPSBeforeLoginAndRateLimit(t *testing.T) {
 	if r.Code != "rateLimit" || r.RetryAfter != 18 || logins.Load() != 1 {
 		t.Fatalf("rate limit: %s, calls: %d", r.Code, logins.Load())
 	}
+	// 证书续期后指纹会变。密码不能发出去，同时要带回新指纹供用户重新核对。
+	actual := params.Pin
+	params.Pin = strings.Repeat("a", 64)
+	_, r = connect(t.Context(), params)
+	if r.Code != "pinChanged" || r.Fingerprint != actual || logins.Load() != 1 {
+		t.Fatalf("changed certificate: %+v, calls: %d", r, logins.Load())
+	}
 }
 
 func TestSSHPrivateKeyFromPicker(t *testing.T) {
@@ -136,12 +143,17 @@ func TestSSHPrivateKeyFromPicker(t *testing.T) {
 	if r = c.call(t.Context(), request{Op: "instances"}); !r.OK {
 		t.Fatal(r.Code)
 	}
+	// 连接断开后通道不会自行恢复，手机要提示重新登录，不能一直报告网络不可达。
+	peer.Disconnect()
+	if r = c.call(t.Context(), request{Op: "instances"}); r.Code != "expired" {
+		t.Fatalf("lost SSH connection: %s", r.Code)
+	}
 	_, replacement := sshtest.MakeKey(t, ssh.KeyAlgoED25519)
 	peer.NextHost.Store(&replacement)
 	before := peer.Keys.Load()
 	_, r = connect(t.Context(), p)
-	if r.Code != "pinChanged" || peer.Keys.Load() != before {
-		t.Fatalf("host key changed: %s", r.Code)
+	if r.Code != "pinChanged" || r.Fingerprint != sshtest.Fingerprint(replacement) || peer.Keys.Load() != before {
+		t.Fatalf("host key changed: %+v", r)
 	}
 }
 

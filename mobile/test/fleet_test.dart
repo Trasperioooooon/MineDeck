@@ -8,6 +8,8 @@ import 'package:minedeck_mobile/src/models.dart';
 import 'support.dart';
 
 void main() {
+  group('断线与恢复', _recovery);
+
   const lan = Profile(id: 'a', name: 'lan', mode: Access.lan, address: 'http://192.168.0.8:27333');
   const remote = Profile(
     id: 'b',
@@ -177,5 +179,103 @@ void main() {
     await poll;
     await write;
     expect(m.game('松林生存服')!.stopped, isTrue);
+  });
+}
+
+/// 时间由测试推进，不等真实的秒数。
+void _recovery() {
+  const remote = Profile(
+    id: 'b',
+    name: 'https',
+    mode: Access.https,
+    address: 'https://panel.example',
+    pin: 'p',
+  );
+
+  Future<(Fleet, FixtureBridge, Machine)> connected() async {
+    final bridge = FixtureBridge();
+    final fleet = Fleet(bridge, MemoryVault());
+    await fleet.initialize();
+    final m = Machine(remote);
+    await fleet.connect(m, {});
+    return (fleet, bridge, m);
+  }
+
+  testWidgets('短暂断线后自动恢复，不用手动重连', (tester) async {
+    final (fleet, bridge, m) = await connected();
+    bridge.failure = 'unreachable';
+    await tester.pump(const Duration(seconds: 5));
+    expect(m.phase, Phase.offline);
+    bridge.failure = null;
+    await tester.pump(const Duration(seconds: 10));
+    expect(m.ready, isTrue);
+    expect(m.error, isNull);
+    fleet.dispose();
+  });
+
+  testWidgets('长时间连不上时逐步拉长间隔，恢复后重新按正常频率刷新', (tester) async {
+    final (fleet, bridge, m) = await connected();
+    bridge.failure = 'unreachable';
+    bridge.calls.clear();
+    for (var i = 0; i < 300; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    final tries = bridge.calls.where((c) => c['op'] == 'instances').length;
+    expect(tries, inInclusiveRange(5, 12));
+    bridge.failure = null;
+    await tester.pump(const Duration(seconds: 65));
+    expect(m.ready, isTrue);
+    bridge.calls.clear();
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(bridge.calls.where((c) => c['op'] == 'instances').length, greaterThanOrEqualTo(2));
+    fleet.dispose();
+  });
+
+  testWidgets('打开应用时没有网络，联网后用已存会话恢复', (tester) async {
+    final bridge = FixtureBridge()..failure = 'unreachable';
+    final fleet = Fleet(bridge, MemoryVault(hosts: true));
+    await fleet.initialize();
+    await tester.pump();
+    expect(fleet.hosts.map((m) => m.phase), everyElement(Phase.offline));
+    bridge.failure = null;
+    fleet.networkChanged();
+    await tester.pump();
+    expect(fleet.hosts.map((m) => m.ready), everyElement(isTrue));
+    fleet.dispose();
+  });
+
+  testWidgets('写操作超时只报告这次操作，不把开服机标成断开', (tester) async {
+    final (fleet, bridge, m) = await connected();
+    bridge.failures['stop'] = 'timeout';
+    await expectLater(
+      fleet.perform(m, m.servers.first.name, 'stop'),
+      throwsA(isA<DeckError>().having((e) => e.code, 'code', 'timeout')),
+    );
+    expect(m.ready, isTrue);
+    fleet.dispose();
+  });
+
+  testWidgets('重新连接先用现有通道，登录失效才要求重新填写', (tester) async {
+    final bridge = FixtureBridge();
+    final fleet = Fleet(bridge, MemoryVault());
+    await fleet.initialize();
+    final m = Machine(
+      const Profile(id: 'c', name: 'ssh', mode: Access.ssh, address: 'cloud.example', user: 'demo', pin: 'k'),
+    );
+    await fleet.connect(m, {});
+    bridge.failure = 'unreachable';
+    await fleet.refresh(m);
+    expect(m.phase, Phase.offline);
+    bridge.failure = null;
+    expect(await fleet.reconnect(m), isTrue);
+    expect(m.ready, isTrue);
+    bridge.failure = 'expired';
+    await fleet.refresh(m);
+    bridge.failure = null;
+    expect(await fleet.reconnect(m), isFalse);
+    expect(m.phase, Phase.signIn);
+    fleet.dispose();
   });
 }
