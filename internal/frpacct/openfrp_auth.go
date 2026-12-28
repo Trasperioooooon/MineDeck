@@ -148,7 +148,7 @@ func (s *Service) pollAuth(ctx context.Context, req *authRequest, uuid string, p
 		dl, _ := ctx.Deadline()
 		if err := ctx.Err(); err != nil || !time.Now().Before(dl) {
 			if !errors.Is(err, context.Canceled) {
-				s.finishAuth(req, "", ReasonAuthTimeout, "授权已超时，请重新点击「浏览器授权」")
+				s.finishAuth(req, "", ReasonAuthTimeout, "授权已超时，请重新授权")
 			}
 			return
 		}

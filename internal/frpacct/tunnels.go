@@ -120,7 +120,10 @@ func (s *Service) VerifyPlatformTunnelNonLocal(ctx context.Context, provider, pr
 	for i := range ts {
 		if ts[i].ProxyID == pid {
 			if ts[i].Banned != "" {
-				return newErr(403, "这条平台隧道已被封禁："+ts[i].Banned, nil)
+				if ts[i].BannedReason == "" {
+					return newErr(403, "这条平台隧道已被封禁", nil)
+				}
+				return newErr(403, fmt.Sprintf("这条平台隧道已被封禁：%s", ts[i].BannedReason), nil)
 			}
 			return s.checkNonLocalTarget(ts[i].LocalIP, ts[i].LocalPort, checkPort)
 		}
@@ -361,7 +364,7 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	}
 	id, ok := tunnel.ParseProxyID(r.ProxyID) // 同 internal/tunnel 认的写法
 	if !ok {
-		return tunnel.Status{}, newErr(400, "隧道 ID 只能是数字", nil)
+		return tunnel.Status{}, newErr(400, "隧道 ID 须为正整数，不能带正负号", nil)
 	}
 	if r.LocalPort != 0 {
 		if r.NonLocal {
@@ -407,7 +410,10 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	case pt == nil:
 		return tunnel.Status{}, newErr(404, "平台上没有这条隧道（可能已经删除，或属于别的账户），请刷新隧道列表", nil)
 	case pt.Banned != "":
-		return tunnel.Status{}, newErr(400, "这条隧道已被平台封禁："+pt.Banned, nil)
+		if pt.BannedReason == "" {
+			return tunnel.Status{}, newErr(400, "这条隧道已被平台封禁", nil)
+		}
+		return tunnel.Status{}, newErr(400, fmt.Sprintf("这条隧道已被平台封禁：%s", pt.BannedReason), nil)
 	case pt.Type != proto && proto == "tcp":
 		return tunnel.Status{}, newErr(400, "这是一条 "+strings.ToUpper(pt.Type)+" 隧道，游戏联机要用 TCP 隧道", nil)
 	case pt.Type != proto:

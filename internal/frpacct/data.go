@@ -109,6 +109,7 @@ type PlatformTunnel struct {
 	// ExtAddresses OpenFrp 的扩展地址（api.markdown 的 extAddress）。文档没说游戏、语音隧道各该用哪个，MineDeck 一律用 Address，
 	// 这一项只给界面看（未核实）
 	ExtAddresses []string `json:"extAddresses,omitempty"`
+	BannedReason string   `json:"bannedReason"`     // 平台提供的原因，缺失时留空
 	Banned       string   `json:"banned,omitempty"` // 樱花：被平台封禁时的原因
 	// Imported 已经导入本机的话是本机那条隧道的编号，没导入是空串；本机隧道列表读不出来时为 null
 	Imported *string `json:"imported"`

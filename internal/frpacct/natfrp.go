@@ -252,7 +252,8 @@ func (s *Service) nfTunnels(ctx context.Context, c cred, nodes []Node) ([]Platfo
 			NodeID: int(t.Node), NodeName: n.Name, LocalIP: clipText(strings.TrimSpace(string(t.LocalIP)), 64), LocalPort: int(t.LocalPort), Address: natfrpAddr(n.host, string(t.Remote)),
 		}
 		if t.Status == 2 {
-			pt.Banned = platformSays(string(t.StatusReason), s.secretsOf(c)...)
+			pt.BannedReason = platformSays(string(t.StatusReason), s.secretsOf(c)...)
+			pt.Banned = pt.BannedReason
 			if pt.Banned == "" {
 				pt.Banned = "已被平台封禁"
 			}
