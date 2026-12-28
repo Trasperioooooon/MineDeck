@@ -24,6 +24,7 @@ import (
 	"minedeck/internal/inst"
 	"minedeck/internal/instfiles"
 	"minedeck/internal/java"
+	"minedeck/internal/machost"
 	"minedeck/internal/musicshare"
 	"minedeck/internal/ops/catalog"
 	"minedeck/internal/procutil"
@@ -64,7 +65,9 @@ func main() {
 	if flag.NArg() != 0 {
 		os.Exit(unknownSubcommand(flag.Arg(0)))
 	}
-	showMacErrors = runtime.GOOS == "darwin" && !*nogui && !*mcpBridge && !*minimized
+	if macWindowed(runtime.GOOS, *nogui, *minimized, *mcpBridge) {
+		macLaunch = machost.NewSplash()
+	}
 	portExplicit := false
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "port" {
@@ -117,8 +120,13 @@ func main() {
 			fatal("初始化本机安全令牌失败: " + err.Error())
 		}
 	}
-	stopWatching := procutil.StartWatchdog(app.Base)
+	stopWatching := waitForWatchdog(macLaunch, func() func() {
+		return procutil.StartWatchdog(app.Base)
+	})
 	defer stopWatching()
+	if macLaunch != nil {
+		defer macLaunch.Close()
+	}
 	procutil.InitJob() // 确保程序退出后不残留 java/frpc 进程
 	if err := autostart.RemoveLegacy(); err != nil {
 		log.Println("删除旧版（AutoMCHUB）开机自启项失败:", err)
@@ -434,12 +442,8 @@ func rootWarning(goos string, euid int) string {
 	return ""
 }
 
-var showMacErrors bool
-
 func fatal(msg string) {
-	if showMacErrors {
-		macFatal(msg)
-	}
+	reportMacFailure(macLaunch, msg, macFatal)
 	log.Println(msg)
 	if runtime.GOOS == "windows" {
 		// GUI 子系统下没有控制台，弹窗提示

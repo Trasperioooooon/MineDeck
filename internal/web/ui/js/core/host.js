@@ -95,6 +95,8 @@ export const dblClickTime = async () => {
 
 /** 每次启动的编号（宿主在文档创建时注入，刷新后不变）：启动画面靠它判断是不是冷启动。浏览器里是空串。 */
 export const bootId = () => String(window.__MD_BOOT || "");
+/** 宿主是不是已经显示过拼好的图标和字标（Mac 重开时等待上次的服务器停止）：启动画面接着显示，不从头再拼。 */
+export const splashShown = () => !!window.__MD_HOST?.splash;
 
 /**
  * 今天有没有节日效果（宿主建窗口时按本机日期算好注入，见 cmd/minedeck/season.go）："snow" 是两个半球都下雪，"snow-north"、"snow-south"

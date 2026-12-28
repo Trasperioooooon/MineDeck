@@ -33,7 +33,10 @@ func newMacWindow(shell machost.Shell, raw string, stop func()) *macWindow {
 	return &macWindow{shell: shell, base: u, done: make(chan struct{}), stopAll: stop}
 }
 
-func (w *macWindow) run(cfg machost.Config, sig <-chan os.Signal) bool {
+func (w *macWindow) run(cfg machost.Config, sig <-chan os.Signal, splash machost.Splash) bool {
+	if splash != nil {
+		defer splash.Close()
+	}
 	if w.stopAll == nil || w.running == nil {
 		return false
 	}
@@ -118,11 +121,13 @@ func (w *macWindow) event(e machost.Event) (any, error) {
 		if w.systemQuit(e.Reason) {
 			return true, nil
 		}
-		w.requestQuit(time.Now())
+		// 原生覆盖视图移除前只响应系统退出请求。
+		if !e.Splash {
+			w.requestQuit(time.Now())
+		}
 		return nil, nil
 	case "zoom":
-		z, _ := logicalPageZoom(e.Width, e.Height)
-		return z, nil
+		return macZoom(e)
 	case "crash":
 		w.held = false
 		w.ask = closeAsker{}

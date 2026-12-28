@@ -8,7 +8,7 @@
     // 最小化时 screen 可能为空，恢复后按实际所在的显示器计算。
     if (!w || w.miniaturized || (w.styleMask & NSWindowStyleMaskFullScreen)) return;
     NSScreen *screen = w.screen ?: NSScreen.mainScreen;
-    if (!screen || self.fitting || !self.page) return;
+    if (!screen || self.fitting || (!self.page && !self.splash)) return;
     self.fitting = YES;
     NSRect area = screen.visibleFrame;
     // FullSizeContentView 让内容区覆盖标题栏，窗口和页面共用同一组逻辑尺寸。
@@ -24,12 +24,17 @@
 }
 
 - (void)updateZoom {
-    if (!self.page || self.fitting || self.window.miniaturized) return;
-    NSSize size = self.page.bounds.size;
+    if ((!self.page && !self.splash) || self.fitting || self.window.miniaturized) return;
+    NSSize size = self.window.contentView.bounds.size;
     id value = MDEvent(@{@"Kind":@"zoom", @"Width":@(size.width), @"Height":@(size.height)})[@"value"];
     if (![value isKindOfClass:NSNumber.class]) return;
     double zoom = [value doubleValue];
-    if (zoom > 0 && zoom != self.page.pageZoom) self.page.pageZoom = zoom;
+    if (zoom <= 0) return;
+    if (self.splash) {
+        self.splash.pageZoom = zoom;
+        self.splash.needsDisplay = YES;
+    }
+    if (self.page && zoom != self.page.pageZoom) self.page.pageZoom = zoom;
 }
 
 - (void)windowDidResize:(NSNotification *)note { [self updateZoom]; }

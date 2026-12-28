@@ -1,13 +1,12 @@
-//go:build !windows
+//go:build !windows && (!darwin || !cgo)
 
-// 非 Windows 平台桩：本项目仅面向 Windows，此桩只为让依赖本包的代码跨平台可编译。
 package music
 
 import "errors"
 
-var errUnsupported = errors.New("音频采集仅支持 Windows")
+var errUnsupported = errors.New("当前构建不支持音频采集")
 
-// Detect 在非 Windows 平台返回零值（Mode 为 0，表示不能采集）。
+// Detect 在没有采集后端时返回零值。
 func Detect() Capability { return Capability{} }
 
 func ListSources() ([]Source, error) { return nil, errUnsupported }

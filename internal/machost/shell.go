@@ -1,7 +1,10 @@
 // Package machost 只负责 AppKit 事件循环及主线程派发。窗口策略由调用方提供。
 package machost
 
-import "encoding/json"
+import (
+	_ "embed"
+	"encoding/json"
+)
 
 type Config struct {
 	URL, Boot, Season, Color, Light, Dark string
@@ -15,12 +18,24 @@ type Event struct {
 	Path, Name, ID, Folder, Error      string
 	Popup, Download, Response, Success bool
 	Kind, Scheme, Host, URL, Reason    string
-	Main, Zoomed                       bool
+	Main, Zoomed, Splash               bool
 	Port, Millis, Status               int
 	Body                               json.RawMessage
 }
 
 type Handler func(Event) (any, error)
+
+// 由 tools/mac-splash/generate.mjs 从网页图标和字标生成。
+//
+//go:embed splash.png
+var splashPNG []byte
+
+// Splash 的方法均由启动线程调用。Run 接管窗口后，Close 不再关闭它。
+type Splash interface {
+	Show(Config, Handler) bool
+	Pump()
+	Close()
+}
 
 type Shell interface {
 	Run(Config, Handler) bool
