@@ -257,7 +257,7 @@ func (c *cat) runAddonsUpdate(ctx context.Context, t *tasks.Task, i *inst.Instan
 	}
 	for idx, it := range plan {
 		t.Logf("下载 %s %s -> %s（%s）", it.Name, it.Update.From, it.Update.To, it.Update.FileName)
-		tf, derr := c.ModCart.DownloadToTemp(ctx, it.Update, destDir, t.ProgressFn("下载 "+it.Update.FileName), dl.SwitchLogger(t, it.Update.FileName))
+		tf, derr := c.ModCart.DownloadToTemp(ctx, it.Update, destDir, t.FileDownloadProgress(it.Update.FileName), dl.SwitchLogger(t, it.Update.FileName))
 		if derr != nil {
 			cleanupTmp()
 			t.Fail(derr)

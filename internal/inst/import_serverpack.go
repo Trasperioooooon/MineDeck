@@ -41,9 +41,11 @@ func (m *Manager) importServerPackAsync(pack *modpack.Pack, req CreateReq) (stri
 	if req.Tunnel != nil {
 		steps = append(steps, createTunnelStepName)
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("导入服务端 %s（%s %s）", title, req.Core, req.MC), steps)
+	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("导入服务端 %s（%s %s）", title, req.Core, req.MC), steps, tasks.Info{
+		Kind: "server-in", Inst: req.Name, Core: string(req.Core), MC: req.MC, SourceName: title,
+		StepIDs: createStepIDs("unpackServer", "setupTunnel"),
+	})
 	t.EnableCancel()
-	t.SetKind("server-in")
 	go func() {
 		defer m.releaseCreating(req.Name)
 		defer m.releaseCreating(dirKey(dir))

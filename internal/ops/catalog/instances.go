@@ -601,7 +601,7 @@ func (c *cat) instanceOps() {
 
 	c.reg.Register(&ops.Op{ // 后台任务：查单个任务的进度
 		Name: "task.get", Title: "查看任务进度", Level: ops.Read,
-		Desc:   "新建实例、导入整合包、接管已有服务器、换 Java、交接包导入导出、换地图的后台任务：各步骤状态、下载进度、日志、告警；inst 是任务操作的服务器（目前只有换地图的任务带）。",
+		Desc:   "新建实例、导入整合包、接管已有服务器、换 Java、交接包导入导出、换地图的后台任务：各步骤状态、下载进度、日志、告警；inst 是任务操作的服务器。",
 		Params: ops.Object(map[string]*ops.Schema{"id": ops.String("任务编号")}, "id"),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {

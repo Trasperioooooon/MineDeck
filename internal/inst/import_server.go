@@ -66,9 +66,11 @@ func (m *Manager) importServerAsync(pack *modpack.Pack, req CreateReq) (string, 
 	if req.Tunnel != nil {
 		steps = append(steps, createTunnelStepName)
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("导入服务端 %s", title), steps)
+	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("导入服务端 %s", title), steps, tasks.Info{
+		Kind: "server-in", Inst: req.Name, SourceName: title,
+		StepIDs: []string{"unpackServer", "detectCore", "prepareJava", "registerServer", "setupTunnel"},
+	})
 	t.EnableCancel()
-	t.SetKind("server-in") // 任务页按它换说法：这条路不下载服务端（要下载核心的 importServerPackAsync 也用这个 kind）
 	go func() {
 		defer m.releaseCreating(req.Name)
 		defer m.releaseCreating(dirKey(dir))
@@ -143,7 +145,7 @@ func (m *Manager) runServerImport(ctx context.Context, t *tasks.Task, pack *modp
 		return fmt.Errorf("认出了 %s %s，但没法确定该用哪个 Java（服务端没写，本地也没有版本清单）。请先解压，用「新建服务器 → 接管本地服」自己选 Java。", core, mc)
 	}
 	t.Logf("使用 Java %d", major)
-	javaPath, err := resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch)
+	javaPath, err := resolveJava(ctx, major, t.Logf, t.JavaDownloadProgress(major), t.NetSwitch)
 	if err != nil {
 		return err
 	}

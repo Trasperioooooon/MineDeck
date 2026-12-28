@@ -14,6 +14,7 @@ import (
 )
 
 type Step struct {
+	ID     string `json:"stepId,omitempty"`
 	Name   string `json:"name"`
 	Status string `json:"status"` // pending | running | done | error | cancelled（用户取消时正在做的那一步）
 }
@@ -56,11 +57,32 @@ type PendingItem struct {
 	Options []string `json:"options"`        // 可用处置：skip、local、trust 的子集
 }
 
+// Info 在任务加入列表前一并登记。导入时 SourceName 可能是包名，不能据此定位实例。
+type Info struct {
+	Kind, Inst, Core, MC, SourceName string
+	StepIDs                          []string // 顺序与 StartStep 的下标相同
+}
+
+// Progress 补充原标签的用途。同一个文件的计数变化时 ItemID 不变。
+// HideLabel 表示步骤已经写明当前动作，Detail 则只补充步骤未包含的部分。
+type Progress struct {
+	Kind      string `json:"kind"` // download、copy 或 other，决定进度停滞时的提示
+	ItemID    string `json:"itemId"`
+	HideLabel bool   `json:"hideLabel,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+type LogMeta struct {
+	Index        int    `json:"index"` // 从 0 开始，指向本次快照的 Log
+	Kind         string `json:"kind"`
+	OmittedCount int    `json:"omittedCount"`
+}
+
 type Snapshot struct {
 	ID        string        `json:"id"`
 	Title     string        `json:"title"`
 	Kind      string        `json:"kind,omitempty"` // 空 = 新建 / 导入（部署）；adopt = 接管已有服务器；java = 换 Java。界面按它换说法
-	Inst      string        `json:"inst,omitempty"` // 操作的是哪台服务器（SetInst），没设的没有；换地图的结果是一句话，任务页靠它回到那台服务器
+	Inst      string        `json:"inst,omitempty"` // 任务操作的实际实例，可能与导入包的名称不同
 	Steps     []Step        `json:"steps"`
 	Log       []string      `json:"log"`
 	Label     string        `json:"label"`
@@ -74,6 +96,13 @@ type Snapshot struct {
 	Result    string        `json:"result,omitempty"`
 	Warnings  []Warning     `json:"warnings,omitempty"`
 	Pending   []PendingItem `json:"pending,omitempty"` // 整合包导入的待决文件（已结束的任务也可能有）：逐项列出、待用户处置
+
+	Core       string    `json:"core,omitempty"`
+	MC         string    `json:"mc,omitempty"`
+	SourceName string    `json:"sourceName,omitempty"`
+	Progress   *Progress `json:"progress,omitempty"`
+	LogMeta    []LogMeta `json:"logMeta,omitempty"`
+
 	// Net 最近一次出问题以后还没有新的下载进度时才有（下载又动起来、换了步骤就清掉）
 	Net *NetRetry `json:"net,omitempty"`
 	// NetSwitch 这一步里刚换过线路（原线路持续过慢，见 netswitch.go），换过以后留 10 秒，下载动起来也不清掉
@@ -113,6 +142,11 @@ type Task struct {
 	canCancel bool
 	cancelled bool // 用户的取消请求收下了（Cancel）
 	endCancel bool // 按「已取消」结束的（EndCancelled），见 Snapshot.Cancelled
+
+	core       string
+	mc         string
+	sourceName string
+	progress   Progress
 
 	cleanupFailed bool // 失败以后半成品没清干净（MarkCleanupFailed），见 Snapshot.CleanupFailed
 
@@ -164,6 +198,10 @@ func NewManager() *Manager { return NewManagerAt("") }
 
 // New 创建任务并返回其生命周期 context。
 func (mg *Manager) New(title string, steps []string) (*Task, context.Context) {
+	return mg.NewWithInfo(title, steps, Info{})
+}
+
+func (mg *Manager) NewWithInfo(title string, steps []string, info Info) (*Task, context.Context) {
 	mg.mu.Lock()
 	defer mg.mu.Unlock()
 	// 成功和进行中的任务不会落盘。每次启动从头编号会让旧任务页指向新任务。
@@ -172,9 +210,14 @@ func (mg *Manager) New(title string, steps []string) (*Task, context.Context) {
 	for mg.m[id] != nil {
 		id = "t" + rand.Text()[:10]
 	}
-	t := &Task{mgr: mg, id: id, title: title}
-	for _, s := range steps {
-		t.steps = append(t.steps, Step{Name: s, Status: "pending"})
+	t := &Task{mgr: mg, id: id, title: title, kind: info.Kind, inst: info.Inst,
+		core: info.Core, mc: info.MC, sourceName: info.SourceName}
+	for i, name := range steps {
+		step := Step{Name: name, Status: "pending"}
+		if i < len(info.StepIDs) {
+			step.ID = info.StepIDs[i]
+		}
+		t.steps = append(t.steps, step)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
@@ -304,6 +347,7 @@ func (t *Task) StartStep(i int) {
 		t.steps[i].Status = "running"
 	}
 	t.label, t.done, t.total = "", 0, 0
+	t.progress = Progress{}
 	t.netCount, t.netHost, t.netWhat, t.netAt = 0, "", "", time.Time{}
 	t.switchFrom, t.switchTo, t.switchAt = "", "", time.Time{}
 }
@@ -426,12 +470,26 @@ func (t *Task) ResolvePending(ids []string) []PendingItem {
 
 // ProgressFn 返回带标签的进度回调。
 func (t *Task) ProgressFn(label string) func(done, total int64) {
+	return t.ProgressWith(label, Progress{})
+}
+
+// ProgressWith 与原始标签和字节数一起更新，避免并行下载时串到另一个文件。
+func (t *Task) ProgressWith(label string, info Progress) func(done, total int64) {
 	return func(done, total int64) {
 		t.mu.Lock()
 		t.label, t.done, t.total = label, done, total
+		t.progress = info
 		t.netAt = time.Time{} // 下载又动起来了：不再提示「在重试」（次数留着，再出问题接着数）
 		t.mu.Unlock()
 	}
+}
+
+func (t *Task) JavaDownloadProgress(major int) func(int64, int64) {
+	return t.ProgressWith(fmt.Sprintf("下载 Java %d", major), Progress{Kind: "download", ItemID: fmt.Sprintf("java.%d", major)})
+}
+
+func (t *Task) FileDownloadProgress(name string) func(int64, int64) {
+	return t.ProgressWith("下载 "+name, Progress{Kind: "download", ItemID: "file." + name})
 }
 
 func (t *Task) Finish(result string) {
@@ -552,6 +610,7 @@ func (t *Task) Snapshot() Snapshot {
 	cancelled, cancelling := t.cancelState()
 	s := Snapshot{
 		ID: t.id, Title: t.title, Kind: t.kind, Inst: t.inst, Label: t.label,
+		Core: t.core, MC: t.mc, SourceName: t.sourceName,
 		Done: t.done, Total: t.total,
 		Ended: t.ended, CanCancel: t.canCancel && !t.ended, CanRetry: t.canRetryLocked(),
 		Err: t.err, ErrHint: t.errHint, Result: t.result,
@@ -559,6 +618,13 @@ func (t *Task) Snapshot() Snapshot {
 	}
 	s.Steps = append(s.Steps, t.steps...)
 	s.Log = t.logLines()
+	if t.logCut > 0 {
+		s.LogMeta = []LogMeta{{Index: logHead, Kind: "cut", OmittedCount: t.logCut}}
+	}
+	if t.progress.ItemID != "" {
+		info := t.progress
+		s.Progress = &info
+	}
 	s.Warnings = append(s.Warnings, t.warnings...)
 	s.Pending = append(s.Pending, t.pending...)
 	if !t.netAt.IsZero() && !t.ended {

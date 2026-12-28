@@ -32,6 +32,61 @@ module.exports = {
     }
   },
 
+  "任务快照：按字段显示名称、核心、进度、慢提示与日志省略行": async t => {
+    const id = "typed-progress";
+    const base = {
+      id, kind: "adopt", title: "接管服务器 错误名称（paper 1.0）",
+      inst: "测试服（A 1）", core: "fabric", mc: "1.21.4",
+      steps: [{ stepId: "copyServer", name: "Step A", status: "running" }],
+      label: "Step A (1/2)", progress: { kind: "copy", itemId: "server", hideLabel: true },
+      log: ["……（已省略）", "cut", "line A", "line B"],
+      logMeta: [{ index: 1, kind: "cut", omittedCount: 2 }],
+    };
+    const send = diff => t.state({ stage3: { tasks: { [id]: { ...base, ...diff } } } });
+    await send({});
+    const page = await t.open("#/task/" + id, { query: "?slowMs=100" });
+    await page.waitForSelector(".tk-slow");
+    t.eq(await page.textContent(".tk-cn"), base.inst, "名称里的括号不是版本");
+    t.eq(await page.textContent(".tk-cs"), "Fabric · 1.21.4", "快照自带核心和版本");
+    t.eq(await page.textContent(".tk-lbl"), "", "进度标签由字段隐藏");
+    t.ok((await page.getAttribute(".tk-slow", "data-tip")).includes("复制耗时较长"), "接管复制阶段");
+    t.ok((await page.getAttribute("#t-title span", "data-tip")).includes("正在复制服务器文件"), "复制接管使用对应说明");
+    t.eq(await page.locator(".tk-log-line.is-cut").allTextContents(), ["cut"], "仅标记省略行");
+    await send({
+      label: "payload", progress: { kind: "download", itemId: "artifact", detail: "1/2" },
+      log: ["……（已省略）", "cut 3", "line B", "line C"],
+      logMeta: [{ index: 1, kind: "cut", omittedCount: 3 }],
+    });
+    await t.until(async () => (await page.textContent(".tk-lbl")) === "1/2", "只显示进度补充内容");
+    t.eq(await page.locator(".tk-log-line").allTextContents(), ["……（已省略）", "cut 3", "line B", "line C"], "截断后总长度不变时仍同步日志");
+    await t.until(async () => (await page.getAttribute(".tk-slow", "data-tip")).includes("下载较慢"), "下载提示不用标签前缀");
+    await send({
+      steps: [{ stepId: "checkServer", name: "复制服务器文件", status: "running" }],
+      label: "下载", progress: { kind: "other", itemId: "check" },
+    });
+    await t.until(async () => (await page.textContent(".tk-lbl")) === "下载", "完整标签");
+    await t.until(async () => (await page.getAttribute(".tk-slow", "data-tip")).includes("检查与登记"), "结构化字段优先于旧名称");
+  },
+
+  "导入服务端：按步骤标识区分安装流程，来源名称与实际跳转目标分开": async t => {
+    const inst = "机械动力整合包";
+    const task = {
+      id: "typed-install", kind: "server-in", title: "other", inst, sourceName: "pack",
+      core: "forge", mc: "1.20.1", steps: [{ stepId: "downloadCore", name: "Step", status: "running" }],
+      label: "Step", progress: { kind: "other", itemId: "step" }, canCancel: true,
+    };
+    await t.state({ stage3: { tasks: { [task.id]: task } } });
+    const page = await t.open("#/task/" + task.id);
+    await page.waitForSelector("#t-cancel");
+    t.eq(await page.textContent(".tk-cn"), "pack", "无本地草稿的导入中封面保留包名");
+    t.eq(await page.textContent(".tk-lbl"), "Step", "结构化标签不按步骤名消除");
+    t.ok((await page.getAttribute("#t-title span", "data-tip")).includes("按包内声明的版本安装服务端"), "步骤标识指定安装流程");
+    await t.state({ stage3: { tasks: { [task.id]: { ...task, ended: true, canCancel: false } } } });
+    await page.waitForSelector("#t-go");
+    await page.click("#t-go");
+    await page.waitForFunction(name => decodeURIComponent(location.hash) === "#/inst/" + name + "/console", inst);
+  },
+
   "运行中任务：步骤括号归一化、30格经验条、慢提示黄条、日志折行与取消确认": async t => {
     await t.state({
       stage3: {

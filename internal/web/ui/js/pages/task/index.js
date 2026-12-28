@@ -29,6 +29,10 @@ import {
   peekModCartHandoff,
   saveTaskMeta,
 } from "../../parts/create/handoff.js";
+import {
+  copyingServer, isAdoptCopy, isServerPackInstall, logCut, logLineClass,
+  progressKind, progKeyOf, shownProgLabel, stepLabel, taskMeta,
+} from "./snapshot.js";
 
 export const styles = ["pages/task.css"];
 
@@ -323,11 +327,6 @@ function fmtBytes(n) {
   return v.toFixed(i ? 1 : 0) + " " + units[i];
 }
 
-// B3-19：步骤名去掉括号里的补充细节，保持左侧步骤条简洁对齐
-function cleanStepName(name) {
-  return String(name || "").replace(/（[^）]*）|\([^)]*\)/g, "").trim() || String(name || "");
-}
-
 function getSlowThresholdMs() {
   const fromSearch = new URLSearchParams(location.search).get("slowMs");
   const hashQ = location.hash.includes("?") ? location.hash.split("?")[1] : "";
@@ -338,14 +337,6 @@ function getSlowThresholdMs() {
     if (Number.isFinite(n) && n >= 0) return n;
   }
   return DEFAULT_SLOW_MS;
-}
-
-function parseMetaFromTitle(title) {
-  const s = String(title || "");
-  // 例：「创建服务器 测试服（paper 1.21.4）」「导入整合包 极致优化（fabric 1.21.4）」
-  const m = /^(?:创建服务器|导入整合包|导入服务端|导入交接包|接管服务器|更换地图|安装待装清单|导出交接包|更换服务端构建|重新安装核心|更新|迁移隧道|迁移)\s+(.+?)(?:（([A-Za-z0-9_-]+)\s+([^）]+)）)?$/.exec(s);
-  if (m) return { name: m[1].trim(), core: (m[2] || "").toLowerCase(), mc: m[3] || "" };
-  return { name: s, core: "", mc: "" };
 }
 
 function parentDirOf(filePath) {
@@ -373,38 +364,6 @@ function activeNetRetry(t) {
 
 function isSafeHttpsUrl(raw) {
   return typeof raw === "string" && /^https:\/\//i.test(raw.trim());
-}
-
-function isAdoptCopy(task, meta) {
-  if (meta?.place === "copy") return true;
-  return Array.isArray(task?.steps) && task.steps.some(s => String(s.name || "").includes("复制服务器文件"));
-}
-
-// 只带启动脚本的服务端包（inst/import_serverpack.go）：和现成服务端同一类任务（server-in），
-// 步骤是新建那六步（Go 的 createSteps）加「解压服务端文件」，认其中「下载服务端核心」那一步（运行时步骤名后面可能带括号）。
-// 只对 server-in 用：交接包导入也有这一步。
-function isServerPackInstall(task) {
-  return Array.isArray(task?.steps) && task.steps.some(s => String(s.name || "").includes("下载服务端核心"));
-}
-
-function shownProgLabel(task, label) {
-  if (!label) return "";
-  const cur = (task.steps || []).find(s => s.status === "running" || s.status === "error" || s.status === "cancelled");
-  const sn = cur ? cleanStepName(cur.name) : "";
-  if (sn && sn.includes(label)) return "";
-  if (sn && label.startsWith(sn)) return label.slice(sn.length).replace(/^（|）$/g, "").trim();
-  return label;
-}
-
-function progKeyOf(label) {
-  return String(label || "").replace(/（[^）]*）$/, "");
-}
-
-function logLineClass(line) {
-  if (/^\u274c/.test(line)) return "tk-log-line is-err";
-  if (/^\s*\u26a0/.test(line)) return "tk-log-line is-warn";
-  if (/^……（(?:中间的\s*\d+\s*行|已省略)/.test(line)) return "tk-log-line is-cut";
-  return "tk-log-line";
 }
 
 export function mount(ctx) {
@@ -470,6 +429,7 @@ export function mount(ctx) {
   let prevProgKey = "";
   let xpFlashed = false;
   let renderedLogCount = 0;
+  let renderedCut = null;
   let renderedCoverSig = "";
   let renderedQText = "";
   let renderedQTip = "";
@@ -504,7 +464,7 @@ export function mount(ctx) {
     const list = servers.value || [];
     const found = inst ? list.find(x => x.name === inst) : null;
     if (found?.core) return String(found.core);
-    return parseMetaFromTitle(t?.title).core || "";
+    return taskMeta(t).core || "";
   }
 
   function specOf(t) {
@@ -564,7 +524,7 @@ export function mount(ctx) {
     }
     const meta = getTaskMeta(taskId);
     if (meta?.name) return meta.name;
-    const parsed = parseMetaFromTitle(t.title);
+    const parsed = taskMeta(t);
     return parsed.name || "";
   }
 
@@ -621,6 +581,7 @@ export function mount(ctx) {
     prevProgKey = "";
     xpFlashed = false;
     renderedLogCount = 0;
+    renderedCut = null;
     renderedCoverSig = "";
     renderedQText = "";
     renderedQTip = "";
@@ -688,10 +649,16 @@ export function mount(ctx) {
     paintCover(t);
   }
 
+  // 从任务列表重开时，导入完成前仍显示来源包名。跳转和待决文件只用实际服务器名。
+  function displayName(t, meta, parsed) {
+    if (parsed.sourceName && (!t.ended || t.error)) return meta?.name || parsed.sourceName;
+    return resolveInstName(t);
+  }
+
   function paintCover(t) {
     const meta = getTaskMeta(taskId) || {};
-    const parsed = parseMetaFromTitle(t.title);
-    const instName = resolveInstName(t) || meta.name || parsed.name || t.title || "后台任务";
+    const parsed = taskMeta(t);
+    const instName = displayName(t, meta, parsed) || meta.name || parsed.name || t.title || "后台任务";
     const srv = (servers.value || []).find(s => s.name === instName);
     const core = (meta.core || srv?.core || parsed.core || "unknown").toLowerCase();
     const mc = meta.mc || srv?.mc || parsed.mc || "";
@@ -892,7 +859,7 @@ export function mount(ctx) {
       const s = list[i] || {};
       const st = s.status || "pending";
       const rawName = String(s.name || "");
-      const label = cleanStepName(rawName);
+      const label = stepLabel(s);
       let row = stepsEl.children[i];
       if (!row) {
         row = h("div", { class: `tk-step is-${st}`, "data-step-status": st, "data-step-raw": rawName },
@@ -920,7 +887,7 @@ export function mount(ctx) {
 
   function paintProg(t) {
     if (t.label) {
-      lastProgress = { label: t.label, done: Number(t.done) || 0, total: Number(t.total) || 0 };
+      lastProgress = { progress: t.progress, label: t.label, done: Number(t.done) || 0, total: Number(t.total) || 0 };
     }
     const cells = [...xpEl.children];
     let key = "";
@@ -947,8 +914,8 @@ export function mount(ctx) {
         const done = Number(src.done) || 0;
         const total = Number(src.total) || 0;
         pctNum = total > 0 ? Math.min(100, (done / total) * 100) : 0;
-        key = progKeyOf(src.label);
-        lbl = t.label ? shownProgLabel(t, src.label) : "";
+        key = progKeyOf(src);
+        lbl = t.label ? shownProgLabel(t) : "";
         bytes = done > 0 || total > 0
           ? `${fmtBytes(done) || "0 B"}${total > 0 ? " / " + fmtBytes(total) : ""}`
           : "";
@@ -992,11 +959,9 @@ export function mount(ctx) {
   }
 
   function slowTooltipOf(t) {
-    if (activeNetRetry(t) || /^下载/.test(String(t.label || ""))) return SLOW_TIP_DL;
-    if (t.kind === "adopt" && (
-      /^复制/.test(String(t.label || "")) ||
-      (Array.isArray(t.steps) && t.steps.some(s => s.status === "running" && String(s.name || "").startsWith("复制")))
-    )) {
+    const kind = progressKind(t);
+    if (activeNetRetry(t) || kind === "download") return SLOW_TIP_DL;
+    if (t.kind === "adopt" && (kind === "copy" || copyingServer(t))) {
       return SLOW_TIP_BY_KIND.adoptCopy;
     }
     return SLOW_TIP_BY_KIND[t.kind || ""] || SLOW_TIP_BY_KIND[""];
@@ -1075,15 +1040,32 @@ export function mount(ctx) {
 
   function paintLog(t) {
     const lines = Array.isArray(t.log) ? t.log : [];
-    if (lines.length < renderedLogCount) {
+    const cut = logCut(t, lines.length);
+    if (lines.length === renderedLogCount && cut?.index === renderedCut?.index && cut?.omittedCount === renderedCut?.omittedCount) return;
+    const atBottom = logList.scrollTop + logList.clientHeight >= logList.scrollHeight - 8;
+    const resetCut = renderedCut && (!cut || cut.index !== renderedCut.index || cut.omittedCount < renderedCut.omittedCount);
+    if (lines.length < renderedLogCount || resetCut) {
       logList.replaceChildren();
       renderedLogCount = 0;
+      renderedCut = null;
     }
+    // 达到上限后总行数不变。保留未淘汰的节点，仅移动省略行后的窗口。
+    if (cut && renderedLogCount > cut.index && cut.omittedCount !== renderedCut?.omittedCount) {
+      const i = cut.index;
+      if (!renderedCut) {
+        logList.insertBefore(h("div", { class: "tk-log-line is-cut" }), logList.children[i]);
+      }
+      logList.children[i].textContent = String(lines[i]);
+      const removed = Math.min(cut.omittedCount - (renderedCut?.omittedCount || 0), logList.children.length - i - 1);
+      for (let n = 0; n < removed; n++) logList.children[i + 1].remove();
+      renderedLogCount = logList.children.length;
+    }
+    renderedCut = cut;
     if (lines.length === renderedLogCount) return;
-    const atBottom = logList.scrollTop + logList.clientHeight >= logList.scrollHeight - 8;
+    const legacy = !Array.isArray(t.logMeta) && !t.steps?.some(s => s.stepId);
     const frag = document.createDocumentFragment();
     for (let i = renderedLogCount; i < lines.length; i++) {
-      frag.appendChild(h("div", { class: logLineClass(lines[i]), text: String(lines[i]) }));
+      frag.appendChild(h("div", { class: logLineClass(lines[i], i, cut, legacy), text: String(lines[i]) }));
     }
     logList.appendChild(frag);
     renderedLogCount = lines.length;
@@ -1743,7 +1725,7 @@ export function mount(ctx) {
     const seq = taskSeq;
     const curId = taskId;
     const sp = specOf(task);
-    const name = resolveInstName(task) || "此任务";
+    const name = displayName(task, getTaskMeta(taskId), taskMeta(task)) || "此任务";
     const choice = await ctx.wait(confirm({
       danger: true,
       icon: "stop",
@@ -1979,6 +1961,7 @@ export function mount(ctx) {
       done: t.done || 0,
       total: t.total || 0,
       logLen: (t.log || []).length,
+      omitted: logCut(t, (t.log || []).length)?.omittedCount,
       ended: !!t.ended,
     });
     if (progressSig !== lastSig) {

@@ -425,6 +425,9 @@ func TestExportImportRoundtripFull(t *testing.T) {
 	if isnap.Err != "" {
 		t.Fatalf("导入失败：%s\n日志：%s", isnap.Err, strings.Join(isnap.Log, "\n"))
 	}
+	if isnap.Inst != "B 接手" || isnap.SourceName != "A 的服" || isnap.Core != "paper" || isnap.MC != "1.20.1" {
+		t.Errorf("导入包信息和实际目标应分别记录：%+v", isnap)
+	}
 	if isnap.Kind != "transfer-in" || isnap.Result != "B 接手" {
 		t.Errorf("导入任务不对：%+v", isnap)
 	}

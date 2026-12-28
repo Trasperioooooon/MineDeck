@@ -61,6 +61,11 @@ type CreateReq struct {
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
 var createSteps = []string{"解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本"}
 
+// 与 installCoreSteps 的下标对应。额外的步骤只会追加在末尾。
+func createStepIDs(extra ...string) []string {
+	return append([]string{"resolveVersion", "prepareJava", "downloadCore", "installCore", "writeConfig", "writeScripts"}, extra...)
+}
+
 // validateCreate 校验创建请求并返回目标目录（供普通创建与整合包导入共用）。
 func (m *Manager) validateCreate(req *CreateReq) (string, error) {
 	if err := checkInstanceReq(req, true); err != nil {
@@ -196,7 +201,9 @@ func (m *Manager) CreateAsync(req CreateReq) (string, error) {
 	if req.Tunnel != nil {
 		steps = append(steps, createTunnelStepName)
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("创建服务器 %s（%s %s）", req.Name, req.Core, req.MC), steps)
+	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("创建服务器 %s（%s %s）", req.Name, req.Core, req.MC), steps, tasks.Info{
+		Inst: req.Name, Core: string(req.Core), MC: req.MC, StepIDs: createStepIDs("setupTunnel"),
+	})
 	t.EnableCancel()
 	go func() {
 		defer m.releaseCreating(req.Name)
