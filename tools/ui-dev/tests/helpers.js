@@ -59,6 +59,7 @@ class Case {
   constructor(browser) {
     this.browser = browser;
     this.mock = null; // { url, port, state, close }：state 就是仿真后端的内存数据，可以直接读
+    this.others = []; // startAnother 另起的后端
     this.ctx = null;
     this.page = null;
     this.opens = 0;
@@ -95,6 +96,13 @@ class Case {
   async startMock() {
     if (!this.mock) this.mock = await start();
     return this.mock;
+  }
+
+  /** 另起一个仿真后端，当作远端的机器。由 close 收尾：先关页面再关它，否则页面上还连着的请求会断开，记成一条控制台报错。 */
+  async startAnother() {
+    const m = await start();
+    this.others.push(m);
+    return m;
   }
 
   /**
@@ -247,7 +255,7 @@ class Case {
 
   async close() {
     if (this.ctx) await this.ctx.close().catch(() => {});
-    if (this.mock) await this.mock.close().catch(() => {});
+    for (const m of [this.mock, ...this.others]) if (m) await m.close().catch(() => {});
   }
 }
 

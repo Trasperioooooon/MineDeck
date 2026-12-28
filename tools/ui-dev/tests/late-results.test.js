@@ -135,10 +135,9 @@ module.exports = {
 
   "换地图：核对的时候改选了别的地图，先前那张的计划晚到也不算，导入的是眼下这张": async t => {
     await t.state({ world: { reset: true, quick: false } });
-    const hold = holdOf(/\/api\/world\/plan$/, "POST");
-    const page = await t.open(inst(PACK, "world/map"), { host: true, setup: hold.setup });
-    const imports = [];
-    page.on("request", r => { if (r.method() === "POST" && r.url().endsWith("/api/world/import")) imports.push(r.postDataJSON()); });
+    // 导入只看发出去的是哪一份计划，扣住不答：下面只改了交给页面的那份，仿真后端自己那份仍是拦下的，放过去会回 400
+    const hold = holdOf(/\/api\/world\/plan$/, "POST"), sent = holdOf(/\/api\/world\/import$/, "POST");
+    const page = await t.open(inst(PACK, "world/map"), { host: true, setup: async ctx => { await hold.setup(ctx); await sent.setup(ctx); } });
     await page.fill(".wd-prow input", "D:\\Maps\\multi-pack.zip");
     await page.click('.wd-prow button[aria-label="检测地图路径"]');
     const cand = id => page.click(`.wd-cand[data-cand-id="${id}"]`), next = () => page.click('.wd-foot .k-btn-pri:has-text("下一步")');
@@ -159,9 +158,9 @@ module.exports = {
     await hold.held[0].go(d => clean(d, "c2"));
     await page.waitForTimeout(300);
     await page.click('#dialogs [data-key="ok"]');
-    await t.until(() => imports.length === 1, "发出导入");
+    await t.until(() => sent.held.length === 1, "发出导入");
     t.ok(plans.c1 && plans.c2 && plans.c1 !== plans.c2, "两张地图各有各的计划");
-    t.eq(imports[0].planId, plans.c1, "导入的是确认框里问的那一张");
+    t.eq(sent.held[0].req.postDataJSON().planId, plans.c1, "导入的是确认框里问的那一张");
   },
 
   "换地图：核对的时候只改选、没再点下一步，晚到的计划不会把人带走": async t => {
