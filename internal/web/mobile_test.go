@@ -70,8 +70,17 @@ func TestMobileHTTPSManagement(t *testing.T) {
 	opts["pin"] = strings.Repeat("0", 64)
 	phone.do(t, "open", args, "pinChanged")
 	opts["pin"] = first.Fingerprint
-	opened := phone.do(t, "open", args, "")
 	var auth struct{ Session string }
+	// 没有选择保存登录状态时，会话不交给手机端。
+	once := phone.do(t, "open", args, "")
+	if json.Unmarshal(once.Data, &auth) != nil || auth.Session != "" {
+		t.Fatal("session exported without consent")
+	}
+	phone.do(t, "logout", nil, "")
+	phone.do(t, "close", nil, "")
+	phone.do(t, "new", nil, "")
+	opts["keep"] = true
+	opened := phone.do(t, "open", args, "")
 	if json.Unmarshal(opened.Data, &auth) != nil || auth.Session == "" {
 		t.Fatal("no saved HTTPS session")
 	}

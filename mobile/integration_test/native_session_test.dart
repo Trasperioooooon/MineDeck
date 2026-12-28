@@ -62,6 +62,7 @@ void main() {
         'kind': 'https',
         'address': 'https://$host:$tls',
         'password': password,
+        'keep': true,
       };
       await verify(remote, params, 'trustCert', cert);
       final data =
