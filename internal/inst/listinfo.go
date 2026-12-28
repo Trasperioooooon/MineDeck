@@ -4,9 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/serverprops"
 )
@@ -81,7 +83,7 @@ func WhitelistOn(dir string) *bool {
 
 // MineDeckFiles 接管来的服务器的文件夹里，MineDeck 自己写的、移出列表以后还会留在那儿的文件和文件夹（相对路径，存在的才列）。
 // 移出列表的确认框里照着这份说（可用性走查 U30）；instance.json 不在里面，它会改名成 instance.json.bak，界面另外说。
-// 照写它们的代码列：接管（adopt.go 开头的清单）、启动脚本（writeRunBat）、老版本的 log4shell 缓解、游戏内 AI 的设置和记账、
+// 照写它们的代码列：接管（adopt.go 开头的清单）、启动脚本（launch.WriteScript）、老版本的 log4shell 缓解、游戏内 AI 的设置和记账、
 // 改配置文件时留的备份（.minedeck）、和自家模组之间的端口和令牌（config/minedeck）。
 // eula.txt 不列：分不清是不是 MineDeck 写的（多数是服务端自己或用户写的），写的也只是一句同意。
 // 不是接管来的服务器返回 nil：文件夹本来就是 MineDeck 建的。
@@ -90,7 +92,7 @@ func (i *Instance) MineDeckFiles() []string {
 		return nil
 	}
 	s := i.SettingsSnapshot()
-	names := []string{runScriptName(), runScriptBackup()}
+	names := []string{launch.ScriptName(runtime.GOOS), runScriptBackup()}
 	if strings.HasPrefix(s.LaunchTarget, "args:") { // 只有 Forge / NeoForge 的 user_jvm_args.txt 是 MineDeck 改写过的
 		names = append(names, "user_jvm_args.txt", jvmArgsBackup)
 	}

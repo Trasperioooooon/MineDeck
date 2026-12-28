@@ -9,28 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 )
-
-// 参数怎么写进 run.bat：都加引号；% 写两个；自带的双引号写两个；挨着双引号的反斜杠、结尾的反斜杠写两个
-// （java.exe 按 VC 运行库的规矩拆参数，反斜杠挨着双引号才算转义）；别处的反斜杠原样。
-func TestBatQuoteArgForJava(t *testing.T) {
-	for in, want := range map[string]string{
-		`C:\My Server\`: `"C:\My Server\\"`,
-		`C:\a\\`:        `"C:\a\\\\"`,
-		`a\b`:           `"a\b"`,
-		`say "hi"`:      `"say ""hi"""`,
-		`a\"b`:          `"a\\""b"`,
-		"%PATH%":        `"%%PATH%%"`,
-		`a\%b`:          `"a\%%b"`,
-		"a\nb":          `"a b"`,
-		"":              `""`,
-	} {
-		if got := batQuoteArg(in); got != want {
-			t.Errorf("batQuoteArg(%q) = %s，应为 %s", in, got, want)
-		}
-	}
-}
 
 // 真让 cmd 跑 run.bat、起真的 java，看 JVM 收到的系统属性和 JVM 参数里写的是否一字不差：
 // cmd 那一层不能多执行命令，java.exe 那一层不能把参数拆错、串位。找不到 java 就跳过（GitHub 的 Windows 机器上有）。
@@ -74,7 +55,7 @@ func TestRunBatArgsReachJava(t *testing.T) {
 	// 不给启动目标，命令行里就没有 -jar：java 会先去读 -jar 指的那个文件，没有就直接报错，轮不到 -version
 	i := &Instance{Settings: Settings{Name: "demo", Core: mcsrc.CorePaper, MC: "1.20.1", JavaPath: java,
 		XmxMB: 256, XmsMB: 128, ExtraJVM: extra}, Dir: dir}
-	if err := writeRunBat(i); err != nil {
+	if err := launch.WriteScript(launchSpec(i), "windows"); err != nil {
 		t.Fatal(err)
 	}
 	// 第二遍用 /v:on 打开延迟展开，和有人在注册表里给 cmd 全局打开它是一回事
@@ -121,7 +102,7 @@ func TestRunBatNoInjection(t *testing.T) {
 			"-Dpct=%PATH%",
 		},
 	}, Dir: dir}
-	if err := writeRunBat(i); err != nil {
+	if err := launch.WriteScript(launchSpec(i), "windows"); err != nil {
 		t.Fatal(err)
 	}
 	bat, err := os.ReadFile(filepath.Join(dir, "run.bat"))

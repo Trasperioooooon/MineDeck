@@ -12,10 +12,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -364,7 +366,7 @@ func TestAdoptFollowsBundledLog4j(t *testing.T) {
 				t.Fatalf("%v\n%s", err, log)
 			}
 			i, _ := m.Get("老 Paper")
-			script := mustRead(t, filepath.Join(dir, runScriptName()))
+			script := mustRead(t, filepath.Join(dir, launch.ScriptName(runtime.GOOS)))
 			saved, err := readSettings(dir)
 			if err != nil {
 				t.Fatal(err)
@@ -498,8 +500,8 @@ func TestMigrateLog4jDropsWhenSelfFixed(t *testing.T) {
 		if saved, err := readSettings(i.Dir); err != nil || !slices.Equal(saved.ExtraJVM, want) {
 			t.Errorf("%s：instance.json：%v %q", i.Name, err, saved.ExtraJVM)
 		}
-		if script := mustRead(t, filepath.Join(i.Dir, runScriptName())); strings.Contains(script, "log4j.configurationFile") || !strings.Contains(script, log4jNoLookups) {
-			t.Errorf("%s：%s 要跟着摘掉引用、别的不动：\n%s", i.Name, runScriptName(), script)
+		if script := mustRead(t, filepath.Join(i.Dir, launch.ScriptName(runtime.GOOS))); strings.Contains(script, "log4j.configurationFile") || !strings.Contains(script, log4jNoLookups) {
+			t.Errorf("%s：%s 要跟着摘掉引用、别的不动：\n%s", i.Name, launch.ScriptName(runtime.GOOS), script)
 		}
 		for _, f := range []string{log4jXML, log4jXML17} {
 			if got := mustRead(t, filepath.Join(i.Dir, f)); got != "<Configuration>原来的</Configuration>" {
@@ -545,8 +547,8 @@ func TestMigrateLog4jAddsMissingConfig(t *testing.T) {
 	if saved, err := readSettings(oldPaper.Dir); err != nil || !slices.Equal(saved.ExtraJVM, oldPaper.ExtraJVM) {
 		t.Errorf("老 Paper：instance.json：%v %q", err, saved.ExtraJVM)
 	}
-	if script := mustRead(t, filepath.Join(oldPaper.Dir, runScriptName())); !strings.Contains(script, log4jConfigCB) {
-		t.Errorf("老 Paper：%s 要跟着加上引用：\n%s", runScriptName(), script)
+	if script := mustRead(t, filepath.Join(oldPaper.Dir, launch.ScriptName(runtime.GOOS))); !strings.Contains(script, log4jConfigCB) {
+		t.Errorf("老 Paper：%s 要跟着加上引用：\n%s", launch.ScriptName(runtime.GOOS), script)
 	}
 	if got := mustRead(t, filepath.Join(oldPaper.Dir, log4jXMLCB)); got != craftBukkitLog4jBody[log4jXMLCB] {
 		t.Errorf("老 Paper：自带的那份要写进去、是原样：%q", got)
@@ -573,8 +575,8 @@ func TestMigrateLog4jAddsMissingConfig(t *testing.T) {
 		if saved, err := readSettings(i.Dir); err != nil || !slices.Equal(saved.ExtraJVM, want) {
 			t.Errorf("%s：instance.json：%v %q", i.Name, err, saved.ExtraJVM)
 		}
-		if script := mustRead(t, filepath.Join(i.Dir, runScriptName())); !strings.Contains(script, log4jConfigKey+xml) {
-			t.Errorf("%s：%s 要跟着加上引用：\n%s", i.Name, runScriptName(), script)
+		if script := mustRead(t, filepath.Join(i.Dir, launch.ScriptName(runtime.GOOS))); !strings.Contains(script, log4jConfigKey+xml) {
+			t.Errorf("%s：%s 要跟着加上引用：\n%s", i.Name, launch.ScriptName(runtime.GOOS), script)
 		}
 		if _, err := os.Stat(filepath.Join(i.Dir, xml)); err != nil {
 			t.Errorf("%s：配置文件要在：%v", i.Name, err)
@@ -613,10 +615,10 @@ func TestMigrateLog4jAddOffline(t *testing.T) {
 	args := []string{log4jNoLookups, "-Dmy.flag=1"}
 	i := migrateInst(t, m, "老服", mcsrc.CoreVanilla, "1.12.2", args)
 	beforeJSON := mustRead(t, filepath.Join(i.Dir, "instance.json"))
-	beforeScript := mustRead(t, filepath.Join(i.Dir, runScriptName()))
+	beforeScript := mustRead(t, filepath.Join(i.Dir, launch.ScriptName(runtime.GOOS)))
 
 	m.MigrateLog4j(context.Background())
-	if !slices.Equal(i.ExtraJVM, args) || mustRead(t, filepath.Join(i.Dir, "instance.json")) != beforeJSON || mustRead(t, filepath.Join(i.Dir, runScriptName())) != beforeScript {
+	if !slices.Equal(i.ExtraJVM, args) || mustRead(t, filepath.Join(i.Dir, "instance.json")) != beforeJSON || mustRead(t, filepath.Join(i.Dir, launch.ScriptName(runtime.GOOS))) != beforeScript {
 		t.Fatalf("没下载成不该动参数和文件：%q", i.ExtraJVM)
 	}
 	if _, err := os.Stat(filepath.Join(i.Dir, log4jXML)); !os.IsNotExist(err) {
@@ -857,6 +859,7 @@ func TestLog4jCraftBukkitConsole(t *testing.T) {
 	writeJar(t, filepath.Join(spigot.Dir, "server.jar"), jars["Spigot"])
 	officialLog4jXMLFile(t, spigot.Dir, log4jXML17)
 	startFake(t, m, spigot)
+	scriptName := launch.ScriptName(runtime.GOOS)
 	lines, launch := launchLine(t, spigot)
 	if !strings.Contains(lines[launch], log4jConfig17CB) || strings.Contains(lines[launch], log4jConfig17+" ") || silent(lines) ||
 		!slices.ContainsFunc(lines[:launch], func(l string) bool {
@@ -868,8 +871,8 @@ func TestLog4jCraftBukkitConsole(t *testing.T) {
 	if saved, err := readSettings(spigot.Dir); err != nil || !slices.Equal(saved.ExtraJVM, want) || !slices.Equal(spigot.ExtraJVMSnapshot(), want) {
 		t.Fatalf("instance.json 要跟着换：%v %q", err, saved.ExtraJVM)
 	}
-	if script := mustRead(t, filepath.Join(spigot.Dir, runScriptName())); !strings.Contains(script, log4jConfig17CB) || strings.Contains(script, log4jConfig17+" ") {
-		t.Fatalf("%s 要跟着换：\n%s", runScriptName(), script)
+	if script := mustRead(t, filepath.Join(spigot.Dir, scriptName)); !strings.Contains(script, log4jConfig17CB) || strings.Contains(script, log4jConfig17+" ") {
+		t.Fatalf("%s 要跟着换：\n%s", scriptName, script)
 	}
 	if got := mustRead(t, filepath.Join(spigot.Dir, log4jXML17CB)); got != craftBukkitLog4jBody[log4jXML17CB] {
 		t.Fatalf("自带的那份要写进去：%q", got)

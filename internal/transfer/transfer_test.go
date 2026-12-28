@@ -458,7 +458,7 @@ func TestExportImportRoundtripFull(t *testing.T) {
 	if log := strings.Join(isnap.Log, "\n"); !strings.Contains(log, "-XX:+UseG1GC") {
 		t.Errorf("日志里该写明原来的 JVM 参数没带过来：\n%s", log)
 	}
-	// 到启动参数这一层：启动脚本与托管启动共用 launchArgs
+	// 预览当前设置时，启动参数与托管启动和脚本生成共用 launch.Args。
 	scriptName := transferRunScriptName()
 	got, err := os.ReadFile(filepath.Join(i.Dir, scriptName))
 	if err != nil {
@@ -469,7 +469,11 @@ func TestExportImportRoundtripFull(t *testing.T) {
 			t.Errorf("%s 里没有 %s：\n%s", scriptName, want, got)
 		}
 	}
-	args := inst.LaunchArgsOf(i)
+	preview, err := i.PreviewSettings(0, 0, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := preview.LaunchArgs
 	if len(args) < 4 || args[len(args)-1] != "nogui" || args[len(args)-2] != "server.jar" {
 		t.Errorf("launchArgs 不对：%v", args)
 	}

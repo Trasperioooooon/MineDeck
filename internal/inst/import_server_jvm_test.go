@@ -13,6 +13,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/jvmscript"
+	"minedeck/internal/launch"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
 )
@@ -129,7 +130,7 @@ func TestFilterScriptJVMOwnRunBat(t *testing.T) {
 	dir := t.TempDir()
 	i := &Instance{Settings: Settings{Name: "原来那台", JavaPath: `C:\Java\jdk-17\bin\java.exe`, XmxMB: 4096, XmsMB: 1024,
 		LaunchTarget: "jar:paper-1.20.1-100.jar", ExtraJVM: []string{"-XX:+UseG1GC", "-javaagent:authlib.jar=x", "-Dlog4j2.formatMsgNoLookups=true"}}, Dir: dir}
-	if err := writeRunBat(i); err != nil {
+	if err := launch.WriteScript(launchSpec(i), "windows"); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "run.bat"))
@@ -151,7 +152,7 @@ func TestFilterScriptJVMOwnRunBat(t *testing.T) {
 		if strings.HasPrefix(d.arg, "-Xm") {
 			t.Errorf("内存不算没带：%+v", d)
 		}
-		if strings.EqualFold(d.arg, fullStackTraceFlag) {
+		if strings.EqualFold(d.arg, launch.FullStackTraceFlag) {
 			t.Errorf("默认完整堆栈参数由 MineDeck 自动附带，不应列成没带：%+v", d)
 		}
 		if strings.Contains(d.arg, "encoding") && d.why != whyEncoding {
@@ -165,7 +166,7 @@ func TestFilterScriptJVMOwnRunSh(t *testing.T) {
 	dir := t.TempDir()
 	i := &Instance{Settings: Settings{Name: "原来那台", JavaPath: "/usr/lib/jvm/java-17/bin/java", XmxMB: 4096, XmsMB: 1024,
 		LaunchTarget: "jar:paper-1.20.1-100.jar", ExtraJVM: []string{"-XX:+UseG1GC", "-javaagent:authlib.jar=x", "-Dlog4j2.formatMsgNoLookups=true"}}, Dir: dir}
-	if err := writeRunSh(i); err != nil {
+	if err := launch.WriteScript(launchSpec(i), "linux"); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "run.sh"))
@@ -224,8 +225,8 @@ func TestImportServerArchiveCarriesScriptJVM(t *testing.T) {
 			t.Errorf("不该带过来 %s（当前平台应优先 %s）：%q", bad, wantScript, got)
 		}
 	}
-	if i.XmxMB != 4096 || !strings.Contains(mustRead(t, filepath.Join(dir, runScriptName())), "-XX:+UseG1GC") {
-		t.Errorf("内存按导入页上填的，%s 里要有带过来的参数：%d", runScriptName(), i.XmxMB)
+	if i.XmxMB != 4096 || !strings.Contains(mustRead(t, filepath.Join(dir, launch.ScriptName(runtime.GOOS))), "-XX:+UseG1GC") {
+		t.Errorf("内存按导入页上填的，%s 里要有带过来的参数：%d", launch.ScriptName(runtime.GOOS), i.XmxMB)
 	}
 	sn := tk.Snapshot()
 	w := warningOf(tk, "script-jvm")

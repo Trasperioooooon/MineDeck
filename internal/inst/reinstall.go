@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/forgeinstaller"
 	"minedeck/internal/java"
+	"minedeck/internal/launch"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
@@ -274,7 +276,7 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	}
 	m.raiseProxyJava(t, i, staged)
 	if strings.HasPrefix(i.LaunchTarget, "args:") { // Forge / NeoForge 1.17 起：user_jvm_args.txt 也跟着重新生成（同草图，别的核心不说这一句）
-		t.Logf("已按这台服务器的设置重新生成 %s、user_jvm_args.txt", runScriptName())
+		t.Logf("已按这台服务器的设置重新生成 %s、user_jvm_args.txt", launch.ScriptName(runtime.GOOS))
 	}
 	t.Logf("核心已重新安装 ✔ %s均未改动，下次启动生效", keptLabel(s.Core))
 	if i.Console != nil {
@@ -384,7 +386,7 @@ func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
 		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d", need, have, staged.JavaMajor)
 	case saved:
 		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d，在 MineDeck 中启动时生效；但没能更新 %s（%v），里面仍是原来的 Java。请在「设置 → 启动与内存」里点一次保存",
-			need, have, staged.JavaMajor, runScriptName(), err)
+			need, have, staged.JavaMajor, launch.ScriptName(runtime.GOOS), err)
 	default:
 		t.Logf("核心已经换好，但没能把 Java %d 换成 Java %d（%v），设置里仍是原来的。这个版本需要 Java %d 或更高，请在「设置 → 启动与内存」中更换以后再启动",
 			have, staged.JavaMajor, err, need)
