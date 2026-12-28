@@ -4,7 +4,8 @@
 // Win10 退回整机环回（默认播放设备上的全部声音），会把游戏声音、语音聊天一起录进去，要提醒用户。
 // 输出统一为 48kHz、16 位、单声道 PCM，每 20ms 一帧（960 个采样），即 Simple Voice Chat 的帧格式。
 //
-// 纯 Go，不用 cgo：COM 接口按 vtable 手工调用；ActivateAudioInterfaceAsync 的完成回调对象
+// macOS 14.2 及以上通过 cgo 使用 Core Audio 进程 tap，只支持按程序采集。
+// Windows 使用纯 Go，COM 接口按 vtable 手工调用。ActivateAudioInterfaceAsync 的完成回调对象
 // 用 syscall.NewCallback 搭 vtable（见 com_windows.go）。用法：
 //
 //	c, err := music.Start(music.Options{Mode: music.ModeProcess, PID: pid})
@@ -15,6 +16,7 @@ package music
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -68,7 +70,11 @@ func capabilityFor(major, minor, build uint32) Capability {
 }
 
 func (c Capability) String() string {
-	return fmt.Sprintf("%s（%d.%d.%d）→ %s", osName(c.Major, c.Build), c.Major, c.Minor, c.Build, c.Mode)
+	name := osName(c.Major, c.Build)
+	if runtime.GOOS == "darwin" && c.Major >= 14 {
+		name = "macOS"
+	}
+	return fmt.Sprintf("%s（%d.%d.%d）→ %s", name, c.Major, c.Minor, c.Build, c.Mode)
 }
 
 func osName(major, build uint32) string {
@@ -85,17 +91,6 @@ func osName(major, build uint32) string {
 		return "Windows 10"
 	}
 	return "Windows 8.1 或更早"
-}
-
-// Source 是一个可选的音源：在播放设备上开了音频会话的进程（同一进程的多个会话已合并）。
-type Source struct {
-	PID     uint32
-	Exe     string   // exe 文件名；取不到（如权限不足）时为空
-	Path    string   // exe 完整路径；取不到时为空
-	Name    string   // 会话显示名，多数程序不设置
-	Playing bool     // 会话处于活动状态：开着音频流（正在出声，或暂停了但没关流）
-	Peak    float32  // 列举时刻的峰值电平，0–1
-	Devices []string // 会话所在的播放设备，默认设备带「（默认）」
 }
 
 // Device 是一个播放设备（整机录音时可以指定录哪一个）。
@@ -131,7 +126,7 @@ const (
 	FormatFloat      = "float"     // float32 双声道 48kHz，WAVEFORMATEXTENSIBLE（同 OBS），加系统转换
 	FormatPCM16      = "pcm16"     // int16 双声道 48kHz，WAVEFORMATEX（同微软示例，只改采样率），加系统转换
 	FormatPCM16At44k = "pcm16-44k" // int16 双声道 44.1kHz，与微软示例完全相同，由本包重采样到 48kHz
-	FormatNative     = "native"    // 仅整机录音：用设备混音格式，不让系统转换，由本包下混、重采样
+	FormatNative     = "native"    // 使用设备格式。Windows 仅整机录音可指定，Mac 在 StreamInfo 中返回此值
 )
 
 // Options 是采集参数。
@@ -158,18 +153,8 @@ type StreamInfo struct {
 	Input         string // 采集流的格式，如「float32 2 声道 48000Hz」
 	Convert       string // 本包做的处理，如「下混 2→1，重采样 44100→48000Hz」
 	SystemConvert bool   // 是否让系统转换格式（AUTOCONVERTPCM | SRC_DEFAULT_QUALITY）
-	BufferFrames  uint32 // IAudioClient::GetBufferSize 的结果
+	BufferFrames  uint32 // 设备缓冲区的采样帧数
 	Warning       string // 非空时要提醒用户
-}
-
-// Stats 是采集统计。
-type Stats struct {
-	Packets         uint64 // 收到的包
-	InFrames        uint64 // 收到的采样帧（同一时刻的所有声道算一帧）
-	SilentPackets   uint64 // 带 AUDCLNT_BUFFERFLAGS_SILENT 的包（已按静音补零）
-	Discontinuities uint64 // 带 AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY 的包（采集有断档）
-	Frames          uint64 // 交出的 20ms 帧
-	Dropped         uint64 // 帧通道满了丢掉的帧
 }
 
 // ErrProcessExited 表示按进程录音的目标进程已经退出。
@@ -186,10 +171,15 @@ type Capture struct {
 	mu       sync.Mutex
 	err      error
 	stats    Stats
+	tapRing  *tapRing // 仅在持有 mu 时读取或移除，避免采集结束后访问原生内存
 }
 
-// Info 返回协商出的采集格式。
-func (c *Capture) Info() StreamInfo { return c.info }
+// Info 返回当前的采集格式和警告。macOS 切换输出设备后会重新协商。
+func (c *Capture) Info() StreamInfo {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.info
+}
 
 // Frames 返回帧通道；采集结束后关闭。
 func (c *Capture) Frames() <-chan Frame { return c.frames }
@@ -208,10 +198,10 @@ func (c *Capture) Err() error {
 func (c *Capture) Stats() Stats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.stats
+	return c.stats.withCallbacks(c.tapRing)
 }
 
-// Stop 停止采集，等采集线程停流、释放 COM 对象和事件句柄并退出后返回 Err()。可重复调用。
+// Stop 停止采集，等采集线程释放资源并退出后返回 Err()。可重复调用。
 func (c *Capture) Stop() error {
 	c.stopOnce.Do(c.stop)
 	<-c.done
