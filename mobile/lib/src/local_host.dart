@@ -37,7 +37,7 @@ class LocalHost extends ChangeNotifier {
   String get lastExport => _data['lastExport'] ?? '';
   int get lastSize => number(_data['lastSize']);
   bool get running => phase == 'running';
-  bool get stopped => const ['new', 'ready', 'stopped', 'error'].contains(phase);
+  bool get stopped => const ['new', 'stopped', 'error'].contains(phase);
   bool get busy => _writing || exportStep.isNotEmpty;
   String get logDetail => _lines.isEmpty ? '' : _lines.reversed.take(8).toList().reversed.join('\n');
 

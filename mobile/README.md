@@ -5,7 +5,7 @@ Flutter 客户端支持 Android 和 iOS，可以管理已有的局域网和云�
 ## 在安卓手机上开服
 
 1. 将手机接入可信的私有 Wi-Fi。首次使用选「用这台手机开服」。已有开服机时点「服务器 → ＋」或「开服机 → 用这台手机开服」。
-2. 默认 Java 堆上限为 2 GB，可选 1、2 或 3 GB。点击 Minecraft EULA 阅读协议，由用户本人同意后点「一键开服」。首次使用 Wi-Fi 从 Mojang 下载约 54 MiB 的原版 1.21.11 服务端，启动前检查长度与 SHA-1。手机无需 root、Termux 或单独安装 Java。
+2. 默认 Java 堆上限为 2 GB，可选档位按手机内存计算，最高 3 GB。4 GB 内存的手机固定为 1 GB。点击 Minecraft EULA 阅读协议，由用户本人同意后点「一键开服」。首次使用 Wi-Fi 从 Mojang 下载约 56 MB 的原版 1.21.11 服务端，启动前检查长度与 SHA-1。手机无需 root、Termux 或单独安装 Java。
 3. 在「这台手机」的服务器概览复制或分享游戏地址。仅支持同一局域网内的 Java 版客户端，游戏端口为 25565，启用正版验证。没有设置公网转发或跨版本代理。Wi-Fi 切换后会撤回失效地址，需要重新绑定时请停服再开。
 4. 再次启动可直接点首页卡片上的「启动」。停止后可调整内存上限。点「停止」并确认，等待「已停止」再关闭应用。运行时不要直接划掉应用、强制关闭进程或切断网络。
 
@@ -21,7 +21,7 @@ Flutter 客户端支持 Android 和 iOS，可以管理已有的局域网和云�
 
 - ZIP 包含 `world/` 下已有的主世界、下界、末地与玩家数据。解压后可在电脑上使用同版本服务器读取。压缩包不包含 Java、服务端、服务器配置、连接凭据和运行日志。世界与玩家数据可能包含私人信息，分享前请核对。
 - 在停服确认时取消，服务器继续运行。在文件选择器里取消，服务器保持停止，可以重新选择位置。目标写入失败时注意检查未完成的目标文件。原存档留在应用私有空间，卸载或清除数据前应先将导出文件保存到应用外。
-- 当前仅支持一个本机世界。实验包、管理预览包和正式应用使用独立的 Android 应用标识，存档和协议记录不互通。尚未提供自动迁移与手机端导入功能。请保留仍有存档的旧包。
+- 当前仅支持一个本机世界。预览包和正式应用使用不同的 Android 应用标识，存档和协议记录不互通。尚未提供自动迁移与手机端导入功能。卸载旧包之前先导出其中的存档。
 - 本机开服要求 Android API 26 及以上、ARM64、4 KiB 内存页，并且安装包带有本机运行时。当前真机验证限一台 Android 16 的 vivo 手机。iOS、其他架构、16 KiB 内存页和纯管理构建只显示远程管理。见[集成验收记录](../docs/测试与评审/2026-12-28-安卓本机开服集成验收.md)。
 
 ## 添加开服机
@@ -70,15 +70,11 @@ try {
 
 ### Android 运行时与纯管理构建
 
-包含 `android-arm64` 的构建默认准备 Android OpenJDK 21。构建电脑需安装 Python 3.12、JDK 17（`javac` 和 `jar` 可在 PATH 调用）及 Android NDK 28.2.13676358。Gradle 在 `preBuild` 时调用[准备脚本](tool/prepare_host_lab.py)，下载固定版本的[第三方 JRE](https://github.com/Project-crafting/openjdk-android-hostcraft/releases/tag/openjdk-2026.11.01-0456)，核对固定 SHA-256。可通过环境变量 `PYTHON` 指定解释器。运行时来源与 OpenJDK、NDK 声明打包至 `assets/host/`。Minecraft 服务端不随 APK 分发。
+包含 `android-arm64` 的构建默认准备 Android OpenJDK 21。构建电脑需安装 Python 3.12、JDK 17（`javac` 和 `jar` 可在 PATH 调用）及 Android NDK 28.2.13676358。Gradle 在 `preBuild` 时调用[准备脚本](tool/prepare_runtime.py)，下载固定版本的[第三方 JRE](https://github.com/Project-crafting/openjdk-android-hostcraft/releases/tag/openjdk-2026.11.01-0456)，核对固定 SHA-256。可通过环境变量 `PYTHON` 指定解释器。运行时来源与 OpenJDK、NDK 声明打包至 `assets/host/`。Minecraft 服务端不随 APK 分发。
 
-离线构建可先在 `mobile/` 执行 `python tool/prepare_host_lab.py --archive <jre-21-aarch64.tar.xz>`。使用 `ANDROID_HOME` 查找 NDK，也可传 `--ndk`。生成物在 `.dart_tool/host-lab/`，清理 Flutter 缓存后需要重新准备。仅构建 ARM64 时将预览命令的目标设为 `--target-platform android-arm64`。
+离线构建可先在 `mobile/` 执行 `python tool/prepare_runtime.py --archive <jre-21-aarch64.tar.xz>`。使用 `ANDROID_HOME` 查找 NDK，也可传 `--ndk`。生成物在 `.dart_tool/host-runtime/`，清理 Flutter 缓存后需要重新准备。仅构建 ARM64 时将预览命令的目标设为 `--target-platform android-arm64`。
 
-设置 `MINEDECK_MANAGER_ONLY=true` 可构建不带本机运行时、前台开服服务和唤醒锁权限的管理包。仅构建 x86_64 和 32 位 ARM 时也走纯管理路径。旧独立实验包仅保留复验入口，如需复验，使用 `MINEDECK_HOST_LAB=true` 和 `-t lib/host_lab.dart`，不要将该开关用于常规集成版。
-
-### 安卓本机开服实验
-
-早期独立实验的记录和限制见[首次真机验证](../docs/测试与评审/2026-12-28-安卓本机开服验证.md)。常规安卓客户端使用 `lib/main.dart`。
+设置 `MINEDECK_MANAGER_ONLY=true` 可构建不带本机运行时、前台开服服务和唤醒锁权限的管理包。仅构建 x86_64 和 32 位 ARM 时也走纯管理路径。
 
 ### iOS
 

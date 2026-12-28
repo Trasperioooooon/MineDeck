@@ -82,7 +82,6 @@ internal class HostChannel(private val activity: Activity) : MethodChannel.Metho
                     runtime.setMemory(call.argument<Int>("heap") ?: 2)
                     null
                 }
-                "probe" -> { runtime.prepare(); null }
                 "start" -> {
                     runtime.begin(call.argument<Boolean>("agreed") == true, call.argument<Int>("heap") ?: 2,
                         call.argument<String>("name").orEmpty())

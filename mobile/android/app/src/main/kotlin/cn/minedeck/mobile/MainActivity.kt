@@ -14,11 +14,6 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cn.minedeck.mobile/host")
             .setMethodCallHandler(hosting)
-        if (packageName.endsWith(".hostlab")) {
-            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cn.minedeck.mobile/host-lab")
-                .setMethodCallHandler(hosting)
-            if (HostRuntime.supported(this)) HostRuntime.get(this).prepare()
-        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cn.minedeck.mobile/key")
             .setMethodCallHandler { call, result ->
                 if (call.method != "pick") {

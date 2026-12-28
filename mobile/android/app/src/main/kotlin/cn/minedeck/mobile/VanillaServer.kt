@@ -15,6 +15,10 @@ import javax.net.ssl.HttpsURLConnection
 /** 下载地址、长度和摘要均来自同一份 Mojang 版本清单。 */
 internal class VanillaServer(private val context: Context,private val dir:File) {
     private val jar=File(dir,"server.jar")
+    @Volatile private var active: HttpsURLConnection? = null
+
+    /** 取消下载。读取可能正停在网络上，断开连接才能马上返回。 */
+    fun abort() { active?.disconnect() }
 
     companion object {
         const val VERSION = "1.21.11"
@@ -60,6 +64,7 @@ internal class VanillaServer(private val context: Context,private val dir:File) 
         conn.connectTimeout=20000
         conn.readTimeout=45000
         conn.setRequestProperty("Accept-Encoding","identity")
+        active=conn
         try {
             check(conn.responseCode==200) { "HTTP ${conn.responseCode}" }
             check(conn.contentLengthLong in listOf(-1L,SIZE)) {"Unexpected server length"}
@@ -80,6 +85,7 @@ internal class VanillaServer(private val context: Context,private val dir:File) 
             check(verified(pending)) {"Server integrity check failed"}
             check(pending.setReadOnly() && pending.renameTo(jar)) {"Server install failed"}
         } finally {
+            active=null
             conn.disconnect()
             pending.delete()
         }
@@ -100,7 +106,7 @@ internal class VanillaServer(private val context: Context,private val dir:File) 
         p.setProperty("enable-status","true")
         p.setProperty("management-server-enabled","false")
         p.setProperty("level-name","world")
-        p.setProperty("motd",if (context.packageName.endsWith(".hostlab")) "MineDeck Android Lab" else "MineDeck Android")
+        p.setProperty("motd","MineDeck Android")
         p.setProperty("max-players",CAPACITY.toString())
         p.setProperty("view-distance","4")
         p.setProperty("simulation-distance","3")

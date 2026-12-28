@@ -135,7 +135,7 @@ internal class HostRuntime private constructor(private val context: Context) {
     }
 
     private fun checkIdle() {
-        check(phase in setOf("new", "ready", "stopped", "error") && process == null && !export.busy) { "busy" }
+        check(phase in setOf("new", "stopped", "error") && process == null && !export.busy) { "busy" }
     }
 
     private fun checkJava() {
@@ -144,20 +144,6 @@ internal class HostRuntime private constructor(private val context: Context) {
         val version = java.probe { log(it) }
         synchronized(this) { javaVersion = version }
         Log.i(TAG, "Java self-test passed")
-    }
-
-    /** 实验包仍可在未开服时单独自检。普通管理端只在用户点开服后启动 JVM。 */
-    @Synchronized fun prepare() {
-        if (javaVersion.isNotEmpty() || phase == "preparing") return
-        checkIdle()
-        error = ""
-        state("preparing")
-        thread(name = "md-java-check") {
-            try {
-                checkJava()
-                synchronized(this) { state("ready") }
-            } catch (e: Exception) { fail("java", e) }
-        }
     }
 
     @Synchronized fun begin(agreed: Boolean, gb: Int, name: String) {
@@ -297,10 +283,12 @@ internal class HostRuntime private constructor(private val context: Context) {
             phase == "checking" || phase == "downloading" -> "download"
             else -> "start"
         }
+        // 进程启动之前取消的，无论当时停在自检、下载还是等待网络，都按正常停止处理。
+        val dropped = cancel && process == null
         process?.destroy()
         clearProcess()
         restart = false
-        if (cancel && e.message == "cancelled") {
+        if (dropped) {
             state("stopped")
             prefs.edit().putBoolean("unclean", false).apply()
         } else {
@@ -314,6 +302,7 @@ internal class HostRuntime private constructor(private val context: Context) {
             // Java 进程还没有启动，取消准备或下载即可。
             cancel = true
             state("stopping")
+            thread(name = "md-cancel") { game.abort() }
             return true
         }
         if (phase != "running" && (again || flush || phase != "starting")) return false
@@ -344,7 +333,7 @@ internal class HostRuntime private constructor(private val context: Context) {
         return finished
     }
 
-    @Synchronized fun safelyStopped() = phase in setOf("stopped", "error", "ready") &&
+    @Synchronized fun safelyStopped() = phase in setOf("stopped", "error") &&
         process == null && !saveError && (!saveRequested || saveConfirmed)
 
     @Synchronized fun send(raw: String): Boolean {

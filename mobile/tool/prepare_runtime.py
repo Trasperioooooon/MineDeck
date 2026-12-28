@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = "jre-21-aarch64.tar.xz"
 RELEASE = "https://github.com/Project-crafting/openjdk-android-hostcraft/releases/download/openjdk-2026.11.01-0456/"
 DIGEST = "c08cfde14f20ea23df983389beb525e556585dad467f434315a2094d2add3f2f"
-OUTPUT = ROOT / ".dart_tool" / "host-lab"
+OUTPUT = ROOT / ".dart_tool" / "host-runtime"
 ABI = "arm64-v8a"
 
 
