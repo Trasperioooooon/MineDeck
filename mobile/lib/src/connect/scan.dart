@@ -71,6 +71,8 @@ class _ScanState extends State<_Scan> {
                       ),
                     ),
                     overlayBuilder: (_, _) => IgnorePointer(child: _Finder(context.skin.accent)),
+                    // 相机启动要一两秒，先把取景框画出来。
+                    placeholderBuilder: (_) => _Finder(context.skin.accent),
                   ),
                 SafeArea(
                   bottom: false,

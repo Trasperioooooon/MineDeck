@@ -35,7 +35,7 @@ class HostsPage extends StatelessWidget {
       children: [
         const StorageNotice(),
         if (hosts.isEmpty)
-          Blank(w.homeEmptyTitle)
+          const Ways()
         else
           for (final m in hosts)
             Padding(padding: const EdgeInsets.only(bottom: 12), child: Rows([_HostRow(m)])),

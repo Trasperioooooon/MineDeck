@@ -145,6 +145,7 @@ class _ConsoleState extends State<ConsolePage> {
     return SkinScope(
       skin: s,
       child: PageBase(
+        wide: true,
         child: Padding(
           padding: EdgeInsets.only(bottom: keyboard),
           child: Column(

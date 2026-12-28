@@ -383,10 +383,11 @@ class _LogCardState extends State<_LogCard> {
               listenable: feed!,
               builder: (context, _) {
                 final lines = feed!.lines;
+                final broken = feed!.issue != null || !widget.host.ready;
                 if (lines.isEmpty) {
                   return Text(
-                    feed!.issue == null ? w.consoleWaiting : w.errorLogStream,
-                    style: face(Scale.small, color: feed!.issue == null ? s.muted : s.termWarn),
+                    broken ? w.errorLogStream : w.consoleWaiting,
+                    style: face(Scale.small, color: broken ? s.termWarn : s.muted),
                   );
                 }
                 return Column(
