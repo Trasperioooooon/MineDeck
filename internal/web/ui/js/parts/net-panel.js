@@ -1,6 +1,7 @@
 // 联机方式与穿透节点面板部件（C8：按穿透平台公开接口文档、API.md 与草图独立重写）。
 // 向导第四步、导入的联机一步（mode: "pick"）与详情页「联机」（mode: "manage"）共用。
 
+import { addressText } from "./create/address.js";
 import { api as rawApi, isLeft } from "../core/api.js";
 import { appInfo } from "../core/data.js";
 import { h } from "../core/dom.js";
@@ -394,7 +395,7 @@ export function createNetPanel(opts = {}) {
     const copyBtn = createCopyButton({ text: full, label: "复制", tip: "复制" });
     copyBtn.disabled = !full || !remotePortOk(rPort);
     if (host) {
-      const sp = h("span", { class: "np-bigaddr-mono", text: full || `${hostPort(host, "")}:` });
+      const sp = addressText("np-bigaddr-mono", full || `${hostPort(host, "")}:`);
       setTip(sp, full);
       return [sp, copyBtn];
     }
@@ -412,7 +413,7 @@ export function createNetPanel(opts = {}) {
     const addrLabel = h("span", { class: "np-lb", text: "公网联机地址" });
     setTip(addrLabel, "玩家在多人游戏中添加服务器时使用此地址");
     const bigAddr = h("div", { class: "np-bigaddr" },
-      h("span", { class: "np-bigaddr-mono", text: addrText }),
+      addressText("np-bigaddr-mono", addrText),
       portUnknown
         ? (() => {
           const u = h("span", { class: "np-bigaddr-unk", text: "端口启动后才知道" });
@@ -480,7 +481,7 @@ export function createNetPanel(opts = {}) {
 
     const lanBigAddr = lanIp
       ? h("div", { class: "np-bigaddr" },
-        h("span", { class: "np-bigaddr-mono", text: lanAddrText }),
+        addressText("np-bigaddr-mono", lanAddrText),
         portUnknown
           ? (() => {
             const u = h("span", { class: "np-bigaddr-unk", text: "端口启动后才知道" });

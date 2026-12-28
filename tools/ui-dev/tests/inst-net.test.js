@@ -180,6 +180,11 @@ module.exports = {
     // 点「更换节点」走 C9 原子迁移成功
     await page.click('.nt-card-acts button:has-text("更换节点")');
     await page.waitForSelector(".nt-swap-left");
+    await page.click('[data-nfil="udp"]');
+    await page.fill(".np-nbar input", "#12");
+    await page.waitForSelector(".np-ngh-cnt:text-is('0 个可用')");
+    t.eq(await page.locator(".np-nd").count(), 1, "筛选后只剩当前节点，不计为可选");
+    await page.fill(".np-nbar input", "");
     t.eq(await page.locator(".nt-swap-left .k-btn-ico").getAttribute("aria-label"), "返回隧道", "换节点返回按钮含无障碍名称（建议-19）");
     t.eq((await page.textContent(".nt-swap-left .k-btn-ico")).trim(), "", "换节点返回按钮为纯图标按钮（建议-19）");
     await page.click('.np-nd[data-node="17"]');

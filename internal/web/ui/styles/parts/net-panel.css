@@ -152,6 +152,8 @@
   gap: var(--sp-10);
   min-height: 24px;
   flex: none;
+  flex-wrap: wrap;
+  row-gap: var(--sp-8);
 }
 
 .np-lh > .ico {
@@ -172,10 +174,13 @@
   display: flex;
   align-items: center;
   gap: var(--sp-8);
+  max-width: 100%;
 }
 
 .np-lh-right .k-sw-lbl {
   font-weight: var(--fw-medium);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .np-lbody {
@@ -286,20 +291,17 @@
 }
 
 .np-vnone {
-  position: absolute;
-  left: var(--sp-20);
-  right: var(--sp-20);
-  bottom: var(--sp-20);
   display: flex;
   align-items: flex-start;
   gap: var(--sp-6);
   font-size: var(--fs-small);
   line-height: var(--lh-small);
   color: var(--faint);
-  transition: opacity var(--dur-state) var(--ease-std);
+  flex: none;
 }
 
 .np-vnone.is-gone {
+  position: absolute;
   opacity: 0;
   pointer-events: none;
 }
@@ -314,6 +316,7 @@
 /* 「直连」那块地址底下那行警告色的字（草图 detail-net.css 的 .vnone.vps，做法说明 12-19 第三节） */
 .np-vnone.np-vps {
   color: var(--warning-text);
+  margin-top: auto;
 }
 
 .np-vnone.np-vps > span {
@@ -322,10 +325,6 @@
 
 /* Linux 无界面版没取到公网地址时，局域网那块底下那行淡字（「设置 → 内网穿透」能点，做法说明 12-19 第二节） */
 .np-pubhint {
-  position: absolute;
-  left: var(--sp-20);
-  right: var(--sp-20);
-  bottom: var(--sp-20);
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
@@ -333,12 +332,13 @@
   font-size: var(--fs-small);
   line-height: var(--lh-small);
   color: var(--faint);
+  flex: none;
 }
 
-/* 有这行淡字时，「未检测到虚拟局域网」那行往上让一行，免得压在一起 */
-.np-lanp.has-pubhint .np-vnone {
-  bottom: calc(var(--sp-20) + var(--lh-small) + var(--sp-4));
-}
+/* 说明按内容高度占位，虚拟局域网列表使用剩余空间。 */
+.np-lanp.has-pubhint .np-pubhint { margin-top: var(--sp-4); }
+.np-bigaddr-mono.is-ipv6 { min-width: 0; white-space: normal; overflow-wrap: normal; }
+.np-bigaddr-mono.is-ipv6 > span { white-space: nowrap; }
 
 /* 自建 frps 面板状态 */
 .np-frpp .np-lbody > * {
@@ -788,7 +788,6 @@
 }
 
 .np-nd {
-  height: 76px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -803,6 +802,7 @@
   cursor: pointer;
   min-width: 0;
   transition: background var(--dur-state) var(--ease-std), border-color var(--dur-state) var(--ease-std), opacity var(--dur-state) var(--ease-std);
+  min-height: 76px;
 }
 
 .np-nd:hover:not(.is-on):not(.is-off) {
@@ -869,7 +869,8 @@
   gap: var(--sp-4);
   margin-top: auto;
   min-width: 0;
-  overflow: hidden;
+  flex-wrap: wrap;
+  flex: none;
 }
 
 .np-tag {
@@ -1006,11 +1007,9 @@ html[data-narrow] .np-lh .k-sw-row { flex: none; max-width: 100%; }
 /* 大地址是给人照着填的：放不下就在里面断开，整串都看得到，不用省略号 */
 html[data-narrow] .np-bigaddr-mono { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 
-/* 块底下绝对定位的两行淡字改回文档流：面板不再定高，压在底边会盖住上面的内容；
-   检测到虚拟局域网时那行藏起来，不占位 */
-html[data-narrow] .np-vnone,
-html[data-narrow] .np-pubhint { position: static; }
 html[data-narrow] .np-vnone.is-gone { display: none; }
+html[data-narrow] .np-lanp.has-pubhint .np-pubhint { margin-top: 0; }
+html[data-narrow] .np-bigaddr-mono.is-ipv6 { overflow-wrap: normal; }
 
 /* 虚拟局域网列表不限高，跟着整页滚；一行放不下地址就折行，名字和地址都可以省略号 */
 html[data-narrow] .np-vlan,
@@ -1055,8 +1054,7 @@ html[data-narrow] .np-nbody > .k-scroll,
 html[data-narrow] .np-nwrap { flex: none; max-height: none; overflow: visible; }
 html[data-narrow] .np-ngh { flex-wrap: wrap; row-gap: var(--sp-2); }
 html[data-narrow] .np-ncards { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
-html[data-narrow] .np-nd { height: auto; }
-html[data-narrow] .np-nd-r3 { flex-wrap: wrap; row-gap: var(--sp-4); overflow: visible; }
+html[data-narrow] .np-nd { min-height: 0; }
 
 /* 已有隧道的行：一行放不下就折行，节点和本地端口那句换到下面靠右，允许自己再折 */
 html[data-narrow] .np-trow { flex-wrap: wrap; height: auto; min-height: var(--h-nav); row-gap: var(--sp-2); padding-top: var(--sp-6); padding-bottom: var(--sp-6); }
