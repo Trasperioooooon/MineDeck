@@ -602,3 +602,31 @@ html[data-narrow] .wl-pg:has(.wl-terms) .wl-nav {
   flex: none;
   background: var(--bg);
 }
+
+/* 长标题、路径、状态和操作不能靠缩小字号容纳。中文沿用原排法。 */
+html:not(:lang(zh-CN)) .wl-head { height: auto; min-height: var(--sp-48); }
+html:not(:lang(zh-CN)) :is(.wl-q, .wl-ht h1, .wl-dft, .wl-msg, .wl-st, .wl-nt, .wl-b) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html:not(:lang(zh-CN)) :is(.wl-agree, .wl-steps, .wl-tg) {
+  height: auto;
+  min-height: var(--h-bar);
+  padding-block: var(--sp-10);
+  flex-wrap: wrap;
+  row-gap: var(--sp-6);
+}
+html:not(:lang(zh-CN)) .wl-agree:not(.is-bad) .wl-msg { display: none; }
+html:not(:lang(zh-CN)) .wl-agree .wl-at { flex: 1 1 160px; }
+html:not(:lang(zh-CN)) .wl-b {
+  max-width: 100%;
+  min-height: var(--h-nav);
+  height: auto;
+  padding-block: var(--sp-8);
+}
+html:not([data-narrow]):not(:lang(zh-CN)) .wl-mvc { grid-template-rows: auto var(--h-field) auto; }
+html:not(:lang(zh-CN)) .wl-dft { flex: 1; }
+html:not(:lang(zh-CN)) .wl-dfs .k-sp { flex: none; }
+html:not(:lang(zh-CN)) .wl-page.is-mv { justify-content: safe center; }
+html:not(:lang(zh-CN)) .wl-tg .wl-at { flex: 1 1 auto; }
+html:not(:lang(zh-CN)) .wl-tg .wl-dp { max-width: 100%; flex-shrink: 0; }

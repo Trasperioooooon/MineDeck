@@ -5,6 +5,7 @@
 // 等系统确认的这段时间换了页、再回来，照旧是「等待系统确认…」；结果回来时不在那一页也记着，回来看得到。
 // 只有窗口版有（core/host.js 的 hasDefender）；宿主那边在 cmd/minedeck/defender_windows.go。
 
+import { interpolate } from "../core/dom.js";
 import { appInfo } from "../core/data.js";
 import * as host from "../core/host.js";
 
@@ -102,27 +103,34 @@ export function takeFlash() {
 
 // ---- 结果的说法（照草图 settings-storage.js 的 RESULT；Go 那边给的一句 msg 和原文 detail 接进悬停）。设置那一行和引导页那一页共用 ----
 
-const manual = verb => `可在 Windows 安全中心手动${verb}：病毒和威胁防护 → 管理设置 → 排除项`;
+// 设置页仍显示原文。仅在引导页显式传入取词函数，避免先前载入的词包改变设置页。
+const sourceText = (_, source, args) => interpolate(source, args).join("");
+
+function instructions(add, msg, tr) {
+  if (!add) return `${msg}。\n可在 Windows 安全中心手动删除：病毒和威胁防护 → 管理设置 → 排除项`;
+  const manual = tr("welcome.exclusion.manual", "可在 Windows 安全中心手动添加：病毒和威胁防护 → 管理设置 → 排除项");
+  return tr("welcome.exclusion.instructions", "{msg}。\n{manual}", { msg, manual });
+}
 
 /** 没做成的几种：框里那句（短）、要不要标黄、悬停（Go 给的那句，后面接手动做的路径和原文）。未通过管理员确认时不推断原因，不标黄。 */
-export function resultView(r) {
-  const add = r.action !== "remove", verb = add ? "添加" : "删除", msg = String(r.msg || ""), detail = String(r.detail || "");
+export function resultView(r, tr = sourceText) {
+  const add = r.action !== "remove", msg = String(r.msg || ""), detail = String(r.detail || "");
   const withDetail = s => [s, detail].filter(Boolean).join("\n\n");
   switch (r.kind) {
     case "cancelled":
-      return { warn: false, line: add ? "未加入：未通过管理员确认" : "未撤销：未通过管理员确认", tip: "" };
+      return { warn: false, line: add ? tr("welcome.exclusion.dismissed", "未加入：未通过管理员确认") : tr("welcome.exclusion.removeDismissed", "未撤销：未通过管理员确认"), tip: "" };
     case "blocked":
-      return { warn: true, line: `${add ? "加入失败" : "撤销失败"}：组策略禁止运行 PowerShell`, tip: withDetail(`${msg}。\n${manual(verb)}`) };
+      return { warn: true, line: add ? tr("welcome.exclusion.policy", "加入失败：组策略禁止运行 PowerShell") : "撤销失败：组策略禁止运行 PowerShell", tip: withDetail(instructions(add, msg, tr)) };
     case "unavailable":
-      return { warn: true, line: `${add ? "加入失败" : "撤销失败"}：Windows 安全中心未运行`,
-        tip: withDetail(add ? `${msg}。使用其他杀毒软件时，可在该软件中将上述位置设为信任。` : `${msg}。`) };
+      return { warn: true, line: add ? tr("welcome.exclusion.unavailable", "加入失败：Windows 安全中心未运行") : "撤销失败：Windows 安全中心未运行",
+        tip: withDetail(add ? tr("welcome.exclusion.otherAv", "{msg}。使用其他杀毒软件时，可在该软件中将上述位置设为信任。", { msg }) : `${msg}。`) };
     case "unapplied":
-      return { warn: true, line: add ? "加入失败：未生效，可能受单位策略管理" : "撤销失败：仍在排除项中，可能受单位策略管理",
-        tip: withDetail(`${msg}。\n${manual(verb)}`) };
+      return { warn: true, line: add ? tr("welcome.exclusion.ineffective", "加入失败：未生效，可能受单位策略管理") : "撤销失败：仍在排除项中，可能受单位策略管理",
+        tip: withDetail(instructions(add, msg, tr)) };
     case "unsaved":
-      return { warn: true, line: add ? "已加入，但 MineDeck 未能记录" : "已撤销，但 MineDeck 未能记录", tip: detail || msg };
+      return { warn: true, line: add ? tr("welcome.exclusion.savedLocal", "已加入，但 MineDeck 未能记录") : "已撤销，但 MineDeck 未能记录", tip: detail || msg };
     default: // failed、refused：框里只写结论
-      return { warn: true, line: add ? "加入失败" : "撤销失败", tip: withDetail(msg) };
+      return { warn: true, line: add ? tr("welcome.exclusion.unknown", "加入失败") : "撤销失败", tip: withDetail(msg) };
   }
 }
 
