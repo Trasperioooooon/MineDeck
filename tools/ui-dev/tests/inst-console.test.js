@@ -54,6 +54,7 @@ module.exports = {
     }
     await t.state({ inst: { name: "群组代理", status: "stopped", connectPort: 0 }, tunnels: [] });
     const proxy = await t.open(instUrl("群组代理", "console"));
+    await proxy.waitForSelector(".in-addr-go");
     t.eq(await proxy.locator(".in-addr button").count(), 1, "没有可复制的地址");
     t.eq(await proxy.getAttribute(".in-addr-go", "data-tip"), "前往「联机」查看全部地址", "无地址时只说明跳转目标");
   },
