@@ -20,6 +20,8 @@
   letter-spacing: -.01em;
   text-align: center;
   flex: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .s3-q.has-sub {
   margin-bottom: var(--sp-8);
@@ -81,6 +83,8 @@
   cursor: pointer;
   text-align: center;
   transition: transform var(--dur-hover) var(--ease-std), opacity var(--dur-state) var(--ease-std);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .s3-play:hover:not(.is-dis) {
   transform: translateY(-2px);
@@ -207,6 +211,7 @@
   align-items: center;
   gap: var(--sp-8);
   flex: none;
+  flex-wrap: wrap;
 }
 
 .s3-intro-body {
@@ -366,17 +371,21 @@
   align-items: center;
   font-size: var(--fs-label);
   color: var(--faint);
+  max-width: 100%;
+  flex: none;
 }
 .s3-alt-link {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-6);
-  height: var(--h-chip);
   padding: 0 var(--sp-10);
   border-radius: var(--r-pill);
   color: var(--muted);
   text-decoration: none;
   transition: background-color var(--dur-hover) var(--ease-std), color var(--dur-hover) var(--ease-std);
+  min-height: var(--h-chip);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .s3-alt-link:hover:not([aria-disabled="true"]) {
   color: var(--text);
@@ -1037,7 +1046,7 @@ html[data-narrow] .s3-vercol .s3-list { max-height: 330px; overflow-y: auto; ove
 
 /* 底部四条导入捷径：两两一排 */
 html[data-narrow] .s3-alt { width: 100%; flex-wrap: wrap; justify-content: center; row-gap: var(--sp-6); }
-html[data-narrow] .s3-alt-link { flex: 1 1 calc(50% - var(--sp-2)); justify-content: center; }
+html[data-narrow] .s3-alt-link { flex: 1 1 calc(50% - var(--sp-2)); justify-content: center; text-align: center; }
 
 /* 第二步、第四步外框：放开写死的高 */
 html[data-narrow] .s3-cart-panel { height: auto; }

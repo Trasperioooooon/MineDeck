@@ -448,6 +448,20 @@
   font-size: var(--fs-label); line-height: var(--lh-small);
 }
 
+.k-seg.is-vertical {
+  height: auto;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.k-seg.is-vertical > .k-seg-opt {
+  flex: none;
+  width: 100%;
+  min-height: var(--h-btn);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.k-seg.is-vertical > .k-slide-hl { top: 0; bottom: auto; }
+
 /* ================= 开关（switch.js） ================= */
 /* 开关一律在字的左边，只认开关本身，点名字不切换 */
 .k-sw-row {
