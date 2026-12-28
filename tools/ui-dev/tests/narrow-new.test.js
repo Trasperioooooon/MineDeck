@@ -20,6 +20,49 @@ const tipText = page => page.evaluate(() => {
 });
 
 module.exports = {
+  "窄屏新建向导仅限高的版本列表显示细条，浏览列表随整页滚动翻页": async t => {
+    const draft = Array.from({ length: 16 }, (_, i) => ({
+      projectId: "plug" + (10 + i), title: "Plugin " + (10 + i), kind: "plugin",
+    }));
+    const vlans = Array.from({ length: 12 }, (_, i) => ({
+      name: "Virtual Network Adapter " + i, ip: "vlan-" + i + ".example.invalid",
+    }));
+    const nodes = Array.from({ length: 24 }, (_, i) => ({ id: 100 + i, name: "节点 " + i, region: 1 }));
+    const page = await openNarrow(t, "#/new", {
+      local: true,
+      state: { modCart: { draft }, stage3: { vlans }, accounts: { openfrp: { state: "connected", nodes } } },
+    });
+    const followsPage = sel => t.until(() => page.$eval(sel, el => {
+      const wrap = el.parentElement;
+      const thumb = wrap.querySelector(":scope > .k-thumb");
+      return wrap.matches(".k-scroll.is-fits:not(.can-up):not(.can-down)") &&
+        el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + 2 && thumb && getComputedStyle(thumb).display === "none";
+    }), sel + " 内容完整展开，隐藏细条和淡出");
+
+    await page.waitForSelector(".s3-vrow.is-on");
+    await followsPage(".s3-corecol .s3-list");
+    await page.waitForSelector(".s3-vercol .k-scroll.can-down > .k-thumb");
+    t.eq(await page.$eval(".s3-vercol .s3-list", el => el.clientHeight), 330, "版本列表仍独立限高");
+    await page.tap("#wnav .wbtn-next");
+    await page.waitForSelector('.mc-card[data-pid="plug20"]');
+    await page.waitForSelector('.mc-crow[data-rk="mr:plug25"]');
+    await followsPage(".mc-browse .mc-lwrap");
+    await followsPage(".mc-cart .mc-lwrap");
+    t.eq(t.mock.state.modcart.searches.length, 1, "整页未滚动时只加载首页");
+    await page.$eval("#pages > .pg:not([inert])", el => { el.scrollTop = el.scrollHeight; });
+    await page.waitForSelector('.mc-card[data-pid="plug30"]');
+    await followsPage(".mc-browse .mc-lwrap");
+
+    await page.tap("#wnav .wbtn-next");
+    await page.tap("#nw-eula .k-sw");
+    await page.tap("#wnav .wbtn-next");
+    await page.waitForSelector(".np-netrow");
+    await followsPage(".np-vwrap");
+    await page.tap('.np-vcard[data-via="openfrp"]');
+    await page.waitForSelector('.np-nd[data-node="123"]');
+    await followsPage(".np-nwrap");
+  },
+
   "窄屏·新建向导：两种手机上四步都排得下，选玩法、选核心、选版本后一路点到「创建服务器」": async t => {
     for (const v of PHONES) {
       const where = `（${v.width}×${v.height}）`;

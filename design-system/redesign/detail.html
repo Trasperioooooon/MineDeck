@@ -510,7 +510,7 @@ function skBar() {
   $("#sk").innerHTML = `<b>草图</b><b>核心</b>${link("kind", null, "Paper", kind === "paper")}${link("kind", "forge", "Forge", kind === "forge")}${link("kind", "vanilla", "原版", kind === "vanilla")}${link("kind", "proxy", "代理端", kind === "proxy")}<i></i>`
     + `<b>状态</b>${link("st", null, "运行中", st === "running" && !nNotice)}${link("st", "starting", "启动中", st === "starting")}${link("st", "stopped", "已停止", st === "stopped" && !nNotice)}<i></i>`
     + `<b>常驻提示</b>${link("notice", null, "无", !nNotice)}${link("notice", "1", "一条", nNotice === 1)}${link("notice", "2", "两条", nNotice === 2)}${four}<i></i>`
-    + `<span title="控制台定了几处；别的标签 11-27 夜里都画了第一稿（各在 detail-<标签>.js / .css），要作者敲定的记在 docs/计划/2026-11-27-界面重构-待作者审.md">各标签第一稿</span><i></i>`
+    + `<span title="控制台定了几处；别的标签 11-27 夜里都画了第一稿（各在 detail-<标签>.js / .css），要作者敲定的记在 docs/归档/计划/2026-11-27-界面重构-待作者审.md">各标签第一稿</span><i></i>`
     // 重新安装核心（12-05）：「···」里那一项灰不灰、确认框说什么
     + `<b title="「···」里的「重新安装核心…」（12-05，等作者定）">重装核心</b>${rl("", "可以", "核心、版本、构建都知道：能重新安装（停着时）")}${rl("other", "其他", "核心是「其他（按原样启动）」：不知道去哪里下载，灰着")}`
     + `${kind === "vanilla" ? "" : rl("nobuild", "没构建号", "没记下构建号：按原样装不回来，灰着")}${rl("adopt", "接管来的", "核心不是 MineDeck 装的（接管、导入现成服务端）：能装，确认框多一句黄字")}${S.proxy ? rl("java", "要换 Java", "现在的 Java 低于这个版本的要求：能装，确认框写明从几换成几") : ""}`;

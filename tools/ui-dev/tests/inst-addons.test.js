@@ -4,6 +4,21 @@
 const addonsUrl = name => `#/inst/${encodeURIComponent(name)}/addons`;
 
 module.exports = {
+  "插件页切换已安装和添加时，只有当前列表的滚动外层占用左栏空间": async t => {
+    await t.state({ stage4: { active: true } });
+    const page = await t.open(addonsUrl("生存服 · 朋友"), { reducedMotion: "reduce" });
+    const browse = ".mc-browse > .mc-scroll.k-scroll";
+    await page.waitForSelector(".ad-list-wrap .ad-row");
+    await page.waitForSelector(browse, { state: "attached" });
+    t.ok(await page.isHidden(browse), "已安装视图隐藏整个浏览区");
+    await page.click('.mc-browse .k-seg-opt[data-value="add"]');
+    await page.waitForSelector(browse + ".can-down > .k-thumb");
+    t.ok(await page.isHidden(".ad-list-wrap"), "添加视图隐藏已安装列表");
+    await page.click('.mc-browse .k-seg-opt[data-value="installed"]');
+    await page.waitForSelector(".ad-list-wrap .ad-row");
+    t.ok(await page.isHidden(browse), "切回后浏览区不占位");
+  },
+
   "已安装列表、缺前置跳搜索、双向联动更新（保留 .disabled）与删除进已删除（B4-11/B4-12）": async t => {
     await t.state({
       stage4: {

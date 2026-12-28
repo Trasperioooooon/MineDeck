@@ -293,7 +293,7 @@ export function createCorePicker(opts = {}) {
   const coreHl = h("i", { class: "s3-hl", "aria-hidden": "true" });
   const coreListEl = h("div", { class: "s3-list" }, coreHl);
   const coreWrapEl = h("div", { class: "s3-lwrap" }, coreListEl);
-  const coreScroll = attachVScroll(coreWrapEl);
+  const coreScroll = attachVScroll({ wrap: coreWrapEl, list: coreListEl });
   const coreSlider = createSlider(coreListEl, { indicator: coreHl, itemSelector: ".s3-row.is-on", axis: "y" });
   const coreColEl = h("div", { class: "s3-col s3-corecol" },
     h("h3", { class: "s3-col-h", text: "核心" }),
@@ -317,7 +317,7 @@ export function createCorePicker(opts = {}) {
   const verHl = h("i", { class: "s3-hl", "aria-hidden": "true" });
   const verListEl = h("div", { class: "s3-list" }, verHl);
   const verWrapEl = h("div", { class: "s3-lwrap" }, verListEl);
-  const verScroll = attachVScroll(verWrapEl);
+  const verScroll = attachVScroll({ wrap: verWrapEl, list: verListEl });
   const verSlider = createSlider(verListEl, { indicator: verHl, itemSelector: ".s3-row.is-on", axis: "y" });
   const verColEl = h("div", { class: "s3-col s3-vercol" },
     h("h3", { class: "s3-col-h" }, verTitleEl, h("span", { class: "k-sp" }), verFindEl),
@@ -399,6 +399,7 @@ export function createCorePicker(opts = {}) {
         nodes.push(row);
       }
     }
+    coreHl.style.transform = "";
     coreListEl.replaceChildren(...nodes);
     coreScroll.paint();
     requestAnimationFrame(() => { if (!destroyed) coreSlider.place(animate); });
@@ -429,6 +430,8 @@ export function createCorePicker(opts = {}) {
 
   function paintVersions(animate = false) {
     verTitleEl.textContent = isProxyCore(core) ? "版本" : "游戏版本";
+    // 筛选或更换核心后，旧选中框即使透明也会按原来的偏移撑大 scrollHeight。
+    verHl.style.transform = "";
     if (verLoading) {
       verListEl.replaceChildren(verHl, skeletonRows({ count: 5 }));
       verHl.style.opacity = "0";
@@ -792,7 +795,7 @@ export function createCompactCoreEditor(opts = {}) {
     } else {
       menuEl.style.top = `${Math.round(r.bottom + 6)}px`;
     }
-    menuScroll = attachVScroll(wrapEl);
+    menuScroll = attachVScroll({ wrap: wrapEl, list: listEl });
     document.addEventListener("pointerdown", onDocDown, true);
   }
 

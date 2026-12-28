@@ -82,6 +82,46 @@ async function openHarness(t, { theme = "dark", host = true, query = "" } = {}) 
 }
 
 module.exports = {
+  "虚拟局域网、节点与已有隧道列表随刷新和搜索更新细条及两端淡出": async t => {
+    const vlans = Array.from({ length: 16 }, (_, i) => ({ name: "VLAN " + i, ip: "vlan-" + i }));
+    const nodes = Array.from({ length: 24 }, (_, i) => ({ id: 100 + i, name: "节点 " + i, region: 1, udp: i === 0 }));
+    const tunnels = Array.from({ length: 12 }, (_, i) => ({
+      proxyId: String(200 + i), name: "隧道 " + i, type: "tcp", localPort: 25565,
+    }));
+    await t.state({ stage3: { vlans }, accounts: { openfrp: { state: "connected", nodes, tunnels } } });
+    const page = await openHarness(t);
+    const checkScroll = async (wrap, body) => {
+      const thumb = await page.waitForSelector(wrap + ".can-down:not(.can-up) > .k-thumb");
+      t.ok(await thumb.evaluate(el => el.offsetHeight > 0), body + " 细条有高度");
+      await page.$eval(wrap + " > " + body + ".k-scroll-body", el => { el.scrollTop = el.scrollHeight; });
+      await page.waitForSelector(wrap + ".can-up:not(.can-down) > .k-thumb");
+    };
+    const lan = ".np-vlan > .k-scroll";
+    const platform = ".np-nbody > .k-scroll";
+    await page.waitForSelector(".np-netrow");
+    await checkScroll(lan, ".np-vwrap");
+    await t.state({ stage3: { vlans: vlans.slice(0, 1) } });
+    await page.click('.np-vlh [aria-label="重新检测"]');
+    await page.waitForSelector(lan + ".is-fits .np-netrow:only-child");
+    t.ok(await page.isHidden(lan + " > .k-thumb"), "只剩一个虚拟局域网时隐藏细条");
+
+    await page.click('.np-vcard[data-via="openfrp"]');
+    await page.waitForSelector('.np-nd[data-node="123"]');
+    await checkScroll(platform, ".np-nwrap");
+    await page.click('[data-nfil="udp"]');
+    await page.waitForSelector(platform + ".is-fits .np-nd:only-child");
+    t.ok(await page.isHidden(platform + " > .k-thumb"), "按 UDP 筛选到一个节点时隐藏细条");
+    await page.click('[data-nfil="all"]');
+    await page.waitForSelector(platform + ".can-down:not(.can-up) .np-nd[data-node='123']");
+
+    await page.click('.np-nbar .k-seg-opt[data-value="use"]');
+    await page.waitForSelector('.np-trow[data-proxy="211"]');
+    await checkScroll(platform, ".np-nwrap");
+    await page.fill(".np-nsearch input", "211");
+    await page.waitForSelector(platform + ".is-fits .np-trow:only-child");
+    t.ok(await page.isHidden(platform + " > .k-thumb"), "搜索到一条隧道时隐藏细条");
+  },
+
   "局域网与自建 frps：VLAN 检测刷新、局域网广播开关、frps 端口校验与代理端锁定": async t => {
     await t.state({ stage3: { lanIps: ["192.168.1.23"], vlans: [], frps: { addr: "frp.example.com", port: 7000, tokenSet: true } } });
     const page = await openHarness(t);
