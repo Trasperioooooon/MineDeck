@@ -1335,6 +1335,31 @@ module.exports = {
     t.eq(hits, 2, "查了两次");
   },
 
+  "关于与其他：程序信息晚到时，刚显示的 Webhook 校验错误还在，改了输入才收起": async t => {
+    const page = await t.open("#/settings/about", { host: true });
+    await page.waitForSelector(".sab");
+    const bad = () => page.evaluate(() => document.querySelector(".sab-in").classList.contains("is-bad") && !!document.querySelector(".sab-ie").textContent);
+
+    // 切换渠道会刷新程序信息：扣住这一次，先让校验错误显示出来
+    let release;
+    const held = new Promise(r => { release = r; });
+    await page.route("**/api/app", async route => { await held; await route.continue(); });
+    await page.click('.sab-grp[aria-label="版本与更新"] .k-seg [data-value="latest"]');
+    await page.fill(".sab-in input", "ftp://bad-hook");
+    await page.click('[data-sab="hook"]', { force: true });
+    await t.until(bad, "无效地址应就地标红");
+
+    const done = page.waitForResponse("**/api/app");
+    release();
+    await done;
+    await page.waitForTimeout(100);
+    t.ok(await bad(), "程序信息回来以后错误应还在");
+    t.eq(await page.inputValue(".sab-in input"), "ftp://bad-hook", "填的内容不变");
+
+    await page.fill(".sab-in input", "https://example.com/hook");
+    t.ok(!(await bad()), "改了输入以后错误收起");
+  },
+
   "关于与其他：无更新仓库框、两步更新与停服确认、渠道切换、自启失败回弹、Webhook 校验/局域网遮罩/离开前拦、退出遮罩（B5-07/15/16）": async t => {
     await t.state({
       version: "3.2.9",
