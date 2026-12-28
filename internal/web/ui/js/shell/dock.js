@@ -240,7 +240,15 @@ export function mountDock({ dock, wnav, pages }) {
     if (left || right) bar.classList.add("wnav-wrap");
   }
   // 字体加载、按钮宽度补间和步骤数改变都可能发生在首次绘制以后。
-  const fit = new ResizeObserver(fitWizard);
+  // 分行也会改变被观察的尺寸。在通知期间同步换行会让 WebKit 丢弃同一帧的后续通知。
+  let fitFrame = 0;
+  const fit = new ResizeObserver(() => {
+    if (!wizardOn || fitFrame) return;
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      fitWizard();
+    });
+  });
   for (const el of [bar, dotsEl, backBtn, nextBtn]) fit.observe(el);
 
   function paintBack() {
