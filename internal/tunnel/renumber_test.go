@@ -362,8 +362,8 @@ func TestRenumberNoBackupNoWrite(t *testing.T) {
 // tunnels.json 是只读的：写不回去，内存里照新编号用；备份留着（之后哪次保存成功前它必须在），
 // 再启动一次认得出已有一模一样的备份，不会每次启动都多一份。去掉只读以后，下一次保存把换好的编号写进去。
 func TestRenumberReadOnlyFile(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("只读属性挡住覆盖是 Windows 的行为")
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux 上改名不看目标文件的权限，只读的也会被换掉")
 	}
 	tempBase(t)
 	bakName := pinBackupClock(t)
@@ -780,8 +780,8 @@ func TestRenumberPlaintextManyDupsBackupRestoresIDs(t *testing.T) {
 // 期间保存失败几次，都不多出备份；操作记录说没写回去、不带备份名。去掉只读以后保存：先留一份（不含明文、编号是换号前的）
 // 再写进去，补一条成功的换号操作记录；之后再保存不再多留。
 func TestRenumberPlaintextReadOnlyLeavesNoBackup(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("只读属性挡住覆盖是 Windows 的行为")
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux 上改名不看目标文件的权限，只读的也会被换掉")
 	}
 	tempBase(t)
 	bakName := pinBackupClock(t)

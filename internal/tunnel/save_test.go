@@ -100,10 +100,9 @@ func TestAddFailsAndRollsBackWhenSaveFails(t *testing.T) {
 }
 
 // tunnels.json 被设成只读：照旧不覆盖（和以前的 os.WriteFile 一样写不进去），但现在报出来，也不留临时文件。
-// 只读属性挡改名是 Windows 的行为；别的系统上改名不看目标文件的权限，跳过。
 func TestAddFailsWhenTunnelsJSONReadOnly(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("只读属性挡住覆盖是 Windows 的行为")
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux 上改名不看目标文件的权限，只读的也会被换掉")
 	}
 	tempBase(t)
 	m := NewManager()
@@ -289,10 +288,10 @@ func TestPublicAddrKeptAndReportedWhenSaveFails(t *testing.T) {
 	}
 }
 
-// 旧版的明文凭据加密后写回失败：内存里照样是密文、能解开，程序照常起来；文件不动。只读属性挡改名是 Windows 的行为。
+// 旧版的明文凭据加密后写回失败：内存里照样是密文、能解开，程序照常起来；文件不动。
 func TestLoadMigrationSurvivesSaveFailure(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("只读属性挡住覆盖是 Windows 的行为")
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux 上改名不看目标文件的权限，只读的也会被换掉")
 	}
 	tempBase(t)
 	path := filepath.Join(app.Base, "tunnels.json")

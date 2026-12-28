@@ -14,10 +14,10 @@ import (
 
 // tunnels.json 写不进去时，新增隧道的接口报 400，响应里带一句给人看的 hint（界面的报错提示接这一句），
 // error 里是完整原文；列表里没有多出这条。以前写盘的错误被吞掉，接口照样回 200，重启以后隧道没了。
-// 用只读的 tunnels.json 制造写不进去：只读属性挡住改名是 Windows 的行为。
+// 用只读的 tunnels.json 制造写不进去。
 func TestAddTunnelReportsSaveFailure(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("只读属性挡住覆盖是 Windows 的行为")
+	if runtime.GOOS == "linux" {
+		t.Skip("Linux 上改名不看目标文件的权限，只读的也会被换掉")
 	}
 	e := newFullEnv(t)
 	before := len(e.tunnels(t))
