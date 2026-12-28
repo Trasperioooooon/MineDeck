@@ -10,6 +10,7 @@ import (
 func TestFabricNestedRequirementOrder(t *testing.T) {
 	const host = " - Mod 'Sub' (sub) 1.0 requires version 1.21.6 or later of minecraft, but only the wrong version is present: 1.21.1!"
 	const java = " - Mod 'Main' (main) 1.0 requires version 21 or later of java, but only the wrong version is present: 17!"
+	const nestedJava = " - Mod 'Accel' (accel) 1.0 requires version 22 or later of java, but only the wrong version is present: 21!"
 	const dep = " - Mod 'Sub' (sub) 1.0 requires version 1.2 of api, which is missing!"
 	const conflict = " - Mod 'Main' (main) 1.0 is incompatible with version 1.21.1 of minecraft, but a matching version is present: 1.21.1!"
 	main := modinfo.Mod{ID: "main", File: "main.jar"}
@@ -26,6 +27,7 @@ func TestFabricNestedRequirementOrder(t *testing.T) {
 		{"独立模组冲突保留优先级", []string{host, conflict, java}, []modinfo.Mod{main}, []string{"incompatible-mods", "java-version", "missing-deps"}},
 		{"仅日志", []string{host, java}, nil, []string{"java-version", "missing-deps"}},
 		{"保留独立模组顺序", []string{host, java}, []modinfo.Mod{sub, main}, []string{"missing-deps", "java-version"}},
+		{"要求 Java 的也是内嵌子模组", []string{host, nestedJava}, []modinfo.Mod{main}, []string{"missing-deps", "java-version"}},
 		{"不隐藏子模组", []string{host}, []modinfo.Mod{main}, []string{"missing-deps"}},
 		{"缺少前置仍优先", []string{host, dep, java}, []modinfo.Mod{main}, []string{"missing-deps", "java-version"}},
 	} {

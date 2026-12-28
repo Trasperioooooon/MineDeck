@@ -434,6 +434,14 @@ func (c *ruleCtx) clientOnlyFinding(cls string, idx []int, mods, files []string)
 	who := cmp.Or(strings.Join(uniq(names), "、"), "某个模组")
 	f.Summary = fmt.Sprintf("%s 只能装在客户端（小地图、界面美化、光影一类），服务端加载它时用到了客户端才有的类 %s", who, strings.ReplaceAll(cls, "/", "."))
 	f.Fixes = []string{"把这个模组从服务端禁用（mods 文件夹里改名成 .jar.disabled），客户端照常装着就行"}
+	if c.in.Core == "fabric" {
+		// Fabric Loader 在服务端本来就跳过声明只给客户端用的模组。走到这里的多半是两端都要的模组这一版有问题
+		// （公开的日志里大多如此），不能叫人直接禁用：它的方块和物品会从已有的世界里消失。
+		f.Title = "模组在服务端用到了客户端的类"
+		f.Summary = fmt.Sprintf("%s 启动时用到了客户端才有的类 %s，服务端无法加载", who, strings.ReplaceAll(cls, "/", "."))
+		f.Fixes = []string{"更换为能在服务端运行的版本：更新该模组，或退回之前可用的版本",
+			"确认它只用于客户端时，从服务端禁用即可。带方块、物品或作为其他模组前置的不要直接禁用，世界里对应的内容会丢失"}
+	}
 	if len(f.Files) == 0 || (c.in.Core == "fabric" && unresolved) {
 		f.Fixes = append(f.Fixes, "认不出是哪个 jar：看报错下面的堆栈，第一个不是 net.minecraft、net.neoforged、net.minecraftforge、net.fabricmc 开头的类属于哪个模组")
 	}

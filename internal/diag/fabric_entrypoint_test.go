@@ -33,6 +33,8 @@ func TestFabricEntrypointClient(t *testing.T) {
 		{"内层包装", "fabric", []string{entry, "Caused by: java.lang.RuntimeException: java.lang.NoClassDefFoundError: net/minecraft/class_310", frame, cause + "class_310"}, true},
 		{"直接抛出", "fabric", []string{`Exception in thread "main" ` + entry, cause + "class_339"}, true},
 		{"Fabric API", "fabric", []string{entry, "Caused by: java.lang.NoClassDefFoundError: net/fabricmc/fabric/api/client/event/lifecycle/v1/ClientTickEvents"}, true},
+		{"1.19.2 及以前两端共用的物品栏类", "fabric", []string{entry, "Caused by: java.lang.NoClassDefFoundError: net/fabricmc/fabric/api/client/itemgroup/FabricItemGroupBuilder"}, false},
+		{"Forge 的类", "fabric", []string{entry, "Caused by: java.lang.NoClassDefFoundError: net/minecraftforge/client/event/ColorHandlerEvent$Block"}, false},
 		{"无关模组类", "fabric", []string{entry, "Caused by: java.lang.NoClassDefFoundError: example/client/Helper"}, false},
 		{"新日志", "fabric", []string{entry, "[12:00:00] [main/ERROR]: other", cause + "class_310"}, false},
 		{"其他核心", "forge", []string{entry, frame, cause + "class_310"}, false},
@@ -45,6 +47,10 @@ func TestFabricEntrypointClient(t *testing.T) {
 			}
 			if f != nil && (!slices.Equal(f.Mods, []string{"overlay"}) || !slices.Equal(f.Files, []string{"overlay.jar"}) || len(f.Evidence) != 2 || !strings.Contains(f.Summary, "overlay.jar") || rep.Crashed) {
 				t.Fatalf("应根据入口和缺少的类定位模组：%+v", rep)
+			}
+			// 走到这里的多半是两端都要的模组，直接叫人禁用会丢掉世界里的方块和物品
+			if f != nil && (strings.Contains(f.Summary, "只能装在客户端") || !strings.Contains(f.Fixes[0], "更换为能在服务端运行的版本") || !strings.Contains(strings.Join(f.Fixes, ""), "不要直接禁用")) {
+				t.Fatalf("不能断言它只给客户端用，要先建议换版本：%+v", f)
 			}
 		})
 	}

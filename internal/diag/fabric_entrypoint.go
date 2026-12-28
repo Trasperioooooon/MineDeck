@@ -15,6 +15,12 @@ var (
 // Fabric 的 class_NNN 也可能是两端共用的类。只认已核对的客户端类及其内部类。
 // 对照 Yarn 1.21.1+build.3 的 net/minecraft/client 映射。
 func fabricClientClass(cls string) bool {
+	// 名字里带 client 却说明不了问题的两类：itemgroup 在 1.19.2 及以前两端共用，之后移除，缺它是模组和游戏版本不配；
+	// Forge、NeoForge 的类在 Fabric 上本来就没有，缺它是装错了加载器的版本。
+	if strings.HasPrefix(cls, "net/fabricmc/fabric/api/client/itemgroup/") ||
+		strings.HasPrefix(cls, "net/minecraftforge/") || strings.HasPrefix(cls, "net/neoforged/") {
+		return false
+	}
 	if sidecheck.IsHardClientPackage(cls) {
 		return true
 	}

@@ -139,6 +139,10 @@ func prioritizeFabricJava(fs []Finding, mods []modinfo.Mod) {
 		if f.Rule != "java-version" {
 			continue
 		}
+		// 提出 Java 要求的也只是内嵌的可选模组时，换 Java 未必有用，不提前
+		if len(mods) > 0 && len(f.Mods) > 0 && !directFabricMod(f.Mods, mods) {
+			return
+		}
 		var later []Finding
 		ordered := fs[:0]
 		for _, candidate := range fs[:i] {
