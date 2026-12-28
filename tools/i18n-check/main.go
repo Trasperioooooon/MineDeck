@@ -16,11 +16,23 @@ import (
 
 const (
 	inventoryPath = "docs/多语言/首期清单.csv"
-	draftDir      = "docs/多语言/首期文案"
+	tableDir      = "i18n"
 	draftStatus   = "初稿，待母语审校"
 )
 
-var header = []string{"语义键", "参数", "en", "ja", "ko", "de", "fr", "用途", "疑问", "状态"}
+var header = []string{"语义键", "原文", "参数", "en", "ja", "ko", "de", "fr", "用途", "疑问", "状态"}
+
+// 各列在 header 里的位置。语言列连续排列。
+const (
+	colKey = iota
+	colSource
+	colParams
+	colLangs
+	colUsage  = colLangs + 5
+	colStatus = colUsage + 2
+)
+
+var languages = header[colLangs:colUsage]
 
 func main() {
 	inventory := flag.String("inventory", inventoryPath, "首期清单 CSV")
@@ -28,7 +40,7 @@ func main() {
 	flag.Parse()
 	files := flag.Args()
 	if len(files) == 0 {
-		files, _ = filepath.Glob(filepath.Join(draftDir, "*.csv"))
+		files, _ = filepath.Glob(filepath.Join(tableDir, "*.csv"))
 	}
 	count, problems := check(*inventory, *prefix, files)
 	for _, p := range problems {
@@ -38,7 +50,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "共 %d 个问题，检查范围 %d 条\n", len(problems), count)
 		os.Exit(1)
 	}
-	fmt.Printf("通过，%d 个文件，%d 条文案，%d 种语言\n", len(files), count, len(header[2:7]))
+	fmt.Printf("通过，%d 个文件，%d 条文案，%d 种语言\n", len(files), count, len(languages))
 }
 
 // 交给 CSV 解析器处理引号和跨行单元格，报错用记录起始行。
@@ -137,7 +149,7 @@ func check(inventory, prefix string, files []string) (int, []string) {
 				}
 				return nil
 			}
-			key := row[0]
+			key := row[colKey]
 			at := fmt.Sprintf("%s:%d %s", path, line, key)
 			if !keys[key] {
 				problems = append(problems, at+" 不在本次清单内")

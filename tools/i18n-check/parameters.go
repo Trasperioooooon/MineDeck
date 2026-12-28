@@ -129,18 +129,21 @@ func categories(lang string) []string {
 
 func checkRow(row []string) []string {
 	var problems []string
-	if strings.TrimSpace(row[7]) == "" {
+	if strings.TrimSpace(row[colSource]) == "" {
+		problems = append(problems, "缺少原文")
+	}
+	if strings.TrimSpace(row[colUsage]) == "" {
 		problems = append(problems, "缺少用途")
 	}
-	if row[9] != draftStatus {
+	if row[colStatus] != draftStatus {
 		problems = append(problems, "状态应为「"+draftStatus+"」")
 	}
-	params, err := parameters(row[1])
+	params, err := parameters(row[colParams])
 	if err != nil {
 		return append(problems, err.Error())
 	}
-	plural := quantity(row[0], params)
-	for _, cell := range row[2:7] {
+	plural := quantity(row[colKey], params)
+	for _, cell := range row[colLangs:colUsage] {
 		s := strings.TrimSpace(cell)
 		if strings.HasPrefix(s, "{") && strings.HasPrefix(strings.TrimSpace(s[1:]), "\"") {
 			plural = true
@@ -149,8 +152,8 @@ func checkRow(row []string) []string {
 	if plural && len(params) == 0 {
 		problems = append(problems, "数量消息缺少参数")
 	}
-	for i, lang := range header[2:7] {
-		s := row[i+2]
+	for i, lang := range languages {
+		s := row[colLangs+i]
 		if strings.TrimSpace(s) == "" {
 			problems = append(problems, lang+" 空文案")
 			continue
@@ -176,7 +179,7 @@ func checkRow(row []string) []string {
 			if err := checkPlaceholders(value, params); err != nil {
 				problems = append(problems, label+" "+err.Error())
 			}
-			if err := checkLanguage(row[0], lang, value); err != nil {
+			if err := checkLanguage(row[colKey], lang, value); err != nil {
 				problems = append(problems, label+" "+err.Error())
 			}
 		}
