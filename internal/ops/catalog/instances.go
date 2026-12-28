@@ -289,6 +289,11 @@ func createChanges(req inst.CreateReq) []ops.Change {
 	}
 }
 
+const (
+	createPreNameTaken = "nameTaken"
+	createPreXmxMB     = "xmxMB"
+)
+
 func (c *cat) instanceOps() {
 	c.taskCancelOps()
 	c.verifyOps()
@@ -331,20 +336,18 @@ func (c *cat) instanceOps() {
 			if err != nil {
 				return nil, err
 			}
-			taken := "未占用"
-			if _, err := c.Mgr.Get(strings.TrimSpace(req.Name)); err == nil {
-				taken = "已占用"
-			}
+			_, lookupErr := c.Mgr.Get(strings.TrimSpace(req.Name))
 			return &ops.Plan{Summary: fmt.Sprintf("新建服务器「%s」（%s %s）", req.Name, req.Core, req.MC),
-				Changes: createChanges(req),
-				Pre:     map[string]string{"服务器名称": taken, "最大内存": strconv.Itoa(req.XmxMB)}}, nil
+				Changes:   createChanges(req),
+				Pre:       map[string]string{createPreNameTaken: strconv.FormatBool(lookupErr == nil), createPreXmxMB: strconv.Itoa(req.XmxMB)},
+				PreLabels: map[string]string{createPreNameTaken: "服务器名称", createPreXmxMB: "最大内存"}}, nil
 		},
 		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			req, err := c.createRequest(caller, a)
 			if err != nil {
 				return nil, err
 			}
-			if pre := ops.ConfirmedPre(ctx); pre != nil && pre["最大内存"] != strconv.Itoa(req.XmxMB) {
+			if pre := ops.ConfirmedPre(ctx); pre != nil && pre[createPreXmxMB] != strconv.Itoa(req.XmxMB) {
 				return nil, ops.Errorf(409, "可分配的内存已变化，请重新确认建服参数")
 			}
 			if err := checkInstancePortNonLocal(c, caller, req.Port); err != nil {
@@ -490,7 +493,7 @@ func (c *cat) instanceOps() {
 
 	// 逐项处置导入的待决文件：跳过、保留本地已有 / 手动指定的文件、确认信任自定义站点后下载。
 	// 触到主机上的任意路径（local 的路径、来源目录），和接管一样只许本机的人操作。
-	const importPendingLocalMsg = "处理没装上的文件仅支持在本机操作（要读、要收这台电脑上的文件）"
+	importPendingLocalMsg := ops.LocalOnlyMsg("处理没装上的文件仅支持在本机操作（要读、要收这台电脑上的文件）", "处理没装上的文件仅支持在经 SSH 转发打开的管理页里操作（要读、要收这台电脑上的文件）")
 	c.reg.Register(&ops.Op{
 		Name: "instance.import.pending", Title: "处理导入任务里没装上的文件", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
 		LocalMsg: importPendingLocalMsg,
@@ -601,7 +604,7 @@ func (c *cat) instanceOps() {
 
 	c.reg.Register(&ops.Op{ // 后台任务：查单个任务的进度
 		Name: "task.get", Title: "查看任务进度", Level: ops.Read,
-		Desc:   "新建实例、导入整合包、接管已有服务器、换 Java、交接包导入导出、换地图的后台任务：各步骤状态、下载进度、日志、告警；inst 是任务操作的服务器（目前只有换地图的任务带）。",
+		Desc:   "新建实例、导入整合包、接管已有服务器、换 Java、交接包导入导出、换地图的后台任务：各步骤状态、下载进度、日志、告警；inst 是任务操作的服务器。",
 		Params: ops.Object(map[string]*ops.Schema{"id": ops.String("任务编号")}, "id"),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
@@ -620,7 +623,7 @@ func (c *cat) instanceOps() {
 
 	c.reg.Register(&ops.Op{ // 后台任务：本次运行里建过的全部任务，首页的「后台任务」一栏和找回进度页用
 		Name: "task.list", Title: "查看后台任务列表", Level: ops.Read,
-		Desc: "本次运行里建过的全部后台任务（进行中、做完、失败、取消的都在，程序重开后清空），新建的在前。每项 id、title、kind（同 task.get）、" +
+		Desc: "本次运行里建过的全部后台任务（进行中、做完、失败、取消的都在），新建的在前。程序重开后只保留可以重试的失败任务。每项 id、title、kind（同 task.get）、" +
 			"inst（任务操作的服务器，有才写）；进行中的另有 step（正在做的那一步）和 label（这一步里正在下的那一项）；ended 是否结束，" +
 			"error 失败或取消时的原因，cancelling 收下取消、正在清理，cancelled 已取消（不是失败）；pendingCount 整合包导入还剩几个没装上的文件，" +
 			"warnKinds 结果里有哪几类告警（空串是没写类别的告警）。步骤、日志、告警内容用 task.get 按编号查。",
@@ -1191,7 +1194,7 @@ func (c *cat) instanceOps() {
 // adoptOps 接管已有的服务器：把用户自己以前开的服务器文件夹就地登记成实例（inst/adopt.go）。
 // 两个操作都要读主机上任意一个文件夹，和 host.pickdir、java.add 一样只许人在本机操作，AI 和别的设备都不行。
 func (c *cat) adoptOps() {
-	const localMsg = "接管已有服务器仅支持在本机操作（要读这台电脑上的文件夹）"
+	localMsg := ops.LocalOnlyMsg("接管已有服务器仅支持在本机操作（要读这台电脑上的文件夹）", "接管已有服务器仅支持在经 SSH 转发打开的管理页里操作（要读这台电脑上的文件夹）")
 	c.reg.Register(&ops.Op{
 		Name: "instance.adopt.scan", Title: "识别已有的服务器文件夹", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
 		LocalMsg: localMsg,

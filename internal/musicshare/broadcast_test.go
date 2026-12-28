@@ -247,7 +247,7 @@ func TestSystemCaptureNeedsConfirm(t *testing.T) {
 	if c := e.caps.last(); c.opts.Mode != music.ModeSystem || c.opts.Device != "{dev-2}" {
 		t.Fatalf("整机录音的参数：%+v", c.opts)
 	}
-	if v.Warning == "" || v.Source != "整机声音：扬声器（假的）" || v.Mode != "system" {
+	if v.Warning != music.SystemWarning || v.WarningCode != music.WarningSystem || v.Source != "整机声音：扬声器（假的）" || v.Mode != "system" {
 		t.Fatalf("整机录音的状态：%+v", v)
 	}
 	waitFor(t, "连上", 3*time.Second, func() bool { b := e.status().Broadcast; return b != nil && b.Phase == "live" })

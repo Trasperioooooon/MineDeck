@@ -143,6 +143,8 @@ export class ApiError extends Error {
     this.hint = hint;
     this.status = status;
     this.fields = fields;
+    // 缺字段或类型不对时兼容旧后端。明确的 false 必须保留。
+    this.safeSummary = typeof fields?.safeSummary === "boolean" ? fields.safeSummary : undefined;
     this.offline = offline;
     this.needLogin = needLogin;
   }
@@ -295,7 +297,7 @@ export function bindApi(signal) {
     if (signal.aborted) return Promise.reject(new PageLeft());
     const p = request(method, path, { ...opts, body });
     p.catch(e => {
-      if (signal.aborted && !isAbort(e) && !(e && e.needLogin)) {
+      if (signal.aborted && !isAbort(e) && !(e && (e.needLogin || e.fields?.canceled))) { // canceled：用户自己取消的，不算失败
         try { hooks.failedAfterLeave(e); } catch (x) { reportError(x); }
       }
     });

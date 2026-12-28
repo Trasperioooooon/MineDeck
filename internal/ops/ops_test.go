@@ -60,7 +60,7 @@ func newFixture(t *testing.T) *fixture {
 	f.reg.Register(&Op{Name: "t.danger", Title: "危险", Level: Danger, Run: run("t.danger", nil)})
 	f.reg.Register(&Op{Name: "t.human", Title: "仅人工", Level: HumanOnly, Run: run("t.human", nil)})
 	f.reg.Register(&Op{Name: "t.local", Title: "打开目录", Level: HumanOnly, LocalOnly: true, NoLog: true,
-		LocalMsg: "打开目录仅支持在本机操作", Run: run("t.local", nil)})
+		LocalMsg: LocalOnlyMsg("打开目录仅支持在本机操作", "打开目录仅支持在经 SSH 转发打开的管理页里操作"), Run: run("t.local", nil)})
 	f.reg.Register(&Op{Name: "t.localw", Title: "本机写", Level: Write, LocalOnly: true, Run: run("t.localw", nil)})
 	f.reg.Register(&Op{Name: "t.fail", Title: "会失败", Level: Write, Run: run("t.fail", Errorf(502, "上游挂了"))})
 	f.reg.Register(&Op{Name: "t.cfg", Title: "改配置", Level: HumanOnly, Run: run("t.cfg", nil)})
@@ -830,17 +830,18 @@ func TestRemoteAdminAllowlistAndProposalGuard(t *testing.T) {
 	}
 }
 
-// 「仅本机」的提示按平台说去哪儿做：Windows 上原样；Linux 上说经 SSH 转发打开的管理页，别的字不动。
 func TestLocalOnlyMsgByOS(t *testing.T) {
-	for _, msg := range []string{"打开文件夹仅支持在本机操作", "AI 设置仅支持在本机修改（含 Key 和接口地址）"} {
-		if got := localOnlyMsgFor("windows", msg); got != msg {
-			t.Errorf("Windows 上应原样：%q", got)
+	const desktop = "打开文件夹仅支持在本机操作"
+	const ssh = "打开文件夹仅支持在经 SSH 转发打开的管理页里操作"
+	for _, os := range []string{"windows", "darwin", ""} {
+		if got := localOnlyMsgFor(os, desktop, ssh); got != desktop {
+			t.Errorf("%s：%q", os, got)
 		}
 	}
-	if got := localOnlyMsgFor("linux", "打开文件夹仅支持在本机操作"); got != "打开文件夹仅支持在经 SSH 转发打开的管理页里操作" {
+	if got := localOnlyMsgFor("linux", desktop, ssh); got != ssh {
 		t.Errorf("Linux：%q", got)
 	}
-	if got := localOnlyMsgFor("linux", "MineDeck 正在退出"); got != "MineDeck 正在退出" {
-		t.Errorf("不是仅本机的话不动：%q", got)
+	if got := localOnlyMsgFor("linux", "桌面", "转发"); got != "转发" {
+		t.Errorf("应按访问方式选用整句：%q", got)
 	}
 }

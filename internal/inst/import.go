@@ -110,8 +110,10 @@ func (m *Manager) ImportModpackAsync(pack *modpack.Pack, req CreateReq, cfKey st
 	if title == "" {
 		title = req.Name
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("导入整合包 %s（%s %s）", title, req.Core, req.MC), steps)
-	t.SetKind("modpack")
+	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("导入整合包 %s（%s %s）", title, req.Core, req.MC), steps, tasks.Info{
+		Kind: "modpack", Inst: req.Name, Core: string(req.Core), MC: req.MC, SourceName: title,
+		StepIDs: createStepIDs("downloadPack", "applyOverrides", "setupTunnel"),
+	})
 	t.EnableCancel()
 	go func() {
 		defer m.releaseCreating(req.Name)
@@ -247,7 +249,7 @@ func (m *Manager) applyModpack(ctx context.Context, t *tasks.Task, pack *modpack
 		total = total + f.Size
 	}
 	fetch := ModpackFetcher(t)
-	prog := t.ProgressFn("下载整合包文件")
+	prog := t.ProgressWith("下载整合包文件", tasks.Progress{Kind: "download", ItemID: "pack", HideLabel: true})
 	var done atomic.Int64
 	sem := make(chan struct{}, 6)
 	var wg sync.WaitGroup

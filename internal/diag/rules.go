@@ -360,7 +360,7 @@ func mixinFailsAfter(ls []line, at int, s []string) bool {
 // BenignDistLines 日志里「不影响启动」的那几行（规则见 benignDist），按原来的先后，给开服验证的结果单独列出来。
 // 聊天和 MineDeck 自己的行同 Analyze 一样不看。
 func BenignDistLines(lines []string) []string {
-	ls := parseLines(lines)
+	ls := parseLines(lines, nil)
 	benign := benignDist(ls)
 	out := make([]string, 0, len(benign))
 	for i, l := range ls {
@@ -978,7 +978,7 @@ func (c *ruleCtx) missingMainClass() (int, string) {
 	logged := false
 	for i, l := range c.ls {
 		switch {
-		case strings.HasPrefix(l.text, StartMark):
+		case l.start:
 			logged = false
 			continue
 		case l.level != "": // 带时间戳的服务端日志
@@ -1230,7 +1230,7 @@ func rulePort(c *ruleCtx) *Finding {
 		portKey = strings.ToLower(kind) + ".port"
 		f.Evidence = c.evidence(append([]int{i}, idx...))
 	}
-	if port > 0 && what == "服务器的端口" {
+	if port > 0 && portKey == "server-port" {
 		f.Summary = fmt.Sprintf("端口 %d 已被占用，服务器无法绑定（可能存在未关闭的残留进程、端口重复或被其他程序占用）", port)
 	} else {
 		f.Summary = what + "已被占用（可能存在未关闭的残留进程、端口重复或被其他程序占用）"

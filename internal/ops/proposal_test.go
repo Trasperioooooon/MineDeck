@@ -186,3 +186,20 @@ func TestLineDiff(t *testing.T) {
 		t.Errorf("超出行数要截断：%q", got)
 	}
 }
+
+func TestPreconditionLabels(t *testing.T) {
+	before := &Plan{Pre: map[string]string{"xmxMB": "512", "nameTaken": "false", "状态": "a"}, PreLabels: map[string]string{"xmxMB": "最大内存", "nameTaken": "服务器名称"}}
+	after := (&Proposal{Plan: before}).clone().Plan
+	after.PreLabels["xmxMB"] = "RAM"
+	if before.PreLabels["xmxMB"] != "最大内存" || len(diffPre(before, after)) != 0 {
+		t.Fatal("展示名称应独立复制，不参与前置条件比较")
+	}
+	after.Pre["xmxMB"] = "1024"
+	delete(after.Pre, "nameTaken")
+	after.Pre["状态"] = "b"
+	after.Pre["port"] = "25566"
+	after.PreLabels["port"] = "端口"
+	if got := strings.Join(diffPre(before, after), "、"); got != "最大内存、服务器名称、状态、端口" {
+		t.Fatalf("复查须按展示名称排序，旧键仍可用：%s", got)
+	}
+}

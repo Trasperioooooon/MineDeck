@@ -20,6 +20,7 @@ import (
 	"minedeck/internal/inst"
 	"minedeck/internal/instfiles"
 	"minedeck/internal/ops"
+	"minedeck/internal/tasks"
 )
 
 // 详情页「文件」（文件管理，2026-12-16）的操作。方案见 docs/计划/2026-12-16-文件管理.md，接口见 docs/设计与参考/API.md「服务器文件」。
@@ -152,7 +153,7 @@ func (c *cat) filesTask(caller ops.Caller, name, title, label string, plan func(
 	t.StartStep(0)
 	go func() {
 		defer release()
-		res, err := run(ctx, s, t.ProgressFn(label))
+		res, err := run(ctx, s, t.ProgressWith(label, tasks.Progress{Kind: "other", ItemID: "files", HideLabel: true}))
 		switch {
 		case err == nil:
 			// 结果是一段 JSON（界面据此说复制、压缩、解压了什么，同待装清单更新的任务）：任务页看到带斜杠的结果不当一句话显示
@@ -898,7 +899,7 @@ func (c *cat) filesMgrOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "instance.files.saveas", Title: "服务器文件另存为", Level: ops.HumanOnly, LocalOnly: true,
-		LocalMsg: "另存为对话框仅支持在本机桌面窗口使用，请改用浏览器下载", PrepareLog: logPrep,
+		LocalMsg: ops.LocalOnlyMsg("另存为对话框仅支持在本机桌面窗口使用，请改用浏览器下载", "另存为对话框仅支持在经 SSH 转发打开的管理页里桌面窗口使用，请改用浏览器下载"), PrepareLog: logPrep,
 		Desc:   "详情页「文件」：弹本机「另存为」，把一个文件（或几项打成的 zip）保存到用户选的位置；不是窗口版时返回 fallback: true。",
 		Params: withInst(map[string]*ops.Schema{"paths": pathsS}, "paths"),
 		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {

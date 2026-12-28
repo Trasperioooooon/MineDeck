@@ -126,7 +126,7 @@ export function createViews(ctx) {
         });
       } else {
         t1 = "主机尚未配置 AI 服务商";
-        t2 = localOnly("请在运行 MineDeck 的电脑上前往「设置 → AI」完成配置");
+        t2 = localOnly("setupAI");
       }
       if (state.sessions.length) {
         sec = h("button", {

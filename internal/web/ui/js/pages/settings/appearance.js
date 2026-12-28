@@ -255,7 +255,7 @@ export function mount(ctx) {
   let canManage = !appInfo.value || (appInfo.value.canManage ?? appInfo.value.local) !== false;
   function syncLocalBg() {
     if (!canManage) {
-      setHold(bgBox, localOnly("仅支持在本机修改背景图"));
+      setHold(bgBox, localOnly("background"));
       bgBox.tabIndex = -1;
     } else {
       setHold(bgBox, "");

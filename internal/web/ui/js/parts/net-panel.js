@@ -1575,7 +1575,7 @@ export function createNetPanel(opts = {}) {
       }
       return "";
     }
-    if (!st.local) return localOnly("仅支持在本机选择穿透节点");
+    if (!st.local) return localOnly("selectNode");
     if (st.accounts[v]?.state !== "connected") {
       return v === "openfrp" ? "请先完成 OpenFrp 授权连接" : "请先连接账号，以加载并选择可用节点";
     }
@@ -1601,7 +1601,7 @@ export function createNetPanel(opts = {}) {
       return { ok: true, why: "" };
     }
     if (!st.local) {
-      return { ok: false, why: localOnly("仅支持在本机选择穿透节点") };
+      return { ok: false, why: localOnly("selectNode") };
     }
     if (st.accounts[v]?.state !== "connected") {
       const why = v === "openfrp" ? "请先完成 OpenFrp 授权连接" : "请先连接樱花穿透账号";

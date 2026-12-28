@@ -11,7 +11,6 @@ import (
 // 从服务器控制台认出语音的情况：SVC 和桥接模组自己打的日志（英文那几行，不受控制台编码影响）。
 // 依据 SVC 1.20.1 / 1.21.1 分支的源码：PluginManager、Server、ServerVoiceEvents。
 var (
-	reStartMarker   = regexp.MustCompile(`^\[MineDeck\] 启动:`)
 	rePluginsLoaded = regexp.MustCompile(`Loaded \d+ plugin\(s\)`)
 	reBridgeEvents  = regexp.MustCompile(`Registering events for 'minedeck_voicebridge'`)
 	reVoiceStarted  = regexp.MustCompile(`Voice chat server started at (?:port )?(?:\S+:)?(\d+)`)
@@ -75,7 +74,7 @@ func (w *voiceWatch) handle(line string) {
 	}
 }
 
-// startWatch 开始看实例的控制台：回放里只看最后一次「[MineDeck] 启动:」之后的行。
+// startWatch 开始看实例的控制台：回放里只看最后一次启动之后的行。
 func (s *Service) startWatch(name string, restart bool) *voiceWatch {
 	s.mu.Lock()
 	if w := s.watches[name]; w != nil {
@@ -92,14 +91,8 @@ func (s *Service) startWatch(name string, restart bool) *voiceWatch {
 		return nil
 	}
 	w := newWatch()
-	replay, ch, cancel := con.Subscribe()
-	start := -1
-	for i := len(replay) - 1; i >= 0; i-- {
-		if reStartMarker.MatchString(replay[i]) {
-			start = i
-			break
-		}
-	}
+	replay, events, ch, cancel := con.SubscribeEvents()
+	start := events.LastStart(replay)
 	w.full = start >= 0
 	for _, l := range replay[start+1:] {
 		w.handle(l)

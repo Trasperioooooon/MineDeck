@@ -133,7 +133,7 @@ func (s *Service) placeForCreate(ctx context.Context, t *tasks.Task, owner, plan
 	stageRoot := filepath.Join(txAbs(dir, id), stageSub)
 	t.Logf("复制地图「%s」…", j.Candidate)
 	waiting := func() { t.Logf("同一个磁盘上有其他文件正在写入，等它完成再复制地图") }
-	if err := stageFiles(ctx, src, files, stageRoot, t.ProgressFn("复制地图"), waiting); err != nil {
+	if err := stageFiles(ctx, src, files, stageRoot, t.ProgressWith("复制地图", tasks.Progress{Kind: "copy", ItemID: "world"}), waiting); err != nil {
 		return err
 	}
 	if after, err := rescan(src, info); err != nil || fingerprint(after) != info.fp {

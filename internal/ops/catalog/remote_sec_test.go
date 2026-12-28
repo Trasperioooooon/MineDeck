@@ -64,7 +64,7 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 		"java.add", "ai.readfiles.set", "toolbox.serverpack.save", "toolbox.serverpack.supplement",
 		"app.relocate.execute", "host.pickdir", "host.openpath",
 		"instance.opendir", "instance.backup.saveas", "instance.files.saveas",
-		"music.sources", "music.start", "music.system.confirm",
+		"music.sources", "music.start", "music.system.confirm", "music.settings.open",
 		// 云服务器列表（2026-12-15 草图）：仅本机、不设 AllowRemoteAdmin
 		"cloud.servers.list", "cloud.servers.add", "cloud.servers.update", "cloud.servers.delete",
 		"cloud.conn.status", "cloud.conn.connect", "cloud.conn.cert", "cloud.conn.hostkey", "cloud.conn.token", "cloud.conn.entry", "cloud.conn.leave", "cloud.conn.disconnect",
@@ -152,6 +152,7 @@ func TestLinuxHeadlessDisabledOpsAndAppInfo(t *testing.T) {
 		{"music.sources", `{}`},
 		{"music.start", `{"inst":"生存服","mode":"system"}`},
 		{"music.system.confirm", `{}`},
+		{"music.settings.open", `{}`},
 		{"app.relocate.check", `{}`},
 		{"app.relocate.execute", `{"destDir":"."}`},
 	}

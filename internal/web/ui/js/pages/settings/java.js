@@ -29,7 +29,7 @@ const STEP = 16;
 const CAP_MIN = 76;
 
 
-const REMOTE_MSG = () => localOnly("仅限本机操作；通过手机远程管理时需在主机上操作");
+const REMOTE_MSG = () => localOnly("java");
 const TIP_P = "由 MineDeck 独立下载的 Java 运行时。新建服务器缺少合适版本时会自动下载，不影响系统已安装的 Java。\n"
   + "打开此页时会自动检查各项运行时能否正常启动；无法启动时可重新下载，检查通过后再替换原文件，服务器设置无需修改。\n"
   + "卸载仅删除对应运行时；若有服务器正在运行或配置使用该版本，则无法卸载。";

@@ -91,8 +91,10 @@ func ImportAsync(m *inst.Manager, path string, req ImportReq) (string, error) {
 	if strings.TrimSpace(title) == "" {
 		title = req.Name
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("导入交接包 %s（%s %s）", title, mf.Core.Core, mf.Core.MC), importSteps)
-	t.SetKind("transfer-in")
+	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("导入交接包 %s（%s %s）", title, mf.Core.Core, mf.Core.MC), importSteps, tasks.Info{
+		Kind: "transfer-in", Inst: req.Name, Core: string(mf.Core.Core), MC: mf.Core.MC, SourceName: title,
+		StepIDs: []string{"verifyPack", "prepareJava", "downloadCore", "installCore", "unpackFiles", "writeScripts"},
+	})
 	// 占位只放一次：下面先放一次、defer 再兜一次（中途 panic 也放得掉），第二次不能把之后别人占上的位放掉
 	var once sync.Once
 	release := func() { once.Do(func() { m.ReleaseCreate(req.Name, dir) }) }
@@ -189,7 +191,7 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 		}
 		t.Logf("MC %s 需要 Java %d（来自官方元数据）", mf.Core.MC, major)
 	}
-	javaPath, err := resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch)
+	javaPath, err := resolveJava(ctx, major, t.Logf, t.JavaDownloadProgress(major), t.NetSwitch)
 	if err != nil {
 		return err
 	}
@@ -227,9 +229,9 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 			}
 			return n, err
 		}},
-		t.ProgressFn("解包交接包"),
+		t.ProgressWith("解包交接包", tasks.Progress{Kind: "other", ItemID: "unpackFiles"}),
 		func(n int, done, total int64) {
-			t.ProgressFn(fmt.Sprintf("解包交接包（已 %d 个文件）", n))(done, total)
+			t.ProgressWith(fmt.Sprintf("解包交接包（已 %d 个文件）", n), tasks.Progress{Kind: "other", ItemID: "unpackFiles"})(done, total)
 		})
 	if err != nil {
 		return err

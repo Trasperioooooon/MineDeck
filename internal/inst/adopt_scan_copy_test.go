@@ -136,7 +136,10 @@ func TestAdoptCopyModeLeavesSourceUntouched(t *testing.T) {
 	if sn.Err != "" {
 		t.Fatalf("复制接管任务失败: %+v", sn)
 	}
-	if len(sn.Steps) != 4 || sn.Steps[0].Name != "复制服务器文件" {
+	if sn.Inst != "复制接管服" || sn.Core != "paper" || sn.MC != "1.21.4" {
+		t.Fatalf("复制接管目标不对：%+v", sn)
+	}
+	if len(sn.Steps) != 4 || sn.Steps[0].ID != "copyServer" || sn.Steps[0].Name != "复制服务器文件" {
 		t.Fatalf("复制接管步骤不对: %+v", sn)
 	}
 	got, err := m.Get("复制接管服")

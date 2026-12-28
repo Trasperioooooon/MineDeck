@@ -65,11 +65,12 @@ func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.P
 	if err != nil {
 		return cases.Probe{}, err
 	}
-	lines := i.Console.Lines()
+	lines, events := i.Console.Snapshot()
+	current, events := events.SinceStart(lines)
 	set := i.SettingsSnapshot()
 	xmx, xms, _ := i.MemSnapshot()
 	major, _ := i.JavaSnapshot()
-	p := cases.Probe{CreatedAt: set.CreatedAt, Status: i.Status(), Report: diagnose(i), Lines: diag.SinceStart(lines), Crash: crashExcerpt(i)}
+	p := cases.Probe{CreatedAt: set.CreatedAt, Status: i.Status(), Report: diagnose(i), Lines: current, Events: events, Crash: crashExcerpt(i)}
 	p.Env = cases.Env{App: app.Version, OS: app.OSVersion(), Core: string(i.Core), Build: set.Build, MC: i.MC, Java: major, XmxMB: xmx, XmsMB: xms,
 		RAMMB: app.TotalRAMMB(), JVM: set.ExtraJVM}
 	if dir := modsDir(i); dir != "" {

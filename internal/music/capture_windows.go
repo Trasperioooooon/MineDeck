@@ -24,6 +24,9 @@ const (
 
 // Detect 用 RtlGetVersion 取系统版本号（不受程序清单兼容性的影响），选采集方式。
 func Detect() Capability {
+	if unsafe.Sizeof(uintptr(0)) != 8 {
+		return Capability{}
+	}
 	v := windows.RtlGetVersion()
 	return capabilityFor(v.MajorVersion, v.MinorVersion, v.BuildNumber)
 }
@@ -385,6 +388,7 @@ func (s *session) startStream() error {
 	s.info.BufferFrames = n
 	if s.opts.Mode == ModeSystem {
 		s.info.Warning = SystemWarning
+		s.info.WarningCode = WarningSystem
 	}
 	return nil
 }

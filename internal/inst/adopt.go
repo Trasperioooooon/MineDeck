@@ -354,8 +354,10 @@ func (m *Manager) AdoptAsync(req AdoptReq) (string, error) {
 	if strings.EqualFold(strings.TrimSpace(req.Place), "copy") {
 		destDir := sc.destDir
 		destKey := sc.destKey
-		t, ctx := m.Tasks.New(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptCopySteps)
-		t.SetKind("adopt")
+		t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptCopySteps, tasks.Info{
+			Kind: "adopt", Inst: req.Name, Core: string(req.Core), MC: req.MC,
+			StepIDs: []string{"copyServer", "checkServer", "prepareJava", "registerServer"},
+		})
 		t.EnableCancel()
 		go func() {
 			defer m.releaseCreating(req.Name)
@@ -369,8 +371,10 @@ func (m *Manager) AdoptAsync(req AdoptReq) (string, error) {
 		}()
 		return t.ID(), nil
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptSteps)
-	t.SetKind("adopt")
+	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptSteps, tasks.Info{
+		Kind: "adopt", Inst: req.Name, Core: string(req.Core), MC: req.MC,
+		StepIDs: []string{"checkServer", "prepareJava", "registerServer"},
+	})
 	go func() {
 		defer m.releaseCreating(req.Name)
 		defer m.releaseCreating(sc.key)
@@ -584,7 +588,7 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 		}
 	} else {
 		var err error
-		if javaPath, err = resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch); err != nil {
+		if javaPath, err = resolveJava(ctx, major, t.Logf, t.JavaDownloadProgress(major), t.NetSwitch); err != nil {
 			return err
 		}
 	}

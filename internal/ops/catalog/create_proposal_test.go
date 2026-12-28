@@ -108,8 +108,15 @@ func TestCreateConfirmedMemoryCannotDrift(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := out.(*ops.Proposal)
+	if p.Plan.Pre["nameTaken"] != "false" || p.Plan.Pre["xmxMB"] != "1024" || len(p.Plan.Pre) != 2 {
+		t.Fatalf("建服前置条件应使用机器键：%v", p.Plan.Pre)
+	}
+	taken, err := reg.Op(p.Op).Preview(t.Context(), bot, ops.Args(`{"name":" 生存服 ","core":"paper","mc":"1.21.4"}`))
+	if err != nil || taken.Pre["nameTaken"] != "true" || taken.PreLabels["nameTaken"] != "服务器名称" {
+		t.Fatalf("预览应识别已占用的名称：%+v %v", taken, err)
+	}
 	withFakeMemProbe(t, 4096, 3000, 0)
-	if _, err := reg.ConfirmWith(t.Context(), human, p.ID, ops.ConfirmInput{Consent: true}); ops.CodeOf(err) != 409 {
+	if _, err := reg.ConfirmWith(t.Context(), human, p.ID, ops.ConfirmInput{Consent: true}); ops.CodeOf(err) != 409 || err.Error() != "提案作废：预览之后最大内存变了，请让 AI 重新预览" {
 		t.Fatalf("默认内存已变化，应要求重新确认：%v", err)
 	}
 	// 复查与实际执行之间可用内存也可能变化。

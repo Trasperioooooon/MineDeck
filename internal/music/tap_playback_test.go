@@ -124,6 +124,7 @@ func TestTapExitWhileWaiting(t *testing.T) {
 func changingDevice(t *testing.T, changes int32) (*tapSession, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
 	s, _ := playingSession(t)
+	s.heard = true // 已经在出声的广播
 	atomic.StoreUint32(&s.input.ring.invalid, 1)
 	create := s.open
 	var opened, closed atomic.Int32
@@ -191,6 +192,7 @@ func TestTapDeviceRetryTimeout(t *testing.T) {
 func TestTapDeviceNotificationAfterRebuild(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, _ := playingSession(t)
+		s.heard = true
 		atomic.StoreUint32(&s.input.ring.invalid, 1)
 		create := s.open
 		opened, closed := 0, 0
@@ -232,15 +234,12 @@ func TestTapLateDeviceOpen(t *testing.T) {
 		s, _ := playingSession(t)
 		atomic.StoreUint32(&s.input.ring.invalid, 1)
 		create := s.open
-		closed := false
 		s.open = func(m []tapMember) (*tapInput, error) {
 			time.Sleep(3*time.Second + time.Millisecond)
-			in, err := create(m)
-			in.close = func() error { closed = true; return nil }
-			return in, err
+			return create(m)
 		}
-		if err := s.step(false); err == nil || !closed || s.input != nil {
-			t.Fatalf("超时后不能接收迟到的采集流，错误 %v", err)
+		if err := s.step(false); err != nil || s.input == nil {
+			t.Fatalf("打开得慢但核验通过，应继续广播，错误 %v", err)
 		}
 	})
 }

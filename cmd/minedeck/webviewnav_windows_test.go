@@ -92,6 +92,22 @@ func TestNavHandlerInvokeCancelsWhenCallbackPanics(t *testing.T) {
 	}
 }
 
+// 真窗口用例等事件的上限。第一页要先等 WebView2 的进程启动，CI 机器忙时超过 10 秒；
+// 事件一到就往下走，上限放宽不会拖慢正常的运行。
+const liveWindowWait = time.Minute
+
+// waitLive 等一个应当发生的事件。没等到时报错并返回 false，调用方应停下：后面的步骤都以它为前提，继续比对只会连带报错。
+func waitLive[T any](t *testing.T, ch <-chan T, what string) (v T, ok bool) {
+	t.Helper()
+	select {
+	case v = <-ch:
+		return v, true
+	case <-time.After(liveWindowWait):
+		t.Errorf("%s：%s 内没有等到", what, liveWindowWait)
+		return v, false
+	}
+}
+
 // 用真实 WebView2 隐藏窗口验证 NavigationStarting 拦截（全部走本地 httptest.Server，不连外网）：
 //  1. 同源页面正常加载并能读回标题；
 //  2. 页面内脚本 location.href 跳到外部本地服务 extSrv 时，主窗口取消提交并留在 APP_HOME，
@@ -187,51 +203,53 @@ func TestWebViewNavInterceptorLive(t *testing.T) {
 
 	w.Navigate(srv.URL + "/")
 	go func() {
-		waitTitle := func(want string) {
-			deadline := time.After(10 * time.Second)
+		defer w.Dispatch(func() {
+			removeGuard()
+			removeGuard()
+			w.Terminate()
+		})
+		waitTitle := func(want string) bool {
 			for {
-				select {
-				case got := <-stepCh:
-					if got == want {
-						return
-					}
-					t.Errorf("收到意外页面标题：got=%q want=%q", got, want)
-				case <-deadline:
-					t.Errorf("等待页面 %q 超时", want)
-					return
+				got, ok := waitLive(t, stepCh, "页面 "+strconv.Quote(want))
+				if !ok || got == want {
+					return ok
 				}
+				t.Errorf("收到意外页面标题：got=%q want=%q", got, want)
 			}
 		}
+		// 读回当前地址和标题，应仍是首页
+		stayedHome := func(step string) bool {
+			w.Dispatch(func() { w.Eval("reportLoc(location.href + '|' + document.title)") })
+			got, ok := waitLive(t, locCh, step+"：读回 location.href")
+			if want := srv.URL + "/|APP_HOME"; ok && got != want {
+				t.Errorf("%s：没有拦住，当前页面是 %q，应停留在 %q", step, got, want)
+			}
+			return ok
+		}
 
-		waitTitle("APP_HOME")
+		if !waitTitle("APP_HOME") {
+			return
+		}
 
 		// 2. 页面内脚本企图通过 location.href 跳到外部服务：必须取消且留在原页 APP_HOME。
 		w.Dispatch(func() { w.Eval("location.href = " + strconv.Quote(extTarget)) })
-		select {
-		case ext := <-launched:
-			if ext != extTarget {
-				t.Errorf("交给外部浏览器的地址不符：%q", ext)
-			}
-		case <-time.After(5 * time.Second):
-			t.Error("外跳地址未被转交系统默认浏览器")
+		ext, ok := waitLive(t, launched, "外跳地址转交系统默认浏览器")
+		if !ok {
+			return
 		}
-		select {
-		case err := <-launchErr:
-			if err == nil {
-				t.Error("期望收到非空 onFail 错误")
-			}
-		case <-time.After(5 * time.Second):
-			t.Error("外部打开失败时未回调 onFail")
+		if ext != extTarget {
+			t.Errorf("交给外部浏览器的地址不符：%q", ext)
+		}
+		openErr, ok := waitLive(t, launchErr, "外部打开失败时回调 onFail")
+		if !ok {
+			return
+		}
+		if openErr == nil {
+			t.Error("期望收到非空 onFail 错误")
 		}
 		time.Sleep(250 * time.Millisecond)
-		w.Dispatch(func() { w.Eval("reportLoc(location.href + '|' + document.title)") })
-		select {
-		case gotLoc := <-locCh:
-			if gotLoc != srv.URL+"/|APP_HOME" {
-				t.Errorf("外跳未拦住：当前页面变成 %q，期望停留在 %q", gotLoc, srv.URL+"/|APP_HOME")
-			}
-		case <-time.After(5 * time.Second):
-			t.Error("外跳后回读 location.href 超时")
+		if !stayedHome("外跳以后") {
+			return
 		}
 		select {
 		case title := <-stepCh:
@@ -241,41 +259,29 @@ func TestWebViewNavInterceptorLive(t *testing.T) {
 
 		// 3. 非 http(s) 协议（file:///）：应取消导航，既不交给 launchURL 也留在 APP_HOME。
 		w.Dispatch(func() { w.Navigate("file:///C:/Windows/win.ini") })
-		select {
-		case u := <-launched:
-			t.Errorf("file:/// 不应交给外部浏览器：%q", u)
-		case <-time.After(300 * time.Millisecond):
-		}
-		w.Dispatch(func() { w.Eval("reportLoc(location.href + '|' + document.title)") })
-		select {
-		case gotLoc := <-locCh:
-			if gotLoc != srv.URL+"/|APP_HOME" {
-				t.Errorf("file:/// 导航后页面偏离：got=%q", gotLoc)
-			}
-		case <-time.After(5 * time.Second):
-			t.Error("file:/// 拦截后回读 location.href 超时")
-		}
-
-		// 4. 同源脚本跳转照常加载，地址里的反斜杠、# 后面零散的 % 也不能让它被当成外部链接（A89）。
 		noneLaunched := func(step string) {
 			select {
 			case u := <-launched:
-				t.Errorf("%s：同源地址不该交给外部浏览器：%q", step, u)
+				t.Errorf("%s：不该交给外部浏览器：%q", step, u)
 			case <-time.After(300 * time.Millisecond):
 			}
 		}
-		w.Dispatch(func() { w.Eval(`location.href = '/next?p=C:\\x'`) })
-		waitTitle("SAME_NEXT")
-		noneLaunched("查询里带反斜杠")
-		w.Dispatch(func() { w.Eval(`location.hash = 'a%zz\\b'; location.reload()`) })
-		waitTitle("SAME_NEXT")
-		noneLaunched("# 后面带零散的 % 和反斜杠再刷新")
+		noneLaunched("file:/// 地址")
+		if !stayedHome("file:/// 导航以后") {
+			return
+		}
 
-		w.Dispatch(func() {
-			removeGuard()
-			removeGuard()
-			w.Terminate()
-		})
+		// 4. 同源脚本跳转照常加载，地址里的反斜杠、# 后面零散的 % 也不能让它被当成外部链接（A89）。
+		w.Dispatch(func() { w.Eval(`location.href = '/next?p=C:\\x'`) })
+		if !waitTitle("SAME_NEXT") {
+			return
+		}
+		noneLaunched("同源地址的查询里带反斜杠")
+		w.Dispatch(func() { w.Eval(`location.hash = 'a%zz\\b'; location.reload()`) })
+		if !waitTitle("SAME_NEXT") {
+			return
+		}
+		noneLaunched("同源地址的 # 后面带零散的 % 和反斜杠再刷新")
 	}()
 
 	w.Run()

@@ -59,6 +59,7 @@ class Case {
   constructor(browser) {
     this.browser = browser;
     this.mock = null; // { url, port, state, close }：state 就是仿真后端的内存数据，可以直接读
+    this.others = []; // startAnother 另起的后端
     this.ctx = null;
     this.page = null;
     this.opens = 0;
@@ -95,6 +96,13 @@ class Case {
   async startMock() {
     if (!this.mock) this.mock = await start();
     return this.mock;
+  }
+
+  /** 另起一个仿真后端，当作远端的机器。由 close 收尾：先关页面再关它，否则页面上还连着的请求会断开，记成一条控制台报错。 */
+  async startAnother() {
+    const m = await start();
+    this.others.push(m);
+    return m;
   }
 
   /**
@@ -209,6 +217,16 @@ class Case {
   }
 
   /**
+   * 拦住请求的闸：路由处理函数里 await hold.wait，用例看完等待时的样子再 hold.open()。
+   * 不要用固定的毫秒数延迟：机器忙的时候还没看，请求已经回来了。
+   */
+  hold() {
+    let open;
+    const wait = new Promise(ok => { open = ok; });
+    return { wait, open };
+  }
+
+  /**
    * 选中的图标（svg）转没转：动画的时间走过 100 毫秒以后再取一次旋转角度，返回差了几度。停着是 0，页面上没有返回 null。
    * 转圈的样子要用它查：动画被取消以后 class 还在，查 class 看不出来。
    * 按帧等，不按钟点等：机器忙的时候 100 毫秒里可能一帧都没出，两次取到的是同一个角度。
@@ -237,7 +255,7 @@ class Case {
 
   async close() {
     if (this.ctx) await this.ctx.close().catch(() => {});
-    if (this.mock) await this.mock.close().catch(() => {});
+    for (const m of [this.mock, ...this.others]) if (m) await m.close().catch(() => {});
   }
 }
 

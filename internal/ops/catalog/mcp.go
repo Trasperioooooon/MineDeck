@@ -26,7 +26,7 @@ func NewMCP(reg *ops.Registry, token string, aiSvc *ai.Service, links mcp.Links)
 // mcpOps MCP 接口的设置。全部仅人工：外部 AI 和应用内助手都看不到、改不了。修改类的仅本机，局域网的设备只能看
 // （看不到令牌，也拿不到带令牌的配置）。
 func mcpOps(reg *ops.Registry, svc *mcp.Service) {
-	const localMsg = "MCP 接口的设置仅支持在本机修改"
+	localMsg := ops.LocalOnlyMsg("MCP 接口的设置仅支持在本机修改", "MCP 接口的设置仅支持在经 SSH 转发打开的管理页里修改")
 	view := func(c ops.Caller) any { return svc.Status(c.Local) }
 
 	reg.Register(&ops.Op{

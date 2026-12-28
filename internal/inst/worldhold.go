@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"minedeck/internal/mclog"
 	"minedeck/internal/tasks"
 )
 
@@ -371,7 +372,7 @@ func (m *Manager) StopAndWait(name string, timeout time.Duration) error {
 	i.state = "stopping"
 	i.userStop = true
 	i.procMu.Unlock()
-	i.Console.Append("[MineDeck] 换地图：正在保存世界并停止服务器（不会强制结束）...")
+	i.Console.AppendEvent(mclog.WorldStop, "")
 	if err := writeLine(p, stopLine(i.Core)); err != nil {
 		// 命令没发出去，服务器还在跑：改回原来的状态，不然它之后崩了会被当成有人要停，崩溃自动重启也不会触发
 		// 写的时候别人又点了停止、已经开始强制结束的计时，就由那一次负责到底，不能把状态改回去

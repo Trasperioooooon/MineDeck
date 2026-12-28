@@ -64,7 +64,7 @@ func Detect() Capability {
 	if C.MDTapVersion(&version[0]) == 0 {
 		return Capability{}
 	}
-	return Capability{Major: uint32(version[0]), Minor: uint32(version[1]), Build: uint32(version[2]), Mode: ModeProcess}
+	return captureModes(uint32(version[0]), uint32(version[1]), uint32(version[2]), true, false)
 }
 
 func ListDevices() ([]Device, error) { return nil, errMacSystem }
@@ -132,6 +132,15 @@ func macMembers(target tapProcess) ([]tapMember, error) {
 	return tree.members(target, outputs)
 }
 
+func macProgramName(pid uint32) string {
+	name := C.MDProgramName(C.int(pid))
+	if name == nil {
+		return ""
+	}
+	defer C.free(unsafe.Pointer(name))
+	return C.GoString(name)
+}
+
 func ListSources() ([]Source, error) {
 	if Detect().Mode == 0 {
 		return nil, errMacVersion
@@ -153,10 +162,7 @@ func ListSources() ([]Source, error) {
 			if src.Path != "" {
 				src.Exe = filepath.Base(src.Path)
 			}
-			if name := C.MDProgramName(C.int(owner.pid)); name != nil {
-				src.Name = C.GoString(name)
-				C.free(unsafe.Pointer(name))
-			}
+			src.Name = macProgramName(owner.pid)
 			byPID[owner.pid] = src
 		}
 		src.OutputPIDs = append(src.OutputPIDs, pid)

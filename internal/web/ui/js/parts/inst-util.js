@@ -33,8 +33,9 @@ const PROXY_CORES = new Set(["velocity", "waterfall"]);
 export const PLUGIN_CORES = new Set(["paper", "purpur", "leaves", "folia", ...PROXY_CORES]);
 
 export const isProxyCore = core => PROXY_CORES.has(String(core || "").toLowerCase());
-/** 这种核心装的东西叫「插件」还是「模组」。 */
-export const nounOfCore = core => (PLUGIN_CORES.has(String(core || "").toLowerCase()) ? "插件" : "模组");
+// 混合核心沿用模组分类。显示名称不参与待装清单的兼容性判断。
+export const addonKindOfCore = core => (PLUGIN_CORES.has(String(core || "").toLowerCase()) ? "plugin" : "mod");
+export const nounOfCore = core => (addonKindOfCore(core) === "plugin" ? "插件" : "模组");
 
 export function readStorage(key, fallback = "") {
   try {

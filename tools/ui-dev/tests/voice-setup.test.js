@@ -19,6 +19,17 @@ async function rowStates(page) {
 }
 
 module.exports = {
+  "Mac：只有主机能按程序采集时才出现同时安装音乐共享组件的开关": async t => {
+    for (const cap of ["mac", "none"]) {
+      await t.state({ platform: "darwin", accounts: { openfrp: { state: "connected" } },
+        tunnels: [gameTunnel(CREATE)], music: { cap }, inst: { name: CREATE, importPending: 0 } });
+      const page = await t.open(`#/inst/${enc(CREATE)}/console`, { host: "mac" });
+      await page.click(".in-btn-go");
+      await page.waitForSelector(dlg);
+      t.eq(await page.locator(`${dlg} .k-sw-row:has-text("同时安装音乐共享组件")`).count(), cap === "mac" ? 1 : 0, "匹配音频采集能力");
+    }
+  },
+
   "首页点「启动」：该问时问一次，「不需要」记下来照常开服，以后不再问": async t => {
     await t.state({ accounts: { openfrp: { state: "connected" } }, tunnels: [gameTunnel(CREATE)] });
     const page = await t.open("#/", { theme: "light" });

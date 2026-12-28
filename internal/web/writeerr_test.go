@@ -12,6 +12,7 @@ import (
 
 	"minedeck/internal/ai"
 	"minedeck/internal/diskguard"
+	"minedeck/internal/errhint"
 	"minedeck/internal/errhint/hintcheck"
 	"minedeck/internal/ops"
 )
@@ -88,5 +89,29 @@ func TestWriteErrFallbackHints(t *testing.T) {
 		t.Fatalf("损坏压缩包应兜底 hint：%v", b3)
 	} else if herr := hintcheck.CheckUIHint(h); herr != nil {
 		t.Fatal(herr)
+	}
+}
+
+func TestWriteErrSafeSummary(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{errors.New("服务器正在运行"), true},
+		{errors.New("上传失败"), false},
+		{errors.New("压缩失败：logs/output.log"), false},
+		{errhint.Wrap(errors.New("fork/exec java: not found"), "找不到 Java"), true},
+		{errhint.Wrap(errors.New("文件损坏"), "读取失败：logs/output.log"), false},
+		{errhint.Wrap(errors.New("文件损坏"), "上传失败"), false},
+	} {
+		rec := httptest.NewRecorder()
+		writeErr(rec, 409, ops.Wrap(409, tc.err))
+		var m map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != 409 || m["ok"] != false || m["error"] != tc.err.Error() || m["safeSummary"] != tc.want {
+			t.Errorf("摘要标志或原文错误：%v", m)
+		}
 	}
 }

@@ -18,6 +18,7 @@ const LEFTOVER_TIP = "创建过程中断而残留的文件夹（如程序关闭�
 const DUP_TIP = '如需同时显示两台服务器，请修改其中一台的名称：打开未列出文件夹中的 instance.json，修改 "name" 后重启 MineDeck。';
 // 这两类告警和「没装上的文件」说的是同一件事（后端 tasks.Summary 的约定由界面并掉）：文件处理完了，任务不再算「含提示」
 const PENDING_WARN_KINDS = new Set(["cf-unresolved", "import-pending"]);
+const END_LABELS = { done: "已完成", cancelled: "已取消", error: "失败" };
 
 /** 按 GET /api/tasks 摘要字段将后台任务分为三组：进行中、需关注、可折叠的已结束任务。 */
 function partitionTasks(tasks, dismissed) {
@@ -36,7 +37,6 @@ function partitionTasks(tasks, dismissed) {
         go: "查看进度",
         goAccent: false,
         canHide: false,
-        kindLabel: "",
       });
       continue;
     }
@@ -55,7 +55,6 @@ function partitionTasks(tasks, dismissed) {
         go: "前往处理",
         goAccent: true,
         canHide: false,
-        kindLabel: "已完成",
       });
     } else if (failed && !isDismissed) {
       look.push({
@@ -66,7 +65,6 @@ function partitionTasks(tasks, dismissed) {
         go: "查看结果",
         goAccent: false,
         canHide: true,
-        kindLabel: "失败",
       });
     } else if (hasWarn && !isDismissed) {
       look.push({
@@ -77,19 +75,18 @@ function partitionTasks(tasks, dismissed) {
         go: "查看结果",
         goAccent: false,
         canHide: true,
-        kindLabel: "已完成",
       });
     } else {
-      const kindLabel = raw.cancelled ? "已取消" : failed ? "失败" : "已完成";
+      const status = raw.cancelled ? "cancelled" : failed ? "error" : "done";
       done.push({
         id: raw.id,
         title,
-        state: kindLabel,
+        status,
+        state: END_LABELS[status],
         tone: "",
         go: "查看结果",
         goAccent: false,
         canHide: false,
-        kindLabel,
       });
     }
   }
@@ -97,10 +94,11 @@ function partitionTasks(tasks, dismissed) {
 }
 
 function foldLabel(runCount, lookCount, done) {
-  const counts = ["已完成", "已取消", "失败"]
-    .map(k => [k, done.filter(t => t.kindLabel === k).length])
-    .filter(([, n]) => n > 0);
-  const parts = counts.map(([k, n]) => `${n} 个${k}`);
+  const counts = { done: 0, cancelled: 0, error: 0 };
+  for (const task of done) counts[task.status]++;
+  const parts = Object.entries(counts)
+    .filter(([, n]) => n > 0)
+    .map(([status, n]) => `${n} 个${END_LABELS[status]}`);
   const lead = runCount + lookCount > 0 ? "另外 " : "";
   if (parts.length === 1) return `${lead}${parts[0]}的任务`;
   return `${lead}${done.length} 个已结束的任务（${parts.join("，")}）`;
@@ -408,7 +406,7 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
       foldOpen,
       data.run.map(t => [t.id, t.title]),
       data.look.map(t => [t.id, t.title, t.state, t.tone, t.go, t.canHide]),
-      data.done.map(t => [t.id, t.title, t.kindLabel]),
+      data.done.map(t => [t.id, t.title, t.status]),
       data.leftovers.map(l => [l.id, l.name, !!l.hasWorld, l.root || ""]),
       data.duplicates.map(d => [d.dir, d.name, d.keptDir || ""]),
     ]);

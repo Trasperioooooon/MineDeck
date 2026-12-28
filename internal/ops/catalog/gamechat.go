@@ -178,7 +178,7 @@ func (c *cat) gameChatOps() {
 	if c.GameChat == nil {
 		return
 	}
-	const localMsg = "游戏内 AI 的设置仅支持在本机修改（含能让 AI 执行命令的玩家和命令模板）"
+	localMsg := ops.LocalOnlyMsg("游戏内 AI 的设置仅支持在本机修改（含能让 AI 执行命令的玩家和命令模板）", "游戏内 AI 的设置仅支持在经 SSH 转发打开的管理页里修改（含能让 AI 执行命令的玩家和命令模板）")
 	view := func(caller ops.Caller, name string) (any, error) {
 		v, err := c.GameChat.View(name)
 		if err != nil {

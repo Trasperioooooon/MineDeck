@@ -114,6 +114,49 @@ async function loginAgain(t, page, { paste = false, trigger } = {}) {
 }
 
 module.exports = {
+  "向导待装清单：兼容旧草稿，原版单独分类，混合核心按模组核对": async t => {
+    const page = await t.open("#/");
+    const got = await page.evaluate(async () => {
+      const { createDraftCheck } = await import("./js/parts/create/submit.js");
+      const { nounOfCore } = await import("./js/parts/inst-util.js");
+      const check = async (family, core, items = [], local = []) => {
+        const calls = [];
+        const api = {
+          get: async path => { calls.push(path); return { items, local }; },
+          post: async path => { calls.push(path); },
+        };
+        const draft = createDraftCheck(api, family);
+        const changed = draft.pick(core);
+        await draft.pending;
+        return [changed, draft.fields, calls];
+      };
+      return [
+        await check("", "paper", [], [{}]),
+        await check("插件", "velocity", [], [{}]),
+        await check("plugin", "paper", [], [{}]),
+        await check("模组", "mohist", [], [{}]),
+        await check("原版", "vanilla", [], [{}]),
+        await check("plugin", "banner", [{ pickedCore: "mohist", kind: "plugin" }]),
+        await check("mod", "purpur", [{ kind: "plugin" }]),
+        await check("plugin", "forge", [{ kind: "mod" }]),
+        await check("mod", "vanilla", [{ kind: "mod" }]),
+        await check("vanilla", "waterfall", [], [{}]),
+        await check("mod", "paper", [{ pickedCore: "fabric", kind: "plugin" }]),
+        [nounOfCore("PAPER"), nounOfCore("velocity"), nounOfCore("mohist"), nounOfCore("banner")],
+      ];
+    });
+    const plugin = { lastAddonFamilyId: "plugin", lastAddonFamily: "插件" };
+    const mod = { lastAddonFamilyId: "mod", lastAddonFamily: "模组" };
+    const vanilla = { lastAddonFamilyId: "vanilla", lastAddonFamily: "原版" };
+    const read = ["/api/modcart"], clear = [...read, "/api/modcart/clear"];
+    t.eq(got, [
+      [false, plugin, []], [false, plugin, []], [false, plugin, []], [false, mod, []], [false, vanilla, []],
+      [true, mod, read], [true, plugin, read], [true, mod, read],
+      [true, vanilla, clear], [true, plugin, clear], [true, plugin, clear],
+      ["插件", "插件", "模组", "模组"],
+    ], "首选或同类不读，跨类按项目选择时的核心或类型核对");
+  },
+
   "重登恢复：再次进入新建时默认版本已缓存，仍能取得建议端口和可用内存": async t => {
     await t.state({ local: false, instReset: true });
     const page = await t.open("#/new", { token: null });

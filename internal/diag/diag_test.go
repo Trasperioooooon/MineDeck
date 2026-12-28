@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"minedeck/internal/mclog"
 	"minedeck/internal/modinfo"
 )
 
@@ -654,6 +655,27 @@ func TestJavaDownloadsMatchUI(t *testing.T) {
 	}
 }
 
+// 启动日志可能先给出游戏端口号，再报告查询或 RCON 启动失败。
+func TestPortSummaryUsesGamePortOnly(t *testing.T) {
+	const reason = "（可能存在未关闭的残留进程、端口重复或被其他程序占用）"
+	for _, tc := range []struct {
+		port       int
+		line, want string
+	}{
+		{25565, "Starting Minecraft server on *:25570", "端口 25570 已被占用，服务器无法绑定"},
+		{25565, "", "端口 25565 已被占用，服务器无法绑定"},
+		{0, "", "服务器的端口已被占用"},
+		{25565, "Unable to initialise query", "查询（query）端口已被占用"},
+		{25565, "Unable to initialize rcon", "远程控制（RCON）端口已被占用"},
+		{25565, "Unable to initialise RCON", "远程控制（RCON）端口已被占用"},
+	} {
+		rep := Analyze(Input{Port: tc.port, Lines: []string{tc.line, "java.net.BindException: Address already in use"}})
+		if f := find(rep, "port-in-use"); f == nil || f.Summary != tc.want+reason {
+			t.Errorf("端口 %d，日志 %q：%+v", tc.port, tc.line, f)
+		}
+	}
+}
+
 // 端口被占的修复说明要指向真正被占的那个端口（A96）：查询或 RCON 起不来时改的是 query.port、rcon.port，
 // 不是游戏端口 server-port，也不用让好友换地址。日志行是照原版的写法拼的，不是真机日志。
 func TestPortInUseFixNamesTheBoundPort(t *testing.T) {
@@ -1186,5 +1208,19 @@ func TestModLookupSkipsDisabledFiles(t *testing.T) {
 				t.Error("只有已禁用的文件时不应提示再次禁用它")
 			}
 		})
+	}
+}
+
+func TestExitStateWithEvents(t *testing.T) {
+	for _, e := range []mclog.Event{mclog.NoEvent, mclog.Stop, mclog.WorldStop, mclog.ForceStop, mclog.TimeoutStop, mclog.CommandStop} {
+		lines := []string{"[MineDeck] 强制结束进程", "start", "log", "exit"}
+		marks := mclog.Events{1: mclog.Start, 2: e, 3: mclog.ProcessExit}
+		rep := Analyze(Input{Lines: lines, Events: marks})
+		if rep.Crashed != (e == mclog.NoEvent) || rep.Exit != "exit" {
+			t.Errorf("事件 %v：%+v", e, rep)
+		}
+	}
+	if rep := Analyze(Input{Lines: []string{"[MineDeck] 服务器进程已退出"}, Events: mclog.Events{0: mclog.CleanExit}}); rep.Crashed || rep.Exit == "" {
+		t.Fatalf("正常退出应以事件为准：%+v", rep)
 	}
 }

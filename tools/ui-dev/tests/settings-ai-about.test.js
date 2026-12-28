@@ -1297,10 +1297,11 @@ module.exports = {
   },
 
   "检查更新：没回来时键上的和「正在检查…」前的两个图标都在转、键点不了；回来得快也看得出查过": async t => {
-    let ms = 1200, hits = 0;
+    let hits = 0;
+    const hold = t.hold();
     const page = await t.open("#/settings/about", {
       host: true,
-      setup: ctx => ctx.route("**/api/update/check", async r => { hits++; await new Promise(ok => setTimeout(ok, ms)); await r.continue(); }),
+      setup: ctx => ctx.route("**/api/update/check", async r => { hits++; await hold.wait; await r.continue(); }),
     });
     const btn = '[data-sab="check"]', word = () => page.textContent(".sab-s");
     await page.click(btn);
@@ -1313,12 +1314,12 @@ module.exports = {
     }
     await page.click(btn, { force: true });
     t.eq([hits, await page.$eval(btn, e => e.disabled)], [1, true], "查着的时候点不了");
+    hold.open();
     await page.waitForSelector(`${btn}:not([aria-busy])`);
     await t.until(async () => (await word()).includes("已是最新"), "说已是最新");
     t.eq(await t.turned(page, `${btn} .ico`), 0, "停下了");
 
     // 马上回来：「正在检查…」和转着的图标至少露面 0.6 秒
-    ms = 0;
     const took = await page.evaluate(b => new Promise(done => {
       const t0 = performance.now();
       let seen = false;

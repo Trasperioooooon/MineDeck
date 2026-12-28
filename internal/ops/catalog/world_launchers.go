@@ -15,7 +15,7 @@ import (
 )
 
 func (c *cat) stage3WorldLauncherOps() {
-	const localMsg = "扫描或管理本机启动器存档目录仅支持在本机操作"
+	localMsg := ops.LocalOnlyMsg("扫描或管理本机启动器存档目录仅支持在本机操作", "扫描或管理本机启动器存档目录仅支持在经 SSH 转发打开的管理页里操作")
 
 	scanNow := func(ctx context.Context) *worldimport.LaunchersResp {
 		maxMC := ""

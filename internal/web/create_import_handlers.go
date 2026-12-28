@@ -49,7 +49,7 @@ func (s *Server) handleImportModpackUpload(w http.ResponseWriter, r *http.Reques
 
 	if strings.HasPrefix(ct, "application/json") {
 		if !c.Local {
-			writeErr(w, 403, errors.New(ops.LocalOnlyMsg("指定主机路径扫描整合包仅支持在本机操作")))
+			writeErr(w, 403, errors.New(ops.LocalOnlyMsg("指定主机路径扫描整合包仅支持在本机操作", "指定主机路径扫描整合包仅支持在经 SSH 转发打开的管理页里操作")))
 			return
 		}
 		defer r.Body.Close()

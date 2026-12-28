@@ -64,7 +64,8 @@ const tapSilenceWarning = "目标程序正在输出音频，但采样持续为�
 
 // 统计转换前的连续零采样，避免把低电平量化为零或左右声道相消误判为静音。
 type silenceMeter struct {
-	zeroFrames int
+	zeroFrames   int
+	retrySeconds int // 持续静音时重建输入的间隔。重建后保留警告，收到非零采样即复位。
 }
 
 func (m *silenceMeter) observe(data []byte, f sampleFormat) string {
@@ -72,14 +73,24 @@ func (m *silenceMeter) observe(data []byte, f sampleFormat) string {
 	for i, b := range data {
 		// 浮点负零的符号位为 1。
 		if b != 0 && !(f.Float && b == 0x80 && i%width == width-1) {
-			m.zeroFrames = 0
+			*m = silenceMeter{}
 			return ""
 		}
 	}
-	limit := 3 * f.Rate
+	limit := max(3, m.retrySeconds) * f.Rate
 	m.zeroFrames = min(limit, m.zeroFrames+len(data)/f.blockAlign())
-	if m.zeroFrames >= limit {
+	if m.retrySeconds > 0 || m.zeroFrames >= limit {
 		return tapSilenceWarning
 	}
 	return ""
+}
+
+// 按实际收到的连续静音时长退避。播放器暂停或设备没有送包时不重试。
+func (m *silenceMeter) retry(rate int) bool {
+	seconds := max(3, m.retrySeconds)
+	if m.zeroFrames < seconds*rate {
+		return false
+	}
+	*m = silenceMeter{retrySeconds: min(30, seconds*2)}
+	return true
 }

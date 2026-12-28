@@ -230,7 +230,7 @@ func (s *Service) runImport(ctx context.Context, t *tasks.Task, r *scanResult, p
 	waiting := func() {
 		t.Logf("同一个磁盘上有其他文件正在写入，等它完成再复制地图；现在仍可取消")
 	}
-	if err := stageFiles(ctx, src, files, stageRoot, t.ProgressFn("复制地图"), waiting); err != nil {
+	if err := stageFiles(ctx, src, files, stageRoot, t.ProgressWith("复制地图", tasks.Progress{Kind: "copy", ItemID: "world", HideLabel: true}), waiting); err != nil {
 		if errors.Is(err, context.Canceled) {
 			return abandon(errImportCancelled)
 		}

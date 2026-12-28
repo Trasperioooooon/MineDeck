@@ -69,14 +69,16 @@ module.exports = {
       const { env, localOnly } = await import("./js/core/env.js");
       return {
         isEmbed: env.isEmbed, isLinux: env.isLinux,
-        a: localOnly("仅支持在本机"),
-        b: localOnly("请在运行 MineDeck 的电脑上操作"),
-        c: localOnly("仅限本机操作；通过手机远程管理时需在主机上操作"),
+        a: localOnly("changePath"),
+        old: localOnly("公网地址仅支持在本机修改，或由远程管理员修改"),
+        b: localOnly("pending"),
+        c: localOnly("java"),
       };
     });
     t.eq([r.isEmbed, r.isLinux], [false, true], "普通页面不是嵌入模式");
-    t.eq(r.a, "仅支持在经 SSH 转发打开的管理页里", "说法照旧");
-    t.eq(r.b, "请在经 SSH 转发打开的管理页里操作", "说法照旧");
+    t.eq(r.old, "公网地址仅支持在经 SSH 转发打开的管理页里修改，或由远程管理员修改", "兼容穿透设置页");
+    t.eq(r.a, "更改存放路径仅支持在经 SSH 转发打开的管理页里操作", "说法照旧");
+    t.eq(r.b, "远程管理仅可查看清单；处理文件请在经 SSH 转发打开的管理页里操作。", "说法照旧");
     t.eq(r.c, "仅支持在经 SSH 转发打开的管理页里操作（在服务器上运行 minedeck url 查看地址）", "整句照旧");
   },
 };

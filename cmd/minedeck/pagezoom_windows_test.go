@@ -123,13 +123,13 @@ func TestPageZoomLive(t *testing.T) {
 			w.Terminate()
 		}
 	})
-	timer := time.AfterFunc(20*time.Second, func() { w.Dispatch(w.Terminate) })
+	timer := time.AfterFunc(liveWindowWait, func() { w.Dispatch(w.Terminate) })
 	defer timer.Stop()
 	w.Navigate(srv.URL)
 	w.Run()
 
 	if loaded == nil {
-		t.Fatalf("20 秒内页面视口没落到打开后的缩放（最后一次上报：%#v）", last)
+		t.Fatalf("%s 内页面视口没落到打开后的缩放（最后一次上报：%#v）", liveWindowWait, last)
 	}
 	t.Logf("客户区 %d×%d（DPI %d）；打开页面之前设 %v，加载完读回 %v，页面量到 innerWidth=%d innerHeight=%d devicePixelRatio=%v",
 		cw, ch, dpi, preset, loaded.zoom, loaded.w, loaded.h, loaded.dpr)
@@ -140,7 +140,7 @@ func TestPageZoomLive(t *testing.T) {
 		t.Errorf("resyncPageZoom 以后缩放读回 %v、宿主记着 %v，应为按客户区算的 %v", synced, zoomApplied, want)
 	}
 	if resized == nil {
-		t.Fatalf("重算缩放（%v）以后 20 秒内页面视口没跟上（最后一次上报：%#v）", synced, last)
+		t.Fatalf("重算缩放（%v）以后页面视口没跟上，%s 到时（最后一次上报：%#v）", synced, liveWindowWait, last)
 	}
 	t.Logf("resyncPageZoom 设成 %v 以后：innerWidth=%d innerHeight=%d devicePixelRatio=%v", synced, resized.w, resized.h, resized.dpr)
 	if resized.w < designW || resized.h < designH {

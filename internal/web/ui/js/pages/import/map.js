@@ -104,7 +104,6 @@ export function mountMap(ctx) {
           local: Array.isArray(restored.cartSummary.local) ? restored.cartSummary.local.slice() : [],
         }
       : { total: 0, items: [], local: [] },
-    lastAddonFamily: restored?.lastAddonFamily || "", // 同 draftCheck.family，跟表单草稿一起存
     prefilledCand: "",
     name: restored?.name || "",
     motd: restored?.motd || "",
@@ -155,7 +154,7 @@ export function mountMap(ctx) {
   let mchkEl = null;
   let uploadAc = null;
   let planReqTok = 0;
-  const draftCheck = createDraftCheck(ctx.api, st.lastAddonFamily);
+  const draftCheck = createDraftCheck(ctx.api, restored?.lastAddonFamilyId || restored?.lastAddonFamily);
   let cartBusy = false; // 正在等清单落定（leaveCart）
 
   let memInfo = memInfoFromApp(appInfo.value);
@@ -704,7 +703,7 @@ export function mountMap(ctx) {
             onclick: () => { discardScan(s); st.scan = null; go("/import/modpack"); },
           })
         : null;
-      if (altBtn && !canManage) setHold(altBtn, localOnly("导入整合包仅支持在本机操作"));
+      if (altBtn && !canManage) setHold(altBtn, localOnly("importModpack"));
       stageEl.replaceChildren(h("div", { class: "imp-srcp is-tall" },
         h("div", { class: "imp-zone" },
           h("div", { class: "imp-dz is-bad is-busy" },
@@ -898,7 +897,7 @@ export function mountMap(ctx) {
       type: "text",
       id: "imp-map-path",
       value: st.pathInput,
-      placeholder: !isLocal ? localOnly("选择本机文件夹仅支持在本机操作，请上方上传 .zip")
+      placeholder: !isLocal ? localOnly("selectFolder")
         : env.isLinux ? "输入服务器上地图文件夹的完整路径" // Linux 上右侧没有选文件夹的键
         : "输入本机地图文件夹路径，或点右侧选择文件夹",
       disabled: !isLocal || st.scanning,
@@ -911,7 +910,7 @@ export function mountMap(ctx) {
       type: "button",
       class: "k-btn-ico",
       "aria-label": "选择地图文件夹",
-      "data-tip": isLocal ? "选择本机地图文件夹" : localOnly("仅支持在本机操作"),
+      "data-tip": isLocal ? "选择本机地图文件夹" : localOnly("local"),
       disabled: !isLocal || st.scanning,
       html: icon("folder"),
       onclick: async () => {
@@ -950,9 +949,9 @@ export function mountMap(ctx) {
       class: "imp-lfind",
       id: "imp-map-launchers",
       "aria-disabled": !isLocal ? "true" : undefined,
-      "data-tip": !isLocal ? localOnly("扫描本机启动器存档仅支持在本机操作") : "自动扫描官方启动器、HMCL、PCL 等单人游戏存档",
+      "data-tip": !isLocal ? localOnly("scanLauncher") : "自动扫描官方启动器、HMCL、PCL 等单人游戏存档",
       onclick: () => {
-        if (!isLocal) { showTip(launchBtn, localOnly("扫描本机启动器存档仅支持在本机操作")); return; }
+        if (!isLocal) { showTip(launchBtn, localOnly("scanLauncher")); return; }
         loadLaunchers();
       },
     }, h("span", { html: icon("launcher") }), h("span", { text: "从启动器中查找" }));
@@ -1077,7 +1076,6 @@ export function mountMap(ctx) {
         st.verLoading = !!ps.loading;
         st.needsUpgrade = !!ps.needsUpgrade;
         if (draftCheck.pick(ps.core)) st.cartSummary = { total: 0, items: [], local: [] };
-        st.lastAddonFamily = draftCheck.family;
         if (ps.loading) {
           planReqTok++;
           st.plan = null;
@@ -1398,7 +1396,7 @@ export function mountMap(ctx) {
           saveFormDraft(id, {
             route: "/import/map",
             flow: "map",
-            state: { ...st, scan: null, plan: null, submitting: false, restoredDraft: true },
+            state: { ...st, ...draftCheck.fields, scan: null, plan: null, submitting: false, restoredDraft: true },
           });
           saveTaskMeta(id, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
           if (st.core !== "vanilla") {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"minedeck/internal/diag"
+	"minedeck/internal/mclog"
 )
 
 var known = Known{Players: []string{"123456", "Steve_01", "Tom", "小明同学", "create"}, Servers: []string{"周末生存服", "weekend-smp"}, Worlds: []string{"world", "MyBase2024"},
@@ -320,5 +321,13 @@ func TestSafeJVM(t *testing.T) {
 		"-Xrunjdwp:transport=dt_socket,address=192.168.1.20:5005", "-XX:OnOutOfMemoryError=curl x.y", "-XX:HeapDumpPath=C:\\x"})
 	if strings.Join(got, " ") != "-XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Xss1M" {
 		t.Fatal(got)
+	}
+}
+
+func TestPickLogProcessEvents(t *testing.T) {
+	lines := []string{"[MineDeck] 服务器进程已退出（命令）", "stop", "clean", "exit"}
+	marks := mclog.Events{0: mclog.Start, 1: mclog.Stop, 2: mclog.CleanExit, 3: mclog.ProcessExit}
+	if got := pickLog(lines, lines, marks); !slices.Equal(got, []string{"exit"}) {
+		t.Fatalf("只应收进程退出原文：%q", got)
 	}
 }

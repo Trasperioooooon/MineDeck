@@ -128,9 +128,10 @@ func (m *Manager) ReinstallCoreAsync(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("重新安装核心 %s（%s %s）", s.Name, s.Core, s.MC), ReinstallSteps)
-	t.SetKind("core")
-	t.SetInst(s.Name)
+	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("重新安装核心 %s（%s %s）", s.Name, s.Core, s.MC), ReinstallSteps, tasks.Info{
+		Kind: "core", Inst: s.Name, Core: string(s.Core), MC: s.MC,
+		StepIDs: []string{"resolveVersion", "prepareJava", "downloadCore", "installCore", "replaceCore"},
+	})
 	t.EnableCancel()
 	go func() {
 		defer release() // 中途 panic 也放掉（release 只放一次）
@@ -332,7 +333,7 @@ func refillPortableJava(ctx context.Context, t *tasks.Task, path string) error {
 		return nil
 	}
 	t.Logf("MineDeck 下载的 Java %d 已不在原来的位置或不完整，重新下载", major)
-	p, err := ensurePortable(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch)
+	p, err := ensurePortable(ctx, major, t.Logf, t.JavaDownloadProgress(major), t.NetSwitch)
 	if err != nil {
 		return err
 	}

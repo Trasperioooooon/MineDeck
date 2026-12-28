@@ -101,7 +101,7 @@ var (
 func (c *cat) javaStage5Ops() {
 	c.reg.Register(&ops.Op{
 		Name: "java.check", Title: "检查 Java 是否可启动", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
-		LocalMsg: "检查 Java 仅支持在本机操作",
+		LocalMsg: ops.LocalOnlyMsg("检查 Java 仅支持在本机操作", "检查 Java 仅支持在经 SSH 转发打开的管理页里操作"),
 		Desc:     "对列表里已知的一套 Java 跑一次 java -version，核对是否能正常启动、大版本是否正确，并把结果记入内存缓存。",
 		Params:   ops.Object(map[string]*ops.Schema{"path": ops.String("java.exe 或 JDK 目录的路径").Len(0, 500)}),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
@@ -144,7 +144,7 @@ func (c *cat) javaStage5Ops() {
 
 	c.reg.Register(&ops.Op{
 		Name: "java.redownload", Title: "重新下载便携 Java", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
-		LocalMsg: "重新下载 Java 仅支持在本机操作",
+		LocalMsg: ops.LocalOnlyMsg("重新下载 Java 仅支持在本机操作", "重新下载 Java 仅支持在经 SSH 转发打开的管理页里操作"),
 		Desc:     "启动后台任务重新下载并校验 MineDeck 的便携 Java（先下到临时目录、检查通过后再替换，有开着的服务器正在用它时回 409）。",
 		Params:   ops.Object(map[string]*ops.Schema{"major": ops.Integer("要重新下载的 Java 大版本，如 8、17、21")}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
@@ -192,7 +192,7 @@ func (c *cat) javaStage5Ops() {
 					},
 					func() { t.StartStep(1) },
 					t.Logf,
-					t.ProgressFn(fmt.Sprintf("重新下载 Java %d", major)),
+					t.ProgressWith(fmt.Sprintf("重新下载 Java %d", major), tasks.Progress{Kind: "other", ItemID: "replaceJava"}),
 					t.NetSwitch,
 				)
 				redlMu.Lock()
@@ -210,7 +210,7 @@ func (c *cat) javaStage5Ops() {
 
 	c.reg.Register(&ops.Op{
 		Name: "java.download", Title: "下载 Java 运行时", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
-		LocalMsg: "下载 Java 仅支持在本机操作",
+		LocalMsg: ops.LocalOnlyMsg("下载 Java 仅支持在本机操作", "下载 Java 仅支持在经 SSH 转发打开的管理页里操作"),
 		Desc:     "从设置页直接启动后台任务下载并检查一套 MineDeck 管理的 Java 运行时（同一时间串行下载，重复发起复用同一任务）。",
 		Params:   ops.Object(map[string]*ops.Schema{"major": ops.Integer("要下载的 Java 大版本，如 8、11、16、17、21、25")}),
 		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
@@ -243,7 +243,7 @@ func (c *cat) javaStage5Ops() {
 			major := p.Major
 			go func() {
 				t.StartStep(0)
-				exePath, err := ensureJava(tctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch)
+				exePath, err := ensureJava(tctx, major, t.Logf, t.JavaDownloadProgress(major), t.NetSwitch)
 				if err == nil {
 					t.StartStep(1)
 					t.Logf("正在检查 Java %d 是否可以正常启动…", major)
@@ -270,7 +270,7 @@ func (c *cat) javaStage5Ops() {
 }
 
 func (c *cat) aiStage5Ops() {
-	const localMsg = "AI 设置仅支持在本机修改（含 Key 和接口地址）"
+	localMsg := ops.LocalOnlyMsg("AI 设置仅支持在本机修改（含 Key 和接口地址）", "AI 设置仅支持在经 SSH 转发打开的管理页里修改（含 Key 和接口地址）")
 	c.reg.Register(&ops.Op{
 		Name: "ai.readfiles.set", Title: "设置 AI 读取本机文件权限", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localMsg,
 		Desc: "设置本机 AI 助手读取 MineDeck 文件夹以外本机文件的权限档位：ask（每次询问，默认）、always（总是允许）、never（不允许）；仅本机可改。",
@@ -298,7 +298,7 @@ func (c *cat) aiStage5Ops() {
 func (c *cat) downloadUpdateStage5Ops() {
 	c.reg.Register(&ops.Op{
 		Name: "app.trustedhost.remove", Title: "移除信任的下载站点", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
-		LocalMsg: "信任站点仅支持在本机修改",
+		LocalMsg: ops.LocalOnlyMsg("信任站点仅支持在本机修改", "信任站点仅支持在经 SSH 转发打开的管理页里修改"),
 		Desc:     "从全局配置中移除一条已信任的自定义下载站点，下次整合包导入遇到该站点时重新询问。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"host":  ops.String("要移除的主机名（不含协议与端口）").Len(0, 255),
