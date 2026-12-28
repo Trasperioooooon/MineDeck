@@ -257,6 +257,81 @@ void _recovery() {
     fleet.dispose();
   });
 
+  testWidgets('操作超时后先核对状态，核对完成前不能再次提交', (tester) async {
+    final (fleet, bridge, m) = await connected();
+    final name = m.servers.first.name;
+    bridge.failures['restart'] = 'timeout';
+    bridge.heldOp = 'instances';
+    bridge.hold = Completer();
+    Object? problem;
+    unawaited(fleet.perform(m, name, 'restart').catchError((Object e) => problem = e));
+    await tester.pump();
+    expect(m.pending, contains(name));
+    await expectLater(fleet.perform(m, name, 'restart'), throwsA(isA<DeckError>()));
+    bridge.heldOp = null;
+    bridge.hold!.complete([gameRow(name, status: 'starting')]);
+    await tester.pump();
+    expect(problem, isA<DeckError>().having((e) => e.code, 'code', 'timeout'));
+    expect(m.pending, isEmpty);
+    expect(m.game(name)!.status, 'starting');
+    fleet.dispose();
+  });
+
+  testWidgets('手动刷新成功后，再次断线仍能很快恢复', (tester) async {
+    final (fleet, bridge, m) = await connected();
+    bridge.failure = 'unreachable';
+    // 150 秒时刚好在一次失败之后，间隔已经拉长到一分钟。
+    for (var i = 0; i < 150; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    bridge.failure = null;
+    await fleet.refresh(m, forceAddresses: true);
+    expect(m.ready, isTrue);
+    bridge.failure = 'unreachable';
+    await tester.pump(const Duration(seconds: 4));
+    expect(m.phase, Phase.offline);
+    bridge.failure = null;
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(m.ready, isTrue);
+    fleet.dispose();
+  });
+
+  testWidgets('单独一项查询连不上时，不把整台开服机标成断开', (tester) async {
+    final (fleet, bridge, m) = await connected();
+    bridge.failures['players'] = 'unreachable';
+    await expectLater(fleet.players(m, m.servers.first.name), throwsA(isA<DeckError>()));
+    await tester.pump();
+    expect(m.ready, isTrue);
+    fleet.dispose();
+  });
+
+  testWidgets('正在连接时换网，这次失败后马上再试', (tester) async {
+    final bridge = FixtureBridge();
+    final fleet = Fleet(bridge, MemoryVault(hosts: true));
+    bridge.failure = 'unreachable';
+    await fleet.initialize();
+    await tester.pump();
+    for (var i = 0; i < 200; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    bridge.failure = null;
+    final m = fleet.hosts.first;
+    bridge.heldOp = 'open';
+    bridge.hold = Completer();
+    unawaited(fleet.reconnect(m));
+    await tester.pump();
+    expect(m.connecting, isTrue);
+    fleet.networkChanged();
+    bridge.heldOp = null;
+    bridge.hold!.completeError(const DeckError('unreachable'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    expect(m.ready, isTrue);
+    fleet.dispose();
+  });
+
   testWidgets('重新连接先用现有通道，登录失效才要求重新填写', (tester) async {
     final bridge = FixtureBridge();
     final fleet = Fleet(bridge, MemoryVault());

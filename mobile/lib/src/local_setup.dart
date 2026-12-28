@@ -22,7 +22,7 @@ class _Setup extends StatefulWidget {
 
 class _SetupState extends State<_Setup> {
   bool consent = false, sending = false;
-  int memory = 2;
+  late int memory = context.fleet.local!.heap;
   String? error;
 
   Future<void> _begin() async {
@@ -38,7 +38,7 @@ class _SetupState extends State<_Setup> {
       error = null;
     });
     try {
-      await host.create(name, memory, agreed: consent);
+      await host.create(name, memory.clamp(1, host.maxHeap), agreed: consent);
     } catch (e) {
       if (mounted) await showIssue(context, e);
     } finally {
@@ -133,9 +133,17 @@ class _SetupState extends State<_Setup> {
                         children: [
                           Text(t('内存上限'), style: type(17, color: s.ink)),
                           const SizedBox(height: 5),
-                          Segments(const ['1 GB', '2 GB', '3 GB'], memory - 1, (index) {
-                            if (!sending) setState(() => memory = index + 1);
-                          }),
+                          // 上限由设备内存决定。只有一档可用时直接显示，不给选择。
+                          if (host.maxHeap == 1)
+                            Text('1 GB', style: type(17, color: s.muted))
+                          else
+                            Segments(
+                              [for (var gb = 1; gb <= host.maxHeap; gb++) '$gb GB'],
+                              memory.clamp(1, host.maxHeap) - 1,
+                              (index) {
+                                if (!sending) setState(() => memory = index + 1);
+                              },
+                            ),
                         ],
                       ),
                     ),

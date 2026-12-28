@@ -51,6 +51,14 @@ func (c *client) lost() bool {
 	}
 }
 
+// broken 把请求途中的错误换成返回给界面的代码。主动取消和超时保持原义。
+func (c *client) broken(ctx context.Context, err error) reply {
+	if ctx.Err() == nil && c.lost() {
+		return fail("expired")
+	}
+	return failure(err)
+}
+
 func (c *client) close() {
 	if c == nil {
 		return

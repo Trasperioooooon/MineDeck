@@ -131,6 +131,19 @@ void main() {
     expect(find.text('Spruce_7'), findsOneWidget);
     await finish(tester);
   });
+  testWidgets('备份超时后重新读取列表，显示已经完成的备份', (tester) async {
+    final bridge = FixtureBridge();
+    final fleet = Fleet(bridge, MemoryVault(hosts: true));
+    await show(tester, fleet);
+    await tap(tester, '松林生存服');
+    await tap(tester, '备份');
+    bridge.failures['backup'] = 'timeout';
+    bridge.backups.add({'file': 'late.zip', 'time': '09:41', 'sizeMb': 1.2});
+    await tap(tester, '立即备份');
+    await tap(tester, '好');
+    expect(find.text('late.zip'), findsOneWidget);
+    await finish(tester);
+  });
   testWidgets('横屏软键盘弹出后可见控制台输入和发送按钮', (tester) async {
     final fleet = Fleet(FixtureBridge(), MemoryVault(hosts: true, large: true));
     await show(tester, fleet, width: 812, height: 375);

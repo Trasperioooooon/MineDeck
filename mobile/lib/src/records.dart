@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 
+import 'bridge.dart';
 import 'fleet.dart';
 import 'models.dart';
 import 'skin.dart';
@@ -75,18 +76,22 @@ abstract class _Records<W extends StatefulWidget, T> extends State<W> {
   Future<void> write(String action, {String? value, VoidCallback? success}) async {
     if (writing || machine.pending.contains(game.name)) return;
     setState(() => writing = true);
+    Object? problem;
     try {
       await fleet.perform(machine, game.name, action, value: value);
-      if (!mounted) return;
       success?.call();
+    } catch (e) {
+      problem = e;
+    }
+    // 超时的备份或名单修改可能已经完成，同样重新读取列表。
+    if (mounted && (problem == null || problem is DeckError && problem.code == 'timeout')) {
       ++epoch;
       loading = false;
       await load();
-    } catch (e) {
-      if (mounted) await showIssue(context, e);
-    } finally {
-      if (mounted) setState(() => writing = false);
     }
+    if (!mounted) return;
+    setState(() => writing = false);
+    if (problem != null) await showIssue(context, problem);
   }
 
   @override

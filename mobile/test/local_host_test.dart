@@ -257,6 +257,45 @@ void main() {
     expect(host.lastExport, 'world.zip');
   });
 
+  for (final (limit, choices) in [
+    (1, <String>[]),
+    (2, ['1 GB', '2 GB']),
+  ]) {
+    testWidgets('内存上限为 $limit GB 的手机按上限开服', (tester) async {
+      phone.state.addAll({'heap': limit, 'maxHeap': limit});
+      await mount(tester);
+      await tester.tap(find.text('用这台手机开服'));
+      await tester.pumpAndSettle();
+      expect(find.text('3 GB'), findsNothing);
+      for (final label in choices) {
+        expect(find.text(label), findsOneWidget);
+      }
+      await tester.ensureVisible(find.byType(CupertinoSwitch));
+      await tester.tap(find.byType(CupertinoSwitch));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('一键开服'));
+      await tester.tap(find.text('一键开服'));
+      await tester.pumpAndSettle();
+      expect((phone.calls.firstWhere((c) => c.method == 'start').arguments as Map)['heap'], limit);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 2));
+    });
+  }
+
+  testWidgets('下载服务端时可以取消', (tester) async {
+    phone.state.addAll({'agreed': true, 'phase': 'downloading', 'progress': 30});
+    await mount(tester);
+    // 下载进度一直在转，不能等动画停下，只等页面和弹层进场。
+    for (final label in ['口袋小镇', '停止', '停止服务器']) {
+      await tester.tap(find.text(label).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+    expect(phone.calls.map((c) => c.method), contains('stop'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('软键盘改变日志高度后继续跟随新行，向上浏览时不跳到底部', (tester) async {
     phone.running();
     final lines = List.generate(70, (i) => 'Server event $i');

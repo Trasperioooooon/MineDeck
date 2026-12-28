@@ -115,6 +115,13 @@ func TestSSHPrivateKeyFromPicker(t *testing.T) {
 			fmt.Fprint(w, `{"ok":true,"data":{"local":true}}`)
 			return
 		}
+		if strings.HasSuffix(r.URL.Path, "/console") {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: \"ready\"\n\n")
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+			return
+		}
 		fmt.Fprint(w, `{"ok":true,"data":[]}`)
 	}))
 	t.Cleanup(srv.Close)
@@ -144,7 +151,24 @@ func TestSSHPrivateKeyFromPicker(t *testing.T) {
 		t.Fatal(r.Code)
 	}
 	// 连接断开后通道不会自行恢复，手机要提示重新登录，不能一直报告网络不可达。
+	// 正在接收的日志流和之后的新请求都一样。
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream := &console{ctx: ctx, cancel: cancel, lines: make(chan string, 1)}
+	ended := make(chan reply, 1)
+	go func() { ended <- stream.receive(c, "demo") }()
+	if line := <-stream.lines; line != "ready" {
+		t.Fatalf("console line: %q", line)
+	}
 	peer.Disconnect()
+	select {
+	case r = <-ended:
+		if r.Code != "expired" {
+			t.Fatalf("console after lost SSH connection: %s", r.Code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("console did not end")
+	}
 	if r = c.call(t.Context(), request{Op: "instances"}); r.Code != "expired" {
 		t.Fatalf("lost SSH connection: %s", r.Code)
 	}

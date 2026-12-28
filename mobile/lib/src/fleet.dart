@@ -41,10 +41,16 @@ class Machine {
   int _readTicket = 0;
   bool _refreshing = false;
   int _misses = 0, _wait = 0; // 断线后连续失败的次数，以及还要跳过几轮再试
+  bool _again = false; // 正在连接时又换了网，这次失败后马上再试
   DateTime? _lastAddresses;
   DateTime? retryAt;
 
   bool get ready => phase == Phase.ready;
+  void _settle() {
+    _misses = _wait = 0;
+    _again = false;
+  }
+
   int get generation => _generation;
   bool get connecting => phase == Phase.connecting;
   bool get canRefresh => local || !connecting && _handle != null;
@@ -180,17 +186,17 @@ class Fleet extends ChangeNotifier {
     } else {
       await resumeSession(m);
     }
-    if (m.ready) {
-      m._misses = m._wait = 0;
-    } else {
-      m._wait = math.min(1 << m._misses, 14);
-      m._misses = math.min(m._misses + 1, 4);
-    }
+    // 期间可能已由用户断开或换成新的连接，只有仍处于断线状态才计入失败。
+    if (m.phase != Phase.offline) return;
+    m._wait = m._again ? 0 : math.min(1 << m._misses, 14);
+    m._misses = m._again ? 0 : math.min(m._misses + 1, 4);
+    m._again = false;
   }
 
   /// 切回前台或换网后不等下一轮，马上核对一次。
   void _wake(Machine m) {
-    if (m.connecting || !m.ready && m.phase != Phase.offline) return;
+    if (m.connecting) m._again = true;
+    if (!m.ready && m.phase != Phase.offline) return;
     m._misses = 0;
     unawaited(_recover(m));
   }
@@ -297,6 +303,7 @@ class Fleet extends ChangeNotifier {
         replacing.drafts.clear();
         replacing.error = null;
         replacing.retryAt = null;
+        replacing._settle();
         replacing.phase = Phase.ready;
         m._handle = null;
         m.phase = Phase.disconnected;
@@ -307,6 +314,7 @@ class Fleet extends ChangeNotifier {
       if (!_hosts.contains(m)) _hosts.add(m);
       m.phase = Phase.ready;
       m.retryAt = null;
+      m._settle();
       await persist();
       if (current()) await refresh(m, forceAddresses: true);
     } catch (e) {
@@ -368,6 +376,7 @@ class Fleet extends ChangeNotifier {
     ++m._generation;
     m._handle = null;
     m._refreshing = false;
+    m._settle();
     m.servers = const [];
     m.drafts.clear();
     m.pending.clear();
@@ -395,13 +404,15 @@ class Fleet extends ChangeNotifier {
       if (stale()) throw const DeckError('closed');
       if (e.code == 'expired' || e.code == 'pinChanged') {
         await disconnect(m, error: e);
-      } else if (e.code == 'unreachable' || op == 'instances') {
-        // 停止、备份等操作本身可能超时，不代表开服机断开，由下一次列表请求判断。
+      } else if (op == 'instances') {
         m.phase = Phase.offline;
         m.error = e;
         m.addresses = const Addresses();
         m._lastAddresses = null;
         _changed();
+      } else if (e.code == 'unreachable') {
+        // 是否断开只由服务器列表判断。单独一项查询或操作失败时，立即核对一次。
+        unawaited(refresh(m, forceAddresses: true));
       }
       rethrow;
     }
@@ -427,6 +438,7 @@ class Fleet extends ChangeNotifier {
       final remaining = {for (final game in fresh) game.name: game};
       final games = [for (final old in m.servers) ?remaining.remove(old.name), ...remaining.values];
       m.servers = games;
+      m._settle();
       m.phase = Phase.ready;
       m.error = null;
       _changed();
@@ -479,8 +491,8 @@ class Fleet extends ChangeNotifier {
         await refresh(m, forceAddresses: true);
       }
     } on DeckError catch (e) {
-      // 超时的操作可能已经执行，先取最新状态，再把超时报告给用户。
-      if (e.code == 'timeout' && !m.local) unawaited(refresh(m, forceAddresses: true));
+      // 超时的操作可能已经执行。取到最新状态之前不解除提交锁，以免重复提交。
+      if (e.code == 'timeout' && !m.local) await refresh(m, forceAddresses: true);
       rethrow;
     } finally {
       if (m._generation == version) m.pending.remove(server);

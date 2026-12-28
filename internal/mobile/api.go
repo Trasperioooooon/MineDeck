@@ -67,10 +67,7 @@ func (c *client) json(ctx context.Context, method, path string, args map[string]
 	}
 	res, err := c.api.Request(ctx, method, path, data, c.csrf)
 	if err != nil {
-		if ctx.Err() == nil && c.lost() {
-			return fail("expired")
-		}
-		return failure(err)
+		return c.broken(ctx, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
@@ -78,7 +75,7 @@ func (c *client) json(ctx context.Context, method, path string, args map[string]
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, responseLimit+1))
 	if err != nil {
-		return failure(err)
+		return c.broken(ctx, err)
 	}
 	if len(raw) > responseLimit {
 		return fail("tooLarge")
