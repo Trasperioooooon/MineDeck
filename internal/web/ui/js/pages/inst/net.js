@@ -3,7 +3,7 @@
 // 语音（#48，作者 12-09 定）：装得了 Simple Voice Chat 的核心，已绑平台游戏隧道时语音那一块一直在——没装时给「安装并新建语音隧道」，
 // 点了在这块里一行一行走（parts/voice-setup.js，后端 instance.voice.setup），失败给「重试」；自建 frps 开着时那一块下面多一行「语音 UDP」。
 
-import { isLeft } from "../../core/api.js";
+import { api, isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { localOnly } from "../../core/env.js";
@@ -22,7 +22,7 @@ import { icon } from "../../lib/icons.js";
 import * as defender from "../../parts/defender.js";
 import { tunnelAddr } from "../../parts/inst-util.js";
 import { createNetPanel, styles as netPanelStyles } from "../../parts/net-panel.js";
-import { withTunnelChanges } from "../../parts/tunnel-changes.js";
+import { pendingTunnelChanges, withTunnelChanges } from "../../parts/tunnel-changes.js";
 import { createVoiceSteps, failWhat, runVoiceSetup, STEP_DOING, styles as voiceStyles, voiceErrEl } from "../../parts/voice-setup.js";
 
 export const styles = [...netPanelStyles, ...voiceStyles, "pages/inst-net.css"];
@@ -110,6 +110,9 @@ function boundTunnelsOf(tunnels, instName) {
   const customVoice = customVoices.find(t => !t.serverAddr && !Number(t.serverPort)) || customVoices[0] || null;
   return { game, voice, custom, customVoice };
 }
+
+// 从自建切换到平台时，已经建好但没启动成功的新隧道：在卡片上重试成功以后，接着停掉并解绑原来的。离开这一页再回来也要记得。
+const halfSwitched = new Set();
 
 export async function mount(ctx, shell) {
   const encName = encodeURIComponent(shell.name);
@@ -267,7 +270,8 @@ export async function mount(ctx, shell) {
     busyOp = true;
     panel?.rerender();
     try {
-      await ctx.api.post(`/api/tunnels/${encodeURIComponent(t.id)}/${t.running ? "stop" : "start"}`);
+      if (!t.running && halfSwitched.has(t.id)) await finishSwitch(t);
+      else await ctx.api.post(`/api/tunnels/${encodeURIComponent(t.id)}/${t.running ? "stop" : "start"}`);
       await syncAll();
     } catch (e) {
       if (!isLeft(e)) toastErr(t.running ? "无法停止隧道" : "无法启动隧道", e);
@@ -455,11 +459,29 @@ export async function mount(ctx, shell) {
       await changes.start(next);
     } catch (e) {
       if (isLeft(e) || hit?.imported) throw e;
+      halfSwitched.add(next.id);
       toastErr("隧道已创建，但自动启动失败", e);
       return { voice: 0, other: 0 }; // 原来的隧道照旧开着
     }
     return unbindReplaced(changes, list, false, prov);
   }
+
+  async function finishSwitch(t) {
+    const gone = await withTunnelChanges(ctx, inst.name, async (changes, list) => {
+      const next = list.find(x => x.id === t.id);
+      if (!next) throw new Error("隧道不存在");
+      await changes.start(next);
+      const replaced = await unbindReplaced(changes, list, false, normProv(next.provider));
+      halfSwitched.delete(t.id);
+      return replaced;
+    });
+    warnReplaced(gone);
+  }
+
+  const warnReplaced = gone => handleMoveWarnings(null, [
+    gone.other ? "原平台语音隧道已停止并解除本机绑定（保留平台记录），如需语音请在新平台重新配置。" : "",
+    gone.voice ? CUSTOM_VOICE_GONE : "",
+  ]);
 
   // ---- 新建 / 绑定已有 / 换节点 / 换平台主操作 ----
   async function runPlatformPrimaryAction(prov, snap) {
@@ -511,7 +533,7 @@ export async function mount(ctx, shell) {
         }
         moved = true;
         panel.setSwapMode(false); // 节点已经换好，后面清理没成也不停在「更换节点」
-        const gone = await withTunnelChanges(ctx, (changes, list) => unbindReplaced(changes, list, false));
+        const gone = await withTunnelChanges(ctx, inst.name, (changes, list) => unbindReplaced(changes, list, false));
         handleMoveWarnings(snapRes, [voiceSkippedWhy, gone.voice ? CUSTOM_VOICE_GONE : ""]);
         await syncAll();
         return;
@@ -534,7 +556,7 @@ export async function mount(ctx, shell) {
           snapRes = await pollMoveTask(res.taskId, onMoveStep);
         }
         moved = true;
-        const gone = await withTunnelChanges(ctx, (changes, list) => unbindReplaced(changes, list, false, voiceExtra.moveVoice ? "" : prov));
+        const gone = await withTunnelChanges(ctx, inst.name, (changes, list) => unbindReplaced(changes, list, false, voiceExtra.moveVoice ? "" : prov));
         const extraNotes = [];
         if (gone.voice) extraNotes.push(CUSTOM_VOICE_GONE);
         if (voiceSkippedWhy) extraNotes.push(voiceSkippedWhy);
@@ -547,11 +569,7 @@ export async function mount(ctx, shell) {
       }
 
       // 首次在该平台建隧道或绑定已有隧道
-      const gone = await withTunnelChanges(ctx, (changes, list) => enablePlatform(changes, list, prov, snap, port));
-      handleMoveWarnings(null, [
-        gone.other ? "原平台语音隧道已停止并解除本机绑定（保留平台记录），如需语音请在新平台重新配置。" : "",
-        gone.voice ? CUSTOM_VOICE_GONE : "",
-      ]);
+      warnReplaced(await withTunnelChanges(ctx, inst.name, (changes, list) => enablePlatform(changes, list, prov, snap, port)));
       await syncAll();
     } catch (e) {
       if (!isLeft(e)) {
@@ -634,6 +652,7 @@ export async function mount(ctx, shell) {
     } finally {
       busyOp = false;
       swapFrpsExtra();
+      syncFrpsFoot();
     }
   }
 
@@ -661,16 +680,6 @@ export async function mount(ctx, shell) {
   // 是人特意另配的（老界面里可以这样加），关、开、改端口都不带它。
   const followsFrps = t => !!t && !t.serverAddr && !Number(t.serverPort);
 
-  // 动 voice_host 以前现取一次语音状态：这一页开着的时候，人可能在别处（另一个窗口、音乐共享页）刚改过它，照页面上记着的旧样子去清、去写会盖掉。
-  async function freshVoice() {
-    try {
-      return await ctx.api.get(`/api/instances/${encName}/voice`);
-    } catch (e) {
-      if (isLeft(e)) throw e;
-      return null;
-    }
-  }
-
   // 语音端口原本和游戏相同才跟着改；单独指定的端口保持原样。
   async function bringCustomVoiceAlong(changes, cv, rPort, oldGamePort) {
     if (!cv) return false;
@@ -685,8 +694,10 @@ export async function mount(ctx, shell) {
   }
 
   // 隧道修改全部成功以后再写语音地址。端口变了会在连上时写，没变的只补回关掉时清空的值。
+  // 和隧道的修改一样用 api，离开这一页也要写完：留着已经关掉的地址，好友下次连不上语音。
+  // 写以前现取一次：人可能在别处（另一个窗口、音乐共享页）刚改过它，照页面上记着的旧样子去清、去写会盖掉。
   async function syncVoiceHost(cv, frpsOn) {
-    const v = await freshVoice();
+    const v = await api.get(`/api/instances/${encName}/voice`).catch(() => null);
     const cur = v?.config?.voiceHost;
     const mine = v?.remote?.tunnels?.find(x => x.id === cv.id);
     if (frpsOn) {
@@ -694,12 +705,8 @@ export async function mount(ctx, shell) {
     } else if (!v?.remote?.managed || !cur || mine?.publicAddr !== cur) {
       return;
     }
-    try {
-      await ctx.api.put(`/api/instances/${encName}/music/voicehost`, frpsOn ? { fromTunnel: true } : { value: "" });
-    } catch (e) {
-      if (isLeft(e)) throw e;
-      // 取不到地址不拦保存，下次开服前会再写。
-    }
+    // 取不到地址不拦保存，下次开服前会再写。
+    await api.put(`/api/instances/${encName}/music/voicehost`, frpsOn ? { fromTunnel: true } : { value: "" }).catch(() => {});
   }
 
   // /start 只保证进程已启动。切换平台前等 frps 确认映射，不能凭上次的公网地址判定成功。
@@ -746,7 +753,8 @@ export async function mount(ctx, shell) {
         await changes.stop(t);
         await changes.auto(t, false);
       }
-      return { cv };
+      if (cv) await syncVoiceHost(cv, false);
+      return {};
     }
     const oldPort = custom ? Number(custom.remotePort) : null;
     const next = await startCustomGame(changes, custom, gamePortOf() || 25565, rPort);
@@ -762,14 +770,13 @@ export async function mount(ctx, shell) {
     await changes.auto(next, true);
     const gone = game && await unbindReplaced(changes, list, true);
     // 语音没成只撤语音自己的，游戏隧道照旧开着
-    let moved = false, voiceErr = null;
     try {
-      moved = await changes.part(() => bringCustomVoiceAlong(changes, cv, rPort, oldPort));
+      const moved = await changes.part(() => bringCustomVoiceAlong(changes, cv, rPort, oldPort));
+      if (cv && !moved) await syncVoiceHost(cv, true);
     } catch (e) {
-      if (isLeft(e)) throw e;
-      voiceErr = e;
+      toastErr("自建 frps 隧道已启动，但语音隧道未能一起启动", e);
     }
-    return { cv: moved || voiceErr ? null : cv, voiceGone: gone?.voice, voiceErr };
+    return { voiceGone: gone?.voice };
   }
 
   // ---- 自建 frps 保存 / 迁移老独立服务端（C1 + 补 2） ----
@@ -787,13 +794,10 @@ export async function mount(ctx, shell) {
     syncFrpsFoot();
     panel?.paintMeta();
     try {
-      const { cv, voiceGone, voiceErr } = await withTunnelChanges(ctx, (changes, list) => changeFrps(changes, list, frpsOn, rPort));
-      if (cv) await syncVoiceHost(cv, frpsOn);
+      const { voiceGone } = await withTunnelChanges(ctx, inst.name, (changes, list) => changeFrps(changes, list, frpsOn, rPort));
       if (!frpsOn) {
         fvRun = null;
         toast("已关闭自建 frps");
-      } else if (voiceErr) {
-        toastErr("自建 frps 隧道已启动，但语音隧道未能一起启动", voiceErr);
       } else if (voiceGone) {
         toast("原平台语音隧道已停止并解除本机绑定，如需语音请在下方重新开启");
       }
@@ -1282,7 +1286,7 @@ export async function mount(ctx, shell) {
     frpsFoot.inert = isOff || (!isOn && !hasCustomActive);
     const btn = frpsFoot.querySelector("button");
     if (btn) {
-      btn.disabled = frpsConnecting;
+      btn.disabled = busyOp;
       const label = frpsSaveLabel();
       if (btn.textContent !== label) btn.textContent = label;
       setTip(btn, isOn ? "保存配置，并跟随服务器启动" : "保存配置并关闭自建 frps");
@@ -1409,11 +1413,24 @@ export async function mount(ctx, shell) {
     root.replaceChildren(panel.el);
   }
 
+  // 上次离开时没做完的修改还在后台继续：做完以前这一页按正在处理显示，不接受新的修改
+  const unfinished = pendingTunnelChanges(inst.name);
+  if (unfinished) {
+    busyOp = true;
+    ctx.run(async () => {
+      await ctx.wait(unfinished);
+      busyOp = false;
+      await syncAll();
+      syncFrpsFoot();
+    });
+  }
+
   await refreshTunnelsAndApp();
   if (tunnelsErr) {
     renderTunnelsError(tunnelsErr);
   } else {
     mountPanel();
+    if (busyOp) syncFrpsFoot();
   }
 
   return {

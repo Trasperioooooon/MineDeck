@@ -30,7 +30,11 @@ async function rollback(undo) {
   }
 }
 
-export async function withTunnelChanges(ctx, action) {
+// 服务器名 → 正在做的那一组。离开页面以后剩下的几步还在后台继续，回到这一页要等它做完才能再改，否则两组会互相撤销。
+const pending = new Map();
+export const pendingTunnelChanges = name => pending.get(name);
+
+export async function withTunnelChanges(ctx, name, action) {
   // 只修改本次取到的副本，不改动页头轮询和其他标签正在用的列表。
   const list = await ctx.api.get("/api/tunnels") || [];
   const undo = [];
@@ -91,6 +95,8 @@ export async function withTunnelChanges(ctx, action) {
       throw error;
     }
   })();
+  const done = work.catch(() => {}).finally(() => pending.delete(name));
+  pending.set(name, done);
   try {
     return await ctx.wait(work);
   } catch (e) {
