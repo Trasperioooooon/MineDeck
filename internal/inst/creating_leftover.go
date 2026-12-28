@@ -55,13 +55,46 @@ func discardCreatingDir(dir, name string) error {
 		}
 		return nil
 	}
-	err := os.RemoveAll(dir)
-	if err != nil && plainCreatingDir(dir) && !creatingMarkerOwned(dir) {
-		if registered, _ := checkNoInstanceFiles(dir); !registered {
-			_ = WriteCreatingMarker(dir, name)
-		}
+	st, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return removeMarkedDir(dir, name, st)
+}
+
+// 部分删除后只给原来的文件夹补记号。检查不完整、已经登记或同名位置
+// 已被其他文件夹占用时，都不能把它列为可继续删除的对象。
+func removeMarkedDir(dir, name string, original fs.FileInfo) error {
+	if err := os.RemoveAll(dir); err != nil {
+		restoreCreatingMarker(dir, name, original)
+		return err
+	}
+	return nil
+}
+
+func restoreCreatingMarker(dir, name string, original fs.FileInfo) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	st, err := root.Stat(".")
+	if err != nil || !linkmode.IsPlainDirInfo(st) || !os.SameFile(st, original) || !plainCreatingDir(dir) {
+		return
+	}
+	if registered, checkErr := checkNoInstanceFiles(dir); registered || checkErr != nil {
+		return
+	}
+	// 用排他创建，保留已有记号，也不跟随同名链接。
+	f, err := root.OpenFile(CreatingMarker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return
+	}
+	_, _ = f.WriteString(strings.TrimSpace(name) + "\n")
+	_ = f.Close()
 }
 
 // DiscardCreate 交接包导入失败（cause 是失败原因）时清掉 ReserveCreate 预留、还没登记的文件夹，和新建、导入整合包失败时
@@ -330,7 +363,7 @@ func (m *Manager) DiscardCreatingLeftover(id string, confirm bool) error {
 	if hasNestedCreatingLink(dir) {
 		return fmt.Errorf("这个文件夹里面含有链接或目录联接，没有删除")
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := removeMarkedDir(dir, filepath.Base(dir), st); err != nil {
 		return fmt.Errorf("未能删干净：%w。其他服务器和文件夹没有动，可稍后再试", err)
 	}
 	return nil

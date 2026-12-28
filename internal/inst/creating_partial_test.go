@@ -1,0 +1,89 @@
+package inst
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"minedeck/internal/app"
+)
+
+// 让 RemoveAll 可以删掉记号，却删不完存档。恢复写入权限以后从首页重试。
+func TestPartialDiscardStillListed(t *testing.T) {
+	m, _ := adoptEnv(t)
+	dir := newCreatingLeftover(t, app.ServersDir, "partial")
+	world := filepath.Join(dir, "world")
+	id := leftoverID(app.ServersDir, "partial")
+	var release func() error
+	if runtime.GOOS == "windows" {
+		f, err := os.Open(filepath.Join(world, "level.dat"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		release = f.Close
+	} else {
+		if os.Geteuid() == 0 {
+			t.Skip("管理员可删除只读文件夹中的文件")
+		}
+		if err := os.Chmod(world, 0555); err != nil {
+			t.Fatal(err)
+		}
+		release = func() error { return os.Chmod(world, 0755) }
+	}
+	t.Cleanup(func() {
+		if release != nil {
+			_ = release()
+		}
+	})
+	var pe *fs.PathError
+	if err := m.DiscardCreatingLeftover(id, true); !errors.As(err, &pe) {
+		t.Fatalf("缺少原始删除错误 %v", err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	release = nil
+	if !creatingMarkerOwned(dir) || leftoverIDIn(t, m.CreatingLeftovers(), filepath.Base(app.ServersDir)) != id {
+		t.Fatal("部分删除后丢失创建记号或编号")
+	}
+	if err := m.DiscardCreatingLeftover(id, true); err != nil || pathExists(dir) {
+		t.Fatalf("未能重试 %v", err)
+	}
+}
+
+func TestRestoreMarkerOnlyOnOriginalUnregisteredDir(t *testing.T) {
+	for _, file := range []string{"instance.json", settingsBackup, "instance.json.tmp", CreatingMarker, "replacement"} {
+		t.Run(file, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "old")
+			if err := os.Mkdir(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			original, err := os.Lstat(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if file == "replacement" {
+				if err := os.Rename(dir, dir+"-moved"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(dir, 0755); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeTree(t, dir, map[string]string{file: "keep"})
+			}
+			restoreCreatingMarker(dir, "partial", original)
+			b, err := os.ReadFile(filepath.Join(dir, CreatingMarker))
+			if file == CreatingMarker {
+				if err != nil || string(b) != "keep" {
+					t.Fatal("覆盖了原文件")
+				}
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("不应补写记号 %v", err)
+			}
+		})
+	}
+}
