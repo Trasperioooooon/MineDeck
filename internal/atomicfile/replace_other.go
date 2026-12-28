@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"minedeck/internal/errhint"
 )
 
 func replace(tmp, path string, old fs.FileInfo) error {
@@ -21,7 +23,8 @@ func replace(tmp, path string, old fs.FileInfo) error {
 			return err
 		}
 		if readOnlyFile(current) && (!readOnlyFile(old) || !os.SameFile(old, current)) {
-			return &os.PathError{Op: "目标文件只读，无法替换", Path: path, Err: fs.ErrPermission}
+			return errhint.Wrap(&os.PathError{Op: "目标文件只读，无法替换", Path: path, Err: fs.ErrPermission},
+				filepath.Base(path)+" 是只读文件，请取消只读后再试")
 		}
 	}
 	return os.Rename(tmp, path)

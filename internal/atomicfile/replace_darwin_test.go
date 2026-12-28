@@ -34,8 +34,10 @@ func TestMacProtectedWrites(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := tc.write(path, []byte("new"), 0755); !errors.Is(err, fs.ErrPermission) {
-				t.Fatalf("应拒绝替换只读文件：%v", err)
+			err = tc.write(path, []byte("new"), 0755)
+			var hint interface{ Hint() string }
+			if !errors.Is(err, fs.ErrPermission) || !errors.As(err, &hint) || hint.Hint() != "run.sh 是只读文件，请取消只读后再试" {
+				t.Fatalf("应拒绝替换只读文件并说明是哪一个：%v", err)
 			}
 			after, err := os.Lstat(path)
 			if err != nil || !os.SameFile(before, after) || after.Mode().Perm() != 0555 {
