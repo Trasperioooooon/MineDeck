@@ -147,13 +147,15 @@ export function createComposer(ctx) {
 
   /** 统计当前会话里仍在等待的、以及已自己过期的提案（后端不主动推过期结局） */
   function pendingSummary(s) {
-    const tools = (s.items || []).flatMap(it => (it.tools || []).filter(t => t.status === "pending"));
+    const calls = (s.items || []).flatMap(it => it.tools || []);
+    const running = calls.some(t => t.status === "running" && t.proposal);
+    const tools = calls.filter(t => t.status === "pending");
     const hasGuide = tools.some(t => t.proposal?.kind === "guide");
     const hasRead = tools.some(t => t.proposal?.kind === "read");
     const hasLiveProp = tools.some(t => t.proposal && t.proposal.kind !== "guide" && t.proposal.kind !== "read" && !isExpiredProposal(t));
     const hasExpiredProp = tools.some(t => isExpiredProposal(t));
-    const hasLivePending = hasGuide || hasRead || hasLiveProp || (!!s.waiting && !hasExpiredProp);
-    return { hasGuide, hasRead, hasExpiredProp, hasLivePending };
+    const hasLivePending = hasGuide || hasRead || hasLiveProp || (!!s.waiting && !hasExpiredProp && !running);
+    return { hasGuide, hasRead, hasExpiredProp, hasLivePending, running };
   }
 
   // ---- 状态行（文字和行为照旧）----
@@ -207,7 +209,7 @@ export function createComposer(ctx) {
         : ps.hasRead
         ? "有读取文件或操作请求待确认；直接发新消息会让未处理的卡片作废"
         : "有操作卡片待确认；直接发新消息会让未确认的卡片作废", { warn: true });
-    } else if (ps.hasExpiredProp && !s.busy && !s.stale) {
+    } else if (ps.hasExpiredProp && !ps.running && !s.busy && !s.stale) {
       addLine("clock", "待确认的操作已过期", { warn: true, action: continueBtn() });
     }
 
@@ -336,7 +338,7 @@ export function createComposer(ctx) {
       setHold(sendBtn, "");
       sendBtn.dataset.tip = "停止回复";
     } else {
-      const liveWaiting = pendingSummary(s).hasLivePending;
+      const { hasLivePending: liveWaiting, running } = pendingSummary(s);
       sendBtn.className = "as-snd" + (liveWaiting ? " is-plain" : "");
       sendBtn.innerHTML = icon("arrowUp");
       sendBtn.setAttribute("aria-label", "发送消息");
@@ -347,7 +349,9 @@ export function createComposer(ctx) {
       const est = estimateThisSend(s);
       const overQuota = q.limit > 0 && q.used < q.limit && est > (q.limit - q.used) && (textVal || goodFiles.length || s.attach);
 
-      if (s.stale) {
+      if (running) {
+        setHold(sendBtn, "正在执行…");
+      } else if (s.stale) {
         setHold(sendBtn, s.stale);
       } else if (quotaFull) {
         setHold(sendBtn, "今日 AI 助手额度已用完");

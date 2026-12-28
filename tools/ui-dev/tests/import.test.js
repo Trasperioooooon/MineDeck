@@ -11,6 +11,29 @@
 const PNG_2X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEklEQVR4nGP4z8DwHwyYGBgAAAcBAQFXb5nAAAAAAElFTkSuQmCC";
 
 module.exports = {
+  "仿真一步导入整合包：仅本机和无界面远程管理员可用，仅本机接收路径": async t => {
+    for (const [local, headless, status] of [[false, false, 403], [false, true, 200], [true, false, 200]]) {
+      await t.state({ local, headless, platform: headless ? "linux" : "windows" });
+      const body = new FormData();
+      body.set("file", new Blob(["PK"]), "example.mrpack");
+      body.set("name", "测试整合包");
+      body.set("port", "25744");
+      body.set("root", "servers");
+      body.set("localSource", "imports");
+      const r = await fetch(t.url("/api/import/modpack"), { method: "POST", headers: { "X-Token": "mock" }, body });
+      t.eq(r.status, status, "按来源判断是否允许导入");
+      const j = await r.json();
+      if (status === 403) {
+        t.eq(j, { ok: false, error: "「导入整合包」仅支持在本机操作" }, "同操作目录的拒绝提示");
+        t.ok(!t.mock.state.lastImport, "拒绝时不记录任务参数");
+      } else {
+        t.ok(j.ok && j.data.taskId, "允许时返回任务编号");
+        const fields = t.mock.state.lastImport;
+        t.eq([fields.name, fields.root, fields.localSource], ["测试整合包", local ? "servers" : undefined, local ? "imports" : undefined], "远程管理员不使用本机路径字段");
+      }
+    }
+  },
+
   "Linux：接管页不出选文件夹的大块和「浏览文件夹」，路径框照样能填；存放路径只显示、点了不弹选择框，底下说放在数据目录里（Windows 照旧）": async t => {
     let picks = 0;
     const countPicks = async ctx => {

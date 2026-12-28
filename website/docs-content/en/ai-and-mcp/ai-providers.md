@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-AI features in MineDeck are optional. Until you configure a provider and API Key, MineDeck sends zero AI requests and does not download the public pricing table. Once configured and enabled, **AI Assistant**, **In-Game AI**, and **AI Companions** share whichever provider is marked **「使用中」** (In Use), while tracking separate daily token usage and caps.
+AI features in MineDeck are optional. Until you configure a provider, MineDeck sends zero AI requests and does not download the public pricing table. Once configured and enabled, **AI Assistant**, **In-Game AI**, and **AI Companions** share whichever provider is marked **「使用中」** (In Use), while tracking separate daily token usage and caps.
 
 > [!NOTE]
 > This page describes the `v3.5.0` interface. In `v3.3.x`, you can save only one provider. The provider settings, daily quotas, and cost estimates share one page under **「设置 → AI（可选）」** (Settings → AI (Optional)). Enter the provider details, click **「保存」** (Save), then **「测试连接」** (Test Connection).
@@ -32,7 +32,7 @@ Open **「设置 → AI（可选）→ 服务商」** (Settings → AI (Optional
 | **Zhipu (**智谱**)** | OpenAI Compatible | Preserves the default trailing slash URL; automatically passes back reasoning fields when reasoning or Coding Plan endpoints are used |
 | **Xiaomi MiMo (**小米 MiMo**)** | OpenAI / switchable to Claude | **Pay-as-you-go Keys (`sk-` prefix) work only with `api.xiaomimimo.com`; Token Plan Keys (`tp-` / `ttp-` prefix) work only with `token-plan-*` endpoints**—mixing them fails. After you paste a Key, MineDeck selects the matching access point from its prefix; Token Plan has no model list endpoint, so type the model name manually |
 | **OpenAI** | OpenAI Compatible | Follows the system `HTTPS_PROXY` environment variable when a proxy is needed |
-| **Ollama (Local)** | OpenAI Compatible | Defaults to `http://localhost:11434/v1/` with **no API Key required**. Prompts and logs stay on the local machine and cost calculation is disabled. The Linux build blocks local AI addresses by default. See [Differences from the Windows Version](../getting-started/linux-install.md#differences). |
+| **Ollama (Local)** | OpenAI Compatible | Defaults to `http://localhost:11434/v1/` with **no API Key required**. Prompts and logs stay on the local machine and cost calculation is disabled. The Linux build blocks local AI addresses and hides this preset by default. See [Differences from the Windows Version](../getting-started/linux-install.md#differences). |
 | **Claude** | Claude Messages | Reasoning depth is selected below the AI Assistant's input box; requires direct or proxied network reachability |
 | **Custom (**自定义**)** | OpenAI / Claude | Connects to any compatible self-hosted server or relay endpoint, with the auth method and reasoning pass-back mode under **「高级选项」** (Advanced Options) (**relay operators can inspect all prompt contents and your API Key**) |
 

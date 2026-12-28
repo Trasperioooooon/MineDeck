@@ -75,9 +75,6 @@ const authMeta = {
 export function setCSRFToken(t) {
   csrfToken = String(t || "").trim();
 }
-export function getCSRFToken() {
-  return csrfToken;
-}
 export function hasAuthMeta() {
   return authMeta.supported;
 }

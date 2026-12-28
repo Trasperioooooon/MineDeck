@@ -232,8 +232,9 @@ func (c *Client) setPhase(p Phase, lastErr string) {
 	if lastErr != "" {
 		c.st.LastError = lastErr
 	}
-	c.mu.Unlock()
+	// State 读到 live 后，采集协程可能立即交来第一帧。解锁前先让 Send 看到同一阶段。
 	c.phase.Store(p)
+	c.mu.Unlock()
 }
 
 func (c *Client) addDropped(n uint64) {

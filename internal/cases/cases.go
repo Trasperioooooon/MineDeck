@@ -48,7 +48,7 @@ const (
 	ByUser = "user"
 )
 
-// Case 一个案例。除 Inst 外，文字都已经匿名化。
+// Case 一个案例。除 Inst 外，文字都已经匿名化。实例名及创建时间仅在本机使用。
 type Case struct {
 	V       int       `json:"v"`
 	ID      string    `json:"id"`
@@ -65,6 +65,9 @@ type Case struct {
 	NotedAt time.Time `json:"notedAt,omitzero"` // 原因和解决办法最近一次写的时间
 	FixedAt time.Time `json:"fixedAt,omitzero"`
 	FixedBy string    `json:"fixedBy,omitempty"`
+
+	InstCreated time.Time `json:"instCreated,omitzero"` // 用于区分同名实例
+
 	// Token 提交用的凭证：发送之前先存下，没收到回应时重发一次不会变成两份，撤回也靠它
 	Token       string    `json:"token,omitempty"`
 	SubmittedAt time.Time `json:"submittedAt,omitzero"`
@@ -102,6 +105,8 @@ type Step struct {
 
 // Probe 一台服务器此刻的样子，由 Options.Probe 取。
 type Probe struct {
+	CreatedAt time.Time
+
 	Status string
 	Report diag.Report
 	Lines  []string // 最近一次启动以来的控制台原文
@@ -115,6 +120,9 @@ var ErrNoCase = errors.New("没有这条故障记录")
 
 // Options 见各字段。
 type Options struct {
+	// Instances 启动时已经登记的实例及创建时间。只在读取旧记录时使用，nil 表示不筛选。
+	Instances map[string]time.Time
+
 	Dir   string                           // 案例存在这个文件夹，一条一个文件，用到才建
 	Ready func() bool                      // 能不能落盘（首次同意协议以前不能）；nil 表示总能
 	Probe func(inst string) (Probe, error) // 取服务器此刻的样子
@@ -126,7 +134,7 @@ type Options struct {
 	// Redact 取一份通用脱敏（密钥、令牌、计算机名等），匿名化在它的基础上再加一层；可以为 nil。
 	// 每处理一次案例取一份：现有的密钥只读一遍
 	Redact func() func(string) string
-	// Subscribe 订阅服务器的启停事件；nil 用 events.Subscribe
+	// Subscribe 订阅服务器的启停事件；nil 只订阅启停和故障事件
 	Subscribe func(func(events.Event))
 	Now       func() time.Time
 	// Endpoint 报告提交到哪里；Client 发请求用
@@ -163,7 +171,9 @@ func New(o Options) *Service {
 		}
 	}
 	if o.Subscribe == nil {
-		o.Subscribe = events.Subscribe
+		o.Subscribe = func(fn func(events.Event)) {
+			events.SubscribeTypes(fn, "instance.start", "instance.stop", "instance.ready", "instance.crash")
+		}
 	}
 	if o.Common == nil {
 		o.Common = func() (Env, Known) { return Env{}, Known{} }
@@ -209,6 +219,27 @@ func newID() string {
 	return "c_" + hex.EncodeToString(b)
 }
 
+// 服务器文件夹可能在程序关闭后被删除。再次遇到同名服务器时不把旧故障记在它名下。
+// 老记录没有创建时间，只能排除早于本次创建的记录。
+func (c *Case) belongsTo(instances map[string]time.Time) bool {
+	if instances == nil || c.Inst == "" {
+		return true
+	}
+	created, ok := instances[c.Inst]
+	return ok && c.sameInstance(created)
+}
+
+func (c *Case) sameInstance(created time.Time) bool {
+	if c.InstCreated.IsZero() {
+		return !c.Opened.Before(created)
+	}
+	return c.InstCreated.Equal(created)
+}
+
+func (c *Case) detachInstance() {
+	c.Inst, c.InstCreated = "", time.Time{}
+}
+
 // loadLocked 第一次用到时读盘。读不懂的文件留在原处、不管它：可能是新版本写的。
 func (s *Service) loadLocked() {
 	if s.loaded {
@@ -228,6 +259,13 @@ func (s *Service) loadLocked() {
 		var c Case
 		if err := json.Unmarshal(b, &c); err != nil || c.V != fileVersion || c.ID+".json" != e.Name() || !c.valid() {
 			continue
+		}
+		if !c.belongsTo(s.o.Instances) {
+			if c.Bug == nil {
+				continue
+			}
+			// 离线删除与 Forget 一致，保留产品反馈，但不引用新服务器的环境。
+			c.detachInstance()
 		}
 		s.cases = append(s.cases, &c)
 	}
@@ -521,7 +559,7 @@ func (s *Service) Forget(inst string) {
 			continue
 		}
 		if c.Bug != nil { // 反馈说的是 MineDeck，不跟着服务器走
-			c.Inst = ""
+			c.detachInstance()
 			s.keepLocked(c)
 			continue
 		}

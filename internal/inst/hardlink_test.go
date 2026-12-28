@@ -3,10 +3,10 @@ package inst
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"minedeck/internal/atomicfile"
@@ -41,33 +41,25 @@ func TestInPlaceWriteRejectsHardlinkAndAtomicWriteBreaksIt(t *testing.T) {
 		t.Fatalf("外部文件被修改或丢失：%q %v", b, rerr)
 	}
 
-	// 2. 解压还原时如果目标文件已存在硬链接，也必须拒绝且不改穿外面。
+	// 2. 曾在 macOS 观察到同一个硬链接第一次解出外部的名字，紧接着再查又是内部的名字。
+	// 分开验证跨目录时不改动外部文件，以及所有名字都在目录内时仍由硬链接检查明确拒绝。
 	var zbuf bytes.Buffer
 	zw := zip.NewWriter(&zbuf)
 	fw, _ := zw.Create("world/level.dat")
 	_, _ = fw.Write([]byte("new-world-data"))
 	_ = zw.Close()
 	zr, _ := zip.NewReader(bytes.NewReader(zbuf.Bytes()), int64(zbuf.Len()))
-	destDir := filepath.Join(base, "restore-target")
-	if err := os.MkdirAll(filepath.Join(destDir, "world"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	linkedDat := filepath.Join(destDir, "world", "level.dat")
-	if err := os.Link(outside, linkedDat); err != nil {
-		t.Fatal(err)
-	}
-	lease, err := diskguard.Acquire(context.Background(), destDir, diskguard.Options{AllowUnknown: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lease.Close()
-	if err := unzipReaderTo(zr, destDir, lease); err == nil || !errors.Is(err, ErrHardlinkEscape) {
-		logHardlinkTarget(t, destDir, linkedDat)
-		t.Fatalf("还原解压遇到已存在的硬链接应拒绝，实际 %v", err)
-	}
-	if b, rerr := os.ReadFile(outside); rerr != nil || string(b) != origOutside {
-		t.Fatalf("还原解压拒写后外部文件不应变化：%q %v", b, rerr)
-	}
+	t.Run("链接到还原目录外", func(t *testing.T) {
+		checkRestoreHardlink(t, zr, filepath.Join(base, "restore-target"), outside, origOutside, true)
+	})
+	t.Run("硬链接的两个名字都在还原目录内", func(t *testing.T) {
+		root := t.TempDir()
+		inside := filepath.Join(root, "other.dat")
+		if err := os.WriteFile(inside, []byte(origOutside), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		checkRestoreHardlink(t, zr, root, inside, origOutside, false)
+	})
 
 	// 3. 经替换写（UpdateProps → Props.Save → atomicfile.Write）：放行、外面原样、里面独立成链接数 1 的新文件。
 	propsPath := filepath.Join(srvDir, "server.properties")
@@ -98,8 +90,52 @@ func TestInPlaceWriteRejectsHardlinkAndAtomicWriteBreaksIt(t *testing.T) {
 	}
 }
 
-// logHardlinkTarget 记下落点检查看到的样子。上面第 2 段在 macOS 的 CI 上偶发失败过，报错是「指到了服务器文件夹外面，或者
-// 查不清实际在哪里」，分不出是真实路径解到了外面，还是没解出来。这里是失败以后重新问一次，不一定和失败时一样。
+func checkRestoreHardlink(t *testing.T, zr *zip.Reader, root, original, want string, outside bool) {
+	t.Helper()
+	linked := filepath.Join(root, "world", "level.dat")
+	if err := os.MkdirAll(filepath.Dir(linked), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(original, linked); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, err := diskguard.Acquire(t.Context(), root, diskguard.Options{AllowUnknown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	err = unzipReaderTo(zr, root, lease)
+	// 只有 macOS 的外部别名可能让落点检查先行拒绝。内部别名必须命中 ErrHardlinkEscape。
+	const rejectedPath = "服务器文件夹里的「world/level.dat」指到了服务器文件夹外面，或者查不清实际在哪里，没有还原"
+	if outside && runtime.GOOS == "darwin" && err != nil && err.Error() == rejectedPath {
+		// 还原已被落点检查拒绝，再单独核对同一个目标的原地写入保护。
+		var f *os.File
+		f, err = openInPlaceNoHardlink(linked, 0o644)
+		if f != nil {
+			_ = f.Close()
+			t.Error("硬链接不应得到可写文件句柄")
+		}
+	}
+	if !errors.Is(err, ErrHardlinkEscape) {
+		logHardlinkTarget(t, root, linked)
+		t.Errorf("还原未按预期拒绝目标硬链接：%v", err)
+	}
+	for _, path := range []string{original, linked} {
+		st, err := os.Stat(path)
+		if err != nil || !os.SameFile(before, st) {
+			t.Fatalf("还原拒绝后文件被替换或丢失：%s，%v", path, err)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			t.Fatalf("还原拒绝后内容发生变化：%s，%q，%v", path, data, err)
+		}
+	}
+}
+
+// logHardlinkTarget 在失败后记录现场。重新查询的路径可能和第一次得到的名字不同。
 func logHardlinkTarget(t *testing.T, dir, file string) {
 	t.Helper()
 	root, err := RealPathStrict(dir)

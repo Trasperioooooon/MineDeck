@@ -10,11 +10,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
 	"minedeck/internal/linkmode"
 	"minedeck/internal/winname"
+	"minedeck/internal/zipguard"
 )
 
 // 还原备份时从压缩包里认出世界（RestoreBackup 用）。
@@ -76,7 +78,7 @@ func readBackupPack(files []*zip.File) (*backupPack, error) {
 			continue
 		}
 		p.ents = append(p.ents, packEntry{f: f, path: name, dir: dir})
-		if dir {
+		if dir || zipguard.MacMetadata(name, dir) {
 			continue
 		}
 		folder := packDir(name)
@@ -110,24 +112,30 @@ func readBackupPack(files []*zip.File) (*backupPack, error) {
 // packPath 一项在包里的路径：反斜杠按分隔符算，去掉 ./ 和重复的斜杠。下面几种报错，整包都不还原，哪怕它不在世界里：
 //   - 符号链接；
 //   - 绝对路径，和绕回上一级的 ..；
-//   - 带冒号的：在 Windows 上是盘符，或者会写进文件的备用数据流；
-//   - 有一段以点或空格结尾的：Windows 落盘时会去掉，world. 就成了 world，和认世界时比的对不上。
+//   - 盘符开头的绝对路径；在 Windows 上还要拒绝所有冒号，避免写入备用数据流；
+//   - Windows 上有一段以点或空格结尾的：落盘时会去掉，world. 就成了 world，和认世界时比的对不上。
 //
 // 不用 path.Clean：other/../world/level.dat 化简以后看着就是世界里的文件，看不出它绕回过上一级。
 func packPath(f *zip.File) (name string, dir bool, err error) {
 	if f.Mode()&fs.ModeSymlink != 0 {
 		return "", false, fmt.Errorf("备份内含符号链接: %s", f.Name)
 	}
-	n := strings.ReplaceAll(f.Name, `\`, "/")
+	// 按 GBK 写的名字先认出来：Mac 的磁盘不收不是 UTF-8 的名字，照原样写会停在一半
+	n := zipguard.Name(f)
 	// 有的工具写的文件夹条目以反斜杠结尾，又不带文件夹属性，标准库当它是文件
 	dir = strings.HasSuffix(n, "/") || f.FileInfo().IsDir()
-	bad := strings.HasPrefix(n, "/") || strings.Contains(n, ":")
+	bad := strings.HasPrefix(n, "/") || strings.ContainsRune(n, 0)
 	var segs []string
 	for _, s := range strings.Split(n, "/") {
 		if s == "" || s == "." {
 			continue
 		}
-		bad = bad || strings.TrimRight(s, ". ") != s // 也挡住了 ..
+		if s == ".." || len(segs) == 0 && len(s) == 2 && hasDrivePrefix(s) {
+			bad = true
+		}
+		if runtime.GOOS == "windows" && (strings.Contains(s, ":") || strings.TrimRight(s, ". ") != s) {
+			bad = true
+		}
 		segs = append(segs, s)
 	}
 	if bad || len(segs) == 0 && !dir {
@@ -192,6 +200,13 @@ func (p *backupPack) pickWorld(level string) (string, error) {
 		}
 		return name, nil
 	}
+	// 只凭「包里唯一的世界」推断时，排除插件保存的地图模板。
+	// 上面已经按明确的世界名匹配过，也保留了只有区块时的多候选保护。
+	inPlugins := func(folder string) bool {
+		return strings.Contains("/"+winname.Fold(folder), "/PLUGINS/")
+	}
+	worlds = slices.DeleteFunc(worlds, inPlugins)
+	dims = slices.DeleteFunc(dims, inPlugins)
 	switch {
 	case len(worlds) > 1:
 		return "", errSeveralWorlds(worlds...)
@@ -241,6 +256,9 @@ func (p *backupPack) packedLevel() (string, bool) {
 func (p *backupPack) onlyTop() string {
 	only := ""
 	for _, e := range p.ents {
+		if zipguard.MacMetadata(e.path, e.dir) {
+			continue
+		}
 		top, _, _ := strings.Cut(e.path, "/")
 		if only != "" && winname.Fold(top) != winname.Fold(only) {
 			return ""

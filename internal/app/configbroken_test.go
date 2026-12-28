@@ -269,3 +269,35 @@ func TestNoConfigFileIsQuiet(t *testing.T) {
 		t.Errorf("没有 config.json 时不该另存、不该记日志：%q %q", got, logs.String())
 	}
 }
+
+func TestBackupRetentionRequiresReadableConfig(t *testing.T) {
+	tempBase(t)
+	if !CanPruneBackups() {
+		t.Fatal("全新目录应使用默认保留设置")
+	}
+	for _, b := range []string{"", "  ", "{", "null", "{}"} {
+		writeConfigFile(t, []byte(b))
+		restart()
+		if CanPruneBackups() {
+			t.Errorf("未读取配置 %q 时不能清理", b)
+		}
+	}
+	if err := os.Remove(ConfigFile()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(ConfigFile(), 0755); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	if CanPruneBackups() {
+		t.Fatal("读取失败时不能清理")
+	}
+	if err := os.Remove(ConfigFile()); err != nil {
+		t.Fatal(err)
+	}
+	writeConfigFile(t, sampleConfig(t))
+	restart()
+	if !CanPruneBackups() {
+		t.Fatal("配置修复并重新启动后应恢复清理")
+	}
+}

@@ -19,6 +19,7 @@ func tempBase(t *testing.T) {
 	cfgMu.Lock()
 	oldCfg := cfg
 	cfgMu.Unlock()
+	oldUnknown := backupKeepUnknown.Load()
 	oldBroken := configBroken.Load()
 	Base = t.TempDir()
 	secret.SetKeyDir(Base)
@@ -31,6 +32,7 @@ func tempBase(t *testing.T) {
 		cfg = oldCfg
 		cfgMu.Unlock()
 		configBroken.Store(oldBroken)
+		backupKeepUnknown.Store(oldUnknown)
 	})
 }
 

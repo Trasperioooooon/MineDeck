@@ -153,7 +153,7 @@ func NormPublicHost(s string) (string, error) {
 // pickFolder 弹选择文件夹的对话框；测试里换成不弹窗的。
 var pickFolder = hostdlg.PickFolder
 
-// setAutoStart 写或删开机自启的注册表项；测试里换成不碰注册表的。
+// setAutoStart 管理当前用户的启动项，测试中替换为不修改系统设置的实现。
 var setAutoStart = autostart.Set
 
 // mkdirConfigDir 修改 ServersDir / BackupsDir 时建目录；测试里可替换以模拟只读文件系统等场景。
@@ -229,7 +229,7 @@ func (c *cat) appOps() {
 				"frpsTokenBroken": frpsBroken,
 				// 生效的更新渠道：config.updateChannel 为空（没选过）时按正在用的版本定，测试版按 latest、正式版按 stable
 				"updateChannel": app.UpdateChannel(),
-				"autoStart":     autostart.Enabled(), // 开机自启真值以注册表为准
+				"autoStart":     autostart.Enabled(), // 以当前用户的启动项为准
 				"ips":           localIPs(),
 			}
 			ni := collectNetIfaces()
@@ -306,7 +306,7 @@ func (c *cat) appOps() {
 				return nil, localOrRemoteAdminModifyErr("公网地址设置")
 			}
 			if body.DefenderAsk != nil && !caller.Local {
-				return nil, ops.Errorf(403, "安全中心排除项设置仅支持在本机修改")
+				return nil, ops.Errorf(403, "%s", unsupportedOnLinuxMsg("安全中心排除项设置仅支持在本机修改", "Windows 安全中心排除项"))
 			}
 			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil) && !caller.Local && !caller.RemoteAdmin {
 				return nil, localOrRemoteAdminModifyErr("协议与首次使用设置")
@@ -322,10 +322,13 @@ func (c *cat) appOps() {
 			if body.ListenLAN != nil && app.IsRemoteSwitchLocked(app.GetConfig()) {
 				return nil, ops.Errorf(403, "当前已配置反向代理或公网访问模式，不能在网页中切换远程开关；请在服务器命令行执行 minedeck config --listen-mode 修改并重启服务")
 			}
-			// 开机自动启动写的是这台电脑当前用户的启动项（注册表）：同存放目录，局域网带着这个键整次拒绝（作者 2026-12-09 定，#47）。
+			// 自动启动会修改这台电脑当前用户的启动项，局域网带着这个键整次拒绝。
 			// 界面在局域网里本来就灰着这个开关；直接调接口的会收到这句报错
 			if body.AutoStart != nil && !caller.Local {
-				return nil, ops.Errorf(403, "开机自动启动仅支持在本机修改")
+				if runtime.GOOS == "darwin" {
+					return nil, ops.Errorf(403, "登录时打开仅支持在本机修改")
+				}
+				return nil, ops.Errorf(403, "%s", unsupportedOnLinuxMsg("开机自动启动仅支持在本机修改", "开机自动启动"))
 			}
 			if body.FrpsTokenClear != nil && *body.FrpsTokenClear && body.FrpsToken != nil && strings.TrimSpace(*body.FrpsToken) != "" {
 				return nil, ops.Errorf(400, "要清除认证令牌，就不要同时填新的认证令牌")
@@ -525,10 +528,16 @@ func (c *cat) appOps() {
 					return nil, ops.Errorf(500, "保存 CurseForge API Key 失败: %w", err)
 				}
 			}
-			// 开机自启是注册表副作用（不落 config.json）：放在所有校验与配置保存成功之后再执行，
-			// 避免上面任一校验失败提前 return 时已经改动了注册表（否则会「报错却已悄悄改了自启」）
+			// 启动项不写入 config.json，校验与配置保存全部成功后才修改。
 			if body.AutoStart != nil {
 				if err := setAutoStart(*body.AutoStart); err != nil {
+					if runtime.GOOS == "darwin" {
+						action := "关闭"
+						if *body.AutoStart {
+							action = "开启"
+						}
+						return nil, ops.Errorf(500, "无法%s「登录时打开 MineDeck」：%w", action, err)
+					}
 					return nil, ops.Errorf(500, "设置开机自启失败: %w", err)
 				}
 			}
@@ -578,7 +587,7 @@ func (c *cat) appOps() {
 		Run: func(ctx context.Context, _ ops.Caller, _ ops.Args) (any, error) {
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
-			rel, has, err := update.Check(ctx, app.GetConfig().UpdateRepo)
+			rel, has, err := update.CheckNotice(ctx, app.GetConfig().UpdateRepo)
 			if err != nil {
 				return nil, ops.Wrap(502, err)
 			}
@@ -610,31 +619,23 @@ func (c *cat) appOps() {
 					return nil, err
 				}
 			}
-			// 防止换血期间新旧进程并发管理同一存档
-			runningName := ""
-			for _, i := range c.Mgr.List() {
-				if i.Status() != "stopped" {
-					runningName = i.Name
-					break
+			err := c.Mgr.ApplyUpdate(p.StopRunning, 40*time.Second, func() error {
+				if err := update.CheckInstallLocation(); err != nil {
+					return ops.Wrap(502, err)
 				}
-			}
-			if runningName != "" {
-				if !p.StopRunning {
-					return nil, fmt.Errorf("服务器「%s」仍在运行，请先停止所有服务器再更新", runningName)
-				}
-				c.Mgr.ShutdownAll(40 * time.Second)
-				for _, i := range c.Mgr.List() {
-					if i.Status() != "stopped" {
-						return nil, fmt.Errorf("服务器「%s」未能及时停止，已取消更新", i.Name)
+				return nil
+			}, func() error {
+				ctx := context.Background() // 独立于请求生命周期
+				if err := update.ApplyReady(ctx, app.GetConfig().UpdateRepo); err != nil {
+					if err.Error() == "已是最新版本" {
+						return err
 					}
+					return ops.Wrap(502, err)
 				}
-			}
-			ctx := context.Background() // 独立于请求生命周期
-			if err := update.ApplyReady(ctx, app.GetConfig().UpdateRepo); err != nil {
-				if err.Error() == "已是最新版本" {
-					return nil, err
-				}
-				return nil, ops.Wrap(502, err)
+				return nil
+			})
+			if err != nil {
+				return nil, err
 			}
 			if c.Shutdown != nil {
 				go func() {

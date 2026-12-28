@@ -133,7 +133,7 @@ func (s *Service) onCrash(inst string) {
 		}
 	}
 	if c == nil {
-		c = &Case{V: fileVersion, ID: newID(), Inst: inst, State: Open, Opened: now, Before: publicEnv(pub, p.Env)}
+		c = &Case{V: fileVersion, ID: newID(), Inst: inst, InstCreated: p.CreatedAt, State: Open, Opened: now, Before: publicEnv(pub, p.Env)}
 	}
 	c.addFault(f)
 	s.keepLocked(c)

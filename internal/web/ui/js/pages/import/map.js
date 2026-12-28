@@ -12,7 +12,7 @@ import { env, localOnly } from "../../core/env.js";
 import { openLink } from "../../core/host.js";
 import { go } from "../../core/router.js";
 import { icon } from "../../lib/icons.js";
-import { CORES as PIXEL_CORES, svg as pixelSvg } from "../../lib/pixel16.js";
+import { svg as pixelSvg } from "../../lib/pixel16.js";
 import { atLeast, busyWhile } from "../../kit/busy.js";
 import { openModal } from "../../kit/confirm.js";
 import { setHold } from "../../kit/hold.js";
@@ -46,6 +46,7 @@ import {
   validateServerName,
 } from "../../parts/create/path-name.js";
 import { createDraftCheck, handOffCart, submitTask } from "../../parts/create/submit.js";
+import { wizardContext } from "../../parts/create/reauth.js";
 import { createWhoBar } from "../../parts/create/whitelist-chips.js";
 import {
   bindArchiveDrop,
@@ -57,9 +58,6 @@ import {
 } from "./index.js";
 
 const EULA_URL = "https://aka.ms/MinecraftEULA";
-const KNOWN_PIXEL = new Set(PIXEL_CORES);
-const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
-
 const GAME_TYPES = ["survival", "creative", "adventure", "spectator"];
 const GAME_TYPE_LABELS = { survival: "生存", creative: "创造", adventure: "冒险", spectator: "旁观" };
 const DIFFICULTIES = ["peaceful", "easy", "normal", "hard"];
@@ -76,6 +74,7 @@ function candBlocked(c) {
 
 export function mountMap(ctx) {
   const restored = consumePendingDraft("/import/map", "map");
+  let hasDraft = !!restored;
 
   const st = {
     stepId: restored?.scan ? (restored.stepId || "core") : "source",
@@ -130,6 +129,13 @@ export function mountMap(ctx) {
     submitting: false,
     created: false,
   };
+
+  // 检测结果和计划只认发起检测的那次登录（后端 worldOwner），重新输过密码就用不了：退回第一步重选，填过的留着
+  ctx = wizardContext(ctx, () => hasDraft || !!st.pathInput || st.uploading || st.scanning, () => {
+    if (!st.scan || st.submitting) return;
+    Object.assign(st, { scan: null, plan: null, planErr: "", candidateId: "", pickedSave: null, restoredDraft: true, stepId: "source" });
+    renderStep();
+  });
 
   // 所有部件句柄提前声明，避免 ctx.sub 同步回调触发 TDZ
   let stepCtx = null;
@@ -250,6 +256,7 @@ export function mountMap(ctx) {
   }
 
   function applyScan(scan) {
+    hasDraft = true;
     st.scan = scan;
     st.plan = null;
     st.planErr = "";

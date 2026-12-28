@@ -16,7 +16,7 @@ import { toastErr } from "../../kit/toast.js";
 import { errorState, skeletonRows } from "../../kit/states.js";
 import { icon } from "../../lib/icons.js";
 import {
-  LOCAL_ONLY, PRIVACY_TIP, canManageOf, fmtCost, makeIcon, sumCost,
+  LOCAL_ONLY, PRIVACY_TIP, canManageOf, fmtCost, makeIcon, onPlatformChange, sumCost,
 } from "./ai-shared.js";
 
 // 测试连接的结论按能力分三种说（同原来页面的口径）
@@ -327,6 +327,13 @@ export function mount(ctx) {
       if (alive) absorb(v);
     }
   }
+
+  onPlatformChange(ctx, () => {
+    if (view && !canManage) {
+      paintHead();
+      paintRows();
+    }
+  });
 
   // ---- 首次载入 ----
   paintHead();

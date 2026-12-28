@@ -27,7 +27,7 @@ func TestDefenderAskConfigKey(t *testing.T) {
 	}
 
 	// 局域网带着它：403，配置不动
-	if _, err := reg.Do(ctx, lan, "app.config.set", ops.ArgsOf(map[string]any{"defenderAsk": app.DefenderAskDone})); ops.CodeOf(err) != 403 {
+	if _, err := reg.Do(ctx, lan, "app.config.set", ops.ArgsOf(map[string]any{"defenderAsk": app.DefenderAskDone})); ops.CodeOf(err) != 403 || err == nil || err.Error() != localOnlyWantFor("安全中心排除项设置仅支持在本机修改", "Linux 无界面服务端模式不支持「Windows 安全中心排除项」") {
 		t.Fatalf("局域网改 defenderAsk 应返回 403，实际 %v", err)
 	}
 	// 别的值：拒绝，配置不动

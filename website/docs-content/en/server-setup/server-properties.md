@@ -15,7 +15,7 @@ Each server's **「设置」** (Settings) tab contains **「常用」** (Common)
 
 ## 「设置 → 常用」 (Settings → Common): 7 Categories {#common}
 
-MineDeck organizes **78 common `server.properties` options** with Chinese labels, descriptions, and restart indicators across 7 groups:
+MineDeck organizes **78 common `server.properties` options** with Chinese labels and descriptions across 7 groups:
 
 1. **Basics & Gameplay**: World name, gamemode, difficulty, hardcore, max players, and MOTD (with color preview and proper encoding for Chinese text and Emoji).
 2. **World Generation**: Seed, generate structures, level type, view distance, and simulation distance.
@@ -32,7 +32,7 @@ MineDeck organizes **78 common `server.properties` options** with Chinese labels
 Dynamic rules in **「常用」** (Common):
 
 - **Auto-hidden unsupported fields**: Fields not supported by the server's Minecraft version stay hidden.
-- **Restart-required badges**: Options that take effect only after a restart are labeled **「重启生效」**.
+- **Restart reminder**: When you edit properties while the server is running, the save bar at the bottom shows **「保存后需重启生效」** (Restart after saving to apply changes).
 - **Live MC `1.21.9+` gamerule toggles**: Options converted to gamerules in `1.21.9+` (such as PvP, Enable Command Blocks, and Spawn Monsters) appear as live switches that dispatch `/gamerule` immediately while Running (disabled when stopped; initial states of PvP, Allow Nether, Command Blocks, and Spawn Monsters read from the world save and fall back to `server.properties` if unreadable).
 - **MC `26.1+` difficulty sync**: When editing config alone does not update an existing `26.1+` world's difficulty, MineDeck dispatches a matching `difficulty` command automatically on boot.
 

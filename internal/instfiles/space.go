@@ -79,6 +79,18 @@ var ownRootWhy = map[string]string{
 	"gameai-state.json":       "游戏内 AI 的用量记录，仅可查看和下载",
 }
 
+// Windows 不生成 shell 脚本。文件管理允许处理随包附带的 .sh，
+// 导入时仍由 inst.IsControlFile 在所有平台拦截同名控制文件。
+func shellScriptWhy(name string) string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	if name == "run.before-minedeck.sh" {
+		return "启动脚本备份，仅可查看和下载"
+	}
+	return ownRootWhy["run.bat"]
+}
+
 // ownDirs MineDeck 自己的文件夹（小写、斜杠）和只读的原因。
 var ownDirs = []struct{ rel, why string }{
 	{".minedeck", "MineDeck 的配置备份、换地图恢复点与已删除的文件，仅可查看和下载；已删除的文件请在「最近删除」中处理"},
@@ -272,6 +284,9 @@ func (s *Space) hidden(realRel string) bool {
 func ownWhy(realRel string) string {
 	low := lower(realRel)
 	if !strings.Contains(low, "/") {
+		if low == "run.sh" || low == "run.before-minedeck.sh" {
+			return shellScriptWhy(low)
+		}
 		if why, ok := ownRootWhy[low]; ok {
 			return why
 		}

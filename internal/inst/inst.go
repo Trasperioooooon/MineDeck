@@ -286,8 +286,8 @@ type Manager struct {
 	skippedDups []SkippedDuplicate // 启动加载时因为重名没列出来的文件夹（A08）
 	brokenDirs  []string           // 启动加载时因为 instance.json 读不出来或损坏没列出来的文件夹
 
-	closing atomic.Bool // ShutdownAll 开始以后为真：程序正在退出，等着重试的定时备份不再动手
-	noStart atomic.Bool // 程序要退出了，不再启动任何服务器（见 ShutdownForExit）。不能用 closing：更新前的停服也会置它，更新没成时程序接着用
+	closing  atomic.Bool // 进入程序退出收尾后不再复位
+	updating atomic.Bool // 更新期间暂缓启动和定时备份，更新失败后恢复
 }
 
 // SkippedDuplicate 启动加载服务器时，因为名字和已加载的另一台撞了而没有列出来的文件夹（A08）。
@@ -393,6 +393,7 @@ func NewManager() (*Manager, error) {
 		} else if n > 0 {
 			inst.Console.Append(fmt.Sprintf("[MineDeck] 上次重新安装核心没有走完，已把挪开的 %d 个原有文件放回原处", n))
 		}
+		m.fixRecordedInstaller(inst)
 		// 记下的构建和启动方式对不上的 Forge / NeoForge（v3.3.0、v3.3.1 换构建没生效留下的）：把记录改成实际在启动的那个，
 		// 启动方式不动（见 build_record.go）。放在上面那一步后面：上次重装没走完时，启动文件要先放回原处才看得到
 		m.fixRecordedBuild(inst)
@@ -586,6 +587,7 @@ func (m *Manager) List() []*Instance {
 	for _, i := range m.insts {
 		out = append(out, i)
 	}
+	// CreatedAt 在加入列表后不再写入，排序时无需在管理器锁内获取实例锁。
 	sort.Slice(out, func(a, b int) bool { return out[a].CreatedAt.After(out[b].CreatedAt) })
 	return out
 }
@@ -943,7 +945,7 @@ func (m *Manager) UpdateSettingsWithResultRestrictedWithJavaAgent(name string, x
 	}
 	defer release()
 	// 运行中控制台 goroutine 会并发读这些字段，写入必须持锁；
-	// 落盘（saveInstance 序列化 i.Settings、writeRunBat 读取 i 字段）也在锁内完成，
+	// 落盘（saveInstance 序列化 i.Settings、writeRunScript 读取 i 字段）也在锁内完成，
 	// 避免与并发的 UpdateSettingsWithResult 竞争地读写 i.Settings
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
@@ -951,10 +953,16 @@ func (m *Manager) UpdateSettingsWithResultRestrictedWithJavaAgent(name string, x
 	if err != nil {
 		return SettingsSaveResult{}, err
 	}
+	// 即使值相同，回写整个 Settings 也会与 List 读取 CreatedAt 等只读字段竞争。
+	// 保存和回滚均只写 computeSettingsUpdateRestricted 能修改的启动参数。
+	apply := func(s Settings) {
+		i.XmxMB, i.XmsMB = s.XmxMB, s.XmsMB
+		i.ConsoleEncoding, i.ExtraJVM = s.ConsoleEncoding, s.ExtraJVM
+	}
 	old := i.Settings
-	i.Settings = next
+	apply(next)
 	if err := m.saveInstance(i); err != nil {
-		i.Settings = old
+		apply(old)
 		return SettingsSaveResult{}, err
 	}
 	if err := writeRunScript(i); err != nil {

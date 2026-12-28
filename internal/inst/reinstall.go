@@ -4,8 +4,11 @@ import (
 	"archive/zip"
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -59,10 +62,15 @@ var ErrReinstallBlocked = errors.New("不能重新安装核心")
 // ErrReinstallRunning 服务器还开着（接口回 409）。
 var ErrReinstallRunning = errors.New("请先停止服务器再重新安装核心")
 
+// MissingBuild 没有可用于原样重装的具体构建号。
+func MissingBuild(build string) bool {
+	build = strings.TrimSpace(build)
+	return build == "" || strings.EqualFold(build, "latest")
+}
+
 // ReinstallBlock 这台服务器的核心为什么不能重新安装（不管开没开）；能装返回空串。
 // 按原样装回去要知道核心、版本和构建号：没有构建号时下载的是最新构建，等于悄悄换了构建（Forge / NeoForge 干脆装不了）。
 func ReinstallBlock(s Settings) string {
-	build := strings.TrimSpace(s.Build)
 	switch {
 	case s.Core == mcsrc.CoreOther:
 		return "核心为「其他」，MineDeck 无法得知从何处下载，不能重新安装"
@@ -70,7 +78,10 @@ func ReinstallBlock(s Settings) string {
 		return fmt.Sprintf("不认识这台服务器的核心（%s），不能重新安装", s.Core)
 	case strings.TrimSpace(s.MC) == "":
 		return "未记录该服务器的 Minecraft 版本，无法重新安装"
-	case s.Core != mcsrc.CoreVanilla && (build == "" || strings.EqualFold(build, "latest")):
+	case s.Core != mcsrc.CoreVanilla && MissingBuild(s.Build):
+		if mcsrc.KindOf(s.Core) == mcsrc.KindProxy && rootLaunchJar(s.LaunchTarget) != "" {
+			return "" // 在重装任务中按原文件找回构建，找不到就停止。
+		}
 		return "未记录该服务器的构建号，无法按原样重新安装"
 	}
 	return ""
@@ -134,6 +145,25 @@ func (m *Manager) ReinstallCoreAsync(name string) (string, error) {
 	return t.ID(), nil
 }
 
+func matchProxyBuild(ctx context.Context, dir string, s Settings) (mcsrc.Artifact, error) {
+	jar := rootLaunchJar(s.LaunchTarget)
+	p := filepath.Join(dir, jar)
+	if jar == "" || !regularFile(p) {
+		return mcsrc.Artifact{}, errors.New("未记录该服务器的构建号，无法按原样重新安装")
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return mcsrc.Artifact{}, err
+	}
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	f.Close()
+	if err != nil {
+		return mcsrc.Artifact{}, err
+	}
+	return mcsrc.MatchProxyArtifact(ctx, s.Core, s.MC, hex.EncodeToString(h.Sum(nil)))
+}
+
 // runReinstall 重新安装的过程，出错时服务器文件夹保持原样（换文件那一步出错会先恢复）。
 func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instance) error {
 	ctx, cancel := context.WithTimeout(parent, 90*time.Minute)
@@ -162,6 +192,15 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	// 也不标第五步「写入配置文件」；最后一步「替换核心文件」在下面 BeginCommit 以后自己标
 	req := CreateReq{Name: s.Name, Core: s.Core, MC: s.MC, Build: s.Build, XmxMB: max(s.XmxMB, 512), CoreOnly: true,
 		HaveJavaMajor: s.JavaMajor, HaveJavaPath: s.JavaPath}
+	if mcsrc.KindOf(s.Core) == mcsrc.KindProxy && MissingBuild(s.Build) {
+		t.StartStep(0)
+		art, err := matchProxyBuild(ctx, dir, s)
+		if err != nil {
+			return err
+		}
+		s.Build, req.Build, req.proxyArtifact = art.Build, art.Build, &art
+		t.Logf("按原启动文件的 SHA-256 确认构建 %s", art.Build)
+	}
 	staged, err := reinstallInstall(ctx, t, req, newDir, func() error {
 		if err := os.MkdirAll(newDir, 0o755); err != nil {
 			return err
@@ -217,6 +256,9 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	i.procMu.Lock()
 	if plan.launchTarget != "" {
 		i.LaunchTarget = plan.launchTarget
+	}
+	if req.proxyArtifact != nil {
+		i.Build = s.Build
 	}
 	mine := false
 	i.CoreForeign = &mine // 现在的核心是 MineDeck 装的了

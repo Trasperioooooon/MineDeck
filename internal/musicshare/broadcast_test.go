@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,7 +40,13 @@ func TestBroadcastLifecycle(t *testing.T) {
 	for _, v := range []int16{1000, 0, 0, -2000} { // 两帧静音不发
 		c.push(v)
 	}
-	waitFor(t, "模组收到两帧", 10*time.Second, func() bool { return len(fm.Samples()) == 2 })
+	waitFor(t, "模组收到两帧", 10*time.Second, func() bool {
+		b := e.status().Broadcast
+		if b == nil || b.Dropped != 0 {
+			t.Fatalf("连上后首批采样未送达：%+v", b)
+		}
+		return len(fm.Samples()) == 2
+	})
 	if s := fm.Samples(); s[0][0] != 1000 || s[1][5] != -2000 {
 		t.Fatalf("收到的采样：%d %d", s[0][0], s[1][5])
 	}
@@ -182,10 +189,28 @@ func TestBroadcastBusyOnModSide(t *testing.T) {
 	e := newEnv(t)
 	fm := e.ready()
 	fm.Reject.Store(bridge.ErrBusy)
+	// 第一次被拒后客户端先记录 Busy 和重试日志，随后才重连。等读到这次状态再放行重试，
+	// 否则测试协程恢复执行前可能已过完 BusyWait，广播已收尾，之后再等也读不到。
+	retry := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(retry) })
+	t.Cleanup(func() {
+		resume()
+		_ = e.s.Stop(instName)
+	})
+	opts := e.s.d.clientOpts
+	e.s.d.clientOpts = func(o *bridge.Options) {
+		opts(o)
+		log := o.Logf
+		o.Logf = func(format string, args ...any) {
+			log(format, args...)
+			<-retry
+		}
+	}
 	if _, err := e.s.Start(StartReq{Inst: instName, Mode: "process", PID: 4242}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "显示忙", 2*time.Second, func() bool { b := e.status().Broadcast; return b != nil && b.Busy })
+	resume()
 	waitFor(t, "一直忙就放弃", 4*time.Second, func() bool { return e.s.Current() == "" })
 	if last := e.status().Last; !strings.Contains(last.Reason, "已经有别的广播连接") {
 		t.Errorf("一直忙：%+v", last)

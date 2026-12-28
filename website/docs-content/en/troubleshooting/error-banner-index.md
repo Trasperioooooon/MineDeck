@@ -130,7 +130,7 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
 - **Clue**: `Channel of mod ... failed to connect`, `You are trying to connect to a server that is running Forge/NeoForge, but you are not`, `has incompatible voice chat version`, `Mod rejections`, `mismatched mod channel list`
 - **Fix**:
   - Ensure friends launch the matching loader and identical mod versions as the server.
-  - For `Simple Voice Chat` (`voicechat`), align protocol versions between client and server; if AI Companions are enabled, friends also need the matching Companion Mod jar.
+  - For `Simple Voice Chat` (`voicechat`), align protocol versions between client and server; if AI Companions are enabled, all players, including the host, need the matching Companion Mod jar on their clients.
 
 ## 14. Broken Config File (`配置文件被改坏`) {#broken-config}
 

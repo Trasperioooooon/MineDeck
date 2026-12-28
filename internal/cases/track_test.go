@@ -39,11 +39,16 @@ type timer struct {
 }
 
 func newBench(t *testing.T, dir string) *bench {
+	return benchWithInstances(t, dir, nil)
+}
+
+func benchWithInstances(t *testing.T, dir string, instances map[string]time.Time) *bench {
 	b := &bench{t: t, now: time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC), dir: dir, files: map[string]string{"config/a.toml": "1"}}
+	b.probe.CreatedAt = instances["周末生存服"]
 	b.probe.Env = Env{App: "3.5.0", OS: "Windows 11", Core: "forge", Build: "47.4.0", MC: "1.20.1", Java: 17, XmxMB: 4096,
 		Mods: []Mod{{ID: "create", Version: "0.5.1", File: "create.jar"}}, Props: map[string]string{"view-distance": "10", "motd": "周末生存服"}}
 	b.probe.Known = Known{Players: []string{"Steve_01"}, Servers: []string{"周末生存服"}}
-	b.s = New(Options{Dir: dir, Now: b.clock,
+	b.s = New(Options{Dir: dir, Now: b.clock, Instances: instances,
 		Subscribe: func(fn func(events.Event)) { b.emit = fn },
 		Probe: func(string) (Probe, error) {
 			b.mu.Lock()

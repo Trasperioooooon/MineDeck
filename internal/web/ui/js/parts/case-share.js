@@ -118,7 +118,7 @@ export function openCaseShare({ wait = null, inst, id, kind = "fault", blank = f
   const draft = createCaseDraft({ inst, id, kind });
   const open = new Set();
   const rows = new Map(); // 段编号 → { el, sum, body, sw }
-  const scrolls = [];
+  let listScroll = null;
   let result = "closed";
   let ctl = null;
   let working = false;
@@ -143,8 +143,21 @@ export function openCaseShare({ wait = null, inst, id, kind = "fault", blank = f
 
   const sumText = s => (s.edit ? draft.textOf(s).replace(/\s+/g, " ") || "未填写" : s.summary || "");
 
+  function clearRows() {
+    for (const r of rows.values()) r.scroll?.destroy();
+    rows.clear();
+  }
+
+  function destroyScrolls() {
+    clearRows();
+    listScroll?.destroy();
+    listScroll = null;
+  }
+
   function paintBody(s) {
     const r = rows.get(s.id);
+    r.scroll?.destroy();
+    r.scroll = null;
     r.body.replaceChildren();
     r.btn.setAttribute("aria-expanded", String(open.has(s.id)));
     if (!open.has(s.id)) return;
@@ -160,17 +173,18 @@ export function openCaseShare({ wait = null, inst, id, kind = "fault", blank = f
     } else {
       const pre = h("pre", { class: "csr-pre" + (s.log ? " is-term" : ""), tabindex: "0", text: draft.textOf(s) });
       r.body.appendChild(pre);
-      scrolls.push(attachVScroll(pre));
+      r.scroll = attachVScroll(pre);
     }
   }
 
   /** 第一次整块画；之后只换变了的那几行，展开着的、正在打字的不动。 */
   function paint() {
+    if (ctl.closed) return;
     paintMasked();
     const list = draft.sections();
     const same = rows.size === list.length && list.every(s => rows.has(s.id));
     if (!same) {
-      rows.clear();
+      clearRows();
       listEl.replaceChildren();
       for (const s of list) {
         const sw = createSwitch({
@@ -217,7 +231,7 @@ export function openCaseShare({ wait = null, inst, id, kind = "fault", blank = f
 
   async function load() {
     listEl.replaceChildren(skeletonRows({ count: 6 }));
-    rows.clear();
+    clearRows();
     syncButtons(true);
     try {
       await draft.refresh();
@@ -305,6 +319,7 @@ export function openCaseShare({ wait = null, inst, id, kind = "fault", blank = f
   });
 
   function paintSent() {
+    destroyScrolls();
     ctl.dlg.classList.add("is-sent");
     maskedEl.textContent = "";
     ctl.extra.replaceChildren(h("div", { class: "csr-ok", role: "status" },
@@ -335,13 +350,13 @@ export function openCaseShare({ wait = null, inst, id, kind = "fault", blank = f
       ctl = m;
       m.dlg.classList.add("csr-dlg");
       m.acts.prepend(noteEl);
-      scrolls.push(attachVScroll(listEl));
+      listScroll = attachVScroll(listEl);
       load();
     },
   });
   closeOnLeave(wait, promise, modal);
   return promise.then(async () => {
-    scrolls.forEach(s => s.destroy());
+    destroyScrolls();
     if (result !== "sent") await draft.save().catch(e => toastErr("填写的内容未能保存", e));
     return result;
   });

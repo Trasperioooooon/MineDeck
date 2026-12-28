@@ -15,9 +15,9 @@ import { attachVScroll } from "../../kit/scroll.js";
 import { errorState, skeletonRows } from "../../kit/states.js";
 import { removeRow } from "../../kit/swap.js";
 import { createSwitch } from "../../kit/switch.js";
+import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
-import { saveAsErr } from "../../parts/inst-util.js";
 import { skeepN } from "./tasks.js";
 
 export const styles = ["pages/inst-world.css"];
@@ -59,8 +59,11 @@ export function mount(ctx, shell) {
   let vscroll = null;
   let labelField = null;
 
+  const downloadTip = () => local && !env.isLinux ? "下载此备份：另存为，选择位置后保存一份 .zip 副本" : "下载此备份（.zip）";
   const isLive = () => !!(inst && inst.status !== "stopped");
   const keepN = () => Math.max(1, Number(appInfo.value && appInfo.value.config && appInfo.value.config.backupKeep) || 10);
+
+  const countText = () => `手动 ${backups.filter(b => !isSched(b)).length} / ${keepN()}`;
 
   function bkTitle(b) {
     return b.label || b.time || b.file;
@@ -164,7 +167,7 @@ export function mount(ctx, shell) {
       }
     } catch (e) {
       if (isLeft(e)) throw e;
-      toastErr("无法另存为备份", saveAsErr(e));
+      toastErr("无法另存为备份", e);
     }
     dlState.delete(b.file);
     render();
@@ -324,13 +327,12 @@ export function mount(ctx, shell) {
     }, h("span", { class: "k-btn-lbl", html: icon(isRestoring ? "spinner" : "restore", isRestoring ? "k-spin" : "") }, isRestoring ? "正在还原" : "还原"));
 
     // Linux 上没有另存为对话框：本机（经 SSH 转发打开的管理页）也是浏览器下载（后端回 fallback）
-    const dlTip = local && !env.isLinux ? "下载此备份：另存为，选择位置后保存一份 .zip 副本" : "下载此备份（.zip）";
     const dlBtn = h("button", {
       type: "button",
       class: "k-btn-ico wd-act",
       "data-act": "dl",
       "aria-label": "下载备份",
-      "data-tip": dlTip,
+      "data-tip": downloadTip(),
       disabled: ds === "spin" || undefined,
       html: ds === "spin" ? icon("spinner", "k-spin") : ds === "done" ? icon("check") : icon("download"),
       onclick: () => ctx.run(() => doDownload(b)),
@@ -365,7 +367,6 @@ export function mount(ctx, shell) {
     const savedLabel = labelField ? labelField.value : "";
     if (labelField) { labelField.destroy(); labelField = null; }
 
-    const manualCount = backups.filter(b => !isSched(b)).length;
     const autoSw = createSwitch({
       label: "自动备份",
       checked: scheds.length > 0,
@@ -413,7 +414,7 @@ export function mount(ctx, shell) {
 
     const head = h("div", { class: "wd-hd" + (openDirBtn ? " has-fd" : "") }, // has-fd 给右上角那颗让位
       h("span", { class: "wd-t", text: "备份" }),
-      h("span", { class: "wd-n", "data-tip": keepTipText(), text: `手动 ${manualCount} / ${keepN()}` }),
+      h("span", { class: "wd-n", "data-tip": keepTipText(), text: countText() }),
       h("span", { class: "wd-auto" }, autoSw.el, schedChip),
       h("span", { class: "k-sp" }),
       buildWorldFromNode(),
@@ -452,6 +453,29 @@ export function mount(ctx, shell) {
     ctx.el.replaceChildren(h("div", { class: "wd-bk" }, col));
     vscroll = attachVScroll({ wrap: lw, list: listEl });
   }
+
+  const displayInfo = () => [env.isLinux, keepN(), skeepN()].join("/");
+  let lastInfo = displayInfo();
+  ctx.sub(appInfo, () => {
+    const next = displayInfo();
+    if (lastInfo === next) return;
+    lastInfo = next;
+    if (!firstLoaded) return;
+    // 不重建列表和标签输入框，保留滚动位置、输入焦点和进行中的操作。
+    const count = ctx.el.querySelector(".wd-hd .wd-n");
+    if (count) {
+      count.textContent = countText();
+      setTip(count, keepTipText());
+    }
+    const folder = ctx.el.querySelector(".wd-fd");
+    if (!env.isLinux || !folder) return;
+    folder.remove();
+    ctx.el.querySelector(".wd-hd").classList.remove("has-fd");
+    for (const tag of ctx.el.querySelectorAll("button.wd-tag")) {
+      tag.replaceWith(h("span", { class: "wd-tag", "data-tip": tag.dataset.tip, "data-tip-tap": !local, text: tag.textContent }));
+    }
+    for (const btn of ctx.el.querySelectorAll('[data-act="dl"]')) setTip(btn, downloadTip());
+  });
 
   async function loadAll() {
     try {

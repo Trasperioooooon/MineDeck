@@ -1152,16 +1152,6 @@
   padding: 0 var(--sp-4);
 }
 
-/* 分段选上的安装警告点 */
-.ex-sdot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--r-hair);
-  background: var(--warning);
-  margin-left: var(--sp-4);
-  flex: none;
-}
 .ex-top .k-seg { flex: none; }
 .ex-top .k-sw-lbl {
   font-size: var(--fs-title);
@@ -1169,8 +1159,7 @@
 }
 
 /* 隐藏规则放末尾避免 !important */
-.ex [hidden],
-.ex-sdot[hidden] {
+.ex [hidden] {
   display: none;
 }
 

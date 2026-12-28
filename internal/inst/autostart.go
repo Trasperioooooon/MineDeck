@@ -100,7 +100,7 @@ func (m *Manager) AutoStartAll(opt AutoStartOptions) []AutoStartFailure {
 	}
 	var fails []AutoStartFailure
 	for _, i := range list {
-		if m.closing.Load() {
+		if m.isClosing() {
 			break
 		}
 		if cur, err := m.Get(i.Name); err != nil || cur != i || i.Status() != "stopped" {
@@ -158,8 +158,8 @@ func (m *Manager) autoStartOne(i *Instance, wait time.Duration) string {
 		return msg
 	}
 	if err := m.Start(i.Name); err != nil {
-		if errors.Is(err, errExiting) {
-			return "" // 正开着就退出程序了，不是这台起不来：不留「上次没能启动」，下次打开再开
+		if errors.Is(err, errExiting) || errors.Is(err, errUpdating) {
+			return "" // 正开着就退出或更新程序了，不是这台起不来：不留「上次没能启动」，下次打开再开
 		}
 		i.noteStartFailure(err.Error()) // 端口被占、找不到 Java 这些 startFailed 已经记过；正在换地图这类在这里补上
 		return note(err.Error())
@@ -189,7 +189,7 @@ func (m *Manager) autoStartOne(i *Instance, wait time.Duration) string {
 // autoSleep 等 d；程序正在退出时提前返回 false。
 func (m *Manager) autoSleep(d time.Duration) bool {
 	for end := time.Now().Add(d); ; {
-		if m.closing.Load() {
+		if m.isClosing() {
 			return false
 		}
 		left := time.Until(end)

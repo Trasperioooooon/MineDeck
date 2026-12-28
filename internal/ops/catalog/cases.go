@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"minedeck/internal/app"
 	"minedeck/internal/assistant"
@@ -34,17 +35,27 @@ var caseEndpoint = "https://minedeck.cn/api/cases"
 
 // NewCases 故障案例（见 internal/cases）：存在 <程序目录>/data/cases/。red 是发给 AI 的那套脱敏，公开前另加一层。
 func NewCases(mgr *inst.Manager, tun *tunnel.Manager, red *assistant.Redactor) *cases.Service {
+	return cases.New(caseOptions(mgr, tun, red))
+}
+
+func caseOptions(mgr *inst.Manager, tun *tunnel.Manager, red *assistant.Redactor) cases.Options {
 	red.SkipIPs = true
-	return cases.New(cases.Options{
-		Dir:      filepath.Join(app.Base, "data", "cases"),
-		Ready:    app.StorageReady,
-		Redact:   red.Snapshot,
-		Endpoint: caseEndpoint,
-		Client:   dl.Client,
-		Probe:    func(name string) (cases.Probe, error) { return probeInstance(mgr, tun, name) },
-		Configs:  func(name string) map[string]string { return configStamps(mgr, name) },
-		Common:   func() (cases.Env, cases.Known) { return commonProbe(mgr, tun) },
-	})
+	instances := map[string]time.Time{}
+	for _, i := range mgr.List() {
+		settings := i.SettingsSnapshot()
+		instances[settings.Name] = settings.CreatedAt
+	}
+	return cases.Options{
+		Instances: instances,
+		Dir:       filepath.Join(app.Base, "data", "cases"),
+		Ready:     app.StorageReady,
+		Redact:    red.Snapshot,
+		Endpoint:  caseEndpoint,
+		Client:    dl.Client,
+		Probe:     func(name string) (cases.Probe, error) { return probeInstance(mgr, tun, name) },
+		Configs:   func(name string) map[string]string { return configStamps(mgr, name) },
+		Common:    func() (cases.Env, cases.Known) { return commonProbe(mgr, tun) },
+	}
 }
 
 // probeInstance 一台服务器此刻的样子：诊断、控制台、设置，和匿名化要用的已知名字。
@@ -57,7 +68,7 @@ func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.P
 	set := i.SettingsSnapshot()
 	xmx, xms, _ := i.MemSnapshot()
 	major, _ := i.JavaSnapshot()
-	p := cases.Probe{Status: i.Status(), Report: diagnose(i), Lines: diag.SinceStart(lines), Crash: crashExcerpt(i)}
+	p := cases.Probe{CreatedAt: set.CreatedAt, Status: i.Status(), Report: diagnose(i), Lines: diag.SinceStart(lines), Crash: crashExcerpt(i)}
 	p.Env = cases.Env{App: app.Version, OS: app.OSVersion(), Core: string(i.Core), Build: set.Build, MC: i.MC, Java: major, XmxMB: xmx, XmsMB: xms,
 		RAMMB: app.TotalRAMMB(), JVM: set.ExtraJVM}
 	if dir := modsDir(i); dir != "" {

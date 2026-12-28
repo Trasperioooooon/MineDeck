@@ -80,8 +80,12 @@ func childRecord(cmd *exec.Cmd) (childIdentity, bool) {
 
 func (c childIdentity) valid() bool {
 	base := filepath.Base(c.Executable)
+	// 手动放入的 Mac 客户端也可能用连字符。只补上这两个平台名，
+	// 不能照隧道扫描候选文件的规则，把名字里含 frpc 的其他进程也算进来。
+	frpc := base == "frpc" || strings.HasPrefix(base, "frpc_") ||
+		strings.EqualFold(base, "frpc-darwin-arm64") || strings.EqualFold(base, "frpc-darwin-amd64")
 	return c.PID > 1 && c.Started > 0 && filepath.IsAbs(c.Executable) && filepath.IsAbs(c.Directory) &&
-		(base == "java" || base == "frpc" || strings.HasPrefix(base, "frpc_"))
+		(base == "java" || frpc)
 }
 
 func (c childIdentity) matches(actual childIdentity) bool {

@@ -554,7 +554,7 @@ func (m *Manager) waitSettled(i *Instance) bool {
 	var since time.Time
 	lastState, lastGen := "", -1
 	for {
-		if m.closing.Load() {
+		if m.isClosing() {
 			return false
 		}
 		if cur, err := m.Get(i.Name); err != nil || cur != i {

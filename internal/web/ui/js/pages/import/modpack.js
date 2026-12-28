@@ -31,6 +31,7 @@ import {
   validateServerName,
 } from "../../parts/create/path-name.js";
 import { submitTask } from "../../parts/create/submit.js";
+import { wizardContext } from "../../parts/create/reauth.js";
 import { createWhoBar } from "../../parts/create/whitelist-chips.js";
 import {
   bindArchiveDrop,
@@ -46,6 +47,7 @@ const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
 export function mountModpack(ctx) {
   const restored = consumePendingDraft("/import/modpack", "modpack");
+  let hasDraft = !!restored;
 
   const initUserEula = !!(restored && (restored.userEula !== undefined ? restored.userEula : restored.eula));
 
@@ -78,6 +80,8 @@ export function mountModpack(ctx) {
     submitting: false,
     created: false,
   };
+
+  ctx = wizardContext(ctx, () => hasDraft || st.uploading);
 
   let stepCtx = null;
   let coverCard = null;
@@ -253,6 +257,7 @@ export function mountModpack(ctx) {
   }
 
   function applyScanResult(scan, fname) {
+    hasDraft = true;
     st.scan = scan;
     st.fileName = fname || scan.name || "整合包";
     st.eula = !!(st.userEula || (scan.format === "server" && scan.eula));

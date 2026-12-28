@@ -74,6 +74,13 @@ type Resolution struct {
 	By       Caller // 处理的人
 }
 
+// OnConfirming 登记人确认后、提案开始复查时的通知。通知不代表复查通过或操作成功，结局由 OnResolve 给出。
+func (r *Registry) OnConfirming(fn func(*Proposal)) {
+	r.mu.Lock()
+	r.confirming = append(r.confirming, fn)
+	r.mu.Unlock()
+}
+
 // OnResolve 登记提案处理完时的回调（助手据此把结果交还给 AI）。在处理提案的那个调用里同步执行。
 func (r *Registry) OnResolve(fn func(Resolution)) {
 	r.mu.Lock()
@@ -214,6 +221,7 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 		return nil, Errorf(400, "需要先勾选「%s」", p.Consent.Text)
 	}
 	delete(r.proposals, id)
+	confirming := slices.Clone(r.confirming)
 	r.mu.Unlock()
 
 	void := func(out Outcome, err error) (any, error) {
@@ -223,6 +231,10 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 	}
 	if r.now().After(p.Expires) {
 		return void(OutExpired, Errorf(410, "提案已过期，请让 AI 重新提出"))
+	}
+	// 复查也可能耗时。提案已经从待确认列表取出，在锁外通知会话，避免刷新时重复询问。
+	for _, fn := range confirming {
+		fn(p.clone())
 	}
 	if op.Preview != nil || op.RiskPreview != nil {
 		plan, level, err := op.preview(ctx, p.Caller, p.Args)
@@ -252,6 +264,13 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 		execCaller.Local = false
 		execCaller.RemoteAdmin = approver.RemoteAdmin
 	}
+	// net/http 会接住 panic，进程照跑：这里不给结局，会话就一直停在「正在执行」，再也发不了消息
+	defer func() {
+		if v := recover(); v != nil {
+			r.notify(Resolution{Proposal: p.clone(), Outcome: OutFailed, Err: Errorf(500, "执行中断：%v", v), By: approver})
+			panic(v)
+		}
+	}()
 	res, err := r.exec(ctx, execCaller, op, p.Level, args, p.ID, approver.Actor)
 	out := OutDone
 	if err != nil {

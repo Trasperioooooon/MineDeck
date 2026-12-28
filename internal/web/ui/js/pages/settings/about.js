@@ -42,11 +42,10 @@ const TIP_TRAY = "开启后，点击关闭按钮将最小化至系统托盘，�
   + "如需退出，可右键托盘图标，或在本页底部点击「退出 MineDeck」。关闭后，点击关闭按钮将停止服务器并退出程序（有运行中的服务器时会先确认）。";
 // 「开机自动启动 MineDeck」（#47，作者 12-09 定）：写清它只启动 MineDeck、不启动服务器，指路到详情页「定时任务」；
 // 悬停最后一行列出眼下随 MineDeck 启动的服务器（服务器列表里的 autoStart），只列出、不在这里改
-const TIP_AUTO = "登录 Windows 后在系统托盘中静默启动 MineDeck，无需管理员权限（若移动过程序文件夹，需重新切换此开关以更新启动路径）。"
-  + "此项不会启动服务器；需要随 MineDeck 启动的服务器，请在其详情页「定时任务」中开启「随 MineDeck 启动」。";
+const TIP_AUTO = "此项不会启动服务器；需要随 MineDeck 启动的服务器，请在其详情页「定时任务」中开启「随 MineDeck 启动」。";
 const autoTip = list => {
   const names = (Array.isArray(list) ? list : []).filter(s => s && s.autoStart).map(s => s.name);
-  return `${TIP_AUTO}\n${names.length ? `当前随 MineDeck 启动：${names.join(" · ")}` : "当前没有服务器随 MineDeck 启动"}`;
+  return `${words().autoStartTip}${TIP_AUTO}\n${names.length ? `当前随 MineDeck 启动：${names.join(" · ")}` : "当前没有服务器随 MineDeck 启动"}`;
 };
 const TIP_HOOK = "支持将服务器启停 / 崩溃、玩家进出、备份完成、隧道上线等事件推送至群机器人等外部服务。\n触发事件时将向该地址 POST 一条 JSON；留空即关闭推送。";
 const TIP_HOOK_LAN = "\n通过局域网访问时仅显示地址前缀（路径与参数已隐藏），如需修改请重新填写完整地址。";
@@ -192,10 +191,10 @@ export function mount(ctx) {
     onChange: next => ctx.run(() => saveSimpleSwitch("minimizeToTray", "tray", traySw, next)),
   });
   const autoSw = createSwitch({
-    label: "开机自动启动 MineDeck",
+    label: words().autoStart,
     checked: false,
-    disabled: env.isMac,
-    tip: env.isMac ? "Mac 版暂不支持" : autoTip(servers.value),
+    disabled: !env.isLocal,
+    tip: autoTip(servers.value),
     onChange: next => ctx.run(() => saveAutoStart(next)),
   });
   const autoErrEl = h("span", { class: "sab-sm" });
@@ -699,7 +698,7 @@ export function mount(ctx) {
       autoSw.setChecked(prev, { silent: true });
       if (!isLeft(e)) {
         autoErrEl.textContent = next ? "开启失败" : "关闭失败";
-        setTip(autoErrEl, (e && e.message) || (next ? "无法开启「开机自动启动 MineDeck」" : "无法关闭「开机自动启动 MineDeck」"));
+        setTip(autoErrEl, (e && e.message) || `无法${next ? "开启" : "关闭"}「${words().autoStart}」`);
         autoRow.classList.add("is-bad");
         shake(autoRow);
       }
@@ -736,14 +735,17 @@ export function mount(ctx) {
     hookInput.focus();
   }
 
-  function paintHook() {
+  // keepBad：重画不是因为改了地址（程序信息刚取回来），已经显示的校验错误说的还是这个地址，留着
+  function paintHook(keepBad = false) {
     const val = st.hookDraft !== null ? st.hookDraft : st.hookSaved;
     if (hookInput.value !== val) hookInput.value = val;
     setTip(hookLblSpan, TIP_HOOK + (!st.local ? TIP_HOOK_LAN : ""));
     const dirty = hookDirty();
     const err = dirty ? hookErr(val.trim()) : null;
-    hookBox.classList.remove("is-bad");
-    hookErrEl.textContent = "";
+    if (!keepBad) {
+      hookBox.classList.remove("is-bad");
+      hookErrEl.textContent = "";
+    }
     hookBox.classList.toggle("is-dirty", dirty);
     if (dirty) untickHook();
 
@@ -915,7 +917,8 @@ export function mount(ctx) {
       grpStartup.setAttribute("aria-label", "启动");
       grpStartup.querySelector(".sab-gt").textContent = "启动";
       grpStartup.querySelector('[data-sab-sw="minimizeToTray"]')?.remove();
-      autoSw.setTip("Mac 版暂不支持");
+      autoSw.el.querySelector(".k-sw-lbl").textContent = words().autoStart;
+      autoSw.setTip(autoTip(servers.value));
     }
     st.chRaw = cfg.updateChannel || "";
     st.chEff = info.updateChannel || (/-/.test(st.version) ? "latest" : "stable");
@@ -938,16 +941,14 @@ export function mount(ctx) {
     silentSw.setChecked(st.silent, { silent: true });
     traySw.setChecked(st.tray, { silent: true });
     autoSw.setChecked(st.autoStart, { silent: true });
-    if (env.isMac) autoSw.setDisabled(true, "Mac 版暂不支持");
-    else if (!st.local) autoSw.setDisabled(true, "仅限本机操作；通过手机远程管理时需在主机上更改");
-    else autoSw.setDisabled(false);
+    autoSw.setDisabled(!st.local, words().autoStartLocal);
 
     paintUpdate(false);
-    paintHook();
+    paintHook(hookDirty());
   };
 
   ctx.sub(appInfo, syncInfo);
-  ctx.sub(servers, list => autoSw.setTip(env.isMac ? "Mac 版暂不支持" : autoTip(list)));
+  ctx.sub(servers, list => autoSw.setTip(autoTip(list)));
   paintUpdate(false);
   paintHook();
 

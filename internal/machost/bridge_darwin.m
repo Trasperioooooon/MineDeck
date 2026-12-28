@@ -92,7 +92,8 @@ static NSInteger port(NSString *scheme, NSInteger value) {
     if (![MDEvent(@{@"Kind":@"navigate",@"URL":MDString(url.absoluteString)})[@"value"] isEqual:@YES]) url = self.base;
     // reload 会尝试恢复上个进程选择的文件，新进程没有读取权限。
     NSURLRequest *request = [NSURLRequest requestWithURL:url];
-    if ([MDEvent(@{@"Kind":@"crash"})[@"value"] isEqual:@YES]) {
+    NSString *action = MDString(MDEvent(@{@"Kind":@"crash"})[@"value"]);
+    if ([action isEqual:@"reload"]) {
         [view loadRequest:request];
         return;
     }
@@ -100,11 +101,11 @@ static NSInteger port(NSString *scheme, NSInteger value) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"界面多次意外退出";
     [alert addButtonWithTitle:@"重新载入"];
-    [alert addButtonWithTitle:@"退出"];
+    [alert addButtonWithTitle:[action isEqual:@"stopAndQuit"] ? @"停止服务器并退出" : @"退出"];
     [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
         if (self.ending) return;
         if (result == NSAlertFirstButtonReturn) [view loadRequest:request];
-        else [self requestQuit];
+        else if (result == NSAlertSecondButtonReturn) MDEvent(@{@"Kind":@"quitAfterCrash"});
     }];
 }
 @end

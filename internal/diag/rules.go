@@ -210,6 +210,9 @@ func ruleMissingDeps(c *ruleCtx) *Finding {
 		// 模组 ID 和 Modrinth 上的名字常常不一样（fabric_api / Fabric API），拿到 Modrinth 网站上原样搜多半搜不到；
 		// 程序里的搜索认模组 ID，搜不到也会说明原因（modcart 的 lookup.go）。所以指去程序里搜
 		fix := "在这台服务器的「模组」标签切到「添加」，按模组 ID 搜索该前置，加入待装清单后安装；搜不到时那里会说明原因"
+		if c.in.Temp {
+			fix = "在整合包中补齐该前置，再重新选择整合包转换"
+		}
 		if wrong || len(hosts) > 0 { // 装着的搜出来是「已安装」，minecraft 和加载器搜不到
 			fix = "没有装的前置：" + fix
 		}
@@ -377,10 +380,9 @@ func ruleClientOnly(c *ruleCtx) *Finding {
 		}
 	}
 	if len(idx) == 0 {
-		return nil
+		return c.fabricClientEntry()
 	}
 	cls := distRe.FindStringSubmatch(c.ls[idx[0]].text)[1]
-	f := &Finding{Rule: "client-only", Title: "客户端模组放进了服务端", Evidence: c.evidence(idx)}
 	var files, mods []string
 	// 往下看堆栈：第一个不属于游戏本体、加载器和 Java 的帧就是装错的模组（帧里常带着 jar 名）
 	for _, i := range idx {
@@ -411,20 +413,37 @@ func ruleClientOnly(c *ruleCtx) *Finding {
 	if !strings.HasPrefix(cls, "net/minecraft/") && !strings.HasPrefix(cls, "com/mojang/") && c.in.FindClass != nil {
 		files = append(files, c.in.FindClass(cls))
 	}
+	return c.clientOnlyFinding(cls, idx, mods, files)
+}
+
+func (c *ruleCtx) clientOnlyFinding(cls string, idx []int, mods, files []string) *Finding {
+	f := &Finding{Rule: "client-only", Title: "客户端模组放进了服务端", Evidence: c.evidence(idx)}
+	// Fabric 的多个入口可能只有一部分能找到独立文件，其余仍要按 ID 点名。
+	names := slices.Clone(files)
+	unresolved := false
 	for _, m := range mods {
-		files = append(files, c.modFile(m))
+		file := c.modFile(m)
+		files = append(files, file)
+		names = append(names, cmp.Or(file, m))
+		unresolved = unresolved || file == ""
 	}
 	f.Files, f.Mods = uniq(files), uniq(mods)
-	who := "某个模组"
-	if len(f.Files) > 0 {
-		who = strings.Join(f.Files, "、")
-	} else if len(f.Mods) > 0 {
-		who = strings.Join(f.Mods, "、")
+	if c.in.Core != "fabric" && len(f.Files) > 0 {
+		names = f.Files
 	}
+	who := cmp.Or(strings.Join(uniq(names), "、"), "某个模组")
 	f.Summary = fmt.Sprintf("%s 只能装在客户端（小地图、界面美化、光影一类），服务端加载它时用到了客户端才有的类 %s", who, strings.ReplaceAll(cls, "/", "."))
 	f.Fixes = []string{"把这个模组从服务端禁用（mods 文件夹里改名成 .jar.disabled），客户端照常装着就行"}
-	if len(f.Files) == 0 {
-		f.Fixes = append(f.Fixes, "认不出是哪个 jar：看报错下面的堆栈，第一个不是 net.minecraft、net.neoforged、net.minecraftforge 开头的类属于哪个模组")
+	if c.in.Core == "fabric" {
+		// Fabric Loader 在服务端本来就跳过声明只给客户端用的模组。走到这里的多半是两端都要的模组这一版有问题
+		// （公开的日志里大多如此），不能叫人直接禁用：它的方块和物品会从已有的世界里消失。
+		f.Title = "模组在服务端用到了客户端的类"
+		f.Summary = fmt.Sprintf("%s 启动时用到了客户端才有的类 %s，服务端无法加载", who, strings.ReplaceAll(cls, "/", "."))
+		f.Fixes = []string{"更换为能在服务端运行的版本：更新该模组，或退回之前可用的版本",
+			"确认它只用于客户端时，从服务端禁用即可。带方块、物品或作为其他模组前置的不要直接禁用，世界里对应的内容会丢失"}
+	}
+	if len(f.Files) == 0 || (c.in.Core == "fabric" && unresolved) {
+		f.Fixes = append(f.Fixes, "认不出是哪个 jar：看报错下面的堆栈，第一个不是 net.minecraft、net.neoforged、net.minecraftforge、net.fabricmc 开头的类属于哪个模组")
 	}
 	return f
 }
@@ -838,17 +857,24 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 			fmt.Sprintf("重新下载 Java %d：先下载至临时位置，检查通过后再替换，服务器设置无需修改", major),
 			"或在「设置 → 启动与内存」中更换其他 Java",
 		}
+		if c.in.Temp {
+			f.Fixes = []string{fmt.Sprintf("在「设置 → Java 运行时」中重新下载 Java %d", major)}
+		}
 	} else {
+		source := "这台服务器配置的本机 Java"
+		fix := "在「设置 → 启动与内存」中更换其他 Java（可选用或自动下载 MineDeck 的 Java 运行时）"
+		if c.in.Temp {
+			source = "开服验证使用的 Java"
+			fix = "在「设置 → Java 运行时」中检查 MineDeck 下载的 Java"
+		}
 		if missingPart != "" && hostOS == "linux" {
-			f.Summary = fmt.Sprintf("这台服务器配置的本机 Java 缺少 %s，文件可能被误删或已损坏", missingPart)
+			f.Summary = fmt.Sprintf("%s 缺少 %s，文件可能被误删或已损坏", source, missingPart)
 		} else if missingPart != "" {
-			f.Summary = fmt.Sprintf("这台服务器配置的本机 Java 缺少 %s，文件可能已被杀毒软件删除或损坏", missingPart)
+			f.Summary = fmt.Sprintf("%s 缺少 %s，文件可能已被杀毒软件删除或损坏", source, missingPart)
 		} else {
-			f.Summary = "这台服务器配置的本机 Java 无法启动，运行时文件可能已损坏或被删除"
+			f.Summary = source + " 无法启动，运行时文件可能已损坏或被删除"
 		}
-		f.Fixes = []string{
-			"在「设置 → 启动与内存」中更换其他 Java（可选用或自动下载 MineDeck 的 Java 运行时）",
-		}
+		f.Fixes = []string{fix}
 	}
 	return f
 }
@@ -888,6 +914,11 @@ var coreMainClasses = map[string][]string{
 	"neoforge": {"cpw.mods.bootstraplauncher.BootstrapLauncher"},
 }
 
+const (
+	legacyForgeASM  = "org.objectweb.asm.Type"
+	missingCoreLibs = "找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除"
+)
+
 func ruleCoreBroken(c *ruleCtx) *Finding {
 	at, summary := -1, ""
 	for _, re := range []*regexp.Regexp{coreArgsFileRe, coreJarAccessRe, coreJarCorruptRe} {
@@ -904,7 +935,11 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 	if at < 0 {
 		var cls string
 		if at, cls = c.missingMainClass(); at >= 0 {
-			summary = fmt.Sprintf("找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏", cls)
+			if cls == legacyForgeASM {
+				summary = missingCoreLibs
+			} else {
+				summary = fmt.Sprintf("找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏", cls)
+			}
 		}
 	}
 	if at < 0 {
@@ -931,7 +966,7 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 // （12-05 真机实测：删掉 bootstraplauncher 的 jar 就是这样）。只认最近一次启动以后、服务端还没打出带时间戳的日志以前的这两种：
 //   - Java 启动器报的：上一行是「找不到或无法加载主类 类名」（随系统语言变，类名不一定在行尾，只看有没有完整地写着同一个类），
 //     这一行是「ClassNotFoundException: 类名」，下一行不是栈帧；
-//   - 老 Forge 的 ServerLaunchWrapper 报的 launchwrapper（见 forgeMissingLibsRe）。
+//   - 老 Forge 的 ServerLaunchWrapper 报的 launchwrapper 或 ASM（见 forgeMissingLibsRe）。
 //
 // 服务端起来以后再找不到这几个类，是模组引用了别的版本的东西（1.12 的老模组放进新版 Forge / NeoForge / Fabric 就报 launchwrapper），
 // 重装核心修不好。返回那一行的下标和类名，没有时下标是 -1。
@@ -953,12 +988,21 @@ func (c *ruleCtx) missingMainClass() (int, string) {
 			continue
 		}
 		m := cnfeTailRe.FindStringSubmatch(l.text)
-		if m == nil || !contains(classes, m[1]) {
+		if m == nil {
 			continue
 		}
 		prev, next := "", ""
 		if i > 0 {
 			prev = c.ls[i-1].text
+		}
+		// Forge 1.12.2 的 ServerLaunchWrapper 找到 Launch 后还会检查 ASM。
+		// ASM 不是启动主类，只有明确的缺库提示才算。
+		if c.in.Core == "forge" && (m[1] == "net.minecraft.launchwrapper.Launch" || m[1] == legacyForgeASM) &&
+			(forgeMissingLibsRe.MatchString(l.text) || forgeMissingLibsRe.MatchString(prev)) {
+			return i, m[1]
+		}
+		if !contains(classes, m[1]) {
+			continue
 		}
 		if i+1 < len(c.ls) {
 			next = strings.TrimSpace(c.ls[i+1].text)
@@ -966,8 +1010,7 @@ func (c *ruleCtx) missingMainClass() (int, string) {
 		// 类名后面不能接着类名里的字符：栈帧里的「类名.main(」不算
 		named := regexp.MustCompile(regexp.QuoteMeta(m[1]) + `(?:[^\w.$]|$)`).MatchString(prev)
 		launcher := named && !strings.HasPrefix(next, "at ")
-		oldForge := m[1] == "net.minecraft.launchwrapper.Launch" && (forgeMissingLibsRe.MatchString(l.text) || forgeMissingLibsRe.MatchString(prev))
-		if launcher || oldForge {
+		if launcher {
 			return i, m[1]
 		}
 	}
@@ -982,7 +1025,7 @@ func (c *ruleCtx) forgeMissingFiles() (int, string) {
 		return -1, ""
 	}
 	if idx := c.find(forgeNeedInstallerRe); len(idx) > 0 {
-		return idx[0], "找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除"
+		return idx[0], missingCoreLibs
 	}
 	if idx := c.find(fmlMissingCoreRe); len(idx) > 0 {
 		file := strings.TrimRight(fmlMissingCoreRe.FindStringSubmatch(c.ls[idx[0]].text)[1], `\/`)
@@ -1103,9 +1146,13 @@ func ruleJava(c *ruleCtx) *Finding {
 			opts = append(opts, m[1]+m[2])
 		}
 		opts = uniq(opts)
+		fix := "在「设置 → 启动与内存」中移除这些 JVM 参数，或更换支持它们的 Java 版本"
+		if c.in.Temp {
+			fix = "正式开服时移除这些 JVM 参数，或更换支持它们的 Java 版本"
+		}
 		return &Finding{Rule: "jvm-option", Title: "JVM 参数不被支持", Evidence: c.evidence(append(idx, c.find(noJVMRe)...)),
 			Summary: "当前 Java 不支持这些启动参数，Java 虚拟机未能启动：" + strings.Join(opts, " "),
-			Fixes:   []string{"在「设置 → 启动与内存」中移除这些 JVM 参数，或更换支持它们的 Java 版本"}}
+			Fixes:   []string{fix}}
 	}
 	return nil
 }
@@ -1206,7 +1253,9 @@ func ruleMemory(c *ruleCtx) *Finding {
 	if idx := c.find(reserveRe); len(idx) > 0 {
 		f := &Finding{Rule: "out-of-memory", Title: "内存不够", Evidence: c.evidence(idx)}
 		f.Summary = "最大内存设置过高，本机可用内存不足，Java 虚拟机未能启动"
-		if s := c.suggestMB(false); s > 0 {
+		if c.in.Temp {
+			f.Fixes = []string{"在「验证设置」中调小内存"}
+		} else if s := c.suggestMB(false); s > 0 {
 			f.Fixes = []string{fmt.Sprintf("将最大内存调低至 %d MB 左右（当前 %d MB，本机可用约 %d MB）", s, c.in.XmxMB, c.in.AvailMB)}
 		} else {
 			f.Fixes = []string{"在「设置 → 启动与内存」中调小最大内存，低于本机可用内存 1–2 GB"}
@@ -1227,10 +1276,15 @@ func ruleMemory(c *ruleCtx) *Finding {
 	if kind == "Metaspace" {
 		f.Summary = "类元数据空间（Metaspace）用完了：模组太多，或者 JVM 参数里给 Metaspace 设了上限"
 		f.Fixes = []string{"在「设置 → 启动与内存」里去掉 -XX:MaxMetaspaceSize 这类限制", "同时适当调高最大内存"}
+		if c.in.Temp {
+			f.Fixes[0] = "正式开服时去掉 -XX:MaxMetaspaceSize 这类限制"
+		}
 		return f
 	}
 	f.Summary = fmt.Sprintf("服务器运行中内存用完了（%s），最大内存设得太小", kind)
-	if s := c.suggestMB(true); s > 0 {
+	if c.in.Temp {
+		f.Fixes = []string{"在「验证设置」中调高内存（模组服一般 6–8 GB）"}
+	} else if s := c.suggestMB(true); s > 0 {
 		f.Fixes = []string{fmt.Sprintf("把最大内存调到 %d MB（现在是 %d MB，本机共 %d MB）", s, c.in.XmxMB, c.in.RAMMB)}
 	} else {
 		f.Fixes = []string{"在「设置 → 启动与内存」里调高最大内存（模组服一般 6–8 GB）"}

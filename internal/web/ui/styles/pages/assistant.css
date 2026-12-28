@@ -534,10 +534,6 @@ button.as-tr.as-oc:active { background: var(--hover-act); }
   color: var(--muted);
   font-weight: var(--fw-medium);
 }
-.as-out .ico { width: 14px; height: 14px; flex: none; margin-top: var(--sp-3); }
-.as-out.confirmed { color: var(--success-text); }
-.as-out.failed, .as-out.invalid { color: var(--danger-text); }
-.as-out .as-by { font-weight: var(--fw-regular); color: var(--faint); }
 
 /* 读取本机文件处理完以后留在对话里的一行 */
 .as-rdn {

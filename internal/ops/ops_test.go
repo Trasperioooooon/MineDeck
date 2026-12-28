@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -268,6 +269,15 @@ func TestArgsCanonical(t *testing.T) {
 // 危险操作要二次确认；过期、前置条件变了都作废；拒绝后不执行。
 func TestProposalLifecycle(t *testing.T) {
 	f := newFixture(t)
+	var confirming []string
+	f.reg.OnConfirming(func(p *Proposal) {
+		if f.reg.Proposal(p.ID) != nil {
+			t.Error("开始复查后不应仍在等待确认")
+		}
+		confirming = append(confirming, p.ID)
+		// 通知中的副本不应改变实际执行的参数。
+		clear(p.Args)
+	})
 	ctx := context.Background()
 	propose := func(op, args string) *Proposal {
 		t.Helper()
@@ -397,6 +407,10 @@ func TestProposalLifecycle(t *testing.T) {
 	// 仅人工的操作：AI 连提案都提不出来
 	if _, err := f.reg.Do(ctx, aiLocal, "t.human", nil); CodeOf(err) != 403 || len(f.reg.Pending("")) != 0 {
 		t.Fatalf("仅人工的操作不能有提案：%v", err)
+	}
+	want := []string{p.ID, d.ID, c.ID, c2.ID, lw.ID}
+	if !slices.Equal(confirming, want) {
+		t.Fatalf("只有人确认成功且未过期的提案才进入复查，每件一次：%v，期望 %v", confirming, want)
 	}
 }
 

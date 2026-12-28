@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"encoding/binary"
 	"hash/crc32"
+	"path"
 	"strings"
 	"unicode/utf8"
 
@@ -35,4 +36,15 @@ func Name(f *zip.File) string {
 		}
 	}
 	return strings.ReplaceAll(name, "\\", "/")
+}
+
+// MacMetadata Mac 上打 zip 时夹带的东西：最外层的 __MACOSX/（资源分支），各层的 .DS_Store 和 ._ 开头的 AppleDouble 文件。
+// 数一层里有什么时不算它们，不然最外层多出一个文件夹、中间一层多出一个文件，包装文件夹就剥不进去了。
+func MacMetadata(name string, isDir bool) bool {
+	first, _, _ := strings.Cut(name, "/")
+	if strings.EqualFold(first, "__MACOSX") {
+		return true
+	}
+	base := path.Base(name)
+	return !isDir && (base == ".DS_Store" || strings.HasPrefix(base, "._"))
 }

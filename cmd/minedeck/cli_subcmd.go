@@ -118,13 +118,49 @@ func maybeRunSubcommand(args []string) (handled bool, code int) {
 	case "tos":
 		return true, exitOnErr(runTOSCmd(rest))
 	default:
-		return false, 0
+		// 窗口版上把文件拖到程序图标，系统会把它的路径当参数传进来：照常打开，不当成拼错的子命令
+		if runtime.GOOS != "linux" {
+			return false, 0
+		}
+		return true, unknownSubcommand(cmd)
 	}
+}
+
+func unknownSubcommand(cmd string) int {
+	fmt.Fprintf(os.Stderr, "未知子命令 %q。可用子命令：setup、passwd、auth-unban、url、token-reset、tls-regen、tls-fingerprint、config、tos。\n", cmd)
+	return 2
+}
+
+func subcommandUsage(w io.Writer, fs *flag.FlagSet) {
+	fmt.Fprintf(w, "用法：minedeck %s", fs.Name())
+	if fs.Name() != "tos" {
+		fmt.Fprint(w, " [选项]")
+	}
+	if fs.Name() == "auth-unban" {
+		fmt.Fprint(w, " [IP、CIDR 或 all]")
+	}
+	fmt.Fprintln(w)
+	fs.VisitAll(func(f *flag.Flag) {
+		kind, usage := flag.UnquoteUsage(f)
+		fmt.Fprintf(w, "  --%s", f.Name)
+		switch kind {
+		case "int":
+			fmt.Fprint(w, " <整数>")
+			if f.DefValue != "0" {
+				usage += "（默认 " + f.DefValue + "）"
+			}
+		case "string":
+			fmt.Fprint(w, " <文本>")
+		}
+		fmt.Fprintf(w, "\n      %s\n", usage)
+	})
 }
 
 // parseInterspersedFlags 支持位置参数与旗标混排（例如 `minedeck auth-unban all --datadir /dir`），
 // 并在遇到 `--` 时停止旗标解析。
 func parseInterspersedFlags(fs *flag.FlagSet, args []string) ([]string, error) {
+	// 区分主动查看帮助与解析失败，分别写入标准输出和错误输出。
+	fs.Usage = func() {}
 	var pos []string
 	rest := args
 	for len(rest) > 0 {
@@ -133,6 +169,11 @@ func parseInterspersedFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 			break
 		}
 		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				subcommandUsage(os.Stdout, fs)
+			} else {
+				subcommandUsage(fs.Output(), fs)
+			}
 			return nil, err
 		}
 		rem := fs.Args()
@@ -151,7 +192,7 @@ func parseInterspersedFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 }
 
 func exitOnErr(err error) int {
-	if err != nil {
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, "错误：", err)
 		return 1
 	}
@@ -510,6 +551,8 @@ func runSetupCmd(globalDir string, args []string) error {
 				RestartRequired bool `json:"restartRequired"`
 			} `json:"data"`
 		}
+		// 旧服务没有返回该字段时仍提示重启。明确返回 false 时以服务端的实际监听状态为准。
+		res.Data.RestartRequired = true
 		cfgErr := callLocalSocketFn(dataDir, "/_local/config", payload, &res)
 		if cfgErr != nil && !isConfigWrittenErr(cfgErr) {
 			return cfgErr
@@ -561,11 +604,6 @@ func runSetupCmd(globalDir string, args []string) error {
 	})
 	if err != nil {
 		return err
-	}
-	if !restartRequired {
-		if _, running := readListenRuntime(dataDir); running {
-			restartRequired = true
-		}
 	}
 
 	fmt.Printf("初始化完成：监听模式 = %s，数据目录 = %s\n", mode, dataDir)
@@ -1109,6 +1147,7 @@ func runConfigCmd(globalDir string, args []string) error {
 				RestartRequired bool `json:"restartRequired"`
 			} `json:"data"`
 		}
+		res.Data.RestartRequired = visited["listen-mode"] || visited["local-port"] || visited["trusted-proxies"]
 		if err := callLocalSocketFn(dataDir, "/_local/config", payload, &res); err != nil {
 			return err
 		}
@@ -1165,10 +1204,6 @@ func runConfigCmd(globalDir string, args []string) error {
 	})
 	if err != nil {
 		return err
-	}
-	listenChanged := visited["listen-mode"] || visited["local-port"] || visited["trusted-proxies"]
-	if !restartRequired && running && listenChanged {
-		restartRequired = true
 	}
 	fmt.Printf("配置已更新：%s\n", strings.Join(changed, ", "))
 	if restartRequired {

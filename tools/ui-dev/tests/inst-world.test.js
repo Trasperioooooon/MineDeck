@@ -4,6 +4,26 @@
 const instUrl = (name, tail) => `#/inst/${encodeURIComponent(name)}/${tail}`;
 
 module.exports = {
+  "备份子页：平台晚到后更新文件夹入口、下载和份数，保留标签与焦点": async t => {
+    const name = "生存服 · 朋友";
+    await t.state({ inst: { name, backups: [{ file: "world.zip", label: "旧备份", elsewhere: true }] } });
+    const page = await t.open(instUrl(name, "world/backups"));
+    const input = page.locator(".wd-mk input");
+    await input.fill("更新前");
+    t.eq(await page.locator(".wd-fd, button.wd-tag").count(), 2, "起初按有窗口的平台画");
+    await page.evaluate(async () => {
+      const { appInfo } = await import("./js/core/data.js");
+      appInfo.set({ ...appInfo.value, platform: "linux", headless: true, scheduledBackupKeep: 42, config: { ...appInfo.value.config, backupKeep: 13 } });
+    });
+    t.eq(await page.locator(".wd-fd, .wd-hd.has-fd, button.wd-tag").count(), 0, "Linux 不再有打开文件夹的键和占位");
+    t.eq(await page.textContent(".wd-tags .wd-tag"), "位于原文件夹", "保留原位置说明");
+    t.eq(await page.getAttribute('.wd-row [data-act="dl"]', "data-tip"), "下载此备份（.zip）", "下载提示不再写另存为");
+    t.eq(await page.textContent(".wd-hd .wd-n"), "手动 1 / 13", "手动保留份数更新");
+    t.ok((await page.getAttribute(".wd-n", "data-tip")).includes("保留最近 42 份"), "定时份数也更新");
+    t.eq(await input.inputValue(), "更新前", "没有清空标签");
+    t.ok(await input.evaluate(el => el === document.activeElement), "填写标签的焦点还在");
+  },
+
   "备份子页：决策 A1 还原文案无「仅替换存档」、手动备份拒「定时」、B4-08 另存为与退回下载、B4-09 删除": async t => {
     await t.state({
       stage4: { active: true, hasWindow: true, saveAsPath: "D:\\Exports\\paper-bk.zip" },
