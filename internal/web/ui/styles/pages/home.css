@@ -374,7 +374,6 @@
 
 .hm-lc {
   position: relative;
-  height: 188px;
   border-radius: var(--r-panel);
   padding: var(--pad-panel);
   background: var(--surface);
@@ -383,6 +382,7 @@
   flex-direction: column;
   overflow: hidden;
   cursor: pointer;
+  height: 188px;
 }
 .hm-cover {
   position: relative;
@@ -421,6 +421,10 @@
   background-size: 16px 16px;
   background-position: 0 0, 8px 8px;
 }
+.hm-cover:has(.hm-lc-nm.is-long) {
+  height: auto;
+  align-items: flex-start;
+}
 .hm-cover > * {
   position: relative;
   z-index: var(--z-raised);
@@ -452,9 +456,13 @@
   font-weight: var(--fw-bold);
   color: var(--text);
   text-decoration: none;
-  white-space: nowrap;
+  white-space: normal;
   overflow: hidden;
   text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 .hm-lc-nm:hover { text-decoration: underline; }
 .hm-meta {
@@ -567,7 +575,6 @@
 }
 
 .hm-boot {
-  height: 60px;
   padding: 0 var(--sp-14);
   border-radius: calc(var(--r-panel) - var(--pad-panel));
   background: var(--col);
@@ -575,6 +582,7 @@
   flex-direction: column;
   justify-content: center;
   gap: var(--sp-8);
+  min-height: 60px;
 }
 .hm-bar {
   height: 6px;
@@ -606,6 +614,7 @@
   line-height: var(--lh-tight);
   color: var(--faint);
   white-space: nowrap;
+  flex-wrap: wrap;
 }
 .hm-steps .is-cur {
   color: var(--warning-text);
@@ -628,6 +637,9 @@
   align-items: center;
   gap: var(--sp-8);
 }
+.hm-live:has(.is-long, .is-wrap) .hm-lc { height: auto; }
+.hm-live:has(.is-long, .is-wrap) .hm-inner { flex: 1 0 auto; }
+.hm-live:has(.is-long, .is-wrap) .hm-acts { margin-top: auto; }
 .hm-acts > :not(.hm-act-copy) {
   flex: 1 1 0;
   min-width: 0;
@@ -637,6 +649,22 @@
   text-decoration: none;
   padding: 0 var(--sp-10);
 }
+/* 三个等宽区域容不下操作和状态时，状态移到按钮上方。 */
+.hm-acts.is-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: stretch;
+}
+.hm-acts.is-wrap .hm-stbr { grid-area: 1 / 1 / 2 / -1; }
+.hm-acts.is-wrap :is(.hm-stbr, .hm-act-btn) {
+  min-height: var(--h-btn);
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-block: var(--sp-6);
+}
+.hm-stats.is-wrap { height: auto; }
+.hm-stats.is-wrap .hm-stats-v { white-space: normal; overflow-wrap: anywhere; }
 .hm-btn-go {
   background: var(--accent-subtle);
   color: var(--accent-text);
@@ -712,17 +740,22 @@
 }
 .hm-rc-info { flex: 1; min-width: 0; }
 .hm-rc-nm {
-  display: block;
+  display: -webkit-box;
   font-size: var(--fs-body);
   line-height: var(--lh-text);
   font-weight: var(--fw-medium);
   color: var(--text);
   text-decoration: none;
-  white-space: nowrap;
+  white-space: normal;
   overflow: hidden;
   text-overflow: ellipsis;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
+.hm-rc:has(.hm-rc-nm.is-long) { height: auto; }
 .hm-rc-nm.is-mono {
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: var(--fs-title);
 }
@@ -1240,6 +1273,7 @@ html[data-narrow] .hm-skel .k-skel-wrap { grid-template-columns: repeat(auto-fit
 html[data-narrow] .hm-car.is-scroll > .hm-live { gap: var(--sp-12); }
 html[data-narrow] .hm-car.is-scroll > .hm-live > .hm-lc { flex-basis: min(300px, 86%); scroll-snap-align: start; }
 html[data-narrow] .hm-lc { height: auto; }
+html[data-narrow] .hm-cover:has(.hm-lc-nm.is-long) :is(.px-avatar, .hm-tools) { margin-top: calc(0px - var(--sp-2)); }
 html[data-narrow] .hm-pin,
 html[data-narrow] .hm-more,
 html[data-narrow] .hm-rc .hm-pin { width: var(--h-chip); height: var(--h-chip); }
