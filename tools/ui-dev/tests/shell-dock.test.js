@@ -106,6 +106,71 @@ async function dockHarness(t, hash = "#/", o = {}) {
 }
 
 module.exports = {
+  "向导底栏：按点击区分行，六语和六档宽度下保留左右按钮与完整文字": async t => {
+    const page = await dockHarness(t, "#/new", { reducedMotion: "reduce" });
+    await page.waitForFunction(() => !!window.T.wizardCtx);
+    const spec = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../../design-system/redesign/i18n.js"), "utf8");
+    const sample = key => JSON.parse(spec.match(new RegExp("^  " + key + ": (\\[.*\\]),", "m"))[1]);
+    const drafts = ["previous", "create", "creating", "import", "importing"].map(sample);
+    for (const width of [320, 360, 390, 768, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const problems = await page.evaluate(async ({ drafts, width }) => {
+        const root = document.documentElement;
+        root.toggleAttribute("data-narrow", width < 1024);
+        await document.fonts.ready;
+        const bar = document.querySelector(".wnav-in");
+        const back = bar.querySelector(".wbtn-back"), next = bar.querySelector(".wbtn-next");
+        const dots = bar.querySelector(".wnav-dots");
+        const issues = [];
+        for (const [i, lang] of ["zh-CN", "en", "ja", "ko", "de", "fr"].entries()) {
+          root.lang = lang;
+          if (i) {
+            const labels = (await import("./js/locales/" + lang + "/create.js")).default;
+            drafts[0][i] = labels["create.back"];
+            drafts[1][i] = labels["create.submit"];
+            drafts[2][i] = labels["create.submitting"];
+          }
+          for (const total of [3, 4]) {
+            for (const [j, labels] of drafts.slice(1).entries()) {
+              for (const disabled of [false, true]) {
+                window.T.wizardCtx.shell.setWizard({
+                  steps: { total, current: total - 1, onSelect() {} },
+                  back: { label: drafts[0][i], icon: true },
+                  next: { label: labels[i], icon: false, disabled },
+                });
+                const a = back.getBoundingClientRect(), b = next.getBoundingClientRect(), box = bar.getBoundingClientRect();
+                const hit = el => {
+                  const r = el.getBoundingClientRect(), s = getComputedStyle(el, "::before");
+                  return { left: r.left + (parseFloat(s.left) || 0), right: r.right - (parseFloat(s.right) || 0), bottom: r.bottom - (parseFloat(s.bottom) || 0) };
+                };
+                const left = hit(dots.firstChild), right = hit(dots.lastChild);
+                const split = bar.classList.contains("wnav-wrap");
+                const overlap = split ? left.bottom > Math.min(a.top, b.top) : left.left < a.right || right.right > b.left;
+                const moved = Math.abs(a.left - box.left) > 1 || Math.abs(b.right - box.right) > 1;
+                const clipped = [back, next].some(el => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
+                if (overlap || moved || clipped || a.right > b.left || (width >= 768 && split) ||
+                    (lang === "zh-CN" && total === 4 && j === 0 && split !== (width === 320))) {
+                  issues.push({ lang, total, j, disabled, split, moved, overlap, clipped });
+                }
+              }
+            }
+          }
+        }
+        return issues;
+      }, { drafts, width });
+      t.eq(problems, [], width + " px");
+    }
+    // 只改窗口宽度，未再次调用 setWizard 时也要重新判断。
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.evaluate(() => {
+      document.documentElement.setAttribute("data-narrow", "");
+      window.T.wizardCtx.shell.setWizard({ next: { label: "创建服务器", icon: false } });
+    });
+    await page.waitForSelector(".wnav-wrap");
+    await page.setViewportSize({ width: 768, height: 800 });
+    await page.waitForSelector(".wnav-wrap", { state: "detached" });
+  },
+
   "底部胶囊：尺寸位置（52 高、离底 18、内边距 5、40 的圆、间距 4、新建在最右）、悬停提示和页面底边 86 留白": async t => {
     const page = await t.open("#/", { theme: "dark" });
     await ready(page);

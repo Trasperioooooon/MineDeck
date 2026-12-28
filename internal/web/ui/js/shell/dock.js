@@ -197,7 +197,8 @@ export function mountDock({ dock, wnav, pages }) {
   });
 
   wnav.classList.add("wnav", "wnav-hidden");
-  wnav.replaceChildren(h("div", { class: "wnav-in" }, backBtn, dotsEl, nextBtn));
+  const bar = h("div", { class: "wnav-in" }, backBtn, dotsEl, nextBtn);
+  wnav.replaceChildren(bar);
   wnav.inert = true;
   wnav.hidden = true;
 
@@ -222,6 +223,25 @@ export function mountDock({ dock, wnav, pages }) {
     if (cfg.why) btn.dataset.tip = cfg.why;
     else delete btn.dataset.tip;
   }
+
+  // 先按原来的单行排法量净距。窄屏步骤点的透明点击区也要算在内。
+  // 测量前恢复单行，才能在放宽窗口、换回短按钮时收回第二行。
+  function fitWizard() {
+    if (!wizardOn || wnav.hidden) return;
+    bar.classList.remove("wnav-wrap");
+    const first = dotsEl.firstElementChild;
+    if (dotsEl.hidden || !first) return;
+    const dots = dotsEl.getBoundingClientRect();
+    const edge = Math.max(0, -parseFloat(getComputedStyle(first, "::before").left) || 0);
+    const hit = edge * dots.width / dotsEl.offsetWidth;
+    const clipped = b => b.scrollWidth > b.clientWidth + 1;
+    const left = !backBtn.hidden && (backBtn.getBoundingClientRect().right > dots.left - hit || clipped(backBtn));
+    const right = !nextBtn.hidden && (nextBtn.getBoundingClientRect().left < dots.right + hit || clipped(nextBtn));
+    if (left || right) bar.classList.add("wnav-wrap");
+  }
+  // 字体加载、按钮宽度补间和步骤数改变都可能发生在首次绘制以后。
+  const fit = new ResizeObserver(fitWizard);
+  for (const el of [bar, dotsEl, backBtn, nextBtn]) fit.observe(el);
 
   function paintBack() {
     const b = state.back;
@@ -433,6 +453,7 @@ export function mountDock({ dock, wnav, pages }) {
       paintNext(false);
       paintDots(false);
     }
+    fitWizard();
   }
 
   // ---- 观测路由换页（不改 js/core/router.js）：同步高亮 + 离开页面自动复原外壳 ----
