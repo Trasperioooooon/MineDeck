@@ -22,6 +22,7 @@ import (
 	"minedeck/internal/dl/dltest"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -537,7 +538,7 @@ func TestModpackOverrideRejectsContinuedLevelName(t *testing.T) {
 		m.releaseCreating(dirKey(dir))
 		if err == nil || !strings.Contains(err.Error(), "世界文件夹") {
 			b, _ := os.ReadFile(filepath.Join(dir, "server.properties"))
-			t.Errorf("%q：应因为写法有歧义而失败：%v；服务端会读到 level-name=%q", props, err, JavaProps(b)["level-name"])
+			t.Errorf("%q：应因为写法有歧义而失败：%v；服务端会读到 level-name=%q", props, err, serverprops.JavaProps(b)["level-name"])
 		}
 	}
 }

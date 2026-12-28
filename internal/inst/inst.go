@@ -24,6 +24,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/errhint"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
 )
@@ -214,7 +215,7 @@ func (i *Instance) captureRunningPortsLocked() {
 	if gp := i.Port(); gp >= 1024 && gp <= 65535 {
 		ports[gp] = true
 	}
-	jp := javaPropsOf(i.PropsPath())
+	jp := serverprops.JavaPropsOf(i.PropsPath())
 	if strings.EqualFold(strings.TrimSpace(jp["enable-query"]), "true") {
 		var qp int
 		if _, err := fmt.Sscanf(strings.TrimSpace(jp["query.port"]), "%d", &qp); err == nil && qp >= 1024 && qp <= 65535 {
@@ -247,7 +248,7 @@ func (i *Instance) SettingsSnapshot() Settings {
 
 // Port 读取当前 server.properties 中的端口：服务端实际会监听的那个（按 Java 的读法取，同一项写了两行时认最后一行）。
 func (i *Instance) Port() int {
-	if v, ok := javaPropsOf(i.PropsPath())["server-port"]; ok {
+	if v, ok := serverprops.JavaPropsOf(i.PropsPath())["server-port"]; ok {
 		var n int
 		if _, err := fmt.Sscanf(strings.TrimSpace(v), "%d", &n); err == nil && n > 0 {
 			return n

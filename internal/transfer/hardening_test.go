@@ -17,6 +17,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 )
 
 // 交接包是别人给的文件（微信、网盘转手），按恶意输入对待。这里的用例是 2026-11-10 合并前审计补的：
@@ -529,7 +530,7 @@ func TestImportDropsRuntimeSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := inst.JavaProps(raw)["enable-rcon"]; v != "false" || !strings.Contains(log, "RCON") {
+	if v := serverprops.JavaProps(raw)["enable-rcon"]; v != "false" || !strings.Contains(log, "RCON") {
 		t.Errorf("包里开着的 RCON 应关掉并写进日志：服务端读到 enable-rcon=%q\n%s\n%s", v, raw, log)
 	}
 	// 端口：没填的时候沿用包里的；这里的包两行端口不一样，服务端认的是后一行，MineDeck 显示的也该是它

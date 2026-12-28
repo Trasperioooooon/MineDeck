@@ -15,6 +15,7 @@ import (
 	"minedeck/internal/frpacct"
 	"minedeck/internal/mclog"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -196,7 +197,7 @@ func writeCreateExtras(ctx context.Context, t *tasks.Task, dir string, req Creat
 // serverOnlineMode 服务端开起来以后实际用的正版验证设置：按服务端的读法读 dir 里的 server.properties
 // （同一项写了几行认最后一行）。文件在、没写这一项的，服务端按默认的正版；文件还没有的按 fallback（新建表单、导入页上选的）。
 func serverOnlineMode(dir string, fallback bool) bool {
-	props := javaPropsOf(filepath.Join(dir, "server.properties"))
+	props := serverprops.JavaPropsOf(filepath.Join(dir, "server.properties"))
 	if props == nil {
 		return fallback
 	}

@@ -18,6 +18,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/inst"
 	"minedeck/internal/linkmode"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/winname"
 )
 
@@ -380,7 +381,7 @@ func applyProps(dir string, j *Journal, props map[string]string) error {
 	if err != nil {
 		return err
 	}
-	cur := inst.JavaProps(b)
+	cur := serverprops.JavaProps(b)
 	if j.PropsBefore == nil {
 		j.PropsBefore, j.PropsAfter = map[string]string{}, map[string]string{}
 		for k, v := range props {
@@ -392,7 +393,7 @@ func applyProps(dir string, j *Journal, props map[string]string) error {
 		}
 	}
 	for k, v := range props {
-		if err := inst.ForceProp(pp, k, v); err != nil {
+		if err := serverprops.ForceProp(pp, k, v); err != nil {
 			return err
 		}
 	}
@@ -409,10 +410,10 @@ func revertProps(dir string, j *Journal) error {
 	if err != nil {
 		return err
 	}
-	cur := inst.JavaProps(b)
+	cur := serverprops.JavaProps(b)
 	for k, after := range j.PropsAfter {
 		if cur[k] == after {
-			if err := inst.ForceProp(pp, k, j.PropsBefore[k]); err != nil {
+			if err := serverprops.ForceProp(pp, k, j.PropsBefore[k]); err != nil {
 				return err
 			}
 		}
@@ -695,10 +696,10 @@ func reapplyProps(dir string, j *Journal) error {
 	if err != nil {
 		return err
 	}
-	cur := inst.JavaProps(b)
+	cur := serverprops.JavaProps(b)
 	for k, after := range j.PropsAfter {
 		if cur[k] == j.PropsBefore[k] && after != j.PropsBefore[k] {
-			if err := inst.ForceProp(pp, k, after); err != nil {
+			if err := serverprops.ForceProp(pp, k, after); err != nil {
 				return err
 			}
 		}

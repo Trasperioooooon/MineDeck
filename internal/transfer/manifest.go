@@ -25,6 +25,7 @@ import (
 
 	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/zipguard"
 )
 
@@ -228,7 +229,7 @@ func inspectPackMeta(path string) packSummaryMeta {
 			if err != nil {
 				continue
 			}
-			p := inst.ParseProps(b)
+			p := serverprops.ParseProps(b)
 			if v, ok := p.Get("server-port"); ok {
 				var n int
 				if _, err := fmt.Sscanf(strings.TrimSpace(v), "%d", &n); err == nil && n > 0 {

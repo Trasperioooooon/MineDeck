@@ -26,6 +26,7 @@ import (
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/ops"
+	"minedeck/internal/serverprops"
 )
 
 // fileOps 模组清单、禁用 / 启用模组、读写配置文件（设计文档 §5.2）。
@@ -626,7 +627,7 @@ var configExts = map[string]bool{".toml": true, ".json": true, ".json5": true, "
 // configRoots 可以读写的配置目录（相对实例目录）。
 func configRoots(i *inst.Instance) []string {
 	level := "world"
-	if p, err := inst.LoadProps(i.PropsPath()); err == nil {
+	if p, err := serverprops.LoadProps(i.PropsPath()); err == nil {
 		if v, ok := p.Get("level-name"); ok && strings.TrimSpace(v) != "" && !strings.ContainsAny(v, `/\:`) {
 			level = strings.TrimSpace(v)
 		}

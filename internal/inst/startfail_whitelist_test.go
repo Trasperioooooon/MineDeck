@@ -15,6 +15,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -89,7 +90,7 @@ func TestCreateWritesWhitelist(t *testing.T) {
 		if err := pub(&Instance{Dir: dir}); err != nil {
 			t.Fatal(err)
 		}
-		if got := javaPropsOf(filepath.Join(dir, "server.properties"))["white-list"]; got != fmt.Sprint(on) {
+		if got := serverprops.JavaPropsOf(filepath.Join(dir, "server.properties"))["white-list"]; got != fmt.Sprint(on) {
 			t.Fatalf("开关 %v：white-list=%q", on, got)
 		}
 	}
@@ -99,7 +100,7 @@ func TestCreateWritesWhitelist(t *testing.T) {
 	if err := withCreateWhitelist(tk, CreateReq{Core: mcsrc.CoreNeoForge}, nil)(&Instance{Dir: dir}); err != nil {
 		t.Fatal(err)
 	}
-	if got := javaPropsOf(filepath.Join(dir, "server.properties"))["white-list"]; got != "false" {
+	if got := serverprops.JavaPropsOf(filepath.Join(dir, "server.properties"))["white-list"]; got != "false" {
 		t.Fatalf("没有 server.properties 时也要写：%q", got)
 	}
 	// 代理端：不写，也不新建 server.properties
@@ -133,7 +134,7 @@ func TestModpackOverrideWhitelistFollowsForm(t *testing.T) {
 	})); err != nil {
 		t.Fatal(err)
 	}
-	props := javaPropsOf(filepath.Join(dir, "server.properties"))
+	props := serverprops.JavaPropsOf(filepath.Join(dir, "server.properties"))
 	if props["white-list"] != "false" || props["motd"] != "pack" {
 		t.Fatalf("应以导入页的开关为准、别的沿用整合包：%v", props)
 	}
@@ -167,7 +168,7 @@ func TestServerImportWhitelistFollowsForm(t *testing.T) {
 		if err := m.runServerImport(context.Background(), tk, pack, req, dir); err != nil {
 			t.Fatalf("%s：导入失败 %v", c.name, err)
 		}
-		if got := javaPropsOf(filepath.Join(dir, "server.properties"))["white-list"]; got != c.want {
+		if got := serverprops.JavaPropsOf(filepath.Join(dir, "server.properties"))["white-list"]; got != c.want {
 			t.Fatalf("%s：white-list=%q，应为 %s", c.name, got, c.want)
 		}
 	}
@@ -181,7 +182,7 @@ func TestWhitelistOnReadsLikeServer(t *testing.T) {
 	}
 	for body, want := range map[string]string{
 		"motd=x\n":                            "nil",
-		"white-list=false\nwhite-list=true\n": "true", // 服务端认最后一行；MineDeck 自己的 Props 认第一行，不能用它判断
+		"white-list=false\nwhite-list=true\n": "true", // 服务端认最后一行；MineDeck 自己的 serverprops.Props 认第一行，不能用它判断
 		"white-list : TRUE\n":                 "true",
 		"white-list=false\n":                  "false",
 	} {

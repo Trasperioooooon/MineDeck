@@ -5,46 +5,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"minedeck/internal/serverprops"
 )
 
 // 2026-11-10 最后一轮复审查出来的：MineDeck 读 server.properties 的办法和 Minecraft 服务端（java.util.Properties）
 // 不一样，拿 MineDeck 读到的值做「世界目录不能指到外面」的检查，换个写法就骗过去了。
 // 这里的用例守的是：安全判断用的是服务端实际会读到的值。
-
-// TestJavaProps 照 java.util.Properties.load 的规矩读。
-func TestJavaProps(t *testing.T) {
-	for _, c := range []struct {
-		name, text, key, want string
-	}{
-		{"普通的一行", "level-name=world\n", "level-name", "world"},
-		{"同一个键写两行：后面的盖掉前面的", "level-name=world\nlevel-name=../other\n", "level-name", "../other"},
-		{"冒号当分隔", "level-name:../x\n", "level-name", "../x"},
-		{"空白当分隔", "level-name ../x\n", "level-name", "../x"},
-		{"空白后面再跟等号", "level-name = ../x\n", "level-name", "../x"},
-		{"值前面的空白不算，后面的算", "level-name=   w  \n", "level-name", "w  "},
-		{"键里的转义", "level\\-name=../x\n", "level-name", "../x"},
-		{"值里的转义", "level-name=.\\.\\/x\n", "level-name", "../x"},
-		{"Unicode 转义", "level-name=\\u002e\\u002e/x\n", "level-name", "../x"},
-		{"行尾反斜杠接下一行，下一行开头的空白不算", "level-name=w\\\n   /../../x\n", "level-name", "w/../../x"},
-		{"两个反斜杠是一个真的反斜杠，不续行", "level-name=w\\\\\nother=1\n", "level-name", "w\\"},
-		{"注释和空行跳过", "# level-name=../x\n! level-name=../y\n\nlevel-name=ok\n", "level-name", "ok"},
-		{"行首的空白不算", "   \tlevel-name=ok\n", "level-name", "ok"},
-		{"CRLF 和单独的 CR 都算换行", "a=1\r\nlevel-name=one\rlevel-name=two\r\n", "level-name", "two"},
-		{"转义的等号属于键", "a\\=b=c\n", "a=b", "c"},
-		{"\\t \\n 这些是控制字符", "k=a\\tb\\nc\n", "k", "a\tb\nc"},
-		{"文件开头的 BOM 会粘在第一个键上（服务端也读不到这一项）", string(rune(0xFEFF)) + "level-name=x\nserver-port=1\n", "level-name", ""},
-		{"服务端存盘时给感叹号加的反斜杠", "level-name=world\\!\n", "level-name", "world!"},
-		{"超出 BMP 的字存成两个 \\u（代理对），读出来是一个字", "level-name=\\ud83c\\udf0d\\u4e16\n", "level-name", "🌍世"},
-		{"代理对的十六进制大写也认", "k=\\uD83C\\uDF0D\n", "k", "🌍"},
-		{"落单的代理照旧是替换字符", "k=\\ud83dx\\ude00\n", "k", "�x�"},
-		{"\\v、不换行空格不是空白，是键里的字", "\vlevel-name=a\n level-name=b\nlevel-name　=c\n", "level-name", ""},
-		{"没写", "server-port=25565\n", "level-name", ""},
-	} {
-		if got := JavaProps([]byte(c.text))[c.key]; got != c.want {
-			t.Errorf("%s：%q 读成了 %q，应为 %q", c.name, c.key, got, c.want)
-		}
-	}
-}
 
 // TestCheckLevelNameJavaView 这些写法 MineDeck 自己读出来都是「没问题」（world、或者没写），
 // 服务端读到的却是指到外面的路径：都要拦下来。
@@ -117,70 +84,6 @@ func TestSafeLevelNameDots(t *testing.T) {
 	}
 }
 
-// TestForceProp 改完以后服务端读到的必须是新值：同一项有好几行、用了别的写法时，只改第一行等于没改。
-func TestForceProp(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "server.properties")
-	for name, text := range map[string]string{
-		"普通":         "enable-rcon=true\nserver-port=1\n",
-		"同一项两行":      "enable-rcon=false\nserver-port=1\nenable-rcon=true\n",
-		"冒号写法":       "enable-rcon:true\n",
-		"末尾没有换行":     "a=1\nenable-rcon=true",
-		"最后一行以反斜杠结尾": "enable-rcon=true\nmotd=hi\\\n",
-		"原来没有这一项":    "server-port=1\n",
-	} {
-		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := ForceProp(path, "enable-rcon", "false"); err != nil {
-			t.Fatalf("%s：%v", name, err)
-		}
-		if got := javaPropsOf(path)["enable-rcon"]; got != "false" {
-			b, _ := os.ReadFile(path)
-			t.Errorf("%s：服务端读到的还是 %q\n%s", name, got, b)
-		}
-	}
-	// 文件不存在时新建
-	fresh := filepath.Join(t.TempDir(), "server.properties")
-	if err := ForceProp(fresh, "server-port", "25570"); err != nil {
-		t.Fatal(err)
-	}
-	if got := javaPropsOf(fresh)["server-port"]; got != "25570" {
-		t.Errorf("新建的文件里应有这一项：%q", got)
-	}
-}
-
-// ForceProps：几项一起改，行尾反斜杠把下一行接成续行的，改掉那一行以后被接走的那行不能露出来。
-// 这个样本原来一项一项改一遍以后，服务端读到的 server-ip 是露出来的那行 0.0.0.0；现在 ForceProp 按服务端的读法
-// 把续行整条换掉，一项一项改也对（2026-12-06 Carbon 复核 R4-1）。
-func TestForceProps(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "server.properties")
-	text := "server-ip=1.2.3.4\nenable-query=x\\\nserver-ip:0.0.0.0\n"
-	kvs := [][2]string{{"server-ip", "127.0.0.1"}, {"enable-query", "false"}}
-	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for _, kv := range kvs {
-		if err := ForceProp(path, kv[0], kv[1]); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := javaPropsOf(path)["server-ip"]; got != "127.0.0.1" {
-		b, _ := os.ReadFile(path)
-		t.Fatalf("一项一项改完，被接走的 server-ip:0.0.0.0 露出来了：%q\n%s", got, b)
-	}
-	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := ForceProps(path, kvs); err != nil {
-		t.Fatal(err)
-	}
-	got := javaPropsOf(path)
-	if got["server-ip"] != "127.0.0.1" || got["enable-query"] != "false" {
-		b, _ := os.ReadFile(path)
-		t.Errorf("一起改：%v\n%s", got, b)
-	}
-}
-
 // 2026-12-06 Carbon 复核 R4-1：两边都读不到的一行，MineDeck 改写文件以后露了出来。行尾的反斜杠把下一行接成续行，
 // 服务端读成上一项的值、MineDeck 读成一行没有等号的字，检查放过；改写时被改的那一行行尾的反斜杠没了，下一行就成了
 // 生效的 level-name。反过来也一样：值以「反斜杠加空白」结尾、或者以 \u005c 结尾，原来不续行，MineDeck 去掉空白、
@@ -203,52 +106,52 @@ var hiddenLevelSamples = map[string]string{
 	"只有一行，键里还带转义": "\vlevel\\-name=../../evil\n",
 }
 
-// levelRewrites MineDeck 改写 server.properties 的几种办法：原样写回、改不相干的项、改每一项、ForcePropData。
+// levelRewrites MineDeck 改写 server.properties 的几种办法：原样写回、改不相干的项、改每一项、serverprops.ForcePropData。
 var levelRewrites = map[string]func([]byte) []byte{
-	"原样读进来再写回": func(b []byte) []byte { return ParseProps(b).bytes() },
+	"原样读进来再写回": func(b []byte) []byte { return serverprops.ParseProps(b).Bytes() },
 	"改一项不相干的": func(b []byte) []byte {
-		p := ParseProps(b)
+		p := serverprops.ParseProps(b)
 		p.Set("server-port", "25570")
-		return p.bytes()
+		return p.Bytes()
 	},
 	"level-name 以外的每一项都改一遍": func(b []byte) []byte {
-		p := ParseProps(b)
+		p := serverprops.ParseProps(b)
 		for _, kv := range p.Pairs() {
 			if kv.Key != "level-name" {
 				p.Set(kv.Key, "1")
 			}
 		}
-		return p.bytes()
+		return p.Bytes()
 	},
-	"ForcePropData 改端口":    func(b []byte) []byte { return ForcePropData(b, "server-port", "25570") },
-	"ForcePropData 加一项没有的": func(b []byte) []byte { return ForcePropData(b, "white-list", "false") },
+	"ForcePropData 改端口":    func(b []byte) []byte { return serverprops.ForcePropData(b, "server-port", "25570") },
+	"ForcePropData 加一项没有的": func(b []byte) []byte { return serverprops.ForcePropData(b, "white-list", "false") },
 }
 
 // TestPropsRewriteKeepsLevelName MineDeck 怎么改写 server.properties，服务端读到的 level-name 都不变；
-// 改写前能通过导入检查的，改写后照样通过。ForcePropData 改 level-name 的，服务端读到的就是新值。
+// 改写前能通过导入检查的，改写后照样通过。serverprops.ForcePropData 改 level-name 的，服务端读到的就是新值。
 func TestPropsRewriteKeepsLevelName(t *testing.T) {
 	for name, text := range hiddenLevelSamples {
-		before := strings.TrimSpace(JavaProps([]byte(text))["level-name"])
+		before := strings.TrimSpace(serverprops.JavaProps([]byte(text))["level-name"])
 		_, okBefore := CheckLevelNameData([]byte(text))
 		for how, rw := range levelRewrites {
 			out := rw([]byte(text))
-			if after := strings.TrimSpace(JavaProps(out)["level-name"]); after != before {
+			if after := strings.TrimSpace(serverprops.JavaProps(out)["level-name"]); after != before {
 				t.Errorf("%s / %s：服务端读到的 level-name 从 %q 变成了 %q\n%q", name, how, before, after, out)
 			}
 			if got, ok := CheckLevelNameData(out); okBefore && !ok {
 				t.Errorf("%s / %s：改写前通过检查，改写后不通过（%s）：%q", name, how, got, out)
 			}
 		}
-		out := ForcePropData([]byte(text), "level-name", "world")
-		if got, ok := CheckLevelNameData(out); JavaProps(out)["level-name"] != "world" || !ok {
-			t.Errorf("%s：ForcePropData 改成 world 以后服务端读到 %q，检查 %q %v：%q", name, JavaProps(out)["level-name"], got, ok, out)
+		out := serverprops.ForcePropData([]byte(text), "level-name", "world")
+		if got, ok := CheckLevelNameData(out); serverprops.JavaProps(out)["level-name"] != "world" || !ok {
+			t.Errorf("%s：ForcePropData 改成 world 以后服务端读到 %q，检查 %q %v：%q", name, serverprops.JavaProps(out)["level-name"], got, ok, out)
 		}
 	}
 }
 
 // TestCheckedLevelNameSurvivesRewrite 导入那道关本身守的规矩：检查放过的，MineDeck 怎么改写以后服务端读到的都还是检查过的那个。
 // 上面那条守的是读法（改写不改 level-name），这条守的是关：读法哪天又和服务端对不上，CheckLevelNameData 里按服务端的读法
-// 读改写结果的那一步也要拦住（2026-12-06 主会话把 trimJavaKey 换回 strings.TrimSpace 核过：上面那条挂、这条照样过）。
+// 读改写结果的那一步也要拦住（2026-12-06 主会话把 serverprops.trimJavaKey 换回 strings.TrimSpace 核过：上面那条挂、这条照样过）。
 func TestCheckedLevelNameSurvivesRewrite(t *testing.T) {
 	samples := map[string]string{
 		"普通":    "server-port=25565\nlevel-name=world\n",
@@ -265,29 +168,10 @@ func TestCheckedLevelNameSurvivesRewrite(t *testing.T) {
 		}
 		for how, rw := range levelRewrites {
 			out := rw([]byte(text))
-			if after := strings.TrimSpace(JavaProps(out)["level-name"]); after != checked {
+			if after := strings.TrimSpace(serverprops.JavaProps(out)["level-name"]); after != checked {
 				t.Errorf("%s / %s：检查放过的是 %q，改写以后服务端读到 %q\n%q", name, how, checked, after, out)
 			}
 		}
-	}
-}
-
-// 键里转义的空白（反斜杠加空格）是键的一部分，写回时不能去掉：去掉以后反斜杠转义的就成了后面的等号。
-func TestPropsKeepsEscapedKeySpace(t *testing.T) {
-	for _, text := range []string{"my\\ key\\ =hello\n", "a\\\t=1\n", "b\\\\ =2\n"} {
-		want := JavaProps([]byte(text))
-		if got := JavaProps(ParseProps([]byte(text)).bytes()); len(got) != len(want) {
-			t.Errorf("%q：写回以后服务端读到 %q，原来是 %q", text, got, want)
-		} else {
-			for k, v := range want {
-				if got[k] != v {
-					t.Errorf("%q：写回以后 %q 读成 %q，原来是 %q", text, k, got[k], v)
-				}
-			}
-		}
-	}
-	if v, ok := ParseProps([]byte("level-name =world\n")).Get("level-name"); !ok || v != "world" {
-		t.Errorf("等号前面没转义的空格不算键里的字：%q %v", v, ok)
 	}
 }
 
@@ -316,24 +200,7 @@ func TestCheckLevelNameContinuation(t *testing.T) {
 	}
 }
 
-// Props 按服务端的读法把续行并成一条：读到的值和服务端一样，改这一项时被接上来的行一起换掉。
-func TestPropsFoldsContinuation(t *testing.T) {
-	p := ParseProps([]byte("motd=a\\\n   b\nlevel-name=w\n"))
-	if v, _ := p.Get("motd"); v != "ab" {
-		t.Errorf("motd 应读成 %q：%q", "ab", v)
-	}
-	p.Set("motd", "x")
-	if got := string(p.bytes()); got != "motd=x\nlevel-name=w\n" {
-		t.Errorf("改 motd 时接上来的那行应一起换掉：%q", got)
-	}
-	// 写的值以反斜杠结尾时不能把下一行接上
-	p.Set("motd", `C:\`)
-	if got := JavaProps(p.bytes())["level-name"]; got != "w" {
-		t.Errorf("值以反斜杠结尾，下一行被接走了：%q", p.bytes())
-	}
-}
-
-// ForcePropData 和 ForceProp 改出来的一样，只是不落盘；CheckLevelNameData 和 CheckLevelName 的结论一样。
+// serverprops.ForcePropData 和 serverprops.ForceProp 改出来的一样，只是不落盘；CheckLevelNameData 和 CheckLevelName 的结论一样。
 func TestForcePropDataAndCheckLevelNameData(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.properties")
@@ -343,12 +210,12 @@ func TestForcePropDataAndCheckLevelNameData(t *testing.T) {
 		if name, ok := CheckLevelNameData([]byte(text)); name != wantName || ok != wantOK {
 			t.Errorf("%q：CheckLevelNameData %q %v，CheckLevelName %q %v", text, name, ok, wantName, wantOK)
 		}
-		if err := ForceProp(path, "level-name", "world"); err != nil {
+		if err := serverprops.ForceProp(path, "level-name", "world"); err != nil {
 			t.Fatal(err)
 		}
 		onDisk, _ := os.ReadFile(path)
-		data := ForcePropData([]byte(text), "level-name", "world")
-		if string(data) != string(onDisk) || JavaProps(data)["level-name"] != "world" {
+		data := serverprops.ForcePropData([]byte(text), "level-name", "world")
+		if string(data) != string(onDisk) || serverprops.JavaProps(data)["level-name"] != "world" {
 			t.Errorf("%q：ForcePropData %q，ForceProp 落盘 %q", text, data, onDisk)
 		}
 		if _, ok := CheckLevelNameData(data); !ok {

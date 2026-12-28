@@ -20,6 +20,7 @@ import (
 	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/zipguard"
 )
 
@@ -298,7 +299,7 @@ func scanServerDir(dir string) (*AdoptScan, error) {
 	sc.Icon = ReadDirIconDataURL(dir)
 	if mcsrc.KindOf(mcsrc.Core(sc.Core)) != mcsrc.KindProxy {
 		level := "world" // 存档目录：server.properties 里没写（或者还没有这个文件）就是默认的 world
-		if p, err := LoadProps(filepath.Join(dir, "server.properties")); err == nil {
+		if p, err := serverprops.LoadProps(filepath.Join(dir, "server.properties")); err == nil {
 			if v, ok := p.Get("server-port"); ok {
 				sc.Port, _ = strconv.Atoi(strings.TrimSpace(v))
 			}

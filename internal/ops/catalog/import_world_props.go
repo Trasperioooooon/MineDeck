@@ -15,6 +15,7 @@ import (
 	"minedeck/internal/modcart"
 	"minedeck/internal/modpack"
 	"minedeck/internal/serverpack"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/zipguard"
 )
 
@@ -61,7 +62,7 @@ func importWorldProps(ctx context.Context, pack *modpack.Pack, req *inst.CreateR
 	if req == nil {
 		return true, nil
 	}
-	p := inst.ParseProps(b)
+	p := serverprops.ParseProps(b)
 	p.Set("online-mode", strconv.FormatBool(req.OnlineMode))
 	p.Set("allow-flight", strconv.FormatBool(req.AllowFlight))
 	// 副本会覆盖安装核心时写入的新建配置。端口和白名单在解压后统一处理。

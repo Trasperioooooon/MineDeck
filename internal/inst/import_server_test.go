@@ -18,6 +18,7 @@ import (
 	"minedeck/internal/diskguard"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/serverprops"
 )
 
 // zipOf 造一个服务端压缩包。jar 条目直接写进 zip（内容已经是 jar 字节）。
@@ -245,7 +246,7 @@ func TestImportServerWorldPropsLog(t *testing.T) {
 				t.Errorf("日志中的设置来源错误：%s", log)
 			}
 			data := readFile(t, filepath.Join(dir, "server.properties"))
-			p := JavaProps([]byte(data))
+			p := serverprops.JavaProps([]byte(data))
 			if strings.Contains(data, ImportWorldPropsMarker) || p["level-name"] != "Map" || p["online-mode"] != "false" ||
 				p["motd"] != "Welcome\nMap" || p["difficulty"] != "hard" || p["gamemode"] != "creative" ||
 				p["allow-flight"] != "true" || p["enforce-secure-profile"] != "false" || p["white-list"] != "true" || p["server-port"] != "25570" {
@@ -345,7 +346,7 @@ func TestImportServerArchiveRejectsContinuedLevelName(t *testing.T) {
 			got := ""
 			if i, err := m.Get(name); err == nil {
 				b, _ := os.ReadFile(filepath.Join(i.Dir, "server.properties"))
-				got = JavaProps(b)["level-name"]
+				got = serverprops.JavaProps(b)["level-name"]
 			}
 			t.Errorf("%q：应因为写法有歧义而失败：%+v；服务端会读到 level-name=%q", props, s, got)
 		}

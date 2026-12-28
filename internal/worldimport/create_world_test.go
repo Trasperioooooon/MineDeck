@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"minedeck/internal/app"
-	"minedeck/internal/inst"
+	"minedeck/internal/serverprops"
 	wt "minedeck/internal/worldimport/worldtest"
 )
 
@@ -43,7 +43,7 @@ func propOf(t *testing.T, dir, key string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return inst.JavaProps(b)[key]
+	return serverprops.JavaProps(b)[key]
 }
 
 // 地图是极限模式的：新建向导的核对里说一句，新服务器的 server.properties 里打开 hardcore（A53）。

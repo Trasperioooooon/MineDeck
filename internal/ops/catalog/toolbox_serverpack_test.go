@@ -20,6 +20,7 @@ import (
 	"minedeck/internal/modpack"
 	"minedeck/internal/ops"
 	"minedeck/internal/serverpack"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 	"minedeck/internal/toolbox"
 	"minedeck/internal/tunnel"
@@ -237,7 +238,7 @@ func TestImportWorldPropsCleanPaths(t *testing.T) {
 				if rel == "server.properties" {
 					count++
 					b, err := io.ReadAll(r)
-					if err != nil || inst.JavaProps(b)["allow-flight"] != "true" {
+					if err != nil || serverprops.JavaProps(b)["allow-flight"] != "true" {
 						t.Errorf("替换后的配置错误：%q %v", b, err)
 					}
 				}
@@ -303,7 +304,7 @@ func TestImportConvertedWorldProps(t *testing.T) {
 			if !strings.HasPrefix(files["server.properties"], inst.ImportWorldPropsMarker+"\n") {
 				t.Fatal("导入副本未记录设置来源")
 			}
-			props := inst.JavaProps([]byte(files["server.properties"]))
+			props := serverprops.JavaProps([]byte(files["server.properties"]))
 			if props["motd"] != wantMOTD || props["difficulty"] != req.Difficulty || props["gamemode"] != req.Gamemode {
 				t.Fatalf("简介、难度或游戏模式错误：%v", props)
 			}

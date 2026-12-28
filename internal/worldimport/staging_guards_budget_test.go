@@ -19,6 +19,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/diskguard"
 	"minedeck/internal/inst"
+	"minedeck/internal/serverprops"
 	wt "minedeck/internal/worldimport/worldtest"
 )
 
@@ -568,7 +569,7 @@ func TestUndoRestoreDoesNotSwallowPropsFailure(t *testing.T) {
 		if err != nil {
 			return "<读不了>"
 		}
-		return inst.JavaProps(b)["difficulty"]
+		return serverprops.JavaProps(b)["difficulty"]
 	}
 	if diff() != "hard" {
 		t.Fatalf("准备阶段：导入以后难度应当是 hard：%s", diff())
@@ -1217,7 +1218,7 @@ func TestUndoRestoreOtherFailures(t *testing.T) {
 		if err != nil {
 			return "<读不了>"
 		}
-		return inst.JavaProps(b)[key]
+		return serverprops.JavaProps(b)[key]
 	}
 	// 走到「世界已经换回去、设置也已经改回去、最后核对出错」，由 atVerify 决定这时候造出哪种失败
 	failRestore := func(t *testing.T, props map[string]string, atVerify func(dir string, j *Journal)) (string, *Journal, bool, error) {

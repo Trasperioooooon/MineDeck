@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"minedeck/internal/linkmode"
+	"minedeck/internal/serverprops"
 )
 
 // 别人给的文件（交接包、整合包的覆盖目录）落进实例目录之前要过的两道关：
@@ -200,7 +201,7 @@ func SafeLevelName(v string) bool {
 	return true
 }
 
-// LevelName dir 这台服务器的世界目录名：服务端实际会用的那个（按 Java 的读法取 level-name，见 javaprops.go），
+// LevelName dir 这台服务器的世界目录名：服务端实际会用的那个（按 Java 的读法取 level-name，见 serverprops.JavaProps），
 // 没写、或者不能照着用（见 SafeLevelName）时是 world。
 func LevelName(dir string) string {
 	if name, err := LevelNameStrict(dir); err == nil {
@@ -229,7 +230,7 @@ func LevelNameStrict(dir string) (string, error) {
 // levelNameOf 一份 server.properties 的内容里写的世界名（Java 的读法）。没写、或者不能照着用（见 SafeLevelName）时是 world。
 // 统一成斜杠分隔、去掉 ./ 和重复的分隔符：./world、worlds\main 和 world、worlds/main 是同一个文件夹。
 func levelNameOf(props []byte) string {
-	v := JavaProps(props)["level-name"]
+	v := serverprops.JavaProps(props)["level-name"]
 	if !SafeLevelName(v) {
 		return "world"
 	}
@@ -253,14 +254,14 @@ func CheckLevelName(dir string) (name string, ok bool) {
 
 // CheckLevelNameData 同 CheckLevelName，查的是一段还没落盘的 server.properties 内容（整合包转服务端包时要写进产物的那一份）。
 func CheckLevelNameData(b []byte) (name string, ok bool) {
-	jv := strings.TrimSpace(JavaProps(b)["level-name"])
-	mv, _ := ParseProps(b).Get("level-name")
+	jv := strings.TrimSpace(serverprops.JavaProps(b)["level-name"])
+	mv, _ := serverprops.ParseProps(b).Get("level-name")
 	// MineDeck 自己读的时候只解了 Unicode 转义，别的转义还留着（服务端存盘时会给 ! # : = 前面加反斜杠）：
 	// 解完再比，名字里带感叹号的世界不至于被当成有歧义
-	mv = strings.TrimSpace(unescapeJava(mv))
+	mv = strings.TrimSpace(serverprops.UnescapeJava(mv))
 	// 有一行以没成对的反斜杠结尾（续行）也算：服务端把下一行接在这一行后面，别的开服工具改写这一行时下一行又露出来。
 	// 服务端存盘时值里的反斜杠是成对的，正常的文件不会有续行（2026-12-06 Carbon 复核 R4-1）
-	if HasContinuation(b) {
+	if serverprops.HasContinuation(b) {
 		if jv == "" {
 			jv = mv
 		}
@@ -275,7 +276,7 @@ func CheckLevelNameData(b []byte) (name string, ok bool) {
 	// MineDeck 自己改写这个文件（导入时设端口、写白名单，设置页里改一项）以后，服务端读到的也得是这一个。两边分行、去空白、
 	// 解转义的规矩但凡还有一处对不上，改写就可能把检查时没生效的一行变成生效的 level-name：续行（R4-1）、键两头 Java 不认的
 	// 空白（N4-1）都这样骗过检查。直接把改写出来的按服务端的读法再读一遍比，以后再有对不上的也拦得住（2026-12-06 Carbon 复核）
-	if after := strings.TrimSpace(JavaProps(ParseProps(b).bytes())["level-name"]); after != jv {
+	if after := strings.TrimSpace(serverprops.JavaProps(serverprops.ParseProps(b).Bytes())["level-name"]); after != jv {
 		if after == "" {
 			after = jv
 		}

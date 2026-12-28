@@ -13,6 +13,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -98,7 +99,7 @@ func TestApplyServerPack(t *testing.T) {
 		}
 	}
 	// 按服务端的读法看（存盘时中文写成 \uXXXX 转义）
-	props := JavaProps([]byte(readFile(t, filepath.Join(dir, "server.properties"))))
+	props := serverprops.JavaProps([]byte(readFile(t, filepath.Join(dir, "server.properties"))))
 	for k, want := range map[string]string{"online-mode": "true", "allow-flight": "false", "level-name": "预设世界", "motd": "包里的", "server-port": "25570", "white-list": "false"} {
 		if props[k] != want {
 			t.Errorf("server.properties 应用包里的那份、只改端口和白名单：%s 应是 %q，实际 %q", k, want, props[k])
@@ -187,7 +188,7 @@ func TestApplyServerPackRejectsContinuedLevelName(t *testing.T) {
 		err = applyServerPack(context.Background(), tk, len(createSteps), pack, CreateReq{Name: name, XmxMB: 6144, Port: 25574, EULA: true}, i)
 		if err == nil || !strings.Contains(err.Error(), "世界文件夹") {
 			b, _ := os.ReadFile(filepath.Join(dir, "server.properties"))
-			t.Errorf("%q：应因为写法有歧义而失败：%v；服务端会读到 level-name=%q", props, err, JavaProps(b)["level-name"])
+			t.Errorf("%q：应因为写法有歧义而失败：%v；服务端会读到 level-name=%q", props, err, serverprops.JavaProps(b)["level-name"])
 		}
 	}
 }

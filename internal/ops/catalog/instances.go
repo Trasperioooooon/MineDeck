@@ -22,6 +22,7 @@ import (
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/ops"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -156,7 +157,7 @@ func summarize(i *inst.Instance) instSummary {
 func summarizeWith(mgr *inst.Manager, mcdrCache *mcdr.Cache, i *inst.Instance) instSummary {
 	motd := ""
 	maxP := 20
-	if p, err := inst.LoadProps(i.PropsPath()); err == nil {
+	if p, err := serverprops.LoadProps(i.PropsPath()); err == nil {
 		motd, _ = p.Get("motd")
 		if v, ok := p.Get("max-players"); ok {
 			if n, e := strconv.Atoi(strings.TrimSpace(v)); e == nil && n > 0 {
@@ -981,21 +982,21 @@ func (c *cat) instanceOps() {
 			if err != nil {
 				return nil, err
 			}
-			props, err := inst.LoadProps(i.PropsPath())
+			props, err := serverprops.LoadProps(i.PropsPath())
 			if err != nil {
 				return nil, ops.Wrap(500, err)
 			}
 			pairs := props.Pairs()
 			if pairs == nil {
-				pairs = []inst.KV{}
+				pairs = []serverprops.KV{}
 			}
 			return map[string]any{"pairs": pairs, "running": i.Status() != "stopped"}, nil
 		},
 	})
 
 	type propsArgs struct {
-		Inst  string    `json:"inst"`
-		Pairs []inst.KV `json:"pairs"`
+		Inst  string           `json:"inst"`
+		Pairs []serverprops.KV `json:"pairs"`
 	}
 	c.reg.Register(&ops.Op{
 		Name: "instance.props.set", Title: "修改 server.properties", Level: ops.Write,
@@ -1018,7 +1019,7 @@ func (c *cat) instanceOps() {
 			if err := checkPropsUpdateGuard(c, caller, i, p.Pairs); err != nil {
 				return nil, err
 			}
-			props, err := inst.LoadProps(i.PropsPath())
+			props, err := serverprops.LoadProps(i.PropsPath())
 			if err != nil {
 				return nil, ops.Wrap(500, err)
 			}
@@ -1057,7 +1058,7 @@ func (c *cat) instanceOps() {
 			}
 			defer release()
 			// 读、改、存和别的保存排队：两个窗口同时改，后存的不会把先存的那几项盖回去
-			err = inst.UpdatePropsContext(ctx, i.PropsPath(), func(props *inst.Props) error {
+			err = inst.UpdatePropsContext(ctx, i.PropsPath(), func(props *serverprops.Props) error {
 				for _, kv := range p.Pairs {
 					if key, val := cleanProp(kv); key != "" {
 						props.Set(key, val)
@@ -1332,8 +1333,8 @@ func (c *cat) adoptOps() {
 }
 
 // checkPropsUpdateGuard 在 Linux 非本机或 AI 写 server.properties 时拦截转义/畸形键名，
-// 并将候选写入在内存中合成后交由 JavaProps 端口守卫整体核验，堵住 server\-port / server\u002dport / 冒号分隔 / 激活既有 query.port 等绕过。
-func checkPropsUpdateGuard(c *cat, caller ops.Caller, i *inst.Instance, pairs []inst.KV) error {
+// 并将候选写入在内存中合成后交由 serverprops.JavaProps 端口守卫整体核验，堵住 server\-port / server\u002dport / 冒号分隔 / 激活既有 query.port 等绕过。
+func checkPropsUpdateGuard(c *cat, caller ops.Caller, i *inst.Instance, pairs []serverprops.KV) error {
 	if !isLinuxHeadless() || (caller.Local && !caller.Source.AI()) {
 		return nil
 	}
@@ -1362,7 +1363,7 @@ func checkPropsUpdateGuard(c *cat, caller ops.Caller, i *inst.Instance, pairs []
 	if i == nil {
 		return nil
 	}
-	props, err := inst.LoadProps(i.PropsPath())
+	props, err := serverprops.LoadProps(i.PropsPath())
 	if err != nil {
 		return ops.Wrap(500, err)
 	}
@@ -1384,8 +1385,8 @@ func hasMalformedPropKey(key string) bool {
 }
 
 // cleanProp 规整一项 server.properties 的修改：键名为空或含 = 和换行的丢弃；
-// motd 允许两行文本（值内换行由 props.go 转成 \n 写盘，B4-17）；其余单行键的值内换行→空格，防拆行注入额外 key=value。
-func cleanProp(kv inst.KV) (key, val string) {
+// motd 允许两行文本（值内换行由 internal/serverprops/props.go 转成 \n 写盘，B4-17）；其余单行键的值内换行→空格，防拆行注入额外 key=value。
+func cleanProp(kv serverprops.KV) (key, val string) {
 	key = strings.TrimSpace(kv.Key)
 	if key == "" || strings.ContainsAny(key, "=\n\r") {
 		return "", ""
