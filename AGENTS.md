@@ -75,6 +75,7 @@ go build -o ..\MineDeck-dev\MineDeck.exe ./cmd/minedeck
 
 - 界面改动的 PR 和推送至 `main` 的界面改动由 UI 工作流分片跑全量。合并前和发版前仍要在本机跑全量，开发时的 `npm run test:changed` 只作自测。
 - Go 全量和界面全量不要同时跑，会互相拖到超时。
+- 测试里不要复制系统自带的程序来运行，例如把 `/usr/bin/false` 改名当替身。macOS 会拒绝启动它，负责检查的 `syspolicyd` 随之崩溃，反复几次以后整台电脑无法启动新进程。替身用测试程序自己，做法见 `internal/tunnel/main_test.go` 的 `useSelfAsFrpc`。
 - 跳过的用例不算通过。验收安全相关的包时加 `-v`，看有没有 SKIP。
 - 改安装、下载、校验的流程，要用全新文件夹把支持的几代版本真装一遍。读代码和跑用例看不出能不能装上。
 - 改并发、权限、路径校验、删文件、数据迁移时，把修复改回去，确认新用例会失败。

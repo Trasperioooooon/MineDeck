@@ -543,7 +543,7 @@ func TestUnexpectedExitShownAsLastError(t *testing.T) {
 		t.Skip("此处验证 Windows 和 macOS 的进程退出")
 	}
 	tempBase(t)
-	installExitingFrpc(t)
+	useSelfAsFrpc(t, "\nexit")
 	m := NewManager()
 	tt, err := m.Add(Tunnel{Provider: "custom", Name: "自建", ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 25566, LocalPort: 25565})
 	if err != nil {
@@ -557,7 +557,7 @@ func TestUnexpectedExitShownAsLastError(t *testing.T) {
 	for {
 		st := m.List()[0]
 		if !st.Running && st.LastError != "" && st.LastError != "上一次的错误" {
-			t.Logf("frpc 退出后卡片上的原因：%s", st.LastError) // ping 的输出里没有报错字样时是「frpc 意外退出（退出码 N）…」
+			t.Logf("frpc 退出后卡片上的原因：%s", st.LastError) // 输出里没有报错字样，是「frpc 意外退出（退出码 N）…」
 			break
 		}
 		if time.Now().After(deadline) {
