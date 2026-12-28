@@ -137,7 +137,7 @@ class _ScreenState extends State<Screen> {
   }
 }
 
-/// 页面底色、默认文字和状态栏图标的深浅。宽屏上内容居中，最宽 720。
+/// 页面底色、默认文字和状态栏图标的深浅。宽屏上内容居中，最宽 720。横屏时避开两侧的挖孔。
 class PageBase extends StatelessWidget {
   const PageBase({super.key, required this.child});
   final Widget child;
@@ -154,8 +154,12 @@ class PageBase extends StatelessWidget {
         color: s.bg,
         child: DefaultTextStyle(
           style: face(Scale.body, color: s.text),
-          child: Center(
-            child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: child),
+          child: SafeArea(
+            top: false,
+            bottom: false,
+            child: Center(
+              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: child),
+            ),
           ),
         ),
       ),

@@ -245,7 +245,7 @@ class Pulse extends StatelessWidget {
   }
 }
 
-/// 逐帧切换，不做补间。减少动态效果时停在第一帧，不可见时不计时。
+/// 逐帧切换，不做补间。减少动态效果时停在第一帧，页面被盖住或应用在后台时不计时。
 class _Frames extends StatefulWidget {
   const _Frames(this.count, this.builder);
   final int count;
@@ -261,7 +261,7 @@ class _FramesState extends State<_Frames> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final run = !context.still && TickerMode.valuesOf(context).enabled;
+    final run = !context.still && context.live;
     if (run && timer == null) {
       timer = Timer.periodic(const Duration(milliseconds: 420), (_) {
         setState(() => frame = (frame + 1) % widget.count);

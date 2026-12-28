@@ -249,6 +249,21 @@ void main() {
     });
   }
 
+  testWidgets('系统字号 200% 时没有溢出', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await show(tester, fleet(language: 'de'), size: const Size(360, 740));
+    final w = tester.words;
+    await tester.tapText('松林生存服');
+    await tester.tapKey(w.actionMore);
+    await tester.back();
+    await tester.tapText(w.actionStop);
+    await tester.back();
+    await tester.tapText(w.console);
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
+
   test('日志只留时间和正文，级别用颜色表示', () {
     final s = Skin.named('craft', Brightness.dark).terminal;
     (String, Color?) read(String line) {

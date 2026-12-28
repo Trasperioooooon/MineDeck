@@ -275,4 +275,19 @@ void main() {
       await finish(tester);
     });
   }
+
+  testWidgets('系统字号 200% 时，本机开服和存档没有溢出', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    phone.state['heaps'] = [1, 2, 3, 4, 6, 8];
+    await mount(tester, language: 'fr', large: true);
+    final w = tester.words;
+    await setup(tester);
+    await tester.tapOn(find.byType(Switcher));
+    await tester.tapText(w.localCreate);
+    await tester.tapText(w.world);
+    await tester.tapText(w.worldExport);
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
 }

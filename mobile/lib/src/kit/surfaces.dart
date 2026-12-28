@@ -261,7 +261,11 @@ class Line extends StatelessWidget {
                 child: Padding(padding: const EdgeInsets.only(left: 10), child: amount),
               ),
             if (end != null)
-              Padding(padding: const EdgeInsets.only(left: 10), child: end)
+              // 右侧是状态一类的文字时，放大后在一半宽度内折行。
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .48),
+                child: Padding(padding: const EdgeInsets.only(left: 10), child: end),
+              )
             else if (onTap != null)
               Padding(
                 padding: const EdgeInsets.only(left: 8),
