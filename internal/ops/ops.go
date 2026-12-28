@@ -142,11 +142,12 @@ func (op *Op) AISchema() json.RawMessage {
 
 // Plan 写操作的预览。
 type Plan struct {
-	Summary string            `json:"summary"`           // 一句话说明，如「把 生存服 的 max-players 从 20 改成 10」
-	Changes []Change          `json:"changes,omitempty"` // 改动清单（改前 / 改后）
-	Warning string            `json:"warning,omitempty"` // 危险操作的醒目警告，如「在线的 3 人会掉线」
-	Diff    string            `json:"diff,omitempty"`    // 文本文件的改动（逐行对比，见 LineDiff）
-	Pre     map[string]string `json:"-"`                 // 前置条件：名称 → 指纹（文件哈希、实例状态……），只在服务端比对
+	Summary   string            `json:"summary"`           // 一句话说明，如「把 生存服 的 max-players 从 20 改成 10」
+	Changes   []Change          `json:"changes,omitempty"` // 改动清单（改前 / 改后）
+	Warning   string            `json:"warning,omitempty"` // 危险操作的醒目警告，如「在线的 3 人会掉线」
+	Diff      string            `json:"diff,omitempty"`    // 文本文件的改动（逐行对比，见 LineDiff）
+	Pre       map[string]string `json:"-"`                 // 前置条件：键 → 指纹（文件哈希、实例状态……），只在服务端比对
+	PreLabels map[string]string `json:"-"`                 // 复查报错的展示名称。未指定时沿用原键
 }
 
 // Change 一项改动。
