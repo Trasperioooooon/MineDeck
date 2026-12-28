@@ -37,6 +37,7 @@ class _WorldState extends State<WorldPage> {
         final game = host.game;
         final go = await showSheet<bool>(context, (sheet) {
           final w = sheet.w;
+          final now = current(sheet, m, game);
           return SheetBody(
             title: w.worldExport,
             keys: [
@@ -50,8 +51,8 @@ class _WorldState extends State<WorldPage> {
               SheetDismiss(w.actionCancel),
             ],
             children: [
-              Target(m, game),
-              SheetText('${w.exportNote}\n${game.online > 0 ? w.stopPlayers(n: game.online) : w.stopNobody}'),
+              Target(m, now),
+              SheetText('${w.exportNote}\n${now.online > 0 ? w.stopPlayers(n: now.online) : w.stopNobody}'),
             ],
           );
         });
@@ -134,7 +135,13 @@ class _WorldState extends State<WorldPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ServerStrip(host.game, note: w.worldContents),
+              // 导出会停服，写明现在的状态。
+              ServerStrip(
+                host.game,
+                note: w.worldContents,
+                state: GameState.of(m, host.game),
+                word: GameState.word(w, host.game.status, false),
+              ),
               if (step.isNotEmpty)
                 const Padding(padding: EdgeInsets.fromLTRB(8, 16, 8, 8), child: PixelBar(null)),
             ],

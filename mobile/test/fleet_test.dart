@@ -291,7 +291,8 @@ void main() {
     await fleet.disconnect(m);
     bridge.hold!.complete([gameRow('late')]);
     await reading;
-    expect(m.servers, isEmpty);
+    // 保留断开前的列表，由界面按状态未知显示。迟到的结果不进来。
+    expect(m.servers.map((g) => g.name), isNot(contains('late')));
     expect(m.ready, isFalse);
     expect(m.canRefresh, isFalse);
   });
@@ -460,7 +461,9 @@ void _recovery() {
     bridge.heldOp = null;
     held.complete({'session': null});
     await saving;
-    await tester.pump();
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 100)); // 认证之后还要写入记录、读取列表
+    }
     expect(fleet.hosts.single.profile.address, 'moved.example');
     expect(m.ready, isTrue);
     fleet.dispose();

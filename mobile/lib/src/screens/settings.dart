@@ -64,6 +64,7 @@ class SettingsPage extends StatelessWidget {
         label,
         icon: 'globe',
         mute: id != current,
+        selected: id == current,
         end: id == current ? Ico('check', color: s.accentText) : const SizedBox.shrink(),
         onTap: () => Navigator.pop(sheet, id),
       );
@@ -176,28 +177,20 @@ class _Mode extends StatelessWidget {
             ),
             child: ClipPath(
               clipper: ShapeBorderClipper(shape: shape),
-              child: Column(
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Expanded(child: ColoredBox(color: leftLight ? light.bg : dark.bg)),
-                        Expanded(child: ColoredBox(color: rightLight ? light.bg : dark.bg)),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  _halves(leftLight ? light.bg : dark.bg, rightLight ? light.bg : dark.bg),
+                  Positioned(
+                    left: 14,
+                    right: 14,
+                    bottom: 0,
+                    height: 40,
                     child: ClipRRect(
-                      borderRadius: BorderRadius.vertical(top: Corner.radius(Corner.tile).topLeft),
-                      child: SizedBox(
-                        height: 40,
-                        child: Row(
-                          children: [
-                            Expanded(child: ColoredBox(color: leftLight ? light.surface : dark.surface)),
-                            Expanded(child: ColoredBox(color: rightLight ? light.surface : dark.surface2)),
-                          ],
-                        ),
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+                      child: _halves(
+                        leftLight ? light.surface : dark.overlay,
+                        rightLight ? light.surface : dark.overlay,
                       ),
                     ),
                   ),
@@ -218,6 +211,14 @@ class _Mode extends StatelessWidget {
     );
   }
 }
+
+Widget _halves(Color left, Color right) => Row(
+  crossAxisAlignment: CrossAxisAlignment.stretch,
+  children: [
+    Expanded(child: ColoredBox(color: left)),
+    Expanded(child: ColoredBox(color: right)),
+  ],
+);
 
 /// 七套配色横向滑动。色块的底色和主色取该配色在当前明暗下的取值。
 class _Swatches extends StatelessWidget {

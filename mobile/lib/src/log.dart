@@ -10,7 +10,9 @@ import 'kit/skin.dart';
 ///
 /// 每次订阅都会先回放历史，等到第一批才替换旧内容，不能按行去重。
 class LogFeed extends ChangeNotifier {
-  LogFeed(this.fleet, this.host, this.server, {required this.limit});
+  LogFeed(this.fleet, this.host, this.server, {required this.limit}) {
+    fleet.addListener(_check);
+  }
   final Fleet fleet;
   final Machine host;
   final String server;
@@ -21,6 +23,7 @@ class LogFeed extends ChangeNotifier {
   /// 收到重新订阅后的第一批，旧内容已经换掉。
   int replays = 0;
   bool _awaiting = true, _on = false, _disposed = false;
+  late bool _front = fleet.foreground;
   int _ticket = 0, _delay = 1;
   StreamSubscription<List<String>>? _subscription;
   Timer? _retry;
@@ -29,7 +32,15 @@ class LogFeed extends ChangeNotifier {
   void follow(bool on) {
     if (_on == on) return;
     _on = on;
-    on ? _watch() : _stop();
+    on && _front ? _watch() : _stop();
+  }
+
+  // 应用在后台时不再重建界面，不能等页面来通知。回到前台不沿用后台期间累积的重试间隔。
+  void _check() {
+    if (_front == fleet.foreground) return;
+    _front = fleet.foreground;
+    _delay = 1;
+    if (_on) _front ? _watch() : _stop();
   }
 
   void _stop() {
@@ -65,7 +76,7 @@ class LogFeed extends ChangeNotifier {
             notifyListeners();
           },
           onDone: () {
-            if (run != _ticket || !_on || !host.ready) return;
+            if (run != _ticket || !_on || !_front || !host.ready) return;
             if (issue case DeckError(
               :final code,
             ) when const ['expired', 'pinChanged', 'forbidden', 'notMineDeck'].contains(code)) {
@@ -85,6 +96,7 @@ class LogFeed extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    fleet.removeListener(_check);
     _stop();
     super.dispose();
   }

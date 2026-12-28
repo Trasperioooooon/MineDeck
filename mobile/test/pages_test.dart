@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minedeck_mobile/src/app.dart';
+import 'package:minedeck_mobile/src/bridge.dart';
 import 'package:minedeck_mobile/src/fleet.dart';
 import 'package:minedeck_mobile/src/kit/controls.dart';
 import 'package:minedeck_mobile/src/kit/skin.dart';
 import 'package:minedeck_mobile/src/log.dart';
+import 'package:minedeck_mobile/src/models.dart';
 import 'package:minedeck_mobile/src/parts.dart';
 import 'package:minedeck_mobile/src/screens/console.dart';
 import 'package:minedeck_mobile/src/screens/server.dart';
@@ -26,7 +28,7 @@ void main() {
     expect(find.text('2 台运行中 · 6 人在线'), findsOneWidget);
     expect(find.text('家里的电脑'), findsOneWidget);
     expect(find.text('红石试验场'), findsOneWidget);
-    expect(find.text('上次启动 12/28 07:25'), findsOneWidget);
+    expect(find.textContaining('12/28 07:25'), findsOneWidget);
     await finish(tester);
   });
 
@@ -51,6 +53,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('运行中'), findsOneWidget);
     expect(find.text('停止'), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('登录失效后保留服务器卡片，状态未知。重新连上并取到列表后才恢复', (tester) async {
+    final f = fleet();
+    await show(tester, f);
+    unawaited(f.disconnect(f.hosts.first, error: const DeckError('expired')));
+    await tester.pumpAndSettle();
+    expect(find.text('需要重新登录'), findsOneWidget);
+    expect(find.text('松林生存服'), findsOneWidget);
+    expect(find.text('状态未知'), findsNWidgets(2));
+    await finish(tester);
+  });
+
+  testWidgets('刚连上、还没取到列表时显示正在连接，不写成没有服务器', (tester) async {
+    bridge.heldOp = 'instances';
+    bridge.hold = Completer();
+    await show(tester, fleet());
+    expect(find.text('该开服机暂无服务器'), findsNothing);
+    expect(find.text('未连接到开服机'), findsNothing);
+    expect(find.text('正在连接'), findsNWidgets(3));
+    bridge.heldOp = null;
+    bridge.hold!.complete([gameRow('松林生存服')]);
+    await tester.pumpAndSettle();
+    expect(find.text('正在连接'), findsNothing);
+    expect(find.text('松林生存服'), findsWidgets);
+    await finish(tester);
+  });
+
+  testWidgets('服务器页写出在线玩家和最近的备份，人数变化时重读名单', (tester) async {
+    bridge.backups.addAll([
+      {'file': 'b.zip', 'time': '2026-12-28T12:44:00', 'sizeMb': 2},
+      {'file': 'a.zip', 'time': '2026-12-27T12:44:00', 'sizeMb': 2},
+    ]);
+    await show(tester, fleet());
+    await tester.tapText('松林生存服');
+    expect(find.text('Spruce_7、Mica_2、StoneCat'), findsOneWidget);
+    expect(find.textContaining('12/28 12:44 · 共 2 份'), findsOneWidget);
+    Iterable<String> reads() => ops().where((op) => op == 'players');
+    final before = reads().length;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(reads(), hasLength(before));
+    bridge.names.removeLast();
+    bridge.records[1]!.first['onlineCount'] = 2;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('Spruce_7、Mica_2'), findsOneWidget);
     await finish(tester);
   });
 
@@ -142,6 +192,135 @@ void main() {
     expect(bridge.waits, hasLength(1));
     await tester.back();
     expect(bridge.waits, isEmpty);
+    await finish(tester);
+  });
+
+  testWidgets('封面展开后，从左边缘右滑可以跟手返回，中途放开留在原页', (tester) async {
+    await show(tester, fleet());
+    await tester.tapText('松林生存服');
+    final page = find.byType(ServerPage);
+    double left() => tester.getTopLeft(page).dx;
+    var drag = await tester.startGesture(const Offset(4, 420));
+    for (var i = 0; i < 6; i++) {
+      await drag.moveBy(const Offset(20, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(left(), greaterThan(60));
+    // 展开用的裁剪不应再出现，整页都看得见。
+    expect(find.ancestor(of: page, matching: find.byType(ClipPath)), findsNothing);
+    await drag.moveBy(const Offset(-110, 0));
+    await tester.pump(const Duration(milliseconds: 100));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(left(), 0);
+    drag = await tester.startGesture(const Offset(4, 420));
+    for (var i = 0; i < 12; i++) {
+      await drag.moveBy(const Offset(25, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(page, findsNothing);
+    await finish(tester);
+  });
+
+  testWidgets('玩家、备份和控制台打开时服务器被删除，说明情况并停用操作', (tester) async {
+    for (final page in ['玩家', '备份', '控制台']) {
+      bridge = FixtureBridge();
+      await show(tester, fleet());
+      await tester.tapText('松林生存服');
+      await tester.tapText(page);
+      final row = bridge.records[1]!.removeAt(0);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.text('该服务器已不在列表中，请刷新或返回。').hitTestable(), findsOneWidget, reason: page);
+      expect(find.text('Spruce_7').hitTestable(), findsNothing);
+      if (page == '控制台') {
+        expect(bridge.waits, isEmpty);
+        expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+      } else {
+        final key = tester.widget<Pill>(
+          find.byWidgetPredicate((w) => w is Pill && ['加入白名单', '立即备份'].contains(w.text)),
+        );
+        expect(key.onTap, isNull);
+      }
+      expect(row['name'], '松林生存服');
+      await finish(tester);
+    }
+  });
+
+  testWidgets('断线时子页不显示旧名单，重新连上后重新读取', (tester) async {
+    await show(tester, fleet());
+    await tester.tapText('松林生存服');
+    await tester.tapText('备份');
+    expect(find.text('暂无备份'), findsWidgets);
+    bridge.failure = 'unreachable';
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('连接已断开').hitTestable(), findsOneWidget);
+    expect(find.text('暂无备份').hitTestable(), findsNothing);
+    bridge.failure = null;
+    bridge.backups.add({'file': 'a.zip', 'label': '断线期间的备份', 'time': '', 'sizeMb': 1});
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('断线期间的备份'), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('切到后台后不再读取，回到前台没有遗留的报错，日志马上接上', (tester) async {
+    final f = fleet();
+    await show(tester, f);
+    await tester.tapText('松林生存服');
+    await tester.tapText('玩家');
+    f.setForeground(false); // 后台不再出帧，界面来不及自己停
+    bridge.calls.clear();
+    await tester.binding.delayed(const Duration(seconds: 30));
+    expect(ops().where((op) => op == 'players' || op == 'watch'), isEmpty);
+    f.setForeground(true);
+    await tester.pumpAndSettle();
+    expect(find.text('无法连接到开服机，当前状态未知。'), findsNothing);
+    expect(find.text('Spruce_7'), findsWidgets);
+    await tester.back();
+    await tester.tapText('控制台');
+    expect(bridge.waits, hasLength(1));
+    f.setForeground(false);
+    await tester.binding.delayed(const Duration(seconds: 20));
+    expect(bridge.waits, isEmpty);
+    f.setForeground(true);
+    await tester.pumpAndSettle();
+    expect(bridge.waits, hasLength(1));
+    await finish(tester);
+  });
+
+  testWidgets('弹层打开期间，人数和联机地址随时更新', (tester) async {
+    await show(tester, fleet());
+    await tester.tapText('松林生存服');
+    await tester.tapText('停止');
+    expect(find.text('3 名在线玩家的连接将断开。'), findsOneWidget);
+    bridge.records[1]!.first['onlineCount'] = 5;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('5 名在线玩家的连接将断开。'), findsOneWidget);
+    await tester.tapText('取消');
+    await tester.tapKey('更多操作');
+    expect(find.text('复制联机地址'), findsOneWidget);
+    bridge.records[1]!.first['status'] = 'stopped';
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('复制联机地址'), findsNothing);
+    await finish(tester);
+  });
+
+  testWidgets('横屏打字时，控制台仍写明目标服务器，可以返回', (tester) async {
+    await show(tester, fleet(), size: const Size(812, 375));
+    await tester.tapText('控制台');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 213);
+    await tester.pumpAndSettle();
+    expect(find.text('松林生存服 · 家里的电脑').hitTestable(), findsOneWidget);
+    await tester.tapKey('返回');
+    expect(find.byType(ConsolePage), findsNothing);
+    tester.view.resetViewInsets();
     await finish(tester);
   });
 
@@ -260,6 +439,28 @@ void main() {
     await tester.tapText(w.actionStop);
     await tester.back();
     await tester.tapText(w.console);
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
+
+  testWidgets('日语 320 宽、字号 200%，首页的连接方式放得下', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final f = fleet(language: 'ja');
+    await show(tester, f, size: const Size(320, 650));
+    await f.connect(
+      Machine(
+        const Profile(
+          id: 'lan',
+          name: 'MyDesktopComputer',
+          mode: Access.lan,
+          address: 'http://192.168.0.8:27333',
+        ),
+      ),
+      {'password': 'sample'},
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('ローカルネットワーク'), 200, scrollable: find.byType(Scrollable).first);
     expect(tester.takeException(), isNull);
     await finish(tester);
   });

@@ -55,14 +55,17 @@ internal class WorldExport(
     }
 
     fun pack(allowStop: Boolean, run: Long) {
-        val done = synchronized(runtime) {
+        val (done, stopping) = synchronized(runtime) {
             val latch = runtime.stopForExport(allowStop, run)
             invalidate()
-            stage = if (latch.count == 0L) "packing" else "saving"
-            latch
+            val running = latch.count > 0L
+            stage = if (running) "saving" else "packing"
+            latch to running
         }
         try {
-            if (!done.await(120, TimeUnit.SECONDS) || !runtime.safelyStopped()) {
+            // 由这次导出停服的，必须确认世界已经保存。原本就停着的，直接打包磁盘上现有的存档，
+            // 这样服务器再也启动不了时，仍然取得出数据。
+            if (stopping && (!done.await(120, TimeUnit.SECONDS) || !runtime.safelyStopped())) {
                 throw IllegalStateException("save")
             }
             synchronized(runtime) { stage = "packing" }

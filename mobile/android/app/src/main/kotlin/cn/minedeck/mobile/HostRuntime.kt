@@ -66,13 +66,16 @@ internal class HostRuntime private constructor(private val context: Context) {
         listOf(1, 2, 3, 4, 6, 8).filter { it == 1 || it <= limit }
     }
     private var heap = prefs.getInt("heap", 2).let { saved -> heaps.lastOrNull { it <= saved } ?: 1 }
-    private var error = if (prefs.getBoolean("unclean", false)) "interrupted" else ""
+    // 上次运行没有正常停止时，沿用当时记下的原因。应用被系统结束的没有机会记，按异常中断报告。
+    private var error = if (prefs.getBoolean("unclean", false))
+        prefs.getString("problem", null) ?: "interrupted" else ""
     private var revision = 0L
     private var runId = 0L
     private var finished = CountDownLatch(0)
     private var restart = false
     private var cancel = false
     private var launched = false
+    private var ready = false
     private var saveRequested = false
     private var saveConfirmed = false
     private var saveError = false
@@ -187,6 +190,7 @@ internal class HostRuntime private constructor(private val context: Context) {
         runId++
         finished = CountDownLatch(1)
         launched = false
+        ready = false
         saveRequested = false
         saveConfirmed = false
         saveError = false
@@ -249,7 +253,7 @@ internal class HostRuntime private constructor(private val context: Context) {
     @Synchronized private fun launch(): Process {
         checkCancelled()
         state("starting")
-        check(prefs.edit().putBoolean("unclean", true).commit()) { "storage" }
+        check(prefs.edit().putBoolean("unclean", true).remove("problem").commit()) { "storage" }
         return java.launch(heap).also { process = it; launched = true }
     }
 
@@ -262,6 +266,7 @@ internal class HostRuntime private constructor(private val context: Context) {
             (line.contains("Failed to save", ignoreCase = true) ||
                 line.contains("Could not save", ignoreCase = true))) saveError = true
         if (started != 0L || !info.startsWith("Done (") || "For help" !in info) return false
+        ready = true
         started = SystemClock.elapsedRealtime()
         elapsed = started - start
         bound = lan
@@ -281,9 +286,9 @@ internal class HostRuntime private constructor(private val context: Context) {
 
     @Synchronized private fun finish(code: Int): Boolean {
         Log.i(TAG, "exit=$code levelBytes=${level.length()}")
-        check((started != 0L || cancel) && code == 0) { "Server exit $code" }
-        clearProcess()
+        check((ready || cancel) && code == 0) { "Server exit $code" }
         check(!saveError && (!saveRequested || saveConfirmed)) { "save" }
+        clearProcess()
         prefs.edit().putBoolean("unclean", false).commit()
         val again = restart && !cancel
         restart = false
@@ -293,7 +298,6 @@ internal class HostRuntime private constructor(private val context: Context) {
     }
 
     @Synchronized private fun aborted(e: Exception) {
-        val ready = started != 0L
         val key = when {
             e.message == "save" -> "save"
             e.message == "wifi" || e.message == "Wi-Fi changed" -> "wifi"
@@ -308,8 +312,10 @@ internal class HostRuntime private constructor(private val context: Context) {
         val dropped = cancel && !launched
         clearProcess()
         restart = false
-        // 这个标记用来在应用被系统结束后识别异常中断。没有运行起来的，原因已经当场报告。
-        if (!ready) prefs.edit().putBoolean("unclean", false).apply()
+        // 运行起来以后出的问题要留到下一次正常停止，应用被系统结束后重新打开仍能看到。
+        // 没有运行起来的，原因已经当场报告，不再当作异常中断。
+        if (dropped || !ready && key != "save") prefs.edit().putBoolean("unclean", false).apply()
+        else prefs.edit().putString("problem", key).apply()
         if (dropped) state("stopped") else fail(key, e)
         finished.countDown()
     }

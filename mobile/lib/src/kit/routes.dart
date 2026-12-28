@@ -24,16 +24,22 @@ class ExpandRoute<T> extends SlideRoute<T> {
   ExpandRoute(super.builder, {required this.from});
   final Rect? from;
 
+  /// 展开已经结束。右滑返回时框架直接改动画进度，状态仍是 forward，要靠它区分入场和返回。
+  bool _entered = false;
+
+  @override
+  TickerFuture didPush() => super.didPush()..whenCompleteOrCancel(() => _entered = true);
+
   // 展开时下面的页面不动，返回时才跟着滑回来。
   @override
   DelegatedTransitionBuilder? get delegatedTransition => _under;
-  static Widget? _under(
+  Widget? _under(
     BuildContext context,
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     bool allowSnapshotting,
     Widget? child,
-  ) => secondaryAnimation.status == AnimationStatus.forward
+  ) => !_entered && secondaryAnimation.status == AnimationStatus.forward
       ? child
       : CupertinoPageTransition.delegatedTransition(
           context,
@@ -51,7 +57,7 @@ class ExpandRoute<T> extends SlideRoute<T> {
     Widget child,
   ) {
     final start = from;
-    if (start == null || animation.status != AnimationStatus.forward) {
+    if (start == null || _entered || animation.status != AnimationStatus.forward) {
       return super.buildTransitions(context, animation, secondaryAnimation, child);
     }
     return AnimatedBuilder(

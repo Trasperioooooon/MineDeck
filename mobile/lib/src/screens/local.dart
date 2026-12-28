@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../bridge.dart';
@@ -35,14 +37,28 @@ class _SetupState extends State<SetupPage> {
     if (sending) return;
     if (!agreed) return setState(() => nag = true);
     setState(() => sending = true);
+    // 等待期间已经返回的，不再把用户带回来。
+    bool here() => mounted && ModalRoute.of(context)?.isCurrent == true;
     try {
       await host.create(context.w.localName, memory, agreed: agreed);
-      if (!mounted) return;
+      if (!mounted || !here()) return;
       await Navigator.of(
         context,
       ).pushAndRemoveUntil(SlideRoute<void>((_) => const MakingPage()), (route) => route.isFirst);
     } catch (e) {
-      if (mounted) await showIssue(context, e);
+      if (!mounted || !here()) return;
+      // 服务器已经建好，只是没有启动起来。留在这里不能再建一次，改到服务器页重试。
+      final phone = context.fleet.phone;
+      final nav = Navigator.of(context);
+      if (phone != null) {
+        unawaited(
+          nav.pushAndRemoveUntil(
+            SlideRoute<void>((_) => ServerPage(phone, phone.servers.single.name)),
+            (route) => route.isFirst,
+          ),
+        );
+      }
+      await showIssue(nav.context, e);
     } finally {
       if (mounted) setState(() => sending = false);
     }
@@ -87,8 +103,8 @@ class _SetupState extends State<SetupPage> {
           const SizedBox(height: 12),
         ],
         Rows([
-          Line(w.localVersion, icon: 'package', mute: true, value: '${host.version} · Java 21'),
-          Line(w.localScope, icon: 'wifi', mute: true, value: w.localScopeNote),
+          Line(w.localVersion, icon: 'package', value: '${host.version} · Java 21'),
+          Line(w.localScope, icon: 'wifi', value: w.localScopeNote),
           Line(
             w.power,
             icon: 'bolt',
@@ -245,12 +261,14 @@ Future<void> pickMemory(BuildContext context, LocalHost host) async {
   }
 }
 
-/// 准备和下载期间还没有玩家，取消不用再确认。
-Future<void> cancelStart(BuildContext context) async {
+/// 准备和下载期间还没有玩家，取消不用再确认。返回是否已经受理。
+Future<bool> cancelStart(BuildContext context) async {
   try {
     await context.fleet.local!.perform('stop');
+    return true;
   } on DeckError catch (e) {
     if (context.mounted) await showIssue(context, e);
+    return false;
   }
 }
 
@@ -269,10 +287,15 @@ class _MakingState extends State<MakingPage> {
     super.didChangeDependencies();
     final phone = context.fleet.phone;
     final host = context.fleet.local!;
-    if (left || phone == null || !host.running && !host.stopped) return;
+    // 上面还有弹层时先不换页，等它关闭后再看。
+    final here = ModalRoute.of(context)?.isCurrent == true;
+    if (left || !here || phone == null || !host.running && !host.stopped) return;
     left = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || ModalRoute.of(context)?.isActive != true) return;
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+        left = false;
+        return;
+      }
       final nav = Navigator.of(context);
       if (cancelled) return nav.popUntil((route) => route.isFirst);
       nav.pushReplacement(SlideRoute<void>((_) => ServerPage(phone, host.name)));
@@ -291,9 +314,9 @@ class _MakingState extends State<MakingPage> {
           big: true,
           onTap: stopping || host.busy
               ? null
-              : () {
+              : () async {
                   cancelled = true;
-                  cancelStart(context);
+                  if (!await cancelStart(context)) cancelled = false;
                 },
         ),
       ],

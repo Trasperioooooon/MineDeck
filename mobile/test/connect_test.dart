@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart' show MaterialApp, TextField;
+import 'package:flutter/material.dart' show CustomScrollView, MaterialApp, TextField;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -153,6 +153,26 @@ void main() {
     expect(find.text(w.localCreate), findsOneWidget);
     expect(opens(), isEmpty);
   }, local: true);
+
+  scenario('横屏弹出键盘后，输入框和主键都不被盖住', () async {
+    t.view.physicalSize = const Size(812, 375);
+    await cloud();
+    // 点进输入框，键盘随后弹出。
+    await t.tap(fields.at(0));
+    await t.pump();
+    t.view.viewInsets = const FakeViewPadding(bottom: 213);
+    await t.pumpAndSettle();
+    final field = t.getRect(fields.at(0));
+    expect(field.top, greaterThan(50));
+    expect(field.bottom, lessThan(162));
+    expect(fields.at(0).hitTestable(), findsOneWidget);
+    // 主键接在内容末尾，往下滚就能点到。
+    final page = find.descendant(of: find.byType(CustomScrollView).last, matching: find.byType(Scrollable));
+    await t.scrollUntilVisible(find.text(w.connect), 60, scrollable: page.first);
+    await t.pumpAndSettle();
+    expect(find.text(w.connect).hitTestable(), findsOneWidget);
+    t.view.resetViewInsets();
+  });
 
   scenario('添加弹层先关闭，再手填局域网地址。只提示明文风险，不二次确认', () async {
     unawaited(addHost(root()));

@@ -90,7 +90,7 @@ class _Pick extends StatelessWidget {
                 size: 48,
                 curve: Corner.tile,
                 color: s.accentSubtle,
-                child: Ico(icon, color: s.accentText, size: 24),
+                child: Ico(icon, color: s.accentText),
               ),
               const SizedBox(width: 14),
               Expanded(

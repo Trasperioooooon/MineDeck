@@ -9,17 +9,19 @@ import '../kit/screen.dart';
 import '../kit/skin.dart';
 import '../kit/surfaces.dart';
 import '../parts.dart';
+import 'home.dart';
 
 /// 玩家、备份一类按服务器读取的列表。
 ///
-/// 保留已显示的内容，页面被盖住或离开后丢弃旧请求；这台服务器的列表被改过就重新读取一次。
+/// 页面被盖住、断线或离开后丢弃旧请求，回来时重新读取。读取失败保留已显示的内容，
+/// 断线、服务器被删除或换过连接后，不再显示原来的列表。
 abstract class RecordsState<W extends StatefulWidget, T> extends State<W> {
   late Fleet fleet;
   T? data;
   Object? error;
   bool loading = false, writing = false;
   bool _active = false;
-  int _seen = 0, _epoch = 0;
+  int _seen = 0, _epoch = 0, _generation = -1;
   Timer? _timer;
 
   Machine get machine;
@@ -32,20 +34,27 @@ abstract class RecordsState<W extends StatefulWidget, T> extends State<W> {
   int get _changes => machine.changes[server] ?? 0;
   bool get busy => writing || machine.pending.containsKey(server);
 
+  /// 连得上，并且这台服务器还在。
+  bool get usable => machine.ready && machine.game(server) != null;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     fleet = context.fleet;
-    final active = context.live && machine.ready && machine.game(server) != null;
+    if (_generation != machine.generation) {
+      _generation = machine.generation;
+      ++_epoch;
+      loading = false;
+      data = null;
+      error = null;
+    }
+    final active = context.live && usable;
     if (!active) {
       ++_epoch;
       _timer?.cancel();
       _timer = null;
       loading = false;
-    } else if (_seen != _changes ||
-        data == null && !loading && error == null ||
-        !_active && poll ||
-        !_active && error != null) {
+    } else if (!_active || _seen != _changes || data == null && !loading && error == null) {
       _start();
     }
     _active = active;
@@ -61,7 +70,8 @@ abstract class RecordsState<W extends StatefulWidget, T> extends State<W> {
   }
 
   Future<void> load() async {
-    if (!mounted || loading) return;
+    // 切到后台后不再重建界面，定时器要到回前台才停，这里先拦下请求。
+    if (!mounted || loading || !usable || !fleet.foreground) return;
     loading = true;
     _seen = _changes;
     final run = ++_epoch;
@@ -111,6 +121,8 @@ abstract class RecordsState<W extends StatefulWidget, T> extends State<W> {
 
   /// 读到之前显示等待，读取失败时在内容上方说明，下一次成功后自动消失。
   List<Widget> shown(List<Widget> Function(T data) content) {
+    if (!machine.ready) return [HostNotice(machine)];
+    if (!usable) return [Blank(context.w.errorServerMissing)];
     final now = data, problem = error;
     return [
       if (problem != null)

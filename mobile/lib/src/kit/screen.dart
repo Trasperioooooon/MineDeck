@@ -26,10 +26,14 @@ class Screen extends StatefulWidget {
     this.actions = const [],
     this.stacked = false,
     this.refresh,
+    this.tail,
   });
   final String title;
   final Widget? trailing, hero;
   final List<Widget> children, actions;
+
+  /// 接在 [children] 后面的 sliver，用于很长的列表。
+  final Widget? tail;
 
   /// 底部的键上下排列，用于一主一次；否则并排平分。
   final bool stacked;
@@ -66,6 +70,10 @@ class _ScreenState extends State<Screen> {
     final keyboard = media.viewInsets.bottom;
     final hero = widget.hero;
     final bottom = math.max(media.viewPadding.bottom, 12.0);
+    // 横屏弹出键盘后只剩一百多像素，固定在底部的键会盖住输入框，改为接在内容末尾。
+    final inline = widget.actions.isNotEmpty && media.size.height - keyboard < 320;
+    final fixed = widget.actions.isNotEmpty && !inline;
+    final end = fixed ? low + 8 : bottom + 16;
     final bar = _Bar(
       title: widget.title,
       trailing: widget.trailing,
@@ -79,14 +87,20 @@ class _ScreenState extends State<Screen> {
       slivers: [
         if (hero != null) SliverToBoxAdapter(child: hero),
         SliverPadding(
-          padding: EdgeInsets.fromLTRB(
-            gutter,
-            hero == null ? 2 : 0,
-            gutter,
-            widget.actions.isEmpty ? bottom + 16 : low + 8,
+          padding: EdgeInsets.fromLTRB(gutter, hero == null ? 2 : 0, gutter, widget.tail == null ? end : 0),
+          sliver: SliverList.list(
+            children: [
+              ...widget.children,
+              if (inline)
+                Padding(
+                  padding: const EdgeInsets.only(top: 18),
+                  child: _Keys(widget.actions, stacked: widget.stacked),
+                ),
+            ],
           ),
-          sliver: SliverList.list(children: widget.children),
         ),
+        if (widget.tail case final tail?)
+          SliverPadding(padding: EdgeInsets.fromLTRB(gutter, 0, gutter, end), sliver: tail),
       ],
     );
     if (widget.refresh case final refresh?) {
@@ -114,7 +128,7 @@ class _ScreenState extends State<Screen> {
                   : body,
             ),
             if (hero != null) Positioned(left: 0, right: 0, top: 0, child: bar),
-            if (widget.actions.isNotEmpty)
+            if (fixed)
               Positioned(
                 left: 0,
                 right: 0,
@@ -298,40 +312,48 @@ class _Actions extends StatelessWidget {
       ),
       child: Padding(
         padding: EdgeInsets.fromLTRB(gutter, 26, gutter, bottom),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            // 并排放不下整个词时上下排列，不把词拆开。
-            final each = (box.maxWidth - 10 * (items.length - 1)) / items.length;
-            final column =
-                stacked ||
-                items.length > 1 &&
-                    items.whereType<Pill>().any(
-                      (key) => textWidth(context, key.text, face(Scale.body, weight: bold)) + 66 > each,
-                    );
-            return column
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final (i, item) in items.indexed) ...[
-                        if (i > 0) SizedBox(height: stacked ? 4 : 8),
-                        item,
-                      ],
-                    ],
-                  )
-                : Row(
-                    children: [
-                      for (final (i, item) in items.indexed) ...[
-                        if (i > 0) const SizedBox(width: 10),
-                        Expanded(child: item),
-                      ],
-                    ],
-                  );
-          },
-        ),
+        child: _Keys(items, stacked: stacked),
       ),
     );
   }
+}
+
+class _Keys extends StatelessWidget {
+  const _Keys(this.items, {required this.stacked});
+  final List<Widget> items;
+  final bool stacked;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      // 并排放不下整个词时上下排列，不把词拆开。
+      final each = (box.maxWidth - 10 * (items.length - 1)) / items.length;
+      final column =
+          stacked ||
+          items.length > 1 &&
+              items.whereType<Pill>().any(
+                (key) => textWidth(context, key.text, face(Scale.body, weight: bold)) + 66 > each,
+              );
+      return column
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, item) in items.indexed) ...[
+                  if (i > 0) SizedBox(height: stacked ? 4 : 8),
+                  item,
+                ],
+              ],
+            )
+          : Row(
+              children: [
+                for (final (i, item) in items.indexed) ...[
+                  if (i > 0) const SizedBox(width: 10),
+                  Expanded(child: item),
+                ],
+              ],
+            );
+    },
+  );
 }
 
 /// 底部操作区的高度随文字大小变化，内容要留出同样的空。

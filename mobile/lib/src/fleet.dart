@@ -41,7 +41,7 @@ class Machine {
   Profile profile;
   Phase phase = Phase.disconnected;
   DeckError? error;
-  List<Game> servers = const [];
+  List<Game> servers = const []; // 断开后保留最后一次的列表，界面按状态未知显示
   Addresses addresses = const Addresses();
   final Map<String, String> pending = {}; // 正在执行操作的服务器和操作名，同一台服务器一次只接受一个
   final Map<String, int> changes = {}; // 每台服务器的备份和名单改过几次，页面据此判断列表是否过时
@@ -58,7 +58,15 @@ class Machine {
   DateTime? _lastAddresses;
   DateTime? retryAt;
 
-  bool get ready => phase == Phase.ready;
+  bool _listed = false; // 这次连接已经取到过服务器列表
+
+  /// 已经连上，并且取到了服务器列表。
+  bool get ready => _linked && _listed;
+
+  /// 正在建立连接，或者刚连上、还没有取到列表。
+  bool get connecting => _linking || _linked && !_listed;
+  bool get _linked => phase == Phase.ready;
+  bool get _linking => phase == Phase.connecting;
   bool get _saved => profile.keep && (profile.ssh ? profile.pin.isNotEmpty : profile.session != null);
   void _settle() {
     _misses = _wait = 0;
@@ -66,8 +74,7 @@ class Machine {
   }
 
   int get generation => _generation;
-  bool get connecting => phase == Phase.connecting;
-  bool get canRefresh => local || !connecting && _handle != null;
+  bool get canRefresh => local || !_linking && _handle != null;
   Game? game(String name) => servers.where((g) => g.name == name).firstOrNull;
   int get secondsToRetry {
     final remaining = retryAt?.difference(DateTime.now()).inMilliseconds ?? 0;
@@ -84,10 +91,10 @@ class Fleet extends ChangeNotifier {
   final Bridge bridge;
   final Vault vault;
   final LocalHost? local;
-  final Machine _phone = Machine(
-    const Profile(id: 'device', name: '这台手机', mode: Access.lan, address: ''),
-    local: true,
-  )..phase = Phase.ready;
+  final Machine _phone =
+      Machine(const Profile(id: 'device', name: '这台手机', mode: Access.lan, address: ''), local: true)
+        ..phase = Phase.ready
+        .._listed = true;
   Machine? get phone => local?.created == true ? _phone : null;
   bool get canCreate => local?.available == true && phone == null;
   // 仅这里合并展示列表。手机没有远端句柄，不参与自动连接、断开或凭据持久化。
@@ -230,8 +237,8 @@ class Fleet extends ChangeNotifier {
     if (!_foreground || _disposed) return;
     _poll = Timer.periodic(const Duration(seconds: 4), (_) {
       for (final m in _hosts) {
-        if (m._refreshing || m.connecting) continue;
-        if (m.ready) {
+        if (m._refreshing || m._linking) continue;
+        if (m._linked) {
           unawaited(refresh(m));
         } else if (m.phase == Phase.offline && m._wait-- <= 0) {
           unawaited(_recover(m));
@@ -258,8 +265,8 @@ class Fleet extends ChangeNotifier {
 
   /// 切回前台或换网后不等下一轮，马上核对一次。
   void _wake(Machine m) {
-    if (m.connecting) m._again = true;
-    if (!m.ready && m.phase != Phase.offline) return;
+    if (m._linking) m._again = true;
+    if (!m._linked && m.phase != Phase.offline) return;
     m._misses = 0;
     unawaited(_recover(m));
   }
@@ -267,7 +274,7 @@ class Fleet extends ChangeNotifier {
   /// 用户点「重新连接」。现有通道或已存会话可用时直接恢复，
   /// 返回 false 表示登录已失效，需要重新填写凭据。
   Future<bool> reconnect(Machine m) async {
-    if (m.connecting) return true;
+    if (m._linking) return true;
     if (m.phase == Phase.signIn || m.phase == Phase.disconnected || m.error?.code == 'pinChanged') {
       return false;
     }
@@ -290,13 +297,13 @@ class Fleet extends ChangeNotifier {
     local?.invalidateAddress();
     // 登录表单的草稿在认证成功前不在已保存的列表中，换网同样要撤销。
     for (final m in _opening.keys.toList()) {
-      if (m.profile.plain && m.connecting && !_hosts.contains(m)) {
+      if (m.profile.plain && m._linking && !_hosts.contains(m)) {
         m.error = const DeckError('networkChanged');
         cancelAttempt(m);
       }
     }
     for (final m in _hosts.toList()) {
-      if (m.profile.plain && (m._handle != null || m.connecting)) {
+      if (m.profile.plain && (m._handle != null || m._linking)) {
         // 先撤销旧句柄，后台换网则等切回前台再探测。
         _drop(m, const DeckError('networkChanged'), recover: m._saved);
         if (_foreground && m.phase == Phase.offline) _wake(m);
@@ -307,7 +314,7 @@ class Fleet extends ChangeNotifier {
   }
 
   Future<void> resumeSession(Machine m) async {
-    if (m.connecting || !m._saved || !_hosts.contains(m) || _disposed) return;
+    if (m._linking || !m._saved || !_hosts.contains(m) || _disposed) return;
     if (m.phase == Phase.signIn && !_unread.contains(m)) return;
     try {
       await _connect(m, null);
@@ -401,7 +408,7 @@ class Fleet extends ChangeNotifier {
     Machine? replacing,
     bool waitForRefresh = true,
   }) async {
-    if (m.connecting) throw const DeckError('busy');
+    if (m._linking) throw const DeckError('busy');
     final p = m.profile;
     final wait = math.max(m.secondsToRetry, retryIn(p));
     if (wait > 0) throw DeckError('rateLimit', retryAfter: wait);
@@ -414,8 +421,8 @@ class Fleet extends ChangeNotifier {
     m._handle = null;
     m._refreshing = false;
     m.phase = Phase.connecting;
+    m._listed = false;
     m.error = null;
-    m.servers = const [];
     m.addresses = const Addresses();
     m._lastAddresses = null;
     _changed();
@@ -503,6 +510,7 @@ class Fleet extends ChangeNotifier {
       if (old != null) unawaited(_retire(old, logout: !previous.ssh));
       m._handle = draft._handle;
       m.profile = draft.profile;
+      if (previous.authority != m.profile.authority) m.servers = const [];
       if (previous.ssh && (!m.profile.ssh || !m.profile.keep || previous.id != m.profile.id)) {
         _deleting.add(previous.id);
       }
@@ -545,7 +553,7 @@ class Fleet extends ChangeNotifier {
   }
 
   void cancelAttempt(Machine m) {
-    if (!m.connecting) return;
+    if (!m._linking) return;
     final id = m._handle;
     ++m._generation;
     m.phase = Phase.disconnected;
@@ -558,8 +566,8 @@ class Fleet extends ChangeNotifier {
     ++m._generation;
     m._handle = null;
     m._refreshing = false;
+    m._listed = false;
     m._settle();
-    m.servers = const [];
     m.addresses = const Addresses();
     m._lastAddresses = null;
     m.drafts.clear();
@@ -669,6 +677,7 @@ class Fleet extends ChangeNotifier {
       final remaining = {for (final game in fresh) game.name: game};
       final games = [for (final old in m.servers) ?remaining.remove(old.name), ...remaining.values];
       m.servers = games;
+      m._listed = true;
       m._settle();
       m.phase = Phase.ready;
       m.error = null;
@@ -680,7 +689,7 @@ class Fleet extends ChangeNotifier {
         // 可选的联机信息不可用时不阻塞启停和控制台。
         try {
           final data = await bridge.call({'op': 'addresses', 'id': m._handle}) as Json;
-          if (!current() || !m.ready) return;
+          if (!current() || !m._linked) return;
           m.addresses = Addresses.fromJson(data);
           m._lastAddresses = DateTime.now();
         } on DeckError catch (e) {

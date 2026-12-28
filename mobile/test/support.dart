@@ -83,7 +83,7 @@ Json gameRow(String name, {String status = 'running', String core = 'vanilla'}) 
   'xmxMb': 4096,
   'uptimeSec': 8168,
   'connectPort': 25565,
-  'lastStartedAt': '2026-12-28T07:25:00+09:00',
+  'lastStartedAt': '2026-12-28T07:25:00', // 不带时区，在哪里跑显示都一样
 };
 
 class FixtureBridge implements Bridge {

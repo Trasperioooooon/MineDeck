@@ -345,6 +345,7 @@ Future<void> operate(BuildContext context, Machine m, Game game, String op) asyn
     final stop = op == 'stop';
     final go = await showSheet<bool>(context, (sheet) {
       final w = sheet.w;
+      final now = current(sheet, m, game);
       return SheetBody(
         title: stop ? w.actionStopServer : w.actionRestartServer,
         keys: [
@@ -358,8 +359,8 @@ Future<void> operate(BuildContext context, Machine m, Game game, String op) asyn
           SheetDismiss(w.actionCancel),
         ],
         children: [
-          Target(m, game),
-          SheetText(game.online > 0 ? w.stopPlayers(n: game.online) : w.stopNobody),
+          Target(m, now),
+          SheetText(now.online > 0 ? w.stopPlayers(n: now.online) : w.stopNobody),
         ],
       );
     });
@@ -371,6 +372,12 @@ Future<void> operate(BuildContext context, Machine m, Game game, String op) asyn
   } catch (e) {
     if (context.mounted) await showIssue(context, e);
   }
+}
+
+/// 弹层打开期间，人数和状态还在变。从这里取最新的一份，弹层随之重建。
+Game current(BuildContext context, Machine m, Game game) {
+  context.fleet;
+  return m.game(game.name) ?? game;
 }
 
 /// 确认弹层里的目标：哪台服务器，在哪台开服机上。
@@ -396,12 +403,17 @@ Future<void> copyText(String text) async {
   unawaited(HapticFeedback.selectionClick());
 }
 
+String addressLabel(Words w, JoinAddress address) => address.tunnel
+    ? w.addressTunnel
+    : address.lan
+    ? w.addressLan
+    : w.addressPublic;
+
 /// 交给系统的分享面板。[context] 取自被点的键，平板上面板从它旁边弹出。
-Future<void> shareAddress(BuildContext context, Game game, String address) async {
+Future<void> shareAddress(BuildContext context, Game game, JoinAddress address) async {
+  final text = '${game.name} · ${addressLabel(context.w, address)}\n${address.value}';
   try {
-    await SharePlus.instance.share(
-      ShareParams(text: '${game.name}\n$address', sharePositionOrigin: placeOf(context)),
-    );
+    await SharePlus.instance.share(ShareParams(text: text, sharePositionOrigin: placeOf(context)));
   } catch (e) {
     if (context.mounted) await showIssue(context, e);
   }

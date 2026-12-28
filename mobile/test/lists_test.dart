@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart' show LicensePage, MaterialLocalizations, TextField;
 import 'package:flutter/services.dart';
@@ -148,6 +149,19 @@ void main() {
   });
 
   group('设置', () {
+    testWidgets('语言列表读得出当前选中的一项', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await show(tester, Fleet(FixtureBridge(), MemoryVault()));
+      await tap(tester, find.text('设置').last);
+      await tap(tester, inPage(SettingsPage, find.text('语言')));
+      final chosen = find.descendant(of: find.byType(SheetBody), matching: find.text('简体中文'));
+      expect(tester.getSemantics(chosen).flagsCollection.isSelected, Tristate.isTrue);
+      final other = find.descendant(of: find.byType(SheetBody), matching: find.text('English'));
+      expect(tester.getSemantics(other).flagsCollection.isSelected, isNot(Tristate.isTrue));
+      await finish(tester);
+      semantics.dispose();
+    });
+
     testWidgets('「关于」里能打开开源许可', (tester) async {
       await show(tester, Fleet(FixtureBridge(), MemoryVault()));
       await tap(tester, find.text('设置').last);
@@ -210,8 +224,7 @@ void main() {
       await openPlayers(tester);
       final w = Words.of(tester.element(find.byType(PlayersPage)));
 
-      expect(inPage(PlayersPage, capNamed('在线玩家')), findsOneWidget);
-      expect(inPage(PlayersPage, find.text('3 / 12')), findsOneWidget);
+      expect(tester.widget<Cap>(inPage(PlayersPage, capNamed('在线玩家'))).note, '3 / 12');
       expect(inPage(PlayersPage, find.text('Spruce_7')), findsOneWidget);
       expect(inPage(PlayersPage, capNamed('白名单')), findsOneWidget);
       expect(inPage(PlayersPage, find.text('已开启')), findsOneWidget);
@@ -315,7 +328,7 @@ void main() {
       bridge.backups.add({'file': 'world.zip', 'time': '09:41', 'sizeMb': 1.2});
       bridge.hold!.complete(null);
       await tester.pumpAndSettle();
-      expect(inPage(BackupsPage, find.text('world.zip')), findsOneWidget);
+      expect(inPage(BackupsPage, find.text('09:41')), findsOneWidget);
       expect(inPage(BackupsPage, find.byType(PixelBar)), findsNothing);
       expect(find.widgetWithText(Pill, '立即备份'), findsOneWidget);
       await finish(tester);
@@ -359,11 +372,11 @@ void main() {
       final w = Words.of(tester.element(find.byType(BackupsPage)));
 
       bridge.failures['backup'] = 'timeout';
-      bridge.backups.add({'file': 'late.zip', 'time': '2026-12-28T09:41:00+09:00', 'sizeMb': 1.2});
+      bridge.backups.add({'file': 'late.zip', 'time': '2026-12-28T09:41:00', 'sizeMb': 1.2});
       await tap(tester, find.widgetWithText(Pill, '立即备份'));
       expect(find.text(w.errorTimeout), findsOneWidget);
       await tap(tester, find.text('关闭'));
-      expect(inPage(BackupsPage, find.text('late.zip')), findsOneWidget);
+      expect(inPage(BackupsPage, find.textContaining('12/28 09:41')), findsOneWidget);
       await finish(tester);
     });
 

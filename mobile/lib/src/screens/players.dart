@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../fleet.dart';
@@ -12,6 +14,55 @@ import 'records.dart';
 
 Future<void> openPlayers(BuildContext context, Machine m, String name) =>
     Navigator.of(context).push(SlideRoute<void>((_) => PlayersPage(m, name)));
+
+/// 服务器页里的一行，写出在线玩家的名字。名单在人数变化时才重读，不定时刷新。
+class PlayersLine extends StatefulWidget {
+  const PlayersLine(this.host, this.name, {super.key});
+  final Machine host;
+  final String name;
+  @override
+  State<PlayersLine> createState() => _PlayersLineState();
+}
+
+class _PlayersLineState extends RecordsState<PlayersLine, Players> {
+  int? _online;
+
+  @override
+  Machine get machine => widget.host;
+  @override
+  String get server => widget.name;
+  @override
+  Future<Players> fetch() => fleet.players(machine, server);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final now = machine.game(server)?.online;
+    if (now != _online && data != null) unawaited(load());
+    _online = now;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = context.w;
+    final game = machine.game(server);
+    final names = data?.online ?? const [];
+    final several = game != null && game.running && game.online > 0;
+    final comma = const ['zh', 'ja'].contains(Localizations.localeOf(context).languageCode) ? '、' : ', ';
+    return Line(
+      w.players,
+      icon: 'player',
+      // 名单还没读到时先写人数。
+      note: !several
+          ? w.playersNobody
+          : names.isEmpty
+          ? null
+          : names.join(comma),
+      value: several && names.isEmpty ? game.playerLabel : null,
+      onTap: () => openPlayers(context, machine, server),
+    );
+  }
+}
 
 class PlayersPage extends StatefulWidget {
   const PlayersPage(this.host, this.name, {super.key});
@@ -46,7 +97,7 @@ class _PlayersState extends RecordsState<PlayersPage, Players> {
     final m = widget.host;
     final game = m.game(widget.name);
     // 本机服务器没运行时没有玩家会话，不能改名单；列表还没读到时也无法判断重名。
-    final canAdd = data != null && (!m.local || game?.running == true);
+    final canAdd = usable && data != null && (!m.local || game?.running == true);
     return Screen(
       title: w.players,
       refresh: load,
@@ -64,10 +115,7 @@ class _PlayersState extends RecordsState<PlayersPage, Players> {
         final capacity = game?.capacity ?? 0;
         final online = capacity > 0 ? '${p.online.length} / $capacity' : '${p.online.length}';
         return [
-          Cap(
-            w.playersOnline,
-            end: Text(online, style: face(Scale.small, color: context.skin.muted)),
-          ),
+          Cap(w.playersOnline, note: online, first: true),
           if (p.online.isEmpty)
             Blank(w.playersNobody)
           else

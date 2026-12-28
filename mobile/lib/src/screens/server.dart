@@ -73,15 +73,9 @@ class ServerPage extends StatelessWidget {
         _LogCard(m, name, key: ValueKey(m.generation)),
         if (m.ready)
           Rows([
-            Line(
-              w.players,
-              icon: 'player',
-              note: g.running && g.online == 0 ? w.playersNobody : null,
-              value: g.running && g.online > 0 ? g.playerLabel : null,
-              onTap: () => openPlayers(context, m, name),
-            ),
+            PlayersLine(m, name),
             if (local == null)
-              Line(w.backups, icon: 'archive', onTap: () => openBackups(context, m, name))
+              BackupsLine(m, name)
             else ...[
               Line(w.world, icon: 'map', note: w.worldContents, onTap: () => openWorld(context)),
               if (local.stopped && local.heaps.length > 1)
@@ -152,9 +146,16 @@ class ServerPage extends StatelessWidget {
 
   Future<void> _more(BuildContext context, Game g) async {
     final m = host;
-    final address = m.addresses.forGame(m.profile, g)?.value;
+    // 换网或停服后地址会撤回，弹层里的入口跟着消失，点的时候也以当时的地址为准。
+    JoinAddress? address() {
+      final now = m.game(name);
+      return !m.ready || now == null ? null : m.addresses.forGame(m.profile, now);
+    }
+
     final act = await showSheet<String>(context, (sheet) {
       final w = sheet.w;
+      final now = current(sheet, m, g);
+      final join = address();
       Line item(String id, String icon, String title, [String? note]) => Line(
         title,
         icon: icon,
@@ -164,10 +165,10 @@ class ServerPage extends StatelessWidget {
       );
       return SheetBody(
         children: [
-          ServerStrip(g, small: true, note: gameKind(g)),
+          ServerStrip(now, small: true, note: gameKind(now)),
           const SizedBox(height: 10),
-          if (address != null) ...[
-            item('copy', 'copy', w.addressCopy, address),
+          if (join != null) ...[
+            item('copy', 'copy', w.addressCopy, join.value),
             item('share', 'share', w.addressShare),
           ],
           item('refresh', 'refresh', w.actionRefresh),
@@ -175,11 +176,12 @@ class ServerPage extends StatelessWidget {
       );
     });
     if (act == null || !context.mounted) return;
+    final join = address();
     switch (act) {
-      case 'copy':
-        await copyText(address!);
-      case 'share':
-        await shareAddress(context, g, address!);
+      case 'copy' when join != null:
+        await copyText(join.value);
+      case 'share' when join != null:
+        await shareAddress(context, g, join);
       default:
         await context.fleet.refresh(m, forceAddresses: true);
     }
@@ -293,11 +295,6 @@ class _Join extends StatelessWidget {
         child: Text(g.running ? w.addressNone : w.addressStopped, style: face(Scale.sub, color: s.muted)),
       );
     }
-    final label = address.tunnel
-        ? w.addressTunnel
-        : address.lan
-        ? w.addressLan
-        : w.addressPublic;
     return Panel(
       curve: Corner.block,
       padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
@@ -307,7 +304,7 @@ class _Join extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: face(Scale.small, color: s.muted)),
+                Text(addressLabel(w, address), style: face(Scale.small, color: s.muted)),
                 const SizedBox(height: 2),
                 Text(
                   address.value,
@@ -321,7 +318,7 @@ class _Join extends StatelessWidget {
           const SizedBox(width: 6),
           Builder(
             builder: (key) =>
-                IconKey('share', w.addressShare, () => shareAddress(key, g, address.value), tint: true),
+                IconKey('share', w.addressShare, () => shareAddress(key, g, address), tint: true),
           ),
         ],
       ),
@@ -469,14 +466,18 @@ class StartSteps extends StatelessWidget {
       'downloading' => (1, .17 + .58 * host.progress / 100),
       _ => (2, .8),
     };
+    final steps = [w.stepJava, w.stepDownload, w.stepLoad];
+    // 总进度和当前步骤的百分比不同，读屏只读当前这一步。
     return Semantics(
       liveRegion: true,
+      label: host.phase == 'downloading' ? '${steps[at]} ${host.progress}%' : steps[at],
+      excludeSemantics: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PixelBar(value),
           const SizedBox(height: 22),
-          for (final (i, text) in [w.stepJava, w.stepDownload, w.stepLoad].indexed)
+          for (final (i, text) in steps.indexed)
             Padding(
               padding: EdgeInsets.only(top: i == 0 ? 0 : 14),
               child: Row(

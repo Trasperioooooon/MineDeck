@@ -62,7 +62,7 @@ class _ConsoleState extends State<ConsolePage> {
       replays = 0;
       feed = LogFeed(context.fleet, host, widget.name, limit: 1200)..addListener(_changed);
     }
-    feed!.follow(context.live && host.ready);
+    feed!.follow(context.live && host.ready && host.game(widget.name) != null);
   }
 
   @override
@@ -138,9 +138,9 @@ class _ConsoleState extends State<ConsolePage> {
     final s = context.skin.terminal;
     final media = MediaQuery.of(context);
     final keyboard = media.viewInsets.bottom;
-    final game = host.game(widget.name);
-    final running = host.ready && game?.running == true;
-    // 横屏弹出键盘后只剩一百多像素，先保证看得到输入和最近的日志。
+    final game = host.ready ? host.game(widget.name) : null;
+    final running = game?.running == true;
+    // 横屏弹出键盘后只剩一百多像素。顶栏压成一行，收起常用命令，留出输入和最近的日志。
     final tight = media.size.height - keyboard < 300;
     return SkinScope(
       skin: s,
@@ -149,7 +149,7 @@ class _ConsoleState extends State<ConsolePage> {
           padding: EdgeInsets.only(bottom: keyboard),
           child: Column(
             children: [
-              if (!tight) _bar(context, s, game) else SizedBox(height: media.padding.top),
+              _bar(context, s, game, tight),
               Expanded(child: _log(context, s)),
               if (!tight) _quick(s, running),
               _prompt(context, s, running, keyboard > 0),
@@ -160,44 +160,60 @@ class _ConsoleState extends State<ConsolePage> {
     );
   }
 
-  Widget _bar(BuildContext context, Skin s, Game? game) => DecoratedBox(
+  /// 命令发往哪里一直写在这里，任何尺寸下都不收起。
+  Widget _bar(BuildContext context, Skin s, Game? game, bool tight) => DecoratedBox(
     decoration: BoxDecoration(
       border: Border(bottom: BorderSide(color: s.border)),
     ),
     child: Padding(
-      padding: EdgeInsets.fromLTRB(8, MediaQuery.paddingOf(context).top + 5, 16, 5),
+      padding: EdgeInsets.fromLTRB(8, MediaQuery.paddingOf(context).top + (tight ? 0 : 5), 16, tight ? 0 : 5),
       child: Row(
         children: [
-          IconKey('chevronDown', context.w.actionBack, () => Navigator.maybePop(context)),
+          IconKey(
+            'chevronDown',
+            context.w.actionBack,
+            () => Navigator.maybePop(context),
+            size: tight ? 40 : 44,
+          ),
           const SizedBox(width: 4),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    widget.name,
+          if (tight)
+            Expanded(
+              child: Text(
+                '${widget.name} · ${hostName(context, host)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: face(Scale.sub, color: s.text, weight: bold, height: 1.2),
+              ),
+            )
+          else
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      widget.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: face(Scale.head, color: s.text, weight: bold, height: 1.2),
+                    ),
+                  ),
+                  Text(
+                    hostName(context, host),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: face(Scale.head, color: s.text, weight: bold, height: 1.2),
+                    style: face(Scale.small, color: s.muted),
                   ),
-                ),
-                Text(
-                  hostName(context, host),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: face(Scale.small, color: s.muted),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
           const SizedBox(width: 10),
           Flexible(
             flex: 0,
             child: feed!.issue != null
                 ? Text(context.w.errorLogStream, style: face(Scale.small, color: s.termWarn))
-                : GameState(host.ready ? game?.status ?? 'unknown' : 'unknown'),
+                : GameState(game?.status ?? 'unknown'),
           ),
         ],
       ),
@@ -205,15 +221,23 @@ class _ConsoleState extends State<ConsolePage> {
   );
 
   Widget _log(BuildContext context, Skin s) {
+    final w = context.w;
     final lines = feed!.lines;
-    if (lines.isEmpty) {
+    final gone = host.ready && host.game(widget.name) == null;
+    if (gone || lines.isEmpty) {
       return Align(
         alignment: Alignment.topLeft,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Text(
-            feed!.issue == null ? context.w.consoleWaiting : context.w.errorLogStream,
-            style: face(Scale.small, color: feed!.issue == null ? s.muted : s.termWarn),
+            gone
+                ? w.errorServerMissing
+                : !host.ready
+                ? w.hostOffline
+                : feed!.issue == null
+                ? w.consoleWaiting
+                : w.errorLogStream,
+            style: face(Scale.small, color: gone || feed!.issue != null ? s.termWarn : s.muted),
           ),
         ),
       );
@@ -238,6 +262,8 @@ class _ConsoleState extends State<ConsolePage> {
               child: SelectionArea(
                 child: ListView.builder(
                   controller: scroll,
+                  // 翻看日志时收起键盘，把地方让给日志。
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
                   itemCount: lines.length,
                   itemBuilder: (context, i) => Padding(
@@ -309,7 +335,11 @@ class _ConsoleState extends State<ConsolePage> {
                     child: PlainInput(
                       input,
                       label: w.consolePlaceholder,
-                      hint: running ? w.consolePlaceholder : w.consoleStopped,
+                      hint: running
+                          ? w.consolePlaceholder
+                          : host.ready
+                          ? w.consoleStopped
+                          : w.hostOffline,
                       focus: focus,
                       enabled: running,
                       mono: true,

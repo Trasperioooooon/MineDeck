@@ -1,5 +1,6 @@
 // 在模拟器上驱动整个应用，后端同 native_session_test.dart，步骤见 mobile/README.md。
 // 使用真实的安全存储，但键名与正式应用分开，结束时清除。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -47,6 +48,9 @@ void main() {
     for (final key in (await vault.all()).keys) {
       await _Vault._storage.delete(key: key);
     }
+    // 真实输入法会把自己的内容写回来，与脚本填入的互相覆盖。键盘另用真机操作验证。
+    tester.testTextInput.register();
+    addTearDown(tester.testTextInput.unregister);
     Words words() => Words.of(tester.element(find.byType(Navigator).first));
 
     // 真实网络没有固定耗时，等到出现为止。
@@ -94,6 +98,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
     }
 
+    await vault.save(jsonEncode({'hosts': [], 'language': 'zh', 'theme': 'dark'}));
     var fleet = await open();
     await shot('hello');
 

@@ -12,6 +12,43 @@ import 'records.dart';
 Future<void> openBackups(BuildContext context, Machine m, String name) =>
     Navigator.of(context).push(SlideRoute<void>((_) => BackupsPage(m, name)));
 
+/// 服务器页里的一行，写出最近一份的时间和总数。
+class BackupsLine extends StatefulWidget {
+  const BackupsLine(this.host, this.name, {super.key});
+  final Machine host;
+  final String name;
+  @override
+  State<BackupsLine> createState() => _BackupsLineState();
+}
+
+class _BackupsLineState extends RecordsState<BackupsLine, List<Backup>> {
+  @override
+  Machine get machine => widget.host;
+  @override
+  String get server => widget.name;
+  @override
+  Future<List<Backup>> fetch() => fleet.backups(machine, server);
+
+  @override
+  Widget build(BuildContext context) {
+    final w = context.w;
+    final list = data;
+    return Line(
+      w.backups,
+      icon: 'archive',
+      note: list == null
+          ? null
+          : list.isEmpty
+          ? w.backupsEmpty
+          : [
+              if (list.first.time.isNotEmpty) shortTime(context, list.first.time),
+              w.backupsCount(n: list.length),
+            ].join(' · '),
+      onTap: () => openBackups(context, machine, server),
+    );
+  }
+}
+
 class BackupsPage extends StatefulWidget {
   const BackupsPage(this.host, this.name, {super.key});
   final Machine host;
@@ -34,6 +71,7 @@ class _BackupsState extends RecordsState<BackupsPage, List<Backup>> {
     final w = context.w;
     // 离开后再回来，这一次备份可能还在进行。
     final running = writing || machine.pending[server] == 'backup';
+    final list = usable ? data ?? const [] : const [];
     return Screen(
       title: w.backups,
       refresh: load,
@@ -48,33 +86,24 @@ class _BackupsState extends RecordsState<BackupsPage, List<Backup>> {
             tone: Tone.solid,
             big: true,
             busy: busy,
-            onTap: () => write('backup'),
+            onTap: usable ? () => write('backup') : null,
           ),
       ],
-      children: shown(
-        (list) => [
-          if (running) ...[
-            const Panel(padding: EdgeInsets.all(16), child: PixelBar(null)),
-            const SizedBox(height: 12),
-          ],
-          if (list.isEmpty)
-            Blank(w.backupsEmpty)
-          else
-            // 每份备份单独一块：Screen 的列表按需布局，整块 Rows 会一次建完所有行。
-            for (final (i, backup) in list.indexed)
-              Padding(
-                padding: EdgeInsets.only(bottom: i + 1 == list.length ? 0 : 8),
-                child: _BackupTile(backup, first: i == 0),
-              ),
+      tail: list.isEmpty ? null : SliverRows(list.length, (_, i) => _BackupLine(list[i], first: i == 0)),
+      children: [
+        if (running) ...[
+          const Panel(padding: EdgeInsets.all(16), child: PixelBar(null)),
+          const SizedBox(height: 12),
         ],
-      ),
+        ...shown((list) => [if (list.isEmpty) Blank(w.backupsEmpty)]),
+      ],
     );
   }
 }
 
-/// 一份备份：时间或标签作标题，另一个作说明，右侧大小。最新一份用强调色图标。
-class _BackupTile extends StatelessWidget {
-  const _BackupTile(this.backup, {required this.first});
+/// 一份备份：标签或时间，右侧大小。最新一份用强调色图标。
+class _BackupLine extends StatelessWidget {
+  const _BackupLine(this.backup, {required this.first});
   final Backup backup;
   final bool first;
 
@@ -82,19 +111,16 @@ class _BackupTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final b = backup;
     final time = shortTime(context, b.time);
-    final labeled = b.label.isNotEmpty;
-    return Rows([
-      Line(
-        labeled
-            ? b.label
-            : time.isNotEmpty
-            ? time
-            : b.file,
-        icon: 'archive',
-        mute: !first,
-        note: labeled ? time : b.file,
-        value: b.sizeLabel,
-      ),
-    ]);
+    return Line(
+      b.label.isNotEmpty
+          ? b.label
+          : time.isNotEmpty
+          ? time
+          : b.file,
+      icon: 'archive',
+      mute: !first,
+      note: b.label.isNotEmpty ? time : null,
+      value: b.sizeLabel,
+    );
   }
 }

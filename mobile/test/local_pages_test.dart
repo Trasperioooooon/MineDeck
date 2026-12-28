@@ -112,6 +112,51 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('提交后马上返回，创建完成时不把用户带回去', (tester) async {
+    await mount(tester);
+    await setup(tester);
+    await tester.tapOn(find.byType(Switcher));
+    phone.startWait = Completer();
+    await press(tester, '创建并启动');
+    await tester.binding.handlePopRoute();
+    await tester.pump(const Duration(milliseconds: 60)); // 退场动画进行到一半
+    phone.launch = 'downloading';
+    phone.startWait!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(MakingPage), findsNothing);
+    expect(find.byType(SetupPage), findsNothing);
+    expect(find.text('安装中'), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('已经创建但没有启动起来时，进入服务器页重试', (tester) async {
+    phone.launch = 'refused';
+    await mount(tester);
+    await setup(tester);
+    await tester.tapOn(find.byType(Switcher));
+    await tester.tapText('创建并启动');
+    expect(find.text('前台服务启动失败'), findsWidgets);
+    await tester.tapText('关闭');
+    expect(find.byType(SetupPage), findsNothing);
+    expect(find.byType(ServerPage), findsOneWidget);
+    phone.launch = 'running';
+    await tester.tapText('启动服务器');
+    expect(host.running, isTrue);
+    await finish(tester);
+  });
+
+  testWidgets('准备进度按当前步骤读出，不重复读总进度', (tester) async {
+    final semantics = tester.ensureSemantics();
+    phone.state.addAll({'agreed': true, 'phase': 'downloading', 'progress': 30});
+    await mount(tester);
+    await press(tester, '本机服务器');
+    expect(find.bySemanticsLabel('下载服务端 30%'), findsOneWidget);
+    expect(find.bySemanticsLabel('准备 Java'), findsNothing);
+    await finish(tester);
+    semantics.dispose();
+  });
+
   testWidgets('首次下载时取消，回到首页', (tester) async {
     phone.launch = 'downloading';
     await mount(tester);

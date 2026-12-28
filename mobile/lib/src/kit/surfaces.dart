@@ -116,6 +116,7 @@ class PixelImage extends StatelessWidget {
       asset,
       width: cell * columns,
       height: cell * rows,
+      fit: BoxFit.fill, // 默认不放大
       filterQuality: FilterQuality.none,
       semanticLabel: label,
       excludeFromSemantics: label == null,
@@ -176,6 +177,25 @@ class Rows extends StatelessWidget {
   );
 }
 
+/// 很长的列表，只建看得见的行，样子与 [Rows] 相同。用在 [Screen.tail]。
+class SliverRows extends StatelessWidget {
+  const SliverRows(this.count, this.row, {super.key});
+  final int count;
+  final IndexedWidgetBuilder row;
+  @override
+  Widget build(BuildContext context) => DecoratedSliver(
+    decoration: ShapeDecoration(
+      color: context.skin.surface,
+      shape: Corner.shape(Corner.list),
+      shadows: context.skin.low,
+    ),
+    sliver: SliverPadding(
+      padding: const EdgeInsets.all(6),
+      sliver: SliverList.builder(itemCount: count, itemBuilder: row),
+    ),
+  );
+}
+
 /// 列表的一行：图标瓦片、标题、说明、右侧的值。
 class Line extends StatelessWidget {
   const Line(
@@ -190,13 +210,14 @@ class Line extends StatelessWidget {
     this.mute = false,
     this.danger = false,
     this.toggled,
+    this.selected,
   });
   final String title;
   final String? icon, letter, note, value;
   final Widget? end;
   final VoidCallback? onTap;
   final bool mute, danger;
-  final bool? toggled;
+  final bool? toggled, selected;
 
   @override
   Widget build(BuildContext context) {
@@ -229,9 +250,12 @@ class Line extends StatelessWidget {
                   color: bg,
                   child: icon != null
                       ? Ico(icon!, color: fg)
-                      : Text(
-                          letter!,
-                          style: face(Scale.body, color: fg, weight: bold),
+                      : ExcludeSemantics(
+                          // 名字的首字母只是装饰，读屏不重复读。
+                          child: Text(
+                            letter!,
+                            style: face(Scale.body, color: fg, weight: bold),
+                          ),
                         ),
                 ),
               ),
@@ -276,7 +300,13 @@ class Line extends StatelessWidget {
       ),
     );
     if (onTap == null) return MergeSemantics(child: row);
-    return Tap(onTap: onTap, shape: Corner.shape(Corner.cover), toggled: toggled, child: row);
+    return Tap(
+      onTap: onTap,
+      shape: Corner.shape(Corner.cover),
+      toggled: toggled,
+      selected: selected,
+      child: row,
+    );
   }
 }
 

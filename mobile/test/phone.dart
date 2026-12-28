@@ -24,7 +24,7 @@ class PhoneFixture {
     'capacity': 4,
   };
   final calls = <MethodCall>[];
-  Completer<void>? packWait;
+  Completer<void>? packWait, startWait;
   Completer<Json>? readWait;
   String outcome = 'ok';
   String launch = 'running'; // 点「启动」之后停在哪一步
@@ -48,10 +48,25 @@ class PhoneFixture {
       }
       return {...state};
     }
-    calls.add(call);
+    if (call.method == 'players') {
+      return {
+        'online': ['Mica'],
+        'whitelist': [
+          {'name': 'StoneCat'},
+        ],
+        'whitelistOn': false,
+      };
+    }
+    calls.add(call); // 只记会改变状态的操作
     final args = call.arguments as Map?;
     switch (call.method) {
       case 'start':
+        await startWait?.future;
+        if (launch == 'refused') {
+          // 协议已经记下，前台服务没有起来
+          state.addAll({'agreed': true, 'phase': 'error', 'error': 'service'});
+          throw PlatformException(code: 'service');
+        }
         if (launch == 'running') {
           running();
         } else {
@@ -84,14 +99,6 @@ class PhoneFixture {
         return true;
       case 'command':
         return true;
-      case 'players':
-        return {
-          'online': ['Mica'],
-          'whitelist': [
-            {'name': 'StoneCat'},
-          ],
-          'whitelistOn': false,
-        };
       case 'stop':
         state.addAll({'phase': 'stopped', 'online': 0, 'address': ''});
     }

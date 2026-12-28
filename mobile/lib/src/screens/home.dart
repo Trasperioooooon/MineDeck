@@ -65,8 +65,12 @@ class _Summary extends StatelessWidget {
       for (final m in hosts)
         if (m.ready) ...m.servers.where((g) => g.running),
     ];
+    // 刚打开应用时多半正在恢复连接，不先报成没有连接。
+    final waiting = !hosts.any((m) => m.ready) && hosts.any((m) => m.connecting);
     final text = running.isNotEmpty
         ? w.homeSummary(running: running.length, players: running.fold(0, (n, g) => n + g.online))
+        : waiting
+        ? w.hostConnecting
         : hosts.any((m) => m.ready)
         ? w.homeIdle
         : w.homeOffline;
@@ -74,7 +78,14 @@ class _Summary extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(2, 0, 2, 4),
       child: Row(
         children: [
-          Lamp(running.isNotEmpty ? s.success : s.faint),
+          Lamp(
+            running.isNotEmpty
+                ? s.success
+                : waiting
+                ? s.warning
+                : s.faint,
+            blink: waiting,
+          ),
           const SizedBox(width: 9),
           Expanded(
             child: Text(text, style: face(Scale.sub, color: s.muted)),
@@ -92,6 +103,13 @@ class _HostHead extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.skin;
+    final name = Text(
+      hostName(context, m),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: face(Scale.body, color: s.text, weight: bold),
+    );
+    final kind = Text(hostKind(context, m), style: face(Scale.small, color: s.muted));
     return Tap(
       onTap: () => openHost(context, m),
       shape: Corner.shape(Corner.tile),
@@ -102,20 +120,15 @@ class _HostHead extends StatelessWidget {
             Ico(hostIcon(m), color: s.muted),
             const SizedBox(width: 10),
             Expanded(
-              child: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      hostName(context, m),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: face(Scale.body, color: s.text, weight: bold),
+              child: context.roomy
+                  ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [name, kind])
+                  : Row(
+                      children: [
+                        Flexible(child: name),
+                        const SizedBox(width: 10),
+                        kind,
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(hostKind(context, m), style: face(Scale.small, color: s.muted)),
-                ],
-              ),
             ),
             const SizedBox(width: 10),
             Ico('chevronRight', size: 15, color: s.muted),
