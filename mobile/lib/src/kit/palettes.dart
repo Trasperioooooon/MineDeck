@@ -1,4 +1,5 @@
 // 由 tool/gen_look.py 从 internal/web/ui 生成，不手改。
+// dart format off
 import 'package:flutter/painting.dart';
 
 import 'skin.dart';

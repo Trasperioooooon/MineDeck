@@ -19,7 +19,7 @@ from fontTools.varLib import instancer
 MOBILE = Path(__file__).resolve().parents[1]
 UI = MOBILE.parent / "internal" / "web" / "ui"
 LOOK = MOBILE / "lib" / "src" / "kit"
-NOTE = "// 由 tool/gen_look.py 从 internal/web/ui 生成，不手改。\n"
+NOTE = "// 由 tool/gen_look.py 从 internal/web/ui 生成，不手改。\n// dart format off\n"
 
 SCHEMES = ["craft", "fluent", "github", "graphite", "nord", "catppuccin", "solarized"]
 TOKENS = """bg surface surface-2 overlay control field border border-strong text muted faint accent accent-text
