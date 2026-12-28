@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/dl"
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 )
@@ -85,7 +87,7 @@ func TestImportModpackPendingClearedOnFailOrCancel(t *testing.T) {
 			if filepath.Base(p) == PendingReportFile {
 				instDir = filepath.Dir(p)
 				// 此时 finishImportPack 已设定 Pending 与告警，制造随后的 writeRunScript 失败
-				_ = os.Mkdir(filepath.Join(instDir, runScriptName()), 0o755)
+				_ = os.Mkdir(filepath.Join(instDir, launch.ScriptName(runtime.GOOS)), 0o755)
 			}
 		}
 

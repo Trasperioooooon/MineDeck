@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/dl"
 	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modcart"
@@ -1165,7 +1166,7 @@ func (c *cat) installCart(ctx context.Context, task *tasks.Task, t cartTarget, p
 	var firstErr error
 	for i, f := range files {
 		task.Logf("[%d/%d] %s：%s（%s）", i+1, len(files), fileLabel(f), f.FileName, mib(f.Size))
-		_, skipped, err := c.ModCart.Download(ctx, f, dir, task.ProgressFn("下载 "+f.FileName), inst.SwitchLogger(task, f.FileName))
+		_, skipped, err := c.ModCart.Download(ctx, f, dir, task.ProgressFn("下载 "+f.FileName), dl.SwitchLogger(task, f.FileName))
 		switch {
 		case err != nil:
 			task.Logf("  失败：%v", err)

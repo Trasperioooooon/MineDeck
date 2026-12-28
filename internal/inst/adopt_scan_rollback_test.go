@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"minedeck/internal/app"
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 )
 
@@ -238,7 +239,7 @@ func TestScanTrustsPreviousSettings(t *testing.T) {
 func TestAdoptRollsBackOnFailure(t *testing.T) {
 	m, user := adoptEnv(t)
 	dir := filepath.Join(user, "pack")
-	scriptName := runScriptName()
+	scriptName := launch.ScriptName(runtime.GOOS)
 	scriptBody := "@echo off\r\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt %*\r\n"
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		scriptBody = "#!/usr/bin/env sh\njava @user_jvm_args.txt @libraries/net/neoforged/neoforge/21.1.265/win_args.txt \"$@\"\n"

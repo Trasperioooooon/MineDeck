@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,11 +14,11 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Mac 版的真实路径（对应 realpath_windows.go，函数的用法和约定一样，这里只写和 Windows 不同的地方）。
-// 按打开以后的文件问系统它在哪（fcntl 的 F_GETPATH）：符号链接全部解开，/var 这类系统链接解成 /private/var，
-// 每一级的大小写按磁盘上的来（Mac 默认的文件系统不分大小写，Foo 和 foo 是同一个文件夹）。
+// 按打开后的文件确认真实路径，解开所有符号链接，并保留磁盘上每一级的大小写。
 
 // realPath 一个文件夹的真实路径；不存在的那几级原样接在还在的上层后面，一级都打不开就原样返回。
 func RealPath(p string) string {
@@ -63,16 +64,92 @@ func RealPathStrict(p string) (string, error) {
 // finalPath 问系统一个已有的文件或文件夹的真实路径；打不开返回 false。
 // O_EVTONLY：只为查路径，不要读权限，也不挡着卷被推出；O_NONBLOCK：碰上命名管道不卡住。
 func finalPath(p string) (string, bool) {
-	var fd int
-	err := ignoringEINTR(func() (err error) {
-		fd, err = unix.Open(p, unix.O_EVTONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-		return err
-	})
+	fd, st, err := openPath(p, unix.O_EVTONLY)
 	if err != nil {
 		return "", false
 	}
 	defer unix.Close(fd)
-	return fdPath(uintptr(fd))
+	return openedPath(p, fd, &st)
+}
+
+func openPath(p string, flags int) (int, unix.Stat_t, error) {
+	var fd int
+	var st unix.Stat_t
+	err := ignoringEINTR(func() (err error) {
+		fd, err = unix.Open(p, flags|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		return err
+	})
+	if err != nil {
+		return -1, st, &os.PathError{Op: "open", Path: p, Err: err}
+	}
+	if err := ignoringEINTR(func() error { return unix.Fstat(fd, &st) }); err != nil {
+		_ = unix.Close(fd)
+		return -1, st, &os.PathError{Op: "stat", Path: p, Err: err}
+	}
+	return fd, st, nil
+}
+
+// 同一文件有多个硬链接时，F_GETPATH 可能返回其他线程最近查找的名字。
+// 因此只用它解析父目录，末级按解开符号链接后的名字查找。
+func openedPath(p string, fd int, st *unix.Stat_t) (string, bool) {
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink == 1 {
+		return fdPath(uintptr(fd))
+	}
+	if st.Nlink == 0 {
+		return "", false
+	}
+	target, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", false
+	}
+	dir, err := os.OpenFile(filepath.Dir(target), os.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return "", false
+	}
+	defer dir.Close()
+	name, ok := diskName(dir, filepath.Base(target))
+	if !ok {
+		return "", false
+	}
+	parent, ok := fdPath(dir.Fd())
+	if !ok {
+		return "", false
+	}
+
+	// 打开后目录项可能已被替换。核对最终路径本身，不能跟随新出现的符号链接。
+	real := filepath.Join(parent, name)
+	var current unix.Stat_t
+	err = ignoringEINTR(func() error { return unix.Lstat(real, &current) })
+	if err != nil || current.Mode&unix.S_IFMT != unix.S_IFREG || current.Dev != st.Dev || current.Ino != st.Ino {
+		return "", false
+	}
+	return real, true
+}
+
+// 区分大小写的卷上，同一目录内可能有仅大小写不同的硬链接。
+// 优先使用逐字匹配的目录项，只有唯一匹配时才接受大小写或 Unicode 规范形式的差异。
+func diskName(dir *os.File, base string) (string, bool) {
+	want := norm.NFD.String(base)
+	var match string
+	count := 0
+	for {
+		names, err := dir.Readdirnames(128)
+		if err == io.EOF {
+			return match, count == 1
+		}
+		if err != nil {
+			return "", false
+		}
+		for _, name := range names {
+			if name == base {
+				return name, true
+			}
+			if strings.EqualFold(norm.NFD.String(name), want) {
+				match = name
+				count++
+			}
+		}
+	}
 }
 
 // ignoringEINTR 系统调用被信号打断（EINTR）就重做，直到不是 EINTR 为止，和 os 包内部的做法一样：网络盘（SMB、NFS）上 open 会被
@@ -111,29 +188,23 @@ func fdPath(fd uintptr) (string, bool) {
 // 带 O_NONBLOCK 打开再查 S_IFREG：遇到命名管道（FIFO）时直接打开会一直卡住等写入端，先非阻塞打开并用 Fstat
 // 确认是普通文件、问到落点后，再清掉 O_NONBLOCK 恢复常规读取行为。
 func OpenReal(p string) (*os.File, string, error) {
-	var fd int
-	err := ignoringEINTR(func() (err error) {
-		fd, err = unix.Open(p, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-		return err
-	})
+	fd, st, err := openPath(p, unix.O_RDONLY)
 	if err != nil {
-		return nil, "", &os.PathError{Op: "open", Path: p, Err: err}
-	}
-	var st unix.Stat_t
-	if err := ignoringEINTR(func() error { return unix.Fstat(fd, &st) }); err != nil {
-		_ = unix.Close(fd)
-		return nil, "", &os.PathError{Op: "stat", Path: p, Err: err}
+		return nil, "", err
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG {
 		_ = unix.Close(fd)
 		return nil, "", fmt.Errorf("不是普通文件: %s", filepath.Base(p))
 	}
-	real, ok := fdPath(uintptr(fd))
+	real, ok := openedPath(p, fd, &st)
 	if !ok {
 		_ = unix.Close(fd)
 		return nil, "", ErrRealPath
 	}
-	_ = unix.SetNonblock(fd, false)
+	if err := ignoringEINTR(func() error { return unix.SetNonblock(fd, false) }); err != nil {
+		_ = unix.Close(fd)
+		return nil, "", &os.PathError{Op: "fcntl", Path: p, Err: err}
+	}
 	return os.NewFile(uintptr(fd), p), real, nil
 }
 

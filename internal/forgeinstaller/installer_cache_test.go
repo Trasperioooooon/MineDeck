@@ -1,4 +1,4 @@
-package inst
+package forgeinstaller
 
 import (
 	"archive/zip"
@@ -14,6 +14,11 @@ import (
 
 	"minedeck/internal/app"
 )
+
+// 测试只在临时目录中复制依赖库，复用本包的原子复制函数。
+func copyTestFile(_ context.Context, src, dst string) error {
+	return copyFileAtomic(src, dst)
+}
 
 func makeFakeInstallerJar(t *testing.T, path string, files map[string][]byte) {
 	t.Helper()
@@ -80,7 +85,7 @@ func TestForgeVanillaRelPath(t *testing.T) {
 		makeFakeInstallerJar(t, jar, map[string][]byte{
 			"install_profile.json": []byte(`{"serverJarPath":"{ROOT}/libraries/net/minecraft/server/{MINECRAFT_VERSION}/server-{MINECRAFT_VERSION}.jar"}`),
 		})
-		got := ForgeVanillaRelPath(jar, "1.20.1")
+		got := VanillaRelPath(jar, "1.20.1")
 		want := filepath.Join("libraries", "net", "minecraft", "server", "1.20.1", "server-1.20.1.jar")
 		if got != want {
 			t.Fatalf("ForgeVanillaRelPath = %q, want %q", got, want)
@@ -93,7 +98,7 @@ func TestForgeVanillaRelPath(t *testing.T) {
 		makeFakeInstallerJar(t, jar, map[string][]byte{
 			"install_profile.json": []byte(`{"serverJarPath":"{LIBRARY_DIR}/net/minecraft/server/{MINECRAFT_VERSION}/server-{MINECRAFT_VERSION}.jar"}`),
 		})
-		got := ForgeVanillaRelPath(jar, "1.20.1")
+		got := VanillaRelPath(jar, "1.20.1")
 		want := filepath.Join("libraries", "net", "minecraft", "server", "1.20.1", "server-1.20.1.jar")
 		if got != want {
 			t.Fatalf("ForgeVanillaRelPath = %q, want %q", got, want)
@@ -105,7 +110,7 @@ func TestForgeVanillaRelPath(t *testing.T) {
 		makeFakeInstallerJar(t, jar, map[string][]byte{
 			"install_profile.json": []byte(`{"serverJarPath":"{SOMETHING}/server-{MINECRAFT_VERSION}.jar"}`),
 		})
-		got := ForgeVanillaRelPath(jar, "1.20.4")
+		got := VanillaRelPath(jar, "1.20.4")
 		want := filepath.Join("libraries", "net", "minecraft", "server", "1.20.4", "server-1.20.4.jar")
 		if got != want {
 			t.Fatalf("ForgeVanillaRelPath = %q, want %q", got, want)
@@ -117,7 +122,7 @@ func TestForgeVanillaRelPath(t *testing.T) {
 		makeFakeInstallerJar(t, jar, map[string][]byte{
 			"install_profile.json": []byte(`{"serverJarPath":"{ROOT}/custom/mc-{MINECRAFT_VERSION}.jar"}`),
 		})
-		got := ForgeVanillaRelPath(jar, "1.21.1")
+		got := VanillaRelPath(jar, "1.21.1")
 		want := filepath.Join("custom", "mc-1.21.1.jar")
 		if got != want {
 			t.Fatalf("ForgeVanillaRelPath = %q, want %q", got, want)
@@ -129,7 +134,7 @@ func TestForgeVanillaRelPath(t *testing.T) {
 		makeFakeInstallerJar(t, jar, map[string][]byte{
 			"install_profile.json": []byte(`{"serverJarPath":"../escape/server.jar"}`),
 		})
-		got := ForgeVanillaRelPath(jar, "1.20.4")
+		got := VanillaRelPath(jar, "1.20.4")
 		want := filepath.Join("libraries", "net", "minecraft", "server", "1.20.4", "server-1.20.4.jar")
 		if got != want {
 			t.Fatalf("ForgeVanillaRelPath = %q, want %q", got, want)
@@ -188,7 +193,7 @@ func TestInstallerLibraryCacheHarvestAndRestore(t *testing.T) {
 	installer2 := filepath.Join(dir2, "forge-1.20.1-installer.jar")
 	makeFakeInstallerJar(t, installer2, map[string][]byte{"install_profile.json": prof})
 
-	if n := restoreCachedLibraries(context.Background(), nil, dir2, installer2); n != 1 {
+	if n := restoreCachedLibraries(context.Background(), nil, dir2, installer2, copyTestFile); n != 1 {
 		t.Fatalf("restoreCachedLibraries = %d, want 1", n)
 	}
 	got, err := os.ReadFile(filepath.Join(dir2, "libraries", "com", "example", "good", "1.0", "good-1.0.jar"))
@@ -211,7 +216,7 @@ func TestPreserveInstallerLog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	saved := preserveInstallerLog(dir, "forge-1.20.1-installer.jar")
+	saved := PreserveLog(dir, "forge-1.20.1-installer.jar")
 	if saved == "" {
 		t.Fatalf("expected installer log to be preserved")
 	}

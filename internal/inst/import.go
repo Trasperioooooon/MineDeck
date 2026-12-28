@@ -67,13 +67,13 @@ func expandModpackURLs(urls []string) []string {
 
 // ModpackFetcher 造一批整合包文件的下载函数（导入整合包、工具箱转服务端包共用）：整批共用一个受控客户端（modpackHTTP），
 // 下载地址展开成 Modrinth CDN 的镜像和官方两个候选，「模组与插件」线路是「自动」时先测速；下载中换了线路，
-// 任务 t 的日志记一行、任务页亮那条提示（SwitchLogger）。有 SHA-1 就校验（对不上是 dl.ErrVerify）；dest 已经是对的文件时直接用。
+// 任务 t 的日志记一行、任务页亮那条提示（dl.SwitchLogger）。有 SHA-1 就校验（对不上是 dl.ErrVerify）；dest 已经是对的文件时直接用。
 // 可以并发调。
 func ModpackFetcher(t *tasks.Task) func(ctx context.Context, f modpack.File, dest string) error {
 	client := modpackHTTP()
 	return func(ctx context.Context, f modpack.File, dest string) error {
 		return dl.Fetch(ctx, dl.Request{URLs: expandModpackURLs(f.URLs), Dest: dest, SHA1: f.SHA1, Client: client, Probe: app.ProbeMods(), // 每个文件取一次：下载途中改了线路设置，后面的文件跟着变
-			OnSwitch: SwitchLogger(t, path.Base(f.Path))}, nil)
+			OnSwitch: dl.SwitchLogger(t, path.Base(f.Path))}, nil)
 	}
 }
 
@@ -236,7 +236,7 @@ func (m *Manager) applyModpack(ctx context.Context, t *tasks.Task, pack *modpack
 	}
 	files, dupDL := dedupeDownloads(files)
 	if len(dupDL) > 0 {
-		t.Logf("整合包清单里的这些文件和前面的落点只差大小写，在 %s 上是同一个文件，没有下载（留的是前面那个）：%s", caseSystem, shortNames(dupDL, 8))
+		t.Logf("整合包清单里的这些文件和前面的落点只差大小写，在 %s 上是同一个文件，没有下载（留的是前面那个）：%s", caseSystem, tasks.ShortNames(dupDL, 8))
 	}
 	if overrides, err := modpack.OverrideFiles(pack); err == nil { // 读不了的，应用覆盖目录那一步会报出来
 		conflicts := modpackCaseConflicts(files, dupDL, overrides)
@@ -304,10 +304,10 @@ func (m *Manager) applyModpack(ctx context.Context, t *tasks.Task, pack *modpack
 		return fmt.Errorf("应用整合包覆盖文件失败: %w", err)
 	}
 	if len(sink.notTaken) > 0 {
-		t.Logf("整合包覆盖文件夹里的这些文件没有采用（由 MineDeck 自己生成，或者名字写不成普通文件）：%s", shortNames(sink.notTaken, 8))
+		t.Logf("整合包覆盖文件夹里的这些文件没有采用（由 MineDeck 自己生成，或者名字写不成普通文件）：%s", tasks.ShortNames(sink.notTaken, 8))
 	}
 	if len(sink.dups) > 0 {
-		t.Logf("整合包覆盖文件夹里的这些文件和前面的文件只差大小写，在 %s 上是同一个文件，用的是后面这个：%s", caseSystem, shortNames(sink.dups, 8))
+		t.Logf("整合包覆盖文件夹里的这些文件和前面的文件只差大小写，在 %s 上是同一个文件，用的是后面这个：%s", caseSystem, tasks.ShortNames(sink.dups, 8))
 	}
 	// 覆盖目录可以带 server.properties：世界目录的名字指到服务器文件夹外面的整合包不要
 	// （服务器一启动就会去动那个文件夹，备份和还原也跟着找过去）。
@@ -645,20 +645,6 @@ func resolveCaseTarget(root, rel string) string {
 		cur = filepath.Join(cur, matched)
 	}
 	return path.Join(out...)
-}
-
-// shortNames 写进任务日志的文件清单：最多列 max 个，多的说一共几个。
-func shortNames(items []string, max int) string {
-	return shortNamesOf(items, len(items), max)
-}
-
-// shortNamesOf 同 shortNames，total 是一共几个（items 可能只记了前面一部分）。
-func shortNamesOf(items []string, total, max int) string {
-	shown := items[:min(len(items), max)]
-	if total <= len(shown) {
-		return strings.Join(shown, "、")
-	}
-	return strings.Join(shown, "、") + fmt.Sprintf("、…等 %d 个", total)
 }
 
 // overrideAllowed 整合包覆盖目录里的这个文件（rel 相对实例目录，斜杠分隔）能不能写进来。规矩见 runImport 里用它的地方。

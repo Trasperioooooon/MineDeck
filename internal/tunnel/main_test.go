@@ -3,6 +3,8 @@ package tunnel
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +58,27 @@ func fakeFrpcRun(out string) {
 	fmt.Println(rest)
 	if !exits {
 		time.Sleep(time.Minute) // 等 Stop 来结束它；用例出了错没停的，也不会一直留着
+	}
+}
+
+// useSelfAsFrpc 放好一个替身 frpc，启动以后按 out 打出几行（见 fakeFrpcRun）；只要它马上退出时传 "\nexit"。
+// 放进去的文件只用来通过 EnsureFrpc 的检查，不执行，真正启动的是这个测试程序自己。
+//
+// 不要复制系统的程序来当替身：macOS 不许系统程序换个位置启动，会把它杀掉，负责检查的 syspolicyd 也会跟着崩溃，
+// 反复几次以后整台电脑都启动不了新进程，只能强制重启。
+func useSelfAsFrpc(t *testing.T, out string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(frpcDir("custom"), frpcPlat.exe("frpc")), fakeFrpcExe())
+	old := startFrpc
+	t.Cleanup(func() { startFrpc = old })
+	startFrpc = func(cmd *exec.Cmd) error {
+		cmd.Path, cmd.Args = self, []string{self}
+		cmd.Env = append(cmd.Env, fakeFrpcRunEnv+"="+out)
+		return cmd.Start()
 	}
 }
 

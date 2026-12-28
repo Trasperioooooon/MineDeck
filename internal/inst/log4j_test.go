@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"minedeck/internal/dl/dltest"
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -179,9 +181,9 @@ func TestMigrateLog4j(t *testing.T) {
 	if err != nil || !slices.Equal(saved.ExtraJVM, want) {
 		t.Fatalf("instance.json：%v %q", err, saved.ExtraJVM)
 	}
-	script := mustRead(t, filepath.Join(dir, runScriptName()))
+	script := mustRead(t, filepath.Join(dir, launch.ScriptName(runtime.GOOS)))
 	if !strings.Contains(script, log4jXML17) || strings.Contains(script, log4jXML) {
-		t.Fatalf("%s 要跟着换：\n%s", runScriptName(), script)
+		t.Fatalf("%s 要跟着换：\n%s", launch.ScriptName(runtime.GOOS), script)
 	}
 	if _, err := os.Stat(filepath.Join(dir, log4jXML)); err != nil {
 		t.Fatalf("换下来的旧文件应留着：%v", err)
@@ -223,10 +225,10 @@ func TestMigrateLog4jOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	beforeJSON := mustRead(t, filepath.Join(dir, "instance.json"))
-	beforeScript := mustRead(t, filepath.Join(dir, runScriptName()))
+	beforeScript := mustRead(t, filepath.Join(dir, launch.ScriptName(runtime.GOOS)))
 
 	m.MigrateLog4j(context.Background())
-	if !slices.Equal(i.ExtraJVM, args) || mustRead(t, filepath.Join(dir, "instance.json")) != beforeJSON || mustRead(t, filepath.Join(dir, runScriptName())) != beforeScript {
+	if !slices.Equal(i.ExtraJVM, args) || mustRead(t, filepath.Join(dir, "instance.json")) != beforeJSON || mustRead(t, filepath.Join(dir, launch.ScriptName(runtime.GOOS))) != beforeScript {
 		t.Fatalf("没下载成不该动参数和文件：%q", i.ExtraJVM)
 	}
 	for _, f := range []string{log4jXML} {
@@ -532,8 +534,8 @@ func TestMigrateLog4jSkipsDownloadWhenOfficialOnDisk(t *testing.T) {
 		if err != nil || !slices.Contains(saved.ExtraJVM, tc.want) {
 			t.Fatalf("%s 的 instance.json 未写入 %s：%v %q", tc.inst.Name, tc.want, err, saved.ExtraJVM)
 		}
-		if script := mustRead(t, filepath.Join(tc.inst.Dir, runScriptName())); !strings.Contains(script, tc.want) {
-			t.Fatalf("%s 的 %s 未写入 %s：\n%s", tc.inst.Name, runScriptName(), tc.want, script)
+		if script := mustRead(t, filepath.Join(tc.inst.Dir, launch.ScriptName(runtime.GOOS))); !strings.Contains(script, tc.want) {
+			t.Fatalf("%s 的 %s 未写入 %s：\n%s", tc.inst.Name, launch.ScriptName(runtime.GOOS), tc.want, script)
 		}
 		if con := strings.Join(tc.inst.Console.Lines(), "\n"); strings.Contains(con, "⚠") {
 			t.Fatalf("%s 控制台不应报迁移告警：\n%s", tc.inst.Name, con)

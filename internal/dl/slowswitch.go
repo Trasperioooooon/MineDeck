@@ -51,10 +51,24 @@ func rateText(bps int64) string {
 }
 
 // SwitchLine 下载中换了线路（Request.OnSwitch 的三个参数）记的那一句：「从 A 下载 X 速度过慢（约 38 KB/秒），已切换至 B」。
-// 任务日志（inst.SwitchLogger）、服务器控制台（伙伴模组、装 Simple Voice Chat、资源页装模组）、Java 下载、软件更新的程序日志
+// 任务日志（SwitchLogger）、服务器控制台（伙伴模组、装 Simple Voice Chat、资源页装模组）、Java 下载、软件更新的程序日志
 // 都用这一份说法，别处不另拼。
 func SwitchLine(name, from, to string, bytesPerSec int64) string {
 	return fmt.Sprintf("从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, name, rateText(bytesPerSec), to)
+}
+
+type switchTask interface {
+	Logf(format string, a ...any)
+	NetSwitch(from, to string)
+}
+
+// SwitchLogger 给 Request.OnSwitch 用：下载中换了线路（B5-40），任务日志记一行，任务页那条「慢」写「已切换至 xxx（原线路速度过慢）」。
+// 待装清单、已装模组的在线更新也用它（ops/catalog）。
+func SwitchLogger(t switchTask, name string) func(from, to string, bytesPerSec int64) {
+	return func(from, to string, bytesPerSec int64) {
+		t.Logf("%s", SwitchLine(name, from, to, bytesPerSec))
+		t.NetSwitch(from, to)
+	}
 }
 
 // switchError 看门的决定换线路：这次尝试是它取消的，不是失败。

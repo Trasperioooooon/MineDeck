@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/launch"
 	"minedeck/internal/modpack"
 )
 
-// wantRunScript 启动脚本的名字，期望独立写死（不调 runScriptName 算：它的平台判断写反了也查得出来）：
+// wantRunScript 启动脚本的名字，期望独立写死（不调 launch.ScriptName 算：它的平台判断写反了也查得出来）：
 // Linux 和 Mac 上是 run.sh，别的系统是 run.bat。
 func wantRunScript() string {
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
@@ -23,8 +24,8 @@ func wantRunScript() string {
 
 // 启动脚本和接管时另存的旧脚本按系统取名，两个系统的名字写死。
 func TestRunScriptNameByOS(t *testing.T) {
-	if runScriptNameForOS("windows") != "run.bat" || runScriptNameForOS("linux") != "run.sh" {
-		t.Errorf("启动脚本：windows=%q linux=%q", runScriptNameForOS("windows"), runScriptNameForOS("linux"))
+	if launch.ScriptName("windows") != "run.bat" || launch.ScriptName("linux") != "run.sh" {
+		t.Errorf("启动脚本：windows=%q linux=%q", launch.ScriptName("windows"), launch.ScriptName("linux"))
 	}
 	if runScriptBackupForOS("windows") != "run.before-minedeck.bat" || runScriptBackupForOS("linux") != "run.before-minedeck.sh" {
 		t.Errorf("另存的旧脚本：windows=%q linux=%q", runScriptBackupForOS("windows"), runScriptBackupForOS("linux"))

@@ -1,4 +1,4 @@
-package inst
+package forgeinstaller
 
 import (
 	"archive/zip"
@@ -18,10 +18,10 @@ import (
 	"minedeck/internal/tasks"
 )
 
-// ForgeVanillaRelPath 从 Forge 安装器 jar 内的 install_profile.json 读取原版服务端预放置路径（serverJarPath），
+// VanillaRelPath 从 Forge 安装器 jar 内的 install_profile.json 读取原版服务端预放置路径（serverJarPath），
 // 展开 {ROOT} / {MINECRAFT_VERSION} 占位符；读取不到或不合法时回退到现代 Forge/NeoForge 约定路径
 // libraries/net/minecraft/server/<mc>/server-<mc>.jar。
-func ForgeVanillaRelPath(installerPath, mc string) string {
+func VanillaRelPath(installerPath, mc string) string {
 	fallback := filepath.Join("libraries", "net", "minecraft", "server", mc, "server-"+mc+".jar")
 	if installerPath == "" || mc == "" {
 		return fallback
@@ -260,24 +260,27 @@ func skipSharedLibCache(rel string) bool {
 	return strings.HasPrefix(rel, "net/minecraft/server/")
 }
 
+// CopyFileFunc 将 src 复制到 dst。调用方负责目标文件的硬链接检查。
+type CopyFileFunc func(ctx context.Context, src, dst string) error
+
 // restoreCachedLibraries 在运行 Forge/NeoForge 安装器前，把共享缓存 cache/libraries/ 中已校验通过的依赖库
 // 预复制到实例的 libraries/ 目录，减少重复下载。
-func restoreCachedLibraries(ctx context.Context, t *tasks.Task, dir, installerPath string) int {
+func restoreCachedLibraries(ctx context.Context, t *tasks.Task, dir, installerPath string, copyFileContext CopyFileFunc) int {
 	root := sharedLibCacheRoot()
 	if root == "" {
 		return 0
 	}
-	restored := copyListedLibraries(ctx, root, dir, installerPath)
+	restored := CopyListedLibraries(ctx, root, dir, installerPath, copyFileContext)
 	if restored > 0 && t != nil {
 		t.Logf("已从共享缓存复用 %d 个安装器依赖库", restored)
 	}
 	return restored
 }
 
-// copyListedLibraries 把 srcRoot（libraries 那一层，共享缓存或一台服务器自己的 libraries）里、安装器清单列着的、
+// CopyListedLibraries 把 srcRoot（libraries 那一层，共享缓存或一台服务器自己的 libraries）里、安装器清单列着的、
 // 校验对得上的依赖库复制到 dir/libraries；dir 里已经有的不动。返回复制了几个。原版服务端不在这里放（见 skipSharedLibCache）。
-// 重新安装核心时用它把服务器原有的好库先放进临时文件夹（见 seedInstallerLibraries）。
-func copyListedLibraries(ctx context.Context, srcRoot, dir, installerPath string) int {
+// 重新安装核心时用它把服务器原有的好库先放进临时文件夹（见 inst.seedInstallerLibraries）。
+func CopyListedLibraries(ctx context.Context, srcRoot, dir, installerPath string, copyFileContext CopyFileFunc) int {
 	specs := parseInstallerLibraries(installerPath)
 	if len(specs) == 0 {
 		return 0
@@ -375,8 +378,8 @@ const (
 	maxKeptInstallerLogs = 20
 )
 
-// preserveInstallerLog 在失败清理删除实例目录前，把安装器生成的日志文件复制到 <app.Base>/logs/installer/ 下保留。
-func preserveInstallerLog(dir, installerJar string) string {
+// PreserveLog 在失败清理删除实例目录前，把安装器生成的日志文件复制到 <app.Base>/logs/installer/ 下保留。
+func PreserveLog(dir, installerJar string) string {
 	if app.Base == "" || dir == "" {
 		return ""
 	}

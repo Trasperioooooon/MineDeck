@@ -13,6 +13,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/java"
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/tasks"
 )
@@ -403,7 +404,7 @@ func TestAdoptNeoForge(t *testing.T) {
 		"ops.json":                  "[]",
 	}
 	writeTree(t, dir, untouched)
-	writeTree(t, dir, map[string]string{runScriptName(): userScript, "user_jvm_args.txt": userArgs})
+	writeTree(t, dir, map[string]string{launch.ScriptName(runtime.GOOS): userScript, "user_jvm_args.txt": userArgs})
 	// 同一层还有一台 MineDeck 管过的服务器（带 instance.json），这次没有接管它
 	writeTree(t, filepath.Join(user, "neighbor"), map[string]string{
 		"instance.json": `{"name":"邻居","core":"vanilla","mc":"1.21.1","launchTarget":"jar:server.jar"}`,
@@ -435,17 +436,17 @@ func TestAdoptNeoForge(t *testing.T) {
 		}
 	}
 	if got := mustRead(t, filepath.Join(dir, runScriptBackup())); got != userScript {
-		t.Errorf("原来的 %s 没原样另存：%q", runScriptName(), got)
+		t.Errorf("原来的 %s 没原样另存：%q", launch.ScriptName(runtime.GOOS), got)
 	}
 	if got := mustRead(t, filepath.Join(dir, jvmArgsBackup)); got != userArgs {
 		t.Errorf("原来的 user_jvm_args.txt 没原样另存：%q", got)
 	}
-	// 参数文件按本机的分隔符写（launchArgs 用 filepath.FromSlash）：Windows 上是反斜杠；Mac 和 Linux 生成 run.sh
+	// 参数文件按本机的分隔符写（launch.Args 用 filepath.FromSlash）：Windows 上是反斜杠；Mac 和 Linux 生成 run.sh
 	argsArg := "@" + filepath.FromSlash("libraries/net/neoforged/neoforge/21.1.265/win_args.txt")
-	script := mustRead(t, filepath.Join(dir, runScriptName()))
+	script := mustRead(t, filepath.Join(dir, launch.ScriptName(runtime.GOOS)))
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
-		if !isOurRunSh([]byte(script)) || !strings.Contains(script, shQuoteArg(java)) || !strings.Contains(script, shQuoteArg("-Xmx6144M")) ||
-			!strings.Contains(script, shQuoteArg("-Dfoo=bar")) || !strings.Contains(script, shQuoteArg(argsArg)) {
+		if !isOurRunSh([]byte(script)) || !strings.Contains(script, quoteRunScriptArg(java)) || !strings.Contains(script, quoteRunScriptArg("-Xmx6144M")) ||
+			!strings.Contains(script, quoteRunScriptArg("-Dfoo=bar")) || !strings.Contains(script, quoteRunScriptArg(argsArg)) {
 			t.Errorf("生成的 run.sh：%s", script)
 		}
 		if st, err := os.Stat(filepath.Join(dir, "run.sh")); err != nil || st.Mode().Perm() != 0o755 {
@@ -481,7 +482,7 @@ func TestAdoptNeoForge(t *testing.T) {
 	}
 
 	// 再接管一次别的名字也不行；备份只留最早那份（用户的原件），不会被 MineDeck 生成的覆盖
-	if _, err := backupOnce(dir, runScriptName(), runScriptBackup()); err != nil {
+	if _, err := backupOnce(dir, launch.ScriptName(runtime.GOOS), runScriptBackup()); err != nil {
 		t.Fatal(err)
 	}
 	if got := mustRead(t, filepath.Join(dir, runScriptBackup())); got != userScript {
@@ -516,7 +517,7 @@ func TestAdoptPicksJava(t *testing.T) {
 		t.Errorf("eula.txt：%q", got)
 	}
 	if _, err := os.Stat(filepath.Join(dir, runScriptBackup())); err == nil {
-		t.Errorf("原来没有 %s，不该有备份", runScriptName())
+		t.Errorf("原来没有 %s，不该有备份", launch.ScriptName(runtime.GOOS))
 	}
 
 	// 版本清单里没有、jar 里也没写：说明要手动选 Java，什么都不写
@@ -648,7 +649,7 @@ func TestReleaseThenAdoptBack(t *testing.T) {
 		t.Error("接管回来后留底的 .bak 应该清掉")
 	}
 	if _, err := os.Stat(filepath.Join(dir, runScriptBackup())); err == nil {
-		t.Errorf("MineDeck 自己生成的 %s 不用备份", runScriptName())
+		t.Errorf("MineDeck 自己生成的 %s 不用备份", launch.ScriptName(runtime.GOOS))
 	}
 	if got := app.InstanceDirs(); !slices.Equal(got, []string{dir}) {
 		t.Errorf("接管回来后应重新登记这个文件夹：%v", got)

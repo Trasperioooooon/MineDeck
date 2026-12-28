@@ -134,7 +134,7 @@ func addLog4jFlags(ctx context.Context, t *tasks.Task, i *Instance, noLookups bo
 			return
 		}
 	}
-	if err := fetchLog4jXML(ctx, i.Dir, xml, SwitchLogger(t, xml)); err != nil {
+	if err := fetchLog4jXML(ctx, i.Dir, xml, dl.SwitchLogger(t, xml)); err != nil {
 		t.Logf("log4j 防护配置没下载成（%v）。服务器照样能开，但 %s 只靠这份配置防 log4shell，现在等于没防，先别让不认识的人进服", err, i.MC)
 		return
 	}
@@ -184,7 +184,7 @@ func restoreLog4jXML(ctx context.Context, t *tasks.Task, i *Instance) {
 		if !slices.Contains(args, log4jConfigKey+name) {
 			continue
 		}
-		if err := fetchLog4jXML(ctx, i.Dir, name, SwitchLogger(t, name)); err != nil {
+		if err := fetchLog4jXML(ctx, i.Dir, name, dl.SwitchLogger(t, name)); err != nil {
 			t.Logf("⚠ 没能确认 log4j 防护配置是官方的那一份（%v）。联网以后可以删掉服务器文件夹里的 %s 再重新导入", err, name)
 		}
 	}

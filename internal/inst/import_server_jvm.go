@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"minedeck/internal/jvmscript"
+	"minedeck/internal/launch"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
@@ -220,8 +221,8 @@ func filterScriptJVM(args []string) scriptJVM {
 	var sj scriptJVM
 	total := 0
 	for _, a := range args {
-		if strings.EqualFold(a, fullStackTraceFlag) {
-			// launchArgs 已默认附带 -XX:-OmitStackTraceInFastThrow：导入自有 run.bat 或外部脚本时不重复塞进自定义参数，也不算「没带」；
+		if strings.EqualFold(a, launch.FullStackTraceFlag) {
+			// launch.Args 已默认附带 -XX:-OmitStackTraceInFastThrow：导入自有 run.bat 或外部脚本时不重复塞进自定义参数，也不算「没带」；
 			// 若脚本显式写了 -XX:+OmitStackTraceInFastThrow，仍照常带入以保留覆盖。
 			continue
 		}
@@ -313,7 +314,7 @@ func applyVariablesJVM(t *tasks.Task, inst *Instance, pack *modpack.Pack) {
 // reportScriptJVM 把认出来的 JVM 参数（sj）里能带的放进 inst.ExtraJVM，带了哪些、没带哪些写进任务日志和任务的结果（告警）。
 func reportScriptJVM(t *tasks.Task, inst *Instance, sj scriptJVM) {
 	if len(sj.memory) > 0 {
-		t.Logf("%s 里的内存设置（%s）没有用，内存按导入页上填的 %d MB", sj.script, shortNames(sj.memory, 8), inst.XmxMB)
+		t.Logf("%s 里的内存设置（%s）没有用，内存按导入页上填的 %d MB", sj.script, tasks.ShortNames(sj.memory, 8), inst.XmxMB)
 	}
 	if len(sj.carried)+len(sj.dropped) == 0 {
 		return
@@ -331,7 +332,7 @@ func reportScriptJVM(t *tasks.Task, inst *Instance, sj scriptJVM) {
 	note := "只带调性能的几类（-XX: 的开关和数值、-Xss 这几样、-D 里不是 Java 自己的设置的）；内存按导入页上填的；" +
 		"能让 Java 另外加载程序、执行命令、往别处写文件、改代理的和日志配置一律不带，需要的话确认可信以后到「设置 → 启动与内存」里自己加。"
 	if len(sj.carried) > 0 {
-		t.Logf("%s 里的这些 JVM 参数带到了「自定义 JVM 参数」：%s", sj.script, shortNames(sj.carried, 20))
+		t.Logf("%s 里的这些 JVM 参数带到了「自定义 JVM 参数」：%s", sj.script, tasks.ShortNames(sj.carried, 20))
 		note = "带过来的在「设置 → 启动与内存」的自定义 JVM 参数里：" + strings.Join(sj.carried, " ") +
 			"。它们是给原来那个 Java 写的，换了大版本以后有的可能不认（比如老的 -XX:+UseConcMarkSweepGC），开不了服就到那里删掉。" + note
 	}
@@ -340,7 +341,7 @@ func reportScriptJVM(t *tasks.Task, inst *Instance, sj scriptJVM) {
 		names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
 	}
 	if len(names) > 0 {
-		t.Logf("%s 里的这些 JVM 参数没带过来：%s", sj.script, shortNames(names, 20))
+		t.Logf("%s 里的这些 JVM 参数没带过来：%s", sj.script, tasks.ShortNames(names, 20))
 	}
 	t.AddWarning(tasks.Warning{Kind: "script-jvm", Title: title, Note: note, Items: warnItems(names, len(names), "个")})
 }
@@ -387,7 +388,7 @@ func ValidateRestrictedExtraJVMWithDir(args, keep []string, allowJavaAgentInstDi
 	}
 	for _, raw := range args {
 		a := strings.TrimSpace(raw)
-		if a == "" || old[raw] || old[a] || strings.EqualFold(a, fullStackTraceFlag) {
+		if a == "" || old[raw] || old[a] || strings.EqualFold(a, launch.FullStackTraceFlag) {
 			continue
 		}
 		if strings.HasPrefix(a, "-javaagent") {

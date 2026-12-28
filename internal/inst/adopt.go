@@ -15,6 +15,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/errhint"
 	"minedeck/internal/java"
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
@@ -70,6 +71,17 @@ const (
 	jvmArgsBackup = "user_jvm_args.before-minedeck.txt"
 )
 
+func runScriptBackup() string {
+	return runScriptBackupForOS(runtime.GOOS)
+}
+
+func runScriptBackupForOS(goos string) string {
+	if goos == "linux" || goos == "darwin" {
+		return runShBackup
+	}
+	return runBatBackup
+}
+
 // ScanAdopt 识别一个已有的服务器文件夹（只读），给界面预填。
 func (m *Manager) ScanAdopt(dir string) (*AdoptScan, error) {
 	return m.ScanAdoptWithRoot(dir, "")
@@ -118,7 +130,7 @@ func sanitizeUntrustedAdoptScan(sc *AdoptScan) {
 				names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
 			}
 			sc.Notes = append(sc.Notes, fmt.Sprintf("出于远程接管安全限制，目录中 %d 个高危或不受支持的 JVM 参数不会自动带入：%s",
-				len(names), shortNames(names, 12)))
+				len(names), tasks.ShortNames(names, 12)))
 		}
 	}
 	if sc.prev != nil && (len(sc.prev.Policies.Schedules) > 0 || sc.prev.Policies.CrashRestart) {
@@ -163,7 +175,7 @@ func applyAdoptedPrevAndArgs(t *tasks.Task, inst *Instance, sc *AdoptScan, req A
 				for _, d := range sj.dropped {
 					names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
 				}
-				t.Logf("远程接管已过滤旧 instance.json 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), shortNames(names, 12))
+				t.Logf("远程接管已过滤旧 instance.json 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), tasks.ShortNames(names, 12))
 			}
 			if n := len(p.Policies.Schedules); n > 0 || p.Policies.CrashRestart {
 				t.Logf("远程接管未带入原有的定时任务（%d 条）与崩溃自动重启设置，需要时请在设置中重新添加", n)
@@ -179,7 +191,7 @@ func applyAdoptedPrevAndArgs(t *tasks.Task, inst *Instance, sc *AdoptScan, req A
 				for _, d := range sj.dropped {
 					names = append(names, fmt.Sprintf("%s（%s）", clipArg(d.arg), d.why))
 				}
-				t.Logf("远程接管已过滤 user_jvm_args.txt 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), shortNames(names, 12))
+				t.Logf("远程接管已过滤 user_jvm_args.txt 中的 %d 个高危或不受支持 JVM 参数：%s", len(names), tasks.ShortNames(names, 12))
 			}
 			extra = sj.carried
 		}
@@ -601,7 +613,7 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 	applyAdoptedPrevAndArgs(t, inst, sc, req, dir, isArgs, false)
 
 	// 下面开始动文件夹里的文件。会改到的几个先记下原样：中途哪一步失败，就全部恢复，文件夹和接管之前一模一样。
-	touched := []string{runScriptName(), runScriptBackup(), "instance.json", "instance.json.tmp"}
+	touched := []string{launch.ScriptName(runtime.GOOS), runScriptBackup(), "instance.json", "instance.json.tmp"}
 	if isArgs {
 		touched = append(touched, "user_jvm_args.txt", jvmArgsBackup)
 	}
