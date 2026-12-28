@@ -94,12 +94,26 @@ func parseLines(raw []string, events mclog.Events) []line {
 	return ls
 }
 
+// Reinstall 描述当前服务器可用的重装方式，由掌握完整实例设置的操作层判断。
+type Reinstall uint8
+
+const (
+	NoReinstall Reinstall = iota
+	ReplaceFiles
+	RunInstaller
+	ReplaceProxy
+)
+
+// AnalyzeWeb 仅用于网页的本地诊断，其他消费者保留原来的报告。
+func AnalyzeWeb(in Input, mode Reinstall) Report { return analyze(in, true, mode) }
+
 // Analyze 按规则逐条检查。
-func Analyze(in Input) Report {
+func Analyze(in Input) Report { return analyze(in, false, NoReinstall) }
+func analyze(in Input, web bool, mode Reinstall) Report {
 	ls := parseLines(in.Lines, in.Events)
 	rep := Report{Findings: []Finding{}, Lines: len(ls)}
 	rep.Crashed, rep.Exit = exitState(in.Core, in.Lines, in.Events)
-	ctx := &ruleCtx{in: in, ls: ls}
+	ctx := &ruleCtx{in: in, ls: ls, web: web, reinstall: mode}
 	for _, r := range rules {
 		if f := r(ctx); f != nil {
 			if f.Severity == "" {
@@ -212,8 +226,10 @@ func exitState(core string, lines []string, events mclog.Events) (crashed bool, 
 
 // ruleCtx 规则共用的东西。
 type ruleCtx struct {
-	in Input
-	ls []line
+	web       bool
+	reinstall Reinstall
+	in        Input
+	ls        []line
 }
 
 // find 找匹配 re 的行（跳过聊天和 MineDeck 的行），返回下标。

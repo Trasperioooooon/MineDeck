@@ -845,7 +845,7 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 	if portable && major > 0 {
 		f.JavaBroken = &JavaBroken{Major: major}
 		why := "文件可能已被杀毒软件删除或磁盘异常"
-		if hostOS == "linux" {
+		if hostOS == "linux" || (c.web && hostOS == "darwin") {
 			why = "文件可能被误删或磁盘异常"
 		}
 		if missingPart != "" {
@@ -867,7 +867,7 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 			source = "开服验证使用的 Java"
 			fix = "在「设置 → Java 运行时」中检查 MineDeck 下载的 Java"
 		}
-		if missingPart != "" && hostOS == "linux" {
+		if missingPart != "" && (hostOS == "linux" || (c.web && hostOS == "darwin")) {
 			f.Summary = fmt.Sprintf("%s 缺少 %s，文件可能被误删或已损坏", source, missingPart)
 		} else if missingPart != "" {
 			f.Summary = fmt.Sprintf("%s 缺少 %s，文件可能已被杀毒软件删除或损坏", source, missingPart)
@@ -949,7 +949,17 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 		return nil
 	}
 	fixes := []string{"重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变"}
-	if hostOS != "linux" { // Linux 上没有杀毒软件删文件这回事，不提排除项
+	if c.web {
+		switch c.reinstall {
+		case NoReinstall:
+			fixes = nil
+		case ReplaceFiles:
+			fixes[0] = "重新安装核心：只重新下载并替换核心文件，存档、模组、插件与配置保持不变"
+		case ReplaceProxy:
+			fixes[0] = "重新安装核心：只重新下载并替换核心文件，插件与配置保持不变"
+		}
+	}
+	if len(fixes) > 0 && hostOS != "linux" { // 不能重装时也不能建议排除后再重装
 		fixes = append(fixes, "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装")
 	}
 	return &Finding{
@@ -1255,9 +1265,9 @@ func ruleMemory(c *ruleCtx) *Finding {
 		f.Summary = "最大内存设置过高，本机可用内存不足，Java 虚拟机未能启动"
 		if c.in.Temp {
 			f.Fixes = []string{"在「验证设置」中调小内存"}
-		} else if s := c.suggestMB(false); s > 0 {
+		} else if s := c.suggestMB(false); s > 0 && (!c.web || s < c.in.XmxMB) {
 			f.Fixes = []string{fmt.Sprintf("将最大内存调低至 %d MB 左右（当前 %d MB，本机可用约 %d MB）", s, c.in.XmxMB, c.in.AvailMB)}
-		} else {
+		} else if !c.web || s == 0 {
 			f.Fixes = []string{"在「设置 → 启动与内存」中调小最大内存，低于本机可用内存 1–2 GB"}
 		}
 		if hostOS == "linux" { // 服务器上一般没有浏览器、游戏客户端
