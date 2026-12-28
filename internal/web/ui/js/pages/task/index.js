@@ -43,7 +43,7 @@ const PENDING_BATCH_LIMIT = 500;
 const KNOWN_PIXEL = new Set(PIXEL_CORES);
 const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
-const LEFTOVER_HINT = "文件夹未能自动清理：会列在首页上方「未建完的文件夹」中，可前往处理。";
+const LEFTOVER_HINT = "文件夹未能自动清理，可能仍有残留文件。请先在首页「未建完的文件夹」中查看；如未列出，再检查服务器存放位置。";
 const TUNNEL_CLEANUP_HINT = "未能自动清理新建的临时隧道，请前往「设置 → 内网穿透」或服务商后台检查清理。";
 const PEND_TIP = "这些文件无法自动下载，需逐项选择处理方式：用本地文件代替、跳过，或在确认第三方站点可信后下载。已跳过的文件后续仍可在服务器详情页处理。";
 const SLOW_TIP_DL = "下载较慢或正在重试。可检查网络或代理；网络恢复后将自动继续下载，无需重新开始。";
@@ -77,7 +77,7 @@ const KIND_SPECS = {
   "": {
     from: "new",
     title: "正在创建服务器",
-    sub: "正在下载 Java 和服务端。",
+    sub: "正在下载创建服务器所需的文件。",
     done: "服务器已建好",
     doneSub: "Java、服务端与配置均已就绪",
     fail: "服务器创建失败",
@@ -469,6 +469,7 @@ export function mount(ctx) {
   function specOf(t) {
     const k = String(t?.kind || "");
     const base = KIND_SPECS[k] || KIND_SPECS[""];
+    if (base === KIND_SPECS[""] && (t.cancelling || progressKind(t) !== "download")) return { ...base, sub: "" };
     if (k === "adopt" && isAdoptCopy(t, getTaskMeta(taskId))) {
       return {
         ...base,
@@ -562,7 +563,7 @@ export function mount(ctx) {
     builtForId = "";
     const ico = h("span", {
       class: "tk-gone-ico",
-      "data-tip": "后台任务记录仅在本次运行期间保留，重启 MineDeck 后将清空",
+      "data-tip": "找不到这条任务记录",
       html: icon("clock"),
     });
     const el = h("div", { class: "tk-gone" },
@@ -927,7 +928,7 @@ export function mount(ctx) {
     if (lblEl.textContent !== lbl) lblEl.textContent = lbl;
     if (bytesEl.textContent !== bytes) bytesEl.textContent = bytes;
     if (pctEl.textContent !== pctText) pctEl.textContent = pctText;
-    const pctVal = String(Math.round(pctNum));
+    const pctVal = String(Math.floor(pctNum));
     if (xpEl.getAttribute("aria-valuenow") !== pctVal) xpEl.setAttribute("aria-valuenow", pctVal);
 
     if (key !== prevProgKey) {
@@ -1222,7 +1223,7 @@ export function mount(ctx) {
         acts.push(h("button", {
           type: "button",
           class: "k-btn k-btn-sm",
-          text: "前往网络与联机",
+          text: "前往联机",
           onclick: () => go(`/inst/${encodeURIComponent(inst)}/net`),
         }));
       } else if (w.kind === "java-req" && inst) {
