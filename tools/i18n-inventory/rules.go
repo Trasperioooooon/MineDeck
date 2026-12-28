@@ -271,7 +271,7 @@ func goPresentation(l literal, call string) (string, string) {
 			return plan, "操作展示字段 " + l.field + " " + l.variable
 		}
 	}
-	if c := anyCall(l, "t.AddWarning", "task.AddWarning", "c.Mgr.Tasks.New", "s.spTasks().New", "s.spCheckDisk",
+	if c := anyCall(l, "t.AddWarning", "task.AddWarning", "c.Mgr.Tasks.New", "c.Mgr.Tasks.NewWithInfo", "s.spTasks().New", "s.spCheckDisk",
 		"c.filesTask", "m.pendingLog"); c != "" {
 		return task, "后台任务或警告 " + c
 	}
@@ -285,7 +285,8 @@ func goPresentation(l literal, call string) (string, string) {
 		return diag, "排错规则的结论、详情或修复建议"
 	}
 	if c := anyCall(l, "t.Logf", "task.Logf", "t.appendLog", "t.Warn", "t.Warnf", "t.Warning", "t.Step",
-		"t.Progress", "t.ProgressFn", "t.SetLabel", "t.Fail", "t.Done", "m.Tasks.New", "c.Tasks.New",
+		"t.Progress", "t.ProgressFn", "t.ProgressWith", "t.JavaDownloadProgress", "t.FileDownloadProgress",
+		"task.FileDownloadProgress", "t.SetLabel", "t.Fail", "t.Done", "m.Tasks.New", "m.Tasks.NewWithInfo", "c.Tasks.New",
 		"tasks.New"); c != "" {
 		return task, "任务事件 " + c
 	}
