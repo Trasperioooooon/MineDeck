@@ -11,7 +11,7 @@ import (
 	"minedeck/internal/music"
 )
 
-// 九个接口都通、都走操作层：vanilla 实例不支持，开始广播、装 SVC 和桥接模组报原因；开始广播、列音源、
+// 音乐接口都走操作层：vanilla 实例不支持，开始广播、装 SVC 和桥接模组报原因；开始广播、列音源、
 // 确认整机录音只能在本机；局域网可以看状态、停止广播；开始广播的尝试也写进操作记录。
 func TestMusicRoutes(t *testing.T) {
 	e := newFullEnv(t)
@@ -57,6 +57,8 @@ func TestMusicRoutes(t *testing.T) {
 		{"GET", "/api/music/sources", "", sourcesLocalCode, sourcesLocalErr, nil},
 		{"POST", "/api/music/confirm-system", "", 403, "要在这台电脑上确认", []reqOpt{fromLAN}},
 		{"POST", "/api/music/confirm-system", "", confirmLocalCode, confirmLocalErr, nil},
+		{"POST", "/api/music/open-settings", "", 403, "打开系统设置", []reqOpt{fromLAN}},
+		{"POST", "/api/music/open-settings", `{"url":"about:blank"}`, 400, "打开系统设置", nil},
 	}
 	for _, c := range cases {
 		rec := e.call(t, c.method, c.path, c.body, c.code, c.opts...)

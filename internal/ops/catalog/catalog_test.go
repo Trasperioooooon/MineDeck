@@ -106,7 +106,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 	// 音乐共享（第五阶段）：开始、停止广播这类操作只能由人来（§8.6）
 	for level, names := range map[ops.Level][]string{
 		ops.Read: {"music.status"}, ops.Write: {"music.bridge.install", "music.svc.install", "music.voicehost.set"},
-		ops.HumanOnly: {"music.sources", "music.start", "music.stop", "music.settings.set", "music.system.confirm"},
+		ops.HumanOnly: {"music.sources", "music.start", "music.stop", "music.settings.set", "music.settings.open", "music.system.confirm"},
 	} {
 		want[level] = append(want[level], names...)
 	}
@@ -185,7 +185,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 		"ai.assistant.set,ai.models.list,ai.prices.refresh,ai.prices.set,ai.profile.save,ai.profile.use,ai.profile.remove,ai.quota.set,ai.test,"+
 		"gameai.set,gameai.whitelist,"+ // 第四阶段：授权名单和命令模板只能在本机改（§3.3）
 		"host.openpath,host.pickdir,instance.adopt,instance.adopt.scan,instance.creating.discard,instance.creating.list,instance.import,instance.import.pending,instance.import.pending.resolve,instance.opendir,java.add,java.remove"+
-		",music.sources,music.start,music.system.confirm"+ // 第五阶段
+		",music.sources,music.start,music.settings.open,music.system.confirm"+ // 第五阶段
 		",toolbox.serverpack.import,toolbox.serverpack.save,toolbox.serverpack.supplement,toolbox.serverpack.trust"+
 		",world.import.scanpath", ",") // 地图导入：读本机文件夹
 	wantLocal = append(wantLocal, stageLocalOnly...)

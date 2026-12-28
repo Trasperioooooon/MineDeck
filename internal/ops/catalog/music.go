@@ -10,6 +10,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/bridge"
 	"minedeck/internal/inst"
+	"minedeck/internal/music"
 	"minedeck/internal/musicshare"
 	"minedeck/internal/ops"
 )
@@ -19,7 +20,9 @@ import (
 // 风险等级：看状态是读操作；装桥接模组、改 voice_host 是普通的写操作（和装模组、改配置一样，AI 提出、人确认）。
 // 开始和停止广播、列音源、改「我在游戏里的名字」和音量、确认整机录音都是「仅人工」：AI 永远不能替人开始放歌，
 // 也碰不到这台电脑上有哪些程序在出声（§8.6）。开始广播、列音源、确认整机录音还「仅本机」：录的是这台电脑的声音，
-// 要人坐在这台电脑前；局域网登录的设备可以看状态、停止广播。
+// 要人坐在这台电脑前；局域网登录的设备可以看状态、停止广播。打开录音权限设置也只允许本机人工操作。
+
+var openAudioSettings = music.OpenAudioSettings
 
 // NewMusic 按程序目录建音乐共享：设置放在 <程序目录>/data/music/。广播自己停下（关服、音乐软件退出、
 // 连不上桥接模组、退出 MineDeck）时，经 onAutoStop 记一条操作记录。
@@ -108,11 +111,36 @@ func (c *cat) musicOps() {
 	})
 
 	c.reg.Register(&ops.Op{
+		Name: "music.settings.open", Title: "打开系统设置", Level: ops.HumanOnly, LocalOnly: true, NoLog: true,
+		Desc: "打开 macOS 系统音频录制权限设置页面，仅限本机人工操作，不会自动授予权限。",
+		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			if isLinuxHeadless() {
+				return nil, headlessUnsupportedErr("打开系统设置")
+			}
+			// 无参数操作。即使页面额外提交了地址，也不交给系统处理。
+			args, err := bind[map[string]any](a)
+			if err != nil {
+				return nil, err
+			}
+			if len(args) != 0 {
+				return nil, ops.Errorf(400, "无法打开系统设置")
+			}
+			if err := openAudioSettings(ctx); err != nil {
+				if errors.Is(err, music.ErrSettingsUnavailable) {
+					return nil, ops.Wrap(400, err)
+				}
+				return nil, ops.Wrap(500, err)
+			}
+			return "ok", nil
+		},
+	})
+
+	c.reg.Register(&ops.Op{
 		Name: "music.start", Title: "开始音乐广播", Level: ops.HumanOnly, LocalOnly: true, LocalMsg: localStart,
-		Desc: "录这台电脑上一个程序的声音（Win11）或整机的声音，经桥接模组和 SVC 播给服务器里的玩家。同一时间只能有一个广播；" +
+		Desc: "录这台电脑上一个程序的声音或整机的声音，经桥接模组和 SVC 播给服务器里的玩家。同一时间只能有一个广播；" +
 			"整机录音要先确认过提醒（music.system.confirm）。",
 		Params: withInst(map[string]*ops.Schema{
-			"mode":   ops.String("采集方式：process 只录一个程序（Win11），system 整机录音").OneOf("process", "system"),
+			"mode":   ops.String("采集方式：process 只录一个程序，system 整机录音").OneOf("process", "system"),
 			"pid":    ops.Integer("只录一个程序时：它的进程号（见 music.sources）").Range(0, 4294967295),
 			"exe":    ops.String("只录一个程序时：程序名（只用来显示，下次默认选它）").Len(0, 260),
 			"device": ops.String("整机录音时：播放设备的 ID（见 music.sources）；不填用上次选的，没选过用系统默认").Len(0, 512),
