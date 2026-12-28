@@ -51,7 +51,7 @@ class HostService : Service() {
         val builder = Notification.Builder(this, channel)
             .setContentTitle("MineDeck · $title")
             .setContentText(getString(if (running) R.string.host_running else R.string.host_preparing))
-            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setSmallIcon(R.drawable.ic_stat_host)
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
         if (running) builder.addAction(Notification.Action.Builder(null, getString(R.string.host_stop), stop).build())
         return builder.build()
@@ -92,8 +92,9 @@ class HostService : Service() {
         return START_NOT_STICKY
     }
 
+    // 从最近任务中划掉应用不等于停服，玩家还在线。由通知里的「保存并停止」结束。
     override fun onTaskRemoved(rootIntent: Intent?) {
-        runtime.cancelService()
+        if (active) thread(name = "md-flush") { runtime.flush() }
         super.onTaskRemoved(rootIntent)
     }
 

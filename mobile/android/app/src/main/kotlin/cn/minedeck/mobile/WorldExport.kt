@@ -13,6 +13,12 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
+/** 写入失败是不是因为空间不足，下载、解压和导出共用。 */
+internal fun Throwable.isStorageFull() = generateSequence(this) { it.cause }.any {
+    (it is ErrnoException && it.errno == OsConstants.ENOSPC) ||
+        it.message?.contains("ENOSPC") == true || it.message?.contains("No space left") == true
+}
+
 /** 和启停共用 runtime 的锁。持锁只做状态切换，压缩、进程等待与文档写入均在后台。 */
 internal class WorldExport(
     private val context: Context,
@@ -138,12 +144,8 @@ internal class WorldExport(
     }
 
     private fun fail(e: Exception, fallback: String): Exception {
-        val noSpace = generateSequence<Throwable>(e) { it.cause }.any {
-            (it is ErrnoException && it.errno == OsConstants.ENOSPC) ||
-                it.message?.contains("ENOSPC") == true || it.message?.contains("No space left") == true
-        }
         val code = when {
-            noSpace -> "storage"
+            e.isStorageFull() -> "storage"
             e.message in setOf("save", "storage", "missingArchive", "missingWorld") -> e.message!!
             else -> fallback
         }

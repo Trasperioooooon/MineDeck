@@ -17,11 +17,17 @@ import java.util.Date
 import java.util.Locale
 import java.util.Properties
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** 只管理本应用私有的原版服务器。Activity 和 Flutter 导航重建不拥有 Java 进程。 */
 internal class HostRuntime private constructor(private val context: Context) {
     companion object {
         private const val TAG = "MineDeckHost"
+
+        // 保存和停止通常只要几秒。留得比导出的等待时间短，超时后由导出一侧报告没有保存成功。
+        private const val STOP_LIMIT_SECONDS = 100L
+        private const val DEFAULT_NAME = "Minecraft"
         private var instance: HostRuntime? = null
         @Synchronized fun get(context: Context) = instance ?: HostRuntime(context.applicationContext)
             .also { instance = it }
@@ -70,6 +76,7 @@ internal class HostRuntime private constructor(private val context: Context) {
     private var saveRequested = false
     private var saveConfirmed = false
     private var saveError = false
+    private var forced = false
     val export = WorldExport(context, this, java.server)
 
     @Synchronized private fun log(raw: String) {
@@ -101,7 +108,7 @@ internal class HostRuntime private constructor(private val context: Context) {
             "wifi" to (current != null), "vivo" to isVivo,
             "confirmed" to prefs.getBoolean("powerConfirmed", false),
             "agreed" to created, "heap" to heap, "heaps" to heaps, "version" to VanillaServer.VERSION,
-            "name" to prefs.getString("name", "口袋小镇").orEmpty(),
+            "name" to prefs.getString("name", DEFAULT_NAME).orEmpty(),
             "progress" to progress, "error" to error, "revision" to revision, "run" to runId,
             "world" to (level.length() > 0), "elapsed" to elapsed,
             "last" to prefs.getString("last", "").orEmpty(),
@@ -156,7 +163,7 @@ internal class HostRuntime private constructor(private val context: Context) {
         check(agreed || created) { "terms" }
         check(game.lan() != null) { "wifi" }
         if (!created) {
-            val label = name.trim().take(40).ifBlank { "口袋小镇" }
+            val label = name.trim().take(40).ifBlank { DEFAULT_NAME }
             require(label.none { it.isISOControl() || it in "/\\:*?\"<>|" }) { "invalid" }
             check(prefs.edit().putBoolean("accepted", true).putString("name", label).commit()) { "storage" }
             created = true
@@ -183,6 +190,7 @@ internal class HostRuntime private constructor(private val context: Context) {
         saveRequested = false
         saveConfirmed = false
         saveError = false
+        forced = false
         users.reset()
         progress = 0
         elapsed = 0
@@ -215,8 +223,15 @@ internal class HostRuntime private constructor(private val context: Context) {
                 notify(false)
             } while (true)
         } catch (e: Exception) {
+            synchronized(this) { process }?.let(::settle)
             aborted(e)
         }
+    }
+
+    /** 出错时进程可能还在。等它退出再放出状态，否则马上重开会撞上端口和存档锁。 */
+    private fun settle(proc: Process) {
+        proc.destroy()
+        if (!proc.waitFor(20, TimeUnit.SECONDS)) proc.destroyForcibly().waitFor()
     }
 
     private fun install(lan: VanillaServer.Lan) {
@@ -278,27 +293,24 @@ internal class HostRuntime private constructor(private val context: Context) {
     }
 
     @Synchronized private fun aborted(e: Exception) {
+        val ready = started != 0L
         val key = when {
             e.message == "save" -> "save"
             e.message == "wifi" || e.message == "Wi-Fi changed" -> "wifi"
-            e.message == "Storage is low" || e.message == "storage" -> "storage"
+            e.message == "Storage is low" || e.message == "storage" || e.isStorageFull() -> "storage"
             javaVersion.isEmpty() -> "java"
-            started != 0L -> "interrupted"
+            ready -> "interrupted"
             phase == "checking" || phase == "downloading" -> "download"
             else -> "start"
         }
         // 进程启动之前取消的，无论当时停在自检、下载还是等待网络，都按正常停止处理。
         // 启动过的一律走错误分支，正常停服时世界没有保存成功也要报告。
         val dropped = cancel && !launched
-        process?.destroy()
         clearProcess()
         restart = false
-        if (dropped) {
-            state("stopped")
-            prefs.edit().putBoolean("unclean", false).apply()
-        } else {
-            fail(key, e)
-        }
+        // 这个标记用来在应用被系统结束后识别异常中断。没有运行起来的，原因已经当场报告。
+        if (!ready) prefs.edit().putBoolean("unclean", false).apply()
+        if (dropped) state("stopped") else fail(key, e)
         finished.countDown()
     }
 
@@ -313,12 +325,35 @@ internal class HostRuntime private constructor(private val context: Context) {
         if (phase != "running" && (again || flush || phase != "starting")) return false
         if (again && game.lan() == null) throw IllegalStateException("wifi")
         val proc = process ?: return false
-        if (!write(proc, if (flush) "save-all flush\nstop" else "stop")) return false
+        if (!write(proc, if (flush) "save-all flush\nstop" else "stop")) {
+            if (flush) return false
+            // 命令送不进去时改发终止信号，服务端的关闭钩子仍会保存世界。
+            proc.destroy()
+        }
+        guardStop(proc)
         saveRequested = flush
         restart = again
         cancel = !again && !flush
         state("stopping")
         return true
+    }
+
+    /**
+     * 服务端在停止途中卡死时的兜底。不处理的话会一直停在「停止中」并占着唤醒锁，
+     * 只能去系统设置里强行停止应用。强行结束后按异常中断报告，导出也不会当作保存成功。
+     */
+    private fun guardStop(proc: Process) {
+        thread(name = "md-stop-guard", isDaemon = true) {
+            if (proc.waitFor(STOP_LIMIT_SECONDS, TimeUnit.SECONDS)) return@thread
+            Log.w(TAG, "stop timed out")
+            synchronized(this) { if (process === proc) forced = true }
+            proc.destroyForcibly()
+        }
+    }
+
+    /** 应用从最近任务中划掉后服务器继续运行。系统随后仍可能结束进程，先把世界存好。 */
+    @Synchronized fun flush() {
+        if (phase == "running") process?.let { write(it, "save-all flush") }
     }
 
     @Synchronized fun cancelService() {
@@ -339,7 +374,7 @@ internal class HostRuntime private constructor(private val context: Context) {
     }
 
     @Synchronized fun safelyStopped() = phase in setOf("stopped", "error") &&
-        process == null && !saveError && (!saveRequested || saveConfirmed)
+        process == null && !saveError && !forced && (!saveRequested || saveConfirmed)
 
     @Synchronized fun send(raw: String): Boolean {
         if (phase != "running" && !(raw == "stop" && phase == "starting")) return false

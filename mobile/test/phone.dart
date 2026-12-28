@@ -27,6 +27,7 @@ class PhoneFixture {
   Completer<void>? packWait;
   Completer<Json>? readWait;
   String outcome = 'ok';
+  String launch = 'running'; // 点「启动」之后停在哪一步
 
   void running() => state.addAll({
     'agreed': true,
@@ -51,7 +52,11 @@ class PhoneFixture {
     final args = call.arguments as Map?;
     switch (call.method) {
       case 'start':
-        running();
+        if (launch == 'running') {
+          running();
+        } else {
+          state.addAll({'agreed': true, 'phase': launch, 'run': 1});
+        }
         state['heap'] = args!['heap'];
         state['name'] = args['name'] ?? state['name'];
       case 'confirmed':

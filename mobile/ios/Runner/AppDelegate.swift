@@ -2,7 +2,9 @@ import Flutter
 import UIKit
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UIDocumentPickerDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UIDocumentPickerDelegate,
+  UIAdaptivePresentationControllerDelegate
+{
   private var keyReply: FlutterResult?
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -27,7 +29,14 @@ import UIKit
       let picker = UIDocumentPickerViewController(documentTypes: ["public.data"], in: .open)
       picker.delegate = self
       root.present(picker, animated: true)
+      picker.presentationController?.delegate = self
     }
+  }
+
+  // 下拉关闭选择器同样算取消，不然下一次选择会一直报告忙。
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    keyReply?(nil)
+    keyReply = nil
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
@@ -45,7 +54,12 @@ import UIKit
     DispatchQueue.global(qos: .userInitiated).async {
       let scoped = url.startAccessingSecurityScopedResource()
       defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-      let bytes = readKey(url)
+      // iCloud 云盘里的文件可能还没有下载到本机，协调读取会先取回再打开。
+      var bytes: Data?
+      var problem: NSError?
+      NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &problem) { ready in
+        bytes = readKey(ready)
+      }
       DispatchQueue.main.async {
         if let bytes = bytes {
           reply(FlutterStandardTypedData(bytes: bytes))
@@ -64,6 +78,7 @@ private func readKey(_ url: URL) -> Data? {
   defer { stream.close() }
   var data = Data()
   var buffer = [UInt8](repeating: 0, count: 4096)
+  defer { for i in buffer.indices { buffer[i] = 0 } }
   while data.count <= 65536 {
     let n = stream.read(&buffer, maxLength: 4096)
     if n < 0 { return nil }
