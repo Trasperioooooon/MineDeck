@@ -61,10 +61,10 @@ func (c *cat) troubleshootOps() {
 			if err != nil {
 				return nil, err
 			}
-			all := i.Console.Lines()
+			all, events := i.Console.Snapshot()
 			src := all
 			if p.Since == "start" {
-				src = diag.SinceStart(all)
+				src, _ = events.SinceStart(all)
 			}
 			src = procutil.ExpandMorePlain(src)
 			q := strings.ToLower(strings.TrimSpace(p.Q))
@@ -236,7 +236,9 @@ func diagnose(i *inst.Instance) diag.Report { return diagnoseWith(i, "") }
 func diagnoseWith(i *inst.Instance, lastStartError string) diag.Report {
 	xmx, _, _ := i.MemSnapshot()
 	major, javaPath := i.JavaSnapshot()
-	in := diag.Input{Lines: diag.SinceStart(i.Console.Lines()), Core: string(i.Core), MC: i.MC, JavaMajor: major, JavaPath: javaPath, XmxMB: xmx,
+	lines, events := i.Console.Snapshot()
+	lines, events = events.SinceStart(lines)
+	in := diag.Input{Lines: lines, Events: events, Core: string(i.Core), MC: i.MC, JavaMajor: major, JavaPath: javaPath, XmxMB: xmx,
 		RAMMB: app.TotalRAMMB(), AvailMB: app.AvailRAMMB(), Port: i.Port(), LastStartError: lastStartError}
 	if dir := modsDir(i); dir == "mods" {
 		in.Mods, _ = modinfo.ReadDir(filepath.Join(i.Dir, dir))

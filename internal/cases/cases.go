@@ -24,6 +24,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/diag"
 	"minedeck/internal/events"
+	"minedeck/internal/mclog"
 )
 
 const (
@@ -109,8 +110,9 @@ type Probe struct {
 
 	Status string
 	Report diag.Report
-	Lines  []string // 最近一次启动以来的控制台原文
-	Crash  string   // 这次启动写下的崩溃报告的节选
+	Lines  []string     // 最近一次启动以来的控制台原文
+	Events mclog.Events // 与 Lines 对应的进程事件
+	Crash  string       // 这次启动写下的崩溃报告的节选
 	Env    Env
 	Known  Known
 }

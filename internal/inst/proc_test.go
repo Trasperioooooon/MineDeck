@@ -15,6 +15,7 @@ import (
 	"minedeck/internal/events"
 	"minedeck/internal/fakeserver"
 	"minedeck/internal/java"
+	"minedeck/internal/mclog"
 	"minedeck/internal/mcsrc"
 )
 
@@ -93,7 +94,16 @@ func TestConsoleStopIsUserStop(t *testing.T) {
 				time.Sleep(20 * time.Millisecond)
 			}
 			time.Sleep(100 * time.Millisecond) // 崩溃自动重启一开始就往控制台写「检测到服务器异常退出」
-			lines := i.Console.Lines()
+			lines, marks := i.Console.Snapshot()
+			want := mclog.CleanExit
+			if c.crash {
+				want = mclog.ProcessExit
+			} else if c.cmd == "opstop" {
+				want = mclog.CommandStop
+			}
+			if marks[marks.LastStart(lines)] != mclog.Start || marks[slices.Index(lines, c.line)] != want {
+				t.Errorf("进程事件与控制台原文不对应：%v，%q", marks, lines)
+			}
 			if !slices.Contains(lines, c.line) {
 				t.Errorf("控制台里应有 %q：%q", c.line, lines)
 			}

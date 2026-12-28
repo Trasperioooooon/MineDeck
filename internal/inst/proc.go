@@ -177,7 +177,7 @@ func (m *Manager) startInstance(i *Instance) error {
 	}
 	cmd.Stderr = cmd.Stdout
 
-	i.Console.Append(fmt.Sprintf("[MineDeck] 启动: java %s", strings.Join(args, " ")))
+	i.Console.AppendEvent(mclog.Start, "java "+strings.Join(args, " "))
 	if err := cmd.Start(); err != nil {
 		return i.startFailed(fmt.Errorf("启动失败: %w", err), true)
 	}
@@ -216,7 +216,7 @@ func (m *Manager) startInstance(i *Instance) error {
 			}
 			if stoppingLineRe.MatchString(line) && !i.markUserStop(pr) {
 				// 游戏里的管理员或 RCON 发了 stop（控制台发的在 CommandEcho 里已经记过）
-				i.Console.Append("[MineDeck] 服务器正在关闭（有人执行了 stop）")
+				i.Console.AppendEvent(mclog.CommandStop, "")
 			}
 			i.trackPlayers(line)
 			m.noteLine(i, line) // 游戏内 AI：在线名单更新过了再认聊天
@@ -275,11 +275,11 @@ func (m *Manager) startInstance(i *Instance) error {
 		i.clearOnline()
 		switch {
 		case err != nil:
-			i.Console.Append(fmt.Sprintf("[MineDeck] 服务器进程已退出（%v）", err))
+			i.Console.AppendEvent(mclog.ProcessExit, err.Error())
 		case wasUser:
-			i.Console.Append("[MineDeck] 服务器已正常关闭")
+			i.Console.AppendEvent(mclog.CleanExit, "")
 		default: // 模组加载失败时 Java 也是退出码 0：没人要停服，不能说「正常关闭」（测试报告问题 3）
-			i.Console.Append("[MineDeck] 服务器进程已退出（退出码 0，但没人让它停）")
+			i.Console.AppendEvent(mclog.ProcessExit, "退出码 0，但没人让它停")
 		}
 		if wasUser {
 			events.Publish("instance.stop", map[string]any{"instance": i.Name})
@@ -525,7 +525,7 @@ func (m *Manager) Stop(name string) error {
 				// 仅当仍是本次要停止的那个进程时才强杀——否则可能误杀期间已重启的新进程
 				i.procMu.Lock()
 				if i.proc == p {
-					i.Console.Append("[MineDeck] 停止超时，强制结束进程")
+					i.Console.AppendEvent(mclog.TimeoutStop, "")
 					i.killing = true
 					_ = procutil.KillProcess(p.cmd.Process)
 				}
@@ -542,7 +542,7 @@ func (m *Manager) Stop(name string) error {
 		}
 	}()
 	if send {
-		i.Console.Append("[MineDeck] 正在保存存档并停止服务器…")
+		i.Console.AppendEvent(mclog.Stop, "")
 		_ = writeLine(p, stopLine(i.Core))
 	}
 	return nil
@@ -561,7 +561,7 @@ func (m *Manager) Kill(name string) error {
 	}
 	i.userStop = true
 	i.killing = true
-	i.Console.Append("[MineDeck] 强制结束进程")
+	i.Console.AppendEvent(mclog.ForceStop, "")
 	return procutil.KillProcess(i.proc.cmd.Process)
 }
 

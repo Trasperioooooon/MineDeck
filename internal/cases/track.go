@@ -162,7 +162,7 @@ func newFault(pub *Public, p Probe, found []diag.Finding, now time.Time, up time
 		f.Rules = append(f.Rules, Rule{Rule: x.Rule, Title: x.Title, Summary: clip(pub.Text(x.Summary), 800), Details: capped(pub.Lines(x.Details), 20), Mods: capped(x.Mods, 20)})
 		evidence = append(evidence, x.Evidence...)
 	}
-	f.Log = pub.Lines(PickLog(p.Lines, evidence))
+	f.Log = pub.Lines(pickLog(p.Lines, evidence, p.Events))
 	f.Crash = strings.Join(pub.Lines(PickCrash(p.Crash)), "\n")
 	f.Print = pub.Text(fingerprint(found[0], f.Log))
 	return f

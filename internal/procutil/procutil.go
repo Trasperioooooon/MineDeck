@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"minedeck/internal/mclog"
 )
 
 // ---------- 控制台缓冲与订阅 ----------
@@ -23,6 +25,7 @@ type Console struct {
 	lines   []string
 	bytes   int
 	baseSeq uint64
+	events  map[uint64]mclog.Event // 跟随原文按绝对行号淘汰
 	subs    map[chan string]struct{}
 	waiters map[chan struct{}]struct{}
 }
@@ -35,8 +38,22 @@ func NewConsole() *Console {
 }
 
 func (c *Console) Append(line string) {
+	c.appendLine(line, mclog.NoEvent)
+}
+
+func (c *Console) AppendEvent(event mclog.Event, detail string) {
+	c.appendLine(event.Line(detail), event)
+}
+
+func (c *Console) appendLine(line string, event mclog.Event) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if event != mclog.NoEvent {
+		if c.events == nil {
+			c.events = make(map[uint64]mclog.Event)
+		}
+		c.events[c.baseSeq+uint64(len(c.lines))] = event
+	}
 	c.lines = append(c.lines, line)
 	c.bytes += len(line)
 	evicted := 0
@@ -44,6 +61,7 @@ func (c *Console) Append(line string) {
 		c.bytes -= len(c.lines[0])
 		c.lines[0] = ""
 		c.lines = c.lines[1:]
+		delete(c.events, c.baseSeq)
 		c.baseSeq++
 		evicted++
 	}
@@ -72,14 +90,38 @@ func (c *Console) Lines() []string {
 	return append([]string(nil), c.lines...)
 }
 
-// Subscribe 返回历史回放与实时通道（兼容旧调用方）。
-func (c *Console) Subscribe() (replay []string, ch chan string, cancel func()) {
+// Snapshot 原文和进程事件必须取自同一轮缓冲。
+func (c *Console) Snapshot() ([]string, mclog.Events) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	replay = append(replay, c.lines...)
+	return c.snapshotLocked()
+}
+
+func (c *Console) snapshotLocked() ([]string, mclog.Events) {
+	var events mclog.Events
+	if len(c.events) != 0 {
+		events = make(mclog.Events, len(c.events))
+		for seq, event := range c.events {
+			events[int(seq-c.baseSeq)] = event
+		}
+	}
+	return slices.Clone(c.lines), events
+}
+
+// Subscribe 返回历史回放与实时通道（兼容旧调用方）。
+func (c *Console) Subscribe() (replay []string, ch chan string, cancel func()) {
+	replay, _, ch, cancel = c.SubscribeEvents()
+	return
+}
+
+// SubscribeEvents 仅回放附带事件，实时通道仍只传原文。
+func (c *Console) SubscribeEvents() (replay []string, events mclog.Events, ch chan string, cancel func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	replay, events = c.snapshotLocked()
 	ch = make(chan string, 256)
 	c.subs[ch] = struct{}{}
-	return replay, ch, func() {
+	return replay, events, ch, func() {
 		c.mu.Lock()
 		delete(c.subs, ch)
 		c.mu.Unlock()

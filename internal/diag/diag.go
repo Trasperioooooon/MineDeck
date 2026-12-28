@@ -16,9 +16,10 @@ import (
 
 // Input 要分析的东西。只有 Lines 是必需的，其余的有就用（比如推荐内存要知道本机内存）。
 type Input struct {
-	Lines     []string // 控制台输出（一般是最近一次启动以来的，见 SinceStart）
-	Core      string   // neoforge / forge / fabric / paper …
-	MC        string   // Minecraft 版本
+	Lines     []string     // 控制台输出（一般是最近一次启动以来的，见 SinceStart）
+	Events    mclog.Events // 与 Lines 同一快照的进程事件，旧日志可以不传
+	Core      string       // neoforge / forge / fabric / paper …
+	MC        string       // Minecraft 版本
 	JavaMajor int
 	JavaPath  string // 实例配置的 java 可执行文件路径（可选，用来区分便携 Java 与本机 Java）
 	XmxMB     int
@@ -65,41 +66,39 @@ type Report struct {
 }
 
 // StartMark MineDeck 每次启动服务器时写进控制台的第一行的开头。
-const StartMark = "[MineDeck] 启动:"
+const StartMark = mclog.StartMark
 
 // SinceStart 取最近一次启动以来的输出（含启动那一行）；没有启动记录时原样返回。
 func SinceStart(lines []string) []string {
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.HasPrefix(lines[i], StartMark) {
-			return lines[i:]
-		}
-	}
-	return lines
+	tail, _ := mclog.Events(nil).SinceStart(lines)
+	return tail
 }
 
 // line 一行输出：原文（去掉颜色和格式码）、是不是聊天或 MineDeck 自己写的行。
 type line struct {
 	text  string
+	start bool
 	skip  bool // 玩家聊天、MineDeck 的命令回显和提示：规则不看这些行（玩家打一句「FAILED TO BIND TO PORT」不算）
 	level string
 }
 
 // parseLines 原始输出 → 规则看的行（去掉颜色、认出聊天和 MineDeck 自己的行）。
-func parseLines(raw []string) []line {
+func parseLines(raw []string, events mclog.Events) []line {
 	ls := make([]line, len(raw))
 	for i, r := range raw {
 		p := mclog.Parse(r)
 		say := p.Level == "INFO" && sayRe.MatchString(p.Body) // /say、/me 的广播：玩家或控制台说的话，同样不看
-		ls[i] = line{text: p.Text, skip: p.Kind == mclog.Chat || p.Kind == mclog.MineDeck || say, level: p.Level}
+		event := events.At(i, p.Text)
+		ls[i] = line{text: p.Text, start: event == mclog.Start, skip: event != mclog.NoEvent || p.Kind == mclog.Chat || p.Kind == mclog.MineDeck || say, level: p.Level}
 	}
 	return ls
 }
 
 // Analyze 按规则逐条检查。
 func Analyze(in Input) Report {
-	ls := parseLines(in.Lines)
+	ls := parseLines(in.Lines, in.Events)
 	rep := Report{Findings: []Finding{}, Lines: len(ls)}
-	rep.Crashed, rep.Exit = exitState(in.Core, in.Lines)
+	rep.Crashed, rep.Exit = exitState(in.Core, in.Lines, in.Events)
 	ctx := &ruleCtx{in: in, ls: ls}
 	for _, r := range rules {
 		if f := r(ctx); f != nil {
@@ -175,13 +174,6 @@ func directFabricMod(ids []string, mods []modinfo.Mod) bool {
 // sayRe /say 的广播「[Server] …」「[Steve] …」和 /me 的「* Steve …」。
 var sayRe = regexp.MustCompile(`^(\[[A-Za-z0-9_ ]{1,16}\] |\* [A-Za-z0-9_]{1,16} )`)
 
-var (
-	userStopRe = regexp.MustCompile(`^\[MineDeck\] ((?:换地图：)?正在保存(?:世界|存档)并停止服务器|强制结束进程|停止超时，强制结束进程|服务器正在关闭（有人执行了 stop）)`)
-	exitRe     = regexp.MustCompile(`^\[MineDeck\] (服务器进程已退出|服务器已正常关闭)`)
-	// 有人要停、退出码又是 0 时，inst 才写「服务器已正常关闭」（没人要停时写的是「服务器进程已退出」），见到它就不是崩溃。
-	cleanExitRe = regexp.MustCompile(`^\[MineDeck\] 服务器已正常关闭`)
-)
-
 // 控制台里打的停服命令（同 inst 的 stopCommand：认大小写和前面的 /）。各核心认的不一样：服务端是 stop，
 // Velocity 是 shutdown、end、stop，Waterfall 只有 end。
 var (
@@ -193,19 +185,26 @@ var (
 )
 
 // exitState 最近一次启动之后服务器有没有自己退出：有退出行，而且之前没有用户停服、强杀或在控制台打停服命令。
-func exitState(core string, lines []string) (crashed bool, exit string) {
-	lines = SinceStart(lines)
+func exitState(core string, lines []string, events mclog.Events) (crashed bool, exit string) {
+	start := max(0, events.LastStart(lines))
 	stopCmd := stopCmdRe
 	if re := proxyStopRes[core]; re != nil {
 		stopCmd = re
 	}
 	user := false
-	for _, l := range lines {
-		if userStopRe.MatchString(l) || stopCmd.MatchString(l) {
+	for i := start; i < len(lines); i++ {
+		l := lines[i]
+		switch events.At(i, l) {
+		case mclog.Stop, mclog.WorldStop, mclog.ForceStop, mclog.TimeoutStop, mclog.CommandStop:
 			user = true
-		}
-		if exitRe.MatchString(l) {
-			return !user && !cleanExitRe.MatchString(l), l
+		case mclog.CleanExit:
+			return false, l
+		case mclog.ProcessExit:
+			return !user, l
+		default:
+			if stopCmd.MatchString(l) {
+				user = true
+			}
 		}
 	}
 	return false, ""

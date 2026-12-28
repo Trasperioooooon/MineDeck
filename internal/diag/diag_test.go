@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"minedeck/internal/mclog"
 	"minedeck/internal/modinfo"
 )
 
@@ -1186,5 +1187,19 @@ func TestModLookupSkipsDisabledFiles(t *testing.T) {
 				t.Error("只有已禁用的文件时不应提示再次禁用它")
 			}
 		})
+	}
+}
+
+func TestExitStateWithEvents(t *testing.T) {
+	for _, e := range []mclog.Event{mclog.NoEvent, mclog.Stop, mclog.WorldStop, mclog.ForceStop, mclog.TimeoutStop, mclog.CommandStop} {
+		lines := []string{"[MineDeck] 强制结束进程", "start", "log", "exit"}
+		marks := mclog.Events{1: mclog.Start, 2: e, 3: mclog.ProcessExit}
+		rep := Analyze(Input{Lines: lines, Events: marks})
+		if rep.Crashed != (e == mclog.NoEvent) || rep.Exit != "exit" {
+			t.Errorf("事件 %v：%+v", e, rep)
+		}
+	}
+	if rep := Analyze(Input{Lines: []string{"[MineDeck] 服务器进程已退出"}, Events: mclog.Events{0: mclog.CleanExit}}); rep.Crashed || rep.Exit == "" {
+		t.Fatalf("正常退出应以事件为准：%+v", rep)
 	}
 }

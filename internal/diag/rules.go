@@ -360,7 +360,7 @@ func mixinFailsAfter(ls []line, at int, s []string) bool {
 // BenignDistLines 日志里「不影响启动」的那几行（规则见 benignDist），按原来的先后，给开服验证的结果单独列出来。
 // 聊天和 MineDeck 自己的行同 Analyze 一样不看。
 func BenignDistLines(lines []string) []string {
-	ls := parseLines(lines)
+	ls := parseLines(lines, nil)
 	benign := benignDist(ls)
 	out := make([]string, 0, len(benign))
 	for i, l := range ls {
@@ -978,7 +978,7 @@ func (c *ruleCtx) missingMainClass() (int, string) {
 	logged := false
 	for i, l := range c.ls {
 		switch {
-		case strings.HasPrefix(l.text, StartMark):
+		case l.start:
 			logged = false
 			continue
 		case l.level != "": // 带时间戳的服务端日志
