@@ -592,9 +592,13 @@ func (s *Service) runAnalyze(ctx context.Context, t *tasks.Task, id string, pack
 	t.StartStep(0)
 	t.Logf("%s：Minecraft %s · %s %s", info.Name, info.MC, info.Core, info.Loader)
 	t.StartStep(1)
+	progress := tasks.Progress{Kind: "other", ItemID: "extractClient"}
+	if pack != nil {
+		progress = tasks.Progress{Kind: "download", ItemID: "pack"}
+	}
 	opt := serverpack.StageOptions{
 		Fetch: s.hooks.fetch, ResolveCF: s.hooks.resolveCF, CFKey: app.CFKey(), JarCache: s.spJars(),
-		Progress: func(label string, done, total int64) { t.ProgressFn(label)(done, total) },
+		Progress: func(label string, done, total int64) { t.ProgressWith(label, progress)(done, total) },
 		Logf:     t.Logf,
 		Trusted:  trustedFunc(trust),
 	}
@@ -1070,7 +1074,7 @@ func (s *Service) verifyIn(ctx context.Context, t *tasks.Task, ss *spSession, pl
 		_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(dest)))
 		return err == nil // 和刚装好的核心重名的不采用（同导入服务端包）
 	}}
-	if err := plan.Emit(ctx, sink, t.ProgressFn("放入转换后的文件")); err != nil {
+	if err := plan.Emit(ctx, sink, t.ProgressWith("放入转换后的文件", tasks.Progress{Kind: "other", ItemID: "convertedFiles", HideLabel: true})); err != nil {
 		return nil, err
 	}
 	if len(sink.Skipped) > 0 {
@@ -1210,7 +1214,7 @@ func (s *Service) runBuild(ctx context.Context, t *tasks.Task, ss *spSession, pl
 	h := sha1.New()
 	cw := &countWriter{w: io.MultiWriter(f, h)}
 	zw := zip.NewWriter(cw)
-	err = plan.Emit(ctx, &serverpack.ZipSink{W: zw, At: time.Now()}, t.ProgressFn("写出服务端包"))
+	err = plan.Emit(ctx, &serverpack.ZipSink{W: zw, At: time.Now()}, t.ProgressWith("写出服务端包", tasks.Progress{Kind: "other", ItemID: "serverPack", HideLabel: true}))
 	if cerr := zw.Close(); err == nil {
 		err = cerr
 	}

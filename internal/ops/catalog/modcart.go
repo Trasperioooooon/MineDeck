@@ -838,10 +838,11 @@ func (c *cat) modcartOps() {
 				done()
 				return nil, ops.Errorf(409, "清单里的本地文件和你刚才看到的不一样了（可能是上次没装完留下的，或者别的窗口加的）。先看一眼现在的清单，再点安装")
 			}
-			task, tctx := c.Mgr.Tasks.New(fmt.Sprintf("给「%s」安装待装清单里的 %d 项", t.inst.Name, len(items)+len(locals)),
-				[]string{"挑版本、补前置", "下载文件", "放入本地文件", "核对本地依赖"})
-			task.SetKind("mods")
-			task.SetInst(t.inst.Name)
+			task, tctx := c.Mgr.Tasks.NewWithInfo(fmt.Sprintf("给「%s」安装待装清单里的 %d 项", t.inst.Name, len(items)+len(locals)),
+				[]string{"挑版本、补前置", "下载文件", "放入本地文件", "核对本地依赖"}, tasks.Info{
+					Kind: "mods", Inst: t.inst.Name, Core: string(t.inst.Core), MC: t.inst.MC,
+					StepIDs: []string{"resolveMods", "downloadFiles", "placeLocalFiles", "checkLocalDeps"},
+				})
 			expIDs := make([]string, 0, len(items))
 			for _, it := range items {
 				expIDs = append(expIDs, it.ProjectID)
@@ -1166,7 +1167,7 @@ func (c *cat) installCart(ctx context.Context, task *tasks.Task, t cartTarget, p
 	var firstErr error
 	for i, f := range files {
 		task.Logf("[%d/%d] %s：%s（%s）", i+1, len(files), fileLabel(f), f.FileName, mib(f.Size))
-		_, skipped, err := c.ModCart.Download(ctx, f, dir, task.ProgressFn("下载 "+f.FileName), dl.SwitchLogger(task, f.FileName))
+		_, skipped, err := c.ModCart.Download(ctx, f, dir, task.FileDownloadProgress(f.FileName), dl.SwitchLogger(task, f.FileName))
 		switch {
 		case err != nil:
 			task.Logf("  失败：%v", err)

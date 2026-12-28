@@ -122,8 +122,10 @@ func ExportAsync(m *inst.Manager, req ExportReq) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("这台服务器正在打包、换地图或修改文件，请稍候再试")
 	}
-	t, ctx := m.Tasks.New(fmt.Sprintf("导出交接包 %s（%s %s）", i.Name, i.Core, i.MC), exportSteps)
-	t.SetKind("transfer-out")
+	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("导出交接包 %s（%s %s）", i.Name, i.Core, i.MC), exportSteps, tasks.Info{
+		Kind: "transfer-out", Inst: i.Name, Core: string(i.Core), MC: i.MC,
+		StepIDs: []string{"collectFiles", "packFiles", "finish"},
+	})
 	go func() {
 		defer release()
 		path, err := runExport(ctx, t, i, req.Full, mode, dest)
@@ -479,9 +481,10 @@ func runExport(ctx context.Context, t *tasks.Task, i *inst.Instance, full bool, 
 	}
 	defer os.Remove(part)
 	// 进度两维：字节为主（progress 每个文件都报），文件数隔一批换一次 label
-	if err := writePack(ctx, part, files, mf, t.ProgressFn("打包交接包"),
+	if err := writePack(ctx, part, files, mf, t.ProgressWith("打包交接包", tasks.Progress{Kind: "other", ItemID: "packFiles", HideLabel: true}),
 		func(n int, done, total int64) {
-			t.ProgressFn(fmt.Sprintf("打包交接包（已 %d 个文件）", n))(done, total)
+			detail := fmt.Sprintf("已 %d 个文件", n)
+			t.ProgressWith("打包交接包（"+detail+"）", tasks.Progress{Kind: "other", ItemID: "packFiles", Detail: detail})(done, total)
 		}); err != nil {
 		return "", err
 	}

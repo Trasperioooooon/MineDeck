@@ -320,7 +320,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 	if err != nil {
 		return err
 	}
-	copyErr := copyDirForAdopt(ctx, req.Dir, destDir, totalBytes, lease, t.ProgressFn("复制服务器文件"))
+	copyErr := copyDirForAdopt(ctx, req.Dir, destDir, totalBytes, lease, t.ProgressWith("复制服务器文件", tasks.Progress{Kind: "copy", ItemID: "server", HideLabel: true}))
 	lease.Close()
 	if copyErr != nil {
 		return withReadOnlyFSSandboxDetail(copyErr)
@@ -344,7 +344,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 		}
 	} else {
 		var jerr error
-		if javaPath, jerr = resolveJava(ctx, major, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", major)), t.NetSwitch); jerr != nil {
+		if javaPath, jerr = resolveJava(ctx, major, t.Logf, t.JavaDownloadProgress(major), t.NetSwitch); jerr != nil {
 			return jerr
 		}
 	}

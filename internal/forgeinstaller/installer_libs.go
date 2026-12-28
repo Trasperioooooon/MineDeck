@@ -188,7 +188,7 @@ func prefetchInstallerLibraries(ctx context.Context, t *tasks.Task, dir, install
 		if tot <= 0 {
 			tot = -1
 		}
-		t.ProgressFn(fmt.Sprintf("下载依赖库（%d/%d）", finished.Load(), len(todo)))(done, tot)
+		t.ProgressWith(fmt.Sprintf("下载依赖库（%d/%d）", finished.Load(), len(todo)), tasks.Progress{Kind: "download", ItemID: "libraries"})(done, tot)
 	}
 	report()
 

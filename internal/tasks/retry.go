@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -45,6 +46,10 @@ type persistedFailed struct {
 	Title         string    `json:"title"`
 	Kind          string    `json:"kind,omitempty"`
 	Inst          string    `json:"inst,omitempty"`
+	Core          string    `json:"core,omitempty"`
+	MC            string    `json:"mc,omitempty"`
+	SourceName    string    `json:"sourceName,omitempty"`
+	LogCut        int       `json:"logCut,omitempty"`
 	Steps         []Step    `json:"steps"`
 	Log           []string  `json:"log"`
 	Err           string    `json:"error"`
@@ -275,6 +280,9 @@ func (mg *Manager) loadFailed() {
 			title:         rec.Title,
 			kind:          rec.Kind,
 			inst:          rec.Inst,
+			core:          rec.Core,
+			mc:            rec.MC,
+			sourceName:    rec.SourceName,
 			steps:         rec.Steps,
 			log:           rec.Log,
 			ended:         true,
@@ -284,6 +292,11 @@ func (mg *Manager) loadFailed() {
 			cleanupFailed: rec.CleanupFailed,
 			cancel:        func() {},
 			retry:         &rs,
+		}
+		// 文件中仍保存原来的完整显示行，供旧版本读取。恢复内部缓冲时去掉插入的那一行。
+		if rec.LogCut > 0 && len(t.log) == logMax+1 {
+			t.log = slices.Delete(t.log, logHead, logHead+1)
+			t.logCut = rec.LogCut
 		}
 		mg.m[t.id] = t
 		mg.order = append(mg.order, t)
@@ -341,6 +354,10 @@ func (mg *Manager) saveFailed(justFailed *Task) {
 					Title:         t.title,
 					Kind:          t.kind,
 					Inst:          t.inst,
+					Core:          t.core,
+					MC:            t.mc,
+					SourceName:    t.sourceName,
+					LogCut:        t.logCut,
 					Steps:         append([]Step(nil), t.steps...),
 					Log:           t.logLines(),
 					Err:           t.err,

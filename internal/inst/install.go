@@ -60,7 +60,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	// ---- 步骤 1：准备 Java（本机已装 > 便携 > 下载） ----
 	t.StartStep(1)
 	if javaPath == "" {
-		javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.ProgressFn(fmt.Sprintf("下载 Java %d", javaMajor)), t.NetSwitch)
+		javaPath, err = resolveJava(ctx, javaMajor, t.Logf, t.JavaDownloadProgress(javaMajor), t.NetSwitch)
 		if err != nil {
 			return nil, err
 		}
@@ -336,7 +336,7 @@ func fetchToInstance(ctx context.Context, t *tasks.Task, art mcsrc.Artifact, cac
 			t.NetRetry(host, "下载失败")
 		},
 		Probe: app.ProbeCore(), OnSwitch: dl.SwitchLogger(t, art.FileName), // B5-39、B5-40，见 internal/dl
-	}, t.ProgressFn("下载 "+art.FileName)); err != nil {
+	}, t.FileDownloadProgress(art.FileName)); err != nil {
 		return err
 	}
 	return copyFileContext(ctx, cachePath, filepath.Join(dir, destName))
