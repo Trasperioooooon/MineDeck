@@ -50,3 +50,32 @@ export const zoomK = () => (document.body && document.body.offsetWidth > 0
 export const viewW = () => document.documentElement.offsetWidth || innerWidth;
 /** 设计像素下的视口高。 */
 export const viewH = () => document.documentElement.offsetHeight || innerHeight;
+
+// 中文渲染直接使用随调用传入的原文。只在打开试验时由 main.js 接入 i18n.js，
+// 关闭时静态依赖图不增加请求。文本和节点使用同一次替换，参数不再解析。
+export let language = null;
+export function useLanguage(module) { language = module; }
+
+export function interpolate(text, args, format = String) {
+  if (!args) return [text];
+  return text.split(/\{([\w.]+)\}/g).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const value = Object.hasOwn(args, part) ? args[part] : "";
+    return typeof value === "number" ? format(value) : value ?? "";
+  });
+}
+
+export function trNodes(id, source, args) {
+  if (language) return language.trNodes(id, source, args);
+  if (globalThis.__mdLanguageTest && globalThis.__mdLanguage) throw new Error("语言尚未就绪 " + id);
+  return interpolate(source, args);
+}
+export function tr(id, source, args) {
+  return trNodes(id, source, args).join("");
+}
+export function msgText(msg, original) {
+  return language ? language.msgText(msg, original) : original;
+}
+export function loadPacks(names) {
+  return language?.loadPacks(names);
+}

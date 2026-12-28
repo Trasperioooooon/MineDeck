@@ -371,3 +371,17 @@ html[data-narrow] .wnav-in { max-width: none; }
 html[data-narrow] .wnav-dots { gap: var(--sp-14); }
 html[data-narrow] .wnav-dot { position: relative; }
 html[data-narrow] .wnav-dot::before { content: ""; position: absolute; inset: -18px -7px; }
+
+/* 窄屏导航会直接显示悬停文字。让较长的自称或操作换行，整行一起增高。 */
+html[data-narrow]:not(:lang(zh-CN)) .dock {
+  height: auto;
+  min-height: var(--h-bar);
+  align-items: stretch;
+}
+html[data-narrow]:not(:lang(zh-CN)) .dock-item { height: auto; justify-content: flex-start; }
+html[data-narrow]:not(:lang(zh-CN)) .dock .dock-item .dock-tip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}

@@ -43,6 +43,13 @@ func main() {
 		files, _ = filepath.Glob(filepath.Join(tableDir, "*.csv"))
 	}
 	count, extra, problems := check(*inventory, *prefix, files)
+	if *inventory == inventoryPath && *prefix == "" && len(flag.Args()) == 0 && len(problems) == 0 {
+		report, issues := checkJS(".")
+		for _, line := range report {
+			fmt.Println(line)
+		}
+		problems = append(problems, issues...)
+	}
 	for _, p := range problems {
 		fmt.Fprintln(os.Stderr, p)
 	}

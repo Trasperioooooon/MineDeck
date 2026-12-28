@@ -107,6 +107,7 @@ class Case {
 
   /**
    * 开一页。hash 是 # 后面的地址（"#/"）。o：
+   *   lang    开启语言试验并设定语言，pseudo 仅在用例中可用
    *   theme   开之前记下的外观偏好（amh_theme），默认 dark；null 不写
    *   token   开之前记下的令牌（amh_token），默认 "mock"；null 不写（测不带令牌的情况）
    *   host    true 时模拟窗口版（注入宿主函数，见 hostStub）；dbl 是宿主给的双击间隔（毫秒），默认 500
@@ -148,6 +149,9 @@ class Case {
     this.opens++;
     const origin = new URL(this.mock.url).origin;
     const localStorage = [];
+    if (o.lang) {
+      localStorage.push({ name: "amh_i18n", value: "1" }, { name: "amh_lang", value: o.lang === "pseudo" ? "zh-CN" : o.lang });
+    }
     if (token != null) localStorage.push({ name: "amh_token", value: token });
     if (theme != null) localStorage.push({ name: "amh_theme", value: theme });
     this.ctx = await this.browser.newContext({
@@ -159,6 +163,13 @@ class Case {
       // setup 可能提前访问或禁用 Web Storage，保留 Playwright 原有的初始化顺序。
       ...(setup && localStorage.length ? { storageState: { cookies: [], origins: [{ origin, localStorage }] } } : {}),
     });
+    if (o.lang) await this.ctx.addInitScript(pseudo => {
+      window.__mdLanguageTest = { misses: [], failed: [] };
+      if (pseudo) window.__mdLanguageTest.pseudo = source => {
+        const length = Array.from(source.replace(/\{[\w.]+\}/g, "")).length;
+        return "⟦" + source + "～".repeat(Math.ceil(length * 0.4)) + "⟧";
+      };
+    }, o.lang === "pseudo");
     if (host) await this.ctx.addInitScript(hostStub, dbl);
     if (host === "mac") await this.ctx.addInitScript(() => {
       window.__MD_HOST = { platform: "darwin", titleHeight: 40, trafficWidth: 72, fullscreen: false };
