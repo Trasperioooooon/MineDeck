@@ -97,7 +97,7 @@ class Fleet extends ChangeNotifier {
   bool _loaded = false, _disposed = false, _foreground = true;
   bool get foreground => _foreground;
   String theme = 'system', language = 'system', scheme = 'craft';
-  bool large = false, opaque = false;
+  bool large = false;
   Timer? _poll;
   Future<void> _writes = Future.value();
 
@@ -114,7 +114,6 @@ class Fleet extends ChangeNotifier {
         language = state['language'] ?? 'system';
         scheme = state['scheme'] ?? 'craft';
         large = state['large'] == true;
-        opaque = state['opaque'] == true;
         _hosts.addAll(profiles.map(Machine.new));
       }
       _loaded = true;
@@ -147,7 +146,6 @@ class Fleet extends ChangeNotifier {
         'theme': theme,
         'scheme': scheme,
         'language': language,
-        'opaque': opaque,
         'large': large,
       });
       try {

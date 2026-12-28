@@ -1,15 +1,30 @@
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart'
+    show ColorScheme, MaterialApp, NoSplash, TextSelectionThemeData, ThemeData;
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter/widgets.dart';
 
+import '../l10n/words.dart';
 import 'fleet.dart';
-import 'home.dart';
-import 'settings.dart';
-import 'skin.dart';
-import 'words.dart';
+import 'kit/controls.dart';
+import 'kit/ico.dart';
+import 'kit/screen.dart';
+import 'kit/skin.dart';
+import 'screens/home.dart';
+import 'screens/hosts.dart';
+import 'screens/settings.dart';
+
+/// 六种界面语言，用各自的写法。
+const languages = {
+  'zh': '简体中文',
+  'en': 'English',
+  'ja': '日本語',
+  'ko': '한국어',
+  'de': 'Deutsch',
+  'fr': 'Français',
+};
 
 class MineDeckApp extends StatefulWidget {
   const MineDeckApp({super.key, required this.fleet, this.observeNetwork = true});
@@ -67,69 +82,53 @@ class _Application extends StatelessWidget {
       'light' => Brightness.light,
       _ => MediaQuery.platformBrightnessOf(context),
     };
-    final s = Skin(f.scheme, brightness);
-    return CupertinoApp(
+    final s = Skin.named(f.scheme, brightness);
+    return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'MineDeck',
-      localizationsDelegates: GlobalCupertinoLocalizations.delegates,
-      supportedLocales: languages.keys.map((key) => Locale(key)),
+      localizationsDelegates: Words.localizationsDelegates,
+      supportedLocales: Words.supportedLocales,
       locale: languages.containsKey(f.language) ? Locale(f.language) : null,
-      theme: CupertinoThemeData(
-        brightness: brightness,
-        primaryColor: s.accent,
-        primaryContrastingColor: s.onAccent,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: s.accent,
+          brightness: brightness,
+        ).copyWith(primary: s.accentSolid, onPrimary: s.onAccent, surface: s.overlay, onSurface: s.text),
         scaffoldBackgroundColor: s.bg,
-        barBackgroundColor: s.bg,
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: const Color(0x00000000),
+        textSelectionTheme: TextSelectionThemeData(
+          cursorColor: s.accent,
+          selectionHandleColor: s.accentSolid,
+          selectionColor: s.accent.withValues(alpha: .3),
+        ),
       ),
       builder: (context, child) {
         final media = MediaQuery.of(context);
         final scaler = media.textScaler;
-        final size = f.large && scaler.scale(17) < 22 ? TextScaler.linear(22 / 17) : scaler;
+        // 「放大文字」是下限。系统字号已经更大时照系统的来。
+        final size = f.large && scaler.scale(16) < 20 ? const TextScaler.linear(1.25) : scaler;
         return MediaQuery(
           data: media.copyWith(textScaler: size),
-          child: AnnotatedRegion<SystemUiOverlayStyle>(
-            value: (s.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
-              statusBarColor: CupertinoColors.transparent,
-              systemNavigationBarColor: s.bg,
-            ),
-            child: DefaultTextStyle(
-              style: type(17, color: s.ink),
-              child: child!,
-            ),
-          ),
+          child: SkinScope(skin: s, child: child!),
         );
       },
-      home: const _Tabs(),
+      home: const _Root(),
     );
   }
 }
 
-/// 保持三个导航栈，切换标签时只停止不可见的日志订阅。
-class TabActivity extends InheritedWidget {
-  const TabActivity({super.key, required this.active, required this.keyboard, required super.child});
-  final bool active;
-  final double keyboard;
-  static double keyboardHeight(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<TabActivity>()?.keyboard ?? 0;
-  static bool of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<TabActivity>()?.active ?? true;
+/// 根页面：底部三个入口。其余页面整页推入，盖住底栏，共用一个返回栈。
+class _Root extends StatefulWidget {
+  const _Root();
   @override
-  bool updateShouldNotify(TabActivity oldWidget) =>
-      active != oldWidget.active || keyboard != oldWidget.keyboard;
+  State<_Root> createState() => _RootState();
 }
 
-class _Tabs extends StatefulWidget {
-  const _Tabs();
-  @override
-  State<_Tabs> createState() => _TabsState();
-}
-
-class _TabsState extends State<_Tabs> {
+class _RootState extends State<_Root> {
   int current = 0;
-  final keys = List.generate(3, (_) => GlobalKey<NavigatorState>());
-  final scrolls = List.generate(3, (_) => ScrollController());
-  final pages = const [ServerList(), HostList(), Preferences()];
   final built = {0};
+  final scrolls = List.generate(3, (_) => ScrollController());
 
   @override
   void dispose() {
@@ -140,172 +139,125 @@ class _TabsState extends State<_Tabs> {
   }
 
   void select(int index) {
-    FocusManager.instance.primaryFocus?.unfocus();
-    if (index == current) {
-      keys[index].currentState?.popUntil((route) => route.isFirst);
-      final scroll = scrolls[index];
-      if (scroll.hasClients) {
-        if (context.reduceMotion) {
-          scroll.jumpTo(0);
-        } else {
-          unawaited(
-            scroll.animateTo(0, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic),
-          );
-        }
-      }
+    if (index != current) {
+      unawaited(HapticFeedback.selectionClick());
+      setState(() {
+        current = index;
+        built.add(index);
+      });
       return;
     }
-    unawaited(HapticFeedback.selectionClick());
-    setState(() {
-      current = index;
-      built.add(index);
-    });
+    // 再点一次当前入口，回到顶部。
+    final scroll = scrolls[index];
+    if (!scroll.hasClients) return;
+    if (context.still) return scroll.jumpTo(0);
+    unawaited(scroll.animateTo(0, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic));
   }
 
   @override
   Widget build(BuildContext context) {
-    final f = context.fleet;
-    final s = context.skin;
-    if (f.loading) return const CupertinoPageScaffold(child: Center(child: CupertinoActivityIndicator()));
-    return CupertinoPageScaffold(
-      child: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                IndexedStack(
-                  index: current,
-                  children: [
-                    for (final i in [0, 1, 2])
-                      if (built.contains(i))
-                        NavigatorPopHandler<void>(
-                          enabled: current == i,
-                          onPopWithResult: (_) => keys[i].currentState?.maybePop(),
-                          child: TabActivity(
-                            active: current == i,
-                            keyboard: MediaQuery.viewInsetsOf(context).bottom,
-                            child: TickerMode(
-                              enabled: current == i,
-                              child: CupertinoTabView(
-                                navigatorKey: keys[i],
-                                builder: (page) => ColoredBox(
-                                  color: page.skin.bg,
-                                  child: PrimaryScrollController(controller: scrolls[i], child: pages[i]),
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
-                      else
-                        const SizedBox.shrink(),
-                  ],
-                ),
-                if (MediaQuery.viewInsetsOf(context).bottom == 0) ...[
-                  Positioned(
-                    left: 0,
-                    bottom: 0,
-                    right: 0,
-                    height: context.bottomBar + 10,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [s.bg.withValues(alpha: 0), s.bg.withValues(alpha: .65), s.bg],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: context.side,
-                    right: context.side,
-                    bottom: 6,
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 440),
-                        child: _Dock(current, select),
-                      ),
-                    ),
-                  ),
+    if (context.fleet.loading) return const PageBase(child: Center(child: Pulse(size: 9)));
+    Widget page(int i) => switch (i) {
+      0 => HomePage(scroll: scrolls[0]),
+      1 => HostsPage(scroll: scrolls[1]),
+      _ => SettingsPage(scroll: scrolls[2]),
+    };
+    return PopScope(
+      // 安卓的返回先回到第一个入口，再退出应用。
+      canPop: current == 0,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) select(0);
+      },
+      child: PageBase(
+        child: Column(
+          children: [
+            Expanded(
+              child: IndexedStack(
+                index: current,
+                sizing: StackFit.expand,
+                children: [
+                  for (var i = 0; i < 3; i++)
+                    if (built.contains(i))
+                      TickerMode(enabled: i == current, child: page(i))
+                    else
+                      const SizedBox.shrink(),
                 ],
-              ],
+              ),
             ),
-          ),
+            _Nav(current, select),
+          ],
         ),
       ),
     );
   }
 }
 
-class _Dock extends StatelessWidget {
-  const _Dock(this.index, this.select);
-  final int index;
+class _Nav extends StatelessWidget {
+  const _Nav(this.current, this.select);
+  final int current;
   final ValueChanged<int> select;
+
   @override
   Widget build(BuildContext context) {
     final s = context.skin;
-    final items = [
-      (CupertinoIcons.square_stack_3d_up, context.t('服务器')),
-      (CupertinoIcons.desktopcomputer, context.t('开服机')),
-      (CupertinoIcons.settings, context.t('设置')),
-    ];
-    return Glass(
-      child: Padding(
-        padding: const EdgeInsets.all(5),
-        child: SizedBox(
-          height: context.big ? 64 : 54,
-          child: Stack(
-            fit: StackFit.expand,
+    final w = context.w;
+    final items = [('server', w.navServers), ('monitor', w.navHosts), ('gear', w.navSettings)];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: s.surface,
+        border: Border(top: BorderSide(color: s.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
             children: [
-              AnimatedAlign(
-                alignment: Alignment(index - 1.0, 0),
-                duration: context.reduceMotion ? Duration.zero : const Duration(milliseconds: 290),
-                curve: Curves.easeOutCubic,
-                child: FractionallySizedBox(
-                  widthFactor: 1 / 3,
-                  heightFactor: 1,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(borderRadius: BorderRadius.circular(100), color: s.selection),
-                  ),
-                ),
-              ),
-              Row(
-                children: [
-                  for (final (i, (glyph, text)) in items.indexed)
-                    Expanded(
-                      child: Semantics(
-                        selected: i == index,
-                        child: CupertinoButton(
-                          padding: EdgeInsets.zero,
-                          onPressed: () => select(i),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(glyph, size: 23, color: i == index ? s.accent : s.ink),
-                              const SizedBox(height: 2),
-                              Flexible(
-                                child: Text(
-                                  text,
-                                  style: type(
-                                    12,
-                                    weight: FontWeight.w600,
-                                    color: i == index ? s.accent : s.ink,
-                                  ),
-                                  textAlign: TextAlign.center,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+              for (final (i, (icon, text)) in items.indexed)
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: i == current,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => select(i),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 64),
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            AnimatedContainer(
+                              duration: context.still ? Duration.zero : const Duration(milliseconds: 200),
+                              width: 58,
+                              height: 30,
+                              alignment: Alignment.center,
+                              decoration: ShapeDecoration(
+                                color: i == current ? s.accentSubtle : s.accentSubtle.withValues(alpha: 0),
+                                shape: const StadiumBorder(),
                               ),
-                            ],
-                          ),
+                              child: Ico(icon, size: 21, color: i == current ? s.accentText : s.muted),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              text,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: face(
+                                Scale.tiny,
+                                color: i == current ? s.accentText : s.muted,
+                                weight: i == current ? bold : medium,
+                                height: 1.25,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                ],
-              ),
+                  ),
+                ),
             ],
           ),
         ),

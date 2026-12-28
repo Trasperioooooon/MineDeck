@@ -1,0 +1,944 @@
+{
+  "@@locale": "zh",
+  "navServers": "服务器",
+  "@navServers": {
+    "description": "底部导航栏第 1 个入口的短标签，也用作开服机详情页中服务器列表的分组标题（mobile-app.js、app.dart、home.dart）。"
+  },
+  "navHosts": "开服机",
+  "@navHosts": {
+    "description": "底部导航栏第 2 个入口的短标签，也用作开服机页顶部标题（mobile-app.js、app.dart、home.dart）。"
+  },
+  "navSettings": "设置",
+  "@navSettings": {
+    "description": "底部导航栏第 3 个入口的短标签，也用作设置页顶部标题（mobile-app.js、app.dart、settings.dart）。"
+  },
+  "homeSummary": "{running} 台运行中 · {players} 人在线",
+  "@homeSummary": {
+    "description": "首页至少有一台服务器在运行时，显示在顶部字标下方状态灯后的单行概况（mobile-app.js）。",
+    "placeholders": {
+      "players": {
+        "type": "int"
+      },
+      "running": {
+        "type": "int"
+      }
+    }
+  },
+  "homeIdle": "暂无运行中的服务器",
+  "@homeIdle": {
+    "description": "首页已有开服机但没有任何服务器在运行时，显示在顶部字标下方灰色状态灯后的单行概况（mobile-app.js）。"
+  },
+  "homeOffline": "未连接到开服机",
+  "@homeOffline": {
+    "description": "首页顶部字标下方灰色状态灯后的单行概况，所有开服机均已断开或登录失效时显示，避免误报为没有服务器在运行（mobile-app.js）。"
+  },
+  "homeEmptyTitle": "添加开服机",
+  "@homeEmptyTitle": {
+    "description": "首次使用且尚未添加任何开服机时显示在首页空状态的大标题，下方列出三种添加方式，草图中也复用为开服机页空列表占位（mobile-app.js、home.dart）。"
+  },
+  "hostNoServers": "该开服机暂无服务器",
+  "@hostNoServers": {
+    "description": "首页或开服机详情页中，某台已连接的开服机下尚无服务器时的空列表占位提示（mobile-app.js、home.dart）。"
+  },
+  "stateRunning": "运行中",
+  "@stateRunning": {
+    "description": "服务器卡片封面条右侧、服务器页头部状态胶囊与控制台顶栏中，服务器处于运行状态时的短状态词（mobile-app.js、cards.dart、local_world.dart）。"
+  },
+  "stateStopped": "已停止",
+  "@stateStopped": {
+    "description": "服务器卡片封面条右侧、服务器页头部状态胶囊与控制台顶栏中，服务器处于停止状态时的短状态词（mobile-app.js、cards.dart、local_world.dart）。"
+  },
+  "stateStarting": "启动中",
+  "@stateStarting": {
+    "description": "服务器正在启动时显示在状态标签、服务器页底部禁用按钮及本机首次开服进度页标题中的短状态词（mobile-app.js、cards.dart、local_setup.dart）。"
+  },
+  "stateStopping": "停止中",
+  "@stateStopping": {
+    "description": "服务器正在停止时显示在状态标签、服务器页底部禁用按钮及本机开服状态行中的短状态词（mobile-app.js、cards.dart、local_setup.dart）。"
+  },
+  "stateInstalling": "安装中",
+  "@stateInstalling": {
+    "description": "服务端文件正在下载或安装时显示在服务器状态标签中的短状态词（cards.dart、local_host.dart）。"
+  },
+  "stateWorking": "处理中",
+  "@stateWorking": {
+    "description": "服务器存在进行中的写操作或本机开服处于其他过渡阶段时显示在状态标签中的短状态词（cards.dart、local_setup.dart、local_world.dart）。"
+  },
+  "stateUnknown": "状态未知",
+  "@stateUnknown": {
+    "description": "与开服机断开连接或后端返回未识别状态时，显示在服务器卡片与服务器页的状态标签中（mobile-app.js、cards.dart）。"
+  },
+  "hostConnected": "已连接",
+  "@hostConnected": {
+    "description": "开服机列表行右侧与开服机详情页头部状态胶囊中，表示与该开服机已建立连接（mobile-app.js）。"
+  },
+  "hostConnecting": "正在连接",
+  "@hostConnecting": {
+    "description": "正在建立与开服机的连接时，显示在开服机状态标签、连接状态面板及按下“连接”后的按钮状态中（mobile-app-words.js、cards.dart、home.dart）。"
+  },
+  "hostOffline": "连接已断开",
+  "@hostOffline": {
+    "description": "与开服机断开或离线时，显示在开服机列表与详情页状态标签及首页开服机标题下方的断线提示条中（mobile-app.js、cards.dart、home.dart）。"
+  },
+  "hostSignedOut": "需要重新登录",
+  "@hostSignedOut": {
+    "description": "已保存的登录会话失效或需要重新输入密码时，显示在开服机状态标签及断线提示中（mobile-app-words.js、fleet.dart）。"
+  },
+  "lastStarted": "上次启动 {time}",
+  "@lastStarted": {
+    "description": "已停止且有启动记录的服务器卡片底部左侧，显示在时钟图标旁的上次启动时间（mobile-app.js、home.dart）。",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "neverStarted": "从未启动",
+  "@neverStarted": {
+    "description": "尚未启动过的服务器卡片底部左侧，显示在时钟图标旁的占位文字（mobile-app.js、home.dart）。"
+  },
+  "actionStart": "启动",
+  "@actionStart": {
+    "description": "首页与开服机详情页中，已停止服务器卡片底部右侧的启动按钮（mobile-app.js、home.dart）。"
+  },
+  "actionStartServer": "启动服务器",
+  "@actionStartServer": {
+    "description": "已停止服务器详情页底部的主按钮、启动失败原因弹层主按钮，以及本机存档导出完成弹层中的重启服主按钮（mobile-app.js、server.dart、local_world.dart）。"
+  },
+  "actionStop": "停止",
+  "@actionStop": {
+    "description": "运行中或启动中服务器详情页底部的红色按钮，以及停止确认弹层里的红色确认按钮（mobile-app.js、server.dart）。"
+  },
+  "actionStopServer": "停止服务器",
+  "@actionStopServer": {
+    "description": "停止服务器确认弹层的标题，下方展示目标服务器与断开影响说明（mobile-app.js、cards.dart）。"
+  },
+  "actionRestart": "重启",
+  "@actionRestart": {
+    "description": "运行中服务器详情页底部左侧的重启按钮，以及重启确认弹层里的确认按钮（mobile-app.js、server.dart）。"
+  },
+  "actionRestartServer": "重启服务器",
+  "@actionRestartServer": {
+    "description": "重启服务器确认弹层的标题，下方展示目标服务器与断开影响说明（mobile-app.js、cards.dart）。"
+  },
+  "actionReconnect": "重新连接",
+  "@actionReconnect": {
+    "description": "首页断线提示条右侧、开服机详情页底部及服务器页失联态底部的重新连接按钮（mobile-app.js、cards.dart）。"
+  },
+  "actionRefresh": "刷新状态",
+  "@actionRefresh": {
+    "description": "服务器页与开服机详情页“更多操作”弹层中的刷新行，及现有详情页顶栏刷新按钮的读屏标签（mobile-app.js、home.dart、server.dart）。"
+  },
+  "actionCancel": "取消",
+  "@actionCancel": {
+    "description": "各类确认弹层底部的次要取消按钮，以及本机开服准备进度页和扫码页的取消按钮（mobile-app.js、widgets.dart、connection.dart）。"
+  },
+  "actionClose": "关闭",
+  "@actionClose": {
+    "description": "启动失败原因、分享联机地址、关于 MineDeck 及报错详情等弹层或对话框的关闭按钮（mobile-app.js、widgets.dart、settings.dart）。"
+  },
+  "actionBack": "返回",
+  "@actionBack": {
+    "description": "二级页面顶栏左上角返回图标按钮及控制台顶栏收起图标按钮的无障碍读屏名称（mobile-app.js、widgets.dart）。"
+  },
+  "actionMore": "更多操作",
+  "@actionMore": {
+    "description": "服务器页与开服机详情页顶栏右上角“⋯”图标按钮的无障碍读屏名称（mobile-app.js）。"
+  },
+  "actionRetry": "重试",
+  "@actionRetry": {
+    "description": "玩家列表或备份列表加载失败，以及安全存储读写失败提示条中的重试按钮（records.dart、home.dart）。"
+  },
+  "actionContinue": "继续",
+  "@actionContinue": {
+    "description": "添加开服机分步表单中进入下一步的底部主按钮（mobile-app.js）。"
+  },
+  "statPlayers": "在线人数",
+  "@statPlayers": {
+    "description": "服务器页三格统计卡片第 1 格数字（如 3 / 12）上方的小标签（mobile-app.js、server.dart）。"
+  },
+  "statUptime": "运行时间",
+  "@statUptime": {
+    "description": "服务器页三格统计卡片第 2 格运行时长上方的小标签（mobile-app.js、server.dart）。"
+  },
+  "statMemory": "内存上限",
+  "@statMemory": {
+    "description": "服务器页三格统计卡片第 3 格内存配额（如 4 GB）上方的小标签（mobile-app.js、server.dart）。"
+  },
+  "addressLan": "局域网联机地址",
+  "@addressLan": {
+    "description": "服务器运行时，详情页联机地址卡片中仅限同一局域网可用地址上方的小标签，亦用于分享内容（mobile-app.js、server.dart）。"
+  },
+  "addressTunnel": "公网联机地址",
+  "@addressTunnel": {
+    "description": "服务器运行时，详情页联机地址卡片中经内网穿透所得公网地址上方的小标签，亦用于分享内容（mobile-app.js、server.dart）。"
+  },
+  "addressPublic": "公网联机地址 · 未验证",
+  "@addressPublic": {
+    "description": "服务器运行时，详情页联机地址卡片中用户所配公网主机加端口地址上方的小标签，明示程序未验证连通性（mobile-app.js、server.dart）。"
+  },
+  "addressNone": "暂无可用的联机地址",
+  "@addressNone": {
+    "description": "服务器正在运行但无法推算出可供分享的联机地址时，显示在详情页联机地址卡片中的占位提示（mobile-app-words.js、server.dart）。"
+  },
+  "addressStopped": "启动后显示联机地址",
+  "@addressStopped": {
+    "description": "服务器未运行时，显示在详情页联机地址卡片中的占位提示（mobile-app.js）。"
+  },
+  "addressCopy": "复制联机地址",
+  "@addressCopy": {
+    "description": "服务器页联机地址卡片复制图标按钮的读屏名称，也是“更多操作”弹层中的复制菜单项（mobile-app.js、widgets.dart）。"
+  },
+  "addressCopied": "已复制",
+  "@addressCopied": {
+    "description": "点击复制联机地址后图标切换为对勾期间，提供给读屏软件的复制完成反馈（mobile-app.js、widgets.dart）。"
+  },
+  "addressShare": "分享联机地址",
+  "@addressShare": {
+    "description": "服务器页联机地址卡片分享图标按钮的读屏名称，也是“更多操作”弹层中的分享菜单项及分享弹层标题（mobile-app.js、server.dart）。"
+  },
+  "stopPlayers": "{n} 名在线玩家的连接将断开。",
+  "@stopPlayers": {
+    "description": "停止、重启或导出存档确认弹层中，当前有玩家在线时的断开后果说明（mobile-app.js、cards.dart、local_world.dart）。",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "stopNobody": "当前没有玩家在线。",
+  "@stopNobody": {
+    "description": "停止、重启或导出存档确认弹层中，当前无玩家在线时的状态说明（mobile-app.js、cards.dart、local_world.dart）。"
+  },
+  "lastStartFailed": "上次启动失败",
+  "@lastStartFailed": {
+    "description": "服务器已停止且携带上次启动报错时，首页卡片与服务器页红色提示条左侧的提示文字，也用作报错原因弹层标题（mobile-app.js、home.dart、server.dart）。"
+  },
+  "viewReason": "查看原因",
+  "@viewReason": {
+    "description": "首页卡片与服务器页启动失败红色提示条右侧的操作文字，点击打开启动失败日志原文弹层（mobile-app.js）。"
+  },
+  "console": "控制台",
+  "@console": {
+    "description": "运行中服务器卡片底部按钮、服务器页控制台预览卡片标题及控制台入口名称（mobile-app.js、home.dart、server.dart、console.dart）。"
+  },
+  "consolePlaceholder": "输入命令",
+  "@consolePlaceholder": {
+    "description": "服务器运行时，控制台底部命令输入框为空时的占位文字（mobile-app.js、console.dart）。"
+  },
+  "consoleStopped": "服务器未运行",
+  "@consoleStopped": {
+    "description": "服务器未运行时，控制台底部禁用命令输入框的占位文字，亦用于本机服务器未运行时白名单区的提示（mobile-app.js、console.dart、records.dart）。"
+  },
+  "consoleWaiting": "等待日志",
+  "@consoleWaiting": {
+    "description": "控制台已连接但尚未收到任何日志行时的空白区域占位文字（mobile-app-words.js、console.dart）。"
+  },
+  "consoleSend": "发送命令",
+  "@consoleSend": {
+    "description": "控制台底部发送命令图标按钮的无障碍读屏名称（mobile-app.js、console.dart）。"
+  },
+  "consoleLatest": "回到最新",
+  "@consoleLatest": {
+    "description": "在控制台向上翻阅历史日志时浮出的胶囊按钮，点击后滚动回最新一行（mobile-app.js）。"
+  },
+  "players": "玩家",
+  "@players": {
+    "description": "服务器页进入玩家管理的列表项名称，也是玩家页的顶部标题（mobile-app.js、server.dart）。"
+  },
+  "playersOnline": "在线玩家",
+  "@playersOnline": {
+    "description": "玩家页上半部分的分组标题，同行右侧显示在线人数与上限（mobile-app.js、records.dart）。"
+  },
+  "playersNobody": "暂无玩家在线",
+  "@playersNobody": {
+    "description": "当前没有玩家在线时，显示在服务器页“玩家”入口副标题及玩家页在线玩家分组的空态占位中（mobile-app.js、records.dart）。"
+  },
+  "whitelist": "白名单",
+  "@whitelist": {
+    "description": "玩家页下半部分的分组标题，同行右侧显示白名单人数与启用状态（mobile-app.js、records.dart）。"
+  },
+  "whitelistOn": "已开启",
+  "@whitelistOn": {
+    "description": "玩家页“白名单”分组标题同一行右侧的状态标签，表示白名单当前已启用（mobile-app.js、records.dart）。"
+  },
+  "whitelistOff": "未开启",
+  "@whitelistOff": {
+    "description": "玩家页“白名单”分组标题同一行右侧的状态标签，表示白名单当前未启用（mobile-app.js、records.dart）。"
+  },
+  "whitelistAdd": "加入白名单",
+  "@whitelistAdd": {
+    "description": "玩家页底部的添加主按钮，也是输入玩家名底部弹层的标题与确认按钮（mobile-app.js、records.dart）。"
+  },
+  "whitelistEmpty": "白名单为空",
+  "@whitelistEmpty": {
+    "description": "白名单中尚无任何玩家时，显示在玩家页白名单分组下的空态占位中（mobile-app.js）。"
+  },
+  "playerName": "玩家名称",
+  "@playerName": {
+    "description": "加入白名单底部弹层中，玩家名称输入框上方的字段标签（mobile-app.js、records.dart）。"
+  },
+  "backups": "备份",
+  "@backups": {
+    "description": "远程服务器详情页进入备份管理的列表项名称，也是备份页的顶部标题（mobile-app.js、server.dart）。"
+  },
+  "backupsCount": "共 {n} 份",
+  "@backupsCount": {
+    "description": "远程服务器详情页“备份”入口副标题中，紧接在最近一次备份时间后的备份总数（mobile-app.js）。",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "backupNow": "立即备份",
+  "@backupNow": {
+    "description": "备份页底部的立即创建备份主按钮（mobile-app.js、records.dart）。"
+  },
+  "backupRunning": "正在备份",
+  "@backupRunning": {
+    "description": "点击立即备份后正在执行期间，备份页底部禁用主按钮上的进度文字（mobile-app.js）。"
+  },
+  "backupsEmpty": "暂无备份",
+  "@backupsEmpty": {
+    "description": "服务器尚无备份时，显示在服务器页“备份”入口副标题及备份页空态占位中（mobile-app.js、records.dart）。"
+  },
+  "world": "存档",
+  "@world": {
+    "description": "本机服务器详情页进入存档管理的列表项名称，也是存档页的顶部标题（mobile-app.js、server.dart、local_world.dart）。"
+  },
+  "worldExport": "导出存档",
+  "@worldExport": {
+    "description": "本机服务器存档页底部的导出主按钮，也是导出确认弹层的标题（mobile-app.js、server.dart、local_world.dart）。"
+  },
+  "worldContents": "主世界、下界、末地和玩家数据",
+  "@worldContents": {
+    "description": "本机服务器详情页“存档”入口副标题及存档页封面卡片副标题中，说明导出的 ZIP 压缩包包含的内容（mobile-app.js、local_world.dart）。"
+  },
+  "worldLast": "最近一次导出",
+  "@worldLast": {
+    "description": "本机服务器存档页中最近一次成功导出的文件名与大小记录上方的分组标题（mobile-app.js、local_world.dart）。"
+  },
+  "worldUninstall": "卸载 MineDeck 将删除本机存档，请先导出。",
+  "@worldUninstall": {
+    "description": "本机服务器存档页底部的风险提示，说明卸载应用会导致本机存档被删除（mobile-app.js、local_world.dart）。"
+  },
+  "exportNote": "导出前将先保存世界并停止服务器，导出完成后可重新启动。",
+  "@exportNote": {
+    "description": "本机服务器运行中触发导出时确认弹层的说明正文，其后紧接在线玩家断开影响说明（mobile-app.js、local_world.dart）。"
+  },
+  "exportConfirm": "停止并导出",
+  "@exportConfirm": {
+    "description": "本机服务器运行中导出存档确认弹层底部的确认按钮（mobile-app.js、local_world.dart）。"
+  },
+  "exportDone": "存档已导出",
+  "@exportDone": {
+    "description": "本机存档成功写入所选位置后弹出的完成弹层或结果页标题（mobile-app.js、local_world.dart）。"
+  },
+  "exportSaving": "正在保存并停止服务器",
+  "@exportSaving": {
+    "description": "导出存档进入存盘停服阶段时，显示在存档页底部禁用按钮及状态行中的进度文字（mobile-app.js、local_setup.dart、WorldExport.kt）。"
+  },
+  "exportPacking": "正在打包",
+  "@exportPacking": {
+    "description": "导出存档正在将世界文件夹压缩打包为临时 ZIP 时，显示在存档页底部禁用按钮及状态行中的进度文字（mobile-app.js、local_setup.dart、WorldExport.kt）。"
+  },
+  "exportVerifying": "正在校验",
+  "@exportVerifying": {
+    "description": "导出存档校验临时压缩包或回读校验已写入目标文件时，显示在存档页底部禁用按钮及状态行中的进度文字（mobile-app-words.js、local_setup.dart、WorldExport.kt）。"
+  },
+  "exportPicking": "选择保存位置",
+  "@exportPicking": {
+    "description": "系统文件选择器打开、等待用户选择 ZIP 存档保存位置期间，显示在存档页底部禁用按钮及状态行中的提示文字（mobile-app.js、local_setup.dart、WorldExport.kt）。"
+  },
+  "exportWriting": "正在写入文件",
+  "@exportWriting": {
+    "description": "用户选定保存位置后、正在将 ZIP 存档写入目标文件期间，显示在存档页底部禁用按钮及状态行中的进度文字（mobile-app-words.js、local_setup.dart、WorldExport.kt）。"
+  },
+  "exportAgain": "重新选择位置",
+  "@exportAgain": {
+    "description": "上次写入目标位置失败或取消但临时压缩包仍存在时，存档页底部用于跳过打包直接重选保存位置的按钮（mobile-app-words.js、local_world.dart）。"
+  },
+  "keepStopped": "保持停止",
+  "@keepStopped": {
+    "description": "本机存档导出完成弹层底部的次要按钮，与主按钮“启动服务器”并列，点击保持服务器处于停止状态（mobile-app.js、local_world.dart）。"
+  },
+  "hostAdd": "添加开服机",
+  "@hostAdd": {
+    "description": "首页与开服机页顶栏加号按钮的读屏名称，也是点击后弹出“添加开服机”底部弹层的标题（mobile-app.js、home.dart、connection.dart）。"
+  },
+  "hostPhone": "这台手机",
+  "@hostPhone": {
+    "description": "本机开服创建后，在首页分组头、开服机列表、开服机详情页、服务器页副标题及确认弹层中作为本机开服机的显示名称（mobile-app.js、home.dart、local_world.dart）。"
+  },
+  "hostLan": "局域网",
+  "@hostLan": {
+    "description": "添加开服机入口列表及空态欢迎页中局域网连接的标题，也是首页与开服机详情页中局域网主机的连接类型标签（mobile-app.js、home.dart、connection.dart）。"
+  },
+  "hostCloud": "云服务器",
+  "@hostCloud": {
+    "description": "添加开服机入口列表及空态欢迎页中云服务器连接的标题，也用于现有连接页标题（mobile-app.js、home.dart、connection.dart）。"
+  },
+  "hostThisPhone": "用这台手机开服",
+  "@hostThisPhone": {
+    "description": "支持本机开服的安卓设备上，空态欢迎页及添加开服机弹层中本机开服入口的标题（mobile-app.js、home.dart、connection.dart）。"
+  },
+  "hostThisPhoneNote": "运行 Java 版原版服务器",
+  "@hostThisPhoneNote": {
+    "description": "添加开服机弹层与欢迎页中“用这台手机开服”下方的副标题，也在开服机页中用作“这台手机”列表行的副标题（mobile-app.js）。"
+  },
+  "hostLanNote": "扫描电脑上的二维码",
+  "@hostLanNote": {
+    "description": "添加开服机弹层与欢迎页中“局域网”入口下方的副标题（mobile-app.js）。"
+  },
+  "hostCloudNote": "通过 HTTPS 或 SSH 连接",
+  "@hostCloudNote": {
+    "description": "添加开服机弹层与欢迎页中“云服务器”入口下方的副标题（mobile-app.js）。"
+  },
+  "hostServers": "{n} 台服务器",
+  "@hostServers": {
+    "description": "开服机详情页头部副标题中，接在连接方式后的该开服机服务器数量（mobile-app.js）。",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "hostAddress": "管理地址",
+  "@hostAddress": {
+    "description": "开服机详情页中连接地址一行的行标题，也是局域网与 HTTPS 连接表单中地址输入框的标签（mobile-app.js、connection.dart）。"
+  },
+  "hostFingerprint": "证书指纹",
+  "@hostFingerprint": {
+    "description": "HTTPS 开服机详情页中，展示已固定 HTTPS 证书 SHA-256 指纹的行标题（mobile-app.js）。"
+  },
+  "hostKey": "主机密钥",
+  "@hostKey": {
+    "description": "SSH 开服机详情页中，展示已固定 SSH 主机密钥指纹的行标题（mobile-app.js）。"
+  },
+  "hostEdit": "编辑连接",
+  "@hostEdit": {
+    "description": "远程开服机详情页“更多操作”底部弹层中的编辑菜单项（mobile-app.js、home.dart）。"
+  },
+  "hostDisconnect": "断开连接",
+  "@hostDisconnect": {
+    "description": "远程开服机详情页“更多操作”底部弹层中的断开菜单项，断开手机会话而不影响服务器运行（mobile-app.js、home.dart）。"
+  },
+  "hostRemove": "移除开服机",
+  "@hostRemove": {
+    "description": "远程开服机详情页“更多操作”底部弹层中的红色移除菜单项，也用于移除确认键（mobile-app.js、home.dart）。"
+  },
+  "hostRemoveNote": "仅移除这台手机上的连接记录，不影响服务器。",
+  "@hostRemoveNote": {
+    "description": "远程开服机“更多操作”底部弹层中“移除开服机”下方的说明文字，及移除确认说明（mobile-app.js、home.dart）。"
+  },
+  "scanTitle": "扫描二维码",
+  "@scanTitle": {
+    "description": "局域网扫码页顶栏标题，及现有局域网连接页中的扫码按钮（mobile-app.js、connection.dart）。"
+  },
+  "scanHint": "在电脑上打开「设置 → 手机远程管理」。",
+  "@scanHint": {
+    "description": "扫码页取景框下方及手动填写管理地址页标题下方的操作指引（mobile-app.js、connection.dart）。"
+  },
+  "scanManual": "手动输入地址",
+  "@scanManual": {
+    "description": "扫码页底部用于改走手动填写管理地址的按钮（mobile-app.js、connection.dart）。"
+  },
+  "connectAddress": "填写管理地址",
+  "@connectAddress": {
+    "description": "局域网手动填写地址页与云服务器 HTTPS 地址页的页面标题（mobile-app.js）。"
+  },
+  "connectAddressHint": "IP 或网址",
+  "@connectAddressHint": {
+    "description": "局域网手动填写管理地址输入框的占位文字（mobile-app.js、connection.dart）。"
+  },
+  "connectPassword": "输入访问密码",
+  "@connectPassword": {
+    "description": "局域网与 HTTPS 连接流程中输入远程访问密码页的页面标题（mobile-app.js）。"
+  },
+  "connectPasswordLabel": "访问密码",
+  "@connectPasswordLabel": {
+    "description": "局域网与 HTTPS 连接表单中访问密码输入框的标签（mobile-app.js、connection.dart）。"
+  },
+  "connectPlain": "此连接未加密，密码将通过局域网明文传输。请仅在可信网络中使用。",
+  "@connectPlain": {
+    "description": "局域网明文 HTTP 连接密码页中的警告框，提示未加密风险及适用网络范围，用户点“连接”即视为同意（mobile-app.js、connection.dart）。"
+  },
+  "connectRemember": "在这台手机上保存登录状态",
+  "@connectRemember": {
+    "description": "局域网/HTTPS 密码页与 SSH 认证页中用于将登录信息存入系统安全存储的开关标签（mobile-app.js）。"
+  },
+  "connect": "连接",
+  "@connect": {
+    "description": "输入访问密码页、SSH 认证页及现有连接表单底部的连接确认按钮（mobile-app.js、connection.dart）。"
+  },
+  "connectWait": "{n} 秒后可重试",
+  "@connectWait": {
+    "description": "因访问密码连续错误触发远端冷却限流时，替换“连接”按钮显示的倒计时文字（mobile-app-words.js、connection.dart）。",
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "connectName": "名称",
+  "@connectName": {
+    "description": "添加或编辑开服机连接时，为该开服机自定义显示名称的输入框标签（mobile-app-words.js、connection.dart）。"
+  },
+  "optional": "可选",
+  "@optional": {
+    "description": "开服机名称、私钥口令等选填输入框的占位文字（mobile-app-words.js、connection.dart）。"
+  },
+  "connectMethod": "选择连接方式",
+  "@connectMethod": {
+    "description": "添加云服务器流程中，在 HTTPS 与 SSH 两种连接方式之间二选一的页面标题（mobile-app.js）。"
+  },
+  "methodHttps": "HTTPS",
+  "@methodHttps": {
+    "description": "添加云服务器连接方式页及连接表单分段选中的 HTTPS 选项标题（mobile-app.js、connection.dart）。"
+  },
+  "methodHttpsNote": "开服机有可从外部访问的网址",
+  "@methodHttpsNote": {
+    "description": "添加云服务器连接方式页中 HTTPS 选项下方的适用场景说明（mobile-app.js）。"
+  },
+  "methodSsh": "SSH",
+  "@methodSsh": {
+    "description": "添加云服务器连接方式页及连接表单分段选中的 SSH 选项标题（mobile-app.js、connection.dart）。"
+  },
+  "methodSshNote": "管理页面仅在开服机本机开放",
+  "@methodSshNote": {
+    "description": "添加云服务器连接方式页中 SSH 选项下方的适用场景说明（mobile-app.js）。"
+  },
+  "sshTarget": "填写 SSH 主机",
+  "@sshTarget": {
+    "description": "通过 SSH 添加云服务器流程中，填写主机、端口与用户名页的页面标题（mobile-app.js）。"
+  },
+  "sshHost": "主机名或 IP",
+  "@sshHost": {
+    "description": "SSH 主机信息页中目标主机输入框的标签或占位文字（mobile-app.js、connection.dart）。"
+  },
+  "sshPort": "端口",
+  "@sshPort": {
+    "description": "SSH 主机信息页中 SSH 端口输入框的标签（mobile-app.js、connection.dart）。"
+  },
+  "sshUser": "用户名",
+  "@sshUser": {
+    "description": "SSH 主机信息页中 SSH 登录用户名输入框的标签（mobile-app.js、connection.dart）。"
+  },
+  "sshAuth": "选择认证方式",
+  "@sshAuth": {
+    "description": "通过 SSH 添加云服务器流程中，选择密码或私钥文件认证页的页面标题（mobile-app.js）。"
+  },
+  "sshPassword": "密码",
+  "@sshPassword": {
+    "description": "SSH 认证页中密码认证分段选项的标题，也是 SSH 密码输入框的标签（mobile-app.js、connection.dart）。"
+  },
+  "sshKeyFile": "私钥文件",
+  "@sshKeyFile": {
+    "description": "SSH 认证页中与“密码”并列的私钥认证分段选项标题（mobile-app.js、connection.dart）。"
+  },
+  "sshPickKey": "选择私钥文件",
+  "@sshPickKey": {
+    "description": "SSH 私钥认证方式下，点击调起系统文件选择器选取私钥文件的行标题（mobile-app.js、connection.dart）。"
+  },
+  "sshKeyChosen": "已选择",
+  "@sshKeyChosen": {
+    "description": "SSH 私钥认证方式下，已成功选取私钥文件后显示在“选择私钥文件”同一行右侧的状态文字（mobile-app-words.js、connection.dart）。"
+  },
+  "sshPassphrase": "私钥口令",
+  "@sshPassphrase": {
+    "description": "SSH 私钥认证方式下，加密私钥可选口令输入框的标签（mobile-app-words.js、connection.dart）。"
+  },
+  "sshLocalUrl": "本机管理地址",
+  "@sshLocalUrl": {
+    "description": "SSH 通道已连通但无法自动获取或令牌失效时，补充展示的远端本机管理地址输入框标签（mobile-app-words.js、connection.dart）。"
+  },
+  "sshLocalUrlHint": "粘贴 minedeck url 的输出",
+  "@sshLocalUrlHint": {
+    "description": "SSH 模式下本机管理地址输入框的占位文字，提示粘贴云服务器上 minedeck url 命令的输出（mobile-app-words.js、connection.dart）。"
+  },
+  "sshLinuxOnly": "仅支持已安装 MineDeck 的 Linux 主机。",
+  "@sshLinuxOnly": {
+    "description": "SSH 主机表单下方的平台限制说明，明示仅支持运行 Linux 版 MineDeck 的主机（mobile-app-words.js、connection.dart）。"
+  },
+  "verifyTitle": "核对指纹",
+  "@verifyTitle": {
+    "description": "首次连接 HTTPS 或 SSH 开服机时，核对证书 SHA-256 指纹或 SSH 主机密钥指纹页的页面标题（mobile-app.js、connection.dart）。"
+  },
+  "verifyNote": "请与开服机上显示的指纹逐段核对，一致后再继续。",
+  "@verifyNote": {
+    "description": "核对指纹页标题下方、十六段指纹网格上方的安全核对指引（mobile-app.js、connection.dart）。"
+  },
+  "verifySame": "一致，继续连接",
+  "@verifySame": {
+    "description": "核对指纹页底部主按钮，用户确认指纹一致并继续建立连接（mobile-app.js、connection.dart）。"
+  },
+  "verifyDiffers": "不一致，停止连接",
+  "@verifyDiffers": {
+    "description": "核对指纹页底部次要按钮，用户发现指纹不一致时立即放弃连接（mobile-app.js）。"
+  },
+  "verifyChanged": "指纹已变化",
+  "@verifyChanged": {
+    "description": "重新连接 HTTPS 或 SSH 开服机时，检测到证书 SHA-256 指纹或主机密钥与上次确认记录不同所弹出核对页的页面标题（mobile-app.js）。"
+  },
+  "verifyChangedNote": "证书续期或重装系统后，指纹会变化。请先在开服机上核对新指纹，不一致或无法确认时不要继续。",
+  "@verifyChangedNote": {
+    "description": "指纹已变化页面标题下方、新旧指纹网格上方的警告框，说明正常变更原因并要求先在开服机核对（mobile-app.js）。"
+  },
+  "verifyNew": "当前指纹",
+  "@verifyNew": {
+    "description": "指纹已变化页面中，本次连接收到的十六段高亮新指纹网格上方的分组标题（mobile-app.js）。"
+  },
+  "verifyOld": "上次确认的指纹",
+  "@verifyOld": {
+    "description": "指纹已变化页面中，上次保存的十六段旧指纹网格上方的分组标题，用于与当前指纹对照（mobile-app.js）。"
+  },
+  "verifyTrust": "已核对，信任新指纹",
+  "@verifyTrust": {
+    "description": "指纹已变化页面底部的主操作按钮，确认已核对并信任新指纹后进入重新输入密码或凭据登录（mobile-app.js）。"
+  },
+  "localTitle": "用这台手机开服",
+  "@localTitle": {
+    "description": "安卓本机首次开服配置页的页面标题（mobile-app.js、local_setup.dart）。"
+  },
+  "localMemory": "内存上限",
+  "@localMemory": {
+    "description": "本机首次开服页内存档位选择器（1 GB / 2 GB / 3 GB）的分组标题，及本机服务器停服后调整内存的选项标题（mobile-app.js、local_setup.dart、server.dart）。"
+  },
+  "localVersion": "游戏版本",
+  "@localVersion": {
+    "description": "本机首次开服页中展示游戏版本与内置 Java 版本（如 1.21.11 · Java 21）的行标题（mobile-app.js）。"
+  },
+  "localScope": "联机范围",
+  "@localScope": {
+    "description": "本机首次开服页中说明仅限同一局域网 Wi-Fi 联机的行标题（mobile-app.js、local_setup.dart）。"
+  },
+  "localScopeNote": "同一 Wi-Fi 内的玩家",
+  "@localScopeNote": {
+    "description": "本机首次开服页中“联机范围”行右侧的值（mobile-app.js）。"
+  },
+  "localDownload": "首次启动需下载约 56 MB。",
+  "@localDownload": {
+    "description": "本机首次开服页标题下方的流量说明，提示首次开服需下载原版服务端文件（mobile-app.js、local_setup.dart）。"
+  },
+  "localEula": "同意 Minecraft EULA",
+  "@localEula": {
+    "description": "本机首次开服页中须由用户手动打开的 Minecraft EULA 同意开关文字（mobile-app.js、local_setup.dart）。"
+  },
+  "localCreate": "创建并启动",
+  "@localCreate": {
+    "description": "本机首次开服页底部的创建并启动服务器主按钮（mobile-app.js、local_setup.dart）。"
+  },
+  "localName": "本机服务器",
+  "@localName": {
+    "description": "本机首次开服时写入的默认服务器名称，用于服务器卡片、安卓通知标题与导出 ZIP 文件名前缀（mobile-app-words.js、local_setup.dart、HostRuntime.kt、HostService.kt、WorldExport.kt）。"
+  },
+  "localWifiCheck": "重新检查",
+  "@localWifiCheck": {
+    "description": "本机首次开服页未连接 Wi-Fi 时，显示在 Wi-Fi 提示行右侧用于重新检测网络状态的操作文字（mobile-app-words.js、local_setup.dart）。"
+  },
+  "localEulaNeeded": "请先阅读并同意 Minecraft EULA。",
+  "@localEulaNeeded": {
+    "description": "未打开同意开关即点击“创建并启动”时，显示在开关下方的红色提示文字（mobile-app.js、local_setup.dart）。"
+  },
+  "stepJava": "准备 Java",
+  "@stepJava": {
+    "description": "本机首次开服进度页中的第 1 阶段步骤文字，表示解压与校验内置 Java 运行时（mobile-app.js、local_setup.dart）。"
+  },
+  "stepDownload": "下载服务端",
+  "@stepDownload": {
+    "description": "本机首次开服进度页中的第 2 阶段步骤文字，右侧同行显示下载百分比（mobile-app.js、local_setup.dart）。"
+  },
+  "stepLoad": "加载存档",
+  "@stepLoad": {
+    "description": "本机首次开服进度页中的第 3 阶段步骤文字，表示启动服务端并加载世界存档（mobile-app.js）。"
+  },
+  "power": "后台运行",
+  "@power": {
+    "description": "本机首次开服页与本机服务器详情页中进入后台省电设置指引的行标题，也是该指引页的页面标题（mobile-app.js、local_setup.dart）。"
+  },
+  "powerNote": "允许 MineDeck 在后台耗电，熄屏后服务器才能继续运行。",
+  "@powerNote": {
+    "description": "后台运行指引页标题下方的说明文字，解释为何需要放开系统后台省电限制（mobile-app.js、local_setup.dart）。"
+  },
+  "powerOpen": "前往系统设置",
+  "@powerOpen": {
+    "description": "后台运行指引页底部用于跳转系统应用信息页的主按钮（mobile-app.js、local_setup.dart）。"
+  },
+  "powerDone": "已完成设置",
+  "@powerDone": {
+    "description": "从系统设置返回后台运行指引页后的手动确认主按钮，也是完成确认后显示在“后台运行”行右侧的状态文字（mobile-app.js、local_setup.dart）。"
+  },
+  "powerLater": "暂不设置",
+  "@powerLater": {
+    "description": "后台运行指引页底部的次要按钮，点击暂跳过省电设置并返回（mobile-app.js、local_setup.dart）。"
+  },
+  "powerStep1": "打开 MineDeck 的应用信息",
+  "@powerStep1": {
+    "description": "vivo 手机后台运行指引的第 1 步操作说明（mobile-app.js、local_setup.dart）。"
+  },
+  "powerStep2": "进入「电量 → 后台耗电管理」",
+  "@powerStep2": {
+    "description": "vivo 手机后台运行指引的第 2 步操作说明（mobile-app.js、local_setup.dart）。"
+  },
+  "powerStep3": "选择「允许后台耗电」",
+  "@powerStep3": {
+    "description": "vivo 手机后台运行指引的第 3 步操作说明（mobile-app.js、local_setup.dart）。"
+  },
+  "powerAnyStep1": "长按 MineDeck 图标，打开应用信息",
+  "@powerAnyStep1": {
+    "description": "非 vivo 安卓手机通用后台运行指引的第 1 步操作说明（mobile-app-words.js、local_setup.dart）。"
+  },
+  "powerAnyStep2": "进入「电池」或「电量」",
+  "@powerAnyStep2": {
+    "description": "非 vivo 安卓手机通用后台运行指引的第 2 步操作说明（mobile-app-words.js、local_setup.dart）。"
+  },
+  "powerAnyStep3": "选择「不受限制」或「允许后台运行」",
+  "@powerAnyStep3": {
+    "description": "非 vivo 安卓手机通用后台运行指引的第 3 步操作说明（mobile-app-words.js、local_setup.dart）。"
+  },
+  "powerOther": "没有这些选项",
+  "@powerOther": {
+    "description": "vivo 手机后台运行指引步骤下方的文字按钮，点击切换为其他安卓手机的通用步骤（mobile-app-words.js、local_setup.dart）。"
+  },
+  "powerConfirm": "MineDeck 无法读取此项设置，请在完成后手动确认。",
+  "@powerConfirm": {
+    "description": "从系统设置返回后台运行指引页后，位于手动确认按钮上方的说明文字（mobile-app-words.js、local_setup.dart）。"
+  },
+  "powerReopen": "再次打开系统设置",
+  "@powerReopen": {
+    "description": "从系统设置返回后台运行指引页后，位于“已完成设置”下方的次要按钮，用于重新跳转系统设置（mobile-app-words.js、local_setup.dart）。"
+  },
+  "look": "外观",
+  "@look": {
+    "description": "设置页顶部明暗模式与配色方案卡片的分组标题（mobile-app.js、settings.dart）。"
+  },
+  "modeSystem": "跟随系统",
+  "@modeSystem": {
+    "description": "设置页外观明暗三选一中的“跟随系统”选项，也用于现有设置页语言选择中的“跟随系统”（mobile-app.js、settings.dart）。"
+  },
+  "modeLight": "浅色",
+  "@modeLight": {
+    "description": "设置页外观明暗三选一中的浅色主题选项（mobile-app.js、settings.dart）。"
+  },
+  "modeDark": "深色",
+  "@modeDark": {
+    "description": "设置页外观明暗三选一中的深色主题选项（mobile-app.js、settings.dart）。"
+  },
+  "language": "语言",
+  "@language": {
+    "description": "设置页中切换应用语言的行标题，也是语言选择底部弹层的标题（mobile-app.js、settings.dart）。"
+  },
+  "textLarge": "放大文字",
+  "@textLarge": {
+    "description": "设置页中开启界面大字号模式的开关行标题（mobile-app.js、settings.dart）。"
+  },
+  "about": "关于 MineDeck",
+  "@about": {
+    "description": "设置页底部的关于行标题，点击打开声明弹层（mobile-app.js）。"
+  },
+  "aboutNote": "与 Mojang Studios 和 Microsoft 无关。",
+  "@aboutNote": {
+    "description": "点击“关于 MineDeck”后弹层中的免责声明正文（mobile-app.js、settings.dart）。"
+  },
+  "schemeCraft": "方块",
+  "@schemeCraft": {
+    "description": "设置页外观配色方案横向列表中默认“方块”配色方案的名称（mobile-app.js、settings.dart）。"
+  },
+  "schemeGraphite": "石墨",
+  "@schemeGraphite": {
+    "description": "设置页外观配色方案横向列表中“石墨”配色方案的名称（mobile-app.js、settings.dart）。"
+  },
+  "errorInsecure": "HTTP 仅限局域网私网 IP，请改用 HTTPS。",
+  "@errorInsecure": {
+    "description": "局域网模式下输入非私网 IP 或域名并走 HTTP，或在云服务器（HTTPS）模式下输入 http:// 地址时出现（models.dart、connect.go）。"
+  },
+  "errorBadAddress": "连接地址或参数无效，请核对后重试。",
+  "@errorBadAddress": {
+    "description": "管理地址格式无效、扫描到的二维码内容不合法，或 SSH 模式下主机、端口、用户名为空或格式错误时出现（models.dart、connection.dart、connect.go）。"
+  },
+  "errorInvalidInput": "输入内容无效，请核对后重试。",
+  "@errorInvalidInput": {
+    "description": "控制台命令、白名单玩家名、内存档位、服务器名称或请求参数校验未通过时出现（bridge.go、api.go、local_host.dart、HostChannel.kt、HostRuntime.kt）。"
+  },
+  "errorBadPassword": "访问密码不正确，请重新输入。",
+  "@errorBadPassword": {
+    "description": "通过局域网或 HTTPS 登录开服机时返回 HTTP 401 访问密码错误（可能附带冷却倒计时），或无会话且未提供密码时出现（bridge.go、connect.go）。"
+  },
+  "errorLoginDisabled": "远程访问被拒绝，请在开服机上确认已开启。",
+  "@errorLoginDisabled": {
+    "description": "登录探测或密码登录阶段远端返回 HTTP 403（通常为开服机未开启远程访问、仅限本机访问或未设置访问密码）时出现（bridge.go）。"
+  },
+  "errorEnterPassword": "未填写密码，请输入后再连接。",
+  "@errorEnterPassword": {
+    "description": "在添加或重新连接表单提交时，访问密码或 SSH 密码输入框为空时出现（connection.dart）。"
+  },
+  "errorExpired": "登录状态已失效，请重新连接。",
+  "@errorExpired": {
+    "description": "已保存的登录会话过期、导入校验失败，或请求与日志流收到 HTTP 401（会话失效、被踢出或密码已变更）时出现（bridge.go、connect.go、fleet.dart）。"
+  },
+  "errorNetworkChanged": "网络已变更，会话已断开，请重新连接。",
+  "@errorNetworkChanged": {
+    "description": "手机网络发生变化时，应用自动中断或断开明文 HTTP 局域网连接以防误连其他设备时出现（fleet.dart）。"
+  },
+  "errorTimeout": "请求超时，请先核对当前状态再重试。",
+  "@errorTimeout": {
+    "description": "建立连接或执行启停、备份、命令等远程请求超过截止时间（context.DeadlineExceeded）时出现，操作可能已在开服机上执行（bridge.go、connect.go、api.go）。"
+  },
+  "errorUnreachable": "无法连接到开服机，当前状态未知。",
+  "@errorUnreachable": {
+    "description": "网络不通、连接被拒、SSH 断开、远端 MineDeck 不可访问（unreachable），或本地连接句柄已关闭、应用切到后台、请求作废（closed）时出现（bridge.go、fleet.dart、console.go）。"
+  },
+  "errorBusy": "另一项操作正在进行，请稍后再试。",
+  "@errorBusy": {
+    "description": "同一开服机正在连接、同一服务器已有进行中的写操作，或本机开服处于启停与导出状态而并发触发操作时出现（fleet.dart、local_host.dart、HostChannel.kt、HostRuntime.kt、WorldExport.kt）。"
+  },
+  "errorDuplicateHost": "该开服机已在列表中。",
+  "@errorDuplicateHost": {
+    "description": "添加或编辑开服机连接时，所填地址或 SSH 目标与已保存列表中的另一台开服机重复时出现（fleet.dart）。"
+  },
+  "errorPinChanged": "安全指纹不符，已停止连接，请在开服机核实。",
+  "@errorPinChanged": {
+    "description": "HTTPS 证书 SHA-256 指纹或 SSH 主机密钥与上次保存的记录不一致时立即中止连接并出现（bridge.go、fleet.dart）。"
+  },
+  "errorRateLimit": "请求过于频繁，请稍后再试。",
+  "@errorRateLimit": {
+    "description": "登录或普通接口收到远端 HTTP 429 限流响应，或本地仍在限流冷却时间内再次尝试连接时出现（bridge.go、fleet.dart）。"
+  },
+  "errorNotMineDeck": "无法识别 MineDeck 服务，请检查地址或版本。",
+  "@errorNotMineDeck": {
+    "description": "目标地址不是 MineDeck、开服机 MineDeck 版本过旧不支持探测接口、反向代理 HTTPS 配置不匹配，或接口与日志流返回了非预期格式时出现（bridge.go、connect.go、api.go、console.go、fleet.dart）。"
+  },
+  "errorForbidden": "当前连接无权执行此操作。",
+  "@errorForbidden": {
+    "description": "已建立连接后调用接口或订阅控制台日志流时，远端返回 HTTP 403 拒绝执行时出现（bridge.go）。"
+  },
+  "errorRedirect": "已阻止重定向，请填写最终管理地址。",
+  "@errorRedirect": {
+    "description": "登录探测、密码登录或任意接口调用收到 HTTP 3xx 重定向响应时出现，客户端出于安全原因不跟随跳转（bridge.go、api.go）。"
+  },
+  "errorSshAuth": "SSH 认证失败，请检查用户名、密码或密钥。",
+  "@errorSshAuth": {
+    "description": "SSH 通道登录被服务器拒绝（用户名、密码或公钥不匹配，或服务器不接受所选认证方式、要求多步认证）时出现（bridge.go、connect.go、cloudssh/auth.go）。"
+  },
+  "errorBadKey": "请选用 64 KB 以内的有效 OpenSSH 或 PEM 私钥。",
+  "@errorBadKey": {
+    "description": "SSH 密钥模式下未选择私钥、读取所选文件失败或超过 64 KB，或私钥为不支持的格式（如 .ppk、加密 PKCS#8 或不支持的算法）时出现（connection.dart、bridge.go、cloudssh/auth.go）。"
+  },
+  "errorPassphrase": "私钥需要口令或口令有误，请重新输入。",
+  "@errorPassphrase": {
+    "description": "所选 SSH 私钥已加密但未输入口令，或输入的私钥口令无法解密私钥时出现（bridge.go、cloudssh/auth.go）。"
+  },
+  "errorNeedLocalUrl": "未取得有效地址，请粘贴 minedeck url 输出。",
+  "@errorNeedLocalUrl": {
+    "description": "SSH 已连通但自动执行 minedeck url 失败、手动粘贴的本机管理地址为空或格式无效，或远端 MineDeck 拒绝了令牌（401）时出现（bridge.go、connect.go、connection.dart）。"
+  },
+  "errorNoForward": "开服机禁止 SSH 端口转发，请开启后重试。",
+  "@errorNoForward": {
+    "description": "通过 SSH 通道建立至远端本机端口的转发连接时，被远端 SSH 服务以 Prohibited 拒绝时出现（bridge.go、cloudssh/tunnel.go）。"
+  },
+  "errorTooLarge": "响应数据超出大小限制，无法读取。",
+  "@errorTooLarge": {
+    "description": "调用远程 MineDeck HTTP 接口时，响应体体积超过 8 MiB 上限时出现（api.go）。"
+  },
+  "errorLogoutFailed": "本机连接已清除，但未能确认远端注销。",
+  "@errorLogoutFailed": {
+    "description": "用户断开或移除非 SSH 开服机连接时，本机记录已清除但无法调用或未能确认远端 /api/logout 成功时出现（fleet.dart、home.dart）。"
+  },
+  "errorGeneric": "未能完成操作，请稍后重试。",
+  "@errorGeneric": {
+    "description": "未归入具体错误码的兜底提示，涵盖远端非 200 响应（可能带详情）、本机开服未知异常及复制或分享失败等情况（words.dart、api.go、HostChannel.kt）。"
+  },
+  "errorStorage": "无法读写安全存储",
+  "@errorStorage": {
+    "description": "启动读取或持久化保存开服机列表、设置与会话到设备安全存储失败时，在首页与开服机页顶部单行提示，右侧带“重试”（fleet.dart、home.dart）。"
+  },
+  "errorCamera": "无法启动相机，请检查权限或手动输入。",
+  "@errorCamera": {
+    "description": "扫码页无法打开或初始化设备相机（如无权限、无可用相机或启动失败）时全屏居中提示，下方提供“手动输入”按钮（connection.dart）。"
+  },
+  "errorServerMissing": "该服务器已不在列表中，请刷新或返回。",
+  "@errorServerMissing": {
+    "description": "已打开某台服务器详情页且开服机在线，但刷新后当前服务器名称已不在开服机返回的列表中时在详情页正文显示提示块（server.dart）。"
+  },
+  "errorLogStream": "日志已断开",
+  "@errorLogStream": {
+    "description": "控制台实时日志流（SSE）中断出错时，显示在控制台顶部右侧短提示及空白日志区占位文本中（console.dart）。"
+  },
+  "errorPlayerName": "玩家名称须为 1～16 位英文字母、数字或下划线。",
+  "@errorPlayerName": {
+    "description": "玩家页向白名单添加玩家时，输入的玩家名称不满足 ^[A-Za-z_0-9]{1,16}$ 格式要求时显示在输入框下方（records.dart）。"
+  },
+  "errorPlayerListed": "该玩家已在白名单中。",
+  "@errorPlayerListed": {
+    "description": "玩家页向白名单添加玩家时，输入的玩家名称（不区分大小写）已存在于白名单中时显示在输入框下方（records.dart）。"
+  },
+  "hostErrorWifi": "局域网 Wi-Fi 不可用，请保持 Wi-Fi 连接并关闭 VPN。",
+  "@hostErrorWifi": {
+    "description": "本机开服创建、启动、重启或配置期间未连接 Wi-Fi、启用了 VPN、缺少私网 IPv4 地址或切换了 Wi-Fi 时出现（VanillaServer.kt、HostRuntime.kt、local_setup.dart）。"
+  },
+  "hostErrorJava": "内置 Java 初始化失败",
+  "@hostErrorJava": {
+    "description": "本机开服解压内置 Java 运行时、建立运行链接或执行自检探针失败或超时时，在服务器概览页以提示行展示，可点开详情（EmbeddedJava.kt、HostRuntime.kt、server.dart）。"
+  },
+  "hostErrorService": "前台服务启动失败",
+  "@hostErrorService": {
+    "description": "本机开服调用 Android startForegroundService 启动托管服务抛出异常时，在弹窗与服务器概览页提示行中展示（HostRuntime.kt、server.dart）。"
+  },
+  "hostErrorStart": "本机服务器启动失败",
+  "@hostErrorStart": {
+    "description": "本机开服已通过 Java 准备和服务端校验，但在写入配置、拉起进程或服务器就绪前异常退出时在概览页提示行展示，可点开详情（HostRuntime.kt、server.dart）。"
+  },
+  "hostErrorDownload": "服务端文件下载或校验失败",
+  "@hostErrorDownload": {
+    "description": "本机开服从 Mojang 下载原版 server.jar 或进行体积与 SHA-1 完整性校验、安装落盘失败时在概览页提示行展示（VanillaServer.kt、HostRuntime.kt、server.dart）。"
+  },
+  "hostErrorInterrupted": "服务器上次异常中断",
+  "@hostErrorInterrupted": {
+    "description": "本机服务器上次运行时应用或 Java 进程未正常停止（留有 unclean 标记），或本次进入运行态后异常退出时，在首页卡片与概览页提示行中展示（HostRuntime.kt、home.dart、server.dart）。"
+  },
+  "hostErrorOpenTerms": "无法打开链接，请在浏览器访问 minecraft.net/eula。",
+  "@hostErrorOpenTerms": {
+    "description": "在本机开服设置页点击 Minecraft EULA 链接，但系统无法拉起浏览器打开协议页面时以弹窗标题提示（HostChannel.kt、local_setup.dart）。"
+  },
+  "hostErrorSettings": "无法打开系统设置，请长按 MineDeck 图标进入应用信息。",
+  "@hostErrorSettings": {
+    "description": "在后台运行指引页点击“前往系统设置”，但系统无法直接打开 MineDeck 的应用信息页时显示在指引页提示块中（HostChannel.kt、local_setup.dart）。"
+  },
+  "hostErrorSave": "未能确认世界已完整保存，存档未导出。",
+  "@hostErrorSave": {
+    "description": "导出本机存档前停服存盘时无法下发保存命令、日志出现保存失败、未确认保存完成或等待超时（120 秒），为防止导出损坏存档而中止流程时出现（HostRuntime.kt、WorldExport.kt、local_world.dart）。"
+  },
+  "hostErrorPack": "存档打包或完整性校验失败，请重试。",
+  "@hostErrorPack": {
+    "description": "导出本机存档时压缩 world 文件夹、检查文件锁或进行 ZIP 与 CRC32 完整性校验失败时在存档页提示块中展示（WorldArchive.java、WorldExport.kt、local_world.dart）。"
+  },
+  "hostErrorDestination": "写入目标位置失败，可能留有不完整文件，请重新选择位置。",
+  "@hostErrorDestination": {
+    "description": "无法拉起系统文件选择器，或向用户所选保存位置写入 ZIP 存档及回读校验失败时在存档页提示块中展示（HostChannel.kt、WorldExport.kt、local_world.dart）。"
+  },
+  "hostErrorStorage": "存储空间不足或无法写入，请检查存储后重试。",
+  "@hostErrorStorage": {
+    "description": "本机开服解压 Java 时可用空间不足 650 MiB、写入配置失败，或导出存档创建缓存文件夹及写入时发生空间不足（ENOSPC）时出现（EmbeddedJava.kt、HostRuntime.kt、WorldExport.kt）。"
+  },
+  "hostErrorCancelled": "保存已取消，本次未导出存档。",
+  "@hostErrorCancelled": {
+    "description": "用户在系统文件选择器中取消选择保存位置，或选文件期间应用引擎分离导致导出中断时在存档页警告块中展示（HostChannel.kt、WorldExport.kt、local_world.dart）。"
+  },
+  "hostErrorMissingWorld": "尚未生成存档，请先启动一次服务器。",
+  "@hostErrorMissingWorld": {
+    "description": "本机服务器尚未生成有效的 world/level.dat 文件时，在存档页提示块展示或在尝试导出时拦截提示（HostRuntime.kt、local_world.dart）。"
+  },
+  "hostErrorMissingArchive": "导出的临时压缩包已不存在，请重新导出。",
+  "@hostErrorMissingArchive": {
+    "description": "选择保存位置或写入目标文件前，缓存文件夹中已打包的临时 ZIP 存档已被系统清理或应用进程重建清除时在存档页提示块中展示（HostChannel.kt、WorldExport.kt、local_world.dart）。"
+  },
+  "hostErrorUnsupported": "当前设备不支持本机开服功能。",
+  "@hostErrorUnsupported": {
+    "description": "非 Android 平台缺少通道，或 Android 设备系统版本低于 8.0、非 arm64-v8a、内存页大小非 4 KB、缺少可执行内置 Java 时触发（local_host.dart、HostChannel.kt、HostRuntime.kt）。"
+  },
+  "worldSwipe": "从最近任务中划掉应用后，服务器继续在后台运行，可在通知中停止。",
+  "@worldSwipe": {
+    "description": "安卓本机开服的后台运行指引页说明，告知用户从最近任务划掉应用后服务器仍保持后台运行且可在通知栏停止（mobile-app.js 尚未引用）。"
+  }
+}

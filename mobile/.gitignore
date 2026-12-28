@@ -43,3 +43,6 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# 由 l10n.yaml 在 flutter pub get 时生成
+/lib/l10n/words*.dart

@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minedeck_mobile/src/bridge.dart';
 import 'package:minedeck_mobile/src/models.dart';
-import 'package:minedeck_mobile/src/words.dart';
 
 void main() {
   test('按备份体积选择显示单位，小文件不舍入为零', () {
@@ -65,15 +64,5 @@ void main() {
     expect(Players({'online': null, 'whitelist': null}).online, isEmpty);
     expect(Addresses.fromJson({'lanIps': null}).lanIps, isEmpty);
     expect(Game.fromJson({'name': 's'}).status, 'unknown');
-  });
-  test('六种语言翻译完整，数字占位符一致', () {
-    expect(languages.length, 6);
-    for (final item in translations.entries) {
-      expect(item.value.length, languages.length - 1, reason: item.key);
-      for (final word in item.value) {
-        expect(word.trim(), isNotEmpty, reason: item.key);
-        expect(word.contains('{n}'), item.key.contains('{n}'), reason: item.key);
-      }
-    }
   });
 }

@@ -1,6 +1,7 @@
+<!-- 由 tool/gen_words.py 生成 -->
 <resources>
-    <string name="host_channel">Serveur sur ce téléphone</string>
+    <string name="host_channel">Serveur local</string>
     <string name="host_preparing">Préparation du serveur</string>
     <string name="host_running">Serveur actif</string>
-    <string name="host_stop">Enregistrer et arrêter</string>
+    <string name="host_stop">Sauvegarder et arrêter</string>
 </resources>

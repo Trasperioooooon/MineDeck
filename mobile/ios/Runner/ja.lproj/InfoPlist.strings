@@ -1,2 +1,3 @@
-"NSCameraUsageDescription" = "ホストの MineDeck 管理用 QR コードを読み取ります。";
-"NSLocalNetworkUsageDescription" = "選択したローカルホストに接続し、サーバーを表示・管理します。";
+/* 由 tool/gen_words.py 生成 */
+"NSCameraUsageDescription" = "ホストに表示された管理アドレスの QR コードをスキャンするためにカメラを使用します。";
+"NSLocalNetworkUsageDescription" = "ローカルネットワーク内のホストに接続してサーバーを管理するために使用します。";

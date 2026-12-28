@@ -1,5 +1,6 @@
+<!-- 由 tool/gen_words.py 生成 -->
 <resources>
-    <string name="host_channel">Server auf diesem Gerät</string>
+    <string name="host_channel">Lokaler Server</string>
     <string name="host_preparing">Server wird vorbereitet</string>
     <string name="host_running">Server läuft</string>
     <string name="host_stop">Speichern und stoppen</string>

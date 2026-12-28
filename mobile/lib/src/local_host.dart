@@ -25,7 +25,7 @@ class LocalHost extends ChangeNotifier {
   bool get world => _data['world'] == true;
   bool get packed => _data['packed'] == true;
   String get phase => _data['phase'] ?? 'new';
-  String get name => _data['name'] ?? '口袋小镇';
+  String get name => _data['name'] ?? 'Minecraft';
   String get version => _data['version'] ?? '';
   int get heap => _data['heap'] ?? 2;
 

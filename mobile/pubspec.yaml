@@ -14,10 +14,10 @@ dependencies:
     sdk: flutter
   code_assets: ^1.0.0
   connectivity_plus: ^7.3.1
-  cupertino_icons: ^1.0.8
   ffi: ^2.1.4
   flutter_secure_storage: ^11.2.0
   hooks: ^1.0.3
+  intl: any
   mobile_scanner: ^7.2.0
   share_plus: ^13.0.0
 
@@ -29,6 +29,22 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
 flutter:
+  generate: true
   uses-material-design: true
   assets:
     - assets/
+  fonts:
+    - family: MD Geist
+      fonts:
+        - asset: assets/fonts/Geist-400.ttf
+        - asset: assets/fonts/Geist-500.ttf
+          weight: 500
+        - asset: assets/fonts/Geist-600.ttf
+          weight: 600
+    - family: MD Geist Mono
+      fonts:
+        - asset: assets/fonts/GeistMono-400.ttf
+        - asset: assets/fonts/GeistMono-500.ttf
+          weight: 500
+        - asset: assets/fonts/GeistMono-600.ttf
+          weight: 600
