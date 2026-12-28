@@ -5,12 +5,12 @@ export const names = { en: "English", "zh-CN": "简体中文", ja: "日本語", 
 const pages = new Set(["shell", "welcome", "home", "create", "network", "progress", "detail", "install"]);
 const chinese = "zh-CN";
 const state = globalThis.__mdLanguage;
-export const preference = state?.preference || "auto";
+export let preference = state?.preference || "auto";
 export const resolveLanguage = choice => state?.resolve(choice) || { lang: chinese, locale: chinese };
-export const { lang, locale } = resolveLanguage(preference);
+export let { lang, locale } = resolveLanguage(preference);
 const test = globalThis.__mdLanguageTest;
-const messages = new Map();
-const loading = new Map();
+let messages = new Map();
+let loading = new Map();
 const retries = new Map();
 const formats = new Map();
 
@@ -55,15 +55,15 @@ export function formatList(items, separator = "、") {
 }
 
 // import 失败也会进入浏览器的模块缓存。再次进入时使用新地址，只对失败的包重试。
-async function load(name) {
+async function load(name, catalog, requests) {
   const attempt = retries.get(name) || 0;
   try {
     const query = attempt ? "?retry=" + attempt : "";
     const data = (await import("../locales/" + lang + "/" + name + ".js" + query)).default;
-    for (const [id, entry] of Object.entries(data)) if (entry) messages.set(id, entry);
+    for (const [id, entry] of Object.entries(data)) if (entry) catalog.set(id, entry);
   } catch {
     retries.set(name, attempt + 1);
-    loading.delete(name);
+    requests.delete(name);
     test?.failed?.push(name);
   }
 }
@@ -72,7 +72,7 @@ export function loadPacks(list = []) {
   if (lang === chinese || !Object.hasOwn(names, lang)) return;
   return Promise.all(list.map(name => {
     if (!pages.has(name)) return;
-    if (!loading.has(name)) loading.set(name, load(name));
+    if (!loading.has(name)) loading.set(name, load(name, messages, loading));
     return loading.get(name);
   }));
 }
@@ -116,4 +116,14 @@ function message(msg, depth) {
 }
 export function msgText(msg, original) {
   return message(msg, 0) ?? original;
+}
+
+// 引导还没有保存的选项只留在当前页面。切换时不写入服务器设置，也不复用其他语言的格式化器。
+export async function activate(choice, packs) {
+  preference = choice;
+  ({ lang, locale } = resolveLanguage(choice));
+  formats.clear();
+  messages = new Map();
+  loading = new Map();
+  await loadPacks(["shell", ...packs]);
 }

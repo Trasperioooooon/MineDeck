@@ -385,3 +385,13 @@ html[data-narrow]:not(:lang(zh-CN)) .dock .dock-item .dock-tip {
   overflow-wrap: anywhere;
   text-align: center;
 }
+
+.lang-login .lg-brand { margin: 0; }
+.lang-login .lg-brand span { min-width: 0; overflow-wrap: anywhere; }
+html[data-narrow] .k-dlg.lang-login { overflow: hidden; }
+.lang-login .k-dlg-col, html[data-narrow] .lang-login .k-dlg-col {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lang-login .k-dlg-col > * { flex: none; }

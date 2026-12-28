@@ -3,7 +3,7 @@
 // 下面「访问密码」和输入框，输入框下一行淡字说在哪设置；只有「登录」一颗键，Esc、点遮罩都关不掉。
 
 import { getAuthMeta, markLoggedIn, setCSRFToken, setToken, syncAuthMeta } from "../core/api.js";
-import { h } from "../core/dom.js";
+import { h, languagePicker } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
 import { createField } from "../kit/field.js";
 import { formDialog } from "../kit/form-dialog.js";
@@ -106,6 +106,14 @@ export function openLogin({ onSuccess } = {}) {
     },
   });
   dlg = form.api;
+  if (languagePicker) {
+    const box = dlg.dlg;
+    box.classList.add("lang-login");
+    box.querySelector(".k-dlg-col").prepend(languagePicker({
+      editing: () => !!pwField.value,
+      busy: () => box.getAttribute("aria-busy") === "true" || form.api.button("ok").disabled,
+    }));
+  }
   const p = form.then(
     ok => {
       pending = dlg = null;

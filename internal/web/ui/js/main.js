@@ -31,11 +31,16 @@ if (window.__mdLanguage) {
   try {
     const module = await import("./core/i18n.js");
     await module.loadPacks(["shell"]);
-    useLanguage(module);
+    const { createPicker } = await import("./kit/language.js");
+    useLanguage(module, options => createPicker({ confirmLeave, askLeave, ...options }));
   } catch {
     document.documentElement.lang = "zh-CN";
     delete window.__mdLanguage;
   }
+  labelShell();
+}
+
+function labelShell() {
   document.getElementById("dock").setAttribute("aria-label", tr("shell.mainNav", "主导航"));
   document.getElementById("wnav").setAttribute("aria-label", tr("shell.wizardNav", "向导操作"));
   document.getElementById("splash").setAttribute("aria-label", tr("shell.splash", "MineDeck 正在启动"));
@@ -236,6 +241,7 @@ async function showWelcome(info, { df = false } = {}) {
     pages.replaceChildren(hostEl);
     mod.mountWelcome({
       el: hostEl,
+      labelShell,
       info,
       df,
       onDone: async () => {

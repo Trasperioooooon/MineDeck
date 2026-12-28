@@ -961,3 +961,9 @@ html[data-narrow] .aic-r .nt { flex: 1 1 100%; order: 3; min-width: 0; } /* 备�
 html[data-narrow] .aic-r .pr { width: auto; margin-left: auto; }
 html[data-narrow] .aic-title-tx { white-space: normal; }
 html[data-narrow] .aic-err { flex-wrap: wrap; row-gap: var(--sp-4); }
+
+/* 语言入口与下拉菜单。标签自称使用对应语言的字体。 */
+.lang-open { align-self: flex-end; flex: none; }
+.lang-open > span { display: inline-flex; }
+.lang-open [lang], .k-menu-lbl[lang], .lang-defer [lang] { font-family: var(--font); }
+.lang-defer { margin-top: var(--sp-8); }

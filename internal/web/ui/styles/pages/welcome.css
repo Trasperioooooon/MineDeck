@@ -584,3 +584,5 @@ html[data-narrow] .wl-in { width: var(--w-page); max-width: none; height: auto; 
 html[data-narrow] .wl-b { flex: 1 1 auto; }
 html[data-narrow] .wl-b-quit { position: static; }
 html[data-narrow] .wl-b.is-off { display: none; }
+
+.wl-page > .lang-open { margin-bottom: var(--sp-12); }

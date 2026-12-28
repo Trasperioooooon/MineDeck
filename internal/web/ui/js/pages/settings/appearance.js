@@ -2,7 +2,7 @@
 // 所有选项点完立即生效并按设备存 localStorage；配色方案列表与默认值受 internal/themes/contrast_test.go 校验。
 
 import { appInfo } from "../../core/data.js";
-import { h, zoomK } from "../../core/dom.js";
+import { h, languagePicker, tr, zoomK } from "../../core/dom.js";
 import { localOnly } from "../../core/env.js";
 import * as host from "../../core/host.js";
 import { instant, play, reduced } from "../../core/motion.js";
@@ -187,6 +187,7 @@ export function mount(ctx) {
   }
 
   const leftCol = h("section", { class: "sa-col", "aria-label": "主题与配色" },
+    languagePicker && h("div", { class: "sa-f" }, h("div", { class: "sa-lb", text: tr("lang.title", "语言") }), languagePicker({ align: "left" })),
     h("div", { class: "sa-f" }, h("div", { class: "sa-lb" }, h("span", { text: "主题模式" })), modeSeg),
     h("div", { class: "sa-f" }, h("div", { class: "sa-lb" }, h("span", { "data-tip": "选择后立即应用到整个界面", text: "配色方案" })), schemeGrid),
     h("div", { class: "sa-f" }, h("div", { class: "sa-lb" }, h("span", { "data-tip": "按钮、选中项与链接使用的颜色；默认跟随配色方案", text: "强调色" })), accBox),

@@ -54,7 +54,11 @@ export const viewH = () => document.documentElement.offsetHeight || innerHeight;
 // 中文渲染直接使用随调用传入的原文。只在打开试验时由 main.js 接入 i18n.js，
 // 关闭时静态依赖图不增加请求。文本和节点使用同一次替换，参数不再解析。
 export let language = null;
-export function useLanguage(module) { language = module; }
+export let languagePicker = null;
+export function useLanguage(module, picker) {
+  language = module;
+  languagePicker = picker;
+}
 
 export function interpolate(text, args, format = String) {
   if (!args) return [text];
