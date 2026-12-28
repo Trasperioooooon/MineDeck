@@ -3,7 +3,10 @@ package inst
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+
+	"minedeck/internal/launch"
 )
 
 func TestMacVolumeRoot(t *testing.T) {
@@ -25,7 +28,7 @@ func TestMacVolumeRoot(t *testing.T) {
 	if within(root+"\\other", root) {
 		t.Fatal("反斜杠不是路径分隔符")
 	}
-	if runScriptName() != "run.sh" || runScriptBackupForOS("darwin") != runShBackup || packStartScriptForOS("darwin") != "start.sh" {
+	if launch.ScriptName(runtime.GOOS) != "run.sh" || runScriptBackupForOS("darwin") != runShBackup || packStartScriptForOS("darwin") != "start.sh" {
 		t.Fatal("启动脚本未按平台选择")
 	}
 }

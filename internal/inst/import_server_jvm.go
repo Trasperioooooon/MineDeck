@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"minedeck/internal/jvmscript"
+	"minedeck/internal/launch"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
@@ -220,8 +221,8 @@ func filterScriptJVM(args []string) scriptJVM {
 	var sj scriptJVM
 	total := 0
 	for _, a := range args {
-		if strings.EqualFold(a, fullStackTraceFlag) {
-			// launchArgs 已默认附带 -XX:-OmitStackTraceInFastThrow：导入自有 run.bat 或外部脚本时不重复塞进自定义参数，也不算「没带」；
+		if strings.EqualFold(a, launch.FullStackTraceFlag) {
+			// launch.Args 已默认附带 -XX:-OmitStackTraceInFastThrow：导入自有 run.bat 或外部脚本时不重复塞进自定义参数，也不算「没带」；
 			// 若脚本显式写了 -XX:+OmitStackTraceInFastThrow，仍照常带入以保留覆盖。
 			continue
 		}
@@ -387,7 +388,7 @@ func ValidateRestrictedExtraJVMWithDir(args, keep []string, allowJavaAgentInstDi
 	}
 	for _, raw := range args {
 		a := strings.TrimSpace(raw)
-		if a == "" || old[raw] || old[a] || strings.EqualFold(a, fullStackTraceFlag) {
+		if a == "" || old[raw] || old[a] || strings.EqualFold(a, launch.FullStackTraceFlag) {
 			continue
 		}
 		if strings.HasPrefix(a, "-javaagent") {

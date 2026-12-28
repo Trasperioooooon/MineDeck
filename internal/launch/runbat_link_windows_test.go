@@ -1,16 +1,14 @@
-package inst
+package launch
 
 import (
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
-	"golang.org/x/sys/windows"
-
 	"minedeck/internal/atomicfile"
-	"minedeck/internal/mcsrc"
 )
 
 // A22：两台服务器通过硬链接或符号链接共用同一份 run.bat 时，给其中一台重写 run.bat 只应替换它自己的目录项，
@@ -29,15 +27,13 @@ func TestWriteRunBatDoesNotModifyLinkedTarget(t *testing.T) {
 		if err := os.Link(sharedBat, ownBat); err != nil {
 			t.Fatalf("创建硬链接失败：%v", err)
 		}
-		inst := &Instance{
-			Settings: Settings{
-				Name: "这一台自己的服", Core: mcsrc.CorePaper, MC: "1.20.1",
-				JavaPath: `C:\java\bin\java.exe`, XmxMB: 4096, XmsMB: 1024,
-				LaunchTarget: "jar:server.jar",
-			},
-			Dir: dir,
+		s := Spec{
+			Name:     "这一台自己的服",
+			JavaPath: `C:\java\bin\java.exe`, XmxMB: 4096, XmsMB: 1024,
+			Target: "jar:server.jar",
+			Dir:    dir,
 		}
-		if err := writeRunBat(inst); err != nil {
+		if err := WriteScript(s, "windows"); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := os.ReadFile(sharedBat); err != nil || string(got) != sharedContent {
@@ -57,20 +53,18 @@ func TestWriteRunBatDoesNotModifyLinkedTarget(t *testing.T) {
 		dir := t.TempDir()
 		ownBat := filepath.Join(dir, "run.bat")
 		if err := os.Symlink(sharedBat, ownBat); err != nil {
-			if os.Getenv("CI") == "" && errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
+			if os.Getenv("CI") == "" && errors.Is(err, syscall.ERROR_PRIVILEGE_NOT_HELD) {
 				t.Skipf("账户没有创建符号链接权限，跳过：%v", err)
 			}
 			t.Fatal(err)
 		}
-		inst := &Instance{
-			Settings: Settings{
-				Name: "符号链接这一台", Core: mcsrc.CorePaper, MC: "1.20.1",
-				JavaPath: `C:\java\bin\java.exe`, XmxMB: 4096, XmsMB: 1024,
-				LaunchTarget: "jar:server.jar",
-			},
-			Dir: dir,
+		s := Spec{
+			Name:     "符号链接这一台",
+			JavaPath: `C:\java\bin\java.exe`, XmxMB: 4096, XmsMB: 1024,
+			Target: "jar:server.jar",
+			Dir:    dir,
 		}
-		if err := writeRunBat(inst); err != nil {
+		if err := WriteScript(s, "windows"); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := os.ReadFile(sharedBat); err != nil || string(got) != sharedContent {
@@ -100,15 +94,13 @@ func TestWriteRunBatDoesNotModifyLinkedTarget(t *testing.T) {
 				sawOriginalBeforeSwap = err == nil && string(b) == sharedContent
 			}
 		}
-		inst := &Instance{
-			Settings: Settings{
-				Name: "原子写入服", Core: mcsrc.CorePaper, MC: "1.20.1",
-				JavaPath: `C:\java\bin\java.exe`, XmxMB: 2048, XmsMB: 1024,
-				LaunchTarget: "jar:server.jar",
-			},
-			Dir: dir,
+		s := Spec{
+			Name:     "原子写入服",
+			JavaPath: `C:\java\bin\java.exe`, XmxMB: 2048, XmsMB: 1024,
+			Target: "jar:server.jar",
+			Dir:    dir,
 		}
-		if err := writeRunBat(inst); err != nil {
+		if err := WriteScript(s, "windows"); err != nil {
 			t.Fatal(err)
 		}
 		atomicfile.Hook = oldHook

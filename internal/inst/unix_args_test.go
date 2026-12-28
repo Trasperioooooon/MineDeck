@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 )
@@ -251,7 +252,7 @@ func TestScanArgsTargetsDedupAndScriptsCrossOS(t *testing.T) {
 	writeTree(t, onlyBatDir, map[string]string{
 		"start.bat": "@echo off\r\njava -Xmx5G @libraries\\net\\minecraftforge\\forge\\1.20.1-47.3.0\\win_args.txt %*\r\n",
 	})
-	if err := writeRunSh(&Instance{Settings: Settings{Name: "mine", JavaPath: "java", XmxMB: 1024, XmsMB: 512, LaunchTarget: "jar:gone.jar"}, Dir: onlyBatDir}); err != nil {
+	if err := launch.WriteScript(launch.Spec{Name: "mine", JavaPath: "java", XmxMB: 1024, XmsMB: 512, Target: "jar:gone.jar", Dir: onlyBatDir}, "linux"); err != nil {
 		t.Fatal(err)
 	}
 	fbHints := scanScriptsForOS(onlyBatDir, "linux")

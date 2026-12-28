@@ -17,6 +17,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/dl"
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 )
@@ -234,7 +235,7 @@ func TestModpackImportFailureDropsResultWarnings(t *testing.T) {
 	t.Cleanup(func() { atomicfile.Hook = old })
 	atomicfile.Hook = func(p string) {
 		if filepath.Base(p) == PendingReportFile { // 写没装上的文件的清单的时候：让收尾写启动脚本失败
-			_ = os.Mkdir(filepath.Join(filepath.Dir(p), runScriptName()), 0o755)
+			_ = os.Mkdir(filepath.Join(filepath.Dir(p), launch.ScriptName(runtime.GOOS)), 0o755)
 		}
 	}
 	id, err := m.ImportModpackAsync(pack, CreateReq{Name: "整合包收尾失败"}, "")

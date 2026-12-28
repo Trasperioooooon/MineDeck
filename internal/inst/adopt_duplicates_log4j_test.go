@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 )
 
@@ -393,7 +395,7 @@ func TestMigrateLog4jDoesNotOverwriteCustomXMLSavedDuringDownload(t *testing.T) 
 			if err := m.saveInstance(i); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeRunBat(i); err != nil {
+			if err := launch.WriteScript(launchSpec(i), "windows"); err != nil {
 				t.Fatal(err)
 			}
 
@@ -458,9 +460,9 @@ func TestSaveAndPreviewSettingsOnlyReferenceOfficialLog4jXML(t *testing.T) {
 			!strings.Contains(savedRes.Note, log4jConfigKey+log4jXML) {
 			t.Fatalf("结果里应说明等于没防及两种处理办法：preview=%q saved=%q", prev.Note, savedRes.Note)
 		}
-		script := mustRead(t, filepath.Join(dir, runScriptName()))
+		script := mustRead(t, filepath.Join(dir, launch.ScriptName(runtime.GOOS)))
 		if strings.Contains(script, log4jConfigKey) {
-			t.Fatalf("%s 里不应出现官方日志配置引用：\n%s", runScriptName(), script)
+			t.Fatalf("%s 里不应出现官方日志配置引用：\n%s", launch.ScriptName(runtime.GOOS), script)
 		}
 	})
 
@@ -541,9 +543,9 @@ func TestAdoptPreservesCustomLog4jXMLWithoutReference(t *testing.T) {
 		if !slices.Equal(i.ExtraJVM, wantJVM) {
 			t.Fatalf("ExtraJVM 不应新加 -Dlog4j.configurationFile 引用：%q（期望 %q）", i.ExtraJVM, wantJVM)
 		}
-		script := mustRead(t, filepath.Join(dir, runScriptName()))
+		script := mustRead(t, filepath.Join(dir, launch.ScriptName(runtime.GOOS)))
 		if strings.Contains(script, log4jConfigKey) {
-			t.Fatalf("%s 不应新加 -Dlog4j.configurationFile 引用：\n%s", runScriptName(), script)
+			t.Fatalf("%s 不应新加 -Dlog4j.configurationFile 引用：\n%s", launch.ScriptName(runtime.GOOS), script)
 		}
 
 		logJoined := strings.Join(snap.Log, "\n")
@@ -609,9 +611,9 @@ func TestAdoptPreservesCustomLog4jXMLWithoutReference(t *testing.T) {
 		if !slices.Equal(i.ExtraJVM, wantJVM) {
 			t.Fatalf("旧 .bak 里带过的引用应原样保留：%q（期望 %q）", i.ExtraJVM, wantJVM)
 		}
-		script := mustRead(t, filepath.Join(dir, runScriptName()))
+		script := mustRead(t, filepath.Join(dir, launch.ScriptName(runtime.GOOS)))
 		if !strings.Contains(script, log4jConfig) {
-			t.Fatalf("%s 应保留旧 .bak 里的引用：\n%s", runScriptName(), script)
+			t.Fatalf("%s 应保留旧 .bak 里的引用：\n%s", launch.ScriptName(runtime.GOOS), script)
 		}
 		for _, w := range snap.Warnings {
 			if w.Kind == "custom-log4j" {
