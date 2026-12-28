@@ -1,0 +1,477 @@
+文件,行号,原文,用途分类,理由
+cmd/minedeck/main.go,55,数据目录（仅 Linux、macOS，默认使用程序所在目录；也可用环境变量 MINEDECK_DATA_DIR 指定）,命令行,main 启动参数帮助或终端警告
+cmd/minedeck/main.go,57,数据目录（优先于 MINEDECK_DATA_DIR。应用包默认使用用户资料库的 Application Support/MineDeck，裸程序默认使用程序所在目录）,命令行,main 启动参数帮助或终端警告
+cmd/minedeck/main.go,191,无法监听端口 %s:%d（请检查端口是否已被占用）: %v,用户可见的报错,main 管理端口无法监听的启动报错
+cmd/minedeck/main.go,207,回环管理端口 localPort(%d) 与主监听端口冲突，请修改 config.json 的 localPort,用户可见的报错,main 管理端口无法监听的启动报错
+cmd/minedeck/main.go,432,【安全提醒】MineDeck 正在以 root 身份运行，服务器和插件也会以 root 身份运行。建议改用专门的普通用户，或用安装脚本将 MineDeck 安装为服务。,命令行,rootWarning 启动参数帮助或终端警告
+internal/ai/openai.go,573,服务商推理出错,用户可见的报错,openaiOnce 模型服务发现或连接测试的失败说明
+internal/ai/prices.go,398,LiteLLM 公开价格,界面文字,Status 服务商价格、连接条件和模型列表说明
+internal/ai/service.go,702,选择服务商,界面文字,viewLocked 服务商价格、连接条件和模型列表说明
+internal/ai/service.go,847,这个地址的官方文档没有模型列表，下面是预设里的建议，也可以直接填写模型名。,界面文字,Models 服务商价格、连接条件和模型列表说明
+internal/ai/service.go,878,这个地址没有模型列表，下面是预设里的建议，也可以直接填写模型名。,用户可见的报错,Models 模型服务发现或连接测试的失败说明
+internal/ai/service.go,881,这个地址没有模型列表。,用户可见的报错,Models 模型服务发现或连接测试的失败说明
+internal/ai/service.go,888,服务商没有返回模型，下面是预设里的建议，也可以直接填写模型名。,用户可见的报错,Models 模型服务发现或连接测试的失败说明
+internal/ai/service.go,930,连接测试用的工具。收到连接测试的请求时调用它。,给模型的提示与工具说明,连接测试的模拟工具或对话上下文
+internal/ai/service.go,981,。可以把「思考回传」改成「总是回传」,用户可见的报错,TestProfile 模型服务发现或连接测试的失败说明
+internal/ai/service.go,989,Key 和地址对不上：按量付费和套餐的 Key 不能混用,用户可见的报错,TestProfile 模型服务发现或连接测试的失败说明
+internal/ai/service.go,1066,这是 MineDeck 的连接测试，请按用户的要求做。,给模型的提示与工具说明,probe 连接测试的模拟工具或对话上下文
+internal/ai/service.go,1070,这是连接测试。请回复「连接正常」四个字。,给模型的提示与工具说明,probe 连接测试的模拟工具或对话上下文
+internal/ai/service.go,1072,这是连接测试。请调用 minedeck_ping 工具，参数 ok 设为 true，不用回复其他内容。,给模型的提示与工具说明,probe 连接测试的模拟工具或对话上下文
+internal/ai/service.go,1101,（测试连接，没有执行）,给模型的提示与工具说明,probe 连接测试的模拟工具或对话上下文
+internal/assistant/assistant.go,445,新会话,代码判定用的文字,Create 会话标题用于判断是否自动命名
+internal/assistant/assistant.go,447,新会话 · ,代码判定用的文字,Create 会话标题用于判断是否自动命名
+internal/assistant/assistant.go,529,会话被删除了,界面文字,remove 会话、附件或工具请求的展示信息
+internal/assistant/assistant.go,751,（本条消息包含 %d 张图片附件，图片不作文字替换，按压缩后的尺寸原样发给服务商）,界面文字,Sent 会话、附件或工具请求的展示信息
+internal/assistant/assistant.go,869,程序重启过，这张确认卡片已失效,界面文字,settleRestart 会话、附件或工具请求的展示信息
+internal/assistant/attachments.go,253,已解压 %s,界面文字,processTextAttachment 会话、附件或工具请求的展示信息
+internal/assistant/attachments.go,257,【附件 %d：%s】,给模型的提示与工具说明,processTextAttachment 模型读取的附件、工具定义或结果正文
+internal/assistant/attachments.go,260,"…（前略，共 %d 字，已取末尾 %d 字）
+%s",给模型的提示与工具说明,processTextAttachment 模型读取的附件、工具定义或结果正文
+internal/assistant/attachments.go,261,末尾 %d 字,界面文字,processTextAttachment 会话、附件或工具请求的展示信息
+internal/assistant/attachments.go,262,【附件 %d：%s（共 %d 字，已取末尾 %d 字）】,给模型的提示与工具说明,processTextAttachment 模型读取的附件、工具定义或结果正文
+internal/assistant/attachments.go,264,"%s
+…（后略，共 %d 字，已取开头 %d 字）",给模型的提示与工具说明,processTextAttachment 模型读取的附件、工具定义或结果正文
+internal/assistant/attachments.go,265,开头 %d 字,界面文字,processTextAttachment 会话、附件或工具请求的展示信息
+internal/assistant/attachments.go,266,【附件 %d：%s（共 %d 字，已取开头 %d 字）】,给模型的提示与工具说明,processTextAttachment 模型读取的附件、工具定义或结果正文
+internal/assistant/fileread.go,626,Linux 服务端模式下已关闭读取主机其它文件的 file_read 工具,用户可见的报错,runFileRead 在会话或工具执行记录中说明失败或中断
+internal/assistant/fileread.go,631,参数格式不对，请提供 path 和 reason,用户可见的报错,runFileRead 在会话或工具执行记录中说明失败或中断
+internal/assistant/fileread.go,636,查看文件内容以协助排查问题,界面文字,runFileRead 会话、附件或工具请求的展示信息
+internal/assistant/guide.go,54,引导参数应为文本,给模型的提示与工具说明,ui_guide 工具传参校验失败，返回调用模型
+internal/assistant/guide.go,58,引导仅接受页面编号、服务器名称和步骤说明,给模型的提示与工具说明,ui_guide 工具传参校验失败，返回调用模型
+internal/assistant/guide.go,64,不支持该引导页面,给模型的提示与工具说明,ui_guide 工具传参校验失败，返回调用模型
+internal/assistant/guide.go,68,请选择已有的服务器,给模型的提示与工具说明,ui_guide 工具传参校验失败，返回调用模型
+internal/assistant/guide.go,72,此页面不接受服务器名称,给模型的提示与工具说明,ui_guide 工具传参校验失败，返回调用模型
+internal/assistant/guide.go,76,请用简短的纯文字说明步骤，不要提供网址或路径,给模型的提示与工具说明,ui_guide 工具传参校验失败，返回调用模型
+internal/assistant/turn.go,396,结果没能交给 AI：,用户可见的报错,handBackLocked 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,559,这一轮请求 AI 的次数到上限了，先停在这里。可以点「继续回复」，或者换个问法。,用户可见的报错,loop 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,620,未能保存模型能力，请在「设置 → AI」重新测试连接。,用户可见的报错,loop 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,667,回复太长，到了输出上限，后面的被截断了,用户可见的报错,loop 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,716,已停止,代码判定用的文字,fail 助手把停止原因与显示字符串比较来区分通知级别
+internal/assistant/turn.go,720,模型拒绝回答这个问题。可以换个说法再问，或者开一个新会话。,用户可见的报错,fail 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,722,模型没有给出回复。可以换个说法再问一次。,用户可见的报错,fail 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,763,读取本机文件,界面文字,runTools 会话、附件或工具请求的展示信息
+internal/assistant/turn.go,778,已停止，本次调用未执行。,用户可见的报错,runTools 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,780,回复到了输出上限被截断，这次调用的参数可能不完整，没有执行。,用户可见的报错,runTools 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,782,参数格式不对（,用户可见的报错,runTools 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,782,），没有执行。请重新调用。,用户可见的报错,runTools 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,784,Linux 服务端模式已禁用读取主机其它文件的 file_read 工具。,用户可见的报错,runTools 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,786,没有这个工具：,用户可见的报错,runTools 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,788,局域网会话不能读取主机上的其它文件。,用户可见的报错,runTools 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,790,本轮等待任务已达 %d 次上限，本次未执行。请说明已知进度，不要假定任务已经结束。,用户可见的报错,runTools 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,792,这一轮已经调用了 %d 次工具，到上限了，没有执行。请根据已经拿到的信息回答；需要的话请用户让你继续。,用户可见的报错,runTools 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,805,执行失败：,用户可见的报错,runTools 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,806,"执行失败：
+",给模型的提示与工具说明,runTools 模型读取的附件、工具定义或结果正文
+internal/assistant/turn.go,873,结果没能交给 AI：,用户可见的报错,runTools 在会话或工具执行记录中说明失败或中断
+internal/assistant/turn.go,937,太长了，前面 %d 行没有给出,给模型的提示与工具说明,trimLines 模型读取的附件、工具定义或结果正文
+internal/assistant/turn.go,944,太长了，前面 %d 行没有给出,给模型的提示与工具说明,trimLines 模型读取的附件、工具定义或结果正文
+internal/cases/anonymize.go,613,	……（省略 ,诊断结论,trimFrames 故障报告的证据截断与环境摘要
+internal/cases/anonymize.go,613, 行）,诊断结论,trimFrames 故障报告的证据截断与环境摘要
+internal/cases/anonymize.go,654,……（省略 ,诊断结论,squeeze 故障报告的证据截断与环境摘要
+internal/cases/anonymize.go,654, 行）,诊断结论,squeeze 故障报告的证据截断与环境摘要
+internal/cases/env.go,222,（空）,诊断结论,orNone 故障报告的证据截断与环境摘要
+internal/cases/feedback.go,63,未填写问题,界面文字,未填写问题时，反馈列表的默认条目标题
+internal/cases/track.go,341,修改文件,代码判定用的文字,故障记录对比步骤标题和详情去重
+internal/cases/track.go,399,删除文件,代码判定用的文字,BeforeStart 故障记录对比步骤标题和详情去重
+internal/cases/track.go,406,新增文件,代码判定用的文字,BeforeStart 故障记录对比步骤标题和详情去重
+internal/chatai/answer.go,160,这个问题有点复杂，AI 没答完，换个问法试试。,游戏内消息与导出文件,converse 向发起提问的游戏玩家返回限制与结果
+internal/chatai/answer.go,168,回复到了输出上限被截断，这次调用的参数可能不完整，没有执行。,游戏内消息与导出文件,converse 向发起提问的游戏玩家返回限制与结果
+internal/chatai/answer.go,170,参数格式不对（,给模型的提示与工具说明,converse 游戏助手的工具调用反馈
+internal/chatai/answer.go,170,），没有执行。请重新调用。,给模型的提示与工具说明,converse 游戏助手的工具调用反馈
+internal/chatai/answer.go,172,这个问题已经调用了 %d 次工具，到上限了，没有执行。请根据已经拿到的信息回答。,游戏内消息与导出文件,converse 向发起提问的游戏玩家返回限制与结果
+internal/chatai/answer.go,188,没有这个工具：,给模型的提示与工具说明,converse 游戏助手的工具调用反馈
+internal/chatai/chatai.go,341,1 分钟内超过 %d 次（被冷却、次数挡回的不算），接下来 %d 分钟不回复这个人；期间再问，每分钟最多私下提醒一次还要等多久,游戏内消息与导出文件,silence 向发起提问的游戏玩家返回限制与结果
+internal/chatai/chatai.go,437,MineDeck 还没配置 AI，现在问不了问题。,游戏内消息与导出文件,handle 向发起提问的游戏玩家返回限制与结果
+internal/chatai/chatai.go,450,AI 正忙，请稍后再问。,游戏内消息与导出文件,handle 向发起提问的游戏玩家返回限制与结果
+internal/chatai/chatai.go,595,全服可见,界面文字,聊天回复记录的可见范围仅在程序控制台回显
+internal/chatai/chatai.go,597,只发给 ,界面文字,聊天回复记录的可见范围仅在程序控制台回显
+internal/chatai/settings.go,217,冷却,用户可见的报错,Apply 校验游戏内用量限制时指明具体字段
+internal/chatai/settings.go,217,每人每天的次数,用户可见的报错,Apply 校验游戏内用量限制时指明具体字段
+internal/chatai/settings.go,218,全服每天的次数,用户可见的报错,Apply 校验游戏内用量限制时指明具体字段
+internal/clientpack/detect.go,449,模组声明,界面文字,inferMods 客户端包检查展示的版本与加载器差异
+internal/clientpack/detect.go,454,模组声明,界面文字,inferMods 客户端包检查展示的版本与加载器差异
+internal/clientpack/profile.go,40,%s不一致（%s、%s）,界面文字,assign 客户端包检查展示的版本与加载器差异
+internal/clientpack/profile.go,50,游戏版本,界面文字,game 客户端包检查展示的版本与加载器差异
+internal/clientpack/profile.go,84,加载器不一致（%s、%s）,界面文字,component 客户端包检查展示的版本与加载器差异
+internal/clientpack/profile.go,100,加载器版本,界面文字,component 客户端包检查展示的版本与加载器差异
+internal/companion/client.go,415,MineDeck 只支持协议 1–%d，模组选的是 %d,用户可见的报错,handshake 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/client.go,421,WELCOME 不是合法的 JSON,用户可见的报错,handshake 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/install.go,467,实测过的 ,用户可见的报错,installDep 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/install.go,485,范围 ,用户可见的报错,installDep 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/install.go,488,%s 实测过的版本 %s 下载不到，换成了 Modrinth 上的 %s（版本在 %s 之内，但没有实测过）,用户可见的报错,installDep 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/jar/jar.go,174,清单格式版本是 %d，只认 1,用户可见的报错,parse 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/jar/jar.go,177,清单的 mod 不完整：%+v,用户可见的报错,parse 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/jar/jar.go,180,清单的协议版本不对：%d,用户可见的报错,parse 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/jar/jar.go,183,清单里没有 jar,用户可见的报错,parse 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/jar/jar.go,189,%s：不认识的加载器 %q,用户可见的报错,parse 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/jar/jar.go,192,%s：缺少 minecraft、loaderVersions、testedLoader、java 或 client,用户可见的报错,parse 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/jar/jar.go,196,%s：同一个加载器和 MC 版本出现了两次,用户可见的报错,parse 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/jar/jar.go,201,%s：文件名不对（file=%q installName=%q）,用户可见的报错,parse 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/jar/jar.go,204,%s：sha256 或 size 不对,用户可见的报错,parse 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/jar/jar.go,209,%s：没有列出依赖,用户可见的报错,parse 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/jar/jar.go,213,%s 的依赖 %s：%v,用户可见的报错,parse 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/companion/view.go,219,MineDeck 关掉了伙伴,用户可见的报错,SetSettings 伙伴插件协议、依赖和内置清单校验的失败原因
+internal/frpacct/tunnels.go,485,什么都没有删,用户可见的报错,DeleteWithPlatform 解除平台隧道失败后的保留状态
+internal/frpacct/tunnels.go,559, 上的隧道已经删除，但 MineDeck 里的这条没能删掉：,用户可见的报错,DeleteWithPlatform 解除平台隧道失败后的保留状态
+internal/inst/adopt.go,119,出于远程接管安全限制，目录中 %d 个高危或不受支持的 JVM 参数不会自动带入：%s,界面文字,sanitizeUntrustedAdoptScan 接管预览说明被忽略的设置
+internal/inst/adopt.go,124,目录中原有的定时任务（%d 条）和崩溃自动重启设置不会在远程接管时自动带入，接管后可按需在设置中重新添加,界面文字,sanitizeUntrustedAdoptScan 接管预览说明被忽略的设置
+internal/inst/adopt.go,233,MineDeck 主程序,用户可见的报错,checkAdoptDir 接管、备份或回收文件的阻塞原因
+internal/inst/backup.go,483,服务器正在启动或停止，请稍后再备份,用户可见的报错,createBackupWith 接管、备份或回收文件的阻塞原因
+internal/inst/backup.go,487,服务器进程状态已变化，请重试备份,用户可见的报错,createBackupWith 接管、备份或回收文件的阻塞原因
+internal/inst/backup.go,514,没有收到服务器保存完成的确认，这次备份已作废,用户可见的报错,createBackupWith 接管、备份或回收文件的阻塞原因
+internal/inst/backup.go,553,备份期间服务器停止或重新启动，这次备份已作废，请重新备份,用户可见的报错,createBackupWith 接管、备份或回收文件的阻塞原因
+internal/inst/backup.go,635,还原前自动,代码判定用的文字,RestoreBackup 备份文件名的保留标签由世界与备份页识别
+internal/inst/fileuse.go,20,修改存档文件,用户可见的报错,存档正在修改时展示占用原因
+internal/inst/import.go,192,解析清单,任务日志,applyModpack 导入、校验或安装器重试记录
+internal/inst/import.go,282,哈希校验,任务日志,applyModpack 导入、校验或安装器重试记录
+internal/inst/import.go,283,下载下来的内容对不上整合包给的校验值，没有采用,任务日志,applyModpack 导入、校验或安装器重试记录
+internal/inst/import.go,331,整合包覆盖文件夹,任务日志,applyModpack 导入、校验或安装器重试记录
+internal/inst/import.go,340,本地来源文件夹,任务日志,applyModpack 导入、校验或安装器重试记录
+internal/inst/import.go,714,CurseForge 上解析不到（未配 API Key 或作者禁止分发），保留本地已有文件或手动放一份,任务日志,finishImportPack 导入、校验或安装器重试记录
+internal/inst/import.go,720,下载的内容对不上整合包给的校验值，没有采用；可以保留本地已有文件或手动指定一份,任务日志,finishImportPack 导入、校验或安装器重试记录
+internal/inst/import.go,782,，按原样保留 %d 个,任务日志,finishImportPack 导入、校验或安装器重试记录
+internal/inst/import.go,953,没有这一项（可能刚处理过）,界面文字,resolvePending 待决文件处置结果的逐项说明
+internal/inst/import.go,976,之前已经跳过了,界面文字,resolvePending 待决文件处置结果的逐项说明
+internal/inst/import.go,980,已跳过（没有装上，以后还能在这台服务器的详情页里再处理）,界面文字,resolvePending 待决文件处置结果的逐项说明
+internal/inst/import.go,1000,复制失败: %v,界面文字,resolvePending 待决文件处置结果的逐项说明
+internal/inst/import.go,1004,已用本地文件原样代替（%s）,界面文字,resolvePending 待决文件处置结果的逐项说明
+internal/inst/import.go,1013,不认识的处理方式（可用：skip、local、trust）,界面文字,resolvePending 待决文件处置结果的逐项说明
+internal/inst/import_server.go,96,压缩包最外层,任务日志,runServerImport 导入、校验或安装器重试记录
+internal/inst/import_server.go,98,」这一层,任务日志,runServerImport 导入、校验或安装器重试记录
+internal/inst/import_server.go,223,名字在 Windows 上写不出来,任务日志,report 导入、校验或安装器重试记录
+internal/inst/import_server.go,311,压缩包里只差大小写的只解压前面那个,任务日志,extractServerFilesOnto 导入、校验或安装器重试记录
+internal/forgeinstaller/installer_run.go,219,连接超时,任务日志,line 导入、校验或安装器重试记录
+internal/forgeinstaller/installer_run.go,221,连不上,任务日志,line 导入、校验或安装器重试记录
+internal/inst/log4j_migrate.go,253,log4shell 防护：这个服务端自带的 log4j 是 %s，已经修过，用不着 MineDeck 加的日志配置。,界面文字,log4jDropNote 启动参数迁移提示
+internal/inst/log4j_migrate.go,254,已经把它的引用从启动参数里摘掉，别的参数没动，配置文件留在服务器文件夹里。%s,界面文字,log4jDropNote 启动参数迁移提示
+internal/inst/log4j_migrate.go,300,⚠ log4shell 防护：MineDeck 自带的日志配置（%s）没能写进服务器文件夹（%v），启动参数没有改。下次启动或者重开 MineDeck 时再试,界面文字,migrateLog4j 启动参数迁移提示
+internal/inst/modtrash.go,332,%s 所在的 %s 文件夹,用户可见的报错,trashPathsInside 接管、备份或回收文件的阻塞原因
+internal/inst/modtrash.go,333,放删除文件的 .minedeck 文件夹,用户可见的报错,trashPathsInside 接管、备份或回收文件的阻塞原因
+internal/inst/policy.go,626,say §c服务器将在 60 秒后定时重启，请注意安全下线！,游戏内消息与导出文件,execSchedule 定时操作通过 say 通知玩家
+internal/inst/policy.go,628,say §c10 秒后重启！,游戏内消息与导出文件,execSchedule 定时操作通过 say 通知玩家
+internal/inst/proc.go,727,Mohist 启动成功,识别第三方输出的规则,识别 Mohist 的就绪输出
+internal/instfiles/space.go,72,该服务器在 MineDeck 中的设置，仅可查看和下载,用户可见的报错,文件管理锁定原因
+internal/instfiles/space.go,73,该服务器在 MineDeck 中的设置，仅可查看和下载,用户可见的报错,文件管理锁定原因
+internal/instfiles/space.go,74,该服务器在 MineDeck 中的设置，仅可查看和下载,用户可见的报错,文件管理锁定原因
+internal/instfiles/space.go,75,启动脚本，由 MineDeck 根据「设置 → 启动与内存」生成，仅可查看和下载,用户可见的报错,文件管理锁定原因
+internal/instfiles/space.go,76,启动脚本，由 MineDeck 根据「设置 → 启动与内存」生成，仅可查看和下载,用户可见的报错,文件管理锁定原因
+internal/instfiles/space.go,77,启动参数，请在「设置 → 启动与内存」中修改，此处仅可查看和下载,用户可见的报错,文件管理锁定原因
+internal/instfiles/space.go,78,游戏内 AI 的设置，仅可查看和下载,用户可见的报错,文件管理锁定原因
+internal/instfiles/space.go,79,游戏内 AI 的用量记录，仅可查看和下载,用户可见的报错,文件管理锁定原因
+internal/instfiles/space.go,96,MineDeck 的配置备份、换地图恢复点与已删除的文件，仅可查看和下载；已删除的文件请在「最近删除」中处理,用户可见的报错,文件管理锁定原因
+internal/instfiles/space.go,97,MineDeck 与模组通信所用的端口和令牌，仅可查看和下载,用户可见的报错,文件管理锁定原因
+internal/instfiles/stage.go,340,覆盖,界面文字,覆盖暂存操作写入回收批次说明
+internal/mcp/bridge.go,45,没有找到运行着的 MineDeck。请先打开 MineDeck，在「设置 → AI（可选）→ 外部 AI 工具」里打开「允许外部 AI 工具连接」，再让 AI 重试。,给模型的提示与工具说明,bridgeNotRunningMsg 外部 MCP 桥接或客户端调用结果
+internal/mcp/bridge.go,48,没有找到运行着的 MineDeck：先启动 MineDeck 服务（sudo systemctl start minedeck），在「设置 → AI（可选）→ 外部 AI 工具」里打开「允许外部 AI 工具连接」，再让 AI 重试。,给模型的提示与工具说明,bridgeNotRunningMsg 外部 MCP 桥接或客户端调用结果
+internal/mcp/bridge.go,50,没有找到运行着的 MineDeck：先打开 MineDeck（就是这个 MineDeck.exe），在「设置 → AI（可选）→ 外部 AI 工具」里打开「允许外部 AI 工具连接」，再让 AI 重试。,给模型的提示与工具说明,bridgeNotRunningMsg 外部 MCP 桥接或客户端调用结果
+internal/mcp/bridge.go,55,读不出 MineDeck 的 MCP 令牌。请确认两个程序使用同一 macOS 用户，且登录钥匙串已解锁。,给模型的提示与工具说明,bridgeNoSecretMsg 外部 MCP 桥接或客户端调用结果
+internal/mcp/bridge.go,58,读不出 MineDeck 的 MCP 令牌：这个 AI 工具要以运行 MineDeck 服务的用户启动，才能读到数据目录下的 secret.key；也可以在 MineDeck 的「设置 → AI（可选）→ 外部 AI 工具」里重置令牌。,给模型的提示与工具说明,bridgeNoSecretMsg 外部 MCP 桥接或客户端调用结果
+internal/mcp/bridge.go,60,读不出 MineDeck 的 MCP 令牌：MineDeck 和这个 AI 工具要是同一个 Windows 用户在用；也可以在 MineDeck 的「设置 → AI（可选）→ 外部 AI 工具」里重置令牌。,给模型的提示与工具说明,bridgeNoSecretMsg 外部 MCP 桥接或客户端调用结果
+internal/mcp/bridge.go,100,"MineDeck MCP：把 stdio 转给 %s 下运行着的 MineDeck
+",给模型的提示与工具说明,Bridge 外部 MCP 桥接或客户端调用结果
+internal/mcp/bridge.go,130,MineDeck MCP：读标准输入失败：,给模型的提示与工具说明,Bridge 外部 MCP 桥接或客户端调用结果
+internal/mcp/bridge.go,161,不是合法的 JSON：,给模型的提示与工具说明,dispatch 外部 MCP 桥接或客户端调用结果
+internal/mcp/bridge.go,232,没有令牌,给模型的提示与工具说明,forward 外部 MCP 桥接或客户端调用结果
+internal/mcp/bridge.go,248,转发失败：,给模型的提示与工具说明,forward 外部 MCP 桥接或客户端调用结果
+internal/mcp/bridge.go,331,MineDeck 返回了看不懂的内容（HTTP %d）,给模型的提示与工具说明,forward 外部 MCP 桥接或客户端调用结果
+internal/mcp/config.go,85,Claude Desktop：「设置 → 开发者 → 编辑配置」打开 claude_desktop_config.json，把 minedeck 这一项合并进 mcpServers，保存后完全退出 Claude Desktop 再打开。stdio 方式不用填令牌，MineDeck 换了端口也不受影响。,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,90,Cherry Studio：「设置 → MCP 服务器 → 添加 → 从 JSON 导入」，粘贴后确定。,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,92,Grok Build（原 Cursor）,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,93,Cursor：在 Cursor 的设置里打开 MCP，添加服务器会打开 mcp.json（全局的在用户文件夹下的 .cursor\mcp.json），把 minedeck 合并进 mcpServers。,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,96,VS Code：命令面板里运行「MCP: Open User Configuration」打开 mcp.json，把 minedeck 合并进 servers。,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,102,Trae：在 MCP 设置中选择手动配置，粘贴后保存。,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,105,Claude Code：把 minedeck 合并进用户文件夹下 .claude.json 的 mcpServers。,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,108,Codex：加到用户文件夹下 .codex\config.toml 的末尾。,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,113,其他（HTTP）,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,114,其他支持 Streamable HTTP 的客户端：按下面填地址和请求头。,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,115,"地址：%s
+请求头：Authorization: Bearer %s",界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,118,其他（stdio）,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,119,其他支持 stdio 的客户端：命令填 %s 的完整路径，参数填 %s。,界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/config.go,120,"命令：%s
+参数：%s",界面文字,config 外部工具配置面板的操作指引和命令模板
+internal/mcp/links.go,115,：在终端中运行一次。,界面文字,cliSnippet 外部工具配置面板的操作指引和命令模板
+internal/mcsrc/registry.go,52,请检查网络，或在「设置 → 下载与网络」切换下载源,用户可见的报错,版本请求失败的网络建议
+internal/modcart/closure.go,563,Modrinth 上找不到这个项目,用户可见的报错,resolve 前置解析、添加或限流失败的解释
+internal/modcart/closure.go,570,没有 ,用户可见的报错,resolve 前置解析、添加或限流失败的解释
+internal/modcart/closure.go,570, 能用的版本,用户可见的报错,resolve 前置解析、添加或限流失败的解释
+internal/modcart/closure_local.go,79,这次没连上 Modrinth，认不出本地文件是哪个项目，只按文件自己写明的前置检查。联网以后再查一次会更准。,用户可见的报错,inspectStaged 前置解析、添加或限流失败的解释
+internal/modcart/closure_local.go,94,这个文件是给 %s 用的，这台服务器是 %s，装上多半不能用。,用户可见的报错,inspectStaged 前置解析、添加或限流失败的解释
+internal/modcart/closure_local.go,96,这个文件是给 Minecraft %s 用的，这台服务器是 %s，装上可能不能用。,用户可见的报错,inspectStaged 前置解析、添加或限流失败的解释
+internal/modcart/lookup.go,349,这台服务器,界面文字,target 待装清单展示的目标服务器类型
+internal/modcart/modcart.go,492,这是,用户可见的报错,AddFor 前置解析、添加或限流失败的解释
+internal/modcart/modcart.go,492,，不是模组或插件,用户可见的报错,AddFor 前置解析、添加或限流失败的解释
+internal/modcart/modcart.go,494,只在客户端用的模组，装到服务器上没有用,用户可见的报错,AddFor 前置解析、添加或限流失败的解释
+internal/modcart/ratelimit.go,75,Modrinth 限制了请求次数,用户可见的报错,waitUntil 前置解析、添加或限流失败的解释
+internal/modcart/ratelimit.go,77,Modrinth 每分钟最多查 ,用户可见的报错,waitUntil 前置解析、添加或限流失败的解释
+internal/modcart/ratelimit.go,77, 次,用户可见的报错,waitUntil 前置解析、添加或限流失败的解释
+internal/modcart/staged.go,560, 代理端,界面文字,serverName 待装清单展示的目标服务器类型
+internal/modcart/staged.go,562,插件服,界面文字,serverName 待装清单展示的目标服务器类型
+internal/modpack/format.go,287,看着像现成服务端，但没认出核心和版本,用户可见的报错,ServerUnknownError 整合包或现成服务端识别失败后的建议
+internal/modpack/format.go,310,没认出这个压缩包，既没有整合包清单，也看不出是服务端,用户可见的报错,unrecognizedPackError 整合包或现成服务端识别失败后的建议
+internal/modpack/format.go,445,服务器,游戏内消息与导出文件,写入生成的整合包或服务器默认值
+internal/modpack/inspect.go,127,%s/（%d 个文件）,界面文字,InspectScan 整合包检查与待决项说明
+internal/modpack/inspect.go,132,… 等其余 %d 项,界面文字,InspectScan 整合包检查与待决项说明
+internal/modpack/policy.go,149,下载地址不在 MineDeck 允许的站点列表里（只允许 Modrinth、GitHub、GitLab），确认站点可信后才能下载,界面文字,PendingNote 整合包检查与待决项说明
+internal/modpack/policy.go,151,整合包没有提供这个文件的校验值，自动下载没法核对，不能用下载替代你手里的文件,界面文字,PendingNote 整合包检查与待决项说明
+internal/modpack/policy.go,153,下载地址不是 https（或没有下载地址），任何情况下都不会从不安全地址下载,界面文字,PendingNote 整合包检查与待决项说明
+internal/modpack/policy.go,155,无法自动下载,界面文字,PendingNote 整合包检查与待决项说明
+internal/music/capture_windows.go,219,，回调对象聚合了自由线程封送器,用户可见的报错,activateProcessLoopback 采集设备初始化失败信息
+internal/music/capture_windows.go,248,按进程环回激活,用户可见的报错,activateProcessLoopback 采集设备初始化失败信息
+internal/music/com_windows.go,639,系统没有向回调对象查询接口,用户可见的报错,queriedText 采集设备初始化失败信息
+internal/music/com_windows.go,645,系统向回调对象查询了：,用户可见的报错,queriedText 采集设备初始化失败信息
+internal/music/convert.go,45,%s %d 声道 %dHz,界面文字,采集格式经 broadcast.input 在音乐共享页展示
+internal/music/music.go,44,按进程录音,界面文字,String 采集方式、系统版本、程序或播放设备选项
+internal/music/music.go,46,整机录音,界面文字,String 采集方式、系统版本、程序或播放设备选项
+internal/music/music.go,48,未知方式(%d),界面文字,String 采集方式、系统版本、程序或播放设备选项
+internal/music/music.go,77,未知系统,界面文字,osName 采集方式、系统版本、程序或播放设备选项
+internal/music/music.go,79,Windows（新版本）,界面文字,osName 采集方式、系统版本、程序或播放设备选项
+internal/music/music.go,83,Windows Server 2022 / Win10 预览版,界面文字,osName 采集方式、系统版本、程序或播放设备选项
+internal/music/music.go,87,Windows 8.1 或更早,界面文字,osName 采集方式、系统版本、程序或播放设备选项
+internal/music/sessions_windows.go,72,（未知设备）,界面文字,listSources 采集方式、系统版本、程序或播放设备选项
+internal/music/sessions_windows.go,75,（默认）,界面文字,listSources 采集方式、系统版本、程序或播放设备选项
+internal/music/sessions_windows.go,217,（未知设备）,界面文字,ListDevices 采集方式、系统版本、程序或播放设备选项
+internal/musicshare/broadcast.go,183,程序,界面文字,Start 采集方式、系统版本、程序或播放设备选项
+internal/musicshare/broadcast.go,190,默认播放设备,界面文字,Start 采集方式、系统版本、程序或播放设备选项
+internal/musicshare/broadcast.go,192,整机声音：,界面文字,Start 采集方式、系统版本、程序或播放设备选项
+internal/musicshare/broadcast.go,194,整机声音,界面文字,Start 采集方式、系统版本、程序或播放设备选项
+internal/musicshare/broadcast.go,231,用户停止,界面文字,Stop 广播停止状态或语音配置结果
+internal/musicshare/broadcast.go,270,音乐软件退出了,界面文字,supervise 广播停止状态或语音配置结果
+internal/musicshare/broadcast.go,272,采集出错：,界面文字,supervise 广播停止状态或语音配置结果
+internal/musicshare/broadcast.go,274,采集停了,界面文字,supervise 广播停止状态或语音配置结果
+internal/musicshare/broadcast.go,278,连不上桥接模组：,界面文字,supervise 广播停止状态或语音配置结果
+internal/musicshare/broadcast.go,284,服务器已不存在,界面文字,supervise 广播停止状态或语音配置结果
+internal/musicshare/broadcast.go,287,服务器正在停止,界面文字,supervise 广播停止状态或语音配置结果
+internal/musicshare/broadcast.go,290,服务器已停止,界面文字,supervise 广播停止状态或语音配置结果
+internal/musicshare/checks.go,90,代理端暂不支持一键开启远程语音，请在后端服务器上开启,用户可见的报错,SVCCapable 语音功能禁用或输入无效的原因
+internal/musicshare/checks.go,92,原版服务器装不了模组和插件，用不了 Simple Voice Chat,用户可见的报错,SVCCapable 语音功能禁用或输入无效的原因
+internal/musicshare/checks.go,94,这种核心暂不支持一键安装 Simple Voice Chat,用户可见的报错,SVCCapable 语音功能禁用或输入无效的原因
+internal/musicshare/musicshare.go,257,服务器已停止,界面文字,HandleEvent 广播停止状态或语音配置结果
+internal/musicshare/status.go,103,桥接模组,代码判定用的文字,将内部 restartBridge 转成前端用于判断的列表成员
+internal/musicshare/voice.go,291,Simple Voice Chat 的配置还没生成：第一次开服以后，语音隧道连上时 MineDeck 会写进 voice_host，之后要再重启一次服务器,界面文字,String 广播停止状态或语音配置结果
+internal/musicshare/voice.go,293,语音隧道还没拿到公网地址：它第一次连上时 MineDeck 会写进 voice_host,界面文字,String 广播停止状态或语音配置结果
+internal/musicshare/voice.go,295,voice_host 里是别的值（%s），可能是自己填的，没有改；要用语音隧道的地址 %s，请手动改,界面文字,String 广播停止状态或语音配置结果
+internal/musicshare/voice.go,297,已写入 voice_host=,界面文字,String 广播停止状态或语音配置结果
+internal/musicshare/voice.go,297,，服务器正在运行，重启后远程好友才连得上语音,界面文字,String 广播停止状态或语音配置结果
+internal/musicshare/voice.go,299,已写入 voice_host=,界面文字,String 广播停止状态或语音配置结果
+internal/ops/catalog/appops.go,535,关闭,用户可见的报错,appOps 自启动或还原操作失败结论
+internal/ops/catalog/appops.go,537,开启,用户可见的报错,appOps 自启动或还原操作失败结论
+internal/ops/catalog/backups.go,97,没有还原,用户可见的报错,backupOps 自启动或还原操作失败结论
+internal/ops/catalog/cases.go,412,标记故障已解决,操作目录标题与确认内容,caseOps 故障记录操作表的标题
+internal/ops/catalog/cases.go,412,人确认这次故障已经修好。,给模型的提示与工具说明,caseOps 故障记录操作表的描述字段
+internal/ops/catalog/cases.go,413,收起故障提示,操作目录标题与确认内容,caseOps 故障记录操作表的标题
+internal/ops/catalog/cases.go,413,收起控制台上的提示，记录还在。,给模型的提示与工具说明,caseOps 故障记录操作表的描述字段
+internal/ops/catalog/cases.go,414,撤回故障报告,操作目录标题与确认内容,caseOps 故障记录操作表的标题
+internal/ops/catalog/cases.go,414,从官网撤回提交过的故障报告。,给模型的提示与工具说明,caseOps 故障记录操作表的描述字段
+internal/ops/catalog/cases.go,415,删除故障记录,操作目录标题与确认内容,caseOps 故障记录操作表的标题
+internal/ops/catalog/cases.go,415,删掉一条故障记录。,给模型的提示与工具说明,caseOps 故障记录操作表的描述字段
+internal/ops/catalog/catalog.go,264,无,代码判定用的文字,fileHash 预览将该状态值用于复查文件或名称是否变化
+internal/ops/catalog/companion.go,175,所有伙伴,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,178,伙伴「%s」（%d 号）,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,180,%d 号伙伴,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,317,开,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,317,关,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,331,（默认）,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,400,在「%s」刷出伙伴「%s」,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,402,，主人 ,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,405,，出生在 ,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,405, 旁边,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,441,从「%s」移除%s,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,443,，背包里的东西掉在原地,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/companion.go,445,，背包里的东西一起消失,操作目录标题与确认内容,companionOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/files.go,172,启用,操作目录标题与确认内容,fileOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/files.go,172,禁用,操作目录标题与确认内容,fileOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/files.go,202,本来就是这个状态,界面文字,fileOps 操作完成后返回给界面的补充说明
+internal/ops/catalog/files.go,893,<用户名>,代码判定用的文字,placeholders 检测 AI 是否写回新的脱敏占位符
+internal/ops/catalog/files.go,893,<局域网IP>,代码判定用的文字,placeholders 检测 AI 是否写回新的脱敏占位符
+internal/ops/catalog/files.go,893,<程序目录>,代码判定用的文字,placeholders 检测 AI 是否写回新的脱敏占位符
+internal/ops/catalog/files.go,893,<令牌>,代码判定用的文字,placeholders 检测 AI 是否写回新的脱敏占位符
+internal/ops/catalog/files.go,893,<计算机名>,代码判定用的文字,placeholders 检测 AI 是否写回新的脱敏占位符
+internal/ops/catalog/files.go,918,无,代码判定用的文字,configHash 预览将该状态值用于复查文件或名称是否变化
+internal/ops/catalog/filesmgr.go,921,另存为,系统通知与原生窗口,filesMgrOps 保存文件对话框的标题
+internal/ops/catalog/import_world_props.go,68,MineDeck 服务器,游戏内消息与导出文件,写入生成的整合包或服务器默认值
+internal/ops/catalog/inst_addons.go,165,（联动前置，,任务日志,registerStage4AddonOps 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/inst_addons.go,165, 需要）,任务日志,registerStage4AddonOps 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/inst_addons.go,167,（联动更新，依赖 ,任务日志,registerStage4AddonOps 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/inst_addons.go,207,更新「%s」的全部可更新项,任务日志,registerStage4AddonOps 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/inst_addons.go,209,更新「%s」的 %s,任务日志,registerStage4AddonOps 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/inst_addons.go,211,更新「%s」的 %d 项插件或模组,任务日志,registerStage4AddonOps 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/inst_addons.go,311,（随 %s 更新）,任务日志,runAddonsUpdate 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/inst_detail_ops.go,79,备份另存为,系统通知与原生窗口,stage4Ops 保存文件对话框的标题
+internal/ops/catalog/instances.go,333,未占用,代码判定用的文字,instanceOps 预览将该状态值用于复查文件或名称是否变化
+internal/ops/catalog/instances.go,335,已占用,代码判定用的文字,instanceOps 预览将该状态值用于复查文件或名称是否变化
+internal/ops/catalog/instances.go,641,启动「%s」,操作目录标题与确认内容,生命周期操作表的确认摘要
+internal/ops/catalog/instances.go,645,停止「%s」（先保存世界）,操作目录标题与确认内容,生命周期操作表的确认摘要
+internal/ops/catalog/instances.go,650,强制结束「%s」,操作目录标题与确认内容,生命周期操作表的确认摘要
+internal/ops/catalog/instances.go,764,服务器已经删了，但待装清单里这台的东西没清掉：,界面文字,instanceOps 操作完成后返回给界面的补充说明
+internal/ops/catalog/instances.go,765,。以后再建一台同名的服务器，打开它的待装清单看一眼，用不上的清空就行,界面文字,instanceOps 操作完成后返回给界面的补充说明
+internal/ops/catalog/mc.go,316,（本机没有，先在后台下载便携版，约 50 MB）,操作目录标题与确认内容,javaSetOp 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/modcart.go,236,本地文件一共 %d 个，这里只列了前 %d 个,给模型的提示与工具说明,cartView 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/modcart.go,241,Modrinth 项目一共 %d 个，这里只列了前 %d 个,给模型的提示与工具说明,cartView 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/modcart.go,357, 版）,操作目录标题与确认内容,fileLabel 操作确认时的项目或清单名称
+internal/ops/catalog/modcart.go,360,（前置，,操作目录标题与确认内容,fileLabel 操作确认时的项目或清单名称
+internal/ops/catalog/modcart.go,360, 需要）,操作目录标题与确认内容,fileLabel 操作确认时的项目或清单名称
+internal/ops/catalog/modcart.go,526,」的待装清单,操作目录标题与确认内容,modcartOps 操作确认时的项目或清单名称
+internal/ops/catalog/modcart.go,529,新建服务器的草稿清单,操作目录标题与确认内容,modcartOps 操作确认时的项目或清单名称
+internal/ops/catalog/modcart.go,531,工具箱的待装清单,操作目录标题与确认内容,modcartOps 操作确认时的项目或清单名称
+internal/ops/catalog/modcart.go,566,清单里还留着 %d 个本地文件：那是用户自己从电脑上添加的，只有用户能在界面上移除,操作目录标题与确认内容,modcartOps 操作确认时的项目或清单名称
+internal/ops/catalog/modcart.go,719,找不到能装的版本：,用户可见的报错,modcartOps 操作未执行、参数不合规或保存失败的原因
+internal/ops/catalog/modcart.go,722,服务器里已经有了：,用户可见的报错,modcartOps 操作未执行、参数不合规或保存失败的原因
+internal/ops/catalog/modcart.go,722,（可以用 modcart_remove 从清单里拿掉）,用户可见的报错,modcartOps 操作未执行、参数不合规或保存失败的原因
+internal/ops/catalog/modcart.go,725,清单里的本地文件是用户自己添加的，要由用户在界面上移除（或者让用户自己点「全部安装」：已经有的会自动跳过并从清单里拿掉）,用户可见的报错,modcartOps 操作未执行、参数不合规或保存失败的原因
+internal/ops/catalog/modcart.go,736,（本地文件，,操作目录标题与确认内容,modcartOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/modcart.go,739,不覆盖：,操作目录标题与确认内容,modcartOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/modcart.go,739, 里已经有同名文件，内容不一样,操作目录标题与确认内容,modcartOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/modcart.go,754,（许可证 ,操作目录标题与确认内容,modcartOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/modcart.go,770,服务器正在运行：装完要重启才生效,操作目录标题与确认内容,modcartOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/modcart.go,773,服务器里已经有、会跳过：,操作目录标题与确认内容,modcartOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/modcart.go,776,找不到能装的版本，不装：,操作目录标题与确认内容,modcartOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/modcart.go,779,有冲突：,操作目录标题与确认内容,modcartOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/modcart.go,782,本地文件要留意：,操作目录标题与确认内容,modcartOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/modcart.go,785,本地文件还需要这些前置，没法代为下载，要自己去找：,操作目录标题与确认内容,modcartOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/modcart.go,979, 本地文件 %d 个没有逐个列出，见 modcart_list。,给模型的提示与工具说明,depsView 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/modcart.go,984,结果太长：files 只列了自动补的 %d 个前置，待装清单里要装的 %d 项见 modcart_list,给模型的提示与工具说明,depsView 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/modcart.go,987,结果太长：一共要下载 %d 个文件（其中 %d 个是自动补的前置），没有逐个列出；要补的前置见 missing,给模型的提示与工具说明,depsView 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/modcart.go,1003,%s 一共 %d 个，只列了前 %d 个,给模型的提示与工具说明,depsView 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/modcart.go,1008, 结果太长：,给模型的提示与工具说明,depsView 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/modcart.go,1051, 需要）,任务日志,manualText 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/modcart.go,1340, 需要）,任务日志,depText 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/music.go,72,（空）,操作目录标题与确认内容,orEmpty 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/music.go,78,音乐广播录的是这台电脑的声音，只能在这台电脑上开始,用户可见的报错,musicOps 操作未执行、参数不合规或保存失败的原因
+internal/ops/catalog/toolbox.go,24,保存到本机指定文件夹仅支持在本机操作（远程管理时请直接点击下载）,用户可见的报错,操作未执行、参数不合规或保存失败的原因
+internal/ops/catalog/toolbox_serverpack.go,34,模组的处置：文件名 → 是否禁用（true 禁用、false 留着）；没给的按分类默认,给模型的提示与工具说明,toolboxServerPackOps 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/toolbox_serverpack.go,40,净化选项；不给时三项都开,给模型的提示与工具说明,toolboxServerPackOps 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/transfer.go,72,瘦身模式（核心导入时重新下载）,操作目录标题与确认内容,transferOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/transfer.go,74,完整模式（核心一并打包）,操作目录标题与确认内容,transferOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/troubleshoot.go,194,"
+……（后面还有，没有给出）",给模型的提示与工具说明,troubleshootOps 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/tunnel_move.go,259,创建新隧道,任务日志,startTunnelMoveWithCaller 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/tunnel_move.go,261,导入已有隧道,任务日志,startTunnelMoveWithCaller 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/tunnel_move.go,267,迁移隧道「%s」到 %s,任务日志,startTunnelMoveWithCaller 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/tunnel_move.go,269,迁移「%s」的隧道到 %s,任务日志,startTunnelMoveWithCaller 任务名称、步骤或更新的依赖项说明
+internal/ops/catalog/tunnel_move.go,693,关闭,操作目录标题与确认内容,registerStage4TunnelAutoStartOp 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/tunnel_move.go,695,开启,操作目录标题与确认内容,registerStage4TunnelAutoStartOp 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/tunnels.go,243,停止隧道「%s」,操作目录标题与确认内容,tunnelOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/tunnels.go,243,通过这条隧道连进来的玩家会掉线,操作目录标题与确认内容,tunnelOps 操作预览中需要确认的对象、差异或后果
+internal/ops/catalog/verify.go,64,等待超时，任务仍在清理，尚未取消完毕。,给模型的提示与工具说明,verifyOps 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/verify.go,66,等待超时，任务仍在进行。,给模型的提示与工具说明,verifyOps 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/verify.go,102,刚处理的故障「,给模型的提示与工具说明,verifyOps 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/verify.go,102,」还没写原因和解决办法。如果是你参与修好的，请用 case_note 各写一两句；不清楚经过就不要写。,给模型的提示与工具说明,verifyOps 操作参数帮助或返回给工具调用方的结果说明
+internal/ops/catalog/worldimport.go,199,（%d 个文件夹，在这台电脑上查看）,操作目录标题与确认内容,worldOps 操作预览中需要确认的对象、差异或后果
+internal/ops/ops.go,297,仅支持在经 SSH 转发打开的管理页里,用户可见的报错,操作未执行、参数不合规或保存失败的原因
+internal/ops/schema.go,77,对象,用户可见的报错,操作未执行、参数不合规或保存失败的原因
+internal/ops/schema.go,77,字符串,用户可见的报错,操作未执行、参数不合规或保存失败的原因
+internal/ops/schema.go,77,整数,用户可见的报错,操作未执行、参数不合规或保存失败的原因
+internal/ops/schema.go,77,数字,用户可见的报错,操作未执行、参数不合规或保存失败的原因
+internal/ops/schema.go,77,布尔值,用户可见的报错,操作未执行、参数不合规或保存失败的原因
+internal/ops/schema.go,77,数组,用户可见的报错,操作未执行、参数不合规或保存失败的原因
+internal/ops/schema.go,83,参数,用户可见的报错,name 操作未执行、参数不合规或保存失败的原因
+internal/ops/schema.go,85,参数 ,用户可见的报错,name 操作未执行、参数不合规或保存失败的原因
+internal/secret/secret.go,91,保存的密钥读不出来。,用户可见的报错,操作未执行、参数不合规或保存失败的原因
+internal/secret/secret.go,91,。请重新填写。,用户可见的报错,操作未执行、参数不合规或保存失败的原因
+internal/secret/secret_darwin.go,217,无法保存密钥：写入后从系统钥匙串读回的主密钥和写入的不一致，请检查系统钥匙串状态后再试。,用户可见的报错,ensureAndReadKey 操作未执行、参数不合规或保存失败的原因
+internal/serverpack/plan.go,310,和 ,界面文字,dupDisabled 服务端包预览时的文件选择依据
+internal/serverpack/plan.go,310, 禁用以后重名，留的是 ,界面文字,dupDisabled 服务端包预览时的文件选择依据
+internal/serverpack/plan.go,387,整合包自带的 server.properties 里有一行以反斜杠结尾、把下一行接了上去，这种写法能把 level-name 藏起来，已经把接起来的行合成一行，level-name 改成 world,界面文字,serverProps 服务端包预览时的文件选择依据
+internal/serverpack/plan.go,401,整合包自带的 server.properties 里 level-name 写的是「%s」，世界会建到服务端文件夹外面，或者这一项的写法有歧义，已经改成 world,界面文字,serverProps 服务端包预览时的文件选择依据
+internal/serverpack/sanitize.go,178,系统生成的缩略图和目录记录,界面文字,junkFile 服务端包预览时的文件选择依据
+internal/serverpack/sanitize.go,180,HMCL 启动器的记录,界面文字,junkFile 服务端包预览时的文件选择依据
+internal/serverpack/sanitize.go,182,启动器程序,界面文字,junkFile 服务端包预览时的文件选择依据
+internal/serverpack/supplement.go,107,已从本机补齐并校验：%s,界面文字,Supplement 服务端包预览时的文件选择依据
+internal/sidecheck/analyzer.go,47,jar 读不了，按原样留着,用户可见的报错,analyzeJar 工具箱检查或构建失败说明
+internal/toolbox/mrpack.go,169,这台是 Mohist（混端），整合包将按 Forge 模组端导出，仅含 mods 里的模组，不含服务端插件。,用户可见的报错,mrpackCoreSpec 工具箱检查或构建失败说明
+internal/toolbox/mrpack.go,171,这台是 Banner（混端），整合包将按 Fabric 模组端导出，仅含 mods 里的模组，不含服务端插件。,用户可见的报错,mrpackCoreSpec 工具箱检查或构建失败说明
+internal/toolbox/mrpack.go,311,这些配置文件在生成时看起来带着密码、令牌或密钥（可能是预览以后被改过），没有打进包：%s,界面文字,BuildMrpack 工具箱预览、表单默认值或处理提示
+internal/toolbox/serverpack.go,458,整合包,游戏内消息与导出文件,写入生成的整合包或服务器默认值
+internal/toolbox/serverpack.go,885,转换时手动选择禁用,界面文字,choicesOf 工具箱预览、表单默认值或处理提示
+internal/toolbox/serverpack.go,1302,保存文件夹所在的磁盘,用户可见的报错,SaveServerPack 工具箱检查或构建失败说明
+internal/toolbox/service.go,381,我的整合包,界面文字,readDraft 工具箱预览、表单默认值或处理提示
+internal/toolbox/skinpack.go,369,Minecraft 1.19.2 及更早版本只有 Steve 和 Alex 两个默认皮肤槽位；若人数超过 2 个必然撞槽，建议只配最常用的两位朋友，或切换按顺序替换模式。,界面文字,PreviewSkinPack 工具箱预览、表单默认值或处理提示
+internal/toolbox/skinpack.go,371,在 1.19.3 及以上版本中，离线模式玩家的细手臂（slim）和经典手臂（wide）模型也由玩家名对应的 UUID 唯一决定，资源包只能替换贴图内容、不能把细手臂槽位强行改成宽手臂。,界面文字,PreviewSkinPack 工具箱预览、表单默认值或处理提示
+internal/toolbox/skinpack.go,397,已跳过，不写入材质包,界面文字,PreviewSkinPack 工具箱预览、表单默认值或处理提示
+internal/toolbox/skinpack.go,454,已跳过，不写入材质包,界面文字,PreviewSkinPack 工具箱预览、表单默认值或处理提示
+internal/toolbox/skinpack.go,575,同槽位已选了另一位玩家的皮肤,用户可见的报错,finishBuildSkinPack 工具箱检查或构建失败说明
+internal/toolbox/skinpack.go,587,第 %d 行的皮肤图片有问题：,用户可见的报错,finishBuildSkinPack 工具箱检查或构建失败说明
+internal/toolbox/skinpack.go,589,玩家「%s」的皮肤图片有问题：,用户可见的报错,finishBuildSkinPack 工具箱检查或构建失败说明
+internal/toolbox/skinpack.go,606,MineDeck 离线皮肤包,游戏内消息与导出文件,finishBuildSkinPack 导出的材质包名和说明文件名
+internal/toolbox/skinpack.go,610,%s（适配 Minecraft %s，共 %d 个默认皮肤）,游戏内消息与导出文件,finishBuildSkinPack 导出的材质包名和说明文件名
+internal/toolbox/skinpack.go,632,说明.txt,游戏内消息与导出文件,finishBuildSkinPack 导出的材质包名和说明文件名
+internal/toolbox/skinpack.go,643,离线皮肤包,界面文字,finishBuildSkinPack 工具箱预览、表单默认值或处理提示
+internal/toolbox/skinpack.go,669,资源包需要每位朋友放进各自客户端的 resourcepacks 文件夹并启用才能生效；拥有正版皮肤的在线账号不会被默认皮肤覆盖。,界面文字,finishBuildSkinPack 工具箱预览、表单默认值或处理提示
+internal/transfer/import.go,457,（未记录）,代码判定用的文字,构建号缺失时传入非空哨兵值，阻止启动目标定位回退到首个构建
+internal/transfer/manifest.go,171,Minecraft 版本,用户可见的报错,check 配置、文件或连接失败的原因和处理建议
+internal/transfer/manifest.go,171,构建版本,用户可见的报错,check 配置、文件或连接失败的原因和处理建议
+internal/tunnel/edit.go,263,改,用户可见的报错,replaceLocked 配置、文件或连接失败的原因和处理建议
+internal/tunnel/edit.go,365,删,用户可见的报错,busyLocked 配置、文件或连接失败的原因和处理建议
+internal/tunnel/follow.go,48,跟随启动失败：,用户可见的报错,StartBound 配置、文件或连接失败的原因和处理建议
+internal/tunnel/frpcversion.go,180,没能向%s查到 frpc 的版本和下载地址,用户可见的报错,fresh 配置、文件或连接失败的原因和处理建议
+internal/tunnel/frpcversion.go,187,下载%s的 frpc 没成,用户可见的报错,fresh 配置、文件或连接失败的原因和处理建议
+internal/tunnel/frpcversion.go,192,安装%s的 frpc 没成,用户可见的报错,fresh 配置、文件或连接失败的原因和处理建议
+internal/tunnel/frpcversion.go,223,读不出版本,用户可见的报错,keepCurrent 配置、文件或连接失败的原因和处理建议
+internal/tunnel/frpcversion.go,225,是 ,用户可见的报错,keepCurrent 配置、文件或连接失败的原因和处理建议
+internal/tunnel/providers.go,273,可以自己从 OpenFrp 官网下载 %s，把里面的 %s 放入 %s 文件夹,用户可见的报错,openfrpManual 配置、文件或连接失败的原因和处理建议
+internal/tunnel/providers.go,361,下载 OpenFrp 的 frpc 没成,用户可见的报错,openfrpFetchExtract 配置、文件或连接失败的原因和处理建议
+internal/tunnel/providers.go,557,樱花穿透,界面文字,线路名称或配置迁移、升级的提示
+internal/tunnel/providers.go,705,可以登录樱花穿透管理面板，在「软件下载」里下载 %s，放入 %s 文件夹,用户可见的报错,natfrpManual 配置、文件或连接失败的原因和处理建议
+internal/tunnel/providers.go,752,可以自己从 frp 的 GitHub 发布页下载 %s，把里面的 %s 放入 %s 文件夹,用户可见的报错,customManual 配置、文件或连接失败的原因和处理建议
+internal/tunnel/providers.go,784,下载 frp 官方的 frpc 没成,用户可见的报错,EnsureFrpc 配置、文件或连接失败的原因和处理建议
+internal/tunnel/providers.go,792,安装 frp 官方的 frpc 没成,用户可见的报错,EnsureFrpc 配置、文件或连接失败的原因和处理建议
+internal/tunnel/renumber.go,72,读进来时的那份 tunnels.json 备份在同一文件夹里的 ,界面文字,backupSays 线路名称或配置迁移、升级的提示
+internal/tunnel/renumber.go,74,，原文件里的旧版明文凭据在备份里已经加密,界面文字,backupSays 线路名称或配置迁移、升级的提示
+internal/tunnel/renumber.go,76,（加密失败的 %d 条除外）,界面文字,backupSays 线路名称或配置迁移、升级的提示
+internal/tunnel/renumber.go,78,，备份不是原文件逐字节的样子,界面文字,backupSays 线路名称或配置迁移、升级的提示
+internal/tunnel/renumber.go,129,tunnels.json 里有 %d 条隧道的编号和前面的重复，已换成新编号：%s,内部日志,换号摘要仅传入 log.Print
+internal/tunnel/run.go,24,启动失败：,用户可见的报错,Start 配置、文件或连接失败的原因和处理建议
+internal/tunnel/run.go,165,frpc 意外退出,用户可见的报错,start 配置、文件或连接失败的原因和处理建议
+internal/tunnel/run.go,167,（退出码 %d）,用户可见的报错,start 配置、文件或连接失败的原因和处理建议
+internal/tunnel/run.go,204,frpc 意外退出（检查凭据/隧道 ID 是否正确，或查看上方日志）,用户可见的报错,noteExitLocked 配置、文件或连接失败的原因和处理建议
+internal/tunnel/run.go,215,frpc 意外退出：,用户可见的报错,noteExitLocked 配置、文件或连接失败的原因和处理建议
+internal/tunnel/run.go,217,，检查凭据和隧道 ID，或者点「日志」看 frpc 的输出,用户可见的报错,noteExitLocked 配置、文件或连接失败的原因和处理建议
+internal/tunnel/run.go,322,日志含凭据，已隐藏,界面文字,隧道控制台展示的隐藏行提示
+internal/tunnel/run.go,324,失败：日志含凭据，已隐藏,界面文字,隧道控制台展示的隐藏行提示
+internal/tunnel/store.go,130,，换号前留的备份里这一条也是明文（和 tunnels.json 一样）,界面文字,load 线路名称或配置迁移、升级的提示
+internal/update/run_linux.go,61,检测到当前 systemd 服务单元未配置 UTF-8 语言环境（如 LANG=C.UTF-8）；程序内更新不会替换系统服务单元文件，请在服务器终端重新运行安装脚本以同步最新服务配置,界面文字,SystemdEnvWarning 线路名称或配置迁移、升级的提示
+internal/update/state.go,237,已下载的更新文件不存在或校验未通过，请重新下载,界面文字,ApplyReady 线路名称或配置迁移、升级的提示
+internal/update/update.go,147,%s：后台检查更新失败：%v,内部日志,RunStartupCheck 后台更新检查的来源和结果日志
+internal/update/update.go,163,%s：有新版本 %s（当前 %s），可在设置中更新,内部日志,RunStartupCheck 后台更新检查的来源和结果日志
+internal/update/update.go,170,%s：已是最新 %s（当前没有找到正式发布版本）,内部日志,RunStartupCheck 后台更新检查的来源和结果日志
+internal/update/update.go,172,%s：已是最新 %s,内部日志,RunStartupCheck 后台更新检查的来源和结果日志
+internal/update/update.go,641,本地缓存,内部日志,logUpdateSource 后台更新检查的来源和结果日志
+internal/update/update.go,645,未知,内部日志,logUpdateSource 后台更新检查的来源和结果日志
+internal/update/update.go,648,官网版本清单,内部日志,logUpdateSource 后台更新检查的来源和结果日志
+internal/update/update.go,650,GitHub 发布附件,内部日志,logUpdateSource 后台更新检查的来源和结果日志
+internal/update/update.go,660,未知,内部日志,updateLogURL 后台更新检查的来源和结果日志
+internal/web/appcfg.go,127,修改访问密码时当前会话已失效，现有会话全部下线,界面文字,handleSetConfig 管理访问会话的变更原因
+internal/web/appcfg.go,131,修改访问密码，现有会话全部下线,界面文字,handleSetConfig 管理访问会话的变更原因
+internal/web/appcfg.go,136,关闭远程访问，所有会话已下线,界面文字,handleSetConfig 管理访问会话的变更原因
+internal/web/bg_images.go,133,更换背景图,用户可见的报错,handleBGUpload 无权操作时给出具体被拒绝的动作
+internal/web/bg_images.go,214,删除背景图,用户可见的报错,handleBGDelete 无权操作时给出具体被拒绝的动作
+internal/web/ui/js/kit/toast.js,38,未知错误,代码判定用的文字,ERR_FALLBACKS 集合过滤通用报错
+internal/web/ui/js/kit/toast.js,38,导入失败,代码判定用的文字,ERR_FALLBACKS 集合过滤通用报错
+internal/web/ui/js/kit/toast.js,38,上传失败,代码判定用的文字,ERR_FALLBACKS 集合过滤通用报错
+internal/web/ui/js/kit/toast.js,38,添加失败,代码判定用的文字,ERR_FALLBACKS 集合过滤通用报错
+internal/web/ui/js/kit/toast.js,38,登录失败,代码判定用的文字,ERR_FALLBACKS 集合过滤通用报错
+internal/web/ui/js/lib/icons.js,121,没有这个图标：,内部日志,console.warn 只报告开发期图标名错误
+internal/web/ui/js/pages/home/notices.js,100,已完成,代码判定用的文字,按 kindLabel 比较并统计结束任务
+internal/web/ui/js/pages/home/notices.js,100,已取消,代码判定用的文字,按 kindLabel 比较并统计结束任务
+internal/web/ui/js/pages/home/notices.js,100,失败,代码判定用的文字,按 kindLabel 比较并统计结束任务
+internal/web/ui/js/parts/create/submit.js,39,原版,代码判定用的文字,草稿与待装清单适用的核心类型比较
+internal/web/ui/js/parts/create/submit.js,48,插件,代码判定用的文字,草稿与待装清单适用的核心类型比较
+internal/web/ui/js/parts/create/submit.js,48,模组,代码判定用的文字,草稿与待装清单适用的核心类型比较
+internal/web/ui/js/parts/net-panel.js,89,多线,识别第三方输出的规则,读取平台节点名判断线路类型
+internal/worldimport/compat.go,293,维度 ,界面文字,sourceLoaders 世界来源、当前状态和恢复提示
+internal/worldimport/execute.go,87,导入地图到 %s,任务日志,Execute 导入与恢复地图的任务标题和步骤
+internal/worldimport/restore.go,65,正在导入一张地图（还在复制，原来的世界没有动），等它做完,界面文字,Status 世界来源、当前状态和恢复提示
+internal/worldimport/restore.go,166,把 %s 换回导入前的地图,任务日志,Restore 导入与恢复地图的任务标题和步骤
+internal/worldimport/restore.go,166,占用这台服务器,任务日志,Restore 导入与恢复地图的任务标题和步骤
+internal/worldimport/restore.go,166,换回旧地图,任务日志,Restore 导入与恢复地图的任务标题和步骤
+internal/worldimport/restore.go,166,核对,任务日志,Restore 导入与恢复地图的任务标题和步骤
+internal/worldimport/restore.go,276,删除恢复点,代码判定用的文字,DeletePoint 删除恢复点后按占用原因判断是否保留世界来源
+internal/worldimport/restore.go,349,上次换地图没能自动恢复，服务器已暂停启动。请到「世界与备份 → 换地图」里查看恢复步骤,界面文字,recoverInstance 世界来源、当前状态和恢复提示
+internal/worldimport/restore.go,365,恢复地图,任务日志,Retry 导入与恢复地图的任务标题和步骤
+internal/worldimport/source.go,482,%s：方式 %d,用户可见的报错,openZipCtx 解压或回滚失败时的原因
+internal/worldimport/txn.go,443,暂存的新世界不见了：,用户可见的报错,rollbackTx 解压或回滚失败时的原因
+internal/worldimport/txn.go,452,暂存的新世界不见了：,用户可见的报错,rollbackTx 解压或回滚失败时的原因
+internal/music/tap_buffer.go,63,目标程序正在输出音频，但采样持续为零。可能没有允许录制系统音频。,界面文字,音乐共享广播中显示的提醒
+internal/forgeinstaller/installer_run.go,36,安装器出错退出，第 %d 次重试,任务日志,安装器重试时任务页显示的网络提示
+internal/tasks/shortnames.go,19,、…等 %d 个,任务日志,任务日志里的清单写法

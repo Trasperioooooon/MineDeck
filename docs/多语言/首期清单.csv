@@ -1,0 +1,1512 @@
+语义键,原文,参数及类型,文件,行号,最长显示宽度限制（CSS px）,注意事项,来源
+shell.mainNav,主导航,无,internal/web/ui/index.html,52,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,HTML attribute
+shell.wizardNav,向导操作,无,internal/web/ui/index.html,53,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,HTML attribute
+shell.splash,MineDeck 正在启动,无,internal/web/ui/index.html,54,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,HTML attribute
+shell.maximize,最大化,无,internal/web/ui/js/shell/titlebar.js,40,导航或标题栏单行，限同排剩余宽度,窗口和浏览器的入口不同，保留读屏操作名。,JS string
+shell.restore,还原,无,internal/web/ui/js/shell/titlebar.js,42,导航或标题栏单行，限同排剩余宽度,窗口和浏览器的入口不同，保留读屏操作名。,JS string
+shell.maximizeTip,最大化,无,internal/web/ui/js/shell/titlebar.js,42,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+shell.minimize,最小化,无,internal/web/ui/js/shell/titlebar.js,83,导航或标题栏单行，限同排剩余宽度,窗口和浏览器的入口不同，保留读屏操作名。,JS string
+shell.close,关闭,无,internal/web/ui/js/shell/titlebar.js,85,导航或标题栏单行，限同排剩余宽度,窗口和浏览器的入口不同，保留读屏操作名。,JS string
+shell.skipSplash,点击任意处或按任意键跳过,无,internal/web/ui/js/shell/splash.js,104,导航或标题栏单行，限同排剩余宽度,窗口和浏览器的入口不同，保留读屏操作名。,JS string
+shell.cloud.local,本机,无,internal/web/ui/js/shell/cloud.js,241,导航或标题栏单行，限同排剩余宽度,窗口和浏览器的入口不同，保留读屏操作名。,JS string
+shell.cloud.switch,切换管理的服务器,无,internal/web/ui/js/shell/cloud.js,252,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+shell.cloud.current,本机,无,internal/web/ui/js/shell/cloud.js,271,导航或标题栏单行，限同排剩余宽度,窗口和浏览器的入口不同，保留读屏操作名。,JS string
+shell.cloud.manage,管理云服务器…,无,internal/web/ui/js/shell/cloud.js,286,导航或标题栏单行，限同排剩余宽度,窗口和浏览器的入口不同，保留读屏操作名。,JS string
+shell.cloud.add,添加云服务器…,无,internal/web/ui/js/shell/cloud.js,286,导航或标题栏单行，限同排剩余宽度,窗口和浏览器的入口不同，保留读屏操作名。,JS string
+shell.local,本机：,无,internal/web/ui/styles/parts/cloud-shell.css,36,导航或标题栏单行，限同排剩余宽度,窗口和浏览器的入口不同，保留读屏操作名。,CSS
+nav.assistant,AI 助手,无,internal/web/ui/js/shell/dock.js,73,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+nav.assistantTip,AI 助手,无,internal/web/ui/js/shell/dock.js,76,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+nav.home,服务器（主页）,无,internal/web/ui/js/shell/dock.js,79,导航或标题栏单行，限同排剩余宽度,区分底部导航、窄屏简称和未读状态。,JS string
+nav.homeShort,服务器,无,internal/web/ui/js/shell/dock.js,79,导航或标题栏单行，限同排剩余宽度,区分底部导航、窄屏简称和未读状态。,JS string
+nav.toolbox,工具箱,无,internal/web/ui/js/shell/dock.js,80,导航或标题栏单行，限同排剩余宽度,区分底部导航、窄屏简称和未读状态。,JS string
+nav.toolboxTip,工具箱,无,internal/web/ui/js/shell/dock.js,80,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+nav.news,资讯,无,internal/web/ui/js/shell/dock.js,81,导航或标题栏单行，限同排剩余宽度,区分底部导航、窄屏简称和未读状态。,JS string
+nav.newsTip,资讯,无,internal/web/ui/js/shell/dock.js,81,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+nav.settings,设置,无,internal/web/ui/js/shell/dock.js,82,导航或标题栏单行，限同排剩余宽度,区分底部导航、窄屏简称和未读状态。,JS string
+nav.settingsTip,设置,无,internal/web/ui/js/shell/dock.js,82,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+nav.create,新建服务器,无,internal/web/ui/js/shell/dock.js,84,导航或标题栏单行，限同排剩余宽度,区分底部导航、窄屏简称和未读状态。,JS string
+nav.createTip,新建服务器,无,internal/web/ui/js/shell/dock.js,84,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+nav.unread,资讯，有新内容,无,internal/web/ui/js/shell/dock.js,162,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+nav.newsRead,资讯,无,internal/web/ui/js/shell/dock.js,162,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+nav.steps,步骤进度,无,internal/web/ui/js/shell/dock.js,188,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+nav.position,`第 ${i + 1} 步，共 ${want} 步`,step、total 整数,internal/web/ui/js/shell/dock.js,340,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS template
+nav.assistantHover,AI 助手,无,internal/web/ui/js/shell/assistant.js,147,导航或标题栏单行，限同排剩余宽度,区分底部导航、窄屏简称和未读状态。,JS string
+nav.pendingExternal,`AI 助手（外部 AI 有 ${mcpN} 个操作待确认）`,mcpN 整数,internal/web/ui/js/shell/assistant.js,148,导航或标题栏单行，限同排剩余宽度,区分底部导航、窄屏简称和未读状态。,JS template
+nav.pendingSession,`AI 助手（有 ${sessN} 个操作待确认）`,sessN 整数,internal/web/ui/js/shell/assistant.js,149,导航或标题栏单行，限同排剩余宽度,区分底部导航、窄屏简称和未读状态。,JS template
+nav.assistantMobile,AI 助手,无,internal/web/ui/js/shell/assistant.js,152,导航或标题栏单行，限同排剩余宽度,区分底部导航、窄屏简称和未读状态。,JS string
+request.loginRequired,需要登录,无,internal/web/ui/js/core/api.js,230,提示正文可用宽，长错误进详情,连接失败或请求异常。禁止把响应体拼入提示。,JS string
+request.httpFailure,`服务异常 (HTTP ${status})`,status 整数,internal/web/ui/js/core/api.js,232,提示正文可用宽，长错误进详情,连接失败或请求异常。禁止把响应体拼入提示。,JS template
+request.unknown,未知错误,无,internal/web/ui/js/core/api.js,239,提示正文可用宽，长错误进详情,连接失败或请求异常。禁止把响应体拼入提示。,JS string
+request.styleFailed,样式表没加载上：,url 字符串,internal/web/ui/js/core/router.js,39,提示正文可用宽，长错误进详情,连接失败或请求异常。禁止把响应体拼入提示。 与同句其余片段合并。,JS string
+request.failed,操作失败,无,internal/web/ui/js/main.js,69,提示正文可用宽，长错误进详情,连接失败或请求异常。禁止把响应体拼入提示。,JS string
+request.openLinkFailed,无法打开链接,无,internal/web/ui/js/main.js,72,提示正文可用宽，长错误进详情,连接失败或请求异常。禁止把响应体拼入提示。,JS string
+request.server.unknownHost,当前访问的主机名 %q 未在允许列表中，请在服务器上执行 minedeck config --add-allowed-host %s 登记该名称后重试,arg1 引号字符串 %q，arg2 字符串 %s,internal/web/server.go,311,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.unknownHostPage,"<!doctype html><html lang=""zh-CN""><head><meta charset=""utf-8""><title>无法访问 - 主机名未登记</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 20px;line-height:1.7;color:#1f2937}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style></head><body><h2>当前访问的主机名未在允许列表中</h2><p>你正在通过主机名 <code>%s</code> 访问 MineDeck，该名称当前未被允许。</p><p>请在服务器上通过以下命令将该名称追加到允许列表后重试：</p><p><code>minedeck config --add-allowed-host %s</code></p></body></html>",arg1 字符串 %s，arg2 字符串 %s,internal/web/server.go,318,独立 HTML，随浏览器内容区换行,主机名校验失败的独立 HTML。保留命令模板、编码和转义。,Go
+request.server.lanHost,当前访问的主机名 %q 未在允许列表中，可直接改用局域网 IP 打开，或在服务器上执行 minedeck config --add-allowed-host %s 登记该名称,arg1 引号字符串 %q，arg2 字符串 %s,internal/web/server.go,322,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.lanPage,"<!doctype html><html lang=""zh-CN""><head><meta charset=""utf-8""><title>无法访问 - 主机名未登记</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 20px;line-height:1.7;color:#1f2937}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style></head><body><h2>当前访问的主机名未在允许列表中</h2><p>你正在通过主机名 <code>%s</code> 访问 MineDeck，该名称当前未被允许。</p><p>可以直接改用服务器的局域网 IP 打开，或在服务器上通过以下命令将该名称追加到允许列表后重试：</p><p><code>minedeck config --add-allowed-host %s</code></p></body></html>",arg1 字符串 %s，arg2 字符串 %s,internal/web/server.go,329,独立 HTML，随浏览器内容区换行,主机名校验失败的独立 HTML。保留命令模板、编码和转义。,Go
+request.server.blockedHost,当前访问的主机名 %q 不在允许列表中，请直接改用这台电脑的 IP 地址打开,arg1 引号字符串 %q,internal/web/server.go,333,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.blockedPage,"<!doctype html><html lang=""zh-CN""><head><meta charset=""utf-8""><title>无法访问 - 主机名未登记</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:64px auto;padding:0 20px;line-height:1.7;color:#1f2937}code{background:#f3f4f6;padding:2px 6px;border-radius:4px}</style></head><body><h2>当前访问的主机名未在允许列表中</h2><p>你正在通过主机名 <code>%s</code> 访问 MineDeck，当前未将该名称列入允许访问范围。</p><p>请改用这台电脑的 IP 地址重新打开 MineDeck。</p></body></html>",arg1 字符串 %s,internal/web/server.go,339,独立 HTML，随浏览器内容区换行,主机名校验失败的独立 HTML。保留命令模板、编码和转义。,Go
+request.server.noPassword,未设置访问密码前仅允许本机访问,无,internal/web/server.go,376,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.localOnly,当前仅允许本机访问,无,internal/web/server.go,384,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.tlsRequired,未启用 HTTPS 时仅允许局域网或私有网络访问,无,internal/web/server.go,388,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.lanOnly,局域网模式仅允许局域网与私有网络设备访问,无,internal/web/server.go,394,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.publicTls,公网模式强制要求使用 HTTPS 连接,无,internal/web/server.go,399,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.crossSite,拒绝跨站请求,无,internal/web/server.go,456,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.needLogin,需要登录,无,internal/web/server.go,472,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.sessionExpired,需要登录,无,internal/web/server.go,481,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.invalidToken,缺少有效访问授权,无,internal/web/server.go,487,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.csrf,安全校验未通过，请刷新页面后重试,无,internal/web/server.go,493,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.tooLarge,请求的内容太大了（超过 %s），没有处理,arg1 字符串 %s,internal/web/server.go,627,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.contentType,请求头 Content-Type 必须为 application/json,无,internal/web/server.go,654,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.encoding,不支持的请求类型（Content-Type 必须为 application/json）,无,internal/web/server.go,657,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+request.server.malformed,请求体不是合法的单个 JSON 值,无,internal/web/server.go,694,错误正文随容器换行，原文进详情,服务端拒绝请求时显示，禁止带出凭据。,Go
+access.localLinux,仅支持在经 SSH 转发打开的管理页里,无,internal/web/ui/js/core/env.js,95,提示正文可用宽，长错误进详情,用环境和动作组合完整句，不对译文做替换。,JS string
+access.localCloud,仅支持用 SSH 方式连接这台云服务器时,无,internal/web/ui/js/core/env.js,96,提示正文可用宽，长错误进详情,用环境和动作组合完整句，不对译文做替换。,JS string
+access.cloudAction,`${LOCAL_EMBED}操作`,LOCAL_EMBED 字符串,internal/web/ui/js/core/env.js,111,提示正文可用宽，长错误进详情,用环境和动作组合完整句，不对译文做替换。,JS template
+access.cloudViaSsh,请用 SSH 方式连接这台云服务器后,无,internal/web/ui/js/core/env.js,113,提示正文可用宽，长错误进详情,用环境和动作组合完整句，不对译文做替换。,JS string
+access.linuxAction,`${LOCAL_LINUX}操作（在服务器上运行 minedeck url 查看地址）`,LOCAL_LINUX 字符串,internal/web/ui/js/core/env.js,116,提示正文可用宽，长错误进详情,用环境和动作组合完整句，不对译文做替换。,JS template
+access.linuxViaSsh,请在经 SSH 转发打开的管理页里,无,internal/web/ui/js/core/env.js,118,提示正文可用宽，长错误进详情,用环境和动作组合完整句，不对译文做替换。,JS string
+page.loadingCard,正在加载,无,internal/web/ui/js/kit/states.js,20,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+page.loadingCardText,正在加载…,无,internal/web/ui/js/kit/states.js,44,提示正文可用宽，长错误进详情,载入、重试或服务器已移除时显示。,JS string
+page.loadingRows,正在加载,无,internal/web/ui/js/kit/states.js,50,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+page.loadingRowsText,正在加载…,无,internal/web/ui/js/kit/states.js,60,提示正文可用宽，长错误进详情,载入、重试或服务器已移除时显示。,JS string
+page.retry,重试,无,internal/web/ui/js/kit/states.js,94,提示正文可用宽，长错误进详情,载入、重试或服务器已移除时显示。,JS string
+page.copyError,复制报错信息,无,internal/web/ui/js/kit/states.js,94,提示正文可用宽，长错误进详情,复制内容保持原样。,JS string
+page.retrying,正在重试…,无,internal/web/ui/js/kit/states.js,104,提示正文可用宽，长错误进详情,载入、重试或服务器已移除时显示。,JS string
+page.missing,找不到这台服务器,无,internal/web/ui/js/kit/states.js,131,提示正文可用宽，长错误进详情,载入、重试或服务器已移除时显示。,JS string
+page.missingNamed,`找不到服务器「${opts.name}」`,opts.name 字符串,internal/web/ui/js/kit/states.js,140,提示正文可用宽，长错误进详情,载入、重试或服务器已移除时显示。,JS template
+toast.offline,`${what}：连不上 MineDeck`,what 字符串,internal/web/ui/js/kit/toast.js,54,提示栏 360，窄屏 ≤420 且留边,通知队列或只读详情，保留原始错误供复制。,JS template
+toast.copy,复制报错信息,无,internal/web/ui/js/kit/toast.js,76,提示栏 360，窄屏 ≤420 且留边,复制内容保持原样。,JS string
+toast.copyTip,复制报错信息,无,internal/web/ui/js/kit/toast.js,76,悬停 ≤280，窄屏 ≤300 且留边,复制内容保持原样。,JS string
+toast.close,关闭,无,internal/web/ui/js/kit/toast.js,89,提示栏 360，窄屏 ≤420 且留边,通知队列或只读详情，保留原始错误供复制。,JS string
+toast.title,报错信息,无,internal/web/ui/js/kit/toast.js,93,提示栏 360，窄屏 ≤420 且留边,通知队列或只读详情，保留原始错误供复制。,JS string
+toast.dismissAll,全部关闭,无,internal/web/ui/js/kit/toast.js,137,提示栏 360，窄屏 ≤420 且留边,通知队列或只读详情，保留原始错误供复制。,JS string
+toast.queued,`还有 ${queue.length} 条提示`,count 整数,internal/web/ui/js/kit/toast.js,141,提示栏 360，窄屏 ≤420 且留边,通知队列或只读详情，保留原始错误供复制。,JS template
+toast.details,详情,无,internal/web/ui/js/kit/toast.js,288,提示栏 360，窄屏 ≤420 且留边,通知队列或只读详情，保留原始错误供复制。,JS string
+toast.detailsTip,查看报错详情,无,internal/web/ui/js/kit/toast.js,289,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+toast.inspect,点击查看详情,无,internal/web/ui/js/kit/toast.js,305,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+toast.dismiss,点击关闭,无,internal/web/ui/js/kit/toast.js,305,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+toast.closeAria,关闭这条提示,无,internal/web/ui/js/kit/toast.js,313,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+toast.closeTip,关闭,无,internal/web/ui/js/kit/toast.js,314,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+clipboard.fullText,要复制的完整内容,无,internal/web/ui/js/kit/copy.js,49,读屏名称，无视觉宽度上限,复制内容保持原样。,JS string
+clipboard.manual,请手动复制,无,internal/web/ui/js/kit/copy.js,54,复制框 440，窄屏 ≤460 且留边,复制内容保持原样。,JS string
+clipboard.instructions,`剪贴板写不进去。下面是完整原文，已经选中：电脑上按 ${copyKeys()} 复制。`,keys 快捷键字符串,internal/web/ui/js/kit/copy.js,55,复制框 440，窄屏 ≤460 且留边,复制内容保持原样。,JS template
+clipboard.close,关闭,无,internal/web/ui/js/kit/copy.js,58,复制框 440，窄屏 ≤460 且留边,复制内容保持原样。,JS string
+clipboard.copy,复制,无,internal/web/ui/js/kit/copy.js,105,复制框 440，窄屏 ≤460 且留边,复制内容保持原样。,JS string
+clipboard.copyTip,复制,无,internal/web/ui/js/kit/copy.js,105,悬停 ≤280，窄屏 ≤300 且留边,复制内容保持原样。,JS string
+clipboard.mac,⌘C,无,internal/web/ui/js/core/env.js,93,复制框 440，窄屏 ≤460 且留边,快捷键按查看设备选择。,补充
+clipboard.other,Ctrl+C,无,internal/web/ui/js/core/env.js,93,复制框 440，窄屏 ≤460 且留边,快捷键按查看设备选择。,补充
+login.terminalHint,可在服务器终端执行 minedeck passwd 设置或重置密码,无,internal/web/ui/js/shell/login.js,33,登录框 360，窄屏 ≤460 且留边,远程密码登录。不要将密码或令牌放入参数。,JS string
+login.hostHint,在主机的「设置 → 手机远程管理」里设置,无,internal/web/ui/js/shell/login.js,34,登录框 360，窄屏 ≤460 且留边,远程密码登录。不要将密码或令牌放入参数。,JS string
+login.password,访问密码,无,internal/web/ui/js/shell/login.js,36,登录框 360，窄屏 ≤460 且留边,远程密码登录。不要将密码或令牌放入参数。,JS string
+login.placeholder,请输入访问密码,无,internal/web/ui/js/shell/login.js,40,登录框 360，窄屏 ≤460 且留边,远程密码登录。不要将密码或令牌放入参数。,JS string
+login.title,MineDeck 手机远程管理,无,internal/web/ui/js/shell/login.js,46,登录框 360，窄屏 ≤460 且留边,远程密码登录。不要将密码或令牌放入参数。,JS string
+login.submit,登录,无,internal/web/ui/js/shell/login.js,54,登录框 360，窄屏 ≤460 且留边,远程密码登录。不要将密码或令牌放入参数。,JS string
+login.offline,无法连接到 MineDeck，请检查网络或确认主机已启动。,无,internal/web/ui/js/shell/login.js,68,登录框 360，窄屏 ≤460 且留边,远程密码登录。不要将密码或令牌放入参数。,JS string
+login.incorrect,密码错误,无,internal/web/ui/js/shell/login.js,78,登录框 360，窄屏 ≤460 且留边,远程密码登录。不要将密码或令牌放入参数。,JS string
+login.retryAfter,`尝试次数过多，请 ${ra} 秒后再试`,seconds 整数,internal/web/ui/js/shell/login.js,87,登录框 360，窄屏 ≤460 且留边,远程密码登录。不要将密码或令牌放入参数。,JS template
+login.rateLimited,请求太频繁，稍等几秒再试,无,internal/web/ui/js/shell/login.js,87,登录框 360，窄屏 ≤460 且留边,远程密码登录。不要将密码或令牌放入参数。,JS string
+login.failed,`登录失败（HTTP ${res.status}）`,status HTTP 状态码,internal/web/ui/js/shell/login.js,87,登录框 360，窄屏 ≤460 且留边,远程密码登录。不要将密码或令牌放入参数。,JS template
+login.server.required,需要登录,无,internal/web/auth.go,311,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.server.disabled,还没有开启远程访问或尚未设置访问密码,无,internal/web/auth.go,319,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.server.localOnly,当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址,无,internal/web/auth.go,322,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.server.unset,尚未设置访问密码，请在服务器终端执行 sudo minedeck passwd 设置,无,internal/web/auth.go,324,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.server.tooLarge,请求太大,无,internal/web/auth.go,335,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.server.rateLimit,请求太频繁，稍等几秒再试,无,internal/web/auth.go,366,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.server.requestLimit,请求太频繁，稍等几秒再试,无,internal/web/auth.go,374,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.server.locked,密码错误次数过多，已临时限制该来源，请稍后再试,无,internal/web/auth.go,393,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.server.incorrect,密码错误,无,internal/web/auth.go,399,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.server.retry,请求太频繁，稍等几秒再试,无,internal/web/auth.go,429,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.server.expired,密码已更改，请重新登录,无,internal/web/auth.go,444,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.limits.tooMany,登录尝试失败次数过多，该来源已被临时限制,无,internal/web/auth_limiter.go,240,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.limits.busy,登录尝试过于频繁，请稍后再试,无,internal/web/auth_limiter.go,250,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+login.limits.temporarilyLocked,当前处于全局严防期，该网段请求过于频繁，请稍后再试,无,internal/web/auth_limiter.go,294,错误正文随容器换行，原文进详情,远程密码登录。不要将密码或令牌放入参数。,Go
+welcome.terms.consent,"`<p>在下载、安装或使用 MineDeck（以下简称“本软件”）前，请仔细阅读本协议。<b class=""wl-em"">您点击同意或实际使用本软件，即视为您已充分理解并同意接受本协议的全部约束。</b></p>`",无,internal/web/ui/js/pages/welcome/index.js,27,协议滚动区 <760，正文完整换行,协议整段保留，须单独审校。固定标签和英文声明由程序保留。,JS template
+welcome.terms.scope,`<p>本软件为开源、免费的 Minecraft Java 版服务端部署与管理辅助工具，仅从 Mojang、PaperMC 等公开上游渠道获取服务端程序并在本地配置运行环境。<b>本软件不包含、不托管亦不分发任何游戏客户端，不修改游戏程序本体，亦不提供任何绕过或破解正版验证的功能。</b></p>`,无,internal/web/ui/js/pages/welcome/index.js,28,协议滚动区 <760，正文完整换行,协议整段保留，须单独审校。固定标签和英文声明由程序保留。,JS template
+welcome.terms.disclaimer,"`<li><b>非官方声明与主体说明</b>：本软件为独立开源项目，由个人作者发起并由开源社区贡献者共同参与开发与维护；随迹（杭州）信息技术有限公司仅为其提供官网托管、合规备案及相关基础设施支持，不改变本软件的社区开源属性。本项目及上述各方与 Mojang Studios、Microsoft 及网易公司（中国大陆地区《我的世界》运营方）均无任何隶属、合作、赞助或授权关系。<i lang=""en"">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</i> “Minecraft”及相关商标归其各自权利人所有。</li>`",无,internal/web/ui/js/pages/welcome/index.js,30,协议滚动区 <760，正文完整换行,协议整段保留，须单独审校。固定标签和英文声明由程序保留。,JS template
+welcome.terms.upstream,`<li><b>第三方协议遵守</b>：使用本软件搭建与运行服务端，您须严格遵守 <b>Minecraft 最终用户许可协议（EULA）</b>、Microsoft 服务协议及上游服务端项目的相关条款。本软件仅适配国际 Java 版服务端架构，与中国版《我的世界》账号体系互不相通；如涉及中国版相关服务，请另行遵守网易用户协议。</li>`,无,internal/web/ui/js/pages/welcome/index.js,31,协议滚动区 <760，正文完整换行,协议整段保留，须单独审校。固定标签和英文声明由程序保留。,JS template
+welcome.terms.authentication,`<li><b>正版合规与参数配置</b>：本项目强烈建议您使用正版授权账号并开启正版验证。本软件仅提供对服务端原生配置文件的标准参数管理接口，不对任何规避验证的行为提供支持或引导；是否调整离线模式等配置由您自行决定并独立承担全部法律与安全后果。</li>`,无,internal/web/ui/js/pages/welcome/index.js,32,协议滚动区 <760，正文完整换行,协议整段保留，须单独审校。固定标签和英文声明由程序保留。,JS template
+welcome.terms.network,`<li><b>第三方服务与对外运营责任</b>：本软件不对其引导下载或接入的第三方服务端核心、运行环境及内网穿透工具的可用性、合法性与安全性作任何担保。当您通过公网映射或内网穿透向他人开放服务器时，您即作为该服务器的实际运营者，须独立遵守所在地法律法规（含网络安全、数据合规及未成年人保护相关规定），并对服务器内容与运营行为承担全部责任。</li>`,无,internal/web/ui/js/pages/welcome/index.js,33,协议滚动区 <760，正文完整换行,协议整段保留，须单独审校。固定标签和英文声明由程序保留。,JS template
+welcome.terms.license,`<li><b>开源许可与责任限制</b>：本软件源代码遵循 <b>GNU AGPL-3.0</b> 协议按“现状（AS IS）”提供，不附带任何明示或默示担保；本协议不构成对 AGPL-3.0 所赋予源代码权利的额外限制。在法律允许的最大范围内，因使用或无法使用本软件引发的任何数据丢失、账号异常、设备故障或其他直接/间接损失，项目作者、全体社区贡献者及随迹（杭州）信息技术有限公司均不承担赔偿责任。</li>`,无,internal/web/ui/js/pages/welcome/index.js,34,协议滚动区 <760，正文完整换行,协议整段保留，须单独审校。固定标签和英文声明由程序保留。,JS template
+welcome.source.auto,自动（推荐）,无,internal/web/ui/js/pages/welcome/index.js,38,引导页 ≤760，窄屏随页面换行,下载策略会同时应用于多类下载，保留平台和源名。,JS string
+welcome.source.autoTip,"下载服务端核心、模组与软件更新前测试国内镜像与官方源的速度，优先使用较快的线路，下载中速度持续过慢时自动切换；依赖库、版本列表与 Java 优先使用国内镜像。
+测速与下载一样直接连接各下载站，结果仅保存在本机内存中，MineDeck 不收集、不上传任何结果。",无,internal/web/ui/js/pages/welcome/index.js,38,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+welcome.source.mirror,仅国内镜像,无,internal/web/ui/js/pages/welcome/index.js,39,引导页 ≤760，窄屏随页面换行,下载策略会同时应用于多类下载，保留平台和源名。,JS string
+welcome.source.mirrorTip,仅使用国内镜像（BMCLAPI、国内高校镜像站、MCIM、MineDeck 官网下载站）；Paper、Purpur、Leaves、Mohist 无国内镜像，仍从官方下载,无,internal/web/ui/js/pages/welcome/index.js,39,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+welcome.source.official,仅官方源,无,internal/web/ui/js/pages/welcome/index.js,40,引导页 ≤760，窄屏随页面换行,下载策略会同时应用于多类下载，保留平台和源名。,JS string
+welcome.source.officialTip,仅使用官方源（Mojang、Forge、Adoptium、Modrinth、GitHub 等），海外网络适用,无,internal/web/ui/js/pages/welcome/index.js,40,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+welcome.source.description,"下载服务端核心、Java、模组与插件以及 MineDeck 更新时使用的线路，此处的选择同时应用于全部下载。
+之后可在「设置 → 下载与网络」中分别调整。",无,internal/web/ui/js/pages/welcome/index.js,42,引导页 ≤760，窄屏随页面换行,下载策略会同时应用于多类下载，保留平台和源名。,JS string
+welcome.source.perServer,每台服务器独立占用一个子文件夹。如需存放至 D 盘等大容量分区，可在底部导航「设置 → 存储位置」中更改。,无,internal/web/ui/js/pages/welcome/index.js,43,引导页 ≤760，窄屏随页面换行,下载策略会同时应用于多类下载，保留平台和源名。,JS string
+welcome.source.storageTip,每台服务器独立占用一个子文件夹。Linux 版的服务器放在数据目录里（MineDeck 服务只能写入数据目录），存放位置不能在界面上更改。,无,internal/web/ui/js/pages/welcome/index.js,45,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+welcome.source.defaultPath,MineDeck 会在程序所在的文件夹中建立 servers、backups、runtimes、cache 等文件夹，服务器存档、备份与 Java 都保存在其中，体积较大且需要长期保留。,无,internal/web/ui/js/pages/welcome/index.js,47,引导页 ≤760，窄屏随页面换行,下载策略会同时应用于多类下载，保留平台和源名。,JS string
+welcome.location.desktop,桌面上的文件容易在整理时被移走或误删,无,internal/web/ui/js/pages/welcome/index.js,50,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.desktopHelp,桌面上会直接多出这几个文件夹，整理桌面时容易被一并移走或删除。,无,internal/web/ui/js/pages/welcome/index.js,51,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.downloads,「下载」文件夹常被定期清理,无,internal/web/ui/js/pages/welcome/index.js,54,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.downloadsHelp,Windows 的存储感知和各类清理软件常会清空「下载」文件夹，服务器与备份可能被一并删除。,无,internal/web/ui/js/pages/welcome/index.js,55,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.documents,「文档」文件夹易与其他文件混放,无,internal/web/ui/js/pages/welcome/index.js,58,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.documentsHelp,「文档」文件夹常被同步或整体备份，体积较大的服务器文件会一并占用空间，也容易与其他文件混在一起。,无,internal/web/ui/js/pages/welcome/index.js,59,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.root,盘根目录下的文件易与其他文件混放,无,internal/web/ui/js/pages/welcome/index.js,62,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.rootHelp,盘根目录下会直接多出这几个文件夹，容易与其他程序的文件混在一起。,无,internal/web/ui/js/pages/welcome/index.js,63,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.archive,正从压缩包中直接运行，关闭后文件可能被删除,无,internal/web/ui/js/pages/welcome/index.js,66,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.archiveHelp,从压缩包中直接双击打开时，程序运行在解压软件的临时文件夹中，关闭后该文件夹可能被删除，服务器与备份会一起丢失。,无,internal/web/ui/js/pages/welcome/index.js,67,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.oneDrive,此文件夹由 OneDrive 同步，服务器文件会被持续上传,无,internal/web/ui/js/pages/welcome/index.js,70,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.oneDriveHelp,OneDrive 会持续上传服务器存档与备份，占用网络和云空间；服务器运行时文件不断变化，也容易产生同步冲突。,无,internal/web/ui/js/pages/welcome/index.js,71,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.missingDisk,未找到 D 盘，默认放在 C 盘,无,internal/web/ui/js/pages/welcome/index.js,77,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.missingDiskHelp,这台电脑没有 D 盘，默认放在 C 盘的 MineDeck 文件夹，可点「更改位置…」选择其他位置。,无,internal/web/ui/js/pages/welcome/index.js,78,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.removable,D 盘不是本机硬盘，默认放在 C 盘,无,internal/web/ui/js/pages/welcome/index.js,81,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.removableHelp,D 盘是 U 盘、移动硬盘或网络位置，拔出或断开后服务器将无法使用，因此默认放在 C 盘。,无,internal/web/ui/js/pages/welcome/index.js,82,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.diskLow,D 盘空间不足，默认放在 C 盘,无,internal/web/ui/js/pages/welcome/index.js,85,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.diskLowHelp,D 盘剩余空间少于 10 GB，因此默认放在 C 盘。,无,internal/web/ui/js/pages/welcome/index.js,86,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.copy,复制程序,无,internal/web/ui/js/pages/welcome/index.js,91,引导页 ≤760，窄屏随页面换行,复制内容保持原样。,JS string
+welcome.location.shortcut,在桌面创建快捷方式,无,internal/web/ui/js/pages/welcome/index.js,92,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.reopen,从新位置重新打开,无,internal/web/ui/js/pages/welcome/index.js,93,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.location.original,"原位置的 MineDeck.exe 将在新位置打开后删除。
+第一次从新位置打开时，Windows 可能再次提示该文件来自网络，这是系统的正常保护，确认运行即可。",无,internal/web/ui/js/pages/welcome/index.js,95,引导页 ≤760，窄屏随页面换行,仅位置检查命中时显示。盘符和文件夹名原样保留。,JS string
+welcome.defender.recommend,建议将 MineDeck 加入 Windows 安全中心排除项,无,internal/web/ui/js/pages/welcome/index.js,99,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.addFolder,将 MineDeck.exe 加入排除项,无,internal/web/ui/js/pages/welcome/index.js,100,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.scope,仅排除 MineDeck.exe 这一个文件；MineDeck 下载的服务端核心、模组与整合包仍照常扫描。,无,internal/web/ui/js/pages/welcome/index.js,101,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.platforms,使用 OpenFrp 或樱花穿透开设隧道,无,internal/web/ui/js/pages/welcome/index.js,102,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.tunnel,"frp 等内网穿透程序常被误报为风险软件，frpc 在下载、解压或运行时可能被 Windows 安全中心隔离。OpenFrp、樱花穿透与自建 frps 均通过 frpc 连接。
+",无,internal/web/ui/js/pages/welcome/index.js,103,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.contextMenu,开启后将新建右侧两个空的 frpc 文件夹，并将其加入排除项（含其中的子文件夹与文件）。,无,internal/web/ui/js/pages/welcome/index.js,104,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.binary,`${a}（frpc 程序）\n${b}（frpc 下载缓存）`,a 字符串，b 字符串,internal/web/ui/js/pages/welcome/index.js,105,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS template
+welcome.defender.security,加入后，Windows 安全中心将不再扫描选中的位置，服务器、核心、模组与整合包仍照常扫描。此操作需要管理员权限，会弹出 Windows PowerShell 确认窗口。,无,internal/web/ui/js/pages/welcome/index.js,107,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.thirdParty,"如果安装了其他杀毒软件，需在该软件中单独设置。
+之后可在「设置 → 存储位置」中加入或撤销。",无,internal/web/ui/js/pages/welcome/index.js,108,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.add,加入排除项,无,internal/web/ui/js/pages/welcome/index.js,109,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.elevate,以管理员身份加入（将弹出系统确认窗口）,无,internal/web/ui/js/pages/welcome/index.js,110,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.start,开始使用,无,internal/web/ui/js/pages/welcome/index.js,111,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.skip,跳过,无,internal/web/ui/js/pages/welcome/index.js,112,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.skipTip,不加入排除项，直接进入首页,无,internal/web/ui/js/pages/welcome/index.js,113,悬停 ≤280，窄屏 ≤300 且留边,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.notAdded,未加入,无,internal/web/ui/js/pages/welcome/index.js,114,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.waiting,等待系统确认…,无,internal/web/ui/js/pages/welcome/index.js,115,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.addedCount,`已加入 · ${at}`,at 字符串,internal/web/ui/js/pages/welcome/index.js,116,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS template
+welcome.defender.added,已加入,无,internal/web/ui/js/pages/welcome/index.js,116,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.defender.later,可稍后在「设置 → 存储位置」中加入,无,internal/web/ui/js/pages/welcome/index.js,117,引导页 ≤760，窄屏随页面换行,仅 Windows。排除范围及权限须复核。,JS string
+welcome.rejectCloud,不同意本协议时切回本机，不保存任何设置；下次切换至该服务器时将再次显示本协议,无,internal/web/ui/js/pages/welcome/index.js,198,引导页 ≤760，窄屏随页面换行,协议与授权需单独复核，不改变同意状态。,JS string
+welcome.rejectDesktop,不同意本协议时直接退出 MineDeck，不保存任何设置；下次打开时将再次显示本协议,无,internal/web/ui/js/pages/welcome/index.js,199,引导页 ≤760，窄屏随页面换行,协议与授权需单独复核，不改变同意状态。,JS string
+welcome.backLocal,不同意，切回本机,无,internal/web/ui/js/pages/welcome/index.js,200,引导页 ≤760，窄屏随页面换行,协议与授权需单独复核，不改变同意状态。,JS string
+welcome.reject,不同意并退出,无,internal/web/ui/js/pages/welcome/index.js,200,引导页 ≤760，窄屏随页面换行,协议与授权需单独复核，不改变同意状态。,JS string
+welcome.title,MineDeck 保留在当前位置，服务器与备份将建在此文件夹中,无,internal/web/ui/js/pages/welcome/index.js,206,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+welcome.stay,留在这里,无,internal/web/ui/js/pages/welcome/index.js,207,引导页 ≤760，窄屏随页面换行,首次运行或协议升级。区分接受、拒绝和退出。,JS string
+welcome.needAgreement,请先同意《用户服务协议与免责声明》及 Minecraft EULA,无,internal/web/ui/js/pages/welcome/index.js,292,悬停 ≤280，窄屏 ≤300 且留边,协议与授权需单独复核，不改变同意状态。,JS string
+welcome.move,移动并重新打开,无,internal/web/ui/js/pages/welcome/index.js,296,引导页 ≤760，窄屏随页面换行,首次运行或协议升级。区分接受、拒绝和退出。,JS string
+welcome.accept,同意并开始使用,无,internal/web/ui/js/pages/welcome/index.js,296,引导页 ≤760，窄屏随页面换行,协议与授权需单独复核，不改变同意状态。,JS string
+welcome.heading,欢迎使用 MineDeck,无,internal/web/ui/js/pages/welcome/index.js,318,引导页 ≤760，窄屏随页面换行,首次运行或协议升级。区分接受、拒绝和退出。,JS string
+welcome.description,Minecraft 开服工具,无,internal/web/ui/js/pages/welcome/index.js,319,引导页 ≤760，窄屏随页面换行,首次运行或协议升级。区分接受、拒绝和退出。,JS string
+welcome.agreement,用户服务协议与免责声明,无,internal/web/ui/js/pages/welcome/index.js,323,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+welcome.agreementTip,用户服务协议与免责声明,无,internal/web/ui/js/pages/welcome/index.js,326,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+welcome.source,下载源,无,internal/web/ui/js/pages/welcome/index.js,336,引导页 ≤760，窄屏随页面换行,首次运行或协议升级。区分接受、拒绝和退出。,JS string
+welcome.sourceAria,下载源,无,internal/web/ui/js/pages/welcome/index.js,342,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+welcome.storage,服务器存放文件夹,无,internal/web/ui/js/pages/welcome/index.js,346,引导页 ≤760，窄屏随页面换行,首次运行或协议升级。区分接受、拒绝和退出。,JS string
+welcome.read,我已阅读并同意上述《用户服务协议与免责声明》及 Minecraft EULA,无,internal/web/ui/js/pages/welcome/index.js,364,引导页 ≤760，窄屏随页面换行,协议与授权需单独复核，不改变同意状态。,JS string
+welcome.openBrowser,在浏览器里打开 aka.ms/MinecraftEULA,无,internal/web/ui/js/pages/welcome/index.js,376,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+welcome.readAria,我已阅读并同意上述《用户服务协议与免责声明》及 ,无,internal/web/ui/js/pages/welcome/index.js,381,引导页 ≤760，窄屏随页面换行,协议与授权需单独复核，不改变同意状态。,JS string
+welcome.requirement,请先同意上述协议,无,internal/web/ui/js/pages/welcome/index.js,382,引导页 ≤760，窄屏随页面换行,协议与授权需单独复核，不改变同意状态。,JS string
+welcome.termsLink,用户服务协议与免责声明,无,internal/web/ui/js/pages/welcome/index.js,385,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+welcome.relocate.unsuitable,当前位置不适合存放服务器文件,无,internal/web/ui/js/pages/welcome/index.js,410,引导页 ≤760，窄屏随页面换行,Windows 移动程序。区分当前位置、目标与重新打开。,JS string
+welcome.relocate.freeSpace,`D 盘剩余 ${freeGB.toFixed(1)} GB，少于 10 GB，因此默认放在 C 盘。`,freeGB.toFixed(1) 格式化小数,internal/web/ui/js/pages/welcome/index.js,414,引导页 ≤760，窄屏随页面换行,Windows 移动程序。区分当前位置、目标与重新打开。,JS template
+welcome.relocate.suggest,建议将 MineDeck 移至专门的文件夹,无,internal/web/ui/js/pages/welcome/index.js,417,引导页 ≤760，窄屏随页面换行,Windows 移动程序。区分当前位置、目标与重新打开。,JS string
+welcome.relocate.otherFolder,选择其他文件夹，将在其中新建 MineDeck 文件夹,无,internal/web/ui/js/pages/welcome/index.js,424,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+welcome.relocate.change,更改位置…,无,internal/web/ui/js/pages/welcome/index.js,425,引导页 ≤760，窄屏随页面换行,Windows 移动程序。区分当前位置、目标与重新打开。,JS string
+welcome.relocate.target,`MineDeck.exe 将复制到 ${target}（文件夹不存在时自动新建）`,target 字符串,internal/web/ui/js/pages/welcome/index.js,429,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+welcome.relocate.pick,选择 MineDeck 存放位置,无,internal/web/ui/js/pages/welcome/index.js,440,引导页 ≤760，窄屏随页面换行,Windows 移动程序。区分当前位置、目标与重新打开。,JS string
+welcome.relocate.newTarget,`MineDeck.exe 将复制到 ${nextDir}（文件夹不存在时自动新建）`,nextDir 字符串,internal/web/ui/js/pages/welcome/index.js,447,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+welcome.relocate.unavailable,无法选择文件夹,无,internal/web/ui/js/pages/welcome/index.js,451,引导页 ≤760，窄屏随页面换行,Windows 移动程序。区分当前位置、目标与重新打开。,JS string
+welcome.relocate.current,当前位置,无,internal/web/ui/js/pages/welcome/index.js,456,引导页 ≤760，窄屏随页面换行,Windows 移动程序。区分当前位置、目标与重新打开。,JS string
+welcome.relocate.destination,移动到,无,internal/web/ui/js/pages/welcome/index.js,458,引导页 ≤760，窄屏随页面换行,Windows 移动程序。区分当前位置、目标与重新打开。,JS string
+welcome.relocate.steps,移动步骤,无,internal/web/ui/js/pages/welcome/index.js,473,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+welcome.relocate.recommendation,建议将 MineDeck 移至专门的文件夹,无,internal/web/ui/js/pages/welcome/index.js,486,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+welcome.result.saveFailed,无法保存首次使用的设置,无,internal/web/ui/js/pages/welcome/index.js,544,引导页 ≤760，窄屏随页面换行,首次配置保存、迁移或退出后的结果提示。,JS string
+welcome.result.stay,留在这里,无,internal/web/ui/js/pages/welcome/index.js,553,引导页 ≤760，窄屏随页面换行,首次配置保存、迁移或退出后的结果提示。,JS string
+welcome.result.shortcutFailed,没能在桌面创建快捷方式,无,internal/web/ui/js/pages/welcome/index.js,582,引导页 ≤760，窄屏随页面换行,首次配置保存、迁移或退出后的结果提示。,JS string
+welcome.result.shortcutHelp,没能在桌面创建快捷方式,无,internal/web/ui/js/pages/welcome/index.js,582,引导页 ≤760，窄屏随页面换行,首次配置保存、迁移或退出后的结果提示。,JS string
+welcome.result.reopening,正在从新位置重新打开…,无,internal/web/ui/js/pages/welcome/index.js,589,引导页 ≤760，窄屏随页面换行,首次配置保存、迁移或退出后的结果提示。,JS string
+welcome.result.moveFailed,无法移动 MineDeck,无,internal/web/ui/js/pages/welcome/index.js,601,引导页 ≤760，窄屏随页面换行,首次配置保存、迁移或退出后的结果提示。,JS string
+welcome.result.defenderFailed,加入排除项失败,无,internal/web/ui/js/pages/welcome/index.js,700,引导页 ≤760，窄屏随页面换行,首次配置保存、迁移或退出后的结果提示。,JS string
+welcome.result.quitFailed,无法退出 MineDeck,无,internal/web/ui/js/pages/welcome/index.js,782,引导页 ≤760，窄屏随页面换行,首次配置保存、迁移或退出后的结果提示。,JS string
+welcome.result.title,MineDeck 已退出,无,internal/web/ui/js/pages/welcome/index.js,787,引导页 ≤760，窄屏随页面换行,首次配置保存、迁移或退出后的结果提示。,JS string
+welcome.result.rejected,未同意协议，未保存任何设置。下次打开时将再次显示本协议。,无,internal/web/ui/js/pages/welcome/index.js,788,引导页 ≤760，窄屏随页面换行,协议与授权需单独复核，不改变同意状态。,JS string
+welcome.exclusion.manual,`可在 Windows 安全中心手动${verb}：病毒和威胁防护 → 管理设置 → 排除项`,verb 字符串,internal/web/ui/js/parts/defender.js,105,引导页 ≤760，窄屏随页面换行,引导页只走添加分支。用户拒绝授权时不显示成功。,JS template
+welcome.exclusion.add,添加,无,internal/web/ui/js/parts/defender.js,109,引导页 ≤760，窄屏随页面换行,引导页只走添加分支。用户拒绝授权时不显示成功。,JS string
+welcome.exclusion.skipped,未加入,无,internal/web/ui/js/parts/defender.js,113,引导页 ≤760，窄屏随页面换行,引导页只走添加分支。用户拒绝授权时不显示成功。,JS string
+welcome.exclusion.dismissed,"`${add ? ""未加入"" : ""未撤销""}：在系统确认窗口中选择了「否」`","add ? ""未加入"" : ""未撤销"" 条件文本",internal/web/ui/js/parts/defender.js,113,引导页 ≤760，窄屏随页面换行,仅使用添加分支，撤销分支属于设置页。,JS template
+welcome.exclusion.denied,加入失败,无,internal/web/ui/js/parts/defender.js,115,引导页 ≤760，窄屏随页面换行,引导页只走添加分支。用户拒绝授权时不显示成功。,JS string
+welcome.exclusion.policy,"`${add ? ""加入失败"" : ""撤销失败""}：组策略禁止运行 PowerShell`","add ? ""加入失败"" : ""撤销失败"" 条件文本",internal/web/ui/js/parts/defender.js,115,引导页 ≤760，窄屏随页面换行,仅使用添加分支，撤销分支属于设置页。,JS template
+welcome.exclusion.failed,加入失败,无,internal/web/ui/js/parts/defender.js,117,引导页 ≤760，窄屏随页面换行,引导页只走添加分支。用户拒绝授权时不显示成功。,JS string
+welcome.exclusion.unavailable,"`${add ? ""加入失败"" : ""撤销失败""}：Windows 安全中心未运行`","add ? ""加入失败"" : ""撤销失败"" 条件文本",internal/web/ui/js/parts/defender.js,117,引导页 ≤760，窄屏随页面换行,仅使用添加分支，撤销分支属于设置页。,JS template
+welcome.exclusion.otherAv,`${msg}。使用其他杀毒软件时，可在该软件中将上述位置设为信任。`,msg 字符串,internal/web/ui/js/parts/defender.js,118,引导页 ≤760，窄屏随页面换行,引导页只走添加分支。用户拒绝授权时不显示成功。,JS template
+welcome.exclusion.ineffective,加入失败：未生效，可能受单位策略管理,无,internal/web/ui/js/parts/defender.js,120,引导页 ≤760，窄屏随页面换行,引导页只走添加分支。用户拒绝授权时不显示成功。,JS string
+welcome.exclusion.savedLocal,已加入，但 MineDeck 未能记录,无,internal/web/ui/js/parts/defender.js,123,引导页 ≤760，窄屏随页面换行,引导页只走添加分支。用户拒绝授权时不显示成功。,JS string
+welcome.exclusion.unknown,加入失败,无,internal/web/ui/js/parts/defender.js,125,引导页 ≤760，窄屏随页面换行,引导页只走添加分支。用户拒绝授权时不显示成功。,JS string
+welcome.move.exists,这个文件夹里已经有一份 MineDeck，请换一个文件夹，或者直接打开那一份,无,internal/relocate/relocate.go,193,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。,Go
+welcome.move.unavailable,当前文件夹里已经有 MineDeck 的设置，不用移动,无,internal/relocate/relocate.go,208,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。,Go
+welcome.move.target,请选择一个具体的目标文件夹（不要直接放在盘根目录）,无,internal/relocate/relocate.go,212,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。,Go
+welcome.move.same,目标位置与当前位置相同,无,internal/relocate/relocate.go,219,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。,Go
+welcome.move.inspect,无法检查目标文件夹：%w,arg1 错误原文 %w,internal/relocate/relocate.go,227,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。 错误原文仅进详情。,Go
+welcome.move.mkdir,无法创建目标文件夹：%w,arg1 错误原文 %w,internal/relocate/relocate.go,231,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。 错误原文仅进详情。,Go
+welcome.move.copy,复制程序到新位置失败：%w,arg1 错误原文 %w,internal/relocate/relocate.go,235,错误正文随容器换行，原文进详情,复制内容保持原样。 错误原文仅进详情。,Go
+welcome.move.config,写入新位置配置失败：%w,arg1 错误原文 %w,internal/relocate/relocate.go,270,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。 错误原文仅进详情。,Go
+welcome.move.start,启动新位置程序失败：%w,arg1 错误原文 %w,internal/relocate/relocate.go,278,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。 错误原文仅进详情。,Go
+welcome.server.security,安全中心排除项设置仅支持在本机修改,无,internal/ops/catalog/appops.go,309,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。,Go
+welcome.server.defender,Windows 安全中心排除项,无,internal/ops/catalog/appops.go,309,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。,Go
+welcome.server.agreement,协议与首次使用设置,无,internal/ops/catalog/appops.go,312,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。,Go
+welcome.server.saveConfig,写入 config.json 失败,无,internal/app/app.go,458,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。,Go
+welcome.server.localDesktop,%s仅支持在本机或由远程管理员%s,action 字符串 %s，verb 字符串 %s,internal/ops/catalog/remote_guard.go,45,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。,Go
+welcome.server.localRemote,%s仅支持在本机%s,action 字符串 %s，verb 字符串 %s,internal/ops/catalog/remote_guard.go,47,错误正文随容器换行，原文进详情,首次运行或协议升级。区分接受、拒绝和退出。,Go
+welcome.executable,${finalDir}MineDeck.exe,finalDir 路径字符串,internal/web/ui/js/pages/welcome/index.js,590,引导页 ≤760，窄屏随页面换行,系统路径按原值显示，不翻译文件名。,补充
+welcome.eulaLink,Minecraft EULA,无,internal/web/ui/js/pages/welcome/index.js,377,引导页 ≤760，窄屏随页面换行,协议与授权需单独复核，不改变同意状态。,补充
+home.recent,最近游玩,无,internal/web/ui/js/pages/home/index.js,26,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.last,最近启动,无,internal/web/ui/js/pages/home/index.js,26,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.longest,游玩最久,无,internal/web/ui/js/pages/home/index.js,27,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.duration,游玩时长,无,internal/web/ui/js/pages/home/index.js,27,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.favorites,我的收藏,无,internal/web/ui/js/pages/home/index.js,28,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.pinned,收藏,无,internal/web/ui/js/pages/home/index.js,28,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.loadFailed,无法加载服务器列表,无,internal/web/ui/js/pages/home/index.js,216,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.create,新建服务器,无,internal/web/ui/js/pages/home/index.js,232,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+home.createAria,新建服务器,无,internal/web/ui/js/pages/home/index.js,233,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+home.empty,点击底部导航栏的,icon 图标,internal/web/ui/js/pages/home/index.js,251,首页卡片或工具栏可用宽，窄屏单列,同一空状态，中间插入新建图标。整体翻译并保留操作顺序。,JS string
+home.emptyAction,开始创建服务器，或者……探索一下本应用？,无,internal/web/ui/js/pages/home/index.js,253,首页卡片或工具栏可用宽，窄屏单列,同一空状态，中间插入新建图标。整体翻译并保留操作顺序。,JS string
+home.support,赞赏,无,internal/web/ui/js/pages/home/index.js,267,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+home.supportAria,赞赏,无,internal/web/ui/js/pages/home/index.js,268,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+home.supportTip,赞赏,无,internal/web/ui/js/pages/home/index.js,269,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+home.dismiss,不再提示,无,internal/web/ui/js/pages/home/index.js,287,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+home.dismissTip,不再提示,无,internal/web/ui/js/pages/home/index.js,288,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+home.supportHint,点击赞赏,无,internal/web/ui/js/pages/home/index.js,312,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+home.supportHover,点击赞赏,无,internal/web/ui/js/pages/home/index.js,321,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.search,搜索服务器,无,internal/web/ui/js/pages/home/index.js,334,首页卡片或工具栏可用宽，窄屏单列,输入占位，不写入配置。,JS string
+home.searchAria,搜索服务器,无,internal/web/ui/js/pages/home/index.js,335,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+home.clear,清空搜索,无,internal/web/ui/js/pages/home/index.js,343,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+home.clearTip,清空,无,internal/web/ui/js/pages/home/index.js,344,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+home.running,台运行中,count 整数,internal/web/ui/js/pages/home/index.js,372,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 计数需复数分支。 与同句其余片段合并。,JS string
+home.online,人在线,count 整数,internal/web/ui/js/pages/home/index.js,373,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 计数需复数分支。 与同句其余片段合并。,JS string
+home.servers,台服务器,count 整数,internal/web/ui/js/pages/home/index.js,374,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 计数需复数分支。 与同句其余片段合并。,JS string
+home.layout,服务器展示方式,无,internal/web/ui/js/pages/home/index.js,387,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.other,其他,无,internal/web/ui/js/pages/home/index.js,413,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.prevFavorite,向左滑动收藏服务器,无,internal/web/ui/js/pages/home/index.js,424,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.nextFavorite,向右滑动收藏服务器,无,internal/web/ui/js/pages/home/index.js,425,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.prevOther,向左滑动其他服务器,无,internal/web/ui/js/pages/home/index.js,432,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.nextOther,向右滑动其他服务器,无,internal/web/ui/js/pages/home/index.js,433,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.noMatch,`没有名称包含「${query.trim()}」的服务器`,query.trim() 字符串,internal/web/ui/js/pages/home/index.js,498,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS template
+home.few,不足 3 台时按最近启动补齐,无,internal/web/ui/js/pages/home/index.js,507,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.pinHelp,点击卡片星标收藏,无,internal/web/ui/js/pages/home/index.js,507,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.interrupted,"创建过程中断而残留的文件夹（如程序关闭、崩溃、断电或失败后未清理）。
+已接管或手动放入的文件夹不会列出，也不会自动删除。",无,internal/web/ui/js/pages/home/notices.js,16,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.cancelling,正在取消…,无,internal/web/ui/js/pages/home/notices.js,34,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.running,正在进行,无,internal/web/ui/js/pages/home/notices.js,34,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.progress,查看进度,无,internal/web/ui/js/pages/home/notices.js,36,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.failed,失败,无,internal/web/ui/js/pages/home/notices.js,64,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.result,查看结果,无,internal/web/ui/js/pages/home/notices.js,66,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.warning,已完成，含提示,无,internal/web/ui/js/pages/home/notices.js,75,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.warningResult,查看结果,无,internal/web/ui/js/pages/home/notices.js,77,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.cancelled,已取消,无,internal/web/ui/js/pages/home/notices.js,83,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.failedLabel,失败,无,internal/web/ui/js/pages/home/notices.js,83,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.doneLabel,已完成,无,internal/web/ui/js/pages/home/notices.js,83,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.details,查看结果,无,internal/web/ui/js/pages/home/notices.js,89,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.tally,`${n} 个${k}`,n 整数，k 字符串,internal/web/ui/js/pages/home/notices.js,103,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 计数需复数分支。,JS template
+home.notices.more,另外 ,无,internal/web/ui/js/pages/home/notices.js,104,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.ended,`${lead}${parts[0]}的任务`,lead 字符串，parts[0] 字符串,internal/web/ui/js/pages/home/notices.js,105,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS template
+home.notices.summary,"`${lead}${done.length} 个已结束的任务（${parts.join(""，"")}）`","lead 字符串，done.length 整数，parts.join(""，"") 字符串",internal/web/ui/js/pages/home/notices.js,106,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 计数需复数分支。,JS template
+home.notices.active,"`<span class=""hm-nseg is-run"">${icon(""spinner"")}${run.length} 个任务进行中</span>`",count 整数，icon 图标槽,internal/web/ui/js/pages/home/notices.js,112,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 标签由代码生成。 计数需复数分支。,JS template
+home.notices.attention,"`<span class=""hm-nseg is-need"">${icon(""warn"")}${need} 项待处理</span>`",count 整数，icon 图标槽,internal/web/ui/js/pages/home/notices.js,113,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 标签由代码生成。,JS template
+home.notices.endedCount,"`<span class=""hm-nseg is-done"">${done.length} 个已结束的任务</span>`",count 整数,internal/web/ui/js/pages/home/notices.js,114,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 标签由代码生成。 计数需复数分支。,JS template
+home.notices.dismiss,收起此记录,无,internal/web/ui/js/pages/home/notices.js,216,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+home.notices.dismissTip,收起此记录,无,internal/web/ui/js/pages/home/notices.js,217,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+home.notices.located,位于 ,root 文件夹路径,internal/web/ui/js/pages/home/notices.js,369,清理确认框 420，窄屏 ≤460 且留边,清理失败后确认删除。保留目标和不可恢复的后果。,JS string
+home.notices.saves,。里面的存档文件会一起删掉，,无,internal/web/ui/js/pages/home/notices.js,371,清理确认框 420，窄屏 ≤460 且留边,清理失败后确认删除。保留目标和不可恢复的后果。,JS string
+home.notices.content,。文件夹内的内容会一起删掉，,无,internal/web/ui/js/pages/home/notices.js,371,清理确认框 420，窄屏 ≤460 且留边,清理失败后确认删除。保留目标和不可恢复的后果。,JS string
+home.notices.permanent,无法恢复,无,internal/web/ui/js/pages/home/notices.js,372,清理确认框 420，窄屏 ≤460 且留边,清理失败后确认删除。保留目标和不可恢复的后果。,JS string
+home.notices.intact,已建好的服务器和其他文件夹不会受影响。,无,internal/web/ui/js/pages/home/notices.js,375,清理确认框 420，窄屏 ≤460 且留边,清理失败后确认删除。保留目标和不可恢复的后果。,JS string
+home.notices.intactNote,已建好的服务器和其他文件夹不会受影响。,无,internal/web/ui/js/pages/home/notices.js,376,清理确认框 420，窄屏 ≤460 且留边,清理失败后确认删除。保留目标和不可恢复的后果。,JS string
+home.notices.confirmDelete,`删除没建完的文件夹「${item.name}」？`,item.name 字符串,internal/web/ui/js/pages/home/notices.js,382,清理确认框 420，窄屏 ≤460 且留边,清理失败后确认删除。保留目标和不可恢复的后果。,JS template
+home.notices.remove,删除文件夹,无,internal/web/ui/js/pages/home/notices.js,387,清理确认框 420，窄屏 ≤460 且留边,清理失败后确认删除。保留目标和不可恢复的后果。,JS string
+home.notices.cancel,取消,无,internal/web/ui/js/pages/home/notices.js,388,清理确认框 420，窄屏 ≤460 且留边,清理失败后确认删除。保留目标和不可恢复的后果。,JS string
+home.notices.cleanupFailed,无法删除文件夹,无,internal/web/ui/js/pages/home/notices.js,396,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.alerts,`近期有 ${data.authAlert} 条异常登录安全提醒`,data.authAlert 整数,internal/web/ui/js/pages/home/notices.js,464,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS template
+home.notices.alertBadge,"<i aria-hidden=""true""></i>可前往「设置 → 手机远程管理」查看登录记录",无,internal/web/ui/js/pages/home/notices.js,465,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 标签由代码生成。,JS string
+home.notices.viewAlert,查看,无,internal/web/ui/js/pages/home/notices.js,470,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.read,标为已读,无,internal/web/ui/js/pages/home/notices.js,482,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+home.notices.readTip,标为已读,无,internal/web/ui/js/pages/home/notices.js,483,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+home.notices.weak,当前远程访问密码较弱,无,internal/web/ui/js/pages/home/notices.js,492,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.weakBadge,"<i aria-hidden=""true""></i>建议前往「设置 → 手机远程管理」修改为 12 位以上强密码",无,internal/web/ui/js/pages/home/notices.js,493,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 标签由代码生成。,JS string
+home.notices.viewPassword,查看,无,internal/web/ui/js/pages/home/notices.js,498,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.hide,收起此提示,无,internal/web/ui/js/pages/home/notices.js,508,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+home.notices.hideTip,收起此提示,无,internal/web/ui/js/pages/home/notices.js,509,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+home.notices.security,安全提醒,无,internal/web/ui/js/pages/home/notices.js,516,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.tasks,后台任务,无,internal/web/ui/js/pages/home/notices.js,522,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.unfinished,未建完的文件夹,无,internal/web/ui/js/pages/home/notices.js,538,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.hasSaves,含存档文件 · ,无,internal/web/ui/js/pages/home/notices.js,547,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.notices.delete,`删除文件夹 ${item.name}`,item.name 字符串,internal/web/ui/js/pages/home/notices.js,553,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS template
+home.notices.deleteTip,删除文件夹,无,internal/web/ui/js/pages/home/notices.js,554,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+home.notices.title,后台任务与待处理文件夹,无,internal/web/ui/js/pages/home/notices.js,600,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+home.config.session,本次运行期间，不会按保留份数自动删除旧备份；下次启动后恢复清理，默认保留手动 10 份、定时 24 份。,无,internal/web/ui/js/parts/config-broken.js,8,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.config.failed,"`${file(""config.json"")} 无法读取，本次按默认设置运行`","file(""config.json"") 字符串",internal/web/ui/js/parts/config-broken.js,20,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS template
+home.config.saved,`原设置已另存为 ${file(cb.keptAs)}`,file(cb.keptAs) 字符串,internal/web/ui/js/parts/config-broken.js,24,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS template
+home.config.restore,"如需用回原设置，请先关闭 MineDeck，将另存的文件修正后重命名为 config.json。在此之前，接管的服务器和其他存放位置中的服务器不会显示。
+",KEEP_TIP 文本,internal/web/ui/js/parts/config-broken.js,26,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 与同句其余片段合并。,JS string
+home.config.retained,原文件未能另存，下次保存设置时将被覆盖,无,internal/web/ui/js/parts/config-broken.js,31,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.config.keep,"如需保留原设置，请先关闭 MineDeck，自行复制一份 config.json。
+",KEEP_TIP 文本,internal/web/ui/js/parts/config-broken.js,33,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 与同句其余片段合并。,JS string
+home.config.global,全局设置,无,internal/web/ui/js/pages/home/notices.js,439,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+home.config.close,收起此提示,无,internal/web/ui/js/pages/home/notices.js,451,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+home.config.closeTip,收起此提示,无,internal/web/ui/js/pages/home/notices.js,452,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+card.folder,打开文件夹,无,internal/web/ui/js/pages/home/cards.js,91,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.localOnly,仅支持在运行 MineDeck 的电脑上打开文件夹,无,internal/web/ui/js/pages/home/cards.js,97,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.noBackups,还没有创建过备份，备份文件夹尚未生成,无,internal/web/ui/js/pages/home/cards.js,110,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.folderFailed,无法打开文件夹,无,internal/web/ui/js/pages/home/cards.js,112,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.serverFolder,服务器文件夹,无,internal/web/ui/js/pages/home/cards.js,119,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.world,存档,无,internal/web/ui/js/pages/home/cards.js,122,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.logs,日志,无,internal/web/ui/js/pages/home/cards.js,123,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.crashes,崩溃报告,无,internal/web/ui/js/pages/home/cards.js,124,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.backups,备份,无,internal/web/ui/js/pages/home/cards.js,125,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.startFailed,无法启动服务器,无,internal/web/ui/js/pages/home/cards.js,145,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.delete,删除服务器…,无,internal/web/ui/js/pages/home/cards.js,187,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.stopFirst,请先停止服务器再删除,无,internal/web/ui/js/pages/home/cards.js,191,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.openFailed,无法打开文件夹,无,internal/web/ui/js/pages/home/cards.js,203,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.unpin,取消收藏,无,internal/web/ui/js/pages/home/cards.js,229,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+card.pin,收藏,无,internal/web/ui/js/pages/home/cards.js,229,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+card.unpinTip,取消收藏,无,internal/web/ui/js/pages/home/cards.js,230,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+card.pinTip,收藏,无,internal/web/ui/js/pages/home/cards.js,230,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+card.seconds,"`${Math.max(0, Math.floor(Number(inst.uptimeSec) || 0))} 秒`",seconds 整数,internal/web/ui/js/pages/home/cards.js,257,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS template
+card.noJava,找不到 Java,name 字符串,internal/web/ui/js/pages/home/cards.js,298,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。 与同句其余片段合并。,JS string
+card.noJavaTip,找不到这台服务器配置的 Java，点击前往设置更换,无,internal/web/ui/js/pages/home/cards.js,299,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+card.startError,上次启动失败,name 字符串,internal/web/ui/js/pages/home/cards.js,311,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。 与同句其余片段合并。,JS string
+card.startDetail,`上次未能启动：${inst.lastStartError}`,inst.lastStartError 字符串,internal/web/ui/js/pages/home/cards.js,312,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+card.menu,更多操作,name 字符串,internal/web/ui/js/pages/home/cards.js,325,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。 与同句其余片段合并。,JS string
+card.menuTip,更多,无,internal/web/ui/js/pages/home/cards.js,328,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+card.players,在线人数,无,internal/web/ui/js/pages/home/cards.js,361,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.uptime,运行时间,无,internal/web/ui/js/pages/home/cards.js,362,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.stopping,停止中,无,internal/web/ui/js/pages/home/cards.js,364,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.running,运行中,无,internal/web/ui/js/pages/home/cards.js,364,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.stop,停止,无,internal/web/ui/js/pages/home/cards.js,368,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+card.stopIcon,"`${icon(""stop"")}<span>停止</span>`","icon(""stop"") 图标槽",internal/web/ui/js/pages/home/cards.js,369,首页卡片或工具栏可用宽，窄屏单列,图标为结构槽位，文字与同一控件的读屏名称保持一致。,JS template
+card.stoppingTip,服务器正在停止中,无,internal/web/ui/js/pages/home/cards.js,372,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+card.java,"`准备 Java${icon(""check"", ""hm-steps-ck"")}`","icon(""check"", ""hm-steps-ck"") 图标槽",internal/web/ui/js/pages/home/cards.js,378,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS template
+card.worldLoad,加载存档,无,internal/web/ui/js/pages/home/cards.js,382,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.ready,就绪,无,internal/web/ui/js/pages/home/cards.js,386,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.progress,<i></i>启动中,无,internal/web/ui/js/pages/home/cards.js,388,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 标签由代码生成。,JS string
+card.stopStarting,停止,无,internal/web/ui/js/pages/home/cards.js,392,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+card.stopStartingIcon,"`${icon(""stop"")}<span>停止</span>`","icon(""stop"") 图标槽",internal/web/ui/js/pages/home/cards.js,393,首页卡片或工具栏可用宽，窄屏单列,图标为结构槽位，文字与同一控件的读屏名称保持一致。,JS template
+card.last,上次启动,无,internal/web/ui/js/pages/home/cards.js,398,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.total,时长总计,无,internal/web/ui/js/pages/home/cards.js,399,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.stoppedBadge,<i></i>已停止,无,internal/web/ui/js/pages/home/cards.js,401,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 标签由代码生成。,JS string
+card.start,启动,无,internal/web/ui/js/pages/home/cards.js,405,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+card.startIcon,"`${icon(""play"")}<span>启动</span>`","icon(""play"") 图标槽",internal/web/ui/js/pages/home/cards.js,406,首页卡片或工具栏可用宽，窄屏单列,图标为结构槽位，文字与同一控件的读屏名称保持一致。,JS template
+card.console,控制台,name 字符串,internal/web/ui/js/pages/home/cards.js,414,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。 与同句其余片段合并。,JS string
+card.consoleIcon,"`${icon(""console"")}<span>控制台</span>`","icon(""console"") 图标槽",internal/web/ui/js/pages/home/cards.js,415,首页卡片或工具栏可用宽，窄屏单列,图标为结构槽位，文字与同一控件的读屏名称保持一致。,JS template
+card.stoppingStatus,停止中,无,internal/web/ui/js/pages/home/cards.js,480,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.startingStatus,启动中,无,internal/web/ui/js/pages/home/cards.js,480,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.startAction,启动,无,internal/web/ui/js/pages/home/cards.js,492,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+card.stopAction,停止,无,internal/web/ui/js/pages/home/cards.js,492,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+card.startTitle,启动,无,internal/web/ui/js/pages/home/cards.js,493,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+card.stoppingTitle,服务器正在停止中,无,internal/web/ui/js/pages/home/cards.js,493,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+card.stopTitle,停止,无,internal/web/ui/js/pages/home/cards.js,493,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+card.stoppingBusy,服务器正在停止中,无,internal/web/ui/js/pages/home/cards.js,500,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.online,`${Math.floor(Number(next.onlineCount) || 0)} 人在线`,count 整数,internal/web/ui/js/pages/home/cards.js,522,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 计数需复数分支。,JS template
+card.broken.reason,"`无法读取该服务器的设置文件：${broken.reason || ""未知错误""}\n修复或删除后重启 MineDeck，服务器将重新显示在列表中`","broken.reason || ""未知错误"" 条件文本",internal/web/ui/js/pages/home/cards.js,534,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS template
+card.broken.unknown,未知错误,无,internal/web/ui/js/pages/home/cards.js,534,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.broken.open,`打开 ${broken.folder} 文件夹`,broken.folder 字符串,internal/web/ui/js/pages/home/cards.js,538,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS template
+card.broken.localFolder,请在主机上打开文件夹,无,internal/web/ui/js/pages/home/cards.js,538,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+card.broken.button,打开文件夹,无,internal/web/ui/js/pages/home/cards.js,539,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+card.broken.hostFolder,请到运行 MineDeck 的电脑上打开这个文件夹,无,internal/web/ui/js/pages/home/cards.js,539,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+card.broken.manual,请到运行 MineDeck 的电脑上打开这个文件夹,无,internal/web/ui/js/pages/home/cards.js,546,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,JS string
+card.broken.status,<i></i>设置文件无法读取,无,internal/web/ui/js/pages/home/cards.js,556,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。 标签由代码生成。,JS string
+card.config.name,设置文件里缺少服务器名称（name）,无,internal/inst/inst.go,318,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.config.permission,没有权限读取设置文件,无,internal/inst/inst.go,321,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.config.syntax,设置文件 JSON 格式有误（可能是括号、引号或逗号没写对）,无,internal/inst/inst.go,325,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.config.field,设置文件里字段 %q 的格式不对,arg1 引号字符串 %q,internal/inst/inst.go,330,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.config.format,设置文件里有字段格式不对,无,internal/inst/inst.go,332,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.config.read,无法读取设置文件,无,internal/inst/inst.go,336,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.config.invalid,设置文件无法解析,无,internal/inst/inst.go,338,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.folder.config,配置读不出来的服务器只能打开服务器文件夹本身,无,internal/inst/proc.go,885,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.folder.missing,找不到这个服务器文件夹,无,internal/inst/proc.go,889,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.folder.deleted,这个文件夹已经不在了,无,internal/inst/proc.go,892,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.folder.outside,只能打开服务器文件夹里面的文件夹,无,internal/inst/proc.go,904,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.folder.unavailable,这个文件夹还不存在（服务器可能还没生成它）,无,internal/inst/proc.go,909,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+card.named,${label} ${inst.name},label 文本，inst.name 字符串,internal/web/ui/js/pages/home/cards.js,222,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,补充
+card.playersRatio,${online}/${max},online、max 整数,internal/web/ui/js/pages/home/cards.js,253,首页卡片或工具栏可用宽，窄屏单列,首页列表随状态刷新，名称保持原样。,补充
+server.vanilla,原版,无,internal/web/ui/js/parts/inst-util.js,9,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.minutes, 分钟,minutes 数量文本,internal/web/ui/js/parts/inst-util.js,104,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.totalZero, 小时,hours 整数,internal/web/ui/js/parts/inst-util.js,113,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.totalUnderHour, 小时,hours 数量文本,internal/web/ui/js/parts/inst-util.js,114,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.totalHours, 小时,hours 整数,internal/web/ui/js/parts/inst-util.js,115,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.never,从未,无,internal/web/ui/js/parts/inst-util.js,119,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.invalidTime,从未,无,internal/web/ui/js/parts/inst-util.js,121,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.now,刚刚,无,internal/web/ui/js/parts/inst-util.js,123,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.minutesAgo,`${Math.floor(diffSec / 60)} 分钟前`,Math.floor(diffSec / 60) 整数,internal/web/ui/js/parts/inst-util.js,124,卡片或页头统计列，单行,从时间差选取相对时间单位和复数，避免在翻译中拼接数字。,JS template
+server.hoursAgo,`${Math.floor(diffSec / 3600)} 小时前`,Math.floor(diffSec / 3600) 整数,internal/web/ui/js/parts/inst-util.js,125,卡片或页头统计列，单行,从时间差选取相对时间单位和复数，避免在翻译中拼接数字。,JS template
+server.yesterday,昨天,无,internal/web/ui/js/parts/inst-util.js,127,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.daysAgo,`${days} 天前`,days 整数,internal/web/ui/js/parts/inst-util.js,128,卡片或页头统计列，单行,从时间差选取相对时间单位和复数，避免在翻译中拼接数字。,JS template
+server.lastWeek,上周,无,internal/web/ui/js/parts/inst-util.js,129,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.weeksAgo,`${Math.floor(days / 7)} 周前`,Math.floor(days / 7) 整数,internal/web/ui/js/parts/inst-util.js,130,卡片或页头统计列，单行,从时间差选取相对时间单位和复数，避免在翻译中拼接数字。,JS template
+server.lastMonth,上个月,无,internal/web/ui/js/parts/inst-util.js,131,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.monthsAgo,`${Math.floor(days / 30)} 个月前`,Math.floor(days / 30) 整数,internal/web/ui/js/parts/inst-util.js,132,卡片或页头统计列，单行,从时间差选取相对时间单位和复数，避免在翻译中拼接数字。,JS template
+server.yearsAgo,`${Math.floor(days / 365)} 年前`,Math.floor(days / 365) 整数,internal/web/ui/js/parts/inst-util.js,133,卡片或页头统计列，单行,从时间差选取相对时间单位和复数，避免在翻译中拼接数字。,JS template
+server.copyPublic,复制公网联机地址,无,internal/web/ui/js/parts/inst-util.js,153,卡片或页头统计列，单行,复制内容保持原样。,JS string
+server.publicTip,`复制公网联机地址 ${addr}`,address 地址原文,internal/web/ui/js/parts/inst-util.js,154,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+server.noAddress,暂无可用联机地址,无,internal/web/ui/js/parts/inst-util.js,163,卡片或页头统计列，单行,无可复制地址时禁用，区分未检测到局域网地址。,JS string
+server.unavailable,暂无可用联机地址,无,internal/web/ui/js/parts/inst-util.js,165,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.copyDirect,复制公网联机地址,无,internal/web/ui/js/parts/inst-util.js,175,卡片或页头统计列，单行,复制内容保持原样。,JS string
+server.directTip,`复制公网联机地址 ${addr}`,address 地址原文,internal/web/ui/js/parts/inst-util.js,176,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+server.noLan,暂无可用联机地址,无,internal/web/ui/js/parts/inst-util.js,184,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.noLanReason,未检测到局域网地址,无,internal/web/ui/js/parts/inst-util.js,186,卡片或页头统计列，单行,相对时间按查看者显示，缺失或无效时间回退。,JS string
+server.copyLan,复制局域网联机地址,无,internal/web/ui/js/parts/inst-util.js,193,卡片或页头统计列，单行,复制内容保持原样。,JS string
+server.lanTip,`复制局域网联机地址 ${addr}`,address 地址原文,internal/web/ui/js/parts/inst-util.js,194,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+server.zeroTime,0:00,无,internal/web/ui/js/parts/inst-util.js,103,卡片或页头统计列，单行,运行不足一秒。,补充
+server.shortTime,< 1,无,internal/web/ui/js/parts/inst-util.js,104,卡片或页头统计列，单行,与分钟单位组合。,补充
+server.hoursMinutes,${h}:${m},h 整数，m 两位数字字符串,internal/web/ui/js/parts/inst-util.js,108,卡片或页头统计列，单行,时长，分钟补零。,补充
+create.defaultMotd,MineDeck 开服 · 一起来玩,无,internal/web/ui/js/pages/new/index.js,49,向导当前栏可用宽，窄屏纵排,保留写入值。仅新建时采用默认值，禁止覆盖已填内容。,JS string
+create.importPack,导入整合包,无,internal/web/ui/js/pages/new/index.js,52,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.importLocal,导入整合包仅支持在本机操作,无,internal/web/ui/js/pages/new/index.js,52,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.importWorld,导入地图存档,无,internal/web/ui/js/pages/new/index.js,53,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.importTransfer,导入交接包,无,internal/web/ui/js/pages/new/index.js,54,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.adopt,接管本地服,无,internal/web/ui/js/pages/new/index.js,55,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.cloud,不想在本机开服？不妨看看云服务器！,无,internal/web/ui/js/pages/new/index.js,150,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.memoryFailed,读取系统内存信息失败,无,internal/web/ui/js/pages/new/index.js,201,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.defaultName,我的原版服务器,无,internal/web/ui/js/pages/new/index.js,230,向导当前栏可用宽，窄屏纵排,保留写入值。仅新建时采用默认值，禁止覆盖已填内容。,JS string
+create.loadingVersion,正在加载版本列表,无,internal/web/ui/js/pages/new/index.js,258,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.versionRequired,请先选择游戏版本,无,internal/web/ui/js/pages/new/index.js,261,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.invalidPort,端口需为 1～65535 的整数,无,internal/web/ui/js/pages/new/index.js,273,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.eulaRequired,开服前需要同意 EULA,无,internal/web/ui/js/pages/new/index.js,276,向导当前栏可用宽，窄屏纵排,协议与授权需单独复核，不改变同意状态。,JS string
+create.back,上一步,无,internal/web/ui/js/pages/new/index.js,288,三步单行，360 屏无安全区时外宽 ≤128,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.submitting,正在创建…,无,internal/web/ui/js/pages/new/index.js,298,三步单行，360 屏无安全区时外宽 ≤128,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.submit,创建服务器,无,internal/web/ui/js/pages/new/index.js,298,三步单行，360 屏无安全区时外宽 ≤128,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.next,下一步,无,internal/web/ui/js/pages/new/index.js,298,三步单行，360 屏无安全区时外宽 ≤128,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.choose,选择核心以进行下一步,无,internal/web/ui/js/pages/new/index.js,379,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.configure,配置服务器参数,无,internal/web/ui/js/pages/new/index.js,450,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.changePath,点击更改存放文件夹,无,internal/web/ui/js/pages/new/index.js,504,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.pickPath,选择服务器存放文件夹,无,internal/web/ui/js/pages/new/index.js,512,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.pathFailed,选择文件夹失败,无,internal/web/ui/js/pages/new/index.js,518,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.storage,存储路径,无,internal/web/ui/js/pages/new/index.js,523,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.settings,服务器配置,无,internal/web/ui/js/pages/new/index.js,544,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.rules.peaceful,和平,无,internal/web/ui/js/pages/new/index.js,560,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.easy,简单,无,internal/web/ui/js/pages/new/index.js,561,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.normal,普通,无,internal/web/ui/js/pages/new/index.js,562,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.hard,困难,无,internal/web/ui/js/pages/new/index.js,563,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.difficulty,难度,无,internal/web/ui/js/pages/new/index.js,566,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.survival,生存,无,internal/web/ui/js/pages/new/index.js,571,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.creative,创造,无,internal/web/ui/js/pages/new/index.js,572,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.adventure,冒险,无,internal/web/ui/js/pages/new/index.js,573,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.spectator,旁观,无,internal/web/ui/js/pages/new/index.js,574,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.mode,默认游戏模式,无,internal/web/ui/js/pages/new/index.js,577,分段单行，四选一或二选一等分,选择游戏模式的读屏名称。提交英文枚举值。,JS string
+create.rules.flightTip,开启后可避免被误判为飞行而断开连接,无,internal/web/ui/js/pages/new/index.js,582,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.rules.on,开,无,internal/web/ui/js/pages/new/index.js,584,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.off,关,无,internal/web/ui/js/pages/new/index.js,584,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.flight,允许飞行,无,internal/web/ui/js/pages/new/index.js,586,分段单行，四选一或二选一等分,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.group,游戏规则,无,internal/web/ui/js/pages/new/index.js,590,向导当前栏可用宽，窄屏纵排,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.difficultyLabel,难度,无,internal/web/ui/js/pages/new/index.js,591,向导当前栏可用宽，窄屏纵排,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.modeLabel,默认游戏模式,无,internal/web/ui/js/pages/new/index.js,592,向导当前栏可用宽，窄屏纵排,只改显示名。保留游戏配置枚举与开关值。,JS string
+create.rules.flightLabel,允许飞行,无,internal/web/ui/js/pages/new/index.js,593,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.rules.eula,同意 Minecraft 最终用户许可协议（EULA）,无,internal/web/ui/js/pages/new/index.js,601,向导当前栏可用宽，窄屏纵排,合成完整协议句并保留链接，必须由用户本人同意。,JS string
+create.rules.eulaMissing,开服前需要同意 EULA,无,internal/web/ui/js/pages/new/index.js,609,向导当前栏可用宽，窄屏纵排,协议与授权需单独复核，不改变同意状态。,JS string
+create.rules.read,我已阅读并同意 ,无,internal/web/ui/js/pages/new/index.js,613,向导当前栏可用宽，窄屏纵排,合成完整协议句并保留链接，必须由用户本人同意。,JS string
+create.rules.license,Minecraft 最终用户许可协议（EULA）,无,internal/web/ui/js/pages/new/index.js,617,向导当前栏可用宽，窄屏纵排,合成完整协议句并保留链接，必须由用户本人同意。,JS string
+create.network,配置联机与访问,无,internal/web/ui/js/pages/new/index.js,632,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.submitFailed,创建服务器失败,无,internal/web/ui/js/pages/new/index.js,771,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.portBusy,`端口 ${st.port} 已被占用`,port 整数,internal/web/ui/js/pages/new/index.js,779,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS template
+create.failed,创建服务器失败,无,internal/web/ui/js/pages/new/index.js,785,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.core.vanilla,原版,无,internal/web/ui/js/parts/create/core-picker.js,23,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.vanillaTip,官方原版核心，无插件与模组,无,internal/web/ui/js/parts/create/core-picker.js,23,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.core.plugins,插件,无,internal/web/ui/js/parts/create/core-picker.js,24,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.pluginsTip,插件与优化，原版直连,无,internal/web/ui/js/parts/create/core-picker.js,24,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.core.mods,模组,无,internal/web/ui/js/parts/create/core-picker.js,25,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.modsTip,模组扩展，各类整合包,无,internal/web/ui/js/parts/create/core-picker.js,25,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.core.other,其他,无,internal/web/ui/js/parts/create/core-picker.js,26,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.otherTip,混合核心、群组代理,无,internal/web/ui/js/parts/create/core-picker.js,26,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.core.vanillaName,原版,无,internal/web/ui/js/parts/create/core-picker.js,31,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.vanillaSummary,Mojang 官方服务端,无,internal/web/ui/js/parts/create/core-picker.js,31,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.vanillaDescription,由 Mojang 官方发布，完整保留原版游戏机制与红石特性，新版本与快照上线后可第一时间开服。未包含第三方性能优化，更适合小规模联机。,无,internal/web/ui/js/parts/create/core-picker.js,32,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.vanillaUse,小规模纯净生存、抢先体验新版本快照,无,internal/web/ui/js/parts/create/core-picker.js,33,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.vanillaExt,仅数据包,无,internal/web/ui/js/parts/create/core-picker.js,33,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.vanillaClient,原版客户端直连,无,internal/web/ui/js/parts/create/core-picker.js,33,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.paperSummary,主流高性能插件端,无,internal/web/ui/js/parts/create/core-picker.js,36,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.paperDescription,在 Spigot 基础上大幅优化性能并修复多项漏洞，全面兼容 Bukkit 与 Spigot 插件生态，稳定且社区支持最为成熟。,无,internal/web/ui/js/parts/create/core-picker.js,37,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.paperUse,常规生存、小游戏、中大型多人服,无,internal/web/ui/js/parts/create/core-picker.js,38,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.paperExt,插件、数据包,无,internal/web/ui/js/parts/create/core-picker.js,38,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.paperClient,原版客户端直连,无,internal/web/ui/js/parts/create/core-picker.js,38,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.purpurSummary,高度可定制的 Paper 分支,无,internal/web/ui/js/parts/create/core-picker.js,41,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.purpurDescription,基于 Paper 构建，额外内置大量游戏机制与玩法配置项，可自由调整生物骑乘、刷怪规则等细节，完整兼容 Paper 插件。,无,internal/web/ui/js/parts/create/core-picker.js,42,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.purpurUse,偏好细调玩法规则的生存服,无,internal/web/ui/js/parts/create/core-picker.js,43,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.purpurExt,插件、数据包,无,internal/web/ui/js/parts/create/core-picker.js,43,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.purpurClient,原版客户端直连,无,internal/web/ui/js/parts/create/core-picker.js,43,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.leavesSummary,保留生电特性的 Paper 分支,无,internal/web/ui/js/parts/create/core-picker.js,46,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.leavesDescription,基于 Paper 开发，还原了被上游修复的常见红石与生电特性，在兼顾性能与插件的同时，保障刷物品机及各类生电机器正常运行。,无,internal/web/ui/js/parts/create/core-picker.js,47,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.leavesUse,红石玩家、生电生存服,无,internal/web/ui/js/parts/create/core-picker.js,48,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.leavesExt,插件、数据包,无,internal/web/ui/js/parts/create/core-picker.js,48,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.leavesClient,原版客户端直连,无,internal/web/ui/js/parts/create/core-picker.js,48,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.foliaSummary,多核区域并发服务端,无,internal/web/ui/js/parts/create/core-picker.js,51,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.foliaDescription,将世界按独立区域分配至不同 CPU 核心并行运算，专为高并发场景设计。因底层多线程架构变更，常规插件无法直接运行。,无,internal/web/ui/js/parts/create/core-picker.js,52,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.foliaUse,百人级高并发大型多人服,无,internal/web/ui/js/parts/create/core-picker.js,53,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.foliaExt,Folia 专用插件、数据包,无,internal/web/ui/js/parts/create/core-picker.js,53,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.foliaClient,原版客户端直连,无,internal/web/ui/js/parts/create/core-picker.js,53,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.category,选择玩法分类,无,internal/web/ui/js/parts/create/core-picker.js,287,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+create.core.core,核心,无,internal/web/ui/js/parts/create/core-picker.js,299,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.version,游戏版本,无,internal/web/ui/js/parts/create/core-picker.js,303,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.search,搜索,无,internal/web/ui/js/parts/create/core-picker.js,307,向导当前栏可用宽，窄屏纵排,输入占位，不写入配置。,JS string
+create.core.searchTip,搜索游戏版本,无,internal/web/ui/js/parts/create/core-picker.js,308,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+create.core.recommended,推荐,无,internal/web/ui/js/parts/create/core-picker.js,342,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.use,适用场景,无,internal/web/ui/js/parts/create/core-picker.js,349,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.extensions,支持扩展,无,internal/web/ui/js/parts/create/core-picker.js,350,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.requirements,联机要求,无,internal/web/ui/js/parts/create/core-picker.js,351,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.badge,推荐,无,internal/web/ui/js/parts/create/core-picker.js,397,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.snapshot,快照,无,internal/web/ui/js/parts/create/core-picker.js,424,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.latest,最新,无,internal/web/ui/js/parts/create/core-picker.js,425,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.common,常用,无,internal/web/ui/js/parts/create/core-picker.js,426,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.gameVersion,游戏版本,无,internal/web/ui/js/parts/create/core-picker.js,432,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.failed,加载版本列表失败,无,internal/web/ui/js/parts/create/core-picker.js,440,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.noMatch,没有匹配的版本,无,internal/web/ui/js/parts/create/core-picker.js,450,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.core.empty,暂无可用版本,无,internal/web/ui/js/parts/create/core-picker.js,450,向导当前栏可用宽，窄屏纵排,默认 Paper 分组及切至原版时可见。核心和版本标识不译。,JS string
+create.cover.chooseIcon,选择服务器图标,无,internal/web/ui/js/parts/create/cover-card.js,31,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+create.cover.reset,恢复默认图标,无,internal/web/ui/js/parts/create/cover-card.js,40,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+create.cover.resetTip,恢复默认图标,无,internal/web/ui/js/parts/create/cover-card.js,41,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.cover.change,更换服务器图标,无,internal/web/ui/js/parts/create/cover-card.js,56,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+create.cover.changeTip,更换服务器图标（自动居中裁剪为 64×64 PNG）,无,internal/web/ui/js/parts/create/cover-card.js,57,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.cover.namePlaceholder,输入服务器名称,无,internal/web/ui/js/parts/create/cover-card.js,77,向导当前栏可用宽，窄屏纵排,输入占位，不写入配置。,JS string
+create.cover.name,服务器名称,无,internal/web/ui/js/parts/create/cover-card.js,78,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+create.cover.motdPlaceholder,输入服务器简介（显示在多人游戏列表）,无,internal/web/ui/js/parts/create/cover-card.js,102,向导当前栏可用宽，窄屏纵排,输入占位，不写入配置。,JS string
+create.cover.motd,服务器简介,无,internal/web/ui/js/parts/create/cover-card.js,103,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+create.cover.edit,单击以修改服务器名称/简介,无,internal/web/ui/js/parts/create/cover-card.js,116,向导当前栏可用宽，窄屏纵排,名称、图标与简介独立编辑，勿覆盖输入内容。,JS string
+create.icon.decode,无法解码所选图片，请选择有效的 PNG、JPEG 或 WebP 图片,无,internal/web/ui/js/parts/create/icon-crop.js,20,向导当前栏可用宽，窄屏纵排,图标仅在浏览器处理，保留格式名和尺寸。,JS string
+create.icon.missing,未选择图片文件,无,internal/web/ui/js/parts/create/icon-crop.js,31,向导当前栏可用宽，窄屏纵排,图标仅在浏览器处理，保留格式名和尺寸。,JS string
+create.icon.format,仅支持 PNG、JPEG 或 WebP 格式的图片,无,internal/web/ui/js/parts/create/icon-crop.js,35,向导当前栏可用宽，窄屏纵排,图标仅在浏览器处理，保留格式名和尺寸。,JS string
+create.icon.mime,仅支持 PNG、JPEG 或 WebP 格式的图片,无,internal/web/ui/js/parts/create/icon-crop.js,38,向导当前栏可用宽，窄屏纵排,图标仅在浏览器处理，保留格式名和尺寸。,JS string
+create.icon.dimensions,图片尺寸无效,无,internal/web/ui/js/parts/create/icon-crop.js,44,向导当前栏可用宽，窄屏纵排,图标仅在浏览器处理，保留格式名和尺寸。,JS string
+create.icon.unsupported,浏览器不支持图片裁剪,无,internal/web/ui/js/parts/create/icon-crop.js,54,向导当前栏可用宽，窄屏纵排,图标仅在浏览器处理，保留格式名和尺寸。,JS string
+create.icon.failed,图标处理失败,无,internal/web/ui/js/parts/create/icon-crop.js,75,向导当前栏可用宽，窄屏纵排,图标仅在浏览器处理，保留格式名和尺寸。,JS string
+create.path.required,请填写服务器名称,无,internal/web/ui/js/parts/create/path-name.js,38,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS string
+create.path.length,服务器名称最多 40 个字符,无,internal/web/ui/js/parts/create/path-name.js,39,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS string
+create.path.control,服务器名称不能包含控制字符,无,internal/web/ui/js/parts/create/path-name.js,40,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS string
+create.path.forbidden,"名称不能包含 \ / : * ? "" < > |",无,internal/web/ui/js/parts/create/path-name.js,41,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS string
+create.path.invalid,服务器名称不合法,无,internal/web/ui/js/parts/create/path-name.js,42,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS string
+create.path.duplicate,`已有同名服务器「${s}」`,name 服务器名,internal/web/ui/js/parts/create/path-name.js,44,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS template
+create.path.automatic,"`${isPosixRoot ? ""/"" : sep}（按创建时间命名）`","isPosixRoot ? ""/"" : sep 条件文本",internal/web/ui/js/parts/create/path-name.js,99,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS template
+create.path.preview,"`存储路径：${rawBase}${sep}${slug || ""按创建时间起名""}${slug ? """" : ""（名称不含英文字母或数字，将按创建时间命名文件夹）""}`",base 路径，separator 字符串，slug 可空字符串，useTime 布尔值,internal/web/ui/js/parts/create/path-name.js,109,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS template
+create.path.timeFallback,按创建时间起名,无,internal/web/ui/js/parts/create/path-name.js,109,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS string
+create.path.timeReason,（名称不含英文字母或数字，将按创建时间命名文件夹）,无,internal/web/ui/js/parts/create/path-name.js,109,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS string
+create.path.change,点击更改存储路径,无,internal/web/ui/js/parts/create/path-name.js,112,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS string
+create.path.linux,Linux 版的服务器放在数据目录里,无,internal/web/ui/js/parts/create/path-name.js,134,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS string
+create.path.local,更改存放路径仅支持在本机操作,无,internal/web/ui/js/parts/create/path-name.js,142,向导当前栏可用宽，窄屏纵排,名称校验或存放路径。保留长度、禁用字符与平台限制。,JS string
+create.port.aria,端口配置,无,internal/web/ui/js/parts/create/port-field.js,43,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+create.port.label,端口配置,无,internal/web/ui/js/parts/create/port-field.js,57,向导当前栏可用宽，窄屏纵排,端口不加分组符。区分名称重复、进程占用与系统保留。,JS string
+create.port.shared,`与「${own.name}」端口相同，不能同时运行`,name 服务器名,internal/web/ui/js/parts/create/port-field.js,68,向导当前栏可用宽，窄屏纵排,端口不加分组符。区分名称重复、进程占用与系统保留。,JS template
+create.port.invalid,请输入 1～65535 的整数,无,internal/web/ui/js/parts/create/port-field.js,74,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.port.available,端口可用,无,internal/web/ui/js/parts/create/port-field.js,83,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.port.server,`端口 ${n} 已被「${who.instance}」占用`,port 整数，owner 服务器名,internal/web/ui/js/parts/create/port-field.js,98,向导当前栏可用宽，窄屏纵排,端口不加分组符。区分名称重复、进程占用与系统保留。,JS template
+create.port.process,`端口 ${n} 已被 ${who.process} 占用`,port 整数，process 字符串,internal/web/ui/js/parts/create/port-field.js,98,向导当前栏可用宽，窄屏纵排,端口不加分组符。区分名称重复、进程占用与系统保留。,JS template
+create.port.occupied,`端口 ${n} 已被占用`,port 整数,internal/web/ui/js/parts/create/port-field.js,98,向导当前栏可用宽，窄屏纵排,端口不加分组符。区分名称重复、进程占用与系统保留。,JS template
+create.missingTaskId,未返回任务编号,无,internal/web/ui/js/parts/create/submit.js,21,向导当前栏可用宽，窄屏纵排,只保留新建向导可见的操作。禁用原因须与校验结果一致。,JS string
+create.access.onlineTip,开启后仅允许正版账号加入；关闭后允许离线账号加入，但不会使用正版 UUID，也不显示正版皮肤,无,internal/web/ui/js/parts/create/whitelist-chips.js,12,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.access.allowlistTip,开启后仅允许名单内的玩家加入；关闭后知晓地址的任意玩家均可加入,无,internal/web/ui/js/parts/create/whitelist-chips.js,13,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+create.access.placeholder,输入玩家名，回车添加,无,internal/web/ui/js/parts/create/whitelist-chips.js,63,向导当前栏可用宽，窄屏纵排,输入占位，不写入配置。,JS string
+create.access.remove,`移除 ${name}`,name 玩家名,internal/web/ui/js/parts/create/whitelist-chips.js,72,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS template
+create.access.invalid,玩家名不合法,无,internal/web/ui/js/parts/create/whitelist-chips.js,121,向导当前栏可用宽，窄屏纵排,正版验证与白名单互相独立。保留玩家名。,JS string
+create.access.online,正版验证,无,internal/web/ui/js/parts/create/whitelist-chips.js,156,向导当前栏可用宽，窄屏纵排,正版验证与白名单互相独立。保留玩家名。,JS string
+create.access.allowlist,白名单,无,internal/web/ui/js/parts/create/whitelist-chips.js,169,向导当前栏可用宽，窄屏纵排,正版验证与白名单互相独立。保留玩家名。,JS string
+create.access.add,添加白名单玩家,无,internal/web/ui/js/parts/create/whitelist-chips.js,190,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+create.access.malformed,玩家名不合法,无,internal/web/ui/js/parts/create/whitelist-chips.js,252,向导当前栏可用宽，窄屏纵排,正版验证与白名单互相独立。保留玩家名。,JS string
+create.memory.high,分配超过 16 GB 可能导致 Java 垃圾回收停顿变长，除非大型整合包或大量玩家，一般不需要分这么多,无,internal/web/ui/js/parts/mem-grid.js,19,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS string
+create.memory.used,系统已占 ,used 容量,internal/web/ui/js/parts/mem-grid.js,89,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。 与同句其余片段合并。,JS string
+create.memory.allocated,分配,allocated 容量,internal/web/ui/js/parts/mem-grid.js,90,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。 与同句其余片段合并。,JS string
+create.memory.remaining,剩余 ,remaining 容量,internal/web/ui/js/parts/mem-grid.js,91,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。 与同句其余片段合并。,JS string
+create.memory.label,内存分配,无,internal/web/ui/js/parts/mem-grid.js,96,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS string
+create.memory.aria,内存分配,无,internal/web/ui/js/parts/mem-grid.js,107,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+create.memory.input,内存分配,无,internal/web/ui/js/parts/mem-grid.js,117,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS string
+create.memory.decrease,减少 0.5 GB,无,internal/web/ui/js/parts/mem-grid.js,118,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS string
+create.memory.increase,增加 0.5 GB,无,internal/web/ui/js/parts/mem-grid.js,119,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS string
+create.memory.range,`请输入 0.5～${fmtGB(mem.cap)}（或 512～${mem.cap} MB）之间的数值`,fmtGB(mem.cap) 格式化小数，mem.cap 整数,internal/web/ui/js/parts/mem-grid.js,124,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS template
+create.memory.minimum,请输入不小于 0.5 GB（或 512 MB）的数值,无,internal/web/ui/js/parts/mem-grid.js,125,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS string
+create.memory.recommend,小型服务器建议 2～4 GB,无,internal/web/ui/js/parts/mem-grid.js,183,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS string
+create.memory.unavailable,未能读取系统内存信息,无,internal/web/ui/js/parts/mem-grid.js,185,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS string
+create.memory.loading,正在读取系统内存信息…,无,internal/web/ui/js/parts/mem-grid.js,185,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS string
+create.memory.total,"`本机 ${fmtGB(mem.total)}${mem.blocks ? """" : ` · 1 格 = ${fmtGB(mem.cell)}`} · 最多可分配 ${fmtGB(mem.cap)}（当前可用内存）`",total、cell、cap 容量，blocks 布尔值,internal/web/ui/js/parts/mem-grid.js,187,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS template
+create.memory.cell,` · 1 格 = ${fmtGB(mem.cell)}`,fmtGB(mem.cell) 格式化小数,internal/web/ui/js/parts/mem-grid.js,187,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS template
+create.memory.unknown,"
+未能读取系统可用内存，上限按总内存预留 2 GB 估算",无,internal/web/ui/js/parts/mem-grid.js,188,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS string
+create.memory.exceeds,`超过当前可用上限 ${fmtGB(mem.cap)}`,fmtGB(mem.cap) 格式化小数,internal/web/ui/js/parts/mem-grid.js,239,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+create.memory.aboveLimit,`当前分配 ${fmtMem(cur)} 超过可用上限 ${fmtGB(mem.cap)}，点减号可回落到上限`,fmtMem(cur) 格式化小数，fmtGB(mem.cap) 格式化小数,internal/web/ui/js/parts/mem-grid.js,300,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。,JS template
+create.memory.aboveWarning,"`${icon(""warn"")}<span>超过可用内存</span>`","icon(""warn"") 图标槽",internal/web/ui/js/parts/mem-grid.js,301,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。 标签由代码生成。,JS template
+create.memory.aboveHelp,`当前分配 ${fmtMem(cur)} 超过当前可用上限 ${fmtGB(mem.cap)}（可用内存按 0.5 GB 向下取整）`,fmtMem(cur) 格式化小数，fmtGB(mem.cap) 格式化小数,internal/web/ui/js/parts/mem-grid.js,302,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+create.memory.lowWarning,"`${icon(""warn"")}<span>可用内存不足</span>`","icon(""warn"") 图标槽",internal/web/ui/js/parts/mem-grid.js,308,向导当前栏可用宽，窄屏纵排,按 0.5 GB 步进。展示值可格式化，提交值使用 MB。 标签由代码生成。,JS template
+create.memory.lowHelp,`当前可用内存 ${fmtGB(mem.avail)}，可分配上限 ${fmtGB(mem.cap)}，低于建议的 ${fmtGB(want)}。\n关闭其他程序或服务器后重新打开向导，可分配更多内存。`,available、cap、recommended 容量,internal/web/ui/js/parts/mem-grid.js,309,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+create.dialog.busy,选择文件夹的窗口已经开着了，先在那个窗口里选好，或者把它关掉,无,internal/hostdlg/hostdlg.go,18,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.dialog.unavailable,没能打开选择文件夹的窗口，请再试一次,无,internal/hostdlg/hostdlg.go,21,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.server.missingTask,任务不存在,无,internal/ops/catalog/instances.go,614,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.server.memoryLimit,分配内存不能超过当前可用上限 %s（可用内存按 0.5 GB 向下取整）,arg1 字符串 %s,internal/ops/catalog/memcap.go,103,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.server.range,非本机请求禁止将服务器端口设为 %d（只允许 1024 到 65535）,port 整数 %d,internal/ops/catalog/remote_guard.go,200,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.server.webPort,端口 %d 是 MineDeck 自己的网页端口，不能设为服务器端口,port 整数 %d,internal/ops/catalog/remote_guard.go,203,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.server.localPort,端口 %d 是 MineDeck 自己的本机管理端口，不能设为服务器端口,port 整数 %d,internal/ops/catalog/remote_guard.go,206,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.server.reserved,端口 %d 属于主机常见敏感服务端口，远程管理禁止使用该端口,port 整数 %d,internal/ops/catalog/remote_guard.go,209,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.server.inUse,该端口当前已被主机上的其他服务占用，远程管理禁止绑定已有外部服务端口,无,internal/ops/catalog/remote_guard.go,212,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.name.length,服务器名称需为 1~40 个字符,无,internal/inst/inst.go,1095,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.name.control,服务器名称不能包含换行、制表符这类控制字符,无,internal/inst/inst.go,1099,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.name.forbidden,服务器名称不能包含字符 %s,arg1 字符串 %s,internal/inst/inst.go,1102,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.name.invalid,服务器名称不合法,无,internal/inst/inst.go,1105,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.icon.server.size,服务器图标文件过大（超过 256 KB）,无,internal/inst/icon.go,36,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.icon.server.png,服务器图标须为 64×64 的 PNG 图片,无,internal/inst/icon.go,40,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.icon.server.dimensions,服务器图标须为 64×64 的 PNG 图片（当前为 %d×%d）,width 整数 %d，height 整数 %d,internal/inst/icon.go,43,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.icon.server.corrupt,服务器图标 PNG 内容已损坏,无,internal/inst/icon.go,46,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.icon.server.type,服务器图标格式不对，请上传 64×64 的 PNG 图片,无,internal/inst/icon.go,156,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.icon.server.format,服务器图标须为 64×64 的 PNG 图片,无,internal/inst/icon.go,160,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.icon.server.empty,服务器图标内容为空,无,internal/inst/icon.go,171,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.icon.server.limit,服务器图标文件过大（超过 256 KB）,无,internal/inst/icon.go,174,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.icon.server.encoding,服务器图标编码无法解析,无,internal/inst/icon.go,178,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.fallbackMotd,MineDeck 服务器,无,internal/inst/install.go,502,错误正文随容器换行，原文进详情,保留写入值。仅新建时采用默认值，禁止覆盖已填内容。,Go
+create.core.paperName,Paper,无,internal/web/ui/js/parts/create/core-picker.js,36,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,核心专名保留原样。,补充
+create.core.purpurName,Purpur,无,internal/web/ui/js/parts/create/core-picker.js,41,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,核心专名保留原样。,补充
+create.core.leavesName,Leaves,无,internal/web/ui/js/parts/create/core-picker.js,46,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,核心专名保留原样。,补充
+create.core.foliaName,Folia,无,internal/web/ui/js/parts/create/core-picker.js,51,核心列表与悬停说明，提示 ≤280，窄屏 ≤300,核心专名保留原样。,补充
+create.server.tunnelAccess,配置内网穿透隧道,无,internal/ops/catalog/instances.go,355,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.server.tunnelVerb,操作,无,internal/ops/catalog/instances.go,355,错误正文随容器换行，原文进详情,只保留新建向导可见的操作。禁用原因须与校验结果一致。,Go
+create.port.range,1～65535,无,internal/web/ui/js/parts/create/port-field.js,73,向导当前栏可用宽，窄屏纵排,输入非法时的范围提示，不加数字分组。,补充
+create.memory.gb, GB,value 数值,internal/web/ui/js/parts/mem-grid.js,23,向导当前栏可用宽，窄屏纵排,整数不补小数，其他值保留一位小数。,补充
+network.lan,局域网 / 自建 frps,无,internal/web/ui/js/parts/net-panel.js,29,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.sakura,樱花穿透,无,internal/web/ui/js/parts/net-panel.js,31,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.lanTip,同一局域网内可直接联机；如有自有 frps，开启「自建 frps」即可公网联机,无,internal/web/ui/js/parts/net-panel.js,35,悬停 ≤280，窄屏 ≤300 且留边,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.openTip,通过 OpenFrp 实现公网联机；MineDeck 将在平台创建隧道并绑定到该服务器,无,internal/web/ui/js/parts/net-panel.js,36,悬停 ≤280，窄屏 ≤300 且留边,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.sakuraTip,通过樱花穿透实现公网联机；MineDeck 将在平台创建隧道并绑定到该服务器,无,internal/web/ui/js/parts/net-panel.js,37,悬停 ≤280，窄屏 ≤300 且留边,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.localOnly,仅可在运行 MineDeck 的本机配置内网穿透,无,internal/web/ui/js/parts/net-panel.js,41,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.direct,直连 / 自建 frps,无,internal/web/ui/js/parts/net-panel.js,43,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.directMeta,公网直连 / 连接自有服务端,无,internal/web/ui/js/parts/net-panel.js,44,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.directTip,云服务器有公网地址，玩家可直接连接，通常无需内网穿透；需在云厂商控制台的安全组中放行游戏端口,无,internal/web/ui/js/parts/net-panel.js,45,悬停 ≤280，窄屏 ≤300 且留边,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.customTip,适用于自有 frps 服务端，点击开启,无,internal/web/ui/js/parts/net-panel.js,46,悬停 ≤280，窄屏 ≤300 且留边,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.customRequired,需先在「设置 → 内网穿透」中填写自建 frps 的地址与端口,无,internal/web/ui/js/parts/net-panel.js,47,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.customLocal,仅可在运行 MineDeck 的本机配置自建 frps,无,internal/web/ui/js/parts/net-panel.js,49,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.invalidPort,请输入 1～65535 之间的整数,无,internal/web/ui/js/parts/net-panel.js,50,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.missingKey,请粘贴访问密钥,无,internal/web/ui/js/parts/net-panel.js,51,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.broadcast,服务器运行时，在局域网内广播本服务器（同单人游戏「对局域网开放」）。同一局域网及 Radmin、ZeroTier 等虚拟局域网中的玩家，可在「多人游戏」的「局域网世界」中直接看到本服务器，无需输入地址。广播不会传出局域网，能否加入仍由白名单与正版验证决定,无,internal/web/ui/js/parts/net-panel.js,53,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.publicTip,发布到论坛、服务器列表、QQ 大群，或在 B 站、抖音宣传招人的服务器需开启；樱花穿透规定此类服务器仅限使用公开游戏节点，违规使用将被封号。仅熟人联机无需开启,无,internal/web/ui/js/parts/net-panel.js,56,悬停 ≤280，窄屏 ≤300 且留边,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.mainland,中国大陆,无,internal/web/ui/js/parts/net-panel.js,59,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.mainlandTip,均需实名,无,internal/web/ui/js/parts/net-panel.js,59,悬停 ≤280，窄屏 ≤300 且留边,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.hk,中国香港 / 中国台湾 / 中国澳门,无,internal/web/ui/js/parts/net-panel.js,60,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.hkTip,免备建站,无,internal/web/ui/js/parts/net-panel.js,60,悬停 ≤280，窄屏 ≤300 且留边,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.overseas,海外,无,internal/web/ui/js/parts/net-panel.js,61,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.overseasTip,不建议中国大陆使用,无,internal/web/ui/js/parts/net-panel.js,61,悬停 ≤280，窄屏 ≤300 且留边,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.offline,离线,无,internal/web/ui/js/parts/net-panel.js,103,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.full,节点已满载，暂无法创建隧道,无,internal/web/ui/js/parts/net-panel.js,104,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.tier,`仅限 ${tierName} 用户使用`,tierName 字符串,internal/web/ui/js/parts/net-panel.js,107,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS template
+network.permission,当前用户组不能使用这个节点,无,internal/web/ui/js/parts/net-panel.js,107,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.realName,需先完成 OpenFrp 实名认证,无,internal/web/ui/js/parts/net-panel.js,109,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.vip,VIP 等级不足,无,internal/web/ui/js/parts/net-panel.js,110,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.publicOnly,公开招人模式仅限使用公开游戏节点,无,internal/web/ui/js/parts/net-panel.js,112,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.vlanTip,`已加入同一${lead}${name}${tail}网络的玩家可使用此地址连接`,lead 字符串，name 字符串，tail 字符串,internal/web/ui/js/parts/net-panel.js,120,悬停 ≤280，窄屏 ≤300 且留边,向导联机步骤。保留服务名、协议及端口原值。,JS template
+network.address.method,联机方式,无,internal/web/ui/js/parts/net-panel.js,271,读屏名称，无视觉宽度上限,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.localNetwork,同一 Wi-Fi / 连接自有服务端,无,internal/web/ui/js/parts/net-panel.js,327,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.local,仅限本机,无,internal/web/ui/js/parts/net-panel.js,329,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.connected,已连接,无,internal/web/ui/js/parts/net-panel.js,334,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.pending,等待授权…,无,internal/web/ui/js/parts/net-panel.js,337,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.expired,凭据需重连,无,internal/web/ui/js/parts/net-panel.js,339,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.disconnected,未连接,无,internal/web/ui/js/parts/net-panel.js,341,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.copyVlan,复制,无,internal/web/ui/js/parts/net-panel.js,380,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.copyVlanTip,复制,无,internal/web/ui/js/parts/net-panel.js,380,悬停 ≤280，窄屏 ≤300 且留边,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.copyFrps,复制,无,internal/web/ui/js/parts/net-panel.js,394,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.copyFrpsTip,复制,无,internal/web/ui/js/parts/net-panel.js,394,悬停 ≤280，窄屏 ≤300 且留边,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.frps,frps 地址,无,internal/web/ui/js/parts/net-panel.js,402,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.public,公网联机地址,无,internal/web/ui/js/parts/net-panel.js,412,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.publicTip,玩家在多人游戏中添加服务器时使用此地址,无,internal/web/ui/js/parts/net-panel.js,413,悬停 ≤280，窄屏 ≤300 且留边,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.copyPublic,复制,无,internal/web/ui/js/parts/net-panel.js,422,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.copyPublicTip,复制,无,internal/web/ui/js/parts/net-panel.js,422,悬停 ≤280，窄屏 ≤300 且留边,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.firewallHint,`需在云厂商控制台的安全组中放行 TCP ${st.port}`,st.port 整数,internal/web/ui/js/parts/net-panel.js,425,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS template
+network.address.cloudRule,`在云厂商控制台的「安全组」或「防火墙」中添加入方向规则，放行 TCP ${st.port}；开启远程语音时另需放行语音的 UDP 端口`,port 整数,internal/web/ui/js/parts/net-panel.js,429,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS template
+network.address.direct,直连,无,internal/web/ui/js/parts/net-panel.js,433,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.announce,在局域网列表中显示,无,internal/web/ui/js/parts/net-panel.js,449,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.lan,局域网,无,internal/web/ui/js/parts/net-panel.js,472,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.lanAddress,局域网联机地址,无,internal/web/ui/js/parts/net-panel.js,476,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.lanTip,同一局域网内的玩家在多人游戏中添加服务器时使用此地址,无,internal/web/ui/js/parts/net-panel.js,478,悬停 ≤280，窄屏 ≤300 且留边,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.lanHelp,"`\n玩家连不上时：${linuxFirewall(st.port, ""tcp"")}。`","linuxFirewall(st.port, ""tcp"") 命令说明",internal/web/ui/js/parts/net-panel.js,479,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS template
+network.address.copyLan,复制,无,internal/web/ui/js/parts/net-panel.js,490,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.copyLanTip,复制,无,internal/web/ui/js/parts/net-panel.js,490,悬停 ≤280，窄屏 ≤300 且留边,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.noIp,未检测到局域网地址,无,internal/web/ui/js/parts/net-panel.js,493,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.vlan,虚拟局域网,无,internal/web/ui/js/parts/net-panel.js,496,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.vlanHelp,所有玩家运行同一款虚拟局域网工具（如 Radmin VPN、ZeroTier）并加入同一网络后，可输入对应地址联机；MineDeck 仅读取本机网卡地址，不负责安装或组网,无,internal/web/ui/js/parts/net-panel.js,497,悬停 ≤280，窄屏 ≤300 且留边,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.detect,重新检测,无,internal/web/ui/js/parts/net-panel.js,502,读屏名称，无视觉宽度上限,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.detectAria,重新检测,无,internal/web/ui/js/parts/net-panel.js,505,悬停 ≤280，窄屏 ≤300 且留边,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.noVlan,未检测到虚拟局域网，启动 Radmin、ZeroTier 等组网工具后将自动识别,无,internal/web/ui/js/parts/net-panel.js,514,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.settings,「设置 → 内网穿透」,无,internal/web/ui/js/parts/net-panel.js,535,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.cloud,云服务器可在,无,internal/web/ui/js/parts/net-panel.js,539,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.cloudHint,中填写公网地址,无,internal/web/ui/js/parts/net-panel.js,541,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.custom,自建 frps,无,internal/web/ui/js/parts/net-panel.js,556,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.managed,由 MineDeck 启动 frpc 连接自有 frps，实现公网联机,无,internal/web/ui/js/parts/net-panel.js,560,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.external,公网联机地址,无,internal/web/ui/js/parts/net-panel.js,568,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.externalTip,公网玩家连接时使用此地址，由 frps 地址与公网端口组成（公网端口留空时默认与本地端口一致）,无,internal/web/ui/js/parts/net-panel.js,569,悬停 ≤280，窄屏 ≤300 且留边,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.port,公网端口,无,internal/web/ui/js/parts/net-panel.js,576,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.portAria,公网端口,无,internal/web/ui/js/parts/net-panel.js,582,读屏名称，无视觉宽度上限,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.portTip,`公网联机使用的端口，留空时默认与本地端口一致（${st.port}）`,st.port 整数,internal/web/ui/js/parts/net-panel.js,584,悬停 ≤280，窄屏 ≤300 且留边,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS template
+network.address.server,frps 服务端：,无,internal/web/ui/js/parts/net-panel.js,615,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.serviceTip,在「设置 → 内网穿透」中修改,无,internal/web/ui/js/parts/net-panel.js,618,悬停 ≤280，窄屏 ≤300 且留边,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.address.unset,尚未配置自建 frps,无,internal/web/ui/js/parts/net-panel.js,623,向导当前栏可用宽，窄屏纵排,区分直连、局域网、虚拟局域网与 frps。地址原样复制。,JS string
+network.account.waiting,正在等待浏览器完成授权…,无,internal/web/ui/js/parts/net-panel.js,713,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.requesting,正在发起授权…,无,internal/web/ui/js/parts/net-panel.js,713,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.open,前往 OpenFrp 授权连接,无,internal/web/ui/js/parts/net-panel.js,713,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.cancel,取消授权,无,internal/web/ui/js/parts/net-panel.js,717,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.unsafe,授权地址校验失败，请重试,无,internal/web/ui/js/parts/net-panel.js,731,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.authFailed,发起 OpenFrp 授权失败,无,internal/web/ui/js/parts/net-panel.js,743,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.cancelFailed,取消授权失败,无,internal/web/ui/js/parts/net-panel.js,759,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.openHelp,OpenFrp 账号授权,无,internal/web/ui/js/parts/net-panel.js,766,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.browser,请在打开的浏览器页面中完成授权，授权完成后将自动加载节点,无,internal/web/ui/js/parts/net-panel.js,770,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.connectFirst,请先连接 OpenFrp 账号，以加载并选择可用节点,无,internal/web/ui/js/parts/net-panel.js,770,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.getKey,去官网复制,无,internal/web/ui/js/parts/net-panel.js,779,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.openSite,在浏览器中打开樱花穿透官网的用户信息页，复制「访问密钥」,无,internal/web/ui/js/parts/net-panel.js,780,悬停 ≤280，窄屏 ≤300 且留边,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.paste,粘贴访问密钥,无,internal/web/ui/js/parts/net-panel.js,788,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.accessKey,樱花访问密钥,无,internal/web/ui/js/parts/net-panel.js,792,读屏名称，无视觉宽度上限,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.connecting,连接中,无,internal/web/ui/js/parts/net-panel.js,801,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.connect,连接,无,internal/web/ui/js/parts/net-panel.js,801,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.failed,连接樱花穿透失败,无,internal/web/ui/js/parts/net-panel.js,859,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.remember,记住密钥,无,internal/web/ui/js/parts/net-panel.js,873,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.rememberTip,"后续配置其他服务器时无需重复粘贴；可在「设置 → 内网穿透」中更换或删除。
+若关闭此项，当前隧道仍可正常使用（凭据随隧道单独保存），密钥只保留到 MineDeck 退出，重启后新建隧道时需重新输入。",tunnelKey 平台提示,internal/web/ui/js/parts/net-panel.js,875,悬停 ≤280，窄屏 ≤300 且留边,区分授权等待、过期、取消和重连。不得显示凭据。 与同句其余片段合并。,JS string
+network.account.keyTitle,樱花访问密钥,无,internal/web/ui/js/parts/net-panel.js,880,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.account.required,请先连接账号，以加载并选择可用节点,无,internal/web/ui/js/parts/net-panel.js,885,向导当前栏可用宽，窄屏纵排,区分授权等待、过期、取消和重连。不得显示凭据。,JS string
+network.nodes.offline,离线,无,internal/web/ui/js/parts/net-panel.js,922,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.full,满载,无,internal/web/ui/js/parts/net-panel.js,924,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.extended,扩展地址,无,internal/web/ui/js/parts/net-panel.js,937,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.extendedTip,主地址受限时，需使用扩展地址连接,无,internal/web/ui/js/parts/net-panel.js,938,悬停 ≤280，窄屏 ≤300 且留边,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.verified,实名,无,internal/web/ui/js/parts/net-panel.js,950,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.publicGame,公开游戏,无,internal/web/ui/js/parts/net-panel.js,959,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.noUdp,无 UDP,无,internal/web/ui/js/parts/net-panel.js,960,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.standard,普通节点（内地）,无,internal/web/ui/js/parts/net-panel.js,993,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.standardTip,普通节点（其他）,无,internal/web/ui/js/parts/net-panel.js,994,悬停 ≤280，窄屏 ≤300 且留边,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.vip,VIP 节点（内地）,无,internal/web/ui/js/parts/net-panel.js,998,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.vipTip,VIP 节点（其他）,无,internal/web/ui/js/parts/net-panel.js,999,悬停 ≤280，窄屏 ≤300 且留边,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.available,`${availCnt} 个可用`,availCnt 整数,internal/web/ui/js/parts/net-panel.js,1016,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。 计数需复数分支。,JS template
+network.nodes.noMatch,没有匹配的节点,无,internal/web/ui/js/parts/net-panel.js,1022,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.noTunnel,平台上没有匹配的隧道,无,internal/web/ui/js/parts/net-panel.js,1033,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.occupied,`这条隧道已被平台封禁：${t.banned}`,t.banned 字符串,internal/web/ui/js/parts/net-panel.js,1039,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS template
+network.nodes.udp,此为 UDP 隧道（通常用于语音），游戏联机需使用 TCP 隧道；语音隧道可在创建服务器后于「联机」页添加,无,internal/web/ui/js/parts/net-panel.js,1040,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.imported,此隧道已导入 MineDeck，请勿重复绑定,无,internal/web/ui/js/parts/net-panel.js,1041,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.nodes.mismatch,`本地端口为 ${t.localPort}，与当前服务器端口 ${st.port} 不一致；请先在平台将本地端口改为 ${st.port}`,tunnelPort、serverPort 整数,internal/web/ui/js/parts/net-panel.js,1042,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS template
+network.nodes.fallback,"`节点 #${t.nodeId || """"}`",nodeId 编号,internal/web/ui/js/parts/net-panel.js,1053,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS template
+network.nodes.localPort,"`${t.nodeName || `节点 #${t.nodeId || """"}`} · 本地端口 ${t.localPort}`",nodeName 可空字符串，nodeId 编号，port 整数,internal/web/ui/js/parts/net-panel.js,1053,向导当前栏可用宽，窄屏纵排,保留平台节点名。区分离线、满载、权限与协议限制。,JS template
+network.nodes.use,使用此隧道,无,internal/web/ui/js/parts/net-panel.js,1055,悬停 ≤280，窄屏 ≤300 且留边,保留平台节点名。区分离线、满载、权限与协议限制。,JS string
+network.list.tunnelFailed,"`加载${prov === ""openfrp"" ? "" OpenFrp "" : ""樱花穿透""}隧道列表失败`","prov === ""openfrp"" ? "" OpenFrp "" : ""樱花穿透"" 条件文本",internal/web/ui/js/parts/net-panel.js,1084,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS template
+network.list.provider,樱花穿透,无,internal/web/ui/js/parts/net-panel.js,1084,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.nodeFailed,"`加载${prov === ""openfrp"" ? "" OpenFrp "" : ""樱花穿透""}节点失败`","prov === ""openfrp"" ? "" OpenFrp "" : ""樱花穿透"" 条件文本",internal/web/ui/js/parts/net-panel.js,1101,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS template
+network.list.sakura,樱花穿透,无,internal/web/ui/js/parts/net-panel.js,1101,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.all,全部,无,internal/web/ui/js/parts/net-panel.js,1121,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.udp,支持 UDP,无,internal/web/ui/js/parts/net-panel.js,1121,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.public,公开游戏,无,internal/web/ui/js/parts/net-panel.js,1121,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.show,`显示${lbl}节点（不可选）`,lbl 字符串,internal/web/ui/js/parts/net-panel.js,1159,悬停 ≤280，窄屏 ≤300 且留边,区分新建与已有隧道。先读平台再选取对应消息。,JS template
+network.list.recruit,公开招人,无,internal/web/ui/js/parts/net-panel.js,1172,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.full,满载,无,internal/web/ui/js/parts/net-panel.js,1192,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.offline,离线,无,internal/web/ui/js/parts/net-panel.js,1193,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.forbidden,无权限,无,internal/web/ui/js/parts/net-panel.js,1194,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.refreshTunnels,"`加载${prov === ""openfrp"" ? "" OpenFrp "" : ""樱花穿透""}隧道列表失败`","prov === ""openfrp"" ? "" OpenFrp "" : ""樱花穿透"" 条件文本",internal/web/ui/js/parts/net-panel.js,1212,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS template
+network.list.tunnelProvider,樱花穿透,无,internal/web/ui/js/parts/net-panel.js,1212,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.refreshNodes,"`加载${prov === ""openfrp"" ? "" OpenFrp "" : ""樱花穿透""}节点失败`","prov === ""openfrp"" ? "" OpenFrp "" : ""樱花穿透"" 条件文本",internal/web/ui/js/parts/net-panel.js,1224,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS template
+network.list.nodeProvider,樱花穿透,无,internal/web/ui/js/parts/net-panel.js,1224,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.createOpen,`在 OpenFrp 自动创建隧道：本地端口 ${st.port}，公网端口将在节点允许范围内自动分配，其余保持平台默认`,st.port 整数,internal/web/ui/js/parts/net-panel.js,1241,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS template
+network.list.createSakura,`在樱花穿透自动创建隧道：本地端口 ${st.port}，公网端口由平台自动分配，其余保持平台默认`,st.port 整数,internal/web/ui/js/parts/net-panel.js,1242,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS template
+network.list.mode,隧道方式,无,internal/web/ui/js/parts/net-panel.js,1246,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.new,新建隧道,无,internal/web/ui/js/parts/net-panel.js,1249,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.existing,已有隧道,无,internal/web/ui/js/parts/net-panel.js,1250,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.existingTip,从平台已创建的隧道中选择一条绑定到当前服务器,无,internal/web/ui/js/parts/net-panel.js,1250,悬停 ≤280，窄屏 ≤300 且留边,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.searchTunnels,搜索隧道,无,internal/web/ui/js/parts/net-panel.js,1254,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.searchNodes,搜索节点,无,internal/web/ui/js/parts/net-panel.js,1254,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.reloadTunnels,刷新隧道列表,无,internal/web/ui/js/parts/net-panel.js,1255,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.reloadNodes,刷新节点列表,无,internal/web/ui/js/parts/net-panel.js,1255,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.tunnelPlaceholder,搜索隧道,无,internal/web/ui/js/parts/net-panel.js,1274,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.nodePlaceholder,搜索节点,无,internal/web/ui/js/parts/net-panel.js,1274,向导当前栏可用宽，窄屏纵排,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.findTunnel,搜索隧道,无,internal/web/ui/js/parts/net-panel.js,1278,读屏名称，无视觉宽度上限,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.findNode,搜索节点,无,internal/web/ui/js/parts/net-panel.js,1278,读屏名称，无视觉宽度上限,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.tunnelsAria,刷新隧道列表,无,internal/web/ui/js/parts/net-panel.js,1291,读屏名称，无视觉宽度上限,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.nodesAria,刷新节点列表,无,internal/web/ui/js/parts/net-panel.js,1291,读屏名称，无视觉宽度上限,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.tunnelsTip,刷新隧道列表,无,internal/web/ui/js/parts/net-panel.js,1294,悬停 ≤280，窄屏 ≤300 且留边,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.list.nodesTip,刷新节点列表,无,internal/web/ui/js/parts/net-panel.js,1294,悬停 ≤280，窄屏 ≤300 且留边,区分新建与已有隧道。先读平台再选取对应消息。,JS string
+network.validation.detectFailed,无法检测虚拟局域网,无,internal/web/ui/js/parts/net-panel.js,1515,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.validation.invalidPort,公网端口需为 1～65535 的整数,无,internal/web/ui/js/parts/net-panel.js,1571,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.validation.chooseLocal,仅支持在本机选择穿透节点,无,internal/web/ui/js/parts/net-panel.js,1575,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.validation.pending,请先完成 OpenFrp 授权连接,无,internal/web/ui/js/parts/net-panel.js,1577,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.validation.signIn,请先连接账号，以加载并选择可用节点,无,internal/web/ui/js/parts/net-panel.js,1577,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.validation.node,请先选择节点,无,internal/web/ui/js/parts/net-panel.js,1580,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.validation.tunnel,请先选择隧道,无,internal/web/ui/js/parts/net-panel.js,1581,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.validation.local,仅支持在本机选择穿透节点,无,internal/web/ui/js/parts/net-panel.js,1601,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.validation.auth,请先完成 OpenFrp 授权连接,无,internal/web/ui/js/parts/net-panel.js,1604,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.validation.sakura,请先连接樱花穿透账号,无,internal/web/ui/js/parts/net-panel.js,1604,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.validation.nodeMissing,请先选择节点,无,internal/web/ui/js/parts/net-panel.js,1616,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.validation.tunnelMissing,请先选择隧道,无,internal/web/ui/js/parts/net-panel.js,1625,向导当前栏可用宽，窄屏纵排,与下一步的禁用原因一致。不改变服务商权限判定。,JS string
+network.failure.reconnect,请在「设置 → 内网穿透」里重新连接账户,无,internal/frpacct/errors.go,85,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。,Go
+network.failure.retry,平台暂时没有正常响应，请稍后再试,无,internal/frpacct/errors.go,86,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。,Go
+network.failure.exists,平台上已经建好，可在「已有隧道」里选用，不要再新建一条,无,internal/frpacct/errors.go,87,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。,Go
+network.failure.limit,平台上可能已经建好，请稍后到「已有隧道」里查看，没有再重建,无,internal/frpacct/errors.go,88,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。,Go
+network.failure.missing,平台上那条可能已经删了；再点一次删除，平台上没有时只删本机记录,无,internal/frpacct/errors.go,89,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。,Go
+network.failure.saved,保存的凭据解不开，,provider 专名,internal/frpacct/errors.go,93,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。 与同句其余片段合并。,Go
+network.failure.reconnectHint,，请重新连接,无,internal/frpacct/errors.go,93,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。 与同句其余片段合并。,Go
+network.failure.unreadable,MineDeck 正在退出,无,internal/frpacct/errors.go,95,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。,Go
+network.failure.provider,未知的穿透平台：%q（可选 openfrp、natfrp）,arg1 引号字符串 %q,internal/frpacct/errors.go,98,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。,Go
+network.failure.hidden,（网址已略去）,无,internal/frpacct/errors.go,265,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。,Go
+network.failure.rejected, 拒绝了这次请求,provider 专名,internal/frpacct/errors.go,286,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。 与同句其余片段合并。,Go
+network.failure.malformed,%s 没有正常响应（HTTP %d）,arg1 字符串 %s，arg2 整数 %d,internal/frpacct/errors.go,298,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。,Go
+network.failure.unreachable,连不上 ,provider 专名,internal/frpacct/errors.go,307,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。 与同句其余片段合并。,Go
+network.failure.network,，请检查网络后重试,无,internal/frpacct/errors.go,307,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。,Go
+network.failure.expired, 账户在这期间被断开或更换了，这次的结果没有采用，请重试,provider 专名,internal/frpacct/errors.go,340,错误正文随容器换行，原文进详情,平台失败原文保留在详情，使用脱敏后的原因。 与同句其余片段合并。,Go
+network.credentials.sakura,樱花穿透,无,internal/frpacct/frpacct.go,244,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.credentials.pending, 正在等待授权，完成后再试,provider 专名,internal/frpacct/frpacct.go,284,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。 与同句其余片段合并。,Go
+network.credentials.unreadable,读不出保存的 ,provider 专名,internal/frpacct/frpacct.go,289,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。 与同句其余片段合并。,Go
+network.credentials.reconnect, 凭据，请重新连接,无,internal/frpacct/frpacct.go,289,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.credentials.invalid,保存的 ,provider 专名,internal/frpacct/frpacct.go,291,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。 与同句其余片段合并。,Go
+network.credentials.expired, 凭据在这台电脑上解不开，请重新连接,无,internal/frpacct/frpacct.go,291,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.credentials.missing, 账户未连接,provider 专名,internal/frpacct/frpacct.go,293,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。 与同句其余片段合并。,Go
+network.credentials.openExpired, 授权已失效，请重新连接,provider 专名,internal/frpacct/frpacct.go,356,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。 与同句其余片段合并。,Go
+network.credentials.sakuraExpired,樱花穿透访问密钥无效或已重置，请重新连接,无,internal/frpacct/frpacct.go,358,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.credentials.cleanup,（没能删掉保存的凭据）,detail 错误原文,internal/frpacct/frpacct.go,365,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。 与同句其余片段合并。,Go
+network.block.offline,这个节点已离线，请换一个节点,无,internal/frpacct/data.go,141,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.block.full,节点已满载，暂无法创建隧道,无,internal/frpacct/data.go,143,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.block.tier,当前用户组不能使用这个节点,无,internal/frpacct/data.go,145,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.block.verified,这个节点需要先完成 OpenFrp 实名认证,无,internal/frpacct/data.go,147,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.block.vip,VIP 等级不足，不能使用这个节点,无,internal/frpacct/data.go,149,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.block.unavailable,这个节点暂时不能用,无,internal/frpacct/data.go,151,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.sakura.key,访问密钥无效,无,internal/frpacct/natfrp.go,25,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.sakura.empty,请粘贴访问密钥,无,internal/frpacct/natfrp.go,71,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.sakura.format,访问密钥的格式不对，请从樱花穿透官网重新复制,无,internal/frpacct/natfrp.go,74,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.sakura.service,樱花穿透不认这个访问密钥，请从官网重新复制,无,internal/frpacct/natfrp.go,87,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.sakura.invalid,访问密钥没能保存,无,internal/frpacct/natfrp.go,100,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.sakura.disabled,已被平台封禁,无,internal/frpacct/natfrp.go,257,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.pending,OpenFrp 账户已连接，要换账户请先断开,无,internal/frpacct/openfrp_auth.go,48,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.generate,生成授权用的临时密钥失败,无,internal/frpacct/openfrp_auth.go,61,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.unavailable,OpenFrp 没有给出可用的授权编号,无,internal/frpacct/openfrp_auth.go,92,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.start,OpenFrp 给的授权地址不是官方网址，没有打开,无,internal/frpacct/openfrp_auth.go,96,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.expired,这次授权已被取消,无,internal/frpacct/openfrp_auth.go,103,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.timeout,授权已超时，请重新点击「浏览器授权」,无,internal/frpacct/openfrp_auth.go,151,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.denied,OpenFrp 没有完成授权,无,internal/frpacct/openfrp_auth.go,198,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.retry,，请重新授权,detail 字符串,internal/frpacct/openfrp_auth.go,202,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。 与同句其余片段合并。,Go
+network.open.invalid,OpenFrp 返回的授权结果解不开，请重新授权,无,internal/frpacct/openfrp_auth.go,209,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.done,授权已完成，但凭据没能保存到这台电脑，请重新授权,无,internal/frpacct/openfrp_auth.go,234,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.publicKey,服务器公钥不对,无,internal/frpacct/openfrp_auth.go,251,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.short,密文太短,无,internal/frpacct/openfrp_auth.go,254,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.decrypt,解不开,无,internal/frpacct/openfrp_auth.go,262,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.content,解出来的不像凭据,无,internal/frpacct/openfrp_auth.go,267,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.open.encoding,不是 base64,无,internal/frpacct/openfrp_auth.go,279,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.tunnel.port,本地端口要在 1 到 65535 之间,无,internal/frpacct/tunnels.go,64,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.webPort,本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口,port 整数 %d,internal/frpacct/tunnels.go,67,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.reserved,本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网,port 整数 %d,internal/frpacct/tunnels.go,70,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.remote,非本机请求禁止映射系统特权或无效本地端口 %d（只允许 1024 到 65535）,port 整数 %d,internal/frpacct/tunnels.go,81,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.restricted,本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网,port 整数 %d,internal/frpacct/tunnels.go,84,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.inUse,本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网,port 整数 %d,internal/frpacct/tunnels.go,87,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.name,服务器名称太长,无,internal/frpacct/tunnels.go,134,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.manager,隧道管理还没准备好,无,internal/frpacct/tunnels.go,142,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.processing,正在处理另一条 ,provider 专名,internal/frpacct/tunnels.go,156,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.wait, 隧道（新建、导入或删除），请等它完成,无,internal/frpacct/tunnels.go,156,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.missing,没有在平台上新建隧道,无,internal/frpacct/tunnels.go,176,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.node,请先选择节点,无,internal/frpacct/tunnels.go,186,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.noNode,平台上没有这个节点（可能已下线），请刷新节点列表,无,internal/frpacct/tunnels.go,227,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.noTcp,这个节点不支持 TCP，建不了游戏隧道,无,internal/frpacct/tunnels.go,233,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.public,公开招人的服务器只能使用公开游戏节点（樱花穿透的规定）,无,internal/frpacct/tunnels.go,235,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.noKey,OpenFrp 没有给出用户密钥，建不了隧道,无,internal/frpacct/tunnels.go,240,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.created,隧道已经在 ,provider 专名,internal/frpacct/tunnels.go,283,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.createdHelp, 上建好，但回头去列平台上的隧道没列出来，没能取回它的编号,无,internal/frpacct/tunnels.go,283,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.exists,隧道已经在 ,provider 专名,internal/frpacct/tunnels.go,286,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.existsHelp, 上建好，但平台的隧道列表里暂时找不到它,无,internal/frpacct/tunnels.go,286,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.uncertain,没能确认隧道有没有在 ,provider 专名,internal/frpacct/tunnels.go,290,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.uncertainHelp, 上建好（新建的请求发出去了，没有等到确定的回音，,无,internal/frpacct/tunnels.go,290,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.check,回头去列平台上的隧道也没列出来）,无,internal/frpacct/tunnels.go,292,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.retry,回头去列，列表里暂时没有它）,无,internal/frpacct/tunnels.go,294,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.later,：请稍后到「已有隧道」里查看，没有再重建,无,internal/frpacct/tunnels.go,296,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.account, 账户在这期间被断开或更换了：隧道已经在平台上建好，没有存进 MineDeck,provider 专名,internal/frpacct/tunnels.go,312,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.conflict,隧道已经在 ,provider 专名,internal/frpacct/tunnels.go,321,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.bound, 上建好，但没能存进 MineDeck：,无,internal/frpacct/tunnels.go,321,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.importSkipped,没有导入,无,internal/frpacct/tunnels.go,353,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.invalid,隧道 ID 只能是数字,无,internal/frpacct/tunnels.go,364,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.duplicate,这条隧道已经导入过了（MineDeck 里叫「%s」）,arg1 字符串 %s,internal/frpacct/tunnels.go,392,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.notFound,平台上没有这条隧道（可能已经删除，或属于别的账户），请刷新隧道列表,无,internal/frpacct/tunnels.go,408,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.used,这条隧道已被平台封禁：,reason 字符串,internal/frpacct/tunnels.go,410,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.udp,这是一条 ,protocol 枚举,internal/frpacct/tunnels.go,412,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。 与同句其余片段合并。,Go
+network.tunnel.udpHint, 隧道，游戏联机要用 TCP 隧道,无,internal/frpacct/tunnels.go,412,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.mismatch,平台上这条隧道的本地端口是 %d，和服务器端口 %d 不一致；请先在平台把本地端口改成 %d,arg1 整数 %d，arg2 整数 %d，arg3 整数 %d,internal/frpacct/tunnels.go,416,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.webConflict,平台上这条隧道的本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网,port 整数 %d,internal/frpacct/tunnels.go,425,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.localConflict,平台上这条隧道的本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网,port 整数 %d,internal/frpacct/tunnels.go,428,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.tunnel.missingKey,OpenFrp 没有给出用户密钥，导入不了隧道,无,internal/frpacct/tunnels.go,437,错误正文随容器换行，原文进详情,注意平台已创建、本机未保存及结果不确定三种状态。,Go
+network.service.blocked,MineDeck 不往这个地址发请求：,reason 字符串,internal/frpacct/client.go,149,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。 与同句其余片段合并。,Go
+network.service.encode,请求编不成 JSON,无,internal/frpacct/client.go,155,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.service.request,请求建不起来,无,internal/frpacct/client.go,163,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.service.account,穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作,无,internal/ops/catalog/accounts.go,19,错误正文随容器换行，原文进详情,向导联机步骤。保留服务名、协议及端口原值。,Go
+network.openFrp,OpenFrp,无,internal/web/ui/js/parts/net-panel.js,30,向导当前栏可用宽，窄屏纵排,服务名保留原样。,补充
+network.rememberWindows,使用 Windows 加密保存在本机，,无,internal/web/ui/js/core/env.js,54,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.rememberLinux,加密保存，换机器或 secret.key 丢失后需要重填；,无,internal/web/ui/js/core/env.js,65,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.rememberMac,使用系统钥匙串加密保存在本机，,无,internal/web/ui/js/core/env.js,84,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS string
+network.firewall,`执行 sudo ufw allow ${p}，或 sudo firewall-cmd --permanent --add-port=${p} && sudo firewall-cmd --reload；云服务器还要在安全组里放行该端口`,p 字符串，p 字符串,internal/web/ui/js/core/env.js,127,向导当前栏可用宽，窄屏纵排,向导联机步骤。保留服务名、协议及端口原值。,JS template
+progress.cleanup,文件夹未能自动清理：会列在首页上方「未建完的文件夹」中，可前往处理。,无,internal/web/ui/js/pages/task/index.js,42,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.slowDownload,下载较慢或正在重试。可检查网络或代理；网络恢复后将自动继续下载，无需重新开始。,无,internal/web/ui/js/pages/task/index.js,45,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.switchedTip,原线路下载速度持续过慢，已自动切换至测速更快的线路继续下载。,无,internal/web/ui/js/pages/task/index.js,47,悬停 ≤280，窄屏 ≤300 且留边,原版任务。由任务状态选择文案。,JS string
+progress.slow,当前步骤耗时较长，请耐心等待。,无,internal/web/ui/js/pages/task/index.js,55,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.creating,正在创建服务器,无,internal/web/ui/js/pages/task/index.js,75,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.downloading,正在下载 Java 和服务端。,无,internal/web/ui/js/pages/task/index.js,76,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.success,服务器已建好,无,internal/web/ui/js/pages/task/index.js,77,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.complete,Java、服务端与配置均已就绪,无,internal/web/ui/js/pages/task/index.js,78,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.failed,服务器创建失败,无,internal/web/ui/js/pages/task/index.js,79,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.cancelled,已取消创建,无,internal/web/ui/js/pages/task/index.js,80,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.cancel,取消创建,无,internal/web/ui/js/pages/task/index.js,81,确认框 344，窄屏 ≤460 且留边,原版任务。由任务状态选择文案。,JS string
+progress.cleaned,未留下未完成文件,无,internal/web/ui/js/pages/task/index.js,82,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.retryHint,已下载的文件有缓存，重试速度较快。,无,internal/web/ui/js/pages/task/index.js,83,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.openConsole,完成，进入控制台,无,internal/web/ui/js/pages/task/index.js,84,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,JS string
+progress.confirm,`取消创建「${n}」？`,name 服务器名,internal/web/ui/js/pages/task/index.js,85,确认框 344，窄屏 ≤460 且留边,原版任务。由任务状态选择文案。,JS template
+progress.consequence,将删除未建完的文件夹，已下载的文件会保留在缓存中。,无,internal/web/ui/js/pages/task/index.js,86,确认框 344，窄屏 ≤460 且留边,原版任务。由任务状态选择文案。,JS string
+progress.continue,继续创建,无,internal/web/ui/js/pages/task/index.js,87,确认框 344，窄屏 ≤460 且留边,原版任务。由任务状态选择文案。,JS string
+progress.state.expired,后台任务记录仅在本次运行期间保留，重启 MineDeck 后将清空,无,internal/web/ui/js/pages/task/index.js,606,悬停 ≤280，窄屏 ≤300 且留边,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.missing,任务不存在,无,internal/web/ui/js/pages/task/index.js,611,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.task,后台任务,无,internal/web/ui/js/pages/task/index.js,694,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.disconnected,无法连接 MineDeck,无,internal/web/ui/js/pages/task/index.js,768,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.pollingFailed,无法刷新任务进度，正在自动重试,无,internal/web/ui/js/pages/task/index.js,773,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.connection,无法连接 MineDeck,无,internal/web/ui/js/pages/task/index.js,776,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.copyError,复制报错信息,无,internal/web/ui/js/pages/task/index.js,777,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.copyErrorTip,复制报错信息,无,internal/web/ui/js/pages/task/index.js,778,悬停 ≤280，窄屏 ≤300 且留边,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.cancelling,正在取消并清理未完成文件，请勿关闭程序,无,internal/web/ui/js/pages/task/index.js,787,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.keepOpen,请勿关闭程序,无,internal/web/ui/js/pages/task/index.js,787,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.idleSeconds,`已 ${sec} 秒无新进度`,seconds 整数,internal/web/ui/js/pages/task/index.js,1006,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS template
+progress.state.idleLong,`已超过 ${Math.floor(sec / 10) * 10} 秒无新进度`,seconds 整数,internal/web/ui/js/pages/task/index.js,1007,任务面板可用宽，长内容需换行,秒数向下取整到 10 的倍数，保留“超过”的含义。,JS template
+progress.state.idleMinutes,`已超过 ${Math.floor(sec / 60)} 分钟无新进度`,minutes 整数,internal/web/ui/js/pages/task/index.js,1008,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS template
+progress.state.copy,复制报错信息,无,internal/web/ui/js/pages/task/index.js,1028,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.copyTip,复制报错信息,无,internal/web/ui/js/pages/task/index.js,1028,悬停 ≤280，窄屏 ≤300 且留边,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.switched,`已切换至 ${sw.host}（原线路速度过慢）`,sw.host 字符串,internal/web/ui/js/pages/task/index.js,1043,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS template
+progress.state.downloadFailed,下载失败,无,internal/web/ui/js/pages/task/index.js,1045,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.retrying,"`${net.host ? net.host + "" "" : """"}${net.what || ""下载失败""}，已重试 ${net.count || 1} 次`",host 可空字符串，reason 文本，count 整数,internal/web/ui/js/pages/task/index.js,1045,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。 计数需复数分支。,JS template
+progress.state.network,前往网络与联机,无,internal/web/ui/js/pages/task/index.js,1260,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.warning,提示,无,internal/web/ui/js/pages/task/index.js,1282,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.warnings,`提示 ${warns.length}`,count 整数,internal/web/ui/js/pages/task/index.js,1706,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS template
+progress.state.logs,日志,无,internal/web/ui/js/pages/task/index.js,1709,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.details,查看任务详情,无,internal/web/ui/js/pages/task/index.js,1732,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.fallback,此任务,无,internal/web/ui/js/pages/task/index.js,1746,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.cancelFailed,取消任务失败,无,internal/web/ui/js/pages/task/index.js,1771,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.noId,未返回新任务编号,无,internal/web/ui/js/pages/task/index.js,1784,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.retryFailed,重试任务失败,无,internal/web/ui/js/pages/task/index.js,1789,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.editCancelled,返回修改,无,internal/web/ui/js/pages/task/index.js,1865,任务面板可用宽，长内容需换行,仅保留了本次表单草稿时显示。,JS string
+progress.state.editCancelledTip,已填写的配置会保留，点击「返回修改」可返回表单继续调整。,无,internal/web/ui/js/pages/task/index.js,1867,悬停 ≤280，窄屏 ≤300 且留边,仅保留了本次表单草稿时显示。,JS string
+progress.state.editFailed,返回修改,无,internal/web/ui/js/pages/task/index.js,1879,任务面板可用宽，长内容需换行,仅保留了本次表单草稿时显示。,JS string
+progress.state.editFailedTip,已填写的配置会保留，点击「返回修改」可返回表单继续调整。,无,internal/web/ui/js/pages/task/index.js,1881,悬停 ≤280，窄屏 ≤300 且留边,仅保留了本次表单草稿时显示。,JS string
+progress.state.retry,重试,无,internal/web/ui/js/pages/task/index.js,1891,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.readFailed,无法读取任务进度,无,internal/web/ui/js/pages/task/index.js,2036,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.state.offline,无法连接 MineDeck,无,internal/web/ui/js/pages/task/index.js,2041,任务面板可用宽，长内容需换行,轮询和重试按当前任务编号显示，切换任务时不沿用旧状态。,JS string
+progress.cancel.missing,任务不存在,无,internal/ops/catalog/taskcancel.go,22,错误正文随容器换行，原文进详情,任务进入登记后不得再取消。,Go
+progress.cancel.tooLate,这个任务已经结束或正在完成登记，现在不能取消,无,internal/ops/catalog/taskcancel.go,25,错误正文随容器换行，原文进详情,任务进入登记后不得再取消。,Go
+progress.retry.missing,任务不存在,无,internal/ops/catalog/settings_ops.go,51,错误正文随容器换行，原文进详情,重试沿用已有配置，显示新任务的进度。,Go
+progress.retry.failed,重试未能生成新任务,无,internal/ops/catalog/settings_ops.go,88,错误正文随容器换行，原文进详情,重试沿用已有配置，显示新任务的进度。,Go
+progress.log.omitted,……（中间的 %d 行太多，没有保留）……,count 整数 %d,internal/tasks/tasks.go,353,错误正文随容器换行，原文进详情,原版任务。由任务状态选择文案。,Go
+progress.retry.gone,任务不存在,无,internal/tasks/retry.go,21,错误正文随容器换行，原文进详情,重试沿用已有配置，显示新任务的进度。,Go
+progress.retry.unsupported,该任务不支持重试,无,internal/tasks/retry.go,22,错误正文随容器换行，原文进详情,重试沿用已有配置，显示新任务的进度。,Go
+progress.retry.running,%w：任务尚未结束,arg1 错误原文 %w,internal/tasks/retry.go,171,错误正文随容器换行，原文进详情,重试沿用已有配置，显示新任务的进度。 错误原文仅进详情。,Go
+progress.retry.pending,%w：正在重试中,arg1 错误原文 %w,internal/tasks/retry.go,179,错误正文随容器换行，原文进详情,重试沿用已有配置，显示新任务的进度。 错误原文仅进详情。,Go
+progress.bytes,"${fmtBytes(done) || ""0 B""}${total > 0 ? "" / "" + fmtBytes(total) : """"}",done、total 字节整数,internal/web/ui/js/pages/task/index.js,953,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,补充
+progress.units,B、KB、MB、GB,无,internal/web/ui/js/pages/task/index.js,317,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,补充
+progress.percent,${Math.floor(pctNum)}%,pctNum 数值,internal/web/ui/js/pages/task/index.js,955,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,补充
+progress.donePercent,100%,无,internal/web/ui/js/pages/task/index.js,937,任务面板可用宽，长内容需换行,原版任务。由任务状态选择文案。,补充
+install.resolve,解析版本信息,无,internal/inst/create.go,61,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.prepare,准备 Java 运行时,无,internal/inst/create.go,61,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.download,下载服务端核心,无,internal/inst/create.go,61,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.install,安装服务端,无,internal/inst/create.go,61,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.configure,写入配置文件,无,internal/inst/create.go,61,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.scripts,生成启动脚本,无,internal/inst/create.go,61,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.unsupported,未知核心类型: %s,arg1 字符串 %s,internal/inst/create.go,83,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.noVersion,请选择版本,无,internal/inst/create.go,86,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.eula,需要同意 Minecraft EULA 才能开服,无,internal/inst/create.go,91,任务面板可用宽，长内容需换行,协议与授权需单独复核，不改变同意状态。,Go
+install.duplicate,已有同名的服务器「%s」,name 字符串 %s,internal/inst/create.go,102,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.path,存放文件夹不可用: %w,arg1 错误原文 %w,internal/inst/create.go,117,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。 错误原文仅进详情。,Go
+install.folderCollision,无法为新服务器分配文件夹（同名文件夹过多）,无,internal/inst/create.go,127,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.nameTaken,已有同名的服务器「%s」,name 字符串 %s,internal/inst/create.go,149,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.creating,「%s」正在创建中，请稍候,name 字符串 %s,internal/inst/create.go,152,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.folderBusy,另一个服务器正在创建同名文件夹，请稍后再试,无,internal/inst/create.go,155,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.title,创建服务器 %s（%s %s）,name 字符串 %s，core 字符串 %s，version 字符串 %s,internal/inst/create.go,198,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.javaRequired,MC %s 需要 Java %d（来自官方元数据）,version 字符串 %s，major 整数 %d,internal/inst/install.go,305,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.javaProgress,下载 Java %d,major 整数 %d,internal/inst/install.go,311,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.javaReady,Java 就绪: %s,javaPath 字符串 %s,internal/inst/install.go,315,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.skip,该核心无需安装步骤，跳过,无,internal/inst/install.go,472,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.allowlist,没能把白名单开关写进 server.properties：%w,arg1 错误原文 %w,internal/inst/create.go,289,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。 错误原文仅进详情。,Go
+install.allowOnly,白名单：开（只有名单里的玩家能进，开服后到「玩家」里加名字）,无,internal/inst/create.go,294,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.allowAll,白名单：关（任何知道地址的人都能进）,无,internal/inst/create.go,296,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.marker,服务器已创建。创建记号没能去掉（%v），不影响使用,arg1 原始值 %v,internal/inst/create.go,323,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。 错误原文仅进详情。,Go
+install.completed,服务器创建完成 ✔,无,internal/inst/create.go,334,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.cancelled,已取消，没有创建服务器,无,internal/inst/create.go,348,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.ownership,服务器目录不再由这次创建任务独占，已保留文件,无,internal/inst/create.go,379,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.directory,创建目录异常，已保留文件,无,internal/inst/create.go,384,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.symlink,创建目录已变成链接，已保留文件,无,internal/inst/create.go,387,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.retry,从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试,host 字符串 %s，file 字符串 %s，detail 原始值 %v,internal/inst/install.go,729,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。 计数需复数分支。 错误原文仅进详情。,Go
+install.failed,下载失败,无,internal/inst/install.go,730,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.downloading,下载 ,无,internal/inst/install.go,733,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.bundled,这个服务端自带的 log4j 是 %s，已经修过 log4shell，不用再套 Mojang 的日志配置（%s）,arg1 字符串 %s，arg2 字符串 %s,internal/inst/log4j_flags.go,124,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。 计数需复数分支。,Go
+install.mitigationFailed,log4j 防护配置没下载成（%v）。服务器照样能开，但 %s 只靠这份配置防 log4shell，现在等于没防，先别让不认识的人进服,arg1 原始值 %v，arg2 字符串 %s,internal/inst/log4j_flags.go,138,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。 错误原文仅进详情。,Go
+install.mitigated,已启用 log4shell 漏洞缓解（Mojang 官方方案，%s）,arg1 字符串 %s,internal/inst/log4j_flags.go,142,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.unknownConfig,没有 %s 这份官方日志配置,arg1 字符串 %s,internal/inst/log4j_flags.go,173,任务面板可用宽，长内容需换行,按原版任务事件显示，标签与原始日志分离。,Go
+install.extra.tunnel,配置内网穿透隧道,无,internal/inst/create_extras.go,95,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.player,白名单玩家名格式不对（1~16 位字母数字下划线）：%s,player 字符串 %s,internal/inst/create_extras.go,117,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.tooMany,初始白名单最多添加 100 位玩家,无,internal/inst/create_extras.go,123,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.port,自建 frps 的公网端口需在 1 到 65535 之间,无,internal/inst/create_extras.go,139,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.node,请选择穿透节点或要导入的已有隧道,无,internal/inst/create_extras.go,143,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.unsupported,不支持的内网穿透服务商：%s,arg1 字符串 %s,internal/inst/create_extras.go,146,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.unready,内网穿透功能尚未准备好,无,internal/inst/create_extras.go,149,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.iconFailed,写入服务器图标失败：%w,arg1 错误原文 %w,internal/inst/create_extras.go,185,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。 错误原文仅进详情。,Go
+install.extra.iconReady,已写入服务器图标（server-icon.png）,无,internal/inst/create_extras.go,187,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.listFailed,写入初始白名单失败：%w,arg1 错误原文 %w,internal/inst/create_extras.go,237,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。 错误原文仅进详情。,Go
+install.extra.offline,已写入初始白名单（%d 位玩家，按离线模式算的 UUID）,count 整数 %d,internal/inst/create_extras.go,242,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。 计数需复数分支。,Go
+install.extra.online,已写入初始白名单（%d 位玩家，按正版模式查到的 UUID）,count 整数 %d,internal/inst/create_extras.go,244,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。 计数需复数分支。,Go
+install.extra.fallback,没查到 %s 的正版 UUID，先写入了离线 UUID,players 字符串 %s,internal/inst/create_extras.go,250,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.uuidWarning,%d 位白名单玩家未查到正版 UUID,count 整数 %d,internal/inst/create_extras.go,253,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。 计数需复数分支。,Go
+install.extra.uuidAdvice,创建时未能连上 Mojang 查询 %s 的正版 UUID，已先写入离线 UUID；开服后在「玩家 → 白名单」里删掉再重新添加即可自动校准。,players 字符串 %s,internal/inst/create_extras.go,254,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.unavailable,⚠ 内网穿透功能尚未就绪，跳过隧道配置,无,internal/inst/create_extras.go,265,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.missing,未能配置内网穿透隧道,无,internal/inst/create_extras.go,268,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.manual,内网穿透模块未初始化；服务器已正常创建，请稍后到「网络与联机」手动添加隧道。,无,internal/inst/create_extras.go,269,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.creating,正在配置内网穿透隧道（%s）…,provider 字符串 %s,internal/inst/create_extras.go,273,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.ready,内网穿透隧道已配置完成（默认未勾选随服自动开启，开服后可在「网络与联机」启动）,无,internal/inst/create_extras.go,278,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.failed,⚠ 内网穿透隧道未能完成配置（服务器已正常创建）：%v,arg1 原始值 %v,internal/inst/create_extras.go,281,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。 错误原文仅进详情。,Go
+install.extra.exists,穿透隧道已在平台上建好，但未写入本机（alreadyOnPlatform）,无,internal/inst/create_extras.go,288,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.existsHelp,%s。请到这台服务器的「网络与联机」里选择「导入已有隧道」，不要再次新建以免重复占用平台名额。,arg1 字符串 %s,internal/inst/create_extras.go,289,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。 计数需复数分支。,Go
+install.extra.uncertain,穿透隧道可能已在平台上建好（请核对已有隧道）,无,internal/inst/create_extras.go,295,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.uncertainHelp,%s。请稍后到「网络与联机」→「已有隧道」刷新确认，没有再重建。,arg1 字符串 %s,internal/inst/create_extras.go,296,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.incomplete,内网穿透隧道未完成配置,无,internal/inst/create_extras.go,303,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。,Go
+install.extra.incompleteHelp,%v。服务器已正常创建，可稍后到「网络与联机」重新配置。,arg1 原始值 %v,internal/inst/create_extras.go,304,任务面板可用宽，长内容需换行,白名单或隧道配置的单项提示。保留玩家名与服务名。 错误原文仅进详情。,Go
+install.cleanup.foreign,文件夹里有不是这次建的东西，没有删（%w）,arg1 错误原文 %w,internal/inst/creating_leftover.go,54,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。 错误原文仅进详情。,Go
+install.cleanup.failed,%w；清理半成品失败：%v,arg1 错误原文 %w，arg2 原始值 %v,internal/inst/creating_leftover.go,77,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。 错误原文仅进详情。,Go
+install.cleanup.occupied,这个位置已经有一个同名文件夹（可能是刚放进来的），没有动它,无,internal/inst/creating_leftover.go,81,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。,Go
+install.cleanup.gone,找不到这个文件夹,无,internal/inst/creating_leftover.go,312,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。,Go
+install.cleanup.inspect,检查这个文件夹失败：%w,arg1 错误原文 %w,internal/inst/creating_leftover.go,314,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。 计数需复数分支。 错误原文仅进详情。,Go
+install.cleanup.link,这个文件夹是指向别处的链接，没有删除,无,internal/inst/creating_leftover.go,317,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。,Go
+install.cleanup.marker,这个文件夹没有创建记号，没有删除,无,internal/inst/creating_leftover.go,320,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。,Go
+install.cleanup.registered,%w：这个文件夹已经是服务器，没有删除,arg1 错误原文 %w,internal/inst/creating_leftover.go,325,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。 计数需复数分支。 错误原文仅进详情。,Go
+install.cleanup.links,这个文件夹里面含有链接或目录联接，没有删除,无,internal/inst/creating_leftover.go,331,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。,Go
+install.cleanup.partial,未能删干净：%w。其他服务器和文件夹没有动，可稍后再试,arg1 错误原文 %w,internal/inst/creating_leftover.go,334,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。 错误原文仅进详情。,Go
+install.cleanup.missing,没有这一项,无,internal/inst/creating_leftover.go,344,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。,Go
+install.cleanup.unknown,没有这一项,无,internal/inst/creating_leftover.go,354,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。,Go
+install.cleanup.invalid,没有这一项,无,internal/inst/creating_leftover.go,359,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。,Go
+install.cleanup.verify,没法确认这个文件夹是不是已有服务器（%w），没有删除,arg1 错误原文 %w,internal/inst/creating_leftover.go,386,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。 计数需复数分支。 错误原文仅进详情。,Go
+install.cleanup.directory,%w：这个文件夹正在写入服务器配置，暂时不能删除,arg1 错误原文 %w,internal/inst/creating_leftover.go,390,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。 计数需复数分支。 错误原文仅进详情。,Go
+install.cleanup.hidden,没法确认这个文件夹是不是已有服务器（%w），没有删除,arg1 错误原文 %w,internal/inst/creating_leftover.go,392,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。 计数需复数分支。 错误原文仅进详情。,Go
+install.cleanup.changed,%w：这个文件夹正在创建服务器，暂时不能删除,arg1 错误原文 %w,internal/inst/creating_leftover.go,444,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。 计数需复数分支。 错误原文仅进详情。,Go
+install.cleanup.server,%w：这个文件夹已经是列表里的服务器，没有删除,arg1 错误原文 %w,internal/inst/creating_leftover.go,450,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。 计数需复数分支。 错误原文仅进详情。,Go
+install.cleanup.busy,%w：这个文件夹已经是接管登记的服务器，没有删除,arg1 错误原文 %w,internal/inst/creating_leftover.go,463,任务面板可用宽，长内容需换行,只删除本次创建的文件，清理失败要说明保留内容。 计数需复数分支。 错误原文仅进详情。,Go
+versions.parse,清单解析失败,无,internal/mcsrc/mojang.go,116,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+versions.fetch,获取 Minecraft 版本清单失败: %w,arg1 错误原文 %w,internal/mcsrc/mojang.go,131,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。 错误原文仅进详情。,Go
+versions.unknown,未知的 Minecraft 版本: %s,arg1 字符串 %s,internal/mcsrc/mojang.go,359,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+versions.metadata,获取版本 %s 元数据失败: %w,version 字符串 %s，error 错误原文 %w,internal/mcsrc/mojang.go,374,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。 错误原文仅进详情。,Go
+versions.unavailable,版本 %s 没有官方服务端,arg1 字符串 %s,internal/mcsrc/mojang.go,381,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+versions.advice,请检查网络，或在「设置 → 下载与网络」切换下载源,无,internal/mcsrc/registry.go,52,错误正文随容器换行，原文进详情,仅展示安全参数，保留排错原文。,Go
+download.hash,哈希校验失败,无,internal/dl/dl.go,45,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.tooMany,重定向次数太多,无,internal/dl/dl.go,113,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.redirect,重定向地址带了账号，已停止,无,internal/dl/dl.go,116,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.sha1,%w：SHA-1 校验失败,arg1 错误原文 %w,internal/dl/dl.go,169,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。 错误原文仅进详情。,Go
+download.sha256,%w：SHA-256 校验失败,arg1 错误原文 %w,internal/dl/dl.go,172,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。 错误原文仅进详情。,Go
+download.empty,没有可用下载源,无,internal/dl/dl.go,231,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.cdn,被源站 CDN 的机器人防护拦截,无,internal/dl/dl.go,425,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.denied,源站拒绝访问：可能是机器人防护、链接失效或没有权限,无,internal/dl/dl.go,427,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.timeout,源站故障或超时,无,internal/dl/dl.go,429,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.missing,该源没有这个文件,无,internal/dl/dl.go,431,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.exhausted,多次尝试后仍下载失败（,failures 字符串列表,internal/dl/dl.go,466,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。 与同句其余片段合并。,Go
+download.invalid,请求地址无效,无,internal/dl/dl.go,498,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.malformed,服务器给的跳转地址无效,无,internal/dl/dl.go,503,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.redacted,下载地址,无,internal/dl/dl.go,525,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.range,断点续传返回的字节范围与本地文件不一致,无,internal/dl/dl.go,707,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.incomplete,下载不完整 (%d/%d 字节),received 整数 %d，expected 整数 %d,internal/dl/dl.go,802,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.small,文件过小 (%d 字节)，疑似为错误页面,arg1 整数 %d,internal/dl/dl.go,810,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.unfinished,下载未完成,无,internal/dl/dl.go,826,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.parse,内容解析不了：%w,arg1 错误原文 %w,internal/dl/dl.go,850,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。 错误原文仅进详情。,Go
+download.slow,从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s,from 字符串 %s，file 字符串 %s，speed 字符串 %s，to 字符串 %s,internal/dl/slowswitch.go,57,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。,Go
+download.switch, 速度过慢，改用 ,from、to 字符串,internal/dl/slowswitch.go,67,任务面板可用宽，长内容需换行,仅展示安全参数，保留排错原文。 与同句其余片段合并。,Go
+download.disk.unknown,查不到磁盘剩余空间，暂未继续写入,无,internal/diskguard/diskguard.go,19,任务面板可用宽，长内容需换行,磁盘空间按容量格式化，保留单位及阈值。,Go
+download.disk.space,磁盘空间不够（需要保留或写入 %.2f GiB，只剩 %.2f GiB）,arg1 小数 %.2f，arg2 小数 %.2f,internal/diskguard/diskguard.go,27,任务面板可用宽，长内容需换行,磁盘空间按容量格式化，保留单位及阈值。,Go
+download.disk.disk,磁盘,无,internal/diskguard/diskguard.go,32,任务面板可用宽，长内容需换行,磁盘空间按容量格式化，保留单位及阈值。,Go
+download.disk.remaining,剩余空间不足，请清理磁盘空间或更换存放文件夹后再试,volume 字符串,internal/diskguard/diskguard.go,36,任务面板可用宽，长内容需换行,磁盘空间按容量格式化，保留单位及阈值。 与同句其余片段合并。,Go
+download.disk.drive, 盘,drive 字符串,internal/diskguard/diskguard.go,42,任务面板可用宽，长内容需换行,磁盘空间按容量格式化，保留单位及阈值。 与同句其余片段合并。,Go
+download.disk.failed,无法确认写入磁盘：%w,arg1 错误原文 %w,internal/diskguard/diskguard.go,95,任务面板可用宽，长内容需换行,磁盘空间按容量格式化，保留单位及阈值。 错误原文仅进详情。,Go
+runtime.windows,Windows 64 位,无,internal/java/java.go,57,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.unsupported,暂不支持在 %s/%s 平台自动下载便携 Java,arg1 字符串 %s，arg2 字符串 %s,internal/java/java.go,63,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.noLinuxArm,Mojang 官方未提供 Linux ARM64 的 Java %d 运行时,arg1 整数 %d,internal/java/java.go,78,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.unavailable,Mojang 官方未提供 %s/%s 的 Java %d 运行时,arg1 字符串 %s，arg2 字符串 %s，arg3 整数 %d,internal/java/java.go,80,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.advice,可在「设置 → 下载与网络」切换下载源，或手动添加 Java,无,internal/java/java.go,162,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.markerHint,Java 已装好，但临时标记没删掉，请检查文件夹权限,无,internal/java/java.go,163,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.downloading,需要 Java %d，开始下载便携式运行时（不影响系统环境）,arg1 整数 %d,internal/java/java.go,182,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.prepare,准备安装 Java %d 失败：%w,arg1 整数 %d，arg2 错误原文 %w,internal/java/java.go,185,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。 错误原文仅进详情。,Go
+runtime.clean,准备安装 Java %d 失败：%w,arg1 整数 %d，arg2 错误原文 %w,internal/java/java.go,188,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。 错误原文仅进详情。,Go
+runtime.adoptFailed,从 Adoptium 下载没有成功（%v）,arg1 原始值 %v,internal/java/java.go,206,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。 错误原文仅进详情。,Go
+runtime.unreachable,Adoptium 的接口连不上,无,internal/java/java.go,208,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.fallback,%s，改用 Mojang 官方运行时（BMCLAPI 镜像）,arg1 字符串 %s,internal/java/java.go,211,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.unsupportedFallback,%s（当前平台无 Mojang 官方运行时可兜底）,arg1 字符串 %s,internal/java/java.go,213,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.allFailed,Java %d 全部下载源均失败: %w,arg1 整数 %d，arg2 错误原文 %w,internal/java/java.go,220,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。 错误原文仅进详情。,Go
+runtime.mojangFailed,Mojang 运行时: %w,arg1 错误原文 %w,internal/java/java.go,221,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。 错误原文仅进详情。,Go
+runtime.missing,Java %d 装好后没找到 %s,arg1 整数 %d，arg2 字符串 %s,internal/java/java.go,231,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.marker,Java %d 装好了，但去不掉「还没装完」的记号：%w,arg1 整数 %d，arg2 错误原文 %w,internal/java/java.go,234,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。 错误原文仅进详情。,Go
+runtime.archive,不支持的压缩包格式: %s,arg1 字符串 %s,internal/java/java.go,329,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.invalidPath,Mojang 运行时清单含非法路径: %q,arg1 引号字符串 %q,internal/java/java.go,369,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.invalidSegment,Mojang 运行时清单含非法路径: %q,arg1 引号字符串 %q,internal/java/java.go,373,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.invalidName,Mojang 运行时清单含非法路径: %q,arg1 引号字符串 %q,internal/java/java.go,378,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.diskName,Mojang 运行时清单含非法路径: %q,arg1 引号字符串 %q,internal/java/java.go,382,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.traversal,Mojang 运行时清单路径越界: %q,arg1 引号字符串 %q,internal/java/java.go,387,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.link,Mojang 运行时链接,无,internal/java/java.go,393,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.validate,Mojang 运行时链接,无,internal/java/java.go,396,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.platform,Mojang 的 Java 下载列表里没有 %s（%s）,arg1 字符串 %s，arg2 字符串 %s,internal/java/java.go,417,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.unknown,Mojang 未提供 Java %d 运行时,arg1 整数 %d,internal/java/java.go,428,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.official,使用 Mojang 官方运行时 %s（逐文件下载）,arg1 字符串 %s,internal/java/java.go,430,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.duplicate,Mojang 运行时清单含重复路径: %s,arg1 字符串 %s,internal/java/java.go,482,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.caseConflict,Mojang 运行时清单含大小写冲突路径: %s,arg1 字符串 %s,internal/java/java.go,487,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.parentLink,Mojang 运行时清单路径经过符号链接父目录: %s（父路径 %s）,arg1 字符串 %s，arg2 字符串 %s,internal/java/java.go,531,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.parentConflict,Mojang 运行时清单路径父目录与非目录条目冲突: %s（父路径 %s）,arg1 字符串 %s，arg2 字符串 %s,internal/java/java.go,533,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.linkGraph,Mojang 运行时链接,无,internal/java/java.go,536,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.fileConflict,Mojang 运行时文件路径冲突: %s,arg1 字符串 %s,internal/java/java.go,567,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.linkExists,Mojang 运行时链接与已有条目同名冲突: %s,arg1 字符串 %s,internal/java/java.go,628,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.verifyLink,Mojang 运行时链接,无,internal/java/java.go,634,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.zip,打开 zip 失败: %w,arg1 错误原文 %w,internal/java/java.go,793,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。 错误原文仅进详情。,Go
+runtime.busy,这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java；不想等可以取消这个任务,无,internal/java/java.go,809,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.zipLink,zip 内含非法路径: %s,arg1 字符串 %s,internal/java/java.go,865,任务面板可用宽，长内容需换行,自动安装 Java。保留版本、文件名及校验信息。,Go
+runtime.adoptium.unreachable,连不上 Adoptium 的接口,无,internal/java/adoptium.go,48,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。,Go
+runtime.adoptium.mirror,Adoptium 的接口连不上，改用它在 GitHub 官方发布里的校验值,无,internal/java/adoptium.go,84,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。,Go
+runtime.adoptium.failed,Adoptium 没有给出 Java %d 的 %s 版本：%w,arg1 整数 %d，arg2 字符串 %s，arg3 错误原文 %w,internal/java/adoptium.go,100,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。 错误原文仅进详情。,Go
+runtime.adoptium.unavailable,Adoptium 没有 Java %d 的 %s 版本,arg1 整数 %d，arg2 字符串 %s,internal/java/adoptium.go,102,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。,Go
+runtime.adoptium.platform,%s 没有官方 SHA-256，不使用,arg1 字符串 %s,internal/java/adoptium.go,134,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。,Go
+runtime.adoptium.checksum,按 Adoptium 公布的 SHA-256 下载 %s（下载源：%s）,arg1 字符串 %s，arg2 字符串 %s,internal/java/adoptium.go,142,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。,Go
+runtime.adoptium.retry,从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试,arg1 字符串 %s，arg2 字符串 %s，arg3 原始值 %v,internal/java/adoptium.go,148,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。 计数需复数分支。 错误原文仅进详情。,Go
+runtime.adoptium.index,镜像站的目录里也没有找到可用的压缩包,无,internal/java/adoptium.go,171,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。,Go
+runtime.adoptium.missingHash,取不到 GitHub 官方发布里的校验值：%v,arg1 原始值 %v,internal/java/adoptium.go,178,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。 错误原文仅进详情。,Go
+runtime.adoptium.invalidHash,GitHub 官方发布里 %s 的校验文件内容不对,arg1 字符串 %s,internal/java/adoptium.go,183,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。,Go
+runtime.adoptium.noDownload,%s 没有下载成功，改为下载官方最新的 %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/adoptium.go,265,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。,Go
+runtime.adoptium.noMirror,国内镜像站都没有下载成功，最后改用 Adoptium 官方地址,无,internal/java/adoptium.go,268,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。,Go
+runtime.adoptium.absent,国内镜像站没有 %s，改用 Adoptium 官方地址,arg1 字符串 %s,internal/java/adoptium.go,270,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。,Go
+runtime.adoptium.invalid,Adoptium 没有给出 %s 的 SHA-256，跳过这一份,arg1 字符串 %s,internal/java/adoptium.go,359,任务面板可用宽，长内容需换行,区分下载源、运行时类型和校验结果，保留源名。,Go
+runtime.tar.limit,tar.gz 解压流超出安全上限,无,internal/java/extract_tar.go,62,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.target,目标目录不是普通文件夹: %s,arg1 字符串 %s,internal/java/extract_tar.go,115,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.parent,解压路径经过非普通目录（可能是符号链接或联接）: %s,arg1 字符串 %s,internal/java/extract_tar.go,142,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.empty,tar.gz 内含空路径,无,internal/java/extract_tar.go,150,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.illegal,tar.gz 内含非法路径字符: %q,arg1 引号字符串 %q,internal/java/extract_tar.go,154,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.absolute,tar.gz 内含绝对路径: %s,arg1 字符串 %s,internal/java/extract_tar.go,158,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.traversal,tar.gz 内含越界路径: %s,arg1 字符串 %s,internal/java/extract_tar.go,162,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.path,tar.gz 内含非法路径: %s,arg1 字符串 %s,internal/java/extract_tar.go,178,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.emptyTarget,%s目标为空,arg1 字符串 %s,internal/java/extract_tar.go,185,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.invalidTarget,%s含非法字符: %q,arg1 字符串 %s，arg2 引号字符串 %q,internal/java/extract_tar.go,189,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.absoluteTarget,%s不允许绝对路径: %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,193,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.symlink,tar.gz 符号链接,无,internal/java/extract_tar.go,199,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.conflict,%s含大小写冲突路径: %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,224,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.throughLink,%s路径经过符号链接父目录: %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,247,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.depth,%s解析步骤过多（可能存在循环）: %s -> %s,arg1 字符串 %s，arg2 字符串 %s，arg3 字符串 %s,internal/java/extract_tar.go,261,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.escaped,%s目标越界: %s -> %s,arg1 字符串 %s，arg2 字符串 %s，arg3 字符串 %s,internal/java/extract_tar.go,270,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.volume,%s不允许驱动器路径: %s -> %s,arg1 字符串 %s，arg2 字符串 %s，arg3 字符串 %s,internal/java/extract_tar.go,276,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.loop,%s存在循环或跳转层数过多: %s -> %s,arg1 字符串 %s，arg2 字符串 %s，arg3 字符串 %s,internal/java/extract_tar.go,283,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.long,%s解析路径过长: %s -> %s,arg1 字符串 %s，arg2 字符串 %s，arg3 字符串 %s,internal/java/extract_tar.go,291,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.root,%s目标越界（不能指向根目录）: %s -> %s,arg1 字符串 %s，arg2 字符串 %s，arg3 字符串 %s,internal/java/extract_tar.go,300,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.reparse,%s目录内含非法重解析点: %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,321,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.read,读取%s失败: %w,arg1 字符串 %s，arg2 错误原文 %w,internal/java/extract_tar.go,325,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.changed,%s磁盘实测非法目标: %s -> %q,arg1 字符串 %s，arg2 字符串 %s，arg3 引号字符串 %q,internal/java/extract_tar.go,328,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.pathEscape,%s路径越界: %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,339,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.validate,校验%s目标目录失败: %w,arg1 字符串 %s，arg2 错误原文 %w,internal/java/extract_tar.go,355,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.resolved,%s磁盘实测越界: %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,367,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.mismatch,%s磁盘实测校验失败 (%s): %w,arg1 字符串 %s，arg2 字符串 %s，arg3 错误原文 %w,internal/java/extract_tar.go,372,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.parentLink,tar.gz 路径经过符号链接父目录: %s（父路径 %s）,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,391,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.parentType,tar.gz 路径父目录与非目录条目冲突: %s（父路径 %s）,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,393,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.top,tar.gz 链接路径不能覆盖顶层目录: %s,arg1 字符串 %s,internal/java/extract_tar.go,412,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.linkPath,tar.gz 内含非法路径: %s,arg1 字符串 %s,internal/java/extract_tar.go,416,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.symbolic,tar.gz 符号链接,无,internal/java/extract_tar.go,423,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.hard,tar.gz 硬链接目标非法 (%s -> %s): %w,arg1 字符串 %s，arg2 字符串 %s，arg3 错误原文 %w,internal/java/extract_tar.go,430,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.emptyHard,tar.gz 硬链接目标不能为空: %s,arg1 字符串 %s,internal/java/extract_tar.go,433,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.outsideHard,tar.gz 硬链接目标越出顶层目录: %s -> %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,436,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.topHard,tar.gz 硬链接目标不能为顶层目录: %s,arg1 字符串 %s,internal/java/extract_tar.go,440,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.hardEscape,tar.gz 硬链接目标越界: %s -> %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,444,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.unknown,未知链接类型: %d,arg1 整数 %d,internal/java/extract_tar.go,448,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.open,打开 tar.gz 失败: %w,arg1 错误原文 %w,internal/java/extract_tar.go,454,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.gzip,打开 tar.gz 失败: %w,arg1 错误原文 %w,internal/java/extract_tar.go,460,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.next,读取 tar.gz 失败: %w,arg1 错误原文 %w,internal/java/extract_tar.go,484,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.entries,tar.gz 内条目过多（超过 %d 个）,arg1 整数 %d,internal/java/extract_tar.go,488,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 计数需复数分支。,Go
+runtime.tar.type,tar.gz 内含不支持的条目类型 (%d): %s,arg1 整数 %d，arg2 字符串 %s,internal/java/extract_tar.go,493,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.emptyMember,tar.gz 内含非法空路径条目: %q,arg1 引号字符串 %q,internal/java/extract_tar.go,501,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.duplicate,tar.gz 内含重复路径条目: %s,arg1 字符串 %s,internal/java/extract_tar.go,509,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.size,tar.gz 单文件大小超出限制: %s,arg1 字符串 %s,internal/java/extract_tar.go,527,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.total,tar.gz 解压总大小超出限制,无,internal/java/extract_tar.go,530,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.source,tar.gz 硬链接目标非法 (%s -> %s): %w,arg1 字符串 %s，arg2 字符串 %s，arg3 错误原文 %w,internal/java/extract_tar.go,539,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.checksum,校验 tar.gz 压缩流失败: %w,arg1 错误原文 %w,internal/java/extract_tar.go,545,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.noFiles,tar.gz 压缩包为空,无,internal/java/extract_tar.go,548,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.topConflict,tar.gz 顶层目录与非目录条目同名冲突: %s,arg1 字符串 %s,internal/java/extract_tar.go,554,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.invalid,tar.gz 内含非法路径: %s,arg1 字符串 %s,internal/java/extract_tar.go,567,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.member,tar.gz 硬链接源不是归档内普通文件: %s -> %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,591,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.graph,tar.gz 符号链接,无,internal/java/extract_tar.go,594,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.busy,这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java；不想等可以取消这个任务,无,internal/java/extract_tar.go,617,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.reopen,打开 tar.gz 失败: %w,arg1 错误原文 %w,internal/java/extract_tar.go,640,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.decompress,打开 tar.gz 失败: %w,arg1 错误原文 %w,internal/java/extract_tar.go,646,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.header,读取 tar.gz 失败: %w,arg1 错误原文 %w,internal/java/extract_tar.go,668,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.tooMany,tar.gz 内条目过多（超过 %d 个）,arg1 整数 %d,internal/java/extract_tar.go,672,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 计数需复数分支。,Go
+runtime.tar.unsupported,tar.gz 内含不支持的条目类型 (%d): %s,arg1 整数 %d，arg2 字符串 %s,internal/java/extract_tar.go,677,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.overwrite,tar.gz 非目录条目不能覆盖顶层目录: %s,arg1 字符串 %s,internal/java/extract_tar.go,686,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.repeated,tar.gz 内含重复路径条目: %s,arg1 字符串 %s,internal/java/extract_tar.go,694,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.illegalPath,tar.gz 内含非法路径: %s,arg1 字符串 %s,internal/java/extract_tar.go,699,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.quota,tar.gz 解压内容超过大小上限: %s,arg1 字符串 %s,internal/java/extract_tar.go,711,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.exists,tar.gz 文件与已有条目同名冲突: %s,arg1 字符串 %s,internal/java/extract_tar.go,717,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.totalLimit,tar.gz 解压内容超过大小上限: %s,arg1 字符串 %s,internal/java/extract_tar.go,729,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.length,tar.gz 文件大小与头信息不符: %s,arg1 字符串 %s,internal/java/extract_tar.go,732,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.verify,校验 tar.gz 压缩流失败: %w,arg1 错误原文 %w,internal/java/extract_tar.go,757,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。 错误原文仅进详情。,Go
+runtime.tar.graphCheck,tar.gz 符号链接,无,internal/java/extract_tar.go,762,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.collision,tar.gz 链接与已有条目同名冲突: %s,arg1 字符串 %s,internal/java/extract_tar.go,774,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.hardSource,tar.gz 硬链接源不是归档内普通文件: %s -> %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,784,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.regular,tar.gz 硬链接源不是普通文件: %s -> %s,arg1 字符串 %s，arg2 字符串 %s,internal/java/extract_tar.go,791,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+runtime.tar.verifyDisk,tar.gz 符号链接,无,internal/java/extract_tar.go,798,任务面板可用宽，长内容需换行,Linux 或 Mac 解压 Java。条目名留在详情。,Go
+detail.nav.console,控制台,无,internal/web/ui/js/pages/inst/index.js,54,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.players,玩家,无,internal/web/ui/js/pages/inst/index.js,55,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.network,联机,无,internal/web/ui/js/pages/inst/index.js,56,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.worlds,世界与备份,无,internal/web/ui/js/pages/inst/index.js,58,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.backups,备份,无,internal/web/ui/js/pages/inst/index.js,58,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.map,换地图,无,internal/web/ui/js/pages/inst/index.js,58,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.schedules,定时任务,无,internal/web/ui/js/pages/inst/index.js,67,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.files,文件,无,internal/web/ui/js/pages/inst/index.js,68,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.settings,设置,无,internal/web/ui/js/pages/inst/index.js,71,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.common,常用,无,internal/web/ui/js/pages/inst/index.js,75,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.jvm,启动与内存,无,internal/web/ui/js/pages/inst/index.js,75,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.raw,全部配置,无,internal/web/ui/js/pages/inst/index.js,75,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.gameAi,游戏内 AI,无,internal/web/ui/js/pages/inst/index.js,78,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.nav.extensions,扩展,无,internal/web/ui/js/pages/inst/index.js,81,侧栏 ≤200，窄屏限当前标签宽,只覆盖原版详情页导航，不进入对应设置。,JS string
+detail.home,返回主页,无,internal/web/ui/js/pages/inst/index.js,226,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.loadFailed,无法加载服务器信息,无,internal/web/ui/js/pages/inst/index.js,232,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.startFailed,无法启动服务器,无,internal/web/ui/js/pages/inst/index.js,265,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.changed,`端口已改为 ${nextPort} 并开始启动`,port 整数,internal/web/ui/js/pages/inst/index.js,323,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS template
+detail.changeFailed,无法更换端口并启动,无,internal/web/ui/js/pages/inst/index.js,327,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.dismissFailed,无法关闭启动报错提示,无,internal/web/ui/js/pages/inst/index.js,339,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.suggest,`改为 ${nextPort} 并启动`,port 整数,internal/web/ui/js/pages/inst/index.js,377,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS template
+detail.change,改端口,无,internal/web/ui/js/pages/inst/index.js,378,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.previousFailure,`上次启动失败：${inst.lastStartError}`,inst.lastStartError 字符串,internal/web/ui/js/pages/inst/index.js,386,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS template
+detail.previousError,`上次启动失败：${inst.lastStartError}`,inst.lastStartError 字符串,internal/web/ui/js/pages/inst/index.js,387,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS template
+detail.javaMissing,未找到该服务器配置的 Java,无,internal/web/ui/js/pages/inst/index.js,400,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.javaMissingDetail,`未找到该服务器配置的 Java${jp}，当前无法启动。可能已被卸载或移动。`,jp 字符串,internal/web/ui/js/pages/inst/index.js,401,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS template
+detail.changeJava,更换 Java,无,internal/web/ui/js/pages/inst/index.js,402,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.copyError,复制报错信息,无,internal/web/ui/js/pages/inst/index.js,465,详情内容区扣除侧栏，窄屏随页面,复制内容保持原样。,JS string
+detail.copyErrorTip,复制报错信息,无,internal/web/ui/js/pages/inst/index.js,465,悬停 ≤280，窄屏 ≤300 且留边,复制内容保持原样。,JS string
+detail.dismiss,关闭提示,无,internal/web/ui/js/pages/inst/index.js,469,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+detail.dismissTip,关闭提示,无,internal/web/ui/js/pages/inst/index.js,470,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.notices,常驻提示,无,internal/web/ui/js/pages/inst/index.js,479,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+detail.navigation,服务器功能导航,无,internal/web/ui/js/pages/inst/index.js,498,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+detail.seconds,"`${Math.max(0, Math.floor(Number(inst.uptimeSec) || 0))} 秒`",seconds 整数,internal/web/ui/js/pages/inst/index.js,569,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS template
+detail.playersTip,前往「玩家」,无,internal/web/ui/js/pages/inst/index.js,615,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.players,在线人数,无,internal/web/ui/js/pages/inst/index.js,618,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.uptime,运行时间,无,internal/web/ui/js/pages/inst/index.js,622,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.bootSeconds,"`${Math.max(0, Math.floor(Number(inst.uptimeSec) || 0))} 秒`",seconds 整数,internal/web/ui/js/pages/inst/index.js,629,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS template
+detail.java,准备 Java,无,internal/web/ui/js/pages/inst/index.js,636,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.world,加载存档,无,internal/web/ui/js/pages/inst/index.js,638,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.ready,就绪,无,internal/web/ui/js/pages/inst/index.js,639,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.last,上次启动,无,internal/web/ui/js/pages/inst/index.js,650,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.total,时长总计,无,internal/web/ui/js/pages/inst/index.js,654,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.unpin,取消收藏,无,internal/web/ui/js/pages/inst/index.js,664,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+detail.pin,收藏,无,internal/web/ui/js/pages/inst/index.js,664,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+detail.unpinTip,取消收藏,无,internal/web/ui/js/pages/inst/index.js,665,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.pinTip,收藏,无,internal/web/ui/js/pages/inst/index.js,665,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.more,更多操作,无,internal/web/ui/js/pages/inst/index.js,676,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+detail.moreTip,更多,无,internal/web/ui/js/pages/inst/index.js,677,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.folder,打开服务器文件夹,无,internal/web/ui/js/pages/inst/index.js,685,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.local,仅支持在运行 MineDeck 的电脑上打开文件夹,无,internal/web/ui/js/pages/inst/index.js,688,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.folderFailed,无法打开文件夹,无,internal/web/ui/js/pages/inst/index.js,694,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.export,导出交接包…,无,internal/web/ui/js/pages/inst/index.js,699,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.stopExport,需先停止服务器,无,internal/web/ui/js/pages/inst/index.js,702,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.reinstall,重新安装核心…,无,internal/web/ui/js/pages/inst/index.js,707,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.cases,故障记录…,无,internal/web/ui/js/pages/inst/index.js,714,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.delete,删除服务器…,无,internal/web/ui/js/pages/inst/index.js,720,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.stopFirst,需先停止服务器,无,internal/web/ui/js/pages/inst/index.js,724,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.running,运行中,无,internal/web/ui/js/pages/inst/index.js,734,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.starting,启动中,无,internal/web/ui/js/pages/inst/index.js,734,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.stopping,停止中,无,internal/web/ui/js/pages/inst/index.js,734,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.stopped,已停止,无,internal/web/ui/js/pages/inst/index.js,734,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.restart,重启,无,internal/web/ui/js/pages/inst/index.js,745,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.restartTip,服务器运行中才能重启,无,internal/web/ui/js/pages/inst/index.js,746,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.start,启动,无,internal/web/ui/js/pages/inst/index.js,749,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.stop,停止,无,internal/web/ui/js/pages/inst/index.js,750,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address,前往「联机」查看全部地址,无,internal/web/ui/js/pages/inst/index.js,755,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.addressDisabled,启动后可用此地址连接，前往「联机」查看全部地址,无,internal/web/ui/js/pages/inst/index.js,755,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.full,查看全文,无,internal/web/ui/js/pages/inst/index.js,775,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.moreNotices,`还有 ${more} 条提示`,more 整数,internal/web/ui/js/pages/inst/index.js,783,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+detail.close,关闭提示,无,internal/web/ui/js/pages/inst/index.js,790,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+detail.closeTip,关闭提示,无,internal/web/ui/js/pages/inst/index.js,791,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.pageFailed,无法加载此页面,无,internal/web/ui/js/pages/inst/index.js,911,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.stopBeforeReinstall,需先停止服务器,无,internal/web/ui/js/parts/reinstall-core-dialog.js,20,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.blockedTip,前往「设置 → 存储位置」，将 frpc 与 MineDeck 加入 Windows 安全中心排除项,无,internal/web/ui/js/pages/inst/net.js,39,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.address.blockedAction,加入排除项…,无,internal/web/ui/js/pages/inst/net.js,52,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.sakura,樱花穿透,无,internal/web/ui/js/pages/inst/net.js,75,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.empty,已停止,无,internal/web/ui/js/pages/inst/net.js,96,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.running,运行中,无,internal/web/ui/js/pages/inst/net.js,97,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.failed,连接失败,无,internal/web/ui/js/pages/inst/net.js,98,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.connecting,连接中,无,internal/web/ui/js/pages/inst/net.js,99,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.stopped,已停止,无,internal/web/ui/js/pages/inst/net.js,100,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.unavailable,无法读取隧道配置,无,internal/web/ui/js/pages/inst/net.js,218,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.copy,复制公网地址,无,internal/web/ui/js/pages/inst/net.js,881,详情内容区扣除侧栏，窄屏随页面,复制内容保持原样。,JS string
+detail.address.copyTip,复制,无,internal/web/ui/js/pages/inst/net.js,881,悬停 ≤280，窄屏 ≤300 且留边,复制内容保持原样。,JS string
+detail.address.stop,停止隧道,无,internal/web/ui/js/pages/inst/net.js,890,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.start,启动隧道,无,internal/web/ui/js/pages/inst/net.js,890,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.missing,启动后显示公网地址,无,internal/web/ui/js/pages/inst/net.js,901,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.switch,更换节点,无,internal/web/ui/js/pages/inst/net.js,941,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.switchTip,更换到其他节点：将在新节点创建隧道并连接，完成后删除平台上的原隧道,无,internal/web/ui/js/pages/inst/net.js,942,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.address.local,更换节点仅支持在运行 MineDeck 的电脑上操作,无,internal/web/ui/js/pages/inst/net.js,945,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.account,"`请先在「设置 → 内网穿透」连接${platIn(prov, "" "", """")}账户`","platIn(prov, "" "", """") 字符串",internal/web/ui/js/pages/inst/net.js,946,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS template
+detail.address.more,更多隧道操作,无,internal/web/ui/js/pages/inst/net.js,951,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+detail.address.moreTip,更多,无,internal/web/ui/js/pages/inst/net.js,952,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.address.providerConsole,`在${platIn(prov)}控制台打开`,platIn(prov) 字符串,internal/web/ui/js/pages/inst/net.js,962,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS template
+detail.address.delete,删除隧道…,无,internal/web/ui/js/pages/inst/net.js,968,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.follow,跟随服务器启动,无,internal/web/ui/js/pages/inst/net.js,982,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.followTip,服务器启动时自动启动隧道，停止时自动关闭,无,internal/web/ui/js/pages/inst/net.js,984,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.address.pending,启动后显示公网地址,无,internal/web/ui/js/pages/inst/net.js,995,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.game,游戏隧道,无,internal/web/ui/js/pages/inst/net.js,1001,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.public,公网联机地址,无,internal/web/ui/js/pages/inst/net.js,1008,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.address.publicTip,公网玩家在多人游戏中添加服务器时使用此地址,无,internal/web/ui/js/pages/inst/net.js,1008,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.address.nameTip,`在${platIn(prov)}控制台中对应的隧道名称`,platIn(prov) 字符串,internal/web/ui/js/pages/inst/net.js,1010,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+detail.address.tunnel,隧道,无,internal/web/ui/js/pages/inst/net.js,1011,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.following,跟随服务器启动,无,internal/web/ui/js/pages/inst/net.js,1249,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.manual,未跟随服务器启动,无,internal/web/ui/js/pages/inst/net.js,1249,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.autoHint,保存并连接后将跟随服务器启动,无,internal/web/ui/js/pages/inst/net.js,1257,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.save,保存,无,internal/web/ui/js/pages/inst/net.js,1282,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.saveConnect,保存并连接,无,internal/web/ui/js/pages/inst/net.js,1282,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.saveTip,保存配置，并跟随服务器启动,无,internal/web/ui/js/pages/inst/net.js,1298,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.address.disableTip,保存配置并关闭自建 frps,无,internal/web/ui/js/pages/inst/net.js,1298,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.address.followBadge, · 跟随启动,无,internal/web/ui/js/pages/inst/net.js,1337,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.customStatus,`自建 frps ${st.text}${follow}`,st.text 字符串，follow 字符串,internal/web/ui/js/pages/inst/net.js,1338,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS template
+detail.address.tunnelStatus,`游戏隧道${st.text}`,st.text 字符串,internal/web/ui/js/pages/inst/net.js,1344,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS template
+detail.address.liveFollow,跟随服务器启动,无,internal/web/ui/js/pages/inst/net.js,1498,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.liveManual,未跟随服务器启动,无,internal/web/ui/js/pages/inst/net.js,1498,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.settings,前往自建 frps 设置,无,internal/web/ui/js/parts/net-panel.js,606,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+detail.address.settingsTip,在「设置 → 内网穿透」中修改,无,internal/web/ui/js/parts/net-panel.js,609,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+detail.address.goSettings,前往设置,无,internal/web/ui/js/parts/net-panel.js,626,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.remoteOnly,仅支持在运行 MineDeck 的本机连接穿透账号与选择节点,无,internal/web/ui/js/parts/net-panel.js,699,详情内容区扣除侧栏，窄屏随页面,在页头、启动提示或菜单显示。名称与地址均保留原值。,JS string
+detail.address.protocol,TCP,无,internal/web/ui/js/pages/inst/net.js,1013,详情内容区扣除侧栏，窄屏随页面,游戏隧道传输协议原样保留。,补充
+console.font,字号和编码,无,internal/web/ui/js/pages/inst/console.js,126,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+console.fontTip,字号和编码,无,internal/web/ui/js/pages/inst/console.js,128,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+console.copyTip,复制全部日志,无,internal/web/ui/js/pages/inst/console.js,134,读屏名称，无视觉宽度上限,复制内容保持原样。,JS string
+console.copy,复制全部,无,internal/web/ui/js/pages/inst/console.js,135,悬停 ≤280，窄屏 ≤300 且留边,复制内容保持原样。,JS string
+console.exportTip,导出为 TXT,无,internal/web/ui/js/pages/inst/console.js,145,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+console.export,导出为 TXT,无,internal/web/ui/js/pages/inst/console.js,146,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+console.folderFailed,无法打开文件夹,无,internal/web/ui/js/pages/inst/console.js,165,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.crashTip,打开崩溃报告文件夹,无,internal/web/ui/js/pages/inst/console.js,176,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+console.crash,打开崩溃报告文件夹,无,internal/web/ui/js/pages/inst/console.js,177,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+console.logsTip,打开日志文件夹,无,internal/web/ui/js/pages/inst/console.js,184,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+console.logs,打开日志文件夹,无,internal/web/ui/js/pages/inst/console.js,185,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+console.local,仅支持在运行 MineDeck 的电脑上打开文件夹,无,internal/web/ui/js/pages/inst/console.js,197,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.scroll,自动滚动,无,internal/web/ui/js/pages/inst/console.js,204,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.filter,过滤日志,无,internal/web/ui/js/pages/inst/console.js,216,详情内容区扣除侧栏，窄屏随页面,输入占位，不写入配置。,JS string
+console.filterAria,过滤控制台日志,无,internal/web/ui/js/pages/inst/console.js,217,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.placeholder,如 ERROR / 玩家名,无,internal/web/ui/js/pages/inst/console.js,218,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.command,控制台命令输入框,无,internal/web/ui/js/pages/inst/console.js,273,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+console.sendTip,发送命令,无,internal/web/ui/js/pages/inst/console.js,278,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+console.send,发送,无,internal/web/ui/js/pages/inst/console.js,279,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+console.stopped,开服后才能发命令,无,internal/web/ui/js/pages/inst/console.js,417,详情内容区扣除侧栏，窄屏随页面,输入占位，不写入配置。,JS string
+console.example,如 op 玩家名 / say 大家好,无,internal/web/ui/js/pages/inst/console.js,417,详情内容区扣除侧栏，窄屏随页面,输入占位，不写入配置。,JS string
+console.shortcut,回车发送 · Tab 补全 · 上下键切换历史 · Esc 关闭补全 · 按 T 或 / 聚焦,无,internal/web/ui/js/pages/inst/console.js,418,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+console.details,查看详情与修复建议,无,internal/web/ui/js/pages/inst/console.js,510,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+console.fixes,修复建议,无,internal/web/ui/js/pages/inst/console.js,512,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.localRules,由本地规则离线分析，未联网,无,internal/web/ui/js/pages/inst/console.js,535,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+console.abnormal,检测到异常,无,internal/web/ui/js/pages/inst/console.js,537,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.issues,`共检测到 ${n} 个问题`,count 整数,internal/web/ui/js/pages/inst/console.js,543,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS template
+console.ai,让 AI 分析,无,internal/web/ui/js/pages/inst/console.js,558,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.ignore,忽略本次提示,无,internal/web/ui/js/pages/inst/console.js,562,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+console.ignoreTip,忽略本次提示,无,internal/web/ui/js/pages/inst/console.js,563,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+console.notice,提醒,无,internal/web/ui/js/pages/inst/console.js,578,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.steps,修复步骤,无,internal/web/ui/js/pages/inst/console.js,584,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.incident.recovered,已恢复运行,无,internal/web/ui/js/pages/inst/console-case.js,81,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.incident.previous,`上次异常退出：${c.title}`,c.title 字符串,internal/web/ui/js/pages/inst/console-case.js,81,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS template
+console.incident.openFailed,无法打开故障报告,无,internal/web/ui/js/pages/inst/console-case.js,87,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.incident.share,查看并分享报告,无,internal/web/ui/js/pages/inst/console-case.js,88,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.incident.resolveFailed,无法标记为已解决,无,internal/web/ui/js/pages/inst/console-case.js,92,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.incident.resolve,标记为已解决,无,internal/web/ui/js/pages/inst/console-case.js,93,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.incident.hide,收起,无,internal/web/ui/js/pages/inst/console-case.js,97,读屏名称，无视觉宽度上限,与控件含义一致，保留操作对象。,JS string
+console.incident.hideTip,收起，可在「故障记录」中查看,无,internal/web/ui/js/pages/inst/console-case.js,98,悬停 ≤280，窄屏 ≤300 且留边,悬停或禁用原因，触屏检查可达性。,JS string
+console.incident.hideFailed,无法收起提示,无,internal/web/ui/js/pages/inst/console-case.js,100,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.javaLocal,重新下载 Java 仅支持在运行 MineDeck 的电脑上操作,无,internal/web/ui/js/pages/inst/console.js,429,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.downloadJava,`重新下载 Java ${jbMajor}`,major 整数,internal/web/ui/js/pages/inst/console.js,520,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS template
+console.reinstall,重新安装核心,无,internal/web/ui/js/pages/inst/console.js,530,详情内容区扣除侧栏，窄屏随页面,控制台工具或诊断横幅。保留原始日志和命令。,JS string
+console.moreIssues,+${n - 1},n 整数,internal/web/ui/js/pages/inst/console.js,544,详情内容区扣除侧栏，窄屏随页面,显示其余问题的条数。,补充
+start.port.owner,端口 %d 已被服务器「%s」占用，请先停止该服务器或更换端口,port 整数 %d，owner 字符串 %s,internal/inst/portcheck.go,47,错误正文随容器换行，原文进详情,端口不分组。区分创建前检查与启动时绑定失败。,Go
+start.port.reserved,端口 %d 位于系统保留端口范围内（Hyper-V、WSL 等保留），请更换端口,port 整数 %d,internal/inst/portcheck.go,50,错误正文随容器换行，原文进详情,端口不分组。区分创建前检查与启动时绑定失败。,Go
+start.port.privileged,端口 %d 无法绑定：1024 以下的端口需要特权，请改用 1024 以上的端口,port 整数 %d,internal/inst/portcheck.go,54,错误正文随容器换行，原文进详情,端口不分组。区分创建前检查与启动时绑定失败。,Go
+start.port.denied,端口 %d 无法绑定：没有权限使用该端口，请更换端口,port 整数 %d,internal/inst/portcheck.go,56,错误正文随容器换行，原文进详情,端口不分组。区分创建前检查与启动时绑定失败。,Go
+start.port.exclusive,端口 %d 无法绑定：可能已被其他程序独占，或位于 Windows 系统保留端口范围内，请更换端口,port 整数 %d,internal/inst/portcheck.go,59,错误正文随容器换行，原文进详情,端口不分组。区分创建前检查与启动时绑定失败。,Go
+start.port.occupied,端口 %d 已被其他程序占用，请更换端口或关闭占用该端口的程序,port 整数 %d,internal/inst/portcheck.go,61,错误正文随容器换行，原文进详情,端口不分组。区分创建前检查与启动时绑定失败。,Go
+start.port.suggest,（比如 %d）,arg1 整数 %d,internal/inst/portcheck.go,185,错误正文随容器换行，原文进详情,端口不分组。区分创建前检查与启动时绑定失败。,Go
+start.port.ownerCreate,端口 %d 正被你的服务器「%s」占着，请换个端口%s再创建,port 整数 %d，owner 字符串 %s，suggestion 字符串 %s,internal/inst/portcheck.go,188,错误正文随容器换行，原文进详情,端口不分组。区分创建前检查与启动时绑定失败。 计数需复数分支。,Go
+start.port.reservedCreate,端口 %d 在系统保留的端口范围里，请换个端口%s再创建,port 整数 %d，suggestion 字符串 %s,internal/inst/portcheck.go,191,错误正文随容器换行，原文进详情,端口不分组。区分创建前检查与启动时绑定失败。 计数需复数分支。,Go
+start.port.occupiedCreate,端口 %d 现在被别的程序%s占着，请换个端口%s再创建,port 整数 %d，process 字符串 %s，suggestion 字符串 %s,internal/inst/portcheck.go,197,错误正文随容器换行，原文进详情,端口不分组。区分创建前检查与启动时绑定失败。 计数需复数分支。,Go
+start.running,服务器已经在运行了,无,internal/inst/proc.go,63,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.starting,服务器正在启动，等它启动完成,无,internal/inst/proc.go,65,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.stopping,服务器正在停止，等它停下来再启动,无,internal/inst/proc.go,67,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.status,服务器现在的状态是 ,state 枚举,internal/inst/proc.go,69,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 与同句其余片段合并。,Go
+start.wait,，停下来以后才能启动,无,internal/inst/proc.go,69,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 与同句其余片段合并。,Go
+start.packing,这台服务器正在打包交接包，等打包完成后再启动,无,internal/inst/proc.go,89,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.export,这台服务器正在打包交接包，等打包完成后再启动,无,internal/inst/proc.go,126,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.javaLog,[MineDeck] 找不到 Java：%s,path 字符串 %s,internal/inst/proc.go,133,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.javaMissing,找不到这台服务器用的 Java，请到这台服务器详情页的「设置 → 启动与内存」里重新选一个 Java。,无,internal/inst/proc.go,134,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.javaCheck,[MineDeck] Java 启动检查失败：%s,reason 字符串 %s,internal/inst/proc.go,139,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.javaFailed,这台服务器配置的 Java 无法正常启动（%s），请到「设置 → Java 运行时」或「设置 → 启动与内存」检查或重新下载 Java。,reason 字符串 %s,internal/inst/proc.go,140,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 计数需复数分支。,Go
+start.command,[MineDeck] 启动: java %s,arguments 字符串 %s,internal/inst/proc.go,179,详情内容区扣除侧栏，窄屏随页面,此行被诊断与广播识别。先分离事件标记，启动参数不进入可翻译消息。,Go
+start.failed,启动失败: %w,arg1 错误原文 %w,internal/inst/proc.go,181,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 错误原文仅进详情。,Go
+start.timestamp,[MineDeck] 没能把启动时间记进 instance.json：,error 错误原文,internal/inst/proc.go,197,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 错误原文仅进详情。 与同句其余片段合并。,Go
+start.stop,[MineDeck] 服务器正在关闭（有人执行了 stop）,无,internal/inst/proc.go,218,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.difficulty,[MineDeck] 26.1 起游戏只在新建世界时读 server.properties 的难度，按设置执行 ,command 字符串,internal/inst/proc.go,234,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 与同句其余片段合并。,Go
+start.commandFailed,[MineDeck] 没能发出 ,command 字符串，error 错误原文,internal/inst/proc.go,238,详情内容区扣除侧栏，窄屏随页面,启动检查或控制台。仅翻译程序生成的说明。 错误原文仅进详情。 与同句其余片段合并。,Go
+start.difficultyFailed,），难度可能还是游戏里原来的,无,internal/inst/proc.go,238,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 与同句其余片段合并。,Go
+start.saveTime,[MineDeck] 没能把累计运行时长记进 instance.json：,error 错误原文,internal/inst/proc.go,270,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 错误原文仅进详情。 与同句其余片段合并。,Go
+start.exit,[MineDeck] 服务器进程已退出（%v）,arg1 原始值 %v,internal/inst/proc.go,277,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 错误原文仅进详情。,Go
+start.closed,[MineDeck] 服务器已正常关闭,无,internal/inst/proc.go,279,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.unexpected,[MineDeck] 服务器进程已退出（退出码 0，但没人让它停）,无,internal/inst/proc.go,281,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.timeout,[MineDeck] Java 检查超时（超过 5 秒未响应），照常启动,无,internal/inst/proc.go,435,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.unchecked,[MineDeck] Java 检查没有得出结论（%s），照常启动,arg1 字符串 %s,internal/inst/proc.go,438,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.error,[MineDeck] 无法启动：,reason 字符串,internal/inst/proc.go,454,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 与同句其余片段合并。,Go
+start.missing,服务器「%s」不存在,name 字符串 %s,internal/inst/inst.go,600,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.unknown,服务器不存在,无,internal/inst/worldhold.go,228,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.changed,服务器已经删除或重新创建，请刷新后重试,无,internal/inst/worldhold.go,234,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.changingWorld,这台服务器正在准备换地图，请等它完成,无,internal/inst/worldhold.go,237,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.busy,这台服务器正在,operation 枚举,internal/inst/worldhold.go,240,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 与同句其余片段合并。,Go
+start.waitForOperation,，请等它完成,无,internal/inst/worldhold.go,240,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 与同句其余片段合并。,Go
+start.java.missing,找不到可执行文件 %s（文件可能已被删除或移动）,arg1 字符串 %s,internal/java/check.go,215,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.java.exec,运行 java -version 未输出可识别的版本号,无,internal/java/check.go,243,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.java.version,无法识别 java -version 输出的版本号：%s,arg1 字符串 %s,internal/java/check.go,252,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.java.reported,报出的版本是 Java %d，与目录预期的 Java %d 不一致,arg1 整数 %d，arg2 整数 %d,internal/java/check.go,260,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.java.lost,文件可能被误删或磁盘异常,无,internal/java/check.go,269,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.java.quarantined,文件可能已被杀毒软件删除或磁盘异常,无,internal/java/check.go,271,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.java.denied,运行 java -version 超时（超过 5 秒未响应）,无,internal/java/check.go,276,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.java.broken,运行 java -version 失败：缺少 %s（%s）,arg1 字符串 %s，arg2 字符串 %s,internal/java/check.go,281,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.java.architecture,运行 java -version 失败：缺少 %s（%s）,arg1 字符串 %s，arg2 字符串 %s,internal/java/check.go,284,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.java.system,运行 java -version 失败：,first 字符串（最多 140 字符）,internal/java/check.go,291,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 与同句其余片段合并。,Go
+start.java.failed,运行 java -version 失败：%v,arg1 原始值 %v,internal/java/check.go,293,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 错误原文仅进详情。,Go
+start.preparing,准备启动,无,internal/inst/proc.go,83,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.config.invalid,%s 的写法有歧义，改不成要的值,arg1 字符串 %s,internal/serverprops/javaprops.go,204,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+start.config.unreadable,读不了 server.properties，没法确定这台服务器用的是哪个世界：%w,arg1 错误原文 %w,internal/inst/control.go,224,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。 计数需复数分支。 错误原文仅进详情。,Go
+start.saving,保存设置,无,internal/ops/catalog/instances.go,1054,错误正文随容器换行，原文进详情,启动检查或控制台。仅翻译程序生成的说明。,Go
+diagnostic.crash,服务器异常退出,无,internal/diag/diag.go,121,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.unknown,服务器异常退出，本地规则未能识别具体原因。,无,internal/diag/diag.go,122,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.inspect,查看控制台退出前最后几行 ERROR 和异常堆栈,无,internal/diag/diag.go,123,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.ai,如已配置 AI，可让 AI 结合崩溃报告分析,无,internal/diag/diag.go,123,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.start,上次未能启动,无,internal/diag/diag.go,128,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.retry,按提示原因处理后重新启动,无,internal/diag/diag.go,130,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.clear,启动成功后此提示将自动消失,无,internal/diag/diag.go,130,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.port.busy,端口被占,无,internal/diag/rules.go,1225,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.port.name,服务器的端口,无,internal/diag/rules.go,1226,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.port.occupied,端口 %d 已被占用，服务器无法绑定（可能存在未关闭的残留进程、端口重复或被其他程序占用）,port 整数 %d,internal/diag/rules.go,1234,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.port.inUse,已被占用（可能存在未关闭的残留进程、端口重复或被其他程序占用）,portName 字符串,internal/diag/rules.go,1236,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。 与同句其余片段合并。,Go
+diagnostic.port.close,排查并关闭占用该端口的程序,无,internal/diag/rules.go,1238,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.port.change,或在 server.properties 中将 server-port 修改为其他端口（如 25566），好友连接时需同步更换端口,无,internal/diag/rules.go,1238,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.title,内存不够,无,internal/diag/rules.go,1254,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.reserve,最大内存设置过高，本机可用内存不足，Java 虚拟机未能启动,无,internal/diag/rules.go,1255,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.lower,将最大内存调低至 %d MB 左右（当前 %d MB，本机可用约 %d MB）,suggested 整数 %d，current 整数 %d，available 整数 %d,internal/diag/rules.go,1259,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.lowerHint,在「设置 → 启动与内存」中调小最大内存，低于本机可用内存 1–2 GB,无,internal/diag/rules.go,1261,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.linux,关闭这台服务器上占用内存较多的程序后再启动,无,internal/diag/rules.go,1264,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.desktop,关闭占用内存较多的程序（如浏览器、游戏客户端）后再启动,无,internal/diag/rules.go,1266,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.heapTitle,内存不够,无,internal/diag/rules.go,1275,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.metaspace,类元数据空间（Metaspace）用完了：模组太多，或者 JVM 参数里给 Metaspace 设了上限,无,internal/diag/rules.go,1277,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.removeLimit,在「设置 → 启动与内存」里去掉 -XX:MaxMetaspaceSize 这类限制,无,internal/diag/rules.go,1278,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.increase,同时适当调高最大内存,无,internal/diag/rules.go,1278,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.exhausted,服务器运行中内存用完了（%s），最大内存设得太小,arg1 字符串 %s,internal/diag/rules.go,1284,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.raise,把最大内存调到 %d MB（现在是 %d MB，本机共 %d MB）,suggested 整数 %d，current 整数 %d，total 整数 %d,internal/diag/rules.go,1288,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.raiseHint,在「设置 → 启动与内存」里调高最大内存（模组服一般 6–8 GB）,无,internal/diag/rules.go,1290,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.memory.extra,装了很多模组或者在跑大范围地形生成的话，再预留一些,无,internal/diag/rules.go,1292,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.library,找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除,无,internal/diag/rules.go,919,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.file,找不到启动文件 %s，核心可能没有装完整，或文件已被删除,arg1 字符串 %s,internal/diag/rules.go,928,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.damaged,启动文件 %s 已损坏，无法打开,arg1 字符串 %s,internal/diag/rules.go,930,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.core,找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏,arg1 字符串 %s,internal/diag/rules.go,941,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.reinstall,重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变,无,internal/diag/rules.go,951,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.antivirus,若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装,无,internal/diag/rules.go,953,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.missing,核心文件缺失或已损坏,无,internal/diag/rules.go,957,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.missingFile,找不到核心文件 %s，核心可能没有装完整，或文件已被删除,arg1 字符串 %s,internal/diag/rules.go,1033,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.switchJava,请将此服务器切换为 Java %d 或更高版本（MineDeck 的下载列表里没有这样的版本，需自行安装）,arg1 整数 %d,internal/diag/rules.go,1096,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.useJava,请将此服务器切换为 Java %d 或更高版本（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java %d）,arg1 整数 %d，arg2 整数 %d,internal/diag/rules.go,1098,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.selectJava,请将此服务器切换为 Java %d（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）,arg1 整数 %d,internal/diag/rules.go,1100,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.version,Java 版本不对,无,internal/diag/rules.go,1109,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.needsJava,%s 需要 Java %d 或更高版本，当前使用的是 Java %d,arg1 字符串 %s，arg2 整数 %d，arg3 整数 %d,internal/diag/rules.go,1110,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.removeJvm,在「设置 → 启动与内存」中移除这些 JVM 参数，或更换支持它们的 Java 版本,无,internal/diag/rules.go,1149,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.flags,JVM 参数不被支持,无,internal/diag/rules.go,1153,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.unsupported,当前 Java 不支持这些启动参数，Java 虚拟机未能启动：,options 字符串列表,internal/diag/rules.go,1154,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。 与同句其余片段合并。,Go
+diagnostic.eulaLicense,没同意 EULA,无,internal/diag/rules.go,1361,详情内容区扣除侧栏，窄屏随页面,协议与授权需单独复核，不改变同意状态。,Go
+diagnostic.eula,服务器要求先同意 Minecraft EULA（最终用户许可协议）才能运行,无,internal/diag/rules.go,1362,详情内容区扣除侧栏，窄屏随页面,协议与授权需单独复核，不改变同意状态。,Go
+diagnostic.openEula,请阅读 https://aka.ms/MinecraftEULA ；若同意协议，请手动将服务器文件夹下 eula.txt 中的 eula=false 改为 eula=true 后重新启动,无,internal/diag/rules.go,1363,详情内容区扣除侧栏，窄屏随页面,协议与授权需单独复核，不改变同意状态。,Go
+diagnostic.confirmEula,这一步只能由你自己决定，AI 不能替你同意,无,internal/diag/rules.go,1364,详情内容区扣除侧栏，窄屏随页面,协议与授权需单独复核，不改变同意状态。,Go
+diagnostic.java.broken,Java 无法启动,无,internal/diag/rules.go,842,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.java.removed,文件可能已被杀毒软件删除或磁盘异常,无,internal/diag/rules.go,847,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.java.missing,文件可能被误删或磁盘异常,无,internal/diag/rules.go,849,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.java.missingPart,MineDeck 下载的 Java %d 缺少 %s，%s,arg1 整数 %d，arg2 字符串 %s，arg3 字符串 %s,internal/diag/rules.go,852,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.java.cannotRun,MineDeck 下载的 Java %d 无法启动，%s,arg1 整数 %d，arg2 字符串 %s,internal/diag/rules.go,854,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.java.redownload,重新下载 Java %d：先下载至临时位置，检查通过后再替换，服务器设置无需修改,arg1 整数 %d,internal/diag/rules.go,857,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.java.replace,或在「设置 → 启动与内存」中更换其他 Java,无,internal/diag/rules.go,858,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.java.source,这台服务器配置的本机 Java,无,internal/diag/rules.go,864,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.java.select,在「设置 → 启动与内存」中更换其他 Java（可选用或自动下载 MineDeck 的 Java 运行时）,无,internal/diag/rules.go,865,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.java.missingLinux,%s 缺少 %s，文件可能被误删或已损坏,arg1 字符串 %s，arg2 字符串 %s,internal/diag/rules.go,871,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.java.missingOther,%s 缺少 %s，文件可能已被杀毒软件删除或损坏,arg1 字符串 %s，arg2 字符串 %s,internal/diag/rules.go,873,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。,Go
+diagnostic.java.corrupt, 无法启动，运行时文件可能已损坏或被删除,source 文本,internal/diag/rules.go,875,详情内容区扣除侧栏，窄屏随页面,启动失败后的本地诊断。证据原文保留。 与同句其余片段合并。,Go
