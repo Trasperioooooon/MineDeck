@@ -10,6 +10,50 @@ const { waitForMotion } = require("./motion");
 const PNG_2X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEklEQVR4nGP4z8DwHwyYGBgAAAcBAQFXb5nAAAAAAElFTkSuQmCC";
 
 module.exports = {
+  "核心与游戏版本列表按内容显示细滚动条，支持拖动、搜索和切换核心": async t => {
+    const page = await t.open("#/new", { reducedMotion: "reduce" });
+    await page.waitForSelector(".s3-vrow.is-on");
+    const cores = ".s3-corecol > .s3-lwrap.k-scroll";
+    const versions = ".s3-vercol > .s3-lwrap.k-scroll";
+    await page.waitForSelector(cores + ".is-fits");
+    // 现有分类最多四个核心，正常高度能全部显示。只在用例中缩小可用高度。
+    await page.$eval(cores, el => { el.style.maxHeight = "120px"; });
+    for (const wrap of [cores, versions]) {
+      const list = wrap + " > .s3-list.k-scroll-body";
+      await page.hover(list);
+      const thumb = await page.waitForSelector(wrap + ".can-down:not(.can-up) > .k-thumb");
+      await t.until(() => thumb.evaluate(el => getComputedStyle(el).opacity === "1"), wrap + " 悬停时显示细条");
+      const b = await thumb.boundingBox();
+      t.ok(b.height > 0 && b.width === 4, wrap + " 细条宽 4 像素且高度为正");
+      t.eq(await page.$eval(list, el => getComputedStyle(el).getPropertyValue("--fb").trim()), "28px", "底端淡出 28 像素");
+      const x = b.x + b.width / 2;
+      const height = await page.$eval(list, el => el.clientHeight);
+      await page.mouse.move(x, b.y + b.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x, b.y + height);
+      await page.mouse.up();
+      await page.waitForSelector(wrap + ".can-up:not(.can-down) > .k-thumb");
+      t.eq(await page.$eval(list, el => getComputedStyle(el).getPropertyValue("--ft").trim()), "28px", "顶端淡出 28 像素");
+      t.ok(await page.$eval(list, el => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1), wrap + " 拖动到底");
+    }
+
+    await page.$eval(cores, el => { el.style.maxHeight = (el.firstElementChild.scrollHeight - 2) + "px"; });
+    await page.waitForSelector(cores + ".is-fits:not(.can-up):not(.can-down)");
+    t.eq(await page.$eval(cores + " > .s3-list", el => el.scrollHeight - el.clientHeight), 2, "构造 2 像素高度差");
+    t.ok(await page.isHidden(cores + " > .k-thumb"), "仅差 2 像素时隐藏细条");
+
+    await page.click('.s3-vrow[data-ver="1.12.2"]');
+    await page.fill(".s3-vfind-in", "1.21.4");
+    await page.waitForSelector(versions + ".is-fits .s3-vrow");
+    t.eq(await page.locator(".s3-vrow").count(), 1, "筛选后旧选中框不占用滚动空间");
+    await page.fill(".s3-vfind-in", "");
+    await page.waitForSelector(versions + ".can-down > .k-thumb");
+    await page.click('.s3-play[data-play="other"]');
+    await page.click('[data-core-pick="banner"]');
+    await page.waitForSelector(versions + ".is-fits .s3-vrow.is-on");
+    t.eq(await page.locator(".s3-vrow").count(), 2, "切换核心后按新版本列表更新");
+  },
+
   "原版 3 步与非原版 4 步、排除 other 核心、旧地址别名与深浅色无滚动条": async t => {
     const page = await t.open("#/create", { theme: "light" });
     await page.waitForFunction(() => location.hash === "#/new");

@@ -1430,7 +1430,7 @@ function setMachine(k) {
 setMachine(32);
 const isProxyCore = () => core === "velocity" || core === "waterfall";
 const slugOf = n => { let o = ""; for (const c of n) { if (/[0-9A-Za-z_-]/.test(c)) o += c; else if (c === " " || c === ".") o += "-"; } return o.replace(/^[-_]+|[-_]+$/g, ""); };
-// 存放位置那行：文件夹名取名称里的英文字母和数字（同程序），一个都没有就按创建那一刻的日期时间起名（同程序 inst/install.go，比如 server-20261126-153012）。
+// 存放位置那行：文件夹名取名称里的英文字母和数字（同程序），一个都没有就按创建那一刻的日期时间起名（同程序 inst/create.go，比如 server-20261126-153012）。
 // 名称和端口并成一行以后名称那栏窄了：「存放在」「更改位置…」都不写，文件夹图标加路径，整行点了就是更改位置，悬停看整句；
 // 放不下时省掉的是前面的上级目录，文件夹名留着（程序里前面是完整的盘符路径，更长）
 const ROOT = "MineDeck\\servers";

@@ -151,6 +151,7 @@
 }
 
 /* 浏览卡片列表 */
+.mc-scroll,
 .mc-lwrap {
   flex: 1;
   min-height: 0;
@@ -676,7 +677,8 @@ html[data-narrow] .mc-root {
 html[data-narrow] .mc-head { flex-wrap: wrap; row-gap: var(--sp-6); }
 html[data-narrow] .mc-title { flex-wrap: wrap; white-space: normal; }
 html[data-narrow] .mc-findin { flex: 1 1 100%; width: auto; }
-html[data-narrow] .mc-lwrap { flex: none; }
+html[data-narrow] .mc-scroll,
+html[data-narrow] .mc-lwrap { flex: none; max-height: none; overflow: visible; }
 html[data-narrow] .mc-grid { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
 html[data-narrow] .mc-drop { height: auto; min-height: var(--h-nav); padding: var(--sp-6) var(--sp-10); text-align: center; }
 html[data-narrow] .mc-unpick { position: relative; opacity: 1; }

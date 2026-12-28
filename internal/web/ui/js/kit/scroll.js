@@ -71,7 +71,10 @@ export function attachVScroll(target, { onMore = null, threshold = 160, fade = t
     const ch = list.clientHeight;
     const sh = list.scrollHeight;
     const st = list.scrollTop;
-    const fits = sh <= ch + 1;
+    // 窄屏下跟随整页滚动的列表，行入场时的位移也会增加 scrollHeight。
+    const scrollable = sh > ch + 1 && (!env.isNarrow || getComputedStyle(list).overflowY !== "visible");
+    // 细条的显示条件与淡出的 2px 容差一致。翻页仍按原来的 1px 容差判断。
+    const fits = !scrollable || sh <= ch + 2;
     wrap.classList.toggle("is-fits", fits);
     wrap.classList.toggle("can-up", fade && !fits && st > 2);
     wrap.classList.toggle("can-down", fade && !fits && st + ch < sh - 2);
@@ -83,10 +86,10 @@ export function attachVScroll(target, { onMore = null, threshold = 160, fade = t
       thumb.style.height = th + "px";
       thumb.style.top = pos + "px";
     }
-    const byPage = fits && !!pageScroller(); // 列表自己不滚、跟着整页滚（只在窄屏里有）
+    const byPage = !scrollable && !!pageScroller(); // 列表自己不滚、跟着整页滚（只在窄屏里有）
     const nearEnd = byPage
       ? ch > 0 && list.getBoundingClientRect().bottom <= viewH() + threshold
-      : !fits && st + ch >= sh - threshold;
+      : scrollable && st + ch >= sh - threshold;
     if (!nearEnd) {
       // 正在取下一批时不清：占位的骨架把列表撑长、暂时离开了底边，取失败骨架拿掉又回到底边，清了就会一遍遍地重发
       if (!loadingMore) lastMoreSh = 0;

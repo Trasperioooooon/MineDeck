@@ -269,8 +269,9 @@ export function createModCart(opts = {}) {
     threshold: 160,
     onMore: () => loadMore(),
   });
+  gridScroll.wrap.classList.add("mc-scroll");
 
-  const browseCol = h("div", { class: "mc-col mc-browse" }, browseHead, chipsWrap, gridWrap);
+  const browseCol = h("div", { class: "mc-col mc-browse" }, browseHead, chipsWrap, gridScroll.wrap);
 
   // 右栏：待装清单
   const cntEl = h("span", { class: "mc-cnt" });
@@ -288,6 +289,7 @@ export function createModCart(opts = {}) {
   const cartListEl = h("div", { class: "mc-clist" }, emptyEl);
   const cartWrap = h("div", { class: "mc-lwrap" }, cartListEl);
   const cartScroll = attachVScroll(cartWrap);
+  cartScroll.wrap.classList.add("mc-scroll");
 
   const noteEl = h("div", { class: "mc-cnote" });
 
@@ -305,7 +307,7 @@ export function createModCart(opts = {}) {
 
   const cartCol = h("div", { class: "mc-col mc-cart" },
     cartHead,
-    cartWrap,
+    cartScroll.wrap,
     noteEl,
     dropEl,
     fileInput,
