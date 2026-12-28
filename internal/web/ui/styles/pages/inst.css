@@ -72,10 +72,9 @@
 .px-avatar.is-icon { background: var(--icon-bg); }
 .px-avatar.is-icon img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
 
-/* ================= 页头：恒定 120 高（大面板 26 / 8） ================= */
+/* ================= 页头：单行时 120 高（大面板 26 / 8） ================= */
 .in-head {
   flex: none;
-  height: var(--h-head);
   border-radius: var(--r-panel);
   padding: var(--pad-panel);
   background: var(--surface);
@@ -83,11 +82,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--gap-col);
+  min-height: var(--h-head);
 }
 
 .in-cover {
   position: relative;
-  height: 60px;
   padding: var(--pad-panel);
   border-radius: calc(var(--r-panel) - var(--pad-panel));
   display: flex;
@@ -96,6 +95,7 @@
   background: var(--cover-unknown);
   overflow: hidden;
   flex: none;
+  min-height: 60px;
 }
 .in-cover[data-core="vanilla"] { background: var(--cover-vanilla); }
 .in-cover[data-core="paper"] { background: var(--cover-paper); }
@@ -134,9 +134,13 @@
   font-weight: var(--fw-bold);
   line-height: var(--lh-body);
   color: var(--text);
-  white-space: nowrap;
+  white-space: normal;
   overflow: hidden;
   text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 .in-meta {
   font-size: var(--fs-small);
@@ -161,6 +165,8 @@
   min-width: 84px;
   text-align: left;
   border: 0;
+  height: auto;
+  min-height: var(--h-nav);
 }
 .in-kv.is-go {
   cursor: pointer;
@@ -171,6 +177,7 @@
   font-size: var(--fs-mini);
   line-height: var(--lh-tight);
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .in-kv-v {
   font-family: var(--mono);
@@ -195,6 +202,8 @@
   flex-direction: column;
   justify-content: center;
   gap: var(--sp-6);
+  height: auto;
+  min-height: var(--h-nav);
 }
 .in-boot-bar {
   height: 6px;
@@ -225,6 +234,7 @@
   line-height: var(--lh-tight);
   color: var(--faint);
   white-space: nowrap;
+  flex-wrap: wrap;
 }
 .in-boot-steps .is-cur {
   color: var(--warning-text);
@@ -273,9 +283,10 @@
   display: flex;
   align-items: center;
   gap: var(--gap-col);
-  height: var(--h-btn);
   min-width: 0;
+  min-height: var(--h-btn);
 }
+.in-acts.is-wrap { flex-wrap: wrap; }
 .in-acts > .in-stbr,
 .in-acts > .in-addr,
 .in-acts > .k-btn { flex: none; }
@@ -351,6 +362,10 @@
   font-weight: var(--fw-medium);
   white-space: nowrap;
 }
+.in-addr:has(.is-ipv6) { min-height: var(--h-btn); height: auto; min-width: 0; }
+.in-addr-go:has(.is-ipv6) { min-height: var(--h-chip); height: auto; min-width: 0; }
+.in-addr-v.is-ipv6 { min-width: 0; white-space: normal; }
+.in-addr-v.is-ipv6 > span { white-space: nowrap; }
 .in-addr.is-off .in-addr-v { color: var(--faint); }
 .in-addr .k-btn-ico {
   border-radius: var(--r-pill);
@@ -492,8 +507,7 @@
   display: flex;
   align-items: center;
   gap: var(--sp-10);
-  height: var(--h-btn);
-  padding: 0 var(--sp-14);
+  padding: var(--sp-8) var(--sp-14);
   border: 0;
   border-radius: var(--r-pill);
   background: transparent;
@@ -505,6 +519,8 @@
   text-align: left;
   flex: none;
   transition: color var(--dur-hover) var(--ease-std);
+  min-height: var(--h-btn);
+  overflow-wrap: anywhere;
 }
 .in-tab:hover { color: var(--text); }
 .in-tab.is-on { color: var(--accent-text); }
@@ -520,8 +536,7 @@
   z-index: var(--z-raised);
   display: flex;
   align-items: center;
-  height: var(--h-pill);
-  padding: 0 var(--sp-14) 0 var(--sp-40);
+  padding: var(--sp-6) var(--sp-14) var(--sp-6) var(--sp-40);
   border: 0;
   border-radius: var(--r-pill);
   background: transparent;
@@ -533,6 +548,8 @@
   text-align: left;
   flex: none;
   transition: color var(--dur-hover) var(--ease-std);
+  min-height: var(--h-pill);
+  overflow-wrap: anywhere;
 }
 .in-sub:hover { color: var(--text); }
 .in-sub.is-on { color: var(--text); font-weight: var(--fw-bold); }
@@ -1091,10 +1108,19 @@ html[data-narrow] .in-acts > .in-stbr { padding: 0 var(--sp-14); }
 html[data-narrow] .in-acts > .in-stbr,
 html[data-narrow] .in-acts > .k-btn { flex: 1 1 auto; justify-content: center; }
 html[data-narrow] .in-acts > .in-addr { flex: 1 1 100%; min-width: 0; }
+/* 复制键向右扩展，避开地址键的点击区。 */
+html[data-narrow] .in-addr .k-btn-ico::before { left: -2px; right: -6px; }
 html[data-narrow] .in-addr-go { flex: 1; min-width: 0; }
 html[data-narrow] .in-addr-v { overflow: hidden; text-overflow: ellipsis; }
-html[data-narrow] .in-ntc { flex: 1 1 100%; }
-html[data-narrow] .in-ntc-t { flex: 1; text-align: left; line-height: var(--h-btn); }
+html[data-narrow] .in-ntc { flex: 1 1 100%; height: auto; min-height: var(--h-btn); }
+html[data-narrow] .in-ntc > .k-btn {
+  min-width: 0;
+  height: auto;
+  min-height: var(--h-chip);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-narrow] .in-ntc-t { flex: 1; min-width: 30px; text-align: left; line-height: var(--h-btn); }
 
 html[data-narrow] .in-body { display: block; }
 html[data-narrow] .in-tab { padding: 0 var(--sp-12); gap: var(--sp-6); }
@@ -1138,3 +1164,7 @@ html[data-narrow] .in-pend-main { flex-wrap: wrap; }
 html[data-narrow] .in-pend-info { flex: 1 1 calc(100% - 40px); }
 html[data-narrow] .in-pend-list { max-height: none; }
 html[data-narrow] .in-pend-sub { flex-wrap: wrap; }
+
+/* 工具栏折行后相邻按键仍保留独立的点击区。 */
+html[data-narrow] .in-ctb .k-btn-ico::before { inset: -2px; }
+html[data-narrow] .in-ctb .k-sw::before { inset: -2px; }

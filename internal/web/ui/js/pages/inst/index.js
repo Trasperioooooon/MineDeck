@@ -16,9 +16,11 @@ import { closeMenu, openMenu } from "../../kit/menu.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSlider } from "../../kit/slide.js";
 import { emptyState, errorState, pageState, skeletonRows } from "../../kit/states.js";
+import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { avatar, CORE_COLORS } from "../../lib/pixel16.js";
+import { addressText } from "../../parts/create/address.js";
 import { openDeleteDialog } from "../../parts/delete-dialog.js";
 import { openExportDialog } from "../../parts/export-dialog.js";
 import {
@@ -146,7 +148,27 @@ export function mount(ctx) {
 
   // 壳层常驻节点
   let shellNodes = null;
+  const nameSize = new ResizeObserver(entries => {
+    for (const { target } of entries) setTip(target, target.scrollHeight > target.clientHeight + 1 ? target.textContent : "");
+  });
+  // 常驻提示原本会收窄，保留查看全文的入口。只有收窄后仍挤掉操作时才换行。
+  const actionSize = new ResizeObserver(() => {
+    const row = shellNodes?.head.querySelector(".in-acts");
+    if (!row) return;
+    row.classList.remove("is-wrap");
+    if (env.isNarrow) return;
+    const notice = row.querySelector(".in-ntc");
+    if (row.scrollWidth > row.clientWidth + 1 || (notice && notice.scrollWidth > notice.clientWidth + 1)) {
+      row.classList.add("is-wrap");
+    }
+  });
   let navSlider = null;
+  // 侧栏自身尺寸不变时，前一项换行仍会移动选中项。首帧交给切页动画定位。
+  let navMeasured = false;
+  const navSizes = new ResizeObserver(() => {
+    if (navMeasured) navSlider?.place(false);
+    navMeasured = true;
+  });
   let activeTabKey = "";
   let activeTabCtx = null;
   let activeTabHandle = null;
@@ -200,6 +222,9 @@ export function mount(ctx) {
     closeNtp({ instant: true });
     closeMenu({ instant: true });
     destroyTab();
+    nameSize.disconnect();
+    actionSize.disconnect();
+    navSizes.disconnect();
     if (navSlider) { navSlider.destroy(); navSlider = null; }
     shellNodes = null;
     lastHeadSig = "";
@@ -763,7 +788,7 @@ export function mount(ctx) {
       onclick: () => router.go(instPath("net")),
     },
       h("span", { html: icon(addr.kind === "public" ? "globe" : "link") }).firstElementChild,
-      h("span", { class: "in-addr-v", text: addr.addr || addr.label }),
+      addressText("in-addr-v", addr.addr || addr.label),
     );
     const addrCopy = addr.addr
       ? createCopyButton({ text: addr.addr, label: addr.label, tip: addr.tip })
@@ -804,6 +829,11 @@ export function mount(ctx) {
 
     const acts = h("div", { class: "in-acts" }, stBadge, restartBtn, mainBtn, addrPill, ntcPill, h("span", { class: "k-sp" }));
     shellNodes.head.replaceChildren(cover, acts);
+    nameSize.disconnect();
+    actionSize.disconnect();
+    nameSize.observe(cover.querySelector(".in-nm"));
+    actionSize.observe(acts);
+    for (const el of acts.querySelectorAll("button")) actionSize.observe(el);
   }
 
   function paintNavAndTab({ animateSlide = true } = {}) {
@@ -848,6 +878,9 @@ export function mount(ctx) {
         }
       }
       shellNodes.snav.replaceChildren(...(hl ? [hl] : []), ...items);
+      navSizes.disconnect();
+      navMeasured = false;
+      for (const item of items) navSizes.observe(item);
       if (navSlider) requestAnimationFrame(() => { if (navSlider) navSlider.place(animateSlide); });
     }
 

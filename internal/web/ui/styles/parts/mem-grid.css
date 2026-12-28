@@ -289,3 +289,6 @@ html[data-narrow] .mg-bar { flex: 1 1 100%; touch-action: pan-y; } /* 竖着划�
 html[data-narrow] .mg-step-wrap { width: auto; flex: 1 1 100%; }
 html[data-narrow] .mg-pre { flex-wrap: wrap; row-gap: var(--sp-6); }
 html[data-narrow] .mg-low { margin-left: 0; flex: 1 1 100%; }
+
+/* 缩小加减键朝向数值的透明区域，给中间的输入入口留出点击范围。 */
+html[data-narrow] .mg-step-wrap .k-btn-ico::before { left: -2px; right: -2px; }
