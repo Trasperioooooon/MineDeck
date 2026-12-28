@@ -58,7 +58,7 @@ type Service struct {
 	sessions map[string]*Session
 }
 
-// New 读回保存的会话，登记提案处理完的回调。不联网。
+// New 读回保存的会话，登记提案确认和处理结果的回调。不联网。
 func New(o Options) *Service {
 	if o.Now == nil {
 		o.Now = time.Now
@@ -68,6 +68,7 @@ func New(o Options) *Service {
 	}
 	s := &Service{reg: o.Ops, ai: o.AI, dir: o.Dir, redact: o.Redact, now: o.Now, protected: o.Protected, sessions: map[string]*Session{}}
 	s.loadAll()
+	o.Ops.OnConfirming(s.onConfirming)
 	o.Ops.OnResolve(s.onResolve)
 	return s
 }
@@ -197,6 +198,11 @@ type Wait struct {
 	Confirmed     bool                     `json:"confirmed,omitempty"`     // 本批有提案经人确认并执行（包括执行失败）
 	ResponseBytes int64                    `json:"responseBytes,omitempty"` // 同一轮跨确认卡片的回复额度
 	resumePending bool                     // 最后一张卡片在后台准备暂停时已处理
+	executing     map[string]bool          // 已确认、尚无结局的操作，只在当前进程内有效
+}
+
+func (w *Wait) waiting() bool {
+	return w != nil && len(w.Results)+len(w.executing) < len(w.Calls)
 }
 
 // 同批调用全部收齐后才换额度，避免快速确认给本批余下的调用追加额度。
@@ -400,7 +406,7 @@ func (s *Service) List(who ops.Caller) ([]Summary, error) {
 	for _, sess := range all {
 		sess.mu.Lock()
 		out = append(out, Summary{ID: sess.ID, Title: sess.Title, Inst: sess.Inst, Updated: sess.Updated, Origin: origin(sess.Origin),
-			Actor: sess.Origin.Actor, Busy: sess.busy, Waiting: sess.Wait != nil, Stale: s.stale(sess)})
+			Actor: sess.Origin.Actor, Busy: sess.busy, Waiting: sess.Wait.waiting(), Stale: s.stale(sess)})
 		sess.mu.Unlock()
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Updated.After(out[j].Updated) })
@@ -663,7 +669,7 @@ func (s *Service) staleFor(sess *Session, cur ai.Current) string {
 
 func (s *Service) viewLocked(sess *Session) *View {
 	v := &View{ID: sess.ID, Title: sess.Title, Inst: sess.Inst, Created: sess.Created, Updated: sess.Updated, Origin: origin(sess.Origin),
-		Actor: sess.Origin.Actor, Model: s.ai.Current().Model, Preset: sess.AI.Preset, Busy: sess.busy, Waiting: sess.Wait != nil,
+		Actor: sess.Origin.Actor, Model: s.ai.Current().Model, Preset: sess.AI.Preset, Busy: sess.busy, Waiting: sess.Wait.waiting(),
 		Stale: s.stale(sess), AdviceOnly: sess.AdviceOnly, Long: sess.Long, Vision: s.ai.SupportsVision(), Quota: s.quota()}
 	if v.Model == "" {
 		v.Model = sess.AI.Model
@@ -680,13 +686,13 @@ func (s *Service) viewLocked(sess *Session) *View {
 	}
 	v.Items = make([]*Item, len(sess.Items))
 	for i, it := range sess.Items {
-		v.Items[i] = slim(it)
+		v.Items[i] = sess.slim(it)
 	}
 	return v
 }
 
-// slim 给界面的一条：去掉工具交还给 AI 的原文（太大，要看时单独取）。
-func slim(it *Item) *Item {
+// slim 给界面的一条：去掉工具交还给 AI 的原文，只在快照中标记正在执行的提案。调用方持有 sess.mu。
+func (sess *Session) slim(it *Item) *Item {
 	c := *it
 	c.Sent = ""
 	if len(it.Tools) > 0 {
@@ -697,6 +703,9 @@ func slim(it *Item) *Item {
 			if t.Proposal != nil {
 				p := *t.Proposal // 快照发出后，用户可能已经处理卡片并改了结局
 				tc.Proposal = &p
+				if tc.Status == "pending" && sess.Wait != nil && sess.Wait.executing[p.ID] {
+					tc.Status = "running"
+				}
 			}
 			c.Tools[i] = &tc
 		}

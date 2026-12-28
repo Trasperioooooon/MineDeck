@@ -62,6 +62,11 @@ async function pushSession(t, patch) {
   return s.id;
 }
 
+const runningTool = () => ({
+  id: "call_running", name: "instance_props_set", level: "W", title: "修改设置", status: "running",
+  proposal: { id: "p_running", op: "instance.props.set", title: "修改设置", level: "W", args: {} },
+});
+
 // 等底部确认框出现（确认框顶替输入框）
 async function waitDock(t, page, text = "") {
   const dock = page.locator(".as-dock:not([hidden]) .as-dk").first();
@@ -1474,6 +1479,98 @@ module.exports = {
     await waitDock(t, page, "更早开始的会话提案");
     t.mock.state.mcp.pending.push(first); // 放行前放回去，让那次确认照常走完
     release();
+  },
+
+  "助手执行中：仿真后端拒绝普通消息、带附件的消息和继续回复": async t => {
+    await t.state({ ai: AI_ON, asst: { reset: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    const id = await pushSession(t, { items: [{ id: "i1", kind: "assistant", tools: [runningTool()] }] });
+    await page.waitForSelector(".as-tr.running");
+    t.allowStatus(409);
+    const responses = await page.evaluate(async id => {
+      const { api } = await import("./js/core/api.js");
+      const form = new FormData();
+      form.append("text", "下一条");
+      form.append("file_0", new File(["sample"], "sample.txt", { type: "text/plain" }));
+      const replies = [];
+      for (const [path, body] of [["messages", { text: "下一条" }], ["messages", form], ["continue", {}]]) {
+        try {
+          await api.post(`/api/assistant/sessions/${id}/${path}`, body);
+          replies.push(200);
+        } catch (e) { replies.push([e.status, e.raw]); }
+      }
+      return replies;
+    }, id);
+    t.eq(responses, Array(3).fill([409, "正在执行…"]), "执行完成前不得提前开新一轮");
+    t.eq(t.mock.state.asst.sessions[0].items.length, 1, "没有新增消息");
+  },
+
+  "助手执行中：同批读取卡处理完不提前接续或残留待确认提示": async t => {
+    await t.state({ ai: AI_ON, asst: { reset: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    const read = { id: "r1", name: "file_read", title: "读取本机文件", level: "R", status: "pending",
+      proposal: { id: "rd_1", kind: "read", path: "sample.log", label: "sample.log" } };
+    await pushSession(t, { waiting: true, items: [{ id: "i1", kind: "assistant", tools: [runningTool(), read] }] });
+    const dock = await waitDock(t, page, "读取本机文件");
+    await dock.locator('[data-act="rdno"]').click();
+    await waitComposer(t, page);
+    const s = t.mock.state.asst.sessions[0];
+    t.eq([s.waiting, s.busy, s.items.length], [false, false, 1], "另一项还在执行，不能自动回复");
+    await t.until(async () => !/待确认|直接发新消息/.test(await page.textContent(".as-stl")), "旧提示应清除");
+    t.ok(await page.locator(".as-tr.running").isVisible(), "仍显示执行中的操作");
+  },
+
+  "助手执行中：单独收到工具行增删时及时更新发送键": async t => {
+    await t.state({ ai: AI_ON, asst: { reset: true } });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    await page.fill(".as-ta", "保留草稿");
+    await t.until(() => t.mock.state.asst.sessions[0]?.subs.size > 0, "会话事件流应就绪");
+    const emit = e => {
+      for (const stream of t.mock.state.asst.sessions[0].subs) stream.write(`data: ${JSON.stringify(e)}\n\n`);
+    };
+    emit({ type: "item", item: { id: "i1", kind: "assistant", tools: [runningTool()] } });
+    await page.waitForSelector(".as-tr.running");
+    t.eq(await page.getAttribute(".as-snd", "aria-disabled"), "true", "执行中立即拦住发送");
+    emit({ type: "remove", id: "i1" });
+    await page.waitForSelector(".as-tr.running", { state: "detached" });
+    t.eq(await page.getAttribute(".as-snd", "aria-disabled"), null, "移除后可再次发送");
+    t.eq(await page.inputValue(".as-ta"), "保留草稿", "更新不清除输入");
+  },
+
+  "助手确认后重新加载：操作执行中不再询问，不会过期，结束后只接一次结果": async t => {
+    await t.state({ ai: AI_ON, asst: { reset: true } });
+    const page = await t.open("#/", { setup: ctx => ctx.clock.install() });
+    await openDrawer(t);
+    await page.fill(".as-ta", "把人数改成 10");
+    await page.press(".as-ta", "Enter");
+    const dock = await waitDock(t, page, "修改 server.properties");
+    const asst = t.mock.state.asst;
+    let release;
+    asst.confirmGate = new Promise(r => { release = r; });
+    const running = page.locator('.as-tr.running:has-text("修改 server.properties")');
+    try {
+      await dock.getByText("确认执行", { exact: true }).click();
+      await t.until(() => asst.executed.length === 1, "后端已接受确认");
+      await t.until(() => running.isVisible(), "当前页面显示正在执行");
+      await page.reload();
+      await openDrawer(t);
+      await t.until(() => running.isVisible(), "刷新后仍显示正在执行");
+      t.eq(await page.locator(".as-dock .as-dk").count(), 0, "不再显示确认框");
+      await page.clock.fastForward(310000);
+      t.eq(await page.locator(".as-oc.expired").count(), 0, "超过原有效期没有变成过期");
+      t.ok(!/待确认|已过期|继续回复/.test(await page.textContent(".as-stl") || ""), "不提示待确认或继续");
+      await page.fill(".as-ta", "下一条草稿");
+      t.eq(await page.getAttribute(".as-snd", "aria-disabled"), "true", "本次操作完成前不能发新消息作废它");
+      t.eq(asst.executed.length, 1, "没有重复发起操作");
+    } finally { release(); }
+    await t.until(() => page.locator(".as-oc.confirmed").isVisible(), "收到真实结局");
+    await t.until(async () => (await page.getAttribute(".as-snd", "aria-label")) === "发送消息" && !(await page.getAttribute(".as-snd", "aria-disabled")), "自动接续后可以发送");
+    t.eq(await page.inputValue(".as-ta"), "下一条草稿", "期间草稿保留");
+    t.eq(await running.count(), 0, "执行中状态收起");
+    t.eq(await page.locator(".as-oc.confirmed").count(), 1, "结果只有一条");
   },
 
   "确认框：执行得比有效期还久，不当成过期": async t => {

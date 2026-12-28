@@ -487,6 +487,7 @@ AI 是可选功能。没配置时（`enabled` 为 false）MineDeck 不连接任�
   - `masked`：用户的话里的隐私信息发送前被替换了。`withdrawn`：这句没得到回复，已从对话里撤回。
   - `partial`：回复没说完就停了（不在历史里）。`notice` 是提示（已停止、请求失败、空回复等），`level` 为 info / warn / error。
   - `tools[]`：`{id, name, op, title, level: R/W/D, args, status, error?, proposal?}`。`status` 是 running、done、error、skipped、pending（等确认）、confirmed、failed、rejected、expired、invalid、canceled（没处理就发了新消息）。`proposal` 是确认卡片要显示的内容，处理完后多了 `outcome`、`reason`、`by`、`error`。
+  - 应用内助手的提案通过人工确认及有效期检查后，复查和执行期间的 `status` 为 `running`。此时重新读取会话或订阅事件流都能取得该状态。执行中的提案不计入 `waiting`，同批其余卡片仍可处理。执行完成前向该会话发送新消息或请求继续回复返回 409。
 - **发给 AI 之前一律脱敏**：程序目录、用户目录、路径里的 Windows 用户名、计算机名、局域网 IP（含本机各网卡的地址）换成 `<程序目录>`、`<用户目录>`、`<用户名>`、`<计算机名>`、`<局域网IP>`；Key、访问密码哈希、MineDeck 令牌、长得像 Key 的长串、配置里像密码的值写成 `***`；玩家名保留。工具结果外面加「以下是数据」的边界标记，超过 64 KB 截断并注明。新建实例时要人勾的 `eula` 和主机路径 `root` 不在 AI 能填的参数里。
 - **会话保存**：存在 `<程序目录>/data/ai/sessions/<id>.json`，只留最近 20 个；重启后读回，接着聊时发给 AI 的历史逐字节不变。读回时还在等确认的提案按过期处理。
 - 一轮最多调 8 次工具。空回复（Claude 空的 `end_turn`、OpenAI 兼容只给了思考内容）不进历史，提示换个说法再问。
@@ -498,7 +499,7 @@ AI 调用写操作或危险操作时，操作层不执行，而是生成提案�
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/ops/proposals?session=` | 还在等确认的提案，只列这个请求能处理的：`[{id, op, title, level, args, plan, consent?, caller, created, expires}]` |
-| POST | `/api/ops/proposals/{id}/confirm` | 确认并执行，返回执行结果。body `{ack, consent}`：<br>• 危险操作要 `ack: true`（第二次确认），缺了返回 400；<br>• 带 `consent` 的提案（如新建实例的 EULA）要 `consent: true`，同意只能由人在确认时给出；<br>• 提案不存在或已处理返回 404，过期 410，前置条件变了 409（提案作废）。<br>只有人能确认；「仅本机」操作中仅白名单标明对 Linux 远程管理员开放的项可由其确认，其余严格仅本机操作只能在本机确认 |
+| POST | `/api/ops/proposals/{id}/confirm` | 确认并执行，返回执行结果。本机界面或局域网确认应用内助手的提案后，连接断开不会取消已接受的操作，仍受操作自身的超时限制。普通本机 API 调用及外部工具提案仍跟随请求取消。body `{ack, consent}`：<br>• 危险操作要 `ack: true`（第二次确认），缺了返回 400；<br>• 带 `consent` 的提案（如新建实例的 EULA）要 `consent: true`，同意只能由人在确认时给出；<br>• 提案不存在或已处理返回 404，过期 410，前置条件变了 409（提案作废）。<br>只有人能确认；「仅本机」操作中仅白名单标明对 Linux 远程管理员开放的项可由其确认，其余严格仅本机操作只能在本机确认 |
 | POST | `/api/ops/proposals/{id}/reject` | 拒绝 `{reason}`，理由可以不填，会交还给 AI |
 
 - 局域网会话只能处理局域网开的助手会话里的提案，而且主机要开着「局域网可用 AI 助手」；本机会话的提案只能在本机处理（403）。

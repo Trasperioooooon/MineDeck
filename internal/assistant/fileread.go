@@ -895,7 +895,9 @@ func (s *Service) DecideFileRead(who ops.Caller, sessID, readID, decision string
 	if it != nil {
 		s.publishItem(sess, it)
 	}
-	if all && !busy {
+	if !all {
+		s.publishState(sess)
+	} else if !busy {
 		s.resume(sess)
 	}
 	return v, nil

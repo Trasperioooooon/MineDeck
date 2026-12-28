@@ -1445,6 +1445,7 @@ function asstOverQuota(state, s, { text = "", attach = false, blocks = [], imgs 
 }
 // 发消息前先查这个会话现在能不能开始（同后端 canStart，在估额度之前）：会话不能接着用回 409，今天的额度用完回 429
 function asstCannotStart(state, s) {
+  if (asstHasProposal(s, "running")) return [409, "正在执行…"];
   const stale = asstStale(state, s);
   if (stale) return [409, stale];
   const q = asstQuota(state);
@@ -1629,6 +1630,7 @@ async function asstTurn(state, s, steps, fromUser = false) {
   s.stop = false; s.withdrew = false; s.busy = false; s.updated = new Date().toISOString();
   asstState(state, s);
 }
+const asstHasProposal = (s, status) => s.items.some(it => (it.tools || []).some(t => t.proposal && t.status === status));
 // 确认卡片处理完：记下结果，接着回复（同后端：结果交还给 AI）
 function asstResolve(state, s, t, outcome, by, reason) {
   Object.assign(t.proposal, { outcome, by, reason: reason || undefined });
@@ -1642,9 +1644,13 @@ function asstResolve(state, s, t, outcome, by, reason) {
       ? "用户没有处理这张确认卡片，直接发了新消息，提案已取消，没有执行。"
       : "没有执行。";
   }
-  s.waiting = false;
+  s.waiting = asstHasProposal(s, "pending");
   const it = s.items.find(x => (x.tools || []).includes(t));
   asstEmit(s, { type: "item", item: asstSlim(it) });
+  if (s.waiting || asstHasProposal(s, "running")) {
+    asstState(state, s);
+    return;
+  }
   const step = s.after; s.after = null;
   // 作废（没处理就发了新消息）：同后端 settleWait，「已作废」的结果照样交回给工具，对话末尾是工具结果；
   // 接着那句新消息要是第一次请求就失败或停下、被撤回，对话回到这里，仍然等着回复
@@ -1689,7 +1695,12 @@ async function asstHandler(state, req, res, p, m, u) {
     if (pm[2] === "reject") { asstResolve(state, x.s, x.t, "rejected", who, String(b.reason || "").trim()); return ok(res, "ok"), true; }
     if (pr.level === "D" && !b.ack) return err(res, 400, "这是危险操作，需要再确认一次"), true;
     if (pr.consent && !b.consent) return err(res, 400, `需要先勾选「${pr.consent.text}」`), true;
+    x.t.status = "running";
+    x.s.waiting = asstHasProposal(x.s, "pending");
+    asstEmit(x.s, { type: "item", item: asstSlim(x.s.items.find(it => it.tools?.includes(x.t))) });
+    asstState(state, x.s);
     S.executed.push({ op: pr.op, args: pr.args, ack: !!b.ack, consent: !!b.consent });
+    if (S.confirmGate) await S.confirmGate; // 用例按住已接受的操作，刷新页面后再放行
     asstResolve(state, x.s, x.t, "done", who);
     return ok(res, { result: "ok" }), true;
   }
@@ -1747,6 +1758,7 @@ async function asstHandler(state, req, res, p, m, u) {
     return ok(res, { lead, text, chars: text.length, tokens: Math.round(text.length * 0.6) }), true;
   }
   if (sub === "stop" && m === "POST") { if (s.busy) s.stop = true; return ok(res, "ok"), true; }
+  if ((sub === "continue" || sub === "messages") && m === "POST" && asstHasProposal(s, "running")) return err(res, 409, "正在执行…"), true;
   if (sub === "continue" && m === "POST") {
     const pendingTools = s.items.flatMap(it => (it.tools || []).filter(t => t.status === "pending").map(t => ({ it, t })));
     const now = S.proposalNow ?? Date.now(); // 测试推进浏览器时钟时，按同一时刻判定到期。
@@ -8828,7 +8840,7 @@ async function stage6Handler(state, req, res, p, m, seg, u) {
     s.updated = new Date().toISOString();
     asstEmit(s, { type: "item", item: asstSlim(targetItem) });
     asstState(state, s);
-    if (!s.waiting && !s.busy) {
+    if (!s.waiting && !s.busy && !asstHasProposal(s, "running")) {
       asstTurn(state, s, [{
         text: decision === "reject"
           ? "好的，未读取客户端日志。可在客户端「多人游戏」中选中这台服务器、点「编辑」，核对地址末尾的端口是否为 25565。"
