@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 启动画面的底色，与方块配色的页面底色相同 -->
 <resources>
-    <color name="launcher_background">#F2F2F7</color>
-    <color name="launch_background">#F2F2F7</color>
+    <color name="launch_background">#F0ECE1</color>
 </resources>

@@ -1,7 +1,9 @@
-<!-- 通知栏图标，由 deploy/macos/StatusTemplate@2x.png 的像素转成，系统只取透明度。 -->
+<!-- 由 tool/gen_icons.py 生成，图形与 Mac 菜单栏图标相同 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
-    android:viewportWidth="36" android:viewportHeight="36">
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M16,3h4v1h-4zM14,4h8v1h-8zM12,5h12v1h-12zM10,6h16v1h-16zM8,7h20v1h-20zM7,8h23v1h-23zM5,9h26v1h-26zM6,10h24v1h-24zM8,11h20v1h-20zM9,12h18v1h-18zM4,13h2v1h-2zM11,13h14v1h-14zM30,13h2v1h-2zM4,14h4v1h-4zM13,14h10v1h-10zM28,14h4v1h-4zM4,15h5v1h-5zM15,15h6v1h-6zM27,15h5v1h-5zM4,16h7v1h-7zM17,16h2v1h-2zM25,16h7v1h-7zM4,17h9v1h-9zM23,17h9v1h-9zM4,18h2v1h-2zM9,18h6v1h-6zM21,18h11v1h-11zM4,19h2v1h-2zM11,19h6v1h-6zM19,19h13v1h-13zM4,20h4v1h-4zM13,20h4v1h-4zM19,20h13v1h-13zM4,21h5v1h-5zM14,21h3v1h-3zM19,21h13v1h-13zM4,22h2v1h-2zM8,22h3v1h-3zM14,22h3v1h-3zM19,22h13v1h-13zM4,23h2v1h-2zM10,23h3v1h-3zM14,23h3v1h-3zM19,23h13v1h-13zM4,24h3v1h-3zM12,24h5v1h-5zM19,24h13v1h-13zM4,25h5v1h-5zM14,25h3v1h-3zM19,25h13v1h-13zM4,26h6v1h-6zM14,26h3v1h-3zM19,26h13v1h-13zM6,27h6v1h-6zM14,27h3v1h-3zM19,27h11v1h-11zM8,28h9v1h-9zM19,28h9v1h-9zM10,29h7v1h-7zM19,29h7v1h-7zM12,30h5v1h-5zM19,30h5v1h-5zM14,31h3v1h-3zM19,31h3v1h-3zM15,32h2v1h-2zM19,32h2v1h-2z"/>
+    android:viewportWidth="18" android:viewportHeight="18">
+    <group android:translateX="0" android:translateY="0">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+            android:pathData="M9.00,1.20L15.90,4.85L9.00,8.50L2.10,4.85ZM2.10,6.35L8.30,9.63L8.30,16.53L2.10,13.25ZM3.22,8.60L7.18,10.70L7.18,12.01L3.22,9.91ZM3.22,10.87L7.18,12.97L7.18,14.28L3.22,12.18ZM15.90,6.35L9.70,9.63L9.70,16.53L15.90,13.25Z"/>
+    </group>
 </vector>
