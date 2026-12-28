@@ -101,7 +101,6 @@ export function mount(ctx) {
           local: Array.isArray(restored.cartSummary.local) ? restored.cartSummary.local.slice() : [],
         }
       : { count: 0, localCount: 0, total: 0, items: [], local: [] },
-    lastAddonFamily: restored?.lastAddonFamily || "", // 同 draftCheck.family，跟表单草稿一起存
     verLoading: false,
     submitting: false,
   };
@@ -124,7 +123,7 @@ export function mount(ctx) {
   let pathNoteEl = null;
   let eulaRowEl = null;
   let eulaMsgEl = null;
-  const draftCheck = createDraftCheck(ctx.api, st.lastAddonFamily);
+  const draftCheck = createDraftCheck(ctx.api, restored?.lastAddonFamilyId || restored?.lastAddonFamily);
   let cartBusy = false; // 正在等清单落定（leaveCart）
 
   let memInfo = memInfoFromApp(appInfo.value);
@@ -391,7 +390,6 @@ export function mount(ctx) {
         if (!st.nameTouched) st.name = defaultServerName();
         if (!st.memTouched) st.xmxMb = defaultMemForCore();
         if (draftCheck.pick(info.core)) st.cartSummary = { count: 0, localCount: 0, total: 0, items: [], local: [] };
-        st.lastAddonFamily = draftCheck.family;
         syncNav();
       },
       onPickNext: info => {
@@ -760,7 +758,7 @@ export function mount(ctx) {
           return api.post("/api/instances", build ? { ...body, build } : body);
         },
         record: async id => {
-          saveFormDraft(id, { route: "/new", flow: "", state: { ...st, submitting: false } });
+          saveFormDraft(id, { route: "/new", flow: "", state: { ...st, ...draftCheck.fields, submitting: false } });
           saveTaskMeta(id, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
           // B3-20：草稿待装清单非空时标记目标服务器并交给任务页自动衔接安装
           if (st.core !== "vanilla") {
