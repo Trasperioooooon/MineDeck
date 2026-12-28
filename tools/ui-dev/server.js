@@ -5519,7 +5519,7 @@ function handler(state, ui, portOf) {
         const pth = String((await readBody(req)).path || "").trim();
         const isFileLike = /\.(?:mdpack|mrpack|zip|jar|7z|rar|tar|gz|tgz|json|txt|properties|yml|yaml|toml|bat|sh|exe|log|dat|png)$/i.test(pth);
         if (!pth || isFileLike || (state.stage3 && Array.isArray(state.stage3.nonDirPaths) && state.stage3.nonDirPaths.includes(pth))) {
-          return err(res, 400, "文件夹不存在");
+          return err(res, 400, "文件夹不存在", "", { dirMissing: true });
         }
         state.lastOpenPath = pth;
         if (state.stage3) state.stage3.lastOpenPath = pth;

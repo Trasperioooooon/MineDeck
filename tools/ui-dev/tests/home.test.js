@@ -479,6 +479,33 @@ module.exports = {
     await t.until(async () => (await detail.textContent(".in-addr-v")) === pub, "成功后恢复公网地址", 6000);
   },
 
+  "首页备份文件夹：优先按字段提示，兼容旧响应的状态码和原文": async t => {
+    t.allowStatus(400, 404, 409, 500);
+    let reply;
+    const page = await t.open("#/", {
+      setup: ctx => ctx.route("**/api/openpath", r => r.fulfill(reply)),
+    });
+    await waitReady(page);
+    for (const [status, error, dirMissing, mild] of [
+      [409, "unavailable", true, true],
+      [400, "文件夹不存在", false, false],
+      [404, "unavailable", undefined, true],
+      [500, "no such file", undefined, true],
+      [500, "读取失败", undefined, false],
+    ]) {
+      reply = { status, json: { ok: false, error, dirMissing } };
+      await page.click('.hm-lc[data-inst="机械动力整合包"] .hm-more');
+      await page.click('#menus .k-menu-it:has-text("备份")');
+      await page.waitForSelector("#toasts .k-toast-msg");
+      const text = await page.textContent("#toasts .k-toast-msg");
+      if (mild) t.eq(text, "还没有创建过备份，备份文件夹尚未生成", "未创建备份");
+      else t.ok(text.startsWith("无法打开文件夹"), "其他错误仍进入报错提示：" + text);
+      t.eq(await page.locator("#toasts .k-toast.is-err").count(), mild ? 0 : 1, "提示类型");
+      await page.evaluate(async () => (await import("./js/kit/toast.js")).clearToasts());
+      await page.waitForSelector("#toasts .k-toast", { state: "detached" });
+    }
+  },
+
   "大卡更多菜单打开文件夹（本机 / 备份未建提示 / 局域网全置灰）及隧道出错静默降级": async t => {
     // 1) 本机 + 隧道 503 故障：首页不阻断，打开文件夹菜单按核心列子目录并调 /opendir 与 /openpath
     await t.state({ tunnelsLoadFail: "corrupt" });
@@ -777,7 +804,7 @@ module.exports = {
     t.eq(panelInfo.w, 460, "提示浮层宽 460px");
     t.eq(panelInfo.visibleTaskIds, ["t-run", "t-pend", "t-fail", "t-warn"], "任务分组顺序与过滤");
     t.eq(panelInfo.pendGoAccent, true, "有待处理文件的任务「前往处理」应为强调色");
-    t.ok(panelInfo.foldText.includes("另外 2 个已结束的任务"), "折叠行文案：" + panelInfo.foldText);
+    t.ok(panelInfo.foldText.includes("另外 2 个已结束的任务（1 个已完成，1 个已取消）"), "折叠行文案：" + panelInfo.foldText);
     t.ok(panelInfo.leftText.includes("含存档文件 · D:\\MineDeck\\servers"), "未建完文件夹说明：" + panelInfo.leftText);
     t.ok(panelInfo.dupText.includes("与「生存服 · 朋友」重名"), "重名文件夹说明：" + panelInfo.dupText);
 
@@ -790,7 +817,7 @@ module.exports = {
     // 收起一条失败任务进折叠行
     await page.click('#menus [data-hide-task="t-fail"]');
     await t.until(async () => !(await page.$('#menus [data-task-id="t-fail"]')), "点 × 应将失败任务收起");
-    await t.until(async () => (await page.textContent("#menus .hm-nfold")).includes("3 个已结束的任务"), "折叠计数应递增为 3");
+    await t.until(async () => (await page.textContent("#menus .hm-nfold")).includes("另外 3 个已结束的任务（1 个已完成，1 个已取消，1 个失败）"), "折叠计数与顺序");
 
     // 删除未建完文件夹：弹确认框、确认调 discard、无成功 toast
     await page.click('#menus [data-leftover-id="1/survival-2"] .hm-ndel');

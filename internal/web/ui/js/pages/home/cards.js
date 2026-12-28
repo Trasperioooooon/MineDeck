@@ -87,6 +87,13 @@ function makeAvatarNode(inst, cls = "") {
   return wrap;
 }
 
+function missingBackupDir(err) {
+  if (typeof err?.fields?.dirMissing === "boolean") return err.fields.dirMissing;
+  // 旧版 openpath 没有标志，保留首页原有的状态码和原文判断。
+  const raw = String(err?.raw || err?.message || "");
+  return err?.status === 400 || err?.status === 404 || /不存在|找不到|not exist|no such/i.test(raw);
+}
+
 function buildFolderItems(inst, local, ctx) {
   const items = [{ header: "打开文件夹" }];
   const addDir = (label, ic, sub, backupDir = "") => {
@@ -105,8 +112,7 @@ function buildFolderItems(inst, local, ctx) {
           }
         } catch (e) {
           if (isLeft(e)) throw e;
-          const raw = String((e && (e.raw || e.message)) || "");
-          if (backupDir && (e.status === 400 || e.status === 404 || /不存在|找不到|not exist|no such/i.test(raw))) {
+          if (backupDir && missingBackupDir(e)) {
             toast("还没有创建过备份，备份文件夹尚未生成");
           } else {
             toastErr("无法打开文件夹", e);
