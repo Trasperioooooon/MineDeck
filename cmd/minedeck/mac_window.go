@@ -126,7 +126,17 @@ func (w *macWindow) event(e machost.Event) (any, error) {
 	case "crash":
 		w.held = false
 		w.ask = closeAsker{}
-		return w.recoverPage(time.Now()), nil
+		if w.recoverPage(time.Now()) {
+			return "reload", nil
+		}
+		if w.running() > 0 {
+			return "stopAndQuit", nil
+		}
+		return "quit", nil
+	case "quitAfterCrash":
+		// 用户已在原生提示中选择退出，崩溃的网页无法再响应关闭确认。
+		w.quit()
+		return nil, nil
 	case "navigate":
 		return classifyMainFrameNavigation(e.URL, w.base.String()) == navAllow, nil
 	case "bridge":
