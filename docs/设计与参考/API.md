@@ -2,6 +2,12 @@
 
 MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开放，可用任何语言编写扩展（这替代了传统"插件系统"）。
 
+## 界面消息
+
+网页接口报错时，原有的 `error` 和 `hint` 可以分别附带 `errorMsg` 和 `hintMsg`。消息形如 `{"id":"start.port.occupied","args":{"port":"25565"}}`。没有参数时省略 `args`。参数可为原样显示的字符串、表示数量的数字、字节数对象 `{"bytes":1024}` 或另一条消息。端口、版本、状态码和编号均为字符串。仅传原文已经显示的值。
+
+客户端在渲染时取词。没有消息、不认识编号或参数不全时使用对应的原字段。后端不读取界面语言。未登记主机名时的整页 HTML 保持中文。应用内助手、游戏内 AI 和 MCP 的操作结果不含这些字段。
+
 ## 认证
 
 - **本机身份（`caller.Local`）**：须**同时满足**「连接来自非反向代理直连回环（`127.0.0.1` / `::1` 且不携带 `X-Forwarded-For`、`X-Forwarded-Proto`、`X-Forwarded-Host`、`Forwarded`、`X-Real-IP`、`Via`、`CF-Connecting-IP` 任一转发头，且当 `trustedProxies` 含回环地址时**不得经代理主端口**进入，须经独立本机管理端口 `localPort`，默认 `27334`）或本机 `0600` Unix 域套接字 `<datadir>/data/local.sock`」**并且**携带请求头 `X-Token: <token>`。只带登录会话 Cookie 的请求，即使源地址是回环，也不算本机身份。
