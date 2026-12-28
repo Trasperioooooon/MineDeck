@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN" data-scheme="nord" data-theme="light" data-accent="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>六语布局对照 · MineDeck 草图</title>
+  <link rel="icon" href="../../internal/web/ui/img/logo-16.png">
+  <link rel="stylesheet" href="i18n.css">
+  <script type="module" src="i18n.js"></script>
+</head>
+<body class="desk">
+  <aside class="rail">
+    <h1><img src="../../internal/web/ui/img/logo-48.png" width="32" height="32" alt="">MineDeck</h1>
+    <p>六语布局对照</p>
+    <nav id="scenes" aria-label="场景"></nav>
+    <button type="button" class="k-btn" id="scan">汇总检查</button>
+    <div class="rail-note">
+      <strong>评审草图</strong>
+      <p>中文采用界面原文。新增文案和五语译文均为初稿。名称、地址、数量为示例。</p>
+      <p>所有操作仅在草图内演示，不会保存设置或执行命令。</p>
+    </div>
+  </aside>
+  <main class="work">
+    <header class="toolbar">
+      <div id="languages" class="choices" role="group" aria-label="预览语言"></div>
+      <div id="widths" class="choices" role="group" aria-label="视口宽度（CSS px）"></div>
+      <div id="themes" class="choices" role="group" aria-label="明暗"></div>
+    </header>
+    <section class="brief">
+      <div class="row"><h2 id="heading"></h2><div id="options"></div></div>
+      <p id="reason"></p>
+    </section>
+    <div id="compare" aria-label="布局对照"></div>
+    <footer class="readout">
+      <p id="context"></p>
+      <p><span class="red-key">红框</span> 溢出或重叠　<span class="amber-key">虚线</span> 点击区不足　点计数定位。测量单位为 CSS px，预览缩放不影响读数。</p>
+      <output id="feedback" aria-live="polite"></output>
+    </footer>
+    <noscript>请通过 serve.py 打开草图，并启用 JavaScript。</noscript>
+  </main>
+  <dialog id="summary" aria-labelledby="summary-title">
+    <div class="row">
+      <h2 id="summary-title">六语布局检查</h2>
+      <button type="button" class="k-btn" id="close-summary">关闭</button>
+    </div>
+    <p id="progress" role="status"></p>
+    <p>数字为出现相应问题的组合数。点数字查看首个样例。位置差异仅比较中文普通内容，含语言入口与协议页的预期变化。</p>
+    <div class="table-area" tabindex="0">
+      <table>
+        <thead><tr><th>场景</th><th>排法</th><th>组合</th><th>溢出</th><th>重叠</th><th>点击区不足</th><th>位置或大小变化</th></tr></thead>
+        <tbody id="totals"></tbody>
+      </table>
+    </div>
+  </dialog>
+</body>
+</html>
