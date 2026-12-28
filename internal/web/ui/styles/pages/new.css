@@ -715,7 +715,7 @@
   align-items: center;
   color: var(--accent-text);
   font-size: var(--fs-small);
-  pointer-events: none;
+  cursor: text;
 }
 .s3-ist.is-bad { color: var(--danger-text); }
 .s3-ist.is-chg { color: var(--warning-text); }
