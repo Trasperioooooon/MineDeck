@@ -118,6 +118,10 @@ func maybeRunSubcommand(args []string) (handled bool, code int) {
 	case "tos":
 		return true, exitOnErr(runTOSCmd(rest))
 	default:
+		// 窗口版上把文件拖到程序图标，系统会把它的路径当参数传进来：照常打开，不当成拼错的子命令
+		if runtime.GOOS != "linux" {
+			return false, 0
+		}
 		return true, unknownSubcommand(cmd)
 	}
 }
