@@ -55,6 +55,7 @@ String issueText(Words w, Object error) => switch (error is DeckError ? error.co
   'host.openTerms' => w.hostErrorOpenTerms,
   'host.settings' => w.hostErrorSettings,
   'host.save' => w.hostErrorSave,
+  'host.unsaved' => w.hostErrorUnsaved,
   'host.pack' => w.hostErrorPack,
   'host.destination' => w.hostErrorDestination,
   'host.storage' => w.hostErrorStorage,
@@ -347,6 +348,8 @@ Future<void> operate(BuildContext context, Machine m, Game game, String op) asyn
     final go = await showSheet<bool>(context, (sheet) {
       final w = sheet.w;
       final now = current(sheet, m, game);
+      // 等待确认期间断线或服务器被删除，人数已经不可信，也没有东西可以操作。
+      final live = m.ready && m.game(game.name) != null;
       return SheetBody(
         title: stop ? w.actionStopServer : w.actionRestartServer,
         keys: [
@@ -355,13 +358,21 @@ Future<void> operate(BuildContext context, Machine m, Game game, String op) asyn
             icon: stop ? 'stop' : 'refresh',
             tone: stop ? Tone.kill : Tone.solid,
             big: true,
-            onTap: () => Navigator.pop(sheet, true),
+            onTap: live ? () => Navigator.pop(sheet, true) : null,
           ),
           SheetDismiss(w.actionCancel),
         ],
         children: [
           Target(m, now),
-          SheetText(now.online > 0 ? w.stopPlayers(n: now.online) : w.stopNobody),
+          SheetText(
+            !m.ready
+                ? w.hostOffline
+                : !live
+                ? w.errorServerMissing
+                : now.online > 0
+                ? w.stopPlayers(n: now.online)
+                : w.stopNobody,
+          ),
         ],
       );
     });

@@ -167,6 +167,7 @@
   "powerAnyStep2": "「バッテリー」または「電池」を開く",
   "powerAnyStep3": "「制限なし」または「バックグラウンド実行を許可」を選択",
   "powerOther": "これらの項目がない場合",
+  "powerVivo": "vivo 向けの手順に戻る",
   "powerConfirm": "MineDeck ではこの設定を読み取れないため、設定後に手動で確認してください。",
   "powerReopen": "システム設定をもう一度開く",
   "look": "外観",
@@ -219,6 +220,7 @@
   "hostErrorOpenTerms": "リンクを開けません。ブラウザで minecraft.net/eula を開いてください。",
   "hostErrorSettings": "システム設定を開けません。MineDeck アイコンを長押ししてアプリ情報を開いてください。",
   "hostErrorSave": "ワールドの保存を確認できなかったため、エクスポートは実行されませんでした。",
+  "hostErrorUnsaved": "ワールドの保存を確認できず",
   "hostErrorPack": "ワールドデータの圧縮または検証に失敗しました。再試行してください。",
   "hostErrorDestination": "保存先への書き込みが完了しませんでした。不完全なファイルが残っている場合があります。別の保存先を選択してください。",
   "hostErrorStorage": "ストレージの空き容量が不足しているか、書き込めません。空き容量を確認して再試行してください。",
@@ -226,5 +228,6 @@
   "hostErrorMissingWorld": "まだワールドデータがありません。一度サーバーを起動して作成してください。",
   "hostErrorMissingArchive": "エクスポート用の一時ファイルが見つかりません。再度エクスポートしてください。",
   "hostErrorUnsupported": "この端末はローカルでのサーバー起動に対応していません。",
-  "worldSwipe": "最近使用したアプリから MineDeck をスワイプして閉じても、サーバーはバックグラウンドで稼働し続けます。通知から停止できます。"
+  "worldSwipe": "最近使用したアプリから MineDeck をスワイプして閉じても、サーバーはバックグラウンドで稼働し続けます。通知から停止できます。",
+  "worldSwipeQuiet": "最近使用したアプリから MineDeck をスワイプして閉じても、サーバーはバックグラウンドで稼働し続けます。停止するには MineDeck を再度開いてください。"
 }

@@ -701,6 +701,10 @@
   "@powerOther": {
     "description": "vivo 手机后台运行指引步骤下方的文字按钮，点击切换为其他安卓手机的通用步骤（mobile-app-words.js、local_setup.dart）。"
   },
+  "powerVivo": "返回 vivo 步骤",
+  "@powerVivo": {
+    "description": "后台运行指引页步骤列表下方的文字按钮，仅在 vivo 手机上点击「没有这些选项」切换为通用步骤后显示，点击切回 vivo 手机专用步骤。"
+  },
   "powerConfirm": "MineDeck 无法读取此项设置，请在完成后手动确认。",
   "@powerConfirm": {
     "description": "从系统设置返回后台运行指引页后，位于手动确认按钮上方的说明文字（mobile-app-words.js、local_setup.dart）。"
@@ -909,6 +913,10 @@
   "@hostErrorSave": {
     "description": "导出本机存档前停服存盘时无法下发保存命令、日志出现保存失败、未确认保存完成或等待超时（120 秒），为防止导出损坏存档而中止流程时出现（HostRuntime.kt、WorldExport.kt、local_world.dart）。"
   },
+  "hostErrorUnsaved": "未能确认世界已完整保存",
+  "@hostErrorUnsaved": {
+    "description": "手机上的本机服务器停止时（非导出流程）未能确认世界已完整保存时出现，显示在首页服务器卡片和服务器页的提示行，以及点开查看日志与重新启动弹层的标题。"
+  },
   "hostErrorPack": "存档打包或完整性校验失败，请重试。",
   "@hostErrorPack": {
     "description": "导出本机存档时压缩 world 文件夹、检查文件锁或进行 ZIP 与 CRC32 完整性校验失败时在存档页提示块中展示（WorldArchive.java、WorldExport.kt、local_world.dart）。"
@@ -940,5 +948,9 @@
   "worldSwipe": "从最近任务中划掉应用后，服务器继续在后台运行，可在通知中停止。",
   "@worldSwipe": {
     "description": "安卓本机开服的后台运行指引页说明，告知用户从最近任务划掉应用后服务器仍保持后台运行且可在通知栏停止（mobile-app.js 尚未引用）。"
+  },
+  "worldSwipeQuiet": "从最近任务中划掉应用后，服务器继续在后台运行。如需停止，请重新打开 MineDeck。",
+  "@worldSwipeQuiet": {
+    "description": "后台运行指引页底部的说明文字，在用户未授权通知权限时代替 worldSwipe 显示，说明从最近任务划掉应用后服务器仍在后台运行及停止方式。"
   }
 }

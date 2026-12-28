@@ -21,7 +21,7 @@ abstract class RecordsState<W extends StatefulWidget, T> extends State<W> {
   Object? error;
   bool loading = false, writing = false;
   bool _active = false;
-  int _seen = 0, _epoch = 0, _generation = -1;
+  int _seen = 0, _epoch = 0, _generation = -1, _resumes = 0;
   Timer? _timer;
 
   Machine get machine;
@@ -41,12 +41,18 @@ abstract class RecordsState<W extends StatefulWidget, T> extends State<W> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     fleet = context.fleet;
-    if (_generation != machine.generation) {
+    // 断线、被删除或换过连接以后，原来的内容作废，恢复后从头读取。
+    if (_generation != machine.generation || !usable) {
       _generation = machine.generation;
       ++_epoch;
       loading = false;
       data = null;
       error = null;
+    }
+    // 切到后台时不再重建界面，回来才走到这里，要当作重新打开。
+    if (_resumes != fleet.resumes) {
+      _resumes = fleet.resumes;
+      _active = false;
     }
     final active = context.live && usable;
     if (!active) {

@@ -167,6 +167,7 @@
   "powerAnyStep2": "„Akku“ oder „Batterie“ öffnen",
   "powerAnyStep3": "„Uneingeschränkt“ oder „Hintergrundbetrieb erlauben“ wählen",
   "powerOther": "Diese Optionen fehlen",
+  "powerVivo": "Zurück zur vivo-Anleitung",
   "powerConfirm": "MineDeck kann diese Einstellung nicht auslesen. Bestätige sie nach dem Einrichten manuell.",
   "powerReopen": "Systemeinstellungen erneut öffnen",
   "look": "Darstellung",
@@ -219,6 +220,7 @@
   "hostErrorOpenTerms": "Link lässt sich nicht öffnen. Rufe minecraft.net/eula im Browser auf.",
   "hostErrorSettings": "Systemeinstellungen ließen sich nicht öffnen. Halte das MineDeck-Symbol gedrückt und öffne die App-Info.",
   "hostErrorSave": "Das Speichern der Welt konnte nicht bestätigt werden. Es wurde nichts exportiert.",
+  "hostErrorUnsaved": "Speichern der Welt nicht bestätigt",
   "hostErrorPack": "Der Weltspielstand konnte nicht gepackt oder geprüft werden. Versuche es erneut.",
   "hostErrorDestination": "Das Schreiben am Zielort ist fehlgeschlagen. Dort liegt möglicherweise eine unvollständige Datei. Wähle einen anderen Speicherort.",
   "hostErrorStorage": "Der Speicher ist voll oder nicht beschreibbar. Prüfe den Speicherplatz und versuche es erneut.",
@@ -226,5 +228,6 @@
   "hostErrorMissingWorld": "Es gibt noch keinen Weltspielstand. Starte den Server einmal, um einen zu erstellen.",
   "hostErrorMissingArchive": "Das temporäre Exportarchiv ist nicht mehr vorhanden. Exportiere erneut.",
   "hostErrorUnsupported": "Dieses Gerät unterstützt kein lokales Hosting.",
-  "worldSwipe": "Wenn du MineDeck aus den zuletzt verwendeten Apps wegwischst, läuft der Server im Hintergrund weiter. Du kannst ihn über die Benachrichtigung stoppen."
+  "worldSwipe": "Wenn du MineDeck aus den zuletzt verwendeten Apps wegwischst, läuft der Server im Hintergrund weiter. Du kannst ihn über die Benachrichtigung stoppen.",
+  "worldSwipeQuiet": "Wenn du MineDeck aus den zuletzt verwendeten Apps wegwischst, läuft der Server im Hintergrund weiter. Öffne MineDeck erneut, um ihn zu stoppen."
 }

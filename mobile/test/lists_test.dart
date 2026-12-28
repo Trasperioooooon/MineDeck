@@ -256,7 +256,7 @@ void main() {
       await openPlayers(tester);
       final w = Words.of(tester.element(find.byType(PlayersPage)));
 
-      expect(tester.widget<Cap>(inPage(PlayersPage, capNamed('在线玩家'))).note, '3 / 12');
+      expect(inPage(PlayersPage, find.textContaining('3 / 12', findRichText: true)), findsOneWidget);
       expect(inPage(PlayersPage, find.text('Spruce_7')), findsOneWidget);
       expect(inPage(PlayersPage, capNamed('白名单')), findsOneWidget);
       expect(inPage(PlayersPage, find.text('已开启')), findsOneWidget);
@@ -478,6 +478,9 @@ void main() {
       await tap(tester, find.text(w.powerOther));
       expect(find.text(w.powerAnyStep1), findsOneWidget);
       expect(find.text(w.powerStep1), findsNothing);
+      await tap(tester, find.text(w.powerVivo));
+      expect(find.text(w.powerStep1), findsOneWidget);
+      await tap(tester, find.text(w.powerOther));
 
       await tap(tester, find.widgetWithText(Pill, w.powerOpen));
       expect(phone.calls.map((c) => c.method), contains('settings'));
@@ -500,6 +503,15 @@ void main() {
       expect(methods.indexOf('confirmed'), greaterThanOrEqualTo(0));
       expect(methods.indexOf('settings'), greaterThan(methods.indexOf('confirmed')));
       expect(phone.state['confirmed'], false);
+      await finish(tester);
+    });
+
+    testWidgets('没有授权通知时，不说可以在通知里停止', (tester) async {
+      plugPhone().state['notify'] = false;
+      await pushPower(tester, Fleet(FixtureBridge(), MemoryVault(), local: LocalHost()));
+      final w = Words.of(tester.element(find.byType(PowerPage)));
+      expect(find.text(w.worldSwipe), findsNothing);
+      expect(find.text(w.worldSwipeQuiet), findsOneWidget);
       await finish(tester);
     });
 

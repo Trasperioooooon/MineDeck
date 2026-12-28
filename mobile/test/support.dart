@@ -36,7 +36,7 @@ class MemoryVault implements Vault {
   bool locked = false;
   bool secretsLocked = false;
   bool failSecretWrite = false;
-  Completer<void>? writingSecret;
+  Completer<void>? writingSecret, writing;
   final secrets = <String, String>{};
   int secretReads = 0, secretWrites = 0;
   @override
@@ -69,6 +69,7 @@ class MemoryVault implements Vault {
   @override
   Future<void> save(String next) async {
     if (locked) throw StateError('unavailable');
+    if (writing case final pending?) await pending.future;
     value = next;
   }
 }

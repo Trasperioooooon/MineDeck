@@ -167,6 +167,7 @@
   "powerAnyStep2": "Ouvrir « Batterie » ou « Alimentation »",
   "powerAnyStep3": "Sélectionner « Sans restriction » ou « Autoriser l’exécution en arrière-plan »",
   "powerOther": "Ces options n’apparaissent pas",
+  "powerVivo": "Revenir aux étapes vivo",
   "powerConfirm": "MineDeck ne peut pas lire ce réglage. Confirmez manuellement lorsque vous avez terminé.",
   "powerReopen": "Rouvrir les réglages système",
   "look": "Apparence",
@@ -219,6 +220,7 @@
   "hostErrorOpenTerms": "Ouverture impossible. Consultez minecraft.net/eula dans un navigateur.",
   "hostErrorSettings": "Impossible d’ouvrir les réglages système. Maintenez l’icône MineDeck appuyée, puis ouvrez les infos de l’application.",
   "hostErrorSave": "Impossible de confirmer la sauvegarde du monde. Aucun export n’a été effectué.",
+  "hostErrorUnsaved": "Sauvegarde du monde non confirmée",
   "hostErrorPack": "Impossible de compresser ou de vérifier la sauvegarde du monde. Réessayez.",
   "hostErrorDestination": "Impossible d’écrire à l’emplacement cible. Un fichier incomplet peut subsister. Choisissez un autre emplacement.",
   "hostErrorStorage": "Espace de stockage insuffisant ou écriture impossible. Vérifiez le stockage et réessayez.",
@@ -226,5 +228,6 @@
   "hostErrorMissingWorld": "Aucune sauvegarde du monde n’existe encore. Démarrez le serveur une fois pour en créer une.",
   "hostErrorMissingArchive": "L’archive d’export temporaire n’est plus disponible. Relancez l’export.",
   "hostErrorUnsupported": "Cet appareil ne prend pas en charge l’hébergement local.",
-  "worldSwipe": "Même si vous fermez MineDeck dans les applications récentes, le serveur continue de fonctionner en arrière-plan. Vous pouvez l’arrêter depuis la notification."
+  "worldSwipe": "Même si vous fermez MineDeck dans les applications récentes, le serveur continue de fonctionner en arrière-plan. Vous pouvez l’arrêter depuis la notification.",
+  "worldSwipeQuiet": "Même si vous fermez MineDeck dans les applications récentes, le serveur continue de fonctionner en arrière-plan. Pour l’arrêter, rouvrez MineDeck."
 }

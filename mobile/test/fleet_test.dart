@@ -223,12 +223,18 @@ void main() {
     expect(m.ready, isTrue);
   });
 
-  test('登录页关闭之前，新开服机已经写入存储', () async {
-    await fleet.connect(Machine(savedSsh), login, waitForRefresh: false);
+  test('记录写完之后登录才算完成', () async {
+    final writing = vault.writing = Completer<void>();
+    var done = false;
+    final login1 = fleet.connect(Machine(savedSsh), login, waitForRefresh: false).then((_) => done = true);
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(done, isFalse);
+    writing.complete();
+    await login1;
     expect(jsonDecode(vault.value!)['hosts'], hasLength(1));
   });
 
-  test('保存的凭据与记录对不上时不使用，并一起删除', () async {
+  test('保存的凭据与记录对不上时不使用，重新登录后以新的为准', () async {
     final m = Machine(savedSsh);
     await fleet.connect(m, login);
     // 两次写入之间应用被结束，凭据已经是新地址的，记录还是旧的。
@@ -236,10 +242,32 @@ void main() {
     final next = Fleet(bridge, vault);
     await next.initialize();
     await Future<void>.delayed(const Duration(milliseconds: 10));
-    expect(next.hosts.single.phase, Phase.signIn);
+    final old = next.hosts.single;
+    expect(old.phase, Phase.signIn);
     expect(bridge.calls.where((c) => c['op'] == 'open'), hasLength(1));
+    await next.connect(
+      Machine(Profile.fromJson({...savedSsh.toJson(), 'keep': false})),
+      login,
+      replacing: old,
+    );
     expect(vault.secrets, isEmpty);
     next.dispose();
+  });
+
+  test('保存新凭据时，后台按旧记录重试不会把它删掉', () async {
+    final m = Machine(savedSsh);
+    await fleet.connect(m, login);
+    await fleet.disconnect(m, error: const DeckError('expired'));
+    final moved = Profile.fromJson({...savedSsh.toJson(), 'address': 'moved.example'});
+    final storing = vault.writingSecret = Completer<void>();
+    final saving = fleet.connect(Machine(moved), login, replacing: m);
+    await Future<void>.delayed(Duration.zero);
+    final retry = fleet.resumeSession(m); // 轮询恰好在这时按旧记录重试
+    storing.complete();
+    await Future.wait([saving, retry]);
+    await fleet.persist();
+    expect(vault.secrets[savedSsh.id], contains('moved.example'));
+    expect(m.profile.address, 'moved.example');
   });
 
   test('SSH 机密写入失败不替换原连接，删除失败后可重试', () async {

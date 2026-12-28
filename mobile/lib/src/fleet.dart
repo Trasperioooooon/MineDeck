@@ -118,6 +118,7 @@ class Fleet extends ChangeNotifier {
   bool loading = true, storageFailed = false;
   bool _loaded = false, _disposed = false, _foreground = true;
   bool get foreground => _foreground;
+  int resumes = 0; // 回到前台几次，页面据此判断要不要重新读取
   String theme = 'system', language = 'system', scheme = 'craft';
   bool large = false;
   Timer? _poll;
@@ -291,6 +292,7 @@ class Fleet extends ChangeNotifier {
   void setForeground(bool active) {
     if (_foreground == active || _disposed) return;
     _foreground = active;
+    if (active) ++resumes;
     local?.setForeground(active);
     _startPoll();
     if (active) _hosts.toList().forEach(_wake);
@@ -342,7 +344,7 @@ class Fleet extends ChangeNotifier {
       final data = jsonDecode(raw) as Json;
       // 列表与机密分开写入。即使两次写入之间被系统结束，也不能把凭据发给另一台主机。
       if (data['authority'] != p.authority || data['pin'] != p.pin || data['keyAuth'] != p.keyAuth) {
-        _deleting.add(p.id);
+        // 不在这里删除：可能是用户正在保存的新凭据。重新登录会覆盖它，断开和移除会删除它。
         throw const DeckError('expired');
       }
       return _sshLogin(p, data);

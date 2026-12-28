@@ -167,6 +167,7 @@
   "powerAnyStep2": "Open “Battery” or “Power”",
   "powerAnyStep3": "Select “Unrestricted” or “Allow background activity”",
   "powerOther": "Can’t find these options",
+  "powerVivo": "Back to vivo steps",
   "powerConfirm": "MineDeck cannot read this setting. Confirm manually when done.",
   "powerReopen": "Open system settings again",
   "look": "Appearance",
@@ -219,6 +220,7 @@
   "hostErrorOpenTerms": "Cannot open the link. Visit minecraft.net/eula in a browser.",
   "hostErrorSettings": "Cannot open system settings. Touch and hold the MineDeck icon, then open App info.",
   "hostErrorSave": "World save could not be confirmed. Nothing was exported.",
+  "hostErrorUnsaved": "World save could not be confirmed",
   "hostErrorPack": "Could not package or verify the world save. Try again.",
   "hostErrorDestination": "Could not write to the destination. An incomplete file may remain. Choose another location.",
   "hostErrorStorage": "Storage is full or not writable. Check available space and try again.",
@@ -226,5 +228,6 @@
   "hostErrorMissingWorld": "No world save exists yet. Start the server once to create one.",
   "hostErrorMissingArchive": "The temporary export archive is no longer available. Export again.",
   "hostErrorUnsupported": "This device does not support local server hosting.",
-  "worldSwipe": "If you swipe MineDeck away from recent apps, the server keeps running in the background. You can stop it from the notification."
+  "worldSwipe": "If you swipe MineDeck away from recent apps, the server keeps running in the background. You can stop it from the notification.",
+  "worldSwipeQuiet": "If you swipe MineDeck away from recent apps, the server keeps running in the background. Reopen MineDeck to stop it."
 }

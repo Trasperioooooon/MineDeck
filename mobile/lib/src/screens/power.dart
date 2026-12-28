@@ -93,18 +93,17 @@ class _PowerState extends State<PowerPage> {
         StepTitle(w.power, note: w.powerNote),
         const SizedBox(height: 14),
         Rows([for (final (i, step) in steps.indexed) Line(step, letter: '${i + 1}')]),
-        // 只有 vivo 机型才有专用步骤，切到通用步骤后不放回入口（没有对应文案）。
-        if (host.vivo && !alternate)
+        if (host.vivo)
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Center(
               child: Tap(
-                onTap: () => setState(() => alternate = true),
+                onTap: () => setState(() => alternate = !alternate),
                 shape: Corner.shape(Corner.tile),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   child: Text(
-                    w.powerOther,
+                    alternate ? w.powerVivo : w.powerOther,
                     style: face(Scale.sub, color: context.skin.accentText, weight: medium),
                   ),
                 ),
@@ -114,7 +113,7 @@ class _PowerState extends State<PowerPage> {
         if (failure != null)
           Padding(padding: const EdgeInsets.only(top: 12), child: Notice(issueText(w, failure!))),
         if (returned) Footnote(w.powerConfirm),
-        Footnote(w.worldSwipe),
+        Footnote(host.notifies ? w.worldSwipe : w.worldSwipeQuiet),
       ],
     );
   }

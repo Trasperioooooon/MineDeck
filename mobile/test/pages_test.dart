@@ -6,6 +6,7 @@ import 'package:minedeck_mobile/src/app.dart';
 import 'package:minedeck_mobile/src/bridge.dart';
 import 'package:minedeck_mobile/src/fleet.dart';
 import 'package:minedeck_mobile/src/kit/controls.dart';
+import 'package:minedeck_mobile/src/kit/sheet.dart';
 import 'package:minedeck_mobile/src/kit/skin.dart';
 import 'package:minedeck_mobile/src/log.dart';
 import 'package:minedeck_mobile/src/models.dart';
@@ -64,6 +65,19 @@ void main() {
     expect(find.text('需要重新登录'), findsOneWidget);
     expect(find.text('松林生存服'), findsOneWidget);
     expect(find.text('状态未知'), findsNWidgets(2));
+    // 重新登录成功、列表还没回来时，仍按状态未知显示，不能操作。
+    bridge.heldOp = 'instances';
+    final held = bridge.hold = Completer();
+    unawaited(f.connect(Machine(f.hosts.first.profile), {'password': 'sample'}, replacing: f.hosts.first));
+    await tester.pumpAndSettle();
+    expect(find.text('正在连接'), findsOneWidget);
+    expect(find.text('状态未知'), findsNWidgets(2));
+    expect(find.text('启动'), findsNothing);
+    bridge.heldOp = null;
+    held.complete([gameRow('松林生存服', status: 'stopped'), gameRow('红石试验场', status: 'stopped')]);
+    await tester.pumpAndSettle();
+    expect(find.text('状态未知'), findsNothing);
+    expect(find.text('启动'), findsNWidgets(2));
     await finish(tester);
   });
 
@@ -82,7 +96,7 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('服务器页写出在线玩家和最近的备份，人数变化时重读名单', (tester) async {
+  testWidgets('服务器页写出在线玩家和最近的备份，名单定时刷新', (tester) async {
     bridge.backups.addAll([
       {'file': 'b.zip', 'time': '2026-12-28T12:44:00', 'sizeMb': 2},
       {'file': 'a.zip', 'time': '2026-12-27T12:44:00', 'sizeMb': 2},
@@ -91,16 +105,19 @@ void main() {
     await tester.tapText('松林生存服');
     expect(find.text('Spruce_7、Mica_2、StoneCat'), findsOneWidget);
     expect(find.textContaining('12/28 12:44 · 共 2 份'), findsOneWidget);
-    Iterable<String> reads() => ops().where((op) => op == 'players');
-    final before = reads().length;
-    await tester.pump(const Duration(seconds: 4));
+    // 人数没变、名字换了一个，也要跟着更新。
+    bridge.names
+      ..removeLast()
+      ..add('NewComer');
+    await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();
-    expect(reads(), hasLength(before));
-    bridge.names.removeLast();
-    bridge.records[1]!.first['onlineCount'] = 2;
-    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('Spruce_7、Mica_2、NewComer'), findsOneWidget);
+    // 名单读不出来时只写人数，不留旧名字。
+    bridge.failures['players'] = 'timeout';
+    await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();
-    expect(find.text('Spruce_7、Mica_2'), findsOneWidget);
+    expect(find.textContaining('NewComer'), findsNothing);
+    expect(find.text('3 / 12'), findsWidgets);
     await finish(tester);
   });
 
@@ -277,10 +294,18 @@ void main() {
     bridge.calls.clear();
     await tester.binding.delayed(const Duration(seconds: 30));
     expect(ops().where((op) => op == 'players' || op == 'watch'), isEmpty);
+    bridge.names.add('Late_9');
     f.setForeground(true);
     await tester.pumpAndSettle();
     expect(find.text('无法连接到开服机，当前状态未知。'), findsNothing);
-    expect(find.text('Spruce_7'), findsWidgets);
+    expect(find.text('Late_9'), findsOneWidget);
+    await tester.back();
+    await tester.tapText('备份');
+    f.setForeground(false);
+    bridge.backups.add({'file': 'a.zip', 'label': '后台期间的备份', 'time': '', 'sizeMb': 1});
+    f.setForeground(true);
+    await tester.pumpAndSettle();
+    expect(find.text('后台期间的备份'), findsOneWidget);
     await tester.back();
     await tester.tapText('控制台');
     expect(bridge.waits, hasLength(1));
@@ -302,6 +327,21 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     expect(find.text('5 名在线玩家的连接将断开。'), findsOneWidget);
+    // 等待确认期间断线，不再显示断线前的人数，也不能确认。
+    bridge.failure = 'unreachable';
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('5 名在线玩家的连接将断开。'), findsNothing);
+    expect(
+      tester
+          .widget<Pill>(find.descendant(of: find.byType(SheetBody), matching: find.byType(Pill)).first)
+          .onTap,
+      isNull,
+    );
+    bridge.failure = null;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
     await tester.tapText('取消');
     await tester.tapKey('更多操作');
     expect(find.text('复制联机地址'), findsOneWidget);

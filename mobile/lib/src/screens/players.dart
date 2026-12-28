@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/widgets.dart';
 
 import '../fleet.dart';
@@ -15,7 +13,7 @@ import 'records.dart';
 Future<void> openPlayers(BuildContext context, Machine m, String name) =>
     Navigator.of(context).push(SlideRoute<void>((_) => PlayersPage(m, name)));
 
-/// 服务器页里的一行，写出在线玩家的名字。名单在人数变化时才重读，不定时刷新。
+/// 服务器页里的一行，写出在线玩家的名字，与玩家页同样定时刷新。
 class PlayersLine extends StatefulWidget {
   const PlayersLine(this.host, this.name, {super.key});
   final Machine host;
@@ -25,28 +23,21 @@ class PlayersLine extends StatefulWidget {
 }
 
 class _PlayersLineState extends RecordsState<PlayersLine, Players> {
-  int? _online;
-
   @override
   Machine get machine => widget.host;
   @override
   String get server => widget.name;
   @override
-  Future<Players> fetch() => fleet.players(machine, server);
-
+  bool get poll => true;
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final now = machine.game(server)?.online;
-    if (now != _online && data != null) unawaited(load());
-    _online = now;
-  }
+  Future<Players> fetch() => fleet.players(machine, server);
 
   @override
   Widget build(BuildContext context) {
     final w = context.w;
     final game = machine.game(server);
-    final names = data?.online ?? const [];
+    // 读取失败时名单可能已经过时，只写人数。
+    final names = error == null ? data?.online ?? const [] : const <String>[];
     final several = game != null && game.running && game.online > 0;
     final comma = const ['zh', 'ja'].contains(Localizations.localeOf(context).languageCode) ? '、' : ', ';
     return Line(

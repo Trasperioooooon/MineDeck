@@ -281,6 +281,25 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('确认停服期间服务器自己异常停了，不当作保存过的存档导出', (tester) async {
+    phone.running();
+    await mount(tester);
+    await tester.tapText('本机服务器');
+    await tester.tapText('存档');
+    await tester.tapText('导出存档');
+    phone.state.addAll({'phase': 'error', 'error': 'interrupted', 'address': ''});
+    await host.refresh();
+    await tester.pumpAndSettle();
+    await tester.tapText('停止并导出');
+    expect(calls(), isEmpty);
+    expect(find.text('服务器上次异常中断'), findsOneWidget);
+    await tester.tapText('关闭');
+    // 看过原因以后，仍可以取出磁盘上现有的存档。
+    await tester.tapText('导出存档', last: true);
+    expect(calls(), ['pack', 'save']);
+    await finish(tester);
+  });
+
   testWidgets('世界没有保存成功时不导出，说明原因', (tester) async {
     phone.running();
     phone.outcome = 'saveFailed';

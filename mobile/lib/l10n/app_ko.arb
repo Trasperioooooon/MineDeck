@@ -167,6 +167,7 @@
   "powerAnyStep2": "‘배터리’ 또는 ‘전원’ 열기",
   "powerAnyStep3": "‘제한 없음’ 또는 ‘백그라운드 실행 허용’ 선택",
   "powerOther": "해당 항목이 없는 경우",
+  "powerVivo": "vivo 단계로 돌아가기",
   "powerConfirm": "MineDeck은 이 설정을 읽을 수 없으므로 설정을 마친 뒤 직접 확인해 주십시오.",
   "powerReopen": "시스템 설정 다시 열기",
   "look": "화면",
@@ -219,6 +220,7 @@
   "hostErrorOpenTerms": "링크를 열 수 없습니다. 브라우저에서 minecraft.net/eula에 접속해 주십시오.",
   "hostErrorSettings": "시스템 설정을 열 수 없습니다. MineDeck 아이콘을 길게 눌러 앱 정보를 열어 주십시오.",
   "hostErrorSave": "월드 저장 완료를 확인할 수 없어 내보내기를 진행하지 않았습니다.",
+  "hostErrorUnsaved": "월드 저장 완료를 확인하지 못함",
   "hostErrorPack": "월드 저장 파일의 압축 또는 검증에 실패했습니다. 다시 시도해 주십시오.",
   "hostErrorDestination": "대상 위치에 쓰기를 완료하지 못했습니다. 불완전한 파일이 남아 있을 수 있으니 다른 위치를 선택해 주십시오.",
   "hostErrorStorage": "저장 공간이 부족하거나 쓸 수 없습니다. 저장 공간을 확인한 뒤 다시 시도해 주십시오.",
@@ -226,5 +228,6 @@
   "hostErrorMissingWorld": "아직 생성된 월드 저장 파일이 없습니다. 서버를 한 번 시작해 주십시오.",
   "hostErrorMissingArchive": "내보내기 임시 압축 파일이 없습니다. 다시 내보내 주십시오.",
   "hostErrorUnsupported": "이 기기는 로컬 서버 호스팅을 지원하지 않습니다.",
-  "worldSwipe": "최근 앱에서 MineDeck을 밀어 닫아도 서버는 백그라운드에서 계속 실행됩니다. 알림에서 중지할 수 있습니다."
+  "worldSwipe": "최근 앱에서 MineDeck을 밀어 닫아도 서버는 백그라운드에서 계속 실행됩니다. 알림에서 중지할 수 있습니다.",
+  "worldSwipeQuiet": "최근 앱에서 MineDeck을 밀어 닫아도 서버는 백그라운드에서 계속 실행됩니다. 중지하려면 MineDeck을 다시 열어 주십시오."
 }

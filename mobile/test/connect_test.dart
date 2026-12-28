@@ -240,21 +240,23 @@ void main() {
     unawaited(editHost(root(), m));
     await t.pumpAndSettle();
     await tap(w.actionContinue);
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (_) async => Uint8List.fromList([1, 2]),
+    );
     await tap(w.sshKeyFile);
-    await tap(w.sshPassword);
-    await tap(w.sshKeyFile);
-    await tap(w.sshPassword);
+    await tap(w.sshPickKey);
     bridge.openError = const DeckError('pinChanged', fingerprint: 'ssh-ed25519 SHA256:ccccDDDD');
-    await enter(0, 'second');
     await tap(w.connect);
+    expect(opens().last['key'], isNotNull);
     expect(opens().last['pin'], saved.pin);
     expect(find.text(w.verifyChanged), findsOneWidget);
     expect(find.text('BBBB'), findsOneWidget);
     expect(find.text('DDDD'), findsOneWidget);
     bridge.openError = null;
     await tap(w.verifyTrust);
-    // 核对之后要重新填写，不把先前填的直接发出去。
-    expect(find.text('second'), findsNothing);
+    // 核对之后要重新选择私钥，不把先前选的直接发出去。
+    expect(find.text(w.sshKeyChosen), findsNothing);
     expect(m.profile.pin, saved.pin);
   });
 

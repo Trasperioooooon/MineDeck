@@ -22,6 +22,9 @@ class LocalHost extends ChangeNotifier {
   bool get vivo => _data['vivo'] == true;
   bool get confirmed => _data['confirmed'] == true;
   bool get wifi => _data['wifi'] == true;
+
+  /// 通知栏里有没有停止入口。没有授权通知时，服务器照常运行但看不到通知。
+  bool get notifies => _data['notify'] != false;
   bool get world => _data['world'] == true;
   bool get packed => _data['packed'] == true;
   String get phase => _data['phase'] ?? 'new';
@@ -33,7 +36,9 @@ class LocalHost extends ChangeNotifier {
   List<int> get heaps => _data['heaps'] is List ? listOf<int>(_data['heaps']) : const [1, 2, 3];
   int get run => number(_data['run']);
   int get progress => number(_data['progress']).clamp(0, 100);
-  String get error => _data['error'] ?? '';
+
+  /// 停服时世界没有保存成功，与导出失败分开说明，后者见 [exportError]。
+  String get error => _data['error'] == 'save' ? 'unsaved' : _data['error'] ?? '';
   String get exportStep => _data['exportStep'] ?? '';
   String get exportError => _data['exportError'] ?? '';
   String get lastExport => _data['lastExport'] ?? '';
@@ -203,6 +208,8 @@ class LocalHost extends ChangeNotifier {
     if (run != expectedRun || !created || running && !stop || !stopped && !running) {
       throw const DeckError('busy');
     }
+    // 等用户确认停服期间，服务器自己异常停了，不能当作正常保存过的存档导出。
+    if (stop && stopped && error.isNotEmpty) throw DeckError('host.$error');
     if (!packed) {
       await _call('pack', {'stop': stop, 'run': expectedRun});
       await refresh();

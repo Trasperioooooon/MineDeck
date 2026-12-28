@@ -121,7 +121,10 @@ class HostPage extends StatelessWidget {
         child: CoverHead(
           tile: Plate(size: 76, curve: 22, child: Ico(hostIcon(m), size: 34, color: s.accentText)),
           title: name,
-          note: '${hostKind(context, m)} · ${w.hostServers(n: m.servers.length)}',
+          // 还没有取到过列表时不写成 0 台。
+          note: m.ready || m.servers.isNotEmpty
+              ? '${hostKind(context, m)} · ${w.hostServers(n: m.servers.length)}'
+              : hostKind(context, m),
           state: HostState(m, size: Scale.sub),
         ),
       ),
