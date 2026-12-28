@@ -587,6 +587,7 @@ func (m *Manager) List() []*Instance {
 	for _, i := range m.insts {
 		out = append(out, i)
 	}
+	// CreatedAt 在加入列表后不再写入，排序时无需在管理器锁内获取实例锁。
 	sort.Slice(out, func(a, b int) bool { return out[a].CreatedAt.After(out[b].CreatedAt) })
 	return out
 }
@@ -944,7 +945,7 @@ func (m *Manager) UpdateSettingsWithResultRestrictedWithJavaAgent(name string, x
 	}
 	defer release()
 	// 运行中控制台 goroutine 会并发读这些字段，写入必须持锁；
-	// 落盘（saveInstance 序列化 i.Settings、writeRunBat 读取 i 字段）也在锁内完成，
+	// 落盘（saveInstance 序列化 i.Settings、writeRunScript 读取 i 字段）也在锁内完成，
 	// 避免与并发的 UpdateSettingsWithResult 竞争地读写 i.Settings
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
@@ -952,10 +953,16 @@ func (m *Manager) UpdateSettingsWithResultRestrictedWithJavaAgent(name string, x
 	if err != nil {
 		return SettingsSaveResult{}, err
 	}
+	// 即使值相同，回写整个 Settings 也会与 List 读取 CreatedAt 等只读字段竞争。
+	// 保存和回滚均只写 computeSettingsUpdateRestricted 能修改的启动参数。
+	apply := func(s Settings) {
+		i.XmxMB, i.XmsMB = s.XmxMB, s.XmsMB
+		i.ConsoleEncoding, i.ExtraJVM = s.ConsoleEncoding, s.ExtraJVM
+	}
 	old := i.Settings
-	i.Settings = next
+	apply(next)
 	if err := m.saveInstance(i); err != nil {
-		i.Settings = old
+		apply(old)
 		return SettingsSaveResult{}, err
 	}
 	if err := writeRunScript(i); err != nil {
