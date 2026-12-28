@@ -262,7 +262,8 @@ internal class HostRuntime private constructor(private val context: Context) {
         val edit = prefs.edit().putBoolean("unclean", true)
         if (before.isNotEmpty()) edit.putString("problem", before)
         check(edit.commit()) { "storage" }
-        return java.launch(heap).also { process = it; launched = true }
+        launched = true // 标记已经写下，进程拉不起来也要走到 mark 里清理
+        return java.launch(heap).also { process = it }
     }
 
     @Synchronized private fun observe(line: String, lan: VanillaServer.Lan, start: Long): Boolean {
