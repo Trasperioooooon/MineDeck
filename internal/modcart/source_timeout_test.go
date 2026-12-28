@@ -120,3 +120,42 @@ func TestTimedModrinthIgnoresPartialJSON(t *testing.T) {
 		}
 	})
 }
+
+// 镜像一直不回时，官方已经给出的结论不能丢：没有就是没有，要等多久也要说清楚。
+func TestTimedModrinthKeepsOfficialAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		header http.Header
+		took   time.Duration
+		ok     func(error) bool
+	}{
+		{"官方说没有", 404, http.Header{}, 5300 * time.Millisecond, IsNotFound},
+		{"官方说额度要等", 429, http.Header{"X-Ratelimit-Limit": {"300"}, "X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"50"}}, 10 * time.Second,
+			func(err error) bool { return err != nil && strings.Contains(err.Error(), "还要等") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				old := dl.Client
+				defer func() { dl.Client = old }()
+				dl.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+					if !strings.HasPrefix(r.URL.String(), app.ModrinthOfficialAPI) {
+						<-r.Context().Done()
+						return nil, r.Context().Err()
+					}
+					time.Sleep(300 * time.Millisecond)
+					return &http.Response{StatusCode: tc.status, Header: tc.header, Request: r, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+				})}
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				start := time.Now()
+				var v mrVersion
+				err := getJSON(ctx, New(dir, ""), "/version/abcd1234", nil, &v)
+				if !tc.ok(err) || time.Since(start) != tc.took {
+					t.Fatalf("应在 %v 用官方的结论：%v %v", tc.took, time.Since(start), err)
+				}
+			})
+		})
+	}
+}

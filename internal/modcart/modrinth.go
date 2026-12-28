@@ -179,10 +179,17 @@ func timedSources[T any](ctx context.Context, delay time.Duration, out *T, query
 	defer timer.Stop()
 	startOfficial := timer.C
 	var officialErr error
+	// 到时限时，官方已经给过原因（没有这个、额度要等多久）的就用它的，不笼统说成连不上
+	ended := func() error {
+		if officialErr != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return officialErr
+		}
+		return ctxErr(ctx)
+	}
 	for pending := 1; pending > 0; {
 		select {
 		case <-ctx.Done():
-			return ctxErr(ctx)
+			return ended()
 		case <-startOfficial:
 		case r := <-results:
 			pending--
@@ -191,11 +198,14 @@ func timedSources[T any](ctx context.Context, delay time.Duration, out *T, query
 				return nil
 			}
 			if r.official {
+				if IsNotFound(r.err) {
+					return r.err // 官方说没有就是没有，不等镜像
+				}
 				officialErr = r.err
 			}
 		}
 		if ctx.Err() != nil {
-			return ctxErr(ctx)
+			return ended()
 		}
 		// 镜像在前半段失败也立即回退，官方只发起一次。
 		if startOfficial != nil {
