@@ -42,7 +42,7 @@ func main() {
 	if len(files) == 0 {
 		files, _ = filepath.Glob(filepath.Join(tableDir, "*.csv"))
 	}
-	count, problems := check(*inventory, *prefix, files)
+	count, extra, problems := check(*inventory, *prefix, files)
 	for _, p := range problems {
 		fmt.Fprintln(os.Stderr, p)
 	}
@@ -50,7 +50,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "共 %d 个问题，检查范围 %d 条\n", len(problems), count)
 		os.Exit(1)
 	}
-	fmt.Printf("通过，%d 个文件，%d 条文案，%d 种语言\n", len(files), count, len(languages))
+	fmt.Printf("通过，%d 个文件，%d 条文案，%d 种语言", len(files), count, len(languages))
+	if extra > 0 {
+		fmt.Printf("，另有清单以外新增的 %d 条", extra)
+	}
+	fmt.Println()
 }
 
 // 交给 CSV 解析器处理引号和跨行单元格，报错用记录起始行。
@@ -129,16 +133,17 @@ func inventoryKeys(path, prefix string) (map[string]bool, error) {
 	return keys, nil
 }
 
-func check(inventory, prefix string, files []string) (int, []string) {
+// check 返回清单内的条数和清单以外新增的条数。清单只记录首期开工时的文字，接入中会增加新键。
+// 键名写错时，原来的键会报缺少，因此全量检查允许清单以外的键。指定前缀时范围以外的键仍算错。
+func check(inventory, prefix string, files []string) (count, extra int, problems []string) {
 	keys, err := inventoryKeys(inventory, prefix)
 	if err != nil {
-		return 0, []string{err.Error()}
+		return 0, 0, []string{err.Error()}
 	}
 	if len(files) == 0 {
-		return len(keys), []string{"没有找到文案 CSV"}
+		return len(keys), 0, []string{"没有找到文案 CSV"}
 	}
 	seen := map[string]string{}
-	var problems []string
 	for _, path := range files {
 		first := true
 		err := readCSV(path, func(row []string, line int) error {
@@ -152,7 +157,13 @@ func check(inventory, prefix string, files []string) (int, []string) {
 			key := row[colKey]
 			at := fmt.Sprintf("%s:%d %s", path, line, key)
 			if !keys[key] {
-				problems = append(problems, at+" 不在本次清单内")
+				if prefix != "" {
+					problems = append(problems, at+" 不在本次清单内")
+				} else if !paramName.MatchString(key) || !strings.Contains(key, ".") {
+					problems = append(problems, at+" 语义键格式无效")
+				} else {
+					extra++
+				}
 			}
 			if prev, ok := seen[key]; ok {
 				problems = append(problems, at+" 重复，首次出现于 "+prev)
@@ -178,5 +189,5 @@ func check(inventory, prefix string, files []string) (int, []string) {
 	if len(missing) > 0 {
 		problems = append(problems, fmt.Sprintf("缺少 %d 个键 %s", len(missing), strings.Join(missing, "、")))
 	}
-	return len(keys), problems
+	return len(keys), extra, problems
 }

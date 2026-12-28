@@ -34,6 +34,7 @@ func TestScope(t *testing.T) {
 	a := writeTable(t, "a", header, fixture("a.first"))
 	b := writeTable(t, "b", header, fixture("b.second"))
 	c := writeTable(t, "c", header, fixture("c.unknown"))
+	d := writeTable(t, "d", header, fixture("unknown"))
 	for _, tc := range []struct {
 		prefix string
 		files  []string
@@ -45,11 +46,13 @@ func TestScope(t *testing.T) {
 		{"a", []string{b, a}, "不在本次清单内"},
 		{"no", []string{a}, "没有前缀"},
 		{"", []string{a}, "缺少 1 个键 b.second"},
-		{"", []string{a, b, c}, "c.unknown 不在本次清单内"},
+		{"", []string{a, b, c}, ""},
+		{"a", []string{a, c}, "c.unknown 不在本次清单内"},
+		{"", []string{a, b, d}, "unknown 语义键格式无效"},
 		{"", []string{a, b, a}, "重复"},
 		{"", nil, "没有找到文案"},
 	} {
-		_, issues := check(src, tc.prefix, tc.files)
+		_, _, issues := check(src, tc.prefix, tc.files)
 		if (len(issues) == 0) != (tc.want == "") || !strings.Contains(strings.Join(issues, "\n"), tc.want) {
 			t.Errorf("范围 %q 和文件 %v，期望 %q，得到 %v", tc.prefix, tc.files, tc.want, issues)
 		}
@@ -63,8 +66,16 @@ func TestRepositoryTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, issues := check(filepath.Join(root, inventoryPath), "", files); len(issues) > 0 {
+	if _, _, issues := check(filepath.Join(root, inventoryPath), "", files); len(issues) > 0 {
 		t.Fatal(strings.Join(issues, "\n"))
+	}
+}
+
+func TestExtraKeys(t *testing.T) {
+	src := writeTable(t, "src", []string{"语义键"}, []string{"a.first"})
+	table := writeTable(t, "table", header, fixture("a.first"), fixture("a.added"))
+	if count, extra, issues := check(src, "", []string{table}); count != 1 || extra != 1 || len(issues) > 0 {
+		t.Fatalf("清单内 %d 条，新增 %d 条，问题 %v", count, extra, issues)
 	}
 }
 
@@ -75,7 +86,7 @@ func TestInvalidTable(t *testing.T) {
 		if err := os.WriteFile(p, []byte(bad), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, issues := check(src, "", []string{p}); len(issues) == 0 {
+		if _, _, issues := check(src, "", []string{p}); len(issues) == 0 {
 			t.Fatalf("无效 CSV 未检出：%q", bad)
 		}
 	}
