@@ -40,7 +40,13 @@ func TestBroadcastLifecycle(t *testing.T) {
 	for _, v := range []int16{1000, 0, 0, -2000} { // 两帧静音不发
 		c.push(v)
 	}
-	waitFor(t, "模组收到两帧", 10*time.Second, func() bool { return len(fm.Samples()) == 2 })
+	waitFor(t, "模组收到两帧", 10*time.Second, func() bool {
+		b := e.status().Broadcast
+		if b == nil || b.Dropped != 0 {
+			t.Fatalf("连上后首批采样未送达：%+v", b)
+		}
+		return len(fm.Samples()) == 2
+	})
 	if s := fm.Samples(); s[0][0] != 1000 || s[1][5] != -2000 {
 		t.Fatalf("收到的采样：%d %d", s[0][0], s[1][5])
 	}
