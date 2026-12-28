@@ -20,7 +20,7 @@ func TestUpdateFailureResumesOperations(t *testing.T) {
 		if i.Status() != "stopped" || !m.isClosing() {
 			t.Fatal("安装时应已停止并阻止启动")
 		}
-		if err := m.Start(i.Name); !errors.Is(err, errExiting) {
+		if err := m.Start(i.Name); !errors.Is(err, errUpdating) {
 			t.Fatalf("更新期间不应允许启动：%v", err)
 		}
 		if err := m.ApplyUpdate(true, time.Second, writableInstall, func() error { t.Fatal("不应重复安装"); return nil }); err == nil || !m.isClosing() {
@@ -64,7 +64,7 @@ func TestUpdateSuccessKeepsStartBlocked(t *testing.T) {
 	if err := m.ApplyUpdate(false, 0, writableInstall, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Start(list[0].Name); !errors.Is(err, errExiting) {
+	if err := m.Start(list[0].Name); !errors.Is(err, errUpdating) {
 		t.Fatalf("安装后到退出前不应允许启动：%v", err)
 	}
 }

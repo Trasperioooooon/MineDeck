@@ -47,7 +47,14 @@ type proc struct {
 	cmd   *exec.Cmd
 	stdin *bufio.Writer
 	inMu  sync.Mutex
+
+	// 下面两个拿着 Instance.procMu 读写
+	stopSent  bool // MineDeck 自己已经发过停服命令，不重复发
+	killTimer bool // 已经起了超时强制结束的计时，不另起一个
 }
+
+// stopKillAfter 发出停服命令以后最多等多久，还不退出就强制结束（是变量：测试里缩短）。
+var stopKillAfter = 30 * time.Second
 
 // startBusyMsg 服务器没停下时又点启动的说法，状态的叫法和界面上的状态标签一致。
 func startBusyMsg(state string) string {
@@ -105,8 +112,8 @@ func (m *Manager) startInstance(i *Instance) error {
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
 	checkReadyLocked := func() error {
-		if m.isClosing() {
-			return errExiting
+		if err := m.haltErr(); err != nil {
+			return err
 		}
 		if i.state != "" && i.state != "stopped" {
 			return errors.New(startBusyMsg(i.state))
@@ -493,19 +500,24 @@ func (m *Manager) Stop(name string) error {
 		i.procMu.Unlock()
 		return fmt.Errorf("服务器未在运行")
 	}
-	// 命令可能来自停止按钮、换地图或控制台。后到的请求不再发命令或另起强制停止计时。
-	if i.state == "stopping" || i.killing {
+	// 只看这个进程有没有起过计时，不看状态：控制台、游戏里发的停服和换地图停服也会变成「停止中」，但它们都不强制结束。
+	if p.killTimer || i.killing {
 		i.procMu.Unlock()
 		return nil
 	}
+	p.killTimer = true
+	send := !p.stopSent
+	p.stopSent = true
 	i.state = "stopping"
 	i.userStop = true
 	i.procMu.Unlock()
 
-	i.Console.Append("[MineDeck] 正在保存存档并停止服务器…")
-	_ = writeLine(p, stopLine(i.Core))
+	if send {
+		i.Console.Append("[MineDeck] 正在保存存档并停止服务器…")
+		_ = writeLine(p, stopLine(i.Core))
+	}
 	go func() {
-		deadline := time.After(30 * time.Second)
+		deadline := time.After(stopKillAfter)
 		tick := time.NewTicker(500 * time.Millisecond)
 		defer tick.Stop()
 		for {
@@ -574,9 +586,8 @@ func (m *Manager) CommandEcho(name, cmd, echo string) error {
 	if echo == "" {
 		echo = "> " + cmd
 	}
-	// 发之前标明是用户停服。同一进程正在关闭时不重复写入，也不回显未发出的命令。
-	if stopCommand(i.Core, cmd) && i.markUserStop(p) {
-		return nil
+	if stopCommand(i.Core, cmd) {
+		i.markUserStop(p) // 发之前就记下：这次退出是用户要停的，不是崩溃。用户打的命令一律照发，前一条服务端不一定认得（Paper 的控制台不认 /stop）
 	}
 	i.Console.Append(echo)
 	return writeLine(p, cmd)
@@ -758,15 +769,30 @@ func decodeConsole(b []byte, enc string) string {
 // errExiting 程序要退出了，不能再启动服务器。
 var errExiting = errors.New("MineDeck 正在退出，请重新打开后再操作")
 
-func (m *Manager) isClosing() bool {
-	return m.closing.Load() || m.updating.Load()
+// errUpdating 正在安装新版本。没装成时程序接着用，所以不说成正在退出。
+var errUpdating = errors.New("MineDeck 正在更新，请稍后再操作")
+
+// haltErr 正在退出或更新时，不能再启动服务器的原因；都不是时返回 nil。
+func (m *Manager) haltErr() error {
+	if m.closing.Load() {
+		return errExiting
+	}
+	if m.updating.Load() {
+		return errUpdating
+	}
+	return nil
 }
+
+func (m *Manager) isClosing() bool { return m.haltErr() != nil }
 
 // ApplyUpdate 在确定停服名单之前阻止新启动。更新失败（包括停服超时）后恢复，
 // 成功时保持到退出；若同时开始真正的退出，绝不撤销退出标记。
 func (m *Manager) ApplyUpdate(stopRunning bool, wait time.Duration, preflight, apply func() error) error {
-	if m.closing.Load() || !m.updating.CompareAndSwap(false, true) {
+	if m.closing.Load() {
 		return errExiting
+	}
+	if !m.updating.CompareAndSwap(false, true) {
+		return errUpdating
 	}
 	success := false
 	defer func() {

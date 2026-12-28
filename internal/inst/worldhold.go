@@ -362,11 +362,12 @@ func (m *Manager) StopAndWait(name string, timeout time.Duration) error {
 		i.procMu.Unlock()
 		return nil
 	}
-	if i.state == "stopping" || i.killing {
+	if p.stopSent || i.killing {
 		i.procMu.Unlock()
 		return i.waitForStop(p, timeout)
 	}
 	prevState, prevUser := i.state, i.userStop
+	p.stopSent = true
 	i.state = "stopping"
 	i.userStop = true
 	i.procMu.Unlock()
@@ -374,6 +375,7 @@ func (m *Manager) StopAndWait(name string, timeout time.Duration) error {
 	if err := writeLine(p, stopLine(i.Core)); err != nil {
 		// 命令没发出去，服务器还在跑：改回原来的状态，不然它之后崩了会被当成有人要停，崩溃自动重启也不会触发
 		i.procMu.Lock()
+		p.stopSent = false
 		if i.proc == p && i.state == "stopping" {
 			i.state, i.userStop = prevState, prevUser
 		}
