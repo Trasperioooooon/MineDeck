@@ -1,9 +1,6 @@
 package tunnel
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -24,25 +21,11 @@ const (
 func runFakeFrpc(t *testing.T, lines ...string) (*Manager, string) {
 	t.Helper()
 	tempBase(t)
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(frpcDir("custom"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(frpcDir("custom"), "frpc.exe"), fakeFrpcExe(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	oldStart, oldWait := startFrpc, stopWait
-	startFrpc = func(cmd *exec.Cmd) error {
-		cmd.Path, cmd.Args = self, []string{self}
-		cmd.Env = append(cmd.Env, fakeFrpcRunEnv+"="+strings.Join(lines, "\n"))
-		return cmd.Start()
-	}
+	useSelfAsFrpc(t, strings.Join(lines, "\n"))
+	oldWait := stopWait
 	stopWait = 10 * time.Second // 这里有真的协程去撤「运行中」的登记，等它撤完再看
 	m := NewManager()
-	t.Cleanup(func() { m.StopAll(); startFrpc, stopWait = oldStart, oldWait })
+	t.Cleanup(func() { m.StopAll(); stopWait = oldWait })
 	tun, err := m.Add(Tunnel{Provider: "custom", Name: "MC", ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 25566, LocalPort: 25565,
 		Bound: "S1", AutoStart: true})
 	if err != nil {
