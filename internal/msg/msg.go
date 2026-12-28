@@ -175,3 +175,15 @@ func Hint(err error, text string) *Message {
 	}
 	return nil
 }
+
+// List 让词包决定列表分隔符。单项保留原值，二分组合避免长列表嵌套过深。
+func List[T any](items []T, pair func(first, rest any) *Message) any {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	}
+	mid := len(items) / 2
+	return pair(List(items[:mid], pair), List(items[mid:], pair))
+}

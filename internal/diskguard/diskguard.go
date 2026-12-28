@@ -12,28 +12,36 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"minedeck/internal/msg"
 )
 
 const Reserve int64 = 256 << 20
 
-var ErrUnknown = errors.New("查不到磁盘剩余空间，暂未继续写入")
+var ErrUnknown = msg.Errorf("download.disk.unknown", nil, "查不到磁盘剩余空间，暂未继续写入")
 
 type NoSpace struct {
 	Need, Free int64
 	Volume     string
 }
 
-func (e *NoSpace) Error() string {
-	return fmt.Sprintf("磁盘空间不够（需要保留或写入 %.2f GiB，只剩 %.2f GiB）", float64(e.Need)/(1<<30), float64(e.Free)/(1<<30))
+func (e *NoSpace) Error() string { return e.ErrorMessage().Text }
+func (e *NoSpace) ErrorMessage() *msg.Message {
+	return msg.Sprintf("download.disk.space", msg.Args{"requiredGiB": float64(e.Need) / (1 << 30), "freeGiB": float64(e.Free) / (1 << 30)}, "磁盘空间不够（需要保留或写入 %.2f GiB，只剩 %.2f GiB）", float64(e.Need)/(1<<30), float64(e.Free)/(1<<30))
 }
 
 // Hint 返回给界面报错正文展示的简短中文修复建议（不含盘符冒号或完整路径）。
-func (e *NoSpace) Hint() string {
-	prefix := "磁盘"
+func (e *NoSpace) Hint() string { return e.HintMessage().Text }
+
+func (e *NoSpace) HintMessage() *msg.Message {
+	var volume any = msg.New("download.disk.disk", nil, "磁盘")
 	if e.Volume != "" {
-		prefix = e.Volume
+		volume = e.Volume
+		if drive, ok := strings.CutSuffix(e.Volume, " 盘"); ok {
+			volume = msg.Sprintf("download.disk.drive", msg.Args{"drive": drive}, "%s 盘", drive)
+		}
 	}
-	return prefix + "剩余空间不足，请清理磁盘空间或更换存放文件夹后再试"
+	return msg.Sprintf("download.disk.remaining", msg.Args{"volume": volume}, "%s剩余空间不足，请清理磁盘空间或更换存放文件夹后再试", volume)
 }
 
 func volumeLabel(dir string) string {
@@ -92,7 +100,7 @@ func Acquire(ctx context.Context, path string, opt Options) (*Lease, error) {
 	}
 	dir, key, err := volumeOf(path)
 	if err != nil {
-		return nil, fmt.Errorf("无法确认写入磁盘：%w", err)
+		return nil, msg.Errorf("download.disk.failed", msg.Args{"error": msg.Cause(err)}, "无法确认写入磁盘：%w", err)
 	}
 	if opt.Reserve <= 0 {
 		opt.Reserve = Reserve

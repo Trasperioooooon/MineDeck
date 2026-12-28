@@ -111,7 +111,7 @@ func ForgeMCVersions(ctx context.Context) ([]string, error) {
 	if len(ids) == 0 {
 		promos := forgePromos(ctx)
 		if len(promos) == 0 {
-			return nil, errhint.Wrap(fmt.Errorf("无法获取 Forge 支持版本列表（镜像与官方源均失败）"), mcsrcFetchHint)
+			return nil, errhint.WrapMessage(fmt.Errorf("无法获取 Forge 支持版本列表（镜像与官方源均失败）"), mcsrcFetchHint())
 		}
 		seen := map[string]bool{}
 		for k := range promos {
@@ -147,7 +147,7 @@ func ForgeBuilds(ctx context.Context, mc string) ([]BuildInfo, error) {
 		if err == nil {
 			err = merr
 		}
-		return nil, errhint.Wrap(fmt.Errorf("获取 Forge 构建列表失败: %w", err), mcsrcFetchHint)
+		return nil, errhint.WrapMessage(fmt.Errorf("获取 Forge 构建列表失败: %w", err), mcsrcFetchHint())
 	}
 	// 不靠文件里的先后：各个 Minecraft 版本排法不一样（1.12.2 是旧的在前，1.16.5 不是），按构建号的数字排、新的在前
 	sort.SliceStable(vers, func(a, b int) bool { return forgeBuildNewer(vers[a], vers[b]) })

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/msg"
 	"minedeck/internal/procutil"
 )
 
@@ -28,11 +29,12 @@ type CheckResult struct {
 // CheckResponse POST /api/javas/check 的回包。
 // TimedOut、Inconclusive 仅内部开服前检查使用（不序列化进 JSON）：为真表示没查出结论，不算 Java 坏。
 type CheckResponse struct {
-	OK           bool   `json:"ok"`
-	Major        int    `json:"major,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	TimedOut     bool   `json:"-"`
-	Inconclusive bool   `json:"-"`
+	ReasonMsg    *msg.Message `json:"reasonMsg,omitempty"`
+	OK           bool         `json:"ok"`
+	Major        int          `json:"major,omitempty"`
+	Reason       string       `json:"reason,omitempty"`
+	TimedOut     bool         `json:"-"`
+	Inconclusive bool         `json:"-"`
 }
 
 // ErrUnknownJavaPath 要检查的路径不在 MineDeck 已知的便携或本机 Java 列表里。
@@ -209,88 +211,98 @@ func CheckForStart(ctx context.Context, exePath string, expectedMajor int) Check
 func checkExe(ctx context.Context, exePath string, expectedMajor int, strictMajor bool) CheckResponse {
 	st, err := os.Stat(exePath)
 	if err != nil || st.IsDir() {
+		reason := msg.Sprintf("start.java.missing", msg.Args{"file": filepath.Base(exePath)}, "找不到可执行文件 %s（文件可能已被删除或移动）", filepath.Base(exePath))
 		return CheckResponse{
 			OK:     false,
 			Major:  expectedMajor,
-			Reason: fmt.Sprintf("找不到可执行文件 %s（文件可能已被删除或移动）", filepath.Base(exePath)),
+			Reason: reason.Text, ReasonMsg: reason,
 		}
 	}
 	out, err := runJavaVersion(ctx, exePath)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
+			reason := javaCheckErrorMessage(out, err)
 			return CheckResponse{
-				OK:           false,
-				Major:        expectedMajor,
-				Reason:       formatJavaCheckErr(out, err),
+				OK:     false,
+				Major:  expectedMajor,
+				Reason: reason.Text, ReasonMsg: reason,
 				TimedOut:     true,
 				Inconclusive: true,
 			}
 		}
 		text := strings.TrimSpace(string(out))
 		knownBad := missingJVMRe.MatchString(text) || missingFileRe.MatchString(text) || text != ""
+		reason := javaCheckErrorMessage(out, err)
 		return CheckResponse{
-			OK:           false,
-			Major:        expectedMajor,
-			Reason:       formatJavaCheckErr(out, err),
+			OK:     false,
+			Major:  expectedMajor,
+			Reason: reason.Text, ReasonMsg: reason,
 			Inconclusive: !knownBad,
 		}
 	}
 	m := verRe.FindSubmatch(out)
 	if m == nil {
+		reason := msg.New("start.java.exec", nil, "运行 java -version 未输出可识别的版本号")
 		return CheckResponse{
-			OK:           false,
-			Major:        expectedMajor,
-			Reason:       "运行 java -version 未输出可识别的版本号",
+			OK:     false,
+			Major:  expectedMajor,
+			Reason: reason.Text, ReasonMsg: reason,
 			Inconclusive: true,
 		}
 	}
 	gotMajor := runtimeMajor(string(m[1]))
 	if gotMajor <= 0 {
+		reason := msg.Sprintf("start.java.version", msg.Args{"version": string(m[1])}, "无法识别 java -version 输出的版本号：%s", string(m[1]))
 		return CheckResponse{
-			OK:           false,
-			Major:        expectedMajor,
-			Reason:       fmt.Sprintf("无法识别 java -version 输出的版本号：%s", string(m[1])),
+			OK:     false,
+			Major:  expectedMajor,
+			Reason: reason.Text, ReasonMsg: reason,
 			Inconclusive: true,
 		}
 	}
 	if strictMajor && expectedMajor > 0 && gotMajor != expectedMajor {
+		reason := msg.Sprintf("start.java.reported", msg.Args{"reportedMajor": msg.ID(gotMajor), "expectedMajor": msg.ID(expectedMajor)}, "报出的版本是 Java %d，与目录预期的 Java %d 不一致", gotMajor, expectedMajor)
 		return CheckResponse{
 			OK:     false,
 			Major:  gotMajor,
-			Reason: fmt.Sprintf("报出的版本是 Java %d，与目录预期的 Java %d 不一致", gotMajor, expectedMajor),
+			Reason: reason.Text, ReasonMsg: reason,
 		}
 	}
 	return CheckResponse{OK: true, Major: gotMajor}
 }
 
 // javaFilesLostWhy Java 的文件缺了时猜的原因：Windows 上常是杀毒软件删的；Linux 上没有这回事，只说误删或磁盘异常。
-func javaFilesLostWhy(goos string) string {
+func javaFilesLostWhy(goos string) string { return lostFilesMessage(goos).Text }
+func lostFilesMessage(goos string) *msg.Message {
 	if goos == "linux" || goos == "darwin" {
-		return "文件可能被误删或磁盘异常"
+		return msg.New("start.java.lost", nil, "文件可能被误删或磁盘异常")
 	}
-	return "文件可能已被杀毒软件删除或磁盘异常"
+	return msg.New("start.java.quarantined", nil, "文件可能已被杀毒软件删除或磁盘异常")
 }
 
-func formatJavaCheckErr(out []byte, err error) string {
+func formatJavaCheckErr(out []byte, err error) string { return javaCheckErrorMessage(out, err).Text }
+func javaCheckErrorMessage(out []byte, err error) *msg.Message {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return "运行 java -version 超时（超过 5 秒未响应）"
+		return msg.New("start.java.denied", nil, "运行 java -version 超时（超过 5 秒未响应）")
 	}
 	text := strings.TrimSpace(string(out))
 	if m := missingJVMRe.FindStringSubmatch(text); m != nil {
 		part := extractMissingRel(m[1])
-		return fmt.Sprintf("运行 java -version 失败：缺少 %s（%s）", part, javaFilesLostWhy(javaPlat.OS))
+		cause := lostFilesMessage(javaPlat.OS)
+		return msg.Sprintf("start.java.broken", msg.Args{"file": part, "cause": cause}, "运行 java -version 失败：缺少 %s（%s）", part, cause)
 	}
 	if m := missingFileRe.FindStringSubmatch(text); m != nil {
-		return fmt.Sprintf("运行 java -version 失败：缺少 %s（%s）", m[1], javaFilesLostWhy(javaPlat.OS))
+		cause := lostFilesMessage(javaPlat.OS)
+		return msg.Sprintf("start.java.architecture", msg.Args{"file": m[1], "cause": cause}, "运行 java -version 失败：缺少 %s（%s）", m[1], cause)
 	}
 	if text != "" {
 		first := strings.TrimSpace(strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")[0])
 		if r := []rune(first); len(r) > 140 {
 			first = string(r[:140]) + "…"
 		}
-		return "运行 java -version 失败：" + first
+		return msg.Sprintf("start.java.system", msg.Args{"first": first}, "运行 java -version 失败：%s", first)
 	}
-	return fmt.Sprintf("运行 java -version 失败：%v", err)
+	return msg.Sprintf("start.java.failed", msg.Args{"error": msg.Cause(err)}, "运行 java -version 失败：%v", err)
 }
 
 func extractMissingRel(full string) string {
