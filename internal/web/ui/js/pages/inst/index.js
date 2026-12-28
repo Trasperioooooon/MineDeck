@@ -320,13 +320,19 @@ export function mount(ctx) {
         await ctx.api.put(url + "/properties", {
           pairs: [{ key: "server-port", value: String(nextPort) }],
         });
-        await ctx.api.post(url + "/start");
-        toast(`端口已改为 ${nextPort} 并开始启动`);
-        await fetchAll();
       } catch (e) {
         if (isLeft(e)) throw e;
-        toastErr("无法更换端口并启动", e);
+        toastErr("无法更换端口", e);
+        return;
       }
+      try {
+        await ctx.api.post(url + "/start");
+        toast(`端口已改为 ${nextPort} 并开始启动`);
+      } catch (e) {
+        if (isLeft(e)) throw e;
+        toastErr(`端口已改为 ${nextPort}，但无法启动服务器`, e);
+      }
+      await fetchAll();
     });
   }
 
@@ -753,7 +759,7 @@ export function mount(ctx) {
     const addrGo = h("button", {
       type: "button",
       class: "in-addr-go",
-      "data-tip": st === "running" ? "前往「联机」查看全部地址" : "启动后可用此地址连接，前往「联机」查看全部地址",
+      "data-tip": st === "running" || !addr.addr ? "前往「联机」查看全部地址" : "启动后可用此地址连接，前往「联机」查看全部地址",
       onclick: () => router.go(instPath("net")),
     },
       h("span", { html: icon(addr.kind === "public" ? "globe" : "link") }).firstElementChild,

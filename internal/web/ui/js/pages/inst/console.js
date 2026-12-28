@@ -415,7 +415,7 @@ export function mountConsole(ctx, shell) {
     cmdInput.disabled = stopped;
     sendBtn.disabled = stopped;
     cmdInput.placeholder = stopped ? "开服后才能发命令" : "如 op 玩家名 / say 大家好";
-    cinBar.setAttribute("data-tip", stopped ? "" : "回车发送 · Tab 补全 · 上下键切换历史 · Esc 关闭补全 · 按 T 或 / 聚焦");
+    cinBar.setAttribute("data-tip", stopped ? "" : "无补全候选：上下键切换历史 · 回车发送\n有补全候选：上下键选择 · Tab 补全 · Esc 关闭 · 选中后回车应用，未选中回车仍发送\n按 T 或 / 聚焦");
     if (stopped) closeSugg();
   }
   syncStoppedState();

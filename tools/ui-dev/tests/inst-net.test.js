@@ -601,7 +601,7 @@ module.exports = {
 
     // 拨关开关后按钮 data-tip 动态切换（建议-18）
     await page.click(".np-frpp .k-sw");
-    t.eq(await page.locator(".np-frps-foot button").getAttribute("data-tip"), "保存配置并关闭自建 frps", "关闭态保存按钮 data-tip 不写跟随启动（建议-18）");
+    t.eq(await page.locator(".np-frps-foot button").getAttribute("data-tip"), "停止这台服务器的自建 frps 游戏隧道，并取消跟随服务器启动", "关闭态保存按钮 data-tip 不写跟随启动（建议-18）");
 
     // 初始未启用自建 frps 时隐藏保存栏设 inert，拨开后解除 inert（建议-18）
     await t.state({

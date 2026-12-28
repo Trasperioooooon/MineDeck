@@ -1,4 +1,4 @@
-// 控制台里「已恢复运行」「待确认」那条横幅（design-system/redesign/detail.html?diag=solved、solvedq）。
+// 控制台里「故障已解决」「待确认」那条横幅（design-system/redesign/detail.html?diag=solved、solvedq）。
 // 和报错横幅同一个位置、不同时出：还有报错时先看报错。
 //   · 程序确认修好了：绿的，「查看并分享报告」；
 //   · 开服很久才出的故障，程序判断不了：黄的，「标记为已解决」，点了变成上面那条。
@@ -78,7 +78,7 @@ export function createCaseBanner(ctx, { name, slot, blocked, running, onPaint })
       h("div", { class: "in-dgh" },
         h("span", { class: "in-dgi", html: icon(fixed ? "check" : "clock") }),
         h("div", { class: "in-dgt", "data-tip": text || undefined },
-          h("b", { text: fixed ? "已恢复运行" : `上次异常退出：${c.title}` }),
+          h("b", { text: fixed ? "故障已解决" : `上次异常退出：${c.title}` }),
           h("span", { text })),
         fixed
           ? h("button", {

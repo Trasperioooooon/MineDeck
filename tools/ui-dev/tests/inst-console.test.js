@@ -37,6 +37,27 @@ async function checkConsoleReplay(t, mode) {
 }
 
 module.exports = {
+  "改端口后启动失败仍说明写入结果，写入失败不启动": async t => {
+    const name = "机械动力整合包";
+    for (const failWrite of [true, false]) {
+      await t.state({ inst: { name, status: "stopped", lastStartError: "端口被占用", startPortBusy: { port: 25566, suggest: 25568 } } });
+      const page = await t.open(instUrl(name, "console"), { reducedMotion: "reduce" });
+      t.allowStatus(409);
+      let started = false;
+      const fail = route => route.fulfill({ status: 409, json: { ok: false, error: "请求失败" } });
+      if (failWrite) await page.route("**/properties", fail);
+      await page.route("**/start", route => { started = true; return fail(route); });
+      await page.click(".in-ntc .k-btn");
+      const text = await page.textContent(".k-toast.is-err .k-toast-msg");
+      t.eq(started, !failWrite, "只在写入成功后请求启动");
+      t.eq(text.includes("25568"), !failWrite, "仅启动失败时说明已写入的端口");
+    }
+    await t.state({ inst: { name: "群组代理", status: "stopped", connectPort: 0 }, tunnels: [] });
+    const proxy = await t.open(instUrl("群组代理", "console"));
+    t.eq(await proxy.locator(".in-addr button").count(), 1, "没有可复制的地址");
+    t.eq(await proxy.getAttribute(".in-addr-go", "data-tip"), "前往「联机」查看全部地址", "无地址时只说明跳转目标");
+  },
+
   "控制台重连只保留一份历史（窗口）": t => checkConsoleReplay(t, "窗口"),
   "控制台重连只保留一份历史（浏览器）": t => checkConsoleReplay(t, "浏览器"),
   "控制台重连只保留一份历史（窄屏）": t => checkConsoleReplay(t, "窄屏"),
