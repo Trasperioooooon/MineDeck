@@ -76,7 +76,8 @@ module.exports = {
       ["eula.txt", "instance.json"].map(name => ({ name, mimeType: "text/plain", buffer: Buffer.from("abc") })));
     await waitDlg(page, "上传文件");
     const lists = ".fm-ul, .fm-sh .k-seg";
-    t.eq(await observed(page, lists), 3, "两个列表、同名处理各有一个控制器");
+    t.eq(await observed(page, ".fm-ul"), 2, "两个列表各有一个滚动控制器");
+    t.eq(await observed(page, ".fm-sh .k-seg"), 2, "分段选中框和横纵排切换分别观察尺寸");
     await page.click('#dialogs [data-key="cancel"]');
     await noDlg(page);
     t.eq(await observed(page, lists), 0, "取消上传后释放全部控制器");
