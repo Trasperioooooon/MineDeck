@@ -216,7 +216,7 @@ func (c *cat) voiceOps() {
 		Name: "instance.voice.setup", Title: "开启远程语音", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: voiceLocalMsg,
 		Desc: "给服务器开启远程语音，返回后台任务编号 taskId（kind voice）：装好 Simple Voice Chat（从 Modrinth，已经装着的跳过）；" +
 			"在游戏隧道旁边建一条语音隧道（平台隧道建在游戏隧道的节点上，自建 frps 用 UDP、公网端口号和游戏的一样；跟随服务器启动同游戏隧道，" +
-			"不跟随或服务器开着时马上启动；已经有了的不再建——只认和游戏隧道同一家的，游戏隧道换过一家以后还绑着的旧语音隧道会先停掉、解除绑定）；" +
+			"不跟随或服务器开着时马上启动；已经有了的不再建——只认和游戏隧道同一家的，游戏隧道换过一家以后还绑着的旧语音隧道，等新的启动以后停掉、解除绑定）；" +
 			"把隧道的公网地址写进 voice_host；bridge 为 true 时再装音乐共享的桥接模组。" +
 			"做过的步骤会跳过，失败后再调一次从没做完的那一步接着做。做完记下「开启过」，点「启动」时不再问。",
 		Params: withInst(map[string]*ops.Schema{

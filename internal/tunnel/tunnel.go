@@ -2148,12 +2148,9 @@ func (m *Manager) noteFollowLoadErr(instance string, err error) {
 		"。处理好以后到「内网穿透」页手动启动隧道")
 }
 
-// StopBound 停掉绑定到某实例、开了跟随启动、正在运行的隧道（实例停了之后调用），返回停了几条。
+// stopBound 停掉绑定到某实例、开了跟随启动、正在运行的隧道（实例停了之后调用），返回停了几条。
 // 和 StartBound 对称：手动开的、没勾跟随启动的隧道不动。停的每一条记一条操作记录。
-func (m *Manager) StopBound(instance string) int {
-	return m.stopBound(instance, nil)
-}
-
+// status 用来在停每一条之前再看一眼服务器是不是又开起来了，nil 表示不看。
 func (m *Manager) stopBound(instance string, status func(string) string) int {
 	type target struct {
 		id  string

@@ -37,7 +37,6 @@ export async function withTunnelChanges(ctx, action) {
   const record = (t, fields, restore) => {
     Object.assign(t, fields);
     undo.push({ t, restore });
-    return ctx.wait(Promise.resolve());
   };
   const changes = {
     current(t, list) {
@@ -69,9 +68,18 @@ export async function withTunnelChanges(ctx, action) {
     async platform(url, body) {
       const { tunnel } = await api.post(url, body);
       if (!tunnel?.id) throw new Error("隧道不存在");
-      // 在平台上创建或导入成功以后，只能撤销本机绑定，不能删除平台记录。
-      await record(tunnel, {}, () => api.put(path(tunnel), { boundInstance: "", autoStart: false }));
+      // 不记逆操作：平台上已经建好了，解绑以后这一页选不到它，重试只能再建一条。留在卡片上，点「启动隧道」重试。
       return tunnel;
+    },
+    // 这一段没成时只撤这一段，前面做完的不动。
+    async part(fn) {
+      const from = undo.length;
+      try {
+        return await fn();
+      } catch (e) {
+        await rollback(undo.splice(from));
+        throw e;
+      }
     },
   };
   const work = (async () => {

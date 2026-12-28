@@ -454,8 +454,9 @@ export async function mount(ctx, shell) {
     try {
       await changes.start(next);
     } catch (e) {
-      if (isLeft(e) || hit?.imported || list.some(t => t.boundInstance === inst.name)) throw e;
+      if (isLeft(e) || hit?.imported) throw e;
       toastErr("隧道已创建，但自动启动失败", e);
+      return { voice: 0, other: 0 }; // 原来的隧道照旧开着
     }
     return unbindReplaced(changes, list, false, prov);
   }
@@ -509,9 +510,9 @@ export async function mount(ctx, shell) {
           snapRes = await pollMoveTask(res.taskId, onMoveStep);
         }
         moved = true;
+        panel.setSwapMode(false); // 节点已经换好，后面清理没成也不停在「更换节点」
         const gone = await withTunnelChanges(ctx, (changes, list) => unbindReplaced(changes, list, false));
         handleMoveWarnings(snapRes, [voiceSkippedWhy, gone.voice ? CUSTOM_VOICE_GONE : ""]);
-        panel.setSwapMode(false);
         await syncAll();
         return;
       }
@@ -755,13 +756,20 @@ export async function mount(ctx, shell) {
       // 试连最长 25 秒。其他窗口已改绑的隧道不能按试连前的快照停掉。
       const before = list.filter(t => t.boundInstance === inst.name);
       if (!changes.current(next, latest) || before.some(t => !changes.current(t, latest))) {
-        throw new Error("保存自建 frps 失败");
+        throw new Error("隧道状态已改变，请重试");
       }
     }
     await changes.auto(next, true);
-    const moved = await bringCustomVoiceAlong(changes, cv, rPort, oldPort);
     const gone = game && await unbindReplaced(changes, list, true);
-    return { cv: moved ? null : cv, voiceGone: gone?.voice };
+    // 语音没成只撤语音自己的，游戏隧道照旧开着
+    let moved = false, voiceErr = null;
+    try {
+      moved = await changes.part(() => bringCustomVoiceAlong(changes, cv, rPort, oldPort));
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      voiceErr = e;
+    }
+    return { cv: moved || voiceErr ? null : cv, voiceGone: gone?.voice, voiceErr };
   }
 
   // ---- 自建 frps 保存 / 迁移老独立服务端（C1 + 补 2） ----
@@ -779,11 +787,13 @@ export async function mount(ctx, shell) {
     syncFrpsFoot();
     panel?.paintMeta();
     try {
-      const { cv, voiceGone } = await withTunnelChanges(ctx, (changes, list) => changeFrps(changes, list, frpsOn, rPort));
+      const { cv, voiceGone, voiceErr } = await withTunnelChanges(ctx, (changes, list) => changeFrps(changes, list, frpsOn, rPort));
       if (cv) await syncVoiceHost(cv, frpsOn);
       if (!frpsOn) {
         fvRun = null;
         toast("已关闭自建 frps");
+      } else if (voiceErr) {
+        toastErr("自建 frps 隧道已启动，但语音隧道未能一起启动", voiceErr);
       } else if (voiceGone) {
         toast("原平台语音隧道已停止并解除本机绑定，如需语音请在下方重新开启");
       }
