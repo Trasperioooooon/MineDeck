@@ -624,9 +624,9 @@ class Fleet extends ChangeNotifier {
     final logoutFailed = id != null && !(await _retire(id, logout: !m.profile.ssh && error == null));
     final stored = await saved;
     if (error != null) return;
-    if (logoutFailed || id == null && hadSession) throw const DeckError('logoutFailed');
-    // 保存的登录状态没有清掉，下次打开仍可能自动登录，要让用户知道。
+    // 先看本机：保存的登录状态没有清掉，下次打开仍可能自动登录。远端注销失败的说法以本机已经清除为前提。
     if (!stored) throw const DeckError('storage');
+    if (logoutFailed || id == null && hadSession) throw const DeckError('logoutFailed');
   }
 
   bool _loginLost(Machine m, DeckError e) =>

@@ -254,6 +254,23 @@ void main() {
     next.dispose();
   });
 
+  test('本机记录没有清掉时，不说成只有远端注销失败', () async {
+    Matcher code(String value) => throwsA(isA<DeckError>().having((e) => e.code, 'code', value));
+    final saved = MemoryVault(hosts: true);
+    final next = Fleet(FixtureBridge()..failure = 'unreachable', saved);
+    await next.initialize();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    final [first, second] = [...next.hosts];
+    expect(first.profile.session, isNotNull);
+    saved.locked = true;
+    await expectLater(next.disconnect(first), code('storage'));
+    expect(jsonDecode(saved.value!)['hosts'].first['session'], isNotNull);
+    saved.locked = false;
+    await expectLater(next.disconnect(second), code('logoutFailed'));
+    expect(saved.value, isNot(contains('session')));
+    next.dispose();
+  });
+
   test('关闭保存登录时旧凭据没有删掉，连接照常可用，结果如实返回', () async {
     final m = Machine(savedSsh);
     expect(await fleet.connect(m, login), isTrue);
