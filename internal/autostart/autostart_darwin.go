@@ -31,6 +31,8 @@ func loginPath() (string, error) {
 	return filepath.Join(home, "Library", "LaunchAgents", loginFile), nil
 }
 
+// ProcessType 不写的话，系统会限制这个任务的 CPU 和读写，由它启动的服务器也一起受限：计时放宽，
+// 主循环一顿一顿，平均 TPS 却仍是 20。Interactive 与从访达打开的应用相同，不受限制。
 func loginPlist(exe string) []byte {
 	var b bytes.Buffer
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
@@ -44,6 +46,7 @@ func loginPlist(exe string) []byte {
 	_ = xml.EscapeText(&b, []byte(exe))
 	b.WriteString(`</string><string>-minimized</string></array>
     <key>RunAtLoad</key><true/>
+    <key>ProcessType</key><string>Interactive</string>
 </dict>
 </plist>
 `)

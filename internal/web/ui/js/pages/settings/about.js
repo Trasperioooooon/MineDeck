@@ -735,14 +735,17 @@ export function mount(ctx) {
     hookInput.focus();
   }
 
-  function paintHook() {
+  // keepBad：重画不是因为改了地址（程序信息刚取回来），已经显示的校验错误说的还是这个地址，留着
+  function paintHook(keepBad = false) {
     const val = st.hookDraft !== null ? st.hookDraft : st.hookSaved;
     if (hookInput.value !== val) hookInput.value = val;
     setTip(hookLblSpan, TIP_HOOK + (!st.local ? TIP_HOOK_LAN : ""));
     const dirty = hookDirty();
     const err = dirty ? hookErr(val.trim()) : null;
-    hookBox.classList.remove("is-bad");
-    hookErrEl.textContent = "";
+    if (!keepBad) {
+      hookBox.classList.remove("is-bad");
+      hookErrEl.textContent = "";
+    }
     hookBox.classList.toggle("is-dirty", dirty);
     if (dirty) untickHook();
 
@@ -941,7 +944,7 @@ export function mount(ctx) {
     autoSw.setDisabled(!st.local, words().autoStartLocal);
 
     paintUpdate(false);
-    paintHook();
+    paintHook(hookDirty());
   };
 
   ctx.sub(appInfo, syncInfo);

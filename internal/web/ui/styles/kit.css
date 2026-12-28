@@ -62,8 +62,6 @@
 .k-btn-ghost:active { background: var(--hover-act); color: var(--text); }
 .k-btn-ghost.k-btn-dgr-txt { color: var(--danger-text); }
 
-/* 向导的上一步、下一步：44 高胶囊 */
-
 /* 筛选片、快捷预设、提示条里的按钮：28 高胶囊 */
 .k-btn-sm {
   height: var(--h-chip); padding: 0 var(--sp-12); font-size: var(--fs-small); line-height: var(--lh-small);

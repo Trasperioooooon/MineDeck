@@ -7095,6 +7095,7 @@ function stage4MockState(state, b) {
   if ("failBuild" in b) s4.failBuild = !!b.failBuild;
   if (b.coreReinstall && typeof b.coreReinstall === "object") Object.assign(s4.coreRe || (s4.coreRe = {}), b.coreReinstall); // 重新安装核心：fail / hold / busy
   if (b.consoleLines && typeof b.consoleLines === "object") Object.assign(s4.consoleLines || (s4.consoleLines = {}), b.consoleLines);
+  if ("consoleBatch" in b) s4.consoleBatch = b.consoleBatch;
   if (b.consoleDisconnect) {
     // 正常结束响应，让浏览器自己的 EventSource 重连并从头读取历史。
     const subs = stage4ConsoleSubSet(state, b.consoleDisconnect);
@@ -7886,10 +7887,15 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     const raw = stage4ConsoleRaw(state, i);
     const expanded = stage4ExpandMore(raw, true);
     res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" });
-    if (expanded.length) {
-      const chunk = expanded.map(l => `data: ${JSON.stringify(l)}\n\n`).join("");
-      res.write(chunk);
-    } else res.flushHeaders(); // 和真后端一样，历史为空也立即连上
+    const lines = expanded.map(l => `data: ${JSON.stringify(l)}\n\n`);
+    if (lines.length && s4.consoleBatch) { // 延迟高的远程连接：历史分批到达，每批之间隔 gap 毫秒
+      const { size, gap } = s4.consoleBatch;
+      for (let k = 0; k < lines.length && !res.destroyed; k += size) {
+        if (k) await new Promise(r => setTimeout(r, gap));
+        res.write(lines.slice(k, k + size).join(""));
+      }
+    } else if (lines.length) res.write(lines.join(""));
+    else res.flushHeaders(); // 和真后端一样，历史为空也立即连上
     const subs = stage4ConsoleSubSet(state, name, true);
     subs.add(res);
     req.on("close", () => subs.delete(res));

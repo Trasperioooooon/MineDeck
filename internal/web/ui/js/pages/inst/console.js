@@ -857,7 +857,7 @@ export function mountConsole(ctx, shell) {
       stopReplayTimer = null;
       replayDone = true;
       if (replaceHistory && !flushRaf) flushPendingLines(); // 空历史也要替换
-      restoreTop = null;
+      // 不清 restoreTop：延迟高的远程连接上，历史分批到达，相邻两批的间隔可能比这里等的还长
     }, REPLAY_SETTLE_MS);
   }
 

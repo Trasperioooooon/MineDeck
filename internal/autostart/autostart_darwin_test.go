@@ -28,7 +28,7 @@ func checkLoginItem(t *testing.T, path, exe string) {
 	}
 	var got map[string]any
 	want := map[string]any{
-		"Label": "com.minedeck.app", "RunAtLoad": true,
+		"Label": "com.minedeck.app", "RunAtLoad": true, "ProcessType": "Interactive",
 		"ProgramArguments": []any{exe, "-minimized"},
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {

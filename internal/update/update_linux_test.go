@@ -64,14 +64,19 @@ func runUpdateOldHoldHelper() {
 }
 
 func runUpdateNewMarkerHelper() {
+	// 脚本用 exec 换成这个进程，退出码没有人收，失败的原因只能写进用例的输出
+	fail := func(code int, what string, err error) {
+		fmt.Fprintf(os.Stderr, "新进程%s失败：%v\n", what, err)
+		os.Exit(code)
+	}
 	lockPath := os.Getenv(updateHelperLockEnv)
 	if lockPath != "" {
 		fd, err := unix.Open(lockPath, unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC, 0o644)
 		if err != nil {
-			os.Exit(11)
+			fail(11, "打开锁文件", err)
 		}
 		if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-			os.Exit(12)
+			fail(12, "加锁", err)
 		}
 		defer func() {
 			_ = unix.Flock(fd, unix.LOCK_UN)
@@ -85,7 +90,7 @@ func runUpdateNewMarkerHelper() {
 		fmt.Fprintln(os.Stderr, "relay-inherited-stderr")
 	}
 	if err := os.WriteFile(outPath, []byte(body), 0o644); err != nil {
-		os.Exit(13)
+		fail(13, "写标记文件", err)
 	}
 	os.Exit(0)
 }

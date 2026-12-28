@@ -58,6 +58,23 @@ module.exports = {
     await t.until(async () => await auto() === "true", "滚到底部恢复自动滚动");
   },
 
+  "控制台重连：历史分批慢慢到达时，仍保留阅读位置": async t => {
+    const name = "生存服 · 朋友";
+    await t.state({ stage4: { active: true, consoleFill: { [name]: 300 } } });
+    const page = await t.open(instUrl(name, "console"));
+    const log = page.locator(".in-out");
+    await t.until(async () => await log.locator(".in-ln").count() === 300, "初始回放完成");
+    await log.evaluate(el => { el.scrollTop = el.scrollHeight / 2; });
+    await t.until(async () => await page.getAttribute(".in-ctb .k-sw", "aria-checked") === "false", "上翻后暂停");
+    const top = await log.evaluate(el => el.scrollTop);
+    // 相邻两批的间隔比「没有新行就当作回放结束」的等待更长
+    await t.state({ stage4: { consoleBatch: { size: 100, gap: 220 }, consoleDisconnect: name } });
+    await t.until(async () => await log.locator(".in-ln").count() < 300, "收到新一轮历史的第一批");
+    await t.until(async () => await log.locator(".in-ln").count() === 300, "历史收齐");
+    await log.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    t.eq(await log.evaluate(el => el.scrollTop), top, "阅读位置不变");
+  },
+
   "控制台重连：同步断线期间进退服的玩家，不把历史当作在线名单": async t => {
     const name = "生存服 · 朋友";
     const players = online => ({ [name]: { online, whitelist: [], ops: [], banned: [] } });
