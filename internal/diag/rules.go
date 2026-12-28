@@ -1230,7 +1230,7 @@ func rulePort(c *ruleCtx) *Finding {
 		portKey = strings.ToLower(kind) + ".port"
 		f.Evidence = c.evidence(append([]int{i}, idx...))
 	}
-	if port > 0 && what == "服务器的端口" {
+	if port > 0 && portKey == "server-port" {
 		f.Summary = fmt.Sprintf("端口 %d 已被占用，服务器无法绑定（可能存在未关闭的残留进程、端口重复或被其他程序占用）", port)
 	} else {
 		f.Summary = what + "已被占用（可能存在未关闭的残留进程、端口重复或被其他程序占用）"
