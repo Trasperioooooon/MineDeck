@@ -49,7 +49,7 @@ const EULA_URL = "https://aka.ms/MinecraftEULA";
 const DEFAULT_MOTD = "MineDeck 开服 · 一起来玩";
 
 const ALT_LINKS = [
-  { href: "#/import/modpack", ic: "package", label: "导入整合包", lanTip: "导入整合包仅支持在本机操作" },
+  { href: "#/import/modpack", ic: "package", label: "导入整合包", lanTip: "importModpack" },
   { href: "#/import/map", ic: "map", label: "导入地图存档" },
   { href: "#/import/transfer", ic: "archiveRestore", label: "导入交接包" },
   { href: "#/import/adopt", ic: "folderInput", label: "接管本地服" },

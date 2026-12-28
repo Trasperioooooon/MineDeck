@@ -139,5 +139,5 @@ export const LINUX_ROOT_NOTE = "Linux 版的服务器放在数据目录里";
  */
 export function rootPickWhy(isLocal) {
   if (env.isLinux) return LINUX_ROOT_NOTE;
-  return isLocal ? "" : localOnly("更改存放路径仅支持在本机操作");
+  return isLocal ? "" : localOnly("changePath");
 }

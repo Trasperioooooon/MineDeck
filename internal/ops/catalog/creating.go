@@ -14,7 +14,7 @@ import (
 func (c *cat) creatingOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.creating.list", Title: "查看没建完的文件夹", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
-		LocalMsg: "查看没建完的文件夹仅支持在本机操作",
+		LocalMsg: ops.LocalOnlyMsg("查看没建完的文件夹仅支持在本机操作", "查看没建完的文件夹仅支持在经 SSH 转发打开的管理页里操作"),
 		Desc: "列出服务器根目录和正在建的位置下、带有创建记号、还没有 instance.json 的文件夹。只读，不改任何文件；已经登记的服务器不出现在这里。" +
 			"没有记号的目录（接管、自己拷进来的）不会列出。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
@@ -23,7 +23,7 @@ func (c *cat) creatingOps() {
 	})
 	c.reg.Register(&ops.Op{
 		Name: "instance.creating.discard", Title: "删除没建完的文件夹", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true,
-		LocalMsg: "删除没建完的文件夹仅支持在本机操作",
+		LocalMsg: ops.LocalOnlyMsg("删除没建完的文件夹仅支持在本机操作", "删除没建完的文件夹仅支持在经 SSH 转发打开的管理页里操作"),
 		Desc: "按 instance.creating.list 给出的 id 删除一个没建完的文件夹。confirm 必须为 true。" +
 			"正在创建、已经登记、没有记号或是链接的，都不删。里面如果有世界文件，调用方要先告诉用户。",
 		Params: ops.Object(map[string]*ops.Schema{

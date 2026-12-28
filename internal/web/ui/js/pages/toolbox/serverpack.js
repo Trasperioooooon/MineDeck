@@ -34,7 +34,7 @@ const GROUPS = [
   { id: "unsure", title: "拿不准的", tip: "证据不足以下结论：默认按分类处置，可逐个调整；不确定时可先开服验证" },
 ];
 const CORE_NAME = { forge: "Forge", neoforge: "NeoForge", fabric: "Fabric" };
-const LAN_TIP = () => localOnly("仅支持在运行 MineDeck 的电脑上操作");
+const LAN_TIP = () => localOnly("host");
 const EULA_URL = "https://aka.ms/MinecraftEULA";
 const POLL_MS = 800;
 const LOG_SHOW = 300;

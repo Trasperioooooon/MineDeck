@@ -58,8 +58,8 @@ const BROKEN_TIP = () => (env.isLinux ? "密钥无法解密，可能已换机器
 const TRUST_TIP = "导入整合包或在工具箱里转换服务端包时，来自 Modrinth、GitHub、GitLab 以外站点的文件需逐个确认；确认过的站点记录在此，之后不再询问。\n移除后，下次遇到该站点时将重新询问。";
 const CACHE_TIP = "已下载的服务端核心、Java 与模组安装包按校验值保存在此，新建服务器时直接复用。\n清理不影响已建好的服务器，之后用到时重新下载。";
 const KEY_NEED = "请先粘贴 API Key";
-const RO_TRUST = () => localOnly("信任站点仅支持在本机修改");
-const RO_CACHE = () => localOnly("清理下载缓存仅支持在本机操作");
+const RO_TRUST = () => localOnly("trust");
+const RO_CACHE = () => localOnly("clearCache");
 
 const PARTS = [
   { key: "core", label: "核心" },

@@ -5,8 +5,8 @@ import { h } from "../../core/dom.js";
 import { env, localOnly, words } from "../../core/env.js";
 import { icon } from "../../lib/icons.js";
 
-export const LOCAL_ONLY = () => localOnly("AI 设置仅支持在本机修改（含 Key 和接口地址）");
-export const MCP_LOCAL_ONLY = () => localOnly("MCP 接口设置仅支持在本机修改");
+export const LOCAL_ONLY = () => localOnly("ai");
+export const MCP_LOCAL_ONLY = () => localOnly("mcp");
 
 // 三项功能（每日额度、今日用量按这三个 id 计，同后端 quota 的键）
 export const FEATS = [

@@ -11,7 +11,7 @@ import (
 // aiOps AI 设置（设计文档 §4.5、§10.3）。全部是「仅人工」：AI 永远看不到、也改不了自己的设置和 Key。
 // 修改类的都「仅本机」（含 Key 和接口地址）；局域网登录的设备只能看。Key 只写不读：任何响应都只给 keySet。
 func (c *cat) aiOps() {
-	const localMsg = "AI 设置仅支持在本机修改（含 Key 和接口地址）"
+	localMsg := ops.LocalOnlyMsg("AI 设置仅支持在本机修改（含 Key 和接口地址）", "AI 设置仅支持在经 SSH 转发打开的管理页里修改（含 Key 和接口地址）")
 	presetIDs := []string{}
 	hasOllama := false
 	for _, p := range ai.Presets() {

@@ -898,7 +898,7 @@ func (c *cat) filesMgrOps() {
 
 	c.reg.Register(&ops.Op{
 		Name: "instance.files.saveas", Title: "服务器文件另存为", Level: ops.HumanOnly, LocalOnly: true,
-		LocalMsg: "另存为对话框仅支持在本机桌面窗口使用，请改用浏览器下载", PrepareLog: logPrep,
+		LocalMsg: ops.LocalOnlyMsg("另存为对话框仅支持在本机桌面窗口使用，请改用浏览器下载", "另存为对话框仅支持在经 SSH 转发打开的管理页里桌面窗口使用，请改用浏览器下载"), PrepareLog: logPrep,
 		Desc:   "详情页「文件」：弹本机「另存为」，把一个文件（或几项打成的 zip）保存到用户选的位置；不是窗口版时返回 fallback: true。",
 		Params: withInst(map[string]*ops.Schema{"paths": pathsS}, "paths"),
 		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {

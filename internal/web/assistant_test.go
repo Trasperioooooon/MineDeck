@@ -199,7 +199,7 @@ func TestAssistantRoutes(t *testing.T) {
 	f := e.useFakeLLM(t)
 	sid := e.newSession(t, "生存服")
 	sp := "/api/assistant/sessions/" + sid
-	lanAssistantCode, lanAssistantErr := 403, ops.LocalOnlyMsg("仅支持在本机修改")
+	lanAssistantCode, lanAssistantErr := 403, localOnlyWant("仅支持在本机修改", "仅支持在经 SSH 转发打开的管理页里修改")
 	if isRemoteAdminPlatformAllowed() {
 		lanAssistantCode, lanAssistantErr = 200, ""
 	}
