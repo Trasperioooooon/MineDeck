@@ -88,7 +88,7 @@ func TestStartDropsFrpcWhenConfigChanged(t *testing.T) {
 		t.Skip("此处验证 Windows 和 macOS 的进程退出")
 	}
 	tempBase(t)
-	installExitingFrpc(t)
+	useSelfAsFrpc(t, "\nexit")
 	m := NewManager()
 	tun, err := m.Add(Tunnel{Provider: "custom", Name: "MC", ServerAddr: "frp.example.com", ServerPort: 7000, RemotePort: 30001, LocalPort: 25565, Bound: "S1"})
 	if err != nil {
@@ -109,7 +109,7 @@ func TestStartDropsFrpcWhenConfigChanged(t *testing.T) {
 			c.change()
 			m.mu.Unlock()
 			started = cmd
-			return cmd.Start()
+			return old(cmd)
 		}
 		err := m.Start(tun.ID)
 		if err == nil || !strings.Contains(err.Error(), "被改过或删掉了") {
