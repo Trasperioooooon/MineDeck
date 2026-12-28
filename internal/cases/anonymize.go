@@ -480,6 +480,10 @@ type block struct {
 //
 // INFO 一律不要，哪怕里面有异常的字样：聊天插件会改掉聊天的格式，认不全。返回的仍是原文，要再过 Public.Lines。
 func PickLog(lines, evidence []string) []string {
+	return pickLog(lines, evidence, nil)
+}
+
+func pickLog(lines, evidence []string, events mclog.Events) []string {
 	ev := map[string]bool{}
 	for _, e := range evidence {
 		ev[strings.TrimSpace(e)] = true
@@ -487,15 +491,16 @@ func PickLog(lines, evidence []string) []string {
 	var out []block
 	var cur *block // 正在往里加后续行的那一条；nil 是这一条不要
 	ready, allDump := false, false
-	for _, raw := range lines {
+	for i, raw := range lines {
 		l := parseLine(raw)
+		event := events.At(i, l.Text)
 		text := strings.TrimRight(l.Text, " \t\r")
 		switch {
 		case text == "":
 			continue
-		case l.Kind == mclog.MineDeck:
+		case l.Kind == mclog.MineDeck || event != mclog.NoEvent:
 			cur = nil
-			if strings.HasPrefix(text, "[MineDeck] 服务器进程已退出") { // 启动命令、命令回显不收：带着路径和人打的字
+			if event == mclog.ProcessExit { // 启动命令、命令回显不收：带着路径和人打的字
 				out = append(out, block{lines: []string{text}, keep: true})
 			}
 			continue
