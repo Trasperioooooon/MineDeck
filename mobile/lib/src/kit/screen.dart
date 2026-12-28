@@ -298,22 +298,37 @@ class _Actions extends StatelessWidget {
       ),
       child: Padding(
         padding: EdgeInsets.fromLTRB(gutter, 26, gutter, bottom),
-        child: stacked
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final (i, item) in items.indexed) ...[if (i > 0) const SizedBox(height: 4), item],
-                ],
-              )
-            : Row(
-                children: [
-                  for (final (i, item) in items.indexed) ...[
-                    if (i > 0) const SizedBox(width: 10),
-                    Expanded(child: item),
-                  ],
-                ],
-              ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            // 并排放不下整个词时上下排列，不把词拆开。
+            final each = (box.maxWidth - 10 * (items.length - 1)) / items.length;
+            final column =
+                stacked ||
+                items.length > 1 &&
+                    items.whereType<Pill>().any(
+                      (key) => textWidth(context, key.text, face(Scale.body, weight: bold)) + 66 > each,
+                    );
+            return column
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (i, item) in items.indexed) ...[
+                        if (i > 0) SizedBox(height: stacked ? 4 : 8),
+                        item,
+                      ],
+                    ],
+                  )
+                : Row(
+                    children: [
+                      for (final (i, item) in items.indexed) ...[
+                        if (i > 0) const SizedBox(width: 10),
+                        Expanded(child: item),
+                      ],
+                    ],
+                  );
+          },
+        ),
       ),
     );
   }

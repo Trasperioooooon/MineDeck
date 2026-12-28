@@ -226,7 +226,21 @@ class _Facts extends StatelessWidget {
       ),
     ];
     if (context.roomy) {
-      return Rows([for (final (_, label, value) in items) Line(label, end: value)]);
+      return Rows([
+        for (final (_, label, value) in items)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              children: [
+                Text(label, style: face(Scale.sub, color: s.muted)),
+                value,
+              ],
+            ),
+          ),
+      ]);
     }
     return IntrinsicHeight(
       child: Row(
