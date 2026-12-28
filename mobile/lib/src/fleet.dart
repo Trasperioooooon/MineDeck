@@ -12,6 +12,9 @@ import 'models.dart';
 abstract interface class Vault {
   Future<String?> load();
   Future<void> save(String value);
+  Future<String?> loadSecret(String id);
+  Future<void> saveSecret(String id, String value);
+  Future<void> deleteSecret(String id);
 }
 
 class DeviceVault implements Vault {
@@ -24,6 +27,12 @@ class DeviceVault implements Vault {
   Future<String?> load() => _storage.read(key: _key);
   @override
   Future<void> save(String value) => _storage.write(key: _key, value: value);
+  @override
+  Future<String?> loadSecret(String id) => _storage.read(key: '$_key.ssh.$id');
+  @override
+  Future<void> saveSecret(String id, String value) => _storage.write(key: '$_key.ssh.$id', value: value);
+  @override
+  Future<void> deleteSecret(String id) => _storage.delete(key: '$_key.ssh.$id');
 }
 
 class Machine {
@@ -45,10 +54,12 @@ class Machine {
   bool _again = false; // 正在连接时又换了网，这次失败后马上再试
   int _attempt = 0;
   Future<void> _latest = Future.value(); // 最后一次发出的列表请求
+  Future<void>? _closing;
   DateTime? _lastAddresses;
   DateTime? retryAt;
 
   bool get ready => phase == Phase.ready;
+  bool get _saved => profile.keep && (profile.ssh ? profile.pin.isNotEmpty : profile.session != null);
   void _settle() {
     _misses = _wait = 0;
     _again = false;
@@ -100,6 +111,9 @@ class Fleet extends ChangeNotifier {
   bool large = false;
   Timer? _poll;
   Future<void> _writes = Future.value();
+  final _deleting = <String>{};
+  final _unread = <Machine>{};
+  final _cooldowns = <String, ({Timer timer, DateTime until, int seconds})>{};
 
   Future<void> initialize() async {
     if (_loaded || _disposed) return;
@@ -109,12 +123,16 @@ class Fleet extends ChangeNotifier {
       if (_disposed) return;
       if (raw != null) {
         final state = jsonDecode(raw) as Json;
-        final profiles = (state['hosts'] as List).map((p) => Profile.fromJson(p as Json)).toList();
+        final profiles = (state['hosts'] as List).map((p) {
+          final m = Machine(Profile.fromJson(p as Json));
+          if (p['loginRequired'] == true) m.phase = Phase.signIn;
+          return m;
+        }).toList();
         theme = state['theme'] ?? 'system';
         language = state['language'] ?? 'system';
         scheme = state['scheme'] ?? 'craft';
         large = state['large'] == true;
-        _hosts.addAll(profiles.map(Machine.new));
+        _hosts.addAll(profiles);
       }
       _loaded = true;
       storageFailed = false;
@@ -128,7 +146,7 @@ class Fleet extends ChangeNotifier {
     _changed();
     if (!_loaded || _disposed) return;
     for (final m in _hosts) {
-      if (m.profile.session != null) unawaited(resumeSession(m));
+      if (m._saved && m.phase != Phase.signIn) unawaited(resumeSession(m));
     }
     _startPoll();
   }
@@ -142,15 +160,27 @@ class Fleet extends ChangeNotifier {
     if (!_loaded) return Future.value();
     _writes = _writes.then((_) async {
       final state = jsonEncode({
-        'hosts': _hosts.map((m) => m.profile.toJson()).toList(),
+        'hosts': [
+          for (final m in _hosts)
+            {
+              ...m.profile.toJson(),
+              // 重启应用也不能再次尝试已被拒绝的 SSH 凭据。
+              if (m._saved && (m.phase == Phase.signIn || m.phase == Phase.disconnected))
+                'loginRequired': true,
+            },
+        ],
         'theme': theme,
         'scheme': scheme,
         'language': language,
         'large': large,
       });
       try {
+        for (final id in _deleting.toList()) {
+          await vault.deleteSecret(id);
+          _deleting.remove(id);
+        }
         await vault.save(state);
-        if (storageFailed) {
+        if (storageFailed && _unread.isEmpty) {
           storageFailed = false;
           _changed();
         }
@@ -162,7 +192,38 @@ class Fleet extends ChangeNotifier {
     return _writes;
   }
 
-  Future<void> retryStorage() => _loaded ? persist() : initialize();
+  Future<void> retryStorage() async {
+    if (!_loaded) return initialize();
+    for (final m in _unread.toList()) {
+      if (!_disposed && _hosts.contains(m)) await resumeSession(m);
+    }
+    await persist();
+  }
+
+  // 限流属于目标地址。退出表单重新进入也要沿用服务器给出的等待时间。
+  int retryIn(Profile p) {
+    final wait = _cooldowns[p.authority];
+    if (wait == null) return 0;
+    final remaining = wait.until.difference(DateTime.now()).inMilliseconds;
+    return math.max(0, math.min(wait.seconds - wait.timer.tick, (remaining + 999) ~/ 1000));
+  }
+
+  void _limit(Machine m, int seconds) {
+    if (seconds <= 0) return;
+    final p = m.profile;
+    _cooldowns.remove(p.authority)?.timer.cancel();
+    final until = DateTime.now().add(Duration(seconds: seconds));
+    m.retryAt = until;
+    final timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (retryIn(p) == 0) {
+        timer.cancel();
+        _cooldowns.remove(p.authority);
+        if (m.retryAt == until) m.retryAt = null;
+      }
+      _changed();
+    });
+    _cooldowns[p.authority] = (timer: timer, until: until, seconds: seconds);
+  }
 
   void _startPoll() {
     _poll?.cancel();
@@ -207,7 +268,10 @@ class Fleet extends ChangeNotifier {
   /// 返回 false 表示登录已失效，需要重新填写凭据。
   Future<bool> reconnect(Machine m) async {
     if (m.connecting) return true;
-    if (!m.canRefresh && m.profile.session == null) return false;
+    if (m.phase == Phase.signIn || m.phase == Phase.disconnected || m.error?.code == 'pinChanged') {
+      return false;
+    }
+    if (!m.canRefresh && !m._saved) return false;
     m._misses = 0;
     await _recover(m);
     return m.phase != Phase.signIn;
@@ -226,14 +290,16 @@ class Fleet extends ChangeNotifier {
     local?.invalidateAddress();
     // 登录表单的草稿在认证成功前不在已保存的列表中，换网同样要撤销。
     for (final m in _opening.keys.toList()) {
-      if (m.profile.plain && m.connecting) {
+      if (m.profile.plain && m.connecting && !_hosts.contains(m)) {
         m.error = const DeckError('networkChanged');
         cancelAttempt(m);
       }
     }
     for (final m in _hosts.toList()) {
-      if (m.profile.plain && m._handle != null) {
-        unawaited(disconnect(m, error: const DeckError('networkChanged')));
+      if (m.profile.plain && (m._handle != null || m.connecting)) {
+        // 先撤销旧句柄，后台换网则等切回前台再探测。
+        _drop(m, const DeckError('networkChanged'), recover: m._saved);
+        if (_foreground && m.phase == Phase.offline) _wake(m);
       } else if (_foreground) {
         _wake(m);
       }
@@ -241,22 +307,109 @@ class Fleet extends ChangeNotifier {
   }
 
   Future<void> resumeSession(Machine m) async {
-    if (m.connecting || m.profile.session == null) return;
+    if (m.connecting || !m._saved || !_hosts.contains(m) || _disposed) return;
+    if (m.phase == Phase.signIn && !_unread.contains(m)) return;
     try {
-      await connect(m, {'session': m.profile.session});
+      await _connect(m, null);
     } on DeckError {
       // 状态已记在相应开服机上，不打断其他连接。
     }
   }
 
-  Future<void> connect(Machine m, Json credentials, {String? pin, Machine? replacing}) async {
-    if (m.connecting) throw const DeckError('busy');
-    if (m.secondsToRetry > 0) throw DeckError('rateLimit', retryAfter: m.secondsToRetry);
+  Future<Json> _readLogin(Machine m) async {
     final p = m.profile;
+    if (!p.ssh) {
+      // FFI 调用分属不同的 isolate，先发出关闭操作不代表它已执行完毕。
+      if (p.plain) await m._closing;
+      return {'session': p.session};
+    }
+    await _writes;
+    try {
+      final raw = await vault.loadSecret(p.id);
+      _unread.remove(m);
+      if (raw == null) throw const DeckError('expired');
+      final data = jsonDecode(raw) as Json;
+      // 列表与机密分开写入。即使两次写入之间被系统结束，也不能把凭据发给另一台主机。
+      if (data['authority'] != p.authority || data['pin'] != p.pin || data['keyAuth'] != p.keyAuth) {
+        throw const DeckError('expired');
+      }
+      return _sshLogin(p, data);
+    } on DeckError {
+      rethrow;
+    } catch (_) {
+      throw const DeckError('storage');
+    }
+  }
+
+  Json _sshLogin(Profile p, Json data) {
+    final field = p.keyAuth ? 'key' : 'password';
+    final value = data[field] as String?;
+    if (value == null || value.isEmpty) throw const DeckError('expired');
+    return {
+      field: value,
+      if (p.keyAuth) 'passphrase': data['passphrase'] ?? '',
+      if (data['localURL'] != null) 'localURL': data['localURL'],
+    };
+  }
+
+  // 只在用户重新认证成功后写入。写入期间取消编辑时还原原记录。
+  Future<void> _storeLogin(Profile p, Json credentials, Machine? replacing, bool Function() current) async {
+    final data = jsonEncode({
+      'authority': p.authority,
+      'pin': p.pin,
+      'keyAuth': p.keyAuth,
+      ..._sshLogin(p, credentials),
+    });
+    var failed = false;
+    await (_writes = _writes.then((_) async {
+      if (!current()) return;
+      try {
+        final old = replacing?.profile.ssh == true && replacing!.profile.keep
+            ? await vault.loadSecret(p.id)
+            : null;
+        if (!current()) return;
+        await vault.saveSecret(p.id, data);
+        if (!current()) {
+          if (old == null) {
+            await vault.deleteSecret(p.id);
+          } else {
+            await vault.saveSecret(p.id, old);
+          }
+        } else {
+          _deleting.remove(p.id);
+        }
+      } catch (_) {
+        storageFailed = failed = true;
+        _changed();
+      }
+    }));
+    if (failed) throw const DeckError('storage');
+  }
+
+  Future<void> connect(
+    Machine m,
+    Json credentials, {
+    String? pin,
+    Machine? replacing,
+    bool waitForRefresh = true,
+  }) => _connect(m, credentials, pin: pin, replacing: replacing, waitForRefresh: waitForRefresh);
+
+  Future<void> _connect(
+    Machine m,
+    Json? credentials, {
+    String? pin,
+    Machine? replacing,
+    bool waitForRefresh = true,
+  }) async {
+    if (m.connecting) throw const DeckError('busy');
+    final p = m.profile;
+    final wait = math.max(m.secondsToRetry, retryIn(p));
+    if (wait > 0) throw DeckError('rateLimit', retryAfter: wait);
     if (_hosts.any((other) => other != m && other != replacing && other.profile.authority == p.authority)) {
       throw const DeckError('duplicate');
     }
     final attempt = ++m._generation;
+    final replacedVersion = replacing?.generation;
     _opening[m] = attempt;
     final previous = m._handle;
     m._handle = null;
@@ -268,76 +421,101 @@ class Fleet extends ChangeNotifier {
     m._lastAddresses = null;
     _changed();
     if (previous != null) unawaited(_close(previous));
-    int? id;
-    bool current() => !_disposed && m._generation == attempt;
+    bool current() =>
+        !_disposed &&
+        m._generation == attempt &&
+        (replacing == null || _hosts.contains(replacing) && replacing.generation == replacedVersion);
     try {
-      id = await bridge.call({'op': 'new'}) as int;
+      final login = credentials ?? await _readLogin(m);
       if (!current()) throw m.error ?? const DeckError('closed');
-      m._handle = id;
-      final fingerprint = pin ?? p.pin;
-      final result =
-          await bridge.call({
-                'op': 'open',
-                'id': id,
-                'connection': {
-                  'kind': p.mode.name,
-                  'address': p.address,
-                  'pin': fingerprint,
-                  if (p.ssh) ...{'port': p.port, 'user': p.user},
-                  ...credentials,
-                },
-              })
-              as Json?;
-      if (!current()) throw m.error ?? const DeckError('closed');
-      m.profile = p.authorized(fingerprint, result?['session'] as String?);
-      if (replacing != null) {
-        if (!_hosts.contains(replacing)) throw const DeckError('closed');
-        // 先用新连接完成认证。用户取消或认证失败时原连接不受影响。
-        final old = replacing._handle;
-        if (old != null) unawaited(_retire(old, logout: !replacing.profile.ssh));
-        ++replacing._generation;
-        replacing._handle = id;
-        replacing.profile = m.profile;
-        replacing.servers = const [];
-        replacing.addresses = const Addresses();
-        replacing._refreshing = false;
-        replacing.pending.clear();
-        replacing.drafts.clear();
-        replacing.error = null;
-        replacing.retryAt = null;
-        replacing._settle();
-        replacing.phase = Phase.ready;
-        m._handle = null;
-        m.phase = Phase.disconnected;
-        await persist();
-        await refresh(replacing, forceAddresses: true);
-        return;
+      final id = await bridge.call({'op': 'new'}) as int;
+      if (!current()) {
+        unawaited(_close(id));
+        throw m.error ?? const DeckError('closed');
       }
-      if (!_hosts.contains(m)) _hosts.add(m);
-      m.phase = Phase.ready;
-      m.retryAt = null;
-      m._settle();
-      await persist();
-      if (current()) await refresh(m, forceAddresses: true);
-    } catch (e) {
-      if (id != null) unawaited(_close(id));
+      m._handle = id;
+      final authorized = await _authenticate(id, p, pin ?? p.pin, login);
       if (!current()) throw m.error ?? const DeckError('closed');
+      if (credentials != null && p.ssh && p.keep) {
+        if (!_loaded) throw const DeckError('storage');
+        await _storeLogin(authorized, credentials, replacing, current);
+        if (!current()) throw m.error ?? const DeckError('closed');
+      }
+      m.profile = authorized;
+    } catch (e) {
+      if (_disposed || m._generation != attempt) throw m.error ?? const DeckError('closed');
+      if (m._handle case final id?) unawaited(_close(id));
       m._handle = null;
       final error = e is DeckError ? e : const DeckError('failed');
-      m.error = error;
-      m.phase = error.code == 'unreachable' || error.code == 'timeout' ? Phase.offline : Phase.signIn;
-      if (error.retryAfter != null) {
-        m.retryAt = DateTime.now().add(Duration(seconds: error.retryAfter!));
-      }
-      if (error.code == 'expired') {
-        m.profile = p.authorized(p.pin, null);
-        unawaited(persist());
-      }
-      _changed();
+      await _failedLogin(m, error, restoring: credentials == null);
       throw error;
     } finally {
       if (_opening[m] == attempt) _opening.remove(m);
     }
+    // 认证已完成。表单立即退出，列表加载不再占用可取消的连接按钮。
+    final ready = _activate(m, replacing);
+    if (waitForRefresh) await ready;
+  }
+
+  Future<Profile> _authenticate(int id, Profile p, String pin, Json login) async {
+    final result =
+        await bridge.call({
+              'op': 'open',
+              'id': id,
+              'connection': {
+                ...login,
+                'kind': p.mode.name,
+                'address': p.address,
+                'pin': pin,
+                'keep': p.keep,
+                if (p.plain) 'cleartext': true,
+                if (p.ssh) ...{'port': p.port, 'user': p.user},
+              },
+            })
+            as Json?;
+    return p.authorized(pin, result?['session'] as String?);
+  }
+
+  Future<void> _failedLogin(Machine m, DeckError error, {required bool restoring}) async {
+    m.error = error;
+    // 仅网络错误允许退避重试，重复发送已经被拒绝的凭据可能导致来源 IP 被封禁。
+    m.phase = error.unsettled ? Phase.offline : Phase.signIn;
+    if (error.retryAfter != null) _limit(m, error.retryAfter!);
+    if (error.code == 'storage') {
+      storageFailed = true;
+      if (restoring) _unread.add(m);
+    } else if (restoring && m.phase == Phase.signIn) {
+      if (error.code == 'expired' && !m.profile.ssh) m.profile = m.profile.authorized(m.profile.pin, null);
+      await persist();
+    }
+    _changed();
+  }
+
+  Future<void> _activate(Machine draft, Machine? replacing) async {
+    final m = replacing ?? draft;
+    if (replacing != null) {
+      // 保持原对象的身份，已打开的页面继续观察同一台开服机。
+      final previous = m.profile;
+      final old = _detach(m);
+      if (old != null) unawaited(_retire(old, logout: !previous.ssh));
+      m._handle = draft._handle;
+      m.profile = draft.profile;
+      if (previous.ssh && (!m.profile.ssh || !m.profile.keep || previous.id != m.profile.id)) {
+        _deleting.add(previous.id);
+      }
+      draft._handle = null;
+      draft.phase = Phase.disconnected;
+    } else if (!_hosts.contains(m)) {
+      _hosts.add(m);
+    }
+    _unread.remove(m);
+    m.phase = Phase.ready;
+    m.error = null;
+    m.retryAt = null;
+    m._settle();
+    final version = m.generation;
+    await persist();
+    if (m.generation == version) await refresh(m, forceAddresses: true);
   }
 
   Future<void> _close(int id) async {
@@ -372,25 +550,64 @@ class Fleet extends ChangeNotifier {
     if (id != null) unawaited(_close(id));
   }
 
-  Future<void> disconnect(Machine m, {DeckError? error, bool forget = false}) async {
+  int? _detach(Machine m) {
     final id = m._handle;
-    final hadSession = m.profile.session != null;
     ++m._generation;
     m._handle = null;
     m._refreshing = false;
     m._settle();
     m.servers = const [];
+    m.addresses = const Addresses();
+    m._lastAddresses = null;
     m.drafts.clear();
     m.pending.clear();
+    return id;
+  }
+
+  void _drop(Machine m, DeckError error, {required bool recover}) {
+    final id = _detach(m);
+    m.phase = recover ? Phase.offline : Phase.signIn;
+    m.error = error;
+    if (id != null) m._closing = _close(id);
+    _changed();
+  }
+
+  Future<void> disconnect(Machine m, {DeckError? error, bool forget = false}) async {
+    if (error?.code == 'expired' && m.profile.ssh && m._saved && !forget) {
+      // SSH 通道随网络断开，凭据仍可能有效。由轮询负责重试和退避。
+      _drop(m, error!, recover: true);
+      return;
+    }
+    final hadSession = m.profile.session != null;
+    final id = _detach(m);
+    if (error?.retryAfter case final seconds?) _limit(m, seconds);
+    _unread.remove(m);
     m.phase = error == null ? Phase.disconnected : Phase.signIn;
     m.error = error;
-    m.profile = m.profile.authorized(m.profile.pin, null);
+    if (error == null || forget) _deleting.add(m.profile.id);
+    if (error == null || forget || error.code == 'expired') {
+      m.profile = m.profile.authorized(m.profile.pin, null);
+    }
     if (forget) _hosts.remove(m);
     final saved = persist();
     final logoutFailed = id != null && !(await _retire(id, logout: !m.profile.ssh && error == null));
     await saved;
     if (logoutFailed || id == null && hadSession && error == null) throw const DeckError('logoutFailed');
   }
+
+  bool _loginLost(Machine m, DeckError e) =>
+      e.code == 'expired' ||
+      e.code == 'pinChanged' ||
+      m.profile.ssh &&
+          const {
+            'sshAuth',
+            'badKey',
+            'passphrase',
+            'badPassword',
+            'needURL',
+            'noForward',
+            'rateLimit',
+          }.contains(e.code);
 
   Future<dynamic> _call(Machine m, String op, {String? name, String? value, int? readTicket}) async {
     final id = m._handle;
@@ -404,7 +621,7 @@ class Fleet extends ChangeNotifier {
       return data;
     } on DeckError catch (e) {
       if (stale()) throw const DeckError('closed');
-      if (e.code == 'expired' || e.code == 'pinChanged') {
+      if (_loginLost(m, e)) {
         await disconnect(m, error: e);
       } else if (op == 'instances') {
         m.phase = Phase.offline;
@@ -466,7 +683,7 @@ class Fleet extends ChangeNotifier {
         } on DeckError catch (e) {
           if (!current()) return;
           m.addresses = const Addresses();
-          if (e.code == 'expired' || e.code == 'pinChanged') await disconnect(m, error: e);
+          if (_loginLost(m, e)) await disconnect(m, error: e);
         }
       }
     } catch (e) {
@@ -554,7 +771,7 @@ class Fleet extends ChangeNotifier {
       } catch (e) {
         if (active()) {
           lines.addError(e);
-          if (e is DeckError && e.code == 'expired') await disconnect(m, error: e);
+          if (e is DeckError && _loginLost(m, e)) await disconnect(m, error: e);
         }
       } finally {
         await stop();
@@ -572,6 +789,9 @@ class Fleet extends ChangeNotifier {
     local?.removeListener(_syncLocal);
     local?.dispose();
     _poll?.cancel();
+    for (final wait in _cooldowns.values) {
+      wait.timer.cancel();
+    }
     for (final m in _opening.keys.toList()) {
       cancelAttempt(m);
     }

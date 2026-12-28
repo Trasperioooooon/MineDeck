@@ -3,6 +3,24 @@ import 'package:minedeck_mobile/src/bridge.dart';
 import 'package:minedeck_mobile/src/models.dart';
 
 void main() {
+  test('保存登录的默认值、旧记录与会话导入限制', () {
+    const lan = Profile(id: 'lan', name: 'lan', mode: Access.lan, address: 'http://10.0.2.2:27333');
+    const https = Profile(id: 'web', name: 'web', mode: Access.https, address: 'https://panel.example');
+    const ssh = Profile(id: 'host', name: 'host', mode: Access.ssh, address: 'panel.example');
+    expect(lan.keep, isTrue);
+    expect(https.keep, isTrue);
+    expect(ssh.keep, isFalse);
+    final plain = lan.authorized('', 'local').toJson();
+    expect(Profile.fromJson(plain).session, 'local');
+    expect(Profile.fromJson({...plain, 'keep': false}).session, isNull);
+    expect(Profile.fromJson(plain..remove('keep')).session, isNull);
+    final old = https.authorized('pin', 'saved').toJson()..remove('keep');
+    expect(Profile.fromJson(old).session, 'saved');
+    expect(Profile.fromJson({...old, 'keep': false}).session, isNull);
+    expect(Profile.fromJson(old..remove('pin')).session, isNull);
+    expect(Profile.fromJson({...ssh.toJson(), 'keep': true, 'session': 'ignored'}).session, isNull);
+  });
+
   test('按备份体积选择显示单位，小文件不舍入为零', () {
     String label(num size) => Backup({'file': 'world.zip', 'sizeMb': size}).sizeLabel;
     expect(label(512 / (1 << 20)), '512 B');

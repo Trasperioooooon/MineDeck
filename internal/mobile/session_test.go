@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"minedeck/internal/cloudrelay"
 	"minedeck/internal/cloudssh/sshtest"
 )
 
@@ -42,8 +43,115 @@ func TestManagementOrigins(t *testing.T) {
 			t.Errorf("mode %s, origin %s: got %s, want %s", tc.mode, tc.raw, r.Code, tc.code)
 		}
 	}
-	if _, r := origin(connection{Kind: "lan", Address: "http://10.2.3.4", Cleartext: true, Session: []byte("unused")}); r.OK {
-		t.Error("HTTP accepted a persisted session")
+	p := connection{Kind: "lan", Address: "http://10.2.3.4", Cleartext: true, Session: []byte("unused")}
+	if _, r := origin(p); r.OK {
+		t.Error("HTTP accepted a session without opt-in")
+	}
+	p.Keep = true
+	if _, r := origin(p); !r.OK {
+		t.Errorf("private HTTP session refused: %s", r.Code)
+	}
+	p.Cleartext = false
+	if _, r := origin(p); r.Code != "plainHTTP" {
+		t.Errorf("missing cleartext flag: %s", r.Code)
+	}
+	p.Cleartext = true
+	for _, address := range []string{"http://panel.example", "http://203.0.113.10", "http://127.0.0.1"} {
+		p.Address = address
+		if _, r := origin(p); r.Code != "insecure" {
+			t.Errorf("session accepted for %s", address)
+		}
+	}
+}
+
+func TestDirectSessionProbe(t *testing.T) {
+	var probes, logins, checks atomic.Int32
+	var unsupported atomic.Bool
+	token := rand.Text()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/probe":
+			probes.Add(1)
+			if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || r.ContentLength != 0 {
+				t.Error("probe included credentials")
+			}
+			if unsupported.Load() {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			fmt.Fprint(w, `{"ok":true,"data":{"needLogin":true,"https":false}}`)
+		case "/api/login":
+			logins.Add(1)
+			http.SetCookie(w, &http.Cookie{Name: "amh_session", Value: token, Path: "/", HttpOnly: true})
+		case "/api/auth/me":
+			if c, err := r.Cookie("amh_session"); err != nil || c.Value != token || probes.Load() <= checks.Load() {
+				t.Error("expected the session only after probe")
+			}
+			checks.Add(1)
+			fmt.Fprint(w, `{"ok":true,"data":{"authMode":"session","csrfToken":"sample"}}`)
+		default:
+			t.Error("unexpected request")
+		}
+	}))
+	t.Cleanup(srv.Close)
+	// 回环地址仅供本机测试探测和会话顺序，入口的地址限制由 TestManagementOrigins 验证。
+	target := cloudrelay.Target{BaseURL: srv.URL}
+	for _, keep := range []bool{false, true} {
+		p := connection{Kind: "lan", Address: srv.URL, Password: rand.Text(), Cleartext: true, Keep: keep}
+		c, r := openDirect(t.Context(), target, p)
+		if !r.OK {
+			t.Fatal(r.Code)
+		}
+		c.close()
+		saved := r.Data.(map[string]any)["session"].([]byte)
+		if (len(saved) > 0) != keep {
+			t.Fatalf("unexpected session export for keep=%t", keep)
+		}
+		if !keep {
+			continue
+		}
+		p.Password, p.Session = "", saved
+		c, r = openDirect(t.Context(), target, p)
+		if !r.OK {
+			t.Fatal(r.Code)
+		}
+		c.close()
+		unsupported.Store(true)
+		_, r = openDirect(t.Context(), target, p)
+		if r.Code != "notMineDeck" || probes.Load() != 4 || checks.Load() != 3 || logins.Load() != 2 {
+			t.Fatal("unexpected requests after probe failure")
+		}
+	}
+}
+
+func TestTemporaryGatewayFailure(t *testing.T) {
+	for _, status := range []int{502, 503, 504} {
+		if got := failure(&cloudrelay.StatusError{Status: status}); got.Code != "unreachable" {
+			t.Errorf("HTTP %d: %s", status, got.Code)
+		}
+		if got := statusError(&http.Response{StatusCode: status}); got.Code != "unreachable" {
+			t.Errorf("API HTTP %d: %s", status, got.Code)
+		}
+	}
+}
+
+func TestDirectLoginHidesResponseDetails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/probe":
+			fmt.Fprint(w, `{"ok":true,"data":{"needLogin":true,"https":false}}`)
+		case "/api/login":
+			http.SetCookie(w, &http.Cookie{Name: "amh_session", Value: rand.Text(), Path: "/", HttpOnly: true})
+		case "/api/auth/me":
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"ok":false,"error":"unexpected detail"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	p := connection{Kind: "lan", Address: srv.URL, Cleartext: true, Password: rand.Text()}
+	_, r := openDirect(t.Context(), cloudrelay.Target{BaseURL: srv.URL}, p)
+	if r.Code != "failed" || r.Detail != "" {
+		t.Error("login exposed raw response details")
 	}
 }
 
@@ -150,7 +258,7 @@ func TestSSHPrivateKeyFromPicker(t *testing.T) {
 	if r = c.call(t.Context(), request{Op: "instances"}); !r.OK {
 		t.Fatal(r.Code)
 	}
-	// 连接断开后通道不会自行恢复，手机要提示重新登录，不能一直报告网络不可达。
+	// 连接断开后手机需要重建通道，不能一直报告网络不可达。
 	// 正在接收的日志流和之后的新请求都一样。
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

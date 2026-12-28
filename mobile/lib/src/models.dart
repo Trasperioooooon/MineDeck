@@ -83,18 +83,19 @@ class Profile {
     this.keyAuth = false,
     this.pin = '',
     this.session,
-  });
+    bool? keep,
+  }) : keep = keep ?? mode != Access.ssh;
   final String id, name, address, user, pin;
   final int port;
   final Access mode;
-  final bool keyAuth;
+  final bool keyAuth, keep;
   final String? session;
   bool get plain => address.startsWith('http://');
   bool get ssh => mode == Access.ssh;
   String get authority => ssh ? '$user@$address:$port' : address;
   String get host => ssh ? address : Uri.parse(address).host;
 
-  // 凭据只在同一来源和认证方式下使用，SSH 私钥、口令和 HTTP 会话均不序列化。
+  // SSH 机密单独保存在安全存储，列表里只有直连的会话。
   Profile authorized(String fingerprint, String? savedSession) => Profile(
     id: id,
     name: name,
@@ -104,7 +105,8 @@ class Profile {
     port: port,
     keyAuth: keyAuth,
     pin: fingerprint,
-    session: !plain && !ssh ? savedSession : null,
+    keep: keep,
+    session: keep && !ssh ? savedSession : null,
   );
 
   Json toJson() => {
@@ -113,14 +115,21 @@ class Profile {
     'kind': mode.name,
     'address': address,
     'pin': pin,
+    'keep': keep,
     if (ssh) ...{'port': port, 'user': user, 'keyAuth': keyAuth},
-    if (!plain && !ssh && session != null) 'session': session,
+    if (keep && !ssh && session != null) 'session': session,
   };
 
   factory Profile.fromJson(Json data) {
     final mode = Access.values.byName(data['kind']);
     final address = parseAddress(mode, data['address']);
-    final restore = mode != Access.ssh && address.startsWith('https://') && data['pin'] != '';
+    final pin = data['pin'] as String? ?? '';
+    final keep = data['keep'] as bool? ?? mode != Access.ssh;
+    // 旧记录只有 HTTPS 允许保存会话。明文恢复必须有明确的保存选择。
+    final restore =
+        keep &&
+        mode != Access.ssh &&
+        (address.startsWith('https://') ? pin.isNotEmpty : data['keep'] == true && pin.isEmpty);
     return Profile(
       id: data['id'],
       name: data['name'],
@@ -129,7 +138,8 @@ class Profile {
       user: data['user'] ?? '',
       port: data['port'] ?? 22,
       keyAuth: data['keyAuth'] == true,
-      pin: data['pin'] ?? '',
+      pin: pin,
+      keep: keep,
       session: restore ? data['session'] : null,
     );
   }

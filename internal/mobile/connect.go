@@ -19,6 +19,7 @@ type connection struct {
 	Pin        string `json:"pin"`
 	Password   string `json:"password"`
 	Cleartext  bool   `json:"cleartext"`
+	Keep       bool   `json:"keep"`
 	Session    []byte `json:"session"`
 	User       string `json:"user"`
 	Port       int    `json:"port"`
@@ -40,8 +41,7 @@ func connect(parent context.Context, p connection) (*client, reply) {
 	}
 }
 
-// 仅在用户本次明确同意时允许私网 IP 上的明文连接。域名解析结果
-// 可能随网络改变，所以 HTTP 不接受主机名，也不导入或导出 Cookie。
+// 域名解析结果可能随网络改变，明文登录和恢复都只接受私网 IP 字面量。
 func origin(p connection) (cloudrelay.Target, reply) {
 	raw := strings.TrimSuffix(strings.TrimSpace(p.Address), "/")
 	u, err := url.Parse(raw)
@@ -51,7 +51,7 @@ func origin(p connection) (cloudrelay.Target, reply) {
 	}
 	if u.Scheme == "http" {
 		addr, err := netip.ParseAddr(u.Hostname())
-		if err != nil || !addr.IsPrivate() || p.Kind != "lan" || p.Pin != "" || len(p.Session) > 0 {
+		if err != nil || !addr.IsPrivate() || p.Kind != "lan" || p.Pin != "" || len(p.Session) > 0 && !p.Keep {
 			return cloudrelay.Target{}, fail("insecure")
 		}
 		if !p.Cleartext {
@@ -68,6 +68,11 @@ func direct(ctx context.Context, p connection) (*client, reply) {
 	if !result.OK {
 		return nil, result
 	}
+	return openDirect(ctx, target, p)
+}
+
+func openDirect(ctx context.Context, target cloudrelay.Target, p connection) (*client, reply) {
+	// 同一个私网地址在新网络上可能属于别的设备。先无凭据探测，再导入会话。
 	probe, err := cloudrelay.Probe(ctx, target)
 	if err != nil {
 		return nil, failure(err)
@@ -101,8 +106,10 @@ func direct(ctx context.Context, p connection) (*client, reply) {
 		Local    bool   `json:"local"`
 		CSRF     string `json:"csrfToken"`
 	}
-	if result = c.json(ctx, http.MethodGet, "/api/auth/me", nil, &me); !result.OK {
+	if result := c.json(ctx, http.MethodGet, "/api/auth/me", nil, &me); !result.OK {
 		c.close()
+		// 登录期间只向界面返回错误分类，避免展示对端回显的请求内容。
+		result.Detail = ""
 		return nil, result
 	}
 	if me.AuthMode != "session" || me.Local || me.CSRF == "" {
@@ -111,7 +118,7 @@ func direct(ctx context.Context, p connection) (*client, reply) {
 	}
 	c.csrf = me.CSRF
 	var saved []byte
-	if secure {
+	if p.Keep {
 		saved, err = session.Export()
 		if err != nil {
 			c.close()

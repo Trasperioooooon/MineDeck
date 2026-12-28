@@ -38,6 +38,211 @@ void main() {
   });
   tearDown(() => fleet.dispose());
 
+  test('已保存明文会话换网时先关闭旧句柄，再用新句柄恢复，不发送注销', () async {
+    final m = Machine(lan);
+    await fleet.connect(m, {'password': 'temporary'});
+    bridge.calls.clear();
+    bridge.heldOp = 'close';
+    final closing = bridge.hold = Completer();
+    final old = m.generation;
+    fleet.networkChanged();
+    expect(m.ready, isFalse);
+    expect(m.generation, greaterThan(old));
+    await Future<void>.delayed(Duration.zero);
+    expect(bridge.calls.single['op'], 'close');
+    closing.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(bridge.calls.map((c) => c['op']), ['close', 'new', 'open', 'instances', 'addresses']);
+    expect(bridge.calls.first['id'], 1);
+    final restored = bridge.calls[2];
+    expect(restored['id'], 2);
+    final params = restored['connection'] as Json;
+    expect(params['session'], 'fixture-1');
+    expect(params['keep'], isTrue);
+    expect(params['cleartext'], isTrue);
+    expect(params, isNot(contains('password')));
+    expect(m.ready, isTrue);
+  });
+
+  test('后台换网时立即关闭，回前台后发现会话失效即清除', () async {
+    final m = Machine(lan);
+    await fleet.connect(m, {});
+    fleet.setForeground(false);
+    bridge.calls.clear();
+    fleet.networkChanged();
+    expect(bridge.calls.single['op'], 'close');
+    expect(m.phase, Phase.offline);
+    bridge.failures['open'] = 'expired';
+    fleet.setForeground(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(m.phase, Phase.signIn);
+    expect(vault.value, isNot(contains('fixture-1')));
+    expect(await fleet.reconnect(m), isFalse);
+  });
+
+  test('换网打断正在恢复的明文会话，迟到的结果不能替换新连接', () async {
+    final m = Machine(lan);
+    await fleet.connect(m, {});
+    bridge.heldOp = 'open';
+    final late = bridge.hold = Completer();
+    fleet.networkChanged();
+    await Future<void>.delayed(Duration.zero);
+    bridge.heldOp = null;
+    fleet.networkChanged();
+    await Future<void>.delayed(Duration.zero);
+    late.complete(<String, dynamic>{'session': 'stale'});
+    await Future<void>.delayed(Duration.zero);
+    expect(m.ready, isTrue);
+    expect(m.profile.session, 'fixture-3');
+    expect(bridge.calls.where((c) => c['op'] == 'logout'), isEmpty);
+    expect(bridge.calls.where((c) => c['id'] == 2 && c['op'] == 'instances'), isEmpty);
+  });
+
+  test('编辑关闭保存后 HTTPS 会话立即清除，重启不恢复', () async {
+    final m = Machine(remote);
+    await fleet.connect(m, {});
+    final changed = Profile.fromJson({...m.profile.toJson(), 'keep': false});
+    await fleet.connect(Machine(changed), {'password': 'temporary'}, replacing: m);
+    expect(m.ready, isTrue);
+    expect(m.profile.session, isNull);
+    expect(vault.value, isNot(contains('fixture-')));
+    final next = Fleet(FixtureBridge(), vault);
+    addTearDown(next.dispose);
+    await next.initialize();
+    expect(next.hosts.single.connecting, isFalse);
+    expect(await next.reconnect(next.hosts.single), isFalse);
+  });
+
+  final savedSsh = Profile.fromJson({...ssh.toJson(), 'keep': true});
+  const login = {'password': 'temporary', 'localURL': 'private'};
+
+  test('SSH 私钥与口令独立保存，改设置不读写私钥，重启时仅用于对应目标', () async {
+    final profile = Profile.fromJson({...savedSsh.toJson(), 'keyAuth': true});
+    const key = {'key': 'sample-key', 'passphrase': 'sample-phrase', 'localURL': 'sample-url'};
+    await fleet.connect(Machine(profile), key);
+    fleet.large = true;
+    await fleet.persist();
+    expect(vault.secretReads, 0);
+    expect(vault.secretWrites, 1);
+    for (final text in key.values) {
+      expect(vault.value, isNot(contains(text)));
+      expect(vault.secrets[profile.id], contains(text));
+    }
+    final fresh = FixtureBridge();
+    final next = Fleet(fresh, vault);
+    addTearDown(next.dispose);
+    await next.initialize();
+    await Future<void>.delayed(Duration.zero);
+    expect(next.hosts.single.ready, isTrue);
+    final open = fresh.calls.singleWhere((c) => c['op'] == 'open')['connection'] as Json;
+    for (final entry in key.entries) {
+      expect(open[entry.key], entry.value);
+    }
+    expect(open, isNot(contains('password')));
+    expect(vault.secretWrites, 1);
+    expect(vault.secretReads, 1);
+    final state = jsonDecode(vault.value!) as Json;
+    state['hosts'][0]['address'] = 'other.example';
+    vault.value = jsonEncode(state);
+    final other = FixtureBridge();
+    final mismatched = Fleet(other, vault);
+    addTearDown(mismatched.dispose);
+    await mismatched.initialize();
+    await Future<void>.delayed(Duration.zero);
+    expect(other.calls, isEmpty);
+    expect(mismatched.hosts.single.phase, Phase.signIn);
+  });
+
+  for (final forget in [true, false]) {
+    test('主动断开或移除时删除 SSH 机密，移除=$forget', () async {
+      final m = Machine(savedSsh);
+      await fleet.connect(m, login);
+      expect(vault.secrets, contains(savedSsh.id));
+      await fleet.disconnect(m, forget: forget);
+      expect(vault.secrets, isEmpty);
+      expect(fleet.hosts.isEmpty, forget);
+      expect(bridge.calls.where((c) => c['op'] == 'logout'), isEmpty);
+      expect(await fleet.reconnect(m), isFalse);
+    });
+  }
+
+  test('SSH 编辑失败保留凭据和原连接，成功关闭保存后删除', () async {
+    final m = Machine(savedSsh);
+    await fleet.connect(m, login);
+    final original = vault.secrets[savedSsh.id];
+    bridge.failures['open'] = 'sshAuth';
+    await expectLater(
+      fleet.connect(Machine(ssh), {'password': 'other'}, replacing: m),
+      throwsA(isA<DeckError>()),
+    );
+    expect(vault.secrets[savedSsh.id], original);
+    expect(m.ready, isTrue);
+    expect(m.profile.keep, isTrue);
+    bridge.failures.clear();
+    await fleet.connect(Machine(ssh), login, replacing: m);
+    expect(m.profile.keep, isFalse);
+    expect(vault.secrets, isEmpty);
+  });
+
+  test('SSH 机密读失败不以空内容覆盖，解锁后重试', () async {
+    final m = Machine(savedSsh);
+    await fleet.connect(m, login);
+    final original = vault.secrets[savedSsh.id];
+    vault.secretsLocked = true;
+    await fleet.disconnect(m, error: const DeckError('expired'));
+    await fleet.resumeSession(m);
+    expect(fleet.storageFailed, isTrue);
+    await fleet.persist();
+    expect(fleet.storageFailed, isTrue);
+    expect(vault.secrets[savedSsh.id], original);
+    expect(bridge.issued, 1);
+    vault.secretsLocked = false;
+    await fleet.retryStorage();
+    expect(fleet.storageFailed, isFalse);
+    expect(m.ready, isTrue);
+    expect(vault.secretWrites, 1);
+  });
+
+  test('SSH 机密写入失败不替换原连接，删除失败后可重试', () async {
+    final m = Machine(savedSsh);
+    await fleet.connect(m, login);
+    vault.failSecretWrite = true;
+    await expectLater(
+      fleet.connect(Machine(savedSsh), {'password': 'other'}, replacing: m),
+      throwsA(isA<DeckError>().having((e) => e.code, 'code', 'storage')),
+    );
+    expect(fleet.storageFailed, isTrue);
+    expect(m.ready, isTrue);
+    expect(vault.secrets[savedSsh.id], contains(login['password']));
+    vault.failSecretWrite = false;
+    vault.secretsLocked = true;
+    await fleet.disconnect(m, forget: true);
+    expect(fleet.storageFailed, isTrue);
+    vault.secretsLocked = false;
+    await fleet.retryStorage();
+    expect(fleet.storageFailed, isFalse);
+    expect(vault.secrets, isEmpty);
+    expect(jsonDecode(vault.value!)['hosts'], isEmpty);
+  });
+
+  test('编辑时在机密写入期间返回，迟到的写入完成后还原原凭据', () async {
+    final m = Machine(savedSsh);
+    await fleet.connect(m, login);
+    final original = vault.secrets[savedSsh.id];
+    final before = m.generation;
+    final draft = Machine(savedSsh);
+    final pending = vault.writingSecret = Completer<void>();
+    final updating = fleet.connect(draft, {'password': 'other'}, replacing: m);
+    await Future<void>.delayed(Duration.zero);
+    expect(vault.secretWrites, 2);
+    fleet.cancelAttempt(draft);
+    pending.complete();
+    await expectLater(updating, throwsA(isA<DeckError>()));
+    expect(vault.secrets[savedSsh.id], original);
+    expect(m.generation, before);
+    expect(m.ready, isTrue);
+  });
+
   test('刷新时保留已有服务器的次序，新增服务器追加到末尾', () async {
     final m = Machine(lan);
     await fleet.connect(m, {});
@@ -47,31 +252,35 @@ void main() {
     expect(m.servers.map((g) => g.name), [...previous, '新增']);
   });
 
-  test('凭据按开服机隔离。密码、私钥、回环地址、明文会话不持久化', () async {
+  test('凭据按开服机隔离。直连默认保存会话，列表不写入密码、私钥和本机管理地址', () async {
     for (final p in [lan, remote, ssh]) {
       await fleet.connect(Machine(p), {'password': 'temporary', 'key': 'fixture', 'localURL': 'private'});
     }
     final snapshot = jsonDecode(vault.value!) as Json;
     final hosts = snapshot['hosts'] as List;
-    expect(hosts[0], isNot(contains('session')));
+    expect(hosts[0]['session'], 'fixture-1');
     expect(hosts[1]['session'], 'fixture-2');
     expect(hosts[2], isNot(contains('session')));
     expect(vault.value!, isNot(contains('temporary')));
     expect(vault.value!, isNot(contains('private')));
     expect(hosts[2], isNot(contains('key')));
     expect(hosts[0], isNot(contains('cleartext')));
+    expect(vault.secrets, isEmpty);
     await fleet.disconnect(fleet.hosts[1]);
     expect(vault.value!, isNot(contains('fixture-2')));
     expect(bridge.calls.where((e) => e['op'] == 'logout').single['id'], 2);
   });
-  test('换网后丢弃局域网明文会话，不向新网络发送登出请求', () async {
-    final machine = Machine(lan);
+  test('关闭保存后换网丢弃局域网明文会话，不向新网络发送登出请求', () async {
+    final machine = Machine(Profile.fromJson({...lan.toJson(), 'keep': false}));
     await fleet.connect(machine, {});
+    expect(vault.value, isNot(contains('fixture-1')));
     fleet.networkChanged();
     expect(machine.ready, isFalse);
     expect(machine.error?.code, 'networkChanged');
     await expectLater(fleet.perform(machine, '松林生存服', 'start'), throwsA(isA<DeckError>()));
     expect(bridge.calls.where((e) => ['start', 'logout'].contains(e['op'])), isEmpty);
+    expect(bridge.issued, 1);
+    expect(await fleet.reconnect(machine), isFalse);
   });
   test('断开后迟到的读取不能把列表变回在线', () async {
     final m = Machine(remote);
@@ -184,6 +393,85 @@ void main() {
 
 /// 时间由测试推进，不等真实的秒数。
 void _recovery() {
+  const ssh = Profile(
+    id: 'ssh',
+    name: 'ssh',
+    mode: Access.ssh,
+    address: 'cloud.example',
+    pin: 'SHA256:sample',
+    user: 'demo',
+    keep: true,
+  );
+
+  testWidgets('SSH 通道中断后使用保存的凭据重建，网络故障按轮询退避', (tester) async {
+    final bridge = FixtureBridge();
+    final vault = MemoryVault();
+    final fleet = Fleet(bridge, vault);
+    await fleet.initialize();
+    final m = Machine(ssh);
+    await fleet.connect(m, {'password': 'sample-password', 'localURL': 'sample-url'});
+    bridge.failures['instances'] = 'expired';
+    await tester.pump(const Duration(seconds: 4));
+    expect(m.phase, Phase.offline);
+    expect(m.canRefresh, isFalse);
+    bridge.failures.clear();
+    bridge.failures['open'] = 'unreachable';
+    await tester.pump(const Duration(seconds: 4));
+    expect(bridge.issued, 2);
+    expect(m.phase, Phase.offline);
+    bridge.failures.clear();
+    await tester.pump(const Duration(seconds: 4));
+    expect(bridge.issued, 2);
+    await tester.pump(const Duration(seconds: 4));
+    expect(m.ready, isTrue);
+    expect(bridge.issued, 3);
+    final last = bridge.calls.lastWhere((c) => c['op'] == 'open')['connection'];
+    expect(last['password'], 'sample-password');
+    expect(last['localURL'], 'sample-url');
+    expect(last['pin'], ssh.pin);
+    expect(vault.secretWrites, 1);
+    fleet.dispose();
+  });
+
+  for (final reason in [
+    'sshAuth',
+    'badKey',
+    'passphrase',
+    'badPassword',
+    'needURL',
+    'noForward',
+    'rateLimit',
+    'pinChanged',
+  ]) {
+    testWidgets('SSH 恢复返回 $reason 后不再尝试，换网与重启也不重试', (tester) async {
+      final bridge = FixtureBridge();
+      final vault = MemoryVault();
+      final fleet = Fleet(bridge, vault);
+      await fleet.initialize();
+      final m = Machine(ssh);
+      await fleet.connect(m, {'password': 'temporary'});
+      await fleet.disconnect(m, error: const DeckError('expired'));
+      bridge.failures['open'] = reason;
+      await tester.pump(const Duration(seconds: 4));
+      expect(m.phase, Phase.signIn);
+      expect(m.error?.code, reason);
+      fleet.networkChanged();
+      fleet.setForeground(false);
+      fleet.setForeground(true);
+      await tester.pump(const Duration(minutes: 3));
+      expect(await fleet.reconnect(m), isFalse);
+      expect(bridge.issued, 2);
+      expect(vault.secretWrites, 1);
+      fleet.dispose();
+      final next = Fleet(bridge, vault);
+      await next.initialize();
+      await tester.pump(const Duration(seconds: 20));
+      expect(bridge.issued, 2);
+      expect(next.hosts.single.phase, Phase.signIn);
+      next.dispose();
+    });
+  }
+
   const remote = Profile(
     id: 'b',
     name: 'https',

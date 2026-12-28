@@ -38,7 +38,7 @@ type client struct {
 	csrf string
 }
 
-// lost 报告 SSH 连接是否已经断开。通道不会自行恢复，手机也不保存 SSH 凭据，只能重新登录。
+// lost 报告 SSH 通道是否已断开。手机端根据保存登录的选择重建通道或提示重新登录。
 func (c *client) lost() bool {
 	if c.ssh == nil {
 		return false
@@ -212,6 +212,9 @@ func failure(err error) reply {
 		if status.Status == http.StatusForbidden {
 			return fail("loginDisabled")
 		}
+		if temporaryGateway(status.Status) {
+			return fail("unreachable")
+		}
 		return fail("notMineDeck")
 	case errors.Is(err, cloudrelay.ErrNoSession):
 		return fail("expired")
@@ -236,7 +239,14 @@ func retry(code, header string) reply {
 	return reply{Code: code, RetryAfter: seconds}
 }
 
+func temporaryGateway(status int) bool {
+	return status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+}
+
 func statusError(res *http.Response) reply {
+	if temporaryGateway(res.StatusCode) {
+		return fail("unreachable")
+	}
 	switch res.StatusCode {
 	case http.StatusUnauthorized:
 		return fail("expired")

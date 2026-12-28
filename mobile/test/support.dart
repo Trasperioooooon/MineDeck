@@ -34,6 +34,32 @@ class MemoryVault implements Vault {
   }
   String? value;
   bool locked = false;
+  bool secretsLocked = false;
+  bool failSecretWrite = false;
+  Completer<void>? writingSecret;
+  final secrets = <String, String>{};
+  int secretReads = 0, secretWrites = 0;
+  @override
+  Future<String?> loadSecret(String id) async {
+    if (locked || secretsLocked) throw StateError('unavailable');
+    secretReads++;
+    return secrets[id];
+  }
+
+  @override
+  Future<void> saveSecret(String id, String value) async {
+    if (locked || secretsLocked || failSecretWrite) throw StateError('unavailable');
+    secretWrites++;
+    if (writingSecret case final pending?) await pending.future;
+    secrets[id] = value;
+  }
+
+  @override
+  Future<void> deleteSecret(String id) async {
+    if (locked || secretsLocked) throw StateError('unavailable');
+    secrets.remove(id);
+  }
+
   @override
   Future<String?> load() async {
     if (locked) throw StateError('unavailable');
@@ -70,6 +96,8 @@ class FixtureBridge implements Bridge {
   final backups = <Json>[];
   final allow = ['SnowSeed'];
   bool askForPin = false;
+  DeckError? openError;
+  String? fingerprint;
   String? failure;
   final failures = <String, String>{}; // 只让指定的操作失败
   Completer<dynamic>? hold;
@@ -93,7 +121,13 @@ class FixtureBridge implements Bridge {
     switch (op) {
       case 'open':
         final c = request['connection'] as Json;
-        if (askForPin && c['pin'] == '') throw const DeckError('trustCert', fingerprint: 'sample');
+        if (openError case final issue?) throw issue;
+        if (askForPin && c['pin'] == '') {
+          throw DeckError(
+            c['kind'] == 'ssh' ? 'trustHost' : 'trustCert',
+            fingerprint: fingerprint ?? 'sample',
+          );
+        }
         records[id] = id == 1
             ? [gameRow('松林生存服'), gameRow('红石试验场', status: 'stopped', core: 'fabric')]
             : [gameRow('云上群岛', core: 'paper')];
