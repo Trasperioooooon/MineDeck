@@ -2,6 +2,7 @@ package ops
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -37,6 +38,7 @@ func (p *Proposal) clone() *Proposal {
 	if p.Plan != nil {
 		plan := *p.Plan
 		plan.Pre = maps.Clone(p.Plan.Pre)
+		plan.PreLabels = maps.Clone(p.Plan.PreLabels)
 		plan.Changes = slices.Clone(p.Plan.Changes)
 		c.Plan = &plan
 	}
@@ -245,7 +247,7 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 			return void(OutInvalid, Errorf(409, "提案作废：风险等级已变化，请重新预览并确认"))
 		}
 		pre := plan.Pre
-		if changed := diffPre(p.Plan.Pre, pre); len(changed) > 0 {
+		if changed := diffPre(p.Plan, plan); len(changed) > 0 {
 			return void(OutInvalid, Errorf(409, "提案作废：预览之后%s变了，请让 AI 重新预览", strings.Join(changed, "、")))
 		}
 		// 上面的比对和下面的执行之间还隔着一段时间（预览可能要联网几秒到几十秒）：把人确认的这份前置条件
@@ -334,16 +336,17 @@ func truncateRunes(s string, n int) string {
 }
 
 // diffPre 列出值变了（或多了、少了）的前置条件名称。
-func diffPre(a, b map[string]string) []string {
+func diffPre(before, after *Plan) []string {
+	a, b := before.Pre, after.Pre
 	var out []string
 	for k, v := range a {
 		if w, ok := b[k]; !ok || w != v {
-			out = append(out, k)
+			out = append(out, cmp.Or(before.PreLabels[k], after.PreLabels[k], k))
 		}
 	}
 	for k := range b {
 		if _, ok := a[k]; !ok {
-			out = append(out, k)
+			out = append(out, cmp.Or(after.PreLabels[k], k))
 		}
 	}
 	slices.Sort(out)

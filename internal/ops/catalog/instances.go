@@ -289,6 +289,11 @@ func createChanges(req inst.CreateReq) []ops.Change {
 	}
 }
 
+const (
+	createPreNameTaken = "nameTaken"
+	createPreXmxMB     = "xmxMB"
+)
+
 func (c *cat) instanceOps() {
 	c.taskCancelOps()
 	c.verifyOps()
@@ -331,20 +336,18 @@ func (c *cat) instanceOps() {
 			if err != nil {
 				return nil, err
 			}
-			taken := "未占用"
-			if _, err := c.Mgr.Get(strings.TrimSpace(req.Name)); err == nil {
-				taken = "已占用"
-			}
+			_, lookupErr := c.Mgr.Get(strings.TrimSpace(req.Name))
 			return &ops.Plan{Summary: fmt.Sprintf("新建服务器「%s」（%s %s）", req.Name, req.Core, req.MC),
-				Changes: createChanges(req),
-				Pre:     map[string]string{"服务器名称": taken, "最大内存": strconv.Itoa(req.XmxMB)}}, nil
+				Changes:   createChanges(req),
+				Pre:       map[string]string{createPreNameTaken: strconv.FormatBool(lookupErr == nil), createPreXmxMB: strconv.Itoa(req.XmxMB)},
+				PreLabels: map[string]string{createPreNameTaken: "服务器名称", createPreXmxMB: "最大内存"}}, nil
 		},
 		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			req, err := c.createRequest(caller, a)
 			if err != nil {
 				return nil, err
 			}
-			if pre := ops.ConfirmedPre(ctx); pre != nil && pre["最大内存"] != strconv.Itoa(req.XmxMB) {
+			if pre := ops.ConfirmedPre(ctx); pre != nil && pre[createPreXmxMB] != strconv.Itoa(req.XmxMB) {
 				return nil, ops.Errorf(409, "可分配的内存已变化，请重新确认建服参数")
 			}
 			if err := checkInstancePortNonLocal(c, caller, req.Port); err != nil {
