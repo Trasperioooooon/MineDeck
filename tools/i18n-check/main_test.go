@@ -26,7 +26,7 @@ func writeTable(t *testing.T, name string, rows ...[]string) string {
 }
 
 func fixture(key string) []string {
-	return []string{key, "arg1={name}, port", "{port} {name}", "{name} {port}", "{name} {port}", "„{name}“ {port}", "« {name} » : {port}", "用途，第一行\n第二行", "", draftStatus}
+	return []string{key, "端口 ${port} 由 ${name} 使用", "arg1={name}, port", "{port} {name}", "{name} {port}", "{name} {port}", "„{name}“ {port}", "« {name} » : {port}", "用途，第一行\n第二行", "", draftStatus}
 }
 
 func TestScope(t *testing.T) {
@@ -34,6 +34,7 @@ func TestScope(t *testing.T) {
 	a := writeTable(t, "a", header, fixture("a.first"))
 	b := writeTable(t, "b", header, fixture("b.second"))
 	c := writeTable(t, "c", header, fixture("c.unknown"))
+	d := writeTable(t, "d", header, fixture("unknown"))
 	for _, tc := range []struct {
 		prefix string
 		files  []string
@@ -45,14 +46,36 @@ func TestScope(t *testing.T) {
 		{"a", []string{b, a}, "不在本次清单内"},
 		{"no", []string{a}, "没有前缀"},
 		{"", []string{a}, "缺少 1 个键 b.second"},
-		{"", []string{a, b, c}, "c.unknown 不在本次清单内"},
+		{"", []string{a, b, c}, ""},
+		{"a", []string{a, c}, "c.unknown 不在本次清单内"},
+		{"", []string{a, b, d}, "unknown 语义键格式无效"},
 		{"", []string{a, b, a}, "重复"},
 		{"", nil, "没有找到文案"},
 	} {
-		_, issues := check(src, tc.prefix, tc.files)
+		_, _, issues := check(src, tc.prefix, tc.files)
 		if (len(issues) == 0) != (tc.want == "") || !strings.Contains(strings.Join(issues, "\n"), tc.want) {
 			t.Errorf("范围 %q 和文件 %v，期望 %q，得到 %v", tc.prefix, tc.files, tc.want, issues)
 		}
+	}
+}
+
+// 仓库里的译文表随时应当完整有效：改了表、漏跑检查时由 CI 发现。
+func TestRepositoryTables(t *testing.T) {
+	root := filepath.Join("..", "..")
+	files, err := filepath.Glob(filepath.Join(root, tableDir, "*.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, issues := check(filepath.Join(root, inventoryPath), "", files); len(issues) > 0 {
+		t.Fatal(strings.Join(issues, "\n"))
+	}
+}
+
+func TestExtraKeys(t *testing.T) {
+	src := writeTable(t, "src", []string{"语义键"}, []string{"a.first"})
+	table := writeTable(t, "table", header, fixture("a.first"), fixture("a.added"))
+	if count, extra, issues := check(src, "", []string{table}); count != 1 || extra != 1 || len(issues) > 0 {
+		t.Fatalf("清单内 %d 条，新增 %d 条，问题 %v", count, extra, issues)
 	}
 }
 
@@ -63,7 +86,7 @@ func TestInvalidTable(t *testing.T) {
 		if err := os.WriteFile(p, []byte(bad), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, issues := check(src, "", []string{p}); len(issues) == 0 {
+		if _, _, issues := check(src, "", []string{p}); len(issues) == 0 {
 			t.Fatalf("无效 CSV 未检出：%q", bad)
 		}
 	}
@@ -74,12 +97,13 @@ func TestPlaceholdersAndTypography(t *testing.T) {
 		col     int
 		replace string
 	}{
-		{1, "arg1"}, {1, "arg1={name}, arg1={port}"}, {1, "name,name"}, {1, "无"},
-		{2, "{name}"}, {2, "{name} {port} {extra}"}, {2, "{name}} {port}"}, {2, "${name} {port}"}, {2, ""}, {2, "{name} {port} 服"},
-		{3, "{name} {port} 设置"}, {4, "{name} {port} 門"},
-		{5, "“{name}” {port}"}, {5, "„{name} {port}"}, {5, "{name} {port} 服"},
-		{6, "«{name}» {port}"}, {6, "{name} {port} 服"}, {6, "{name} : {port}"}, {6, "{name} {port}!"}, {6, "{name} {port}。"}, {6, "\"{name}\" {port}"},
-		{7, " "}, {9, "已审核"},
+		{colSource, " "},
+		{2, "arg1"}, {2, "arg1={name}, arg1={port}"}, {2, "name,name"}, {2, "无"},
+		{3, "{name}"}, {3, "{name} {port} {extra}"}, {3, "{name}} {port}"}, {3, "${name} {port}"}, {3, ""}, {3, "{name} {port} 服"},
+		{4, "{name} {port} 设置"}, {5, "{name} {port} 門"},
+		{6, "“{name}” {port}"}, {6, "„{name} {port}"}, {6, "{name} {port} 服"},
+		{7, "«{name}» {port}"}, {7, "{name} {port} 服"}, {7, "{name} : {port}"}, {7, "{name} {port}!"}, {7, "{name} {port}。"}, {7, "\"{name}\" {port}"},
+		{8, " "}, {10, "已审核"},
 	} {
 		row := fixture("a.port")
 		row[tc.col] = tc.replace
@@ -104,7 +128,7 @@ func TestPluralForms(t *testing.T) {
 	const oneOther = `{"one":"{n}","other":"{n}"}`
 	const fr = `{"one":"{n}","many":"{n}","other":"{n}"}`
 	const other = `{"other":"{n}"}`
-	row := []string{"progress.log.omitted", "n", oneOther, other, other, oneOther, fr, "日志省略行", "", draftStatus}
+	row := []string{"progress.log.omitted", "……省略 ${n} 行……", "n", oneOther, other, other, oneOther, fr, "日志省略行", "", draftStatus}
 	if got := checkRow(row); len(got) > 0 {
 		t.Fatal(got)
 	}
@@ -112,9 +136,9 @@ func TestPluralForms(t *testing.T) {
 		col     int
 		replace string
 	}{
-		{2, other}, {2, `{"one":"{n}","one":"{n}","other":"{n}"}`}, {2, `{"one":"{n}","other":"{m}"}`},
-		{2, oneOther + " {}"}, {2, `{"one":1,"other":"{n}"}`}, {3, oneOther}, {4, "{n}"}, {5, other}, {6, oneOther},
-		{6, `{"one":"{n}","other":"{n}","many":"{n}!"}`},
+		{3, other}, {3, `{"one":"{n}","one":"{n}","other":"{n}"}`}, {3, `{"one":"{n}","other":"{m}"}`},
+		{3, oneOther + " {}"}, {3, `{"one":1,"other":"{n}"}`}, {4, oneOther}, {5, "{n}"}, {6, other}, {7, oneOther},
+		{7, `{"one":"{n}","other":"{n}","many":"{n}!"}`},
 	} {
 		broken := append([]string(nil), row...)
 		broken[tc.col] = tc.replace
@@ -122,8 +146,8 @@ func TestPluralForms(t *testing.T) {
 			t.Errorf("漏检第 %d 列 %q", tc.col, tc.replace)
 		}
 	}
-	for i := 2; i < 7; i++ {
-		row[i] = "{n}"
+	for i := range languages {
+		row[colLangs+i] = "{n}"
 	}
 	if len(checkRow(row)) == 0 {
 		t.Fatal("五列同时缺少复数也应失败")
