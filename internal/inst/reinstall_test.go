@@ -40,11 +40,16 @@ func TestReinstallBlock(t *testing.T) {
 		{Settings{Core: mcsrc.CoreVanilla, MC: "1.21.4"}, ""},
 		{Settings{Core: mcsrc.CoreForge, MC: "1.20.1", Build: "47.3.0"}, ""},
 		{Settings{Core: mcsrc.CoreVelocity, MC: "3.4.0", Build: "498"}, ""},
+		{Settings{Core: mcsrc.CoreVelocity, MC: "3.4.0", LaunchTarget: "jar:renamed.jar"}, ""},
+		{Settings{Core: mcsrc.CoreWaterfall, MC: "1.21", Build: " LATEST ", LaunchTarget: "jar:waterfall.jar"}, ""},
+		{Settings{Core: mcsrc.CoreVelocity, MC: "3.4.0"}, "构建号"},
+		{Settings{Core: mcsrc.CoreWaterfall, MC: "1.21", LaunchTarget: "jar:lib/server.jar"}, "构建号"},
+		{Settings{Core: mcsrc.CoreVelocity, MC: "3.4.0", LaunchTarget: "jar:proxy-installer.jar"}, "构建号"},
 	}
 	for _, c := range cases {
 		got := ReinstallBlock(c.s)
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
-			t.Errorf("%s %s 构建 %q：得到 %q，应含 %q", c.s.Core, c.s.MC, c.s.Build, got, c.want)
+			t.Errorf("%s %s 构建 %q，启动文件 %q：得到 %q，应含 %q", c.s.Core, c.s.MC, c.s.Build, c.s.LaunchTarget, got, c.want)
 		}
 	}
 }

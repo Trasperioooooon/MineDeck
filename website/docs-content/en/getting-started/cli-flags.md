@@ -57,7 +57,7 @@ See [Connect External AI Tools (MCP)](../ai-and-mcp/mcp-setup.md) for setup inst
 
 ## Per-server `run.bat` scripts {#run-bat}
 
-Inside every created, imported, or adopted server folder, MineDeck maintains a `run.bat` script matching that server's **「设置 → 启动与内存」** (Settings → Startup & Memory) settings.
+On Windows, MineDeck maintains a `run.bat` script in each created, imported, or adopted server folder. Its parameters match **「设置 → 启动与内存」** (Settings → Startup & Memory). Linux uses `run.sh`.
 
 - Double-clicking `run.bat` launches that single server outside MineDeck with identical Java and JVM flags.
 - While running a server externally via `run.bat`, do not trigger **「换地图」** (Replace World) or backup restores on that server inside MineDeck to avoid world save file lock conflicts.

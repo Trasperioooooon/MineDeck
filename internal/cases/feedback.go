@@ -74,7 +74,7 @@ func (s *Service) DraftBug(inst, by, session string, e BugEdit) error {
 	if e.Problem == nil || strings.TrimSpace(*e.Problem) == "" {
 		return ErrEmpty
 	}
-	pub, _ := s.publicBug(inst)
+	pub, _, probe := s.publicBug(inst)
 	title := oneLine(clipRunes(pub.Text(tidy(*e.Problem)), maxProblem))
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -95,6 +95,9 @@ func (s *Service) DraftBug(inst, by, session string, e BugEdit) error {
 			return ErrDrafts
 		}
 		c = s.newBug(inst)
+		if probe != nil {
+			c.InstCreated = probe.CreatedAt
+		}
 	}
 	c.Bug.By, c.Bug.Session = by, session
 	c.Bug.apply(pub, e)
@@ -115,7 +118,7 @@ func (s *Service) SaveBug(id string, e BugEdit) (string, error) {
 		inst = c.Inst
 	}
 	s.mu.Unlock()
-	pub, _ := s.publicBug(inst)
+	pub, _, _ := s.publicBug(inst)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c = s.bugLocked(id); c == nil {
@@ -157,23 +160,24 @@ func (b *Bug) apply(pub *Public, e BugEdit) {
 }
 
 // publicBug 反馈里可能提到任何一台服务器，名单取全部的；说明了是哪台时，再加上那台自己的。
-func (s *Service) publicBug(inst string) (*Public, Env) {
+func (s *Service) publicBug(inst string) (*Public, Env, *Probe) {
 	env, known := s.o.Common()
+	var probe *Probe
 	if inst != "" {
 		if p, err := s.o.Probe(inst); err == nil {
 			known.Add(p.Known)
+			probe = &p
 		}
 	}
-	return NewPublic(s.o.Redact(), known), env
+	return NewPublic(s.o.Redact(), known), env, probe
 }
 
-func (s *Service) bugSections(c *Case, env Env) []Section {
+func (c *Case) bugSections(env Env, p *Probe) []Section {
 	sum, lines := []string{"MineDeck " + env.App, env.OS}, []string{"MineDeck：" + env.App, "系统：" + env.OS}
-	if c.Inst != "" {
-		if p, err := s.o.Probe(c.Inst); err == nil {
-			sum = append(sum, p.Env.core())
-			lines = append(lines, "核心："+p.Env.core(), "Java："+itoa(p.Env.Java))
-		}
+	// 脱敏名单和环境信息来自同一次读取，避免两次查询之间恰好换了同名服务器。
+	if p != nil && c.sameInstance(p.CreatedAt) {
+		sum = append(sum, p.Env.core())
+		lines = append(lines, "核心："+p.Env.core(), "Java："+itoa(p.Env.Java))
 	}
 	edit := func(id, title, text string, n int) Section {
 		return Section{ID: id, Title: title, Summary: oneLine(text), Text: text, Edit: true, Max: n}

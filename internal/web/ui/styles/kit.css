@@ -62,9 +62,6 @@
 .k-btn-ghost:active { background: var(--hover-act); color: var(--text); }
 .k-btn-ghost.k-btn-dgr-txt { color: var(--danger-text); }
 
-/* 向导的上一步、下一步：44 高胶囊 */
-.k-btn-nav { height: var(--h-nav); padding: 0 var(--sp-18); }
-
 /* 筛选片、快捷预设、提示条里的按钮：28 高胶囊 */
 .k-btn-sm {
   height: var(--h-chip); padding: 0 var(--sp-12); font-size: var(--fs-small); line-height: var(--lh-small);
@@ -341,18 +338,19 @@
   display: grid; place-items: center; background: var(--av-unknown);
 }
 .k-menu-av svg { display: block; }
-.k-menu-av[data-core="vanilla"] { background: var(--av-vanilla); }
-.k-menu-av[data-core="paper"] { background: var(--av-paper); }
-.k-menu-av[data-core="purpur"] { background: var(--av-purpur); }
-.k-menu-av[data-core="leaves"] { background: var(--av-leaves); }
-.k-menu-av[data-core="folia"] { background: var(--av-folia); }
-.k-menu-av[data-core="fabric"] { background: var(--av-fabric); }
-.k-menu-av[data-core="forge"] { background: var(--av-forge); }
-.k-menu-av[data-core="neoforge"] { background: var(--av-neoforge); }
-.k-menu-av[data-core="mohist"] { background: var(--av-mohist); }
-.k-menu-av[data-core="banner"] { background: var(--av-banner); }
-.k-menu-av[data-core="velocity"] { background: var(--av-velocity); }
-.k-menu-av[data-core="waterfall"] { background: var(--av-waterfall); }
+/* 核心头像按 data-core 取底色。尺寸、图框和用户图片的底色由各页决定。 */
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="vanilla"] { background: var(--av-vanilla); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="paper"] { background: var(--av-paper); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="purpur"] { background: var(--av-purpur); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="leaves"] { background: var(--av-leaves); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="folia"] { background: var(--av-folia); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="fabric"] { background: var(--av-fabric); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="forge"] { background: var(--av-forge); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="neoforge"] { background: var(--av-neoforge); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="mohist"] { background: var(--av-mohist); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="banner"] { background: var(--av-banner); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="velocity"] { background: var(--av-velocity); }
+:is(.k-menu-av, .px-avatar, .s3-sav, .imp-cava, .tk-cava)[data-core="waterfall"] { background: var(--av-waterfall); }
 .k-menu-it[aria-busy="true"] { cursor: default; }
 .k-menu-it[aria-busy="true"]:hover, .k-menu-it[aria-busy="true"]:active { background: transparent; }
 
@@ -418,9 +416,6 @@
   pointer-events: none; z-index: 0;
   transition: transform var(--dur-slide) var(--ease-slide), width var(--dur-slide) var(--ease-slide), height var(--dur-slide) var(--ease-slide), opacity var(--dur-state) var(--ease-std);
 }
-/* 卡片自带底色时的三层叠放：底色层 z-index 0，滑动选中框 z-index 0，内容层 --z-raised */
-.k-slide-stack { position: relative; }
-.k-slide-stack > .k-slide-item { position: relative; z-index: var(--z-raised); }
 
 .k-seg {
   position: relative; display: flex; height: var(--h-field);

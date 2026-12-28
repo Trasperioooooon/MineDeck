@@ -81,9 +81,34 @@ var Client = &http.Client{
 	CheckRedirect: refuseRedirectSecrets,
 }
 
+// DownloadRedirect 让使用自有 HTTP 客户端的下载保留原来的跳转限制，同时移除跨源 Referer。
+func DownloadRedirect(check func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	if check == nil {
+		return refuseRedirectSecrets
+	}
+	return func(req *http.Request, via []*http.Request) error {
+		if err := refuseRedirectSecrets(req, via); err != nil {
+			return err
+		}
+		return check(req, via)
+	}
+}
+
+// net/http 会自动填入上一跳的完整地址。跨源时不把下载参数带到另一个站点。
+func stripCrossOriginReferer(req *http.Request, via []*http.Request) {
+	if len(via) == 0 {
+		return
+	}
+	prev := via[len(via)-1]
+	if prev == nil || prev.URL == nil || req.URL == nil || prev.URL.Scheme != req.URL.Scheme || !strings.EqualFold(prev.URL.Host, req.URL.Host) {
+		req.Header.Del("Referer")
+	}
+}
+
 // refuseRedirectSecrets 默认客户端的重定向检查。次数沿用标准库的 10 次。
 // 地址里的 userinfo（user:password@host）不跟随：那是凭据，失败时也不该出现在日志里。
 func refuseRedirectSecrets(req *http.Request, via []*http.Request) error {
+	stripCrossOriginReferer(req, via)
 	if len(via) >= 10 {
 		return errors.New("重定向次数太多")
 	}
@@ -106,6 +131,9 @@ type Request struct {
 	// Client 本次下载用的 HTTP 客户端；nil 用 dl.Client。
 	// 整合包文件下载传 GuardedClient(...)：每一跳连出去之前都查是不是公网，跳转只跟 https 的。
 	Client *http.Client
+	// OnSource 在复用缓存（空字符串）或下载成功时调用，返回最后完成下载的候选地址。
+	// 回调接收原候选地址，写日志前必须去掉账号和签名参数。
+	OnSource func(rawURL string)
 	// OnRetry 某个地址这一次没下成、后面还会接着试（下一个地址或下一轮）时调用（host 只到主机名）；可以为 nil。
 	// 最后一个地址的最后一轮也没下成时不调：不会再试了，原因看 Fetch 返回的错误（以前也调，部署页多写一句「换下一个下载源」）。
 	// 给部署页提示「哪个地址超时、第几次重试」用（测试报告 B-01）
@@ -181,6 +209,16 @@ func SetRetryWait(f func(round int) time.Duration) (restore func()) {
 	return func() { retryWait = old }
 }
 
+// ShareDeadline 为后续候选地址预留时间。remaining 包含当前地址。
+// 没有总时限或只剩一个候选时沿用原 context。
+func ShareDeadline(ctx context.Context, remaining int) (context.Context, context.CancelFunc) {
+	at, ok := ctx.Deadline()
+	if !ok || remaining <= 1 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, time.Until(at)/time.Duration(remaining))
+}
+
 // Fetch 执行多源下载：URLs 依序尝试，整体最多 3 轮，轮间指数退避。
 // 设了 Probe 的先测速重排；最近连不上的下载站排到最后（见 route.go）。有别的候选地址时，下载中持续过慢会换线路（见 slowswitch.go）。
 func Fetch(ctx context.Context, r Request, prog Progress) error {
@@ -193,6 +231,9 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 		return errors.New("没有可用下载源")
 	}
 	if verifyFile(r) {
+		if r.OnSource != nil {
+			r.OnSource("")
+		}
 		if prog != nil {
 			if st, err := os.Stat(r.Dest); err == nil {
 				prog(st.Size(), st.Size())
@@ -257,6 +298,9 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 				return err
 			}
 			if err == nil {
+				if r.OnSource != nil {
+					r.OnSource(u)
+				}
 				return nil
 			}
 			if ctx.Err() != nil {

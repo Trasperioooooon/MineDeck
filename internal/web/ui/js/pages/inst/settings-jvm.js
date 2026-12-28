@@ -1571,6 +1571,10 @@ export async function mount(ctx, shell) {
   await load();
 
   return {
+    reinstallTargetDirty() {
+      const f = dirtyFlags();
+      return f.java || f.build;
+    },
     onInstUpdate(nextInst, nextLocal, nextManage) {
       const prevStatus = inst ? inst.status : "";
       inst = nextInst;

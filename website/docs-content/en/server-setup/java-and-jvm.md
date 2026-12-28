@@ -54,7 +54,7 @@ Open a server's **「设置 → 启动与内存」** (Settings → Startup & Mem
 > Capture: Server Settings → 启动与内存 screen showing Memory Allocation, the Server Java Version dropdown, the JVM Arguments list, and the View Actual Launch Arguments entry
 > Recommended size: 1200×760
 
-### Environment Isolation and Log4Shell Flags
+### Environment Isolation and Log4Shell Flags {#environment-isolation-and-log4shell-flags}
 
 - **Stripped OS variables**: When spawning Java and `frpc`, MineDeck strips `JAVA_HOME`, `JAVA_OPTS`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`, and `CLASSPATH` from subprocess environments.
 - **Log4Shell protection**: For non-proxy servers below `1.18.1`, MineDeck preserves `-Dlog4j2.formatMsgNoLookups=true` (re-adding it if deleted on save). For `1.7–1.16.5` servers whose bundled Log4j is unpatched, it also downloads and references Mojang's logging config: `log4j2_112-116.xml` (`1.12–1.16.5`) or `log4j2_17-111.xml` (applicable when adopting legacy `1.7–1.11.2` servers). If the folder already holds a file with the same name and different contents, MineDeck neither overwrites nor references it and says so in the console; redundant config references are removed when the jar's Log4j is already patched.

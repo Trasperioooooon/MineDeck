@@ -117,6 +117,16 @@ function makeServer(idx, overrides = {}) {
 }
 
 module.exports = {
+  "核心信息：大卡和小块均保留 other 的原名，已知核心仍使用显示名称": async t => {
+    const servers = ["other", "paper", "vanilla", "other"].map((core, i) =>
+      makeServer(i, { name: "示例" + i, core, mc: "1.21.4", lastStartedAt: new Date(Date.now() - (i + 1) * 3600000).toISOString() }));
+    await t.state({ instances: servers });
+    const page = await t.open("#/");
+    await waitReady(page);
+    t.eq(await page.locator(".hm-lc .hm-meta").allTextContents(), ["other · 1.21.4", "Paper · 1.21.4", "原版 · 1.21.4"], "大卡");
+    t.eq(await page.locator(".hm-rc-meta").allTextContents(), ["other · 1.21.4"], "小块");
+  },
+
   "Linux：大卡「···」不出打开文件夹那一组（开头也不留分隔线），读不出配置的小块没有打开文件夹的键": async t => {
     await t.state({
       platform: "linux",
@@ -1045,7 +1055,7 @@ module.exports = {
       warn: true,
       monos: ["config.json", "config.json.broken-20261206-153012"],
       tip: "如需用回原设置，请先关闭 MineDeck，将另存的文件修正后重命名为 config.json。在此之前，接管的服务器和其他存放位置中的服务器不会显示。\n"
-        + "按默认设置运行期间，备份保留份数为默认值（手动 10 份、定时 24 份），下次备份时将删除超出的旧备份。",
+        + "本次运行期间，不会按保留份数自动删除旧备份；下次启动后恢复清理，默认保留手动 10 份、定时 24 份。",
       fits: true,
       hide: "收起此提示",
     }, "「全局设置」那一栏（460 宽的浮层里两行都放得下）");

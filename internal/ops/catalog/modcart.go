@@ -453,7 +453,7 @@ func (c *cat) modcartOps() {
 				}
 			}
 			p.Core, p.MC = draftOrigin(p.Core, p.MC)
-			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, cartAddTimeout(len(p.ProjectIDs)))
 			defer cancel()
 			_, skipped, err := c.ModCart.AddFor(ctx, p.key, p.Core, p.MC, p.ProjectIDs)
 			if err != nil {
@@ -640,7 +640,7 @@ func (c *cat) modcartOps() {
 			"（recognized 表示在 Modrinth 上认出来了，它的前置已经一起算进去；warn 是加载器或版本对不上的提醒），" +
 			"manual 是本地文件自己声明、哪儿都没找到的前置（只知道模组 ID，没法代为下载，要用户自己去找）。给 inst 时会对照服务器里已有的文件；" +
 			"includeDraft=true 把草稿清单也算进来（和 modcart_install 带 includeDraft 时装的一样）。清单很满时 files 会少列，note 里说明。" +
-			"Modrinth 上查到的版本会记几分钟，连着查很快；fresh=true 不用记着的、重新问一遍。清单很满、又没查过时，Modrinth 每分钟只给 300 次，要等一两分钟。",
+			"Modrinth 上查到的版本会记几分钟，连着查很快；fresh=true 不用记着的、重新问一遍。清单很满、又没查过时，受 Modrinth 请求次数限制，可能要等一两分钟。",
 		Params: ops.Object(map[string]*ops.Schema{"inst": cartInst, "cart": cartWhich, "core": cartCore, "mc": cartMC,
 			"includeDraft": ops.Boolean("给 inst 时把草稿清单也算进来（默认 false）"),
 			"fresh":        ops.Boolean("不用几分钟内记下的 Modrinth 查询结果，全部重新问（默认 false；人点了「检查前置」时界面会带上）")}),
@@ -893,6 +893,12 @@ func (c *cat) modcartOps() {
 	})
 }
 
+// 加入前按项目分批串行核对，给每批保留原先单次操作的时限。
+func cartAddTimeout(n int) time.Duration {
+	batches := (n + modcart.ProjectsPerRequest - 1) / modcart.ProjectsPerRequest
+	return time.Duration(max(1, batches)) * 30 * time.Second
+}
+
 // closureTimeout 检查前置（界面、AI、安装前的确认卡片）最多等多久；installClosureTimeout 安装任务里那一次。
 // 清单 200 项、Modrinth 上什么都没记着时，一次要三四百个请求，超过 Modrinth 一分钟 300 个的额度，要等到下一分钟
 // （最坏等两个窗口，见 modcart 的 ratelimit.go）；安装那一次不用记着的结果，前面刚查过的话额度可能已经用掉了一大半。
@@ -1073,8 +1079,8 @@ func (c *cat) installCart(ctx context.Context, task *tasks.Task, t cartTarget, p
 	// 真装的这一次不用记着的查询结果（cache.go）：装的要是这一刻最新的版本。清单很满时 Modrinth 的额度不够一分钟用完，
 	// 要排队等；等的时候日志里写一句，免得人以为卡住了
 	rctx, cancel := context.WithTimeout(modcart.Fresh(ctx), installClosureTimeout)
-	rctx = modcart.WithWaitNotice(rctx, func(d time.Duration) {
-		task.Logf("Modrinth 每分钟最多查 300 次，等 %d 秒再接着查", int(d.Seconds()+0.999))
+	rctx = modcart.WithWaitNotice(rctx, func(d time.Duration, reason string) {
+		task.Logf("%s，等 %d 秒再接着查", reason, int(d.Seconds()+0.999))
 	})
 	local := c.ModCart.ScanLocal(rctx, dir)
 	plan, err := c.ModCart.ClosureWith(rctx, items, locals, local, t.loaders, t.mc)

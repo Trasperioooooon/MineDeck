@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"minedeck/internal/dl/dltest"
+	"minedeck/internal/errhint"
 )
 
 var fabric = []string{"fabric"}
@@ -93,11 +94,20 @@ func TestCartLimit(t *testing.T) {
 	for i := range MaxItems {
 		ids = append(ids, fmt.Sprintf("p%02d", i))
 	}
+	if items, _, err := s.Add(context.Background(), Draft, ids[:MaxItems-1]); err != nil || len(items) != MaxItems-1 {
+		t.Fatalf("预填清单：%d %v", len(items), err)
+	}
+	if _, _, err := s.Add(context.Background(), Draft, []string{"aaa", "bbb"}); err == nil || !strings.Contains(errhint.FromError(err), "待装清单剩余位置不足") {
+		t.Fatalf("剩一个位置时一次加入两项：%v", err)
+	}
+	if len(s.List(Draft)) != MaxItems-1 {
+		t.Fatal("超出上限时不应加入其中一项")
+	}
 	if items, _, err := s.Add(context.Background(), Draft, ids); err != nil || len(items) != MaxItems {
 		t.Fatalf("放满 %d 项：%d %v", MaxItems, len(items), err)
 	}
-	if _, _, err := s.Add(context.Background(), Draft, []string{"aaa"}); err == nil || !strings.Contains(err.Error(), "最多") {
-		t.Fatalf("第 51 项应报错：%v", err)
+	if _, _, err := s.Add(context.Background(), Draft, []string{"aaa"}); err == nil || !strings.Contains(err.Error(), "最多") || !strings.Contains(errhint.FromError(err), "待装清单已满") {
+		t.Fatalf("第 %d 项应报错：%v", MaxItems+1, err)
 	}
 	if _, _, err := s.Add(context.Background(), Draft, []string{"p00"}); err != nil {
 		t.Fatalf("车满时加一个已经在车里的不该报错：%v", err)

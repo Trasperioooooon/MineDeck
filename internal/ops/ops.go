@@ -227,13 +227,14 @@ type Registry struct {
 	// TTL 提案的有效期，默认 5 分钟。
 	TTL time.Duration
 
-	mu        sync.Mutex
-	ops       map[string]*Op
-	order     []string
-	proposals map[string]*Proposal
-	resolved  []func(Resolution)
-	executed  []func(op *Op, inst string, args json.RawMessage, res any)
-	now       func() time.Time
+	mu         sync.Mutex
+	ops        map[string]*Op
+	order      []string
+	proposals  map[string]*Proposal
+	confirming []func(*Proposal)
+	resolved   []func(Resolution)
+	executed   []func(op *Op, inst string, args json.RawMessage, res any)
+	now        func() time.Time
 }
 
 func NewRegistry(log *Log) *Registry {

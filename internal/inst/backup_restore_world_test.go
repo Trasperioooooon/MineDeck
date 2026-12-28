@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -293,6 +294,10 @@ func TestRestoreRefusalsLeaveEverythingUntouched(t *testing.T) {
 		msg   string
 	}{
 		{name: "没有世界", pack: map[string]string{"server.properties": "online-mode=true\n", "ops.json": "[]"}, msg: "没有找到世界"},
+		{name: "只有访达元数据", pack: map[string]string{"__MACOSX/world/level.dat": "不是世界"}, msg: "没有找到世界"},
+		{name: "访达元数据也检查路径", pack: map[string]string{world: "backup", "__MACOSX/../bad": "x"}, msg: "非法路径"},
+		{name: "只有插件模板", pack: map[string]string{"server.properties": "level-name=main\n", "plugins/Arena/map/level.dat": "template"}, msg: "没有找到世界"},
+		{name: "包装中的插件模板", pack: map[string]string{"server/PLUGINS/Arena/map/level.dat": "template"}, msg: "没有找到世界"},
 		{name: "世界里只有空文件夹", pack: map[string]string{"world/": "", "world/region/": "", "ops.json": "[]"}, msg: "没有找到世界"},
 		{name: "主世界是空的，东西都在下界里", pack: map[string]string{"world/region/": "", "world_nether/level.dat": "n"}, msg: "只有「world_nether」，没有主世界"},
 		{name: "主世界只剩数据包，下界还在",
@@ -358,9 +363,6 @@ func TestRestoreRefusalsLeaveEverythingUntouched(t *testing.T) {
 		{name: "绝对路径", pack: map[string]string{world: "backup", "/etc/evil": "x"}, msg: "非法路径"},
 		{name: "反斜杠开头", pack: map[string]string{world: "backup", `\\host\share\evil`: "x"}, msg: "非法路径"},
 		{name: "盘符", pack: map[string]string{world: "backup", "C:/evil": "x"}, msg: "非法路径"},
-		{name: "带冒号", pack: map[string]string{world: "backup", "world/level.dat:evil": "x"}, msg: "非法路径"},
-		{name: "以点结尾", pack: map[string]string{world: "backup", "world./region/r.0.0.mca": "x"}, msg: "非法路径"},
-		{name: "以空格结尾", pack: map[string]string{world: "backup", "world /region/r.0.0.mca": "x"}, msg: "非法路径"},
 		{name: "世界外面的符号链接", pack: map[string]string{world: "backup"}, raw: symlinkHeader("plugins/evil"), msg: "符号链接"},
 
 		{name: "加了密码", pack: map[string]string{world: "backup"},
@@ -524,6 +526,10 @@ func TestPlanWorldRestore(t *testing.T) {
 		skipped int
 	}{
 		// 认哪一个
+		{"世界改名时不选插件模板", "new", map[string]string{"old/level.dat": x, "plugins/Arena/map/level.dat": x, "plugins/Arena/map_nether/level.dat": x},
+			"old", []string{"new/level.dat"}, 2},
+		{"服务器明确指定的世界优先", "new", map[string]string{"server.properties": "level-name=plugins/maps/main\n", "plugins/maps/main/level.dat": x, "plugins/maps/second/level.dat": x},
+			"plugins/maps/main", []string{"new/level.dat"}, 2},
 		{"有现在这个世界名的", "world", map[string]string{"world/level.dat": x, "creative/level.dat": x},
 			"world", []string{"world/level.dat"}, 1},
 		{"包根的 server.properties 写的优先于现在的世界名", "world",
@@ -555,6 +561,9 @@ func TestPlanWorldRestore(t *testing.T) {
 		{"外面多套了一层，好几个世界：按里面的 server.properties 认", "survival",
 			map[string]string{"srv/": "", "srv/server.properties": "level-name=world\n", "srv/world/level.dat": x, "srv/creative/level.dat": x},
 			"srv/world", []string{"survival/level.dat"}, 2},
+		{"访达元数据不影响包装目录", "world",
+			map[string]string{"__MACOSX/": "", "__MACOSX/srv/._server.properties": x, ".DS_Store": x, "srv/server.properties": "level-name=main\n", "srv/main/level.dat": x, "srv/old/level.dat": x},
+			"srv/main", []string{"world/level.dat"}, 4},
 		{"同上，大小写不一样", "survival",
 			map[string]string{"SRV/Server.properties": "level-name=world\n", "srv/World/level.dat": x, "Srv/creative/level.dat": x},
 			"srv/World", []string{"survival/level.dat"}, 2},
@@ -568,7 +577,7 @@ func TestPlanWorldRestore(t *testing.T) {
 			map[string]string{"srv/server.properties": "level-name=world\n", "srv/eula.txt": x, "srv/level.dat": x, "srv/world/level.dat": x, "说明.txt": x},
 			"srv/world", []string{"survival/level.dat"}, 4},
 		{"文件夹名不是 UTF-8 的（有的工具按 GBK 写）", "我的世界", map[string]string{"\xce\xd2\xb5\xc4\xca\xc0\xbd\xe7/level.dat": x},
-			"\xce\xd2\xb5\xc4\xca\xc0\xbd\xe7", []string{"我的世界/level.dat"}, 0},
+			"我的世界", []string{"我的世界/level.dat"}, 0},
 		{"子文件夹里的世界正好叫 region", "survival", map[string]string{"maps/region/level.dat": x, "maps/region/uid.dat": x, "maps/region/region/r.0.0.mca": x},
 			"maps/region", []string{"survival/level.dat", "survival/uid.dat", "survival/region/r.0.0.mca"}, 0},
 		{"子文件夹里的世界正好叫 dimensions", "survival", map[string]string{"maps/Dimensions/level.dat": x, "maps/Dimensions/dimensions/a/b/region/r.mca": x},
@@ -738,5 +747,78 @@ func TestTakeRefusesWorldWithoutFiles(t *testing.T) {
 		if _, err := p.take(from, "world"); err == nil || !strings.Contains(err.Error(), "世界「"+from+"」是空的，没有还原") {
 			t.Errorf("%s 里没有主世界的文件，应当拒绝：%v", from, err)
 		}
+	}
+}
+
+func TestRestorePlatformNames(t *testing.T) {
+	for _, name := range []string{"world/12:34.json", "world/folder./map", "world/file ", "world/x:note", "logs/10:05.log"} {
+		t.Run(name, func(t *testing.T) {
+			m, dir := tempInstance(t)
+			file := putBackup(t, map[string]string{"world/level.dat": "backup", name: "value"})
+			err := m.RestoreBackup("s", file)
+			if runtime.GOOS == "windows" {
+				if err == nil || !strings.Contains(err.Error(), "非法路径") || readLevel(t, dir) != "current" || len(backupFiles(t, m)) != 1 {
+					t.Fatalf("Windows 应在改动前拒绝：%v", err)
+				}
+				return
+			}
+			if err != nil || readLevel(t, dir) != "backup" {
+				t.Fatalf("应能还原：%v", err)
+			}
+			p := filepath.Join(dir, filepath.FromSlash(name))
+			if strings.HasPrefix(name, "world/") {
+				if got := mustRead(t, p); got != "value" {
+					t.Fatalf("文件内容不符：%q", got)
+				}
+			} else if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Fatalf("不应解开世界外的日志：%v", err)
+			}
+		})
+	}
+}
+
+func TestRestoreOwnUnixNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不允许这些文件名")
+	}
+	m, dir := tempInstance(t)
+	files := map[string]string{"world/data/12:34.json": "saved", "world/data/point.": "dot", "world/data/space ": "space"}
+	writeTree(t, dir, files)
+	file, err := m.CreateBackup("s", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, dir, map[string]string{"world/data/12:34.json": "changed"})
+	if err := m.RestoreBackup("s", file); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range files {
+		if got := mustRead(t, filepath.Join(dir, k)); got != want {
+			t.Fatalf("%s 还原为 %q", k, got)
+		}
+	}
+}
+
+// Windows 上打的 zip，中文文件名可能是 GBK 的。Mac 的磁盘不收不是 UTF-8 的名字，照原样写会停在一半，旧世界已经没了。
+func TestRestoreGBKFileNames(t *testing.T) {
+	m, dir := tempInstance(t)
+	file := putBackup(t, map[string]string{"world/level.dat": "backup", "world/datapacks/\xca\xfd\xbe\xdd\xb0\xfc/pack.mcmeta": "pack"})
+	if err := m.RestoreBackup("s", file); err != nil || readLevel(t, dir) != "backup" {
+		t.Fatalf("应能完整还原：%v", err)
+	}
+	if got := mustRead(t, filepath.Join(dir, "world", "datapacks", "数据包", "pack.mcmeta")); got != "pack" {
+		t.Fatalf("内容不符：%q", got)
+	}
+}
+
+// 备份放在 exFAT 盘时，Mac 给每个文件另存的 ._ 附属文件不是备份，不列出来，也不占份数。
+func TestListBackupsSkipsAppleDouble(t *testing.T) {
+	m, _ := tempInstance(t)
+	file := putBackup(t, map[string]string{"world/level.dat": "backup"})
+	if err := os.WriteFile(filepath.Join(backupDirOf("s"), "._"+file), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := backupFiles(t, m); !slices.Equal(got, []string{file}) {
+		t.Fatalf("只应列出真正的备份：%v", got)
 	}
 }

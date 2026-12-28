@@ -3,7 +3,7 @@
 // 外部 AI 工具、用量与权限。旧单页用例的去向见本文件各用例开头的注释。
 "use strict";
 
-const DEEPSEEK = { id: "a", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-deepseek-1" };
+const DEEPSEEK = { id: "a", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-flash", key: "sk-deepseek-1" };
 const QWEN = { id: "b", preset: "qwen", protocol: "openai", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", key: "sk-qwen-1" };
 
 // 打开连接弹窗并走到填 Key 那一步（点「连接服务商」→ 选服务商）
@@ -36,6 +36,59 @@ async function aiState(t) {
 }
 
 module.exports = {
+  "仿真 AI 预设、建议模型、可选列表与模拟单价使用同一组模型名": async t => {
+    await t.state({ ai: { reset: true } });
+    const headers = { "X-Token": "mock", "Content-Type": "application/json" };
+    const settings = (await (await fetch(t.url("/api/ai/settings"), { headers })).json()).data;
+    for (const [preset, expected] of [
+      ["deepseek", ["deepseek-flash", "deepseek-v4-pro"]],
+      ["qwen", ["qwen-plus", "qwen3.7-plus", "qwen3.8-flash", "qwen4-max"]],
+      ["claude", ["claude-opus-5-6"]],
+    ]) {
+      const p = settings.presets.find(x => x.id === preset);
+      t.eq([p.model, ...(p.models || [])], expected, preset + " 默认和建议模型");
+      for (const mode of ["preset", "live"]) {
+        await t.state({ ai: { modelsMode: mode } });
+        const r = await fetch(t.url("/api/ai/models"), { method: "POST", headers, body: JSON.stringify({ preset, key: "mock" }) });
+        const { data } = await r.json();
+        t.eq(data.source, mode, "模型来源");
+        t.eq(data.models.slice(0, expected.length).map(x => x.id), expected, preset + " 模型列表");
+        t.ok(data.models[0].price?.input > 0 && data.models[0].price?.output > 0, "默认模型带有模拟价格");
+      }
+    }
+  },
+
+  "AI 设置：平台晚到后服务商和外部工具按 Linux 说明本机操作": async t => {
+    for (const [route, ready, control] of [
+      ["ai", ".sap-row", ".sap-more"],
+      ["ai/tools", ".sat-tools .sat-em", '.sat-sw [role="switch"]'],
+    ]) {
+      await t.state({ platform: "windows", headless: false, local: false, ai: { local: false, profiles: [DEEPSEEK], active: "a" } });
+      const page = await t.open("#/settings/" + route);
+      await page.waitForSelector(ready);
+      await t.state({ platform: "linux", headless: true });
+      await page.evaluate(() => import("./js/core/data.js").then(m => m.appInfo.refresh(true)));
+      const btn = page.locator(control);
+      t.eq(await btn.getAttribute("aria-disabled"), "true", "仍为只读");
+      t.ok((await btn.getAttribute("data-hold") || "").includes("经 SSH 转发"), route + " 的操作提示更新");
+      if (route === "ai/tools") t.ok((await page.getAttribute(".sat-hi", "data-tip")).includes("同一台服务器"), "MCP 提示改用 Linux 的说法");
+    }
+  },
+
+  "AI 设置：平台晚到后用量页更新文件读取权限的说明，不中断编辑": async t => {
+    const page = await t.open("#/settings/ai/usage");
+    await page.click(".sau-q .sau-lim");
+    await page.fill(".sau-lim-input", "3.21");
+    for (const platform of ["darwin", "linux"]) {
+      await t.state({ platform, headless: platform === "linux" });
+      await page.evaluate(() => import("./js/core/data.js").then(m => m.appInfo.refresh(true)));
+      t.eq(await page.inputValue(".sau-lim-input"), "3.21", "额度草稿保留");
+      t.ok(await page.locator(".sau-lim-input").evaluate(e => document.activeElement === e), "焦点保留");
+      t.eq(await page.isHidden(".sau-rd"), platform === "linux", "无界面版不显示读取本机文件");
+      if (platform === "darwin") t.ok((await page.getAttribute(".sau-rd .sau-lt", "data-tip")).includes("替换用户名"), "Mac 不再写 Windows 用户名");
+    }
+  },
+
   // 旧「连接测试区分连续调用、第二轮失败和只提供建议」迁移：能力现在看连接弹窗的模型行与列表行的测试结论
   "连接弹窗的模型行与列表行的测试结论区分三种工具能力": async t => {
     await t.state({ ai: { profiles: [DEEPSEEK], active: "a" } });
@@ -88,7 +141,7 @@ module.exports = {
     });
     await openConnect(t, page, "DeepSeek");
     await submitKey(t, page, "sk-late-1");
-    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")'); // 存好了，测试在途
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-flash")'); // 存好了，测试在途
     await t.until(() => !!heldTest, "第一次测试已经发出");
     await page.click('.aic-dlg .k-dlg-head-act button[aria-label="关闭"]'); // busy 也能关（叉键不由 openModal 拦）
     await page.waitForSelector(".aic-dlg", { state: "detached" });
@@ -151,7 +204,7 @@ module.exports = {
     // 三步：选服务商 → 填 Key → 选模型，走完自动启用
     await openConnect(t, page, "DeepSeek");
     await submitKey(t, page, "sk-deepseek-test-12345");
-    await pickModel(t, page, "deepseek-v4-flash");
+    await pickModel(t, page, "deepseek-flash");
     await t.until(async () => (await page.locator('.sap-row[data-id]').count()) === 1, async () => "连上后列表出现一行；dlg=" + await page.locator(".aic-dlg").count()
       + " err=" + (await page.locator(".aic-err").count() ? await page.locator(".aic-err").innerText() : "-")
       + " sap=" + (await page.evaluate(() => document.querySelector(".sap")?.innerText.slice(0, 200) || "(none)"))
@@ -172,7 +225,7 @@ module.exports = {
     // 重新连一家 → 胶囊 AI 键恢复
     await openConnect(t, page, "DeepSeek");
     await submitKey(t, page, "sk-deepseek-test-67890");
-    await pickModel(t, page, "deepseek-v4-flash");
+    await pickModel(t, page, "deepseek-flash");
     await t.until(() => page.evaluate(() => document.querySelector('[data-dock="ai"]')?.hidden === false), "重新连接后胶囊 AI 键恢复");
   },
 
@@ -192,7 +245,7 @@ module.exports = {
       : route.continue()));
     await openConnect(t, page, "DeepSeek");
     await submitKey(t, page, "sk-bad-1");
-    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-flash")');
     // 测试没通过：留在弹窗里就地报错，回到填 Key 那一步
     await t.until(() => page.locator(".aic-err .aic-err-tx").innerText().then(x => x.includes("Key 不对或已失效")), "应就地显示后端的 hint");
     t.eq(await page.locator('.aic-dlg input[aria-label="API Key"]').count(), 1, "回到填 Key 那一步，能改了再试");
@@ -205,7 +258,7 @@ module.exports = {
     await page.fill('.aic-dlg input[aria-label="API Key"]', "sk-good-2");
     await page.click(".aic-go");
     await page.waitForSelector(".aic-dlg .aic-r-mono");
-    await pickModel(t, page, "deepseek-v4-flash");
+    await pickModel(t, page, "deepseek-flash");
     await t.until(async () => (await page.locator(".sap-row").count()) === 1, "重试成功后列表有一行");
     t.eq(puts.length, 2, "一共存了两次（新建一次、更新一次）");
     t.ok(puts[0].preset === "deepseek" && !puts[0].id, "第一次是新建：" + JSON.stringify(puts[0]));
@@ -287,7 +340,7 @@ module.exports = {
     t.eq(await page.getAttribute('.aic-dlg input[aria-label="API Key"]', "placeholder"), "已设置（留空不修改）", "已连过的占位");
     await page.click(".aic-go"); // 留空直接连，用存着的 Key
     await page.waitForSelector(".aic-dlg .aic-r-mono");
-    await pickModel(t, page, "deepseek-v4-flash");
+    await pickModel(t, page, "deepseek-flash");
     const s2 = await (await fetch(t.url("/api/ai/settings"))).json();
     t.eq(s2.data.profiles.find(p => p.id === "a").keySet, true, "留空保存后 Key 还在");
   },
@@ -399,13 +452,13 @@ module.exports = {
     await page.fill('.k-mask:not(.is-leave) [data-pf="out"] input', "3");
     await page.click('.k-mask:not(.is-leave) .k-dlg [data-key="ok"]');
     await t.until(() => puts.length === 1 && !!puts[0].addPrices, "应发按条增加的请求");
-    t.eq(puts[0].addPrices[0], { model: "deepseek-v4-flash", currency: "CNY", input: 1.5, output: 3 }, "只发添加的那条");
+    t.eq(puts[0].addPrices[0], { model: "deepseek-flash", currency: "CNY", input: 1.5, output: 3 }, "只发添加的那条");
     await t.until(async () => (await page.locator(".sau-pr.is-cur").count()) === 1, "列表出现并标「当前」");
     // 已有当前模型自填单价时（mpText 分支为 null）同样不应显示出「null」
     t.ok(!(await page.locator(".k-mask:not(.is-leave) .k-dlg-extra").innerText()).includes("null"), "有自填单价时单价弹窗不应出现字面 null");
     await page.click(".sau-pr.is-cur .k-btn-ico");
     await t.until(() => puts.length === 2 && !!puts[1].removePrices, "删除应发按条删除的请求");
-    t.eq(puts[1].removePrices, ["deepseek-v4-flash"], "只发删的那条");
+    t.eq(puts[1].removePrices, ["deepseek-flash"], "只发删的那条");
     await t.until(async () => (await page.locator(".sau-pr").count()) === 0, "删除后列表清空");
   },
 
@@ -481,12 +534,12 @@ module.exports = {
     const page = await t.open("#/settings/ai");
     await page.click('.sap-row[data-id="b"] .sap-more');
     await page.click('.k-menu .k-menu-it:has-text("更换模型")');
-    await page.click('.aic-dlg .aic-r-mono:has-text("qwen3-max")');
+    await page.click('.aic-dlg .aic-r-mono:has-text("qwen4-max")');
     await page.waitForSelector(".aic-dlg", { state: "detached" });
     const ai = await aiState(t);
     t.eq(ai.active, "a", "正在用的那一家不变");
-    t.eq(ai.profiles.find(x => x.id === "b").model, "qwen3-max", "模型已更换");
-    await t.until(() => page.locator('.sap-row[data-id="b"]').innerText().then(x => x.includes("qwen3-max") && x.includes("使用")), "行上显示新模型");
+    t.eq(ai.profiles.find(x => x.id === "b").model, "qwen4-max", "模型已更换");
+    await t.until(() => page.locator('.sap-row[data-id="b"]').innerText().then(x => x.includes("qwen4-max") && x.includes("使用")), "行上显示新模型");
   },
 
   "服务商页：测试没结束时「正在测试」一直留着；移除时发现别的窗口改过，不删并换成新的": async t => {
@@ -711,16 +764,16 @@ module.exports = {
       return route.continue();
     });
     await page.route("**/api/ai/settings", route => { settingsReloads++; return route.continue(); });
-    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-flash")');
     await t.until(async () => (await page.locator(".aic-err").count()) === 1, "409 应就地报错");
     await t.until(() => settingsReloads > 0, "409 后应重读设置");
     await page.unroute("**/api/ai/profiles");
     await page.unroute("**/api/ai/settings");
     // 重试：回模型步再选一次
-    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")').catch(async () => {
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-flash")').catch(async () => {
       await page.click(".aic-go");
       await page.waitForSelector(".aic-dlg .aic-r-mono");
-      await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+      await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-flash")');
     });
     await t.until(async () => (await page.locator(".sap-row").count()) === 1, "重试成功");
   },
@@ -749,7 +802,7 @@ module.exports = {
     await page.fill('.aic-dlg input[aria-label="接口地址"]', "https://api.deepseek.com/v1");
     await page.click(".aic-go");
     await page.waitForSelector(".aic-dlg .aic-r-mono");
-    await pickModel(t, page, "deepseek-v4-flash");
+    await pickModel(t, page, "deepseek-flash");
     await t.until(() => puts.length === 1, "应发保存请求");
     t.ok(!("key" in puts[0]), "请求不该带 Key：" + JSON.stringify(puts[0]));
     t.eq(puts[0].id, "a", "带 id 更新") ;
@@ -772,7 +825,7 @@ module.exports = {
     await page.fill('.aic-dlg input[aria-label="API Key"]', "sk-new-site");
     await page.click(".aic-go");
     await page.waitForSelector(".aic-dlg .aic-r-mono");
-    await pickModel(t, page, "deepseek-v4-flash");
+    await pickModel(t, page, "deepseek-flash");
     await t.until(() => puts.length === 2, "填上新 Key 后应能存");
     t.eq(puts[1].key, "sk-new-site", "换网站带上新 Key");
   },
@@ -853,10 +906,10 @@ module.exports = {
     await page.click(".sap-more");
     await page.click('.k-menu .k-menu-it:has-text("更换模型")');
     await presetSearch.waitFor();
-    await presetSearch.fill("v4-fl");
+    await presetSearch.fill("seek-fl");
     await presetSearch.press("Enter");
     await page.waitForSelector(".aic-dlg", { state: "detached" });
-    t.eq((await aiState(t)).profiles[0].model, "deepseek-v4-flash", "半个名字回车应选列表里对得上的第一个");
+    t.eq((await aiState(t)).profiles[0].model, "deepseek-flash", "半个名字回车应选列表里对得上的第一个");
   },
 
   "连接弹窗：请求期间锁住内容区与返回键，连点自定义模型只存一次，不填 Key 也可新建": async t => {
@@ -1007,7 +1060,7 @@ module.exports = {
     await submitKey(t, page, "sk-stale-draft");
     // 另一窗口改了这家地址与模型
     await t.state({ ai: { profiles: [{ ...DEEPSEEK, baseUrl: "https://api.deepseek.com/v2", model: "deepseek-v4-pro" }], active: "a" } });
-    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-flash")');
     await page.waitForSelector('.aic-dlg input[aria-label="API Key"]');
     await t.until(() => page.locator(".aic-err").count().then(c => c === 1), "409 后应回到填 Key 并显示报错");
     t.eq(await page.inputValue('.aic-dlg input[aria-label="API Key"]'), "", "409 后 Key 草稿应清空");
@@ -1023,7 +1076,7 @@ module.exports = {
     await openConnect(t, page, "DeepSeek");
     await submitKey(t, page, "sk-new-draft");
     await t.state({ ai: { profiles: [{ ...DEEPSEEK, id: "otherwin", baseUrl: "https://api.deepseek.com/v3" }], active: "otherwin" } });
-    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-flash")');
     await page.waitForSelector('.aic-dlg input[aria-label="API Key"]');
     await t.until(() => page.locator(".aic-err").count().then(c => c === 1), "内置已连过撞 409 应回到填 Key 并报错");
     t.eq(await page.inputValue('.aic-dlg input[aria-label="API Key"]'), "", "草稿 Key 应清空");
@@ -1041,13 +1094,13 @@ module.exports = {
     await page.click('.k-menu .k-menu-it:has-text("更换模型")');
     await page.waitForSelector(".aic-dlg .aic-r-mono");
     await t.state({ ai: { profiles: [{ ...DEEPSEEK, model: "deepseek-v4-pro" }], active: "a" } });
-    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-flash")');
     await t.until(() => page.locator(".aic-err").count().then(c => c === 1), "更换模型撞 409 应就地报错");
     t.eq(await page.locator('.aic-dlg input[aria-label="API Key"]').count(), 0, "更换模型撞 409 应留在选模型一步");
     t.eq(await page.locator(".aic-dlg .aic-r-mono.on .nm").innerText(), "deepseek-v4-pro", "应高亮最新的当前模型");
-    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-flash")');
     await page.waitForSelector(".aic-dlg", { state: "detached" });
-    t.eq((await aiState(t)).profiles[0].model, "deepseek-v4-flash", "按新 rev 重选应保存成功");
+    t.eq((await aiState(t)).profiles[0].model, "deepseek-flash", "按新 rev 重选应保存成功");
 
     // 4. 那一家已被移除再撞 409：回到选服务商并显示报错
     await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a" } });
@@ -1060,7 +1113,7 @@ module.exports = {
     await page.route("**/api/ai/profiles", route => (route.request().method() === "PUT"
       ? route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ ok: false, error: "AI 设置刚在别的窗口改过" }) })
       : route.continue()));
-    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await page.click('.aic-dlg .aic-r-mono:has-text("deepseek-flash")');
     await t.until(() => page.locator(".aic-title-tx").innerText().then(x => x === "连接服务商"), "已被移除后应回到选服务商一步");
     t.eq(await page.locator(".aic-err").count(), 1, "回到选服务商一步应保留报错提示");
     await page.unroute("**/api/ai/profiles");
@@ -1210,7 +1263,7 @@ module.exports = {
   // 基准窗口验收（MASTER 第 4.1 节、交付清单第 1 条）：1280×800 下不出横向滚动条，页面本身不滚
   "1280×800 下三个子页与连接弹窗不出横向滚动条、页面本身不滚": async t => {
     await t.state({
-      ai: { profiles: [DEEPSEEK, QWEN], active: "a", quota: { assistant: 120000 }, prices: [{ model: "deepseek-v4-flash", currency: "CNY", input: 1.5, output: 3 }] },
+      ai: { profiles: [DEEPSEEK, QWEN], active: "a", quota: { assistant: 120000 }, prices: [{ model: "deepseek-flash", currency: "CNY", input: 1.5, output: 3 }] },
       mcp: { reset: true, enabled: true, clients: [{ name: "Claude Desktop", transport: "stdio", calls: 5, last: new Date().toISOString() }], propose: { op: "instance.props.set", title: "修改 server.properties", actor: "Claude Desktop" } },
     });
     const page = await t.open("#/settings/ai");
@@ -1280,6 +1333,31 @@ module.exports = {
     }), btn);
     t.ok(took >= 580 && took < 1500, `回来得快也转满 0.6 秒：${took} 毫秒`);
     t.eq(hits, 2, "查了两次");
+  },
+
+  "关于与其他：程序信息晚到时，刚显示的 Webhook 校验错误还在，改了输入才收起": async t => {
+    const page = await t.open("#/settings/about", { host: true });
+    await page.waitForSelector(".sab");
+    const bad = () => page.evaluate(() => document.querySelector(".sab-in").classList.contains("is-bad") && !!document.querySelector(".sab-ie").textContent);
+
+    // 切换渠道会刷新程序信息：扣住这一次，先让校验错误显示出来
+    let release;
+    const held = new Promise(r => { release = r; });
+    await page.route("**/api/app", async route => { await held; await route.continue(); });
+    await page.click('.sab-grp[aria-label="版本与更新"] .k-seg [data-value="latest"]');
+    await page.fill(".sab-in input", "ftp://bad-hook");
+    await page.click('[data-sab="hook"]', { force: true });
+    await t.until(bad, "无效地址应就地标红");
+
+    const done = page.waitForResponse("**/api/app");
+    release();
+    await done;
+    await page.waitForTimeout(100);
+    t.ok(await bad(), "程序信息回来以后错误应还在");
+    t.eq(await page.inputValue(".sab-in input"), "ftp://bad-hook", "填的内容不变");
+
+    await page.fill(".sab-in input", "https://example.com/hook");
+    t.ok(!(await bad()), "改了输入以后错误收起");
   },
 
   "关于与其他：无更新仓库框、两步更新与停服确认、渠道切换、自启失败回弹、Webhook 校验/局域网遮罩/离开前拦、退出遮罩（B5-07/15/16）": async t => {

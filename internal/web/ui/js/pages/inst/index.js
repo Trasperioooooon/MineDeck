@@ -10,13 +10,12 @@ import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { busyWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
-import { copyText, createCopyButton } from "../../kit/copy.js";
+import { createCopyButton } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
 import { closeMenu, openMenu } from "../../kit/menu.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { createSlider } from "../../kit/slide.js";
 import { emptyState, errorState, pageState, skeletonRows } from "../../kit/states.js";
-import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { avatar, CORE_COLORS } from "../../lib/pixel16.js";
@@ -507,6 +506,24 @@ export function mount(ctx) {
 
   let headLiveNodes = null;
 
+  async function askReinstall() {
+    if (!activeTabHandle?.reinstallTargetDirty?.()) return openReinstallCoreDialog(ctx, inst);
+    // 重装说明取决于实际保存的 Java 和构建。先处理草稿，再取后端的判断，不能沿用轮询缓存。
+    const tab = activeTabCtx, name = inst.name;
+    if (!await tab.wait(router.confirmLeave({ within: true }))) return;
+    try {
+      const list = await tab.api.get("/api/instances");
+      const current = (list || []).find(x => x.name === name);
+      if (!current || router.unsaved()) return;
+      const why = reinstallWhyOf(current);
+      if (why) return toast(why);
+      return openReinstallCoreDialog(tab, current);
+    } catch (e) {
+      if (isLeft(e)) throw e;
+      toastErr("无法重新安装核心", e);
+    }
+  }
+
   function getAvatarNode(targetInst) {
     const url = targetInst.iconUrl || "";
     const key = `${targetInst.name}|${targetInst.core}|${url}`;
@@ -691,7 +708,7 @@ export function mount(ctx) {
             icon: "refresh",
             disabled: !!rcWhy,
             reason: rcWhy,
-            onSelect: () => ctx.run(() => openReinstallCoreDialog(ctx, inst)),
+            onSelect: () => ctx.run(askReinstall),
           },
           {
             label: "故障记录…",

@@ -27,6 +27,14 @@ var defaultFrpcDownloadable = frpcDownloadable
 
 // 这一组测「按设备选 frpc」：平台怎么定、各家的文件名、Linux 和 Mac 的程序怎么认、tar.gz 怎么解，以及按别的平台走一遍下载。
 
+func TestFrpcSwitchLog(t *testing.T) {
+	con := procutil.NewConsole()
+	frpcSwitchLog(con, "frp.zip")("a.example", "b.example", 38000)
+	if want := "[MineDeck] " + dl.SwitchLine("frp.zip", "a.example", "b.example", 38000); !slices.Equal(con.Lines(), []string{want}) {
+		t.Fatal(con.Lines())
+	}
+}
+
 // 平台和三家的文件名：六个支持的平台各一行，文件名照 2026-12-05 核对过的官方列表写死在这里，拼错了这条会挂。
 func TestFrpcPlatformNames(t *testing.T) {
 	for _, c := range []struct {

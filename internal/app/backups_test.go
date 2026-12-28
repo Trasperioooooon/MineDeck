@@ -13,6 +13,7 @@ func tempBackupsBase(t *testing.T) {
 	cfgMu.Lock()
 	oldCfg := cfg
 	cfgMu.Unlock()
+	oldUnknown := backupKeepUnknown.Load()
 	oldBroken := configBroken.Load() // reloadConfig 里的 loadConfig 会清掉它（同 tempBase）
 	Base = t.TempDir()
 	BackupsDir = filepath.Join(Base, "backups")
@@ -23,6 +24,7 @@ func tempBackupsBase(t *testing.T) {
 		cfg = oldCfg
 		cfgMu.Unlock()
 		configBroken.Store(oldBroken)
+		backupKeepUnknown.Store(oldUnknown)
 	})
 }
 

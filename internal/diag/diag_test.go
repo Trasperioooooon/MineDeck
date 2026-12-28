@@ -537,6 +537,43 @@ func TestForeignLoaderIsWrongLoader(t *testing.T) {
 	}
 }
 
+func TestTempServerRepairTargets(t *testing.T) {
+	for _, tc := range []struct {
+		sample, rule, inst, temp string
+	}{
+		{"missing-deps@fabric-1.21.1", "missing-deps", "「模组」标签", "整合包"},
+		{"out-of-memory@vanilla-startup", "out-of-memory", "调小最大内存", "「验证设置」中调小内存"},
+		{"out-of-memory@forge-runtime", "out-of-memory", "调高最大内存", "「验证设置」中调高内存"},
+		{"jvm-option@paper-1.21.4", "jvm-option", "设置 → 启动与内存", "正式开服时"},
+		{"java-broken@forge-1.20.1", "java-broken", "重新下载 Java 17", "Java 运行时"},
+		{"", "java-broken", "设置 → 启动与内存", "Java 运行时"},
+		{"", "out-of-memory", "设置 → 启动与内存", "正式开服时"},
+	} {
+		t.Run(tc.rule+"/"+tc.sample, func(t *testing.T) {
+			var in Input
+			switch {
+			case tc.sample != "":
+				in = input(t, "testdata/positive/"+tc.sample+".log")
+				in.XmxMB, in.RAMMB, in.AvailMB = 0, 0, 0 // 与开服验证传入的字段一致
+			case tc.rule == "java-broken":
+				in.Lines = []string{"Error: could not find java.dll"}
+			default:
+				in.Lines = []string{"java.lang.OutOfMemoryError: Metaspace"}
+			}
+			inst := find(Analyze(in), tc.rule)
+			in.Temp = true
+			temp := find(Analyze(in), tc.rule)
+			if inst == nil || temp == nil || !strings.Contains(strings.Join(inst.Fixes, "\n"), tc.inst) {
+				t.Fatalf("登记服务器的修复建议不符或未识别：%+v，%+v", inst, temp)
+			}
+			fixes := strings.Join(temp.Fixes, "\n")
+			if !strings.Contains(fixes, tc.temp) || strings.Contains(fixes, "设置 → 启动与内存") || strings.Contains(fixes, "「模组」标签") {
+				t.Errorf("开服验证的修复建议不符：%s", fixes)
+			}
+		})
+	}
+}
+
 // 加载器、Java 版本不对：登记了的服务器指到设置页去换；开服验证的临时服务器（Input.Temp）没有设置页，说那里走得通的办法。
 // NeoForge 的两行取自 testdata/positive/missing-deps@neoforge-1.21.1.log，Fabric 的照语言文件拼。
 func TestTempServerAdvice(t *testing.T) {
@@ -954,6 +991,16 @@ func TestCoreBroken(t *testing.T) {
 			"\tat net.minecraftforge.fml.relauncher.ServerLaunchWrapper.run(ServerLaunchWrapper.java:43)",
 			"\tat net.minecraftforge.fml.relauncher.ServerLaunchWrapper.main(ServerLaunchWrapper.java:27)", exit},
 			"找不到核心的启动类 net.minecraft.launchwrapper.Launch，核心的依赖库可能缺失或已损坏"},
+		{"老 Forge 缺 ASM", "forge", []string{"We appear to be missing one or more essential library files.",
+			"You will need to add them to your server before FML and Forge will run successfully.java.lang.ClassNotFoundException: org.objectweb.asm.Type",
+			"\tat net.minecraftforge.fml.relauncher.ServerLaunchWrapper.run(ServerLaunchWrapper.java:53)", exit},
+			"找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除"},
+		{"不能单凭 ASM 类名诊断", "forge", []string{"Error: Could not find or load main class org.objectweb.asm.Type",
+			"Caused by: java.lang.ClassNotFoundException: org.objectweb.asm.Type", exit}, ""},
+		{"启动后缺 ASM", "forge", []string{"[21:00:00] [Server thread/INFO]: Done (12.3s)!",
+			"We appear to be missing one or more essential library files.", "java.lang.ClassNotFoundException: org.objectweb.asm.Type"}, ""},
+		{"非 Forge 缺 ASM", "neoforge", []string{"We appear to be missing one or more essential library files.",
+			"java.lang.ClassNotFoundException: org.objectweb.asm.Type"}, ""},
 		// Forge 1.13–1.16.5 的启动 jar 主类是 ServerMain：找不到 modlauncher、forgespi 时只打这一句就退出
 		// （12-06 真机 Forge 1.16.5-36.2.34 删掉 modlauncher 的 jar，控制台原样就这一行）
 		{"Forge 1.16.5 缺启动要用的依赖库", "forge", []string{"FATAL ERROR, You need to run the installer. The libraries required to launch a server are missing", exit},
@@ -1108,5 +1155,36 @@ func TestLinuxWordingInFindings(t *testing.T) {
 		if mem == nil || mem.Fixes[len(mem.Fixes)-1] != wantMem {
 			t.Errorf("%s 内存不够的办法：%+v", goos, mem)
 		}
+	}
+}
+
+func TestModLookupSkipsDisabledFiles(t *testing.T) {
+	const cfg = "screen.mixins.json"
+	mods := []modinfo.Mod{
+		{ID: "hud", File: "hud-1.jar.disabled", Disabled: true, Mixins: []string{cfg}},
+		{ID: "hud", File: "hud-2.jar", Mixins: []string{cfg}, ExtraMixins: []string{"fabric.mixins.json"}, ExtraAlso: []string{"hud_fabric"}},
+	}
+	for _, core := range []string{"fabric", "forge", "neoforge"} {
+		t.Run(core, func(t *testing.T) {
+			c := ruleCtx{in: Input{Core: core, Mods: mods}}
+			if got := c.modFile("hud"); got != "hud-2.jar" {
+				t.Errorf("按 ID 应命中启用文件，实际 %q", got)
+			}
+			if id, file := c.modByMixin(cfg); id != "hud" || file != "hud-2.jar" {
+				t.Errorf("按 Mixin 应命中启用文件，实际 %q %q", id, file)
+			}
+			_, extra := c.modByMixin("fabric.mixins.json")
+			want := ""
+			if core == "fabric" {
+				want = "hud-2.jar"
+			}
+			if extra != want || c.modFile("hud_fabric") != want {
+				t.Errorf("额外的 Fabric 描述不应影响其他加载器：%q、%q", extra, c.modFile("hud_fabric"))
+			}
+			c.in.Mods = mods[:1]
+			if _, file := c.modByMixin(cfg); file != "" || c.modFile("hud") != "" {
+				t.Error("只有已禁用的文件时不应提示再次禁用它")
+			}
+		})
 	}
 }

@@ -57,6 +57,11 @@ func TestHasWindowAndSaveFile(t *testing.T) {
 		t.Fatalf("回退失败: (%q, %v)", p, err)
 	}
 
+	fallbackSaver = func(string, string) (string, error) { return "", errors.New("failed") }
+	if _, err := SaveFile("另存为", "a.zip", nil); !errors.Is(err, ErrUnavailable) || err.Error() != "没能打开「另存为」窗口，请再试一次" {
+		t.Errorf("保存对话框不可用时的类型或提示不符：%v", err)
+	}
+
 	// 4. 并发互斥返回 ErrBusy
 	block := make(chan struct{})
 	started := make(chan struct{})
@@ -72,8 +77,8 @@ func TestHasWindowAndSaveFile(t *testing.T) {
 		_, _ = SaveFile("1", "1.zip", nil)
 	}()
 	<-started
-	if _, err := SaveFile("2", "2.zip", nil); !errors.Is(err, ErrBusy) {
-		t.Fatalf("并发另存为应返回 ErrBusy，实际 %v", err)
+	if _, err := SaveFile("2", "2.zip", nil); !errors.Is(err, ErrBusy) || err.Error() != "「另存为」窗口已经开着了，先在那个窗口里选好，或者把它关掉" {
+		t.Errorf("保存对话框正忙时的类型或提示不符：%v", err)
 	}
 	close(block)
 	wg.Wait()

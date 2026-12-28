@@ -258,7 +258,7 @@
     return wrapped;
   }
 
-  function highlightHtml(text, query, terms) {
+  function highlightHtml(text, query, terms, renderText) {
     var s = String(text || '');
     var keys = [query.trim()].concat(terms || []).filter(function (k) { return k && !/^[a-z0-9]$/i.test(k); });
     keys.sort(function (a, b) { return b.length - a.length; });
@@ -274,15 +274,15 @@
       var start = first > 24 ? first - 24 : 0;
       s = (start > 0 ? '…' : '') + s.slice(start, start + 115) + (start + 115 < s.length ? '…' : '');
     }
-    if (!re) return esc(s);
+    if (!re) return renderText(s);
     var out = '', last = 0, m;
     re.lastIndex = 0;
     while ((m = re.exec(s))) {
-      if (m.index > last) out += esc(s.slice(last, m.index));
-      out += '<mark>' + esc(m[0]) + '</mark>';
+      if (m.index > last) out += renderText(s.slice(last, m.index));
+      out += '<mark>' + renderText(m[0]) + '</mark>';
       last = m.index + m[0].length;
     }
-    if (last < s.length) out += esc(s.slice(last));
+    if (last < s.length) out += renderText(s.slice(last));
     return out;
   }
 
@@ -293,6 +293,13 @@
     var status = box.querySelector('[data-search-status]');
     if (!input || !pop) return;
 
+    // 与静态英文正文使用同一分段规则。只标记已转义的文本，保留高亮和链接结构。
+    var pattern = box.getAttribute('data-zh-run');
+    var zhRun = pattern && new RegExp(pattern, 'g');
+    function renderText(s) {
+      var safe = esc(s);
+      return zhRun ? safe.replace(zhRun, '<span lang="zh-CN">$&</span>') : safe;
+    }
     var docsRoot = box.getAttribute('data-docs-root') || './';
     var isPreview = box.getAttribute('data-preview') === '1';
     var activeIdx = -1;
@@ -361,12 +368,12 @@
           var oid = prefix + idx;
           optionIds.push(oid);
           var url = docsRoot + hit.doc.u + (isPreview ? 'index.html' : '') + (hit.anchor ? '#' + encodeURIComponent(hit.anchor) : '');
-          var subHead = hit.heading ? ' › ' + highlightHtml(hit.heading, val, hit.terms) : '';
+          var subHead = hit.heading ? ' › ' + highlightHtml(hit.heading, val, hit.terms, renderText) : '';
           var zhBadge = hit.doc.l === 'zh' && box.getAttribute('data-zh-badge')
-            ? '<span class="doc-untr-dot">' + esc(box.getAttribute('data-zh-badge')) + '</span>' : '';
+            ? '<span class="doc-untr-dot">' + renderText(box.getAttribute('data-zh-badge')) + '</span>' : '';
           return '<a class="doc-search-hit" role="option" tabindex="-1" id="' + esc(oid) + '" aria-selected="' + (idx === 0 ? 'true' : 'false') + '" href="' + esc(url) + '">' +
-            '<span class="doc-hit-top"><span class="doc-hit-cat">' + esc(hit.doc.c) + '</span>' + zhBadge + '<span class="doc-hit-title">' + highlightHtml(hit.doc.t, val, hit.terms) + subHead + '</span></span>' +
-            '<span class="doc-hit-snip">' + highlightHtml(hit.snippetSrc, val, hit.terms) + '</span></a>';
+            '<span class="doc-hit-top"><span class="doc-hit-cat">' + renderText(hit.doc.c) + '</span>' + zhBadge + '<span class="doc-hit-title">' + highlightHtml(hit.doc.t, val, hit.terms, renderText) + subHead + '</span></span>' +
+            '<span class="doc-hit-snip">' + highlightHtml(hit.snippetSrc, val, hit.terms, renderText) + '</span></a>';
         }).join('');
         setExpanded(true);
         setActive(0);

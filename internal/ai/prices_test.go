@@ -360,6 +360,55 @@ func TestPriceRequestCarriesNothingExtra(t *testing.T) {
 	}
 }
 
+type priceTransport func(*http.Request) (*http.Response, error)
+
+func (fn priceTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+func TestPriceReservesTimeForDirect(t *testing.T) {
+	var deadlines []time.Time
+	client := &http.Client{Transport: priceTransport(func(r *http.Request) (*http.Response, error) {
+		at, _ := r.Context().Deadline()
+		deadlines = append(deadlines, at)
+		return nil, errors.New("离线")
+	})}
+	urls := []string{"https://a.example", "https://b.example", "https://c.example"}
+	b := newPriceBook(filepath.Join(t.TempDir(), "prices.json"), client, urls, time.Now)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	if err := b.Refresh(ctx); err == nil {
+		t.Fatal("三个地址都离线时应失败")
+	}
+	last, _ := ctx.Deadline()
+	if len(deadlines) != 3 || deadlines[0].IsZero() || !deadlines[0].Before(deadlines[1]) || !deadlines[1].Before(deadlines[2]) || !deadlines[2].Equal(last) {
+		t.Fatalf("最后的直连应能用完余下时间：%v", deadlines)
+	}
+}
+
+func TestPriceDownloadRedirect(t *testing.T) {
+	good := samplePrices(t)
+	cdn := newFake(t, func(_ int, _ recorded, w http.ResponseWriter) { _, _ = w.Write(good) })
+	source := newFake(t, func(_ int, _ recorded, w http.ResponseWriter) {
+		w.Header().Set("Location", cdn.srv.URL+"/price")
+		w.WriteHeader(http.StatusFound)
+	})
+	client := source.srv.Client()
+	b := newPriceBook(filepath.Join(t.TempDir(), "prices.json"), client, []string{source.srv.URL + "/source"}, time.Now)
+	if err := b.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := cdn.requests(); len(got) != 1 || got[0].Header.Get("Referer") != "" || client.CheckRedirect != nil {
+		t.Fatalf("跨站跳转多带了请求头或改动了共用客户端：%+v", got)
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return nil }
+	if err := b.Refresh(t.Context()); err != nil || len(cdn.requests()) != 2 || cdn.requests()[1].Header.Get("Referer") != "" {
+		t.Fatalf("调用方允许跳转时仍应清除跨源 Referer：%v", err)
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if err := b.Refresh(t.Context()); err == nil || len(cdn.requests()) != 2 {
+		t.Fatalf("必须尊重调用方的跳转限制：%v", err)
+	}
+}
+
 func TestPriceRefreshIncludesCacheWriteAndCancellation(t *testing.T) {
 	ps := &priceServer{body: samplePrices(t)}
 	f := ps.serve(t)

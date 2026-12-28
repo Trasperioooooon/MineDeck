@@ -1,6 +1,6 @@
 ---
 title: AI Companions and Installing the Companion Mod
-description: Summon in-game AI Companions on NeoForge 1.21.1 or Forge 1.20.1 servers to gather, follow, and fight, and install the matching mod jar for friends.
+description: Summon in-game AI Companions on NeoForge 1.21.1 or Forge 1.20.1 servers to gather, follow, and fight, and install the matching mod on each player’s client.
 order: 10
 since: v3.0.0
 beta: false
@@ -35,16 +35,16 @@ With **「AI 伙伴」** (AI Companions) enabled, server-side companion entities
    - **Companion Mod** (such as `minedeck-companion-neoforge-1.21.1-0.2.1.jar`): Extracted from MineDeck directly into the `mods` folder.
    - **PlayerEngine** (such as `1.21.1-1.4.0` / `1.20.1-1.4.0`) and **Architectury API**: Downloaded automatically from Modrinth within tested compatible version ranges; restart the server afterward.
 
-## Client Requirements for Friends {#client-install}
+## Client Requirements {#client-install}
 
-Friends only need the single companion mod `.jar` matching the server loader and mod version; they do not need PlayerEngine or Architectury API.
+Everyone who joins, including the host, must install the companion mod `.jar` matching the server loader and mod version. The companion mod only requires PlayerEngine and Architectury API on the server.
 
 1. Download the companion `.jar` matching your server loader (`neoforge-1.21.1` or `forge-1.20.1`) and mod version from the [Download](/download/) page (expand bundled mod files) or the matching GitHub Release (remove any older `0.2.0` file).
 2. Place it into `.minecraft\mods\` (or the version folder's `mods\` folder when version isolation is enabled).
-3. If the server runs a modpack or extra required mods, friends must also install the matching modpack and mods.
+3. If the server runs a modpack or extra required mods, each player must also install the matching modpack and mods.
 
 > [!NOTE]
-> If a friend joins without the companion mod installed, the server rejects the connection and displays the exact required `.jar` filename.
+> If a player joins without the companion mod installed, the server rejects the connection and displays the exact required `.jar` filename.
 
 ## Managing and Summoning Companions {#manage}
 

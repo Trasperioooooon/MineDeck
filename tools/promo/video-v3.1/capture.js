@@ -109,9 +109,8 @@ const TRANSFER_SUMMARY = {
   exportedAt: "2026-11-13 20:15", minedeckVersion: VERSION, fileBytes: Math.round(1.9 * GB),
   file: "C:\\MineDeck\\cache\\transfer\\import\\1731500100000-机械动力整合包.mdpack",
 };
-// internal/tunnel/blocked.go 里 frpcBlockedHint 的原话（frpc 所在的文件夹换成仿真里的路径）
-const BLOCKED = "frpc 被杀毒软件拦下了（frp 这类内网穿透程序常被当成风险软件）。要继续用：Windows 自带的防护，到 Windows 安全中心的「保护历史记录」里找到 frpc，" +
-  "允许或还原它；别的杀毒软件，到它的隔离区里恢复。然后再启动隧道。frpc 在这个文件夹：D:\\MineDeck\\runtimes\\frp";
+// 摘录 internal/tunnel/blocked.go 中的 Windows 提示。旧版镜头不显示机器路径。
+const BLOCKED = "frpc 被杀毒软件拦截（frp 等内网穿透程序常被误报为风险软件）。可将其加入 Windows 安全中心排除项后重新启动隧道。";
 
 // ---------- 视频里要标框、要让光标去点的元素（CSS 像素坐标，存进 out/shots/rects.json） ----------
 // 写法：选择器，或「选择器|包含的文字」（取符合条件、看得见的元素里面积最小的那个）

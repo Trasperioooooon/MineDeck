@@ -120,7 +120,7 @@ func (sess *Session) finishGuideLocked(id, status, text string) bool {
 	}
 	t.Status, t.Proposal.Outcome, t.Sent = status, status, text
 	sess.Wait.Results[t.ID] = ai.ToolResult{ID: t.ID, Content: text, IsError: status == "canceled"}
-	sess.hub.publish(event{"type": "item", "item": slim(it)})
+	sess.hub.publish(event{"type": "item", "item": sess.slim(it)})
 	return true
 }
 
@@ -157,7 +157,9 @@ func (s *Service) DecideGuide(who ops.Caller, sessionID, id, decision string) er
 	sess.Updated = s.now()
 	_ = s.saveLocked(sess)
 	sess.mu.Unlock()
-	if resume {
+	if !all {
+		s.publishState(sess)
+	} else if resume {
 		s.resume(sess)
 	}
 	return nil

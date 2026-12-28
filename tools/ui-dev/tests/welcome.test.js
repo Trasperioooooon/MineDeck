@@ -286,7 +286,7 @@ module.exports = {
   "config.json 读不出来：两格下面一行说一句（另存了 / 没能另存 / 读得出来不出），悬停是怎么用回原来的设置，进首页后提示胶囊里接着有一条": async t => {
     const KEPT = "config.json 无法读取，本次按默认设置运行；原设置已另存为 config.json.broken-20261206-153012";
     const KEPT_TIP = "如需用回原设置，请先关闭 MineDeck，将另存的文件修正后重命名为 config.json。在此之前，接管的服务器和其他存放位置中的服务器不会显示。\n"
-      + "按默认设置运行期间，备份保留份数为默认值（手动 10 份、定时 24 份），下次备份时将删除超出的旧备份。";
+      + "本次运行期间，不会按保留份数自动删除旧备份；下次启动后恢复清理，默认保留手动 10 份、定时 24 份。";
     const look = page => page.evaluate(() => {
       const nt = document.querySelector(".wl-cfg");
       const se = document.scrollingElement;
@@ -344,7 +344,7 @@ module.exports = {
     t.eq(await page.textContent("#menus .hm-ncol-cfg .hm-nrow-t"), "config.json 无法读取，本次按默认设置运行", "首页那一条的第一行");
   },
 
-  "排除项那一页：同意以后接着出，默认只开 MineDeck.exe；加入时等系统确认、加好了停在这一页，点「开始使用」进首页并记成走过": async t => {
+  "排除项那一页：同意以后接着出，默认只开 MineDeck.exe；加入时等系统确认、加好了记成走过并停在这一页，点「开始使用」进首页": async t => {
     await t.state({ onboarded: false, empty: true, stage5: { tosVersion: 0 } });
     const page = await t.open("#/", WIN);
     await page.waitForSelector(".wl-agree");
@@ -397,7 +397,7 @@ module.exports = {
     t.ok(/^已加入 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test((await dfLook(page)).line), "加好了写「已加入 · 时间」：" + (await dfLook(page)).line);
     t.eq(t.mock.state.config.defenderExclusion.paths, [TARGETS[2]], "记下的是实际加了的那一处");
     await page.waitForTimeout(400);
-    t.eq([await page.locator(".wl-df").count(), t.mock.state.config.defenderAsk], [1, "pending"], "加好了停在这一页，还没记成走过");
+    t.eq([await page.locator(".wl-df").count(), t.mock.state.config.defenderAsk], [1, "done"], "成功记录后仍停在这一页，直接关窗也已记成走过");
     await page.click('[data-wl="next"]');
     await page.waitForSelector("#dock:not([hidden])");
     await t.until(() => t.mock.state.config.defenderAsk === "done", "点「开始使用」以后记成走过");
@@ -439,6 +439,7 @@ module.exports = {
     t.ok((await page.getAttribute(".wl-dfl", "data-tip")).startsWith("等待两分钟仍未完成，PowerShell 可能仍在运行，请稍后再试\n\n"), "别的失败的悬停");
     t.eq(await page.evaluate(() => window.__def.calls), ["add exe,frpc", "add frpc", "add frpc"], "开着哪组加哪组");
     t.eq(t.mock.state.config.defenderExclusion, undefined, "没加成不记");
+    t.eq(t.mock.state.config.defenderAsk, "pending", "取消或失败不提前结束引导");
 
     // 两条都关：主键变「开始使用」、「跳过」沉下去，主键不带悬停；点了进首页、记成走过，不交给宿主
     await page.click('.wl-tg[data-df="frp"] .k-sw');

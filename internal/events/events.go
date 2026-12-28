@@ -16,8 +16,9 @@ type Event struct {
 // subscriber 每个订阅者一条串行队列：专属 goroutine 依发布顺序逐个执行回调，
 // 保证同一订阅者收到的事件有序（此前逐事件 go h(e) 派发，start/stop 可能乱序送达）。
 type subscriber struct {
-	fn func(Event)
-	ch chan Event
+	fn    func(Event)
+	ch    chan Event
+	types map[string]bool
 }
 
 const queueSize = 256
@@ -28,7 +29,19 @@ var (
 )
 
 func Subscribe(fn func(Event)) {
+	SubscribeTypes(fn)
+}
+
+// SubscribeTypes 在加入队列之前筛选事件类型，避免无关事件占满订阅者的队列。
+// 不指定类型时接收全部事件。
+func SubscribeTypes(fn func(Event), types ...string) {
 	s := &subscriber{fn: fn, ch: make(chan Event, queueSize)}
+	if len(types) > 0 {
+		s.types = make(map[string]bool, len(types))
+		for _, typ := range types {
+			s.types[typ] = true
+		}
+	}
 	mu.Lock()
 	subs = append(subs, s)
 	mu.Unlock()
@@ -47,6 +60,9 @@ func Publish(typ string, data map[string]any) {
 	ss := append([]*subscriber{}, subs...)
 	mu.RUnlock()
 	for _, s := range ss {
+		if s.types != nil && !s.types[typ] {
+			continue
+		}
 		select {
 		case s.ch <- e:
 		default:

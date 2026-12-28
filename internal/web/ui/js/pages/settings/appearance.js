@@ -2,10 +2,10 @@
 // 所有选项点完立即生效并按设备存 localStorage；配色方案列表与默认值受 internal/themes/contrast_test.go 校验。
 
 import { appInfo } from "../../core/data.js";
-import { esc, h, zoomK } from "../../core/dom.js";
+import { h, zoomK } from "../../core/dom.js";
 import { localOnly } from "../../core/env.js";
 import * as host from "../../core/host.js";
-import { instant, ms, play, reduced } from "../../core/motion.js";
+import { instant, play, reduced } from "../../core/motion.js";
 import { setHold } from "../../kit/hold.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";

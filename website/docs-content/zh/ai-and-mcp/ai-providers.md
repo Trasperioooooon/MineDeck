@@ -11,7 +11,7 @@ aliases: []
 draft: false
 ---
 
-AI 是 MineDeck 的可选增强能力。未配置服务商和 API Key 时，MineDeck 不会请求任何 AI 接口，也不会下载公开价格表。配置并启用后，**AI 助手**、**游戏内 AI** 与 **AI 伙伴** 共用标为 **「使用中」** 的那一家服务商，并分别统计每日 token 消耗与额度上限。
+AI 是 MineDeck 的可选增强能力。未配置服务商时，MineDeck 不会请求任何 AI 接口，也不会下载公开价格表。配置并启用后，**AI 助手**、**游戏内 AI** 与 **AI 伙伴** 共用标为 **「使用中」** 的那一家服务商，并分别统计每日 token 消耗与额度上限。
 
 > [!NOTE]
 > 本页按 `v3.5.0` 的界面编写。`v3.3.x` 只能保存一家服务商，服务商、每日额度与费用估算都在 **「设置 → AI（可选）」** 同一页。填写服务商信息后，先点击 **「保存」**，再点击 **「测试连接」**。
@@ -32,7 +32,7 @@ AI 是 MineDeck 的可选增强能力。未配置服务商和 API Key 时，Mine
 | **智谱** | OpenAI 兼容 | 默认保留结尾斜杠地址；启用思考或 Coding Plan 地址时自动按需回传思考字段 |
 | **小米 MiMo** | OpenAI / 可切 Claude | **按量 Key（`sk-` 开头）仅适用 `api.xiaomimimo.com`；Token Plan Key（`tp-` / `ttp-` 开头）仅适用对应 `token-plan-*` 地址**，混用会被服务商拒绝。粘贴 Key 后程序按开头自动选中对应接入点；Token Plan 没有模型列表接口，需手动填写模型名 |
 | **OpenAI** | OpenAI 兼容 | 需要代理时遵循系统环境变量 `HTTPS_PROXY` |
-| **Ollama（本机）** | OpenAI 兼容 | 默认指向 `http://localhost:11434/v1/`，**无需填 Key**，对话与日志不离开本机，不计算花费。Linux 版默认禁用本机地址，见 [与 Windows 版的差异](../getting-started/linux-install.md#differences) |
+| **Ollama（本机）** | OpenAI 兼容 | 默认指向 `http://localhost:11434/v1/`，**无需填 Key**，对话与日志不离开本机，不计算花费。Linux 版默认禁用本机地址并隐藏此预设，见 [与 Windows 版的差异](../getting-started/linux-install.md#differences) |
 | **Claude** | Claude Messages | 思考深度在 AI 助手的输入框下方选择；需本机网络直连或经代理可达 |
 | **自定义** | 可选 OpenAI / Claude | 可接入任意兼容协议的私有模型或中转服务（在 **「高级选项」** 中选择鉴权方式与思考回传；**中转方能够看到全部提问内容与 Key**） |
 

@@ -24,9 +24,9 @@ const settled = (t, page, sel) => t.until(() => page.evaluate(s => {
 // AI 三个子页都展开的样子：连了两家服务商、有额度与自填单价、MCP 开着且连过客户端
 const AI_FULL = {
   ai: { profiles: [
-    { id: "a", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-v4-flash", key: "sk-test-1234567890" },
+    { id: "a", preset: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com", model: "deepseek-flash", key: "sk-test-1234567890" },
     { id: "b", preset: "custom", protocol: "openai", baseUrl: "https://relay.example.com/v1", model: "my-model", key: "sk-custom-1" },
-  ], active: "a", quota: { assistant: 120000 }, prices: [{ model: "deepseek-v4-flash", currency: "CNY", input: 1.5, output: 3 }] },
+  ], active: "a", quota: { assistant: 120000 }, prices: [{ model: "deepseek-flash", currency: "CNY", input: 1.5, output: 3 }] },
   mcp: { reset: true, enabled: true, clients: [{ name: "Claude Desktop", transport: "stdio", protocol: "2025-06-18", calls: 5, last: new Date(Date.now() - 180 * 1000).toISOString() }] },
 };
 
@@ -70,7 +70,7 @@ module.exports = {
     await page.waitForSelector(".aic-dlg .aic-r-mono");
     t.eq(await audit(page, { root: ".aic-dlg" }), [], "选模型一步");
 
-    await page.tap('.aic-dlg .aic-r-mono:has-text("deepseek-v4-flash")');
+    await page.tap('.aic-dlg .aic-r-mono:has-text("deepseek-flash")');
     await t.until(async () => (await page.locator(".sap-row").count()) === 1, "窄屏上也能走完连接");
     t.eq(await audit(page, { root: ".sap" }), [], "连完以后整页");
   },

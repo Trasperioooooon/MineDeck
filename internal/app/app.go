@@ -414,8 +414,11 @@ func loadConfig() {
 	configBroken.Store(nil) // 只有下面两处 keepBrokenConfig 会记上
 	b, err := os.ReadFile(ConfigFile())
 	if errors.Is(err, fs.ErrNotExist) {
+		backupKeepUnknown.Store(false)
 		return
 	}
+	// 文件存在却未完整读入时，不根据回退的默认值删除备份。本次运行保存设置也不解除。
+	backupKeepUnknown.Store(true)
 	if err != nil {
 		log.Printf("config.json 读不出来（%v），这次先按默认设置运行", err)
 		return
@@ -441,6 +444,7 @@ func loadConfig() {
 	cfgMu.Lock()
 	cfg = c
 	cfgMu.Unlock()
+	backupKeepUnknown.Store(false)
 }
 
 func GetConfig() Config {

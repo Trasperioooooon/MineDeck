@@ -538,7 +538,6 @@ export function createModCart(opts = {}) {
       const job = api.get(`/api/modcart/search?${qs}`);
       const res = await (retry ? atLeast(job) : job);
       if (destroyed || seq !== st.searchSeq) return;
-      st.loading = false;
       const rawHits = Array.isArray(res?.hits) ? res.hits : [];
       for (const hit of rawHits) st.hitMeta.set(hit.project_id, hit);
       st.hits = filterVisibleHits(rawHits);
@@ -550,6 +549,8 @@ export function createModCart(opts = {}) {
       clearTimeout(staleTimer);
       await swapBatch(gridEl, el => {
         if (seq !== st.searchSeq && (st.searchErr || !st.hits.length)) return; // 淡出的时候又搜了别的，那一次已经报错或放了骨架：不盖上去
+        // 旧列表或占位卡淡出时，滚动控制器量到的仍是旧高度。换上本次结果后才能判断是否需要翻页。
+        if (seq === st.searchSeq) st.loading = false;
         setStale(false); // 这时旧的已经淡出
         if (!st.hits.length) {
           el.replaceChildren(makeEmptyEl(res));

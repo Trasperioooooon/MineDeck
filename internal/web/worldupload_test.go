@@ -40,6 +40,17 @@ func (r failedUploadReader) Read(p []byte) (int, error) {
 	return r.reader.Read(p)
 }
 
+func TestWorldUploadSizeMessage(t *testing.T) {
+	if got := worldTooLargeFor("linux"); !strings.Contains(got, "8 GB") || !strings.Contains(got, "SSH 转发") || !strings.Contains(got, "地图文件夹路径") || strings.Contains(got, "直接选择") {
+		t.Fatalf("Linux 的上传限制提示不准确：%s", got)
+	}
+	for _, goos := range []string{"windows", "darwin"} {
+		if got := worldTooLargeFor(goos); !strings.Contains(got, "直接选择地图文件夹导入") {
+			t.Fatalf("%s 的提示改变了：%s", goos, got)
+		}
+	}
+}
+
 func TestUploadBodyReadBeforeIdleTimer(t *testing.T) {
 	for _, tc := range []struct {
 		name string

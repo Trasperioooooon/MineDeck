@@ -122,18 +122,6 @@
   background: var(--av-unknown);
   box-shadow: var(--ring-av-cover);
 }
-.tk-cava[data-core="vanilla"] { background: var(--av-vanilla); }
-.tk-cava[data-core="paper"] { background: var(--av-paper); }
-.tk-cava[data-core="purpur"] { background: var(--av-purpur); }
-.tk-cava[data-core="leaves"] { background: var(--av-leaves); }
-.tk-cava[data-core="folia"] { background: var(--av-folia); }
-.tk-cava[data-core="fabric"] { background: var(--av-fabric); }
-.tk-cava[data-core="forge"] { background: var(--av-forge); }
-.tk-cava[data-core="neoforge"] { background: var(--av-neoforge); }
-.tk-cava[data-core="mohist"] { background: var(--av-mohist); }
-.tk-cava[data-core="banner"] { background: var(--av-banner); }
-.tk-cava[data-core="velocity"] { background: var(--av-velocity); }
-.tk-cava[data-core="waterfall"] { background: var(--av-waterfall); }
 .tk-cava.is-img { background: var(--icon-bg); }
 .tk-cava img {
   width: 100%;
@@ -494,12 +482,6 @@
 .tk-wt .ico {
   color: var(--warning-text);
   margin-top: var(--sp-2);
-}
-.tk-wnote {
-  padding-left: var(--sp-24);
-  font-size: var(--fs-label);
-  line-height: var(--lh-small);
-  color: var(--muted);
 }
 .tk-wi {
   padding-left: var(--sp-24);

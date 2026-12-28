@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"minedeck/internal/app"
@@ -106,56 +107,115 @@ type Hit struct {
 
 // getJSON GET s.api+path，解进 out。404 报成 404，其余失败报成 502（上游的问题）。网络错误重试一次。
 // 用真实 Modrinth 时按全局 modSource 设置选择镜像（MCIM）或官方源，自动模式下镜像失败或 404 会回退官方。
-func (s *Service) getJSON(ctx context.Context, path string, q url.Values, out any) error {
+func getJSON[T any](ctx context.Context, s *Service, path string, q url.Values, out *T) error {
 	sub := path
 	if len(q) > 0 {
 		sub += "?" + q.Encode()
 	}
-	return s.doJSONSub(ctx, http.MethodGet, sub, nil, out)
+	return doJSONSub(ctx, s, http.MethodGet, sub, nil, out)
 }
 
 // postJSON POST 一个 JSON 请求体。
-func (s *Service) postJSON(ctx context.Context, path string, body, out any) error {
+func postJSON[T any](ctx context.Context, s *Service, path string, body any, out *T) error {
 	b, err := json.Marshal(body)
 	if err != nil {
 		return err
 	}
-	return s.doJSONSub(ctx, http.MethodPost, path, b, out)
+	return doJSONSub(ctx, s, http.MethodPost, path, b, out)
 }
 
-func (s *Service) doJSONSub(ctx context.Context, method, sub string, body []byte, out any) error {
+// 自动线路只有镜像和官方两个地址。带时限时，到一半仍未收到镜像结果就同时问官方。
+// 两个请求各自解码，避免较晚的响应覆盖已选中的结果。POST 仅用于只读的文件版本查询。
+func doJSONSub[T any](ctx context.Context, s *Service, method, sub string, body []byte, out *T) error {
 	urls := []string{s.api + sub}
 	if s.official {
 		urls = app.ModrinthAPIURLs(sub)
 	}
-	var last error
-	for idx, u := range urls {
-		tctx, cancel := shareOf(ctx, len(urls)-idx)
-		err := s.doJSON(tctx, method, u, body, out)
-		cancel()
-		if err == nil {
-			return nil
+	deadline, timed := ctx.Deadline()
+	if !timed || len(urls) != 2 {
+		var last error
+		for _, u := range urls {
+			var value T
+			last = s.doJSON(ctx, method, u, body, &value)
+			if last == nil {
+				*out = value
+				return nil
+			}
+			if ctx.Err() != nil {
+				break
+			}
 		}
-		if ctx.Err() != nil {
-			return err
-		}
-		// 仅官方源或已是最后一个候选时，404 直接返回；否则允许镜像未同步时回退官方源
-		if idx == len(urls)-1 {
-			return err
-		}
-		last = err
+		return last
 	}
-	return last
+	return timedSources(ctx, time.Until(deadline)/2, out, func(ctx context.Context, index int, dst *T) error {
+		return s.doJSON(ctx, method, urls[index], body, dst)
+	})
 }
 
-// shareOf 从剩下的时间里分出一份给眼下这个地址，n 是连它在内还有几个可问。调用方没给时限的不分。
-// 同一个地址出错会重试一次：镜像一直不回时，两次各等 30 秒，不分的话时限全耗在它身上，轮不到官方。
-func shareOf(ctx context.Context, n int) (context.Context, context.CancelFunc) {
-	at, ok := ctx.Deadline()
-	if !ok || n <= 1 {
-		return ctx, func() {}
+// timedSources 在镜像失败或等待到期时再尝试官方。返回前取消并收回尚未结束的请求。
+func timedSources[T any](ctx context.Context, delay time.Duration, out *T, query func(context.Context, int, *T) error) error {
+	if ctx.Err() != nil {
+		return ctxErr(ctx)
 	}
-	return context.WithTimeout(ctx, time.Until(at)/time.Duration(n))
+	type answer struct {
+		value    T
+		err      error
+		official bool
+	}
+	requestCtx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+	results := make(chan answer, 2)
+	ask := func(i int) {
+		wg.Go(func() {
+			r := answer{official: i == 1}
+			r.err = query(requestCtx, i, &r.value)
+			results <- r
+		})
+	}
+	ask(0)
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	startOfficial := timer.C
+	var officialErr error
+	// 到时限时，官方已经给过原因（没有这个、额度要等多久）的就用它的，不笼统说成连不上
+	ended := func() error {
+		if officialErr != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return officialErr
+		}
+		return ctxErr(ctx)
+	}
+	for pending := 1; pending > 0; {
+		select {
+		case <-ctx.Done():
+			return ended()
+		case <-startOfficial:
+		case r := <-results:
+			pending--
+			if r.err == nil && ctx.Err() == nil {
+				*out = r.value
+				return nil
+			}
+			if r.official {
+				if IsNotFound(r.err) {
+					return r.err // 官方说没有就是没有，不等镜像
+				}
+				officialErr = r.err
+			}
+		}
+		if ctx.Err() != nil {
+			return ended()
+		}
+		// 镜像在前半段失败也立即回退，官方只发起一次。
+		if startOfficial != nil {
+			startOfficial = nil
+			ask(1)
+			pending++
+		}
+	}
+	// 两边都失败时仍按官方源的状态区分未找到和上游故障。
+	return officialErr
 }
 
 // doJSON 发一个请求、解开回复。按限流头排队（见 ratelimit.go）：撞上带着重置时间的 429 等到重置再试（最多 rateRetries 次）；
@@ -171,12 +231,7 @@ func (s *Service) doJSON(ctx context.Context, method, u string, body []byte, out
 		if err := s.acquire(ctx, host); err != nil {
 			return err
 		}
-		sentAt := s.now()
-		code, hdr, b, err := s.roundTrip(ctx, method, u, body)
-		wait := time.Duration(0)
-		if err == nil {
-			wait = s.observe(host, hdr, code, sentAt)
-		}
+		code, wait, b, err := s.roundTrip(ctx, method, u, host, body)
 		switch {
 		case err != nil:
 			if ctx.Err() != nil {
@@ -246,7 +301,7 @@ func validID(id string) bool {
 	})
 }
 
-func (s *Service) roundTrip(ctx context.Context, method, u string, body []byte) (int, http.Header, []byte, error) {
+func (s *Service) roundTrip(ctx context.Context, method, u, host string, body []byte) (int, time.Duration, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var rd io.Reader
@@ -255,26 +310,31 @@ func (s *Service) roundTrip(ctx context.Context, method, u string, body []byte) 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, 0, nil, err
 	}
 	req.Header.Set("User-Agent", dl.UA)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	sentAt := s.now()
 	resp, err := dl.Client.Do(req)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, 0, nil, err
 	}
 	defer resp.Body.Close()
+	wait := s.observe(host, resp.Header, resp.StatusCode, sentAt)
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	return resp.StatusCode, resp.Header, b, err
+	return resp.StatusCode, wait, b, err
 }
 
 func jsonList(ss []string) string {
 	b, _ := json.Marshal(ss)
 	return string(b)
 }
+
+// ProjectsPerRequest 是一次 /projects 查询能核对的项目数，待装清单据此分配总时限。
+const ProjectsPerRequest = 100
 
 // projects 批量查项目（每次最多 100 个）。查不到的不在结果里。查到过的记几分钟（按 ID 和 slug，见 cache.go），只问没记着的。
 func (s *Service) projects(ctx context.Context, ids []string) (projectSet, error) {
@@ -296,9 +356,9 @@ func (s *Service) projects(ctx context.Context, ids []string) (projectSet, error
 		}
 	}
 	for len(need) > 0 {
-		n := min(len(need), 100)
+		n := min(len(need), ProjectsPerRequest)
 		var ps []mrProject
-		if err := s.getJSON(ctx, "/projects", url.Values{"ids": {jsonList(need[:n])}}, &ps); err != nil {
+		if err := getJSON(ctx, s, "/projects", url.Values{"ids": {jsonList(need[:n])}}, &ps); err != nil {
 			return nil, err
 		}
 		for _, p := range ps {
@@ -440,7 +500,7 @@ func (s *Service) searchRaw(ctx context.Context, text string, facets []any, offs
 		Hits      []Hit `json:"hits"`
 		TotalHits int   `json:"total_hits"`
 	}
-	if err := s.getJSON(ctx, "/search", v, &resp); err != nil {
+	if err := getJSON(ctx, s, "/search", v, &resp); err != nil {
 		return nil, 0, err
 	}
 	return resp.Hits, resp.TotalHits, nil
@@ -470,7 +530,7 @@ func (s *Service) versions(ctx context.Context, project string, loaders []string
 			q.Set("game_versions", jsonList([]string{mc}))
 		}
 		var vs []mrVersion
-		err := s.getJSON(ctx, "/project/"+url.PathEscape(project)+"/version", q, &vs)
+		err := getJSON(ctx, s, "/project/"+url.PathEscape(project)+"/version", q, &vs)
 		return vs, err
 	})
 	if err != nil {
@@ -486,7 +546,7 @@ func (s *Service) version(ctx context.Context, id string) (mrVersion, error) {
 	}
 	v, err := s.cached(ctx, versionKey(id), func() (any, error) {
 		var v mrVersion
-		err := s.getJSON(ctx, "/version/"+url.PathEscape(id), nil, &v)
+		err := getJSON(ctx, s, "/version/"+url.PathEscape(id), nil, &v)
 		return v, err
 	})
 	if err != nil {
@@ -515,7 +575,7 @@ func (s *Service) versionsBatch(ctx context.Context, ids []string) (map[string]m
 	for len(need) > 0 {
 		n := min(len(need), 100)
 		var vs []mrVersion
-		if err := s.getJSON(ctx, "/versions", url.Values{"ids": {jsonList(need[:n])}}, &vs); err != nil {
+		if err := getJSON(ctx, s, "/versions", url.Values{"ids": {jsonList(need[:n])}}, &vs); err != nil {
 			return out, err
 		}
 		for _, v := range vs {
@@ -551,7 +611,7 @@ func (s *Service) versionFiles(ctx context.Context, sha1s []string) (map[string]
 	for len(need) > 0 {
 		n := min(len(need), 100)
 		part := map[string]mrVersion{}
-		if err := s.postJSON(ctx, "/version_files", map[string]any{"hashes": need[:n], "algorithm": "sha1"}, &part); err != nil {
+		if err := postJSON(ctx, s, "/version_files", map[string]any{"hashes": need[:n], "algorithm": "sha1"}, &part); err != nil {
 			return nil, err
 		}
 		got := map[string]mrVersion{}

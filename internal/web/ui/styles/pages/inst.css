@@ -71,19 +71,6 @@
 .px-avatar svg { width: var(--h-pill); height: var(--h-pill); display: block; }
 .px-avatar.is-icon { background: var(--icon-bg); }
 .px-avatar.is-icon img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
-.px-avatar[data-core="vanilla"] { background: var(--av-vanilla); }
-.px-avatar[data-core="paper"] { background: var(--av-paper); }
-.px-avatar[data-core="purpur"] { background: var(--av-purpur); }
-.px-avatar[data-core="leaves"] { background: var(--av-leaves); }
-.px-avatar[data-core="folia"] { background: var(--av-folia); }
-.px-avatar[data-core="fabric"] { background: var(--av-fabric); }
-.px-avatar[data-core="forge"] { background: var(--av-forge); }
-.px-avatar[data-core="neoforge"] { background: var(--av-neoforge); }
-.px-avatar[data-core="mohist"] { background: var(--av-mohist); }
-.px-avatar[data-core="banner"] { background: var(--av-banner); }
-.px-avatar[data-core="velocity"] { background: var(--av-velocity); }
-.px-avatar[data-core="waterfall"] { background: var(--av-waterfall); }
-.px-avatar[data-core="unknown"] { background: var(--av-unknown); }
 
 /* ================= 页头：恒定 120 高（大面板 26 / 8） ================= */
 .in-head {

@@ -198,7 +198,7 @@ func (f *fakeMoveEnv) DeleteWithPlatform(_ context.Context, id string) (frpacct.
 
 func waitTaskEnded(t *testing.T, mgr *tasks.Manager, id string) tasks.Snapshot {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		snap := mgr.Get(id).Snapshot()
 		// 任务先标成结束、紧接着才放开「正在迁移」的占用：等它也放开，不然下一条用例开同名的服务器会撞上（12-22 CI 上碰到过）

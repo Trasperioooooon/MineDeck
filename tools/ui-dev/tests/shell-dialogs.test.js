@@ -69,6 +69,7 @@ module.exports = {
     const page = await t.open("#/", { host: true, theme: "dark" });
     await ready(page);
     await t.until(() => page.evaluate(() => typeof window.__mdCloseAsk === "function"), "__mdCloseAsk 已挂载");
+    await t.until(() => page.evaluate(() => window.__host.includes("hostReady")), "hostReady 来过了（画完两帧才发，机器忙时会晚于下面清空记录）");
     // 先把 minimizeToTray 置为 false，等 appInfo 读完
     await page.evaluate(async () => {
       const { api } = await import("./js/core/api.js");

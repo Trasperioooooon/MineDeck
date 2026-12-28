@@ -17,7 +17,7 @@ import (
 )
 
 // readOnlyTunnels tunnels.json 读得出来、写不进去（只读），隧道管理重新读一遍。
-// POSIX 上原子改名受父目录写权限控制（目标文件 0444 仍可被 rename 替换），因此非 Windows 上收紧 app.Base 为 0555。
+// Linux 上改名只受父目录写权限控制（目标文件 0444 仍会被替换），因此非 Windows 上收紧 app.Base 为 0555。
 func readOnlyTunnels(t *testing.T) {
 	t.Helper()
 	p := filepath.Join(app.Base, "tunnels.json")

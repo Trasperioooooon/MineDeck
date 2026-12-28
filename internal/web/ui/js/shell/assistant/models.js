@@ -22,9 +22,6 @@ import { icon } from "../../lib/icons.js";
 export const EFFORTS = [["", "默认"], ["low", "低"], ["medium", "中"], ["high", "高"], ["xhigh", "很高"], ["max", "最高"]];
 export const effortLabel = v => (EFFORTS.find(x => x[0] === (v || "")) || EFFORTS[0])[1];
 
-const LAN_MODEL_TIP = "局域网设备不可更换模型，请在主机上修改";
-const BUSY_TIP = "AI 正在回复，请先停止或等待完成";
-
 // 模型列表缓存：profile id → { rev, keySet, models, error }。整页期间留着；rev 或 keySet 变了作废
 const modelCache = new Map();
 const cacheFor = prof => {
