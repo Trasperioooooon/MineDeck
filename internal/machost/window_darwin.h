@@ -12,6 +12,14 @@ static inline NSNumber *MDBool(BOOL value) { return value ? @YES : @NO; }
 NSDictionary *MDEvent(NSDictionary *event);
 
 @interface MDWindow : NSWindow
+- (CGFloat)titleHeight;
+- (void)setButtonsEnabled:(BOOL)enabled;
+@end
+
+@interface MDSplashView : NSView
+@property CGFloat pageZoom;
+@property CGFloat titleHeight;
+@property(strong) NSImage *image;
 @end
 
 @interface MDPage : WKWebView
@@ -21,6 +29,7 @@ NSDictionary *MDEvent(NSDictionary *event);
 
 @interface MDHost : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @property(strong) MDWindow *window;
+@property(strong) MDSplashView *splash;
 @property(strong) MDPage *page;
 @property(strong) NSURL *base;
 @property(strong) NSEvent *down;
@@ -37,6 +46,11 @@ NSDictionary *MDEvent(NSDictionary *event);
 - (void)show;
 - (void)command:(NSString *)op value:(NSString *)value;
 - (void)requestQuit;
+@end
+
+@interface MDHost (Splash)
+- (BOOL)showSplash:(NSData *)png config:(NSDictionary *)config;
+- (void)removeSplash;
 @end
 
 @interface MDHost (Bridge) <WKNavigationDelegate, WKScriptMessageHandlerWithReply, WKUIDelegate>

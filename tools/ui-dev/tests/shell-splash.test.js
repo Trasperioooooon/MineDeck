@@ -1,6 +1,6 @@
 // 启动画面（js/shell/splash.js）：
 // 窗口版冷启动（有 __MD_BOOT）播且 hostReady 触发时已是第一帧、同编号刷新不播、换编号又播、局域网不播；
-// 点击或按任意键立即跳过且按键不触发别的快捷键；减少动态直接显示拼好画面就绪即收；封顶约 1 秒。
+// 点击或按任意键立即跳过且按键不触发别的快捷键；减少动态直接显示拼好画面就绪即收；宿主显示过的接着显示；封顶约 1 秒。
 "use strict";
 
 const hexToRgb = h => {
@@ -54,13 +54,14 @@ function watchSplash(snapshot) {
 }
 
 // 挡住首页模块，分别验证用户跳过、首页就绪、超过时限这三种收起条件。
-async function holdHome(t, boot, reducedMotion) {
+async function holdHome(t, boot, reducedMotion, hostSplash) {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   const page = await t.open("#/", {
     host: true, boot, reducedMotion,
     setup: async ctx => {
       await ctx.addInitScript(watchSplash, false);
+      if (hostSplash) await ctx.addInitScript(() => { window.__MD_HOST = { platform: "darwin", titleHeight: 40, trafficWidth: 72, splash: true }; });
       await ctx.route("**/js/pages/home/index.js", async r => { await gate; await r.continue(); });
     },
   });
@@ -167,6 +168,30 @@ module.exports = {
     await t.until(() => page.evaluate(() => document.getElementById("splash").hidden), "第一页就绪后应立即收起", 600);
     const time = await page.evaluate(() => window.__splashTime);
     t.ok(time.hidden >= time.ready && time.hidden - time.ready < 450, "减少动态就绪即收，不应等到 740ms 动画结束");
+  },
+
+  "宿主已经显示过启动画面：接着显示拼好的图标和字标，位置不变，没有进度条和提示，第一页就绪后淡出": async t => {
+    const box = (page, sel) => page.$eval(sel, el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; });
+    const { page: normal, release: releaseNormal } = await holdHome(t, "boot-normal", "reduce");
+    const want = [await box(normal, ".splash-logo"), await box(normal, ".splash-word")];
+    releaseNormal();
+
+    const { page, release } = await holdHome(t, "boot-resumed", "no-preference", true);
+    const got = await page.evaluate(() => {
+      const sp = document.getElementById("splash");
+      const parts = [...sp.querySelectorAll(".splash-blk:not(.splash-empty)"), sp.querySelector(".splash-word")];
+      return {
+        attr: document.documentElement.dataset.splash,
+        whole: parts.every(b => getComputedStyle(b).opacity === "1" && getComputedStyle(b).animationName === "none"),
+        bar: getComputedStyle(sp.querySelector(".splash-bar")).visibility,
+        skip: sp.querySelectorAll(".splash-skip").length,
+      };
+    });
+    t.eq(got, { attr: "still", whole: true, bar: "hidden", skip: 0 }, "不从头播放，没有进度条和提示");
+    t.eq([await box(page, ".splash-logo"), await box(page, ".splash-word")], want, "图标和字标的位置与平时一致");
+    release();
+    await t.until(() => page.evaluate(() => document.getElementById("splash").hidden), "第一页就绪后收起", 900);
+    t.ok(await page.evaluate(() => window.__splashTime.fast), "收起时淡出，不是突然消失");
   },
 
   "封顶约 1 秒：首页迟迟不就绪也会在封顶后自动淡出": async t => {

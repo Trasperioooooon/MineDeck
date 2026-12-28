@@ -7,7 +7,6 @@ import (
 	"runtime"
 	"time"
 
-	"minedeck/internal/app"
 	"minedeck/internal/hostdlg"
 	"minedeck/internal/machost"
 )
@@ -23,14 +22,18 @@ var macStopAll func()
 func openWebView(raw string, sig chan os.Signal, minimized bool) bool {
 	w := newMacWindow(machost.Native{}, raw, macStopAll)
 	if w == nil {
+		if macLaunch != nil {
+			macLaunch.Close()
+		}
 		return false
 	}
 	w.running = runningServers
 	w.panel = make(chan string, 1)
 	w.register = func() func() { return hostdlg.RegisterPanels(w.panelRequest) }
-	color, _ := app.ParseHexColor(app.GetConfig().ChromeColor)
-	return w.run(machost.Config{URL: raw, Minimized: minimized, Width: designW, Height: designH,
-		Boot: bootID, Season: seasonAt(time.Now()), Color: color, Dark: defaultBgDark, Light: defaultBgLight}, sig)
+	cfg := macWindowConfig()
+	cfg.URL, cfg.Minimized = raw, minimized
+	cfg.Boot, cfg.Season = bootID, seasonAt(time.Now())
+	return w.run(cfg, sig, macLaunch)
 }
 
 func macFallback(raw string, minimized bool) {

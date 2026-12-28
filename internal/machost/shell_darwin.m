@@ -7,6 +7,7 @@
 
 // 仅由主队列访问。异步派发时不捕获窗口，以免退出后再触碰已销毁的页面。
 static MDHost *active;
+static void closeHost(void);
 
 static NSDictionary *decode(const char *s) {
     if (!s) return @{};
@@ -44,11 +45,16 @@ int MDHandlesScheme(const char *scheme) {
     }
 }
 
+static void regularPolicy(void) {
+    if (NSApp.activationPolicy != NSApplicationActivationPolicyRegular)
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+}
+
 void MDAlert(const char *message) {
     @autoreleasepool {
         if (!NSThread.isMainThread || !NSScreen.mainScreen) return;
         [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        regularPolicy();
         [NSApp activateIgnoringOtherApps:YES];
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"MineDeck 启动失败";
@@ -58,6 +64,21 @@ void MDAlert(const char *message) {
 }
 
 @implementation MDWindow
+- (CGFloat)titleHeight {
+    [self.contentView.superview layoutSubtreeIfNeeded];
+    return NSHeight(self.frame) - NSHeight(self.contentLayoutRect);
+}
+- (void)setButtonsEnabled:(BOOL)enabled {
+    for (NSInteger i = NSWindowCloseButton; i <= NSWindowZoomButton; i++)
+        [self standardWindowButton:i].enabled = enabled;
+}
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if (active.splash && (event.modifierFlags & NSEventModifierFlagCommand)) {
+        NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+        if ([key isEqual:@"q"] || [key isEqual:@"w"]) return YES;
+    }
+    return [super performKeyEquivalent:event];
+}
 - (void)keyDown:(NSEvent *)event {} // 未处理的按键不触发系统提示音。
 @end
 
@@ -70,10 +91,8 @@ void MDAlert(const char *message) {
 @end
 
 @implementation MDHost
-- (BOOL)prepare:(NSDictionary *)cfg {
-    self.base = [NSURL URLWithString:MDString(cfg[@"URL"])];
-    if (!self.base || !NSScreen.mainScreen) return NO;
-    self.minimized = [cfg[@"Minimized"] isEqual:@YES];
+- (BOOL)prepareWindow:(NSDictionary *)cfg hidden:(BOOL)hidden {
+    if (!NSScreen.mainScreen) return NO;
     NSNumber *width = cfg[@"Width"], *height = cfg[@"Height"];
     if (![width isKindOfClass:NSNumber.class] || ![height isKindOfClass:NSNumber.class]) return NO;
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -93,10 +112,20 @@ void MDAlert(const char *message) {
     w.releasedWhenClosed = NO;
     w.restorable = NO;
     w.delegate = self;
-    w.alphaValue = 0;
-    w.ignoresMouseEvents = YES;
+    if (hidden) {
+        w.alphaValue = 0;
+        w.ignoresMouseEvents = YES;
+    }
     self.design = NSMakeSize(width.doubleValue,height.doubleValue);
     [w center];
+    return YES;
+}
+
+- (BOOL)prepare:(NSDictionary *)cfg {
+    self.base = [NSURL URLWithString:MDString(cfg[@"URL"])];
+    if (!self.base) return NO;
+    if (!self.window && ![self prepareWindow:cfg hidden:YES]) return NO;
+    self.minimized = [cfg[@"Minimized"] isEqual:@YES];
     [self installBridge:cfg];
     if (!self.page) return NO;
     [self applyBackground:cfg];
@@ -113,7 +142,7 @@ void MDAlert(const char *message) {
 - (void)start {
     [self installMenus];
     if (self.minimized) [self.window orderBack:nil];
-    else {
+    else if (!self.splash) {
         [self.window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
     }
@@ -135,10 +164,10 @@ void MDAlert(const char *message) {
 }
 
 - (BOOL)windowShouldClose:(NSWindow *)sender {
-    if (!self.ending) [sender orderOut:nil];
+    if (!self.ending && !self.splash) [sender orderOut:nil];
     return NO;
 }
-- (void)requestQuit { MDEvent(@{@"Kind":@"quit"}); }
+- (void)requestQuit { MDEvent(@{@"Kind":@"quit", @"Splash":MDBool(self.splash != nil)}); }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
     NSAppleEventDescriptor *event = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
     NSAppleEventDescriptor *reason = [event paramDescriptorForKeyword:kAEQuitReason] ?:
@@ -150,14 +179,26 @@ void MDAlert(const char *message) {
         case typeSInt32:
         case typeUInt32: code = (OSType)reason.int32Value; break;
     }
+    // 等待监护期间尚未创建服务器管理器，也没有能回复 NSTerminateLater 的退出协程。
+    if (!self.page) {
+        if (code == kAEReallyLogOut || code == kAERestart || code == kAEShutDown) return NSTerminateNow;
+        return NSTerminateCancel;
+    }
     uint32_t bytes = CFSwapInt32HostToBig(code);
     NSString *value = code ? [[NSString alloc] initWithBytes:&bytes length:4 encoding:NSISOLatin1StringEncoding] : @"";
-    if (![MDEvent(@{@"Kind":@"quit", @"Reason":value})[@"value"] isEqual:@YES]) return NSTerminateCancel;
+    if (![MDEvent(@{@"Kind":@"quit", @"Reason":value, @"Splash":MDBool(self.splash != nil)})[@"value"] isEqual:@YES])
+        return NSTerminateCancel;
     self.systemExit = YES;
+    __weak MDHost *host = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (self.systemExit) [NSApp replyToApplicationShouldTerminate:YES];
+        if (host.systemExit) [NSApp replyToApplicationShouldTerminate:YES];
     });
     return NSTerminateLater;
+}
+
+- (void)applicationWillTerminate:(NSNotification *)note {
+    // 系统退出时 terminate: 不返回到 runWindow 的清理代码。
+    closeHost();
 }
 
 - (void)command:(NSString *)op value:(NSString *)value {
@@ -177,14 +218,16 @@ void MDAlert(const char *message) {
     } else if ([op isEqual:@"reveal"] && !self.revealed) {
         [self updateZoom];
         self.revealed = YES;
-        if (self.minimized) [w orderOut:nil];
-        w.ignoresMouseEvents = NO;
-        w.alphaValue = 1;
+        if (self.splash) [self removeSplash];
+        else {
+            if (self.minimized) [w orderOut:nil];
+            w.ignoresMouseEvents = NO;
+            w.alphaValue = 1;
+        }
     } else if ([op isEqual:@"ending"]) {
         self.ending = YES;
         [self.page evaluateJavaScript:@"window.__mdQuitting?.()" completionHandler:nil];
-        for (NSInteger i = NSWindowCloseButton; i <= NSWindowZoomButton; i++)
-            [w standardWindowButton:i].enabled = NO;
+        [w setButtonsEnabled:NO];
     } else if ([op isEqual:@"stop"]) {
         [self cancelMenus];
         if (self.systemExit) {
@@ -234,6 +277,43 @@ void MDAlert(const char *message) {
 }
 @end
 
+// 启动画面和网页共用同一个宿主，网页就绪时只移除覆盖视图。
+static void prepareHost(void) {
+    if (active) return;
+    [NSApplication sharedApplication];
+    active = [MDHost new];
+    NSApp.delegate = active;
+}
+
+static void closeHost(void) {
+    [active detach];
+    active = nil;
+}
+
+int MDShowSplash(const char *config, const void *png, size_t length) {
+    @autoreleasepool {
+        if (!NSThread.isMainThread || active) return 0;
+        @try {
+            prepareHost();
+            NSDictionary *cfg = decode(config);
+            if ([active prepareWindow:cfg hidden:NO]) {
+                regularPolicy();
+                if ([active showSplash:[NSData dataWithBytes:png length:length] config:cfg]) return 1;
+            }
+        } @catch (NSException *ex) {
+            NSLog(@"MineDeck 无法显示启动画面 %@", ex.name);
+        }
+        closeHost();
+        return 0;
+    }
+}
+
+void MDCloseSplash(void) {
+    @autoreleasepool {
+        if (active.splash && !active.page) closeHost();
+    }
+}
+
 static BOOL runWindow(const char *config) {
     @autoreleasepool {
         BOOL started = NO;
@@ -242,19 +322,16 @@ static BOOL runWindow(const char *config) {
                 @"WebAutomaticQuoteSubstitutionEnabled":@NO, @"WebAutomaticDashSubstitutionEnabled":@NO,
                 @"WebAutomaticTextReplacementEnabled":@NO, @"WebAutomaticSpellingCorrectionEnabled":@NO,
                 @"WebContinuousSpellCheckingEnabled":@NO }];
-            [NSApplication sharedApplication];
-            active = [MDHost new];
-            NSApp.delegate = active;
+            prepareHost();
             if (![active prepare:decode(config)]) return 0;
-            [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+            regularPolicy();
             [active start];
             started = YES;
             [NSApp run];
         } @catch (NSException *ex) {
             NSLog(@"MineDeck 窗口异常 %@", ex.name);
         } @finally {
-            [active detach];
-            active = nil;
+            closeHost();
         }
         return started;
     }
