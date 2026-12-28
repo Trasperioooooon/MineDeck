@@ -912,8 +912,8 @@ type SourcesView struct {
 	Error           string         `json:"error,omitempty"`
 }
 
-// hiddenExe 不列出来的程序：游戏本身（java、javaw），录进去会有回声。MineDeck 自己在 ListSources 里已经去掉了。
-var hiddenExe = map[string]bool{"java.exe": true, "javaw.exe": true}
+// hiddenExe 不列出来的程序：游戏本身，录进去会有回声。Mac 上的文件名没有扩展名。MineDeck 自己在 ListSources 里已经去掉了。
+var hiddenExe = map[string]bool{"java.exe": true, "javaw.exe": true, "java": true}
 
 // Sources 列出正在用声音的程序（带当时的电平）和播放设备。
 func (s *Service) Sources() SourcesView {

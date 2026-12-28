@@ -117,6 +117,38 @@ module.exports = {
     await page.waitForSelector(".ex-src.is-on");
   },
 
+  "等待授权时切走再回来停止，原请求随后返回取消，不弹报错": async t => {
+    t.allowStatus(409);
+    await t.state(ready("waiting"));
+    const page = await t.open(HASH, { host: "mac" });
+    await page.waitForSelector(".ex-src.is-on");
+    await page.click(START);
+    await t.until(() => t.mock.state.music.pending, "启动请求到达后端");
+    await page.click('.in-sub[data-sub="gameai"]');
+    await page.waitForSelector(".ex-gai");
+    await page.click('.in-sub[data-sub="music"]');
+    const canceled = page.waitForResponse(r => r.url().endsWith("/music/start") && r.status() === 409);
+    await page.click(STOP);
+    await canceled;
+    await page.waitForSelector(START + ":enabled");
+    await page.waitForTimeout(200); // 报错提示在回应到达之后才弹
+    t.eq(await page.locator("#toasts .k-toast").count(), 0, "主动取消不报错");
+  },
+
+  "停止后先恢复按钮，不等音源列表": async t => {
+    t.allowStatus(409);
+    await t.state(ready("waiting"));
+    let held = 0;
+    const page = await t.open(HASH, { host: "mac" });
+    await page.waitForSelector(".ex-src.is-on");
+    await page.route("**/api/music/sources", () => { held++; }); // 系统询问期间列举音源可能不返回
+    await page.click(START);
+    await page.click(STOP);
+    await page.waitForSelector(START + ":enabled", { timeout: 3000 });
+    await t.until(() => held > 0, "音源另外刷新");
+    t.eq(await page.locator(".ex-src").count(), 3, "保留上次的音源");
+  },
+
   "停止请求失败仍能跟踪授权结果并再次停止": async t => {
     t.allowStatus(500);
     await t.state(ready("waiting"));

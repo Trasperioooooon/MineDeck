@@ -27,7 +27,7 @@ const (
 
 	// ProcessLoopbackMinBuild 是按进程环回的最低系统版本号。微软示例和 AUDIOCLIENT_ACTIVATION_PARAMS
 	// 文档写 20348（函数文档有一处写 20438）；Win10 最后的 22H2 是 19045，所以实际上只有 Win11 能用。
-	// 版本号只用来选默认方式，能不能录以运行时调用成功为准。
+	// 低于这个版本号时不提供按程序采集。
 	ProcessLoopbackMinBuild = 20348
 )
 

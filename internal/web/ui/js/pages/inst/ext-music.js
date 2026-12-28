@@ -425,10 +425,13 @@ export function mount(ctx, shell) {
     // 取消请求丢失时仍轮询实际状态，避免已经在广播却没有停止入口。
     if (authWait) view.starting = true;
     castBusy = { action: "stop" };
+    let stopped = false;
     if (root && root.isConnected) renderPage();
     try {
       await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/music/stop`);
-      await refreshAll();
+      const next = await fetchView();
+      if (next) applyView(next);
+      stopped = true;
     } catch (e) {
       if (isLeft(e)) throw e;
       toastErr("停止广播失败", e);
@@ -436,6 +439,8 @@ export function mount(ctx, shell) {
       castBusy = null;
       if (root && root.isConnected) renderPage();
     }
+    // 列举音源可能很慢，系统询问期间也可能不返回，不能让按钮一直停在「正在停止…」
+    if (stopped && await refreshSources() && root && root.isConnected) renderPage();
   }
 
   function buildCastColumn() {

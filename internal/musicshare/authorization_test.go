@@ -102,6 +102,31 @@ func TestCancelPendingBroadcast(t *testing.T) {
 	}
 }
 
+// Mac 上游戏进程的文件名是 java，没有扩展名。录进去好友会听到自己的回声，音乐暂停时还会被默认选中。
+func TestMacSourcesHideGame(t *testing.T) {
+	e := newEnv(t)
+	e.setCap(macTap)
+	e.s.d.ListSources = func() ([]music.Source, error) {
+		return []music.Source{{PID: 7, Exe: "java", Playing: true}, {PID: 8, Exe: "NeteaseMusic", Name: "网易云音乐", Playing: true}}, nil
+	}
+	if sv := e.s.Sources(); len(sv.Sources) != 1 || sv.Sources[0].PID != 8 {
+		t.Fatalf("不应列出游戏本身：%+v", sv.Sources)
+	}
+}
+
+// 采集返回和接管之间服务器停了，不能开始广播。
+func TestServerStopsBeforeHandoff(t *testing.T) {
+	e := newEnv(t)
+	e.setCap(macTap)
+	mod := e.ready()
+	defer e.s.Shutdown("退出")
+	e.s.d.clientOpts = func(*bridge.Options) { e.inst.setStatus(instName, "stopping") }
+	_, err := e.s.Start(StartReq{Inst: instName, Mode: "process", PID: 42})
+	if codeOf(err) != 409 || !e.caps.last().stopped() || e.s.Current() != "" || len(mod.Hellos()) > 0 {
+		t.Fatalf("服务器已停止，不应接管采集流，%v", err)
+	}
+}
+
 // 采集已返回、广播尚未接管时取消，不能连接桥接模组或留下采集流。
 func TestCancelBeforeBroadcastHandoff(t *testing.T) {
 	e := newEnv(t)

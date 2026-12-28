@@ -23,6 +23,9 @@ const (
 // 只有确认设备、格式或发声进程发生变化，且本次资源已释放，才能重试。
 type tapChange struct{ error }
 
+// 旧输入没有释放干净时不能再开新的，采集必须结束。
+type tapCloseError struct{ error }
+
 // tapInput 持有一次设备协商的结果，close 在 I/O 完全停止后才释放 ring。
 type tapInput struct {
 	ring         *tapRing
@@ -47,7 +50,8 @@ type tapSession struct {
 	seq            uint64
 	scratch        []byte
 	meter          silenceMeter
-	heard          bool // 录到过声音，说明已经授权。此后的静音来自播放器，不再提示授权
+	heard          bool      // 录到过声音，说明已经授权。此后的静音来自播放器，不重建输入，也不再提示授权
+	reopenAt       time.Time // 静音时重新打开输入失败，到这个时间再试
 	lastTime       float64
 	lost           uint32
 	changeDeadline time.Time // 新设备交付首帧前再次失效时，沿用同一重试期限
@@ -107,7 +111,13 @@ func (s *tapSession) step(scan bool) error {
 		if err := s.verifyTarget(); err != nil {
 			return err
 		}
-		return s.rebuild()
+		switch {
+		case s.reopenAt.IsZero():
+			return s.rebuild()
+		case time.Now().Before(s.reopenAt):
+			return nil
+		}
+		return s.reopen()
 	}
 	if s.invalid() {
 		return s.rebuild()
@@ -132,9 +142,26 @@ func (s *tapSession) step(scan bool) error {
 		return s.rebuild()
 	}
 	// 授权后旧 tap 可能仍只交付零采样。只在本次扫描确认目标仍有输出后重建。
-	if scan && s.input != nil && s.meter.retry(s.input.format.Rate) {
-		return s.replaceInput()
+	if scan && !s.heard && s.input != nil && s.meter.retry(s.input.format.Rate) {
+		return s.reopen()
 	}
+	return nil
+}
+
+// 没有授权时，系统可能拒绝重新打开。保留广播和提示，到下一个间隔再试，用户允许后才能接上。
+// 目标退出、身份无法核验或旧输入没有释放干净时仍结束采集。
+func (s *tapSession) reopen() error {
+	s.reopenAt = time.Time{}
+	err := s.replaceInput()
+	var closeErr tapCloseError
+	if err == nil || err == errNoOutput || err == errTapStopped || errors.Is(err, ErrProcessExited) || errors.As(err, &closeErr) {
+		return err
+	}
+	if verifyErr := s.verifyTarget(); verifyErr != nil {
+		return errors.Join(verifyErr, err)
+	}
+	s.reopenAt = time.Now().Add(time.Duration(s.meter.retrySeconds) * time.Second)
+	s.meter.retrySeconds = min(30, s.meter.retrySeconds*2)
 	return nil
 }
 
@@ -162,7 +189,10 @@ func (s *tapSession) close() error {
 	s.c.stats = s.c.stats.withCallbacks(s.c.tapRing)
 	s.c.tapRing = nil
 	s.c.mu.Unlock()
-	return in.close()
+	if err := in.close(); err != nil {
+		return tapCloseError{err}
+	}
+	return nil
 }
 
 func (s *tapSession) resetSilence() {
@@ -179,11 +209,13 @@ func (s *tapSession) rebuild() error {
 
 // 必须先停止交付并丢弃旧队列，再核验目标。新设备有独立的环形缓冲、重采样器和分帧缓存。
 func (s *tapSession) replaceInput() error {
-	deadline := time.Now().Add(tapRetryLimit)
-	changed := s.invalid()
+	var deadline time.Time // 从第一次发现变化时起算
 	var last error
-	if changed && !s.changeDeadline.IsZero() {
-		deadline, last = s.changeDeadline, errDeviceChanged
+	if s.invalid() {
+		deadline = time.Now().Add(tapRetryLimit)
+		if !s.changeDeadline.IsZero() {
+			deadline, last = s.changeDeadline, errDeviceChanged
+		}
 	}
 	s.changeDeadline = time.Time{}
 	s.discardFrames()
@@ -204,8 +236,15 @@ func (s *tapSession) replaceInput() error {
 				return last
 			}
 		}
+		began := time.Now()
 		err := s.openVerified()
+		if !deadline.IsZero() { // 打开输入时可能在等用户答复系统询问，这段时间不计入期限
+			deadline = deadline.Add(time.Since(began))
+		}
 		if change, retry := err.(*tapChange); retry {
+			if deadline.IsZero() {
+				deadline = time.Now().Add(tapRetryLimit)
+			}
 			last = change.error
 			continue
 		}
@@ -215,16 +254,7 @@ func (s *tapSession) replaceInput() error {
 			}
 			return err
 		}
-		if changed || last != nil {
-			// 同步的原生协商可能在期限之后才返回。迟到的流也必须关闭。
-			if time.Now().After(deadline) {
-				if last == nil {
-					last = errDeviceChanged
-				}
-				return errors.Join(last, s.close())
-			}
-			s.changeDeadline = deadline
-		}
+		s.changeDeadline = deadline
 		return nil
 	}
 }

@@ -232,15 +232,12 @@ func TestTapLateDeviceOpen(t *testing.T) {
 		s, _ := playingSession(t)
 		atomic.StoreUint32(&s.input.ring.invalid, 1)
 		create := s.open
-		closed := false
 		s.open = func(m []tapMember) (*tapInput, error) {
 			time.Sleep(3*time.Second + time.Millisecond)
-			in, err := create(m)
-			in.close = func() error { closed = true; return nil }
-			return in, err
+			return create(m)
 		}
-		if err := s.step(false); err == nil || !closed || s.input != nil {
-			t.Fatalf("超时后不能接收迟到的采集流，错误 %v", err)
+		if err := s.step(false); err != nil || s.input == nil {
+			t.Fatalf("打开得慢但核验通过，应继续广播，错误 %v", err)
 		}
 	})
 }
