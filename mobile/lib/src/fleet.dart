@@ -35,6 +35,7 @@ class Machine {
   List<Game> servers = const [];
   Addresses addresses = const Addresses();
   final Set<String> pending = {};
+  final Map<String, int> changes = {}; // 每台服务器的备份和名单改过几次，页面据此判断列表是否过时
   final Map<String, String> drafts = {};
   int? _handle;
   int _generation = 0;
@@ -428,7 +429,8 @@ class Fleet extends ChangeNotifier {
   Future<void> _verify(Machine m) async {
     var seen = refresh(m, forceAddresses: true);
     await seen;
-    while (!identical(seen, m._latest) && !_disposed) {
+    // 每次请求都有时限。再限定次数，持续有新请求时提交锁也能解除。
+    for (var i = 0; i < 3 && !identical(seen, m._latest); i++) {
       seen = m._latest;
       await seen;
     }
@@ -517,6 +519,7 @@ class Fleet extends ChangeNotifier {
       rethrow;
     } finally {
       if (m._generation == version) m.pending.remove(server);
+      if (action == 'backup' || action == 'whitelist') m.changes[server] = (m.changes[server] ?? 0) + 1;
       _changed();
     }
   }

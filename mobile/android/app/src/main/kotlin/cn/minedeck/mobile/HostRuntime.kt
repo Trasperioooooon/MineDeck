@@ -17,7 +17,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.Properties
 import java.util.concurrent.CountDownLatch
-import kotlin.concurrent.thread
 
 /** 只管理本应用私有的原版服务器。Activity 和 Flutter 导航重建不拥有 Java 进程。 */
 internal class HostRuntime private constructor(private val context: Context) {
@@ -305,7 +304,7 @@ internal class HostRuntime private constructor(private val context: Context) {
             // Java 进程还没有启动，取消准备或下载即可。
             cancel = true
             state("stopping")
-            thread(name = "md-cancel") { game.abort() }
+            game.abort()
             return true
         }
         if (phase != "running" && (again || flush || phase != "starting")) return false

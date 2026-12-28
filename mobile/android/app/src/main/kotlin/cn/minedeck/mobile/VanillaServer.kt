@@ -11,18 +11,24 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.Properties
 import javax.net.ssl.HttpsURLConnection
+import kotlin.concurrent.thread
 
 /** 下载地址、长度和摘要均来自同一份 Mojang 版本清单。 */
 internal class VanillaServer(private val context: Context,private val dir:File) {
     private val jar=File(dir,"server.jar")
     @Volatile private var active: HttpsURLConnection? = null
 
-    /** 取消下载。读取可能正停在网络上，断开连接才能返回。连接建立之前断开不起作用，所以重复到这次下载退出为止。 */
+    /**
+     * 取消下载。读取可能正停在网络上，断开连接才能返回。连接建立之前断开不起作用，
+     * 所以重复到这次下载退出为止。连接在调用时取定，不会影响下一次下载。
+     */
     fun abort() {
         val conn=active ?: return
-        while (active===conn) {
-            conn.disconnect()
-            Thread.sleep(250)
+        thread(name="md-cancel") {
+            while (active===conn) {
+                conn.disconnect()
+                Thread.sleep(250)
+            }
         }
     }
 

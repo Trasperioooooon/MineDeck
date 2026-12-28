@@ -146,29 +146,48 @@ void main() {
     expect(find.text('late.zip'), findsOneWidget);
     await finish(tester);
   });
-  testWidgets('备份期间切到别的标签，回来后列表是新的', (tester) async {
+  // 切到别的底部标签时页面还在，切到「概览」再回来则是新建的页面，两种都要看到新备份。
+  for (final (away, back) in [('设置', '服务器'), ('概览', '备份')]) {
+    testWidgets('备份期间切到「$away」，回来后列表是新的', (tester) async {
+      final bridge = FixtureBridge();
+      final fleet = Fleet(bridge, MemoryVault(hosts: true));
+      await show(tester, fleet);
+      await tap(tester, '松林生存服');
+      await tap(tester, '备份');
+      bridge.heldOp = 'backup';
+      bridge.hold = Completer();
+      // 备份进行中按键一直在转，不能等动画停下。
+      Future<void> press(String label) async {
+        await tester.tap(find.text(label).last);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+      }
+
+      await press('立即备份');
+      await press(away);
+      if (away == '概览') await press(back);
+      bridge.backups.add({'file': 'world.zip', 'time': '09:41', 'sizeMb': 1.2});
+      bridge.hold!.complete(null);
+      await tester.pump();
+      if (away == '设置') await press(back);
+      await tester.pumpAndSettle();
+      expect(find.text('world.zip'), findsOneWidget);
+      await finish(tester);
+    });
+  }
+  testWidgets('备份完成后列表一直读不出来时，不反复请求', (tester) async {
     final bridge = FixtureBridge();
     final fleet = Fleet(bridge, MemoryVault(hosts: true));
     await show(tester, fleet);
     await tap(tester, '松林生存服');
     await tap(tester, '备份');
-    bridge.heldOp = 'backup';
-    bridge.hold = Completer();
-    // 备份进行中按键一直在转，不能等动画停下。
-    Future<void> press(String label) async {
-      await tester.tap(find.text(label).last);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
+    bridge.failures['backups'] = 'unreachable';
+    bridge.calls.clear();
+    await tester.tap(find.text('立即备份'));
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
     }
-
-    await press('立即备份');
-    await press('设置');
-    bridge.backups.add({'file': 'world.zip', 'time': '09:41', 'sizeMb': 1.2});
-    bridge.hold!.complete(null);
-    await tester.pump();
-    await press('服务器');
-    await tester.pumpAndSettle();
-    expect(find.text('world.zip'), findsOneWidget);
+    expect(bridge.calls.where((c) => c['op'] == 'backups').length, lessThanOrEqualTo(2));
     await finish(tester);
   });
   testWidgets('横屏软键盘弹出后可见控制台输入和发送按钮', (tester) async {
