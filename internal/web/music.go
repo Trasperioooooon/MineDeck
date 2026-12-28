@@ -3,8 +3,8 @@ package web
 import "net/http"
 
 // 音乐共享（设计文档 §8，第五阶段）。实例的「音乐共享」页：检查清单和广播状态、开始 / 停止广播、设置、
-// 装 SVC 和桥接模组、改 voice_host；这台电脑的音源列表和「确认整机录音」不属于某个实例，放在 /api/music/ 下。
-// 开始广播、列音源、确认整机录音仅本机（录的是这台电脑的声音）；局域网登录的设备可以看状态、停止广播。
+// 装 SVC 和桥接模组、改 voice_host。与实例无关的音源和录音权限操作放在 /api/music/ 下。
+// 开始广播、列音源、确认整机录音及打开系统设置仅本机。局域网登录的设备可以看状态、停止广播。
 func (s *Server) musicRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/instances/{name}/music", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "music.status", instArg(r))
@@ -32,5 +32,8 @@ func (s *Server) musicRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/music/confirm-system", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "music.system.confirm", nil)
+	})
+	mux.HandleFunc("POST /api/music/open-settings", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "music.settings.open", bodyArgs(r))
 	})
 }

@@ -6,12 +6,12 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"minedeck/internal/bridge"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/music"
 	"minedeck/internal/tunnel"
 )
 
@@ -279,7 +279,7 @@ func TestVoiceAsk(t *testing.T) {
 	if got := e.newService().VoiceAskOf(instName); got != VoiceAskNo {
 		t.Fatalf("重开以后：%q", got)
 	}
-	if v, err := e.s.Voice(instName); err != nil || v.Ask != VoiceAskNo || !v.Capable || v.Loader != "neoforge" || v.Music != (runtime.GOOS == "windows") || v.Port != 24454 || v.PortFrom != "default" {
+	if v, err := e.s.Voice(instName); err != nil || v.Ask != VoiceAskNo || !v.Capable || v.Loader != "neoforge" || !v.Music || v.Port != 24454 || v.PortFrom != "default" {
 		t.Fatalf("状态：%+v %v", v, err)
 	}
 	if err := e.s.SetVoiceAsk(instName, ""); err != nil || e.s.VoiceAskOf(instName) != "" {
@@ -291,23 +291,8 @@ func TestVoiceAsk(t *testing.T) {
 	}
 }
 
-// 能不能用音乐共享和装没装桥接模组分开报：Linux 和 Mac 上不开放音乐共享（Music 为 false），但已经装着的（比如从 Windows 搬过来的）
-// 照实报已装；Windows 上两样都和原来一样。
+// 不支持采集的主机仍应报告迁移过来的桥接模组已经安装。
 func TestVoiceMusicAndBridgeSeparate(t *testing.T) {
-	for _, c := range []struct {
-		goos      string
-		supported bool
-		want      bool
-	}{
-		{"windows", true, true}, {"windows", false, false},
-		{"darwin", true, false}, {"darwin", false, false},
-		{"linux", true, false}, {"linux", false, false},
-	} {
-		if got := musicShareOn(c.goos, c.supported); got != c.want {
-			t.Errorf("%s 支持=%v：能不能用音乐共享应为 %v，实际 %v", c.goos, c.supported, c.want, got)
-		}
-	}
-
 	e := newEnv(t)
 	if v, err := e.s.Voice(instName); err != nil || v.Bridge {
 		t.Fatalf("还没装桥接模组：%+v %v", v, err)
@@ -316,9 +301,32 @@ func TestVoiceMusicAndBridgeSeparate(t *testing.T) {
 	if _, err := e.s.InstallBridge(instName, bridge.VariantMain); err != nil {
 		t.Fatal(err)
 	}
-	wantMusic := runtime.GOOS == "windows"
-	if v, err := e.s.Voice(instName); err != nil || !v.Bridge || v.Music != wantMusic {
-		t.Fatalf("装好以后：应报已装、音乐共享 %v，实际 %+v %v", wantMusic, v, err)
+	for _, tc := range []struct {
+		cap             music.Capability
+		mode            string
+		process, system bool
+	}{
+		{win11, "process", true, true},
+		{win10, "system", false, true},
+		{macTap, "process", true, false},
+		{music.Capability{}, "", false, false},
+	} {
+		e.setCap(tc.cap)
+		want := tc.process || tc.system
+		if v, err := e.s.Voice(instName); err != nil || !v.Bridge || v.Music != want || e.s.CanCapture() != want {
+			t.Fatalf("应报已装、音乐共享 %v，实际 %+v %v", want, v, err)
+		}
+		sv := e.s.Sources()
+		c := sv.Capability
+		if c != e.status().Capability || c.CanProcess != tc.process || c.CanSystem != tc.system || c.Mode != tc.mode {
+			t.Fatalf("音源和广播状态应使用相同的采集能力，得到 %+v，期望 %+v", c, tc)
+		}
+		if !tc.system && (c.Warning != "" || sv.Devices == nil || len(sv.Devices) != 0 || sv.Error != "") {
+			t.Fatalf("不支持整机录音时不应列设备或提示整机录音：%+v", sv)
+		}
+		if sv.Sources == nil || !want && len(sv.Sources) != 0 || tc.process && len(sv.Sources) == 0 {
+			t.Fatalf("音源列表与能力不符：%+v", sv)
+		}
 	}
 }
 

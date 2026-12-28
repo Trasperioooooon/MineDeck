@@ -1132,7 +1132,8 @@ async function aiHandler(state, req, res, p, m) {
 
 // ==================== 第五阶段：音乐共享（同 /api/instances/{name}/music*、/api/music/*，以及隧道的「用途」）====================
 // 数据形状照抄后端（musicshare.Status、SourcesView、InstallResult、VoiceHostChange）；广播、检查都是假的。
-// 场景用 /__mock/state 的 music 字段切换：{ reset, cap: "win11" | "win10", local, systemConfirmed, voiceTunnel, inst: { 名称: {…} } }
+// 场景用 /__mock/state 的 music 字段切换：cap 为 win11、win10、mac 或 none，默认跟随主机。
+// Mac 用 permission 模拟 waiting（等待授权）、denied（持续零采样）和 allowed（恢复采集）。
 // inst 里可以写 svc: false（没装 SVC，检查清单给「安装」按钮）、svcFail: "错误信息"（点安装时报这个错）
 // 同 musicshare.versionParts：版本号按「.」分段，每段取开头的数字；某一段开头不是数字、或数字后面还带别的（快照等后缀）就到此为止
 function mcVersionParts(v) {
@@ -1171,21 +1172,35 @@ function musicSupport(core, mc) {
   return [false, "音乐共享要用 Simple Voice Chat 和桥接模组，只支持 NeoForge、Forge 服"];
 }
 const MUSIC_CAPS = {
-  win11: { os: "Windows 11（10.0.26300）", mode: "process", warn: false },
-  win10: { os: "Windows 10（10.0.19045）", mode: "system", warn: true },
+  win11: { os: "Windows 11（10.0.26300）", mode: "process", canProcess: true, canSystem: true, warn: false },
+  win10: { os: "Windows 10（10.0.19045）", mode: "system", canProcess: false, canSystem: true, warn: true },
+  mac: { os: "macOS（14.2.0）", mode: "process", canProcess: true, canSystem: false, warn: false },
+  none: { os: "", mode: "", canProcess: false, canSystem: false, warn: false },
 };
+function musicCapability(state) {
+  const key = state.platform === "linux" || state.headless ? "none" : state.music.cap || (state.platform === "darwin" ? "mac" : "win11");
+  const cap = MUSIC_CAPS[key] || MUSIC_CAPS.none;
+  return { ...cap, warning: cap.canSystem ? MUSIC_WARNING : "" };
+}
+const musicCapture = state => !!musicCapability(state).mode;
 const MUSIC_WARNING = "这台电脑只能录整机的声音：游戏声音、语音聊天（好友说的话）也会一起播出去，好友会听到自己说话的回声。确认之后才能开始";
 const MUSIC_SOURCES = [
   { pid: 4242, exe: "cloudmusic.exe", name: "网易云音乐", playing: true, peak: 0.55, devices: ["扬声器（Realtek）"] },
   { pid: 5120, exe: "QQMusic.exe", name: "QQ音乐", playing: false, peak: 0 },
   { pid: 7788, exe: "msedge.exe", name: "Microsoft Edge", playing: true, peak: 0.18, devices: ["扬声器（Realtek）"] },
 ];
+const MAC_SOURCES = [
+  { pid: 612, exe: "NeteaseMusic", name: "网易云音乐", playing: true },
+  { pid: 640, exe: "Music", name: "音乐", playing: true },
+  { pid: 655, exe: "Google Chrome", name: "Google Chrome", playing: true },
+];
 const MUSIC_DEVICES = [{ id: "{dev-1}", name: "扬声器（Realtek）", default: true }, { id: "{dev-2}", name: "CABLE Input（虚拟声卡）", default: false }];
 const MUSIC_LOCAL_START = "音乐广播录的是这台电脑的声音，只能在这台电脑上开始";
 const VOICE_TUNNEL = { id: "t-voice", name: "语音线", provider: "natfrp", proxyId: "35791", purpose: "voice", running: true, boundInstance: "机械动力整合包", autoStart: true, publicAddr: "frp-abc.natfrp.cloud:34567", lastError: "", localPort: 0, hasCredential: true };
 function newMusicState() {
   return {
-    cap: "win11", local: true, systemConfirmed: false, device: "",
+    cap: "", local: null, systemConfirmed: false, device: "",
+    permission: "allowed", pending: null, settingsOpened: 0,
     // 每台 Forge 系服务器的情况：SVC 装没装、桥接模组装的哪种（""、main、javafml）、SVC 的配置、设置、要重启才生效的改动
     inst: { "机械动力整合包": { svc: true, svcVersion: "1.20.1-2.5.24", bridge: "", voiceFound: true, voicePort: 24454, voiceHost: "", exclude: "", volume: 100, mode: "", exe: "", restart: [], last: null } },
     broadcast: null, // { inst, mode, pid, exe, device, since }
@@ -1197,24 +1212,32 @@ function musicInst(ms, name) {
 }
 function musicMockState(state, b) {
   if (b.reset) {
+    state.music.pending?.finish(false);
     state.music = newMusicState();
     state.tunnels = state.tunnels.filter(t => !t._addedByPost);
   }
   const ms = state.music;
-  for (const k of ["cap", "local", "systemConfirmed"]) if (k in b) ms[k] = b[k];
+  for (const k of ["cap", "local", "systemConfirmed", "permission", "sources"]) if (k in b) ms[k] = b[k];
+  if (ms.permission !== "waiting") ms.pending?.finish(true);
   if (b.inst) for (const [n, v] of Object.entries(b.inst)) Object.assign(musicInst(ms, n), v);
   state.tunnels = state.tunnels.filter(t => t.id !== VOICE_TUNNEL.id);
   if (b.voiceTunnel) state.tunnels.push({ ...VOICE_TUNNEL, ...(typeof b.voiceTunnel === "object" ? b.voiceTunnel : {}) }); // 对象：改几个字段（比如 running: false）
 }
 // 服务器不在运行了：广播跟着停（同 musicshare 的收尾）
 function musicSync(state) {
-  const ms = state.music, b = ms.broadcast;
+  const ms = state.music, b = ms.broadcast || ms.pending;
   if (!b) return;
   const i = state.instances.find(x => x.name === b.inst);
-  if (!i || i.status !== "running") { ms.broadcast = null; musicInst(ms, b.inst).last = { reason: i && i.status === "stopping" ? "服务器正在停止" : "服务器已停止", at: new Date().toISOString(), error: false }; }
+  if (!i || i.status !== "running") {
+    if (ms.pending) return ms.pending.finish(false);
+    ms.broadcast = null;
+    musicInst(ms, b.inst).last = { reason: i && i.status === "stopping" ? "服务器正在停止" : "服务器已停止", at: new Date().toISOString(), error: false };
+  }
 }
-function musicStatus(state, i) {
+function musicStatus(state, i, req) {
   const ms = state.music, mi = musicInst(ms, i.name), b = ms.broadcast;
+  const capability = musicCapability(state);
+  const active = b || ms.pending;
   const [supported, supportWhy] = musicSupport(i.core, i.mc);
   const vt = state.tunnels.filter(t => t.purpose === "voice" && t.boundInstance === i.name)
     .map(t => ({ id: t.id, name: t.name, provider: t.provider, running: t.running, autoStart: t.autoStart, publicAddr: t.publicAddr || undefined, lastError: t.lastError || undefined }));
@@ -1223,15 +1246,18 @@ function musicStatus(state, i) {
   const live = vt.filter(t => t.running || ((i.status === "stopped" || i.status === "starting") && t.autoStart)).some(t => t.publicAddr);
   const rstate = !vt.length ? "none" : !addr ? "waiting" : !live && (!mi.voiceHost || mi.voiceHost === addr) ? "idle"
     : !mi.voiceFound ? "pending" : mi.voiceHost === addr ? "same" : !mi.voiceHost ? "pending" : "differ";
-  const online = i.status === "running" ? ["Steve", "Alex", "Notch_CN"] : [];
+  const online = i.status === "running" ? ["Steve", "Alex", "Robin"] : [];
   const ex = mi.exclude.split(/[,，;；\s]+/).filter(Boolean).map(s => s.toLowerCase());
-  const voice = online.filter(n => n !== "Notch_CN");
+  const voice = online.slice(0, 2);
   let view;
   if (b && b.inst === i.name) {
     const dev = MUSIC_DEVICES.find(d => d.id === b.device) || MUSIC_DEVICES[0];
-    view = { inst: i.name, phase: "live", since: b.since, mode: b.mode, source: b.mode === "process" ? `${b.exe}（PID ${b.pid}）` : "整机声音：" + dev.name,
+    const silent = !capability.canSystem && ms.permission === "denied";
+    const source = capability.canSystem ? `${b.exe}（PID ${b.pid}）` : b.program || "程序";
+    view = { inst: i.name, phase: "live", since: b.since, mode: b.mode, source: b.mode === "process" ? source : "整机声音：" + dev.name,
       volume: mi.volume, listeners: voice.filter(n => !ex.includes(n.toLowerCase())).length, buffered: 6, rttMs: 1.8, sent: 1234, dropped: 0, silent: 12, modDropped: 0, underruns: 0,
-      warning: b.mode === "system" ? "整机录音：游戏声音、语音聊天也会一起播出去" : undefined, input: "float32 2 声道 48000Hz" };
+      warningCode: silent ? "zero_samples" : b.mode === "system" ? "system_capture" : undefined,
+      warning: silent ? "目标程序正在输出音频，但采样持续为零。可能没有允许录制系统音频。" : b.mode === "system" ? "整机录音：游戏声音、语音聊天也会一起播出去" : undefined, input: "float32 2 声道 48000Hz" };
   }
   return {
     inst: i.name, supported, reason: supported ? undefined : supportWhy,
@@ -1246,11 +1272,11 @@ function musicStatus(state, i) {
     remote: LOAD_FAIL[state.tunnelsLoadFail]
       ? { tunnels: null, state: "unknown", managed: false, loadErr: LOAD_FAIL[state.tunnelsLoadFail].raw, loadHint: LOAD_FAIL[state.tunnelsLoadFail].hint }
       : { tunnels: vt, addr: addr || undefined, state: rstate, managed: !!addr && mi.voiceHost === addr },
-    players: { known: true, voice: voice.filter(n => !ex.includes(n.toLowerCase())), excluded: voice.filter(n => ex.includes(n.toLowerCase())), noVoice: online.includes("Notch_CN") ? ["Notch_CN"] : [], incompatible: [] },
-    capability: { ...MUSIC_CAPS[ms.cap], warning: MUSIC_WARNING }, systemConfirmed: ms.systemConfirmed,
+    players: { known: true, voice: voice.filter(n => !ex.includes(n.toLowerCase())), excluded: voice.filter(n => ex.includes(n.toLowerCase())), noVoice: online.slice(2), incompatible: [] },
+    capability, systemConfirmed: ms.systemConfirmed, starting: ms.pending?.inst === i.name,
     settings: { exclude: mi.exclude, volume: mi.volume, mode: mi.mode || undefined, exe: mi.exe || undefined },
-    broadcast: view, elsewhere: b && b.inst !== i.name ? b.inst : undefined, last: !view && mi.last ? mi.last : undefined,
-    restart: mi.restart.length ? mi.restart : undefined, local: ms.local,
+    broadcast: view, elsewhere: active && active.inst !== i.name ? active.inst : undefined, last: !view && mi.last ? mi.last : undefined,
+    restart: mi.restart.length ? mi.restart : undefined, local: ms.local ?? authOf(state, req).local,
     guide: "服务器开了「MineDeck 音乐共享」：房主电脑上放的歌，会通过 Simple Voice Chat（简单语音聊天）播给大家。\n" +
       (mi.svc ? `1. 客户端装 Simple Voice Chat，和服务器同一个版本最稳妥：服务器装的是 ${mi.svcVersion}。\n` : "1. 客户端装 Simple Voice Chat，版本和服务器的一样（问房主要）。\n") +
       "2. 进服后按 V 打开语音菜单，点「调整音量」，找到「MineDeck 音乐共享」：拉到 0 就只静音音乐，不影响别人说话。" +
@@ -1294,12 +1320,23 @@ async function musicHandler(state, req, res, p, m, seg) {
     const { running, online, lastError, credBroken, hasCredential, serverFromSettings, ...added } = tunnelView(rec);
     return ok(res, added);
   }
+  const capability = musicCapability(state);
+  const local = ms.local ?? authOf(state, req).local;
+  const sources = ms.sources || (capability.canSystem ? MUSIC_SOURCES : MAC_SOURCES);
   if (p === "/api/music/sources" && m === "GET") {
-    if (!ms.local) return err(res, 403, MUSIC_LOCAL_START);
-    return ok(res, { capability: { ...MUSIC_CAPS[ms.cap], warning: MUSIC_WARNING }, systemConfirmed: ms.systemConfirmed, sources: MUSIC_SOURCES, devices: MUSIC_DEVICES, device: ms.device });
+    if (!local) return err(res, 403, MUSIC_LOCAL_START);
+    return ok(res, { capability, systemConfirmed: ms.systemConfirmed, sources: capability.mode ? sources : [], devices: capability.canSystem ? MUSIC_DEVICES : [], device: ms.device });
+  }
+  if (p === "/api/music/open-settings" && m === "POST") {
+    if (!local) return err(res, 403, "「打开系统设置」仅支持在本机操作");
+    if (Object.keys(await readBody(req)).length) return err(res, 400, "无法打开系统设置");
+    if (capability.canSystem || !capability.canProcess) return err(res, 400, "本机不支持打开系统音频录制权限设置");
+    ms.settingsOpened++;
+    return ok(res, "ok");
   }
   if (p === "/api/music/confirm-system" && m === "POST") {
-    if (!ms.local) return err(res, 403, "整机录音的提醒要在这台电脑上确认");
+    if (!local) return err(res, 403, "整机录音的提醒要在这台电脑上确认");
+    if (!capability.canSystem) return err(res, 400, capability.canProcess ? "本机仅支持按程序采集音频" : "本机不支持音频采集");
     ms.systemConfirmed = true;
     return ok(res, "ok");
   }
@@ -1309,9 +1346,10 @@ async function musicHandler(state, req, res, p, m, seg) {
   const mi = musicInst(ms, name);
   const [supported, supportWhy] = musicSupport(i.core, i.mc);
   const b = await readBody(req);
-  if (!sub && m === "GET") return ok(res, musicStatus(state, i));
+  if (!sub && m === "GET") return ok(res, musicStatus(state, i, req));
   if (sub === "start" && m === "POST") {
-    if (!ms.local) return err(res, 403, MUSIC_LOCAL_START);
+    if (!local) return err(res, 403, MUSIC_LOCAL_START);
+    if (ms.pending) return err(res, 409, "正在开始广播，请稍候");
     if (!["process", "system"].includes(b.mode)) return err(res, 400, "参数 mode 只能是 process、system 之一");
     if (ms.broadcast) return err(res, 409, ms.broadcast.inst === name ? `已经在给「${name}」广播了` : `正在给「${ms.broadcast.inst}」广播：同一时间只能有一个广播，先停掉它`);
     if (!supported) return err(res, 400, supportWhy);
@@ -1320,14 +1358,31 @@ async function musicHandler(state, req, res, p, m, seg) {
     if (mi.restart.includes("Simple Voice Chat")) return err(res, 400, "Simple Voice Chat 装好以后还没重启服务器：重启后才能广播");
     if (mi.restart.includes("桥接模组")) return err(res, 400, "桥接模组装好以后还没重启服务器：重启后才能广播");
     if (!mi.svc) return err(res, 400, "mods 里没有 Simple Voice Chat：音乐要靠它推给玩家");
+    if (!capability.mode) return err(res, 400, "本机不支持音频采集");
+    if (b.mode === "system" && !capability.canSystem) return err(res, 400, "本机仅支持按程序采集音频");
+    if (b.mode === "process" && !capability.canProcess) return err(res, 400, `当前系统（${capability.os}）仅支持整机录音，单程序采集需要 Windows 11`);
     if (b.mode === "process" && !b.pid) return err(res, 400, "先在列表里选一个正在出声的程序");
     if (b.mode === "system" && !ms.systemConfirmed) return err(res, 409, MUSIC_WARNING);
     if (b.mode === "system" && b.device) ms.device = b.device;
+    if (!capability.canSystem && ms.permission === "waiting") {
+      const proceed = await new Promise(resolve => {
+        const pending = { inst: name, finish: resolve };
+        ms.pending = pending;
+        res.once("close", () => pending.finish(false));
+      });
+      ms.pending = null;
+      if (!proceed || i.status !== "running") return err(res, 409, "已取消，未开始广播", "", { canceled: true });
+    }
     ms.broadcast = { inst: name, mode: b.mode, pid: b.pid || 0, exe: b.exe || "", device: b.device || ms.device, since: new Date().toISOString() };
+    if (!capability.canSystem) ms.broadcast.program = sources.find(s => s.pid === b.pid)?.name;
     mi.mode = b.mode; if (b.exe) mi.exe = b.exe; mi.last = null;
     return ok(res, musicStatus(state, i).broadcast);
   }
   if (sub === "stop" && m === "POST") {
+    if (ms.pending?.inst === name) {
+      ms.pending.finish(false);
+      return ok(res, "ok");
+    }
     if (!ms.broadcast || ms.broadcast.inst !== name) return err(res, 400, `没在给「${name}」广播`);
     ms.broadcast = null;
     mi.last = { reason: "用户停止", at: new Date().toISOString(), error: false };
@@ -5239,6 +5294,7 @@ function handler(state, ui, portOf) {
         };
         const appData = {
           version: state.version,
+          musicCapture: musicCapture(state),
           platform: state.platform || "windows",
           headless: !!state.headless,
           https: httpsOn,
@@ -8176,7 +8232,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   }
   if (sub === "music" && !seg[5] && m === "GET") {
     musicSync(state);
-    const v = musicStatus(state, i);
+    const v = musicStatus(state, i, req);
     if (s4.musicVoicePort && name in s4.musicVoicePort) {
       v.voice = { ...(v.voice || {}), found: true, port: s4.musicVoicePort[name] };
     }
@@ -9202,7 +9258,7 @@ function sfVoiceView(state, i, req) {
     port: found ? (port === -1 ? sfPort(i) : port) : 24454, portFrom: found ? "config" : "default",
     ask: sfState(state).ask[i.name] || "",
     // 同后端 musicshare.Voice：Linux 上不开放音乐共享；装没装桥接模组另算，核心和版本支持才照实报（Linux 上也报）
-    music: musicSupport(i.core, i.mc)[0] && state.platform !== "linux", bridge: musicSupport(i.core, i.mc)[0] && !!mi.bridge,
+    music: musicSupport(i.core, i.mc)[0] && musicCapture(state), bridge: musicSupport(i.core, i.mc)[0] && !!mi.bridge,
     remote: ms.remote, local, canManage,
   };
   if (game) {

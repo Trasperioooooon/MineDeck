@@ -963,6 +963,12 @@
 .ex-src .ex-cm b { font-size: var(--fs-text); font-weight: var(--fw-medium); line-height: var(--lh-small); color: var(--text); }
 .ex-src.is-on .ex-cm b { color: var(--accent-text); }
 .ex-src .ex-c2 { color: var(--faint); }
+.ex-mus.is-process-only .ex-src .ex-cm b,
+.ex-mus.is-process-only .ex-lvt b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ex-mus.is-process-only .ex-lvt,
+.ex-mus.is-process-only .ex-live > [aria-live] { max-width: 100%; }
+.ex-mus.is-process-only .ex-warn { text-align: left; }
+.ex-mus .ex-wait:not(:hover):not(:focus-visible) { color: var(--muted); opacity: var(--op-disabled); }
 
 .ex-sys {
   display: flex;
@@ -1200,6 +1206,9 @@ html[data-narrow] .ex-scroll-box.is-none { min-height: var(--h-bar); }
 html[data-narrow] .ex-scroll-box:not(.is-none) .ex-none { visibility: hidden; }
 html[data-narrow] .ex-side > .ex-lis { flex: none; }
 html[data-narrow] .ex-live { padding: var(--sp-16) 0; }
+html[data-narrow] .ex-mus.is-process-only .ex-live { padding: var(--sp-8) 0; gap: var(--sp-8); }
+html[data-narrow] .ex-mus.is-process-only .ex-warn > span { text-wrap: balance; }
+html[data-narrow] .ex-mus.is-process-only .ex-warn > .k-btn { min-height: var(--h-btn); }
 
 /* 栏目头：标题、计数、右上角的键放不下就折行 */
 html[data-narrow] .ex-hd { height: auto; min-height: var(--h-chip); flex-wrap: wrap; row-gap: var(--sp-4); }

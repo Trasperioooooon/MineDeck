@@ -75,9 +75,13 @@ module.exports = {
     }), ["防火墙", "", "macOS 询问是否允许传入连接时，请选择「允许」", 0], "防火墙一栏");
   },
 
-  "Mac 窗口：扩展里没有音乐共享，直接打开它的地址回到别的子页": async t => {
+  "Mac 窗口：有采集能力时开放音乐共享，旧系统隐藏入口并拦住直接地址": async t => {
     await t.state(MAC);
-    const page = await t.open(instUrl(FORGE, "ext/gameai"), { host: "mac" });
+    let page = await t.open(instUrl(FORGE, "ext/music"), { host: "mac" });
+    await page.waitForSelector(".ex-mus .ex-src");
+    t.eq(await page.locator(".in-snav .in-sub").evaluateAll(els => els.map(b => b.dataset.sub)), ["gameai", "companion", "music"], "支持按程序采集");
+    await t.state({ music: { cap: "none" } });
+    page = await t.open(instUrl(FORGE, "ext/gameai"), { host: "mac" });
     await page.waitForSelector(".in-snav .in-sub");
     t.eq(await page.evaluate(() => [...document.querySelectorAll(".in-snav .in-sub")].map(b => b.dataset.sub)), ["gameai", "companion"], "扩展的子页");
     await page.evaluate(h => { location.hash = h; }, instUrl(FORGE, "ext/music"));

@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/bridge"
 	"minedeck/internal/inst"
+	"minedeck/internal/music"
 	"minedeck/internal/musicshare"
 	"minedeck/internal/ops"
 	"minedeck/internal/tunnel"
@@ -71,7 +73,7 @@ func TestMusicOpsPermissions(t *testing.T) {
 		avail[op.Name] = true
 	}
 	for name, want := range map[string]bool{"music.status": true, "music.bridge.install": true, "music.svc.install": true, "music.voicehost.set": true,
-		"music.start": false, "music.stop": false, "music.sources": false, "music.settings.set": false, "music.system.confirm": false} {
+		"music.start": false, "music.stop": false, "music.sources": false, "music.settings.set": false, "music.settings.open": false, "music.system.confirm": false} {
 		if avail[name] != want {
 			t.Errorf("助手能不能用 %s：%v，应为 %v", name, avail[name], want)
 		}
@@ -81,7 +83,7 @@ func TestMusicOpsPermissions(t *testing.T) {
 		t.Errorf("AI 开始广播应为 403：%v", err)
 	}
 	lan := ops.Caller{Source: ops.SrcLAN, Actor: "192.168.1.5"}
-	for _, name := range []string{"music.start", "music.sources", "music.system.confirm"} {
+	for _, name := range []string{"music.start", "music.sources", "music.system.confirm", "music.settings.open"} {
 		if _, err := reg.Do(ctx, lan, name, ops.Args(`{"inst":"模组服","mode":"system"}`)); ops.CodeOf(err) != 403 {
 			t.Errorf("局域网调用 %s 应为 403：%v", name, err)
 		}
@@ -113,6 +115,44 @@ func TestMusicOpsPermissions(t *testing.T) {
 	st, err := reg.Do(ctx, ui, "music.status", ops.Args(`{"inst":"生存服"}`))
 	if err != nil || st.(*musicshare.Status).Supported {
 		t.Errorf("Paper 不支持音乐共享：%+v %v", st, err)
+	}
+}
+
+func TestOpenAudioSettingsLocalOnly(t *testing.T) {
+	t.Cleanup(app.SetLinuxHeadlessForTest(false))
+	reg, _ := newCatalog(t)
+	orig := openAudioSettings
+	t.Cleanup(func() { openAudioSettings = orig })
+	calls := 0
+	var failure error
+	openAudioSettings = func(context.Context) error {
+		calls++
+		return failure
+	}
+	const op = "music.settings.open"
+	for _, caller := range []ops.Caller{
+		{Source: ops.SrcLAN}, {Source: ops.SrcLAN, RemoteAdmin: true},
+		{Source: ops.SrcAssistant, Local: true}, {Source: ops.SrcMCP, Local: true},
+		{Source: ops.SrcSchedule, Local: true}, {Source: ops.SrcGameChat, Local: true},
+	} {
+		if _, err := reg.Do(t.Context(), caller, op, nil); ops.CodeOf(err) != 403 || calls != 0 {
+			t.Fatalf("应拒绝 %s 打开系统设置，%v，调用次数 %d", caller.Source, err, calls)
+		}
+	}
+	local := ops.Caller{Source: ops.SrcUI, Local: true}
+	if _, err := reg.Do(t.Context(), local, op, ops.Args(`{"url":"about:blank"}`)); ops.CodeOf(err) != 400 || calls != 0 {
+		t.Fatalf("不应接受传入的地址，%v，调用次数 %d", err, calls)
+	}
+	if _, err := reg.Do(t.Context(), local, op, nil); err != nil || calls != 1 {
+		t.Fatalf("本机无参数调用，%v，调用次数 %d", err, calls)
+	}
+	failure = music.ErrSettingsUnavailable
+	if _, err := reg.Do(t.Context(), local, op, nil); ops.CodeOf(err) != 400 || !errors.Is(err, failure) {
+		t.Fatalf("不支持打开设置，%v", err)
+	}
+	failure = errors.New("open failed")
+	if _, err := reg.Do(t.Context(), local, op, nil); ops.CodeOf(err) != 500 || !errors.Is(err, failure) {
+		t.Fatalf("应保留系统报错，%v", err)
 	}
 }
 

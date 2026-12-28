@@ -7,12 +7,23 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"minedeck/internal/music"
 )
 
-// 九个接口都通、都走操作层：vanilla 实例不支持，开始广播、装 SVC 和桥接模组报原因；开始广播、列音源、
+// 音乐接口都走操作层：vanilla 实例不支持，开始广播、装 SVC 和桥接模组报原因；开始广播、列音源、
 // 确认整机录音只能在本机；局域网可以看状态、停止广播；开始广播的尝试也写进操作记录。
 func TestMusicRoutes(t *testing.T) {
 	e := newFullEnv(t)
+	var app struct {
+		Data struct {
+			MusicCapture *bool `json:"musicCapture"`
+		} `json:"data"`
+	}
+	cap := music.Detect()
+	if err := json.Unmarshal(e.call(t, "GET", "/api/app", "", 200).Body.Bytes(), &app); err != nil || app.Data.MusicCapture == nil || *app.Data.MusicCapture != (cap.CanProcess || cap.CanSystem) {
+		t.Fatalf("程序信息未按主机能力返回音乐采集状态，能力 %+v，错误 %v", cap, err)
+	}
 	ip := "/api/instances/%E7%94%9F%E5%AD%98%E6%9C%8D" // 生存服（vanilla）
 	musicStartLocalErr := "只支持 NeoForge、Forge 服"
 	sourcesLocalCode, sourcesLocalErr := 200, ""
@@ -21,6 +32,8 @@ func TestMusicRoutes(t *testing.T) {
 		musicStartLocalErr = "Linux 无界面服务端模式不支持"
 		sourcesLocalCode, sourcesLocalErr = 400, "Linux 无界面服务端模式不支持"
 		confirmLocalCode, confirmLocalErr = 400, "Linux 无界面服务端模式不支持"
+	} else if !cap.CanSystem {
+		confirmLocalCode = 400
 	}
 	cases := []struct {
 		method, path, body string
@@ -44,6 +57,8 @@ func TestMusicRoutes(t *testing.T) {
 		{"GET", "/api/music/sources", "", sourcesLocalCode, sourcesLocalErr, nil},
 		{"POST", "/api/music/confirm-system", "", 403, "要在这台电脑上确认", []reqOpt{fromLAN}},
 		{"POST", "/api/music/confirm-system", "", confirmLocalCode, confirmLocalErr, nil},
+		{"POST", "/api/music/open-settings", "", 403, "打开系统设置", []reqOpt{fromLAN}},
+		{"POST", "/api/music/open-settings", `{"url":"about:blank"}`, 400, "打开系统设置", nil},
 	}
 	for _, c := range cases {
 		rec := e.call(t, c.method, c.path, c.body, c.code, c.opts...)
@@ -81,7 +96,7 @@ func TestMusicRoutes(t *testing.T) {
 	if err := json.Unmarshal(e.call(t, "GET", ip+"/music", "", 200).Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	wantConfirmed := runtime.GOOS != "linux"
+	wantConfirmed := cap.CanSystem
 	if d := st.Data; !d.Local || d.Supported || d.Reason == "" || d.SystemConfirmed != wantConfirmed || d.Settings.Volume != 80 || d.Settings.Exclude != "房主" || d.Guide == "" {
 		t.Errorf("状态：%+v", d)
 	}

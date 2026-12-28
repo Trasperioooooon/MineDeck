@@ -92,6 +92,7 @@ func Start(opts Options) (*Capture, error) {
 		opts.Queue = 50
 	}
 	c := &Capture{frames: make(chan Frame, opts.Queue), done: make(chan struct{}), stop: func() { close(stop) }}
+	c.info.Program = macProgramName(opts.PID)
 	s := &tapSession{c: c, gain: opts.Gain, target: target, lookup: macProcess, snapshot: macMembers, open: openMacTap}
 	if err := s.rebuild(); err != nil {
 		return nil, err
