@@ -1,6 +1,7 @@
 package musicshare
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -14,7 +15,7 @@ import (
 // StartReq 开始广播的参数。
 type StartReq struct {
 	Inst   string `json:"inst"`
-	Mode   string `json:"mode"`   // process：只录一个程序（Win11）；system：整机录音
+	Mode   string `json:"mode"`   // process：只录一个程序；system：整机录音
 	PID    uint32 `json:"pid"`    // 只录一个程序时：进程号
 	Exe    string `json:"exe"`    // 只录一个程序时：程序名（只用来显示和记住这次的选择）
 	Device string `json:"device"` // 整机录音时：播放设备 ID；空用上次选的，没选过用系统默认
@@ -22,24 +23,25 @@ type StartReq struct {
 
 // BroadcastView 广播的状态（给界面）。
 type BroadcastView struct {
-	Inst       string  `json:"inst"`
-	Phase      string  `json:"phase"` // connecting 连接中 | live 正在播 | retrying 断线重连中
-	Since      string  `json:"since"` // 开始的时间
-	Mode       string  `json:"mode"`
-	Source     string  `json:"source"` // 在录什么
-	Volume     int     `json:"volume"`
-	Listeners  int     `json:"listeners"` // 听众数（桥接模组报的）；还没连上时为 -1
-	Buffered   int     `json:"buffered"`  // 模组缓冲里的帧
-	RTTMs      float64 `json:"rttMs"`
-	Sent       uint64  `json:"sent"`       // 发给模组的帧
-	Dropped    uint64  `json:"dropped"`    // 没连上、或者发不及丢掉的帧
-	Silent     uint64  `json:"silent"`     // 静音、没发的帧
-	ModDropped uint32  `json:"modDropped"` // 模组缓冲满了丢掉的
-	Underruns  uint32  `json:"underruns"`  // 模组缓冲取空的次数
-	LastError  string  `json:"lastError,omitempty"`
-	Busy       bool    `json:"busy,omitempty"`    // 模组那边已经有别的广播连接
-	Warning    string  `json:"warning,omitempty"` // 整机录音的提醒
-	Input      string  `json:"input,omitempty"`   // 采集格式
+	Inst        string  `json:"inst"`
+	Phase       string  `json:"phase"` // connecting 连接中 | live 正在播 | retrying 断线重连中
+	Since       string  `json:"since"` // 开始的时间
+	Mode        string  `json:"mode"`
+	Source      string  `json:"source"` // 在录什么
+	Volume      int     `json:"volume"`
+	Listeners   int     `json:"listeners"` // 听众数（桥接模组报的）；还没连上时为 -1
+	Buffered    int     `json:"buffered"`  // 模组缓冲里的帧
+	RTTMs       float64 `json:"rttMs"`
+	Sent        uint64  `json:"sent"`       // 发给模组的帧
+	Dropped     uint64  `json:"dropped"`    // 没连上、或者发不及丢掉的帧
+	Silent      uint64  `json:"silent"`     // 静音、没发的帧
+	ModDropped  uint32  `json:"modDropped"` // 模组缓冲满了丢掉的
+	Underruns   uint32  `json:"underruns"`  // 模组缓冲取空的次数
+	LastError   string  `json:"lastError,omitempty"`
+	Busy        bool    `json:"busy,omitempty"` // 模组那边已经有别的广播连接
+	Warning     string  `json:"warning,omitempty"`
+	WarningCode string  `json:"warningCode,omitempty"`
+	Input       string  `json:"input,omitempty"` // 采集格式
 }
 
 // EndView 上一次广播是怎么结束的。
@@ -57,17 +59,15 @@ const (
 )
 
 type broadcast struct {
-	s       *Service
-	inst    string
-	mode    music.Mode
-	source  string
-	warning string
-	input   string
-	since   time.Time
-	cap     Capturer
-	cli     *bridge.Client
-	volume  atomic.Int32
-	silent  atomic.Uint64
+	s      *Service
+	inst   string
+	mode   music.Mode
+	source string
+	since  time.Time
+	cap    Capturer
+	cli    *bridge.Client
+	volume atomic.Int32
+	silent atomic.Uint64
 
 	stopOnce sync.Once
 	stopc    chan struct{}
@@ -85,6 +85,11 @@ func modeName(m music.Mode) string {
 // Start 开始广播：检查服务器、桥接模组、SVC；整机录音要先确认过；保证桥接模组的配置能用
 // （刚改过就等模组重读一次再连）；开始采集，连上桥接模组推音频。同一时间只能有一个广播。
 func (s *Service) Start(req StartReq) (*BroadcastView, error) {
+	return s.StartContext(context.Background(), req)
+}
+
+// StartContext 允许在采集准备好之前取消。已经开始的广播不依赖请求的生命周期。
+func (s *Service) StartContext(ctx context.Context, req StartReq) (*BroadcastView, error) {
 	s.mu.Lock()
 	if b := s.cur; b != nil {
 		s.mu.Unlock()
@@ -93,20 +98,22 @@ func (s *Service) Start(req StartReq) (*BroadcastView, error) {
 		}
 		return nil, errorf(409, "正在给「%s」广播。同一时间只能有一个。先停掉正在进行的。", b.inst)
 	}
-	if s.starting {
+	if s.starting != nil {
 		s.mu.Unlock()
 		return nil, errorf(409, "正在开始广播，请稍候")
 	}
-	s.starting = true
-	confirmed := s.set.SystemConfirmed
-	device := s.set.Device
+	ctx, cancel := context.WithCancel(ctx)
+	pending := &pendingStart{inst: req.Inst, cancel: cancel}
+	s.starting = pending
 	bridgePending := s.restart[req.Inst][restartBridge]
 	svcPending := s.restart[req.Inst][restartSVC]
-	vol := s.set.Instances[req.Inst].volume()
 	s.mu.Unlock()
 	defer func() {
+		cancel()
 		s.mu.Lock()
-		s.starting = false
+		if s.starting == pending {
+			s.starting = nil
+		}
 		s.mu.Unlock()
 	}()
 
@@ -137,25 +144,11 @@ func (s *Service) Start(req StartReq) (*BroadcastView, error) {
 		return nil, errorf(400, "mods 里没有 Simple Voice Chat：音乐要靠它推给玩家")
 	}
 
-	var opts music.Options
-	switch req.Mode {
-	case "process":
-		if req.PID == 0 {
-			return nil, errorf(400, "先在列表里选一个正在出声的程序")
-		}
-		opts = music.Options{Mode: music.ModeProcess, PID: req.PID}
-	case "system":
-		if !confirmed {
-			return nil, &Error{Code: 409, Err: ErrNeedConfirm}
-		}
-		if req.Device != "" {
-			device = req.Device
-		}
-		opts = music.Options{Mode: music.ModeSystem, Device: device}
-	default:
-		return nil, errorf(400, "采集方式只能是 process（只录一个程序）或 system（整机录音）")
+	cap := s.d.Detect()
+	opts, err := s.captureOptions(req, cap)
+	if err != nil {
+		return nil, err
 	}
-	opts.Queue = 50
 
 	_, changed, err := bridge.EnsureConfig(info.Dir, bridge.EnsureOptions{Avoid: s.portsInUse(req.Inst)})
 	if err != nil {
@@ -166,42 +159,59 @@ func (s *Service) Start(req StartReq) (*BroadcastView, error) {
 		notBefore = time.Now().Add(s.d.settle)
 	}
 
-	c, err := s.d.StartCapture(opts)
+	c, err := s.waitCapture(ctx, req.Inst, opts)
+	if err == errStartCanceled {
+		return nil, err
+	}
 	if err != nil {
+		if !cap.CanSystem {
+			return nil, errorf(400, "无法采集该程序的音频：%v。可选择其他程序重试。", err)
+		}
 		if opts.Mode == music.ModeProcess {
 			return nil, errorf(400, "只录这个程序没成功：%v。可以换一个程序试试，或者在高级选项里改用整机录音", err)
 		}
 		return nil, errorf(400, "整机录音没成功：%v", err)
 	}
 	si := c.Info()
-	b := &broadcast{s: s, inst: req.Inst, mode: opts.Mode, since: time.Now(), cap: c, input: si.Input,
+	b := &broadcast{s: s, inst: req.Inst, mode: opts.Mode, since: time.Now(), cap: c,
 		stopc: make(chan struct{}), pumped: make(chan struct{}), done: make(chan struct{})}
 	label := ""
 	if opts.Mode == music.ModeProcess {
-		exe := req.Exe
-		if exe == "" {
-			exe = "程序"
+		label = req.Exe
+		if !cap.CanSystem {
+			label = si.Program
 		}
-		b.source = fmt.Sprintf("%s（PID %d）", exe, req.PID)
-		label = exe
+		if label == "" {
+			label = "程序"
+		}
+		b.source = label
+		if cap.CanSystem {
+			b.source = fmt.Sprintf("%s（PID %d）", label, req.PID)
+		}
 	} else {
 		dev := si.Device
 		if dev == "" {
 			dev = "默认播放设备"
 		}
 		b.source = "整机声音：" + dev
-		b.warning = music.SystemWarning
 		label = "整机声音"
 	}
-	b.volume.Store(int32(vol))
 	o := bridge.Options{Dir: info.Dir, Name: "MineDeck：" + label, NotBefore: notBefore,
 		Logf: func(format string, a ...any) { s.log(req.Inst, format, a...) }}
 	if s.d.clientOpts != nil {
 		s.d.clientOpts(&o)
 	}
-	b.cli = bridge.Start(o)
-
+	// 取消与接管采集流在同一把锁下决定。原生调用返回时服务器可能已经停了。
+	running := s.serverRunning(req.Inst)
 	s.mu.Lock()
+	if !running || ctx.Err() != nil || s.starting != pending {
+		s.mu.Unlock()
+		_ = c.Stop()
+		return nil, errStartCanceled
+	}
+	s.starting = nil
+	b.volume.Store(int32(s.set.Instances[req.Inst].volume()))
+	b.cli = bridge.Start(o)
 	s.cur = b
 	delete(s.last, req.Inst)
 	is := s.instSet(req.Inst)
@@ -222,14 +232,28 @@ func (s *Service) Start(req StartReq) (*BroadcastView, error) {
 
 // Stop 用户停止广播。
 func (s *Service) Stop(name string) error {
-	s.mu.Lock()
-	b := s.cur
-	s.mu.Unlock()
-	if b == nil || b.inst != name {
+	if name == "" || !s.stopBroadcast(name, "用户停止", endUser) {
 		return errorf(400, "没在给「%s」广播", name)
 	}
-	b.stop("用户停止", endUser)
 	return nil
+}
+
+// 退出时 name 为空，实例事件和用户操作只停止指定实例的启动请求或广播。
+func (s *Service) stopBroadcast(name, reason string, kind int) bool {
+	s.mu.Lock()
+	if p := s.starting; p != nil && (name == "" || p.inst == name) {
+		s.starting = nil
+		p.cancel()
+		s.mu.Unlock()
+		return true
+	}
+	b := s.cur
+	s.mu.Unlock()
+	if b == nil || name != "" && b.inst != name {
+		return false
+	}
+	b.stop(reason, kind)
+	return true
 }
 
 // Current 正在广播的实例；没有时为空。
@@ -320,9 +344,10 @@ func (b *broadcast) stop(reason string, kind int) {
 
 func (b *broadcast) view() *BroadcastView {
 	st := b.cli.State()
+	si := b.cap.Info()
 	v := &BroadcastView{Inst: b.inst, Phase: string(st.Phase), Since: b.since.Format(time.RFC3339), Mode: modeName(b.mode),
 		Source: b.source, Volume: int(b.volume.Load()), Listeners: -1, RTTMs: st.RTTMs, Sent: st.Sent, Dropped: st.Dropped,
-		Silent: b.silent.Load(), LastError: st.LastError, Busy: st.Busy, Warning: b.warning, Input: b.input}
+		Silent: b.silent.Load(), LastError: st.LastError, Busy: st.Busy, Warning: si.Warning, WarningCode: si.WarningCode, Input: si.Input}
 	if st.Phase == bridge.PhaseStopped {
 		v.Phase = string(bridge.PhaseRetrying) // 收尾中
 	}

@@ -117,7 +117,7 @@ func (c *cat) musicOps() {
 			"exe":    ops.String("只录一个程序时：程序名（只用来显示，下次默认选它）").Len(0, 260),
 			"device": ops.String("整机录音时：播放设备的 ID（见 music.sources）；不填用上次选的，没选过用系统默认").Len(0, 512),
 		}, "mode"),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			if isLinuxHeadless() {
 				return nil, headlessUnsupportedErr("开始音乐广播")
 			}
@@ -125,7 +125,7 @@ func (c *cat) musicOps() {
 			if err != nil {
 				return nil, err
 			}
-			v, err := c.Music.Start(musicshare.StartReq{Inst: p.Inst, Mode: p.Mode, PID: p.PID, Exe: p.Exe, Device: p.Device})
+			v, err := c.Music.StartContext(ctx, musicshare.StartReq{Inst: p.Inst, Mode: p.Mode, PID: p.PID, Exe: p.Exe, Device: p.Device})
 			if err != nil {
 				return nil, musicErr(err)
 			}

@@ -101,7 +101,7 @@ type Service struct {
 
 	mu       sync.Mutex
 	cur      *broadcast
-	starting bool
+	starting *pendingStart
 	last     map[string]EndView         // 实例 → 上一次广播是怎么结束的
 	restart  map[string]map[string]bool // 实例 → 要重启服务器才生效的改动（restartBridge、restartVoiceHost、restartSVC）
 	watches  map[string]*voiceWatch
@@ -186,12 +186,7 @@ func ShutdownAll(reason string) {
 
 // Shutdown 停掉这个 Service 的广播。
 func (s *Service) Shutdown(reason string) {
-	s.mu.Lock()
-	b := s.cur
-	s.mu.Unlock()
-	if b != nil {
-		b.stop(reason, endAuto)
-	}
+	s.stopBroadcast("", reason, endAuto)
 }
 
 func (s *Service) settingsPath() string { return filepath.Join(s.d.Dir, "settings.json") }
@@ -249,13 +244,11 @@ func (s *Service) HandleEvent(e events.Event) {
 		}
 	case "instance.stop", "instance.crash":
 		name, _ := e.Data["instance"].(string)
-		s.stopWatch(name)
-		s.mu.Lock()
-		b := s.cur
-		s.mu.Unlock()
-		if b != nil && b.inst == name {
-			b.stop("服务器已停止", endAuto)
+		if name == "" {
+			return
 		}
+		s.stopWatch(name)
+		s.stopBroadcast(name, "服务器已停止", endAuto)
 	case "tunnel.up":
 		id, _ := e.Data["id"].(string)
 		for _, t := range s.d.Tunnels.List() {

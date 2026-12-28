@@ -52,6 +52,12 @@ func (m Mode) String() string {
 // SystemWarning 是整机录音时要给用户看的提醒。
 const SystemWarning = "整机录音会把游戏声音、语音聊天等一起录进去；主机自己也在这台电脑上玩时，别人说话会被再广播一遍，形成回声。"
 
+// WarningCode 标识观测到的状态。零采样不能证明用户拒绝了授权。
+const (
+	WarningSystem      = "system_capture"
+	WarningZeroSamples = "zero_samples"
+)
+
 // Capability 是能力检测的结果。
 type Capability struct {
 	Major, Minor, Build   uint32
@@ -161,6 +167,7 @@ type Options struct {
 // StreamInfo 是采集流协商出的结果。
 type StreamInfo struct {
 	Mode          Mode
+	Program       string // macOS 上的程序显示名
 	Device        string // 整机录音时的设备名
 	Format        string // 生效的初始化格式（Format* 之一）
 	Input         string // 采集流的格式，如「float32 2 声道 48000Hz」
@@ -168,6 +175,7 @@ type StreamInfo struct {
 	SystemConvert bool   // 是否让系统转换格式（AUTOCONVERTPCM | SRC_DEFAULT_QUALITY）
 	BufferFrames  uint32 // 设备缓冲区的采样帧数
 	Warning       string // 非空时要提醒用户
+	WarningCode   string
 }
 
 // ErrProcessExited 表示按进程录音的目标进程已经退出。

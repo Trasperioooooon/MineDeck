@@ -388,6 +388,7 @@ func (s *session) startStream() error {
 	s.info.BufferFrames = n
 	if s.opts.Mode == ModeSystem {
 		s.info.Warning = SystemWarning
+		s.info.WarningCode = WarningSystem
 	}
 	return nil
 }

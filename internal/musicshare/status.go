@@ -41,6 +41,7 @@ type Status struct {
 	Capability      CapView        `json:"capability"`
 	SystemConfirmed bool           `json:"systemConfirmed"`
 	Settings        SettingsView   `json:"settings"`
+	Starting        bool           `json:"starting,omitempty"`  // 等待系统授权时也可停止
 	Broadcast       *BroadcastView `json:"broadcast,omitempty"` // 正在给这个实例广播
 	Elsewhere       string         `json:"elsewhere,omitempty"` // 正在给别的实例广播：那个实例的名字
 	Last            *EndView       `json:"last,omitempty"`      // 上一次广播是怎么结束的
@@ -96,6 +97,13 @@ func (s *Service) Status(name string) (*Status, error) {
 		st.Settings.Mode, st.Settings.Exe = is.Mode, is.Exe
 	}
 	b := s.cur
+	if p := s.starting; p != nil && st.Capability.CanProcess && !st.Capability.CanSystem {
+		if p.inst == name {
+			st.Starting = true
+		} else {
+			st.Elsewhere = p.inst
+		}
+	}
 	if last, ok := s.last[name]; ok {
 		st.Last = &last
 	}

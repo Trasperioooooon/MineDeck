@@ -32,6 +32,8 @@ func TestMusicRoutes(t *testing.T) {
 		musicStartLocalErr = "Linux 无界面服务端模式不支持"
 		sourcesLocalCode, sourcesLocalErr = 400, "Linux 无界面服务端模式不支持"
 		confirmLocalCode, confirmLocalErr = 400, "Linux 无界面服务端模式不支持"
+	} else if !cap.CanSystem {
+		confirmLocalCode = 400
 	}
 	cases := []struct {
 		method, path, body string
@@ -92,7 +94,7 @@ func TestMusicRoutes(t *testing.T) {
 	if err := json.Unmarshal(e.call(t, "GET", ip+"/music", "", 200).Body.Bytes(), &st); err != nil {
 		t.Fatal(err)
 	}
-	wantConfirmed := runtime.GOOS != "linux"
+	wantConfirmed := cap.CanSystem
 	if d := st.Data; !d.Local || d.Supported || d.Reason == "" || d.SystemConfirmed != wantConfirmed || d.Settings.Volume != 80 || d.Settings.Exclude != "房主" || d.Guide == "" {
 		t.Errorf("状态：%+v", d)
 	}

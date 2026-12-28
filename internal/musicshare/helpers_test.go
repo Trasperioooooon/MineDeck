@@ -117,6 +117,7 @@ type fakeCap struct {
 	opts   music.Options
 	frames chan music.Frame
 	mu     sync.Mutex
+	info   music.StreamInfo
 	closed bool
 	err    error
 	seq    uint64
@@ -124,10 +125,9 @@ type fakeCap struct {
 
 func (c *fakeCap) Frames() <-chan music.Frame { return c.frames }
 func (c *fakeCap) Info() music.StreamInfo {
-	if c.opts.Mode == music.ModeSystem {
-		return music.StreamInfo{Mode: c.opts.Mode, Device: "扬声器（假的）", Input: "float32 2 声道 48000Hz"}
-	}
-	return music.StreamInfo{Mode: c.opts.Mode, Input: "float32 2 声道 48000Hz"}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.info
 }
 
 func (c *fakeCap) Err() error {
@@ -191,6 +191,10 @@ func (f *capFactory) start(o music.Options) (Capturer, error) {
 		return nil, f.fail
 	}
 	c := &fakeCap{opts: o, frames: make(chan music.Frame, 50)}
+	c.info = music.StreamInfo{Mode: o.Mode, Input: "float32 2 声道 48000Hz"}
+	if o.Mode == music.ModeSystem {
+		c.info.Device, c.info.Warning, c.info.WarningCode = "扬声器（假的）", music.SystemWarning, music.WarningSystem
+	}
 	f.caps = append(f.caps, c)
 	return c, nil
 }

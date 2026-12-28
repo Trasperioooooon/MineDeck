@@ -57,6 +57,7 @@ func (s *tapSession) run(stop <-chan struct{}) {
 	if err != nil || s.invalid() {
 		s.discardFrames()
 	}
+	s.resetSilence()
 	if closeErr := s.close(); closeErr != nil {
 		err = errors.Join(err, closeErr)
 	}
@@ -129,6 +130,10 @@ func (s *tapSession) step(scan bool) error {
 	if s.invalid() {
 		return s.rebuild()
 	}
+	// 授权后旧 tap 可能仍只交付零采样。只在本次扫描确认目标仍有输出后重建。
+	if scan && s.input != nil && s.meter.retry(s.input.format.Rate) {
+		return s.replaceInput()
+	}
 	return nil
 }
 
@@ -152,17 +157,27 @@ func (s *tapSession) close() error {
 	}
 	in := s.input
 	s.input, s.members, s.conv = nil, nil, nil
-	s.meter = silenceMeter{}
 	s.c.mu.Lock()
-	s.c.info.Warning = ""
 	s.c.stats = s.c.stats.withCallbacks(s.c.tapRing)
 	s.c.tapRing = nil
 	s.c.mu.Unlock()
 	return in.close()
 }
 
-// 必须先停止交付并丢弃旧队列，再核验目标。新设备有独立的环形缓冲、重采样器和分帧缓存。
+func (s *tapSession) resetSilence() {
+	s.meter = silenceMeter{}
+	s.c.mu.Lock()
+	s.c.info.Warning, s.c.info.WarningCode = "", ""
+	s.c.mu.Unlock()
+}
+
 func (s *tapSession) rebuild() error {
+	s.resetSilence()
+	return s.replaceInput()
+}
+
+// 必须先停止交付并丢弃旧队列，再核验目标。新设备有独立的环形缓冲、重采样器和分帧缓存。
+func (s *tapSession) replaceInput() error {
 	deadline := time.Now().Add(tapRetryLimit)
 	changed := s.invalid()
 	var last error
@@ -194,6 +209,9 @@ func (s *tapSession) rebuild() error {
 			continue
 		}
 		if err != nil {
+			if err == errNoOutput {
+				s.resetSilence()
+			}
 			return err
 		}
 		if changed || last != nil {
@@ -210,6 +228,34 @@ func (s *tapSession) rebuild() error {
 	}
 }
 
+// 运行中重建 tap 也可能等系统授权。停止后不再接收结果，由打开输入的协程释放迟到的资源。
+func (s *tapSession) openInput(members []tapMember) (*tapInput, error) {
+	if s.stop == nil {
+		return s.open(members) // 首次启动由广播服务处理等待和取消。
+	}
+	type result struct {
+		input *tapInput
+		err   error
+	}
+	ready := make(chan result)
+	go func() {
+		in, err := s.open(members)
+		select {
+		case ready <- result{in, err}:
+		case <-s.stop:
+			if in != nil {
+				_ = in.close()
+			}
+		}
+	}()
+	select {
+	case r := <-ready:
+		return r.input, r.err
+	case <-s.stop:
+		return nil, errTapStopped
+	}
+}
+
 // 每次都重新查询音频对象。授权或设备协商结束后再核对一次，期间积压的数据不交付。
 func (s *tapSession) openVerified() error {
 	members, err := s.snapshot(s.target)
@@ -219,7 +265,10 @@ func (s *tapSession) openVerified() error {
 	if len(members) == 0 {
 		return errNoOutput
 	}
-	in, err := s.open(members)
+	in, err := s.openInput(members)
+	if err == errTapStopped {
+		return err
+	}
 	if err != nil {
 		// 创建 tap 或等待授权期间目标可能已退出。
 		if verifyErr := s.verifyTarget(); verifyErr != nil {
@@ -256,8 +305,10 @@ func (s *tapSession) openVerified() error {
 	s.lastTime, s.lost = -1, atomic.LoadUint32(&in.ring.lost)
 	s.c.mu.Lock()
 	s.c.tapRing = in.ring
-	s.c.info = StreamInfo{Mode: ModeProcess, Format: FormatNative, Input: in.format.String(),
-		Convert: conv.describe(), BufferFrames: in.bufferFrames}
+	// 重建输入时保留程序名，静音重试期间也保留警告。
+	s.c.info.Mode, s.c.info.Format = ModeProcess, FormatNative
+	s.c.info.Input, s.c.info.Convert = in.format.String(), conv.describe()
+	s.c.info.BufferFrames = in.bufferFrames
 	s.c.mu.Unlock()
 	return nil
 }
@@ -333,6 +384,11 @@ func (s *tapSession) consume(packet *tapPacket, delta *Stats) error {
 	warning := s.meter.observe(data, s.input.format)
 	s.c.mu.Lock()
 	s.c.info.Warning = warning
+	if warning != "" {
+		s.c.info.WarningCode = WarningZeroSamples
+	} else {
+		s.c.info.WarningCode = ""
+	}
 	s.c.mu.Unlock()
 	s.conv.push(data, int(packet.frames), false, func(f Frame) {
 		if s.invalid() {

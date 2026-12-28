@@ -851,6 +851,9 @@ func (s *Service) SetSettings(name string, exclude *string, volume *int) error {
 
 // ConfirmSystem 记下「这台电脑确认过整机录音的提醒」（每台电脑一次）。
 func (s *Service) ConfirmSystem() error {
+	if err := checkCaptureMode(s.d.Detect(), "system"); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.set.SystemConfirmed = true
