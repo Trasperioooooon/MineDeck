@@ -512,12 +512,10 @@ func (m *Manager) Stop(name string) error {
 	i.userStop = true
 	i.procMu.Unlock()
 
-	if send {
-		i.Console.Append("[MineDeck] 正在保存存档并停止服务器…")
-		_ = writeLine(p, stopLine(i.Core))
-	}
+	limit := stopKillAfter
+	// 先开始计时再发命令：服务端卡死、不再读输入时，写命令会一直等下去
 	go func() {
-		deadline := time.After(stopKillAfter)
+		deadline := time.After(limit)
 		tick := time.NewTicker(500 * time.Millisecond)
 		defer tick.Stop()
 		for {
@@ -542,6 +540,10 @@ func (m *Manager) Stop(name string) error {
 			}
 		}
 	}()
+	if send {
+		i.Console.Append("[MineDeck] 正在保存存档并停止服务器…")
+		_ = writeLine(p, stopLine(i.Core))
+	}
 	return nil
 }
 
@@ -587,7 +589,7 @@ func (m *Manager) CommandEcho(name, cmd, echo string) error {
 		echo = "> " + cmd
 	}
 	if stopCommand(i.Core, cmd) {
-		i.markUserStop(p) // 发之前就记下：这次退出是用户要停的，不是崩溃。用户打的命令一律照发，前一条服务端不一定认得（Paper 的控制台不认 /stop）
+		i.markUserStop(p) // 发之前就记下：这次退出是用户要停的，不是崩溃。用户打的命令一律照发，前一条服务端不一定认得（Paper 1.20.1 不认 /stop，原版不认大写的 STOP）
 	}
 	i.Console.Append(echo)
 	return writeLine(p, cmd)

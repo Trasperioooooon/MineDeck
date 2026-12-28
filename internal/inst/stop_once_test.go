@@ -49,7 +49,7 @@ func TestStopCommandSentOnce(t *testing.T) {
 	}
 }
 
-// 服务端不一定认得用户打的那一句（Paper 的控制台不认 /stop），MineDeck 却已经记成「停止中」。
+// 服务端不一定认得用户打的那一句（实测 Paper 1.20.1 不认 /stop，原版 1.21.1 不认大写的 STOP），MineDeck 却已经记成「停止中」。
 // 之后无论再打一次、点停止、换地图还是退出程序，都要真的把停服命令发出去。
 func TestUnrecognizedConsoleStopDoesNotBlock(t *testing.T) {
 	for name, stop := range map[string]func(*Manager, *Instance) error{
@@ -132,6 +132,37 @@ func TestHangingServerIsKilledAfterOtherStops(t *testing.T) {
 					t.Fatalf("应写明强制结束：%v", i.Console.Lines())
 				}
 			})
+		}
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
+
+// 换地图的停服命令写失败时要把状态改回去。写的途中用户又点了停止的，强制结束的计时已经开始，就不能再改回「运行中」。
+func TestFailedWorldStopKeepsLaterStop(t *testing.T) {
+	for _, taken := range []bool{false, true} {
+		i := &Instance{Settings: Settings{Name: "world", Core: mcsrc.CoreVanilla}, state: "running", Console: newConsole()}
+		m := autoManager(i)
+		p := &proc{stdin: bufio.NewWriter(writerFunc(func([]byte) (int, error) {
+			if taken {
+				if err := m.Stop(i.Name); err != nil {
+					t.Error(err)
+				}
+			}
+			return 0, errors.New("管道断了")
+		}))}
+		i.proc = p
+		t.Cleanup(func() { i.procMu.Lock(); i.proc = nil; i.procMu.Unlock() })
+		if err := m.StopAndWait(i.Name, time.Second); err == nil || errors.Is(err, ErrStopTimeout) {
+			t.Fatalf("命令没发出去应报错：%v", err)
+		}
+		i.procMu.Lock()
+		state, user, sent := i.state, i.userStop, p.stopSent
+		i.procMu.Unlock()
+		if want := map[bool]string{false: "running", true: "stopping"}[taken]; state != want || user != taken || sent != taken {
+			t.Fatalf("途中又点了停止=%v：状态 %s，应为 %s（%v %v）", taken, state, want, user, sent)
 		}
 	}
 }
