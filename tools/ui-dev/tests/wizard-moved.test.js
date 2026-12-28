@@ -91,7 +91,322 @@ async function wizardToConfig(page, { play = "vanilla", core = "" } = {}) {
   await page.waitForSelector("#nw-port");
 }
 
+// 用仿真后端触发过期，走页面现有的登录框。等共享数据重新取回，避免只检查退场中的旧节点。
+async function loginAgain(t, page, { paste = false, trigger } = {}) {
+  t.allowStatus(401);
+  await t.state({ requireLogin: true, listenMode: "lan", lanSet: true, lanPassword: "mock-password" });
+  if (trigger) await trigger();
+  else await page.evaluate(async () => {
+    const { api } = await import("./js/core/api.js");
+    await api.get("/api/app").catch(e => { if (!e.needLogin) throw e; });
+  });
+  const pw = '.k-dlg input[type="password"]';
+  await page.waitForSelector(pw);
+  const fresh = ["/api/app", "/api/instances"].map(path => page.waitForResponse(r => new URL(r.url()).pathname === path && r.status() === 200));
+  if (paste) await page.evaluate(() => { location.hash = "#token=mock"; });
+  else {
+    await page.fill(pw, "mock-password");
+    await page.click('.k-dlg [data-key="ok"]');
+  }
+  await Promise.all(fresh);
+  await page.waitForSelector(pw, { state: "detached" });
+  await page.waitForSelector("#pages > .pg:not([inert])");
+}
+
 module.exports = {
+  "重登恢复：再次进入新建时默认版本已缓存，仍能取得建议端口和可用内存": async t => {
+    await t.state({ local: false, instReset: true });
+    const page = await t.open("#/new", { token: null });
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.evaluate(() => { location.hash = "#/"; });
+    await page.waitForSelector(".hm-hd");
+    const mem = watchReqs(page, (r, p) => p === "/api/memcap");
+    await loginAgain(t, page, { trigger: () => page.evaluate(() => { location.hash = "#/new"; }) });
+    await page.waitForSelector(".s3-vrow.is-on");
+    await wizardToConfig(page, { play: "vanilla" });
+    await t.until(async () => await page.inputValue("#nw-port") === "25568", "空表单按新建议避开已有端口");
+    t.ok(mem.length >= 2, "重新读取系统内存");
+  },
+
+  "重登恢复：切换玩法时重新取版本并核对草稿待装清单": async t => {
+    await t.state({ local: false, modCart: { reset: true, draft: [{ projectId: "plug", title: "插件", kind: "plugin" }] } });
+    const page = await t.open("#/new", { token: null });
+    await page.waitForSelector(".s3-vrow.is-on");
+    await loginAgain(t, page, { trigger: () => page.click('.s3-play[data-play="mod"]') });
+    await t.until(async () => await page.isVisible('.s3-play.is-on[data-play="mod"]') && await page.isVisible(".s3-vrow.is-on"), "保留玩法并恢复版本列表");
+    await t.until(() => !t.mock.state.modcart.draft.length, "完成被中断的大类核对");
+  },
+
+  "重登恢复：从核心进入插件页时重新读取浏览列表和已有清单": async t => {
+    await t.state({ local: false, modCart: { reset: true, draft: [{ projectId: "plug", title: "预选插件", kind: "plugin" }] } });
+    const page = await t.open("#/new", { token: null });
+    await page.waitForSelector(".s3-vrow.is-on");
+    await loginAgain(t, page, { trigger: () => page.click("#wnav .wbtn-next") });
+    await t.until(async () => await page.isVisible(".mc-card[data-pid]") && await page.isVisible('.mc-crow[data-rk="mr:plug"]'), "两栏分别重取，不丢预装项");
+    t.eq(await page.locator(".mc-crow[data-rk]").count(), 1, "没有重复添加");
+  },
+
+  "重登恢复：旧的浏览请求在登录完成后才回 401，只补取一次": async t => {
+    await t.state({ local: false });
+    const page = await t.open("#/new", { token: null });
+    await page.waitForSelector(".s3-vrow.is-on");
+    let first, requests = 0;
+    await page.route("**/api/modcart/search?**", route => {
+      if (++requests === 1) { first = route; return; }
+      return route.continue();
+    });
+    // 清单请求先触发登录，列表请求在重登完成以后才到达页面。
+    await loginAgain(t, page, { trigger: () => page.click("#wnav .wbtn-next") });
+    await t.until(() => !!first, "已发出列表请求");
+    await first.fulfill({ status: 401, json: { ok: false, error: "需要登录" } });
+    await t.until(() => page.isVisible(".mc-card[data-pid]"), "原步骤恢复显示");
+    t.eq(requests, 2, "仅重读一次");
+    t.eq(await page.locator('.k-dlg input[type="password"]').count(), 0, "不要求再次登录");
+  },
+
+  "重登恢复：地图的检测结果只认原来的登录，退回重选，填过的配置仍在，能建成": async t => {
+    await t.state({ local: false, world: { reset: true }, stage4: { active: true } });
+    const page = await t.open("#/import/map", { token: null });
+    const next = async () => {
+      await page.waitForSelector("#wnav .wbtn-next:not([aria-disabled=true])");
+      await page.click("#wnav .wbtn-next");
+    };
+    const pick = async () => {
+      await page.setInputFiles('input[type="file"]', fakeZip("skycity.zip", "sky"));
+      await page.waitForSelector(".imp-cov");
+      await next();
+      await page.waitForSelector(".s3-vrow.is-on");
+    };
+    const toConfig = async () => {
+      await next();
+      await page.waitForSelector(".s3-cart-host");
+      await next();
+      await page.waitForSelector("#imp-port");
+    };
+    await pick();
+    await page.waitForSelector('.s3-vrow[data-ver="1.19.4"].is-on');
+    await toConfig();
+    await page.fill(".s3-ie.is-title", "我改的名字");
+    await page.fill("#imp-port", "25777");
+    await page.click("#imp-eula .k-sw");
+
+    await loginAgain(t, page);
+    await page.waitForSelector(".imp-dz");
+    t.ok((await page.textContent("#imp-qsub")).includes("已填写的配置将保留"), "说明要重新选择地图");
+
+    await pick();
+    await toConfig();
+    t.eq([await page.inputValue(".s3-ie.is-title"), await page.inputValue("#imp-port"), await page.getAttribute("#imp-eula .k-sw", "aria-checked")],
+      ["我改的名字", "25777", "true"], "名称、端口和协议都还在");
+    await next();
+    await page.waitForSelector(".np-root");
+    await next();
+    await t.until(() => t.mock.state.lastCreate?.name === "我改的名字", "用新的检测结果建成");
+  },
+
+  "重登恢复：进入联机步骤时补齐平台状态，之前的服务器参数仍在": async t => {
+    await t.state({ local: true, accounts: { openfrp: { state: "connected" } } });
+    const page = await t.open("#/new", { token: null });
+    await wizardToConfig(page);
+    await page.fill(".s3-ie.is-title", "联机测试");
+    await page.click("#nw-eula .k-sw");
+    await loginAgain(t, page, { paste: true, trigger: () => page.click("#wnav .wbtn-next") });
+    await page.click('.np-vcard[data-via="openfrp"]');
+    await t.until(() => page.isVisible(".np-nd"), "已经连接的平台能选节点");
+    await page.click("#wnav .wbtn-back");
+    t.eq(await page.inputValue(".s3-ie.is-title"), "联机测试", "填过的参数仍在");
+  },
+
+  "重登恢复：停在联机步骤时，登录框开多久都不攒网卡查询": async t => {
+    await t.state({ local: false });
+    const page = await t.open("#/new", { token: null, setup: ctx => ctx.clock.install() });
+    await wizardToConfig(page);
+    await page.fill(".s3-ie.is-title", "轮询");
+    await page.click("#nw-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".np-root");
+    const done = [];
+    page.on("response", r => { if (new URL(r.url()).pathname === "/api/net/interfaces" && r.status() === 200) done.push(r); });
+    let before = 0;
+    await loginAgain(t, page, { trigger: async () => {
+      for (let k = 0; k < 12; k++) await page.clock.runFor(5000); // 登录框开着一分钟
+      await page.waitForSelector('.k-dlg input[type="password"]');
+      before = done.length;
+    } });
+    await page.waitForTimeout(500);
+    t.ok(done.length - before <= 1, `登录后只补一次，实际 ${done.length - before} 次`);
+  },
+
+  "重登恢复：交接包与接管进入第二步时取回实际 Java 列表": async t => {
+    for (const kind of ["transfer", "adopt"]) {
+      await t.state({ requireLogin: false, local: true, stage5: { scannedJavas: [{ major: 19, version: "19.0.1", path: "test/java" }] } });
+      const page = await t.open("#/import/" + kind, { token: null });
+      if (kind === "transfer") await page.setInputFiles('input[type="file"]', fakeZip("test.mdpack"));
+      else {
+        await page.fill("#imp-adopt-path", "imports/MyServer");
+        await page.click("#imp-adopt-scan-btn");
+      }
+      await page.waitForSelector(".imp-cov");
+      await loginAgain(t, page, { paste: true, trigger: () => page.click("#wnav .wbtn-next") });
+      await t.until(() => page.isVisible('.imp-jrow[data-java-major="19"]'), kind + " 重登后能选扫描到的 Java");
+    }
+  },
+
+  "重登恢复：返回修改后重选包遇到 401，保留端口和名称且不自动重传": async t => {
+    for (const [kind, file] of [["modpack", "test.mrpack"], ["transfer", "test.mdpack"], ["map", "skycity.zip"]]) {
+      const id = "retry-" + kind;
+      await t.state({ local: true, requireLogin: false, world: { reset: true }, stage3: { tasks: {
+        [id]: { id, title: "导入失败", kind: kind === "map" ? "" : kind, ended: true, error: "下载超时",
+          steps: [{ name: "导入", status: "error" }], log: ["下载超时"] },
+      } } });
+      const page = await t.open("#/", { token: null });
+      // 首次路由会写回首页地址。先等首页挂载，再切到测试任务，避免覆盖刚写入的任务地址。
+      await page.waitForSelector(".hm-hd");
+      await page.evaluate(async ({ id, kind }) => {
+        const { saveFormDraft } = await import("./js/parts/create/handoff.js");
+        saveFormDraft(id, { route: "/import/" + kind, flow: kind, state: {
+          restoredDraft: true, name: "返回修改", port: "25748", core: "vanilla", mc: "1.19.4",
+        } });
+        location.hash = "#/task/" + id;
+      }, { id, kind });
+      await page.click("#t-back-edit");
+      await page.waitForSelector(".imp-dz");
+      const uploads = watchReqs(page, (r, p) => p.endsWith("/upload"));
+      const pick = () => page.setInputFiles('input[type="file"]', fakeZip(file, "sky"));
+      await loginAgain(t, page, { paste: true, trigger: pick });
+      t.eq(uploads.length, 1, "登录不自动重传");
+      t.ok((await page.textContent("#pages")).includes("已填写的配置将保留"), kind + " 仍有返回修改的草稿");
+      await pick();
+      await page.waitForSelector(".imp-cov");
+      await page.click("#wnav .wbtn-next");
+      if (kind === "map") {
+        await page.waitForSelector('.s3-vrow[data-ver="1.19.4"].is-on');
+        await page.waitForSelector("#wnav .wbtn-next:not([aria-disabled=true])");
+        await page.click("#wnav .wbtn-next");
+      }
+      await page.waitForSelector("#imp-port");
+      t.eq(await page.inputValue("#imp-port"), "25748", kind + " 沿用草稿端口");
+      t.eq(await page.inputValue(".s3-ie.is-title"), "返回修改", kind + " 沿用草稿名称");
+      t.eq(uploads.length, 2, "只手动重传一次");
+    }
+  },
+
+  "重登恢复：已有配置退回更换整合包，登录后继续保留手动勾选的协议": async t => {
+    const page = await t.open("#/import/modpack", { token: null });
+    const pick = name => page.setInputFiles('input[type="file"]', fakeZip(name));
+    await pick("first.mrpack");
+    await page.waitForSelector(".imp-cov");
+    await page.click("#wnav .wbtn-next");
+    await page.click("#imp-eula .k-sw");
+    await page.click("#wnav .wbtn-back");
+    await page.click('[aria-label="重新选择文件"]');
+    await loginAgain(t, page, { paste: true, trigger: () => pick("next.mrpack") });
+    await pick("next.mrpack");
+    await page.waitForSelector(".imp-cov");
+    await page.click("#wnav .wbtn-next");
+    t.eq(await page.getAttribute("#imp-eula .k-sw", "aria-checked"), "true", "换包前的显式选择仍在");
+  },
+
+  "登录失效后保留新建向导参数，刷新服务器列表且可以继续创建": async t => {
+    await t.state({ local: false });
+    const page = await t.open("#/new", { token: null });
+    await wizardToConfig(page);
+    await page.fill(".s3-ie.is-title", "重登后创建");
+    await page.fill("#nw-port", "25749");
+    await page.click("#nw-eula .k-sw");
+    await loginAgain(t, page);
+    t.ok(await page.isVisible("#nw-port"), "停在参数步骤");
+    t.eq(await page.inputValue("#nw-port"), "25749", "端口保留");
+    t.eq(await page.inputValue(".s3-ie.is-title"), "重登后创建", "名称保留");
+    t.eq(await page.getAttribute("#nw-eula .k-sw", "aria-checked"), "true", "手动勾选的协议仍在");
+    t.ok(!t.mock.state.lastCreate, "登录不自动提交");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".np-root");
+    await page.click("#wnav .wbtn-next");
+    await t.until(() => t.mock.state.lastCreate?.name === "重登后创建", "可以继续提交");
+    t.eq(t.mock.state.lastCreate.port, 25749, "提交用的仍是原端口");
+  },
+
+  "登录失效后保留最后一步：创建请求回 401，重新登录不自动重发": async t => {
+    await t.state({ local: false });
+    const page = await t.open("#/new", { token: null });
+    const posts = watchReqs(page, (r, p) => r.method() === "POST" && p === "/api/instances");
+    await wizardToConfig(page);
+    await page.fill(".s3-ie.is-title", "手动重提");
+    await page.click("#nw-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".np-root");
+    await loginAgain(t, page, { trigger: () => page.click("#wnav .wbtn-next") });
+    t.ok(await page.isVisible(".np-root"), "仍在联机步骤");
+    t.eq(posts.length, 1, "登录本身不重试写请求");
+    await page.click("#wnav .wbtn-next");
+    await t.until(() => t.mock.state.lastCreate?.name === "手动重提", "手动重试后才创建");
+    t.eq(posts.map(x => x.body.name), ["手动重提", "手动重提"], "提交使用原来的名称");
+  },
+
+  "登录失效后保留地图和接管页未送出的路径，正常离开不拦截": async t => {
+    for (const kind of ["map", "adopt"]) {
+      await t.state({ requireLogin: false, local: true, headless: true, platform: "linux" });
+      const page = await t.open("#/import/" + kind, { token: null, path: "/next/" });
+      const input = `#imp-${kind}-path`;
+      await page.fill(input, "imports/my-server");
+      await loginAgain(t, page, { paste: true });
+      t.eq(await page.inputValue(input), "imports/my-server", kind + " 未送出的路径还在");
+      await page.evaluate(() => { location.hash = "#/"; });
+      await page.waitForSelector(".hm-lc");
+      t.eq(await page.locator("#dialogs .k-dlg").count(), 0, "不额外询问是否保存");
+      await page.evaluate(k => { location.hash = "#/import/" + k; }, kind);
+      t.eq(await page.inputValue(input), "", "离开后不带回上一份草稿");
+    }
+  },
+
+  "登录失效后保留导入整合包和交接包的扫描结果与参数": async t => {
+    for (const [kind, file] of [["modpack", "pack.mrpack"], ["transfer", "server.mdpack"]]) {
+      await t.state({ requireLogin: false, local: true });
+      const page = await t.open("#/import/" + kind, { token: null, path: "/next/" });
+      const discard = watchReqs(page, (r, p) => p === "/api/import/modpack/discard");
+      await page.waitForSelector(".imp-dz");
+      await page.setInputFiles('input[type="file"]', fakeZip(file));
+      await page.waitForSelector(".imp-cov");
+      await page.click("#wnav .wbtn-next");
+      await page.fill(".s3-ie.is-title", "待导入服务器");
+      await page.fill("#imp-port", "25750");
+      await loginAgain(t, page, { paste: true });
+      t.eq(discard.length, 0, "重登期间不能丢弃暂存包");
+      t.ok(await page.isVisible("#imp-port"), kind + " 停在参数步骤");
+      t.eq(await page.inputValue("#imp-port"), "25750", "导入端口保留");
+      t.eq(await page.inputValue(".s3-ie.is-title"), "待导入服务器", "导入名称保留");
+      await page.click("#wnav .wbtn-back");
+      await page.waitForSelector(".imp-cov");
+      if (kind === "modpack") {
+        await page.evaluate(() => { location.hash = "#/import/map"; });
+        await t.until(() => discard.length === 1, "切换导入流程时清理暂存包");
+        const empty = await page.waitForSelector("#imp-map-launchers");
+        await page.evaluate(async () => (await import("./js/core/router.js")).reload());
+        await t.until(async () => !await empty.evaluate(el => el.isConnected), "旧流程不阻止空白地图页重装");
+        await page.waitForSelector("#imp-map-launchers");
+        t.eq(discard.length, 1, "清理只执行一次");
+      }
+    }
+  },
+
+  "登录失效后地图向导保留选中的核心版本，要求重新选择地图": async t => {
+    await t.state({ local: false, world: { reset: true } });
+    const page = await t.open("#/import/map", { token: null });
+    const pick = async () => {
+      await page.setInputFiles('input[type="file"]', fakeZip("skycity.zip", "sky"));
+      await page.waitForSelector(".imp-cov");
+      await page.click("#wnav .wbtn-next");
+    };
+    await pick();
+    await page.waitForSelector('.s3-vrow[data-ver="1.19.4"].is-on');
+    await loginAgain(t, page, { trigger: () => page.click('.s3-vrow[data-ver="1.21.4"]') });
+    await page.waitForSelector(".imp-dz");
+    await pick();
+    await page.waitForSelector('.s3-vrow[data-ver="1.21.4"].is-on');
+    await t.until(() => page.isVisible("#imp-map-ack"), "按选定的版本重新核对");
+  },
+
   "默认端口避开已有服务器与外部程序，向导失焦查外部占用不拦创建，返回修改保留已填端口": async t => {
     // 1) 新建向导、用已有地图开服、导入整合包三处默认端口均调用 /api/ports/suggest 避开 25565~25567 -> 25568
     await t.state({ instReset: true, taskStage: 4, modCart: { reset: true } });

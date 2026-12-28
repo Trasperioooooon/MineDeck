@@ -27,6 +27,7 @@ import {
   validateServerName,
 } from "../../parts/create/path-name.js";
 import { submitTask } from "../../parts/create/submit.js";
+import { wizardContext } from "../../parts/create/reauth.js";
 import {
   bindArchiveDrop,
   createJavaPicker,
@@ -41,6 +42,7 @@ const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
 export function mountTransfer(ctx) {
   const restored = consumePendingDraft("/import/transfer", "transfer");
+  let hasDraft = !!restored;
 
   const initUserEula = !!(restored && (restored.userEula !== undefined ? restored.userEula : restored.eula));
 
@@ -60,6 +62,8 @@ export function mountTransfer(ctx) {
     restoredDraft: !!restored?.restoredDraft,
     submitting: false,
   };
+
+  ctx = wizardContext(ctx, () => hasDraft || st.uploading);
 
   let stepCtx = null;
   let coverCard = null;
@@ -223,6 +227,7 @@ export function mountTransfer(ctx) {
       });
       up.setScanning();
       st.uploading = false;
+      hasDraft = true;
       st.summary = sum;
       st.eula = !!(st.userEula || sum.eula);
       if (!st.restoredDraft) {

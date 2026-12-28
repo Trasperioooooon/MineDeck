@@ -5107,6 +5107,8 @@ function handler(state, ui, portOf) {
           state.authAudit = [{ id: ++state.auditSeq, event: "login_failed", ts: nowIso, ip: "192.168.1.42", device: "浏览器设备", detail: "访问密码校验未通过" }, ...(state.authAudit || [])];
           return err(res, 401, "密码错误", undefined, state.headless ? { headless: true } : undefined);
         }
+        // 重新输过密码就是另一个会话：地图的检测结果和计划只认原来那次登录（同真后端 worldOwner），此后都找不到了
+        if (state.world) Object.assign(state.world, { scans: {}, plans: {} });
         for (const s of (state.authSessions || [])) s.current = false;
         let cur = (state.authSessions || []).find(s => s.id === "sess-cur");
         if (!cur) {
