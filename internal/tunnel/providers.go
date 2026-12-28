@@ -778,7 +778,7 @@ func (customProvider) EnsureFrpc(con *procutil.Console) (string, error) {
 	urls := customFrpSources(file)
 	if err := dl.Fetch(ctx, dl.Request{
 		URLs: urls, Dest: pkg, SHA256: sum, MinSize: 1 << 20,
-		OnSwitch: frpcSwitchLog(con, file), ShareDeadline: true,
+		OnSwitch: frpcSwitchLog(con, file),
 	}, nil); err != nil {
 		_ = os.MkdirAll(dir, 0o755)
 		return "", frpcFetchFailed("下载 frp 官方的 frpc 没成", err, customManual(file, dir))

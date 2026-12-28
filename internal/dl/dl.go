@@ -138,9 +138,6 @@ type Request struct {
 	// Probe 下载之前测一下各候选地址的速度、从快的开始（B5-39，见 route.go）。只在线路选「自动」时设：
 	// 「仅国内镜像」「仅官方源」照用户选的先后。依赖库、版本列表这类又多又小、先后已经定好的不设。
 	Probe bool
-	// ShareDeadline 首轮按剩余候选数分配总时限，避免持续低速但未触发测速切换时耗尽全部时间。
-	// 仅用于有总时限、可按哈希跨源续传的 frp 包。后续轮次已试过各线路，不再分割。
-	ShareDeadline bool
 	// OnSwitch 下载中原线路持续过慢、换到了更快的线路时调用（B5-40，见 slowswitch.go），from、to 只到主机名，
 	// bytesPerSec 是原线路最近一段的平均速度。可以为 nil。换线路不是失败，不会再调 OnRetry。
 	OnSwitch func(from, to string, bytesPerSec int64)
@@ -274,12 +271,7 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 			if switches < maxSwitches {
 				alts = othersOf(urls, u, failed)
 			}
-			attempt, cancel := ctx, func() {}
-			if r.ShareDeadline && round == 0 {
-				attempt, cancel = ShareDeadline(ctx, len(queue)+1)
-			}
-			err := fetchOne(attempt, u, r, client, prog, alts)
-			cancel()
+			err := fetchOne(ctx, u, r, client, prog, alts)
 			var sw *switchError
 			if errors.As(err, &sw) {
 				if ctx.Err() != nil {

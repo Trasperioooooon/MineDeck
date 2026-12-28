@@ -33,9 +33,8 @@ type hostRate struct {
 	known     bool      // 收到过带限流头的响应
 	limit     int       // 当前窗口的请求上限，响应未给出时为 0
 	remaining int       // 这一分钟还剩几个（本地发出去时先减一）
-	previous  time.Time // 上个窗口的截止时刻
-	earliest  time.Time // 本窗口首个响应对应的发出时刻加剩余秒数，仅用于识别旧响应
-	resetAt   time.Time // 按收到响应头的时刻计算的放行时间
+	resetAt   time.Time // 按发出时刻推算，只用来分辨响应说的是哪个窗口
+	openAt    time.Time // 按收到时刻推算，等到这一刻再发
 }
 
 type rateGate struct {
@@ -97,14 +96,14 @@ func (s *Service) acquire(ctx context.Context, host string) error {
 		g.mu.Lock()
 		h := g.hosts[host]
 		now := s.now()
-		if h == nil || !h.known || !now.Before(h.resetAt) || h.remaining > rateReserve {
-			if h != nil && h.known && now.Before(h.resetAt) {
+		if h == nil || !h.known || !now.Before(h.openAt) || h.remaining > rateReserve {
+			if h != nil && h.known && now.Before(h.openAt) {
 				h.remaining--
 			}
 			g.mu.Unlock()
 			return nil
 		}
-		until, limit := h.resetAt, h.limit
+		until, limit := h.openAt, h.limit
 		if until.Sub(now) > rateMaxWait {
 			until = now.Add(rateMaxWait)
 		}
@@ -153,46 +152,25 @@ func (s *Service) observe(host string, hdr http.Header, code int, sentAt time.Ti
 		g.hosts[host] = h
 	}
 	now := s.now()
-	earliest, resetAt := sentAt.Add(wait), now.Add(wait)
-	newWindow := !h.known || !now.Before(h.resetAt) || earliest.Sub(h.resetAt) > time.Second
-	previous := h.previous
-	if h.known && newWindow {
-		previous = h.resetAt
-	}
-	if !limited && h.known {
-		// 响应头用整秒。发出时刻恰在上次估计的边界，也可能仍属于旧窗口。
-		// 若按接收时刻推算仍早于当前窗口最早的重置时间，就算上回程延迟也对不上。
-		// 两边只差一秒以内时允许取整误差，不能把本窗口较快的耗尽通知丢掉。
-		if h.earliest.Sub(resetAt) > time.Second {
-			return 0
-		}
-		if sentAt.Before(previous) && earliest.Sub(previous) <= time.Second {
-			return 0
-		}
-	}
-	if newWindow {
-		h.previous, h.earliest = previous, earliest
-	}
+	resetAt, openAt := sentAt.Add(wait), now.Add(wait)
 	switch {
 	case limited:
 		if wait == 0 {
-			resetAt = now.Add(time.Second)
+			openAt = now.Add(time.Second)
 		}
-		if h.known && h.remaining == 0 && h.resetAt.After(resetAt) {
-			resetAt = h.resetAt
+		if h.known && h.remaining == 0 && h.openAt.After(openAt) {
+			openAt = h.openAt
 		}
-		h.known, h.remaining, h.resetAt, h.limit = true, 0, resetAt, limit
-		return resetAt.Sub(now)
-	case newWindow:
-		// 第一次见、上一分钟已经过去、或者头里的重置时间明显更晚（新的一分钟）：以头为准
-		h.known, h.remaining, h.resetAt, h.limit = true, remaining, resetAt, limit
+		h.known, h.limit, h.remaining, h.resetAt, h.openAt = true, limit, 0, resetAt, openAt
+		return openAt.Sub(now)
+	case !resetAt.After(now):
+		// 它说的那个窗口按发出时刻算已经结束：不拿它拦后面的请求，真没重置会回 429
+	case !h.known || !now.Before(h.openAt) || resetAt.Sub(h.resetAt) > time.Second:
+		h.known, h.limit, h.remaining, h.resetAt, h.openAt = true, limit, remaining, resetAt, openAt
+	case h.resetAt.Sub(resetAt) > time.Second:
+		// 上一个窗口发出去的，这一个窗口才回来
 	default:
-		// 同一窗口内回程耗时会抖动。保留首个响应的截止时间，接受更低的余量，
-		// 既不能丢掉更快的耗尽通知，也不能因旧请求迟到而反复延后重置。
 		h.remaining = min(h.remaining, remaining)
-		if limit > 0 {
-			h.limit = limit
-		}
 	}
 	return 0
 }
