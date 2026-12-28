@@ -128,10 +128,7 @@ func (m *Manager) ReinstallCoreAsync(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("重新安装核心 %s（%s %s）", s.Name, s.Core, s.MC), ReinstallSteps, tasks.Info{
-		Kind: "core", Inst: s.Name, Core: string(s.Core), MC: s.MC,
-		StepIDs: []string{"resolveVersion", "prepareJava", "downloadCore", "installCore", "replaceCore"},
-	})
+	t, ctx := m.newReinstallTask(s)
 	t.EnableCancel()
 	go func() {
 		defer release() // 中途 panic 也放掉（release 只放一次）
@@ -883,4 +880,12 @@ func recoverReinstall(dir string) (int, error) {
 		return restored, fmt.Errorf("有 %d 个原有文件放不回去（路上的文件夹不是普通文件夹），留在 %s 里", kept, filepath.FromSlash(ReinstallDir+"/old"))
 	}
 	return restored, atomicfile.RetryRemove(func() error { return os.RemoveAll(root) })
+}
+
+func (m *Manager) newReinstallTask(s Settings) (*tasks.Task, context.Context) {
+	return m.Tasks.NewWithInfo(fmt.Sprintf("重新安装核心 %s（%s %s）", s.Name, s.Core, s.MC), ReinstallSteps, tasks.Info{
+		StepMessages: createStepMessages,
+		Kind:         "core", Inst: s.Name, Core: string(s.Core), MC: s.MC,
+		StepIDs: []string{"resolveVersion", "prepareJava", "downloadCore", "installCore", "replaceCore"},
+	})
 }

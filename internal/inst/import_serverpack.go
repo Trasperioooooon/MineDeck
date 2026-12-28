@@ -31,20 +31,8 @@ func (m *Manager) importServerPackAsync(pack *modpack.Pack, req CreateReq) (stri
 	if err != nil {
 		return "", err
 	}
-	title := pack.Name
-	if title == "" {
-		title = req.Name
-	}
-	// 「解压服务端文件」这一步排在新建的那几步后面
-	steps := append(slices.Clone(createSteps), serverImportSteps[0])
-	unpackStep := len(steps) - 1
-	if req.Tunnel != nil {
-		steps = append(steps, createTunnelStepName)
-	}
-	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("导入服务端 %s（%s %s）", title, req.Core, req.MC), steps, tasks.Info{
-		Kind: "server-in", Inst: req.Name, Core: string(req.Core), MC: req.MC, SourceName: title,
-		StepIDs: createStepIDs("unpackServer", "setupTunnel"),
-	})
+	t, ctx := m.newServerPackTask(req, pack)
+	unpackStep := len(createSteps)
 	t.EnableCancel()
 	go func() {
 		defer m.releaseCreating(req.Name)
@@ -133,4 +121,22 @@ func coreNameOf(c mcsrc.Core) string {
 		}
 	}
 	return string(c)
+}
+
+func (m *Manager) newServerPackTask(req CreateReq, pack *modpack.Pack) (*tasks.Task, context.Context) {
+	title := pack.Name
+	if title == "" {
+		title = req.Name
+	}
+	// 「解压服务端文件」这一步排在新建的那几步后面
+	steps := append(slices.Clone(createSteps), serverImportSteps[0])
+
+	if req.Tunnel != nil {
+		steps = append(steps, createTunnelStepName)
+	}
+	return m.Tasks.NewWithInfo(fmt.Sprintf("导入服务端 %s（%s %s）", title, req.Core, req.MC), steps, tasks.Info{
+		StepMessages: createStepMessages,
+		Kind:         "server-in", Inst: req.Name, Core: string(req.Core), MC: req.MC, SourceName: title,
+		StepIDs: createStepIDs("unpackServer", "setupTunnel"),
+	})
 }

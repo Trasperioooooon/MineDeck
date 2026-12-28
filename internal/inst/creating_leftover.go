@@ -112,7 +112,7 @@ func FailLeftover(t *tasks.Task, err, cleanupErr error) {
 }
 
 // errCreateDirTaken 预留（reserveInstanceDir）以后、建文件夹之前，那个位置上已经有了一个文件夹（人刚放进来的、别的程序建的）。
-var errCreateDirTaken = errors.New("这个位置已经有一个同名文件夹（可能是刚放进来的），没有动它")
+var errCreateDirTaken = msg.Errorf("install.cleanup.occupied", nil, "这个位置已经有一个同名文件夹（可能是刚放进来的），没有动它")
 
 // MkdirCreating 建这次创建任务的服务器文件夹，放上创建记号（新建、导入整合包、导入现成服务端、交接包都经这里）。
 // 本层用 os.Mkdir 而不是 MkdirAll：预留以后、建文件夹之前别人在同一个位置放了文件夹的话，MkdirAll 照样成功、紧接着放上
@@ -343,34 +343,34 @@ func (m *Manager) DiscardCreatingLeftover(id string, confirm bool) error {
 	st, err := os.Lstat(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("找不到这个文件夹")
+			return msg.Errorf("install.cleanup.gone", nil, "找不到这个文件夹")
 		}
-		return fmt.Errorf("检查这个文件夹失败：%w", err)
+		return msg.Errorf("install.cleanup.inspect", msg.Args{"error": msg.Cause(err)}, "检查这个文件夹失败：%w", err)
 	}
 	if !linkmode.IsPlainDirInfo(st) {
 		if !linkmode.IsLink(st.Mode()) {
-			return fmt.Errorf("这个位置已不是普通文件夹，没有删除")
+			return msg.Errorf("install.cleanup.notDir", nil, "这个位置已不是普通文件夹，没有删除")
 		}
-		return fmt.Errorf("这个文件夹是指向别处的链接，没有删除")
+		return msg.Errorf("install.cleanup.link", nil, "这个文件夹是指向别处的链接，没有删除")
 	}
 	if !creatingMarkerOwned(dir) {
-		return fmt.Errorf("这个文件夹没有创建记号，没有删除")
+		return msg.Errorf("install.cleanup.marker", nil, "这个文件夹没有创建记号，没有删除")
 	}
 	registered, checkErr := checkNoInstanceFiles(dir)
 	if registered {
 		_ = ClearCreatingMarker(dir)
-		return fmt.Errorf("%w：这个文件夹已经是服务器，没有删除", ErrCreatingConflict)
+		return msg.Errorf("install.cleanup.registered", nil, "%w：这个文件夹已经是服务器，没有删除", ErrCreatingConflict)
 	}
 	if checkErr != nil {
 		return checkErr
 	}
 	if linked, walkErr := hasNestedCreatingLink(dir); walkErr != nil {
-		return fmt.Errorf("无法检查这个文件夹内是否含有链接或目录联接，没有删除")
+		return msg.Errorf("install.cleanup.unchecked", nil, "无法检查这个文件夹内是否含有链接或目录联接，没有删除")
 	} else if linked {
-		return fmt.Errorf("这个文件夹里面含有链接或目录联接，没有删除")
+		return msg.Errorf("install.cleanup.links", nil, "这个文件夹里面含有链接或目录联接，没有删除")
 	}
 	if err := removeMarkedDir(dir, filepath.Base(dir), st); err != nil {
-		return fmt.Errorf("未能删干净：%w。其他服务器和文件夹没有动，可稍后再试", err)
+		return msg.Errorf("install.cleanup.partial", msg.Args{"error": msg.Cause(err)}, "未能删干净：%w。其他服务器和文件夹没有动，可稍后再试", err)
 	}
 	return nil
 }
@@ -380,7 +380,7 @@ func (m *Manager) DiscardCreatingLeftover(id string, confirm bool) error {
 func (m *Manager) leftoverDir(id string) (string, error) {
 	key, name, ok := strings.Cut(id, "/")
 	if !ok || name == "" || strings.ContainsAny(name, `/\`) || !winname.OK(name) {
-		return "", fmt.Errorf("没有这一项")
+		return "", msg.Errorf("install.cleanup.missing", nil, "没有这一项")
 	}
 	var root string
 	matched := 0
@@ -390,12 +390,12 @@ func (m *Manager) leftoverDir(id string) (string, error) {
 		}
 	}
 	if matched != 1 || !plainCreatingDir(root) {
-		return "", fmt.Errorf("没有这一项")
+		return "", msg.Errorf("install.cleanup.unknown", nil, "没有这一项")
 	}
 	clean := filepath.Clean(filepath.Join(root, name))
 	rel, err := filepath.Rel(root, clean)
 	if err != nil || rel != name || !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("没有这一项")
+		return "", msg.Errorf("install.cleanup.invalid", nil, "没有这一项")
 	}
 	return clean, nil
 }
@@ -422,13 +422,13 @@ func checkNoInstanceFiles(dir string) (registered bool, checkErr error) {
 			return true, nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			return false, fmt.Errorf("没法确认这个文件夹是不是已有服务器（%w），没有删除", err)
+			return false, msg.Errorf("install.cleanup.verify", msg.Args{"error": msg.Cause(err)}, "没法确认这个文件夹是不是已有服务器（%w），没有删除", err)
 		}
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "instance.json.tmp")); err == nil {
-		return false, fmt.Errorf("%w：这个文件夹正在写入服务器配置，暂时不能删除", ErrCreatingConflict)
+		return false, msg.Errorf("install.cleanup.directory", nil, "%w：这个文件夹正在写入服务器配置，暂时不能删除", ErrCreatingConflict)
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return false, fmt.Errorf("没法确认这个文件夹是不是已有服务器（%w），没有删除", err)
+		return false, msg.Errorf("install.cleanup.hidden", msg.Args{"error": msg.Cause(err)}, "没法确认这个文件夹是不是已有服务器（%w），没有删除", err)
 	}
 	return false, nil
 }
@@ -479,13 +479,13 @@ func (m *Manager) acquireLeftoverDelete(dir string) (func(), error) {
 	m.mu.Lock()
 	if m.creating[key] {
 		m.mu.Unlock()
-		return nil, fmt.Errorf("%w：这个文件夹正在创建服务器，暂时不能删除", ErrCreatingConflict)
+		return nil, msg.Errorf("install.cleanup.changed", nil, "%w：这个文件夹正在创建服务器，暂时不能删除", ErrCreatingConflict)
 	}
 	for _, inst := range m.insts {
 		ir := realPath(inst.Dir)
 		if sameDir(real, ir) || within(real, ir) || within(ir, real) {
 			m.mu.Unlock()
-			return nil, fmt.Errorf("%w：这个文件夹已经是列表里的服务器，没有删除", ErrCreatingConflict)
+			return nil, msg.Errorf("install.cleanup.server", nil, "%w：这个文件夹已经是列表里的服务器，没有删除", ErrCreatingConflict)
 		}
 	}
 	if m.creating == nil {
@@ -498,7 +498,7 @@ func (m *Manager) acquireLeftoverDelete(dir string) (func(), error) {
 		dr := realPath(d)
 		if sameDir(real, dr) || within(real, dr) || within(dr, real) {
 			m.releaseCreating(key)
-			return nil, fmt.Errorf("%w：这个文件夹已经是接管登记的服务器，没有删除", ErrCreatingConflict)
+			return nil, msg.Errorf("install.cleanup.busy", nil, "%w：这个文件夹已经是接管登记的服务器，没有删除", ErrCreatingConflict)
 		}
 	}
 	return func() { m.releaseCreating(key) }, nil

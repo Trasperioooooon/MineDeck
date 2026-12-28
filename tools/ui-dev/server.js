@@ -270,6 +270,18 @@ function instPendingOf(state, name) {
   return state.instPending[name];
 }
 
+// 仿真任务也按步骤标识定位，保留测试传入的旧快照和自定义步骤。
+const createStepIds = ["resolveVersion", "prepareJava", "downloadCore", "installCore", "writeConfig", "writeScripts"];
+const adoptStepIds = ["checkServer", "prepareJava", "registerServer"];
+const stepKeys = { resolveVersion: "resolve", prepareJava: "prepare", downloadCore: "download",
+  installCore: "install", writeConfig: "configure", writeScripts: "scripts", setupTunnel: "extra.tunnel" };
+function finishedSteps(names, ids) {
+  return names.map((name, i) => {
+    const stepId = ids[i], key = stepKeys[stepId];
+    return { name, stepId, status: "done", ...(key ? { nameMsg: { id: "install." + key } } : {}) };
+  });
+}
+
 /* 一个任务的快照（同 GET /api/tasks/{id}；只读，不推进取消）：taskList 里那一项盖在按 taskStage 算的建服任务上，
    那一项没写的字段（ended、steps、error、title……）都按 taskStage 算。单个任务的接口、任务列表和取消都从这里取，
    同一个任务在这几处「结束没结束」说法一样 */
@@ -280,9 +292,19 @@ function taskSnapshotOf(state, id) {
   const core = _proxy ? `${_proxy.name} ${_proxy.mc}` : "Paper 1.21.4";
   const jar = _proxy ? `${_proxy.core}-${_proxy.mc}${_proxy.build ? "-" + _proxy.build : ""}.jar` : "paper-1.21.4-232.jar";
   const names = [`下载 Java ${java} 运行时`, `下载 ${core} 核心`, _proxy ? "写入配置文件" : "同意 EULA 并生成配置", "生成启动脚本"];
-  const steps = names.map((name, i) => ({ name, status: st === "error" ? (i < 1 ? "done" : i === 1 ? "error" : "pending") : i < st ? "done" : i === st ? "running" : "pending" }));
+  const ids = ["prepareJava", "downloadCore", "writeConfig", "writeScripts"];
+  const steps = names.map((name, i) => ({ name, stepId: ids[i],
+    ...(i === 3 ? { nameMsg: { id: "install.scripts" } } : {}),
+    status: st === "error" ? (i < 1 ? "done" : i === 1 ? "error" : "pending") : i < st ? "done" : i === st ? "running" : "pending" }));
   const ended = st === "error" || st >= names.length;
   const sn = { id, title: "创建 Paper 服务器", steps, label: ended ? "" : `下载 ${jar}`, done: 31457280, total: 52428800, error: st === "error" ? `下载 ${jar} 失败：所有下载源均不可用（BMCLAPI 超时、官方源 403）` : "", ...(st === "error" ? { errHint: "网络请求超时，请检查网络或代理后再试" } : {}), warnings: [], log: [_proxy ? `代理端 ${_proxy.core} 使用 Java ${java}` : "[1/4] 检测到本机 Java 21，复用", "[2/4] 正在从 api.papermc.io 下载核心…", "  已下载 30.0 MB / 50.0 MB"], ended, result: "生存服 · 朋友", net: !ended && state.taskNet ? state.taskNet : undefined, netSwitch: !ended && state.taskNetSwitch ? state.taskNetSwitch : undefined, ...entry };
+  if (!entry.steps && !entry.kind && id === "task-1") {
+    sn.inst ??= sn.result;
+    if (sn.label && entry.label === undefined) {
+      sn.labelMsg = { id: "install.downloading", args: { file: jar } };
+      sn.progress = { kind: "download", itemId: "file." + jar };
+    }
+  }
   sn.canRetry = sn.canRetry !== undefined ? !!sn.canRetry : !!(sn.ended && sn.error && !sn.cancelled && sn.kind !== "world");
   return sn;
 }
@@ -292,15 +314,19 @@ function taskSnapshotOf(state, id) {
    warnKinds 同一类只写一次，没写 kind 的告警记成一个空串（有告警就一定有一项） */
 function taskSummary(t) {
   const s = { id: t.id, title: t.title || "" };
+  if (t.titleMsg) s.titleMsg = t.titleMsg;
   if (t.kind) s.kind = t.kind;
   if (t.inst) s.inst = t.inst;
   if (!t.ended) {
     const run = (t.steps || []).find(x => x.status === "running");
     if (run) s.step = run.name;
+    if (run?.nameMsg) s.stepMsg = run.nameMsg;
+    if (t.labelMsg) s.labelMsg = t.labelMsg;
     if (t.label) s.label = t.label;
   }
   s.ended = !!t.ended;
   if (t.error) s.error = t.error;
+  if (t.errorMsg) s.errorMsg = t.errorMsg;
   if (t.ended && t.cancelled) s.cancelled = true;
   if (!t.ended && t.cancelling) s.cancelling = true;
   if ((t.pending || []).length) s.pendingCount = t.pending.length;
@@ -5671,7 +5697,7 @@ function handler(state, ui, portOf) {
         const pb = checkMockFormPort(state, fields.port);
         if (pb) { res.writeHead(409, { "Content-Type": "application/json; charset=utf-8" }); return res.end(JSON.stringify({ ok: false, error: pb.error, portBusy: pb.portBusy })); }
         state.lastImport = fields;
-        if (!state.taskList.some(t => t.id === "task-1")) state.taskList.push({ id: "task-1", title: "导入整合包", kind: "modpack" });
+        if (!state.taskList.some(t => t.id === "task-1")) state.taskList.push({ id: "task-1", title: "导入整合包", kind: "modpack", inst: fields.name });
         return ok(res, { taskId: "task-1", pack: { name: "测试整合包", mc: "1.20.1", core: "forge", loader: "47.3.0", format: "mrpack", files: 12, pending: 0, ...(state.importPack || {}) } });
       }
       // 实例交接包（.mdpack，同 web/transfer.go）：上传回摘要、导入返回任务号；交接的任务一查就是已完成
@@ -5732,7 +5758,9 @@ function handler(state, ui, portOf) {
         const adopt = p.endsWith("adopt");
         const names = adopt ? ["检查服务器文件夹", "准备 Java 运行时", "登记到 MineDeck"] : ["准备 Java 运行时", "换上新的 Java"];
         const extra = adopt && state.adoptTask ? state.adoptTask : {};
-        return ok(res, { id: p.split("/").pop(), kind: adopt ? "adopt" : "java", steps: names.map(name => ({ name, status: "done" })), label: "", done: 0, total: 0, warnings: extra.warnings || [],
+        return ok(res, { id: p.split("/").pop(), kind: adopt ? "adopt" : "java",
+          inst: adopt ? state.lastAdopt?.name || "create-pack" : state.lastJava?.inst || "机械动力整合包",
+          steps: adopt ? finishedSteps(names, adoptStepIds) : names.map(name => ({ name, status: "done" })), label: "", done: 0, total: 0, warnings: extra.warnings || [],
           log: adopt ? (extra.log || ["服务器文件夹：" + ((state.lastAdopt || {}).dir || ""), "原来的 run.bat 另存为 run.before-minedeck.bat", "接管完成 ✔ 世界、模组、插件和配置文件都没有动"]) : ["已换成 Java 25（下次启动生效）"],
           ended: true, canRetry: false, result: adopt ? (state.lastAdopt || {}).name || "create-pack" : (state.lastJava || {}).inst || "机械动力整合包" });
       }
@@ -5829,7 +5857,9 @@ function handler(state, ui, portOf) {
           onlineCount: 0, uptimeSec: 0, maxPlayers: kind === "proxy" ? 0 : 20, extraJvm: [],
           javaSource: "portable", javaPath: mockPortableJava(state, java), adopted: false });
         // 任务保留创建时的选择，后续更换 Java 不改写原来的任务记录。
-        const t1 = { id: "task-1", title: `创建服务器 ${instName}`, kind: "", result: instName,
+        const t1 = { id: "task-1", title: `创建服务器 ${instName}`, kind: "", result: instName, inst: instName,
+          core: b.core || "paper", mc: b.mc || "1.21.4",
+          titleMsg: { id: "install.title", args: { name: instName, core: b.core || "paper", version: b.mc || "1.21.4" } },
           _proxy: kind === "proxy" ? { name: c.name, core: c.id, mc: b.mc, build: b.build, java } : undefined };
         const t1Idx = state.taskList.findIndex(t => t.id === "task-1");
         if (t1Idx >= 0) state.taskList[t1Idx] = { ...state.taskList[t1Idx], ...t1 };
@@ -6922,8 +6952,10 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
       title: isSrv
         ? (scan.installCore ? `导入服务端 ${scan.name}（${scan.core} ${scan.mc}）` : `导入服务端 ${scan.name}`)
         : `导入整合包 ${scan.name}（${scan.core} ${scan.mc}）`,
-      kind: isSrv ? "server-in" : "modpack",
-      steps: steps.map(name => ({ name, status: "done" })),
+      kind: isSrv ? "server-in" : "modpack", inst: instName, sourceName: scan.name, core: scan.core, mc: scan.mc,
+      steps: finishedSteps(steps, isSrv
+        ? (scan.installCore ? [...createStepIds, "unpackServer", "setupTunnel"] : ["unpackServer", "detectCore", "prepareJava", "registerServer", "setupTunnel"])
+        : [...createStepIds, "downloadPack", "applyOverrides", "setupTunnel"]),
       label: "", done: 0, total: 0, ended: true, canCancel: false, canRetry: false,
       result: instName, warnings, pending: [],
       log: [isSrv ? "服务端导入完成 ✔" : "整合包导入完成 ✔"],
@@ -7048,7 +7080,8 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
       const tid = "task-adopt-copy-" + (++s3.taskSeq);
       const entry = {
         id: tid, title: `接管服务器 ${b.name}（${b.core} ${b.mc}）`, kind: "adopt",
-        steps: ["复制服务器文件", "检查服务器文件夹", "准备 Java 运行时", "登记到 MineDeck"].map(name => ({ name, status: "done" })),
+        inst: b.name, core: b.core, mc: b.mc,
+        steps: finishedSteps(["复制服务器文件", "检查服务器文件夹", "准备 Java 运行时", "登记到 MineDeck"], ["copyServer", ...adoptStepIds]),
         label: "", done: 0, total: 0, ended: true, canCancel: false, canRetry: false, result: b.name, warnings: [],
         log: ["服务器文件复制完成（原文件夹未作任何修改）", "接管完成 ✔ 已将服务器复制到 MineDeck 目录管理，原来的文件夹原封不动（两边是互不相干的两台服务器）"],
       };
@@ -7092,8 +7125,10 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
       javaSource: "portable", javaPath: mockPortableJava(state, java), adopted: false,
     });
     const entry = {
-      id: tid, title: `创建服务器 ${instName}（${b.core || "paper"} ${b.mc || "1.21.4"}）`, kind: "",
-      steps: steps.map(name => ({ name, status: "done" })), label: "", done: 0, total: 0,
+      id: tid, title: `创建服务器 ${instName}（${b.core || "paper"} ${b.mc || "1.21.4"}）`, kind: "", inst: instName, core: b.core || "paper", mc: b.mc || "1.21.4",
+      titleMsg: { id: "install.title", args: { name: instName, core: b.core || "paper", version: b.mc || "1.21.4" } },
+      logMeta: [{ index: 0, msg: { id: "install.completed" } }],
+      steps: finishedSteps(steps, [...createStepIds, "setupTunnel"]), label: "", done: 0, total: 0,
       ended: true, canCancel: false, canRetry: false, result: instName, warnings, pending: [],
       log: ["服务器创建完成 ✔", ...(warnings.length ? ["⚠ " + warnings[0].title] : [])],
     };

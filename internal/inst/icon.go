@@ -1,9 +1,10 @@
 package inst
 
 import (
+	"minedeck/internal/msg"
+
 	"bytes"
 	"encoding/base64"
-	"fmt"
 	"image/png"
 	"io"
 	"os"
@@ -33,17 +34,17 @@ var serverIconCache sync.Map // dir -> serverIconCacheEntry
 // ValidateServerIconBytes 校验服务器图标字节：须为非空、不超过 256 KB、合法且尺寸严格为 64×64 的 PNG。
 func ValidateServerIconBytes(data []byte) error {
 	if len(data) == 0 || len(data) > ServerIconMaxBytes {
-		return fmt.Errorf("服务器图标文件过大（超过 256 KB）")
+		return msg.Errorf("create.icon.server.size", nil, "服务器图标文件过大（超过 256 KB）")
 	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return fmt.Errorf("服务器图标须为 64×64 的 PNG 图片")
+		return msg.Errorf("create.icon.server.png", nil, "服务器图标须为 64×64 的 PNG 图片")
 	}
 	if cfg.Width != 64 || cfg.Height != 64 {
-		return fmt.Errorf("服务器图标须为 64×64 的 PNG 图片（当前为 %d×%d）", cfg.Width, cfg.Height)
+		return msg.Errorf("create.icon.server.dimensions", msg.Args{"width": cfg.Width, "height": cfg.Height}, "服务器图标须为 64×64 的 PNG 图片（当前为 %d×%d）", cfg.Width, cfg.Height)
 	}
 	if _, err := png.Decode(bytes.NewReader(data)); err != nil {
-		return fmt.Errorf("服务器图标 PNG 内容已损坏")
+		return msg.Errorf("create.icon.server.corrupt", nil, "服务器图标 PNG 内容已损坏")
 	}
 	return nil
 }
@@ -153,11 +154,11 @@ func DecodeServerIcon(raw string) ([]byte, error) {
 	if strings.HasPrefix(strings.ToLower(s), "data:") {
 		idx := strings.IndexByte(s, ',')
 		if idx < 0 {
-			return nil, fmt.Errorf("服务器图标格式不对，请上传 64×64 的 PNG 图片")
+			return nil, msg.Errorf("create.icon.server.type", nil, "服务器图标格式不对，请上传 64×64 的 PNG 图片")
 		}
 		header := strings.ToLower(strings.TrimSpace(s[:idx]))
 		if header != "data:image/png;base64" {
-			return nil, fmt.Errorf("服务器图标须为 64×64 的 PNG 图片")
+			return nil, msg.Errorf("create.icon.server.format", nil, "服务器图标须为 64×64 的 PNG 图片")
 		}
 		s = s[idx+1:]
 	}
@@ -168,14 +169,14 @@ func DecodeServerIcon(raw string) ([]byte, error) {
 		return r
 	}, s)
 	if len(s) == 0 {
-		return nil, fmt.Errorf("服务器图标内容为空")
+		return nil, msg.Errorf("create.icon.server.empty", nil, "服务器图标内容为空")
 	}
 	if base64.StdEncoding.DecodedLen(len(s)) > serverIconMaxBytes+4 {
-		return nil, fmt.Errorf("服务器图标文件过大（超过 256 KB）")
+		return nil, msg.Errorf("create.icon.server.limit", nil, "服务器图标文件过大（超过 256 KB）")
 	}
 	data, err := base64.StdEncoding.DecodeString(s)
 	if err != nil {
-		return nil, fmt.Errorf("服务器图标编码无法解析")
+		return nil, msg.Errorf("create.icon.server.encoding", nil, "服务器图标编码无法解析")
 	}
 	if err := ValidateServerIconBytes(data); err != nil {
 		return nil, err

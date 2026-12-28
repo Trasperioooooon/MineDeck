@@ -24,6 +24,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/errhint"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/msg"
 	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
@@ -300,9 +301,10 @@ type SkippedDuplicate struct {
 
 // BrokenInstance 启动加载时文件夹里有 instance.json、但读不出来或解析失败的服务器。
 type BrokenInstance struct {
-	ID     string `json:"id"`     // 只用于「打开文件夹」的编号，不含完整路径
-	Folder string `json:"folder"` // 文件夹名，不含完整路径
-	Reason string `json:"reason"` // 面向用户的中文原因，不含完整路径
+	ReasonMsg *msg.Message `json:"reasonMsg,omitempty"`
+	ID        string       `json:"id"`     // 只用于「打开文件夹」的编号，不含完整路径
+	Folder    string       `json:"folder"` // 文件夹名，不含完整路径
+	Reason    string       `json:"reason"` // 面向用户的中文原因，不含完整路径
 }
 
 const brokenIDPrefix = "__broken__:"
@@ -314,29 +316,29 @@ func brokenID(dir string) string {
 	return brokenIDPrefix + hex.EncodeToString(sum[:8])
 }
 
-func brokenSettingsReason(err error) string {
+func brokenSettingsReason(err error) *msg.Message {
 	if errors.Is(err, errMissingInstanceName) {
-		return "设置文件里缺少服务器名称（name）"
+		return msg.New("card.config.name", nil, "设置文件里缺少服务器名称（name）")
 	}
 	if errors.Is(err, fs.ErrPermission) {
-		return "没有权限读取设置文件"
+		return msg.New("card.config.permission", nil, "没有权限读取设置文件")
 	}
 	var syn *json.SyntaxError
 	if errors.As(err, &syn) {
-		return "设置文件 JSON 格式有误（可能是括号、引号或逗号没写对）"
+		return msg.New("card.config.syntax", nil, "设置文件 JSON 格式有误（可能是括号、引号或逗号没写对）")
 	}
 	var ut *json.UnmarshalTypeError
 	if errors.As(err, &ut) {
 		if ut.Field != "" {
-			return fmt.Sprintf("设置文件里字段 %q 的格式不对", ut.Field)
+			return msg.Sprintf("card.config.field", msg.Args{"field": ut.Field}, "设置文件里字段 %q 的格式不对", ut.Field)
 		}
-		return "设置文件里有字段格式不对"
+		return msg.New("card.config.format", nil, "设置文件里有字段格式不对")
 	}
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
-		return "无法读取设置文件"
+		return msg.New("card.config.read", nil, "无法读取设置文件")
 	}
-	return "设置文件无法解析"
+	return msg.New("card.config.invalid", nil, "设置文件无法解析")
 }
 
 func NewManager() (*Manager, error) {
@@ -511,10 +513,11 @@ func (m *Manager) BrokenInstances() []BrokenInstance {
 		if folder == "" || folder == "." || folder == string(filepath.Separator) {
 			continue
 		}
+		reason := brokenSettingsReason(err)
 		out = append(out, BrokenInstance{
 			ID:     brokenID(dir),
 			Folder: folder,
-			Reason: brokenSettingsReason(err),
+			Reason: reason.Text, ReasonMsg: reason,
 		})
 	}
 	return out
@@ -1093,17 +1096,17 @@ func findMemoryJVMArg(args []string) string {
 func validateName(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" || len([]rune(name)) > 40 {
-		return fmt.Errorf("服务器名称需为 1~40 个字符")
+		return msg.Errorf("create.name.length", nil, "服务器名称需为 1~40 个字符")
 	}
 	// 名字会写进 run.bat 的 title 那一行：换行能让手动双击 run.bat 时多执行一行命令（v3.1.0 正式版前检查 B-7）
 	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return fmt.Errorf("服务器名称不能包含换行、制表符这类控制字符")
+		return msg.Errorf("create.name.control", nil, "服务器名称不能包含换行、制表符这类控制字符")
 	}
 	if strings.ContainsAny(name, invalidNameChars) {
-		return fmt.Errorf(`服务器名称不能包含字符 %s`, invalidNameChars)
+		return msg.Errorf("create.name.forbidden", msg.Args{"chars": invalidNameChars}, `服务器名称不能包含字符 %s`, invalidNameChars)
 	}
 	if name == "." || name == ".." || strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
-		return fmt.Errorf("服务器名称不合法")
+		return msg.Errorf("create.name.invalid", nil, "服务器名称不合法")
 	}
 	return nil
 }

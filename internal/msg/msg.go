@@ -16,6 +16,8 @@ type Message struct {
 	Text string `json:"-"`
 }
 
+func (m *Message) String() string { return m.Text }
+
 type Bytes struct {
 	Bytes int64 `json:"bytes"`
 }
@@ -45,6 +47,14 @@ func With(err error, id string, args Args) error {
 		return nil
 	}
 	return &annotated{err, New(id, args, err.Error())}
+}
+
+// Reword 在操作层只去掉内部状态前缀时沿用同一条界面消息。
+func Reword(err error, m *Message) error {
+	if m == nil {
+		return err
+	}
+	return With(err, m.ID, m.Args)
 }
 
 // Legacy 只在更正界面原文时用于刚构造的消息。保留操作和日志原来的文字，

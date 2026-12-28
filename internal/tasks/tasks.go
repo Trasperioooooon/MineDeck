@@ -15,9 +15,10 @@ import (
 )
 
 type Step struct {
-	ID     string `json:"stepId,omitempty"`
-	Name   string `json:"name"`
-	Status string `json:"status"` // pending | running | done | error | cancelled（用户取消时正在做的那一步）
+	NameMsg *msg.Message `json:"nameMsg,omitempty"`
+	ID      string       `json:"stepId,omitempty"`
+	Name    string       `json:"name"`
+	Status  string       `json:"status"` // pending | running | done | error | cancelled（用户取消时正在做的那一步）
 }
 
 // WarnItem 一条可点击的告警条目（如需手动补装的模组）。
@@ -28,8 +29,10 @@ type WarnItem struct {
 
 // Warning 任务完成后需在结果页醒目呈现的结构化提示（区别于滚动日志）。
 type Warning struct {
+	TitleMsg *msg.Message `json:"titleMsg,omitempty"`
+	NoteMsg  *msg.Message `json:"noteMsg,omitempty"`
 	// 界面更正后的说明，操作结果仍用 Note。
-	WebNote string     `json:"-"`
+	webNote string     `json:"-"`
 	Kind    string     `json:"kind"`  // 如 cf-unresolved
 	Title   string     `json:"title"` // 如「3 个模组需手动补装」
 	Note    string     `json:"note,omitempty"`
@@ -38,10 +41,11 @@ type Warning struct {
 
 // NetRetry 当前这一步里下载超时、失败重试的情况：部署页据此在进度旁提示「下载慢或者在重试」（测试报告 B-01）。
 type NetRetry struct {
-	Count int    `json:"count"`          // 这一步里一共出过几次
-	Host  string `json:"host,omitempty"` // 最近一次出问题的地址（只到主机名）
-	What  string `json:"what"`           // 最近一次是什么问题，如「连接超时」「下载失败」
-	Ago   int    `json:"ago"`            // 最近一次是几秒前
+	WhatMsg *msg.Message `json:"whatMsg,omitempty"`
+	Count   int          `json:"count"`          // 这一步里一共出过几次
+	Host    string       `json:"host,omitempty"` // 最近一次出问题的地址（只到主机名）
+	What    string       `json:"what"`           // 最近一次是什么问题，如「连接超时」「下载失败」
+	Ago     int          `json:"ago"`            // 最近一次是几秒前
 }
 
 // PendingItem 整合包导入里一个「无法自动下载、等用户处置」的文件（处置见 inst.ResolveImportPending）。
@@ -62,6 +66,8 @@ type PendingItem struct {
 
 // Info 在任务加入列表前一并登记。导入时 SourceName 可能是包名，不能据此定位实例。
 type Info struct {
+	TitleMsg                         *msg.Message
+	StepMessages                     map[string]*msg.Message
 	Kind, Inst, Core, MC, SourceName string
 	StepIDs                          []string // 顺序与 StartStep 的下标相同
 }
@@ -76,29 +82,35 @@ type Progress struct {
 }
 
 type LogMeta struct {
-	Index        int    `json:"index"` // 从 0 开始，指向本次快照的 Log
-	Kind         string `json:"kind"`
-	OmittedCount int    `json:"omittedCount"`
+	Msg          *msg.Message `json:"msg,omitempty"`
+	Index        int          `json:"index"` // 从 0 开始，指向本次快照的 Log
+	Kind         string       `json:"kind"`
+	OmittedCount int          `json:"omittedCount"`
 }
 
 type Snapshot struct {
-	ID        string        `json:"id"`
-	Title     string        `json:"title"`
-	Kind      string        `json:"kind,omitempty"` // 空 = 新建 / 导入（部署）；adopt = 接管已有服务器；java = 换 Java。界面按它换说法
-	Inst      string        `json:"inst,omitempty"` // 任务操作的实际实例，可能与导入包的名称不同
-	Steps     []Step        `json:"steps"`
-	Log       []string      `json:"log"`
-	Label     string        `json:"label"`
-	Done      int64         `json:"done"`
-	Total     int64         `json:"total"`
-	Ended     bool          `json:"ended"`
-	CanCancel bool          `json:"canCancel"`
-	CanRetry  bool          `json:"canRetry"`
-	Err       string        `json:"error,omitempty"`
-	ErrHint   string        `json:"errHint,omitempty"`
-	Result    string        `json:"result,omitempty"`
-	Warnings  []Warning     `json:"warnings,omitempty"`
-	Pending   []PendingItem `json:"pending,omitempty"` // 整合包导入的待决文件（已结束的任务也可能有）：逐项列出、待用户处置
+	TitleMsg   *msg.Message  `json:"titleMsg,omitempty"`
+	LabelMsg   *msg.Message  `json:"labelMsg,omitempty"`
+	ErrorMsg   *msg.Message  `json:"errorMsg,omitempty"`
+	ErrHintMsg *msg.Message  `json:"errHintMsg,omitempty"`
+	ResultMsg  *msg.Message  `json:"resultMsg,omitempty"`
+	ID         string        `json:"id"`
+	Title      string        `json:"title"`
+	Kind       string        `json:"kind,omitempty"` // 空 = 新建 / 导入（部署）；adopt = 接管已有服务器；java = 换 Java。界面按它换说法
+	Inst       string        `json:"inst,omitempty"` // 任务操作的实际实例，可能与导入包的名称不同
+	Steps      []Step        `json:"steps"`
+	Log        []string      `json:"log"`
+	Label      string        `json:"label"`
+	Done       int64         `json:"done"`
+	Total      int64         `json:"total"`
+	Ended      bool          `json:"ended"`
+	CanCancel  bool          `json:"canCancel"`
+	CanRetry   bool          `json:"canRetry"`
+	Err        string        `json:"error,omitempty"`
+	ErrHint    string        `json:"errHint,omitempty"`
+	Result     string        `json:"result,omitempty"`
+	Warnings   []Warning     `json:"warnings,omitempty"`
+	Pending    []PendingItem `json:"pending,omitempty"` // 整合包导入的待决文件（已结束的任务也可能有）：逐项列出、待用户处置
 
 	Core       string    `json:"core,omitempty"`
 	MC         string    `json:"mc,omitempty"`
@@ -122,31 +134,34 @@ type Snapshot struct {
 }
 
 type Task struct {
-	webLines  map[int]string
-	webError  string
-	mgr       *Manager
-	id        string
-	title     string
-	kind      string
-	inst      string
-	mu        sync.Mutex
-	steps     []Step
-	log       []string
-	logCut    int // 日志太长时从中间丢掉了多少行（见 appendLog）
-	label     string
-	done      int64
-	total     int64
-	ended     bool
-	endedCh   chan struct{} // 首次等待时创建；收到取消请求不算结束，要等清理完成
-	err       string
-	errHint   string
-	result    string
-	warnings  []Warning
-	pending   []PendingItem
-	cancel    context.CancelFunc
-	canCancel bool
-	cancelled bool // 用户的取消请求收下了（Cancel）
-	endCancel bool // 按「已取消」结束的（EndCancelled），见 Snapshot.Cancelled
+	titleMsg, labelMsg, errorMsg, errHintMsg, resultMsg, netWhatMsg *msg.Message
+
+	logMessages map[int]*msg.Message
+	webLines    map[int]string
+	webError    string
+	mgr         *Manager
+	id          string
+	title       string
+	kind        string
+	inst        string
+	mu          sync.Mutex
+	steps       []Step
+	log         []string
+	logCut      int // 日志太长时从中间丢掉了多少行（见 appendLog）
+	label       string
+	done        int64
+	total       int64
+	ended       bool
+	endedCh     chan struct{} // 首次等待时创建；收到取消请求不算结束，要等清理完成
+	err         string
+	errHint     string
+	result      string
+	warnings    []Warning
+	pending     []PendingItem
+	cancel      context.CancelFunc
+	canCancel   bool
+	cancelled   bool // 用户的取消请求收下了（Cancel）
+	endCancel   bool // 按「已取消」结束的（EndCancelled），见 Snapshot.Cancelled
 
 	core       string
 	mc         string
@@ -171,10 +186,14 @@ type Task struct {
 // 刷新或重开窗口以后找回进度页用）。步骤、日志、进度数字和告警的内容不在这里，要看按编号取 Snapshot。
 // 和 Snapshot 重名的字段意思一样。
 type Summary struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Kind  string `json:"kind,omitempty"`
-	Inst  string `json:"inst,omitempty"`
+	TitleMsg *msg.Message `json:"titleMsg,omitempty"`
+	LabelMsg *msg.Message `json:"labelMsg,omitempty"`
+	ErrorMsg *msg.Message `json:"errorMsg,omitempty"`
+	StepMsg  *msg.Message `json:"stepMsg,omitempty"`
+	ID       string       `json:"id"`
+	Title    string       `json:"title"`
+	Kind     string       `json:"kind,omitempty"`
+	Inst     string       `json:"inst,omitempty"`
 	// Step 正在做的是哪一步，Label 这一步里正在下的那一项（ProgressFn 给的，可能是空的）：任务结束以后两个都没有
 	Step       string `json:"step,omitempty"`
 	Label      string `json:"label,omitempty"`
@@ -215,12 +234,13 @@ func (mg *Manager) NewWithInfo(title string, steps []string, info Info) (*Task, 
 	for mg.m[id] != nil {
 		id = "t" + rand.Text()[:10]
 	}
-	t := &Task{mgr: mg, id: id, title: title, kind: info.Kind, inst: info.Inst,
+	t := &Task{titleMsg: info.TitleMsg, mgr: mg, id: id, title: title, kind: info.Kind, inst: info.Inst,
 		core: info.Core, mc: info.MC, sourceName: info.SourceName}
 	for i, name := range steps {
 		step := Step{Name: name, Status: "pending"}
 		if i < len(info.StepIDs) {
 			step.ID = info.StepIDs[i]
+			step.NameMsg = info.StepMessages[step.ID]
 		}
 		t.steps = append(t.steps, step)
 	}
@@ -355,19 +375,24 @@ func (t *Task) StartStep(i int) {
 		t.steps[i].Status = "running"
 	}
 	t.label, t.done, t.total = "", 0, 0
+	t.labelMsg, t.netWhatMsg = nil, nil
 	t.progress = Progress{}
 	t.netCount, t.netHost, t.netWhat, t.netAt = 0, "", "", time.Time{}
 	t.switchFrom, t.switchTo, t.switchAt = "", "", time.Time{}
 }
 
 // NetRetry 记一次下载超时或失败（之后会自动重试）：host 是出问题的地址（可以带路径，只留主机名），what 是什么问题。
-func (t *Task) NetRetry(host, what string) {
+func (t *Task) NetRetry(host, what string)                  { t.netRetry(host, what, nil) }
+func (t *Task) NetRetryMessage(host string, m *msg.Message) { t.netRetry(host, m.Text, m) }
+
+func (t *Task) netRetry(host, what string, m *msg.Message) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if u, err := url.Parse(host); err == nil && u.Host != "" {
 		host = u.Host
 	}
 	t.netCount++
+	t.netWhatMsg = m
 	t.netHost, t.netWhat, t.netAt = host, what, time.Now()
 }
 
@@ -381,19 +406,33 @@ const (
 )
 
 func (t *Task) Logf(format string, a ...any) {
+	// Java 和下载器共用标准日志回调。只有显式的消息对象才保留元数据。
+	if format == "%s" && len(a) == 1 {
+		if m, ok := a[0].(*msg.Message); ok {
+			t.LogMessage(m)
+			return
+		}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.appendLog(fmt.Sprintf(format, a...))
 }
 
+func (t *Task) LogMessage(m *msg.Message) { t.LogWeb(m.Text, m) }
+
 // LogWeb 对界面更正的日志单独保存。按未截断的行号记录，避免截断后错位。
-func (t *Task) LogWeb(original, display string) {
+func (t *Task) LogWeb(original string, m *msg.Message) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.appendWebLog(original, display)
+	t.appendWebLog(original, m)
 }
 
-func (t *Task) appendWebLog(original, display string) {
+func (t *Task) appendWebLog(original string, m *msg.Message) {
+	if t.logMessages == nil {
+		t.logMessages = map[int]*msg.Message{}
+	}
+	t.logMessages[len(t.log)+t.logCut] = m
+	display := m.Text
 	if display != "" && display != original {
 		if t.webLines == nil {
 			t.webLines = map[int]string{}
@@ -410,9 +449,14 @@ func (t *Task) appendLog(line string) {
 		t.log = append(t.log[:logHead], t.log[logHead+over:]...)
 		for i := range over {
 			delete(t.webLines, logHead+t.logCut+i)
+			delete(t.logMessages, logHead+t.logCut+i)
 		}
 		t.logCut += over
 	}
+}
+
+func omitted(count int) *msg.Message {
+	return msg.Sprintf("progress.log.omitted", msg.Args{"count": count}, "……（中间的 %d 行太多，没有保留）……", count)
 }
 
 // logLines 给快照用的日志：中间丢过行的话，在断开的地方插一行说明。调用方持有 t.mu。
@@ -422,12 +466,26 @@ func (t *Task) logLines() []string {
 	}
 	out := make([]string, 0, len(t.log)+1)
 	out = append(out, t.log[:logHead]...)
-	out = append(out, fmt.Sprintf("……（中间的 %d 行太多，没有保留）……", t.logCut))
+	out = append(out, omitted(t.logCut).Text)
 	return append(out, t.log[logHead:]...)
+}
+
+func (w *Warning) prepare() {
+	if w.TitleMsg != nil {
+		w.Title = w.TitleMsg.Text
+	}
+	if w.NoteMsg != nil {
+		if w.Note == "" {
+			w.Note = w.NoteMsg.Text
+		} else if w.NoteMsg.Text != w.Note {
+			w.webNote = w.NoteMsg.Text
+		}
+	}
 }
 
 // AddWarning 追加一条结构化告警，供结果页醒目呈现。
 func (t *Task) AddWarning(w Warning) {
+	w.prepare()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.warnings = append(t.warnings, w)
@@ -435,6 +493,7 @@ func (t *Task) AddWarning(w Warning) {
 
 // SetWarning 换掉同一类（kind 相同）的告警，没有就追加；用来让告警跟着事情的进展变（如「N 个文件待处理」的 N）。
 func (t *Task) SetWarning(w Warning) {
+	w.prepare()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for k := range t.warnings {
@@ -503,24 +562,32 @@ func (t *Task) ProgressFn(label string) func(done, total int64) {
 
 // ProgressWith 与原始标签和字节数一起更新，避免并行下载时串到另一个文件。
 func (t *Task) ProgressWith(label string, info Progress) func(done, total int64) {
+	return t.progressWith(label, info, nil)
+}
+func (t *Task) progressWith(label string, info Progress, m *msg.Message) func(int64, int64) {
 	return func(done, total int64) {
 		t.mu.Lock()
 		t.label, t.done, t.total = label, done, total
 		t.progress = info
+		t.labelMsg = m
 		t.netAt = time.Time{} // 下载又动起来了：不再提示「在重试」（次数留着，再出问题接着数）
 		t.mu.Unlock()
 	}
 }
 
 func (t *Task) JavaDownloadProgress(major int) func(int64, int64) {
-	return t.ProgressWith(fmt.Sprintf("下载 Java %d", major), Progress{Kind: "download", ItemID: fmt.Sprintf("java.%d", major)})
+	m := msg.Sprintf("install.javaProgress", msg.Args{"major": msg.ID(major)}, "下载 Java %d", major)
+	return t.progressWith(m.Text, Progress{Kind: "download", ItemID: fmt.Sprintf("java.%d", major)}, m)
 }
 
 func (t *Task) FileDownloadProgress(name string) func(int64, int64) {
-	return t.ProgressWith("下载 "+name, Progress{Kind: "download", ItemID: "file." + name})
+	m := msg.Sprintf("install.downloading", msg.Args{"file": name}, "下载 %s", name)
+	return t.progressWith(m.Text, Progress{Kind: "download", ItemID: "file." + name}, m)
 }
 
-func (t *Task) Finish(result string) {
+func (t *Task) Finish(result string)         { t.finish(result, nil) }
+func (t *Task) FinishMessage(m *msg.Message) { t.finish(m.Text, m) }
+func (t *Task) finish(result string, m *msg.Message) {
 	t.mu.Lock()
 	for j := range t.steps {
 		if t.steps[j].Status == "running" || t.steps[j].Status == "pending" {
@@ -528,6 +595,7 @@ func (t *Task) Finish(result string) {
 		}
 	}
 	t.result = result
+	t.resultMsg = m
 	var stash string
 	if t.retry != nil {
 		stash = t.retry.StashFile
@@ -557,14 +625,12 @@ func (t *Task) Fail(err error) {
 	}
 	t.err = err.Error()
 	t.errHint = errhint.FromError(err)
-	if m := msg.FromError(err); m != nil && m.Text != err.Error() {
-		t.webError = m.Text
+	t.errorMsg = msg.FromError(err)
+	t.errHintMsg = msg.Hint(err, t.errHint)
+	if display := msg.Text(err); display != t.err {
+		t.webError = display
 	}
-	if t.webError != "" {
-		t.appendWebLog("❌ "+t.err, "❌ "+t.webError)
-	} else {
-		t.appendLog("❌ " + t.err)
-	}
+	t.appendWebLog("❌ "+t.err, msg.Sprintf("install.retry.failure", msg.Args{"error": msg.Cause(err)}, "❌ %s", msg.Text(err)))
 	shouldPersist := t.retry != nil && t.retry.Persist
 	t.mu.Unlock()
 	if shouldPersist && t.mgr != nil {
@@ -592,7 +658,12 @@ func (t *Task) EndCancelled(err error) {
 	}
 	t.endCancel = true
 	t.err = err.Error()
-	t.appendLog(err.Error())
+	t.errorMsg = msg.FromError(err)
+	if t.errorMsg != nil {
+		t.appendWebLog(t.err, t.errorMsg)
+	} else {
+		t.appendLog(t.err)
+	}
 	var stash string
 	if t.retry != nil {
 		stash = t.retry.StashFile
@@ -618,14 +689,23 @@ func (t *Task) summary(web bool) Summary {
 		Cancelled: cancelled, Cancelling: cancelling,
 		PendingCount: len(t.pending),
 	}
+	if web {
+		s.TitleMsg, s.ErrorMsg = t.titleMsg, t.errorMsg
+	}
 	if web && t.webError != "" {
 		s.Err = t.webError
 	}
 	if !t.ended {
 		s.Label = t.label
+		if web {
+			s.LabelMsg = t.labelMsg
+		}
 		for _, st := range t.steps {
 			if st.Status == "running" {
 				s.Step = st.Name
+				if web {
+					s.StepMsg = st.NameMsg
+				}
 				break
 			}
 		}
@@ -653,6 +733,14 @@ func (t *Task) WebSnapshot() Snapshot {
 	return t.snapshot(true)
 }
 
+// 省略行占据 logHead，后续绝对行号要扣除丢掉的行数再加一。
+func (t *Task) snapshotLogIndex(index int) int {
+	if index >= logHead && t.logCut > 0 {
+		return index - t.logCut + 1
+	}
+	return index
+}
+
 func (t *Task) snapshot(web bool) Snapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -675,29 +763,23 @@ func (t *Task) snapshot(web bool) Snapshot {
 		s.Progress = &info
 	}
 	s.Warnings = append(s.Warnings, t.warnings...)
-	if web {
-		if t.webError != "" {
-			s.Err = t.webError
-		}
-		for idx, line := range t.webLines {
-			if t.logCut > 0 && idx >= logHead {
-				idx -= t.logCut - 1
-			}
-			if idx >= 0 && idx < len(s.Log) {
-				s.Log[idx] = line
-			}
-		}
-		for i, w := range s.Warnings {
-			if w.WebNote != "" {
-				s.Warnings[i].Note = w.WebNote
-			}
-		}
-	}
 	s.Pending = append(s.Pending, t.pending...)
 	if !t.netAt.IsZero() && !t.ended {
 		s.Net = &NetRetry{Count: t.netCount, Host: t.netHost, What: t.netWhat, Ago: int(time.Since(t.netAt).Seconds())}
 	}
 	s.NetSwitch = t.lineSwitchLocked()
+	if web {
+		t.addWebMessages(&s)
+	} else {
+		for i := range s.Steps {
+			s.Steps[i].NameMsg = nil
+		}
+		for i := range s.Warnings {
+			w := &s.Warnings[i]
+			w.NoteMsg, w.TitleMsg = nil, nil
+			w.webNote = ""
+		}
+	}
 	// 空切片显式化为 []：任务刚创建、尚无日志时 nil 切片会被 JSON 编码成 null，
 	// 前端对其做 .map() 会抛错。此处从数据源头兜底，前端另有 (x||[]) 双保险。
 	if s.Steps == nil {
@@ -707,4 +789,38 @@ func (t *Task) snapshot(web bool) Snapshot {
 		s.Log = []string{}
 	}
 	return s
+}
+
+// 调用方持有任务锁。只修改已经复制出的快照。
+func (t *Task) addWebMessages(s *Snapshot) {
+
+	if t.webError != "" {
+		s.Err = t.webError
+	}
+	for idx, line := range t.webLines {
+		idx = t.snapshotLogIndex(idx)
+		if idx >= 0 && idx < len(s.Log) {
+			s.Log[idx] = line
+		}
+	}
+	for i, w := range s.Warnings {
+		if w.webNote != "" {
+			s.Warnings[i].Note = w.webNote
+		}
+	}
+
+	s.TitleMsg, s.LabelMsg, s.ErrorMsg, s.ErrHintMsg, s.ResultMsg = t.titleMsg, t.labelMsg, t.errorMsg, t.errHintMsg, t.resultMsg
+	if s.Net != nil {
+		s.Net.WhatMsg = t.netWhatMsg
+	}
+	if t.logCut > 0 {
+		s.LogMeta[0].Msg = omitted(t.logCut)
+	}
+	for index, m := range t.logMessages {
+		index = t.snapshotLogIndex(index)
+		if index >= 0 && index < len(s.Log) {
+			s.LogMeta = append(s.LogMeta, LogMeta{Index: index, Kind: "message", Msg: m})
+		}
+	}
+	slices.SortFunc(s.LogMeta, func(a, b LogMeta) int { return a.Index - b.Index })
 }

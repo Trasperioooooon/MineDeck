@@ -87,14 +87,7 @@ func ImportAsync(m *inst.Manager, path string, req ImportReq) (string, error) {
 	// 往下一律用校验过的名字（ReserveCreate 会修剪前后的空格）：占位、注册、失败回滚要是各用各的写法，
 	// 占位放不掉，回滚还可能把另一台名字只差空格的服务器移出列表
 	req.Name = creq.Name
-	title := mf.Instance.Name
-	if strings.TrimSpace(title) == "" {
-		title = req.Name
-	}
-	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("导入交接包 %s（%s %s）", title, mf.Core.Core, mf.Core.MC), importSteps, tasks.Info{
-		Kind: "transfer-in", Inst: req.Name, Core: string(mf.Core.Core), MC: mf.Core.MC, SourceName: title,
-		StepIDs: []string{"verifyPack", "prepareJava", "downloadCore", "installCore", "unpackFiles", "writeScripts"},
-	})
+	t, ctx := newImportTask(m, req, mf)
 	// 占位只放一次：下面先放一次、defer 再兜一次（中途 panic 也放得掉），第二次不能把之后别人占上的位放掉
 	var once sync.Once
 	release := func() { once.Do(func() { m.ReleaseCreate(req.Name, dir) }) }
@@ -631,4 +624,15 @@ func packEULAAccepted(path string) bool {
 		return eulaAccepted(b)
 	}
 	return false
+}
+
+func newImportTask(m *inst.Manager, req ImportReq, mf *Manifest) (*tasks.Task, context.Context) {
+	title := mf.Instance.Name
+	if strings.TrimSpace(title) == "" {
+		title = req.Name
+	}
+	return m.Tasks.NewWithInfo(fmt.Sprintf("导入交接包 %s（%s %s）", title, mf.Core.Core, mf.Core.MC), importSteps, tasks.Info{
+		Kind: "transfer-in", Inst: req.Name, Core: string(mf.Core.Core), MC: mf.Core.MC, SourceName: title,
+		StepIDs: []string{"verifyPack", "prepareJava", "downloadCore", "installCore", "unpackFiles", "writeScripts"},
+	})
 }
