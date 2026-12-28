@@ -86,10 +86,10 @@ configure({
   // 在同一个标签页里粘贴了带令牌的地址。没开着登录框就是本来就登录着：页面好好的，不重装，填了一半的（向导）留着
   newToken: () => { if (!finishLogin()) refreshShared(); },
   // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）
-  failedAfterLeave: e => { toastErr("操作失败", e); },
+  failedAfterLeave: e => { toastErr(tr("request.failed", "操作失败"), e); },
 });
 // 窗口版里打开外链失败：经右上角报错提示报出来
-host.onOpenURLFailed(e => { toastErr("无法打开链接", e); });
+host.onOpenURLFailed(e => { toastErr(tr("request.openLinkFailed", "无法打开链接"), e); });
 host.onDownloadDone(({ folder, error }) => {
   if (error) toastErr("下载失败", error);
   else toast(`已保存到 ${folder}`);

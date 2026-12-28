@@ -9,7 +9,7 @@
 // mount、update、unmount 都可以是 async 的；抛的错（「已离开」以外）报出来，不卡住路由。ctx 的成员见 makeCtx。
 
 import { bindApi, isLeft, streamURL, untilLeft } from "./api.js";
-import { delegate, loadPacks } from "./dom.js";
+import { delegate, loadPacks, tr } from "./dom.js";
 import { env } from "./env.js";
 import { play } from "./motion.js";
 
@@ -36,7 +36,7 @@ export function loadStyles(list = []) {
         link.rel = "stylesheet";
         link.href = new URL(name, STYLE_BASE).href;
         link.onload = () => ok();
-        link.onerror = () => { sheets.delete(name); link.remove(); fail(new Error("样式表没加载上：" + name)); };
+        link.onerror = () => { sheets.delete(name); link.remove(); fail(new Error(tr("request.styleFailed", "样式表没加载上：{url}", { url: name }))); };
         document.head.append(link);
       });
       sheets.set(name, p);
