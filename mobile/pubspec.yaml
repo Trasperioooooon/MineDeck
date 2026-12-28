@@ -33,6 +33,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/
+    - assets/fonts/OFL.txt
   fonts:
     - family: MD Geist
       fonts:
