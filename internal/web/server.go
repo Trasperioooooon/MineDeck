@@ -26,6 +26,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/assistant"
 	"minedeck/internal/errhint"
+	"minedeck/internal/errhint/hintcheck"
 	"minedeck/internal/inst"
 	"minedeck/internal/mcp"
 	"minedeck/internal/ops"
@@ -582,21 +583,24 @@ func writeJSON(w http.ResponseWriter, v any) {
 // writeErr 报错：error 是完整原文。报错链上有错误另给了一句给人看的话（Hint()，例如 AI 服务商的「Key 不对或已失效」）时，
 // 放进 hint：原文带着状态码和服务商的英文原话，界面的报错正文整句接不上，就接这一句（ui/js/kit/toast.js 的 errSummary），原文照旧进「详情」。
 // 报错链上有错误另带了几项（ErrorFields()，比如穿透平台账户「平台上已经有了」的 alreadyOnPlatform）时一并合进来，
-// 界面靠它们分辨该怎么说；ok、error、hint 三项不被它盖掉。没有这几项的错误，响应和以前一字不差。
+// safeSummary 对应前端优先采用的 hint 或原文。四个保留字段不允许附加字段覆盖。
 func writeErr(w http.ResponseWriter, code int, err error) {
 	body := map[string]any{}
 	var f interface{ ErrorFields() map[string]any }
 	if errors.As(err, &f) {
 		maps.Copy(body, f.ErrorFields())
 	}
-	body["ok"], body["error"] = false, err.Error()
+	summary := err.Error()
+	body["ok"], body["error"] = false, summary
 	delete(body, "hint")
 	if hint := errhint.FromError(err); hint != "" {
 		body["hint"] = hint
+		summary = hint
 	}
+	body["safeSummary"] = hintcheck.SafeSummary(summary)
 	if code == http.StatusUnauthorized && app.IsLinuxHeadless() {
 		// 还没登录时界面拿不到 /api/app，不知道对面是不是 Linux 无界面版：401 带上这一项，登录框才能说「在服务器终端执行
-		// minedeck passwd」，而不是「去主机的设置页」（作者 12-18 定）。只在 Linux 上带，Windows 的回包一个字不变。
+		// minedeck passwd」，而不是「去主机的设置页」（作者 12-18 定）。只在 Linux 上带。
 		body["headless"] = true
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

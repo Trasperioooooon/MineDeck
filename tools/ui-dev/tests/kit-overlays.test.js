@@ -50,6 +50,42 @@ async function openHarness(t, { theme = "dark", reducedMotion = "no-preference" 
 }
 
 module.exports = {
+  "报错摘要：优先使用后端标志，详情保留原文，旧响应仍按原规则处理": async t => {
+    const page = await openHarness(t);
+    t.allowStatus(409);
+    await page.route("**/api/summary-test", route => route.fulfill({
+      status: 409,
+      json: { ok: false, error: "原始错误", hint: "Disk full", safeSummary: true, portBusy: true },
+    }));
+    const got = await page.evaluate(async () => {
+      const { api } = await import("./js/core/api.js");
+      const { ApiError, errSummary } = window.K;
+      const read = async p => {
+        try { await p; } catch (e) {
+          return [e.status, e.fields.portBusy, errSummary("保存失败", e)];
+        }
+      };
+      const brief = (raw, safeSummary, hint = "") => errSummary("保存失败", new ApiError({ raw, hint, fields: { safeSummary } })).text;
+      return [
+        await read(api.get("/api/summary-test")),
+        await read(api.upload("/api/summary-test", new FormData())),
+        brief("请先停止服务器", false), brief("Disk full", "true"),
+        brief("请先停止服务器"), brief("上传失败"), brief("出错：logs/output.log"),
+        brief("保存失败：文件被占用", true), brief("压缩失败：文件被占用", true),
+        brief("原文", false, "文件被占用"), brief("长".repeat(61), true),
+        brief("出错\n详情", true), brief("保存失败", true),
+        errSummary("保存失败", new ApiError({ raw: "故障", offline: true, fields: { safeSummary: true } })).text,
+      ];
+    });
+    const result = [409, true, { text: "保存失败：Disk full", raw: "原始错误" }];
+    t.eq(got, [
+      result, result, "保存失败", "保存失败",
+      "保存失败：请先停止服务器", "保存失败", "保存失败",
+      "保存失败：文件被占用", "保存失败。压缩失败：文件被占用",
+      "保存失败", "保存失败", "保存失败", "保存失败", "保存失败：连不上 MineDeck",
+    ], "安全摘要、旧响应和离线提示");
+  },
+
   "确认框：尺寸圆角、危险默认聚焦取消、遮罩不盖标题栏、Esc 顶层关闭与焦点还原": async t => {
     const page = await openHarness(t);
     await page.focus("#trigger");
