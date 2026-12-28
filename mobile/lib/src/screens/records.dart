@@ -49,10 +49,11 @@ abstract class RecordsState<W extends StatefulWidget, T> extends State<W> {
       data = null;
       error = null;
     }
-    // 切到后台时不再重建界面，回来才走到这里，要当作重新打开。
+    // 切到后台时不再重建界面，回来才走到这里，要当作重新打开。切走之前发出的读取不再采用。
     if (_resumes != fleet.resumes) {
       _resumes = fleet.resumes;
-      _active = false;
+      ++_epoch;
+      _active = loading = false;
     }
     final active = context.live && usable;
     if (!active) {

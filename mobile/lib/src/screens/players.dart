@@ -36,20 +36,19 @@ class _PlayersLineState extends RecordsState<PlayersLine, Players> {
   Widget build(BuildContext context) {
     final w = context.w;
     final game = machine.game(server);
-    // 读取失败时名单可能已经过时，只写人数。
-    final names = error == null ? data?.online ?? const [] : const <String>[];
-    final several = game != null && game.running && game.online > 0;
+    final count = game != null && game.running ? game.online : 0;
+    // 人数和名单分开读取。读取失败或两边对不上时，名单还没有跟上，只写人数。
+    final names = error == null && data?.online.length == count ? data!.online : const <String>[];
     final comma = const ['zh', 'ja'].contains(Localizations.localeOf(context).languageCode) ? '、' : ', ';
     return Line(
       w.players,
       icon: 'player',
-      // 名单还没读到时先写人数。
-      note: !several
+      note: count == 0
           ? w.playersNobody
           : names.isEmpty
           ? null
           : names.join(comma),
-      value: several && names.isEmpty ? game.playerLabel : null,
+      value: count > 0 && names.isEmpty ? game!.playerLabel : null,
       onTap: () => openPlayers(context, machine, server),
     );
   }

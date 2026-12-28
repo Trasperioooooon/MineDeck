@@ -112,12 +112,22 @@ void main() {
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();
     expect(find.text('Spruce_7、Mica_2、NewComer'), findsOneWidget);
+    // 人数先变了、名单还没跟上，只写人数。
+    bridge.records[1]!.first['onlineCount'] = 2;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('NewComer'), findsNothing);
+    expect(find.text('2 / 12'), findsWidgets);
+    bridge.names.removeLast();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text('Spruce_7、Mica_2'), findsOneWidget);
     // 名单读不出来时只写人数，不留旧名字。
     bridge.failures['players'] = 'timeout';
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();
-    expect(find.textContaining('NewComer'), findsNothing);
-    expect(find.text('3 / 12'), findsWidgets);
+    expect(find.textContaining('Mica_2'), findsNothing);
+    expect(find.text('2 / 12'), findsWidgets);
     await finish(tester);
   });
 
@@ -307,6 +317,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('后台期间的备份'), findsOneWidget);
     await tester.back();
+    // 切走时还没返回的读取，回来以后重新读，迟到的结果不采用。
+    bridge.heldOp = 'backups';
+    final stale = bridge.hold = Completer<dynamic>();
+    await tester.tapText('备份');
+    f.setForeground(false);
+    bridge.heldOp = null;
+    f.setForeground(true);
+    await tester.pumpAndSettle();
+    expect(find.text('后台期间的备份'), findsOneWidget);
+    stale.complete(<Json>[]);
+    await tester.pumpAndSettle();
+    expect(find.text('后台期间的备份'), findsOneWidget);
+    await tester.back();
     await tester.tapText('控制台');
     expect(bridge.waits, hasLength(1));
     f.setForeground(false);
@@ -340,6 +363,17 @@ void main() {
     );
     bridge.failure = null;
     await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    // 等待确认期间服务器在电脑上被删除，不再写成运行中。
+    Finder inSheet(String text) => find.descendant(of: find.byType(SheetBody), matching: find.text(text));
+    expect(inSheet('运行中'), findsOneWidget);
+    final gone = bridge.records[1]!.removeAt(0);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(inSheet('运行中'), findsNothing);
+    expect(inSheet('状态未知'), findsOneWidget);
+    bridge.records[1]!.insert(0, gone);
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     await tester.tapText('取消');

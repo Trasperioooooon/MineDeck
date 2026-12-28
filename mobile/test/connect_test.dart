@@ -200,6 +200,22 @@ void main() {
     expect(find.byType(Ways), findsOneWidget);
   });
 
+  scenario('连上了但没有写进存储时，关闭登录页并当场说明', () async {
+    await tap(w.hostLan);
+    await tap(w.scanManual);
+    await release();
+    await enter(0, '192.168.0.8');
+    await tap(w.actionContinue);
+    await enter(0, 'sample');
+    vault.locked = true;
+    await tap(w.connect);
+    expect(fleet.hosts.single.ready, isTrue);
+    expect(find.text(w.connectPassword), findsNothing);
+    expect(find.text(w.errorStorage), findsOneWidget);
+    await tap(w.actionClose);
+    expect(find.byType(Ways), findsOneWidget);
+  });
+
   scenario('无关二维码不离开取景页，遇到有效地址才进入密码页，返回后恢复扫码', () async {
     await tap(w.hostLan);
     expect(camera.running, isTrue);

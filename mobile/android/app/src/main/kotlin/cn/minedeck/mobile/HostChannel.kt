@@ -28,7 +28,8 @@ internal class HostChannel(private val activity: Activity) : MethodChannel.Metho
         } catch (e: Exception) {
             val code = e.message?.takeIf { it in setOf(
                 "wifi", "terms", "service", "save", "pack", "destination", "storage", "invalid", "busy",
-                "missingWorld", "missingArchive", "unsupported", "settings", "operation", "openTerms"
+                "missingWorld", "missingArchive", "unsupported", "settings", "operation", "openTerms",
+                "interrupted"
             ) } ?: "operation"
             result.error(code, null, null)
         }

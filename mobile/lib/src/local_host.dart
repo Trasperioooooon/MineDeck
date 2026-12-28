@@ -208,8 +208,6 @@ class LocalHost extends ChangeNotifier {
     if (run != expectedRun || !created || running && !stop || !stopped && !running) {
       throw const DeckError('busy');
     }
-    // 等用户确认停服期间，服务器自己异常停了，不能当作正常保存过的存档导出。
-    if (stop && stopped && error.isNotEmpty) throw DeckError('host.$error');
     if (!packed) {
       await _call('pack', {'stop': stop, 'run': expectedRun});
       await refresh();

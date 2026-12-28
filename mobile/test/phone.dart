@@ -79,6 +79,10 @@ class PhoneFixture {
       case 'memory':
         state['heap'] = args!['heap'];
       case 'pack':
+        // 与原生层一致：要求停服的导出，遇到服务器已经自己异常停了就拒绝。
+        if (args!['stop'] == true && state['phase'] == 'error') {
+          throw PlatformException(code: state['error']);
+        }
         state['exportStep'] = 'packing';
         await packWait?.future;
         state.addAll({'phase': 'stopped', 'address': '', 'exportStep': '', 'packed': true});

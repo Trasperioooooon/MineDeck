@@ -254,6 +254,20 @@ void main() {
     next.dispose();
   });
 
+  test('关闭保存登录时旧凭据没有删掉，连接照常可用，结果如实返回', () async {
+    final m = Machine(savedSsh);
+    expect(await fleet.connect(m, login), isTrue);
+    vault.secretsLocked = true;
+    final once = Machine(Profile.fromJson({...savedSsh.toJson(), 'keep': false}));
+    expect(await fleet.connect(once, login, replacing: m), isFalse);
+    expect(m.ready, isTrue);
+    expect(vault.secrets, isNotEmpty);
+    vault.secretsLocked = false;
+    await fleet.retryStorage();
+    expect(vault.secrets, isEmpty);
+    expect(jsonDecode(vault.value!)['hosts'].single['keep'], isNot(true));
+  });
+
   test('保存新凭据时，后台按旧记录重试不会把它删掉', () async {
     final m = Machine(savedSsh);
     await fleet.connect(m, login);
@@ -283,7 +297,10 @@ void main() {
     expect(vault.secrets[savedSsh.id], contains(login['password']));
     vault.failSecretWrite = false;
     vault.secretsLocked = true;
-    await fleet.disconnect(m, forget: true);
+    await expectLater(
+      fleet.disconnect(m, forget: true),
+      throwsA(isA<DeckError>().having((e) => e.code, 'code', 'storage')),
+    );
     expect(fleet.storageFailed, isTrue);
     vault.secretsLocked = false;
     await fleet.retryStorage();

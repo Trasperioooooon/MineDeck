@@ -119,7 +119,8 @@ class _AuthState extends State<_Auth> {
     };
   }
 
-  Future<void> _link() async {
+  /// 返回登录结果是否已经写进存储。
+  Future<bool> _link() async {
     final profile = Profile(
       id: target.id,
       mode: target.mode,
@@ -132,8 +133,9 @@ class _AuthState extends State<_Auth> {
       keep: keep,
     );
     final m = draft = Machine(profile);
-    await fleet.connect(m, _credentials(), replacing: widget.existing, waitForRefresh: false);
+    final stored = await fleet.connect(m, _credentials(), replacing: widget.existing, waitForRefresh: false);
     draft = null;
+    return stored;
   }
 
   Future<bool> _trust(DeckError e) async {
@@ -159,18 +161,21 @@ class _AuthState extends State<_Auth> {
       error = null;
     });
     try {
+      bool stored;
       try {
-        await _link();
+        stored = await _link();
       } on DeckError catch (e) {
         if (!active) return;
         final first = pin.isEmpty && (e.code == 'trustCert' || e.code == 'trustHost');
         if (!first && e.code != 'pinChanged') rethrow;
         if (!await _trust(e) || !active) return;
-        await _link();
+        stored = await _link();
       }
       if (!mounted || !active) return;
       final from = widget.from;
-      Navigator.popUntil(context, (r) => r.isFirst || identical(r, from));
+      final nav = Navigator.of(context)..popUntil((r) => r.isFirst || identical(r, from));
+      // 已经连上，但刚才的选择没有写进存储，下次打开时的登录状态会不一样，当场说明。
+      if (!stored) await showIssue(nav.context, const DeckError('storage'));
     } on DeckError catch (e) {
       if (!active) return;
       if (e.code == 'needURL' && target.ssh) needURL = true;

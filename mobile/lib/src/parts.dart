@@ -195,7 +195,7 @@ class _Tag extends StatelessWidget {
 class GameState extends StatelessWidget {
   const GameState(this.status, {super.key, this.busy = false, this.size = Scale.small});
   GameState.of(Machine m, Game g, {super.key, this.busy = false, this.size = Scale.small})
-    : status = m.ready ? g.status : 'unknown';
+    : status = m.ready && m.game(g.name) != null ? g.status : 'unknown';
   final String status;
   final bool busy;
   final double size;

@@ -287,16 +287,17 @@ void main() {
     await tester.tapText('本机服务器');
     await tester.tapText('存档');
     await tester.tapText('导出存档');
+    // 界面每秒读一次状态，这时还以为服务器在运行，由原生层拦下。
     phone.state.addAll({'phase': 'error', 'error': 'interrupted', 'address': ''});
-    await host.refresh();
-    await tester.pumpAndSettle();
+    expect(host.running, isTrue);
     await tester.tapText('停止并导出');
-    expect(calls(), isEmpty);
+    expect(calls(), ['pack']);
     expect(find.text('服务器上次异常中断'), findsOneWidget);
     await tester.tapText('关闭');
     // 看过原因以后，仍可以取出磁盘上现有的存档。
     await tester.tapText('导出存档', last: true);
-    expect(calls(), ['pack', 'save']);
+    expect(phone.calls[1].arguments, {'stop': false, 'run': 1});
+    expect(calls(), ['pack', 'pack', 'save']);
     await finish(tester);
   });
 

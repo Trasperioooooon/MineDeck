@@ -395,6 +395,8 @@ internal class HostRuntime private constructor(private val context: Context) {
             check(stop(flush = true)) { "save" }
         } else {
             checkIdle()
+            // 等用户确认停服期间，服务器自己异常停了。先报告原因，不当作正常保存过的存档导出。
+            check(!allowStop || error.isEmpty()) { error }
             check(level.length() > 0) { "missingWorld" }
         }
         return finished

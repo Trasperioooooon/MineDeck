@@ -167,10 +167,11 @@ class Fleet extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> persist() {
+  /// 返回是否已经全部写入。没有写入或删除的留到下一次，首页同时给出重试入口。
+  Future<bool> persist() {
     _changed();
-    if (!_loaded) return Future.value();
-    _writes = _writes.then((_) async {
+    if (!_loaded) return Future.value(false);
+    final done = _writes.then((_) async {
       final state = jsonEncode({
         'hosts': [
           for (final m in _hosts)
@@ -196,12 +197,15 @@ class Fleet extends ChangeNotifier {
           storageFailed = false;
           _changed();
         }
+        return true;
       } catch (_) {
         storageFailed = true;
         _changed();
+        return false;
       }
     });
-    return _writes;
+    _writes = done;
+    return done;
   }
 
   Future<void> retryStorage() async {
@@ -400,7 +404,8 @@ class Fleet extends ChangeNotifier {
     if (failed) throw const DeckError('storage');
   }
 
-  Future<void> connect(
+  /// 连接并加入列表。返回记录和凭据是否都已写进存储，连接本身失败时抛出。
+  Future<bool> connect(
     Machine m,
     Json credentials, {
     String? pin,
@@ -408,7 +413,7 @@ class Fleet extends ChangeNotifier {
     bool waitForRefresh = true,
   }) => _connect(m, credentials, pin: pin, replacing: replacing, waitForRefresh: waitForRefresh);
 
-  Future<void> _connect(
+  Future<bool> _connect(
     Machine m,
     Json? credentials, {
     String? pin,
@@ -468,9 +473,13 @@ class Fleet extends ChangeNotifier {
     }
     // 认证已完成。记录写好以后再关闭表单，紧接着划掉应用也不会丢。
     // 列表另外加载，不占用可取消的连接按钮。
-    if (!await _activate(m, replacing)) return;
-    final listing = refresh(replacing ?? m, forceAddresses: true);
+    final host = _activate(m, replacing);
+    final version = host.generation;
+    final stored = await persist();
+    if (host.generation != version) return stored; // 写入期间被断开或移除
+    final listing = refresh(host, forceAddresses: true);
     if (waitForRefresh) await listing;
+    return stored;
   }
 
   Future<Profile> _authenticate(int id, Profile p, String pin, Json login) async {
@@ -513,8 +522,8 @@ class Fleet extends ChangeNotifier {
     _changed();
   }
 
-  /// 换上新的连接并写入记录。期间被断开或移除时返回 false。
-  Future<bool> _activate(Machine draft, Machine? replacing) async {
+  /// 换上新的连接，返回列表里的那台开服机。
+  Machine _activate(Machine draft, Machine? replacing) {
     final m = replacing ?? draft;
     if (replacing != null) {
       // 保持原对象的身份，已打开的页面继续观察同一台开服机。
@@ -537,9 +546,7 @@ class Fleet extends ChangeNotifier {
     m.error = null;
     m.retryAt = null;
     m._settle();
-    final version = m.generation;
-    await persist();
-    return m.generation == version;
+    return m;
   }
 
   Future<void> _close(int id) async {
@@ -615,8 +622,11 @@ class Fleet extends ChangeNotifier {
     if (forget) _hosts.remove(m);
     final saved = persist();
     final logoutFailed = id != null && !(await _retire(id, logout: !m.profile.ssh && error == null));
-    await saved;
-    if (logoutFailed || id == null && hadSession && error == null) throw const DeckError('logoutFailed');
+    final stored = await saved;
+    if (error != null) return;
+    if (logoutFailed || id == null && hadSession) throw const DeckError('logoutFailed');
+    // 保存的登录状态没有清掉，下次打开仍可能自动登录，要让用户知道。
+    if (!stored) throw const DeckError('storage');
   }
 
   bool _loginLost(Machine m, DeckError e) =>
