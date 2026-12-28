@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/dl"
 	"minedeck/internal/errhint"
 )
 
@@ -465,8 +466,10 @@ func (b *PriceBook) fetch(ctx context.Context) (result error) {
 		b.mu.Unlock()
 	}()
 	var lastErr error
-	for _, u := range b.urls {
-		raw, err := b.download(ctx, u)
+	for i, u := range b.urls {
+		attempt, cancel := dl.ShareDeadline(ctx, len(b.urls)-i)
+		raw, err := b.download(attempt, u)
+		cancel()
 		if err == nil {
 			var entries map[string]Price
 			if entries, err = ParsePrices(raw); err == nil {
@@ -507,7 +510,9 @@ func (b *PriceBook) download(ctx context.Context, u string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "MineDeck (price estimate)")
-	resp, err := b.http.Do(req)
+	client := *b.http
+	client.CheckRedirect = dl.DownloadRedirect(client.CheckRedirect)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
