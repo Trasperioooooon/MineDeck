@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -14,6 +16,7 @@ import (
 	"testing"
 
 	"minedeck/internal/app"
+	"minedeck/internal/frpacct"
 	"minedeck/internal/inst"
 	"minedeck/internal/ops"
 	"minedeck/internal/secret"
@@ -81,6 +84,44 @@ func makeStage3JarBytes(t *testing.T, entries map[string][]byte) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestAdaptTunnelCreator(t *testing.T) {
+	run := func(err error) error {
+		create := adaptTunnelCreator(func(context.Context, *inst.Instance, inst.CreateTunnelReq) error {
+			return err
+		})
+		return create(t.Context(), &inst.Instance{}, inst.CreateTunnelReq{})
+	}
+	for _, tc := range []struct {
+		kind string
+		want inst.TunnelCreationResult
+	}{
+		{frpacct.OnPlatformCreated, inst.TunnelCreated},
+		{frpacct.OnPlatformCreatedNoID, inst.TunnelCreated},
+		{frpacct.OnPlatformMaybe, inst.TunnelMaybeCreated},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			platformErr := &frpacct.OnPlatformError{Kind: tc.kind}
+			original := fmt.Errorf("创建隧道：%w", platformErr)
+			err := run(original)
+			var setupErr *inst.TunnelSetupError
+			if !errors.As(err, &setupErr) {
+				t.Fatalf("应返回 TunnelSetupError，实际为 %T", err)
+			}
+			if setupErr.PlatformResult != tc.want || setupErr.Detail != platformErr.Error() {
+				t.Fatalf("平台创建结果或详情不符：%v，%q", setupErr.PlatformResult, setupErr.Detail)
+			}
+			if errors.Unwrap(err) != original || err.Error() != original.Error() {
+				t.Fatalf("未保留原始错误及其文本：%v", err)
+			}
+		})
+	}
+	for _, err := range []error{nil, errors.New("节点已满"), &frpacct.OnPlatformError{Kind: "unknown"}} {
+		if got := run(err); got != err {
+			t.Errorf("应原样返回 %T，实际为 %T", err, got)
+		}
+	}
 }
 
 func TestStage3ModpackScanAndDiscard(t *testing.T) {
