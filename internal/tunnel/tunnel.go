@@ -1981,8 +1981,20 @@ var stopWait = 3 * time.Second
 // 界面上都是「停了紧接着改、紧接着解绑」，登记还在的话下一步会被「请先停止隧道再修改」拒掉：以前 Stop 结束进程就返回，
 // 机器忙的时候两步之间赶不上（2026-12-13 在真窗口里改自建 frps 的公网端口时碰到，游戏隧道停了却没改成、也没再起来）。
 func (m *Manager) Stop(id string) error {
+	return m.stopRun(id, nil, "")
+}
+
+// 跟随停止只处理当时要停的那次运行；在等待前一条退出时，后一条可能已重启或被改绑。
+func (m *Manager) stopRun(id string, expected *runState, instance string) error {
 	m.mu.Lock()
 	rs := m.running[id]
+	if expected != nil {
+		t := m.get(id)
+		if rs != expected || rs.stopped || t == nil || !t.AutoStart || t.Bound != instance {
+			m.mu.Unlock()
+			return fmt.Errorf("隧道运行状态或绑定已改变")
+		}
+	}
 	if rs == nil {
 		m.mu.Unlock()
 		return fmt.Errorf("隧道未在运行")
@@ -2136,22 +2148,34 @@ func (m *Manager) noteFollowLoadErr(instance string, err error) {
 		"。处理好以后到「内网穿透」页手动启动隧道")
 }
 
-// StopBound 停掉绑定到某实例、开了跟随启动、正在运行的隧道（实例停了之后调用），返回停了几条。
+// stopBound 停掉绑定到某实例、开了跟随启动、正在运行的隧道（实例停了之后调用），返回停了几条。
 // 和 StartBound 对称：手动开的、没勾跟随启动的隧道不动。停的每一条记一条操作记录。
-func (m *Manager) StopBound(instance string) int {
+// status 用来在停每一条之前再看一眼服务器是不是又开起来了，nil 表示不看。
+func (m *Manager) stopBound(instance string, status func(string) string) int {
+	type target struct {
+		id  string
+		run *runState
+	}
+	var targets []target
+	m.mu.Lock()
+	for _, t := range m.tunnels {
+		if run := m.running[t.ID]; t.Bound == instance && t.AutoStart && run != nil {
+			targets = append(targets, target{t.ID, run})
+		}
+	}
+	m.mu.Unlock()
 	n := 0
-	for _, id := range m.bound(instance) {
-		m.mu.Lock()
-		running := m.running[id] != nil
-		m.mu.Unlock()
-		if !running {
+	for _, target := range targets {
+		// 查询服务器状态可能需要另一把锁，不能在持有隧道锁时调用。
+		if status != nil && status(instance) != "stopped" {
+			break
+		}
+		id := target.id
+		start := time.Now()
+		if m.stopRun(id, target.run, instance) != nil {
 			continue
 		}
 		m.Console(id).Append(fmt.Sprintf("[MineDeck] 服务器「%s」停了，隧道跟着停止", instance))
-		start := time.Now()
-		if m.Stop(id) != nil { // Stop 只会报「未在运行」：刚好自己退出了，什么也没做，不记
-			continue
-		}
 		n++
 		m.noteAuto(AutoAction{Op: "tunnel.stop", Actor: followActor, Args: m.followArgs(id, instance), Dur: time.Since(start)})
 	}
@@ -2193,9 +2217,7 @@ func (m *Manager) follow(e events.Event, status func(string) string) {
 		grace := stopGrace
 		go func() {
 			time.Sleep(grace)
-			if status(name) == "stopped" {
-				m.StopBound(name)
-			}
+			m.stopBound(name, status)
 		}()
 	}
 }
