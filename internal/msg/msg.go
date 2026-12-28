@@ -47,9 +47,31 @@ func With(err error, id string, args Args) error {
 	return &annotated{err, New(id, args, err.Error())}
 }
 
-type formatted struct{ message *Message }
+// Legacy 只在更正界面原文时用于刚构造的消息。保留操作和日志原来的文字，
+// 不增加错误链层数。
+func Legacy(err error, text string) error {
+	if e, ok := err.(interface{ original(string) }); ok {
+		e.original(text)
+	}
+	return err
+}
 
-func (e *formatted) Error() string          { return e.message.Text }
+// Text 返回界面原文，未接入的错误仍按原样显示。
+func Text(err error) string {
+	if m := FromError(err); m != nil && m.Text != "" {
+		return m.Text
+	}
+	return err.Error()
+}
+
+type formatted struct {
+	message *Message
+	text    string
+}
+
+func (e *formatted) original(text string) { e.text = text }
+
+func (e *formatted) Error() string          { return e.text }
 func (e *formatted) ErrorMessage() *Message { return e.message }
 
 type single struct {
@@ -70,7 +92,22 @@ func (e *multiple) Unwrap() []error { return e.causes }
 // 使 errors.Unwrap 与替换前相同。
 func Errorf(id string, args Args, format string, a ...any) error {
 	err := fmt.Errorf(format, a...)
-	e := &formatted{New(id, args, err.Error())}
+	display := err.Error()
+	var web []any
+	for i, v := range a {
+		if cause, ok := v.(error); ok && cause != nil {
+			if m := FromError(cause); m != nil && m.Text != "" && m.Text != cause.Error() {
+				if web == nil {
+					web = append([]any(nil), a...)
+				}
+				web[i] = errors.New(m.Text)
+			}
+		}
+	}
+	if web != nil {
+		display = fmt.Errorf(format, web...).Error()
+	}
+	e := &formatted{New(id, args, display), err.Error()}
 	switch w := err.(type) {
 	case interface{ Unwrap() error }:
 		return &single{e, w.Unwrap()}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"minedeck/internal/errhint"
+	"minedeck/internal/msg"
 )
 
 type Step struct {
@@ -27,10 +28,12 @@ type WarnItem struct {
 
 // Warning 任务完成后需在结果页醒目呈现的结构化提示（区别于滚动日志）。
 type Warning struct {
-	Kind  string     `json:"kind"`  // 如 cf-unresolved
-	Title string     `json:"title"` // 如「3 个模组需手动补装」
-	Note  string     `json:"note,omitempty"`
-	Items []WarnItem `json:"items,omitempty"`
+	// 界面更正后的说明，操作结果仍用 Note。
+	WebNote string     `json:"-"`
+	Kind    string     `json:"kind"`  // 如 cf-unresolved
+	Title   string     `json:"title"` // 如「3 个模组需手动补装」
+	Note    string     `json:"note,omitempty"`
+	Items   []WarnItem `json:"items,omitempty"`
 }
 
 // NetRetry 当前这一步里下载超时、失败重试的情况：部署页据此在进度旁提示「下载慢或者在重试」（测试报告 B-01）。
@@ -119,6 +122,8 @@ type Snapshot struct {
 }
 
 type Task struct {
+	webLines  map[int]string
+	webError  string
 	mgr       *Manager
 	id        string
 	title     string
@@ -234,13 +239,16 @@ func (mg *Manager) Get(id string) *Task {
 
 // List 本次运行里建过的全部任务（进行中、做完、失败、取消的都在），新建的在前。一个都没有时是空切片，不是 nil。
 // 先在管理器的锁里取出任务、放开锁，再逐个读任务自己的锁：不会和 Cancel（先管理器后任务）交叉等待。
-func (mg *Manager) List() []Summary {
+func (mg *Manager) List() []Summary    { return mg.list(false) }
+func (mg *Manager) WebList() []Summary { return mg.list(true) }
+
+func (mg *Manager) list(web bool) []Summary {
 	mg.mu.Lock()
 	all := append([]*Task(nil), mg.order...)
 	mg.mu.Unlock()
 	out := make([]Summary, 0, len(all))
 	for i := len(all) - 1; i >= 0; i-- {
-		out = append(out, all[i].Summary())
+		out = append(out, all[i].summary(web))
 	}
 	return out
 }
@@ -378,11 +386,31 @@ func (t *Task) Logf(format string, a ...any) {
 	t.appendLog(fmt.Sprintf(format, a...))
 }
 
+// LogWeb 对界面更正的日志单独保存。按未截断的行号记录，避免截断后错位。
+func (t *Task) LogWeb(original, display string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.appendWebLog(original, display)
+}
+
+func (t *Task) appendWebLog(original, display string) {
+	if display != "" && display != original {
+		if t.webLines == nil {
+			t.webLines = map[int]string{}
+		}
+		t.webLines[len(t.log)+t.logCut] = display
+	}
+	t.appendLog(original)
+}
+
 // appendLog 记一行日志，超出上限时丢掉开头那几十行之后最早的。调用方持有 t.mu。
 func (t *Task) appendLog(line string) {
 	t.log = append(t.log, line)
 	if over := len(t.log) - logMax; over > 0 {
 		t.log = append(t.log[:logHead], t.log[logHead+over:]...)
+		for i := range over {
+			delete(t.webLines, logHead+t.logCut+i)
+		}
 		t.logCut += over
 	}
 }
@@ -529,7 +557,14 @@ func (t *Task) Fail(err error) {
 	}
 	t.err = err.Error()
 	t.errHint = errhint.FromError(err)
-	t.appendLog("❌ " + err.Error())
+	if m := msg.FromError(err); m != nil && m.Text != err.Error() {
+		t.webError = m.Text
+	}
+	if t.webError != "" {
+		t.appendWebLog("❌ "+t.err, "❌ "+t.webError)
+	} else {
+		t.appendLog("❌ " + t.err)
+	}
 	shouldPersist := t.retry != nil && t.retry.Persist
 	t.mu.Unlock()
 	if shouldPersist && t.mgr != nil {
@@ -571,7 +606,9 @@ func (t *Task) EndCancelled(err error) {
 }
 
 // Summary 列表里这个任务的那一项（见 Summary 类型）。不拷日志和步骤清单，任务多、日志长时也便宜。
-func (t *Task) Summary() Summary {
+func (t *Task) Summary() Summary { return t.summary(false) }
+
+func (t *Task) summary(web bool) Summary {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	cancelled, cancelling := t.cancelState()
@@ -580,6 +617,9 @@ func (t *Task) Summary() Summary {
 		Ended: t.ended, Err: t.err,
 		Cancelled: cancelled, Cancelling: cancelling,
 		PendingCount: len(t.pending),
+	}
+	if web && t.webError != "" {
+		s.Err = t.webError
 	}
 	if !t.ended {
 		s.Label = t.label
@@ -605,6 +645,15 @@ func (t *Task) cancelState() (cancelled, cancelling bool) {
 }
 
 func (t *Task) Snapshot() Snapshot {
+	return t.snapshot(false)
+}
+
+// WebSnapshot 只用于网页。AI 的任务记录和命令行保持原样。
+func (t *Task) WebSnapshot() Snapshot {
+	return t.snapshot(true)
+}
+
+func (t *Task) snapshot(web bool) Snapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	cancelled, cancelling := t.cancelState()
@@ -626,6 +675,24 @@ func (t *Task) Snapshot() Snapshot {
 		s.Progress = &info
 	}
 	s.Warnings = append(s.Warnings, t.warnings...)
+	if web {
+		if t.webError != "" {
+			s.Err = t.webError
+		}
+		for idx, line := range t.webLines {
+			if t.logCut > 0 && idx >= logHead {
+				idx -= t.logCut - 1
+			}
+			if idx >= 0 && idx < len(s.Log) {
+				s.Log[idx] = line
+			}
+		}
+		for i, w := range s.Warnings {
+			if w.WebNote != "" {
+				s.Warnings[i].Note = w.WebNote
+			}
+		}
+	}
 	s.Pending = append(s.Pending, t.pending...)
 	if !t.netAt.IsZero() && !t.ended {
 		s.Net = &NetRetry{Count: t.netCount, Host: t.netHost, What: t.netWhat, Ago: int(time.Since(t.netAt).Seconds())}

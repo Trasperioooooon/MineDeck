@@ -606,7 +606,7 @@ func (c *cat) instanceOps() {
 		Name: "task.get", Title: "查看任务进度", Level: ops.Read,
 		Desc:   "新建实例、导入整合包、接管已有服务器、换 Java、交接包导入导出、换地图的后台任务：各步骤状态、下载进度、日志、告警；inst 是任务操作的服务器。",
 		Params: ops.Object(map[string]*ops.Schema{"id": ops.String("任务编号")}, "id"),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				ID string `json:"id"`
 			}](a)
@@ -616,6 +616,9 @@ func (c *cat) instanceOps() {
 			t := c.Mgr.Tasks.Get(p.ID)
 			if t == nil {
 				return nil, ops.Errorf(404, "任务不存在")
+			}
+			if caller.Source.Human() {
+				return t.WebSnapshot(), nil
 			}
 			return t.Snapshot(), nil
 		},
@@ -627,7 +630,10 @@ func (c *cat) instanceOps() {
 			"inst（任务操作的服务器，有才写）；进行中的另有 step（正在做的那一步）和 label（这一步里正在下的那一项）；ended 是否结束，" +
 			"error 失败或取消时的原因，cancelling 收下取消、正在清理，cancelled 已取消（不是失败）；pendingCount 整合包导入还剩几个没装上的文件，" +
 			"warnKinds 结果里有哪几类告警（空串是没写类别的告警）。步骤、日志、告警内容用 task.get 按编号查。",
-		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) {
+			if caller.Source.Human() {
+				return c.Mgr.Tasks.WebList(), nil
+			}
 			return c.Mgr.Tasks.List(), nil
 		},
 	})

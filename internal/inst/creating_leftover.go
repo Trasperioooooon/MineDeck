@@ -15,6 +15,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/linkmode"
+	"minedeck/internal/msg"
 	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
 )
@@ -51,7 +52,7 @@ func markCreated(dir string) error {
 func discardCreatingDir(dir, name string) error {
 	if !creatingMarkerOwned(dir) {
 		if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("文件夹里有不是这次建的东西，没有删（%w）", err)
+			return msg.Legacy(msg.Errorf("install.cleanup.foreign", msg.Args{"error": msg.Cause(err)}, "未能删除这个文件夹（%w）", err), fmt.Sprintf("文件夹里有不是这次建的东西，没有删（%v）", err))
 		}
 		return nil
 	}
@@ -107,7 +108,7 @@ func (m *Manager) DiscardCreate(cause error, name, dir string) error {
 // cleanupFailed，界面按它说去「没建完的文件夹」里处理（不按这几个字认）。新建、整合包、现成服务端（failCreate）和交接包都经这里。
 func FailLeftover(t *tasks.Task, err, cleanupErr error) {
 	t.MarkCleanupFailed()
-	t.Fail(fmt.Errorf("%w；清理半成品失败：%v", err, cleanupErr))
+	t.Fail(msg.Errorf("install.cleanup.failed", msg.Args{"cause": msg.Cause(err), "cleanupError": msg.Cause(cleanupErr)}, "%w；清理半成品失败：%v", err, cleanupErr))
 }
 
 // errCreateDirTaken 预留（reserveInstanceDir）以后、建文件夹之前，那个位置上已经有了一个文件夹（人刚放进来的、别的程序建的）。
@@ -347,6 +348,9 @@ func (m *Manager) DiscardCreatingLeftover(id string, confirm bool) error {
 		return fmt.Errorf("检查这个文件夹失败：%w", err)
 	}
 	if !linkmode.IsPlainDirInfo(st) {
+		if !linkmode.IsLink(st.Mode()) {
+			return fmt.Errorf("这个位置已不是普通文件夹，没有删除")
+		}
 		return fmt.Errorf("这个文件夹是指向别处的链接，没有删除")
 	}
 	if !creatingMarkerOwned(dir) {
@@ -360,7 +364,9 @@ func (m *Manager) DiscardCreatingLeftover(id string, confirm bool) error {
 	if checkErr != nil {
 		return checkErr
 	}
-	if hasNestedCreatingLink(dir) {
+	if linked, walkErr := hasNestedCreatingLink(dir); walkErr != nil {
+		return fmt.Errorf("无法检查这个文件夹内是否含有链接或目录联接，没有删除")
+	} else if linked {
 		return fmt.Errorf("这个文件夹里面含有链接或目录联接，没有删除")
 	}
 	if err := removeMarkedDir(dir, filepath.Base(dir), st); err != nil {
@@ -427,12 +433,11 @@ func checkNoInstanceFiles(dir string) (registered bool, checkErr error) {
 	return false, nil
 }
 
-func hasNestedCreatingLink(root string) bool {
+func hasNestedCreatingLink(root string) (bool, error) {
 	found := false
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			found = true
-			return fs.SkipAll
+			return walkErr
 		}
 		if p != root && linkmode.IsLink(d.Type()) {
 			found = true
@@ -440,7 +445,7 @@ func hasNestedCreatingLink(root string) bool {
 		}
 		return nil
 	})
-	return found || err != nil
+	return found, err
 }
 
 func (m *Manager) creatingOrRegistered(dir string) bool {
