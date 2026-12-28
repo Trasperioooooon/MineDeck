@@ -1,6 +1,8 @@
 package diag
 
 import (
+	"encoding/json"
+
 	"strings"
 	"testing"
 )
@@ -44,5 +46,34 @@ func TestWebMissingJavaOnMac(t *testing.T) {
 		if linux == nil || mac == nil || mac.Summary != linux.Summary || strings.Contains(mac.Summary, "杀毒软件") {
 			t.Fatal(linux, mac)
 		}
+	}
+}
+
+func TestFindingMessageAlignment(t *testing.T) {
+	in := Input{Lines: []string{"Mod demo is missing a feature it requires to run", "It requires Java 25 but Java 21 is available", "You need to agree to the EULA in order to run the server"}}
+	web := AnalyzeWeb(in, NoReinstall)
+	feature := find(web, "java-version")
+	eula := find(web, "eula")
+	if feature == nil || feature.TitleMsg == nil || len(feature.DetailsMsg) != 1 || feature.DetailsMsg[0] != nil || len(feature.FixesMsg) != len(feature.Fixes) || feature.FixesMsg[0] != nil {
+		t.Fatalf("详情与原文错位 %+v", feature)
+	}
+	if eula == nil || eula.TitleMsg.ID != "diagnostic.eulaLicense" || eula.SummaryMsg.Text != eula.Summary || len(eula.FixesMsg) != 2 || eula.FixesMsg[1].Text != eula.Fixes[1] {
+		t.Fatal(eula)
+	}
+	raw, err := json.Marshal(Analyze(in))
+	if err != nil || strings.Contains(string(raw), "Msg") {
+		t.Fatalf("非网页报告含消息 %s %v", raw, err)
+	}
+	wire, err := json.Marshal(web)
+	if err != nil || !strings.Contains(string(wire), `"detailsMsg":[null]`) {
+		t.Fatal(string(wire), err)
+	}
+}
+
+func TestWebPortMessageType(t *testing.T) {
+	in := Input{Lines: []string{"**** FAILED TO BIND TO PORT!"}, Port: 25565}
+	got := find(AnalyzeWeb(in, NoReinstall), "port-in-use")
+	if got == nil || got.SummaryMsg.Args["port"] != "25565" || got.SummaryMsg.Text != got.Summary {
+		t.Fatal(got)
 	}
 }
