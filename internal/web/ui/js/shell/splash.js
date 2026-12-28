@@ -5,6 +5,7 @@
 // 像素字标随后进场，下面 8 格进度按节奏点亮；路由把第一页挂进 #pages 且方块拼完后淡出，整体封顶约 1 秒；
 // 点击或按任意键立即跳过，这时的按键在捕获阶段拦下，不触发别的快捷键。
 // 「减少动态」打开时不播动画：直接显示拼好的图标和字标，第一页就绪即收。
+// 宿主已经显示过同样的画面时（Mac 重开时等待上次的服务器停止）也不从头播，第一页就绪以后照常淡出。
 
 import { h } from "../core/dom.js";
 import { env } from "../core/env.js";
@@ -94,14 +95,16 @@ export function mountSplash(el, { pages } = {}) {
   }
 
   const root = document.documentElement;
-  const still = reduced();
+  const resumed = host.splashShown();
+  const still = resumed || reduced();
   const logo = h("div", { class: "splash-logo", "aria-hidden": "true" });
   logo.append(buildBlocks(still));
   const word = h("div", { class: "splash-word", html: wordmarkSvg({ cell: 4, tone: "duo", label: "MineDeck" }) });
   const segs = Array.from({ length: 8 }, () => h("i", { class: still ? "on" : "" }));
   const bar = h("div", { class: "splash-bar", "aria-hidden": "true" }, segs);
+  if (resumed) bar.style.visibility = "hidden"; // 宿主的画面没有进度条和提示，只留出位置，图标和字标不移动
   const inner = h("div", { class: "splash-inner" }, logo, word, bar);
-  const skip = h("div", { class: "splash-skip", text: "点击任意处或按任意键跳过" });
+  const skip = resumed ? "" : h("div", { class: "splash-skip", text: "点击任意处或按任意键跳过" });
 
   el.classList.add("splash");
   el.classList.remove("splash-leave", "splash-fast");
@@ -130,7 +133,7 @@ export function mountSplash(el, { pages } = {}) {
     if (mo) { mo.disconnect(); mo = null; }
     window.removeEventListener("keydown", onKey, true);
     el.removeEventListener("click", onClick);
-    if (still || reduced()) {
+    if (reduced()) {
       cleanup();
       return;
     }

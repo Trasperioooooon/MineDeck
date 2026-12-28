@@ -15,15 +15,22 @@ import (
 	"unsafe"
 )
 
-// Run 和所有委托回调都在应用主线程，只有这一处持有 Go 回调。
+// 等待窗口、Run 和所有委托回调都在应用主线程。
 var handle Handler
 
-func (Native) Run(cfg Config, h Handler) bool {
+func encodeConfig(cfg Config) *C.char {
 	b, err := json.Marshal(cfg)
 	if err != nil {
+		return nil
+	}
+	return C.CString(string(b))
+}
+
+func (Native) Run(cfg Config, h Handler) bool {
+	p := encodeConfig(cfg)
+	if p == nil {
 		return false
 	}
-	p := C.CString(string(b))
 	defer C.free(unsafe.Pointer(p))
 	handle = h
 	defer func() { handle = nil }()

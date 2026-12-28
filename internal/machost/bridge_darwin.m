@@ -12,14 +12,13 @@ static NSInteger port(NSString *scheme, NSInteger value) {
     WKWebViewConfiguration *settings = [WKWebViewConfiguration new];
     WKUserContentController *controller = settings.userContentController;
     [controller addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"mineDeck"];
-    NSWindow *w = self.window;
-    [w.contentView.superview layoutSubtreeIfNeeded];
+    MDWindow *w = self.window;
+    CGFloat height = w.titleHeight;
     NSButton *green = [w standardWindowButton:NSWindowZoomButton];
     NSRect button = [green convertRect:green.bounds toView:nil];
-    CGFloat height = NSHeight(w.frame) - NSHeight(w.contentLayoutRect);
     NSDictionary *data = @{@"platform":@"darwin", @"trafficWidth":@(NSMaxX(button)),
         @"titleHeight":@(height), @"fullscreen":@NO, @"boot":MDString(config[@"Boot"]),
-        @"season":MDString(config[@"Season"])};
+        @"season":MDString(config[@"Season"]), @"splash":MDBool(self.splash != nil)};
     NSData *json = [NSJSONSerialization dataWithJSONObject:data options:0 error:NULL];
     NSString *payload = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
     NSString *script = [NSString stringWithFormat:
@@ -34,13 +33,21 @@ static NSInteger port(NSString *scheme, NSInteger value) {
     [controller addUserScript:[[WKUserScript alloc] initWithSource:script
         injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
     self.page = [[MDPage alloc] initWithFrame:w.contentView.bounds configuration:settings];
+    if (!self.page) return;
     self.page.titleHeight = height;
     self.page.navigationDelegate = self;
     self.page.UIDelegate = self;
     self.page.allowsMagnification = NO;
     self.page.allowsBackForwardNavigationGestures = NO;
-    w.contentView = self.page;
-    [w makeFirstResponder:self.page];
+    if (self.splash) {
+        // WebKit 按窗口遮挡状态和视图及其祖先的隐藏状态判断可见性。
+        // 在同一内容视图中叠放，网页仍能收到首屏就绪所需的动画帧。
+        self.page.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [w.contentView addSubview:self.page positioned:NSWindowBelow relativeTo:self.splash];
+    } else {
+        w.contentView = self.page;
+        [w makeFirstResponder:self.page];
+    }
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
