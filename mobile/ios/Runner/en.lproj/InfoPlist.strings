@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "Scan the MineDeck management QR code on your host.";
+"NSLocalNetworkUsageDescription" = "Connect to your selected local host to view and manage game servers.";

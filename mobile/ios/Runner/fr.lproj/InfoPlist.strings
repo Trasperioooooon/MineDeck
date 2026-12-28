@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "Scanner le code QR de gestion MineDeck sur l’hôte.";
+"NSLocalNetworkUsageDescription" = "Se connecter à l’hôte local choisi pour consulter et gérer les serveurs.";

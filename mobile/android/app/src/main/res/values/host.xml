@@ -1,0 +1,6 @@
+<resources>
+    <string name="host_channel">Host on this phone</string>
+    <string name="host_preparing">Preparing server</string>
+    <string name="host_running">Server running</string>
+    <string name="host_stop">Save and stop</string>
+</resources>

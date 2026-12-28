@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "호스트의 MineDeck 관리 주소 QR 코드를 스캔합니다.";
+"NSLocalNetworkUsageDescription" = "선택한 로컬 호스트에 연결해 서버를 확인하고 관리합니다.";

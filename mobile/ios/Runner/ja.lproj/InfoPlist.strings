@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "ホストの MineDeck 管理用 QR コードを読み取ります。";
+"NSLocalNetworkUsageDescription" = "選択したローカルホストに接続し、サーバーを表示・管理します。";

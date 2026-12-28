@@ -1,0 +1,6 @@
+<resources>
+    <string name="host_channel">이 기기의 서버</string>
+    <string name="host_preparing">서버 준비 중</string>
+    <string name="host_running">서버 실행 중</string>
+    <string name="host_stop">저장 후 중지</string>
+</resources>

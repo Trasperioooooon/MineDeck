@@ -1,0 +1,509 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'bridge.dart';
+import 'local_host.dart';
+import 'models.dart';
+
+abstract interface class Vault {
+  Future<String?> load();
+  Future<void> save(String value);
+}
+
+class DeviceVault implements Vault {
+  const DeviceVault();
+  static const _storage = FlutterSecureStorage(
+    iOptions: IOSOptions(accessibility: KeychainAccessibility.unlocked_this_device),
+  );
+  static const _key = 'minedeck.mobile.v1';
+  @override
+  Future<String?> load() => _storage.read(key: _key);
+  @override
+  Future<void> save(String value) => _storage.write(key: _key, value: value);
+}
+
+class Machine {
+  Machine(this.profile, {this.local = false});
+  final bool local;
+  Profile profile;
+  Phase phase = Phase.disconnected;
+  DeckError? error;
+  List<Game> servers = const [];
+  Addresses addresses = const Addresses();
+  final Set<String> pending = {};
+  final Map<String, String> drafts = {};
+  int? _handle;
+  int _generation = 0;
+  int _readTicket = 0;
+  bool _refreshing = false;
+  DateTime? _lastAddresses;
+  DateTime? retryAt;
+
+  bool get ready => phase == Phase.ready;
+  int get generation => _generation;
+  bool get connecting => phase == Phase.connecting;
+  bool get canRefresh => local || !connecting && _handle != null;
+  Game? game(String name) => servers.where((g) => g.name == name).firstOrNull;
+  int get secondsToRetry {
+    final remaining = retryAt?.difference(DateTime.now()).inMilliseconds ?? 0;
+    return remaining <= 0 ? 0 : (remaining + 999) ~/ 1000;
+  }
+}
+
+/// 每个对象只对应一台开服机。关闭或切换会话时先使旧请求失效，
+/// 迟到的结果不能覆盖重连后的列表，写操作不会自动重试。
+class Fleet extends ChangeNotifier {
+  Fleet(this.bridge, this.vault, {this.local}) {
+    local?.addListener(_syncLocal);
+  }
+  final Bridge bridge;
+  final Vault vault;
+  final LocalHost? local;
+  final Machine _phone = Machine(
+    const Profile(id: 'device', name: '这台手机', mode: Access.lan, address: ''),
+    local: true,
+  )..phase = Phase.ready;
+  Machine? get phone => local?.created == true ? _phone : null;
+  bool get canCreate => local?.available == true && phone == null;
+  // 仅这里合并展示列表。手机没有远端句柄，不参与自动连接、断开或凭据持久化。
+  List<Machine> get visibleHosts => [?phone, ..._hosts];
+
+  void _syncLocal() {
+    final host = local;
+    if (host == null || _disposed) return;
+    _phone.servers = host.created ? [host.game] : const [];
+    _phone.addresses = Addresses(lanIps: [?host.ip]);
+    _changed();
+  }
+
+  final List<Machine> _hosts = [];
+  final Map<Machine, int> _opening = {};
+  List<Machine> get hosts => List.unmodifiable(_hosts);
+  bool loading = true, storageFailed = false;
+  bool _loaded = false, _disposed = false, _foreground = true;
+  bool get foreground => _foreground;
+  String theme = 'system', language = 'system', scheme = 'craft';
+  bool large = false, opaque = false;
+  Timer? _poll;
+  Future<void> _writes = Future.value();
+
+  Future<void> initialize() async {
+    if (_loaded || _disposed) return;
+    final localRead = local?.refresh();
+    try {
+      final raw = await vault.load();
+      if (_disposed) return;
+      if (raw != null) {
+        final state = jsonDecode(raw) as Json;
+        final profiles = (state['hosts'] as List).map((p) => Profile.fromJson(p as Json)).toList();
+        theme = state['theme'] ?? 'system';
+        language = state['language'] ?? 'system';
+        scheme = state['scheme'] ?? 'craft';
+        large = state['large'] == true;
+        opaque = state['opaque'] == true;
+        _hosts.addAll(profiles.map(Machine.new));
+      }
+      _loaded = true;
+      storageFailed = false;
+    } catch (_) {
+      // 钥匙串未解锁或文档损坏时不能用空列表覆盖原记录。
+      storageFailed = true;
+    }
+    await localRead;
+    if (_disposed) return;
+    loading = false;
+    _changed();
+    if (!_loaded || _disposed) return;
+    for (final m in _hosts) {
+      if (m.profile.session != null) unawaited(resumeSession(m));
+    }
+    _startPoll();
+  }
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> persist() {
+    _changed();
+    if (!_loaded) return Future.value();
+    _writes = _writes.then((_) async {
+      final state = jsonEncode({
+        'hosts': _hosts.map((m) => m.profile.toJson()).toList(),
+        'theme': theme,
+        'scheme': scheme,
+        'language': language,
+        'opaque': opaque,
+        'large': large,
+      });
+      try {
+        await vault.save(state);
+        if (storageFailed) {
+          storageFailed = false;
+          _changed();
+        }
+      } catch (_) {
+        storageFailed = true;
+        _changed();
+      }
+    });
+    return _writes;
+  }
+
+  Future<void> retryStorage() => _loaded ? persist() : initialize();
+
+  void _startPoll() {
+    _poll?.cancel();
+    if (!_foreground || _disposed) return;
+    _poll = Timer.periodic(const Duration(seconds: 4), (_) {
+      for (final m in _hosts) {
+        if (m.ready && !m._refreshing) unawaited(refresh(m));
+      }
+    });
+  }
+
+  void setForeground(bool active) {
+    if (_foreground == active || _disposed) return;
+    _foreground = active;
+    local?.setForeground(active);
+    _startPoll();
+    if (active) {
+      for (final m in _hosts) {
+        if (m.canRefresh) unawaited(refresh(m, forceAddresses: true));
+      }
+    }
+    _changed();
+  }
+
+  void networkChanged() {
+    local?.invalidateAddress();
+    // 登录表单的草稿在认证成功前不在已保存的列表中，换网同样要撤销。
+    for (final m in _opening.keys.toList()) {
+      if (m.profile.plain && m.connecting) {
+        m.error = const DeckError('networkChanged');
+        cancelAttempt(m);
+      }
+    }
+    for (final m in _hosts.toList()) {
+      if (m.profile.plain && m._handle != null) {
+        unawaited(disconnect(m, error: const DeckError('networkChanged')));
+      } else if (m.canRefresh && _foreground) {
+        unawaited(refresh(m, forceAddresses: true));
+      }
+    }
+  }
+
+  Future<void> resumeSession(Machine m) async {
+    if (m.connecting || m.profile.session == null) return;
+    try {
+      await connect(m, {'session': m.profile.session});
+    } on DeckError {
+      // 状态已记在相应开服机上，不打断其他连接。
+    }
+  }
+
+  Future<void> connect(Machine m, Json credentials, {String? pin, Machine? replacing}) async {
+    if (m.connecting) throw const DeckError('busy');
+    if (m.secondsToRetry > 0) throw DeckError('rateLimit', retryAfter: m.secondsToRetry);
+    final p = m.profile;
+    if (_hosts.any((other) => other != m && other != replacing && other.profile.authority == p.authority)) {
+      throw const DeckError('duplicate');
+    }
+    final attempt = ++m._generation;
+    _opening[m] = attempt;
+    final previous = m._handle;
+    m._handle = null;
+    m._refreshing = false;
+    m.phase = Phase.connecting;
+    m.error = null;
+    m.servers = const [];
+    m.addresses = const Addresses();
+    m._lastAddresses = null;
+    _changed();
+    if (previous != null) unawaited(_close(previous));
+    int? id;
+    bool current() => !_disposed && m._generation == attempt;
+    try {
+      id = await bridge.call({'op': 'new'}) as int;
+      if (!current()) throw m.error ?? const DeckError('closed');
+      m._handle = id;
+      final fingerprint = pin ?? p.pin;
+      final result =
+          await bridge.call({
+                'op': 'open',
+                'id': id,
+                'connection': {
+                  'kind': p.mode.name,
+                  'address': p.address,
+                  'pin': fingerprint,
+                  if (p.ssh) ...{'port': p.port, 'user': p.user},
+                  ...credentials,
+                },
+              })
+              as Json?;
+      if (!current()) throw m.error ?? const DeckError('closed');
+      m.profile = p.authorized(fingerprint, result?['session'] as String?);
+      if (replacing != null) {
+        if (!_hosts.contains(replacing)) throw const DeckError('closed');
+        // 先用新连接完成认证。用户取消或认证失败时原连接不受影响。
+        final old = replacing._handle;
+        if (old != null) unawaited(_retire(old, logout: !replacing.profile.ssh));
+        ++replacing._generation;
+        replacing._handle = id;
+        replacing.profile = m.profile;
+        replacing.servers = const [];
+        replacing.addresses = const Addresses();
+        replacing._refreshing = false;
+        replacing.pending.clear();
+        replacing.drafts.clear();
+        replacing.error = null;
+        replacing.retryAt = null;
+        replacing.phase = Phase.ready;
+        m._handle = null;
+        m.phase = Phase.disconnected;
+        await persist();
+        await refresh(replacing, forceAddresses: true);
+        return;
+      }
+      if (!_hosts.contains(m)) _hosts.add(m);
+      m.phase = Phase.ready;
+      m.retryAt = null;
+      await persist();
+      if (current()) await refresh(m, forceAddresses: true);
+    } catch (e) {
+      if (id != null) unawaited(_close(id));
+      if (!current()) throw m.error ?? const DeckError('closed');
+      m._handle = null;
+      final error = e is DeckError ? e : const DeckError('failed');
+      m.error = error;
+      m.phase = error.code == 'unreachable' || error.code == 'timeout' ? Phase.offline : Phase.signIn;
+      if (error.retryAfter != null) {
+        m.retryAt = DateTime.now().add(Duration(seconds: error.retryAfter!));
+      }
+      if (error.code == 'expired') {
+        m.profile = p.authorized(p.pin, null);
+        unawaited(persist());
+      }
+      _changed();
+      throw error;
+    } finally {
+      if (_opening[m] == attempt) _opening.remove(m);
+    }
+  }
+
+  Future<void> _close(int id) async {
+    try {
+      await bridge.call({'id': id, 'op': 'close'});
+    } catch (_) {
+      // 句柄已在 UI 侧撤回，不能再次使用。
+    }
+  }
+
+  Future<bool> _retire(int id, {required bool logout}) async {
+    bool failed = false;
+    if (logout) {
+      try {
+        await bridge.call({'id': id, 'op': 'logout'}).timeout(const Duration(seconds: 6));
+      } on DeckError catch (e) {
+        failed = e.code != 'expired';
+      } catch (_) {
+        failed = true;
+      }
+    }
+    await _close(id);
+    return !failed;
+  }
+
+  void cancelAttempt(Machine m) {
+    if (!m.connecting) return;
+    final id = m._handle;
+    ++m._generation;
+    m.phase = Phase.disconnected;
+    m._handle = null;
+    if (id != null) unawaited(_close(id));
+  }
+
+  Future<void> disconnect(Machine m, {DeckError? error, bool forget = false}) async {
+    final id = m._handle;
+    final hadSession = m.profile.session != null;
+    ++m._generation;
+    m._handle = null;
+    m._refreshing = false;
+    m.servers = const [];
+    m.drafts.clear();
+    m.pending.clear();
+    m.phase = error == null ? Phase.disconnected : Phase.signIn;
+    m.error = error;
+    m.profile = m.profile.authorized(m.profile.pin, null);
+    if (forget) _hosts.remove(m);
+    final saved = persist();
+    final logoutFailed = id != null && !(await _retire(id, logout: !m.profile.ssh && error == null));
+    await saved;
+    if (logoutFailed || id == null && hadSession && error == null) throw const DeckError('logoutFailed');
+  }
+
+  Future<dynamic> _call(Machine m, String op, {String? name, String? value, int? readTicket}) async {
+    final id = m._handle;
+    if (id == null || !_foreground || _disposed) throw const DeckError('closed');
+    final version = m._generation;
+    bool stale() =>
+        _disposed || m._generation != version || readTicket != null && readTicket != m._readTicket;
+    try {
+      final data = await bridge.call({'id': id, 'op': op, 'server': ?name, 'value': ?value});
+      if (stale()) throw const DeckError('closed');
+      return data;
+    } on DeckError catch (e) {
+      if (stale()) throw const DeckError('closed');
+      if (e.code == 'expired' || e.code == 'pinChanged') {
+        await disconnect(m, error: e);
+      } else if (e.code == 'unreachable' || e.code == 'timeout' || op == 'instances') {
+        m.phase = Phase.offline;
+        m.error = e;
+        m.addresses = const Addresses();
+        m._lastAddresses = null;
+        _changed();
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> refresh(Machine m, {bool forceAddresses = false}) async {
+    if (m.local) {
+      await local?.refresh();
+      return;
+    }
+    if (!m.canRefresh || m._refreshing && !forceAddresses || !_foreground || _disposed) return;
+    final version = m._generation;
+    // 启停成功后的刷新必须新发。旧轮询的成功和错误均不能覆盖这次读取。
+    final ticket = ++m._readTicket;
+    bool current() => m._generation == version && ticket == m._readTicket && !_disposed;
+    m._refreshing = true;
+    try {
+      final raw = await _call(m, 'instances', readTicket: ticket);
+      if (raw != null && raw is! List) throw const FormatException();
+      final fresh = listOf<Json>(raw).map(Game.fromJson);
+      if (!current() || !_foreground) return;
+      // 创建时间相同时后端次序可能变化。保留已显示的卡片位置，避免轮询把另一台移到手指下面。
+      final remaining = {for (final game in fresh) game.name: game};
+      final games = [for (final old in m.servers) ?remaining.remove(old.name), ...remaining.values];
+      m.servers = games;
+      m.phase = Phase.ready;
+      m.error = null;
+      _changed();
+      if (games.any((g) => g.running) &&
+          (forceAddresses ||
+              m._lastAddresses == null ||
+              DateTime.now().difference(m._lastAddresses!).inSeconds >= 12)) {
+        // 可选的联机信息不可用时不阻塞启停和控制台。
+        try {
+          final data = await bridge.call({'op': 'addresses', 'id': m._handle}) as Json;
+          if (!current() || !m.ready) return;
+          m.addresses = Addresses.fromJson(data);
+          m._lastAddresses = DateTime.now();
+        } on DeckError catch (e) {
+          if (!current()) return;
+          m.addresses = const Addresses();
+          if (e.code == 'expired' || e.code == 'pinChanged') await disconnect(m, error: e);
+        }
+      }
+    } catch (e) {
+      if (current() && e is! DeckError) {
+        m.phase = Phase.offline;
+        m.error = const DeckError('notMineDeck');
+      }
+    } finally {
+      if (current()) {
+        m._refreshing = false;
+        _changed();
+      }
+    }
+  }
+
+  Future<Players> players(Machine m, String name) async =>
+      m.local ? local!.players() : Players(await _call(m, 'players', name: name) as Json);
+  Future<List<Backup>> backups(Machine m, String name) async =>
+      listOf<Json>(await _call(m, 'backups', name: name)).map(Backup.new).toList();
+
+  Future<void> perform(Machine m, String server, String action, {String? value}) async {
+    final version = m._generation;
+    if (!m.ready || m.game(server) == null) throw const DeckError('closed');
+    if (!m.pending.add(server)) throw const DeckError('busy');
+    _changed();
+    try {
+      if (m.local) {
+        await local!.perform(action, value: value);
+        return;
+      }
+      await _call(m, action, name: server, value: value);
+      if (['start', 'stop', 'restart'].contains(action)) {
+        await refresh(m, forceAddresses: true);
+      }
+    } finally {
+      if (m._generation == version) m.pending.remove(server);
+      _changed();
+    }
+  }
+
+  Stream<List<String>> console(Machine m, String server) {
+    if (m.local) return local!.console();
+    final id = m._handle;
+    final version = m._generation;
+    bool cancelled = false;
+    int? stream;
+    late final StreamController<List<String>> lines;
+    bool active() => !cancelled && !_disposed && m._generation == version && _foreground && m.ready;
+    Future<void> stop() async {
+      cancelled = true;
+      final sub = stream;
+      stream = null;
+      if (sub != null) {
+        try {
+          await bridge.call({'op': 'unwatch', 'id': id, 'stream': sub});
+        } catch (_) {}
+      }
+    }
+
+    Future<void> read() async {
+      try {
+        stream = await _call(m, 'watch', name: server) as int;
+        while (active()) {
+          final data = await bridge.call({'op': 'read', 'id': id, 'stream': stream});
+          if (!active()) break;
+          final batch = listOf<String>(data);
+          if (batch.isNotEmpty) lines.add(batch);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      } catch (e) {
+        if (active()) {
+          lines.addError(e);
+          if (e is DeckError && e.code == 'expired') await disconnect(m, error: e);
+        }
+      } finally {
+        await stop();
+        await lines.close();
+      }
+    }
+
+    lines = StreamController(onListen: read, onCancel: stop);
+    return lines.stream;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    local?.removeListener(_syncLocal);
+    local?.dispose();
+    _poll?.cancel();
+    for (final m in _opening.keys.toList()) {
+      cancelAttempt(m);
+    }
+    for (final m in _hosts) {
+      final id = m._handle;
+      if (id != null) unawaited(_close(id));
+    }
+    super.dispose();
+  }
+}

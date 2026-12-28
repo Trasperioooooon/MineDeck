@@ -1,0 +1,86 @@
+package cn.minedeck.mobile
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import kotlin.concurrent.thread
+
+/** 游戏运行期间持有前台服务。通知上的停止操作也通过服务端的正常保存流程。 */
+class HostService : Service() {
+    private val channel = "minecraft-host"
+    private val runtime by lazy { HostRuntime.get(this) }
+    private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+    private val main = Handler(Looper.getMainLooper())
+    private var generation = 0
+    private var active = false
+
+    override fun onBind(intent: Intent?) = null
+
+    private fun notification(running: Boolean): Notification {
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
+        val stop = PendingIntent.getService(this, 1, Intent(this, HostService::class.java)
+            .setAction("stop"), flags)
+        val title = runtime.prefs.getString("name", "Minecraft")
+        val builder = Notification.Builder(this, channel)
+            .setContentTitle("MineDeck · $title")
+            .setContentText(getString(if (running) R.string.host_running else R.string.host_preparing))
+            .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+            .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+        if (running) builder.addAction(Notification.Action.Builder(null, getString(R.string.host_stop), stop).build())
+        return builder.build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!HostRuntime.supported(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == "stop") {
+            runtime.cancelService()
+            if (!active) stopSelf()
+            return START_NOT_STICKY
+        }
+        val turn = ++generation
+        active = true
+        notifications.createNotificationChannel(
+            NotificationChannel(channel, getString(R.string.host_channel), NotificationManager.IMPORTANCE_LOW))
+        startForeground(41, notification(false))
+        val power = getSystemService(PowerManager::class.java)
+        val cpu = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MineDeck:LocalServer")
+        thread(name = "minedeck-host") {
+            try {
+                cpu.acquire(2 * 60 * 60 * 1000L)
+                runtime.serve { running -> notifications.notify(41, notification(running)) }
+            } finally {
+                if (cpu.isHeld) cpu.release()
+                main.post {
+                    // 先前的退出回调不能结束刚启动的新服务。
+                    if (turn == generation) {
+                        active = false
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        runtime.cancelService()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        if (active) runtime.cancelService()
+        super.onDestroy()
+    }
+}
