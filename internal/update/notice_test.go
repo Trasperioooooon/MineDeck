@@ -1,11 +1,9 @@
 package update
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"runtime"
 	"strings"
@@ -30,73 +28,7 @@ func setupNotice(t *testing.T, source string) {
 	}
 	apiBase, siteBase, githubWebBase = "https://api.example", "https://site.example", "https://sums.example"
 	old := dl.Client
-	t.Cleanup(func() {
-		dl.Client = old
-		apiRoute.last.Store(nil)
-		siteRoute.last.Store(nil)
-		sumsRoute.last.Store(nil)
-	})
-}
-
-func TestNoticeRemembersSlowRoutes(t *testing.T) {
-	for _, source := range []string{app.UpdateSourceAuto, app.UpdateSourceSite} {
-		t.Run(source, func(t *testing.T) {
-			setupNotice(t, source)
-			synctest.Test(t, func(t *testing.T) {
-				n := 0
-				sum := strings.Repeat("a", 64)
-				dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
-					if r.URL.Host != "site.example" {
-						<-r.Context().Done()
-						return nil, r.Context().Err()
-					}
-					n++
-					return noticeResponse(r, noticeSiteDoc(fmt.Sprintf("v99.0.%d", n), sum))
-				})}
-				first := 6 * time.Second
-				if source == app.UpdateSourceAuto {
-					first *= 2
-				}
-				for i, d := range []time.Duration{first, first / 6, first / 6, first} {
-					if i == 3 {
-						time.Sleep(time.Minute)
-					}
-					start := time.Now()
-					rel, has, err := CheckNotice(t.Context(), app.DefaultUpdateRepo)
-					synctest.Wait()
-					if err != nil || !has || rel.Tag != fmt.Sprintf("v99.0.%d", i+1) || time.Since(start) != d || validateReleaseForDownload(rel) == nil {
-						t.Fatalf("第 %d 次应等 %v、只返回最新的版本信息：%v %+v %v", i+1, d, time.Since(start), rel, err)
-					}
-				}
-				start := time.Now()
-				rel, _, err := Check(t.Context(), app.DefaultUpdateRepo)
-				synctest.Wait()
-				if err != nil || time.Since(start) != first || rel.SHA256 != sum || rel.SHA256Source != "site" || validateReleaseForDownload(rel) != nil {
-					t.Fatalf("下载前仍应完整检查：%v %+v %v", time.Since(start), rel, err)
-				}
-			})
-		})
-	}
-}
-
-func TestNoticeRouteScope(t *testing.T) {
-	var route checkRoute
-	ctx := context.WithValue(t.Context(), noticeKey{}, true)
-	const base = "https://a.example"
-	done, cancel := context.WithCancel(ctx)
-	cancel()
-	route.timeout(done, base, siteChecksumTimeout)
-	if route.wait(ctx, base) != siteChecksumTimeout {
-		t.Fatal("取消不记超时")
-	}
-	route.timeout(ctx, base, siteChecksumTimeout)
-	if route.wait(ctx, base) >= siteChecksumTimeout || route.wait(ctx, "https://b.example") != siteChecksumTimeout || route.wait(t.Context(), base) != siteChecksumTimeout {
-		t.Fatal("只应缩短同站点通知查询的等待")
-	}
-	route.reachable(base)
-	if route.wait(ctx, base) != siteChecksumTimeout {
-		t.Fatal("恢复后应立即清除记录")
-	}
+	t.Cleanup(func() { dl.Client = old })
 }
 
 func noticeSiteDoc(tag, sum string) string {
@@ -105,6 +37,105 @@ func noticeSiteDoc(tag, sum string) string {
 
 func noticeResponse(r *http.Request, body string) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+// hang 一直不回，直到请求被取消。
+func hang(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+// GitHub 不通时只等一轮：检查更新不取校验文件，下载前的完整检查照旧取。
+func TestNoticeSkipsChecksumWhenGitHubIsDown(t *testing.T) {
+	for source, want := range map[string]struct{ notice, full time.Duration }{
+		app.UpdateSourceAuto: {siteChecksumTimeout, 2 * siteChecksumTimeout},
+		app.UpdateSourceSite: {0, siteChecksumTimeout},
+	} {
+		t.Run(source, func(t *testing.T) {
+			setupNotice(t, source)
+			synctest.Test(t, func(t *testing.T) {
+				sum := strings.Repeat("a", 64)
+				dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Host != "site.example" {
+						return hang(r)
+					}
+					return noticeResponse(r, noticeSiteDoc("v99.0.1", sum))
+				})}
+				start := time.Now()
+				rel, has, err := CheckNotice(t.Context(), app.DefaultUpdateRepo)
+				synctest.Wait()
+				if err != nil || !has || rel.Tag != "v99.0.1" || time.Since(start) != want.notice || validateReleaseForDownload(rel) == nil {
+					t.Fatalf("应等 %v、只返回版本信息：%v %+v %v", want.notice, time.Since(start), rel, err)
+				}
+				start = time.Now()
+				rel, _, err = Check(t.Context(), app.DefaultUpdateRepo)
+				synctest.Wait()
+				if err != nil || time.Since(start) != want.full || rel.SHA256 != sum || rel.SHA256Source != "site" || validateReleaseForDownload(rel) != nil {
+					t.Fatalf("下载前仍应完整检查：%v %+v %v", time.Since(start), rel, err)
+				}
+			})
+		})
+	}
+}
+
+// 官网清单可能还停在旧版本。上一次 GitHub 不通、这一次刚恢复又回得慢，也要等到，不能回「已是最新」。
+func TestNoticeWaitsForSlowGitHubBeforeUpToDate(t *testing.T) {
+	for _, delay := range []time.Duration{2 * time.Second, 3 * time.Second, 5 * time.Second} {
+		t.Run(delay.String(), func(t *testing.T) {
+			setupNotice(t, app.UpdateSourceAuto)
+			currentVersion = "98.0.0"
+			synctest.Test(t, func(t *testing.T) {
+				var up atomic.Bool
+				dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Host == "site.example" {
+						return noticeResponse(r, noticeSiteDoc("v98.0.0", strings.Repeat("a", 64)))
+					}
+					if !up.Load() {
+						return hang(r)
+					}
+					select {
+					case <-r.Context().Done():
+						return nil, r.Context().Err()
+					case <-time.After(delay):
+					}
+					return noticeResponse(r, `{"tag_name":"v98.1.0"}`)
+				})}
+				if _, has, err := CheckNotice(t.Context(), app.DefaultUpdateRepo); err != nil || has {
+					t.Fatalf("GitHub 不通时只有官网的结果：%v %v", has, err)
+				}
+				synctest.Wait()
+				up.Store(true)
+				rel, has, err := CheckNotice(t.Context(), app.DefaultUpdateRepo)
+				synctest.Wait()
+				if err != nil || !has || rel.Tag != "v98.1.0" {
+					t.Fatalf("应等到 GitHub 上的新版本：%+v %v %v", rel, has, err)
+				}
+			})
+		})
+	}
+}
+
+// 官网比 GitHub 回得晚、版本更新时，不因为校验文件取不到而漏掉它。
+func TestNoticeTakesLaterSiteResult(t *testing.T) {
+	setupNotice(t, app.UpdateSourceAuto)
+	synctest.Test(t, func(t *testing.T) {
+		dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Host {
+			case "api.example":
+				return noticeResponse(r, `{"tag_name":"v99.1.0"}`)
+			case "site.example":
+				time.Sleep(150 * time.Millisecond)
+				return noticeResponse(r, noticeSiteDoc("v99.2.0", strings.Repeat("a", 64)))
+			}
+			return hang(r)
+		})}
+		start := time.Now()
+		rel, has, err := CheckNotice(t.Context(), app.DefaultUpdateRepo)
+		synctest.Wait()
+		if err != nil || !has || rel.Tag != "v99.2.0" || time.Since(start) != 150*time.Millisecond {
+			t.Fatalf("应采用官网的较新版本：%v %+v %v", time.Since(start), rel, err)
+		}
+	})
 }
 
 func TestNoticeGitHubDoesNotDownloadUnusedChecksum(t *testing.T) {
@@ -133,104 +164,26 @@ func TestNoticeGitHubDoesNotDownloadUnusedChecksum(t *testing.T) {
 	}
 }
 
-func TestNoticeSeparatesSlowSiteAndChecksum(t *testing.T) {
-	for _, slowSite := range []bool{true, false} {
-		t.Run(fmt.Sprintf("slowSite=%v", slowSite), func(t *testing.T) {
-			setupNotice(t, app.UpdateSourceAuto)
-			synctest.Test(t, func(t *testing.T) {
-				var pending atomic.Int32
-				dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
-					switch r.URL.Host {
-					case "api.example":
-						return noticeResponse(r, `{"tag_name":"v99.1.0"}`)
-					case "site.example":
-						if !slowSite {
-							time.Sleep(150 * time.Millisecond)
-							return noticeResponse(r, `{"stable":{"tag":"v99.2.0","download":"https://file.example/MineDeck.exe"}}`)
-						}
-					}
-					pending.Add(1)
-					defer pending.Add(-1)
-					<-r.Context().Done()
-					return nil, r.Context().Err()
-				})}
-				for n, timeout := range []time.Duration{6 * time.Second, time.Second, 6 * time.Second} {
-					if n == 2 {
-						time.Sleep(time.Minute)
-					}
-					start := time.Now()
-					ctx, cancel := context.WithCancel(t.Context())
-					rel, ok, err := CheckNotice(ctx, app.DefaultUpdateRepo)
-					synctest.Wait()
-					inFlight := pending.Load()
-					cancel()
-					want := "v99.1.0"
-					if !slowSite {
-						want = "v99.2.0"
-						timeout += 150 * time.Millisecond
-					}
-					if err != nil || !ok || rel.Tag != want || time.Since(start) != timeout || inFlight != 0 {
-						t.Fatalf("第 %d 轮：%v，%+v，耗时 %v，预期 %v，遗留请求 %d", n+1, err, rel, time.Since(start), timeout, inFlight)
-					}
-					if (siteRoute.last.Load() != nil) != slowSite || (sumsRoute.last.Load() != nil) == slowSite || apiRoute.last.Load() != nil {
-						t.Fatal("超时记到了错误的站点")
-					}
-				}
-			})
-		})
-	}
-}
-
-func TestNoticeRecoversBeforeDownloadPenaltyExpires(t *testing.T) {
+// 检查更新时不比对校验值，下载前的完整检查必须拒绝两边不一致的版本。
+func TestDownloadCheckRejectsSiteChecksumConflict(t *testing.T) {
 	setupNotice(t, app.UpdateSourceAuto)
 	synctest.Test(t, func(t *testing.T) {
-		const base = "https://recovery.example"
-		ctx := context.WithValue(t.Context(), noticeKey{}, true)
-		var route checkRoute
 		dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
-			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("test unavailable")}
+			switch r.URL.Host {
+			case "api.example":
+				return noticeResponse(r, `{"tag_name":"v99.1.0"}`)
+			case "site.example":
+				return noticeResponse(r, noticeSiteDoc("v99.2.0", strings.Repeat("a", 64)))
+			default:
+				return noticeResponse(r, strings.Repeat("b", 64)+"  "+platformAssetName())
+			}
 		})}
-		_, err := dl.FetchBytes(ctx, []string{base})
-		if err == nil || !dl.HostDown(base) {
-			t.Fatal("应记录下载站连接失败")
+		if rel, has, err := CheckNotice(t.Context(), app.DefaultUpdateRepo); err != nil || !has || rel.Tag != "v99.2.0" {
+			t.Fatalf("检查更新应给出版本：%+v %v %v", rel, has, err)
 		}
-		defer func() {
-			dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) { return noticeResponse(r, "ok") })}
-			_, _ = dl.FetchBytes(ctx, []string{base})
-		}()
-		route.timeout(ctx, base, siteChecksumTimeout)
-		if route.wait(ctx, base) >= siteChecksumTimeout {
-			t.Fatal("近期超时应缩短等待")
-		}
-		time.Sleep(time.Minute)
-		if !dl.HostDown(base) || route.wait(ctx, base) != siteChecksumTimeout {
-			t.Fatal("下载器尚在降级时，通知也应在一分钟后恢复正常时限")
-		}
-		route.timeout(ctx, base, siteChecksumTimeout)
-		route.reachable(base)
-		if route.wait(ctx, base) != siteChecksumTimeout {
-			t.Fatal("本次已经成功，不应继续缩短等待")
-		}
-	})
-}
-
-func TestNoticeRejectsSiteChecksumConflict(t *testing.T) {
-	setupNotice(t, app.UpdateSourceAuto)
-	dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
-		switch r.URL.Host {
-		case "api.example":
-			return noticeResponse(r, `{"tag_name":"v99.1.0"}`)
-		case "site.example":
-			sum := strings.Repeat("a", 64)
-			return noticeResponse(r, noticeSiteDoc("v99.2.0", sum))
-		default:
-			return noticeResponse(r, strings.Repeat("b", 64)+"  "+platformAssetName())
-		}
-	})}
-	// 官网先报告冲突时检查可以提前返回。恢复测试用客户端和地址前，等另一条查询响应取消。
-	synctest.Test(t, func(t *testing.T) {
-		if _, _, err := CheckNotice(t.Context(), app.DefaultUpdateRepo); !errors.Is(err, errChecksumMismatch) {
-			t.Fatalf("通知不能忽略官网校验值冲突：%v", err)
+		synctest.Wait()
+		if _, _, err := Check(t.Context(), app.DefaultUpdateRepo); !errors.Is(err, errChecksumMismatch) {
+			t.Fatalf("下载前应拒绝校验值冲突：%v", err)
 		}
 	})
 }
