@@ -5,7 +5,6 @@
 "use strict";
 const { waitForMotion } = require("./motion");
 
-const { start } = require("../server");
 
 const ready = page => page.waitForSelector("#pages > .pg", { state: "attached" });
 
@@ -1197,79 +1196,75 @@ module.exports = {
   },
 
   "云服务器外壳：里面有没保存的修改时（两边不同源），按刷新键、切回本机、换一台、去设置以前先问；取消留在原处、改的还在，存好了不再问，不保存才走": async t => {
-    const far = await start();
-    try {
-      const page = await openWithPill(t, "#/", FAR_TOKEN);
-      let frame = await openRemoteFiles(t, page, "东京 VPS", far);
-      t.ok(new URL(frame.url()).origin !== new URL(page.url()).origin, "两边不同源");
-      await page.evaluate(() => { window.__same = true; });
-      await editDraft(frame);
-      await t.until(async () => (await heldNow(page)) === true, "外层知道有没保存的了");
-      const press = key => async () => { await page.focus(".cs-pill"); await page.keyboard.press(key); };
-      for (const [what, go] of [["F5", press("F5")], ["Ctrl+R", press("Control+r")], ["切回本机", () => pickFromMenu(page, "本机")],
-        ["换一台", () => pickFromMenu(page, "杭州 VPS")], ["去设置", () => pickFromMenu(page, "管理云服务器")]]) {
-        await go();
-        await waitBox(t, page, "有未保存的修改");
-        t.eq(await boxLook(page), ["「东京 VPS」的页面有修改尚未保存。", ["取消", "不保存"], "取消"], `${what}：写明是哪台，这边替它存不了，默认落在取消`);
-        await page.keyboard.press("Escape");
-        await waitBox(t, page, "");
-        await page.waitForTimeout(200);
-        t.eq([await page.evaluate(() => window.__same), await pillName(page), await frame.inputValue(".px-ed")], [true, "东京 VPS", DRAFT], `${what}：取消，留在原处，改的还在`);
-      }
-      // 里面存好了：不再问，直接刷新
-      await frame.click(".k-sbar-save");
-      await t.until(async () => (await heldNow(page)) === false, "存好了：告诉宿主没有了");
-      await page.focus(".cs-pill");
-      await Promise.all([page.waitForNavigation(), page.keyboard.press("F5")]);
-      await t.until(() => pillVisible(page), "刷新以后胶囊还在", 5000);
-      t.eq([await pillName(page), await boxOf(page)], ["本机", ""], "存好了：没有问，刷新以后在本机");
-      // 不保存：切回本机；再来一次，刷新
-      frame = await openRemoteFiles(t, page, "东京 VPS", far);
-      await editDraft(frame, "eula=false\n");
-      await pickFromMenu(page, "本机");
+    const far = await t.startAnother();
+    const page = await openWithPill(t, "#/", FAR_TOKEN);
+    let frame = await openRemoteFiles(t, page, "东京 VPS", far);
+    t.ok(new URL(frame.url()).origin !== new URL(page.url()).origin, "两边不同源");
+    await page.evaluate(() => { window.__same = true; });
+    await editDraft(frame);
+    await t.until(async () => (await heldNow(page)) === true, "外层知道有没保存的了");
+    const press = key => async () => { await page.focus(".cs-pill"); await page.keyboard.press(key); };
+    for (const [what, go] of [["F5", press("F5")], ["Ctrl+R", press("Control+r")], ["切回本机", () => pickFromMenu(page, "本机")],
+      ["换一台", () => pickFromMenu(page, "杭州 VPS")], ["去设置", () => pickFromMenu(page, "管理云服务器")]]) {
+      await go();
       await waitBox(t, page, "有未保存的修改");
-      await pressBox(page, "discard");
-      await t.until(() => overlayHidden(page), "不保存：切回本机");
-      t.eq([await pillName(page), await heldNow(page)], ["本机", false], "回到本机，告诉宿主没有了");
-      frame = await openRemoteFiles(t, page, "东京 VPS", far);
-      await editDraft(frame, "eula=false\n");
-      await t.until(async () => (await heldNow(page)) === true, "外层知道有没保存的了");
-      await page.focus(".cs-pill");
-      await page.keyboard.press("F5");
-      await waitBox(t, page, "有未保存的修改");
-      await Promise.all([page.waitForNavigation(), pressBox(page, "discard")]);
-    } finally { await far.close(); }
+      t.eq(await boxLook(page), ["「东京 VPS」的页面有修改尚未保存。", ["取消", "不保存"], "取消"], `${what}：写明是哪台，这边替它存不了，默认落在取消`);
+      await page.keyboard.press("Escape");
+      await waitBox(t, page, "");
+      await page.waitForTimeout(200);
+      t.eq([await page.evaluate(() => window.__same), await pillName(page), await frame.inputValue(".px-ed")], [true, "东京 VPS", DRAFT], `${what}：取消，留在原处，改的还在`);
+    }
+    // 里面存好了：不再问，直接刷新
+    await frame.click(".k-sbar-save");
+    await t.until(async () => (await heldNow(page)) === false, "存好了：告诉宿主没有了");
+    await page.focus(".cs-pill");
+    await Promise.all([page.waitForNavigation(), page.keyboard.press("F5")]);
+    await t.until(() => pillVisible(page), "刷新以后胶囊还在", 5000);
+    t.eq([await pillName(page), await boxOf(page)], ["本机", ""], "存好了：没有问，刷新以后在本机");
+    // 不保存：切回本机；再来一次，刷新
+    frame = await openRemoteFiles(t, page, "东京 VPS", far);
+    await editDraft(frame, "eula=false\n");
+    await pickFromMenu(page, "本机");
+    await waitBox(t, page, "有未保存的修改");
+    await pressBox(page, "discard");
+    await t.until(() => overlayHidden(page), "不保存：切回本机");
+    t.eq([await pillName(page), await heldNow(page)], ["本机", false], "回到本机，告诉宿主没有了");
+    frame = await openRemoteFiles(t, page, "东京 VPS", far);
+    await editDraft(frame, "eula=false\n");
+    await t.until(async () => (await heldNow(page)) === true, "外层知道有没保存的了");
+    await page.focus(".cs-pill");
+    await page.keyboard.press("F5");
+    await waitBox(t, page, "有未保存的修改");
+    await Promise.all([page.waitForNavigation(), pressBox(page, "discard")]);
   },
 
   "云服务器外壳：里面有没保存的修改时关窗口（标题栏的 ×、宿主来问）、从托盘退出都先问；接着问服务器停不停时选取消，下次从头问起": async t => {
-    const far = await start();
-    try {
-      const page = await openWithPill(t, "#/", FAR_TOKEN);
-      const frame = await openRemoteFiles(t, page, "东京 VPS", far);
-      await editDraft(frame);
-      await t.until(async () => (await heldNow(page)) === true, "告诉宿主关窗以前先来问");
+    const far = await t.startAnother();
+    const page = await openWithPill(t, "#/", FAR_TOKEN);
+    const frame = await openRemoteFiles(t, page, "东京 VPS", far);
+    await editDraft(frame);
+    await t.until(async () => (await heldNow(page)) === true, "告诉宿主关窗以前先来问");
+    await clearHost(page);
+    await wireClose(page, 0);
+    for (const [what, go] of [["标题栏的 ×", () => page.click("#titlebar .tb-close")], ["宿主来问", () => hostClose(page, { running: 0 })], ["从托盘退出", () => hostClose(page, { quit: true })]]) {
       await clearHost(page);
-      await wireClose(page, 0);
-      for (const [what, go] of [["标题栏的 ×", () => page.click("#titlebar .tb-close")], ["宿主来问", () => hostClose(page, { running: 0 })], ["从托盘退出", () => hostClose(page, { quit: true })]]) {
-        await clearHost(page);
-        await go();
-        await waitBox(t, page, "有未保存的修改");
-        await pressBox(page, "cancel");
-        await waitBox(t, page, "");
-        await page.waitForTimeout(200);
-        t.eq([(await hostCalls(page)).filter(x => x !== "hostWinClose"), await frame.inputValue(".px-ed")], [["hostCloseAck"], DRAFT], `${what}：回一声，取消以后没退出，改的还在`);
-      }
-      for (const last of ["cancel", "quit"]) {
-        await clearHost(page);
-        await hostClose(page, { running: 1 });
-        await waitBox(t, page, "有未保存的修改");
-        await pressBox(page, "discard");
-        await waitBox(t, page, "有 1 台服务器正在运行");
-        await pressBox(page, last);
-        await waitBox(t, page, "");
-      }
-      await t.until(async () => (await hostCalls(page)).includes("hostWinQuit"), "都答了离开：退出");
-    } finally { await far.close(); }
+      await go();
+      await waitBox(t, page, "有未保存的修改");
+      await pressBox(page, "cancel");
+      await waitBox(t, page, "");
+      await page.waitForTimeout(200);
+      t.eq([(await hostCalls(page)).filter(x => x !== "hostWinClose"), await frame.inputValue(".px-ed")], [["hostCloseAck"], DRAFT], `${what}：回一声，取消以后没退出，改的还在`);
+    }
+    for (const last of ["cancel", "quit"]) {
+      await clearHost(page);
+      await hostClose(page, { running: 1 });
+      await waitBox(t, page, "有未保存的修改");
+      await pressBox(page, "discard");
+      await waitBox(t, page, "有 1 台服务器正在运行");
+      await pressBox(page, last);
+      await waitBox(t, page, "");
+    }
+    await t.until(async () => (await hostCalls(page)).includes("hostWinQuit"), "都答了离开：退出");
   },
 
   "云服务器外壳：里面有没保存的修改又在上传、本机也有没保存的修改：一次一个框，先里面的修改、再里面的上传、再本机的；最后一个选取消时都还在，再按从头问起": async t => {
