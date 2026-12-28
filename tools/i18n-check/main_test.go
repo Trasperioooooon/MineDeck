@@ -145,3 +145,26 @@ func TestFilenameCharacters(t *testing.T) {
 		}
 	}
 }
+
+func TestJVMOptionPunctuation(t *testing.T) {
+	const key = "diagnostic.memory.removeLimit"
+	const option = "-XX:MaxMetaspaceSize"
+	for _, lang := range []string{"en", "ja", "ko", "de", "fr"} {
+		if err := checkLanguage(key, lang, option); err != nil {
+			t.Errorf("%s 的原始 JVM 参数被拒绝：%v", lang, err)
+		}
+		for _, invalid := range []string{"", option + " " + option, option + "Extra", "-" + option, "-XX :MaxMetaspaceSize", "-XX:MetaspaceSize"} {
+			if err := checkLanguage(key, lang, invalid); err == nil {
+				t.Errorf("%s 未检出缺失、重复或误改的 JVM 参数 %q", lang, invalid)
+			}
+		}
+	}
+	if err := checkLanguage(key, "fr", "« "+option+" » : {name}"); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{option + ": {name}", "{name}: " + option, option + "!", "«" + option + "»"} {
+		if err := checkLanguage(key, "fr", invalid); err == nil {
+			t.Errorf("未检查参数前后的法文标点 %q", invalid)
+		}
+	}
+}

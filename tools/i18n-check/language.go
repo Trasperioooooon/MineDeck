@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -15,15 +16,30 @@ const simplifiedOnly = "专业东丝丢严临为举么义乐乡书买产仅仓�
 	"钥钮铺链销锁错键镜长门闪闭问间阅阈队阴阶际陆陈险隐难韩页顶项顺须顾顿预频颗题颜额风飘飞饰饱馈马驱驻验骑骤鱼鸟齐" +
 	"齿龙"
 
-// 文件名禁用字符是需要逐字保留的数据，其中的标点不按自然语言排版。
+const metaspaceFlag = "-XX:MaxMetaspaceSize"
 const forbiddenChars = `\ / : * ? " < > |`
 
+// 参数名后可紧接日语或韩语助词，但不能只是另一个名称的前缀。
+var metaspaceOption = regexp.MustCompile(`(?:^|[^a-zA-Z0-9_-])` + regexp.QuoteMeta(metaspaceFlag) + `(?:$|[^a-zA-Z0-9_-])`)
+
 func checkLanguage(key, lang, text string) error {
-	if key == "create.path.forbidden" {
-		if strings.Count(text, forbiddenChars) != 1 {
-			return fmt.Errorf("须原样列出文件名禁用字符 %s", forbiddenChars)
+	// 技术字面量逐字保留，不能给 JVM 参数中的冒号加空格。前后正文仍检查标点。
+	var literal string
+	switch key {
+	case "create.path.forbidden":
+		literal = forbiddenChars
+	case "diagnostic.memory.removeLimit":
+		literal = metaspaceFlag
+		if !metaspaceOption.MatchString(text) {
+			return fmt.Errorf("JVM 参数名被改写，应为 %s", literal)
 		}
-		text = strings.Replace(text, forbiddenChars, "", 1)
+	}
+	if literal != "" {
+		before, after, found := strings.Cut(text, literal)
+		if !found || strings.Contains(after, literal) {
+			return fmt.Errorf("须原样保留一次 %s", literal)
+		}
+		text = before + "X" + after
 	}
 	for _, r := range text {
 		if lang == "ja" {
