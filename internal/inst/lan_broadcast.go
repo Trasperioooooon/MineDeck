@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 )
 
 // 局域网广播参数（B3-07）：同 Minecraft 单人游戏「对局域网开放」协议，每 1.5 秒向 224.0.2.60:4445 发送 UDP 数据包。
@@ -201,7 +202,7 @@ func (i *Instance) lanMOTD() string {
 				}
 			}
 		}
-	} else if p, err := LoadProps(i.PropsPath()); err == nil {
+	} else if p, err := serverprops.LoadProps(i.PropsPath()); err == nil {
 		motd, _ = p.Get("motd")
 	}
 	return cleanLanMOTD(motd, i.Name)

@@ -1,14 +1,15 @@
-package inst
+package serverprops
 
 import (
 	"fmt"
-	"minedeck/internal/atomicfile"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"minedeck/internal/atomicfile"
 )
 
 // 按 Minecraft 服务端的读法读 server.properties。
@@ -34,7 +35,7 @@ func JavaProps(data []byte) map[string]string {
 			line = line[:len(line)-1] + strings.TrimLeft(lines[i], " \t\f")
 		}
 		key, val := splitJavaKV(line)
-		out[unescapeJava(key)] = unescapeJava(val)
+		out[UnescapeJava(key)] = UnescapeJava(val)
 	}
 	return out
 }
@@ -97,8 +98,8 @@ func splitJavaKV(line string) (key, val string) {
 	return line[:keyLen], line[valStart:]
 }
 
-// unescapeJava 解 Properties 的转义：\t \n \r \f、\uXXXX，别的 \x 就是 x 本身。
-func unescapeJava(s string) string {
+// UnescapeJava 解 Properties 的转义：\t \n \r \f、\uXXXX，别的 \x 就是 x 本身。
+func UnescapeJava(s string) string {
 	if !strings.Contains(s, `\`) {
 		return s
 	}
@@ -149,8 +150,8 @@ func unescapeJava(s string) string {
 	return sb.String()
 }
 
-// javaPropsOf 读 path 这个 properties 文件在 Java 眼里的样子；文件不存在或读不了返回 nil。
-func javaPropsOf(path string) map[string]string {
+// JavaPropsOf 读 path 这个 properties 文件在 Java 眼里的样子；文件不存在或读不了返回 nil。
+func JavaPropsOf(path string) map[string]string {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil
@@ -162,7 +163,7 @@ func javaPropsOf(path string) map[string]string {
 // 再按 Java 的读法读回来看一眼——同一个键还有别的行、或者用了别的写法，服务端认的不是这一行时，
 // 在文件末尾再补一行（Java 认最后一行）。文件不存在时新建。
 func ForceProp(path, key, value string) error {
-	defer atomicfile.LockPath(path)() // 和 UpdateProps、别的 ForceProp 排队：这里也是读、改、写
+	defer atomicfile.LockPath(path)() // 和 inst.UpdateProps、别的 ForceProp 排队：这里也是读、改、写
 	b, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -192,7 +193,7 @@ func ForceProps(path string, kvs [][2]string) error {
 				return err
 			}
 		}
-		got, ok := javaPropsOf(path), true
+		got, ok := JavaPropsOf(path), true
 		for _, kv := range kvs {
 			ok = ok && got[kv[0]] == kv[1]
 		}

@@ -29,6 +29,7 @@ import (
 	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/procutil"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/worldimport"
 )
 
@@ -135,7 +136,7 @@ func create(name string, core mcsrc.Core, mc string) string {
 	logf("新建 %s（%s %s，端口 %d）：%s", name, core, mc, p, res)
 	i, err := mgr.Get(name)
 	must(err, "get "+name)
-	must(inst.ForceProp(i.PropsPath(), "server-ip", "127.0.0.1"), "server-ip")
+	must(serverprops.ForceProp(i.PropsPath(), "server-ip", "127.0.0.1"), "server-ip")
 	return i.Dir
 }
 

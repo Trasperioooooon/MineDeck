@@ -15,6 +15,7 @@ import (
 	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
 )
@@ -449,7 +450,7 @@ func applyServerProps(ctx context.Context, t *tasks.Task, dir string, req Create
 	path := filepath.Join(dir, "server.properties")
 	_, statErr := os.Stat(path)
 	had := statErr == nil
-	props, err := LoadProps(path)
+	props, err := serverprops.LoadProps(path)
 	if err != nil {
 		t.Logf("没改 server.properties（%v）", err)
 		return
@@ -457,11 +458,8 @@ func applyServerProps(ctx context.Context, t *tasks.Task, dir string, req Create
 	online, _ := props.Get("online-mode")
 	flight, _ := props.Get("allow-flight")
 	// 转换器只写了世界名时，这两项由导入页填进副本。核对实际值后去掉临时标记。
-	fromImport := len(props.lines) > 0 && props.lines[0].raw == ImportWorldPropsMarker &&
-		online == strconv.FormatBool(req.OnlineMode) && flight == strconv.FormatBool(req.AllowFlight)
-	if fromImport {
-		props.lines = props.lines[1:]
-	}
+	fromImport := online == strconv.FormatBool(req.OnlineMode) && flight == strconv.FormatBool(req.AllowFlight) &&
+		props.RemoveFirstRaw(ImportWorldPropsMarker)
 	props.Set("server-port", fmt.Sprintf("%d", req.Port))
 	if !had {
 		props.Set("online-mode", fmt.Sprintf("%t", req.OnlineMode))
@@ -477,9 +475,9 @@ func applyServerProps(ctx context.Context, t *tasks.Task, dir string, req Create
 	// 白名单和正版验证不一样：开关它不会让谁的存档对不上，导入页上又写明了，所以压缩包里写着什么都以导入页的开关为准（可用性走查 R02）。
 	// 按服务端的读法写：同一项写了几行时服务端认最后一行
 	wl := strconv.FormatBool(req.Whitelist)
-	wlBefore, wlHad := javaPropsOf(path)["white-list"]
+	wlBefore, wlHad := serverprops.JavaPropsOf(path)["white-list"]
 	wlNote := "白名单" + onOff(wl, false)
-	if err := ForceProp(path, "white-list", wl); err != nil {
+	if err := serverprops.ForceProp(path, "white-list", wl); err != nil {
 		t.Logf("没能把白名单开关写进 server.properties（%v）", err)
 		wlNote = "白名单没能写进去，到「玩家」里看一眼"
 	} else if wlHad && !strings.EqualFold(strings.TrimSpace(wlBefore), wl) {

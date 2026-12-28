@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 )
 
 // 服务器列表、玩家名单、接管识别要给界面看的几样东西：朋友连哪个端口、白名单开着没有、移出列表后文件夹里会留下哪些 MineDeck 的文件。
@@ -67,10 +68,10 @@ func proxyPort(dir string, core mcsrc.Core) int {
 	return n
 }
 
-// WhitelistOn server.properties 里的白名单开关，按服务端的读法取（同一项写了几行认最后一行，见 javaprops.go）。
+// WhitelistOn server.properties 里的白名单开关，按服务端的读法取（同一项写了几行认最后一行，见 serverprops.JavaProps）。
 // 没有这个文件、或者文件里没写这一项时返回 nil：这时服务端用它自己的默认值（26.3 起是开，更早是关），不能当成「关」。
 func WhitelistOn(dir string) *bool {
-	v, ok := javaPropsOf(filepath.Join(dir, "server.properties"))["white-list"]
+	v, ok := serverprops.JavaPropsOf(filepath.Join(dir, "server.properties"))["white-list"]
 	if !ok {
 		return nil
 	}

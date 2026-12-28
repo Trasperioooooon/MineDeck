@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"minedeck/internal/dl"
-	"minedeck/internal/frpacct"
 	"minedeck/internal/mclog"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -77,6 +77,25 @@ func (r CreateTunnelReq) ProxyIDString() string {
 
 // TunnelCreator 在实例登记完成后为新服务器配置一条穿透隧道（由操作层注入）。
 type TunnelCreator func(ctx context.Context, i *Instance, req CreateTunnelReq) error
+
+// TunnelCreationResult 表示穿透平台上的隧道创建结果。
+type TunnelCreationResult uint8
+
+const (
+	TunnelCreated TunnelCreationResult = iota + 1
+	TunnelMaybeCreated
+)
+
+// TunnelSetupError 由操作层的 TunnelCreator 回调在隧道未能写入本机时构造。
+// 任务日志保留完整的原始错误，告警只使用平台返回的详情。
+type TunnelSetupError struct {
+	Err            error
+	PlatformResult TunnelCreationResult
+	Detail         string
+}
+
+func (e *TunnelSetupError) Error() string { return e.Err.Error() }
+func (e *TunnelSetupError) Unwrap() error { return e.Err }
 
 // SetTunnelCreator 登记新建/导入时创建穿透隧道的回调（操作层在启动时注入）。
 func (m *Manager) SetTunnelCreator(fn TunnelCreator) {
@@ -196,7 +215,7 @@ func writeCreateExtras(ctx context.Context, t *tasks.Task, dir string, req Creat
 // serverOnlineMode 服务端开起来以后实际用的正版验证设置：按服务端的读法读 dir 里的 server.properties
 // （同一项写了几行认最后一行）。文件在、没写这一项的，服务端按默认的正版；文件还没有的按 fallback（新建表单、导入页上选的）。
 func serverOnlineMode(dir string, fallback bool) bool {
-	props := javaPropsOf(filepath.Join(dir, "server.properties"))
+	props := serverprops.JavaPropsOf(filepath.Join(dir, "server.properties"))
 	if props == nil {
 		return fallback
 	}
@@ -279,21 +298,21 @@ func (m *Manager) runCreateTunnelStep(parent context.Context, t *tasks.Task, ste
 		return
 	}
 	t.Logf("⚠ 内网穿透隧道未能完成配置（服务器已正常创建）：%v", err)
-	var ope *frpacct.OnPlatformError
-	if errors.As(err, &ope) {
-		switch ope.Kind {
-		case frpacct.OnPlatformCreated, frpacct.OnPlatformCreatedNoID:
+	var setupErr *TunnelSetupError
+	if errors.As(err, &setupErr) {
+		switch setupErr.PlatformResult {
+		case TunnelCreated:
 			t.AddWarning(tasks.Warning{
 				Kind:  "tunnel-create",
 				Title: "穿透隧道已在平台上建好，但未写入本机（alreadyOnPlatform）",
-				Note:  fmt.Sprintf("%s。请到这台服务器的「网络与联机」里选择「导入已有隧道」，不要再次新建以免重复占用平台名额。", ope.Error()),
+				Note:  fmt.Sprintf("%s。请到这台服务器的「网络与联机」里选择「导入已有隧道」，不要再次新建以免重复占用平台名额。", setupErr.Detail),
 			})
 			return
-		case frpacct.OnPlatformMaybe:
+		case TunnelMaybeCreated:
 			t.AddWarning(tasks.Warning{
 				Kind:  "tunnel-create",
 				Title: "穿透隧道可能已在平台上建好（请核对已有隧道）",
-				Note:  fmt.Sprintf("%s。请稍后到「网络与联机」→「已有隧道」刷新确认，没有再重建。", ope.Error()),
+				Note:  fmt.Sprintf("%s。请稍后到「网络与联机」→「已有隧道」刷新确认，没有再重建。", setupErr.Detail),
 			})
 			return
 		}

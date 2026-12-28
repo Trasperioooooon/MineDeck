@@ -26,6 +26,7 @@ import (
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modinfo"
 	"minedeck/internal/ops"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 	"minedeck/internal/tunnel"
 )
@@ -90,7 +91,7 @@ func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.P
 func knownNames(i *inst.Instance) (cases.Known, map[string]string) {
 	var props map[string]string
 	if b, err := readLimited(i.PropsPath(), 1<<20); err == nil {
-		props = inst.JavaProps(b)
+		props = serverprops.JavaProps(b)
 	}
 	return cases.Known{Dirs: []string{i.Dir}, Servers: []string{i.Name, filepath.Base(i.Dir), props["motd"], props["server-name"]},
 		Worlds: append(worldNames(i.Dir), props["level-name"]), Hosts: []string{props["server-ip"]}, Players: listedPlayers(i.Dir)}, props

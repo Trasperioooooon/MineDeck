@@ -17,6 +17,7 @@ import (
 	"minedeck/internal/inst"
 	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 	"minedeck/internal/zipguard"
 )
@@ -335,16 +336,16 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 	}
 	s.XmsMB = min(1024, s.XmxMB)
 	// 端口按 B 的填写改（server.properties 就在包里；代理端没有）。这里和下面关 RCON 都按服务端的读法来
-	// （inst.JavaProps / inst.ForceProp）：同一项写了两行时服务端认的是最后一行，只改第一行等于没改。
+	// （serverprops.JavaProps / serverprops.ForceProp）：同一项写了两行时服务端认的是最后一行，只改第一行等于没改。
 	propsPath := filepath.Join(dir, "server.properties")
 	if req.Port > 0 && req.Port <= 65535 && kind != mcsrc.KindProxy {
 		want := fmt.Sprintf("%d", req.Port)
 		old := ""
 		if b, err := os.ReadFile(propsPath); err == nil {
-			old = inst.JavaProps(b)["server-port"]
+			old = serverprops.JavaProps(b)["server-port"]
 		}
 		if old != want { // 包里没有 server.properties（那台服务器一次都没开过）时新写一份，免得填的端口白填
-			if err := inst.ForceProp(propsPath, "server-port", want); err != nil {
+			if err := serverprops.ForceProp(propsPath, "server-port", want); err != nil {
 				return err
 			}
 			if old != "" {
@@ -354,8 +355,8 @@ func runImport(ctx context.Context, t *tasks.Task, m *inst.Manager, mf *Manifest
 	}
 	// RCON：包里的 server.properties 开着远程控制台的话，密码是原服主设的、他知道——和不带过来的定时任务是一回事，先关掉。
 	if kind != mcsrc.KindProxy {
-		if b, err := os.ReadFile(propsPath); err == nil && strings.EqualFold(strings.TrimSpace(inst.JavaProps(b)["enable-rcon"]), "true") {
-			if err := inst.ForceProp(propsPath, "enable-rcon", "false"); err != nil {
+		if b, err := os.ReadFile(propsPath); err == nil && strings.EqualFold(strings.TrimSpace(serverprops.JavaProps(b)["enable-rcon"]), "true") {
+			if err := serverprops.ForceProp(propsPath, "enable-rcon", "false"); err != nil {
 				return err
 			}
 			t.Logf("原来开着 RCON（远程控制台），密码是原服主设的，已经先关掉。要用的话到「设置 → 全部配置」里换一个密码再打开")

@@ -23,6 +23,7 @@ import (
 	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/winname"
 )
 
@@ -485,7 +486,7 @@ func TestServerPropsLevelName(t *testing.T) {
 		if name, ok := inst.CheckLevelName(out); !ok {
 			t.Errorf("%s：导入会拒收（%s）：%q", c.name, name, props)
 		}
-		got := inst.JavaProps(props)["level-name"]
+		got := serverprops.JavaProps(props)["level-name"]
 		switch {
 		case c.want == "" && string(props) != c.props:
 			t.Errorf("%s：安全的应原样留着：%q", c.name, props)
@@ -499,7 +500,7 @@ func TestServerPropsLevelName(t *testing.T) {
 				lines[k] = "server-port=25570"
 			}
 		}
-		if again := inst.JavaProps([]byte(strings.Join(lines, "\n")))["level-name"]; again != got {
+		if again := serverprops.JavaProps([]byte(strings.Join(lines, "\n")))["level-name"]; again != got {
 			t.Errorf("%s：别的工具改了端口以后，服务端读到的 level-name 从 %q 变成了 %q：%q", c.name, got, again, props)
 		}
 		if (plan.LevelNote != "") != c.note || c.note && !strings.Contains(string(readme), plan.LevelNote) || strings.ContainsAny(plan.LevelNote, "\r\n\t") {

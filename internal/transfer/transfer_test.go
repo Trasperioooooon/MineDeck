@@ -21,6 +21,7 @@ import (
 	"minedeck/internal/inst"
 	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -720,7 +721,7 @@ func TestImportEULAAndPortOverride(t *testing.T) {
 	if err != nil || !eulaAccepted(b) {
 		t.Errorf("eula.txt 没写进去：%q %v", b, err)
 	}
-	props, err := inst.LoadProps(filepath.Join(i.Dir, "server.properties"))
+	props, err := serverprops.LoadProps(filepath.Join(i.Dir, "server.properties"))
 	if err != nil {
 		t.Fatal(err)
 	}

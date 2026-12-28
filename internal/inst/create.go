@@ -12,6 +12,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -280,12 +281,12 @@ func withCreateWhitelistCtx(ctx context.Context, t *tasks.Task, req CreateReq, b
 // writeCreateWhitelist 把白名单开关明确写进 server.properties，不论游戏版本。26.3 起服务端自己生成配置时默认开白名单，
 // 名单又是空的：按默认值开出来的服务器，朋友连进来会被挡住，界面上却一切正常（可用性走查 U02）。
 // MineDeck 的默认是关，新建表单上写明「关着时任何知道地址的人都能进」。
-// 按服务端的读法写（ForceProp）：同一项写了几行时服务端认最后一行，整合包自带的文件里可能就有。
+// 按服务端的读法写（serverprops.ForceProp）：同一项写了几行时服务端认最后一行，整合包自带的文件里可能就有。
 func writeCreateWhitelist(t *tasks.Task, dir string, on bool) error {
 	path := filepath.Join(dir, "server.properties")
 	want := strconv.FormatBool(on)
-	before, had := javaPropsOf(path)["white-list"]
-	if err := ForceProp(path, "white-list", want); err != nil {
+	before, had := serverprops.JavaPropsOf(path)["white-list"]
+	if err := serverprops.ForceProp(path, "white-list", want); err != nil {
 		return fmt.Errorf("没能把白名单开关写进 server.properties：%w", err)
 	}
 	if had && !strings.EqualFold(strings.TrimSpace(before), want) {

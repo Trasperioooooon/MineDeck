@@ -19,6 +19,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/dl"
 	"minedeck/internal/modpack"
+	"minedeck/internal/serverprops"
 )
 
 // stallTransport 信任下载卡在半路：请求到了就关上 started，release 关上之前不交内容（请求被取消就退出）。
@@ -97,7 +98,7 @@ func TestPendingTrustDownloadDoesNotHoldSettingsLocks(t *testing.T) {
 			if err != nil {
 				t.Fatalf("下载期间登记「保存设置」被拒：%v", err)
 			}
-			err = UpdatePropsContext(ctx, i.PropsPath(), func(p *Props) error {
+			err = UpdatePropsContext(ctx, i.PropsPath(), func(p *serverprops.Props) error {
 				p.Set("motd", "new")
 				if tc.level != "" {
 					p.Set("level-name", tc.level)
@@ -203,7 +204,7 @@ func TestPendingWriteHoldsSettingsLocks(t *testing.T) {
 			// 两把锁各用各的期限：共用一个的话，前一个等到期限过了，后一个拿锁时一上来就因为期限已过而失败，测不到锁
 			ctxP, cancelP := context.WithTimeout(context.Background(), 200*time.Millisecond)
 			defer cancelP()
-			if err := UpdatePropsContext(ctxP, i.PropsPath(), func(*Props) error { return nil }); !errors.Is(err, context.DeadlineExceeded) {
+			if err := UpdatePropsContext(ctxP, i.PropsPath(), func(*serverprops.Props) error { return nil }); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("写入的那一下应拿着 server.properties 的锁：%v", err)
 			}
 			ctxC, cancelC := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -222,7 +223,7 @@ func TestPendingWriteHoldsSettingsLocks(t *testing.T) {
 			// 写完以后两把锁都放了
 			ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel2()
-			if err := UpdatePropsContext(ctx2, i.PropsPath(), func(*Props) error { return nil }); err != nil {
+			if err := UpdatePropsContext(ctx2, i.PropsPath(), func(*serverprops.Props) error { return nil }); err != nil {
 				t.Fatalf("写完以后设置锁没放：%v", err)
 			}
 		})

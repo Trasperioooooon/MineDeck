@@ -24,6 +24,7 @@ import (
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/ops"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/transfer"
 	"minedeck/internal/tunnel"
 	"minedeck/internal/zipguard"
@@ -141,7 +142,7 @@ func instanceMatchesPort(c *cat, i *inst.Instance, port int, allowVoice bool) bo
 		return true
 	}
 	if raw, err := readFileCappedGuard(i.PropsPath(), guardCfgLimit); err == nil {
-		jp := inst.JavaProps(raw)
+		jp := serverprops.JavaProps(raw)
 		if strings.EqualFold(strings.TrimSpace(jp["enable-query"]), "true") {
 			if qp, ok := parseGuardPortValue(jp["query.port"]); ok && qp >= 1024 && qp == port {
 				return true
@@ -259,7 +260,7 @@ func (c *cat) checkNonLocalAllowedTunnelPort(port int, purpose string) error {
 			break
 		}
 		if raw, err := readFileCappedGuard(i.PropsPath(), guardCfgLimit); err == nil {
-			jp := inst.JavaProps(raw)
+			jp := serverprops.JavaProps(raw)
 			if strings.EqualFold(strings.TrimSpace(jp["enable-query"]), "true") {
 				if qp, ok := parseGuardPortValue(jp["query.port"]); ok && qp >= 1024 && qp == port {
 					matched = true
@@ -377,8 +378,8 @@ func checkServerPropsBytesNonLocal(c *cat, caller ops.Caller, raw []byte, checkS
 	if caller.Local || !isLinuxHeadless() || len(raw) == 0 {
 		return nil
 	}
-	jprops := inst.JavaProps(raw)
-	pprops := inst.ParseProps(raw)
+	jprops := serverprops.JavaProps(raw)
+	pprops := serverprops.ParseProps(raw)
 
 	var serverPorts []int
 	if v, ok := jprops["server-port"]; ok {

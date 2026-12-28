@@ -38,6 +38,7 @@ import (
 	"minedeck/internal/modinfo"
 	"minedeck/internal/modpack"
 	"minedeck/internal/serverpack"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/sidecheck"
 	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
@@ -1079,9 +1080,9 @@ func (s *Service) verifyIn(ctx context.Context, t *tasks.Task, ss *spSession, pl
 		t.Logf("%s", plan.LevelNote)
 	}
 	// 只在本机的空闲端口听；level-name 也一起定成服务端会读到的安全值（inst.LevelName：指到外面的是 world），
-	// 不然起服会把世界建到验证文件夹外面、改写别处的存档。几项一起改，改完按服务端的读法核一遍（inst.ForceProps）。
+	// 不然起服会把世界建到验证文件夹外面、改写别处的存档。几项一起改，改完按服务端的读法核一遍（serverprops.ForceProps）。
 	props := filepath.Join(dir, "server.properties")
-	if err := inst.ForceProps(props, [][2]string{{"server-port", strconv.Itoa(port)}, {"server-ip", "127.0.0.1"}, {"enable-query", "false"},
+	if err := serverprops.ForceProps(props, [][2]string{{"server-port", strconv.Itoa(port)}, {"server-ip", "127.0.0.1"}, {"enable-query", "false"},
 		{"enable-rcon", "false"}, {"level-name", inst.LevelName(dir)}}); err != nil {
 		return nil, fmt.Errorf("改 server.properties 失败：%w", err)
 	}
