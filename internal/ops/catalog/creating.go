@@ -45,11 +45,7 @@ func (c *cat) creatingOps() {
 				if errors.Is(err, inst.ErrCreatingConflict) {
 					code = 409
 				}
-				result := ops.Errorf(code, "%s", text)
-				if m := msg.FromError(err); m != nil {
-					result = msg.Reword(result, m)
-				}
-				return nil, result
+				return nil, ops.Wrap(code, msg.Reword(text, msg.FromError(err)))
 			}
 			return map[string]any{"removed": p.ID}, nil
 		},

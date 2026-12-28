@@ -322,7 +322,7 @@ func allow(c Caller, op *Op) (propose bool, err error) {
 	if op.LocalOnly && !c.allowLocalOnly(op) {
 		if c.Source.Human() && op.LocalMessage != nil {
 			m := op.LocalMessage()
-			return false, Wrap(403, msg.Reword(errors.New(m.Text), m))
+			return false, Wrap(403, msg.Reword(m.Text, m))
 		}
 		if op.LocalMsg != "" {
 			return false, &Error{Code: 403, Err: errors.New(op.LocalMsg)}

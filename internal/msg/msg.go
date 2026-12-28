@@ -62,11 +62,11 @@ func With(err error, id string, args Args) error {
 }
 
 // Reword 在操作层只去掉内部状态前缀时沿用同一条界面消息。
-func Reword(err error, m *Message) error {
+func Reword(text string, m *Message) error {
 	if m == nil {
-		return err
+		return errors.New(text)
 	}
-	return With(err, m.ID, m.Args)
+	return &formatted{message: New(m.ID, m.Args, text), text: text}
 }
 
 // Legacy 只在更正界面原文时用于刚构造的消息。保留操作和日志原来的文字，
@@ -129,7 +129,16 @@ func Errorf(id string, args Args, format string, a ...any) error {
 	if web != nil {
 		display = fmt.Errorf(format, web...).Error()
 	}
-	e := &formatted{New(id, args, display), err.Error()}
+	return formattedError(err, New(id, args, display))
+}
+
+// Wrapf 同一句原文需要分别保留单个或多个 %w 时，用同一条消息和各自的错误格式串。
+func Wrapf(m *Message, format string, a ...any) error {
+	return formattedError(fmt.Errorf(format, a...), m)
+}
+
+func formattedError(err error, m *Message) error {
+	e := &formatted{m, err.Error()}
 	switch w := err.(type) {
 	case interface{ Unwrap() error }:
 		return &single{e, w.Unwrap()}

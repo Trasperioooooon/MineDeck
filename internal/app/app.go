@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/msg"
 	"minedeck/internal/secret"
 )
 
@@ -455,7 +456,11 @@ func GetConfig() Config {
 
 // ErrConfigWrite 标识 config.json 落盘失败（例如磁盘空间不足或目录只读），
 // 供 UpdateConfigStrict 调用方区分参数校验失败（400）与写盘错误（500）。
-var ErrConfigWrite = errors.New("写入 config.json 失败")
+var ErrConfigWrite = msg.Errorf("welcome.server.saveConfig", nil, "写入 config.json 失败")
+
+func configWriteMessage(err error) *msg.Message {
+	return msg.Sprintf("welcome.server.saveFailure", msg.Args{"message": msg.Cause(ErrConfigWrite), "detail": msg.Cause(err)}, "%s：%s", ErrConfigWrite, err)
+}
 
 // UpdateConfig 在同一把锁内完成配置的读-改-写并持久化，避免并发处理器各自
 // GetConfig→改→整体覆盖时互相丢更新。mutate 返回错误则放弃本次修改（配置不变、不落盘）。
@@ -495,7 +500,7 @@ func UpdateConfigWithFrpsToken(mutate func(*Config) error, token *string) (Confi
 		return prev, err
 	}
 	if err := enableStorageIfAcceptedLocked(c); err != nil {
-		return prev, fmt.Errorf("%w：%w", ErrConfigWrite, err)
+		return prev, msg.Wrapf(configWriteMessage(err), "%w：%w", ErrConfigWrite, err)
 	}
 	if err := saveConfigLocked(c); err != nil {
 		return prev, err
@@ -597,11 +602,11 @@ func saveConfigLocked(c Config) error {
 	out.AIDisabled = nil
 	b, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
-		return fmt.Errorf("%w：%v", ErrConfigWrite, err)
+		return msg.Wrapf(configWriteMessage(err), "%w：%v", ErrConfigWrite, err)
 	}
 	perm := fs.FileMode(0o600)
 	if err := atomicfile.Write(ConfigFile(), b, perm); err != nil {
-		return fmt.Errorf("%w：%v", ErrConfigWrite, err)
+		return msg.Wrapf(configWriteMessage(err), "%w：%v", ErrConfigWrite, err)
 	}
 	return nil
 }

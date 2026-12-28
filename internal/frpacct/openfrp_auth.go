@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/nacl/box"
+
+	"minedeck/internal/msg"
 )
 
 // authRequest 一次在等的授权。同一时间最多一个（account.pending）。
@@ -45,7 +47,7 @@ func (s *Service) AuthorizeOpenFrp(ctx context.Context) (*AuthStart, error) {
 	a := s.acct[OpenFrp]
 	if v, _, _ := s.currentLocked(OpenFrp); v != "" && a.pending == nil {
 		s.mu.Unlock()
-		return nil, newErr(409, "OpenFrp 账户已连接，要换账户请先断开", nil)
+		return nil, messageError(409, msg.New("network.open.pending", nil, "OpenFrp 账户已连接，要换账户请先断开"), nil)
 	}
 	if a.pending != nil {
 		a.pending.cancel()
@@ -53,12 +55,12 @@ func (s *Service) AuthorizeOpenFrp(ctx context.Context) (*AuthStart, error) {
 	}
 	a.gen++ // 之前那次（包括还没装上的）一律作废
 	gen := a.gen
-	a.reason, a.lastErr = "", ""
+	a.setLast("", nil)
 	s.mu.Unlock()
 
 	pub, priv, err := s.hooks.newAuthKey()
 	if err != nil {
-		return nil, newErr(500, "生成授权用的临时密钥失败", err)
+		return nil, messageError(500, msg.New("network.open.generate", nil, "生成授权用的临时密钥失败"), err)
 	}
 	handed := false // 私钥交给了轮询（由它用完清零）；没交出去就返回的路，返回前清零
 	defer func() {
@@ -89,18 +91,18 @@ func (s *Service) AuthorizeOpenFrp(ctx context.Context) (*AuthStart, error) {
 		return nil, platformRejected(OpenFrp, rep.Msg, s.secretsOf(cred{provider: OpenFrp})...)
 	}
 	if !reRequestUUID.MatchString(rep.Data.UUID) {
-		return nil, newErrHint(502, "OpenFrp 没有给出可用的授权编号", hintPlatformBad, nil)
+		return nil, messageError(502, msg.New("network.open.unavailable", nil, "OpenFrp 没有给出可用的授权编号"), nil).withHint(hintPlatformBadMsg)
 	}
 	authURL, err := officialURL(rep.Data.URL, pageDomains[OpenFrp])
 	if err != nil {
-		return nil, newErrHint(502, "OpenFrp 给的授权地址不是官方网址，没有打开", hintPlatformBad, nil)
+		return nil, messageError(502, msg.New("network.open.start", nil, "OpenFrp 给的授权地址不是官方网址，没有打开"), nil).withHint(hintPlatformBadMsg)
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a = s.acct[OpenFrp]
 	if s.closed || a.gen != gen { // 这期间被取消、断开，或者又发起了一次
-		return nil, newErr(409, "这次授权已被取消", nil)
+		return nil, messageError(409, msg.New("network.open.expired", nil, "这次授权已被取消"), nil)
 	}
 	pctx, cancel := context.WithTimeout(context.Background(), s.authTimeout)
 	req := &authRequest{cancel: cancel, until: s.now().Add(s.authTimeout)}
@@ -148,7 +150,7 @@ func (s *Service) pollAuth(ctx context.Context, req *authRequest, uuid string, p
 		dl, _ := ctx.Deadline()
 		if err := ctx.Err(); err != nil || !time.Now().Before(dl) {
 			if !errors.Is(err, context.Canceled) {
-				s.finishAuth(req, "", ReasonAuthTimeout, "授权已超时，请重新授权")
+				s.finishAuth(req, "", ReasonAuthTimeout, msg.New("network.open.timeout", nil, "授权已超时，请重新授权"))
 			}
 			return
 		}
@@ -168,10 +170,10 @@ func (s *Service) pollAuth(ctx context.Context, req *authRequest, uuid string, p
 // pollOnce 轮询一次（GET pollLogin?request_uuid=…；README 写的放请求体，实测平台回「request_uuid参数不能为空」，见接口笔记）。
 // 还在等（204）、连不上、平台 5xx 时四项都是零值；429 时 slow 为 true；拿到结果时 auth 不为空；
 // 平台说不行（其余 4xx）或结果解不开时 reason 不为空，msg 是给人看的那一句。
-func (s *Service) pollOnce(ctx context.Context, uuid string, priv *[32]byte) (auth, reason, msg string, slow bool) {
+func (s *Service) pollOnce(ctx context.Context, uuid string, priv *[32]byte) (auth, reason string, message *msg.Message, slow bool) {
 	r, err := s.send(ctx, OpenFrp, http.MethodGet, openfrpAccess+"pollLogin?request_uuid="+url.QueryEscape(uuid), nil, nil)
 	if err != nil {
-		return "", "", "", false
+		return "", "", nil, false
 	}
 	var rep struct {
 		Code flexInt `json:"code"`
@@ -188,32 +190,32 @@ func (s *Service) pollOnce(ctx context.Context, uuid string, priv *[32]byte) (au
 	}
 	switch {
 	case status == http.StatusNoContent:
-		return "", "", "", false
+		return "", "", nil, false
 	case status == http.StatusTooManyRequests:
-		return "", "", "", true
+		return "", "", nil, true
 	case status >= 500:
-		return "", "", "", false
+		return "", "", nil, false
 	}
 	if status != http.StatusOK {
-		text := "OpenFrp 没有完成授权"
-		if m := platformSays(rep.Msg, append(s.secretsOf(cred{provider: OpenFrp}), uuid)...); parsed && m != "" {
-			text += "：" + m
+		text := msg.New("network.open.denied", nil, "OpenFrp 没有完成授权，请重新授权")
+		if m, arg := platformDetail(rep.Msg, append(s.secretsOf(cred{provider: OpenFrp}), uuid)...); parsed && m != "" {
+			text = msg.Sprintf("network.open.retry", msg.Args{"detail": arg}, "OpenFrp 没有完成授权：%s，请重新授权", m)
 		}
-		return "", ReasonAuthFailed, text + "，请重新授权", false
+		return "", ReasonAuthFailed, text, false
 	}
 	if !parsed || rep.Code == http.StatusNoContent || rep.Data.Data == "" {
-		return "", "", "", false // 200 却没有结果：当作还在等
+		return "", "", nil, false // 200 却没有结果：当作还在等
 	}
 	a, err := openAuthData(rep.Data.Data, r.header.Get("X-Request-Public-Key"), priv)
 	if err != nil {
-		return "", ReasonAuthFailed, "OpenFrp 返回的授权结果解不开，请重新授权", false
+		return "", ReasonAuthFailed, msg.New("network.open.invalid", nil, "OpenFrp 返回的授权结果解不开，请重新授权"), false
 	}
-	return a, "", "", false
+	return a, "", nil, false
 }
 
 // finishAuth 一次授权有了结果。只有它还是那个在等的授权（没被取消、断开、重新发起，程序没在退出）才算数；
 // 否则拿到的 Authorization 直接丢掉。
-func (s *Service) finishAuth(req *authRequest, auth, reason, msg string) {
+func (s *Service) finishAuth(req *authRequest, auth, reason string, message *msg.Message) {
 	if auth != "" {
 		s.hooks.beforeAuthSave()
 	}
@@ -226,16 +228,16 @@ func (s *Service) finishAuth(req *authRequest, auth, reason, msg string) {
 	a.pending = nil
 	req.cancel()
 	if auth == "" {
-		a.reason, a.lastErr = reason, clipText(msg, maxLastErr)
+		a.setLast(reason, message)
 		a.gen++
 		return
 	}
 	if err := s.keys.Set(keyOpenFrp, auth); err != nil {
-		a.reason, a.lastErr = ReasonAuthFailed, "授权已完成，但凭据没能保存到这台电脑，请重新授权"
+		a.setLast(ReasonAuthFailed, msg.New("network.open.done", nil, "授权已完成，但凭据没能保存到这台电脑，请重新授权"))
 		a.gen++
 		return
 	}
-	a.reason, a.lastErr = "", ""
+	a.setLast("", nil)
 	s.invalidateAccountLocked(OpenFrp)
 }
 
@@ -248,10 +250,10 @@ func openAuthData(data, serverPub string, priv *[32]byte) (string, error) {
 	}
 	pk, err := decodeB64(serverPub)
 	if err != nil || len(pk) != 32 {
-		return "", errors.New("服务器公钥不对")
+		return "", msg.Errorf("network.open.publicKey", nil, "服务器公钥不对")
 	}
 	if len(blob) < 24+box.Overhead {
-		return "", errors.New("密文太短")
+		return "", msg.Errorf("network.open.short", nil, "密文太短")
 	}
 	var nonce [24]byte
 	var peer [32]byte
@@ -259,12 +261,12 @@ func openAuthData(data, serverPub string, priv *[32]byte) (string, error) {
 	copy(peer[:], pk)
 	out, ok := box.Open(nil, blob[24:], &nonce, &peer, priv)
 	if !ok {
-		return "", errors.New("解不开")
+		return "", msg.Errorf("network.open.decrypt", nil, "解不开")
 	}
 	auth := strings.TrimSpace(string(out))
 	clear(out)
 	if !headerSafe(auth) {
-		return "", errors.New("解出来的不像凭据")
+		return "", msg.Errorf("network.open.content", nil, "解出来的不像凭据")
 	}
 	return auth, nil
 }
@@ -276,5 +278,5 @@ func decodeB64(s string) ([]byte, error) {
 			return b, nil
 		}
 	}
-	return nil, errors.New("不是 base64")
+	return nil, msg.Errorf("network.open.encoding", nil, "不是 base64")
 }

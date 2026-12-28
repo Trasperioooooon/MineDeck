@@ -367,7 +367,10 @@ func (c *cat) instanceOps() {
 			if !caller.Local || caller.Source.AI() {
 				req.Root = "" // 远程 / 局域网请求和 AI 都不得指定主机任意路径，强制落到默认根，防越界写入
 				if req.Tunnel != nil && (caller.Source.AI() || !caller.RemoteAdmin) {
-					return nil, localOrRemoteAdminErr("配置内网穿透隧道", "操作")
+					if isLinuxHeadless() {
+						return nil, ops.Wrap(403, msg.Errorf("create.server.tunnelAdmin", nil, "配置内网穿透隧道仅支持在本机或由远程管理员操作"))
+					}
+					return nil, ops.Wrap(403, msg.Errorf("create.server.tunnelLocal", nil, "配置内网穿透隧道仅支持在本机操作"))
 				}
 			}
 			if req.Tunnel != nil {
@@ -539,7 +542,7 @@ func (c *cat) instanceOps() {
 			resolved, pending, err := c.Mgr.ResolveImportPending(ctx, p.TaskID, p.Items)
 			if err != nil {
 				if strings.HasPrefix(err.Error(), "没有这个任务") {
-					return nil, ops.Errorf(404, "任务不存在")
+					return nil, ops.Wrap(404, msg.Errorf("create.server.missingTask", nil, "任务不存在"))
 				}
 				return nil, err
 			}
@@ -626,7 +629,7 @@ func (c *cat) instanceOps() {
 			}
 			t := c.Mgr.Tasks.Get(p.ID)
 			if t == nil {
-				return nil, ops.Errorf(404, "任务不存在")
+				return nil, ops.Wrap(404, msg.Errorf("create.server.missingTask", nil, "任务不存在"))
 			}
 			if caller.Source.Human() {
 				return t.WebSnapshot(), nil
