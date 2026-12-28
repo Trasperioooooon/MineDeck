@@ -7,7 +7,7 @@
   后台任务 / 点「创建服务器」以后的进度页（11-27 夜里，子代理照临时规范画的第一稿，作者醒来逐页看）。样式 task.css（前缀 tk2-），脚本 task.js。
   程序现在的样子：internal/web/ui/app.js renderTaskPage（约 3308 行）和 TASK_KINDS（约 2999 行），没装上的文件是 pendingPanel（约 3100 行）；
   后端 internal/tasks/tasks.go（步骤、日志、进度、下载慢、告警、待决文件、取消），各种任务的步骤名在 inst/install.go、inst/adopt.go、inst/import.go、inst/import_server.go、
-  transfer/export.go、transfer/import.go、ops/catalog/mc.go（换 Java）、ops/catalog/modcart.go（待装清单）、worldimport/service.go（换地图）。
+  transfer/export.go、transfer/import.go、ops/catalog/mc.go（换 Java）、ops/catalog/modcart.go（待装清单）、worldimport/execute.go（换地图）。
 
   草图参数（右上角两条切换条都能点，草图专用，定了就删）：
     ?kind=create|pack|adopt|java|export|import|server|cart|map|core   新建、导入整合包、接管、换 Java、导出交接包、导入交接包、导入服务端、安装待装清单、换地图、重新安装核心

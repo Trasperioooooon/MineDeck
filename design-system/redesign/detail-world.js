@@ -536,7 +536,7 @@
     dir: ["无法读取此文件夹", "可能被其他程序占用，或没有访问权限"],
   };
   // 警告卡（程序 busyHTML），占着虚线框的位置。busy：等它做完，这一页会自己刷新。stuck：换到一半、自动退回也没成功，文件都在、服务器不让启动；
-  // 列出要人去看的位置（txn.go markStuck 记下的路径；别的设备上后端只给个数），关掉占着存档的程序、停了服务器再点「重试恢复」（service.go Retry）
+  // 列出要人去看的位置（txn.go markStuck 记下的路径；别的设备上后端只给个数），关掉占着存档的程序、停了服务器再点「重试恢复」（restore.go Retry）
   function holdInner() {
     if (dat().hold === "busy") return `<span class="wd-dzi warn"><i data-ic="spinner" class="wd-spin"></i></span><b>正在更换地图</b><span class="wd-dzs">请等待操作完成，本页将自动更新</span>`;
     const tx = `D:\\MineDeck\\servers\\${C.S.name}\\.minedeck\\world-import\\w4c1d9e07a2b35f6e18`;
@@ -660,12 +660,12 @@
       : `<button type="button" class="wd-nb pri" data-wd-act="go"${goMiss().length ? ` aria-disabled="true" title="${GO_NEED}"` : ""}><i data-ic="download"></i>导入并替换当前存档</button>`;
     return `<div class="wd-flow">${cover()}<div class="wd-scols chk${sets.length ? "" : " one"}">${left}${right}</div>${strip}${footHTML(backBtn(), go)}</div>`;
   }
-  // 进度：四步（internal/worldimport/service.go importSteps 的前四步；它的第五步「完成」不画，四步都打勾就是做完了），复制那一步有 30 格的经验条
+  // 进度：四步（internal/worldimport/execute.go importSteps 的前四步；它的第五步「完成」不画，四步都打勾就是做完了），复制那一步有 30 格的经验条
   const STEPS = ["核对地图与服务器", "复制地图至暂存区", "停止并锁定服务器", "替换为新地图"];
   // 一步现在的样子：done 做完了、run 正在做、cx 取消时停在这一步、err 在这一步出的错、空串还没到。T.step 是正在做的那一步，都做完时等于步数
   const stepCls = i => { const T = dat().flow.task; return i < T.step ? "done" : i > T.step ? "" : !T.ended ? "run" : T.error ? "err" : "cx"; };
   const stepIco = i => ({ done: icon("check"), run: icon("spinner", "wd-spin"), err: icon("x"), cx: `<i class="wd-dash"></i>` })[stepCls(i)] || `<i class="wd-px"></i>`;
-  // 示例里出的错：换的那一步挪不动存档文件夹（被别的程序占着），程序自动退回了原存档（service.go runImport「导入中断，已恢复到导入前的世界：…」；字同 task.js 那份）
+  // 示例里出的错：换的那一步挪不动存档文件夹（被别的程序占着），程序自动退回了原存档（execute.go runImport「导入中断，已恢复到导入前的世界：…」；字同 task.js 那份）
   const failCause = () => `rename MineDeck\\servers\\${C.S.name}\\${dat().level}: Access is denied.`;
   const failText = () => `导入中断，已退回导入前的存档：${failCause()}`;
   const FAIL_HINT = "没有读写权限，请检查文件夹权限或关闭占用它的程序";
@@ -696,7 +696,7 @@
   }
   // 取消前先确认（作者 11-29 定对齐 task.html：共用的 KIT.confirm，危险的那种，默认落在「继续换地图」；样子和字照 task.js 的取消确认）。
   // 弹框开着时复制照样往下走：点了「取消换地图」时要还是同一次任务、没结束、还在复制（过了复制就取消不了，那颗键已经灰着写了原因），不然什么都不做。
-  // 确认以后同程序：键变成「正在取消」，停下复制，收尾以后按「已取消」结束（worldimport service.go 的 errImportCancelled：没有替换任何文件）
+  // 确认以后同程序：键变成「正在取消」，停下复制，收尾以后按「已取消」结束（worldimport execute.go 的 errImportCancelled：没有替换任何文件）
   async function askCancel() {
     const F = dat().flow, T = F.task;
     if (!T || T.ended || T.cancelling || T.step > 1) return;
@@ -747,7 +747,7 @@
     delete dz.dataset.tip; if (st === "busy" || st === "hold") dz.removeAttribute("title"); else dz.setAttribute("title", dzTip()); // 正在传、正在识别、换成警告卡时不出那段说明
     swapItems($(".wd-dzc", r), dzInner(), 1);
   }
-  // 「重试恢复」：转一会儿当作在退回，成了以后警告卡收起、虚线框和填路径那行回来，那条恢复点变成「没有生效」（service.go recoverInstance：退回成功就解除封锁）
+  // 「重试恢复」：转一会儿当作在退回，成了以后警告卡收起、虚线框和填路径那行回来，那条恢复点变成「没有生效」（restore.go recoverInstance：退回成功就解除封锁）
   function retryHold(btn) {
     const D = dat(), slot = btn.parentElement;
     slot.innerHTML = retryBtn(true);
