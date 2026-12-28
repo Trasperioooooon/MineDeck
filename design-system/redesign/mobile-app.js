@@ -524,8 +524,9 @@ KIT_READY.then(() => {
     $("#board").replaceChildren(...phones.map(p => p.el));
     $("#scenes").innerHTML = Object.entries(SCENES).map(([k, [name]]) => `<button type="button" data-k="${k}" aria-pressed="${k === scene}">${name}</button>`).join("");
     phones.forEach(p => p.stack.forEach(x => p.paint(x)));
+    fit();
   }
-  const fit = () => root.style.setProperty("--fit", Math.min(1, Math.max(.6, (innerHeight - 60 - 78) / 864)).toFixed(3));
+  const fit = () => root.style.setProperty("--fit", Math.min(1, Math.max(.6, (innerHeight - $(".desk").offsetHeight - 78) / 864)).toFixed(3));
   addEventListener("resize", fit); fit();
   $("#scenes").onclick = e => { const k = e.target.dataset.k; if (!k) return; show(k); try { history.replaceState(null, "", "?scene=" + k); } catch { /* 嵌在别的页面里时不能改地址 */ } };
   $("#lang").innerHTML = Object.entries(LANGS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
