@@ -89,7 +89,8 @@ for (const [name, k] of Object.entries(KEYS)) {
     const gate = gateOf(k.re);
     const page = await openKey(t, k, gate);
     // 慢的
-    gate.ms = 1300;
+    const hold = t.hold();
+    gate.wait = hold.wait;
     await page.click(k.sel);
     t.ok(await t.turned(page, `${k.sel} .ico`) > 10, "点了马上转");
     const n = gate.hits;
@@ -98,11 +99,11 @@ for (const [name, k] of Object.entries(KEYS)) {
     await page.waitForTimeout(700); // 过了 0.6 秒，请求还没回来
     t.ok(await t.turned(page, `${k.sel} .ico`) > 10, "没回来就一直转");
     t.eq(gate.hits, n, "转着的时候再点不重复发");
+    hold.open();
     await page.waitForSelector(k.sel + ":not([aria-busy])");
     await t.until(async () => await t.turned(page, `${k.sel} .ico`) === 0, "回来以后停下");
     t.eq(await page.$eval(k.sel, e => [e.classList.contains("is-busy"), getComputedStyle(e.querySelector(".ico")).transform]), [false, "none"], "停在正着的位置，标记收干净");
     // 快的
-    gate.ms = 0;
     const ms = await busyFor(page, k.sel);
     t.ok(ms >= 580 && ms < 1500, `回来得快也转满 0.6 秒：转了 ${ms} 毫秒`);
   };
@@ -328,13 +329,13 @@ module.exports = {
       ["添加模组 · 加入清单", inst(PACK, "addons"), ".mc-card:not(.is-in):not(.is-done) .mc-add", /\/api\/modcart$/, { before: page => page.click('.k-seg-opt:has-text("添加")'), post: true }],
       ["导入整合包 · 从启动器中查找", "#/import/modpack", 'button:has-text("从启动器中查找")', /\/api\/world\/launchers$/],
     ]) {
-      const hits = [];
+      const hits = [], hold = t.hold();
       const page = await t.open(hash, {
         host: true,
         setup: ctx => ctx.route(u => re.test(decodeURIComponent(u.pathname)), async r => {
           if (opt.post && r.request().method() !== "POST") return r.continue();
           hits.push(r.request().url());
-          await new Promise(ok => setTimeout(ok, 700));
+          await hold.wait;
           await r.continue().catch(() => {});
         }),
       });
@@ -353,6 +354,7 @@ module.exports = {
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await page.waitForTimeout(100);
       t.eq(hits.length, 1, `${what}：再点不重复发`);
+      hold.open();
       await t.until(() => page.evaluate(() => !window.__btn.isConnected || !window.__btn.querySelector(".k-spin")), `${what}：做完收掉`);
     }
   },
@@ -390,10 +392,11 @@ module.exports = {
         page => page.locator('.tb-sp1 input[type="file"]').setInputFiles({ name: "补齐.zip", mimeType: "application/zip", buffer: Buffer.from("PK") })],
     ]) {
       let hits = 0;
+      const hold = t.hold();
       const page = await t.open(hash, {
         host: true,
         setup: ctx => ctx.route(u => re.test(u.pathname), async r => {
-          if (r.request().method() === "POST") { hits++; await new Promise(ok => setTimeout(ok, 800)); }
+          if (r.request().method() === "POST") { hits++; await hold.wait; }
           await r.continue().catch(() => {});
         }),
       });
@@ -408,6 +411,7 @@ module.exports = {
       await page.click("[data-test-btn]");
       await page.waitForTimeout(100);
       t.eq(hits, 1, `${what}：再点不重复发`);
+      hold.open();
       await t.until(async () => (await page.locator(sel).locator(".k-spin").count()) === 0, `${what}：回来以后收掉`);
     }
   },
@@ -416,9 +420,10 @@ module.exports = {
     await t.state(CONNECTED);
     await t.state({ tunnel: { id: "t1", boundInstance: "", running: false, autoStart: false } });
     let hits = 0;
+    const hold = t.hold();
     const page = await t.open("#/settings/tunnels", {
       host: true,
-      setup: ctx => ctx.route("**/with-platform", async r => { hits++; await new Promise(ok => setTimeout(ok, 800)); await r.continue(); }),
+      setup: ctx => ctx.route("**/with-platform", async r => { hits++; await hold.wait; await r.continue(); }),
     });
     const del = '.stn-row[data-t="t1"] [data-a="del"]';
     await page.click(del);
@@ -429,27 +434,30 @@ module.exports = {
     await page.click(del);
     await page.waitForTimeout(150);
     t.eq([hits, await page.locator("#dialogs .k-dlg").count()], [1, 0], "再点不出确认框、不重复发");
+    hold.open();
     await page.waitForSelector('.stn-row[data-t="t1"]', { state: "detached" });
   },
 
   "提示里的「改为 N 并启动」：点的那颗随提示收起，页头的「启动」转着": async t => {
     await t.state({ inst: { name: PACK, lastStartError: "端口 25565 被占用", startPortBusy: { port: 25565, owner: S, suggest: 25568 } } });
+    const hold = t.hold();
     const page = await t.open(inst(PACK, "tasks"), {
       host: true,
-      setup: ctx => ctx.route("**/start", async r => { await new Promise(ok => setTimeout(ok, 700)); await r.continue().catch(() => {}); }),
+      setup: ctx => ctx.route("**/start", async r => { await hold.wait; await r.continue().catch(() => {}); }),
     });
     await page.click('.in-ntc .k-btn:has-text("改为 25568 并启动")');
     await page.waitForSelector(".in-btn-go[aria-busy]");
     t.ok(await t.turned(page, ".in-btn-go .ico") > 10, "在转");
+    hold.open();
     await t.until(async () => (await page.textContent("#toasts")).includes("端口已改为 25568"), "做完了");
     await t.until(async () => (await page.locator(".in-acts .k-spin").count()) === 0, "收掉");
   },
 
   "换地图：核对计划要连网认版本，等的时候键上转着、不重复发": async t => {
-    const plans = [];
+    const plans = [], hold = t.hold();
     const page = await t.open(inst(PACK, "world/map"), {
       host: true,
-      setup: ctx => ctx.route("**/api/world/plan", async r => { plans.push(r); await new Promise(ok => setTimeout(ok, 700)); await r.continue().catch(() => {}); }),
+      setup: ctx => ctx.route("**/api/world/plan", async r => { plans.push(r); await hold.wait; await r.continue().catch(() => {}); }),
     });
     await page.click('button[aria-label="选择本机地图文件夹"]');
     const next = '.k-btn:has-text("下一步：核对计划")';
@@ -459,16 +467,18 @@ module.exports = {
     await page.click(next);
     await page.waitForTimeout(100);
     t.eq(plans.length, 1, "不重复发");
+    hold.open();
     await page.waitForSelector(next, { state: "detached" });
   },
 
   "没装上的文件：点「信任下载」以后，下载完以前那颗键转着、不重复发": async t => {
     let hits = 0;
+    const hold = t.hold();
     await t.state({ instPending: { [PACK]: { pending: ["a", "b"].map(id => ({ id, path: `mods/${id}.jar`, reason: "host", host: "example.com", urls: [`https://example.com/${id}.jar`], sha1: id.repeat(40) })), skipped: [] } } });
     const page = await t.open(inst(PACK, "console"), {
       host: true,
       setup: ctx => ctx.route("**/import-pending", async r => {
-        if (r.request().method() === "POST") { hits++; await new Promise(ok => setTimeout(ok, 800)); }
+        if (r.request().method() === "POST") { hits++; await hold.wait; }
         await r.continue();
       }),
     });
@@ -481,14 +491,16 @@ module.exports = {
     await t.until(() => hits === 1, "开始下载");
     t.ok(await t.turned(page, "[data-test-btn] .ico") > 10, "在转");
     t.eq(await page.locator("#dialogs .k-spin").count(), 1, "只有点的那一颗转");
+    hold.open();
     await t.until(async () => (await page.locator("#dialogs .k-spin").count()) === 0, "做完收掉");
     t.eq(hits, 1, "只发了一次");
   },
 
   "资讯 · 加入待装清单：选了服务器以后，加进去以前键上转着": async t => {
+    const hold = t.hold();
     const page = await t.open("#/news", {
       host: true,
-      setup: ctx => ctx.route("**/api/modcart", async r => { await new Promise(ok => setTimeout(ok, 800)); await r.continue(); }),
+      setup: ctx => ctx.route("**/api/modcart", async r => { await hold.wait; await r.continue(); }),
     });
     await page.click('.nw-row[data-id="chunky"]');
     await page.waitForSelector('.nw-ct:has-text("Chunky")');
@@ -496,18 +508,19 @@ module.exports = {
     await page.click(`.k-menu-it:not([aria-busy]):has-text("${S}")`);
     await page.waitForSelector(".nw-main[aria-busy]");
     t.ok(await t.turned(page, ".nw-main .ico") > 10, "在转");
+    hold.open();
     await page.waitForSelector(".nw-main:not([aria-busy])");
     t.eq(await page.locator(".nw-main .k-spin").count(), 0, "换回加号");
   },
 
   "往名单里加人：后端要查 UUID 时加号转着；没查完接着加下一个，照样发出去": async t => {
-    const sent = [];
+    const sent = [], hold = t.hold();
     const page = await t.open(inst(PACK, "players"), {
       host: true,
       setup: ctx => ctx.route("**/players", async r => {
         if (r.request().method() !== "POST") return r.continue();
         sent.push(r.request().postDataJSON().player);
-        await new Promise(ok => setTimeout(ok, 900));
+        await hold.wait;
         await r.continue().catch(() => {});
       }),
     });
@@ -519,6 +532,7 @@ module.exports = {
     await page.press(`${box} input`, "Enter");
     await t.until(() => sent.length === 2, "第二个也发出去了");
     t.eq(sent, ["First_1", "Second_2"], "发出去的名字");
+    hold.open();
     await t.until(async () => { const l = await names(); return l.includes("First_1") && l.includes("Second_2"); }, "两个都进了名单");
     t.eq(await page.locator(`${box} .k-spin`).count(), 0, "换回加号");
   },
