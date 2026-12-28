@@ -89,8 +89,21 @@ func TestLocalNeedsTokenNotJustLoopback(t *testing.T) {
 				msg = "文件夹不存在"
 			}
 		}
-		if body := e.call(t, "POST", "/api/openpath", nope, want, c.opts...).Body.String(); !strings.Contains(body, msg) {
+		body := e.call(t, "POST", "/api/openpath", nope, want, c.opts...).Body.String()
+		if !strings.Contains(body, msg) {
 			t.Errorf("%s：打开文件夹应报「%s」：%s", c.name, msg, body)
+		}
+		var reply map[string]any
+		if err := json.Unmarshal([]byte(body), &reply); err != nil {
+			t.Fatal(err)
+		}
+		_, marked := reply["dirMissing"]
+		if c.local && runtime.GOOS != "linux" {
+			if reply["dirMissing"] != true {
+				t.Errorf("%s：文件夹不存在应有标志：%s", c.name, body)
+			}
+		} else if marked {
+			t.Errorf("%s：未访问文件夹时不应附带标志：%s", c.name, body)
 		}
 	}
 	// lan 模式禁止外部未登记域名作为 Host（防 DNS Rebinding）
