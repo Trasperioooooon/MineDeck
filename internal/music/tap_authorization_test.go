@@ -70,21 +70,51 @@ func TestTapAuthorizationRecovery(t *testing.T) {
 	}
 }
 
+// 第一次打开只有静音，之后系统拒绝重新打开，直到 denied 改为 false。
+func deniedSession(t *testing.T) (s *tapSession, playing, denied *atomic.Bool, attempts *atomic.Int32) {
+	t.Helper()
+	s, playing = playingSession(t)
+	denied, attempts = new(atomic.Bool), new(atomic.Int32)
+	denied.Store(true)
+	create := s.open
+	s.open = func(m []tapMember) (*tapInput, error) {
+		attempts.Add(1)
+		if denied.Load() {
+			return nil, errors.New("Core Audio 拒绝")
+		}
+		return create(m)
+	}
+	return s, playing, denied, attempts
+}
+
+func checkWaiting(t *testing.T, s *tapSession, attempts *atomic.Int32, want int32, code, when string) {
+	t.Helper()
+	select {
+	case <-s.c.Done():
+		t.Fatalf("%s，不应结束广播，%v", when, s.c.Err())
+	default:
+	}
+	if info := s.c.Info(); attempts.Load() != want || info.WarningCode != code {
+		t.Fatalf("%s，应打开 %d 次、提示 %q，实际 %d 次，%+v", when, want, code, attempts.Load(), info)
+	}
+}
+
+func checkConnected(t *testing.T, s *tapSession, when string) {
+	t.Helper()
+	if s.input == nil {
+		t.Fatalf("%s，没有接上", when)
+	}
+	publishPacket(s.input.ring, 2, FrameSamples, 9)
+	advanceTap(10 * time.Millisecond)
+	if len(s.c.frames) != 1 || s.c.Info().WarningCode != "" {
+		t.Fatalf("%s，没有交付声音或仍在提示，%+v", when, s.c.Info())
+	}
+}
+
 // 拒绝授权后，重新打开输入可能直接失败。广播和提示都要保留，用户到系统设置里允许以后才能接上。
 func TestTapReopenFailureKeepsBroadcast(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, playing := playingSession(t)
-		create := s.open
-		var denied atomic.Bool
-		var attempts atomic.Int32
-		denied.Store(true)
-		s.open = func(m []tapMember) (*tapInput, error) {
-			attempts.Add(1)
-			if denied.Load() {
-				return nil, errors.New("Core Audio 拒绝")
-			}
-			return create(m)
-		}
+		s, _, denied, attempts := deniedSession(t)
 		feedTap(t, s, 30, 0)
 		runTapLoop(s)
 		defer s.c.Stop()
@@ -92,33 +122,78 @@ func TestTapReopenFailureKeepsBroadcast(t *testing.T) {
 		for i, seconds := range []int{6, 18, 42, 72, 102} { // 间隔依次为 6、12、24、30、30 秒
 			due := start.Add(time.Duration(seconds) * time.Second)
 			advanceTap(time.Until(due.Add(-500 * time.Millisecond)))
-			if info := s.c.Info(); attempts.Load() != int32(i+1) || info.WarningCode != WarningZeroSamples {
-				t.Fatalf("第 %d 次失败后应保留提示并等到下一个间隔，已打开 %d 次，%+v", i+1, attempts.Load(), info)
-			}
+			checkWaiting(t, s, attempts, int32(i+1), WarningZeroSamples, "间隔未到")
 			advanceTap(time.Until(due.Add(500 * time.Millisecond)))
-			if attempts.Load() != int32(i+2) {
-				t.Fatalf("第 %d 秒应再试，已打开 %d 次", seconds, attempts.Load())
-			}
-		}
-		select {
-		case <-s.c.Done():
-			t.Fatalf("重新打开失败不应结束广播，%v", s.c.Err())
-		default:
+			checkWaiting(t, s, attempts, int32(i+2), WarningZeroSamples, "到了下一个间隔")
 		}
 		denied.Store(false)
 		advanceTap(31 * time.Second)
-		publishPacket(s.input.ring, 2, FrameSamples, 9)
-		advanceTap(10 * time.Millisecond)
-		if len(s.c.frames) != 1 || s.c.Info().WarningCode != "" {
-			t.Fatal("允许以后没有自动接上")
-		}
-		// 播放器停止输出时，等待中的重试应让位给恢复播放。
-		playing.Store(false)
-		advanceTap(time.Second)
-		if s.input != nil || s.c.Err() != nil {
-			t.Fatal("暂停后应释放输入并继续等待")
-		}
+		checkConnected(t, s, "允许以后")
 	})
+}
+
+// 用户常先暂停音乐，再去系统设置里允许。暂停时收起提示，恢复播放后马上再试，不等剩余的间隔。
+func TestTapPauseDuringReopenWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, playing, denied, attempts := deniedSession(t)
+		feedTap(t, s, 30, 0)
+		runTapLoop(s)
+		defer s.c.Stop()
+		checkWaiting(t, s, attempts, 1, WarningZeroSamples, "第一次重新打开失败")
+		playing.Store(false)
+		advanceTap(time.Minute)
+		checkWaiting(t, s, attempts, 1, "", "暂停播放")
+		playing.Store(true)
+		advanceTap(200 * time.Millisecond)
+		checkWaiting(t, s, attempts, 2, WarningZeroSamples, "没有允许就恢复播放")
+		playing.Store(false)
+		advanceTap(200 * time.Millisecond)
+		denied.Store(false)
+		playing.Store(true)
+		advanceTap(200 * time.Millisecond)
+		checkConnected(t, s, "允许以后恢复播放")
+	})
+}
+
+// 还没有录到声音时换耳机、播放器增减辅助进程，同样要容忍打开失败。已经在出声的广播仍按原规则结束。
+func TestTapChangeWithoutAuthorization(t *testing.T) {
+	for _, device := range []bool{true, false} {
+		for _, heard := range []bool{false, true} {
+			synctest.Test(t, func(t *testing.T) {
+				s, _, denied, attempts := deniedSession(t)
+				var object atomic.Uint32
+				object.Store(42)
+				s.snapshot = func(p tapProcess) ([]tapMember, error) { return []tapMember{{p, object.Load()}}, nil }
+				s.heard = heard
+				ring := s.input.ring
+				runTapLoop(s)
+				defer s.c.Stop()
+				if device {
+					atomic.StoreUint32(&ring.invalid, 1)
+				} else {
+					object.Store(43)
+				}
+				advanceTap(200 * time.Millisecond)
+				if heard {
+					select {
+					case <-s.c.Done():
+						if s.c.Err() == nil {
+							t.Fatal("应保留打开失败的原因")
+						}
+					default:
+						t.Fatal("已经授权的广播打开失败后应结束")
+					}
+					return
+				}
+				checkWaiting(t, s, attempts, 1, WarningZeroSamples, "变化后打开失败")
+				advanceTap(6 * time.Second)
+				checkWaiting(t, s, attempts, 2, WarningZeroSamples, "到了下一个间隔")
+				denied.Store(false)
+				advanceTap(12 * time.Second)
+				checkConnected(t, s, "允许以后")
+			})
+		}
+	}
 }
 
 // 旧输入没有关闭成功时不能再打开新的，照常结束采集。

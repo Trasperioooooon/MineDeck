@@ -111,16 +111,26 @@ func (s *tapSession) step(scan bool) error {
 		if err := s.verifyTarget(); err != nil {
 			return err
 		}
-		switch {
-		case s.reopenAt.IsZero():
-			return s.rebuild()
-		case time.Now().Before(s.reopenAt):
+		if s.reopenAt.IsZero() {
+			return s.reopen(true)
+		}
+		// 等待重试时暂停了播放：收起提示。用户可能正去系统设置里允许，恢复播放后马上再试。
+		members, err := s.snapshot(s.target)
+		if err != nil {
+			return err
+		}
+		if len(members) == 0 {
+			s.reopenAt = time.Time{}
+			s.resetSilence()
 			return nil
 		}
-		return s.reopen()
+		if time.Now().Before(s.reopenAt) {
+			return nil
+		}
+		return s.reopen(false)
 	}
 	if s.invalid() {
-		return s.rebuild()
+		return s.reopen(true)
 	}
 	if scan {
 		members, err := s.snapshot(s.target)
@@ -128,7 +138,7 @@ func (s *tapSession) step(scan bool) error {
 			return err
 		}
 		if !slices.Equal(members, s.members) {
-			return s.rebuild()
+			return s.reopen(true)
 		}
 		// 在整个重试期内没有再次失效的静音设备，后续切换应单独计时。
 		if !s.changeDeadline.IsZero() && time.Now().After(s.changeDeadline) {
@@ -139,29 +149,36 @@ func (s *tapSession) step(scan bool) error {
 		return err
 	}
 	if s.invalid() {
-		return s.rebuild()
+		return s.reopen(true)
 	}
 	// 授权后旧 tap 可能仍只交付零采样。只在本次扫描确认目标仍有输出后重建。
 	if scan && !s.heard && s.input != nil && s.meter.retry(s.input.format.Rate) {
-		return s.reopen()
+		return s.reopen(false)
 	}
 	return nil
 }
 
-// 没有授权时，系统可能拒绝重新打开。保留广播和提示，到下一个间隔再试，用户允许后才能接上。
-// 目标退出、身份无法核验或旧输入没有释放干净时仍结束采集。
-func (s *tapSession) reopen() error {
+// 广播中重新打开输入。换了设备、发声进程或恢复播放时 fresh 为 true，静音从头计时。
+// 还没有录到声音时，打开失败可能是因为没有授权：保留广播和提示，到下一个间隔再试，用户允许后才能接上。
+// 目标退出、身份无法核验或旧输入没有关闭成功时仍结束采集。
+func (s *tapSession) reopen(fresh bool) error {
 	s.reopenAt = time.Time{}
+	if fresh {
+		s.resetSilence()
+	}
 	err := s.replaceInput()
 	var closeErr tapCloseError
-	if err == nil || err == errNoOutput || err == errTapStopped || errors.Is(err, ErrProcessExited) || errors.As(err, &closeErr) {
+	if err == nil || s.heard || err == errNoOutput || err == errTapStopped ||
+		errors.Is(err, ErrProcessExited) || errors.As(err, &closeErr) {
 		return err
 	}
 	if verifyErr := s.verifyTarget(); verifyErr != nil {
 		return errors.Join(verifyErr, err)
 	}
-	s.reopenAt = time.Now().Add(time.Duration(s.meter.retrySeconds) * time.Second)
-	s.meter.retrySeconds = min(30, s.meter.retrySeconds*2)
+	wait := max(6, s.meter.retrySeconds)
+	s.meter.retrySeconds = min(30, wait*2)
+	s.reopenAt = time.Now().Add(time.Duration(wait) * time.Second)
+	s.warn(tapSilenceWarning)
 	return nil
 }
 
@@ -197,11 +214,19 @@ func (s *tapSession) close() error {
 
 func (s *tapSession) resetSilence() {
 	s.meter = silenceMeter{}
+	s.warn("")
+}
+
+func (s *tapSession) warn(text string) {
 	s.c.mu.Lock()
-	s.c.info.Warning, s.c.info.WarningCode = "", ""
+	s.c.info.Warning, s.c.info.WarningCode = text, ""
+	if text != "" {
+		s.c.info.WarningCode = WarningZeroSamples
+	}
 	s.c.mu.Unlock()
 }
 
+// 首次启动使用。打开失败直接返回，由广播服务告诉用户。
 func (s *tapSession) rebuild() error {
 	s.resetSilence()
 	return s.replaceInput()
@@ -372,7 +397,7 @@ func (s *tapSession) drain() error {
 		}
 		tree.load(m.process.pid, s.target.pid, s.lookup)
 		if tree[m.process.pid] != m.process || !slices.ContainsFunc(tree.lineage(m.process.pid), s.target.matches) {
-			return s.rebuild()
+			return s.reopen(true)
 		}
 	}
 	var delta Stats
@@ -417,14 +442,7 @@ func (s *tapSession) consume(packet *tapPacket, delta *Stats) error {
 	if s.heard {
 		warning = ""
 	}
-	s.c.mu.Lock()
-	s.c.info.Warning = warning
-	if warning != "" {
-		s.c.info.WarningCode = WarningZeroSamples
-	} else {
-		s.c.info.WarningCode = ""
-	}
-	s.c.mu.Unlock()
+	s.warn(warning)
 	s.conv.push(data, int(packet.frames), false, func(f Frame) {
 		if s.invalid() {
 			return
