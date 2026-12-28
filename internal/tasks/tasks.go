@@ -3,10 +3,10 @@ package tasks
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"net/url"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -154,9 +154,8 @@ type Summary struct {
 
 type Manager struct {
 	mu        sync.Mutex
-	seq       int
 	m         map[string]*Task
-	order     []*Task // 按建的先后，给 List 排序用（编号是字符串，t10 按字面排在 t2 前面）
+	order     []*Task // 按创建顺序排列，不按任务编号排序
 	storeDir  string  // 失败任务持久化目录（<Base>/data/tasks）；空串表示纯内存模式
 	persistMu sync.Mutex
 }
@@ -167,8 +166,13 @@ func NewManager() *Manager { return NewManagerAt("") }
 func (mg *Manager) New(title string, steps []string) (*Task, context.Context) {
 	mg.mu.Lock()
 	defer mg.mu.Unlock()
-	mg.seq++
-	t := &Task{mgr: mg, id: "t" + strconv.Itoa(mg.seq), title: title}
+	// 成功和进行中的任务不会落盘。每次启动从头编号会让旧任务页指向新任务。
+	// 取 10 位（约 50 比特）：地址和 AI 的回答里都要写它，太长容易抄错。
+	id := "t" + rand.Text()[:10]
+	for mg.m[id] != nil {
+		id = "t" + rand.Text()[:10]
+	}
+	t := &Task{mgr: mg, id: id, title: title}
 	for _, s := range steps {
 		t.steps = append(t.steps, Step{Name: s, Status: "pending"})
 	}

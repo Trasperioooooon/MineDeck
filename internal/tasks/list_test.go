@@ -123,18 +123,20 @@ func TestListStatesAndOrder(t *testing.T) {
 	}
 }
 
-// 任务多于九个时照样按建的先后排（编号按字面排的话 t10 会跑到 t2 前面）。
+// 列表始终按创建先后排列，与编号无关。
 func TestListOrderBeyondNine(t *testing.T) {
 	mg := NewManager()
+	var ids []string
 	for n := 0; n < 12; n++ {
-		mg.New(fmt.Sprintf("任务 %d", n), nil)
+		tk, _ := mg.New(fmt.Sprintf("任务 %d", n), nil)
+		ids = append(ids, tk.ID())
 	}
 	list := mg.List()
 	if len(list) != 12 {
 		t.Fatalf("应有 12 项：%d", len(list))
 	}
 	for i, s := range list {
-		if want := fmt.Sprintf("t%d", 12-i); s.ID != want {
+		if want := ids[len(ids)-1-i]; s.ID != want {
 			t.Fatalf("第 %d 项应是 %s，实际 %s", i, want, s.ID)
 		}
 	}

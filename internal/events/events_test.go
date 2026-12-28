@@ -86,3 +86,45 @@ func TestOverflowKeepsNewest(t *testing.T) {
 		prev = v
 	}
 }
+
+// 先卡住订阅者，让故障事件在大量无关事件之前进入队列，最后用结束事件确认交付顺序。
+func TestFilteredQueueKeepsCrash(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	result := make(chan bool, 1)
+	var crash bool
+	data := map[string]any{"test": entered}
+	SubscribeTypes(func(e Event) {
+		if e.Data["test"] != entered {
+			return
+		}
+		switch e.Type {
+		case "test.start":
+			close(entered)
+			<-release
+		case "test.crash":
+			crash = true
+		case "test.stop":
+			result <- crash
+		}
+	}, "test.start", "test.crash", "test.stop")
+	Publish("test.start", data)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("未收到开始事件")
+	}
+	Publish("test.crash", data)
+	for range queueSize * 3 {
+		Publish("test.unrelated", data)
+	}
+	Publish("test.stop", data)
+	close(release)
+	select {
+	case got := <-result:
+		if !got {
+			t.Fatal("故障事件被无关事件挤出队列")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("未收到结束事件")
+	}
+}
