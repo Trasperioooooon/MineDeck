@@ -1525,8 +1525,11 @@ export function createNetPanel(opts = {}) {
         window.addEventListener("focus", onWindowFocus);
         return () => window.removeEventListener("focus", onWindowFocus);
       })();
-  netPollTimer = setInterval(() => {
-    if (!destroyed && !document.hidden && effectiveVia() === "lan") fetchInterfaces(false);
+  let polling = false; // 上一轮没回来就不再发：向导里回了 401 的会一直等到重新登录，登录框开多久就攒多少
+  netPollTimer = setInterval(async () => {
+    if (polling || destroyed || document.hidden || effectiveVia() !== "lan") return;
+    polling = true;
+    try { await fetchInterfaces(false); } finally { polling = false; }
   }, 5000);
 
   // ---- 对外方法 ----

@@ -6,13 +6,15 @@ function nextLogin() {
   return { ready, resume };
 }
 
-export function wizardContext(ctx, hasDraft) {
+// relogged：重新登录、页面留下以后调一次。绑着原来那次登录的东西（地图的检测结果）在这里作废。
+export function wizardContext(ctx, hasDraft, relogged = () => {}) {
   let next = nextLogin();
   ctx.guard({
     keepOnReload: hasDraft,
     onReload() {
       next.resume();
       next = nextLogin();
+      relogged();
     },
   });
 
@@ -27,10 +29,9 @@ export function wizardContext(ctx, hasDraft) {
         return send();
       }
     };
-    // 地图核对按当前扫描结果生成计划，不创建服务器。上传、扫描、创建等写入不重发。
+    // 只补 GET。上传、扫描、创建等写入不重发。
     return Object.assign(Object.create(part), {
       api: { ...api, get: (...args) => read(() => api.get(...args)) },
-      worldPlan: body => read(() => api.post("/api/world/plan", body)),
       child: el => bind(part.child(el)),
     });
   }

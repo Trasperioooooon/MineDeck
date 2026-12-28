@@ -130,7 +130,12 @@ export function mountMap(ctx) {
     created: false,
   };
 
-  ctx = wizardContext(ctx, () => hasDraft || !!st.pathInput || st.uploading || st.scanning);
+  // 检测结果和计划只认发起检测的那次登录（后端 worldOwner），重新输过密码就用不了：退回第一步重选，填过的留着
+  ctx = wizardContext(ctx, () => hasDraft || !!st.pathInput || st.uploading || st.scanning, () => {
+    if (!st.scan || st.submitting) return;
+    Object.assign(st, { scan: null, plan: null, planErr: "", candidateId: "", pickedSave: null, restoredDraft: true, stepId: "source" });
+    renderStep();
+  });
 
   // 所有部件句柄提前声明，避免 ctx.sub 同步回调触发 TDZ
   let stepCtx = null;
@@ -1027,7 +1032,7 @@ export function mountMap(ctx) {
     paintPlanCheck();
     syncNav();
     try {
-      const plan = await stepCtx.worldPlan({
+      const plan = await stepCtx.api.post("/api/world/plan", {
         scanId: st.scan.id,
         candidate: st.candidateId,
         newInst: true,

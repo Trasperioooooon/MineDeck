@@ -164,19 +164,44 @@ module.exports = {
     t.eq(await page.locator('.k-dlg input[type="password"]').count(), 0, "不要求再次登录");
   },
 
-  "重登恢复：切换地图目标版本时重新核对计划，不重传文件": async t => {
-    await t.state({ local: false, world: { reset: true } });
+  "重登恢复：地图的检测结果只认原来的登录，退回重选，填过的配置仍在，能建成": async t => {
+    await t.state({ local: false, world: { reset: true }, stage4: { active: true } });
     const page = await t.open("#/import/map", { token: null });
-    const uploads = watchReqs(page, (r, p) => p === "/api/world/upload");
-    await page.setInputFiles('input[type="file"]', fakeZip("skycity.zip", "sky"));
-    await page.waitForSelector(".imp-cov");
-    await page.click("#wnav .wbtn-next");
+    const next = async () => {
+      await page.waitForSelector("#wnav .wbtn-next:not([aria-disabled=true])");
+      await page.click("#wnav .wbtn-next");
+    };
+    const pick = async () => {
+      await page.setInputFiles('input[type="file"]', fakeZip("skycity.zip", "sky"));
+      await page.waitForSelector(".imp-cov");
+      await next();
+      await page.waitForSelector(".s3-vrow.is-on");
+    };
+    const toConfig = async () => {
+      await next();
+      await page.waitForSelector(".s3-cart-host");
+      await next();
+      await page.waitForSelector("#imp-port");
+    };
+    await pick();
     await page.waitForSelector('.s3-vrow[data-ver="1.19.4"].is-on');
-    const plans = watchReqs(page, (r, p) => p === "/api/world/plan");
-    await loginAgain(t, page, { trigger: () => page.click('.s3-vrow[data-ver="1.21.4"]') });
-    await t.until(() => page.isVisible("#imp-map-ack"), "重新核对升级计划");
-    t.eq(plans.filter(r => r.body?.mc === "1.21.4").length, 2, "只补一次核对");
-    t.eq(uploads.length, 1, "不重新上传地图");
+    await toConfig();
+    await page.fill(".s3-ie.is-title", "我改的名字");
+    await page.fill("#imp-port", "25777");
+    await page.click("#imp-eula .k-sw");
+
+    await loginAgain(t, page);
+    await page.waitForSelector(".imp-dz");
+    t.ok((await page.textContent("#imp-qsub")).includes("已填写的配置将保留"), "说明要重新选择地图");
+
+    await pick();
+    await toConfig();
+    t.eq([await page.inputValue(".s3-ie.is-title"), await page.inputValue("#imp-port"), await page.getAttribute("#imp-eula .k-sw", "aria-checked")],
+      ["我改的名字", "25777", "true"], "名称、端口和协议都还在");
+    await next();
+    await page.waitForSelector(".np-root");
+    await next();
+    await t.until(() => t.mock.state.lastCreate?.name === "我改的名字", "用新的检测结果建成");
   },
 
   "重登恢复：进入联机步骤时补齐平台状态，之前的服务器参数仍在": async t => {
@@ -190,6 +215,26 @@ module.exports = {
     await t.until(() => page.isVisible(".np-nd"), "已经连接的平台能选节点");
     await page.click("#wnav .wbtn-back");
     t.eq(await page.inputValue(".s3-ie.is-title"), "联机测试", "填过的参数仍在");
+  },
+
+  "重登恢复：停在联机步骤时，登录框开多久都不攒网卡查询": async t => {
+    await t.state({ local: false });
+    const page = await t.open("#/new", { token: null, setup: ctx => ctx.clock.install() });
+    await wizardToConfig(page);
+    await page.fill(".s3-ie.is-title", "轮询");
+    await page.click("#nw-eula .k-sw");
+    await page.click("#wnav .wbtn-next");
+    await page.waitForSelector(".np-root");
+    const done = [];
+    page.on("response", r => { if (new URL(r.url()).pathname === "/api/net/interfaces" && r.status() === 200) done.push(r); });
+    let before = 0;
+    await loginAgain(t, page, { trigger: async () => {
+      for (let k = 0; k < 12; k++) await page.clock.runFor(5000); // 登录框开着一分钟
+      await page.waitForSelector('.k-dlg input[type="password"]');
+      before = done.length;
+    } });
+    await page.waitForTimeout(500);
+    t.ok(done.length - before <= 1, `登录后只补一次，实际 ${done.length - before} 次`);
   },
 
   "重登恢复：交接包与接管进入第二步时取回实际 Java 列表": async t => {
@@ -345,23 +390,21 @@ module.exports = {
     }
   },
 
-  "登录失效后保留地图扫描和选中的核心版本": async t => {
+  "登录失效后地图向导保留选中的核心版本，要求重新选择地图": async t => {
     await t.state({ local: false, world: { reset: true } });
     const page = await t.open("#/import/map", { token: null });
-    const discard = watchReqs(page, (r, p) => p === "/api/world/discard");
-    await page.waitForSelector(".imp-dz");
-    await page.setInputFiles('input[type="file"]', fakeZip("skycity.zip", "sky"));
-    await page.waitForSelector(".imp-cov");
-    await page.click("#wnav .wbtn-next");
+    const pick = async () => {
+      await page.setInputFiles('input[type="file"]', fakeZip("skycity.zip", "sky"));
+      await page.waitForSelector(".imp-cov");
+      await page.click("#wnav .wbtn-next");
+    };
+    await pick();
     await page.waitForSelector('.s3-vrow[data-ver="1.19.4"].is-on');
-    await page.click('.s3-vrow[data-ver="1.21.4"]');
-    await page.click("#imp-map-ack .k-sw");
-    await loginAgain(t, page);
-    t.eq(discard.length, 0, "重新登录没有丢弃地图");
-    t.ok(await page.isVisible('.s3-vrow[data-ver="1.21.4"].is-on'), "仍是选定的版本");
-    t.eq(await page.getAttribute("#imp-map-ack .k-sw", "aria-checked"), "true", "没有重置已选的升级确认");
-    await page.evaluate(() => { location.hash = "#/"; });
-    await t.until(() => discard.length === 1, "离开后正常清理扫描结果");
+    await loginAgain(t, page, { trigger: () => page.click('.s3-vrow[data-ver="1.21.4"]') });
+    await page.waitForSelector(".imp-dz");
+    await pick();
+    await page.waitForSelector('.s3-vrow[data-ver="1.21.4"].is-on');
+    await t.until(() => page.isVisible("#imp-map-ack"), "按选定的版本重新核对");
   },
 
   "默认端口避开已有服务器与外部程序，向导失焦查外部占用不拦创建，返回修改保留已填端口": async t => {
