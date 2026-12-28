@@ -562,7 +562,7 @@ func phaseOf(l literal, c string) int {
 		"pages/import/", "pages/toolbox/", "parts/mod-cart", "parts/world-file", "internal/mcsrc/", "internal/java/",
 		"internal/dl/", "internal/mod", "internal/serverpack/", "internal/worldimport/", "internal/inst/import",
 		"internal/inst/create.go", "internal/inst/install", "internal/inst/launch_", "internal/inst/log4j_flags",
-		"internal/inst/adopt", "internal/jvmscript/", "internal/serverprops/"} {
+		"internal/inst/adopt", "internal/jvmscript/", "internal/serverprops/", "internal/launch/", "internal/forgeinstaller/"} {
 		if strings.HasPrefix(p, prefix) {
 			return 2
 		}

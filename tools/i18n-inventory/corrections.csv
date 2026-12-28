@@ -140,8 +140,8 @@ internal/inst/import_server.go,96,压缩包最外层,任务日志,runServerImpor
 internal/inst/import_server.go,98,」这一层,任务日志,runServerImport 导入、校验或安装器重试记录
 internal/inst/import_server.go,223,名字在 Windows 上写不出来,任务日志,report 导入、校验或安装器重试记录
 internal/inst/import_server.go,311,压缩包里只差大小写的只解压前面那个,任务日志,extractServerFilesOnto 导入、校验或安装器重试记录
-internal/inst/installer_run.go,215,连接超时,任务日志,line 导入、校验或安装器重试记录
-internal/inst/installer_run.go,217,连不上,任务日志,line 导入、校验或安装器重试记录
+internal/forgeinstaller/installer_run.go,219,连接超时,任务日志,line 导入、校验或安装器重试记录
+internal/forgeinstaller/installer_run.go,221,连不上,任务日志,line 导入、校验或安装器重试记录
 internal/inst/log4j_migrate.go,253,log4shell 防护：这个服务端自带的 log4j 是 %s，已经修过，用不着 MineDeck 加的日志配置。,界面文字,log4jDropNote 启动参数迁移提示
 internal/inst/log4j_migrate.go,254,已经把它的引用从启动参数里摘掉，别的参数没动，配置文件留在服务器文件夹里。%s,界面文字,log4jDropNote 启动参数迁移提示
 internal/inst/log4j_migrate.go,300,⚠ log4shell 防护：MineDeck 自带的日志配置（%s）没能写进服务器文件夹（%v），启动参数没有改。下次启动或者重开 MineDeck 时再试,界面文字,migrateLog4j 启动参数迁移提示
@@ -473,3 +473,5 @@ internal/worldimport/source.go,482,%s：方式 %d,用户可见的报错,openZipC
 internal/worldimport/txn.go,443,暂存的新世界不见了：,用户可见的报错,rollbackTx 解压或回滚失败时的原因
 internal/worldimport/txn.go,452,暂存的新世界不见了：,用户可见的报错,rollbackTx 解压或回滚失败时的原因
 internal/music/tap_buffer.go,63,目标程序正在输出音频，但采样持续为零。可能没有允许录制系统音频。,界面文字,音乐共享广播中显示的提醒
+internal/forgeinstaller/installer_run.go,36,安装器出错退出，第 %d 次重试,任务日志,安装器重试时任务页显示的网络提示
+internal/tasks/shortnames.go,19,、…等 %d 个,任务日志,任务日志里的清单写法
