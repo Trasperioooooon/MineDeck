@@ -150,7 +150,7 @@ export function createJavaPicker(opts = {}) {
 
   const listEl = h("div", { class: "imp-jlist", role: "radiogroup", "aria-label": "选择 Java 运行时" });
   const wrapEl = h("div", { class: "s3-lwrap" }, listEl);
-  const vscroll = attachVScroll(wrapEl);
+  const vscroll = attachVScroll({ wrap: wrapEl, list: listEl });
 
   function render() {
     const items = [

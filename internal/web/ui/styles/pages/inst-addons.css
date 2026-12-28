@@ -14,7 +14,7 @@
 /* 左栏视图切换：已安装模式隐藏 Modrinth 搜索/分类/卡片，添加模式隐藏已安装控件和列表 */
 .ad-mode-installed .mc-browse > .mc-head .mc-findin,
 .ad-mode-installed .mc-browse > .mc-chips-wrap,
-.ad-mode-installed .mc-browse > .mc-lwrap {
+.ad-mode-installed .mc-browse > .mc-scroll {
   display: none;
 }
 .ad-mode-add .ad-head-acts,

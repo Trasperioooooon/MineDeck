@@ -58,6 +58,48 @@ async function openHarness(t, { theme = "dark", host = true, query = "" } = {}) 
 }
 
 module.exports = {
+  "浏览与待装清单独立滚动，接近底部翻页，筛选和清空后隐藏细条": async t => {
+    const draft = Array.from({ length: 16 }, (_, i) => ({
+      projectId: "plug" + (10 + i), title: "Plugin " + (10 + i), kind: "plugin",
+    }));
+    await t.state({ modCart: { draft } });
+    const page = await openHarness(t, { query: "?core=paper" });
+    await page.waitForSelector('.mc-card[data-pid="plug20"]');
+    await page.waitForSelector('.mc-crow[data-rk="mr:plug25"]');
+    const browse = ".mc-browse > .k-scroll";
+    const cart = ".mc-cart > .k-scroll";
+    const body = " > .mc-lwrap.k-scroll-body";
+    for (const wrap of [browse, cart]) {
+      const thumb = await page.waitForSelector(wrap + ".can-down:not(.can-up) > .k-thumb");
+      t.ok(await thumb.evaluate(el => el.offsetHeight > 0), wrap + " 细条有高度");
+      t.ok(await page.$eval(wrap + body, el => el.clientHeight > 0 && el.clientHeight === el.parentElement.clientHeight),
+        wrap + " 列表占满外层的可用高度");
+    }
+
+    const offsets = () => t.mock.state.modcart.searches.map(s => Number(s.offset));
+    t.eq(offsets(), [0], "未滚动时只请求第一页");
+    await page.$eval(browse + body, el => { el.scrollTop = el.scrollHeight - el.clientHeight - 100; });
+    await page.waitForSelector('.mc-card[data-pid="plug30"]');
+    t.eq(offsets(), [0, 20], "离底 100 像素时请求下一页");
+    await page.waitForSelector(browse + ".can-up.can-down");
+    await page.waitForSelector(cart + ".can-down:not(.can-up)");
+    for (const wrap of [browse, cart]) {
+      await page.$eval(wrap + body, el => { el.scrollTop = el.scrollHeight; });
+      await page.waitForSelector(wrap + ".can-up:not(.can-down) > .k-thumb");
+    }
+
+    await page.click('.mc-chip[data-cat="economy"]');
+    await page.waitForSelector(browse + ".is-fits .mc-gend");
+    t.ok(await page.isHidden(browse + " > .k-thumb"), "短分类隐藏细条");
+    await page.click('.mc-chip[data-cat=""]');
+    await page.waitForSelector(browse + ".can-down:not(.can-up) .mc-card[data-pid='plug20']");
+    await page.fill(".mc-findin input", "luckperms");
+    await page.waitForSelector(browse + ".is-fits .mc-card[data-pid='luckperms']");
+    await page.click(".mc-clr");
+    await page.waitForSelector(cart + ".is-fits .mc-cempty");
+    t.ok(await page.isHidden(cart + " > .k-thumb"), "清空后隐藏待装清单细条");
+  },
+
   "草稿模式：分类筛选、外链不误选、加清单与自动前置、需客户端提示与清空": async t => {
     const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
 

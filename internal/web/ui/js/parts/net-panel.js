@@ -523,7 +523,7 @@ export function createNetPanel(opts = {}) {
         lanBigAddr,
         h("div", { class: "np-vlan" },
           h("div", { class: "np-vlh" }, vLabel, vRefreshBtn),
-          vWrap,
+          vScroll.wrap,
         ),
         vNoneEl,
       ),
@@ -1231,7 +1231,7 @@ export function createNetPanel(opts = {}) {
     }
     requestAnimationFrame(() => sc.paint());
 
-    frag.appendChild(wrapEl);
+    frag.appendChild(sc.wrap);
     return frag;
   }
 
@@ -1504,10 +1504,13 @@ export function createNetPanel(opts = {}) {
           return;
         }
         if (detailRefs.vRowsEl && (!sameVlan || animate)) {
-          const update = el => el.replaceChildren(...buildVlanRowNodes());
+          // 空提示和内容一起换，不等行的入场动画播完，否则会和新出现的行同时显示
+          const update = el => {
+            el.replaceChildren(...buildVlanRowNodes());
+            detailRefs.vNoneEl?.classList.toggle("is-gone", st.vlans.length > 0);
+          };
           if (animate) await swapBatch(detailRefs.vRowsEl, update, { dir: 0 });
           else update(detailRefs.vRowsEl);
-          detailRefs.vNoneEl?.classList.toggle("is-gone", st.vlans.length > 0);
           detailRefs.vScroll?.paint();
         }
       }
