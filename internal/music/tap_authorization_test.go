@@ -57,6 +57,18 @@ func TestTapAuthorizationRecovery(t *testing.T) {
 	if s.input == reopened {
 		t.Fatal("恢复声音后重试间隔未复位")
 	}
+	// 已经录到过声音，说明授权有效。之后暂停播放、更换设备都不应再提示授权。
+	feedTap(t, s, 60, 0)
+	if info := s.c.Info(); info.Warning != "" || info.WarningCode != "" {
+		t.Fatalf("录到过声音后，播放器静音不应提示授权，%+v", info)
+	}
+	if err := s.rebuild(); err != nil {
+		t.Fatal(err)
+	}
+	feedTap(t, s, 30, 0)
+	if info := s.c.Info(); info.Warning != "" || info.WarningCode != "" {
+		t.Fatalf("更换输入后仍应记得录到过声音，%+v", info)
+	}
 }
 
 func TestTapAuthorizationSilenceBackoff(t *testing.T) {

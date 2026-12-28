@@ -47,6 +47,7 @@ type tapSession struct {
 	seq            uint64
 	scratch        []byte
 	meter          silenceMeter
+	heard          bool // 录到过声音，说明已经授权。此后的静音来自播放器，不再提示授权
 	lastTime       float64
 	lost           uint32
 	changeDeadline time.Time // 新设备交付首帧前再次失效时，沿用同一重试期限
@@ -382,6 +383,10 @@ func (s *tapSession) consume(packet *tapPacket, delta *Stats) error {
 	delta.Packets++
 	delta.InFrames += uint64(packet.frames)
 	warning := s.meter.observe(data, s.input.format)
+	s.heard = s.heard || len(data) > 0 && s.meter.zeroFrames == 0
+	if s.heard {
+		warning = ""
+	}
 	s.c.mu.Lock()
 	s.c.info.Warning = warning
 	if warning != "" {
