@@ -282,7 +282,7 @@ class ServerStrip extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text(
                         note,
-                        maxLines: 1,
+                        maxLines: tag == null || context.roomy ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: face(Scale.small, color: s.text),
                       ),

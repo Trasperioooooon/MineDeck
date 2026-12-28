@@ -173,7 +173,8 @@ TextStyle face(
   height: height,
   letterSpacing: mono ? -.02 * size : 0,
   fontFamily: mono ? 'MD Geist Mono' : 'MD Geist',
-  fontFamilyFallback: mono ? const ['monospace'] : null,
+  // 中日韩文字由系统字体补上。
+  fontFamilyFallback: [mono ? 'monospace' : 'sans-serif'],
   fontFeatures: mono ? const [ui.FontFeature.tabularFigures(), ui.FontFeature.disable('liga')] : null,
   leadingDistribution: TextLeadingDistribution.even,
 );
