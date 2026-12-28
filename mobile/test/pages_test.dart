@@ -212,6 +212,24 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('能点的地方都有读屏名称，状态能读出来', (tester) async {
+    final semantics = tester.ensureSemantics();
+    Future<void> check() => expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await show(tester, fleet());
+    await check();
+    expect(find.bySemanticsLabel(RegExp('松林生存服.*运行中', dotAll: true)), findsOneWidget);
+    await tester.tapText('松林生存服');
+    await check();
+    await tester.tapText('停止');
+    await check();
+    await tester.tapText('取消');
+    await tester.tapText('控制台');
+    await check();
+    expect(find.bySemanticsLabel('发送命令'), findsOneWidget);
+    await finish(tester);
+    semantics.dispose();
+  });
+
   for (final locale in languages.keys) {
     testWidgets('$locale · 窄屏大字和横屏没有溢出', (tester) async {
       final f = fleet(language: locale, large: true);
