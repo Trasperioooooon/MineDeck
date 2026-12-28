@@ -104,7 +104,6 @@ export function mountMap(ctx) {
           local: Array.isArray(restored.cartSummary.local) ? restored.cartSummary.local.slice() : [],
         }
       : { total: 0, items: [], local: [] },
-    lastAddonFamily: restored?.lastAddonFamily || "", // 同 draftCheck.family，跟表单草稿一起存
     prefilledCand: "",
     name: restored?.name || "",
     motd: restored?.motd || "",
@@ -155,7 +154,7 @@ export function mountMap(ctx) {
   let mchkEl = null;
   let uploadAc = null;
   let planReqTok = 0;
-  const draftCheck = createDraftCheck(ctx.api, st.lastAddonFamily);
+  const draftCheck = createDraftCheck(ctx.api, restored?.lastAddonFamilyId || restored?.lastAddonFamily);
   let cartBusy = false; // 正在等清单落定（leaveCart）
 
   let memInfo = memInfoFromApp(appInfo.value);
@@ -1077,7 +1076,6 @@ export function mountMap(ctx) {
         st.verLoading = !!ps.loading;
         st.needsUpgrade = !!ps.needsUpgrade;
         if (draftCheck.pick(ps.core)) st.cartSummary = { total: 0, items: [], local: [] };
-        st.lastAddonFamily = draftCheck.family;
         if (ps.loading) {
           planReqTok++;
           st.plan = null;
@@ -1398,7 +1396,7 @@ export function mountMap(ctx) {
           saveFormDraft(id, {
             route: "/import/map",
             flow: "map",
-            state: { ...st, scan: null, plan: null, submitting: false, restoredDraft: true },
+            state: { ...st, ...draftCheck.fields, scan: null, plan: null, submitting: false, restoredDraft: true },
           });
           saveTaskMeta(id, { name, core: st.core, mc: st.mc, icon: st.icon, from: "new" });
           if (st.core !== "vanilla") {

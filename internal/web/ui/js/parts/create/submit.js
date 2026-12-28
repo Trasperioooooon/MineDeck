@@ -4,7 +4,7 @@
 
 import { api, isLeft } from "../../core/api.js";
 import { toastErr } from "../../kit/toast.js";
-import { nounOfCore } from "./core-picker.js";
+import { addonKindOfCore } from "../inst-util.js";
 import { saveModCartHandoff } from "./handoff.js";
 
 /**
@@ -35,8 +35,12 @@ export async function submitTask(ctx, { send, record, failTitle, onLeftFail = nu
   }
 }
 
-// 核心大类：「插件」「模组」，原版没有选插件、模组这一步，单算一类。空串只表示还没选过，不能拿来当原版
-const draftFamilyOf = core => (core === "vanilla" ? "原版" : nounOfCore(core));
+// 返回修改的旧草稿在 sessionStorage 里保存了中文值。只在读写旧字段时使用。
+const LEGACY_FAMILY = { vanilla: "原版", plugin: "插件", mod: "模组" };
+const legacyIds = new Map(Object.entries(LEGACY_FAMILY).map(([id, label]) => [label, id]));
+
+// 原版没有预装步骤，与任何待装项都不兼容。空串表示还没选过。
+const draftFamilyOf = core => (core === "vanilla" ? "vanilla" : addonKindOfCore(core));
 
 // 按大类核对一次草稿待装清单：有对不上的就清掉（原版和什么都对不上），都合得上的留着。没记下挑的时候是什么核心的，
 // 按 Modrinth 的类型看；有从电脑添加的文件时一律清掉。current() 说这次还算不算数，不算了就不动清单、返回 false
@@ -45,26 +49,26 @@ async function checkDraft(pageApi, family, current) {
   const cart = await pageApi.get("/api/modcart");
   if (!current()) return false;
   const items = cart?.items || [], local = cart?.local || [];
-  const nounOf = it => (it.pickedCore ? nounOfCore(it.pickedCore) : it.kind === "plugin" ? "插件" : "模组");
-  if (local.length || items.some(it => nounOf(it) !== family)) await pageApi.post("/api/modcart/clear", {});
+  const kindOf = it => (it.pickedCore ? addonKindOfCore(it.pickedCore) : it.kind === "plugin" ? "plugin" : "mod");
+  if (local.length || items.some(it => kindOf(it) !== family)) await pageApi.post("/api/modcart/clear", {});
   return true;
 }
 
 /**
  * 向导里换核心大类时核对草稿待装清单（新建、导入地图共用）。family 是上次选到的大类，返回修改时交回来。
- *   family      现在选着的大类，空串是还没选过；跟表单草稿一起存
+ *   fields      保存到表单草稿的分类字段，同时保留旧版可读的值
  *   pending     正在核对的那次（Promise），没有时是 null：读清单、把清单交给建服以前先等它落定
  *   pick(core)  选了一个核心。换了大类、开始重新核对时返回 true，之前记着的清单摘要不作数了。
  *               第一次不算换：向导开头默认是插件核心，AI 可能刚按模组核心放好清单、再引导人来这里建服。
  *               很快又换了大类时由最后选的那个说了算；还没核对就换回原来的，清单没动过，不用再核对。
  */
 export function createDraftCheck(pageApi, family = "") {
-  let now = family;
-  let checked = family; // 清单现在的样子是按哪个大类核对过的，空串是说不准
+  let now = legacyIds.get(family) || family;
+  let checked = now; // 清单现在的样子是按哪个大类核对过的，空串是说不准
   let seq = 0;
   let pending = null;
   return {
-    get family() { return now; },
+    get fields() { return { lastAddonFamilyId: now, lastAddonFamily: LEGACY_FAMILY[now] || "" }; },
     get pending() { return pending; },
     pick(core) {
       const next = draftFamilyOf(core);
