@@ -204,6 +204,52 @@ module.exports = {
     await t.until(() => closed(t) && ["custom-game", "custom-voice"].every(id => !tunnel(t, id).boundInstance), "重试成功以后，原来的自建游戏和语音停止并解绑");
     t.eq(added().length, 1, "没有在平台上多建一条");
   },
+  "从自建 frps 切换到平台，解绑原隧道失败时恢复原样，在卡片上重试成功后再换下来": async t => {
+    const page = await openNet(t, [custom("game"), custom("voice")]);
+    const rejected = await rejectOnce(t, page, "custom-game");
+    await page.click('.np-vcard[data-via="openfrp"]');
+    await page.click('.np-nd[data-node="12"]');
+    await t.until(async () => (await page.locator(".nt-act-btn").getAttribute("aria-disabled")) !== "true", "可新建");
+    await page.click(".nt-act-btn");
+    await t.until(rejected, "已尝试解绑原来的自建隧道");
+    const added = () => t.mock.state.tunnels.find(x => x.provider === "openfrp");
+    await t.until(() => !added().running && ["custom-game", "custom-voice"].every(id => original(tunnel(t, id))), "新隧道停下，自建游戏和语音恢复");
+    await page.click('button:has-text("启动隧道")');
+    await t.until(() => added().running && closed(t) && ["custom-game", "custom-voice"].every(id => !tunnel(t, id).boundInstance), "重试成功以后换下原来的隧道");
+  },
+  "隧道还在启动时离开再回来，不能删除，做完以后可以": async t => {
+    const page = await openNet(t, []);
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route("**/api/tunnels/*/start", async route => {
+      await gate;
+      await route.continue();
+    });
+    await page.click('.np-vcard[data-via="openfrp"]');
+    await page.click('.np-nd[data-node="12"]');
+    await t.until(async () => (await page.locator(".nt-act-btn").getAttribute("aria-disabled")) !== "true", "可新建");
+    const started = page.waitForRequest(r => new URL(r.url()).pathname.endsWith("/start"));
+    await page.click(".nt-act-btn");
+    await started;
+    await leave(page);
+    await comeBack(page);
+    const del = async () => {
+      await page.click('[aria-label="更多隧道操作"]');
+      await page.click("text=删除隧道…");
+    };
+    try {
+      await del();
+      await t.until(async () => (await page.textContent("body")).includes("正在修改隧道，请稍后再删除"), "说明正在修改");
+      t.eq(await page.getByText("删除游戏隧道「").count(), 0, "没有弹出删除确认");
+    } finally {
+      release();
+    }
+    const added = () => t.mock.state.tunnels.find(x => x.provider === "openfrp");
+    await t.until(() => added().running, "先点的启动照样做完");
+    await t.until(async () => !(await page.locator('button:has-text("停止隧道")').isDisabled()), "做完以后可以再改");
+    await del();
+    await page.getByText("删除游戏隧道「").waitFor();
+  },
   "从平台切换到自建 frps，等待端口映射时离开联机页会停止试连": t => leaveTrial(t, false),
   "从平台切换到自建 frps，启动已生效、响应在离开后才返回时也会停止试连": t => leaveTrial(t, true),
 };

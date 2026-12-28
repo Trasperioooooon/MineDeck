@@ -111,7 +111,7 @@ function boundTunnelsOf(tunnels, instName) {
   return { game, voice, custom, customVoice };
 }
 
-// 从自建切换到平台时，已经建好但没启动成功的新隧道：在卡片上重试成功以后，接着停掉并解绑原来的。离开这一页再回来也要记得。
+// 切换到平台时，新隧道已经建好、原来的还没换下来：在卡片上重试成功以后，接着停掉并解绑原来的。离开这一页再回来也要记得。
 const halfSwitched = new Set();
 
 export async function mount(ctx, shell) {
@@ -297,6 +297,10 @@ export async function mount(ctx, shell) {
 
   // ---- 删除隧道弹窗（支持连同平台删除 + 关联语音隧道一并删除） ----
   async function openDeleteTunnelDialog(prov, target, extraVoice) {
+    if (busyOp) {
+      toast("正在修改隧道，请稍后再删除");
+      return;
+    }
     const pName = provTitle(prov);
     const pState = panel?.getState();
     const acctOk = canManage && pState?.accounts?.[prov]?.state === "connected";
@@ -455,15 +459,17 @@ export async function mount(ctx, shell) {
       });
     }
     // 首次使用可以留在已创建的卡片上重试。替换旧隧道时，新进程启动失败就撤回这次本机操作。
+    if (!hit?.imported) halfSwitched.add(next.id);
     try {
       await changes.start(next);
     } catch (e) {
       if (isLeft(e) || hit?.imported) throw e;
-      halfSwitched.add(next.id);
       toastErr("隧道已创建，但自动启动失败", e);
       return { voice: 0, other: 0 }; // 原来的隧道照旧开着
     }
-    return unbindReplaced(changes, list, false, prov);
+    const gone = await unbindReplaced(changes, list, false, prov);
+    halfSwitched.delete(next.id);
+    return gone;
   }
 
   async function finishSwitch(t) {
