@@ -167,9 +167,10 @@ func (mg *Manager) New(title string, steps []string) (*Task, context.Context) {
 	mg.mu.Lock()
 	defer mg.mu.Unlock()
 	// 成功和进行中的任务不会落盘。每次启动从头编号会让旧任务页指向新任务。
-	id := "t" + rand.Text()
+	// 取 10 位（约 50 比特）：地址和 AI 的回答里都要写它，太长容易抄错。
+	id := "t" + rand.Text()[:10]
 	for mg.m[id] != nil {
-		id = "t" + rand.Text()
+		id = "t" + rand.Text()[:10]
 	}
 	t := &Task{mgr: mg, id: id, title: title}
 	for _, s := range steps {
