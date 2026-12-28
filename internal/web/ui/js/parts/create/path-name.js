@@ -1,5 +1,5 @@
 // 阶段 3 共用存储路径与服务器名称校验辅助（必修 #3、#4）。
-// 对齐 Go 端 internal/inst/install.go（slugify 与 Mohist / Banner 非 ASCII 路径拒绝）与 inst.go（validateName）。
+// 对齐 Go 端 internal/inst/create.go（slugify 与 Mohist / Banner 非 ASCII 路径拒绝）与 inst.go（validateName）。
 
 import { h } from "../../core/dom.js";
 import { env, localOnly, words } from "../../core/env.js";
@@ -11,7 +11,7 @@ const CTRL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const ASCII_PATH_CORES = new Set(["mohist", "banner"]);
 
 /**
- * 将服务器显示名转为 ASCII 安全的文件夹名（与 Go internal/inst/install.go 的 slugify 逐字一致）。
+ * 将服务器显示名转为 ASCII 安全的文件夹名（与 Go internal/inst/create.go 的 slugify 逐字一致）。
  * 全非 ASCII 或清洗后为空时返回空串，由界面显示按创建时间起名的说明（不编造具体时间）。
  */
 export function slugifyServerName(name) {

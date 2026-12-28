@@ -248,6 +248,7 @@
   flex: none;
 }
 
+.np-vlan > .k-scroll,
 .np-vwrap {
   flex: 1;
   min-height: 0;
@@ -737,6 +738,7 @@
   margin-left: var(--sp-8);
 }
 
+.np-nbody > .k-scroll,
 .np-nwrap {
   flex: 1;
   min-height: 0;
@@ -1012,7 +1014,8 @@ html[data-narrow] .np-vnone.is-gone { display: none; }
 
 /* 虚拟局域网列表不限高，跟着整页滚；一行放不下地址就折行，名字和地址都可以省略号 */
 html[data-narrow] .np-vlan,
-html[data-narrow] .np-vwrap { flex: none; max-height: none; }
+html[data-narrow] .np-vlan > .k-scroll,
+html[data-narrow] .np-vwrap { flex: none; max-height: none; overflow: visible; }
 html[data-narrow] .np-netrow { flex-wrap: wrap; height: auto; min-height: var(--h-pill); row-gap: var(--sp-2); padding: var(--sp-2) 0; }
 html[data-narrow] .np-netrow-name { width: auto; flex: 0 1 auto; }
 html[data-narrow] .np-netrow-addr { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1048,7 +1051,8 @@ html[data-narrow] .np-ck { height: var(--h-chip); }
 
 /* 节点列表不限高，跟着整页滚；卡片一列（平板竖着时自动两列），高随内容；
    分组标题放不下就折行；卡片底下那排标签放不下就折行（原来 overflow: hidden 会裁掉） */
-html[data-narrow] .np-nwrap { flex: none; max-height: none; }
+html[data-narrow] .np-nbody > .k-scroll,
+html[data-narrow] .np-nwrap { flex: none; max-height: none; overflow: visible; }
 html[data-narrow] .np-ngh { flex-wrap: wrap; row-gap: var(--sp-2); }
 html[data-narrow] .np-ncards { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
 html[data-narrow] .np-nd { height: auto; }

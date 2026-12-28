@@ -59,7 +59,7 @@
   // 程序 LEFTOVER_HINT；「服务器页」照重构以后的叫法改成「首页」（首页提示浮层里的「没建完的文件夹」）
   const LEFTOVER_HINT = "文件夹未能自动清理：会列在首页上方「未建完的文件夹」中，可前往处理。";
   const EXPORT_PATH = "D:\\MC\\交接包\\生存服-朋友-交接包-20261127-221530.mdpack";
-  const CREATE_STEPS = ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本"]; // inst/install.go createSteps
+  const CREATE_STEPS = ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本"]; // inst/create.go createSteps
 
   // 新建，说法同程序 TASK_KINDS[""]
   const T_CREATE = { title: "正在创建服务器", sub: "正在下载 Java 和服务端。", done: "服务器已建好", doneSub: "Java、服务端与配置均已就绪",
@@ -364,7 +364,7 @@
         hint: "可在 OpenFrp 控制台删除不用的隧道后重试，或在「联机」页改用平台上已有的隧道" },
       go: s => link("detail.html", { kind: s.detail, tab: "net" }) },
   };
-  // 接管时文件夹里已经有一份不是官方的 log4j 配置（inst/install.go warnAdoptedCustomLog4j、log4j_migrate.go log4jXMLConflictParts 拼出来的原话）
+  // 接管时文件夹里已经有一份不是官方的 log4j 配置（inst/log4j_flags.go warnAdoptedCustomLog4j、log4j_migrate.go log4jXMLConflictParts 拼出来的原话）
   var LOG4J_TITLE = "log4shell 防护未生效：此 1.16.5 服务器未应用 Mojang 官方日志配置";
   var LOG4J_NOTE = "服务器文件夹中已存在非官方的 log4j2_112-116.xml，MineDeck 未覆盖也未自动引用。如需使用官方配置，请重命名或移走该文件后重启 MineDeck；如需使用自定义配置，请在「设置 → 启动与内存」添加 -Dlog4j.configurationFile=log4j2_112-116.xml。";
   Object.assign(KINDS.adopt.partial.warnings[0], { title: LOG4J_TITLE, note: LOG4J_NOTE });
