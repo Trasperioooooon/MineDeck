@@ -42,6 +42,8 @@ class Machine {
   bool _refreshing = false;
   int _misses = 0, _wait = 0; // 断线后连续失败的次数，以及还要跳过几轮再试
   bool _again = false; // 正在连接时又换了网，这次失败后马上再试
+  int _attempt = 0;
+  Future<void> _latest = Future.value(); // 最后一次发出的列表请求
   DateTime? _lastAddresses;
   DateTime? retryAt;
 
@@ -181,13 +183,14 @@ class Fleet extends ChangeNotifier {
   /// 断线的开服机由轮询继续尝试，连续失败时间隔逐步拉长到一分钟。
   /// 登录失效或用户主动断开的不自动尝试。
   Future<void> _recover(Machine m) async {
+    final attempt = ++m._attempt;
     if (m.canRefresh) {
       await refresh(m, forceAddresses: true);
     } else {
       await resumeSession(m);
     }
     // 期间可能已由用户断开或换成新的连接，只有仍处于断线状态才计入失败。
-    if (m.phase != Phase.offline) return;
+    if (m.phase != Phase.offline || attempt != m._attempt) return;
     m._wait = m._again ? 0 : math.min(1 << m._misses, 14);
     m._misses = m._again ? 0 : math.min(m._misses + 1, 4);
     m._again = false;
@@ -410,20 +413,28 @@ class Fleet extends ChangeNotifier {
         m.addresses = const Addresses();
         m._lastAddresses = null;
         _changed();
-      } else if (e.code == 'unreachable') {
-        // 是否断开只由服务器列表判断。单独一项查询或操作失败时，立即核对一次。
-        unawaited(refresh(m, forceAddresses: true));
       }
       rethrow;
     }
   }
 
-  Future<void> refresh(Machine m, {bool forceAddresses = false}) async {
-    if (m.local) {
-      await local?.refresh();
-      return;
+  Future<void> refresh(Machine m, {bool forceAddresses = false}) {
+    if (m.local) return local?.refresh() ?? Future.value();
+    if (!m.canRefresh || m._refreshing && !forceAddresses || !_foreground || _disposed) return Future.value();
+    return m._latest = _refresh(m, forceAddresses);
+  }
+
+  /// 操作结果不明时取一次最新状态。期间换网或手动刷新会让较早的请求作废，要等到最后一次结束。
+  Future<void> _verify(Machine m) async {
+    var seen = refresh(m, forceAddresses: true);
+    await seen;
+    while (!identical(seen, m._latest) && !_disposed) {
+      seen = m._latest;
+      await seen;
     }
-    if (!m.canRefresh || m._refreshing && !forceAddresses || !_foreground || _disposed) return;
+  }
+
+  Future<void> _refresh(Machine m, bool forceAddresses) async {
     final version = m._generation;
     // 启停成功后的刷新必须新发。旧轮询的成功和错误均不能覆盖这次读取。
     final ticket = ++m._readTicket;
@@ -472,9 +483,19 @@ class Fleet extends ChangeNotifier {
   }
 
   Future<Players> players(Machine m, String name) async =>
-      m.local ? local!.players() : Players(await _call(m, 'players', name: name) as Json);
+      m.local ? local!.players() : Players(await _read(m, 'players', name) as Json);
   Future<List<Backup>> backups(Machine m, String name) async =>
-      listOf<Json>(await _call(m, 'backups', name: name)).map(Backup.new).toList();
+      listOf<Json>(await _read(m, 'backups', name)).map(Backup.new).toList();
+
+  /// 是否断开只由服务器列表判断。单独一项查询连不上时，马上核对一次。
+  Future<dynamic> _read(Machine m, String op, String name) async {
+    try {
+      return await _call(m, op, name: name);
+    } on DeckError catch (e) {
+      if (e.code == 'unreachable') unawaited(refresh(m, forceAddresses: true));
+      rethrow;
+    }
+  }
 
   Future<void> perform(Machine m, String server, String action, {String? value}) async {
     final version = m._generation;
@@ -491,8 +512,8 @@ class Fleet extends ChangeNotifier {
         await refresh(m, forceAddresses: true);
       }
     } on DeckError catch (e) {
-      // 超时的操作可能已经执行。取到最新状态之前不解除提交锁，以免重复提交。
-      if (e.code == 'timeout' && !m.local) await refresh(m, forceAddresses: true);
+      // 操作可能已经执行。取到最新状态之前不解除提交锁，以免重复提交。
+      if (e.unsettled && !m.local) await _verify(m);
       rethrow;
     } finally {
       if (m._generation == version) m.pending.remove(server);

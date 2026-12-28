@@ -18,6 +18,9 @@ class DeckError implements Exception {
   final String? fingerprint;
   final int? retryAfter;
 
+  /// 请求已经发出但没有等到答复，操作可能已经执行。
+  bool get unsettled => code == 'timeout' || code == 'unreachable';
+
   @override
   String toString() => 'DeckError($code)';
 }

@@ -257,25 +257,34 @@ void _recovery() {
     fleet.dispose();
   });
 
-  testWidgets('操作超时后先核对状态，核对完成前不能再次提交', (tester) async {
-    final (fleet, bridge, m) = await connected();
-    final name = m.servers.first.name;
-    bridge.failures['restart'] = 'timeout';
-    bridge.heldOp = 'instances';
-    bridge.hold = Completer();
-    Object? problem;
-    unawaited(fleet.perform(m, name, 'restart').catchError((Object e) => problem = e));
-    await tester.pump();
-    expect(m.pending, contains(name));
-    await expectLater(fleet.perform(m, name, 'restart'), throwsA(isA<DeckError>()));
-    bridge.heldOp = null;
-    bridge.hold!.complete([gameRow(name, status: 'starting')]);
-    await tester.pump();
-    expect(problem, isA<DeckError>().having((e) => e.code, 'code', 'timeout'));
-    expect(m.pending, isEmpty);
-    expect(m.game(name)!.status, 'starting');
-    fleet.dispose();
-  });
+  // 超时和响应途中断网时，操作都可能已经在开服机上执行。
+  for (final code in ['timeout', 'unreachable']) {
+    testWidgets('操作结果不明（$code）时先核对状态，核对完成前不能再次提交', (tester) async {
+      final (fleet, bridge, m) = await connected();
+      final name = m.servers.first.name;
+      bridge.failures['restart'] = code;
+      bridge.heldOp = 'instances';
+      final first = bridge.hold = Completer();
+      Object? problem;
+      unawaited(fleet.perform(m, name, 'restart').catchError((Object e) => problem = e));
+      await tester.pump();
+      expect(m.pending, contains(name));
+      await expectLater(fleet.perform(m, name, 'restart'), throwsA(isA<DeckError>()));
+      // 核对期间又刷新一次，较早的结果作废，要等后一次的结果。
+      final second = bridge.hold = Completer();
+      unawaited(fleet.refresh(m, forceAddresses: true));
+      first.complete([gameRow(name)]);
+      await tester.pump();
+      expect(m.pending, contains(name));
+      bridge.heldOp = null;
+      second.complete([gameRow(name, status: 'starting')]);
+      await tester.pump();
+      expect(problem, isA<DeckError>().having((e) => e.code, 'code', code));
+      expect(m.pending, isEmpty);
+      expect(m.game(name)!.status, 'starting');
+      fleet.dispose();
+    });
+  }
 
   testWidgets('手动刷新成功后，再次断线仍能很快恢复', (tester) async {
     final (fleet, bridge, m) = await connected();

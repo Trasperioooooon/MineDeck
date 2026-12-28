@@ -15,6 +15,7 @@ abstract class _Records<W extends StatefulWidget, T> extends State<W> {
   T? data;
   Object? error;
   bool loading = false, writing = false;
+  bool stale = false; // 离开页面期间有修改完成，回来后要重新读取
   Timer? timer;
   int epoch = 0;
   bool get active;
@@ -49,7 +50,7 @@ abstract class _Records<W extends StatefulWidget, T> extends State<W> {
       timer?.cancel();
       loading = false;
       timer = null;
-    } else if (data == null && !loading && error == null || poll && timer == null) {
+    } else if (stale || data == null && !loading && error == null || poll && timer == null) {
       _start();
     }
   }
@@ -64,6 +65,7 @@ abstract class _Records<W extends StatefulWidget, T> extends State<W> {
         setState(() {
           data = result;
           error = null;
+          stale = false;
         });
       }
     } catch (e) {
@@ -79,12 +81,13 @@ abstract class _Records<W extends StatefulWidget, T> extends State<W> {
     Object? problem;
     try {
       await fleet.perform(machine, game.name, action, value: value);
-      success?.call();
+      if (mounted) success?.call();
     } catch (e) {
       problem = e;
     }
-    // 超时的备份或名单修改可能已经完成，同样重新读取列表。
-    if (mounted && (problem == null || problem is DeckError && problem.code == 'timeout')) {
+    // 没有等到答复的备份或名单修改可能已经完成，同样重新读取列表。
+    if (mounted && (problem == null || problem is DeckError && problem.unsettled)) {
+      stale = true;
       ++epoch;
       loading = false;
       await load();

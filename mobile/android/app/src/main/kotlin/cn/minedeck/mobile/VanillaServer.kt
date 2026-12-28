@@ -17,8 +17,14 @@ internal class VanillaServer(private val context: Context,private val dir:File) 
     private val jar=File(dir,"server.jar")
     @Volatile private var active: HttpsURLConnection? = null
 
-    /** 取消下载。读取可能正停在网络上，断开连接才能马上返回。 */
-    fun abort() { active?.disconnect() }
+    /** 取消下载。读取可能正停在网络上，断开连接才能返回。连接建立之前断开不起作用，所以重复到这次下载退出为止。 */
+    fun abort() {
+        val conn=active ?: return
+        while (active===conn) {
+            conn.disconnect()
+            Thread.sleep(250)
+        }
+    }
 
     companion object {
         const val VERSION = "1.21.11"
@@ -66,6 +72,8 @@ internal class VanillaServer(private val context: Context,private val dir:File) 
         conn.setRequestProperty("Accept-Encoding","identity")
         active=conn
         try {
+            // 登记之后再检查一次取消。取消方先设标记再断开，两边总有一方能看到。
+            progress(0)
             check(conn.responseCode==200) { "HTTP ${conn.responseCode}" }
             check(conn.contentLengthLong in listOf(-1L,SIZE)) {"Unexpected server length"}
             conn.inputStream.buffered().use { input ->

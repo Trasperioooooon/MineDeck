@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minedeck_mobile/src/app.dart';
@@ -142,6 +144,31 @@ void main() {
     await tap(tester, '立即备份');
     await tap(tester, '好');
     expect(find.text('late.zip'), findsOneWidget);
+    await finish(tester);
+  });
+  testWidgets('备份期间切到别的标签，回来后列表是新的', (tester) async {
+    final bridge = FixtureBridge();
+    final fleet = Fleet(bridge, MemoryVault(hosts: true));
+    await show(tester, fleet);
+    await tap(tester, '松林生存服');
+    await tap(tester, '备份');
+    bridge.heldOp = 'backup';
+    bridge.hold = Completer();
+    // 备份进行中按键一直在转，不能等动画停下。
+    Future<void> press(String label) async {
+      await tester.tap(find.text(label).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await press('立即备份');
+    await press('设置');
+    bridge.backups.add({'file': 'world.zip', 'time': '09:41', 'sizeMb': 1.2});
+    bridge.hold!.complete(null);
+    await tester.pump();
+    await press('服务器');
+    await tester.pumpAndSettle();
+    expect(find.text('world.zip'), findsOneWidget);
     await finish(tester);
   });
   testWidgets('横屏软键盘弹出后可见控制台输入和发送按钮', (tester) async {

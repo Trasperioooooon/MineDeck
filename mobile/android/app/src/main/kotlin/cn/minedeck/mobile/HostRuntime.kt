@@ -64,6 +64,7 @@ internal class HostRuntime private constructor(private val context: Context) {
     private var finished = CountDownLatch(0)
     private var restart = false
     private var cancel = false
+    private var launched = false
     private var saveRequested = false
     private var saveConfirmed = false
     private var saveError = false
@@ -176,6 +177,7 @@ internal class HostRuntime private constructor(private val context: Context) {
     private fun resetStart() {
         runId++
         finished = CountDownLatch(1)
+        launched = false
         saveRequested = false
         saveConfirmed = false
         saveError = false
@@ -231,7 +233,7 @@ internal class HostRuntime private constructor(private val context: Context) {
         checkCancelled()
         state("starting")
         check(prefs.edit().putBoolean("unclean", true).commit()) { "storage" }
-        return java.launch(heap).also { process = it }
+        return java.launch(heap).also { process = it; launched = true }
     }
 
     @Synchronized private fun observe(line: String, lan: VanillaServer.Lan, start: Long): Boolean {
@@ -284,7 +286,8 @@ internal class HostRuntime private constructor(private val context: Context) {
             else -> "start"
         }
         // 进程启动之前取消的，无论当时停在自检、下载还是等待网络，都按正常停止处理。
-        val dropped = cancel && process == null
+        // 启动过的一律走错误分支，正常停服时世界没有保存成功也要报告。
+        val dropped = cancel && !launched
         process?.destroy()
         clearProcess()
         restart = false
