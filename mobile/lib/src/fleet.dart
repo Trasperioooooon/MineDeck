@@ -409,7 +409,6 @@ class Fleet extends ChangeNotifier {
       throw const DeckError('duplicate');
     }
     final attempt = ++m._generation;
-    final replacedVersion = replacing?.generation;
     _opening[m] = attempt;
     final previous = m._handle;
     m._handle = null;
@@ -424,7 +423,8 @@ class Fleet extends ChangeNotifier {
     bool current() =>
         !_disposed &&
         m._generation == attempt &&
-        (replacing == null || _hosts.contains(replacing) && replacing.generation == replacedVersion);
+        // 原记录在后台重试会改变自己的代次，只要它还在列表里，用户提交的连接就有效。
+        (replacing == null || _hosts.contains(replacing));
     try {
       final login = credentials ?? await _readLogin(m);
       if (!current()) throw m.error ?? const DeckError('closed');
@@ -478,8 +478,11 @@ class Fleet extends ChangeNotifier {
 
   Future<void> _failedLogin(Machine m, DeckError error, {required bool restoring}) async {
     m.error = error;
-    // 仅网络错误允许退避重试，重复发送已经被拒绝的凭据可能导致来源 IP 被封禁。
-    m.phase = error.unsettled ? Phase.offline : Phase.signIn;
+    // SSH 只有网络错误才退避重试，重复发送已经被拒绝的凭据可能导致来源 IP 被封禁。
+    // 直连恢复时只有会话或指纹失效才需要登录。同一地址换了网络可能是别的设备，会话还有效。
+    final lost =
+        !restoring || m.profile.ssh || const {'expired', 'pinChanged', 'badPassword'}.contains(error.code);
+    m.phase = error.unsettled || !lost ? Phase.offline : Phase.signIn;
     if (error.retryAfter != null) _limit(m, error.retryAfter!);
     if (error.code == 'storage') {
       storageFailed = true;

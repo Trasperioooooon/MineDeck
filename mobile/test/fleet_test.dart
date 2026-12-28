@@ -433,6 +433,58 @@ void _recovery() {
     fleet.dispose();
   });
 
+  // 开服机换了地址，用户在编辑页提交时，原记录仍在后台按旧地址重试。
+  testWidgets('编辑断线的开服机时，后台重试不打断正在提交的连接', (tester) async {
+    final bridge = FixtureBridge();
+    final fleet = Fleet(bridge, MemoryVault());
+    await fleet.initialize();
+    final m = Machine(ssh);
+    await fleet.connect(m, {'password': 'temporary'});
+    await fleet.disconnect(m, error: const DeckError('expired'));
+    expect(m.phase, Phase.offline);
+    bridge.heldOp = 'open';
+    final held = bridge.hold = Completer();
+    final draft = Machine(
+      const Profile(
+        id: 'ssh',
+        name: 'ssh',
+        mode: Access.ssh,
+        address: 'moved.example',
+        pin: 'SHA256:other',
+        user: 'demo',
+        keep: true,
+      ),
+    );
+    final saving = fleet.connect(draft, {'password': 'temporary'}, replacing: m, waitForRefresh: false);
+    await tester.pump(const Duration(seconds: 8));
+    bridge.heldOp = null;
+    held.complete({'session': null});
+    await saving;
+    await tester.pump();
+    expect(fleet.hosts.single.profile.address, 'moved.example');
+    expect(m.ready, isTrue);
+    fleet.dispose();
+  });
+
+  // 同一个私网地址在别的网络里可能是打印机或路由器，回到原来的网络后应当自己恢复。
+  for (final reason in ['notMineDeck', 'loginDisabled', 'redirect']) {
+    testWidgets('恢复直连会话时返回 $reason，保留会话并继续重试', (tester) async {
+      final bridge = FixtureBridge();
+      final vault = MemoryVault(hosts: true);
+      bridge.failures['open'] = reason;
+      final fleet = Fleet(bridge, vault);
+      await fleet.initialize();
+      await tester.pump();
+      expect(fleet.hosts.first.phase, Phase.offline);
+      expect(fleet.hosts.first.error?.code, reason);
+      bridge.failures.clear();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 4));
+      expect(fleet.hosts.first.ready, isTrue);
+      fleet.dispose();
+    });
+  }
+
   for (final reason in [
     'sshAuth',
     'badKey',
