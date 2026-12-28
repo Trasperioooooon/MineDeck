@@ -221,8 +221,9 @@ func (f *capFactory) last() *fakeCap {
 }
 
 var (
-	win11 = music.Capability{Major: 10, Build: 26300, Mode: music.ModeProcess}
-	win10 = music.Capability{Major: 10, Build: 19045, Mode: music.ModeSystem, Warn: true}
+	win11  = music.Capability{Major: 10, Build: 26300, Mode: music.ModeProcess, CanProcess: true, CanSystem: true}
+	win10  = music.Capability{Major: 10, Build: 19045, Mode: music.ModeSystem, CanSystem: true, Warn: true}
+	macTap = music.Capability{Major: 14, Minor: 2, Mode: music.ModeProcess, CanProcess: true}
 )
 
 type env struct {

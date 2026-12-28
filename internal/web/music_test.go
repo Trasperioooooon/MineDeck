@@ -7,12 +7,23 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"minedeck/internal/music"
 )
 
 // 九个接口都通、都走操作层：vanilla 实例不支持，开始广播、装 SVC 和桥接模组报原因；开始广播、列音源、
 // 确认整机录音只能在本机；局域网可以看状态、停止广播；开始广播的尝试也写进操作记录。
 func TestMusicRoutes(t *testing.T) {
 	e := newFullEnv(t)
+	var app struct {
+		Data struct {
+			MusicCapture *bool `json:"musicCapture"`
+		} `json:"data"`
+	}
+	cap := music.Detect()
+	if err := json.Unmarshal(e.call(t, "GET", "/api/app", "", 200).Body.Bytes(), &app); err != nil || app.Data.MusicCapture == nil || *app.Data.MusicCapture != (cap.CanProcess || cap.CanSystem) {
+		t.Fatalf("程序信息未按主机能力返回音乐采集状态，能力 %+v，错误 %v", cap, err)
+	}
 	ip := "/api/instances/%E7%94%9F%E5%AD%98%E6%9C%8D" // 生存服（vanilla）
 	musicStartLocalErr := "只支持 NeoForge、Forge 服"
 	sourcesLocalCode, sourcesLocalErr := 200, ""

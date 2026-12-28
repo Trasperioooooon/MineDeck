@@ -78,7 +78,7 @@ type Deps struct {
 	// ModrinthAPI 装 Simple Voice Chat 时查版本用的 Modrinth API；空为真的 api.modrinth.com（测试里换成本机的假服务）
 	ModrinthAPI string
 
-	// 为 nil 时用 music 包的真实现（只有 Windows 能用）；测试里换成假的
+	// 为 nil 时使用 music 包对应平台的采集后端。
 	Detect       func() music.Capability
 	ListSources  func() ([]music.Source, error)
 	ListDevices  func() ([]music.Device, error)

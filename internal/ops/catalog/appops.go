@@ -206,6 +206,7 @@ func (c *cat) appOps() {
 				"os":                 app.OSVersion(),
 				"platform":           runtime.GOOS,
 				"headless":           isLinuxHeadless(),
+				"musicCapture":       !isLinuxHeadless() && c.Music != nil && c.Music.CanCapture(),
 				"base":               app.Base,
 				"ramMb":              app.TotalRAMMB(),
 				"availRamMb":         app.AvailRAMMB(),

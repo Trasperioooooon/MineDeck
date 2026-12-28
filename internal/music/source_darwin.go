@@ -64,7 +64,7 @@ func Detect() Capability {
 	if C.MDTapVersion(&version[0]) == 0 {
 		return Capability{}
 	}
-	return Capability{Major: uint32(version[0]), Minor: uint32(version[1]), Build: uint32(version[2]), Mode: ModeProcess}
+	return captureModes(uint32(version[0]), uint32(version[1]), uint32(version[2]), true, false)
 }
 
 func ListDevices() ([]Device, error) { return nil, errMacSystem }

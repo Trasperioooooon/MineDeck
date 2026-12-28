@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// 版本号判断：≥ 20348 用按进程录音；更低的只能整机录音并要警告。
+// Windows 10 起可以整机录音，版本号达到 20348 后还可以按程序录音。
 func TestCapabilityFor(t *testing.T) {
 	cases := []struct {
 		major, minor, build uint32
@@ -19,12 +19,12 @@ func TestCapabilityFor(t *testing.T) {
 		{10, 0, 20348, ModeProcess, false, "Windows Server 2022"},
 		{10, 0, 22000, ModeProcess, false, "Windows 11"},
 		{10, 0, 26100, ModeProcess, false, "Windows 11"},
-		{6, 3, 9600, ModeSystem, true, "Windows 8.1"},
+		{6, 3, 9600, 0, false, "Windows 8.1"},
 		{11, 0, 100, ModeProcess, false, "新版本"},
 	}
 	for _, c := range cases {
 		got := capabilityFor(c.major, c.minor, c.build)
-		if got.Mode != c.mode || got.Warn != c.warn {
+		if got.Mode != c.mode || got.Warn != c.warn || got.CanProcess != (c.mode == ModeProcess) || got.CanSystem != (c.mode != 0) {
 			t.Errorf("%d.%d.%d：得到 %v（警告 %v），应为 %v（警告 %v）", c.major, c.minor, c.build, got.Mode, got.Warn, c.mode, c.warn)
 		}
 		if s := got.String(); !strings.Contains(s, c.name) {

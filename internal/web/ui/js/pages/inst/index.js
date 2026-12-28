@@ -77,7 +77,8 @@ export function tabsOf(inst) {
   const ext = [];
   if (!proxy) ext.push(["gameai", "游戏内 AI"]);
   if (COMPANION_CORES.has(core)) ext.push(["companion", "AI 伙伴"]);
-  if (MUSIC_CORES.has(core) && !env.isLinux && !env.isMac) ext.push(["music", "音乐共享"]); // Linux 无界面版不开放音乐共享（作者 12-16 定）；Mac 版还不能采集声音，先不显示
+  // 旧后端没有采集能力字段，沿用原先的入口范围。
+  if (MUSIC_CORES.has(core) && !env.isLinux && (appInfo.value?.musicCapture ?? !env.isMac)) ext.push(["music", "音乐共享"]);
   if (ext.length) list.push({ id: "ext", label: "扩展", ic: "sparkle", subs: ext });
   return list;
 }

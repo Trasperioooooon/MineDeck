@@ -16,7 +16,6 @@ package music
 import (
 	"errors"
 	"fmt"
-	"runtime"
 	"sync"
 	"time"
 )
@@ -55,26 +54,40 @@ const SystemWarning = "整机录音会把游戏声音、语音聊天等一起录
 
 // Capability 是能力检测的结果。
 type Capability struct {
-	Major, Minor, Build uint32
-	Mode                Mode // 推荐的采集方式
-	Warn                bool // 只能整机录音，需要提醒用户（SystemWarning）
+	Major, Minor, Build   uint32
+	CanProcess, CanSystem bool
+	Mode                  Mode // 推荐的采集方式
+	Warn                  bool // 只能整机录音，需要提醒用户（SystemWarning）
 }
 
-// capabilityFor 按系统版本号选采集方式。
+// capabilityFor 按 Windows 版本号选采集方式。
 func capabilityFor(major, minor, build uint32) Capability {
-	c := Capability{Major: major, Minor: minor, Build: build, Mode: ModeSystem, Warn: true}
-	if major > 10 || major == 10 && build >= ProcessLoopbackMinBuild {
-		c.Mode, c.Warn = ModeProcess, false
+	process := major > 10 || major == 10 && build >= ProcessLoopbackMinBuild
+	return captureModes(major, minor, build, process, major >= 10)
+}
+
+func captureModes(major, minor, build uint32, process, system bool) Capability {
+	c := Capability{Major: major, Minor: minor, Build: build, CanProcess: process, CanSystem: system}
+	switch {
+	case process:
+		c.Mode = ModeProcess
+	case system:
+		c.Mode, c.Warn = ModeSystem, true
 	}
 	return c
 }
 
-func (c Capability) String() string {
+// OS 返回系统名称和版本，不含推荐采集方式。
+func (c Capability) OS() string {
 	name := osName(c.Major, c.Build)
-	if runtime.GOOS == "darwin" && c.Major >= 14 {
+	if c.CanProcess && !c.CanSystem {
 		name = "macOS"
 	}
-	return fmt.Sprintf("%s（%d.%d.%d）→ %s", name, c.Major, c.Minor, c.Build, c.Mode)
+	return fmt.Sprintf("%s（%d.%d.%d）", name, c.Major, c.Minor, c.Build)
+}
+
+func (c Capability) String() string {
+	return fmt.Sprintf("%s → %s", c.OS(), c.Mode)
 }
 
 func osName(major, build uint32) string {

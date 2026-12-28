@@ -12,7 +12,7 @@ import (
 )
 
 func TestMacProcessOnly(t *testing.T) {
-	if c := Detect(); c.Mode != 0 && (c.Mode != ModeProcess || !strings.Contains(c.String(), "macOS")) {
+	if c := Detect(); c.CanSystem || c.Mode != 0 && (!c.CanProcess || c.Mode != ModeProcess || !strings.Contains(c.String(), "macOS")) {
 		t.Fatal(c)
 	}
 	if _, err := ListDevices(); !errors.Is(err, errMacSystem) {

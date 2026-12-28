@@ -862,21 +862,29 @@ func (s *Service) ConfirmSystem() error {
 
 // CapView 这台电脑能怎么录。
 type CapView struct {
-	OS      string `json:"os"`      // 如「Windows 11（10.0.26300）」
-	Mode    string `json:"mode"`    // 推荐的采集方式：process / system；不能录时为空
-	Warn    bool   `json:"warn"`    // 只能录整机，要先提醒
-	Warning string `json:"warning"` // 提醒的原文
+	OS         string `json:"os"`   // 如「Windows 11（10.0.26300）」
+	Mode       string `json:"mode"` // 推荐的采集方式：process / system；不能录时为空
+	CanProcess bool   `json:"canProcess"`
+	CanSystem  bool   `json:"canSystem"`
+	Warn       bool   `json:"warn"`    // 只能录整机，要先提醒
+	Warning    string `json:"warning"` // 提醒的原文
+}
+
+// CanCapture 由主机采集后端决定，与访问页面的设备无关。
+func (s *Service) CanCapture() bool {
+	c := s.d.Detect()
+	return c.CanProcess || c.CanSystem
 }
 
 func (s *Service) capability() CapView {
 	c := s.d.Detect()
-	cv := CapView{Warn: c.Warn, Warning: ErrNeedConfirm.Error()}
+	cv := CapView{CanProcess: c.CanProcess, CanSystem: c.CanSystem, Warn: c.Warn}
+	if c.CanSystem {
+		cv.Warning = ErrNeedConfirm.Error()
+	}
 	if c.Mode != 0 {
 		cv.Mode = modeName(c.Mode)
-		cv.OS = c.String()
-		if i := strings.Index(cv.OS, " → "); i >= 0 {
-			cv.OS = cv.OS[:i]
-		}
+		cv.OS = c.OS()
 	}
 	return cv
 }
@@ -910,6 +918,9 @@ func (s *Service) Sources() SourcesView {
 	sv := SourcesView{SystemConfirmed: s.set.SystemConfirmed, Device: s.set.Device, Sources: []SourceView{}, Devices: []music.Device{}}
 	s.mu.Unlock()
 	sv.Capability = s.capability()
+	if !sv.Capability.CanProcess && !sv.Capability.CanSystem {
+		return sv
+	}
 	list, err := s.d.ListSources()
 	for _, src := range list {
 		if hiddenExe[strings.ToLower(src.Exe)] {
@@ -919,6 +930,9 @@ func (s *Service) Sources() SourcesView {
 	}
 	if err != nil {
 		sv.Error = err.Error()
+	}
+	if !sv.Capability.CanSystem {
+		return sv
 	}
 	if devs, err := s.d.ListDevices(); err == nil {
 		sv.Devices = append(sv.Devices, devs...)
