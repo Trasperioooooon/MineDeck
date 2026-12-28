@@ -429,7 +429,6 @@ export function mount(ctx) {
   let prevProgKey = "";
   let xpFlashed = false;
   let renderedLogCount = 0;
-  let renderedCut = null;
   let renderedCoverSig = "";
   let renderedQText = "";
   let renderedQTip = "";
@@ -581,7 +580,6 @@ export function mount(ctx) {
     prevProgKey = "";
     xpFlashed = false;
     renderedLogCount = 0;
-    renderedCut = null;
     renderedCoverSig = "";
     renderedQText = "";
     renderedQTip = "";
@@ -1040,28 +1038,13 @@ export function mount(ctx) {
 
   function paintLog(t) {
     const lines = Array.isArray(t.log) ? t.log : [];
-    const cut = logCut(t, lines.length);
-    if (lines.length === renderedLogCount && cut?.index === renderedCut?.index && cut?.omittedCount === renderedCut?.omittedCount) return;
-    const atBottom = logList.scrollTop + logList.clientHeight >= logList.scrollHeight - 8;
-    const resetCut = renderedCut && (!cut || cut.index !== renderedCut.index || cut.omittedCount < renderedCut.omittedCount);
-    if (lines.length < renderedLogCount || resetCut) {
+    if (lines.length < renderedLogCount) {
       logList.replaceChildren();
       renderedLogCount = 0;
-      renderedCut = null;
     }
-    // 达到上限后总行数不变。保留未淘汰的节点，仅移动省略行后的窗口。
-    if (cut && renderedLogCount > cut.index && cut.omittedCount !== renderedCut?.omittedCount) {
-      const i = cut.index;
-      if (!renderedCut) {
-        logList.insertBefore(h("div", { class: "tk-log-line is-cut" }), logList.children[i]);
-      }
-      logList.children[i].textContent = String(lines[i]);
-      const removed = Math.min(cut.omittedCount - (renderedCut?.omittedCount || 0), logList.children.length - i - 1);
-      for (let n = 0; n < removed; n++) logList.children[i + 1].remove();
-      renderedLogCount = logList.children.length;
-    }
-    renderedCut = cut;
     if (lines.length === renderedLogCount) return;
+    const atBottom = logList.scrollTop + logList.clientHeight >= logList.scrollHeight - 8;
+    const cut = logCut(t, lines.length);
     const legacy = !Array.isArray(t.logMeta) && !t.steps?.some(s => s.stepId);
     const frag = document.createDocumentFragment();
     for (let i = renderedLogCount; i < lines.length; i++) {
@@ -1961,7 +1944,6 @@ export function mount(ctx) {
       done: t.done || 0,
       total: t.total || 0,
       logLen: (t.log || []).length,
-      omitted: logCut(t, (t.log || []).length)?.omittedCount,
       ended: !!t.ended,
     });
     if (progressSig !== lastSig) {

@@ -58,13 +58,16 @@ module.exports = {
       logMeta: [{ index: 1, kind: "cut", omittedCount: 3 }],
     });
     await t.until(async () => (await page.textContent(".tk-lbl")) === "1/2", "只显示进度补充内容");
-    t.eq(await page.locator(".tk-log-line").allTextContents(), ["……（已省略）", "cut 3", "line B", "line C"], "截断后总长度不变时仍同步日志");
+    t.eq(await page.locator(".tk-log-line").allTextContents(), base.log, "行数相同时沿用已有行，省略数不触发额外刷新");
     await t.until(async () => (await page.getAttribute(".tk-slow", "data-tip")).includes("下载较慢"), "下载提示不用标签前缀");
     await send({
       steps: [{ stepId: "checkServer", name: "复制服务器文件", status: "running" }],
       label: "下载", progress: { kind: "other", itemId: "check" },
+      log: [...base.log, "line C"],
     });
     await t.until(async () => (await page.textContent(".tk-lbl")) === "下载", "完整标签");
+    t.eq(await page.locator(".tk-log-line").allTextContents(), [...base.log, "line C"], "行数增加时只追加新行");
+    t.eq(await page.locator(".tk-log-line.is-cut").allTextContents(), ["cut"], "追加后保持省略行样式");
     await t.until(async () => (await page.getAttribute(".tk-slow", "data-tip")).includes("检查与登记"), "结构化字段优先于旧名称");
   },
 
