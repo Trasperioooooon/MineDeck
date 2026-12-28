@@ -7,7 +7,7 @@ import { isLeft } from "../../core/api.js";
 import { h, viewH, viewW, zoomK } from "../../core/dom.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
-import { atLeast, spinWhile } from "../../kit/busy.js";
+import { atLeast, busyWhile, spinWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { setHold } from "../../kit/hold.js";
@@ -63,7 +63,8 @@ export function mount(ctx, shell) {
   let excludeDraft = "";
   let svcBusy = false;
   let brBusy = false;
-  let castBusy = false;
+  let castBusy = null;
+  let authWait = null;
   let stopLivePoll = null;
 
   let root = null;
@@ -74,13 +75,54 @@ export function mount(ctx, shell) {
   const destroyables = [];
 
   // 这台电脑只能录整机（Windows 10）：不列程序，也不发单程序采集
-  const systemOnly = () => !!(view && view.capability && view.capability.mode === "system");
+  const systemOnly = () => view.capability?.canProcess == null
+    ? view.capability?.mode === "system" : !view.capability.canProcess && view.capability.canSystem;
+  const processOnly = () => !!view.capability?.canProcess && view.capability.canSystem === false;
 
   function stopPolling() {
     if (stopLivePoll) {
       stopLivePoll();
       stopLivePoll = null;
     }
+  }
+
+  // 系统询问可能很快结束。刷新音源或保存设置引起重画时，沿用同一个计时器。
+  function waitForPermission(on) {
+    if (!on) {
+      authWait?.cancel();
+      authWait = null;
+    } else if (!authWait) {
+      authWait = { ready: false, show: null, cancel: ctx.timer(() => {
+        authWait.ready = true;
+        authWait.show?.();
+      }, 1000) };
+    }
+  }
+
+  function captureWarning() {
+    const label = h("span");
+    const btn = h("button", { type: "button", class: "k-btn k-btn-sm", "data-act": "open-audio-settings", text: "打开系统设置" });
+    btn.addEventListener("click", () => ctx.run(() => busyWhile(btn, async () => {
+      try {
+        await ctx.api.post("/api/music/open-settings");
+      } catch (e) {
+        if (!isLeft(e)) toastErr("无法打开系统设置", e);
+      }
+    })));
+    const bar = h("div", { class: "ex-warn" }, h("span", { html: icon("warn") }).firstElementChild, label);
+    const el = h("div", { "aria-live": "polite" });
+    // 轮询时只在警告或访问方式变化时更新，保留按钮的键盘焦点。
+    function update(live) {
+      const silent = processOnly() && live.warningCode === "zero_samples";
+      const text = silent ? "没有录到声音，请允许 MineDeck 录制系统音频" : live.warning || "";
+      if (label.textContent !== text) label.textContent = text;
+      if (silent && view.local && !btn.parentNode) bar.append(btn);
+      if (!silent || !view.local) btn.remove();
+      if (text && !bar.parentNode) el.append(bar);
+      if (!text) bar.remove();
+      el.hidden = !text;
+    }
+    return { el, update };
   }
 
   function liveViewMeta(live) {
@@ -139,14 +181,7 @@ export function mount(ctx, shell) {
     if (liveRefs.subEl) liveRefs.subEl.textContent = live.input || (meta.isPhaseLive ? "广播进行中" : "等待桥接模组响应");
     if (liveRefs.lisEl) liveRefs.lisEl.textContent = meta.lisText;
     if (liveRefs.netEl) liveRefs.netEl.textContent = meta.netText;
-    if (liveRefs.warnSlot) {
-      liveRefs.warnSlot.replaceChildren(
-        live.warning
-          ? h("div", { class: "ex-warn" }, h("span", { html: icon("warn") }).firstElementChild, h("span", { text: live.warning }))
-          : document.createTextNode(""),
-      );
-      liveRefs.warnSlot.hidden = !live.warning;
-    }
+    liveRefs.warning.update(live);
     if (lisRefs) {
       renderListenerGroups(lisRefs.groupsList, lisRefs.lisBox);
       if (lisRefs.scroll) lisRefs.scroll.paint();
@@ -154,7 +189,7 @@ export function mount(ctx, shell) {
   }
 
   function ensureLivePoll() {
-    if (view && view.supported && view.broadcast) {
+    if (view && view.supported && (view.broadcast || view.starting)) {
       if (!stopLivePoll) {
         let skipFirst = true;
         stopLivePoll = ctx.poll(async () => {
@@ -165,11 +200,20 @@ export function mount(ctx, shell) {
           try {
             const next = await fetchView();
             if (!next) return;
-            const wasLive = !!(view && view.broadcast);
+            const wasStarting = !!view.starting;
+            const wasLive = !!view.broadcast;
             view = next;
+            if (view.starting) {
+              if (!wasStarting) renderPage();
+              return;
+            }
+            if (wasStarting && view.broadcast) {
+              renderPage();
+              return;
+            }
             if (!view.broadcast) {
               stopPolling();
-              if (wasLive) {
+              if (wasLive || wasStarting) {
                 await refreshSources();
                 renderPage();
               }
@@ -325,8 +369,10 @@ export function mount(ctx, shell) {
   }
 
   async function startCast() {
-    if (castBusy) return;
-    castBusy = true;
+    if (castBusy || view.starting) return;
+    // 取消后可以立即重试，上一条启动请求的返回不能改掉新请求的等待状态。
+    const attempt = { action: "start" };
+    castBusy = attempt;
     try {
       if (mode === "system" && !view.systemConfirmed) {
         const ch = await ctx.wait(confirm({
@@ -351,20 +397,34 @@ export function mount(ctx, shell) {
       const body = mode === "process"
         ? { mode: "process", pid: selectedPid, exe: selectedExe }
         : { mode: "system", device: selectedDev };
-      await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/music/start`, body);
+      const live = await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/music/start`, body);
+      if (castBusy !== attempt) return;
+      if (processOnly() && live) {
+        // 立即结束授权等待并显示停止键，不依赖下一次状态查询成功。
+        viewOrder.use(viewOrder.ask());
+        view.starting = false;
+        view.broadcast = live;
+        return;
+      }
       await refreshAll();
     } catch (e) {
       if (isLeft(e)) throw e;
-      toastErr("开始广播失败", e);
+      if (castBusy !== attempt) return;
+      if (e.fields?.canceled) view.starting = false;
+      else toastErr("开始广播失败", e);
     } finally {
-      castBusy = false;
-      if (root && root.isConnected) renderPage();
+      if (castBusy === attempt) {
+        castBusy = null;
+        if (root && root.isConnected) renderPage();
+      }
     }
   }
 
   async function stopCast() {
-    if (castBusy) return;
-    castBusy = true;
+    if (castBusy && !authWait?.ready) return;
+    // 取消请求丢失时仍轮询实际状态，避免已经在广播却没有停止入口。
+    if (authWait) view.starting = true;
+    castBusy = { action: "stop" };
     if (root && root.isConnected) renderPage();
     try {
       await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/music/stop`);
@@ -373,7 +433,7 @@ export function mount(ctx, shell) {
       if (isLeft(e)) throw e;
       toastErr("停止广播失败", e);
     } finally {
-      castBusy = false;
+      castBusy = null;
       if (root && root.isConnected) renderPage();
     }
   }
@@ -381,14 +441,15 @@ export function mount(ctx, shell) {
   function buildCastColumn() {
     liveRefs = null;
     const live = view.broadcast || null;
-    const blockers = live ? [] : computeBlockers();
-    const visibleWhy = blockers.find(x => !RESTART_RE.test(x)) || "";
+    const waiting = !live && processOnly() && (castBusy?.action === "start" || (!castBusy && view.starting));
+    waitForPermission(waiting);
 
     const refreshBtn = h("button", {
       type: "button",
       class: "k-btn-ico ex-corner",
       "data-tip": "刷新音源列表",
       "aria-label": "刷新音源列表",
+      disabled: waiting,
       hidden: !!(live || mode !== "process") || undefined,
       html: icon("refresh"),
     });
@@ -414,16 +475,15 @@ export function mount(ctx, shell) {
       const subEl = h("span", { class: "ex-mono", text: live.input || (liveMeta.isPhaseLive ? "广播进行中" : "等待桥接模组响应") });
       const lisEl = h("span", { text: liveMeta.lisText });
       const netEl = h("div", { class: "ex-lvn ex-mono", text: liveMeta.netText });
-      const warnSlot = h("div", { hidden: !live.warning || undefined },
-        live.warning ? h("div", { class: "ex-warn" }, h("span", { html: icon("warn") }).firstElementChild, h("span", { text: live.warning })) : null,
-      );
-      liveRefs = { pillEl, pillTxt, titleEl, subEl, lisEl, netEl, warnSlot };
+      const warning = captureWarning();
+      warning.update(live);
+      liveRefs = { pillEl, pillTxt, titleEl, subEl, lisEl, netEl, warning };
       midNode = h("div", { class: "ex-live" },
         h("span", { class: "ex-av is-big", html: icon("music") }),
         h("div", { class: "ex-lvt" }, titleEl, subEl),
         h("div", { class: "ex-lvl" }, h("span", { html: icon("headphones") }).firstElementChild, lisEl),
         netEl,
-        warnSlot,
+        warning.el,
       );
     } else if (mode === "system") {
       const devOptions = [
@@ -457,6 +517,7 @@ export function mount(ctx, shell) {
           role: "radio",
           tabindex: "0",
           "aria-checked": String(on),
+          "aria-disabled": waiting ? "true" : undefined,
         },
           h("span", { class: "ex-av", html: icon("music") }),
           h("div", { class: "ex-cm" },
@@ -465,9 +526,16 @@ export function mount(ctx, shell) {
           ),
         );
         row.addEventListener("click", () => {
+          if (waiting) return;
           selectedPid = s.pid;
           selectedExe = s.exe || "";
           renderPage();
+        });
+        if (processOnly()) row.addEventListener("keydown", e => {
+          if (waiting || !["Enter", " "].includes(e.key)) return;
+          e.preventDefault();
+          row.click();
+          root.querySelector(".ex-src.is-on")?.focus();
         });
         srcList.appendChild(row);
       }
@@ -483,7 +551,7 @@ export function mount(ctx, shell) {
     }
 
     // 采集方式分段
-    const modeSeg = createSeg({
+    const modeSeg = processOnly() ? null : createSeg({
       label: "采集方式",
       value: mode,
       disabled: !!live,
@@ -501,7 +569,7 @@ export function mount(ctx, shell) {
         renderPage();
       }),
     });
-    destroyables.push(modeSeg);
+    if (modeSeg) destroyables.push(modeSeg);
 
     // 音量条（0-200，步进 5）
     const fill = h("i", { class: "ex-slf" });
@@ -553,35 +621,50 @@ export function mount(ctx, shell) {
       }
     });
 
+    return h("section", { class: "ex-col" },
+      head,
+      h("div", { class: "ex-mid" }, midNode),
+      modeSeg ? h("div", { class: "ex-lim" }, h("span", { class: "ex-ll" }, h("b", { text: "采集方式" })), modeSeg.el) : null,
+      h("div", { class: "ex-lim" }, h("span", { class: "ex-ll" }, h("b", { text: "音量" })), sl, valLbl),
+      buildCastAction(live, waiting),
+    );
+  }
+
+  function buildCastAction(live, waiting) {
+    const blockers = live || waiting ? [] : computeBlockers();
+    const visibleWhy = blockers.find(x => !RESTART_RE.test(x)) || "";
     // 开始 / 停止广播按钮（三.7：防连点）
+    const busy = castBusy || waiting;
+    const why = h("span", { class: "ex-why", "aria-live": "polite" },
+      visibleWhy ? h("span", { html: icon("warn") }).firstElementChild : null,
+      visibleWhy ? h("span", { text: visibleWhy }) : null,
+    );
     const castBtn = h("button", {
       type: "button",
-      class: "k-btn ex-btn-big " + (live ? "k-btn-sdg" : "k-btn-pri"),
+      class: "k-btn ex-btn-big " + (waiting ? "ex-wait" : live ? "k-btn-sdg" : "k-btn-pri"),
       "data-act": live ? "stop-cast" : "start-cast",
-      disabled: castBusy || undefined,
+      disabled: !!busy,
     },
-      h("span", { html: icon(castBusy ? "spinner" : (live ? "stop" : "play"), castBusy ? "k-spin" : "") }).firstElementChild,
-      h("span", { text: castBusy ? (live ? "正在停止…" : "正在开始…") : (live ? "停止广播" : (mode === "system" ? "开始广播（整机录音）" : "开始广播")) }),
+      h("span", { html: icon(busy ? "spinner" : (live ? "stop" : "play"), busy ? "k-spin" : "") }).firstElementChild,
+      h("span", { text: busy ? (castBusy?.action === "stop" ? "正在停止…" : "正在开始…") : (live ? "停止广播" : (mode === "system" ? "开始广播（整机录音）" : "开始广播")) }),
     );
-    if (!live && blockers.length) {
+    if (waiting) {
+      authWait.show = () => {
+        if (view.local) why.append(h("span", { html: icon("info") }).firstElementChild, h("span", { text: "请在系统询问中选择「允许」" }));
+        castBtn.disabled = false;
+        castBtn.dataset.act = "stop-cast";
+        castBtn.dataset.tip = "停止广播";
+        castBtn.setAttribute("aria-label", "停止广播");
+      };
+      if (authWait.ready) authWait.show();
+      castBtn.addEventListener("click", () => ctx.run(stopCast));
+    } else if (!live && blockers.length) {
       setHold(castBtn, blockers.join("\n"));
     } else {
       castBtn.addEventListener("click", () => ctx.run(() => (live ? stopCast() : startCast())));
     }
 
-    return h("section", { class: "ex-col" },
-      head,
-      h("div", { class: "ex-mid" }, midNode),
-      h("div", { class: "ex-lim" }, h("span", { class: "ex-ll" }, h("b", { text: "采集方式" })), modeSeg.el),
-      h("div", { class: "ex-lim" }, h("span", { class: "ex-ll" }, h("b", { text: "音量" })), sl, valLbl),
-      h("div", { class: "ex-act" },
-        h("span", { class: "ex-why" },
-          visibleWhy ? h("span", { html: icon("warn") }).firstElementChild : null,
-          visibleWhy ? h("span", { text: visibleWhy }) : null,
-        ),
-        castBtn,
-      ),
-    );
+    return h("div", { class: "ex-act" }, why, castBtn);
   }
 
   function buildCheckColumn() {
@@ -812,7 +895,7 @@ export function mount(ctx, shell) {
       return;
     }
 
-    root = h("div", { class: "ex ex-mus" },
+    root = h("div", { class: "ex ex-mus" + (processOnly() ? " is-process-only" : "") },
       buildCastColumn(),
       h("div", { class: "ex-side" }, buildCheckColumn(), buildListenersColumn()),
     );
@@ -848,7 +931,7 @@ export function mount(ctx, shell) {
   // 换上新的音源，返回换没换。原来选中的程序关掉了会改选别的，所以换完要马上重画：
   // 画面上还亮着原来那个的时候点「开始广播」，播出去的不能是另一个程序的声音
   function useSources(got) {
-    if (!got || !srcOrder.use(got.n)) return false;
+    if (authWait || !got || !srcOrder.use(got.n)) return false;
     const { data } = got;
     sources = Array.isArray(data.sources) ? data.sources : [];
     devices = Array.isArray(data.devices) ? data.devices : [];
@@ -892,6 +975,7 @@ export function mount(ctx, shell) {
     }
     if (systemOnly()) mode = "system";
     if (view.broadcast && view.broadcast.mode) mode = view.broadcast.mode;
+    if (processOnly()) mode = "process";
   }
 
   function renderLoading() {
@@ -926,6 +1010,8 @@ export function mount(ctx, shell) {
       }
     },
     destroy() {
+      root = null;
+      waitForPermission(false);
       stopPolling();
       clearCleanup();
       closeVhPop({ instant: true });
