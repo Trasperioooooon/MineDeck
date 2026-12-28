@@ -257,6 +257,10 @@ func checkSite(ctx context.Context, repo, channel, current string) (*Release, bo
 		checksumURL:  ghSumURL,
 	}
 
+	if noticeOnly(ctx) {
+		return r, newer(r.Tag, current), nil
+	}
+
 	var ghSum string
 	st := checksumMissing
 	if wantAsset != "" {

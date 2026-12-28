@@ -587,7 +587,7 @@ func (c *cat) appOps() {
 		Run: func(ctx context.Context, _ ops.Caller, _ ops.Args) (any, error) {
 			ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
-			rel, has, err := update.Check(ctx, app.GetConfig().UpdateRepo)
+			rel, has, err := update.CheckNotice(ctx, app.GetConfig().UpdateRepo)
 			if err != nil {
 				return nil, ops.Wrap(502, err)
 			}

@@ -106,6 +106,9 @@ type Request struct {
 	// Client 本次下载用的 HTTP 客户端；nil 用 dl.Client。
 	// 整合包文件下载传 GuardedClient(...)：每一跳连出去之前都查是不是公网，跳转只跟 https 的。
 	Client *http.Client
+	// OnSource 在复用缓存（空字符串）或下载成功时调用，返回最后完成下载的候选地址。
+	// 回调接收原候选地址，写日志前必须去掉账号和签名参数。
+	OnSource func(rawURL string)
 	// OnRetry 某个地址这一次没下成、后面还会接着试（下一个地址或下一轮）时调用（host 只到主机名）；可以为 nil。
 	// 最后一个地址的最后一轮也没下成时不调：不会再试了，原因看 Fetch 返回的错误（以前也调，部署页多写一句「换下一个下载源」）。
 	// 给部署页提示「哪个地址超时、第几次重试」用（测试报告 B-01）
@@ -193,6 +196,9 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 		return errors.New("没有可用下载源")
 	}
 	if verifyFile(r) {
+		if r.OnSource != nil {
+			r.OnSource("")
+		}
 		if prog != nil {
 			if st, err := os.Stat(r.Dest); err == nil {
 				prog(st.Size(), st.Size())
@@ -257,6 +263,9 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 				return err
 			}
 			if err == nil {
+				if r.OnSource != nil {
+					r.OnSource(u)
+				}
 				return nil
 			}
 			if ctx.Err() != nil {
