@@ -213,10 +213,10 @@ const whyCoreTaken = "和刚装好的服务端核心重名，用的是刚装的�
 func (res serverExtract) report(t *tasks.Task) {
 	t.Logf("解压了 %d 个文件", res.n)
 	if res.nSkipped > 0 {
-		t.Logf("这些文件的名字在 Windows 上不能用，没有解压：%s", shortNamesOf(res.skipped, res.nSkipped, 20))
+		t.Logf("这些文件的名字在 Windows 上不能用，没有解压：%s", tasks.ShortNamesOf(res.skipped, res.nSkipped, 20))
 	}
 	if res.nTaken > 0 {
-		t.Logf("压缩包里的这些文件和刚装好的服务端核心重名，没有采用（用的是刚装的那份）：%s", shortNamesOf(res.taken, res.nTaken, 20))
+		t.Logf("压缩包里的这些文件和刚装好的服务端核心重名，没有采用（用的是刚装的那份）：%s", tasks.ShortNamesOf(res.taken, res.nTaken, 20))
 	}
 	if res.nSkipped+res.nTaken > 0 {
 		files := make([]skippedFile, 0, len(res.skipped)+len(res.taken))
@@ -233,7 +233,7 @@ func (res serverExtract) report(t *tasks.Task) {
 		for _, c := range res.dups {
 			names = append(names, c.names[len(c.names)-1])
 		}
-		t.Logf("这些文件和压缩包里前面的文件只差大小写，在 %s 上是同一个文件，没有解压（留的是前面那个）：%s", caseSystem, shortNamesOf(names, res.nDups, 20))
+		t.Logf("这些文件和压缩包里前面的文件只差大小写，在 %s 上是同一个文件，没有解压（留的是前面那个）：%s", caseSystem, tasks.ShortNamesOf(names, res.nDups, 20))
 		addCaseWarning(t, res.dups, res.nDups)
 	}
 }

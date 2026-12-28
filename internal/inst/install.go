@@ -14,13 +14,14 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
+	"minedeck/internal/forgeinstaller"
 	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
-// InstallerStartLog 跑官方安装器前任务日志里的那句。依赖库已由 MineDeck 先下好（见 installer_libs.go），不再说从网络下载。
+// InstallerStartLog 跑官方安装器前任务日志里的那句。依赖库已由 MineDeck 先下好（见 internal/forgeinstaller/installer_libs.go），不再说从网络下载。
 const InstallerStartLog = "运行官方安装器..."
 
 // resolveJava 准备 Java 那一步用的（本机已装的能用就用，不能用就下载）。是变量：测试里直接给测试用的 Java，不跑它的 java -version
@@ -168,7 +169,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 			}
 		} else {
 			t.Logf("预放置原版服务端（加速安装器）")
-			preDest := ForgeVanillaRelPath(filepath.Join(dir, installer), req.MC)
+			preDest := forgeinstaller.VanillaRelPath(filepath.Join(dir, installer), req.MC)
 			if err := fetchToInstance(ctx, t, mcsrc.VanillaServerArtifact(meta), "vanilla/"+req.MC,
 				dir, preDest); err != nil {
 				return nil, err
@@ -211,7 +212,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 	t.StartStep(3)
 	if needInstaller {
 		t.Logf(InstallerStartLog)
-		if err := runInstaller(ctx, t, javaPath, dir, installer); err != nil {
+		if err := RunInstaller(ctx, t, javaPath, dir, installer); err != nil {
 			return nil, err
 		}
 		target, err := finishInstaller(ctx, t, req, dir, installer)
@@ -334,7 +335,7 @@ func fetchToInstance(ctx context.Context, t *tasks.Task, art mcsrc.Artifact, cac
 			t.Logf("从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试", host, art.FileName, err)
 			t.NetRetry(host, "下载失败")
 		},
-		Probe: app.ProbeCore(), OnSwitch: SwitchLogger(t, art.FileName), // B5-39、B5-40，见 installer_libs.go、internal/dl
+		Probe: app.ProbeCore(), OnSwitch: dl.SwitchLogger(t, art.FileName), // B5-39、B5-40，见 internal/dl
 	}, t.ProgressFn("下载 "+art.FileName)); err != nil {
 		return err
 	}

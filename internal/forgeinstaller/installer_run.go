@@ -1,4 +1,7 @@
-package inst
+// Package forgeinstaller 运行 Forge 和 NeoForge 官方安装器，预下载和缓存依赖库，保留安装日志。
+// inst 包在新建服务器、重新安装核心和切换构建时调用本包。transfer 包导入交接包时使用本包解析原版服务端路径。
+// 本包不下载安装器 jar，不查找或核对启动文件，也不管理实例的生命周期。
+package forgeinstaller
 
 import (
 	"bufio"
@@ -13,18 +16,19 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/errhint"
+	"minedeck/internal/procutil"
 	"minedeck/internal/tasks"
 )
 
-// runInstaller 以匹配的 Java 运行 Forge/NeoForge 官方安装器（--installServer）。
+// Run 以匹配的 Java 运行 Forge/NeoForge 官方安装器（--installServer）。
 // 加固：共享库缓存复用 + 镜像参数（--mirror 指向 BMCLAPI）+ 网络抖动自动重试 + 失败时保留安装日志。
-func runInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string) error {
+func Run(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar string, copyFileContext CopyFileFunc) error {
 	installerPath := filepath.Join(dir, installerJar)
 	// B5-32：依赖库先由 MineDeck 自己下进共享缓存（见 installer_libs.go），下面再放进服务器文件夹
 	if err := prefetchInstallerLibraries(ctx, t, dir, installerPath); err != nil {
 		return err
 	}
-	restoreCachedLibraries(ctx, t, dir, installerPath)
+	restoreCachedLibraries(ctx, t, dir, installerPath, copyFileContext)
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
 		if attempt > 1 {
@@ -43,11 +47,11 @@ func runInstaller(ctx context.Context, t *tasks.Task, javaExe, dir, installerJar
 			return nil
 		}
 		if ctx.Err() != nil {
-			preserveInstallerLog(dir, installerJar)
+			PreserveLog(dir, installerJar)
 			return ctx.Err()
 		}
 	}
-	if savedLog := preserveInstallerLog(dir, installerJar); savedLog != "" {
+	if savedLog := PreserveLog(dir, installerJar); savedLog != "" {
 		t.Logf("安装器日志已保存到：%s", savedLog)
 		return errhint.Wrap(fmt.Errorf("安装器多次运行失败：%w。安装日志已保存到 %s，也可在「设置 → 下载与网络」中切换下载源后重试。", lastErr, savedLog), "可以在「设置 → 下载与网络」切换下载源重试，或查看已保存的安装日志")
 	}
@@ -70,8 +74,8 @@ func runInstallerOnce(ctx context.Context, t *tasks.Task, javaExe, dir, installe
 	defer cancel()
 	cmd := exec.CommandContext(cctx, javaExe, installerArgs(dir, installerJar)...)
 	cmd.Dir = dir
-	cmd.Env = cleanEnv()
-	hideWindow(cmd)
+	cmd.Env = procutil.JavaEnv()
+	procutil.HideWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -167,7 +171,7 @@ func (o *installerSaid) line(s string) {
 
 // err 以 0 退出以后还要不要算失败。分三种情况：
 //   - 说了装成功：不算失败（即使前面下载重试时打过异常栈或错误提示）；
-//   - 没说装成功，但输出了证书预检失败或安装出错总结句：算失败，交由 runInstaller 走现有重试与保留安装日志；
+//   - 没说装成功，但输出了证书预检失败或安装出错总结句：算失败，交由 Run 走现有重试与保留安装日志；
 //   - 既没说装成功、也没见到已知的出错总结句：不拦（没法保证每个版本的安装器成功时都说同一句话），调用方只记一行提醒。
 func (o installerSaid) err() error {
 	if o.success {

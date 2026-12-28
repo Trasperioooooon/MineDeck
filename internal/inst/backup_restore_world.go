@@ -16,6 +16,7 @@ import (
 
 	"minedeck/internal/linkmode"
 	"minedeck/internal/serverprops"
+	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
 	"minedeck/internal/zipguard"
 )
@@ -226,7 +227,7 @@ func errSeveralWorlds(names ...string) error {
 	for k, n := range names {
 		shown[k] = cmp.Or(n, "压缩包最外层")
 	}
-	return fmt.Errorf("备份里有好几个世界（%s），认不出该还原哪一个，没有还原", shortNames(shown, 5))
+	return fmt.Errorf("备份里有好几个世界（%s），认不出该还原哪一个，没有还原", tasks.ShortNames(shown, 5))
 }
 
 // packedLevel 包里的 server.properties 写的世界，在包里应该是哪个文件夹。只看包根上的那一份；读不了、大得不正常的当没有。

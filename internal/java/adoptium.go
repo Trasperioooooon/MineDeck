@@ -211,7 +211,7 @@ func gitHubLink(name string, major int, tgt javaTarget, imageType string) (link 
 	return fmt.Sprintf("%s/temurin%d-binaries/releases/download/%s/%s", adoptiumGitHub, major, tag, name), true
 }
 
-// noteSwitch 给 dl.Request.OnSwitch 用：任务日志记一句（说法同 inst.SwitchLogger；这里用不了它，inst 依赖本包），再告诉调用方。
+// noteSwitch 给 dl.Request.OnSwitch 用：通过 logf 记录与 dl.SwitchLogger 相同的日志，再调用可选的 onSwitch 回调。
 func noteSwitch(name string, logf func(string, ...any), onSwitch SwitchFunc) func(from, to string, bytesPerSec int64) {
 	return func(from, to string, bytesPerSec int64) {
 		logf("%s", dl.SwitchLine(name, from, to, bytesPerSec))

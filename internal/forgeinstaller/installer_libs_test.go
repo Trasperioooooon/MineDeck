@@ -1,4 +1,4 @@
-package inst
+package forgeinstaller
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -155,7 +154,7 @@ func TestPrefetchInstallerLibraries(t *testing.T) {
 	}
 
 	// 下进缓存的由 restoreCachedLibraries 放进服务器文件夹，安装器看到文件在、校验对得上就不再下
-	restoreCachedLibraries(context.Background(), tk, dir, installer)
+	restoreCachedLibraries(context.Background(), tk, dir, installer, copyTestFile)
 	if got, err := os.ReadFile(filepath.Join(dir, "libraries", filepath.FromSlash(relB))); err != nil || string(got) != string(b) {
 		t.Fatalf("B 应放进服务器文件夹：%v", err)
 	}
@@ -207,20 +206,5 @@ func TestPrefetchInstallerLibrariesOfficialOnly(t *testing.T) {
 	}
 	if mirror.total() != 0 || official.count("/releases/"+rel) != 1 {
 		t.Fatalf("仅官方源时不该碰镜像：镜像 %d 次，官方 %d 次", mirror.total(), official.count("/releases/"+rel))
-	}
-}
-
-// SwitchLogger（dl.Request.OnSwitch 用，安装、整合包、预下依赖库、待装清单、已装模组的在线更新都接它）：
-// 任务日志记一行「从 A 下载 X 速度过慢（约 N/秒），已切换至 B」，快照里有 netSwitch，任务页据此出「已切换至 B（原线路速度过慢）」。
-func TestSwitchLogger(t *testing.T) {
-	tk, _ := tasks.NewManager().New("安装待装清单 测试服", []string{"下载"})
-	tk.StartStep(0)
-	SwitchLogger(tk, "sodium-0.5.8.jar")("mod.mcimirror.top", "cdn.modrinth.com", 38<<10)
-	s := tk.Snapshot()
-	if want := "从 mod.mcimirror.top 下载 sodium-0.5.8.jar 速度过慢（约 38 KB/秒），已切换至 cdn.modrinth.com"; !slices.Contains(s.Log, want) {
-		t.Errorf("任务日志里应有「%s」：%v", want, s.Log)
-	}
-	if s.NetSwitch == nil || s.NetSwitch.Host != "cdn.modrinth.com" || s.NetSwitch.From != "mod.mcimirror.top" {
-		t.Errorf("快照里应有 netSwitch：%+v", s.NetSwitch)
 	}
 }
