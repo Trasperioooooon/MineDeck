@@ -63,14 +63,19 @@ func discardCreatingDir(dir, name string) error {
 	if err != nil {
 		return err
 	}
-	return removeMarkedDir(dir, name, st)
+	return removeMarkedDir(dir, name, st, os.RemoveAll)
 }
 
 // 部分删除后只给原来的文件夹补记号。检查不完整、已经登记或同名位置
 // 已被其他文件夹占用时，都不能把它列为可继续删除的对象。
-func removeMarkedDir(dir, name string, original fs.FileInfo) error {
-	if err := os.RemoveAll(dir); err != nil {
-		restoreCreatingMarker(dir, name, original)
+func removeMarkedDir(dir, name string, original fs.FileInfo, removeAll func(string) error) error {
+	// Windows 的 Lstat 延迟读取卷号和文件编号。必须在删除前固定身份，
+	// 否则失败后再取会读到同一路径下新建的文件夹。无法确认时不补写。
+	pinned := os.SameFile(original, original)
+	if err := removeAll(dir); err != nil {
+		if pinned {
+			restoreCreatingMarker(dir, name, original)
+		}
 		return err
 	}
 	return nil
@@ -369,7 +374,7 @@ func (m *Manager) DiscardCreatingLeftover(id string, confirm bool) error {
 	} else if linked {
 		return msg.Errorf("install.cleanup.links", nil, "这个文件夹里面含有链接或目录联接，没有删除")
 	}
-	if err := removeMarkedDir(dir, filepath.Base(dir), st); err != nil {
+	if err := removeMarkedDir(dir, filepath.Base(dir), st, os.RemoveAll); err != nil {
 		return msg.Errorf("install.cleanup.partial", msg.Args{"error": msg.Cause(err)}, "未能删干净：%w。其他服务器和文件夹没有动，可稍后再试", err)
 	}
 	return nil
