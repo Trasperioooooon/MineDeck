@@ -82,15 +82,24 @@ export function createSeg({ options = [], value = "", size = "field", label = ""
     lastWidth = box.clientWidth;
     slider.place(false);
   }
+  // 纵横切换会改变自身高度，等下一帧再写布局，避免在同一轮尺寸通知中再次触发观察器。
+  let frame = 0;
+  function scheduleFit() {
+    if (frame || destroyed) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      fit();
+    });
+  }
   const resize = new ResizeObserver(() => {
-    if (lastWidth !== box.clientWidth) fit();
+    if (lastWidth !== box.clientWidth) scheduleFit();
   });
   resize.observe(box);
   const labels = new MutationObserver(records => {
-    if (records.some(r => r.target !== box)) fit();
+    if (records.some(r => r.target !== box)) scheduleFit();
   });
   labels.observe(box, { subtree: true, childList: true, characterData: true });
-  document.fonts.ready.then(fit);
+  document.fonts.ready.then(scheduleFit);
 
   function select(val, { animate = true, silent = false } = {}) {
     if (val === cur && btns.some(b => b.dataset.value === val && b.classList.contains("is-on"))) return;
@@ -134,7 +143,7 @@ export function createSeg({ options = [], value = "", size = "field", label = ""
     select(target.dataset.value, { animate: true, silent: false });
   });
 
-  requestAnimationFrame(fit);
+  scheduleFit();
 
   return {
     el: box,
@@ -150,6 +159,7 @@ export function createSeg({ options = [], value = "", size = "field", label = ""
     place(animate = false) { slider.place(animate); },
     destroy() {
       destroyed = true;
+      cancelAnimationFrame(frame);
       labels.disconnect();
       resize.disconnect();
       slider.destroy();
