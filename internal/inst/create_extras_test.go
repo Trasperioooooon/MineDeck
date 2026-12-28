@@ -5,16 +5,17 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"minedeck/internal/app"
-	"minedeck/internal/frpacct"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/tasks"
@@ -114,13 +115,23 @@ func TestValidateAndWriteCreateExtras(t *testing.T) {
 	}
 }
 
+func TestTunnelSetupDependencies(t *testing.T) {
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "-test", ".").CombinedOutput()
+	if err != nil {
+		t.Fatalf("列出 inst 依赖失败：%v\n%s", err, out)
+	}
+	if slices.Contains(strings.Fields(string(out)), "minedeck/internal/frpacct") {
+		t.Fatal("inst 及其测试不应依赖 frpacct，穿透平台错误应由操作层转换")
+	}
+}
+
 func TestRunCreateTunnelStepWarnings(t *testing.T) {
 	m := &Manager{insts: map[string]*Instance{}, creating: map[string]bool{}, Tasks: tasks.NewManager()}
 	instObj := &Instance{Settings: Settings{Name: "demo"}}
 
-	// 1. alreadyOnPlatform (OnPlatformCreated) 产出 tunnel-create 告警且不让任务失败
+	// 平台已创建隧道时，任务成功并记录 alreadyOnPlatform 告警。
 	m.SetTunnelCreator(func(context.Context, *Instance, CreateTunnelReq) error {
-		return &frpacct.OnPlatformError{Code: 500, Kind: frpacct.OnPlatformCreated, Provider: frpacct.OpenFrp, ProxyID: "99"}
+		return &TunnelSetupError{Err: errors.New("保存隧道失败"), PlatformResult: TunnelCreated, Detail: "保存隧道失败"}
 	})
 	tk, ctx := m.Tasks.New("创建服务器 demo", append(append([]string{}, createSteps...), createTunnelStepName))
 	m.runCreateTunnelStep(ctx, tk, len(createSteps), instObj, CreateTunnelReq{Provider: "openfrp", Node: 12})
@@ -133,7 +144,7 @@ func TestRunCreateTunnelStepWarnings(t *testing.T) {
 		t.Fatalf("应有 alreadyOnPlatform 告警: %+v", sn.Warnings)
 	}
 
-	// 2. 普通错误产出 tunnel-create 告警
+	// 普通错误仍记录 tunnel-create 告警。
 	m.SetTunnelCreator(func(context.Context, *Instance, CreateTunnelReq) error {
 		return errors.New("节点已满")
 	})
@@ -143,6 +154,29 @@ func TestRunCreateTunnelStepWarnings(t *testing.T) {
 	sn2 := tk2.Snapshot()
 	if len(sn2.Warnings) != 1 || sn2.Warnings[0].Kind != "tunnel-create" || !strings.Contains(sn2.Warnings[0].Note, "节点已满") {
 		t.Fatalf("普通隧道错误应记录告警: %+v", sn2.Warnings)
+	}
+}
+
+func TestRunCreateTunnelStepMaybeCreated(t *testing.T) {
+	m := &Manager{Tasks: tasks.NewManager()}
+	m.SetTunnelCreator(func(context.Context, *Instance, CreateTunnelReq) error {
+		return fmt.Errorf("创建隧道：%w", &TunnelSetupError{
+			Err:            errors.New("等待平台响应：请求超时"),
+			PlatformResult: TunnelMaybeCreated,
+			Detail:         "请求超时",
+		})
+	})
+	tk, ctx := m.Tasks.New("创建服务器 demo", []string{createTunnelStepName})
+	m.runCreateTunnelStep(ctx, tk, 0, &Instance{}, CreateTunnelReq{Provider: "openfrp", Node: 12})
+	tk.Finish("demo")
+	sn := tk.Snapshot()
+	if len(sn.Warnings) != 1 || sn.Warnings[0].Kind != "tunnel-create" ||
+		sn.Warnings[0].Title != "穿透隧道可能已在平台上建好（请核对已有隧道）" ||
+		sn.Warnings[0].Note != "请求超时。请稍后到「网络与联机」→「已有隧道」刷新确认，没有再重建。" {
+		t.Fatalf("平台创建结果不确定时的告警不符：%+v", sn.Warnings)
+	}
+	if !slices.Contains(sn.Log, "⚠ 内网穿透隧道未能完成配置（服务器已正常创建）：创建隧道：等待平台响应：请求超时") {
+		t.Fatalf("任务日志未保留完整错误：%v", sn.Log)
 	}
 }
 
