@@ -25,6 +25,7 @@ import (
 	"minedeck/internal/errhint"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/msg"
 	"minedeck/internal/winname"
 	"minedeck/internal/zipguard"
 )
@@ -202,18 +203,19 @@ func fetchRuntime(ctx context.Context, major int, dest string, logf func(string,
 	if adoptErr == nil {
 		return nil
 	}
+	urls := mcsrc.URLPair(mojangRuntimeAll)
 	if ctx.Err() == nil {
-		why := fmt.Sprintf("从 Adoptium 下载没有成功（%v）", adoptErr)
+		why := msg.Sprintf("runtime.adoptFailed", msg.Args{"error": msg.Cause(adoptErr)}, "从 Adoptium 下载没有成功（%v）", adoptErr)
 		if errors.Is(adoptErr, errAdoptiumUnreachable) {
-			why = "Adoptium 的接口连不上"
+			why = msg.New("runtime.unreachable", nil, "Adoptium 的接口连不上")
 		}
 		if _, err := javaPlat.mojangKey(major); err == nil {
-			logf("%s，改用 Mojang 官方运行时（BMCLAPI 镜像）", why)
+			logf("%s", mojangFallback(why, urls[0]))
 		} else {
-			logf("%s（当前平台无 Mojang 官方运行时可兜底）", why)
+			logf("%s", msg.Sprintf("runtime.unsupportedFallback", msg.Args{"reason": why}, "%s（当前平台无 Mojang 官方运行时可兜底）", why))
 		}
 	}
-	mojangErr := fromMojangTo(ctx, major, dest, logf, prog, onSwitch)
+	mojangErr := fetchMojang(ctx, major, dest, logf, prog, onSwitch, urls)
 	if mojangErr == nil {
 		return nil
 	}
@@ -225,13 +227,22 @@ func fetchRuntime(ctx context.Context, major int, dest string, logf func(string,
 	return errhint.Wrap(rawErr, javaDownloadHint)
 }
 
+// 这里只知道运行时清单的首选地址，后续下载仍可按策略切换。
+func mojangFallback(why *msg.Message, first string) *msg.Message {
+	old := fmt.Sprintf("%s，改用 Mojang 官方运行时（BMCLAPI 镜像）", why)
+	if first == mojangRuntimeAll {
+		return msg.Original(msg.Sprintf("runtime.fallback", msg.Args{"reason": why}, "%s，改从官方源尝试获取 Mojang 运行时", why), old)
+	}
+	return msg.Original(msg.Sprintf("runtime.fallbackMirror", msg.Args{"reason": why}, "%s，改从 BMCLAPI 镜像尝试获取 Mojang 运行时", why), old)
+}
+
 func finalize(major int) (string, error) {
 	exe := Exe(major)
 	if st, err := os.Stat(exe); err != nil || st.IsDir() {
 		return "", fmt.Errorf("Java %d 装好后没找到 %s", major, filepath.Join("bin", javaPlat.exeName()))
 	}
 	if err := os.Remove(incompleteMark(major)); err != nil && !os.IsNotExist(err) {
-		return "", errhint.Wrap(fmt.Errorf("Java %d 装好了，但去不掉「还没装完」的记号：%w", major, err), javaMarkCleanHint)
+		return "", errhint.WrapMessage(msg.Legacy(msg.Errorf("runtime.marker", msg.Args{"javaMajor": msg.ID(major), "error": msg.Cause(err)}, "Java %d 文件已写入，但未能去掉安装记号，下次需要安装时若该记号仍在将重新安装：%w", major, err), fmt.Sprintf("Java %d 装好了，但去不掉「还没装完」的记号：%v", major, err)), msg.Original(msg.New("runtime.markerHint", nil, "未能去掉安装记号，请检查文件夹权限；下次需要安装时若该记号仍在将重新安装"), javaMarkCleanHint))
 	}
 	return exe, nil
 }
@@ -397,6 +408,10 @@ func sanitizeMojangLinkTarget(rel, linkTarget string) error {
 }
 
 func fromMojangTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc) error {
+	return fetchMojang(ctx, major, dest, logf, prog, onSwitch, mcsrc.URLPair(mojangRuntimeAll))
+}
+
+func fetchMojang(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc, urls []string) error {
 	mojangKey, err := javaPlat.mojangKey(major)
 	if err != nil {
 		return err
@@ -409,7 +424,7 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 			Name string `json:"name"`
 		} `json:"version"`
 	}
-	if err := dl.FetchJSON(ctx, mcsrc.URLPair(mojangRuntimeAll), &all); err != nil {
+	if err := dl.FetchJSON(ctx, urls, &all); err != nil {
 		return err
 	}
 	comps, ok := all[mojangKey]
@@ -484,7 +499,7 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 		if seenLower != nil {
 			lk := archiveFold(normRel)
 			if _, dup := seenLower[lk]; dup {
-				return fmt.Errorf("Mojang 运行时清单含大小写冲突路径: %s", normRel)
+				return msg.Legacy(msg.Errorf("runtime.caseConflict", msg.Args{"path": normRel}, "Mojang 运行时清单存在大小写或 Unicode 等价写法的路径冲突: %s", normRel), fmt.Sprintf("Mojang 运行时清单含大小写冲突路径: %s", normRel))
 			}
 			seenLower[lk] = f.Type
 		}
@@ -806,7 +821,7 @@ func extractZipCtx(ctx context.Context, zipPath, destDir string, logf func(strin
 	opt := diskguard.Options{AllowUnknown: true, Need: need, Query: extractDiskFree}
 	if logf != nil {
 		opt.OnWait = func() {
-			logf("这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java；不想等可以取消这个任务")
+			logf("%s", msg.Original(msg.New("runtime.busy", nil, "这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java"), "这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java；不想等可以取消这个任务"))
 		}
 	}
 	lease, err := diskguard.Acquire(ctx, destDir, opt)

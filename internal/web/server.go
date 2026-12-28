@@ -619,6 +619,8 @@ func writeError(w http.ResponseWriter, code int, err error, messages bool) {
 		if messages {
 			if m := msg.Hint(err, hint); m != nil {
 				body["hintMsg"] = m
+				hint = m.Text
+				body["hint"] = hint
 			}
 		}
 		summary = hint

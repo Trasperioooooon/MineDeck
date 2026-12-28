@@ -19,6 +19,7 @@ import (
 
 	"minedeck/internal/diskguard"
 	"minedeck/internal/linkmode"
+	"minedeck/internal/msg"
 )
 
 const (
@@ -159,7 +160,7 @@ func sanitizeTarPath(raw string) (string, error) {
 	}
 	for _, seg := range strings.Split(raw, "/") {
 		if seg == ".." {
-			return "", fmt.Errorf("tar.gz 内含越界路径: %s", raw)
+			return "", msg.Legacy(msg.Errorf("runtime.tar.traversal", msg.Args{"path": raw}, "tar.gz 条目路径含上级目录段 ..，已拒绝: %s", raw), fmt.Sprintf("tar.gz 内含越界路径: %s", raw))
 		}
 	}
 	s := raw
@@ -221,7 +222,7 @@ func validateSymlinkGraph(label string, symlinks map[string]string) error {
 		for _, k := range keys {
 			lk := archiveFold(k)
 			if _, dup := lowerMap[lk]; dup {
-				return fmt.Errorf("%s含大小写冲突路径: %s", label, k)
+				return msg.Legacy(msg.Errorf("runtime.tar.conflict", msg.Args{"label": label, "path": k}, "%s存在大小写或 Unicode 等价写法的路径冲突: %s", label, k), fmt.Sprintf("%s含大小写冲突路径: %s", label, k))
 			}
 			lowerMap[lk] = symlinks[k]
 		}
@@ -614,7 +615,7 @@ func extractTarGzCtx(ctx context.Context, tarGzPath, destDir string, logf func(s
 	opt := diskguard.Options{AllowUnknown: true, Need: need, Query: extractDiskFree}
 	if logf != nil {
 		opt.OnWait = func() {
-			logf("这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java；不想等可以取消这个任务")
+			logf("%s", msg.Original(msg.New("runtime.tar.busy", nil, "这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java"), "这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java；不想等可以取消这个任务"))
 		}
 	}
 	lease, err := diskguard.Acquire(ctx, destDir, opt)

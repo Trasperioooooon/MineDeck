@@ -139,6 +139,7 @@ type Task struct {
 	logMessages map[int]*msg.Message
 	webLines    map[int]string
 	webError    string
+	webHint     string
 	mgr         *Manager
 	id          string
 	title       string
@@ -418,7 +419,7 @@ func (t *Task) Logf(format string, a ...any) {
 	t.appendLog(fmt.Sprintf(format, a...))
 }
 
-func (t *Task) LogMessage(m *msg.Message) { t.LogWeb(m.Text, m) }
+func (t *Task) LogMessage(m *msg.Message) { t.LogWeb(m.String(), m) }
 
 // LogWeb 对界面更正的日志单独保存。按未截断的行号记录，避免截断后错位。
 func (t *Task) LogWeb(original string, m *msg.Message) {
@@ -627,6 +628,9 @@ func (t *Task) Fail(err error) {
 	t.errHint = errhint.FromError(err)
 	t.errorMsg = msg.FromError(err)
 	t.errHintMsg = msg.Hint(err, t.errHint)
+	if m := t.errHintMsg; m != nil && m.Text != t.errHint {
+		t.webHint = m.Text
+	}
 	if display := msg.Text(err); display != t.err {
 		t.webError = display
 	}
@@ -793,6 +797,9 @@ func (t *Task) snapshot(web bool) Snapshot {
 
 // 调用方持有任务锁。只修改已经复制出的快照。
 func (t *Task) addWebMessages(s *Snapshot) {
+	if t.webHint != "" {
+		s.ErrHint = t.webHint
+	}
 
 	if t.webError != "" {
 		s.Err = t.webError

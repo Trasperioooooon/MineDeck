@@ -11,12 +11,24 @@ import (
 type Args map[string]any
 
 type Message struct {
-	ID   string `json:"id"`
-	Args Args   `json:"args,omitempty"`
-	Text string `json:"-"`
+	original string
+	ID       string `json:"id"`
+	Args     Args   `json:"args,omitempty"`
+	Text     string `json:"-"`
 }
 
-func (m *Message) String() string { return m.Text }
+// Original 给共用日志回调保留原文，网页采用更正后的 Text。
+func Original(m *Message, text string) *Message {
+	copy := *m
+	copy.original = text
+	return &copy
+}
+func (m *Message) String() string {
+	if m.original != "" {
+		return m.original
+	}
+	return m.Text
+}
 
 type Bytes struct {
 	Bytes int64 `json:"bytes"`
@@ -156,7 +168,7 @@ func Hint(err error, text string) *Message {
 	var h interface{ Hint() string }
 	if text != "" && errors.As(err, &h) {
 		if provider, ok := h.(interface{ HintMessage() *Message }); ok {
-			if m := provider.HintMessage(); m != nil && m.Text == text {
+			if m := provider.HintMessage(); m != nil && m.String() == text {
 				return m
 			}
 		}

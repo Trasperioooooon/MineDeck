@@ -45,6 +45,7 @@ type RetrySpec struct {
 }
 
 type persistedFailed struct {
+	WebHint       string               `json:"webHint,omitempty"`
 	TitleMsg      *msg.Message         `json:"titleMsg,omitempty"`
 	ErrorMsg      *msg.Message         `json:"errorMsg,omitempty"`
 	ErrHintMsg    *msg.Message         `json:"errHintMsg,omitempty"`
@@ -289,7 +290,7 @@ func (mg *Manager) loadFailed() {
 			id:       rec.ID,
 			title:    rec.Title,
 			titleMsg: rec.TitleMsg, errorMsg: rec.ErrorMsg, errHintMsg: rec.ErrHintMsg, logMessages: rec.LogMessages,
-			webLines: rec.WebLines, webError: rec.WebError,
+			webLines: rec.WebLines, webError: rec.WebError, webHint: rec.WebHint,
 			kind:          rec.Kind,
 			inst:          rec.Inst,
 			core:          rec.Core,
@@ -379,7 +380,7 @@ func (mg *Manager) saveFailed(justFailed *Task) {
 					ID:       t.id,
 					Title:    t.title,
 					TitleMsg: t.titleMsg, ErrorMsg: t.errorMsg, ErrHintMsg: t.errHintMsg, LogMessages: maps.Clone(t.logMessages),
-					WebLines: maps.Clone(t.webLines), WebNotes: notes, WebError: t.webError,
+					WebLines: maps.Clone(t.webLines), WebNotes: notes, WebError: t.webError, WebHint: t.webHint,
 					Kind:          t.kind,
 					Inst:          t.inst,
 					Core:          t.core,
