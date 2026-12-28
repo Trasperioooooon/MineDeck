@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"minedeck/internal/errhint"
+	"minedeck/internal/jvmscript"
 	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
@@ -777,7 +778,7 @@ func scanScriptsForOS(dir, goos string) scriptHints {
 		}
 		for _, line := range bytes.Split(b, []byte("\n")) {
 			line = bytes.TrimSpace(line)
-			if isScriptComment(line) {
+			if jvmscript.IsComment(line) {
 				continue
 			}
 			var hit []string
@@ -819,14 +820,6 @@ func scanScriptsForOS(dir, goos string) scriptHints {
 	return win
 }
 
-// isScriptComment 这一行（已去掉首尾空白）是不是脚本里的注释：bat 的 rem 和 ::，sh / ps1 的 #。
-func isScriptComment(line []byte) bool {
-	l := bytes.ToLower(line)
-	l = bytes.TrimPrefix(l, []byte("@"))
-	return bytes.HasPrefix(l, []byte("::")) || bytes.HasPrefix(l, []byte("#")) ||
-		bytes.Equal(l, []byte("rem")) || bytes.HasPrefix(l, []byte("rem ")) || bytes.HasPrefix(l, []byte("rem\t"))
-}
-
 // xmxOf 从一段文本里找 -Xmx，换算成 MB。写了好几个时取最后一个像样的（Java 也是后面的盖前面的）；
 // 没有，或者都不像话（不到 512 MB、超过 1 TB）返回 0。
 func xmxOf(b []byte) int {
@@ -857,7 +850,7 @@ func readUserJVMArgs(p string) (xmxMB int, extra []string, skipped int) {
 		return 0, nil, 0
 	}
 	for _, line := range strings.Split(string(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))), "\n") {
-		for _, tok := range argfileTokens(line) {
+		for _, tok := range jvmscript.Tokens(line) {
 			low := strings.ToLower(tok)
 			switch {
 			case strings.HasPrefix(low, "-xmx"):
@@ -873,48 +866,6 @@ func readUserJVMArgs(p string) (xmxMB int, extra []string, skipped int) {
 		}
 	}
 	return xmxMB, extra, skipped
-}
-
-// argfileTokens 按 Java 参数文件的写法拆一行：空白分隔；引号（单、双）里的空白不拆，引号本身去掉；
-// 一个参数开头的 # 起到行尾是注释（参数中间的 # 不算）。
-func argfileTokens(line string) []string {
-	var out []string
-	var cur strings.Builder
-	inTok := false
-	var quote rune
-	flush := func() {
-		if inTok {
-			out = append(out, cur.String())
-			cur.Reset()
-			inTok = false
-		}
-	}
-	rs := []rune(strings.TrimRight(line, "\r"))
-	for i := 0; i < len(rs); i++ {
-		r := rs[i]
-		switch {
-		case quote != 0:
-			if r == '\\' && i+1 < len(rs) && (rs[i+1] == quote || rs[i+1] == '\\') {
-				i++
-				cur.WriteRune(rs[i])
-			} else if r == quote {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-		case r == '"' || r == '\'':
-			quote, inTok = r, true
-		case r == ' ' || r == '\t':
-			flush()
-		case r == '#' && !inTok:
-			return out
-		default:
-			inTok = true
-			cur.WriteRune(r)
-		}
-	}
-	flush()
-	return out
 }
 
 // isOurRunBat 这个 run.bat 是不是 MineDeck（或改名前的 AutoMCHUB）生成的：接管时不用备份，也不拿它当「用户原来的脚本」看。

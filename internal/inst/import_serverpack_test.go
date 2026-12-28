@@ -374,7 +374,17 @@ func TestApplyVariablesJVMPairOptions(t *testing.T) {
 	}
 }
 
-// @user_jvm_args.txt 引用了很多遍：压缩包里那份只解析一次，展开出来的加起来超过 maxScriptExpand 就按认不出办、什么都不带，
+// allocDuring fn 期间一共申请了多少字节内存（runtime.MemStats.TotalAlloc 的差）。
+func allocDuring(fn func()) uint64 {
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	fn()
+	runtime.ReadMemStats(&b)
+	return b.TotalAlloc - a.TotalAlloc
+}
+
+// @user_jvm_args.txt 引用了很多遍：压缩包里那份只解析一次，展开出来的加起来超过 jvmscript.MaxScriptExpand 就按认不出办、什么都不带，
 // 一路申请的内存有上限（同启动脚本的变量，A43）。以前每遇到一次就整份重新解析、整份追加：variables.txt 的 JAVA_ARGS
 // 里写上一万多次、参数文件写满 256 KB，几 KB 的压缩包就能把进程撑爆（2026-12-05 复审）。这里一百多 KB 的参数文件引用一百次，
 // 以前要申请三百多 MB，现在八 MB 上下。
