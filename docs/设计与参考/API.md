@@ -12,6 +12,20 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 
 下载和 Java 的错误与日志也使用上述消息格式。下载失败列表的原因只取已处理的摘要，HTTP 状态码、Java 大版本和归档条目类型以字符串传递。下载速度传入每秒字节数，磁盘可用容量按原文使用 GiB。Java 启动检查的 `reasonMsg` 对应 `reason`。
 
+服务器列表的 `lastStartErrorMsg` 对应 `lastStartError`。关闭上次失败提示或启动成功时一起清除。表单端口冲突的 409 响应保留 `portBusy` 和 `error`，另带 `errorMsg`。
+
+### 控制台的 lineMsg 事件
+
+控制台的服务器发送事件（SSE）仍逐行发送原来的 JSON 字符串。MineDeck 写入带消息的行后紧跟一条命名事件。例如第一行是正常关闭提示时，附加事件为
+
+```text
+event: lineMsg
+data: {"index":0,"msg":{"id":"start.closed"}}
+
+```
+
+`index` 从本次连接的首行按 0 起算，回放和实时行连续编号。展开的堆栈行占用编号，心跳和命名事件不占用编号，重连从 0 开始。普通进程输出即使内容相同也没有消息。旧页面只监听默认事件即可。
+
 ## 认证
 
 - **本机身份（`caller.Local`）**：须**同时满足**「连接来自非反向代理直连回环（`127.0.0.1` / `::1` 且不携带 `X-Forwarded-For`、`X-Forwarded-Proto`、`X-Forwarded-Host`、`Forwarded`、`X-Real-IP`、`Via`、`CF-Connecting-IP` 任一转发头，且当 `trustedProxies` 含回环地址时**不得经代理主端口**进入，须经独立本机管理端口 `localPort`，默认 `27334`）或本机 `0600` Unix 域套接字 `<datadir>/data/local.sock`」**并且**携带请求头 `X-Token: <token>`。只带登录会话 Cookie 的请求，即使源地址是回环，也不算本机身份。

@@ -21,6 +21,7 @@ import (
 	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
@@ -57,7 +58,8 @@ type instSummary struct {
 	// 代理端是它自己配置文件里的监听端口（port 对代理端恒为 25565，不是它监听的），配置文件还没生成时为 0
 	ConnectPort int `json:"connectPort"`
 	// LastStartError 上一次启动没起来的原因（端口被占、找不到 Java……）；记在 .minedeck 下，下次启动成功或手动关闭提示时清空
-	LastStartError string `json:"lastStartError,omitempty"`
+	LastStartErrorMsg *msg.Message `json:"lastStartErrorMsg,omitempty"`
+	LastStartError    string       `json:"lastStartError,omitempty"`
 	// StartPortBusy 上一次没启动起来是因为端口被占着（R08）：哪个端口、占着的是不是本软件的另一台服务器、能改成哪个。
 	// 界面按它给「改成 N 并启动」或「改端口」，不去解析 lastStartError 那句话。跟着 lastStartError 一起清
 	StartPortBusy *inst.PortBusy `json:"startPortBusy,omitempty"`
@@ -155,6 +157,14 @@ func summarize(i *inst.Instance) instSummary {
 }
 
 func summarizeWith(mgr *inst.Manager, mcdrCache *mcdr.Cache, i *inst.Instance) instSummary {
+	return summarizeFor(mgr, mcdrCache, i, false)
+}
+
+func summarizeFor(mgr *inst.Manager, mcdrCache *mcdr.Cache, i *inst.Instance, web bool) instSummary {
+	last, message := i.StartFailure()
+	if !web {
+		message = nil
+	}
 	motd := ""
 	maxP := 20
 	if p, err := serverprops.LoadProps(i.PropsPath()); err == nil {
@@ -200,7 +210,7 @@ func summarizeWith(mgr *inst.Manager, mcdrCache *mcdr.Cache, i *inst.Instance) i
 		ConsoleEncoding: enc,
 		OnlineCount:     i.OnlineCount(), UptimeSec: i.UptimeSec(), StartStep: i.StartStep(), LastStartedAt: lastStartedAt, TotalUptimeSec: totalUptimeSec, MaxPlayers: maxP,
 		ExtraJVM:    i.ExtraJVMSnapshot(),
-		ConnectPort: i.ConnectPort(), LastStartError: i.LastStartError(), StartPortBusy: i.LastStartPortBusy(), MineDeckFiles: i.MineDeckFiles(),
+		ConnectPort: i.ConnectPort(), LastStartError: last, LastStartErrorMsg: message, StartPortBusy: i.LastStartPortBusy(), MineDeckFiles: i.MineDeckFiles(),
 		JavaMissing: i.JavaMissing(), BackupDir: i.BackupDir(), WorldFrom: i.WorldFromSnapshot(),
 		ImportPending: importPending,
 		LanBroadcast:  i.LanBroadcastSnapshot() && lanHold == "", LanBroadcastHold: lanHold,
@@ -310,10 +320,11 @@ func (c *cat) instanceOps() {
 			"autoStart 为 true 表示开了「随 MineDeck 启动」（MineDeck 每次启动时自动启动它，见 instance.policies.set）。" +
 			"mcdr 仅在目录对得上 MCDReforged 时出现（where 为 self / parent / root）：只读识别，MineDeck 不会启动 MCDR，只看 permission.yml 的默认权限档，不读名单、不修改；" +
 			"!! 插件不会加载。不要据此执行 !! 指令、安装 Python 或下载 MCDR 插件。",
-		Run: func(context.Context, ops.Caller, ops.Args) (any, error) {
+		Run: func(_ context.Context, caller ops.Caller, _ ops.Args) (any, error) {
 			out := []instSummary{}
 			for _, i := range c.Mgr.List() {
-				out = append(out, summarizeWith(c.Mgr, c.mcdrCache, i))
+				summary := summarizeFor(c.Mgr, c.mcdrCache, i, caller.Source.Human())
+				out = append(out, summary)
 			}
 			return out, nil
 		},
@@ -1061,7 +1072,7 @@ func (c *cat) instanceOps() {
 				return nil, err
 			}
 			// 换地图到一半，世界和设置都可能在动。读、改、存的这段时间登记着：换地图也会改这个文件，不能穿插进来
-			release, err := c.Mgr.UseWorldInstance(i, "保存设置")
+			release, err := c.Mgr.UseWorldMessage(i, msg.New("start.saving", nil, "保存设置"))
 			if err != nil {
 				return nil, err
 			}

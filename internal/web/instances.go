@@ -221,7 +221,7 @@ func writePortBusyErr(w http.ResponseWriter, busy *inst.FormPortBusy) {
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"ok":       false,
 		"error":    busy.Error(),
-		"portBusy": busy,
+		"portBusy": busy, "errorMsg": busy.ErrorMessage(),
 	})
 }
 

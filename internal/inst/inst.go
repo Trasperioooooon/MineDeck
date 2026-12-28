@@ -142,9 +142,10 @@ type Instance struct {
 	// worldLoading 这次启动已经开始加载存档（控制台出现了 Preparing level 那一行），见 StartStep；每次 Start 清掉
 	worldLoading    bool
 	crashCount      int
-	runGen          int64        // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
-	killing         bool         // 这次运行是被强制结束的（Kill、停止超时）
-	lastExit        string       // 上一次进程怎么结束的，见 LastExit
+	runGen          int64  // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
+	killing         bool   // 这次运行是被强制结束的（Kill、停止超时）
+	lastExit        string // 上一次进程怎么结束的，见 LastExit
+	startMsg        *msg.Message
 	startErr        string       // 上一次启动没起来的原因，见 LastStartError；下一次进程起来了就清掉
 	startBusy       *PortBusy    // 上一次没起来是因为端口被占着：哪个端口、谁占着、能改成哪个（见 LastStartPortBusy），跟着 startErr 一起清
 	runningPortsSet bool         // 本次启动时是否已记录进程实际占用的端口快照（防止运行期篡改磁盘配置伪造归属）
@@ -271,6 +272,7 @@ type Manager struct {
 	worldSame map[string]bool
 	// worldUse 正在用这台服务器的世界和设置的操作（备份、保存设置）：实例名 → 在做什么 → 有几个。见 UseWorld
 	worldUse      map[string]map[string]int
+	worldUseMsg   map[string]map[string]*msg.Message
 	worldPlacer   WorldPlacer
 	worldRelease  func(owner, planID string)
 	tunnelCreator TunnelCreator
@@ -383,8 +385,8 @@ func NewManager() (*Manager, error) {
 			m.skippedDups = append(m.skippedDups, SkippedDuplicate{Name: s.Name, Dir: dir, KeptDir: kept.Dir})
 			return
 		}
-		startErr, startBusy := loadStartFail(dir)
-		inst := &Instance{Settings: s, Dir: dir, Console: newConsole(), startErr: startErr, startBusy: startBusy}
+		failure := loadStartRecord(dir)
+		inst := &Instance{Settings: s, Dir: dir, Console: newConsole(), startErr: failure.Error, startBusy: failure.PortBusy, startMsg: failure.ErrorMsg}
 		inst.initPendingCount()
 		m.insts[s.Name] = inst
 		if !fromRoot {
@@ -601,7 +603,7 @@ func (m *Manager) Get(name string) (*Instance, error) {
 	defer m.mu.Unlock()
 	i, ok := m.insts[name]
 	if !ok {
-		return nil, fmt.Errorf("服务器「%s」不存在", name)
+		return nil, msg.Errorf("start.missing", msg.Args{"name": name}, "服务器「%s」不存在", name)
 	}
 	return i, nil
 }
