@@ -577,7 +577,7 @@ func TestPlanWorldRestore(t *testing.T) {
 			map[string]string{"srv/server.properties": "level-name=world\n", "srv/eula.txt": x, "srv/level.dat": x, "srv/world/level.dat": x, "说明.txt": x},
 			"srv/world", []string{"survival/level.dat"}, 4},
 		{"文件夹名不是 UTF-8 的（有的工具按 GBK 写）", "我的世界", map[string]string{"\xce\xd2\xb5\xc4\xca\xc0\xbd\xe7/level.dat": x},
-			"\xce\xd2\xb5\xc4\xca\xc0\xbd\xe7", []string{"我的世界/level.dat"}, 0},
+			"我的世界", []string{"我的世界/level.dat"}, 0},
 		{"子文件夹里的世界正好叫 region", "survival", map[string]string{"maps/region/level.dat": x, "maps/region/uid.dat": x, "maps/region/region/r.0.0.mca": x},
 			"maps/region", []string{"survival/level.dat", "survival/uid.dat", "survival/region/r.0.0.mca"}, 0},
 		{"子文件夹里的世界正好叫 dimensions", "survival", map[string]string{"maps/Dimensions/level.dat": x, "maps/Dimensions/dimensions/a/b/region/r.mca": x},
@@ -796,5 +796,29 @@ func TestRestoreOwnUnixNames(t *testing.T) {
 		if got := mustRead(t, filepath.Join(dir, k)); got != want {
 			t.Fatalf("%s 还原为 %q", k, got)
 		}
+	}
+}
+
+// Windows 上打的 zip，中文文件名可能是 GBK 的。Mac 的磁盘不收不是 UTF-8 的名字，照原样写会停在一半，旧世界已经没了。
+func TestRestoreGBKFileNames(t *testing.T) {
+	m, dir := tempInstance(t)
+	file := putBackup(t, map[string]string{"world/level.dat": "backup", "world/datapacks/\xca\xfd\xbe\xdd\xb0\xfc/pack.mcmeta": "pack"})
+	if err := m.RestoreBackup("s", file); err != nil || readLevel(t, dir) != "backup" {
+		t.Fatalf("应能完整还原：%v", err)
+	}
+	if got := mustRead(t, filepath.Join(dir, "world", "datapacks", "数据包", "pack.mcmeta")); got != "pack" {
+		t.Fatalf("内容不符：%q", got)
+	}
+}
+
+// 备份放在 exFAT 盘时，Mac 给每个文件另存的 ._ 附属文件不是备份，不列出来，也不占份数。
+func TestListBackupsSkipsAppleDouble(t *testing.T) {
+	m, _ := tempInstance(t)
+	file := putBackup(t, map[string]string{"world/level.dat": "backup"})
+	if err := os.WriteFile(filepath.Join(backupDirOf("s"), "._"+file), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := backupFiles(t, m); !slices.Equal(got, []string{file}) {
+		t.Fatalf("只应列出真正的备份：%v", got)
 	}
 }

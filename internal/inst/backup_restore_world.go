@@ -120,7 +120,8 @@ func packPath(f *zip.File) (name string, dir bool, err error) {
 	if f.Mode()&fs.ModeSymlink != 0 {
 		return "", false, fmt.Errorf("备份内含符号链接: %s", f.Name)
 	}
-	n := strings.ReplaceAll(f.Name, `\`, "/")
+	// 按 GBK 写的名字先认出来：Mac 的磁盘不收不是 UTF-8 的名字，照原样写会停在一半
+	n := zipguard.Name(f)
 	// 有的工具写的文件夹条目以反斜杠结尾，又不带文件夹属性，标准库当它是文件
 	dir = strings.HasSuffix(n, "/") || f.FileInfo().IsDir()
 	bad := strings.HasPrefix(n, "/") || strings.ContainsRune(n, 0)

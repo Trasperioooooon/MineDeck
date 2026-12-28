@@ -255,7 +255,8 @@ func (m *Manager) ListBackups(name string) ([]BackupInfo, error) {
 			continue
 		}
 		for _, e := range ents {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".zip") || seen[e.Name()] {
+			// 备份放在 exFAT、FAT 盘时，Mac 会给每个文件另存一个 ._ 开头的附属文件，它不是备份
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".zip") || seen[e.Name()] || zipguard.MacMetadata(e.Name(), false) {
 				continue
 			}
 			info, err := e.Info()
