@@ -1,0 +1,170 @@
+// i18n-check 对照首期清单检查五语文案。按批验收时显式指定范围，默认要求全量。
+package main
+
+import (
+	"bytes"
+	"encoding/csv"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	inventoryPath = "docs/多语言/首期清单.csv"
+	draftDir      = "docs/多语言/首期文案"
+	draftStatus   = "初稿，待母语审校"
+)
+
+var header = []string{"语义键", "参数", "en", "ja", "ko", "de", "fr", "用途", "疑问", "状态"}
+
+func main() {
+	inventory := flag.String("inventory", inventoryPath, "首期清单 CSV")
+	prefix := flag.String("prefix", "", "只检查指定的一级键前缀，以英文逗号分隔")
+	flag.Parse()
+	files := flag.Args()
+	if len(files) == 0 {
+		files, _ = filepath.Glob(filepath.Join(draftDir, "*.csv"))
+	}
+	count, problems := check(*inventory, *prefix, files)
+	for _, p := range problems {
+		fmt.Fprintln(os.Stderr, p)
+	}
+	if len(problems) > 0 {
+		fmt.Fprintf(os.Stderr, "共 %d 个问题，检查范围 %d 条\n", len(problems), count)
+		os.Exit(1)
+	}
+	fmt.Printf("通过，%d 个文件，%d 条文案，%d 种语言\n", len(files), count, len(header[2:7]))
+}
+
+// 交给 CSV 解析器处理引号和跨行单元格，报错用记录起始行。
+func readCSV(path string, visit func(row []string, line int) error) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !utf8.Valid(data) {
+		return fmt.Errorf("%s 不是有效的 UTF-8", path)
+	}
+	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(data, []byte("\uFEFF"))))
+	for {
+		row, err := r.Read()
+		if err == io.EOF {
+			if r.FieldsPerRecord == 0 {
+				return fmt.Errorf("%s 缺少表头", path)
+			}
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%s %w", path, err)
+		}
+		line, _ := r.FieldPos(0)
+		if err := visit(row, line); err != nil {
+			return fmt.Errorf("%s:%d %w", path, line, err)
+		}
+	}
+}
+
+func inventoryKeys(path, prefix string) (map[string]bool, error) {
+	selected := map[string]bool{}
+	if prefix != "" {
+		for _, part := range strings.Split(prefix, ",") {
+			selected[strings.TrimSpace(part)] = false
+		}
+	}
+	keys := map[string]bool{}
+	first := true
+	err := readCSV(path, func(row []string, line int) error {
+		if first {
+			first = false
+			if row[0] != "语义键" {
+				return fmt.Errorf("清单第一列应为语义键")
+			}
+			return nil
+		}
+		key := row[0]
+		if key == "" || strings.TrimSpace(key) != key {
+			return fmt.Errorf("语义键为空或带首尾空格")
+		}
+		if len(selected) > 0 {
+			part, _, _ := strings.Cut(key, ".")
+			if _, ok := selected[part]; !ok {
+				return nil
+			}
+			selected[part] = true
+		}
+		if keys[key] {
+			return fmt.Errorf("清单重复键 %s", key)
+		}
+		keys[key] = true
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for part, seen := range selected {
+		if !seen {
+			return nil, fmt.Errorf("清单中没有前缀 %q", part)
+		}
+	}
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("清单没有待检查的键")
+	}
+	return keys, nil
+}
+
+func check(inventory, prefix string, files []string) (int, []string) {
+	keys, err := inventoryKeys(inventory, prefix)
+	if err != nil {
+		return 0, []string{err.Error()}
+	}
+	if len(files) == 0 {
+		return len(keys), []string{"没有找到文案 CSV"}
+	}
+	seen := map[string]string{}
+	var problems []string
+	for _, path := range files {
+		first := true
+		err := readCSV(path, func(row []string, line int) error {
+			if first {
+				first = false
+				if !slices.Equal(header, row) {
+					return fmt.Errorf("文案表头应为 %s", strings.Join(header, ","))
+				}
+				return nil
+			}
+			key := row[0]
+			at := fmt.Sprintf("%s:%d %s", path, line, key)
+			if !keys[key] {
+				problems = append(problems, at+" 不在本次清单内")
+			}
+			if prev, ok := seen[key]; ok {
+				problems = append(problems, at+" 重复，首次出现于 "+prev)
+			} else {
+				seen[key] = at
+			}
+			for _, problem := range checkRow(row) {
+				problems = append(problems, at+" "+problem)
+			}
+			return nil
+		})
+		if err != nil {
+			problems = append(problems, err.Error())
+		}
+	}
+	var missing []string
+	for key := range keys {
+		if _, ok := seen[key]; !ok {
+			missing = append(missing, key)
+		}
+	}
+	slices.Sort(missing)
+	if len(missing) > 0 {
+		problems = append(problems, fmt.Sprintf("缺少 %d 个键 %s", len(missing), strings.Join(missing, "、")))
+	}
+	return len(keys), problems
+}
