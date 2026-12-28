@@ -398,6 +398,12 @@ export function mount(ctx) {
   let qsEl = null;
   let covEl = null;
   let cavaEl = null;
+  const nameSize = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      target.classList.toggle("is-long", target.clientHeight > parseFloat(getComputedStyle(target).lineHeight) + 1);
+      setTip(target, target.scrollHeight > target.clientHeight + 1 ? target.textContent : "");
+    }
+  });
   let cnEl = null;
   let csEl = null;
   let stepsEl = null;
@@ -545,6 +551,7 @@ export function mount(ctx) {
   }
 
   function clearSubHelpers() {
+    nameSize.disconnect();
     if (logScroll) { logScroll.destroy(); logScroll = null; }
     if (warnScroll) { warnScroll.destroy(); warnScroll = null; }
     if (pendScroll) { pendScroll.destroy(); pendScroll = null; }
@@ -602,6 +609,7 @@ export function mount(ctx) {
 
     cavaEl = h("span", { class: "tk-cava", "data-core": "unknown" });
     cnEl = h("div", { class: "tk-cn" });
+    nameSize.observe(cnEl);
     csEl = h("div", { class: "tk-cs" });
     covEl = h("div", { class: "tk-cov", "data-core": "unknown" },
       cavaEl,
