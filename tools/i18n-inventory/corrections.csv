@@ -298,8 +298,6 @@ internal/ops/catalog/inst_addons.go,209,更新「%s」的 %s,任务日志,regist
 internal/ops/catalog/inst_addons.go,211,更新「%s」的 %d 项插件或模组,任务日志,registerStage4AddonOps 任务名称、步骤或更新的依赖项说明
 internal/ops/catalog/inst_addons.go,311,（随 %s 更新）,任务日志,runAddonsUpdate 任务名称、步骤或更新的依赖项说明
 internal/ops/catalog/inst_detail_ops.go,79,备份另存为,系统通知与原生窗口,stage4Ops 保存文件对话框的标题
-internal/ops/catalog/instances.go,333,未占用,代码判定用的文字,instanceOps 预览将该状态值用于复查文件或名称是否变化
-internal/ops/catalog/instances.go,335,已占用,代码判定用的文字,instanceOps 预览将该状态值用于复查文件或名称是否变化
 internal/ops/catalog/instances.go,641,启动「%s」,操作目录标题与确认内容,生命周期操作表的确认摘要
 internal/ops/catalog/instances.go,645,停止「%s」（先保存世界）,操作目录标题与确认内容,生命周期操作表的确认摘要
 internal/ops/catalog/instances.go,650,强制结束「%s」,操作目录标题与确认内容,生命周期操作表的确认摘要
@@ -358,7 +356,6 @@ internal/ops/catalog/verify.go,66,等待超时，任务仍在进行。,给模型
 internal/ops/catalog/verify.go,102,刚处理的故障「,给模型的提示与工具说明,verifyOps 操作参数帮助或返回给工具调用方的结果说明
 internal/ops/catalog/verify.go,102,」还没写原因和解决办法。如果是你参与修好的，请用 case_note 各写一两句；不清楚经过就不要写。,给模型的提示与工具说明,verifyOps 操作参数帮助或返回给工具调用方的结果说明
 internal/ops/catalog/worldimport.go,199,（%d 个文件夹，在这台电脑上查看）,操作目录标题与确认内容,worldOps 操作预览中需要确认的对象、差异或后果
-internal/ops/ops.go,297,仅支持在经 SSH 转发打开的管理页里,用户可见的报错,操作未执行、参数不合规或保存失败的原因
 internal/ops/schema.go,77,对象,用户可见的报错,操作未执行、参数不合规或保存失败的原因
 internal/ops/schema.go,77,字符串,用户可见的报错,操作未执行、参数不合规或保存失败的原因
 internal/ops/schema.go,77,整数,用户可见的报错,操作未执行、参数不合规或保存失败的原因
@@ -452,9 +449,6 @@ internal/web/ui/js/kit/toast.js,38,上传失败,代码判定用的文字,ERR_FAL
 internal/web/ui/js/kit/toast.js,38,添加失败,代码判定用的文字,ERR_FALLBACKS 集合过滤通用报错
 internal/web/ui/js/kit/toast.js,38,登录失败,代码判定用的文字,ERR_FALLBACKS 集合过滤通用报错
 internal/web/ui/js/lib/icons.js,121,没有这个图标：,内部日志,console.warn 只报告开发期图标名错误
-internal/web/ui/js/pages/home/notices.js,100,已完成,代码判定用的文字,按 kindLabel 比较并统计结束任务
-internal/web/ui/js/pages/home/notices.js,100,已取消,代码判定用的文字,按 kindLabel 比较并统计结束任务
-internal/web/ui/js/pages/home/notices.js,100,失败,代码判定用的文字,按 kindLabel 比较并统计结束任务
 internal/web/ui/js/parts/create/submit.js,39,原版,代码判定用的文字,草稿与待装清单适用的核心类型比较
 internal/web/ui/js/parts/create/submit.js,48,插件,代码判定用的文字,草稿与待装清单适用的核心类型比较
 internal/web/ui/js/parts/create/submit.js,48,模组,代码判定用的文字,草稿与待装清单适用的核心类型比较
