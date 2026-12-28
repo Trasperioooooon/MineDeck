@@ -24,7 +24,7 @@ type CreateTunnelReq struct {
 	Provider   string `json:"provider"`             // custom | openfrp | natfrp
 	RemotePort int    `json:"remotePort,omitempty"` // custom：公网端口 1–65535
 	Node       any    `json:"node,omitempty"`       // openfrp/natfrp：新建隧道的节点 ID（数字或数字串）
-	PublicGame *bool  `json:"publicGame,omitempty"` // natfrp：是否公开招人（nil 按 true）
+	PublicGame *bool  `json:"publicGame,omitempty"` // natfrp：是否公开招人（nil 按 false，不公开）
 	ProxyID    any    `json:"proxyId,omitempty"`    // openfrp/natfrp：导入已有隧道的平台编号（字符串或正整数）
 	NonLocal   bool   `json:"-"`                    // 由操作层按调用者身份注入，禁止客户端 JSON 伪造
 }
