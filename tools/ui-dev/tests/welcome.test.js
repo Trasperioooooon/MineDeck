@@ -169,6 +169,8 @@ module.exports = {
 
     await page.waitForSelector(".wl-mvc");
     t.eq(t.mock.state.config.onboarded, false, "切到搬家建议卡时先不写配置");
+    const tip = await page.getAttribute(".wl-steps .wl-sinfo", "data-tip");
+    t.eq(tip.split("\n")[0], "旧程序退出后，将先尝试删除原位置的 MineDeck.exe，再尝试从新位置打开。", "与搬移脚本的执行顺序一致");
     const mvText = await page.evaluate(() => ({
       head: document.querySelector(".wl-q")?.textContent,
       why: document.querySelector(".wl-nt.is-warn")?.textContent,
@@ -403,21 +405,21 @@ module.exports = {
     await t.until(() => t.mock.state.config.defenderAsk === "done", "点「开始使用」以后记成走过");
   },
 
-  "排除项那一页：两条开关的几种组合；点了否、安全中心未运行、别的失败照设置那一行的字，能再试；两条都关时主键变「开始使用」；跳过": async t => {
+  "排除项那一页：两条开关的几种组合；未通过确认、安全中心未运行、别的失败照设置那一行的字，能再试；两条都关时主键变「开始使用」；跳过": async t => {
     // 同意过、这一页还没走：一打开就停在这一页（搬完从新位置重新打开以后就是这样）
     await t.state(AGREED);
     const page = await t.open("#/", WIN);
     await page.waitForSelector(".wl-df");
     await dfUntil(t, page, { next: "加入排除项", skip: "跳过" }, "一打开就是排除项那一页");
 
-    // 两条都开：一次加两组；在系统确认窗口里点了「否」
+    // 两条都开：一次加两组；未通过管理员确认
     await page.click('.wl-tg[data-df="frp"] .k-sw');
     await dfUntil(t, page, { exe: "true", frp: "true", next: "加入排除项" }, "两条都开");
     await page.click('[data-wl="next"]');
     await dfUntil(t, page, { line: "等待系统确认…" }, "等系统确认");
     await page.evaluate(() => window.__def.finish("cancelled"));
-    await dfUntil(t, page, { line: "未加入：在系统确认窗口中选择了「否」" + LATER, warn: false, next: "加入排除项", skip: "跳过", lock: false },
-      "点了「否」：照设置那一行的字，后面接一句以后去哪里加，主键能再试，「跳过」浮上来");
+    await dfUntil(t, page, { line: "未加入：未通过管理员确认" + LATER, warn: false, next: "加入排除项", skip: "跳过", lock: false },
+      "未通过管理员确认：照设置那一行的字，后面接一句以后去哪里加，主键能再试，「跳过」浮上来");
 
     // 只开 frpc 那一条：安全中心未运行（标黄，原因进悬停）
     await page.click('.wl-tg[data-df="exe"] .k-sw');

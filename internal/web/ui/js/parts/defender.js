@@ -104,13 +104,13 @@ export function takeFlash() {
 
 const manual = verb => `可在 Windows 安全中心手动${verb}：病毒和威胁防护 → 管理设置 → 排除项`;
 
-/** 没做成的几种：框里那句（短）、要不要标黄、悬停（Go 给的那句，后面接手动做的路径和原文）。cancelled 是用户自己选的，不标黄。 */
+/** 没做成的几种：框里那句（短）、要不要标黄、悬停（Go 给的那句，后面接手动做的路径和原文）。未通过管理员确认时不推断原因，不标黄。 */
 export function resultView(r) {
   const add = r.action !== "remove", verb = add ? "添加" : "删除", msg = String(r.msg || ""), detail = String(r.detail || "");
   const withDetail = s => [s, detail].filter(Boolean).join("\n\n");
   switch (r.kind) {
     case "cancelled":
-      return { warn: false, line: `${add ? "未加入" : "未撤销"}：在系统确认窗口中选择了「否」`, tip: "" };
+      return { warn: false, line: add ? "未加入：未通过管理员确认" : "未撤销：未通过管理员确认", tip: "" };
     case "blocked":
       return { warn: true, line: `${add ? "加入失败" : "撤销失败"}：组策略禁止运行 PowerShell`, tip: withDetail(`${msg}。\n${manual(verb)}`) };
     case "unavailable":
