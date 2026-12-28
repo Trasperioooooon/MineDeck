@@ -246,14 +246,9 @@ func (s *Server) handleProposalConfirm(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// 确认只能消费一次。助手页面刷新时会断开请求，已接受的复查与执行仍要向会话回报结果。
-		// 只去掉连接的取消信号，保留请求的截止时间、操作自己的超时和前置条件。
+		// 只去掉连接的取消信号，操作自己的超时和前置条件照旧。
 		if p.Caller.Source == ops.SrcAssistant && (who.Source == ops.SrcUI || who.Source == ops.SrcLAN) && ctx.Err() == nil {
 			ctx = context.WithoutCancel(ctx)
-			if deadline, ok := r.Context().Deadline(); ok {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithDeadline(ctx, deadline)
-				defer cancel()
-			}
 		}
 	}
 	res, err := s.ops.ConfirmWith(ctx, who, r.PathValue("id"), ops.ConfirmInput{Ack: b.Ack, Consent: b.Consent})

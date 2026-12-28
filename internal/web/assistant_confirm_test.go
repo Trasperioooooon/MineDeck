@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"minedeck/internal/assistant"
 	"minedeck/internal/ops"
@@ -25,8 +24,7 @@ func TestProposalConfirmPageDisconnect(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := ops.NewRegistry(nil)
 			s := &Server{ops: reg, asst: &assistant.Service{}}
-			until := time.Now().Add(time.Minute)
-			ctx, cancel := context.WithDeadline(t.Context(), until)
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			// 确认已被接受，复查和执行尚未返回时，模拟浏览器因刷新而关闭请求。
 			reg.OnConfirming(func(*ops.Proposal) { cancel() })
@@ -40,9 +38,6 @@ func TestProposalConfirmPageDisconnect(t *testing.T) {
 				},
 				Run: func(ctx context.Context, _ ops.Caller, _ ops.Args) (any, error) {
 					runs++
-					if d, ok := ctx.Deadline(); !ok || !d.Equal(until) {
-						t.Error("原来的超时时间没有保留")
-					}
 					return "完成", ctx.Err()
 				},
 			})

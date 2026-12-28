@@ -206,3 +206,32 @@ func TestConfirmedProposalRunningAcrossRefresh(t *testing.T) {
 		})
 	}
 }
+
+// 操作里 panic 时 net/http 会接住，进程照跑。会话要得到「执行失败」的结局，不能一直停在「正在执行」。
+func TestConfirmPanicReleasesSession(t *testing.T) {
+	f := newFixture(t)
+	f.reg.Register(&ops.Op{Name: "t.boom", Title: "会崩的操作", Level: ops.Write,
+		Run: func(context.Context, ops.Caller, ops.Args) (any, error) { panic("坏了") }})
+	id := f.open(local)
+	f.ai.queue(toolReply("", call{"a", "t_boom", "{}"}), textReply("没有做成"), textReply("好"))
+	if err := f.as.Send(local, id, "做", false); err != nil {
+		t.Fatal(err)
+	}
+	pid := tool(f.wait(id, nil), "t_boom").Proposal.ID
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("panic 应照旧交给上层")
+			}
+		}()
+		_, _ = f.reg.Confirm(context.Background(), local, pid, false)
+	}()
+	v := f.wait(id, nil)
+	if got := tool(v, "t_boom"); got.Status != "failed" || v.Waiting {
+		t.Fatalf("应记为执行失败：%s", dump(v))
+	}
+	if err := f.as.Send(local, id, "下一条", false); err != nil {
+		t.Fatalf("会话应能继续：%v", err)
+	}
+	f.wait(id, nil)
+}

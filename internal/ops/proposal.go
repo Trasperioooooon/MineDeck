@@ -264,6 +264,13 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 		execCaller.Local = false
 		execCaller.RemoteAdmin = approver.RemoteAdmin
 	}
+	// net/http 会接住 panic，进程照跑：这里不给结局，会话就一直停在「正在执行」，再也发不了消息
+	defer func() {
+		if v := recover(); v != nil {
+			r.notify(Resolution{Proposal: p.clone(), Outcome: OutFailed, Err: Errorf(500, "执行中断：%v", v), By: approver})
+			panic(v)
+		}
+	}()
 	res, err := r.exec(ctx, execCaller, op, p.Level, args, p.ID, approver.Actor)
 	out := OutDone
 	if err != nil {
