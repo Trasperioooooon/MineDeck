@@ -541,9 +541,8 @@
 }
 
 /* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
-/* 一栏往下排、整页自己滚：页头、协议正文（不再在框里自己滚，跟着整页走）、下载源与存放文件夹（两格改一格）、
-   同意条，最后是底下操作键。操作键原来吸在屏幕底边，窄屏里改排在最后跟着页面走——引导页没有底部胶囊，
-   键下面用 --gap-bottom 留出手势条和键盘。搬家建议卡的「当前位置 → 移动到」也改成上下排。 */
+/* 引导内容排成一列。协议页在固定操作区上方滚动，搬移和排除项仍整页滚动。
+   操作键下面用 --gap-bottom 留出手势条和键盘。 */
 
 html[data-narrow] .wl-page { width: var(--w-page); max-width: none; height: auto; min-height: 0; padding: var(--sp-20) 0 var(--sp-16); }
 html[data-narrow] .wl-page.is-mv { padding-top: var(--sp-20); }
@@ -551,7 +550,7 @@ html[data-narrow] .wl-head { height: auto; margin-bottom: var(--sp-16); flex-wra
 html[data-narrow] .wl-ht h1,
 html[data-narrow] .wl-q { white-space: normal; }
 
-/* 协议正文不限高，跟着整页滚 */
+/* 协议正文随内容区滚动 */
 html[data-narrow] .wl-pnl { flex: none; min-height: 0; }
 html[data-narrow] .wl-terms { flex: none; min-height: 0; }
 html[data-narrow] .wl-scroll-wrap { flex: none; min-height: 0; }
@@ -578,7 +577,7 @@ html[data-narrow] .wl-mvc > :nth-child(3n) { order: 3; }
 html[data-narrow] .wl-arr .ico { transform: rotate(90deg); } /* 只转图标：盒子是整行宽的，连它一起转会变成一条看不见的竖条压在上下两个框上 */
 html[data-narrow] .wl-steps { height: auto; min-height: var(--h-bar); flex-wrap: wrap; row-gap: var(--sp-6); padding: var(--sp-6) var(--sp-14); }
 
-/* 底下操作键：不吸底，排在页面最后；沉下去的键（is-off）不占地方，剩下的键放不下一行就折行、各自撑满 */
+/* 隐藏的操作（is-off）不占空间，放不下时折行 */
 html[data-narrow] .wl-nav { position: static; padding: var(--sp-8) 0 var(--gap-bottom); }
 html[data-narrow] .wl-in { width: var(--w-page); max-width: none; height: auto; min-height: var(--h-bar); flex-wrap: wrap; gap: var(--sp-8); }
 html[data-narrow] .wl-b { flex: 1 1 auto; }
@@ -586,3 +585,20 @@ html[data-narrow] .wl-b-quit { position: static; }
 html[data-narrow] .wl-b.is-off { display: none; }
 
 .wl-page > .lang-open { margin-bottom: var(--sp-12); }
+
+/* 首次协议与协议更新共用滚动区域。底部操作始终留在可视区域，不改变搬移与排除项页面。 */
+html[data-narrow] .wl-pg:has(.wl-terms) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+html[data-narrow] .wl-pg:has(.wl-terms) .wl-page {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+html[data-narrow] .wl-pg:has(.wl-terms) .wl-nav {
+  flex: none;
+  background: var(--bg);
+}
