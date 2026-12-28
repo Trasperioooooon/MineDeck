@@ -11,7 +11,7 @@ import (
 )
 
 // 还没登录时界面不知道对面是不是 Linux 无界面版：Linux 上 401 和登录探测带 headless: true，登录框据此说
-// 「在服务器终端执行 minedeck passwd」；Windows 上两处都不带这一项，回包和以前一个字不差（作者 12-18 定）。
+// 「在服务器终端执行 minedeck passwd」；Windows 上两处都不带这一项（作者 12-18 定）。
 func TestUnauthRepliesCarryHeadlessOnlyOnLinux(t *testing.T) {
 	decode := func(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 		t.Helper()

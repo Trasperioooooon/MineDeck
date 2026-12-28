@@ -19,7 +19,8 @@ const MAX_VISIBLE = 4;
 
 // ---------- 报错正文汇总（结论在前，后端给的人话接在后面，ApiError 的 raw / hint / offline） ----------
 const ERR_INLINE_MAX = 60;
-const ERR_TRACES = [
+// 旧后端和本地错误没有摘要标志，沿用简中原文的筛选规则。
+const LEGACY_TRACES = [
   /(?:^|[^A-Za-z0-9])[A-Za-z]:[\\/]/,
   /[^\s\\「『"'“‘(（]\\[^\s\\」』"'”’)）]/,
   /(?:^|[^\w.\/\\\u3400-\u9fff-])\/[\w.\u3400-\u9fff-]+\//,
@@ -32,10 +33,15 @@ const ERR_TRACES = [
   /\bEOF\b/,
   /\bHTTP\s*\d{3}\b/i,
   /\b0x[0-9a-f]{4,}\b/i,
-  /[\r\n]/,
 ];
 const ERR_OFFLINE = /^(?:Failed to fetch|NetworkError when attempting to fetch resource|Load failed)\b/i;
-const ERR_FALLBACKS = new Set(["未知错误", "导入失败", "上传失败", "添加失败", "登录失败"]);
+const LEGACY_FALLBACKS = new Set(["未知错误", "导入失败", "上传失败", "添加失败", "登录失败"]);
+
+function canSummarize(say, err) {
+  if (!say || [...say].length > ERR_INLINE_MAX || /[\r\n]/.test(say)) return false;
+  if (typeof err?.safeSummary === "boolean") return err.safeSummary;
+  return /[\u3400-\u9fff]/.test(say) && !LEGACY_FALLBACKS.has(say) && !LEGACY_TRACES.some(re => re.test(say));
+}
 
 /**
  * 把结论 what 与报错对象拼成一句给人看的中文摘要，并保留完整原文 raw 进「详情」/「复制报错信息」。
@@ -52,15 +58,8 @@ export function errSummary(what, err) {
   let text = what;
   if (offline) {
     text = `${what}：连不上 MineDeck`;
-  } else if (
-    say &&
-    say !== what &&
-    /[\u3400-\u9fff]/.test(say) &&
-    [...say].length <= ERR_INLINE_MAX &&
-    !ERR_TRACES.some(re => re.test(say)) &&
-    !ERR_FALLBACKS.has(say)
-  ) {
-    // 后端的原句自己就以这个结论开头的（「压缩失败：文件被占用…」）直接用它，不说两遍
+  } else if (canSummarize(say, err)) {
+    // 这里只处理当前中文正文的重复前缀和标点，不据此决定能否展示。
     text = say.startsWith(what) ? say : what + (say.includes("：") ? "。" : "：") + say;
   }
   return { text, raw: raw || what };

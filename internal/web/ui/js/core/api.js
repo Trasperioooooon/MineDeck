@@ -143,6 +143,8 @@ export class ApiError extends Error {
     this.hint = hint;
     this.status = status;
     this.fields = fields;
+    // 缺字段或类型不对时兼容旧后端。明确的 false 必须保留。
+    this.safeSummary = typeof fields?.safeSummary === "boolean" ? fields.safeSummary : undefined;
     this.offline = offline;
     this.needLogin = needLogin;
   }
