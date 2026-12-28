@@ -16,6 +16,7 @@ import (
 	"minedeck/internal/dl"
 	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -234,7 +235,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 			[]byte("# 用户已在 MineDeck 中确认同意 Minecraft EULA (https://aka.ms/MinecraftEULA)\neula=true\n"), 0o644); err != nil {
 			return nil, err
 		}
-		props, err := LoadProps(filepath.Join(dir, "server.properties"))
+		props, err := serverprops.LoadProps(filepath.Join(dir, "server.properties"))
 		if err != nil {
 			return nil, err
 		}

@@ -25,6 +25,7 @@ import (
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
 	"minedeck/internal/serverpack"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/sidecheck"
 	"minedeck/internal/tasks"
 )
@@ -670,7 +671,7 @@ func TestServerPackUnsafeLevelName(t *testing.T) {
 	var seen map[string]string
 	s.hooks.boot = func(_ context.Context, opt serverpack.BootOptions) (serverpack.BootResult, error) {
 		b, _ := os.ReadFile(filepath.Join(opt.Dir, "server.properties"))
-		seen = inst.JavaProps(b)
+		seen = serverprops.JavaProps(b)
 		return serverpack.BootResult{Ready: true, Lines: []string{"Done"}, LineCount: 1}, nil
 	}
 	noWorld := &serverpack.Options{StripResourcePacks: true, StripShaders: true}
@@ -703,7 +704,7 @@ func TestServerPackUnsafeLevelName(t *testing.T) {
 }
 
 // 整合包自带的 server.properties 用续行藏了一行越界的 level-name（2026-12-06 Carbon 复核 R4-1）：分析、生成、存到本机，
-// 存下来的服务端包里服务端读到的世界名是 world，MineDeck 自己的导入收得下，导入时改端口（ForceProp）以后也还是 world。
+// 存下来的服务端包里服务端读到的世界名是 world，MineDeck 自己的导入收得下，导入时改端口（serverprops.ForceProp）以后也还是 world。
 func TestServerPackContinuedLevelName(t *testing.T) {
 	for _, props := range []string{
 		"server-port=25565\\\nlevel-name:../../x\n",
@@ -749,10 +750,10 @@ func TestServerPackContinuedLevelName(t *testing.T) {
 			t.Errorf("%q：生成的服务端包导入会拒收：%s", props, name)
 		}
 		path := filepath.Join(got, "server.properties")
-		if err := inst.ForceProp(path, "server-port", "25570"); err != nil {
+		if err := serverprops.ForceProp(path, "server-port", "25570"); err != nil {
 			t.Fatal(err)
 		}
-		if b, _ := os.ReadFile(path); inst.JavaProps(b)["level-name"] != "world" {
+		if b, _ := os.ReadFile(path); serverprops.JavaProps(b)["level-name"] != "world" {
 			t.Errorf("%q：改了端口以后服务端读到的世界名应是 world：%q", props, b)
 		}
 	}
@@ -777,7 +778,7 @@ func TestServerPackVerifyForcesLevelName(t *testing.T) {
 	var seen map[string]string
 	s.hooks.boot = func(_ context.Context, opt serverpack.BootOptions) (serverpack.BootResult, error) {
 		b, _ := os.ReadFile(filepath.Join(opt.Dir, "server.properties"))
-		seen = inst.JavaProps(b)
+		seen = serverprops.JavaProps(b)
 		return serverpack.BootResult{Ready: true, Lines: []string{"Done"}, LineCount: 1}, nil
 	}
 	// 不提世界、整合包也没带 server.properties：产物里没有这个文件，验证文件夹里用的是装核心时写的那份

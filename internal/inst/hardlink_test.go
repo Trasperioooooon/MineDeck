@@ -11,6 +11,7 @@ import (
 
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/diskguard"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -61,7 +62,7 @@ func TestInPlaceWriteRejectsHardlinkAndAtomicWriteBreaksIt(t *testing.T) {
 		checkRestoreHardlink(t, zr, root, inside, origOutside, false)
 	})
 
-	// 3. 经替换写（UpdateProps → Props.Save → atomicfile.Write）：放行、外面原样、里面独立成链接数 1 的新文件。
+	// 3. 经替换写（UpdateProps → serverprops.Props.Save → atomicfile.Write）：放行、外面原样、里面独立成链接数 1 的新文件。
 	propsPath := filepath.Join(srvDir, "server.properties")
 	propsOut := filepath.Join(base, "outside-props.properties")
 	if err := os.WriteFile(propsOut, []byte("server-port=25565\n"), 0o644); err != nil {
@@ -70,7 +71,7 @@ func TestInPlaceWriteRejectsHardlinkAndAtomicWriteBreaksIt(t *testing.T) {
 	if err := os.Link(propsOut, propsPath); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdateProps(propsPath, func(p *Props) error {
+	if err := UpdateProps(propsPath, func(p *serverprops.Props) error {
 		p.Set("server-port", "25599")
 		return nil
 	}); err != nil {

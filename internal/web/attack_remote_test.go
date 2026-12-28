@@ -26,12 +26,12 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
-	"minedeck/internal/inst"
 	"minedeck/internal/java"
 	"minedeck/internal/mcp"
 	"minedeck/internal/modpack"
 	"minedeck/internal/ops"
 	"minedeck/internal/serverpack"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 	"minedeck/internal/tunnel"
 	"minedeck/internal/zipguard"
@@ -733,8 +733,8 @@ func TestAttack_T7_T8_TunnelPortLaunderingAndLocalIP(t *testing.T) {
 		// 第 2 步：即便磁盘上 server.properties 原本就写着 sentinelPort（例如迁移遗留、实例当前处于 stopped），
 		// RemoteAdmin 调 tunnel.add / tunnel.start / tunnel.autostart.set 指向被外部进程监听的 sentinelPort 仍必须 403！
 		instObj, _ := e.mgr.Get("生存服")
-		_ = inst.ForceProp(instObj.PropsPath(), "server-port", strconv.Itoa(sentinelPort))
-		t.Cleanup(func() { _ = inst.ForceProp(instObj.PropsPath(), "server-port", "25565") })
+		_ = serverprops.ForceProp(instObj.PropsPath(), "server-port", strconv.Itoa(sentinelPort))
+		t.Cleanup(func() { _ = serverprops.ForceProp(instObj.PropsPath(), "server-port", "25565") })
 
 		tunBody, _ := json.Marshal(map[string]any{
 			"provider":      "custom",
@@ -1198,7 +1198,7 @@ func TestAttack_T16_AIProposalPlaneAndPromptInjection(t *testing.T) {
 
 // TestAttack_T7B_PropsJavaKeyEscapeAndRunningPortOwnership 覆盖 R2-F3-Escape：
 // 1. Java Properties 转义键名（server\-port、server\u002dport、server-port:<p>、query\.port）在 props.set 中全部回 403；
-// 2. 既有磁盘 query.port 指向宿主机占用端口且 enable-query=false 时，单独开启 enable-query=true 仍按完整候选文件 JavaProps 拦下回 403；
+// 2. 既有磁盘 query.port 指向宿主机占用端口且 enable-query=false 时，单独开启 enable-query=true 仍按完整候选文件 serverprops.JavaProps 拦下回 403；
 // 3. Linux 下 AI 来源（SrcAssistant / SrcMCP）提交转义端口键在提案阶段即回 403 且零提案；
 // 4. 运行中实例按启动端口快照判定归属：运行期间磁盘 server.properties 被改为外部监听端口时，tunnel.add 仍回 403 拒止。
 func TestAttack_T7B_PropsJavaKeyEscapeAndRunningPortOwnership(t *testing.T) {
@@ -1256,7 +1256,7 @@ func TestAttack_T7B_PropsJavaKeyEscapeAndRunningPortOwnership(t *testing.T) {
 		}
 	}
 
-	// 3. 模拟导入包预置 enable-query=false + query.port=sentinelPort，单独开启 enable-query=true 必须被候选字节 JavaProps 拦下
+	// 3. 模拟导入包预置 enable-query=false + query.port=sentinelPort，单独开启 enable-query=true 必须被候选字节 serverprops.JavaProps 拦下
 	origProps, err := os.ReadFile(instObj.PropsPath())
 	if err != nil {
 		t.Fatal(err)

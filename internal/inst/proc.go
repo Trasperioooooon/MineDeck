@@ -24,6 +24,7 @@ import (
 	"minedeck/internal/mclog"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/procutil"
+	"minedeck/internal/serverprops"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
@@ -230,7 +231,7 @@ func (m *Manager) startInstance(i *Instance) error {
 				if became {
 					events.Publish("instance.ready", map[string]any{"instance": i.Name})
 					i.syncLanBroadcast()
-					if cmd := difficultyCommand(mc, javaPropsOf(i.PropsPath())); cmd != "" {
+					if cmd := difficultyCommand(mc, serverprops.JavaPropsOf(i.PropsPath())); cmd != "" {
 						i.Console.Append("[MineDeck] 26.1 起游戏只在新建世界时读 server.properties 的难度，按设置执行 " + cmd)
 						con := i.Console
 						go func() { // 不在读输出的这条线上等写入

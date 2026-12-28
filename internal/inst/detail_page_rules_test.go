@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 )
 
 func TestProxyRejectsScheduledBackup(t *testing.T) {
@@ -57,7 +58,7 @@ func TestPropsMOTDNewlineRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.properties")
 
-	p := &Props{}
+	p := &serverprops.Props{}
 	p.Set("motd", "§a第一行\n§b第二行")
 	p.Set("level-name", `world\!`)
 	if err := p.Save(path); err != nil {
@@ -75,18 +76,18 @@ func TestPropsMOTDNewlineRoundTrip(t *testing.T) {
 		t.Fatalf("motd 行应含字面量 \\n，实际: %q", lines[0])
 	}
 	// Java Properties 视角读出真换行
-	if got := javaPropsOf(path)["motd"]; got != "§a第一行\n§b第二行" {
+	if got := serverprops.JavaPropsOf(path)["motd"]; got != "§a第一行\n§b第二行" {
 		t.Fatalf("Java 视角 motd = %q", got)
 	}
-	// LoadProps 视角同样还原真换行，且 \\n 不被误解为换行
-	p2, err := LoadProps(path)
+	// serverprops.LoadProps 视角同样还原真换行，且 \\n 不被误解为换行
+	p2, err := serverprops.LoadProps(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := p2.Get("motd"); got != "§a第一行\n§b第二行" {
 		t.Fatalf("LoadProps motd = %q", got)
 	}
-	if got := ParseProps([]byte("motd=a\\\\nb\\nc\n")); func() string { v, _ := got.Get("motd"); return v }() != "a\\\\nb\nc" {
+	if got := serverprops.ParseProps([]byte("motd=a\\\\nb\\nc\n")); func() string { v, _ := got.Get("motd"); return v }() != "a\\\\nb\nc" {
 		v, _ := got.Get("motd")
 		t.Fatalf("双反斜杠后的 n 不应变成换行，实际 %q", v)
 	}

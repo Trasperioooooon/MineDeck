@@ -16,6 +16,7 @@ import (
 
 	"minedeck/internal/inst"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 )
 
 // Service 地图导入的入口：扫描结果、导入计划由它保管（绑定发起的人，过期清理），导入、换回旧图、启动时的恢复都从这里走。
@@ -226,7 +227,7 @@ func (s *Service) targetOf(name string) (*Target, *inst.Instance, error) {
 	b, err := os.ReadFile(i.PropsPath())
 	switch {
 	case err == nil:
-		t.Props = inst.JavaProps(b)
+		t.Props = serverprops.JavaProps(b)
 	case errors.Is(err, fs.ErrNotExist):
 	default:
 		return nil, nil, fmt.Errorf("读不了这台服务器的 server.properties：%w", err)

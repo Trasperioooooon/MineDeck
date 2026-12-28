@@ -16,6 +16,7 @@ import (
 	"minedeck/internal/errhint"
 	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -631,7 +632,7 @@ func (m *Manager) runAdopt(ctx context.Context, t *tasks.Task, req AdoptReq, sc 
 	}
 	if newPort > 0 {
 		old := propsPort(dir)
-		if err := ForceProp(filepath.Join(dir, "server.properties"), "server-port", strconv.Itoa(newPort)); err != nil {
+		if err := serverprops.ForceProp(filepath.Join(dir, "server.properties"), "server-port", strconv.Itoa(newPort)); err != nil {
 			restore()
 			return withReadOnlyFSSandboxDetail(fmt.Errorf("没能改 server.properties 里的端口：%w", err))
 		}
@@ -705,7 +706,7 @@ func checkChosenJava(path string, major int) error {
 
 // propsPort 文件夹里 server.properties 写的端口，按服务端的读法（同 Instance.Port）；没写、读不出来按服务端默认的 25565。
 func propsPort(dir string) int {
-	if v, ok := javaPropsOf(filepath.Join(dir, "server.properties"))["server-port"]; ok {
+	if v, ok := serverprops.JavaPropsOf(filepath.Join(dir, "server.properties"))["server-port"]; ok {
 		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
 			return n
 		}

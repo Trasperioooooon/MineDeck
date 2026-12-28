@@ -18,6 +18,7 @@ import (
 	"minedeck/internal/diskguard"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
 
@@ -373,7 +374,7 @@ func (m *Manager) runAdoptCopy(ctx context.Context, t *tasks.Task, req AdoptReq,
 	applyAdoptedPrevAndArgs(t, inst, sc, req, destDir, isArgs, true)
 	if req.Port > 0 && req.Port != propsPort(destDir) && kind != mcsrc.KindProxy {
 		old := propsPort(destDir)
-		if err := ForceProp(filepath.Join(destDir, "server.properties"), "server-port", strconv.Itoa(req.Port)); err != nil {
+		if err := serverprops.ForceProp(filepath.Join(destDir, "server.properties"), "server-port", strconv.Itoa(req.Port)); err != nil {
 			return fmt.Errorf("没能改 server.properties 里的端口：%w", err)
 		}
 		t.Logf("server.properties 里的端口从 %d 改成了 %d", old, req.Port)

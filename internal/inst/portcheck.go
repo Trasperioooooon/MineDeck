@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/serverprops"
 )
 
 // PortProbeHost 服务器没填 server-ip（所有网卡）时，开服前试绑端口用的地址；操作层的 port.check 也用它。
@@ -428,7 +429,7 @@ func startPort(i *Instance, jvm []string) (t bindTarget, ok bool) {
 	if mcsrc.KindOf(i.Core) == mcsrc.KindProxy {
 		return bindTarget{}, false
 	}
-	props := javaPropsOf(i.PropsPath())
+	props := serverprops.JavaPropsOf(i.PropsPath())
 	if v, has := props["server-port"]; has && strings.TrimSpace(v) == "0" {
 		return bindTarget{}, false
 	}

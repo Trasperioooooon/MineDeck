@@ -16,6 +16,7 @@ import (
 	"minedeck/internal/mclog"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/ops"
+	"minedeck/internal/serverprops"
 )
 
 // 游戏内聊天 AI（设计文档 §6，第四阶段）。
@@ -203,7 +204,7 @@ func (c *cat) gameChatOps() {
 				return nil, err
 			}
 			maxP := 20
-			if pr, err := inst.LoadProps(i.PropsPath()); err == nil {
+			if pr, err := serverprops.LoadProps(i.PropsPath()); err == nil {
 				if v, ok := pr.Get("max-players"); ok {
 					if n, e := strconv.Atoi(strings.TrimSpace(v)); e == nil && n > 0 {
 						maxP = n
@@ -347,7 +348,7 @@ func (c *cat) gameChatOps() {
 				listed[strings.ToLower(n)] = true
 			}
 			// 先改 server.properties 再发 whitelist on：服务器执行 whitelist on 时自己也会写这个文件，先后错开，不会两边同时写
-			err = inst.UpdatePropsContext(ctx, i.PropsPath(), func(props *inst.Props) error {
+			err = inst.UpdatePropsContext(ctx, i.PropsPath(), func(props *serverprops.Props) error {
 				props.Set("white-list", "true")
 				return nil
 			})

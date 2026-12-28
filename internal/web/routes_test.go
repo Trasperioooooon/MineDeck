@@ -23,6 +23,7 @@ import (
 	"minedeck/internal/ops"
 	"minedeck/internal/ops/catalog"
 	"minedeck/internal/secret"
+	"minedeck/internal/serverprops"
 	"minedeck/internal/tunnel"
 )
 
@@ -436,7 +437,7 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 	// 改动确实生效了（只看几处）
 	var props struct {
 		Data struct {
-			Pairs []inst.KV `json:"pairs"`
+			Pairs []serverprops.KV `json:"pairs"`
 		} `json:"data"`
 	}
 	_ = json.Unmarshal(e.call(t, "GET", ip+"/properties", "", 200).Body.Bytes(), &props)

@@ -42,6 +42,7 @@ commit、push、合并 PR 由主会话自行决定，被派来的 worker 不做�
 |---|---|
 | `cmd/minedeck/` | 程序入口、窗口、托盘 |
 | `internal/inst/` | 服务器的创建、启停、备份 |
+| `internal/serverprops/` | `server.properties` 的解析和读写 |
 | `internal/ops/` | 所有操作的目录和权限，界面、AI、MCP 都走这里 |
 | `internal/web/` | 接口；界面在 `internal/web/ui/`，无框架 |
 | `internal/dl/`、`internal/java/`、`internal/mcsrc/` | 下载、Java、各核心的版本来源 |
@@ -95,7 +96,7 @@ go build -o ..\MineDeck-dev\MineDeck.exe ./cmd/minedeck
 - Go 的空切片编成 JSON 是 `null`，前端会崩。后端给 `[]T{}`，前端也要兜底。
 - 接口的回答都包一层 `{ok, data}`，写假服务器时别漏。
 - 前端用 `h()` 建节点，用户和后端给的字走 `text`。非要拼 HTML 时先过 `esc()`。
-- 从 `server.properties` 读值做安全判断用 `inst.JavaProps`。外来文件落进服务器文件夹前过 `inst.IsControlFile`。
+- 从 `server.properties` 读值做安全判断用 `serverprops.JavaProps`。外来文件落进服务器文件夹前过 `inst.IsControlFile`。
 - 检查路径有没有越界用 `inst.RealPathStrict` 和 `inst.InsideReal`。Windows 的目录联接，标准库解不开。
 - 服务器文件夹的路径只用英文字符，有的核心不认中文路径。
 
