@@ -428,7 +428,7 @@ export function mount(ctx) {
   let litCount = 0;
   let prevProgKey = "";
   let xpFlashed = false;
-  let renderedLogCount = 0;
+  let renderedLog = null;
   let renderedCoverSig = "";
   let renderedQText = "";
   let renderedQTip = "";
@@ -580,7 +580,7 @@ export function mount(ctx) {
     litCount = 0;
     prevProgKey = "";
     xpFlashed = false;
-    renderedLogCount = 0;
+    renderedLog = null;
     renderedCoverSig = "";
     renderedQText = "";
     renderedQTip = "";
@@ -1039,22 +1039,46 @@ export function mount(ctx) {
 
   function paintLog(t) {
     const lines = Array.isArray(t.log) ? t.log : [];
-    if (lines.length < renderedLogCount) {
-      logList.replaceChildren();
-      renderedLogCount = 0;
-    }
-    if (lines.length === renderedLogCount) return;
-    const atBottom = logList.scrollTop + logList.clientHeight >= logList.scrollHeight - 8;
     const cut = logCut(t, lines.length);
     const legacy = !Array.isArray(t.logMeta) && !t.steps?.some(s => s.stepId);
-    const frag = document.createDocumentFragment();
-    for (let i = renderedLogCount; i < lines.length; i++) {
-      frag.appendChild(h("div", { class: logLineClass(lines[i], i, cut, legacy), text: String(lines[i]) }));
+    const prev = renderedLog;
+    if (prev && prev.cut?.index === cut?.index && prev.cut?.omittedCount === cut?.omittedCount &&
+        prev.legacy === legacy && prev.lines.length === lines.length && lines.every((line, i) => line === prev.lines[i])) return false;
+
+    const atBottom = logList.scrollTop + logList.clientHeight >= logList.scrollHeight - 8;
+    const old = prev?.lines || [];
+    // 保留上限内的尾部会前移。只移除这次淘汰的节点，保留正在阅读的行和选择范围。
+    const slide = cut && cut.index === prev?.cut?.index
+      ? Math.min(Math.max(0, cut.omittedCount - prev.cut.omittedCount), old.length - cut.index - 1) : 0;
+    if (slide) {
+      const marker = logList.children[cut.index];
+      const below = marker.getBoundingClientRect().bottom <= logList.getBoundingClientRect().top;
+      const height = logList.scrollHeight;
+      const top = logList.scrollTop;
+      for (let i = 0; i < slide; i++) marker.nextElementSibling.remove();
+      if (!atBottom && below) logList.scrollTop = Math.max(0, top - (height - logList.scrollHeight));
     }
+
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < lines.length; i++) {
+      const j = slide && i > cut.index ? i + slide : i;
+      if (j < old.length && lines[i] === old[j] && prev.legacy === legacy &&
+          (cut?.index === i) === (prev.cut?.index === j)) continue;
+      const cls = logLineClass(lines[i], i, cut, legacy);
+      if (j < old.length) {
+        const row = logList.children[i];
+        if (row.className !== cls) row.className = cls;
+        if (row.textContent !== lines[i]) row.textContent = String(lines[i]);
+      } else {
+        frag.appendChild(h("div", { class: cls, text: String(lines[i]) }));
+      }
+    }
+    while (logList.childElementCount > lines.length) logList.lastElementChild.remove();
     logList.appendChild(frag);
-    renderedLogCount = lines.length;
+    renderedLog = { lines, cut, legacy };
     if (atBottom) logList.scrollTop = logList.scrollHeight;
     if (logScroll) logScroll.paint();
+    return true;
   }
 
   // ---- 完成后分段（没装上的文件 / 提示 / 日志） ----
@@ -1944,7 +1968,6 @@ export function mount(ctx) {
       label: t.label || "",
       done: t.done || 0,
       total: t.total || 0,
-      logLen: (t.log || []).length,
       ended: !!t.ended,
     });
     if (progressSig !== lastSig) {
@@ -1963,8 +1986,8 @@ export function mount(ctx) {
     paintHead(t);
     paintSteps(t);
     paintProg(t);
+    if (paintLog(t)) lastActivityAt = Date.now();
     paintNote(t);
-    paintLog(t);
     paintTabs(t);
     paintPills(t);
 

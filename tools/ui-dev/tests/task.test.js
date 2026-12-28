@@ -47,6 +47,35 @@ module.exports = {
     }
   },
 
+  "任务日志滚动保留尾部，等长快照重置慢提示并保留阅读位置": async t => {
+    const send = (cut, tail, legacy = false) => t.state({ stage3: { tasks: { rolling: {
+      id: "rolling", title: "Vanilla", kind: "", steps: [],
+      log: ["head", `……（中间的 ${cut} 行太多，没有保留）……`, ...Array.from({ length: 80 }, (_, i) => "line " + (cut + i)), tail],
+      logMeta: legacy ? undefined : [{ index: 1, kind: "cut", omittedCount: cut }],
+    } } } });
+    await send(1, "A");
+    const page = await t.open("#/task/rolling", { query: "?slowMs=1200", reducedMotion: "reduce" });
+    await page.waitForSelector(".tk-slow");
+    const log = page.locator("#t-log");
+    await log.evaluate(el => {
+      el.scrollTop = el.scrollHeight / 2;
+      window.reading = el.children[50];
+      window.startY = window.reading.getBoundingClientRect().y - el.getBoundingClientRect().y;
+    });
+    await send(2, "B");
+    await page.waitForSelector('#t-log > :last-child:text-is("B")');
+    t.ok(!await page.isVisible("#t-note.is-open"), "等长日志有进展时重新计时");
+    t.ok(await log.evaluate(el => el.children[49] === window.reading &&
+      Math.abs(window.startY - window.reading.getBoundingClientRect().y + el.getBoundingClientRect().y) <= 1), "仍能读到原行");
+    await log.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await send(3, "C");
+    await page.waitForSelector('#t-log > :last-child:text-is("C")');
+    t.ok(await log.evaluate(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 1), "原来在底部时继续跟随");
+    await send(4, "D", true);
+    await page.waitForSelector('#t-log > :last-child:text-is("D")');
+    t.ok((await page.textContent("#t-log .is-cut")).includes("4"), "旧快照仍识别省略行");
+  },
+
   "任务快照：按字段显示名称、核心、进度、慢提示与日志省略行": async t => {
     const id = "typed-progress";
     const base = {
@@ -73,7 +102,7 @@ module.exports = {
       logMeta: [{ index: 1, kind: "cut", omittedCount: 3 }],
     });
     await t.until(async () => (await page.textContent(".tk-lbl")) === "1/2", "只显示进度补充内容");
-    t.eq(await page.locator(".tk-log-line").allTextContents(), base.log, "行数相同时沿用已有行，省略数不触发额外刷新");
+    t.eq(await page.locator(".tk-log-line").allTextContents(), ["……（已省略）", "cut 3", "line B", "line C"], "行数相同时更新省略行和尾部");
     await t.until(async () => (await page.getAttribute(".tk-slow", "data-tip")).includes("下载较慢"), "下载提示不用标签前缀");
     await send({
       steps: [{ stepId: "checkServer", name: "复制服务器文件", status: "running" }],
