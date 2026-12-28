@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -128,7 +129,27 @@ func (c *cat) wireStage3TunnelCreator() {
 	if c.Mgr == nil {
 		return
 	}
-	c.Mgr.SetTunnelCreator(c.createInstanceTunnel)
+	c.Mgr.SetTunnelCreator(adaptTunnelCreator(c.createInstanceTunnel))
+}
+
+func adaptTunnelCreator(create inst.TunnelCreator) inst.TunnelCreator {
+	return func(ctx context.Context, i *inst.Instance, req inst.CreateTunnelReq) error {
+		err := create(ctx, i, req)
+		var platformErr *frpacct.OnPlatformError
+		if !errors.As(err, &platformErr) {
+			return err
+		}
+		var result inst.TunnelCreationResult
+		switch platformErr.Kind {
+		case frpacct.OnPlatformCreated, frpacct.OnPlatformCreatedNoID:
+			result = inst.TunnelCreated
+		case frpacct.OnPlatformMaybe:
+			result = inst.TunnelMaybeCreated
+		default:
+			return err
+		}
+		return &inst.TunnelSetupError{Err: err, PlatformResult: result, Detail: platformErr.Error()}
+	}
 }
 
 func (c *cat) createInstanceTunnel(ctx context.Context, i *inst.Instance, req inst.CreateTunnelReq) error {
