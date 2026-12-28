@@ -32,16 +32,24 @@ class _BackupsState extends RecordsState<BackupsPage, List<Backup>> {
   @override
   Widget build(BuildContext context) {
     final w = context.w;
-    final running = busy;
+    // 离开后再回来，这一次备份可能还在进行。
+    final running = writing || machine.pending[server] == 'backup';
     return Screen(
       title: w.backups,
       refresh: load,
       actions: [
-        // 备份进行中按钮锁住，连点不会重复提交；write 内部同样按 busy 拒绝。
+        // 进行中锁住，连点不会重复提交。同一台服务器在启停时也不能备份。
         if (running)
           Pill(w.backupRunning, big: true)
         else
-          Pill(w.backupNow, icon: 'archive', tone: Tone.solid, big: true, onTap: () => write('backup')),
+          Pill(
+            w.backupNow,
+            icon: 'archive',
+            tone: Tone.solid,
+            big: true,
+            busy: busy,
+            onTap: () => write('backup'),
+          ),
       ],
       children: shown(
         (list) => [

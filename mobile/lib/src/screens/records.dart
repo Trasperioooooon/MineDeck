@@ -30,7 +30,7 @@ abstract class RecordsState<W extends StatefulWidget, T> extends State<W> {
   bool get poll => false;
 
   int get _changes => machine.changes[server] ?? 0;
-  bool get busy => writing || machine.pending.contains(server);
+  bool get busy => writing || machine.pending.containsKey(server);
 
   @override
   void didChangeDependencies() {

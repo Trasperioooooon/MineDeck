@@ -147,7 +147,8 @@ class HostPage extends StatelessWidget {
           ]),
           const SizedBox(height: 4),
         ],
-        if (m.ready) ...[
+        // 断线后列出已知的服务器，状态写未知。
+        if (m.ready || m.servers.isNotEmpty) ...[
           Cap(w.navServers),
           if (m.servers.isEmpty)
             Blank(w.hostNoServers)
@@ -235,8 +236,10 @@ class HostPage extends StatelessWidget {
     }
     // 本机记录已在断开时移除，无论远端注销是否成功都退出这一页。
     if (!context.mounted) return;
-    Navigator.of(context).pop();
-    if (problem != null && context.mounted) await showIssue(context, problem);
+    final nav = Navigator.of(context);
+    nav.popUntil((route) => route.isFirst);
+    final home = nav.context;
+    if (problem != null && home.mounted) await showIssue(home, problem);
   }
 }
 

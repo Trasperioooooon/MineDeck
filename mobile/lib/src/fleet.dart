@@ -43,7 +43,7 @@ class Machine {
   DeckError? error;
   List<Game> servers = const [];
   Addresses addresses = const Addresses();
-  final Set<String> pending = {};
+  final Map<String, String> pending = {}; // 正在执行操作的服务器和操作名，同一台服务器一次只接受一个
   final Map<String, int> changes = {}; // 每台服务器的备份和名单改过几次，页面据此判断列表是否过时
   final Map<String, String> drafts = {};
   int? _handle;
@@ -720,7 +720,8 @@ class Fleet extends ChangeNotifier {
   Future<void> perform(Machine m, String server, String action, {String? value}) async {
     final version = m._generation;
     if (!m.ready || m.game(server) == null) throw const DeckError('closed');
-    if (!m.pending.add(server)) throw const DeckError('busy');
+    if (m.pending.containsKey(server)) throw const DeckError('busy');
+    m.pending[server] = action;
     _changed();
     try {
       if (m.local) {

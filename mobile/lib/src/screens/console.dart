@@ -115,7 +115,7 @@ class _ConsoleState extends State<ConsolePage> {
         command.isEmpty ||
         !host.ready ||
         game?.running != true ||
-        host.pending.contains(widget.name)) {
+        host.pending.containsKey(widget.name)) {
       return;
     }
     setState(() => sending = true);
@@ -329,7 +329,7 @@ class _ConsoleState extends State<ConsolePage> {
             builder: (context, value, _) => IconKey(
               'arrowUp',
               w.consoleSend,
-              running && !sending && value.text.trim().isNotEmpty && !host.pending.contains(widget.name)
+              running && !sending && value.text.trim().isNotEmpty && !host.pending.containsKey(widget.name)
                   ? _send
                   : null,
               tint: true,

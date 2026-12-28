@@ -112,7 +112,7 @@ String gameKind(Game g) => '${g.coreLabel} ${g.mc}'.trim();
 
 /// 手机上的导出和远端的启停都会占住这台服务器，期间不再接受别的操作。
 bool isBusy(BuildContext context, Machine m, Game g) =>
-    m.pending.contains(g.name) || m.local && context.fleet.local!.busy;
+    m.pending.containsKey(g.name) || m.local && context.fleet.local!.busy;
 
 /// 「12/28 07:25」，不是今年的带年份。
 String shortTime(BuildContext context, String raw) {

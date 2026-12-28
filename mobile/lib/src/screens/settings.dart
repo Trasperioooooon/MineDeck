@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart' show MaterialLocalizations, showLicensePage;
 import 'package:flutter/widgets.dart';
 
 import '../app.dart' show languages;
@@ -87,7 +88,17 @@ class SettingsPage extends StatelessWidget {
     (sheet) => SheetBody(
       title: 'MineDeck',
       keys: [SheetDismiss(sheet.w.actionClose, big: true)],
-      children: [SheetText(sheet.w.aboutNote)],
+      children: [
+        SheetText(sheet.w.aboutNote),
+        const SizedBox(height: 12),
+        // 依赖和字体的许可要随应用提供。页面和文字都用框架自带的，已有六种语言。
+        Line(
+          MaterialLocalizations.of(sheet).viewLicensesButtonLabel,
+          icon: 'doc',
+          mute: true,
+          onTap: () => showLicensePage(context: sheet, applicationName: 'MineDeck'),
+        ),
+      ],
     ),
   );
 }

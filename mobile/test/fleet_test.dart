@@ -369,7 +369,7 @@ void main() {
     final second = fleet.perform(m, '松林生存服', 'command', value: 'list');
     old.complete(null);
     await expectLater(first, throwsA(isA<DeckError>()));
-    final busy = m.pending.contains('松林生存服');
+    final busy = m.pending.containsKey('松林生存服');
     current.complete(null);
     await second;
     expect(busy, isTrue);

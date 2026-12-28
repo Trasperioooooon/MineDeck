@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart' show TextField;
+import 'package:flutter/material.dart' show LicensePage, MaterialLocalizations, TextField;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +10,7 @@ import 'package:minedeck_mobile/src/app.dart';
 import 'package:minedeck_mobile/src/fleet.dart';
 import 'package:minedeck_mobile/src/kit/controls.dart';
 import 'package:minedeck_mobile/src/kit/routes.dart';
+import 'package:minedeck_mobile/src/kit/sheet.dart';
 import 'package:minedeck_mobile/src/kit/skin.dart';
 import 'package:minedeck_mobile/src/kit/surfaces.dart';
 import 'package:minedeck_mobile/src/local_host.dart';
@@ -131,7 +132,35 @@ void main() {
     });
   });
 
+  testWidgets('断线后，开服机详情仍列出服务器，状态写未知', (tester) async {
+    final bridge = FixtureBridge();
+    await show(tester, Fleet(bridge, MemoryVault(hosts: true)));
+    await tap(tester, find.text('开服机').last);
+    await tap(tester, inPage(HostsPage, find.text('家里的电脑')));
+    bridge.failure = 'unreachable';
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(inPage(HostPage, find.text('松林生存服')), findsOneWidget);
+    expect(inPage(HostPage, find.text('状态未知')), findsNWidgets(2));
+    expect(inPage(HostPage, find.text('启动')), findsNothing);
+    expect(find.widgetWithText(Pill, '重新连接'), findsOneWidget);
+    await finish(tester);
+  });
+
   group('设置', () {
+    testWidgets('「关于」里能打开开源许可', (tester) async {
+      await show(tester, Fleet(FixtureBridge(), MemoryVault()));
+      await tap(tester, find.text('设置').last);
+      await tap(tester, inPage(SettingsPage, find.text('关于 MineDeck')));
+      final licenses = MaterialLocalizations.of(tester.element(find.byType(SheetBody)));
+      // 许可列表读取期间有转圈，不等动画停下。
+      await tester.tap(find.text(licenses.viewLicensesButtonLabel));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(LicensePage), findsOneWidget);
+      await finish(tester);
+    });
+
     testWidgets('明暗、配色、放大文字、语言立即生效并写入存储', (tester) async {
       final bridge = FixtureBridge();
       final vault = MemoryVault(hosts: true);
@@ -288,6 +317,36 @@ void main() {
       await tester.pumpAndSettle();
       expect(inPage(BackupsPage, find.text('world.zip')), findsOneWidget);
       expect(inPage(BackupsPage, find.byType(PixelBar)), findsNothing);
+      expect(find.widgetWithText(Pill, '立即备份'), findsOneWidget);
+      await finish(tester);
+    });
+
+    testWidgets('启停期间不能备份，也不写成正在备份。备份期间离开再回来仍显示进行中', (tester) async {
+      final bridge = FixtureBridge();
+      final fleet = Fleet(bridge, MemoryVault(hosts: true));
+      await show(tester, fleet);
+      await openBackups(tester);
+      bridge.heldOp = 'restart';
+      var held = bridge.hold = Completer();
+      final restart = fleet.perform(fleet.hosts.first, '松林生存服', 'restart');
+      await tester.pump();
+      expect(find.widgetWithText(Pill, '正在备份'), findsNothing);
+      expect(tester.widget<Pill>(find.widgetWithText(Pill, '立即备份')).busy, isTrue);
+      held.complete(null);
+      await restart;
+      await tester.pumpAndSettle();
+
+      bridge.heldOp = 'backup';
+      held = bridge.hold = Completer();
+      await tester.tap(find.widgetWithText(Pill, '立即备份'));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tap(tester, inPage(ServerPage, find.text('备份')));
+      expect(find.widgetWithText(Pill, '正在备份'), findsOneWidget);
+      bridge.heldOp = null;
+      held.complete(null);
+      await tester.pumpAndSettle();
       expect(find.widgetWithText(Pill, '立即备份'), findsOneWidget);
       await finish(tester);
     });
