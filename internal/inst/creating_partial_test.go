@@ -65,17 +65,23 @@ func TestRestoreMarkerOnlyOnOriginalUnregisteredDir(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if file == "replacement" {
-				if err := os.Rename(dir, dir+"-moved"); err != nil {
-					t.Fatal(err)
+			err = removeMarkedDir(dir, "partial", original, func(path string) error {
+				if file == "replacement" {
+					if err := os.Rename(path, dir+"-moved"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Mkdir(path, 0755); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					writeTree(t, path, map[string]string{file: "keep"})
 				}
-				if err := os.Mkdir(dir, 0755); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				writeTree(t, dir, map[string]string{file: "keep"})
+
+				return fs.ErrPermission
+			})
+			if !errors.Is(err, fs.ErrPermission) {
+				t.Fatal("原始错误丢失")
 			}
-			restoreCreatingMarker(dir, "partial", original)
 			b, err := os.ReadFile(filepath.Join(dir, CreatingMarker))
 			if file == CreatingMarker {
 				if err != nil || string(b) != "keep" {
