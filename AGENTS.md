@@ -22,11 +22,12 @@ commit、push、合并 PR 由主会话自行决定，被派来的 worker 不做�
 - 重要改动经过另一家模型的独立审查，没有未解决的 blocking 意见。
 - 作者没有说过暂缓。
 
-## Commit message 和文档
+## Commit message、文档和注释
 
 - Commit message 采用 [Conventional Commits](https://www.conventionalcommits.org/)：`type(scope): 摘要`。`type` 取 `feat`、`fix`、`refactor`、`perf`、`test`、`docs`、`build`、`ci`、`chore`，`scope` 取包名或模块名，例如 `fix(tunnel): 修复并发启动时 frpc 替换的 race condition`。
 - 正文说明 what、why 和影响范围，有 breaking change 单独写明。动笔前核对实际 diff，不写代码里没有的内容。PR 描述另写验证方式和已知限制。
-- 文档、日志和 PR 描述使用正式、准确的工程语言，不用口语。术语可以保留英文，不必硬译。
+- 文档、日志、commit message、PR 描述和代码注释使用规范的工程术语，不用口语和自造的说法。术语可以保留英文，不必硬译；同一个概念全仓库用同一个词。
+- 简洁，同时让没参与过的人看得懂：先写结论，一句只说一件事；不常见的术语和缩写第一次出现时用半句话说明；不为了简短省掉原因、条件和限制。
 - 界面文案不适用本节，见「界面和文案」。
 
 ## 仓库是公开的
@@ -81,6 +82,9 @@ go build -o ..\MineDeck-dev\MineDeck.exe ./cmd/minedeck
 ## 写代码
 
 - 先找有没有现成的实现，不写第二份。函数太长就拆。
+- 高内聚、低耦合：一个包或模块只负责一类事，新功能单独建包，不往 `internal/inst` 这类已经很大的包里加。
+- 依赖只朝一个方向：界面 → `internal/web` → `internal/ops` → 功能包 → 底层工具包，下层不引用上层。跨包只用对方公开的接口，不判断对方内部的错误类型和数据格式。
+- 改动牵连到和目的无关的模块时，先查清原因，在 PR 描述里说明；不为了拆而拆，总是一起改的代码留在一起。
 - 注释写为什么这样做，不引用仓库里查不到的编号。测试文件按功能起名，不按评审轮次。
 - 产品代码里不再新增只给测试用的导出函数。
 - 修一处毛病时，先在全仓库找同类写法，一起处理。
