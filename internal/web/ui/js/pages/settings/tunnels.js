@@ -1891,8 +1891,19 @@ export function mount(ctx) {
     backBtn.focus({ preventScroll: true });
 
     const atBottom = () => lgLogEl.scrollTop + lgLogEl.clientHeight >= lgLogEl.scrollHeight - 6;
-    let restoreTop = null;
-    stopLogStream = ctx.stream(`/api/tunnels/${encodeURIComponent(t.id)}/console`, data => {
+    let restoreTop = null, stopSettle = null;
+    function cancelSettle() {
+      stopSettle?.();
+      stopSettle = null;
+    }
+    // 后端没有回放结束标记。按控制台的间隔判断空回放和短回放，避免后续实时日志跳回旧位置。
+    function waitForReplay() {
+      cancelSettle();
+      if (restoreTop !== null) {
+        stopSettle = ctx.timer(() => { restoreTop = stopSettle = null; }, 100);
+      }
+    }
+    const stop = ctx.stream(`/api/tunnels/${encodeURIComponent(t.id)}/console`, data => {
       if (!lgLogEl || st.lgId !== t.id) return;
       const line = typeof data === "string" ? data : (data && typeof data.line === "string" ? data.line : JSON.stringify(data));
       if (!line) return;
@@ -1903,18 +1914,22 @@ export function mount(ctx) {
         // 历史可能分批送达。滚动范围恢复前先跟到底部，用户主动向上滚动时停止恢复。
         if (atEnd) lgLogEl.scrollTop = restoreTop;
         if (!atEnd || !atBottom()) restoreTop = null;
+        waitForReplay();
       } else if (atEnd) lgLogEl.scrollTop = lgLogEl.scrollHeight;
       logScroll.paint();
     }, {
       onOpen() {
         // 每次连接都从头回放。等重连成功再清掉上一份，空回放也要恢复空状态。
         if (!lgLogEl || st.lgId !== t.id) return;
-        restoreTop = atBottom() ? null : lgLogEl.scrollTop;
+        if (!atBottom()) restoreTop = lgLogEl.scrollTop;
+        waitForReplay();
         lgLogEl.replaceChildren();
         lgEmptyEl.hidden = false;
         logScroll.paint();
       },
+      onError: cancelSettle, // 回放中途再次断开，留到下次连接时继续恢复阅读位置。
     });
+    stopLogStream = () => { cancelSettle(); stop(); };
   }
 
   function closeLog(silent = false) {

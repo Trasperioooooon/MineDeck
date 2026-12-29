@@ -33,6 +33,48 @@ module.exports = {
     }
   },
 
+  ...Object.fromEntries(["空", "较短", "中途断线"].map(mode => [
+    "隧道日志回放" + mode + "后，实时输出和再次重连使用正确的滚动位置",
+    async t => {
+      await t.state({ tunnels: [{ id: "log", provider: "openfrp", name: "测试隧道", localPort: 25565 }] });
+      const page = await t.open("#/settings/tunnels");
+      // 保留原生连接，向同一个流补发仿真后端没有的分批回放和实时事件。
+      await page.evaluate(() => {
+        window.EventSource = class extends EventSource {
+          constructor(url) {
+            super(url);
+            if (url.includes("/tunnels/log/console")) window.logStream = this;
+          }
+        };
+        window.pushLines = count => {
+          for (let i = 0; i < count; i++)
+            logStream.dispatchEvent(new MessageEvent("message", { data: JSON.stringify("日志 " + i) }));
+        };
+      });
+      await page.click('.stn-row[data-t="log"] [data-a="log"]');
+      await page.waitForFunction(() => window.logStream && document.querySelector(".stn-log")?.textContent.includes("start proxy success"));
+      const log = page.locator(".stn-log");
+      await log.evaluate((el, mode) => {
+        pushLines(80);
+        el.scrollTop = 90;
+        logStream.dispatchEvent(new Event("open"));
+        if (mode !== "空") pushLines(2);
+        if (mode === "中途断线") {
+          logStream.dispatchEvent(new Event("error"));
+          logStream.dispatchEvent(new Event("open"));
+          pushLines(80);
+        }
+      }, mode);
+      if (mode === "中途断线") {
+        t.eq(await log.evaluate(el => el.scrollTop), 90, "回放中断后仍能回到原来的位置");
+      } else {
+        await page.waitForTimeout(300);
+        await page.evaluate(() => pushLines(80));
+        t.ok(await log.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 2), "后续实时日志自动跟到底部");
+      }
+    },
+  ])),
+
   "隧道日志重连按整份历史替换，保留相同的行和阅读位置，空历史清屏": async t => {
     await t.state({ tunnels: [{ id: "log", provider: "openfrp", name: "测试隧道", localPort: 25565 }] });
     const page = await t.open("#/settings/tunnels");
