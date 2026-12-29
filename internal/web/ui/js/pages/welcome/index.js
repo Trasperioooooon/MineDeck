@@ -7,7 +7,7 @@
 
 import { api } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
-import { esc, h, languagePicker } from "../../core/dom.js";
+import { esc, h, language, languagePicker, tr, trNodes } from "../../core/dom.js";
 import { SHARED, env } from "../../core/env.js";
 import { cancelTween, easeFn, ms, play, reduced, tweenPx } from "../../core/motion.js";
 import { attachVScroll } from "../../kit/scroll.js";
@@ -23,99 +23,123 @@ import * as defender from "../../parts/defender.js";
 
 export const styles = ["pages/welcome.css"];
 
-// 协议全文：作者 11-29 新版《用户服务协议与免责声明》，逐字照抄 design-system/redesign/welcome.js 的 TERMS。
-const TERMS = `<p>在下载、安装或使用 MineDeck（以下简称“本软件”）前，请仔细阅读本协议。<b class="wl-em">您点击同意或实际使用本软件，即视为您已充分理解并同意接受本协议的全部约束。</b></p>`
-  + `<p>本软件为开源、免费的 Minecraft Java 版服务端部署与管理辅助工具，仅从 Mojang、PaperMC 等公开上游渠道获取服务端程序并在本地配置运行环境。<b>本软件不包含、不托管亦不分发任何游戏客户端，不修改游戏程序本体，亦不提供任何绕过或破解正版验证的功能。</b></p>`
-  + `<ol>`
-  + `<li><b>非官方声明与主体说明</b>：本软件为独立开源项目，由个人作者发起并由开源社区贡献者共同参与开发与维护；随迹（杭州）信息技术有限公司仅为其提供官网托管、合规备案及相关基础设施支持，不改变本软件的社区开源属性。本项目及上述各方与 Mojang Studios、Microsoft 及网易公司（中国大陆地区《我的世界》运营方）均无任何隶属、合作、赞助或授权关系。<i lang="en">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</i> “Minecraft”及相关商标归其各自权利人所有。</li>`
-  + `<li><b>第三方协议遵守</b>：使用本软件搭建与运行服务端，您须严格遵守 <b>Minecraft 最终用户许可协议（EULA）</b>、Microsoft 服务协议及上游服务端项目的相关条款。本软件仅适配国际 Java 版服务端架构，与中国版《我的世界》账号体系互不相通；如涉及中国版相关服务，请另行遵守网易用户协议。</li>`
-  + `<li><b>正版合规与参数配置</b>：本项目强烈建议您使用正版授权账号并开启正版验证。本软件仅提供对服务端原生配置文件的标准参数管理接口，不对任何规避验证的行为提供支持或引导；是否调整离线模式等配置由您自行决定并独立承担全部法律与安全后果。</li>`
-  + `<li><b>第三方服务与对外运营责任</b>：本软件不对其引导下载或接入的第三方服务端核心、运行环境及内网穿透工具的可用性、合法性与安全性作任何担保。当您通过公网映射或内网穿透向他人开放服务器时，您即作为该服务器的实际运营者，须独立遵守所在地法律法规（含网络安全、数据合规及未成年人保护相关规定），并对服务器内容与运营行为承担全部责任。</li>`
-  + `<li><b>开源许可与责任限制</b>：本软件源代码遵循 <b>GNU AGPL-3.0</b> 协议按“现状（AS IS）”提供，不附带任何明示或默示担保；本协议不构成对 AGPL-3.0 所赋予源代码权利的额外限制。在法律允许的最大范围内，因使用或无法使用本软件引发的任何数据丢失、账号异常、设备故障或其他直接/间接损失，项目作者、全体社区贡献者及随迹（杭州）信息技术有限公司均不承担赔偿责任。</li>`
-  + `</ol>`;
+export const packs = ["welcome"];
 
-const OPTS = [
-  { value: "auto", label: "自动（推荐）", tip: "下载服务端核心、模组与软件更新前测试国内镜像与官方源的速度，优先使用较快的线路，下载中速度持续过慢时自动切换；依赖库、版本列表与 Java 优先使用国内镜像。\n测速与下载一样直接连接各下载站，结果仅保存在本机内存中，MineDeck 不收集、不上传任何结果。" },
-  { value: "mirror", label: "仅国内镜像", tip: "仅使用国内镜像（BMCLAPI、国内高校镜像站、MCIM、MineDeck 官网下载站）；Paper、Purpur、Leaves、Mohist 无国内镜像，仍从官方下载" },
-  { value: "official", label: "仅官方源", tip: "仅使用官方源（Mojang、Forge、Adoptium、Modrinth、GitHub 等），海外网络适用" },
-];
-const SRC_TIP = "下载服务端核心、Java、模组与插件以及 MineDeck 更新时使用的线路，此处的选择同时应用于全部下载。\n之后可在「设置 → 下载与网络」中分别调整。";
-const PATH_TIP = "每台服务器独立占用一个子文件夹。如需存放至 D 盘等大容量分区，可在底部导航「设置 → 存储位置」中更改。";
-// Linux 无界面版：服务单元只许写数据目录（ReadWritePaths），存储位置页也不给选文件夹（作者 12-16 定），不说能去那里改
-const PATH_TIP_LINUX = "每台服务器独立占用一个子文件夹。Linux 版的服务器放在数据目录里（MineDeck 服务只能写入数据目录），存放位置不能在界面上更改。";
+// 仅由页面创建段落、列表和强调节点。词包不能提供 HTML。
+function terms() {
+  const first = [
+    h("p", null, trNodes("welcome.terms.consent", "在下载、安装或使用 MineDeck（以下简称“本软件”）前，请仔细阅读本协议。{emphasis}", {
+      emphasis: h("b", { class: "wl-em" }, tr("welcome.terms.consent.emphasis", "您点击同意或实际使用本软件，即视为您已充分理解并同意接受本协议的全部约束。")),
+    })),
+    h("p", null, trNodes("welcome.terms.scope", "本软件为开源、免费的 Minecraft Java 版服务端部署与管理辅助工具，仅从 Mojang、PaperMC 等公开上游渠道获取服务端程序并在本地配置运行环境。{emphasis}", {
+      emphasis: h("b", null, tr("welcome.terms.scope.emphasis", "本软件不包含、不托管亦不分发任何游戏客户端，不修改游戏程序本体，亦不提供任何绕过或破解正版验证的功能。")),
+    })),
+  ];
+  const items = [
+    h("li", null, trNodes("welcome.terms.disclaimer", "{title}：本软件为独立开源项目，由个人作者发起并由开源社区贡献者共同参与开发与维护；随迹（杭州）信息技术有限公司仅为其提供官网托管、合规备案及相关基础设施支持，不改变本软件的社区开源属性。本项目及上述各方与 Mojang Studios、Microsoft 及网易公司（中国大陆地区《我的世界》运营方）均无任何隶属、合作、赞助或授权关系。{notice} “Minecraft”及相关商标归其各自权利人所有。", {
+      title: h("b", null, tr("welcome.terms.disclaimer.title", "非官方声明与主体说明")),
+      notice: h("i", { lang: "en", text: "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT." }),
+    })),
+    h("li", null, trNodes("welcome.terms.upstream", "{title}：使用本软件搭建与运行服务端，您须严格遵守 {eula}、Microsoft 服务协议及上游服务端项目的相关条款。本软件仅适配国际 Java 版服务端架构，与中国版《我的世界》账号体系互不相通；如涉及中国版相关服务，请另行遵守网易用户协议。", {
+      title: h("b", null, tr("welcome.terms.upstream.title", "第三方协议遵守")),
+      eula: h("b", null, tr("welcome.terms.upstream.eula", "Minecraft 最终用户许可协议（EULA）")),
+    })),
+    h("li", null, trNodes("welcome.terms.authentication", "{title}：本项目强烈建议您使用正版授权账号并开启正版验证。本软件仅提供对服务端原生配置文件的标准参数管理接口，不对任何规避验证的行为提供支持或引导；是否调整离线模式等配置由您自行决定并独立承担全部法律与安全后果。", {
+      title: h("b", null, tr("welcome.terms.authentication.title", "正版合规与参数配置")),
+    })),
+    h("li", null, trNodes("welcome.terms.network", "{title}：本软件不对其引导下载或接入的第三方服务端核心、运行环境及内网穿透工具的可用性、合法性与安全性作任何担保。当您通过公网映射或内网穿透向他人开放服务器时，您即作为该服务器的实际运营者，须独立遵守所在地法律法规（含网络安全、数据合规及未成年人保护相关规定），并对服务器内容与运营行为承担全部责任。", {
+      title: h("b", null, tr("welcome.terms.network.title", "第三方服务与对外运营责任")),
+    })),
+    h("li", null, trNodes("welcome.terms.license", "{title}：本软件源代码遵循 {license} 协议按“现状（AS IS）”提供，不附带任何明示或默示担保；本协议不构成对 AGPL-3.0 所赋予源代码权利的额外限制。在法律允许的最大范围内，因使用或无法使用本软件引发的任何数据丢失、账号异常、设备故障或其他直接/间接损失，项目作者、全体社区贡献者及随迹（杭州）信息技术有限公司均不承担赔偿责任。", {
+      title: h("b", null, tr("welcome.terms.license.title", "开源许可与责任限制")),
+      license: h("b", { text: "GNU AGPL-3.0" }),
+    })),
+  ];
+  return [...first, h("ol", null, items)];
+}
 
-const LOC_TIP = "MineDeck 会在程序所在的文件夹中建立 servers、backups、runtimes、cache 等文件夹，服务器存档、备份与 Java 都保存在其中，体积较大且需要长期保留。";
-const LOC_TEXT = {
-  desktop: {
-    why: "桌面上的文件容易在整理时被移走或误删",
-    tip: "桌面上会直接多出这几个文件夹，整理桌面时容易被一并移走或删除。",
-  },
-  downloads: {
-    why: "「下载」文件夹常被定期清理",
-    tip: "Windows 的存储感知和各类清理软件常会清空「下载」文件夹，服务器与备份可能被一并删除。",
-  },
-  documents: {
-    why: "「文档」文件夹易与其他文件混放",
-    tip: "「文档」文件夹常被同步或整体备份，体积较大的服务器文件会一并占用空间，也容易与其他文件混在一起。",
-  },
-  root: {
-    why: "盘根目录下的文件易与其他文件混放",
-    tip: "盘根目录下会直接多出这几个文件夹，容易与其他程序的文件混在一起。",
-  },
-  temp: {
-    why: "正从压缩包中直接运行，关闭后文件可能被删除",
-    tip: "从压缩包中直接双击打开时，程序运行在解压软件的临时文件夹中，关闭后该文件夹可能被删除，服务器与备份会一起丢失。",
-  },
-  onedrive: {
-    why: "此文件夹由 OneDrive 同步，服务器文件会被持续上传",
-    tip: "OneDrive 会持续上传服务器存档与备份，占用网络和云空间；服务器运行时文件不断变化，也容易产生同步冲突。",
-  },
-};
+function welcomeCopy() {
+  const OPTS = [
+    { value: "auto", label: tr("welcome.source.auto", "自动（推荐）"), tip: tr("welcome.source.autoTip", "下载服务端核心、模组与软件更新前测试国内镜像与官方源的速度，优先使用较快的线路，下载中速度持续过慢时自动切换；依赖库、版本列表与 Java 优先使用国内镜像。\n测速与下载一样直接连接各下载站，结果仅保存在本机内存中，MineDeck 不收集、不上传任何结果。") },
+    { value: "mirror", label: tr("welcome.source.mirror", "仅国内镜像"), tip: tr("welcome.source.mirrorTip", "仅使用国内镜像（BMCLAPI、国内高校镜像站、MCIM、MineDeck 官网下载站）；Paper、Purpur、Leaves、Mohist 无国内镜像，仍从官方下载") },
+    { value: "official", label: tr("welcome.source.official", "仅官方源"), tip: tr("welcome.source.officialTip", "仅使用官方源（Mojang、Forge、Adoptium、Modrinth、GitHub 等），海外网络适用") },
+  ];
+  const SRC_TIP = tr("welcome.source.description", "下载服务端核心、Java、模组与插件以及 MineDeck 更新时使用的线路，此处的选择同时应用于全部下载。\n之后可在「设置 → 下载与网络」中分别调整。");
+  const PATH_TIP = tr("welcome.source.perServer", "每台服务器独立占用一个子文件夹。如需存放至 D 盘等大容量分区，可在底部导航「设置 → 存储位置」中更改。");
+  // Linux 无界面版：服务单元只许写数据目录（ReadWritePaths），存储位置页也不给选文件夹（作者 12-16 定），不说能去那里改
+  const PATH_TIP_LINUX = tr("welcome.source.storageTip", "每台服务器独立占用一个子文件夹。Linux 版的服务器放在数据目录里（MineDeck 服务只能写入数据目录），存放位置不能在界面上更改。");
 
-const DD_TEXT = {
-  none: {
-    t: "未找到 D 盘，默认放在 C 盘",
-    tip: "这台电脑没有 D 盘，默认放在 C 盘的 MineDeck 文件夹，可点「更改位置…」选择其他位置。",
-  },
-  usb: {
-    t: "D 盘不是本机硬盘，默认放在 C 盘",
-    tip: "D 盘是 U 盘、移动硬盘或网络位置，拔出或断开后服务器将无法使用，因此默认放在 C 盘。",
-  },
-  low: {
-    t: "D 盘空间不足，默认放在 C 盘",
-    tip: "D 盘剩余空间少于 10 GB，因此默认放在 C 盘。",
-  },
-};
+  const LOC_TIP = tr("welcome.source.defaultPath", "MineDeck 会在程序所在的文件夹中建立 servers、backups、runtimes、cache 等文件夹，服务器存档、备份与 Java 都保存在其中，体积较大且需要长期保留。");
+  const LOC_TEXT = {
+    desktop: {
+      why: tr("welcome.location.desktop", "桌面上的文件容易在整理时被移走或误删"),
+      tip: tr("welcome.location.desktopHelp", "桌面上会直接多出这几个文件夹，整理桌面时容易被一并移走或删除。"),
+    },
+    downloads: {
+      why: tr("welcome.location.downloads", "「下载」文件夹常被定期清理"),
+      tip: tr("welcome.location.downloadsHelp", "Windows 的存储感知和各类清理软件常会清空「下载」文件夹，服务器与备份可能被一并删除。"),
+    },
+    documents: {
+      why: tr("welcome.location.documents", "「文档」文件夹易与其他文件混放"),
+      tip: tr("welcome.location.documentsHelp", "「文档」文件夹常被同步或整体备份，体积较大的服务器文件会一并占用空间，也容易与其他文件混在一起。"),
+    },
+    root: {
+      why: tr("welcome.location.root", "盘根目录下的文件易与其他文件混放"),
+      tip: tr("welcome.location.rootHelp", "盘根目录下会直接多出这几个文件夹，容易与其他程序的文件混在一起。"),
+    },
+    temp: {
+      why: tr("welcome.location.archive", "正从压缩包中直接运行，关闭后文件可能被删除"),
+      tip: tr("welcome.location.archiveHelp", "从压缩包中直接双击打开时，程序运行在解压软件的临时文件夹中，关闭后该文件夹可能被删除，服务器与备份会一起丢失。"),
+    },
+    onedrive: {
+      why: tr("welcome.location.oneDrive", "此文件夹由 OneDrive 同步，服务器文件会被持续上传"),
+      tip: tr("welcome.location.oneDriveHelp", "OneDrive 会持续上传服务器存档与备份，占用网络和云空间；服务器运行时文件不断变化，也容易产生同步冲突。"),
+    },
+  };
 
-const MV_STEPS = [
-  ["copy", "复制程序"],
-  ["link", "在桌面创建快捷方式"],
-  ["open", "从新位置重新打开"],
-];
-const MV_STEPS_TIP = "原位置的 MineDeck.exe 将在新位置打开后删除。\n第一次从新位置打开时，Windows 可能再次提示该文件来自网络，这是系统的正常保护，确认运行即可。";
+  const DD_TEXT = {
+    none: {
+      t: tr("welcome.location.missingDisk", "未找到 D 盘，默认放在 C 盘"),
+      tip: tr("welcome.location.missingDiskHelp", "这台电脑没有 D 盘，默认放在 C 盘的 MineDeck 文件夹，可点「更改位置…」选择其他位置。"),
+    },
+    usb: {
+      t: tr("welcome.location.removable", "D 盘不是本机硬盘，默认放在 C 盘"),
+      tip: tr("welcome.location.removableHelp", "D 盘是 U 盘、移动硬盘或网络位置，拔出或断开后服务器将无法使用，因此默认放在 C 盘。"),
+    },
+    low: {
+      t: tr("welcome.location.diskLow", "D 盘空间不足，默认放在 C 盘"),
+      tip: tr("welcome.location.diskLowHelp", "D 盘剩余空间少于 10 GB，因此默认放在 C 盘。"),
+    },
+  };
 
-// 排除项那一页的字（12-06，逐字照草图 welcome.js 的 DF；没加成的几种照设置那一行，见 parts/defender.js 的 resultView）
-const DF = {
-  head: "建议将 MineDeck 加入 Windows 安全中心排除项",
-  exe: "将 MineDeck.exe 加入排除项",
-  exeTip: "仅排除 MineDeck.exe 这一个文件；MineDeck 下载的服务端核心、模组与整合包仍照常扫描。",
-  frp: "使用 OpenFrp 或樱花穿透开设隧道",
-  frpTip: "frp 等内网穿透程序常被误报为风险软件，frpc 在下载、解压或运行时可能被 Windows 安全中心隔离。OpenFrp、樱花穿透与自建 frps 均通过 frpc 连接。\n"
-    + "开启后将新建右侧两个空的 frpc 文件夹，并将其加入排除项（含其中的子文件夹与文件）。",
-  frpPaths: (a, b) => `${a}（frpc 程序）\n${b}（frpc 下载缓存）`,
-  // 状态那条最右的说明图标：设置那一行名字悬停里的句子（「以下三处」改成「选中的位置」，这里加几处不一定），加一句以后去哪里改
-  tip: "加入后，Windows 安全中心将不再扫描选中的位置，服务器、核心、模组与整合包仍照常扫描。此操作需要管理员权限，会弹出 Windows PowerShell 确认窗口。"
-    + "如果安装了其他杀毒软件，需在该软件中单独设置。\n之后可在「设置 → 存储位置」中加入或撤销。",
-  go: "加入排除项",
-  goTip: "以管理员身份加入（将弹出系统确认窗口）",
-  start: "开始使用",
-  skip: "跳过",
-  skipTip: "不加入排除项，直接进入首页",
-  idle: "未加入",
-  wait: "等待系统确认…",
-  ok: at => (at ? `已加入 · ${at}` : "已加入"),
-  later: "可稍后在「设置 → 存储位置」中加入",
-};
+  const MV_STEPS = [
+    ["copy", tr("welcome.location.copy", "复制程序")],
+    ["link", tr("welcome.location.shortcut", "在桌面创建快捷方式")],
+    ["open", tr("welcome.location.reopen", "从新位置重新打开")],
+  ];
+  const MV_STEPS_TIP = tr("welcome.location.original", "旧程序退出后，将先尝试删除原位置的 MineDeck.exe，再尝试从新位置打开。\n第一次从新位置打开时，Windows 可能再次提示该文件来自网络，这是系统的正常保护，确认运行即可。");
+
+  // 排除项那一页的字（12-06，逐字照草图 welcome.js 的 DF；没加成的几种照设置那一行，见 parts/defender.js 的 resultView）
+  const DF = {
+    head: tr("welcome.defender.recommend", "建议将 MineDeck 加入 Windows 安全中心排除项"),
+    exe: tr("welcome.defender.addFolder", "将 MineDeck.exe 加入排除项"),
+    exeTip: tr("welcome.defender.scope", "仅排除 MineDeck.exe 这一个文件；MineDeck 下载的服务端核心、模组与整合包仍照常扫描。"),
+    frp: tr("welcome.defender.platforms", "使用 OpenFrp 或樱花穿透开设隧道"),
+    frpTip: tr("welcome.defender.tunnel", "frp 等内网穿透程序常被误报为风险软件，frpc 在下载、解压或运行时可能被 Windows 安全中心隔离。OpenFrp、樱花穿透与自建 frps 均通过 frpc 连接。\n开启后将新建右侧两个空的 frpc 文件夹，并将其加入排除项（含其中的子文件夹与文件）。"),
+    frpPaths: (a, b) => tr("welcome.defender.binary", "{a}（frpc 程序）\n{b}（frpc 下载缓存）", { a, b }),
+    // 状态那条最右的说明图标：设置那一行名字悬停里的句子（「以下三处」改成「选中的位置」，这里加几处不一定），加一句以后去哪里改
+    tip: tr("welcome.defender.security", "加入后，Windows 安全中心将不再扫描选中的位置，服务器、核心、模组与整合包仍照常扫描。此操作需要管理员权限，会弹出 Windows PowerShell 确认窗口。如果安装了其他杀毒软件，需在该软件中单独设置。\n之后可在「设置 → 存储位置」中加入或撤销。"),
+    go: tr("welcome.defender.add", "加入排除项"),
+    goTip: tr("welcome.defender.elevate", "以管理员身份加入（将弹出系统确认窗口）"),
+    start: tr("welcome.defender.start", "开始使用"),
+    skip: tr("welcome.defender.skip", "跳过"),
+    skipTip: tr("welcome.defender.skipTip", "不加入排除项，直接进入首页"),
+    idle: tr("welcome.defender.notAdded", "未加入"),
+    wait: tr("welcome.defender.waiting", "等待系统确认…"),
+    ok: at => (at ? tr("welcome.defender.addedCount", "已加入 · {at}", { at }) : tr("welcome.defender.added", "已加入")),
+  };
+  return { OPTS, SRC_TIP, PATH_TIP, PATH_TIP_LINUX, LOC_TIP, LOC_TEXT, DD_TEXT, MV_STEPS, MV_STEPS_TIP, DF };
+}
 
 // frpc 的文件夹在页面上只写最后两级（runtimes\frpc、cache\frpc，相对程序数据文件夹），完整路径在悬停
 const tail2 = p => String(p || "").split(/[\\/]+/).filter(Boolean).slice(-2).join("\\");
@@ -155,6 +179,7 @@ function appendMineDeckDir(dir) {
  * df 为 true 时直接停在排除项那一页（启动时 parts/defender.js 的 needsAsk 说要出：搬完从新位置重新打开以后、上次在这一页上关了窗口）。
  */
 export function mountWelcome({ el, info, onDone, df = false, labelShell, choices }) {
+  const { OPTS, SRC_TIP, PATH_TIP, PATH_TIP_LINUX, LOC_TIP, LOC_TEXT, DD_TEXT, MV_STEPS, MV_STEPS_TIP, DF } = welcomeCopy();
   const cfg = (info && info.config) || {};
   const isOld = !!cfg.onboarded;
   const isLocal = !info || info.local !== false;
@@ -195,16 +220,16 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
     class: "wl-b wl-b-quit",
     "data-wl": "quit",
     "data-tip": env.isEmbed
-      ? "不同意本协议时切回本机，不保存任何设置；下次切换至该服务器时将再次显示本协议"
-      : "不同意本协议时直接退出 MineDeck，不保存任何设置；下次打开时将再次显示本协议",
-    text: env.isEmbed ? "不同意，切回本机" : "不同意并退出",
+      ? tr("welcome.rejectCloud", "不同意本协议时切回本机，不保存任何设置；下次切换至该服务器时将再次显示本协议")
+      : tr("welcome.rejectDesktop", "不同意本协议时直接退出 MineDeck，不保存任何设置；下次打开时将再次显示本协议"),
+    text: env.isEmbed ? tr("welcome.backLocal", "不同意，切回本机") : tr("welcome.reject", "不同意并退出"),
   });
   const stayBtn = h("button", {
     type: "button",
     class: "wl-b wl-b-quit is-off",
     "data-wl": "stay",
-    "data-tip": "MineDeck 保留在当前位置，服务器与备份将建在此文件夹中",
-    text: "留在这里",
+    "data-tip": tr("welcome.title", "MineDeck 保留在当前位置，服务器与备份将建在此文件夹中"),
+    text: tr("welcome.stay", "留在这里"),
   });
   // 排除项那一页的「跳过」：同「留在这里」的位置和样子（不加，进首页）
   const skipBtn = h("button", {
@@ -289,11 +314,11 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
     sink(skipBtn, !inDf || state.leaving || dfLocked() || dfNone());
     const off = state.mode === "main" && !state.agree;
     nextBtn.setAttribute("aria-disabled", String(off));
-    setTip(nextBtn, off ? "请先同意《用户服务协议与免责声明》及 Minecraft EULA"
+    setTip(nextBtn, off ? tr("welcome.needAgreement", "请先同意《用户服务协议与免责声明》及 Minecraft EULA")
       : inDf && !dfLocked() && !dfNone() ? DF.goTip : "");
     if (inDf && defender.pending()) busyBtn(nextBtn);
     else if (inDf) navLabel(dfOk() || dfNone() ? "dfgo" : "df", dfOk() || dfNone() ? DF.start : DF.go);
-    else if (!state.saving && !state.moving) navLabel(inMove ? "move" : "agree", inMove ? "移动并重新打开" : "同意并开始使用");
+    else if (!state.saving && !state.moving) navLabel(inMove ? "move" : "agree", inMove ? tr("welcome.move", "移动并重新打开") : tr("welcome.accept", "同意并开始使用"));
   }
 
   // 整页换一张（同向导换步）：往走的方向挪 16 像素淡掉，新的从另一边挪进来
@@ -315,15 +340,15 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
     const head = h("div", { class: "wl-head" },
       h("img", { class: "wl-logo", src: SHARED + "img/logo-16.png", alt: "", width: 48, height: 48, draggable: "false" }),
       h("div", { class: "wl-ht" },
-        h("h1", { text: "欢迎使用 MineDeck" }),
-        h("p", { text: "Minecraft 开服工具" }),
+        h("h1", { text: tr("welcome.heading", "欢迎使用 MineDeck") }),
+        h("p", { text: tr("welcome.description", "Minecraft 开服工具") }),
       ),
     );
 
-    const txEl = h("div", { class: "wl-tx", tabindex: "0", "aria-label": "用户服务协议与免责声明", html: TERMS });
+    const txEl = h("div", { class: "wl-tx", tabindex: "0", "aria-label": tr("welcome.agreement", "用户服务协议与免责声明") }, terms());
     const scrollWrap = h("div", { class: "wl-scroll-wrap" }, txEl);
     const termsCol = h("div", { class: "wl-col wl-terms" },
-      h("h2", { class: "wl-h", text: "用户服务协议与免责声明" }),
+      h("h2", { class: "wl-h", text: tr("welcome.agreementTip", "用户服务协议与免责声明") }),
       scrollWrap,
     );
 
@@ -333,17 +358,17 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
         options: OPTS,
         value: state.src,
         size: "field",
-        label: "下载源",
+        label: tr("welcome.source", "下载源"),
         onChange: v => { state.src = v; },
       });
       const srvDir = (info && info.serversRoot) || (cfg.serversDir) || (withSep(info && info.base) + "servers");
       fieldsCol = h("div", { class: "wl-col wl-fields" },
         h("div", { class: "wl-f" },
-          h("div", { class: "wl-lb" }, h("span", { "data-tip": SRC_TIP, text: "下载源" })),
+          h("div", { class: "wl-lb" }, h("span", { "data-tip": SRC_TIP, text: tr("welcome.sourceAria", "下载源") })),
           segCtl.el,
         ),
         h("div", { class: "wl-f", "data-tip": info && info.platform === "linux" ? PATH_TIP_LINUX : PATH_TIP },
-          h("div", { class: "wl-lb" }, h("span", { text: "服务器存放文件夹" })),
+          h("div", { class: "wl-lb" }, h("span", { text: tr("welcome.storage", "服务器存放文件夹") })),
           h("div", { class: "wl-pb" },
             h("span", { html: icon("folder") }).firstElementChild,
             h("span", { class: "wl-pt", html: pathSpan(srvDir) }),
@@ -361,7 +386,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
     }
 
     agreeSw = createSwitch({
-      ariaLabel: "我已阅读并同意上述《用户服务协议与免责声明》及 Minecraft EULA",
+      ariaLabel: tr("welcome.read", "我已阅读并同意上述《用户服务协议与免责声明》及 Minecraft EULA"),
       checked: state.agree,
       onChange: on => {
         state.agree = on;
@@ -373,16 +398,16 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
       href: "https://aka.ms/MinecraftEULA",
       target: "_blank",
       rel: "noopener noreferrer",
-      "data-tip": "在浏览器里打开 aka.ms/MinecraftEULA",
-      text: "Minecraft EULA",
+      "data-tip": tr("welcome.openBrowser", "在浏览器里打开 aka.ms/MinecraftEULA"),
+      text: tr("welcome.eulaLink", "Minecraft EULA"),
     });
     agreeBar = h("div", { class: "wl-agree" },
       agreeSw.btn,
-      h("span", { class: "wl-at" }, "我已阅读并同意上述《用户服务协议与免责声明》及 ", eulaLink),
-      h("span", { class: "wl-msg", text: "请先同意上述协议" }),
+      h("span", { class: "wl-at" }, trNodes("welcome.readAria", "我已阅读并同意上述《用户服务协议与免责声明》及 {eula}", { eula: eulaLink })),
+      h("span", { class: "wl-msg", text: tr("welcome.requirement", "请先同意上述协议") }),
     );
 
-    const pnl = h("section", { class: "wl-pnl", "aria-label": "用户服务协议与免责声明" },
+    const pnl = h("section", { class: "wl-pnl", "aria-label": tr("welcome.termsLink", "用户服务协议与免责声明") },
       termsCol,
       fieldsCol,
       agreeBar,
@@ -391,7 +416,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
     if (languagePicker) page.prepend(languagePicker({
       busy: () => state.mode !== "main" || state.saving || state.moving || state.leaving,
       container: el,
-      packs: ["welcome"],
+      packs,
       refresh() {
         vscroll?.destroy();
         segCtl?.destroy();
@@ -419,26 +444,26 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
     const rel = state.relocate || {};
     const curDir = rel.currentDir || "";
     const target = state.targetDir || rel.destDir || "D:\\MineDeck";
-    const locMeta = LOC_TEXT[rel.loc] || { why: "当前位置不适合存放服务器文件", tip: "" };
+    const locMeta = LOC_TEXT[rel.loc] || { why: tr("welcome.relocate.unsuitable", "当前位置不适合存放服务器文件"), tip: "" };
     const ddMeta = !state.customPicked && rel.dd ? DD_TEXT[rel.dd] : null;
     const freeGB = rel.dFreeBytes > 0 ? (rel.dFreeBytes / (1024 ** 3)) : 0;
     const ddTip = ddMeta
-      ? (rel.dd === "low" && freeGB > 0 ? `D 盘剩余 ${freeGB.toFixed(1)} GB，少于 10 GB，因此默认放在 C 盘。` : ddMeta.tip)
+      ? (rel.dd === "low" && freeGB > 0 ? tr("welcome.relocate.freeSpace", "D 盘剩余 {freeGB} GB，少于 10 GB，因此默认放在 C 盘。", { freeGB: language?.formatNumber(freeGB, 1) ?? freeGB.toFixed(1) }) : ddMeta.tip)
       : "";
 
-    const head = h("div", { class: "wl-head" }, h("h1", { class: "wl-q", text: "建议将 MineDeck 移至专门的文件夹" }));
+    const head = h("div", { class: "wl-head" }, h("h1", { class: "wl-q", text: tr("welcome.relocate.suggest", "建议将 MineDeck 移至专门的文件夹") }));
 
     const dstPt = h("span", { class: "wl-pt", html: pathSpan(target) });
     const pickBtn = h("button", {
       type: "button",
       class: "k-btn k-btn-sm",
       "data-wl": "pick",
-      "data-tip": "选择其他文件夹，将在其中新建 MineDeck 文件夹",
-      text: "更改位置…",
+      "data-tip": tr("welcome.relocate.otherFolder", "选择其他文件夹，将在其中新建 MineDeck 文件夹"),
+      text: tr("welcome.relocate.change", "更改位置…"),
     });
     const dstBox = h("div", {
       class: "wl-pb wl-dst",
-      "data-tip": `MineDeck.exe 将复制到 ${target}（文件夹不存在时自动新建）`,
+      "data-tip": tr("welcome.relocate.target", "MineDeck.exe 将复制到 {target}（文件夹不存在时自动新建）", { target }),
     }, h("span", { html: icon("folder") }).firstElementChild, dstPt, pickBtn);
 
     const ddNote = h("div", { class: "wl-nt", "data-tip": ddTip || undefined });
@@ -449,25 +474,25 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
     pickBtn.addEventListener("click", async () => {
       if (state.moving || state.saving) return;
       try {
-        const res = await api.post("/api/pickdir", { title: "选择 MineDeck 存放位置" });
+        const res = await api.post("/api/pickdir", { title: tr("welcome.relocate.pick", "选择 MineDeck 存放位置") });
         if (!res || !res.path) return;
         const nextDir = appendMineDeckDir(res.path);
         if (!nextDir) return;
         state.targetDir = nextDir;
         state.customPicked = true;
         dstPt.innerHTML = pathSpan(nextDir);
-        setTip(dstBox, `MineDeck.exe 将复制到 ${nextDir}（文件夹不存在时自动新建）`);
+        setTip(dstBox, tr("welcome.relocate.newTarget", "MineDeck.exe 将复制到 {nextDir}（文件夹不存在时自动新建）", { nextDir }));
         ddNote.replaceChildren();
         setTip(ddNote, "");
       } catch (e) {
-        toastErr("无法选择文件夹", e);
+        toastErr(tr("welcome.relocate.unavailable", "无法选择文件夹"), e);
       }
     });
 
     const mvc = h("div", { class: "wl-col wl-mvc" },
-      h("div", { class: "wl-lb" }, h("span", { text: "当前位置" })),
+      h("div", { class: "wl-lb" }, h("span", { text: tr("welcome.relocate.current", "当前位置") })),
       h("i"),
-      h("div", { class: "wl-lb" }, h("span", { text: "移动到" })),
+      h("div", { class: "wl-lb" }, h("span", { text: tr("welcome.relocate.destination", "移动到") })),
       h("div", { class: "wl-pb", "data-tip": withSep(curDir) + "MineDeck.exe" },
         h("span", { html: icon("folder") }).firstElementChild,
         h("span", { class: "wl-pt", html: pathSpan(curDir) }),
@@ -482,7 +507,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
       ddNote,
     );
 
-    const stepsRow = h("div", { class: "wl-steps", role: "list", "aria-label": "移动步骤", "aria-live": "polite" });
+    const stepsRow = h("div", { class: "wl-steps", role: "list", "aria-label": tr("welcome.relocate.steps", "移动步骤"), "aria-live": "polite" });
     MV_STEPS.forEach(([k, label], i) => {
       if (i > 0) stepsRow.append(h("span", { html: icon("chevronRight", "wl-sep") }).firstElementChild);
       stepsRow.append(h("span", { class: "wl-st", role: "listitem", "data-k": k },
@@ -495,7 +520,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
       h("span", { class: "wl-sinfo", "data-tip": MV_STEPS_TIP, html: icon("info") }),
     );
 
-    const pnl = h("section", { class: "wl-pnl is-fit", "aria-label": "建议将 MineDeck 移至专门的文件夹" }, mvc, stepsRow);
+    const pnl = h("section", { class: "wl-pnl is-fit", "aria-label": tr("welcome.relocate.recommendation", "建议将 MineDeck 移至专门的文件夹") }, mvc, stepsRow);
     page.replaceChildren(head, pnl);
     paintNav();
   }
@@ -553,7 +578,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
       saved = true;
     } catch (e) {
       // 照程序与草图：写配置失败弹报错提示，引导照样收起（下次打开再弹）；排除项那一页这时不出，下次从引导页重新走时再出
-      toastErr("无法保存首次使用的设置", e);
+      toastErr(tr("welcome.result.saveFailed", "无法保存首次使用的设置"), e);
     }
     // 12-06：存好以后，要出排除项那一页的接着出（同启动时的判断），不出的照原来进首页
     if (saved && await loadDf()) {
@@ -562,7 +587,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
         stayBtn.style.width = "";
         stayBtn.classList.remove("is-busy");
         stayBtn.removeAttribute("aria-busy");
-        stayBtn.textContent = "留在这里";
+        stayBtn.textContent = tr("welcome.result.stay", "留在这里");
       }
       state.mode = "df";
       paintNav();
@@ -591,15 +616,15 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
       });
       setStep("copy", "ok");
       if (res && res.shortcutCreated === false) {
-        setStep("link", "warn", "没能在桌面创建快捷方式", "没能在桌面创建快捷方式");
+        setStep("link", "warn", tr("welcome.result.shortcutFailed", "没能在桌面创建快捷方式"), tr("welcome.result.shortcutHelp", "没能在桌面创建快捷方式"));
       } else {
         setStep("link", "ok");
       }
       setStep("open", "on");
       const finalDir = (res && res.destDir) || target;
       showPageState("updating", {
-        title: "正在从新位置重新打开…",
-        subtitle: withSep(finalDir) + "MineDeck.exe",
+        title: tr("welcome.result.reopening", "正在从新位置重新打开…"),
+        subtitle: tr("welcome.executable", "{finalDir}MineDeck.exe", { finalDir: withSep(finalDir) }),
         spin: true,
         block: false,
       });
@@ -610,7 +635,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
       setStep("link", "");
       setStep("open", "");
       paintNav(); // 主键从转圈换回「移动并重新打开」（navLabel 把转圈时钉住的宽度、忙着的样子一起放回去）
-      toastErr("无法移动 MineDeck", e);
+      toastErr(tr("welcome.result.moveFailed", "无法移动 MineDeck"), e);
     }
   }
 
@@ -637,9 +662,12 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
   function dfView() {
     if (defender.pending()) return { line: DF.wait, warn: false, tip: "", later: false };
     const res = defender.result();
-    if (res) return { ...defender.resultView(res), later: true };
+    if (res) return { ...defender.resultView(res, tr), later: true };
     const rec = defender.record();
-    if (rec) return { line: DF.ok(defender.fmtAt(rec.at)), warn: false, tip: "", later: false };
+    if (rec) {
+      const at = defender.fmtAt(rec.at);
+      return { line: DF.ok(language?.formatDate(rec.at, at) ?? at), warn: false, tip: "", later: false };
+    }
     return { line: DF.idle, warn: false, tip: "", later: false };
   }
 
@@ -664,9 +692,12 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
       );
       return { key, sw, el };
     };
+    const paths = language && language.lang !== "zh-CN"
+      ? esc(language.formatList([tail2(d0), tail2(d1)]))
+      : `<span>${esc(tail2(d0))}</span><i>、</i><span>${esc(tail2(d1))}</span>`;
     dfRows = [
       row("dfExe", DF.exe, DF.exeTip, pathSpan(exe), exe),
-      row("dfFrp", DF.frp, DF.frpTip, `<span>${esc(tail2(d0))}</span><i>、</i><span>${esc(tail2(d1))}</span>`, DF.frpPaths(d0, d1)),
+      row("dfFrp", DF.frp, DF.frpTip, paths, DF.frpPaths(d0, d1)),
     ];
     // 一条状态（同搬家那张的三步那条）：锁图标加一句，最右一颗说明图标
     dfLine = h("span", { class: "wl-dft" });
@@ -695,10 +726,10 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
     const v = dfView();
     const key = `${v.warn}|${v.line}|${v.later}|${v.tip}`;
     if (dfShown !== key) {
-      dfLine.replaceChildren(
-        h("span", { class: "wl-dfl" + (v.warn ? " is-warn" : ""), "data-tip": v.tip || undefined, text: v.line }),
-        ...(v.later ? [h("span", { class: "wl-dfm", text: `；${DF.later}` })] : []),
-      );
+      const result = h("span", { class: "wl-dfl" + (v.warn ? " is-warn" : ""), "data-tip": v.tip || undefined, text: v.line });
+      const parts = v.later ? trNodes("welcome.defender.later", "{result}；可稍后在「设置 → 存储位置」中加入", { result }) : [result];
+      dfLine.replaceChildren(...parts.filter(Boolean).map(part =>
+        typeof part === "string" ? h("span", { class: "wl-dfm", text: part }) : part));
       if (dfShown !== null) play(dfLine, [{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { dur: "--dur-in", ease: "--ease-out" });
       dfShown = key;
     }
@@ -709,7 +740,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
   function runDf() {
     if (dfLocked() || dfNone()) return;
     const groups = [state.dfExe && "exe", state.dfFrp && "frpc"].filter(Boolean);
-    defender.start("add", groups).catch(e => toastErr("加入排除项失败", e));
+    defender.start("add", groups).catch(e => toastErr(tr("welcome.result.defenderFailed", "加入排除项失败"), e));
   }
 
   // 走：「跳过」、两条都关时的「开始使用」、加好以后的「开始使用」都进首页，同时记下这一页走过了。
@@ -725,6 +756,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
   function blockNotAgreed() {
     if (!agreeBar) return;
     agreeBar.classList.add("is-bad");
+    agreeBar.scrollIntoView({ block: "nearest" }); // 窄屏的主键固定在底部，停在协议开头时同意条还在可视区以外
     shake(agreeBar);
     if (agreeSw && agreeSw.btn) agreeSw.btn.focus({ preventScroll: true });
   }
@@ -791,13 +823,13 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
       const disconnected = !!(e && (e.offline || e instanceof TypeError || e.name === "TypeError"));
       if (!disconnected) {
         state.leaving = false;
-        toastErr("无法退出 MineDeck", e);
+        toastErr(tr("welcome.result.quitFailed", "无法退出 MineDeck"), e);
         return;
       }
     }
     showPageState("quitting", {
-      title: "MineDeck 已退出",
-      subtitle: "未同意协议，未保存任何设置。下次打开时将再次显示本协议。",
+      title: tr("welcome.result.title", "MineDeck 已退出"),
+      subtitle: tr("welcome.result.rejected", "未同意协议，未保存任何设置。下次打开时将再次显示本协议。"),
       block: false,
     });
   });
