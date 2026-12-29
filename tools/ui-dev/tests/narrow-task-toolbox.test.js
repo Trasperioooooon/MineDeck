@@ -342,14 +342,18 @@ module.exports = {
       // 引导页挂上节点两帧后才开始浮入。提前查动画可能一条都没有。
       await page.waitForSelector(".wl-pg:not(.is-hide) .wl-tx");
       await waitForMotion(page, ".wl-nav");
-      // checkPage 会把整页滚到底：长协议能一行行看到最后一行
+      const nav = page.locator(".wl-nav");
+      const buttons = await nav.boundingBox();
+      t.ok(buttons.y >= 0 && buttons.y + buttons.height <= v.height + 1, "打开时可以直接拒绝" + where);
       await checkPage(t, page, "引导页（协议与下载源）" + where);
       const atEnd = await page.evaluate(() => {
-        const pg = document.querySelector("#pages > .pg:not([inert])");
+        const pg = document.querySelector(".wl-page");
+        pg.scrollTop = pg.scrollHeight;
         const tx = document.querySelector(".wl-tx");
         const pr = pg.getBoundingClientRect(), tr = tx.getBoundingClientRect();
         return { scrolled: pg.scrollTop > 0, txBottomVisible: tr.bottom <= pr.bottom + 1 && tr.top < pr.bottom };
       });
+      t.eq(await nav.boundingBox(), buttons, "协议滚动时操作区不移动" + where);
       t.ok(atEnd.scrolled && atEnd.txBottomVisible, "协议正文滚到底后能看到最后一行" + where + JSON.stringify(atEnd));
 
       // 同意协议那一步：勾上同意，主键亮起，点完进首页

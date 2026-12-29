@@ -15,6 +15,7 @@ import (
 	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/msg"
 	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
@@ -58,18 +59,7 @@ func (m *Manager) importServerAsync(pack *modpack.Pack, req CreateReq) (string, 
 	if err != nil {
 		return "", err
 	}
-	title := pack.Name
-	if title == "" {
-		title = req.Name
-	}
-	steps := append([]string{}, serverImportSteps...)
-	if req.Tunnel != nil {
-		steps = append(steps, createTunnelStepName)
-	}
-	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("导入服务端 %s", title), steps, tasks.Info{
-		Kind: "server-in", Inst: req.Name, SourceName: title,
-		StepIDs: []string{"unpackServer", "detectCore", "prepareJava", "registerServer", "setupTunnel"},
-	})
+	t, ctx := m.newServerImportTask(req, pack)
 	t.EnableCancel()
 	go func() {
 		defer m.releaseCreating(req.Name)
@@ -552,4 +542,20 @@ func javaFromCachedManifest(mc string) int {
 		return 8
 	}
 	return 0
+}
+
+func (m *Manager) newServerImportTask(req CreateReq, pack *modpack.Pack) (*tasks.Task, context.Context) {
+	title := pack.Name
+	if title == "" {
+		title = req.Name
+	}
+	steps := append([]string{}, serverImportSteps...)
+	if req.Tunnel != nil {
+		steps = append(steps, createTunnelStepName)
+	}
+	return m.Tasks.NewWithInfo(fmt.Sprintf("导入服务端 %s", title), steps, tasks.Info{
+		StepMessages: map[string]*msg.Message{"setupTunnel": createStepMessages["setupTunnel"]},
+		Kind:         "server-in", Inst: req.Name, SourceName: title,
+		StepIDs: []string{"unpackServer", "detectCore", "prepareJava", "registerServer", "setupTunnel"},
+	})
 }

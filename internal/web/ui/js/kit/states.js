@@ -7,7 +7,7 @@
 //   - 「减少动态」开启时，骨架显示静态「正在加载…」指示字，刷新重试按钮提供文字态反馈。
 
 import { isLeft } from "../core/api.js";
-import { h } from "../core/dom.js";
+import { h, tr } from "../core/dom.js";
 import { env, SHARED } from "../core/env.js";
 import { reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
@@ -17,7 +17,7 @@ import { errSummary } from "./toast.js";
 
 /** 加载骨架 · 首页大卡形态（可传 count 生成多张）。 */
 export function skeletonCard({ count = 1 } = {}) {
-  const wrap = h("div", { class: "k-skel-wrap", role: "status", "aria-busy": "true", "aria-label": "正在加载" });
+  const wrap = h("div", { class: "k-skel-wrap", role: "status", "aria-busy": "true", "aria-label": tr("page.loadingCard", "正在加载") });
   for (let i = 0; i < count; i++) {
     const card = h("div", { class: "k-sk-card k-skel" },
       h("div", { class: "k-sk-cover" },
@@ -41,13 +41,13 @@ export function skeletonCard({ count = 1 } = {}) {
     );
     wrap.appendChild(card);
   }
-  wrap.appendChild(h("div", { class: "k-skel-hint", text: "正在加载…" }));
+  wrap.appendChild(h("div", { class: "k-skel-hint", text: tr("page.loadingCardText", "正在加载…") }));
   return wrap;
 }
 
 /** 加载骨架 · 列表行形态（每行 36 高）。 */
 export function skeletonRows({ count = 6, widths = [62, 44, 52, 40, 48, 44] } = {}) {
-  const wrap = h("div", { class: "k-skel-wrap", role: "status", "aria-busy": "true", "aria-label": "正在加载" });
+  const wrap = h("div", { class: "k-skel-wrap", role: "status", "aria-busy": "true", "aria-label": tr("page.loadingRows", "正在加载") });
   for (let i = 0; i < count; i++) {
     const w = widths[i % widths.length];
     const bar = h("span", { class: "k-sk" });
@@ -57,7 +57,7 @@ export function skeletonRows({ count = 6, widths = [62, 44, 52, 40, 48, 44] } = 
       h("span", { class: "k-sk is-tail" }),
     ));
   }
-  wrap.appendChild(h("div", { class: "k-skel-hint", text: "正在加载…" }));
+  wrap.appendChild(h("div", { class: "k-skel-hint", text: tr("page.loadingRowsText", "正在加载…") }));
   return wrap;
 }
 
@@ -91,7 +91,7 @@ export function emptyState({ icon: ic = "info", title = "", subtitle = "", actio
  * 错误态（MASTER 第 8、11 节）：一句中文结论 + 下一步，原始报错收进 36 圆形复制图标按钮。
  * 收到 PageLeft 返回 null（不在已离开页面画错误）。
  */
-export function errorState(what, err, { hint = "", onRetry = null, retryLabel = "重试", copyLabel = "复制报错信息", secondary = null } = {}) {
+export function errorState(what, err, { hint = "", onRetry = null, retryLabel = tr("page.retry", "重试"), copyLabel = tr("page.copyError", "复制报错信息"), secondary = null } = {}) {
   if (isLeft(err)) return null;
   const { text, raw } = errSummary(what, err);
   const acts = [];
@@ -101,7 +101,7 @@ export function errorState(what, err, { hint = "", onRetry = null, retryLabel = 
     const btn = h("button", { type: "button", class: "k-btn" }, lbl);
     btn.addEventListener("click", () => spinWhile(btn, async () => {
       if (!reduced()) return onRetry();
-      lbl.lastChild.data = "正在重试…"; // 图标不转，用字说明
+      lbl.lastChild.data = tr("page.retrying", "正在重试…"); // 图标不转，用字说明
       try { await atLeast(onRetry()); } finally { lbl.lastChild.data = retryLabel; }
     }));
     acts.push(btn);
@@ -128,7 +128,7 @@ const PAGE_PRESETS = {
   offline: { logo: true, title: "连不上 MineDeck", subtitle: "请通过程序窗口打开本页面", block: false },
   updating: { logo: true, title: "正在更新", subtitle: "程序将自动重启", spin: true, block: false },
   quitting: { logo: true, title: "正在停止服务器并退出", subtitle: "可以关闭此页面了", block: true },
-  missing: { icon: "server", title: "找不到这台服务器", subtitle: "", block: false },
+  missing: { icon: "server", get title() { return tr("page.missing", "找不到这台服务器"); }, subtitle: "", block: false },
 };
 
 /**
@@ -137,7 +137,7 @@ const PAGE_PRESETS = {
  */
 export function pageState(kind, opts = {}) {
   const base = PAGE_PRESETS[kind] || {};
-  const title = opts.title ?? (kind === "missing" && opts.name ? `找不到服务器「${opts.name}」` : base.title || "");
+  const title = opts.title ?? (kind === "missing" && opts.name ? tr("page.missingNamed", "找不到服务器「{name}」", { name: opts.name }) : base.title || "");
   const subtitle = opts.subtitle ?? (kind === "quitting" && env.isWindow && env.isMac ? "" : base.subtitle ?? "");
   const useLogo = opts.logo ?? !!base.logo;
   const ic = opts.icon ?? base.icon ?? "";

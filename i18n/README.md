@@ -13,3 +13,11 @@
 | 状态 | 目前都是「初稿，待母语审校」 |
 
 写法和检查规则见 [tools/i18n-check](../tools/i18n-check/README.md)，术语见[术语表](../docs/多语言/术语表.md)，接入时要处理的问题见[接入要点](../docs/多语言/首期文案/接入要点.md)。用标准 CSV 解析器读写，换行符用 LF。只改有变化的行，不重排、不整表重写；新增的键插在同类键旁边，不都加在表尾，免得和别的分支冲突。
+
+复数消息在 [复数参数表](rules/plurals.csv) 逐条声明选择分支的数量参数。多参数消息不能按参数出现顺序猜测，例如 download.incomplete 按 expected 选择。更改译文后从仓库根目录执行以下命令，连同生成的静态词包一起提交。
+
+```sh
+go build -o ../i18n-pack ./tools/i18n-pack
+../i18n-pack
+go test ./tools/i18n-check
+```

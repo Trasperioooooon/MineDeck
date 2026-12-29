@@ -1,0 +1,3 @@
+/* 由 tool/gen_words.py 生成 */
+"NSCameraUsageDescription" = "ホストに表示された管理アドレスの QR コードをスキャンするためにカメラを使用します。";
+"NSLocalNetworkUsageDescription" = "ローカルネットワーク内のホストに接続してサーバーを管理するために使用します。";

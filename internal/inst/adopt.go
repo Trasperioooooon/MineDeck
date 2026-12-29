@@ -354,10 +354,7 @@ func (m *Manager) AdoptAsync(req AdoptReq) (string, error) {
 	if strings.EqualFold(strings.TrimSpace(req.Place), "copy") {
 		destDir := sc.destDir
 		destKey := sc.destKey
-		t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptCopySteps, tasks.Info{
-			Kind: "adopt", Inst: req.Name, Core: string(req.Core), MC: req.MC,
-			StepIDs: []string{"copyServer", "checkServer", "prepareJava", "registerServer"},
-		})
+		t, ctx := m.newAdoptCopyTask(req)
 		t.EnableCancel()
 		go func() {
 			defer m.releaseCreating(req.Name)
@@ -371,10 +368,7 @@ func (m *Manager) AdoptAsync(req AdoptReq) (string, error) {
 		}()
 		return t.ID(), nil
 	}
-	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptSteps, tasks.Info{
-		Kind: "adopt", Inst: req.Name, Core: string(req.Core), MC: req.MC,
-		StepIDs: []string{"checkServer", "prepareJava", "registerServer"},
-	})
+	t, ctx := m.newAdoptTask(req)
 	go func() {
 		defer m.releaseCreating(req.Name)
 		defer m.releaseCreating(sc.key)
@@ -883,4 +877,20 @@ func backupOnce(dir, name, backup string) (saved bool, err error) {
 		return false, nil
 	}
 	return true, copyFile(filepath.Join(dir, name), dst)
+}
+
+func (m *Manager) newAdoptCopyTask(req AdoptReq) (*tasks.Task, context.Context) {
+	return m.Tasks.NewWithInfo(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptCopySteps, tasks.Info{
+		StepMessages: createStepMessages,
+		Kind:         "adopt", Inst: req.Name, Core: string(req.Core), MC: req.MC,
+		StepIDs: []string{"copyServer", "checkServer", "prepareJava", "registerServer"},
+	})
+}
+
+func (m *Manager) newAdoptTask(req AdoptReq) (*tasks.Task, context.Context) {
+	return m.Tasks.NewWithInfo(fmt.Sprintf("接管服务器 %s（%s %s）", req.Name, req.Core, req.MC), adoptSteps, tasks.Info{
+		StepMessages: createStepMessages,
+		Kind:         "adopt", Inst: req.Name, Core: string(req.Core), MC: req.MC,
+		StepIDs: []string{"checkServer", "prepareJava", "registerServer"},
+	})
 }

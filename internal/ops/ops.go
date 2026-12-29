@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"minedeck/internal/msg"
 )
 
 // Level 风险等级（设计文档 §3.3）。
@@ -86,11 +88,12 @@ type Op struct {
 	Desc             string  // 给 AI 看的说明
 	Params           *Schema // 参数说明；nil 表示没有参数
 	Level            Level
-	LocalOnly        bool   // 仅本机：只认 Caller.Local（网页接口要连接来自本机、并且带着这次启动的令牌，见 web.callerOf）
-	AllowRemoteAdmin bool   // 白名单：LocalOnly 操作额外允许已认证远程管理员（Caller.RemoteAdmin）调用/确认
-	LocalMsg         string // 从别的设备调用「仅本机」操作时的提示；空则用通用说法
-	InGame           bool   // 游戏内 AI、AI 伙伴也能调用（只对读操作有效）；默认不开放
-	NoLog            bool   // 不写操作记录：不改任何状态的仅人工操作（打开目录、选择文件夹）
+	LocalOnly        bool                // 仅本机：只认 Caller.Local（网页接口要连接来自本机、并且带着这次启动的令牌，见 web.callerOf）
+	AllowRemoteAdmin bool                // 白名单：LocalOnly 操作额外允许已认证远程管理员（Caller.RemoteAdmin）调用/确认
+	LocalMessage     func() *msg.Message `json:"-"` // 仅网页的提示，权限判断不依赖文案
+	LocalMsg         string              // 从别的设备调用「仅本机」操作时的提示；空则用通用说法
+	InGame           bool                // 游戏内 AI、AI 伙伴也能调用（只对读操作有效）；默认不开放
+	NoLog            bool                // 不写操作记录：不改任何状态的仅人工操作（打开目录、选择文件夹）
 	// HumanParams 只能由人决定的参数：AI 发起时一律去掉（给 AI 的工具说明里也没有），比如新建实例的 eula、root。
 	HumanParams []string
 	// Consent 确认提案时要由确认的人勾选的同意（如 Minecraft EULA），勾了才把这个参数设成 true 再执行。
@@ -317,6 +320,10 @@ func (c Caller) allowLocalOnly(op *Op) bool {
 // allow 判断 c 能不能调用 op（来源 × 风险等级 × 仅本机）：propose 为 true 表示要先生成提案、等人确认。
 func allow(c Caller, op *Op) (propose bool, err error) {
 	if op.LocalOnly && !c.allowLocalOnly(op) {
+		if c.Source.Human() && op.LocalMessage != nil {
+			m := op.LocalMessage()
+			return false, Wrap(403, msg.Reword(m.Text, m))
+		}
 		if op.LocalMsg != "" {
 			return false, &Error{Code: 403, Err: errors.New(op.LocalMsg)}
 		}

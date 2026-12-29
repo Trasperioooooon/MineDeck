@@ -434,3 +434,5 @@ html[data-narrow] .sa-sw.is-on { box-shadow: var(--ring-sw), var(--ring-acc); }
 html[data-narrow] .sa-auto.is-on { box-shadow: var(--ring-acc); }
 html[data-narrow] .sa-bgx::before { content: ""; position: absolute; inset: -4px; }
 html[data-narrow] .sa-tg-row { height: auto; min-height: var(--h-btn); }
+
+.sa-f > .lang-open { align-self: flex-start; }
