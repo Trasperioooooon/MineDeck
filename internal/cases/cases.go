@@ -70,10 +70,11 @@ type Case struct {
 	InstCreated time.Time `json:"instCreated,omitzero"` // 用于区分同名实例
 
 	// Token 提交用的凭证：发送之前先存下，没收到回应时重发一次不会变成两份，撤回也靠它
-	Token       string    `json:"token,omitempty"`
-	SubmittedAt time.Time `json:"submittedAt,omitzero"`
-	Hidden      bool      `json:"hidden,omitempty"` // 控制台上的横幅收起了
-	Bug         *Bug      `json:"bug,omitempty"`    // 不为空时这一条是反馈 MineDeck 的问题，不是故障，见 feedback.go
+	Token        string    `json:"token,omitempty"`
+	ReceiptTitle string    `json:"receiptTitle,omitempty"` // 原服务器已移除，只保留撤回所需信息
+	SubmittedAt  time.Time `json:"submittedAt,omitzero"`
+	Hidden       bool      `json:"hidden,omitempty"` // 控制台上的横幅收起了
+	Bug          *Bug      `json:"bug,omitempty"`    // 不为空时这一条是反馈 MineDeck 的问题，不是故障，见 feedback.go
 }
 
 // Fault 一次异常退出的症状。同样的故障接连出现只加次数。
@@ -152,6 +153,7 @@ type Service struct {
 	mu      sync.Mutex
 	loaded  bool
 	cases   []*Case
+	parked  map[string]*Case             // 暂时无法匹配实例的案例和独立的撤回凭证
 	runs    map[string]*run              // 服务器名 → 这次运行，见 track.go
 	idle    map[string]map[string]string // 服务器名 → 停下时的配置文件，只在有没修好的故障时记
 	gone    map[string]time.Time         // 服务器名 → 删掉的时刻，见 onCrash
@@ -248,6 +250,7 @@ func (s *Service) loadLocked() {
 		return
 	}
 	s.loaded = true
+	s.parked = make(map[string]*Case)
 	ents, _ := os.ReadDir(s.o.Dir)
 	for _, e := range ents {
 		if e.IsDir() || !caseFile.MatchString(e.Name()) {
@@ -262,8 +265,9 @@ func (s *Service) loadLocked() {
 		if err := json.Unmarshal(b, &c); err != nil || c.V != fileVersion || c.ID+".json" != e.Name() || !c.valid() {
 			continue
 		}
-		if !c.belongsTo(s.o.Instances) {
+		if c.ReceiptTitle != "" || !c.belongsTo(s.o.Instances) {
 			if c.Bug == nil {
+				s.parked[c.ID] = &c
 				continue
 			}
 			// 离线删除与 Forget 一致，保留产品反馈，但不引用新服务器的环境。
@@ -294,7 +298,7 @@ func (s *Service) keepLocked(c *Case) {
 	if !slices.Contains(s.cases, c) {
 		s.cases = append(s.cases, c)
 		for len(s.cases) > maxCases {
-			_ = s.dropLocked(s.cases[0])
+			s.retireLocked(s.cases[0])
 		}
 	}
 	if err := s.saveLocked(c); err != nil {
@@ -304,6 +308,7 @@ func (s *Service) keepLocked(c *Case) {
 
 // dropLocked 从列表里拿掉并删文件。
 func (s *Service) dropLocked(c *Case) error {
+	delete(s.parked, c.ID)
 	s.cases = slices.DeleteFunc(s.cases, func(x *Case) bool { return x == c })
 	if err := os.Remove(filepath.Join(s.o.Dir, c.ID+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -384,6 +389,9 @@ func (s *Service) List(inst string) []Item {
 
 // valid 坏掉、改残了的不要。
 func (c *Case) valid() bool {
+	if c.ReceiptTitle != "" {
+		return c.Inst == "" && c.Bug == nil && c.sent()
+	}
 	if c.Bug != nil {
 		return true
 	}
@@ -537,11 +545,45 @@ func (s *Service) edit(id string, fn func(*Case)) error {
 	return nil
 }
 
+// retireLocked 按服务器清理记录或超过保留上限时，不让已经发出去的报告失去撤回入口。
+// 原文件内已保存凭证。原子替换失败时保留它，重启时仍可从未匹配的记录中撤回。
+func (s *Service) retireLocked(c *Case) {
+	if !c.sent() {
+		if err := s.dropLocked(c); err != nil {
+			log.Println("删除故障记录失败:", err)
+		}
+		return
+	}
+	title := "反馈问题"
+	if c.Bug == nil {
+		title = c.title()
+	}
+	if title == "" {
+		title = "故障报告"
+	}
+	receipt := &Case{V: fileVersion, ID: c.ID, Opened: c.Opened, Updated: c.Updated, Token: c.Token, SubmittedAt: c.SubmittedAt, ReceiptTitle: title}
+	if err := s.saveLocked(receipt); err != nil {
+		log.Println("保存撤回信息失败:", err)
+	}
+	s.cases = slices.DeleteFunc(s.cases, func(x *Case) bool { return x == c })
+	s.parked[c.ID] = receipt
+}
+
+func (s *Service) submittedLocked(id string) *Case {
+	if c := s.findLocked(id); c != nil {
+		return c
+	}
+	if c := s.parked[id]; c != nil && c.sent() {
+		return c
+	}
+	return nil
+}
+
 // Delete 删掉一条。
 func (s *Service) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c := s.findLocked(id)
+	c := s.submittedLocked(id)
 	if c == nil {
 		return ErrNoCase
 	}
@@ -551,7 +593,7 @@ func (s *Service) Delete(id string) error {
 	return s.dropLocked(c)
 }
 
-// Forget 服务器删掉了：它的记录一起删，免得以后同名的服务器接着用。
+// Forget 服务器删掉了，故障记录不能留给同名的新实例。已提交报告仍可撤回。
 func (s *Service) Forget(inst string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -565,9 +607,7 @@ func (s *Service) Forget(inst string) {
 			s.keepLocked(c)
 			continue
 		}
-		if err := s.dropLocked(c); err != nil {
-			log.Println("删除故障记录失败:", err)
-		}
+		s.retireLocked(c)
 	}
 	s.endRunLocked(inst)
 	delete(s.idle, inst)

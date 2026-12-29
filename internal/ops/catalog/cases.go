@@ -473,7 +473,7 @@ func (c *cat) feedbackOps() {
 		},
 	})
 	c.reg.Register(&ops.Op{
-		Name: "feedback.list", Title: "查看反馈", Level: ops.HumanOnly, NoLog: true, Desc: "反馈 MineDeck 问题的草稿和提交过的，新的在前。",
+		Name: "feedback.list", Title: "查看反馈", Level: ops.HumanOnly, NoLog: true, Desc: "反馈草稿、已提交的反馈，以及原实例不在列表中时仍可撤回的故障报告。新的在前。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) { return c.Cases.Feedback(), nil },
 	})
 	c.reg.Register(&ops.Op{
