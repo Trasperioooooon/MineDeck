@@ -3,7 +3,7 @@
 // 下面「访问密码」和输入框，输入框下一行淡字说在哪设置；只有「登录」一颗键，Esc、点遮罩都关不掉。
 
 import { getAuthMeta, markLoggedIn, setCSRFToken, setToken, syncAuthMeta } from "../core/api.js";
-import { h, languagePicker } from "../core/dom.js";
+import { h, languagePicker, msgText, tr } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
 import { createField } from "../kit/field.js";
 import { formDialog } from "../kit/form-dialog.js";
@@ -11,6 +11,17 @@ import { shake } from "../kit/shake.js";
 
 let pending = null;
 let dlg = null; // 开着的那个登录框（formDialog 的 api）
+
+function loginFailure(res, body) {
+  const reason = msgText(body?.hintMsg, body?.hint) || msgText(body?.errorMsg, body?.error);
+  if (reason) return reason;
+  if (res.status !== 429) return tr("login.failed", "登录失败（HTTP {status}）", { status: String(res.status) });
+  const raw = res.headers?.get("Retry-After");
+  if (!raw) return tr("login.rateLimited", "请求太频繁，稍等几秒再试");
+  // 保留旧响应的原值。只有表示整秒的值才参与复数选择。
+  const seconds = /^(0|[1-9]\d*)$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : raw;
+  return tr("login.retryAfter", "尝试次数过多，请 {seconds} 秒后再试", { seconds });
+}
 
 function isHeadlessEnv() {
   if (getAuthMeta().headless) return true;
@@ -30,20 +41,20 @@ export function openLogin({ onSuccess } = {}) {
 
   const headless = isHeadlessEnv();
   const note = headless
-    ? "可在服务器终端执行 minedeck passwd 设置或重置密码"
-    : "在主机的「设置 → 手机远程管理」里设置";
+    ? tr("login.terminalHint", "可在服务器终端执行 minedeck passwd 设置或重置密码")
+    : tr("login.hostHint", "在主机的「设置 → 手机远程管理」里设置");
   const pwField = createField({
-    label: "访问密码",
+    label: tr("login.password", "访问密码"),
     type: "password",
     autocomplete: "current-password",
     note,
-    validate: v => (v ? "" : "请输入访问密码"),
+    validate: v => (v ? "" : tr("login.placeholder", "请输入访问密码")),
   });
 
   // 品牌行当弹窗的标题（读屏念「MineDeck 手机远程管理」），图标是装饰
   const brand = h("span", { class: "lg-brand" },
     h("img", { class: "lg-brand-logo", src: `${SHARED}img/logo-48.png`, alt: "", width: 48, height: 48, draggable: "false" }),
-    h("span", { text: "MineDeck 手机远程管理" }),
+    h("span", { text: tr("login.title", "MineDeck 手机远程管理") }),
   );
 
   const form = formDialog({
@@ -51,7 +62,7 @@ export function openLogin({ onSuccess } = {}) {
     title: brand,
     content: pwField.el,
     fields: [pwField],
-    okText: "登录",
+    okText: tr("login.submit", "登录"),
     cancelText: "",
     backdropClose: false,
     focusEl: pwField.input,
@@ -65,7 +76,7 @@ export function openLogin({ onSuccess } = {}) {
         });
         try { j = await res.json(); } catch { j = null; }
       } catch {
-        formApi.setError("无法连接到 MineDeck，请检查网络或确认主机已启动。");
+        formApi.setError(tr("login.offline", "无法连接到 MineDeck，请检查网络或确认主机已启动。"));
         const errEl = formApi.dlg && formApi.dlg.querySelector(".k-dlg-err");
         if (errEl) shake(errEl);
         return false;
@@ -75,17 +86,14 @@ export function openLogin({ onSuccess } = {}) {
       if (headless) pwField.setNote(res.status === 403 ? "" : note);
 
       if (res.status === 401) {
-        pwField.setError((j && j.error) || "密码错误");
+        pwField.setError(msgText(j?.errorMsg, j?.error) || tr("login.incorrect", "密码错误"));
         pwField.focus();
         pwField.shake();
         return false;
       }
 
       if (!res.ok || !j || !j.ok) {
-        const ra = res.headers ? res.headers.get("Retry-After") : "";
-        const msg = (j && (j.hint || j.error))
-          || (res.status === 429 ? (ra ? `尝试次数过多，请 ${ra} 秒后再试` : "请求太频繁，稍等几秒再试") : `登录失败（HTTP ${res.status}）`);
-        formApi.setError(msg);
+        formApi.setError(loginFailure(res, j));
         const errEl = formApi.dlg && formApi.dlg.querySelector(".k-dlg-err");
         if (errEl) shake(errEl);
         return false;

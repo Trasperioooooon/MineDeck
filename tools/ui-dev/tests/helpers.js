@@ -150,7 +150,7 @@ class Case {
     const origin = new URL(this.mock.url).origin;
     const localStorage = [];
     if (o.lang) {
-      localStorage.push({ name: "amh_i18n", value: "1" }, { name: "amh_lang", value: o.lang === "pseudo" ? "zh-CN" : o.lang });
+      localStorage.push({ name: "amh_i18n", value: "1" }, { name: "amh_lang", value: o.lang === "pseudo" ? "en" : o.lang });
     }
     if (token != null) localStorage.push({ name: "amh_token", value: token });
     if (theme != null) localStorage.push({ name: "amh_theme", value: theme });

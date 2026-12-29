@@ -85,7 +85,7 @@ function template(id, args) {
 }
 
 export function trNodes(id, source, args) {
-  if (test?.pseudo) return interpolate(test.pseudo(source), args);
+  if (test?.pseudo && messages.has(id)) return interpolate(test.pseudo(source), args);
   const text = template(id, args);
   if (!text && lang !== chinese) test?.misses?.push(id);
   return interpolate(text || source, args, text ? formatNumber : String);
@@ -115,7 +115,9 @@ function message(msg, depth) {
   return interpolate(text, args, formatNumber).join("") || null;
 }
 export function msgText(msg, original) {
-  return message(msg, 0) ?? original;
+  const translated = message(msg, 0);
+  if (test?.pseudo && translated) return test.pseudo(original || translated);
+  return translated ?? original;
 }
 
 // 引导还没有保存的选项只留在当前页面。切换时不写入服务器设置，也不复用其他语言的格式化器。
