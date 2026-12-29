@@ -116,6 +116,7 @@ function message(msg, depth) {
 }
 export function msgText(msg, original) {
   const translated = message(msg, 0);
+  if (msg && translated == null && lang !== chinese) test?.misses?.push(msg.id); // 多半是这一页没有声明它所在的词包
   if (test?.pseudo && translated) return test.pseudo(original || translated);
   return translated ?? original;
 }

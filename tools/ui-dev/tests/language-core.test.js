@@ -54,12 +54,14 @@ module.exports = {
         fallback(null), fallback({ id: "bad" }), fallback({ id: "toast.queued", args: {} }),
         fallback({ id: "toast.offline", args: { what: { id: "bad" } } }),
         fallback({ id: "toast.offline", args: { what: { id: "request.server.tooLarge", args: { maxSize: { bytes: 1024 } } } } }),
-        document.querySelector("#splash").getAttribute("aria-label")];
+        document.querySelector("#splash").getAttribute("aria-label"),
+        fallback({ id: "start.port.occupied", args: { port: "25565" } }), window.__mdLanguageTest.misses.slice(-1)];
     });
     t.eq(result.slice(0, 9), [["zh-CN", "fr", "zh-CN", "en", "ja", "ko", "zh-CN"], "1 more notification", "12,000 more notifications",
       "Step 12345 of <i>{count}</i>", true, "原文", "原文", "原文", "原文"], "不重新解释参数");
     t.ok(result[9].includes("1.0 KB"), "嵌套消息的字节数");
     t.eq(result[10], "MineDeck is starting", "启动画面");
+    t.eq(result.slice(11), ["原文", ["start.port.occupied"]], "词包没声明：显示原文，用例里能查到");
     t.allowStatus(503);
     await p.route("**/locales/en/welcome.js", r => r.fulfill({ status: 503 }), { times: 1 });
     const load = () => p.evaluate(async () => {

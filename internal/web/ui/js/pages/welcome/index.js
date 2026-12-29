@@ -662,7 +662,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
   function dfView() {
     if (defender.pending()) return { line: DF.wait, warn: false, tip: "", later: false };
     const res = defender.result();
-    if (res) return { ...defender.resultView(res, tr), later: true };
+    if (res) return { ...defender.resultView(res, tr), later: res.kind !== "unsaved" }; // 已经加入、只是没记下的，不再叫人去加
     const rec = defender.record();
     if (rec) {
       const at = defender.fmtAt(rec.at);

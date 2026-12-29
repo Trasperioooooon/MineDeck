@@ -459,7 +459,12 @@ module.exports = {
     await page.evaluate(() => window.__def.finish("failed"));
     await dfUntil(t, page, { line: "加入失败" + LATER, warn: true }, "别的失败");
     t.ok((await page.getAttribute(".wl-dfl", "data-tip")).startsWith("等待两分钟仍未完成，PowerShell 可能仍在运行，请稍后再试\n\n"), "别的失败的悬停");
-    t.eq(await page.evaluate(() => window.__def.calls), ["add exe,frpc", "add frpc", "add frpc"], "开着哪组加哪组");
+    // 已经加进去、只是 MineDeck 没记下：不能再叫人去设置里加一遍
+    await page.click('[data-wl="next"]');
+    await dfUntil(t, page, { line: "等待系统确认…" }, "再试一次");
+    await page.evaluate(() => window.__def.finish("unsaved"));
+    await dfUntil(t, page, { line: "已加入，但 MineDeck 未能记录", warn: true }, "已加入但没记下");
+    t.eq(await page.evaluate(() => window.__def.calls), ["add exe,frpc", "add frpc", "add frpc", "add frpc"], "开着哪组加哪组");
     t.eq(t.mock.state.config.defenderExclusion, undefined, "没加成不记");
     t.eq(t.mock.state.config.defenderAsk, "pending", "取消或失败不提前结束引导");
 
@@ -473,7 +478,7 @@ module.exports = {
     await page.click('[data-wl="skip"]');
     await page.waitForSelector("#dock:not([hidden])");
     await t.until(() => t.mock.state.config.defenderAsk === "done", "跳过以后记成走过");
-    t.eq(await page.evaluate(() => window.__def.calls.length), 3, "跳过不交给宿主");
+    t.eq(await page.evaluate(() => window.__def.calls.length), 4, "跳过不交给宿主");
 
     // 两条都关时点「开始使用」：同跳过
     await t.state({ defenderAsk: "pending" });

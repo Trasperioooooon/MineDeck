@@ -1045,6 +1045,8 @@ export function createNetPanel(opts = {}) {
         // 旧版响应只给 banned，缺少原因时会写入通用结论。
         const reason = t.bannedReason ?? (t.banned === "已被平台封禁" ? "" : t.banned);
         bad = reason ? `这条隧道已被平台封禁：${reason}` : "这条隧道已被平台封禁";
+      } else if (proto === "udp") {
+        bad = "此为 UDP 隧道（通常用于语音），游戏联机需使用 TCP 隧道；语音隧道可在创建服务器后于「联机」页添加";
       } else if (proto !== "tcp") {
         bad = proto ? `此为 ${proto.toUpperCase()} 隧道，游戏联机需使用 TCP 隧道` : "游戏联机需使用 TCP 隧道";
       } else if (t.imported) bad = "此隧道已导入 MineDeck，请勿重复绑定";
