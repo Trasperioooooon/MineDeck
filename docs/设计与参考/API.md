@@ -26,6 +26,8 @@ data: {"index":0,"msg":{"id":"start.closed"}}
 
 `index` 从本次连接的首行按 0 起算，回放和实时行连续编号。展开的堆栈行占用编号，心跳和命名事件不占用编号，重连从 0 开始。普通进程输出即使内容相同也没有消息。旧页面只监听默认事件即可。
 
+网页本地诊断的每条结论可附带 `titleMsg`、`summaryMsg`、`detailsMsg` 和 `fixesMsg`。后两项与 `details`、`fixes` 等长、顺序相同。没有消息的位置为 `null`，空数组与原字段一起省略。证据仍为原始日志。是否可重装依照该服务器的重装条件，不能重装时不提供重装建议。
+
 ## 认证
 
 - **本机身份（`caller.Local`）**：须**同时满足**「连接来自非反向代理直连回环（`127.0.0.1` / `::1` 且不携带 `X-Forwarded-For`、`X-Forwarded-Proto`、`X-Forwarded-Host`、`Forwarded`、`X-Real-IP`、`Via`、`CF-Connecting-IP` 任一转发头，且当 `trustedProxies` 含回环地址时**不得经代理主端口**进入，须经独立本机管理端口 `localPort`，默认 `27334`）或本机 `0600` Unix 域套接字 `<datadir>/data/local.sock`」**并且**携带请求头 `X-Token: <token>`。只带登录会话 Cookie 的请求，即使源地址是回环，也不算本机身份。
