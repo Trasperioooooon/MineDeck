@@ -98,19 +98,21 @@ host.handOffLinks();
 host.guardDrops();
 // 关窗口、从托盘退出、按刷新键以前要问的：正看着的云服务器那一页有没保存的修改、在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
 let windowAsk = null;
+let uploadFailures = 0;
 async function confirmLeave(options = {}) {
+  const before = uploadFailures;
   // 两页的上传都要等到整窗离开才中断。询问另一页时上传失败，也要撤销这次关窗或刷新。
   const watch = {
     ...options, // 切换语言也走这里，需保留目标语言。
     onAsk(box) { windowAsk = box; options.onAsk?.(box); },
   };
   try {
-    return await cloud.confirmLeave(watch) && await router.confirmLeave(watch);
+    return await cloud.confirmLeave(watch) && await router.confirmLeave(watch) && before === uploadFailures;
   } finally {
     windowAsk = null;
   }
 }
-installCloseAsk({ confirmLeave, onStay: () => cloud.stay() });
+const closeAsk = installCloseAsk({ confirmLeave, onStay: () => cloud.stay() });
 
 installTip();
 installHold();
@@ -128,7 +130,11 @@ const held = { page: false, frame: false };
 const tellHeld = (which, on, stay) => {
   held[which] = on;
   host.reportHeld(held.page || held.frame, stay);
-  if (stay) windowAsk?.api.close();
+  if (stay) {
+    uploadFailures++;
+    windowAsk?.api.close();
+    closeAsk.cancel();
+  }
 };
 const cloud = mountCloudShell({
   pages,
@@ -239,7 +245,7 @@ function startApp() {
     // 看着云服务器时整页刷新，框也跟着没了。两边的刷新键统一在外层询问。
     elsewhere: {
       held: () => cloud.held(),
-      asking: () => cloud.asking(),
+      asking: () => cloud.asking() || closeAsk.asking(),
       reveal: markWindowDialog,
       confirm: () => confirmLeave({ onAsk: markWindowDialog }).then(ok => { if (!ok) cloud.stay(); return ok; }),
     },

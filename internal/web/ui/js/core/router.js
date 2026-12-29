@@ -228,7 +228,7 @@ function runningChanged(stay) {
     running = on;
     if (opts.onRunning) call(() => opts.onRunning(on, stay));
   }
-  if (stay) leaving?.dirtyAsk?.abort("cancel");
+  if (stay && leaving?.whole) leaving.failed.abort("cancel");
   if (stopAsk && !runningOf(stopAsk.life).length) stopAsk.over.abort(stay ? "stay" : "leave");
 }
 
@@ -261,14 +261,14 @@ async function ask(life, turn) {
   if (dirty.length) {
     const count = dirty.reduce((s, [, n]) => s + n, 0);
     // 只收起编辑区时上传会继续。整页离开时，上传失败也要撤销尚未答复的修改确认。
-    const over = turn.dirtyAsk = within ? null : new AbortController();
     try {
-      choice = await ansOf(turn, opts.ask({ count, targetLanguage: turn.targetLanguage, over: over?.signal }));
-    } catch (e) { reportError(e); return false; } finally { turn.dirtyAsk = null; }
-    if (over?.signal.aborted) return false;
+      choice = await ansOf(turn, opts.ask({ count, targetLanguage: turn.targetLanguage, over: turn.failed.signal }));
+    } catch (e) { reportError(e); return false; }
+    if (turn.failed.signal.aborted) return false;
     if (choice !== "discard" && choice !== "save") return false;
   }
   if (!within && !(await askStop(life, turn))) return false;
+  if (turn.failed.signal.aborted) return false;
   for (const [g, , l] of dirty) {
     if (l.dead || !l.guards.has(g) || dirtyNow(g) <= 0) continue;
     if (choice === "discard") {
@@ -279,7 +279,7 @@ async function ask(life, turn) {
       for (let n = 0; ; n++) {
         let ok;
         try { ok = await (g.save && g.save()); } catch (e) { reportError(e); ok = false; }
-        if (ok === false) return false;
+        if (ok === false || turn.failed.signal.aborted) return false;
         if (l.dead || !l.guards.has(g) || dirtyNow(g) <= 0) break;
         if (n >= 2) return false;
       }
@@ -300,14 +300,17 @@ async function ask(life, turn) {
 function mayLeave(life, { within = false, onAsk = null, targetLanguage = "" } = {}) {
   if (leaving) {
     const turn = leaving;
+    if (!within) turn.whole = true;
     if (onAsk) {
       turn.watch.add(onAsk);
       if (turn.box) onAsk(turn.box);
     }
     return turn.within && !within ? turn.p.then(ok => ok && mayLeave(life, { within, onAsk })) : turn.p;
   }
-  const turn = leaving = { p: null, within, targetLanguage, box: null, watch: new Set(onAsk ? [onAsk] : []) };
-  turn.p = ask(life, turn).finally(() => { leaving = null; });
+  // within 记录首次请求的范围。后来的整页离开也要受本次上传结果约束，包括等待保存期间。
+  const turn = leaving = { p: null, within, whole: !within, targetLanguage, box: null,
+    failed: new AbortController(), watch: new Set(onAsk ? [onAsk] : []) };
+  turn.p = ask(life, turn).then(ok => ok && !turn.failed.signal.aborted).finally(() => { leaving = null; });
   return turn.p;
 }
 

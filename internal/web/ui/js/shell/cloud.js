@@ -398,7 +398,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     const now = frameBusy();
     // 框里已选离开时，外层可能还在询问本机的修改。只有这次已确认的上传能撤销那次询问。
     const stay = failed && passed;
-    if (!now) passed = false;
+    if (!now || stay) passed = false;
     if (asked && asked.box) asked.recheck(failed);
     if (onHeld && (now !== before || stay)) onHeld(now, stay);
   }

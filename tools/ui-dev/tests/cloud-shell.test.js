@@ -990,6 +990,34 @@ module.exports = {
     }
   },
 
+  ...Object.fromEntries(["刷新", "上传失败"].map(action => [
+    "云服务器外壳：询问停服时" + action + "不会绕过确认",
+    async t => {
+      t.allowStatus(507);
+      const page = await openWithPill(t);
+      const frame = await openRemoteFiles(t, page, "东京 VPS");
+      await uploadHalf(t, frame, ["a.txt", "b.txt"]);
+      await t.until(() => heldNow(page), "外层已知上传中");
+      await hostClose(page, { running: 1 });
+      await waitBox(t, page, "文件正在上传");
+      await pressBox(page, "leave");
+      const title = "有 1 台服务器正在运行";
+      await waitBox(t, page, title);
+      if (action === "刷新") {
+        await page.evaluate(() => { window.__same = true; });
+        await page.keyboard.press("F5");
+        await page.waitForTimeout(300);
+        t.eq([await page.evaluate(() => window.__same), await boxOf(page)], [true, title], "原确认仍开着");
+        await pressBox(page, "cancel");
+      } else {
+        await t.state({ files: { uploadErr: "磁盘空间不足", uploadHold: 0 } });
+        await frame.waitForSelector(".k-toast.is-err");
+        await waitBox(t, page, "");
+        t.eq((await hostCalls(page)).includes("hostWinQuit"), false, "不退出");
+      }
+    },
+  ])),
+
   "云服务器外壳：里面的上传答过离开、正问着服务器停不停时又从托盘退出：收掉确认框直接退出，只退一次；只是又关一次窗的，照旧只回执": async t => {
     const page = await openWithPill(t);
     const frame = await openRemoteFiles(t, page, "东京 VPS");
