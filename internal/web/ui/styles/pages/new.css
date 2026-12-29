@@ -86,6 +86,11 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* 外语说明折行时对齐同排的封面和标题。中文仍按整张卡片的内容居中。 */
+html:not(:lang(zh-CN)) .s3-play {
+  display: flex;
+  flex-direction: column;
+}
 .s3-play:hover:not(.is-dis) {
   transform: translateY(-2px);
 }
