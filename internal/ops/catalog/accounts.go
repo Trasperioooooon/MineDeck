@@ -5,6 +5,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/frpacct"
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 	"minedeck/internal/tunnel"
 )
@@ -17,6 +18,13 @@ func NewAccounts(tun *tunnel.Manager, port int) *frpacct.Service {
 
 // accountLocalMsg 在别的设备上调「仅本机」的账户操作时的说法。
 const accountLocalMsg = "穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作"
+
+func accountAccessMessage() *msg.Message {
+	if isLinuxHeadless() {
+		return msg.New("network.service.accountAdmin", nil, "穿透平台账户的连接、节点和平台上的隧道仅支持在本机或由远程管理员操作")
+	}
+	return msg.New("network.service.account", nil, "穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作")
+}
 
 // accountOps 穿透平台账户。全部「仅人工」（应用内助手、游戏内 AI、外部 AI 都调不到）；除了看连接状态，全部「仅本机」：
 // 都要用到或改动平台凭据。只读、界面会轮询的几个不写操作记录。
@@ -32,6 +40,7 @@ func (c *cat) accountOps() {
 		op.Level = ops.HumanOnly
 		if op.Name != "account.status" {
 			op.LocalOnly, op.AllowRemoteAdmin, op.LocalMsg = true, true, accountLocalMsg
+			op.LocalMessage = accountAccessMessage
 		}
 		c.reg.Register(op)
 	}

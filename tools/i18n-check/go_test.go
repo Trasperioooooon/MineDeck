@@ -30,3 +30,9 @@ func TestGoLiteralMessages(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeGoSource(t *testing.T) {
+	if normalizeGo("端口 %d：%w，%.2f") != normalizeGo("端口 {port}：{error}，{size}") || normalizeGo("端口 %d") == normalizeGo("端口%d") {
+		t.Fatal("只归一化参数位置，空格也要比较")
+	}
+}

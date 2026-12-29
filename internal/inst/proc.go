@@ -23,6 +23,7 @@ import (
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mclog"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/msg"
 	"minedeck/internal/procutil"
 	"minedeck/internal/serverprops"
 
@@ -58,16 +59,16 @@ type proc struct {
 var stopKillAfter = 30 * time.Second
 
 // startBusyMsg 服务器没停下时又点启动的说法，状态的叫法和界面上的状态标签一致。
-func startBusyMsg(state string) string {
+func startBusyMsg(state string) error {
 	switch state {
 	case "running":
-		return "服务器已经在运行了"
+		return msg.Errorf("start.running", nil, "服务器已经在运行了")
 	case "starting":
-		return "服务器正在启动，等它启动完成"
+		return msg.Errorf("start.starting", nil, "服务器正在启动，等它启动完成")
 	case "stopping":
-		return "服务器正在停止，等它停下来再启动"
+		return msg.Errorf("start.stopping", nil, "服务器正在停止，等它停下来再启动")
 	}
-	return "服务器现在的状态是 " + state + "，停下来以后才能启动"
+	return msg.Errorf("start.status", msg.Args{"state": state}, "服务器现在的状态是 %s，停下来以后才能启动", state)
 }
 
 // Start 启动服务器进程。
@@ -81,13 +82,13 @@ func (m *Manager) Start(name string) error {
 
 func (m *Manager) startInstance(i *Instance) error {
 	name := i.Name
-	release, err := m.UseWorldInstance(i, "准备启动")
+	release, err := m.UseWorldMessage(i, msg.New("start.preparing", nil, "准备启动"))
 	if err != nil {
 		return err
 	}
 	defer release()
 	if m.isPacking(name) { // 打的是停机时的完整一份，启动了世界就边写边压了：打完再启
-		return fmt.Errorf("这台服务器正在打包交接包，等打包完成后再启动")
+		return msg.Errorf("start.packing", nil, "这台服务器正在打包交接包，等打包完成后再启动")
 	}
 	m.beforeStart(i) // 不能持有 procMu：回调里会查实例状态
 	// 本软件别的服务器各用哪个端口、开着没有：端口被占时拿它说是谁占着、改成哪个（可用性走查 R08）。
@@ -117,31 +118,31 @@ func (m *Manager) startInstance(i *Instance) error {
 			return err
 		}
 		if i.state != "" && i.state != "stopped" {
-			return errors.New(startBusyMsg(i.state))
+			return startBusyMsg(i.state)
 		}
 		// 换地图的占位和封锁在 procMu 里再看一遍：占位也是拿着 procMu 占的，两边不会错开（见 worldhold.go）
 		if why := m.WorldBusy(name); why != "" {
 			return errors.New(why)
 		}
 		if m.isPacking(name) {
-			return fmt.Errorf("这台服务器正在打包交接包，等打包完成后再启动")
+			return msg.Errorf("start.export", nil, "这台服务器正在打包交接包，等打包完成后再启动")
 		}
 		// 从这里往下的失败是「这台服务器起不来」，不是「现在不能启动」（已经在运行、正在打包、正在换地图）：
 		// 原因写进控制台，并记成「上次启动没成功」，卡片和详情页头常驻显示，下次进程起来或用户关掉提示才清掉（可用性走查 R03、A07）。
 		// 右上角的提示一会儿就没了，回来的人只看到一个没反应的「启动」按钮
 		if _, err := os.Stat(i.JavaPath); err != nil {
 			// 路径不放进报错：界面上的提示遇到路径只写结论，这句「去哪里改」就看不到了。路径记在控制台里，「设置 → 启动与内存」页也看得到
-			i.Console.Append(fmt.Sprintf("[MineDeck] 找不到 Java：%s", i.JavaPath))
-			return i.startFailed(errors.New("找不到这台服务器用的 Java，请到这台服务器详情页的「设置 → 启动与内存」里重新选一个 Java。"), false)
+			i.Console.AppendMessage(msg.Sprintf("start.javaLog", msg.Args{"path": i.JavaPath}, "[MineDeck] 找不到 Java：%s", i.JavaPath))
+			return i.startFailed(msg.Errorf("start.javaMissing", nil, "找不到这台服务器用的 Java，请到这台服务器详情页的「设置 → 启动与内存」里重新选一个 Java。"), false)
 		}
 		if preJavaCheck != nil && i.JavaPath == preJavaPath {
-			block, note := javaPrecheckVerdict(preJavaCheck)
+			block, note := javaPrecheckMessage(preJavaCheck)
 			if block {
-				i.Console.Append(fmt.Sprintf("[MineDeck] Java 启动检查失败：%s", preJavaCheck.Reason))
-				return i.startFailed(fmt.Errorf("这台服务器配置的 Java 无法正常启动（%s），请到「设置 → Java 运行时」或「设置 → 启动与内存」检查或重新下载 Java。", preJavaCheck.Reason), false)
+				i.Console.AppendMessage(msg.Sprintf("start.javaCheck", msg.Args{"reason": preJavaCheck.ReasonArg()}, "[MineDeck] Java 启动检查失败：%s", preJavaCheck.Reason))
+				return i.startFailed(msg.Errorf("start.javaFailed", msg.Args{"reason": preJavaCheck.ReasonArg()}, "这台服务器配置的 Java 无法正常启动（%s），请到「设置 → Java 运行时」或「设置 → 启动与内存」检查或重新下载 Java。", preJavaCheck.Reason), false)
 			}
-			if note != "" {
-				i.Console.Append(note)
+			if note != nil {
+				i.Console.AppendMessage(note)
 			}
 		}
 		if err := installerLaunchError(i.Dir, i.LaunchTarget, i.Core); err != nil {
@@ -177,11 +178,12 @@ func (m *Manager) startInstance(i *Instance) error {
 	}
 	cmd.Stderr = cmd.Stdout
 
-	i.Console.AppendEvent(mclog.Start, "java "+strings.Join(args, " "))
+	arguments := strings.Join(args, " ")
+	i.Console.AppendEventMessage(mclog.Start, "java "+arguments, msg.Sprintf("start.command", msg.Args{"arguments": arguments}, "[MineDeck] 启动: java %s", arguments))
 	if err := cmd.Start(); err != nil {
-		return i.startFailed(fmt.Errorf("启动失败: %w", err), true)
+		return i.startFailed(msg.Errorf("start.failed", msg.Args{"error": msg.Cause(err)}, "启动失败: %w", err), true)
 	}
-	i.startErr, i.startBusy = "", nil // 进程起来了：上次没启动成功的原因不再算数
+	i.startErr, i.startBusy, i.startMsg = "", nil, nil // 进程起来了：上次没启动成功的原因不再算数
 	clearStartFail(i.Dir)
 	assignToJob(cmd.Process)
 	untrack := procutil.TrackChild(cmd)
@@ -195,7 +197,7 @@ func (m *Manager) startInstance(i *Instance) error {
 	i.startedAt = time.Now()
 	i.LastStartedAt = i.startedAt
 	if err := m.saveInstance(i); err != nil {
-		i.Console.Append("[MineDeck] 没能把启动时间记进 instance.json：" + err.Error())
+		i.Console.AppendMessage(msg.Sprintf("start.timestamp", msg.Args{"error": msg.Cause(err)}, "[MineDeck] 没能把启动时间记进 instance.json：%s", err.Error()))
 	}
 	i.runGen++
 	gen := i.runGen // 本次运行的代号：崩溃重启只在无更新的运行发生时才生效
@@ -216,7 +218,7 @@ func (m *Manager) startInstance(i *Instance) error {
 			}
 			if stoppingLineRe.MatchString(line) && !i.markUserStop(pr) {
 				// 游戏里的管理员或 RCON 发了 stop（控制台发的在 CommandEcho 里已经记过）
-				i.Console.AppendEvent(mclog.CommandStop, "")
+				i.Console.AppendEventMessage(mclog.CommandStop, "", msg.New("start.stop", nil, "[MineDeck] 服务器正在关闭（有人执行了 stop）"))
 			}
 			i.trackPlayers(line)
 			m.noteLine(i, line) // 游戏内 AI：在线名单更新过了再认聊天
@@ -232,11 +234,11 @@ func (m *Manager) startInstance(i *Instance) error {
 					events.Publish("instance.ready", map[string]any{"instance": i.Name})
 					i.syncLanBroadcast()
 					if cmd := difficultyCommand(mc, serverprops.JavaPropsOf(i.PropsPath())); cmd != "" {
-						i.Console.Append("[MineDeck] 26.1 起游戏只在新建世界时读 server.properties 的难度，按设置执行 " + cmd)
+						i.Console.AppendMessage(msg.Sprintf("start.difficulty", msg.Args{"command": cmd}, "[MineDeck] 26.1 起游戏只在新建世界时读 server.properties 的难度，按设置执行 %s", cmd))
 						con := i.Console
 						go func() { // 不在读输出的这条线上等写入
 							if err := writeLine(pr, cmd); err != nil {
-								con.Append("[MineDeck] 没能发出 " + cmd + "（" + err.Error() + "），难度可能还是游戏里原来的")
+								con.AppendMessage(msg.Sprintf("start.commandFailed", msg.Args{"command": cmd, "error": msg.Cause(err)}, "[MineDeck] 没能发出 %s（%s），难度可能还是游戏里原来的", cmd, err.Error()))
 							}
 						}()
 					}
@@ -268,18 +270,18 @@ func (m *Manager) startInstance(i *Instance) error {
 		i.runningPortsSet = false
 		i.runningPorts = nil
 		if saveErr := m.saveInstance(i); saveErr != nil {
-			i.Console.Append("[MineDeck] 没能把累计运行时长记进 instance.json：" + saveErr.Error())
+			i.Console.AppendMessage(msg.Sprintf("start.saveTime", msg.Args{"error": msg.Cause(saveErr)}, "[MineDeck] 没能把累计运行时长记进 instance.json：%s", saveErr.Error()))
 		}
 		i.procMu.Unlock()
 		i.stopLanBroadcast()
 		i.clearOnline()
 		switch {
 		case err != nil:
-			i.Console.AppendEvent(mclog.ProcessExit, err.Error())
+			i.Console.AppendEventMessage(mclog.ProcessExit, err.Error(), msg.Sprintf("start.exit", msg.Args{"error": err.Error()}, "[MineDeck] 服务器进程已退出（%v）", err))
 		case wasUser:
-			i.Console.AppendEvent(mclog.CleanExit, "")
+			i.Console.AppendEventMessage(mclog.CleanExit, "", msg.New("start.closed", nil, "[MineDeck] 服务器已正常关闭"))
 		default: // 模组加载失败时 Java 也是退出码 0：没人要停服，不能说「正常关闭」（测试报告问题 3）
-			i.Console.AppendEvent(mclog.ProcessExit, "退出码 0，但没人让它停")
+			i.Console.AppendEventMessage(mclog.ProcessExit, "退出码 0，但没人让它停", msg.New("start.unexpected", nil, "[MineDeck] 服务器进程已退出（退出码 0，但没人让它停）"))
 		}
 		if wasUser {
 			events.Publish("instance.stop", map[string]any{"instance": i.Name})
@@ -352,15 +354,17 @@ func (m *Manager) checkStartPort(i *Instance, peers []portPeer, preOK bool, preR
 const startFailFileName = "start-fail.json"
 
 type persistedStartFail struct {
-	Error    string    `json:"error"`
-	PortBusy *PortBusy `json:"portBusy,omitempty"`
+	ErrorMsg *msg.Message `json:"errorMsg,omitempty"`
+	Error    string       `json:"error"`
+	PortBusy *PortBusy    `json:"portBusy,omitempty"`
 }
 
 func plainInstDir(p string) bool {
 	return linkmode.IsPlainDir(p)
 }
 
-func saveStartFail(dir, errMsg string, pb *PortBusy) {
+func saveStartFail(dir, errMsg string, pb *PortBusy) { saveStartRecord(dir, errMsg, pb, nil) }
+func saveStartRecord(dir, errMsg string, pb *PortBusy, m *msg.Message) {
 	if dir == "" || !filepath.IsAbs(dir) || !plainInstDir(dir) {
 		return
 	}
@@ -380,7 +384,7 @@ func saveStartFail(dir, errMsg string, pb *PortBusy) {
 	if st, err := os.Lstat(target); err == nil && !st.Mode().IsRegular() {
 		return
 	}
-	b, err := json.Marshal(persistedStartFail{Error: errMsg, PortBusy: pb})
+	b, err := json.Marshal(persistedStartFail{Error: errMsg, PortBusy: pb, ErrorMsg: m})
 	if err != nil {
 		return
 	}
@@ -403,42 +407,53 @@ func clearStartFail(dir string) {
 }
 
 func loadStartFail(dir string) (string, *PortBusy) {
+	r := loadStartRecord(dir)
+	return r.Error, r.PortBusy
+}
+func loadStartRecord(dir string) persistedStartFail {
 	if dir == "" || !filepath.IsAbs(dir) || !plainInstDir(dir) {
-		return "", nil
+		return persistedStartFail{}
 	}
 	mdDir := filepath.Join(dir, ".minedeck")
 	if !plainInstDir(mdDir) {
-		return "", nil
+		return persistedStartFail{}
 	}
 	target := filepath.Join(mdDir, startFailFileName)
 	st, err := os.Lstat(target)
 	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > 64*1024 {
-		return "", nil
+		return persistedStartFail{}
 	}
 	b, err := os.ReadFile(target)
 	if err != nil {
-		return "", nil
+		return persistedStartFail{}
 	}
 	var rec persistedStartFail
 	if json.Unmarshal(b, &rec) != nil || strings.TrimSpace(rec.Error) == "" {
-		return "", nil
+		return persistedStartFail{}
 	}
-	return rec.Error, rec.PortBusy
+	return rec
 }
 
 // javaPrecheckVerdict 判定开服前 Java 检查结果是否应拦截启动。
 // 超时或未得出明确结论时仅记日志不拦截，避免系统繁忙或杀毒扫描误伤正常 Java。
-func javaPrecheckVerdict(chk *java.CheckResponse) (block bool, note string) {
+func javaPrecheckVerdict(chk *java.CheckResponse) (bool, string) {
+	block, note := javaPrecheckMessage(chk)
+	if note == nil {
+		return block, ""
+	}
+	return block, note.Text
+}
+func javaPrecheckMessage(chk *java.CheckResponse) (bool, *msg.Message) {
 	if chk == nil || chk.OK {
-		return false, ""
+		return false, nil
 	}
 	if chk.TimedOut {
-		return false, "[MineDeck] Java 检查超时（超过 5 秒未响应），照常启动"
+		return false, msg.New("start.timeout", nil, "[MineDeck] Java 检查超时（超过 5 秒未响应），照常启动")
 	}
 	if chk.Inconclusive {
-		return false, fmt.Sprintf("[MineDeck] Java 检查没有得出结论（%s），照常启动", chk.Reason)
+		return false, msg.Sprintf("start.unchecked", msg.Args{"reason": chk.ReasonArg()}, "[MineDeck] Java 检查没有得出结论（%s），照常启动", chk.Reason)
 	}
-	return true, ""
+	return true, nil
 }
 
 // startFailed 记下这次没启动起来的原因并原样返回 err。调用方拿着 procMu。
@@ -450,9 +465,10 @@ func (i *Instance) startFailed(err error, toConsole bool) error {
 	if errors.As(err, &busy) {
 		i.startBusy = &PortBusy{Port: busy.port, Owner: busy.owner, Suggest: busy.suggest}
 	}
-	saveStartFail(i.Dir, i.startErr, i.startBusy)
+	i.startMsg = msg.FromError(err)
+	saveStartRecord(i.Dir, i.startErr, i.startBusy, i.startMsg)
 	if toConsole {
-		i.Console.Append("[MineDeck] 无法启动：" + i.startErr)
+		i.Console.AppendMessage(msg.Sprintf("start.error", msg.Args{"reason": msg.Cause(err)}, "[MineDeck] 无法启动：%s", i.startErr))
 	}
 	return err
 }
@@ -464,7 +480,7 @@ func (m *Manager) DismissStartError(name string) error {
 		return err
 	}
 	i.procMu.Lock()
-	i.startErr, i.startBusy = "", nil
+	i.startErr, i.startBusy, i.startMsg = "", nil, nil
 	clearStartFail(i.Dir)
 	i.procMu.Unlock()
 	return nil
@@ -473,9 +489,15 @@ func (m *Manager) DismissStartError(name string) error {
 // LastStartError 上一次启动没起来的原因（端口被占、找不到 Java、进程起不来）；之后成功起过进程、手动关掉提示或从没失败过，是空串。
 // 记在服务器自己的 .minedeck/start-fail.json 里，MineDeck 重开后仍在。
 func (i *Instance) LastStartError() string {
+	text, _ := i.StartFailure()
+	return text
+}
+
+// StartFailure 在同一临界区读取上次失败原文和消息。
+func (i *Instance) StartFailure() (string, *msg.Message) {
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
-	return i.startErr
+	return i.startErr, i.startMsg
 }
 
 // LastStartPortBusy 上一次没启动起来是因为端口被占着时，是哪个端口、谁占着、能改成哪个（R08）；别的原因或者没失败过时为 nil。
@@ -525,7 +547,7 @@ func (m *Manager) Stop(name string) error {
 				// 仅当仍是本次要停止的那个进程时才强杀——否则可能误杀期间已重启的新进程
 				i.procMu.Lock()
 				if i.proc == p {
-					i.Console.AppendEvent(mclog.TimeoutStop, "")
+					i.Console.AppendEventMessage(mclog.TimeoutStop, "", msg.New("start.stopTimedOut", nil, "[MineDeck] 停止超时，强制结束进程"))
 					i.killing = true
 					_ = procutil.KillProcess(p.cmd.Process)
 				}
@@ -542,7 +564,7 @@ func (m *Manager) Stop(name string) error {
 		}
 	}()
 	if send {
-		i.Console.AppendEvent(mclog.Stop, "")
+		i.Console.AppendEventMessage(mclog.Stop, "", msg.New("start.stopRequested", nil, "[MineDeck] 正在保存存档并停止服务器…"))
 		_ = writeLine(p, stopLine(i.Core))
 	}
 	return nil
@@ -561,7 +583,7 @@ func (m *Manager) Kill(name string) error {
 	}
 	i.userStop = true
 	i.killing = true
-	i.Console.AppendEvent(mclog.ForceStop, "")
+	i.Console.AppendEventMessage(mclog.ForceStop, "", msg.New("start.stopForced", nil, "[MineDeck] 强制结束进程"))
 	return procutil.KillProcess(i.proc.cmd.Process)
 }
 
@@ -883,14 +905,14 @@ var openFolder = procutil.OpenFolder
 func (m *Manager) OpenDir(name, sub string) error {
 	if strings.HasPrefix(name, brokenIDPrefix) {
 		if strings.TrimSpace(sub) != "" {
-			return fmt.Errorf("配置读不出来的服务器只能打开服务器文件夹本身")
+			return msg.Errorf("card.folder.config", nil, "配置读不出来的服务器只能打开服务器文件夹本身")
 		}
 		dir, ok := m.brokenDirByID(name)
 		if !ok {
-			return fmt.Errorf("找不到这个服务器文件夹")
+			return msg.Errorf("card.folder.missing", nil, "找不到这个服务器文件夹")
 		}
 		if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-			return fmt.Errorf("这个文件夹已经不在了")
+			return msg.Errorf("card.folder.deleted", nil, "这个文件夹已经不在了")
 		}
 		return openFolder(dir)
 	}
@@ -902,12 +924,12 @@ func (m *Manager) OpenDir(name, sub string) error {
 	if sub = strings.TrimSpace(sub); sub != "" {
 		clean := filepath.Clean(sub)
 		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("只能打开服务器文件夹里面的文件夹")
+			return msg.Errorf("card.folder.outside", nil, "只能打开服务器文件夹里面的文件夹")
 		}
 		target = filepath.Join(i.Dir, clean)
 	}
 	if st, err := os.Stat(target); err != nil || !st.IsDir() {
-		return fmt.Errorf("这个文件夹还不存在（服务器可能还没生成它）")
+		return msg.Errorf("card.folder.unavailable", nil, "这个文件夹还不存在（服务器可能还没生成它）")
 	}
 	return openFolder(target)
 }
@@ -951,13 +973,13 @@ func readPipeLines(r io.Reader, fn func([]byte)) {
 
 // noteStartFailure 记下「上次没能启动」（没经过 startFailed 的：正在换地图这类，随 MineDeck 启动时进程在启动完成前退出）。
 // 已经记着原因（startFailed 刚记的）、或者服务器已经不是停着的（有人又开起来了），都不动。
-func (i *Instance) noteStartFailure(msg string) {
+func (i *Instance) noteStartFailure(reason string) {
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
 	if i.startErr != "" || (i.state != "" && i.state != "stopped") {
 		return
 	}
-	i.startErr, i.startBusy = msg, nil
-	saveStartFail(i.Dir, msg, nil)
-	i.Console.Append("[MineDeck] 无法启动：" + msg)
+	i.startErr, i.startBusy, i.startMsg = reason, nil, nil
+	saveStartFail(i.Dir, reason, nil)
+	i.Console.AppendMessage(msg.Sprintf("start.error", msg.Args{"reason": reason}, "[MineDeck] 无法启动：%s", reason))
 }

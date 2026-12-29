@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,14 +80,19 @@ func checkGo(root string, files []string) []string {
 		problems = append(problems, err.Error())
 	}
 	if os.Getenv("MINEDECK_I18N_REPORT") == "1" {
-		pending := 0
+		pending, merged, differences := 0, 0, 0
 		err := readCSV(filepath.Join(root, inventoryPath), func(row []string, line int) error {
 			if len(row) > 3 && strings.HasSuffix(row[3], ".go") {
 				key := row[0]
 				if !used[key] {
-					pending++
+					if current := table[key]; current != nil && strings.Contains(current[colUsage+1], "并入 ") {
+						merged++
+					} else {
+						pending++
+					}
 				}
-				if current := table[key]; current != nil && current[colSource] != row[1] {
+				if current := table[key]; current != nil && normalizeGo(current[colSource]) != normalizeGo(row[1]) {
+					differences++
 					fmt.Printf("%s 原文变化 %q → %q\n", key, row[1], current[colSource])
 				}
 			}
@@ -95,9 +101,16 @@ func checkGo(root string, files []string) []string {
 		if err != nil {
 			problems = append(problems, err.Error())
 		}
-		fmt.Printf("Go 已使用 %d 个键，首期清单中未直接调用 %d 个键\n", len(used), pending)
+		fmt.Printf("Go 已使用 %d 个键，首期清单并入其他消息 %d 个，未直接调用 %d 个，归一后差异 %d 条\n", len(used), merged, pending, differences)
 	}
 	return problems
+}
+
+// 这里只比较清单和表。调用处的字面量仍逐字核对，不能通过归一化改变格式串。
+var goVerb = regexp.MustCompile(`%([0-9]+)?([.][0-9]+)?[dsvwqf]`)
+
+func normalizeGo(text string) string {
+	return goVerb.ReplaceAllString(placeholder.ReplaceAllString(text, "{}"), "{}")
 }
 
 func identIs(e ast.Expr, name string) bool {
@@ -114,7 +127,7 @@ func goLiteral(e ast.Expr) string {
 }
 
 func goCall(fn string, a []ast.Expr, table map[string][]string) (string, string) {
-	if fn == "With" {
+	if fn == "With" && len(a) > 0 {
 		a = a[1:]
 	}
 	if len(a) < 2 {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"minedeck/internal/app"
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 	"minedeck/internal/procutil"
 )
@@ -87,7 +88,7 @@ func (c *cat) checkMemCap(instName string, xmxMb int) error {
 	}
 	info := c.memCapFor(instName)
 	if xmxMb > info.CapMB {
-		return ops.Errorf(400, "分配内存不能超过当前可用上限 %s（可用内存按 0.5 GB 向下取整）", fmtMemGB(info.CapMB))
+		return memoryLimit(info.CapMB)
 	}
 	return nil
 }
@@ -100,7 +101,11 @@ func (c *cat) defaultOrCheckMem(xmxMb int) (int, error) {
 		return min(2048, info.CapMB), nil
 	}
 	if xmxMb > info.CapMB {
-		return 0, ops.Errorf(400, "分配内存不能超过当前可用上限 %s（可用内存按 0.5 GB 向下取整）", fmtMemGB(info.CapMB))
+		return 0, memoryLimit(info.CapMB)
 	}
 	return xmxMb, nil
+}
+
+func memoryLimit(capMB int) error {
+	return ops.Wrap(400, msg.Errorf("create.server.memoryLimit", msg.Args{"cap": msg.Bytes{Bytes: int64(capMB) << 20}}, "分配内存不能超过当前可用上限 %s（可用内存按 0.5 GB 向下取整）", fmtMemGB(capMB)))
 }

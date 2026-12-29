@@ -12,6 +12,7 @@ import (
 
 	"minedeck/internal/mclog"
 	"minedeck/internal/modinfo"
+	"minedeck/internal/msg"
 )
 
 // Input 要分析的东西。只有 Lines 是必需的，其余的有就用（比如推荐内存要知道本机内存）。
@@ -44,6 +45,11 @@ type JavaBroken struct {
 
 // Finding 一条结论。
 type Finding struct {
+	TitleMsg   *msg.Message   `json:"titleMsg,omitempty"`
+	SummaryMsg *msg.Message   `json:"summaryMsg,omitempty"`
+	DetailsMsg []*msg.Message `json:"detailsMsg,omitempty"`
+	FixesMsg   []*msg.Message `json:"fixesMsg,omitempty"`
+
 	Rule       string      `json:"rule"`                 // 规则编号，如 missing-deps
 	Title      string      `json:"title"`                // 「缺少前置模组」
 	Summary    string      `json:"summary"`              // 一句话结论
@@ -94,12 +100,26 @@ func parseLines(raw []string, events mclog.Events) []line {
 	return ls
 }
 
+// Reinstall 描述当前服务器可用的重装方式，由掌握完整实例设置的操作层判断。
+type Reinstall uint8
+
+const (
+	NoReinstall Reinstall = iota
+	ReplaceFiles
+	RunInstaller
+	ReplaceProxy
+)
+
+// AnalyzeWeb 仅用于网页的本地诊断，其他消费者保留原来的报告。
+func AnalyzeWeb(in Input, mode Reinstall) Report { return analyze(in, true, mode) }
+
 // Analyze 按规则逐条检查。
-func Analyze(in Input) Report {
+func Analyze(in Input) Report { return analyze(in, false, NoReinstall) }
+func analyze(in Input, web bool, mode Reinstall) Report {
 	ls := parseLines(in.Lines, in.Events)
 	rep := Report{Findings: []Finding{}, Lines: len(ls)}
 	rep.Crashed, rep.Exit = exitState(in.Core, in.Lines, in.Events)
-	ctx := &ruleCtx{in: in, ls: ls}
+	ctx := &ruleCtx{in: in, ls: ls, web: web, reinstall: mode}
 	for _, r := range rules {
 		if f := r(ctx); f != nil {
 			if f.Severity == "" {
@@ -117,18 +137,53 @@ func Analyze(in Input) Report {
 			hasErr = hasErr || f.Severity == "error"
 		}
 		if !hasErr {
-			rep.Findings = append(rep.Findings, Finding{Rule: "crash", Title: "服务器异常退出", Severity: "error",
-				Summary:  "服务器异常退出，本地规则未能识别具体原因。",
-				Fixes:    []string{"查看控制台退出前最后几行 ERROR 和异常堆栈", "如已配置 AI，可让 AI 结合崩溃报告分析"},
-				Evidence: []string{rep.Exit}})
+			rep.Findings = append(rep.Findings, Finding{Rule: "crash", TitleMsg: msg.New("diagnostic.crash", nil, "服务器异常退出"), Severity: "error",
+				SummaryMsg: msg.New("diagnostic.unknown", nil, "服务器异常退出，本地规则未能识别具体原因。"),
+				FixesMsg:   []*msg.Message{msg.New("diagnostic.inspect", nil, "查看控制台退出前最后几行 ERROR 和异常堆栈"), msg.New("diagnostic.ai", nil, "如已配置 AI，可让 AI 结合崩溃报告分析")},
+				Evidence:   []string{rep.Exit}})
 		}
 	}
 	if in.LastStartError != "" { // 放在「异常退出」的判断之后：这条说的是这次没起来，不影响上一次运行是不是崩了
-		rep.Findings = append([]Finding{{Rule: "start-failed", Title: "上次未能启动", Severity: "error",
-			Summary: in.LastStartError,
-			Fixes:   []string{"按提示原因处理后重新启动", "启动成功后此提示将自动消失"}}}, rep.Findings...)
+		rep.Findings = append([]Finding{{Rule: "start-failed", TitleMsg: msg.New("diagnostic.start", nil, "上次未能启动"), Severity: "error",
+			Summary:  in.LastStartError,
+			FixesMsg: []*msg.Message{msg.New("diagnostic.retry", nil, "按提示原因处理后重新启动"), msg.New("diagnostic.clear", nil, "启动成功后此提示将自动消失")}}}, rep.Findings...)
+	}
+	for i := range rep.Findings {
+		rep.Findings[i].finish(web)
 	}
 	return rep
+}
+
+// 消息和中文在规则命中时一同构造。未覆盖的细节保留原文和对应的空位，
+// 给助手、游戏内 AI、MCP 和故障记录的报告不序列化消息。
+func (f *Finding) finish(web bool) {
+	if f.TitleMsg != nil {
+		f.Title = f.TitleMsg.Text
+	}
+	if f.SummaryMsg != nil {
+		f.Summary = f.SummaryMsg.Text
+	}
+	f.Details, f.DetailsMsg = align(f.Details, f.DetailsMsg)
+	f.Fixes, f.FixesMsg = align(f.Fixes, f.FixesMsg)
+	if !web {
+		f.TitleMsg, f.SummaryMsg = nil, nil
+		f.DetailsMsg, f.FixesMsg = nil, nil
+	}
+}
+
+func align(text []string, messages []*msg.Message) ([]string, []*msg.Message) {
+	for len(messages) < len(text) {
+		messages = append(messages, nil)
+	}
+	for len(text) < len(messages) {
+		text = append(text, "")
+	}
+	for i, m := range messages {
+		if m != nil {
+			text[i] = m.Text
+		}
+	}
+	return text, messages
 }
 
 // Fabric 会把内嵌的可选模组一起列入版本冲突。无法定位独立模组的服务器版本提示
@@ -212,8 +267,10 @@ func exitState(core string, lines []string, events mclog.Events) (crashed bool, 
 
 // ruleCtx 规则共用的东西。
 type ruleCtx struct {
-	in Input
-	ls []line
+	web       bool
+	reinstall Reinstall
+	in        Input
+	ls        []line
 }
 
 // find 找匹配 re 的行（跳过聊天和 MineDeck 的行），返回下标。

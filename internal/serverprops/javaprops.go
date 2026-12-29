@@ -1,7 +1,6 @@
 package serverprops
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -10,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/msg"
 )
 
 // 按 Minecraft 服务端的读法读 server.properties。
@@ -201,5 +201,5 @@ func ForceProps(path string, kvs [][2]string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%s 的写法有歧义，改不成要的值", filepath.Base(path))
+	return msg.Errorf("start.config.invalid", msg.Args{"file": filepath.Base(path)}, "%s 的写法有歧义，改不成要的值", filepath.Base(path))
 }
