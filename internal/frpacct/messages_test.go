@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"minedeck/internal/errhint"
 	"minedeck/internal/msg"
+	"minedeck/internal/secret"
 )
 
 func TestPlatformMessageVisibility(t *testing.T) {
@@ -67,5 +69,23 @@ func TestTunnelValidationMessages(t *testing.T) {
 	m := platformBroken(OpenFrp, 503)
 	if m.ErrorMessage().Args["status"] != "503" || msg.Hint(m, m.Hint()).ID != "network.failure.retry" {
 		t.Fatal(m)
+	}
+}
+
+// 解不开的原因按系统区分。它是提示里的参数，要自带消息，译文里才不会夹中文。
+func TestUnreadableCredentialsHint(t *testing.T) {
+	e := newEnv(t)
+	e.keys.bad[keyNatFrp] = true
+	_, err := e.svc.Overview(context.Background(), NatFrp, false)
+	hint := errhint.FromError(err)
+	if StatusCode(err) != 409 || hint != "保存的凭据解不开，"+secret.UnreadableHintReason()+"，请重新连接" {
+		t.Fatalf("%v，提示 %q", err, hint)
+	}
+	m := errhint.MessageFor(err, hint)
+	if m == nil || m.ID != "network.failure.saved" {
+		t.Fatalf("提示的消息 %#v", m)
+	}
+	if reason, _ := m.Args["reason"].(*msg.Message); reason == nil || reason.Text != secret.UnreadableHintReason() {
+		t.Fatalf("原因没有消息 %#v", m.Args)
 	}
 }
