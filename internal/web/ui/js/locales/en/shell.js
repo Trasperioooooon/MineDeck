@@ -131,7 +131,7 @@ export default {
   "clipboard.copyTip": "Copy",
   "clipboard.mac": "⌘C",
   "clipboard.other": "Ctrl+C",
-  "login.terminalHint": "Run minedeck passwd in the server terminal to set or reset the password.",
+  "login.terminalHint": "Run sudo minedeck passwd in the server terminal to set or reset the password.",
   "login.hostHint": "Set this on the host under Settings → Remote management.",
   "login.password": "Access password",
   "login.placeholder": "Enter the password",

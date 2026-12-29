@@ -131,7 +131,7 @@ export default {
   "clipboard.copyTip": "복사",
   "clipboard.mac": "⌘C",
   "clipboard.other": "Ctrl+C",
-  "login.terminalHint": "서버 터미널에서 minedeck passwd 명령으로 비밀번호를 설정하거나 재설정할 수 있습니다.",
+  "login.terminalHint": "서버 터미널에서 sudo minedeck passwd 명령으로 비밀번호를 설정하거나 재설정할 수 있습니다.",
   "login.hostHint": "호스트의 ‘설정 → 원격 관리’에서 설정할 수 있습니다.",
   "login.password": "접속 비밀번호",
   "login.placeholder": "비밀번호를 입력하십시오",

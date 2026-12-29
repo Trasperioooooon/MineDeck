@@ -131,7 +131,7 @@ export default {
   "clipboard.copyTip": "Kopieren",
   "clipboard.mac": "⌘C",
   "clipboard.other": "Strg+C",
-  "login.terminalHint": "Mit minedeck passwd im Serverterminal kannst du das Passwort festlegen oder zurücksetzen.",
+  "login.terminalHint": "Mit sudo minedeck passwd im Serverterminal kannst du das Passwort festlegen oder zurücksetzen.",
   "login.hostHint": "Das Passwort legst du auf dem Host unter „Einstellungen → Fernverwaltung“ fest.",
   "login.password": "Zugriffspasswort",
   "login.placeholder": "Gib das Passwort ein",

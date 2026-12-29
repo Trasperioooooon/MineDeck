@@ -41,13 +41,14 @@ export function openLogin({ onSuccess } = {}) {
 
   const headless = isHeadlessEnv();
   const note = headless
-    ? tr("login.terminalHint", "可在服务器终端执行 minedeck passwd 设置或重置密码")
+    ? tr("login.terminalHint", "可在服务器终端执行 sudo minedeck passwd 设置或重置密码")
     : tr("login.hostHint", "在主机的「设置 → 手机远程管理」里设置");
+  let passwordLogin = getAuthMeta().passwordLogin !== false;
   const pwField = createField({
     label: tr("login.password", "访问密码"),
     type: "password",
     autocomplete: "current-password",
-    note,
+    note: headless && !passwordLogin ? "" : note,
     validate: v => (v ? "" : tr("login.placeholder", "请输入访问密码")),
   });
 
@@ -83,8 +84,12 @@ export function openLogin({ onSuccess } = {}) {
         return false;
       }
 
-      // 无界面版回 403 是现在不能用密码登录（仅限本机访问、没设密码），该怎么办写在报错里：下面那句说的是改密码，会和它矛盾，收起来
-      if (headless) pwField.setNote(res.status === 403 ? "" : note);
+      // 登录框打开后主机也可能更改设置。403 的处理办法在报错里，密码错误时再提示重置命令。
+      if (headless) {
+        if (res.status === 403) passwordLogin = false;
+        if (res.status === 401) passwordLogin = j?.passwordLogin !== false;
+        pwField.setNote(passwordLogin ? note : "");
+      }
 
       if (res.status === 401) {
         pwField.setError(msgText(j?.errorMsg, j?.error) || tr("login.incorrect", "密码错误"));

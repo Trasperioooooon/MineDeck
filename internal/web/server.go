@@ -620,10 +620,8 @@ func writeError(w http.ResponseWriter, code int, err error, messages bool) {
 		summary = hint
 	}
 	body["safeSummary"] = hintcheck.SafeSummary(summary)
-	if code == http.StatusUnauthorized && app.IsLinuxHeadless() {
-		// 还没登录时界面拿不到 /api/app，不知道对面是不是 Linux 无界面版：401 带上这一项，登录框才能说「在服务器终端执行
-		// minedeck passwd」，而不是「去主机的设置页」（作者 12-18 定）。只在 Linux 上带。
-		body["headless"] = true
+	if code == http.StatusUnauthorized {
+		addLoginOptions(body)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)

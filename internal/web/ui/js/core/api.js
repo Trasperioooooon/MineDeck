@@ -67,6 +67,7 @@ const authMeta = {
   https: false,
   listenMode: "",
   headless: false,
+  passwordLogin: undefined,
   remoteAdmin: false,
   canManage: false,
   weakPassword: false,
@@ -95,6 +96,7 @@ export function syncAuthMeta(obj) {
   }
   if ("https" in obj) authMeta.https = !!obj.https;
   if ("listenMode" in obj) authMeta.listenMode = String(obj.listenMode || "");
+  if ("passwordLogin" in obj) authMeta.passwordLogin = typeof obj.passwordLogin === "boolean" ? obj.passwordLogin : undefined;
   if ("headless" in obj) {
     authMeta.headless = !!obj.headless;
     try {
@@ -227,10 +229,10 @@ async function readBody(status, json, full, sentAt) {
     bad = e;
   }
   if (status === 401) {
-    // Linux 无界面版的 401 带 headless: true（还没登录拿不到 /api/app），先记下，登录框才说「在服务器终端执行 minedeck passwd」。
+    // 仅在当前页面保留本次回答的密码登录选项，旧后端没有这一项。
     // 认得出是 MineDeck 自己回的 401（ok: false、error 是原文）就照这一次的记，Windows 的不带、记成 false：同一个地址先连过 Linux、
     // 后来换成 Windows 主机时，Linux 那次记下的要清掉。认不出的（前面的反代自己回的）不动
-    if (j && typeof j === "object" && j.ok === false && typeof j.error === "string") syncAuthMeta({ headless: j.headless === true });
+    if (j && typeof j === "object" && j.ok === false && typeof j.error === "string") syncAuthMeta({ headless: j.headless === true, passwordLogin: j.passwordLogin });
     if (sentAt === logins) hooks.login();
     const { ok, error, hint, ...fields } = j && typeof j === "object" ? j : {};
     throw new ApiError({ raw: error || tr("request.loginRequired", "需要登录"), hint: typeof hint === "string" ? hint : "", status, fields, needLogin: true });

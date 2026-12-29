@@ -131,7 +131,7 @@ export default {
   "clipboard.copyTip": "Copier",
   "clipboard.mac": "⌘C",
   "clipboard.other": "Ctrl+C",
-  "login.terminalHint": "Exécutez minedeck passwd dans le terminal du serveur pour définir ou réinitialiser le mot de passe.",
+  "login.terminalHint": "Exécutez sudo minedeck passwd dans le terminal du serveur pour définir ou réinitialiser le mot de passe.",
   "login.hostHint": "Définissez-le sur l’hôte dans « Paramètres → Gestion à distance ».",
   "login.password": "Mot de passe d’accès",
   "login.placeholder": "Saisissez le mot de passe",
