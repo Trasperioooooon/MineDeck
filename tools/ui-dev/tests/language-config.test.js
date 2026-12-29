@@ -1,6 +1,6 @@
 "use strict";
 
-const { scenes, visit, openScene } = require("../scenes");
+const { scenes, visit, openScene, settle } = require("../scenes");
 const { leaks } = require("./pseudo");
 
 const config = scenes("^new/config$")[0];
@@ -36,8 +36,12 @@ module.exports = {
     const edit = p.locator(".k-step-in");
     t.eq(await edit.inputValue(), "3000 Mo", "编辑值不含分组符");
     await edit.fill("0,1 Go");
+    // 输入框替换数值键后，下一帧才会派发指针移出。等这次切换完成再提交，
+    // 并在绘制后检查提示，避免只读到随即被移出事件收起的那一帧。
+    await settle(p);
     await edit.press("Enter");
     await p.waitForSelector(".k-step.is-bad");
+    await settle(p);
     const hint = p.locator("#tips .k-tip.is-on").filter({ hasText: "512" });
     t.ok((await hint.textContent()).includes("0,5") && (await hint.textContent()).includes("Mo"), "错误范围按法语显示");
     await edit.fill("4,5 Go");
