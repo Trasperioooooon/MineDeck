@@ -4,6 +4,35 @@
 "use strict";
 
 module.exports = {
+  "隧道日志重连按整份历史替换，保留相同的行和阅读位置，空历史清屏": async t => {
+    await t.state({ tunnels: [{ id: "log", provider: "openfrp", name: "测试隧道", localPort: 25565 }] });
+    const page = await t.open("#/settings/tunnels");
+    const calls = [];
+    await page.route("**/api/tunnels/log/console", route => { calls.push(route); });
+    const log = page.locator(".stn-log"), rows = log.locator(":scope > div");
+    const send = async lines => {
+      await t.until(() => calls.length, "收到新的日志连接");
+      await calls.shift().fulfill({
+        contentType: "text/event-stream",
+        body: "retry: 100\n\n" + lines.map(s => "data: " + JSON.stringify(s) + "\n\n").join(""),
+      });
+    };
+    await page.click('.stn-row[data-t="log"] [data-a="log"]');
+    const old = Array.from({ length: 80 }, (_, i) => "记录 " + i);
+    await send(old);
+    await t.until(async () => await rows.count() === old.length, "初始历史");
+    await log.evaluate(el => { el.scrollTop = 90; });
+    const next = [...old.slice(1), "重复", "重复", "重连后"];
+    await send(next);
+    await t.until(async () => (await rows.last().textContent()) === "重连后", "第二份历史");
+    t.eq(await rows.allTextContents(), next, "服务端重发的整段历史只有一份");
+    t.eq(await log.evaluate(el => el.scrollTop), 90, "暂停滚动后不跳到底部");
+    await send([]);
+    await t.until(async () => await rows.count() === 0 && await page.isVisible(".stn-le"), "空回放恢复空态");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".stn-log", { state: "detached" });
+  },
+
   "自建 frps 独立服务端的 IPv6 地址使用方括号，连接失败后隐藏旧地址": async t => {
     const custom = { provider: "custom", serverAddr: "2001:db8::1", serverPort: 7000, remotePort: 30001,
       localPort: 25565, running: false, online: false, boundInstance: "", purpose: "game" };

@@ -1889,15 +1889,30 @@ export function mount(ctx) {
     logScroll = attachVScroll({ wrap: termWrap, list: lgLogEl });
     backBtn.focus({ preventScroll: true });
 
+    const atBottom = () => lgLogEl.scrollTop + lgLogEl.clientHeight >= lgLogEl.scrollHeight - 6;
+    let restoreTop = null;
     stopLogStream = ctx.stream(`/api/tunnels/${encodeURIComponent(t.id)}/console`, data => {
       if (!lgLogEl || st.lgId !== t.id) return;
       const line = typeof data === "string" ? data : (data && typeof data.line === "string" ? data.line : JSON.stringify(data));
       if (!line) return;
-      const atEnd = lgLogEl.scrollTop + lgLogEl.clientHeight >= lgLogEl.scrollHeight - 6;
+      const atEnd = atBottom();
       lgEmptyEl.hidden = true;
       lgLogEl.append(makeLogLine(line));
-      if (atEnd) lgLogEl.scrollTop = lgLogEl.scrollHeight;
+      if (restoreTop !== null) {
+        // 历史可能分批送达。滚动范围恢复前先跟到底部，用户主动向上滚动时停止恢复。
+        if (atEnd) lgLogEl.scrollTop = restoreTop;
+        if (!atEnd || !atBottom()) restoreTop = null;
+      } else if (atEnd) lgLogEl.scrollTop = lgLogEl.scrollHeight;
       logScroll.paint();
+    }, {
+      onOpen() {
+        // 每次连接都从头回放。等重连成功再清掉上一份，空回放也要恢复空状态。
+        if (!lgLogEl || st.lgId !== t.id) return;
+        restoreTop = atBottom() ? null : lgLogEl.scrollTop;
+        lgLogEl.replaceChildren();
+        lgEmptyEl.hidden = false;
+        logScroll.paint();
+      },
     });
   }
 
