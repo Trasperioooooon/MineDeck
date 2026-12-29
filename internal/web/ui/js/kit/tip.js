@@ -26,6 +26,7 @@ const EDITABLE = 'input:not([type="checkbox"]):not([type="radio"]):not([type="ra
 
 let tipNode = null;
 let curEl = null;
+let described = null;
 let timer = 0;
 let raf = 0;
 let lastHide = -Infinity;
@@ -36,6 +37,7 @@ function ensureTip() {
   if (tipNode && tipNode.isConnected) return tipNode;
   const host = document.getElementById("tips") || document.body;
   tipNode = document.createElement("div");
+  tipNode.id = "md-tip";
   tipNode.className = "k-tip";
   tipNode.setAttribute("role", "tooltip");
   host.appendChild(tipNode);
@@ -105,6 +107,12 @@ export function hideTip() {
   cancelAnimationFrame(raf);
   raf = 0;
   if (tipNode) tipNode.classList.remove("is-on");
+  if (described) {
+    const ids = (described.getAttribute("aria-describedby") || "").split(/\s+/).filter(id => id && id !== tipNode.id);
+    if (ids.length) described.setAttribute("aria-describedby", ids.join(" "));
+    else described.removeAttribute("aria-describedby");
+    described = null;
+  }
   if (curEl) lastHide = performance.now();
   curEl = null;
 }
@@ -136,14 +144,14 @@ export function installTip(root = document) {
   if (installed) return uninstallFn;
   installed = true;
 
+  // 底部胶囊自管提示，步进数字在编辑时不弹。
+  const anchor = target => {
+    const el = target instanceof Element ? target.closest("[data-tip]") : null;
+    return el && !el.closest("#dock") && !el.querySelector(":scope > .k-step-in") ? el : null;
+  };
   const onOver = e => {
     if (e.pointerType === "touch" && env.isNarrow) return; // 手指走下面的长按和点一下
-    const el = e.target instanceof Element ? e.target.closest("[data-tip]") : null;
-    // 忽略底部胶囊自管的项、以及正在就地打字的步进数字
-    if (el && (el.closest("#dock") || el.querySelector(":scope > .k-step-in"))) {
-      hideTip();
-      return;
-    }
+    const el = anchor(e.target);
     if (el === curEl) return;
     hideTip();
     if (!el || !el.dataset.tip) return;
@@ -159,7 +167,29 @@ export function installTip(root = document) {
     const next = e.relatedTarget instanceof Element ? e.relatedTarget.closest("[data-tip]") : null;
     if (next !== curEl) hideTip();
   };
-  const onKey = e => { if (e.key === "Escape") hideTip(); };
+  let keyboard = false;
+  const onKey = e => {
+    keyboard = true;
+    if (e.key === "Escape") hideTip();
+  };
+  const onDown = () => { keyboard = false; hideTip(); };
+  const onFocus = e => {
+    if (!keyboard) return;
+    const target = e.target, el = anchor(target);
+    hideTip();
+    if (!el?.dataset.tip) return;
+    // Tab 和菜单方向键可能先把目标滚入视口，等滚动完成再定位。
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      if (document.activeElement !== target || !el.isConnected || !el.dataset.tip) return;
+      showTip(el);
+      const ids = target.getAttribute("aria-describedby") || "";
+      target.setAttribute("aria-describedby", (ids + " " + tipNode.id).trim());
+      described = target;
+    });
+  };
+  const onBlur = e => { if (e.target === described) hideTip(); };
+  const onScroll = () => { if (curEl) hideTip(); };
 
   // ---- 窄屏里的手指：长按、点一下 ----
   let press = null; // { el, x, y, shown }：正按着的带说明的东西
@@ -205,14 +235,16 @@ export function installTip(root = document) {
 
   root.addEventListener("pointerover", onOver);
   root.addEventListener("pointerout", onOut);
-  root.addEventListener("pointerdown", hideTip, true);
+  root.addEventListener("pointerdown", onDown, true);
+  root.addEventListener("focusin", onFocus, true);
+  root.addEventListener("focusout", onBlur, true);
   root.addEventListener("pointerdown", onTouchDown, true);
   root.addEventListener("pointermove", onTouchMove, true);
   root.addEventListener("pointerup", onTouchUp, true);
   root.addEventListener("pointercancel", onTouchCancel, true);
   root.addEventListener("click", onClickAfterPress, true);
   root.addEventListener("contextmenu", onContextMenu, true);
-  root.addEventListener("scroll", hideTip, true);
+  root.addEventListener("scroll", onScroll, true);
   root.addEventListener("keydown", onKey, true);
   addEventListener("blur", hideTip);
 
@@ -222,7 +254,9 @@ export function installTip(root = document) {
     hideTip();
     root.removeEventListener("pointerover", onOver);
     root.removeEventListener("pointerout", onOut);
-    root.removeEventListener("pointerdown", hideTip, true);
+    root.removeEventListener("pointerdown", onDown, true);
+    root.removeEventListener("focusin", onFocus, true);
+    root.removeEventListener("focusout", onBlur, true);
     root.removeEventListener("pointerdown", onTouchDown, true);
     root.removeEventListener("pointermove", onTouchMove, true);
     root.removeEventListener("pointerup", onTouchUp, true);
@@ -230,7 +264,7 @@ export function installTip(root = document) {
     root.removeEventListener("click", onClickAfterPress, true);
     root.removeEventListener("contextmenu", onContextMenu, true);
     endPress();
-    root.removeEventListener("scroll", hideTip, true);
+    root.removeEventListener("scroll", onScroll, true);
     root.removeEventListener("keydown", onKey, true);
     removeEventListener("blur", hideTip);
     if (tipNode) { tipNode.remove(); tipNode = null; }

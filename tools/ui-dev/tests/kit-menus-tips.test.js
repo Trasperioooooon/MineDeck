@@ -169,6 +169,36 @@ module.exports = {
     await page.keyboard.press("Escape");
   },
 
+  "键盘聚焦显示同一份悬停提示，保留原有说明，失焦和 Esc 收起": async t => {
+    const page = await openHarness(t);
+    const tip = page.locator(".k-tip.is-on");
+    await page.evaluate(() => {
+      const next = document.querySelector("#tip-next");
+      next.setAttribute("aria-describedby", "tip-top");
+      const wrap = document.createElement("span");
+      wrap.dataset.tip = next.dataset.tip;
+      delete next.dataset.tip;
+      next.before(wrap);
+      wrap.append(next);
+    });
+    await page.keyboard.press("Tab");
+    await t.until(async () => (await tip.allTextContents())[0] === "普通悬停提示", "Tab 看到说明");
+    await page.keyboard.press("Tab");
+    await t.until(async () => (await tip.allTextContents())[0] === "第二个悬停提示", "聚焦子元素也显示父级说明");
+    const id = await tip.getAttribute("id");
+    t.ok(id, "提示具有标识");
+    t.eq(await page.getAttribute("#tip-next", "aria-describedby"), "tip-top " + id, "保留已有说明");
+    await page.keyboard.press("Escape");
+    t.eq([await tip.count(), await page.getAttribute("#tip-next", "aria-describedby")], [0, "tip-top"], "只移除提示自己的关联");
+    await page.keyboard.press("Shift+Tab");
+    await t.until(async () => await tip.count() === 1, "反向切换也显示");
+    await page.focus("#dock-item");
+    t.eq([await tip.count(), await page.getAttribute("#tip-mid", "aria-describedby")], [0, null], "失焦清理，胶囊仍自行处理");
+    await page.click("#tip-mid");
+    await page.waitForTimeout(500);
+    t.eq(await tip.count(), 0, "鼠标点击不因聚焦重新显示");
+  },
+
   "悬停提示：400ms 出现、300ms 续热、顶边翻转、忽略 #dock": async t => {
     const page = await openHarness(t);
 
