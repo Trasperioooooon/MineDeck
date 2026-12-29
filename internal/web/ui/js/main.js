@@ -98,9 +98,12 @@ host.handOffLinks();
 host.guardDrops();
 // 关窗口、从托盘退出、按刷新键以前要问的：正看着的云服务器那一页有没保存的修改、在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
 let windowAsk = null;
-async function confirmLeave({ onAsk }) {
+async function confirmLeave(options = {}) {
   // 两页的上传都要等到整窗离开才中断。询问另一页时上传失败，也要撤销这次关窗或刷新。
-  const watch = { onAsk(box) { windowAsk = box; onAsk(box); } };
+  const watch = {
+    ...options, // 切换语言也走这里，需保留目标语言。
+    onAsk(box) { windowAsk = box; options.onAsk?.(box); },
+  };
   try {
     return await cloud.confirmLeave(watch) && await router.confirmLeave(watch);
   } finally {
