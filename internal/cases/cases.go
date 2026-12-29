@@ -67,6 +67,7 @@ type Case struct {
 	FixedAt time.Time `json:"fixedAt,omitzero"`
 	FixedBy string    `json:"fixedBy,omitempty"`
 
+	FolderID    string    `json:"folderId,omitempty"`   // 本机目录编号，只在接管损坏的原文件夹时作为辅助依据
 	InstCreated time.Time `json:"instCreated,omitzero"` // 用于区分同名实例
 
 	// Token 提交用的凭证：发送之前先存下，没收到回应时重发一次不会变成两份，撤回也靠它
@@ -108,6 +109,7 @@ type Step struct {
 // Probe 一台服务器此刻的样子，由 Options.Probe 取。
 type Probe struct {
 	CreatedAt time.Time
+	FolderID  string
 
 	Status string
 	Report diag.Report
@@ -121,10 +123,19 @@ type Probe struct {
 // ErrNoCase 没有这条记录。
 var ErrNoCase = errors.New("没有这条故障记录")
 
+// InstanceIdentity 重新登记时的实例身份。只有启动时配置损坏、之后在原目录接管的实例才标记 Recovered。
+type InstanceIdentity struct {
+	CreatedAt time.Time
+	FolderID  string
+	Recovered bool
+}
+
 // Options 见各字段。
 type Options struct {
 	// Instances 启动时已经登记的实例及创建时间。只在读取旧记录时使用，nil 表示不筛选。
 	Instances map[string]time.Time
+	Folders   map[string]string                     // 启动时已登记实例的本机目录编号
+	Current   func(string) (InstanceIdentity, bool) // 接管后查询当前身份
 
 	Dir   string                           // 案例存在这个文件夹，一条一个文件，用到才建
 	Ready func() bool                      // 能不能落盘（首次同意协议以前不能）；nil 表示总能
@@ -273,6 +284,13 @@ func (s *Service) loadLocked() {
 			// 离线删除与 Forget 一致，保留产品反馈，但不引用新服务器的环境。
 			c.detachInstance()
 		}
+		// 旧记录在能确认归属时补上目录编号，便于日后修复损坏配置。
+		if folder := s.o.Folders[c.Inst]; folder != "" && c.Bug == nil && c.FolderID != folder {
+			c.FolderID = folder
+			if err := s.saveLocked(&c); err != nil {
+				log.Println("存故障记录失败:", err)
+			}
+		}
 		s.cases = append(s.cases, &c)
 	}
 	slices.SortFunc(s.cases, func(a, b *Case) int { return a.Opened.Compare(b.Opened) })
@@ -356,6 +374,7 @@ type Item struct {
 
 // List 一台服务器的案例，新的在前。
 func (s *Service) List(inst string) []Item {
+	s.attach(inst)
 	s.mu.Lock()
 	s.loadLocked()
 	var mine []Case
