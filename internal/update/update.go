@@ -217,11 +217,15 @@ func check(ctx context.Context, repo, channel, current string) (*Release, bool, 
 			return checkAutoBoth(ctx, repo, channel, current)
 		}
 	}
-	return checkGitHub(ctx, repo, channel, current)
+	r, has, err := githubRelease(ctx, repo, channel, current)
+	if err == nil {
+		r.loadGitHubChecksum(ctx)
+	}
+	return r, has, err
 }
 
 // checkAutoBoth 自动模式（B5-24）：并发询问官网与 GitHub，取版本号较新的那个；
-// 官网已返回后对 GitHub 最多再等 siteChecksumTimeout。官网清单可能落后，单凭它不能断言没有更新。
+// 官网清单可能落后，单凭它不能断言没有更新。GitHub 版本查询和校验文件下载分别计时。
 // 若官网校验和与 GitHub 官方 SHA256SUMS 冲突则立即安全拒绝。
 func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release, bool, error) {
 	type res struct {
@@ -231,6 +235,7 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 	}
 	siteCh := make(chan res, 1)
 	ghCh := make(chan res, 1)
+	ghVersionDone := make(chan struct{})
 
 	ghCtx, cancelGH := context.WithCancel(ctx)
 	defer cancelGH()
@@ -240,7 +245,13 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 		siteCh <- res{r, h, e}
 	}()
 	go func() {
-		r, h, e := checkGitHub(ghCtx, repo, channel, current)
+		r, h, e := githubRelease(ghCtx, repo, channel, current)
+		close(ghVersionDone)
+		if e == nil && !noticeOnly(ghCtx) {
+			sumCtx, cancel := context.WithTimeout(ghCtx, siteChecksumTimeout)
+			r.loadGitHubChecksum(sumCtx)
+			cancel()
+		}
 		ghCh <- res{r, h, e}
 	}()
 
@@ -254,10 +265,12 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 			return nil, false, siteRes.err
 		}
 		if siteRes.err == nil {
-			// 官网已拿到结果：给 GitHub 有限时间窗口，超时或不可达就直接用官网结果
+			// 官网先答复时只限制等待版本号的时间。已收到版本号后，即使校验文件超时，
+			// 仍要按版本比较并由下载前的校验检查报告缺失，不能误报 GitHub 查询失败。
 			timer := time.NewTimer(siteChecksumTimeout)
 			select {
-			case ghRes = <-ghCh:
+			case <-ghVersionDone:
+				ghRes = <-ghCh
 				gotGH = true
 			case <-timer.C:
 				cancelGH()
@@ -289,6 +302,10 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 	if gotSite && errors.Is(siteRes.err, errChecksumMismatch) {
 		return nil, false, siteRes.err
 	}
+	// 校验文件自身超时只影响下载。调用方停止检查时，不据此清除已有更新通知。
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	siteOK := gotSite && siteRes.err == nil && siteRes.rel != nil
 	ghOK := gotGH && ghRes.err == nil && ghRes.rel != nil
 	switch {
@@ -300,9 +317,6 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 		return siteRes.rel, siteRes.has, nil
 	case siteOK:
 		if !siteRes.has {
-			if err := ctx.Err(); err != nil {
-				return nil, false, err
-			}
 			const hint = "未能查询 GitHub，官网清单未发现更新，无法确认是否最新"
 			err := errhint.Wrap(errors.New(hint), hint)
 			if ghRes.err != nil {
@@ -322,7 +336,7 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 	}
 }
 
-func checkGitHub(ctx context.Context, repo, channel, current string) (*Release, bool, error) {
+func githubRelease(ctx context.Context, repo, channel, current string) (*Release, bool, error) {
 	var rel ghRelease
 	if channel == app.UpdateLatest {
 		list, err := fetchReleasesPage(ctx, repo)
@@ -393,13 +407,17 @@ func checkGitHub(ctx context.Context, repo, channel, current string) (*Release, 
 			r.DownloadURLs = updateMirrors(r.AssetURL)
 		}
 	}
-	if !noticeOnly(ctx) && r.AssetURL != "" && r.checksumURL != "" && wantAsset != "" {
-		r.SHA256 = fetchChecksum(ctx, r.checksumURL, wantAsset)
-		if r.SHA256 != "" {
-			r.SHA256Source = "github"
-		}
-	}
 	return r, newer(rel.TagName, current), nil
+}
+
+func (r *Release) loadGitHubChecksum(ctx context.Context) {
+	if noticeOnly(ctx) || r.AssetURL == "" || r.checksumURL == "" {
+		return
+	}
+	r.SHA256 = fetchChecksum(ctx, r.checksumURL, platformAssetName())
+	if r.SHA256 != "" {
+		r.SHA256Source = "github"
+	}
 }
 
 // fetchChecksum 直连（绝不经镜像）拉取官方 checksums 资产并取出 filename 的 SHA-256。

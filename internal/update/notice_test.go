@@ -1,6 +1,7 @@
 package update
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
 	"minedeck/internal/errhint"
+	"minedeck/internal/errhint/hintcheck"
 )
 
 type noticeTransport func(*http.Request) (*http.Response, error)
@@ -213,11 +215,86 @@ func TestNoticeSiteAloneCannotConfirmLatest(t *testing.T) {
 			if err == nil || has || StartupUpdate() == nil || !strings.Contains(errhint.FromError(err), "无法确认是否最新") || !strings.Contains(err.Error(), cause.Error()) {
 				t.Fatalf("应保留上次更新提示，说明只查到官网并保留失败原因：%v %v", has, err)
 			}
+			if problem := hintcheck.CheckUIHint(errhint.FromError(err)); problem != nil {
+				t.Fatal(problem)
+			}
 			var log string
 			RunStartupCheck(t.Context(), app.DefaultUpdateRepo, func(format string, args ...any) { log += fmt.Sprintf(format, args...) })
 			if strings.Contains(log, "已是最新") || !strings.Contains(log, "无法确认是否最新") || StartupUpdate() == nil {
 				t.Fatalf("后台检查不应误报或清除更新提示：%s", log)
 			}
+		})
+	}
+}
+
+// 官网版本落后时，GitHub 已答复版本号。完整检查还要单独下载校验文件，
+// 这一步超时时仍需保留已经收到的版本信息。
+func TestAutoCheckSeparatesVersionAndChecksum(t *testing.T) {
+	for _, tc := range []struct {
+		name, tag              string
+		hang, has, cancelEarly bool
+	}{
+		{"新版校验稍慢", "v98.1.0", false, true, false},
+		{"新版校验超时", "v98.1.0", true, true, false},
+		{"同版校验超时", "v98.0.0", true, false, false},
+		{"等待校验时取消", "v98.0.0", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupNotice(t, app.UpdateSourceAuto)
+			currentVersion = "98.0.0"
+			synctest.Test(t, func(t *testing.T) {
+				asset := platformAssetName()
+				sum := strings.Repeat("b", 64)
+				delay := siteChecksumTimeout * 2 / 3
+				dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+					switch {
+					case r.URL.Host == "site.example":
+						return noticeResponse(r, noticeSiteDoc("v98.0.0", sum))
+					case r.URL.Host == "api.example":
+						time.Sleep(delay)
+						return noticeResponse(r, fmt.Sprintf(`{"tag_name":%q,"assets":[{"name":%q,"browser_download_url":"https://file.example/package"},{"name":"SHA256SUMS","browser_download_url":"https://sums.example/selected"}]}`, tc.tag, asset))
+					case r.URL.Path == "/selected":
+						if tc.hang {
+							return hang(r)
+						}
+						select {
+						case <-r.Context().Done():
+							return nil, r.Context().Err()
+						case <-time.After(delay):
+						}
+					}
+					return noticeResponse(r, sum+"  "+asset)
+				})}
+				timeout := 30 * time.Second
+				if tc.cancelEarly {
+					SetStartupUpdate(&Release{Channel: app.UpdateStable, Tag: "v99.0.0"})
+					timeout = delay + time.Second
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), timeout)
+				defer cancel()
+				start := time.Now()
+				rel, has, err := Check(ctx, app.DefaultUpdateRepo)
+				synctest.Wait()
+				if tc.cancelEarly {
+					if !errors.Is(err, context.DeadlineExceeded) || StartupUpdate() == nil {
+						t.Errorf("调用已取消，仍应保留上次通知：%v", err)
+					}
+					return
+				}
+				if err != nil || rel == nil || rel.Tag != tc.tag || has != tc.has || time.Since(start) > delay+siteChecksumTimeout {
+					t.Fatalf("应保留 GitHub 版本，校验另计时：%+v %v %v 耗时 %v", rel, has, err, time.Since(start))
+				}
+				if tc.has {
+					err = validateReleaseForDownload(rel)
+					if tc.hang {
+						if err == nil || !strings.Contains(err.Error(), "SHA256SUMS") || rel.SHA256 != "" {
+							t.Fatalf("缺少校验时必须拒绝下载：%+v %v", rel, err)
+						}
+					} else if err != nil || rel.SHA256 != sum || rel.SHA256Source != "github" {
+						t.Fatalf("应收到稍晚返回的官方校验：%+v %v", rel, err)
+					}
+				}
+			})
 		})
 	}
 }
