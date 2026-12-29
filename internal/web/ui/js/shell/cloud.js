@@ -674,6 +674,13 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     if (!iframe || e.source !== iframe.contentWindow) return;
     const d = e.data;
     if (!d || typeof d !== "object") return;
+    if (d.type === "minedeck:refresh") {
+      // 只接受当前获得焦点的框在用户操作期间发来的请求，外层仍自行判断是否允许刷新。
+      if (!env.isWindow || document.activeElement !== iframe || !navigator.userActivation?.isActive) return;
+      if (Number.isInteger(d.count) && d.count > 0) frameSays({ unsaved: d.count });
+      router.refresh();
+      return;
+    }
     if (d.type === "minedeck:leave") {
       openLocal().catch(reportError);
       return;

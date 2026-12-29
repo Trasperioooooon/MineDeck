@@ -11,6 +11,7 @@
 import { bindApi, isLeft, streamURL, untilLeft } from "./api.js";
 import { delegate, loadPacks, tr } from "./dom.js";
 import { env } from "./env.js";
+import { requestWindowRefresh } from "./host.js";
 import { play } from "./motion.js";
 
 // 调页面给的函数（同步、异步都行）：「已离开」以外的错报出来
@@ -536,22 +537,38 @@ export function watchRefresh() {
   // 关窗口在窗口版里由宿主先问页面（共用件那一批接，用 confirmLeave），局域网的浏览器里靠 beforeunload 兜底
   addEventListener("keydown", e => {
     if (!(e.key === "F5" || ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R"))) || e.altKey) return;
-    const far = opts && opts.elsewhere;
-    const held = !!leaving || busy || !!(far && far.asking());
-    if (!held && !(far && far.held()) && !(cur && heldUp(cur.life))) {
-      // 没什么要问的。浏览器里照常由浏览器刷新。窗口版里宿主关掉了浏览器自带的功能键（cmd/minedeck/webviewstatusbar_windows.go 的
-      // AreBrowserAcceleratorKeysEnabled），按了不会自己刷新，由这里刷；按键一并拦下，哪怕宿主那一项没关成也只刷这一次。连发不重复刷
-      if (env.isWindow) {
-        e.preventDefault();
-        if (!e.repeat) location.reload();
-      }
-      return;
-    }
+    // 浏览器里没有离开确认时仍交给浏览器刷新。嵌入页的按键到不了外层窗口。
+    if (!env.isWindow && !env.isEmbed && !refreshBlocked() && !needsConfirm()) return;
     e.preventDefault();
     e.stopPropagation();
-    if (held || e.repeat) return;
-    (far ? far.confirm() : confirmLeave()).then(ok => { if (ok) { bypass = true; location.reload(); } });
+    if (e.repeat) return;
+    if (env.isEmbed) {
+      if (e.isTrusted && !refreshBlocked()) requestWindowRefresh(unsaved());
+      return;
+    }
+    refresh();
   }, true);
+}
+
+const refreshBlocked = () => leaving || busy || opts?.elsewhere?.asking();
+const needsConfirm = () => opts?.elsewhere?.held() || (cur && heldUp(cur.life));
+
+/** 外层的按键和当前云服务器框转来的刷新共用确认流程。 */
+export function refresh() {
+  const far = opts?.elsewhere;
+  if (refreshBlocked()) {
+    // 只显示原先被推迟的离开确认，沿用它原来的目的地，不追加刷新。
+    if (leaving?.box && far?.reveal && !far.asking()) {
+      leaving.watch.add(far.reveal);
+      far.reveal(leaving.box);
+    }
+    return;
+  }
+  if (!needsConfirm()) {
+    if (env.isWindow) location.reload();
+    return;
+  }
+  (far ? far.confirm() : confirmLeave()).then(ok => { if (ok) { bypass = true; location.reload(); } });
 }
 
 /**

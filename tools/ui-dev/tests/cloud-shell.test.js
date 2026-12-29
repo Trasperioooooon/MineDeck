@@ -735,6 +735,8 @@ module.exports = {
       ["关窗口", () => hostClose(page, { running: 0 }), ["hostCloseAck"]],
       ["从托盘退出", () => hostClose(page, { running: 0, quit: true }), ["hostCloseAck"]],
       ["标题栏的 ×", () => page.click("#titlebar .tb-close"), []],
+      ["外层 F5", () => page.keyboard.press("F5"), []],
+      ["外层 Ctrl+R", () => page.keyboard.press("Control+r"), []],
     ]) {
       await back("文件正在上传");
       await ask();
@@ -1189,6 +1191,29 @@ module.exports = {
     await t.until(() => overlayHidden(page), "离开：收起");
     await page.waitForFunction(() => location.hash === "#/settings/cloud");
     await cutUpload(t, "a.txt");
+  },
+
+  "云服务器外壳：焦点在框里时由外层处理刷新键，询问修改并在确认后回到本机": async t => {
+    const page = await openWithPill(t, "#/", FAR_TOKEN);
+    const far = await t.startAnother();
+    const frame = await openRemoteFiles(t, page, "东京 VPS", far);
+    await editDraft(frame);
+    await page.evaluate(() => { window.__same = true; });
+    for (const key of ["F5", "Control+r"]) {
+      await frame.focus(".px-ed");
+      await page.keyboard.press(key);
+      await waitBox(t, page, "有未保存的修改");
+      t.eq(await boxOf(frame), "", "只在外层询问");
+      if (key === "F5") {
+        await pressBox(page, "cancel");
+        await waitBox(t, page, "");
+        t.eq(await frame.inputValue(".px-ed"), DRAFT, "取消保留修改");
+      } else {
+        await Promise.all([page.waitForNavigation(), pressBox(page, "discard")]);
+        await t.until(() => pillVisible(page), "刷新后胶囊出现");
+        t.eq([await page.evaluate(() => !!window.__same), await pillName(page)], [false, "本机"], "整窗刷新回到本机");
+      }
+    }
   },
 
   "云服务器外壳：里面正在上传时在外层按刷新键先问：继续上传不刷新，离开才刷新；里面没在传的照常刷新": async t => {

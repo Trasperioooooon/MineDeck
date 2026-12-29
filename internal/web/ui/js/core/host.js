@@ -113,6 +113,11 @@ export function ready() {
   requestAnimationFrame(() => requestAnimationFrame(() => call("hostReady")));
 }
 
+// 按下刷新键时带上当前未保存项数，避免最近一次编辑尚未通过定时检查上报。
+export function requestWindowRefresh(count) {
+  if (isEmbed) tellParent({ type: "minedeck:refresh", count });
+}
+
 let heldTold = null; // 最近一次告诉宿主的，还没告诉过是 null
 /**
  * 告诉宿主有没有离开就会中断的事（文件管理正在上传）：没有服务器在运行时关窗口、从托盘退出，宿主本来直接就退了，有的话它才先来问。

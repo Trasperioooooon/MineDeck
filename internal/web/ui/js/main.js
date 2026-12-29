@@ -220,10 +220,11 @@ function startApp() {
     ask: askLeave,
     askStop: askLeaveUpload,
     onRunning: (on, stay) => tellHeld("page", on, stay),
-    // 看着云服务器时整页刷新，框也跟着没了。只有焦点在标题栏、菜单上时按键才到这里，焦点在框里的由里面那一页自己拦
+    // 看着云服务器时整页刷新，框也跟着没了。两边的刷新键统一在外层询问。
     elsewhere: {
       held: () => cloud.held(),
       asking: () => cloud.asking(),
+      reveal: markWindowDialog,
       confirm: () => confirmLeave({ onAsk: markWindowDialog }).then(ok => { if (!ok) cloud.stay(); return ok; }),
     },
   });
