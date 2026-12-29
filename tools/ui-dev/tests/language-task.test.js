@@ -54,6 +54,71 @@ module.exports = {
     }
   },
 
+  "三击日志的一行只复制这一行的原文，长日志里复制不逐行比较，中文界面不接管复制": async t => {
+    const raw = "该核心无需安装步骤，跳过", failed = "❌ 下载失败";
+    const task = (log, logMeta) => t.state({ stage3: { tasks: { copy: {
+      id: "copy", inst: "Demo", core: "vanilla", steps: [], log, logMeta,
+    } } } });
+    const skip = index => ({ index, kind: "message", msg: { id: "install.skip" } });
+    const failure = index => ({ index, kind: "message", msg: { id: "install.retry.failure", args: { error: { id: "install.failed" } } } });
+    // 记下加在日志列表上的复制监听，以及每次复制实际得到的文字。
+    const setup = ctx => ctx.addInitScript(() => {
+      const add = EventTarget.prototype.addEventListener;
+      window.copyListeners = 0;
+      EventTarget.prototype.addEventListener = function (type, ...rest) {
+        if (type === "copy" && this.id === "t-log") window.copyListeners++;
+        return add.call(this, type, ...rest);
+      };
+      document.addEventListener("copy", e => {
+        window.copied = e.defaultPrevented ? e.clipboardData.getData("text/plain") : String(getSelection());
+      });
+    });
+    const tripleCopy = async (p, n) => {
+      await p.locator("#t-log > div").nth(n).click({ clickCount: 3, position: { x: 30, y: 8 } });
+      await p.keyboard.press("ControlOrMeta+c");
+      return (await p.evaluate(() => window.copied)).replace(/\n$/, "");
+    };
+
+    await task(["[0] external", raw, "[2] external", failed], [skip(1), failure(3)]);
+    const p = await t.open("#/task/copy", { lang: "de", reducedMotion: "reduce", setup });
+    await p.waitForFunction(() => document.querySelector("#t-log")?.children.length === 4 && !/[\u4e00-\u9fff]/.test(document.querySelector("#t-log").textContent));
+    t.eq(await tripleCopy(p, 3), failed, "最后一行是译文：选区终点落在列表以外，仍复制原文");
+    t.eq(await tripleCopy(p, 1), raw, "中间的译文行：不多带下一行");
+    t.eq(await tripleCopy(p, 0), "[0] external", "普通行的下一行是译文：不多带下一行");
+    t.eq(await tripleCopy(p, 2), "[2] external", "普通行夹在两条译文之间");
+
+    // 一万行里选中间三行。逐行与选区比较时，这一步在本机要几百毫秒。
+    const long = Array.from({ length: 10000 }, (_, i) => i === 5001 ? raw : "external " + i);
+    await task(long, [skip(5001)]);
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector("#t-log")?.children.length === 10000 && document.querySelector("#t-log").children[5001].textContent !== "该核心无需安装步骤，跳过");
+    const [text, ms] = await p.evaluate(() => {
+      const list = document.querySelector("#t-log"), range = document.createRange();
+      range.setStart(list.children[5000].firstChild, 3);
+      range.setEnd(list.children[5002].firstChild, 8);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      let copied = "", best = Infinity;
+      for (let i = 0; i < 3; i++) {
+        const event = new Event("copy", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "clipboardData", { value: { setData(type, value) { copied = value; }, getData: () => copied } });
+        const start = performance.now();
+        list.children[5000].dispatchEvent(event);
+        best = Math.min(best, performance.now() - start);
+      }
+      return [copied, best];
+    });
+    t.eq(text, ["ernal 5000", raw, "external"].join("\n"), "长日志的选区内容");
+    t.ok(ms < 100, `一万行里复制三行用了 ${ms.toFixed(1)} ms`);
+    await p.context().close();
+
+    await task(["[0] external", raw, failed], [skip(1), failure(2)]);
+    const zh = await t.open("#/task/copy", { reducedMotion: "reduce", setup });
+    await zh.waitForFunction(() => document.querySelector("#t-log")?.children.length === 3);
+    t.eq(await zh.evaluate(() => window.copyListeners), 0, "中文界面不在日志列表上挂复制处理");
+    t.eq(await tripleCopy(zh, 1), raw, "中文界面照浏览器原样复制");
+  },
+
   "任务日志按下标换行和复制，保留阅读位置与未翻译的相同行": async t => {
     const raw = "该核心无需安装步骤，跳过";
     const log = Array.from({ length: 160 }, (_, i) => i % 2 === 0 ? raw : "external " + i);

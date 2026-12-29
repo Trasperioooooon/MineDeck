@@ -637,7 +637,8 @@ export function mount(ctx) {
     tabsInner = h("div");
     tabsFold = h("div", { class: "tk-fold", id: "t-tabs" }, tabsInner);
 
-    logList = h("div", { class: "tk-log-list", id: "t-log", oncopy: copyLogSelection });
+    // 中文界面的日志就是原文，复制不用接管。
+    logList = h("div", { class: "tk-log-list", id: "t-log", oncopy: language && language.lang !== "zh-CN" ? copyLogSelection : null });
     logWrap = h("div", { class: "tk-log-wrap" }, logList);
     const logView = h("div", { class: "tk-view", "data-view": "log" }, logWrap);
     viewsEl = h("div", { class: "tk-views" }, logView);

@@ -263,25 +263,50 @@ export function setLogText(row, raw, text) {
 }
 
 // 译文中的字符位置和原文没有一一对应的关系，选到译文时复制这条完整的原始记录。
-// 选区两端的普通输出按实际选中文字复制，隐藏的行不在选区内。
+// 选区两端的普通输出按实际选中文字复制，隐藏的行不在选区内。还选了列表以外的文字时不接管。
+// 只走选区首尾之间的行。日志上限是几万行，逐行与选区比较的耗时按行数的平方增长，复制一次会卡住几秒。
+// 只在显示译文的语言下挂这个函数。
 export function copyLogSelection(event) {
   const list = event.currentTarget;
   const selection = window.getSelection();
   if (!event.clipboardData || !selection?.rangeCount || selection.isCollapsed) return;
   const range = selection.getRangeAt(0);
-  if (!list.contains(range.commonAncestorContainer)) return;
+  if (!list.contains(range.startContainer)) return;
+  // 端点所在的行。端点落在列表自身时，偏移量就是行的下标。
+  const rowAt = (node, offset) => {
+    if (node === list) return list.childNodes[offset] || null;
+    while (node.parentNode !== list) node = node.parentNode;
+    return node;
+  };
+  let last = null; // 留空表示一直选到列表末尾
+  if (list.contains(range.endContainer)) last = rowAt(range.endContainer, range.endOffset);
+  else {
+    // 三击最后一行时，选区的终点落在列表后面那个元素的开头，列表以外其实没有选中文字。
+    const outside = document.createRange();
+    outside.selectNodeContents(list);
+    outside.collapse(false);
+    outside.setEnd(range.endContainer, range.endOffset);
+    if (outside.toString().trim()) return;
+  }
   const lines = [];
   let translated = false;
-  for (const row of list.children) {
-    if (row.hidden || row.getAttribute("aria-hidden") === "true" || !range.intersectsNode(row)) continue;
+  for (let row = rowAt(range.startContainer, range.startOffset); row; row = row.nextSibling) {
     const node = row.firstChild;
-    const start = range.startContainer === node ? range.startOffset : 0;
-    const end = range.endContainer === node ? range.endOffset : row.textContent.length;
-    if (end <= start && node) continue;
-    if (rawLogLines.has(row)) {
-      translated = true;
-      lines.push(rawLogLines.get(row));
-    } else lines.push(row.textContent.slice(start, end));
+    const size = row.textContent.length;
+    const start = range.startContainer === node ? range.startOffset
+      : range.startContainer === row && range.startOffset > 0 ? size : 0;
+    // 三击选中一行时，选区的终点落在下一行的开头，下一行没有选中任何文字。
+    const end = row !== last ? size
+      : range.endContainer === node ? range.endOffset
+      : range.endContainer === row && range.endOffset > 0 ? size : 0;
+    const empty = end <= start && (size > 0 || row === last);
+    if (!empty && !row.hidden && row.getAttribute("aria-hidden") !== "true") {
+      if (rawLogLines.has(row)) {
+        translated = true;
+        lines.push(rawLogLines.get(row));
+      } else lines.push(row.textContent.slice(start, end));
+    }
+    if (row === last) break;
   }
   if (!translated) return;
   event.clipboardData.setData("text/plain", lines.join("\n"));
