@@ -3,6 +3,7 @@ package tunnel
 import (
 	"errors"
 	"os/exec"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -47,10 +48,11 @@ func TestFollowStopRechecksEachTunnel(t *testing.T) {
 
 func TestFollowStopDuringStart(t *testing.T) {
 	for _, tc := range []struct {
-		name                  string
-		auto, restart, failed bool
+		name                          string
+		auto, restart, failed, rebind bool
 	}{
 		{name: "停服", auto: true},
+		{name: "改绑以后新服务器停服", auto: true, rebind: true},
 		{name: "服务器又启动", auto: true, restart: true},
 		{name: "没有开启跟随"},
 		{name: "启动失败后手动重试", auto: true, failed: true},
@@ -71,8 +73,14 @@ func TestFollowStopDuringStart(t *testing.T) {
 			// 停服检查恰好落在启动已登记、进程还没交给管理器的间隙。
 			launch := startFrpc
 			startFrpc = func(cmd *exec.Cmd) error {
-				state := "stopped"
-				m.stopBound(m.newFollowEvent("s", func(string) string { return state }))
+				state, bound := "stopped", "s"
+				if tc.rebind {
+					bound = "other"
+					if err := m.BindActive(tun.ID, bound, nil); err != nil {
+						return err
+					}
+				}
+				m.stopBound(m.newFollowEvent(bound, func(string) string { return state }))
 				if tc.restart {
 					state = "starting"
 				}
@@ -95,6 +103,12 @@ func TestFollowStopDuringStart(t *testing.T) {
 			}
 			if st := m.List()[0]; st.Running == wantStop {
 				t.Errorf("运行状态不符，running=%v", st.Running)
+			}
+			if tc.rebind {
+				log := strings.Join(m.Console(tun.ID).Lines(), "\n")
+				if !strings.Contains(log, "服务器「other」停了") || strings.Contains(log, "服务器「s」停了") {
+					t.Errorf("停服日志应指向新绑定的服务器：%q", log)
+				}
 			}
 			if len(notes) != 0 {
 				t.Errorf("跟随记录不符: %+v", notes)
@@ -218,7 +232,7 @@ func TestFollowStopRechecksPendingBinding(t *testing.T) {
 		m.mu.Lock()
 		stop := m.cancelStartLocked(pending, m.get(tun.ID))
 		m.mu.Unlock()
-		if stop {
+		if stop != nil {
 			t.Fatal("不再跟随这台服务器，不应因其停服而取消")
 		}
 	}

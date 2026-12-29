@@ -21,15 +21,19 @@ import (
 )
 
 // Start 启动隧道的 frpc 进程。
-func (m *Manager) Start(id string) error { return m.start(id, "启动失败：", nil) }
+func (m *Manager) Start(id string) error { return m.start(id, "启动失败：", nil, nil) }
 
 // start 启动隧道；frpc 起来之前就失败的（凭据解不开、没有 frpc、启动不了），原因前面加上 why 记进 lastErr，
 // 卡片上直接显示（手动启动和跟随启动的说法不同）。frpc 起来了就清掉上一次的失败原因。
-func (m *Manager) start(id, why string, event *followEvent) error {
+func (m *Manager) start(id, why string, event *followEvent, trial *Switch) error {
 	m.mu.Lock()
 	if err := m.retryLoad(); err != nil { // 没读成时说清原因，不报「隧道不存在」；读成了就照常启动
 		m.mu.Unlock()
 		return err
+	}
+	if m.trials[id] != trial {
+		m.mu.Unlock()
+		return errSwitchBusy
 	}
 	t := m.get(id)
 	busy := m.running[id] != nil || m.starting[id] != nil
@@ -46,6 +50,9 @@ func (m *Manager) start(id, why string, event *followEvent) error {
 		return fmt.Errorf("隧道已在运行")
 	}
 	pending := &startState{}
+	if trial != nil {
+		pending.stop = trial.stop
+	}
 	m.starting[id] = pending // 占位：慢速启动（EnsureFrpc 首次可能联网下载 frpc）期间挡住并发/重复 Start，避免双启 frpc 争同一公网端口
 	snap := *t               // 启动参数用锁内拍下的副本，凭据在副本上解开，不写回
 	orig := snap             // 凭据解开之前的那份：登记进 running 之前拿它核对配置没变（见下面登记那一步）
@@ -131,8 +138,8 @@ func (m *Manager) start(id, why string, event *followEvent) error {
 	m.mu.Lock()
 	stop := m.cancelStartLocked(pending, t)
 	m.mu.Unlock()
-	if stop {
-		m.noteFollowStop(id, orig.Bound)
+	if stop != nil {
+		m.noteFollowStop(id, stop.instance)
 		return errStartStopped
 	}
 	args, env, err := p.Launch(&snap)
@@ -167,19 +174,22 @@ func (m *Manager) start(id, why string, event *followEvent) error {
 	// 准备期间改、删都被拦着（见 errStarting），这里再核对一遍：隧道还在、还是启动时拍下的那份配置，才登记成运行中。
 	// 对不上就把刚起来的 frpc 结束掉——它照着旧配置在跑，登记上的话卡片、跟随关系说的都是新的那份
 	stop = m.cancelStartLocked(pending, t)
-	if cur := m.get(id); stop || cur != t || !sameConfig(*cur, orig) {
+	if cur := m.get(id); stop != nil || cur != t || !sameConfig(*cur, orig) {
 		m.mu.Unlock()
 		_ = procutil.KillProcess(cmd.Process)
 		_ = cmd.Wait()
 		untrack()
-		if stop {
-			m.noteFollowStop(id, orig.Bound)
+		if stop != nil {
+			m.noteFollowStop(id, stop.instance)
 			return errStartStopped
 		}
 		return fail(fmt.Errorf("启动的这段时间里这条隧道被改过或删掉了，这次没有启动，请再启动一次"))
 	}
 	m.running[id] = rs
 	delete(m.starting, id)
+	if trial != nil {
+		trial.run = rs
+	}
 	m.mu.Unlock()
 	m.setLastErr(id, "") // 运行起来了：上一次的失败原因不再显示（frpc 再报错时 handleLine 会重新记）
 
@@ -276,7 +286,7 @@ func (m *Manager) stopRun(id string, expected *runState, event *followEvent) err
 	rs := m.running[id]
 	if expected != nil {
 		t := m.get(id)
-		if rs != expected || rs.stopped || t == nil || !t.AutoStart || t.Bound != event.instance || m.followEvents[event.instance] != event {
+		if rs != expected || rs.stopped || t == nil || !m.followsStopLocked(t) || t.Bound != event.instance || m.followEvents[event.instance] != event {
 			m.mu.Unlock()
 			return fmt.Errorf("隧道运行状态或绑定已改变")
 		}
@@ -287,6 +297,11 @@ func (m *Manager) stopRun(id string, expected *runState, event *followEvent) err
 	}
 	rs.stopped = true
 	m.mu.Unlock()
+	m.terminateRun(id, rs)
+	return nil
+}
+
+func (m *Manager) terminateRun(id string, rs *runState) {
 	_ = procutil.KillProcess(rs.cmd.Process) // frpc 无状态，直接结束
 	for end := time.Now().Add(stopWait); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		m.mu.Lock()
@@ -296,7 +311,6 @@ func (m *Manager) stopRun(id string, expected *runState, event *followEvent) err
 			break
 		}
 	}
-	return nil
 }
 
 // pumpOutput 输出先脱敏再进控制台；原文仅用于状态识别，handleLineMasked 保证保存的文字也脱敏。

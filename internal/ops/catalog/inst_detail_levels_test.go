@@ -12,8 +12,8 @@ func init() {
 			"instance.core.reinstall",
 			"tunnel.autostart.set",
 			"instance.backup.saveas",
-			"tunnel.move",
+			"tunnel.move", "tunnel.switch",
 		},
 	})
-	stageLocalOnly = append(stageLocalOnly, "instance.backup.saveas", "tunnel.move")
+	stageLocalOnly = append(stageLocalOnly, "instance.backup.saveas", "tunnel.move", "tunnel.switch")
 }

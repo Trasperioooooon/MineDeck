@@ -64,7 +64,7 @@ func (m *Manager) StartBound(instance string) {
 		go func() {
 			time.Sleep(delay)
 			start := time.Now()
-			err := m.start(id, "跟随启动失败：", event)
+			err := m.start(id, "跟随启动失败：", event, nil)
 			if err == errSkipStart {
 				return
 			}
@@ -112,10 +112,13 @@ func (m *Manager) stopBound(event *followEvent) int {
 		return 0
 	}
 	for _, t := range m.tunnels {
-		if t.Bound != instance || !t.AutoStart {
+		if t.Bound != instance || !m.followsStopLocked(t) {
 			continue
 		}
 		id := t.ID
+		if trial := m.trials[id]; trial != nil {
+			trial.stop = event
+		}
 		if run := m.running[id]; run != nil {
 			targets = append(targets, target{id, run})
 		} else if pending := m.starting[id]; pending != nil {
@@ -145,20 +148,23 @@ func (m *Manager) noteFollowStop(id, instance string) {
 }
 
 // 调用方持有 m.mu。查询服务器状态必须临时放锁，回来时重新核对事件和绑定。
-func (m *Manager) cancelStartLocked(pending *startState, t *Tunnel) bool {
+func (m *Manager) cancelStartLocked(pending *startState, t *Tunnel) *followEvent {
 	for pending.stop != nil {
 		e := pending.stop
 		if m.followEvents[e.instance] != e {
-			return false
+			return nil
 		}
 		m.mu.Unlock()
 		stopped := e.stopped()
 		m.mu.Lock()
 		if pending.stop == e {
-			return stopped && m.followEvents[e.instance] == e && t.Bound == e.instance && t.AutoStart
+			if stopped && m.followEvents[e.instance] == e && t.Bound == e.instance && m.followsStopLocked(t) {
+				return e
+			}
+			return nil
 		}
 	}
-	return false
+	return nil
 }
 
 // bound 绑定到某实例、开了跟随启动的隧道。

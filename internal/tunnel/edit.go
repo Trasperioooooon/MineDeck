@@ -12,6 +12,7 @@ import (
 
 // Add 新增隧道配置。
 func (m *Manager) Add(t Tunnel) (*Tunnel, error) {
+	t.SwitchFrom = "" // 只有切换任务可以建立重试关联
 	if err := validate(&t); err != nil {
 		return nil, err
 	}
@@ -187,13 +188,20 @@ func (m *Manager) BindActive(id, bound string, autoStart *bool) error {
 		m.mu.Unlock()
 		return fmt.Errorf("隧道不存在")
 	}
-	prevBound, prevAuto := t.Bound, t.AutoStart
+	if m.trials[id] != nil {
+		m.mu.Unlock()
+		return errSwitchBusy
+	}
+	prev := *t
+	if t.Bound != bound {
+		t.SwitchFrom = ""
+	}
 	t.Bound = bound
 	if autoStart != nil {
 		t.AutoStart = *autoStart
 	}
 	if err := m.save(); err != nil {
-		t.Bound, t.AutoStart = prevBound, prevAuto
+		*t = prev
 		m.mu.Unlock()
 		return err
 	}
@@ -219,6 +227,10 @@ func (m *Manager) SetAutoStart(id string, autoStart bool) error {
 	if t == nil {
 		m.mu.Unlock()
 		return fmt.Errorf("隧道不存在")
+	}
+	if m.trials[id] != nil {
+		m.mu.Unlock()
+		return errSwitchBusy
 	}
 	prevAuto := t.AutoStart
 	t.AutoStart = autoStart
@@ -253,6 +265,9 @@ func checkEdit(t *Tunnel, opt UpdateOpts) error {
 // replaceLocked 用查过的整份配置 t 换掉存着的那份，调用方持有 m.mu、已经 retryLoad 过。sealed 是这次填的凭据的密文
 // （没填是空）。网页端口、运行中、正在启动、凭据能不能沿用这几道在这里查，写不进磁盘就退回。
 func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOpts) error {
+	if m.trials[id] != nil {
+		return errSwitchBusy
+	}
 	if err := checkGuardPort(&t, m.guardPort); err != nil {
 		return err
 	}
@@ -274,6 +289,10 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 		t.PlatformName, t.NodeID, t.NodeName = "", 0, ""
 	}
 	t.ID = id
+	t.SwitchFrom = ""
+	if t.Bound == old.Bound && t.Provider == old.Provider && t.ProxyID == old.ProxyID && !t.IsVoice() {
+		t.SwitchFrom = old.SwitchFrom
+	}
 	fixed := false // 换掉了存着的凭据：解不开的标记要清掉。等写进磁盘以后再清，写不进去时这条隧道仍是解不开的那份凭据
 	if t.UsesGlobalFrps() {
 		// 改用全局设置里的 frps 服务端：不保留单条隧道自己的凭据，启动时读全局设置
@@ -358,6 +377,9 @@ func (m *Manager) CheckDelete(id string) error {
 
 // busyLocked 运行中、正在启动的隧道删不掉（Delete、CheckDelete 共用这两句说法）。调用方持有 m.mu。
 func (m *Manager) busyLocked(id string) error {
+	if m.trials[id] != nil {
+		return errSwitchBusy
+	}
 	if m.running[id] != nil {
 		return fmt.Errorf("请先停止隧道再删除")
 	}

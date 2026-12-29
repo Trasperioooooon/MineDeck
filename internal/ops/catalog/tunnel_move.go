@@ -211,7 +211,7 @@ func (c *cat) startTunnelMoveWithCaller(caller ops.Caller, p tunnelMoveArgs, tun
 	var voicePort int
 	if p.MoveVoice && purpose == tunnel.PurposeGame && old.Bound != "" && (p.VoiceNode > 0 || strings.TrimSpace(p.VoiceProxyID) != "") {
 		for _, st := range list {
-			if st.ID != old.ID && st.Bound == old.Bound && st.Purpose == tunnel.PurposeVoice {
+			if st.ID != old.ID && st.Bound == old.Bound && st.Purpose == tunnel.PurposeVoice && st.Provider == old.Provider {
 				cp := st
 				oldVoice = &cp
 				break
@@ -629,10 +629,13 @@ func waitTunnelOnline(ctx context.Context, tun moveTunnelStore, id string, timin
 		if !ok {
 			return tunnel.Status{}, errors.New("新隧道记录已消失")
 		}
-		if st.Online {
+		if st.Running && st.Online {
 			return st, nil
 		}
-		if !st.Running && tun.CheckDelete(id) == nil {
+		if st.SwitchTask != "" && st.LastError != "" {
+			return tunnel.Status{}, errors.New(st.LastError)
+		}
+		if !st.Running && (st.SwitchTask != "" || tun.CheckDelete(id) == nil) {
 			if st.LastError != "" {
 				return tunnel.Status{}, errors.New(st.LastError)
 			}

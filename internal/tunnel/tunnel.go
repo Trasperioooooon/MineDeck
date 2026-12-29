@@ -19,6 +19,7 @@ import (
 
 // Tunnel 一条穿透隧道的配置。
 type Tunnel struct {
+	SwitchFrom string `json:"switchFrom,omitempty"` // 从自建 frps 切到平台尚未完成时的原游戏隧道编号
 	ID         string `json:"id"`
 	Provider   string `json:"provider"` // openfrp | natfrp | custom
 	Name       string `json:"name"`
@@ -94,6 +95,7 @@ type Manager struct {
 	broken       map[string]bool   // 隧道ID → 凭据解不开，不能启动；主密钥文件暂时不可用不算
 	// guardPort MineDeck 自己的网页端口（0 表示不查）：自定义 frps 的隧道不许指向它，见 SetGuardPort
 	guardPort int
+	trials    map[string]*Switch // 试连期间禁止修改或删除目标配置
 	// loadErr tunnels.json 在、却没读成（见 LoadError）。不为空时列表是空的，一律不许保存；
 	// 有人要列表、要保存、要启动时再读一次（retryLoad），读成了就清掉
 	loadErr *LoadError
@@ -149,8 +151,9 @@ func NewManager() *Manager {
 // Status 隧道运行状态。
 type Status struct {
 	Tunnel
-	Running   bool   `json:"running"`
-	LastError string `json:"lastError,omitempty"`
+	SwitchTask string `json:"switchTask,omitempty"` // 正在试连，暂时不能编辑
+	Running    bool   `json:"running"`
+	LastError  string `json:"lastError,omitempty"`
 	// FrpcBlocked 最近一次失败是 frpc 被杀毒软件拦下或删掉（lastError 是 frpcBlockedHint 给的那句）。
 	// 窗口版的联机页据此在报错旁边给「加入排除项」的入口（跳到「设置 → 存储位置」）
 	FrpcBlocked bool `json:"frpcBlocked,omitempty"`
@@ -170,6 +173,14 @@ func (m *Manager) List() []Status {
 		rs := m.running[t.ID]
 		st := Status{Tunnel: *t, Running: rs != nil, Online: rs != nil && rs.online, LastError: m.lastErr[t.ID], CredBroken: m.broken[t.ID],
 			HasCredential: t.Credential != "", ServerFromSettings: t.UsesGlobalFrps()}
+		if trial := m.trials[t.ID]; trial != nil {
+			st.SwitchTask = trial.taskID
+		}
+		if st.SwitchFrom != "" {
+			if old := m.get(st.SwitchFrom); old == nil || old.Bound != st.Bound || old.Bound == "" || old.Provider != "custom" || old.IsVoice() {
+				st.SwitchFrom = ""
+			}
+		}
 		st.FrpcBlocked = isFrpcBlockedMsg(st.LastError)
 		st.Credential = "" // 凭据绝不下发（前端无需回显）
 		if st.Purpose == "" {
