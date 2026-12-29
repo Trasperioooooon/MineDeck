@@ -49,6 +49,7 @@ commit、push、合并 PR 由主会话自行决定，被派来的 worker 不做�
 | `internal/tunnel/`、`internal/frpacct/` | 内网穿透和平台账户 |
 | `internal/cloudconn/`、`internal/cloudssh/`、`internal/cloudrelay/` | 管理云服务器 |
 | `internal/secret/` | 密钥的加密存储 |
+| `mobile/`、`internal/mobile/` | Flutter 手机端；它连接 MineDeck 用的 Go 部分，编进应用里 |
 | `tools/ui-dev/` | 仿真后端和界面测试 |
 | `companion/`、`bridge/voicechat/` | 游戏内的配套模组，MIT 许可，和主程序不同 |
 | `design-system/` | 界面规范 `MASTER.md` 和草图 |
@@ -72,8 +73,10 @@ go build -o ..\MineDeck-dev\MineDeck.exe ./cmd/minedeck
 | `internal/web/ui/` 或 `tools/ui-dev/` | 在 `tools/ui-dev` 里 `node tests/run.js`，可以加正则只跑一部分 |
 | 样式 | 另跑 `go test ./internal/web -run TestNextStylesUseTokens` 和 `go test ./internal/themes` |
 | `companion/`、`bridge/voicechat/` | 对应的 `update-embedded.sh --check` |
+| `mobile/` | 在 `mobile/` 里 `flutter analyze` 和 `flutter test`。改了文字或外观资源，另跑 `tool/gen_words.py --check` 和 `tool/gen_look.py --check` |
 
 - 界面改动的 PR 和推送至 `main` 的界面改动由 UI 工作流分片跑全量。合并前和发版前仍要在本机跑全量，开发时的 `npm run test:changed` 只作自测。
+- 手机端的用例没有进 CI，合并前在本机跑。
 - Go 全量和界面全量不要同时跑，会互相拖到超时。
 - 测试里不要复制系统自带的程序来运行，例如把 `/usr/bin/false` 改名当替身。macOS 会拒绝启动它，负责检查的 `syspolicyd` 随之崩溃，反复几次以后整台电脑无法启动新进程。替身用测试程序自己，做法见 `internal/tunnel/main_test.go` 的 `useSelfAsFrpc`。
 - 跳过的用例不算通过。验收安全相关的包时加 `-v`，看有没有 SKIP。
