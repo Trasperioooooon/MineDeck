@@ -581,11 +581,8 @@ func (s *Service) syncVoiceHost(name string, starting bool) {
 		}
 		return
 	}
-	if cur == addr && written != addr {
-		is.VoiceHostWritten = addr
-		_ = s.saveSettingsLocked()
-	}
 	s.mu.Unlock()
+	// 配置中已有相同地址并不能证明是 MineDeck 写入的。只在实际改写后登记。
 	if cur == addr || (cur != "" && cur != written) {
 		return
 	}
@@ -702,7 +699,8 @@ func (s *Service) SetVoiceHost(name, value string, fromTunnel bool) (VoiceHostCh
 		}
 	}
 	managed := ""
-	if fromTunnel || (ch.After != "" && ch.After == tunnelAddr(s.voiceTunnels(name))) {
+	// 用户可以把自动填写的值改为手动维护，即使地址没有变化也应解除关联。
+	if fromTunnel {
 		managed = ch.After
 	}
 	s.mu.Lock()

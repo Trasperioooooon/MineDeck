@@ -483,3 +483,50 @@ func TestVoicePlayersFromConsole(t *testing.T) {
 		t.Fatalf("停服后：%+v", st.Players)
 	}
 }
+
+func TestMatchingManualVoiceHostIsNotManaged(t *testing.T) {
+	for _, source := range []string{"配置文件", "手动填写", "改为手动但地址不变"} {
+		t.Run(source, func(t *testing.T) {
+			e := newEnv(t)
+			const addr = "voice.example.com:24454"
+			voice := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "voice", Provider: "custom", Bound: instName, Purpose: tunnel.PurposeVoice, PublicAddr: addr}, Running: true}
+			e.tun.set(voice)
+			cfg := filepath.Join(e.dir, filepath.FromSlash(svcConfigRel))
+			initial := ""
+			if source == "配置文件" {
+				initial = addr
+			}
+			if err := bridge.WriteFileAtomic(cfg, []byte("port=24454\nvoice_host="+initial+"\n")); err != nil {
+				t.Fatal(err)
+			}
+			if source == "改为手动但地址不变" {
+				if _, err := e.s.SetVoiceHost(instName, "", true); err != nil || !e.status().Remote.Managed {
+					t.Fatal("选择隧道地址后应由程序管理", err)
+				}
+			}
+			if source != "配置文件" {
+				if _, err := e.s.SetVoiceHost(instName, addr, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if e.status().Remote.Managed {
+				t.Error("手动填写不能按地址相等推断归属")
+			}
+			e.s.BeforeStart(instName)
+			if e.status().Remote.Managed {
+				t.Error("开服同步不应接管已有值")
+			}
+			// 关闭隧道时程序可能已经重启，应以重新载入的归属为准。
+			e.s = e.newService()
+			if e.status().Remote.Managed {
+				t.Error("重启程序后手填地址不应恢复为自动维护")
+			}
+			voice.Running = false
+			e.tun.set(voice)
+			e.s.BeforeStart(instName)
+			if st := e.status(); st.Remote.Managed || st.Voice.VoiceHost != addr {
+				t.Errorf("停用后应保留手填地址：%+v", st.Voice)
+			}
+		})
+	}
+}

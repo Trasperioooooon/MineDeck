@@ -135,7 +135,7 @@ func TestPaperSVCAndVoiceHost(t *testing.T) {
 	} else if v, _ := p.Get("voice_host"); v != "frp-abc.natfrp.cloud:31234" {
 		t.Fatalf("Paper 上隧道没开时开服，不该把 voice_host 清掉：%q", v)
 	}
-	// 自己填的地址（和隧道的一样、MineDeck 没写过）：隧道开着时开服被认成 MineDeck 管的以后，隧道没开时开服也不清
+	// 自己填的地址（和隧道的一样、MineDeck 没写过）：同步时不能接管，隧道停用时也不清
 	e.s.mu.Lock()
 	e.s.instSet("插件服").VoiceHostWritten = ""
 	e.s.mu.Unlock()
@@ -148,9 +148,12 @@ func TestPaperSVCAndVoiceHost(t *testing.T) {
 	if p, _ := bridge.LoadProps(cfg); p == nil {
 		t.Fatal("配置读不出来")
 	} else if v, _ := p.Get("voice_host"); v != "frp-abc.natfrp.cloud:31234" {
-		t.Fatalf("自己填的地址被认成 MineDeck 管的以后，隧道没开时开服也不该清：%q", v)
+		t.Fatalf("隧道停用后不应清空手动填写的地址：%q", v)
 	}
-	// 语音隧道删掉了（一条都没有）：MineDeck 管着的那个地址再也用不上，Paper 上也清回空
+	// 明确选择使用隧道地址以后才由 MineDeck 管理。语音隧道删掉以后，Paper 上也清回空。
+	if _, err := e.s.SetVoiceHost("插件服", "", true); err != nil {
+		t.Fatal(err)
+	}
 	e.tun.set()
 	e.s.BeforeStart("插件服")
 	if p, _ := bridge.LoadProps(cfg); p == nil {
