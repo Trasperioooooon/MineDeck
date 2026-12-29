@@ -66,17 +66,17 @@ const tunnelCases = [
   { proxyId: "78", name: "Unknown", type: "", localPort: 25565 },
 ];
 
+const server = "生存服 · 朋友";
+const bound = { id: "game", name: "game", platformName: "Alpha", provider: "openfrp", purpose: "game", proxyId: "42",
+  nodeId: 12, nodeName: "East", boundInstance: server, running: true, online: true, autoStart: true, publicAddr: "play.example.invalid:23456" };
+
 // 从新建页进入详情，使用此前加载的真实词包。详情页首次进入时的声明由详情页用例验证。
 function manage(name, changes, ready, act) {
   return {
     hash: "#/new", name, state: { ...state, ...changes }, ready: ".s3-vrow.is-on", root: ".np-root",
-    allow: [...nodeData,
-      { selector: ".np-frps-foot .k-btn", reason: "详情页传入的保存、连接操作，来自 pages/inst/net.js" },
-      { selector: ".nt-frps-follow", attr: "text", reason: "详情页传入的跟随启动提示，来自 pages/inst/net.js" },
-      { selector: ".np-bar-right .nt-act-btn", reason: "详情页传入的新建隧道操作，来自 pages/inst/net.js" },
-    ],
+    allow: nodeData,
     async act(page) {
-      await page.evaluate(() => { location.hash = "/inst/" + encodeURIComponent("生存服 · 朋友") + "/net"; });
+      await page.evaluate(hash => { location.hash = hash; }, "/inst/" + encodeURIComponent(server) + "/net");
       await page.waitForSelector(ready);
       if (act) await act(page);
     },
@@ -103,9 +103,9 @@ module.exports = [
     await p.waitForSelector(".np-inp.is-bad");
   } },
   platform("account", "openfrp", { state: "none" }, ".np-auth-row"),
-  platform("requesting", "openfrp", { state: "none" }, ".np-auth-row", async p => {
-    // 请求保持未完成，不会打开平台页面。
-    await p.route("**/api/accounts/openfrp/authorize", () => {});
+  platform("requesting", "openfrp", { state: "none" }, ".np-auth-row", async (p, t) => {
+    // 由仿真后端扣住授权请求。在浏览器里拦着不回的话，用例收尾解除拦截时请求会被放行，页面拿到授权地址就去打开真的平台网站。
+    await t.state({ holdReq: "POST /api/accounts/openfrp/authorize" });
     await p.click(".np-auth-row .np-kbtn");
     await p.waitForSelector(".np-kbtn:disabled");
   }),
@@ -170,5 +170,10 @@ module.exports = [
   manage("manage-nodes", { accounts: { openfrp: online } }, ".np-vias", async p => {
     await clickTab(p, "openfrp");
     await p.waitForSelector(".np-nd");
+  }),
+  // 换节点时，隧道现在所在的节点灰着，标签和悬停写明原因。
+  manage("manage-swap", { accounts: { openfrp: online }, tunnels: [bound] }, ".nt-bound", async p => {
+    await p.click(".nt-card-acts .k-btn");
+    await p.waitForSelector('[data-node="12"].is-off');
   }),
 ];

@@ -996,6 +996,10 @@ export async function mount(ctx, shell) {
     const nodeTag = game.nodeName || game.nodeId
       ? h("span", { class: "nt-node-tag", text: `${game.nodeId ? `#${game.nodeId} ` : ""}${game.nodeName || ""}`.trim() })
       : null;
+    // 外语界面里节点名独占一行仍放不下时才省略，悬停给全名。中文界面保持原来的提示。
+    if (nodeTag && language && language.lang !== "zh-CN") {
+      new ResizeObserver(() => setTip(nodeTag, nodeTag.scrollWidth > nodeTag.clientWidth + 1 ? nodeTag.textContent : "")).observe(nodeTag);
+    }
 
     const autoSw = createSwitch({
       label: tr("detail.address.follow", "跟随服务器启动"),
