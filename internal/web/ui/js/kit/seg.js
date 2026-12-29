@@ -55,22 +55,28 @@ export function createSeg({ options = [], value = "", size = "field", label = ""
     if (first) first.tabIndex = 0;
   }
 
-  // 各页分配选项宽度的方式不同，按实际文字、图标和内边距判断。
+  // 各页分配选项宽度的方式不同，按实际文字和图标判断：占进内边距的照旧横排，左右各剩不到 2 px 才算放不下。
   // 复测前恢复横排，以便窗口变宽、字体加载或选项文字缩短后能切回来。
   let slider = createSlider(box, { itemSelector: ".k-seg-opt.is-on", axis: "x" });
   let vertical = false;
   let destroyed = false;
   let lastWidth = 0;
+  let room = null; // 外面那一层。控件按内容收缩时，纵排以后外面变宽，自己的宽度不变
+  let lastRoom = 0;
   function fit() {
     if (destroyed || !box.isConnected || !box.clientWidth) return;
+    if (room !== box.parentElement) {
+      if (room) resize.unobserve(room);
+      room = box.parentElement;
+      resize.observe(room);
+    }
     box.classList.remove("is-vertical");
     const range = document.createRange();
     const stack = box.scrollWidth > box.clientWidth + 1 || btns.some(b => {
       if (!b.clientWidth || !b.textContent) return false;
       range.selectNodeContents(b);
-      const cs = getComputedStyle(b);
       const scale = b.getBoundingClientRect().width / b.offsetWidth;
-      return range.getBoundingClientRect().width > (b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + 1) * scale;
+      return range.getBoundingClientRect().width > (b.clientWidth - 4) * scale;
     });
     box.classList.toggle("is-vertical", stack);
     if (stack !== vertical) {
@@ -80,6 +86,7 @@ export function createSeg({ options = [], value = "", size = "field", label = ""
       slider = createSlider(box, { itemSelector: ".k-seg-opt.is-on", axis: stack ? "both" : "x" });
     }
     lastWidth = box.clientWidth;
+    lastRoom = room.clientWidth;
     slider.place(false);
   }
   // 纵横切换会改变自身高度，等下一帧再写布局，避免在同一轮尺寸通知中再次触发观察器。
@@ -92,7 +99,7 @@ export function createSeg({ options = [], value = "", size = "field", label = ""
     });
   }
   const resize = new ResizeObserver(() => {
-    if (lastWidth !== box.clientWidth) scheduleFit();
+    if (lastWidth !== box.clientWidth || (room && lastRoom !== room.clientWidth)) scheduleFit();
   });
   resize.observe(box);
   const labels = new MutationObserver(records => {
