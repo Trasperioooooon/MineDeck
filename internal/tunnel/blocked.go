@@ -68,7 +68,7 @@ func frpcBlockedHintFor(goos string, err error, dir string) (hint string, ok boo
 	switch {
 	case dl.AnyFailure(err, isVirusErr):
 		head = blockedHeadVirus
-	case errors.Is(err, errFrpcGone):
+	case errors.Is(err, errFrpcGone), errors.Is(err, dl.ErrPartGone):
 		if goos == "linux" || goos == "darwin" {
 			return blockedHeadGoneLinux + "，重新启动隧道会重新下载；frpc 位于：" + dir, true
 		}
