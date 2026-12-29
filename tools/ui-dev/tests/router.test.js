@@ -155,6 +155,22 @@ const at = page => page.evaluate(() => [location.hash, document.querySelector("#
 const pageA = page => page.evaluate(() => window.T.pages.a);
 
 module.exports = {
+  "登录后等待程序信息时连续换页，只有最后一页在等待结束后挂载": async t => {
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => {
+      T.reload(new Promise(resolve => { T.ready = resolve; }));
+      T.go("/c/1");
+      T.go("/b");
+    });
+    await page.waitForFunction(() => T.pages.a.unmounted && !document.querySelector(".pg[inert]"));
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    t.eq(await page.evaluate(() => [T.current(), !!T.pages.b, !!T.pages.c]), [null, false, false], "程序信息未返回，不提前挂载");
+    await page.evaluate(() => T.ready());
+    await page.waitForFunction(() => T.current()?.path === "/b");
+    t.eq(await at(page), ["#/b", "B1"], "最后要去的页只装一次");
+    t.eq(await page.evaluate(() => !!T.pages.c), false, "中间的页面没有挂载");
+  },
+
   "离开以后：读、写、等待抛「已离开」，读断网、写不断网且真的写到后端；离开后失败的写走回调；ctx.run 只吞「已离开」": async t => {
     t.allowErrors = true; // 下面刻意发一个回 400 的 PUT 测 failedAfterLeave，浏览器会在控制台记一条 HTTP 400；末尾仍断言没有别的报错
     await t.startMock();

@@ -426,7 +426,7 @@ function upTo(p) {
 }
 
 // 拆掉旧页以后、装上新页以前要记着的：焦点原来在不在旧页里、拆没拆过（要不要淡入）、旧页的淡出播完没有。跨好几轮也留着
-const freshCarry = () => ({ focus: false, faded: false, fade: Promise.resolve() });
+const freshCarry = () => ({ focus: false, faded: false, fade: Promise.resolve(), after: null });
 let carry = freshCarry();
 
 async function visit(w) {
@@ -465,9 +465,9 @@ async function visit(w) {
     const fade = play(old.el, [{ opacity: 1 }, { opacity: 0 }], { dur: "--dur-page-out", ease: "--ease-in", fill: "forwards" }).then(() => old.el.remove());
     carry.fade = Promise.all([carry.fade, fade]);
   }
-  // 重装时带着 after 的：页面脚本和它都落定了再装（after 失败不算失败，照样装）
-  const after = reloading && w.after ? Promise.resolve(w.after).catch(() => {}) : null;
-  const mod = await upTo(after ? Promise.all([load(target.route), after]).then(([m]) => m) : load(target.route));
+  // 登录后等待程序信息的约束延续到下一次挂载。中途改去别页，只替换目标，沿用原来的超时。
+  if (reloading && w.after) carry.after = Promise.resolve(w.after).catch(() => {});
+  const mod = await upTo(load(target.route));
   if (want) return; // 又要去别处了：这一页不装，样式表也不插
   if (!mod.ok) reportError(mod.e);
   else {
@@ -477,7 +477,7 @@ async function visit(w) {
     if (want) return;
     if (!st.ok) reportError(st.e); // 样式表没加载上：报出来，页面照样装
   }
-  await upTo(carry.fade);
+  await upTo(carry.after ? Promise.all([carry.fade, carry.after]) : carry.fade);
   if (want) return;
   land(w, target);
   mountPage(target, mod.ok ? mod.v : null);
