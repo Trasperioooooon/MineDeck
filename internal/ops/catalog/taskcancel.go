@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 )
 
@@ -19,10 +20,10 @@ func (c *cat) taskCancelOps() {
 				return nil, err
 			}
 			if c.Mgr.Tasks.Get(p.ID) == nil {
-				return nil, ops.Errorf(404, "任务不存在")
+				return nil, ops.Wrap(404, msg.Errorf("progress.cancel.missing", nil, "任务不存在"))
 			}
 			if !c.Mgr.Tasks.Cancel(p.ID) {
-				return nil, ops.Errorf(409, "这个任务已经结束或正在完成登记，现在不能取消")
+				return nil, ops.Wrap(409, msg.Errorf("progress.cancel.tooLate", nil, "这个任务已经结束或正在完成登记，现在不能取消"))
 			}
 			return "正在取消，清理完成后任务会结束", nil
 		},
