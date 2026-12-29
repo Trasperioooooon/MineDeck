@@ -3,6 +3,7 @@ package tasks
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,27 +21,30 @@ func TestWebMessagesAcrossRestart(t *testing.T) {
 	if sn := task.WebSnapshot(); sn.Net.WhatMsg == nil || sn.LabelMsg.Args["major"] != "21" || mg.WebList()[0].StepMsg.ID != "test.step" {
 		t.Fatal(sn)
 	}
-	task.LogWeb("旧", msg.New("test.first", nil, "新"))
+	task.LogMessage(msg.New("test.first", nil, "首行"))
 	for i := 1; i <= logMax; i++ {
 		task.Logf("日志 %d", i)
 	}
 	task.LogMessage(msg.New("test.last", nil, "尾"))
-	task.AddWarning(Warning{TitleMsg: msg.New("test.warning", nil, "标题"), Note: "原说明", NoteMsg: msg.New("test.note", nil, "新说明")})
-	task.Fail(msg.Legacy(msg.Errorf("test.error", nil, "新报错"), "原报错"))
+	task.AddWarning(Warning{TitleMsg: msg.New("test.warning", nil, "标题"), NoteMsg: msg.New("test.note", nil, "说明")})
+	task.Fail(msg.Errorf("test.error", nil, "报错"))
 	for _, tk := range []*Task{task, NewManagerAt(dir).Get(task.ID())} {
 		if tk == nil {
 			t.Fatal("未恢复任务")
 		}
 		sn := tk.WebSnapshot()
-		if sn.TitleMsg.ID != "test.title" || sn.Steps[0].NameMsg.ID != "test.step" || sn.Warnings[0].Note != "新说明" || sn.Warnings[0].NoteMsg.ID != "test.note" || sn.ErrorMsg.ID != "test.error" || sn.Err != "新报错" {
+		if sn.TitleMsg.ID != "test.title" || sn.Steps[0].NameMsg.ID != "test.step" || sn.Warnings[0].Note != "说明" || sn.Warnings[0].NoteMsg.ID != "test.note" || sn.ErrorMsg.ID != "test.error" || sn.Err != "报错" {
 			t.Fatal("提示未恢复")
 		}
-		if len(sn.LogMeta) != 4 || sn.LogMeta[0].Index != 0 || sn.LogMeta[1].OmittedCount != 3 || sn.LogMeta[1].Msg.ID != "progress.log.omitted" || sn.LogMeta[2].Index != logMax-1 || sn.LogMeta[3].Index != logMax || sn.Log[0] != "新" || sn.Log[logMax] != "❌ 新报错" {
+		if len(sn.LogMeta) != 4 || sn.LogMeta[0].Index != 0 || sn.LogMeta[1].OmittedCount != 3 || sn.LogMeta[1].Msg.ID != "progress.log.omitted" || sn.LogMeta[2].Index != logMax-1 || sn.LogMeta[3].Index != logMax || sn.Log[0] != "首行" || sn.Log[logMax] != "❌ 报错" {
 			t.Fatal(sn.LogMeta)
 		}
-		b, _ := json.Marshal(tk.Snapshot())
-		if strings.Contains(string(b), "Msg") || strings.Contains(string(b), "新报错") {
-			t.Fatal("普通快照混入界面表示")
+		plain := tk.Snapshot()
+		if b, _ := json.Marshal(plain); strings.Contains(string(b), "Msg") {
+			t.Fatal("普通快照混入消息")
+		}
+		if !slices.Equal(plain.Log, sn.Log) || plain.Err != sn.Err || plain.Warnings[0].Note != sn.Warnings[0].Note {
+			t.Fatal("两种快照的文字应当相同")
 		}
 	}
 }

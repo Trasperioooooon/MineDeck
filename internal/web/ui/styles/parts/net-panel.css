@@ -336,7 +336,6 @@
 }
 
 /* 说明按内容高度占位，虚拟局域网列表使用剩余空间。 */
-.np-lanp.has-pubhint .np-pubhint { margin-top: var(--sp-4); }
 .np-bigaddr-mono.is-ipv6 { min-width: 0; white-space: normal; overflow-wrap: normal; }
 .np-bigaddr-mono.is-ipv6 > span { white-space: nowrap; }
 
@@ -873,6 +872,9 @@
   flex: none;
 }
 
+/* 宽屏的节点卡高度固定。标签折行后没有空余高度，仍与上面的说明隔开。窄屏的卡片按内容增高，原来就有间距。 */
+html:not([data-narrow]) .np-nd-r3 { padding-top: var(--sp-4); }
+
 .np-tag {
   flex: none;
   height: var(--ico);
@@ -1008,7 +1010,6 @@ html[data-narrow] .np-lh .k-sw-row { flex: none; max-width: 100%; }
 html[data-narrow] .np-bigaddr-mono { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 
 html[data-narrow] .np-vnone.is-gone { display: none; }
-html[data-narrow] .np-lanp.has-pubhint .np-pubhint { margin-top: 0; }
 html[data-narrow] .np-bigaddr-mono.is-ipv6 { overflow-wrap: normal; }
 
 /* 虚拟局域网列表不限高，跟着整页滚；一行放不下地址就折行，名字和地址都可以省略号 */

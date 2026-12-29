@@ -35,7 +35,7 @@ module.exports = [
         await p.evaluate(() => window.__mdDefenderDone({ kind: "ok", action: "add", paths: ["MineDeck.exe"] }));
       } else {
         await p.evaluate(kind => window.__mdDefenderDone({ kind, action: "add", msg: "Windows", detail: "detail" }), kind);
-        await p.waitForSelector(".wl-dfm");
+        await p.waitForSelector(".wl-df:not(.is-lock)");
       }
     },
   })),

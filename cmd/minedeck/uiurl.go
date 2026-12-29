@@ -11,8 +11,9 @@ import (
 // /next/ 是同一套界面的另一个入口（internal/web/server.go）。
 func uiURL(port int, token string) string {
 	query := ""
-	if os.Getenv("MINEDECK_I18N") == "1" {
-		query = "?i18n=1"
+	// 开关存在界面的本地存储里，窗口版的数据目录是固定的，所以关闭也要明说
+	if v := os.Getenv("MINEDECK_I18N"); v == "1" || v == "0" {
+		query = "?i18n=" + v
 	}
 	return fmt.Sprintf("http://127.0.0.1:%d/%s#token=%s", port, query, token)
 }

@@ -54,12 +54,14 @@ module.exports = {
         fallback(null), fallback({ id: "bad" }), fallback({ id: "toast.queued", args: {} }),
         fallback({ id: "toast.offline", args: { what: { id: "bad" } } }),
         fallback({ id: "toast.offline", args: { what: { id: "request.server.tooLarge", args: { maxSize: { bytes: 1024 } } } } }),
-        document.querySelector("#splash").getAttribute("aria-label")];
+        document.querySelector("#splash").getAttribute("aria-label"),
+        fallback({ id: "start.port.occupied", args: { port: "25565" } }), window.__mdLanguageTest.misses.slice(-1)];
     });
     t.eq(result.slice(0, 9), [["zh-CN", "fr", "zh-CN", "en", "ja", "ko", "zh-CN"], "1 more notification", "12,000 more notifications",
       "Step 12345 of <i>{count}</i>", true, "原文", "原文", "原文", "原文"], "不重新解释参数");
     t.ok(result[9].includes("1.0 KB"), "嵌套消息的字节数");
     t.eq(result[10], "MineDeck is starting", "启动画面");
+    t.eq(result.slice(11), ["原文", ["start.port.occupied"]], "词包没声明：显示原文，用例里能查到");
     t.allowStatus(503);
     await p.route("**/locales/en/welcome.js", r => r.fulfill({ status: 503 }), { times: 1 });
     const load = () => p.evaluate(async () => {
@@ -69,6 +71,19 @@ module.exports = {
     });
     t.eq(await load(), "欢迎使用 MineDeck", "词包失败保留原文");
     t.eq(await load(), "Welcome to MineDeck", "再次进入重试");
+  },
+
+  "首屏的外壳词包没加载上，换页时再试": async t => {
+    t.allowStatus(503);
+    let asked = 0;
+    const p = await t.open("#/", { lang: "en",
+      setup: ctx => ctx.route("**/locales/en/shell.js*", r => (asked++ ? r.fallback() : r.fulfill({ status: 503 }))) });
+    await ready(p);
+    await t.until(() => asked === 2, "装第一页时重试一次");
+    t.eq(await p.evaluate(async () => (await import("./js/core/i18n.js")).tr("shell.close", "关闭")), "Close", "之后的外壳文字用译文");
+    await p.goto(t.url("/#/toolbox"));
+    await p.waitForTimeout(200);
+    t.eq(asked, 2, "加载上以后不再请求");
   },
 
   "共用场景的伪语言、漏译和中文差异": async t => {

@@ -81,6 +81,25 @@ module.exports = {
     });
   },
 
+  "引导页换语言：标题栏三键一起换，词包没加载上时可以再选一次": async t => {
+    await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
+    t.allowStatus(503);
+    const p = await t.open("#/", { host: true, lang: "en" });
+    await p.waitForSelector(".wl-agree");
+    const keys = () => p.$$eval(".tb-wc", els => els.flatMap(el => [el.getAttribute("aria-label"), el.dataset.tip]));
+    const before = await keys();
+    let refused = 0;
+    await p.route("**/locales/de/*.js*", r => (refused++ < 2 ? r.fulfill({ status: 503 }) : r.fallback())); // shell 和 welcome 各失败一次
+    await pick(p, 5);
+    await p.waitForSelector('html[lang="de"] .lang-open');
+    t.ok((await p.textContent(".wl-ht h1")).includes("欢迎使用"), "词包没加载上时显示中文");
+    await pick(p, 5);
+    await t.until(async () => !(await p.textContent(".wl-ht h1")).includes("欢迎使用"), "再选同一种语言会重试");
+    const after = await keys();
+    t.eq(after.length, 6, "三键各有读屏名称和悬停提示");
+    t.ok(after.every((s, i) => s !== before[i] && !/\p{Script=Han}/u.test(s)), `三键换成德语：${after}`);
+  },
+
   "登录输入未提交时可取消，放弃后才切换": async t => {
     const [scene] = scenes("^login/password$");
     await visit(t.browser, scene, { lang: "fr", width: 360 }, async p => {

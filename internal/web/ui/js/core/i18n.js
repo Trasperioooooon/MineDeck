@@ -54,6 +54,7 @@ export function formatList(items, separator = "、") {
   return lang === chinese ? items.join(separator) : formatter(Intl.ListFormat, { type: "conjunction" }).format(items);
 }
 
+export const failed = new Set(); // 没加载上的词包。界面还是中文，允许再选一次同一种语言
 // import 失败也会进入浏览器的模块缓存。再次进入时使用新地址，只对失败的包重试。
 async function load(name, catalog, requests) {
   const attempt = retries.get(name) || 0;
@@ -61,7 +62,9 @@ async function load(name, catalog, requests) {
     const query = attempt ? "?retry=" + attempt : "";
     const data = (await import("../locales/" + lang + "/" + name + ".js" + query)).default;
     for (const [id, entry] of Object.entries(data)) if (entry) catalog.set(id, entry);
+    failed.delete(name);
   } catch {
+    failed.add(name);
     retries.set(name, attempt + 1);
     requests.delete(name);
     test?.failed?.push(name);
@@ -116,6 +119,7 @@ function message(msg, depth) {
 }
 export function msgText(msg, original) {
   const translated = message(msg, 0);
+  if (msg && translated == null && lang !== chinese) test?.misses?.push(msg.id); // 多半是这一页没有声明它所在的词包
   if (test?.pseudo && translated) return test.pseudo(original || translated);
   return translated ?? original;
 }
@@ -127,5 +131,6 @@ export async function activate(choice, packs) {
   formats.clear();
   messages = new Map();
   loading = new Map();
+  failed.clear();
   await loadPacks(["shell", ...packs]);
 }

@@ -117,7 +117,7 @@ function welcomeCopy() {
     ["link", tr("welcome.location.shortcut", "在桌面创建快捷方式")],
     ["open", tr("welcome.location.reopen", "从新位置重新打开")],
   ];
-  const MV_STEPS_TIP = tr("welcome.location.original", "旧程序退出后，将先尝试删除原位置的 MineDeck.exe，再尝试从新位置打开。\n第一次从新位置打开时，Windows 可能再次提示该文件来自网络，这是系统的正常保护，确认运行即可。");
+  const MV_STEPS_TIP = tr("welcome.location.original", "旧程序退出后，将先删除原位置的 MineDeck.exe，再从新位置打开。\n第一次从新位置打开时，Windows 可能再次提示该文件来自网络，这是系统的正常保护，确认运行即可。");
 
   // 排除项那一页的字（12-06，逐字照草图 welcome.js 的 DF；没加成的几种照设置那一行，见 parts/defender.js 的 resultView）
   const DF = {
@@ -662,7 +662,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
   function dfView() {
     if (defender.pending()) return { line: DF.wait, warn: false, tip: "", later: false };
     const res = defender.result();
-    if (res) return { ...defender.resultView(res, tr), later: true };
+    if (res) return { ...defender.resultView(res, tr), later: res.kind !== "unsaved" }; // 已经加入、只是没记下的，不再叫人去加
     const rec = defender.record();
     if (rec) {
       const at = defender.fmtAt(rec.at);

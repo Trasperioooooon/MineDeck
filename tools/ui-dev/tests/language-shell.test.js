@@ -43,9 +43,17 @@ module.exports = {
       });
     }
     await visit(t.browser, scenes("^login/password$")[0], { lang: "de", width: 360 }, async p => {
-      await p.route("**/api/login", r => r.fulfill({ status: 401, json: { ok: false, error: "旧版提示" } }));
+      let answer;
+      await p.route("**/api/login", async r => {
+        await new Promise(resolve => { answer = resolve; });
+        await r.fulfill({ status: 401, json: { ok: false, error: "旧版提示" } });
+      });
       await p.fill(".k-field-in", "mock");
       await p.click(".k-dlg-acts .k-btn-pri");
+      const busy = await p.textContent(".k-dlg-acts .k-btn-pri[aria-busy]");
+      t.ok(busy.trim() && !/\p{Script=Han}/u.test(busy), "提交期间主键上的字也要译：" + busy);
+      await t.until(() => !!answer, "登录请求已发出");
+      answer();
       await p.waitForSelector(".k-field.is-bad");
       t.ok((await p.locator(".k-dlg").innerText()).includes("旧版提示"), "没有编号时保留服务端提示");
     });

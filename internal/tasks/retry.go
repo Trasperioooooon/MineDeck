@@ -45,14 +45,10 @@ type RetrySpec struct {
 }
 
 type persistedFailed struct {
-	WebHint       string               `json:"webHint,omitempty"`
 	TitleMsg      *msg.Message         `json:"titleMsg,omitempty"`
 	ErrorMsg      *msg.Message         `json:"errorMsg,omitempty"`
 	ErrHintMsg    *msg.Message         `json:"errHintMsg,omitempty"`
 	LogMessages   map[int]*msg.Message `json:"logMessages,omitempty"`
-	WebLines      map[int]string       `json:"webLines,omitempty"`
-	WebNotes      map[int]string       `json:"webNotes,omitempty"`
-	WebError      string               `json:"webError,omitempty"`
 	ID            string               `json:"id"`
 	Title         string               `json:"title"`
 	Kind          string               `json:"kind,omitempty"`
@@ -290,7 +286,6 @@ func (mg *Manager) loadFailed() {
 			id:       rec.ID,
 			title:    rec.Title,
 			titleMsg: rec.TitleMsg, errorMsg: rec.ErrorMsg, errHintMsg: rec.ErrHintMsg, logMessages: rec.LogMessages,
-			webLines: rec.WebLines, webError: rec.WebError, webHint: rec.WebHint,
 			kind:          rec.Kind,
 			inst:          rec.Inst,
 			core:          rec.Core,
@@ -307,11 +302,6 @@ func (mg *Manager) loadFailed() {
 			retry:         &rs,
 		}
 		// 文件中仍保存原来的完整显示行，供旧版本读取。恢复内部缓冲时去掉插入的那一行。
-		for i, note := range rec.WebNotes {
-			if i >= 0 && i < len(t.warnings) {
-				t.warnings[i].webNote = note
-			}
-		}
 		if rec.LogCut > 0 && len(t.log) == logMax+1 {
 			t.log = slices.Delete(t.log, logHead, logHead+1)
 			t.logCut = rec.LogCut
@@ -365,22 +355,12 @@ func (mg *Manager) saveFailed(justFailed *Task) {
 			if len(t.retry.Args) > 0 {
 				rs.Args = append(json.RawMessage(nil), t.retry.Args...)
 			}
-			var notes map[int]string
-			for i, w := range t.warnings {
-				if w.webNote != "" {
-					if notes == nil {
-						notes = map[int]string{}
-					}
-					notes[i] = w.webNote
-				}
-			}
 			items = append(items, item{
 				t: t,
 				rec: persistedFailed{
 					ID:       t.id,
 					Title:    t.title,
 					TitleMsg: t.titleMsg, ErrorMsg: t.errorMsg, ErrHintMsg: t.errHintMsg, LogMessages: maps.Clone(t.logMessages),
-					WebLines: maps.Clone(t.webLines), WebNotes: notes, WebError: t.webError, WebHint: t.webHint,
 					Kind:          t.kind,
 					Inst:          t.inst,
 					Core:          t.core,

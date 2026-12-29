@@ -472,7 +472,7 @@ async function visit(w) {
   if (!mod.ok) reportError(mod.e);
   else {
     const styles = loadStyles(mod.v.styles || []);
-    const packs = loadPacks(mod.v.packs);
+    const packs = loadPacks(["shell", ...mod.v.packs || []]); // 外壳的词包首屏没加载上时，换页时再试
     const st = await upTo(packs ? Promise.all([styles, packs]) : styles);
     if (want) return;
     if (!st.ok) reportError(st.e); // 样式表没加载上：报出来，页面照样装

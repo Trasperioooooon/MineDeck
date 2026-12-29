@@ -7127,7 +7127,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     const entry = {
       id: tid, title: `创建服务器 ${instName}（${b.core || "paper"} ${b.mc || "1.21.4"}）`, kind: "", inst: instName, core: b.core || "paper", mc: b.mc || "1.21.4",
       titleMsg: { id: "install.title", args: { name: instName, core: b.core || "paper", version: b.mc || "1.21.4" } },
-      logMeta: [{ index: 0, msg: { id: "install.completed" } }],
+      logMeta: [{ index: 0, kind: "message", omittedCount: 0, msg: { id: "install.completed" } }],
       steps: finishedSteps(steps, [...createStepIds, "setupTunnel"]), label: "", done: 0, total: 0,
       ended: true, canCancel: false, canRetry: false, result: instName, warnings, pending: [],
       log: ["服务器创建完成 ✔", ...(warnings.length ? ["⚠ " + warnings[0].title] : [])],

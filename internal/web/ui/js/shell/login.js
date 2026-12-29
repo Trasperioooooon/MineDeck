@@ -63,6 +63,7 @@ export function openLogin({ onSuccess } = {}) {
     content: pwField.el,
     fields: [pwField],
     okText: tr("login.submit", "登录"),
+    busyText: tr("login.submitting", "提交中…"),
     cancelText: "",
     backdropClose: false,
     focusEl: pwField.input,

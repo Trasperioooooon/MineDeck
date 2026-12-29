@@ -1168,7 +1168,7 @@ func TestLinuxWordingInFindings(t *testing.T) {
 			t.Fatalf("%s：核心缺文件没认出来", goos)
 		}
 		hasAV := slices.Contains(cb.Fixes, "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装")
-		if hasAV == linux || cb.Fixes[0] != "重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变" {
+		if hasAV == linux || cb.Fixes[0] != "重新安装核心：只重新下载并替换核心文件，存档、模组、插件与配置保持不变" { // Paper 没有安装器
 			t.Errorf("%s 核心缺文件的办法：%q", goos, cb.Fixes)
 		}
 

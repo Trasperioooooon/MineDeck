@@ -48,6 +48,10 @@ var (
 // 看到它就不再问同一个主机的下一问，免得再空等一轮。
 var errAdoptiumUnreachable = msg.Errorf("runtime.adoptium.unreachable", nil, "连不上 Adoptium 的接口")
 
+func adoptiumUnreachable(cause error) error {
+	return msg.Errorf("runtime.adoptium.unreachableCause", msg.Args{"reason": msg.Cause(errAdoptiumUnreachable), "error": msg.Cause(cause)}, "%w：%v", errAdoptiumUnreachable, cause)
+}
+
 // adoptiumIndexWait 向 Adoptium 的接口要清单（校验值、下载地址）时每一问最多等多久。
 // 清单很小；国内连不上 api.adoptium.net 时不该让开服白等几分钟（普通下载是两轮、每轮 30 秒）。
 var adoptiumIndexWait = 10 * time.Second
@@ -80,7 +84,7 @@ func fromAdoptium(ctx context.Context, major int, dest string, logf func(string,
 			}
 			tries, gerr := adoptiumViaGitHub(ctx, major, tgt, imageType)
 			if gerr != nil {
-				return fmt.Errorf("%w；%v", err, gerr)
+				return msg.Wrapf(msg.Sprintf("download.failures", msg.Args{"first": msg.Cause(err), "rest": msg.Cause(gerr)}, "%s；%s", err, gerr), "%w；%v", err, gerr)
 			}
 			logf("%s", msg.New("runtime.adoptium.mirror", nil, "Adoptium 的接口连不上，改用它在 GitHub 官方发布里的校验值"))
 			return installAdoptium(ctx, tries, dest, tgt.archiveExt, logf, fetch)
@@ -121,7 +125,7 @@ func installAdoptium(ctx context.Context, tries []adoptiumTry, dest, ext string,
 		}
 		errs = append(errs, err)
 	}
-	return errors.Join(errs...)
+	return joinFailures(errs...)
 }
 
 // noMoreTries 这一次没下成以后，后面几次还试不试。取消了不试。盘满了、查不到剩余空间也不试：dl.Fetch 碰上这两样会直接返回，
@@ -381,7 +385,7 @@ func adoptiumPackages(ctx context.Context, major int, tgt javaTarget, imageType 
 		return nil, ctx.Err()
 	}
 	if adoptiumDown(errLatest) { // 后面几问是同一个主机，不再空等
-		return nil, fmt.Errorf("%w：%v", errAdoptiumUnreachable, errLatest)
+		return nil, adoptiumUnreachable(errLatest)
 	}
 	for _, a := range current {
 		add(a.Binary.Package)
@@ -400,12 +404,12 @@ func adoptiumPackages(ctx context.Context, major int, tgt javaTarget, imageType 
 		return nil, ctx.Err()
 	}
 	if errLatest != nil && adoptiumDown(errPage) {
-		return nil, fmt.Errorf("%w：%v", errAdoptiumUnreachable, errPage)
+		return nil, adoptiumUnreachable(errPage)
 	}
 	for _, rel := range releases {
 		for _, b := range rel.Binaries {
 			add(b.Package)
 		}
 	}
-	return pkgs, errors.Join(errLatest, errPage)
+	return pkgs, joinFailures(errLatest, errPage)
 }
