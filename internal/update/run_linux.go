@@ -203,8 +203,8 @@ func resolveWritableLinuxBinary() (realExe, dir string, err error) {
 
 func readOnlyDirUpdateErr(dir string) error {
 	return errhint.Wrap(
-		fmt.Errorf("当前程序安装在系统只读目录（%s），无法在程序内直接升级，请在服务器终端重新运行安装脚本升级", dir),
-		"请登录服务器终端重新运行安装脚本完成升级",
+		fmt.Errorf("当前程序安装在系统只读目录（%s），无法在网页升级。请在服务器终端重新运行安装脚本升级。如需保持只读，请再次带 --readonly-bin", dir),
+		"只读安装无法在网页升级，请在服务器终端重新运行安装脚本。保持只读请再次带 --readonly-bin",
 	)
 }
 

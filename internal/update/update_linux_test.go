@@ -25,6 +25,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"minedeck/internal/app"
+	"minedeck/internal/errhint"
 )
 
 const (
@@ -1129,5 +1130,14 @@ func TestSystemdEnvWarningAndRestartLog(t *testing.T) {
 	}
 	if ExitCode() != 42 || !strings.Contains(buf.String(), "42") || !strings.Contains(buf.String(), "RestartForceExitStatus=42") {
 		t.Fatalf("systemd 重启日志或退出码不对: code=%d log=%q", ExitCode(), buf.String())
+	}
+}
+
+func TestReadOnlyUpgradeHint(t *testing.T) {
+	err := readOnlyDirUpdateErr("readonly")
+	for _, message := range []string{err.Error(), errhint.FromError(err)} {
+		if !strings.Contains(message, "--readonly-bin") || !strings.Contains(message, "保持只读") || !strings.Contains(message, "安装脚本") {
+			t.Errorf("应说明如何保持只读安装：%s", message)
+		}
 	}
 }
