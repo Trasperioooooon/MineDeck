@@ -278,18 +278,10 @@ func writeInitialWhitelist(ctx context.Context, t *tasks.Task, dir string, playe
 	return nil
 }
 
-// 玩家列表只有一项时直接传入名字，多项时由词包决定分隔方式。
-// 二分组合使嵌套深度随名单长度对数增长。
 func playerNames(names []string) any {
-	if len(names) == 0 {
-		return ""
-	}
-	if len(names) == 1 {
-		return names[0]
-	}
-	mid := len(names) / 2
-	first, rest := playerNames(names[:mid]), playerNames(names[mid:])
-	return msg.Sprintf("install.extra.players", msg.Args{"first": first, "rest": rest}, "%s、%s", first, rest)
+	return msg.List(names, func(first, rest any) *msg.Message {
+		return msg.Sprintf("install.extra.players", msg.Args{"first": first, "rest": rest}, "%s、%s", first, rest)
+	})
 }
 
 // runCreateTunnelStep 在服务器已登记完成后执行隧道创建（C10）。失败只记 tunnel-create 警告，不回滚、不让建服失败。
