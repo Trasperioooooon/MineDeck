@@ -450,7 +450,8 @@ func fetchMojang(ctx context.Context, major int, dest string, logf func(string, 
 	manifestURL, best := "", ""
 	for _, entries := range comps {
 		for _, e := range entries {
-			if runtimeMajor(e.Version.Name) == major && e.Version.Name > best {
+			// 同一平台可能同时列出 8u51 和 8u202，按更新号比较。
+			if runtimeMajor(e.Version.Name) == major && e.Manifest.URL != "" && (best == "" || javaZipLess(best, e.Version.Name)) {
 				best, manifestURL = e.Version.Name, e.Manifest.URL
 			}
 		}
@@ -772,11 +773,14 @@ func shouldKeepMojangFile(rel string, wantFiles map[string]bool, keyFn func(stri
 	return false
 }
 
-// runtimeMajor 解析 "1.8.0_51" / "16.0.1.9.1" / "21.0.3" 形式的主版本号。
+// runtimeMajor 解析 "8u51-cacert462b08" / "1.8.0_51" / "16.0.1.9.1" / "21.0.3" 形式的主版本号。
 func runtimeMajor(name string) int {
 	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '.' || r == '_' || r == '-' || r == '+' })
 	if len(parts) == 0 {
 		return 0
+	}
+	if update, ok := strings.CutPrefix(parts[0], "8u"); ok && allDigits(update) {
+		return 8
 	}
 	n, err := strconv.Atoi(parts[0])
 	if err != nil {
