@@ -38,22 +38,37 @@ commit、push、合并 PR 由主会话自行决定，被派来的 worker 不做�
 
 ## 代码在哪
 
+每个包的职责见[代码地图](docs/设计与参考/代码地图.md)，各平台的构建、CI 和实测情况见[平台状态](docs/设计与参考/平台状态.md)，文档怎么找见 [docs/README.md](docs/README.md)。
+
 | 位置 | 内容 |
 |---|---|
 | `cmd/minedeck/` | 程序入口、窗口、托盘 |
-| `internal/inst/` | 服务器的创建、启停、备份 |
-| `internal/serverprops/`、`internal/jvmscript/`、`internal/launch/`、`internal/forgeinstaller/` | `server.properties` 的读写；解析已有的启动脚本；组装启动参数和写出脚本；运行 Forge 安装器 |
-| `internal/ops/` | 所有操作的目录和权限，界面、AI、MCP 都走这里 |
-| `internal/web/` | 接口；界面在 `internal/web/ui/`，无框架 |
-| `internal/dl/`、`internal/java/`、`internal/mcsrc/` | 下载、Java、各核心的版本来源 |
-| `internal/tunnel/`、`internal/frpacct/` | 内网穿透和平台账户 |
-| `internal/cloudconn/`、`internal/cloudssh/`、`internal/cloudrelay/` | 管理云服务器 |
-| `internal/secret/` | 密钥的加密存储 |
-| `mobile/`、`internal/mobile/` | Flutter 手机端；它连接 MineDeck 用的 Go 部分，编进应用里 |
+| `internal/` | 63 个包，分组见下表；界面在 `internal/web/ui/`，无框架 |
+| `mobile/` | Flutter 手机端；它连接 MineDeck 用的 Go 部分在 `internal/mobile/`，编进应用里 |
 | `tools/ui-dev/` | 仿真后端和界面测试 |
 | `companion/`、`bridge/voicechat/` | 游戏内的配套模组，MIT 许可，和主程序不同 |
 | `design-system/` | 界面规范 `MASTER.md` 和草图 |
 | `site/`、`website/` | 介绍页和官网 |
+
+| 领域 | `internal/` 下的包 |
+|---|---|
+| 程序骨架 | `app`（配置和数据目录）、`web`（接口）、`ops`（所有操作的目录和权限，界面、AI、MCP 都走这里）、`tasks`、`events`、`webhook`、`msg`、`errhint` |
+| 服务器 | `inst`（创建、启停、备份）、`instfiles`、`serverprops`（`server.properties` 的读写）、`jvmscript`（解析已有的启动脚本）、`launch`（组装启动参数和写出脚本）、`forgeinstaller`（运行 Forge 安装器）、`mclog`、`diag`、`cases`、`casewire`、`mcdr`、`portprobe` |
+| 下载、Java 和更新 | `dl`、`java`、`mcsrc`（各核心的版本来源）、`update` |
+| 模组、整合包和导入导出 | `modinfo`、`modcart`、`modpack`、`clientpack`、`sidecheck`、`serverpack`、`toolbox`、`transfer`、`worldimport` |
+| 联机和远程管理 | `tunnel`、`frpacct`（内网穿透和平台账户）、`cloudconn`、`cloudssh`、`cloudrelay`（管理云服务器）、`mobile` |
+| AI | `ai`、`assistant`、`chatai`、`companion`、`mcp` |
+| 音乐共享和语音 | `music`、`musicshare`、`bridge` |
+| 资讯 | `news` |
+| 系统集成 | `machost`、`macpath`、`hostdlg`、`autostart`、`relocate`、`procutil`、`secret`（密钥的加密存储） |
+| 文件安全的底层工具 | `atomicfile`、`diskguard`、`linkmode`、`winname`、`zipguard`、`tmpsweep` |
+| 只供测试 | `fakeserver`、`themes` |
+
+### 按平台找代码
+
+- 平台相关的实现按文件名后缀分开：`_windows.go`、`_darwin.go`、`_linux.go`、`_unix.go`（非 Windows），其余平台的替身是 `_other.go`。集中在 `cmd/minedeck/` 和上表「系统集成」一组，各后缀分布在哪些包见代码地图第三节。
+- Mac 原生代码（Objective-C 的 `.m`、`.h` 文件）在 `internal/machost/`（窗口宿主）和 `internal/music/`（声音采集）。
+- 手机端：`mobile/` 是 Flutter 工程，`mobile/lib/` 是界面，`mobile/android/`、`mobile/ios/` 是原生工程，`mobile/native/` 是 Go 的 FFI 入口；`internal/mobile/` 是它调用的 Go 部分。
 
 ## 构建和运行
 
