@@ -225,7 +225,7 @@ func TestSSHPrivateKeyFromPicker(t *testing.T) {
 		}
 		if strings.HasSuffix(r.URL.Path, "/console") {
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprint(w, "data: \"ready\"\n\n")
+			fmt.Fprint(w, "event: lineMsg\ndata: {\"index\":0}\n\ndata: \"ready\"\n\n") // 带名称的事件要跳过，也不影响后面的行
 			_ = http.NewResponseController(w).Flush()
 			<-r.Context().Done()
 			return
@@ -265,8 +265,13 @@ func TestSSHPrivateKeyFromPicker(t *testing.T) {
 	stream := &console{ctx: ctx, cancel: cancel, lines: make(chan string, 1)}
 	ended := make(chan reply, 1)
 	go func() { ended <- stream.receive(c, "demo") }()
-	if line := <-stream.lines; line != "ready" {
-		t.Fatalf("console line: %q", line)
+	select {
+	case line := <-stream.lines:
+		if line != "ready" {
+			t.Fatalf("console line: %q", line)
+		}
+	case r = <-ended:
+		t.Fatalf("console ended early: %s", r.Code)
 	}
 	peer.Disconnect()
 	select {
