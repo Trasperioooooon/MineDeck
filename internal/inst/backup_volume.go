@@ -13,21 +13,15 @@ import (
 	"minedeck/internal/winname"
 )
 
-type restoreCase int
-
-const (
-	caseExact restoreCase = iota
-	caseUpper
-	caseSimple
-	caseFull
-)
-
 // 只按还原目标所在卷的规则比较落点。备份文件可能来自另一种文件系统。
 type restoreNames struct {
-	fat       bool
-	fold      restoreCase
-	normalize bool
-	probeDir  string // 旧式卷的 Unicode 比较规则需要由目标文件系统确认
+	fat         bool
+	windows     bool
+	fold        bool
+	normalize   bool
+	probeDir    string            // 需要由目标文件系统确认 Unicode 等价关系时使用
+	worldParts  map[string]string // 世界名中的分量 → 卷上同名的一种写法
+	worldGroups map[string][]string
 }
 
 var restoreVolumeNames = volumeNames
@@ -43,45 +37,91 @@ func simpleCaseKey(r rune) rune {
 
 var foldNames = cases.Fold()
 
-func (r restoreNames) key(name string) string {
-	if r.normalize {
-		name = norm.NFD.String(name)
+// 世界名沿用原来忽略 ASCII 大小写的约定。识别包内独立的世界时不做多字符
+// 展开（如 ß 与 ss），文件实际落点则仍须按目标卷的完整规则检查重名。
+func (r restoreNames) worldKey(name string) string {
+	name = strings.ReplaceAll(name, `\`, "/")
+	if isASCII(name) {
+		return strings.ToUpper(name)
 	}
-	switch r.fold {
-	case caseFull:
-		return norm.NFD.String(foldNames.String(name))
-	case caseSimple:
-		return strings.Map(simpleCaseKey, name)
-	case caseUpper:
-		return strings.Map(func(c rune) rune {
-			if unicode.SimpleFold(c) == c {
-				return c
+	parts := strings.Split(name, "/")
+	for i, part := range parts {
+		base, suffix := worldPart(part)
+		switch {
+		case isASCII(base):
+			base = strings.ToUpper(base)
+		case r.probeDir != "":
+			if alias, ok := r.worldParts[base]; ok {
+				base = alias
 			}
-			return unicode.ToUpper(c)
-		}, name)
+		default:
+			if r.normalize {
+				base = norm.NFD.String(base)
+			}
+			if r.fold {
+				base = strings.Map(simpleCaseKey, base)
+			}
+		}
+		parts[i] = base + suffix
 	}
-	return name
+	return strings.Join(parts, "/")
 }
 
-// 在包里认世界沿用原来的大小写和分隔符规则。目标卷会合并 Unicode 等价名称时，
-// 世界入口、区块、下界和末地也必须按同一规则查找，否则可能只解出 level.dat。
-func (r restoreNames) worldKey(name string) string {
-	if !r.normalize {
-		return winname.Fold(name)
-	}
-	if r.fold == caseExact {
-		r.fold = caseSimple
-	}
-	// 识别 level.dat 等固定名称的常量使用 ASCII 大写。
-	return strings.Map(func(c rune) rune {
-		if c >= 'a' && c <= 'z' {
-			return c - 'a' + 'A'
+// 下界和末地与主世界共用名称前缀。先分开后缀，主世界验证过的写法也能用于它们。
+func worldPart(part string) (string, string) {
+	for _, s := range worldSuffixes[1:] {
+		if n := len(part) - len(s); n > 0 && strings.EqualFold(part[n:], s) {
+			return part[:n], strings.ToUpper(s)
 		}
-		return c
-	}, r.key(strings.ReplaceAll(name, `\`, "/")))
+	}
+	return part, ""
+}
+
+// indexWorldName 为同一份备份中的不同写法确定比较键。只在不同拼写可能等价时
+// 查询实际卷，每种目录分量只查一次。原文件名不变，不影响之后的落点检查。
+func (r *restoreNames) indexWorldName(name string) error {
+	if r.probeDir == "" || isASCII(name) {
+		return nil
+	}
+	if r.worldParts == nil {
+		r.worldParts = make(map[string]string)
+		r.worldGroups = make(map[string][]string)
+	}
+	for part := range strings.SplitSeq(strings.ReplaceAll(name, `\`, "/"), "/") {
+		base, _ := worldPart(part)
+		if _, ok := r.worldParts[base]; ok || isASCII(base) {
+			continue
+		}
+		key := strings.Map(simpleCaseKey, stripFormat(norm.NFD.String(base)))
+		group := r.worldGroups[key]
+		// 纯 ASCII 分量直接走大写键，不在表中逐个登记。
+		if len(group) == 0 && isASCII(key) && winname.OK(key) {
+			group = []string{key}
+		}
+		alias := base
+		for _, other := range group {
+			same, err := sameVolumeName(r.probeDir, base, other)
+			if err != nil {
+				return fmt.Errorf("检查备份落点失败: %s（%w）", part, err)
+			}
+			if same {
+				alias = other
+				break
+			}
+		}
+		if alias == base {
+			group = append(group, base)
+		}
+		r.worldGroups[key] = group
+		r.worldParts[base] = alias
+	}
+	return nil
 }
 
 func (r restoreNames) checkName(name string) error {
+	if r.windows && !winname.PathOK(name) {
+		return fmt.Errorf("备份内含非法路径: %s", name)
+	}
 	if !r.fat {
 		return nil
 	}
@@ -89,7 +129,7 @@ func (r restoreNames) checkName(name string) error {
 		return fmt.Errorf("备份里的「%s」包含冒号，目标磁盘不允许，没有还原", name)
 	}
 	for part := range strings.SplitSeq(name, "/") {
-		if strings.TrimRight(part, ". ") != part || strings.ContainsAny(part, "*?\"<>|") || strings.IndexFunc(part, func(c rune) bool { return c < 0x20 }) >= 0 {
+		if strings.TrimRight(part, ". ") != part || strings.ContainsAny(part, `*?"<>|\`) || strings.IndexFunc(part, func(c rune) bool { return c < 0x20 }) >= 0 {
 			return fmt.Errorf("备份内含非法路径: %s", name)
 		}
 	}
@@ -99,20 +139,29 @@ func (r restoreNames) checkName(name string) error {
 // 外接卷和 HFS+ 的大小写表随驱动而异。先用宽松的等价键找出可能重名的条目，
 // 例如 HFS+ 忽略部分格式控制符。只有候选路径中不同的非 ASCII 分量需要访问磁盘。
 func (r restoreNames) candidate(name string) string {
-	if r.probeDir == "" {
-		return r.key(name)
+	if r.probeDir != "" {
+		// 候选键只做初筛。区分大小写的卷也可能接受规范等价的多个拼写。
+		r.fold, r.normalize = true, true
+		if !isASCII(name) {
+			name = stripFormat(name)
+		}
 	}
-	if isASCII(name) {
-		return strings.ToLower(name)
+	if r.fold {
+		name = foldNames.String(name)
 	}
-	r.fold, r.normalize = caseFull, true
-	name = strings.Map(func(c rune) rune {
+	if r.normalize {
+		name = norm.NFD.String(name)
+	}
+	return name
+}
+
+func stripFormat(name string) string {
+	return strings.Map(func(c rune) rune {
 		if unicode.Is(unicode.Cf, c) {
 			return -1
 		}
 		return c
 	}, name)
-	return r.key(name)
 }
 
 func (r restoreNames) samePath(a, b string) (bool, error) {
@@ -129,7 +178,10 @@ func (r restoreNames) samePath(a, b string) (bool, error) {
 		if x == "" || y == "" {
 			return false, nil
 		}
-		if isASCII(x) && isASCII(y) && strings.EqualFold(x, y) {
+		if isASCII(x) && isASCII(y) {
+			if !r.fold || !strings.EqualFold(x, y) {
+				return false, nil
+			}
 			continue
 		}
 		same, err := sameVolumeName(r.probeDir, x, y)
@@ -140,8 +192,9 @@ func (r restoreNames) samePath(a, b string) (bool, error) {
 	return true, nil
 }
 
-// 只在本次独占的空目录内创建一个空子目录。两个分量均已通过 packPath，
-// 且只允许在此目录内操作，不写入备份内容，也不进入现有世界。
+// 只在本次独占的临时目录内比较两个分量，不写入备份内容，也不进入现有世界。
+// FAT32 短文件名可能只在一种创建顺序下重名，例如先创建 é.dat 再查 É.dat。
+// 只要任一顺序可能覆盖，就不能按两个独立落点解压。
 func sameVolumeName(dir, a, b string) (same bool, err error) {
 	tmp, err := os.MkdirTemp(dir, ".minedeck-restore-*")
 	if err != nil {
@@ -153,6 +206,14 @@ func sameVolumeName(dir, a, b string) (same bool, err error) {
 		return false, err
 	}
 	defer root.Close()
+	same, err = volumeNameExists(root, a, b)
+	if err != nil || same {
+		return same, err
+	}
+	return volumeNameExists(root, b, a)
+}
+
+func volumeNameExists(root *os.Root, a, b string) (same bool, err error) {
 	if err := root.Mkdir(a, 0700); err != nil {
 		return false, err
 	}

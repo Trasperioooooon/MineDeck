@@ -30,18 +30,18 @@ func volumeNames(dir string) (restoreNames, error) {
 			return restoreNames{}, err
 		}
 		names := restoreNames{normalize: true}
-		if sensitive == 1 && err == nil {
-			return names, nil
+		// 非 APFS 卷可能使用不同的规范化与大小写表，区分大小写的 HFS+ 也不例外。
+		kind := unix.ByteSliceToString(fs.Fstypename[:])
+		if kind != "apfs" {
+			names.probeDir = dir
 		}
-		// Mac 的 FAT 和 exFAT 驱动能读写冒号，并按规范等价的名称查找。
-		// APFS 还把 ß 和 ss 视为同名，外接盘未必如此。
-		switch unix.ByteSliceToString(fs.Fstypename[:]) {
-		case "msdos", "hfs":
-			names.fold, names.probeDir = caseUpper, dir
-		case "exfat":
-			names.fold, names.probeDir = caseSimple, dir
-		default:
-			names.fold = caseFull
+		names.fold = sensitive != 1
+		if err != nil || sensitive < 0 {
+			names.probeDir = dir
+			names.fold, err = sameVolumeName(dir, "map", "Map")
+			if err != nil {
+				return restoreNames{}, err
+			}
 		}
 		return names, nil
 	}

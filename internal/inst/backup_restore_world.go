@@ -27,7 +27,7 @@ import (
 // 里面还有 server.properties、名单、模组和配置。还原只换世界：先在这里认出包里哪个文件夹是世界，算出它的文件换到
 // 现在的世界名下面以后各落到哪，别的文件一概不解。
 //
-// 这里只读不写。认不出世界、包里有不该有的路径时报错，调用方这时还什么都没动。
+// 不改已有世界和备份。少数卷的名称比较在独占的临时空目录内完成。
 // internal/worldimport 有一套更细的识别，它依赖本包，这里用不了。
 
 // worldRestore 一份备份里要还原的世界。
@@ -81,10 +81,19 @@ func readBackupPack(files []*zip.File, names restoreNames) (*backupPack, error) 
 			continue
 		}
 		p.ents = append(p.ents, packEntry{f: f, path: name, dir: dir})
-		if dir || zipguard.MacMetadata(name, dir) {
+		if zipguard.MacMetadata(name, dir) {
 			continue
 		}
 		folder := packDir(name)
+		if dir {
+			folder = name
+		}
+		if err := p.names.indexWorldName(folder); err != nil {
+			return nil, err
+		}
+		if dir {
+			continue
+		}
 		key := p.names.worldKey(folder)
 		switch base := winname.Fold(path.Base(name)); base {
 		case "LEVEL.DAT":
@@ -188,12 +197,16 @@ func (p *backupPack) pickWorld(level string) (string, error) {
 		names = []string{packed, level}
 	}
 	for _, name := range names {
+		if err := p.names.indexWorldName(name); err != nil {
+			return "", err
+		}
+		key := p.names.worldKey(name)
 		for _, w := range slices.Concat(worlds, dims) {
-			if p.names.worldKey(w) == p.names.worldKey(name) {
+			if p.names.worldKey(w) == key {
 				return w, nil
 			}
 		}
-		if !p.isWorld(p.names.worldKey(name)) {
+		if !p.isWorld(key) {
 			continue // 不在包里，看下一个名字
 		}
 		// 在包里，却没有列成候选：没有 level.dat，或者是别的世界的下界、末地，或者套在别的世界里面。
@@ -372,14 +385,33 @@ func (p *backupPack) take(from, level string) (*worldRestore, error) {
 	return r, nil
 }
 
+// 旧压缩工具的 ASCII 回退名可能相同，Unicode Path 扩展却指定不同落点。
+// 只有原名和解码后的名称都相同，才按同一份文件重复打包处理。nil 表示目录。
+func sameBackupSource(a, b *zip.File) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Name == b.Name && zipguard.Name(a) == zipguard.Name(b)
+}
+
 // checkClash 换名以后有没有撞在一起的：包里两个不同的文件落到同一个位置，解的时候后一个会悄悄盖掉前一个；
 // 同一个位置既是文件又是文件夹，要到删了旧世界以后才解不出来。Linux 上 World 和 world 可以是两个文件夹，合到一起就会这样。
 // 写法一模一样出现两次的，是同一个文件打了两遍，照旧以后一个为准。
 func checkClash(ents []restoreEntry, names restoreNames) error {
-	type destination struct{ name, source string }
+	type destination struct {
+		name   string
+		source *zip.File
+	}
+	seenDirs := map[string]bool{}
 	taken := map[string][]destination{}
-	// source 为空表示需要一个目录。旧版文件系统上，候选键相同的多个名称仍可能分别保存。
-	record := func(name, source string) (bool, error) {
+	// source 为 nil 表示需要一个目录。旧版文件系统上，候选键相同的多个名称仍可能分别保存。
+	record := func(name string, source *zip.File) (bool, error) {
+		if source == nil {
+			if seenDirs[name] {
+				return true, nil
+			}
+			seenDirs[name] = true
+		}
 		key := names.candidate(name)
 		for _, prev := range taken[key] {
 			same, err := names.samePath(name, prev.name)
@@ -389,7 +421,7 @@ func checkClash(ents []restoreEntry, names restoreNames) error {
 			if !same {
 				continue
 			}
-			if prev.source != source {
+			if !sameBackupSource(source, prev.source) {
 				return false, fmt.Errorf("备份里有不同的内容会还原到同一个位置（%s），没有还原", name)
 			}
 			return true, nil
@@ -403,13 +435,13 @@ func checkClash(ents []restoreEntry, names restoreNames) error {
 		}
 		dir := e.name
 		if !e.dir {
-			if _, err := record(e.name, e.f.Name); err != nil {
+			if _, err := record(e.name, e.f); err != nil {
 				return err
 			}
 			dir = packDir(dir)
 		}
 		for ; dir != ""; dir = packDir(dir) {
-			seen, err := record(dir, "")
+			seen, err := record(dir, nil)
 			if err != nil {
 				return err
 			}

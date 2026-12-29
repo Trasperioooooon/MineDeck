@@ -1,7 +1,6 @@
 package inst
 
 import (
-	"errors"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -16,28 +15,32 @@ func volumeNames(dir string) (restoreNames, error) {
 }
 
 func linuxRestoreNames(dir string, kind uint32) (restoreNames, error) {
-	fat := restoreNames{fat: true, fold: caseUpper, probeDir: dir}
+	fat := restoreNames{fat: true, fold: true, probeDir: dir}
 	switch kind {
 	case unix.MSDOS_SUPER_MAGIC, unix.EXFAT_SUPER_MAGIC:
 		return fat, nil
 	case unix.FUSE_SUPER_MAGIC:
-		// exfat-fuse 和允许冒号的用户态文件系统有相同的类型编号。
-		// exfat-fuse 对冒号返回 ENOENT。用不含冒号的同类名称确认目录确实可写，
-		// 避免把目录已消失或挂载失效当作文件名限制。只移除本次创建的空目录。
-		probe, err := os.MkdirTemp(dir, ".minedeck-restore-*:test")
-		invalid := errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOENT)
-		if invalid {
-			probe, err = os.MkdirTemp(dir, ".minedeck-restore-*")
-		}
+		// FUSE 驱动遇到不支持的字符时错误码各异。带冒号失败需要用普通名字
+		// 再试一次，区分名称限制与目录不可写、挂载失效等错误。
+		restricted, err := rejectsColon(dir, os.MkdirTemp)
 		if err != nil {
 			return restoreNames{}, err
 		}
-		if err = os.Remove(probe); err != nil {
-			return restoreNames{}, err
-		}
-		if invalid {
+		if restricted {
 			return fat, nil
 		}
 	}
 	return restoreNames{}, nil
+}
+
+func rejectsColon(dir string, mkdirTemp func(string, string) (string, error)) (bool, error) {
+	probe, err := mkdirTemp(dir, ".minedeck-restore-*:test")
+	restricted := err != nil
+	if restricted {
+		probe, err = mkdirTemp(dir, ".minedeck-restore-*")
+	}
+	if err != nil {
+		return false, err
+	}
+	return restricted, os.Remove(probe)
 }

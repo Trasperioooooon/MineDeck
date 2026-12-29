@@ -1,19 +1,13 @@
 package inst
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 )
 
 func TestRestoreVolumeNameClash(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows 的名称检查由平台用例覆盖")
-	}
 	for _, tc := range []struct{ a, b string }{
 		{"data/Raids.dat", "data/raids.dat"},
 		{"data/adım", "data/adim"},
@@ -75,7 +69,7 @@ func TestRestoreVolumeRules(t *testing.T) {
 		{"exFAT通配符", restoreNames{fat: true}, map[string]string{"world/data/a*.json": "file"}, "非法路径"},
 		{"FAT文件", restoreNames{fat: true}, map[string]string{"world/data/12:34.json": "file"}, "12:34.json"},
 		{"exFAT上级目录", restoreNames{fat: true}, map[string]string{"world_nether/dim:1/data": "file"}, "dim:1"},
-		{"不区分大小写", restoreNames{fold: caseSimple}, map[string]string{"world/Map": "a", "world/map": "b"}, "同一个位置"},
+		{"不区分大小写", restoreNames{fold: true}, map[string]string{"world/Map": "a", "world/map": "b"}, "同一个位置"},
 		{"区分大小写的Mac卷", restoreNames{normalize: true}, map[string]string{"world/é": "a", "world/e\u0301": "b"}, "同一个位置"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,7 +92,7 @@ func TestRestoreVolumeRules(t *testing.T) {
 
 func TestRestoreNormalizedWorld(t *testing.T) {
 	files := map[string]string{"café/level.dat": "old", "cafe\u0301/region/map": "first", "cafe\u0301_nether/level.dat": "nether", "lobby/level.dat": "second", "server.properties": "level-name=caf\\u00e9\n"}
-	rules := restoreNames{normalize: true, fold: caseSimple}
+	rules := restoreNames{normalize: true, fold: true}
 	w, err := planWorldRestore(packFiles(t, files), "survival", rules)
 	if err != nil {
 		t.Fatal(err)
@@ -120,8 +114,8 @@ func TestRestoreDistinctNames(t *testing.T) {
 	}{
 		{"Unix", restoreNames{}, []string{"Map", "map", "é", "e\u0301"}},
 		{"区分大小写的Mac卷", restoreNames{normalize: true}, []string{"Map", "map"}},
-		{"FAT", restoreNames{fold: caseSimple, fat: true}, []string{"é", "e\u0301"}},
-		{"不区分大小写的Mac卷", restoreNames{normalize: true, fold: caseSimple}, []string{"file", "fıle"}},
+		{"FAT", restoreNames{fold: true, fat: true}, []string{"é", "e\u0301"}},
+		{"不区分大小写的Mac卷", restoreNames{normalize: true, fold: true}, []string{"file", "fıle"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{"world/level.dat": "data"}
@@ -141,11 +135,15 @@ func canSaveColonName(t *testing.T, dir string) bool {
 	t.Helper()
 	name := filepath.Join(dir, "colon:test")
 	err := os.WriteFile(name, nil, 0600)
-	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOENT) {
-		return false
-	}
 	if err != nil {
-		t.Fatal(err)
+		other := filepath.Join(dir, "colon-test")
+		if e := os.WriteFile(other, nil, 0o600); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Remove(other); e != nil {
+			t.Fatal(e)
+		}
+		return false
 	}
 	if err := os.Remove(name); err != nil {
 		t.Fatal(err)

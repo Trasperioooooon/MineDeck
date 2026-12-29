@@ -714,6 +714,14 @@ func TestPlanWorldRestoreBackslashLevelName(t *testing.T) {
 func TestRestoreIntoLevelNameWithBackslash(t *testing.T) {
 	const folder = `worlds\main`
 	m, dir := tempInstance(t)
+	if runtime.GOOS == "linux" && !canSaveColonName(t, dir) {
+		writeTree(t, dir, map[string]string{"server.properties": `level-name=worlds\\main` + "\n"})
+		file := putBackup(t, map[string]string{"worlds/main/level.dat": "new"})
+		if err := m.RestoreBackup("s", file); err == nil || !strings.Contains(err.Error(), "非法路径") || readLevel(t, dir) != "current" || len(backupFiles(t, m)) != 1 {
+			t.Fatalf("不允许字面反斜杠的卷应在解压前拒绝：%v", err)
+		}
+		return
+	}
 	if err := os.RemoveAll(filepath.Join(dir, "world")); err != nil {
 		t.Fatal(err)
 	}
@@ -751,14 +759,18 @@ func TestTakeRefusesWorldWithoutFiles(t *testing.T) {
 }
 
 func TestRestorePlatformNames(t *testing.T) {
-	for _, name := range []string{"world/12:34.json", "world/folder./map", "world/file ", "world/x:note", "logs/10:05.log"} {
+	for _, name := range []string{
+		"world/12:34.json", "world/folder./map", "world/file ", "world/x:note",
+		"world/data/a*.json", "world/data/a?.json", "world/data/a<.json", "world/data/a>.json",
+		"world/data/a|.json", "world/data/a\".json", "world/data/a\u0001.json", "logs/10:05.log",
+	} {
 		t.Run(name, func(t *testing.T) {
 			m, dir := tempInstance(t)
 			file := putBackup(t, map[string]string{"world/level.dat": "backup", name: "value"})
 			err := m.RestoreBackup("s", file)
-			if runtime.GOOS == "windows" {
-				if err == nil || !strings.Contains(err.Error(), "非法路径") || readLevel(t, dir) != "current" || len(backupFiles(t, m)) != 1 {
-					t.Fatalf("Windows 应在改动前拒绝：%v", err)
+			if runtime.GOOS == "windows" || (strings.HasPrefix(name, "world/") && !canSaveColonName(t, dir)) {
+				if err == nil || (!strings.Contains(err.Error(), "非法路径") && !strings.Contains(err.Error(), "冒号")) || readLevel(t, dir) != "current" || len(backupFiles(t, m)) != 1 {
+					t.Fatalf("应在改动前拒绝不支持的名称：%v", err)
 				}
 				return
 			}

@@ -1,8 +1,10 @@
 package inst
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -32,5 +34,27 @@ func TestLinuxRestoreVolumes(t *testing.T) {
 	}
 	if files, err := os.ReadDir(dir); err != nil || len(files) > 0 {
 		t.Fatalf("卷检查留下文件：%v %v", files, err)
+	}
+}
+
+// 用户态驱动没有统一的错误码，目录本身不可写则不能继续。
+func TestLinuxRestoreFUSENameErrors(t *testing.T) {
+	dir := t.TempDir()
+	for _, e := range []error{unix.EINVAL, unix.ENOENT, unix.EPERM, unix.EILSEQ, unix.EACCES} {
+		restricted, err := rejectsColon(dir, func(d, pattern string) (string, error) {
+			if strings.Contains(pattern, ":") {
+				return "", e
+			}
+			return os.MkdirTemp(d, pattern)
+		})
+		if err != nil || !restricted {
+			t.Fatalf("冒号错误 %v 未识别：%v", e, err)
+		}
+	}
+	if _, err := rejectsColon(dir, func(string, string) (string, error) { return "", unix.EPERM }); !errors.Is(err, unix.EPERM) {
+		t.Fatalf("不能把不可写目录识别成 FAT：%v", err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatalf("探测后应清理：%v %v", files, err)
 	}
 }
