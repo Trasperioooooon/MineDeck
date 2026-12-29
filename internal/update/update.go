@@ -221,7 +221,7 @@ func check(ctx context.Context, repo, channel, current string) (*Release, bool, 
 }
 
 // checkAutoBoth 自动模式（B5-24）：并发询问官网与 GitHub，取版本号较新的那个；
-// 哪边连不上就用另一边。官网已返回后对 GitHub 最多再等 siteChecksumTimeout，避免国内直连 GitHub 长时间卡死；
+// 官网已返回后对 GitHub 最多再等 siteChecksumTimeout。官网清单可能落后，单凭它不能断言没有更新。
 // 若官网校验和与 GitHub 官方 SHA256SUMS 冲突则立即安全拒绝。
 func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release, bool, error) {
 	type res struct {
@@ -299,7 +299,18 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 		// 版本相同时优先官网结果，使 dl.minedeck.cn 排在下载首位
 		return siteRes.rel, siteRes.has, nil
 	case siteOK:
-		return siteRes.rel, siteRes.has, nil
+		if !siteRes.has {
+			if err := ctx.Err(); err != nil {
+				return nil, false, err
+			}
+			const hint = "未能查询 GitHub，官网清单未发现更新，无法确认是否最新"
+			err := errhint.Wrap(errors.New(hint), hint)
+			if ghRes.err != nil {
+				err = fmt.Errorf("%w：%w", err, ghRes.err)
+			}
+			return nil, false, err
+		}
+		return siteRes.rel, true, nil
 	case ghOK:
 		return ghRes.rel, ghRes.has, nil
 	case gotSite && siteRes.err != nil:

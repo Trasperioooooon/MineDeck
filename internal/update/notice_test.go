@@ -14,6 +14,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
+	"minedeck/internal/errhint"
 )
 
 type noticeTransport func(*http.Request) (*http.Response, error)
@@ -100,8 +101,8 @@ func TestNoticeWaitsForSlowGitHubBeforeUpToDate(t *testing.T) {
 					}
 					return noticeResponse(r, `{"tag_name":"v98.1.0"}`)
 				})}
-				if _, has, err := CheckNotice(t.Context(), app.DefaultUpdateRepo); err != nil || has {
-					t.Fatalf("GitHub 不通时只有官网的结果：%v %v", has, err)
+				if _, has, err := CheckNotice(t.Context(), app.DefaultUpdateRepo); err == nil || has || !strings.Contains(errhint.FromError(err), "无法确认是否最新") {
+					t.Fatalf("GitHub 超时后不能断言已是最新：%v %v", has, err)
 				}
 				synctest.Wait()
 				up.Store(true)
@@ -186,4 +187,37 @@ func TestDownloadCheckRejectsSiteChecksumConflict(t *testing.T) {
 			t.Fatalf("下载前应拒绝校验值冲突：%v", err)
 		}
 	})
+}
+
+func TestNoticeSiteAloneCannotConfirmLatest(t *testing.T) {
+	for _, source := range []string{app.UpdateSourceAuto, app.UpdateSourceSite} {
+		t.Run(source, func(t *testing.T) {
+			setupNotice(t, source)
+			currentVersion = "98.0.0"
+			cause := errors.New("test offline")
+			dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Host == "site.example" {
+					return noticeResponse(r, noticeSiteDoc("v97.0.1", strings.Repeat("a", 64)))
+				}
+				return nil, cause
+			})}
+			SetStartupUpdate(&Release{Channel: app.UpdateStable, Tag: "v99.0.0"})
+			t.Cleanup(ClearStartupUpdate)
+			_, has, err := CheckNotice(t.Context(), app.DefaultUpdateRepo)
+			if source == app.UpdateSourceSite {
+				if err != nil || has || StartupUpdate() != nil {
+					t.Fatalf("只查官网时应采用官网结果：%v %v", has, err)
+				}
+				return
+			}
+			if err == nil || has || StartupUpdate() == nil || !strings.Contains(errhint.FromError(err), "无法确认是否最新") || !strings.Contains(err.Error(), cause.Error()) {
+				t.Fatalf("应保留上次更新提示，说明只查到官网并保留失败原因：%v %v", has, err)
+			}
+			var log string
+			RunStartupCheck(t.Context(), app.DefaultUpdateRepo, func(format string, args ...any) { log += fmt.Sprintf(format, args...) })
+			if strings.Contains(log, "已是最新") || !strings.Contains(log, "无法确认是否最新") || StartupUpdate() == nil {
+				t.Fatalf("后台检查不应误报或清除更新提示：%s", log)
+			}
+		})
+	}
 }
