@@ -119,11 +119,11 @@ let heldTold = null; // 最近一次告诉宿主的，还没告诉过是 null
  * 嵌入模式里告诉外层页面：它收起这个框以前据此决定要不要先问用户（shell/cloud.js 的 askFrame）。
  * 只说有没有，变了才说；页面一加载先说一次没有（main.js），上一次页面留下的不算数。浏览器里什么都不做。
  */
-export function reportHeld(on) {
+export function reportHeld(on, stay = false) {
   if (heldTold === !!on) return;
   heldTold = !!on;
   if (isWindow) call("hostPageHeld", heldTold);
-  else if (isEmbed) tellParent({ type: "minedeck:held", on: heldTold });
+  else if (isEmbed) tellParent({ type: "minedeck:held", on: heldTold, ...(stay ? { failed: true } : {}) });
 }
 
 /**

@@ -1071,6 +1071,49 @@ module.exports = {
     await waitBox(t, page, "");
   },
 
+  "云服务器外壳：询问上传时框内上传失败，取消这次切换并保留报错": async t => {
+    t.allowStatus(507);
+    const page = await openWithPill(t);
+    const frame = await openRemoteFiles(t, page, "东京 VPS");
+    await uploadHalf(t, frame, ["a.txt", "b.txt"]);
+    await t.until(() => heldNow(page), "收到上传状态");
+    await pickFromMenu(page, "本机");
+    await waitBox(t, page, "文件正在上传");
+    await t.state({ files: { uploadErr: "磁盘空间不足", uploadHold: 0 } });
+    await waitBox(t, page, "");
+    await t.until(async () => !(await heldNow(page)), "本次上传已结束");
+    t.eq(await pillName(page), "东京 VPS", "失败仍留在原处");
+    t.ok((await frame.textContent(".k-toast.is-err")).includes("磁盘空间不足"), "还能看到失败原因");
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "再次切换正常放行");
+  },
+
+  ...Object.fromEntries(["本机", "云服务器"].map(where => [
+    where + "询问未保存修改时上传失败，不丢弃草稿或继续离开",
+    async t => {
+      t.allowStatus(507);
+      const local = where === "本机";
+      const page = await openWithPill(t, local ? "#/inst/" + encodeURIComponent(REMOTE) + "/files" : "#/");
+      const at = local ? page : await openRemoteFiles(t, page, "东京 VPS");
+      await at.waitForSelector(".fm-list .fm-row[data-n]");
+      await waitForMotion(at, ".fm-col");
+      await uploadHalf(t, at, ["a.txt", "b.txt"]);
+      await editDraft(at);
+      const leave = () => local ? page.evaluate(() => { location.hash = "#/news"; }) : pickFromMenu(page, "本机");
+      await leave();
+      await waitBox(t, page, "有未保存的修改");
+      await t.state({ files: { uploadErr: "磁盘空间不足", uploadHold: 0 } });
+      await at.waitForSelector(".k-toast.is-err");
+      await waitBox(t, page, "");
+      t.eq(await at.inputValue(".px-ed"), DRAFT, "草稿还在");
+      await leave();
+      await waitBox(t, page, "有未保存的修改");
+      await pressBox(page, "discard");
+      if (local) await page.waitForSelector(".fm-col", { state: "detached" });
+      else await t.until(() => overlayHidden(page), "再次确认能离开");
+    },
+  ])),
+
   "云服务器外壳：问着的时候里面传完了、这台被删了、自动重连换了新的框：框自己收掉，照用户要去的地方走": async t => {
     t.allowStatus(404); // 切回本机时照例告诉后端离开那一台，它已经被删了
     let page = await openWithPill(t);

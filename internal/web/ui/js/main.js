@@ -113,7 +113,7 @@ if (env.isWindow) router.loadStyles(["parts/cloud-shell.css"]).catch(reportError
 // 引导页（包括同意协议以后的排除项那一页）还开着时也算没走完：那时主路由还没起，胶囊里的「管理云服务器…」会落空（12-19 Codex 审查）
 // 关窗以前要不要先来问：本机这一页在上传（路由报的）、框里那一页在上传或有没保存的修改（外壳报的），合起来告诉宿主
 const held = { page: false, frame: false };
-const tellHeld = (which, on) => { held[which] = on; host.reportHeld(held.page || held.frame); };
+const tellHeld = (which, on, stay) => { held[which] = on; host.reportHeld(held.page || held.frame, stay); };
 const cloud = mountCloudShell({
   pages,
   needsWelcome: () => welcomeActive || needsWelcome(appInfo.value),
@@ -219,7 +219,7 @@ function startApp() {
     shell,
     ask: askLeave,
     askStop: askLeaveUpload,
-    onRunning: on => tellHeld("page", on),
+    onRunning: (on, stay) => tellHeld("page", on, stay),
     // 看着云服务器时整页刷新，框也跟着没了。只有焦点在标题栏、菜单上时按键才到这里，焦点在框里的由里面那一页自己拦
     elsewhere: {
       held: () => cloud.held(),

@@ -225,8 +225,9 @@ function runningChanged(stay) {
   const on = !!cur && runningOf(cur.life).length > 0;
   if (on !== running) {
     running = on;
-    if (opts.onRunning) call(() => opts.onRunning(on));
+    if (opts.onRunning) call(() => opts.onRunning(on, stay));
   }
+  if (stay) leaving?.dirtyAsk?.abort("cancel");
   if (stopAsk && !runningOf(stopAsk.life).length) stopAsk.over.abort(stay ? "stay" : "leave");
 }
 
@@ -258,7 +259,12 @@ async function ask(life, turn) {
   let choice = "";
   if (dirty.length) {
     const count = dirty.reduce((s, [, n]) => s + n, 0);
-    try { choice = await ansOf(turn, opts.ask(turn.targetLanguage ? { count, targetLanguage: turn.targetLanguage } : { count })); } catch (e) { reportError(e); return false; }
+    // 只收起编辑区时上传会继续。整页离开时，上传失败也要撤销尚未答复的修改确认。
+    const over = turn.dirtyAsk = within ? null : new AbortController();
+    try {
+      choice = await ansOf(turn, opts.ask({ count, targetLanguage: turn.targetLanguage, over: over?.signal }));
+    } catch (e) { reportError(e); return false; } finally { turn.dirtyAsk = null; }
+    if (over?.signal.aborted) return false;
     if (choice !== "discard" && choice !== "save") return false;
   }
   if (!within && !(await askStop(life, turn))) return false;
@@ -558,7 +564,7 @@ export function watchRefresh() {
  *   ask       有没保存的修改时问用户：ask({ count }) → Promise<"cancel" | "discard" | "save">
  *   askStop   有离开就会中断的事时问用户：askStop({ over }) → Promise<"leave" | "stay">。over 是信号：问着的时候那件事自己结束了就断开，
  *             reason 是该怎么收场（"leave" | "stay"），框照它自己收掉
- *   onRunning 现在这一页离开就会中断的事从没有变成有、从有变回没有时各调一次：onRunning(有没有)。窗口版据此告诉宿主（main.js）
+ *   onRunning(on, stay) 上传开始或结束时通知宿主，失败结束时 stay 为真。
  *   elsewhere 本页以外、整页刷新也会中断的事（看着云服务器时，框里那一页正在上传）：{ held(), asking(), confirm() }。换页不碰它，只有刷新键看：
  *             held() 有没有，asking() 它的框是不是正开着；confirm() 把那边的和本页的都问一遍，返回 Promise<能不能刷新>，
  *             只有本页有事时也由它问（框要不要显示在云服务器界面上面，只有外壳知道）

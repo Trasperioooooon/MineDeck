@@ -391,13 +391,13 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   // 框由这边弹，不请里面那一页弹、也不等它答：那是远端服务器的界面，可信程度比本机的低，它不答复的话，这边就切不走、关不掉窗口了。
   // 所以没保存的修改也没法在这里替它存，框上只有「取消」和「不保存」。
   const frameBusy = () => frameHeld || frameUnsaved > 0;
-  function frameSays({ held = frameHeld, unsaved = frameUnsaved }) {
+  function frameSays({ held = frameHeld, unsaved = frameUnsaved, failed = false }) {
     const before = frameBusy();
     frameHeld = held;
     frameUnsaved = unsaved;
     const now = frameBusy();
     if (!now) passed = false;
-    if (asked && asked.box) asked.recheck();
+    if (asked && asked.box) asked.recheck(failed);
     if (onHeld && now !== before) onHeld(now);
   }
   const held = () => frameBusy() && !passed;
@@ -426,7 +426,11 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
       if (!still()) return true;
       const over = new AbortController();
       const box = turn.box = open(over.signal);
-      turn.recheck = () => { if (!still()) over.abort(leave); }; // 问着的时候存好了、传完了、框没了：没有什么要留的了，收框放行
+      turn.recheck = failed => {
+        // 问修改或问上传期间上传失败都留在原处。传完、存好或框已移除才自动放行。
+        if (failed) over.abort(leave === "discard" ? "cancel" : "stay");
+        else if (!still()) over.abort(leave);
+      };
       markWindowDialog(box); // 不标的话会被当成本机的对话框，看着云服务器时藏起来（deferDialog）
       for (const f of turn.watch) f(box);
       try { return (await box) === leave; } finally { turn.box = null; }
@@ -674,7 +678,10 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
       openLocal().catch(reportError);
       return;
     }
-    if (d.type === "minedeck:held") { frameSays({ held: d.on === true }); return; }
+    if (d.type === "minedeck:held") {
+      frameSays({ held: d.on === true, failed: frameHeld && d.on === false && d.failed === true });
+      return;
+    }
     if (d.type === "minedeck:unsaved") { frameSays({ unsaved: Number.isInteger(d.count) && d.count > 0 ? d.count : 0 }); return; }
     if (d.type !== "minedeck:open-url") return;
     let u = null;
