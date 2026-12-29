@@ -2,6 +2,8 @@
 // 12-06 加的「建议将 MineDeck 加入 Windows 安全中心排除项」那一页（草图 welcome.html 开头 12-06 那段，下面叫排除项那一页）。
 "use strict";
 
+const { settle } = require("../scenes");
+
 // 排除项那一页：窗口版、宿主给了排除项那两个函数（helpers.js 的 defenderStub，要加的三处同 hostDefenderTargets）
 const BASE = "D:\\MineDeck";
 const TARGETS = [`${BASE}\\runtimes\\frpc`, `${BASE}\\cache\\frpc`, `${BASE}\\MineDeck.exe`];
@@ -104,8 +106,9 @@ module.exports = {
   "窄屏停在协议开头点主键：同意条滚进可视区再标红": async t => {
     await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
     for (const viewport of [{ width: 390, height: 664 }, { width: 960, height: 900 }]) {
-      const page = await t.open("#/", { viewport });
+      const page = await t.open("#/", { viewport, reducedMotion: "reduce" });
       await page.waitForSelector(".wl-agree");
+      await settle(page); // 灰着的主键只能强制点击，不等它停稳会点空
       const seen = () => page.evaluate(() => {
         const bar = document.querySelector(".wl-agree").getBoundingClientRect();
         return [document.querySelector(".wl-agree").classList.contains("is-bad"),
