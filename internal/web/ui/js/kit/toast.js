@@ -5,6 +5,7 @@
 // A66 限高：最多同时显示 4 条且不超出可用视口高度（底边给底部胶囊留 86px），超出的入队等待并在底部汇总。
 
 import { isLeft } from "../core/api.js";
+import { localOnlyReason } from "../core/env.js";
 import { h, viewH, zoomK, language, msgText, tr } from "../core/dom.js";
 import { curve, ms, reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
@@ -60,7 +61,7 @@ export function errSummary(what, err) {
     text = tr("toast.offline", "{what}：连不上 MineDeck", { what });
   } else if (canSummarize(say, err)) {
     // 展示资格和原有标点按原文判断，不从译文推断状态。详情与复制仍用 raw。
-    const reason = msgText(hint ? err?.hintMsg : err?.errorMsg, say);
+    const reason = localOnlyReason(err, msgText(hint ? err?.hintMsg : err?.errorMsg, say));
     if (reason === what || ((!language || language.lang === "zh-CN") && say.startsWith(what))) text = reason;
     else text = say.includes("：")
       ? tr("toast.sentences", "{what}。{reason}", { what, reason })

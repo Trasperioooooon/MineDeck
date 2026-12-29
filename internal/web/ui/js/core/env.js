@@ -218,6 +218,14 @@ const legacyTunnelTips = new Map([
   [LOCAL_MESSAGES.publicAddress.desktop, LOCAL_MESSAGES.publicAddress],
 ]);
 
+// 后端无法区分浏览器和云服务器框。只在显示 403 时调整固定的访问方式，保留操作名称和其他条件。
+export function localOnlyReason(err, text) {
+  if (!env.isEmbed || err?.status !== 403 || typeof text !== "string") return text;
+  return text
+    .replace("仅支持在经 SSH 转发打开的管理页里或远程管理员会话下操作", "仅支持用 SSH 方式连接这台云服务器时或在远程管理员会话下操作")
+    .replace("仅支持在经 SSH 转发打开的管理页里", "仅支持用 SSH 方式连接这台云服务器时");
+}
+
 export function localOnly(action) {
   const messages = LOCAL_MESSAGES[action] || legacyTunnelTips.get(action);
   if (!messages) return String(action || "");

@@ -417,6 +417,39 @@ module.exports = {
     }
   },
 
+  "嵌入·仅本机的 403 在摘要和表单中沿用云服务器说法，详情保留原文": async t => {
+    await t.state({ platform: "linux", headless: true });
+    const raw = "存放文件夹仅支持在经 SSH 转发打开的管理页里修改";
+    const display = "存放文件夹仅支持用 SSH 方式连接这台云服务器时修改";
+    const check = at => at.evaluate(async raw => {
+      const { ApiError } = await import("./js/core/api.js");
+      const { errSummary } = await import("./js/kit/toast.js");
+      const { formDialog } = await import("./js/kit/form-dialog.js");
+      const err = new ApiError({ status: 403, raw });
+      formDialog({ title: "提交", onSubmit() { throw err; }, onErrorDetail: s => { window.detail = s; } });
+      return [
+        errSummary("修改失败", err),
+        errSummary("修改失败", new ApiError({ status: 403, raw, fields: { safeSummary: false } })),
+        errSummary("修改失败", new ApiError({ status: 500, raw })),
+        errSummary("修改失败", new ApiError({ status: 403, raw, hint: "更换背景图仅支持在经 SSH 转发打开的管理页里或远程管理员会话下操作" })),
+      ];
+    }, raw);
+    const { frame } = await openFramed(t, "/?embed=cloud#/");
+    await ready(frame);
+    const result = await check(frame);
+    await frame.click('.k-dlg [data-key="ok"]');
+    await frame.click(".k-dlg-err button");
+    t.eq([await frame.textContent(".k-dlg-err span"), await frame.evaluate(() => window.detail)], [display, raw], "表单提示与详情");
+    t.eq(result, [
+      { text: "修改失败：" + display, raw }, { text: "修改失败", raw },
+      { text: "修改失败：" + raw, raw },
+      { text: "修改失败：更换背景图仅支持用 SSH 方式连接这台云服务器时或在远程管理员会话下操作", raw },
+    ], "摘要保留权限条件和原文，尊重摘要标志和状态码");
+    const page = await t.open("#/", { query: "?embed=cloud" });
+    await ready(page);
+    t.eq((await check(page))[0], { text: "修改失败：" + raw, raw }, "顶层浏览器保持原文");
+  },
+
   "嵌入·Linux 上「仅本机」的说法换成「用 SSH 方式连接这台云服务器」（localOnly 只改说法）": async t => {
     await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
     const { frame } = await openFramed(t, "/?embed=cloud#/");
