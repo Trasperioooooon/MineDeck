@@ -144,7 +144,7 @@ export default {
   "card.stopTitle": "Stoppen",
   "card.stoppingBusy": "Server wird gestoppt",
   "card.online": {"by":"count","one":"{count} Spieler online","other":"{count} Spieler online"},
-  "card.broken.reason": "Die Einstellungsdatei dieses Servers kann nicht gelesen werden: {reason}\nRepariere die Einstellungsdatei und starte MineDeck neu, damit der Server wieder in der Liste erscheint. Wenn du die Einstellungsdatei löschst, verschwindet nur dieser fehlerhafte Eintrag aus der Liste. Der Server erscheint dadurch nicht wieder.",
+  "card.broken.reason": "Die Einstellungsdatei dieses Servers kann nicht gelesen werden: {reason}\nRepariere die Einstellungsdatei und starte MineDeck neu, damit der Server wieder in der Liste erscheint. Wenn du die Einstellungsdatei löschst, verschwindet nur dieser fehlerhafte Eintrag – der Server wird dadurch nicht wiederhergestellt, und die übrigen Serverdateien bleiben unverändert. Lässt sich die Datei nicht reparieren, kannst du versuchen, den Ordner über „Lokalen Server übernehmen“ neu hinzuzufügen.",
   "card.broken.unknown": "Unbekannter Fehler",
   "card.broken.open": "Ordner {folder} öffnen",
   "card.broken.localFolder": "Öffne den Ordner auf dem Host",

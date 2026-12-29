@@ -144,7 +144,7 @@ export default {
   "card.stopTitle": "Arrêter",
   "card.stoppingBusy": "Arrêt du serveur en cours",
   "card.online": {"by":"count","many":"{count} joueurs en ligne","one":"{count} joueur en ligne","other":"{count} joueurs en ligne"},
-  "card.broken.reason": "Impossible de lire le fichier de paramètres de ce serveur : {reason}\nCorrigez le fichier de paramètres puis redémarrez MineDeck pour que le serveur réapparaisse dans la liste. Supprimer le fichier de paramètres retire uniquement cette entrée défectueuse de la liste. Le serveur ne réapparaîtra pas.",
+  "card.broken.reason": "Impossible de lire le fichier de paramètres de ce serveur : {reason}\nCorrigez le fichier de paramètres puis redémarrez MineDeck pour que le serveur réapparaisse dans la liste. Supprimer le fichier de paramètres retire uniquement cette entrée défectueuse sans restaurer le serveur ; les autres fichiers du serveur restent en place. S’il ne peut pas être corrigé, vous pouvez essayer de l’ajouter de nouveau via « Reprendre un serveur local ».",
   "card.broken.unknown": "Erreur inconnue",
   "card.broken.open": "Ouvrir le dossier {folder}",
   "card.broken.localFolder": "Ouvrez le dossier sur l’hôte",

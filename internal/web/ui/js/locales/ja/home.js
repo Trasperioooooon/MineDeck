@@ -144,7 +144,7 @@ export default {
   "card.stopTitle": "停止",
   "card.stoppingBusy": "サーバーを停止しています",
   "card.online": {"by":"count","other":"{count} 人オンライン"},
-  "card.broken.reason": "このサーバーの設定ファイルを読み込めません：{reason}\n設定ファイルを修正して MineDeck を再起動すると、サーバーが一覧に再表示されます。設定ファイルを削除した場合はこの項目のみ一覧から消え、サーバーは再表示されません。",
+  "card.broken.reason": "このサーバーの設定ファイルを読み込めません：{reason}\n設定ファイルを修正して MineDeck を再起動すると、サーバーが一覧に再表示されます。設定ファイルを削除してもこのエラー項目が消えるだけで、サーバーは復元されません。他のサーバーファイルはそのまま残ります。修正できない場合は、「ローカルサーバーを取り込む」で再登録を試せます。",
   "card.broken.unknown": "不明なエラー",
   "card.broken.open": "{folder} フォルダーを開く",
   "card.broken.localFolder": "ホストでフォルダーを開いてください",

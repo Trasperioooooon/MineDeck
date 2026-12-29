@@ -11,6 +11,7 @@ import { closeMenu } from "../../kit/menu.js";
 import { attachRail } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { errorState, skeletonCard } from "../../kit/states.js";
+import { setTip } from "../../kit/tip.js";
 import { icon } from "../../lib/icons.js";
 import { svg as wordmarkSvg } from "../../lib/wordmark.js";
 import { createCardActions, partitionInstances } from "./cards.js";
@@ -30,6 +31,33 @@ const MODE_META = {
 
 const DONATE_TIP_OFF_KEY = "amh_donate_tip_off";
 const HEART_HOP_KEY = "amh_heart_hop";
+
+// 大卡和窄屏小块的名称最多两行，宽屏小块一行，显示不全的把全文放进悬停提示。
+// 尺寸或字体发生变化时重新按一行操作栏的可用宽度计算。
+function fitCards(page) {
+  for (const el of page.querySelectorAll(".hm-lc-nm, a.hm-rc-nm")) {
+    el.classList.toggle("is-long", el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) + 1);
+    setTip(el, el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1 ? el.textContent : "");
+  }
+  const bars = [...page.querySelectorAll(".hm-acts, .hm-stats, .hm-steps")];
+  for (const bar of bars) bar.classList.remove("is-wrap");
+  const wrap = bars.filter(bar => {
+    if (!bar.clientWidth) return false;
+    if (bar.classList.contains("hm-steps")) return bar.clientHeight > parseFloat(getComputedStyle(bar).lineHeight) + 1;
+    if (bar.classList.contains("hm-stats")) {
+      return [...bar.querySelectorAll(".hm-stats-k, .hm-stats-v")].some(el =>
+        el.scrollWidth > el.clientWidth + 1 || el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) * 1.5);
+    }
+    return [...bar.querySelectorAll(".hm-stbr, .hm-act-btn")].some(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const content = range.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      return content.width > rect.width + 1;
+    });
+  });
+  for (const bar of wrap) bar.classList.add("is-wrap");
+}
 
 export function mount(ctx) {
   const page = h("div", { class: "hm-page" });
@@ -100,7 +128,18 @@ export function mount(ctx) {
     },
   });
 
+  const cardChanges = new MutationObserver(() => fitCards(page));
+  // 调整会改变卡片自身的高度，等下一帧再做，避免在同一轮尺寸通知中再次触发观察器。
+  let fitFrame = 0;
+  const cardWidths = new ResizeObserver(() => {
+    if (!fitFrame) fitFrame = requestAnimationFrame(() => { fitFrame = 0; fitCards(page); });
+  });
+
   function destroyReadyShell() {
+    cardChanges.disconnect();
+    cardWidths.disconnect();
+    cancelAnimationFrame(fitFrame);
+    fitFrame = 0;
     if (segCtrl) { segCtrl.destroy(); segCtrl = null; }
     if (topRail) { topRail.destroy(); topRail = null; }
     if (restRail) { restRail.destroy(); restRail = null; }
@@ -415,6 +454,12 @@ export function mount(ctx) {
     const restCar = h("div", { class: "hm-car hm-rest-car" }, restTrack);
 
     page.replaceChildren(hd, topSec, topCar, noMatchEl, restSec, restCar);
+
+    for (const track of [liveTrack, restTrack]) {
+      cardChanges.observe(track, { childList: true, subtree: true, characterData: true });
+      cardWidths.observe(track);
+    }
+    document.fonts.ready.then(() => { if (liveTrack.isConnected) fitCards(page); });
 
     topRail = attachRail(topCar, liveTrack, {
       step: () => {

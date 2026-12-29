@@ -144,7 +144,7 @@ export default {
   "card.stopTitle": "중지",
   "card.stoppingBusy": "서버를 중지하는 중입니다",
   "card.online": {"by":"count","other":"{count}명 접속 중"},
-  "card.broken.reason": "이 서버의 설정 파일을 읽을 수 없습니다: {reason}\n설정 파일을 수정한 뒤 MineDeck을 다시 시작하면 서버가 목록에 다시 표시됩니다. 설정 파일을 삭제하면 이 손상된 항목만 목록에서 사라지며, 서버는 다시 표시되지 않습니다.",
+  "card.broken.reason": "이 서버의 설정 파일을 읽을 수 없습니다: {reason}\n설정 파일을 수정한 뒤 MineDeck을 다시 시작해야 서버가 목록에 다시 표시됩니다. 설정 파일을 삭제하면 이 오류 항목만 사라지며 서버는 복구되지 않습니다. 나머지 서버 파일은 원래 위치에 그대로 남습니다. 수정하기 어렵다면 ‘기존 로컬 서버 등록’으로 다시 추가해 볼 수 있습니다.",
   "card.broken.unknown": "알 수 없는 오류",
   "card.broken.open": "{folder} 폴더 열기",
   "card.broken.localFolder": "호스트에서 폴더를 열어 주십시오",

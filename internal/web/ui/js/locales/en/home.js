@@ -144,7 +144,7 @@ export default {
   "card.stopTitle": "Stop",
   "card.stoppingBusy": "Server is stopping",
   "card.online": {"by":"count","one":"{count} player online","other":"{count} players online"},
-  "card.broken.reason": "Can’t read this server’s settings file: {reason}\nFix the settings file and restart MineDeck to show the server in the list again. Deleting the settings file only removes this broken entry from the list; the server won’t reappear.",
+  "card.broken.reason": "Can’t read this server’s settings file: {reason}\nFix the settings file and restart MineDeck for the server to reappear in the list. Deleting the settings file only removes this broken entry and won’t restore the server; the other server files remain where they are. If it can’t be fixed, you can try “Adopt local server” to add it back.",
   "card.broken.unknown": "Unknown error",
   "card.broken.open": "Open folder {folder}",
   "card.broken.localFolder": "Open the folder on the host",
