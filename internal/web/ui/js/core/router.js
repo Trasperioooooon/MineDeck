@@ -9,7 +9,7 @@
 // mount、update、unmount 都可以是 async 的；抛的错（「已离开」以外）报出来，不卡住路由。ctx 的成员见 makeCtx。
 
 import { bindApi, isLeft, streamURL, untilLeft } from "./api.js";
-import { delegate } from "./dom.js";
+import { delegate, loadPacks } from "./dom.js";
 import { env } from "./env.js";
 import { play } from "./motion.js";
 
@@ -471,7 +471,9 @@ async function visit(w) {
   if (want) return; // 又要去别处了：这一页不装，样式表也不插
   if (!mod.ok) reportError(mod.e);
   else {
-    const st = await upTo(loadStyles(mod.v.styles || []));
+    const styles = loadStyles(mod.v.styles || []);
+    const packs = loadPacks(mod.v.packs);
+    const st = await upTo(packs ? Promise.all([styles, packs]) : styles);
     if (want) return;
     if (!st.ok) reportError(st.e); // 样式表没加载上：报出来，页面照样装
   }

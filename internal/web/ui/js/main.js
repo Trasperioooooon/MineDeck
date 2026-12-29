@@ -8,6 +8,7 @@
 
 import { configure } from "./core/api.js";
 import { appInfo, servers } from "./core/data.js";
+import { loadPacks, tr, useLanguage } from "./core/dom.js";
 import { env } from "./core/env.js";
 import * as host from "./core/host.js";
 import { instant } from "./core/motion.js";
@@ -25,6 +26,20 @@ import { mountScale } from "./shell/scale.js";
 import { mountSplash } from "./shell/splash.js";
 import { mountTitlebar } from "./shell/titlebar.js";
 import { mountWallpaper, reloadWallpaper } from "./shell/wallpaper.js";
+
+if (window.__mdLanguage) {
+  try {
+    const module = await import("./core/i18n.js");
+    await module.loadPacks(["shell"]);
+    useLanguage(module);
+  } catch {
+    document.documentElement.lang = "zh-CN";
+    delete window.__mdLanguage;
+  }
+  document.getElementById("dock").setAttribute("aria-label", tr("shell.mainNav", "主导航"));
+  document.getElementById("wnav").setAttribute("aria-label", tr("shell.wizardNav", "向导操作"));
+  document.getElementById("splash").setAttribute("aria-label", tr("shell.splash", "MineDeck 正在启动"));
+}
 
 const CURRENT_TOS_VERSION = 2;
 
@@ -214,7 +229,7 @@ async function showWelcome(info, { df = false } = {}) {
   welcomeActive = true;
   try {
     const mod = await import("./pages/welcome/index.js");
-    await router.loadStyles(mod.styles || ["pages/welcome.css"]);
+    await Promise.all([router.loadStyles(mod.styles || ["pages/welcome.css"]), loadPacks(mod.packs)]);
     const hostEl = document.createElement("div");
     hostEl.className = "pg wl-pg";
     hostEl.tabIndex = -1;
