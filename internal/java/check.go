@@ -37,6 +37,14 @@ type CheckResponse struct {
 	Inconclusive bool         `json:"-"`
 }
 
+// ReasonArg 供启动消息嵌套预检结果，兼容只有 Reason 的调用方。
+func (r CheckResponse) ReasonArg() any {
+	if r.ReasonMsg != nil {
+		return r.ReasonMsg
+	}
+	return r.Reason
+}
+
 // ErrUnknownJavaPath 要检查的路径不在 MineDeck 已知的便携或本机 Java 列表里。
 var ErrUnknownJavaPath = errors.New("只能检查列表中已有的 Java")
 
