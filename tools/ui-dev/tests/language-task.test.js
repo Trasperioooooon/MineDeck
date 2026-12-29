@@ -1,0 +1,148 @@
+"use strict";
+
+const { scenes, visit } = require("../scenes");
+const { checkLanguage } = require("./language-layout");
+
+module.exports = {
+  "仿真新建的原版任务在列表和详情共用消息，失败时仍可回看原始日志": async t => {
+    await t.state({ taskStage: 1, instances: [] });
+    const r = await fetch(t.url("/api/instances"), {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Token": "mock" },
+      body: JSON.stringify({ name: "Demo", core: "vanilla", mc: "1.21.4", xmxMb: 1024, port: 25570, eula: true }),
+    });
+    const answer = await r.json();
+    t.ok(answer.ok, JSON.stringify(answer));
+    const page = await t.open("#/task/" + answer.data.taskId, { lang: "en" });
+    await page.waitForSelector(".tk-step.is-running");
+    t.eq(await page.textContent(".tk-lbl"), "Downloading server.jar", "原版文件标签");
+    const summary = await page.evaluate(async () => {
+      const { api } = await import("./js/core/api.js");
+      return (await api.get("/api/tasks"))[0];
+    });
+    t.eq([summary.titleMsg.id, summary.labelMsg.id, summary.stepMsg.id],
+      ["install.title", "install.downloading", "install.download"], "任务列表消息");
+    await t.state({ taskStage: "error" });
+    await page.waitForSelector(".tk-fail");
+    t.ok((await page.textContent(".tk-fail")).includes("Download failed"), "下载报错");
+    t.eq(await page.evaluate(() => window.__mdLanguageTest.misses), [], "错误、提示和日志的消息完整");
+  },
+
+  "轮询断开时翻译悬停而复制原文，恢复后不保留上次错误": async t => {
+    const [scene] = scenes("^task/download$");
+    await visit(t.browser, scene, { lang: "de" }, async (page, c) => {
+      c.allowStatus(403);
+      await page.route("**/api/tasks/progress", r => r.fulfill({ status: 403, json: {
+        ok: false, error: "当前仅允许本机访问", errorMsg: { id: "request.server.localOnly" },
+      } }));
+      await page.waitForSelector(".tk-warn");
+      const tip = await page.getAttribute(".tk-warn", "data-tip");
+      t.ok(tip && !/\p{Script=Han}/u.test(tip), tip);
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async value => { window.copied = value; } } }));
+      await page.click("#t-sub button");
+      t.eq(await page.evaluate(() => window.copied), "当前仅允许本机访问", "复制上次响应的原文");
+      await page.unroute("**/api/tasks/progress");
+      await page.waitForSelector("#t-cancel");
+      t.eq(await page.locator(".tk-warn").count(), 0, "已恢复");
+    });
+  },
+
+  "建服任务伪语言检查，失败、取消、重试、旧后端分别核对": async t => {
+    for (const scene of scenes("^task/(loading|offline|missing|retry|configure|draft|confirm|cancelled|retry-empty|warning|legacy)$")) {
+      await visit(t.browser, scene, { width: 360, lang: "pseudo" }, async p => {
+        t.eq(await checkLanguage(p, scene, "pseudo"), [], scene.id);
+      });
+    }
+  },
+
+  "任务日志按下标换行和复制，保留阅读位置与未翻译的相同行": async t => {
+    const raw = "该核心无需安装步骤，跳过";
+    const log = Array.from({ length: 160 }, (_, i) => i % 2 === 0 ? raw : "external " + i);
+    const send = (lines, logMeta) => t.state({ stage3: { tasks: { rolling: {
+      id: "rolling", inst: "Demo", core: "vanilla", steps: [], log: lines, logMeta,
+    } } } });
+    await send(log, []);
+    const p = await t.open("#/task/rolling", { lang: "en", viewport: { width: 360, height: 800 }, mobile: true, reducedMotion: "reduce" });
+    const list = p.locator("#t-log");
+    await p.waitForSelector("#t-log > :last-child");
+    await list.scrollIntoViewIfNeeded();
+    await list.evaluate(el => {
+      el.style.overflowAnchor = "none"; // 不依赖浏览器自带的滚动锚定。
+      el.scrollTop = el.scrollHeight / 2 + 3;
+      window.reading = el.children[85];
+      window.topBefore = window.reading.getBoundingClientRect().top;
+    });
+    const sameLine = () => list.evaluate(el => topBefore > 0 && topBefore < innerHeight &&
+      reading.parentNode === el && Math.abs(reading.getBoundingClientRect().top - topBefore) <= 1);
+    const entries = Array.from({ length: 20 }, (_, n) => ({ index: n * 2, kind: "message", msg: { id: "install.skip" } })).reverse();
+    await send(log, entries);
+    await p.waitForFunction(() => document.querySelector("#t-log")?.firstChild.textContent.includes("skipping"));
+    t.ok(await sameLine(), "上方二十行译文折行后保持原位置");
+    t.eq(await list.locator("> div").nth(40).textContent(), raw, "相同的第三方输出不翻译");
+    const copy = await list.evaluate(el => {
+      const range = document.createRange();
+      range.setStart(el.children[1].firstChild, 2);
+      range.setEnd(el.children[3].firstChild, 4);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      const event = new Event("copy", { bubbles: true, cancelable: true });
+      let copied = "";
+      Object.defineProperty(event, "clipboardData", { value: { setData(type, text) { if (type === "text/plain") copied = text; } } });
+      el.children[1].dispatchEvent(event);
+      sel.removeAllRanges();
+      return [event.defaultPrevented, copied];
+    });
+    t.eq(copy, [true, ["ternal 1", raw, "exte"].join("\n")], "选区两端按原样截取，译文取原始记录");
+    const cut = { index: 4, kind: "cut", omittedCount: 17, msg: { id: "progress.log.omitted", args: { count: 17 } } };
+    const shifted = [...log.slice(0, 4), "……（中间的 17 行太多，没有保留）……", ...log.slice(21), "end"];
+    await send(shifted, [cut, { ...entries[0], index: 6 }]);
+    await p.waitForSelector("#t-log .is-cut");
+    t.ok(await sameLine(), "第一次截断时仍在相同的位置");
+    t.ok((await list.locator(".is-cut").innerText()).includes("17 lines"), "省略行也带消息");
+    await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await send([...shifted, "next"], [cut]);
+    await p.waitForSelector('#t-log > :last-child:text-is("next")');
+    t.ok(await list.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2), "底部仍跟随");
+    t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), [], "日志与省略消息均有译文");
+  },
+
+  "提示和进度只译展示值，错误复制原文，重试原因不多出分隔符": async t => {
+    const [failed] = scenes("^task/failed$");
+    await visit(t.browser, failed, { lang: "en" }, async page => {
+      const text = await page.textContent(".tk-fail");
+      t.ok(text.includes("Download failed") && text.includes("Check your network"), text);
+      t.ok((await page.textContent(".tk-log-line.is-err")).includes("Download failed"), "嵌套的失败消息");
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async value => { window.copied = value; } } }));
+      await page.click(".tk-fail button");
+      t.eq(await page.evaluate(() => window.copied), "下载失败", "原始错误");
+    });
+    const [retry] = scenes("^task/retry-empty$");
+    await visit(t.browser, retry, { lang: "en" }, async page => {
+      const msg = await page.innerText(".tk-slow");
+      t.ok(msg.includes("2") && !/^\s*[:：]/.test(msg), msg);
+    });
+    const [long] = scenes("^task/long$");
+    await visit(t.browser, long, { lang: "fr", width: 320 }, async page => {
+      t.eq(await page.textContent(".tk-bytes"), "1,00 Go / 2,00 Go", "容量和小数点");
+      t.eq(await page.textContent(".tk-pct"), "50 %", "百分比");
+      t.eq(await page.getAttribute(".tk-xp", "aria-valuenow"), "50", "读屏数值保留原格式");
+      t.ok(await page.locator(".tk-lbl").evaluate(el => el.clientWidth >= el.scrollWidth - 1), "标签未被裁切");
+    });
+  },
+
+  "任务步骤与长名称完整可读，收起名称时保留悬停全文": async t => {
+    const [download] = scenes("^task/download$");
+    await visit(t.browser, download, { width: 1280, lang: "ja" }, async page => {
+      t.eq(await checkLanguage(page, download, "ja"), [], "日文下载步骤");
+      t.ok((await page.textContent(".tk-step.is-running")).includes("ダウンロード"), "步骤使用真实词包");
+      const step = page.locator(".tk-step.is-running");
+      t.ok(await step.evaluate(el => el.offsetHeight > parseFloat(getComputedStyle(el).minHeight)), "下载步骤增高");
+      t.eq(await page.locator(".tk-steps").evaluate(el => el.offsetWidth), 220, "步骤栏保留原宽度");
+    });
+    const [long] = scenes("^task/long$");
+    await visit(t.browser, long, { width: 320 }, async page => {
+      t.ok(await page.locator(".tk-cn").evaluate(el => el.clientHeight === parseFloat(getComputedStyle(el).lineHeight) * 2 &&
+        el.dataset.tip === el.textContent), "最多两行，提示保留完整名称");
+    });
+  },
+};

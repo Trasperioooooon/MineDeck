@@ -20,6 +20,7 @@ progress.state.idleSeconds,seconds
 progress.state.idleLong,seconds
 progress.state.idleMinutes,minutes
 progress.state.retrying,count
+progress.state.retryingNoHost,count
 progress.state.warnings,count
 progress.log.omitted,count
 home.running,count

@@ -1,6 +1,6 @@
 // 服务器共用纯工具（核心标签和分类、本地偏好、收藏、局域网 IP、时长与联机地址计算；供 parts/ 与 pages/inst/ 共用，不跨页面引用 pages/home/）。
 
-import { esc, language, tr, trNodes } from "../core/dom.js";
+import { esc, language, tr, trNodes, zoomK } from "../core/dom.js";
 import { hostPort, publicHostInfo } from "../core/public-host.js";
 
 const PINS_KEY = "amh_pins";
@@ -217,4 +217,73 @@ export function getAddrInfo(inst, tunnels, lanIP) {
     tip: tr("server.lanTip", "复制局域网联机地址 {address}", { address: addr }),
     reason: "",
   };
+}
+
+// 任务页和控制台的行都会因译文折行而改变高度。保留视口首行及其位置，
+// 不能用总高度差推算：同一批里还可能追加新行，或改变视口下方的行。
+export function rememberLogPosition(list) {
+  if (!list.scrollTop || !list.clientHeight) return null;
+  const rect = list.getBoundingClientRect();
+  let row = document.elementFromPoint(rect.left + rect.width / 2, Math.max(0, rect.top) + 1);
+  if (row?.parentElement !== list) {
+    // 弹窗盖住列表时，按从上到下的顺序在未过滤的行里找。
+    const rows = list.querySelectorAll(":scope > :not([hidden])");
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (rows[mid].getBoundingClientRect().bottom <= rect.top) lo = mid + 1;
+      else hi = mid;
+    }
+    row = rows[lo];
+  }
+  if (!row) return null;
+  const offset = () => row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  const y = offset();
+  return () => {
+    if (row.parentElement !== list) return;
+    const delta = offset() - y;
+    if (!delta) return;
+    const k = zoomK();
+    const target = list.scrollTop + delta / k;
+    list.scrollTop = target;
+    // WebKit 在整页缩放时会把 scrollTop 取整。按目标值补偿一次，防止每批累积偏移。
+    if (k !== 1) {
+      const remainder = offset() - y;
+      if (Math.abs(remainder) > 0.5) list.scrollTop = target + remainder / k;
+    }
+  };
+}
+
+const rawLogLines = new WeakMap();
+
+export function setLogText(row, raw, text) {
+  if (text === raw) rawLogLines.delete(row);
+  else rawLogLines.set(row, raw);
+  if (row.textContent !== text) row.textContent = text;
+}
+
+// 译文中的字符位置和原文没有一一对应的关系，选到译文时复制这条完整的原始记录。
+// 选区两端的普通输出按实际选中文字复制，隐藏的行不在选区内。
+export function copyLogSelection(event) {
+  const list = event.currentTarget;
+  const selection = window.getSelection();
+  if (!event.clipboardData || !selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (!list.contains(range.commonAncestorContainer)) return;
+  const lines = [];
+  let translated = false;
+  for (const row of list.children) {
+    if (row.hidden || row.getAttribute("aria-hidden") === "true" || !range.intersectsNode(row)) continue;
+    const node = row.firstChild;
+    const start = range.startContainer === node ? range.startOffset : 0;
+    const end = range.endContainer === node ? range.endOffset : row.textContent.length;
+    if (end <= start && node) continue;
+    if (rawLogLines.has(row)) {
+      translated = true;
+      lines.push(rawLogLines.get(row));
+    } else lines.push(row.textContent.slice(start, end));
+  }
+  if (!translated) return;
+  event.clipboardData.setData("text/plain", lines.join("\n"));
+  event.preventDefault();
 }

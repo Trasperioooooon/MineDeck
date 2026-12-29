@@ -271,6 +271,7 @@ function instPendingOf(state, name) {
 }
 
 // 仿真任务也按步骤标识定位，保留测试传入的旧快照和自定义步骤。
+const createStepNames = ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本"];
 const createStepIds = ["resolveVersion", "prepareJava", "downloadCore", "installCore", "writeConfig", "writeScripts"];
 const adoptStepIds = ["checkServer", "prepareJava", "registerServer"];
 const stepKeys = { resolveVersion: "resolve", prepareJava: "prepare", downloadCore: "download",
@@ -280,6 +281,13 @@ function finishedSteps(names, ids) {
     const stepId = ids[i], key = stepKeys[stepId];
     return { name, stepId, status: "done", ...(key ? { nameMsg: { id: "install." + key } } : {}) };
   });
+}
+
+// 与 EndCancelled 一样，带消息的取消记录同时出现在报错和日志中。
+function cancelMessage(task) {
+  if (task.kind || !task.titleMsg) return;
+  task.errorMsg = { id: "install.cancelled" };
+  task.logMeta = [...(task.logMeta || []), { index: task.log?.length || 0, kind: "message", omittedCount: 0, msg: task.errorMsg }];
 }
 
 /* 一个任务的快照（同 GET /api/tasks/{id}；只读，不推进取消）：taskList 里那一项盖在按 taskStage 算的建服任务上，
@@ -303,6 +311,37 @@ function taskSnapshotOf(state, id) {
     if (sn.label && entry.label === undefined) {
       sn.labelMsg = { id: "install.downloading", args: { file: jar } };
       sn.progress = { kind: "download", itemId: "file." + jar };
+    }
+  }
+  // 向导提交的原版建服任务按真实步骤提供带编号的快照，手写的旧快照不补消息。
+  // taskStage 的四个阶段仍对应准备 Java、下载核心、配置和脚本。
+  if (id === "task-1" && entry.core === "vanilla" && entry.titleMsg && !entry.steps) {
+    const current = st === "error" ? 2 : [1, 2, 4, 5][st] ?? createStepIds.length;
+    sn.steps = finishedSteps(createStepNames, createStepIds).map((step, i) => ({
+      ...step, status: i < current ? "done" : i > current ? "pending" : st === "error" ? "error" : "running",
+    }));
+    if (entry.label === undefined) {
+      sn.label = current === 2 && !sn.ended ? "下载 server.jar" : "";
+      sn.labelMsg = sn.label ? { id: "install.downloading", args: { file: "server.jar" } } : undefined;
+      sn.progress = sn.label ? { kind: "download", itemId: "file.server.jar" } : undefined;
+      if (!sn.label) sn.done = sn.total = 0;
+    }
+    if (st === "error" && entry.error === undefined) {
+      sn.error = "下载失败";
+      sn.errorMsg = { id: "install.failed" };
+      sn.errHint = "请检查网络，或在「设置 → 下载与网络」切换下载源";
+      sn.errHintMsg = { id: "versions.advice" };
+    }
+    if (entry.log === undefined) {
+      sn.log = [];
+      sn.logMeta = [];
+      const add = (text, msg) => {
+        sn.logMeta.push({ index: sn.log.length, kind: "message", omittedCount: 0, msg });
+        sn.log.push(text);
+      };
+      if (current > 3) add("该核心无需安装步骤，跳过", { id: "install.skip" });
+      if (sn.errorMsg) add("❌ " + sn.error, { id: "install.retry.failure", args: { error: sn.errorMsg } });
+      else if (sn.ended && !sn.error) add("服务器创建完成 ✔", { id: "install.completed" });
     }
   }
   sn.canRetry = sn.canRetry !== undefined ? !!sn.canRetry : !!(sn.ended && sn.error && !sn.cancelled && sn.kind !== "world");
@@ -5783,8 +5822,8 @@ function handler(state, ui, portOf) {
       // 取消（同 POST /api/tasks/{id}/cancel）：收下以后先是 cancelling，再查两次清理完，按「已取消」结束（同 tasks.EndCancelled）
       if (m === "POST" && seg[2] === "tasks" && seg[4] === "cancel") {
         const t = state.taskList.find(x => x.id === seg[3]);
-        if (!t) return err(res, 404, "任务不存在");
-        if (taskSnapshotOf(state, t.id).ended || !t.canCancel) return err(res, 409, "这个任务已经不能取消了");
+        if (!t) return err(res, 404, "任务不存在", "", { errorMsg: { id: "progress.cancel.missing" } });
+        if (taskSnapshotOf(state, t.id).ended || !t.canCancel) return err(res, 409, "这个任务已经结束或正在完成登记，现在不能取消", "", { errorMsg: { id: "progress.cancel.tooLate" } });
         Object.assign(t, { cancelling: true, canCancel: false, cancelPolls: 0 });
         return ok(res, "正在取消");
       }
@@ -5799,6 +5838,7 @@ function handler(state, ui, portOf) {
         if (ce && ce.kind !== "serverpack" && ce.cancelling && ++ce.cancelPolls >= 2) { // 整合包转服务端包的取消由 spTick 收尾（再数一遍就提前结束了，会话不退回）
           const steps = taskSnapshotOf(state, ce.id).steps
             .map(x => x.status === "running" ? { ...x, status: "cancelled" } : x);
+          cancelMessage(ce);
           Object.assign(ce, { cancelling: false, ended: true, cancelled: true, error: "已取消，没有创建服务器", steps, label: "", log: [...(ce.log || []), "已取消，没有创建服务器"] });
         }
         return ok(res, taskSnapshotOf(state, seg[3]));
@@ -6795,23 +6835,28 @@ function stage3InstExtra(state, i) {
 }
 function stage3TunnelWarning(failMode) {
   if (failMode === "created") {
+    const detail = "OpenFrp: tunnels.json";
     return {
       kind: "tunnel-create",
-      title: "穿透隧道已在平台上建好，但未写入本机（alreadyOnPlatform）",
-      note: "隧道已在 OpenFrp 上建好，但写入 tunnels.json 失败。请到这台服务器的「网络与联机」里选择「导入已有隧道」，不要再次新建。",
+      title: "穿透隧道已在平台上建好，但未写入本机（alreadyOnPlatform）", titleMsg: { id: "install.extra.exists" },
+      note: detail + "。请到这台服务器的「联机」里选择「已有隧道」，不要再次新建以免重复占用平台名额。",
+      noteMsg: { id: "install.extra.existsHelp", args: { detail } },
     };
   }
   if (failMode === "maybe") {
+    const detail = "OpenFrp: timeout";
     return {
       kind: "tunnel-create",
-      title: "穿透隧道可能已在平台建好（请核对已有隧道）",
-      note: "新建请求超时，请稍后到「网络与联机」→「已有隧道」刷新查看。",
+      title: "穿透隧道可能已在平台上建好（请核对已有隧道）", titleMsg: { id: "install.extra.uncertain" },
+      note: detail + "。请稍后到「联机」→「已有隧道」刷新确认，没有再重建。",
+      noteMsg: { id: "install.extra.uncertainHelp", args: { detail } },
     };
   }
   return {
     kind: "tunnel-create",
-    title: "内网穿透隧道未完成配置",
-    note: "节点暂时已满。服务器已正常创建，可稍后到「网络与联机」重新配置。",
+    title: "内网穿透隧道未完成配置", titleMsg: { id: "install.extra.incomplete" },
+    note: "节点已满载，暂无法创建隧道。服务器已正常创建，可稍后到「联机」重新配置。",
+    noteMsg: { id: "install.extra.incompleteHelp", args: { error: { id: "network.block.full" } } },
   };
 }
 async function stage3Handler(state, req, res, p, m, seg, u) {
@@ -7013,12 +7058,13 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
         tk.canCancel = false;
         tk.error = tk.kind === "modpack" ? "已取消，未导入整合包" : tk.kind === "adopt" ? "已取消，未接管服务器" : "已取消，没有创建服务器";
         tk.steps = (tk.steps || []).map(st => st.status === "running" ? { ...st, status: "cancelled" } : st);
+        cancelMessage(tk);
         tk.log = [...(tk.log || []), tk.error];
       }
       return ok(res, { ...tk, _polls: undefined, _cancelPolls: undefined }), true;
     }
     if (seg[4] === "cancel" && m === "POST") {
-      if (tk.ended || !tk.canCancel) return err(res, 409, "当前任务不可取消"), true;
+      if (tk.ended || !tk.canCancel) return err(res, 409, "这个任务已经结束或正在完成登记，现在不能取消", "", { errorMsg: { id: "progress.cancel.tooLate" } }), true;
       tk.cancelling = true;
       tk.canCancel = false;
       tk._cancelPolls = 0;
@@ -7122,7 +7168,7 @@ async function stage3Handler(state, req, res, p, m, seg, u) {
     const memErr = stage3CheckMemCap(state, "", +b.xmxMb || 0);
     if (memErr) return err(res, 400, memErr), true;
     const tid = "task-tun-" + (++s3.taskSeq);
-    const steps = ["解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本", "配置内网穿透隧道"];
+    const steps = [...createStepNames, "配置内网穿透隧道"];
     const warnings = b.tunnel ? [stage3TunnelWarning(s3.tunnelFail)] : [];
     const instName = String(b.name || "新服务器"), java = mockNewJava(b.core, b.mc);
     state.instances.push({
