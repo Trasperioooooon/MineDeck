@@ -133,7 +133,7 @@ func MkdirCreating(dir, name string) error {
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("%w：%s", errCreateDirTaken, dir)
+			return msg.Errorf("install.cleanup.occupiedAt", msg.Args{"reason": msg.Cause(errCreateDirTaken), "path": dir}, "%w：%s", errCreateDirTaken, dir)
 		}
 		return withReadOnlyFSSandboxDetail(err)
 	}

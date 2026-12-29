@@ -311,7 +311,7 @@ func writeCreateWhitelist(t *tasks.Task, dir string, on bool) error {
 	} else if on {
 		t.LogMessage(msg.New("install.allowOnly", nil, "白名单：开（仅名单内的玩家和管理员可加入，可在「玩家」中添加）"))
 	} else {
-		t.LogMessage(msg.New("install.allowAll", nil, "白名单：关（按服务端默认规则，不通过白名单限制加入，正版验证、封禁等其他限制仍按设置生效）"))
+		t.LogMessage(msg.New("install.allowAll", nil, "白名单：关（玩家加入时不检查名单）"))
 	}
 	return nil
 }

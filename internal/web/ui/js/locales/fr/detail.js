@@ -275,6 +275,7 @@ export default {
   "diagnostic.reinstallPlain": "Réinstaller le logiciel serveur : seuls les fichiers du logiciel serveur sont retéléchargés et remplacés. Vos sauvegardes du monde, vos mods, vos plugins et vos paramètres restent intacts.",
   "diagnostic.reinstallProxy": "Réinstaller le logiciel serveur : seuls les fichiers du logiciel serveur sont retéléchargés et remplacés. Vos plugins et vos paramètres restent intacts.",
   "diagnostic.antivirus": "Si votre antivirus a supprimé les fichiers, ajoutez d’abord le dossier du serveur à ses exclusions, puis relancez la réinstallation.",
+  "diagnostic.restoreCore": "Le logiciel serveur ne peut pas être réinstallé automatiquement pour ce serveur. Replacez manuellement les fichiers complets du logiciel serveur dans le dossier du serveur.",
   "diagnostic.missing": "Fichiers du logiciel serveur manquants ou endommagés",
   "diagnostic.missingFile": "Le fichier {file} du logiciel serveur est introuvable. L’installation est peut-être incomplète ou le fichier a été supprimé.",
   "diagnostic.switchJava": "Passez ce serveur à Java {requiredJava} ou version ultérieure (aucune version correspondante ne figure dans la liste de téléchargement de MineDeck ; vous devrez l’installer vous-même).",

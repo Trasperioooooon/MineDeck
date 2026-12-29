@@ -275,6 +275,7 @@ export default {
   "diagnostic.reinstallPlain": "Serversoftware neu installieren: Es werden nur die Dateien der Serversoftware neu heruntergeladen und ersetzt. Weltspielstände, Mods, Plugins und Einstellungen bleiben unverändert.",
   "diagnostic.reinstallProxy": "Serversoftware neu installieren: Es werden nur die Dateien der Serversoftware neu heruntergeladen und ersetzt. Plugins und Einstellungen bleiben unverändert.",
   "diagnostic.antivirus": "Falls die Dateien von deiner Antivirensoftware gelöscht wurden, füge zuerst den Serverordner zu ihren Ausschlüssen hinzu und installiere die Serversoftware anschließend neu.",
+  "diagnostic.restoreCore": "Die Serversoftware für diesen Server kann nicht automatisch neu installiert werden. Lege die vollständigen Dateien der Serversoftware manuell wieder in den Serverordner.",
   "diagnostic.missing": "Serversoftware-Dateien fehlen oder sind beschädigt",
   "diagnostic.missingFile": "Die Datei {file} der Serversoftware wurde nicht gefunden. Die Serversoftware ist möglicherweise unvollständig installiert oder die Datei wurde gelöscht.",
   "diagnostic.switchJava": "Stelle diesen Server auf Java {requiredJava} oder neuer um (in der Downloadliste von MineDeck ist keine passende Version enthalten, daher musst du sie selbst installieren).",

@@ -275,6 +275,7 @@ export default {
   "diagnostic.reinstallPlain": "서버 소프트웨어 다시 설치: 서버 소프트웨어 파일만 다시 다운로드해 교체하며, 월드 저장 파일, 모드, 플러그인, 설정은 그대로 유지됩니다.",
   "diagnostic.reinstallProxy": "서버 소프트웨어 다시 설치: 서버 소프트웨어 파일만 다시 다운로드해 교체하며, 플러그인과 설정은 그대로 유지됩니다.",
   "diagnostic.antivirus": "백신 프로그램이 파일을 삭제한 경우, 먼저 서버 폴더를 제외 항목에 추가한 뒤 다시 설치하십시오.",
+  "diagnostic.restoreCore": "이 서버에서는 서버 소프트웨어를 자동으로 다시 설치할 수 없습니다. 완전한 서버 소프트웨어 파일을 서버 폴더에 직접 다시 넣으십시오.",
   "diagnostic.missing": "서버 소프트웨어 파일 누락 또는 손상",
   "diagnostic.missingFile": "서버 소프트웨어의 {file} 파일을 찾을 수 없습니다. 설치가 완료되지 않았거나 파일이 삭제되었을 수 있습니다.",
   "diagnostic.switchJava": "이 서버의 Java를 Java {requiredJava} 이상으로 변경하십시오(MineDeck 다운로드 목록에 해당 버전이 없으므로 직접 설치해야 합니다).",

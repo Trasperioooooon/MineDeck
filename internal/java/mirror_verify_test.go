@@ -20,6 +20,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
+	"minedeck/internal/msg"
 )
 
 func useJavaPlatform(t *testing.T, goos, goarch string) {
@@ -169,8 +170,12 @@ func TestEnsureSkipsAdoptiumWhenUnreachable(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			start := time.Now()
-			if _, err := Ensure(ctx, 17, logs.logf, nil, nil); err == nil {
+			_, err := Ensure(ctx, 17, logs.logf, nil, nil)
+			if err == nil {
 				t.Fatal("哪个源都连不上，不该装成")
+			}
+			if m := msg.FromError(err); m == nil || len(chineseArgs(m)) > 0 {
+				t.Errorf("断网时的每条原因都应带消息，参数里还有中文：%q", chineseArgs(m))
 			}
 			if d := time.Since(start); d > 3*time.Second {
 				t.Fatalf("Adoptium 接口连不上时等了 %v，应很快改用 Mojang 运行时", d)
@@ -187,7 +192,7 @@ func TestEnsureSkipsAdoptiumWhenUnreachable(t *testing.T) {
 			if dials.count("launchermeta.mojang.com") == 0 {
 				t.Fatalf("应走到 Mojang 运行时那一步，拨过的主机：%v", dials.hosts)
 			}
-			if all := logs.String(); !strings.Contains(all, "Adoptium 的接口连不上，改从") || !strings.Contains(all, "Mojang 运行时") {
+			if all := logs.String(); !strings.Contains(all, "Adoptium 的接口连不上，改用 Mojang 官方运行时") {
 				t.Fatalf("任务日志里应说明改用 Mojang 运行时：\n%s", all)
 			}
 		})

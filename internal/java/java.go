@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -212,7 +213,8 @@ func fetchRuntime(ctx context.Context, major int, dest string, logf func(string,
 			why = msg.New("runtime.unreachable", nil, "Adoptium 的接口连不上")
 		}
 		if _, err := javaPlat.mojangKey(major); err == nil {
-			logf("%s", mojangFallback(why, urls[0]))
+			// 不写具体来源：清单按策略选地址，刚连不上、太慢的站还会往后排，这里说的未必是实际先请求的那个
+			logf("%s", msg.Sprintf("runtime.fallback", msg.Args{"reason": why}, "%s，改用 Mojang 官方运行时", why))
 		} else {
 			logf("%s", msg.Sprintf("runtime.unsupportedFallback", msg.Args{"reason": why}, "%s（当前平台无 Mojang 官方运行时可兜底）", why))
 		}
@@ -221,7 +223,9 @@ func fetchRuntime(ctx context.Context, major int, dest string, logf func(string,
 	if mojangErr == nil {
 		return nil
 	}
-	failures := errors.Join(fmt.Errorf("Adoptium: %w", adoptErr), msg.Errorf("runtime.mojangFailed", msg.Args{"error": msg.Cause(mojangErr)}, "Mojang 运行时: %w", mojangErr))
+	failures := joinFailures(
+		msg.Errorf("runtime.adoptiumFailed", msg.Args{"error": msg.Cause(adoptErr)}, "Adoptium: %w", adoptErr),
+		msg.Errorf("runtime.mojangFailed", msg.Args{"error": msg.Cause(mojangErr)}, "Mojang 运行时: %w", mojangErr))
 	rawErr := msg.Errorf("runtime.allFailed", msg.Args{"javaMajor": msg.ID(major), "error": msg.Cause(failures)}, "Java %d 全部下载源均失败: %w", major, failures)
 	if ctx.Err() != nil {
 		return rawErr
@@ -229,12 +233,23 @@ func fetchRuntime(ctx context.Context, major int, dest string, logf func(string,
 	return errhint.WrapMessage(rawErr, msg.New("runtime.advice", nil, "可在「设置 → 下载与网络」切换下载源，或手动添加 Java"))
 }
 
-// 这里只知道运行时清单的首选地址，后续下载仍可按策略切换。
-func mojangFallback(why *msg.Message, first string) *msg.Message {
-	if first == mojangRuntimeAll {
-		return msg.Sprintf("runtime.fallback", msg.Args{"reason": why}, "%s，改从官方源下载 Mojang 运行时", why)
+// joinFailures 同 errors.Join：文字一行一条，错误链逐条保留。另把各条原因的消息组合起来，外语界面才不会夹着整段中文。
+func joinFailures(errs ...error) error {
+	errs = slices.DeleteFunc(errs, func(err error) bool { return err == nil })
+	if len(errs) == 0 {
+		return nil
 	}
-	return msg.Sprintf("runtime.fallbackMirror", msg.Args{"reason": why}, "%s，改从 BMCLAPI 镜像下载 Mojang 运行时", why)
+	if len(errs) == 1 {
+		return errs[0]
+	}
+	causes := make([]any, len(errs))
+	for i, err := range errs {
+		causes[i] = msg.Cause(err)
+	}
+	m := msg.List(causes, func(first, rest any) *msg.Message {
+		return msg.Sprintf("runtime.failures", msg.Args{"first": first, "rest": rest}, "%s\n%s", first, rest)
+	}).(*msg.Message)
+	return msg.Wrapf(m, "%w", errors.Join(errs...))
 }
 
 func finalize(major int) (string, error) {

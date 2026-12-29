@@ -953,7 +953,9 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 	if !c.in.NoReinstall && !c.in.Temp { // 开服验证的临时服务器验证完就删，没有重装这一说
 		fixes = append(fixes, c.reinstallFix())
 	}
-	if len(fixes) > 0 && hostOS != "linux" { // 不能重装时也不能建议排除后再重装
+	if c.in.NoReinstall && !c.in.Temp {
+		fixes = append(fixes, msg.New("diagnostic.restoreCore", nil, "这台服务器的核心无法自动重新安装，请手动将完整的核心文件放回服务器文件夹"))
+	} else if len(fixes) > 0 && hostOS != "linux" {
 		fixes = append(fixes, msg.New("diagnostic.antivirus", nil, "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装"))
 	}
 	return &Finding{

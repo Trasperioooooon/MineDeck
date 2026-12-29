@@ -2,7 +2,6 @@ package diag
 
 import (
 	"encoding/json"
-
 	"strings"
 	"testing"
 )
@@ -23,12 +22,12 @@ func TestCoreRepair(t *testing.T) {
 	lines := []string{"Error: Invalid or corrupt jarfile server.jar"}
 	for _, tc := range []struct {
 		in   Input
-		want string // 空串表示不建议重装
+		want string // 空串表示没有建议
 	}{
 		{Input{Core: "forge"}, "安装器"}, {Input{Core: "neoforge"}, "安装器"},
 		{Input{Core: "paper"}, "存档、模组、插件"}, {Input{Core: "vanilla"}, "存档、模组、插件"},
 		{Input{Core: "velocity"}, "插件与配置"}, {Input{Core: "waterfall"}, "插件与配置"},
-		{Input{Core: "forge", NoReinstall: true}, ""}, {Input{Core: "forge", Temp: true}, ""},
+		{Input{Core: "forge", NoReinstall: true}, "手动将完整的核心文件放回"}, {Input{Core: "forge", Temp: true}, ""},
 	} {
 		tc.in.Lines = lines
 		f := find(Analyze(tc.in), "core-broken")
@@ -41,6 +40,9 @@ func TestCoreRepair(t *testing.T) {
 		}
 		if tc.in.Core == "velocity" && strings.Contains(text, "存档") || tc.in.Core == "paper" && strings.Contains(text, "安装器") {
 			t.Errorf("%s 的建议不符：%q", tc.in.Core, text)
+		}
+		if tc.in.NoReinstall && strings.Contains(text, "再重新安装") { // 装不了就不能叫人排除以后再装
+			t.Errorf("%s 不能重装，却建议重装：%q", tc.in.Core, text)
 		}
 	}
 }

@@ -275,6 +275,7 @@ export default {
   "diagnostic.reinstallPlain": "Reinstall server software: only re-downloads and replaces the server software files; your world saves, mods, plugins, and settings remain unchanged.",
   "diagnostic.reinstallProxy": "Reinstall server software: only re-downloads and replaces the server software files; your plugins and settings remain unchanged.",
   "diagnostic.antivirus": "If your antivirus software deleted the files, add the server folder to its exclusions first, then reinstall.",
+  "diagnostic.restoreCore": "The server software for this server can’t be reinstalled automatically. Place the complete server software files back into the server folder manually.",
   "diagnostic.missing": "Server software files missing or damaged",
   "diagnostic.missingFile": "Server software file {file} couldn’t be found. The server software may be incomplete or the file may have been deleted.",
   "diagnostic.switchJava": "Switch this server to Java {requiredJava} or later (MineDeck doesn’t list a matching download, so you’ll need to install it yourself).",
