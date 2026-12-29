@@ -15,7 +15,7 @@ module.exports = {
           const { msgText } = await import("./js/core/dom.js");
           // 版本选择页按 safeSummary 收起技术详情，任务页也会用到这些错误。
           const core = "Paper", version = "1.21.4", build = "00123";
-          const error = { id: "download.parse", args: { error: "EOF" } };
+          const error = { id: "download.failure", args: { host: "example.invalid", reason: { id: "download.parse", args: { error: "EOF" } } } };
           const messages = [
             ["list", { core, error }], ["builds", { core: "Forge", error: { id: "versions.officialOnly" } }],
             ["latest", { core, error }], ["empty", { core, version }], ["missing", { core, build }],
@@ -43,7 +43,7 @@ module.exports = {
   "选择核心的伪语言覆盖分类、核心介绍、加载、空、失败、重试及访问限制": async t => {
     for (const scene of scenes("^new/(core.*|vanilla)$")) {
       await visit(t.browser, scene, { lang: "pseudo" }, async p => {
-        t.eq(await leaks(p, ".s3-page, #wnav"), [], scene.id);
+        t.eq(await leaks(p, ".s3-page, #wnav", scene.allow), [], scene.id);
         t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), [], scene.id);
       });
     }

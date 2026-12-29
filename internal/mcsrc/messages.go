@@ -2,7 +2,8 @@ package mcsrc
 
 import "minedeck/internal/msg"
 
-// 各来源保留原来的项目标识和错误链。下载错误可能已有消息，原始响应不另作参数。
+// 各来源保留原来的项目标识和错误链。dl 依次尝试各地址失败时，错误带着 download.failure 消息，
+// 作为嵌套参数传给界面；没有消息的错误（例如调用方取消）按原文传。
 func versionListError(core string, err error) error {
 	return msg.Errorf("versions.list", msg.Args{"core": core, "error": msg.Cause(err)}, "获取 %s 版本列表失败: %w", core, err)
 }
