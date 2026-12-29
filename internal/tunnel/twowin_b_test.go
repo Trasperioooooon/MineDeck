@@ -173,7 +173,7 @@ func TestPatchRefusedSameAsUpdate(t *testing.T) {
 	same("运行中", "请先停止隧道")
 	m.mu.Lock()
 	delete(m.running, id)
-	m.starting[id] = true
+	m.starting[id] = &startState{}
 	m.mu.Unlock()
 	same("正在启动", "正在启动")
 	m.mu.Lock()

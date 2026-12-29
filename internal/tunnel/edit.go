@@ -259,7 +259,7 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 	if m.running[id] != nil {
 		return fmt.Errorf("请先停止隧道再修改")
 	}
-	if m.starting[id] { // 启动拿的是改之前的那份：这时候改，存下的和实际跑起来的就对不上了（见 errStarting）
+	if m.starting[id] != nil { // 启动拿的是改之前的那份：这时候改，存下的和实际跑起来的就对不上了（见 errStarting）
 		return errStarting("改")
 	}
 	old := m.get(id)
@@ -348,8 +348,8 @@ func (m *Manager) Delete(id string) error {
 
 // CheckDelete 这条隧道现在删不删得掉：运行中、正在启动（点了启动、frpc 还没起来：第一次用某家平台要先下载 frpc，可能要一阵子）
 // 时删不掉，返回和 Delete 一样的说法，都不是时返回 nil。不重读 tunnels.json，也不查这条在不在。
-// internal/frpacct 连平台一起删之前用它，免得平台上的删了、本机的删不掉。两样在同一次加锁里查：启动是先登记成运行中、
-// 退出时才清掉正在启动，分两次加锁查的话，frpc 起来的那一刻夹在中间，两样都会放过去。
+// internal/frpacct 连平台一起删之前用它，免得平台上的删了、本机的删不掉。两样在同一次加锁里查：准备完成时从启动中转为运行中，
+// 分两次加锁查的话，frpc 起来的那一刻夹在中间，两样都会放过去。
 func (m *Manager) CheckDelete(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -361,7 +361,7 @@ func (m *Manager) busyLocked(id string) error {
 	if m.running[id] != nil {
 		return fmt.Errorf("请先停止隧道再删除")
 	}
-	if m.starting[id] { // 删了的话，准备好的 frpc 还会照着旧配置起来，列表里却已经没有它，停不掉
+	if m.starting[id] != nil { // 删了的话，准备好的 frpc 还会照着旧配置起来，列表里却已经没有它，停不掉
 		return errStarting("删")
 	}
 	return nil

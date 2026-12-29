@@ -519,7 +519,7 @@ func (m *Manager) MigrateGlobalFrps() {
 	}
 	var changed []saved
 	for _, t := range m.tunnels {
-		if t.Provider != "custom" || m.running[t.ID] != nil || m.starting[t.ID] {
+		if t.Provider != "custom" || m.running[t.ID] != nil || m.starting[t.ID] != nil {
 			continue
 		}
 		if normServerAddr(t.ServerAddr) != gAddr || t.ServerPort != gPort {

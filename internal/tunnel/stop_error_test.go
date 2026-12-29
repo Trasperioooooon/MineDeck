@@ -57,7 +57,7 @@ func waitStatus(t *testing.T, m *Manager, what string, ok func(Status) bool) Sta
 func TestStopWhileConnectedClearsLastError(t *testing.T) {
 	for name, stop := range map[string]func(*Manager, string) error{
 		"人停的":     (*Manager).Stop,
-		"跟着服务器停的": func(m *Manager, _ string) error { m.stopBound("S1", nil); return nil },
+		"跟着服务器停的": func(m *Manager, _ string) error { m.stopBound(m.newFollowEvent("S1", nil)); return nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, id := runFakeFrpc(t, lineConnected, lineLocalDown)

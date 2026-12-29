@@ -26,8 +26,33 @@ func (m *Manager) followArgs(id, instance string) map[string]any {
 	return args
 }
 
+// 实例事件依次送达，但延时和下载都可能跨过下一次重启。用事件本身区分启停周期，
+// 避免前一次停服的检查落到下一次停服的宽限期里。
+type followEvent struct {
+	instance string
+	status   func(string) string
+}
+
+func (m *Manager) newFollowEvent(instance string, status func(string) string) *followEvent {
+	e := &followEvent{instance: instance, status: status}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.followEvents == nil {
+		m.followEvents = make(map[string]*followEvent)
+	}
+	m.followEvents[instance] = e
+	return e
+}
+
+func (e *followEvent) stopped() bool { return e.status == nil || e.status(e.instance) == "stopped" }
+
+// 停服时取消尚未完成的启动。没有登记过运行，就不记一条成功启动再停止的记录。
+var errStartStopped = errors.New("隧道已停止")
+var errSkipStart = errors.New("无需跟随启动")
+
 // StartBound 启动绑定到某实例且开启了跟随启动的隧道（实例启动后调用）。每拉起（或拉不起）一条记一条操作记录。
 func (m *Manager) StartBound(instance string) {
+	event := m.newFollowEvent(instance, nil)
 	delay := startDelay // 在派发前固定本次等待时间，后台不再读可调整的默认值。
 	// tunnels.json 开机时被占着、之后又没人打开隧道页：这里再读一次，读成了照常拉起跟随的隧道
 	if err := m.LoadErr(); err != nil {
@@ -38,15 +63,12 @@ func (m *Manager) StartBound(instance string) {
 		id := id
 		go func() {
 			time.Sleep(delay)
-			m.mu.Lock()
-			busy := m.running[id] != nil || m.starting[id] // 已经开着（比如重启时没停）就不用再开；等之后再看，免得撞上刚停掉还没收尾的那次
-			m.mu.Unlock()
-			if busy {
+			start := time.Now()
+			err := m.start(id, "跟随启动失败：", event)
+			if err == errSkipStart {
 				return
 			}
-			start := time.Now()
-			err := m.start(id, "跟随启动失败：")
-			if err != nil {
+			if err != nil && err != errStartStopped {
 				m.Console(id).Append("[MineDeck] 跟随启动失败: " + err.Error())
 			}
 			m.noteAuto(AutoAction{Op: "tunnel.start", Actor: followActor, Args: m.followArgs(id, instance), Err: err, Dur: time.Since(start)})
@@ -71,38 +93,72 @@ func (m *Manager) noteFollowLoadErr(instance string, err error) {
 		"。处理好以后到「内网穿透」页手动启动隧道")
 }
 
-// stopBound 停掉绑定到某实例、开了跟随启动、正在运行的隧道（实例停了之后调用），返回停了几条。
+// stopBound 停掉绑定到某实例、开了跟随启动、正在运行的隧道，返回当场停了几条。
+// 正在启动的隧道在登记运行前单独检查，避免一条慢下载拖住其他隧道。
 // 和 StartBound 对称：手动开的、没勾跟随启动的隧道不动。停的每一条记一条操作记录。
-// status 用来在停每一条之前再看一眼服务器是不是又开起来了，nil 表示不看。
-func (m *Manager) stopBound(instance string, status func(string) string) int {
+func (m *Manager) stopBound(event *followEvent) int {
+	instance := event.instance
+	if !event.stopped() {
+		return 0
+	}
 	type target struct {
 		id  string
 		run *runState
 	}
 	var targets []target
 	m.mu.Lock()
+	if m.followEvents[instance] != event {
+		m.mu.Unlock()
+		return 0
+	}
 	for _, t := range m.tunnels {
-		if run := m.running[t.ID]; t.Bound == instance && t.AutoStart && run != nil {
-			targets = append(targets, target{t.ID, run})
+		if t.Bound != instance || !t.AutoStart {
+			continue
+		}
+		id := t.ID
+		if run := m.running[id]; run != nil {
+			targets = append(targets, target{id, run})
+		} else if pending := m.starting[id]; pending != nil {
+			pending.stop = event
 		}
 	}
 	m.mu.Unlock()
 	n := 0
 	for _, target := range targets {
-		// 查询服务器状态可能需要另一把锁，不能在持有隧道锁时调用。
-		if status != nil && status(instance) != "stopped" {
+		if !event.stopped() {
 			break
 		}
 		id := target.id
 		start := time.Now()
-		if m.stopRun(id, target.run, instance) != nil {
+		if m.stopRun(id, target.run, event) != nil {
 			continue
 		}
-		m.Console(id).Append(fmt.Sprintf("[MineDeck] 服务器「%s」停了，隧道跟着停止", instance))
+		m.noteFollowStop(id, instance)
 		n++
 		m.noteAuto(AutoAction{Op: "tunnel.stop", Actor: followActor, Args: m.followArgs(id, instance), Dur: time.Since(start)})
 	}
 	return n
+}
+
+func (m *Manager) noteFollowStop(id, instance string) {
+	m.Console(id).Append(fmt.Sprintf("[MineDeck] 服务器「%s」停了，隧道跟着停止", instance))
+}
+
+// 调用方持有 m.mu。查询服务器状态必须临时放锁，回来时重新核对事件和绑定。
+func (m *Manager) cancelStartLocked(pending *startState, t *Tunnel) bool {
+	for pending.stop != nil {
+		e := pending.stop
+		if m.followEvents[e.instance] != e {
+			return false
+		}
+		m.mu.Unlock()
+		stopped := e.stopped()
+		m.mu.Lock()
+		if pending.stop == e {
+			return stopped && m.followEvents[e.instance] == e && t.Bound == e.instance && t.AutoStart
+		}
+	}
+	return false
 }
 
 // bound 绑定到某实例、开了跟随启动的隧道。
@@ -137,10 +193,11 @@ func (m *Manager) follow(e events.Event, status func(string) string) {
 	case "instance.start":
 		m.StartBound(name)
 	case "instance.stop", "instance.crash":
+		event := m.newFollowEvent(name, status)
 		grace := stopGrace
 		go func() {
 			time.Sleep(grace)
-			m.stopBound(name, status)
+			m.stopBound(event)
 		}()
 	}
 }
