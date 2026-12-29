@@ -56,10 +56,17 @@ func (s *console) receive(c *client, server string) reply {
 	}
 	scan := bufio.NewScanner(res.Body)
 	scan.Buffer(nil, 1<<20)
+	named := false // 带名称的事件（event:）不是控制台的行，旧版应用要能跳过服务端后来增加的事件
 	for scan.Scan() {
 		idle.Reset(55 * time.Second)
-		raw, found := strings.CutPrefix(scan.Text(), "data:")
-		if !found {
+		text := scan.Text()
+		if text == "" {
+			named = false
+		} else if name, found := strings.CutPrefix(text, "event:"); found {
+			named = strings.TrimSpace(name) != "message"
+		}
+		raw, found := strings.CutPrefix(text, "data:")
+		if !found || named {
 			continue
 		}
 		var line string
