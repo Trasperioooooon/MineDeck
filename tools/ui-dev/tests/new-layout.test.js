@@ -1,23 +1,18 @@
 "use strict";
 
 const { scenes, visit, settle } = require("../scenes");
-const { checkDraft } = require("./drafts");
 const { audit } = require("./narrow");
 
 module.exports = {
   "导入入口按内容增高，游戏模式纵排后键盘和选中框跟随选项": async t => {
     for (const scene of scenes("^new/(core|config)$")) {
-      const lang = scene.name === "core" ? "fr" : undefined;
-      await visit(t.browser, scene, { width: 320, lang }, async page => {
+      await visit(t.browser, scene, { width: 320, lang: "fr" }, async page => {
+        t.eq(await audit(page, { root: ".s3-page" }), [], scene.name);
         if (scene.name === "core") {
-          t.eq(await audit(page, { root: ".s3-page" }), [], scene.name);
           t.ok(await page.locator(".s3-alt-link").evaluateAll(els => els.some(el =>
             el.offsetHeight > parseFloat(getComputedStyle(el).minHeight))), "导入入口能显示多行");
           return;
         }
-        const { changed, issues } = await checkDraft(page, scene, "fr");
-        t.ok(changed > 10, "试排新建页初稿");
-        t.eq(issues, [], scene.name);
         const mode = page.locator('.k-seg:has([data-value="survival"])');
         await mode.locator(".is-on").focus();
         await page.keyboard.press("ArrowDown");

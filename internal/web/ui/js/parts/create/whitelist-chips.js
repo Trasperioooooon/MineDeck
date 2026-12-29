@@ -2,15 +2,17 @@
 // 用于新建向导第四步、导入整合包第三步、导入地图第五步。
 // 代理端（Velocity / Waterfall）整行合并为单句说明；普通服左正版验证、右白名单与玩家名芯片框。
 
-import { h } from "../../core/dom.js";
+import { h, tr } from "../../core/dom.js";
 import { icon } from "../../lib/icons.js";
 import { attachStrip } from "../../kit/scroll.js";
 import { shake } from "../../kit/shake.js";
 import { createSwitch } from "../../kit/switch.js";
 
 const PLAYER_RE = /^[A-Za-z0-9_]{1,16}$/;
-const ONLINE_TIP = "开启后仅允许正版账号加入；关闭后允许离线账号加入，但不会使用正版 UUID，也不显示正版皮肤";
-const WL_TIP = "开启后仅允许名单内的玩家加入；关闭后知晓地址的任意玩家均可加入";
+
+function onlineTip() {
+  return tr("create.access.onlineTip", "开启后仅允许正版账号加入；关闭后允许离线账号加入，但不会使用正版 UUID，也不显示正版皮肤");
+}
 
 /**
  * 创建底部「谁能进」栏。
@@ -60,7 +62,7 @@ export function createWhoBar(opts = {}) {
 
   function syncPlaceholder() {
     if (!inputEl) return;
-    inputEl.placeholder = players.length ? "" : "输入玩家名，回车添加";
+    inputEl.placeholder = players.length ? "" : tr("create.access.placeholder", "输入玩家名，回车添加");
   }
 
   function makeChip(name) {
@@ -69,7 +71,7 @@ export function createWhoBar(opts = {}) {
       h("button", {
         type: "button",
         class: "s3-nx",
-        "aria-label": `移除 ${name}`,
+        "aria-label": tr("create.access.remove", "移除 {name}", { name }),
         html: icon("x"),
         onclick: e => {
           e.stopPropagation();
@@ -118,7 +120,7 @@ export function createWhoBar(opts = {}) {
         namesBox.classList.add("is-bad");
         shake(namesBox);
       }
-      showNote("玩家名不合法");
+      showNote(tr("create.access.invalid", "玩家名不合法"));
       return false;
     }
     showNote("");
@@ -153,9 +155,9 @@ export function createWhoBar(opts = {}) {
     root.classList.remove("is-proxy");
 
     onlineSw = createSwitch({
-      label: "正版验证",
+      label: tr("create.access.online", "正版验证"),
       checked: onlineMode,
-      tip: opts.onlineModeDisabled && opts.onlineModeWhy ? opts.onlineModeWhy : ONLINE_TIP,
+      tip: opts.onlineModeDisabled && opts.onlineModeWhy ? opts.onlineModeWhy : onlineTip(),
       disabled: !!opts.onlineModeDisabled,
       reason: opts.onlineModeDisabled ? (opts.onlineModeWhy || "此项沿用压缩包中的 server.properties") : "",
       onChange: on => {
@@ -166,9 +168,9 @@ export function createWhoBar(opts = {}) {
     const onlineTile = h("div", { class: "s3-wt s3-wt-on" }, onlineSw.el);
 
     wlSw = createSwitch({
-      label: "白名单",
+      label: tr("create.access.allowlist", "白名单"),
       checked: whiteList,
-      tip: WL_TIP,
+      tip: tr("create.access.allowlistTip", "开启后仅允许名单内的玩家加入；关闭后知晓地址的任意玩家均可加入"),
       onChange: on => {
         whiteList = on;
         wlTile.classList.toggle("is-open", whiteList);
@@ -187,7 +189,7 @@ export function createWhoBar(opts = {}) {
     inputEl = h("input", {
       type: "text",
       class: "s3-wlin",
-      "aria-label": "添加白名单玩家",
+      "aria-label": tr("create.access.add", "添加白名单玩家"),
       autocomplete: "off",
       spellcheck: "false",
     });
@@ -249,7 +251,7 @@ export function createWhoBar(opts = {}) {
   function validate() {
     if (isProxy || !whiteList) return { ok: true, why: "" };
     if (!flushInput()) {
-      return { ok: false, why: "玩家名不合法" };
+      return { ok: false, why: tr("create.access.malformed", "玩家名不合法") };
     }
     return { ok: true, why: "" };
   }
@@ -271,7 +273,7 @@ export function createWhoBar(opts = {}) {
       opts.onlineModeWhy = why || "";
       if (onlineSw) {
         onlineSw.setDisabled(!!disabled, disabled ? (why || "此项沿用压缩包中的 server.properties") : "");
-        onlineSw.setTip(disabled && why ? why : ONLINE_TIP);
+        onlineSw.setTip(disabled && why ? why : onlineTip());
       }
     },
     destroy() {

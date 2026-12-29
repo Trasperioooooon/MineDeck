@@ -360,11 +360,25 @@ function checkMockFormPort(state, rawPort) {
   let suggest = freePort(used, 25565, other, reserved);
   if (suggest === port) suggest = 0;
   const sugTxt = suggest ? `（比如 ${suggest}）` : "";
+  const args = { port: String(port) };
+  if (suggest) args.suggestion = { id: "start.port.suggest", args: { port: String(suggest) } };
   if (inOther) {
     const proc = other[port] || "";
-    return { error: `端口 ${port} 现在被别的程序${proc ? `（${proc}）` : ""}占着，请换个端口${sugTxt}再创建`, portBusy: { port, ...(proc ? { process: proc } : {}), ...(suggest ? { suggest } : {}) } };
+    if (proc) args.process = proc;
+    const id = proc
+      ? (suggest ? "start.port.occupiedNamed" : "start.port.occupiedProcess")
+      : (suggest ? "start.port.occupiedSuggestion" : "start.port.occupiedOnly");
+    return {
+      error: `端口 ${port} 现在被别的程序${proc ? `（${proc}）` : ""}占着，请换个端口${sugTxt}再创建`,
+      errorMsg: { id, args },
+      portBusy: { port, ...(proc ? { process: proc } : {}), ...(suggest ? { suggest } : {}) },
+    };
   }
-  return { error: `端口 ${port} 在系统保留的端口范围里，请换个端口${sugTxt}再创建`, portBusy: { port, reserved: true, ...(suggest ? { suggest } : {}) } };
+  return {
+    error: `端口 ${port} 在系统保留的端口范围里，请换个端口${sugTxt}再创建`,
+    errorMsg: { id: suggest ? "start.port.reservedCreate" : "start.port.reservedOnly", args },
+    portBusy: { port, reserved: true, ...(suggest ? { suggest } : {}) },
+  };
 }
 
 function newState(ui) {
@@ -5607,6 +5621,12 @@ function handler(state, ui, portOf) {
         return ok(res, { removed: idStr });
       }
       if (p === "/api/javas/scan") return ok(res, [1, 2]);
+      if (p === "/api/pickdir" && state.stage3.pickDirError === "busy") return err(res, 409, "选择文件夹的窗口已经开着了，先在那个窗口里选好，或者把它关掉", undefined, {
+        safeSummary: true, errorMsg: { id: "create.dialog.busy" },
+      });
+      if (p === "/api/pickdir" && state.stage3.pickDirError === "unavailable") return err(res, 500, "没能打开选择文件夹的窗口，请再试一次", undefined, {
+        safeSummary: true, errorMsg: { id: "create.dialog.unavailable" },
+      });
       if (p === "/api/pickdir") return ok(res, { path: state.pickDir ?? "E:\\MCServers" }); // pickDir 见 /__mock/state 的说明（空串 = 点了取消）
       // 在资源管理器里打开文件夹（同 host.openpath，只许本机）：记下打开的是哪个，不是文件夹则回 400
       if (p === "/api/openpath" && m === "POST") {
@@ -5842,7 +5862,12 @@ function handler(state, ui, portOf) {
       // 这样紧接着带上草稿车的 POST .../modcart/install 才能按名字找到这台实例（真后端此时也已经建好了）
       if (p === "/api/instances" && m === "POST") {
         const b = await readBody(req);
-        if (!callerCanManage && b && b.tunnel) return err(res, 403, "配置内网穿透隧道仅支持在本机或由远程管理员操作");
+        if (!callerCanManage && b && b.tunnel) {
+          const message = state.headless ? "配置内网穿透隧道仅支持在本机或由远程管理员操作" : "配置内网穿透隧道仅支持在本机操作";
+          return err(res, 403, message, undefined, {
+            safeSummary: true, errorMsg: { id: state.headless ? "create.server.tunnelAdmin" : "create.server.tunnelLocal" },
+          });
+        }
         if (!callerLocal && b) { delete b.root; delete b.localSource; }
         // 用已有地图开服：记下请求；带了计划编号就按真后端那样核对（计划在不在、核心版本对不对得上、有没有被拦下、要确认的确认了没有）
         state.world.lastCreate = { name: b.name, core: b.core, mc: b.mc, worldPlan: b.worldPlan || "", worldAck: !!b.worldAck, difficulty: b.difficulty, gamemode: b.gamemode };
@@ -5852,14 +5877,16 @@ function handler(state, ui, portOf) {
         if (state.world.createFail) return err(res, 400, state.world.createFail);
         if (b.core === "other") return err(res, 400, "核心「其他（按原样启动）」仅用于接管已有服务器或导入现成服务端，不能从零新建");
         const memErr = stage3CheckMemCap(state, "", +b.xmxMb || 0);
-        if (memErr) return err(res, 400, memErr);
+        if (memErr) return err(res, 400, memErr, undefined, {
+          safeSummary: true, errorMsg: { id: "create.server.memoryLimit", args: { cap: { bytes: stage3MemCapOf(state, "").capMb * 1048576 } } },
+        });
         const c = CORES.find(x => x.id === b.core), kind = c ? c.kind : "game";
         if (kind !== "proxy") {
           const pb = checkMockFormPort(state, b.port);
           if (pb) {
             state.lastCreate = null;
             res.writeHead(409, { "Content-Type": "application/json; charset=utf-8" });
-            return res.end(JSON.stringify({ ok: false, error: pb.error, portBusy: pb.portBusy }));
+            return res.end(JSON.stringify({ ok: false, ...pb }));
           }
         }
         if (b.worldPlan) delete state.world.plans[b.worldPlan];
@@ -6685,6 +6712,7 @@ function stage3MockState(state, b) {
     stage3InitState(state);
     return;
   }
+  if ("pickDirError" in b) s.pickDirError = b.pickDirError; // busy 或 unavailable
   if ("versionFailure" in b) s.versionFailure = b.versionFailure; // 指定核心的版本列表返回 502，清空后可重试
   if (b.ramMb != null) s.ramMb = +b.ramMb;
   if (b.availMb != null) s.availMb = +b.availMb;
