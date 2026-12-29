@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -797,32 +796,9 @@ func backupAdoptedScripts(t *tasks.Task, inst *Instance) error {
 // snapshotFiles 记下 dir 里这几个文件现在的样子（内容，或者「没有」），返回一个把它们恢复原样的函数。
 // 都是很小的文本文件；哪个大得反常（超过 4 MB）就报错不接管，免得把它读进内存。
 func snapshotFiles(dir string, names []string) (restore func(), err error) {
-	type snap struct {
-		path    string
-		data    []byte
-		perm    fs.FileMode
-		existed bool
-	}
-	var snaps []snap
-	for _, n := range names {
-		p := filepath.Join(dir, n)
-		st, err := os.Stat(p)
-		if err != nil {
-			snaps = append(snaps, snap{path: p})
-			continue
-		}
-		if st.IsDir() || st.Size() > 4<<20 {
-			return nil, fmt.Errorf("文件夹里的 %s 不是正常的文件（是个文件夹，或者大得反常），没有接管", n)
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return nil, fmt.Errorf("读不了 %s：%w", n, err)
-		}
-		perm := st.Mode().Perm()
-		if perm == 0 {
-			perm = 0o644
-		}
-		snaps = append(snaps, snap{path: p, data: b, perm: perm, existed: true})
+	snaps, err := readSmallFiles(dir, names, os.Stat)
+	if err != nil {
+		return nil, err
 	}
 	return func() {
 		for _, s := range snaps {
