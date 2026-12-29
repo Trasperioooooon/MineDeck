@@ -867,11 +867,13 @@
   align-items: center;
   gap: var(--sp-4);
   margin-top: auto;
-  padding-top: var(--sp-4); /* 标签折行后没有空余高度，仍与上面的说明隔开 */
   min-width: 0;
   flex-wrap: wrap;
   flex: none;
 }
+
+/* 宽屏的节点卡高度固定。标签折行后没有空余高度，仍与上面的说明隔开。窄屏的卡片按内容增高，原来就有间距。 */
+html:not([data-narrow]) .np-nd-r3 { padding-top: var(--sp-4); }
 
 .np-tag {
   flex: none;
