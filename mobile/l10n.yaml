@@ -1,0 +1,8 @@
+# 语言资源由 tool/gen_words.py 从 docs/多语言/手机端文案.csv 生成，flutter pub get 时再生成 Dart 代码。
+arb-dir: lib/l10n
+template-arb-file: app_zh.arb
+output-localization-file: words.dart
+output-class: Words
+nullable-getter: false
+preferred-supported-locales: [en, zh, ja, ko, de, fr]
+use-named-parameters: true

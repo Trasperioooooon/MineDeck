@@ -537,7 +537,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
   }
 
   function renderBrokenTile(broken, { local }) {
-    const tip = `无法读取该服务器的设置文件：${broken.reason || "未知错误"}\n修复或删除后重启 MineDeck，服务器将重新显示在列表中`;
+    const tip = `无法读取该服务器的设置文件：${broken.reason || "未知错误"}\n修复设置文件并重启 MineDeck 后，服务器才会重新显示。删除设置文件只会移除此异常条目，不能恢复服务器，其余服务器文件仍在原处；若无法修复，可尝试「接管本地服」重新加入。`;
     const openBtn = env.isLinux ? null : h("button", { // Linux 上打不开服务器上的文件夹：不出这一颗（作者 12-16 定）
       type: "button",
       class: "hm-rc-act is-open",

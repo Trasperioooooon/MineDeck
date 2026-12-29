@@ -24,6 +24,7 @@ import (
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/errhint"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/msg"
 	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 	"minedeck/internal/winname"
@@ -141,9 +142,10 @@ type Instance struct {
 	// worldLoading 这次启动已经开始加载存档（控制台出现了 Preparing level 那一行），见 StartStep；每次 Start 清掉
 	worldLoading    bool
 	crashCount      int
-	runGen          int64        // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
-	killing         bool         // 这次运行是被强制结束的（Kill、停止超时）
-	lastExit        string       // 上一次进程怎么结束的，见 LastExit
+	runGen          int64  // 每次 Start 自增，用于让崩溃重启只作用于其对应的那次运行
+	killing         bool   // 这次运行是被强制结束的（Kill、停止超时）
+	lastExit        string // 上一次进程怎么结束的，见 LastExit
+	startMsg        *msg.Message
 	startErr        string       // 上一次启动没起来的原因，见 LastStartError；下一次进程起来了就清掉
 	startBusy       *PortBusy    // 上一次没起来是因为端口被占着：哪个端口、谁占着、能改成哪个（见 LastStartPortBusy），跟着 startErr 一起清
 	runningPortsSet bool         // 本次启动时是否已记录进程实际占用的端口快照（防止运行期篡改磁盘配置伪造归属）
@@ -270,6 +272,7 @@ type Manager struct {
 	worldSame map[string]bool
 	// worldUse 正在用这台服务器的世界和设置的操作（备份、保存设置）：实例名 → 在做什么 → 有几个。见 UseWorld
 	worldUse      map[string]map[string]int
+	worldUseMsg   map[string]map[string]*msg.Message
 	worldPlacer   WorldPlacer
 	worldRelease  func(owner, planID string)
 	tunnelCreator TunnelCreator
@@ -300,9 +303,10 @@ type SkippedDuplicate struct {
 
 // BrokenInstance 启动加载时文件夹里有 instance.json、但读不出来或解析失败的服务器。
 type BrokenInstance struct {
-	ID     string `json:"id"`     // 只用于「打开文件夹」的编号，不含完整路径
-	Folder string `json:"folder"` // 文件夹名，不含完整路径
-	Reason string `json:"reason"` // 面向用户的中文原因，不含完整路径
+	ReasonMsg *msg.Message `json:"reasonMsg,omitempty"`
+	ID        string       `json:"id"`     // 只用于「打开文件夹」的编号，不含完整路径
+	Folder    string       `json:"folder"` // 文件夹名，不含完整路径
+	Reason    string       `json:"reason"` // 面向用户的中文原因，不含完整路径
 }
 
 const brokenIDPrefix = "__broken__:"
@@ -314,29 +318,29 @@ func brokenID(dir string) string {
 	return brokenIDPrefix + hex.EncodeToString(sum[:8])
 }
 
-func brokenSettingsReason(err error) string {
+func brokenSettingsReason(err error) *msg.Message {
 	if errors.Is(err, errMissingInstanceName) {
-		return "设置文件里缺少服务器名称（name）"
+		return msg.New("card.config.name", nil, "设置文件里缺少服务器名称（name）")
 	}
 	if errors.Is(err, fs.ErrPermission) {
-		return "没有权限读取设置文件"
+		return msg.New("card.config.permission", nil, "没有权限读取设置文件")
 	}
 	var syn *json.SyntaxError
 	if errors.As(err, &syn) {
-		return "设置文件 JSON 格式有误（可能是括号、引号或逗号没写对）"
+		return msg.New("card.config.syntax", nil, "设置文件 JSON 格式有误（可能是括号、引号或逗号没写对）")
 	}
 	var ut *json.UnmarshalTypeError
 	if errors.As(err, &ut) {
 		if ut.Field != "" {
-			return fmt.Sprintf("设置文件里字段 %q 的格式不对", ut.Field)
+			return msg.Sprintf("card.config.field", msg.Args{"field": ut.Field}, "设置文件里字段 %q 的格式不对", ut.Field)
 		}
-		return "设置文件里有字段格式不对"
+		return msg.New("card.config.format", nil, "设置文件里有字段格式不对")
 	}
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
-		return "无法读取设置文件"
+		return msg.New("card.config.read", nil, "无法读取设置文件")
 	}
-	return "设置文件无法解析"
+	return msg.New("card.config.invalid", nil, "设置文件无法解析")
 }
 
 func NewManager() (*Manager, error) {
@@ -381,8 +385,8 @@ func NewManager() (*Manager, error) {
 			m.skippedDups = append(m.skippedDups, SkippedDuplicate{Name: s.Name, Dir: dir, KeptDir: kept.Dir})
 			return
 		}
-		startErr, startBusy := loadStartFail(dir)
-		inst := &Instance{Settings: s, Dir: dir, Console: newConsole(), startErr: startErr, startBusy: startBusy}
+		failure := loadStartRecord(dir)
+		inst := &Instance{Settings: s, Dir: dir, Console: newConsole(), startErr: failure.Error, startBusy: failure.PortBusy, startMsg: failure.ErrorMsg}
 		inst.initPendingCount()
 		m.insts[s.Name] = inst
 		if !fromRoot {
@@ -511,10 +515,11 @@ func (m *Manager) BrokenInstances() []BrokenInstance {
 		if folder == "" || folder == "." || folder == string(filepath.Separator) {
 			continue
 		}
+		reason := brokenSettingsReason(err)
 		out = append(out, BrokenInstance{
 			ID:     brokenID(dir),
 			Folder: folder,
-			Reason: brokenSettingsReason(err),
+			Reason: reason.Text, ReasonMsg: reason,
 		})
 	}
 	return out
@@ -598,7 +603,7 @@ func (m *Manager) Get(name string) (*Instance, error) {
 	defer m.mu.Unlock()
 	i, ok := m.insts[name]
 	if !ok {
-		return nil, fmt.Errorf("服务器「%s」不存在", name)
+		return nil, msg.Errorf("start.missing", msg.Args{"name": name}, "服务器「%s」不存在", name)
 	}
 	return i, nil
 }
@@ -1093,17 +1098,17 @@ func findMemoryJVMArg(args []string) string {
 func validateName(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" || len([]rune(name)) > 40 {
-		return fmt.Errorf("服务器名称需为 1~40 个字符")
+		return msg.Errorf("create.name.length", nil, "服务器名称需为 1~40 个字符")
 	}
 	// 名字会写进 run.bat 的 title 那一行：换行能让手动双击 run.bat 时多执行一行命令（v3.1.0 正式版前检查 B-7）
 	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return fmt.Errorf("服务器名称不能包含换行、制表符这类控制字符")
+		return msg.Errorf("create.name.control", nil, "服务器名称不能包含换行、制表符这类控制字符")
 	}
 	if strings.ContainsAny(name, invalidNameChars) {
-		return fmt.Errorf(`服务器名称不能包含字符 %s`, invalidNameChars)
+		return msg.Errorf("create.name.forbidden", msg.Args{"chars": invalidNameChars}, `服务器名称不能包含字符 %s`, invalidNameChars)
 	}
 	if name == "." || name == ".." || strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
-		return fmt.Errorf("服务器名称不合法")
+		return msg.Errorf("create.name.invalid", nil, "服务器名称不合法")
 	}
 	return nil
 }

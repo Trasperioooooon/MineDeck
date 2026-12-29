@@ -12,7 +12,11 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-type Secret struct{ Password, Passphrase string }
+type Secret struct {
+	Password, Passphrase string
+	// 手机的文件选择器只交出内容，避免把私钥复制到应用缓存里。
+	KeyData []byte
+}
 
 func (Secret) String() string   { return "[已隐藏]" }
 func (Secret) GoString() string { return "[已隐藏]" }
@@ -39,7 +43,16 @@ func prepareAuth(cfg Config, sec Secret) (*authAttempt, error) {
 		}
 		return &authAttempt{password: sec.Password}, nil
 	case "key":
-		signer, err := loadSigner(cfg.KeyPath, sec.Passphrase)
+		var signer ssh.Signer
+		var err error
+		if sec.KeyData != nil {
+			if cfg.KeyPath != "" || len(sec.KeyData) > maxKeySize {
+				return nil, &KeyError{Detail: "请选择一份不超过 64 KB 的私钥"}
+			}
+			signer, err = parseSigner(sec.KeyData, sec.Passphrase)
+		} else {
+			signer, err = loadSigner(cfg.KeyPath, sec.Passphrase)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -94,6 +107,10 @@ func loadSigner(path, passphrase string) (ssh.Signer, error) {
 		return nil, err
 	}
 	defer clear(data)
+	return parseSigner(data, passphrase)
+}
+
+func parseSigner(data []byte, passphrase string) (ssh.Signer, error) {
 	if bytes.HasPrefix(data, []byte("PuTTY-User-Key-File")) {
 		return nil, &KeyError{PPK: true, Detail: "不支持 PuTTY .ppk 私钥，请用 PuTTYgen 转成 OpenSSH 格式"}
 	}

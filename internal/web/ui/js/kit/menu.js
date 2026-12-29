@@ -99,7 +99,7 @@ export function openMenu(anchor, items = [], opts = {}) {
     },
       it.icon ? h("span", { html: icon(it.icon) }) : null,
       it.lead || null,
-      h("span", { class: "k-menu-lbl" + (it.mono ? " k-mono" : ""), text: it.label }),
+      h("span", { class: "k-menu-lbl" + (it.mono ? " k-mono" : ""), lang: it.lang, text: it.label }),
       it.sub ? h("span", { class: "k-menu-sub" + (it.mono ? " k-mono" : ""), text: it.sub }) : null,
       tall ? h("span", { class: "k-menu-trail" }, it.trail || null) : null,
       it.checked ? h("span", { class: "k-menu-ck", html: icon("check") }) : null,
@@ -241,6 +241,11 @@ export function openMenu(anchor, items = [], opts = {}) {
   const onWinResize = () => closeMenu({ restoreFocus: false });
   const onOuterScroll = e => {
     if (e.target instanceof Node && menu.contains(e.target)) return;
+    // 聚焦按钮引发的滚动事件可能在菜单打开后才送达。锚点未移动时定位仍然有效。
+    if (opts.keepAtAnchor) {
+      const now = anchor.getBoundingClientRect();
+      if (now.x === rect.x && now.y === rect.y) return;
+    }
     closeMenu({ restoreFocus: false });
   };
 

@@ -1,0 +1,4 @@
+<!-- 由 tool/gen_icons.py 生成 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:angle="270" android:startColor="#fbf8f0" android:endColor="#e4ddcb"/>
+</shape>

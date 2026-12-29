@@ -26,6 +26,7 @@ import (
 
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/diskguard"
+	"minedeck/internal/msg"
 )
 
 // UA 下载和访问各家接口时带的 User-Agent（OpenFrp 的使用条款要求带上应用程序的 User-Agent）。格式照旧，只按系统换最后的系统名。
@@ -42,7 +43,7 @@ func userAgentFor(goos string) string {
 // ErrVerify 下载的内容没有通过哈希校验。和「下载不下来」不同：地址本身没坏，
 // 是拿回来的内容对不上给定的校验值（改动过的文件、坏 CDN 等）。
 // 调用方可以用 errors.Is 认出它，把这样的文件降级成「待用户处置」而不是整次失败。
-var ErrVerify = errors.New("哈希校验失败")
+var ErrVerify = msg.Errorf("download.hash", nil, "哈希校验失败")
 
 // downloadSite MineDeck 自己的下载镜像。主机名只写在这一处；软件更新的下载地址由官网的版本清单给出，不从这里拼。
 const downloadSite = "https://dl.minedeck.cn"
@@ -110,10 +111,10 @@ func stripCrossOriginReferer(req *http.Request, via []*http.Request) {
 func refuseRedirectSecrets(req *http.Request, via []*http.Request) error {
 	stripCrossOriginReferer(req, via)
 	if len(via) >= 10 {
-		return errors.New("重定向次数太多")
+		return msg.Errorf("download.tooMany", nil, "重定向次数太多")
 	}
 	if req.URL != nil && req.URL.User != nil {
-		return errors.New("重定向地址带了账号，已停止")
+		return msg.Errorf("download.redirect", nil, "重定向地址带了账号，已停止")
 	}
 	return nil
 }
@@ -166,10 +167,10 @@ func (m *multiHash) check(r Request) error {
 		return strings.EqualFold(hex.EncodeToString(h.Sum(nil)), want)
 	}
 	if r.SHA1 != "" && !eq(m.s1, r.SHA1) {
-		return fmt.Errorf("%w：SHA-1 校验失败", ErrVerify)
+		return msg.Errorf("download.sha1", msg.Args{"error": msg.Cause(ErrVerify)}, "%w：SHA-1 校验失败", ErrVerify)
 	}
 	if r.SHA256 != "" && !eq(m.s256, r.SHA256) {
-		return fmt.Errorf("%w：SHA-256 校验失败", ErrVerify)
+		return msg.Errorf("download.sha256", msg.Args{"error": msg.Cause(ErrVerify)}, "%w：SHA-256 校验失败", ErrVerify)
 	}
 	if r.MD5 != "" && !eq(m.m5, r.MD5) {
 		return fmt.Errorf("%w：MD5 校验失败", ErrVerify)
@@ -228,7 +229,7 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 	}
 	defer release()
 	if len(r.URLs) == 0 {
-		return errors.New("没有可用下载源")
+		return msg.Errorf("download.empty", nil, "没有可用下载源")
 	}
 	if verifyFile(r) {
 		if r.OnSource != nil {
@@ -374,12 +375,14 @@ type urlFail struct {
 // fetchFailError 多源都没下成。Error 给界面一行摘要（每个源的主机名和原因，原因不截断）；
 // Unwrap 仍是最后一个地址的原始错误，errors.Is 认得出哈希校验失败。每一次尝试的错误都留在 all 里，见 AnyFailure。
 type fetchFailError struct {
-	msg  string
-	last error
-	all  []error
+	message *msg.Message
+	msg     string
+	last    error
+	all     []error
 }
 
-func (e *fetchFailError) Error() string { return e.msg }
+func (e *fetchFailError) ErrorMessage() *msg.Message { return e.message }
+func (e *fetchFailError) Error() string              { return e.msg }
 
 func (e *fetchFailError) Unwrap() error { return e.last }
 
@@ -420,17 +423,23 @@ func HTTPStatus(err error) int {
 }
 
 func httpStatusHint(status int) string {
+	if m := httpStatusMessage(status); m != nil {
+		return m.Text
+	}
+	return ""
+}
+func httpStatusMessage(status int) *msg.Message {
 	switch status {
 	case 567: // 腾讯 EdgeOne 拦机器人时回的状态码
-		return "被源站 CDN 的机器人防护拦截"
+		return msg.New("download.cdn", nil, "被源站 CDN 的机器人防护拦截")
 	case 403: // 所有下载源共用这句话，单凭 403 断定不了是哪一种，只能把常见的几种都说到
-		return "源站拒绝访问：可能是机器人防护、链接失效或没有权限"
+		return msg.New("download.denied", nil, "源站拒绝访问：可能是机器人防护、链接失效或没有权限")
 	case 520, 521, 522, 523, 524:
-		return "源站故障或超时"
+		return msg.New("download.timeout", nil, "源站故障或超时")
 	case 404:
-		return "该源没有这个文件"
+		return msg.New("download.missing", nil, "该源没有这个文件")
 	default:
-		return ""
+		return nil
 	}
 }
 
@@ -438,6 +447,7 @@ func httpStatusHint(status int) string {
 func newFetchFail(fails []urlFail, tried []error) error {
 	seen := make(map[string]struct{}, len(fails))
 	parts := make([]string, 0, len(fails))
+	var reasons []*msg.Message
 	all := tried
 	if len(all) == 0 {
 		all = make([]error, 0, len(fails))
@@ -448,22 +458,36 @@ func newFetchFail(fails []urlFail, tried []error) error {
 	var last error
 	for _, f := range fails {
 		last = f.err
-		reason := compactReason(f.err)
+		safe := sanitizeNetErr(f.err)
+		reason := flattenReason(safe)
+		var detail any = reason
+		if safe != nil && safe.Error() == reason {
+			detail = msg.Cause(safe)
+		}
 		var statusErr *httpStatusError
 		if errors.As(f.err, &statusErr) {
-			if hint := httpStatusHint(statusErr.status); hint != "" {
+			if hintMsg := httpStatusMessage(statusErr.status); hintMsg != nil {
+				hint := hintMsg.Text
+				detail = msg.Sprintf("download.status", msg.Args{"status": detail, "hint": hintMsg}, "%s（%s）", reason, hint)
 				reason += "（" + hint + "）"
 			}
 		}
-		line := shortURL(f.url) + ": " + reason
+		host, hostArg := displayHost(f.url)
+		line := host + ": " + reason
 		if _, ok := seen[line]; ok {
 			continue
 		}
 		seen[line] = struct{}{}
 		parts = append(parts, line)
+		reasons = append(reasons, msg.Sprintf("download.failure", msg.Args{"host": hostArg, "reason": detail}, "%s: %s", host, reason))
 	}
+	summary := strings.Join(parts, "；")
+	failures := msg.List(reasons, func(first, rest any) *msg.Message {
+		return msg.Sprintf("download.failures", msg.Args{"first": first, "rest": rest}, "%s；%s", first, rest)
+	})
+	message := msg.Sprintf("download.exhausted", msg.Args{"failures": failures}, "多次尝试后仍下载失败（%s）", summary)
 	return &fetchFailError{
-		msg:  "多次尝试后仍下载失败（" + strings.Join(parts, "；") + "）",
+		msg: message.Text, message: message,
 		last: last,
 		all:  all,
 	}
@@ -471,12 +495,14 @@ func newFetchFail(fails []urlFail, tried []error) error {
 
 // netReasonError 去掉 *url.Error 外壳里的完整 URL（可能含账号、签名查询串），同时保留底层错误的 errors.Is / errors.As。
 type netReasonError struct {
-	msg string
-	err error
+	message *msg.Message
+	msg     string
+	err     error
 }
 
-func (e *netReasonError) Error() string { return e.msg }
-func (e *netReasonError) Unwrap() error { return e.err }
+func (e *netReasonError) ErrorMessage() *msg.Message { return e.message }
+func (e *netReasonError) Error() string              { return e.msg }
+func (e *netReasonError) Unwrap() error              { return e.err }
 
 func sanitizeNetErr(err error) error {
 	if err == nil {
@@ -495,14 +521,15 @@ func sanitizeNetErr(err error) error {
 		inner = next.Err
 	}
 	if inner == nil {
-		return errors.New("请求地址无效")
+		return msg.Errorf("download.invalid", nil, "请求地址无效")
 	}
-	msg := strings.Join(strings.Fields(inner.Error()), " ")
-	if strings.HasPrefix(msg, "failed to parse Location header") {
+	text := strings.Join(strings.Fields(inner.Error()), " ")
+	if strings.HasPrefix(text, "failed to parse Location header") {
 		// net/http 会把解析不了的跳转地址原样写进这句话，里面可能带账号和签名查询串
-		msg = "服务器给的跳转地址无效"
+		m := msg.New("download.malformed", nil, "服务器给的跳转地址无效")
+		return &netReasonError{msg: m.Text, err: inner, message: m}
 	}
-	return &netReasonError{msg: msg, err: inner}
+	return &netReasonError{msg: text, err: inner}
 }
 
 // compactReason 一个源的失败原因，压成一行。
@@ -511,20 +538,25 @@ func sanitizeNetErr(err error) error {
 // 原因在最后，截断正好把它截掉（磁盘满、文件被杀毒软件占用）。
 // 整句太长时隧道卡片自己会截（tunnel 的 setLastErr），控制台里留的是全文。
 func compactReason(err error) string {
+	return flattenReason(sanitizeNetErr(err))
+}
+
+func flattenReason(err error) string {
 	if err == nil {
 		return ""
 	}
-	err = sanitizeNetErr(err)
 	return strings.Join(strings.Fields(err.Error()), " ")
 }
 
-func shortURL(raw string) string {
+func shortURL(raw string) string { host, _ := displayHost(raw); return host }
+func displayHost(raw string) (string, any) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		// 解析不了就不要把原文写进日志：原文里可能有查询串或账号。
-		return "下载地址"
+		m := msg.New("download.redacted", nil, "下载地址")
+		return m.Text, m
 	}
-	return u.Host // Host 不含 userinfo
+	return u.Host, u.Host // Host 不含 userinfo
 }
 
 // parseContentRange 解析 HTTP 206 响应的 Content-Range（如 "bytes 1024-2047/4096" 或 "bytes 1024-2047/*"）。
@@ -704,7 +736,7 @@ func fetchOne(ctx context.Context, rawURL string, r Request, client *http.Client
 				if attempt == 0 {
 					continue
 				}
-				return errors.New("断点续传返回的字节范围与本地文件不一致")
+				return msg.Errorf("download.range", nil, "断点续传返回的字节范围与本地文件不一致")
 			}
 			resumed = true
 			fullTotal = crTotal
@@ -799,7 +831,7 @@ func fetchOne(ctx context.Context, rawURL string, r Request, client *http.Client
 				_ = os.Remove(part)
 				_ = os.Remove(metaPath)
 			}
-			return fmt.Errorf("下载不完整 (%d/%d 字节)", finalSize, fullTotal)
+			return msg.Errorf("download.incomplete", msg.Args{"received": finalSize, "expected": fullTotal}, "下载不完整 (%d/%d 字节)", finalSize, fullTotal)
 		}
 		if finalSize < r.MinSize {
 			_ = os.Remove(part)
@@ -807,7 +839,7 @@ func fetchOne(ctx context.Context, rawURL string, r Request, client *http.Client
 			if resumed && attempt == 0 {
 				continue
 			}
-			return fmt.Errorf("文件过小 (%d 字节)，疑似为错误页面", finalSize)
+			return msg.Errorf("download.small", msg.Args{"bytes": finalSize}, "文件过小 (%d 字节)，疑似为错误页面", finalSize)
 		}
 		if r.hasHash() {
 			if verr := verifyPartFile(part, r); verr != nil {
@@ -823,7 +855,7 @@ func fetchOne(ctx context.Context, rawURL string, r Request, client *http.Client
 		_ = os.Remove(metaPath)
 		return atomicfile.ReplaceContext(ctx, part, r.Dest)
 	}
-	return errors.New("下载未完成")
+	return msg.Errorf("download.unfinished", nil, "下载未完成")
 }
 
 // FetchJSON 依次尝试多个 URL 获取并解析 JSON。回了 200、内容却解析不了的（镜像的个别节点会给截断的文件，也可能回一页网页）
@@ -847,7 +879,7 @@ func fetchJSON(ctx context.Context, client *http.Client, urls []string, out any)
 		// 每个地址都解进一个新的值：类型对不上时 Unmarshal 会先填进去一部分，直接解进 out 的话，下一个地址的结果就和它混在一起
 		got := reflect.New(dst.Type().Elem())
 		if err := json.Unmarshal(b, got.Interface()); err != nil {
-			return fmt.Errorf("内容解析不了：%w", err)
+			return msg.Errorf("download.parse", msg.Args{"error": msg.Cause(err)}, "内容解析不了：%w", err)
 		}
 		dst.Elem().Set(got.Elem())
 		return nil
