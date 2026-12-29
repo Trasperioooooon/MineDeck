@@ -1260,6 +1260,7 @@ export async function mount(ctx, shell) {
     // 左栏：内存分配
     memGrid = createMemGrid({
       ctx,
+      settings: true,
       value: cur.xmx,
       ramMb: memCap.ramMb,
       availMb: memCap.availMb,

@@ -2,7 +2,6 @@ package inst
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,6 +9,7 @@ import (
 	"strings"
 
 	"minedeck/internal/linkmode"
+	"minedeck/internal/msg"
 	"minedeck/internal/serverprops"
 )
 
@@ -222,7 +222,7 @@ func LevelNameStrict(dir string) (string, error) {
 		return "world", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("读不了 server.properties，没法确定这台服务器用的是哪个世界：%w", err)
+		return "", msg.Errorf("start.config.unreadable", msg.Args{"error": msg.Cause(err)}, "读不了 server.properties，没法确定这台服务器用的是哪个世界：%w", err)
 	}
 	return levelNameOf(b), nil
 }

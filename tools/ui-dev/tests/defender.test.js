@@ -40,10 +40,10 @@ module.exports = {
     await page.click(".ss-def-btn", { force: true });
     t.eq(await page.evaluate(() => window.__def.calls), ["add"], "等确认时再点不该再交给宿主");
 
-    // 在确认窗口里选了「否」：照实写，不标黄
+    // 管理员确认未通过，不能推断用户的选择
     await done(page, { action: "add", kind: "cancelled", paths: TARGETS, msg: "未通过系统的管理员确认（选择了「否」，或确认已被取消）", detail: "x" });
-    await t.until(async () => (await lineOf(page)) === "未加入：在系统确认窗口中选择了「否」", () => lineOf(page));
-    t.eq(await page.evaluate(() => document.querySelector(".ss-ds").classList.contains("is-warn")), false, "选了「否」不标黄");
+    await t.until(async () => (await lineOf(page)) === "未加入：未通过管理员确认", () => lineOf(page));
+    t.eq(await page.evaluate(() => document.querySelector(".ss-ds").classList.contains("is-warn")), false, "未通过确认时不标黄");
     t.eq(await page.getAttribute(".ss-def-btn", "aria-disabled"), null, "结果回来以后键又能点");
 
     // 加完核对没生效（单位的策略）：框里一句，原因、手动做的路径和原文在悬停

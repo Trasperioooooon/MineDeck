@@ -1,0 +1,9 @@
+<!-- 由 tool/gen_icons.py 生成，图形与 Mac 菜单栏图标相同 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="18" android:viewportHeight="18">
+    <group android:translateX="0" android:translateY="0">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+            android:pathData="M9.00,1.20L15.90,4.85L9.00,8.50L2.10,4.85ZM2.10,6.35L8.30,9.63L8.30,16.53L2.10,13.25ZM3.22,8.60L7.18,10.70L7.18,12.01L3.22,9.91ZM3.22,10.87L7.18,12.97L7.18,14.28L3.22,12.18ZM15.90,6.35L9.70,9.63L9.70,16.53L15.90,13.25Z"/>
+    </group>
+</vector>

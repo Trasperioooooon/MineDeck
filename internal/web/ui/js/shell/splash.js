@@ -7,7 +7,7 @@
 // 「减少动态」打开时不播动画：直接显示拼好的图标和字标，第一页就绪即收。
 // 宿主已经显示过同样的画面时（Mac 重开时等待上次的服务器停止）也不从头播，第一页就绪以后照常淡出。
 
-import { h } from "../core/dom.js";
+import { h, tr } from "../core/dom.js";
 import { env } from "../core/env.js";
 import * as host from "../core/host.js";
 import { ms, reduced } from "../core/motion.js";
@@ -104,7 +104,7 @@ export function mountSplash(el, { pages } = {}) {
   const bar = h("div", { class: "splash-bar", "aria-hidden": "true" }, segs);
   if (resumed) bar.style.visibility = "hidden"; // 宿主的画面没有进度条和提示，只留出位置，图标和字标不移动
   const inner = h("div", { class: "splash-inner" }, logo, word, bar);
-  const skip = resumed ? "" : h("div", { class: "splash-skip", text: "点击任意处或按任意键跳过" });
+  const skip = resumed ? "" : h("div", { class: "splash-skip", text: tr("shell.skipSplash", "点击任意处或按任意键跳过") });
 
   el.classList.add("splash");
   el.classList.remove("splash-leave", "splash-fast");

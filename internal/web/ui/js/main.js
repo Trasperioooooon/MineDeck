@@ -8,6 +8,7 @@
 
 import { configure } from "./core/api.js";
 import { appInfo, servers } from "./core/data.js";
+import { loadPacks, tr, useLanguage } from "./core/dom.js";
 import { env } from "./core/env.js";
 import * as host from "./core/host.js";
 import { instant } from "./core/motion.js";
@@ -25,6 +26,25 @@ import { mountScale } from "./shell/scale.js";
 import { mountSplash } from "./shell/splash.js";
 import { mountTitlebar } from "./shell/titlebar.js";
 import { mountWallpaper, reloadWallpaper } from "./shell/wallpaper.js";
+
+if (window.__mdLanguage) {
+  try {
+    const module = await import("./core/i18n.js");
+    await module.loadPacks(["shell"]);
+    const { createPicker } = await import("./kit/language.js");
+    useLanguage(module, options => createPicker({ confirmLeave, askLeave, ...options }));
+  } catch {
+    document.documentElement.lang = "zh-CN";
+    delete window.__mdLanguage;
+  }
+  labelShell();
+}
+
+function labelShell() {
+  document.getElementById("dock").setAttribute("aria-label", tr("shell.mainNav", "主导航"));
+  document.getElementById("wnav").setAttribute("aria-label", tr("shell.wizardNav", "向导操作"));
+  document.getElementById("splash").setAttribute("aria-label", tr("shell.splash", "MineDeck 正在启动"));
+}
 
 const CURRENT_TOS_VERSION = 2;
 
@@ -66,10 +86,10 @@ configure({
   // 在同一个标签页里粘贴了带令牌的地址。没开着登录框就是本来就登录着：页面好好的，不重装，填了一半的（向导）留着
   newToken: () => { if (!finishLogin()) refreshShared(); },
   // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）
-  failedAfterLeave: e => { toastErr("操作失败", e); },
+  failedAfterLeave: e => { toastErr(tr("request.failed", "操作失败"), e); },
 });
 // 窗口版里打开外链失败：经右上角报错提示报出来
-host.onOpenURLFailed(e => { toastErr("无法打开链接", e); });
+host.onOpenURLFailed(e => { toastErr(tr("request.openLinkFailed", "无法打开链接"), e); });
 host.onDownloadDone(({ folder, error }) => {
   if (error) toastErr("下载失败", error);
   else toast(`已保存到 ${folder}`);
@@ -214,13 +234,14 @@ async function showWelcome(info, { df = false } = {}) {
   welcomeActive = true;
   try {
     const mod = await import("./pages/welcome/index.js");
-    await router.loadStyles(mod.styles || ["pages/welcome.css"]);
+    await Promise.all([router.loadStyles(mod.styles || ["pages/welcome.css"]), loadPacks(mod.packs)]);
     const hostEl = document.createElement("div");
     hostEl.className = "pg wl-pg";
     hostEl.tabIndex = -1;
     pages.replaceChildren(hostEl);
     mod.mountWelcome({
       el: hostEl,
+      labelShell,
       info,
       df,
       onDone: async () => {

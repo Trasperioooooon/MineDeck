@@ -22,6 +22,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
+	"minedeck/internal/msg"
 )
 
 // adoptiumMirrors 摆法相同的镜像站：<根>/<大版本>/<jre 或 jdk>/<架构>/<系统>/<文件名>。只收高校和教育网办的，个人办的加速站不收。
@@ -45,7 +46,7 @@ var (
 
 // errAdoptiumUnreachable Adoptium 的接口连不上（连接被拒、DNS 解析失败、超时，见 adoptiumDown）。
 // 看到它就不再问同一个主机的下一问，免得再空等一轮。
-var errAdoptiumUnreachable = errors.New("连不上 Adoptium 的接口")
+var errAdoptiumUnreachable = msg.Errorf("runtime.adoptium.unreachable", nil, "连不上 Adoptium 的接口")
 
 // adoptiumIndexWait 向 Adoptium 的接口要清单（校验值、下载地址）时每一问最多等多久。
 // 清单很小；国内连不上 api.adoptium.net 时不该让开服白等几分钟（普通下载是两轮、每轮 30 秒）。
@@ -81,7 +82,7 @@ func fromAdoptium(ctx context.Context, major int, dest string, logf func(string,
 			if gerr != nil {
 				return fmt.Errorf("%w；%v", err, gerr)
 			}
-			logf("Adoptium 的接口连不上，改用它在 GitHub 官方发布里的校验值")
+			logf("%s", msg.New("runtime.adoptium.mirror", nil, "Adoptium 的接口连不上，改用它在 GitHub 官方发布里的校验值"))
 			return installAdoptium(ctx, tries, dest, tgt.archiveExt, logf, fetch)
 		}
 		if len(pkgs) == 0 { // 接口回了话，只是没有这一种（或者回的不是清单）：接着问下一种
@@ -97,16 +98,18 @@ func fromAdoptium(ctx context.Context, major int, dest string, logf func(string,
 		return installAdoptium(ctx, planAdoptium(pkgs, lists, major, tgt, imageType, app.MirrorOnly()), dest, tgt.archiveExt, logf, fetch)
 	}
 	if lastErr != nil {
-		return fmt.Errorf("Adoptium 没有给出 Java %d 的 %s 版本：%w", major, tgt.label, lastErr)
+		return msg.Errorf("runtime.adoptium.failed", msg.Args{"javaMajor": msg.ID(major), "platform": platformLabel(tgt), "error": msg.Cause(lastErr)}, "Adoptium 没有给出 Java %d 的 %s 版本：%w", major, tgt.label, lastErr)
 	}
-	return fmt.Errorf("Adoptium 没有 Java %d 的 %s 版本", major, tgt.label)
+	return msg.Errorf("runtime.adoptium.unavailable", msg.Args{"javaMajor": msg.ID(major), "platform": platformLabel(tgt)}, "Adoptium 没有 Java %d 的 %s 版本", major, tgt.label)
 }
 
 // installAdoptium 依次试 tries，下成一份就解压到 dest。fetch 做其中一次下载（见 fetchAdoptium），返回压缩包的位置。
 func installAdoptium(ctx context.Context, tries []adoptiumTry, dest, ext string, logf func(string, ...any), fetch func(adoptiumTry) (string, error)) error {
 	var errs []error
 	for _, t := range tries {
-		if t.note != "" {
+		if t.noteMsg != nil {
+			logf("%s", t.noteMsg)
+		} else if t.note != "" {
 			logf("%s", t.note)
 		}
 		archivePath, err := fetch(t)
@@ -131,7 +134,7 @@ func noMoreTries(ctx context.Context, err error) bool {
 // fetchAdoptium 从 urls 里下载 pkg、核对官方校验值，返回压缩包的位置。urls 必须都是同一个文件：校验值只有一个。
 func fetchAdoptium(ctx context.Context, pkg adoptiumPkg, urls []string, logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc) (string, error) {
 	if !looksLikeSHA256(pkg.sha256) { // dl.Fetch 没给校验值就不核对：没有官方校验值的绝不能走到那里
-		return "", fmt.Errorf("%s 没有官方 SHA-256，不使用", pkg.name)
+		return "", msg.Errorf("runtime.adoptium.platform", msg.Args{"file": pkg.name}, "%s 没有官方 SHA-256，不使用", pkg.name)
 	}
 	hosts := make([]string, 0, len(urls))
 	for _, u := range urls {
@@ -139,13 +142,16 @@ func fetchAdoptium(ctx context.Context, pkg adoptiumPkg, urls []string, logf fun
 			hosts = append(hosts, p.Host)
 		}
 	}
-	logf("按 Adoptium 公布的 SHA-256 下载 %s（下载源：%s）", pkg.name, strings.Join(hosts, "、"))
+	sources := msg.List(hosts, func(first, rest any) *msg.Message {
+		return msg.Sprintf("runtime.hosts", msg.Args{"first": first, "rest": rest}, "%s、%s", first, rest)
+	})
+	logf("%s", msg.Sprintf("runtime.adoptium.checksum", msg.Args{"file": pkg.name, "sources": sources}, "按 Adoptium 公布的 SHA-256 下载 %s（下载源：%s）", pkg.name, strings.Join(hosts, "、")))
 	archivePath := filepath.Join(app.CacheDir, "java", pkg.name)
 	return archivePath, dl.Fetch(ctx, dl.Request{
 		URLs: urls, Dest: archivePath, SHA256: pkg.sha256, MinSize: javaMinZipSize,
 		Probe: app.ProbeCore(),
 		OnRetry: func(host string, err error) {
-			logf("从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试", host, pkg.name, err)
+			logf("%s", msg.Sprintf("runtime.adoptium.retry", msg.Args{"host": host, "file": pkg.name, "error": msg.Cause(err)}, "从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试", host, pkg.name, err))
 		},
 		OnSwitch: noteSwitch(pkg.name, logf, onSwitch),
 	}, prog)
@@ -168,19 +174,19 @@ func adoptiumViaGitHub(ctx context.Context, major int, tgt javaTarget, imageType
 		}
 	}
 	if len(pkgs) == 0 {
-		return nil, errors.New("镜像站的目录里也没有找到可用的压缩包")
+		return nil, msg.Errorf("runtime.adoptium.index", nil, "镜像站的目录里也没有找到可用的压缩包")
 	}
 	pkg := pickAdoptium(pkgs, lists)
 	cctx, cancel := context.WithTimeout(ctx, adoptiumIndexWait)
 	defer cancel()
 	text, err := dl.FetchBytesHTTPS(cctx, []string{pkg.link + ".sha256.txt"})
 	if err != nil {
-		return nil, fmt.Errorf("取不到 GitHub 官方发布里的校验值：%v", err)
+		return nil, msg.Errorf("runtime.adoptium.missingHash", msg.Args{"error": msg.Cause(err)}, "取不到 GitHub 官方发布里的校验值：%v", err)
 	}
 	// 内容是一行「<SHA-256>  <文件名>」
 	f := strings.Fields(string(text))
 	if len(f) != 2 || !looksLikeSHA256(f[0]) || strings.TrimPrefix(f[1], "*") != pkg.name {
-		return nil, fmt.Errorf("GitHub 官方发布里 %s 的校验文件内容不对", pkg.name)
+		return nil, msg.Errorf("runtime.adoptium.invalidHash", msg.Args{"file": pkg.name}, "GitHub 官方发布里 %s 的校验文件内容不对", pkg.name)
 	}
 	pkg.sha256 = strings.ToLower(f[0])
 	return planAdoptium([]adoptiumPkg{pkg}, lists, major, tgt, imageType, app.MirrorOnly()), nil
@@ -214,7 +220,7 @@ func gitHubLink(name string, major int, tgt javaTarget, imageType string) (link 
 // noteSwitch 给 dl.Request.OnSwitch 用：通过 logf 记录与 dl.SwitchLogger 相同的日志，再调用可选的 onSwitch 回调。
 func noteSwitch(name string, logf func(string, ...any), onSwitch SwitchFunc) func(from, to string, bytesPerSec int64) {
 	return func(from, to string, bytesPerSec int64) {
-		logf("%s", dl.SwitchLine(name, from, to, bytesPerSec))
+		logf("%s", dl.SwitchMessage(name, from, to, bytesPerSec))
 		if onSwitch != nil {
 			onSwitch(from, to)
 		}
@@ -223,9 +229,10 @@ func noteSwitch(name string, logf func(string, ...any), onSwitch SwitchFunc) fun
 
 // adoptiumTry 一次下载：同一个文件的几个候选地址，校验值就是这个文件自己的。note 是开始之前往任务日志里写的一句，可以为空。
 type adoptiumTry struct {
-	pkg  adoptiumPkg
-	urls []string
-	note string
+	noteMsg *msg.Message
+	pkg     adoptiumPkg
+	urls    []string
+	note    string
 }
 
 // planAdoptium 排出要依次试的几次下载，前一次的候选全没下成才试后一次。pkgs 是官方清单，最新的在最前；
@@ -250,26 +257,26 @@ func planAdoptium(pkgs []adoptiumPkg, lists []map[string]bool, major int, tgt ja
 		return append(urls, unread...)
 	}
 	var tries []adoptiumTry
-	add := func(p adoptiumPkg, note string) {
+	add := func(p adoptiumPkg, note *msg.Message) {
 		urls := mirrors(p)
 		if !mirrorOnly {
 			urls = append(urls, p.link)
 		}
 		if len(urls) > 0 {
-			tries = append(tries, adoptiumTry{pkg: p, urls: urls, note: note})
+			tries = append(tries, adoptiumTry{pkg: p, urls: urls, noteMsg: note})
 		}
 	}
 	best, latest := pickAdoptium(pkgs, lists), pkgs[0]
-	add(best, "")
+	add(best, nil)
 	if latest.name != best.name {
-		add(latest, fmt.Sprintf("%s 没有下载成功，改为下载官方最新的 %s", best.name, latest.name))
+		add(latest, msg.Sprintf("runtime.adoptium.noDownload", msg.Args{"failedFile": best.name, "latestFile": latest.name}, "%s 没有下载成功，改为下载官方最新的 %s", best.name, latest.name))
 	}
 	if mirrorOnly {
-		note := "国内镜像站都没有下载成功，最后改用 Adoptium 官方地址"
+		note := msg.New("runtime.adoptium.noMirror", nil, "国内镜像站都没有下载成功，最后改用 Adoptium 官方地址")
 		if len(tries) == 0 {
-			note = fmt.Sprintf("国内镜像站没有 %s，改用 Adoptium 官方地址", latest.name)
+			note = msg.Sprintf("runtime.adoptium.absent", msg.Args{"file": latest.name}, "国内镜像站没有 %s，改用 Adoptium 官方地址", latest.name)
 		}
-		tries = append(tries, adoptiumTry{pkg: latest, urls: []string{latest.link}, note: note})
+		tries = append(tries, adoptiumTry{pkg: latest, urls: []string{latest.link}, noteMsg: note})
 	}
 	return tries
 }
@@ -356,7 +363,7 @@ func adoptiumPackages(ctx context.Context, major int, tgt javaTarget, imageType 
 		}
 		seen[p.Name] = true
 		if !looksLikeSHA256(p.Checksum) {
-			logf("Adoptium 没有给出 %s 的 SHA-256，跳过这一份", p.Name)
+			logf("%s", msg.Sprintf("runtime.adoptium.invalid", msg.Args{"file": p.Name}, "Adoptium 没有给出 %s 的 SHA-256，跳过这一份", p.Name))
 			return
 		}
 		pkgs = append(pkgs, adoptiumPkg{name: p.Name, sha256: strings.ToLower(p.Checksum), link: p.Link})

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"minedeck/internal/modinfo"
+	"minedeck/internal/msg"
 )
 
 // rules 规则库第一版（设计文档 §5.3 的 13 类），按顺序检查。每条规则都有 testdata 里的正例和反例。
@@ -839,42 +840,42 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 
 	f := &Finding{
 		Rule:     "java-broken",
-		Title:    "Java 无法启动",
+		TitleMsg: msg.New("diagnostic.java.broken", nil, "Java 无法启动"),
 		Evidence: c.evidence(hit),
 	}
 	if portable && major > 0 {
 		f.JavaBroken = &JavaBroken{Major: major}
-		why := "文件可能已被杀毒软件删除或磁盘异常"
-		if hostOS == "linux" {
-			why = "文件可能被误删或磁盘异常"
+		why := msg.New("diagnostic.java.removed", nil, "文件可能已被杀毒软件删除或磁盘异常")
+		if hostOS == "linux" || (c.web && hostOS == "darwin") {
+			why = msg.New("diagnostic.java.missing", nil, "文件可能被误删或磁盘异常")
 		}
 		if missingPart != "" {
-			f.Summary = fmt.Sprintf("MineDeck 下载的 Java %d 缺少 %s，%s", major, missingPart, why)
+			f.SummaryMsg = msg.Sprintf("diagnostic.java.missingPart", msg.Args{"javaMajor": msg.ID(major), "missingFile": missingPart, "reason": why}, "MineDeck 下载的 Java %d 缺少 %s，%s", major, missingPart, why)
 		} else {
-			f.Summary = fmt.Sprintf("MineDeck 下载的 Java %d 无法启动，%s", major, why)
+			f.SummaryMsg = msg.Sprintf("diagnostic.java.cannotRun", msg.Args{"javaMajor": msg.ID(major), "reason": why}, "MineDeck 下载的 Java %d 无法启动，%s", major, why)
 		}
-		f.Fixes = []string{
-			fmt.Sprintf("重新下载 Java %d：先下载至临时位置，检查通过后再替换，服务器设置无需修改", major),
-			"或在「设置 → 启动与内存」中更换其他 Java",
+		f.FixesMsg = []*msg.Message{
+			msg.Sprintf("diagnostic.java.redownload", msg.Args{"javaMajor": msg.ID(major)}, "重新下载 Java %d：先下载至临时位置，检查通过后再替换，服务器设置无需修改", major),
+			msg.New("diagnostic.java.replace", nil, "或在「设置 → 启动与内存」中更换其他 Java"),
 		}
 		if c.in.Temp {
-			f.Fixes = []string{fmt.Sprintf("在「设置 → Java 运行时」中重新下载 Java %d", major)}
+			f.FixesMsg = []*msg.Message{msg.Sprintf("diagnostic.java.tempDownload", msg.Args{"major": msg.ID(major)}, "在「设置 → Java 运行时」中重新下载 Java %d", major)}
 		}
 	} else {
-		source := "这台服务器配置的本机 Java"
-		fix := "在「设置 → 启动与内存」中更换其他 Java（可选用或自动下载 MineDeck 的 Java 运行时）"
+		source := msg.New("diagnostic.java.source", nil, "这台服务器配置的本机 Java")
+		fix := msg.New("diagnostic.java.select", nil, "在「设置 → 启动与内存」中更换其他 Java（可选用或自动下载 MineDeck 的 Java 运行时）")
 		if c.in.Temp {
-			source = "开服验证使用的 Java"
-			fix = "在「设置 → Java 运行时」中检查 MineDeck 下载的 Java"
+			source = msg.New("diagnostic.java.tempSource", nil, "开服验证使用的 Java")
+			fix = msg.New("diagnostic.java.tempSelect", nil, "在「设置 → Java 运行时」中检查 MineDeck 下载的 Java")
 		}
-		if missingPart != "" && hostOS == "linux" {
-			f.Summary = fmt.Sprintf("%s 缺少 %s，文件可能被误删或已损坏", source, missingPart)
+		if missingPart != "" && (hostOS == "linux" || (c.web && hostOS == "darwin")) {
+			f.SummaryMsg = msg.Sprintf("diagnostic.java.missingLinux", msg.Args{"javaSource": source, "missingFile": missingPart}, "%s 缺少 %s，文件可能被误删或已损坏", source, missingPart)
 		} else if missingPart != "" {
-			f.Summary = fmt.Sprintf("%s 缺少 %s，文件可能已被杀毒软件删除或损坏", source, missingPart)
+			f.SummaryMsg = msg.Sprintf("diagnostic.java.missingOther", msg.Args{"javaSource": source, "missingFile": missingPart}, "%s 缺少 %s，文件可能已被杀毒软件删除或损坏", source, missingPart)
 		} else {
-			f.Summary = source + " 无法启动，运行时文件可能已损坏或被删除"
+			f.SummaryMsg = msg.Sprintf("diagnostic.java.corrupt", msg.Args{"source": source}, "%s 无法启动，运行时文件可能已损坏或被删除", source)
 		}
-		f.Fixes = []string{fix}
+		f.FixesMsg = []*msg.Message{fix}
 	}
 	return f
 }
@@ -915,19 +916,19 @@ var coreMainClasses = map[string][]string{
 }
 
 const (
-	legacyForgeASM  = "org.objectweb.asm.Type"
-	missingCoreLibs = "找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除"
+	legacyForgeASM = "org.objectweb.asm.Type"
 )
 
 func ruleCoreBroken(c *ruleCtx) *Finding {
-	at, summary := -1, ""
+	at := -1
+	var summary *msg.Message
 	for _, re := range []*regexp.Regexp{coreArgsFileRe, coreJarAccessRe, coreJarCorruptRe} {
 		if idx := c.find(re); len(idx) > 0 {
 			at = idx[0]
 			file := strings.TrimSpace(re.FindStringSubmatch(c.ls[at].text)[1])
-			summary = fmt.Sprintf("找不到启动文件 %s，核心可能没有装完整，或文件已被删除", file)
+			summary = msg.Sprintf("diagnostic.file", msg.Args{"file": file}, "找不到启动文件 %s，核心可能没有装完整，或文件已被删除", file)
 			if re == coreJarCorruptRe {
-				summary = fmt.Sprintf("启动文件 %s 已损坏，无法打开", file)
+				summary = msg.Sprintf("diagnostic.damaged", msg.Args{"file": file}, "启动文件 %s 已损坏，无法打开", file)
 			}
 			break
 		}
@@ -936,9 +937,9 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 		var cls string
 		if at, cls = c.missingMainClass(); at >= 0 {
 			if cls == legacyForgeASM {
-				summary = missingCoreLibs
+				summary = msg.New("diagnostic.library", nil, "找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除")
 			} else {
-				summary = fmt.Sprintf("找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏", cls)
+				summary = msg.Sprintf("diagnostic.core", msg.Args{"className": cls}, "找不到核心的启动类 %s，核心的依赖库可能缺失或已损坏", cls)
 			}
 		}
 	}
@@ -948,17 +949,27 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 	if at < 0 {
 		return nil
 	}
-	fixes := []string{"重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变"}
-	if hostOS != "linux" { // Linux 上没有杀毒软件删文件这回事，不提排除项
-		fixes = append(fixes, "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装")
+	fixes := []*msg.Message{msg.New("diagnostic.reinstall", nil, "重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变")}
+	if c.web {
+		switch c.reinstall {
+		case NoReinstall:
+			fixes = nil
+		case ReplaceFiles:
+			fixes[0] = msg.New("diagnostic.reinstallPlain", nil, "重新安装核心：只重新下载并替换核心文件，存档、模组、插件与配置保持不变")
+		case ReplaceProxy:
+			fixes[0] = msg.New("diagnostic.reinstallProxy", nil, "重新安装核心：只重新下载并替换核心文件，插件与配置保持不变")
+		}
+	}
+	if len(fixes) > 0 && hostOS != "linux" { // 不能重装时也不能建议排除后再重装
+		fixes = append(fixes, msg.New("diagnostic.antivirus", nil, "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装"))
 	}
 	return &Finding{
 		Rule:       "core-broken",
-		Title:      "核心文件缺失或已损坏",
-		Summary:    summary,
+		TitleMsg:   msg.New("diagnostic.missing", nil, "核心文件缺失或已损坏"),
+		SummaryMsg: summary,
 		Evidence:   c.evidence([]int{at}),
 		CoreBroken: true,
-		Fixes:      fixes,
+		FixesMsg:   fixes,
 	}
 }
 
@@ -1020,19 +1031,19 @@ func (c *ruleCtx) missingMainClass() (int, string) {
 // forgeMissingFiles Forge 1.13–1.16.5 自己报的核心文件缺失：启动器 ServerMain 找不到依赖库（forgeNeedInstallerRe），
 // 或者 FML 找不到 universal jar、处理器生成的那几个 jar（fmlMissingCoreRe）。这几句只有 Forge 打，别的核心不认。
 // 返回那一行的下标和结论的说法，没有时下标是 -1。
-func (c *ruleCtx) forgeMissingFiles() (int, string) {
+func (c *ruleCtx) forgeMissingFiles() (int, *msg.Message) {
 	if c.in.Core != "forge" {
-		return -1, ""
+		return -1, nil
 	}
 	if idx := c.find(forgeNeedInstallerRe); len(idx) > 0 {
-		return idx[0], missingCoreLibs
+		return idx[0], msg.New("diagnostic.library", nil, "找不到核心启动要用的依赖库，核心可能没有装完整，或文件已被删除")
 	}
 	if idx := c.find(fmlMissingCoreRe); len(idx) > 0 {
 		file := strings.TrimRight(fmlMissingCoreRe.FindStringSubmatch(c.ls[idx[0]].text)[1], `\/`)
 		file = file[strings.LastIndexAny(file, `\/`)+1:] // 只说文件名：路径是这台电脑上服务器文件夹的绝对路径
-		return idx[0], fmt.Sprintf("找不到核心文件 %s，核心可能没有装完整，或文件已被删除", file)
+		return idx[0], msg.Sprintf("diagnostic.missingFile", msg.Args{"file": file}, "找不到核心文件 %s，核心可能没有装完整，或文件已被删除", file)
 	}
-	return -1, ""
+	return -1, nil
 }
 
 func extractDiagRelPath(full string) string {
@@ -1082,9 +1093,9 @@ func (c *ruleCtx) followJava(dotted bool) string {
 const tempJava = "开服验证使用 MineDeck 按 Minecraft 版本选定的 Java，不能在此更换；正式开服时请使用"
 
 // switchJava 要 Java need 或更高时的修法：指到能下载的、满足要求的那一版。
-func (c *ruleCtx) switchJava(need int) string {
+func (c *ruleCtx) switchJava(need int) *msg.Message {
 	if c.in.Temp {
-		return fmt.Sprintf("%s Java %d 或更高版本", tempJava, need)
+		return msg.Sprintf("diagnostic.tempJava", msg.Args{"major": msg.ID(need)}, "开服验证使用 MineDeck 按 Minecraft 版本选定的 Java，不能在此更换；正式开服时请使用 Java %d 或更高版本", need)
 	}
 	downloads := javaDownloads
 	if hostOS == "darwin" {
@@ -1093,11 +1104,11 @@ func (c *ruleCtx) switchJava(need int) string {
 	i := slices.IndexFunc(downloads, func(v int) bool { return v >= need })
 	switch {
 	case i < 0:
-		return fmt.Sprintf("请将此服务器切换为 Java %d 或更高版本（MineDeck 的下载列表里没有这样的版本，需自行安装）", need)
+		return msg.Sprintf("diagnostic.switchJava", msg.Args{"requiredJava": msg.ID(need)}, "请将此服务器切换为 Java %d 或更高版本（MineDeck 的下载列表里没有这样的版本，需自行安装）", need)
 	case downloads[i] > need:
-		return fmt.Sprintf("请将此服务器切换为 Java %d 或更高版本（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java %d）", need, downloads[i])
+		return msg.Sprintf("diagnostic.useJava", msg.Args{"requiredJava": msg.ID(need), "availableJava": msg.ID(downloads[i])}, "请将此服务器切换为 Java %d 或更高版本（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java %d）", need, downloads[i])
 	}
-	return fmt.Sprintf("请将此服务器切换为 Java %d（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）", need)
+	return msg.Sprintf("diagnostic.selectJava", msg.Args{"requiredJava": msg.ID(need)}, "请将此服务器切换为 Java %d（可在「设置 → 启动与内存」中使用 MineDeck 下载的 Java）", need)
 }
 
 func ruleJava(c *ruleCtx) *Finding {
@@ -1106,17 +1117,17 @@ func ruleJava(c *ruleCtx) *Finding {
 		need, _ := strconv.Atoi(m[2])
 		have, _ := strconv.Atoi(m[3])
 		need, have = need-44, have-44 // 类文件版本 52 是 Java 8，61 是 Java 17，65 是 Java 21
-		return &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx),
-			Summary: fmt.Sprintf("%s 需要 Java %d 或更高版本，当前使用的是 Java %d", strings.ReplaceAll(m[1], "/", "."), need, have),
-			Fixes:   []string{c.switchJava(need)}}
+		return &Finding{Rule: "java-version", TitleMsg: msg.New("diagnostic.version", nil, "Java 版本不对"), Evidence: c.evidence(idx),
+			SummaryMsg: msg.Sprintf("diagnostic.needsJava", msg.Args{"className": strings.ReplaceAll(m[1], "/", "."), "requiredJava": msg.ID(need), "currentJava": msg.ID(have)}, "%s 需要 Java %d 或更高版本，当前使用的是 Java %d", strings.ReplaceAll(m[1], "/", "."), need, have),
+			FixesMsg:   []*msg.Message{c.switchJava(need)}}
 	}
 	if idx := c.find(urlLoaderRe); len(idx) > 0 {
-		return &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx),
+		return &Finding{Rule: "java-version", TitleMsg: msg.New("diagnostic.version", nil, "Java 版本不对"), Evidence: c.evidence(idx),
 			Summary: "旧版 Forge（1.16.5 及更早）仅支持 Java 8，当前使用的 Java 版本过高",
 			Fixes:   []string{"请将此服务器切换为 Java 8"}}
 	}
 	if idx := c.find(featureRe); len(idx) > 0 {
-		f := &Finding{Rule: "java-version", Title: "Java 版本不对", Evidence: c.evidence(idx)}
+		f := &Finding{Rule: "java-version", TitleMsg: msg.New("diagnostic.version", nil, "Java 版本不对"), Evidence: c.evidence(idx)}
 		var mods []string
 		need := ""
 		for _, i := range idx {
@@ -1146,13 +1157,13 @@ func ruleJava(c *ruleCtx) *Finding {
 			opts = append(opts, m[1]+m[2])
 		}
 		opts = uniq(opts)
-		fix := "在「设置 → 启动与内存」中移除这些 JVM 参数，或更换支持它们的 Java 版本"
+		fix := msg.New("diagnostic.removeJvm", nil, "在「设置 → 启动与内存」中移除这些 JVM 参数，或更换支持它们的 Java 版本")
 		if c.in.Temp {
-			fix = "正式开服时移除这些 JVM 参数，或更换支持它们的 Java 版本"
+			fix = msg.New("diagnostic.tempJvm", nil, "正式开服时移除这些 JVM 参数，或更换支持它们的 Java 版本")
 		}
-		return &Finding{Rule: "jvm-option", Title: "JVM 参数不被支持", Evidence: c.evidence(append(idx, c.find(noJVMRe)...)),
-			Summary: "当前 Java 不支持这些启动参数，Java 虚拟机未能启动：" + strings.Join(opts, " "),
-			Fixes:   []string{fix}}
+		return &Finding{Rule: "jvm-option", TitleMsg: msg.New("diagnostic.flags", nil, "JVM 参数不被支持"), Evidence: c.evidence(append(idx, c.find(noJVMRe)...)),
+			SummaryMsg: msg.Sprintf("diagnostic.unsupported", msg.Args{"options": strings.Join(opts, " ")}, "当前 Java 不支持这些启动参数，Java 虚拟机未能启动：%s", strings.Join(opts, " ")),
+			FixesMsg:   []*msg.Message{fix}}
 	}
 	return nil
 }
@@ -1186,7 +1197,7 @@ func (c *ruleCtx) fabricJava() *Finding {
 	if len(idx) == 0 {
 		return nil
 	}
-	f := &Finding{Rule: "java-version", Title: "Java 版本不对", Mods: uniq(mods), Details: uniq(details), Evidence: c.evidence(idx)}
+	f := &Finding{Rule: "java-version", TitleMsg: msg.New("diagnostic.version", nil, "Java 版本不对"), Mods: uniq(mods), Details: uniq(details), Evidence: c.evidence(idx)}
 	for _, id := range f.Mods {
 		f.Files = append(f.Files, c.modFile(id))
 	}
@@ -1194,7 +1205,8 @@ func (c *ruleCtx) fabricJava() *Finding {
 	who := strings.Join(f.Mods, "、")
 	if onlyMin {
 		f.Summary = fmt.Sprintf("%s 需要 Java %d 或更高版本，当前使用的是 Java %s", who, need, have)
-		f.Fixes = []string{c.switchJava(need)}
+		f.FixesMsg = []*msg.Message{c.switchJava(need)}
+		f.Fixes = []string{f.FixesMsg[0].Text}
 	} else {
 		f.Summary = fmt.Sprintf("%s 要求的 Java 版本和当前使用的 Java %s 不符", who, have)
 		f.Fixes = []string{c.followJava(dotted)}
@@ -1222,22 +1234,22 @@ func rulePort(c *ruleCtx) *Finding {
 			port, _ = strconv.Atoi(m[2])
 		}
 	}
-	f := &Finding{Rule: "port-in-use", Title: "端口被占", Evidence: c.evidence(idx)}
-	what, portKey := "服务器的端口", "server-port"
+	f := &Finding{Rule: "port-in-use", TitleMsg: msg.New("diagnostic.port.busy", nil, "端口被占"), Evidence: c.evidence(idx)}
+	what, portKey := msg.New("diagnostic.port.name", nil, "服务器的端口"), "server-port"
 	for _, i := range c.find(queryRe) {
 		kind := queryRe.FindStringSubmatch(c.ls[i].text)[1]
-		what = map[string]string{"query": "查询（query）端口", "rcon": "远程控制（RCON）端口", "RCON": "远程控制（RCON）端口"}[kind]
+		what = map[string]*msg.Message{"query": msg.New("diagnostic.port.query", nil, "查询（query）端口"), "rcon": msg.New("diagnostic.port.rcon", nil, "远程控制（RCON）端口")}[strings.ToLower(kind)]
 		portKey = strings.ToLower(kind) + ".port"
 		f.Evidence = c.evidence(append([]int{i}, idx...))
 	}
 	if port > 0 && portKey == "server-port" {
-		f.Summary = fmt.Sprintf("端口 %d 已被占用，服务器无法绑定（可能存在未关闭的残留进程、端口重复或被其他程序占用）", port)
+		f.SummaryMsg = msg.Sprintf("diagnostic.port.occupied", msg.Args{"port": msg.ID(port)}, "端口 %d 已被占用，服务器无法绑定（可能存在未关闭的残留进程、端口重复或被其他程序占用）", port)
 	} else {
-		f.Summary = what + "已被占用（可能存在未关闭的残留进程、端口重复或被其他程序占用）"
+		f.SummaryMsg = msg.Sprintf("diagnostic.port.inUse", msg.Args{"portName": what}, "%s已被占用（可能存在未关闭的残留进程、端口重复或被其他程序占用）", what)
 	}
-	f.Fixes = []string{"排查并关闭占用该端口的程序", "或在 server.properties 中将 server-port 修改为其他端口（如 25566），好友连接时需同步更换端口"}
+	f.FixesMsg = []*msg.Message{msg.New("diagnostic.port.close", nil, "排查并关闭占用该端口的程序"), msg.New("diagnostic.port.change", nil, "或在 server.properties 中将 server-port 修改为其他端口（如 25566），好友连接时需同步更换端口")}
 	if portKey != "server-port" { // 查询和 RCON 的端口跟玩家进服无关：改它，好友不用换地址
-		f.Fixes[1] = "或在 server.properties 中将 " + portKey + " 修改为其他空闲端口，好友连接地址无需变更"
+		f.FixesMsg[1] = msg.Sprintf("diagnostic.port.changeOther", msg.Args{"key": portKey}, "或在 server.properties 中将 %s 修改为其他空闲端口，好友连接地址无需变更", portKey)
 	}
 	return f
 }
@@ -1251,19 +1263,19 @@ var (
 
 func ruleMemory(c *ruleCtx) *Finding {
 	if idx := c.find(reserveRe); len(idx) > 0 {
-		f := &Finding{Rule: "out-of-memory", Title: "内存不够", Evidence: c.evidence(idx)}
-		f.Summary = "最大内存设置过高，本机可用内存不足，Java 虚拟机未能启动"
+		f := &Finding{Rule: "out-of-memory", TitleMsg: msg.New("diagnostic.memory.title", nil, "内存不够"), Evidence: c.evidence(idx)}
+		f.SummaryMsg = msg.New("diagnostic.memory.reserve", nil, "最大内存设置过高，本机可用内存不足，Java 虚拟机未能启动")
 		if c.in.Temp {
-			f.Fixes = []string{"在「验证设置」中调小内存"}
-		} else if s := c.suggestMB(false); s > 0 {
-			f.Fixes = []string{fmt.Sprintf("将最大内存调低至 %d MB 左右（当前 %d MB，本机可用约 %d MB）", s, c.in.XmxMB, c.in.AvailMB)}
-		} else {
-			f.Fixes = []string{"在「设置 → 启动与内存」中调小最大内存，低于本机可用内存 1–2 GB"}
+			f.FixesMsg = []*msg.Message{msg.New("diagnostic.memory.temp", nil, "在「验证设置」中调小内存")}
+		} else if s := c.suggestMB(false); s > 0 && (!c.web || s < c.in.XmxMB) {
+			f.FixesMsg = []*msg.Message{msg.Sprintf("diagnostic.memory.lower", msg.Args{"suggested": s, "current": c.in.XmxMB, "available": c.in.AvailMB}, "将最大内存调低至 %d MB 左右（当前 %d MB，本机可用约 %d MB）", s, c.in.XmxMB, c.in.AvailMB)}
+		} else if !c.web || s == 0 {
+			f.FixesMsg = []*msg.Message{msg.New("diagnostic.memory.lowerHint", nil, "在「设置 → 启动与内存」中调小最大内存，低于本机可用内存 1–2 GB")}
 		}
 		if hostOS == "linux" { // 服务器上一般没有浏览器、游戏客户端
-			f.Fixes = append(f.Fixes, "关闭这台服务器上占用内存较多的程序后再启动")
+			f.FixesMsg = append(f.FixesMsg, msg.New("diagnostic.memory.linux", nil, "关闭这台服务器上占用内存较多的程序后再启动"))
 		} else {
-			f.Fixes = append(f.Fixes, "关闭占用内存较多的程序（如浏览器、游戏客户端）后再启动")
+			f.FixesMsg = append(f.FixesMsg, msg.New("diagnostic.memory.desktop", nil, "关闭占用内存较多的程序（如浏览器、游戏客户端）后再启动"))
 		}
 		return f
 	}
@@ -1272,24 +1284,26 @@ func ruleMemory(c *ruleCtx) *Finding {
 		return nil
 	}
 	kind := oomRe.FindStringSubmatch(c.ls[idx[0]].text)[1]
-	f := &Finding{Rule: "out-of-memory", Title: "内存不够", Evidence: c.evidence(idx)}
+	f := &Finding{Rule: "out-of-memory", TitleMsg: msg.New("diagnostic.memory.heapTitle", nil, "内存不够"), Evidence: c.evidence(idx)}
 	if kind == "Metaspace" {
-		f.Summary = "类元数据空间（Metaspace）用完了：模组太多，或者 JVM 参数里给 Metaspace 设了上限"
-		f.Fixes = []string{"在「设置 → 启动与内存」里去掉 -XX:MaxMetaspaceSize 这类限制", "同时适当调高最大内存"}
+		f.SummaryMsg = msg.New("diagnostic.memory.metaspace", nil, "类元数据空间（Metaspace）用完了：模组太多，或者 JVM 参数里给 Metaspace 设了上限")
+		f.FixesMsg = []*msg.Message{msg.New("diagnostic.memory.removeLimit", nil, "在「设置 → 启动与内存」里去掉 -XX:MaxMetaspaceSize 这类限制"), msg.New("diagnostic.memory.increase", nil, "同时适当调高最大内存")}
 		if c.in.Temp {
-			f.Fixes[0] = "正式开服时去掉 -XX:MaxMetaspaceSize 这类限制"
+			f.FixesMsg[0] = nil
+			f.Fixes = []string{"正式开服时去掉 -XX:MaxMetaspaceSize 这类限制"}
 		}
 		return f
 	}
-	f.Summary = fmt.Sprintf("服务器运行中内存用完了（%s），最大内存设得太小", kind)
+	f.SummaryMsg = msg.Sprintf("diagnostic.memory.exhausted", msg.Args{"oomKind": kind}, "服务器运行中内存用完了（%s），最大内存设得太小", kind)
 	if c.in.Temp {
 		f.Fixes = []string{"在「验证设置」中调高内存（模组服一般 6–8 GB）"}
+		f.FixesMsg = []*msg.Message{nil}
 	} else if s := c.suggestMB(true); s > 0 {
-		f.Fixes = []string{fmt.Sprintf("把最大内存调到 %d MB（现在是 %d MB，本机共 %d MB）", s, c.in.XmxMB, c.in.RAMMB)}
+		f.FixesMsg = []*msg.Message{msg.Sprintf("diagnostic.memory.raise", msg.Args{"suggested": s, "current": c.in.XmxMB, "total": c.in.RAMMB}, "把最大内存调到 %d MB（现在是 %d MB，本机共 %d MB）", s, c.in.XmxMB, c.in.RAMMB)}
 	} else {
-		f.Fixes = []string{"在「设置 → 启动与内存」里调高最大内存（模组服一般 6–8 GB）"}
+		f.FixesMsg = []*msg.Message{msg.New("diagnostic.memory.raiseHint", nil, "在「设置 → 启动与内存」里调高最大内存（模组服一般 6–8 GB）")}
 	}
-	f.Fixes = append(f.Fixes, "装了很多模组或者在跑大范围地形生成的话，再预留一些")
+	f.FixesMsg = append(f.FixesMsg, msg.New("diagnostic.memory.extra", nil, "装了很多模组或者在跑大范围地形生成的话，再预留一些"))
 	return f
 }
 
@@ -1358,10 +1372,10 @@ func ruleEULA(c *ruleCtx) *Finding {
 	if len(idx) == 0 {
 		return nil
 	}
-	return &Finding{Rule: "eula", Title: "没同意 EULA", Evidence: c.evidence(idx),
-		Summary: "服务器要求先同意 Minecraft EULA（最终用户许可协议）才能运行",
-		Fixes: []string{"请阅读 https://aka.ms/MinecraftEULA ；若同意协议，请手动将服务器文件夹下 eula.txt 中的 eula=false 改为 eula=true 后重新启动",
-			"这一步只能由你自己决定，AI 不能替你同意"}}
+	return &Finding{Rule: "eula", TitleMsg: msg.New("diagnostic.eulaLicense", nil, "没同意 EULA"), Evidence: c.evidence(idx),
+		SummaryMsg: msg.New("diagnostic.eula", nil, "服务器要求先同意 Minecraft EULA（最终用户许可协议）才能运行"),
+		FixesMsg: []*msg.Message{msg.New("diagnostic.openEula", nil, "请阅读 https://aka.ms/MinecraftEULA ；若同意协议，请手动将服务器文件夹下 eula.txt 中的 eula=false 改为 eula=true 后重新启动"),
+			msg.New("diagnostic.confirmEula", nil, "这一步只能由你自己决定，AI 不能替你同意")}}
 }
 
 // ---------- 12 好友进不来（模组对不上） ----------
