@@ -97,7 +97,16 @@ host.onDownloadDone(({ folder, error }) => {
 host.handOffLinks();
 host.guardDrops();
 // 关窗口、从托盘退出、按刷新键以前要问的：正看着的云服务器那一页有没保存的修改、在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
-const confirmLeave = async o => await cloud.confirmLeave(o) && router.confirmLeave(o);
+let windowAsk = null;
+async function confirmLeave({ onAsk }) {
+  // 两页的上传都要等到整窗离开才中断。询问另一页时上传失败，也要撤销这次关窗或刷新。
+  const watch = { onAsk(box) { windowAsk = box; onAsk(box); } };
+  try {
+    return await cloud.confirmLeave(watch) && await router.confirmLeave(watch);
+  } finally {
+    windowAsk = null;
+  }
+}
 installCloseAsk({ confirmLeave, onStay: () => cloud.stay() });
 
 installTip();
@@ -113,11 +122,15 @@ if (env.isWindow) router.loadStyles(["parts/cloud-shell.css"]).catch(reportError
 // 引导页（包括同意协议以后的排除项那一页）还开着时也算没走完：那时主路由还没起，胶囊里的「管理云服务器…」会落空（12-19 Codex 审查）
 // 关窗以前要不要先来问：本机这一页在上传（路由报的）、框里那一页在上传或有没保存的修改（外壳报的），合起来告诉宿主
 const held = { page: false, frame: false };
-const tellHeld = (which, on, stay) => { held[which] = on; host.reportHeld(held.page || held.frame, stay); };
+const tellHeld = (which, on, stay) => {
+  held[which] = on;
+  host.reportHeld(held.page || held.frame, stay);
+  if (stay) windowAsk?.api.close();
+};
 const cloud = mountCloudShell({
   pages,
   needsWelcome: () => welcomeActive || needsWelcome(appInfo.value),
-  onHeld: on => tellHeld("frame", on),
+  onHeld: (on, stay) => tellHeld("frame", on, stay),
 });
 mountTitlebar(document.getElementById("titlebar"), {
   // 云服务器那一页有要问的时不在这里问：宿主也知道（tellHeld），关窗的消息一到它就来问，由那一次一起问全。这里先问的话，框还在，宿主来的时候又要问一遍

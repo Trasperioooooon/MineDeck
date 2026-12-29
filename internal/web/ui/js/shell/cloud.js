@@ -91,7 +91,7 @@ const addrOf = s => {
 
 /**
  * o：pages 本机页面的容器；needsWelcome() 本机还没走完首次引导；
- * onHeld(有没有) 框里那一页有没有离开以前要问的（正在上传、没保存的修改），变了就调。
+ * onHeld(on, stay) 报告框内有无上传或未保存的修改。已答复离开后上传失败，以 stay 撤销整窗离开。
  */
 export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   let barEl = null;
@@ -396,9 +396,11 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     frameHeld = held;
     frameUnsaved = unsaved;
     const now = frameBusy();
+    // 框里已选离开时，外层可能还在询问本机的修改。只有这次已确认的上传能撤销那次询问。
+    const stay = failed && passed;
     if (!now) passed = false;
     if (asked && asked.box) asked.recheck(failed);
-    if (onHeld && now !== before) onHeld(now);
+    if (onHeld && (now !== before || stay)) onHeld(now, stay);
   }
   const held = () => frameBusy() && !passed;
 

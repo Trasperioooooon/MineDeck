@@ -1073,6 +1073,39 @@ module.exports = {
     await waitBox(t, page, "");
   },
 
+  ...Object.fromEntries(["本机", "云服务器"].map(where => [
+    where + "上传在整窗刷新询问另一页的修改时失败，撤销刷新",
+    async t => {
+      t.allowStatus(507);
+      const local = where === "本机";
+      const far = local ? await t.startAnother() : null;
+      const page = await openWithPill(t, "#/inst/" + encodeURIComponent(REMOTE) + "/files", FAR_TOKEN);
+      await page.waitForSelector(".fm-list .fm-row[data-n]");
+      await waitForMotion(page, ".fm-col");
+      const upload = at => uploadHalf(t, at, ["a.txt", "b.txt"]);
+      if (local) await upload(page);
+      else await editDraft(page);
+      const frame = await openRemoteFiles(t, page, "东京 VPS", far);
+      if (local) await editDraft(frame);
+      else await upload(frame);
+      await page.focus(".cs-pill");
+      await page.keyboard.press("F5");
+      if (!local) {
+        await waitBox(t, page, "文件正在上传");
+        await pressBox(page, "leave");
+      }
+      await waitBox(t, page, "有未保存的修改");
+      await t.state({ files: { uploadErr: "磁盘空间不足", uploadHold: 0 } });
+      await (local ? page : frame).waitForSelector(".k-toast.is-err", { state: "attached" });
+      await waitBox(t, page, "");
+      t.eq(await (local ? frame : page).inputValue(".px-ed"), DRAFT, "草稿仍可编辑");
+      await page.focus(".cs-pill");
+      await page.keyboard.press("F5");
+      await waitBox(t, page, "有未保存的修改");
+      await pressBox(page, "cancel");
+    },
+  ])),
+
   "云服务器外壳：询问上传时框内上传失败，取消这次切换并保留报错": async t => {
     t.allowStatus(507);
     const page = await openWithPill(t);
