@@ -51,6 +51,12 @@
         return { lang: lang, locale: lang };
       };
       var choice = get("amh_lang", "auto");
+      if (history.state && history.state.mdLangOnce) {
+        var saved = Object.assign({}, history.state);
+        choice = saved.mdLangOnce;
+        delete saved.mdLangOnce;
+        history.replaceState(saved, "");
+      }
       if (!supported.includes(choice)) choice = "auto";
       window.__mdLanguage = { preference: choice, resolve: resolve };
       root.lang = resolve(choice).lang;

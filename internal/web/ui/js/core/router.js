@@ -258,7 +258,7 @@ async function ask(life, turn) {
   let choice = "";
   if (dirty.length) {
     const count = dirty.reduce((s, [, n]) => s + n, 0);
-    try { choice = await ansOf(turn, opts.ask({ count })); } catch (e) { reportError(e); return false; }
+    try { choice = await ansOf(turn, opts.ask(turn.targetLanguage ? { count, targetLanguage: turn.targetLanguage } : { count })); } catch (e) { reportError(e); return false; }
     if (choice !== "discard" && choice !== "save") return false;
   }
   if (!within && !(await askStop(life, turn))) return false;
@@ -290,7 +290,7 @@ async function ask(life, turn) {
 
 // 同时只问一次：正在问、正在存的时候又要问（又按了刷新、宿主又来问关窗），拿到的是同一次的结果；框正开着的，当场交给后来的 onAsk。
 // 正在问的那一次只是收起页里的一块（within）、这次是真要离开的，等它答完接着问：它没有问过离开就会中断的事
-function mayLeave(life, { within = false, onAsk = null } = {}) {
+function mayLeave(life, { within = false, onAsk = null, targetLanguage = "" } = {}) {
   if (leaving) {
     const turn = leaving;
     if (onAsk) {
@@ -299,7 +299,7 @@ function mayLeave(life, { within = false, onAsk = null } = {}) {
     }
     return turn.within && !within ? turn.p.then(ok => ok && mayLeave(life, { within, onAsk })) : turn.p;
   }
-  const turn = leaving = { p: null, within, box: null, watch: new Set(onAsk ? [onAsk] : []) };
+  const turn = leaving = { p: null, within, targetLanguage, box: null, watch: new Set(onAsk ? [onAsk] : []) };
   turn.p = ask(life, turn).finally(() => { leaving = null; });
   return turn.p;
 }
@@ -596,6 +596,11 @@ export function start(o) {
 /** 用脚本换页（按钮、胶囊里的入口）：同点链接，先问离开前拦；replace 为 true 时不留历史。指向当前地址的回到这一页的起点。 */
 export function go(path, { replace = false } = {}) {
   request(path, replace ? "replace" : "push");
+}
+
+// 有些向导只要求重新登录后保留输入，普通换页时没有保存动作。
+export function hasWizardDraft() {
+  return !!cur && guardsOf(cur.life).some(([g]) => g.keepOnReload?.());
 }
 
 /**
