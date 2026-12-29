@@ -608,6 +608,10 @@ func writeError(w http.ResponseWriter, code int, err error, messages bool) {
 	if messages {
 		if m := msg.FromError(err); m != nil {
 			body["errorMsg"] = m
+			if m.Text != "" {
+				summary = m.Text
+				body["error"] = summary
+			}
 		}
 	}
 	if hint := errhint.FromError(err); hint != "" {

@@ -14,6 +14,7 @@ import (
 	"minedeck/internal/dl"
 	"minedeck/internal/mclog"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/msg"
 	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
@@ -111,7 +112,7 @@ func (m *Manager) getTunnelCreator() TunnelCreator {
 	return fn
 }
 
-const createTunnelStepName = "配置内网穿透隧道"
+var createTunnelStepName = createStepMessages["setupTunnel"].Text
 
 // validateCreateExtras 校验图标（64×64 PNG）、初始白名单玩家名（B3-04）、随建隧道参数（C10）。
 func (m *Manager) validateCreateExtras(req *CreateReq) error {
@@ -133,13 +134,13 @@ func (m *Manager) validateCreateExtras(req *CreateReq) error {
 				continue
 			}
 			if !mclog.ValidName(name) {
-				return fmt.Errorf("白名单玩家名格式不对（1~16 位字母数字下划线）：%s", name)
+				return msg.Errorf("install.extra.player", msg.Args{"player": name}, "白名单玩家名格式不对（1~16 位字母数字下划线）：%s", name)
 			}
 			seen[low] = true
 			cleaned = append(cleaned, name)
 		}
 		if len(cleaned) > 100 {
-			return fmt.Errorf("初始白名单最多添加 100 位玩家")
+			return msg.Errorf("install.extra.tooMany", nil, "初始白名单最多添加 100 位玩家")
 		}
 		if mcsrc.KindOf(req.Core) == mcsrc.KindProxy && len(cleaned) > 0 {
 			return fmt.Errorf("代理端不支持白名单玩家列表")
@@ -155,17 +156,17 @@ func (m *Manager) validateCreateExtras(req *CreateReq) error {
 			switch p {
 			case "custom":
 				if req.Tunnel.RemotePort < 1 || req.Tunnel.RemotePort > 65535 {
-					return fmt.Errorf("自建 frps 的公网端口需在 1 到 65535 之间")
+					return msg.Errorf("install.extra.port", nil, "自建 frps 的公网端口需在 1 到 65535 之间")
 				}
 			case "openfrp", "natfrp":
 				if req.Tunnel.ProxyIDString() == "" && req.Tunnel.NodeID() <= 0 {
-					return fmt.Errorf("请选择穿透节点或要导入的已有隧道")
+					return msg.Errorf("install.extra.node", nil, "请选择穿透节点或要导入的已有隧道")
 				}
 			default:
-				return fmt.Errorf("不支持的内网穿透服务商：%s", p)
+				return msg.Errorf("install.extra.unsupported", msg.Args{"provider": p}, "不支持的内网穿透服务商：%s", p)
 			}
 			if m.getTunnelCreator() == nil {
-				return fmt.Errorf("内网穿透功能尚未准备好")
+				return msg.Errorf("install.extra.unready", nil, "内网穿透功能尚未准备好")
 			}
 		}
 	}
@@ -201,9 +202,9 @@ func writeCreateExtras(ctx context.Context, t *tasks.Task, dir string, req Creat
 		}
 		if len(pngBytes) > 0 {
 			if err := writeFileNoHardlink(filepath.Join(dir, "server-icon.png"), pngBytes, 0o644); err != nil {
-				return fmt.Errorf("写入服务器图标失败：%w", err)
+				return msg.Errorf("install.extra.iconFailed", msg.Args{"error": msg.Cause(err)}, "写入服务器图标失败：%w", err)
 			}
-			t.Logf("已写入服务器图标（server-icon.png）")
+			t.LogMessage(msg.New("install.extra.iconReady", nil, "已写入服务器图标（server-icon.png）"))
 		}
 	}
 	if len(req.WhitelistPlayers) == 0 || mcsrc.KindOf(req.Core) == mcsrc.KindProxy {
@@ -253,27 +254,42 @@ func writeInitialWhitelist(ctx context.Context, t *tasks.Task, dir string, playe
 			}
 		}
 		if err := putPlayerFile(wlPath, name, map[string]any{"uuid": uuid, "name": name}); err != nil {
-			return fmt.Errorf("写入初始白名单失败：%w", err)
+			return msg.Errorf("install.extra.listFailed", msg.Args{"error": msg.Cause(err)}, "写入初始白名单失败：%w", err)
 		}
 	}
 	// 按实际写的分开说：正版服里查到正版 UUID 的、留着原来那条的、先写离线 UUID 的不是一回事
 	if !onlineMode {
-		t.Logf("已写入初始白名单（%d 位玩家，按离线模式算的 UUID）", len(players))
+		t.LogMessage(msg.Sprintf("install.extra.offline", msg.Args{"count": len(players)}, "已写入初始白名单（%d 位玩家，按离线模式算的 UUID）", len(players)))
 	} else if n := len(players) - len(kept) - len(fallback); n > 0 {
-		t.Logf("已写入初始白名单（%d 位玩家，按正版模式查到的 UUID）", n)
+		t.LogMessage(msg.Sprintf("install.extra.online", msg.Args{"count": n}, "已写入初始白名单（%d 位玩家，按正版模式查到的 UUID）", n))
 	}
 	if len(kept) > 0 {
-		t.Logf("没查到 %s 的正版 UUID，白名单里原来就有，留着原来那一条", strings.Join(kept, "、"))
+		t.LogMessage(msg.Sprintf("install.extra.kept", msg.Args{"players": playerNames(kept)}, "没查到 %s 的正版 UUID，白名单里原来就有，留着原来那一条", strings.Join(kept, "、")))
 	}
 	if len(fallback) > 0 {
-		t.Logf("没查到 %s 的正版 UUID，先写入了离线 UUID", strings.Join(fallback, "、"))
+		t.LogMessage(msg.Sprintf("install.extra.fallback", msg.Args{"players": playerNames(fallback)}, "没查到 %s 的正版 UUID，先写入了离线 UUID", strings.Join(fallback, "、")))
 		t.AddWarning(tasks.Warning{
-			Kind:  "whitelist-uuid",
-			Title: fmt.Sprintf("%d 位白名单玩家未查到正版 UUID", len(fallback)),
-			Note:  fmt.Sprintf("创建时未能连上 Mojang 查询 %s 的正版 UUID，已先写入离线 UUID；开服后在「玩家 → 白名单」里删掉再重新添加即可自动校准。", strings.Join(fallback, "、")),
+			Kind:     "whitelist-uuid",
+			TitleMsg: msg.Sprintf("install.extra.uuidWarning", msg.Args{"count": len(fallback)}, "%d 位白名单玩家未查到正版 UUID", len(fallback)),
+			Note:     fmt.Sprintf("创建时未能连上 Mojang 查询 %s 的正版 UUID，已先写入离线 UUID；开服后在「玩家 → 白名单」里删掉再重新添加即可自动校准。", strings.Join(fallback, "、")),
+			NoteMsg:  msg.Sprintf("install.extra.uuidAdvice", msg.Args{"players": playerNames(fallback)}, "创建时未能查到正版 UUID，已先写入离线 UUID；开服后在「玩家 → 白名单」中仅移除并重新添加 %s 即可自动校准。白名单中原有的记录已保留，无需处理。", strings.Join(fallback, "、")),
 		})
 	}
 	return nil
+}
+
+// 玩家列表只有一项时直接传入名字，多项时由词包决定分隔方式。
+// 二分组合使嵌套深度随名单长度对数增长。
+func playerNames(names []string) any {
+	if len(names) == 0 {
+		return ""
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	mid := len(names) / 2
+	first, rest := playerNames(names[:mid]), playerNames(names[mid:])
+	return msg.Sprintf("install.extra.players", msg.Args{"first": first, "rest": rest}, "%s、%s", first, rest)
 }
 
 // runCreateTunnelStep 在服务器已登记完成后执行隧道创建（C10）。失败只记 tunnel-create 警告，不回滚、不让建服失败。
@@ -281,45 +297,53 @@ func (m *Manager) runCreateTunnelStep(parent context.Context, t *tasks.Task, ste
 	t.StartStep(stepIdx)
 	fn := m.getTunnelCreator()
 	if fn == nil {
-		t.Logf("⚠ 内网穿透功能尚未就绪，跳过隧道配置")
+		t.LogMessage(msg.New("install.extra.unavailable", nil, "⚠ 内网穿透功能尚未就绪，跳过隧道配置"))
 		t.AddWarning(tasks.Warning{
-			Kind:  "tunnel-create",
-			Title: "未能配置内网穿透隧道",
-			Note:  "内网穿透模块未初始化；服务器已正常创建，请稍后到「网络与联机」手动添加隧道。",
+			Kind:     "tunnel-create",
+			TitleMsg: msg.New("install.extra.missing", nil, "未能配置内网穿透隧道"),
+			Note:     "内网穿透模块未初始化；服务器已正常创建，请稍后到「网络与联机」手动添加隧道。",
+			NoteMsg:  msg.New("install.extra.manual", nil, "内网穿透模块未初始化；服务器已正常创建，请稍后到「联机」手动添加隧道。"),
 		})
 		return
 	}
-	t.Logf("正在配置内网穿透隧道（%s）…", req.Provider)
+	t.LogMessage(msg.Sprintf("install.extra.creating", msg.Args{"provider": req.Provider}, "正在配置内网穿透隧道（%s）…", req.Provider))
 	tctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 90*time.Second)
 	defer cancel()
 	err := fn(tctx, i, req)
 	if err == nil {
-		t.Logf("内网穿透隧道已配置完成（默认未勾选随服自动开启，开服后可在「网络与联机」启动）")
+		display := msg.New("install.extra.ready", nil, "内网穿透隧道已保存，尚未连接，未跟随服务器启动；可到「联机」启动隧道或开启「跟随服务器启动」")
+		if req.Provider == "custom" {
+			display = msg.New("install.extra.customReady", nil, "自建 frps 隧道已保存，尚未连接，未跟随服务器启动；可到「联机」开启「自建 frps」并点击「保存并连接」")
+		}
+		t.LogWeb("内网穿透隧道已配置完成（默认未勾选随服自动开启，开服后可在「网络与联机」启动）", display)
 		return
 	}
-	t.Logf("⚠ 内网穿透隧道未能完成配置（服务器已正常创建）：%v", err)
+	t.LogMessage(msg.Sprintf("install.extra.failed", msg.Args{"error": msg.Cause(err)}, "⚠ 内网穿透隧道未能完成配置（服务器已正常创建）：%v", err))
 	var setupErr *TunnelSetupError
 	if errors.As(err, &setupErr) {
 		switch setupErr.PlatformResult {
 		case TunnelCreated:
 			t.AddWarning(tasks.Warning{
-				Kind:  "tunnel-create",
-				Title: "穿透隧道已在平台上建好，但未写入本机（alreadyOnPlatform）",
-				Note:  fmt.Sprintf("%s。请到这台服务器的「网络与联机」里选择「导入已有隧道」，不要再次新建以免重复占用平台名额。", setupErr.Detail),
+				Kind:     "tunnel-create",
+				TitleMsg: msg.New("install.extra.exists", nil, "穿透隧道已在平台上建好，但未写入本机（alreadyOnPlatform）"),
+				Note:     fmt.Sprintf("%s。请到这台服务器的「网络与联机」里选择「导入已有隧道」，不要再次新建以免重复占用平台名额。", setupErr.Detail),
+				NoteMsg:  msg.Sprintf("install.extra.existsHelp", msg.Args{"detail": setupErr.Detail}, "%s。请到这台服务器的「联机」里选择「已有隧道」，不要再次新建以免重复占用平台名额。", setupErr.Detail),
 			})
 			return
 		case TunnelMaybeCreated:
 			t.AddWarning(tasks.Warning{
-				Kind:  "tunnel-create",
-				Title: "穿透隧道可能已在平台上建好（请核对已有隧道）",
-				Note:  fmt.Sprintf("%s。请稍后到「网络与联机」→「已有隧道」刷新确认，没有再重建。", setupErr.Detail),
+				Kind:     "tunnel-create",
+				TitleMsg: msg.New("install.extra.uncertain", nil, "穿透隧道可能已在平台上建好（请核对已有隧道）"),
+				Note:     fmt.Sprintf("%s。请稍后到「网络与联机」→「已有隧道」刷新确认，没有再重建。", setupErr.Detail),
+				NoteMsg:  msg.Sprintf("install.extra.uncertainHelp", msg.Args{"detail": setupErr.Detail}, "%s。请稍后到「联机」→「已有隧道」刷新确认，没有再重建。", setupErr.Detail),
 			})
 			return
 		}
 	}
 	t.AddWarning(tasks.Warning{
-		Kind:  "tunnel-create",
-		Title: "内网穿透隧道未完成配置",
-		Note:  fmt.Sprintf("%v。服务器已正常创建，可稍后到「网络与联机」重新配置。", err),
+		Kind:     "tunnel-create",
+		TitleMsg: msg.New("install.extra.incomplete", nil, "内网穿透隧道未完成配置"),
+		Note:     fmt.Sprintf("%v。服务器已正常创建，可稍后到「网络与联机」重新配置。", err),
+		NoteMsg:  msg.Sprintf("install.extra.incompleteHelp", msg.Args{"error": msg.Cause(err)}, "%v。服务器已正常创建，可稍后到「联机」重新配置。", err),
 	})
 }

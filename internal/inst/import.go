@@ -102,18 +102,7 @@ func (m *Manager) ImportModpackAsync(pack *modpack.Pack, req CreateReq, cfKey st
 	if err != nil {
 		return "", err
 	}
-	steps := append(append([]string{}, createSteps...), "下载整合包文件", "应用整合包覆盖")
-	if req.Tunnel != nil {
-		steps = append(steps, createTunnelStepName)
-	}
-	title := pack.Name
-	if title == "" {
-		title = req.Name
-	}
-	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("导入整合包 %s（%s %s）", title, req.Core, req.MC), steps, tasks.Info{
-		Kind: "modpack", Inst: req.Name, Core: string(req.Core), MC: req.MC, SourceName: title,
-		StepIDs: createStepIDs("downloadPack", "applyOverrides", "setupTunnel"),
-	})
+	t, ctx := m.newModpackTask(req, pack)
 	t.EnableCancel()
 	go func() {
 		defer m.releaseCreating(req.Name)
@@ -1390,4 +1379,20 @@ func cfPlacement(files []modpack.File) string {
 		line += "。数据包放在 datapacks 里不会自己生效：带数据包的整合包一般自己带着加载它们的模组"
 	}
 	return line
+}
+
+func (m *Manager) newModpackTask(req CreateReq, pack *modpack.Pack) (*tasks.Task, context.Context) {
+	steps := append(append([]string{}, createSteps...), "下载整合包文件", "应用整合包覆盖")
+	if req.Tunnel != nil {
+		steps = append(steps, createTunnelStepName)
+	}
+	title := pack.Name
+	if title == "" {
+		title = req.Name
+	}
+	return m.Tasks.NewWithInfo(fmt.Sprintf("导入整合包 %s（%s %s）", title, req.Core, req.MC), steps, tasks.Info{
+		StepMessages: createStepMessages,
+		Kind:         "modpack", Inst: req.Name, Core: string(req.Core), MC: req.MC, SourceName: title,
+		StepIDs: createStepIDs("downloadPack", "applyOverrides", "setupTunnel"),
+	})
 }
