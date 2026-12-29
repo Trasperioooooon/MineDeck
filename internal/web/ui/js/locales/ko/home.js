@@ -9,7 +9,7 @@ export default {
   "home.loadFailed": "서버 목록을 불러올 수 없습니다",
   "home.create": "서버 만들기",
   "home.createAria": "서버 만들기",
-  "home.empty": "하단 탐색 모음의 {icon} 버튼을 눌러 서버를 만들거나, 앱을 먼저 둘러보시겠습니까?",
+  "home.empty": "하단 탐색 바의 {icon} 버튼을 눌러 서버를 만들거나, 앱을 먼저 둘러보시겠습니까?",
   "home.emptyAction": "서버를 만들거나 앱을 먼저 둘러보시겠습니까?",
   "home.support": "후원하기",
   "home.supportAria": "후원하기",

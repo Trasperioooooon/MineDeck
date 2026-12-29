@@ -156,6 +156,8 @@ export default {
   "runtime.checkSSH": "Java のチェックは SSH ポート転送で開いた管理画面でのみ行えます。",
   "runtime.markerHint": "インストール用マーカーを削除できませんでした。フォルダーの権限を確認してください。マーカーが残っている場合、次回必要になった際に Java が再インストールされます。",
   "runtime.downloading": "Java {javaMajor} が必要なため、ポータブルランタイムのダウンロードを開始します（システム環境には影響しません）",
+  "runtime.local": "ローカルにインストール済みの Java {javaMajor}（{version}）を使用します：{path}",
+  "runtime.localBroken": "ローカルにインストール済みの Java {javaMajor}（{path}）を正常に起動できませんでした（{reason}）。MineDeck がダウンロードした Java に切り替えます。",
   "runtime.prepare": "Java {javaMajor} のインストール準備に失敗しました：{error}",
   "runtime.clean": "Java {javaMajor} のインストール準備に失敗しました：{error}",
   "runtime.adoptFailed": "Adoptium からのダウンロードに失敗しました（{error}）",

@@ -100,6 +100,8 @@ export default {
   "network.account.required": "Connectez d’abord votre compte pour charger et choisir les nœuds disponibles.",
   "network.nodes.offline": "Hors ligne",
   "network.nodes.full": "Saturé",
+  "network.nodes.current": "Actuel",
+  "network.nodes.currentTip": "Le tunnel actuel utilise déjà ce nœud.",
   "network.nodes.extended": "Adresse annexe",
   "network.nodes.extendedTip": "Si l’adresse principale est restreinte, connectez-vous via une adresse annexe.",
   "network.nodes.verified": "Vérification d’identité",

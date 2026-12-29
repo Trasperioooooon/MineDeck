@@ -156,6 +156,8 @@ export default {
   "runtime.checkSSH": "Java can only be checked on the management page opened via SSH port forwarding.",
   "runtime.markerHint": "Couldn’t remove the installation marker. Check folder permissions; if the marker remains, Java will be reinstalled the next time it’s needed.",
   "runtime.downloading": "Java {javaMajor} is required. Downloading the portable runtime (system environment won’t be modified).",
+  "runtime.local": "Using locally installed Java {javaMajor} ({version}): {path}",
+  "runtime.localBroken": "Locally installed Java {javaMajor} ({path}) couldn’t start properly ({reason}). Switching to Java downloaded by MineDeck.",
   "runtime.prepare": "Failed to prepare Java {javaMajor} installation: {error}",
   "runtime.clean": "Failed to prepare Java {javaMajor} installation: {error}",
   "runtime.adoptFailed": "Adoptium download failed ({error})",

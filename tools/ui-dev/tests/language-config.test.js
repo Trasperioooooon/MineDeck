@@ -49,7 +49,7 @@ module.exports = {
   "法文内存接受本地单位和小数逗号，传给服务器的仍是原始字段和 MB 数值": async t => {
     const p = await openScene(t, config, { lang: "fr", width: 360 });
     t.eq(await p.inputValue(".s3-ie.is-title"), "Mon serveur Vanilla");
-    t.eq(await p.inputValue(".s3-ie.is-sub"), "Serveur MineDeck · Venez jouer !");
+    t.eq(await p.inputValue(".s3-ie.is-sub"), "Serveur MineDeck · Venez jouer");
     t.ok((await p.textContent(".s3-path-tl")).endsWith("Mon-serveur-Vanilla"), "文件夹仍用原来的转换规则");
     await enterMemory(p, "3000 Mo");
     const value = p.locator(".mg-step-wrap .k-step-val");
@@ -83,7 +83,7 @@ module.exports = {
     await p.waitForURL(/#\/task\//);
     const b = t.mock.state.lastCreate;
     t.eq([b.name, b.motd, b.gamemode, b.difficulty, b.xmxMb, b.whitelist, b.whitelistPlayers, b.eula],
-      ["Mon serveur Vanilla", "Serveur MineDeck · Venez jouer !", "creative", "easy", 4608, true, ["Steve"], true]);
+      ["Mon serveur Vanilla", "Serveur MineDeck · Venez jouer", "creative", "easy", 4608, true, ["Steve"], true]);
   },
 
   "重新加载已提交的草稿时只更新未改动的默认值": async t => {

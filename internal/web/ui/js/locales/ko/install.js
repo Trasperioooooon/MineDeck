@@ -156,6 +156,8 @@ export default {
   "runtime.checkSSH": "Java 검사는 SSH 포트 포워딩으로 연 관리 페이지에서만 할 수 있습니다.",
   "runtime.markerHint": "설치 표시 파일을 제거하지 못했습니다. 폴더 권한을 확인하십시오. 표시 파일이 남아 있으면 다음에 설치가 필요할 때 Java가 다시 설치됩니다.",
   "runtime.downloading": "Java {javaMajor} 버전이 필요하여 포터블 런타임 다운로드를 시작합니다(시스템 환경에는 영향을 주지 않습니다)",
+  "runtime.local": "로컬에 설치된 Java {javaMajor}({version}) 버전을 사용합니다: {path}",
+  "runtime.localBroken": "로컬에 설치된 Java {javaMajor}({path}) 버전이 정상적으로 시작되지 않았습니다({reason}). MineDeck이 다운로드한 Java로 전환합니다.",
   "runtime.prepare": "Java {javaMajor} 설치를 준비하지 못했습니다: {error}",
   "runtime.clean": "Java {javaMajor} 설치를 준비하지 못했습니다: {error}",
   "runtime.adoptFailed": "Adoptium에서 다운로드하지 못했습니다({error})",
