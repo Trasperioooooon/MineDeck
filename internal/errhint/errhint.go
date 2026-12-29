@@ -10,19 +10,30 @@ import (
 	"net"
 	"net/url"
 	"strings"
+
+	"minedeck/internal/msg"
 )
 
 type hintedError struct {
-	err  error
-	hint string
+	message *msg.Message
+	err     error
+	hint    string
 }
 
 func (e *hintedError) Error() string { return e.err.Error() }
 func (e *hintedError) Unwrap() error { return e.err }
 func (e *hintedError) Hint() string  { return e.hint }
 
+func (e *hintedError) HintMessage() *msg.Message { return e.message }
+
+// WrapMessage 与 Wrap 共用提示选择规则，避免覆盖底层已经提供的提示。
+func WrapMessage(err error, m *msg.Message) error {
+	return wrap(err, m.String(), m)
+}
+
 // Wrap 为错误附上一句给界面展示的中文修复提示；已有非空 Hint 或用户取消时原样返回，原文和错误链保留。
-func Wrap(err error, hint string) error {
+func Wrap(err error, hint string) error { return wrap(err, hint, nil) }
+func wrap(err error, hint string, message *msg.Message) error {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return err
 	}
@@ -34,7 +45,7 @@ func Wrap(err error, hint string) error {
 	if errors.As(err, &h) && h.Hint() != "" {
 		return err
 	}
-	return &hintedError{err: err, hint: hint}
+	return &hintedError{err: err, hint: hint, message: message}
 }
 
 const readOnlyFSSandboxNote = "（若 MineDeck 以 systemd 服务运行，默认沙箱仅允许写入数据目录；请执行 sudo systemctl edit minedeck 添加 [Service] 与 ReadWritePaths=/你的目录 后重启服务）"

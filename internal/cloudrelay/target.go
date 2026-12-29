@@ -1,5 +1,5 @@
-// Package cloudrelay 把一个远端 MineDeck 会话交给本机窗口的跨源框使用。
-// 每个中转口固定转到一个源，不把远端凭据发给浏览器。
+// Package cloudrelay 提供绑定单个来源的 MineDeck 客户端。
+// 桌面窗口通过中转口访问，原生移动端直接调用 API。
 package cloudrelay
 
 import (

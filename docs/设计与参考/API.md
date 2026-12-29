@@ -2,6 +2,16 @@
 
 MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开放，可用任何语言编写扩展（这替代了传统"插件系统"）。
 
+## 界面消息
+
+网页接口报错时，原有的 `error` 和 `hint` 可以分别附带 `errorMsg` 和 `hintMsg`。消息形如 `{"id":"start.port.occupied","args":{"port":"25565"}}`。没有参数时省略 `args`。参数可为原样显示的字符串、表示数量的数字、字节数对象 `{"bytes":1024}` 或另一条消息。端口、版本、状态码和编号均为字符串。仅传原文已经显示的值。
+
+客户端在渲染时取词。没有消息、不认识编号或参数不全时使用对应的原字段。后端不读取界面语言。未登记主机名时的整页 HTML 保持中文。应用内助手、游戏内 AI 和 MCP 的操作结果不含这些字段。
+
+首页设置损坏条目的 `reasonMsg` 和 `reason` 对应。参数仅包含原提示已公开的字段名。
+
+下载和 Java 的错误与日志也使用上述消息格式。下载失败列表的原因只取已处理的摘要，HTTP 状态码、Java 大版本和归档条目类型以字符串传递。下载速度传入每秒字节数，磁盘可用容量按原文使用 GiB。Java 启动检查的 `reasonMsg` 对应 `reason`。
+
 ## 认证
 
 - **本机身份（`caller.Local`）**：须**同时满足**「连接来自非反向代理直连回环（`127.0.0.1` / `::1` 且不携带 `X-Forwarded-For`、`X-Forwarded-Proto`、`X-Forwarded-Host`、`Forwarded`、`X-Real-IP`、`Via`、`CF-Connecting-IP` 任一转发头，且当 `trustedProxies` 含回环地址时**不得经代理主端口**进入，须经独立本机管理端口 `localPort`，默认 `27334`）或本机 `0600` Unix 域套接字 `<datadir>/data/local.sock`」**并且**携带请求头 `X-Token: <token>`。只带登录会话 Cookie 的请求，即使源地址是回环，也不算本机身份。
@@ -137,7 +147,8 @@ MineDeck 的 GUI 与后端通过本地 HTTP API 通信，该 API 同时对外开
 - `core` 和 `mc` 分别是核心和版本，`sourceName` 是导入包的展示名称。来源名称可能与 `inst` 不同，不能用来定位服务器。
 - `steps[].stepId` 标识步骤。例如，接管任务的 `copyServer` 表示复制，导入服务端任务的 `downloadCore` 表示还要安装核心。
 - `progress` 和 `label` 同时更新。`kind` 为 `download`、`copy` 或 `other`，用于选择耗时提示。`itemId` 标识当前进度项，计数变化时保持不变。`hideLabel` 为真时不重复显示步骤名，有 `detail` 时只显示补充内容。
-- `logMeta[]` 仅列出带附加信息的行。`index` 从 0 开始，对应同一次快照中的 `log`。`kind` 为 `cut` 表示中间省略行，`omittedCount` 是未保留的行数。
+- 网页的任务快照为已有字段提供可选的 `titleMsg`、`labelMsg`、`errorMsg`、`errHintMsg`、`resultMsg`、`steps[].nameMsg`、`warnings[].titleMsg`、`warnings[].noteMsg` 和 `net.whatMsg`。服务器名等用户数据原样保留。任务列表可带 `titleMsg`、`labelMsg`、`errorMsg` 和当前步骤的 `stepMsg`。失败任务随原有记录保存对应消息，旧记录无需迁移。
+- `logMeta[]` 仅列出带附加信息的行。`kind` 为 `message` 或 `cut` 时，`msg` 可用于显示这一整行。`index` 从 0 开始，对应同一次快照中的 `log`。`kind` 为 `cut` 表示中间省略行，`omittedCount` 是未保留的行数。
 
 整合包导入的任务还有 `pending[]`（待决文件清单，逐项 `{id,path,reason,note,host?,size?,urls?,sha1?,options}`）：导入完成但没法自动下载的文件（`reason=host` 白名单外直链、`nohash` 缺校验值、`badurl` 非 https、`hash` 下载内容与校验值不符、`cf` CurseForge 未解析）。`cf` 的项查得到文件名时，`path` 是真实的落点（如 `mods/xxx.jar`、`resourcepacks/xxx.zip`），`note` 里有项目名和下不了的原因；查不到（没填 Key、接口没查成）时 `path` 只是带编号的说明（`mods/（CurseForge 项目 1，文件 2）`）。CurseForge 清单里的文件按项目在网站上的类别放：模组进 `mods`，资源包进 `resourcepacks`，光影进 `shaderpacks`，数据包进 `datapacks`。`options` 是这一项可用的处置（`skip`、`local`，host 类另有 `trust`），用 `POST /api/import/pending/{taskId}` 或按服务器的 `POST /api/instances/{name}/import-pending` 逐项处理，处理成功（或跳过）的那几项从任务的清单里消失；任务快照和列表摘要（`pendingCount`）随之更新，全部处理完清单为空。任务记录在程序重开以后就没了，清单本身存在服务器文件夹里，按服务器的接口随时能查、能处理（跳过的也在）。告警另有三种：`import-kept`（按原样保留清单——来自整合包覆盖目录或本地来源目录、未校验）、`import-pending`（有待决文件待处理，标题里的个数跟着处理的进展变，都处理完时这条告警去掉）、`java-req`（有模组声明的 Java 要求高于实例当前 javaMajor——只提示不阻断，1.20.1 配要 Java 25 的模组是允许的组合，界面给「内存 / 启动」的换 Java 入口）。接管任务另有一种 `custom-log4j`：服务器文件夹里已经有一份和 Mojang 官方日志配置同名、内容却不是官方那份的文件，MineDeck 没有替换它、也没有加引用，`title` 写明这台服务器等于没防 log4shell，`note` 写两种办法（把文件改名或挪走后重开 MineDeck，或者自己在启动参数里加 `-Dlog4j.configurationFile=文件名`）。
 还可能有 `net: {count, host?, what, ago}`：当前这一步里下载超时、失败重试的情况——`count` 是这一步一共出过几次，`host` 是最近一次出问题的地址（只到主机名，安装器自己出错重来时为空），`what` 是什么问题（「下载失败」「连接超时」「连不上」「安装器出错退出，第 2 次重试」），`ago` 是几秒前。来源有两处：MineDeck 自己下载核心时某个下载源没下成（换下一个源或稍后重试），以及 Forge / NeoForge 安装器的输出里出现连接超时、连不上的异常（一段异常栈算一次）。之后下载又有了进度、换了步骤或任务结束，就不再有这一项。部署页在它出现、或者进度和日志 30 秒没有任何变化时，在进度旁提示「下载慢，或者在重试」。

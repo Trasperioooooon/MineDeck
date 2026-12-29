@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"minedeck/internal/inst"
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 )
 
@@ -39,11 +40,16 @@ func (c *cat) creatingOps() {
 				return nil, err
 			}
 			if err := c.Mgr.DiscardCreatingLeftover(p.ID, p.Confirm); err != nil {
-				msg := strings.TrimPrefix(err.Error(), inst.ErrCreatingConflict.Error()+"：")
+				text := strings.TrimPrefix(err.Error(), inst.ErrCreatingConflict.Error()+"：")
+				code := 400
 				if errors.Is(err, inst.ErrCreatingConflict) {
-					return nil, ops.Errorf(409, "%s", msg)
+					code = 409
 				}
-				return nil, ops.Errorf(400, "%s", msg)
+				result := ops.Errorf(code, "%s", text)
+				if m := msg.FromError(err); m != nil {
+					result = msg.Reword(result, m)
+				}
+				return nil, result
 			}
 			return map[string]any{"removed": p.ID}, nil
 		},
