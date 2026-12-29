@@ -218,12 +218,14 @@
   width: 132px;
 }
 
-/* 以 MB 显示的非整档数值带分组符。数字放不下时从左边的内存条借宽度。
-   平时和编辑时用同一宽度：编辑框比数值宽，宽度跟着变的话，进入编辑的瞬间减号会左移，接下来那一下就点不中。 */
+/* 以 MB 显示的非整档数值带分组符。数字放不下时从左边的内存条借宽度。 */
 html:not([data-narrow]):not(:lang(zh-CN)) .mg-step-wrap {
-  min-width: 160px;
+  min-width: 132px;
   width: max-content;
 }
+/* 数值和编辑框占同样的宽度。编辑框更宽的话，进入编辑的瞬间减号会左移，接下来那一下就点不中。
+   两处都按同一种字体的 ch 计算，不写成固定的像素：各系统的字体宽度不同。 */
+html:not([data-narrow]):not(:lang(zh-CN)) .mg-step-wrap .k-step-val { min-width: 9ch; }
 html:not([data-narrow]):not(:lang(zh-CN)) .mg-step-wrap .k-step-in { width: 9ch; }
 
 .mg-step-wrap .k-step {
