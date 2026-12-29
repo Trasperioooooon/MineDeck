@@ -545,10 +545,7 @@ export function watchRefresh() {
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat) return;
-    if (env.isEmbed) {
-      if (e.isTrusted && !refreshBlocked()) requestWindowRefresh(unsaved());
-      return;
-    }
+    if (env.isEmbed && (!e.isTrusted || requestWindowRefresh(!!refreshBlocked()))) return;
     refresh();
   }, true);
 }
@@ -557,9 +554,9 @@ const refreshBlocked = () => leaving || busy || opts?.elsewhere?.asking();
 const needsConfirm = () => opts?.elsewhere?.held() || (cur && heldUp(cur.life));
 
 /** 外层的按键和当前云服务器框转来的刷新共用确认流程。 */
-export function refresh() {
+export function refresh(revealOnly = false) {
   const far = opts?.elsewhere;
-  if (refreshBlocked()) {
+  if (revealOnly || refreshBlocked()) {
     // 只显示原先被推迟的离开确认，沿用它原来的目的地，不追加刷新。
     if (leaving?.box && far?.reveal && !far.asking()) {
       leaving.watch.add(far.reveal);
@@ -568,7 +565,7 @@ export function refresh() {
     return;
   }
   if (!needsConfirm()) {
-    if (env.isWindow) location.reload();
+    if (env.isWindow || env.isEmbed) location.reload();
     return;
   }
   (far ? far.confirm() : confirmLeave()).then(ok => { if (ok) { bypass = true; location.reload(); } });

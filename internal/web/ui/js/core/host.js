@@ -113,9 +113,19 @@ export function ready() {
   requestAnimationFrame(() => requestAnimationFrame(() => call("hostReady")));
 }
 
-// 按下刷新键时带上当前未保存项数，避免最近一次编辑尚未通过定时检查上报。
-export function requestWindowRefresh(count) {
-  if (isEmbed) tellParent({ type: "minedeck:refresh", count });
+// 新外层确认支持整窗刷新以前，保留旧版的页内刷新确认。
+let windowRefresh = false;
+let syncUnsaved = null;
+if (isEmbed) addEventListener("message", e => {
+  if (e.source === window.parent && e.data?.type === "minedeck:refresh-ready") windowRefresh = true;
+});
+
+export function requestWindowRefresh(revealOnly) {
+  if (!isEmbed || !windowRefresh) return false;
+  // 与定时上报共用计数，先同步最后一次改动（包括刚改回原值），再交给外层。
+  syncUnsaved?.();
+  tellParent({ type: "minedeck:refresh", revealOnly });
+  return true;
 }
 
 let heldTold = null; // 最近一次告诉宿主的，还没告诉过是 null
@@ -126,9 +136,15 @@ let heldTold = null; // 最近一次告诉宿主的，还没告诉过是 null
  */
 export function reportHeld(on, stay = false) {
   if (heldTold === !!on) return;
+  const initial = heldTold === null;
   heldTold = !!on;
   if (isWindow) call("hostPageHeld", heldTold);
-  else if (isEmbed) tellParent({ type: "minedeck:held", on: heldTold, ...(stay ? { failed: true } : {}) });
+  else if (isEmbed) {
+    const msg = { type: "minedeck:held", on: heldTold };
+    if (initial) msg.refresh = true;
+    else if (!on) msg.failed = stay;
+    tellParent(msg);
+  }
 }
 
 /**
@@ -146,6 +162,7 @@ export function watchUnsaved(count) {
     told = n;
     tellParent({ type: "minedeck:unsaved", count: n });
   };
+  syncUnsaved = look;
   look();
   setInterval(look, 1000);
   addEventListener("blur", look);

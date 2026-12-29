@@ -679,8 +679,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     if (d.type === "minedeck:refresh") {
       // 只接受当前获得焦点的框在用户操作期间发来的请求，外层仍自行判断是否允许刷新。
       if (!env.isWindow || document.activeElement !== iframe || !navigator.userActivation?.isActive) return;
-      if (Number.isInteger(d.count) && d.count > 0) frameSays({ unsaved: d.count });
-      router.refresh();
+      router.refresh(d.revealOnly === true);
       return;
     }
     if (d.type === "minedeck:leave") {
@@ -688,7 +687,9 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
       return;
     }
     if (d.type === "minedeck:held") {
-      frameSays({ held: d.on === true, failed: frameHeld && d.on === false && d.failed === true });
+      if (d.refresh === true) e.source.postMessage({ type: "minedeck:refresh-ready" }, e.origin);
+      // 旧版只报告上传结束，无法区分成功和失败。先留在原页，再次离开时已没有上传。
+      frameSays({ held: d.on === true, failed: frameHeld && d.on === false && d.failed !== false });
       return;
     }
     if (d.type === "minedeck:unsaved") { frameSays({ unsaved: Number.isInteger(d.count) && d.count > 0 ? d.count : 0 }); return; }

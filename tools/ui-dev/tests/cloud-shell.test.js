@@ -1050,7 +1050,7 @@ module.exports = {
       await entry().evaluate(kind => {
         window.__got = 0;
         addEventListener("message", () => { window.__got++; });
-        const say = on => parent.postMessage({ type: "minedeck:held", on }, "*");
+        const say = on => parent.postMessage({ type: "minedeck:held", on, failed: false }, "*");
         if (kind) say(true);
         if (kind === "一直报有") setInterval(() => say(true), 10);
         if (kind === "忽有忽无") { let on = true; setInterval(() => say(on = !on), 40); }
@@ -1252,6 +1252,72 @@ module.exports = {
     await t.until(() => overlayHidden(page), "离开：收起");
     await page.waitForFunction(() => location.hash === "#/settings/cloud");
     await cutUpload(t, "a.txt");
+  },
+
+  "云服务器外壳：旧页面没有上传结果时不自动离开，再次操作仍可切走": async t => {
+    const page = await openWithPill(t);
+    await pickFromMenu(page, "东京 VPS");
+    await page.waitForSelector(".cs-iframe");
+    const frame = page.frames().find(f => f !== page.mainFrame());
+    await frame.waitForSelector("#cs-open-url");
+    const say = on => frame.evaluate(on => parent.postMessage({ type: "minedeck:held", on }, "*"), on);
+    await say(true);
+    await t.until(() => heldNow(page), "旧页面正在上传");
+    await pickFromMenu(page, "本机");
+    await waitBox(t, page, "文件正在上传");
+    await say(false);
+    await waitBox(t, page, "");
+    await t.until(async () => !(await heldNow(page)), "上传已结束");
+    t.eq(await pillName(page), "东京 VPS", "旧页面没有报告结果，保留现场");
+    await pickFromMenu(page, "本机");
+    await t.until(() => overlayHidden(page), "用户仍可离开");
+  },
+
+  "云服务器外壳：内嵌页正在询问离开时，刷新键只显示已推迟的本机确认": async t => {
+    const page = await openWithPill(t, "#/", FAR_TOKEN);
+    await page.evaluate(name => { location.hash = "#/inst/" + encodeURIComponent(name) + "/files"; }, REMOTE);
+    await page.waitForSelector(".fm-list .fm-row[data-n]");
+    await waitForMotion(page, ".fm-col");
+    await editDraft(page);
+    const frame = await openRemoteFiles(t, page, "东京 VPS", await t.startAnother());
+    await editDraft(frame);
+    await page.evaluate(() => { location.hash = "#/news"; });
+    await page.waitForSelector("#dialogs .cs-deferred", { state: "attached" });
+    await frame.evaluate(() => { location.hash = "#/news"; });
+    await waitBox(t, frame, "有未保存的修改");
+    await frame.focus('.k-dlg [data-key="cancel"]');
+    await page.keyboard.press("F5");
+    await waitBox(t, page, "有未保存的修改");
+    t.eq((await boxLook(page))[0], "当前页面有修改尚未保存。", "显示本机原有的确认");
+    await pressBox(page, "cancel");
+    await waitBox(t, page, "");
+    t.eq(await boxOf(frame), "有未保存的修改", "内层未被代答");
+  },
+
+  "云服务器外壳：框内改回原值后立即刷新，外层不以过期的计数询问": async t => {
+    const page = await openWithPill(t, "#/", { setup: ctx => ctx.clock.install() });
+    const frame = await openRemoteFiles(t, page, "东京 VPS");
+    await frame.click('.fm-row[data-n="eula.txt"] .fm-nm');
+    const original = await frame.inputValue(".px-ed");
+    await frame.fill(".px-ed", DRAFT);
+    await t.until(() => heldNow(page), "外层收到未保存计数");
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 50)));
+    await frame.evaluate(original => {
+      const el = document.querySelector(".px-ed");
+      el.value = original;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.focus();
+    }, original);
+    t.eq(await frame.evaluate(async () => (await import("./js/core/router.js")).unsaved()), 0, "框内已无修改");
+    await page.evaluate(() => {
+      window.__same = true;
+      new MutationObserver(() => { sessionStorage.hadQuestion = "yes"; })
+        .observe(document.querySelector("#dialogs"), { childList: true });
+    });
+    t.ok(await heldNow(page), "外层计数还未同步");
+    await page.keyboard.press("Control+r");
+    await t.until(async () => page.evaluate(() => !window.__same || !!sessionStorage.hadQuestion).catch(() => false), "收到刷新键");
+    t.eq(await page.evaluate(() => sessionStorage.hadQuestion), undefined, "不应短暂弹出过期的确认框");
   },
 
   "云服务器外壳：焦点在框里时由外层处理刷新键，询问修改并在确认后回到本机": async t => {
