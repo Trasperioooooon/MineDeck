@@ -5155,12 +5155,12 @@ function handler(state, ui, portOf) {
         const nowIso = new Date().toISOString();
         // 同真后端 errPasswordLoginOff：Linux 无界面版仅限本机访问（没接反代）、或者没设密码时，密码登录直接回 403
         if (state.headless && configuredListenModeOf(state) === "local" && !(state.trustedProxies || []).length) {
-          return err(res, 403, "当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址");
+          return err(res, 403, "当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址", undefined, { errorMsg: { id: "login.server.localOnly" } });
         }
-        if (state.headless && !state.lanPassword) return err(res, 403, "尚未设置访问密码，请在服务器终端执行 sudo minedeck passwd 设置");
+        if (state.headless && !state.lanPassword) return err(res, 403, "尚未设置访问密码，请在服务器终端执行 sudo minedeck passwd 设置", undefined, { errorMsg: { id: "login.server.unset" } });
         if (b.password !== state.lanPassword) {
           state.authAudit = [{ id: ++state.auditSeq, event: "login_failed", ts: nowIso, ip: "192.168.1.42", device: "浏览器设备", detail: "访问密码校验未通过" }, ...(state.authAudit || [])];
-          return err(res, 401, "密码错误", undefined, state.headless ? { headless: true } : undefined);
+          return err(res, 401, "密码错误", undefined, { errorMsg: { id: "login.server.incorrect" }, ...(state.headless ? { headless: true } : {}) });
         }
         // 重新输过密码就是另一个会话：地图的检测结果和计划只认原来那次登录（同真后端 worldOwner），此后都找不到了
         if (state.world) Object.assign(state.world, { scans: {}, plans: {} });
@@ -5182,7 +5182,7 @@ function handler(state, ui, portOf) {
       if (state.requireLogin) {
         if (!hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie)) {
           // 同真后端 writeErr：Linux 无界面版的 401 都带 headless: true（上面的 ?token=、密码错误也是），Windows 不带
-          return err(res, 401, "需要登录", undefined, state.headless ? { headless: true } : undefined);
+          return err(res, 401, "需要登录", undefined, { errorMsg: { id: "request.server.sessionExpired" }, ...(state.headless ? { headless: true } : {}) });
         }
       }
       // 会话认证下的非幂等写请求强制校验 X-CSRF-Token（持有 X-Token 的本机宿主除外）
