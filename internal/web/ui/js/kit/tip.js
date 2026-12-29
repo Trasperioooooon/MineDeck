@@ -169,8 +169,17 @@ export function installTip(root = document) {
   };
   let keyboard = false;
   const onKey = e => {
-    keyboard = true;
-    if (e.key === "Escape") hideTip();
+    if (e.isComposing) return;
+    // Enter、空格或 Esc 可能移除控件，或在弹层关闭时把焦点还给触发器。
+    keyboard = e.key !== "Escape" && e.key !== "Enter" && e.key !== " ";
+    if (e.key === "Escape") {
+      // 菜单也在捕获阶段接 Esc。键盘提示可见时先只收提示，保留下层表单。
+      if (described && tipNode.classList.contains("is-on")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      hideTip();
+    } else if (!keyboard && described) hideTip();
   };
   const onDown = () => { keyboard = false; hideTip(); };
   const onFocus = e => {

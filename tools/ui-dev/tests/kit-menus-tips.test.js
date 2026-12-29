@@ -89,6 +89,10 @@ async function openHarness(t, { theme = "dark" } = {}) {
   return page;
 }
 
+// macOS WebKit 用 Option+Tab 将按钮纳入键盘导航。
+const tabKey = process.platform === "darwin" && process.env.PW_ENGINE === "webkit" ? "Alt+Tab" : "Tab";
+const afterTipFrames = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+
 module.exports = {
   "菜单与下拉：尺寸圆角、禁用项悬停在菜单旁、键盘上下回车与弹窗之上叠层": async t => {
     const page = await openHarness(t);
@@ -172,8 +176,7 @@ module.exports = {
   "键盘聚焦显示同一份悬停提示，保留原有说明，失焦和 Esc 收起": async t => {
     const page = await openHarness(t);
     const tip = page.locator(".k-tip.is-on");
-    // macOS WebKit 用 Option+Tab 将按钮纳入键盘导航。
-    const tab = process.platform === "darwin" && process.env.PW_ENGINE === "webkit" ? "Alt+Tab" : "Tab";
+    const tab = tabKey;
     await page.evaluate(() => {
       const next = document.querySelector("#tip-next");
       next.setAttribute("aria-describedby", "tip-top");
@@ -195,10 +198,54 @@ module.exports = {
     await page.keyboard.press("Shift+" + tab);
     await t.until(async () => await tip.count() === 1, "反向切换也显示");
     await page.focus("#dock-item");
+    await afterTipFrames(page);
     t.eq([await tip.count(), await page.getAttribute("#tip-mid", "aria-describedby")], [0, null], "失焦清理，胶囊仍自行处理");
     await page.click("#tip-mid");
     await page.waitForTimeout(500);
     t.eq(await tip.count(), 0, "鼠标点击不因聚焦重新显示");
+  },
+
+  "键盘提示：Esc 只收起提示，再按一次才关菜单": async t => {
+    const page = await openHarness(t);
+    await page.click("#menu-mid");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowDown");
+    await page.waitForSelector(".k-tip.is-on");
+    await page.keyboard.press("Escape");
+    t.eq(await page.locator(".k-menu:not(.is-leave)").count(), 1, "菜单仍可操作");
+    t.eq(await page.locator(".k-tip.is-on").count(), 0, "提示已收起");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".k-menu", { state: "detached" });
+  },
+
+  "键盘提示：收起菜单恢复焦点时不在原按钮上弹提示": async t => {
+    const page = await openHarness(t);
+    await page.$eval("#menu-mid", el => { el.dataset.tip = "更多操作"; });
+    for (const key of ["Escape", "Enter"]) {
+      await page.click("#menu-mid");
+      await page.mouse.move(10, 30);
+      await page.keyboard.press("Home");
+      await page.keyboard.press(key);
+      await page.waitForSelector(".k-menu", { state: "detached" });
+      await afterTipFrames(page);
+      t.eq(await page.locator(".k-tip.is-on").count(), 0, key + " 还原焦点不重新弹提示");
+    }
+  },
+
+  "键盘提示：按键激活后控件移除或禁用不残留提示": async t => {
+    const page = await openHarness(t);
+    await page.evaluate(() => {
+      const a = document.querySelector("#tip-mid"), b = document.querySelector("#tip-next");
+      a.onclick = () => a.remove();
+      b.onclick = () => { b.disabled = true; };
+    });
+    for (const key of ["Enter", "Space"]) {
+      await page.keyboard.press(tabKey);
+      await page.waitForSelector(".k-tip.is-on");
+      await page.keyboard.press(key);
+      await afterTipFrames(page);
+      t.eq(await page.locator(".k-tip.is-on").count(), 0, key + " 后清理提示");
+    }
   },
 
   "悬停提示：400ms 出现、300ms 续热、顶边翻转、忽略 #dock": async t => {
