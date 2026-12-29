@@ -75,7 +75,7 @@ function refreshShared() {
 function afterLogin() {
   const info = refreshShared();
   // 旧页马上拆，新页等程序信息刷新完再装：平台（Linux 上藏掉选文件夹的键这类）、是不是本机都在里面，不能先照 Windows 画。
-  // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录（平台晚到的，各页订阅 appInfo 自己补上）。
+  // 正在换页时沿用用户选好的目标，装页前同样等待程序信息。
   // 最多等 APP_INFO_WAIT：等着的时候内容区是空的、刷新键也被路由拦着，程序信息迟迟不回（连接挂住）时到点照常装，晚到的同样由各页补上
   router.reload(Promise.race([info.catch(() => {}), new Promise(r => setTimeout(r, APP_INFO_WAIT))]));
 }

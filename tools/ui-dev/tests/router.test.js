@@ -99,7 +99,7 @@ export function mount(ctx) {
     },
     discard: () => { s.discarded++; s.dirty = 0; },
   });
-  return { unmount() { s.unmounted = true; } };
+  return { unmount() { s.unmounted = true; s.onUnmount?.(); } };
 }`;
 
 // B：页里有一个回 A 的链接（测键盘换页），也挂 guard（测后退取消保住历史）
@@ -155,6 +155,34 @@ const at = page => page.evaluate(() => [location.hash, document.querySelector("#
 const pageA = page => page.evaluate(() => window.T.pages.a);
 
 module.exports = {
+  ...Object.fromEntries(["待换页", "淡出中", "保留草稿"].map(when => [
+    "程序信息在" + when + "开始等待，下一页沿用同一等待条件",
+    async t => {
+      const page = await harness(t, "#/a");
+      await page.evaluate(when => {
+        const login = () => T.reload(new Promise(r => { T.done = r; }));
+        if (when === "待换页") T.go("/c/1");
+        if (when === "保留草稿") { T.pages.a.dirty = 1; T.answer = "discard"; }
+        if (when === "淡出中") T.pages.a.onUnmount = login;
+        else login();
+        T.go("/b");
+      }, when);
+      await page.waitForFunction(() => T.pages.a.unmounted && !document.querySelector(".pg[inert]"));
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      t.eq(await page.evaluate(() => !!T.pages.b), false, "程序信息返回前目标页还未挂载");
+      await page.evaluate(() => T.done());
+      await page.waitForFunction(() => T.current()?.path === "/b");
+      t.eq(await at(page), ["#/b", "B1"], "只装最后一页");
+    },
+  ])),
+
+  "登录时已经发起换页，不用旧页重装覆盖目标": async t => {
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => { T.go("/b"); T.reload(Promise.resolve()); });
+    await page.waitForFunction(() => T.pages.b || T.pages.a.id === 2);
+    t.eq(await at(page), ["#/b", "B1"], "仍去请求的页面");
+  },
+
   "登录后等待程序信息时连续换页，只有最后一页在等待结束后挂载": async t => {
     const page = await harness(t, "#/a");
     await page.evaluate(() => {

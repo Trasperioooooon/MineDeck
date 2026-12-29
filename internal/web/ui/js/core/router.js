@@ -419,12 +419,13 @@ function restore() {
 // 换页的请求排着一个一个办，最后一个说了算：问离开的时候、新页的脚本或样式表还在加载时、旧页还在淡出时
 // 又来了新的，这一次就不落地了（地址也不写），原页留着交给下一轮，直接去最后要去的那一页。问了以后选的是留下，排着的一起作废。
 
-let want = null; // 最近一次要去的 { path, how: "push" | "replace" | "url" | "reload", after }（after 只有 reload 带，见 reload）
+let want = null; // 最近一次要去的 { path, how: "push" | "replace" | "url" | "reload" }
+let loginInfo = null; // 登录后刷新程序信息。跨换页请求共用，等待上限由 main.js 决定。
 let busy = false;
 let wake = null; // 等加载、等淡出时，来了新的就叫醒
 
-function request(path, how, after) {
-  want = { path, how, after };
+function request(path, how) {
+  want = { path, how };
   if (wake) { const w = wake; wake = null; w(); }
   if (!busy) pump();
 }
@@ -448,7 +449,7 @@ function upTo(p) {
 }
 
 // 拆掉旧页以后、装上新页以前要记着的：焦点原来在不在旧页里、拆没拆过（要不要淡入）、旧页的淡出播完没有。跨好几轮也留着
-const freshCarry = () => ({ focus: false, faded: false, fade: Promise.resolve(), after: null });
+const freshCarry = () => ({ focus: false, faded: false, fade: Promise.resolve() });
 let carry = freshCarry();
 
 async function visit(w) {
@@ -466,6 +467,8 @@ async function visit(w) {
 
   // 同一页，只是参数变了（或者再点一次），页面给了 update：只换里面那一块
   if (!reloading && cur && cur.route === target.route && cur.inst && typeof cur.inst.update === "function") {
+    while (loginInfo && !want) await upTo(loginInfo);
+    if (want) return;
     land(w, target);
     const c = cur;
     c.path = target.path;
@@ -487,8 +490,6 @@ async function visit(w) {
     const fade = play(old.el, [{ opacity: 1 }, { opacity: 0 }], { dur: "--dur-page-out", ease: "--ease-in", fill: "forwards" }).then(() => old.el.remove());
     carry.fade = Promise.all([carry.fade, fade]);
   }
-  // 登录后等待程序信息的约束延续到下一次挂载。中途改去别页，只替换目标，沿用原来的超时。
-  if (reloading && w.after) carry.after = Promise.resolve(w.after).catch(() => {});
   const mod = await upTo(load(target.route));
   if (want) return; // 又要去别处了：这一页不装，样式表也不插
   if (!mod.ok) reportError(mod.e);
@@ -499,7 +500,9 @@ async function visit(w) {
     if (want) return;
     if (!st.ok) reportError(st.e); // 样式表没加载上：报出来，页面照样装
   }
-  await upTo(carry.after ? Promise.all([carry.fade, carry.after]) : carry.fade);
+  await upTo(carry.fade);
+  // 淡出或加载脚本期间也可能刚完成登录。
+  while (loginInfo && !want) await upTo(loginInfo);
   if (want) return;
   land(w, target);
   mountPage(target, mod.ok ? mod.v : null);
@@ -644,8 +647,13 @@ export function confirmLeave(o) {
  * 新页一装上就照着对的平台、对的本机与否画。
  */
 export function reload(after) {
-  if (!cur || keepOnReload(cur.life)) return;
-  request(cur.path, "reload", after);
+  if (after) {
+    const info = loginInfo = Promise.resolve(after).catch(() => {});
+    info.then(() => { if (loginInfo === info) loginInfo = null; });
+  }
+  // 保留草稿、换页途中没有当前页时也要记住等待条件。登录刷新不能覆盖用户已经选好的目标。
+  if (!cur || keepOnReload(cur.life) || (after && busy)) return;
+  request(cur.path, "reload");
 }
 
 /**
