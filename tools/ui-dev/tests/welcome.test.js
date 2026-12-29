@@ -190,7 +190,7 @@ module.exports = {
     await page.waitForSelector(".wl-mvc");
     t.eq(t.mock.state.config.onboarded, false, "切到搬家建议卡时先不写配置");
     const tip = await page.getAttribute(".wl-steps .wl-sinfo", "data-tip");
-    t.eq(tip.split("\n")[0], "旧程序退出后，将先尝试删除原位置的 MineDeck.exe，再尝试从新位置打开。", "与搬移脚本的执行顺序一致");
+    t.eq(tip.split("\n")[0], "旧程序退出后，将先删除原位置的 MineDeck.exe，再从新位置打开。", "与搬移脚本的执行顺序一致");
     const mvText = await page.evaluate(() => ({
       head: document.querySelector(".wl-q")?.textContent,
       why: document.querySelector(".wl-nt.is-warn")?.textContent,
@@ -447,7 +447,7 @@ module.exports = {
     await page.click('[data-wl="next"]');
     await dfUntil(t, page, { line: "等待系统确认…" }, "再试一次");
     await page.evaluate(() => window.__def.finish("unavailable"));
-    await dfUntil(t, page, { line: "加入失败：Windows 安全中心未运行" + LATER, warn: true, next: "加入排除项" }, "安全中心未运行");
+    await dfUntil(t, page, { line: "加入失败：Windows 安全中心未在进行实时防护" + LATER, warn: true, next: "加入排除项" }, "安全中心未运行");
     t.eq(await page.getAttribute(".wl-dfl", "data-tip"), "Windows 安全中心未在进行实时防护（可能安装了其他杀毒软件，或已被关闭），加入后不会生效。"
       + "使用其他杀毒软件时，可在该软件中将上述位置设为信任。\n\n加入 Windows 安全中心的排除项：D:\\MineDeck\\runtimes\\frpc、D:\\MineDeck\\cache\\frpc\n"
       + "以管理员身份运行：C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\nPowerShell 退出码：20\nPowerShell 的原话：AMRunningMode: Passive Mode | RealTimeProtectionEnabled: True",

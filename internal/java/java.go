@@ -232,9 +232,9 @@ func fetchRuntime(ctx context.Context, major int, dest string, logf func(string,
 // 这里只知道运行时清单的首选地址，后续下载仍可按策略切换。
 func mojangFallback(why *msg.Message, first string) *msg.Message {
 	if first == mojangRuntimeAll {
-		return msg.Sprintf("runtime.fallback", msg.Args{"reason": why}, "%s，改从官方源尝试获取 Mojang 运行时", why)
+		return msg.Sprintf("runtime.fallback", msg.Args{"reason": why}, "%s，改从官方源下载 Mojang 运行时", why)
 	}
-	return msg.Sprintf("runtime.fallbackMirror", msg.Args{"reason": why}, "%s，改从 BMCLAPI 镜像尝试获取 Mojang 运行时", why)
+	return msg.Sprintf("runtime.fallbackMirror", msg.Args{"reason": why}, "%s，改从 BMCLAPI 镜像下载 Mojang 运行时", why)
 }
 
 func finalize(major int) (string, error) {
@@ -243,7 +243,7 @@ func finalize(major int) (string, error) {
 		return "", msg.Errorf("runtime.missing", msg.Args{"javaMajor": msg.ID(major), "executable": filepath.Join("bin", javaPlat.exeName())}, "Java %d 装好后没找到 %s", major, filepath.Join("bin", javaPlat.exeName()))
 	}
 	if err := os.Remove(incompleteMark(major)); err != nil && !os.IsNotExist(err) {
-		return "", errhint.WrapMessage(msg.Errorf("runtime.marker", msg.Args{"javaMajor": msg.ID(major), "error": msg.Cause(err)}, "Java %d 文件已写入，但未能去掉安装记号，下次需要安装时若该记号仍在将重新安装：%w", major, err), msg.New("runtime.markerHint", nil, "未能去掉安装记号，请检查文件夹权限；下次需要安装时若该记号仍在将重新安装"))
+		return "", errhint.WrapMessage(msg.Errorf("runtime.marker", msg.Args{"javaMajor": msg.ID(major), "error": msg.Cause(err)}, "Java %d 文件已写入，但未能去掉安装记号（%w）；若该记号仍在，下次需要安装时将重新安装", major, err), msg.New("runtime.markerHint", nil, "未能去掉安装记号，请检查文件夹权限；下次需要安装时若该记号仍在将重新安装"))
 	}
 	return exe, nil
 }

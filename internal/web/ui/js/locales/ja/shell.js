@@ -13,6 +13,7 @@ export default {
   "lang.auto": "システムに合わせる",
   "lang.current": "言語：{lang}",
   "lang.defer": "変更を保存または破棄すると、{lang} に切り替わります。",
+  "lang.deferDiscard": "変更を破棄すると、{lang} に切り替わります。",
   "lang.dirty": "未保存の変更",
   "lang.changes": {"by":"count","other":"このページに未保存の変更が {count} 件あります。"},
   "lang.changed": "このページに未保存の変更があります。",

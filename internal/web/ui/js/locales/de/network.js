@@ -269,7 +269,7 @@ export default {
   "network.service.encode": "Die Anfrage konnte nicht als JSON kodiert werden.",
   "network.service.request": "Die Anfrage konnte nicht erstellt werden.",
   "network.service.account": "Das Verbinden von Konten einer Tunneling-Plattform sowie die Verwaltung von Knoten und Tunneln auf der Plattform sind nur auf dem Computer möglich, auf dem MineDeck läuft.",
-  "network.service.accountAdmin": "Kontoverbindungen einer Tunneling-Plattform sowie Knoten und Tunnel auf der Plattform können nur lokal oder von Remote-Administratoren verwaltet werden.",
+  "network.service.accountAdmin": "Das Verbinden von Konten einer Tunneling-Plattform sowie die Verwaltung von Knoten und Tunneln auf der Plattform sind nur lokal oder durch Remote-Administratoren möglich.",
   "network.openFrp": "OpenFrp",
   "network.rememberWindows": "Wird lokal mit Windows-Verschlüsselung gespeichert.",
   "network.rememberLinux": "Wird verschlüsselt gespeichert. Wenn du das Gerät wechselst oder secret.key verloren geht, musst du den Schlüssel erneut eingeben.",

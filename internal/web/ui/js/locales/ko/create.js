@@ -202,7 +202,7 @@ export default {
   "create.core.foliaName": "Folia",
   "create.server.tunnelAccess": "터널 설정",
   "create.server.tunnelLocal": "터널 설정은 로컬에서만 할 수 있습니다.",
-  "create.server.tunnelAdmin": "터널 설정은 로컬 또는 원격 관리자만 할 수 있습니다.",
+  "create.server.tunnelAdmin": "터널은 로컬에서 사용 중이거나 원격 관리자인 경우에만 설정할 수 있습니다.",
   "create.server.tunnelVerb": "수행",
   "create.port.range": "1~65535",
   "create.memory.gb": "{value} GB"

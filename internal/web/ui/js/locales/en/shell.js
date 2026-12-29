@@ -13,6 +13,7 @@ export default {
   "lang.auto": "System default",
   "lang.current": "Language: {lang}",
   "lang.defer": "The language will switch to {lang} after you save or discard your changes.",
+  "lang.deferDiscard": "The language will switch to {lang} after you discard your changes.",
   "lang.dirty": "Unsaved changes",
   "lang.changes": {"by":"count","one":"You have {count} unsaved change on this page.","other":"You have {count} unsaved changes on this page."},
   "lang.changed": "You have unsaved changes on this page.",

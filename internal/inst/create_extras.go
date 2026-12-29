@@ -271,7 +271,7 @@ func writeInitialWhitelist(ctx context.Context, t *tasks.Task, dir string, playe
 		t.AddWarning(tasks.Warning{
 			Kind:     "whitelist-uuid",
 			TitleMsg: msg.Sprintf("install.extra.uuidWarning", msg.Args{"count": len(fallback)}, "%d 位白名单玩家未查到正版 UUID", len(fallback)),
-			NoteMsg:  msg.Sprintf("install.extra.uuidAdvice", msg.Args{"players": playerNames(fallback)}, "创建时未能查到正版 UUID，已先写入离线 UUID；开服后在「玩家 → 白名单」中仅移除并重新添加 %s 即可自动校准。白名单中原有的记录已保留，无需处理。", strings.Join(fallback, "、")),
+			NoteMsg:  msg.Sprintf("install.extra.uuidAdvice", msg.Args{"players": playerNames(fallback)}, "创建时未查到正版 UUID，已先写入离线 UUID。开服后到「玩家 → 白名单」移除 %s 再重新添加，即可更新为正版 UUID；名单中原有记录无需处理。", strings.Join(fallback, "、")),
 		})
 	}
 	return nil

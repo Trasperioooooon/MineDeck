@@ -269,7 +269,7 @@ export default {
   "network.service.encode": "リクエストを JSON にエンコードできませんでした。",
   "network.service.request": "リクエストを作成できませんでした。",
   "network.service.account": "トンネリングプラットフォームのアカウント接続、ノード、プラットフォーム上のトンネルの操作は、MineDeck を実行しているパソコンでのみ行えます。",
-  "network.service.accountAdmin": "トンネリングプラットフォームのアカウント接続、ノード、プラットフォーム上のトンネルの操作は、ローカルまたはリモート管理者のみ行えます。",
+  "network.service.accountAdmin": "トンネリングプラットフォームのアカウント接続、ノード、プラットフォーム上のトンネルは、ローカルでの操作またはリモート管理者の場合のみ管理できます。",
   "network.openFrp": "OpenFrp",
   "network.rememberWindows": "Windows の暗号化機能でこの PC に保存されます。",
   "network.rememberLinux": "暗号化して保存されます。別の端末へ移行した場合や secret.key を紛失した場合は再入力が必要です。",

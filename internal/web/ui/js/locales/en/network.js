@@ -111,7 +111,7 @@ export default {
   "network.nodes.noMatch": "No matching nodes",
   "network.nodes.noTunnel": "No matching tunnels on this platform",
   "network.nodes.occupied": "This tunnel was banned by the platform: {reason}",
-  "network.nodes.banned": "This tunnel was banned by the platform.",
+  "network.nodes.banned": "This tunnel has been banned by the platform.",
   "network.nodes.udp": "This is a UDP tunnel (usually for voice chat). Game connections require a TCP tunnel; you can add a voice tunnel on the Online tab after creating the server.",
   "network.nodes.protocol": "This tunnel uses {protocol}. Game connections require a TCP tunnel.",
   "network.nodes.noProtocol": "Game connections require a TCP tunnel.",

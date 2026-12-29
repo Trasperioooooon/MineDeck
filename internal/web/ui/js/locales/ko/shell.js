@@ -13,6 +13,7 @@ export default {
   "lang.auto": "시스템 설정 따르기",
   "lang.current": "언어: {lang}",
   "lang.defer": "변경 사항을 저장하거나 버리면 선택한 언어({lang})로 전환됩니다.",
+  "lang.deferDiscard": "변경 사항을 버리면 선택한 언어({lang})로 전환됩니다.",
   "lang.dirty": "저장하지 않은 변경 사항",
   "lang.changes": {"by":"count","other":"이 페이지에 저장하지 않은 변경 사항이 {count}개 있습니다."},
   "lang.changed": "이 페이지에 저장하지 않은 변경 사항이 있습니다.",
