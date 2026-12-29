@@ -267,7 +267,8 @@ export function mountConsole(ctx, shell) {
     onPaint: () => stickBottom(),
   });
   const filler = h("span", { class: "in-ofill", "aria-hidden": "true" });
-  const outEl = h("div", { class: "in-out", role: "log", "aria-live": "off", oncopy: copyLogSelection }, filler);
+  // 中文界面的日志就是原文，复制不用接管。
+  const outEl = h("div", { class: "in-out", role: "log", "aria-live": "off", oncopy: translate ? copyLogSelection : null }, filler);
   outEl.style.fontSize = `${fontSize}px`;
   const nomatchEl = h("div", { class: "in-nomatch", hidden: true });
   const olw = h("div", { class: "in-olw" }, outEl, nomatchEl);
