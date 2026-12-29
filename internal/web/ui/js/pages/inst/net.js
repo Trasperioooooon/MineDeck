@@ -384,6 +384,11 @@ export async function mount(ctx, shell) {
     if (w && typeof w === "object") {
       const kind = String(w.kind || "").trim();
       const original = String(w.title || "").trim();
+      // 旧后端没有消息，标题和说明只有中文。外语界面改用按类别准备的译文，不认识的类别仍显示原文。
+      if (language && language.lang !== "zh-CN" && !msgText(w.titleMsg, "")) {
+        const known = formatMoveWarningKind(kind);
+        if (known !== kind) return known;
+      }
       const title = msgText(w.titleMsg, original);
       const note = msgText(w.noteMsg, String(w.note || "").trim());
       if (title && note) {
@@ -1144,7 +1149,7 @@ export async function mount(ctx, shell) {
       const closeWarnBtn = h("button", {
         type: "button",
         class: "k-btn-ico",
-        "aria-label": "关闭提示",
+        "aria-label": tr("detail.close", "关闭提示"),
         html: icon("x"),
         onclick: () => {
           moveWarnText = "";

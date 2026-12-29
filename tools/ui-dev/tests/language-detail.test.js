@@ -1,13 +1,13 @@
 "use strict";
 const { scenes, visit } = require("../scenes");
-const { checkLanguage } = require("./language-layout");
+const { checkLanguage, tapReach } = require("./language-layout");
 
 const instance = { name: "Origin", status: "stopped", core: "vanilla", kind: "game", port: 25565, mc: "1.21.4" };
 const other = { ...instance, name: "Second", port: 25570 };
 
 module.exports = {
   "详情页头、菜单与联机页自有操作在伪语言下没有漏译": async t => {
-    const cases = "^detail/(loading|retry|menu|notice|proxy|starting)$|^detail-net/(bound|remote|disable|standalone|legacy-error|retry)$";
+    const cases = "^detail/(loading|retry|menu|notice|proxy|starting)$|^detail-net/(bound|remote|disable|standalone|legacy-error|moved-legacy|retry)$";
     for (const scene of scenes(cases)) {
       await visit(t.browser, scene, { width: 360, lang: "pseudo" }, async page => {
         t.eq(await checkLanguage(page, scene, "pseudo"), [], scene.id);
@@ -60,7 +60,7 @@ module.exports = {
     t.eq(await page.locator(".nt-copy-slot button").count(), 0, "无可用地址不能复制");
     t.eq((await page.textContent(".nt-card-foot .k-btn")).trim(), "Start tunnel", "启动入口跟随状态");
     t.eq(await page.evaluate(() => window.__mdLanguageTest.misses), [], "轮询后词包完整");
-    t.ok(packs.includes("network.js") && packs.includes("detail.js"), "共用联机面板和详情词包 " + packs.join(", "));
+    t.eq([...new Set(packs)].sort(), ["create.js", "detail.js", "home.js", "install.js", "network.js", "shell.js"], "只请求这一页用得到的词包");
   },
 
   "详情页侧栏、启动步骤和 IPv6 地址完整可读": async t => {
@@ -90,6 +90,39 @@ module.exports = {
         }
       });
     }
+  },
+
+  "窄屏浮层里的图标键：中文四边照旧各伸出 4 px，外语挨得近的两侧收窄": async t => {
+    for (const [id, target] of [["detail/notice", ".in-ntp-acts .k-btn-ico:last-child"], ["console/font", ".in-cpop .k-step .k-btn-ico"]]) {
+      const [scene] = scenes("^" + id + "$");
+      for (const lang of [undefined, "de"]) await visit(t.browser, scene, { width: 768, lang }, async page => {
+        const reach = await tapReach(page.locator(target));
+        t.ok(reach.length > 0, id);
+        const side = lang ? 2 : 4;
+        t.eq(reach.filter(r => [[r.left, side], [r.right, side], [r.top, 4], [r.bottom, 4]].some(([got, want]) => Math.abs(got - want) > 1)), [], `${id} ${lang || "中文"}`);
+        if (lang) t.eq(await checkLanguage(page, scene, lang), [], id + " 没有重叠");
+      });
+    }
+  },
+
+  "窄屏「更多」菜单的操作名放不下时折行显示全文，中文仍排一行": async t => {
+    const [scene] = scenes("^detail/menu$");
+    for (const lang of ["fr", "ja", undefined]) await visit(t.browser, scene, { width: 320, lang }, async page => {
+      const rows = await page.locator(".k-menu-it").evaluateAll(els => els.map(el => {
+        const label = el.querySelector(".k-menu-lbl");
+        return { text: label.textContent, cut: label.scrollWidth > label.clientWidth + 1, height: el.offsetHeight };
+      }));
+      t.eq(rows.filter(r => r.cut), [], (lang || "中文") + " 没有省略号");
+      const heights = [...new Set(rows.map(r => r.height))].sort((a, b) => a - b);
+      if (lang) {
+        t.ok(heights.length > 1 && heights[0] === 42, lang + " 只有放不下的一项增高 " + heights);
+        t.eq(await checkLanguage(page, scene, lang), [], lang);
+        // 排版检查自己能认出省略号：换回单行再查一次。
+        await page.addStyleTag({ content: ".k-menu .k-menu-lbl { white-space: nowrap !important; }" });
+        const kinds = (await checkLanguage(page, scene, lang)).map(x => x.kind);
+        t.ok(kinds.length > 0 && kinds.every(kind => kind === "省略号"), lang + " 单行时应当报出省略号 " + kinds);
+      } else t.eq(heights, [42], "中文每项一样高");
+    });
   },
 
   "停用自建隧道仅在使用同一全局配置时提示语音联动": async t => {
@@ -142,6 +175,105 @@ module.exports = {
         t.eq(await page.evaluate(() => window.__mdLanguageTest.misses), [], "切换服务器后仍能取词");
       }
     }
+  },
+
+  "换节点的步骤和告警按消息显示，没有可用的消息时告警用类别的译文，中文照后端原句": async t => {
+    const [scene] = scenes("^detail-net/moved$");
+    // 用已有的消息代替步骤和告警自己的消息，核对显示的是消息，不是按类别准备的那一句。
+    const step = { id: "install.download" }, titleMsg = { id: "start.running" }, noteMsg = { id: "start.port.occupied", args: { port: "25565" } };
+    const raw = { title: "后端标题", note: "后端说明" };
+    const warnings = [
+      { ...raw, kind: "old-local-kept", titleMsg, noteMsg },
+      { ...raw, kind: "old-platform-kept", titleMsg: { id: "future.unknown" }, noteMsg },
+      { ...raw, kind: "voice-move-failed" },
+      { ...raw, kind: "future" },
+    ];
+    for (const lang of ["en", undefined]) {
+      const hold = t.hold();
+      let polls = 0;
+      const setup = ctx => ctx.route("**/api/tasks/task-tunnel-move-*", async r => {
+        const res = await r.fetch(), body = await res.json(), task = body.data;
+        if (lang) task.warnings = warnings;
+        if (++polls === 1) {
+          task.ended = false;
+          Object.assign(task.steps[0], { status: "running", nameMsg: step });
+        } else await hold.wait;
+        await r.fulfill({ response: res, json: body });
+      });
+      await visit(t.browser, { ...scene, options: { setup }, act: null }, { lang }, async (page, c) => {
+        const text = (msg, original) => page.evaluate(async args => (await import("./js/core/dom.js")).msgText(...args), [msg, original]);
+        await page.click(".nt-card-acts .k-btn");
+        await page.locator(".np-nd[data-node]:not([aria-disabled=true])").first().click();
+        await page.click(".nt-act-btn");
+        const doing = await text(step, "创建新隧道");
+        await t.until(async () => (await page.textContent(".nt-act-btn")).trim() === doing + "…", "主键写正在做的步骤 " + doing);
+        hold.open();
+        const got = await page.textContent(".nt-warn-txt");
+        const [kept] = c.mock.state.taskList.at(-1).warnings;
+        t.eq(got, lang ? [
+          await text(titleMsg) + ": " + await text(noteMsg),
+          await text({ id: "detail.address.platformKept" }),
+          await text({ id: "detail.address.voiceFailed" }),
+          raw.title + ": " + raw.note,
+        ].join(" ") : kept.title + "：" + kept.note, lang || "中文");
+      });
+    }
+  },
+
+  "修改隧道失败、撤回失败、离开以后才失败，外语界面里的提示没有中文": async t => {
+    t.allowStatus(409);
+    const reject = r => r.fulfill({ status: 409, json: { ok: false, error: "服务器已经在运行了", errorMsg: { id: "start.running" }, safeSummary: true } });
+    const [bound] = scenes("^detail-net/new$"), [custom] = scenes("^detail-net/custom$");
+    const open = async scene => {
+      await t.state(scene.state);
+      const page = await t.open(scene.hash, { lang: "de", reducedMotion: "reduce" });
+      await page.waitForSelector(scene.ready);
+      return page;
+    };
+    // 每条提示由结论和原因两个编号组成，按词包里的译文核对。
+    const toasts = async (page, ids) => {
+      const read = () => page.locator(".k-toast-msg").allTextContents();
+      await t.until(async () => (await read()).length >= ids.length, async () => "提示 " + JSON.stringify(await read()));
+      const want = await page.evaluate(async ids => {
+        const { tr } = await import("./js/core/i18n.js");
+        return ids.map(([what, reason]) => tr("toast.reason", "", { what: tr(what, ""), reason: tr(reason, "") }));
+      }, ids);
+      t.eq(await read(), want, "提示");
+      t.ok(!/\p{Script=Han}/u.test(want.join("")), want.join(" "));
+      t.eq(await page.evaluate(() => window.__mdLanguageTest.misses), [], "没有缺译");
+    };
+
+    // 平台回了成功却没有给出隧道。
+    const first = await open({ ...bound, state: { ...bound.state, accounts: { openfrp: { state: "connected" } } } });
+    await first.click('.np-vcard[data-via="openfrp"]');
+    await first.route("**/api/accounts/openfrp/tunnels", r => r.request().method() === "POST" ? r.fulfill({ json: { ok: true, data: {} } }) : r.continue());
+    await first.locator(".np-nd[data-node]:not([aria-disabled=true])").first().click();
+    await first.click(".nt-act-btn");
+    await toasts(first, [["request.failed", "detail.address.tunnelMissing"]]);
+
+    // 停用时第二步失败，第一步也撤不回去；连现状都读不到时整个撤回失败。
+    for (const paths of [["**/api/tunnels/self/autostart", "**/api/tunnels/self/start"], ["**/api/tunnels/self/autostart", "**/api/tunnels"]]) {
+      const page = await open(custom);
+      await page.click(".np-frpp .k-sw");
+      let stopped = false; // 先读到一次现状、停下来以后再失败
+      page.on("request", r => { if (r.url().endsWith("/self/stop")) stopped = true; });
+      for (const path of paths) await page.route(path, r => stopped ? reject(r) : r.continue());
+      await page.click(".np-frps-foot button");
+      await toasts(page, [["request.failed", "start.running"], ["detail.address.saveFailed", "start.running"]]);
+    }
+
+    // 已经换到别的页面，剩下的几步才失败。
+    const page = await open(custom);
+    await page.click(".np-frpp .k-sw");
+    const hold = t.hold();
+    let asked = false;
+    await page.route("**/api/tunnels/self/autostart", async r => { asked = true; await hold.wait; await reject(r); });
+    await page.click(".np-frps-foot button");
+    await t.until(() => asked, "已发出第二步");
+    await page.evaluate(() => { location.hash = "#/"; });
+    await page.waitForSelector(".hm-page .hm-lc");
+    hold.open();
+    await toasts(page, [["request.failed", "start.running"]]);
   },
 
   "停止自建隧道的结果按实际关联关系说明游戏与语音，不关闭其他服务器": async t => {
