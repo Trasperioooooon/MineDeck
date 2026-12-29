@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { launch } = require("../browser");
 const { scenes, visit, settle, widths } = require("../scenes");
-const { audit } = require("./narrow");
+const { checkLayout } = require("./language-layout");
 
 // 表中含跨行字段、双引号和复数 JSON。逐字段读取，不按行拆分。
 function readTable(file) {
@@ -81,73 +81,9 @@ async function replaceDrafts(page, scene, lang) {
   return count;
 }
 
-// narrow.audit 已检查文字相交、遮挡和外框。另量相邻操作（含向外扩展的透明点击区）。
-async function overlaps(page, root) {
-  return page.locator(root).evaluate(scope => {
-    const items = [];
-    const result = [];
-    for (const el of scope.querySelectorAll("a[href],button,input,textarea,[role=button],[role=tab],[role=checkbox],[role=switch]")) {
-      if (el.closest("[inert],.k-sr") || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
-      const cs = getComputedStyle(el);
-      if (cs.pointerEvents === "none") continue;
-      const r = el.getBoundingClientRect();
-      if (!r.width || !r.height) continue;
-      const box = { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
-      if (cs.overflow === "visible") for (const pseudo of ["::before", "::after"]) {
-        const b = getComputedStyle(el, pseudo);
-        if (b.content === "none" || b.position !== "absolute") continue;
-        for (const side of Object.keys(box)) {
-          const offset = Math.min(0, parseFloat(b[side]) || 0) * (el.currentCSSZoom || 1);
-          box[side] += /left|top/.test(side) ? offset : -offset;
-        }
-      }
-      // 滚动列表在视口外的行不会响应点击，透明区也会被祖先裁掉。
-      for (let p = el.parentElement; p && p !== scope; p = p.parentElement) {
-        const style = getComputedStyle(p);
-        if (style.overflow === "visible") continue;
-        const clip = p.getBoundingClientRect();
-        if (style.overflowX !== "visible") {
-          box.left = Math.max(box.left, clip.left);
-          box.right = Math.min(box.right, clip.right);
-        }
-        if (style.overflowY !== "visible") {
-          box.top = Math.max(box.top, clip.top);
-          box.bottom = Math.min(box.bottom, clip.bottom);
-        }
-      }
-      for (const { el: other, box: q } of items) {
-        if (other.contains(el) || el.contains(other)) continue;
-        const dx = Math.min(box.right, q.right) - Math.max(box.left, q.left);
-        const dy = Math.min(box.bottom, q.bottom) - Math.max(box.top, q.top);
-        if (dx > 1 && dy > 1) result.push({ kind: "点击区重叠", what: el.className, detail: other.className + " " + Math.round(dx) + "×" + Math.round(dy) });
-      }
-      items.push({ el, box });
-    }
-    // 含图标的居中按钮即使 scrollWidth 没变，文字也可能挤进内边距。
-    for (const el of scope.querySelectorAll(".k-seg-opt,.hm-act-btn,.hm-stbr,.s3-alt-link,.in-tab,.in-sub,.tk-step > span:last-child,.np-tag")) {
-      if (!el.clientWidth || el.closest("[inert]")) continue;
-      const cs = getComputedStyle(el);
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      const b = el.getBoundingClientRect();
-      const r = range.getBoundingClientRect();
-      const k = el.currentCSSZoom || 1;
-      const w = el.matches(".hm-act-btn,.hm-stbr") ? b.width
-        : el.matches(".k-seg-opt") ? (el.clientWidth - 5) * k // 分段选允许占进内边距，左右各留 2 px，见 kit/seg.js
-        : (el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) * k;
-      if (r.width > w + 1 || r.height > b.height + 1) {
-        result.push({ kind: "文字超框", what: el.className || el.parentElement.className, detail: el.textContent.trim().slice(0, 36) });
-      }
-    }
-    return result;
-  });
-}
-
 async function checkDraft(page, scene, lang) {
   const changed = await replaceDrafts(page, scene, lang);
-  const root = scene.root;
-  const issues = await audit(page, { root, minTap: page.viewportSize().width < 1024 ? 30 : 0 });
-  issues.push(...await overlaps(page, root));
+  const issues = await checkLayout(page, scene.root);
   return { changed, issues };
 }
 

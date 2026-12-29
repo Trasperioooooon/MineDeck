@@ -1,5 +1,6 @@
 // 服务器共用纯工具（核心标签和分类、本地偏好、收藏、局域网 IP、时长与联机地址计算；供 parts/ 与 pages/inst/ 共用，不跨页面引用 pages/home/）。
 
+import { esc, language, tr, trNodes } from "../core/dom.js";
 import { hostPort, publicHostInfo } from "../core/public-host.js";
 
 const PINS_KEY = "amh_pins";
@@ -23,6 +24,14 @@ export const CORE_LABELS = {
 
 export function coreLabel(core) {
   return CORE_LABELS[core] || core || "未知";
+}
+
+// 其他页面没有加载首页词包，仍由 coreLabel 返回原文。
+export function serverCoreLabel(core) {
+  if (!core) return tr("server.unknown", "未知");
+  if (core === "vanilla") return tr("server.vanilla", "原版");
+  if (core === "other") return tr("server.other", "其他（按原样启动）");
+  return coreLabel(core);
 }
 
 /* 核心按能装什么分，各页都取这几份，不各写一份：HYBRID_CORES 模组和插件都能装，也算在 MOD_CORES 里（界面上按模组叫）；
@@ -99,39 +108,52 @@ export function pickLanIP(ips) {
   return list.slice().sort((a, b) => ipRank(a) - ipRank(b))[0];
 }
 
+// 首页和详情页共用统计格。数字参与复数选择，单位和人数上限用原有的小字样式。
+export function playersHTML(inst) {
+  const online = Math.floor(Number(inst.onlineCount) || 0);
+  const max = Math.floor(Number(inst.maxPlayers) || 0);
+  if (max <= 0) return esc(language?.formatNumber(online) ?? online);
+  const [prefix, count, sep, limit, suffix] = trNodes("card.playersRatio", "{online}/{max}", { online, max });
+  return `${esc(prefix)}${esc(count)}<small>${esc(sep)}${esc(limit)}${esc(suffix)}</small>`;
+}
+
+function timeParts([prefix, number, unit], less = false) {
+  return { main: prefix + (less ? tr("server.shortTime", "< 1") : number), unit };
+}
+
 export function formatUptime(sec) {
   const n = Math.max(0, Math.floor(Number(sec) || 0));
-  if (n === 0) return { main: "0:00", unit: "" };
-  if (n < 60) return { main: "< 1", unit: " 分钟" };
+  if (n === 0) return { main: tr("server.zeroTime", "0:00"), unit: "" };
+  if (n < 60) return timeParts(trNodes("server.minutes", "{minutes} 分钟", { minutes: 1 }), true);
   const mins = Math.floor(n / 60);
-  const h = Math.floor(mins / 60);
+  const h = String(Math.floor(mins / 60));
   const m = String(mins % 60).padStart(2, "0");
-  return { main: `${h}:${m}`, unit: "" };
+  return { main: tr("server.hoursMinutes", "{h}:{m}", { h, m }), unit: "" };
 }
 
 export function formatTotalHours(sec) {
   const n = Math.max(0, Number(sec) || 0);
-  if (n <= 0) return { main: "0", unit: " 小时" };
-  if (n < 3600) return { main: "< 1", unit: " 小时" };
-  return { main: String(Math.floor(n / 3600)), unit: " 小时" };
+  if (n <= 0) return timeParts(trNodes("server.totalZero", "{hours} 小时", { hours: 0 }));
+  if (n < 3600) return timeParts(trNodes("server.totalUnderHour", "{hours} 小时", { hours: 1 }), true);
+  return timeParts(trNodes("server.totalHours", "{hours} 小时", { hours: Math.floor(n / 3600) }));
 }
 
 export function formatRelativeTime(iso) {
-  if (!iso) return "从未";
+  if (!iso) return tr("server.never", "从未");
   const ts = Date.parse(iso);
-  if (!Number.isFinite(ts) || ts <= 0) return "从未";
+  if (!Number.isFinite(ts) || ts <= 0) return tr("server.invalidTime", "从未");
   const diffSec = Math.floor((Date.now() - ts) / 1000);
-  if (diffSec < 60) return "刚刚";
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  if (diffSec < 60) return tr("server.now", "刚刚");
+  if (diffSec < 3600) return tr("server.minutesAgo", "{minutes} 分钟前", { minutes: Math.floor(diffSec / 60) });
+  if (diffSec < 86400) return tr("server.hoursAgo", "{hours} 小时前", { hours: Math.floor(diffSec / 3600) });
   const days = Math.floor(diffSec / 86400);
-  if (days === 1) return "昨天";
-  if (days < 7) return `${days} 天前`;
-  if (days < 14) return "上周";
-  if (days < 30) return `${Math.floor(days / 7)} 周前`;
-  if (days < 60) return "上个月";
-  if (days < 365) return `${Math.floor(days / 30)} 个月前`;
-  return `${Math.floor(days / 365)} 年前`;
+  if (days === 1) return tr("server.yesterday", "昨天");
+  if (days < 7) return tr("server.daysAgo", "{days} 天前", { days });
+  if (days < 14) return tr("server.lastWeek", "上周");
+  if (days < 30) return tr("server.weeksAgo", "{weeks} 周前", { weeks: Math.floor(days / 7) });
+  if (days < 60) return tr("server.lastMonth", "上个月");
+  if (days < 365) return tr("server.monthsAgo", "{months} 个月前", { months: Math.floor(days / 30) });
+  return tr("server.yearsAgo", "{years} 年前", { years: Math.floor(days / 365) });
 }
 
 /** 连接失败或意外退出时隐藏旧地址，正常停止时保留。平台预分配的地址可以先显示，
@@ -151,8 +173,8 @@ export function getAddrInfo(inst, tunnels, lanIP) {
     return {
       kind: "public",
       addr,
-      label: "复制公网联机地址",
-      tip: `复制公网联机地址 ${addr}`,
+      label: tr("server.copyPublic", "复制公网联机地址"),
+      tip: tr("server.publicTip", "复制公网联机地址 {address}", { address: addr }),
       reason: "",
     };
   }
@@ -161,9 +183,9 @@ export function getAddrInfo(inst, tunnels, lanIP) {
     return {
       kind: "none",
       addr: "",
-      label: "暂无可用联机地址",
+      label: tr("server.noAddress", "暂无可用联机地址"),
       tip: "",
-      reason: inst.kind === "proxy" ? "代理端端口启动后才知道" : "暂无可用联机地址",
+      reason: inst.kind === "proxy" ? tr("server.proxyPort", "代理端端口启动后才知道") : tr("server.unavailable", "暂无可用联机地址"),
     };
   }
   // Linux 无界面版取到公网地址（core/public-host.js）时用公网地址：云服务器网卡上的私网地址玩家连不上（做法说明 12-19 第二节）
@@ -173,8 +195,8 @@ export function getAddrInfo(inst, tunnels, lanIP) {
     return {
       kind: "public",
       addr,
-      label: "复制公网联机地址",
-      tip: `复制公网联机地址 ${addr}`,
+      label: tr("server.copyDirect", "复制公网联机地址"),
+      tip: tr("server.directTip", "复制公网联机地址 {address}", { address: addr }),
       reason: "",
     };
   }
@@ -182,17 +204,17 @@ export function getAddrInfo(inst, tunnels, lanIP) {
     return {
       kind: "none",
       addr: "",
-      label: "暂无可用联机地址",
+      label: tr("server.noLan", "暂无可用联机地址"),
       tip: "",
-      reason: "未检测到局域网地址",
+      reason: tr("server.noLanReason", "未检测到局域网地址"),
     };
   }
   const addr = `${lanIP}:${port}`;
   return {
     kind: "lan",
     addr,
-    label: "复制局域网联机地址",
-    tip: `复制局域网联机地址 ${addr}`,
+    label: tr("server.copyLan", "复制局域网联机地址"),
+    tip: tr("server.lanTip", "复制局域网联机地址 {address}", { address: addr }),
     reason: "",
   };
 }

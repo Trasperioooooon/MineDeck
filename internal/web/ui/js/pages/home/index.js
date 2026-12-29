@@ -2,7 +2,7 @@
 
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
-import { h, zoomK } from "../../core/dom.js";
+import { h, tr, trNodes, zoomK } from "../../core/dom.js";
 import { SHARED } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import { publicHostInfo } from "../../core/public-host.js";
@@ -21,13 +21,26 @@ import { createSponsor } from "./sponsor.js";
 import { getMode, setMode } from "./util.js";
 import { getPins, pickLanIP, readStorage, togglePin, writeStorage } from "../../parts/inst-util.js";
 
+export const packs = ["home", "detail", "install"];
 export const styles = ["pages/home.css", ...voiceStyles];
 
-const MODE_META = {
-  recent: { title: "最近游玩", label: "最近启动", icon: "clock" },
-  hours: { title: "游玩最久", label: "游玩时长", icon: "bolt" },
-  pin: { title: "我的收藏", label: "收藏", icon: "star" },
-};
+// 原文和译文中数量的位置不同，仅更新发生变化的文本节点。
+function countChip(running = false) {
+  const before = document.createTextNode("");
+  const value = h("b");
+  const after = document.createTextNode("");
+  const el = h("div", { class: running ? "hm-chip is-ok" : "hm-chip" },
+    running ? h("span", { class: "hm-chip-dot", "aria-hidden": "true" }) : null,
+    before, value, after);
+  return {
+    el,
+    update([prefix, number, suffix]) {
+      if (before.data !== prefix) before.data = prefix;
+      if (value.textContent !== number) value.textContent = number;
+      if (after.data !== suffix) after.data = suffix;
+    },
+  };
+}
 
 const DONATE_TIP_OFF_KEY = "amh_donate_tip_off";
 const HEART_HOP_KEY = "amh_heart_hop";
@@ -76,6 +89,11 @@ export function mount(ctx) {
   let weakPassword = !!(appInfo.value && appInfo.value.weakPassword);
   let lanIP = pickLanIP(appInfo.value && appInfo.value.ips);
   let lastPub = JSON.stringify(publicHostInfo());
+  const modes = {
+    recent: { title: tr("home.recent", "最近游玩"), label: tr("home.last", "最近启动"), icon: "clock" },
+    hours: { title: tr("home.longest", "游玩最久"), label: tr("home.duration", "游玩时长"), icon: "bolt" },
+    pin: { title: tr("home.favorites", "我的收藏"), label: tr("home.pinned", "收藏"), icon: "star" },
+  };
   let mode = getMode();
   let pins = getPins();
   let query = "";
@@ -252,7 +270,7 @@ export function mount(ctx) {
 
   function renderError(err) {
     destroyReadyShell();
-    const node = errorState("无法加载服务器列表", err, {
+    const node = errorState(tr("home.loadFailed", "无法加载服务器列表"), err, {
       onRetry: async () => {
         viewKind = "loading";
         lastViewKey = "loading";
@@ -268,8 +286,8 @@ export function mount(ctx) {
     const plusBtn = h("button", {
       type: "button",
       class: "hm-hero-plus",
-      "aria-label": "新建服务器",
-      "data-tip": "新建服务器",
+      "aria-label": tr("home.create", "新建服务器"),
+      "data-tip": tr("home.createAria", "新建服务器"),
       html: icon("plus"),
       onclick: () => router.go("/new"),
     });
@@ -287,9 +305,7 @@ export function mount(ctx) {
       }),
       h("div", { class: "hm-hero-mark", "data-snow-shade": "", html: wordmarkSvg({ cell: 7 }) }),
       h("p", { class: "hm-hero-tip", "data-snow-shade": "" },
-        document.createTextNode("点击底部导航栏的"),
-        plusBtn,
-        document.createTextNode("开始创建服务器，或者……探索一下本应用？"),
+        trNodes("home.empty", "点击底部导航栏的{icon}开始创建服务器，或者……探索一下本应用？", { icon: plusBtn }),
       ),
     );
     page.replaceChildren(hero);
@@ -303,9 +319,9 @@ export function mount(ctx) {
     const heartBtn = h("button", {
       type: "button",
       class: "hm-tipme" + (noHop ? " is-no-hop" : ""),
-      "aria-label": "赞赏",
-      "data-tip": "赞赏",
-      html: wordmarkSvg({ text: "\u2665", cell: 5, label: "赞赏" }),
+      "aria-label": tr("home.support", "赞赏"),
+      "data-tip": tr("home.supportAria", "赞赏"),
+      html: wordmarkSvg({ text: "\u2665", cell: 5, label: tr("home.supportTip", "赞赏") }),
       onclick: () => sponsor.open(),
     });
 
@@ -323,8 +339,8 @@ export function mount(ctx) {
       const closeCallBtn = h("button", {
         type: "button",
         class: "hm-tipcall-x",
-        "aria-label": "不再提示",
-        "data-tip": "不再提示",
+        "aria-label": tr("home.dismiss", "不再提示"),
+        "data-tip": tr("home.dismissTip", "不再提示"),
         html: icon("x"),
         onclick: e => {
           e.stopPropagation();
@@ -348,7 +364,7 @@ export function mount(ctx) {
         class: "hm-tipcall",
         role: "button",
         tabindex: "0",
-        "aria-label": "点击赞赏",
+        "aria-label": tr("home.supportHint", "点击赞赏"),
         onclick: () => sponsor.open(),
         onkeydown: e => {
           if (e.target === closeCallBtn) return;
@@ -357,21 +373,21 @@ export function mount(ctx) {
             sponsor.open();
           }
         },
-      }, document.createTextNode("点击赞赏"), closeCallBtn);
+      }, document.createTextNode(tr("home.supportHover", "点击赞赏")), closeCallBtn);
 
       mark.append(lineSvg, callPill);
     }
 
     // 概览条：运行中 / 在线人数 / 总数 + 实时搜索框
-    const runNum = h("b", { text: "0" });
-    const onlineNum = h("b", { text: "0" });
-    const totalNum = h("b", { text: "0" });
+    const runNum = countChip(true);
+    const onlineNum = countChip();
+    const totalNum = countChip();
 
     const searchInput = h("input", {
       type: "text",
       class: "hm-find-in",
-      placeholder: "搜索服务器",
-      "aria-label": "搜索服务器",
+      placeholder: tr("home.search", "搜索服务器"),
+      "aria-label": tr("home.searchAria", "搜索服务器"),
       autocomplete: "off",
       spellcheck: "false",
       value: query,
@@ -379,8 +395,8 @@ export function mount(ctx) {
     const clearBtn = h("button", {
       type: "button",
       class: "hm-find-clear",
-      "aria-label": "清空搜索",
-      "data-tip": "清空",
+      "aria-label": tr("home.clear", "清空搜索"),
+      "data-tip": tr("home.clearTip", "清空"),
       html: icon("x"),
       onclick: () => {
         searchInput.value = "";
@@ -408,9 +424,7 @@ export function mount(ctx) {
     });
 
     const strip = h("div", { class: "hm-strip", "data-snow": "main", "data-snow-cube": "" },
-      h("div", { class: "hm-chip is-ok" }, h("span", { class: "hm-chip-dot", "aria-hidden": "true" }), runNum, document.createTextNode("台运行中")),
-      h("div", { class: "hm-chip" }, onlineNum, document.createTextNode("人在线")),
-      h("div", { class: "hm-chip" }, totalNum, document.createTextNode("台服务器")),
+      runNum.el, onlineNum.el, totalNum.el,
       h("span", { class: "hm-strip-sp" }),
       findBox,
     );
@@ -423,12 +437,12 @@ export function mount(ctx) {
     const topHint = h("span", { class: "hm-sec-hint" });
     segCtrl = createSeg({
       size: "pill",
-      label: "服务器展示方式",
+      label: tr("home.layout", "服务器展示方式"),
       value: mode,
       options: [
-        { value: "recent", label: MODE_META.recent.label },
-        { value: "hours", label: MODE_META.hours.label },
-        { value: "pin", label: MODE_META.pin.label },
+        { value: "recent", label: modes.recent.label },
+        { value: "hours", label: modes.hours.label },
+        { value: "pin", label: modes.pin.label },
       ],
       onChange: val => {
         mode = val;
@@ -439,7 +453,7 @@ export function mount(ctx) {
       },
     });
     for (const btn of segCtrl.el.querySelectorAll(".k-seg-opt")) {
-      const m = MODE_META[btn.dataset.value];
+      const m = modes[btn.dataset.value];
       if (m) btn.insertAdjacentHTML("afterbegin", icon(m.icon, "hm-seg-ic"));
     }
 
@@ -449,7 +463,7 @@ export function mount(ctx) {
     const noMatchEl = h("div", { class: "hm-no-match", hidden: true });
 
     // 第二节：「其他」小块区
-    const restSec = h("div", { class: "hm-sec", "data-snow-shade": "" }, h("h2", { text: "其他" }));
+    const restSec = h("div", { class: "hm-sec", "data-snow-shade": "" }, h("h2", { text: tr("home.other", "其他") }));
     const restTrack = h("div", { class: "hm-rest", "data-snow-shade": "" });
     const restCar = h("div", { class: "hm-car hm-rest-car" }, restTrack);
 
@@ -466,16 +480,16 @@ export function mount(ctx) {
         const card = liveTrack.querySelector(".hm-lc");
         return card ? card.offsetWidth + 16 : 365;
       },
-      prevLabel: "向左滑动收藏服务器",
-      nextLabel: "向右滑动收藏服务器",
+      prevLabel: tr("home.prevFavorite", "向左滑动收藏服务器"),
+      nextLabel: tr("home.nextFavorite", "向右滑动收藏服务器"),
     });
     restRail = attachRail(restCar, restTrack, {
       step: () => {
         const tile = restTrack.querySelector(".hm-rc");
         return tile ? tile.offsetWidth + 12 : 273;
       },
-      prevLabel: "向左滑动其他服务器",
-      nextLabel: "向右滑动其他服务器",
+      prevLabel: tr("home.prevOther", "向左滑动其他服务器"),
+      nextLabel: tr("home.nextOther", "向右滑动其他服务器"),
     });
 
     readyNodes = {
@@ -516,15 +530,15 @@ export function mount(ctx) {
     lastViewKey = "ready";
     const ui = ensureReadyShell();
 
-    // 2) 概览统计：只更新变了的数字
+    // 2) 概览统计：数字变化时，数量单位的复数形式也可能变化。
     const running = instances.filter(s => s.status === "running");
     const online = running.reduce((sum, s) => sum + (Math.floor(Number(s.onlineCount) || 0)), 0);
     const statsSig = `${running.length}|${online}|${instances.length}`;
     if (statsSig !== lastStatsSig) {
       lastStatsSig = statsSig;
-      ui.runNum.textContent = String(running.length);
-      ui.onlineNum.textContent = String(online);
-      ui.totalNum.textContent = String(instances.length);
+      ui.runNum.update(trNodes("home.running", "{count}台运行中", { count: running.length }));
+      ui.onlineNum.update(trNodes("home.online", "{count}人在线", { count: online }));
+      ui.totalNum.update(trNodes("home.servers", "{count}台服务器", { count: instances.length }));
     }
 
     // 3) 过滤、排序，两排卡片按服务器名复用：数据不变时一个节点都不动；运行时间、在线人数这类每次轮询都在变的，
@@ -533,14 +547,14 @@ export function mount(ctx) {
     const filteredInsts = q ? instances.filter(s => String(s.name || "").toLowerCase().includes(q)) : instances;
     const filteredBroken = q ? broken.filter(b => String(b.folder || "").toLowerCase().includes(q)) : broken;
 
-    const meta = MODE_META[mode] || MODE_META.recent;
+    const meta = modes[mode] || modes.recent;
     setText(ui.topTitle, meta.title);
 
     if (q && filteredInsts.length === 0 && filteredBroken.length === 0) {
       setText(ui.topHint, "");
       setHidden(ui.topCar, true);
       setHidden(ui.noMatchEl, false);
-      setText(ui.noMatchEl, `没有名称包含「${query.trim()}」的服务器`);
+      setText(ui.noMatchEl, tr("home.noMatch", "没有名称包含「{query}」的服务器", { query: query.trim() }));
       setHidden(ui.restSec, true);
       setHidden(ui.restCar, true);
       return;
@@ -549,7 +563,7 @@ export function mount(ctx) {
     setHidden(ui.noMatchEl, true);
     const { top, rest, manyPinned, pinnedCount } = partitionInstances(filteredInsts, mode, pins);
     setText(ui.topHint, !q && mode === "pin" && pinnedCount < 3
-      ? (pinnedCount > 0 ? "不足 3 台时按最近启动补齐" : "点击卡片星标收藏")
+      ? (pinnedCount > 0 ? tr("home.few", "不足 3 台时按最近启动补齐") : tr("home.pinHelp", "点击卡片星标收藏"))
       : "");
 
     setHidden(ui.topCar, top.length === 0);
@@ -582,14 +596,14 @@ export function mount(ctx) {
     const seq = ++fetchSeq;
     let instRes;
     try {
-      const [ir, tr, tu] = await Promise.all([
+      const [ir, taskList, tu] = await Promise.all([
         ctx.api.get("/api/instances", { full: true }),
         ctx.api.get("/api/tasks").catch(e => { if (isLeft(e)) throw e; return null; }),
         ctx.api.get("/api/tunnels").catch(e => { if (isLeft(e)) throw e; return null; }),
       ]);
       instRes = ir;
       if (seq !== fetchSeq) return;
-      if (Array.isArray(tr)) tasks = tr;
+      if (Array.isArray(taskList)) tasks = taskList;
       if (Array.isArray(tu)) tunnels = tu;
       else if (tu === null && !firstLoaded) tunnels = [];
     } catch (e) {

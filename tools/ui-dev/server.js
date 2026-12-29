@@ -5654,7 +5654,7 @@ function handler(state, ui, portOf) {
         const badWinName = !dirName || dirName === "." || dirName === ".." || /[<>:"/\\|?*\x00-\x1f]/.test(dirName) || /[ .]$/.test(dirName) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(dirName);
         if (!/^\d+$/.test(idxStr) || badWinName) return err(res, 400, "没有这一项");
         const list = state.creatingLeftovers || [], k = list.findIndex(x => x.id === idStr);
-        if (k < 0) return err(res, 400, "找不到这个文件夹");
+        if (k < 0) return err(res, 400, "找不到这个文件夹", "", { errorMsg: { id: "install.cleanup.gone" } });
         const item = list[k];
         if (item.creating) return err(res, 409, "这个文件夹正在创建服务器，暂时不能删除");
         if (item.registered) return err(res, 409, "这个文件夹已经是列表里的服务器，没有删除");
@@ -6233,6 +6233,7 @@ function handler(state, ui, portOf) {
         // startFail 那台另可以带 startPortBusyFail（如 { port }，别的程序占着），失败时一起记成 startPortBusy
         if (sub === "start-error" && m === "DELETE") {
           delete i.lastStartError;
+          delete i.lastStartErrorMsg;
           delete i.startPortBusy;
           return ok(res, "ok");
         }
@@ -6250,11 +6251,18 @@ function handler(state, ui, portOf) {
           if (owner) {
             const why = `端口 ${myPort} 被你的服务器「${owner.name}」占着，先停掉它，或者给这台换个端口`;
             i.lastStartError = why;
+            i.lastStartErrorMsg = { id: "start.port.owner", args: { port: String(myPort), owner: owner.name } };
             i.startPortBusy = { port: myPort, owner: owner.name, suggest: freePort(portsInUse(state, name), myPort + 1) };
-            return err(res, 400, why);
+            return err(res, 400, why, "", { errorMsg: i.lastStartErrorMsg });
           }
-          if (i.startFail) { i.lastStartError = i.startFail; if (i.startPortBusyFail) i.startPortBusy = i.startPortBusyFail; else delete i.startPortBusy; return err(res, 400, i.startFail); }
-          delete i.lastStartError; delete i.startPortBusy;
+          if (i.startFail) {
+            i.lastStartError = i.startFail;
+            i.lastStartErrorMsg = i.startFailMsg;
+            if (i.startPortBusyFail) i.startPortBusy = i.startPortBusyFail;
+            else delete i.startPortBusy;
+            return err(res, 400, i.startFail, "", { errorMsg: i.lastStartErrorMsg });
+          }
+          delete i.lastStartError; delete i.lastStartErrorMsg; delete i.startPortBusy;
           i.lastStartedAt = new Date().toISOString();
           return ok(res, "ok");
         }
