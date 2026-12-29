@@ -2,7 +2,7 @@
 
 来源只有一份：internal/web/ui/ 下的 themes.css、styles/tokens.css、js/lib/icons.js 和 fonts/。
 那边改了以后，在 mobile/ 下重新运行本脚本并提交结果。--check 只核对，不写文件。
-需要 Python 3.12 和 fonttools（含 brotli）。
+需要 Python 3.12，fonttools 和 brotli 的版本见 tools/fonts/requirements.txt。
 """
 
 import argparse
