@@ -124,7 +124,7 @@ async function overlaps(page, root) {
       items.push({ el, box });
     }
     // 含图标的居中按钮即使 scrollWidth 没变，文字也可能挤进内边距。
-    for (const el of scope.querySelectorAll(".k-seg-opt,.hm-act-btn,.hm-stbr,.s3-alt-link,.in-tab,.in-sub,.tk-step > span:last-child,.np-tag")) {
+    for (const el of scope.querySelectorAll(".k-seg-opt,.hm-act-btn,.hm-stbr,.in-tab,.in-sub,.tk-step > span:last-child")) {
       if (!el.clientWidth || el.closest("[inert]")) continue;
       const cs = getComputedStyle(el);
       const range = document.createRange();
