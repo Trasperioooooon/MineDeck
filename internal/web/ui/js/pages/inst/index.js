@@ -4,7 +4,7 @@
 
 import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
-import { esc, h, viewW, zoomK } from "../../core/dom.js";
+import { esc, h, tr, viewW, zoomK } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
@@ -341,22 +341,31 @@ export function mount(ctx) {
     const goBtn = shellNodes.head.querySelector(".in-btn-go");
     if (!goBtn) return;
     closeNtp({ instant: true });
+    // 同一路由切到其他服务器时，原服务器的写入和启动请求仍会完成。
+    const name = inst.name;
+    const port = String(nextPort);
     await act("start", goBtn, inst, async url => {
       try {
         await ctx.api.put(url + "/properties", {
-          pairs: [{ key: "server-port", value: String(nextPort) }],
+          pairs: [{ key: "server-port", value: port }],
         });
       } catch (e) {
         if (isLeft(e)) throw e;
-        toastErr("无法更换端口", e);
+        toastErr(instName === name
+          ? tr("detail.changeFailed", "无法更换端口")
+          : tr("detail.changeFailedOther", "无法更换服务器「{name}」的端口", { name }), e);
         return;
       }
       try {
         await ctx.api.post(url + "/start");
-        toast(`端口已改为 ${nextPort} 并开始启动`);
+        toast(instName === name
+          ? tr("detail.changed", "端口已改为 {port} 并开始启动", { port })
+          : tr("detail.changedOther", "服务器「{name}」的端口已改为 {port}，正在启动", { name, port }));
       } catch (e) {
         if (isLeft(e)) throw e;
-        toastErr(`端口已改为 ${nextPort}，但无法启动服务器`, e);
+        toastErr(instName === name
+          ? tr("detail.startFailedAfterChange", "端口已改为 {port}，但无法启动服务器", { port })
+          : tr("detail.startFailedOther", "服务器「{name}」的端口已改为 {port}，但无法启动", { name, port }), e);
       }
       await fetchAll();
     });

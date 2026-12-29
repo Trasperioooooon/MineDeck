@@ -5,7 +5,7 @@
 
 import { api, isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
-import { h } from "../../core/dom.js";
+import { h, tr } from "../../core/dom.js";
 import { localOnly } from "../../core/env.js";
 import { openURL } from "../../core/host.js";
 import { hostPort } from "../../core/public-host.js";
@@ -765,7 +765,7 @@ export async function mount(ctx, shell) {
         await changes.auto(t, false);
       }
       if (cv) await syncVoiceHost(cv, false);
-      return {};
+      return { stoppedVoice: !!cv };
     }
     const oldPort = custom ? Number(custom.remotePort) : null;
     const next = await startCustomGame(changes, custom, gamePortOf() || 25565, rPort);
@@ -805,10 +805,12 @@ export async function mount(ctx, shell) {
     syncFrpsFoot();
     panel?.paintMeta();
     try {
-      const { voiceGone } = await withTunnelChanges(ctx, inst.name, (changes, list) => changeFrps(changes, list, frpsOn, rPort));
+      const { voiceGone, stoppedVoice } = await withTunnelChanges(ctx, inst.name, (changes, list) => changeFrps(changes, list, frpsOn, rPort));
       if (!frpsOn) {
         fvRun = null;
-        toast("已关闭自建 frps");
+        toast(stoppedVoice
+          ? tr("detail.address.disabledVoice", "已停止这台服务器的自建 frps 游戏隧道和语音隧道，并取消两条隧道跟随服务器启动")
+          : tr("detail.address.disabled", "已停止这台服务器的自建 frps 游戏隧道，并取消跟随服务器启动"));
       } else if (voiceGone) {
         toast("原平台语音隧道已停止并解除本机绑定，如需语音请在下方重新开启");
       }
