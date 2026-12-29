@@ -172,6 +172,7 @@ export default {
   "create.memory.aboveHelp": "Current allocation ({current}) exceeds the current limit ({cap}) — available memory rounded down to the nearest 0.5 GB.",
   "create.memory.lowWarning": "Low available memory",
   "create.memory.lowHelp": "Available memory is {available} (limit {cap}), below the recommended {recommended}.\nClose other apps or servers and reopen the wizard to allocate more memory.",
+  "create.memory.lowSettings": "Available memory is {available} (limit {cap}), below the recommended {recommended}.\nClose other apps or servers and reopen this page to refresh available memory.",
   "create.dialog.busy": "A folder picker window is already open. Choose a folder there or close it first.",
   "create.dialog.unavailable": "Couldn’t open the folder picker window. Try again.",
   "create.server.missingTask": "Task not found",

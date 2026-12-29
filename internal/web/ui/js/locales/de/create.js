@@ -172,6 +172,7 @@ export default {
   "create.memory.aboveHelp": "Aktuelle Zuweisung ({current}) überschreitet das aktuelle Limit ({cap}; verfügbarer Arbeitsspeicher auf 0,5 GB abgerundet).",
   "create.memory.lowWarning": "Wenig freier RAM",
   "create.memory.lowHelp": "Aktuell sind {available} frei (Zuweisungslimit {cap}) – weniger als empfohlen ({recommended}).\nSchließe andere Programme oder Server und öffne den Assistenten neu, um mehr Arbeitsspeicher zuzuweisen.",
+  "create.memory.lowSettings": "Aktuell sind {available} frei (Zuweisungslimit {cap}) – weniger als empfohlen ({recommended}).\nSchließe andere Programme oder Server und öffne diese Seite neu, um den verfügbaren Arbeitsspeicher erneut abzurufen.",
   "create.dialog.busy": "Ein Fenster zur Ordnerauswahl ist bereits geöffnet. Wähle dort einen Ordner aus oder schließe es zuerst.",
   "create.dialog.unavailable": "Das Fenster zur Ordnerauswahl konnte nicht geöffnet werden. Versuche es erneut.",
   "create.server.missingTask": "Aufgabe nicht gefunden",

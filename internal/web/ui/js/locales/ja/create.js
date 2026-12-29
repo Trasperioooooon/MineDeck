@@ -172,6 +172,7 @@ export default {
   "create.memory.aboveHelp": "現在の割り当て（{current}）が現在の割り当て上限（{cap}）を超えています（空きメモリを 0.5 GB 単位で切り捨て）。",
   "create.memory.lowWarning": "空きメモリ不足",
   "create.memory.lowHelp": "現在の空きメモリは {available}、割り当て上限は {cap} で、推奨の {recommended} を下回っています。\n他のアプリやサーバーを閉じてからウィザードを開き直すと、より多くのメモリを割り当てられます。",
+  "create.memory.lowSettings": "現在の空きメモリは {available}、割り当て上限は {cap} で、推奨の {recommended} を下回っています。\n他のアプリやサーバーを閉じてからこのページを開き直すと、空きメモリを再取得できます。",
   "create.dialog.busy": "フォルダー選択ウィンドウはすでに開いています。そのウィンドウで選択するか、閉じてください。",
   "create.dialog.unavailable": "フォルダー選択ウィンドウを開けませんでした。もう一度お試しください。",
   "create.server.missingTask": "タスクが見つかりません",

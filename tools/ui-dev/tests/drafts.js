@@ -133,6 +133,7 @@ async function overlaps(page, root) {
       const r = range.getBoundingClientRect();
       const k = el.currentCSSZoom || 1;
       const w = el.matches(".hm-act-btn,.hm-stbr") ? b.width
+        : el.matches(".k-seg-opt") ? (el.clientWidth - 5) * k // 分段选允许占进内边距，左右各留 2 px，见 kit/seg.js
         : (el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)) * k;
       if (r.width > w + 1 || r.height > b.height + 1) {
         result.push({ kind: "文字超框", what: el.className || el.parentElement.className, detail: el.textContent.trim().slice(0, 36) });

@@ -172,6 +172,7 @@ export default {
   "create.memory.aboveHelp": "현재 할당량({current})이 현재 할당 상한({cap})을 초과했습니다(사용 가능 메모리를 0.5 GB 단위로 내림 계산).",
   "create.memory.lowWarning": "사용 가능 메모리 부족",
   "create.memory.lowHelp": "현재 사용 가능한 메모리는 {available}, 할당 상한은 {cap}입니다. 권장 용량({recommended})보다 적습니다.\n다른 프로그램이나 서버를 종료한 뒤 마법사를 다시 열면 더 많은 메모리를 할당할 수 있습니다.",
+  "create.memory.lowSettings": "현재 사용 가능한 메모리는 {available}, 할당 상한은 {cap}입니다. 권장 용량({recommended})보다 적습니다.\n다른 프로그램이나 서버를 종료한 뒤 이 페이지를 다시 열면 사용 가능한 메모리를 다시 읽을 수 있습니다.",
   "create.dialog.busy": "폴더 선택 창이 이미 열려 있습니다. 해당 창에서 폴더를 선택하거나 창을 닫아 주십시오.",
   "create.dialog.unavailable": "폴더 선택 창을 열지 못했습니다. 다시 시도해 주십시오.",
   "create.server.missingTask": "작업을 찾을 수 없습니다",

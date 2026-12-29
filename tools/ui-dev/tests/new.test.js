@@ -10,6 +10,34 @@ const { waitForMotion } = require("./motion");
 const PNG_2X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEklEQVR4nGP4z8DwHwyYGBgAAAcBAQFXb5nAAAAAAElFTkSuQmCC";
 
 module.exports = {
+  "端口标记支持悬停和长按，点击仍聚焦输入框，内存不足按页面提示": async t => {
+    await t.state({ stage3: { availMb: 2048, capMb: 2048 }, inst: { name: "生存服 · 朋友", xmxMb: 1024 } });
+    for (const mobile of [false, true]) {
+      const page = await t.open("#/new", { mobile, viewport: { width: mobile ? 360 : 1280, height: 800 }, reducedMotion: "reduce" });
+      await page.click('.s3-play[data-play="vanilla"]');
+      await page.waitForSelector(".s3-pick.is-two .s3-vrow.is-on");
+      await page.click("#wnav .wbtn-next");
+      const mark = page.locator(".s3-g-port .s3-ist");
+      for (const [value, tip] of [["0", "请输入 1～65535 的整数"], ["25580", "端口可用"]]) {
+        await page.fill("#nw-port", value);
+        await page.locator("#nw-port").blur();
+        await mark.scrollIntoViewIfNeeded();
+        if (mobile) {
+          const b = await mark.boundingBox();
+          await require("./narrow").touch(t, page, { x: b.x + b.width / 2, y: b.y + b.height / 2 }, { hold: 500 });
+        } else await mark.hover();
+        await t.until(async () => (await page.locator("#tips .k-tip.is-on").allTextContents()).includes(tip), tip);
+        if (mobile) await mark.tap();
+        else await mark.click();
+        t.ok(await page.evaluate(() => document.activeElement.id === "nw-port"), "点击标记仍落在输入框");
+      }
+      t.ok((await page.getAttribute(".mg-low", "data-tip")).includes("向导"), "新建向导");
+    }
+    const settings = await t.open("#/inst/" + encodeURIComponent("生存服 · 朋友") + "/settings/jvm");
+    const tip = await settings.getAttribute(".mg-low", "data-tip");
+    t.ok(tip && !tip.includes("向导"), "服务器设置不提示重新打开向导");
+  },
+
   "核心与游戏版本列表按内容显示细滚动条，支持拖动、搜索和切换核心": async t => {
     const page = await t.open("#/new", { reducedMotion: "reduce" });
     await page.waitForSelector(".s3-vrow.is-on");

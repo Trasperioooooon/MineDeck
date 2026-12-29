@@ -172,6 +172,7 @@ export default {
   "create.memory.aboveHelp": "L’allocation actuelle ({current}) dépasse la limite actuelle ({cap} ; mémoire disponible arrondie au 0,5 Go inférieur).",
   "create.memory.lowWarning": "Mémoire disponible insuffisante",
   "create.memory.lowHelp": "Mémoire disponible : {available} (limite allouable : {cap}), inférieure à la valeur recommandée ({recommended}).\nFermez d’autres applications ou serveurs puis rouvrez l’assistant pour allouer davantage de mémoire.",
+  "create.memory.lowSettings": "Mémoire disponible : {available} (limite allouable : {cap}), inférieure à la valeur recommandée ({recommended}).\nFermez d’autres applications ou serveurs puis rouvrez cette page pour actualiser la mémoire disponible.",
   "create.dialog.busy": "Une fenêtre de sélection de dossier est déjà ouverte. Choisissez un dossier dans cette fenêtre ou fermez-la d’abord.",
   "create.dialog.unavailable": "Impossible d’ouvrir la fenêtre de sélection de dossier. Réessayez.",
   "create.server.missingTask": "Tâche introuvable",
