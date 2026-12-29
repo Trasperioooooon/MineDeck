@@ -1,5 +1,6 @@
 // 离开前拦弹窗（MASTER 第 11.2 节、前端结构第四节）：页面有未保存的修改、文件管理正在上传时统一弹窗确认。
 
+import { h, language, tr, trNodes } from "../core/dom.js";
 import { confirm } from "../kit/confirm.js";
 
 /**
@@ -8,18 +9,20 @@ import { confirm } from "../kit/confirm.js";
  * where：修改在哪台云服务器的页面里（shell/cloud.js）。那一页不归这边管，替它存不了，没有「保存」键。
  * over：问着的时候修改自己没有了（里面存好了、框没了）时断开的信号，reason 是 "discard"，框照它自己收掉。
  */
-export function askLeave({ count, where = "", over } = {}) {
+export function askLeave({ count, where = "", over, targetLanguage = "", discardOnly = false } = {}) {
   const page = where ? `「${where}」的页面` : "当前页面";
+  const target = targetLanguage && h("strong", { lang: targetLanguage, text: language.names[targetLanguage] });
+  const changed = target && (count > 1 ? tr("lang.changes", "当前页面有 {count} 项修改尚未保存。", { count }) : tr("lang.changed", "当前页面有修改尚未保存。"));
   const p = confirm({
     width: 380,
-    title: "有未保存的修改",
-    body: count > 1 ? `${page}有 ${count} 项修改尚未保存。` : `${page}有修改尚未保存。`,
+    title: target ? tr("lang.dirty", "有未保存的修改") : "有未保存的修改",
+    body: target ? [changed, h("p", { class: "lang-defer" }, trNodes("lang.defer", "保存或放弃修改后切换至 {lang}。", { lang: target }))] : count > 1 ? `${page}有 ${count} 项修改尚未保存。` : `${page}有修改尚未保存。`,
     buttons: [
-      { key: "cancel", label: "取消" },
-      { key: "discard", label: "不保存", tone: "soft-danger" },
-      ...(where ? [] : [{ key: "save", label: "保存", tone: "primary" }]),
+      { key: "cancel", label: target ? tr("lang.cancel", "取消") : "取消" },
+      { key: "discard", label: target ? tr("lang.discard", "不保存") : "不保存", tone: "soft-danger" },
+      ...(where || discardOnly ? [] : [{ key: "save", label: target ? tr("lang.save", "保存") : "保存", tone: "primary" }]),
     ],
-    focus: where ? "cancel" : "save",
+    focus: where || discardOnly ? "cancel" : "save",
     cancelKey: "cancel",
   });
   if (over) over.addEventListener("abort", () => p.api.close(over.reason), { once: true });

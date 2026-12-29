@@ -5,7 +5,7 @@
 // A66 限高：最多同时显示 4 条且不超出可用视口高度（底边给底部胶囊留 86px），超出的入队等待并在底部汇总。
 
 import { isLeft } from "../core/api.js";
-import { h, viewH, zoomK } from "../core/dom.js";
+import { h, viewH, zoomK, language, msgText, tr } from "../core/dom.js";
 import { curve, ms, reduced } from "../core/motion.js";
 import { icon } from "../lib/icons.js";
 import { openModal } from "./confirm.js";
@@ -57,10 +57,14 @@ export function errSummary(what, err) {
 
   let text = what;
   if (offline) {
-    text = `${what}：连不上 MineDeck`;
+    text = tr("toast.offline", "{what}：连不上 MineDeck", { what });
   } else if (canSummarize(say, err)) {
-    // 这里只处理当前中文正文的重复前缀和标点，不据此决定能否展示。
-    text = say.startsWith(what) ? say : what + (say.includes("：") ? "。" : "：") + say;
+    // 展示资格和原有标点按原文判断，不从译文推断状态。详情与复制仍用 raw。
+    const reason = msgText(hint ? err?.hintMsg : err?.errorMsg, say);
+    if (reason === what || ((!language || language.lang === "zh-CN") && say.startsWith(what))) text = reason;
+    else text = say.includes("：")
+      ? tr("toast.sentences", "{what}。{reason}", { what, reason })
+      : tr("toast.reason", "{what}：{reason}", { what, reason });
   }
   return { text, raw: raw || what };
 }
@@ -72,7 +76,7 @@ export function errSummary(what, err) {
  */
 export function errDetail(raw, actions = []) {
   const text = String(raw || "");
-  const copyBtn = createCopyButton({ text, label: "复制报错信息", tip: "复制报错信息" });
+  const copyBtn = createCopyButton({ text, label: tr("toast.copy", "复制报错信息"), tip: tr("toast.copyTip", "复制报错信息") });
   const pre = h("div", { class: "k-raw-text", tabindex: "0", text });
   const rawWrap = h("div", { class: "k-raw" }, pre);
   let vscroll = null;
@@ -85,11 +89,11 @@ export function errDetail(raw, actions = []) {
         if (typeof a.onClick === "function") a.onClick();
       },
     })),
-    { key: "close", label: "关闭", tone: "primary" },
+    { key: "close", label: tr("toast.close", "关闭"), tone: "primary" },
   ];
 
   const { promise } = openModal({
-    title: "报错信息",
+    title: tr("toast.title", "报错信息"),
     width: 520,
     headAction: copyBtn,
     extra: rawWrap,
@@ -133,11 +137,11 @@ function syncMoreBar() {
   if (!moreEl) {
     moreEl = h("div", { class: "k-toast-more" },
       h("span", { class: "k-toast-more-txt" }),
-      h("button", { type: "button", class: "k-btn k-btn-sm", text: "全部关闭", onclick: () => clearToasts() }),
+      h("button", { type: "button", class: "k-btn k-btn-sm", text: tr("toast.dismissAll", "全部关闭"), onclick: () => clearToasts() }),
     );
     box.appendChild(moreEl);
   }
-  moreEl.querySelector(".k-toast-more-txt").textContent = `还有 ${queue.length} 条提示`;
+  moreEl.querySelector(".k-toast-more-txt").textContent = tr("toast.queued", "还有 {count} 条提示", { count: queue.length });
   box.appendChild(moreEl); // 保持在最底
 }
 
@@ -284,8 +288,8 @@ export function toast(msg, opts = {}) {
         err ? h("button", {
           type: "button",
           class: "k-btn k-btn-sm",
-          text: "详情",
-          "aria-label": "查看报错详情",
+          text: tr("toast.details", "详情"),
+          "aria-label": tr("toast.detailsTip", "查看报错详情"),
           onclick: e => { e.stopPropagation(); openDetail(); },
         }) : null,
         ...actions.map(a => h("button", {
@@ -301,16 +305,16 @@ export function toast(msg, opts = {}) {
   const el = h("div", {
     class: "k-toast" + (reduced() ? "" : " is-enter") + (err ? " is-err" : ""),
     role: err ? "alert" : "status",
-    "data-tip": err ? "点击查看详情" : (linger ? undefined : "点击关闭"),
+    "data-tip": err ? tr("toast.inspect", "点击查看详情") : (linger ? undefined : tr("toast.dismiss", "点击关闭")),
   },
     h("span", { class: "k-toast-ico", html: icon(err ? "warn" : "check") }),
-    h("span", { class: "k-toast-msg", text }),
+    h("span", { class: "k-toast-msg", "data-source": tr("shell.local", "本机："), text }),
     linger
       ? h("button", {
           type: "button",
           class: "k-btn-ico k-toast-x",
-          "aria-label": "关闭这条提示",
-          "data-tip": "关闭",
+          "aria-label": tr("toast.closeAria", "关闭这条提示"),
+          "data-tip": tr("toast.closeTip", "关闭"),
           html: icon("x"),
           onclick: e => { e.stopPropagation(); kill(); },
         })

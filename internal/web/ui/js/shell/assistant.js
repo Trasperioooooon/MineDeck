@@ -7,7 +7,7 @@
 
 import { streamURL } from "../core/api.js";
 import { appInfo } from "../core/data.js";
-import { h, zoomK } from "../core/dom.js";
+import { h, tr, zoomK } from "../core/dom.js";
 import { env } from "../core/env.js";
 import { ms, reduced } from "../core/motion.js";
 import * as router from "../core/router.js";
@@ -144,12 +144,12 @@ export function mountAssistant(shell) {
     if (dockDot) dockDot.hidden = state.open || total === 0;
     if (dockAiBtn) {
       const tipEl = dockAiBtn.querySelector(".dock-tip");
-      let tip = "AI 助手";
-      if (!state.open && mcpN > 0) tip = `AI 助手（外部 AI 有 ${mcpN} 个操作待确认）`;
-      else if (!state.open && sessN > 0) tip = `AI 助手（有 ${sessN} 个操作待确认）`;
+      let tip = tr("nav.assistantHover", "AI 助手");
+      if (!state.open && mcpN > 0) tip = tr("nav.pendingExternal", "AI 助手（外部 AI 有 {mcpN} 个操作待确认）", { mcpN });
+      else if (!state.open && sessN > 0) tip = tr("nav.pendingSession", "AI 助手（有 {sessN} 个操作待确认）", { sessN });
       // 窄屏里 .dock-tip 就是图标下面看得见的字：只写「AI 助手」，待确认的数量留在 aria-label 和小方点上，
       // 免得长字和旁边几颗叠在一起
-      if (tipEl) tipEl.textContent = env.isNarrow ? "AI 助手" : tip;
+      if (tipEl) tipEl.textContent = env.isNarrow ? tr("nav.assistantMobile", "AI 助手") : tip;
       dockAiBtn.setAttribute("aria-label", tip);
     }
   }

@@ -1,6 +1,7 @@
 // 运行环境（前端结构第二节）：是不是窗口版、是不是嵌入模式、是不是本机、ui 根下的图标字体配色在哪。
 // 窗口版和嵌入模式的判断都在 core/host.js 里（宿主的函数只在那里碰），这里转交。
 
+import { tr } from "./dom.js";
 import { appInfo } from "./data.js";
 import { isEmbed, isWindow, macFrame } from "./host.js";
 
@@ -90,14 +91,14 @@ export const words = () => (env.isLinux ? LINUX_WORDS : env.isMac ? MAC_WORDS : 
 
 /** 复制的快捷键。看的是正打开着界面的这台电脑，不是 MineDeck 所在的系统：从 Windows 电脑打开 Mac 上的 MineDeck，按的仍是 Ctrl+C。
  *  Command 键的符号写成转义，不收进内嵌的字体子集：只在 Mac 上出现，由系统字体显示。 */
-export const copyKeys = () => (/^Mac/.test(navigator.platform) ? "\u2318C" : "Ctrl+C");
+export const copyKeys = () => (/^Mac/.test(navigator.platform) ? tr("clipboard.mac", "\u2318C") : tr("clipboard.other", "Ctrl+C"));
 
 // 访问方式只决定提示。权限仍由后端判断，平台信息到达后再选用完整句子。
 const LOCAL_MESSAGES = {
   host: {
-    desktop: "仅支持在运行 MineDeck 的电脑上操作",
-    ssh: "仅支持在经 SSH 转发打开的管理页里操作",
-    embedded: "仅支持用 SSH 方式连接这台云服务器时操作",
+    get desktop() { return tr("access.host.desktop", "仅支持在运行 MineDeck 的电脑上操作"); },
+    get ssh() { return tr("access.host.ssh", "仅支持在经 SSH 转发打开的管理页里操作"); },
+    get embedded() { return tr("access.host.embedded", "仅支持用 SSH 方式连接这台云服务器时操作"); },
   },
   local: {
     desktop: "仅支持在本机操作",
@@ -110,29 +111,29 @@ const LOCAL_MESSAGES = {
     embedded: "仅支持用 SSH 方式连接这台云服务器时修改游戏内 AI 设置",
   },
   reinstallJava: {
-    desktop: "重新下载 Java 仅支持在运行 MineDeck 的电脑上操作",
-    ssh: "重新下载 Java 仅支持在经 SSH 转发打开的管理页里操作",
-    embedded: "重新下载 Java 仅支持用 SSH 方式连接这台云服务器时操作",
+    get desktop() { return tr("access.reinstallJava.desktop", "重新下载 Java 仅支持在运行 MineDeck 的电脑上操作"); },
+    get ssh() { return tr("access.reinstallJava.ssh", "重新下载 Java 仅支持在经 SSH 转发打开的管理页里操作"); },
+    get embedded() { return tr("access.reinstallJava.embedded", "重新下载 Java 仅支持用 SSH 方式连接这台云服务器时操作"); },
   },
   deleteTunnel: {
-    desktop: "仅支持在运行 MineDeck 的电脑上删除平台隧道，此处仅移除本机记录",
-    ssh: "仅支持在经 SSH 转发打开的管理页里删除平台隧道，此处仅移除本机记录",
-    embedded: "仅支持用 SSH 方式连接这台云服务器时删除平台隧道，此处仅移除本机记录",
+    get desktop() { return tr("access.deleteTunnel.desktop", "仅支持在运行 MineDeck 的电脑上删除平台隧道，此处仅移除本机记录"); },
+    get ssh() { return tr("access.deleteTunnel.ssh", "仅支持在经 SSH 转发打开的管理页里删除平台隧道，此处仅移除本机记录"); },
+    get embedded() { return tr("access.deleteTunnel.embedded", "仅支持用 SSH 方式连接这台云服务器时删除平台隧道，此处仅移除本机记录"); },
   },
   swapNode: {
-    desktop: "更换节点仅支持在运行 MineDeck 的电脑上操作",
-    ssh: "更换节点仅支持在经 SSH 转发打开的管理页里操作",
-    embedded: "更换节点仅支持用 SSH 方式连接这台云服务器时操作",
+    get desktop() { return tr("access.swapNode.desktop", "更换节点仅支持在运行 MineDeck 的电脑上操作"); },
+    get ssh() { return tr("access.swapNode.ssh", "更换节点仅支持在经 SSH 转发打开的管理页里操作"); },
+    get embedded() { return tr("access.swapNode.embedded", "更换节点仅支持用 SSH 方式连接这台云服务器时操作"); },
   },
   selectNode: {
-    desktop: "仅支持在本机选择穿透节点",
-    ssh: "仅支持在经 SSH 转发打开的管理页里选择穿透节点",
-    embedded: "仅支持用 SSH 方式连接这台云服务器时选择穿透节点",
+    get desktop() { return tr("access.selectNode.desktop", "仅支持在本机选择穿透节点"); },
+    get ssh() { return tr("access.selectNode.ssh", "仅支持在经 SSH 转发打开的管理页里选择穿透节点"); },
+    get embedded() { return tr("access.selectNode.embedded", "仅支持用 SSH 方式连接这台云服务器时选择穿透节点"); },
   },
   importModpack: {
-    desktop: "导入整合包仅支持在本机操作",
-    ssh: "导入整合包仅支持在经 SSH 转发打开的管理页里操作",
-    embedded: "导入整合包仅支持用 SSH 方式连接这台云服务器时操作",
+    get desktop() { return tr("access.importModpack.desktop", "导入整合包仅支持在本机操作"); },
+    get ssh() { return tr("access.importModpack.ssh", "导入整合包仅支持在经 SSH 转发打开的管理页里操作"); },
+    get embedded() { return tr("access.importModpack.embedded", "导入整合包仅支持用 SSH 方式连接这台云服务器时操作"); },
   },
   selectFolder: {
     desktop: "选择本机文件夹仅支持在本机操作，请上方上传 .zip",
@@ -150,9 +151,9 @@ const LOCAL_MESSAGES = {
     embedded: "接管本机服务器仅支持用 SSH 方式连接这台云服务器时操作",
   },
   changePath: {
-    desktop: "更改存放路径仅支持在本机操作",
-    ssh: "更改存放路径仅支持在经 SSH 转发打开的管理页里操作",
-    embedded: "更改存放路径仅支持用 SSH 方式连接这台云服务器时操作",
+    get desktop() { return tr("access.changePath.desktop", "更改存放路径仅支持在本机操作"); },
+    get ssh() { return tr("access.changePath.ssh", "更改存放路径仅支持在经 SSH 转发打开的管理页里操作"); },
+    get embedded() { return tr("access.changePath.embedded", "更改存放路径仅支持用 SSH 方式连接这台云服务器时操作"); },
   },
   pending: {
     desktop: "远程管理仅可查看清单；处理文件请在运行 MineDeck 的电脑上操作。",
