@@ -368,7 +368,12 @@ export function mount(ctx) {
         v.line = `已加入 ${defPartName(targets, has)}`;
         v.tip = defPartTip(targets, has, defender.fmtAt(rec.at));
       } else if (rec) { v.line = "当前排除项为旧位置"; v.tip = `此前加入的是以下位置，撤销将移除它们：\n${rec.paths.join("\n")}`; }
-      if (res) Object.assign(v, defender.resultView(res));
+      if (res) {
+        const result = defender.resultView(res);
+        // 补加或撤销失败不改变已有记录。保留已加入和未加入的路径，另附这次操作的详情。
+        if (part) result.tip = [v.tip, result.tip].filter(Boolean).join("\n\n");
+        Object.assign(v, result);
+      }
       return v;
     }
     // 一颗键的样子：正在进行中的那颗转圈；等系统确认时几颗都灰着、点了没反应（规范第九节），同草图不带悬停
@@ -385,6 +390,8 @@ export function mount(ctx) {
       shown = v.line;
       line.classList.toggle("is-warn", v.warn);
       setTip(line, v.tip);
+      if (v.tip) line.tabIndex = 0;
+      else line.removeAttribute("tabindex");
       setTip(lbl, defTip(targets));
       paintBtn(btn, v.btn, v.busy === v.act, v.btip, !!v.busy);
       delBtn.hidden = !v.part;

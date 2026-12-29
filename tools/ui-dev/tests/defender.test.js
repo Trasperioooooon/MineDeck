@@ -88,6 +88,28 @@ module.exports = {
     await t.until(async () => (await lineOf(page)) === "未加入", () => lineOf(page));
   },
 
+  "存储位置：补加排除项失败或取消后仍能查看已加入和未加入的路径": async t => {
+    await t.state({ defenderExclusion: { paths: [TARGETS[2]], at: "2026-12-06T01:20:00Z" } });
+    const page = await t.open("#/settings/storage", withDefender);
+    await t.until(async () => (await lineOf(page)) === "已加入 MineDeck.exe", "初始部分记录");
+    const status = page.locator(".ss-ds");
+    const original = await status.getAttribute("data-tip");
+    for (const kind of ["unapplied", "cancelled"]) {
+      await page.click(".ss-def-btn");
+      await t.until(async () => (await lineOf(page)) === "等待系统确认…", "正在补加");
+      await done(page, { action: "add", kind, paths: TARGETS, msg: "未生效", detail: "操作原文" });
+      await t.until(async () => (await lineOf(page)).includes(kind === "unapplied" ? "加入失败" : "未通过管理员确认"), "本次操作结论");
+      const tip = await status.getAttribute("data-tip");
+      t.ok(tip?.includes(original), "保留原有的记录时间和分组路径");
+      t.eq(tip.includes("操作原文"), kind === "unapplied", "仅在有失败详情时附上");
+      t.ok(await page.isVisible(".ss-def-del"), "仍可撤销原有排除项");
+    }
+    await page.click(".ss-def-btn");
+    await page.evaluate(() => window.__def.finish());
+    await t.until(async () => (await lineOf(page)).startsWith("已加入 · "), "补加成功");
+    t.ok(!await status.getAttribute("data-tip"), "成功后清除旧记录和失败详情");
+  },
+
   "存储位置：只加了一部分时照实写加了哪些，「加入…」补上没加的、「撤销…」撤掉记着的全部；联机页跳过来光标落在「加入…」上；有一处是旧位置照旧只给撤销": async t => {
     // 那一行眼下的样子：状态那一句、它的悬停，主键和「撤销…」那颗（藏着是 null）的字、灰没灰、转没转、悬停
     const look = page => page.evaluate(() => {
