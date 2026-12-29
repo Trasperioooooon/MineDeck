@@ -13,7 +13,7 @@ import { esc, h, tr, trNodes } from "../core/dom.js";
  */
 export function configBrokenText(cb, mono) {
   if (!cb || typeof cb !== "object") return null;
-  // 两处调用都接收 HTML。先用文本节点装入译文与文件名，再序列化。
+  // 首页接收 HTML。先用文本节点装入译文与文件名，再序列化。
   const file = text => h("span", { class: mono, text });
   const head = h("span", null, trNodes("home.config.failed", "{configFile} 无法读取，本次按默认设置运行", {
     configFile: file("config.json"),
@@ -34,5 +34,20 @@ export function configBrokenText(cb, mono) {
     sub: esc(tr("home.config.retained", "原文件未能另存，下次保存设置时将被覆盖")),
     tone: "bad",
     tip: tr("home.config.keep", "如需保留原设置，请先关闭 MineDeck，自行复制一份 config.json。\n{keepTip}", { keepTip }),
+  };
+}
+
+/** 引导页把两段写成一行。整句取词，中间的标点和语序由各语言自己决定。返回 { nodes, tip }，没有 cb 时返回 null。 */
+export function configBrokenLine(cb, mono) {
+  const text = configBrokenText(cb, mono);
+  if (!text) return null;
+  const configFile = h("span", { class: mono, text: "config.json" });
+  return {
+    nodes: cb.kept && cb.keptAs
+      ? trNodes("welcome.config.saved", "{configFile} 无法读取，本次按默认设置运行；原设置已另存为 {backupFile}", {
+          configFile, backupFile: h("span", { class: mono, text: cb.keptAs }),
+        })
+      : trNodes("welcome.config.retained", "{configFile} 无法读取，本次按默认设置运行；原文件未能另存，下次保存设置时将被覆盖", { configFile }),
+    tip: text.tip,
   };
 }
