@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"minedeck/internal/msg"
 	"minedeck/internal/tunnel"
 )
 
@@ -108,10 +109,20 @@ type PlatformTunnel struct {
 	Address   string `json:"address,omitempty"` // 连接地址（OpenFrp 的 connectAddress；樱花是节点地址加远程端口）
 	// ExtAddresses OpenFrp 的扩展地址（api.markdown 的 extAddress）。文档没说游戏、语音隧道各该用哪个，MineDeck 一律用 Address，
 	// 这一项只给界面看（未核实）
-	ExtAddresses []string `json:"extAddresses,omitempty"`
-	Banned       string   `json:"banned,omitempty"` // 樱花：被平台封禁时的原因
+	ExtAddresses    []string     `json:"extAddresses,omitempty"`
+	BannedMsg       *msg.Message `json:"bannedMsg,omitempty"`
+	BannedReasonMsg *msg.Message `json:"bannedReasonMsg,omitempty"`
+	BannedReason    string       `json:"bannedReason"`     // 平台提供的原因，缺失时留空
+	Banned          string       `json:"banned,omitempty"` // 樱花：被平台封禁时的原因
 	// Imported 已经导入本机的话是本机那条隧道的编号，没导入是空串；本机隧道列表读不出来时为 null
 	Imported *string `json:"imported"`
+}
+
+func (t PlatformTunnel) bannedDetail() any {
+	if t.BannedReasonMsg != nil {
+		return t.BannedReasonMsg
+	}
+	return t.BannedReason
 }
 
 // made 平台上刚建好的一条：编号和连接地址。
@@ -135,20 +146,20 @@ func nodeBlock(p string, n Node, u *userInfo) string {
 }
 
 // blockText 新建时被节点拦下的那一句。
-func blockText(b string) string {
+func blockMessage(b string) *msg.Message {
 	switch b {
 	case "offline":
-		return "这个节点已离线，请换一个节点"
+		return msg.New("network.block.offline", nil, "这个节点已离线，请换一个节点")
 	case "full":
-		return "节点已满载，暂无法创建隧道"
+		return msg.New("network.block.full", nil, "节点已满载，暂无法创建隧道")
 	case "tier":
-		return "当前用户组不能使用这个节点"
+		return msg.New("network.block.tier", nil, "当前用户组不能使用这个节点")
 	case "realname":
-		return "这个节点需要先完成 OpenFrp 实名认证"
+		return msg.New("network.block.verified", nil, "这个节点需要先完成 OpenFrp 实名认证")
 	case "vip":
-		return "VIP 等级不足，不能使用这个节点"
+		return msg.New("network.block.vip", nil, "VIP 等级不足，不能使用这个节点")
 	}
-	return "这个节点暂时不能用"
+	return msg.New("network.block.unavailable", nil, "这个节点暂时不能用")
 }
 
 // ---------- 凭据遮蔽用的名单 ----------

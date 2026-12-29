@@ -114,7 +114,7 @@ func TestAccountOpsHumanAndLocalOnly(t *testing.T) {
 			}
 			continue
 		}
-		if ops.CodeOf(err) != 403 || !strings.Contains(err.Error(), "运行 MineDeck 的电脑上") {
+		if ops.CodeOf(err) != 403 || err.Error() != accountAccessMessage().Text {
 			t.Errorf("局域网调 %s 应回 403：%v", n, err)
 		}
 	}

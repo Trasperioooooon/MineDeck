@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"minedeck/internal/msg"
 )
 
 // nfFailure 樱花的出错返回（规格里的 ErrorResponse）：{code, msg}。实测访问密钥无效时是 HTTP 500、体里 code 401，
@@ -22,7 +24,10 @@ type nfFailure struct {
 // errKeyRejected 樱花明说访问密钥无效（体里 code 401）。
 type errKeyRejected struct{}
 
-func (errKeyRejected) Error() string { return "访问密钥无效" }
+func (errKeyRejected) ErrorMessage() *msg.Message {
+	return msg.New("network.sakura.key", nil, "访问密钥无效")
+}
+func (e errKeyRejected) Error() string { return e.ErrorMessage().Text }
 
 // nfRaw 发一个带访问密钥的请求（Authorization: Bearer，规格里的 UserToken；不用查询参数 token，见接口笔记），
 // 2xx 时把响应体解进 out（为 nil 时不看响应体；不为 nil 时响应体不能是空的）。访问密钥被拒返回 errKeyRejected，由调用方决定是「这把钥匙不对」还是「存着的失效了」。
@@ -68,10 +73,10 @@ func (s *Service) nfCall(ctx context.Context, c cred, method, path string, body,
 func (s *Service) ConnectNatFrp(ctx context.Context, key string, remember bool) (PlatformStatus, error) {
 	key = strings.TrimSpace(key)
 	if key == "" {
-		return PlatformStatus{}, newErr(400, "请粘贴访问密钥", nil)
+		return PlatformStatus{}, messageError(400, msg.New("network.sakura.empty", nil, "请粘贴访问密钥"), nil)
 	}
 	if len(key) > 128 || !headerSafe(key) || strings.ContainsRune(key, ' ') {
-		return PlatformStatus{}, newErr(400, "访问密钥的格式不对，请从樱花穿透官网重新复制", nil)
+		return PlatformStatus{}, messageError(400, msg.New("network.sakura.format", nil, "访问密钥的格式不对，请从樱花穿透官网重新复制"), nil)
 	}
 	s.mu.Lock()
 	if s.closed {
@@ -84,7 +89,7 @@ func (s *Service) ConnectNatFrp(ctx context.Context, key string, remember bool) 
 	var u nfUserInfo
 	if err := s.nfRaw(ctx, key, http.MethodGet, "/user/info", nil, &u); err != nil {
 		if _, ok := err.(errKeyRejected); ok {
-			return PlatformStatus{}, newErr(400, "樱花穿透不认这个访问密钥，请从官网重新复制", nil)
+			return PlatformStatus{}, messageError(400, msg.New("network.sakura.service", nil, "樱花穿透不认这个访问密钥，请从官网重新复制"), nil)
 		}
 		return PlatformStatus{}, err
 	}
@@ -97,7 +102,7 @@ func (s *Service) ConnectNatFrp(ctx context.Context, key string, remember bool) 
 	}
 	if remember {
 		if err := s.keys.Set(keyNatFrp, key); err != nil {
-			return PlatformStatus{}, newErr(500, "访问密钥没能保存", err)
+			return PlatformStatus{}, messageError(500, msg.New("network.sakura.invalid", nil, "访问密钥没能保存"), err)
 		}
 		a.session = ""
 	} else {
@@ -106,7 +111,7 @@ func (s *Service) ConnectNatFrp(ctx context.Context, key string, remember bool) 
 			_ = s.keys.Set(keyNatFrp, "") // 换成只记这一次的：原来存着的那把不留
 		}
 	}
-	a.reason, a.lastErr = "", ""
+	a.setLast("", nil)
 	s.invalidateAccountLocked(NatFrp)
 	return s.statusLocked(NatFrp), nil
 }
@@ -252,9 +257,13 @@ func (s *Service) nfTunnels(ctx context.Context, c cred, nodes []Node) ([]Platfo
 			NodeID: int(t.Node), NodeName: n.Name, LocalIP: clipText(strings.TrimSpace(string(t.LocalIP)), 64), LocalPort: int(t.LocalPort), Address: natfrpAddr(n.host, string(t.Remote)),
 		}
 		if t.Status == 2 {
-			pt.Banned = platformSays(string(t.StatusReason), s.secretsOf(c)...)
+			text, arg := platformDetail(string(t.StatusReason), s.secretsOf(c)...)
+			pt.BannedReason = text
+			pt.BannedReasonMsg, _ = arg.(*msg.Message)
+			pt.Banned = pt.BannedReason
 			if pt.Banned == "" {
-				pt.Banned = "已被平台封禁"
+				pt.BannedMsg = msg.New("network.sakura.disabled", nil, "已被平台封禁")
+				pt.Banned = pt.BannedMsg.Text
 			}
 		}
 		out = append(out, pt)

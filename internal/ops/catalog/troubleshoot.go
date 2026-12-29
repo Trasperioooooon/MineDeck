@@ -223,7 +223,7 @@ func (c *cat) troubleshootOps() {
 			if caller.Source.AI() {
 				last = i.LastStartError()
 			}
-			rep := diagnoseWith(i, last)
+			rep := diagnoseFor(i, last, caller.Source.Human())
 			return map[string]any{"status": i.Status(), "findings": rep.Findings, "crashed": rep.Crashed, "exit": rep.Exit, "lines": rep.Lines}, nil
 		},
 	})
@@ -234,6 +234,23 @@ func diagnose(i *inst.Instance) diag.Report { return diagnoseWith(i, "") }
 
 // diagnoseWith 同 diagnose，lastStartError 非空时结论最前面加一条「上次没能启动」（见 diag.Input.LastStartError）。
 func diagnoseWith(i *inst.Instance, lastStartError string) diag.Report {
+	return diagnoseFor(i, lastStartError, false)
+}
+
+func reinstallMode(s inst.Settings) diag.Reinstall {
+	if inst.ReinstallBlock(s) != "" {
+		return diag.NoReinstall
+	}
+	if s.Core == mcsrc.CoreForge || s.Core == mcsrc.CoreNeoForge {
+		return diag.RunInstaller
+	}
+	if mcsrc.KindOf(s.Core) == mcsrc.KindProxy {
+		return diag.ReplaceProxy
+	}
+	return diag.ReplaceFiles
+}
+
+func diagnoseFor(i *inst.Instance, lastStartError string, web bool) diag.Report {
 	xmx, _, _ := i.MemSnapshot()
 	major, javaPath := i.JavaSnapshot()
 	lines, events := i.Console.Snapshot()
@@ -243,6 +260,9 @@ func diagnoseWith(i *inst.Instance, lastStartError string) diag.Report {
 	if dir := modsDir(i); dir == "mods" {
 		in.Mods, _ = modinfo.ReadDir(filepath.Join(i.Dir, dir))
 		in.FindClass = func(class string) string { return modinfo.FindClass(filepath.Join(i.Dir, dir), class) }
+	}
+	if web {
+		return diag.AnalyzeWeb(in, reinstallMode(i.SettingsSnapshot()))
 	}
 	return diag.Analyze(in)
 }

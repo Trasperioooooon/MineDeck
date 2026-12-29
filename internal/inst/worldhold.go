@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"minedeck/internal/mclog"
+	"minedeck/internal/msg"
 	"minedeck/internal/tasks"
 )
 
@@ -133,13 +134,13 @@ func (m *Manager) beginWorldChangeInstance(i *Instance, why string, recovery boo
 		return nil, errors.New("这台服务器正在打包交接包，等打包完成后再换地图")
 	}
 	if r := m.worldHold[name]; r != "" {
-		return nil, errors.New("这台服务器正在" + r + "，请等它完成") // 占位的原因：换地图、还原备份、更换服务端构建、重新安装核心……
+		return nil, msg.Errorf("start.busy", msg.Args{"operation": r}, "这台服务器正在%s，请等它完成", r) // 占位的原因：换地图、还原备份、更换服务端构建、重新安装核心……
 	}
 	if r := m.worldBlock[name]; r != "" && !recovery {
 		return nil, errors.New(r)
 	}
-	if who := m.worldUsersLocked(name); who != "" {
-		return nil, errors.New("这台服务器正在" + who + "，等它完成后再试")
+	if busy := m.worldUsersErrorLocked(name); busy != nil {
+		return nil, busy
 	}
 	if m.worldHold == nil {
 		m.worldHold = map[string]string{}
@@ -225,20 +226,28 @@ func (m *Manager) UseWorld(name, what string) (release func(), err error) {
 
 // UseWorldInstance 同 UseWorld，同时验证先前取得的实例对象尚未失效。
 func (m *Manager) UseWorldInstance(i *Instance, what string) (release func(), err error) {
+	return m.useWorld(i, what, nil)
+}
+
+// UseWorldMessage 保留已有操作名作为占用标识，另记给网页的消息。
+func (m *Manager) UseWorldMessage(i *Instance, operation *msg.Message) (func(), error) {
+	return m.useWorld(i, operation.Text, operation)
+}
+func (m *Manager) useWorld(i *Instance, what string, operation *msg.Message) (func(), error) {
 	if i == nil {
-		return nil, errors.New("服务器不存在")
+		return nil, msg.Errorf("start.unknown", nil, "服务器不存在")
 	}
 	name := i.Name
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.insts[name] != i {
-		return nil, errors.New("服务器已经删除或重新创建，请刷新后重试")
+		return nil, msg.Errorf("start.changed", nil, "服务器已经删除或重新创建，请刷新后重试")
 	}
 	if m.worldIntent[name] != nil {
-		return nil, errors.New("这台服务器正在准备换地图，请等它完成")
+		return nil, msg.Errorf("start.changingWorld", nil, "这台服务器正在准备换地图，请等它完成")
 	}
 	if r := m.worldHold[name]; r != "" {
-		return nil, errors.New("这台服务器正在" + r + "，请等它完成")
+		return nil, msg.Errorf("start.busy", msg.Args{"operation": r}, "这台服务器正在%s，请等它完成", r)
 	}
 	if r := m.worldBlock[name]; r != "" {
 		return nil, errors.New(r)
@@ -250,6 +259,15 @@ func (m *Manager) UseWorldInstance(i *Instance, what string) (release func(), er
 		m.worldUse[name] = map[string]int{}
 	}
 	m.worldUse[name][what]++
+	if operation != nil {
+		if m.worldUseMsg == nil {
+			m.worldUseMsg = map[string]map[string]*msg.Message{}
+		}
+		if m.worldUseMsg[name] == nil {
+			m.worldUseMsg[name] = map[string]*msg.Message{}
+		}
+		m.worldUseMsg[name][what] = operation
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -258,9 +276,11 @@ func (m *Manager) UseWorldInstance(i *Instance, what string) (release func(), er
 			if u := m.worldUse[name]; u != nil {
 				if u[what]--; u[what] <= 0 {
 					delete(u, what)
+					delete(m.worldUseMsg[name], what)
 				}
 				if len(u) == 0 {
 					delete(m.worldUse, name)
+					delete(m.worldUseMsg, name)
 				}
 			}
 		})
@@ -275,16 +295,38 @@ func (m *Manager) WorldUsers(name string) string {
 }
 
 func (m *Manager) worldUsersLocked(name string) string {
+	return strings.Join(m.worldOperationsLocked(name), "、")
+}
+
+func (m *Manager) worldOperationsLocked(name string) []string {
 	u := m.worldUse[name]
 	if len(u) == 0 {
-		return ""
+		return nil
 	}
 	names := make([]string, 0, len(u))
 	for what := range u {
 		names = append(names, what)
 	}
 	sort.Strings(names)
-	return strings.Join(names, "、")
+	return names
+}
+
+func (m *Manager) worldUsersErrorLocked(name string) error {
+	names := m.worldOperationsLocked(name)
+	if len(names) == 0 {
+		return nil
+	}
+	operations := make([]any, len(names))
+	for n, what := range names {
+		operations[n] = what
+		if op := m.worldUseMsg[name][what]; op != nil {
+			operations[n] = op
+		}
+	}
+	result := msg.List(operations, func(first, rest any) *msg.Message {
+		return msg.Sprintf("start.operationList", msg.Args{"first": first, "rest": rest}, "%s、%s", first, rest)
+	})
+	return msg.Errorf("start.busyRetry", msg.Args{"operation": result}, "这台服务器正在%s，等它完成后再试", result)
 }
 
 // WorldBusy 这台服务器现在能不能动世界：正在换地图（占位）或有没走完的记录（封锁）时返回原因，否则返回空串。
@@ -372,7 +414,7 @@ func (m *Manager) StopAndWait(name string, timeout time.Duration) error {
 	i.state = "stopping"
 	i.userStop = true
 	i.procMu.Unlock()
-	i.Console.AppendEvent(mclog.WorldStop, "")
+	i.Console.AppendEventMessage(mclog.WorldStop, "", msg.New("start.stopForWorld", nil, "[MineDeck] 换地图：正在保存世界并停止服务器（不会强制结束）..."))
 	if err := writeLine(p, stopLine(i.Core)); err != nil {
 		// 命令没发出去，服务器还在跑：改回原来的状态，不然它之后崩了会被当成有人要停，崩溃自动重启也不会触发
 		// 写的时候别人又点了停止、已经开始强制结束的计时，就由那一次负责到底，不能把状态改回去

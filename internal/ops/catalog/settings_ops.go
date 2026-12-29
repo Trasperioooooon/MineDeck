@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/inst"
 	"minedeck/internal/java"
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 	"minedeck/internal/relocate"
 	"minedeck/internal/tasks"
@@ -48,9 +50,9 @@ func (c *cat) taskRetryOp() {
 			if err != nil {
 				switch {
 				case errors.Is(err, tasks.ErrTaskNotFound):
-					return nil, ops.Errorf(404, "任务不存在")
+					return nil, ops.Wrap(404, msg.Errorf("progress.retry.missing", nil, "任务不存在"))
 				case errors.Is(err, tasks.ErrCannotRetry):
-					return nil, ops.Errorf(409, "%s", err.Error())
+					return nil, ops.Wrap(409, msg.Reword(err.Error(), msg.FromError(err)))
 				default:
 					return nil, err
 				}
@@ -85,7 +87,7 @@ func (c *cat) taskRetryOp() {
 			}
 			if newID == "" {
 				rollback()
-				return nil, ops.Errorf(500, "重试未能生成新任务")
+				return nil, ops.Wrap(500, msg.Errorf("progress.retry.failed", nil, "重试未能生成新任务"))
 			}
 			commit()
 			return map[string]string{"taskId": newID}, nil
@@ -102,8 +104,14 @@ func (c *cat) javaStage5Ops() {
 	c.reg.Register(&ops.Op{
 		Name: "java.check", Title: "检查 Java 是否可启动", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, NoLog: true,
 		LocalMsg: ops.LocalOnlyMsg("检查 Java 仅支持在本机操作", "检查 Java 仅支持在经 SSH 转发打开的管理页里操作"),
-		Desc:     "对列表里已知的一套 Java 跑一次 java -version，核对是否能正常启动、大版本是否正确，并把结果记入内存缓存。",
-		Params:   ops.Object(map[string]*ops.Schema{"path": ops.String("java.exe 或 JDK 目录的路径").Len(0, 500)}),
+		LocalMessage: func() *msg.Message {
+			if runtime.GOOS == "linux" {
+				return msg.New("runtime.checkSSH", nil, "检查 Java 仅支持在经 SSH 转发打开的管理页里操作")
+			}
+			return msg.New("runtime.checkLocal", nil, "检查 Java 仅支持在本机操作")
+		},
+		Desc:   "对列表里已知的一套 Java 跑一次 java -version，核对是否能正常启动、大版本是否正确，并把结果记入内存缓存。",
+		Params: ops.Object(map[string]*ops.Schema{"path": ops.String("java.exe 或 JDK 目录的路径").Len(0, 500)}),
 		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
 			p, err := bind[struct {
 				Path string `json:"path"`
@@ -392,7 +400,7 @@ func (c *cat) relocateStage5Ops() {
 			res, err := executeRelocate(req)
 			if err != nil {
 				if errors.Is(err, relocate.ErrDestHasCopy) {
-					return nil, ops.Errorf(409, "%s", err.Error())
+					return nil, ops.Wrap(409, msg.Reword(err.Error(), msg.FromError(err)))
 				}
 				return nil, err
 			}

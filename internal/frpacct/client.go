@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"minedeck/internal/dl"
+	"minedeck/internal/msg"
 )
 
 // 两家平台的接口地址（官方文档，见接口笔记）。只用 https。
@@ -146,13 +147,13 @@ type reply struct {
 func (s *Service) send(ctx context.Context, p, method, raw string, hdr http.Header, body any) (*reply, error) {
 	target, err := officialURL(raw, apiDomains[p])
 	if err != nil {
-		return nil, newErr(500, "MineDeck 不往这个地址发请求："+err.Error(), nil)
+		return nil, messageError(500, msg.Sprintf("network.service.blocked", msg.Args{"reason": msg.Cause(err)}, "MineDeck 不往这个地址发请求：%s", err.Error()), nil)
 	}
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return nil, newErr(500, "请求编不成 JSON", err)
+			return nil, messageError(500, msg.New("network.service.encode", nil, "请求编不成 JSON"), err)
 		}
 		rd = bytes.NewReader(b)
 	}
@@ -160,7 +161,7 @@ func (s *Service) send(ctx context.Context, p, method, raw string, hdr http.Head
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, target.String(), rd) // 用检查过、重新拼出来的那个
 	if err != nil {
-		return nil, newErr(500, "请求建不起来", withoutURL(err))
+		return nil, messageError(500, msg.New("network.service.request", nil, "请求建不起来"), withoutURL(err))
 	}
 	for k, v := range hdr {
 		req.Header[k] = v

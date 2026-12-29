@@ -5,7 +5,10 @@ const { leaks } = require("./pseudo");
 
 const files = page => page.evaluate(() => performance.getEntriesByType("resource").map(e => new URL(e.name).pathname)
   .filter(p => /\/(locales\/|core\/i18n\.js)/.test(p)));
-const ready = page => page.waitForSelector("#dock [data-dock=new]");
+// 主导航先于首页和助手模块挂载。等两者都就绪再切入口，否则 WebKit 会取消上一次的模块请求。
+const ready = page => page.waitForFunction(() =>
+  document.querySelector("#dock [data-dock=new]") && document.querySelector("#assistant-root") &&
+  !!document.querySelector(".hm-hd, .hm-hero"));
 
 module.exports = {
   "默认关闭、显式开关、两个入口和首帧语言": async t => {

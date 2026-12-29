@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"minedeck/internal/mclog"
+	"minedeck/internal/msg"
 )
 
 // ---------- 控制台缓冲与订阅 ----------
@@ -21,13 +22,14 @@ const (
 )
 
 type Console struct {
-	mu      sync.Mutex
-	lines   []string
-	bytes   int
-	baseSeq uint64
-	events  map[uint64]mclog.Event // 跟随原文按绝对行号淘汰
-	subs    map[chan string]struct{}
-	waiters map[chan struct{}]struct{}
+	mu       sync.Mutex
+	lines    []string
+	bytes    int
+	baseSeq  uint64
+	messages map[uint64]*msg.Message
+	events   map[uint64]mclog.Event // 跟随原文按绝对行号淘汰
+	subs     map[chan string]struct{}
+	waiters  map[chan struct{}]struct{}
 }
 
 func NewConsole() *Console {
@@ -38,16 +40,32 @@ func NewConsole() *Console {
 }
 
 func (c *Console) Append(line string) {
-	c.appendLine(line, mclog.NoEvent)
+	c.appendLine(line, mclog.NoEvent, nil)
 }
 
 func (c *Console) AppendEvent(event mclog.Event, detail string) {
-	c.appendLine(event.Line(detail), event)
+	c.appendLine(event.Line(detail), event, nil)
 }
 
-func (c *Console) appendLine(line string, event mclog.Event) {
+// AppendMessage 仅用于程序自己生成的行。进程输出始终走 Append。
+func (c *Console) AppendMessage(m *msg.Message) {
+	c.appendLine(m.Text, mclog.NoEvent, m)
+}
+
+// AppendEventMessage 保留原进程事件的文本生成方式和事件类型。
+func (c *Console) AppendEventMessage(event mclog.Event, detail string, m *msg.Message) {
+	c.appendLine(event.Line(detail), event, m)
+}
+
+func (c *Console) appendLine(line string, event mclog.Event, m *msg.Message) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if m != nil && m.Text == line {
+		if c.messages == nil {
+			c.messages = make(map[uint64]*msg.Message)
+		}
+		c.messages[c.baseSeq+uint64(len(c.lines))] = m
+	}
 	if event != mclog.NoEvent {
 		if c.events == nil {
 			c.events = make(map[uint64]mclog.Event)
@@ -62,6 +80,7 @@ func (c *Console) appendLine(line string, event mclog.Event) {
 		c.lines[0] = ""
 		c.lines = c.lines[1:]
 		delete(c.events, c.baseSeq)
+		delete(c.messages, c.baseSeq)
 		c.baseSeq++
 		evicted++
 	}
@@ -132,6 +151,17 @@ func (c *Console) SubscribeEvents() (replay []string, events mclog.Events, ch ch
 // 只要未落后超过环形缓冲容量（50000 行 / 32 MiB），突发大量日志时绝不丢行；
 // 调用方在 select 里监听 wake 通道并调用 poll() 取出全部新增行。
 func (c *Console) SubscribeCursor() (poll func() (lines []string, dropped bool), wake <-chan struct{}, cancel func()) {
+	read, wake, cancel := c.subscribeCursor(false)
+	return func() ([]string, bool) { lines, _, dropped := read(); return lines, dropped }, wake, cancel
+}
+
+// SubscribeMessages 与原文用同一游标。消息下标相对于本次读取的行，
+// 不受订阅前的淘汰、重复内容或分批唤醒影响。
+func (c *Console) SubscribeMessages() (func() ([]string, map[int]*msg.Message, bool), <-chan struct{}, func()) {
+	return c.subscribeCursor(true)
+}
+
+func (c *Console) subscribeCursor(withMessages bool) (poll func() ([]string, map[int]*msg.Message, bool), wake <-chan struct{}, cancel func()) {
 	ch := make(chan struct{}, 1)
 	c.mu.Lock()
 	if c.waiters == nil {
@@ -143,27 +173,32 @@ func (c *Console) SubscribeCursor() (poll func() (lines []string, dropped bool),
 	var cursor uint64
 	started := false
 
-	poll = func() ([]string, bool) {
+	poll = func() ([]string, map[int]*msg.Message, bool) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		end := c.baseSeq + uint64(len(c.lines))
-		if !started {
+		dropped := started && cursor < c.baseSeq
+		if !started || dropped {
 			started = true
-			out := append([]string(nil), c.lines...)
-			cursor = end
-			return out, false
-		}
-		dropped := false
-		if cursor < c.baseSeq {
-			dropped = true
 			cursor = c.baseSeq
 		}
 		if cursor >= end {
-			return nil, dropped
+			return nil, nil, dropped
 		}
-		out := append([]string(nil), c.lines[cursor-c.baseSeq:]...)
+		out := slices.Clone(c.lines[cursor-c.baseSeq:])
+		var messages map[int]*msg.Message
+		if withMessages && len(c.messages) != 0 {
+			for i := range out {
+				if m := c.messages[cursor+uint64(i)]; m != nil {
+					if messages == nil {
+						messages = make(map[int]*msg.Message)
+					}
+					messages[i] = m
+				}
+			}
+		}
 		cursor = end
-		return out, dropped
+		return out, messages, dropped
 	}
 
 	cancel = func() {

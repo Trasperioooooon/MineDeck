@@ -7,7 +7,6 @@ package relocate
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -17,6 +16,7 @@ import (
 
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/msg"
 )
 
 const minRecommendedFreeBytes int64 = 10 << 30 // 10 GiB
@@ -190,7 +190,7 @@ func anySameOrUnder(cur string, parents []string) bool {
 var errNotSupported = errors.New("当前平台不支持自动移动程序文件夹")
 
 // ErrDestHasCopy 目标文件夹里已经有一份 MineDeck（存在 config.json 或 MineDeck.exe），拒绝覆盖。
-var ErrDestHasCopy = errors.New("这个文件夹里已经有一份 MineDeck，请换一个文件夹，或者直接打开那一份")
+var ErrDestHasCopy = msg.Errorf("welcome.move.exists", nil, "这个文件夹里已经有一份 MineDeck，请换一个文件夹，或者直接打开那一份")
 
 var (
 	hadConfigOnStart = app.HadConfigOnStart
@@ -205,18 +205,18 @@ func Execute(req Request) (ExecuteResult, error) {
 		return ExecuteResult{}, errNotSupported
 	}
 	if hadConfigOnStart() {
-		return ExecuteResult{}, errors.New("当前文件夹里已经有 MineDeck 的设置，不用移动")
+		return ExecuteResult{}, msg.Errorf("welcome.move.unavailable", nil, "当前文件夹里已经有 MineDeck 的设置，不用移动")
 	}
 	destDir := filepath.Clean(strings.TrimSpace(req.DestDir))
 	if destDir == "" || !filepath.IsAbs(destDir) || isDriveRoot(destDir) {
-		return ExecuteResult{}, fmt.Errorf("请选择一个具体的目标文件夹（不要直接放在盘根目录）")
+		return ExecuteResult{}, msg.Errorf("welcome.move.target", nil, "请选择一个具体的目标文件夹（不要直接放在盘根目录）")
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		return ExecuteResult{}, err
 	}
 	if sameDir(filepath.Dir(exe), destDir) {
-		return ExecuteResult{}, fmt.Errorf("目标位置与当前位置相同")
+		return ExecuteResult{}, msg.Errorf("welcome.move.same", nil, "目标位置与当前位置相同")
 	}
 	for _, marker := range []string{"config.json", "MineDeck.exe"} {
 		_, lerr := os.Lstat(filepath.Join(destDir, marker))
@@ -224,15 +224,15 @@ func Execute(req Request) (ExecuteResult, error) {
 			return ExecuteResult{}, ErrDestHasCopy
 		}
 		if !errors.Is(lerr, fs.ErrNotExist) {
-			return ExecuteResult{}, fmt.Errorf("无法检查目标文件夹：%w", lerr)
+			return ExecuteResult{}, msg.Errorf("welcome.move.inspect", msg.Args{"error": msg.Cause(lerr)}, "无法检查目标文件夹：%w", lerr)
 		}
 	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
-		return ExecuteResult{}, fmt.Errorf("无法创建目标文件夹：%w", err)
+		return ExecuteResult{}, msg.Errorf("welcome.move.mkdir", msg.Args{"error": msg.Cause(err)}, "无法创建目标文件夹：%w", err)
 	}
 	newExe := filepath.Join(destDir, "MineDeck.exe")
 	if err := copyBinary(exe, newExe); err != nil {
-		return ExecuteResult{}, fmt.Errorf("复制程序到新位置失败：%w", err)
+		return ExecuteResult{}, msg.Errorf("welcome.move.copy", msg.Args{"error": msg.Cause(err)}, "复制程序到新位置失败：%w", err)
 	}
 
 	// 将引导页确认好的配置写入新目录（原位置不留任何文件）
@@ -267,7 +267,7 @@ func Execute(req Request) (ExecuteResult, error) {
 	}
 	// 原子写：写到一半断电、被结束时不能留下半份 config.json，新位置上的程序打开时会当成配置坏了
 	if err := atomicfile.Write(filepath.Join(destDir, "config.json"), cfgBytes, 0o644); err != nil {
-		return ExecuteResult{}, fmt.Errorf("写入新位置配置失败：%w", err)
+		return ExecuteResult{}, msg.Errorf("welcome.move.config", msg.Args{"error": msg.Cause(err)}, "写入新位置配置失败：%w", err)
 	}
 	for _, sub := range []string{"runtimes", "cache", "servers", "backups"} {
 		_ = os.MkdirAll(filepath.Join(destDir, sub), 0o755)
@@ -275,7 +275,7 @@ func Execute(req Request) (ExecuteResult, error) {
 
 	shortcutOK := createShortcut(newExe, destDir) == nil
 	if err := startScript(exe, newExe, destDir, os.Getpid()); err != nil {
-		return ExecuteResult{}, fmt.Errorf("启动新位置程序失败：%w", err)
+		return ExecuteResult{}, msg.Errorf("welcome.move.start", msg.Args{"error": msg.Cause(err)}, "启动新位置程序失败：%w", err)
 	}
 	return ExecuteResult{DestDir: destDir, ShortcutCreated: shortcutOK}, nil
 }

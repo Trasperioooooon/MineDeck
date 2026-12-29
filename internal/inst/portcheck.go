@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/msg"
 	"minedeck/internal/serverprops"
 )
 
@@ -38,28 +39,30 @@ type portBusyError struct {
 }
 
 func (e *portBusyError) Error() string {
-	return e.errorForOS(runtime.GOOS)
+	return e.ErrorMessage().Text
 }
 
 // errorForOS 按系统给报错。「不许访问」在 Linux 和 Mac 上是没有权限绑这个端口（EACCES）：MineDeck 服务不带任何特权
 // （服务单元的 CapabilityBoundingSet 是空的），绑 1024 以下的端口一定被拒；1024 以上被拒的少见，不猜原因。
-func (e *portBusyError) errorForOS(goos string) string {
+func (e *portBusyError) ErrorMessage() *msg.Message    { return e.messageForOS(runtime.GOOS) }
+func (e *portBusyError) errorForOS(goos string) string { return e.messageForOS(goos).Text }
+func (e *portBusyError) messageForOS(goos string) *msg.Message {
 	if e.owner != "" {
-		return fmt.Sprintf("端口 %d 已被服务器「%s」占用，请先停止该服务器或更换端口", e.port, e.owner)
+		return msg.Sprintf("start.port.owner", msg.Args{"port": msg.ID(e.port), "owner": e.owner}, "端口 %d 已被服务器「%s」占用，请先停止该服务器或更换端口", e.port, e.owner)
 	}
 	if e.sysReserved {
-		return fmt.Sprintf("端口 %d 位于系统保留端口范围内（Hyper-V、WSL 等保留），请更换端口", e.port)
+		return msg.Sprintf("start.port.reserved", msg.Args{"port": msg.ID(e.port)}, "端口 %d 位于系统保留端口范围内（Hyper-V、WSL 等保留），请更换端口", e.port)
 	}
 	if e.reserved && (goos == "linux" || goos == "darwin") {
 		if e.port < 1024 {
-			return fmt.Sprintf("端口 %d 无法绑定：1024 以下的端口需要特权，请改用 1024 以上的端口", e.port)
+			return msg.Sprintf("start.port.privileged", msg.Args{"port": msg.ID(e.port)}, "端口 %d 无法绑定：1024 以下的端口需要特权，请改用 1024 以上的端口", e.port)
 		}
-		return fmt.Sprintf("端口 %d 无法绑定：没有权限使用该端口，请更换端口", e.port)
+		return msg.Sprintf("start.port.denied", msg.Args{"port": msg.ID(e.port)}, "端口 %d 无法绑定：没有权限使用该端口，请更换端口", e.port)
 	}
 	if e.reserved {
-		return fmt.Sprintf("端口 %d 无法绑定：可能已被其他程序独占，或位于 Windows 系统保留端口范围内，请更换端口", e.port)
+		return msg.Sprintf("start.port.exclusive", msg.Args{"port": msg.ID(e.port)}, "端口 %d 无法绑定：可能已被其他程序独占，或位于 Windows 系统保留端口范围内，请更换端口", e.port)
 	}
-	return fmt.Sprintf("端口 %d 已被其他程序占用，请更换端口或关闭占用该端口的程序", e.port)
+	return msg.Sprintf("start.port.occupied", msg.Args{"port": msg.ID(e.port)}, "端口 %d 已被其他程序占用，请更换端口或关闭占用该端口的程序", e.port)
 }
 
 type portRange struct {
@@ -180,22 +183,35 @@ type FormPortBusy struct {
 	Suggest  int    `json:"suggest,omitempty"`  // 建议改成的空闲端口
 }
 
-func (b *FormPortBusy) Error() string {
-	sug := ""
+func (b *FormPortBusy) Error() string { return b.ErrorMessage().Text }
+func (b *FormPortBusy) ErrorMessage() *msg.Message {
+	port := msg.ID(b.Port)
+	var sug *msg.Message
 	if b.Suggest > 0 && b.Suggest != b.Port {
-		sug = fmt.Sprintf("（比如 %d）", b.Suggest)
+		sug = msg.Sprintf("start.port.suggest", msg.Args{"port": msg.ID(b.Suggest)}, "（比如 %d）", b.Suggest)
 	}
 	if b.Owner != "" {
-		return fmt.Sprintf("端口 %d 正被你的服务器「%s」占着，请换个端口%s再创建", b.Port, b.Owner, sug)
+		if sug == nil {
+			return msg.Sprintf("start.port.ownerOnly", msg.Args{"port": port, "owner": b.Owner}, "端口 %d 正被你的服务器「%s」占着，请换个端口再创建", b.Port, b.Owner)
+		}
+		return msg.Sprintf("start.port.ownerCreate", msg.Args{"port": port, "owner": b.Owner, "suggestion": sug}, "端口 %d 正被你的服务器「%s」占着，请换个端口%s再创建", b.Port, b.Owner, sug)
 	}
 	if b.Reserved {
-		return fmt.Sprintf("端口 %d 在系统保留的端口范围里，请换个端口%s再创建", b.Port, sug)
+		if sug == nil {
+			return msg.Sprintf("start.port.reservedOnly", msg.Args{"port": port}, "端口 %d 在系统保留的端口范围里，请换个端口再创建", b.Port)
+		}
+		return msg.Sprintf("start.port.reservedCreate", msg.Args{"port": port, "suggestion": sug}, "端口 %d 在系统保留的端口范围里，请换个端口%s再创建", b.Port, sug)
 	}
-	proc := ""
-	if b.Process != "" {
-		proc = "（" + b.Process + "）"
+	if b.Process == "" {
+		if sug == nil {
+			return msg.Sprintf("start.port.occupiedOnly", msg.Args{"port": port}, "端口 %d 现在被别的程序占着，请换个端口再创建", b.Port)
+		}
+		return msg.Sprintf("start.port.occupiedSuggestion", msg.Args{"port": port, "suggestion": sug}, "端口 %d 现在被别的程序占着，请换个端口%s再创建", b.Port, sug)
 	}
-	return fmt.Sprintf("端口 %d 现在被别的程序%s占着，请换个端口%s再创建", b.Port, proc, sug)
+	if sug == nil {
+		return msg.Sprintf("start.port.occupiedProcess", msg.Args{"port": port, "process": b.Process}, "端口 %d 现在被别的程序（%s）占着，请换个端口再创建", b.Port, b.Process)
+	}
+	return msg.Sprintf("start.port.occupiedNamed", msg.Args{"port": port, "process": b.Process, "suggestion": sug}, "端口 %d 现在被别的程序（%s）占着，请换个端口%s再创建", b.Port, b.Process, sug)
 }
 
 // CheckFormPort 提交新建、导入表单时复查一次要用的端口（含系统保留段）：

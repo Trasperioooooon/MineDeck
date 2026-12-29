@@ -10,6 +10,7 @@ import (
 
 	"minedeck/internal/dl"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/msg"
 	"minedeck/internal/tasks"
 )
 
@@ -121,7 +122,7 @@ func addLog4jFlags(ctx context.Context, t *tasks.Task, i *Instance, noLookups bo
 	}
 	jar := viewLog4jJar(i.Dir, i.LaunchTarget)
 	if jar.fixed {
-		t.Logf("这个服务端自带的 log4j 是 %s，已经修过 log4shell，不用再套 Mojang 的日志配置（%s）", jar.ver, xml)
+		t.LogMessage(msg.Sprintf("install.bundled", msg.Args{"log4jVersion": msg.ID(jar.ver), "configFile": xml}, "这个服务端自带的 log4j 是 %s，已经修过 log4shell，不用再套 Mojang 的日志配置（%s）", jar.ver, xml))
 		return
 	}
 	if cb := log4jWantXML(xml, jar); cb != xml {
@@ -135,11 +136,11 @@ func addLog4jFlags(ctx context.Context, t *tasks.Task, i *Instance, noLookups bo
 		}
 	}
 	if err := fetchLog4jXML(ctx, i.Dir, xml, dl.SwitchLogger(t, xml)); err != nil {
-		t.Logf("log4j 防护配置没下载成（%v）。服务器照样能开，但 %s 只靠这份配置防 log4shell，现在等于没防，先别让不认识的人进服", err, i.MC)
+		t.LogMessage(msg.Sprintf("install.mitigationFailed", msg.Args{"error": msg.Cause(err), "version": msg.ID(i.MC)}, "log4j 防护配置没下载成（%v）。服务器照样能开，但 %s 只靠这份配置防 log4shell，现在等于没防，先别让不认识的人进服", err, i.MC))
 		return
 	}
 	i.ExtraJVM = append(i.ExtraJVM, log4jConfigKey+xml)
-	t.Logf("已启用 log4shell 漏洞缓解（Mojang 官方方案，%s）", xml)
+	t.LogMessage(msg.Sprintf("install.mitigated", msg.Args{"configFile": xml}, "已启用 log4shell 漏洞缓解（Mojang 官方方案，%s）", xml))
 }
 
 // warnAdoptedCustomLog4j 接管服务器时目录里已有同名但非官方的日志配置，不覆盖、不强加引用，仅记录告警（A26）。
@@ -170,7 +171,7 @@ type log4jSwitch = func(string, string, int64)
 var fetchLog4jXML = func(ctx context.Context, dir, name string, onSwitch log4jSwitch) error { // 是变量：测试里换成不联网的
 	sum, ok := log4jXMLSHA1[name]
 	if !ok {
-		return fmt.Errorf("没有 %s 这份官方日志配置", name)
+		return msg.Errorf("install.unknownConfig", msg.Args{"configFile": name}, "没有 %s 这份官方日志配置", name)
 	}
 	xmlURL := log4jObjects + sum + "/" + name
 	return dl.Fetch(ctx, dl.Request{URLs: mcsrc.URLPair(xmlURL), Dest: filepath.Join(dir, name), MinSize: 100, SHA1: sum, OnSwitch: onSwitch}, nil)

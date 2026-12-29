@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"minedeck/internal/msg"
 	"minedeck/internal/procutil"
 )
 
@@ -40,7 +41,7 @@ func (s *Server) streamConsole(w http.ResponseWriter, r *http.Request, con *proc
 		exp = procutil.NewStackExpander(true)
 	}
 
-	poll, wake, cancel := con.SubscribeCursor()
+	poll, wake, cancel := con.SubscribeMessages()
 	defer cancel()
 
 	sseCtx, sseCancel := context.WithCancel(r.Context())
@@ -53,28 +54,45 @@ func (s *Server) streamConsole(w http.ResponseWriter, r *http.Request, con *proc
 	unregSSE := sessions.RegisterSSE(sessID, callerOfStream(r).Local, sseCancel)
 	defer unregSSE()
 
+	index := 0
 	sendRaw := func(line string) bool {
+		index++
 		b, _ := json.Marshal(line)
 		_, err := fmt.Fprintf(w, "data: %s\n\n", b)
 		return err == nil
 	}
-	send := func(line string) bool {
-		if exp == nil {
-			return sendRaw(line)
-		}
-		for _, out := range exp.Push(line) {
-			if !sendRaw(out) {
-				return false
+	send := func(lines []string, messages map[int]*msg.Message) bool {
+		for i, line := range lines {
+			first := index
+			if exp == nil {
+				if !sendRaw(line) {
+					return false
+				}
+			} else {
+				for _, out := range exp.Push(line) {
+					if !sendRaw(out) {
+						return false
+					}
+				}
+			}
+			if m := messages[i]; m != nil {
+				b, err := json.Marshal(struct {
+					Index int          `json:"index"`
+					Msg   *msg.Message `json:"msg"`
+				}{first, m})
+				if err != nil {
+					continue
+				}
+				if _, err := fmt.Fprintf(w, "event: lineMsg\ndata: %s\n\n", b); err != nil {
+					return false
+				}
 			}
 		}
 		return true
 	}
-
-	replay, _ := poll()
-	for _, l := range replay {
-		if !send(l) {
-			return
-		}
+	replay, messages, _ := poll()
+	if !send(replay, messages) {
+		return
 	}
 	fl.Flush()
 
@@ -85,14 +103,12 @@ func (s *Server) streamConsole(w http.ResponseWriter, r *http.Request, con *proc
 		case <-sseCtx.Done():
 			return
 		case <-wake:
-			lines, _ := poll()
+			lines, messages, _ := poll()
 			if len(lines) == 0 {
 				continue
 			}
-			for _, l := range lines {
-				if !send(l) {
-					return
-				}
+			if !send(lines, messages) {
+				return
 			}
 			fl.Flush()
 		case <-heartbeat.C:
