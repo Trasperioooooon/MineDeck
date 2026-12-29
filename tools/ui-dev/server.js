@@ -6289,7 +6289,7 @@ function handler(state, ui, portOf) {
           const myPort = i.connectPort ?? i.port;
           const owner = state.instances.find(o => o !== i && o.status !== "stopped" && (o.connectPort ?? o.port) === myPort);
           if (owner) {
-            const why = `端口 ${myPort} 被你的服务器「${owner.name}」占着，先停掉它，或者给这台换个端口`;
+            const why = `端口 ${myPort} 已被服务器「${owner.name}」占用，请先停止该服务器或更换端口`;
             i.lastStartError = why;
             i.lastStartErrorMsg = { id: "start.port.owner", args: { port: String(myPort), owner: owner.name } };
             i.startPortBusy = { port: myPort, owner: owner.name, suggest: freePort(portsInUse(state, name), myPort + 1) };
