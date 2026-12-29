@@ -101,6 +101,23 @@ module.exports = {
     ], [true, 2, "mirror", "mirror", "site"], "引导页下载源应同时写进全部三条（B5-21）");
   },
 
+  "窄屏停在协议开头点主键：同意条滚进可视区再标红": async t => {
+    await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
+    for (const viewport of [{ width: 390, height: 664 }, { width: 960, height: 900 }]) {
+      const page = await t.open("#/", { viewport });
+      await page.waitForSelector(".wl-agree");
+      const seen = () => page.evaluate(() => {
+        const bar = document.querySelector(".wl-agree").getBoundingClientRect();
+        return [document.querySelector(".wl-agree").classList.contains("is-bad"),
+          bar.top >= 0 && bar.bottom <= document.querySelector(".wl-nav").getBoundingClientRect().top + 1];
+      });
+      t.eq(await seen(), [false, false], viewport.width + " px：开始时同意条不在可视区");
+      await page.click('[data-wl="next"]', { force: true });
+      t.eq(await seen(), [true, true], viewport.width + " px：标红的同意条看得见");
+      await page.close();
+    }
+  },
+
   "不同意并退出（B5-19）：直调 shutdown、不写配置、整页显示已退出": async t => {
     await t.state({ onboarded: false, stage5: { tosVersion: 0 } });
     let shutdownHits = 0;

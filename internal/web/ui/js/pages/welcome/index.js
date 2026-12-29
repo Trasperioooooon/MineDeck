@@ -756,6 +756,7 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
   function blockNotAgreed() {
     if (!agreeBar) return;
     agreeBar.classList.add("is-bad");
+    agreeBar.scrollIntoView({ block: "nearest" }); // 窄屏的主键固定在底部，停在协议开头时同意条还在可视区以外
     shake(agreeBar);
     if (agreeSw && agreeSw.btn) agreeSw.btn.focus({ preventScroll: true });
   }
