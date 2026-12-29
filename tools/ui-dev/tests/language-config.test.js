@@ -24,6 +24,28 @@ module.exports = {
     }
   },
 
+  "外语桌面界面里，内存数值正在编辑时点加减键仍然生效": async t => {
+    for (const lang of ["en", "de", "ja"]) {
+      await visit(t.browser, config, { lang, width: 1280 }, async p => {
+        const now = async () => +(await p.getAttribute(".mg-bar", "aria-valuenow"));
+        for (const [sel, step] of [[".mg-step-wrap .k-btn-ico:first-child", -512], [".mg-step-wrap .k-btn-ico:last-child", 512]]) {
+          await p.click('[data-val="4096"]');
+          await p.click(".mg-step-wrap .k-step-val");
+          await p.waitForSelector(".mg-step-wrap .k-step-in");
+          const idle = await p.locator(".mg-step-wrap").boundingBox();
+          // 用真鼠标按下再松开：按下时编辑框失焦，按钮不能因此从指针下面移走。
+          const box = await p.locator(sel).boundingBox();
+          await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await p.mouse.down();
+          await p.mouse.up();
+          await t.until(async () => await now() === 4096 + step, `${lang}：${step < 0 ? "减号" : "加号"}应生效，现为 ${await now()}`);
+          t.eq((await p.locator(".mg-step-wrap").boundingBox()).width, idle.width, `${lang}：编辑前后步进框同宽`);
+          await p.mouse.move(5, 5);
+        }
+      });
+    }
+  },
+
   "法文内存接受本地单位和小数逗号，传给服务器的仍是原始字段和 MB 数值": async t => {
     const p = await openScene(t, config, { lang: "fr", width: 360 });
     t.eq(await p.inputValue(".s3-ie.is-title"), "Mon serveur Vanilla");
