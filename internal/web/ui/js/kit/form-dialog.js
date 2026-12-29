@@ -3,8 +3,8 @@
 // 提交时全部检查，光标落到第一个错误上，错误就地显示在字段旁，不用提示条；
 // 条件没满足时主键可设中性灰但仍可点，点了照常触发校验并拦下晃动。
 
-import { isLeft } from "../core/api.js";
 import { localOnlyReason } from "../core/env.js";
+import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { icon } from "../lib/icons.js";
 import { openModal } from "./confirm.js";
