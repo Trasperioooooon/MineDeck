@@ -10,7 +10,8 @@ const port = {
   summary: "端口 25565 已被占用，服务器无法绑定（可能存在未关闭的残留进程、端口重复或被其他程序占用）",
   summaryMsg: { id: "diagnostic.port.occupied", args: { port: "25565" } },
   details: ["server-port=25565", "排查并关闭占用该端口的程序"], detailsMsg: [null, { id: "diagnostic.port.close" }],
-  fixes: ["排查并关闭占用该端口的程序", "server.properties"], fixesMsg: [{ id: "diagnostic.port.close" }, null],
+  fixes: ["排查并关闭占用该端口的程序", "server.properties", "或在 server.properties 中将 server-port 修改为其他端口（如 25566），好友连接时需同步更换端口"],
+  fixesMsg: [{ id: "diagnostic.port.close" }, null, { id: "diagnostic.port.change" }], // 空位夹在中间，下标错开时会显示成后一条
   evidence: ["[server] 端口 25565", "BindException"],
 };
 const java = {
@@ -60,6 +61,12 @@ module.exports = [
     await page.waitForSelector(".in-dg.is-open");
   } },
   scene("java", { findings: [java], status: "stopped" }),
+  { ...scene("java-failed", { findings: [java], status: "stopped", stage5: { javaRedlFail: {
+    error: "暂不支持在 linux/riscv64 平台自动下载便携 Java", errorMsg: { id: "runtime.unsupported", args: { os: "linux", arch: "riscv64" } },
+  } } }), root: "#toasts", async act(page) {
+    await page.click(".in-dgj");
+    await page.waitForSelector(".k-toast.is-err");
+  } },
   scene("remote", { findings: [java], local: false, status: "stopped" }),
   scene("core", { findings: [core] }),
   { ...scene("recovered", { cases: { list: { [name]: [{ state: "fixed", fixedAt: "2026-06-01T11:55:00Z", title: "Java", change: "JDK 21" }] } } }),

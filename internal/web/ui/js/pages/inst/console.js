@@ -8,7 +8,7 @@
 import { ApiError, isLeft, streamURL } from "../../core/api.js";
 import { h, language, msgText, tr, viewH, viewW, zoomK } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
-import { ms, reduced } from "../../core/motion.js";
+import { ms, play, reduced } from "../../core/motion.js";
 import { copyText } from "../../kit/copy.js";
 import { createField } from "../../kit/field.js";
 import { setHold } from "../../kit/hold.js";
@@ -371,8 +371,9 @@ export function mountConsole(ctx, shell) {
       lines.length = 0;
       visibleCount = 0;
     }
-    const restore = !autoScroll && restoreTop === null && (updates.size || lines.length + pendingRaw.length > MAX_LINES)
-      ? rememberLogPosition(outEl) : null;
+    const over = Math.max(0, lines.length + pendingRaw.length - MAX_LINES);
+    const restore = !autoScroll && restoreTop === null && (updates.size || over)
+      ? rememberLogPosition(outEl, lines.slice(0, over).map(x => x.el)) : null;
     for (const item of updates) setLogText(item.el, item.text, item.display);
     updates.clear();
     const batch = pendingRaw;
@@ -545,9 +546,19 @@ export function mountConsole(ctx, shell) {
       role: "status",
     });
 
+    const titleEl = h("div", { class: "in-dgt" },
+      h("b", { text: msgText(top.titleMsg, top.title) || tr("console.abnormal", "检测到异常") }),
+      h("span", { text: msgText(top.summaryMsg, top.summary) || "" }),
+    );
+
     const toggleExpand = () => {
+      const from = titleEl.offsetHeight;
+      for (const a of titleEl.getAnimations()) a.cancel(); // 连着点时从眼下的高度接着走
       diagOpen = !diagOpen;
       dg.classList.toggle("is-open", diagOpen);
+      // 外语的摘要可以占几行，展开后不再显示。文字区和下面的详情一起过渡，横幅不会先缩一截再展开。中文前后一样高。
+      const to = titleEl.offsetHeight;
+      if (to !== from) play(titleEl, [{ height: from + "px" }, { height: to + "px" }], { dur: "--dur-slide", ease: "--ease-slide" });
       moreBtn.setAttribute("aria-expanded", String(diagOpen));
       if (diagOpen && diagVScroll) diagVScroll.paint();
       stickBottom();
@@ -583,10 +594,7 @@ export function mountConsole(ctx, shell) {
 
     const head = h("div", { class: "in-dgh" },
       h("span", { class: "in-dgi", "data-tip": tr("console.localRules", "由本地规则离线分析，未联网"), html: icon("warn") }),
-      h("div", { class: "in-dgt" },
-        h("b", { text: msgText(top.titleMsg, top.title) || tr("console.abnormal", "检测到异常") }),
-        h("span", { text: msgText(top.summaryMsg, top.summary) || "" }),
-      ),
+      titleEl,
       n > 1 ? h("button", {
         type: "button",
         class: "in-dgk",

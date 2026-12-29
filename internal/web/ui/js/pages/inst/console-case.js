@@ -5,7 +5,7 @@
 // 点 × 收起，记录还在「···」→「故障记录…」里。
 
 import { isLeft } from "../../core/api.js";
-import { h, language, msgText, tr } from "../../core/dom.js";
+import { h, msgText, tr } from "../../core/dom.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { CASES_CHANGED, openCaseShare } from "../../parts/case-share.js";
@@ -73,8 +73,9 @@ export function createCaseBanner(ctx, { name, slot, blocked, running, onPaint })
     const fixed = c.state === "fixed";
     const title = msgText(c.titleMsg, c.title);
     const how = msgText(c.fixMsg, c.fix) || msgText(c.changeMsg, c.change) || "";
-    const parts = [title, how].filter(Boolean);
-    const text = fixed ? (language?.formatList(parts, "，") ?? parts.join("，")) : how;
+    // 「出了什么问题，怎么解决的」是一前一后两件事，不是并列的几项，两者之间用标点隔开。
+    const text = !fixed ? how : title && how
+      ? tr("console.incident.summary", "{title}，{how}", { title, how }) : title || how;
     const item = `/api/cases/${encodeURIComponent(c.id)}`;
     return h("div", { class: "in-dg " + (fixed ? "is-ok" : "is-warn"), role: "status", "data-case": c.id },
       h("div", { class: "in-dgh" },

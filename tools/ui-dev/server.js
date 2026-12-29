@@ -7292,6 +7292,7 @@ function stage4InitState(state, ui) {
     saveAsPath: null, // null = 默认路径，"" = 取消，"busy" = 上一个系统对话框还开着（409），string = 指定保存路径
     failTunnelMove: false,
     warnOldPlatformKept: false,
+    legacyMove: false, // 换节点、换平台的任务按没有消息字段的旧后端回
     failModUpdate: false,
     failBuild: false,
     consoleLines: {}, // instName -> (string | { line, msg })[]，普通输出只有字符串
@@ -7322,6 +7323,7 @@ function stage4MockState(state, b) {
   if ("saveAsPath" in b) s4.saveAsPath = b.saveAsPath;
   if ("failTunnelMove" in b) s4.failTunnelMove = !!b.failTunnelMove;
   if ("warnOldPlatformKept" in b) s4.warnOldPlatformKept = !!b.warnOldPlatformKept;
+  if ("legacyMove" in b) s4.legacyMove = !!b.legacyMove;
   if ("failModUpdate" in b) s4.failModUpdate = !!b.failModUpdate;
   if ("failBuild" in b) s4.failBuild = !!b.failBuild;
   if (b.coreReinstall && typeof b.coreReinstall === "object") Object.assign(s4.coreRe || (s4.coreRe = {}), b.coreReinstall); // 重新安装核心：fail / hold / busy
@@ -7775,11 +7777,13 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       }
       state.tunnels = nextList;
     }
+    // 步骤和告警的消息编号同 internal/ops/catalog/tunnel_move.go。旧后端（stage4.legacyMove）只有中文。
+    const text = (key, value, id, args) => ({ [key]: value, ...(s4.legacyMove ? {} : { [key + "Msg"]: { id, ...(args ? { args } : {}) } }) });
     const steps = [
-      { name: b.proxyId ? "导入已有隧道" : "创建新隧道", status: "done" },
-      { name: "启动并验证连接", status: failed ? "error" : "done" },
-      { name: "切换并清理旧隧道", status: failed ? "pending" : "done" },
-      ...(oldVoice ? [{ name: "同步迁移语音隧道", status: failed ? "pending" : "done" }] : []),
+      { ...(b.proxyId ? text("name", "导入已有隧道", "detail.move.import") : text("name", "创建新隧道", "detail.move.create")), status: "done" },
+      { ...text("name", "启动并验证连接", "detail.move.verify"), status: failed ? "error" : "done" },
+      { ...text("name", "切换并清理旧隧道", "detail.move.switch"), status: failed ? "pending" : "done" },
+      ...(oldVoice ? [{ ...text("name", "迁移语音隧道", "detail.move.voice"), status: failed ? "pending" : "done" }] : []),
     ];
     state.taskList.push({
       id: tid,
@@ -7791,8 +7795,9 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       warnings: !failed && s4.warnOldPlatformKept
         ? [{
           kind: "old-platform-kept",
-          title: "旧隧道已从本机移除，但未能从原平台删除",
-          note: `新隧道已接管并在线；原平台上的旧隧道「${old.name}」请稍后在服务商后台手动清理`,
+          ...text("title", "旧隧道已从本机移除，但未能从原平台删除", "detail.move.platformKept"),
+          ...text("note", `新隧道已接管并在线；原平台上的旧隧道「${old.name}」请稍后在服务商后台手动清理（原因：timeout）`,
+            "detail.move.platformKeptHelp", { tunnelName: old.name, error: "timeout" }),
         }]
         : [],
       ended: true,
@@ -8479,6 +8484,7 @@ function stage5InitState(state, ui) {
     javaChecks: {},       // lower(path) -> { ok, reason? }
     javaBrokenPaths: {},  // lower(path) -> reason 或 { reason, reasonMsg }（模拟检查不通过的 Java）
     javaRedlSeq: 0,
+    javaRedlFail: null,   // { error, errorMsg? }：重新下载 Java 的任务因此失败，null 时做成
     javaDlSeq: 0,
     retrySeq: 0,
     diag: {},             // 实例名 -> diag 覆写结果（含 javaBroken）
@@ -8535,6 +8541,7 @@ function stage5MockState(state, b) {
   if (Array.isArray(b.existingCopies)) s5.existingCopies = b.existingCopies.map(x => String(x || ""));
   if ("relocateShortcut" in b) s5.relocateShortcut = !!b.relocateShortcut;
   if ("javaKeepRunning" in b) s5.javaKeepRunning = !!b.javaKeepRunning;
+  if ("javaRedlFail" in b) s5.javaRedlFail = b.javaRedlFail;
   if ("autoStartFail" in b) s5.autoStartFail = !!b.autoStartFail;
   if ("ips" in b) s5.ips = Array.isArray(b.ips) ? [...b.ips] : null;
   if ("shutdownCalled" in b) s5.shutdownCalled = !!b.shutdownCalled;
@@ -8832,6 +8839,15 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
         steps: [{ name: "重新下载 Java 运行时", status: "running" }, { name: "检查并替换", status: "pending" }],
         label: "", done: 0, total: 0, ended: false, error: "", warnings: [],
         log: [], result: "", canRetry: false,
+      });
+      return ok(res, { taskId: tid }), true;
+    }
+    if (s5.javaRedlFail) {
+      state.taskList.push({
+        id: tid, title: `重新下载 Java ${major}`, kind: "java",
+        steps: [{ name: "重新下载 Java 运行时", status: "error" }, { name: "检查并替换", status: "pending" }],
+        label: "", done: 0, total: 0, ended: true, ...s5.javaRedlFail, warnings: [],
+        log: ["❌ " + s5.javaRedlFail.error], result: "", canRetry: true,
       });
       return ok(res, { taskId: tid }), true;
     }

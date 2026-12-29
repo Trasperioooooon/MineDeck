@@ -134,10 +134,12 @@ module.exports = {
       el.style.overflowAnchor = "none"; // 不依赖浏览器自带的滚动锚定。
       el.scrollTop = el.scrollHeight / 2 + 3;
       window.reading = el.children[85];
+      window.textBefore = window.reading.textContent;
       window.topBefore = window.reading.getBoundingClientRect().top;
     });
-    const sameLine = () => list.evaluate(el => topBefore > 0 && topBefore < innerHeight &&
-      reading.parentNode === el && Math.abs(reading.getBoundingClientRect().top - topBefore) <= 1);
+    // 节点留在原处还不够：首次截断时如果就地改写，同一个节点会换成后面另一行的文字。
+    const sameLine = () => list.evaluate(el => topBefore > 0 && topBefore < innerHeight && reading.parentNode === el &&
+      reading.textContent === textBefore && Math.abs(reading.getBoundingClientRect().top - topBefore) <= 1);
     const entries = Array.from({ length: 20 }, (_, n) => ({ index: n * 2, kind: "message", msg: { id: "install.skip" } })).reverse();
     await send(log, entries);
     await p.waitForFunction(() => document.querySelector("#t-log")?.firstChild.textContent.includes("skipping"));
@@ -169,6 +171,39 @@ module.exports = {
     await p.waitForSelector('#t-log > :last-child:text-is("next")');
     t.ok(await list.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2), "底部仍跟随");
     t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), [], "日志与省略消息均有译文");
+  },
+
+  "日志淘汰到视口首行时，下面留得住的几行不动，中文和外语相同": async t => {
+    // 开头 40 行一直保留，第 41 个位置是省略提示，之后只留末尾的行。
+    const row = i => "[" + i + "] output";
+    const send = (count, total) => {
+      const rows = Array.from({ length: total }, (_, i) => row(i));
+      const cut = { index: 40, kind: "cut", omittedCount: count, msg: { id: "progress.log.omitted", args: { count } } };
+      return t.state({ stage3: { tasks: { evict: { id: "evict", inst: "Demo", core: "vanilla", steps: [],
+        log: count ? [...rows.slice(0, 40), `……（中间的 ${count} 行太多，没有保留）……`, ...rows.slice(40 + count)] : rows, logMeta: count ? [cut] : [],
+      } } } });
+    };
+    // 视口首行 top 这一批就被淘汰，keep 以后的行还在。第一次截断时，首行可能正好是改成省略提示的那一条。
+    for (const [lang, before, after, top, keep] of [[undefined, 100, 105, 142, 146], ["de", 100, 105, 142, 146], [undefined, 0, 5, 40, 46], ["de", 0, 5, 42, 46]]) {
+      const where = `${lang || "中文"}，省略 ${before} 到 ${after} 行`;
+      await send(before, 300 + before);
+      const p = await t.open("#/task/evict", { lang, reducedMotion: "reduce" });
+      const last = n => p.waitForFunction(text => document.querySelector("#t-log")?.lastElementChild?.textContent === text, row(n - 1));
+      await last(300 + before);
+      await p.evaluate(([top, keep]) => {
+        const el = document.querySelector("#t-log"), find = text => [...el.children].find(x => x.textContent === text);
+        el.style.overflowAnchor = "none"; // 不依赖浏览器自带的滚动锚定。
+        el.scrollTop += find(top).getBoundingClientRect().top - el.getBoundingClientRect().top + 4;
+        const edge = el.getBoundingClientRect();
+        window.reading = [...el.children].slice([...el.children].indexOf(find(keep))).filter(x => x.getBoundingClientRect().bottom <= edge.bottom)
+          .map(x => [x, x.textContent, x.getBoundingClientRect().top]);
+      }, [row(top), row(keep)]);
+      await send(after, 300 + after);
+      await last(300 + after);
+      const moved = await p.evaluate(() => reading.map(([el, text, y]) => [el.isConnected && el.textContent === text, Math.round(el.getBoundingClientRect().top - y)]));
+      t.ok(moved.length > 5, where + "：视口里还有留得住的行 " + moved.length);
+      t.eq(moved.filter(([same, dy]) => !same || dy), [], where);
+    }
   },
 
   "提示和进度只译展示值，错误复制原文，重试原因不多出分隔符": async t => {
