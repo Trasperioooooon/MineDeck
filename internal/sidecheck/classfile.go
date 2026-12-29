@@ -29,7 +29,7 @@ type ParsedClass struct {
 	EnvironmentClient        bool
 	EventBusSubscriberClient bool
 	EventBusSubscriberCommon bool
-	MemberClientAnnotated    bool // At least one method/field has @OnlyIn(Dist.CLIENT) or @Environment(EnvType.CLIENT)
+	MemberClientAnnotated    bool // 至少一个方法或字段只在客户端加载
 	HasMixinAnnotation       bool
 	MixinTargets             []string // Internal class names targeted by @Mixin
 	HasJeiPlugin             bool
@@ -453,8 +453,12 @@ func applyAnnotation(pc *ParsedClass, ann parsedAnnotation, isClass bool) {
 	switch ann.typeDesc {
 	case "Lnet/minecraftforge/fml/relauncher/SideOnly;", "Lcpw/mods/fml/relauncher/SideOnly;":
 		side := strings.TrimSuffix(ann.typeDesc, "Only;") + ";.CLIENT"
-		if isClass && slices.Contains(ann.values["value"], side) {
-			pc.sideOnlyClient = true
+		if slices.Contains(ann.values["value"], side) {
+			if isClass {
+				pc.sideOnlyClient = true
+			} else {
+				pc.MemberClientAnnotated = true
+			}
 		}
 	case "Lnet/minecraftforge/api/distmarker/OnlyIn;", "Lnet/neoforged/api/distmarker/OnlyIn;":
 		for _, v := range ann.values["value"] {

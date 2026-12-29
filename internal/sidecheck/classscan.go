@@ -132,7 +132,7 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 		parsedClasses[className] = pc
 
 		isClientMixin := pc.HasMixinAnnotation && isDeclaredClientMixin(className, meta)
-		isClientStripped := pc.OnlyInClient || pc.EnvironmentClient || pc.EventBusSubscriberClient
+		isClientStripped := pc.clientOnlyClass() || pc.EventBusSubscriberClient
 
 		// Detect gameplay / server registrations and networking (skip client-only mixin classes
 		// and @OnlyIn(Dist.CLIENT)/@Environment(CLIENT) classes stripped on dedicated servers).
@@ -149,7 +149,7 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 			clientRefClasses[className] = struct{}{}
 		}
 
-		if pc.OnlyInClient || pc.EnvironmentClient || pc.EventBusSubscriberClient {
+		if isClientStripped {
 			isolatedClient[className] = struct{}{}
 		} else if hasHardClientRef {
 			if isHighRiskUnguardedClientClass(className, pc, meta) {
@@ -171,13 +171,14 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 	// loading a stripped client class from an unguarded @Mod or common class throws RuntimeDistCleaner error on DEDICATED_SERVER.
 	strippedClientClasses := map[string]struct{}{}
 	for clsName, pc := range parsedClasses {
+		// 旧版常由代理类或成员注解隔离客户端代码，单凭常量池引用不能向其他类传播风险。
 		if pc.OnlyInClient || pc.EnvironmentClient {
 			strippedClientClasses[clsName] = struct{}{}
 		}
 	}
 	if len(strippedClientClasses) > 0 {
 		for clsName, pc := range parsedClasses {
-			if pc.OnlyInClient || pc.EnvironmentClient || pc.EventBusSubscriberClient {
+			if pc.clientOnlyClass() || pc.EventBusSubscriberClient {
 				continue
 			}
 			refsStripped := false
@@ -252,7 +253,7 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 							unguardedClient[clsName] = struct{}{}
 						}
 					}
-					if !targetsClient && !pc.OnlyInClient && !pc.EnvironmentClient {
+					if !targetsClient && !pc.clientOnlyClass() {
 						_, hardClient := inspectClientClassRefs(pc)
 						if hardClient && !hasDistGuard(pc) {
 							targetsClient = true
@@ -356,6 +357,12 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 	return sig
 }
 
+// 旧版 Forge 的 @SideOnly(CLIENT) 类也会在专用服务端被剔除。
+// 仅方法或字段上的注解不影响所属类登记的物品和方块。
+func (pc *ParsedClass) clientOnlyClass() bool {
+	return pc.sideOnlyClient || pc.OnlyInClient || pc.EnvironmentClient
+}
+
 func detectGameplaySignals(pc ParsedClass) []string {
 	var out []string
 	add := func(label string) {
@@ -367,10 +374,12 @@ func detectGameplaySignals(pc ParsedClass) []string {
 	if !pc.HasMixinAnnotation {
 		if name, ok := gameplaySupers[pc.SuperClass]; ok {
 			add("extends:" + name)
+		} else if name, ok := legacyGameplaySupers[pc.SuperClass]; ok {
+			add("extends:" + name)
 		}
 		for _, iface := range pc.Interfaces {
 			switch iface {
-			case "net/minecraft/world/item/crafting/Recipe",
+			case "net/minecraft/item/crafting/IRecipe", "net/minecraft/world/item/crafting/Recipe",
 				"net/minecraft/world/item/crafting/RecipeSerializer",
 				"net/minecraft/world/item/crafting/RecipeType",
 				"net/minecraft/commands/CommandSource":
@@ -393,25 +402,11 @@ func detectGameplaySignals(pc ParsedClass) []string {
 			if !pc.HasMixinAnnotation {
 				add("DeferredRegister")
 			}
-		case strings.HasPrefix(ref, "net/minecraftforge/registries/RegisterEvent"),
+		case ref == "net/minecraftforge/event/RegistryEvent$Register",
+			strings.HasPrefix(ref, "net/minecraftforge/registries/RegisterEvent"),
 			strings.HasPrefix(ref, "net/neoforged/neoforge/registries/RegisterEvent"):
 			if !pc.HasMixinAnnotation {
 				add("Forge/NeoForgeRegistries")
-			}
-		case strings.HasPrefix(ref, "net/minecraftforge/registries/ForgeRegistries"),
-			strings.HasPrefix(ref, "net/neoforged/neoforge/registries/NeoForgeRegistries"):
-			// 光读注册表（查物品名、按名字找方块）客户端模组也常做，只有真往里登记东西才算注册了游戏内容（同上面
-			// BuiltInRegistries 的做法；作者 12-05 定的）。2026-12-05 真机验证香草纪元时，纯客户端的 searchonmcmod
-			// 拿 ForgeRegistries 查物品名，被当成双端模组留下，服务端起不来。
-			if pc.HasMixinAnnotation {
-				break
-			}
-			for _, mr := range pc.MemberRefs {
-				if strings.HasPrefix(mr, "net/minecraftforge/registries/IForgeRegistry.register") ||
-					strings.HasPrefix(mr, "net/minecraftforge/registries/ForgeRegistry.register") || isRegistryRegister(mr) {
-					add("Forge/NeoForgeRegistries")
-					break
-				}
 			}
 		case strings.HasPrefix(ref, "net/minecraft/core/registries/BuiltInRegistries"):
 			// Only count if actually registering or referencing Registry.register; reading BuiltInRegistries can happen on client too.
@@ -482,6 +477,17 @@ func detectGameplaySignals(pc ParsedClass) []string {
 		if isRegistryRegister(mr) {
 			add("Registry.register")
 		}
+		if !pc.HasMixinAnnotation && isForgeRegistration(mr) {
+			add("Forge/NeoForgeRegistries")
+		}
+		// 旧版模组也可能只修改受伤规则。只认入口类里真正改变伤害结算的调用，不认读取事件。
+		if pc.legacyModID != "" && !pc.HasMixinAnnotation {
+			switch mr {
+			case "net/minecraftforge/event/entity/living/LivingHurtEvent.setCanceled",
+				"net/minecraftforge/event/entity/living/LivingHurtEvent.setAmount":
+				add("LivingHurtEvent")
+			}
+		}
 	}
 	for _, tgt := range pc.MixinTargets {
 		if strings.HasPrefix(tgt, "net/minecraft/server/") ||
@@ -506,6 +512,23 @@ var (
 		"net/minecraft/class_2378.method_47984": true,
 		"net/minecraft/class_2378.method_47985": true,
 	}
+	// 老版方块和物品常直接引用客户端贴图类。旧版父类只用于识别游戏内容，
+	// 不据此认定它们会在专用服务端加载这些客户端类。
+	legacyGameplaySupers = map[string]string{
+		"net/minecraft/block/Block":                      "Block",
+		"net/minecraft/block/BlockContainer":             "BlockContainer",
+		"net/minecraft/item/Item":                        "Item",
+		"net/minecraft/item/ItemBlock":                   "ItemBlock",
+		"net/minecraft/tileentity/TileEntity":            "TileEntity",
+		"net/minecraft/entity/Entity":                    "Entity",
+		"net/minecraft/entity/EntityLiving":              "EntityLiving",
+		"net/minecraft/entity/EntityLivingBase":          "EntityLivingBase",
+		"net/minecraft/inventory/Container":              "Container",
+		"net/minecraft/potion/Potion":                    "Potion",
+		"net/minecraft/enchantment/Enchantment":          "Enchantment",
+		"net/minecraft/world/gen/feature/WorldGenerator": "WorldGenerator",
+		"net/minecraft/entity/ai/EntityAIBase":           "EntityAIBase",
+	}
 	// 方块、物品、实体这些玩法类的父类 → 写进理由给人看的名字。Mojang 名（Forge、NeoForge 的模组）和 Fabric 的
 	// Intermediary 名（只有方块、物品这四个）都在这一份里：认「注册了游戏内容」（detectGameplaySignals）和认「直接引用了
 	// 客户端类的玩法类，标高风险」（isCommonGameplayClass）用的是同一份，原来后者只认 Mojang 名（2026-12-06 Carbon 复核 R4-2）
@@ -529,6 +552,28 @@ var (
 		"net/minecraft/class_1747":                            "BlockItem",
 	}
 )
+
+// 1.7.10 使用 cpw.mods.fml，后续版本迁到 net.minecraftforge.fml。
+// 注册事件的接收方可以直接调用 IForgeRegistry.register，不一定引用 ForgeRegistries。
+// 客户端模组也会查询注册表，只有实际登记内容的方法才算，不能只看类名。
+func isForgeRegistration(mr string) bool {
+	owner, method, _ := strings.Cut(mr, ".")
+	switch owner {
+	case "cpw/mods/fml/common/registry/GameRegistry", "net/minecraftforge/fml/common/registry/GameRegistry":
+		switch method {
+		case "register", "registerWithItem", "registerBlock", "registerItem", "registerTileEntity",
+			"registerTileEntityWithAlternatives", "registerWorldGenerator", "registerFuelHandler",
+			"addRecipe", "addShapedRecipe", "addShapelessRecipe", "addSmelting":
+			return true
+		}
+	case "cpw/mods/fml/common/registry/EntityRegistry", "net/minecraftforge/fml/common/registry/EntityRegistry":
+		return method == "registerModEntity" || method == "registerGlobalEntityID" || method == "addSpawn"
+	case "net/minecraftforge/fml/common/registry/IForgeRegistry", "net/minecraftforge/fml/common/registry/FMLControlledNamespacedRegistry",
+		"net/minecraftforge/registries/IForgeRegistry", "net/minecraftforge/registries/ForgeRegistry":
+		return method == "register" || method == "registerAll"
+	}
+	return false
+}
 
 // isRegistryRegister 常量池里的这个方法引用（「类.方法」）是不是往原版注册表里登记：Mojang 名、原来就认的 m_20352_、
 // Fabric 的 Intermediary 名。
@@ -560,6 +605,11 @@ func hasServerSignal(pc ParsedClass) bool {
 
 func inspectClientClassRefs(pc ParsedClass) (hasClientRef bool, hasHardClientRef bool) {
 	check := func(s string) {
+		// 旧版 Forge 通用包包含这个事件类。注册器声明事件参数不等于引用了渲染实现。
+		if pc.EventBusSubscriberCommon && strings.TrimSuffix(s, ";") == "net/minecraftforge/client/event/ModelRegistryEvent" {
+			hasClientRef = true
+			return
+		}
 		if IsHardClientPackage(s) {
 			hasClientRef = true
 			hasHardClientRef = true
@@ -611,7 +661,7 @@ func isClientOnlyPackage(internalName string) bool {
 }
 
 func isHighRiskUnguardedClientClass(className string, pc ParsedClass, meta ModMetadata) bool {
-	if pc.OnlyInClient || pc.EnvironmentClient || pc.EventBusSubscriberClient || pc.MemberClientAnnotated || pc.HasJeiPlugin {
+	if pc.clientOnlyClass() || pc.EventBusSubscriberClient || pc.MemberClientAnnotated || pc.HasJeiPlugin {
 		return false
 	}
 	if hasDistGuard(pc) {
@@ -786,7 +836,8 @@ func hasDistGuard(pc ParsedClass) bool {
 		}
 	}
 	for _, mr := range pc.MemberRefs {
-		if strings.Contains(mr, "isClientSide") || strings.Contains(mr, "m_5776_") || strings.Contains(mr, "isClient") {
+		if mr == "net/minecraft/world/World.isRemote" || mr == "net/minecraft/world/World.field_72995_K" ||
+			strings.Contains(mr, "isClientSide") || strings.Contains(mr, "m_5776_") || strings.Contains(mr, "isClient") {
 			return true
 		}
 	}

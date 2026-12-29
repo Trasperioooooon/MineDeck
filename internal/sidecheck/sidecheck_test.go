@@ -24,6 +24,7 @@ type classBuilder struct {
 	cpUtf8s    []string
 	visAnns    []annSpec
 	invisAnns  []annSpec
+	methodAnns []annSpec
 }
 
 type annSpec struct {
@@ -166,6 +167,13 @@ func (cb *classBuilder) build() []byte {
 		})
 	}
 
+	var methodName, methodType uint16
+	var methodAnn rawAttr
+	if len(cb.methodAnns) > 0 {
+		methodName, methodType = addUtf8("draw"), addUtf8("()V")
+		methodAnn = rawAttr{addUtf8("RuntimeVisibleAnnotations"), encodeAnns(cb.methodAnns)}
+	}
+
 	var buf bytes.Buffer
 	_ = binary.Write(&buf, binary.BigEndian, uint32(0xCAFEBABE))
 	_ = binary.Write(&buf, binary.BigEndian, uint16(0))
@@ -193,7 +201,14 @@ func (cb *classBuilder) build() []byte {
 		_ = binary.Write(&buf, binary.BigEndian, idx)
 	}
 	_ = binary.Write(&buf, binary.BigEndian, uint16(0)) // fields_count
-	_ = binary.Write(&buf, binary.BigEndian, uint16(0)) // methods_count
+	if len(cb.methodAnns) == 0 {
+		_ = binary.Write(&buf, binary.BigEndian, uint16(0)) // methods_count
+	} else {
+		// 一个只有运行时注解的 native 方法，无 Code 属性。
+		_ = binary.Write(&buf, binary.BigEndian, []uint16{1, 0x0101, methodName, methodType, 1, methodAnn.nameIdx})
+		_ = binary.Write(&buf, binary.BigEndian, uint32(len(methodAnn.data)))
+		buf.Write(methodAnn.data)
+	}
 	_ = binary.Write(&buf, binary.BigEndian, uint16(len(attrs)))
 	for _, a := range attrs {
 		_ = binary.Write(&buf, binary.BigEndian, a.nameIdx)
