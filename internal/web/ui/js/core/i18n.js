@@ -124,6 +124,12 @@ export function msgText(msg, original) {
   return translated ?? original;
 }
 
+// 后端另给的提示没有消息时只有中文。报错本身是固定句子的，改用它的译文；带参数的可能含路径、
+// 网址或系统的英文原文，不适合只放一句话的位置。不适用或取不到时返回空串，调用方照旧显示提示。
+export function fixedText(msg) {
+  return msg && !Object.keys(msg.args || {}).length ? msgText(msg, "") : "";
+}
+
 // 引导还没有保存的选项只留在当前页面。切换时不写入服务器设置，也不复用其他语言的格式化器。
 export async function activate(choice, packs) {
   preference = choice;
