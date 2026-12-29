@@ -4,7 +4,7 @@
 
 import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
-import { esc, h, tr, viewW, zoomK } from "../../core/dom.js";
+import { esc, h, language, msgText, tr, viewW, zoomK } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
@@ -26,7 +26,8 @@ import { openExportDialog } from "../../parts/export-dialog.js";
 import {
   HYBRID_CORES,
   PLUGIN_CORES,
-  coreLabel,
+  playersHTML,
+  serverCoreLabel,
   formatRelativeTime,
   formatTotalHours,
   formatUptime,
@@ -42,7 +43,8 @@ import { openReinstallCoreDialog, reinstallWhyOf } from "../../parts/reinstall-c
 import { askVoiceBeforeStart, styles as voiceStyles } from "../../parts/voice-setup.js";
 import { mountConsole } from "./console.js";
 
-export const packs = ["home", "detail", "install", "progress"];
+// 控制台、联机等子页由详情页自行挂载，由这里统一声明词包。
+export const packs = ["home", "detail", "install", "progress", "network", "create"];
 export const styles = ["pages/inst.css", ...caseStyles, ...voiceStyles];
 
 const COMPANION_CORES = new Set(["forge", "neoforge"]);
@@ -54,35 +56,35 @@ export function tabsOf(inst) {
   const core = inst.core || "";
   const plug = PLUGIN_CORES.has(core);
   const hybrid = HYBRID_CORES.has(core);
-  const list = [{ id: "console", label: "控制台", ic: "console" }];
-  if (!proxy) list.push({ id: "players", label: "玩家", ic: "player" });
-  list.push({ id: "net", label: "联机", ic: "globe" });
+  const list = [{ id: "console", label: tr("detail.nav.console", "控制台"), ic: "console" }];
+  if (!proxy) list.push({ id: "players", label: tr("detail.nav.players", "玩家"), ic: "player" });
+  list.push({ id: "net", label: tr("detail.nav.network", "联机"), ic: "globe" });
   if (!proxy) {
-    list.push({ id: "world", label: "世界与备份", ic: "map", subs: [["backups", "备份"], ["map", "换地图"]] });
+    list.push({ id: "world", label: tr("detail.nav.worlds", "世界与备份"), ic: "map", subs: [["backups", tr("detail.nav.backups", "备份")], ["map", tr("detail.nav.map", "换地图")]] });
   }
   if (core !== "vanilla") {
     list.push({
       id: "addons",
-      label: hybrid ? "插件和模组" : plug ? "插件" : "模组",
+      label: hybrid ? tr("detail.nav.hybrid", "插件和模组") : plug ? tr("card.plugins", "插件") : tr("card.mods", "模组"),
       ic: plug ? "plug" : "package",
     });
   }
-  list.push({ id: "tasks", label: "定时任务", ic: "clock" });
-  list.push({ id: "files", label: "文件", ic: "folder" });
+  list.push({ id: "tasks", label: tr("detail.nav.schedules", "定时任务"), ic: "clock" });
+  list.push({ id: "files", label: tr("detail.nav.files", "文件"), ic: "folder" });
   list.push({
     id: "settings",
-    label: "设置",
+    label: tr("detail.nav.settings", "设置"),
     ic: "gear",
     subs: proxy
-      ? [["jvm", "启动与内存"], ["proxy", "代理配置"]]
-      : [["common", "常用"], ["jvm", "启动与内存"], ["raw", "全部配置"]],
+      ? [["jvm", tr("detail.nav.jvm", "启动与内存")], ["proxy", tr("detail.nav.proxy", "代理配置")]]
+      : [["common", tr("detail.nav.common", "常用")], ["jvm", tr("detail.nav.jvm", "启动与内存")], ["raw", tr("detail.nav.raw", "全部配置")]],
   });
   const ext = [];
-  if (!proxy) ext.push(["gameai", "游戏内 AI"]);
-  if (COMPANION_CORES.has(core)) ext.push(["companion", "AI 伙伴"]);
+  if (!proxy) ext.push(["gameai", tr("detail.nav.gameAi", "游戏内 AI")]);
+  if (COMPANION_CORES.has(core)) ext.push(["companion", tr("detail.nav.companion", "AI 伙伴")]);
   // 旧后端没有采集能力字段，沿用原先的入口范围。
-  if (MUSIC_CORES.has(core) && !env.isLinux && (appInfo.value?.musicCapture ?? !env.isMac)) ext.push(["music", "音乐共享"]);
-  if (ext.length) list.push({ id: "ext", label: "扩展", ic: "sparkle", subs: ext });
+  if (MUSIC_CORES.has(core) && !env.isLinux && (appInfo.value?.musicCapture ?? !env.isMac)) ext.push(["music", tr("detail.nav.music", "音乐共享")]);
+  if (ext.length) list.push({ id: "ext", label: tr("detail.nav.extensions", "扩展"), ic: "sparkle", subs: ext });
   return list;
 }
 
@@ -250,13 +252,13 @@ export function mount(ctx) {
     destroyShell();
     page.replaceChildren(pageState("missing", {
       name: instName,
-      action: { label: "返回主页", onClick: () => router.go("/") },
+      action: { label: tr("detail.home", "返回主页"), onClick: () => router.go("/") },
     }));
   }
 
   function renderError(err) {
     destroyShell();
-    const node = errorState("无法加载服务器信息", err, {
+    const node = errorState(tr("detail.loadFailed", "无法加载服务器信息"), err, {
       onRetry: async () => {
         renderLoading();
         await fetchAll();
@@ -289,7 +291,7 @@ export function mount(ctx) {
         await fetchAll();
       } catch (e) {
         if (isLeft(e)) throw e;
-        toastErr("无法启动服务器", e);
+        toastErr(tr("detail.startFailed", "无法启动服务器"), e);
         await fetchAll().catch(err => { if (isLeft(err)) throw err; });
       }
     });
@@ -301,13 +303,13 @@ export function mount(ctx) {
     const online = Math.floor(Number(target.onlineCount) || 0);
     if (online > 0) {
       const choice = await ctx.wait(confirm({
-        title: `停止「${target.name}」？`,
-        body: `当前有 ${online} 名玩家在线，停止前会先保存存档。`,
+        title: tr("card.stopConfirm", "停止「{name}」？", { name: target.name }),
+        body: tr("card.stopPlayers", "当前有 {count} 名玩家在线，停止前会先保存存档。", { count: online }),
         icon: "warn",
         danger: true,
         width: 400,
-        okText: "停止服务器",
-        cancelText: "取消",
+        okText: tr("card.stopServer", "停止服务器"),
+        cancelText: tr("home.notices.cancel", "取消"),
       }));
       if (choice !== "ok") return;
     }
@@ -317,7 +319,7 @@ export function mount(ctx) {
         await fetchAll();
       } catch (e) {
         if (isLeft(e)) throw e;
-        toastErr("无法停止服务器", e);
+        toastErr(tr("card.stopFailed", "无法停止服务器"), e);
       }
     });
   }
@@ -330,7 +332,7 @@ export function mount(ctx) {
         await fetchAll();
       } catch (e) {
         if (isLeft(e)) throw e;
-        toastErr("无法重启服务器", e);
+        toastErr(tr("detail.restartFailed", "无法重启服务器"), e);
       }
     });
   }
@@ -378,7 +380,7 @@ export function mount(ctx) {
       await fetchAll();
     } catch (e) {
       if (isLeft(e)) throw e;
-      toastErr("无法关闭启动报错提示", e);
+      toastErr(tr("detail.dismissFailed", "无法关闭启动报错提示"), e);
     }
   }
 
@@ -416,17 +418,18 @@ export function mount(ctx) {
       const busy = inst.startPortBusy || null;
       const nextPort = busy && (busy.suggest || busy.suggested) > 0 ? (busy.suggest || busy.suggested) : 0;
       const fixLabel = nextPort
-        ? `改为 ${nextPort} 并启动`
-        : (busy && busy.port > 0 && inst.kind !== "proxy" ? "改端口" : "");
+        ? tr("detail.suggest", "改为 {port} 并启动", { port: String(nextPort) })
+        : (busy && busy.port > 0 && inst.kind !== "proxy" ? tr("detail.change", "改端口") : "");
       const onFix = nextPort
         ? () => ctx.run(() => fixPortAndStart(nextPort))
         : (busy && busy.port > 0 && inst.kind !== "proxy"
             ? () => { closeNtp({ instant: true }); ctx.run(() => goTab("settings", "common", { focus: "server-port" })); }
             : null);
+      const error = msgText(inst.lastStartErrorMsg, inst.lastStartError);
       list.push({
         id: "start-error",
-        short: `上次启动失败：${inst.lastStartError}`,
-        full: `上次启动失败：${inst.lastStartError}`,
+        short: tr("detail.previousFailure", "上次启动失败：{error}", { error }),
+        full: tr("detail.previousError", "上次启动失败：{error}", { error }),
         raw: inst.lastStartError,
         fixLabel,
         onFix,
@@ -436,12 +439,13 @@ export function mount(ctx) {
       });
     }
     if (inst.javaMissing) {
-      const jp = inst.javaPath ? `（${inst.javaPath}）` : "";
       list.push({
         id: "java-missing",
-        short: "未找到该服务器配置的 Java",
-        full: `未找到该服务器配置的 Java${jp}，当前无法启动。可能已被卸载或移动。`,
-        fixLabel: "更换 Java",
+        short: tr("detail.javaMissing", "未找到该服务器配置的 Java"),
+        full: inst.javaPath
+          ? tr("detail.javaMissingDetail", "未找到该服务器配置的 Java（{jp}），当前无法启动。可能已被卸载或移动。", { jp: inst.javaPath })
+          : tr("detail.javaMissingNoPath", "未找到该服务器配置的 Java，当前无法启动。可能已被卸载或移动。"),
+        fixLabel: tr("detail.changeJava", "更换 Java"),
         onFix: () => { closeNtp({ instant: true }); router.go(instPath("settings", "jvm")); },
         copy: false,
         close: false,
@@ -504,12 +508,12 @@ export function mount(ctx) {
       h("div", { class: "in-ntp-txt", text: n.full }),
       h("div", { class: "in-ntp-acts" },
         n.fixLabel ? h("button", { type: "button", class: "k-btn k-btn-sm", text: n.fixLabel, onclick: n.onFix }) : null,
-        n.copy ? createCopyButton({ text: n.raw || n.full, label: "复制报错信息", tip: "复制报错信息" }) : null,
+        n.copy ? createCopyButton({ text: n.raw || n.full, label: tr("detail.copyError", "复制报错信息"), tip: tr("detail.copyErrorTip", "复制报错信息") }) : null,
         n.close ? h("button", {
           type: "button",
           class: "k-btn-ico",
-          "aria-label": n.closeLabel || "关闭提示",
-          "data-tip": n.closeLabel || "关闭提示",
+          "aria-label": n.closeLabel || tr("detail.dismiss", "关闭提示"),
+          "data-tip": n.closeLabel || tr("detail.dismissTip", "关闭提示"),
           html: icon("x"),
           onclick: () => { closeNtp({ instant: true }); n.onClose(); },
         }) : null,
@@ -518,7 +522,7 @@ export function mount(ctx) {
     ntpEl = h("div", {
       class: "in-ntp" + (reduced() ? "" : " is-enter"),
       role: "dialog",
-      "aria-label": "常驻提示",
+      "aria-label": tr("detail.notices", "常驻提示"),
     }, listEl);
     document.body.appendChild(ntpEl);
     ntpScroll = attachVScroll(listEl);
@@ -537,7 +541,7 @@ export function mount(ctx) {
   function ensureShell() {
     if (shellNodes) return shellNodes;
     const head = h("section", { class: "in-head" });
-    const snav = h("aside", { class: "in-snav k-side", "aria-label": "服务器功能导航" });
+    const snav = h("aside", { class: "in-snav k-side", "aria-label": tr("detail.navigation", "服务器功能导航") });
     const cp = h("div", { class: "in-cp" });
     const body = h("div", { class: "in-body" }, snav, cp);
     page.replaceChildren(head, body);
@@ -562,7 +566,7 @@ export function mount(ctx) {
       return openReinstallCoreDialog(tab, current);
     } catch (e) {
       if (isLeft(e)) throw e;
-      toastErr("无法重新安装核心", e);
+      toastErr(tr("detail.reinstallFailed", "无法重新安装核心"), e);
     }
   }
 
@@ -600,15 +604,13 @@ export function mount(ctx) {
     if (!inst || !headLiveNodes) return;
     const st = inst.status || "stopped";
     if ((st === "running" || st === "stopping") && headLiveNodes.playersV && headLiveNodes.upV) {
-      const max = Math.floor(Number(inst.maxPlayers) || 0);
-      const online = Math.floor(Number(inst.onlineCount) || 0);
       const up = formatUptime(inst.uptimeSec);
-      const pHtml = `${online}${max > 0 ? `<small>/${max}</small>` : ""}`;
+      const pHtml = playersHTML(inst);
       const uHtml = `${esc(up.main)}${up.unit ? `<small>${esc(up.unit)}</small>` : ""}`;
       if (headLiveNodes.playersV.innerHTML !== pHtml) headLiveNodes.playersV.innerHTML = pHtml;
       if (headLiveNodes.upV.innerHTML !== uHtml) headLiveNodes.upV.innerHTML = uHtml;
     } else if (st === "starting" && headLiveNodes.bootSec) {
-      const sec = `${Math.max(0, Math.floor(Number(inst.uptimeSec) || 0))} 秒`;
+      const sec = tr("detail.seconds", "{seconds} 秒", { seconds: Math.max(0, Math.floor(Number(inst.uptimeSec) || 0)) });
       if (headLiveNodes.bootSec.textContent !== sec) headLiveNodes.bootSec.textContent = sec;
     } else if (headLiveNodes.lastV && headLiveNodes.totalV) {
       const last = formatRelativeTime(inst.lastStartedAt);
@@ -627,7 +629,7 @@ export function mount(ctx) {
     const sig = JSON.stringify([
       inst.name, inst.core, inst.mc || "", inst.kind || "", inst.status, inst.iconUrl || "",
       inst.startStep || "", pinned, local, addr.kind, addr.addr, addr.reason,
-      notices.map(n => [n.id, n.short, n.fixLabel, n.id === "mcdr" ? (inst.mcdr && inst.mcdr.plugins) : ""]),
+      notices.map(n => [n.id, n.short, n.full, n.raw, n.fixLabel, n.id === "mcdr" ? (inst.mcdr && inst.mcdr.plugins) : ""]),
     ]);
     if (sig === lastHeadSig) {
       patchHeaderLive();
@@ -641,44 +643,42 @@ export function mount(ctx) {
     cover.appendChild(getAvatarNode(inst));
     cover.appendChild(h("div", { class: "in-title" },
       h("div", { class: "in-nm", text: inst.name }),
-      h("div", { class: "in-meta", text: `${coreLabel(inst.core)} · ${inst.mc || ""}` }),
+      h("div", { class: "in-meta", text: `${serverCoreLabel(inst.core)} · ${inst.mc || ""}` }),
     ));
 
     if (st === "running" || st === "stopping") {
-      const max = Math.floor(Number(inst.maxPlayers) || 0);
-      const online = Math.floor(Number(inst.onlineCount) || 0);
       const up = formatUptime(inst.uptimeSec);
-      const playersV = h("div", { class: "in-kv-v is-ok", html: `${online}${max > 0 ? `<small>/${max}</small>` : ""}` });
+      const playersV = h("div", { class: "in-kv-v is-ok", html: playersHTML(inst) });
       const upV = h("div", { class: "in-kv-v", html: `${esc(up.main)}${up.unit ? `<small>${esc(up.unit)}</small>` : ""}` });
       headLiveNodes = { playersV, upV };
       const playerBlk = h(inst.kind === "proxy" ? "div" : "button", {
         type: inst.kind === "proxy" ? undefined : "button",
         class: "in-cb in-kv" + (inst.kind === "proxy" ? "" : " is-go"),
-        "data-tip": inst.kind === "proxy" ? undefined : "前往「玩家」",
+        "data-tip": inst.kind === "proxy" ? undefined : tr("detail.playersTip", "前往「玩家」"),
         onclick: inst.kind === "proxy" ? undefined : () => router.go(instPath("players")),
       },
-        h("div", { class: "in-kv-k", text: "在线人数" }),
+        h("div", { class: "in-kv-k", text: tr("detail.players", "在线人数") }),
         playersV,
       );
       const upBlk = h("div", { class: "in-cb in-kv" },
-        h("div", { class: "in-kv-k", text: "运行时间" }),
+        h("div", { class: "in-kv-k", text: tr("detail.uptime", "运行时间") }),
         upV,
       );
       cover.append(playerBlk, upBlk);
     } else if (st === "starting") {
       // 步骤同首页大卡（pages/home/cards.js）：进了「启动中」时 Java 已经找好，总是打勾；「加载存档」等 startStep 是 world 才加粗；
       // 代理端没有存档，没有这一步
-      const sec = `${Math.max(0, Math.floor(Number(inst.uptimeSec) || 0))} 秒`;
+      const sec = tr("detail.bootSeconds", "{seconds} 秒", { seconds: Math.max(0, Math.floor(Number(inst.uptimeSec) || 0)) });
       const bootSec = h("span", { class: "in-boot-sec", text: sec });
       headLiveNodes = { bootSec };
       const dot = () => h("span", { text: "·" });
       cover.appendChild(h("div", { class: "in-cb in-boot" },
         h("div", { class: "in-boot-bar" }, h("i")),
         h("div", { class: "in-boot-steps" },
-          h("span", { class: "in-boot-done" }, "准备 Java", h("span", { html: icon("check") }).firstElementChild),
+          h("span", { class: "in-boot-done" }, tr("detail.java", "准备 Java"), h("span", { html: icon("check") }).firstElementChild),
           dot(),
-          ...(inst.kind === "proxy" ? [] : [h("span", { class: inst.startStep === "world" ? "is-cur" : "", text: "加载存档" }), dot()]),
-          h("span", { text: "就绪" }),
+          ...(inst.kind === "proxy" ? [] : [h("span", { class: inst.startStep === "world" ? "is-cur" : "", text: tr("detail.world", "加载存档") }), dot()]),
+          h("span", { text: tr("detail.ready", "就绪") }),
           bootSec,
         ),
       ));
@@ -689,11 +689,11 @@ export function mount(ctx) {
       headLiveNodes = { lastV, totalV };
       cover.append(
         h("div", { class: "in-cb in-kv" },
-          h("div", { class: "in-kv-k", text: "上次启动" }),
+          h("div", { class: "in-kv-k", text: tr("detail.last", "上次启动") }),
           lastV,
         ),
         h("div", { class: "in-cb in-kv" },
-          h("div", { class: "in-kv-k", text: "时长总计" }),
+          h("div", { class: "in-kv-k", text: tr("detail.total", "时长总计") }),
           totalV,
         ),
       );
@@ -703,8 +703,8 @@ export function mount(ctx) {
       type: "button",
       class: "in-rb is-pin" + (pinned ? " is-on" : ""),
       "aria-pressed": String(pinned),
-      "aria-label": pinned ? "取消收藏" : "收藏",
-      "data-tip": pinned ? "取消收藏" : "收藏",
+      "aria-label": pinned ? tr("detail.unpin", "取消收藏") : tr("detail.pin", "收藏"),
+      "data-tip": pinned ? tr("detail.unpinTip", "取消收藏") : tr("detail.pinTip", "收藏"),
       html: icon(pinned ? "starOn" : "star"),
       onclick: () => {
         pins = togglePin(inst.name);
@@ -715,8 +715,8 @@ export function mount(ctx) {
     const moreBtn = h("button", {
       type: "button",
       class: "in-rb",
-      "aria-label": "更多操作",
-      "data-tip": "更多",
+      "aria-label": tr("detail.more", "更多操作"),
+      "data-tip": tr("detail.moreTip", "更多"),
       html: icon("more"),
       onclick: e => {
         e.stopPropagation();
@@ -724,46 +724,46 @@ export function mount(ctx) {
         const rcWhy = reinstallWhyOf(inst);
         openMenu(moreBtn, [
           ...(env.isLinux ? [] : [{ // Linux 上打不开服务器上的文件夹：不出这一项（作者 12-16 定）
-            label: "打开服务器文件夹",
+            label: tr("detail.folder", "打开服务器文件夹"),
             icon: "folder",
             disabled: !local,
-            reason: !local ? "仅支持在运行 MineDeck 的电脑上打开文件夹" : "",
+            reason: !local ? tr("detail.local", "仅支持在运行 MineDeck 的电脑上打开文件夹") : "",
             onSelect: () => ctx.run(async () => {
               try {
                 await ctx.api.post(`/api/instances/${encodeURIComponent(inst.name)}/opendir`);
               } catch (err) {
                 if (isLeft(err)) throw err;
-                toastErr("无法打开文件夹", err);
+                toastErr(tr("detail.folderFailed", "无法打开文件夹"), err);
               }
             }),
           }]),
           {
-            label: "导出交接包…",
+            label: tr("detail.export", "导出交接包…"),
             icon: "share",
             disabled: !stopped,
-            reason: !stopped ? "需先停止服务器" : "",
+            reason: !stopped ? tr("detail.stopExport", "需先停止服务器") : "",
             onSelect: () => ctx.run(() => openExportDialog(ctx, inst, { local })),
           },
           {
             // B5-34：开着时同导出、删除灰着；核心是「其他」、没记下构建号的灰着说后端给的原因
-            label: "重新安装核心…",
+            label: tr("detail.reinstall", "重新安装核心…"),
             icon: "refresh",
             disabled: !!rcWhy,
             reason: rcWhy,
             onSelect: () => ctx.run(askReinstall),
           },
           {
-            label: "故障记录…",
+            label: tr("detail.cases", "故障记录…"),
             icon: "clock",
             onSelect: () => ctx.run(() => openCaseList({ wait: ctx.wait, inst: inst.name })),
           },
           { sep: true },
           {
-            label: "删除服务器…",
+            label: tr("detail.delete", "删除服务器…"),
             icon: "trash",
             danger: true,
             disabled: !stopped,
-            reason: !stopped ? "需先停止服务器" : "",
+            reason: !stopped ? tr("detail.stopFirst", "需先停止服务器") : "",
             onSelect: () => ctx.run(() => openDeleteDialog(ctx, inst, () => router.go("/"))),
           },
         ], { align: "right", minWidth: 208 });
@@ -773,7 +773,10 @@ export function mount(ctx) {
 
     // 第二排操作条
     const stCls = st === "running" ? "is-ok" : (st === "starting" || st === "stopping") ? "is-warm" : "is-off";
-    const stLabel = st === "running" ? "运行中" : st === "starting" ? "启动中" : st === "stopping" ? "停止中" : "已停止";
+    const stLabel = st === "running" ? tr("detail.running", "运行中")
+      : st === "starting" ? tr("detail.starting", "启动中")
+      : st === "stopping" ? tr("detail.stopping", "停止中")
+      : tr("detail.stopped", "已停止");
     const stBadge = h("span", { class: `in-stbr ${stCls}` }, h("i", { "aria-hidden": "true" }), document.createTextNode(stLabel));
 
     // 操作做到一半页头重画的，对应的那颗接着转
@@ -784,21 +787,27 @@ export function mount(ctx) {
         h("span", { class: "k-btn-lbl", html: on ? icon("spinner", "k-spin") : icon(ico) }, text));
       return btn;
     };
-    const restartBtn = actBtn("restart", "k-btn", "refresh", "重启", restartServer);
-    if (st !== "running" && doing !== "restart") setHold(restartBtn, "服务器运行中才能重启");
+    const restartBtn = actBtn("restart", "k-btn", "refresh", tr("detail.restart", "重启"), restartServer);
+    if (st !== "running" && doing !== "restart") setHold(restartBtn, tr("detail.restartTip", "服务器运行中才能重启"));
 
     const mainBtn = st === "stopped"
-      ? actBtn("start", "k-btn in-btn-go", "play", "启动", startServer)
-      : actBtn("stop", "k-btn k-btn-sdg", "stop", "停止", stopServer);
+      ? actBtn("start", "k-btn in-btn-go", "play", tr("detail.start", "启动"), startServer)
+      : actBtn("stop", "k-btn k-btn-sdg", "stop", tr("detail.stop", "停止"), stopServer);
 
+    const address = addressText("in-addr-v", addr.addr || addr.label);
+    // IPv6 已按组保留端口。域名在窄屏也要避免把端口拆成两段。
+    if (language && language.lang !== "zh-CN" && addr.addr && !addr.addr.startsWith("[")) {
+      const split = addr.addr.lastIndexOf(":");
+      if (split > 0) address.replaceChildren(addr.addr.slice(0, split), h("wbr"), h("span", { text: addr.addr.slice(split) }));
+    }
     const addrGo = h("button", {
       type: "button",
       class: "in-addr-go",
-      "data-tip": st === "running" || !addr.addr ? "前往「联机」查看全部地址" : "启动后可用此地址连接，前往「联机」查看全部地址",
+      "data-tip": st === "running" || !addr.addr ? tr("detail.address", "前往「联机」查看全部地址") : tr("detail.addressDisabled", "启动后可用此地址连接，前往「联机」查看全部地址"),
       onclick: () => router.go(instPath("net")),
     },
       h("span", { html: icon(addr.kind === "public" ? "globe" : "link") }).firstElementChild,
-      addressText("in-addr-v", addr.addr || addr.label),
+      address,
     );
     const addrCopy = addr.addr
       ? createCopyButton({ text: addr.addr, label: addr.label, tip: addr.tip })
@@ -814,26 +823,28 @@ export function mount(ctx) {
         h("button", {
           type: "button",
           class: "in-ntc-t",
-          "data-tip": "查看全文",
+          "data-tip": tr("detail.full", "查看全文"),
           text: top.short,
           onclick: e => { e.stopPropagation(); openNtp(ntcPill, notices); },
         }),
-        top.fixLabel ? h("button", { type: "button", class: "k-btn k-btn-sm", text: top.fixLabel, onclick: top.onFix }) : null,
-        more > 0 ? h("button", {
-          type: "button",
-          class: "in-ntc-more",
-          "data-tip": `还有 ${more} 条提示`,
-          text: `+${more}`,
-          onclick: e => { e.stopPropagation(); openNtp(ntcPill, notices); },
-        }) : null,
-        top.close ? h("button", {
-          type: "button",
-          class: "in-rb",
-          "aria-label": top.closeLabel || "关闭提示",
-          "data-tip": top.closeLabel || "关闭提示",
-          html: icon("x"),
-          onclick: top.onClose,
-        }) : null,
+        h("span", { class: "in-ntc-acts" },
+          top.fixLabel ? h("button", { type: "button", class: "k-btn k-btn-sm", text: top.fixLabel, onclick: top.onFix }) : null,
+          more > 0 ? h("button", {
+            type: "button",
+            class: "in-ntc-more",
+            "data-tip": tr("detail.moreNotices", "还有 {more} 条提示", { more }),
+            text: `+${language?.formatNumber(more) ?? more}`,
+            onclick: e => { e.stopPropagation(); openNtp(ntcPill, notices); },
+          }) : null,
+          top.close ? h("button", {
+            type: "button",
+            class: "in-rb",
+            "aria-label": top.closeLabel || tr("detail.close", "关闭提示"),
+            "data-tip": top.closeLabel || tr("detail.closeTip", "关闭提示"),
+            html: icon("x"),
+            onclick: top.onClose,
+          }) : null,
+        ),
       );
     }
 
@@ -958,7 +969,7 @@ export function mount(ctx) {
           } catch (e) {
             if (isLeft(e)) return;
             if (mySeq !== tabMountSeq || activeTabCtx !== childCtx) return;
-            const node = errorState("无法加载此页面", e, { onRetry: loadTab });
+            const node = errorState(tr("detail.pageFailed", "无法加载此页面"), e, { onRetry: loadTab });
             if (node) shellNodes.cp.replaceChildren(h("div", { class: "in-cp-ph" }, node));
           }
         });
@@ -967,8 +978,8 @@ export function mount(ctx) {
     } else {
       shellNodes.cp.replaceChildren(h("div", { class: "in-cp-ph" }, emptyState({
         icon: "info",
-        title: "页面不可用",
-        subtitle: "当前标签不适用于此服务器类型。",
+        title: tr("detail.pageUnavailable", "页面不可用"),
+        subtitle: tr("detail.tabUnavailable", "当前标签不适用于此服务器类型。"),
       })));
     }
   }
