@@ -45,6 +45,22 @@ export function loadStyles(list = []) {
   }));
 }
 
+// EventSource 不暴露响应状态。只有普通请求确认需要登录后，才暂停已经关闭的流的重试。
+const retrying = new Set();
+let pendingLogin = null;
+
+export function pauseStreamRetries(login) {
+  if (pendingLogin === login) return;
+  pendingLogin = login;
+  for (const notify of retrying) notify();
+  const resume = () => {
+    if (pendingLogin !== login) return;
+    pendingLogin = null;
+    for (const notify of retrying) notify();
+  };
+  login.then(resume, resume);
+}
+
 // ---------- 生命周期 ----------
 // 一页一个 life；ctx.child() 在它下面再开小的。end() 以后：没回来的请求和等待抛「已离开」，轮询、日志流、定时器、事件、订阅全部收掉，
 // 登记的离开前拦也一起拿掉。结束一个 life 先结束它下面的。外面已经结束了再开的，一开出来就是结束的。
@@ -133,7 +149,16 @@ function makeCtx(life, { el, params, shell }) {
         notice?.dismiss();
         notice = null;
       }
+      function loginChanged() {
+        clearTimeout(retry);
+        clearNotice();
+        if (!pendingLogin) {
+          delay = 1000;
+          connect();
+        }
+      }
       function connect() {
+        retrying.delete(loginChanged);
         es = new EventSource(streamURL(path));
         es.onmessage = e => {
           let d;
@@ -149,9 +174,12 @@ function makeCtx(life, { el, params, shell }) {
           // 普通断线由浏览器重连。代理返回 502 等响应时流会彻底关闭，需另建连接。
           if (es.readyState === EventSource.CLOSED) {
             closeStream();
-            retry = setTimeout(connect, delay);
-            delay = Math.min(delay * 2, 30000);
-            notice ??= opts.onStreamRetry?.();
+            retrying.add(loginChanged);
+            if (!pendingLogin) {
+              retry = setTimeout(connect, delay);
+              delay = Math.min(delay * 2, 30000);
+              notice ??= opts.onStreamRetry?.();
+            }
           }
           if (onError) call(() => onError(e, es));
         };
@@ -162,6 +190,7 @@ function makeCtx(life, { el, params, shell }) {
       }
       connect();
       const stop = own(() => {
+        retrying.delete(loginChanged);
         clearTimeout(retry);
         closeStream();
         clearNotice();

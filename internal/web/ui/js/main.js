@@ -82,7 +82,7 @@ function afterLogin() {
 
 configure({
   // 回了 401（局域网里没登录或会话过期）：弹局域网登录框
-  login: () => openLogin({ onSuccess: afterLogin }),
+  login: () => router.pauseStreamRetries(openLogin({ onSuccess: afterLogin })),
   // 在同一个标签页里粘贴了带令牌的地址。没开着登录框就是本来就登录着：页面好好的，不重装，填了一半的（向导）留着
   newToken: () => { if (!finishLogin()) refreshShared(); },
   // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）
