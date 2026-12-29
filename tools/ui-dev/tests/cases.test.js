@@ -51,7 +51,7 @@ module.exports = {
   "修好以后控制台出横幅，逐段预览，去掉的段不发，提交后横幅收起、列表里写已提交": async t => {
     const page = await open(t, {}, { list: [{ fix: "装上 Flywheel" }] });
     await page.waitForSelector(BAN);
-    t.eq(await page.locator(`${BAN} b`).textContent(), "已恢复运行", "横幅标题");
+    t.eq(await page.locator(`${BAN} b`).textContent(), "故障已解决", "横幅标题");
     t.ok((await page.locator(BAN).textContent()).includes("缺少前置模组，装上 Flywheel"), "横幅写明是什么问题、怎么修的");
     await openShare(t, page);
     t.eq(await page.$$eval(`${DLG} .csr-x b`, els => els.map(e => e.textContent)), ["故障", "原因", "解决办法", "改动内容", "环境", "关键日志", "模组清单"], "各段的先后");
