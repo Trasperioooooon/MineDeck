@@ -705,8 +705,9 @@ func (m *sessionManager) watchWorldUploads(id string, discard func()) {
 func (m *sessionManager) discardExpiredUploads() {
 	m.mu.Lock()
 	var cleanups []func()
+	now := m.now().UTC()
 	for id, discard := range m.worldUploads {
-		if m.byID[id] == nil {
+		if m.isExpiredLocked(m.byID[id], now) {
 			cleanups = append(cleanups, discard)
 			delete(m.worldUploads, id)
 		}

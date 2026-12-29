@@ -146,13 +146,13 @@ func guardUploads(next http.Handler) http.Handler {
 		var cleanup func()
 		if r.Method == http.MethodPost {
 			switch {
-			case r.URL.Path == "/api/world/upload", r.URL.Path == "/api/transfer/upload", r.URL.Path == "/api/import/modpack",
+			case r.URL.Path == "/api/world/upload", r.URL.Path == "/api/transfer/upload", r.URL.Path == "/api/bg", r.URL.Path == "/api/import/modpack",
 				r.URL.Path == "/api/modcart/local", r.URL.Path == "/api/toolbox/skin-pack/build", r.URL.Path == "/api/toolbox/serverpack/upload",
 				// 详情页「文件」的上传（/api/instances/{name}/files/upload）：卡住不发的上传会一直登记着「修改文件」，
 				// 换地图、还原、打包都开始不了，同样要空闲超时（2026-12-17 写用例时看到的）
 				strings.HasPrefix(r.URL.Path, "/api/instances/") && strings.HasSuffix(r.URL.Path, "/files/upload"):
 				r, cleanup = beginUpload(w, r)
-			case r.URL.Path == "/api/bg", strings.HasPrefix(r.URL.Path, "/api/assistant/sessions/") && strings.HasSuffix(r.URL.Path, "/messages"):
+			case strings.HasPrefix(r.URL.Path, "/api/assistant/sessions/") && strings.HasSuffix(r.URL.Path, "/messages"):
 				// ParseMultipartForm 也会把超过内存限额的附件写入系统临时目录。
 				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "multipart/form-data") {
 					r, cleanup = beginUpload(w, r)

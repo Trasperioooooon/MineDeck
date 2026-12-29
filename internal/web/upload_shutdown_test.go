@@ -131,21 +131,28 @@ func TestShutdownCleansMultipartAttachments(t *testing.T) {
 	}
 }
 
-func TestShutdownRejectsNewMultipartOnly(t *testing.T) {
+func TestShutdownRejectsNewUploadsOnly(t *testing.T) {
 	g := new(UploadGroup)
 	if err := g.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	h := guardUploads(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
-	for _, path := range []string{"/api/assistant/sessions/fixture/messages", "/api/bg"} {
-		for ct, want := range map[string]int{"multipart/form-data; boundary=test": http.StatusServiceUnavailable, "application/json": http.StatusNoContent} {
-			r := httptest.NewRequestWithContext(g.BaseContext(nil), http.MethodPost, path, strings.NewReader("{}"))
-			r.Header.Set("Content-Type", ct)
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, r)
-			if w.Code != want {
-				t.Errorf("%s %s 返回 %d，应为 %d", path, ct, w.Code, want)
-			}
+	const messages = "/api/assistant/sessions/fixture/messages"
+	for _, tc := range []struct {
+		path, ct string
+		want     int
+	}{
+		{messages, "application/json", http.StatusNoContent},
+		{messages, "multipart/form-data; boundary=test", http.StatusServiceUnavailable},
+		{"/api/bg", "multipart/form-data; boundary=test", http.StatusServiceUnavailable},
+		{"/api/bg?name=a.png", "image/png", http.StatusServiceUnavailable},
+	} {
+		r := httptest.NewRequestWithContext(g.BaseContext(nil), http.MethodPost, tc.path, strings.NewReader("{}"))
+		r.Header.Set("Content-Type", tc.ct)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s %s 返回 %d，应为 %d", tc.path, tc.ct, w.Code, tc.want)
 		}
 	}
 }
