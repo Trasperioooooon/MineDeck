@@ -22,6 +22,7 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { tunnelAddr } from "../../parts/inst-util.js";
 
 const PLAT = { openfrp: "OpenFrp", natfrp: "樱花穿透", custom: "自建 frps" };
 const PFS = ["openfrp", "natfrp", "custom"];
@@ -137,9 +138,10 @@ function tierTagClass(ov) {
 function displayAddrOf(t) {
   if (t.credBroken) return "";
   if (t.running && !t.online) return ""; // 这次还没连上：上次的地址这时连不进来，不拿它充数
-  if (t.provider === "custom" && !t.online && t.lastError) return "";
+  if (t.provider !== "custom") return tunnelAddr(t);
+  if (!t.online && t.lastError) return "";
   if (t.publicAddr) return t.publicAddr;
-  if (t.provider === "custom" && t.serverAddr && t.remotePort) {
+  if (t.serverAddr && t.remotePort) {
     return hostPort(t.serverAddr, t.remotePort);
   }
   return "";
@@ -1262,7 +1264,7 @@ export function mount(ctx) {
     const pend = st.runPending.get(t.id) || "";
     const bound = String(eff.boundInstance || "").trim();
     const addr = displayAddrOf(eff);
-    const showLast = !eff.running && !!eff.publicAddr && eff.provider !== "custom";
+    const showLast = !eff.running && !!addr && eff.provider !== "custom";
     const pill = tunState(eff);
     return {
       main: JSON.stringify([eff.name || "", eff.purpose || "", bound, eff.provider || "", eff.nodeName || "", eff.proxyId || "", eff.localPort || 0, !!eff.running, tunErrOf(eff)]),
@@ -1311,7 +1313,7 @@ export function mount(ctx) {
 
     // 中左格：公网地址 + 上次 + 复制
     const addr = displayAddrOf(eff);
-    const showLast = !eff.running && !!eff.publicAddr && eff.provider !== "custom";
+    const showLast = !eff.running && !!addr && eff.provider !== "custom";
     const cellAddr = h("div", { class: "stn-ra" });
     if (!addr) {
       cellAddr.append(h("span", { class: "stn-na", text: "—" }));

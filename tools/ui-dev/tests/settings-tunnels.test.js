@@ -4,6 +4,20 @@
 "use strict";
 
 module.exports = {
+  "平台隧道意外退出隐藏旧地址和复制键，正常停止保留上次地址": async t => {
+    const tunnels = ["openfrp", "natfrp"].flatMap(provider => ["failed", "stopped"].map(state => ({
+      id: provider + state, provider, name: provider + state, publicAddr: "old.example:30001",
+      running: false, online: false, localPort: 25565, lastError: state === "failed" ? "frpc 意外退出" : "",
+    })));
+    await t.state({ tunnels });
+    const page = await t.open("#/settings/tunnels");
+    for (const { id, lastError, publicAddr } of tunnels) {
+      const addr = page.locator('.stn-row[data-t="' + id + '"] .stn-ra');
+      t.eq([(await addr.textContent()).includes(publicAddr), await addr.locator(".stn-tag").count(), await addr.locator("button").count()],
+        lastError ? [false, 0, 0] : [true, 1, 1], id);
+    }
+  },
+
   "隧道日志重连按整份历史替换，保留相同的行和阅读位置，空历史清屏": async t => {
     await t.state({ tunnels: [{ id: "log", provider: "openfrp", name: "测试隧道", localPort: 25565 }] });
     const page = await t.open("#/settings/tunnels");
