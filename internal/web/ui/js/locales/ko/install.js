@@ -129,6 +129,8 @@ export default {
   "runtime.noLinuxArm": "Mojang에서 Linux ARM64용 공식 Java {javaMajor} 런타임을 제공하지 않습니다",
   "runtime.unavailable": "Mojang에서 {os}/{arch}용 공식 Java {javaMajor} 런타임을 제공하지 않습니다",
   "runtime.advice": "‘설정 → 다운로드 및 네트워크’에서 다운로드 소스를 변경하거나 Java를 직접 추가하십시오",
+  "runtime.checkLocal": "Java 검사는 MineDeck이 실행 중인 컴퓨터에서만 할 수 있습니다.",
+  "runtime.checkSSH": "Java 검사는 SSH 포트 포워딩으로 연 관리 페이지에서만 할 수 있습니다.",
   "runtime.markerHint": "설치 표시 파일을 제거하지 못했습니다. 폴더 권한을 확인하십시오. 표시 파일이 남아 있으면 다음에 설치가 필요할 때 다시 설치됩니다.",
   "runtime.downloading": "Java {javaMajor} 버전이 필요하여 포터블 런타임 다운로드를 시작합니다(시스템 환경에는 영향을 주지 않습니다)",
   "runtime.prepare": "Java {javaMajor} 설치를 준비하지 못했습니다: {error}",

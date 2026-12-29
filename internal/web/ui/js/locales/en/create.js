@@ -200,6 +200,8 @@ export default {
   "create.core.leavesName": "Leaves",
   "create.core.foliaName": "Folia",
   "create.server.tunnelAccess": "Tunnel configuration",
+  "create.server.tunnelLocal": "Tunnels can only be configured locally.",
+  "create.server.tunnelAdmin": "Tunnels can only be configured locally or by a remote administrator.",
   "create.server.tunnelVerb": "performed",
   "create.port.range": "1–65535",
   "create.memory.gb": "{value} GB"

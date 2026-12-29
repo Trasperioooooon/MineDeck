@@ -129,6 +129,8 @@ export default {
   "runtime.noLinuxArm": "Mojang ne fournit pas de runtime Java {javaMajor} officiel pour Linux ARM64",
   "runtime.unavailable": "Mojang ne fournit pas de runtime Java {javaMajor} officiel pour {os}/{arch}",
   "runtime.advice": "Changez de source de téléchargement dans « Paramètres → Téléchargements et réseau » ou ajoutez Java manuellement",
+  "runtime.checkLocal": "Vous ne pouvez vérifier Java que sur l’ordinateur qui exécute MineDeck.",
+  "runtime.checkSSH": "Vous ne pouvez vérifier Java que sur la page de gestion ouverte par redirection de port SSH.",
   "runtime.markerHint": "Impossible de supprimer le marqueur d’installation. Vérifiez les autorisations du dossier ; si le marqueur reste présent, Java sera réinstallé la prochaine fois qu’il sera nécessaire.",
   "runtime.downloading": "Java {javaMajor} est requis. Téléchargement du runtime portable en cours (sans modifier l’environnement système).",
   "runtime.prepare": "Impossible de préparer l’installation de Java {javaMajor} : {error}",
