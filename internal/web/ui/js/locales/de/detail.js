@@ -252,6 +252,7 @@ export default {
   "console.notice": "Hinweis",
   "console.steps": "Lösungsschritte",
   "console.incident.recovered": "Problem behoben",
+  "console.incident.summary": "{title} – {how}",
   "console.incident.previous": "Letzter Absturz: {title}",
   "console.incident.openFailed": "Fehlerbericht konnte nicht geöffnet werden",
   "console.incident.share": "Bericht ansehen und teilen",

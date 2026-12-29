@@ -252,6 +252,7 @@ export default {
   "console.notice": "Notice",
   "console.steps": "Steps to fix",
   "console.incident.recovered": "Issue resolved",
+  "console.incident.summary": "{title} — {how}",
   "console.incident.previous": "Previous crash: {title}",
   "console.incident.openFailed": "Couldn’t open the fault report",
   "console.incident.share": "Review and share report",

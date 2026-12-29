@@ -252,6 +252,7 @@ export default {
   "console.notice": "注意",
   "console.steps": "対処手順",
   "console.incident.recovered": "障害解決済み",
+  "console.incident.summary": "{title}：{how}",
   "console.incident.previous": "前回の異常終了：{title}",
   "console.incident.openFailed": "障害レポートを開けません",
   "console.incident.share": "レポートを確認・共有",

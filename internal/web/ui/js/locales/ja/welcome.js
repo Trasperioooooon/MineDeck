@@ -82,6 +82,8 @@ export default {
   "welcome.source": "ダウンロード元",
   "welcome.sourceAria": "ダウンロード元",
   "welcome.storage": "サーバー保存フォルダー",
+  "welcome.config.saved": "{configFile} を読み込めないため、今回は既定の設定で起動しています。元の設定を {backupFile} として保存しました。",
+  "welcome.config.retained": "{configFile} を読み込めないため、今回は既定の設定で起動しています。元のファイルを別名で保存できなかったため、次回設定を保存すると上書きされます。",
   "welcome.read": "上記の「利用規約と免責事項」および Minecraft EULA を読み、同意します",
   "welcome.openBrowser": "ブラウザで aka.ms/MinecraftEULA を開きます",
   "welcome.readAria": "上記の「利用規約と免責事項」および {eula} を読み、同意します",

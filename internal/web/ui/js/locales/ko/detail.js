@@ -252,6 +252,7 @@ export default {
   "console.notice": "알림",
   "console.steps": "해결 단계",
   "console.incident.recovered": "장애 해결됨",
+  "console.incident.summary": "{title}: {how}",
   "console.incident.previous": "이전 비정상 종료: {title}",
   "console.incident.openFailed": "장애 보고서를 열 수 없습니다",
   "console.incident.share": "보고서 확인 및 공유",

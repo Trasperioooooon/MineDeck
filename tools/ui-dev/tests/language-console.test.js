@@ -39,12 +39,10 @@ module.exports = {
   },
 
   "控制台伪语言覆盖过滤、字号、权限、故障横幅与旧诊断": async t => {
-    // 译文表里还没有的键。译文到位后删掉，恢复成不允许任何缺译。
-    const pending = ["console.incident.summary"];
     for (const scene of scenes("^console/(filter|font|java-failed|remote|details|recovered|previous|legacy|reconnect)$")) {
       await visit(t.browser, scene, { width: 390, lang: "pseudo" }, async p => {
         const issues = await checkLanguage(p, scene, "pseudo");
-        t.eq(issues.filter(x => !x.misses || x.failed.length || x.misses.some(id => !pending.includes(id))), [], scene.id);
+        t.eq(issues, [], scene.id);
       });
     }
   },
