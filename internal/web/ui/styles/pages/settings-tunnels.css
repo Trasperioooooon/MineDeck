@@ -322,6 +322,7 @@
 }
 .stn-lk {
   flex: none;
+  text-decoration: none;
   color: var(--accent-text);
   cursor: pointer;
   white-space: nowrap;

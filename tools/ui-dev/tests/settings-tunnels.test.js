@@ -8,6 +8,7 @@ module.exports = {
     await t.state({ accounts: { reset: true, natfrp: { state: "none" } } });
     const page = await t.open("#/settings/tunnels", { host: true });
     await page.focus('[data-acc="natfrp"] .stn-kin');
+    t.eq(await page.$eval('[data-a="getkey"]', el => getComputedStyle(el).textDecorationLine), "none", "仍仅在悬停时显示下划线");
     // macOS WebKit 用 Option+Tab 将链接纳入键盘导航。
     const prev = process.platform === "darwin" && process.env.PW_ENGINE === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab";
     await page.keyboard.press(prev);
