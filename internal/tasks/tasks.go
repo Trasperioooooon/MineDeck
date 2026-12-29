@@ -91,7 +91,6 @@ type Snapshot struct {
 	LabelMsg   *msg.Message  `json:"labelMsg,omitempty"`
 	ErrorMsg   *msg.Message  `json:"errorMsg,omitempty"`
 	ErrHintMsg *msg.Message  `json:"errHintMsg,omitempty"`
-	ResultMsg  *msg.Message  `json:"resultMsg,omitempty"`
 	ID         string        `json:"id"`
 	Title      string        `json:"title"`
 	Kind       string        `json:"kind,omitempty"` // 空 = 新建 / 导入（部署）；adopt = 接管已有服务器；java = 换 Java。界面按它换说法
@@ -132,7 +131,7 @@ type Snapshot struct {
 }
 
 type Task struct {
-	titleMsg, labelMsg, errorMsg, errHintMsg, resultMsg, netWhatMsg *msg.Message
+	titleMsg, labelMsg, errorMsg, errHintMsg, netWhatMsg *msg.Message
 
 	logMessages map[int]*msg.Message
 	mgr         *Manager
@@ -567,9 +566,7 @@ func (t *Task) FileDownloadProgress(name string) func(int64, int64) {
 	return t.progressWith(m.Text, Progress{Kind: "download", ItemID: "file." + name}, m)
 }
 
-func (t *Task) Finish(result string)         { t.finish(result, nil) }
-func (t *Task) FinishMessage(m *msg.Message) { t.finish(m.Text, m) }
-func (t *Task) finish(result string, m *msg.Message) {
+func (t *Task) Finish(result string) {
 	t.mu.Lock()
 	for j := range t.steps {
 		if t.steps[j].Status == "running" || t.steps[j].Status == "pending" {
@@ -577,7 +574,6 @@ func (t *Task) finish(result string, m *msg.Message) {
 		}
 	}
 	t.result = result
-	t.resultMsg = m
 	var stash string
 	if t.retry != nil {
 		stash = t.retry.StashFile
@@ -768,7 +764,7 @@ func (t *Task) snapshot(web bool) Snapshot {
 
 // 调用方持有任务锁。只修改已经复制出的快照。
 func (t *Task) addWebMessages(s *Snapshot) {
-	s.TitleMsg, s.LabelMsg, s.ErrorMsg, s.ErrHintMsg, s.ResultMsg = t.titleMsg, t.labelMsg, t.errorMsg, t.errHintMsg, t.resultMsg
+	s.TitleMsg, s.LabelMsg, s.ErrorMsg, s.ErrHintMsg = t.titleMsg, t.labelMsg, t.errorMsg, t.errHintMsg
 	if s.Net != nil {
 		s.Net.WhatMsg = t.netWhatMsg
 	}
