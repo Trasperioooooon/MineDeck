@@ -7294,8 +7294,8 @@ function stage4InitState(state, ui) {
     warnOldPlatformKept: false,
     failModUpdate: false,
     failBuild: false,
-    consoleLines: {}, // instName -> string[]
-    diag: {},         // instName -> { findings, crashed, exit, lines }
+    consoleLines: {}, // instName -> (string | { line, msg })[]，普通输出只有字符串
+    diag: {},         // findings 直接使用网页格式，含可选的 titleMsg、summaryMsg、detailsMsg 和 fixesMsg
     addons: {},       // instName -> InstalledAddon[]
     modTrash: {},     // instName -> string[]（每服保留最近 5 份）
     lastSaveAs: null,
@@ -7356,7 +7356,13 @@ function stage4MockState(state, b) {
       const it = state.instances.find(x => x.name === k);
       if (!it) continue;
       const list = Array.isArray(val) ? val : [val];
-      for (const line of list) stage4EmitConsole(state, it, String(line));
+      for (const line of list) stage4EmitConsole(state, it, line);
+    }
+  }
+  // 已经发出原文、另一个渲染帧才收到命名事件。
+  for (const [name, messages] of Object.entries(b.consoleMessages || {})) {
+    for (const r of stage4ConsoleSubSet(state, name) || []) {
+      for (const { index, msg } of messages) r.write(stage4LineMessage(index, msg));
     }
   }
   if (b.diag && typeof b.diag === "object") Object.assign(s4.diag || (s4.diag = {}), b.diag);
@@ -7390,11 +7396,20 @@ function stage4MockState(state, b) {
   if (b.companionLink && typeof b.companionLink === "object") Object.assign(s4.companionLink || (s4.companionLink = {}), b.companionLink);
   if ("gameaiLocal" in b) s4.gameaiLocal = b.gameaiLocal === null ? null : !!b.gameaiLocal;
 }
-function stage4ExpandMore(lines, tagged) {
-  const levels = [];
+function stage4LineMessage(index, msg) {
+  return msg ? `event: lineMsg\ndata: ${JSON.stringify({ index, msg })}\n\n` : "";
+}
+function stage4ConsoleEvents(res, lines) {
+  const messages = new Map();
+  const expanded = stage4ExpandMore(lines, true, messages, res.consoleLevels);
+  return expanded.map((line, i) => `data: ${JSON.stringify(line)}\n\n` + stage4LineMessage(res.consoleIndex++, messages.get(i)));
+}
+function stage4ExpandMore(lines, tagged, messages, levels = []) {
   const out = [];
   const countTabs = s => { let n = 0; while (n < s.length && s[n] === "\t") n++; return n; };
-  for (const line of lines) {
+  for (const item of lines) {
+    const line = typeof item === "string" ? item : item.line;
+    if (item.msg && messages) messages.set(out.length, item.msg);
     let m = line.match(/^(\t*)Caused by: /);
     if (m) {
       const d = m[1].length;
@@ -7473,7 +7488,12 @@ function stage4ConsoleRaw(state, i) {
   const s4 = state.stage4 || {};
   if (s4.consoleLines && Array.isArray(s4.consoleLines[i.name])) return s4.consoleLines[i.name];
   if (i.status === "stopped") {
-    return ["[MineDeck] 服务器未运行，点击「启动」开服", ...(i.lastStartError ? ["[MineDeck] 无法启动：" + i.lastStartError] : [])];
+    const lines = ["[MineDeck] 服务器未运行，点击「启动」开服"];
+    if (i.lastStartError) {
+      const line = "[MineDeck] 无法启动：" + i.lastStartError;
+      lines.push(i.lastStartErrorMsg ? { line, msg: { id: "start.error", args: { reason: i.lastStartErrorMsg } } } : line);
+    }
+    return lines;
   }
   return CONSOLE;
 }
@@ -7504,10 +7524,9 @@ function stage4EmitConsole(state, instObj, line) {
   }
   const subs = stage4ConsoleSubSet(state, instObj.name, false);
   if (!subs || !subs.size) return;
-  const payload = `data: ${JSON.stringify(line)}\n\n`;
   for (const r of [...subs]) {
     if (r.writableEnded || r.destroyed) { subs.delete(r); continue; }
-    try { r.write(payload); } catch { subs.delete(r); }
+    try { r.write(stage4ConsoleEvents(r, [line]).join("")); } catch { subs.delete(r); }
   }
 }
 let _stage4IconPngBuf = null;
@@ -8116,9 +8135,11 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
   // 7. 控制台 SSE 带 ?expand=1（不带时交回原 handler，旧测试零影响）
   if (sub === "console" && !seg[5] && m === "GET" && u.searchParams.get("expand") === "1") {
     const raw = stage4ConsoleRaw(state, i);
-    const expanded = stage4ExpandMore(raw, true);
+    // 堆栈展开状态和编号属于本次连接，回放及实时推送连续计数。
+    res.consoleIndex = 0;
+    res.consoleLevels = [];
     res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" });
-    const lines = expanded.map(l => `data: ${JSON.stringify(l)}\n\n`);
+    const lines = stage4ConsoleEvents(res, raw);
     if (lines.length && s4.consoleBatch) { // 延迟高的远程连接：历史分批到达，每批之间隔 gap 毫秒
       const { size, gap } = s4.consoleBatch;
       for (let k = 0; k < lines.length && !res.destroyed; k += size) {
@@ -8456,7 +8477,7 @@ function stage5InitState(state, ui) {
     frpsTokenBroken: false,
     readFiles: "ask",
     javaChecks: {},       // lower(path) -> { ok, reason? }
-    javaBrokenPaths: {},  // lower(path) -> reason（模拟检查不通过的 Java）
+    javaBrokenPaths: {},  // lower(path) -> reason 或 { reason, reasonMsg }（模拟检查不通过的 Java）
     javaRedlSeq: 0,
     javaDlSeq: 0,
     retrySeq: 0,
@@ -8524,7 +8545,7 @@ function stage5MockState(state, b) {
   }
   if (b.javaBrokenPaths && typeof b.javaBrokenPaths === "object") {
     s5.javaBrokenPaths = {};
-    for (const [k, v] of Object.entries(b.javaBrokenPaths)) s5.javaBrokenPaths[k.toLowerCase()] = String(v || "运行 java -version 失败");
+    for (const [k, v] of Object.entries(b.javaBrokenPaths)) s5.javaBrokenPaths[k.toLowerCase()] = v || "运行 java -version 失败";
   }
   if (b.diag && typeof b.diag === "object") s5.diag = { ...s5.diag, ...b.diag };
   if (Array.isArray(b.scannedJavas)) s5.scannedJavas = b.scannedJavas;
@@ -8791,8 +8812,9 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
     const hit = all.find(j => String(j.path || "").toLowerCase() === key);
     if (!hit) return err(res, 400, "只能检查列表中已有的 Java"), true;
     const why = s5.javaBrokenPaths[key];
-    const resObj = why ? { ok: false, major: hit.major, reason: why } : { ok: true, major: hit.major };
-    s5.javaChecks[key] = why ? { ok: false, reason: why } : { ok: true };
+    const reason = typeof why === "string" ? why : why?.reason;
+    const resObj = why ? { ok: false, major: hit.major, reason, reasonMsg: why.reasonMsg } : { ok: true, major: hit.major };
+    s5.javaChecks[key] = why ? { ok: false, reason } : { ok: true };
     return ok(res, resObj), true;
   }
   // C3: POST /api/javas/redownload

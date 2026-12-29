@@ -42,6 +42,7 @@ import { openReinstallCoreDialog, reinstallWhyOf } from "../../parts/reinstall-c
 import { askVoiceBeforeStart, styles as voiceStyles } from "../../parts/voice-setup.js";
 import { mountConsole } from "./console.js";
 
+export const packs = ["home", "detail", "install", "progress"];
 export const styles = ["pages/inst.css", ...caseStyles, ...voiceStyles];
 
 const COMPANION_CORES = new Set(["forge", "neoforge"]);
