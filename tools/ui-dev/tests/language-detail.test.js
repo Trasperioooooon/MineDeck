@@ -115,8 +115,15 @@ module.exports = {
       t.eq(rows.filter(r => r.cut), [], (lang || "中文") + " 没有省略号");
       const heights = [...new Set(rows.map(r => r.height))].sort((a, b) => a - b);
       if (lang) {
-        t.ok(heights.length > 1 && heights[0] === 42, lang + " 只有放不下的一项增高 " + heights);
+        t.eq(heights[0], 42, lang + " 放得下的项不增高");
         t.eq(await checkLanguage(page, scene, lang), [], lang);
+        // 译文放不放得下随系统的字体而变。把第一项换成一定放不下的长度，核对它折行、增高，没有省略号。
+        const long = await page.locator(".k-menu-it").first().evaluate(el => {
+          const label = el.querySelector(".k-menu-lbl");
+          label.textContent = Array(6).fill(label.textContent).join(" ");
+          return { cut: label.scrollWidth > label.clientWidth + 1, height: el.offsetHeight };
+        });
+        t.ok(!long.cut && long.height > 42, lang + " 放不下的一项折行增高 " + JSON.stringify(long));
         // 排版检查自己能认出省略号：换回单行再查一次。
         await page.addStyleTag({ content: ".k-menu .k-menu-lbl { white-space: nowrap !important; }" });
         const kinds = (await checkLanguage(page, scene, lang)).map(x => x.kind);
