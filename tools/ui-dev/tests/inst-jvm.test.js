@@ -4,6 +4,23 @@
 const jvmUrl = name => `#/inst/${encodeURIComponent(name)}/settings/jvm`;
 
 module.exports = {
+  "Java 已保存但启动脚本写入失败时提示并接受新设置": async t => {
+    await t.state({ stage4: { active: true } });
+    const page = await t.open(jvmUrl("机械动力整合包"));
+    await page.route("**/api/instances/*/java", async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.data = { note: "未能写入启动脚本 run.sh，请先通过 MineDeck 启动服务器" };
+      await route.fulfill({ response, json: body });
+    });
+    await page.click(".st-java");
+    await page.click('.st-jit[data-jkey="portable:21"]');
+    await page.click(".k-sbar-save");
+    await t.until(async () => (await page.textContent("body")).includes("未能写入启动脚本"), "应显示脚本警告");
+    await t.until(async () => !(await page.locator(".st-jv .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "已生效的配置不应保留为草稿");
+    t.ok((await page.textContent(".st-java")).includes("21"), "应显示已保存的版本");
+  },
+
   "内存硬上限、B4-01 路径框、B4-19 堆内存标红、Aikar 预设、启动参数预览与 B4-20 换构建": async t => {
     await t.state({
       stage3: { ramMb: 16384, availMb: 8192 },

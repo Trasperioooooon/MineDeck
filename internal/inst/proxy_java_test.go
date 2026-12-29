@@ -347,7 +347,7 @@ func TestRaiseProxyJavaWriteFails(t *testing.T) {
 			if major, p := i.JavaSnapshot(); major != c.want || p != wantPath {
 				t.Errorf("内存里是 Java %d %s，应为 %d %s", major, p, c.want, wantPath)
 			}
-			if log := strings.Join(tk.Snapshot().Log, "\n"); !strings.Contains(log, c.log) || !strings.Contains(log, "设置 → 启动与内存") {
+			if log := strings.Join(tk.Snapshot().Log, "\n"); !strings.Contains(log, c.log) || strings.Contains(log, "点一次保存") || c.want == 21 && !strings.Contains(log, "设置 → 启动与内存") || c.want == 25 && !strings.Contains(log, "暂勿直接运行") {
 				t.Errorf("日志应含 %q，并说到哪里补：%s", c.log, log)
 			}
 		})

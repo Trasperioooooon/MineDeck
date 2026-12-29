@@ -1,6 +1,8 @@
 package inst
 
 import (
+	"errors"
+	"fmt"
 	"runtime"
 
 	"minedeck/internal/launch"
@@ -26,5 +28,28 @@ func launchArgs(i *Instance) []string {
 }
 
 func writeRunScript(i *Instance) error {
-	return launch.WriteScript(launchSpec(i), runtime.GOOS)
+	if err := launch.WriteScript(launchSpec(i), runtime.GOOS); err != nil {
+		return &scriptWriteError{err}
+	}
+	return nil
+}
+
+type scriptWriteError struct{ error }
+
+func (e *scriptWriteError) Unwrap() error { return e.error }
+
+// ScriptWarning 启动脚本生成失败时给出处理方式。仅在调用方确认设置已经保存时作为警告使用。
+func ScriptWarning(err error) string {
+	var script *scriptWriteError
+	if !errors.As(err, &script) {
+		return ""
+	}
+	return fmt.Sprintf("未能写入启动脚本 %s，请先通过 MineDeck 启动服务器，暂勿直接运行该脚本", launch.ScriptName(runtime.GOOS))
+}
+
+func runBatNote(err error) string {
+	if err == nil {
+		return ""
+	}
+	return fmt.Sprintf("。未能写入启动脚本 %s（%v），请先通过 MineDeck 启动服务器，暂勿直接运行该脚本", launch.ScriptName(runtime.GOOS), err)
 }

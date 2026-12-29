@@ -403,6 +403,11 @@ export async function mount(ctx, shell) {
     return el;
   }
 
+  function showScriptWarning(snapshot) {
+    const warning = snapshot?.warnings?.find(w => w.kind === "launch-script");
+    if (warning?.title) toast(warning.title);
+  }
+
   async function pollTask(taskId, onTick) {
     for (;;) {
       const snap = await ctx.api.get(`/api/tasks/${encodeURIComponent(taskId)}`);
@@ -1172,12 +1177,13 @@ export async function mount(ctx, shell) {
           const payload = { major: sel.major };
           if (sel.path && !sel.download) payload.path = sel.path;
           const res = await ctx.api.put(`/api/instances/${encName}/java`, payload);
+          if (res?.note) toast(res.note);
           if (res && res.taskId) {
             javaBusyPhase = "dl";
             javaBusyMajor = sel.major;
             paintJava();
             try {
-              await pollTask(res.taskId);
+              showScriptWarning(await pollTask(res.taskId));
             } finally {
               javaBusyPhase = "";
               javaBusyMajor = 0;
@@ -1197,7 +1203,7 @@ export async function mount(ctx, shell) {
       if (f.build) {
         curStepName = "核心构建";
         const res = await ctx.api.put(`/api/instances/${encName}/build`, { build: want.build });
-        if (res && res.taskId) await pollTask(res.taskId);
+        if (res && res.taskId) showScriptWarning(await pollTask(res.taskId));
         base.build = want.build;
         paintBuild();
         savedNames.push("核心构建");
