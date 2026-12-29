@@ -14,23 +14,28 @@ function state(lines) {
 
 module.exports = {
   "单行命令提示放不下时使用短版，恢复宽度后显示完整示例": async t => {
-    const [scene] = scenes("^console/replay$");
-    await visit(t.browser, scene, { width: 320, lang: "fr" }, async page => {
-      const cmd = page.locator(".in-cin input");
-      const short = await cmd.getAttribute("placeholder");
-      t.ok(await cmd.evaluate(el => {
-        const ctx = document.createElement("canvas").getContext("2d");
-        const style = getComputedStyle(el);
-        ctx.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
-        return ctx.measureText(el.placeholder).width <= el.clientWidth;
-      }), short);
-      await cmd.fill("say Test");
-      await page.setViewportSize({ width: 768, height: 1024 });
-      await t.until(async () => (await cmd.getAttribute("placeholder")).includes("op "), "换回完整示例");
-      await page.setViewportSize({ width: 320, height: 800 });
-      await t.until(async () => await cmd.getAttribute("placeholder") === short, "窄屏恢复短版");
-      t.eq(await cmd.inputValue(), "say Test", "没有改动命令草稿");
-    });
+    for (const scene of scenes("^console/(replay|empty)$")) {
+      for (const lang of ["en", "ja", "ko", "de", "fr"]) {
+        await visit(t.browser, scene, { width: 320, lang }, async page => {
+          const cmd = page.locator(".in-cin input");
+          const short = await cmd.getAttribute("placeholder");
+          const [needed, space] = await cmd.evaluate(el => {
+            const ctx = document.createElement("canvas").getContext("2d");
+            const style = getComputedStyle(el);
+            ctx.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
+            return [ctx.measureText(el.placeholder).width, el.clientWidth];
+          });
+          t.ok(needed <= space, `${lang} · ${short} 需 ${needed}px，输入框可用 ${space}px`);
+          if (lang !== "fr" || scene.name !== "replay") return;
+          await cmd.fill("say Test");
+          await page.setViewportSize({ width: 768, height: 1024 });
+          await t.until(async () => (await cmd.getAttribute("placeholder")).includes("op "), "换回完整示例");
+          await page.setViewportSize({ width: 320, height: 800 });
+          await t.until(async () => await cmd.getAttribute("placeholder") === short, "窄屏恢复短版");
+          t.eq(await cmd.inputValue(), "say Test", "没有改动命令草稿");
+        });
+      }
+    }
   },
 
   "控制台伪语言覆盖过滤、字号、权限、故障横幅与旧诊断": async t => {

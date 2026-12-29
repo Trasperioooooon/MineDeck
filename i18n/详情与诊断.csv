@@ -158,8 +158,8 @@ console.send,发送,无,Send,送信,전송,Senden,Envoyer,控制台底部命令�
 console.sendFailed,无法发送命令,无,Couldn’t send the command,コマンドを送信できません,명령어를 전송할 수 없습니다,Befehl konnte nicht gesendet werden,Impossible d’envoyer la commande,在控制台底部命令行提交命令失败时，右上角报错提示条（toastErr）的结论前缀。,,初稿，待母语审校
 console.stopped,开服后才能发命令,无,Start the server to send commands,サーバーを起動するとコマンドを送信できます,서버를 시작해야 명령어를 전송할 수 있습니다,"Starte den Server, um Befehle zu senden",Démarrez le serveur pour envoyer des commandes,服务器已停止时，控制台底部置灰命令行输入框的占位提示文本。,,初稿，待母语审校
 console.example,如 op 玩家名 / say 大家好,无,"e.g., op <player name> or say Hello everyone",例：op <プレイヤー名>、say こんにちは,"예: op <플레이어 이름>, say 반갑습니다",z. B. op <Spielername> oder say Hallo zusammen,Par ex. op <nom du joueur> ou say Bonjour à tous,服务器非停止状态时，控制台底部命令行输入框的命令示例占位文本。,中文原文用 / 分隔两个命令示例，外语译文改用连词或逗号分隔，避免新手误以为控制台命令需要输入前导斜杠；保留 op 与 say 原样，玩家名与 console.placeholder 及术语表统一并加尖括号标示单参数占位（德文同上选用 Spielername）。 核对补记：尖括号表示命令示例中的玩家名，按输入框 placeholder 纯文本传入，不可当作 HTML 节点或需要照打的命令字符。,初稿，待母语审校
-console.stoppedShort,开服后才能发命令,无,Start server first,サーバーは停止中です,서버를 시작해야 합니다,Server läuft nicht,Démarrez le serveur,窄屏下服务器处于已停止状态时，控制台底部置灰命令行输入框（.in-cin input）的短版占位提示文本。,,初稿，待母语审校
-console.exampleShort,如 op 玩家名 / say 大家好,无,"e.g., say Hello",例：say こんにちは,예: say 반갑습니다,z. B. say Hallo,Par ex. say Bonjour,窄屏下服务器非停止状态时，控制台底部命令行输入框（.in-cin input）的短版命令示例占位文本。,,初稿，待母语审校
+console.stoppedShort,开服后才能发命令,无,Start server first,サーバーは停止中です,서버를 시작해야 합니다,Server läuft nicht,Serveur arrêté,窄屏下服务器处于已停止状态时，控制台底部置灰命令行输入框（.in-cin input）的短版占位提示文本。,,初稿，待母语审校
+console.exampleShort,如 op 玩家名 / say 大家好,无,"e.g., say Hello",例：say こんにちは,예: say 반갑습니다,z. B. say Hallo,Ex. say Bonjour,窄屏下服务器非停止状态时，控制台底部命令行输入框（.in-cin input）的短版命令示例占位文本。,,初稿，待母语审校
 console.shortcut,"无补全候选：上下键切换历史 · 回车发送
 有补全候选：上下键选择 · Tab 补全 · Esc 关闭 · 选中后回车应用，未选中回车仍发送
 按 T 或 / 聚焦",无,"No suggestions: ↑/↓ for history · Enter to send
