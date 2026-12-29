@@ -1,6 +1,7 @@
 // 联机方式与穿透节点面板部件（C8：按穿透平台公开接口文档、API.md 与草图独立重写）。
 // 向导第四步、导入的联机一步（mode: "pick"）与详情页「联机」（mode: "manage"）共用。
 
+import { addressText } from "./create/address.js";
 import { api as rawApi, isLeft } from "../core/api.js";
 import { appInfo } from "../core/data.js";
 import { h } from "../core/dom.js";
@@ -104,7 +105,7 @@ function nodeBlockWhy(prov, node, publicGameOn) {
   if (blk === "full") return ["full", "节点已满载，暂无法创建隧道"];
   if (blk === "tier") {
     const tierName = node.tier ? String(node.tier).toUpperCase() : "";
-    return ["perm", tierName ? `仅限 ${tierName} 用户使用` : "当前用户组不能使用这个节点"];
+    return ["perm", ["VIP", "SVIP"].includes(tierName) ? `仅限 ${tierName} 用户使用` : "当前用户组不能使用这个节点"];
   }
   if (blk === "realname") return ["perm", "需先完成 OpenFrp 实名认证"];
   if (blk === "vip") return ["perm", "VIP 等级不足"];
@@ -394,7 +395,7 @@ export function createNetPanel(opts = {}) {
     const copyBtn = createCopyButton({ text: full, label: "复制", tip: "复制" });
     copyBtn.disabled = !full || !remotePortOk(rPort);
     if (host) {
-      const sp = h("span", { class: "np-bigaddr-mono", text: full || `${hostPort(host, "")}:` });
+      const sp = addressText("np-bigaddr-mono", full || `${hostPort(host, "")}:`);
       setTip(sp, full);
       return [sp, copyBtn];
     }
@@ -412,7 +413,7 @@ export function createNetPanel(opts = {}) {
     const addrLabel = h("span", { class: "np-lb", text: "公网联机地址" });
     setTip(addrLabel, "玩家在多人游戏中添加服务器时使用此地址");
     const bigAddr = h("div", { class: "np-bigaddr" },
-      h("span", { class: "np-bigaddr-mono", text: addrText }),
+      addressText("np-bigaddr-mono", addrText),
       portUnknown
         ? (() => {
           const u = h("span", { class: "np-bigaddr-unk", text: "端口启动后才知道" });
@@ -480,7 +481,7 @@ export function createNetPanel(opts = {}) {
 
     const lanBigAddr = lanIp
       ? h("div", { class: "np-bigaddr" },
-        h("span", { class: "np-bigaddr-mono", text: lanAddrText }),
+        addressText("np-bigaddr-mono", lanAddrText),
         portUnknown
           ? (() => {
             const u = h("span", { class: "np-bigaddr-unk", text: "端口启动后才知道" });
@@ -900,9 +901,13 @@ export function createNetPanel(opts = {}) {
     return hay.includes(q);
   }
 
+  function isCurrentNode(node) {
+    return st.swapMode && st.currentNodeId && Number(node.id) === Number(st.currentNodeId);
+  }
+
   function buildNodeCard(prov, node) {
     const why = nodeBlockWhy(prov, node, prov === "natfrp" && st.publicGame);
-    const isCurrent = st.swapMode && st.currentNodeId && Number(node.id) === Number(st.currentNodeId);
+    const isCurrent = isCurrentNode(node);
     const on = !why && !isCurrent && Number(st.selectedNode[prov]) === Number(node.id);
     const desc = node.comments || node.description || "";
     const tip = isCurrent
@@ -1008,7 +1013,7 @@ export function createNetPanel(opts = {}) {
       const shown = g.all.filter(n => nodeShown(prov, n));
       if (!shown.length) continue;
       totalShown += shown.length;
-      const availCnt = g.all.filter(n => !nodeBlockWhy(prov, n, prov === "natfrp" && st.publicGame)).length;
+      const availCnt = shown.filter(n => !isCurrentNode(n) && !nodeBlockWhy(prov, n, prov === "natfrp" && st.publicGame)).length;
       frag.appendChild(h("div", { class: "np-ngrp" },
         h("div", { class: "np-ngh" },
           h("h4", { text: g.title }),
@@ -1036,11 +1041,16 @@ export function createNetPanel(opts = {}) {
     for (const t of list) {
       const proto = String(t.type || "").toLowerCase();
       let bad = "";
-      if (t.banned) bad = `这条隧道已被平台封禁：${t.banned}`;
-      else if (proto !== "tcp") bad = "此为 UDP 隧道（通常用于语音），游戏联机需使用 TCP 隧道；语音隧道可在创建服务器后于「联机」页添加";
-      else if (t.imported) bad = "此隧道已导入 MineDeck，请勿重复绑定";
+      if (t.banned) {
+        // 旧版响应只给 banned，缺少原因时会写入通用结论。
+        const reason = t.bannedReason ?? (t.banned === "已被平台封禁" ? "" : t.banned);
+        bad = reason ? `这条隧道已被平台封禁：${reason}` : "这条隧道已被平台封禁";
+      } else if (proto !== "tcp") {
+        bad = proto ? `此为 ${proto.toUpperCase()} 隧道，游戏联机需使用 TCP 隧道` : "游戏联机需使用 TCP 隧道";
+      } else if (t.imported) bad = "此隧道已导入 MineDeck，请勿重复绑定";
       else if (Number(t.localPort) !== Number(st.port)) bad = `本地端口为 ${t.localPort}，与当前服务器端口 ${st.port} 不一致；请先在平台将本地端口改为 ${st.port}`;
 
+      const node = t.nodeName || (t.nodeId ? `节点 #${t.nodeId}` : "");
       const on = !bad && String(st.selectedTunnel[prov]) === String(t.proxyId);
       const row = h("button", {
         type: "button",
@@ -1048,9 +1058,9 @@ export function createNetPanel(opts = {}) {
         "data-proxy": String(t.proxyId),
       },
         h("span", { class: "np-trow-name", text: t.name || `#${t.proxyId}` }),
-        h("span", { class: "np-tag np-tag-plain", text: proto.toUpperCase() || "TCP" }),
+        proto ? h("span", { class: "np-tag np-tag-plain", text: proto.toUpperCase() }) : null,
         h("span", { class: "np-trow-sp" }),
-        h("span", { class: "np-trow-meta", text: `${t.nodeName || `节点 #${t.nodeId || ""}`} · 本地端口 ${t.localPort}` }),
+        h("span", { class: "np-trow-meta", text: node ? `${node} · 本地端口 ${t.localPort}` : `本地端口 ${t.localPort}` }),
       );
       setTip(row, bad || "使用此隧道");
       row.addEventListener("click", () => {
@@ -1241,6 +1251,7 @@ export function createNetPanel(opts = {}) {
       ? `在 OpenFrp 自动创建隧道：本地端口 ${st.port}，公网端口将在节点允许范围内自动分配，其余保持平台默认`
       : `在樱花穿透自动创建隧道：本地端口 ${st.port}，公网端口由平台自动分配，其余保持平台默认`;
 
+    const searchLabel = mode => mode === "use" ? "搜索隧道" : "搜索节点";
     const seg = st.swapMode ? null : createSeg({
       size: "pill",
       label: "隧道方式",
@@ -1251,7 +1262,8 @@ export function createNetPanel(opts = {}) {
       ],
       onChange: (nextVal, prevVal) => {
         st.tab[prov] = nextVal;
-        searchInp.placeholder = nextVal === "use" ? "搜索隧道" : "搜索节点";
+        searchInp.placeholder = searchLabel(nextVal);
+        searchInp.setAttribute("aria-label", searchInp.placeholder);
         const rTip = nextVal === "use" ? "刷新隧道列表" : "刷新节点列表";
         refreshBtn.setAttribute("aria-label", rTip);
         setTip(refreshBtn, rTip);
@@ -1271,11 +1283,11 @@ export function createNetPanel(opts = {}) {
     const msgEl = h("span", { class: "np-nmsg" });
     const searchInp = h("input", {
       type: "text",
-      placeholder: tab === "use" ? "搜索隧道" : "搜索节点",
+      placeholder: searchLabel(tab),
       value: st.q[prov] || "",
       autocomplete: "off",
       spellcheck: "false",
-      "aria-label": tab === "use" ? "搜索隧道" : "搜索节点",
+      "aria-label": searchLabel(tab),
     });
     searchInp.addEventListener("input", () => {
       st.q[prov] = searchInp.value;
