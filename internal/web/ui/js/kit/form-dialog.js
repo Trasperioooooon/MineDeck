@@ -3,7 +3,6 @@
 // 提交时全部检查，光标落到第一个错误上，错误就地显示在字段旁，不用提示条；
 // 条件没满足时主键可设中性灰但仍可点，点了照常触发校验并拦下晃动。
 
-import { localOnlyReason } from "../core/env.js";
 import { isLeft } from "../core/api.js";
 import { h } from "../core/dom.js";
 import { icon } from "../lib/icons.js";
@@ -178,7 +177,7 @@ export function formDialog(opts = {}) {
     } catch (e) {
       if (!isLeft(e)) {
         const msg = (e && (e.hint || e.message)) || "提交失败";
-        setError(localOnlyReason(e, msg), e && (e.raw || e.message) ? String(e.raw || e.message) : "");
+        setError(msg, e && (e.raw || e.message) ? String(e.raw || e.message) : "");
         if (errBox) shake(errBox);
       }
       return false;

@@ -120,12 +120,14 @@ export function markLoggedIn() {
 
 /**
  * main.js 交进来的回调。
+ *   localOnlyHint(raw, hint) 调整嵌入页 403 的访问方式说明，原文仍在 raw 和 message。
  *   login()                  回了 401（局域网里没登录或会话过期），弹登录框。登录以前发出去的不调，见 markLoggedIn。
  *   newToken()               页面开着的时候从地址里拿到了令牌：照登录成功往下走，登录框开着就关掉。
  *   failedAfterLeave(err)    页面已经离开了、写请求（保存这类）才回来说失败：调用的地方已经拿到「已离开」，用户看不到，
  *                            要在别处报出来（右上角的报错提示）。401 不走这里，走 login。
  */
 export function configure(o = {}) {
+  if (o.localOnlyHint) hooks.localOnlyHint = o.localOnlyHint;
   if (o.login) hooks.login = o.login;
   if (o.newToken) hooks.newToken = o.newToken;
   if (o.failedAfterLeave) hooks.failedAfterLeave = o.failedAfterLeave;
@@ -134,7 +136,7 @@ export function configure(o = {}) {
 /**
  * 请求失败时抛的报错，只有这一种。
  * message 和 raw 是原文（后端的 error，或者浏览器给的那句），一个字不删，进「详情」和「复制报错信息」；
- * hint 是后端另给的一句给人看的话（可能为空）；status 是 HTTP 状态码，请求根本没发出去时是 0（这时 offline 为 true）；
+ * hint 是供显示的提示（可能为空），嵌入页可调整访问方式的说法。status 是 HTTP 状态码，请求根本没发出去时是 0（这时 offline 为 true）；
  * fields 是后端在 ok、error、hint 以外另带的字段（portBusy、alreadyOnPlatform 这类）；needLogin：回的是 401。
  */
 export class ApiError extends Error {
@@ -142,7 +144,7 @@ export class ApiError extends Error {
     super(raw);
     this.name = "ApiError";
     this.raw = raw;
-    this.hint = hint;
+    this.hint = status === 403 && hooks.localOnlyHint ? hooks.localOnlyHint(raw, hint) : hint;
     this.status = status;
     this.fields = fields;
     this.errorMsg = fields?.errorMsg;
