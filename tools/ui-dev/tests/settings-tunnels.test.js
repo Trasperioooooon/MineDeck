@@ -8,7 +8,9 @@ module.exports = {
     await t.state({ accounts: { reset: true, natfrp: { state: "none" } } });
     const page = await t.open("#/settings/tunnels", { host: true });
     await page.focus('[data-acc="natfrp"] .stn-kin');
-    await page.keyboard.press("Shift+Tab");
+    // macOS WebKit 用 Option+Tab 将链接纳入键盘导航。
+    const prev = process.platform === "darwin" && process.env.PW_ENGINE === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab";
+    await page.keyboard.press(prev);
     t.eq(await page.evaluate(() => document.activeElement.dataset.a), "getkey", "密钥框前一项是官网链接");
     const href = await page.getAttribute('[data-a="getkey"]', "href");
     t.ok(href?.startsWith("https://"), "保留官网地址");
