@@ -5,6 +5,21 @@
 "use strict";
 
 module.exports = {
+  "创建标题仅在下载时给出下载提示，百分比向下取整": async t => {
+    const send = kind => t.state({ stage3: { tasks: { progress: {
+      id: "progress", inst: "Vanilla", title: "创建服务器 Vanilla", kind: "",
+      steps: [{ name: "Step", status: "running" }], label: "payload",
+      progress: { kind, itemId: "artifact" }, done: 2, total: 3,
+    } } } });
+    await send("download");
+    const page = await t.open("#/task/progress");
+    t.eq(await page.textContent(".tk-pct"), "66%", "可见百分比");
+    t.eq(await page.getAttribute(".tk-xp", "aria-valuenow"), "66", "读屏百分比");
+    t.ok((await page.getAttribute("#t-title span", "data-tip")).includes("下载"), "下载时说明");
+    await send("other");
+    await t.until(async () => !(await page.getAttribute("#t-title span", "data-tip")), "下载结束时移除说明");
+  },
+
   "仿真代理端新建：Java 版本与任务详情、任务列表和运行时清单一致": async t => {
     await t.state({ taskStage: 0 });
     const request = async (path, payload) => {
@@ -30,6 +45,35 @@ module.exports = {
       t.eq([inst.javaMajor, runtimes.length, runtimes[0]?.path], [java, 1, inst.javaPath], "便携运行时存在且不重复");
       t.ok(runtimes[0].usedBy.some(x => x.name === name), "运行时清单包含刚创建的代理端");
     }
+  },
+
+  "任务日志滚动保留尾部，等长快照重置慢提示并保留阅读位置": async t => {
+    const send = (cut, tail, legacy = false) => t.state({ stage3: { tasks: { rolling: {
+      id: "rolling", title: "Vanilla", kind: "", steps: [],
+      log: ["head", `……（中间的 ${cut} 行太多，没有保留）……`, ...Array.from({ length: 80 }, (_, i) => "line " + (cut + i)), tail],
+      logMeta: legacy ? undefined : [{ index: 1, kind: "cut", omittedCount: cut }],
+    } } } });
+    await send(1, "A");
+    const page = await t.open("#/task/rolling", { query: "?slowMs=1200", reducedMotion: "reduce" });
+    await page.waitForSelector(".tk-slow");
+    const log = page.locator("#t-log");
+    await log.evaluate(el => {
+      el.scrollTop = el.scrollHeight / 2;
+      window.reading = el.children[50];
+      window.startY = window.reading.getBoundingClientRect().y - el.getBoundingClientRect().y;
+    });
+    await send(2, "B");
+    await page.waitForSelector('#t-log > :last-child:text-is("B")');
+    t.ok(!await page.isVisible("#t-note.is-open"), "等长日志有进展时重新计时");
+    t.ok(await log.evaluate(el => el.children[49] === window.reading &&
+      Math.abs(window.startY - window.reading.getBoundingClientRect().y + el.getBoundingClientRect().y) <= 1), "仍能读到原行");
+    await log.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await send(3, "C");
+    await page.waitForSelector('#t-log > :last-child:text-is("C")');
+    t.ok(await log.evaluate(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 1), "原来在底部时继续跟随");
+    await send(4, "D", true);
+    await page.waitForSelector('#t-log > :last-child:text-is("D")');
+    t.ok((await page.textContent("#t-log .is-cut")).includes("4"), "旧快照仍识别省略行");
   },
 
   "任务快照：按字段显示名称、核心、进度、慢提示与日志省略行": async t => {
@@ -58,7 +102,7 @@ module.exports = {
       logMeta: [{ index: 1, kind: "cut", omittedCount: 3 }],
     });
     await t.until(async () => (await page.textContent(".tk-lbl")) === "1/2", "只显示进度补充内容");
-    t.eq(await page.locator(".tk-log-line").allTextContents(), base.log, "行数相同时沿用已有行，省略数不触发额外刷新");
+    t.eq(await page.locator(".tk-log-line").allTextContents(), ["……（已省略）", "cut 3", "line B", "line C"], "行数相同时更新省略行和尾部");
     await t.until(async () => (await page.getAttribute(".tk-slow", "data-tip")).includes("下载较慢"), "下载提示不用标签前缀");
     await send({
       steps: [{ stepId: "checkServer", name: "复制服务器文件", status: "running" }],
@@ -356,7 +400,7 @@ module.exports = {
     t.eq(await page.$('.tk-wb[data-warn-kind="cf-unresolved"]'), null, "#2 不应回弹 cf-unresolved 告警");
     t.eq(await page.$('.tk-wb[data-warn-kind="tunnel-create"] .tk-wnote'), null, "建议 #8 告警 note 只放悬停，不应正文重复");
     const warnBtn = await page.textContent('.tk-wb[data-warn-kind="tunnel-create"] .tk-wa button');
-    t.eq(warnBtn.trim(), "前往网络与联机", "C10 隧道告警应提供前往网络与联机按钮");
+    t.eq(warnBtn.trim(), "前往联机", "C10 隧道告警应提供前往联机按钮");
 
     // #6 局域网只读态（local: false）：操作按钮消失且 POST 返回 403
     await t.state({
@@ -628,7 +672,7 @@ module.exports = {
             steps: [{ name: "配置内网穿透隧道", status: "done" }],
             ended: true,
             result: "告警服",
-            warnings: [{ kind: "tunnel-create", title: "穿透隧道已在平台上建好", note: "请前往网络与联机导入" }],
+            warnings: [{ kind: "tunnel-create", title: "穿透隧道已在平台上建好", note: "请前往联机导入" }],
             log: ["服务器创建完成 ✔"],
           },
           "t-warn-chain-go": {
@@ -638,7 +682,7 @@ module.exports = {
             steps: [{ name: "配置内网穿透隧道", status: "done" }],
             ended: true,
             result: "告警服",
-            warnings: [{ kind: "tunnel-create", title: "穿透隧道已在平台上建好", note: "请前往网络与联机导入" }],
+            warnings: [{ kind: "tunnel-create", title: "穿透隧道已在平台上建好", note: "请前往联机导入" }],
             log: ["服务器创建完成 ✔"],
           },
           "t-warn-chain-409": {
@@ -648,7 +692,7 @@ module.exports = {
             steps: [{ name: "配置内网穿透隧道", status: "done" }],
             ended: true,
             result: "告警服",
-            warnings: [{ kind: "tunnel-create", title: "穿透隧道已在平台上建好", note: "请前往网络与联机导入" }],
+            warnings: [{ kind: "tunnel-create", title: "穿透隧道已在平台上建好", note: "请前往联机导入" }],
             log: ["服务器创建完成 ✔"],
           },
           "t-mods-direct": {
