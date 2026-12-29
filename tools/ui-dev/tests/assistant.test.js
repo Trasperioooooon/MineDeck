@@ -1031,6 +1031,22 @@ module.exports = {
     t.ok(swBox && okBox && okBox.y + okBox.height <= 800, `开关与确认键都在窗口里：${JSON.stringify([swBox, okBox])}`);
   },
 
+  "重开后已确认但没收到结果的提案显示结果未知": async t => {
+    await t.state({ ai: AI_ON });
+    const page = await t.open("#/");
+    await openDrawer(t);
+    const tool = runningTool();
+    tool.status = "unknown";
+    tool.proposal.outcome = "unknown";
+    tool.proposal.expires = new Date(Date.now() - 60000).toISOString();
+    await pushSession(t, { waiting: false, items: [
+      { id: "i1", kind: "assistant", t: new Date().toISOString(), tools: [tool] },
+    ] });
+    await t.until(() => page.locator(".as-oc.unknown").isVisible(), "已确认的操作应有结局");
+    t.ok((await page.locator(".as-oc.unknown").textContent()).includes("已确认，结果未知"), "不能显示过期或未执行");
+    t.eq(await page.locator(".as-dock .as-dk").count(), 0, "不能再次确认同一操作");
+  },
+
   "确认框里的提案过期时换成下一件，对话里写明结果": async t => {
     await t.state({ ai: AI_ON });
     const page = await t.open("#/", { setup: ctx => ctx.clock.install() });

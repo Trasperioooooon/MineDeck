@@ -203,3 +203,48 @@ func TestPreconditionLabels(t *testing.T) {
 		t.Fatalf("复查须按展示名称排序，旧键仍可用：%s", got)
 	}
 }
+
+func TestCancelPendingIsAtomic(t *testing.T) {
+	f := newFixture(t)
+	newProposal := func(c Caller) string {
+		t.Helper()
+		result, err := f.reg.Do(t.Context(), c, "t.write", Args(`{"inst":"s"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.(*Proposal).ID
+	}
+	a, b := newProposal(aiLocal), newProposal(aiLocal)
+	other := aiLocal
+	other.Session = "other"
+	foreign := newProposal(other)
+	for _, tc := range []struct {
+		who Caller
+		ids []string
+	}{{aiLocal, []string{a}}, {ui, []string{a, foreign}}} {
+		if _, ok := f.reg.CancelAssistantPending(tc.who, aiLocal.Session, tc.ids); ok || f.reg.Proposal(a) == nil || f.reg.Proposal(foreign) == nil {
+			t.Fatal("不能跨会话或以非人工身份撤销提案")
+		}
+	}
+	f.reg.OnConfirming(func(p *Proposal) {
+		if _, ok := f.reg.CancelAssistantPending(ui, aiLocal.Session, []string{a, b}); ok || f.reg.Proposal(a) == nil {
+			t.Error("另一张已经确认时应保留整批未处理提案")
+		}
+	})
+	if _, err := f.reg.Confirm(t.Context(), ui, b, false); err != nil {
+		t.Fatal(err)
+	}
+	var outcome Outcome
+	f.reg.OnResolve(func(r Resolution) { outcome = r.Outcome })
+	finish, ok := f.reg.CancelAssistantPending(ui, aiLocal.Session, []string{a})
+	if !ok || outcome != "" {
+		t.Fatal("应先撤回，释放会话锁后再通知")
+	}
+	if _, err := f.reg.Confirm(t.Context(), ui, a, false); CodeOf(err) != 404 {
+		t.Fatal("撤回后到达的确认不应执行")
+	}
+	finish()
+	if outcome != OutCanceled || f.count("t.write") != 1 {
+		t.Fatalf("操作结局 %q，执行次数 %d", outcome, f.count("t.write"))
+	}
+}

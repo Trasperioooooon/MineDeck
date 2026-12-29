@@ -62,6 +62,7 @@ const (
 	OutDone     Outcome = "done"     // 确认后执行成功
 	OutFailed   Outcome = "failed"   // 确认后执行失败
 	OutRejected Outcome = "rejected" // 人拒绝了
+	OutCanceled Outcome = "canceled" // 新消息取消未处理的提案
 	OutExpired  Outcome = "expired"  // 过期了
 	OutInvalid  Outcome = "invalid"  // 前置条件变了（或者预览失败），作废
 )
@@ -222,7 +223,8 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 		r.mu.Unlock()
 		return nil, Errorf(400, "需要先勾选「%s」", p.Consent.Text)
 	}
-	delete(r.proposals, id)
+	r.takeLocked(id)
+	defer r.finishResolution(id)
 	confirming := slices.Clone(r.confirming)
 	r.mu.Unlock()
 
@@ -234,6 +236,13 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 	if r.now().After(p.Expires) {
 		return void(OutExpired, Errorf(410, "提案已过期，请让 AI 重新提出"))
 	}
+	// net/http 会接住 panic，进程照跑：这里不给结局，会话就一直停在「正在执行」，再也发不了消息
+	defer func() {
+		if v := recover(); v != nil {
+			r.notify(Resolution{Proposal: p.clone(), Outcome: OutFailed, Err: Errorf(500, "执行中断：%v", v), By: approver})
+			panic(v)
+		}
+	}()
 	// 复查也可能耗时。提案已经从待确认列表取出，在锁外通知会话，避免刷新时重复询问。
 	for _, fn := range confirming {
 		fn(p.clone())
@@ -266,13 +275,6 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 		execCaller.Local = false
 		execCaller.RemoteAdmin = approver.RemoteAdmin
 	}
-	// net/http 会接住 panic，进程照跑：这里不给结局，会话就一直停在「正在执行」，再也发不了消息
-	defer func() {
-		if v := recover(); v != nil {
-			r.notify(Resolution{Proposal: p.clone(), Outcome: OutFailed, Err: Errorf(500, "执行中断：%v", v), By: approver})
-			panic(v)
-		}
-	}()
 	res, err := r.exec(ctx, execCaller, op, p.Level, args, p.ID, approver.Actor)
 	out := OutDone
 	if err != nil {
@@ -308,8 +310,53 @@ func (r *Registry) Reject(approver Caller, id, reason string) error {
 		r.mu.Unlock()
 		return Errorf(404, "提案不存在，或者已经处理过了")
 	}
-	delete(r.proposals, id)
+	r.takeLocked(id)
 	r.mu.Unlock()
+	defer r.finishResolution(id)
+	return r.reject(p, approver, reason, OutRejected)
+}
+
+func (r *Registry) takeLocked(id string) {
+	delete(r.proposals, id)
+	r.resolving[id] = true
+}
+
+func (r *Registry) finishResolution(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.resolving, id)
+}
+
+// CancelAssistantPending 在新消息开始前一次性取走本轮剩余提案。与确认、拒绝互斥，
+// 已有窗口在处理其中任何一张时，整批保持原样。调用方释放会话锁后调用返回的函数通知结果。
+func (r *Registry) CancelAssistantPending(who Caller, session string, ids []string) (func(), bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !who.Source.Human() || session == "" {
+		return nil, false
+	}
+	for _, id := range ids {
+		p := r.proposals[id]
+		if r.resolving[id] || p != nil && (p.Caller.Source != SrcAssistant || p.Caller.Session != session) {
+			return nil, false
+		}
+	}
+	var taken []*Proposal
+	for _, id := range ids {
+		if p := r.proposals[id]; p != nil {
+			r.takeLocked(id)
+			taken = append(taken, p)
+		}
+	}
+	return func() {
+		for _, p := range taken {
+			_ = r.reject(p, who, "用户没有处理这张确认卡片，接着发了新消息", OutCanceled)
+			r.finishResolution(p.ID)
+		}
+	}, true
+}
+
+func (r *Registry) reject(p *Proposal, approver Caller, reason string, outcome Outcome) error {
 	if r.now().After(p.Expires) {
 		err := Errorf(410, "提案已过期")
 		r.record(p.Caller, p.Op, p.Level, p.Args, EvVoid, p.ID, approver.Actor, err, 0)
@@ -324,7 +371,7 @@ func (r *Registry) Reject(approver Caller, id, reason string) error {
 		rec.Inst, rec.Args = splitArgs(p.Args)
 		r.Log.Write(rec)
 	}
-	r.notify(Resolution{Proposal: p.clone(), Outcome: OutRejected, Reason: reason, By: approver})
+	r.notify(Resolution{Proposal: p.clone(), Outcome: outcome, Reason: reason, By: approver})
 	return nil
 }
 

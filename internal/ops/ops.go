@@ -235,6 +235,7 @@ type Registry struct {
 	ops        map[string]*Op
 	order      []string
 	proposals  map[string]*Proposal
+	resolving  map[string]bool // 从取走提案到处理结果已通知会话
 	confirming []func(*Proposal)
 	resolved   []func(Resolution)
 	executed   []func(op *Op, inst string, args json.RawMessage, res any)
@@ -242,7 +243,7 @@ type Registry struct {
 }
 
 func NewRegistry(log *Log) *Registry {
-	return &Registry{Log: log, TTL: 5 * time.Minute, ops: map[string]*Op{}, proposals: map[string]*Proposal{}, now: time.Now}
+	return &Registry{Log: log, TTL: 5 * time.Minute, ops: map[string]*Op{}, proposals: map[string]*Proposal{}, resolving: map[string]bool{}, now: time.Now}
 }
 
 // Register 登记一个操作；名字重复或定义不全直接 panic（启动时就能发现）。

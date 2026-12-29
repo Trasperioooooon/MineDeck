@@ -219,7 +219,7 @@ func beginErr(err error) error {
 // blockedLocked 这个会话眼下能不能开始新的一轮：正在回复，或者 AI 设置改过、不能接着用（调用方持有 sess.mu）。
 func (s *Service) blockedLocked(sess *Session) error {
 	// 已确认的操作会自行回报结局。不能由新消息或「继续回复」把它当成过期卡片收掉。
-	if sess.Wait != nil && len(sess.Wait.executing) > 0 {
+	if sess.Wait != nil && len(sess.Wait.Executing) > 0 {
 		return ops.Errorf(409, "正在执行…")
 	}
 	if sess.busy {
@@ -259,9 +259,21 @@ func (s *Service) start(who ops.Caller, sess *Session, prepare func(ctx context.
 		sess.mu.Unlock()
 		return ops.Errorf(409, "还有确认卡片没处理")
 	}
+	// 确认请求可能已经从注册表取走提案，尚未进入 onConfirming。必须在接受消息前决出先后。
+	var notify func()
+	if open := sess.Wait.pendingProposals(); len(open) > 0 {
+		var ok bool
+		if notify, ok = s.reg.CancelAssistantPending(who, sess.ID, open); !ok {
+			sess.mu.Unlock()
+			return ops.Errorf(409, "正在执行…")
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	sess.busy, sess.cancel = true, cancel
 	sess.mu.Unlock()
+	if notify != nil {
+		notify()
+	}
 	s.publishState(sess)
 	go s.turn(ctx, who, sess, prepare)
 	return nil
@@ -330,19 +342,27 @@ func (s *Service) turn(ctx context.Context, who ops.Caller, sess *Session, prepa
 	s.loop(ctx, sess, budget)
 }
 
+func (w *Wait) pendingProposals() []string {
+	if w == nil {
+		return nil
+	}
+	var open []string
+	for pid, callID := range w.Props {
+		if _, ok := w.Results[callID]; !ok {
+			open = append(open, pid)
+		}
+	}
+	return open
+}
+
 // settleWait 把等着的这一轮收尾：没处理的提案和文件读取卡片作废，全部结果一起交还给 AI。
 func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
 	sess.mu.Lock()
 	w := sess.Wait
-	var open []string
+	open := w.pendingProposals()
 	var openReads []*PendingRead
 	if w != nil {
 		sess.cancelGuidesLocked(guideExpired)
-		for pid, callID := range w.Props {
-			if _, ok := w.Results[callID]; !ok {
-				open = append(open, pid)
-			}
-		}
 		for _, pr := range w.Reads {
 			if _, ok := w.Results[pr.CallID]; !ok {
 				openReads = append(openReads, pr)
@@ -354,13 +374,14 @@ func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
 		return true
 	}
 	for _, pid := range open {
-		// 先在会话里记成作废（操作层的通知回来时看到已经有结果，就不再改）
-		out := "canceled"
-		if p := s.reg.Proposal(pid); p == nil || !s.now().Before(p.Expires) {
-			out = string(ops.OutExpired)
-		}
+		// 仍缺结果的是已经由注册表回收的提案。已取走的提案在接受消息前已排除或通知。
+		out := string(ops.OutExpired)
 		sess.mu.Lock()
 		callID := w.Props[pid]
+		if _, done := w.Results[callID]; done {
+			sess.mu.Unlock()
+			continue
+		}
 		w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(out, "")}
 		it := setOutcome(sess, pid, out, "", who.Actor, "")
 		if it != nil {
@@ -370,7 +391,6 @@ func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
 		if it != nil {
 			s.publishItem(sess, it)
 		}
-		_ = s.reg.Reject(who, pid, "用户没有处理这张确认卡片，接着发了新消息")
 	}
 	for _, pr := range openReads {
 		sess.mu.Lock()
@@ -968,10 +988,11 @@ func (s *Service) onConfirming(p *ops.Proposal) {
 		sess.mu.Unlock()
 		return
 	}
-	if w.executing == nil {
-		w.executing = make(map[string]bool)
+	if w.Executing == nil {
+		w.Executing = make(map[string]bool)
 	}
-	w.executing[p.ID] = true
+	w.Executing[p.ID] = true
+	_ = s.saveLocked(sess)
 	it := sess.item(w.Item)
 	sess.mu.Unlock()
 	if it != nil {
@@ -999,7 +1020,7 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 	callID := ""
 	if w != nil {
 		callID = w.Props[r.Proposal.ID]
-		delete(w.executing, r.Proposal.ID)
+		delete(w.Executing, r.Proposal.ID)
 	}
 	if callID == "" { // 还没记下对照（确认得极快）：先存着
 		if w != nil || sess.busy {
@@ -1024,6 +1045,9 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 	switch r.Outcome {
 	case ops.OutDone:
 		res.Content = "用户确认了，已经执行。结果：\n" + s.content(r.Result)
+	case ops.OutCanceled:
+		reason = ""
+		res.Content = outcomeText(string(r.Outcome), "")
 	case ops.OutRejected:
 		res.Content = outcomeText(string(r.Outcome), reason)
 	default:
@@ -1101,7 +1125,7 @@ func outcomeText(outcome, reason string) string {
 		return "提案在有效期内没有被确认，已经过期，没有执行。需要的话可以重新提出。"
 	case string(ops.OutInvalid):
 		return "提案作废了，没有执行。请先核对最新情况。"
-	case "canceled":
+	case string(ops.OutCanceled):
 		return "用户没有处理这张确认卡片，直接发了新消息，提案已取消，没有执行。"
 	}
 	return "没有执行。"
