@@ -41,13 +41,14 @@ var ErrNeedConfirm = errors.New("这台电脑只能录整机的声音。游戏�
 
 // InstInfo 音乐共享要用到的实例信息。
 type InstInfo struct {
-	Name   string
-	Dir    string
-	Core   mcsrc.Core
-	MC     string
-	Status string   // stopped | starting | running | stopping
-	Online []string // 在线的玩家
-	Port   int      // 朋友连这台服务器用的端口（inst 的 ConnectPort；认不出来为 0）：SVC 的 port 写 -1 时用它，挑语音端口时避开
+	Name      string
+	Dir       string
+	Core      mcsrc.Core
+	MC        string
+	Status    string   // stopped | starting | running | stopping
+	Preparing bool     // 已请求启动，可能还没有创建进程
+	Online    []string // 在线的玩家
+	Port      int      // 朋友连这台服务器用的端口（inst 的 ConnectPort；认不出来为 0）：SVC 的 port 写 -1 时用它，挑语音端口时避开
 }
 
 // Instances 实例（inst.Manager 的一层薄包装，测试里换成假的）。
@@ -273,6 +274,7 @@ func (s *Service) BeforeStart(name string) {
 	if ok, _ := SVCCapable(info.Core); !ok {
 		return
 	}
+	s.warnVoicePort(info)
 	if !supported(info.Core) {
 		s.syncVoiceHost(name, true)
 		return
@@ -347,7 +349,8 @@ func (w managerInstances) Info(name string) (InstInfo, error) {
 	if err != nil {
 		return InstInfo{}, err
 	}
-	return InstInfo{Name: i.Name, Dir: i.Dir, Core: i.Core, MC: i.MC, Status: i.Status(), Online: i.OnlinePlayers(), Port: i.ConnectPort()}, nil
+	return InstInfo{Name: i.Name, Dir: i.Dir, Core: i.Core, MC: i.MC,
+		Preparing: w.m.PreparingStart(i.Name), Status: i.Status(), Online: i.OnlinePlayers(), Port: i.ConnectPort()}, nil
 }
 
 func (w managerInstances) Console(name string) (*procutil.Console, error) {
