@@ -82,6 +82,26 @@ module.exports = {
       });
   },
 
+  "统计值只比格子宽出不到 1 px 时也折行，不换成省略号": async t => {
+    const [scene] = scenes("^home/long$");
+    await visit(t.browser, scene, { width: 1280, lang: "fr" }, async page => {
+      const got = await page.locator(".hm-lc .hm-stats").first().evaluate(async bar => {
+        const value = bar.querySelector(".hm-stats-v"), cell = value.parentElement;
+        const width = el => { const range = document.createRange(); range.selectNodeContents(el); return range.getBoundingClientRect().width; };
+        const text = "Il y a 2 min";
+        value.textContent = text;
+        // 把这一格定成恰好比文字窄半个像素，再写一次文字，让页面重新判断。
+        const style = getComputedStyle(cell);
+        bar.style.gridTemplateColumns = `${width(value) + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) - 0.5}px minmax(0, 1fr)`;
+        value.textContent = text;
+        await new Promise(done => setTimeout(done, 300));
+        const nowrap = getComputedStyle(value).whiteSpace === "nowrap";
+        return { wrap: bar.classList.contains("is-wrap"), cut: nowrap && width(value) > value.getBoundingClientRect().width + 0.05, text: value.textContent };
+      });
+      t.eq(got, { wrap: true, cut: false, text: "Il y a 2 min" });
+    });
+  },
+
   "长名称最多两行，控制台与启停操作放不下时状态独占一行": async t => {
     const [scene] = scenes("^home/long$");
     await visit(t.browser, scene, { width: 320, lang: "ja" }, async page => {

@@ -58,8 +58,13 @@ function fitCards(page) {
     if (!bar.clientWidth) return false;
     if (bar.classList.contains("hm-steps")) return bar.clientHeight > parseFloat(getComputedStyle(bar).lineHeight) + 1;
     if (bar.classList.contains("hm-stats")) {
-      return [...bar.querySelectorAll(".hm-stats-k, .hm-stats-v")].some(el =>
-        el.scrollWidth > el.clientWidth + 1 || el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) * 1.5);
+      // scrollWidth 是整数。文字只比格子宽出不到 1 px 时它看不出来，样式却已经把末尾换成省略号，所以按小数宽度比较。
+      return [...bar.querySelectorAll(".hm-stats-k, .hm-stats-v")].some(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.05 ||
+          el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) * 1.5;
+      });
     }
     return [...bar.querySelectorAll(".hm-stbr, .hm-act-btn")].some(el => {
       const range = document.createRange();
