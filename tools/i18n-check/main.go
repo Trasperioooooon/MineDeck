@@ -43,6 +43,13 @@ func main() {
 		files, _ = filepath.Glob(filepath.Join(tableDir, "*.csv"))
 	}
 	count, extra, problems := check(*inventory, *prefix, files)
+	if *inventory == inventoryPath && *prefix == "" && len(flag.Args()) == 0 && len(problems) == 0 {
+		report, issues := checkJS(".")
+		for _, line := range report {
+			fmt.Println(line)
+		}
+		problems = append(problems, issues...)
+	}
 	for _, p := range problems {
 		fmt.Fprintln(os.Stderr, p)
 	}
@@ -188,6 +195,10 @@ func check(inventory, prefix string, files []string) (count, extra int, problems
 	slices.Sort(missing)
 	if len(missing) > 0 {
 		problems = append(problems, fmt.Sprintf("缺少 %d 个键 %s", len(missing), strings.Join(missing, "、")))
+	}
+	if len(problems) == 0 && prefix == "" && strings.HasSuffix(filepath.ToSlash(inventory), inventoryPath) {
+		root := filepath.Dir(filepath.Dir(filepath.Dir(inventory)))
+		problems = append(problems, checkGo(root, files)...)
 	}
 	return len(keys), extra, problems
 }

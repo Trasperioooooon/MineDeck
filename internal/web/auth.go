@@ -22,6 +22,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/mcp"
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 	"minedeck/internal/ops/catalog"
 )
@@ -308,7 +309,7 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeErr(w, http.StatusUnauthorized, errors.New("需要登录"))
+	writeErr(w, http.StatusUnauthorized, msg.Errorf("login.server.required", nil, "需要登录"))
 }
 
 // handleLogin 远程访问密码登录（防爆破分桶限流 + 按设备会话）。
@@ -316,12 +317,12 @@ func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 // 密码留给以后开放访问或接同机反向代理时用，此时说「尚未设置」不对，应指向 minedeck url 给出的地址。
 func errPasswordLoginOff(cfg app.Config) error {
 	if !app.IsLinuxHeadless() {
-		return errors.New("还没有开启远程访问或尚未设置访问密码")
+		return msg.Errorf("login.server.disabled", nil, "还没有开启远程访问或尚未设置访问密码")
 	}
 	if cfg.EffectiveListenMode() == app.ListenModeLocal && len(cfg.TrustedProxies) == 0 {
-		return errors.New("当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址")
+		return msg.Errorf("login.server.localOnly", nil, "当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址")
 	}
-	return errors.New("尚未设置访问密码，请在服务器终端执行 sudo minedeck passwd 设置")
+	return msg.Errorf("login.server.unset", nil, "尚未设置访问密码，请在服务器终端执行 sudo minedeck passwd 设置")
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -332,7 +333,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(r, &body); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Errorf("请求太大"))
+			writeErr(w, http.StatusRequestEntityTooLarge, msg.Errorf("login.server.tooLarge", nil, "请求太大"))
 			return
 		}
 		writeErr(w, ops.CodeOf(err), err)
@@ -352,18 +353,18 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 进入 bcrypt 池之前先查退避/封禁表与严防网段限速
-	if allowed, retryAfter, msg := loginLimiter.CheckBeforeBcrypt(clientIP); !allowed {
+	if allowed, retryAfter, limitErr := loginLimiter.CheckBeforeBcrypt(clientIP); !allowed {
 		if retryAfter > 0 {
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		}
-		writeErr(w, http.StatusTooManyRequests, errors.New(msg))
+		writeErr(w, http.StatusTooManyRequests, limitErr)
 		return
 	}
 
 	relSource, ok := loginLimiter.AcquireSourceInflight(clientIP)
 	if !ok {
 		w.Header().Set("Retry-After", "2")
-		writeErr(w, http.StatusTooManyRequests, fmt.Errorf("请求太频繁，稍等几秒再试"))
+		writeErr(w, http.StatusTooManyRequests, msg.Errorf("login.server.rateLimit", nil, "请求太频繁，稍等几秒再试"))
 		return
 	}
 	defer relSource()
@@ -371,7 +372,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	release, ok := loginLimiter.AcquireBcryptPool(r.Context(), clientIP)
 	if !ok {
 		w.Header().Set("Retry-After", "2")
-		writeErr(w, http.StatusTooManyRequests, fmt.Errorf("请求太频繁，稍等几秒再试"))
+		writeErr(w, http.StatusTooManyRequests, msg.Errorf("login.server.requestLimit", nil, "请求太频繁，稍等几秒再试"))
 		return
 	}
 
@@ -390,13 +391,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		if banned {
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-			writeErr(w, http.StatusTooManyRequests, fmt.Errorf("密码错误次数过多，已临时限制该来源，请稍后再试"))
+			writeErr(w, http.StatusTooManyRequests, msg.Errorf("login.server.locked", nil, "密码错误次数过多，已临时限制该来源，请稍后再试"))
 			return
 		}
 		if retryAfter > 0 {
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 		}
-		writeErr(w, http.StatusUnauthorized, fmt.Errorf("密码错误"))
+		writeErr(w, http.StatusUnauthorized, msg.Errorf("login.server.incorrect", nil, "密码错误"))
 		return
 	}
 
@@ -426,7 +427,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 				release2, ok := loginLimiter.AcquireBcryptPool(r.Context(), clientIP)
 				if !ok {
 					w.Header().Set("Retry-After", "2")
-					writeErr(w, http.StatusTooManyRequests, fmt.Errorf("请求太频繁，稍等几秒再试"))
+					writeErr(w, http.StatusTooManyRequests, msg.Errorf("login.server.retry", nil, "请求太频繁，稍等几秒再试"))
 					return
 				}
 				same := verifyAccessPasswordHash(cur, body.Password)
@@ -441,7 +442,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	weakPw := app.IsLinuxHeadless() && app.ValidateAccessPassword(body.Password) != nil
 	rec, rawTok, created := sessions.CreateIfPasswordHashMatches(expectedHash, rawIP, ua, weakPw)
 	if !created {
-		writeErr(w, http.StatusUnauthorized, fmt.Errorf("密码已更改，请重新登录"))
+		writeErr(w, http.StatusUnauthorized, msg.Errorf("login.server.expired", nil, "密码已更改，请重新登录"))
 		return
 	}
 	loginLimiter.RecordSuccess(clientIP)

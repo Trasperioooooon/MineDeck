@@ -84,6 +84,20 @@ module.exports = {
     await page.keyboard.press("Home");
     t.eq(await page.evaluate(() => window.MG.grid.value), 512, "Home 应回到最小 512 MB");
 
+    for (const [raw, mb] of [["0,5 GB", 512], ["1,5 Go", 1536], ["512 Mo", 512], ["2,5", 2560]]) {
+      await page.click(".k-step-val");
+      await page.fill(".k-step-in", raw);
+      await page.keyboard.press("Enter");
+      t.eq(await page.evaluate(() => window.MG.grid.value), mb, raw);
+    }
+    for (const raw of ["0,5.0 GB", "0,5,0", "511 Mo", "12 Go"]) {
+      await page.click(".k-step-val");
+      await page.fill(".k-step-in", raw);
+      await page.keyboard.press("Enter");
+      t.ok(await page.isVisible(".k-step.is-bad"), raw + " 不能提交");
+      await page.keyboard.press("Escape");
+    }
+
     // 就地输入：支持 4.5g、.5g、3000m 原样保留、超上限拒绝
     await page.click(".k-step-val");
     await page.fill(".k-step-in", "4.5g");

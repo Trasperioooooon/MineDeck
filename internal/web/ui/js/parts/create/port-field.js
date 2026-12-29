@@ -51,7 +51,7 @@ export function createPortField({ ctx, id, value = "", busy = "", original = 0, 
     },
     onblur: () => check(),
   });
-  const mark = h("span", { class: "s3-ist" });
+  const mark = h("label", { class: "s3-ist", for: id });
   const note = h("div", { class: "s3-fld-note" });
   const el = h("div", { class: "s3-fld s3-g-port" },
     h("label", { class: "s3-fld-lb", for: id, text: "端口配置" }),

@@ -31,30 +31,12 @@ func (r *Relay) forward(w http.ResponseWriter, in *http.Request) {
 		"Accept", "Accept-Language", "Content-Type", "Content-Encoding", "Content-Range",
 		"Range", "If-Range", "If-Modified-Since", "If-Unmodified-Since", "If-None-Match", "If-Match",
 		"Last-Event-ID", "User-Agent", "Sec-Fetch-Site", "X-CSRF-Token", "X-Draft-Client", "X-Draft-Seq")
-	var generation uint64
-	if r.session != nil {
-		r.session.target.setOrigin(req)
-		generation = r.session.addCookies(req, r.opts.OnUnauthorized)
-	} else {
-		req.Host = r.remote.Host
-		req.Header.Set("Origin", r.remote.String())
-		req.Header.Set("Referer", r.remote.String())
-		req.Header.Set("X-Token", r.token)
-	}
-
-	// RoundTrip 只处理本次响应，绝不代浏览器跟随跳转。
-	res, err := r.transport.RoundTrip(req)
+	res, err := r.roundTrip(req, r.opts.OnUnauthorized)
 	if err != nil {
 		http.Error(w, "upstream unavailable", http.StatusBadGateway)
 		return
 	}
 	defer res.Body.Close()
-	// 响应体可能很久才结束，收齐响应头就处理会话变化。
-	if r.session != nil {
-		r.session.receive(generation, &u, res, r.opts.OnUnauthorized)
-	} else if res.StatusCode == http.StatusUnauthorized && r.opts.OnUnauthorized != nil {
-		r.unauthorized.Do(r.opts.OnUnauthorized)
-	}
 
 	h := w.Header()
 	if locations := res.Header.Values("Location"); res.StatusCode >= 300 && res.StatusCode < 400 && len(locations) != 0 {

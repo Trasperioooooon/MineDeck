@@ -1483,3 +1483,6 @@ html[data-narrow] .px-box { flex: none; }
 html[data-narrow] .px .px-edw { flex: none; height: 50vh; height: 50dvh; }
 html[data-narrow] .px .px-remote { flex: none; }
 html[data-narrow] .px .px-acts { flex-wrap: wrap; row-gap: var(--sp-4); }
+
+/* 相邻图标之间只分配一半间距给每个点击区。 */
+html[data-narrow] .st-hb::before { left: -2px; right: -2px; }

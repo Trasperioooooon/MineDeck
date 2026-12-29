@@ -2,6 +2,8 @@
 // 外壳和共用件用这里的 api；页面只用路由交给它的 ctx.api（router.js 用 bindApi 绑在这一页上）。
 // 要动界面的地方（回了 401 要弹登录框、离开以后才失败的保存要报出来）只调 main.js 经 configure 交进来的回调，这里不引用外面任何一层。
 
+import { tr } from "./dom.js";
+
 const TOKEN_KEY = "amh_token";
 let memToken = ""; // localStorage 存不下、读不出时用这一份（只有这一页能用）
 
@@ -143,6 +145,8 @@ export class ApiError extends Error {
     this.hint = hint;
     this.status = status;
     this.fields = fields;
+    this.errorMsg = fields?.errorMsg;
+    this.hintMsg = fields?.hintMsg;
     // 缺字段或类型不对时兼容旧后端。明确的 false 必须保留。
     this.safeSummary = typeof fields?.safeSummary === "boolean" ? fields.safeSummary : undefined;
     this.offline = offline;
@@ -229,16 +233,16 @@ async function readBody(status, json, full, sentAt) {
     if (j && typeof j === "object" && j.ok === false && typeof j.error === "string") syncAuthMeta({ headless: j.headless === true });
     if (sentAt === logins) hooks.login();
     const { ok, error, hint, ...fields } = j && typeof j === "object" ? j : {};
-    throw new ApiError({ raw: error || "需要登录", hint: typeof hint === "string" ? hint : "", status, fields, needLogin: true });
+    throw new ApiError({ raw: error || tr("request.loginRequired", "需要登录"), hint: typeof hint === "string" ? hint : "", status, fields, needLogin: true });
   }
-  if (bad) throw new ApiError({ raw: `服务异常 (HTTP ${status})`, status });
+  if (bad) throw new ApiError({ raw: tr("request.httpFailure", "服务异常 (HTTP {status})", { status: String(status) }), status });
   if (j && typeof j === "object") {
     syncAuthMeta(j);
     if (j.data && typeof j.data === "object") syncAuthMeta(j.data);
   }
   if (!j || !j.ok) {
     const { ok, error, hint, ...fields } = j && typeof j === "object" ? j : {};
-    throw new ApiError({ raw: error || "未知错误", hint: typeof hint === "string" ? hint : "", status, fields });
+    throw new ApiError({ raw: error || tr("request.unknown", "未知错误"), hint: typeof hint === "string" ? hint : "", status, fields });
   }
   return full ? j : j.data;
 }

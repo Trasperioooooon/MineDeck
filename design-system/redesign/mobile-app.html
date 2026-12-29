@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN" data-scheme="craft" data-theme="dark" data-accent="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>MineDeck 手机端 · 第三版草图</title>
+  <link rel="icon" href="../../internal/web/ui/img/logo-32.png">
+  <link rel="stylesheet" href="../../internal/web/ui/fonts/fonts.css">
+  <link rel="stylesheet" href="../../internal/web/ui/themes.css">
+  <link rel="stylesheet" href="../../internal/web/ui/styles/tokens.css">
+  <link rel="stylesheet" href="mobile-app.css">
+  <script src="kit.js"></script>
+  <script src="pixel16.js"></script>
+  <script src="wordmark.js"></script>
+  <script src="mobile-app-words.js"></script>
+  <script defer src="mobile-app.js"></script>
+</head>
+<body>
+  <!-- 上面这一条只供评审：切场景、明暗、字号和语言，不属于应用界面 -->
+  <header class="desk">
+    <b>MineDeck 手机端<small>第三版草图 · 示例数据</small></b>
+    <nav id="scenes"></nav>
+    <div class="desk-tools">
+      <select id="lang" aria-label="语言"></select>
+      <button id="larger" type="button" aria-pressed="false">大字</button>
+      <button id="mode" type="button">浅色</button>
+      <button id="reset" type="button">重置</button>
+    </div>
+  </header>
+  <main id="board"><noscript>请启用 JavaScript 查看草图。</noscript></main>
+  <template id="device">
+    <figure class="phone">
+      <div class="glass">
+        <div class="sys" aria-hidden="true"><b>9:41</b><i class="hole"></i><span><i data-ic="wifi"></i><i class="bat"></i></span></div>
+        <div class="views"></div>
+        <div class="keys" aria-hidden="true"></div>
+        <div class="home-bar" aria-hidden="true"></div>
+      </div>
+      <figcaption></figcaption>
+    </figure>
+  </template>
+</body>
+</html>

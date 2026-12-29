@@ -5,7 +5,7 @@
 // 换字和换步的宽度按整像素补间（MASTER 第 5 节）。页面离开时（.pg 被路由标上 inert 或移出 DOM）外壳自动复原。
 
 import { appInfo } from "../core/data.js";
-import { esc, h } from "../core/dom.js";
+import { esc, h, tr } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
 import { cancelTween, cancelTweens, easeFn, ms, play, reduced, tweenPx } from "../core/motion.js";
 import { loadNews, watchUnread } from "../core/news.js";
@@ -70,18 +70,18 @@ export function mountDock({ dock, wnav, pages }) {
     type: "button",
     class: "dock-item dock-ai",
     "data-dock": "ai",
-    "aria-label": "AI 助手",
+    "aria-label": tr("nav.assistant", "AI 助手"),
     "aria-expanded": "false",
     onclick: () => { if (typeof aiHandler === "function") aiHandler(); },
-  }, icWrap("sparkle"), tipNode("AI 助手"));
+  }, icWrap("sparkle"), tipNode(tr("nav.assistantTip", "AI 助手")));
 
   const items = {
-    home: navLink("home", "#/", "服务器（主页）", "服务器", "dock-home", homeLogo),
-    toolbox: navLink("toolbox", "#/toolbox", "工具箱", "工具箱", "", icWrap("toolbox")),
-    news: navLink("news", "#/news", "资讯", "资讯", "", icWrap("news")),
-    settings: navLink("settings", "#/settings/tunnels", "设置", "设置", "", icWrap("gear")),
+    home: navLink("home", "#/", tr("nav.home", "服务器（主页）"), tr("nav.homeShort", "服务器"), "dock-home", homeLogo),
+    toolbox: navLink("toolbox", "#/toolbox", tr("nav.toolbox", "工具箱"), tr("nav.toolboxTip", "工具箱"), "", icWrap("toolbox")),
+    news: navLink("news", "#/news", tr("nav.news", "资讯"), tr("nav.newsTip", "资讯"), "", icWrap("news")),
+    settings: navLink("settings", "#/settings/tunnels", tr("nav.settings", "设置"), tr("nav.settingsTip", "设置"), "", icWrap("gear")),
     ai: aiBtn,
-    new: navLink("new", "#/new", "新建服务器", "新建服务器", "dock-new", icWrap("plus")),
+    new: navLink("new", "#/new", tr("nav.create", "新建服务器"), tr("nav.createTip", "新建服务器"), "dock-new", icWrap("plus")),
   };
 
   dock.classList.add("dock");
@@ -159,7 +159,7 @@ export function mountDock({ dock, wnav, pages }) {
   items.news.append(newsDot);
   watchUnread(on => {
     newsDot.hidden = !on;
-    items.news.setAttribute("aria-label", on ? "资讯，有新内容" : "资讯");
+    items.news.setAttribute("aria-label", on ? tr("nav.unread", "资讯，有新内容") : tr("nav.newsRead", "资讯"));
   });
   // 等程序信息到了再取：局域网里没登录时发出去只会回 401。取不到不出声，打开资讯页时会再取、在那里说
   let newsAsked = false;
@@ -185,7 +185,7 @@ export function mountDock({ dock, wnav, pages }) {
       }
     },
   });
-  const dotsEl = h("div", { class: "wnav-dots", role: "group", "aria-label": "步骤进度", hidden: true });
+  const dotsEl = h("div", { class: "wnav-dots", role: "group", "aria-label": tr("nav.steps", "步骤进度"), hidden: true });
   const nextBtn = h("button", {
     type: "button",
     class: "wbtn wbtn-next",
@@ -197,7 +197,8 @@ export function mountDock({ dock, wnav, pages }) {
   });
 
   wnav.classList.add("wnav", "wnav-hidden");
-  wnav.replaceChildren(h("div", { class: "wnav-in" }, backBtn, dotsEl, nextBtn));
+  const bar = h("div", { class: "wnav-in" }, backBtn, dotsEl, nextBtn);
+  wnav.replaceChildren(bar);
   wnav.inert = true;
   wnav.hidden = true;
 
@@ -222,6 +223,37 @@ export function mountDock({ dock, wnav, pages }) {
     if (cfg.why) btn.dataset.tip = cfg.why;
     else delete btn.dataset.tip;
   }
+
+  // 先按原来的单行排法量净距。窄屏步骤点的透明点击区也要算在内。
+  // 测量前恢复单行，才能在放宽窗口、换回短按钮时收回第二行。
+  function fitWizard() {
+    if (!wizardOn || wnav.hidden) return;
+    bar.classList.remove("wnav-wrap");
+    const first = dotsEl.firstElementChild;
+    if (dotsEl.hidden || !first) return;
+    // 换字时主键从旧宽度补间到新宽度，途中字比按钮宽。按补间结束后的宽度判断，否则放得下的一行也会闪成两行。
+    const tweened = nextBtn.style.width;
+    nextBtn.style.width = "";
+    const dots = dotsEl.getBoundingClientRect();
+    const edge = Math.max(0, -parseFloat(getComputedStyle(first, "::before").left) || 0);
+    const hit = edge * dots.width / dotsEl.offsetWidth;
+    const clipped = b => b.scrollWidth > b.clientWidth + 1;
+    const left = !backBtn.hidden && (backBtn.getBoundingClientRect().right > dots.left - hit || clipped(backBtn));
+    const right = !nextBtn.hidden && (nextBtn.getBoundingClientRect().left < dots.right + hit || clipped(nextBtn));
+    nextBtn.style.width = tweened;
+    if (left || right) bar.classList.add("wnav-wrap");
+  }
+  // 字体加载、按钮宽度补间和步骤数改变都可能发生在首次绘制以后。
+  // 分行也会改变被观察的尺寸。在通知期间同步换行会让 WebKit 丢弃同一帧的后续通知。
+  let fitFrame = 0;
+  const fit = new ResizeObserver(() => {
+    if (!wizardOn || fitFrame) return;
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      fitWizard();
+    });
+  });
+  for (const el of [bar, dotsEl, backBtn, nextBtn]) fit.observe(el);
 
   function paintBack() {
     const b = state.back;
@@ -337,7 +369,7 @@ export function mountDock({ dock, wnav, pages }) {
       const on = i === idx;
       x.classList.toggle("on", on);
       x.classList.toggle("wnav-dot-pick", interactive);
-      x.setAttribute("aria-label", `第 ${i + 1} 步，共 ${want} 步`);
+      x.setAttribute("aria-label", tr("nav.position", "第 {step} 步，共 {total} 步", { step: String(i + 1), total: String(want) }));
       if (on) x.setAttribute("aria-current", "step");
       else x.removeAttribute("aria-current");
       x.tabIndex = interactive ? 0 : -1;
@@ -433,6 +465,7 @@ export function mountDock({ dock, wnav, pages }) {
       paintNext(false);
       paintDots(false);
     }
+    fitWizard();
   }
 
   // ---- 观测路由换页（不改 js/core/router.js）：同步高亮 + 离开页面自动复原外壳 ----

@@ -43,9 +43,17 @@ function watchReqs(page, pred) {
     if (!pred(req, pathname, u)) return;
     let body = null;
     try { body = req.postData() ? JSON.parse(req.postData()) : null; } catch { body = req.postData(); }
-    list.push({ method: req.method(), path: pathname, query: u.search, body });
+    list.push({ method: req.method(), path: pathname, query: u.search, body, response: () => req.response() });
   });
   return list;
+}
+
+// request 事件只表示请求已发出。两边都保存成功后才能读回配置，避免 GET 先于 PUT 完成。
+async function waitForSaves(...writes) {
+  await Promise.all(writes.map(async write => {
+    const res = await write.response();
+    if (!res?.ok()) throw new Error(`保存 ${write.path} 失败（${res?.status() ?? "无响应"}）`);
+  }));
 }
 
 async function openSecondPage(t, hash) {
@@ -183,6 +191,7 @@ module.exports = {
     await t.until(() => putsB.length === 1, "B 提交 PUT /properties");
     t.eq(putsB[0].body.pairs, [{ key: "max-players", value: wantMax }], "常用设置 B 只发 max-players 不带旧难度");
 
+    await waitForSaves(putsA[0], putsB[0]);
     let props = await apiJson(t, `/api/instances/${encodeURIComponent(SURV)}/properties`);
     const map1 = Object.fromEntries(props.pairs.map(x => [x.key, x.value]));
     t.eq(map1.difficulty, targetDiff, "后端保留 A 改过的 difficulty");
@@ -208,6 +217,7 @@ module.exports = {
     await t.until(() => putsB.length === 2, "全部配置 B 提交 PUT /properties");
     t.eq(putsB[1].body.pairs, [{ key: "view-distance", value: "12" }], "全部配置 B 只发 view-distance 不带旧 pvp");
 
+    await waitForSaves(putsA[1], putsB[1]);
     props = await apiJson(t, `/api/instances/${encodeURIComponent(SURV)}/properties`);
     const map2 = Object.fromEntries(props.pairs.map(x => [x.key, x.value]));
     t.eq(map2.pvp, "false", "全部配置后端保留 A 的 pvp");
@@ -330,6 +340,7 @@ module.exports = {
     const bToast = await pb.textContent("#toasts");
     t.ok(!bToast.includes("补回"), "只改内存时不误报自动补回：" + bToast);
 
+    await waitForSaves(putsA[0], putsB[0]);
     const inst = t.mock.state.instances.find(x => x.name === PACK);
     t.eq(inst.extraJvm, ["-XX:+UseZGC"], "后端保留 A 保存的 JVM 参数");
     t.eq(inst.xmxMb, 4096, "后端保留 B 保存的内存大小");
@@ -507,6 +518,7 @@ module.exports = {
       addSchedules: [{ type: "command", at: "21:30", args: "say 晚安" }],
     }, "B 只按条发增删和改动开关");
 
+    await waitForSaves(putsA[0], putsB[0]);
     let pol = await apiJson(t, `/api/instances/${encodeURIComponent(SURV)}/policies`);
     t.eq(pol.crashRestart, false, "崩溃重启已保存为关");
     t.eq(pol.schedules.map(s => `${s.type} ${s.at}`).sort(), ["backup 05:00", "command 20:00", "command 21:30"], "A 加的 05:00 仍在，B 的增删也生效");
@@ -551,6 +563,7 @@ module.exports = {
       addSchedules: [{ type: "command", every: 60, args: "kill @e[type=item]", group: "扫地" }],
     }, "B 按条删原处并加每小时扫地");
 
+    await waitForSaves(putsA2[0], putsB2[0]);
     pol = await apiJson(t, `/api/instances/${encodeURIComponent(SURV)}/policies`);
     const got = pol.schedules.filter(s => s.every).map(s => `${s.type} ${s.every} ${s.group || ""}`).sort();
     t.eq(got, ["backup 60 备份", "command 60 扫地"], "A 挪进「备份」的那条还在，B 加的扫地也在");

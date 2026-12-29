@@ -29,6 +29,7 @@ import (
 	"minedeck/internal/errhint/hintcheck"
 	"minedeck/internal/inst"
 	"minedeck/internal/mcp"
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 	"minedeck/internal/tunnel"
 )
@@ -309,7 +310,7 @@ func writeForbiddenHost(w http.ResponseWriter, r *http.Request, host, mode strin
 	if app.IsLinuxHeadless() {
 		if mode == app.ListenModePublic {
 			if isStructured {
-				writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 未在允许列表中，请在服务器上执行 minedeck config --add-allowed-host %s 登记该名称后重试", host, trimmedHost))
+				writeRequestErr(w, r, http.StatusForbidden, msg.Errorf("request.server.unknownHost", msg.Args{"host": host, "trimmedHost": trimmedHost}, "当前访问的主机名 %q 未在允许列表中，请在服务器上执行 minedeck config --add-allowed-host %s 登记该名称后重试", host, trimmedHost))
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -320,7 +321,7 @@ func writeForbiddenHost(w http.ResponseWriter, r *http.Request, host, mode strin
 			return
 		}
 		if isStructured {
-			writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 未在允许列表中，可直接改用局域网 IP 打开，或在服务器上执行 minedeck config --add-allowed-host %s 登记该名称", host, trimmedHost))
+			writeRequestErr(w, r, http.StatusForbidden, msg.Errorf("request.server.lanHost", msg.Args{"host": host, "trimmedHost": trimmedHost}, "当前访问的主机名 %q 未在允许列表中，可直接改用局域网 IP 打开，或在服务器上执行 minedeck config --add-allowed-host %s 登记该名称", host, trimmedHost))
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -331,7 +332,7 @@ func writeForbiddenHost(w http.ResponseWriter, r *http.Request, host, mode strin
 		return
 	}
 	if isStructured {
-		writeErr(w, http.StatusForbidden, fmt.Errorf("当前访问的主机名 %q 不在允许列表中，请直接改用这台电脑的 IP 地址打开", host))
+		writeRequestErr(w, r, http.StatusForbidden, msg.Errorf("request.server.blockedHost", msg.Args{"host": host}, "当前访问的主机名 %q 不在允许列表中，请直接改用这台电脑的 IP 地址打开", host))
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -362,19 +363,19 @@ func secure(s *Server, next http.Handler) http.Handler {
 					s.mcp.ServeHTTP(w, r)
 					return
 				}
-				writeErr(w, http.StatusForbidden, fmt.Errorf("外部 AI（MCP）接口禁止经代理访问"))
+				writeRequestErr(w, r, http.StatusForbidden, fmt.Errorf("外部 AI（MCP）接口禁止经代理访问"))
 				return
 			}
 		}
 		if err != nil {
-			writeErr(w, status, err)
+			writeRequestErr(w, r, status, err)
 			return
 		}
 
 		// 三档监听模式与无 HTTPS 私网白名单检查
 		if cfg.AccessPasswordHash == "" {
 			if !info.DirectLocal {
-				writeErr(w, http.StatusForbidden, fmt.Errorf("未设置访问密码前仅允许本机访问"))
+				writeRequestErr(w, r, http.StatusForbidden, msg.Errorf("request.server.noPassword", nil, "未设置访问密码前仅允许本机访问"))
 				return
 			}
 		} else {
@@ -382,22 +383,22 @@ func secure(s *Server, next http.Handler) http.Handler {
 			case app.ListenModeLocal:
 				if !info.DirectLocal {
 					if !info.FromTrustedProxy || len(cfg.TrustedProxies) == 0 {
-						writeErr(w, http.StatusForbidden, fmt.Errorf("当前仅允许本机访问"))
+						writeRequestErr(w, r, http.StatusForbidden, msg.Errorf("request.server.localOnly", nil, "当前仅允许本机访问"))
 						return
 					}
 					if !info.IsHTTPS && !IsAllowedLANClient(info.ClientIP) {
-						writeErr(w, http.StatusForbidden, fmt.Errorf("未启用 HTTPS 时仅允许局域网或私有网络访问"))
+						writeRequestErr(w, r, http.StatusForbidden, msg.Errorf("request.server.tlsRequired", nil, "未启用 HTTPS 时仅允许局域网或私有网络访问"))
 						return
 					}
 				}
 			case app.ListenModeLAN:
 				if app.IsLinuxHeadless() && !info.DirectLocal && !IsAllowedLANClient(info.ClientIP) {
-					writeErr(w, http.StatusForbidden, fmt.Errorf("局域网模式仅允许局域网与私有网络设备访问"))
+					writeRequestErr(w, r, http.StatusForbidden, msg.Errorf("request.server.lanOnly", nil, "局域网模式仅允许局域网与私有网络设备访问"))
 					return
 				}
 			case app.ListenModePublic:
 				if !info.DirectLocal && !info.IsHTTPS {
-					writeErr(w, http.StatusForbidden, fmt.Errorf("公网模式强制要求使用 HTTPS 连接"))
+					writeRequestErr(w, r, http.StatusForbidden, msg.Errorf("request.server.publicTls", nil, "公网模式强制要求使用 HTTPS 连接"))
 					return
 				}
 			}
@@ -418,7 +419,7 @@ func secure(s *Server, next http.Handler) http.Handler {
 		// _local 管理路由严格只接受 local.sock + 有效 X-Token
 		if strings.HasPrefix(r.URL.Path, "/_local/") {
 			if !onLocalSock || !hasToken(r) {
-				writeErr(w, http.StatusForbidden, fmt.Errorf("forbidden"))
+				writeRequestErr(w, r, http.StatusForbidden, fmt.Errorf("forbidden"))
 				return
 			}
 			info.TokenAuth = true
@@ -454,7 +455,7 @@ func secure(s *Server, next http.Handler) http.Handler {
 		if isAPI || isBG || nonIdemp || isMediaOrDownloadRoute(r) {
 			sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
 			if sfs != "" && sfs != "same-origin" && sfs != "none" {
-				writeErr(w, http.StatusForbidden, fmt.Errorf("拒绝跨站请求"))
+				writeRequestErr(w, r, http.StatusForbidden, msg.Errorf("request.server.crossSite", nil, "拒绝跨站请求"))
 				return
 			}
 		}
@@ -462,7 +463,7 @@ func secure(s *Server, next http.Handler) http.Handler {
 		// 所有非幂等请求（含 /api/login）强校验 Origin / Referer 全等同源
 		if nonIdemp && r.URL.Path != "/mcp" {
 			if err := CheckSameOriginNonIdempotent(r, info); err != nil {
-				writeErr(w, http.StatusForbidden, err)
+				writeRequestErr(w, r, http.StatusForbidden, err)
 				return
 			}
 		}
@@ -470,7 +471,7 @@ func secure(s *Server, next http.Handler) http.Handler {
 		// 未登录禁止访问私人壁纸 GET /bg/{name}
 		if isBG {
 			if !info.TokenAuth && !info.LocalMedia && info.Session == nil {
-				writeErr(w, http.StatusUnauthorized, fmt.Errorf("需要登录"))
+				writeRequestErr(w, r, http.StatusUnauthorized, msg.Errorf("request.server.needLogin", nil, "需要登录"))
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -479,19 +480,19 @@ func secure(s *Server, next http.Handler) http.Handler {
 
 		if isAPI && r.URL.Path != "/api/login" && r.URL.Path != "/api/auth/probe" {
 			if !info.TokenAuth && !info.LocalMedia && info.Session == nil {
-				writeErr(w, http.StatusUnauthorized, fmt.Errorf("需要登录"))
+				writeRequestErr(w, r, http.StatusUnauthorized, msg.Errorf("request.server.sessionExpired", nil, "需要登录"))
 				return
 			}
 			// 凭 Cookie 会话调用任何非幂等接口（含 multipart 与无体 POST）必须携带匹配的 X-CSRF-Token
 			if nonIdemp && !info.TokenAuth {
 				if info.Session == nil {
-					writeErr(w, http.StatusForbidden, fmt.Errorf("缺少有效访问授权"))
+					writeRequestErr(w, r, http.StatusForbidden, msg.Errorf("request.server.invalidToken", nil, "缺少有效访问授权"))
 					return
 				}
 				gotCSRF := r.Header.Get("X-CSRF-Token")
 				if gotCSRF == "" || len(gotCSRF) != len(info.Session.CSRFToken) ||
 					!constantTimeEqual(gotCSRF, info.Session.CSRFToken) {
-					writeErr(w, http.StatusForbidden, fmt.Errorf("安全校验未通过，请刷新页面后重试"))
+					writeRequestErr(w, r, http.StatusForbidden, msg.Errorf("request.server.csrf", nil, "安全校验未通过，请刷新页面后重试"))
 					return
 				}
 			}
@@ -583,8 +584,17 @@ func writeJSON(w http.ResponseWriter, v any) {
 // writeErr 报错：error 是完整原文。报错链上有错误另给了一句给人看的话（Hint()，例如 AI 服务商的「Key 不对或已失效」）时，
 // 放进 hint：原文带着状态码和服务商的英文原话，界面的报错正文整句接不上，就接这一句（ui/js/kit/toast.js 的 errSummary），原文照旧进「详情」。
 // 报错链上有错误另带了几项（ErrorFields()，比如穿透平台账户「平台上已经有了」的 alreadyOnPlatform）时一并合进来，
-// safeSummary 对应前端优先采用的 hint 或原文。四个保留字段不允许附加字段覆盖。
+// safeSummary 对应前端优先采用的 hint 或原文。保留字段不允许附加字段覆盖。
 func writeErr(w http.ResponseWriter, code int, err error) {
+	writeError(w, code, err, true)
+}
+
+// 主机名与请求来源检查也覆盖 MCP，沿用原来的错误响应。
+func writeRequestErr(w http.ResponseWriter, r *http.Request, code int, err error) {
+	writeError(w, code, err, r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/mcp/") && !strings.HasPrefix(r.URL.Path, "/_local/"))
+}
+
+func writeError(w http.ResponseWriter, code int, err error, messages bool) {
 	body := map[string]any{}
 	var f interface{ ErrorFields() map[string]any }
 	if errors.As(err, &f) {
@@ -593,8 +603,26 @@ func writeErr(w http.ResponseWriter, code int, err error) {
 	summary := err.Error()
 	body["ok"], body["error"] = false, summary
 	delete(body, "hint")
+	delete(body, "errorMsg")
+	delete(body, "hintMsg")
+	if messages {
+		if m := msg.FromError(err); m != nil {
+			body["errorMsg"] = m
+			if m.Text != "" {
+				summary = m.Text
+				body["error"] = summary
+			}
+		}
+	}
 	if hint := errhint.FromError(err); hint != "" {
 		body["hint"] = hint
+		if messages {
+			if m := msg.Hint(err, hint); m != nil {
+				body["hintMsg"] = m
+				hint = m.Text
+				body["hint"] = hint
+			}
+		}
 		summary = hint
 	}
 	body["safeSummary"] = hintcheck.SafeSummary(summary)
@@ -628,7 +656,7 @@ func limitedBody(r *http.Request, max int64) io.Reader {
 func bodyErr(err error) error {
 	var big *http.MaxBytesError
 	if errors.As(err, &big) {
-		return ops.Errorf(http.StatusRequestEntityTooLarge, "请求的内容太大了（超过 %s），没有处理", fmtBodyLimit(big.Limit))
+		return ops.Wrap(http.StatusRequestEntityTooLarge, msg.Errorf("request.server.tooLarge", msg.Args{"maxSize": msg.Bytes{Bytes: big.Limit}}, "请求的内容太大了（超过 %s），没有处理", fmtBodyLimit(big.Limit)))
 	}
 	return err
 }
@@ -655,10 +683,10 @@ func checkJSONContentType(r *http.Request, allowEmpty bool) error {
 		if allowEmpty {
 			return nil
 		}
-		return ops.Errorf(http.StatusUnsupportedMediaType, "请求头 Content-Type 必须为 application/json")
+		return ops.Wrap(http.StatusUnsupportedMediaType, msg.Errorf("request.server.contentType", nil, "请求头 Content-Type 必须为 application/json"))
 	}
 	if ct != "application/json" && !strings.HasSuffix(ct, "+json") {
-		return ops.Errorf(http.StatusUnsupportedMediaType, "不支持的请求类型（Content-Type 必须为 application/json）")
+		return ops.Wrap(http.StatusUnsupportedMediaType, msg.Errorf("request.server.encoding", nil, "不支持的请求类型（Content-Type 必须为 application/json）"))
 	}
 	return nil
 }
@@ -695,7 +723,7 @@ func decodeJSON(r io.Reader, v any) error {
 		return io.EOF
 	}
 	if !json.Valid(b) {
-		return errors.New("请求体不是合法的单个 JSON 值")
+		return msg.Errorf("request.server.malformed", nil, "请求体不是合法的单个 JSON 值")
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()

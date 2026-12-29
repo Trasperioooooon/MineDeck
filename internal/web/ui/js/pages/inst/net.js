@@ -749,10 +749,15 @@ export async function mount(ctx, shell) {
     return custom;
   }
 
+  // 保存按钮的提示和实际停用操作按同一组绑定关系判断。
+  function linkedVoice(custom, customVoice) {
+    return followsFrps(customVoice) && (!custom || followsFrps(custom)) ? customVoice : null;
+  }
+
   async function changeFrps(changes, list, frpsOn, rPort) {
     const { game, custom, customVoice } = boundTunnelsOf(list, inst.name);
     // 两条都使用设置里的服务端才联动。单独填过服务端的老隧道不动。
-    const cv = followsFrps(customVoice) && (!custom || followsFrps(custom)) ? customVoice : null;
+    const cv = linkedVoice(custom, customVoice);
     if (!frpsOn) {
       for (const t of [custom, cv]) {
         if (!t) continue;
@@ -1295,7 +1300,10 @@ export async function mount(ctx, shell) {
       btn.disabled = busyOp;
       const label = frpsSaveLabel();
       if (btn.textContent !== label) btn.textContent = label;
-      setTip(btn, isOn ? "保存配置，并跟随服务器启动" : "保存配置并关闭自建 frps");
+      const { custom, customVoice } = boundTunnelsOf(tunnels, inst.name);
+      setTip(btn, isOn ? "保存配置，并跟随服务器启动"
+        : linkedVoice(custom, customVoice) ? "停止这台服务器的自建 frps 游戏隧道和语音隧道，并取消两条隧道跟随服务器启动"
+        : "停止这台服务器的自建 frps 游戏隧道，并取消跟随服务器启动");
     }
   }
 

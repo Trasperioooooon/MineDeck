@@ -14,25 +14,34 @@ import (
 	"unicode/utf8"
 
 	"minedeck/internal/errhint"
+	"minedeck/internal/msg"
 	"minedeck/internal/secret"
 )
 
 // Error 这个包报的错：Code 沿用 HTTP 状态码的含义（操作层原样用作响应码，见 ops.Error）。
 // 原文 msg 是拼好的、遮蔽过的话；cause 只用来认网络错误这一类（errhint 给提示、errors.Is 认取消），它的原文不往外说。
 type Error struct {
-	Code   int
-	msg    string
-	hint   string
-	reason string
-	cause  error
+	message, hintMsg *msg.Message
+	Code             int
+	msg              string
+	hint             string
+	reason           string
+	cause            error
 	// uncertain 请求发出去了，但不知道平台那边做成了没有（连不上、超时、平台没有正常响应）
 	uncertain bool
 	// said 平台拒绝时说的那句话（已遮蔽、限长），新建隧道时靠它认出「端口被占」
 	said string
 }
 
-func (e *Error) Error() string { return e.msg }
-func (e *Error) Unwrap() error { return e.cause }
+// 只传入已经限长、遮蔽的显示文本。cause 仅保留给原有错误链。
+func messageError(code int, m *msg.Message, cause error) *Error {
+	return &Error{Code: code, msg: m.Text, message: m, cause: cause}
+}
+func (e *Error) withHint(m *msg.Message) *Error { e.hint, e.hintMsg = m.Text, m; return e }
+func (e *Error) ErrorMessage() *msg.Message     { return e.message }
+func (e *Error) HintMessage() *msg.Message      { return e.hintMsg }
+func (e *Error) Error() string                  { return e.msg }
+func (e *Error) Unwrap() error                  { return e.cause }
 
 // Hint 界面报错正文接的那句话：有给定的用给定的，没有时按底层的网络错误补（超时、连不上……）。
 func (e *Error) Hint() string {
@@ -81,21 +90,25 @@ func StatusCode(err error) int {
 }
 
 // 给界面的提示（errhint 的规矩：60 字以内，不带路径、网址和英文句子）。
-const (
-	hintReconnect       = "请在「设置 → 内网穿透」里重新连接账户"
-	hintPlatformBad     = "平台暂时没有正常响应，请稍后再试"
-	hintOnPlatform      = "平台上已经建好，可在「已有隧道」里选用，不要再新建一条"
-	hintMaybeOnPlatform = "平台上可能已经建好，请稍后到「已有隧道」里查看，没有再重建"
-	hintMaybeDeleted    = "平台上那条可能已经删了；再点一次删除，平台上没有时只删本机记录"
+var (
+	hintReconnectMsg       = msg.New("network.failure.reconnect", nil, "请在「设置 → 内网穿透」里重新连接账户")
+	hintReconnect          = hintReconnectMsg.Text
+	hintPlatformBadMsg     = msg.New("network.failure.retry", nil, "平台暂时没有正常响应，请稍后再试")
+	hintPlatformBad        = hintPlatformBadMsg.Text
+	hintOnPlatformMsg      = msg.New("network.failure.exists", nil, "平台上已经建好，可在「已有隧道」里选用，不要再新建一条")
+	hintOnPlatform         = hintOnPlatformMsg.Text
+	hintMaybeOnPlatformMsg = msg.New("network.failure.limit", nil, "平台上可能已经建好，请稍后到「已有隧道」里查看，没有再重建")
+	hintMaybeOnPlatform    = hintMaybeOnPlatformMsg.Text
+	hintMaybeDeletedMsg    = msg.New("network.failure.missing", nil, "平台上那条可能已经删了；再点一次删除，平台上没有时只删本机记录")
+	hintMaybeDeleted       = hintMaybeDeletedMsg.Text
+	hintUnreadableMsg      = msg.Sprintf("network.failure.saved", msg.Args{"reason": secret.UnreadableHintReason()}, "保存的凭据解不开，%s，请重新连接", secret.UnreadableHintReason())
+	hintUnreadable         = hintUnreadableMsg.Text
 )
 
-// hintUnreadable 保存的凭据解不开时的提示，原因按平台（同 secret.UnreadableHintReason；Windows 上照旧）。
-var hintUnreadable = "保存的凭据解不开，" + secret.UnreadableHintReason() + "，请重新连接"
-
-var errClosed = newErr(503, "MineDeck 正在退出", nil)
+var errClosed = messageError(503, msg.New("network.failure.unreadable", nil, "MineDeck 正在退出"), nil)
 
 func errUnknownProvider(p string) error {
-	return newErr(400, fmt.Sprintf("未知的穿透平台：%q（可选 openfrp、natfrp）", clipText(p, 20)), nil)
+	return messageError(400, msg.Sprintf("network.failure.provider", msg.Args{"provider": clipText(p, 20)}, "未知的穿透平台：%q（可选 openfrp、natfrp）", clipText(p, 20)), nil)
 }
 
 // OnPlatformError 新建隧道时平台上已经有了（或者可能有了），却没能落进本机的隧道列表。界面靠响应里的
@@ -105,6 +118,7 @@ func errUnknownProvider(p string) error {
 //   - maybe：新建的请求发出去了却没有确定的回音（没等到响应、平台回了看不懂的东西），回头去列，列不出来或者列得出来却没有：
 //     平台上可能已经有了（平台慢的时候可能稍后才处理完），504。请求确定没发出去的（连不上）不算，照普通的报错。
 type OnPlatformError struct {
+	message  *msg.Message
 	Code     int
 	Kind     string
 	Provider string
@@ -122,6 +136,14 @@ const (
 	OnPlatformMaybe       = "maybe"
 )
 
+func (e *OnPlatformError) setMessage(m *msg.Message)  { e.msg, e.message = m.Text, m }
+func (e *OnPlatformError) ErrorMessage() *msg.Message { return e.message }
+func (e *OnPlatformError) HintMessage() *msg.Message {
+	if e.Kind == OnPlatformMaybe {
+		return hintMaybeOnPlatformMsg
+	}
+	return hintOnPlatformMsg
+}
 func (e *OnPlatformError) Error() string { return e.msg }
 func (e *OnPlatformError) Unwrap() error { return e.cause }
 func (e *OnPlatformError) Hint() string {
@@ -260,17 +282,33 @@ func jsonForms(v string) []string {
 
 // platformSays 平台给的一句话（msg）拼进报错之前的整理：遮掉凭据、去掉网址（平台回显的地址里可能带着授权编号）、
 // 控制字符换成空格、连续空白合成一个、限长；空的返回空串。
-func platformSays(msg string, secrets ...string) string {
-	msg = maskSecrets(msg, secrets...)
-	msg = reURL.ReplaceAllString(msg, "（网址已略去）")
-	msg = strings.Map(func(r rune) rune {
+func platformSays(raw string, secrets ...string) string {
+	text, _ := platformDetail(raw, secrets...)
+	return text
+}
+
+// 先遮蔽和限长。参数只从处理后的正文切出，不带被替换的网址或截掉的内容。
+func platformDetail(raw string, secrets ...string) (string, any) {
+	masked := maskSecrets(raw, secrets...)
+	hidden := msg.New("network.failure.hidden", nil, "（网址已略去）")
+	text := reURL.ReplaceAllString(masked, hidden.Text)
+	replaced := text != masked
+	text = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || r == utf8.RuneError {
 			return ' '
 		}
 		return r
-	}, msg)
-	msg = strings.Join(strings.Fields(msg), " ")
-	return clipText(msg, maxPlatformMsg)
+	}, text)
+	text = clipText(strings.Join(strings.Fields(text), " "), maxPlatformMsg)
+	if !replaced || strings.Contains(masked, hidden.Text) {
+		return text, text
+	}
+	parts := strings.Split(text, hidden.Text)
+	var detail any = parts[len(parts)-1]
+	for i := len(parts) - 2; i >= 0; i-- {
+		detail = msg.Sprintf("network.failure.removedURL", msg.Args{"before": parts[i], "hidden": hidden, "after": detail}, "%s%s%s", parts[i], hidden, detail)
+	}
+	return text, detail
 }
 
 // clipText 按字符截到 n 个，截了的补「…」。
@@ -282,20 +320,20 @@ func clipText(s string, n int) string {
 }
 
 // platformRejected 平台以业务原因拒绝了这次请求（flag 为 false、或樱花回了 code）。
-func platformRejected(p, msg string, secrets ...string) *Error {
-	text := platformName(p) + " 拒绝了这次请求"
-	m := platformSays(msg, secrets...)
-	if m != "" {
-		text += "：" + m
+func platformRejected(p, raw string, secrets ...string) *Error {
+	detail, arg := platformDetail(raw, secrets...)
+	m := msg.Sprintf("network.failure.rejected", msg.Args{"provider": providerArg(p)}, "%s 拒绝了这次请求", platformName(p))
+	if detail != "" {
+		m = msg.Sprintf("network.failure.detail", msg.Args{"provider": providerArg(p), "detail": arg}, "%s 拒绝了这次请求：%s", platformName(p), detail)
 	}
-	e := newErr(502, text, nil)
-	e.said = m
+	e := messageError(502, m, nil)
+	e.said = detail
 	return e
 }
 
 // platformBroken 平台没有正常响应（5xx、看不懂的返回、跳转）。不当作凭据失效。
 func platformBroken(p string, status int) *Error {
-	e := newErrHint(502, fmt.Sprintf("%s 没有正常响应（HTTP %d）", platformName(p), status), hintPlatformBad, nil)
+	e := messageError(502, msg.Sprintf("network.failure.malformed", msg.Args{"provider": providerArg(p), "status": msg.ID(status)}, "%s 没有正常响应（HTTP %d）", platformName(p), status), nil).withHint(hintPlatformBadMsg)
 	e.uncertain = true
 	return e
 }
@@ -304,7 +342,7 @@ func platformBroken(p string, status int) *Error {
 // 错误链上也不留带完整请求地址的那一层（见 withoutURL）。sent 为 true 表示请求已经写出去了：这时算结果不明（见 send）。
 func unreachable(p string, cause error, sent bool) *Error {
 	cause = withoutURL(cause)
-	e := newErr(502, "连不上 "+platformName(p)+"，请检查网络后重试", cause)
+	e := messageError(502, msg.Sprintf("network.failure.unreachable", msg.Args{"provider": providerArg(p)}, "连不上 %s，请检查网络后重试", platformName(p)), cause)
 	e.uncertain = sent && !isCanceled(cause)
 	return e
 }
@@ -337,5 +375,5 @@ func portTaken(err error) bool {
 }
 
 func errAccountChanged(p string) error {
-	return newErr(409, platformName(p)+" 账户在这期间被断开或更换了，这次的结果没有采用，请重试", nil)
+	return messageError(409, msg.Sprintf("network.failure.expired", msg.Args{"provider": providerArg(p)}, "%s 账户在这期间被断开或更换了，这次的结果没有采用，请重试", platformName(p)), nil)
 }

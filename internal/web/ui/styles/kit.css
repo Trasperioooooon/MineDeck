@@ -448,6 +448,20 @@
   font-size: var(--fs-label); line-height: var(--lh-small);
 }
 
+.k-seg.is-vertical {
+  height: auto;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.k-seg.is-vertical > .k-seg-opt {
+  flex: none;
+  width: 100%;
+  min-height: var(--h-btn);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.k-seg.is-vertical > .k-slide-hl { top: 0; bottom: auto; }
+
 /* ================= 开关（switch.js） ================= */
 /* 开关一律在字的左边，只认开关本身，点名字不切换 */
 .k-sw-row {
@@ -961,3 +975,9 @@ html[data-narrow] .aic-r .nt { flex: 1 1 100%; order: 3; min-width: 0; } /* 备�
 html[data-narrow] .aic-r .pr { width: auto; margin-left: auto; }
 html[data-narrow] .aic-title-tx { white-space: normal; }
 html[data-narrow] .aic-err { flex-wrap: wrap; row-gap: var(--sp-4); }
+
+/* 语言入口与下拉菜单。标签自称使用对应语言的字体。 */
+.lang-open { align-self: flex-end; flex: none; }
+.lang-open > span { display: inline-flex; }
+.lang-open [lang], .k-menu-lbl[lang], .lang-defer [lang] { font-family: var(--font); }
+.lang-defer { margin-top: var(--sp-8); }
