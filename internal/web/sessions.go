@@ -68,6 +68,8 @@ type sessionManager struct {
 	byID     map[string]*SessionRecord
 	lastSave time.Time
 
+	worldUploads map[string]func() // 每个会话共用一个清理函数，按上传归属清理
+
 	lastCfgHash   string
 	lastCfgRemote bool
 	webPwChanging int
@@ -131,6 +133,7 @@ func (m *sessionManager) ensureLoadedLocked() {
 	}
 	m.byHash = make(map[string]*SessionRecord)
 	m.byID = make(map[string]*SessionRecord)
+	m.worldUploads = nil
 	m.loadedAt = base
 	m.lastSave = time.Time{}
 	curCfg := app.GetConfig()
@@ -257,7 +260,7 @@ func (m *sessionManager) Create(ip, ua string, weakPw bool) (rec SessionRecord, 
 	m.mu.Unlock()
 
 	for _, sid := range kicked {
-		m.closeSSEForSession(sid)
+		m.endSession(sid)
 	}
 	return cp, raw
 }
@@ -276,7 +279,7 @@ func (m *sessionManager) CreateIfPasswordHashMatches(expectedHash, ip, ua string
 	m.mu.Unlock()
 
 	for _, sid := range kicked {
-		m.closeSSEForSession(sid)
+		m.endSession(sid)
 	}
 	return cp, raw, true
 }
@@ -343,7 +346,7 @@ func (m *sessionManager) Authenticate(rawToken, ip string) (*SessionRecord, bool
 		}
 		m.mu.Unlock()
 		if expiredID != "" {
-			m.closeSSEForSession(expiredID)
+			m.endSession(expiredID)
 		}
 		return nil, false
 	}
@@ -376,7 +379,7 @@ func (m *sessionManager) Revoke(sessionID, actorIP, ua, eventName, detail string
 	m.persistLocked()
 	m.mu.Unlock()
 
-	m.closeSSEForSession(sessionID)
+	m.endSession(sessionID)
 	if eventName != "" {
 		appendAuthAudit(AuthAuditEvent{
 			Event:     eventName,
@@ -405,7 +408,7 @@ func (m *sessionManager) ClearAllStrict(actorIP, ua, detail string) (int, error)
 	persistErr := m.persistLocked()
 	m.mu.Unlock()
 
-	m.closeAllNonLocalSSE()
+	m.endRemoteSessions()
 	if n > 0 && detail != "" {
 		appendAuthAudit(AuthAuditEvent{
 			Event:  "password_reset",
@@ -459,7 +462,7 @@ func (m *sessionManager) RotateAfterPasswordChange(curSessionID, ip, ua string) 
 	m.mu.Unlock()
 
 	for _, id := range revokedIDs {
-		m.closeSSEForSession(id)
+		m.endSession(id)
 	}
 	appendAuthAudit(AuthAuditEvent{
 		Event:     "password_reset",
@@ -487,7 +490,7 @@ func (m *sessionManager) List() []SessionRecord {
 	m.mu.Unlock()
 
 	for _, id := range expiredIDs {
-		m.closeSSEForSession(id)
+		m.endSession(id)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].LastActiveAt.After(out[j].LastActiveAt)
@@ -551,7 +554,7 @@ func (m *sessionManager) recordCurrentPwFail(sessionID, ip, ua string) error {
 	m.mu.Unlock()
 
 	if revokeNow {
-		m.closeSSEForSession(sessionID)
+		m.endSession(sessionID)
 		appendAuthAudit(AuthAuditEvent{
 			Event:     "session_revoked",
 			IP:        ip,
@@ -615,7 +618,7 @@ func (m *sessionManager) SyncConfig(_ app.Config) {
 	m.persistLocked()
 	m.mu.Unlock()
 
-	m.closeAllNonLocalSSE()
+	m.endRemoteSessions()
 }
 
 // NoteHashChangedLocally 记录由网页已登录会话自身完成密码修改，避免下个请求重复全清当前会话。
@@ -683,7 +686,39 @@ func (m *sessionManager) RegisterSSE(sessionID string, isLocal bool, cancel func
 	}
 }
 
-func (m *sessionManager) closeSSEForSession(sessionID string) {
+// 检测本身可能耗时较长。登记时复查会话，避免退出登录发生在扫描结束之前。
+func (m *sessionManager) watchWorldUploads(id string, discard func()) {
+	m.mu.Lock()
+	if rec := m.byID[id]; rec != nil && !m.isExpiredLocked(rec, m.now().UTC()) {
+		if m.worldUploads == nil {
+			m.worldUploads = make(map[string]func())
+		}
+		m.worldUploads[id] = discard
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Unlock()
+	discard()
+}
+
+// 清理文件不能占用会话锁。清空会话后可能已经有新登录，只收走确实失效的那一批。
+func (m *sessionManager) discardExpiredUploads() {
+	m.mu.Lock()
+	var cleanups []func()
+	for id, discard := range m.worldUploads {
+		if m.byID[id] == nil {
+			cleanups = append(cleanups, discard)
+			delete(m.worldUploads, id)
+		}
+	}
+	m.mu.Unlock()
+	for _, discard := range cleanups {
+		discard()
+	}
+}
+
+func (m *sessionManager) endSession(sessionID string) {
+	defer m.discardExpiredUploads()
 	if sessionID == "" {
 		return
 	}
@@ -698,7 +733,8 @@ func (m *sessionManager) closeSSEForSession(sessionID string) {
 	}
 }
 
-func (m *sessionManager) closeAllNonLocalSSE() {
+func (m *sessionManager) endRemoteSessions() {
+	defer m.discardExpiredUploads()
 	m.sseMu.Lock()
 	var cancels []func()
 	for _, entry := range m.sseMap {

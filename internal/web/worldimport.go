@@ -16,6 +16,7 @@ import (
 
 	"minedeck/internal/diskguard"
 	"minedeck/internal/ops"
+	"minedeck/internal/ops/catalog"
 	"minedeck/internal/worldimport"
 )
 
@@ -305,6 +306,7 @@ func (s *Server) handleWorldUpload(w http.ResponseWriter, r *http.Request) {
 	r, cleanup := beginUpload(w, r)
 	defer cleanup()
 	body := uploadOf(r)
+	r = r.WithContext(catalog.WithWorldSession(r.Context(), sessions.watchWorldUploads))
 	s.do(w, r, "world.import.scan", func() (a ops.Args, err error) {
 		defer func() {
 			if body.timedOut() {
