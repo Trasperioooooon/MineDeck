@@ -371,7 +371,7 @@ export function mount(ctx) {
       if (res) {
         const result = defender.resultView(res);
         // 补加或撤销失败不改变已有记录。保留已加入和未加入的路径，另附这次操作的详情。
-        if (part) result.tip = [v.tip, result.tip].filter(Boolean).join("\n\n");
+        if (v.tip) result.tip = [v.tip, result.tip].filter(Boolean).join("\n\n");
         Object.assign(v, result);
       }
       return v;
