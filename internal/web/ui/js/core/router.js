@@ -86,7 +86,7 @@ function newLife(parent) {
  *   run(fn)         页面里的异步过程都包在里面跑：吞掉 PageLeft，别的错误照常往外报。已经离开了就不跑
  *   wait(promise)   等的不是请求（等确认框、等动效）时包一下，离开了同样抛 PageLeft
  *   poll(fn, ms)    马上跑一轮，每一轮跑完隔 ms 再跑下一轮（不叠着跑）；fn 包在 run 里，出错报出来、下一轮照常
- *   stream(path, onData, { onOpen, onError })  日志流（SSE），每条按 JSON 解开交给 onData(数据, 原事件)；EventSource 自己会重连，
+ *   stream(path, onData, { onOpen, onError })  日志流（SSE），每条按 JSON 解开交给 onData(数据, 原事件)；普通断线由浏览器重连，关闭后由路由重试，
  *                   每次连上（在第一条到以前）调一次 onOpen
  *   timer(fn, ms)   隔 ms 跑一次 fn（包在 run 里）
  *   on(target, type, fn, opts)  挂在页面外面的事件（window、document、别的元素）
@@ -128,23 +128,45 @@ function makeCtx(life, { el, params, shell }) {
     },
     stream(path, onData, { onOpen, onError } = {}) {
       if (life.dead) return () => {};
-      let stopped = false;
-      const es = new EventSource(streamURL(path));
-      es.onmessage = e => {
-        if (stopped || life.dead) return;
-        let d;
-        try { d = JSON.parse(e.data); } catch { d = e.data; }
-        try { onData(d, e); } catch (x) { reportError(x); }
-      };
-      es.onopen = e => {
-        if (stopped || life.dead || !onOpen) return;
-        try { onOpen(e); } catch (x) { reportError(x); }
-      };
-      es.onerror = e => {
-        if (stopped || life.dead || !onError) return;
-        try { onError(e, es); } catch (x) { reportError(x); }
-      };
-      const stop = own(() => { stopped = true; es.onopen = es.onmessage = es.onerror = null; es.close(); life.cleanups.delete(stop); });
+      let es, retry = 0, delay = 1000, notice = null;
+      function clearNotice() {
+        notice?.dismiss();
+        notice = null;
+      }
+      function connect() {
+        es = new EventSource(streamURL(path));
+        es.onmessage = e => {
+          let d;
+          try { d = JSON.parse(e.data); } catch { d = e.data; }
+          call(() => onData(d, e));
+        };
+        es.onopen = e => {
+          delay = 1000;
+          clearNotice();
+          if (onOpen) call(() => onOpen(e));
+        };
+        es.onerror = e => {
+          // 普通断线由浏览器重连。代理返回 502 等响应时流会彻底关闭，需另建连接。
+          if (es.readyState === EventSource.CLOSED) {
+            closeStream();
+            retry = setTimeout(connect, delay);
+            delay = Math.min(delay * 2, 30000);
+            notice ??= opts.onStreamRetry?.();
+          }
+          if (onError) call(() => onError(e, es));
+        };
+      }
+      function closeStream() {
+        es.onopen = es.onmessage = es.onerror = null;
+        es.close();
+      }
+      connect();
+      const stop = own(() => {
+        clearTimeout(retry);
+        closeStream();
+        clearNotice();
+        life.cleanups.delete(stop);
+      });
       return stop;
     },
     timer(fn, ms) {
@@ -552,6 +574,7 @@ export function watchRefresh() {
  * 启动路由，main.js 调一次。o：
  *   el        页面容器（每装一页在里面放一个 .pg）
  *   routes    [{ path: "/inst/:name/:tab", page: () => import("../pages/inst/index.js") }]，参数段写 :名字，可省的写 :名字?
+ *   onStreamRetry 日志流关闭后开始重试时显示提示，返回带 dismiss() 的对象，重连或离开时收起。
  *   aliases   旧地址对照表 [{ from: "/instances", to: "/" }]，from 的写法同 routes，to 是地址或 (params) => 地址；转的时候不留历史
  *   fallback  哪条都不认的地址去哪
  *   shell     交给每一页的 ctx.shell

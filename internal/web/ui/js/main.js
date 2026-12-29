@@ -154,6 +154,7 @@ function startApp() {
 
   router.start({
     el: pages,
+    onStreamRetry: () => toast("无法获取实时日志，正在自动重试", { pinned: true }),
     // 阶段 3 到 6 并行开发：各阶段的路由和旧地址只加在自己的分区里（docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节）
     routes: [
       { path: "/", page: () => import("./pages/home/index.js") },
