@@ -5496,6 +5496,19 @@ function handler(state, ui, portOf) {
       if (p === "/api/mcversions") {
         const core = String(u.searchParams.get("core") || "vanilla").toLowerCase();
         const snaps = u.searchParams.get("snapshots") === "1" && (core === "vanilla" || !u.searchParams.get("core"));
+        if (core === state.stage3.versionFailure) {
+          if (core === "vanilla") {
+            const hint = "请检查网络，或在「设置 → 下载与网络」切换下载源";
+            const cause = "manifest.example.invalid: HTTP 404";
+            return err(res, 502, "获取 Minecraft 版本清单失败: " + cause, hint, {
+              safeSummary: true, errorMsg: { id: "versions.fetch", args: { error: cause } }, hintMsg: { id: "versions.advice" },
+            });
+          }
+          const cause = "versions.example.invalid: HTTP 404";
+          return err(res, 502, `获取 ${core} 版本列表失败: ${cause}`, undefined, {
+            safeSummary: false, errorMsg: { id: "versions.list", args: { core, error: cause } },
+          });
+        }
         if (core === "velocity") {
           return ok(res, ["4.3.2-SNAPSHOT", "3.4.0-SNAPSHOT", "3.3.0-SNAPSHOT"].map((id, i) => ({ id, type: "release", latest: i === 0, order: i + 1 })));
         }
@@ -6672,6 +6685,7 @@ function stage3MockState(state, b) {
     stage3InitState(state);
     return;
   }
+  if ("versionFailure" in b) s.versionFailure = b.versionFailure; // 指定核心的版本列表返回 502，清空后可重试
   if (b.ramMb != null) s.ramMb = +b.ramMb;
   if (b.availMb != null) s.availMb = +b.availMb;
   if ("capMb" in b) s.capMb = b.capMb == null ? null : +b.capMb;

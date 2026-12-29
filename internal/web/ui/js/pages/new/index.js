@@ -4,7 +4,7 @@
 
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
-import { h } from "../../core/dom.js";
+import { h, tr } from "../../core/dom.js";
 import { cloudEligible, localOnly } from "../../core/env.js";
 import { openLink } from "../../core/host.js";
 import { go } from "../../core/router.js";
@@ -43,16 +43,17 @@ import { createDraftCheck, handOffCart, submitTask } from "../../parts/create/su
 import { wizardContext } from "../../parts/create/reauth.js";
 import { createWhoBar } from "../../parts/create/whitelist-chips.js";
 
+export const packs = ["create", "install"];
 export const styles = ["pages/new.css", ...memStyles, ...cartStyles, ...netStyles];
 
 const EULA_URL = "https://aka.ms/MinecraftEULA";
 const DEFAULT_MOTD = "MineDeck 开服 · 一起来玩";
 
 const ALT_LINKS = [
-  { href: "#/import/modpack", ic: "package", label: "导入整合包", lanTip: "importModpack" },
-  { href: "#/import/map", ic: "map", label: "导入地图存档" },
-  { href: "#/import/transfer", ic: "archiveRestore", label: "导入交接包" },
-  { href: "#/import/adopt", ic: "folderInput", label: "接管本地服" },
+  { href: "#/import/modpack", ic: "package", get label() { return tr("create.importPack", "导入整合包"); }, lanTip: "importModpack" },
+  { href: "#/import/map", ic: "map", get label() { return tr("create.importWorld", "导入地图存档"); } },
+  { href: "#/import/transfer", ic: "archiveRestore", get label() { return tr("create.importTransfer", "导入交接包"); } },
+  { href: "#/import/adopt", ic: "folderInput", get label() { return tr("create.adopt", "接管本地服"); } },
 ];
 
 function memInfoFromApp(info) {
@@ -146,7 +147,7 @@ export function mount(ctx) {
   // 只在这一步出现；点它去「设置 → 云服务器」。淡色文字链接用共用的 k-link 样式。
   // 定义放在 ctx.sub(appInfo) 之前：订阅已有值时会马上回调一次，不能引用还没初始化的 const
   const cloudLinkEl = h("a", { class: "k-link s3-cloudlink", href: "#/settings/cloud", hidden: true },
-    h("span", { text: "不想在本机开服？不妨看看云服务器！" }),
+    h("span", { text: tr("create.cloud", "不想在本机开服？不妨看看云服务器！") }),
     h("span", { class: "s3-cloudlink-ic", html: icon("arrowRight") }),
   );
   const paintCloudLink = () => { cloudLinkEl.hidden = !(st.stepId === "core" && cloudEligible()); };
@@ -197,7 +198,7 @@ export function mount(ctx) {
     } else if (mcRes.status === "rejected" && !isLeft(mcRes.reason)) {
       memInfo = { ...memInfo, loadFailed: true };
       if (memGrid) memGrid.setMemInfo(memInfo);
-      toastErr("读取系统内存信息失败", mcRes.reason);
+      toastErr(tr("create.memoryFailed", "读取系统内存信息失败"), mcRes.reason);
     }
     if (portRes.status === "fulfilled" && portRes.value && !st.portTouched && !st.port) {
       st.port = String(portRes.value.port || 25565);
@@ -254,10 +255,10 @@ export function mount(ctx) {
     if (st.stepId === "core") {
       if (st.verLoading) {
         nextDisabled = true;
-        nextWhy = "正在加载版本列表";
+        nextWhy = tr("create.loadingVersion", "正在加载版本列表");
       } else if (!st.mc) {
         nextDisabled = true;
-        nextWhy = "请先选择游戏版本";
+        nextWhy = tr("create.versionRequired", "请先选择游戏版本");
       }
     } else if (st.stepId === "cart" && cartBusy) {
       nextDisabled = true;
@@ -284,7 +285,7 @@ export function mount(ctx) {
 
     ctx.shell?.setWizard({
       back: {
-        label: "上一步",
+        label: tr("create.back", "上一步"),
         icon: true,
         disabled: st.submitting,
         onClick: () => {
@@ -294,7 +295,7 @@ export function mount(ctx) {
         },
       },
       next: {
-        label: isLast ? (st.submitting ? "正在创建…" : "创建服务器") : "下一步",
+        label: isLast ? (st.submitting ? "正在创建…" : "创建服务器") : tr("create.next", "下一步"),
         icon: !isLast,
         disabled: nextDisabled,
         why: nextWhy,
@@ -375,7 +376,7 @@ export function mount(ctx) {
   }
 
   function renderCoreStep() {
-    qEl.textContent = "选择核心以进行下一步";
+    qEl.textContent = tr("create.choose", "选择核心以进行下一步");
     qEl.classList.remove("has-sub");
     qsubEl.hidden = true;
 
