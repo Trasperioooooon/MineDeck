@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN" data-scheme="craft" data-theme="light" data-accent="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>MineDeck 安卓端 · 本机开服交互草图</title>
+  <link rel="icon" href="../../internal/web/ui/img/logo-32.png">
+  <link rel="stylesheet" href="../../internal/web/ui/fonts/fonts.css">
+  <link rel="stylesheet" href="../../internal/web/ui/themes.css">
+  <link rel="stylesheet" href="../../internal/web/ui/styles/tokens.css">
+  <link rel="stylesheet" href="mobile.css">
+  <link rel="stylesheet" href="mobile-host.css">
+  <script src="kit.js"></script>
+  <script src="pixel16.js"></script>
+  <script src="wordmark.js"></script>
+  <script src="mobile-corners.js"></script>
+  <script defer src="mobile-host.js"></script>
+  <script defer src="mobile.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <img width="32" height="32" src="../../internal/web/ui/img/logo-32.png" alt="">
+      <div><h1>MineDeck 安卓端</h1><small>本机开服 · 交互草图</small></div>
+    </div>
+    <nav id="scenes" class="segments" aria-label="草图场景">
+      <button data-scene="home">总览</button>
+      <button data-scene="first"><span>首次</span>开服</button>
+      <button data-scene="power">后台<span>运行</span></button>
+      <button data-scene="export"><span>存档</span>导出</button>
+      <button data-scene="issues">异常<span>处理</span></button>
+    </nav>
+    <div class="tools">
+      <button id="larger" aria-label="放大文字" aria-pressed="false">A<span class="aa">A</span></button>
+      <button id="reset" aria-label="重置场景"><i data-ic="refresh"></i><span>重置</span></button>
+      <button id="mode" aria-label="切换明暗"><i data-ic="moon"></i></button>
+    </div>
+  </header>
+  <nav class="picker" aria-label="切换预览"></nav>
+  <main id="board">
+    <noscript>请启用 JavaScript 查看草图。</noscript>
+  </main>
+  <footer class="legend">示例数据<span>每台预览可独立操作</span><span>不会开服、修改系统设置或写入文件</span></footer>
+  <template id="device">
+    <article class="phone"><div class="display">
+      <div class="system" aria-hidden="true">
+        <b>9:41</b><span class="lens"></span>
+        <span><i data-ic="wifi"></i><i class="signal"></i><i class="battery"></i></span>
+      </div>
+      <div class="screen"></div>
+      <div class="gesture" aria-hidden="true"></div>
+    </div></article>
+  </template>
+</body>
+</html>

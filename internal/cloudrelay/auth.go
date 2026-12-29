@@ -26,6 +26,14 @@ func (*BadPasswordError) Unwrap() error { return ErrBadPassword }
 
 type RateLimitedError struct{ RetryAfter string }
 
+// StatusError 供客户端区分管理入口不匹配、登录未开放与网络故障。
+type StatusError struct {
+	Status    int
+	operation string
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("%s，HTTP %d", e.operation, e.Status) }
+
 func (*RateLimitedError) Error() string { return "云服务器限制了登录频率" }
 
 // ParseRetryAfter 区分缺失或无效的值和有效但已经到期的等待时间。
@@ -95,7 +103,7 @@ func Probe(ctx context.Context, t Target) (ProbeResult, error) {
 		}
 		fallthrough
 	default:
-		return ProbeResult{}, fmt.Errorf("登录探测失败，HTTP %d", res.StatusCode)
+		return ProbeResult{}, &StatusError{Status: res.StatusCode, operation: "登录探测失败"}
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, probeBodyLimit+1))
 	if err != nil {
@@ -146,7 +154,7 @@ func Login(ctx context.Context, t Target, password string) (*Session, error) {
 		return nil, &RateLimitedError{RetryAfter: res.Header.Get("Retry-After")}
 	case http.StatusOK:
 	default:
-		return nil, fmt.Errorf("云服务器登录失败，HTTP %d", res.StatusCode)
+		return nil, &StatusError{Status: res.StatusCode, operation: "云服务器登录失败"}
 	}
 	s := &Session{target: t}
 	s.updateCookies(req.URL, res.Cookies(), time.Now())
