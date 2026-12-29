@@ -27,11 +27,16 @@ home.online,count
 home.servers,count
 home.notices.tally,count
 home.notices.summary,count
+home.notices.moreSummary,count
 home.notices.active,count
 home.notices.attention,count
 home.notices.endedCount,count
 home.notices.alerts,count
+home.notices.pending,count
 card.seconds,seconds
+card.stopPlayers,count
+card.pending,count
+card.pendingTip,count
 card.online,count
 server.minutes,minutes
 server.totalZero,hours
