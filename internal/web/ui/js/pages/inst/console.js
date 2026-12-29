@@ -5,8 +5,8 @@
 // - 终端内本地诊断横幅（GET .../diag，页头已有启动失败提示时过滤 start-failed；javaBroken 给「重新下载 Java」，coreBroken 给「重新安装核心」）；
 // - 命令行（停服灰掉不能输入，支持 Tab/上下键命令与在线玩家补全、历史翻页、T / / 全局聚焦）。
 
-import { isLeft, streamURL } from "../../core/api.js";
-import { h, viewH, viewW, zoomK } from "../../core/dom.js";
+import { ApiError, isLeft, streamURL } from "../../core/api.js";
+import { h, language, msgText, tr, viewH, viewW, zoomK } from "../../core/dom.js";
 import { env, localOnly } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
 import { copyText } from "../../kit/copy.js";
@@ -16,9 +16,10 @@ import { attachVScroll } from "../../kit/scroll.js";
 import { createSeg } from "../../kit/seg.js";
 import { createStepper } from "../../kit/stepper.js";
 import { createSwitch } from "../../kit/switch.js";
+import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
-import { readStorage, writeStorage } from "../../parts/inst-util.js";
+import { copyLogSelection, readStorage, rememberLogPosition, setLogText, writeStorage } from "../../parts/inst-util.js";
 import { openReinstallCoreDialog, reinstallWhyOf } from "../../parts/reinstall-core-dialog.js";
 import { createCaseBanner } from "./console-case.js";
 
@@ -53,14 +54,12 @@ function lineClass(line) {
   return "";
 }
 
-function makeLineEl(raw) {
-  const expanded = raw.length > 0 && raw.charCodeAt(0) === 1;
-  const text = expanded ? raw.slice(1) : raw;
+function makeLineEl(item) {
   const el = document.createElement("div");
-  el.className = expanded ? "in-ln lv-err xp" : ("in-ln " + lineClass(text)).trim();
-  if (expanded) el.setAttribute("data-tip", "已按外层异常堆栈补全省略帧");
-  el.textContent = text;
-  return { el, text };
+  el.className = item.expanded ? "in-ln lv-err xp" : ("in-ln " + lineClass(item.text)).trim();
+  if (item.expanded) el.setAttribute("data-tip", tr("console.expanded", "已按外层异常堆栈补全省略帧"));
+  setLogText(el, item.text, item.display ?? item.text);
+  return el;
 }
 
 function loadCmdHistory(name) {
@@ -97,7 +96,12 @@ export function mountConsole(ctx, shell) {
   let encoding = (inst && inst.consoleEncoding) || "auto";
   let autoScroll = true;
   let filterQ = "";
-  const lines = []; // { el, text }
+  // 过滤、复制、行分类和玩家事件只读 text。display 仅供渲染。
+  const lines = [];
+  const translate = language && language.lang !== "zh-CN";
+  const byIndex = new Map();
+  const updates = new Set();
+  let streamIndex = 0;
   let visibleCount = 0;
   let pendingRaw = [];
   let flushRaf = 0;
@@ -123,16 +127,16 @@ export function mountConsole(ctx, shell) {
   const aaBtn = h("button", {
     type: "button",
     class: "k-btn-ico",
-    "aria-label": "字号和编码",
+    "aria-label": tr("console.font", "字号和编码"),
     "aria-expanded": "false",
-    "data-tip": "字号和编码",
+    "data-tip": tr("console.fontTip", "字号和编码"),
     html: icon("textSize"),
   });
   const copyBtn = h("button", {
     type: "button",
     class: "k-btn-ico",
-    "aria-label": "复制全部日志",
-    "data-tip": "复制全部",
+    "aria-label": tr("console.copyTip", "复制全部日志"),
+    "data-tip": tr("console.copy", "复制全部"),
     html: icon("copy"),
     onclick: () => {
       const full = lines.map(x => x.text).join("\n");
@@ -142,8 +146,8 @@ export function mountConsole(ctx, shell) {
   const exportBtn = h("button", {
     type: "button",
     class: "k-btn-ico",
-    "aria-label": "导出为 TXT",
-    "data-tip": "导出为 TXT",
+    "aria-label": tr("console.exportTip", "导出为 TXT"),
+    "data-tip": tr("console.export", "导出为 TXT"),
     html: icon("download"),
     onclick: () => {
       const a = h("a", {
@@ -162,7 +166,7 @@ export function mountConsole(ctx, shell) {
         await ctx.api.post(`/api/instances/${encName}/opendir?sub=${encodeURIComponent(sub)}`);
       } catch (e) {
         if (isLeft(e)) throw e;
-        toastErr("无法打开文件夹", e);
+        toastErr(tr("console.folderFailed", "无法打开文件夹"), e);
       }
     });
   }
@@ -173,16 +177,16 @@ export function mountConsole(ctx, shell) {
     : h("button", {
         type: "button",
         class: "k-btn-ico",
-        "aria-label": "打开崩溃报告文件夹",
-        "data-tip": "打开崩溃报告文件夹",
+        "aria-label": tr("console.crashTip", "打开崩溃报告文件夹"),
+        "data-tip": tr("console.crash", "打开崩溃报告文件夹"),
         html: icon("warn"),
         onclick: () => openSubDir("crash-reports"),
       });
   const logsDirBtn = env.isLinux ? null : h("button", {
     type: "button",
     class: "k-btn-ico",
-    "aria-label": "打开日志文件夹",
-    "data-tip": "打开日志文件夹",
+    "aria-label": tr("console.logsTip", "打开日志文件夹"),
+    "data-tip": tr("console.logs", "打开日志文件夹"),
     html: icon("folder"),
     onclick: () => openSubDir("logs"),
   });
@@ -194,14 +198,14 @@ export function mountConsole(ctx, shell) {
       if (logsDirBtn) logsDirBtn.remove();
       return;
     }
-    const why = local ? "" : "仅支持在运行 MineDeck 的电脑上打开文件夹";
+    const why = local ? "" : tr("console.local", "仅支持在运行 MineDeck 的电脑上打开文件夹");
     if (crashDirBtn) setHold(crashDirBtn, why);
     if (logsDirBtn) setHold(logsDirBtn, why);
   }
   syncLocalButtons();
 
   const autoSw = createSwitch({
-    label: "自动滚动",
+    label: tr("console.scroll", "自动滚动"),
     checked: autoScroll,
     className: "in-ctb-sw",
     onChange: on => {
@@ -213,9 +217,9 @@ export function mountConsole(ctx, shell) {
 
   const searchField = createField({
     variant: "search",
-    placeholder: "过滤日志",
-    ariaLabel: "过滤控制台日志",
-    tip: "如 ERROR / 玩家名",
+    placeholder: tr("console.filter", "过滤日志"),
+    ariaLabel: tr("console.filterAria", "过滤控制台日志"),
+    tip: tr("console.placeholder", "如 ERROR / 玩家名"),
     debounce: 0,
     onInput: val => {
       filterQ = val;
@@ -227,6 +231,9 @@ export function mountConsole(ctx, shell) {
     },
   });
   searchField.el.classList.add("in-cs");
+  const clear = searchField.el.querySelector(".k-search-clear");
+  clear.setAttribute("aria-label", tr("home.clear", "清空搜索"));
+  setTip(clear, tr("home.clearTip", "清空"));
   searchField.input.addEventListener("keydown", e => {
     if (e.key === "Escape" && searchField.value) {
       e.preventDefault();
@@ -260,7 +267,7 @@ export function mountConsole(ctx, shell) {
     onPaint: () => stickBottom(),
   });
   const filler = h("span", { class: "in-ofill", "aria-hidden": "true" });
-  const outEl = h("div", { class: "in-out", role: "log", "aria-live": "off" }, filler);
+  const outEl = h("div", { class: "in-out", role: "log", "aria-live": "off", oncopy: copyLogSelection }, filler);
   outEl.style.fontSize = `${fontSize}px`;
   const nomatchEl = h("div", { class: "in-nomatch", hidden: true });
   const olw = h("div", { class: "in-olw" }, outEl, nomatchEl);
@@ -270,13 +277,13 @@ export function mountConsole(ctx, shell) {
     type: "text",
     autocomplete: "off",
     spellcheck: "false",
-    "aria-label": "控制台命令输入框",
+    "aria-label": tr("console.command", "控制台命令输入框"),
   });
   const sendBtn = h("button", {
     type: "button",
     class: "in-snd",
-    "aria-label": "发送命令",
-    "data-tip": "发送",
+    "aria-label": tr("console.sendTip", "发送命令"),
+    "data-tip": tr("console.send", "发送"),
     html: icon("arrowRight"),
   });
   const cinBar = h("div", { class: "in-cin" },
@@ -344,7 +351,7 @@ export function mountConsole(ctx, shell) {
       if (ok) visibleCount++;
     }
     if (q && visibleCount === 0) {
-      nomatchEl.textContent = `没有包含「${filterQ.trim()}」的日志`;
+      nomatchEl.textContent = tr("console.noMatch", "没有包含「{query}」的日志", { query: filterQ.trim() });
       nomatchEl.hidden = false;
     } else {
       nomatchEl.hidden = true;
@@ -354,7 +361,7 @@ export function mountConsole(ctx, shell) {
 
   function flushPendingLines() {
     flushRaf = 0;
-    if ((!pendingRaw.length && !replaceHistory) || !outEl.isConnected) {
+    if ((!pendingRaw.length && !updates.size && !replaceHistory) || !outEl.isConnected) {
       pendingRaw.length = 0;
       return;
     }
@@ -363,6 +370,10 @@ export function mountConsole(ctx, shell) {
       lines.length = 0;
       visibleCount = 0;
     }
+    const restore = !autoScroll && restoreTop === null && (updates.size || lines.length + pendingRaw.length > MAX_LINES)
+      ? rememberLogPosition(outEl) : null;
+    for (const item of updates) setLogText(item.el, item.text, item.display);
+    updates.clear();
     const batch = pendingRaw;
     pendingRaw = [];
     const q = filterQ.trim().toLowerCase();
@@ -370,20 +381,21 @@ export function mountConsole(ctx, shell) {
     let playersChanged = false;
 
     for (let i = 0; i < batch.length; i++) {
-      const entry = batch[i];
-      const item = makeLineEl(entry.raw);
+      const item = batch[i];
+      item.el = makeLineEl(item);
       const ok = !q || item.text.toLowerCase().includes(q);
       if (!ok) item.el.hidden = true;
       else visibleCount++;
       lines.push(item);
       frag.appendChild(item.el);
-      if (entry.live && updatePlayersFromLine(item.text)) playersChanged = true;
+      if (item.live && updatePlayersFromLine(item.text)) playersChanged = true;
     }
 
     if (lines.length > MAX_LINES) {
       const dropped = lines.splice(0, lines.length - MAX_LINES);
       for (let i = 0; i < dropped.length; i++) {
         if (!dropped[i].el.hidden) visibleCount = Math.max(0, visibleCount - 1);
+        byIndex.delete(dropped[i].index);
         dropped[i].el.remove();
       }
     }
@@ -393,20 +405,56 @@ export function mountConsole(ctx, shell) {
       replaceHistory = false;
     } else outEl.appendChild(frag);
     if (q && visibleCount === 0) {
-      nomatchEl.textContent = `没有包含「${filterQ.trim()}」的日志`;
+      nomatchEl.textContent = tr("console.noMatch", "没有包含「{query}」的日志", { query: filterQ.trim() });
       nomatchEl.hidden = false;
     } else {
       nomatchEl.hidden = true;
+    }
+    if (restore) {
+      restore();
+      programScrollTop = outEl.scrollTop;
     }
     stickBottom();
     if (playersChanged && document.activeElement === cmdInput) updateSugg();
   }
 
-  function pushLine(raw, live = false) {
-    pendingRaw.push({ raw: String(raw ?? ""), live: !!live });
-    if (!flushRaf) {
-      flushRaf = requestAnimationFrame(flushPendingLines);
+  // 只给本次 SSE 连接的默认事件编号。前端追加的 Java 检查结果不占用序号。
+  function pushLine(raw, live = false, index = null, display) {
+    const expanded = raw.charCodeAt(0) === 1;
+    const item = { text: expanded ? raw.slice(1) : raw, expanded, live, index, display };
+    if (translate && index !== null) byIndex.set(index, item);
+    pendingRaw.push(item);
+    if (!flushRaf) flushRaf = requestAnimationFrame(flushPendingLines);
+  }
+
+  function lineMessage(data) {
+    const item = byIndex.get(data?.index);
+    if (!item || !data.msg) return;
+    const display = msgText(data.msg, item.text);
+    if ((item.display ?? item.text) === display) return;
+    item.display = display;
+    // 同帧抵达时只建一次节点。晚到的消息按帧合并，就地改字并一次性恢复阅读位置。
+    if (item.el) {
+      updates.add(item);
+      if (!flushRaf) flushRaf = requestAnimationFrame(flushPendingLines);
     }
+  }
+
+  // 命令输入框必须保持单行。只有完整译文放不下时才用短版，占位文字不参与命令解析。
+  const measure = translate ? document.createElement("canvas").getContext("2d") : null;
+  function fitCommandHint() {
+    const stopped = cmdInput.disabled;
+    const full = stopped ? tr("console.stopped", "开服后才能发命令") : tr("console.example", "如 op 玩家名 / say 大家好");
+    let compact = false;
+    if (measure && cmdInput.clientWidth) {
+      const style = getComputedStyle(cmdInput);
+      measure.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
+      compact = measure.measureText(full).width > cmdInput.clientWidth;
+    }
+    cmdInput.placeholder = !compact ? full : stopped
+      ? tr("console.stoppedShort", "开服后才能发命令")
+      : tr("console.exampleShort", "如 op 玩家名 / say 大家好");
+    cinBar.setAttribute("data-tip", stopped ? (compact ? full : "") : tr("console.shortcut", "无补全候选：上下键切换历史 · 回车发送\n有补全候选：上下键选择 · Tab 补全 · Esc 关闭 · 选中后回车应用，未选中回车仍发送\n按 T 或 / 聚焦"));
   }
 
   function syncStoppedState() {
@@ -414,8 +462,7 @@ export function mountConsole(ctx, shell) {
     cinBar.classList.toggle("is-off", stopped);
     cmdInput.disabled = stopped;
     sendBtn.disabled = stopped;
-    cmdInput.placeholder = stopped ? "开服后才能发命令" : "如 op 玩家名 / say 大家好";
-    cinBar.setAttribute("data-tip", stopped ? "" : "无补全候选：上下键切换历史 · 回车发送\n有补全候选：上下键选择 · Tab 补全 · Esc 关闭 · 选中后回车应用，未选中回车仍发送\n按 T 或 / 聚焦");
+    fitCommandHint();
     if (stopped) closeSugg();
   }
   syncStoppedState();
@@ -441,18 +488,18 @@ export function mountConsole(ctx, shell) {
       btn.classList.add("is-busy");
       btn.replaceChildren(h("span", { html: icon(ic, ic === "spinner" ? "k-spin" : "") }).firstElementChild, document.createTextNode(txt));
     };
-    setBtn("spinner", "正在重新下载…");
+    setBtn("spinner", tr("console.javaDownloading", "正在重新下载…"));
     try {
       const res = await ctx.api.post("/api/javas/redownload", { major });
       const tid = res && res.taskId;
-      if (!tid) throw new Error("未返回任务编号");
+      if (!tid) throw Object.assign(new Error(tr("console.noTaskId", "未返回任务编号")), { safeSummary: true });
       for (;;) {
         const snap = await ctx.api.get(`/api/tasks/${encodeURIComponent(tid)}`);
         if (snap && Array.isArray(snap.steps) && snap.steps[1] && snap.steps[1].status === "running") {
-          setBtn("spinner", "正在检查…");
+          setBtn("spinner", tr("console.javaChecking", "正在检查…"));
         }
         if (snap && snap.ended) {
-          if (snap.error) throw new Error(snap.error);
+          if (snap.error) throw new ApiError({ raw: snap.error, fields: { errorMsg: snap.errorMsg } });
           break;
         }
         await ctx.wait(new Promise(r => setTimeout(r, 400)));
@@ -460,16 +507,18 @@ export function mountConsole(ctx, shell) {
       javaRedlBusy = false;
       diagClosed = true;
       renderDiag();
-      pushLine(`[MineDeck] Java ${major} 已重新下载并通过检查，现可启动服务器`);
+      // 这一行是界面生成的。与服务器发来的行一样，筛选和复制保留原文。
+      pushLine(`[MineDeck] Java ${major} 已重新下载并通过检查，现可启动服务器`, false, null,
+        tr("console.javaReady", "[MineDeck] Java {major} 已重新下载并通过检查，现可启动服务器", { major: String(major) }));
       shell.refreshNoWait();
     } catch (e) {
       javaRedlBusy = false;
       if (isLeft(e)) return;
-      toastErr(`重新下载 Java ${major} 失败`, e);
+      toastErr(tr("console.javaFailed", "重新下载 Java {major} 失败", { major: String(major) }), e);
       if (btn.isConnected) {
         btn.disabled = false;
         btn.classList.remove("is-busy");
-        btn.replaceChildren(h("span", { html: icon("download") }).firstElementChild, document.createTextNode(`重新下载 Java ${major}`));
+        btn.replaceChildren(h("span", { html: icon("download") }).firstElementChild, document.createTextNode(tr("console.downloadJava", "重新下载 Java {major}", { major: String(major) })));
       }
     }
   }
@@ -507,9 +556,9 @@ export function mountConsole(ctx, shell) {
       type: "button",
       class: "in-dgm",
       "aria-expanded": String(diagOpen),
-      "data-tip": "查看详情与修复建议",
+      "data-tip": tr("console.details", "查看详情与修复建议"),
       onclick: toggleExpand,
-    }, document.createTextNode("修复建议"), h("span", { html: icon("chevronDown") }).firstElementChild);
+    }, document.createTextNode(tr("console.fixes", "修复建议")), h("span", { html: icon("chevronDown") }).firstElementChild);
 
     jbBtn = null;
     if (jbMajor > 0) {
@@ -517,7 +566,7 @@ export function mountConsole(ctx, shell) {
         type: "button",
         class: "in-dga in-dgj",
         onclick: () => ctx.run(() => redownloadBrokenJava(jbMajor, jbBtn)),
-      }, h("span", { html: icon("download") }).firstElementChild, document.createTextNode(`重新下载 Java ${jbMajor}`));
+      }, h("span", { html: icon("download") }).firstElementChild, document.createTextNode(tr("console.downloadJava", "重新下载 Java {major}", { major: String(jbMajor) })));
       syncJbBtn();
     }
 
@@ -527,21 +576,21 @@ export function mountConsole(ctx, shell) {
           type: "button",
           class: "in-dga in-dgj in-dgr",
           onclick: () => ctx.run(() => openReinstallCoreDialog(ctx, inst)),
-        }, h("span", { html: icon("refresh") }).firstElementChild, document.createTextNode("重新安装核心"))
+        }, h("span", { html: icon("refresh") }).firstElementChild, document.createTextNode(tr("console.reinstall", "重新安装核心")))
       : null;
     syncRcBtn();
 
     const head = h("div", { class: "in-dgh" },
-      h("span", { class: "in-dgi", "data-tip": "由本地规则离线分析，未联网", html: icon("warn") }),
+      h("span", { class: "in-dgi", "data-tip": tr("console.localRules", "由本地规则离线分析，未联网"), html: icon("warn") }),
       h("div", { class: "in-dgt" },
-        h("b", { text: top.title || "检测到异常" }),
-        h("span", { text: top.summary || "" }),
+        h("b", { text: msgText(top.titleMsg, top.title) || tr("console.abnormal", "检测到异常") }),
+        h("span", { text: msgText(top.summaryMsg, top.summary) || "" }),
       ),
       n > 1 ? h("button", {
         type: "button",
         class: "in-dgk",
-        "data-tip": `共检测到 ${n} 个问题`,
-        text: `+${n - 1}`,
+        "data-tip": tr("console.issues", "共检测到 {count} 个问题", { count: n }),
+        text: tr("console.moreIssues", "+{remaining}", { remaining: n - 1 }),
         onclick: toggleExpand,
       }) : null,
       moreBtn,
@@ -555,12 +604,12 @@ export function mountConsole(ctx, shell) {
             ctx.shell.analyze(instName);
           }
         },
-      }, h("span", { html: icon("sparkle") }).firstElementChild, document.createTextNode("让 AI 分析")) : null,
+      }, h("span", { html: icon("sparkle") }).firstElementChild, document.createTextNode(tr("console.ai", "让 AI 分析"))) : null,
       h("button", {
         type: "button",
         class: "in-dgx",
-        "aria-label": "忽略本次提示",
-        "data-tip": "忽略本次提示",
+        "aria-label": tr("console.ignore", "忽略本次提示"),
+        "data-tip": tr("console.ignoreTip", "忽略本次提示"),
         html: icon("x"),
         onclick: () => {
           diagClosed = true;
@@ -574,16 +623,16 @@ export function mountConsole(ctx, shell) {
     findings.forEach((f, idx) => {
       const fNode = h("div", { class: "in-dgf" },
         idx > 0 ? h("div", { class: "in-dgf-t" },
-          h("span", { text: f.title || "" }),
-          (f.severity === "warn" || f.warn) ? h("span", { class: "in-dgf-tag", text: "提醒" }) : null,
+          h("span", { text: msgText(f.titleMsg, f.title) || "" }),
+          (f.severity === "warn" || f.warn) ? h("span", { class: "in-dgf-tag", text: tr("console.notice", "提醒") }) : null,
         ) : null,
-        h("div", { text: f.summary || "" }),
+        h("div", { text: msgText(f.summaryMsg, f.summary) || "" }),
         Array.isArray(f.details) && f.details.length
-          ? h("ul", null, ...f.details.map(d => h("li", { text: d })))
+          ? h("ul", null, ...f.details.map((d, i) => h("li", { text: msgText(f.detailsMsg?.[i], d) })))
           : null,
-        Array.isArray(f.fixes) && f.fixes.length ? h("div", { class: "in-dgf-fx", text: "修复步骤" }) : null,
+        Array.isArray(f.fixes) && f.fixes.length ? h("div", { class: "in-dgf-fx", text: tr("console.steps", "修复步骤") }) : null,
         Array.isArray(f.fixes) && f.fixes.length
-          ? h("ol", null, ...f.fixes.map(d => h("li", { text: d })))
+          ? h("ol", null, ...f.fixes.map((d, i) => h("li", { text: msgText(f.fixesMsg?.[i], d) })))
           : null,
         Array.isArray(f.evidence) && f.evidence.length
           ? h("pre", { text: f.evidence.join("\n") })
@@ -625,49 +674,62 @@ export function mountConsole(ctx, shell) {
       min: 9,
       max: 22,
       step: 1,
-      label: "控制台字号",
+      label: tr("console.fontSizeLabel", "控制台字号"),
+      minusTip: translate ? tr("console.smaller", "减少控制台字号") : undefined,
+      plusTip: translate ? tr("console.larger", "增加控制台字号") : undefined,
+      hint: ({ min, max }) => tr("console.sizeRange", "请输入 {min}～{max} 之间的整数", { min, max }),
       format: v => `${v} px`,
       onChange: v => {
+        labelSizeInput();
         fontSize = v;
         writeStorage(FS_KEY, String(v));
         outEl.style.fontSize = `${v}px`;
         stickBottom();
       },
     });
+    // 步进器每次调整都会更新数值的提示，保持此处的读屏名称与提示一致。
+    function labelSizeInput() {
+      if (!translate) return;
+      const value = stp.el.querySelector('[role="button"]');
+      const label = tr("console.enterSize", "控制台字号，点击输入数值");
+      value.setAttribute("aria-label", label);
+      setTip(value, label);
+    }
+    labelSizeInput();
     stp.el.classList.add("in-cpop-ctrl");
 
     cpopSeg = createSeg({
       options: [
-        { value: "auto", label: "自动" },
+        { value: "auto", label: tr("console.autoEncoding", "自动") },
         { value: "utf-8", label: "UTF-8" },
         { value: "gbk", label: "GBK" },
       ],
       value: encoding,
-      label: "控制台编码",
+      label: tr("console.encodingLabel", "控制台编码"),
       onChange: v => {
         encoding = v;
         ctx.run(async () => {
           try {
             await ctx.api.put(`/api/instances/${encName}/settings`, { consoleEncoding: v });
-            toast("已保存编码设置，对后续输出生效");
+            toast(tr("console.encodingSaved", "已保存编码设置，对后续输出生效"));
             shell.refreshNoWait();
           } catch (e) {
             if (isLeft(e)) throw e;
-            toastErr("无法保存编码设置", e);
+            toastErr(tr("console.encodingFailed", "无法保存编码设置"), e);
           }
         });
       },
     });
     cpopSeg.el.classList.add("in-cpop-ctrl");
-    cpopSeg.el.setAttribute("data-tip", "保存至当前服务器设置，对后续输出生效；中文乱码时可切换为 GBK");
+    cpopSeg.el.setAttribute("data-tip", tr("console.encodingTip", "保存至当前服务器设置，对后续输出生效；中文乱码时可切换为 GBK"));
 
     cpop = h("div", {
       class: "in-cpop" + (reduced() ? "" : " is-enter"),
       role: "dialog",
-      "aria-label": "字号和编码",
+      "aria-label": tr("console.font", "字号和编码"),
     },
-      h("div", { class: "in-cpop-r" }, h("span", { text: "字号" }), stp.el),
-      h("div", { class: "in-cpop-r" }, h("span", { text: "编码" }), cpopSeg.el),
+      h("div", { class: "in-cpop-r" }, h("span", { text: tr("console.fontSize", "字号") }), stp.el),
+      h("div", { class: "in-cpop-r" }, h("span", { text: tr("console.encoding", "编码") }), cpopSeg.el),
     );
     document.body.appendChild(cpop);
 
@@ -777,7 +839,7 @@ export function mountConsole(ctx, shell) {
       await ctx.api.post(`/api/instances/${encName}/command`, { cmd: v });
     } catch (e) {
       if (isLeft(e)) return;
-      toastErr("无法发送命令", e);
+      toastErr(tr("console.sendFailed", "无法发送命令"), e);
     }
   }
 
@@ -838,8 +900,15 @@ export function mountConsole(ctx, shell) {
   // ---- 数据加载与 SSE ----
   let ro = null;
   if (typeof ResizeObserver === "function") {
-    ro = new ResizeObserver(stickBottom);
+    ro = new ResizeObserver(entries => {
+      if (entries.some(e => e.target === cmdInput)) fitCommandHint();
+      stickBottom();
+    });
     ro.observe(outEl);
+    if (measure) {
+      ro.observe(cmdInput);
+      document.fonts.ready.then(() => { if (cmdInput.isConnected) fitCommandHint(); });
+    }
   }
 
   // 连上以后先把历史从头放一遍，放完没有只能看「有一小段时间没来新行」。这一小段从连上才开始算：远程打开、电脑忙的时候连得慢，
@@ -865,9 +934,13 @@ export function mountConsole(ctx, shell) {
     const raw = typeof data === "string" ? data : (data && typeof data.line === "string" ? data.line : null);
     if (raw === null) return;
     if (!replayDone) armReplaySettle();
-    pushLine(raw, replayDone);
+    pushLine(raw, replayDone, streamIndex++);
   }, {
+    events: translate ? { lineMsg: lineMessage } : undefined,
     onOpen() {
+      streamIndex = 0;
+      byIndex.clear();
+      updates.clear();
       // 每次连上都会回放完整历史。旧行和新一批在同一帧替换，断线时仍可查看原文。
       if (opened) {
         pendingRaw.length = 0;
@@ -951,6 +1024,8 @@ export function mountConsole(ctx, shell) {
         flushRaf = 0;
       }
       pendingRaw.length = 0;
+      byIndex.clear();
+      updates.clear();
       closeCpop({ instant: true });
       if (ro) ro.disconnect();
       if (diagVScroll) diagVScroll.destroy();

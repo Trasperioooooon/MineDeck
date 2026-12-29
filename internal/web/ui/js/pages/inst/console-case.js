@@ -5,7 +5,7 @@
 // 点 × 收起，记录还在「···」→「故障记录…」里。
 
 import { isLeft } from "../../core/api.js";
-import { h } from "../../core/dom.js";
+import { h, language, msgText, tr } from "../../core/dom.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { CASES_CHANGED, openCaseShare } from "../../parts/case-share.js";
@@ -71,33 +71,35 @@ export function createCaseBanner(ctx, { name, slot, blocked, running, onPaint })
 
   function render(c) {
     const fixed = c.state === "fixed";
-    const how = c.fix || c.change || "";
-    const text = fixed ? [c.title, how].filter(Boolean).join("，") : how;
+    const title = msgText(c.titleMsg, c.title);
+    const how = msgText(c.fixMsg, c.fix) || msgText(c.changeMsg, c.change) || "";
+    const parts = [title, how].filter(Boolean);
+    const text = fixed ? (language?.formatList(parts, "，") ?? parts.join("，")) : how;
     const item = `/api/cases/${encodeURIComponent(c.id)}`;
     return h("div", { class: "in-dg " + (fixed ? "is-ok" : "is-warn"), role: "status", "data-case": c.id },
       h("div", { class: "in-dgh" },
         h("span", { class: "in-dgi", html: icon(fixed ? "check" : "clock") }),
         h("div", { class: "in-dgt", "data-tip": text || undefined },
-          h("b", { text: fixed ? "故障已解决" : `上次异常退出：${c.title}` }),
+          h("b", { text: fixed ? tr("console.incident.recovered", "故障已解决") : tr("console.incident.previous", "上次异常退出：{title}", { title }) }),
           h("span", { text })),
         fixed
           ? h("button", {
               type: "button",
               class: "in-dga",
-              onclick: () => act("无法打开故障报告", () => openCaseShare({ wait: ctx.wait, inst: name, id: c.id })),
-            }, h("span", { html: icon("share") }).firstElementChild, "查看并分享报告")
+              onclick: () => act(tr("console.incident.openFailed", "无法打开故障报告"), () => openCaseShare({ wait: ctx.wait, inst: name, id: c.id })),
+            }, h("span", { html: icon("share") }).firstElementChild, tr("console.incident.share", "查看并分享报告"))
           : h("button", {
               type: "button",
               class: "in-dga",
-              onclick: () => act("无法标记为已解决", () => ctx.api.post(`${item}/resolve`)),
-            }, h("span", { html: icon("check") }).firstElementChild, "标记为已解决"),
+              onclick: () => act(tr("console.incident.resolveFailed", "无法标记为已解决"), () => ctx.api.post(`${item}/resolve`)),
+            }, h("span", { html: icon("check") }).firstElementChild, tr("console.incident.resolve", "标记为已解决")),
         h("button", {
           type: "button",
           class: "in-dgx",
-          "aria-label": "收起",
-          "data-tip": "收起，可在「故障记录」中查看",
+          "aria-label": tr("console.incident.hide", "收起"),
+          "data-tip": tr("console.incident.hideTip", "收起，可在「故障记录」中查看"),
           html: icon("x"),
-          onclick: () => act("无法收起提示", () => ctx.api.post(`${item}/hide`)),
+          onclick: () => act(tr("console.incident.hideFailed", "无法收起提示"), () => ctx.api.post(`${item}/hide`)),
         })));
   }
 
