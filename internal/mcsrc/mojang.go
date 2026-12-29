@@ -3,7 +3,6 @@ package mcsrc
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
 	"minedeck/internal/errhint"
+	"minedeck/internal/msg"
 )
 
 const (
@@ -113,7 +113,7 @@ func getManifest(ctx context.Context) (*manifest, map[string]int, error) {
 	b, err := dl.FetchBytesChecked(ctx, URLPair(officialManifestURL), func(b []byte) error {
 		var got manifest
 		if json.Unmarshal(b, &got) != nil || len(got.Versions) == 0 {
-			return errors.New("清单解析失败")
+			return msg.Errorf("versions.parse", nil, "清单解析失败")
 		}
 		m = got
 		return nil
@@ -128,7 +128,7 @@ func getManifest(ctx context.Context) (*manifest, map[string]int, error) {
 		}
 	}
 	if err != nil {
-		return nil, nil, errhint.Wrap(fmt.Errorf("获取 Minecraft 版本清单失败: %w", err), mcsrcFetchHint)
+		return nil, nil, errhint.WrapMessage(msg.Errorf("versions.fetch", msg.Args{"error": msg.Cause(err)}, "获取 Minecraft 版本清单失败: %w", err), mcsrcFetchHint())
 	}
 	idx := indexVersions(&m)
 	maniData, maniIdx, maniAt = &m, idx, time.Now()
@@ -356,7 +356,7 @@ func GetVersionMeta(ctx context.Context, id string) (*VersionMeta, error) {
 	}
 	i, ok := idx[id]
 	if !ok {
-		return nil, fmt.Errorf("未知的 Minecraft 版本: %s", id)
+		return nil, msg.Errorf("versions.unknown", msg.Args{"version": msg.ID(id)}, "未知的 Minecraft 版本: %s", id)
 	}
 	entry := m.Versions[i]
 	var vj struct {
@@ -371,14 +371,14 @@ func GetVersionMeta(ctx context.Context, id string) (*VersionMeta, error) {
 		} `json:"downloads"`
 	}
 	if err := dl.FetchJSON(ctx, URLPair(entry.URL), &vj); err != nil {
-		return nil, errhint.Wrap(fmt.Errorf("获取版本 %s 元数据失败: %w", id, err), mcsrcFetchHint)
+		return nil, errhint.WrapMessage(msg.Errorf("versions.metadata", msg.Args{"version": msg.ID(id), "error": msg.Cause(err)}, "获取版本 %s 元数据失败: %w", id, err), mcsrcFetchHint())
 	}
 	major := vj.JavaVersion.MajorVersion
 	if major == 0 {
 		major = staticJavaFor(idx, id)
 	}
 	if vj.Downloads.Server.URL == "" {
-		return nil, fmt.Errorf("版本 %s 没有官方服务端", id)
+		return nil, msg.Errorf("versions.unavailable", msg.Args{"version": msg.ID(id)}, "版本 %s 没有官方服务端", id)
 	}
 	return &VersionMeta{
 		ID:         id,

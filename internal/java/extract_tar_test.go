@@ -27,6 +27,7 @@ import (
 	"minedeck/internal/diskguard"
 	"minedeck/internal/dl"
 	"minedeck/internal/dl/dltest"
+	"minedeck/internal/msg"
 )
 
 type tarFixtureEntry struct {
@@ -1342,7 +1343,7 @@ func TestVerifyExtractedSymlinksOnDiskDetectsTamperedEscape(t *testing.T) {
 	if err := os.Symlink(filepath.FromSlash("d1/d2/s1/../../outside_secret"), filepath.Join(dest, "escape")); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyExtractedSymlinksOnDisk("测试软链", dest); err == nil {
+	if err := verifyExtractedSymlinksOnDisk(&msg.Message{Text: "测试软链"}, dest); err == nil {
 		t.Fatal("磁盘侧兜底校验应识别多跳逃逸软链")
 	}
 }

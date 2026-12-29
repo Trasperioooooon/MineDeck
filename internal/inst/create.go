@@ -12,6 +12,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/msg"
 	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
@@ -59,7 +60,22 @@ type CreateReq struct {
 }
 
 // createSteps 创建流水线的步骤名（整合包导入在其后追加额外步骤）。
-var createSteps = []string{"解析版本信息", "准备 Java 运行时", "下载服务端核心", "安装服务端", "写入配置文件", "生成启动脚本"}
+var createStepMessages = map[string]*msg.Message{
+	"resolveVersion": msg.New("install.resolve", nil, "解析版本信息"),
+	"prepareJava":    msg.New("install.prepare", nil, "准备 Java 运行时"),
+	"downloadCore":   msg.New("install.download", nil, "下载服务端核心"),
+	"installCore":    msg.New("install.install", nil, "安装服务端"),
+	"writeConfig":    msg.New("install.configure", nil, "写入配置文件"),
+	"writeScripts":   msg.New("install.scripts", nil, "生成启动脚本"),
+	"setupTunnel":    msg.New("install.extra.tunnel", nil, "配置内网穿透隧道"),
+}
+var createSteps = func() []string {
+	var names []string
+	for _, id := range createStepIDs() {
+		names = append(names, createStepMessages[id].Text)
+	}
+	return names
+}()
 
 // 与 installCoreSteps 的下标对应。额外的步骤只会追加在末尾。
 func createStepIDs(extra ...string) []string {
@@ -86,15 +102,15 @@ func checkInstanceReq(req *CreateReq, needCore bool) error {
 	}
 	if needCore {
 		if !mcsrc.ValidCore(req.Core) {
-			return fmt.Errorf("未知核心类型: %s", req.Core)
+			return msg.Errorf("install.unsupported", msg.Args{"core": msg.ID(req.Core)}, "未知核心类型: %s", req.Core)
 		}
 		if req.MC == "" {
-			return fmt.Errorf("请选择版本")
+			return msg.Errorf("install.noVersion", nil, "请选择版本")
 		}
 	}
 	// 代理端不运行 Minecraft 本体，无需 Mojang EULA。核心还没认出来时按普通服务器算，仍然要同意。
 	if !req.EULA && mcsrc.KindOf(req.Core) != mcsrc.KindProxy {
-		return fmt.Errorf("需要同意 Minecraft EULA 才能开服")
+		return msg.Errorf("install.eula", nil, "需要同意 Minecraft EULA 才能开服")
 	}
 	return nil
 }
@@ -105,7 +121,7 @@ func (m *Manager) reserveInstanceDir(req *CreateReq) (string, error) {
 	_, exists := m.insts[req.Name]
 	m.mu.Unlock()
 	if exists {
-		return "", fmt.Errorf("已有同名的服务器「%s」", req.Name)
+		return "", msg.Errorf("install.duplicate", msg.Args{"name": req.Name}, "已有同名的服务器「%s」", req.Name)
 	}
 	if req.Port <= 0 || req.Port > 65535 {
 		req.Port = 25565
@@ -120,7 +136,7 @@ func (m *Manager) reserveInstanceDir(req *CreateReq) (string, error) {
 	}
 	root = filepath.Clean(root)
 	if err := os.MkdirAll(root, 0o755); err != nil {
-		return "", withReadOnlyFSSandboxDetail(fmt.Errorf("存放文件夹不可用: %w", err))
+		return "", withReadOnlyFSSandboxDetail(msg.Errorf("install.path", msg.Args{"error": msg.Cause(err)}, "存放文件夹不可用: %w", err))
 	}
 	// 目录名用 slug（与中文显示名解耦）；同名自动追加序号
 	slug := slugify(req.Name)
@@ -130,7 +146,7 @@ func (m *Manager) reserveInstanceDir(req *CreateReq) (string, error) {
 			break
 		}
 		if n > 999 {
-			return "", fmt.Errorf("无法为新服务器分配文件夹（同名文件夹过多）")
+			return "", msg.Errorf("install.folderCollision", nil, "无法为新服务器分配文件夹（同名文件夹过多）")
 		}
 		dir = filepath.Join(root, fmt.Sprintf("%s-%d", slug, n))
 	}
@@ -152,13 +168,13 @@ func (m *Manager) reserveInstanceDir(req *CreateReq) (string, error) {
 	}
 	m.mu.Unlock()
 	if taken {
-		return "", fmt.Errorf("已有同名的服务器「%s」", req.Name)
+		return "", msg.Errorf("install.nameTaken", msg.Args{"name": req.Name}, "已有同名的服务器「%s」", req.Name)
 	}
 	if inflight {
-		return "", fmt.Errorf("「%s」正在创建中，请稍候", req.Name)
+		return "", msg.Errorf("install.creating", msg.Args{"name": req.Name}, "「%s」正在创建中，请稍候", req.Name)
 	}
 	if dirInflight {
-		return "", fmt.Errorf("另一个服务器正在创建同名文件夹，请稍后再试")
+		return "", msg.Errorf("install.folderBusy", nil, "另一个服务器正在创建同名文件夹，请稍后再试")
 	}
 	return dir, nil
 }
@@ -197,13 +213,7 @@ func (m *Manager) CreateAsync(req CreateReq) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	steps := append([]string{}, createSteps...)
-	if req.Tunnel != nil {
-		steps = append(steps, createTunnelStepName)
-	}
-	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("创建服务器 %s（%s %s）", req.Name, req.Core, req.MC), steps, tasks.Info{
-		Inst: req.Name, Core: string(req.Core), MC: req.MC, StepIDs: createStepIDs("setupTunnel"),
-	})
+	t, ctx := m.newCreateTask(req)
 	t.EnableCancel()
 	go func() {
 		defer m.releaseCreating(req.Name)
@@ -294,14 +304,14 @@ func writeCreateWhitelist(t *tasks.Task, dir string, on bool) error {
 	want := strconv.FormatBool(on)
 	before, had := serverprops.JavaPropsOf(path)["white-list"]
 	if err := serverprops.ForceProp(path, "white-list", want); err != nil {
-		return fmt.Errorf("没能把白名单开关写进 server.properties：%w", err)
+		return msg.Errorf("install.allowlist", msg.Args{"error": msg.Cause(err)}, "没能把白名单开关写进 server.properties：%w", err)
 	}
 	if had && !strings.EqualFold(strings.TrimSpace(before), want) {
 		t.Logf("整合包自带的 server.properties 里白名单是「%s」，按导入页上的开关改成了「%s」", onOff(before, false), onOff(want, false))
 	} else if on {
-		t.Logf("白名单：开（只有名单里的玩家能进，开服后到「玩家」里加名字）")
+		t.LogWeb("白名单：开（只有名单里的玩家能进，开服后到「玩家」里加名字）", msg.New("install.allowOnly", nil, "白名单：开（按服务端默认规则，仅名单内的玩家和管理员可进入，正版验证、封禁等其他限制仍按设置生效；可在「玩家」中添加）"))
 	} else {
-		t.Logf("白名单：关（任何知道地址的人都能进）")
+		t.LogWeb("白名单：关（任何知道地址的人都能进）", msg.New("install.allowAll", nil, "白名单：关（按服务端默认规则，不通过白名单限制加入，正版验证、封禁等其他限制仍按设置生效）"))
 	}
 	return nil
 }
@@ -328,7 +338,7 @@ func (m *Manager) completeCreate(ctx context.Context, t *tasks.Task, i *Instance
 	}
 	// 服务器已经登记：先记扫描根、再去记号（先后的理由见 markCreated）。记号删不掉也不失败。
 	if err := markCreated(i.Dir); err != nil {
-		t.Logf("服务器已创建。创建记号没能去掉（%v），不影响使用", err)
+		t.LogMessage(msg.Sprintf("install.marker", msg.Args{"error": msg.Cause(err)}, "服务器已创建。创建记号没能去掉（%v），不影响使用", err))
 	}
 	if !i.hasPendingCache() {
 		i.initPendingCount()
@@ -339,7 +349,7 @@ func (m *Manager) completeCreate(ctx context.Context, t *tasks.Task, i *Instance
 	if t.Snapshot().Kind == "modpack" {
 		t.Logf("整合包导入完成 ✔")
 	} else {
-		t.Logf("服务器创建完成 ✔")
+		t.LogMessage(msg.New("install.completed", nil, "服务器创建完成 ✔"))
 	}
 	return nil
 }
@@ -353,7 +363,7 @@ func cancelledOr(t *tasks.Task, err error) error {
 		case "adopt":
 			return fmt.Errorf("已取消，未接管服务器")
 		}
-		return fmt.Errorf("已取消，没有创建服务器")
+		return msg.Errorf("install.cancelled", nil, "已取消，没有创建服务器")
 	}
 	return err
 }
@@ -384,15 +394,15 @@ func (m *Manager) discardCreating(name, dir string) error {
 	owned := m.creating[name] && m.creating[dirKey(dir)] && m.insts[name] == nil
 	m.mu.Unlock()
 	if !owned {
-		return fmt.Errorf("服务器目录不再由这次创建任务独占，已保留文件")
+		return msg.Errorf("install.ownership", nil, "服务器目录不再由这次创建任务独占，已保留文件")
 	}
 	// 创建占位由调用方在清理以后释放；不拿着管理器全局锁等待磁盘删除。
 	abs, err := filepath.Abs(dir)
 	if err != nil || abs == filepath.Dir(abs) || strings.EqualFold(abs, filepath.Clean(app.Base)) {
-		return fmt.Errorf("创建目录异常，已保留文件")
+		return msg.Errorf("install.directory", nil, "创建目录异常，已保留文件")
 	}
 	if st, err := os.Lstat(abs); err == nil && linkmode.IsLink(st.Mode()) {
-		return fmt.Errorf("创建目录已变成链接，已保留文件")
+		return msg.Errorf("install.symlink", nil, "创建目录已变成链接，已保留文件")
 	} else if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -406,4 +416,16 @@ func isASCII(s string) bool {
 		}
 	}
 	return true
+}
+
+func (m *Manager) newCreateTask(req CreateReq) (*tasks.Task, context.Context) {
+	steps := append([]string{}, createSteps...)
+	if req.Tunnel != nil {
+		steps = append(steps, createTunnelStepName)
+	}
+	title := msg.Sprintf("install.title", msg.Args{"name": req.Name, "core": string(req.Core), "version": req.MC}, "创建服务器 %s（%s %s）", req.Name, req.Core, req.MC)
+	return m.Tasks.NewWithInfo(title.Text, steps, tasks.Info{
+		TitleMsg: title, StepMessages: createStepMessages,
+		Inst: req.Name, Core: string(req.Core), MC: req.MC, StepIDs: createStepIDs("setupTunnel"),
+	})
 }

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"minedeck/internal/msg"
 )
 
 const (
@@ -220,7 +222,7 @@ func (l *loginRateLimiter) evictIfFullLocked(now time.Time) {
 }
 
 // CheckBeforeBcrypt 在进入 bcrypt 池前先查限流、冷却、封禁与严防分桶。
-func (l *loginRateLimiter) CheckBeforeBcrypt(addr netip.Addr) (allowed bool, retryAfter int, msg string) {
+func (l *loginRateLimiter) CheckBeforeBcrypt(addr netip.Addr) (allowed bool, retryAfter int, err error) {
 	now := l.now()
 	srcKey := NormalizeSourceKey(addr)
 	bucket := NormalizeSubnetBucket(addr)
@@ -237,7 +239,7 @@ func (l *loginRateLimiter) CheckBeforeBcrypt(addr netip.Addr) (allowed bool, ret
 			if sec < 1 {
 				sec = 1
 			}
-			return false, sec, "登录尝试失败次数过多，该来源已被临时限制"
+			return false, sec, msg.Errorf("login.limits.tooMany", nil, "登录尝试失败次数过多，该来源已被临时限制")
 		}
 		if st.suppressedCount > 0 {
 			l.flushSuppressedLocked(st, now, true)
@@ -247,7 +249,7 @@ func (l *loginRateLimiter) CheckBeforeBcrypt(addr netip.Addr) (allowed bool, ret
 			if sec < 1 {
 				sec = 1
 			}
-			return false, sec, "登录尝试过于频繁，请稍后再试"
+			return false, sec, msg.Errorf("login.limits.busy", nil, "登录尝试过于频繁，请稍后再试")
 		}
 	}
 
@@ -291,11 +293,11 @@ func (l *loginRateLimiter) CheckBeforeBcrypt(addr netip.Addr) (allowed bool, ret
 			if sec < 1 {
 				sec = 1
 			}
-			return false, sec, "当前处于全局严防期，该网段请求过于频繁，请稍后再试"
+			return false, sec, msg.Errorf("login.limits.temporarilyLocked", nil, "当前处于全局严防期，该网段请求过于频繁，请稍后再试")
 		}
 		bst.reqs = append(bst.reqs, now)
 	}
-	return true, 0, ""
+	return true, 0, nil
 }
 
 func loginMaxConcurrent() int {

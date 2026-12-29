@@ -122,10 +122,7 @@ func ExportAsync(m *inst.Manager, req ExportReq) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("这台服务器正在打包、换地图或修改文件，请稍候再试")
 	}
-	t, ctx := m.Tasks.NewWithInfo(fmt.Sprintf("导出交接包 %s（%s %s）", i.Name, i.Core, i.MC), exportSteps, tasks.Info{
-		Kind: "transfer-out", Inst: i.Name, Core: string(i.Core), MC: i.MC,
-		StepIDs: []string{"collectFiles", "packFiles", "finish"},
-	})
+	t, ctx := newExportTask(m, i)
 	go func() {
 		defer release()
 		path, err := runExport(ctx, t, i, req.Full, mode, dest)
@@ -565,4 +562,11 @@ func fmtBytes(n int64) string {
 		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
 	}
 	return fmt.Sprintf("%d B", n)
+}
+
+func newExportTask(m *inst.Manager, i *inst.Instance) (*tasks.Task, context.Context) {
+	return m.Tasks.NewWithInfo(fmt.Sprintf("导出交接包 %s（%s %s）", i.Name, i.Core, i.MC), exportSteps, tasks.Info{
+		Kind: "transfer-out", Inst: i.Name, Core: string(i.Core), MC: i.MC,
+		StepIDs: []string{"collectFiles", "packFiles", "finish"},
+	})
 }

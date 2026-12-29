@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"minedeck/internal/msg"
 	"minedeck/internal/secret"
 	"minedeck/internal/tunnel"
 )
@@ -106,6 +107,7 @@ type testHooks struct {
 
 // account 一家平台在内存里的状态。只有不导出的字段，不会被编成 JSON。
 type account struct {
+	lastMsg *msg.Message
 	gen     uint64       // 代际号：连接、断开、更换、取消授权、认定失效时加一
 	pending *authRequest // OpenFrp 正在等的授权（同一时间最多一个）
 	session string       // 樱花「不记住」的访问密钥：只在内存里
@@ -237,6 +239,13 @@ func keyName(p string) string {
 	return keyNatFrp
 }
 
+func providerArg(p string) any {
+	if p == OpenFrp {
+		return "OpenFrp"
+	}
+	return msg.New("network.credentials.sakura", nil, "樱花穿透")
+}
+
 func platformName(p string) string {
 	if p == OpenFrp {
 		return "OpenFrp"
@@ -281,16 +290,16 @@ func (s *Service) credLocked(p string) (cred, error) {
 		return cred{}, errClosed
 	}
 	if s.acct[p].pending != nil {
-		return cred{}, newErr(409, platformName(p)+" 正在等待授权，完成后再试", nil)
+		return cred{}, messageError(409, msg.Sprintf("network.credentials.pending", msg.Args{"provider": providerArg(p)}, "%s 正在等待授权，完成后再试", platformName(p)), nil)
 	}
 	v, bad, err := s.currentLocked(p)
 	switch {
 	case err != nil:
-		return cred{}, newErr(409, "读不出保存的 "+platformName(p)+" 凭据，请重新连接", err)
+		return cred{}, messageError(409, msg.Sprintf("network.credentials.unreadable", msg.Args{"provider": providerArg(p)}, "读不出保存的 %s 凭据，请重新连接", platformName(p)), err)
 	case bad:
-		return cred{}, newErrHint(409, "保存的 "+platformName(p)+" 凭据在这台电脑上解不开，请重新连接", hintUnreadable, nil)
+		return cred{}, messageError(409, msg.Sprintf("network.credentials.invalid", msg.Args{"provider": providerArg(p)}, "保存的 %s 凭据在这台电脑上解不开，请重新连接", platformName(p)), nil).withHint(hintUnreadableMsg)
 	case v == "":
-		return cred{}, newErr(409, platformName(p)+" 账户未连接", nil)
+		return cred{}, messageError(409, msg.Sprintf("network.credentials.missing", msg.Args{"provider": providerArg(p)}, "%s 账户未连接", platformName(p)), nil)
 	}
 	return cred{provider: p, gen: s.acct[p].gen, value: v}, nil
 }
@@ -338,7 +347,7 @@ func (s *Service) Disconnect(p string) error {
 		a.pending = nil
 	}
 	a.session = ""
-	a.reason, a.lastErr = "", ""
+	a.setLast("", nil)
 	s.invalidateAccountLocked(p)
 	if set, bad := s.keys.State(keyName(p)); set || bad {
 		if err := s.keys.Set(keyName(p), ""); err != nil {
@@ -353,22 +362,22 @@ func (s *Service) Disconnect(p string) error {
 func (s *Service) expire(c cred) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	text := platformName(c.provider) + " 授权已失效，请重新连接"
+	text := msg.Sprintf("network.credentials.openExpired", msg.Args{"provider": providerArg(c.provider)}, "%s 授权已失效，请重新连接", platformName(c.provider))
 	if c.provider == NatFrp {
-		text = "樱花穿透访问密钥无效或已重置，请重新连接"
+		text = msg.New("network.credentials.sakuraExpired", nil, "樱花穿透访问密钥无效或已重置，请重新连接")
 	}
 	if s.stillLocked(c) {
 		a := s.acct[c.provider]
 		if a.session != "" {
 			a.session = ""
 		} else if err := s.keys.Set(keyName(c.provider), ""); err != nil {
-			return newErr(500, text+"（没能删掉保存的凭据）", err)
+			return messageError(500, msg.Sprintf("network.credentials.cleanup", msg.Args{"message": text}, "%s（没能删掉保存的凭据）", text), err)
 		}
 		_ = s.dropLegacyLocked(c.provider) // 删不掉也不要紧：下面就作废这个账户（invalidateAccountLocked），之后只删不用，下次用到凭据时再删
-		a.reason, a.lastErr = ReasonExpired, text
+		a.setLast(ReasonExpired, text)
 		s.invalidateAccountLocked(c.provider)
 	}
-	return newErrHint(409, text, hintReconnect, nil).withReason(ReasonExpired)
+	return messageError(409, text, nil).withHint(hintReconnectMsg).withReason(ReasonExpired)
 }
 
 // 上一次为什么断开或没连上（状态里的 reason，界面按它写字）。
@@ -380,6 +389,7 @@ const (
 
 // PlatformStatus 一家平台的连接状态（不联网、不带凭据，局域网里也看得到）。
 type PlatformStatus struct {
+	LastErrorMsg *msg.Message `json:"lastErrorMsg,omitempty"`
 	// State none 未连接、pending 等待在浏览器中授权（只有 OpenFrp）、connected 已连接、unreadable 存着的凭据在这台电脑上解不开
 	State string `json:"state"`
 	// Session 樱花的访问密钥只记在这次运行里（连接时选了不记住），重启以后要重新连接
@@ -387,6 +397,17 @@ type PlatformStatus struct {
 	PendingUntil string `json:"pendingUntil,omitempty"` // 授权最晚等到什么时候（RFC 3339）
 	Reason       string `json:"reason,omitempty"`       // 见 Reason*
 	LastError    string `json:"lastError,omitempty"`    // 给人看的那一句：已遮蔽、限长，不带授权地址
+}
+
+// 截断后不附加消息，避免参数把已丢弃的内容带回网页。
+func (a *account) setLast(reason string, m *msg.Message) {
+	a.reason, a.lastErr, a.lastMsg = reason, "", nil
+	if m != nil {
+		a.lastErr = clipText(m.Text, maxLastErr)
+		if a.lastErr == m.Text {
+			a.lastMsg = m
+		}
+	}
 }
 
 // Status 两家的连接状态和官方入口。
@@ -406,6 +427,7 @@ func (s *Service) Status() Status {
 // ForLAN 局域网里看的那一份：不带 lastError（那句话里可能有平台说的原话），state、reason 这些照给。
 func (st Status) ForLAN() Status {
 	st.OpenFrp.LastError, st.NatFrp.LastError = "", ""
+	st.OpenFrp.LastErrorMsg, st.NatFrp.LastErrorMsg = nil, nil
 	return st
 }
 
@@ -421,7 +443,7 @@ func (s *Service) PlatformStatus(p string) PlatformStatus {
 
 func (s *Service) statusLocked(p string) PlatformStatus {
 	a := s.acct[p]
-	st := PlatformStatus{State: "none", Reason: a.reason, LastError: a.lastErr}
+	st := PlatformStatus{State: "none", Reason: a.reason, LastError: a.lastErr, LastErrorMsg: a.lastMsg}
 	switch v, bad, err := s.currentLocked(p); {
 	case a.pending != nil:
 		st.State = "pending"
@@ -433,7 +455,7 @@ func (s *Service) statusLocked(p string) PlatformStatus {
 		st.Session = p == NatFrp && a.session != ""
 	}
 	if st.State == "connected" || st.State == "pending" {
-		st.Reason, st.LastError = "", ""
+		st.Reason, st.LastError, st.LastErrorMsg = "", "", nil
 	}
 	return st
 }

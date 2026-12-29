@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN" data-scheme="craft" data-theme="light" data-accent="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>MineDeck 手机端 · 交互草图 · 02</title>
+  <link rel="icon" href="../../internal/web/ui/img/logo-32.png">
+  <link rel="stylesheet" href="../../internal/web/ui/fonts/fonts.css">
+  <link rel="stylesheet" href="../../internal/web/ui/themes.css">
+  <link rel="stylesheet" href="../../internal/web/ui/styles/tokens.css">
+  <link rel="stylesheet" href="mobile.css">
+  <script src="kit.js"></script>
+  <script src="pixel16.js"></script>
+  <script src="wordmark.js"></script>
+  <script src="mobile-corners.js"></script>
+  <script defer src="mobile.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <img width="32" height="32" src="../../internal/web/ui/img/logo-32.png" alt="">
+      <div><h1>MineDeck 手机端</h1><small>第二版草图 · 示例数据</small></div>
+    </div>
+    <nav id="scenes" class="segments" aria-label="草图场景">
+      <button data-scene="manage">管理服务器</button>
+      <button data-scene="connect">添加开服机</button>
+      <button data-scene="local">安卓开服</button>
+    </nav>
+    <div class="tools">
+      <button id="larger" aria-label="放大文字" aria-pressed="false">A<span class="aa">A</span></button>
+      <button id="reset" aria-label="重置场景"><i data-ic="refresh"></i><span>重置</span></button>
+      <button id="mode" aria-label="切换明暗"><i data-ic="moon"></i></button>
+    </div>
+  </header>
+  <nav class="picker" aria-label="切换预览"></nav>
+  <main id="board">
+    <noscript>请启用 JavaScript 查看草图。</noscript>
+  </main>
+  <template id="device">
+    <article class="phone"><div class="display">
+      <div class="system" aria-hidden="true">
+        <b>9:41</b><span class="lens"></span>
+        <span><i class="signal"></i><i data-ic="wifi"></i><i class="battery"></i></span>
+      </div>
+      <div class="screen"></div>
+      <div class="gesture" aria-hidden="true"></div>
+    </div></article>
+  </template>
+</body>
+</html>

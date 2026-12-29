@@ -28,16 +28,12 @@ type Options struct {
 
 // Relay 只在 127.0.0.1 的随机端口监听，使用完毕要 Close。
 type Relay struct {
-	session      *Session
-	token        string
-	unauthorized sync.Once
-	remote       *url.URL
-	opts         Options
-	transport    *http.Transport
-	server       *http.Server
-	port         int
-	host         string
-	cookie       http.Cookie
+	*apiTransport
+	opts   Options
+	server *http.Server
+	port   int
+	host   string
+	cookie http.Cookie
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -50,6 +46,14 @@ type Relay struct {
 
 // Start 不执行登录。会话只能用于登录时指定的那台服务器。
 func Start(t Target, s *Session, opts Options) (*Relay, error) {
+	client, err := sessionTransport(t, s)
+	if err != nil {
+		return nil, err
+	}
+	return listen(client, opts)
+}
+
+func sessionTransport(t Target, s *Session) (*apiTransport, error) {
 	u, err := t.validate(false)
 	if err != nil {
 		return nil, err
@@ -60,11 +64,19 @@ func Start(t Target, s *Session, opts Options) (*Relay, error) {
 	if !s.hasSession() {
 		return nil, ErrNoSession
 	}
-	return listen(u, s, "", t.transport(), opts)
+	return &apiTransport{remote: u, session: s, transport: t.transport()}, nil
 }
 
 // StartTunnel 只通过已核对主机密钥的 SSH 通道访问远端回环。调用者负责关闭 SSH 连接。
 func StartTunnel(scheme string, port int, token string, dialLocal func(context.Context, int) (net.Conn, error), opts Options) (*Relay, error) {
+	client, err := tunnelTransport(scheme, port, token, dialLocal)
+	if err != nil {
+		return nil, err
+	}
+	return listen(client, opts)
+}
+
+func tunnelTransport(scheme string, port int, token string, dialLocal func(context.Context, int) (net.Conn, error)) (*apiTransport, error) {
 	if (scheme != "http" && scheme != "https") || port < 1 || port > 65535 || token == "" || dialLocal == nil {
 		return nil, errors.New("无效的 SSH 通道参数")
 	}
@@ -82,10 +94,10 @@ func StartTunnel(scheme string, port int, token string, dialLocal func(context.C
 		// 只信任已认证的 SSH 对端，不要求其回环端口有可信证书。
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true},
 	}
-	return listen(u, nil, token, tr, opts)
+	return &apiTransport{remote: u, token: token, transport: tr}, nil
 }
 
-func listen(u *url.URL, s *Session, token string, tr *http.Transport, opts Options) (*Relay, error) {
+func listen(remote *apiTransport, opts Options) (*Relay, error) {
 	if _, err := parseOrigin(opts.ParentOrigin); err != nil {
 		return nil, fmt.Errorf("本机界面来源无效：%w", err)
 	}
@@ -96,7 +108,7 @@ func listen(u *url.URL, s *Session, token string, tr *http.Transport, opts Optio
 	port := ln.Addr().(*net.TCPAddr).Port
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Relay{
-		session: s, token: token, remote: u, opts: opts, transport: tr,
+		apiTransport: remote, opts: opts,
 		port: port, host: ln.Addr().String(),
 		cookie: http.Cookie{
 			Name: fmt.Sprintf("md_relay_%d", port), Value: rand.Text(),

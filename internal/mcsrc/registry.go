@@ -3,6 +3,8 @@ package mcsrc
 import (
 	"context"
 	"fmt"
+
+	"minedeck/internal/msg"
 )
 
 // CoreKind 核心类别：决定创建流水线与 UI 表单的差异。
@@ -46,10 +48,12 @@ func impl(c Core) (*coreImpl, error) {
 	if i, ok := registryIx[c]; ok {
 		return i, nil
 	}
-	return nil, fmt.Errorf("未知核心类型: %s", c)
+	return nil, msg.Errorf("install.unsupported", msg.Args{"core": msg.ID(c)}, "未知核心类型: %s", c)
 }
 
-const mcsrcFetchHint = "请检查网络，或在「设置 → 下载与网络」切换下载源"
+func mcsrcFetchHint() *msg.Message {
+	return msg.New("versions.advice", nil, "请检查网络，或在「设置 → 下载与网络」切换下载源")
+}
 
 // Cores 返回全部核心的元数据（UI 展示顺序）。
 func Cores() []CoreInfo {

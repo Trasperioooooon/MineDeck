@@ -21,6 +21,7 @@ import (
 	"minedeck/internal/autostart"
 	"minedeck/internal/errhint"
 	"minedeck/internal/hostdlg"
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 	"minedeck/internal/procutil"
 	"minedeck/internal/tunnel"
@@ -313,10 +314,16 @@ func (c *cat) appOps() {
 				return nil, localOrRemoteAdminModifyErr("公网地址设置")
 			}
 			if body.DefenderAsk != nil && !caller.Local {
-				return nil, ops.Errorf(403, "%s", unsupportedOnLinuxMsg("安全中心排除项设置仅支持在本机修改", "Windows 安全中心排除项"))
+				if runtime.GOOS == "linux" {
+					return nil, ops.Wrap(403, msg.Errorf("welcome.server.defenderLinux", nil, "Linux 无界面服务端模式不支持「Windows 安全中心排除项」"))
+				}
+				return nil, ops.Wrap(403, msg.Errorf("welcome.server.security", nil, "安全中心排除项设置仅支持在本机修改"))
 			}
 			if (body.TosAccepted != nil || body.TosVersion != nil || body.Onboarded != nil) && !caller.Local && !caller.RemoteAdmin {
-				return nil, localOrRemoteAdminModifyErr("协议与首次使用设置")
+				if isLinuxHeadless() {
+					return nil, ops.Wrap(403, msg.Errorf("welcome.server.agreementAdmin", nil, "协议与首次使用设置仅支持在本机或由远程管理员修改"))
+				}
+				return nil, ops.Wrap(403, msg.Errorf("welcome.server.agreementLocal", nil, "协议与首次使用设置仅支持在本机修改"))
 			}
 			if body.UpdateRepo != nil && !caller.Local && isLinuxHeadless() {
 				return nil, ops.Errorf(403, "%s", ops.LocalOnlyMsg("自定义更新仓库仅支持在本机修改", "自定义更新仓库仅支持在经 SSH 转发打开的管理页里修改"))

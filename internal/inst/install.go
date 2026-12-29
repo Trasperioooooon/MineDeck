@@ -17,6 +17,7 @@ import (
 	"minedeck/internal/forgeinstaller"
 	"minedeck/internal/java"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/msg"
 	"minedeck/internal/serverprops"
 	"minedeck/internal/tasks"
 )
@@ -54,7 +55,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 			return nil, err
 		}
 		javaMajor = meta.JavaMajor
-		t.Logf("MC %s 需要 Java %d（来自官方元数据）", req.MC, javaMajor)
+		t.LogMessage(msg.Sprintf("install.javaRequired", msg.Args{"version": msg.ID(req.MC), "major": msg.ID(javaMajor)}, "MC %s 需要 Java %d（来自官方元数据）", req.MC, javaMajor))
 	}
 
 	// ---- 步骤 1：准备 Java（本机已装 > 便携 > 下载） ----
@@ -64,7 +65,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 		if err != nil {
 			return nil, err
 		}
-		t.Logf("Java 就绪: %s", javaPath)
+		t.LogMessage(msg.Sprintf("install.javaReady", msg.Args{"javaPath": msg.ID(javaPath)}, "Java 就绪: %s", javaPath))
 	} else if err := refillPortableJava(ctx, t, javaPath); err != nil {
 		return nil, err
 	}
@@ -221,7 +222,7 @@ func installCoreSteps(ctx context.Context, t *tasks.Task, req CreateReq, dir str
 		}
 		inst.LaunchTarget = target
 	} else {
-		t.Logf("该核心无需安装步骤，跳过")
+		t.LogMessage(msg.New("install.skip", nil, "该核心无需安装步骤，跳过"))
 	}
 	if req.CoreOnly { // 重新安装核心：服务器原有的配置和 log4j 防护都不动，最后一步由调用方自己标
 		return inst, nil
@@ -332,8 +333,8 @@ func fetchToInstance(ctx context.Context, t *tasks.Task, art mcsrc.Artifact, cac
 		URLs: art.URLs, Dest: cachePath,
 		SHA1: art.SHA1, SHA256: art.SHA256, MD5: art.MD5, MinSize: art.MinSize,
 		OnRetry: func(host string, err error) {
-			t.Logf("从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试", host, art.FileName, err)
-			t.NetRetry(host, "下载失败")
+			t.LogMessage(msg.Sprintf("install.retry", msg.Args{"host": host, "file": art.FileName, "detail": msg.Cause(err)}, "从 %s 下载 %s 没成功（%v），换下一个下载源或稍后重试", host, art.FileName, err))
+			t.NetRetryMessage(host, msg.New("install.failed", nil, "下载失败"))
 		},
 		Probe: app.ProbeCore(), OnSwitch: dl.SwitchLogger(t, art.FileName), // B5-39、B5-40，见 internal/dl
 	}, t.FileDownloadProgress(art.FileName)); err != nil {

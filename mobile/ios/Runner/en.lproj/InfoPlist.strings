@@ -1,0 +1,3 @@
+/* 由 tool/gen_words.py 生成 */
+"NSCameraUsageDescription" = "MineDeck uses the camera to scan the management address QR code on your host.";
+"NSLocalNetworkUsageDescription" = "MineDeck connects to hosts on your local network so you can view and manage your servers.";

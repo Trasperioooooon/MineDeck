@@ -838,11 +838,7 @@ func (c *cat) modcartOps() {
 				done()
 				return nil, ops.Errorf(409, "清单里的本地文件和你刚才看到的不一样了（可能是上次没装完留下的，或者别的窗口加的）。先看一眼现在的清单，再点安装")
 			}
-			task, tctx := c.Mgr.Tasks.NewWithInfo(fmt.Sprintf("给「%s」安装待装清单里的 %d 项", t.inst.Name, len(items)+len(locals)),
-				[]string{"挑版本、补前置", "下载文件", "放入本地文件", "核对本地依赖"}, tasks.Info{
-					Kind: "mods", Inst: t.inst.Name, Core: string(t.inst.Core), MC: t.inst.MC,
-					StepIDs: []string{"resolveMods", "downloadFiles", "placeLocalFiles", "checkLocalDeps"},
-				})
+			task, tctx := newCartTask(c.Mgr.Tasks, t, len(items)+len(locals))
 			expIDs := make([]string, 0, len(items))
 			for _, it := range items {
 				expIDs = append(expIDs, it.ProjectID)
@@ -1340,4 +1336,12 @@ func depText(m modcart.MissingMod) string {
 		s += " " + m.Range
 	}
 	return s + "（" + m.RequiredBy + " 需要）"
+}
+
+func newCartTask(mg *tasks.Manager, t cartTarget, count int) (*tasks.Task, context.Context) {
+	return mg.NewWithInfo(fmt.Sprintf("给「%s」安装待装清单里的 %d 项", t.inst.Name, count),
+		[]string{"挑版本、补前置", "下载文件", "放入本地文件", "核对本地依赖"}, tasks.Info{
+			Kind: "mods", Inst: t.inst.Name, Core: string(t.inst.Core), MC: t.inst.MC,
+			StepIDs: []string{"resolveMods", "downloadFiles", "placeLocalFiles", "checkLocalDeps"},
+		})
 }
