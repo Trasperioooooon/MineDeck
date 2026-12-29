@@ -220,14 +220,15 @@ module.exports = {
     await t.until(() => sw.isVisible(), "应找到局域网助手开关");
     // 开关先画出来、设置后读回，读回之前是关着的样子
     await t.until(async () => (await sw.getAttribute("aria-checked")) === "true", "初始应是开着的（asst.lan=true）");
+    // puts 在浏览器发出请求时就记录，后端随后才处理：等后端状态变过来再继续，不能紧接着读取
     await sw.click();
     await t.until(() => puts.length === 1, "关掉应即时发请求");
     t.eq(puts[0], { lan: false }, "关掉传 lan: false");
-    t.eq(t.mock.state.asst.lan, false, "后端应记成关着");
+    await t.until(() => t.mock.state.asst.lan === false, "后端应记成关着");
     await sw.click();
     await t.until(() => puts.length === 2, "打开应即时发请求");
     t.eq(puts[1], { lan: true }, "打开传 lan: true");
-    t.eq(t.mock.state.asst.lan, true, "后端应记成开着");
+    await t.until(() => t.mock.state.asst.lan === true, "后端应记成开着");
   },
 
   // ===== 设置 → AI 的 MCP 令牌（部分覆盖 L2226 的差口；迁移到「外部 AI 工具」子页）=====
