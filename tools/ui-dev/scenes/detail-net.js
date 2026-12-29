@@ -30,6 +30,16 @@ module.exports = [
     await page.click(".nt-card-acts .k-btn-ico");
     await page.waitForSelector(".k-menu");
   } },
+  ...[false, true].map(legacyMove => ({
+    ...base, name: legacyMove ? "moved-legacy" : "moved", root: ".nt-warn-bar",
+    state: { ...state, stage4: { active: true, warnOldPlatformKept: true, legacyMove } },
+    async act(page) {
+      await page.click(".nt-card-acts .k-btn");
+      await page.locator(".np-nd[data-node]:not([aria-disabled=true])").first().click();
+      await page.click(".nt-act-btn");
+      await page.waitForSelector(".nt-warn-bar");
+    },
+  })),
   { ...base, name: "custom", state: frps, root: ".nt-frps-extra", ready: ".nt-frps-meta" },
   { ...base, name: "standalone", state: { ...frps, tunnels: [{ ...custom, serverAddr: "self.example.invalid", serverPort: 7000 }] },
     root: ".nt-frps-extra", ready: ".nt-legacy-frps" },

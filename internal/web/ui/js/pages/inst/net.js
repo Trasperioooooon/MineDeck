@@ -384,6 +384,11 @@ export async function mount(ctx, shell) {
     if (w && typeof w === "object") {
       const kind = String(w.kind || "").trim();
       const original = String(w.title || "").trim();
+      // 旧后端没有消息，标题和说明只有中文。外语界面改用按类别准备的译文，不认识的类别仍显示原文。
+      if (language && language.lang !== "zh-CN" && !msgText(w.titleMsg, "")) {
+        const known = formatMoveWarningKind(kind);
+        if (known !== kind) return known;
+      }
       const title = msgText(w.titleMsg, original);
       const note = msgText(w.noteMsg, String(w.note || "").trim());
       if (title && note) {
@@ -991,6 +996,10 @@ export async function mount(ctx, shell) {
     const nodeTag = game.nodeName || game.nodeId
       ? h("span", { class: "nt-node-tag", text: `${game.nodeId ? `#${game.nodeId} ` : ""}${game.nodeName || ""}`.trim() })
       : null;
+    // 外语界面里节点名独占一行仍放不下时才省略，悬停给全名。中文界面保持原来的提示。
+    if (nodeTag && language && language.lang !== "zh-CN") {
+      new ResizeObserver(() => setTip(nodeTag, nodeTag.scrollWidth > nodeTag.clientWidth + 1 ? nodeTag.textContent : "")).observe(nodeTag);
+    }
 
     const autoSw = createSwitch({
       label: tr("detail.address.follow", "跟随服务器启动"),
@@ -1144,7 +1153,7 @@ export async function mount(ctx, shell) {
       const closeWarnBtn = h("button", {
         type: "button",
         class: "k-btn-ico",
-        "aria-label": "关闭提示",
+        "aria-label": tr("detail.close", "关闭提示"),
         html: icon("x"),
         onclick: () => {
           moveWarnText = "";

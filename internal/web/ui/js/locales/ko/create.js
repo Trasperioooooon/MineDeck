@@ -141,7 +141,7 @@ export default {
   "create.port.available": "사용할 수 있는 포트입니다",
   "create.port.server": "‘{owner}’ 서버가 {port} 포트를 사용 중입니다",
   "create.port.process": "{process} 프로세스가 {port} 포트를 사용 중입니다",
-  "create.port.occupied": "이미 사용 중인 포트입니다 ({port})",
+  "create.port.occupied": "{port} 포트가 이미 사용 중입니다",
   "create.missingTaskId": "작업 ID가 반환되지 않았습니다",
   "create.access.onlineTip": "켜면 인증된 계정만 접속할 수 있습니다. 끄면 오프라인 계정도 접속할 수 있지만, 정품 UUID는 사용되지 않으며 정품 스킨도 표시되지 않습니다.",
   "create.access.allowlistTip": "켜면 허용 목록에 있는 플레이어와 관리자만 접속할 수 있습니다. 끄면 허용 목록은 확인하지 않지만 다른 제한은 그대로 적용됩니다.",

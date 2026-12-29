@@ -221,7 +221,9 @@ export function getAddrInfo(inst, tunnels, lanIP) {
 
 // 任务页和控制台的行都会因译文折行而改变高度。保留视口首行及其位置，
 // 不能用总高度差推算：同一批里还可能追加新行，或改变视口下方的行。
-export function rememberLogPosition(list) {
+// evicted 是这一批要淘汰的行，按先后相连，须在移除以前传进来。首行也在其中时，改用它们后面第一条显示着的行，
+// 否则没有基准可以恢复，还在阅读的几行会跟着上方的行一起上移。
+export function rememberLogPosition(list, evicted = []) {
   if (!list.scrollTop || !list.clientHeight) return null;
   const rect = list.getBoundingClientRect();
   let row = document.elementFromPoint(rect.left + rect.width / 2, Math.max(0, rect.top) + 1);
@@ -235,6 +237,10 @@ export function rememberLogPosition(list) {
       else hi = mid;
     }
     row = rows[lo];
+  }
+  if (evicted.includes(row)) {
+    row = evicted[evicted.length - 1].nextElementSibling;
+    while (row?.hidden) row = row.nextElementSibling;
   }
   if (!row) return null;
   const offset = () => row.getBoundingClientRect().top - list.getBoundingClientRect().top;

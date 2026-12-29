@@ -1086,16 +1086,18 @@ export function mount(ctx) {
     if (!changed && display.every((text, i) => text === prev.display[i])) return false;
 
     const atBottom = logList.scrollTop + logList.clientHeight >= logList.scrollHeight - 8;
-    const restore = atBottom ? null : rememberLogPosition(logList);
     // 首次截断时，第一条被淘汰的记录所在节点改为省略提示。后续只移除新增的
     // 淘汰行，保留还在阅读的节点和选区。index 是本次快照下标，不是累计行号。
     let slide = 0;
+    const evicted = [];
     if (cut && old.length > cut.index && (!prev.cut || prev.cut.index === cut.index)) {
       const skipped = cut.omittedCount - (prev.cut?.omittedCount ?? 1);
       slide = Math.min(Math.max(0, skipped), old.length - cut.index - 1);
-      const marker = logList.children[cut.index];
-      for (let i = 0; i < slide; i++) marker.nextElementSibling.remove();
+      // 改为省略提示的那一条节点留着，记录已经没了，同样不能作阅读位置的基准。
+      for (let i = prev.cut ? 1 : 0; i <= slide; i++) evicted.push(logList.children[cut.index + i]);
     }
+    const restore = atBottom ? null : rememberLogPosition(logList, evicted);
+    for (const row of evicted.slice(evicted.length - slide)) row.remove();
 
     const frag = document.createDocumentFragment();
     for (let i = 0; i < lines.length; i++) {

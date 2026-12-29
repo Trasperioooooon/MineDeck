@@ -44,7 +44,8 @@ module.exports = [
   page("starting", { status: "starting", startStep: "world", uptimeSec: 123 }),
   page("port", failed),
   page("proxy", { ...stopped, core: "velocity", kind: "proxy", connectPort: 0 }),
-  { ...page("legacy", { ...stopped, lastStartError: "旧版原因" }), root: ".in-ntp", act: notice },
+  { ...page("legacy", { ...stopped, lastStartError: "旧版原因" }), root: ".in-ntp", act: notice,
+    allow: [{ selector: ".in-ntp-txt", text: "旧版原因", reason: "旧后端没有 lastStartErrorMsg，按原文显示" }] },
   { ...page("notice", { ...failed, javaMissing: true, javaPath: "runtime/bin/java" }), root: ".in-ntp", act: notice },
   { ...page("missing-java", missingJava), root: ".in-ntp", act: notice },
   { ...detail, name: "menu", state: { ...detail.state, local: false }, root: ".k-menu", async act(page) {

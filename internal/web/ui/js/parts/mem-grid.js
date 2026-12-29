@@ -122,8 +122,9 @@ export function createMemGrid(opts = {}) {
     format: v => fmtMem(v),
     editText: v => fmtMem(v, true),
     parse: raw => parseMemInput(raw, mem.cap >= 512 ? mem.cap : Infinity),
+    // 上限按 MB 写时传字符串，不加千位分隔符：照着提示原样输入要能被解析。
     hint: () => (mem.cap >= 512
-      ? tr("create.memory.range", "请输入 0.5～{cap}（或 512～{capMb} MB）之间的数值", { cap: fmtGB(mem.cap), capMb: mem.cap })
+      ? tr("create.memory.range", "请输入 0.5～{cap}（或 512～{capMb} MB）之间的数值", { cap: fmtGB(mem.cap), capMb: String(mem.cap) })
       : tr("create.memory.minimum", "请输入不小于 0.5 GB（或 512 MB）的数值")),
     onChange: next => {
       const prev = cur;

@@ -490,7 +490,7 @@ html:not(:lang(zh)) .in-ntp-acts .k-btn {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-html[data-narrow] .in-ntp-acts .k-btn-ico::before { inset-inline: -2px; }
+html[data-narrow]:not(:lang(zh)) .in-ntp-acts .k-btn-ico::before { inset-inline: -2px; }
 
 /* ================= 下半部：左侧 200 导航 + 右侧内容面板 ================= */
 .in-body {
@@ -1250,4 +1250,4 @@ html[data-narrow] .in-pend-sub { flex-wrap: wrap; }
 /* 工具栏折行后相邻按键仍保留独立的点击区。 */
 html[data-narrow] .in-ctb .k-btn-ico::before { inset: -2px; }
 html[data-narrow] .in-ctb .k-sw::before { inset: -2px; }
-html[data-narrow] .in-cpop .k-step .k-btn-ico::before { inset-inline: -2px; }
+html[data-narrow]:not(:lang(zh)) .in-cpop .k-step .k-btn-ico::before { inset-inline: -2px; }

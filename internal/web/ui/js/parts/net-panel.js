@@ -103,13 +103,14 @@ function formatVlanTip(name) {
   return tr("network.vlanTip", "已加入同一{name}网络的玩家可使用此地址连接", { name });
 }
 
-// 网络故障时底层可能只给中文修复提示。此时已有的完整平台消息包含同一操作建议，
-// 保留原文供中文界面与旧响应使用，不把技术报错或平台返回的细节提到摘要。
+// 修复提示可能只有中文，例如系统的密钥存储拒绝访问，或者旧后端回答的网络故障。外语界面改用报错自己的消息：
+// 没有参数的是固定句子，单独也能说明发生了什么；连不上平台的那句只带平台名，并且包含同样的操作建议。
+// 参数里可能有平台原话的不替换，不把技术报错和平台返回的细节提到摘要。中文界面没有词包，仍显示原来的提示。
 function platformFailure(err) {
-  if (err?.hint && !err.hintMsg && err.errorMsg?.id === "network.failure.unreachable") {
-    return { ...err, hintMsg: err.errorMsg };
-  }
-  return err;
+  const msg = err?.errorMsg;
+  if (!err?.hint || err.hintMsg || !msg) return err;
+  if (Object.keys(msg.args || {}).length && msg.id !== "network.failure.unreachable") return err;
+  return { ...err, hintMsg: msg };
 }
 
 function authFailure(error, fallback) {
@@ -922,7 +923,7 @@ export function createNetPanel(opts = {}) {
     const on = !why && !isCurrent && Number(st.selectedNode[prov]) === Number(node.id);
     const desc = node.comments || node.description || "";
     const tip = isCurrent
-      ? "当前隧道正在使用此节点"
+      ? tr("network.nodes.currentTip", "当前隧道正在使用此节点")
       : why
         ? why[1]
         : `${prov === "openfrp" ? `#${node.id} ` : ""}${node.name}${desc ? "\n" + desc : ""}`;
@@ -939,7 +940,7 @@ export function createNetPanel(opts = {}) {
       : node.block === "full"
         ? h("span", { class: "np-tag np-tag-plain", text: tr("network.nodes.full", "满载") })
         : isCurrent
-          ? h("span", { class: "np-tag np-tag-plain", text: "当前" })
+          ? h("span", { class: "np-tag np-tag-plain", text: tr("network.nodes.current", "当前") })
           : null;
 
     if (prov === "openfrp") {

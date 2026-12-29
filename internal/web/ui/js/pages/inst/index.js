@@ -44,7 +44,7 @@ import { askVoiceBeforeStart, styles as voiceStyles } from "../../parts/voice-se
 import { mountConsole } from "./console.js";
 
 // 控制台、联机等子页由详情页自行挂载，由这里统一声明词包。
-export const packs = ["home", "detail", "install", "progress", "network", "create"];
+export const packs = ["home", "detail", "install", "network", "create"];
 export const styles = ["pages/inst.css", ...caseStyles, ...voiceStyles];
 
 const COMPANION_CORES = new Set(["forge", "neoforge"]);

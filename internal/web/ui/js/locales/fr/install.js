@@ -156,6 +156,8 @@ export default {
   "runtime.checkSSH": "Vous ne pouvez vérifier Java que sur la page de gestion ouverte par redirection de port SSH.",
   "runtime.markerHint": "Impossible de supprimer le marqueur d’installation. Vérifiez les autorisations du dossier ; si le marqueur reste présent, Java sera réinstallé la prochaine fois qu’il sera nécessaire.",
   "runtime.downloading": "Java {javaMajor} est requis. Téléchargement du runtime portable en cours (sans modifier l’environnement système).",
+  "runtime.local": "Utilisation de Java {javaMajor} ({version}) installé localement : {path}",
+  "runtime.localBroken": "Java {javaMajor} installé localement ({path}) n’a pas pu démarrer correctement ({reason}). Passage à la version de Java téléchargée par MineDeck.",
   "runtime.prepare": "Impossible de préparer l’installation de Java {javaMajor} : {error}",
   "runtime.clean": "Impossible de préparer l’installation de Java {javaMajor} : {error}",
   "runtime.adoptFailed": "Échec du téléchargement depuis Adoptium ({error})",

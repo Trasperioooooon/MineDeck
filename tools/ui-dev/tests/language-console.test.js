@@ -23,7 +23,9 @@ module.exports = {
             const ctx = document.createElement("canvas").getContext("2d");
             const style = getComputedStyle(el);
             ctx.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
-            return [ctx.measureText(el.placeholder).width, el.clientWidth];
+            // Linux 上的 Chromium 不做亚像素定位，等宽字体 9.6 px 的字宽按 10 px 排。逐字向上取整，各系统上的结论一致。
+            const width = [...el.placeholder].reduce((sum, ch) => sum + Math.ceil(ctx.measureText(ch).width - 0.01), 0);
+            return [width, el.clientWidth];
           });
           t.ok(needed <= space, `${lang} · ${short} 需 ${needed}px，输入框可用 ${space}px`);
           if (lang !== "fr" || scene.name !== "replay") return;
@@ -39,9 +41,23 @@ module.exports = {
   },
 
   "控制台伪语言覆盖过滤、字号、权限、故障横幅与旧诊断": async t => {
-    for (const scene of scenes("^console/(filter|font|remote|details|recovered|previous|legacy|reconnect)$")) {
+    for (const scene of scenes("^console/(filter|font|java-failed|remote|details|recovered|previous|legacy|reconnect)$")) {
       await visit(t.browser, scene, { width: 390, lang: "pseudo" }, async p => {
-        t.eq(await checkLanguage(p, scene, "pseudo"), [], scene.id);
+        const issues = await checkLanguage(p, scene, "pseudo");
+        t.eq(issues, [], scene.id);
+      });
+    }
+  },
+
+  "故障已解决的横幅用标点连接问题和处理办法，不当成并列的几项": async t => {
+    const [scene] = scenes("^console/recovered$");
+    const [{ title, change }] = scene.state.cases.list.Demo;
+    for (const lang of [undefined, "en", "ko", "de", "fr"]) {
+      await visit(t.browser, scene, { lang }, async page => {
+        const text = await page.textContent(".in-dgt span");
+        t.eq(await page.getAttribute(".in-dgt", "data-tip"), text, "悬停是同一句");
+        if (!lang) t.eq(text, title + "，" + change, "中文原句");
+        else t.ok(text.startsWith(title) && text.endsWith(change) && /^[\p{P}\s]+$/u.test(text.slice(title.length, -change.length)), lang + " " + text);
       });
     }
   },
@@ -171,37 +187,131 @@ module.exports = {
     t.ok(await out.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight <= 1), "仍贴底");
   },
 
+  "超过保留上限时，留得住的行仍在视口里，被淘汰的行不再占着消息表": async t => {
+    const line = i => i % 25 === 0 ? closed : "line-" + i + " end";
+    const range = (from, to) => Array.from({ length: to - from }, (_, i) => line(from + i));
+    await t.state(state(range(0, 50000)));
+    // 记下按行号查消息的那张表。漏清不影响显示，只会越积越多，从页面上看不出来。
+    const p = await t.open(url, { lang: "en", reducedMotion: "reduce", setup: ctx => ctx.addInitScript(() => {
+      const set = Map.prototype.set;
+      Map.prototype.set = function (key, value) {
+        if (typeof key === "number" && value && typeof value === "object" && "live" in value) window.byIndex = this;
+        return set.call(this, key, value);
+      };
+    }) });
+    const total = async n => {
+      await p.waitForFunction(text => document.querySelector(".in-out")?.lastElementChild?.textContent === text, line(n - 1), { timeout: 30000 });
+      t.eq(await p.evaluate(() => [document.querySelectorAll(".in-ln").length, byIndex.size]), [50000, 50000], `第 ${n} 行以后的行数和消息表`);
+    };
+    await total(50000);
+    await p.evaluate(() => { document.querySelector(".in-out").style.overflowAnchor = "none"; });
+    // 把 top 这一行挪到视口顶上再收 count 行，核对原来看得见、又留得住的行。它们上面没有别的行时只会移到顶上，不会移出去。
+    let n = 50000;
+    const keepReading = async (top, count) => {
+      await p.evaluate(top => {
+        const el = document.querySelector(".in-out"), rows = [...el.querySelectorAll(".in-ln:not([hidden])")];
+        const y = () => el.getBoundingClientRect();
+        el.scrollTop += rows.find(x => x.textContent === top).getBoundingClientRect().top - y().top + 4;
+        window.reading = rows.filter(x => x.getBoundingClientRect().top >= y().top && x.getBoundingClientRect().bottom <= y().bottom).map(x => [x, x.getBoundingClientRect().top]);
+      }, line(top));
+      await t.until(async () => await p.getAttribute(".in-ctb .k-sw", "aria-checked") === "false", "上滚后暂停自动滚动");
+      await t.state({ stage4: { consolePush: { Demo: range(n, n + count) } } });
+      await total(n += count);
+      return p.evaluate(() => {
+        const el = document.querySelector(".in-out"), top = el.getBoundingClientRect().top;
+        const left = reading.filter(([x]) => x.isConnected);
+        return { gone: reading.length - left.length, left: left.length, hidden: left.filter(([x]) => x.getBoundingClientRect().top < top - 1).length,
+          moved: Math.max(...left.map(([x, y]) => Math.abs(Math.round(x.getBoundingClientRect().top - y)))) };
+      });
+    };
+    const middle = await keepReading(3001, 21);
+    t.eq([middle.gone, middle.moved], [0, 0], "停在中间阅读时不移动");
+    const oldest = await keepReading(24, 9);
+    t.ok(oldest.gone >= 5 && oldest.left >= 5, "视口首行在内的几行已淘汰，下面几行还在 " + JSON.stringify(oldest));
+    t.eq(oldest.hidden, 0, "留得住的行没有移出视口");
+    await p.fill(".in-cs input", "0 end");
+    const filtered = await keepReading(60, 102);
+    t.ok(filtered.gone >= 5 && filtered.left >= 5, "过滤后同样淘汰了视口首行 " + JSON.stringify(filtered));
+    t.eq(filtered.hidden, 0, "过滤后留得住的行没有移出视口");
+  },
+
   "诊断的空位不会错配，证据与未提供消息的位置保持原样": async t => {
     const [scene] = scenes("^console/details$");
     await visit(t.browser, scene, { lang: "en", width: 320 }, async page => {
       t.eq(await page.textContent(".in-dgt b"), "Port already in use", "诊断标题");
       const first = page.locator(".in-dgf").first();
       t.eq(await first.locator("ul li").allTextContents(), ["server-port=25565", "Find and close the program using this port."], "详情下标");
-      t.eq(await first.locator("ol li").allTextContents(), ["Find and close the program using this port.", "server.properties"], "修复步骤下标");
+      t.eq(await first.locator("ol li").allTextContents(), ["Find and close the program using this port.", "server.properties",
+        "Or change server-port in server.properties to another port (such as 25566). Friends will need to use the new port to connect."], "修复步骤下标");
       t.eq(await first.locator("pre").textContent(), "[server] 端口 25565\nBindException", "证据");
       t.ok((await first.innerText()).includes("25565") && (await page.textContent(".in-dgf:last-child ol")).includes("2,048"), "端口不分组，内存按数量分组");
       t.eq(await checkLanguage(page, scene, "en"), [], "展开后的操作区");
     });
   },
 
-  "Java 检查保留原因原文，前端自己追加的日志不占 SSE 序号": async t => {
+  "打开动画时，诊断横幅展开只增高、收起只变矮，中文标题栏高度不变": async t => {
+    const [scene] = scenes("^console/details$");
+    for (const [lang, width] of [[undefined, 1280], ["de", 1280], ["de", 360]]) {
+      await visit(t.browser, { ...scene, act: null, options: { reducedMotion: "no-preference" } }, { width, lang }, async page => {
+        // 点下去以后同步量一次，再逐帧量到动画结束。
+        const toggle = () => page.evaluate(async () => {
+          const banner = document.querySelector(".in-dg"), head = banner.querySelector(".in-dgh"), rows = [];
+          const measure = () => rows.push([banner, head].map(el => Math.round(el.getBoundingClientRect().height * 10) / 10));
+          measure();
+          banner.querySelector(".in-dgm").click();
+          measure();
+          const start = performance.now();
+          while (performance.now() - start < 500) {
+            await new Promise(requestAnimationFrame);
+            measure();
+          }
+          return rows;
+        });
+        const where = (lang || "中文") + " " + width;
+        const [open, close] = [await toggle(), await toggle()];
+        const heights = rows => rows.map(r => r[0]);
+        const back = (rows, sign) => Math.max(0, ...heights(rows).slice(1).map((h, i) => sign * (heights(rows)[i] - h)));
+        t.ok(back(open, 1) <= 1, `${where} 展开途中没有变矮 ${heights(open)}`);
+        t.ok(back(close, -1) <= 1, `${where} 收起途中没有增高 ${heights(close)}`);
+        t.eq([open[0], close.at(-1)], [open[0], open[0]], where + " 收起后恢复原样");
+        if (!lang) {
+          t.eq([heights(open)[0], heights(open).at(-1)], [44, 280], "中文收起和展开的高度");
+          t.eq([...open, ...close].filter(r => r[1] !== 44), [], "中文标题栏一直是一行");
+        } else t.ok(open[0][1] > open.at(-1)[1] && open.at(-1)[0] > open[0][0], where + " 摘要收起、详情展开");
+      });
+    }
+  },
+
+  "启动前检查 Java 没通过时，页头和控制台都显示原因的译文，前端自己追加的日志不占 SSE 序号": async t => {
     const [s] = scenes("^console/java$");
+    const reason = "运行 java -version 未输出可识别的版本号", reasonMsg = { id: "start.java.exec" };
+    const startFail = `这台服务器配置的 Java 无法正常启动（${reason}），请到「设置 → Java 运行时」或「设置 → 启动与内存」检查或重新下载 Java。`;
     await visit(t.browser, s, { lang: "en" }, async (page, c) => {
-      const path = c.mock.state.portableJavas[0].path;
-      const reason = "运行 java -version 未输出可识别的版本号";
-      await c.state({ stage5: { javaBrokenPaths: { [path]: { reason, reasonMsg: { id: "start.java.exec" } } } } });
-      const pair = await page.evaluate(async path => {
-        const { api } = await import("./js/core/api.js");
-        const { msgText } = await import("./js/core/dom.js");
-        const res = await api.post("/api/javas/check", { path });
-        return [res.reason, msgText(res.reasonMsg, res.reason)];
-      }, path);
-      t.ok(pair[0] === reason && !/\p{Script=Han}/u.test(pair[1]) && pair[1].includes("java -version"), "检查结果使用 reasonMsg");
+      c.allowStatus(400);
+      await c.state({ inst: { name: "Demo", startFail, startFailMsg: { id: "start.javaFailed", args: { reason: reasonMsg } } } });
+      const why = await page.evaluate(async msg => (await import("./js/core/dom.js")).msgText(msg, ""), reasonMsg);
+      const shown = text => text.includes(why) && !/\p{Script=Han}/u.test(text);
+      await page.click(".in-btn-go");
+      const notice = await page.textContent(".in-ntc-t");
+      t.ok(why && shown(notice), "页头的启动失败提示 " + notice);
+      await c.state({ stage4: { consolePush: { Demo: { line: "[MineDeck] Java 启动检查失败：" + reason, msg: { id: "start.javaCheck", args: { reason: reasonMsg } } } } } });
+      await t.until(async () => shown(await page.locator(".in-ln").last().textContent()), "控制台的检查失败一行");
       await page.click(".in-dgj");
       await page.waitForSelector('.in-ln:has-text("has been re-downloaded")');
       await c.state({ stage4: { consolePush: { Demo: closed } } });
       await t.until(async () => await page.locator(".in-ln").last().textContent() === translated, "新日志仍能对齐");
       t.ok((await page.locator(".in-ln").nth(-2).innerText()).includes("Java 21"), "本地消息没有被覆盖");
+    });
+  },
+
+  "重新下载 Java 失败时，提示里写明是哪个版本和失败原因，按键恢复可点": async t => {
+    const [s] = scenes("^console/java-failed$");
+    const { error } = s.state.stage5.javaRedlFail;
+    for (const lang of ["en", undefined]) await visit(t.browser, s, { lang }, async page => {
+      const text = await page.textContent(".k-toast-msg");
+      if (!lang) t.eq(text, "重新下载 Java 21 失败：" + error, "中文原句");
+      else t.ok(text.includes("Java 21") && text.includes("linux/riscv64") && !/\p{Script=Han}/u.test(text), text);
+      t.ok(await page.locator(".in-dgj").isEnabled(), "可以再试一次");
     });
   },
 };

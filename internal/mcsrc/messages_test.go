@@ -34,7 +34,10 @@ func TestVersionSourceErrors(t *testing.T) {
 			if hint { // 附带修复提示时最外层保留原错误。
 				cause = errors.Unwrap(cause)
 			}
-			if cause == nil || err.Error() != prefix+cause.Error() || m.Args["error"] != cause.Error() || dl.HTTPStatus(err) != 404 {
+			// 原因由 dl 附上来源消息，作为嵌套参数传给界面。
+			reason, _ := m.Args["error"].(*msg.Message)
+			if cause == nil || err.Error() != prefix+cause.Error() || reason == nil || reason.ID != "download.failure" ||
+				reason.Text != cause.Error() || reason.Args["reason"] != "HTTP 404" || dl.HTTPStatus(err) != 404 {
 				t.Errorf("%s：原因与原错误链不一致 %v，%v", id, err, m.Args)
 			}
 		}
@@ -74,6 +77,38 @@ func TestVersionSourceErrors(t *testing.T) {
 	check(err, "versions.builds", "Forge", "获取 Forge 构建列表失败: ", true)
 	_, _, err = NeoBuilds(ctx, "1.21.4")
 	check(err, "versions.builds", "NeoForge", "获取 NeoForge 构建列表失败: ", true)
+}
+
+// 上游回 200、内容却是网页时，解析失败这一层也要带着消息，外语句子里才不会夹中文。
+func TestWebPageInsteadOfData(t *testing.T) {
+	ctx := t.Context()
+	manifestSites(t, "auto", []string{""}, []string{""})
+	dl.Client.Transport = forgeRoundTrip(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("<!doctype html>")), Request: r}, nil
+	})
+	check := func(err error, original, id, host, inner string) {
+		t.Helper()
+		if err == nil || err.Error() != original {
+			t.Errorf("%s：原文为 %v", id, err)
+		}
+		outer := msg.FromError(err)
+		if outer == nil || outer.ID != id {
+			t.Fatalf("%s：消息为 %#v", id, outer)
+		}
+		from, _ := outer.Args["error"].(*msg.Message)
+		if from == nil || from.ID != "download.failure" || from.Args["host"] != host {
+			t.Fatalf("%s：来源为 %#v", id, outer.Args["error"])
+		}
+		if reason, _ := from.Args["reason"].(*msg.Message); reason == nil || reason.ID != inner {
+			t.Errorf("%s：原因为 %#v", id, from.Args["reason"])
+		}
+	}
+	_, err := ListVersions(ctx, CorePaper, false)
+	check(err, "获取 paper 版本列表失败: fill.papermc.io: 内容解析不了：invalid character '<' looking for beginning of value", "versions.list", "fill.papermc.io", "download.parse")
+	_, err = ListBuilds(ctx, CorePurpur, "1.21.4")
+	check(err, "获取 Purpur 构建列表失败: api.purpurmc.org: 内容解析不了：invalid character '<' looking for beginning of value", "versions.builds", "api.purpurmc.org", "download.parse")
+	_, err = ListVersions(ctx, CoreVanilla, false)
+	check(err, "获取 Minecraft 版本清单失败: piston-meta.mojang.com: 清单解析失败", "versions.fetch", "piston-meta.mojang.com", "versions.parse")
 }
 
 func TestBuildMessages(t *testing.T) {

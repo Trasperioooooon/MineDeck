@@ -2,6 +2,7 @@
 
 const { scenes, visit, openScene, settle } = require("../scenes");
 const { leaks } = require("./pseudo");
+const { checkLayout } = require("./language-layout");
 
 const config = scenes("^new/config$")[0];
 const next = "#wnav .wbtn-next";
@@ -46,10 +47,35 @@ module.exports = {
     }
   },
 
+  "内存填错时提示里的上限不带分组符，原样输入可以提交": async t => {
+    const scene = { ...config, state: { stage3: { availMb: 14500 } } };
+    for (const lang of ["en", "de", "fr"]) {
+      await visit(t.browser, scene, { lang }, async p => {
+        await p.click(".mg-step-wrap .k-step-val");
+        // 输入框替换数值键后，下一帧才派发指针移出，会收起已经弹出的提示。先移开指针，等它过去再提交。
+        await p.mouse.move(5, 5);
+        const edit = p.locator(".mg-step-wrap .k-step-in");
+        await edit.fill("0");
+        await settle(p);
+        await edit.press("Enter");
+        await p.waitForSelector(".mg-step-wrap .k-step.is-bad");
+        const hint = await p.locator("#tips .k-tip.is-on").textContent();
+        // 提示里最后一个带 MB 或 Mo 的数值就是上限，连同单位照抄。
+        const limit = hint.match(/\d[\d.,\s]*(?:MB|Mo)/g).at(-1);
+        t.eq(limit.replace(/\s/g, " "), lang === "fr" ? "14336 Mo" : "14336 MB", hint);
+        await edit.fill(limit);
+        await edit.press("Enter");
+        await edit.waitFor({ state: "detached" });
+        t.eq(await p.getAttribute(".mg-bar", "aria-valuenow"), "14336", lang);
+        t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), [], lang);
+      });
+    }
+  },
+
   "法文内存接受本地单位和小数逗号，传给服务器的仍是原始字段和 MB 数值": async t => {
     const p = await openScene(t, config, { lang: "fr", width: 360 });
     t.eq(await p.inputValue(".s3-ie.is-title"), "Mon serveur Vanilla");
-    t.eq(await p.inputValue(".s3-ie.is-sub"), "Serveur MineDeck · Venez jouer !");
+    t.eq(await p.inputValue(".s3-ie.is-sub"), "Serveur MineDeck · Venez jouer");
     t.ok((await p.textContent(".s3-path-tl")).endsWith("Mon-serveur-Vanilla"), "文件夹仍用原来的转换规则");
     await enterMemory(p, "3000 Mo");
     const value = p.locator(".mg-step-wrap .k-step-val");
@@ -83,7 +109,7 @@ module.exports = {
     await p.waitForURL(/#\/task\//);
     const b = t.mock.state.lastCreate;
     t.eq([b.name, b.motd, b.gamemode, b.difficulty, b.xmxMb, b.whitelist, b.whitelistPlayers, b.eula],
-      ["Mon serveur Vanilla", "Serveur MineDeck · Venez jouer !", "creative", "easy", 4608, true, ["Steve"], true]);
+      ["Mon serveur Vanilla", "Serveur MineDeck · Venez jouer", "creative", "easy", 4608, true, ["Steve"], true]);
   },
 
   "重新加载已提交的草稿时只更新未改动的默认值": async t => {
@@ -118,6 +144,18 @@ module.exports = {
     }
   },
 
+  "旧草稿没有记录简介是否改过时保留当时的内容，没有简介才填当前语言的默认值": async t => {
+    for (const [motd, want] of [["旧服务器，欢迎回来", "旧服务器，欢迎回来"], ["", ""], [undefined, "MineDeck server · Join us!"]]) {
+      const state = { stepId: "config", core: "vanilla", mc: "1.21.4", name: "旧服务器", motd };
+      const p = await t.open("#/new", { lang: "en", reducedMotion: "reduce", setup: ctx => ctx.addInitScript(draft => {
+        sessionStorage.setItem("md_s3_handoff", draft);
+      }, JSON.stringify({ pending: { route: "/new", state } })) });
+      await p.waitForSelector(".s3-ie.is-sub");
+      t.eq(await p.inputValue(".s3-ie.is-sub"), want, "简介");
+      t.eq(await p.inputValue(".s3-ie.is-title"), "旧服务器", "名称");
+    }
+  },
+
   "端口冲突回到字段，使用后端消息中的进程和建议端口，旧响应仍显示原文": async t => {
     for (const scene of scenes("^new/config-(busy|reserved|legacy)$")) {
       await visit(t.browser, scene, { lang: "en", width: 320 }, async (p, c) => {
@@ -133,6 +171,26 @@ module.exports = {
         await p.fill("#nw-port", "25677");
         t.eq(await p.textContent(".s3-g-port .s3-fld-note"), "", "修改端口清掉过时的消息");
         t.ok(!c.mock.state.lastCreate, "没有创建服务器");
+      });
+    }
+  },
+
+  "外语桌面改端口时，没有提示就不改变端口框的宽度": async t => {
+    const scene = { ...config, state: { otherPorts: { 25570: "java" } } };
+    for (const lang of ["ja", "de"]) {
+      await visit(t.browser, scene, { lang, width: 1280 }, async p => {
+        const width = async selector => (await p.locator(selector).boundingBox()).width;
+        const port = await width("#nw-port");
+        await p.click("#nw-port");
+        for (const value of ["", "2", "25571", "255710", "0"]) {
+          await p.fill("#nw-port", value);
+          t.eq(await width("#nw-port"), port, `${lang}：填「${value}」`);
+          t.eq(await checkLayout(p, ".s3-lgrid"), [], `${lang}：填「${value}」`);
+        }
+        await p.fill("#nw-port", "25570");
+        await p.locator("#nw-port").blur();
+        await p.waitForSelector(".s3-g-port .s3-fld-note:not(:empty)");
+        t.eq(await width("#nw-port"), await width(".s3-pathf"), lang + "：有提示时与路径平分一行");
       });
     }
   },
@@ -203,12 +261,45 @@ module.exports = {
     t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), []);
   },
 
-  "正常动效下从最后一步返回及提交，主键变窄时不遮挡步骤点": async t => {
-    for (const [lang, width] of [["de", 320], ["fr", 360], ["ja", 320]]) {
+  "图标的本地校验错误都标明可以进入摘要，原因用本页语言显示在提示里": async t => {
+    for (const lang of ["en", "de"]) {
+      await visit(t.browser, config, { lang }, async p => {
+        // 依次为解码失败、格式不对（有类型）、格式不对（只有扩展名）、没有选中文件。
+        const errors = await p.evaluate(async () => {
+          const { cropIconTo64Png } = await import("./js/parts/create/icon-crop.js");
+          const files = [new File(["text"], "icon.png", { type: "image/png" }), new File(["text"], "icon.txt", { type: "text/plain" }), new File(["text"], "icon.txt"), null];
+          return Promise.all(files.map(file => cropIconTo64Png(file).then(() => null, e => ({ reason: e.message, safe: e.safeSummary }))));
+        });
+        for (const e of errors) {
+          t.ok(e?.reason && !/[\p{Script=Han}\n]/u.test(e.reason), `${lang}：${e?.reason}`);
+          t.eq(e.safe, true, e.reason);
+        }
+        await p.setInputFiles(".s3-cov input[type=file]", { name: "icon.txt", mimeType: "text/plain", buffer: Buffer.from("text") });
+        await p.waitForSelector(".k-toast.is-err");
+        const text = await p.textContent(".k-toast-msg");
+        t.ok(text.includes(errors[1].reason), `${lang}：提示里没有原因，只有「${text}」`);
+        // 解码失败的那句较长，摘要按文字种类限长以后同样放得下。
+        await p.click(".k-toast .k-toast-x");
+        await p.waitForSelector(".k-toast", { state: "detached" });
+        await p.setInputFiles(".s3-cov input[type=file]", { name: "icon.png", mimeType: "image/png", buffer: Buffer.from("text") });
+        await p.waitForSelector(".k-toast.is-err");
+        t.ok((await p.textContent(".k-toast-msg")).includes(errors[0].reason), lang + "：解码失败的原因");
+        t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), [], lang);
+      });
+    }
+  },
+
+  "正常动效下进出最后一步及提交，主键始终一行，也不遮挡步骤点": async t => {
+    // 原版三步，Paper 四步。四步的步骤点占得更宽，单行时留给主键的宽度另有一条限制。
+    for (const [lang, width, core] of [["de", 320, "vanilla"], ["fr", 360, "vanilla"], ["ja", 320, "vanilla"], ["de", 360, "paper"], ["ja", 320, "paper"]]) {
       const p = await t.open("#/new", { lang, mobile: true, viewport: { width, height: 800 }, reducedMotion: "no-preference" });
-      await p.click('[data-play="vanilla"]');
-      await p.waitForSelector(".s3-pick.is-two .s3-vrow.is-on");
+      if (core === "vanilla") await p.click('[data-play="vanilla"]');
+      await p.waitForSelector((core === "vanilla" ? ".s3-pick.is-two " : "") + ".s3-vrow.is-on");
       await p.click(next);
+      if (core === "paper") {
+        await p.waitForSelector(".s3-cart-panel");
+        await p.click(next);
+      }
       await p.click("#nw-eula .k-sw");
       await p.route("**/api/instances", route => {
         if (route.request().method() !== "POST") return route.continue();
@@ -217,7 +308,8 @@ module.exports = {
         await document.fonts.ready;
         const bar = document.querySelector(".wnav-in");
         const button = bar.querySelector(".wbtn-next");
-        const errors = [];
+        const range = document.createRange();
+        const errors = new Set();
         for (const action of ["next", "back", "next", "next"]) {
           bar.querySelector(".wbtn-" + action).click();
           for (const end = performance.now() + 650; performance.now() < end;) {
@@ -226,13 +318,17 @@ module.exports = {
             const hit = getComputedStyle(dot, "::before");
             const d = dot.getBoundingClientRect(), b = button.getBoundingClientRect();
             if (d.bottom - parseFloat(hit.bottom) > b.top + 1 && d.right - parseFloat(hit.right) > b.left + 1) {
-              errors.push([action, button.textContent, b.width]);
+              errors.add([action, button.textContent, "遮挡步骤点"].join(" "));
             }
+            const text = [...button.querySelector(".wbtn-lbl").childNodes].find(n => n.nodeType === Node.TEXT_NODE);
+            range.selectNodeContents(text);
+            const lines = new Set([...range.getClientRects()].map(r => Math.round(r.top))).size;
+            if (lines > 1) errors.add([action, button.textContent, "折成", lines, "行"].join(" "));
           }
         }
-        return errors;
+        return [...errors];
       });
-      t.eq(failures, [], lang + " " + width);
+      t.eq(failures, [], [lang, width, core].join(" "));
       t.eq(await p.getAttribute("#wnav .wbtn-back", "aria-disabled"), "true", "已到提交中");
     }
   },

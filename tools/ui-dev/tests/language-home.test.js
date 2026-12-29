@@ -1,7 +1,7 @@
 "use strict";
 
 const { scenes, visit } = require("../scenes");
-const { checkLanguage } = require("./language-layout");
+const { checkLanguage, tapReach } = require("./language-layout");
 
 module.exports = {
   "首页伪语言核对按钮、读屏名称、任务、失败与旧记录": async t => {
@@ -60,6 +60,19 @@ module.exports = {
     t.eq(await page.textContent(".hm-ncol-tasks .hm-nrow-s"), "旧进度", "标签回退");
   },
 
+  "空首页的加号：德文的逗号紧跟图标，中文前后仍各空 6 px": async t => {
+    const [scene] = scenes("^home/empty$");
+    for (const [lang, char, gap] of [["de", ",", 0], [undefined, "开", 6]]) await visit(t.browser, scene, { lang }, async page => {
+      const got = await page.locator(".hm-hero-plus").evaluate(plus => {
+        const range = document.createRange();
+        range.setStart(plus.nextSibling, 0);
+        range.setEnd(plus.nextSibling, 1);
+        return [range.toString(), range.getBoundingClientRect().left - plus.getBoundingClientRect().right];
+      });
+      t.ok(got[0] === char && Math.abs(got[1] - gap) < 1, (lang || "中文") + " " + got);
+    });
+  },
+
   "平板空首页保留实际可点的未建完文件夹操作": async t => {
     const [scene] = scenes("^home/folder$");
     await visit(t.browser, { ...scene, state: { empty: true, creatingLeftovers: scene.state.creatingLeftovers } },
@@ -83,6 +96,23 @@ module.exports = {
       const heights = await page.locator(".hm-lc").evaluateAll(els => els.map(e => e.offsetHeight));
       t.ok(new Set(heights).size === 1 && heights[0] > 188, "桌面大卡同排等高");
     });
+  },
+
+  "窄屏的告警角标只在相邻一侧收窄点击区，单独一个时四边照旧各伸出 8 px": async t => {
+    const [scene] = scenes("^home/broken$");
+    const [both] = scene.state.instances;
+    const state = { tunnels: [], instances: [{ ...both, name: "One", lastStartError: "", lastStartErrorMsg: undefined }, { ...both, name: "Two" }] };
+    for (const lang of [undefined, "de"]) {
+      await visit(t.browser, { ...scene, state, ready: ".hm-lc" }, { width: 360, lang }, async page => {
+        const reach = await tapReach(page.locator(".hm-warn-badge"));
+        t.eq(reach.length, 3, "一张卡片一个告警，另一张两个");
+        const near = (got, want) => Math.abs(got - want) <= 1;
+        const [one, java, error] = reach, side = lang ? 6 : 8; // 名称也是链接，外语界面里这一侧不和它重叠
+        t.ok(near(one.left, side) && [one.right, one.top, one.bottom].every(n => near(n, 8)), `${lang || "中文"} 单独一个 ${JSON.stringify(one)}`);
+        t.ok(near(java.left, side) && near(java.right, 3) && near(error.left, 3) && near(error.right, 8), `${lang || "中文"} 相邻两个 ${JSON.stringify([java, error])}`);
+        if (lang) t.eq(await checkLanguage(page, scene, lang), [], "没有重叠");
+      });
+    }
   },
 
   "基准窗口排满两排长名称的小块：名称一行，全文在悬停提示，启动键不被底部胶囊盖住": async t => {

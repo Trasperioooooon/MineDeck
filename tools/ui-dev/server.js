@@ -3985,8 +3985,14 @@ const ACCT_LINKS = {
       { title: "付款说明", url: "https://doc.natfrp.com/faq/payment.html" }],
   },
 };
-const ACCT_BLOCK_TEXT = { offline: "这个节点已离线，请换一个节点", full: "节点已满载，暂无法创建隧道", tier: "当前用户组不能使用这个节点",
-  realname: "这个节点需要先完成 OpenFrp 实名认证", vip: "VIP 等级不足，不能使用这个节点" };
+// 同 frpacct.blockMessage：不能用的节点 → [消息编号, 原文]
+const ACCT_BLOCK = {
+  offline: ["network.block.offline", "这个节点已离线，请换一个节点"],
+  full: ["network.block.full", "节点已满载，暂无法创建隧道"],
+  tier: ["network.block.tier", "当前用户组不能使用这个节点"],
+  realname: ["network.block.verified", "这个节点需要先完成 OpenFrp 实名认证"],
+  vip: ["network.block.vip", "VIP 等级不足，不能使用这个节点"],
+};
 const ACCT_AUTH_TIMEOUT_MS = 5 * 60 * 1000; // 同 frpacct 的 AuthTimeout 默认值（request_uuid 的有效期）
 const acctTimers = new WeakMap(); // 平台对象 → 「过一会儿出授权结果」的定时器（不挂在 state 上：会被编进 JSON）
 const acctAuthFrom = new WeakMap(); // 平台对象 → 发起授权以前的状态（none 或 unreadable）：取消、超时、失败以后回到它（同 statusLocked）
@@ -4064,6 +4070,10 @@ function acctStatus(a) {
 // 平台名和状态码与 frpacct 错误参数保持一致，状态码不按数量格式化。
 const acctProvider = p => p === "openfrp" ? "OpenFrp" : { id: "network.credentials.sakura" };
 
+// 同 frpacct.messageError：报错带消息，没有参数时不带 args。用到的原文或修复提示都能放进摘要。修复提示的消息由 extra 给出
+const acctErr = (res, code, text, id, args, hint, extra) =>
+  err(res, code, text, hint, { safeSummary: true, errorMsg: { id, ...(args ? { args } : {}) }, ...extra });
+
 // 同 frpacct.credLocked：要用凭据的接口，没连上时回 409（回了就返回 true）
 function acctNotReady(res, p, a) {
   const args = { provider: acctProvider(p) };
@@ -4072,7 +4082,7 @@ function acctNotReady(res, p, a) {
   }), true;
   if (a.state === "unreadable") return err(res, 409, `保存的 ${ACCT_NAME[p]} 凭据在这台电脑上解不开，请重新连接`, ACCT_HINT.unreadable, {
     safeSummary: true, errorMsg: { id: "network.credentials.invalid", args },
-    hintMsg: { id: "network.failure.saved", args: { reason: "可能换了电脑或系统账户" } },
+    hintMsg: { id: "network.failure.saved", args: { reason: { id: "network.failure.savedAccount" } } },
   }), true;
   if (a.state !== "connected") return err(res, 409, `${ACCT_NAME[p]} 账户未连接`, undefined, {
     safeSummary: true, errorMsg: { id: "network.credentials.missing", args },
@@ -4095,6 +4105,7 @@ function acctPlatformFail(res, p, a, kind) {
   }
   if (kind === "network") return err(res, 502, `连不上 ${ACCT_NAME[p]}，请检查网络后重试`, ACCT_HINT.network, {
     safeSummary: true, errorMsg: { id: "network.failure.unreachable", args: { provider } },
+    hintMsg: { id: "request.hint.unreachable" },
   }), true;
   if (kind === "platform") return err(res, 502, `${ACCT_NAME[p]} 没有正常响应（HTTP 503）`, ACCT_HINT.platformBad, {
     safeSummary: true, errorMsg: { id: "network.failure.malformed", args: { provider, status: "503" } },
@@ -4122,10 +4133,12 @@ const acctOmitEmpty = o => {
 // 本机隧道列表里这一家的平台隧道编号（规范过的）→ 本机编号；tunnels.json 读不出来时为 null（同 frpacct.importedIDs）
 const acctImported = (state, p) => LOAD_FAIL[state.tunnelsLoadFail] ? null
   : new Map(state.tunnels.filter(t => t.provider === p && acctNormId(t.proxyId)).map(t => [acctNormId(t.proxyId), t.id]));
+// 平台给的封禁原因，没给时为空串。默认的封禁提示不是原因
+const acctBannedReason = t => t.bannedReason ?? (t.banned === "已被平台封禁" ? "" : t.banned || "");
 const acctPlatformTunnels = (state, p) => {
   const m = acctImported(state, p);
   return state.accounts[p].tunnels.map(t => {
-    const bannedReason = t.bannedReason ?? (t.banned === "已被平台封禁" ? "" : t.banned || "");
+    const bannedReason = acctBannedReason(t);
     const row = { ...t, bannedReason, imported: m ? (m.get(acctNormId(t.proxyId)) || "") : null };
     if (t.banned && !bannedReason) {
       row.banned = "已被平台封禁";
@@ -4142,7 +4155,7 @@ const acctBusy = new WeakSet(); // 正有一个新建、导入或连平台一起
 // 这次处理退出时（正常返回、出错提前返回、抛异常）才放开，同真后端的 defer done()；客户端中途断开不算。
 // 平台的 writeDelay（毫秒）只管下一次：占住以后先等这么久再往下走。返回 false 时已经回了错
 async function acctBegin(res, p, a, held) {
-  if (acctBusy.has(a)) return err(res, 409, `正在处理另一条 ${ACCT_NAME[p]} 隧道（新建、导入或删除），请等它完成`), false;
+  if (acctBusy.has(a)) return acctErr(res, 409, `正在处理另一条 ${ACCT_NAME[p]} 隧道（新建、导入或删除），请等它完成`, "network.tunnel.processing", { provider: acctProvider(p) }), false;
   if (acctNotReady(res, p, a)) return false;
   acctBusy.add(a);
   held.push(a);
@@ -4646,30 +4659,39 @@ async function accountsRoute(held, state, req, res, p, m, seg, portOf) {
     if (typeof b.nameHint === "string" && [...b.nameHint].length > 64) return err(res, 400, "参数 nameHint 最多 64 个字"); // 同 ops 的 schema：按字数
     const pu = acctPurpose(b.purpose);
     if (pu.error) return err(res, 400, pu.error);
-    if (b.localPort === portOf()) return err(res, 400, `本地端口 ${b.localPort} 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口`);
+    if (b.localPort === portOf()) return acctErr(res, 400, `本地端口 ${b.localPort} 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口`, "network.tunnel.webPort", { port: String(b.localPort) });
     if (String(b.boundInstance || "").trim().length > 100) return err(res, 400, "参数 boundInstance 最多 100 个字");
     if (loadFail(state, res, 503)) return; // 本机列表读不出来：先拒绝，不去动平台
     if (!(await acctBegin(res, prov, a, held)) || acctPlatformFail(res, prov, a, a.readFail)) return;
     const node = a.nodes.find(n => n.id === b.node);
-    if (!node) return err(res, 400, "平台上没有这个节点（可能已下线），请刷新节点列表");
-    if (node.block) return err(res, 400, ACCT_BLOCK_TEXT[node.block] || "这个节点暂时不能用");
-    if (pu.proto === "udp" && !node.udp) return err(res, 400, "这个节点不支持 UDP，建不了语音隧道");
-    if (prov === "natfrp" && b.publicGame && !node.publicGame) return err(res, 400, "公开招人的服务器只能使用公开游戏节点（樱花穿透的规定）");
-    if (a.createFail === "rejected") return err(res, 502, `${ACCT_NAME[prov]} 拒绝了这次请求：隧道数量已达上限`);
+    if (!node) return acctErr(res, 400, "平台上没有这个节点（可能已下线），请刷新节点列表", "network.tunnel.noNode");
+    if (node.block) {
+      const [id, text] = ACCT_BLOCK[node.block] || ["network.block.unavailable", "这个节点暂时不能用"];
+      return acctErr(res, 400, text, id);
+    }
+    if (pu.proto === "udp" && !node.udp) return acctErr(res, 400, "这个节点不支持 UDP，建不了语音隧道", "network.tunnel.noUdp");
+    if (prov === "natfrp" && b.publicGame && !node.publicGame) return acctErr(res, 400, "公开招人的服务器只能使用公开游戏节点（樱花穿透的规定）", "network.tunnel.public");
+    const provider = acctProvider(prov);
+    if (a.createFail === "rejected") return acctErr(res, 502, `${ACCT_NAME[prov]} 拒绝了这次请求：隧道数量已达上限`, "network.failure.detail", { provider, detail: "隧道数量已达上限" });
     const name = acctTunnelName(b.nameHint, b.localPort, pu.purpose);
     const [lo, hi] = Array.isArray(node.portRange) && node.portRange.length === 2 ? node.portRange : [20000, 60000];
     const remote = lo + Math.floor(Math.random() * (hi - lo + 1));
     const addr = `${prov === "openfrp" ? `node${node.id}.openfrp.top` : `frp-node${node.id}.natfrp.cloud`}:${remote}`;
     const pt = { proxyId: String(++a.seq), name, type: pu.proto, nodeId: node.id, nodeName: node.name, localPort: b.localPort, address: addr };
     a.tunnels.push(pt); // 平台上建好了（下面几种失败也都已经在平台上，maybe 是「可能」）
-    const onPlat = (code, kind, msg, hint, id) => err(res, code, msg, hint, { alreadyOnPlatform: { kind, provider: prov, proxyId: id, name, nodeId: node.id } });
-    if (a.createFail === "createdNoId") return onPlat(502, "createdNoId", `隧道已经在 ${ACCT_NAME[prov]} 上建好，但平台的隧道列表里暂时找不到它`, ACCT_HINT.onPlatform, "");
-    if (a.createFail === "maybe") return onPlat(504, "maybe", `没能确认隧道有没有在 ${ACCT_NAME[prov]} 上建好（新建的请求发出去了，没有等到确定的回音，回头去列，列表里暂时没有它）：请稍后到「已有隧道」里查看，没有再重建`, ACCT_HINT.maybeOnPlatform, "");
+    // 同 frpacct.OnPlatformError：修复提示分「已经建好」和「可能建好」两句，各有消息
+    const onPlat = (code, kind, text, id, args, proxyId) => acctErr(res, code, text, id, { provider, ...args },
+      kind === "maybe" ? ACCT_HINT.maybeOnPlatform : ACCT_HINT.onPlatform, {
+        hintMsg: { id: kind === "maybe" ? "network.failure.limit" : "network.failure.exists" },
+        alreadyOnPlatform: { kind, provider: prov, proxyId, name, nodeId: node.id },
+      });
+    if (a.createFail === "createdNoId") return onPlat(502, "createdNoId", `隧道已经在 ${ACCT_NAME[prov]} 上建好，但平台的隧道列表里暂时找不到它`, "network.tunnel.exists", null, "");
+    if (a.createFail === "maybe") return onPlat(504, "maybe", `没能确认隧道有没有在 ${ACCT_NAME[prov]} 上建好（新建的请求发出去了，没有等到确定的回音，回头去列，列表里暂时没有它）：请稍后到「已有隧道」里查看，没有再重建`, "network.tunnel.retry", null, "");
     if (a.createFail === "switched") {
       Object.assign(a, { state: "none", session: false, reason: "", lastError: "" }); // 途中被断开了
-      return onPlat(409, "created", `${ACCT_NAME[prov]} 账户在这期间被断开或更换了：隧道已经在平台上建好，没有存进 MineDeck`, ACCT_HINT.onPlatform, pt.proxyId);
+      return onPlat(409, "created", `${ACCT_NAME[prov]} 账户在这期间被断开或更换了：隧道已经在平台上建好，没有存进 MineDeck`, "network.tunnel.account", null, pt.proxyId);
     }
-    if (state.tunnelsSaveFail) return onPlat(500, "created", `隧道已经在 ${ACCT_NAME[prov]} 上建好，但没能存进 MineDeck：${SAVE_FAIL_RAW}`, ACCT_HINT.onPlatform, pt.proxyId);
+    if (state.tunnelsSaveFail) return onPlat(500, "created", `隧道已经在 ${ACCT_NAME[prov]} 上建好，但没能存进 MineDeck：${SAVE_FAIL_RAW}`, "network.tunnel.conflict", { error: SAVE_FAIL_RAW }, pt.proxyId);
     const t = { id: "tun" + (++acc.localSeq), name, provider: prov, proxyId: pt.proxyId, running: false, boundInstance: String(b.boundInstance || "").trim(),
       autoStart: false, publicAddr: addr, purpose: pu.purpose, platformName: name, nodeId: node.id, nodeName: node.name, hasCredential: true };
     state.tunnels.push(t);
@@ -4687,21 +4709,29 @@ async function accountsRoute(held, state, req, res, p, m, seg, portOf) {
     const pu = acctPurpose(b.purpose);
     if (pu.error) return err(res, 400, pu.error);
     const pid = acctNormId(b.proxyId);
-    if (!pid) return err(res, 400, "隧道 ID 只能是数字");
+    if (!pid) return acctErr(res, 400, "隧道 ID 须为正整数，不能带正负号", "network.tunnel.invalid");
     if (loadFail(state, res, 503)) return;
     if (!(await acctBegin(res, prov, a, held))) return;
     // 按数字比（同 frpacct）：本机有一条老版本存的「0204518」时，平台上的 204518 算导入过了
     const dup = state.tunnels.find(t => t.provider === prov && acctNormId(t.proxyId) === pid);
-    if (dup) return err(res, 409, `这条隧道已经导入过了（MineDeck 里叫「${dup.name}」）`);
+    if (dup) return acctErr(res, 409, `这条隧道已经导入过了（MineDeck 里叫「${dup.name}」）`, "network.tunnel.duplicate", { tunnelName: dup.name });
     if (acctPlatformFail(res, prov, a, a.readFail)) return;
     if (a.tunnelsFail) return acctPlatformFail(res, prov, a, "platform");
     const pt = a.tunnels.find(t => acctNormId(t.proxyId) === pid);
-    if (!pt) return err(res, 404, "平台上没有这条隧道（可能已经删除，或属于别的账户），请刷新隧道列表");
-    if (pt.banned) return err(res, 400, "这条隧道已被平台封禁：" + pt.banned);
-    if (pt.type !== pu.proto) return err(res, 400, `这是一条 ${String(pt.type).toUpperCase()} 隧道，${pu.proto === "tcp" ? "游戏联机要用 TCP 隧道" : "语音要用 UDP 隧道"}`);
+    if (!pt) return acctErr(res, 404, "平台上没有这条隧道（可能已经删除，或属于别的账户），请刷新隧道列表", "network.tunnel.notFound");
+    if (pt.banned) {
+      const reason = acctBannedReason(pt);
+      if (!reason) return acctErr(res, 400, "这条隧道已被平台封禁", "network.tunnel.banned");
+      return acctErr(res, 400, `这条隧道已被平台封禁：${reason}`, "network.tunnel.used", { reason: pt.bannedReasonMsg || reason });
+    }
+    if (pt.type !== pu.proto) {
+      const protocol = String(pt.type).toUpperCase();
+      if (pu.proto === "tcp") return acctErr(res, 400, `这是一条 ${protocol} 隧道，游戏联机要用 TCP 隧道`, "network.tunnel.udp", { protocol });
+      return acctErr(res, 400, `这是一条 ${protocol} 隧道，语音要用 UDP 隧道`, "network.tunnel.voice", { protocol });
+    }
     const lp = b.localPort || 0;
-    if (lp && pt.localPort !== lp) return err(res, 400, `平台上这条隧道的本地端口是 ${pt.localPort}，和服务器端口 ${lp} 不一致；请先在平台把本地端口改成 ${lp}`);
-    if (pt.localPort === portOf()) return err(res, 400, `平台上这条隧道的本地端口 ${pt.localPort} 是 MineDeck 自己的网页端口，不能映射到公网`);
+    if (lp && pt.localPort !== lp) return acctErr(res, 400, `平台上这条隧道的本地端口是 ${pt.localPort}，和服务器端口 ${lp} 不一致；请先在平台把本地端口改成 ${lp}`, "network.tunnel.mismatch", { tunnelPort: String(pt.localPort), serverPort: String(lp), targetPort: String(lp) });
+    if (pt.localPort === portOf()) return acctErr(res, 400, `平台上这条隧道的本地端口 ${pt.localPort} 是 MineDeck 自己的网页端口，不能映射到公网`, "network.tunnel.webConflict", { port: String(pt.localPort) });
     if (state.tunnelsSaveFail) return err(res, 500, SAVE_FAIL_RAW, SAVE_FAIL_HINT);
     const nm = String(pt.name || "").trim(), name = nm ? (nm.length > 30 ? nm.slice(0, 30) + "…" : nm) : `${ACCT_NAME[prov]} ${pid}`;
     const t = { id: "tun" + (++acc.localSeq), name, provider: prov, proxyId: pid, running: false, boundInstance: String(b.boundInstance || "").trim(),
@@ -4869,7 +4899,7 @@ function handler(state, ui, portOf) {
     //   restart: true 模拟程序重开：任务记录、上次启动失败（lastStartError、startPortBusy）清掉，没装上的文件清单留着
     //   beta.3 R08：GET /api/ports/suggest 按各台服务器的端口算（响应里的 portSuggests 是问过几次）；otherPorts（{ 端口: 程序名 }）是被别的程序占着的，
     //     推荐时跳过、from 被占着时回 fromBusy / fromProcess，GET /api/ports/{端口} 按别的程序占着回（响应里的 portChecks 是查过几次）；启动时端口和另一台没停着的服务器一样就报
-    //     「被你的服务器「X」占着」并记 startPortBusy；inst 的 startPortBusyFail 是 startFail 失败时一起记的 startPortBusy（别的程序占着时只有 port）；
+    //     「已被服务器「X」占用」并记 startPortBusy；inst 的 startPortBusyFail 是 startFail 失败时一起记的 startPortBusy（别的程序占着时只有 port）；
     //     改 server.properties 的 server-port 时 port 跟着变；响应里的 starts 是点过的启动 { inst, port }
     //   modsNeed: { 实例名: needJava } GET /api/instances/{名称}/mods 返回的 needJava（实例详情页的 Java 提示用），空对象还原
     //   trustedHosts: [站点] 处置待决文件时已确认过的自定义站点（trust 不再要求 ack），空数组还原
@@ -6268,7 +6298,7 @@ function handler(state, ui, portOf) {
         }
         // 启动（同 inst.Manager.Start）：inst 设了 startFail 的，报这句并记成上次启动失败（lastStartError），控制台多一行；
         // 起得来的清掉上次的原因。状态不变（别的用例按「停着」「运行中」的初始状态写的）
-        // beta.3 R08：端口和另一台没停着的服务器一样（同 inst 的 portBusyError 带 owner）：报「被你的服务器「X」占着」，
+        // beta.3 R08：端口和另一台没停着的服务器一样（同 inst 的 portBusyError 带 owner）：报「已被服务器「X」占用」，
         // 记下 startPortBusy { port, owner, suggest }（suggest 从这个端口往上、别的服务器都没用的第一个）；
         // startFail 那台另可以带 startPortBusyFail（如 { port }，别的程序占着），失败时一起记成 startPortBusy
         if (sub === "start-error" && m === "DELETE") {
@@ -6289,7 +6319,7 @@ function handler(state, ui, portOf) {
           const myPort = i.connectPort ?? i.port;
           const owner = state.instances.find(o => o !== i && o.status !== "stopped" && (o.connectPort ?? o.port) === myPort);
           if (owner) {
-            const why = `端口 ${myPort} 被你的服务器「${owner.name}」占着，先停掉它，或者给这台换个端口`;
+            const why = `端口 ${myPort} 已被服务器「${owner.name}」占用，请先停止该服务器或更换端口`;
             i.lastStartError = why;
             i.lastStartErrorMsg = { id: "start.port.owner", args: { port: String(myPort), owner: owner.name } };
             i.startPortBusy = { port: myPort, owner: owner.name, suggest: freePort(portsInUse(state, name), myPort + 1) };
@@ -7292,6 +7322,7 @@ function stage4InitState(state, ui) {
     saveAsPath: null, // null = 默认路径，"" = 取消，"busy" = 上一个系统对话框还开着（409），string = 指定保存路径
     failTunnelMove: false,
     warnOldPlatformKept: false,
+    legacyMove: false, // 换节点、换平台的任务按没有消息字段的旧后端回
     failModUpdate: false,
     failBuild: false,
     consoleLines: {}, // instName -> (string | { line, msg })[]，普通输出只有字符串
@@ -7322,6 +7353,7 @@ function stage4MockState(state, b) {
   if ("saveAsPath" in b) s4.saveAsPath = b.saveAsPath;
   if ("failTunnelMove" in b) s4.failTunnelMove = !!b.failTunnelMove;
   if ("warnOldPlatformKept" in b) s4.warnOldPlatformKept = !!b.warnOldPlatformKept;
+  if ("legacyMove" in b) s4.legacyMove = !!b.legacyMove;
   if ("failModUpdate" in b) s4.failModUpdate = !!b.failModUpdate;
   if ("failBuild" in b) s4.failBuild = !!b.failBuild;
   if (b.coreReinstall && typeof b.coreReinstall === "object") Object.assign(s4.coreRe || (s4.coreRe = {}), b.coreReinstall); // 重新安装核心：fail / hold / busy
@@ -7775,11 +7807,13 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       }
       state.tunnels = nextList;
     }
+    // 步骤和告警的消息编号同 internal/ops/catalog/tunnel_move.go。旧后端（stage4.legacyMove）只有中文。
+    const text = (key, value, id, args) => ({ [key]: value, ...(s4.legacyMove ? {} : { [key + "Msg"]: { id, ...(args ? { args } : {}) } }) });
     const steps = [
-      { name: b.proxyId ? "导入已有隧道" : "创建新隧道", status: "done" },
-      { name: "启动并验证连接", status: failed ? "error" : "done" },
-      { name: "切换并清理旧隧道", status: failed ? "pending" : "done" },
-      ...(oldVoice ? [{ name: "同步迁移语音隧道", status: failed ? "pending" : "done" }] : []),
+      { ...(b.proxyId ? text("name", "导入已有隧道", "detail.move.import") : text("name", "创建新隧道", "detail.move.create")), status: "done" },
+      { ...text("name", "启动并验证连接", "detail.move.verify"), status: failed ? "error" : "done" },
+      { ...text("name", "切换并清理旧隧道", "detail.move.switch"), status: failed ? "pending" : "done" },
+      ...(oldVoice ? [{ ...text("name", "迁移语音隧道", "detail.move.voice"), status: failed ? "pending" : "done" }] : []),
     ];
     state.taskList.push({
       id: tid,
@@ -7791,8 +7825,9 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
       warnings: !failed && s4.warnOldPlatformKept
         ? [{
           kind: "old-platform-kept",
-          title: "旧隧道已从本机移除，但未能从原平台删除",
-          note: `新隧道已接管并在线；原平台上的旧隧道「${old.name}」请稍后在服务商后台手动清理`,
+          ...text("title", "旧隧道已从本机移除，但未能从原平台删除", "detail.move.platformKept"),
+          ...text("note", `新隧道已接管并在线；原平台上的旧隧道「${old.name}」请稍后在服务商后台手动清理（原因：timeout）`,
+            "detail.move.platformKeptHelp", { tunnelName: old.name, error: "timeout" }),
         }]
         : [],
       ended: true,
@@ -8479,6 +8514,7 @@ function stage5InitState(state, ui) {
     javaChecks: {},       // lower(path) -> { ok, reason? }
     javaBrokenPaths: {},  // lower(path) -> reason 或 { reason, reasonMsg }（模拟检查不通过的 Java）
     javaRedlSeq: 0,
+    javaRedlFail: null,   // { error, errorMsg? }：重新下载 Java 的任务因此失败，null 时做成
     javaDlSeq: 0,
     retrySeq: 0,
     diag: {},             // 实例名 -> diag 覆写结果（含 javaBroken）
@@ -8535,6 +8571,7 @@ function stage5MockState(state, b) {
   if (Array.isArray(b.existingCopies)) s5.existingCopies = b.existingCopies.map(x => String(x || ""));
   if ("relocateShortcut" in b) s5.relocateShortcut = !!b.relocateShortcut;
   if ("javaKeepRunning" in b) s5.javaKeepRunning = !!b.javaKeepRunning;
+  if ("javaRedlFail" in b) s5.javaRedlFail = b.javaRedlFail;
   if ("autoStartFail" in b) s5.autoStartFail = !!b.autoStartFail;
   if ("ips" in b) s5.ips = Array.isArray(b.ips) ? [...b.ips] : null;
   if ("shutdownCalled" in b) s5.shutdownCalled = !!b.shutdownCalled;
@@ -8832,6 +8869,15 @@ async function stage5Handler(state, req, res, p, m, seg, u) {
         steps: [{ name: "重新下载 Java 运行时", status: "running" }, { name: "检查并替换", status: "pending" }],
         label: "", done: 0, total: 0, ended: false, error: "", warnings: [],
         log: [], result: "", canRetry: false,
+      });
+      return ok(res, { taskId: tid }), true;
+    }
+    if (s5.javaRedlFail) {
+      state.taskList.push({
+        id: tid, title: `重新下载 Java ${major}`, kind: "java",
+        steps: [{ name: "重新下载 Java 运行时", status: "error" }, { name: "检查并替换", status: "pending" }],
+        label: "", done: 0, total: 0, ended: true, ...s5.javaRedlFail, warnings: [],
+        log: ["❌ " + s5.javaRedlFail.error], result: "", canRetry: true,
       });
       return ok(res, { taskId: tid }), true;
     }
