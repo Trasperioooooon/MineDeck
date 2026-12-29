@@ -464,6 +464,8 @@
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
+/* 宽屏的首页不滚动。两行名称收紧行距，下面排满两排小块时仍不碰到底部胶囊。 */
+html:not([data-narrow]) .hm-lc-nm.is-long { line-height: var(--lh-text); }
 .hm-lc-nm:hover { text-decoration: underline; }
 .hm-meta {
   font-size: var(--fs-small);
@@ -740,22 +742,17 @@
 }
 .hm-rc-info { flex: 1; min-width: 0; }
 .hm-rc-nm {
-  display: -webkit-box;
+  display: block;
   font-size: var(--fs-body);
   line-height: var(--lh-text);
   font-weight: var(--fw-medium);
   color: var(--text);
   text-decoration: none;
-  white-space: normal;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow-wrap: anywhere;
 }
-.hm-rc:has(.hm-rc-nm.is-long) { height: auto; }
 .hm-rc-nm.is-mono {
-  white-space: nowrap;
   font-family: var(--mono);
   font-size: var(--fs-title);
 }
@@ -1293,6 +1290,15 @@ html[data-narrow] .hm-rest-car > .hm-rest {
   mask-image: none;
 }
 html[data-narrow] .hm-rc { height: 58px; }
+/* 窄屏整页可以滚动，长名称排两行。宽屏的首页不滚动，小块加高会伸到底部胶囊下面，仍排一行，全文放悬停提示。 */
+html[data-narrow] a.hm-rc-nm {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+html[data-narrow] .hm-rc:has(.hm-rc-nm.is-long) { height: auto; }
 
 html[data-narrow] .hm-hero { min-height: calc(100dvh - var(--h-titlebar) - var(--pad-page-bottom)); }
 html[data-narrow] .hm-hero-mark svg { width: min(300px, 82vw); height: auto; }
