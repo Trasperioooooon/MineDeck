@@ -169,7 +169,7 @@ func (r *Registry) Pending(session string) []*Proposal {
 	now := r.now()
 	out := []*Proposal{}
 	for _, p := range r.proposals {
-		if now.After(p.Expires) || (session != "" && p.Caller.Session != session) {
+		if !now.Before(p.Expires) || (session != "" && p.Caller.Session != session) {
 			continue
 		}
 		out = append(out, p.clone())
@@ -233,7 +233,7 @@ func (r *Registry) ConfirmWith(ctx context.Context, approver Caller, id string, 
 		r.notify(Resolution{Proposal: p.clone(), Outcome: out, Err: err, By: approver})
 		return nil, err
 	}
-	if r.now().After(p.Expires) {
+	if !r.now().Before(p.Expires) {
 		return void(OutExpired, Errorf(410, "提案已过期，请让 AI 重新提出"))
 	}
 	// net/http 会接住 panic，进程照跑：这里不给结局，会话就一直停在「正在执行」，再也发不了消息
@@ -313,7 +313,7 @@ func (r *Registry) Reject(approver Caller, id, reason string) error {
 	r.takeLocked(id)
 	r.mu.Unlock()
 	defer r.finishResolution(id)
-	return r.reject(p, approver, reason, OutRejected)
+	return r.reject(p, approver, reason, OutRejected, r.now())
 }
 
 func (r *Registry) takeLocked(id string) {
@@ -329,7 +329,8 @@ func (r *Registry) finishResolution(id string) {
 
 // CancelAssistantPending 在新消息开始前一次性取走本轮剩余提案。与确认、拒绝互斥，
 // 已有窗口在处理其中任何一张时，整批保持原样。调用方释放会话锁后调用返回的函数通知结果。
-func (r *Registry) CancelAssistantPending(who Caller, session string, ids []string) (func(), bool) {
+// at 与会话判断是否可以继续回复的时间一致，避免在交接过程中混淆过期和主动取消。
+func (r *Registry) CancelAssistantPending(who Caller, session string, ids []string, at time.Time) (func(), bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !who.Source.Human() || session == "" {
@@ -350,14 +351,14 @@ func (r *Registry) CancelAssistantPending(who Caller, session string, ids []stri
 	}
 	return func() {
 		for _, p := range taken {
-			_ = r.reject(p, who, "用户没有处理这张确认卡片，接着发了新消息", OutCanceled)
+			_ = r.reject(p, who, "用户没有处理这张确认卡片，接着发了新消息", OutCanceled, at)
 			r.finishResolution(p.ID)
 		}
 	}, true
 }
 
-func (r *Registry) reject(p *Proposal, approver Caller, reason string, outcome Outcome) error {
-	if r.now().After(p.Expires) {
+func (r *Registry) reject(p *Proposal, approver Caller, reason string, outcome Outcome, at time.Time) error {
+	if !at.Before(p.Expires) {
 		err := Errorf(410, "提案已过期")
 		r.record(p.Caller, p.Op, p.Level, p.Args, EvVoid, p.ID, approver.Actor, err, 0)
 		r.notify(Resolution{Proposal: p.clone(), Outcome: OutExpired, Err: err, By: approver})

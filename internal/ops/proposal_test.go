@@ -222,12 +222,12 @@ func TestCancelPendingIsAtomic(t *testing.T) {
 		who Caller
 		ids []string
 	}{{aiLocal, []string{a}}, {ui, []string{a, foreign}}} {
-		if _, ok := f.reg.CancelAssistantPending(tc.who, aiLocal.Session, tc.ids); ok || f.reg.Proposal(a) == nil || f.reg.Proposal(foreign) == nil {
+		if _, ok := f.reg.CancelAssistantPending(tc.who, aiLocal.Session, tc.ids, f.clock); ok || f.reg.Proposal(a) == nil || f.reg.Proposal(foreign) == nil {
 			t.Fatal("不能跨会话或以非人工身份撤销提案")
 		}
 	}
 	f.reg.OnConfirming(func(p *Proposal) {
-		if _, ok := f.reg.CancelAssistantPending(ui, aiLocal.Session, []string{a, b}); ok || f.reg.Proposal(a) == nil {
+		if _, ok := f.reg.CancelAssistantPending(ui, aiLocal.Session, []string{a, b}, f.clock); ok || f.reg.Proposal(a) == nil {
 			t.Error("另一张已经确认时应保留整批未处理提案")
 		}
 	})
@@ -236,7 +236,7 @@ func TestCancelPendingIsAtomic(t *testing.T) {
 	}
 	var outcome Outcome
 	f.reg.OnResolve(func(r Resolution) { outcome = r.Outcome })
-	finish, ok := f.reg.CancelAssistantPending(ui, aiLocal.Session, []string{a})
+	finish, ok := f.reg.CancelAssistantPending(ui, aiLocal.Session, []string{a}, f.clock)
 	if !ok || outcome != "" {
 		t.Fatal("应先撤回，释放会话锁后再通知")
 	}
@@ -246,5 +246,27 @@ func TestCancelPendingIsAtomic(t *testing.T) {
 	finish()
 	if outcome != OutCanceled || f.count("t.write") != 1 {
 		t.Fatalf("操作结局 %q，执行次数 %d", outcome, f.count("t.write"))
+	}
+}
+
+func TestProposalExpiresAtDeadline(t *testing.T) {
+	f := newFixture(t)
+	var ids []string
+	for range 2 {
+		p, err := f.reg.Do(t.Context(), aiLocal, "t.write", Args(`{"inst":"s"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, p.(*Proposal).ID)
+	}
+	f.clock = f.reg.Proposal(ids[0]).Expires
+	if len(f.reg.Pending("")) != 0 {
+		t.Error("到期时不再列为待确认")
+	}
+	if _, err := f.reg.Confirm(t.Context(), ui, ids[0], false); CodeOf(err) != 410 || f.count("t.write") != 0 {
+		t.Errorf("到期时不能再执行：%v", err)
+	}
+	if err := f.reg.Reject(ui, ids[1], ""); CodeOf(err) != 410 {
+		t.Errorf("到期时不应记为主动拒绝：%v", err)
 	}
 }

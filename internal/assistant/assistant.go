@@ -870,6 +870,8 @@ func (sess *Session) settleRestart() {
 			out, detail := string(ops.OutExpired), "程序重启过，这张确认卡片已失效"
 			text := outcomeText(out, "")
 			if w.Executing[pid] {
+				// 同批可能还有读取或引导卡。处理完它们后应能继续核实操作结果。
+				w.Confirmed = true
 				out, detail, text = "unknown", "", interruptedProposalText
 			}
 			w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: text}

@@ -120,7 +120,7 @@ func (sess *Session) finishGuideLocked(id, status, text string) bool {
 	}
 	t.Status, t.Proposal.Outcome, t.Sent = status, status, text
 	sess.Wait.Results[t.ID] = ai.ToolResult{ID: t.ID, Content: text, IsError: status == "canceled"}
-	sess.hub.publish(event{"type": "item", "item": sess.slim(it)})
+	sess.publishItemLocked(it)
 	return true
 }
 

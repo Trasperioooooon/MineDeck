@@ -79,6 +79,10 @@ type event map[string]any
 func (s *Service) publishItem(sess *Session, it *Item) {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
+	sess.publishItemLocked(it)
+}
+
+func (sess *Session) publishItemLocked(it *Item) {
 	// 快照和推送保持同一顺序，避免旧的待处理卡片覆盖刚回报的结果。
 	sess.hub.publish(event{"type": "item", "item": sess.slim(it)})
 }
@@ -219,8 +223,15 @@ func beginErr(err error) error {
 // blockedLocked 这个会话眼下能不能开始新的一轮：正在回复，或者 AI 设置改过、不能接着用（调用方持有 sess.mu）。
 func (s *Service) blockedLocked(sess *Session) error {
 	// 已确认的操作会自行回报结局。不能由新消息或「继续回复」把它当成过期卡片收掉。
-	if sess.Wait != nil && len(sess.Wait.Executing) > 0 {
-		return ops.Errorf(409, "正在执行…")
+	if w := sess.Wait; w != nil {
+		if len(w.Executing) > 0 {
+			return ops.Errorf(409, "正在执行…")
+		}
+		for _, read := range w.Reads {
+			if read.deciding {
+				return ops.Errorf(409, "正在执行…")
+			}
+		}
 	}
 	if sess.busy {
 		return ErrBusy
@@ -255,7 +266,8 @@ func (s *Service) start(who ops.Caller, sess *Session, prepare func(ctx context.
 		sess.mu.Unlock()
 		return ops.Errorf(409, "没有要继续的回复")
 	}
-	if prepare == nil && sess.Wait != nil && len(sess.Wait.Results) < len(sess.Wait.Calls) && !s.expiredAllLocked(sess) {
+	now := s.now()
+	if prepare == nil && sess.Wait != nil && len(sess.Wait.Results) < len(sess.Wait.Calls) && !s.expiredAllLocked(sess, now) {
 		sess.mu.Unlock()
 		return ops.Errorf(409, "还有确认卡片没处理")
 	}
@@ -263,10 +275,15 @@ func (s *Service) start(who ops.Caller, sess *Session, prepare func(ctx context.
 	var notify func()
 	if open := sess.Wait.pendingProposals(); len(open) > 0 {
 		var ok bool
-		if notify, ok = s.reg.CancelAssistantPending(who, sess.ID, open); !ok {
+		if notify, ok = s.reg.CancelAssistantPending(who, sess.ID, open, now); !ok {
 			sess.mu.Unlock()
 			return ops.Errorf(409, "正在执行…")
 		}
+	}
+	// 新消息先到时，在释放会话锁之前撤销读取和引导卡，另一窗口不能再批准旧请求。
+	if prepare != nil && sess.Wait != nil {
+		sess.cancelReadsLocked()
+		sess.cancelGuidesLocked(guideExpired)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	sess.busy, sess.cancel = true, cancel
@@ -280,8 +297,7 @@ func (s *Service) start(who ops.Caller, sess *Session, prepare func(ctx context.
 }
 
 // expiredAllLocked 没处理的提案是不是都过期了（过期的可以直接继续）；文件读取和手动引导卡不过期。
-func (s *Service) expiredAllLocked(sess *Session) bool {
-	now := s.now()
+func (s *Service) expiredAllLocked(sess *Session, now time.Time) bool {
 	for pid, callID := range sess.Wait.Props {
 		if _, ok := sess.Wait.Results[callID]; ok {
 			continue
@@ -355,58 +371,38 @@ func (w *Wait) pendingProposals() []string {
 	return open
 }
 
-// settleWait 把等着的这一轮收尾：没处理的提案和文件读取卡片作废，全部结果一起交还给 AI。
-func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
-	sess.mu.Lock()
+// cancelReadsLocked 只在确认没有读取正在处理、且操作提案也已成功撤销后调用。
+func (sess *Session) cancelReadsLocked() {
 	w := sess.Wait
-	open := w.pendingProposals()
-	var openReads []*PendingRead
-	if w != nil {
-		sess.cancelGuidesLocked(guideExpired)
-		for _, pr := range w.Reads {
-			if _, ok := w.Results[pr.CallID]; !ok {
-				openReads = append(openReads, pr)
-			}
+	for _, pr := range w.Reads {
+		if _, done := w.Results[pr.CallID]; done {
+			continue
+		}
+		w.Results[pr.CallID] = ai.ToolResult{ID: pr.CallID, IsError: true, Content: fileReadCanceledText}
+		if it := setReadOutcome(sess, pr.ID, "canceled", fileReadCanceledText, ""); it != nil {
+			sess.publishItemLocked(it)
 		}
 	}
-	sess.mu.Unlock()
+}
+
+// settleWait 交回上一批工具的结果。已确认或拒绝的提案已由注册表通知，
+// 其余没有收到结果的提案已过期并被注册表回收。
+func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	w := sess.Wait
 	if w == nil {
 		return true
 	}
-	for _, pid := range open {
-		// 仍缺结果的是已经由注册表回收的提案。已取走的提案在接受消息前已排除或通知。
+	for _, pid := range w.pendingProposals() {
 		out := string(ops.OutExpired)
-		sess.mu.Lock()
 		callID := w.Props[pid]
-		if _, done := w.Results[callID]; done {
-			sess.mu.Unlock()
-			continue
-		}
 		w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(out, "")}
-		it := setOutcome(sess, pid, out, "", who.Actor, "")
-		if it != nil {
+		if it := setOutcome(sess, pid, out, "", who.Actor, ""); it != nil {
 			setSent(it, callID, w.Results[callID].Content)
-		}
-		sess.mu.Unlock()
-		if it != nil {
-			s.publishItem(sess, it)
+			sess.publishItemLocked(it)
 		}
 	}
-	for _, pr := range openReads {
-		sess.mu.Lock()
-		if _, ok := w.Results[pr.CallID]; !ok {
-			w.Results[pr.CallID] = ai.ToolResult{ID: pr.CallID, IsError: true, Content: fileReadCanceledText}
-			it := setReadOutcome(sess, pr.ID, "canceled", fileReadCanceledText, "")
-			sess.mu.Unlock()
-			if it != nil {
-				s.publishItem(sess, it)
-			}
-		} else {
-			sess.mu.Unlock()
-		}
-	}
-	sess.mu.Lock()
-	defer sess.mu.Unlock()
 	return s.handBackLocked(sess)
 }
 
@@ -510,7 +506,7 @@ func (s *Service) noticeLocked(sess *Session, level, text string) *Item {
 func (s *Service) noticeDetailLocked(sess *Session, level, text, detail string) *Item {
 	it := sess.newItem("notice", s.now())
 	it.Level, it.Text, it.Detail = level, text, detail
-	sess.hub.publish(event{"type": "item", "item": sess.slim(it)})
+	sess.publishItemLocked(it)
 	return it
 }
 
@@ -717,14 +713,14 @@ func (s *Service) fail(sess *Session, it *Item, err error) {
 			sess.hub.publish(event{"type": "remove", "id": it.ID})
 		} else {
 			it.Partial, it.Think = true, capThink(it.Think)
-			sess.hub.publish(event{"type": "item", "item": sess.slim(it)})
+			sess.publishItemLocked(it)
 		}
 	}
 	if sess.conv.UndoUser() {
 		for k := len(sess.Items) - 1; k >= 0; k-- {
 			if sess.Items[k].Kind == "user" && !sess.Items[k].Withdrawn {
 				sess.Items[k].Withdrawn = true
-				sess.hub.publish(event{"type": "item", "item": sess.slim(sess.Items[k])})
+				sess.publishItemLocked(sess.Items[k])
 				break
 			}
 		}
@@ -1045,8 +1041,8 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 	switch r.Outcome {
 	case ops.OutDone:
 		res.Content = "用户确认了，已经执行。结果：\n" + s.content(r.Result)
-	case ops.OutCanceled:
-		reason = ""
+	case ops.OutCanceled, ops.OutExpired:
+		reason, errText = "", ""
 		res.Content = outcomeText(string(r.Outcome), "")
 	case ops.OutRejected:
 		res.Content = outcomeText(string(r.Outcome), reason)
