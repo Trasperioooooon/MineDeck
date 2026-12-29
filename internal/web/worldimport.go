@@ -152,6 +152,11 @@ func guardUploads(next http.Handler) http.Handler {
 				// 换地图、还原、打包都开始不了，同样要空闲超时（2026-12-17 写用例时看到的）
 				strings.HasPrefix(r.URL.Path, "/api/instances/") && strings.HasSuffix(r.URL.Path, "/files/upload"):
 				r, cleanup = beginUpload(w, r)
+			case r.URL.Path == "/api/bg", strings.HasPrefix(r.URL.Path, "/api/assistant/sessions/") && strings.HasSuffix(r.URL.Path, "/messages"):
+				// ParseMultipartForm 也会把超过内存限额的附件写入系统临时目录。
+				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "multipart/form-data") {
+					r, cleanup = beginUpload(w, r)
+				}
 			case r.URL.Path == "/api/import/modpack/upload":
 				ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 				if !strings.HasPrefix(ct, "application/json") {

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -69,5 +70,82 @@ func TestShutdownCleansPausedUpload(t *testing.T) {
 	}
 	if err := g.Shutdown(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 助手附件总量超过 16 MiB 后 net/http 会把文件写到系统临时目录。
+// 三个附件均小于单件大小上限，第三个还没传完时退出。
+func TestShutdownCleansMultipartAttachments(t *testing.T) {
+	h, _ := newFilesServer(t)
+	d := t.TempDir()
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, d)
+	}
+	g := new(UploadGroup)
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.BaseContext = g.BaseContext
+	srv.Start()
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	body := multipart.NewWriter(conn)
+	_, err = fmt.Fprintf(conn, "POST /api/assistant/sessions/fixture/messages HTTP/1.1\r\nHost: localhost\r\nX-Token: %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", Token, body.FormDataContentType(), 24<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, 1<<20)
+	for i := range 3 {
+		part, err := body.CreateFormFile("files", fmt.Sprintf("%d.png", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 6 {
+			if _, err := part.Write(chunk); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	pending := func() bool {
+		files, err := filepath.Glob(filepath.Join(d, "multipart-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(files) > 0
+	}
+	for end := time.Now().Add(10 * time.Second); !pending(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("附件未暂存到测试临时目录")
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := g.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if pending() {
+		t.Error("退出时尚有未传完的附件留在临时目录")
+	}
+}
+
+func TestShutdownRejectsNewMultipartOnly(t *testing.T) {
+	g := new(UploadGroup)
+	if err := g.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h := guardUploads(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	for _, path := range []string{"/api/assistant/sessions/fixture/messages", "/api/bg"} {
+		for ct, want := range map[string]int{"multipart/form-data; boundary=test": http.StatusServiceUnavailable, "application/json": http.StatusNoContent} {
+			r := httptest.NewRequestWithContext(g.BaseContext(nil), http.MethodPost, path, strings.NewReader("{}"))
+			r.Header.Set("Content-Type", ct)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != want {
+				t.Errorf("%s %s 返回 %d，应为 %d", path, ct, w.Code, want)
+			}
+		}
 	}
 }
