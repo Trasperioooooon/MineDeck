@@ -137,6 +137,7 @@ export default {
   "login.placeholder": "Enter the password",
   "login.title": "MineDeck remote management",
   "login.submit": "Sign in",
+  "login.submitting": "Signing in…",
   "login.offline": "Can’t connect to MineDeck. Check your network or make sure the host is running.",
   "login.incorrect": "Incorrect password",
   "login.retryAfter": {"by":"seconds","one":"Too many attempts. Try again in {seconds} second.","other":"Too many attempts. Try again in {seconds} seconds."},

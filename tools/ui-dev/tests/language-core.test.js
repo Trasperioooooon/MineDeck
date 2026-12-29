@@ -73,6 +73,19 @@ module.exports = {
     t.eq(await load(), "Welcome to MineDeck", "再次进入重试");
   },
 
+  "首屏的外壳词包没加载上，换页时再试": async t => {
+    t.allowStatus(503);
+    let asked = 0;
+    const p = await t.open("#/", { lang: "en",
+      setup: ctx => ctx.route("**/locales/en/shell.js*", r => (asked++ ? r.fallback() : r.fulfill({ status: 503 }))) });
+    await ready(p);
+    await t.until(() => asked === 2, "装第一页时重试一次");
+    t.eq(await p.evaluate(async () => (await import("./js/core/i18n.js")).tr("shell.close", "关闭")), "Close", "之后的外壳文字用译文");
+    await p.goto(t.url("/#/toolbox"));
+    await p.waitForTimeout(200);
+    t.eq(asked, 2, "加载上以后不再请求");
+  },
+
   "共用场景的伪语言、漏译和中文差异": async t => {
     const [scene] = scenes("^shell/dock$");
     await visit(t.browser, scene, { width: 390, lang: "pseudo" }, async page => {

@@ -137,6 +137,7 @@ export default {
   "login.placeholder": "Gib das Passwort ein",
   "login.title": "MineDeck-Fernverwaltung",
   "login.submit": "Anmelden",
+  "login.submitting": "Anmeldung läuft…",
   "login.offline": "Keine Verbindung zu MineDeck. Prüfe dein Netzwerk und stelle sicher, dass der Host läuft.",
   "login.incorrect": "Falsches Passwort",
   "login.retryAfter": {"by":"seconds","one":"Zu viele Versuche. Versuche es in {seconds} Sekunde erneut.","other":"Zu viele Versuche. Versuche es in {seconds} Sekunden erneut."},

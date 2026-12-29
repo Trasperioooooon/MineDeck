@@ -137,6 +137,7 @@ export default {
   "login.placeholder": "비밀번호를 입력하십시오",
   "login.title": "MineDeck 원격 관리",
   "login.submit": "로그인",
+  "login.submitting": "로그인 중…",
   "login.offline": "MineDeck에 연결할 수 없습니다. 네트워크와 호스트의 실행 상태를 확인하십시오.",
   "login.incorrect": "비밀번호가 올바르지 않습니다",
   "login.retryAfter": {"by":"seconds","other":"시도 횟수가 너무 많습니다. {seconds}초 후 다시 시도하십시오."},

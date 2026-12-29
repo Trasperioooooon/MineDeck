@@ -535,7 +535,6 @@ export function createNetPanel(opts = {}) {
       // Linux 无界面版但没取到公网地址：局域网那块照旧画，块底下加一行淡字，「设置 → 内网穿透」能点、跳到那一格（做法说明 12-19 第二节）
       const link = h("button", { type: "button", class: "k-link", text: "「设置 → 内网穿透」" });
       link.addEventListener("click", () => router.go("/settings/tunnels"));
-      lanPane.classList.add("has-pubhint");
       lanPane.appendChild(h("div", { class: "np-pubhint" },
         h("span", { text: "云服务器可在" }),
         link,

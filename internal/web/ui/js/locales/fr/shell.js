@@ -137,6 +137,7 @@ export default {
   "login.placeholder": "Saisissez le mot de passe",
   "login.title": "Gestion à distance de MineDeck",
   "login.submit": "Se connecter",
+  "login.submitting": "Connexion…",
   "login.offline": "Connexion à MineDeck impossible. Vérifiez votre réseau et assurez-vous que l’hôte est démarré.",
   "login.incorrect": "Mot de passe incorrect",
   "login.retryAfter": {"by":"seconds","many":"Trop de tentatives. Réessayez dans {seconds} secondes.","one":"Trop de tentatives. Réessayez dans {seconds} seconde.","other":"Trop de tentatives. Réessayez dans {seconds} secondes."},

@@ -137,6 +137,7 @@ export default {
   "login.placeholder": "パスワードを入力してください",
   "login.title": "MineDeck リモート管理",
   "login.submit": "ログイン",
+  "login.submitting": "ログイン中…",
   "login.offline": "MineDeck に接続できません。ネットワークやホストの起動状態を確認してください。",
   "login.incorrect": "パスワードが違います",
   "login.retryAfter": {"by":"seconds","other":"試行回数が多すぎます。{seconds} 秒後に再試行してください。"},
