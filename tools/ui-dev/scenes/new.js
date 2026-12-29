@@ -23,7 +23,7 @@ async function openAccess(page) {
   await page.waitForSelector(".np-root");
 }
 
-const config = { ...core, act: configure };
+const config = { ...core, act: configure, allow: [{ selector: ".s3-page, #wnav", text: "生存服 · 朋友", reason: "仿真后端里用户起的服务器名" }] };
 const access = { ...core, act: openAccess };
 const toast = "#toasts .k-toast";
 
@@ -97,7 +97,7 @@ const screens = [
     await page.click(".s3-vercol .k-state .k-btn");
     await page.waitForSelector(".s3-vrow.is-on");
   } },
-  { ...failed, name: "core-legacy", state: {}, options: {
+  { ...failed, name: "core-legacy", state: {}, allow: [{ selector: ".k-state-t1", text: "清单解析失败", reason: "旧后端没有消息字段，按原文显示" }], options: {
     setup: ctx => ctx.route("**/api/mcversions?*", route => route.fulfill({
       status: 502, json: { ok: false, error: "清单解析失败" },
     })),

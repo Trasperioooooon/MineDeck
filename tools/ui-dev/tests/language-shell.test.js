@@ -128,6 +128,31 @@ module.exports = {
     t.eq(await read(undefined), { icon: true, latin: [true, false, false, false], cjk }, "未打开试验");
   },
 
+  "伪语言检查能发现作为参数插进译文的中文": async t => {
+    const p = await t.open("#/", { lang: "pseudo" });
+    await p.waitForSelector("#dock a");
+    await p.evaluate(async () => {
+      const { h, msgText, tr, trNodes } = await import("./js/core/dom.js");
+      const join = args => tr("toast.reason", "{what}：{reason}", args);
+      const what = tr("request.failed", "操作失败");
+      const nested = { id: "toast.reason", args: { what: { id: "request.failed" }, reason: "嵌套的中文" } };
+      document.body.append(h("div", { id: "probe" },
+        h("p", { text: join({ what, reason: what }) }), // 参数本身是译文
+        h("p", { text: join({ what, reason: "EOF" }) }),
+        h("p", { text: join({ what, reason: "没有接入" }) }),
+        h("p", { "data-tip": join({ what, reason: "悬停里的中文" }) }, "x"),
+        h("p", null, ...trNodes("toast.reason", "{what}：{reason}", { what: h("b", { text: what }), reason: "节点旁的中文" })),
+        h("p", { text: msgText({ id: "toast.reason", args: { what: { id: "request.failed" }, reason: nested } }, "拼好的原文") }),
+        h("p", { text: "没有取词" }),
+      ));
+    });
+    const found = ["没有接入", "悬停里的中文", "节点旁的中文", "嵌套的中文", "没有取词"];
+    t.eq(await leaks(p, "#probe"), found, "参数里的中文与没有取词的中文都要报出");
+    const allow = text => [{ selector: "#probe", text, reason: "用例数据" }];
+    t.eq(await leaks(p, "#probe", allow("没有接入")), found.slice(1), "只放过指定的数据");
+    t.eq(await leaks(p, "#probe", allow(["没有", "中文"])), ["接入", "悬停里的", "节点旁的", "嵌套的", "取词"], "其余文字照查");
+  },
+
   "登录字段、等待秒数与旧版错误": async t => {
     for (const scene of scenes("^login/(incorrect|limited)$")) {
       await visit(t.browser, scene, { lang: "en", width: 320 }, async p => {

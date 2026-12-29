@@ -17,6 +17,7 @@ const nodeData = [
   { selector: ".np-nd-name, .np-nd-desc", attr: "text", reason: "节点名、说明由平台提供" },
   { selector: ".np-nd:not(.is-off)", attr: "data-tip", reason: "可用节点的悬停显示编号、原名及平台说明" },
   { selector: ".np-trow-name", attr: "text", reason: "隧道名由平台提供" },
+  { selector: ".np-trow", text: ["宿迁电信", "镇江多线", "节点甲", "平台原话", "来自平台 {port}"], reason: "节点名、封禁原因由平台提供，作为参数插进译文" },
 ];
 const tags = [
   { id: 11, region: 2, name: "A", udp: true, https: true, bandwidth: 100, bandwidthMul: 1.5, extAddress: true, needRealname: true },
