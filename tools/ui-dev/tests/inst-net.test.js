@@ -30,6 +30,37 @@ async function afterShellPoll(page) {
 }
 
 module.exports = {
+  "联机列表按筛选结果计数，显示实际协议、封禁原因和读屏名称": async t => {
+    const tunnels = ["http", "udp", "", "tcp", "tcp", "tcp"].map((type, i) => ({
+      proxyId: String(i + 1), name: "test " + i, type, localPort: 25565,
+      ...(i === 3 ? { banned: "已被平台封禁" } : {}),
+      ...(i === 4 ? { banned: "reason", bannedReason: "reason" } : {}),
+      ...(i === 5 ? { banned: "old", bannedReason: "" } : {}),
+    }));
+    await t.state({ tunnels: [], accounts: { openfrp: { state: "connected", tunnels, nodes: [
+      { id: 1, name: "alpha", region: 1 }, { id: 2, name: "beta", region: 1 },
+      { id: 3, name: "gamma", region: 1, tier: "other", block: "tier" },
+    ] } } });
+    const page = await t.open(netUrl("生存服 · 朋友"), { reducedMotion: "reduce" });
+    await page.click('.np-vcard[data-via="openfrp"]');
+    const search = page.locator(".np-nbar input");
+    await search.fill("alpha");
+    await page.waitForSelector(".np-ngh-cnt:text-is('1 个可用')");
+    await search.fill("");
+    await page.click('[data-ck="perm"]');
+    t.eq(await page.getAttribute('[data-node="3"]', "data-tip"), "当前用户组不能使用这个节点", "未知等级");
+    await page.click('.np-nbar [data-value="use"]');
+    await page.waitForSelector(".np-trow");
+    t.eq(await search.getAttribute("aria-label"), "搜索隧道", "已有隧道");
+    const tips = await page.locator(".np-trow").evaluateAll(els => els.map(el => el.dataset.tip));
+    t.ok(tips[0].includes("HTTP") && !tips[0].includes("UDP") && tips[1].includes("UDP") && !tips[2].includes("UDP"), "按实际协议提示");
+    t.ok(!((await page.textContent(".np-trow-meta")).includes("#")), "缺少节点信息时省略编号");
+    t.eq(tips[3], tips[5], "新旧响应都只提示一次封禁结论");
+    t.ok(tips[4].includes("reason"), "保留平台原因");
+    await page.click('.np-nbar [data-value="new"]');
+    t.eq(await search.getAttribute("aria-label"), "搜索节点", "返回新建隧道");
+  },
+
   "局域网广播开关、全局自建 frps 与老独立 frps 改用设置（B3-06/B3-07/C1）": async t => {
     await t.state({
       stage3: {
@@ -149,6 +180,11 @@ module.exports = {
     // 点「更换节点」走 C9 原子迁移成功
     await page.click('.nt-card-acts button:has-text("更换节点")');
     await page.waitForSelector(".nt-swap-left");
+    await page.click('[data-nfil="udp"]');
+    await page.fill(".np-nbar input", "#12");
+    await page.waitForSelector(".np-ngh-cnt:text-is('0 个可用')");
+    t.eq(await page.locator(".np-nd").count(), 1, "筛选后只剩当前节点，不计为可选");
+    await page.fill(".np-nbar input", "");
     t.eq(await page.locator(".nt-swap-left .k-btn-ico").getAttribute("aria-label"), "返回隧道", "换节点返回按钮含无障碍名称（建议-19）");
     t.eq((await page.textContent(".nt-swap-left .k-btn-ico")).trim(), "", "换节点返回按钮为纯图标按钮（建议-19）");
     await page.click('.np-nd[data-node="17"]');

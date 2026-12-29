@@ -1,6 +1,8 @@
 package tasks
 
 import (
+	"maps"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,12 +17,13 @@ import (
 	"time"
 
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/msg"
 )
 
 // 失败任务一键重试的哨兵错误（供操作层映射到 404 / 409）。
 var (
-	ErrTaskNotFound = errors.New("任务不存在")
-	ErrCannotRetry  = errors.New("该任务不支持重试")
+	ErrTaskNotFound = msg.Errorf("progress.retry.gone", nil, "任务不存在")
+	ErrCannotRetry  = msg.Errorf("progress.retry.unsupported", nil, "该任务不支持重试")
 )
 
 const (
@@ -42,21 +45,29 @@ type RetrySpec struct {
 }
 
 type persistedFailed struct {
-	ID            string    `json:"id"`
-	Title         string    `json:"title"`
-	Kind          string    `json:"kind,omitempty"`
-	Inst          string    `json:"inst,omitempty"`
-	Core          string    `json:"core,omitempty"`
-	MC            string    `json:"mc,omitempty"`
-	SourceName    string    `json:"sourceName,omitempty"`
-	LogCut        int       `json:"logCut,omitempty"`
-	Steps         []Step    `json:"steps"`
-	Log           []string  `json:"log"`
-	Err           string    `json:"error"`
-	ErrHint       string    `json:"errHint,omitempty"`
-	Warnings      []Warning `json:"warnings,omitempty"`
-	CleanupFailed bool      `json:"cleanupFailed,omitempty"`
-	Retry         RetrySpec `json:"retry"`
+	WebHint       string               `json:"webHint,omitempty"`
+	TitleMsg      *msg.Message         `json:"titleMsg,omitempty"`
+	ErrorMsg      *msg.Message         `json:"errorMsg,omitempty"`
+	ErrHintMsg    *msg.Message         `json:"errHintMsg,omitempty"`
+	LogMessages   map[int]*msg.Message `json:"logMessages,omitempty"`
+	WebLines      map[int]string       `json:"webLines,omitempty"`
+	WebNotes      map[int]string       `json:"webNotes,omitempty"`
+	WebError      string               `json:"webError,omitempty"`
+	ID            string               `json:"id"`
+	Title         string               `json:"title"`
+	Kind          string               `json:"kind,omitempty"`
+	Inst          string               `json:"inst,omitempty"`
+	Core          string               `json:"core,omitempty"`
+	MC            string               `json:"mc,omitempty"`
+	SourceName    string               `json:"sourceName,omitempty"`
+	LogCut        int                  `json:"logCut,omitempty"`
+	Steps         []Step               `json:"steps"`
+	Log           []string             `json:"log"`
+	Err           string               `json:"error"`
+	ErrHint       string               `json:"errHint,omitempty"`
+	Warnings      []Warning            `json:"warnings,omitempty"`
+	CleanupFailed bool                 `json:"cleanupFailed,omitempty"`
+	Retry         RetrySpec            `json:"retry"`
 }
 
 // NewManagerAt 创建带磁盘持久化的任务管理器；storeDir 为空时退回纯内存模式。
@@ -173,7 +184,7 @@ func (mg *Manager) BeginRetry(id, cacheDir string) (spec RetrySpec, commit func(
 	t.mu.Lock()
 	if !t.ended {
 		t.mu.Unlock()
-		return RetrySpec{}, nil, nil, fmt.Errorf("%w：任务尚未结束", ErrCannotRetry)
+		return RetrySpec{}, nil, nil, msg.Errorf("progress.retry.running", nil, "%w：任务尚未结束", ErrCannotRetry)
 	}
 	if t.err == "" || t.endCancel {
 		t.mu.Unlock()
@@ -181,7 +192,7 @@ func (mg *Manager) BeginRetry(id, cacheDir string) (spec RetrySpec, commit func(
 	}
 	if t.retrying {
 		t.mu.Unlock()
-		return RetrySpec{}, nil, nil, fmt.Errorf("%w：正在重试中", ErrCannotRetry)
+		return RetrySpec{}, nil, nil, msg.Errorf("progress.retry.pending", nil, "%w：正在重试中", ErrCannotRetry)
 	}
 	if t.retry == nil || (t.retry.CanRetryFn != nil && !t.retry.CanRetryFn()) {
 		t.mu.Unlock()
@@ -275,9 +286,11 @@ func (mg *Manager) loadFailed() {
 		rs := rec.Retry
 		rs.Persist = true
 		t := &Task{
-			mgr:           mg,
-			id:            rec.ID,
-			title:         rec.Title,
+			mgr:      mg,
+			id:       rec.ID,
+			title:    rec.Title,
+			titleMsg: rec.TitleMsg, errorMsg: rec.ErrorMsg, errHintMsg: rec.ErrHintMsg, logMessages: rec.LogMessages,
+			webLines: rec.WebLines, webError: rec.WebError, webHint: rec.WebHint,
 			kind:          rec.Kind,
 			inst:          rec.Inst,
 			core:          rec.Core,
@@ -294,6 +307,11 @@ func (mg *Manager) loadFailed() {
 			retry:         &rs,
 		}
 		// 文件中仍保存原来的完整显示行，供旧版本读取。恢复内部缓冲时去掉插入的那一行。
+		for i, note := range rec.WebNotes {
+			if i >= 0 && i < len(t.warnings) {
+				t.warnings[i].webNote = note
+			}
+		}
 		if rec.LogCut > 0 && len(t.log) == logMax+1 {
 			t.log = slices.Delete(t.log, logHead, logHead+1)
 			t.logCut = rec.LogCut
@@ -347,11 +365,22 @@ func (mg *Manager) saveFailed(justFailed *Task) {
 			if len(t.retry.Args) > 0 {
 				rs.Args = append(json.RawMessage(nil), t.retry.Args...)
 			}
+			var notes map[int]string
+			for i, w := range t.warnings {
+				if w.webNote != "" {
+					if notes == nil {
+						notes = map[int]string{}
+					}
+					notes[i] = w.webNote
+				}
+			}
 			items = append(items, item{
 				t: t,
 				rec: persistedFailed{
-					ID:            t.id,
-					Title:         t.title,
+					ID:       t.id,
+					Title:    t.title,
+					TitleMsg: t.titleMsg, ErrorMsg: t.errorMsg, ErrHintMsg: t.errHintMsg, LogMessages: maps.Clone(t.logMessages),
+					WebLines: maps.Clone(t.webLines), WebNotes: notes, WebError: t.webError, WebHint: t.webHint,
 					Kind:          t.kind,
 					Inst:          t.inst,
 					Core:          t.core,

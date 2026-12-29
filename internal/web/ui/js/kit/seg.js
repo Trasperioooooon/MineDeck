@@ -55,7 +55,51 @@ export function createSeg({ options = [], value = "", size = "field", label = ""
     if (first) first.tabIndex = 0;
   }
 
-  const slider = createSlider(box, { itemSelector: ".k-seg-opt.is-on", axis: "x" });
+  // 各页分配选项宽度的方式不同，按实际文字、图标和内边距判断。
+  // 复测前恢复横排，以便窗口变宽、字体加载或选项文字缩短后能切回来。
+  let slider = createSlider(box, { itemSelector: ".k-seg-opt.is-on", axis: "x" });
+  let vertical = false;
+  let destroyed = false;
+  let lastWidth = 0;
+  function fit() {
+    if (destroyed || !box.isConnected || !box.clientWidth) return;
+    box.classList.remove("is-vertical");
+    const range = document.createRange();
+    const stack = box.scrollWidth > box.clientWidth + 1 || btns.some(b => {
+      if (!b.clientWidth || !b.textContent) return false;
+      range.selectNodeContents(b);
+      const cs = getComputedStyle(b);
+      const scale = b.getBoundingClientRect().width / b.offsetWidth;
+      return range.getBoundingClientRect().width > (b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + 1) * scale;
+    });
+    box.classList.toggle("is-vertical", stack);
+    if (stack !== vertical) {
+      vertical = stack;
+      slider.destroy();
+      slider.el.remove();
+      slider = createSlider(box, { itemSelector: ".k-seg-opt.is-on", axis: stack ? "both" : "x" });
+    }
+    lastWidth = box.clientWidth;
+    slider.place(false);
+  }
+  // 纵横切换会改变自身高度，等下一帧再写布局，避免在同一轮尺寸通知中再次触发观察器。
+  let frame = 0;
+  function scheduleFit() {
+    if (frame || destroyed) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      fit();
+    });
+  }
+  const resize = new ResizeObserver(() => {
+    if (lastWidth !== box.clientWidth) scheduleFit();
+  });
+  resize.observe(box);
+  const labels = new MutationObserver(records => {
+    if (records.some(r => r.target !== box)) scheduleFit();
+  });
+  labels.observe(box, { subtree: true, childList: true, characterData: true });
+  document.fonts.ready.then(scheduleFit);
 
   function select(val, { animate = true, silent = false } = {}) {
     if (val === cur && btns.some(b => b.dataset.value === val && b.classList.contains("is-on"))) return;
@@ -99,8 +143,7 @@ export function createSeg({ options = [], value = "", size = "field", label = ""
     select(target.dataset.value, { animate: true, silent: false });
   });
 
-  // 挂进 DOM 后下一帧放好滑块，避免未挂载时宽度为 0
-  requestAnimationFrame(() => { if (box.isConnected) slider.place(false); });
+  scheduleFit();
 
   return {
     el: box,
@@ -114,6 +157,12 @@ export function createSeg({ options = [], value = "", size = "field", label = ""
       for (const b of btns) b.tabIndex = !isDisabled && b.classList.contains("is-on") ? 0 : -1;
     },
     place(animate = false) { slider.place(animate); },
-    destroy() { slider.destroy(); },
+    destroy() {
+      destroyed = true;
+      cancelAnimationFrame(frame);
+      labels.disconnect();
+      resize.disconnect();
+      slider.destroy();
+    },
   };
 }

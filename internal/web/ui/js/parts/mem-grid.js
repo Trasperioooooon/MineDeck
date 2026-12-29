@@ -28,14 +28,14 @@ export function fmtMem(mb) {
 }
 
 /**
- * 解析内存输入：支持 4、4.5、.5、4g、4gb、3000m、3000mb（不区分大小写，无单位按 GB）。
+ * 解析内存输入：支持 4、4.5、.5、0,5、4g、4gb、4 Go、3000m、3000mb、512 Mo（不区分大小写，无单位按 GB）。
  * 落成整数 MB（不强行圆整到 512 MB），限制在 [512, capMb] 内；非法或越界返回 NaN。
  */
 export function parseMemInput(raw, capMb) {
   const s = String(raw ?? "").trim().replace(/\s+/g, "");
-  const m = s.match(/^(\d*\.?\d+)(g|gb|m|mb)?$/i);
+  const m = s.match(/^(\d*[.,]?\d+)([gm][bo]?)?$/i);
   if (!m) return NaN;
-  const num = parseFloat(m[1]);
+  const num = Number(m[1].replace(",", "."));
   if (!Number.isFinite(num) || num <= 0) return NaN;
   const unit = (m[2] || "g").toLowerCase();
   const mb = Math.round(unit.startsWith("m") ? num : num * 1024);
@@ -68,7 +68,7 @@ function calcLayout(info) {
 
 /**
  * 创建内存分配部件。
- * opts: { value, ramMb, availMb, capMb, availUnknown?, proxy?, kind?, wantMb?, recTip?, presets?, label?, showDot?, onChange?(mb, prev) }
+ * opts: { value, ramMb, availMb, capMb, availUnknown?, proxy?, kind?, wantMb?, recTip?, presets?, label?, settings?, showDot?, onChange?(mb, prev) }
  */
 export function createMemGrid(opts = {}) {
   let proxy = !!opts.proxy;
@@ -306,7 +306,9 @@ export function createMemGrid(opts = {}) {
       if (lowCap) {
         const want = wantMbOf();
         lowEl.innerHTML = `${icon("warn")}<span>可用内存不足</span>`;
-        setTip(lowEl, `当前可用内存 ${fmtGB(mem.avail)}，可分配上限 ${fmtGB(mem.cap)}，低于建议的 ${fmtGB(want)}。\n关闭其他程序或服务器后重新打开向导，可分配更多内存。`);
+        setTip(lowEl, opts.settings
+          ? `当前可用内存 ${fmtGB(mem.avail)}，可分配上限 ${fmtGB(mem.cap)}，低于建议的 ${fmtGB(want)}。\n关闭其他程序或服务器后重新打开此页，可重新读取可用内存。`
+          : `当前可用内存 ${fmtGB(mem.avail)}，可分配上限 ${fmtGB(mem.cap)}，低于建议的 ${fmtGB(want)}。\n关闭其他程序或服务器后重新打开向导，可分配更多内存。`);
       } else {
         lowEl.replaceChildren();
         setTip(lowEl, "");

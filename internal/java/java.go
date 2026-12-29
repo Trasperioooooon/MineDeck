@@ -25,6 +25,7 @@ import (
 	"minedeck/internal/errhint"
 	"minedeck/internal/linkmode"
 	"minedeck/internal/mcsrc"
+	"minedeck/internal/msg"
 	"minedeck/internal/winname"
 	"minedeck/internal/zipguard"
 )
@@ -38,6 +39,13 @@ type javaTarget struct {
 	adoptiumArch string
 	archiveExt   string
 	label        string
+}
+
+func platformLabel(t javaTarget) any {
+	if t.adoptiumOS == "windows" && t.adoptiumArch == "x64" {
+		return msg.New("runtime.windows", nil, "Windows 64 位")
+	}
+	return t.label
 }
 
 func (p javaPlatform) exeName() string {
@@ -60,7 +68,7 @@ func (p javaPlatform) target() (javaTarget, error) {
 	case javaPlatform{"linux", "arm64"}:
 		return javaTarget{adoptiumOS: "linux", adoptiumArch: "aarch64", archiveExt: ".tar.gz", label: "Linux ARM64"}, nil
 	default:
-		return javaTarget{}, fmt.Errorf("暂不支持在 %s/%s 平台自动下载便携 Java", p.OS, p.Arch)
+		return javaTarget{}, msg.Errorf("runtime.unsupported", msg.Args{"os": p.OS, "arch": p.Arch}, "暂不支持在 %s/%s 平台自动下载便携 Java", p.OS, p.Arch)
 	}
 }
 
@@ -75,9 +83,9 @@ func (p javaPlatform) mojangKey(major int) (string, error) {
 	case javaPlatform{"linux", "amd64"}:
 		return "linux", nil
 	case javaPlatform{"linux", "arm64"}:
-		return "", fmt.Errorf("Mojang 官方未提供 Linux ARM64 的 Java %d 运行时", major)
+		return "", msg.Errorf("runtime.noLinuxArm", msg.Args{"javaMajor": msg.ID(major)}, "Mojang 官方未提供 Linux ARM64 的 Java %d 运行时", major)
 	default:
-		return "", fmt.Errorf("Mojang 官方未提供 %s/%s 的 Java %d 运行时", p.OS, p.Arch, major)
+		return "", msg.Errorf("runtime.unavailable", msg.Args{"os": p.OS, "arch": p.Arch, "javaMajor": msg.ID(major)}, "Mojang 官方未提供 %s/%s 的 Java %d 运行时", p.OS, p.Arch, major)
 	}
 }
 
@@ -158,10 +166,7 @@ var (
 // Busy 报告当前是否正在下载或安装 MineDeck 的 Java 运行时（用于清理缓存时的并发保护）。
 func Busy() bool { return activeDownloads.Load() > 0 }
 
-const (
-	javaDownloadHint  = "可在「设置 → 下载与网络」切换下载源，或手动添加 Java"
-	javaMarkCleanHint = "Java 已装好，但临时标记没删掉，请检查文件夹权限"
-)
+const javaMarkCleanHint = "Java 已装好，但临时标记没删掉，请检查文件夹权限"
 
 // SwitchFunc 下载中因为太慢换了线路时调用，from、to 只到主机名；后台任务传 tasks.Task 的 NetSwitch（任务页那条提示），不需要的传 nil。
 // 任务日志里那一句由本包用 logf 记，调用方不用再记。
@@ -179,13 +184,13 @@ func Ensure(ctx context.Context, major int, logf func(string, ...any), prog dl.P
 	}
 	activeDownloads.Add(1)
 	defer activeDownloads.Add(-1)
-	logf("需要 Java %d，开始下载便携式运行时（不影响系统环境）", major)
+	logf("%s", msg.Sprintf("runtime.downloading", msg.Args{"javaMajor": msg.ID(major)}, "需要 Java %d，开始下载便携式运行时（不影响系统环境）", major))
 	// 先放「还没装完」的记号，整套装完（finalize）才拿掉：中途失败或程序被结束，留下的半截不会被当成装好了
 	if err := os.MkdirAll(app.RuntimesDir, 0o755); err != nil {
-		return "", fmt.Errorf("准备安装 Java %d 失败：%w", major, err)
+		return "", msg.Errorf("runtime.prepare", msg.Args{"javaMajor": msg.ID(major), "error": msg.Cause(err)}, "准备安装 Java %d 失败：%w", major, err)
 	}
 	if err := os.WriteFile(incompleteMark(major), nil, 0o644); err != nil {
-		return "", fmt.Errorf("准备安装 Java %d 失败：%w", major, err)
+		return "", msg.Errorf("runtime.clean", msg.Args{"javaMajor": msg.ID(major), "error": msg.Cause(err)}, "准备安装 Java %d 失败：%w", major, err)
 	}
 	if err := fetchRuntime(ctx, major, Dir(major), logf, prog, onSwitch); err != nil {
 		return "", err
@@ -202,36 +207,46 @@ func fetchRuntime(ctx context.Context, major int, dest string, logf func(string,
 	if adoptErr == nil {
 		return nil
 	}
+	urls := mcsrc.URLPair(mojangRuntimeAll)
 	if ctx.Err() == nil {
-		why := fmt.Sprintf("从 Adoptium 下载没有成功（%v）", adoptErr)
+		why := msg.Sprintf("runtime.adoptFailed", msg.Args{"error": msg.Cause(adoptErr)}, "从 Adoptium 下载没有成功（%v）", adoptErr)
 		if errors.Is(adoptErr, errAdoptiumUnreachable) {
-			why = "Adoptium 的接口连不上"
+			why = msg.New("runtime.unreachable", nil, "Adoptium 的接口连不上")
 		}
 		if _, err := javaPlat.mojangKey(major); err == nil {
-			logf("%s，改用 Mojang 官方运行时（BMCLAPI 镜像）", why)
+			logf("%s", mojangFallback(why, urls[0]))
 		} else {
-			logf("%s（当前平台无 Mojang 官方运行时可兜底）", why)
+			logf("%s", msg.Sprintf("runtime.unsupportedFallback", msg.Args{"reason": why}, "%s（当前平台无 Mojang 官方运行时可兜底）", why))
 		}
 	}
-	mojangErr := fromMojangTo(ctx, major, dest, logf, prog, onSwitch)
+	mojangErr := fetchMojang(ctx, major, dest, logf, prog, onSwitch, urls)
 	if mojangErr == nil {
 		return nil
 	}
-	rawErr := fmt.Errorf("Java %d 全部下载源均失败: %w", major,
-		errors.Join(fmt.Errorf("Adoptium: %w", adoptErr), fmt.Errorf("Mojang 运行时: %w", mojangErr)))
+	failures := errors.Join(fmt.Errorf("Adoptium: %w", adoptErr), msg.Errorf("runtime.mojangFailed", msg.Args{"error": msg.Cause(mojangErr)}, "Mojang 运行时: %w", mojangErr))
+	rawErr := msg.Errorf("runtime.allFailed", msg.Args{"javaMajor": msg.ID(major), "error": msg.Cause(failures)}, "Java %d 全部下载源均失败: %w", major, failures)
 	if ctx.Err() != nil {
 		return rawErr
 	}
-	return errhint.Wrap(rawErr, javaDownloadHint)
+	return errhint.WrapMessage(rawErr, msg.New("runtime.advice", nil, "可在「设置 → 下载与网络」切换下载源，或手动添加 Java"))
+}
+
+// 这里只知道运行时清单的首选地址，后续下载仍可按策略切换。
+func mojangFallback(why *msg.Message, first string) *msg.Message {
+	old := fmt.Sprintf("%s，改用 Mojang 官方运行时（BMCLAPI 镜像）", why)
+	if first == mojangRuntimeAll {
+		return msg.Original(msg.Sprintf("runtime.fallback", msg.Args{"reason": why}, "%s，改从官方源尝试获取 Mojang 运行时", why), old)
+	}
+	return msg.Original(msg.Sprintf("runtime.fallbackMirror", msg.Args{"reason": why}, "%s，改从 BMCLAPI 镜像尝试获取 Mojang 运行时", why), old)
 }
 
 func finalize(major int) (string, error) {
 	exe := Exe(major)
 	if st, err := os.Stat(exe); err != nil || st.IsDir() {
-		return "", fmt.Errorf("Java %d 装好后没找到 %s", major, filepath.Join("bin", javaPlat.exeName()))
+		return "", msg.Errorf("runtime.missing", msg.Args{"javaMajor": msg.ID(major), "executable": filepath.Join("bin", javaPlat.exeName())}, "Java %d 装好后没找到 %s", major, filepath.Join("bin", javaPlat.exeName()))
 	}
 	if err := os.Remove(incompleteMark(major)); err != nil && !os.IsNotExist(err) {
-		return "", errhint.Wrap(fmt.Errorf("Java %d 装好了，但去不掉「还没装完」的记号：%w", major, err), javaMarkCleanHint)
+		return "", errhint.WrapMessage(msg.Legacy(msg.Errorf("runtime.marker", msg.Args{"javaMajor": msg.ID(major), "error": msg.Cause(err)}, "Java %d 文件已写入，但未能去掉安装记号，下次需要安装时若该记号仍在将重新安装：%w", major, err), fmt.Sprintf("Java %d 装好了，但去不掉「还没装完」的记号：%v", major, err)), msg.Original(msg.New("runtime.markerHint", nil, "未能去掉安装记号，请检查文件夹权限；下次需要安装时若该记号仍在将重新安装"), javaMarkCleanHint))
 	}
 	return exe, nil
 }
@@ -326,7 +341,7 @@ func extractArchiveCtx(ctx context.Context, archivePath, ext, destDir string, lo
 	case ".tar.gz":
 		return extractTarGzCtx(ctx, archivePath, destDir, logf)
 	default:
-		return fmt.Errorf("不支持的压缩包格式: %s", ext)
+		return msg.Errorf("runtime.archive", msg.Args{"format": ext}, "不支持的压缩包格式: %s", ext)
 	}
 }
 
@@ -366,37 +381,41 @@ var mojangRuntimeAll = "https://launchermeta.mojang.com/v1/products/java-runtime
 
 func safeMojangRel(cleanDest, raw string) (string, string, error) {
 	if raw == "" || strings.HasPrefix(raw, "/") || hasDrivePrefix(raw) {
-		return "", "", fmt.Errorf("Mojang 运行时清单含非法路径: %q", raw)
+		return "", "", msg.Errorf("runtime.invalidPath", msg.Args{"path": raw}, "Mojang 运行时清单含非法路径: %q", raw)
 	}
 	for _, r := range raw {
 		if r < 0x20 || r == 0x7f || r == '\\' {
-			return "", "", fmt.Errorf("Mojang 运行时清单含非法路径: %q", raw)
+			return "", "", msg.Errorf("runtime.invalidSegment", msg.Args{"path": raw}, "Mojang 运行时清单含非法路径: %q", raw)
 		}
 	}
 	trimmed := strings.TrimSuffix(raw, "/")
 	if trimmed == "" {
-		return "", "", fmt.Errorf("Mojang 运行时清单含非法路径: %q", raw)
+		return "", "", msg.Errorf("runtime.invalidName", msg.Args{"path": raw}, "Mojang 运行时清单含非法路径: %q", raw)
 	}
 	for _, seg := range strings.Split(trimmed, "/") {
 		if seg == "" || seg == "." || seg == ".." {
-			return "", "", fmt.Errorf("Mojang 运行时清单含非法路径: %q", raw)
+			return "", "", msg.Errorf("runtime.diskName", msg.Args{"path": raw}, "Mojang 运行时清单含非法路径: %q", raw)
 		}
 	}
 	target := filepath.Join(cleanDest, filepath.FromSlash(trimmed))
 	if !isStrictlyUnder(cleanDest, target) {
-		return "", "", fmt.Errorf("Mojang 运行时清单路径越界: %q", raw)
+		return "", "", msg.Errorf("runtime.traversal", msg.Args{"path": raw}, "Mojang 运行时清单路径越界: %q", raw)
 	}
 	return trimmed, target, nil
 }
 
 func sanitizeMojangLinkTarget(rel, linkTarget string) error {
-	if err := sanitizeSymlinkTarget("Mojang 运行时链接", linkTarget); err != nil {
+	if err := sanitizeSymlinkTarget(msg.New("runtime.link", nil, "Mojang 运行时链接"), linkTarget); err != nil {
 		return fmt.Errorf("%w (%s)", err, rel)
 	}
-	return validateSymlinkGraph("Mojang 运行时链接", map[string]string{rel: linkTarget})
+	return validateSymlinkGraph(msg.New("runtime.link", nil, "Mojang 运行时链接"), map[string]string{rel: linkTarget})
 }
 
 func fromMojangTo(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc) error {
+	return fetchMojang(ctx, major, dest, logf, prog, onSwitch, mcsrc.URLPair(mojangRuntimeAll))
+}
+
+func fetchMojang(ctx context.Context, major int, dest string, logf func(string, ...any), prog dl.Progress, onSwitch SwitchFunc, urls []string) error {
 	mojangKey, err := javaPlat.mojangKey(major)
 	if err != nil {
 		return err
@@ -409,12 +428,12 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 			Name string `json:"name"`
 		} `json:"version"`
 	}
-	if err := dl.FetchJSON(ctx, mcsrc.URLPair(mojangRuntimeAll), &all); err != nil {
+	if err := dl.FetchJSON(ctx, urls, &all); err != nil {
 		return err
 	}
 	comps, ok := all[mojangKey]
 	if !ok {
-		return fmt.Errorf("Mojang 的 Java 下载列表里没有 %s（%s）", javaPlat.OS+"/"+javaPlat.Arch, mojangKey)
+		return msg.Errorf("runtime.platform", msg.Args{"platform": javaPlat.OS + "/" + javaPlat.Arch, "mojangKey": mojangKey}, "Mojang 的 Java 下载列表里没有 %s（%s）", javaPlat.OS+"/"+javaPlat.Arch, mojangKey)
 	}
 	manifestURL, best := "", ""
 	for _, entries := range comps {
@@ -425,9 +444,9 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 		}
 	}
 	if manifestURL == "" {
-		return fmt.Errorf("Mojang 未提供 Java %d 运行时", major)
+		return msg.Errorf("runtime.unknown", msg.Args{"javaMajor": msg.ID(major)}, "Mojang 未提供 Java %d 运行时", major)
 	}
-	logf("使用 Mojang 官方运行时 %s（逐文件下载）", best)
+	logf("%s", msg.Sprintf("runtime.official", msg.Args{"version": msg.ID(best)}, "使用 Mojang 官方运行时 %s（逐文件下载）", best))
 
 	var mf struct {
 		Files map[string]struct {
@@ -479,12 +498,12 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 			return err
 		}
 		if _, dup := seen[normRel]; dup {
-			return fmt.Errorf("Mojang 运行时清单含重复路径: %s", normRel)
+			return msg.Errorf("runtime.duplicate", msg.Args{"path": normRel}, "Mojang 运行时清单含重复路径: %s", normRel)
 		}
 		if seenLower != nil {
 			lk := archiveFold(normRel)
 			if _, dup := seenLower[lk]; dup {
-				return fmt.Errorf("Mojang 运行时清单含大小写冲突路径: %s", normRel)
+				return msg.Legacy(msg.Errorf("runtime.caseConflict", msg.Args{"path": normRel}, "Mojang 运行时清单存在大小写或 Unicode 等价写法的路径冲突: %s", normRel), fmt.Sprintf("Mojang 运行时清单含大小写冲突路径: %s", normRel))
 			}
 			seenLower[lk] = f.Type
 		}
@@ -528,12 +547,12 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 				continue
 			}
 			if pt == "link" {
-				return fmt.Errorf("Mojang 运行时清单路径经过符号链接父目录: %s（父路径 %s）", rel, parent)
+				return msg.Errorf("runtime.parentLink", msg.Args{"path": rel, "parentPath": parent}, "Mojang 运行时清单路径经过符号链接父目录: %s（父路径 %s）", rel, parent)
 			}
-			return fmt.Errorf("Mojang 运行时清单路径父目录与非目录条目冲突: %s（父路径 %s）", rel, parent)
+			return msg.Errorf("runtime.parentConflict", msg.Args{"path": rel, "parentPath": parent}, "Mojang 运行时清单路径父目录与非目录条目冲突: %s（父路径 %s）", rel, parent)
 		}
 	}
-	if err := validateSymlinkGraph("Mojang 运行时链接", symlinkMap); err != nil {
+	if err := validateSymlinkGraph(msg.New("runtime.link", nil, "Mojang 运行时链接"), symlinkMap); err != nil {
 		return err
 	}
 
@@ -564,7 +583,7 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 		}
 		if st, lerr := os.Lstat(j.target); lerr == nil {
 			if linkmode.IsLink(st.Mode()) || !st.Mode().IsRegular() {
-				return fmt.Errorf("Mojang 运行时文件路径冲突: %s", j.rel)
+				return msg.Errorf("runtime.fileConflict", msg.Args{"path": j.rel}, "Mojang 运行时文件路径冲突: %s", j.rel)
 			}
 		} else if !os.IsNotExist(lerr) {
 			return lerr
@@ -625,13 +644,13 @@ func fromMojangTo(ctx context.Context, major int, dest string, logf func(string,
 			return err
 		}
 		if _, lerr := os.Lstat(l.destPath); lerr == nil {
-			return fmt.Errorf("Mojang 运行时链接与已有条目同名冲突: %s", l.rel)
+			return msg.Errorf("runtime.linkExists", msg.Args{"path": l.rel}, "Mojang 运行时链接与已有条目同名冲突: %s", l.rel)
 		}
 		if err := os.Symlink(filepath.FromSlash(l.linkTarget), l.destPath); err != nil {
 			return err
 		}
 	}
-	if err := verifyExtractedSymlinksOnDisk("Mojang 运行时链接", cleanDest); err != nil {
+	if err := verifyExtractedSymlinksOnDisk(msg.New("runtime.link", nil, "Mojang 运行时链接"), cleanDest); err != nil {
 		return err
 	}
 	return nil
@@ -790,7 +809,7 @@ func extractZip(zipPath, destDir string) error {
 func extractZipCtx(ctx context.Context, zipPath, destDir string, logf func(string, ...any)) (err error) {
 	zr, err := zipguard.Open(zipPath, zipguard.Default)
 	if err != nil {
-		return fmt.Errorf("打开 zip 失败: %w", err)
+		return msg.Errorf("runtime.zip", msg.Args{"error": msg.Cause(err)}, "打开 zip 失败: %w", err)
 	}
 	defer zr.Close()
 	// 一开头就按解开以后的总大小要余量。原来只要求还剩保留的那 256 MiB：剩三四百兆的盘开头放行，
@@ -806,7 +825,7 @@ func extractZipCtx(ctx context.Context, zipPath, destDir string, logf func(strin
 	opt := diskguard.Options{AllowUnknown: true, Need: need, Query: extractDiskFree}
 	if logf != nil {
 		opt.OnWait = func() {
-			logf("这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java；不想等可以取消这个任务")
+			logf("%s", msg.Original(msg.New("runtime.busy", nil, "这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java"), "这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java；不想等可以取消这个任务"))
 		}
 	}
 	lease, err := diskguard.Acquire(ctx, destDir, opt)
@@ -862,7 +881,7 @@ func extractZipCtx(ctx context.Context, zipPath, destDir string, logf func(strin
 		}
 		target := filepath.Join(cleanDest, filepath.FromSlash(name))
 		if !strings.HasPrefix(target, cleanDest+string(os.PathSeparator)) {
-			return fmt.Errorf("zip 内含非法路径: %s", f.Name)
+			return msg.Errorf("runtime.zipLink", msg.Args{"path": f.Name}, "zip 内含非法路径: %s", f.Name)
 		}
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(target, 0o755); err != nil {

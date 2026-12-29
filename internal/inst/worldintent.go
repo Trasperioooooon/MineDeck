@@ -36,8 +36,8 @@ func (m *Manager) BeginWorldIntentInstance(i *Instance, why string) (*WorldInten
 	if why := m.worldBlock[name]; why != "" {
 		return nil, fmt.Errorf("%s", why)
 	}
-	if who := m.worldUsersLocked(name); who != "" {
-		return nil, fmt.Errorf("这台服务器正在%s，等它完成后再试", who)
+	if busy := m.worldUsersErrorLocked(name); busy != nil {
+		return nil, busy
 	}
 	if m.worldIntent == nil {
 		m.worldIntent = map[string]*WorldIntent{}

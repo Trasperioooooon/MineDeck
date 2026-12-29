@@ -8,17 +8,18 @@
 package hostdlg
 
 import (
-	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"minedeck/internal/msg"
 )
 
 // ErrBusy 已经有一个对话框开着（上一次点的还没选完）。
-var ErrBusy = errors.New("选择文件夹的窗口已经开着了，先在那个窗口里选好，或者把它关掉")
+var ErrBusy = msg.Errorf("create.dialog.busy", nil, "选择文件夹的窗口已经开着了，先在那个窗口里选好，或者把它关掉")
 
 // ErrUnavailable 对话框打不开。具体原因在日志里。
-var ErrUnavailable = errors.New("没能打开选择文件夹的窗口，请再试一次")
+var ErrUnavailable = msg.Errorf("create.dialog.unavailable", nil, "没能打开选择文件夹的窗口，请再试一次")
 
 var (
 	owner          atomic.Uintptr // MineDeck 主窗口的句柄；浏览器模式（-nogui）下是 0

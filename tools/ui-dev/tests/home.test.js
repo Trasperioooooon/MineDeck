@@ -779,6 +779,8 @@ module.exports = {
     }));
     t.eq([firstRest.broken, firstRest.name, firstRest.meta], [true, "old-bad", "设置文件无法读取"], "损坏小块应排在「其他」首位");
     t.ok(firstRest.tip.includes("JSON 格式有误"), "损坏小块悬停原因");
+    t.ok(firstRest.tip.includes("修复设置文件并重启 MineDeck") && firstRest.tip.includes("不能恢复服务器") &&
+      firstRest.tip.includes("其余服务器文件仍在原处"), "区分修复与删除设置文件的后果");
     await page.click(".hm-rc.is-broken .hm-rc-act");
     await t.until(() => t.mock.state.lastOpenDir && t.mock.state.lastOpenDir.inst === "__broken__:old-bad", "损坏小块打开文件夹应调 opendir");
 

@@ -225,6 +225,44 @@ html[data-mac-window] .k-page-state.is-block { top: var(--h-titlebar); }
 .wnav-dot.wnav-dot-pick { cursor: pointer; }
 .wnav-dot.on { width: 22px; background: var(--accent); }
 
+/* 只在点击区域碰到时分成两行，按钮仍贴原来的左右两端。 */
+.wnav-in.wnav-wrap {
+  display: grid;
+  height: auto;
+  grid-template-columns: minmax(0, auto) minmax(0, auto);
+  gap: var(--sp-8);
+  padding-bottom: var(--sp-4);
+}
+html[data-narrow] .wnav-wrap { padding-bottom: calc(var(--sp-6) - 1px); }
+html[data-narrow] .wnav-wrap .wnav-dots, .wnav-wrap .wnav-dots {
+  position: static;
+  transform: none;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  justify-self: center;
+  height: var(--sp-44);
+  gap: 0;
+}
+.wnav-wrap .wnav-dot { position: relative; margin-inline: var(--sp-12); }
+.wnav-wrap .wnav-dot.on { margin-inline: calc(var(--sp-8) - 1px); }
+html[data-narrow] .wnav-wrap .wnav-dot::before { inset-inline: calc(-1 * var(--sp-12)); }
+html[data-narrow] .wnav-wrap .wnav-dot.on::before { inset-inline: -7px; }
+.wnav-wrap .wbtn {
+  height: auto;
+  min-height: var(--h-nav);
+  min-width: 0;
+  max-width: 100%;
+  padding-block: var(--sp-8);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wnav-wrap .wbtn-lbl { min-width: 0; }
+.wnav-wrap .wbtn-back { grid-column: 1; justify-self: start; }
+.wnav-wrap .wbtn-next { grid-column: 2; justify-self: end; }
+html[data-narrow]:has(.wnav:not(.wnav-hidden) .wnav-wrap) .pg {
+  padding-bottom: calc(var(--pad-page-bottom) + var(--sp-44) + var(--sp-8));
+}
+
 .wnav-hidden .wbtn,
 .wnav-hidden .wbtn[aria-disabled="true"] {
   transform: translateY(180%);
@@ -371,3 +409,27 @@ html[data-narrow] .wnav-in { max-width: none; }
 html[data-narrow] .wnav-dots { gap: var(--sp-14); }
 html[data-narrow] .wnav-dot { position: relative; }
 html[data-narrow] .wnav-dot::before { content: ""; position: absolute; inset: -18px -7px; }
+
+/* 窄屏导航会直接显示悬停文字。让较长的自称或操作换行，整行一起增高。 */
+html[data-narrow]:not(:lang(zh-CN)) .dock {
+  height: auto;
+  min-height: var(--h-bar);
+  align-items: stretch;
+}
+html[data-narrow]:not(:lang(zh-CN)) .dock-item { height: auto; justify-content: flex-start; }
+html[data-narrow]:not(:lang(zh-CN)) .dock .dock-item .dock-tip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.lang-login .lg-brand { margin: 0; }
+.lang-login .lg-brand span { min-width: 0; overflow-wrap: anywhere; }
+html[data-narrow] .k-dlg.lang-login { overflow: hidden; }
+.lang-login .k-dlg-col, html[data-narrow] .lang-login .k-dlg-col {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lang-login .k-dlg-col > * { flex: none; }
