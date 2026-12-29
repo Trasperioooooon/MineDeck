@@ -43,7 +43,7 @@ module.exports = {
   "选择核心的伪语言覆盖分类、核心介绍、加载、空、失败、重试及访问限制": async t => {
     for (const scene of scenes("^new/(core.*|vanilla)$")) {
       await visit(t.browser, scene, { lang: "pseudo" }, async p => {
-        t.eq(await leaks(p, scene.root), [], scene.id);
+        t.eq(await leaks(p, ".s3-page, #wnav"), [], scene.id);
         t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), [], scene.id);
       });
     }

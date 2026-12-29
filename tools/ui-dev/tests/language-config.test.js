@@ -18,7 +18,7 @@ module.exports = {
   "配置和白名单的伪语言覆盖表单、提示、读屏、权限与旧版响应": async t => {
     for (const scene of scenes("^new/(config.*|invalid|access.*)$")) {
       await visit(t.browser, scene, { lang: "pseudo" }, async p => {
-        t.eq(await leaks(p, scene.root, scene.allow), [], scene.id);
+        t.eq(await leaks(p, ".s3-page, #wnav, #toasts .k-toast", scene.allow), [], scene.id);
         t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), [], scene.id);
       });
     }

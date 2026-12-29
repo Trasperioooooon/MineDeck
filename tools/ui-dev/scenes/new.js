@@ -1,6 +1,6 @@
 "use strict";
 
-const core = { hash: "#/new", root: ":is(.s3-page, #wnav)", ready: ".s3-vrow.is-on" };
+const core = { hash: "#/new", root: ".s3-page", ready: ".s3-vrow.is-on" };
 const failed = {
   ...core, state: { stage3: { versionFailure: "paper" } }, ready: ".s3-vercol .k-state",
   before(t) { t.allowStatus(502); },
@@ -24,8 +24,8 @@ async function openAccess(page) {
 }
 
 const config = { ...core, act: configure };
-const access = { ...core, root: ":is(#nw-q, .s3-who, #wnav)", act: openAccess };
-const withToast = ":is(.s3-page, #wnav, #toasts .k-toast)";
+const access = { ...core, act: openAccess };
+const toast = "#toasts .k-toast";
 
 function noMemory(error) {
   return {
@@ -35,7 +35,7 @@ function noMemory(error) {
     options: { setup: ctx => ctx.route("**/api/memcap", error
       ? route => route.fulfill({ status: 500, json: { ok: false, error: "Unavailable", safeSummary: false } })
       : () => {}) },
-    root: withToast,
+    root: error ? toast : core.root,
     async act(page) {
       await configure(page);
       if (error) await page.waitForSelector(".k-toast.is-err");
@@ -63,7 +63,7 @@ function busyPort(name, state, legacy = false) {
   };
 }
 
-module.exports = [
+const screens = [
   { ...core, name: "core" },
   { ...core, name: "vanilla", act: selectVanilla },
   ...["purpur", "leaves", "folia"].map(id => ({
@@ -130,7 +130,7 @@ module.exports = [
   { ...config, name: "config-remote", state: { local: false, canManage: false } },
   { ...config, name: "config-linux", state: { platform: "linux", headless: true } },
   { ...config, name: "config-folder", state: { local: true, stage3: { pickDirError: "busy" } },
-    root: withToast, before(t) { t.allowStatus(409); }, async act(page) {
+    root: toast, before(t) { t.allowStatus(409); }, async act(page) {
       await configure(page);
       await page.click(".s3-pathf");
       await page.waitForSelector(".k-toast.is-err");
@@ -150,7 +150,7 @@ module.exports = [
     await page.setInputFiles(".s3-cov input[type=file]", { name: "icon.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
     await page.waitForSelector(".s3-avx:not([hidden])");
   } },
-  { ...config, name: "config-icon-error", root: withToast, async act(page) {
+  { ...config, name: "config-icon-error", root: toast, async act(page) {
     await configure(page);
     await page.setInputFiles(".s3-cov input[type=file]", { name: "data.txt", mimeType: "text/plain", buffer: Buffer.from("text") });
     await page.waitForSelector(".k-toast.is-err");
@@ -204,3 +204,9 @@ module.exports = [
     await page.waitForSelector(".s3-wlnote:not(:empty)");
   } },
 ];
+
+// 正文可滚动，底栏固定在屏幕下方。两者分别量，避免把滚动经过按钮的内容算作彼此重叠。
+const navigation = new Set(["core-loading", "core-empty", "config", "invalid", "access", "access-pending"]);
+module.exports = screens.concat(screens.filter(s => navigation.has(s.name)).map(s => ({
+  ...s, name: "nav-" + s.name, root: "#wnav",
+})));

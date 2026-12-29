@@ -14,6 +14,7 @@ module.exports = {
     for (const sample of scenes("^network/")) {
       await visit(t.browser, sample, { lang: "pseudo" }, async p => {
         t.eq(await leaks(p, sample.root, sample.allow), [], sample.id);
+        if (sample.root === ".s3-page") t.eq(await leaks(p, "#wnav"), [], sample.id + " 底栏");
         t.eq(await misses(p), [], sample.id);
       });
     }

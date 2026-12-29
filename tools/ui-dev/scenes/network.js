@@ -10,7 +10,7 @@ async function resume(ctx) {
 }
 
 const state = { tunnels: [], local: true, stage3: { vlans: [] } };
-const net = { hash: "#/new", root: ":is(.s3-page, #wnav)", ready: ".np-vias", options: { setup: resume }, state };
+const net = { hash: "#/new", root: ".s3-page", ready: ".np-vias", options: { setup: resume }, state };
 const linux = { ...state, headless: true, platform: "linux" };
 const frps = { ...state, stage3: { frps: { addr: "relay.example.invalid", port: 7000, tokenSet: true } } };
 const nodeData = [
