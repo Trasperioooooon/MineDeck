@@ -961,7 +961,11 @@ module.exports = {
     await hostClose(page, { running: 0 });
     await page.waitForTimeout(150);
     t.eq([await boxes(), (await hostCalls(page)).slice(-1)], [[2, 1], ["hostCloseAck"]], "宿主再来：只回一声，不把里面的又问一遍");
-    await frame.evaluate(() => { for (const on of [false, true]) parent.postMessage({ type: "minedeck:held", on }, "*"); }); // 里面忽然说没有、又说有
+    // 明确报告完成后又开始上传。未报告结果的旧页面按失败处理，另有用例。
+    await frame.evaluate(() => {
+      parent.postMessage({ type: "minedeck:held", on: false, failed: false }, "*");
+      parent.postMessage({ type: "minedeck:held", on: true }, "*");
+    });
     await page.waitForTimeout(100);
     await hostClose(page, { running: 0 });
     await page.waitForTimeout(150);
