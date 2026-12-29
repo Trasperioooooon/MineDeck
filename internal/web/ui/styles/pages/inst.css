@@ -1183,8 +1183,8 @@ html[data-narrow] .in-ntc-t { flex: 1; min-width: 30px; text-align: left; line-h
 html[data-narrow]:not(:lang(zh)) .in-ntc {
   flex-wrap: wrap;
   row-gap: 0;
-  padding-block: calc((var(--h-btn) - var(--h-chip)) / 2);
-  border-radius: calc(var(--h-btn) / 2);
+  padding-block: var(--sp-3);
+  border-radius: var(--r-bar);
 }
 html[data-narrow]:not(:lang(zh)) .in-ntc-t {
   flex-basis: 11em;
