@@ -23,7 +23,9 @@ module.exports = {
             const ctx = document.createElement("canvas").getContext("2d");
             const style = getComputedStyle(el);
             ctx.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
-            return [ctx.measureText(el.placeholder).width, el.clientWidth];
+            // Linux 上的 Chromium 不做亚像素定位，等宽字体 9.6 px 的字宽按 10 px 排。逐字向上取整，各系统上的结论一致。
+            const width = [...el.placeholder].reduce((sum, ch) => sum + Math.ceil(ctx.measureText(ch).width - 0.01), 0);
+            return [width, el.clientWidth];
           });
           t.ok(needed <= space, `${lang} · ${short} 需 ${needed}px，输入框可用 ${space}px`);
           if (lang !== "fr" || scene.name !== "replay") return;

@@ -238,7 +238,7 @@ export default {
   "console.sendFailed": "Befehl konnte nicht gesendet werden",
   "console.stopped": "Starte den Server, um Befehle zu senden",
   "console.example": "z. B. op \u003cSpielername\u003e oder say Hallo zusammen",
-  "console.stoppedShort": "Erst Server starten",
+  "console.stoppedShort": "Starte den Server",
   "console.exampleShort": "z. B. say Hallo",
   "console.shortcut": "Ohne Vorschläge: ↑/↓ für Verlauf · Enter zum Senden\nMit Vorschlägen: ↑/↓ zum Auswählen · Tab zum Vervollständigen · Esc zum Schließen · Enter übernimmt einen ausgewählten Vorschlag, sonst Senden\nT oder / fokussiert die Eingabe",
   "console.details": "Details und Lösungsvorschläge anzeigen",
