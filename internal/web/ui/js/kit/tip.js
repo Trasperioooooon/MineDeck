@@ -27,6 +27,8 @@ const EDITABLE = 'input:not([type="checkbox"]):not([type="radio"]):not([type="ra
 let tipNode = null;
 let curEl = null;
 let described = null;
+let keyboardInput = false;
+let focusWatch = null;
 let timer = 0;
 let raf = 0;
 let lastHide = -Infinity;
@@ -108,6 +110,7 @@ export function hideTip() {
   raf = 0;
   if (tipNode) tipNode.classList.remove("is-on");
   if (described) {
+    focusWatch.disconnect();
     const ids = (described.getAttribute("aria-describedby") || "").split(/\s+/).filter(id => id && id !== tipNode.id);
     if (ids.length) described.setAttribute("aria-describedby", ids.join(" "));
     else described.removeAttribute("aria-describedby");
@@ -125,6 +128,18 @@ export function showTip(el, text) {
   hideTip();
   curEl = el;
   place(el, msg);
+  // 键盘聚焦和按回车主动查看禁用原因共用同一份关联。
+  const target = document.activeElement;
+  if (keyboardInput && target && el.contains(target)) {
+    const ids = target.getAttribute("aria-describedby") || "";
+    target.setAttribute("aria-describedby", (ids + " " + tipNode.id).trim());
+    described = target;
+    // WebKit 在节点被移除或禁用时可能不派发 focusout。只在键盘提示显示期间监听。
+    focusWatch ??= new MutationObserver(() => {
+      if (described && (!described.isConnected || described.disabled || described !== document.activeElement)) hideTip();
+    });
+    focusWatch.observe(document, { childList: true, subtree: true, attributeFilter: ["disabled"] });
+  }
 }
 
 /** 更新元素的悬停提示文案；传空串清空。当前正好显示着这一条时同步更新或收起。 */
@@ -167,11 +182,12 @@ export function installTip(root = document) {
     const next = e.relatedTarget instanceof Element ? e.relatedTarget.closest("[data-tip]") : null;
     if (next !== curEl) hideTip();
   };
-  let keyboard = false;
+  let navigating = false;
   const onKey = e => {
     if (e.isComposing) return;
     // Enter、空格或 Esc 可能移除控件，或在弹层关闭时把焦点还给触发器。
-    keyboard = e.key !== "Escape" && e.key !== "Enter" && e.key !== " ";
+    keyboardInput = true;
+    navigating = e.key !== "Escape" && e.key !== "Enter" && e.key !== " ";
     if (e.key === "Escape") {
       // 菜单也在捕获阶段接 Esc。键盘提示可见时先只收提示，保留下层表单。
       if (described && tipNode.classList.contains("is-on")) {
@@ -179,11 +195,11 @@ export function installTip(root = document) {
         e.stopImmediatePropagation();
       }
       hideTip();
-    } else if (!keyboard && described) hideTip();
+    } else if (!navigating && described) hideTip();
   };
-  const onDown = () => { keyboard = false; hideTip(); };
+  const onDown = () => { navigating = keyboardInput = false; hideTip(); };
   const onFocus = e => {
-    if (!keyboard) return;
+    if (!navigating) return;
     const target = e.target, el = anchor(target);
     hideTip();
     if (!el?.dataset.tip) return;
@@ -192,9 +208,6 @@ export function installTip(root = document) {
       raf = 0;
       if (document.activeElement !== target || !el.isConnected || !el.dataset.tip) return;
       showTip(el);
-      const ids = target.getAttribute("aria-describedby") || "";
-      target.setAttribute("aria-describedby", (ids + " " + tipNode.id).trim());
-      described = target;
     });
   };
   const onBlur = e => { if (e.target === described) hideTip(); };
@@ -259,7 +272,7 @@ export function installTip(root = document) {
 
   uninstallFn = () => {
     if (!installed) return;
-    installed = false;
+    installed = keyboardInput = false;
     hideTip();
     root.removeEventListener("pointerover", onOver);
     root.removeEventListener("pointerout", onOut);

@@ -218,6 +218,27 @@ module.exports = {
     await page.waitForSelector(".k-menu", { state: "detached" });
   },
 
+  "键盘提示：回车再次显示禁用原因后 Esc 不关闭菜单": async t => {
+    const page = await openHarness(t);
+    await page.click("#menu-mid");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowDown");
+    await page.waitForSelector(".k-tip.is-on");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".k-tip.is-on");
+    await page.keyboard.press("Escape");
+    t.eq(await page.locator(".k-menu:not(.is-leave)").count(), 1, "主动触发的原因也只收提示");
+  },
+
+  "键盘提示：更新页面替换聚焦节点后清理浮层": async t => {
+    const page = await openHarness(t);
+    await page.keyboard.press(tabKey);
+    await page.waitForSelector(".k-tip.is-on");
+    await page.$eval("#tip-mid", el => el.replaceWith(el.cloneNode(true)));
+    await afterTipFrames(page);
+    t.eq(await page.locator(".k-tip.is-on").count(), 0, "原控件脱离页面，提示一并收起");
+  },
+
   "键盘提示：收起菜单恢复焦点时不在原按钮上弹提示": async t => {
     const page = await openHarness(t);
     await page.$eval("#menu-mid", el => { el.dataset.tip = "更多操作"; });
