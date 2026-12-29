@@ -7,7 +7,7 @@
 
 import { api } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
-import { esc, h } from "../../core/dom.js";
+import { esc, h, languagePicker } from "../../core/dom.js";
 import { SHARED, env } from "../../core/env.js";
 import { cancelTween, easeFn, ms, play, reduced, tweenPx } from "../../core/motion.js";
 import { attachVScroll } from "../../kit/scroll.js";
@@ -154,14 +154,14 @@ function appendMineDeckDir(dir) {
  * 挂载首次引导 / 新版协议页（不经路由，完成时回调 onDone）。
  * df 为 true 时直接停在排除项那一页（启动时 parts/defender.js 的 needsAsk 说要出：搬完从新位置重新打开以后、上次在这一页上关了窗口）。
  */
-export function mountWelcome({ el, info, onDone, df = false }) {
+export function mountWelcome({ el, info, onDone, df = false, labelShell, choices }) {
   const cfg = (info && info.config) || {};
   const isOld = !!cfg.onboarded;
   const isLocal = !info || info.local !== false;
 
   const state = {
-    agree: false,
-    src: OPTS.some(o => o.value === cfg.source) ? cfg.source : "auto",
+    agree: choices?.agree ?? false,
+    src: choices?.src ?? (OPTS.some(o => o.value === cfg.source) ? cfg.source : "auto"),
     mode: "main", // "main" | "move" | "df"
     saving: false,
     moving: false,
@@ -388,6 +388,18 @@ export function mountWelcome({ el, info, onDone, df = false }) {
       agreeBar,
     );
     page.replaceChildren(head, pnl);
+    if (languagePicker) page.prepend(languagePicker({
+      busy: () => state.mode !== "main" || state.saving || state.moving || state.leaving,
+      container: el,
+      packs: ["welcome"],
+      refresh() {
+        vscroll?.destroy();
+        segCtl?.destroy();
+        labelShell?.();
+        mountWelcome({ el, info, onDone, labelShell, choices: { agree: state.agree, src: state.src } });
+        requestAnimationFrame(() => el.querySelector(".lang-open")?.focus({ preventScroll: true }));
+      },
+    }));
     vscroll = attachVScroll(txEl);
     paintNav();
   }

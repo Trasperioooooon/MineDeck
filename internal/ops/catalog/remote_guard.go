@@ -23,6 +23,7 @@ import (
 	"minedeck/internal/mcdr"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/modpack"
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 	"minedeck/internal/serverprops"
 	"minedeck/internal/transfer"
@@ -198,19 +199,19 @@ func checkInstancePortNonLocal(c *cat, caller ops.Caller, port int) error {
 		return nil
 	}
 	if port < 1024 || port > 65535 {
-		return ops.Errorf(403, "非本机请求禁止将服务器端口设为 %d（只允许 1024 到 65535）", port)
+		return ops.Wrap(403, msg.Errorf("create.server.range", msg.Args{"port": msg.ID(port)}, "非本机请求禁止将服务器端口设为 %d（只允许 1024 到 65535）", port))
 	}
 	if c != nil && c.Port > 0 && port == c.Port {
-		return ops.Errorf(403, "端口 %d 是 MineDeck 自己的网页端口，不能设为服务器端口", port)
+		return ops.Wrap(403, msg.Errorf("create.server.webPort", msg.Args{"port": msg.ID(port)}, "端口 %d 是 MineDeck 自己的网页端口，不能设为服务器端口", port))
 	}
 	if lp := app.LocalAdminPort(); lp > 0 && port == lp {
-		return ops.Errorf(403, "端口 %d 是 MineDeck 自己的本机管理端口，不能设为服务器端口", port)
+		return ops.Wrap(403, msg.Errorf("create.server.localPort", msg.Args{"port": msg.ID(port)}, "端口 %d 是 MineDeck 自己的本机管理端口，不能设为服务器端口", port))
 	}
 	if nonLocalBlockedServicePorts[port] {
-		return ops.Errorf(403, "端口 %d 属于主机常见敏感服务端口，远程管理禁止使用该端口", port)
+		return ops.Wrap(403, msg.Errorf("create.server.reserved", msg.Args{"port": msg.ID(port)}, "端口 %d 属于主机常见敏感服务端口，远程管理禁止使用该端口", port))
 	}
 	if hasLoopbackTCPListener(port) && !isPortOwnedByRunningInstance(c, port) {
-		return ops.Errorf(403, "该端口当前已被主机上的其他服务占用，远程管理禁止绑定已有外部服务端口")
+		return ops.Wrap(403, msg.Errorf("create.server.inUse", nil, "该端口当前已被主机上的其他服务占用，远程管理禁止绑定已有外部服务端口"))
 	}
 	return nil
 }

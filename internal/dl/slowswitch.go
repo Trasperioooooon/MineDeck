@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"minedeck/internal/msg"
 )
 
 const (
@@ -54,7 +56,11 @@ func rateText(bps int64) string {
 // 任务日志（SwitchLogger）、服务器控制台（伙伴模组、装 Simple Voice Chat、资源页装模组）、Java 下载、软件更新的程序日志
 // 都用这一份说法，别处不另拼。
 func SwitchLine(name, from, to string, bytesPerSec int64) string {
-	return fmt.Sprintf("从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, name, rateText(bytesPerSec), to)
+	return SwitchMessage(name, from, to, bytesPerSec).Text
+}
+
+func SwitchMessage(name, from, to string, bytesPerSec int64) *msg.Message {
+	return msg.Sprintf("download.slow", msg.Args{"from": from, "file": name, "speed": msg.Bytes{Bytes: bytesPerSec}, "to": to}, "从 %s 下载 %s 速度过慢（约 %s/秒），已切换至 %s", from, name, rateText(bytesPerSec), to)
 }
 
 type switchTask interface {
@@ -66,7 +72,7 @@ type switchTask interface {
 // 待装清单、已装模组的在线更新也用它（ops/catalog）。
 func SwitchLogger(t switchTask, name string) func(from, to string, bytesPerSec int64) {
 	return func(from, to string, bytesPerSec int64) {
-		t.Logf("%s", SwitchLine(name, from, to, bytesPerSec))
+		t.Logf("%s", SwitchMessage(name, from, to, bytesPerSec))
 		t.NetSwitch(from, to)
 	}
 }
@@ -78,7 +84,11 @@ type switchError struct {
 }
 
 func (e *switchError) Error() string {
-	return shortURL(e.from) + " 速度过慢，改用 " + shortURL(e.to)
+	return e.ErrorMessage().Text
+}
+func (e *switchError) ErrorMessage() *msg.Message {
+	from, to := shortURL(e.from), shortURL(e.to)
+	return msg.Sprintf("download.switch", msg.Args{"from": from, "to": to}, "%s 速度过慢，改用 %s", from, to)
 }
 
 // speedGuard 一次下载尝试的速度看门。

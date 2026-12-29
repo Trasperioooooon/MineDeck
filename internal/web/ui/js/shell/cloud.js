@@ -25,7 +25,7 @@
 
 import { api } from "../core/api.js";
 import { appInfo } from "../core/data.js";
-import { h, viewH, viewW, zoomK } from "../core/dom.js";
+import { h, viewH, viewW, zoomK, tr } from "../core/dom.js";
 import { cloudEligible, env } from "../core/env.js";
 import * as host from "../core/host.js";
 import * as router from "../core/router.js";
@@ -238,7 +238,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     // replaceChildren 会把 null 当成文字「null」插进去，先滤掉
     pill.replaceChildren(...[
       h("span", { class: "cs-pill-ic", html: icon(s ? "cloud" : "monitor") }),
-      h("span", { class: "cs-pill-nm", text: s ? s.name : "本机" }),
+      h("span", { class: "cs-pill-nm", text: s ? s.name : tr("shell.cloud.local", "本机") }),
       s ? h("span", { class: "cs-dot " + dotOf(st) }) : null,
       waiting ? h("span", { class: "cs-pill-wait", "aria-label": "本机有待处理的对话框" }) : null,
       h("span", { class: "cs-pill-chev", html: icon("chevronDown") }),
@@ -249,7 +249,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   function toggleMenu() {
     if (menuEl) { closeMenu(); return; }
     if (!pill || pill.hidden) return;
-    const m = h("div", { class: "cs-menu", role: "menu", "aria-label": "切换管理的服务器" });
+    const m = h("div", { class: "cs-menu", role: "menu", "aria-label": tr("shell.cloud.switch", "切换管理的服务器") });
     // 本机有对话框开着时不让切到云服务器：先把本机的事处理完（12-19 定）
     const blocked = cur === "local" && localDialogs().length > 0;
     const item = (id, s) => {
@@ -268,7 +268,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
         },
       },
         h("span", { class: "cs-mi-ic", html: icon(s ? "cloud" : "monitor") }),
-        h("span", { class: "cs-mi-n", text: s ? s.name : "本机" }),
+        h("span", { class: "cs-mi-n", text: s ? s.name : tr("shell.cloud.current", "本机") }),
         s ? h("span", { class: "cs-dot " + dotOf(st) }) : null,
         h("span", { class: "cs-mi-a", text: s ? addrOf(s) : "" }),
         h("span", { class: "cs-mi-ck" + (here ? "" : " no"), html: icon("check") }),
@@ -283,7 +283,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
       onclick: () => { closeMenu(); leaveFrame(goSettings); },
     },
       h("span", { class: "cs-mi-ic", html: icon(servers.length ? "gear" : "plus") }),
-      h("span", { class: "cs-mi-n", text: servers.length ? "管理云服务器…" : "添加云服务器…" }),
+      h("span", { class: "cs-mi-n", text: servers.length ? tr("shell.cloud.manage", "管理云服务器…") : tr("shell.cloud.add", "添加云服务器…") }),
     ));
     m.append(...items);
     (document.getElementById("menus") || document.body).append(m);

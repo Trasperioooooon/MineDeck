@@ -436,3 +436,16 @@ html[data-narrow][data-kb]:has(.wnav[hidden]) {
   --snow-ink-dark: #e2e0d9;
   --snow-ink-light: #506780;
 }
+
+/* 语言菜单中的自称按各自语言选字形。保留控制台的等宽西文。 */
+:root:is(:lang(en), :lang(de), :lang(fr)), [lang]:is(:lang(en), :lang(de), :lang(fr)) {
+  --font: "MD Geist", "Segoe UI", "Helvetica Neue", "Noto Sans", Arial, system-ui, sans-serif;
+}
+[lang]:lang(ja) {
+  --font: "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif;
+  --mono: "MD Geist Mono", "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", monospace;
+}
+[lang]:lang(ko) {
+  --font: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", system-ui, sans-serif;
+  --mono: "MD Geist Mono", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", monospace;
+}

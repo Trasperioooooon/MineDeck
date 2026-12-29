@@ -3,7 +3,7 @@
 // 局域网的浏览器里没有宿主：只留左边的小图标，不画三键，也不拖。
 // 嵌入模式（装进本机窗口的框里）：远端自己的标题栏不画，连它占的高度一起让掉，页面其余部分照常。
 
-import { h } from "../core/dom.js";
+import { h, tr } from "../core/dom.js";
 import { env, SHARED } from "../core/env.js";
 import * as host from "../core/host.js";
 import { icon } from "../lib/icons.js";
@@ -37,10 +37,12 @@ export function mountTitlebar(bar, { beforeClose, afterLogo } = {}) {
 
   // 三键不进 Tab 的顺序（同 Windows 程序的标题栏；键盘关窗有 Alt+F4），读屏名称照样有
   const key = (cls, label, ic, onclick) => h("button", { type: "button", class: "tb-wc " + cls, tabindex: "-1", "aria-label": label, "data-tip": label, html: icon(ic), onclick });
-  const max = key("tb-max", "最大化", "winMax", () => { host.winMaxToggle(); });
+  const max = key("tb-max", tr("shell.maximize", "最大化"), "winMax", () => { host.winMaxToggle(); });
+  let maximized = false;
   const show = on => {
-    const label = on ? "还原" : "最大化";
-    if (max.getAttribute("aria-label") === label) return;
+    if (on === maximized) return;
+    maximized = on;
+    const label = on ? tr("shell.restore", "还原") : tr("shell.maximizeTip", "最大化");
     max.setAttribute("aria-label", label);
     max.dataset.tip = label;
     max.innerHTML = icon(on ? "winRestore" : "winMax");
@@ -80,9 +82,9 @@ export function mountTitlebar(bar, { beforeClose, afterLogo } = {}) {
   bar.append(
     h("span", { class: "tb-sp" }),
     h("div", { class: "tb-win" },
-      key("tb-min", "最小化", "winMin", () => { host.winMin(); }),
+      key("tb-min", tr("shell.minimize", "最小化"), "winMin", () => { host.winMin(); }),
       max,
-      key("tb-close", "关闭", "winClose", onClose)),
+      key("tb-close", tr("shell.close", "关闭"), "winClose", onClose)),
   );
   // 最大化、还原以后（点了键、双击了标题栏、Win+↑ 这类系统操作）窗口大小会变，跟着换图标
   addEventListener("resize", paintMax);

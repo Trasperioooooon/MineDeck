@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"minedeck/internal/app"
+	"minedeck/internal/msg"
 	"minedeck/internal/tunnel"
 )
 
@@ -61,13 +62,13 @@ func purposeOf(p string) (purpose, proto string, err error) {
 // 网页端口映射到公网，就等于把管理界面摆到了公网上。
 func (s *Service) checkLocalPort(port int) error {
 	if port < 1 || port > 65535 {
-		return newErr(400, "本地端口要在 1 到 65535 之间", nil)
+		return messageError(400, msg.New("network.tunnel.port", nil, "本地端口要在 1 到 65535 之间"), nil)
 	}
 	if s.webPort > 0 && port == s.webPort {
-		return newErr(400, fmt.Sprintf("本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口", port), nil)
+		return messageError(400, msg.Sprintf("network.tunnel.webPort", msg.Args{"port": msg.ID(port)}, "本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网：要填的是 Minecraft 服务器的端口", port), nil)
 	}
 	if lp := app.LocalAdminPort(); lp > 0 && port == lp {
-		return newErr(400, fmt.Sprintf("本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", port), nil)
+		return messageError(400, msg.Sprintf("network.tunnel.reserved", msg.Args{"port": msg.ID(port)}, "本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", port), nil)
 	}
 	return nil
 }
@@ -78,13 +79,13 @@ func (s *Service) checkNonLocalTarget(localIP string, port int, checkPort func(i
 		return newErr(403, err.Error(), nil)
 	}
 	if port < 1024 || port > 65535 {
-		return newErr(403, fmt.Sprintf("非本机请求禁止映射系统特权或无效本地端口 %d（只允许 1024 到 65535）", port), nil)
+		return messageError(403, msg.Sprintf("network.tunnel.remote", msg.Args{"port": msg.ID(port)}, "非本机请求禁止映射系统特权或无效本地端口 %d（只允许 1024 到 65535）", port), nil)
 	}
 	if s.webPort > 0 && port == s.webPort {
-		return newErr(403, fmt.Sprintf("本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网", port), nil)
+		return messageError(403, msg.Sprintf("network.tunnel.restricted", msg.Args{"port": msg.ID(port)}, "本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网", port), nil)
 	}
 	if lp := app.LocalAdminPort(); lp > 0 && port == lp {
-		return newErr(403, fmt.Sprintf("本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", port), nil)
+		return messageError(403, msg.Sprintf("network.tunnel.inUse", msg.Args{"port": msg.ID(port)}, "本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", port), nil)
 	}
 	if checkPort != nil {
 		if err := checkPort(port); err != nil {
@@ -120,7 +121,10 @@ func (s *Service) VerifyPlatformTunnelNonLocal(ctx context.Context, provider, pr
 	for i := range ts {
 		if ts[i].ProxyID == pid {
 			if ts[i].Banned != "" {
-				return newErr(403, "这条平台隧道已被封禁："+ts[i].Banned, nil)
+				if ts[i].BannedReason == "" {
+					return messageError(403, msg.New("network.tunnel.bannedExisting", nil, "这条平台隧道已被封禁"), nil)
+				}
+				return messageError(403, msg.Sprintf("network.tunnel.bannedReason", msg.Args{"reason": ts[i].bannedDetail()}, "这条平台隧道已被封禁：%s", ts[i].BannedReason), nil)
 			}
 			return s.checkNonLocalTarget(ts[i].LocalIP, ts[i].LocalPort, checkPort)
 		}
@@ -131,7 +135,7 @@ func (s *Service) VerifyPlatformTunnelNonLocal(ctx context.Context, provider, pr
 func checkBound(b string) (string, error) {
 	b = strings.TrimSpace(b)
 	if utf8.RuneCountInString(b) > 100 {
-		return "", newErr(400, "服务器名称太长", nil)
+		return "", messageError(400, msg.New("network.tunnel.name", nil, "服务器名称太长"), nil)
 	}
 	return b, nil
 }
@@ -139,7 +143,7 @@ func checkBound(b string) (string, error) {
 // localReady 本机的隧道列表这会儿存得进去：tunnels.json 在却没读出来时，新建、导入一律先拒绝，不去动平台。
 func (s *Service) localReady() error {
 	if s.tun == nil {
-		return newErr(500, "隧道管理还没准备好", nil)
+		return messageError(500, msg.New("network.tunnel.manager", nil, "隧道管理还没准备好"), nil)
 	}
 	if err := s.tun.LoadErr(); err != nil {
 		return newErr(503, err.Error(), err)
@@ -153,7 +157,7 @@ func (s *Service) beginWrite(p string) (cred, func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.busy[p] {
-		return cred{}, nil, newErr(409, "正在处理另一条 "+platformName(p)+" 隧道（新建、导入或删除），请等它完成", nil)
+		return cred{}, nil, messageError(409, msg.Sprintf("network.tunnel.processing", msg.Args{"provider": providerArg(p)}, "正在处理另一条 %s 隧道（新建、导入或删除），请等它完成", platformName(p)), nil)
 	}
 	c, err := s.credLocked(p)
 	if err != nil {
@@ -173,7 +177,7 @@ func (s *Service) beginWrite(p string) (cred, func(), error) {
 // 取消：向平台发出新建请求之前（校验、取用户信息和节点），ctx 取消了就停下、什么都不建；发出以后这个请求和后面的
 // 找回编号、存进本机不随 ctx 取消，做完为止（每个请求仍有自己的时限）。
 func (s *Service) CreateTunnel(ctx context.Context, r CreateRequest) (tunnel.Status, error) {
-	const what = "没有在平台上新建隧道"
+	what := msg.New("network.tunnel.missing", nil, "已取消，没有在平台上新建隧道")
 	p := r.Provider
 	if !knownProvider(p) {
 		return tunnel.Status{}, errUnknownProvider(p)
@@ -183,7 +187,7 @@ func (s *Service) CreateTunnel(ctx context.Context, r CreateRequest) (tunnel.Sta
 		return tunnel.Status{}, err
 	}
 	if r.Node <= 0 {
-		return tunnel.Status{}, newErr(400, "请先选择节点", nil)
+		return tunnel.Status{}, messageError(400, msg.New("network.tunnel.node", nil, "请先选择节点"), nil)
 	}
 	if r.NonLocal {
 		if err := s.checkNonLocalTarget("127.0.0.1", r.LocalPort, r.CheckAllowedPort); err != nil {
@@ -224,20 +228,20 @@ func (s *Service) CreateTunnel(ctx context.Context, r CreateRequest) (tunnel.Sta
 	}
 	switch {
 	case !found:
-		return tunnel.Status{}, newErr(400, "平台上没有这个节点（可能已下线），请刷新节点列表", nil)
+		return tunnel.Status{}, messageError(400, msg.New("network.tunnel.noNode", nil, "平台上没有这个节点（可能已下线），请刷新节点列表"), nil)
 	case nodeBlock(p, node, u) != "":
-		return tunnel.Status{}, newErr(400, blockText(nodeBlock(p, node, u)), nil)
+		return tunnel.Status{}, messageError(400, blockMessage(nodeBlock(p, node, u)), nil)
 	case proto == "udp" && !node.UDP:
-		return tunnel.Status{}, newErr(400, "这个节点不支持 UDP，建不了语音隧道", nil)
+		return tunnel.Status{}, messageError(400, msg.New("network.tunnel.noUdp", nil, "这个节点不支持 UDP，建不了语音隧道"), nil)
 	case proto == "tcp" && !node.tcp:
-		return tunnel.Status{}, newErr(400, "这个节点不支持 TCP，建不了游戏隧道", nil)
+		return tunnel.Status{}, messageError(400, msg.New("network.tunnel.noTcp", nil, "这个节点不支持 TCP，建不了游戏隧道"), nil)
 	case p == NatFrp && r.PublicGame && !node.PublicGame:
-		return tunnel.Status{}, newErr(400, "公开招人的服务器只能使用公开游戏节点（樱花穿透的规定）", nil)
+		return tunnel.Status{}, messageError(400, msg.New("network.tunnel.public", nil, "公开招人的服务器只能使用公开游戏节点（樱花穿透的规定）"), nil)
 	}
 	credential := c.value
 	if p == OpenFrp {
 		if credential = u.token; credential == "" {
-			return tunnel.Status{}, newErrHint(502, "OpenFrp 没有给出用户密钥，建不了隧道", hintPlatformBad, nil)
+			return tunnel.Status{}, messageError(502, msg.New("network.tunnel.noKey", nil, "OpenFrp 没有给出用户密钥，建不了隧道"), nil).withHint(hintPlatformBadMsg)
 		}
 	}
 
@@ -280,20 +284,18 @@ func (s *Service) findCreated(ctx context.Context, c cred, name string, nodeID i
 	case sure && err != nil:
 		// 同 maybe：不接底层那句「请检查网络后重试」，平台上已经有了，引到「已有隧道」（见 hintOnPlatform）
 		e.Code, e.Kind = 502, OnPlatformCreatedNoID
-		e.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但回头去列平台上的隧道没列出来，没能取回它的编号"
+		e.setMessage(msg.Sprintf("network.tunnel.created", msg.Args{"provider": providerArg(c.provider)}, "隧道已经在 %s 上建好，但回头去列平台上的隧道没列出来，没能取回它的编号", platformName(c.provider)))
 	case sure:
 		e.Code, e.Kind = 502, OnPlatformCreatedNoID
-		e.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但平台的隧道列表里暂时找不到它"
+		e.setMessage(msg.Sprintf("network.tunnel.exists", msg.Args{"provider": providerArg(c.provider)}, "隧道已经在 %s 上建好，但平台的隧道列表里暂时找不到它", platformName(c.provider)))
 	default:
 		// 不接底层那句「请检查网络后重试」：这时不该让人直接再建一次
 		e.Code, e.Kind = 504, OnPlatformMaybe
-		e.msg = "没能确认隧道有没有在 " + platformName(c.provider) + " 上建好（新建的请求发出去了，没有等到确定的回音，"
 		if err != nil {
-			e.msg += "回头去列平台上的隧道也没列出来）"
+			e.setMessage(msg.Sprintf("network.tunnel.check", msg.Args{"provider": providerArg(c.provider)}, "没能确认隧道有没有在 %s 上建好（新建的请求发出去了，没有等到确定的回音，回头去列平台上的隧道也没列出来）：请稍后到「已有隧道」里查看，没有再重建", platformName(c.provider)))
 		} else {
-			e.msg += "回头去列，列表里暂时没有它）"
+			e.setMessage(msg.Sprintf("network.tunnel.retry", msg.Args{"provider": providerArg(c.provider)}, "没能确认隧道有没有在 %s 上建好（新建的请求发出去了，没有等到确定的回音，回头去列，列表里暂时没有它）：请稍后到「已有隧道」里查看，没有再重建", platformName(c.provider)))
 		}
-		e.msg += "：请稍后到「已有隧道」里查看，没有再重建"
 		if e.cause == nil {
 			e.cause = cause
 		}
@@ -309,7 +311,7 @@ func (s *Service) store(c cred, t tunnel.Tunnel, created *OnPlatformError) (tunn
 	if !s.sameAccountLocked(c) {
 		if created != nil {
 			created.Code = 409
-			created.msg = platformName(c.provider) + " 账户在这期间被断开或更换了：隧道已经在平台上建好，没有存进 MineDeck"
+			created.setMessage(msg.Sprintf("network.tunnel.account", msg.Args{"provider": providerArg(c.provider)}, "%s 账户在这期间被断开或更换了：隧道已经在平台上建好，没有存进 MineDeck", platformName(c.provider)))
 			return tunnel.Status{}, created
 		}
 		return tunnel.Status{}, errAccountChanged(c.provider)
@@ -318,7 +320,8 @@ func (s *Service) store(c cred, t tunnel.Tunnel, created *OnPlatformError) (tunn
 	if err != nil {
 		if created != nil {
 			created.Code, created.cause = tunnelErrCode(err), err
-			created.msg = "隧道已经在 " + platformName(c.provider) + " 上建好，但没能存进 MineDeck：" + maskSecrets(err.Error(), t.Credential, c.value)
+			detail := maskSecrets(err.Error(), t.Credential, c.value)
+			created.setMessage(msg.Sprintf("network.tunnel.conflict", msg.Args{"provider": providerArg(c.provider), "error": detail}, "隧道已经在 %s 上建好，但没能存进 MineDeck：%s", platformName(c.provider), detail))
 			return tunnel.Status{}, created
 		}
 		return tunnel.Status{}, newErr(tunnelErrCode(err), maskSecrets(err.Error(), t.Credential, c.value), err)
@@ -350,7 +353,7 @@ func tunnelErrCode(err error) int {
 // 本地端口对得上（给了的话）、不是 MineDeck 的网页端口、本机还没导入过。「跟随服务器启动」一律关。
 // 导入不改平台：存进本机之前 ctx 取消了都停下。
 func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Status, error) {
-	const what = "没有导入"
+	what := msg.New("network.tunnel.importSkipped", nil, "已取消，没有导入")
 	p := r.Provider
 	if !knownProvider(p) {
 		return tunnel.Status{}, errUnknownProvider(p)
@@ -361,7 +364,7 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	}
 	id, ok := tunnel.ParseProxyID(r.ProxyID) // 同 internal/tunnel 认的写法
 	if !ok {
-		return tunnel.Status{}, newErr(400, "隧道 ID 只能是数字", nil)
+		return tunnel.Status{}, messageError(400, msg.New("network.tunnel.invalid", nil, "隧道 ID 须为正整数，不能带正负号"), nil)
 	}
 	if r.LocalPort != 0 {
 		if r.NonLocal {
@@ -389,7 +392,7 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	for _, st := range s.tun.List() {
 		// 按解析出来的数字比：老版本留下的记录可能带前导零或空白
 		if lid, ok := tunnel.ParseProxyID(st.ProxyID); st.Provider == p && ok && lid == id {
-			return tunnel.Status{}, newErr(409, fmt.Sprintf("这条隧道已经导入过了（MineDeck 里叫「%s」）", st.Name), nil)
+			return tunnel.Status{}, messageError(409, msg.Sprintf("network.tunnel.duplicate", msg.Args{"tunnelName": st.Name}, "这条隧道已经导入过了（MineDeck 里叫「%s」）", st.Name), nil)
 		}
 	}
 	ts, err := s.tunnels(ctx, c, 0)
@@ -405,16 +408,18 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	}
 	switch {
 	case pt == nil:
-		return tunnel.Status{}, newErr(404, "平台上没有这条隧道（可能已经删除，或属于别的账户），请刷新隧道列表", nil)
+		return tunnel.Status{}, messageError(404, msg.New("network.tunnel.notFound", nil, "平台上没有这条隧道（可能已经删除，或属于别的账户），请刷新隧道列表"), nil)
 	case pt.Banned != "":
-		return tunnel.Status{}, newErr(400, "这条隧道已被平台封禁："+pt.Banned, nil)
+		if pt.BannedReason == "" {
+			return tunnel.Status{}, messageError(400, msg.New("network.tunnel.banned", nil, "这条隧道已被平台封禁"), nil)
+		}
+		return tunnel.Status{}, messageError(400, msg.Sprintf("network.tunnel.used", msg.Args{"reason": pt.bannedDetail()}, "这条隧道已被平台封禁：%s", pt.BannedReason), nil)
 	case pt.Type != proto && proto == "tcp":
-		return tunnel.Status{}, newErr(400, "这是一条 "+strings.ToUpper(pt.Type)+" 隧道，游戏联机要用 TCP 隧道", nil)
+		return tunnel.Status{}, messageError(400, msg.Sprintf("network.tunnel.udp", msg.Args{"protocol": strings.ToUpper(pt.Type)}, "这是一条 %s 隧道，游戏联机要用 TCP 隧道", strings.ToUpper(pt.Type)), nil)
 	case pt.Type != proto:
-		return tunnel.Status{}, newErr(400, "这是一条 "+strings.ToUpper(pt.Type)+" 隧道，语音要用 UDP 隧道", nil)
+		return tunnel.Status{}, messageError(400, msg.Sprintf("network.tunnel.voice", msg.Args{"protocol": strings.ToUpper(pt.Type)}, "这是一条 %s 隧道，语音要用 UDP 隧道", strings.ToUpper(pt.Type)), nil)
 	case r.LocalPort != 0 && pt.LocalPort != r.LocalPort:
-		return tunnel.Status{}, newErr(400, fmt.Sprintf("平台上这条隧道的本地端口是 %d，和服务器端口 %d 不一致；请先在平台把本地端口改成 %d",
-			pt.LocalPort, r.LocalPort, r.LocalPort), nil)
+		return tunnel.Status{}, messageError(400, msg.Sprintf("network.tunnel.mismatch", msg.Args{"tunnelPort": msg.ID(pt.LocalPort), "serverPort": msg.ID(r.LocalPort), "targetPort": msg.ID(r.LocalPort)}, "平台上这条隧道的本地端口是 %d，和服务器端口 %d 不一致；请先在平台把本地端口改成 %d", pt.LocalPort, r.LocalPort, r.LocalPort), nil)
 	}
 	if r.NonLocal {
 		if err := s.checkNonLocalTarget(pt.LocalIP, pt.LocalPort, r.CheckAllowedPort); err != nil {
@@ -422,10 +427,10 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 		}
 	}
 	if s.webPort > 0 && pt.LocalPort == s.webPort {
-		return tunnel.Status{}, newErr(400, fmt.Sprintf("平台上这条隧道的本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网", pt.LocalPort), nil)
+		return tunnel.Status{}, messageError(400, msg.Sprintf("network.tunnel.webConflict", msg.Args{"port": msg.ID(pt.LocalPort)}, "平台上这条隧道的本地端口 %d 是 MineDeck 自己的网页端口，不能映射到公网", pt.LocalPort), nil)
 	}
 	if lp := app.LocalAdminPort(); lp > 0 && pt.LocalPort == lp {
-		return tunnel.Status{}, newErr(400, fmt.Sprintf("平台上这条隧道的本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", pt.LocalPort), nil)
+		return tunnel.Status{}, messageError(400, msg.Sprintf("network.tunnel.localConflict", msg.Args{"port": msg.ID(pt.LocalPort)}, "平台上这条隧道的本地端口 %d 是 MineDeck 自己的本机管理端口，不能映射到公网", pt.LocalPort), nil)
 	}
 	credential := c.value
 	if p == OpenFrp {
@@ -434,7 +439,7 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 			return tunnel.Status{}, orCanceled(ctx, err, what)
 		}
 		if credential = u.token; credential == "" {
-			return tunnel.Status{}, newErrHint(502, "OpenFrp 没有给出用户密钥，导入不了隧道", hintPlatformBad, nil)
+			return tunnel.Status{}, messageError(502, msg.New("network.tunnel.missingKey", nil, "OpenFrp 没有给出用户密钥，导入不了隧道"), nil).withHint(hintPlatformBadMsg)
 		}
 	}
 	name := clipText(strings.TrimSpace(pt.Name), 30)
@@ -482,7 +487,7 @@ func disambiguateTunnelName(base string, list []tunnel.Status) string {
 // 和新建、导入共用「同一平台同时只许一个」（beginWrite）。取消：向平台发出删除请求之前 ctx 取消了就停下、什么都不删；
 // 发出以后这个请求和后面的删本机记录不随 ctx 取消。
 func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResult, error) {
-	const what = "什么都没有删"
+	what := &msg.Message{Text: "已取消，什么都没有删"}
 	if err := s.localReady(); err != nil {
 		return DeleteResult{}, err
 	}
@@ -546,7 +551,7 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 		// 删除的请求发出去了却没有确定的回音：不能当成确定没删
 		if uncertainErr(err) {
 			return DeleteResult{}, newErrHint(504, "没能确认 "+platformName(p)+" 上的这条隧道删掉没有（删除的请求发出去了，没有等到确定的回音）："+
-				"平台上那条可能已经删了，MineDeck 里的记录还在", hintMaybeDeleted, err)
+				"平台上那条可能已经删了，MineDeck 里的记录还在", hintMaybeDeleted, err).withHint(hintMaybeDeletedMsg)
 		}
 		if err != nil {
 			return DeleteResult{}, err
@@ -582,9 +587,12 @@ func (s *Service) dropCache(p string) {
 }
 
 // orCanceled 还没向平台发出写请求时用：ctx 取消了就报「已取消，…」（错误链上认得出 context.Canceled），没取消就原样返回 err。
-func orCanceled(ctx context.Context, err error, what string) error {
+func orCanceled(ctx context.Context, err error, what *msg.Message) error {
 	if cerr := ctx.Err(); cerr != nil {
-		return newErr(400, "已取消，"+what, cerr)
+		if what.ID == "" {
+			return newErr(400, what.Text, cerr)
+		}
+		return messageError(400, what, cerr)
 	}
 	return err
 }

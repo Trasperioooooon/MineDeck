@@ -2,7 +2,7 @@
 // 点击复制图标后写剪贴板，成功时图标换成勾 1.2 秒（不另弹提示）；
 // 剪贴板写不进去时不变成勾，弹出「请手动复制」只读对话框并预选中完整原文。
 
-import { h } from "../core/dom.js";
+import { h, tr } from "../core/dom.js";
 import { copyKeys } from "../core/env.js";
 import { icon } from "../lib/icons.js";
 import { openModal } from "./confirm.js";
@@ -46,16 +46,16 @@ export function showCopyFallback(text) {
     class: "k-copy-fb",
     readonly: true,
     rows: 5,
-    "aria-label": "要复制的完整内容",
+    "aria-label": tr("clipboard.fullText", "要复制的完整内容"),
     value,
   });
 
   const { promise } = openModal({
-    title: "请手动复制",
-    body: `剪贴板写不进去。下面是完整原文，已经选中：电脑上按 ${copyKeys()} 复制。`,
+    title: tr("clipboard.manual", "请手动复制"),
+    body: tr("clipboard.instructions", "剪贴板写不进去。下面是完整原文，已经选中：电脑上按 {keys} 复制。", { keys: copyKeys() }),
     width: 440,
     extra: ta,
-    buttons: [{ key: "close", label: "关闭", tone: "primary" }],
+    buttons: [{ key: "close", label: tr("clipboard.close", "关闭"), tone: "primary" }],
     focusEl: () => ta,
     backdropClose: false,
     cancelValue: "close",
@@ -102,7 +102,7 @@ export async function copyText(text, { trigger = null } = {}) {
  * 建一颗标准复制图标按钮（只放图标、带读屏名与悬停提示，不写「复制」两字，MASTER 第 6 节）。
  * text：字符串或 () => string；round 为 true 时为 36 见方胶囊圆按钮，否则为 28 见方圆角 4。
  */
-export function createCopyButton({ text, label = "复制", tip = "复制", round = false, onCopy = null } = {}) {
+export function createCopyButton({ text, label = tr("clipboard.copy", "复制"), tip = tr("clipboard.copyTip", "复制"), round = false, onCopy = null } = {}) {
   const btn = h("button", {
     type: "button",
     class: round ? "k-btn k-btn-ico-round" : "k-btn-ico",
