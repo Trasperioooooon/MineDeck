@@ -1,0 +1,213 @@
+"use strict";
+
+const { scenes, visit, openScene } = require("../scenes");
+const { leaks } = require("./pseudo");
+
+const config = scenes("^new/config$")[0];
+const next = "#wnav .wbtn-next";
+
+async function enterMemory(page, text) {
+  const input = page.locator(".mg-step-wrap .k-step-in");
+  await page.click(".mg-step-wrap .k-step-val");
+  await input.fill(text);
+  await input.press("Enter");
+  await input.waitFor({ state: "detached" });
+}
+
+module.exports = {
+  "配置和白名单的伪语言覆盖表单、提示、读屏、权限与旧版响应": async t => {
+    for (const scene of scenes("^new/(config.*|invalid|access.*)$")) {
+      await visit(t.browser, scene, { lang: "pseudo" }, async p => {
+        t.eq(await leaks(p, scene.root, scene.allow), [], scene.id);
+        t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), [], scene.id);
+      });
+    }
+  },
+
+  "法文内存接受本地单位和小数逗号，传给服务器的仍是原始字段和 MB 数值": async t => {
+    const p = await openScene(t, config, { lang: "fr", width: 360 });
+    t.eq(await p.inputValue(".s3-ie.is-title"), "Mon serveur Vanilla");
+    t.eq(await p.inputValue(".s3-ie.is-sub"), "Serveur MineDeck · Venez jouer !");
+    t.ok((await p.textContent(".s3-path-tl")).endsWith("Mon-serveur-Vanilla"), "文件夹仍用原来的转换规则");
+    await enterMemory(p, "3000 Mo");
+    const value = p.locator(".mg-step-wrap .k-step-val");
+    t.eq(await value.textContent(), "3 000 Mo");
+    await value.click();
+    const edit = p.locator(".k-step-in");
+    t.eq(await edit.inputValue(), "3000 Mo", "编辑值不含分组符");
+    await edit.fill("0,1 Go");
+    await edit.press("Enter");
+    await p.waitForSelector(".k-step.is-bad");
+    const hint = p.locator("#tips .k-tip.is-on").filter({ hasText: "512" });
+    t.ok((await hint.textContent()).includes("0,5") && (await hint.textContent()).includes("Mo"), "错误范围按法语显示");
+    await edit.fill("4,5 Go");
+    await edit.press("Enter");
+    t.eq(await value.textContent(), "4,5 Go");
+    t.eq(await p.getAttribute(".mg-bar", "aria-valuenow"), "4608");
+    t.eq(await p.getAttribute(".mg-bar", "aria-valuetext"), "4,5 Go");
+    await p.click('[data-value="creative"]');
+    await p.click("#nw-eula .k-sw");
+    await p.click(next);
+    await p.click(".s3-wt-wl .k-sw");
+    await p.fill(".s3-wlin", "Alex Steve");
+    await p.press(".s3-wlin", "Enter");
+    await p.click('.s3-nchip[data-player="Alex"] button');
+    t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), []);
+    await p.click(next);
+    await p.waitForURL(/#\/task\//);
+    const b = t.mock.state.lastCreate;
+    t.eq([b.name, b.motd, b.gamemode, b.difficulty, b.xmxMb, b.whitelist, b.whitelistPlayers, b.eula],
+      ["Mon serveur Vanilla", "Serveur MineDeck · Venez jouer !", "creative", "easy", 4608, true, ["Steve"], true]);
+  },
+
+  "重新加载已提交的草稿时只更新未改动的默认值": async t => {
+    for (const manual of [true, false]) {
+      const p = await openScene(t, config, { lang: "de" });
+      t.eq(await p.inputValue(".s3-ie.is-title"), "Mein Vanilla-Server");
+      const name = "玩家 {core} & MineDeck";
+      if (manual) {
+        await p.fill(".s3-ie.is-title", name);
+        await p.fill(".s3-ie.is-sub", "");
+      }
+      await p.click("#nw-eula .k-sw");
+      await p.click(next);
+      await p.waitForSelector(".s3-who");
+      await p.click(next);
+      await p.waitForURL(/#\/task\//);
+      const saved = t.mock.state.lastCreate;
+      const route = await p.evaluate(async () => {
+        const { activateFormDraft } = await import("./js/parts/create/handoff.js");
+        localStorage.amh_lang = "en";
+        return activateFormDraft(decodeURIComponent(location.hash.split("/").pop()));
+      });
+      t.eq(route, "/new");
+      await p.goto(t.url("/?i18n=1#/new"));
+      await p.waitForSelector(".s3-who");
+      await p.click("#wnav .wbtn-back");
+      t.eq(await p.inputValue(".s3-ie.is-title"), manual ? name : "My Vanilla server");
+      t.eq(await p.inputValue(".s3-ie.is-sub"), manual ? "" : "MineDeck server · Join us!");
+      t.eq(saved.name, manual ? name : "Mein Vanilla-Server");
+      t.eq(saved.motd, manual ? "MineDeck-Server" : "MineDeck-Server · Spiel mit!");
+      t.eq(t.mock.state.lastCreate, saved, "没有重放提交");
+    }
+  },
+
+  "端口冲突回到字段，使用后端消息中的进程和建议端口，旧响应仍显示原文": async t => {
+    for (const scene of scenes("^new/config-(busy|reserved|legacy)$")) {
+      await visit(t.browser, scene, { lang: "en", width: 320 }, async (p, c) => {
+        const text = await p.textContent(".s3-g-port .s3-fld-note");
+        t.ok(await p.locator("#nw-port:focus.is-bad").count(), "标红且聚焦");
+        t.ok(text.includes("25676"), text);
+        if (scene.name === "config-legacy") t.ok(text.includes("现在被别的程序占着"), text);
+        else {
+          t.ok(text.includes("such as 25") && !text.includes("25,"), text);
+          t.ok(text.includes(scene.name === "config-busy" ? "java" : "system-reserved"), text);
+        }
+        t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), [], scene.id);
+        await p.fill("#nw-port", "25677");
+        t.eq(await p.textContent(".s3-g-port .s3-fld-note"), "", "修改端口清掉过时的消息");
+        t.ok(!c.mock.state.lastCreate, "没有创建服务器");
+      });
+    }
+  },
+
+  "配置界面加载了表单校验、文件夹、端口和安装错误所需的词包": async t => {
+    const p = await openScene(t, config, { lang: "en" });
+    const actual = await p.evaluate(async () => {
+      const { msgText } = await import("./js/core/dom.js");
+      const port = "25676", owner = "Test {port}", process = "java";
+      const suggestion = { id: "start.port.suggest", args: { port: "25570" } };
+      const name = "Server {name}";
+      const cases = [
+        ["create.dialog.busy"], ["create.dialog.unavailable"], ["create.server.missingTask"],
+        ["create.server.memoryLimit", { cap: { bytes: 1536 * 1048576 } }],
+        ["create.server.range", { port }], ["create.server.webPort", { port }],
+        ["create.server.localPort", { port }], ["create.server.reserved", { port }], ["create.server.inUse"],
+        ["create.name.length"], ["create.name.control"], ["create.name.forbidden", { chars: "*" }], ["create.name.invalid"],
+        ["create.icon.server.dimensions", { width: 20, height: 30 }],
+        ...["size", "png", "corrupt", "type", "format", "empty", "limit", "encoding"].map(key => ["create.icon.server." + key]),
+        ["create.server.tunnelAdmin"], ["create.server.tunnelLocal"],
+        ["install.duplicate", { name }], ["install.nameTaken", { name }], ["install.creating", { name }],
+        ["install.noVersion"], ["install.eula"], ["install.folderBusy"], ["install.folderCollision"],
+        ["install.path", { error: "Error" }], ["versions.hybridPath", { path: "Servers" }],
+        ["start.port.ownerOnly", { port, owner }], ["start.port.ownerCreate", { port, owner, suggestion }],
+        ["start.port.occupiedProcess", { port, process }], ["start.port.occupiedNamed", { port, process, suggestion }],
+        ["start.port.occupiedOnly", { port }], ["start.port.occupiedSuggestion", { port, suggestion }],
+        ["start.port.reservedOnly", { port }], ["start.port.reservedCreate", { port, suggestion }],
+      ];
+      const messages = cases.map(([id, args]) => msgText({ id, args }, "fallback"));
+      return [messages.every(v => v && v !== "fallback"), messages.some(v => v.includes("1.50 GB")),
+        messages.some(v => v.includes(owner) && v.includes("25570")), window.__mdLanguageTest.misses];
+    });
+    t.eq(actual, [true, true, true, []]);
+    await p.click("#nw-eula .k-sw");
+    await p.click(next);
+    await p.waitForSelector(".s3-who");
+    // 用户确认时其他程序可能已经占用了部分内存。
+    t.allowStatus(400);
+    await t.state({ stage3: { capMb: 1536 } });
+    await p.click(next);
+    await p.waitForSelector(".k-toast.is-err");
+    t.ok((await p.textContent(".k-toast-msg")).includes("1.50 GB"), "后端按字节给出上限");
+    t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), []);
+  },
+
+  "协议链接在日文整句中可前置，图标和文件夹报错均可恢复": async t => {
+    const p = await openScene(t, config, { lang: "ja", width: 320 });
+    const license = p.locator("#nw-eula a");
+    t.eq(await license.getAttribute("href"), "https://aka.ms/MinecraftEULA");
+    t.ok(await license.evaluate(el => el.parentElement.textContent.startsWith(el.textContent)), "日文协议在句首");
+    await p.setInputFiles(".s3-cov input[type=file]", {
+      name: "not-an-image.txt", mimeType: "text/plain", buffer: Buffer.from("test"),
+    });
+    await p.waitForSelector(".k-toast.is-err");
+    t.ok((await p.textContent(".k-toast-msg")).includes("PNG"), "显示格式限制");
+    await p.click(".k-toast-x");
+    t.allowStatus(409);
+    await t.state({ stage3: { pickDirError: "busy" } });
+    const body = p.waitForRequest(r => r.url().endsWith("/api/pickdir"));
+    await p.click(".s3-pathf");
+    t.ok((await body).postDataJSON().title.includes("フォルダー"), "选择文件夹时传入本页语言的标题");
+    await p.waitForSelector(".k-toast.is-err");
+    t.ok(!(await p.textContent(".k-toast-msg")).includes("选择文件夹"), "系统对话框忙时显示译文");
+    await p.click(".k-toast-x");
+    await t.state({ stage3: { pickDirError: "" }, pickDir: "Games/Servers" });
+    await p.click(".s3-pathf");
+    await t.until(async () => (await p.textContent(".s3-path-hd")) === "Games/Servers", "重新选择文件夹");
+    t.eq(await p.evaluate(() => window.__mdLanguageTest.misses), []);
+  },
+
+  "正常动效下从最后一步返回及提交，主键变窄时不遮挡步骤点": async t => {
+    for (const [lang, width] of [["de", 320], ["fr", 360], ["ja", 320]]) {
+      const p = await t.open("#/new", { lang, mobile: true, viewport: { width, height: 800 }, reducedMotion: "no-preference" });
+      await p.click('[data-play="vanilla"]');
+      await p.waitForSelector(".s3-pick.is-two .s3-vrow.is-on");
+      await p.click(next);
+      await p.click("#nw-eula .k-sw");
+      await p.route("**/api/instances", route => {
+        if (route.request().method() !== "POST") return route.continue();
+      });
+      const failures = await p.evaluate(async () => {
+        await document.fonts.ready;
+        const bar = document.querySelector(".wnav-in");
+        const button = bar.querySelector(".wbtn-next");
+        const errors = [];
+        for (const action of ["next", "back", "next", "next"]) {
+          bar.querySelector(".wbtn-" + action).click();
+          for (const end = performance.now() + 650; performance.now() < end;) {
+            await new Promise(requestAnimationFrame);
+            const dot = bar.querySelector(".wnav-dots").lastElementChild;
+            const hit = getComputedStyle(dot, "::before");
+            const d = dot.getBoundingClientRect(), b = button.getBoundingClientRect();
+            if (d.bottom - parseFloat(hit.bottom) > b.top + 1 && d.right - parseFloat(hit.right) > b.left + 1) {
+              errors.push([action, button.textContent, b.width]);
+            }
+          }
+        }
+        return errors;
+      });
+      t.eq(failures, [], lang + " " + width);
+      t.eq(await p.getAttribute("#wnav .wbtn-back", "aria-disabled"), "true", "已到提交中");
+    }
+  },
+};

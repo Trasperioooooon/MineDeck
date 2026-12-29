@@ -218,6 +218,13 @@
   width: 132px;
 }
 
+/* 以 MB 显示的非整档数值带分组符。数字放不下时从左边的内存条借宽度。 */
+html:not([data-narrow]):not(:lang(zh-CN)) .mg-step-wrap {
+  min-width: 132px;
+  width: max-content;
+}
+html:not([data-narrow]):not(:lang(zh-CN)) .mg-step-wrap .k-step-in { width: 9ch; }
+
 .mg-step-wrap .k-step {
   width: 100%;
 }
