@@ -46,6 +46,40 @@ module.exports = {
     }
   },
 
+  "控制台三击一行只复制这一行的原文，中文界面不接管复制": async t => {
+    // 记下加在日志区上的复制监听，以及每次复制实际得到的文字。
+    const setup = ctx => ctx.addInitScript(() => {
+      const add = EventTarget.prototype.addEventListener;
+      window.copyListeners = 0;
+      EventTarget.prototype.addEventListener = function (type, ...rest) {
+        if (type === "copy" && this.classList?.contains("in-out")) window.copyListeners++;
+        return add.call(this, type, ...rest);
+      };
+      document.addEventListener("copy", e => {
+        window.copied = e.defaultPrevented ? e.clipboardData.getData("text/plain") : String(getSelection());
+      });
+    });
+    const tripleCopy = async (page, n) => {
+      await page.locator(".in-ln").nth(n).click({ clickCount: 3, position: { x: 30, y: 6 } });
+      await page.keyboard.press("ControlOrMeta+c");
+      return (await page.evaluate(() => window.copied)).replace(/\n$/, "");
+    };
+    await t.state(state(["first", closed, "between", closed]));
+    const page = await t.open(url, { lang: "en", setup });
+    const log = page.locator(".in-ln");
+    await t.until(async () => (await log.allTextContents()).join("|") === ["first", translated, "between", translated].join("|"), "两行都换成译文");
+    t.eq(await tripleCopy(page, 3), source, "最后一行是译文");
+    t.eq(await tripleCopy(page, 1), source, "中间的译文行不多带下一行");
+    t.eq(await tripleCopy(page, 0), "first", "普通行的下一行是译文");
+    t.eq(await tripleCopy(page, 2), "between", "普通行夹在两条译文之间");
+    await page.context().close();
+
+    const zh = await t.open(url, { setup });
+    await t.until(async () => await zh.locator(".in-ln").count() === 4, "中文界面的四行");
+    t.eq(await zh.evaluate(() => window.copyListeners), 0, "中文界面不在日志区上挂复制处理");
+    t.eq(await tripleCopy(zh, 1), source, "中文界面照浏览器原样复制");
+  },
+
   "回放、实时行与重新连接独立编号，复制、导出和过滤只取原文": async t => {
     const tail = ["\tat app.A", "\tat app.B", "Caused by: server", "\t... 2 more"];
     const raw = [source, ...tail, closed, "player"];
