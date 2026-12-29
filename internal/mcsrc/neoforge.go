@@ -14,6 +14,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
 	"minedeck/internal/errhint"
+	"minedeck/internal/msg"
 )
 
 const (
@@ -77,10 +78,10 @@ func NeoBuilds(ctx context.Context, mc string) ([]BuildInfo, map[string]string, 
 	// 官方 maven-metadata.xml 兜底
 	vers, err := neoMavenVersions(ctx, mc)
 	if err != nil {
-		return nil, nil, errhint.WrapMessage(fmt.Errorf("获取 NeoForge 构建列表失败: %w", err), mcsrcFetchHint())
+		return nil, nil, errhint.WrapMessage(buildListError("NeoForge", err), mcsrcFetchHint())
 	}
 	if len(vers) == 0 {
-		return nil, nil, fmt.Errorf("获取 NeoForge 构建列表失败: 该版本暂无 NeoForge 构建")
+		return nil, nil, msg.Errorf("versions.neoEmpty", nil, "获取 NeoForge 构建列表失败: 该版本暂无 NeoForge 构建")
 	}
 	out := make([]BuildInfo, 0, len(vers))
 	for i := len(vers) - 1; i >= 0; i-- {

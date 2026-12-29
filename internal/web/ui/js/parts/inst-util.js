@@ -1,5 +1,6 @@
 // 服务器共用纯工具（核心标签和分类、本地偏好、收藏、局域网 IP、时长与联机地址计算；供 parts/ 与 pages/inst/ 共用，不跨页面引用 pages/home/）。
 
+import { esc, language, tr, trNodes, zoomK } from "../core/dom.js";
 import { hostPort, publicHostInfo } from "../core/public-host.js";
 
 const PINS_KEY = "amh_pins";
@@ -23,6 +24,14 @@ export const CORE_LABELS = {
 
 export function coreLabel(core) {
   return CORE_LABELS[core] || core || "未知";
+}
+
+// 其他页面没有加载首页词包，仍由 coreLabel 返回原文。
+export function serverCoreLabel(core) {
+  if (!core) return tr("server.unknown", "未知");
+  if (core === "vanilla") return tr("server.vanilla", "原版");
+  if (core === "other") return tr("server.other", "其他（按原样启动）");
+  return coreLabel(core);
 }
 
 /* 核心按能装什么分，各页都取这几份，不各写一份：HYBRID_CORES 模组和插件都能装，也算在 MOD_CORES 里（界面上按模组叫）；
@@ -99,39 +108,52 @@ export function pickLanIP(ips) {
   return list.slice().sort((a, b) => ipRank(a) - ipRank(b))[0];
 }
 
+// 首页和详情页共用统计格。数字参与复数选择，单位和人数上限用原有的小字样式。
+export function playersHTML(inst) {
+  const online = Math.floor(Number(inst.onlineCount) || 0);
+  const max = Math.floor(Number(inst.maxPlayers) || 0);
+  if (max <= 0) return esc(language?.formatNumber(online) ?? online);
+  const [prefix, count, sep, limit, suffix] = trNodes("card.playersRatio", "{online}/{max}", { online, max });
+  return `${esc(prefix)}${esc(count)}<small>${esc(sep)}${esc(limit)}${esc(suffix)}</small>`;
+}
+
+function timeParts([prefix, number, unit], less = false) {
+  return { main: prefix + (less ? tr("server.shortTime", "< 1") : number), unit };
+}
+
 export function formatUptime(sec) {
   const n = Math.max(0, Math.floor(Number(sec) || 0));
-  if (n === 0) return { main: "0:00", unit: "" };
-  if (n < 60) return { main: "< 1", unit: " 分钟" };
+  if (n === 0) return { main: tr("server.zeroTime", "0:00"), unit: "" };
+  if (n < 60) return timeParts(trNodes("server.minutes", "{minutes} 分钟", { minutes: 1 }), true);
   const mins = Math.floor(n / 60);
-  const h = Math.floor(mins / 60);
+  const h = String(Math.floor(mins / 60));
   const m = String(mins % 60).padStart(2, "0");
-  return { main: `${h}:${m}`, unit: "" };
+  return { main: tr("server.hoursMinutes", "{h}:{m}", { h, m }), unit: "" };
 }
 
 export function formatTotalHours(sec) {
   const n = Math.max(0, Number(sec) || 0);
-  if (n <= 0) return { main: "0", unit: " 小时" };
-  if (n < 3600) return { main: "< 1", unit: " 小时" };
-  return { main: String(Math.floor(n / 3600)), unit: " 小时" };
+  if (n <= 0) return timeParts(trNodes("server.totalZero", "{hours} 小时", { hours: 0 }));
+  if (n < 3600) return timeParts(trNodes("server.totalUnderHour", "{hours} 小时", { hours: 1 }), true);
+  return timeParts(trNodes("server.totalHours", "{hours} 小时", { hours: Math.floor(n / 3600) }));
 }
 
 export function formatRelativeTime(iso) {
-  if (!iso) return "从未";
+  if (!iso) return tr("server.never", "从未");
   const ts = Date.parse(iso);
-  if (!Number.isFinite(ts) || ts <= 0) return "从未";
+  if (!Number.isFinite(ts) || ts <= 0) return tr("server.invalidTime", "从未");
   const diffSec = Math.floor((Date.now() - ts) / 1000);
-  if (diffSec < 60) return "刚刚";
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  if (diffSec < 60) return tr("server.now", "刚刚");
+  if (diffSec < 3600) return tr("server.minutesAgo", "{minutes} 分钟前", { minutes: Math.floor(diffSec / 60) });
+  if (diffSec < 86400) return tr("server.hoursAgo", "{hours} 小时前", { hours: Math.floor(diffSec / 3600) });
   const days = Math.floor(diffSec / 86400);
-  if (days === 1) return "昨天";
-  if (days < 7) return `${days} 天前`;
-  if (days < 14) return "上周";
-  if (days < 30) return `${Math.floor(days / 7)} 周前`;
-  if (days < 60) return "上个月";
-  if (days < 365) return `${Math.floor(days / 30)} 个月前`;
-  return `${Math.floor(days / 365)} 年前`;
+  if (days === 1) return tr("server.yesterday", "昨天");
+  if (days < 7) return tr("server.daysAgo", "{days} 天前", { days });
+  if (days < 14) return tr("server.lastWeek", "上周");
+  if (days < 30) return tr("server.weeksAgo", "{weeks} 周前", { weeks: Math.floor(days / 7) });
+  if (days < 60) return tr("server.lastMonth", "上个月");
+  if (days < 365) return tr("server.monthsAgo", "{months} 个月前", { months: Math.floor(days / 30) });
+  return tr("server.yearsAgo", "{years} 年前", { years: Math.floor(days / 365) });
 }
 
 /** 连接失败或意外退出时隐藏旧地址，正常停止时保留。平台预分配的地址可以先显示，
@@ -151,8 +173,8 @@ export function getAddrInfo(inst, tunnels, lanIP) {
     return {
       kind: "public",
       addr,
-      label: "复制公网联机地址",
-      tip: `复制公网联机地址 ${addr}`,
+      label: tr("server.copyPublic", "复制公网联机地址"),
+      tip: tr("server.publicTip", "复制公网联机地址 {address}", { address: addr }),
       reason: "",
     };
   }
@@ -161,9 +183,9 @@ export function getAddrInfo(inst, tunnels, lanIP) {
     return {
       kind: "none",
       addr: "",
-      label: "暂无可用联机地址",
+      label: tr("server.noAddress", "暂无可用联机地址"),
       tip: "",
-      reason: inst.kind === "proxy" ? "代理端端口启动后才知道" : "暂无可用联机地址",
+      reason: inst.kind === "proxy" ? tr("server.proxyPort", "代理端端口启动后才知道") : tr("server.unavailable", "暂无可用联机地址"),
     };
   }
   // Linux 无界面版取到公网地址（core/public-host.js）时用公网地址：云服务器网卡上的私网地址玩家连不上（做法说明 12-19 第二节）
@@ -173,8 +195,8 @@ export function getAddrInfo(inst, tunnels, lanIP) {
     return {
       kind: "public",
       addr,
-      label: "复制公网联机地址",
-      tip: `复制公网联机地址 ${addr}`,
+      label: tr("server.copyDirect", "复制公网联机地址"),
+      tip: tr("server.directTip", "复制公网联机地址 {address}", { address: addr }),
       reason: "",
     };
   }
@@ -182,17 +204,111 @@ export function getAddrInfo(inst, tunnels, lanIP) {
     return {
       kind: "none",
       addr: "",
-      label: "暂无可用联机地址",
+      label: tr("server.noLan", "暂无可用联机地址"),
       tip: "",
-      reason: "未检测到局域网地址",
+      reason: tr("server.noLanReason", "未检测到局域网地址"),
     };
   }
   const addr = `${lanIP}:${port}`;
   return {
     kind: "lan",
     addr,
-    label: "复制局域网联机地址",
-    tip: `复制局域网联机地址 ${addr}`,
+    label: tr("server.copyLan", "复制局域网联机地址"),
+    tip: tr("server.lanTip", "复制局域网联机地址 {address}", { address: addr }),
     reason: "",
   };
+}
+
+// 任务页和控制台的行都会因译文折行而改变高度。保留视口首行及其位置，
+// 不能用总高度差推算：同一批里还可能追加新行，或改变视口下方的行。
+export function rememberLogPosition(list) {
+  if (!list.scrollTop || !list.clientHeight) return null;
+  const rect = list.getBoundingClientRect();
+  let row = document.elementFromPoint(rect.left + rect.width / 2, Math.max(0, rect.top) + 1);
+  if (row?.parentElement !== list) {
+    // 弹窗盖住列表时，按从上到下的顺序在未过滤的行里找。
+    const rows = list.querySelectorAll(":scope > :not([hidden])");
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (rows[mid].getBoundingClientRect().bottom <= rect.top) lo = mid + 1;
+      else hi = mid;
+    }
+    row = rows[lo];
+  }
+  if (!row) return null;
+  const offset = () => row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  const y = offset();
+  return () => {
+    if (row.parentElement !== list) return;
+    const delta = offset() - y;
+    if (!delta) return;
+    const k = zoomK();
+    const target = list.scrollTop + delta / k;
+    list.scrollTop = target;
+    // WebKit 在整页缩放时会把 scrollTop 取整。按目标值补偿一次，防止每批累积偏移。
+    if (k !== 1) {
+      const remainder = offset() - y;
+      if (Math.abs(remainder) > 0.5) list.scrollTop = target + remainder / k;
+    }
+  };
+}
+
+const rawLogLines = new WeakMap();
+
+export function setLogText(row, raw, text) {
+  if (text === raw) rawLogLines.delete(row);
+  else rawLogLines.set(row, raw);
+  if (row.textContent !== text) row.textContent = text;
+}
+
+// 译文中的字符位置和原文没有一一对应的关系，选到译文时复制这条完整的原始记录。
+// 选区两端的普通输出按实际选中文字复制，隐藏的行不在选区内。还选了列表以外的文字时不接管。
+// 只走选区首尾之间的行。日志上限是几万行，逐行与选区比较的耗时按行数的平方增长，复制一次会卡住几秒。
+// 只在显示译文的语言下挂这个函数。
+export function copyLogSelection(event) {
+  const list = event.currentTarget;
+  const selection = window.getSelection();
+  if (!event.clipboardData || !selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (!list.contains(range.startContainer)) return;
+  // 端点所在的行。端点落在列表自身时，偏移量就是行的下标。
+  const rowAt = (node, offset) => {
+    if (node === list) return list.childNodes[offset] || null;
+    while (node.parentNode !== list) node = node.parentNode;
+    return node;
+  };
+  let last = null; // 留空表示一直选到列表末尾
+  if (list.contains(range.endContainer)) last = rowAt(range.endContainer, range.endOffset);
+  else {
+    // 三击最后一行时，选区的终点落在列表后面那个元素的开头，列表以外其实没有选中文字。
+    const outside = document.createRange();
+    outside.selectNodeContents(list);
+    outside.collapse(false);
+    outside.setEnd(range.endContainer, range.endOffset);
+    if (outside.toString().trim()) return;
+  }
+  const lines = [];
+  let translated = false;
+  for (let row = rowAt(range.startContainer, range.startOffset); row; row = row.nextSibling) {
+    const node = row.firstChild;
+    const size = row.textContent.length;
+    const start = range.startContainer === node ? range.startOffset
+      : range.startContainer === row && range.startOffset > 0 ? size : 0;
+    // 三击选中一行时，选区的终点落在下一行的开头，下一行没有选中任何文字。
+    const end = row !== last ? size
+      : range.endContainer === node ? range.endOffset
+      : range.endContainer === row && range.endOffset > 0 ? size : 0;
+    const empty = end <= start && (size > 0 || row === last);
+    if (!empty && !row.hidden && row.getAttribute("aria-hidden") !== "true") {
+      if (rawLogLines.has(row)) {
+        translated = true;
+        lines.push(rawLogLines.get(row));
+      } else lines.push(row.textContent.slice(start, end));
+    }
+    if (row === last) break;
+  }
+  if (!translated) return;
+  event.clipboardData.setData("text/plain", lines.join("\n"));
+  event.preventDefault();
 }

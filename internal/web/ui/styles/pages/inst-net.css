@@ -376,6 +376,14 @@ html:not([data-narrow]) .nt-frps-extra:has(> :is(.nt-fvoice, .nt-legacy-frps)) .
   color: var(--faint);
   white-space: nowrap;
 }
+/* 独立服务端地址和跟随启动说明需要完整显示。 */
+html:not(:lang(zh)) :is(.nt-legacy-txt, .nt-frps-follow) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html:not(:lang(zh)) .nt-frps-meta { flex-wrap: wrap; }
+html:not(:lang(zh)) .nt-legacy-frps { flex-wrap: wrap; }
+html:not(:lang(zh)) .nt-legacy-txt { flex-basis: 10em; }
 
 /* 删除隧道弹窗 */
 .nt-del-body {

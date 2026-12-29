@@ -3,7 +3,7 @@
 // - 紧凑核心片 + 版本下拉组合框模式（createCompactCoreEditor）：支持 includeOther=true（B3-16 / B3-17）。
 
 import { isLeft } from "../../core/api.js";
-import { h } from "../../core/dom.js";
+import { h, tr } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import { curve, ms, reduced } from "../../core/motion.js";
 import { icon } from "../../lib/icons.js";
@@ -20,37 +20,72 @@ import { MOD_CORES, isProxyCore, nounOfCore } from "../../parts/inst-util.js";
 export { isProxyCore, nounOfCore };
 
 export const PLAY_GROUPS = [
-  { id: "vanilla", title: "原版", sub: "官方原版核心，无插件与模组", ico: "vanilla", cores: ["vanilla"], rec: "vanilla" },
-  { id: "plugin", title: "插件", sub: "插件与优化，原版直连", ico: "paper", cores: ["paper", "purpur", "leaves", "folia"], rec: "paper" },
-  { id: "mod", title: "模组", sub: "模组扩展，各类整合包", ico: "neoforge", cores: ["neoforge", "fabric", "forge"], rec: "neoforge" },
-  { id: "other", title: "其他", sub: "混合核心、群组代理", ico: "velocity", cores: ["mohist", "banner", "velocity", "waterfall"], rec: "" },
+  {
+    id: "vanilla",
+    get title() { return tr("create.core.vanilla", "原版"); },
+    get sub() { return tr("create.core.vanillaTip", "官方原版核心，无插件与模组"); },
+    ico: "vanilla", cores: ["vanilla"], rec: "vanilla",
+  },
+  {
+    id: "plugin",
+    get title() { return tr("create.core.plugins", "插件"); },
+    get sub() { return tr("create.core.pluginsTip", "插件与优化，原版直连"); },
+    ico: "paper", cores: ["paper", "purpur", "leaves", "folia"], rec: "paper",
+  },
+  {
+    id: "mod",
+    get title() { return tr("create.core.mods", "模组"); },
+    get sub() { return tr("create.core.modsTip", "模组扩展，各类整合包"); },
+    ico: "neoforge", cores: ["neoforge", "fabric", "forge"], rec: "neoforge",
+  },
+  {
+    id: "other",
+    get title() { return tr("create.core.other", "其他"); },
+    get sub() { return tr("create.core.otherTip", "混合核心、群组代理"); },
+    ico: "velocity", cores: ["mohist", "banner", "velocity", "waterfall"], rec: "",
+  },
 ];
 
 export const CORE_META = {
   vanilla: {
-    name: "原版", sub: "Mojang 官方服务端",
-    desc: "由 Mojang 官方发布，完整保留原版游戏机制与红石特性，新版本与快照上线后可第一时间开服。未包含第三方性能优化，更适合小规模联机。",
-    scene: "小规模纯净生存、抢先体验新版本快照", ext: "仅数据包", join: "原版客户端直连",
+    get name() { return tr("create.core.vanillaName", "原版"); },
+    get sub() { return tr("create.core.vanillaSummary", "Mojang 官方服务端"); },
+    get desc() { return tr("create.core.vanillaDescription", "由 Mojang 官方发布，完整保留原版游戏机制与红石特性，新版本与快照上线后可第一时间开服。未包含第三方性能优化，更适合小规模联机。"); },
+    get scene() { return tr("create.core.vanillaUse", "小规模纯净生存、抢先体验新版本快照"); },
+    get ext() { return tr("create.core.vanillaExt", "仅数据包"); },
+    get join() { return tr("create.core.vanillaClient", "原版客户端直连"); },
   },
   paper: {
-    name: "Paper", sub: "主流高性能插件端",
-    desc: "在 Spigot 基础上大幅优化性能并修复多项漏洞，全面兼容 Bukkit 与 Spigot 插件生态，稳定且社区支持最为成熟。",
-    scene: "常规生存、小游戏、中大型多人服", ext: "插件、数据包", join: "原版客户端直连",
+    get name() { return tr("create.core.paperName", "Paper"); },
+    get sub() { return tr("create.core.paperSummary", "主流高性能插件端"); },
+    get desc() { return tr("create.core.paperDescription", "在 Spigot 基础上大幅优化性能并修复多项漏洞，全面兼容 Bukkit 与 Spigot 插件生态，稳定且社区支持最为成熟。"); },
+    get scene() { return tr("create.core.paperUse", "常规生存、小游戏、中大型多人服"); },
+    get ext() { return tr("create.core.paperExt", "插件、数据包"); },
+    get join() { return tr("create.core.paperClient", "原版客户端直连"); },
   },
   purpur: {
-    name: "Purpur", sub: "高度可定制的 Paper 分支",
-    desc: "基于 Paper 构建，额外内置大量游戏机制与玩法配置项，可自由调整生物骑乘、刷怪规则等细节，完整兼容 Paper 插件。",
-    scene: "偏好细调玩法规则的生存服", ext: "插件、数据包", join: "原版客户端直连",
+    get name() { return tr("create.core.purpurName", "Purpur"); },
+    get sub() { return tr("create.core.purpurSummary", "高度可定制的 Paper 分支"); },
+    get desc() { return tr("create.core.purpurDescription", "基于 Paper 构建，额外内置大量游戏机制与玩法配置项，可自由调整生物骑乘、刷怪规则等细节，完整兼容 Paper 插件。"); },
+    get scene() { return tr("create.core.purpurUse", "偏好细调玩法规则的生存服"); },
+    get ext() { return tr("create.core.purpurExt", "插件、数据包"); },
+    get join() { return tr("create.core.purpurClient", "原版客户端直连"); },
   },
   leaves: {
-    name: "Leaves", sub: "保留生电特性的 Paper 分支",
-    desc: "基于 Paper 开发，还原了被上游修复的常见红石与生电特性，在兼顾性能与插件的同时，保障刷物品机及各类生电机器正常运行。",
-    scene: "红石玩家、生电生存服", ext: "插件、数据包", join: "原版客户端直连",
+    get name() { return tr("create.core.leavesName", "Leaves"); },
+    get sub() { return tr("create.core.leavesSummary", "保留生电特性的 Paper 分支"); },
+    get desc() { return tr("create.core.leavesDescription", "基于 Paper 开发，还原了被上游修复的常见红石与生电特性，在兼顾性能与插件的同时，保障刷物品机及各类生电机器正常运行。"); },
+    get scene() { return tr("create.core.leavesUse", "红石玩家、生电生存服"); },
+    get ext() { return tr("create.core.leavesExt", "插件、数据包"); },
+    get join() { return tr("create.core.leavesClient", "原版客户端直连"); },
   },
   folia: {
-    name: "Folia", sub: "多核区域并发服务端",
-    desc: "将世界按独立区域分配至不同 CPU 核心并行运算，专为高并发场景设计。因底层多线程架构变更，常规插件无法直接运行。",
-    scene: "百人级高并发大型多人服", ext: "Folia 专用插件、数据包", join: "原版客户端直连",
+    get name() { return tr("create.core.foliaName", "Folia"); },
+    get sub() { return tr("create.core.foliaSummary", "多核区域并发服务端"); },
+    get desc() { return tr("create.core.foliaDescription", "将世界按独立区域分配至不同 CPU 核心并行运算，专为高并发场景设计。因底层多线程架构变更，常规插件无法直接运行。"); },
+    get scene() { return tr("create.core.foliaUse", "百人级高并发大型多人服"); },
+    get ext() { return tr("create.core.foliaExt", "Folia 专用插件、数据包"); },
+    get join() { return tr("create.core.foliaClient", "原版客户端直连"); },
   },
   neoforge: {
     name: "NeoForge", sub: "新一代主流模组加载器",
@@ -284,7 +319,7 @@ export function createCorePicker(opts = {}) {
     return card;
   });
 
-  const playsEl = h("div", { class: "s3-plays", role: "group", "aria-label": "选择玩法分类" }, ...playCards, pframeEl);
+  const playsEl = h("div", { class: "s3-plays", role: "group", "aria-label": tr("create.core.category", "选择玩法分类") }, ...playCards, pframeEl);
   const playSlider = createSlider(playsEl, { indicator: pframeEl, itemSelector: ".s3-play.is-on", axis: "x" });
 
   // 三列面板：介绍、核心、游戏版本
@@ -296,16 +331,16 @@ export function createCorePicker(opts = {}) {
   const coreScroll = attachVScroll({ wrap: coreWrapEl, list: coreListEl });
   const coreSlider = createSlider(coreListEl, { indicator: coreHl, itemSelector: ".s3-row.is-on", axis: "y" });
   const coreColEl = h("div", { class: "s3-col s3-corecol" },
-    h("h3", { class: "s3-col-h", text: "核心" }),
+    h("h3", { class: "s3-col-h", text: tr("create.core.core", "核心") }),
     coreWrapEl,
   );
 
-  const verTitleEl = h("span", { text: "游戏版本" });
+  const verTitleEl = h("span", { text: tr("create.core.version", "游戏版本") });
   const verSearchInp = h("input", {
     type: "text",
     class: "s3-vfind-in",
-    placeholder: "搜索",
-    "aria-label": "搜索游戏版本",
+    placeholder: tr("create.core.search", "搜索"),
+    "aria-label": tr("create.core.searchTip", "搜索游戏版本"),
     autocomplete: "off",
     spellcheck: "false",
     oninput: () => {
@@ -339,16 +374,16 @@ export function createCorePicker(opts = {}) {
         h("div", { class: "s3-intro-titles" },
           h("div", { class: "s3-intro-nm" },
             h("span", { text: m.name }),
-            core === p.rec && p.cores.length > 1 ? h("span", { class: "s3-rec", text: "推荐" }) : null,
+            core === p.rec && p.cores.length > 1 ? h("span", { class: "s3-rec", text: tr("create.core.recommended", "推荐") }) : null,
           ),
           h("div", { class: "s3-intro-sub", text: m.sub }),
         ),
       ),
       h("p", { class: "s3-intro-p", text: m.desc }),
       h("dl", { class: "s3-intro-dl" },
-        h("dt", { text: "适用场景" }), h("dd", { text: m.scene }),
-        h("dt", { text: "支持扩展" }), h("dd", { text: m.ext }),
-        h("dt", { text: "联机要求" }), h("dd", { text: m.join }),
+        h("dt", { text: tr("create.core.use", "适用场景") }), h("dd", { text: m.scene }),
+        h("dt", { text: tr("create.core.extensions", "支持扩展") }), h("dd", { text: m.ext }),
+        h("dt", { text: tr("create.core.requirements", "联机要求") }), h("dd", { text: m.join }),
       ),
     );
     introEl.replaceChildren(body);
@@ -394,7 +429,7 @@ export function createCorePicker(opts = {}) {
           h("span", { class: "s3-row-ic", html: pixelSvg(pxKey(k), 32) }),
           h("span", { text: coreLabel(k) }),
           h("span", { class: "k-sp" }),
-          k === p.rec ? h("span", { class: "s3-tag", text: "推荐" }) : null,
+          k === p.rec ? h("span", { class: "s3-tag", text: tr("create.core.badge", "推荐") }) : null,
         );
         nodes.push(row);
       }
@@ -421,15 +456,15 @@ export function createCorePicker(opts = {}) {
 
   function versionTag(v, list) {
     if (isMapMode && mapMc && v.id === mapMc) return "地图";
-    if (v.type === "snapshot") return "快照";
+    if (v.type === "snapshot") return tr("create.core.snapshot", "快照");
     const firstRel = list.find(x => x.type !== "snapshot");
-    if (firstRel && v.id === firstRel.id) return "最新";
-    if (COMMON_VERSIONS[core]?.has(v.id)) return "常用";
+    if (firstRel && v.id === firstRel.id) return tr("create.core.latest", "最新");
+    if (COMMON_VERSIONS[core]?.has(v.id)) return tr("create.core.common", "常用");
     return "";
   }
 
   function paintVersions(animate = false) {
-    verTitleEl.textContent = isProxyCore(core) ? "版本" : "游戏版本";
+    verTitleEl.textContent = isProxyCore(core) ? "版本" : tr("create.core.gameVersion", "游戏版本");
     // 筛选或更换核心后，旧选中框即使透明也会按原来的偏移撑大 scrollHeight。
     verHl.style.transform = "";
     if (verLoading) {
@@ -440,7 +475,7 @@ export function createCorePicker(opts = {}) {
     }
     if (verError) {
       verHl.style.opacity = "0";
-      const errNode = errorState("加载版本列表失败", verError, { onRetry: () => loadVersionsForCore(core, true) });
+      const errNode = errorState(tr("create.core.failed", "加载版本列表失败"), verError, { onRetry: () => loadVersionsForCore(core, true) });
       verListEl.replaceChildren(...(errNode ? [verHl, errNode] : [verHl]));
       verScroll.paint();
       return;
@@ -450,7 +485,7 @@ export function createCorePicker(opts = {}) {
       : versions;
     if (!filtered.length) {
       verHl.style.opacity = "0";
-      verListEl.replaceChildren(verHl, h("div", { class: "s3-vempty", text: verQuery ? "没有匹配的版本" : "暂无可用版本" }));
+      verListEl.replaceChildren(verHl, h("div", { class: "s3-vempty", text: verQuery ? tr("create.core.noMatch", "没有匹配的版本") : tr("create.core.empty", "暂无可用版本") }));
       verScroll.paint();
       return;
     }

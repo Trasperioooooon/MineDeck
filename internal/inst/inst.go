@@ -623,7 +623,7 @@ func (m *Manager) Delete(name string, files bool) error {
 		return errors.New(why)
 	}
 	if i.Status() != "stopped" {
-		return fmt.Errorf("请先停止服务器再删除")
+		return msg.Errorf("card.stopFirst", nil, "请先停止服务器再删除")
 	}
 	// 上面三样是为了把原因说清楚，看完到真的动手之间还有空档。这里占上位再删：占位和启动、换地图、备份、打包、
 	// 保存设置用的是同一套登记，删的过程中它们都进不来（2026-11-14 Codex 合并复审第 2 条）。

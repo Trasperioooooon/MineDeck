@@ -5,7 +5,7 @@
 
 import { isLeft, streamURL } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
-import { h } from "../../core/dom.js";
+import { h, language, msgText, tr } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import { openLink, openURL } from "../../core/host.js";
 import { go } from "../../core/router.js";
@@ -20,6 +20,7 @@ import { errorState, skeletonRows } from "../../kit/states.js";
 import { setTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { coreLabel } from "../../parts/create/core-picker.js";
+import { copyLogSelection, rememberLogPosition, serverCoreLabel, setLogText } from "../../parts/inst-util.js";
 import {
   activateFormDraft,
   carryHandoff,
@@ -34,6 +35,7 @@ import {
   progressKind, progKeyOf, shownProgLabel, stepLabel, taskMeta,
 } from "./snapshot.js";
 
+export const packs = ["progress", "install", "home", "detail", "network", "create"];
 export const styles = ["pages/task.css"];
 
 const CELLS = 30;
@@ -43,12 +45,8 @@ const PENDING_BATCH_LIMIT = 500;
 const KNOWN_PIXEL = new Set(PIXEL_CORES);
 const pxKey = k => (KNOWN_PIXEL.has(k) ? k : "unknown");
 
-const LEFTOVER_HINT = "文件夹未能自动清理，可能仍有残留文件。请先在首页「未建完的文件夹」中查看；如未列出，再检查服务器存放位置。";
 const TUNNEL_CLEANUP_HINT = "未能自动清理新建的临时隧道，请前往「设置 → 内网穿透」或服务商后台检查清理。";
 const PEND_TIP = "这些文件无法自动下载，需逐项选择处理方式：用本地文件代替、跳过，或在确认第三方站点可信后下载。已跳过的文件后续仍可在服务器详情页处理。";
-const SLOW_TIP_DL = "下载较慢或正在重试。可检查网络或代理；网络恢复后将自动继续下载，无需重新开始。";
-// 下载中换了线路（B5-40，快照的 netSwitch，后端留 10 秒）：同一块黄条写「已切换至 xxx（原线路速度过慢）」（草图 task.js 的 SWITCH_TIP）
-const SWITCH_TIP = "原线路下载速度持续过慢，已自动切换至测速更快的线路继续下载。";
 const SLOW_TIP_BY_KIND = {
   "transfer-out": "要打包的文件较多或体积较大时，打包耗时较长，请耐心等待。",
   world: "地图文件较多或体积较大时，复制至暂存区耗时较长，请耐心等待。",
@@ -56,7 +54,6 @@ const SLOW_TIP_BY_KIND = {
   adoptCopy: "服务器文件较多或体积较大时，复制耗时较长，请耐心等待。",
   "transfer-in": "交接包中的文件较多或体积较大时，解包耗时较长，请耐心等待。",
   "tunnel-move": "正在等待新节点建立连接并上线，请耐心等待。",
-  "": "当前步骤耗时较长，请耐心等待。",
 };
 
 const ACT_LABELS = {
@@ -73,24 +70,27 @@ const PENDING_REASON_LABELS = {
   hash: "文件校验不符",
 };
 
-const KIND_SPECS = {
-  "": {
+function createSpec() {
+  return {
     from: "new",
-    title: "正在创建服务器",
-    sub: "正在下载创建服务器所需的文件。",
-    done: "服务器已建好",
-    doneSub: "Java、服务端与配置均已就绪",
-    fail: "服务器创建失败",
-    cx: "已取消创建",
-    cxBtn: "取消创建",
-    cxSub: "未留下未完成文件",
-    failHint: "已下载的文件有缓存，重试速度较快。",
-    go: "完成，进入控制台",
-    askTitle: n => `取消创建「${n}」？`,
-    askBody: "将删除未建完的文件夹，已下载的文件会保留在缓存中。",
-    askKeep: "继续创建",
+    title: tr("progress.creating", "正在创建服务器"),
+    sub: tr("progress.downloading", "正在下载创建服务器所需的文件。"),
+    done: tr("progress.success", "服务器已建好"),
+    doneSub: tr("progress.complete", "Java、服务端与配置均已就绪"),
+    fail: tr("progress.failed", "服务器创建失败"),
+    cx: tr("progress.cancelled", "已取消创建"),
+    cxBtn: tr("progress.cancel", "取消创建"),
+    cxSub: tr("progress.cleaned", "未留下未完成文件"),
+    failHint: tr("progress.retryHint", "已下载的文件有缓存，重试速度较快。"),
+    go: tr("progress.openConsole", "完成，进入控制台"),
+    askTitle: name => tr("progress.confirm", "取消创建「{name}」？", { name }),
+    askBody: tr("progress.consequence", "将删除未建完的文件夹，已下载的文件会保留在缓存中。"),
+    askKeep: tr("progress.continue", "继续创建"),
     dest: inst => `/inst/${encodeURIComponent(inst)}/console`,
-  },
+  };
+}
+
+const KIND_SPECS = {
   modpack: {
     from: "new",
     title: "正在导入整合包",
@@ -317,6 +317,8 @@ const KIND_SPECS = {
 
 function fmtBytes(n) {
   let v = Number(n) || 0;
+  // 中文原有的 GB 读数保留一位小数。
+  if (language && language.lang !== "zh-CN") return language.formatBytes(v);
   if (v <= 0) return "";
   const units = ["B", "KB", "MB", "GB"];
   let i = 0;
@@ -367,13 +369,14 @@ function isSafeHttpsUrl(raw) {
 }
 
 export function mount(ctx) {
+  const creating = createSpec();
   let taskId = String(ctx.params?.id || "").trim();
   let taskSeq = 0;
   let slowThresholdMs = getSlowThresholdMs();
   let task = null;
   let lastProgress = null;
   let pollLost = false;
-  let pollLostErr = "";
+  let pollLostErr = null;
   let isLocal = appInfo.value?.local !== false;
   let canManage = Boolean(appInfo.value?.canManage ?? isLocal);
   let isRemoteAdmin = Boolean(appInfo.value?.remoteAdmin);
@@ -474,8 +477,8 @@ export function mount(ctx) {
 
   function specOf(t) {
     const k = String(t?.kind || "");
-    const base = KIND_SPECS[k] || KIND_SPECS[""];
-    if (base === KIND_SPECS[""] && (t.cancelling || progressKind(t) !== "download")) return { ...base, sub: "" };
+    const base = KIND_SPECS[k] || creating;
+    if (base === creating && (t.cancelling || progressKind(t) !== "download")) return { ...base, sub: "" };
     if (k === "adopt" && isAdoptCopy(t, getTaskMeta(taskId))) {
       return {
         ...base,
@@ -570,12 +573,12 @@ export function mount(ctx) {
     builtForId = "";
     const ico = h("span", {
       class: "tk-gone-ico",
-      "data-tip": "找不到这条任务记录",
+      "data-tip": tr("progress.state.expired", "找不到这条任务记录"),
       html: icon("clock"),
     });
     const el = h("div", { class: "tk-gone" },
       ico,
-      h("div", { class: "tk-gone-t1", text: "任务不存在" }),
+      h("div", { class: "tk-gone-t1", text: tr("progress.state.missing", "任务不存在") }),
     );
     ctx.el.replaceChildren(el);
     pillsRoot = leftSlot = rightSlot = null;
@@ -634,7 +637,8 @@ export function mount(ctx) {
     tabsInner = h("div");
     tabsFold = h("div", { class: "tk-fold", id: "t-tabs" }, tabsInner);
 
-    logList = h("div", { class: "tk-log-list", id: "t-log" });
+    // 中文界面的日志就是原文，复制不用接管。
+    logList = h("div", { class: "tk-log-list", id: "t-log", oncopy: language && language.lang !== "zh-CN" ? copyLogSelection : null });
     logWrap = h("div", { class: "tk-log-wrap" }, logList);
     const logView = h("div", { class: "tk-view", "data-view": "log" }, logWrap);
     viewsEl = h("div", { class: "tk-views" }, logView);
@@ -665,21 +669,23 @@ export function mount(ctx) {
   function paintCover(t) {
     const meta = getTaskMeta(taskId) || {};
     const parsed = taskMeta(t);
-    const instName = displayName(t, meta, parsed) || meta.name || parsed.name || t.title || "后台任务";
-    const srv = (servers.value || []).find(s => s.name === instName);
+    const title = msgText(t.titleMsg, t.title);
+    const name = displayName(t, meta, parsed) || meta.name || parsed.name;
+    const instName = (!t.inst && name === t.title ? title : name) || title || tr("progress.state.task", "后台任务");
+    const srv = (servers.value || []).find(s => s.name === (name || t.title));
     const core = (meta.core || srv?.core || parsed.core || "unknown").toLowerCase();
     const mc = meta.mc || srv?.mc || parsed.mc || "";
     const key = pxKey(core);
 
     const parts = [];
-    if (core && core !== "unknown") parts.push(coreLabel(core));
+    if (core && core !== "unknown") parts.push(core === "vanilla" ? serverCoreLabel(core) : coreLabel(core));
     if (mc) parts.push(mc);
     if (meta.file) parts.push(meta.file);
     else if (meta.dir) parts.push(meta.dir);
     else if (t.kind === "modpack") parts.push("导入整合包");
     else if (t.kind === "server-in") parts.push("导入服务端");
     else if (t.kind === "java" && !parts.length) parts.push("Java 运行时");
-    const subText = parts.join(" · ") || t.title || "";
+    const subText = parts.join(" · ") || title || "";
     const iconUrl = meta.icon || "";
     const sig = `${key}|${iconUrl}|${instName}|${subText}`;
     if (sig === renderedCoverSig) return;
@@ -739,17 +745,18 @@ export function mount(ctx) {
 
     // 副标题行（按签名差量更新，避免轮询重建节点或冲掉复制勾）
     if (pollLost) {
-      const errMsg = pollLostErr || "无法连接 MineDeck";
+      const errMsg = msgText(pollLostErr?.errorMsg, pollLostErr?.raw || pollLostErr?.message)
+        || tr("progress.state.disconnected", "无法连接 MineDeck");
       if (renderedQsSig !== "pollLost") {
         renderedQsSig = "pollLost";
         lostWarnEl = h("span", { class: "tk-warn", "data-tip": errMsg },
           h("span", { html: icon("warn") }),
-          "无法刷新任务进度，正在自动重试",
+          tr("progress.state.pollingFailed", "无法刷新任务进度，正在自动重试"),
         );
         lostCopyBtn = createCopyButton({
-          text: () => pollLostErr || "无法连接 MineDeck",
-          label: "复制报错信息",
-          tip: "复制报错信息",
+          text: () => pollLostErr?.raw || pollLostErr?.message || tr("progress.state.connection", "无法连接 MineDeck"),
+          label: tr("progress.state.copyError", "复制报错信息"),
+          tip: tr("progress.state.copyErrorTip", "复制报错信息"),
         });
         qsEl.replaceChildren(lostWarnEl, lostCopyBtn);
       } else if (lostWarnEl) {
@@ -758,7 +765,7 @@ export function mount(ctx) {
       return;
     }
     if (!t.ended) {
-      const txt = t.cancelling ? "正在取消并清理未完成文件，请勿关闭程序" : "请勿关闭程序";
+      const txt = t.cancelling ? tr("progress.state.cancelling", "正在取消并清理未完成文件，请勿关闭程序") : tr("progress.state.keepOpen", "请勿关闭程序");
       const sig = `txt|${txt}`;
       if (renderedQsSig !== sig) {
         renderedQsSig = sig;
@@ -866,12 +873,14 @@ export function mount(ctx) {
       const s = list[i] || {};
       const st = s.status || "pending";
       const rawName = String(s.name || "");
-      const label = stepLabel(s);
+      const original = stepLabel(s);
+      const label = msgText(s.nameMsg, original);
+      const tip = original !== rawName ? msgText(s.nameMsg, rawName) : "";
       let row = stepsEl.children[i];
       if (!row) {
         row = h("div", { class: `tk-step is-${st}`, "data-step-status": st, "data-step-raw": rawName },
           h("span", { class: "tk-si", html: stepIconHtml(st) }),
-          h("span", { text: label, "data-tip": label !== rawName ? rawName : undefined }),
+          h("span", { text: label, "data-tip": tip || undefined }),
         );
         stepsEl.appendChild(row);
         continue;
@@ -884,10 +893,8 @@ export function mount(ctx) {
       const lblSpan = row.lastElementChild;
       if (lblSpan) {
         if (lblSpan.textContent !== label) lblSpan.textContent = label;
-        if (row.dataset.stepRaw !== rawName) {
-          row.dataset.stepRaw = rawName;
-          setTip(lblSpan, label !== rawName ? rawName : "");
-        }
+        if (row.dataset.stepRaw !== rawName) row.dataset.stepRaw = rawName;
+        if ((lblSpan.dataset.tip || "") !== tip) setTip(lblSpan, tip);
       }
     }
   }
@@ -908,7 +915,7 @@ export function mount(ctx) {
 
     if (t.ended && !t.error && !t.cancelled) {
       key = "__done__";
-      pctText = "100%";
+      pctText = tr("progress.donePercent", "100%");
       pctNum = 100;
       lit = CELLS;
       idle = false;
@@ -922,11 +929,14 @@ export function mount(ctx) {
         const total = Number(src.total) || 0;
         pctNum = total > 0 ? Math.min(100, (done / total) * 100) : 0;
         key = progKeyOf(src);
-        lbl = t.label ? shownProgLabel(t) : "";
-        bytes = done > 0 || total > 0
-          ? `${fmtBytes(done) || "0 B"}${total > 0 ? " / " + fmtBytes(total) : ""}`
-          : "";
-        pctText = total > 0 ? `${Math.floor(pctNum)}%` : "";
+        const original = t.label ? shownProgLabel(t) : "";
+        // 隐藏和补充说明由快照决定。只有展示原标签时才使用它的消息。
+        lbl = original && original === t.label ? msgText(t.labelMsg, original) : original;
+        if (total > 0 || done > 0) {
+          const amount = fmtBytes(done) || "0 B";
+          bytes = total > 0 ? tr("progress.bytes", "{done} / {total}", { done: amount, total: fmtBytes(total) }) : amount;
+        }
+        pctText = total > 0 ? tr("progress.percent", "{pctNum}%", { pctNum: Math.floor(pctNum) }) : "";
         lit = total > 0 ? Math.floor((pctNum / 100) * CELLS + 1e-6) : 0;
         idle = !t.label || !!t.ended;
       }
@@ -967,37 +977,46 @@ export function mount(ctx) {
 
   function slowTooltipOf(t) {
     const kind = progressKind(t);
-    if (activeNetRetry(t) || kind === "download") return SLOW_TIP_DL;
+    if (activeNetRetry(t) || kind === "download") return tr("progress.slowDownload", "下载较慢或正在重试。可检查网络或代理；网络恢复后将自动继续下载，无需重新开始。");
     if (t.kind === "adopt" && (kind === "copy" || copyingServer(t))) {
       return SLOW_TIP_BY_KIND.adoptCopy;
     }
-    return SLOW_TIP_BY_KIND[t.kind || ""] || SLOW_TIP_BY_KIND[""];
+    return SLOW_TIP_BY_KIND[t.kind || ""] || tr("progress.slow", "当前步骤耗时较长，请耐心等待。");
   }
 
   function formatIdleText(sec) {
-    if (sec < 10) return `已 ${sec} 秒无新进度`;
-    if (sec < 60) return `已超过 ${Math.floor(sec / 10) * 10} 秒无新进度`;
-    return `已超过 ${Math.floor(sec / 60)} 分钟无新进度`;
+    if (sec < 10) return tr("progress.state.idleSeconds", "已 {seconds} 秒无新进度", { seconds: sec });
+    if (sec < 60) return tr("progress.state.idleLong", "已超过 {seconds} 秒无新进度", { seconds: Math.floor(sec / 10) * 10 });
+    return tr("progress.state.idleMinutes", "已超过 {minutes} 分钟无新进度", { minutes: Math.floor(sec / 60) });
+  }
+
+  function retryText(net) {
+    const reason = msgText(net.whatMsg, net.what) || tr("progress.state.downloadFailed", "下载失败");
+    const count = Number(net.count) || 1;
+    return net.host
+      ? tr("progress.state.retrying", "{host} {reason}，已重试 {count} 次", { host: net.host, reason, count })
+      : tr("progress.state.retryingNoHost", "{reason}，已重试 {count} 次", { reason, count });
   }
 
   function paintNote(t) {
     if (!t) return;
     if (t.ended && t.error && !t.cancelled) {
-      const hint = String(t.errHint || t.errorHint || "");
-      const leftover = t.kind === "tunnel-move" ? TUNNEL_CLEANUP_HINT : LEFTOVER_HINT;
-      const sig = `fail|${t.error}|${hint}|${t.cleanupFailed ? leftover : ""}`;
+      const error = msgText(t.errorMsg, String(t.error));
+      const hint = msgText(t.errHintMsg, String(t.errHint || t.errorHint || ""));
+      const leftover = t.kind === "tunnel-move" ? TUNNEL_CLEANUP_HINT : tr("progress.cleanup", "文件夹未能自动清理，可能仍有残留文件。请先在首页「未建完的文件夹」中查看；如未列出，再检查服务器存放位置。");
+      const sig = JSON.stringify(["fail", t.error, error, hint, t.cleanupFailed && leftover]);
       if (renderedNoteSig === sig) return;
       renderedNoteSig = sig;
       renderedNoteKind = "fail";
       slowBarEl = null;
       slowTxtEl = null;
       const box = h("div", { class: "tk-fail", role: "alert" },
-        h("div", { class: "tk-fr" }, h("span", { html: icon("warn") }), h("span", { text: String(t.error) })),
+        h("div", { class: "tk-fr" }, h("span", { html: icon("warn") }), h("span", { text: error })),
         hint ? h("div", { class: "tk-fh", text: hint }) : null,
         t.cleanupFailed
           ? h("div", { class: "tk-flo" }, h("span", { html: icon(t.kind === "tunnel-move" ? "warn" : "folder") }), h("span", { text: leftover }))
           : null,
-        createCopyButton({ text: String(t.error), label: "复制报错信息", tip: "复制报错信息" }),
+        createCopyButton({ text: String(t.error), label: tr("progress.state.copy", "复制报错信息"), tip: tr("progress.state.copyTip", "复制报错信息") }),
       );
       noteInner.replaceChildren(box);
       noteFold.classList.add("is-open");
@@ -1012,11 +1031,11 @@ export function mount(ctx) {
     const isSlow = !t.ended && !t.cancelling && !pollLost && (showSw || !!net || idleMs >= slowThresholdMs);
     if (isSlow) {
       const txt = showSw
-        ? `已切换至 ${sw.host}（原线路速度过慢）`
+        ? tr("progress.state.switched", "已切换至 {host}（原线路速度过慢）", { host: sw.host })
         : net
-          ? `${net.host ? net.host + " " : ""}${net.what || "下载失败"}，已重试 ${net.count || 1} 次`
+          ? retryText(net)
           : formatIdleText(Math.max(1, Math.floor(idleMs / 1000)));
-      const tip = showSw ? SWITCH_TIP : slowTooltipOf(t);
+      const tip = showSw ? tr("progress.switchedTip", "原线路下载速度持续过慢，已自动切换至测速更快的线路继续下载。") : slowTooltipOf(t);
       const sig = `slow|${txt}|${tip}`;
       if (renderedNoteSig === sig) return;
       renderedNoteSig = sig;
@@ -1049,44 +1068,53 @@ export function mount(ctx) {
     const lines = Array.isArray(t.log) ? t.log : [];
     const cut = logCut(t, lines.length);
     const legacy = !Array.isArray(t.logMeta) && !t.steps?.some(s => s.stepId);
+    const display = lines.slice();
+    if (Array.isArray(t.logMeta)) {
+      for (const meta of t.logMeta) {
+        const i = meta?.index;
+        if (Number.isInteger(i) && i >= 0 && i < lines.length && meta.msg) {
+          display[i] = msgText(meta.msg, lines[i]);
+        }
+      }
+    }
+
     const prev = renderedLog;
-    if (prev && prev.cut?.index === cut?.index && prev.cut?.omittedCount === cut?.omittedCount &&
-        prev.legacy === legacy && prev.lines.length === lines.length && lines.every((line, i) => line === prev.lines[i])) return false;
+    const old = prev?.lines || [];
+    const changed = !prev || prev.cut?.index !== cut?.index || prev.cut?.omittedCount !== cut?.omittedCount ||
+      prev.legacy !== legacy || old.length !== lines.length || lines.some((line, i) => line !== old[i]);
+    // 消息晚于原文到达时只更新译文，不把翻译算作任务本身有新进展。
+    if (!changed && display.every((text, i) => text === prev.display[i])) return false;
 
     const atBottom = logList.scrollTop + logList.clientHeight >= logList.scrollHeight - 8;
-    const old = prev?.lines || [];
-    // 保留上限内的尾部会前移。只移除这次淘汰的节点，保留正在阅读的行和选择范围。
-    const slide = cut && cut.index === prev?.cut?.index
-      ? Math.min(Math.max(0, cut.omittedCount - prev.cut.omittedCount), old.length - cut.index - 1) : 0;
-    if (slide) {
+    const restore = atBottom ? null : rememberLogPosition(logList);
+    // 首次截断时，第一条被淘汰的记录所在节点改为省略提示。后续只移除新增的
+    // 淘汰行，保留还在阅读的节点和选区。index 是本次快照下标，不是累计行号。
+    let slide = 0;
+    if (cut && old.length > cut.index && (!prev.cut || prev.cut.index === cut.index)) {
+      const skipped = cut.omittedCount - (prev.cut?.omittedCount ?? 1);
+      slide = Math.min(Math.max(0, skipped), old.length - cut.index - 1);
       const marker = logList.children[cut.index];
-      const below = marker.getBoundingClientRect().bottom <= logList.getBoundingClientRect().top;
-      const height = logList.scrollHeight;
-      const top = logList.scrollTop;
       for (let i = 0; i < slide; i++) marker.nextElementSibling.remove();
-      if (!atBottom && below) logList.scrollTop = Math.max(0, top - (height - logList.scrollHeight));
     }
 
     const frag = document.createDocumentFragment();
     for (let i = 0; i < lines.length; i++) {
       const j = slide && i > cut.index ? i + slide : i;
-      if (j < old.length && lines[i] === old[j] && prev.legacy === legacy &&
+      if (j < old.length && lines[i] === old[j] && display[i] === prev.display[j] && prev.legacy === legacy &&
           (cut?.index === i) === (prev.cut?.index === j)) continue;
       const cls = logLineClass(lines[i], i, cut, legacy);
-      if (j < old.length) {
-        const row = logList.children[i];
-        if (row.className !== cls) row.className = cls;
-        if (row.textContent !== lines[i]) row.textContent = String(lines[i]);
-      } else {
-        frag.appendChild(h("div", { class: cls, text: String(lines[i]) }));
-      }
+      const row = j < old.length ? logList.children[i] : h("div");
+      if (row.className !== cls) row.className = cls;
+      setLogText(row, String(lines[i]), String(display[i]));
+      if (j >= old.length) frag.appendChild(row);
     }
     while (logList.childElementCount > lines.length) logList.lastElementChild.remove();
     logList.appendChild(frag);
-    renderedLog = { lines, cut, legacy };
+    renderedLog = { lines, display, cut, legacy };
     if (atBottom) logList.scrollTop = logList.scrollHeight;
+    else restore?.();
     if (logScroll) logScroll.paint();
-    return true;
+    return changed;
   }
 
   // ---- 完成后分段（没装上的文件 / 提示 / 日志） ----
@@ -1255,29 +1283,29 @@ export function mount(ctx) {
         acts.push(h("button", {
           type: "button",
           class: "k-btn k-btn-sm",
-          text: "前往联机",
+          text: tr("progress.state.network", "前往联机"),
           onclick: () => go(`/inst/${encodeURIComponent(inst)}/net`),
         }));
       } else if (w.kind === "java-req" && inst) {
         acts.push(h("button", {
           type: "button",
           class: "k-btn k-btn-sm",
-          text: "更换 Java",
+          text: tr("detail.changeJava", "更换 Java"),
           onclick: () => go(`/inst/${encodeURIComponent(inst)}/settings/jvm`),
         }));
       } else if (w.kind === "download-failed" && task?.canRetry) {
         acts.push(h("button", {
           type: "button",
           class: "k-btn k-btn-sm",
-          text: "重试",
+          text: tr("progress.state.retry", "重试"),
           onclick: () => doRetry(),
         }));
       }
 
       listEl.appendChild(h("div", { class: "tk-wb", "data-warn-kind": w.kind || "" },
-        h("div", { class: "tk-wt", "data-tip": w.note || undefined },
+        h("div", { class: "tk-wt", "data-tip": msgText(w.noteMsg, w.note) || undefined },
           h("span", { html: icon("warn") }),
-          h("span", { text: w.title || "提示" }),
+          h("span", { text: msgText(w.titleMsg, w.title) || tr("progress.state.warning", "提示") }),
         ),
         items.length
           ? h("ul", { class: "tk-wi" },
@@ -1701,10 +1729,10 @@ export function mount(ctx) {
     }
     const warns = shownWarnings(t);
     if (warns.length) {
-      opts.push({ value: "warn", label: `提示 ${warns.length}` });
+      opts.push({ value: "warn", label: tr("progress.state.warnings", "提示 {count}", { count: warns.length }) });
     }
     if (opts.length) {
-      opts.push({ value: "log", label: "日志" });
+      opts.push({ value: "log", label: tr("progress.state.logs", "日志") });
     }
     if (!opts.length) {
       if (renderedTabsSig) {
@@ -1727,7 +1755,7 @@ export function mount(ctx) {
       options: opts,
       value: activeView,
       size: "pill",
-      label: "查看任务详情",
+      label: tr("progress.state.details", "查看任务详情"),
       onChange: v => switchView(v),
     });
     tabsInner.replaceChildren(h("div", { class: "tk-tabs-row" }, tabsSeg.el));
@@ -1741,7 +1769,7 @@ export function mount(ctx) {
     const seq = taskSeq;
     const curId = taskId;
     const sp = specOf(task);
-    const name = displayName(task, getTaskMeta(taskId), taskMeta(task)) || "此任务";
+    const name = displayName(task, getTaskMeta(taskId), taskMeta(task)) || tr("progress.state.fallback", "此任务");
     const choice = await ctx.wait(confirm({
       danger: true,
       icon: "stop",
@@ -1766,7 +1794,7 @@ export function mount(ctx) {
       await pollOnce();
     } catch (e) {
       if (isLeft(e) || seq !== taskSeq) return;
-      toastErr("取消任务失败", e);
+      toastErr(tr("progress.state.cancelFailed", "取消任务失败"), e);
     }
   }
 
@@ -1779,12 +1807,12 @@ export function mount(ctx) {
       const res = await ctx.api.post(`/api/tasks/${encodeURIComponent(curId)}/retry`);
       if (seq !== taskSeq) return;
       const nextId = res && res.taskId;
-      if (!nextId) throw new Error("未返回新任务编号");
+      if (!nextId) throw Object.assign(new Error(tr("progress.state.noId", "未返回新任务编号")), { safeSummary: true });
       carryHandoff(curId, nextId);
       go(`/task/${encodeURIComponent(nextId)}`, { replace: true });
     } catch (e) {
       if (isLeft(e) || seq !== taskSeq) return;
-      toastErr("重试任务失败", e);
+      toastErr(tr("progress.state.retryFailed", "重试任务失败"), e);
     } finally {
       if (seq === taskSeq) retrying = false;
     }
@@ -1860,9 +1888,9 @@ export function mount(ctx) {
       if (hasDraft) {
         leftSpec = {
           id: "t-back-edit",
-          label: "返回修改",
+          label: tr("progress.state.editCancelled", "返回修改"),
           back: true,
-          tip: "已填写的配置会保留，点击「返回修改」可返回表单继续调整。",
+          tip: tr("progress.state.editCancelledTip", "已填写的配置会保留，点击「返回修改」可返回表单继续调整。"),
           onClick: doBackEdit,
         };
       }
@@ -1874,9 +1902,9 @@ export function mount(ctx) {
       if (hasDraft) {
         leftSpec = {
           id: "t-back-edit",
-          label: "返回修改",
+          label: tr("progress.state.editFailed", "返回修改"),
           back: true,
-          tip: "已填写的配置会保留，点击「返回修改」可返回表单继续调整。",
+          tip: tr("progress.state.editFailedTip", "已填写的配置会保留，点击「返回修改」可返回表单继续调整。"),
           onClick: doBackEdit,
         };
       }
@@ -1886,7 +1914,7 @@ export function mount(ctx) {
       } else if (t.canRetry) {
         rightSpec = {
           id: "t-retry",
-          label: "重试",
+          label: tr("progress.state.retry", "重试"),
           ic: "refresh",
           pri: true,
           tip: t.cleanupFailed ? "" : sp.failHint,
@@ -1985,7 +2013,7 @@ export function mount(ctx) {
 
     task = t;
     pollLost = false;
-    pollLostErr = "";
+    pollLostErr = null;
     syncDock(t, false);
 
     if (builtForId !== taskId) buildSkeleton(t);
@@ -2030,12 +2058,12 @@ export function mount(ctx) {
       }
       if (!task) {
         stopPolling();
-        const errNode = errorState("无法读取任务进度", e, { onRetry: () => startTask(taskId) });
+        const errNode = errorState(tr("progress.state.readFailed", "无法读取任务进度"), e, { onRetry: () => startTask(taskId) });
         if (errNode) ctx.el.replaceChildren(h("div", { class: "tk-gone" }, errNode));
         return;
       }
       pollLost = true;
-      pollLostErr = e.raw || e.message || "无法连接 MineDeck";
+      pollLostErr = e.raw || e.message ? e : new Error(tr("progress.state.offline", "无法连接 MineDeck"));
       paintHead(task);
       paintNote(task);
       paintPills(task);
@@ -2051,7 +2079,7 @@ export function mount(ctx) {
     task = null;
     lastProgress = null;
     pollLost = false;
-    pollLostErr = "";
+    pollLostErr = null;
     lastSig = "";
     lastActivityAt = Date.now();
     pendingLoadedFor = "";
