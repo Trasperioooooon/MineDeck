@@ -171,6 +171,28 @@ module.exports = {
     await page.waitForSelector(".wnav-wrap", { state: "detached" });
   },
 
+  "向导底栏：主键换成更宽的字时，宽度补间途中不闪成两行": async t => {
+    for (const width of [360, 1280]) {
+      const page = await dockHarness(t, "#/new", { viewport: { width, height: 800 } });
+      await page.waitForFunction(() => !!window.T.wizardCtx);
+      await page.waitForTimeout(400); // 等向导底栏升起来
+      const r = await page.evaluate(async () => {
+        document.documentElement.toggleAttribute("data-narrow", innerWidth < 1024);
+        const bar = document.querySelector(".wnav-in"), next = bar.querySelector(".wbtn-next");
+        const seen = { wrapped: 0, widths: new Set() };
+        window.T.wizardCtx.shell.setWizard({ next: { label: "创建服务器", icon: false } });
+        for (const end = performance.now() + 700; performance.now() < end;) {
+          await new Promise(requestAnimationFrame);
+          seen.widths.add(next.offsetWidth);
+          if (bar.classList.contains("wnav-wrap")) seen.wrapped++;
+        }
+        return { wrapped: seen.wrapped, tweened: seen.widths.size > 2, label: next.textContent };
+      });
+      t.eq(r, { wrapped: 0, tweened: true, label: "创建服务器" }, width + " px");
+      await page.close();
+    }
+  },
+
   "底部胶囊：尺寸位置（52 高、离底 18、内边距 5、40 的圆、间距 4、新建在最右）、悬停提示和页面底边 86 留白": async t => {
     const page = await t.open("#/", { theme: "dark" });
     await ready(page);

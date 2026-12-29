@@ -231,12 +231,16 @@ export function mountDock({ dock, wnav, pages }) {
     bar.classList.remove("wnav-wrap");
     const first = dotsEl.firstElementChild;
     if (dotsEl.hidden || !first) return;
+    // 换字时主键从旧宽度补间到新宽度，途中字比按钮宽。按补间结束后的宽度判断，否则放得下的一行也会闪成两行。
+    const tweened = nextBtn.style.width;
+    nextBtn.style.width = "";
     const dots = dotsEl.getBoundingClientRect();
     const edge = Math.max(0, -parseFloat(getComputedStyle(first, "::before").left) || 0);
     const hit = edge * dots.width / dotsEl.offsetWidth;
     const clipped = b => b.scrollWidth > b.clientWidth + 1;
     const left = !backBtn.hidden && (backBtn.getBoundingClientRect().right > dots.left - hit || clipped(backBtn));
     const right = !nextBtn.hidden && (nextBtn.getBoundingClientRect().left < dots.right + hit || clipped(nextBtn));
+    nextBtn.style.width = tweened;
     if (left || right) bar.classList.add("wnav-wrap");
   }
   // 字体加载、按钮宽度补间和步骤数改变都可能发生在首次绘制以后。
