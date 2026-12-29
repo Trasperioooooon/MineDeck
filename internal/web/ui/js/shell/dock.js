@@ -197,7 +197,8 @@ export function mountDock({ dock, wnav, pages }) {
   });
 
   wnav.classList.add("wnav", "wnav-hidden");
-  wnav.replaceChildren(h("div", { class: "wnav-in" }, backBtn, dotsEl, nextBtn));
+  const bar = h("div", { class: "wnav-in" }, backBtn, dotsEl, nextBtn);
+  wnav.replaceChildren(bar);
   wnav.inert = true;
   wnav.hidden = true;
 
@@ -222,6 +223,37 @@ export function mountDock({ dock, wnav, pages }) {
     if (cfg.why) btn.dataset.tip = cfg.why;
     else delete btn.dataset.tip;
   }
+
+  // 先按原来的单行排法量净距。窄屏步骤点的透明点击区也要算在内。
+  // 测量前恢复单行，才能在放宽窗口、换回短按钮时收回第二行。
+  function fitWizard() {
+    if (!wizardOn || wnav.hidden) return;
+    bar.classList.remove("wnav-wrap");
+    const first = dotsEl.firstElementChild;
+    if (dotsEl.hidden || !first) return;
+    // 换字时主键从旧宽度补间到新宽度，途中字比按钮宽。按补间结束后的宽度判断，否则放得下的一行也会闪成两行。
+    const tweened = nextBtn.style.width;
+    nextBtn.style.width = "";
+    const dots = dotsEl.getBoundingClientRect();
+    const edge = Math.max(0, -parseFloat(getComputedStyle(first, "::before").left) || 0);
+    const hit = edge * dots.width / dotsEl.offsetWidth;
+    const clipped = b => b.scrollWidth > b.clientWidth + 1;
+    const left = !backBtn.hidden && (backBtn.getBoundingClientRect().right > dots.left - hit || clipped(backBtn));
+    const right = !nextBtn.hidden && (nextBtn.getBoundingClientRect().left < dots.right + hit || clipped(nextBtn));
+    nextBtn.style.width = tweened;
+    if (left || right) bar.classList.add("wnav-wrap");
+  }
+  // 字体加载、按钮宽度补间和步骤数改变都可能发生在首次绘制以后。
+  // 分行也会改变被观察的尺寸。在通知期间同步换行会让 WebKit 丢弃同一帧的后续通知。
+  let fitFrame = 0;
+  const fit = new ResizeObserver(() => {
+    if (!wizardOn || fitFrame) return;
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      fitWizard();
+    });
+  });
+  for (const el of [bar, dotsEl, backBtn, nextBtn]) fit.observe(el);
 
   function paintBack() {
     const b = state.back;
@@ -433,6 +465,7 @@ export function mountDock({ dock, wnav, pages }) {
       paintNext(false);
       paintDots(false);
     }
+    fitWizard();
   }
 
   // ---- 观测路由换页（不改 js/core/router.js）：同步高亮 + 离开页面自动复原外壳 ----
