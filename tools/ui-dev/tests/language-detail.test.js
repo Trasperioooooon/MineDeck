@@ -7,7 +7,7 @@ const other = { ...instance, name: "Second", port: 25570 };
 
 module.exports = {
   "详情页头、菜单与联机页自有操作在伪语言下没有漏译": async t => {
-    const cases = "^detail/(loading|retry|menu|notice|proxy|starting)$|^detail-net/(bound|remote|disable|standalone|legacy-error|moved-legacy|retry)$";
+    const cases = "^detail/(loading|retry|menu|notice|proxy|starting)$|^detail-net/(bound|remote|disable|standalone|legacy-error|moved|moved-legacy|retry)$";
     for (const scene of scenes(cases)) {
       await visit(t.browser, scene, { width: 360, lang: "pseudo" }, async page => {
         t.eq(await checkLanguage(page, scene, "pseudo"), [], scene.id);

@@ -31,7 +31,7 @@ module.exports = {
   },
 
   "引导伪语言覆盖协议、搬移和管理员确认": async t => {
-    for (const scene of scenes("^welcome/(first|update|required|move-(temp|onedrive)|defender-(initial|cancelled|blocked))$")) {
+    for (const scene of scenes("^welcome/(first|update|required|config-(saved|lost)|move-(temp|onedrive)|defender-(initial|cancelled|blocked))$")) {
       await visit(t.browser, scene, { lang: "pseudo" }, async p => {
         t.eq(await leaks(p, scene.root, scene.allow), [], scene.id);
       });
@@ -57,13 +57,13 @@ module.exports = {
         t.eq([text, shown, packs], [source, files, []], "中文 " + scene.name);
       });
       await visit(t.browser, scene, { lang: "en", width: 320 }, async p => {
-        // 只有两段共用的说明需要首页词包。引导页自己的两句还没有译文时整句显示原文，不能一半外语、中间夹着中文分号。
+        // 整句来自引导页自己的词包，悬停说明与首页共用。译文里不能夹着中文和全角标点。
         const check = async lang => {
           const { text, tip, files: shown, misses } = await look(p);
-          t.ok(text === source || !/[\p{Script=Han}；，]/u.test(text), lang + " " + text);
+          t.ok(!/[\p{Script=Han}；，]/u.test(text), lang + " " + text);
           t.eq(shown, files, lang + " 文件名原样显示");
           t.ok(tip && !/\p{Script=Han}/u.test(tip), lang + " " + tip);
-          t.eq(misses.filter(id => !id.startsWith("welcome.config.")), [], lang + " 词包齐全");
+          t.eq(misses, [], lang + " 词包齐全");
         };
         await check("en");
         await p.click(".lang-open");
