@@ -3999,6 +3999,7 @@ function accountsMockState(state, b) {
     if (!x || typeof x !== "object") continue;
     const a = state.accounts[p];
     const { overview, ...rest } = x;
+    if ("lastError" in rest && !("lastErrorMsg" in rest)) delete a.lastErrorMsg;
     if ("state" in rest) acctStopAuth(a); // 直接摆状态：在等的授权作废（摆成 pending 的一直等，直到取消或断开）
     Object.assign(a, rest);
     if (overview) Object.assign(a.overview, overview);
@@ -4013,29 +4014,53 @@ function acctStatus(a) {
   if (a.state === "pending" && a.pendingUntil) st.pendingUntil = a.pendingUntil;
   if (a.state !== "connected" && a.state !== "pending") {
     if (a.reason) st.reason = a.reason;
-    if (a.lastError) st.lastError = a.lastError;
+    if (a.lastError) {
+      st.lastError = a.lastError;
+      if (a.lastErrorMsg) st.lastErrorMsg = a.lastErrorMsg;
+    }
   }
   return st;
 }
 
+// 平台名和状态码与 frpacct 错误参数保持一致，状态码不按数量格式化。
+const acctProvider = p => p === "openfrp" ? "OpenFrp" : { id: "network.credentials.sakura" };
+
 // 同 frpacct.credLocked：要用凭据的接口，没连上时回 409（回了就返回 true）
 function acctNotReady(res, p, a) {
-  if (a.state === "pending") return err(res, 409, `${ACCT_NAME[p]} 正在等待授权，完成后再试`), true;
-  if (a.state === "unreadable") return err(res, 409, `保存的 ${ACCT_NAME[p]} 凭据在这台电脑上解不开，请重新连接`, ACCT_HINT.unreadable), true;
-  if (a.state !== "connected") return err(res, 409, `${ACCT_NAME[p]} 账户未连接`), true;
+  const args = { provider: acctProvider(p) };
+  if (a.state === "pending") return err(res, 409, `${ACCT_NAME[p]} 正在等待授权，完成后再试`, undefined, {
+    safeSummary: true, errorMsg: { id: "network.credentials.pending", args },
+  }), true;
+  if (a.state === "unreadable") return err(res, 409, `保存的 ${ACCT_NAME[p]} 凭据在这台电脑上解不开，请重新连接`, ACCT_HINT.unreadable, {
+    safeSummary: true, errorMsg: { id: "network.credentials.invalid", args },
+    hintMsg: { id: "network.failure.saved", args: { reason: "可能换了电脑或系统账户" } },
+  }), true;
+  if (a.state !== "connected") return err(res, 409, `${ACCT_NAME[p]} 账户未连接`, undefined, {
+    safeSummary: true, errorMsg: { id: "network.credentials.missing", args },
+  }), true;
   return false;
 }
 
 // 向平台要东西时报的错（readFail，或 kind 直接给）：expired 同 frpacct.expire（凭据删掉、状态回到 none，只生效一次），
 // network 同 unreachable，platform 同 platformBroken
 function acctPlatformFail(res, p, a, kind) {
+  const provider = acctProvider(p);
   if (kind === "expired") {
     const text = p === "natfrp" ? "樱花穿透访问密钥无效或已重置，请重新连接" : "OpenFrp 授权已失效，请重新连接";
-    Object.assign(a, { state: "none", session: false, reason: "expired", lastError: text, readFail: "" });
-    return err(res, 409, text, ACCT_HINT.reconnect, { reason: "expired" }), true;
+    const errorMsg = p === "natfrp" ? { id: "network.credentials.sakuraExpired" }
+      : { id: "network.credentials.openExpired", args: { provider } };
+    Object.assign(a, { state: "none", session: false, reason: "expired", lastError: text, lastErrorMsg: errorMsg, readFail: "" });
+    return err(res, 409, text, ACCT_HINT.reconnect, {
+      reason: "expired", safeSummary: true, errorMsg, hintMsg: { id: "network.failure.reconnect" },
+    }), true;
   }
-  if (kind === "network") return err(res, 502, `连不上 ${ACCT_NAME[p]}，请检查网络后重试`, ACCT_HINT.network), true;
-  if (kind === "platform") return err(res, 502, `${ACCT_NAME[p]} 没有正常响应（HTTP 503）`, ACCT_HINT.platformBad), true;
+  if (kind === "network") return err(res, 502, `连不上 ${ACCT_NAME[p]}，请检查网络后重试`, ACCT_HINT.network, {
+    safeSummary: true, errorMsg: { id: "network.failure.unreachable", args: { provider } },
+  }), true;
+  if (kind === "platform") return err(res, 502, `${ACCT_NAME[p]} 没有正常响应（HTTP 503）`, ACCT_HINT.platformBad, {
+    safeSummary: true, errorMsg: { id: "network.failure.malformed", args: { provider, status: "503" } },
+    hintMsg: { id: "network.failure.retry" },
+  }), true;
   return false;
 }
 
@@ -4060,7 +4085,15 @@ const acctImported = (state, p) => LOAD_FAIL[state.tunnelsLoadFail] ? null
   : new Map(state.tunnels.filter(t => t.provider === p && acctNormId(t.proxyId)).map(t => [acctNormId(t.proxyId), t.id]));
 const acctPlatformTunnels = (state, p) => {
   const m = acctImported(state, p);
-  return state.accounts[p].tunnels.map(t => acctOmitEmpty({ ...t, imported: m ? (m.get(acctNormId(t.proxyId)) || "") : null }));
+  return state.accounts[p].tunnels.map(t => {
+    const bannedReason = t.bannedReason ?? (t.banned === "已被平台封禁" ? "" : t.banned || "");
+    const row = { ...t, bannedReason, imported: m ? (m.get(acctNormId(t.proxyId)) || "") : null };
+    if (t.banned && !bannedReason) {
+      row.banned = "已被平台封禁";
+      row.bannedMsg = { id: "network.sakura.disabled" };
+    }
+    return acctOmitEmpty(row);
+  });
 };
 
 // 本机隧道正在启动（/__mock/state 的 tunnel: { id, starting: true }）时删不掉的说法（同 tunnel.Manager.Delete、frpacct.busyLocally）
@@ -4437,10 +4470,17 @@ async function accountsRoute(held, state, req, res, p, m, seg, portOf) {
   const auth = authOf(state, req);
   if (p === "/api/accounts" && m === "GET") {
     // 局域网里看不带 lastError（同 frpacct.Status.ForLAN：那句话里可能有平台说的原话），state、reason 照给
-    const view = a => { const st = acctStatus(a); if (!auth.local) delete st.lastError; return st; };
+    const view = a => {
+      const st = acctStatus(a);
+      if (!auth.local) { delete st.lastError; delete st.lastErrorMsg; }
+      return st;
+    };
     return ok(res, { openfrp: view(acc.openfrp), natfrp: view(acc.natfrp), links: ACCT_LINKS });
   }
-  if (!auth.canManage) return err(res, 403, ACCT_LOCAL_MSG);
+  if (!auth.canManage) {
+    const text = state.headless ? "穿透平台账户的连接、节点和平台上的隧道仅支持在本机或由远程管理员操作" : ACCT_LOCAL_MSG;
+    return err(res, 403, text, undefined, { safeSummary: true, errorMsg: { id: state.headless ? "network.service.accountAdmin" : "network.service.account" } });
+  }
 
   // ---- 连平台一起删（DELETE /api/tunnels/{id}/with-platform，同 frpacct.DeleteWithPlatform）----
   if (seg[2] === "tunnels") {
@@ -4489,12 +4529,12 @@ async function accountsRoute(held, state, req, res, p, m, seg, portOf) {
   // ---- OpenFrp 浏览器授权（同 frpacct.AuthorizeOpenFrp / CancelOpenFrpAuth）----
   if (prov === "openfrp" && sub === "authorize" && m === "POST") {
     const a = acc.openfrp;
-    if (a.state === "connected") return err(res, 409, "OpenFrp 账户已连接，要换账户请先断开");
+    if (a.state === "connected") return err(res, 409, "OpenFrp 账户已连接，要换账户请先断开", undefined, { safeSummary: true, errorMsg: { id: "network.open.pending" } });
     acctStopAuth(a); // 还在等上一次的：上一次作废、重新发起
     // 存着的凭据解不开时也能直接重新授权，授权成功就盖掉；没成的回到原来的样子
     const prev = a.state === "pending" ? (acctAuthFrom.get(a) || "none") : a.state === "unreadable" ? "unreadable" : "none";
-    Object.assign(a, { state: prev, pendingUntil: "", reason: "", lastError: "" });
-    if (a.authResult === "unreachable") return err(res, 502, "连不上 OpenFrp，请检查网络后重试", ACCT_HINT.network);
+    Object.assign(a, { state: prev, pendingUntil: "", reason: "", lastError: "", lastErrorMsg: null });
+    if (a.authResult === "unreachable") return acctPlatformFail(res, prov, a, "network");
     acctAuthFrom.set(a, prev);
     a.state = "pending";
     a.pendingUntil = new Date(Date.now() + ACCT_AUTH_TIMEOUT_MS).toISOString();
@@ -4503,9 +4543,13 @@ async function accountsRoute(held, state, req, res, p, m, seg, portOf) {
         acctTimers.delete(a);
         if (a.state !== "pending") return; // 取消、断开以后晚到的结果不存
         a.pendingUntil = "";
-        if (a.authResult === "timeout") Object.assign(a, { state: prev, reason: "authTimeout", lastError: "授权已超时，请重新点击「浏览器授权」" });
-        else if (a.authResult === "failed") Object.assign(a, { state: prev, reason: "authFailed", lastError: "OpenFrp 没有完成授权，请重新授权" });
-        else Object.assign(a, { state: "connected", reason: "", lastError: "" });
+        if (a.authResult === "timeout") Object.assign(a, {
+          state: prev, reason: "authTimeout", lastError: "授权已超时，请重新授权", lastErrorMsg: { id: "network.open.timeout" },
+        });
+        else if (a.authResult === "failed") Object.assign(a, {
+          state: prev, reason: "authFailed", lastError: "OpenFrp 没有完成授权，请重新授权", lastErrorMsg: { id: "network.open.denied" },
+        });
+        else Object.assign(a, { state: "connected", reason: "", lastError: "", lastErrorMsg: null });
       }, Math.max(0, +a.authDelay || 0)));
     }
     return ok(res, { authorizationUrl: "https://console.openfrp.net/usercenter?argoaccess=00000000-mock-4000-8000-000000000000", expiresAt: a.pendingUntil });
@@ -4523,11 +4567,11 @@ async function accountsRoute(held, state, req, res, p, m, seg, portOf) {
     if (typeof b.accessKey !== "string") return err(res, 400, "参数 accessKey 应为字符串");
     if (b.accessKey.length < 1 || b.accessKey.length > 256) return err(res, 400, "参数 accessKey 应为 1 到 256 个字");
     const key = b.accessKey.trim();
-    if (!key) return err(res, 400, "请粘贴访问密钥");
-    if (key.length > 128 || /[\s\x00-\x1f\x7f]/.test(key) || /[^\x20-\x7e]/.test(key)) return err(res, 400, "访问密钥的格式不对，请从樱花穿透官网重新复制");
-    if (a.keyReject) return err(res, 400, "樱花穿透不认这个访问密钥，请从官网重新复制");
+    if (!key) return err(res, 400, "请粘贴访问密钥", undefined, { safeSummary: true, errorMsg: { id: "network.sakura.empty" } });
+    if (key.length > 128 || /[\s\x00-\x1f\x7f]/.test(key) || /[^\x20-\x7e]/.test(key)) return err(res, 400, "访问密钥的格式不对，请从樱花穿透官网重新复制", undefined, { safeSummary: true, errorMsg: { id: "network.sakura.format" } });
+    if (a.keyReject) return err(res, 400, "樱花穿透不认这个访问密钥，请从官网重新复制", undefined, { safeSummary: true, errorMsg: { id: "network.sakura.service" } });
     if (a.readFail === "network" || a.readFail === "platform") return acctPlatformFail(res, "natfrp", a, a.readFail);
-    Object.assign(a, { state: "connected", session: b.remember === false, reason: "", lastError: "" });
+    Object.assign(a, { state: "connected", session: b.remember === false, reason: "", lastError: "", lastErrorMsg: null });
     return ok(res, acctStatus(a));
   }
   if (!(routes[sub] || []).includes(m)) return err(res, 404, "没有这个账户接口");
@@ -4536,7 +4580,7 @@ async function accountsRoute(held, state, req, res, p, m, seg, portOf) {
   // ---- 断开（同 frpacct.Disconnect）：已导入本机的隧道不动 ----
   if (!sub && m === "DELETE") {
     acctStopAuth(a);
-    Object.assign(a, { state: "none", session: false, reason: "", lastError: "", pendingUntil: "" });
+    Object.assign(a, { state: "none", session: false, reason: "", lastError: "", lastErrorMsg: null, pendingUntil: "" });
     return ok(res, acctStatus(a));
   }
   // ---- 三样读（同 frpacct.Overview / Nodes / PlatformTunnels）：真后端有缓存（见这一节开头），这里只记下带没带 refresh ----

@@ -1,15 +1,14 @@
 "use strict";
 
 const { scenes, visit } = require("../scenes");
-const { checkDraft } = require("./drafts");
+const { audit } = require("./narrow");
 
 module.exports = {
   "联机面板在说明、标签和 IPv6 地址换行时保留全部内容": async t => {
     for (const scene of scenes("^network/(linux|tags)$")) {
-      await visit(t.browser, scene, { width: 1280 }, async page => {
-        const { changed, issues } = await checkDraft(page, scene, "fr");
-        t.ok(changed > 5, "已试排联机初稿");
-        t.eq(issues, [], scene.name);
+      await visit(t.browser, scene, { width: 1280, lang: "fr" }, async page => {
+        t.eq(await audit(page, { root: ".np-root", minTap: 0 }), [], scene.name);
+        t.eq(await page.evaluate(() => window.__mdLanguageTest.misses), [], scene.name);
         if (scene.name === "linux") {
           t.ok(await page.evaluate(() => document.querySelector(".np-vnone").getBoundingClientRect().bottom <=
             document.querySelector(".np-pubhint").getBoundingClientRect().top), "两段说明分别占位");
