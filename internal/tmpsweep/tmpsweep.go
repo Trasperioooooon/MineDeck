@@ -36,7 +36,7 @@ const instanceMaxDepth = 6
 var kinds = []struct{ prefix, suffix string }{
 	{".minedeck-download-", ".part"}, // dl.Fetch
 	{".minedeck-copy-", ".copy"},     // 待装清单把本地文件拷进 mods / plugins
-	{".minedeck-copy-", ".tmp"},      // 工具箱把生成的服务端包复制进导入用的缓存、另存到别处（自选的位置不归这里清）
+	{".minedeck-copy-", ".tmp"},      // 工具箱把生成的服务端包复制进导入用的缓存、另存到别处（自选位置只清这一种）
 	{".minedeck-write-", ".tmp"},     // atomicfile 保存文件
 	{".minedeck-unzip-", ".part"},    // 解压 frpc
 	{".minedeck-backup-", ".tmp"},    // 世界备份压缩包
@@ -155,6 +155,11 @@ func plainDir(p string) bool {
 // Dir 只清 dir 这一层：名字是 MineDeck 的临时文件、最后一次改动在 minAge 以前的普通文件。dir 不在、读不了都不算错。
 // dir 本身是链接或目录联接时不清（见 plainDir）。
 func Dir(dir string, minAge time.Duration) Result { return dirMatch(dir, minAge, IsOurs) }
+
+// ServerPackCopies 只清用户本次选择的保存文件夹，不进入子目录，也不清其他种类的临时文件。
+func ServerPackCopies(dir string, minAge time.Duration) Result {
+	return dirMatch(dir, minAge, func(name string) bool { return matchTempDigits(name, ".minedeck-copy-", ".tmp") })
+}
 
 // dirMatch 同 Dir，名字用 match 认。
 func dirMatch(dir string, minAge time.Duration, match func(string) bool) Result {
