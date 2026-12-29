@@ -1008,10 +1008,9 @@ export function mount(ctx) {
       "data-a": "getkey",
       "data-tip": TIP.getKey,
       text: "去官网复制",
-      onclick: e => {
-        e.preventDefault();
-        host.openURL(links.getKey || FALLBACK_LINKS.natfrp.getKey);
-      },
+      href: host.externalURL(links.getKey || "") || FALLBACK_LINKS.natfrp.getKey,
+      target: "_blank",
+      rel: "noopener noreferrer",
     });
     const cancelRepBtn = rep
       ? h("button", {

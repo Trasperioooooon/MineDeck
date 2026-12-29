@@ -4,6 +4,18 @@
 "use strict";
 
 module.exports = {
+  "樱花穿透的去官网复制链接可用键盘聚焦，回车只交给宿主一次": async t => {
+    await t.state({ accounts: { reset: true, natfrp: { state: "none" } } });
+    const page = await t.open("#/settings/tunnels", { host: true });
+    await page.focus('[data-acc="natfrp"] .stn-kin');
+    await page.keyboard.press("Shift+Tab");
+    t.eq(await page.evaluate(() => document.activeElement.dataset.a), "getkey", "密钥框前一项是官网链接");
+    const href = await page.getAttribute('[data-a="getkey"]', "href");
+    t.ok(href?.startsWith("https://"), "保留官网地址");
+    await page.keyboard.press("Enter");
+    t.eq(await page.evaluate(() => window.__host.filter(x => x.startsWith("hostOpenURL "))), ["hostOpenURL " + href], "没有重复打开");
+  },
+
   "平台隧道意外退出隐藏旧地址和复制键，正常停止保留上次地址": async t => {
     const tunnels = ["openfrp", "natfrp"].flatMap(provider => ["failed", "stopped"].map(state => ({
       id: provider + state, provider, name: provider + state, publicAddr: "old.example:30001",
