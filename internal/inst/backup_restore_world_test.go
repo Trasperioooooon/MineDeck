@@ -502,7 +502,7 @@ func TestRestoreFolderEntryChecksTargetItself(t *testing.T) {
 	writeTree(t, dir, map[string]string{"world/level.dat": "current", "config/a.toml": "a"})
 	libDirLink(t, filepath.Join(dir, "world_the_end"), filepath.Join(dir, "config"))
 	files := packFiles(t, map[string]string{"world/level.dat": "backup", "world_the_end/": ""})
-	world, err := planWorldRestore(files, "world")
+	world, err := planWorldRestore(files, "world", restoreNames{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -636,7 +636,7 @@ func TestPlanWorldRestore(t *testing.T) {
 			"world", []string{"survival/level.dat", "survival/datapacks/", "survival_the_end/"}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			world, err := planWorldRestore(packFiles(t, tc.pack), tc.level)
+			world, err := planWorldRestore(packFiles(t, tc.pack), tc.level, restoreNames{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -670,7 +670,7 @@ func TestPlanWorldRestoreIgnoresEntryOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { zr.Close() })
-		world, err := planWorldRestore(zr.File, "survival")
+		world, err := planWorldRestore(zr.File, "survival", restoreNames{})
 		if err != nil {
 			t.Fatalf("%q：%v", entries[0][0], err)
 		}
@@ -688,7 +688,7 @@ func TestPlanWorldRestoreClashInEitherOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = planWorldRestore(zr.File, "survival")
+		_, err = planWorldRestore(zr.File, "survival", restoreNames{})
 		zr.Close()
 		if err == nil || !strings.Contains(err.Error(), "会还原到同一个位置（survival/data），没有还原") {
 			t.Errorf("%s 在前、%s 在后：应当拒绝：%v", entries[0][0], entries[1][0], err)
@@ -700,7 +700,7 @@ func TestPlanWorldRestoreClashInEitherOrder(t *testing.T) {
 // 认世界和取文件要用同一种算法：只有一边当它是分隔符的话，世界认出来了，文件却一个都取不到。
 func TestPlanWorldRestoreBackslashLevelName(t *testing.T) {
 	for _, file := range []string{"worlds/main/level.dat", "worlds/main/region/r.0.0.mca"} {
-		world, err := planWorldRestore(packFiles(t, map[string]string{"server.properties": `level-name=worlds\\main` + "\n", file: "x"}), "survival")
+		world, err := planWorldRestore(packFiles(t, map[string]string{"server.properties": `level-name=worlds\\main` + "\n", file: "x"}), "survival", restoreNames{})
 		if err != nil {
 			t.Errorf("%s：%v", file, err)
 		} else if want := "survival" + strings.TrimPrefix(file, "worlds/main"); len(world.entries) != 1 || world.entries[0].name != want {
@@ -739,7 +739,7 @@ func TestRestoreIntoLevelNameWithBackslash(t *testing.T) {
 
 // 最后一道兜底：主世界里一个文件都没取到，不管前面怎么认出来的都不还原。不然旧世界整个删掉，却什么也没解出来。
 func TestTakeRefusesWorldWithoutFiles(t *testing.T) {
-	p, err := readBackupPack(packFiles(t, map[string]string{"world/": "", "world/region/": "", "world_nether/level.dat": "n", "ops.json": "[]"}))
+	p, err := readBackupPack(packFiles(t, map[string]string{"world/": "", "world/region/": "", "world_nether/level.dat": "n", "ops.json": "[]"}), restoreNames{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -782,6 +782,16 @@ func TestRestoreOwnUnixNames(t *testing.T) {
 		t.Skip("Windows 不允许这些文件名")
 	}
 	m, dir := tempInstance(t)
+	if !canSaveColonName(t, dir) {
+		for _, name := range []string{"world/data/12:34.json", "world_nether/dim:1/data"} {
+			file := putBackup(t, map[string]string{"world/level.dat": "backup", name: "invalid"})
+			err := m.RestoreBackup("s", file)
+			if err == nil || !strings.Contains(err.Error(), "冒号") || readLevel(t, dir) != "current" || len(backupFiles(t, m)) != 1 {
+				t.Fatalf("应在备份和替换旧世界前拒绝 %s：%v", name, err)
+			}
+		}
+		return
+	}
 	files := map[string]string{"world/data/12:34.json": "saved", "world/data/point.": "dot", "world/data/space ": "space"}
 	writeTree(t, dir, files)
 	file, err := m.CreateBackup("s", "")

@@ -619,7 +619,11 @@ func (m *Manager) RestoreBackup(name, file string) error {
 		return wrapErr
 	}
 	defer zr.Close()
-	world, err := planWorldRestore(zr.File, level)
+	names, err := restoreVolumeNames(i.Dir)
+	if err != nil {
+		return fmt.Errorf("备份还原目标文件夹不可用: %w", err)
+	}
+	world, err := planWorldRestore(zr.File, level, names)
 	if err != nil {
 		return err
 	}
