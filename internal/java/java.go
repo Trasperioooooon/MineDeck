@@ -166,8 +166,6 @@ var (
 // Busy 报告当前是否正在下载或安装 MineDeck 的 Java 运行时（用于清理缓存时的并发保护）。
 func Busy() bool { return activeDownloads.Load() > 0 }
 
-const javaMarkCleanHint = "Java 已装好，但临时标记没删掉，请检查文件夹权限"
-
 // SwitchFunc 下载中因为太慢换了线路时调用，from、to 只到主机名；后台任务传 tasks.Task 的 NetSwitch（任务页那条提示），不需要的传 nil。
 // 任务日志里那一句由本包用 logf 记，调用方不用再记。
 type SwitchFunc = func(from, to string)
@@ -233,11 +231,10 @@ func fetchRuntime(ctx context.Context, major int, dest string, logf func(string,
 
 // 这里只知道运行时清单的首选地址，后续下载仍可按策略切换。
 func mojangFallback(why *msg.Message, first string) *msg.Message {
-	old := fmt.Sprintf("%s，改用 Mojang 官方运行时（BMCLAPI 镜像）", why)
 	if first == mojangRuntimeAll {
-		return msg.Original(msg.Sprintf("runtime.fallback", msg.Args{"reason": why}, "%s，改从官方源尝试获取 Mojang 运行时", why), old)
+		return msg.Sprintf("runtime.fallback", msg.Args{"reason": why}, "%s，改从官方源尝试获取 Mojang 运行时", why)
 	}
-	return msg.Original(msg.Sprintf("runtime.fallbackMirror", msg.Args{"reason": why}, "%s，改从 BMCLAPI 镜像尝试获取 Mojang 运行时", why), old)
+	return msg.Sprintf("runtime.fallbackMirror", msg.Args{"reason": why}, "%s，改从 BMCLAPI 镜像尝试获取 Mojang 运行时", why)
 }
 
 func finalize(major int) (string, error) {
@@ -246,7 +243,7 @@ func finalize(major int) (string, error) {
 		return "", msg.Errorf("runtime.missing", msg.Args{"javaMajor": msg.ID(major), "executable": filepath.Join("bin", javaPlat.exeName())}, "Java %d 装好后没找到 %s", major, filepath.Join("bin", javaPlat.exeName()))
 	}
 	if err := os.Remove(incompleteMark(major)); err != nil && !os.IsNotExist(err) {
-		return "", errhint.WrapMessage(msg.Legacy(msg.Errorf("runtime.marker", msg.Args{"javaMajor": msg.ID(major), "error": msg.Cause(err)}, "Java %d 文件已写入，但未能去掉安装记号，下次需要安装时若该记号仍在将重新安装：%w", major, err), fmt.Sprintf("Java %d 装好了，但去不掉「还没装完」的记号：%v", major, err)), msg.Original(msg.New("runtime.markerHint", nil, "未能去掉安装记号，请检查文件夹权限；下次需要安装时若该记号仍在将重新安装"), javaMarkCleanHint))
+		return "", errhint.WrapMessage(msg.Errorf("runtime.marker", msg.Args{"javaMajor": msg.ID(major), "error": msg.Cause(err)}, "Java %d 文件已写入，但未能去掉安装记号，下次需要安装时若该记号仍在将重新安装：%w", major, err), msg.New("runtime.markerHint", nil, "未能去掉安装记号，请检查文件夹权限；下次需要安装时若该记号仍在将重新安装"))
 	}
 	return exe, nil
 }
@@ -503,7 +500,7 @@ func fetchMojang(ctx context.Context, major int, dest string, logf func(string, 
 		if seenLower != nil {
 			lk := archiveFold(normRel)
 			if _, dup := seenLower[lk]; dup {
-				return msg.Legacy(msg.Errorf("runtime.caseConflict", msg.Args{"path": normRel}, "Mojang 运行时清单存在大小写或 Unicode 等价写法的路径冲突: %s", normRel), fmt.Sprintf("Mojang 运行时清单含大小写冲突路径: %s", normRel))
+				return msg.Errorf("runtime.caseConflict", msg.Args{"path": normRel}, "Mojang 运行时清单存在大小写或 Unicode 等价写法的路径冲突: %s", normRel)
 			}
 			seenLower[lk] = f.Type
 		}
@@ -825,7 +822,7 @@ func extractZipCtx(ctx context.Context, zipPath, destDir string, logf func(strin
 	opt := diskguard.Options{AllowUnknown: true, Need: need, Query: extractDiskFree}
 	if logf != nil {
 		opt.OnWait = func() {
-			logf("%s", msg.Original(msg.New("runtime.busy", nil, "这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java"), "这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java；不想等可以取消这个任务"))
+			logf("%s", msg.New("runtime.busy", nil, "这个盘上正有别的大批量写入在进行（备份、还原、导入地图这类），等它做完再解压 Java"))
 		}
 	}
 	lease, err := diskguard.Acquire(ctx, destDir, opt)

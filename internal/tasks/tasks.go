@@ -31,12 +31,10 @@ type WarnItem struct {
 type Warning struct {
 	TitleMsg *msg.Message `json:"titleMsg,omitempty"`
 	NoteMsg  *msg.Message `json:"noteMsg,omitempty"`
-	// 界面更正后的说明，操作结果仍用 Note。
-	webNote string     `json:"-"`
-	Kind    string     `json:"kind"`  // 如 cf-unresolved
-	Title   string     `json:"title"` // 如「3 个模组需手动补装」
-	Note    string     `json:"note,omitempty"`
-	Items   []WarnItem `json:"items,omitempty"`
+	Kind     string       `json:"kind"`  // 如 cf-unresolved
+	Title    string       `json:"title"` // 如「3 个模组需手动补装」
+	Note     string       `json:"note,omitempty"`
+	Items    []WarnItem   `json:"items,omitempty"`
 }
 
 // NetRetry 当前这一步里下载超时、失败重试的情况：部署页据此在进度旁提示「下载慢或者在重试」（测试报告 B-01）。
@@ -137,9 +135,6 @@ type Task struct {
 	titleMsg, labelMsg, errorMsg, errHintMsg, resultMsg, netWhatMsg *msg.Message
 
 	logMessages map[int]*msg.Message
-	webLines    map[int]string
-	webError    string
-	webHint     string
 	mgr         *Manager
 	id          string
 	title       string
@@ -419,28 +414,19 @@ func (t *Task) Logf(format string, a ...any) {
 	t.appendLog(fmt.Sprintf(format, a...))
 }
 
-func (t *Task) LogMessage(m *msg.Message) { t.LogWeb(m.String(), m) }
-
-// LogWeb 对界面更正的日志单独保存。按未截断的行号记录，避免截断后错位。
-func (t *Task) LogWeb(original string, m *msg.Message) {
+func (t *Task) LogMessage(m *msg.Message) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.appendWebLog(original, m)
+	t.appendMessage(m)
 }
 
-func (t *Task) appendWebLog(original string, m *msg.Message) {
+// appendMessage 按未截断的行号记下消息，截断以后仍对得上原来那一行。调用方持有 t.mu。
+func (t *Task) appendMessage(m *msg.Message) {
 	if t.logMessages == nil {
 		t.logMessages = map[int]*msg.Message{}
 	}
 	t.logMessages[len(t.log)+t.logCut] = m
-	display := m.Text
-	if display != "" && display != original {
-		if t.webLines == nil {
-			t.webLines = map[int]string{}
-		}
-		t.webLines[len(t.log)+t.logCut] = display
-	}
-	t.appendLog(original)
+	t.appendLog(m.Text)
 }
 
 // appendLog 记一行日志，超出上限时丢掉开头那几十行之后最早的。调用方持有 t.mu。
@@ -449,7 +435,6 @@ func (t *Task) appendLog(line string) {
 	if over := len(t.log) - logMax; over > 0 {
 		t.log = append(t.log[:logHead], t.log[logHead+over:]...)
 		for i := range over {
-			delete(t.webLines, logHead+t.logCut+i)
 			delete(t.logMessages, logHead+t.logCut+i)
 		}
 		t.logCut += over
@@ -476,11 +461,7 @@ func (w *Warning) prepare() {
 		w.Title = w.TitleMsg.Text
 	}
 	if w.NoteMsg != nil {
-		if w.Note == "" {
-			w.Note = w.NoteMsg.Text
-		} else if w.NoteMsg.Text != w.Note {
-			w.webNote = w.NoteMsg.Text
-		}
+		w.Note = w.NoteMsg.Text
 	}
 }
 
@@ -628,13 +609,7 @@ func (t *Task) Fail(err error) {
 	t.errHint = errhint.FromError(err)
 	t.errorMsg = msg.FromError(err)
 	t.errHintMsg = msg.Hint(err, t.errHint)
-	if m := t.errHintMsg; m != nil && m.Text != t.errHint {
-		t.webHint = m.Text
-	}
-	if display := msg.Text(err); display != t.err {
-		t.webError = display
-	}
-	t.appendWebLog("❌ "+t.err, msg.Sprintf("install.retry.failure", msg.Args{"error": msg.Cause(err)}, "❌ %s", msg.Text(err)))
+	t.appendMessage(msg.Sprintf("install.retry.failure", msg.Args{"error": msg.Cause(err)}, "❌ %s", t.err))
 	shouldPersist := t.retry != nil && t.retry.Persist
 	t.mu.Unlock()
 	if shouldPersist && t.mgr != nil {
@@ -664,7 +639,7 @@ func (t *Task) EndCancelled(err error) {
 	t.err = err.Error()
 	t.errorMsg = msg.FromError(err)
 	if t.errorMsg != nil {
-		t.appendWebLog(t.err, t.errorMsg)
+		t.appendMessage(t.errorMsg)
 	} else {
 		t.appendLog(t.err)
 	}
@@ -695,9 +670,6 @@ func (t *Task) summary(web bool) Summary {
 	}
 	if web {
 		s.TitleMsg, s.ErrorMsg = t.titleMsg, t.errorMsg
-	}
-	if web && t.webError != "" {
-		s.Err = t.webError
 	}
 	if !t.ended {
 		s.Label = t.label
@@ -732,7 +704,7 @@ func (t *Task) Snapshot() Snapshot {
 	return t.snapshot(false)
 }
 
-// WebSnapshot 只用于网页。AI 的任务记录和命令行保持原样。
+// WebSnapshot 只用于网页，比 Snapshot 多带消息编号和参数，文字相同。
 func (t *Task) WebSnapshot() Snapshot {
 	return t.snapshot(true)
 }
@@ -781,7 +753,6 @@ func (t *Task) snapshot(web bool) Snapshot {
 		for i := range s.Warnings {
 			w := &s.Warnings[i]
 			w.NoteMsg, w.TitleMsg = nil, nil
-			w.webNote = ""
 		}
 	}
 	// 空切片显式化为 []：任务刚创建、尚无日志时 nil 切片会被 JSON 编码成 null，
@@ -797,25 +768,6 @@ func (t *Task) snapshot(web bool) Snapshot {
 
 // 调用方持有任务锁。只修改已经复制出的快照。
 func (t *Task) addWebMessages(s *Snapshot) {
-	if t.webHint != "" {
-		s.ErrHint = t.webHint
-	}
-
-	if t.webError != "" {
-		s.Err = t.webError
-	}
-	for idx, line := range t.webLines {
-		idx = t.snapshotLogIndex(idx)
-		if idx >= 0 && idx < len(s.Log) {
-			s.Log[idx] = line
-		}
-	}
-	for i, w := range s.Warnings {
-		if w.webNote != "" {
-			s.Warnings[i].Note = w.webNote
-		}
-	}
-
 	s.TitleMsg, s.LabelMsg, s.ErrorMsg, s.ErrHintMsg, s.ResultMsg = t.titleMsg, t.labelMsg, t.errorMsg, t.errHintMsg, t.resultMsg
 	if s.Net != nil {
 		s.Net.WhatMsg = t.netWhatMsg

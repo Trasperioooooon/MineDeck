@@ -19,7 +19,7 @@ func TestFallbackMessageUsesFirstURL(t *testing.T) {
 		tk, _ := tasks.NewManager().New("test", nil)
 		tk.Logf("%s", m)
 		sn := tk.WebSnapshot()
-		if sn.LogMeta[0].Msg.ID != tc.id || sn.Log[0] != m.Text || tk.Snapshot().Log[0] != "Adoptium 的接口连不上，改用 Mojang 官方运行时（BMCLAPI 镜像）" {
+		if sn.LogMeta[0].Msg.ID != tc.id || sn.Log[0] != m.Text || tk.Snapshot().Log[0] != m.Text {
 			t.Fatal(sn)
 		}
 	}
@@ -35,7 +35,7 @@ func TestRuntimeFailureMessages(t *testing.T) {
 	}
 	hint := errhint.FromError(err)
 	m := msg.Hint(err, hint)
-	if m == nil || m.ID != "runtime.markerHint" || !strings.Contains(m.Text, "重新安装") || !strings.Contains(msg.Text(err), "重新安装") || hint != javaMarkCleanHint {
+	if m == nil || m.ID != "runtime.markerHint" || !strings.Contains(m.Text, "重新安装") || !strings.Contains(err.Error(), "重新安装") || hint != m.Text {
 		t.Fatal(hint, m)
 	}
 	tk, _ := tasks.NewManager().New("test", nil)
@@ -44,7 +44,7 @@ func TestRuntimeFailureMessages(t *testing.T) {
 		t.Fatal("任务提示不符")
 	}
 	_, err = sanitizeTarPath("a/../b")
-	if err == nil || err.Error() != "tar.gz 内含越界路径: a/../b" || msg.FromError(err).ID != "runtime.tar.traversal" || !strings.Contains(msg.Text(err), "..") {
+	if err == nil || err.Error() != "tar.gz 条目路径含上级目录段 ..，已拒绝: a/../b" || msg.FromError(err).ID != "runtime.tar.traversal" {
 		t.Fatal(err)
 	}
 }

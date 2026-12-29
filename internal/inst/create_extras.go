@@ -271,7 +271,6 @@ func writeInitialWhitelist(ctx context.Context, t *tasks.Task, dir string, playe
 		t.AddWarning(tasks.Warning{
 			Kind:     "whitelist-uuid",
 			TitleMsg: msg.Sprintf("install.extra.uuidWarning", msg.Args{"count": len(fallback)}, "%d 位白名单玩家未查到正版 UUID", len(fallback)),
-			Note:     fmt.Sprintf("创建时未能连上 Mojang 查询 %s 的正版 UUID，已先写入离线 UUID；开服后在「玩家 → 白名单」里删掉再重新添加即可自动校准。", strings.Join(fallback, "、")),
 			NoteMsg:  msg.Sprintf("install.extra.uuidAdvice", msg.Args{"players": playerNames(fallback)}, "创建时未能查到正版 UUID，已先写入离线 UUID；开服后在「玩家 → 白名单」中仅移除并重新添加 %s 即可自动校准。白名单中原有的记录已保留，无需处理。", strings.Join(fallback, "、")),
 		})
 	}
@@ -293,7 +292,6 @@ func (m *Manager) runCreateTunnelStep(parent context.Context, t *tasks.Task, ste
 		t.AddWarning(tasks.Warning{
 			Kind:     "tunnel-create",
 			TitleMsg: msg.New("install.extra.missing", nil, "未能配置内网穿透隧道"),
-			Note:     "内网穿透模块未初始化；服务器已正常创建，请稍后到「网络与联机」手动添加隧道。",
 			NoteMsg:  msg.New("install.extra.manual", nil, "内网穿透模块未初始化；服务器已正常创建，请稍后到「联机」手动添加隧道。"),
 		})
 		return
@@ -307,7 +305,7 @@ func (m *Manager) runCreateTunnelStep(parent context.Context, t *tasks.Task, ste
 		if req.Provider == "custom" {
 			display = msg.New("install.extra.customReady", nil, "自建 frps 隧道已保存，尚未连接，未跟随服务器启动；可到「联机」开启「自建 frps」并点击「保存并连接」")
 		}
-		t.LogWeb("内网穿透隧道已配置完成（默认未勾选随服自动开启，开服后可在「网络与联机」启动）", display)
+		t.LogMessage(display)
 		return
 	}
 	t.LogMessage(msg.Sprintf("install.extra.failed", msg.Args{"error": msg.Cause(err)}, "⚠ 内网穿透隧道未能完成配置（服务器已正常创建）：%v", err))
@@ -318,7 +316,6 @@ func (m *Manager) runCreateTunnelStep(parent context.Context, t *tasks.Task, ste
 			t.AddWarning(tasks.Warning{
 				Kind:     "tunnel-create",
 				TitleMsg: msg.New("install.extra.exists", nil, "穿透隧道已在平台上建好，但未写入本机（alreadyOnPlatform）"),
-				Note:     fmt.Sprintf("%s。请到这台服务器的「网络与联机」里选择「导入已有隧道」，不要再次新建以免重复占用平台名额。", setupErr.Detail),
 				NoteMsg:  msg.Sprintf("install.extra.existsHelp", msg.Args{"detail": setupErr.Detail}, "%s。请到这台服务器的「联机」里选择「已有隧道」，不要再次新建以免重复占用平台名额。", setupErr.Detail),
 			})
 			return
@@ -326,7 +323,6 @@ func (m *Manager) runCreateTunnelStep(parent context.Context, t *tasks.Task, ste
 			t.AddWarning(tasks.Warning{
 				Kind:     "tunnel-create",
 				TitleMsg: msg.New("install.extra.uncertain", nil, "穿透隧道可能已在平台上建好（请核对已有隧道）"),
-				Note:     fmt.Sprintf("%s。请稍后到「网络与联机」→「已有隧道」刷新确认，没有再重建。", setupErr.Detail),
 				NoteMsg:  msg.Sprintf("install.extra.uncertainHelp", msg.Args{"detail": setupErr.Detail}, "%s。请稍后到「联机」→「已有隧道」刷新确认，没有再重建。", setupErr.Detail),
 			})
 			return
@@ -335,7 +331,6 @@ func (m *Manager) runCreateTunnelStep(parent context.Context, t *tasks.Task, ste
 	t.AddWarning(tasks.Warning{
 		Kind:     "tunnel-create",
 		TitleMsg: msg.New("install.extra.incomplete", nil, "内网穿透隧道未完成配置"),
-		Note:     fmt.Sprintf("%v。服务器已正常创建，可稍后到「网络与联机」重新配置。", err),
 		NoteMsg:  msg.Sprintf("install.extra.incompleteHelp", msg.Args{"error": msg.Cause(err)}, "%v。服务器已正常创建，可稍后到「联机」重新配置。", err),
 	})
 }

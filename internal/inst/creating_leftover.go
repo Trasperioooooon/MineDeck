@@ -52,7 +52,7 @@ func markCreated(dir string) error {
 func discardCreatingDir(dir, name string) error {
 	if !creatingMarkerOwned(dir) {
 		if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return msg.Legacy(msg.Errorf("install.cleanup.foreign", msg.Args{"error": msg.Cause(err)}, "未能删除这个文件夹（%w）", err), fmt.Sprintf("文件夹里有不是这次建的东西，没有删（%v）", err))
+			return msg.Errorf("install.cleanup.foreign", msg.Args{"error": msg.Cause(err)}, "未能删除这个文件夹（%w）", err)
 		}
 		return nil
 	}

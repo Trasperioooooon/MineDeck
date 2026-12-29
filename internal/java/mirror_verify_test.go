@@ -187,7 +187,7 @@ func TestEnsureSkipsAdoptiumWhenUnreachable(t *testing.T) {
 			if dials.count("launchermeta.mojang.com") == 0 {
 				t.Fatalf("应走到 Mojang 运行时那一步，拨过的主机：%v", dials.hosts)
 			}
-			if all := logs.String(); !strings.Contains(all, "Adoptium 的接口连不上，改用 Mojang") {
+			if all := logs.String(); !strings.Contains(all, "Adoptium 的接口连不上，改从") || !strings.Contains(all, "Mojang 运行时") {
 				t.Fatalf("任务日志里应说明改用 Mojang 运行时：\n%s", all)
 			}
 		})
