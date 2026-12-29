@@ -51,8 +51,16 @@ module.exports = {
     await page.fill("#mp-name", orig); // 第二次防抖到了，第一次还没回来
     await t.until(() => puts.length === 2, "改回原样后应补发");
     t.eq(puts[1].body, { name: orig }, "补发的是改回去的名称");
-    release();
-    await t.until(async () => draftOf(t).name === orig, "后端存着的应是改回去的名称");
+    // 后端存着的名称此前一直是原样，单看名称分不出补发的有没有存上，因此同时核对后端记下的序号。
+    // 补发的存上以后再放行第一次，它才是晚到的旧请求；等它的响应回来、页面处理完，再核对结果
+    await t.until(() => t.mock.state.toolbox.draftSeq[puts[1].client]?.name === +puts[1].seq && draftOf(t).name === orig, "后端存着的应是改回去的名称");
+    const [late] = await Promise.all([
+      page.waitForResponse(r => r.request().headers()["x-draft-seq"] === puts[0].seq),
+      release(),
+    ]);
+    t.ok(late.ok(), "放行的第一次应送达后端");
+    await late.finished();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     t.eq(await page.inputValue("#mp-name"), orig, "表单上的名称没被在途的旧响应改回");
     t.eq(draftOf(t).name, orig, "晚到的旧序号请求不能把新值改回");
   },
