@@ -3,8 +3,11 @@ package modcart
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -181,4 +184,125 @@ func TestRateWindowAllowsOneSecondRounding(t *testing.T) {
 	if err := s.acquire(t.Context(), host); err != nil || clock.now().Sub(start) != 30*time.Second {
 		t.Fatalf("同一窗口的整秒误差不应漏掉耗尽通知：%v，等待 %v", err, clock.now().Sub(start))
 	}
+}
+
+func TestOfficialLowQuotaRecoversGradually(t *testing.T) {
+	clock := newFakeClock()
+	s := New(t.TempDir(), "")
+	useClock(s, clock)
+	const host = "api.modrinth.com"
+	h := http.Header{"X-Ratelimit-Limit": {"300"}, "X-Ratelimit-Remaining": {"1"}, "X-Ratelimit-Reset": {"59"}}
+	start := clock.now()
+	s.observe(host, h, http.StatusOK, start)
+	for i := 0; i < 4; i++ {
+		if err := s.acquire(t.Context(), host); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elapsed := clock.now().Sub(start)
+	if elapsed < 4*time.Second/5 || elapsed > 3*time.Second {
+		t.Errorf("低余量时应按补充速度逐个发请求，实际 %v", elapsed)
+	}
+	s.observe("mirror.example", h, http.StatusOK, clock.now())
+	start = clock.now()
+	if err := s.acquire(t.Context(), "mirror.example"); err != nil || clock.now().Sub(start) != 59*time.Second {
+		t.Fatalf("不能假定镜像站使用相同的限流方式：%v", err)
+	}
+}
+
+func TestOfficialRetryAfterOverridesPacing(t *testing.T) {
+	clock := newFakeClock()
+	s := New(t.TempDir(), "")
+	useClock(s, clock)
+	const host = "api.modrinth.com"
+	low := http.Header{"X-Ratelimit-Limit": {"300"}, "X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"60"}}
+	start := clock.now()
+	s.observe(host, low, http.StatusOK, start)
+	h := low.Clone()
+	h.Set("Retry-After", "4")
+	s.observe(host, h, http.StatusTooManyRequests, start)
+	// 收到之前发出的成功响应，仍应遵守明确的等待要求。
+	s.observe(host, low, http.StatusOK, start.Add(-time.Second))
+	if err := s.acquire(t.Context(), host); err != nil || clock.now().Sub(start) != 4*time.Second {
+		t.Fatalf("429 应以 Retry-After 为准：%v，等待 %v", err, clock.now().Sub(start))
+	}
+}
+
+func TestOfficial429FullRecoveryIsNotNextRequest(t *testing.T) {
+	clock := newFakeClock()
+	s := New(t.TempDir(), "")
+	useClock(s, clock)
+	const host = "api.modrinth.com"
+	start := clock.now()
+	h := http.Header{"X-Ratelimit-Limit": {"300"}, "X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"60"}}
+	wait := s.observe(host, h, http.StatusTooManyRequests, start)
+	if err := s.acquire(t.Context(), host); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := clock.now().Sub(start); elapsed != wait || elapsed < time.Second || elapsed > 4*time.Second {
+		t.Errorf("应等待恢复部分额度，实际 %v", elapsed)
+	}
+	before := clock.now()
+	if err := s.acquire(t.Context(), host); err != nil || clock.now().Sub(before) < 200*time.Millisecond {
+		t.Error("恢复后需要错开发送")
+	}
+}
+
+func TestOfficialPaceAfterMissingProject(t *testing.T) {
+	clock := newFakeClock()
+	s := New(t.TempDir(), "")
+	useClock(s, clock)
+	const host = "api.modrinth.com"
+	start := clock.now()
+	h := http.Header{"X-Ratelimit-Limit": {"300"}, "X-Ratelimit-Remaining": {"8"}, "X-Ratelimit-Reset": {"58"}}
+	s.observe(host, h, http.StatusNotFound, start)
+	notices := 0
+	ctx := WithWaitNotice(t.Context(), func(time.Duration, string) { notices++ })
+	for range 6 {
+		if err := s.acquire(ctx, host); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if elapsed := clock.now().Sub(start); elapsed != 1200*time.Millisecond || notices != 0 {
+		t.Fatalf("缺少项目仍应按速率排队，短等待不反复写入日志，实际 %v，通知 %d 次", elapsed, notices)
+	}
+}
+
+// 清单并行补齐前置时，多个工作协程共用同一个发送时刻，不能同时消耗刚恢复的一份额度。
+func TestOfficialLowQuotaSharesSchedule(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const host = "api.modrinth.com"
+		s := New(t.TempDir(), "")
+		start := time.Now()
+		s.observe(host, http.Header{"X-Ratelimit-Limit": {"300"}, "X-Ratelimit-Remaining": {"1"}, "X-Ratelimit-Reset": {"59"}}, http.StatusOK, start)
+		var used atomic.Int32
+		done := make(chan error, workers)
+		for range workers {
+			go func() {
+				for range 5 {
+					if err := s.acquire(t.Context(), host); err != nil {
+						done <- err
+						return
+					}
+					// 按每 200 毫秒恢复一次查询额度上报余量，距完全恢复的时间向下取整。
+					remaining := min(300, 1+int(time.Since(start)/(200*time.Millisecond))) - int(used.Add(1))
+					if remaining < 0 {
+						t.Errorf("透支请求额度：%d", remaining)
+					}
+					hdr := http.Header{"X-Ratelimit-Limit": {"300"}, "X-Ratelimit-Remaining": {strconv.Itoa(remaining)}, "X-Ratelimit-Reset": {strconv.Itoa((300 - remaining) / 5)}}
+					s.observe(host, hdr, http.StatusOK, time.Now())
+				}
+				done <- nil
+			}()
+		}
+		for range workers {
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}
+		t.Logf("并行查询耗时 %v", time.Since(start))
+		if elapsed := time.Since(start); elapsed < workers*time.Second || elapsed > workers*time.Second+4*time.Second {
+			t.Errorf("300 次/分钟时 %d 次并发查询应按恢复速度发送，实际用时 %v", 5*workers, elapsed)
+		}
+	})
 }
