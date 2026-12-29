@@ -437,9 +437,12 @@ html[data-narrow][data-kb]:has(.wnav[hidden]) {
   --snow-ink-light: #506780;
 }
 
-/* 语言菜单中的自称按各自语言选字形。保留控制台的等宽西文。 */
+/* 语言菜单中的自称按各自语言选字形。保留控制台的等宽西文。
+   内嵌的等宽子集不含弯引号和撇号（U+2018 至 U+201D），英、德、法文的日志里常见。
+   这三种语言的等宽字体不经过中文字体，否则撇号会占一个汉字的宽度。 */
 :root:is(:lang(en), :lang(de), :lang(fr)), [lang]:is(:lang(en), :lang(de), :lang(fr)) {
   --font: "MD Geist", "Segoe UI", "Helvetica Neue", "Noto Sans", Arial, system-ui, sans-serif;
+  --mono: "MD Geist Mono", "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace;
 }
 [lang]:lang(ja) {
   --font: "Yu Gothic UI", "Hiragino Sans", "Noto Sans CJK JP", system-ui, sans-serif;

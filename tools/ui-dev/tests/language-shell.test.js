@@ -3,6 +3,29 @@ const { scenes, visit } = require("../scenes");
 const { leaks } = require("./pseudo");
 
 module.exports = {
+  "英、德、法文的等宽文字里，撇号与西文字母等宽": async t => {
+    for (const lang of ["en", "de", "fr"]) {
+      const p = await t.open("#/", { lang });
+      await p.waitForSelector("#dock a");
+      const [quote, letter] = await p.evaluate(async () => {
+        await document.fonts.ready;
+        const width = s => {
+          const el = document.createElement("span");
+          el.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font:13px var(--mono)";
+          el.textContent = s.repeat(20);
+          document.body.append(el);
+          const w = el.getBoundingClientRect().width / 20;
+          el.remove();
+          return w;
+        };
+        return [width("\u2019"), width("a")];
+      });
+      // 落到内嵌中文字体时，撇号比西文字母窄约 1 px，字形靠左，后面像多了一个空格。
+      t.ok(Math.abs(quote - letter) < 0.5, `${lang}：撇号宽 ${quote}，字母宽 ${letter}`);
+      await p.context().close();
+    }
+  },
+
   "旧报错按原文显示，新报错按编号显示，详情保留原文": async t => {
     const p = await t.open("#/", { lang: "en" });
     await p.waitForSelector("#dock a");
