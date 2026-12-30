@@ -183,6 +183,20 @@ module.exports = {
     t.eq(afterBlur, { v: 11, bad: false, stillEditing: false, text: "11 区块" }, "填错点别处照原样放回");
   },
 
+  "步进：回车报错提示显示后，按一次 Esc 退出编辑并还原原值": async t => {
+    const page = await openHarness(t);
+    const value = page.locator(".k-step-val").first();
+    await value.click();
+    await page.mouse.move(0, 0);
+    await page.fill(".k-step-in", "99");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".k-tip.is-on");
+    await page.keyboard.press("Escape");
+    t.eq(await page.locator(".k-step-in, .k-tip.is-on").count(), 0, "编辑区和错误提示一起收起");
+    t.eq(await value.textContent(), "7 区块", "数值未修改");
+    t.ok(await value.evaluate(el => el === document.activeElement), "焦点回到原数值");
+  },
+
   "步进：就地打字时方向键只移光标，不加减；焦点在数上时方向键照常加减": async t => {
     const page = await openHarness(t);
     const valSel = ".k-step:nth-of-type(2) .k-step-val"; // 等距步进：1000，步长 512，范围 512..4096

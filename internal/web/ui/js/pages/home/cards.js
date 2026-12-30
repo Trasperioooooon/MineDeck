@@ -2,7 +2,7 @@
 // 启停、复制地址、文件夹菜单与方案 1 删除入口。
 
 import { isLeft, streamURL } from "../../core/api.js";
-import { esc, h } from "../../core/dom.js";
+import { esc, h, language, msgText, tr } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import * as router from "../../core/router.js";
 import { busyWhile } from "../../kit/busy.js";
@@ -18,7 +18,8 @@ import { askVoiceBeforeStart } from "../../parts/voice-setup.js";
 import { openDeleteDialog } from "./delete.js";
 import {
   HYBRID_CORES, MOD_CORES, PLUGIN_CORES,
-  coreLabel,
+  serverCoreLabel,
+  playersHTML,
   formatRelativeTime,
   formatTotalHours,
   formatUptime,
@@ -67,7 +68,7 @@ export function partitionInstances(list, mode, pins) {
 
 // 首页的「其他」核心沿用原来的标识，详情页才展示完整名称。
 function coreMeta({ core, mc }) {
-  const label = core === "other" ? core : coreLabel(core);
+  const label = core === "other" ? core : serverCoreLabel(core);
   return mc ? `${label} · ${mc}` : label;
 }
 
@@ -95,13 +96,13 @@ function missingBackupDir(err) {
 }
 
 function buildFolderItems(inst, local, ctx) {
-  const items = [{ header: "打开文件夹" }];
+  const items = [{ header: tr("card.folder", "打开文件夹") }];
   const addDir = (label, ic, sub, backupDir = "") => {
     items.push({
       label,
       icon: ic,
       disabled: !local,
-      reason: !local ? "仅支持在运行 MineDeck 的电脑上打开文件夹" : "",
+      reason: !local ? tr("card.localOnly", "仅支持在运行 MineDeck 的电脑上打开文件夹") : "",
       onSelect: () => ctx.run(async () => {
         try {
           if (backupDir) {
@@ -113,22 +114,22 @@ function buildFolderItems(inst, local, ctx) {
         } catch (e) {
           if (isLeft(e)) throw e;
           if (backupDir && missingBackupDir(e)) {
-            toast("还没有创建过备份，备份文件夹尚未生成");
+            toast(tr("card.noBackups", "还没有创建过备份，备份文件夹尚未生成"));
           } else {
-            toastErr("无法打开文件夹", e);
+            toastErr(tr("card.folderFailed", "无法打开文件夹"), e);
           }
         }
       }),
     });
   };
 
-  addDir("服务器文件夹", "folder", "");
-  if (MOD_CORES.has(inst.core)) addDir("模组", "package", "mods");
-  if (PLUGIN_CORES.has(inst.core) || HYBRID_CORES.has(inst.core)) addDir("插件", "plug", "plugins");
-  if (inst.kind !== "proxy") addDir("存档", "globe", "world");
-  addDir("日志", "doc", "logs");
-  if (inst.kind !== "proxy") addDir("崩溃报告", "warn", "crash-reports");
-  if (inst.kind !== "proxy" && inst.backupDir) addDir("备份", "camera", "", inst.backupDir);
+  addDir(tr("card.serverFolder", "服务器文件夹"), "folder", "");
+  if (MOD_CORES.has(inst.core)) addDir(tr("card.mods", "模组"), "package", "mods");
+  if (PLUGIN_CORES.has(inst.core) || HYBRID_CORES.has(inst.core)) addDir(tr("card.plugins", "插件"), "plug", "plugins");
+  if (inst.kind !== "proxy") addDir(tr("card.world", "存档"), "globe", "world");
+  addDir(tr("card.logs", "日志"), "doc", "logs");
+  if (inst.kind !== "proxy") addDir(tr("card.crashes", "崩溃报告"), "warn", "crash-reports");
+  if (inst.kind !== "proxy" && inst.backupDir) addDir(tr("card.backups", "备份"), "camera", "", inst.backupDir);
   return items;
 }
 
@@ -148,7 +149,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
         await onRefresh();
       } catch (e) {
         if (isLeft(e)) throw e;
-        toastErr("无法启动服务器", e);
+        toastErr(tr("card.startFailed", "无法启动服务器"), e);
         await onRefresh().catch(err => { if (isLeft(err)) throw err; });
       } finally {
         busy.delete(inst.name);
@@ -161,13 +162,13 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     const online = Math.floor(Number(inst.onlineCount) || 0);
     if (online > 0) {
       const choice = await ctx.wait(confirm({
-        title: `停止「${inst.name}」？`,
-        body: `当前有 ${online} 名玩家在线，停止前会先保存存档。`,
+        title: tr("card.stopConfirm", "停止「{name}」？", { name: inst.name }),
+        body: tr("card.stopPlayers", "当前有 {count} 名玩家在线，停止前会先保存存档。", { count: online }),
         icon: "warn",
         danger: true,
         width: 400,
-        okText: "停止服务器",
-        cancelText: "取消",
+        okText: tr("card.stopServer", "停止服务器"),
+        cancelText: tr("home.notices.cancel", "取消"),
       }));
       if (choice !== "ok") return;
     }
@@ -178,7 +179,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
         await onRefresh();
       } catch (e) {
         if (isLeft(e)) throw e;
-        toastErr("无法停止服务器", e);
+        toastErr(tr("card.stopFailed", "无法停止服务器"), e);
       } finally {
         busy.delete(inst.name);
       }
@@ -190,11 +191,11 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       // Linux 上打不开服务器上的文件夹：整组连同下面的分隔线都不出（作者 12-16 定）
       ...(env.isLinux ? [] : [...buildFolderItems(inst, local, ctx), { sep: true }]),
       {
-        label: "删除服务器…",
+        label: tr("card.delete", "删除服务器…"),
         icon: "trash",
         danger: true,
         disabled: inst.status !== "stopped",
-        reason: inst.status !== "stopped" ? "请先停止服务器再删除" : "",
+        reason: inst.status !== "stopped" ? tr("card.stopFirst", "请先停止服务器再删除") : "",
         onSelect: () => ctx.run(() => openDeleteDialog(ctx, inst, onRefresh)),
       },
     ];
@@ -206,7 +207,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       await ctx.api.post(`/api/instances/${encodeURIComponent(broken.id)}/opendir`);
     } catch (e) {
       if (isLeft(e)) throw e;
-      toastErr("无法打开文件夹", e);
+      toastErr(tr("card.openFailed", "无法打开文件夹"), e);
     }
   }
 
@@ -224,16 +225,15 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       el._html = html;
     }
   }
-  // 几张卡片上的按键长得一样，读屏名字都带上是哪台，不然听着分不清
-  const named = (label, inst) => `${label} ${inst.name}`;
   function paintPin(btn, pinned) {
     const on = !!pinned;
     if (btn._pinned === on) return;
     btn._pinned = on;
     btn.classList.toggle("is-on", on);
     btn.setAttribute("aria-pressed", String(on));
-    btn.setAttribute("aria-label", `${on ? "取消收藏" : "收藏"} ${btn._name}`);
-    setTip(btn, on ? "取消收藏" : "收藏");
+    btn.setAttribute("aria-label", on ? tr("card.unpin", "取消收藏 {name}", { name: btn._name })
+      : tr("card.pin", "收藏 {name}", { name: btn._name }));
+    setTip(btn, on ? tr("card.unpinTip", "取消收藏") : tr("card.pinTip", "收藏"));
     btn.innerHTML = icon(on ? "starOn" : "star");
   }
   function pinButton(name) {
@@ -254,13 +254,15 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     const st = inst.status;
     if (st === "running" || st === "stopping") {
       const up = formatUptime(inst.uptimeSec);
-      const max = Math.floor(Number(inst.maxPlayers) || 0);
       return {
-        players: `${Math.floor(Number(inst.onlineCount) || 0)}${max > 0 ? `<small>/${max}</small>` : ""}`,
+        players: playersHTML(inst),
         up: `${esc(up.main)}${up.unit ? `<small>${esc(up.unit)}</small>` : ""}`,
       };
     }
-    if (st === "starting") return { sec: `${Math.max(0, Math.floor(Number(inst.uptimeSec) || 0))} 秒`, world: inst.startStep === "world" };
+    if (st === "starting") {
+      const seconds = Math.max(0, Math.floor(Number(inst.uptimeSec) || 0));
+      return { sec: tr("card.seconds", "{seconds} 秒", { seconds }), world: inst.startStep === "world" };
+    }
     const total = formatTotalHours(inst.totalUptimeSec);
     return { last: formatRelativeTime(inst.lastStartedAt), total: `${esc(total.main)}<small>${esc(total.unit)}</small>` };
   }
@@ -271,7 +273,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     return JSON.stringify([
       inst.name, inst.core, inst.mc || "", inst.kind || "", inst.status, inst.iconUrl || "",
       Math.floor(Number(inst.importPending) || 0), !!inst.javaMissing,
-      inst.status === "stopped" ? inst.lastStartError || "" : "",
+      inst.status === "stopped" ? [inst.lastStartError, inst.lastStartErrorMsg] : null,
       !!local, addr.kind, addr.addr, addr.reason, addr.label,
     ]);
   }
@@ -288,9 +290,9 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       badges.push(h("button", {
         type: "button",
         class: "hm-warn-badge is-pending",
-        "aria-label": named(`整合包中有 ${pending} 个文件未装上`, inst),
-        "data-tip": `整合包中有 ${pending} 个文件未装上，点击进入详情页处理`,
-        html: `${icon("warn")}<span>${pending}</span>`,
+        "aria-label": tr("card.pending", "整合包中有 {count} 个文件未装上 {name}", { count: pending, name: inst.name }),
+        "data-tip": tr("card.pendingTip", "整合包中有 {count} 个文件未装上，点击进入详情页处理", { count: pending }),
+        html: `${icon("warn")}<span>${esc(language?.formatNumber(pending) ?? pending)}</span>`,
         onclick: e => {
           e.stopPropagation();
           router.go(`/inst/${encodeURIComponent(inst.name)}/console`);
@@ -301,8 +303,8 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       badges.push(h("button", {
         type: "button",
         class: "hm-warn-badge is-java",
-        "aria-label": named("找不到 Java", inst),
-        "data-tip": "找不到这台服务器配置的 Java，点击前往设置更换",
+        "aria-label": tr("card.noJava", "找不到 Java {name}", { name: inst.name }),
+        "data-tip": tr("card.noJavaTip", "找不到这台服务器配置的 Java，点击前往设置更换"),
         html: icon("warn"),
         onclick: e => {
           e.stopPropagation();
@@ -314,8 +316,8 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       badges.push(h("button", {
         type: "button",
         class: "hm-warn-badge is-err",
-        "aria-label": named("上次启动失败", inst),
-        "data-tip": `上次未能启动：${inst.lastStartError}`,
+        "aria-label": tr("card.startError", "上次启动失败 {name}", { name: inst.name }),
+        "data-tip": tr("card.startDetail", "上次未能启动：{error}", { error: msgText(inst.lastStartErrorMsg, inst.lastStartError) }),
         html: icon("warn"),
         onclick: e => {
           e.stopPropagation();
@@ -328,10 +330,10 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     const moreBtn = h("button", {
       type: "button",
       class: "hm-more",
-      "aria-label": named("更多操作", inst),
+      "aria-label": tr("card.menu", "更多操作 {name}", { name: inst.name }),
       "aria-haspopup": "menu",
       "aria-expanded": "false",
-      "data-tip": "更多",
+      "data-tip": tr("card.menuTip", "更多"),
       html: icon("more"),
       onclick: e => {
         e.stopPropagation();
@@ -364,52 +366,53 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       // 停止中照运行中这张卡画（作者 11-30 定）：在线人数、运行时间照常，状态写「停止中」，停止键灰着
       const isStop = inst.status === "stopping";
       mid = h("div", { class: "hm-stats" },
-        stat("在线人数", "hm-stats-v is-ok", "players"),
-        stat("运行时间", "hm-stats-v", "up"),
+        stat(tr("card.players", "在线人数"), "hm-stats-v is-ok", "players"),
+        stat(tr("card.uptime", "运行时间"), "hm-stats-v", "up"),
       );
-      statusEl = h("span", { class: `hm-stbr ${isStop ? "is-warm" : "is-ok"}`, html: `<i></i>${isStop ? "停止中" : "运行中"}` });
+      statusEl = h("span", { class: `hm-stbr ${isStop ? "is-warm" : "is-ok"}`, html: "<i></i>" },
+        isStop ? tr("card.stopping", "停止中") : tr("card.running", "运行中"));
       powerBtn = h("button", {
         type: "button",
         class: "k-btn k-btn-sdg hm-act-btn",
-        "aria-label": named("停止", inst),
-        html: `${icon("stop")}<span>停止</span>`,
+        "aria-label": tr("card.stop", "停止 {name}", { name: inst.name }),
+        html: `${icon("stop")}<span>${esc(tr("card.stopIcon", "停止"))}</span>`,
         onclick: e => { e.stopPropagation(); ctx.run(() => stopServer(cur.inst, powerBtn)); },
       });
-      if (isStop) setIdle(powerBtn, true, "服务器正在停止中");
+      if (isStop) setIdle(powerBtn, true, tr("card.stoppingTip", "服务器正在停止中"));
     } else if (inst.status === "starting") {
       // 进了「启动中」时 Java 已经找好、进程已经起来，「准备 Java」总是打勾；「加载存档」等后端看到控制台开始准备世界
       // （startStep 是 world）才算正在做（_patch 里就地标 is-cur，不为它重建卡片）；代理端没有存档。
       // 进度条是不定的（来回走），不编百分比（MASTER 第 0 节「不编数据」）
       const steps = h("div", { class: "hm-steps" },
-        h("span", { class: "hm-steps-done", html: `准备 Java${icon("check", "hm-steps-ck")}` }),
+        h("span", { class: "hm-steps-done", html: `${esc(tr("card.java", "准备 Java"))}${icon("check", "hm-steps-ck")}` }),
         h("span", { text: "·" }),
       );
       if (inst.kind !== "proxy") {
-        live.world = h("span", { text: "加载存档" });
+        live.world = h("span", { text: tr("card.worldLoad", "加载存档") });
         steps.append(live.world, h("span", { text: "·" }));
       }
       live.sec = h("span", { class: "hm-steps-sec" });
-      steps.append(h("span", { text: "就绪" }), live.sec);
+      steps.append(h("span", { text: tr("card.ready", "就绪") }), live.sec);
       mid = h("div", { class: "hm-boot" }, h("div", { class: "hm-bar", html: "<i></i>" }), steps);
-      statusEl = h("span", { class: "hm-stbr is-warm", html: "<i></i>启动中" });
+      statusEl = h("span", { class: "hm-stbr is-warm", html: "<i></i>" }, tr("card.progress", "启动中"));
       powerBtn = h("button", {
         type: "button",
         class: "k-btn k-btn-sdg hm-act-btn",
-        "aria-label": named("停止", inst),
-        html: `${icon("stop")}<span>停止</span>`,
+        "aria-label": tr("card.stopStarting", "停止 {name}", { name: inst.name }),
+        html: `${icon("stop")}<span>${esc(tr("card.stopStartingIcon", "停止"))}</span>`,
         onclick: e => { e.stopPropagation(); ctx.run(() => stopServer(cur.inst, powerBtn)); },
       });
     } else {
       mid = h("div", { class: "hm-stats" },
-        stat("上次启动", "hm-stats-v", "last"),
-        stat("时长总计", "hm-stats-v", "total"),
+        stat(tr("card.last", "上次启动"), "hm-stats-v", "last"),
+        stat(tr("card.total", "时长总计"), "hm-stats-v", "total"),
       );
-      statusEl = h("span", { class: "hm-stbr is-off", html: "<i></i>已停止" });
+      statusEl = h("span", { class: "hm-stbr is-off", html: "<i></i>" }, tr("card.stoppedBadge", "已停止"));
       powerBtn = h("button", {
         type: "button",
         class: "k-btn hm-act-btn hm-btn-go",
-        "aria-label": named("启动", inst),
-        html: `${icon("play")}<span>启动</span>`,
+        "aria-label": tr("card.start", "启动 {name}", { name: inst.name }),
+        html: `${icon("play")}<span>${esc(tr("card.startIcon", "启动"))}</span>`,
         onclick: e => { e.stopPropagation(); ctx.run(() => startServer(cur.inst, powerBtn)); },
       });
     }
@@ -417,14 +420,14 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     const consoleLink = h("a", {
       class: "k-btn hm-act-btn",
       href: consoleHref,
-      "aria-label": named("控制台", inst),
-      html: `${icon("console")}<span>控制台</span>`,
+      "aria-label": tr("card.console", "控制台 {name}", { name: inst.name }),
+      html: `${icon("console")}<span>${esc(tr("card.consoleIcon", "控制台"))}</span>`,
     });
 
     const copyBtn = h("button", {
       type: "button",
       class: "k-btn k-btn-ghost k-btn-ico-round hm-act-copy",
-      "aria-label": named(addr.label, inst),
+      "aria-label": tr("card.named", "{label} {name}", { label: addr.label, name: inst.name }),
       "data-tip": addr.tip || undefined,
       html: icon(addr.kind === "public" ? "globe" : "link"),
       onclick: e => {
@@ -483,7 +486,8 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       onlineEl = h("span");
       metaEl = h("div", { class: "hm-rc-meta is-on", html: "<i></i>" }, onlineEl);
     } else if (inst.status === "starting" || inst.status === "stopping") {
-      metaEl = h("div", { class: "hm-rc-meta is-warm", html: `<i></i>${inst.status === "stopping" ? "停止中" : "启动中"}` });
+      metaEl = h("div", { class: "hm-rc-meta is-warm", html: "<i></i>" },
+        inst.status === "stopping" ? tr("card.stoppingStatus", "停止中") : tr("card.startingStatus", "启动中"));
     } else {
       metaEl = h("div", { class: "hm-rc-meta", text: coreMeta(inst) });
     }
@@ -495,15 +499,16 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     const actBtn = h("button", {
       type: "button",
       class: "hm-rc-act" + (isStopped ? "" : " is-stop"),
-      "aria-label": named(isStopped ? "启动" : "停止", inst),
-      "data-tip": isStopped ? "启动" : (isStopping ? "服务器正在停止中" : "停止"),
+      "aria-label": isStopped ? tr("card.startAction", "启动 {name}", { name: inst.name }) : tr("card.stopAction", "停止 {name}", { name: inst.name }),
+      "data-tip": isStopped ? tr("card.startTitle", "启动") :
+        (isStopping ? tr("card.stoppingTitle", "服务器正在停止中") : tr("card.stopTitle", "停止")),
       html: icon(isStopped ? "play" : "stop"),
       onclick: e => {
         e.stopPropagation();
         ctx.run(() => (isStopped ? startServer(cur.inst, actBtn) : stopServer(cur.inst, actBtn)));
       },
     });
-    if (isStopping) setIdle(actBtn, true, "服务器正在停止中");
+    if (isStopping) setIdle(actBtn, true, tr("card.stoppingBusy", "服务器正在停止中"));
 
     const tile = h("div", { class: "hm-rc", "data-inst": inst.name },
       makeAvatarNode(inst, "is-sm"),
@@ -525,7 +530,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
     tile._patch = (next, { pinned: nextPinned }) => {
       cur.inst = next;
       paintPin(pinBtn, nextPinned);
-      if (onlineEl) setText(onlineEl, `${Math.floor(Number(next.onlineCount) || 0)} 人在线`);
+      if (onlineEl) setText(onlineEl, tr("card.online", "{count} 人在线", { count: Math.floor(Number(next.onlineCount) || 0) }));
     };
     tile._patch(inst, { pinned });
     return tile;
@@ -533,23 +538,24 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
 
   /** 读不出配置的只读小块的签名。 */
   function brokenSig(broken, { local }) {
-    return JSON.stringify([broken.id, broken.folder, broken.reason || "", !!local]);
+    return JSON.stringify([broken.id, broken.folder, broken.reason, broken.reasonMsg, !!local]);
   }
 
   function renderBrokenTile(broken, { local }) {
-    const tip = `无法读取该服务器的设置文件：${broken.reason || "未知错误"}\n修复设置文件并重启 MineDeck 后，服务器才会重新显示。删除设置文件只会移除此异常条目，不能恢复服务器，其余服务器文件仍在原处；若无法修复，可尝试「接管本地服」重新加入。`;
+    const reason = msgText(broken.reasonMsg, broken.reason) || tr("card.broken.unknown", "未知错误");
+    const tip = tr("card.broken.reason", "无法读取该服务器的设置文件：{reason}\n修复设置文件并重启 MineDeck 后，服务器才会重新显示。删除设置文件只会移除此异常条目，不能恢复服务器，其余服务器文件仍在原处；若无法修复，可尝试「接管本地服」重新加入。", { reason });
     const openBtn = env.isLinux ? null : h("button", { // Linux 上打不开服务器上的文件夹：不出这一颗（作者 12-16 定）
       type: "button",
       class: "hm-rc-act is-open",
-      "aria-label": local ? `打开 ${broken.folder} 文件夹` : "请在主机上打开文件夹",
-      "data-tip": local ? "打开文件夹" : "请到运行 MineDeck 的电脑上打开这个文件夹",
+      "aria-label": local ? tr("card.broken.open", "打开 {folder} 文件夹", { folder: broken.folder }) : tr("card.broken.localFolder", "请在主机上打开文件夹"),
+      "data-tip": local ? tr("card.broken.button", "打开文件夹") : tr("card.broken.hostFolder", "请到运行 MineDeck 的电脑上打开这个文件夹"),
       html: icon("folder"),
       onclick: e => {
         e.stopPropagation();
         if (local) ctx.run(() => openBrokenDir(broken));
       },
     });
-    if (openBtn && !local) setIdle(openBtn, true, "请到运行 MineDeck 的电脑上打开这个文件夹");
+    if (openBtn && !local) setIdle(openBtn, true, tr("card.broken.manual", "请到运行 MineDeck 的电脑上打开这个文件夹"));
 
     const tile = h("div", {
       class: "hm-rc is-broken",
@@ -559,7 +565,7 @@ export function createCardActions(ctx, { onRefresh, onTogglePin }) {
       h("span", { class: "hm-bk-ico", html: icon("warn") }),
       h("div", { class: "hm-rc-info" },
         h("div", { class: "hm-rc-nm is-mono", text: broken.folder }),
-        h("div", { class: "hm-rc-meta is-bad", html: "<i></i>设置文件无法读取" }),
+        h("div", { class: "hm-rc-meta is-bad", html: "<i></i>" }, tr("card.broken.status", "设置文件无法读取")),
       ),
       openBtn,
     );

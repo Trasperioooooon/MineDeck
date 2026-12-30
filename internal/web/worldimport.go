@@ -16,6 +16,7 @@ import (
 
 	"minedeck/internal/diskguard"
 	"minedeck/internal/ops"
+	"minedeck/internal/ops/catalog"
 	"minedeck/internal/worldimport"
 )
 
@@ -142,24 +143,38 @@ func beginUpload(w http.ResponseWriter, r *http.Request) (*http.Request, func())
 // 客户端通过不再发送请求体，把拒绝响应和连接收尾一直拖住。
 func guardUploads(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var cleanup func()
 		if r.Method == http.MethodPost {
 			switch {
-			case r.URL.Path == "/api/world/upload", r.URL.Path == "/api/transfer/upload", r.URL.Path == "/api/import/modpack",
+			case r.URL.Path == "/api/world/upload", r.URL.Path == "/api/transfer/upload", r.URL.Path == "/api/bg", r.URL.Path == "/api/import/modpack",
 				r.URL.Path == "/api/modcart/local", r.URL.Path == "/api/toolbox/skin-pack/build", r.URL.Path == "/api/toolbox/serverpack/upload",
 				// 详情页「文件」的上传（/api/instances/{name}/files/upload）：卡住不发的上传会一直登记着「修改文件」，
 				// 换地图、还原、打包都开始不了，同样要空闲超时（2026-12-17 写用例时看到的）
 				strings.HasPrefix(r.URL.Path, "/api/instances/") && strings.HasSuffix(r.URL.Path, "/files/upload"):
-				var cleanup func()
 				r, cleanup = beginUpload(w, r)
-				defer cleanup()
+			case strings.HasPrefix(r.URL.Path, "/api/assistant/sessions/") && strings.HasSuffix(r.URL.Path, "/messages"):
+				// ParseMultipartForm 也会把超过内存限额的附件写入系统临时目录。
+				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "multipart/form-data") {
+					r, cleanup = beginUpload(w, r)
+				}
 			case r.URL.Path == "/api/import/modpack/upload":
 				ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 				if !strings.HasPrefix(ct, "application/json") {
-					var cleanup func()
 					r, cleanup = beginUpload(w, r)
-					defer cleanup()
 				}
 			}
+		}
+		if cleanup != nil {
+			if g, _ := r.Context().Value(uploadGroupKey{}).(*UploadGroup); g != nil {
+				body := uploadOf(r)
+				if !g.add(body) {
+					cleanup()
+					writeErr(w, http.StatusServiceUnavailable, context.Canceled)
+					return
+				}
+				defer g.finished(body)
+			}
+			defer cleanup()
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -296,6 +311,7 @@ func (s *Server) handleWorldUpload(w http.ResponseWriter, r *http.Request) {
 	r, cleanup := beginUpload(w, r)
 	defer cleanup()
 	body := uploadOf(r)
+	r = r.WithContext(catalog.WithWorldSession(r.Context(), sessions.watchWorldUploads))
 	s.do(w, r, "world.import.scan", func() (a ops.Args, err error) {
 		defer func() {
 			if body.timedOut() {

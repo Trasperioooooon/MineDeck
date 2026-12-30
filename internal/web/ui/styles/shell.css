@@ -257,6 +257,9 @@ html[data-narrow] .wnav-wrap .wnav-dot.on::before { inset-inline: -7px; }
   overflow-wrap: anywhere;
 }
 .wnav-wrap .wbtn-lbl { min-width: 0; }
+/* 换字时主键的宽度由脚本补间，走完以前比字窄。这时折行会先折成两三行、走完又回到一行，底栏的高度跟着跳。
+   简体中文保持原来的排法。 */
+html:not(:lang(zh-CN)) .wnav-wrap .wbtn-next[style*="width:"] { white-space: nowrap; }
 .wnav-wrap .wbtn-back { grid-column: 1; justify-self: start; }
 .wnav-wrap .wbtn-next { grid-column: 2; justify-self: end; }
 html[data-narrow]:has(.wnav:not(.wnav-hidden) .wnav-wrap) .pg {
@@ -397,6 +400,8 @@ html[data-narrow] .dock-ai,
 html[data-narrow] .dock-ai:hover { background: none; box-shadow: none; color: var(--muted); }
 html[data-narrow] .dock-ai .dock-ic { color: inherit; }
 html[data-narrow] .dock-ai.on { color: var(--accent-text); background: var(--accent-subtle); }
+/* 六项均分时，最窄的屏幕上也为「新建服务器」留出整行文字的宽度。 */
+html[data-narrow]:lang(zh-CN) .dock-new { min-width: max-content; }
 html[data-narrow] .dock-new,
 html[data-narrow] .dock-new:hover { color: var(--accent-text); background: none; }
 html[data-narrow] .dock-new.on { background: var(--accent-subtle); }

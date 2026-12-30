@@ -384,7 +384,7 @@ func svcConfigPath(dir string, core mcsrc.Core) string {
 }
 
 func readVoiceConfig(dir string, core mcsrc.Core) VoiceConfig {
-	vc := VoiceConfig{Port: 24454, Path: svcConfigRelOf(dir, core)}
+	vc := VoiceConfig{Port: defaultVoicePort, Path: svcConfigRelOf(dir, core)}
 	p, err := bridge.LoadProps(svcConfigPath(dir, core))
 	if err != nil {
 		return vc
@@ -421,7 +421,7 @@ type RemoteView struct {
 	// State none：没有语音隧道（只有局域网好友就不用管）；waiting：隧道还没拿到公网地址；
 	// same：voice_host 已经是隧道地址；pending：SVC 的配置还没生成，开一次服后自动写；
 	// differ：voice_host 是别的值（可能是用户自己填的），不自动覆盖，让用户选；
-	// idle：有地址，但隧道停着、开服时也不会跟着拉起（地址是上次的），voice_host 空着或者还是 MineDeck 写的那个；
+	// idle：有地址，但隧道停着、开服时也不会跟着拉起（地址是上次的），voice_host 为空、由 MineDeck 维护或与上次地址相同；
 	// unknown：隧道配置（tunnels.json）在却没读出来，有没有语音隧道不知道，这时 MineDeck 也不动 voice_host。
 	State   string `json:"state"`
 	Managed bool   `json:"managed"` // voice_host 是 MineDeck 写的
@@ -490,12 +490,7 @@ func (s *Service) remoteView(name string, vc VoiceConfig) RemoteView {
 		rv.Tunnels = s.voiceTunnels(name)
 	}
 	rv.Addr = tunnelAddr(rv.Tunnels)
-	s.mu.Lock()
-	written := ""
-	if is := s.set.Instances[name]; is != nil {
-		written = is.VoiceHostWritten
-	}
-	s.mu.Unlock()
+	written := s.voiceHostWritten(name)
 	rv.Managed = vc.VoiceHost != "" && vc.VoiceHost == written
 	if loadErr != nil {
 		rv.State, rv.LoadErr = "unknown", loadErr.Error()
@@ -514,7 +509,7 @@ func (s *Service) remoteView(name string, vc VoiceConfig) RemoteView {
 		rv.State = "none"
 	case rv.Addr == "":
 		rv.State = "waiting"
-	case tunnelAddr(liveTunnels(rv.Tunnels, followable)) == "" && (vc.VoiceHost == "" || rv.Managed):
+	case tunnelAddr(liveTunnels(rv.Tunnels, followable)) == "" && (vc.VoiceHost == "" || rv.Managed || vc.VoiceHost == rv.Addr):
 		rv.State = "idle" // 隧道停着（地址是上次的）：不能说「远程好友连服后就能听到」（测试报告 G-07）
 	case !vc.Found:
 		rv.State = "pending"
@@ -526,6 +521,40 @@ func (s *Service) remoteView(name string, vc VoiceConfig) RemoteView {
 		rv.State = "differ"
 	}
 	return rv
+}
+
+func (s *Service) voiceHostWritten(name string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if is := s.set.Instances[name]; is != nil {
+		return is.VoiceHostWritten
+	}
+	return ""
+}
+
+// saveVoiceHost 在持有 voiceMu 时调用。先保存归属，避免写出一个重启后会被误认为手填的地址。
+// 写语音配置失败时还原归属，这样下次同步还能重试。
+func (s *Service) saveVoiceHost(name, managed string, write func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	is := s.instSet(name)
+	before := is.VoiceHostWritten
+	if before == managed {
+		return write()
+	}
+	is.VoiceHostWritten = managed
+	if err := s.saveSettingsLocked(); err != nil {
+		is.VoiceHostWritten = before
+		return errorf(500, "保存设置失败：%v", err)
+	}
+	if err := write(); err != nil {
+		is.VoiceHostWritten = before
+		if rollback := s.saveSettingsLocked(); rollback != nil {
+			return errors.Join(err, errorf(500, "保存设置失败：%v", rollback))
+		}
+		return err
+	}
+	return nil
 }
 
 // syncVoiceHost 把语音隧道的公网地址写进 voice_host：只在 voice_host 为空、或者还是 MineDeck 上次写的值时写；
@@ -546,6 +575,8 @@ func (s *Service) syncVoiceHost(name string, starting bool) {
 	if addr == "" && !starting {
 		return
 	}
+	s.voiceMu.Lock()
+	defer s.voiceMu.Unlock()
 	path := svcConfigPath(info.Dir, info.Core)
 	p, err := bridge.LoadProps(path)
 	if err != nil {
@@ -553,50 +584,25 @@ func (s *Service) syncVoiceHost(name string, starting bool) {
 	}
 	cur, _ := p.Get("voice_host")
 	cur = strings.TrimSpace(cur)
-	s.mu.Lock()
-	is := s.instSet(name)
-	written := is.VoiceHostWritten
-	if addr == "" { // 马上开服，语音隧道却没开、也不会跟着开：上次写进去的隧道地址清回空，不然谁都连不上语音（测试报告 G-07）
-		// 语音隧道还在、只是这会儿没开：清回空只对能用音乐共享的三种核心做（同 v3.3.x）。#48 起开服前这一道对 Fabric、Paper 系也跑，
-		// 但它们在 v3.3.x 开服前不动 voice_host，「先开服、后手动开隧道」（隧道默认不跟随）的人靠的就是配置里留着的地址。
-		// 在这里清掉的话，隧道后开时地址没变、不会再有 tunnel.up，这次运行里写不回去，远程语音要等下次带着隧道开服才恢复
-		// （2026-12-13 在真的 Paper 服务器上验过：自己填的地址和隧道地址一样、被认成 MineDeck 写的以后，就是这样丢的）。
-		// 语音隧道已经删了（一条都没有）的不在此列：留着的地址再也用不上，哪种核心都清。
-		if !supported(info.Core) && len(voices) > 0 {
-			s.mu.Unlock()
-			return
-		}
-		managed := cur != "" && cur == written
-		if managed {
-			is.VoiceHostWritten = ""
-			_ = s.saveSettingsLocked()
-		}
-		s.mu.Unlock()
-		if managed {
-			if err := writeVoiceHost(path, p, ""); err != nil {
-				s.log(name, "清 voice_host 失败：%v", err)
-				return
-			}
-			s.log(name, "语音隧道没开，已把 voice_host 清回空（本机和局域网的语音照常；要远程好友能听，开语音隧道或勾上「跟随服务器启动」）")
-		}
+	// 配置中已有相同地址不能证明是 MineDeck 写入的。手动填写的其他值也不覆盖。
+	if cur == addr || (cur != "" && cur != s.voiceHostWritten(name)) {
 		return
 	}
-	if cur == addr && written != addr {
-		is.VoiceHostWritten = addr
-		_ = s.saveSettingsLocked()
-	}
-	s.mu.Unlock()
-	if cur == addr || (cur != "" && cur != written) {
+	// Fabric、Paper 等服务器可以先开服，稍后再手动开隧道。地址没变时不会再次收到
+	// tunnel.up，保留已绑定隧道的地址才能在这次运行里使用语音。删掉隧道后才清空。
+	if addr == "" && !supported(info.Core) && len(voices) > 0 {
 		return
 	}
-	if err := writeVoiceHost(path, p, addr); err != nil {
+	if err := s.saveVoiceHost(name, addr, func() error {
+		return writeVoiceHost(path, p, addr)
+	}); err != nil {
 		s.log(name, "写 voice_host 失败：%v", err)
 		return
 	}
-	s.mu.Lock()
-	s.instSet(name).VoiceHostWritten = addr
-	_ = s.saveSettingsLocked()
-	s.mu.Unlock()
+	if addr == "" {
+		s.log(name, "语音隧道没开，已把 voice_host 清回空（本机和局域网的语音照常；要远程好友能听，开语音隧道或勾上「跟随服务器启动」）")
+		return
+	}
 	if running := info.Status != "stopped" && !starting; running {
 		s.markRestart(name, restartVoiceHost)
 		s.log(name, "语音隧道的公网地址变了：已写进 voice_host=%s，重启服务器后远程好友才连得上语音", addr)
@@ -649,70 +655,89 @@ func ValidVoiceHost(v string) error {
 	return nil
 }
 
-// VoiceHostChange SetVoiceHost 的结果。
+// VoiceHostChange SetVoiceHost 的结果。Changed 仅指地址变化，维护方式单独用于操作预览。
 type VoiceHostChange struct {
-	Before  string `json:"before"`
-	After   string `json:"after"`
-	Changed bool   `json:"changed"`
-	Restart bool   `json:"restart"` // 服务器运行中改的：重启后生效
+	Before        string `json:"before"`
+	After         string `json:"after"`
+	Changed       bool   `json:"changed"`
+	Restart       bool   `json:"restart"` // 服务器运行中改的：重启后生效
+	ManagedBefore bool   `json:"-"`
 }
 
-// VoiceHostPlan 算出 SetVoiceHost 会把 voice_host 从什么改成什么（给操作层的预览用），以及配置文件现在的内容指纹。
+type voiceHostEdit struct {
+	change VoiceHostChange
+	path   string
+	data   []byte
+}
+
+// VoiceHostPlan 返回地址和维护方式的变化，以及预览时配置文件的内容指纹。
 func (s *Service) VoiceHostPlan(name, value string, fromTunnel bool) (VoiceHostChange, string, error) {
+	s.voiceMu.Lock()
+	defer s.voiceMu.Unlock()
+	edit, err := s.planVoiceHost(name, value, fromTunnel)
+	if err != nil {
+		return VoiceHostChange{}, "", err
+	}
+	sum := sha256.Sum256(edit.data)
+	return edit.change, hex.EncodeToString(sum[:]), nil
+}
+
+func (s *Service) planVoiceHost(name, value string, fromTunnel bool) (voiceHostEdit, error) {
 	info, err := s.d.Instances.Info(name)
 	if err != nil {
-		return VoiceHostChange{}, "", &Error{Code: 404, Err: err}
+		return voiceHostEdit{}, &Error{Code: 404, Err: err}
 	}
 	if fromTunnel {
 		value = tunnelAddr(s.voiceTunnels(name))
 		if value == "" {
-			return VoiceHostChange{}, "", errorf(400, "语音隧道还没拿到公网地址：先启动隧道，或者手动填写语音地址")
+			return voiceHostEdit{}, errorf(400, "语音隧道还没拿到公网地址：先启动隧道，或者手动填写语音地址")
 		}
 	}
 	value = strings.TrimSpace(value)
 	if err := ValidVoiceHost(value); err != nil {
-		return VoiceHostChange{}, "", &Error{Code: 400, Err: err}
+		return voiceHostEdit{}, &Error{Code: 400, Err: err}
 	}
-	b, err := os.ReadFile(svcConfigPath(info.Dir, info.Core))
+	path := svcConfigPath(info.Dir, info.Core)
+	b, err := os.ReadFile(path)
 	if err != nil {
-		return VoiceHostChange{}, "", errorf(400, "Simple Voice Chat 的配置还没生成。先开一次服。第一次启动时会生成 %s。", svcConfigRelOf(info.Dir, info.Core))
+		return voiceHostEdit{}, errorf(400, "Simple Voice Chat 的配置还没生成。先开一次服。第一次启动时会生成 %s。", svcConfigRelOf(info.Dir, info.Core))
 	}
 	cur, _ := bridge.ParseProps(b).Get("voice_host")
 	cur = strings.TrimSpace(cur)
-	sum := sha256.Sum256(b)
-	return VoiceHostChange{Before: cur, After: value, Changed: cur != value, Restart: info.Status != "stopped"}, hex.EncodeToString(sum[:]), nil
+	ch := VoiceHostChange{Before: cur, After: value, Changed: cur != value, Restart: cur != value && info.Status != "stopped",
+		ManagedBefore: cur != "" && cur == s.voiceHostWritten(name)}
+	return voiceHostEdit{change: ch, path: path, data: b}, nil
 }
 
 // SetVoiceHost 改 voice_host：fromTunnel 时用语音隧道的公网地址（以后隧道地址变了也会跟着改），
 // 否则用 value（手动填的，MineDeck 以后不会自动覆盖；空串清掉，局域网好友不需要）。
 func (s *Service) SetVoiceHost(name, value string, fromTunnel bool) (VoiceHostChange, error) {
-	ch, _, err := s.VoiceHostPlan(name, value, fromTunnel)
+	s.voiceMu.Lock()
+	defer s.voiceMu.Unlock()
+	edit, err := s.planVoiceHost(name, value, fromTunnel)
 	if err != nil {
-		return ch, err
+		return VoiceHostChange{}, err
 	}
-	info, _ := s.d.Instances.Info(name)
-	if ch.Changed {
-		path := svcConfigPath(info.Dir, info.Core)
-		p, err := bridge.LoadProps(path)
-		if err != nil {
-			return ch, errorf(500, "读 SVC 的配置失败：%v", err)
-		}
-		if err := writeVoiceHost(path, p, ch.After); err != nil {
-			return ch, errorf(500, "写 voice_host 失败：%v", err)
-		}
-	}
+	ch := edit.change
+	// 用户可以把自动填写的值改为手动维护，即使地址没有变化也应解除关联。
 	managed := ""
-	if fromTunnel || (ch.After != "" && ch.After == tunnelAddr(s.voiceTunnels(name))) {
+	if fromTunnel {
 		managed = ch.After
 	}
-	s.mu.Lock()
-	s.instSet(name).VoiceHostWritten = managed
-	_ = s.saveSettingsLocked()
-	s.mu.Unlock()
-	if ch.Changed && ch.Restart {
+	if err := s.saveVoiceHost(name, managed, func() error {
+		if !ch.Changed {
+			return nil
+		}
+		if err := writeVoiceHost(edit.path, bridge.ParseProps(edit.data), ch.After); err != nil {
+			return errorf(500, "写 voice_host 失败：%v", err)
+		}
+		return nil
+	}); err != nil {
+		return ch, err
+	}
+	if ch.Restart {
 		s.markRestart(name, restartVoiceHost)
 	}
-	ch.Restart = ch.Changed && ch.Restart
 	return ch, nil
 }
 

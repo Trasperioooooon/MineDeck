@@ -954,7 +954,10 @@ func fetchBytes(ctx context.Context, client *http.Client, urls []string, check f
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			lastErr = fmt.Errorf("%s: %w", shortURL(u), err)
+			// 来源前缀也带消息，内层的原因（解析失败等）才能按语言显示。
+			host, hostArg := displayHost(u)
+			m := msg.Sprintf("download.failure", msg.Args{"host": hostArg, "reason": msg.Cause(err)}, "%s: %s", host, err)
+			lastErr = msg.Wrapf(m, "%s: %w", host, err)
 		}
 	}
 	return nil, lastErr

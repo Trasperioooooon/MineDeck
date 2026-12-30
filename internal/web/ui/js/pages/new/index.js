@@ -4,7 +4,7 @@
 
 import { isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
-import { h } from "../../core/dom.js";
+import { h, language, msgText, tr, trNodes } from "../../core/dom.js";
 import { cloudEligible, localOnly } from "../../core/env.js";
 import { openLink } from "../../core/host.js";
 import { go } from "../../core/router.js";
@@ -43,16 +43,16 @@ import { createDraftCheck, handOffCart, submitTask } from "../../parts/create/su
 import { wizardContext } from "../../parts/create/reauth.js";
 import { createWhoBar } from "../../parts/create/whitelist-chips.js";
 
+export const packs = ["create", "install", "detail", "network"];
 export const styles = ["pages/new.css", ...memStyles, ...cartStyles, ...netStyles];
 
 const EULA_URL = "https://aka.ms/MinecraftEULA";
-const DEFAULT_MOTD = "MineDeck 开服 · 一起来玩";
 
 const ALT_LINKS = [
-  { href: "#/import/modpack", ic: "package", label: "导入整合包", lanTip: "importModpack" },
-  { href: "#/import/map", ic: "map", label: "导入地图存档" },
-  { href: "#/import/transfer", ic: "archiveRestore", label: "导入交接包" },
-  { href: "#/import/adopt", ic: "folderInput", label: "接管本地服" },
+  { href: "#/import/modpack", ic: "package", get label() { return tr("create.importPack", "导入整合包"); }, lanTip: "importModpack" },
+  { href: "#/import/map", ic: "map", get label() { return tr("create.importWorld", "导入地图存档"); } },
+  { href: "#/import/transfer", ic: "archiveRestore", get label() { return tr("create.importTransfer", "导入交接包"); } },
+  { href: "#/import/adopt", ic: "folderInput", get label() { return tr("create.adopt", "接管本地服"); } },
 ];
 
 function memInfoFromApp(info) {
@@ -73,8 +73,10 @@ export function mount(ctx) {
     core: restored?.core || "paper",
     mc: restored?.mc || "",
     name: restored?.name || "",
-    nameTouched: !!restored?.nameTouched,
-    motd: restored?.motd ?? DEFAULT_MOTD,
+    nameTouched: restored?.nameTouched ?? !!restored?.name,
+    motd: restored?.motd ?? "",
+    // 旧草稿没记简介是否改过，保留当时的输入，包括主动清空的值。
+    motdTouched: restored?.motdTouched ?? (restored?.motd != null),
     icon: restored?.icon || "",
     xmxMb: Number(restored?.xmxMb) || 0,
     memTouched: !!restored?.memTouched,
@@ -104,6 +106,10 @@ export function mount(ctx) {
     verLoading: false,
     submitting: false,
   };
+
+  // 任务返回修改时可能已切换语言。只重建自动生成的字段。
+  if (!st.nameTouched) st.name = defaultServerName();
+  if (!st.motdTouched) st.motd = tr("create.defaultMotd", "MineDeck 开服 · 一起来玩");
 
   // 版本可能由缓存自动填入。用户选择、输入或离开过第一步以后，退回选核心也要保留草稿。
   const edited = () => { hasDraft = true; };
@@ -146,7 +152,7 @@ export function mount(ctx) {
   // 只在这一步出现；点它去「设置 → 云服务器」。淡色文字链接用共用的 k-link 样式。
   // 定义放在 ctx.sub(appInfo) 之前：订阅已有值时会马上回调一次，不能引用还没初始化的 const
   const cloudLinkEl = h("a", { class: "k-link s3-cloudlink", href: "#/settings/cloud", hidden: true },
-    h("span", { text: "不想在本机开服？不妨看看云服务器！" }),
+    h("span", { text: tr("create.cloud", "不想在本机开服？不妨看看云服务器！") }),
     h("span", { class: "s3-cloudlink-ic", html: icon("arrowRight") }),
   );
   const paintCloudLink = () => { cloudLinkEl.hidden = !(st.stepId === "core" && cloudEligible()); };
@@ -197,7 +203,7 @@ export function mount(ctx) {
     } else if (mcRes.status === "rejected" && !isLeft(mcRes.reason)) {
       memInfo = { ...memInfo, loadFailed: true };
       if (memGrid) memGrid.setMemInfo(memInfo);
-      toastErr("读取系统内存信息失败", mcRes.reason);
+      toastErr(tr("create.memoryFailed", "读取系统内存信息失败"), mcRes.reason);
     }
     if (portRes.status === "fulfilled" && portRes.value && !st.portTouched && !st.port) {
       st.port = String(portRes.value.port || 25565);
@@ -226,7 +232,9 @@ export function mount(ctx) {
   }
 
   function defaultServerName() {
-    return st.core === "vanilla" ? "我的原版服务器" : `我的 ${coreLabel(st.core)} 服务器`;
+    return st.core === "vanilla"
+      ? tr("create.defaultName", "我的原版服务器")
+      : tr("create.defaultCoreName", "我的 {core} 服务器", { core: coreLabel(st.core) });
   }
 
   function defaultMemForCore() {
@@ -254,10 +262,10 @@ export function mount(ctx) {
     if (st.stepId === "core") {
       if (st.verLoading) {
         nextDisabled = true;
-        nextWhy = "正在加载版本列表";
+        nextWhy = tr("create.loadingVersion", "正在加载版本列表");
       } else if (!st.mc) {
         nextDisabled = true;
-        nextWhy = "请先选择游戏版本";
+        nextWhy = tr("create.versionRequired", "请先选择游戏版本");
       }
     } else if (st.stepId === "cart" && cartBusy) {
       nextDisabled = true;
@@ -269,10 +277,10 @@ export function mount(ctx) {
         nextWhy = nameErr;
       } else if (!isProxyCore(st.core) && !validPortNum(st.port)) {
         nextDisabled = true;
-        nextWhy = "端口需为 1～65535 的整数";
+        nextWhy = tr("create.invalidPort", "端口需为 1～65535 的整数");
       } else if (!isProxyCore(st.core) && !st.eula) {
         nextDisabled = true;
-        nextWhy = "开服前需要同意 EULA";
+        nextWhy = tr("create.eulaRequired", "开服前需要同意 EULA");
       }
     } else if (st.stepId === "net" && netPanel) {
       const nWhy = netPanel.getWhy();
@@ -284,7 +292,7 @@ export function mount(ctx) {
 
     ctx.shell?.setWizard({
       back: {
-        label: "上一步",
+        label: tr("create.back", "上一步"),
         icon: true,
         disabled: st.submitting,
         onClick: () => {
@@ -294,7 +302,7 @@ export function mount(ctx) {
         },
       },
       next: {
-        label: isLast ? (st.submitting ? "正在创建…" : "创建服务器") : "下一步",
+        label: isLast ? (st.submitting ? tr("create.submitting", "正在创建…") : tr("create.submit", "创建服务器")) : tr("create.next", "下一步"),
         icon: !isLast,
         disabled: nextDisabled,
         why: nextWhy,
@@ -375,7 +383,7 @@ export function mount(ctx) {
   }
 
   function renderCoreStep() {
-    qEl.textContent = "选择核心以进行下一步";
+    qEl.textContent = tr("create.choose", "选择核心以进行下一步");
     qEl.classList.remove("has-sub");
     qsubEl.hidden = true;
 
@@ -445,12 +453,11 @@ export function mount(ctx) {
   }
 
   function renderConfigStep() {
-    qEl.textContent = "配置服务器参数";
+    qEl.textContent = tr("create.configure", "配置服务器参数");
     qEl.classList.remove("has-sub");
     qsubEl.hidden = true;
 
     const proxy = isProxyCore(st.core);
-    if (!st.name && !st.nameTouched) st.name = defaultServerName();
     if (!(st.xmxMb >= 512)) st.xmxMb = defaultMemForCore();
     if (!st.port) st.port = "25565";
 
@@ -470,6 +477,7 @@ export function mount(ctx) {
       },
       onMotd: val => {
         st.motd = val;
+        st.motdTouched = true;
       },
       onIcon: dataUrl => {
         st.icon = dataUrl;
@@ -499,7 +507,7 @@ export function mount(ctx) {
     pathBtnEl = h("button", {
       type: "button",
       class: "s3-pathf" + (rootPickWhy(isLocal) ? " is-ro" : ""),
-      "data-tip": rootPickWhy(isLocal) || "点击更改存放文件夹",
+      "data-tip": rootPickWhy(isLocal) || tr("create.changePath", "点击更改存放文件夹"),
       onclick: async () => {
         const why = rootPickWhy(isLocal); // Linux 上点不了（放在数据目录里），别的设备打开时仅本机
         if (why) {
@@ -507,18 +515,18 @@ export function mount(ctx) {
           return;
         }
         try {
-          const res = await stepCtx.api.post("/api/pickdir", { title: "选择服务器存放文件夹" });
+          const res = await stepCtx.api.post("/api/pickdir", { title: tr("create.pickPath", "选择服务器存放文件夹") });
           if (res && res.path) {
             st.root = res.path;
             paintPathDisplay();
           }
         } catch (e) {
-          if (!isLeft(e)) toastErr("选择文件夹失败", e);
+          if (!isLeft(e)) toastErr(tr("create.pathFailed", "选择文件夹失败"), e);
         }
       },
     }, h("span", { html: icon("folder") }), pathTxtEl);
     const pathFld = h("div", { class: "s3-fld s3-g-path" },
-      h("span", { class: "s3-fld-lb", text: "存储路径" }),
+      h("span", { class: "s3-fld-lb", text: tr("create.storage", "存储路径") }),
       pathBtnEl,
       pathNoteEl,
     );
@@ -539,7 +547,7 @@ export function mount(ctx) {
     }
 
     const leftCol = h("div", { class: "s3-col" },
-      h("h3", { class: "s3-col-h", text: "服务器配置" }),
+      h("h3", { class: "s3-col-h", text: tr("create.settings", "服务器配置") }),
       h("div", { class: "s3-lgrid" + (proxy ? " is-proxy" : "") }, memWrap, pathFld, portField && portField.el),
     );
 
@@ -549,46 +557,46 @@ export function mount(ctx) {
       const pnote = h("div", { class: "s3-pnote", text: "代理端仅负责转发，无游戏规则" });
       setTip(pnote, "代理端不运行游戏存档，无难度、游戏模式等规则，也无需同意 Minecraft EULA；监听端口与转发规则将在首次启动生成配置文件后设置");
       rightCol = h("div", { class: "s3-col" },
-        h("h3", { class: "s3-col-h", text: "游戏规则" }),
+        h("h3", { class: "s3-col-h", text: tr("create.rules.group", "游戏规则") }),
         pnote,
       );
     } else {
       const diffSeg = createSeg({
         options: [
-          ["peaceful", "和平"],
-          ["easy", "简单"],
-          ["normal", "普通"],
-          ["hard", "困难"],
+          ["peaceful", tr("create.rules.peaceful", "和平")],
+          ["easy", tr("create.rules.easy", "简单")],
+          ["normal", tr("create.rules.normal", "普通")],
+          ["hard", tr("create.rules.hard", "困难")],
         ],
         value: st.difficulty,
-        label: "难度",
+        label: tr("create.rules.difficulty", "难度"),
         onChange: v => { st.difficulty = v; },
       });
       const modeSeg = createSeg({
         options: [
-          ["survival", "生存"],
-          ["creative", "创造"],
-          ["adventure", "冒险"],
-          ["spectator", "旁观"],
+          ["survival", tr("create.rules.survival", "生存")],
+          ["creative", tr("create.rules.creative", "创造")],
+          ["adventure", tr("create.rules.adventure", "冒险")],
+          ["spectator", tr("create.rules.spectator", "旁观")],
         ],
         value: st.gamemode,
-        label: "默认游戏模式",
+        label: tr("create.rules.mode", "默认游戏模式"),
         onChange: v => { st.gamemode = v; },
       });
       const flyTip = MOD_CORES.has(st.core)
         ? "开启后可避免骑乘、模组位移等情况被服务端误判为飞行而断开连接"
-        : "开启后可避免被误判为飞行而断开连接";
+        : tr("create.rules.flightTip", "开启后可避免被误判为飞行而断开连接");
       const flySeg = createSeg({
-        options: [["1", "开"], ["0", "关"]],
+        options: [["1", tr("create.rules.on", "开")], ["0", tr("create.rules.off", "关")]],
         value: st.allowFlight,
-        label: "允许飞行",
+        label: tr("create.rules.flight", "允许飞行"),
         onChange: v => { st.allowFlight = v; },
       });
       rightCol = h("div", { class: "s3-col" },
-        h("h3", { class: "s3-col-h", text: "游戏规则" }),
-        h("div", { class: "s3-fld" }, h("span", { class: "s3-fld-lb", text: "难度" }), diffSeg.el),
-        h("div", { class: "s3-fld" }, h("span", { class: "s3-fld-lb", text: "默认游戏模式" }), modeSeg.el),
-        h("div", { class: "s3-fld s3-g-fly", "data-tip": flyTip }, h("span", { class: "s3-fld-lb", text: "允许飞行" }), flySeg.el),
+        h("h3", { class: "s3-col-h", text: tr("create.rules.group", "游戏规则") }),
+        h("div", { class: "s3-fld" }, h("span", { class: "s3-fld-lb", text: tr("create.rules.difficultyLabel", "难度") }), diffSeg.el),
+        h("div", { class: "s3-fld" }, h("span", { class: "s3-fld-lb", text: tr("create.rules.modeLabel", "默认游戏模式") }), modeSeg.el),
+        h("div", { class: "s3-fld s3-g-fly", "data-tip": flyTip }, h("span", { class: "s3-fld-lb", text: tr("create.rules.flightLabel", "允许飞行") }), flySeg.el),
       );
     }
 
@@ -596,7 +604,7 @@ export function mount(ctx) {
     let eulaNode = null;
     if (!proxy) {
       const eulaSw = createSwitch({
-        ariaLabel: "同意 Minecraft 最终用户许可协议（EULA）",
+        ariaLabel: tr("create.rules.eula", "同意 Minecraft 最终用户许可协议（EULA）"),
         checked: st.eula,
         onChange: on => {
           st.eula = on;
@@ -604,18 +612,17 @@ export function mount(ctx) {
           syncNav();
         },
       });
-      eulaMsgEl = h("span", { class: "s3-eula-msg", text: "开服前需要同意 EULA" });
+      eulaMsgEl = h("span", { class: "s3-eula-msg", text: tr("create.rules.eulaMissing", "开服前需要同意 EULA") });
       eulaRowEl = h("div", { class: "s3-eula", id: "nw-eula" },
         eulaSw.el,
-        h("span", null,
-          "我已阅读并同意 ",
-          h("a", {
+        h("span", null, trNodes("create.rules.read", "我已阅读并同意 {license}", {
+          license: h("a", {
             class: "k-link",
             href: EULA_URL,
-            text: "Minecraft 最终用户许可协议（EULA）",
+            text: tr("create.rules.license", "Minecraft 最终用户许可协议（EULA）"),
             onclick: e => openLink(e, EULA_URL),
           }),
-        ),
+        })),
         eulaMsgEl,
       );
       eulaNode = eulaRowEl;
@@ -627,7 +634,7 @@ export function mount(ctx) {
   }
 
   function renderNetStep() {
-    qEl.textContent = "配置联机与访问";
+    qEl.textContent = tr("create.network", "配置联机与访问");
     qEl.classList.remove("has-sub");
     qsubEl.hidden = true;
 
@@ -740,6 +747,8 @@ export function mount(ctx) {
         ...(st.tunnel ? { tunnel: st.tunnel } : {}),
       };
       if (!proxy) {
+        // 后端在空简介时会写入中文默认值。外语界面提交对应的默认值，草稿仍保留空串。
+        if (!body.motd && language && language.lang !== "zh-CN") body.motd = tr("create.fallbackMotd", "MineDeck 服务器");
         body.port = validPortNum(st.port) || 25565;
         body.difficulty = st.difficulty;
         body.gamemode = st.gamemode;
@@ -766,7 +775,7 @@ export function mount(ctx) {
             await handOffCart(id, name, st.cartSummary);
           }
         },
-        failTitle: "创建服务器失败",
+        failTitle: tr("create.submitFailed", "创建服务器失败"),
       });
       go(`/task/${encodeURIComponent(taskId)}`);
     } catch (e) {
@@ -774,13 +783,13 @@ export function mount(ctx) {
       st.submitting = false;
       // 409 portBusy：跳回「配置服务器参数」并就地标红端口框
       if (e.status === 409 && e.fields && e.fields.portBusy) {
-        st.portBusyMsg = e.raw || `端口 ${st.port} 已被占用`;
+        st.portBusyMsg = msgText(e.errorMsg, e.raw) || tr("create.portBusy", "端口 {port} 已被占用", { port: String(st.port) });
         st.stepId = "config";
         renderStep();
         if (portField) portField.reject();
         return;
       }
-      toastErr("创建服务器失败", e);
+      toastErr(tr("create.failed", "创建服务器失败"), e);
       syncNav();
     }
   }

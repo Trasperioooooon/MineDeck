@@ -277,3 +277,94 @@ func TestConfigStampsSkipsLinks(t *testing.T) {
 		}
 	}
 }
+
+// 启动时该文件夹未登记，进入程序以后才接管。两种情况都要在同一次运行里找回旧记录。
+func TestCaseAfterActualAdopt(t *testing.T) {
+	for _, broken := range []bool{false, true} {
+		label := "移出列表再接管"
+		if broken {
+			label = "设置损坏后原地接管"
+		}
+		t.Run(label, func(t *testing.T) {
+			newCatalog(t)
+			old, err := inst.NewManager()
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := old.List()[0]
+			dir := i.Dir
+			oldTime := time.Now().UTC().Add(-72 * time.Hour)
+			cfg := i.SettingsSnapshot()
+			cfg.CreatedAt = oldTime
+			data, _ := json.Marshal(cfg)
+			path := filepath.Join(dir, "instance.json")
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			writeTestJar(t, filepath.Join(dir, "server.jar"), map[string]string{
+				"META-INF/MANIFEST.MF": "Manifest-Version: 1.0\r\nMain-Class: net.minecraft.bundler.Main\r\n\r\n",
+				"version.json":         `{"id":"1.21.1","java_version":21}`,
+			})
+			old, err = inst.NewManager()
+			if err != nil {
+				t.Fatal(err)
+			}
+			i = old.List()[0]
+			var emit func(events.Event)
+			db := t.TempDir()
+			service := func(mgr *inst.Manager) *cases.Service {
+				opt := caseOptions(mgr, nil, NewRedactor("", nil))
+				opt.Dir, opt.Ready = db, nil
+				opt.Subscribe = func(cb func(events.Event)) { emit = cb }
+				opt.Configs = func(string) map[string]string { return nil }
+				return cases.New(opt)
+			}
+			first := service(old)
+			crashConsole(i)
+			emit(events.Event{Type: "instance.crash", Data: map[string]any{"instance": i.Name}})
+			original := first.List(i.Name)
+			if len(original) != 1 {
+				t.Fatalf("没有生成故障记录：%+v", original)
+			}
+			if err := first.Resolve(original[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			if broken {
+				if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Rename(path, path+".bak"); err != nil {
+				t.Fatal(err)
+			}
+			mgr, err := inst.NewManager()
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := service(mgr)
+			if len(now.List(i.Name)) != 0 {
+				t.Fatal("接管前不能显示")
+			}
+			exe := "java"
+			if runtime.GOOS == "windows" {
+				exe = "java.exe"
+			}
+			javaPath := filepath.Join(t.TempDir(), exe)
+			if err := os.WriteFile(javaPath, []byte("test"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			id, err := mgr.AdoptAsync(inst.AdoptReq{Name: i.Name, Dir: dir, Core: "vanilla", MC: "1.21.1", LaunchTarget: "jar:server.jar", XmxMB: 2048, JavaMajor: 21, JavaPath: javaPath, EULA: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap := waitTask(t, mgr, id); snap.Err != "" {
+				t.Fatal(snap.Err)
+			}
+			if got := now.List(i.Name); len(got) != 1 || got[0].ID != original[0].ID {
+				t.Fatalf("没有找回原故障：%+v", got)
+			}
+			if got := service(mgr).List(i.Name); len(got) != 1 || got[0].ID != original[0].ID {
+				t.Fatalf("重启后丢失原故障：%+v", got)
+			}
+		})
+	}
+}

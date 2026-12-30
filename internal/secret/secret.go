@@ -22,6 +22,7 @@ import (
 	"sync"
 
 	"minedeck/internal/errhint"
+	"minedeck/internal/msg"
 )
 
 const (
@@ -64,14 +65,17 @@ func (e unreadableError) Hint() string {
 }
 
 // UnreadableHintReason 给界面提示（errhint，60 字以内、不带文件名）用的原因：按当前系统区分。
-func UnreadableHintReason() string {
+func UnreadableHintReason() string { return UnreadableHintReasonMessage().Text }
+
+// UnreadableHintReasonMessage 同一个原因，带消息编号，供调用方嵌进自己的界面消息。
+func UnreadableHintReasonMessage() *msg.Message {
 	switch prefix {
 	case dpapiPrefix:
-		return "可能换了电脑或系统账户"
+		return msg.New("network.failure.savedAccount", nil, "可能换了电脑或系统账户")
 	case keychainPrefix:
-		return "可能换了电脑或钥匙串中的主密钥已丢失或变更"
+		return msg.New("network.failure.savedKeychain", nil, "可能换了电脑或钥匙串中的主密钥已丢失或变更")
 	default:
-		return "可能换了机器或主密钥文件已丢失"
+		return msg.New("network.failure.savedKeyFile", nil, "可能换了机器或主密钥文件已丢失")
 	}
 }
 

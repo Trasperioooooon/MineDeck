@@ -277,7 +277,7 @@ module.exports = {
         autoStart: true, running: true, online: true, purpose: "game", proto: "tcp", hasCredential: false, publicAddr: "frp.global.example:30001" },
       { id: "cusv", name: "生存服-frps-voice", provider: "custom", serverAddr: "", serverPort: 0, localPort: 24454, remotePort: 30001, boundInstance: SURV,
         autoStart: true, running: true, online: true, purpose: "voice", proto: "udp", hasCredential: false, publicAddr: "frp.global.example:30001" },
-    ], music: { inst: { [SURV]: { svc: true, svcVersion: "2.6.27", voiceFound: true, voicePort: 24454, voiceHost: "frp.global.example:30001" } } } });
+    ], music: { inst: { [SURV]: { svc: true, svcVersion: "2.6.27", voiceFound: true, voicePort: 24454, voiceHost: "frp.global.example:30001", voiceHostWritten: "frp.global.example:30001" } } } });
     const page = await t.open(`#/inst/${enc(SURV)}/net`, { theme: "light" });
     await page.waitForSelector(".nt-fvoice .nt-fv-st");
     const tun = id => t.mock.state.tunnels.find(x => x.id === id);

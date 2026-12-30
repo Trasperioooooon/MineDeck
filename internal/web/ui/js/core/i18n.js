@@ -87,8 +87,17 @@ function template(id, args) {
   return data[formatter(Intl.PluralRules).select(args[data.by])] || data.other;
 }
 
+// 伪语言把整句放进一对界标。参数是数据，不经词包：含汉字的放到界标外，用例才查得出没有接入的中文。
+function outside(value) {
+  if (!test?.pseudo || typeof value !== "string" || !/\p{Script=Han}/u.test(value)) return value;
+  const [open, close] = test.pseudo("");
+  return close + value + open;
+}
+
 export function trNodes(id, source, args) {
-  if (test?.pseudo && messages.has(id)) return interpolate(test.pseudo(source), args);
+  if (test?.pseudo && messages.has(id)) {
+    return interpolate(test.pseudo(source), args && Object.fromEntries(Object.entries(args).map(([k, v]) => [k, outside(v)])));
+  }
   const text = template(id, args);
   if (!text && lang !== chinese) test?.misses?.push(id);
   return interpolate(text || source, args, text ? formatNumber : String);
@@ -106,7 +115,7 @@ function message(msg, depth) {
     const entries = Object.entries(msg.args);
     if (entries.length > 32) return null;
     for (const [key, v] of entries) {
-      if (typeof v === "string" || Number.isFinite(v)) args[key] = v;
+      if (typeof v === "string" || Number.isFinite(v)) args[key] = outside(v);
       else if (Number.isFinite(v?.bytes) && v.bytes >= 0) args[key] = formatBytes(v.bytes);
       else args[key] = message(v, depth + 1);
       if (args[key] == null) return null;
@@ -120,8 +129,15 @@ function message(msg, depth) {
 export function msgText(msg, original) {
   const translated = message(msg, 0);
   if (msg && translated == null && lang !== chinese) test?.misses?.push(msg.id); // 多半是这一页没有声明它所在的词包
-  if (test?.pseudo && translated) return test.pseudo(original || translated);
+  // 原文已经拼好，分不出哪一段是参数，所以伪语言用译文。
+  if (test?.pseudo && translated) return test.pseudo(translated);
   return translated ?? original;
+}
+
+// 后端另给的提示没有消息时只有中文。报错本身是固定句子的，改用它的译文；带参数的可能含路径、
+// 网址或系统的英文原文，不适合只放一句话的位置。不适用或取不到时返回空串，调用方照旧显示提示。
+export function fixedText(msg) {
+  return msg && !Object.keys(msg.args || {}).length ? msgText(msg, "") : "";
 }
 
 // 引导还没有保存的选项只留在当前页面。切换时不写入服务器设置，也不复用其他语言的格式化器。
