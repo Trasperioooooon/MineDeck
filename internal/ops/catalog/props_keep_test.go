@@ -140,23 +140,28 @@ func TestSavedPropsSurviveTwoRewritesInARow(t *testing.T) {
 	}
 }
 
-// 服务器改写完文件、说完那句话就退出（崩溃，或者用户接着点了停止、重启）：保存过的设置照样写回，
-// 否则下次启动读到的是被改回去的值，再也回不来。
+// 服务器改写完文件、说完那句话，进程随即没了（这里是强制结束；崩溃、接着点停止或重启也一样）：
+// 保存过的设置照样写回，否则下次启动读到的是被改回去的值，再也回不来。
+// 这里不用假服务器自己退出的那种模式：那算作崩溃，故障案例在后台处理它的时候用例已经结束，
+// 清理函数改回 internal/app 的包级变量，带 -race 运行时会报这两处的数据竞争。
 func TestSavedPropsAreWrittenBackEvenIfServerExitsRightAfterRewrite(t *testing.T) {
 	e := newWLEnv(t)
 	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
-	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "1")
-	restoreAfter(t, time.Second) // 写回排在进程退出以后：假服务器说完就退出，用不了这么久
+	restoreAfter(t, time.Second) // 写回排在进程结束以后：下面等它改写完就强制结束，用不了这么久
 	i := e.start("running")
 	e.saveProps("max-players", "30")
 	if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": "whitelist on"}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "服务器改写以后退出", 10*time.Second, func() bool { return i.Status() == "stopped" })
-	if props, _ := e.propsNow(); props["max-players"] == "30" {
-		t.Log("机器太慢，进程退出以前已经写回，这一遍没有摆出「退出以后才写回」的顺序")
+	waitFor(t, "服务器改写完、说了那句话", 10*time.Second, func() bool { return e.switched() >= 1 })
+	if err := e.mgr.Kill(wlInst); err != nil {
+		t.Fatal(err)
 	}
-	e.waitProps("服务器退出以后", "white-list", "true", "max-players", "30")
+	waitFor(t, "进程结束", 10*time.Second, func() bool { return i.Status() == "stopped" })
+	if props, _ := e.propsNow(); props["max-players"] == "30" {
+		t.Log("机器太慢，进程结束以前已经写回，这一遍没有摆出「结束以后才写回」的顺序")
+	}
+	e.waitProps("进程结束以后", "white-list", "true", "max-players", "30")
 }
 
 // 保存的请求等文件的锁等了很久（补装文件时那把锁一直占着），这期间服务器启动了：这次保存它没有读到，
