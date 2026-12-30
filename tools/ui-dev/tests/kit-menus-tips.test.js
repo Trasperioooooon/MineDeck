@@ -205,6 +205,63 @@ module.exports = {
     t.eq(await tip.count(), 0, "鼠标点击不因聚焦重新显示");
   },
 
+  "键盘提示：在输入框里打字就收起，按一次 Esc 交给输入框自己处理；悬停的提示不拦 Esc": async t => {
+    const page = await openHarness(t);
+    const tip = page.locator(".k-tip.is-on");
+    await page.evaluate(() => {
+      const inp = document.createElement("input");
+      inp.id = "tip-search";
+      inp.dataset.tip = "Esc 清空";
+      inp.style.cssText = "position:absolute;left:300px;top:120px;width:180px;height:32px";
+      inp.addEventListener("keydown", e => { if (e.key === "Escape") inp.value = ""; });
+      document.querySelector("#tip-mid").before(inp);
+    });
+    await page.keyboard.press(tabKey);
+    await t.until(async () => (await tip.allTextContents())[0] === "Esc 清空", "Tab 走到输入框时显示说明");
+    await page.keyboard.type("abc");
+    await afterTipFrames(page);
+    t.eq([await tip.count(), await page.inputValue("#tip-search")], [0, "abc"], "打字时收起提示");
+    await page.keyboard.press("Escape");
+    t.eq(await page.inputValue("#tip-search"), "", "一次 Esc 就清空");
+
+    // 鼠标点进去打字，再把鼠标移开又移回来：悬停的提示照常显示，但不算键盘提示
+    await page.click("#tip-search");
+    await page.keyboard.type("x");
+    await page.mouse.move(5, 300);
+    await page.hover("#tip-search");
+    await t.until(async () => (await tip.allTextContents())[0] === "Esc 清空", "悬停照常显示");
+    t.eq(await page.getAttribute("#tip-search", "aria-describedby"), null, "悬停的提示不关联读屏说明");
+    await page.keyboard.press("Escape");
+    t.eq([await tip.count(), await page.inputValue("#tip-search")], [0, ""], "一次 Esc 收起提示并清空");
+  },
+
+  "键盘提示：窗口失焦再回来、按过 Alt 这类键以后，仍有焦点的控件不弹提示": async t => {
+    const page = await openHarness(t);
+    const tip = page.locator(".k-tip.is-on");
+    // 浏览器在窗口重新获得焦点时，给原来有焦点的控件再派发一次 focusin。测试环境里窗口不会真的失焦，这里照样派发
+    const comeBack = () => page.evaluate(() => {
+      dispatchEvent(new Event("blur"));
+      dispatchEvent(new Event("focus"));
+      document.activeElement.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    // 只用鼠标：点一下带提示的键，按 Alt（切换窗口的组合键），切走再回来
+    await page.click("#tip-mid");
+    await page.mouse.move(5, 300);
+    await page.keyboard.press("Alt");
+    await comeBack();
+    await afterTipFrames(page);
+    t.eq(await tip.count(), 0, "鼠标点过的键，切回来不弹提示");
+
+    // 用键盘走到的键：切走时收起，切回来也不重新弹
+    await page.keyboard.press(tabKey);
+    await t.until(async () => await tip.count() === 1, "Tab 走到时显示");
+    await comeBack();
+    await afterTipFrames(page);
+    t.eq(await tip.count(), 0, "切走再回来不重新弹");
+    await page.keyboard.press(tabKey);
+    await t.until(async () => await tip.count() === 1, "再按 Tab 照常显示");
+  },
+
   "键盘提示：Esc 只收起提示，再按一次才关菜单": async t => {
     const page = await openHarness(t);
     await page.click("#menu-mid");

@@ -166,6 +166,8 @@ export function installTip(root = document) {
   };
   const onOver = e => {
     if (e.pointerType === "touch" && env.isNarrow) return; // 手指走下面的长按和点一下
+    // 指针移上来的提示不算键盘提示：不关联读屏说明，也不拦 Esc。否则鼠标点进搜索框打过字以后，悬停提示会抢走本该清空搜索框的那一次 Esc
+    keyboardInput = false;
     const el = anchor(e.target);
     if (el === curEl) return;
     hideTip();
@@ -182,12 +184,15 @@ export function installTip(root = document) {
     const next = e.relatedTarget instanceof Element ? e.relatedTarget.closest("[data-tip]") : null;
     if (next !== curEl) hideTip();
   };
+  // 只有这些键会把焦点移到别的控件上。打字、Alt、Ctrl 等其余按键不算键盘导航：否则只用鼠标的人切走窗口再回来时，
+  // 仍有焦点的控件会弹出提示；在搜索框里打字时提示也一直留着，抢走本该清空搜索框的那一次 Esc。
+  const NAV_KEY = /^(Tab|Arrow|Home$|End$|Page)/;
   let navigating = false;
   const onKey = e => {
     if (e.isComposing) return;
-    // Enter、空格或 Esc 可能移除控件，或在弹层关闭时把焦点还给触发器。
+    // 按键激活控件或打字时收起键盘提示：Enter、空格或 Esc 可能移除控件，或在弹层关闭时把焦点还给触发器。
     keyboardInput = true;
-    navigating = e.key !== "Escape" && e.key !== "Enter" && e.key !== " ";
+    navigating = NAV_KEY.test(e.key);
     if (e.key === "Escape") {
       // 菜单也在捕获阶段接 Esc。键盘提示可见时先只收提示，保留下层表单。
       // 步进框的输入错误也会显示提示，Esc 由输入框自己处理并还原数值。
@@ -213,6 +218,8 @@ export function installTip(root = document) {
   };
   const onBlur = e => { if (e.target === described) hideTip(); };
   const onScroll = () => { if (curEl) hideTip(); };
+  // 窗口失焦后再回来，浏览器会给原来有焦点的控件再派发一次 focusin。那不是键盘导航，不弹提示
+  const onWindowBlur = () => { navigating = false; hideTip(); };
 
   // ---- 窄屏里的手指：长按、点一下 ----
   let press = null; // { el, x, y, shown }：正按着的带说明的东西
@@ -269,7 +276,7 @@ export function installTip(root = document) {
   root.addEventListener("contextmenu", onContextMenu, true);
   root.addEventListener("scroll", onScroll, true);
   root.addEventListener("keydown", onKey, true);
-  addEventListener("blur", hideTip);
+  addEventListener("blur", onWindowBlur);
 
   uninstallFn = () => {
     if (!installed) return;
@@ -289,7 +296,7 @@ export function installTip(root = document) {
     endPress();
     root.removeEventListener("scroll", onScroll, true);
     root.removeEventListener("keydown", onKey, true);
-    removeEventListener("blur", hideTip);
+    removeEventListener("blur", onWindowBlur);
     if (tipNode) { tipNode.remove(); tipNode = null; }
   };
   return uninstallFn;
