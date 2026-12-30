@@ -64,6 +64,11 @@ func newSite(t *testing.T, delay time.Duration, files map[string][]byte) *fileSi
 	s := &fileSite{files: files, delay: delay}
 	s.Server = httptest.NewServer(s)
 	t.Cleanup(s.Close)
+	// 前面用例关掉的端口可能又被系统分到这里，而程序还记着它连不上。占住这个，再换一个
+	for dl.HostDown(s.URL) {
+		s.Server = httptest.NewServer(s)
+		t.Cleanup(s.Close)
+	}
 	return s
 }
 

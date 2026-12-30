@@ -24,7 +24,7 @@ export function createPicker({ confirmLeave, askLeave, editing, busy, packs, con
   }, glyph("globe"), h("span", { lang, text: name }), glyph("chevronDown"));
 
   async function change(choice) {
-    if (switching || choice === preference || busy?.()) return;
+    if (switching || (choice === preference && !language.failed.size) || busy?.()) return;
     switching = true;
     try {
       const targetLanguage = language.resolveLanguage(choice).lang;

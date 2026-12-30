@@ -1,7 +1,7 @@
 // 阶段 3 共用存储路径与服务器名称校验辅助（必修 #3、#4）。
 // 对齐 Go 端 internal/inst/create.go（slugify 与 Mohist / Banner 非 ASCII 路径拒绝）与 inst.go（validateName）。
 
-import { h } from "../../core/dom.js";
+import { h, tr } from "../../core/dom.js";
 import { env, localOnly, words } from "../../core/env.js";
 import { setTip } from "../../kit/tip.js";
 
@@ -35,13 +35,13 @@ export function resolveServersRoot(info, fallback = "MineDeck\\servers") {
 /** 校验服务器名称（对齐 Go inst.go validateName 与已有服务器重名检查）。 */
 export function validateServerName(raw, existingInstances = null) {
   const s = String(raw ?? "").trim();
-  if (!s) return "请填写服务器名称";
-  if ([...s].length > 40) return "服务器名称最多 40 个字符";
-  if (CTRL_CHAR_RE.test(s)) return "服务器名称不能包含控制字符";
-  if (INVALID_NAME_CHARS_RE.test(s)) return '名称不能包含 \\ / : * ? " < > |';
-  if (s === "." || s === ".." || s.endsWith(".")) return "服务器名称不合法";
+  if (!s) return tr("create.path.required", "请填写服务器名称");
+  if ([...s].length > 40) return tr("create.path.length", "服务器名称最多 40 个字符");
+  if (CTRL_CHAR_RE.test(s)) return tr("create.path.control", "服务器名称不能包含控制字符");
+  if (INVALID_NAME_CHARS_RE.test(s)) return tr("create.path.forbidden", "名称不能包含 \\ / : * ? \" < > |");
+  if (s === "." || s === ".." || s.endsWith(".")) return tr("create.path.invalid", "服务器名称不合法");
   if (Array.isArray(existingInstances) && existingInstances.some(x => x && x.name === s)) {
-    return `已有同名服务器「${s}」`;
+    return tr("create.path.duplicate", "已有同名服务器「{name}」", { name: s });
   }
   return "";
 }
@@ -96,7 +96,8 @@ export function renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, opts = {}) {
   const rawBase = isPosixRoot ? "/" : baseInput.replace(/[\\/]+$/, "");
   const sep = isPosixRoot ? "" : (rawBase.includes("/") && !rawBase.includes("\\") ? "/" : "\\");
   const slug = slugifyServerName(name);
-  const tailText = slug ? `${isPosixRoot ? "/" : sep}${slug}` : `${isPosixRoot ? "/" : sep}（按创建时间命名）`;
+  const separator = isPosixRoot ? "/" : sep;
+  const tailText = slug ? separator + slug : tr("create.path.automatic", "{separator}（按创建时间命名）", { separator });
 
   pathTxtEl.replaceChildren(...(isPosixRoot
     ? [h("span", { class: "s3-path-tl" + (slug ? "" : " is-auto"), text: tailText })]
@@ -105,11 +106,11 @@ export function renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, opts = {}) {
         h("span", { class: "s3-path-tl" + (slug ? "" : " is-auto"), text: tailText }),
       ]));
 
-  const tipLines = [
-    `存储路径：${rawBase}${sep}${slug || "按创建时间起名"}${slug ? "" : "（名称不含英文字母或数字，将按创建时间命名文件夹）"}`,
-  ];
+  const tipLines = [slug
+    ? tr("create.path.preview", "存储路径：{base}{separator}{slug}", { base: rawBase, separator: sep, slug })
+    : tr("create.path.byTime", "存储路径：{base}{separator}按创建时间起名（名称不含英文字母或数字，将按创建时间命名文件夹）", { base: rawBase, separator: sep })];
   if (isAdoptCopy) tipLines.push("原文件夹将复制至此，原文件夹保持不变");
-  tipLines.push(rootPickWhy(isLocal) || "点击更改存储路径");
+  tipLines.push(rootPickWhy(isLocal) || tr("create.path.change", "点击更改存储路径"));
   if (pathBtnEl) {
     pathBtnEl.classList.toggle("is-ro", !!rootPickWhy(isLocal));
     setTip(pathBtnEl, tipLines.join("\n"));
@@ -118,10 +119,10 @@ export function renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, opts = {}) {
   // slugify 结果恒为纯 ASCII，最终路径是否含非 ASCII 仅取决于存放根路径 rawBase
   if (pathNoteEl) {
     if (needAscii && NON_ASCII_RE.test(rawBase)) {
-      pathNoteEl.textContent = "Mohist / Taiyitist 不支持非英文路径，创建将被拒绝，请将存放文件夹改为纯英文路径";
+      pathNoteEl.textContent = tr("create.path.hybrid", "Mohist / Taiyitist 不支持非英文路径，创建将被拒绝，请将存放文件夹改为纯英文路径");
       pathNoteEl.className = "s3-fld-note is-bad";
     } else {
-      pathNoteEl.textContent = env.isLinux ? LINUX_ROOT_NOTE : ""; // Linux 上路径框点不了，底下说一句为什么
+      pathNoteEl.textContent = env.isLinux ? linuxRootNote() : ""; // Linux 上路径框点不了，底下说一句为什么
       pathNoteEl.className = "s3-fld-note";
     }
   }
@@ -131,13 +132,15 @@ export function renderPathDisplay(pathTxtEl, pathBtnEl, pathNoteEl, opts = {}) {
  * Linux 无界面版：服务器只能放在数据目录里（服务单元只许写数据目录），也弹不出选文件夹的框，所以新建、导入这几页的
  * 存放路径只显示、点不了，路径框底下写这一句（作者 12-16 定；有 Mohist 非英文路径的报错时让给报错）。
  */
-export const LINUX_ROOT_NOTE = "Linux 版的服务器放在数据目录里";
+function linuxRootNote() {
+  return tr("create.path.linux", "Linux 版的服务器放在数据目录里");
+}
 
 /**
  * 存放路径框为什么点不了：Linux 上（本机、别的设备打开都一样）说放在数据目录里；Windows 上别的设备打开时说仅本机；能点时是空串。
  * 各页的点击先看它，不为空就只弹这句、不调 /api/pickdir。
  */
 export function rootPickWhy(isLocal) {
-  if (env.isLinux) return LINUX_ROOT_NOTE;
+  if (env.isLinux) return linuxRootNote();
   return isLocal ? "" : localOnly("changePath");
 }

@@ -1692,8 +1692,13 @@ module.exports = {
     await page.click(`.as-sr[data-sid="${targetId}"]`);
     await t.until(async () => ((await page.locator(".as-ch-srv .as-ch-n").textContent()) || "").includes("不指定服务器"), "应切到用户点的会话");
 
-    // 放行迟到的新建结果：不能抢走当前会话，并把刚建的空会话删掉
-    release();
+    // 放行迟到的新建结果：不能抢走当前会话，并把刚建的空会话删掉。
+    // 请求放行以后才送达后端，在此之前会话只有原有的两条。先等新建的响应回来，再等多出的那条被删掉
+    const [late] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/api/assistant/sessions")),
+      release(),
+    ]);
+    t.ok(late.ok(), "迟到的新建应成功");
     await t.until(() => t.mock.state.asst.sessions.every(s => keptIds.has(s.id)), "迟到的空会话应被删掉", 5000);
     await page.waitForTimeout(100);
     t.ok(((await page.locator(".as-ch-srv .as-ch-n").textContent()) || "").includes("不指定服务器"), "迟到的新建结果不能抢走当前会话");

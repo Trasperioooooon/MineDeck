@@ -54,6 +54,7 @@ export function formatList(items, separator = "、") {
   return lang === chinese ? items.join(separator) : formatter(Intl.ListFormat, { type: "conjunction" }).format(items);
 }
 
+export const failed = new Set(); // 没加载上的词包。界面还是中文，允许再选一次同一种语言
 // import 失败也会进入浏览器的模块缓存。再次进入时使用新地址，只对失败的包重试。
 async function load(name, catalog, requests) {
   const attempt = retries.get(name) || 0;
@@ -61,7 +62,9 @@ async function load(name, catalog, requests) {
     const query = attempt ? "?retry=" + attempt : "";
     const data = (await import("../locales/" + lang + "/" + name + ".js" + query)).default;
     for (const [id, entry] of Object.entries(data)) if (entry) catalog.set(id, entry);
+    failed.delete(name);
   } catch {
+    failed.add(name);
     retries.set(name, attempt + 1);
     requests.delete(name);
     test?.failed?.push(name);
@@ -84,8 +87,17 @@ function template(id, args) {
   return data[formatter(Intl.PluralRules).select(args[data.by])] || data.other;
 }
 
+// 伪语言把整句放进一对界标。参数是数据，不经词包：含汉字的放到界标外，用例才查得出没有接入的中文。
+function outside(value) {
+  if (!test?.pseudo || typeof value !== "string" || !/\p{Script=Han}/u.test(value)) return value;
+  const [open, close] = test.pseudo("");
+  return close + value + open;
+}
+
 export function trNodes(id, source, args) {
-  if (test?.pseudo && messages.has(id)) return interpolate(test.pseudo(source), args);
+  if (test?.pseudo && messages.has(id)) {
+    return interpolate(test.pseudo(source), args && Object.fromEntries(Object.entries(args).map(([k, v]) => [k, outside(v)])));
+  }
   const text = template(id, args);
   if (!text && lang !== chinese) test?.misses?.push(id);
   return interpolate(text || source, args, text ? formatNumber : String);
@@ -103,7 +115,7 @@ function message(msg, depth) {
     const entries = Object.entries(msg.args);
     if (entries.length > 32) return null;
     for (const [key, v] of entries) {
-      if (typeof v === "string" || Number.isFinite(v)) args[key] = v;
+      if (typeof v === "string" || Number.isFinite(v)) args[key] = outside(v);
       else if (Number.isFinite(v?.bytes) && v.bytes >= 0) args[key] = formatBytes(v.bytes);
       else args[key] = message(v, depth + 1);
       if (args[key] == null) return null;
@@ -116,8 +128,16 @@ function message(msg, depth) {
 }
 export function msgText(msg, original) {
   const translated = message(msg, 0);
-  if (test?.pseudo && translated) return test.pseudo(original || translated);
+  if (msg && translated == null && lang !== chinese) test?.misses?.push(msg.id); // 多半是这一页没有声明它所在的词包
+  // 原文已经拼好，分不出哪一段是参数，所以伪语言用译文。
+  if (test?.pseudo && translated) return test.pseudo(translated);
   return translated ?? original;
+}
+
+// 后端另给的提示没有消息时只有中文。报错本身是固定句子的，改用它的译文；带参数的可能含路径、
+// 网址或系统的英文原文，不适合只放一句话的位置。不适用或取不到时返回空串，调用方照旧显示提示。
+export function fixedText(msg) {
+  return msg && !Object.keys(msg.args || {}).length ? msgText(msg, "") : "";
 }
 
 // 引导还没有保存的选项只留在当前页面。切换时不写入服务器设置，也不复用其他语言的格式化器。
@@ -127,5 +147,6 @@ export async function activate(choice, packs) {
   formats.clear();
   messages = new Map();
   loading = new Map();
+  failed.clear();
   await loadPacks(["shell", ...packs]);
 }

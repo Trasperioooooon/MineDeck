@@ -36,6 +36,8 @@ type Input struct {
 	// Temp 工具箱开服验证的临时服务器（serverpack.Judge）：没登记进服务器列表、验证完就删，没有「设置 → 启动与内存」，
 	// 加载器版本跟着整合包、Java 由 MineDeck 选。加载器和 Java 版本不对时，修复建议不指到设置页去
 	Temp bool
+	// NoReinstall 这台服务器不能重新安装核心（没有记下构建号等，见 inst.ReinstallBlock）：核心损坏时不建议重装
+	NoReinstall bool
 }
 
 // JavaBroken 认出便携 Java 损坏或无法启动时附带的大版本号，供控制台横幅直接挂「重新下载 Java N」。
@@ -100,26 +102,16 @@ func parseLines(raw []string, events mclog.Events) []line {
 	return ls
 }
 
-// Reinstall 描述当前服务器可用的重装方式，由掌握完整实例设置的操作层判断。
-type Reinstall uint8
-
-const (
-	NoReinstall Reinstall = iota
-	ReplaceFiles
-	RunInstaller
-	ReplaceProxy
-)
-
-// AnalyzeWeb 仅用于网页的本地诊断，其他消费者保留原来的报告。
-func AnalyzeWeb(in Input, mode Reinstall) Report { return analyze(in, true, mode) }
+// AnalyzeWeb 用于网页的本地诊断，结论与 Analyze 相同，另带消息编号和参数。
+func AnalyzeWeb(in Input) Report { return analyze(in, true) }
 
 // Analyze 按规则逐条检查。
-func Analyze(in Input) Report { return analyze(in, false, NoReinstall) }
-func analyze(in Input, web bool, mode Reinstall) Report {
+func Analyze(in Input) Report { return analyze(in, false) }
+func analyze(in Input, web bool) Report {
 	ls := parseLines(in.Lines, in.Events)
 	rep := Report{Findings: []Finding{}, Lines: len(ls)}
 	rep.Crashed, rep.Exit = exitState(in.Core, in.Lines, in.Events)
-	ctx := &ruleCtx{in: in, ls: ls, web: web, reinstall: mode}
+	ctx := &ruleCtx{in: in, ls: ls}
 	for _, r := range rules {
 		if f := r(ctx); f != nil {
 			if f.Severity == "" {
@@ -267,10 +259,8 @@ func exitState(core string, lines []string, events mclog.Events) (crashed bool, 
 
 // ruleCtx 规则共用的东西。
 type ruleCtx struct {
-	web       bool
-	reinstall Reinstall
-	in        Input
-	ls        []line
+	in Input
+	ls []line
 }
 
 // find 找匹配 re 的行（跳过聊天和 MineDeck 的行），返回下标。

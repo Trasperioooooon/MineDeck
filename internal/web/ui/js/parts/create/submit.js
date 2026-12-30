@@ -3,6 +3,7 @@
 // 不然任务失败时没有「返回修改」、建好以后清单没人接着装。
 
 import { api, isLeft } from "../../core/api.js";
+import { tr } from "../../core/dom.js";
 import { toastErr } from "../../kit/toast.js";
 import { addonKindOfCore } from "../inst-util.js";
 import { saveModCartHandoff } from "./handoff.js";
@@ -18,7 +19,7 @@ export async function submitTask(ctx, { send, record, failTitle, onLeftFail = nu
   const work = (async () => {
     const res = await send(api);
     const taskId = res && res.taskId;
-    if (!taskId) throw new Error("未返回任务编号");
+    if (!taskId) throw Object.assign(new Error(tr("create.missingTaskId", "未返回任务编号")), { safeSummary: true });
     await record(taskId);
     return taskId;
   })();

@@ -24,7 +24,7 @@ import { askLeave, askLeaveUpload } from "./shell/guard.js";
 import { finishLogin, openLogin } from "./shell/login.js";
 import { mountScale } from "./shell/scale.js";
 import { mountSplash } from "./shell/splash.js";
-import { mountTitlebar } from "./shell/titlebar.js";
+import { labelTitlebar, mountTitlebar } from "./shell/titlebar.js";
 import { mountWallpaper, reloadWallpaper } from "./shell/wallpaper.js";
 
 if (window.__mdLanguage) {
@@ -44,6 +44,7 @@ function labelShell() {
   document.getElementById("dock").setAttribute("aria-label", tr("shell.mainNav", "主导航"));
   document.getElementById("wnav").setAttribute("aria-label", tr("shell.wizardNav", "向导操作"));
   document.getElementById("splash").setAttribute("aria-label", tr("shell.splash", "MineDeck 正在启动"));
+  labelTitlebar();
 }
 
 const CURRENT_TOS_VERSION = 2;
@@ -154,7 +155,7 @@ function startApp() {
 
   router.start({
     el: pages,
-    onStreamRetry: () => toast("无法获取实时日志，正在自动重试", { pinned: true }),
+    onStreamRetry: () => toast(tr("request.streamRetry", "无法获取实时日志，正在自动重试"), { pinned: true }),
     // 阶段 3 到 6 并行开发：各阶段的路由和旧地址只加在自己的分区里（docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节）
     routes: [
       { path: "/", page: () => import("./pages/home/index.js") },

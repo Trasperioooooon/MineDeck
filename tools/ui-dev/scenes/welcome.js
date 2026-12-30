@@ -3,6 +3,9 @@ const first = { hash: "#/", state: { onboarded: false, stage5: { tosVersion: 0 }
 module.exports = [
   { ...first, name: "first" },
   { ...first, name: "update", state: { onboarded: true, stage5: { tosVersion: 1 } } },
+  ...[["config-saved", { kept: true, keptAs: "config.json.broken-20261206-153012" }], ["config-lost", { kept: false }]].map(([name, configBroken]) => ({
+    ...first, name, state: { ...first.state, configBroken }, ready: ".wl-cfg",
+  })),
   { ...first, name: "agreed", async act(page) {
     await page.click('.wl-fields [data-value="mirror"]');
     await page.click(".wl-agree .k-sw");
@@ -35,7 +38,7 @@ module.exports = [
         await p.evaluate(() => window.__mdDefenderDone({ kind: "ok", action: "add", paths: ["MineDeck.exe"] }));
       } else {
         await p.evaluate(kind => window.__mdDefenderDone({ kind, action: "add", msg: "Windows", detail: "detail" }), kind);
-        await p.waitForSelector(".wl-dfm");
+        await p.waitForSelector(".wl-df:not(.is-lock)");
       }
     },
   })),

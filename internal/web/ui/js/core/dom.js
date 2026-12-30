@@ -64,7 +64,7 @@ export function interpolate(text, args, format = String) {
   if (!args) return [text];
   return text.split(/\{([\w.]+)\}/g).map((part, i) => {
     if (i % 2 === 0) return part;
-    const value = Object.hasOwn(args, part) ? args[part] : "";
+    const value = args[part];
     return typeof value === "number" ? format(value) : value ?? "";
   });
 }

@@ -521,7 +521,7 @@ func (m *Manager) Stop(name string) error {
 	p := i.proc
 	if p == nil || i.state == "stopped" {
 		i.procMu.Unlock()
-		return fmt.Errorf("服务器未在运行")
+		return msg.Errorf("start.notRunning", nil, "服务器未在运行")
 	}
 	// 只看这个进程有没有起过计时，不看状态：控制台、游戏里发的停服和换地图停服也会变成「停止中」，但它们都不强制结束。
 	if p.killTimer || i.killing {
@@ -579,7 +579,7 @@ func (m *Manager) Kill(name string) error {
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
 	if i.proc == nil {
-		return fmt.Errorf("服务器未在运行")
+		return msg.Errorf("start.notRunning", nil, "服务器未在运行")
 	}
 	i.userStop = true
 	i.killing = true
@@ -602,7 +602,7 @@ func (m *Manager) CommandEcho(name, cmd, echo string) error {
 	p := i.proc
 	i.procMu.Unlock()
 	if p == nil {
-		return fmt.Errorf("服务器未在运行")
+		return msg.Errorf("start.notRunning", nil, "服务器未在运行")
 	}
 	cmd = strings.TrimSpace(cmd)
 	if cmd == "" {
@@ -792,10 +792,10 @@ func decodeConsole(b []byte, enc string) string {
 }
 
 // errExiting 程序要退出了，不能再启动服务器。
-var errExiting = errors.New("MineDeck 正在退出，请重新打开后再操作")
+var errExiting = msg.Errorf("start.exiting", nil, "MineDeck 正在退出，请重新打开后再操作")
 
 // errUpdating 正在安装新版本。没装成时程序接着用，所以不说成正在退出。
-var errUpdating = errors.New("MineDeck 正在更新，请稍后再操作")
+var errUpdating = msg.Errorf("start.updating", nil, "MineDeck 正在更新，请稍后再操作")
 
 // haltErr 正在退出或更新时，不能再启动服务器的原因；都不是时返回 nil。
 func (m *Manager) haltErr() error {

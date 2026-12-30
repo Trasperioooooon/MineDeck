@@ -2,6 +2,45 @@
 "use strict";
 
 module.exports = {
+  "代理返回 502 后新建的流仍接收命名事件，断开的流不再修改译文": async t => {
+    const name = "生存服 · 朋友", source = "[MineDeck] 服务器已正常关闭";
+    const closed = { line: source, msg: { id: "start.closed" } };
+    const translated = "[MineDeck] Server stopped cleanly";
+    await t.state({ stage4: { active: true, consoleLines: { [name]: ["旧记录"] } } });
+    const page = await t.open("#/inst/" + encodeURIComponent(name) + "/console", {
+      lang: "en",
+      setup: ctx => ctx.addInitScript(() => {
+        window.logStreams = [];
+        window.EventSource = class extends EventSource {
+          constructor(url) {
+            super(url);
+            if (url.includes("/console?")) logStreams.push(this);
+          }
+        };
+      }),
+    });
+    const rows = page.locator(".in-out .in-ln");
+    await t.until(async () => (await rows.allTextContents()).includes("旧记录"), "收到首轮历史");
+    t.allowStatus(502);
+    await page.route("**/console?*", r => r.fulfill({ status: 502, body: "Bad Gateway" }), { times: 1 });
+    await t.state({ stage4: { consoleDisconnect: name, consoleLines: { [name]: [closed, "第二行"] } } });
+    await page.waitForSelector(".k-toast-msg");
+    const notice = await page.textContent(".k-toast-msg");
+    await t.until(async () => (await rows.allTextContents()).includes("第二行"), "新连接收到回放", 6000);
+    await t.until(async () => await rows.first().textContent() === translated, "新连接从第零行开始接收译文");
+    await t.state({ stage4: { consolePush: { [name]: closed } } });
+    await t.until(async () => await rows.count() === 3 && await rows.last().textContent() === translated, "实时译文");
+    await page.evaluate(() => {
+      logStreams[0].dispatchEvent(new MessageEvent("lineMsg", {
+        data: JSON.stringify({ index: 1, msg: { id: "start.closed" } }),
+      }));
+      return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    t.eq(await rows.allTextContents(), [translated, "第二行", translated], "旧连接上的命名事件已解绑");
+    t.eq(notice, "Can’t receive live logs. Retrying automatically.", "重试提示使用已加载的英文词包");
+    t.eq(await page.evaluate(() => window.__mdLanguageTest.misses), [], "重连后没有缺词");
+  },
+
   "登录框打开期间暂停日志重试，保留草稿的页面登录后立即恢复": async t => {
     t.allowStatus(401);
     await t.state({ tunnels: [{ id: "wait", name: "测试", provider: "openfrp", localPort: 25565 }] });

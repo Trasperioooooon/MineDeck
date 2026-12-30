@@ -237,32 +237,19 @@ func diagnoseWith(i *inst.Instance, lastStartError string) diag.Report {
 	return diagnoseFor(i, lastStartError, false)
 }
 
-func reinstallMode(s inst.Settings) diag.Reinstall {
-	if inst.ReinstallBlock(s) != "" {
-		return diag.NoReinstall
-	}
-	if s.Core == mcsrc.CoreForge || s.Core == mcsrc.CoreNeoForge {
-		return diag.RunInstaller
-	}
-	if mcsrc.KindOf(s.Core) == mcsrc.KindProxy {
-		return diag.ReplaceProxy
-	}
-	return diag.ReplaceFiles
-}
-
 func diagnoseFor(i *inst.Instance, lastStartError string, web bool) diag.Report {
 	xmx, _, _ := i.MemSnapshot()
 	major, javaPath := i.JavaSnapshot()
 	lines, events := i.Console.Snapshot()
 	lines, events = events.SinceStart(lines)
 	in := diag.Input{Lines: lines, Events: events, Core: string(i.Core), MC: i.MC, JavaMajor: major, JavaPath: javaPath, XmxMB: xmx,
-		RAMMB: app.TotalRAMMB(), AvailMB: app.AvailRAMMB(), Port: i.Port(), LastStartError: lastStartError}
+		RAMMB: app.TotalRAMMB(), AvailMB: app.AvailRAMMB(), Port: i.Port(), LastStartError: lastStartError, NoReinstall: inst.ReinstallBlock(i.SettingsSnapshot()) != ""}
 	if dir := modsDir(i); dir == "mods" {
 		in.Mods, _ = modinfo.ReadDir(filepath.Join(i.Dir, dir))
 		in.FindClass = func(class string) string { return modinfo.FindClass(filepath.Join(i.Dir, dir), class) }
 	}
 	if web {
-		return diag.AnalyzeWeb(in, reinstallMode(i.SettingsSnapshot()))
+		return diag.AnalyzeWeb(in)
 	}
 	return diag.Analyze(in)
 }
