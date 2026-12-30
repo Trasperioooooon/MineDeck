@@ -908,6 +908,7 @@ export function mount(ctx, shell) {
     searchField.el.classList.add("st-search");
     setTip(searchField.el, "中文名或键名，如 视距、rcon；Esc 清空");
     searchField.input.addEventListener("keydown", e => {
+      if (e.isComposing || e.keyCode === 229) return; // 输入法正在组字：Esc 是取消候选字，不是清空搜索框
       if (e.key === "Escape" && searchField.value) {
         e.preventDefault();
         e.stopPropagation();

@@ -272,6 +272,14 @@ const loginMaxBody = 4 << 10
 // loginAfterVerifyHook 仅单测注入：在 handleLogin 完成密码校验且释放 bcrypt 池后、建会话前触发，用于确定性复现并发改密竞态。
 var loginAfterVerifyHook func()
 
+// 登录前只告知密码登录是否可用，和 handleLogin 共用判断，不发送监听或密码配置。
+func addLoginOptions(body map[string]any) {
+	if app.IsLinuxHeadless() {
+		body["headless"] = true
+		body["passwordLogin"] = remoteAccessEnabled(app.GetConfig())
+	}
+}
+
 func (s *Server) handleAuthProbe(w http.ResponseWriter, r *http.Request) {
 	info, _ := authInfoOf(r)
 	needLogin := !info.TokenAuth && !info.LocalMedia && info.Session == nil
@@ -279,9 +287,7 @@ func (s *Server) handleAuthProbe(w http.ResponseWriter, r *http.Request) {
 		"needLogin": needLogin,
 		"https":     info.IsHTTPS,
 	}
-	if app.IsLinuxHeadless() {
-		body["headless"] = true // 同 writeErr 里 401 带的那一项：没登录也知道是 Linux 无界面版；Windows 不带
-	}
+	addLoginOptions(body)
 	writeJSON(w, body)
 }
 

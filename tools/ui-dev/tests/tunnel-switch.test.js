@@ -209,9 +209,28 @@ module.exports = {
   "解绑平台语音隧道失败时恢复已解绑的游戏隧道和原语音隧道": t => rejectUnbind(t, "voice"),
   "关闭自建 frps 时语音跟随修改失败，两条隧道一起恢复": t => rejectVoice(t, true),
   "改公网端口时语音隧道启动失败，只撤语音的改动，游戏用新端口": t => rejectVoice(t, false),
+  "手动保存与隧道相同的语音地址后，关闭自建 frps 时仍然保留": async t => {
+    const addr = custom("voice").publicAddr;
+    await t.state({ music: { inst: { [name]: { svc: true, voiceFound: true, voicePort: 24454, voiceHost: addr, voiceHostWritten: addr } } } });
+    const page = await openNet(t, [custom("game"), custom("voice")]);
+    await page.waitForSelector(".nt-fvoice .nt-fv-st");
+    // 另一窗口按原值手动保存。联机页关闭时要重新读取归属。
+    const result = await page.evaluate(async ([inst, value]) => {
+      const res = await fetch("/api/instances/" + encodeURIComponent(inst) + "/music/voicehost", {
+        method: "PUT", headers: { "X-Token": "mock", "Content-Type": "application/json" }, body: JSON.stringify({ value }),
+      });
+      return res.json();
+    }, [name, addr]);
+    t.ok(result.ok && !result.data.changed, "只改维护方式，地址不变");
+    await page.click(".np-frpp .k-sw");
+    await page.click(".np-frps-foot button");
+    await t.until(() => closed(t), "游戏和语音隧道已停用");
+    await page.waitForSelector(".np-frps-foot button:enabled", { state: "attached" });
+    t.eq(t.mock.state.music.inst[name].voiceHost, addr, "保留手填地址");
+  },
   "关闭自建 frps 途中离开页面，两条隧道照样关掉，语音地址一起清空": async t => {
     const page = await openNet(t, [custom("game"), custom("voice")]);
-    await t.state({ music: { inst: { [name]: { svc: true, voiceFound: true, voicePort: 24454, voiceHost: "frp.example.com:30001" } } } });
+    await t.state({ music: { inst: { [name]: { svc: true, voiceFound: true, voicePort: 24454, voiceHost: "frp.example.com:30001", voiceHostWritten: "frp.example.com:30001" } } } });
     await page.click(".np-frpp .k-sw");
     await leaveMidway(t, page, "custom-game/stop", () => closed(t) && !t.mock.state.music.inst[name].voiceHost, "两条都停止且不再跟随，语音地址已清空");
   },

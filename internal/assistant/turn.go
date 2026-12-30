@@ -79,6 +79,10 @@ type event map[string]any
 func (s *Service) publishItem(sess *Session, it *Item) {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
+	sess.publishItemLocked(it)
+}
+
+func (sess *Session) publishItemLocked(it *Item) {
 	// 快照和推送保持同一顺序，避免旧的待处理卡片覆盖刚回报的结果。
 	sess.hub.publish(event{"type": "item", "item": sess.slim(it)})
 }
@@ -219,8 +223,15 @@ func beginErr(err error) error {
 // blockedLocked 这个会话眼下能不能开始新的一轮：正在回复，或者 AI 设置改过、不能接着用（调用方持有 sess.mu）。
 func (s *Service) blockedLocked(sess *Session) error {
 	// 已确认的操作会自行回报结局。不能由新消息或「继续回复」把它当成过期卡片收掉。
-	if sess.Wait != nil && len(sess.Wait.executing) > 0 {
-		return ops.Errorf(409, "正在执行…")
+	if w := sess.Wait; w != nil {
+		if len(w.Executing) > 0 {
+			return ops.Errorf(409, "正在执行…")
+		}
+		for _, read := range w.Reads {
+			if read.deciding {
+				return ops.Errorf(409, "正在执行…")
+			}
+		}
 	}
 	if sess.busy {
 		return ErrBusy
@@ -255,21 +266,38 @@ func (s *Service) start(who ops.Caller, sess *Session, prepare func(ctx context.
 		sess.mu.Unlock()
 		return ops.Errorf(409, "没有要继续的回复")
 	}
-	if prepare == nil && sess.Wait != nil && len(sess.Wait.Results) < len(sess.Wait.Calls) && !s.expiredAllLocked(sess) {
+	now := s.now()
+	if prepare == nil && sess.Wait != nil && len(sess.Wait.Results) < len(sess.Wait.Calls) && !s.expiredAllLocked(sess, now) {
 		sess.mu.Unlock()
 		return ops.Errorf(409, "还有确认卡片没处理")
+	}
+	// 确认请求可能已经从注册表取走提案，尚未进入 onConfirming。必须在接受消息前决出先后。
+	var notify func()
+	if open := sess.Wait.pendingProposals(); len(open) > 0 {
+		var ok bool
+		if notify, ok = s.reg.CancelAssistantPending(who, sess.ID, open, now); !ok {
+			sess.mu.Unlock()
+			return ops.Errorf(409, "正在执行…")
+		}
+	}
+	// 新消息先到时，在释放会话锁之前撤销读取和引导卡，另一窗口不能再批准旧请求。
+	if prepare != nil && sess.Wait != nil {
+		sess.cancelReadsLocked()
+		sess.cancelGuidesLocked(guideExpired)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	sess.busy, sess.cancel = true, cancel
 	sess.mu.Unlock()
+	if notify != nil {
+		notify()
+	}
 	s.publishState(sess)
 	go s.turn(ctx, who, sess, prepare)
 	return nil
 }
 
 // expiredAllLocked 没处理的提案是不是都过期了（过期的可以直接继续）；文件读取和手动引导卡不过期。
-func (s *Service) expiredAllLocked(sess *Session) bool {
-	now := s.now()
+func (s *Service) expiredAllLocked(sess *Session, now time.Time) bool {
 	for pid, callID := range sess.Wait.Props {
 		if _, ok := sess.Wait.Results[callID]; ok {
 			continue
@@ -330,63 +358,51 @@ func (s *Service) turn(ctx context.Context, who ops.Caller, sess *Session, prepa
 	s.loop(ctx, sess, budget)
 }
 
-// settleWait 把等着的这一轮收尾：没处理的提案和文件读取卡片作废，全部结果一起交还给 AI。
-func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
-	sess.mu.Lock()
-	w := sess.Wait
+func (w *Wait) pendingProposals() []string {
+	if w == nil {
+		return nil
+	}
 	var open []string
-	var openReads []*PendingRead
-	if w != nil {
-		sess.cancelGuidesLocked(guideExpired)
-		for pid, callID := range w.Props {
-			if _, ok := w.Results[callID]; !ok {
-				open = append(open, pid)
-			}
-		}
-		for _, pr := range w.Reads {
-			if _, ok := w.Results[pr.CallID]; !ok {
-				openReads = append(openReads, pr)
-			}
+	for pid, callID := range w.Props {
+		if _, ok := w.Results[callID]; !ok {
+			open = append(open, pid)
 		}
 	}
-	sess.mu.Unlock()
+	return open
+}
+
+// cancelReadsLocked 只在确认没有读取正在处理、且操作提案也已成功撤销后调用。
+func (sess *Session) cancelReadsLocked() {
+	w := sess.Wait
+	for _, pr := range w.Reads {
+		if _, done := w.Results[pr.CallID]; done {
+			continue
+		}
+		w.Results[pr.CallID] = ai.ToolResult{ID: pr.CallID, IsError: true, Content: fileReadCanceledText}
+		if it := setReadOutcome(sess, pr.ID, "canceled", fileReadCanceledText, ""); it != nil {
+			sess.publishItemLocked(it)
+		}
+	}
+}
+
+// settleWait 交回上一批工具的结果。已确认或拒绝的提案已由注册表通知，
+// 其余没有收到结果的提案已过期并被注册表回收。
+func (s *Service) settleWait(who ops.Caller, sess *Session) bool {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	w := sess.Wait
 	if w == nil {
 		return true
 	}
-	for _, pid := range open {
-		// 先在会话里记成作废（操作层的通知回来时看到已经有结果，就不再改）
-		out := "canceled"
-		if p := s.reg.Proposal(pid); p == nil || !s.now().Before(p.Expires) {
-			out = string(ops.OutExpired)
-		}
-		sess.mu.Lock()
+	for _, pid := range w.pendingProposals() {
+		out := string(ops.OutExpired)
 		callID := w.Props[pid]
 		w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(out, "")}
-		it := setOutcome(sess, pid, out, "", who.Actor, "")
-		if it != nil {
+		if it := setOutcome(sess, pid, out, "", who.Actor, ""); it != nil {
 			setSent(it, callID, w.Results[callID].Content)
-		}
-		sess.mu.Unlock()
-		if it != nil {
-			s.publishItem(sess, it)
-		}
-		_ = s.reg.Reject(who, pid, "用户没有处理这张确认卡片，接着发了新消息")
-	}
-	for _, pr := range openReads {
-		sess.mu.Lock()
-		if _, ok := w.Results[pr.CallID]; !ok {
-			w.Results[pr.CallID] = ai.ToolResult{ID: pr.CallID, IsError: true, Content: fileReadCanceledText}
-			it := setReadOutcome(sess, pr.ID, "canceled", fileReadCanceledText, "")
-			sess.mu.Unlock()
-			if it != nil {
-				s.publishItem(sess, it)
-			}
-		} else {
-			sess.mu.Unlock()
+			sess.publishItemLocked(it)
 		}
 	}
-	sess.mu.Lock()
-	defer sess.mu.Unlock()
 	return s.handBackLocked(sess)
 }
 
@@ -490,7 +506,7 @@ func (s *Service) noticeLocked(sess *Session, level, text string) *Item {
 func (s *Service) noticeDetailLocked(sess *Session, level, text, detail string) *Item {
 	it := sess.newItem("notice", s.now())
 	it.Level, it.Text, it.Detail = level, text, detail
-	sess.hub.publish(event{"type": "item", "item": sess.slim(it)})
+	sess.publishItemLocked(it)
 	return it
 }
 
@@ -697,14 +713,14 @@ func (s *Service) fail(sess *Session, it *Item, err error) {
 			sess.hub.publish(event{"type": "remove", "id": it.ID})
 		} else {
 			it.Partial, it.Think = true, capThink(it.Think)
-			sess.hub.publish(event{"type": "item", "item": sess.slim(it)})
+			sess.publishItemLocked(it)
 		}
 	}
 	if sess.conv.UndoUser() {
 		for k := len(sess.Items) - 1; k >= 0; k-- {
 			if sess.Items[k].Kind == "user" && !sess.Items[k].Withdrawn {
 				sess.Items[k].Withdrawn = true
-				sess.hub.publish(event{"type": "item", "item": sess.slim(sess.Items[k])})
+				sess.publishItemLocked(sess.Items[k])
 				break
 			}
 		}
@@ -968,10 +984,11 @@ func (s *Service) onConfirming(p *ops.Proposal) {
 		sess.mu.Unlock()
 		return
 	}
-	if w.executing == nil {
-		w.executing = make(map[string]bool)
+	if w.Executing == nil {
+		w.Executing = make(map[string]bool)
 	}
-	w.executing[p.ID] = true
+	w.Executing[p.ID] = true
+	_ = s.saveLocked(sess)
 	it := sess.item(w.Item)
 	sess.mu.Unlock()
 	if it != nil {
@@ -999,7 +1016,7 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 	callID := ""
 	if w != nil {
 		callID = w.Props[r.Proposal.ID]
-		delete(w.executing, r.Proposal.ID)
+		delete(w.Executing, r.Proposal.ID)
 	}
 	if callID == "" { // 还没记下对照（确认得极快）：先存着
 		if w != nil || sess.busy {
@@ -1024,6 +1041,9 @@ func (s *Service) applyResolution(sess *Session, r ops.Resolution) bool {
 	switch r.Outcome {
 	case ops.OutDone:
 		res.Content = "用户确认了，已经执行。结果：\n" + s.content(r.Result)
+	case ops.OutCanceled, ops.OutExpired:
+		reason, errText = "", ""
+		res.Content = outcomeText(string(r.Outcome), "")
 	case ops.OutRejected:
 		res.Content = outcomeText(string(r.Outcome), reason)
 	default:
@@ -1101,7 +1121,7 @@ func outcomeText(outcome, reason string) string {
 		return "提案在有效期内没有被确认，已经过期，没有执行。需要的话可以重新提出。"
 	case string(ops.OutInvalid):
 		return "提案作废了，没有执行。请先核对最新情况。"
-	case "canceled":
+	case string(ops.OutCanceled):
 		return "用户没有处理这张确认卡片，直接发了新消息，提案已取消，没有执行。"
 	}
 	return "没有执行。"

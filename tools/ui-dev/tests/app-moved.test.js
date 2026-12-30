@@ -127,7 +127,7 @@ module.exports = {
 
   // ===== 隧道行的报错与凭据（旧 L775；另补部分覆盖 L2474 的差口）=====
 
-  "隧道行：凭据解不开时显示原因、不拿上次的公网地址充数且启动键拦下；停着报过错的隧道显示本次错误与上次地址；别的隧道不受影响": async t => {
+  "隧道行：凭据解不开时显示原因、不拿上次的公网地址充数且启动键拦下；连接失败的隧道显示本次错误并隐藏上次地址；别的隧道不受影响": async t => {
     // t1 解绑服务器、停着，好让行尾的启停键出来；credBroken 让它的凭据解不开
     await t.state({ credBroken: "t1", tunnel: { id: "t1", running: false, boundInstance: "" } });
     let page = await t.open("#/settings/tunnels");
@@ -140,7 +140,7 @@ module.exports = {
     const t2 = await rowText("t2");
     t.ok(!t2.includes("凭据无法解密"), "别的隧道不受影响：" + t2);
 
-    // 停着、报过错、又有上次公网地址的平台隧道：错误与「上次」地址都要显示（部分覆盖 L2474 的差口）
+    // 连接失败时仍保留失败原因，不提供上次的地址。正常停止且没有报错的隧道仍有地址。
     await t.state({ credBroken: "", tunnel: { id: "t1", lastError: "login to the server failed: dial tcp: i/o timeout" } });
     page = await t.open("#/settings/tunnels");
     await page.waitForSelector(".stn-row[data-t]");
@@ -148,8 +148,8 @@ module.exports = {
     t.ok(r1.includes("连接失败"), "停着报过错的隧道应显示连接失败胶囊：" + r1);
     const pillTip = await page.locator('.stn-row[data-t="t1"] .stn-pill').getAttribute("data-tip");
     t.ok((pillTip || "").includes("i/o timeout"), "胶囊悬停应带本次错误的原文：" + pillTip);
-    t.ok(r1.includes("cn-sz-bgp-1.openfrp.top:23456") && r1.includes("上次"), "停着时仍显示上次的公网地址并标「上次」：" + r1);
-    t.ok(await page.locator('.stn-row[data-t="t1"] [data-a="copy"]').isVisible(), "上次地址应可复制");
+    t.ok(!r1.includes("openfrp.top") && !r1.includes("上次"), "连接失败时隐藏旧地址和标记：" + r1);
+    t.eq(await page.locator('.stn-row[data-t="t1"] [data-a="copy"]').count(), 0, "不给复制已失效的地址");
   },
 
   // ===== 外观（旧 L492）=====

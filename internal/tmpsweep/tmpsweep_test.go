@@ -905,3 +905,32 @@ func TestInUseIsSkipped(t *testing.T) {
 		t.Fatalf("放开以后下一遍清掉：%+v", res)
 	}
 }
+
+func TestServerPackCopiesSkipLinks(t *testing.T) {
+	root := t.TempDir()
+	other := filepath.Join(root, "other")
+	dir := filepath.Join(root, "save")
+	linked := filepath.Join(root, "linked-dir")
+	old := filepath.Join(other, ".minedeck-copy-381.tmp")
+	put(t, old, 2*time.Hour)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		makeJunction(t, linked, other)
+	} else {
+		if err := os.Symlink(other, linked); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(dir, ".minedeck-copy-432.tmp")
+		if err := os.Symlink(old, link); err != nil {
+			t.Fatal(err)
+		}
+		if got := ServerPackCopies(dir, 0, time.Now()); got.Files != 0 || !exists(link) {
+			t.Fatal("不应删除同名的链接")
+		}
+	}
+	if got := ServerPackCopies(linked, time.Hour, time.Now()); got.Files != 0 || !exists(old) {
+		t.Fatal("不能进入链接的目录")
+	}
+}

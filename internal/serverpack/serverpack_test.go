@@ -83,7 +83,7 @@ func boot(t *testing.T, mode string, timeout, stopWait time.Duration, ctx contex
 }
 
 // 开服验证：起来了算通过、发 stop 让它退；没起来、超时、不理 stop、取消各有各的说法。
-// mixin 跳过了目标类引起的 invalid dist 行算不影响启动；没有 mixin 跳过的 invalid dist 照常报成客户端模组放进了服务端。
+// mixin 跳过了目标类引起的 invalid dist 行算不影响启动；没有 mixin 跳过的 invalid dist 照常报告服务端加载了客户端类。
 func TestBootAndJudge(t *testing.T) {
 	ctx := context.Background()
 	ok := boot(t, "ok", 30*time.Second, 10*time.Second, ctx)
@@ -105,8 +105,8 @@ func TestBootAndJudge(t *testing.T) {
 		t.Fatalf("应没起来就退出：%+v", crash)
 	}
 	v = Judge(JudgeInput{Result: crash, Core: "forge", MC: "1.20.1"})
-	if v.Passed || !slices.ContainsFunc(v.Findings, func(f diag.Finding) bool { return f.Rule == "client-only" }) || !strings.Contains(v.Reason, "客户端模组") {
-		t.Fatalf("没起来，原因应是客户端模组放进了服务端：%+v", v)
+	if v.Passed || !slices.ContainsFunc(v.Findings, func(f diag.Finding) bool { return f.Rule == "client-only" }) || !strings.Contains(v.Reason, "在服务端用到了客户端的类") {
+		t.Fatalf("应指出服务端加载了客户端类：%+v", v)
 	}
 
 	hang := boot(t, "hang", 2*time.Second, time.Second, ctx)
@@ -129,8 +129,8 @@ func TestBootAndJudge(t *testing.T) {
 		t.Fatalf("说了启动失败、不退：应很快结束进程，不等到超时：%+v", fh)
 	}
 	v = Judge(JudgeInput{Result: fh, Core: "forge", MC: "1.20.1", Timeout: time.Minute})
-	if v.Passed || !strings.Contains(v.Title, "没有起来") || !strings.Contains(v.Reason, "客户端模组") {
-		t.Fatalf("启动失败的结论应说出原因（客户端模组）：%+v", v)
+	if v.Passed || !strings.Contains(v.Title, "没有起来") || !strings.Contains(v.Reason, "在服务端用到了客户端的类") {
+		t.Fatalf("启动失败的结论应说出原因（服务端加载了客户端类）：%+v", v)
 	}
 	fe := boot(t, "failexit", 30*time.Second, time.Second, ctx)
 	if fe.Ready || !fe.Failed || fe.Killed {

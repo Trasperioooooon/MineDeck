@@ -53,12 +53,9 @@ func (s *Service) Voice(name string) (*VoiceInfo, error) {
 	v.Loader, _ = svcTarget(info.Core)
 	v.SVC = s.detectSVC(info.Dir, info.Core)
 	v.Config = readVoiceConfig(info.Dir, info.Core)
-	v.Port, v.PortFrom = v.Config.Port, "default"
+	v.Port, v.PortFrom = v.Config.effectivePort(info.Port), "default"
 	if v.Config.Found {
 		v.PortFrom = "config"
-		if v.Port == -1 {
-			v.Port = info.Port
-		}
 	}
 	supported, _ := supportOf(info.Core, info.MC)
 	// 装没装桥接模组和能不能用音乐共享分开算：核心支持就照实查装没装（从 Windows 搬过来、已经装着的，Linux 上也报已装）
@@ -71,6 +68,40 @@ func (s *Service) Voice(name string) (*VoiceInfo, error) {
 	v.Remote = s.remoteView(name, v.Config)
 	v.Ask = s.VoiceAskOf(name)
 	return v, nil
+}
+
+func (vc VoiceConfig) effectivePort(gamePort int) int {
+	if vc.Port == -1 {
+		return gamePort
+	}
+	return vc.Port
+}
+
+// warnVoicePort 只检查启动时的配置，不占用端口，也不改写 SVC 首次启动要生成的文件。
+// 先筛选正在启动或运行、配置可能冲突的服务器，再检查两边的 jar，避免单独开服时扫描整个整合包。
+func (s *Service) warnVoicePort(self InstInfo) {
+	if readVoiceConfig(self.Dir, self.Core).effectivePort(self.Port) != defaultVoicePort {
+		return
+	}
+	for _, name := range s.d.Instances.Names() {
+		if name == self.Name {
+			continue
+		}
+		peer, err := s.d.Instances.Info(name)
+		if err != nil || !(peer.Preparing || peer.Status == "starting" || peer.Status == "running") {
+			continue
+		}
+		if ok, _ := SVCCapable(peer.Core); !ok || readVoiceConfig(peer.Dir, peer.Core).effectivePort(peer.Port) != defaultVoicePort {
+			continue
+		}
+		if !s.detectSVC(self.Dir, self.Core).Installed {
+			return
+		}
+		if s.detectSVC(peer.Dir, peer.Core).Installed {
+			s.log(self.Name, "另一台服务器「%s」也安装了 Simple Voice Chat 且使用 UDP 端口 %d，端口冲突可能导致本服务器语音功能不可用（不阻止启动）。请先停止该服务器，或修改其中一台的 voicechat-server.properties 中的 port 后重启", name, defaultVoicePort)
+			return
+		}
+	}
 }
 
 // VoiceAskOf 这台服务器的「开启远程语音」问过没有（见 VoiceAskNo、VoiceAskYes）。
@@ -216,6 +247,8 @@ func (s *Service) PrewriteVoiceConfig(name string, port int, host string) error 
 	if err := ValidVoiceHost(host); err != nil {
 		return &Error{Code: 400, Err: err}
 	}
+	s.voiceMu.Lock()
+	defer s.voiceMu.Unlock()
 	path := svcConfigPath(info.Dir, info.Core)
 	if _, err := os.Lstat(path); err == nil {
 		return nil
@@ -228,13 +261,14 @@ func (s *Service) PrewriteVoiceConfig(name string, port int, host string) error 
 	p := bridge.NewProps(false)
 	p.Set("port", strconv.Itoa(port))
 	p.Set("voice_host", host)
-	if err := bridge.WriteFileAtomic(path, p.Bytes()); err != nil {
-		return errorf(500, "写 Simple Voice Chat 的配置失败：%v", err)
+	if err := s.saveVoiceHost(name, host, func() error {
+		if err := bridge.WriteFileAtomic(path, p.Bytes()); err != nil {
+			return errorf(500, "写 Simple Voice Chat 的配置失败：%v", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	s.mu.Lock()
-	s.instSet(name).VoiceHostWritten = host
-	_ = s.saveSettingsLocked()
-	s.mu.Unlock()
 	s.log(name, "已为 Simple Voice Chat 预先写好配置：语音端口 %d%s（第一次启动时它会补上其余各项）", port,
 		map[bool]string{true: "，voice_host=" + host, false: ""}[host != ""])
 	return nil

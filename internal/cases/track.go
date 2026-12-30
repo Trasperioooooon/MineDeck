@@ -77,6 +77,7 @@ func (s *Service) endRunLocked(inst string) time.Duration {
 var ruleOnly = map[string]bool{"eula": true, "port-in-use": true, "start-failed": true}
 
 func (s *Service) onCrash(inst string) {
+	s.attach(inst)
 	began := s.o.Now()
 	s.mu.Lock()
 	up := s.endRunLocked(inst)
@@ -133,7 +134,7 @@ func (s *Service) onCrash(inst string) {
 		}
 	}
 	if c == nil {
-		c = &Case{V: fileVersion, ID: newID(), Inst: inst, InstCreated: p.CreatedAt, State: Open, Opened: now, Before: publicEnv(pub, p.Env)}
+		c = &Case{V: fileVersion, ID: newID(), Inst: inst, InstCreated: p.CreatedAt, FolderID: p.FolderID, State: Open, Opened: now, Before: publicEnv(pub, p.Env)}
 	}
 	c.addFault(f)
 	s.keepLocked(c)
@@ -303,12 +304,16 @@ var stepArgs = map[string]string{
 // Tracks 这个操作要不要告诉 OnOp。
 func Tracks(op string) bool {
 	_, ok := stepArgs[op]
-	return ok || op == "instance.delete"
+	return ok || op == "instance.adopt" || op == "instance.delete"
 }
 
 // OnOp 操作做成以后调用（人点的、AI 提出由人确认的都算）；后台任务要等任务做完。
 func (s *Service) OnOp(inst, op, title string, args json.RawMessage) {
 	if inst == "" {
+		return
+	}
+	if op == "instance.adopt" {
+		s.attach(inst)
 		return
 	}
 	if op == "instance.delete" {
@@ -375,6 +380,7 @@ func (s *Service) rememberConfigs(inst string) {
 // bukkit.yml、spigot.yml 重写一遍。这次没启动成也不要紧，下次从现在的样子接着比。
 // 一次改了太多文件的（换了整合包、解压了一份备份）只记几个。
 func (s *Service) BeforeStart(inst string) {
+	s.attach(inst)
 	s.mu.Lock()
 	old, had := s.idle[inst]
 	had = had && s.openLocked(inst) != nil

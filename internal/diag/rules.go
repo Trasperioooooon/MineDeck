@@ -16,7 +16,7 @@ import (
 // rules 规则库第一版（设计文档 §5.3 的 13 类），按顺序检查。每条规则都有 testdata 里的正例和反例。
 var rules = []func(*ruleCtx) *Finding{
 	ruleMissingDeps,    // 1 缺少前置模组
-	ruleClientOnly,     // 2 客户端模组放进了服务端
+	ruleClientOnly,     // 2 模组在服务端用到了客户端的类
 	ruleWrongLoader,    // 3 装错加载器
 	ruleDuplicate,      // 4 重复模组
 	ruleIncompatible,   // 5 模组之间声明不兼容
@@ -247,7 +247,7 @@ func (c *ruleCtx) hostFix(id string) string {
 	return fmt.Sprintf("要求 %s 的模组，换成适合这台服务器的加载器和版本的那一版", id)
 }
 
-// ---------- 2 客户端模组放进了服务端 ----------
+// ---------- 2 模组在服务端用到了客户端的类 ----------
 
 var (
 	distRe = regexp.MustCompile(`Attempted to load class (\S+) for invalid (?:dist DEDICATED_SERVER|side SERVER)\b`)
@@ -385,7 +385,7 @@ func ruleClientOnly(c *ruleCtx) *Finding {
 	}
 	cls := distRe.FindStringSubmatch(c.ls[idx[0]].text)[1]
 	var files, mods []string
-	// 往下看堆栈：第一个不属于游戏本体、加载器和 Java 的帧就是装错的模组（帧里常带着 jar 名）
+	// 往下看堆栈：第一个不属于游戏本体、加载器和 Java 的帧用于定位出错的模组（帧里常带着 jar 名）
 	for _, i := range idx {
 		for j := i + 1; j < len(c.ls) && j < i+80; j++ {
 			m := frameRe.FindStringSubmatch(c.ls[j].text)
@@ -418,7 +418,7 @@ func ruleClientOnly(c *ruleCtx) *Finding {
 }
 
 func (c *ruleCtx) clientOnlyFinding(cls string, idx []int, mods, files []string) *Finding {
-	f := &Finding{Rule: "client-only", Title: "客户端模组放进了服务端", Evidence: c.evidence(idx)}
+	f := &Finding{Rule: "client-only", Title: "模组在服务端用到了客户端的类", Evidence: c.evidence(idx)}
 	// Fabric 的多个入口可能只有一部分能找到独立文件，其余仍要按 ID 点名。
 	names := slices.Clone(files)
 	unresolved := false
@@ -433,16 +433,11 @@ func (c *ruleCtx) clientOnlyFinding(cls string, idx []int, mods, files []string)
 		names = f.Files
 	}
 	who := cmp.Or(strings.Join(uniq(names), "、"), "某个模组")
-	f.Summary = fmt.Sprintf("%s 只能装在客户端（小地图、界面美化、光影一类），服务端加载它时用到了客户端才有的类 %s", who, strings.ReplaceAll(cls, "/", "."))
-	f.Fixes = []string{"把这个模组从服务端禁用（mods 文件夹里改名成 .jar.disabled），客户端照常装着就行"}
-	if c.in.Core == "fabric" {
-		// Fabric Loader 在服务端本来就跳过声明只给客户端用的模组。走到这里的多半是两端都要的模组这一版有问题
-		// （公开的日志里大多如此），不能叫人直接禁用：它的方块和物品会从已有的世界里消失。
-		f.Title = "模组在服务端用到了客户端的类"
-		f.Summary = fmt.Sprintf("%s 启动时用到了客户端才有的类 %s，服务端无法加载", who, strings.ReplaceAll(cls, "/", "."))
-		f.Fixes = []string{"更换为能在服务端运行的版本：更新该模组，或退回之前可用的版本",
-			"确认它只用于客户端时，从服务端禁用即可。带方块、物品或作为其他模组前置的不要直接禁用，世界里对应的内容会丢失"}
-	}
+	// 日志只能说明服务端加载到了客户端类。两端都需要的模组也可能出现这种错误，
+	// 直接禁用可能使已有世界中的方块和物品消失。
+	f.Summary = fmt.Sprintf("%s 用到了客户端才有的类 %s，服务端无法加载", who, strings.ReplaceAll(cls, "/", "."))
+	f.Fixes = []string{"更换为能在服务端运行的版本：更新该模组，或退回之前可用的版本",
+		"确认它只用于客户端时，从服务端禁用即可。带方块、物品或作为其他模组前置的不要直接禁用，世界里对应的内容会丢失"}
 	if len(f.Files) == 0 || (c.in.Core == "fabric" && unresolved) {
 		f.Fixes = append(f.Fixes, "认不出是哪个 jar：看报错下面的堆栈，第一个不是 net.minecraft、net.neoforged、net.minecraftforge、net.fabricmc 开头的类属于哪个模组")
 	}

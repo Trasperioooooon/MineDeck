@@ -37,7 +37,7 @@ data: {"index":0,"msg":{"id":"start.closed"}}
   - **已废除 `/api/*` 查询串 `?token=`**：所有 `/api/*`、SSE 与下载接口一律不再接受 URL `?token=` 参数；桌面启动地址与 `minedeck url` 改用 URL 片段 `#token=<token>`，前端在回环源读取后存入 `localStorage["amh_token"]` 并立即通过 `history.replaceState` 从地址栏移除，绝不随请求发往后端或落入访问日志。
   - **本机只读媒体与流辅助 Cookie（`amh_local_media_<端口>`）**：由于浏览器原生 `EventSource`（4 条 SSE 流）、`<img>` 图标、壁纸和 6 条流式下载无法自定义 `X-Token` 头，非代理直连回环的浏览器首次携带有效 `X-Token` 请求服务端时，服务端会按监听端口隔离签发 `amh_local_media_<端口>`（如 `amh_local_media_27333`，值为基于主令牌的 HMAC-SHA256 摘要，`HttpOnly; SameSite=Lax`，HTTPS 下加 `Secure`）。仅向 `GET`/`HEAD` 白名单流式路由（`GET /bg/{name}`、`GET /api/instances/{name}/icon`、`GET /api/instances/{name}/backups/download`、`GET /api/instances/{name}/console/text`、`GET /api/toolbox/skin-pack/download/{id}`、`GET /api/toolbox/mrpack/download/{id}`、`GET /api/toolbox/serverpack/{session}/download`、`GET /api/transfer/download/{taskId}`、`GET /api/instances/{name}/console`、`GET /api/tunnels/{id}/console`、`GET /api/mcp/events`、`GET /api/assistant/sessions/{id}/events`）开放识别，且当请求携带 `Sec-Fetch-Site` 时只放行 `same-origin` 或 `none`。该 Cookie 绝不赋予写操作或一般 API 访问权。
   - **专用本机管理路由 `/_local/*` 与外部 AI `/mcp`**：`/_local/*`（CLI 单写者运维接口）仅接受经 `<datadir>/data/local.sock` 进入且携带有效 `X-Token` 的请求。`/_local/config` 已经把配置写进 `config.json`、只是随后清空会话文件失败时回 `500`，报错里多带 `configWritten: true`（配置已经生效；`minedeck setup` 重新生成正在用的那一对内置自签证书时，据此照样把新证书写上。第一次开自签时证书在提交配置之前就已写好，写不成就不提交配置）；`config.json` 本身写不进去的 `500` 不带这一项。`/mcp` 端点**双层拒绝任何反向代理流量**（无论安全网关或 MCP 服务自身都拦截转发头与已配本机反代的主代理端口），只接受直连回环或 `local.sock`、合法本机 `Host` 及 `Authorization: Bearer <MCP 令牌>`。
-- **多设备密码会话**：开启远程/局域网访问且设好访问密码后，浏览器先调极简探针 `GET /api/auth/probe`（仅返回 `{needLogin, https}`，Linux 无界面版另带 `headless: true`），再向 `POST /api/login {"password": "..."}` 换取单设备会话 Cookie（每实例最多同时保留 `20` 个活跃会话，第 21 台挤掉最久未活跃者；**7 天不活动过期、30 天绝对过期**；服务端只在 `<datadir>/data/sessions.json`（`0600`）保存随机令牌的 SHA-256 摘要）。
+- **多设备密码会话**：开启远程/局域网访问且设好访问密码后，浏览器先调极简探针 `GET /api/auth/probe`（仅返回 `{needLogin, https}`，Linux 无界面版另带 `headless: true` 和 `passwordLogin`），再向 `POST /api/login {"password": "..."}` 换取单设备会话 Cookie（每实例最多同时保留 `20` 个活跃会话，第 21 台挤掉最久未活跃者；**7 天不活动过期、30 天绝对过期**；服务端只在 `<datadir>/data/sessions.json`（`0600`）保存随机令牌的 SHA-256 摘要）。
   - **Cookie 属性与严格单源读取**：明文局域网 HTTP 使用 `amh_session`（`Path=/; HttpOnly; SameSite=Lax`）；HTTPS 连接（内置 TLS 或受信任反代携带 `X-Forwarded-Proto: https`）使用 `__Host-minedeck_session`（`Path=/; HttpOnly; Secure; SameSite=Lax`，不设 `Domain`）。在 HTTPS 连接或 `public` 模式非直连回环请求下，服务端**严格仅读取 `__Host-minedeck_session` 并完全忽略请求里可能夹带的 `amh_session`**。
   - **登录防爆破与审计**：`POST /api/login` 请求体上限 `4 KB`（超限回 `413`）。入池前先查源 IP 限流/退避/封禁（IPv4 按 `/32`、IPv6 按 `/64` 归一化，最多跟踪 `10,000` 个来源，纯内存状态不落盘）：全局 bcrypt 并发池最多 `8` 槽（按 `/24`、`/48` 公平分桶排队最多 `2 秒`，30 天内成功登录过的熟客网段优先；同来源同时仅 `1` 个在途，占不到回 `429`）；第 1–2 次失败算完 bcrypt 后补齐 500–800ms 随机抖动再回 `401`；15 分钟窗口第 3 次失败冷却 `5 秒`、第 4 次冷却 `15 秒`、第 5 次起**直接不进 bcrypt 池**临时封禁 `15 分钟`（24 小时内触发 3 次升封 `2 小时`）；全局 5 分钟失败达 `40` 次进入 5 分钟「全局严防模式」（未成功过的 `/24`、`/48` 网段每 10 秒最多 `2` 次，连败 2 次封 `30 分钟`）。安全审计写入 `<datadir>/data/auth-audit.jsonl`（`0600`，关键事件与失败登录分池保留合计最多 `500` 行，关键事件专池 `300` 条；封禁期间重复尝试只按 5 分钟聚合一条摘要，绝不记录提交的密码原文；正常新地址登录成功不算异常警报）。
 - **跨站请求防护（CSRF）、同源检查与安全响应头**：
@@ -46,7 +46,7 @@ data: {"index":0,"msg":{"id":"start.closed"}}
   - **高危操作 `currentPassword` 二次验证与熔断**：非本机会话修改 `lanPassword`、`listenLan` 或执行 `POST /api/shutdown` 时必须提供 `currentPassword`（入 bcrypt 池复核）；**同一 `sessionId` 连续 `5` 次输错 `currentPassword`，立即将该会话从服务端吊销下线、主动切断其名下所有 SSE 流并返回 `401`**（前 4 次错回 `403`），记入安全审计日志。
   - **安全响应头**：全站统一附带 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`；HTTPS 响应额外附带 `Strict-Transport-Security: max-age=31536000`。
 - **请求体的大小**：JSON 请求体有字节上限，超了回 413「请求的内容太大了」。大多数接口是 8 MiB（里面最大的是改配置文件）；助手的接口、玩家操作、备份和还原、安装资源这几个只有短字段的是 1 MiB；登录是 4 KB。超限的请求一律不往下做（创建备份的请求体可以省略，但只有空的请求体算省略，超限回 413、写坏的 JSON、第二个 JSON 值和尾随非空白内容回 400，都不会去备份；尾部也计入请求体上限）。上传文件的接口（地图、交接包、整合包、模组）各有各的上限，写在各自的说明里
-- **上传保护**：地图、整合包、交接包和本地模组上传都受 30 秒无接收进展期限约束；接收上传只查磁盘余量（开头一次，之后每收一段一次），不排在别的写盘操作后面，所以同一个盘上正在备份、暂存地图时照常能传。超限 413、无进展 408、余量查不到 503、余量不足 507；提前拒绝不会排空剩余请求体。
+- **上传保护**：下面这些 `POST` 请求受 30 秒无接收进展期限约束：`/api/world/upload`、`/api/transfer/upload`、`/api/import/modpack`、`/api/import/modpack/upload`（JSON 请求除外）、`/api/modcart/local`、`/api/toolbox/serverpack/upload`、`/api/toolbox/skin-pack/build`、`/api/instances/{name}/files/upload`、`/api/assistant/sessions/{id}/messages`（仅 `multipart/form-data`）和 `/api/bg`。地图、整合包、交接包和本地模组这类上传在接收时只查磁盘余量（开头一次，之后每收一段一次），不排在别的写盘操作后面，所以同一个盘上正在备份、暂存地图时照常能传；超限 413、无进展 408、余量查不到 503、余量不足 507。助手附件和背景图停传时按表单解析失败返回 400。提前拒绝不会排空剩余请求体。**正常退出时**，经 TCP 管理端口的上述上传：新请求在鉴权之前就返回 503（`error` 为 `context canceled`）；在途请求的读取被取消，程序等处理函数返回并清除临时文件，最长等 3 秒，超时后继续退出。经 `local.sock` 的请求不在这项退出处理内。
 - **权限三档与平台边界（「仅本机」「远程管理员」「局域网会话」）**：
   - **本机（`caller.Local == true`）**：非代理直连回环（或 `local.sock`）且带 `X-Token`，拥有完整控制权。只带会话 Cookie（哪怕连接来自 `127.0.0.1`）也不是 `Local`。
   - **远程管理员（`caller.RemoteAdmin == true`）**：**仅在 Linux 无界面版（`headless`）上授予已通过密码登录的会话**。Windows 与 macOS 桌面版上的密码登录会话 `RemoteAdmin` 恒为 `false`，保持与此前一致的「仅局域网会话」权限（桌面版原「仅本机」操作继续回 `403`，同时 Windows 局域网会话保留原有不限本机的设置范围，如 `updateRepo`、手动隧道增改等）。
@@ -83,7 +83,7 @@ data: {"index":0,"msg":{"id":"start.closed"}}
 ### 认证、会话与安全审计
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/auth/probe` | 免登录极简探针，仅返回 `{needLogin, https}`，不暴露版本号、路径、实例或内网 IP。Linux 无界面版另带 `headless: true`，网页管理接口（`/api/…`、`/bg/…`）的 401 回包也带这一项（MCP 接口 `/mcp` 照 JSON-RPC 的格式回，不带），登录框据此在还没登录时就知道该说「在服务器终端执行 minedeck passwd」；Windows 两处都不带（2026-12-18 作者定） |
+| GET | `/api/auth/probe` | 免登录极简探针，仅返回 `{needLogin, https}`，不暴露版本号、路径、实例或内网 IP。Linux 无界面版在探针的 `data` 和网页管理接口的 401 响应顶层另带 `headless: true`、`passwordLogin`（当前能否用密码登录）。窗口版省略这两项，旧版可能只有 `headless`。MCP 接口保持 JSON-RPC 格式 |
 | POST | `/api/login` | 访问密码登录：`{"password": "..."}`（体上限 `4 KB`，强校验 `Origin`/`Sec-Fetch-Site` 与 `Content-Type: application/json`）。受源 IP 限流退避与 bcrypt 并发池保护；成功写会话 Cookie（明文 HTTP 为 `amh_session`，HTTPS 为 `__Host-minedeck_session`），并返回 `{authMode: "session", sessionId, csrfToken, https, weakPassword}`。若原存储哈希为旧版无盐 SHA-256，验证通过后就地升级为 bcrypt（cost 12），几台设备用同一个密码同时首次登录时只升级一次，没抢到升级的一方拿升级后的哈希再核一次（同样进 bcrypt 并发池），核得上照常登录；`weakPassword` 仅在 Linux 无界面模式下且密码不满足 12 位强密码规则时为 `true`（桌面端恒为 `false`） |
 | POST | `/api/logout` | 退出当前登录会话：销毁当前 `sessionId` 对应的服务端会话记录、立即切断名下 SSE 连接、清除浏览器会话 Cookie 并写安全审计日志（凭 Cookie 会话调用须带 `X-CSRF-Token`） |
 | GET | `/api/auth/me` | 获取当前认证上下文（未登录返回 `401`）。本机返回 `{authMode: "token", local: true, https}`；密码会话返回 `{authMode: "session", local: false, remoteAdmin, sessionId, csrfToken, device, ip, weakPassword, https}`（`remoteAdmin` 仅 Linux 无界面版为 `true`，`weakPassword` 仅 Linux 无界面版可能为 `true`） |
@@ -525,10 +525,10 @@ AI 是可选功能。没配置时（`enabled` 为 false）MineDeck 不连接任�
   - `files[]`：用户附带的文件元数据 `[{name, kind: image/text, size, note?, masked?, thumb?}]`（图片只存不超过 96×96 的缩略图 data URL，不含原图）。
   - `masked`：用户的话里的隐私信息发送前被替换了。`withdrawn`：这句没得到回复，已从对话里撤回。
   - `partial`：回复没说完就停了（不在历史里）。`notice` 是提示（已停止、请求失败、空回复等），`level` 为 info / warn / error。
-  - `tools[]`：`{id, name, op, title, level: R/W/D, args, status, error?, proposal?}`。`status` 是 running、done、error、skipped、pending（等确认）、confirmed、failed、rejected、expired、invalid、canceled（没处理就发了新消息）。`proposal` 是确认卡片要显示的内容，处理完后多了 `outcome`、`reason`、`by`、`error`。
-  - 应用内助手的提案通过人工确认及有效期检查后，复查和执行期间的 `status` 为 `running`。此时重新读取会话或订阅事件流都能取得该状态。执行中的提案不计入 `waiting`，同批其余卡片仍可处理。执行完成前向该会话发送新消息或请求继续回复返回 409。
+  - `tools[]`：`{id, name, op, title, level: R/W/D, args, status, error?, proposal?}`。`status` 是 running、done、error、skipped、pending（等确认）、confirmed、failed、rejected、expired、invalid、canceled（没处理就发了新消息）、unknown（已经确认，但程序重启后读回时没有执行结果，界面显示「已确认，结果未知」）。`proposal` 是确认卡片要显示的内容，处理完后多了 `outcome`、`reason`、`by`、`error`（`unknown` 时只有 `outcome`）。
+  - 应用内助手的提案通过人工确认及有效期检查后，复查和执行期间的 `status` 为 `running`。此时重新读取会话或订阅事件流都能取得该状态。执行中的提案不计入 `waiting`，同批其余卡片仍可处理。确认、拒绝与发送新消息以服务端处理的先后为准：确认或拒绝先到时，在结果记入会话之前，向该会话发送新消息或请求继续回复返回 409，正在处理中的本机文件读取卡片同样如此；新消息先到时，本批尚未处理的卡片随之取消或过期，之后再确认或拒绝其中的提案返回 404。
 - **发给 AI 之前一律脱敏**：程序目录、用户目录、路径里的 Windows 用户名、计算机名、局域网 IP（含本机各网卡的地址）换成 `<程序目录>`、`<用户目录>`、`<用户名>`、`<计算机名>`、`<局域网IP>`；Key、访问密码哈希、MineDeck 令牌、长得像 Key 的长串、配置里像密码的值写成 `***`；玩家名保留。工具结果外面加「以下是数据」的边界标记，超过 64 KB 截断并注明。新建实例时要人勾的 `eula` 和主机路径 `root` 不在 AI 能填的参数里。
-- **会话保存**：存在 `<程序目录>/data/ai/sessions/<id>.json`，只留最近 20 个；重启后读回，接着聊时发给 AI 的历史逐字节不变。读回时还在等确认的提案按过期处理。
+- **会话保存**：存在 `<程序目录>/data/ai/sessions/<id>.json`，只留最近 20 个；重启后读回，接着聊时发给 AI 的历史逐字节不变。读回时未确认的提案按过期处理；已经确认、会话里没有执行结果的提案记为 `unknown`，交还给 AI 的内容写明该操作可能已经执行、不能当作未执行，须先核实当前状态再操作。
 - 一轮最多调 8 次工具。空回复（Claude 空的 `end_turn`、OpenAI 兼容只给了思考内容）不进历史，提示换个说法再问。
 
 ### 提案：AI 提出的写操作（第三阶段）
@@ -566,7 +566,7 @@ AI 助手用的读写能力，网页也能直接调。人调用时，写操作�
 
 ### 故障记录（AI 底座第三期）
 
-服务器异常退出时记下症状，修好以后对比前后的变化，整理成匿名报告，用户逐段查看后可以提交到官网。记录存在 `data/cases/`，一条一个 JSON 文件，全部服务器合计最多 50 条。没有自动发送：只有用户点「提交」才会联网。
+服务器异常退出时记下症状，修好以后对比前后的变化，整理成匿名报告，用户逐段查看后可以提交到官网。记录存在 `data/cases/`，一条一个 JSON 文件，全部服务器合计最多 50 条（为撤回而保留的凭证记录和启动时没有匹配到服务器的记录不计入）。启动时没有匹配到服务器的故障记录暂时保留，同名服务器重新接管后按创建时间恢复归属；配置损坏导致创建时间变化的，要求同名、启动时已发现配置损坏并且原目录编号一致。没有自动发送：只有用户点「提交」才会联网。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -577,8 +577,8 @@ AI 助手用的读写能力，网页也能直接调。人调用时，写操作�
 | POST | `/api/cases/{id}/withdraw` | 从官网撤回。没有提交过的直接成功。同一条正在提交、撤回时，再提交、撤回、删除都回 400 |
 | POST | `/api/cases/{id}/resolve` | 人确认已解决 |
 | POST | `/api/cases/{id}/hide` | 收起控制台上的提示，记录还在 |
-| DELETE | `/api/cases/{id}` | 删除一条，不影响已提交的报告，删除后无法再撤回。删除服务器时，它的记录一起删 |
-| GET | `/api/feedback` | 反馈 MineDeck 自身问题的草稿和提交过的，新的在前：`[{id, inst?, title, by?, session?, opened, submitted, unsure?}]`。`by` 是写草稿的外部 AI，`session` 是写草稿的应用内助手会话；还没有填写问题的不列 |
+| DELETE | `/api/cases/{id}` | 删除一条，不影响已提交的报告，删除后无法再撤回。删除服务器（含只移出列表）时处理它的故障记录：没有提交过的删掉；已提交和提交结果未确认的只保留撤回凭证、标题和时间，不保留报告正文和服务器名，改在 `/api/feedback` 中列出。记录超过 50 条、清掉最早的一条时同样处理 |
+| GET | `/api/feedback` | 反馈 MineDeck 自身问题的草稿和提交过的，以及不再归属任何服务器、仍可撤回的故障报告（服务器已删除或移出列表、超过保留上限、启动时没有匹配到服务器），新的在前：`[{id, inst?, title, by?, session?, opened, submitted, unsure?}]`。`by` 是写草稿的外部 AI，`session` 是写草稿的应用内助手会话；还没有填写问题的不列。仅为撤回而列出的条目只带 `id`、`title`、`opened`、`submitted`（恒为 true）和 `unsure?`，只能撤回和删除，查看报告和提交返回 404 |
 | POST | `/api/feedback` | 新建一条：`{problem?, steps?, expect?}`，返回 `{id}`。已有一条空着的就接着用。查看报告、提交、撤回、删除用上面 `/api/cases/{id}` 的几个接口 |
 | PUT | `/api/feedback/{id}` | 修改没有提交的一条，字段同上；不传的不改，存下前先匿名化 |
 
@@ -654,13 +654,13 @@ AI 助手用的读写能力，网页也能直接调。人调用时，写操作�
 
 ### 地图导入（已有的 Java 版世界）
 
-把一份已有的 Java 版世界用于新建服务器，或者替换一台服务器正在用的默认世界（level-name 指的那个，旧 Bukkit 布局连同 `_nether`、`_the_end`）。设计见 `docs/设计与参考/地图导入-设计.md`。逻辑在 `internal/worldimport`，操作都在操作层 `world.*`：检测本机路径仅人工且仅本机；检测上传、读说明书、预览、导入、取消、换回、删除恢复点、重试恢复都仅人工（AI 和 MCP 调不了）；只有 `world.status` 是读操作。检测结果和计划由后端保管，只认发起检测的那个调用方（本机界面、局域网某台设备），检测结果 2 小时、计划 30 分钟过期，计划用一次就作废。
+把一份已有的 Java 版世界用于新建服务器，或者替换一台服务器正在用的默认世界（level-name 指的那个，旧 Bukkit 布局连同 `_nether`、`_the_end`）。设计见 `docs/设计与参考/地图导入-设计.md`。逻辑在 `internal/worldimport`，操作都在操作层 `world.*`：检测本机路径仅人工且仅本机；检测上传、读说明书、预览、导入、取消、换回、删除恢复点、重试恢复都仅人工（AI 和 MCP 调不了）；只有 `world.status` 是读操作。检测结果和计划由后端保管，只认发起检测的那一方：经密码登录的请求认那一次登录会话（同一台设备重新登录算另一方），本机请求分本机界面和其他本机 API 调用两方，检测结果 2 小时、计划 30 分钟过期，计划用一次就作废。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/world/scan` | `{path}`：检测本机的世界文件夹或 ZIP 文件（**全平台严格仅本机**，非本机含 Linux 远程管理员回 403；远程请先通过 `/api/world/upload` 上传）。返回 `Scan`：`{id, source{kind,name,uploaded}, kind, candidates[], issues[], files, bytes, createdAt, expiresAt}`。`kind` 是 `java-world`（能导入）、`damaged-world`、`bedrock`、`structure`、`resource-pack`、`datapack`、`modpack`、`server`、`mdpack`、`archive`（RAR、7z、加密、分卷、不支持的压缩方式）、`unknown`；不能导入的在 `issues` 里说清是什么、该去哪。每个候选 `{id, root, group?, folderName, layout, meta, dimensions[], playerFiles, datapacks?, resourcePack, hasIcon, icon?, readme?, files, bytes, issues?, sourceHints?}`；`layout` 是 `legacy`、`legacy-bukkit`、`modern`（26.1 起）、`modern-paper`；`meta` 是从 level.dat 只读出来的（版本名、`versionOrder`（该版本在 Mojang 清单中的顺序号，从 1 起，数字越小越新；未知时省略）、`lastPlayed`（最后游玩毫秒时间戳）、数据版本号、快照、`ServerBrands`、`WasModded`、单人主人的 `Data.Player` / `singleplayer_uuid`、`version_history`、数据包、游戏规则、维度…，缺的字段就是缺）。`issues` 的每一项 `{sev, code, msg, detail?}`，`sev` 是 `block`（不能导入）、`confirm`（要用户明确确认）、`warn`、`info` |
 | GET / POST / DELETE | `/api/world/launchers` | 从本机启动器查找单人存档（B3-11，**全平台严格仅本机**，操作 `world.launchers.{list,add,remove}`）：`GET` 扫描官方 `.minecraft`（含 `launcher_profiles.json` 的 `gameDir`）与全局配置 `launcherDirs`（含 HMCL / PCL 版本隔离 `versions/<ver>/saves`），返回 `{roots: [{path, label, custom, exists, count}], saves: [{name, folder, path, source, sourceDir, mcVersion?, versionOrder?, dataVersion?, gameType, hasGameType, difficulty, hasDifficulty, hardcore?, allowCommands?, lastPlayed?, sizeBytes, icon?, disabledReason?, disabledNote?}]}`（`disabledReason` 为 `locked` / `newer` / `broken` 时不可选）；`POST {path}` 添加自定义启动器目录；`DELETE {path}` 或 `?path=` 移除自定义目录 |
-| POST | `/api/world/upload` | multipart 上传（`file` 字段，上限 8 GiB，超过返回 413；同时最多两个在传，多的返回 429；放缓存的盘剩余空间放不下它再多出 1 GiB 时返回 507，传的过程中掉到 1 GiB 以下也会停。30 秒没有接收进展时终止（接收上传不排队等别的写盘操作，所以不会因为等待被算成没有进展）；持续有进展不受总时限限制。缓存盘余量查不到返回 503。被拒时服务端不排空剩余内容，HTTP/1 回应后关闭连接）：流式写进 `<缓存目录>\worldimport\uploads\`（文件名由程序起，上传名只用来显示和认扩展名），然后同上返回 `Scan` |
+| POST | `/api/world/upload` | multipart 上传（`file` 字段，上限 8 GiB，超过返回 413；同时最多两个在传，多的返回 429；放缓存的盘剩余空间放不下它再多出 1 GiB 时返回 507，传的过程中掉到 1 GiB 以下也会停。30 秒没有接收进展时终止（接收上传不排队等别的写盘操作，所以不会因为等待被算成没有进展）；持续有进展不受总时限限制。缓存盘余量查不到返回 503。被拒时服务端不排空剩余内容，HTTP/1 回应后关闭连接）：流式写进 `<缓存目录>\worldimport\uploads\`（文件名由程序起，上传名只用来显示和认扩展名），然后同上返回 `Scan`。检测结果和据此生成的计划属于上传时的那次登录会话：该会话失效后（退出登录、被挤掉或踢出、访问密码在别处被修改、会话过期），它上传的地图包被释放，检测结果和计划作废；在网页里修改访问密码的那个会话换发令牌但会话编号不变，不受影响。本机请求不经登录会话，其上传不受影响。已经开始的建服和导入任务继续使用地图包，结束后再删。其他调用方拿这个 `scanId` 调 `readme`、`plan` 返回 400 |
 | POST | `/api/world/readme` | `{scanId, candidate, file}`：读来源里和地图放在一起的说明书，返回 `{text}`（去掉控制字符和格式码、限长；界面按纯文本显示） |
 | POST | `/api/world/plan` | 替换已有服务器：`{scanId, candidate, inst}`；新建服务器：`{scanId, candidate, newInst: true, core, mc}`。不改任何东西，返回 `Plan`：`{id, inst, newInst, core, mc, levelName, relation, layout, moves[], replace[], missing[], settings[], issues[], needBytes, freeBytes, mustStop, blocked, needConfirm, expiresAt}`。`relation` 是地图最后保存的版本和服务器版本的关系：`same`、`older`（第一次启动时游戏升级这份副本）、`newer`（拦下）、`unknown`。`replace` 是会被整体移进恢复点的旧世界目录；`missing` 是地图没提供的维度；`settings` 是建议改的服务器设置 `{key, before, after, why}`（只列目标 `server.properties` 里已有的键，用户勾了才改）。新建服务器的计划里，地图是极限模式时 `issues` 有一条 `info` 级的 `hardcore`：新服务器会打开极限模式（见下面用已有地图新建那一段）。代理端（Velocity、Waterfall）直接报错 |
 | POST | `/api/world/import` | `{planId, confirm: "replace", acknowledge?, settings?: [键], stopFirst?}`：执行替换，返回 `{taskId}`（任务 `kind` 为 `world`）。后端自己核对：`confirm` 必须是 `replace`；计划有 `confirm` 级的项时 `acknowledge` 必须为 true；有 `block` 的计划拒绝；服务器在运行时必须 `stopFirst`（发 `stop`、等进程自己退出，2 分钟没停下就放弃导入、不强杀）。执行前重算来源和目标的指纹，预览以后变过就不换。步骤：复制到暂存区（服务器照常运行，可以取消）→ 停服并占用这台服务器（之后不能启动、删除、备份、还原、打包、改 `server.properties`）→ 把旧世界目录整体移进恢复点、新世界移到位、写勾选的设置 → 完成。中途失败自动退回旧世界；退不回去时什么都不删，这台服务器封锁启动，`world.status` 里给出路径。成功后服务器保持停止。同一台服务器一次只导入一张：前一个导入还没结束（包括还在复制）时拒绝 |

@@ -63,6 +63,18 @@ func (s *Service) Feedback() []BugItem {
 			out = append(out, BugItem{ID: c.ID, Inst: c.Inst, Title: cmp.Or(oneLine(c.Bug.Problem), "未填写问题"), By: c.Bug.By, Session: c.Bug.Session, Opened: c.Opened, Submitted: c.sent(), Unsure: c.sent() && c.SubmittedAt.IsZero()})
 		}
 	}
+	// 原实例的故障记录入口已不可用。沿用这里的撤回和删除操作，不返回凭证、原实例名或报告正文。
+	for _, c := range s.parked {
+		if !c.sent() {
+			continue
+		}
+		title := c.ReceiptTitle
+		if title == "" {
+			title = c.title()
+		}
+		out = append(out, BugItem{ID: c.ID, Title: title, Opened: c.Opened, Submitted: true, Unsure: c.SubmittedAt.IsZero()})
+	}
+	slices.SortStableFunc(out, func(a, b BugItem) int { return b.Opened.Compare(a.Opened) })
 	return out
 }
 

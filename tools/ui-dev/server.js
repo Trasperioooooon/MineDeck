@@ -1313,6 +1313,11 @@ function musicSync(state) {
     musicInst(ms, b.inst).last = { reason: i && i.status === "stopping" ? "服务器正在停止" : "服务器已停止", at: new Date().toISOString(), error: false };
   }
 }
+// 同后端 syncVoiceHost，只能自动修改空地址和程序上次写入的地址。
+function musicSyncVoiceHost(mi, addr) {
+  if (!mi.voiceFound || !addr || (mi.voiceHost && mi.voiceHost !== mi.voiceHostWritten)) return;
+  mi.voiceHost = mi.voiceHostWritten = addr;
+}
 function musicStatus(state, i, req) {
   const ms = state.music, mi = musicInst(ms, i.name), b = ms.broadcast;
   const capability = musicCapability(state);
@@ -1323,8 +1328,9 @@ function musicStatus(state, i, req) {
   const addr = (vt.find(t => t.publicAddr) || {}).publicAddr || "";
   // idle：隧道停着、开服时也不会跟着拉起（同 musicshare.remoteView）
   const live = vt.filter(t => t.running || ((i.status === "stopped" || i.status === "starting") && t.autoStart)).some(t => t.publicAddr);
-  const rstate = !vt.length ? "none" : !addr ? "waiting" : !live && (!mi.voiceHost || mi.voiceHost === addr) ? "idle"
-    : !mi.voiceFound ? "pending" : mi.voiceHost === addr ? "same" : !mi.voiceHost ? "pending" : "differ";
+  const managed = !!mi.voiceHost && mi.voiceHost === mi.voiceHostWritten;
+  const rstate = !vt.length ? "none" : !addr ? "waiting" : !live && (!mi.voiceHost || managed || mi.voiceHost === addr) ? "idle"
+    : !mi.voiceFound ? "pending" : mi.voiceHost === addr ? "same" : !mi.voiceHost || managed ? "pending" : "differ";
   const online = i.status === "running" ? ["Steve", "Alex", "Robin"] : [];
   const ex = mi.exclude.split(/[,，;；\s]+/).filter(Boolean).map(s => s.toLowerCase());
   const voice = online.slice(0, 2);
@@ -1350,7 +1356,7 @@ function musicStatus(state, i, req) {
     // tunnels.json 没读出来（tunnelsLoadFail）：同 musicshare.remoteView，不知道有没有语音隧道，带上后端的原文和那句提示
     remote: LOAD_FAIL[state.tunnelsLoadFail]
       ? { tunnels: null, state: "unknown", managed: false, loadErr: LOAD_FAIL[state.tunnelsLoadFail].raw, loadHint: LOAD_FAIL[state.tunnelsLoadFail].hint }
-      : { tunnels: vt, addr: addr || undefined, state: rstate, managed: !!addr && mi.voiceHost === addr },
+      : { tunnels: vt, addr: addr || undefined, state: rstate, managed },
     players: { known: true, voice: voice.filter(n => !ex.includes(n.toLowerCase())), excluded: voice.filter(n => ex.includes(n.toLowerCase())), noVoice: online.slice(2), incompatible: [] },
     capability, systemConfirmed: ms.systemConfirmed, starting: ms.pending?.inst === i.name,
     settings: { exclude: mi.exclude, volume: mi.volume, mode: mi.mode || undefined, exe: mi.exe || undefined },
@@ -1509,6 +1515,7 @@ async function musicHandler(state, req, res, p, m, seg) {
     if (!mi.voiceFound) return err(res, 400, "SVC 的配置还没生成：先开一次服（SVC 第一次启动时生成 config/voicechat/voicechat-server.properties）");
     const before = mi.voiceHost, changed = before !== value, restart = changed && i.status !== "stopped";
     mi.voiceHost = value;
+    mi.voiceHostWritten = b.fromTunnel ? value : "";
     if (restart && !mi.restart.includes("voice_host")) mi.restart.push("voice_host");
     return ok(res, { before, after: value, changed, restart });
   }
@@ -5228,6 +5235,11 @@ function handler(state, ui, portOf) {
       res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
       return res.end(fs.readFileSync(fp));
     }
+    const localOnlyLogin = () => configuredListenModeOf(state) === "local" && !state.trustedProxies?.length;
+    const loginOptions = () => state.headless ? {
+      headless: true,
+      passwordLogin: !!state.lanPassword && !localOnlyLogin(),
+    } : {};
     const insts = () => state.empty ? [] : state.instances;
     const dp = decodeURIComponent(p);
     const seg = p.split("/").map(decodeURIComponent); // ["", "api", "instances", name, sub...]
@@ -5235,7 +5247,7 @@ function handler(state, ui, portOf) {
     try {
       // PR #43 鉴权边界：/api/* 和 /bg/* 一律拒绝 URL ?token= 查询参数（早于 holdRules，避免被挂起或刷出 200 头）
       if ((p.startsWith("/api/") || p.startsWith("/bg/")) && u.searchParams.has("token")) {
-        return err(res, 401, "?token= 查询参数认证已废除，请改用 X-Token 请求头或登录会话", undefined, state.headless ? { headless: true } : undefined);
+        return err(res, 401, "?token= 查询参数认证已废除，请改用 X-Token 请求头或登录会话", undefined, loginOptions());
       }
       const cookies = {};
       for (const part of String(req.headers.cookie || "").split(";")) {
@@ -5299,21 +5311,19 @@ function handler(state, ui, portOf) {
       if (p === "/api/auth/probe" && m === "GET") {
         const needLogin = Boolean(state.requireLogin && !hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie));
         const https = Boolean(state.https);
-        // 同真后端：Linux 无界面版在 data 里带 headless: true（顶层没有），Windows 不带
-        const hl = state.headless ? { headless: true } : {};
-        return okTop(res, { needLogin, https }, { needLogin, https, ...hl });
+        return okTop(res, { needLogin, https }, { needLogin, https, ...loginOptions() });
       }
       if (p === "/api/login" && m === "POST") {
         const b = await readBody(req);
         const nowIso = new Date().toISOString();
         // 同真后端 errPasswordLoginOff：Linux 无界面版仅限本机访问（没接反代）、或者没设密码时，密码登录直接回 403
-        if (state.headless && configuredListenModeOf(state) === "local" && !(state.trustedProxies || []).length) {
+        if (state.headless && localOnlyLogin()) {
           return err(res, 403, "当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址", undefined, { errorMsg: { id: "login.server.localOnly" } });
         }
         if (state.headless && !state.lanPassword) return err(res, 403, "尚未设置访问密码，请在服务器终端执行 sudo minedeck passwd 设置", undefined, { errorMsg: { id: "login.server.unset" } });
         if (b.password !== state.lanPassword) {
           state.authAudit = [{ id: ++state.auditSeq, event: "login_failed", ts: nowIso, ip: "192.168.1.42", device: "浏览器设备", detail: "访问密码校验未通过" }, ...(state.authAudit || [])];
-          return err(res, 401, "密码错误", undefined, { errorMsg: { id: "login.server.incorrect" }, ...(state.headless ? { headless: true } : {}) });
+          return err(res, 401, "密码错误", undefined, { errorMsg: { id: "login.server.incorrect" }, ...loginOptions() });
         }
         // 重新输过密码就是另一个会话：地图的检测结果和计划只认原来那次登录（同真后端 worldOwner），此后都找不到了
         if (state.world) Object.assign(state.world, { scans: {}, plans: {} });
@@ -5335,7 +5345,7 @@ function handler(state, ui, portOf) {
       if (state.requireLogin) {
         if (!hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie)) {
           // 同真后端 writeErr：Linux 无界面版的 401 都带 headless: true（上面的 ?token=、密码错误也是），Windows 不带
-          return err(res, 401, "需要登录", undefined, { errorMsg: { id: "request.server.sessionExpired" }, ...(state.headless ? { headless: true } : {}) });
+          return err(res, 401, "需要登录", undefined, { errorMsg: { id: "request.server.sessionExpired" }, ...loginOptions() });
         }
       }
       // 会话认证下的非幂等写请求强制校验 X-CSRF-Token（持有 X-Token 的本机宿主除外）
@@ -6051,7 +6061,7 @@ function handler(state, ui, portOf) {
           // 语音隧道的地址变了：voice_host 空着、或者还是上次照它写的，就跟着改（同 musicshare 收到 tunnel.up）
           if (t.purpose === "voice" && t.boundInstance && old !== t.publicAddr) {
             const mi = musicInst(state.music, t.boundInstance);
-            if (mi.voiceFound && (!mi.voiceHost || mi.voiceHost === old)) mi.voiceHost = t.publicAddr;
+            musicSyncVoiceHost(mi, t.publicAddr);
           }
         }, t.addrDelay ?? 1500));
         return ok(res, "ok");
@@ -9596,8 +9606,7 @@ function sfApply(state, i, key, x, t) {
   }
   if (key === "host") {
     const { voice } = sfTunnels(state, i.name);
-    const managed = !mi.voiceHost || state.tunnels.some(x => x.purpose === "voice" && x.publicAddr === mi.voiceHost && (!x.boundInstance || x.boundInstance === i.name));
-    if (voice && voice.publicAddr && managed) mi.voiceHost = voice.publicAddr;
+    musicSyncVoiceHost(mi, voice?.publicAddr);
     t.log.push(mi.voiceHost ? `已写入 voice_host=${mi.voiceHost}` : "语音隧道还没拿到公网地址：它第一次连上时 MineDeck 会写进 voice_host");
     return;
   }

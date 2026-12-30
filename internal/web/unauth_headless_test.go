@@ -10,8 +10,7 @@ import (
 	"minedeck/internal/app"
 )
 
-// 还没登录时界面不知道对面是不是 Linux 无界面版：Linux 上 401 和登录探测带 headless: true，登录框据此说
-// 「在服务器终端执行 minedeck passwd」；Windows 上两处都不带这一项（作者 12-18 定）。
+// 登录前仅 Linux 无界面版在 401 和登录探测中标明 headless。
 func TestUnauthRepliesCarryHeadlessOnlyOnLinux(t *testing.T) {
 	decode := func(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 		t.Helper()
@@ -52,6 +51,65 @@ func TestUnauthRepliesCarryHeadlessOnlyOnLinux(t *testing.T) {
 			}
 			if v, has := data["headless"]; linux && v != true || !linux && has {
 				t.Errorf("登录探测的 headless 是 %v（有没有：%v），回包 %v", v, has, probe)
+			}
+		})
+	}
+}
+
+func TestPasswordLoginAvailability(t *testing.T) {
+	newSecurityEnv(t)
+	for _, tc := range []struct {
+		name              string
+		headless          bool
+		mode              string
+		configured, proxy bool
+		want              bool
+	}{
+		{"仅本机", true, app.ListenModeLocal, true, false, false},
+		{"仅本机未设密码", true, app.ListenModeLocal, false, false, false},
+		{"仅本机接反向代理", true, app.ListenModeLocal, true, true, true},
+		{"局域网", true, app.ListenModeLAN, true, false, true},
+		{"局域网未设密码", true, app.ListenModeLAN, false, false, false},
+		{"窗口版不发送", false, app.ListenModeLAN, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(app.SetLinuxHeadlessForTest(tc.headless))
+			if _, err := app.UpdateConfig(func(c *app.Config) error {
+				c.ListenMode, c.ListenLAN = tc.mode, tc.mode == app.ListenModeLAN
+				c.TrustedProxies, c.AccessPasswordHash = nil, ""
+				if tc.proxy {
+					c.TrustedProxies = []string{"2001:db8::1"}
+				}
+				if tc.configured {
+					c.AccessPasswordHash = "test-sentinel"
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for _, probe := range []bool{false, true} {
+				rec := httptest.NewRecorder()
+				if probe {
+					(&Server{}).handleAuthProbe(rec, httptest.NewRequest("GET", "/api/auth/probe", nil))
+				} else {
+					writeErr(rec, http.StatusUnauthorized, errors.New("需要登录"))
+				}
+				var body map[string]any
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+					t.Fatal(err)
+				}
+				if probe {
+					body, _ = body["data"].(map[string]any)
+				}
+				got, has := body["passwordLogin"]
+				if has != tc.headless || has && got != tc.want {
+					t.Errorf("probe=%v，passwordLogin=%v，应发送=%v，预期值=%v", probe, got, tc.headless, tc.want)
+				}
+				for _, name := range []string{"listenMode", "accessPasswordHash", "trustedProxies"} {
+					if _, exists := body[name]; exists {
+						t.Errorf("未登录时不应提供 %s", name)
+					}
+				}
 			}
 		})
 	}

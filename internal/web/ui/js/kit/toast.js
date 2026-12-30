@@ -204,6 +204,7 @@ function removeWithFlip(item) {
  * 弹出一条右上角提示。
  * opts：
  *   err       是否为报错提示（true 时带「详情」与关闭键，停留 20 秒）
+ *   warn      没有错误原文的警告，使用警告图标和 alert 角色，不加详情键
  *   raw       报错原文（默认同 msg）
  *   actions   按钮数组 [{ label, aria?, close?, onClick }]
  *   duration  覆盖停留毫秒数（不传按普通 3500 / 报错与带按钮 20000）
@@ -213,6 +214,7 @@ function removeWithFlip(item) {
 export function toast(msg, opts = {}) {
   if (isLeft(msg)) return null;
   const { err = false, raw = undefined, actions = [], duration = 0, pinned = false } = opts;
+  const warn = err || opts.warn;
   const linger = !!(err || actions.length > 0);
   const text = String(msg ?? "");
   const detailText = raw === undefined ? text : String(raw);
@@ -310,11 +312,11 @@ export function toast(msg, opts = {}) {
     : null;
 
   const el = h("div", {
-    class: "k-toast" + (reduced() ? "" : " is-enter") + (err ? " is-err" : ""),
-    role: err ? "alert" : "status",
+    class: "k-toast" + (reduced() ? "" : " is-enter") + (warn ? " is-err" : ""),
+    role: warn ? "alert" : "status",
     "data-tip": err ? tr("toast.inspect", "点击查看详情") : (linger ? undefined : tr("toast.dismiss", "点击关闭")),
   },
-    h("span", { class: "k-toast-ico", html: icon(err ? "warn" : "check") }),
+    h("span", { class: "k-toast-ico", html: icon(warn ? "warn" : "check") }),
     h("span", { class: "k-toast-msg", "data-source": tr("shell.local", "本机："), text }),
     linger
       ? h("button", {
