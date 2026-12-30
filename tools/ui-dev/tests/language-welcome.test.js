@@ -31,9 +31,45 @@ module.exports = {
   },
 
   "引导伪语言覆盖协议、搬移和管理员确认": async t => {
-    for (const scene of scenes("^welcome/(first|update|required|move-(temp|onedrive)|defender-(initial|cancelled|blocked))$")) {
+    for (const scene of scenes("^welcome/(first|update|required|config-(saved|lost)|move-(temp|onedrive)|defender-(initial|cancelled|blocked))$")) {
       await visit(t.browser, scene, { lang: "pseudo" }, async p => {
         t.eq(await leaks(p, scene.root, scene.allow), [], scene.id);
+      });
+    }
+  },
+
+  "设置文件损坏的提示整句取词，悬停说明用首页词包，中文界面不请求词包": async t => {
+    const sources = {
+      "config-saved": "config.json 无法读取，本次按默认设置运行；原设置已另存为 config.json.broken-20261206-153012",
+      "config-lost": "config.json 无法读取，本次按默认设置运行；原文件未能另存，下次保存设置时将被覆盖",
+    };
+    for (const scene of scenes("^welcome/config-")) {
+      const source = sources[scene.name];
+      const packs = [];
+      const setup = ctx => { ctx.on("request", r => { if (r.url().includes("/locales/")) packs.push(r.url().split("/").pop()); }); };
+      const look = p => p.evaluate(() => {
+        const el = document.querySelector(".wl-cfg");
+        return { text: el.textContent, tip: el.dataset.tip, files: [...el.querySelectorAll(".k-mono")].map(x => x.textContent), misses: window.__mdLanguageTest?.misses };
+      });
+      const files = source.match(/config\.json[\w.-]*/g);
+      await visit(t.browser, { ...scene, options: { ...scene.options, setup } }, {}, async p => {
+        const { text, files: shown } = await look(p);
+        t.eq([text, shown, packs], [source, files, []], "中文 " + scene.name);
+      });
+      await visit(t.browser, scene, { lang: "en", width: 320 }, async p => {
+        // 整句来自引导页自己的词包，悬停说明与首页共用。译文里不能夹着中文和全角标点。
+        const check = async lang => {
+          const { text, tip, files: shown, misses } = await look(p);
+          t.ok(!/[\p{Script=Han}；，]/u.test(text), lang + " " + text);
+          t.eq(shown, files, lang + " 文件名原样显示");
+          t.ok(tip && !/\p{Script=Han}/u.test(tip), lang + " " + tip);
+          t.eq(misses, [], lang + " 词包齐全");
+        };
+        await check("en");
+        await p.click(".lang-open");
+        await p.locator("#menus [role=option]").nth(5).click();
+        await p.waitForSelector('html[lang="de"] .wl-cfg');
+        await check("de");
       });
     }
   },

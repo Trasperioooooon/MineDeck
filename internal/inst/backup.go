@@ -619,7 +619,11 @@ func (m *Manager) RestoreBackup(name, file string) error {
 		return wrapErr
 	}
 	defer zr.Close()
-	world, err := planWorldRestore(zr.File, level)
+	names, err := restoreVolumeNames(i.Dir)
+	if err != nil {
+		return fmt.Errorf("备份还原目标文件夹不可用: %w", err)
+	}
+	world, err := planWorldRestore(zr.File, level, names)
 	if err != nil {
 		return err
 	}
@@ -630,6 +634,13 @@ func (m *Manager) RestoreBackup(name, file string) error {
 	}
 	if err := checkEntryPaths(world.entries, i.Dir); err != nil {
 		return err
+	}
+	if names.checkOldWorld != nil {
+		for _, d := range worlds {
+			if err := names.checkOldWorld(filepath.Join(i.Dir, d)); err != nil {
+				return fmt.Errorf("看不了服务器文件夹里的「%s」，没有还原：%w", d, err)
+			}
+		}
 	}
 	if len(worlds) > 0 {
 		if _, err := m.createBackup(name, "还原前自动", filepath.Base(src)); err != nil {

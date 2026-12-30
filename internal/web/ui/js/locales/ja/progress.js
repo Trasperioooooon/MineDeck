@@ -35,6 +35,7 @@ export default {
   "progress.state.switched": "以前のダウンロード元が遅いため、{host} に切り替えました",
   "progress.state.downloadFailed": "ダウンロード失敗",
   "progress.state.retrying": {"by":"count","other":"{host}：{reason}（{count} 回再試行済み）"},
+  "progress.state.retryingNoHost": {"by":"count","other":"{reason}（{count} 回再試行済み）"},
   "progress.state.network": "マルチプレイを開く",
   "progress.state.warning": "注意",
   "progress.state.warnings": {"by":"count","other":"注意 {count} 件"},

@@ -55,15 +55,32 @@ module.exports = {
       // 上下文是新的，标记只可能是这次 401 带来的：Linux 记下了，Windows 什么都没记
       t.eq(await page.evaluate(() => localStorage.getItem("amh_headless")), linux ? "1" : null, "401 以后的 amh_headless");
       const note = await page.textContent(".k-dlg .k-field-note");
-      if (linux) t.ok(note.includes("minedeck passwd"), "Linux 第一次打开登录框应说 minedeck passwd：" + note);
+      if (linux) t.ok(note.includes("sudo minedeck passwd"), "Linux 第一次打开登录框应说 sudo minedeck passwd：" + note);
       else t.eq(note.trim(), "在主机的「设置 → 手机远程管理」里设置", "Windows 第一次打开登录框的字不变");
       // 同真后端 writeJSON：几项都在 data 里，顶层没有；Linux 的是 headless: true，Windows 没有这个键，needLogin、https 照旧
       const probe = await page.evaluate(() => fetch("/api/auth/probe").then(r => r.json()));
-      t.eq({ ...probe.data }, linux ? { needLogin: true, https: false, headless: true } : { needLogin: true, https: false }, "登录探测的 data");
+      t.eq({ ...probe.data }, linux ? { needLogin: true, https: false, headless: true, passwordLogin: true } : { needLogin: true, https: false }, "登录探测的 data");
       t.ok(!("headless" in probe), "登录探测的顶层不带 headless：" + JSON.stringify(probe));
       await page.close();
     }
     t.allowErrors = true; // 401 是预期的
+  },
+
+  "Linux 登录提示兼容缺少密码登录选项的旧后端，也识别仅本机接反向代理": async t => {
+    t.allowStatus(401);
+    const linux = { platform: "linux", headless: true, requireLogin: true, local: true, listenMode: "local", lanPassword: "remote-pass-123" };
+    for (const legacy of [true, false]) {
+      await t.state({ ...linux, trustedProxies: legacy ? [] : ["2001:db8::1"] });
+      const page = await t.open("#/", {
+        token: null,
+        setup: async ctx => {
+          if (legacy) await ctx.route("**/api/**", route => route.fulfill({ status: 401, json: { ok: false, error: "需要登录", headless: true } }));
+        },
+      });
+      await page.waitForSelector('.k-dlg input[type="password"]');
+      t.ok((await page.textContent(".k-dlg .k-field-note")).includes("sudo minedeck passwd"), "旧后端或已接反向代理时仍提示密码命令");
+      await page.close();
+    }
   },
 
   "同一个浏览器、同一个地址先连 Linux、换成 Windows 主机、再换回来：登录框照这一次的 401 说，换成 Windows 以后 Linux 记下的标记清掉（Codex r3 第 4 条）": async t => {
@@ -128,8 +145,10 @@ module.exports = {
     const login = async (page, pw) => { await page.fill('.k-dlg input[type="password"]', pw); await page.click('.k-dlg [data-key="ok"]'); };
     await t.state({ ...linux, local: true, listenMode: "local" });
     const page = await t.open("#/", { token: null });
-    await page.waitForSelector(".k-dlg .k-field-note");
-    t.ok((await note(page)).includes("minedeck passwd"), "登录以前不知道是不是仅限本机，照旧说怎么改密码");
+    await page.waitForSelector('.k-dlg input[type="password"]');
+    t.eq(await note(page), "", "仅限本机时第一次打开登录框就不应提示改密码");
+    const probe = await page.evaluate(() => fetch("/api/auth/probe").then(r => r.json()));
+    t.eq(probe.data.passwordLogin, false, "仅本机不能用密码登录");
     await login(page, "remote-pass-123");
     await t.until(async () => (await page.locator(".k-dlg-err").count()) === 1, "报错在下面");
     t.ok((await page.textContent(".k-dlg-err")).includes("请在服务器终端执行 sudo minedeck url"), "报错说该怎么办");
@@ -139,7 +158,7 @@ module.exports = {
     await t.state({ listenMode: "lan" });
     await login(page, "wrong-pass-456");
     await t.until(async () => (await page.textContent(".k-dlg .k-field-lmsg")) === "密码错误", "密码错误");
-    t.ok((await note(page)).includes("minedeck passwd"), "密码错时说怎么重置");
+    t.ok((await note(page)).includes("sudo minedeck passwd"), "密码错时说怎么重置");
     t.eq(await page.locator(".k-dlg-err").count(), 0, "上一次的报错收掉");
     await login(page, "remote-pass-123");
     await page.waitForSelector(".k-dlg", { state: "detached" });

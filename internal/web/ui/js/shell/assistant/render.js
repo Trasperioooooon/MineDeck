@@ -236,6 +236,7 @@ const OUTCOME_ROW = {
   done: ["check", "已允许"],
   rejected: ["x", "已拒绝"],
   expired: ["clock", "已过期"],
+  unknown: ["warn", "已确认，结果未知"],
   invalid: ["warn", "已作废"],
   canceled: ["x", "已作废"],
   failed: ["warn", "执行失败"],

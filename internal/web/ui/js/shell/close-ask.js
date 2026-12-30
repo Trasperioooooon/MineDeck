@@ -169,4 +169,6 @@ export function installCloseAsk({ confirmLeave, onStay } = {}) {
       if (onStay) onStay();
     }
   });
+  // 询问是否停服时，云端上传还在继续。此时不能刷新，上传失败仍要留在当前窗口。
+  return { asking: () => !!flow, cancel: () => active?.cancel() };
 }

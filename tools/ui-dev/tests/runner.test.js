@@ -1,4 +1,5 @@
-// 辅助自己的用例（见 helpers.js 的 Case）：allowStatus 只放过指定状态码的那条控制台报错；打开页面时样式表没请求成会重开一次。
+// 辅助自己的用例（见 helpers.js 的 Case）：allowStatus 只放过指定状态码的那条控制台报错；打开页面时样式表没请求成会重开一次；
+// 浏览器只连得到 127.0.0.1（见 browser.js）。
 "use strict";
 const { Case } = require("./helpers");
 
@@ -24,6 +25,18 @@ module.exports = {
     t.eq(await read(other), ["dark", null], "新标签页保持最新状态");
     const fresh = await t.open("#/", { theme: null, token: null });
     t.eq(await read(fresh), [null, null], "新上下文不沿用上次的外观");
+  },
+
+  "用例的浏览器只连得到 127.0.0.1，由 route 托管的外部地址照常可用": async t => {
+    const other = await t.startAnother();
+    const hosted = "https://hosted.example.invalid/";
+    const page = await t.open("#/", { setup: ctx => ctx.route(hosted, route => route.fulfill({ body: "ok" })) });
+    t.allowErrors = true; // 连接失败会在控制台留下报错
+    const reach = url => page.evaluate(u => fetch(u, { mode: "no-cors" }).then(() => true, () => false), url);
+    t.ok(await reach(other.url), "127.0.0.1 上的另一个后端");
+    // 同一个后端换成别的主机名就不再直连，等同于外部地址。这样检查不依赖外网。
+    t.ok(!await reach(other.url.replace("127.0.0.1", "localhost")), "其他主机名应连接失败");
+    t.ok(await reach(hosted), "route 托管的地址");
   },
 
   "allowStatus 只放过指定状态码的控制台报错，别的状态码、没接住的异常、别的控制台报错都让 noErrors 抛错": async t => {

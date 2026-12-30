@@ -1,12 +1,12 @@
 // 「端口配置」：输入框、右边的记号、下面一行说明。新建和导入的四条路共用。
 //   没填对：标红，写出范围。
-//   后端说占着、没建成（409）：标红，说明是后端的原话。
+//   后端说占着、没建成（409）：标红，优先显示后端消息。
 //   撞了：自己的哪台服务器也用它（停着的也算）、正被哪个程序占着。只提醒，不标红也不拦——两台不同时开、
 //   那个程序关掉以后，这个端口都能用。
 
 import { isLeft } from "../../core/api.js";
 import { servers } from "../../core/data.js";
-import { h } from "../../core/dom.js";
+import { h, tr } from "../../core/dom.js";
 import { icon } from "../../lib/icons.js";
 import { shake } from "../../kit/shake.js";
 import { setTip } from "../../kit/tip.js";
@@ -40,7 +40,7 @@ export function createPortField({ ctx, id, value = "", busy = "", original = 0, 
     class: "s3-inp",
     inputmode: "numeric",
     value: raw,
-    "aria-label": "端口配置",
+    "aria-label": tr("create.port.aria", "端口配置"),
     oninput: () => {
       raw = input.value.trim();
       busy = "";
@@ -54,7 +54,7 @@ export function createPortField({ ctx, id, value = "", busy = "", original = 0, 
   const mark = h("label", { class: "s3-ist", for: id });
   const note = h("div", { class: "s3-fld-note" });
   const el = h("div", { class: "s3-fld s3-g-port" },
-    h("label", { class: "s3-fld-lb", for: id, text: "端口配置" }),
+    h("label", { class: "s3-fld-lb", for: id, text: tr("create.port.label", "端口配置") }),
     h("div", { class: "s3-iwrap" }, input, mark),
     note,
   );
@@ -65,13 +65,13 @@ export function createPortField({ ctx, id, value = "", busy = "", original = 0, 
   function paint() {
     const n = validPortNum(raw);
     const own = n ? ownerOf(n) : null;
-    const clash = own ? `与「${own.name}」端口相同，不能同时运行` : taken;
+    const clash = own ? tr("create.port.shared", "与「{name}」端口相同，不能同时运行", { name: own.name }) : taken;
     const bad = !n || !!busy;
     input.classList.toggle("is-bad", bad);
     mark.className = "s3-ist" + (bad ? " is-bad" : clash || (original > 0 && n !== original) ? " is-chg" : "");
     if (!n) {
-      mark.textContent = "1～65535";
-      setTip(mark, "请输入 1～65535 的整数");
+      mark.textContent = tr("create.port.range", "1～65535");
+      setTip(mark, tr("create.port.invalid", "请输入 1～65535 的整数"));
     } else if (busy || clash) {
       mark.innerHTML = icon("warn");
       setTip(mark, "");
@@ -80,7 +80,7 @@ export function createPortField({ ctx, id, value = "", busy = "", original = 0, 
       setTip(mark, `端口已从原配置 ${original} 改为 ${n}`);
     } else {
       mark.innerHTML = icon("check");
-      setTip(mark, "端口可用");
+      setTip(mark, tr("create.port.available", "端口可用"));
     }
     note.textContent = !n ? "" : busy || clash || (hint && hint(n)) || "";
     setTip(note, note.textContent); // 框窄、服务器名又长时只显示三行，全文在悬停里
@@ -95,7 +95,11 @@ export function createPortField({ ctx, id, value = "", busy = "", original = 0, 
       if (my !== seq) return;
       const tcp = res && res.tcp;
       const who = tcp && tcp.free === false ? (tcp.owners || [])[0] || {} : null;
-      taken = !who ? "" : who.instance ? `端口 ${n} 已被「${who.instance}」占用` : who.process ? `端口 ${n} 已被 ${who.process} 占用` : `端口 ${n} 已被占用`;
+      const port = String(n);
+      if (!who) taken = "";
+      else if (who.instance) taken = tr("create.port.server", "端口 {port} 已被「{owner}」占用", { port, owner: who.instance });
+      else if (who.process) taken = tr("create.port.process", "端口 {port} 已被 {process} 占用", { port, process: who.process });
+      else taken = tr("create.port.occupied", "端口 {port} 已被占用", { port });
       paint();
     }).catch(e => { if (!isLeft(e)) { /* 查不到就不提醒 */ } });
   }

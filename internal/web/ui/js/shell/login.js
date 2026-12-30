@@ -3,7 +3,7 @@
 // 下面「访问密码」和输入框，输入框下一行淡字说在哪设置；只有「登录」一颗键，Esc、点遮罩都关不掉。
 
 import { getAuthMeta, markLoggedIn, setCSRFToken, setToken, syncAuthMeta } from "../core/api.js";
-import { h, languagePicker, msgText, tr } from "../core/dom.js";
+import { h, language, languagePicker, msgText, tr } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
 import { createField } from "../kit/field.js";
 import { formDialog } from "../kit/form-dialog.js";
@@ -13,7 +13,8 @@ let pending = null;
 let dlg = null; // 开着的那个登录框（formDialog 的 api）
 
 function loginFailure(res, body) {
-  const reason = msgText(body?.hintMsg, body?.hint) || msgText(body?.errorMsg, body?.error);
+  const own = body?.hint && !body.hintMsg ? language?.fixedText(body.errorMsg) : "";
+  const reason = own || msgText(body?.hintMsg, body?.hint) || msgText(body?.errorMsg, body?.error);
   if (reason) return reason;
   if (res.status !== 429) return tr("login.failed", "登录失败（HTTP {status}）", { status: String(res.status) });
   const raw = res.headers?.get("Retry-After");
@@ -41,13 +42,14 @@ export function openLogin({ onSuccess } = {}) {
 
   const headless = isHeadlessEnv();
   const note = headless
-    ? tr("login.terminalHint", "可在服务器终端执行 minedeck passwd 设置或重置密码")
+    ? tr("login.terminalHint", "可在服务器终端执行 sudo minedeck passwd 设置或重置密码")
     : tr("login.hostHint", "在主机的「设置 → 手机远程管理」里设置");
+  let passwordLogin = getAuthMeta().passwordLogin !== false;
   const pwField = createField({
     label: tr("login.password", "访问密码"),
     type: "password",
     autocomplete: "current-password",
-    note,
+    note: headless && !passwordLogin ? "" : note,
     validate: v => (v ? "" : tr("login.placeholder", "请输入访问密码")),
   });
 
@@ -83,8 +85,12 @@ export function openLogin({ onSuccess } = {}) {
         return false;
       }
 
-      // 无界面版回 403 是现在不能用密码登录（仅限本机访问、没设密码），该怎么办写在报错里：下面那句说的是改密码，会和它矛盾，收起来
-      if (headless) pwField.setNote(res.status === 403 ? "" : note);
+      // 登录框打开后主机也可能更改设置。403 的处理办法在报错里，密码错误时再提示重置命令。
+      if (headless) {
+        if (res.status === 403) passwordLogin = false;
+        if (res.status === 401) passwordLogin = j?.passwordLogin !== false;
+        pwField.setNote(passwordLogin ? note : "");
+      }
 
       if (res.status === 401) {
         pwField.setError(msgText(j?.errorMsg, j?.error) || tr("login.incorrect", "密码错误"));

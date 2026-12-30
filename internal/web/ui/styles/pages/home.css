@@ -89,6 +89,8 @@
   cursor: pointer;
   transition: background-color var(--dur-hover) var(--ease-std);
 }
+/* 外语译文里图标前后已有空格，德文后面直接跟逗号。再加外边距，逗号会离开图标。 */
+html:not(:lang(zh)) .hm-hero-plus { margin: 0; }
 .hm-hero-plus:hover,
 .hm-hero-plus:active { background: var(--accent-solid-hov); }
 .hm-hero-plus .ico { width: 12px; height: 12px; }
@@ -959,6 +961,7 @@ html:not([data-narrow]) .hm-lc-nm.is-long { line-height: var(--lh-text); }
   background: var(--nrow-bg);
 }
 .hm-nrow-m { flex: 1; min-width: 0; }
+.hm-task-actions { display: contents; }
 .hm-nrow-t {
   font-size: var(--fs-text);
   line-height: var(--lh-text);
@@ -1039,6 +1042,30 @@ html:not([data-narrow]) .hm-lc-nm.is-long { line-height: var(--lh-text); }
   transition: transform var(--dur-slide) var(--ease-slide);
 }
 .hm-nfold.is-open .ico { transform: rotate(180deg); }
+
+/* 保留中文原来的布局。其他语言的操作、状态与删除后果放不下时，按内容增高。 */
+html:not(:lang(zh)) .hm-nfold {
+  min-height: var(--h-pill);
+  height: auto;
+  padding-block: var(--sp-6);
+}
+html:not(:lang(zh)) .hm-ncol-h {
+  min-height: var(--lh-text);
+  height: auto;
+}
+html:not(:lang(zh)) :is(.hm-nrow-s, .hm-nrow-t:not([data-tip])) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* 任务操作一起换行，避免较长的按钮把状态挤成逐字换行。 */
+html:not(:lang(zh)) .hm-ncol-tasks .hm-nrow { flex-wrap: wrap; }
+html:not(:lang(zh)) .hm-ncol-tasks .hm-nrow-m { flex-basis: 12em; }
+html:not(:lang(zh)) .hm-task-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-inline-start: auto;
+}
 
 /* ================= 赞赏浮层与收款码大图 ================= */
 .hm-spm,
@@ -1261,6 +1288,25 @@ html[data-narrow] .hm-find-clear { width: 34px; height: 34px; }
 
 html[data-narrow] .hm-ntc { position: static; order: -1; max-width: 100%; height: var(--h-btn); transform: none; }
 
+html[data-narrow]:not(:lang(zh)) .hm-ntc {
+  min-height: var(--h-btn);
+  height: auto;
+  padding-block: var(--sp-6);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* 空首页没有页头。将提示放在正文前，避免下方的浮层超出屏幕。 */
+html[data-narrow]:not(:lang(zh)) .hm-page:has(.hm-ntc.is-empty-pos:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: var(--sp-16);
+}
+html[data-narrow]:not(:lang(zh)) .hm-page:has(.hm-ntc.is-empty-pos:not([hidden])) .hm-hero {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
 html[data-narrow] .hm-sec { flex-wrap: wrap; }
 html[data-narrow] .hm-sec h2 { white-space: nowrap; }
 html[data-narrow] .hm-seg-ic { display: none; }
@@ -1275,7 +1321,12 @@ html[data-narrow] .hm-pin,
 html[data-narrow] .hm-more,
 html[data-narrow] .hm-rc .hm-pin { width: var(--h-chip); height: var(--h-chip); }
 html[data-narrow] .hm-warn-badge { position: relative; height: 24px; }
-html[data-narrow] .hm-warn-badge::before { content: ""; position: absolute; inset: -8px; }
+html[data-narrow] .hm-warn-badge::before { content: ""; position: absolute; inset: calc(0px - var(--sp-8)); }
+/* 几个告警挨着时，相邻的一侧各占间距的一半，点击区不重叠。 */
+html[data-narrow] .hm-warn-badge + .hm-warn-badge::before { left: calc(var(--sp-6) / -2); }
+html[data-narrow] .hm-warn-badge:has(+ .hm-warn-badge)::before { right: calc(var(--sp-6) / -2); }
+/* 名称也是链接，间距比点击区伸出的宽度小。外语界面里这一侧只伸到名称边上。 */
+html[data-narrow]:not(:lang(zh)) .hm-lc-nm + .hm-warn-badge::before { left: calc(0px - var(--sp-6)); }
 
 html[data-narrow] .hm-rest-car > .hm-rest {
   grid-template: none;

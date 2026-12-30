@@ -373,9 +373,7 @@ func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) b
 	set := func() error {
 		i.procMu.Lock()
 		defer i.procMu.Unlock()
-		i.JavaMajor, i.JavaPath = staged.JavaMajor, staged.JavaPath
-		if err := m.saveInstance(i); err != nil {
-			i.JavaMajor, i.JavaPath = oldMajor, oldPath // 没存上：内存里也放回去，免得现在是新的、重开又变回旧的
+		if err := m.saveJavaLocked(i, staged.JavaMajor, staged.JavaPath); err != nil {
 			return err
 		}
 		saved = true

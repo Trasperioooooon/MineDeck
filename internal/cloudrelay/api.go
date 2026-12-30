@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 )
 
 // apiTransport 是桌面中转口和原生客户端共用的请求层。地址和认证方式在创建时固定。
@@ -33,7 +34,7 @@ func (r *apiTransport) roundTrip(req *http.Request, unauthorized func()) (*http.
 	}
 
 	// 不跟随跳转。日志流可能很久才结束，收齐响应头就处理会话变化。
-	res, err := r.transport.RoundTrip(req)
+	res, err := r.transportFor(req).RoundTrip(req)
 	if err != nil {
 		return nil, err
 	}
@@ -43,6 +44,19 @@ func (r *apiTransport) roundTrip(req *http.Request, unauthorized func()) (*http.
 		r.unauthorized.Do(unauthorized)
 	}
 	return res, nil
+}
+
+func (r *apiTransport) transportFor(req *http.Request) *http.Transport {
+	tr := r.transport
+	// 应用更新最多等 40 秒停服。预下载状态失效时，兼容流程还会在线检查、
+	// 下载（最长 10 分钟）并解压。仅此请求延长等待，原生客户端的时限仍由调用方管理。
+	const updateWait = 15 * time.Minute
+	if req.Method == http.MethodPost && req.URL.Path == "/api/update/apply" && tr.ResponseHeaderTimeout > 0 && tr.ResponseHeaderTimeout < updateWait {
+		tr = tr.Clone()
+		tr.ResponseHeaderTimeout = updateWait
+		tr.DisableKeepAlives = true
+	}
+	return tr
 }
 
 // API 只向建立连接时选择的服务器发请求，不监听本地端口。

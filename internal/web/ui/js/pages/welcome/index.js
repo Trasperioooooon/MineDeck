@@ -18,12 +18,13 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
-import { configBrokenText } from "../../parts/config-broken.js";
+import { configBrokenLine } from "../../parts/config-broken.js";
 import * as defender from "../../parts/defender.js";
 
 export const styles = ["pages/welcome.css"];
 
-export const packs = ["welcome"];
+// 设置文件损坏的悬停说明与首页共用，它的文字在首页词包里。
+export const packs = ["welcome", "home"];
 
 // 仅由页面创建段落、列表和强调节点。词包不能提供 HTML。
 function terms() {
@@ -376,11 +377,11 @@ export function mountWelcome({ el, info, onDone, df = false, labelShell, choices
         ),
       );
       // config.json 读不出来、照默认设置运行时（所以才又出了这一页）：两格下面一行说一句，横跨两列（草图 welcome.js 的 CFGB）
-      const cb = configBrokenText(info && info.configBroken, "k-mono");
+      const cb = configBrokenLine(info && info.configBroken, "k-mono");
       if (cb) {
         fieldsCol.append(h("div", { class: "wl-nt is-warn wl-cfg", "data-tip": cb.tip },
           h("span", { html: icon("warn") }).firstElementChild,
-          h("span", { html: `${cb.head}；${cb.sub}` }),
+          h("span", null, cb.nodes),
         ));
       }
     }

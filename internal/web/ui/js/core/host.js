@@ -113,17 +113,38 @@ export function ready() {
   requestAnimationFrame(() => requestAnimationFrame(() => call("hostReady")));
 }
 
+// 新外层确认支持整窗刷新以前，保留旧版的页内刷新确认。
+let windowRefresh = false;
+let syncUnsaved = null;
+if (isEmbed) addEventListener("message", e => {
+  if (e.source === window.parent && e.data?.type === "minedeck:refresh-ready") windowRefresh = true;
+});
+
+export function requestWindowRefresh(revealOnly) {
+  if (!isEmbed || !windowRefresh) return false;
+  // 与定时上报共用计数，先同步最后一次改动（包括刚改回原值），再交给外层。
+  syncUnsaved?.();
+  tellParent({ type: "minedeck:refresh", revealOnly });
+  return true;
+}
+
 let heldTold = null; // 最近一次告诉宿主的，还没告诉过是 null
 /**
  * 告诉宿主有没有离开就会中断的事（文件管理正在上传）：没有服务器在运行时关窗口、从托盘退出，宿主本来直接就退了，有的话它才先来问。
  * 嵌入模式里告诉外层页面：它收起这个框以前据此决定要不要先问用户（shell/cloud.js 的 askFrame）。
  * 只说有没有，变了才说；页面一加载先说一次没有（main.js），上一次页面留下的不算数。浏览器里什么都不做。
  */
-export function reportHeld(on) {
+export function reportHeld(on, stay = false) {
   if (heldTold === !!on) return;
+  const initial = heldTold === null;
   heldTold = !!on;
   if (isWindow) call("hostPageHeld", heldTold);
-  else if (isEmbed) tellParent({ type: "minedeck:held", on: heldTold });
+  else if (isEmbed) {
+    const msg = { type: "minedeck:held", on: heldTold };
+    if (initial) msg.refresh = true;
+    else if (!on) msg.failed = stay;
+    tellParent(msg);
+  }
 }
 
 /**
@@ -141,6 +162,7 @@ export function watchUnsaved(count) {
     told = n;
     tellParent({ type: "minedeck:unsaved", count: n });
   };
+  syncUnsaved = look;
   look();
   setInterval(look, 1000);
   addEventListener("blur", look);
@@ -210,7 +232,7 @@ export function onDownloadDone(fn) {
 }
 
 // 交给宿主的是浏览器整理过的绝对地址；不是别的网站的 http / https 地址时给空串
-const externalURL = href => {
+export const externalURL = href => {
   let u;
   try { u = new URL(href, location.href); } catch { return ""; }
   return (u.protocol === "http:" || u.protocol === "https:") && u.origin !== location.origin ? u.href : "";

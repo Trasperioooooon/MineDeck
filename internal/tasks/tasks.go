@@ -604,7 +604,7 @@ func (t *Task) Fail(err error) {
 	t.err = err.Error()
 	t.errHint = errhint.FromError(err)
 	t.errorMsg = msg.FromError(err)
-	t.errHintMsg = msg.Hint(err, t.errHint)
+	t.errHintMsg = errhint.MessageFor(err, t.errHint)
 	t.appendMessage(msg.Sprintf("install.retry.failure", msg.Args{"error": msg.Cause(err)}, "❌ %s", t.err))
 	shouldPersist := t.retry != nil && t.retry.Persist
 	t.mu.Unlock()

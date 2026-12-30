@@ -137,7 +137,7 @@ type ToolItem struct {
 	Title    string          `json:"title,omitempty"`
 	Level    string          `json:"level,omitempty"` // R / S / W / D
 	Args     json.RawMessage `json:"args,omitempty"`
-	Status   string          `json:"status"` // running / done / error / skipped / pending（等确认）/ confirmed / failed / rejected / expired / invalid / canceled
+	Status   string          `json:"status"` // running / done / error / skipped / pending（等确认）/ confirmed / failed / rejected / expired / invalid / canceled / unknown
 	Error    string          `json:"error,omitempty"`
 	Sent     string          `json:"sent,omitempty"` // 交还给 AI 的内容（脱敏、截断后）
 	Proposal *ProposalView   `json:"proposal,omitempty"`
@@ -198,11 +198,11 @@ type Wait struct {
 	Confirmed     bool                     `json:"confirmed,omitempty"`     // 本批有提案经人确认并执行（包括执行失败）
 	ResponseBytes int64                    `json:"responseBytes,omitempty"` // 同一轮跨确认卡片的回复额度
 	resumePending bool                     // 最后一张卡片在后台准备暂停时已处理
-	executing     map[string]bool          // 已确认、尚无结局的操作，只在当前进程内有效
+	Executing     map[string]bool          `json:"executing,omitempty"` // 已确认、尚无结局的操作
 }
 
 func (w *Wait) waiting() bool {
-	return w != nil && len(w.Results)+len(w.executing) < len(w.Calls)
+	return w != nil && len(w.Results)+len(w.Executing) < len(w.Calls)
 }
 
 // 同批调用全部收齐后才换额度，避免快速确认给本批余下的调用追加额度。
@@ -703,7 +703,7 @@ func (sess *Session) slim(it *Item) *Item {
 			if t.Proposal != nil {
 				p := *t.Proposal // 快照发出后，用户可能已经处理卡片并改了结局
 				tc.Proposal = &p
-				if tc.Status == "pending" && sess.Wait != nil && sess.Wait.executing[p.ID] {
+				if tc.Status == "pending" && sess.Wait != nil && sess.Wait.Executing[p.ID] {
 					tc.Status = "running"
 				}
 			}
@@ -802,7 +802,7 @@ func (s *Service) saveLocked(sess *Session) error {
 }
 
 // loadAll 读回保存的会话。读不懂的文件跳过（不删，留给人看）。程序重启过，没处理的提案已经不在了：
-// 读回时把它们记成过期。
+// 读回时仅未确认的提案记为过期，已确认而没有结局的保留为结果未知。
 func (s *Service) loadAll() {
 	ents, err := os.ReadDir(s.dir)
 	if err != nil {
@@ -846,7 +846,9 @@ func loadSession(path string) (*Session, error) {
 	return sess, nil
 }
 
-// interruptedText 工具执行到一半程序退出了，交还给 AI 的说明。
+// 没有收到结果时，已确认的写操作可能已经生效。
+const interruptedProposalText = "用户已确认该操作，但程序重新打开前未收到执行结果，操作可能已经执行，不能当作未执行。请先核实当前状态后再操作。"
+
 const interruptedText = "程序重启过，这次调用中断了，没有拿到结果。需要的话请重新查看最新情况。"
 
 // settleRestart 程序重启过：操作层的提案都不在了，执行到一半的工具（多半是在等后台任务）也断了。给它们补上结果，
@@ -865,10 +867,20 @@ func (sess *Session) settleRestart() {
 	}
 	for pid, callID := range w.Props {
 		if _, ok := w.Results[callID]; !ok {
-			w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: outcomeText(string(ops.OutExpired), "")}
-			setOutcome(sess, pid, string(ops.OutExpired), "", "", "程序重启过，这张确认卡片已失效")
+			out, detail := string(ops.OutExpired), "程序重启过，这张确认卡片已失效"
+			text := outcomeText(out, "")
+			if w.Executing[pid] {
+				// 同批可能还有读取或引导卡。处理完它们后应能继续核实操作结果。
+				w.Confirmed = true
+				out, detail, text = "unknown", "", interruptedProposalText
+			}
+			w.Results[callID] = ai.ToolResult{ID: callID, IsError: true, Content: text}
+			if it := setOutcome(sess, pid, out, "", "", detail); it != nil {
+				setSent(it, callID, text)
+			}
 		}
 	}
+	w.Executing = nil
 	pending := map[string]bool{}
 	for _, pr := range w.Reads {
 		pending[pr.CallID] = true
