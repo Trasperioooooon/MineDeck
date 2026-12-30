@@ -1,0 +1,160 @@
+package catalog
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"minedeck/internal/inst"
+	"minedeck/internal/msg"
+	"minedeck/internal/ops"
+	"minedeck/internal/serverprops"
+)
+
+// 白名单开关有两处：server.properties 的 white-list 由服务器启动时读取，已经启动的服务器收到 whitelist on / off 才改变。
+// 两处由一次操作改完。原来由界面先后发两个请求，中间登录失效、断网或命令失败时，文件改了而服务器没有收到命令。
+
+type whitelistArgs struct {
+	Inst string `json:"inst"`
+	On   bool   `json:"on"`
+}
+
+// whitelistResult instance.whitelist.set 的结果。
+type whitelistResult struct {
+	On bool `json:"on"` // 写进 server.properties 的值
+	// Sent 命令是否已写进服务器进程的控制台。没有进程时为 false，文件已经写好，下次启动按它生效。
+	// 写进控制台不等于已经执行：启动中的服务器在启动完成时执行，正在停止的可能不再执行。
+	Sent bool `json:"sent"`
+}
+
+// lockWhitelist 这台服务器的白名单开关同时只让一个操作改。写文件和发命令是两步，不排队时两个操作可能交错：
+// 甲写开、乙写关、乙发 off、甲发 on，结果文件是关、服务器是开。
+func (c *cat) lockWhitelist(ctx context.Context, i *inst.Instance) (func(), error) {
+	return inst.LockKeyContext(ctx, "whitelist|"+i.Name)
+}
+
+// isNotRunning 发命令时没有服务器进程。
+func isNotRunning(err error) bool {
+	m := msg.FromError(err)
+	return m != nil && m.ID == "start.notRunning"
+}
+
+func whitelistCommand(on bool) string {
+	if on {
+		return "whitelist on"
+	}
+	return "whitelist off"
+}
+
+// setWhitelist 把白名单开关改成 on：先写 server.properties，再把命令写进服务器进程的控制台。
+//
+// 先写文件再发命令：写完以后才启动的进程读到的是新值；这时已经存在的进程，无论读没读过配置，都会收到命令。
+// 启动中的进程也发：服务器把启动期间收到的控制台命令留到启动完成时执行。
+//
+// 成功表示文件已经写好，并且没有进程，或者命令已经写进它的控制台。
+// 进程在而命令没有写进去时，服务器仍按原来的开关运行，这里把文件改回原值再报错：界面按文件显示，不改回就显示成已经切换。
+func (c *cat) setWhitelist(ctx context.Context, caller ops.Caller, i *inst.Instance, on bool) (whitelistResult, error) {
+	// 等锁时请求断开就放弃，这时什么都还没改
+	unlock, err := c.lockWhitelist(ctx, i)
+	if err != nil {
+		return whitelistResult{}, err
+	}
+	defer unlock()
+	// 拿到锁以后做到底，不随请求断开而停：写了文件、还没发命令就停下，正是要避免的结果
+	ctx = context.WithoutCancel(ctx)
+	// 从写文件到可能的改回一直登记着，换地图不能在中间占位
+	release, err := c.Mgr.UseWorldMessage(i, msg.New("start.saving", nil, "保存设置"))
+	if err != nil {
+		return whitelistResult{}, err
+	}
+	defer release()
+
+	var old string
+	var had bool
+	write := []serverprops.KV{{Key: "white-list", Value: onOffProp(on)}}
+	if err := c.setProps(ctx, caller, i, write, func(p *serverprops.Props) { old, had = p.Get("white-list") }); err != nil {
+		return whitelistResult{}, err
+	}
+	res := whitelistResult{On: on}
+	sendErr := c.Mgr.Command(i.Name, whitelistCommand(on))
+	if sendErr == nil {
+		res.Sent = true
+		return res, nil
+	}
+	if isNotRunning(sendErr) {
+		return res, nil
+	}
+	restore := inst.UpdatePropsContext(ctx, i.PropsPath(), func(p *serverprops.Props) error {
+		if had {
+			p.Set("white-list", old)
+		} else {
+			p.Delete("white-list")
+		}
+		return nil
+	})
+	if restore != nil {
+		// 两处都失败：文件里已经是新值。两条原因一并交回，调用方重新读取后按文件显示
+		return whitelistResult{}, errors.Join(sendErr, restore)
+	}
+	return whitelistResult{}, sendErr
+}
+
+func (c *cat) whitelistOps() {
+	c.reg.Register(&ops.Op{
+		Name: "instance.whitelist.set", Title: "切换白名单开关", Level: ops.Write,
+		Desc: "开启或关闭实例的白名单。一次完成两处：写 server.properties 的 white-list，并向服务器进程的控制台发 whitelist on 或 whitelist off。" +
+			"结果里 on 是写进文件的值；sent 为 true 表示命令已发给服务器进程（启动中的实例在启动完成时执行），为 false 表示实例没有运行，下次启动生效。" +
+			"实例在运行而命令没有发出时，文件改回原值并报错。",
+		Params: withInst(map[string]*ops.Schema{"on": ops.Boolean("true 开启，false 关闭")}, "on"),
+		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {
+			p, err := bind[whitelistArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			i, pre, err := c.statusPre(p.Inst)
+			if err != nil {
+				return nil, err
+			}
+			write := []serverprops.KV{{Key: "white-list", Value: onOffProp(p.On)}}
+			if err := checkPropsUpdateGuard(c, caller, i, write); err != nil {
+				return nil, err
+			}
+			props, err := serverprops.LoadProps(i.PropsPath())
+			if err != nil {
+				return nil, ops.Wrap(500, err)
+			}
+			summary := "关闭「%s」的白名单"
+			if p.On {
+				summary = "开启「%s」的白名单"
+			}
+			plan := &ops.Plan{Summary: fmt.Sprintf(summary, p.Inst), Pre: pre}
+			if old, ok := props.Get("white-list"); !ok || old != onOffProp(p.On) {
+				plan.Changes = []ops.Change{{What: "white-list", Before: old, After: onOffProp(p.On)}}
+			}
+			return plan, nil
+		},
+		Run: func(ctx context.Context, caller ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[whitelistArgs](a)
+			if err != nil {
+				return nil, err
+			}
+			i, err := c.get(p.Inst)
+			if err != nil {
+				return nil, err
+			}
+			res, err := c.setWhitelist(ctx, caller, i, p.On)
+			if err != nil {
+				return nil, err
+			}
+			return res, nil
+		},
+	})
+}
+
+// onOffProp server.properties 里布尔项的写法。
+func onOffProp(on bool) string {
+	if on {
+		return "true"
+	}
+	return "false"
+}

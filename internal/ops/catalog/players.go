@@ -80,4 +80,5 @@ func (c *cat) playerOps() {
 			},
 		})
 	}
+	c.whitelistOps()
 }

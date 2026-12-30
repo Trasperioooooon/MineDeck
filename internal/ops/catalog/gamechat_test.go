@@ -44,13 +44,28 @@ func TestMain(m *testing.M) {
 
 // fakeServer 假的服务器进程：照 NeoForge 的格式打几行日志；标准输入收到的每一行原样（字节不变）记进 MINEDECK_FAKE_STDIN
 // 指的文件；收到「fake-chat 名字 话」就打印一行这个人的聊天（测试借它在游戏里说话）；「weather clear」回一行执行结果；「stop」退出。
+//
+// MINEDECK_FAKE_STARTING 为 1 时先不打启动完成的那几行，停在「启动中」，标准输入收到 fake-done 才打。
+// MINEDECK_FAKE_DEAF 为 1 时启动完成后关掉标准输入、进程留着：扮演还在运行、命令却写不进去的服务器。
 func fakeServer() {
 	logf := func(logger, body string) {
 		fmt.Printf("[20:15:00] [Server thread/INFO] [%s]: %s\n", logger, body)
 	}
-	logf("minecraft/DedicatedServer", `Done (1.000s)! For help, type "help"`)
-	logf("minecraft/PlayerList", "Steve[/127.0.0.1:51234] logged in with entity id 112 at (8.5, 64.0, 8.5)")
-	logf("minecraft/MinecraftServer", "Steve joined the game")
+	ready := func() {
+		logf("minecraft/DedicatedServer", `Done (1.000s)! For help, type "help"`)
+		logf("minecraft/PlayerList", "Steve[/127.0.0.1:51234] logged in with entity id 112 at (8.5, 64.0, 8.5)")
+		logf("minecraft/MinecraftServer", "Steve joined the game")
+	}
+	starting := os.Getenv("MINEDECK_FAKE_STARTING") == "1"
+	if !starting {
+		ready()
+	}
+	if os.Getenv("MINEDECK_FAKE_DEAF") == "1" {
+		_ = os.Stdin.Close()
+		logf("minecraft/MinecraftServer", fakeDeafLine)
+		time.Sleep(time.Minute)
+		return
+	}
 	f, err := os.OpenFile(os.Getenv("MINEDECK_FAKE_STDIN"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		os.Exit(3)
@@ -69,12 +84,18 @@ func fakeServer() {
 			logf("minecraft/MinecraftServer", "[Not Secure] <"+name+"> "+msg)
 		case s == "weather clear":
 			logf("minecraft/MinecraftServer", "Set the weather to clear")
+		case s == "fake-done" && starting:
+			starting = false
+			ready()
 		case s == "stop":
 			logf("minecraft/MinecraftServer", "Stopping server")
 			return
 		}
 	}
 }
+
+// fakeDeafLine 假服务器关掉标准输入以后打的一行，测试等到它再发命令。
+const fakeDeafLine = "fake server closed its stdin"
 
 // ---------- 假的 AI 服务（OpenAI 兼容，流式） ----------
 

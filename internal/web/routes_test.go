@@ -323,6 +323,13 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		{"POST", ip + "/players", `{"action":"whitelist-add","player":"Steve"}`, 200, "", nil},
 		{"POST", ip + "/players", `{"action":"fly","player":"Steve"}`, 400, "未知操作: fly", nil},
 		{"POST", ip + "/players", `{"action":"op","player":"bad name"}`, 400, "玩家名不合法", nil},
+		// 白名单开关：写文件和通知服务器由后端一次完成。没给 on 不当成关；局域网设备和加减白名单一样可以操作
+		{"PUT", ip + "/whitelist", `{"on":true}`, 200, "", nil},
+		{"PUT", ip + "/whitelist", `{"on":false}`, 200, "", []reqOpt{fromLAN}},
+		{"PUT", ip + "/whitelist", `{}`, 400, "", nil},
+		{"PUT", ip + "/whitelist", `{"on":"yes"}`, 400, "", nil},
+		{"PUT", ip + "/whitelist", `{"on":true}`, 401, "需要登录", []reqOpt{fromLAN, noToken}},
+		{"PUT", "/api/instances/nope/whitelist", `{"on":true}`, 404, "服务器「nope」不存在", nil},
 		{"GET", ip + "/policies", "", 200, "", nil},
 		{"PUT", ip + "/policies", `{"crashRestart":true,"schedules":[{"type":"backup","at":"04:00"}]}`, 200, "", nil},
 		{"PUT", ip + "/policies", `{"schedules":[{"type":"dance","at":"04:00"}]}`, 400, "未知任务类型: dance", nil},
@@ -427,8 +434,8 @@ func TestRoutesKeepPathsAndSemantics(t *testing.T) {
 		t.Errorf("GET /bg/x.png：HTTP %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	seen["GET "+pattern("/bg/x.png")] = true
-	if n := len(seen); n != 47+1+9+2+1+3+1+1 { // 47 个旧接口 + /api/ops/log + 9 个 /api/ai/* + 接管已有服务器的 2 个 /api/adopt* + 导入待决处置 + 卸载便携 Java 和没建完文件夹的查看、删除 + 后台任务列表 + 关掉 MCDR 提示
-		t.Errorf("覆盖了 %d 个接口，应为 65", n)
+	if n := len(seen); n != 47+1+9+2+1+3+1+1+1 { // 47 个旧接口 + /api/ops/log + 9 个 /api/ai/* + 接管已有服务器的 2 个 /api/adopt* + 导入待决处置 + 卸载便携 Java 和没建完文件夹的查看、删除 + 后台任务列表 + 关掉 MCDR 提示 + 白名单开关
+		t.Errorf("覆盖了 %d 个接口，应为 66", n)
 	}
 	if d := e.dials.list(); len(d) != 0 {
 		t.Errorf("只配了 Ollama，不该有任何对外连接：%v", d)

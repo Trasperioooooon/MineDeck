@@ -3,6 +3,40 @@
 
 const instUrl = (name, tail = "players") => `#/inst/${encodeURIComponent(name)}/${tail}`;
 
+// 白名单开关。界面：开没开、栏里的名单淡没淡；后端：开关的值、服务器依次收到的命令
+const RUN = "生存服 · 朋友";
+const WL = '[data-pl-col="wl"] .k-sw';
+const ON = [true, false], OFF = [false, true];
+const wlShown = page => page.evaluate(s => [document.querySelector(s).getAttribute("aria-checked") === "true", document.querySelector('[data-pl-col="wl"]').classList.contains("is-wl-off")], WL);
+const wlInst = t => t.mock.state.instances.find(i => i.name === RUN);
+const wlBack = t => [wlInst(t).whitelistOn, t.mock.state.commands.map(c => c.cmd)];
+const errToasts = page => page.locator("#toasts .k-toast.is-err .k-toast-msg").allTextContents();
+const holdSave = (page, wait) => page.route("**/whitelist", async route => { await wait(); return route.continue(); });
+const goTab = async (page, tab, seen) => { await page.click(`.in-snav .in-tab[data-tab="${tab}"]`); await page.waitForSelector(seen); };
+// 打开玩家页，白名单关着。页面为白名单开关发的请求按先后记下：asked 是发出去的，done 是回答已经回来的。
+// 「set true」是新接口；「file」「command …」是原来分两次发的写文件和发命令，现在不该再出现
+async function openWhitelist(t, status = "running") {
+  await t.state({ stage4: { active: true }, inst: { name: RUN, status, whitelistOn: false }, commands: [], whitelistPuts: [] });
+  const page = await t.open(instUrl(RUN));
+  await page.waitForSelector(WL);
+  const asked = [], done = [];
+  const note = (r, list) => {
+    const path = new URL(r.url()).pathname;
+    if (r.method() === "PUT" && path.endsWith("/whitelist")) list.push("set " + r.postDataJSON().on);
+    if (r.method() === "PUT" && path.endsWith("/properties")) list.push("file");
+    if (r.method() === "POST" && path.endsWith("/command")) list.push("command " + r.postDataJSON().cmd);
+  };
+  page.on("request", r => note(r, asked));
+  page.on("response", r => note(r.request(), done));
+  return { page, asked, done };
+}
+// 做一件事，等它引出的那个回答回来、页面处理完
+async function answered(page, tail, act) {
+  const [r] = await Promise.all([page.waitForResponse(x => new URL(x.url()).pathname.endsWith(tail)), act()]);
+  await r.finished();
+  await page.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok))));
+}
+
 module.exports = {
   "四栏顺序、在线玩家操作（王冠 OP/deop、踢出确认、封禁确认）与离线加删": async t => {
     await t.state({
@@ -57,26 +91,18 @@ module.exports = {
     t.eq(t.mock.state.stage4.lastPlayerOp, { inst: "生存服 · 朋友", action: "whitelist-add", player: "NewPlayer_1" }, "发送 whitelist-add");
   },
 
-  "白名单开关同步 properties 与运行中 whitelist 命令，离线服可编辑名单": async t => {
-    await t.state({
-      stage4: { active: true },
-      inst: { name: "生存服 · 朋友", whitelistOn: false },
-    });
-    const page = await t.open(instUrl("生存服 · 朋友"));
-    await page.waitForSelector(".pl");
-
-    // 初始关闭：白名单栏带 is-wl-off
-    t.ok(await page.evaluate(() => document.querySelector('[data-pl-col="wl"]').classList.contains("is-wl-off")), "白名单关闭时栏体变淡");
-
-    // 切换开启：写 white-list=true 并向运行中服务器发 whitelist on
-    await page.click('[data-pl-col="wl"] .k-sw');
-    await t.until(() => t.mock.state.lastPropsPut && t.mock.state.lastPropsPut.pairs.some(p => p.key === "white-list" && p.value === "true"), "白名单写入 server.properties");
-    await t.until(() => (t.mock.state.commands || []).some(c => c.cmd === "whitelist on"), "运行中发送 whitelist on");
-    t.ok(await page.evaluate(() => !document.querySelector('[data-pl-col="wl"]').classList.contains("is-wl-off")), "开启后恢复不淡");
+  "白名单开关：只发一个请求，写文件和通知服务器由后端完成；启动中的同样发命令，停着的不发；离线服可编辑名单": async t => {
+    for (const [status, cmds] of [["running", ["whitelist on"]], ["starting", ["whitelist on"]], ["stopped", []]]) {
+      const { page, asked } = await openWhitelist(t, status);
+      t.eq(await wlShown(page), OFF, `${status}：初始关闭，栏体变淡`);
+      await answered(page, "/players", () => page.click(WL));
+      t.eq([asked, t.mock.state.whitelistPuts, wlBack(t), await wlShown(page)], [["set true"], [{ inst: RUN, on: true }], [true, cmds], ON],
+        `${status}：页面只发新接口这一个请求，不再自己写文件、发命令`);
+    }
 
     // 停服（机械动力整合包）：在线栏显示「暂无玩家在线」，仍可直接添加白名单与封禁确认（B4-05/06）
-    await page.evaluate(h => { location.hash = h; }, instUrl("机械动力整合包"));
-    await t.until(async () => (await page.textContent(".in-nm")) === "机械动力整合包", "切到停服实例");
+    const page = await t.open(instUrl("机械动力整合包"));
+    await t.until(async () => (await page.textContent(".in-nm")) === "机械动力整合包", "打开停服实例");
     await page.waitForSelector(".pl");
     t.ok(await page.evaluate(() => document.querySelector('[data-pl-lw="online"]').classList.contains("is-none")), "停服时无在线玩家");
     await page.fill('[data-pl-col="wl"] .pl-add input', "OfflineHero");
@@ -84,29 +110,96 @@ module.exports = {
     await t.until(async () => (await page.locator('[data-pl-col="wl"] .pl-row[data-pl-name="OfflineHero"]').count()) === 1, "停服时可直接写白名单");
   },
 
-  "白名单开关：上一次还没存完时再点，这一次不存，开关也不停在没有保存的状态上": async t => {
-    const name = "生存服 · 朋友";
-    await t.state({ stage4: { active: true }, inst: { name, whitelistOn: false } });
-    const page = await t.open(instUrl(name));
-    await page.waitForSelector(".pl");
-    const sw = '[data-pl-col="wl"] .k-sw';
-    const shown = () => page.evaluate(s => [document.querySelector(s).getAttribute("aria-checked") === "true", !document.querySelector('[data-pl-col="wl"]').classList.contains("is-wl-off")], sw);
-    const saved = () => [t.mock.state.instances.find(i => i.name === name).whitelistOn, (t.mock.state.commands || []).map(c => c.cmd)];
-    const puts = [], hold = t.hold();
-    await page.route("**/properties", async route => {
-      if (route.request().method() !== "PUT") return route.fallback();
-      puts.push(route.request().postDataJSON().pairs);
-      await hold.wait;
-      return route.continue();
-    });
-    await page.click(sw);
-    await t.until(() => puts.length === 1, "第一次在存");
-    await page.click(sw);
-    t.eq(await shown(), [true, true], "再点一下：开关和栏体仍是正在保存的状态");
+  "白名单开关：保存途中再点，立即显示、按先后存完；排着的还没发就换标签，照样发出去": async t => {
+    const { page, asked, done } = await openWhitelist(t);
+    let hold = t.hold();
+    await holdSave(page, () => hold.wait);
+    await page.click(WL);
+    await t.until(() => asked.length === 1, "第一次保存发出去了");
+    await page.click(WL);
+    t.eq([await wlShown(page), asked], [OFF, ["set true"]], "再点的立即显示，等上一次存完再发");
     hold.open();
-    await t.until(() => saved()[1].length === 1, "第一次存完，命令也发了");
-    await page.waitForTimeout(200); // 等可能多发的请求
-    t.eq([await shown(), saved(), puts], [[true, true], [true, ["whitelist on"]], [[{ key: "white-list", value: "true" }]]], "只存了第一次，界面与后端一致");
+    await t.until(() => done.length === 2, () => `两次都存完：${done}`);
+    t.eq([done, wlBack(t), await wlShown(page)], [["set true", "set false"], [false, ["whitelist on", "whitelist off"]], OFF], "按先后存完，界面与后端一致");
+
+    // 再来一次：第一次在存、第二次排着时离开这一页
+    hold = t.hold();
+    await page.click(WL);
+    await t.until(() => asked.length === 3, "打开在存");
+    await page.click(WL);
+    await goTab(page, "console", ".in-out");
+    hold.open();
+    await t.until(() => done.length === 4, () => `离开以后存完：${done}`);
+    t.eq([done.slice(2), wlBack(t)], [["set true", "set false"], [false, ["whitelist on", "whitelist off", "whitelist on", "whitelist off"]]], "排着的那次离开以后也发出去了");
+  },
+
+  "白名单开关：保存途中重读名单、保存以前发出的读取存完才回来，都不把开关改回旧值": async t => {
+    const { page, asked } = await openWhitelist(t);
+    const hold = t.hold(), late = t.hold();
+    await holdSave(page, () => hold.wait);
+    await page.click(WL);
+    await t.until(() => asked.length === 1, "保存发出去了");
+    await answered(page, "/players", () => page.click(".pl-rf"));
+    t.eq([await wlShown(page), wlBack(t)], [ON, [false, []]], "保存途中重读：读到的是旧值，开关不动");
+    await answered(page, "/players", hold.open);
+    t.eq([await wlShown(page), wlBack(t)], [ON, [true, ["whitelist on"]]], "存完、自己重读以后一致");
+
+    await page.waitForSelector(".pl-rf:not([aria-busy])");
+    let stale = null, got = false;
+    await page.route("**/players", async route => {
+      if (stale) return route.continue();
+      const response = await (stale = route.fetch());
+      got = true;
+      await late.wait;
+      return route.fulfill({ response });
+    });
+    await page.click(".pl-rf");
+    await t.until(() => got, "读取已经取到旧值，先扣着");
+    await answered(page, "/players", () => page.click(WL));
+    t.eq([await wlShown(page), wlBack(t)[0]], [OFF, false], "这期间关掉了");
+    await answered(page, "/players", late.open);
+    t.eq(await wlShown(page), OFF, "旧的读取晚到，开关不动");
+  },
+
+  "白名单开关：保存途中换走标签又换回来，存完以后显示的是存上的状态": async t => {
+    const { page, asked, done } = await openWhitelist(t);
+    const hold = t.hold();
+    await holdSave(page, () => hold.wait);
+    await page.click(WL);
+    await t.until(() => asked.length === 1, "保存发出去了");
+    await goTab(page, "console", ".in-out");
+    await goTab(page, "players", WL);
+    t.eq(await wlShown(page), OFF, "又打开的这一页读到的是保存以前的值");
+    hold.open();
+    await t.until(() => done.length === 1, "存完");
+    await t.until(async () => (await wlShown(page))[0], "重读以后显示开着");
+    t.eq([await wlShown(page), wlBack(t)], [ON, [true, ["whitelist on"]]], "界面与后端一致");
+  },
+
+  "白名单开关：没存成的拨回去并报错；回答丢了、后端其实已经改了的，重读以后按后端显示": async t => {
+    t.allowStatus(500, 502);
+    const { page, asked } = await openWhitelist(t);
+    const refuse = route => route.fulfill({ status: 500, json: { ok: false, error: "写入失败" } });
+    await page.route("**/whitelist", refuse);
+    await answered(page, "/players", () => page.click(WL));
+    t.eq([await wlShown(page), wlBack(t), await errToasts(page)], [OFF, [false, []], ["无法切换白名单开关：写入失败"]], "没存成：拨回去、报错，后端没有变");
+
+    await page.unroute("**/whitelist", refuse);
+    await page.route("**/whitelist", async route => { await route.fetch(); return route.fulfill({ status: 502, body: "Bad Gateway" }); });
+    await answered(page, "/players", () => page.click(WL));
+    t.eq([asked, await wlShown(page), wlBack(t)], [["set true", "set true"], ON, [true, ["whitelist on"]]], "后端已经改了：重读以后按后端显示，不停在拨回的样子，也不补发撤销");
+    const toasts = await errToasts(page);
+    t.ok(toasts.length === 2 && toasts.every(x => x.startsWith("无法切换白名单开关")), `回答丢了的这一次照样报错：${toasts}`);
+  },
+
+  "白名单开关：登录失效时只弹登录框，不另外报错，开关拨回": async t => {
+    t.allowStatus(401);
+    const { page, asked } = await openWhitelist(t);
+    await page.route("**/whitelist", route => route.fulfill({ status: 401, json: { ok: false, error: "需要登录" } }));
+    await page.click(WL);
+    await page.waitForSelector("#dialogs .k-mask:not(.is-leave) .lg-brand");
+    await t.until(async () => !(await wlShown(page))[0], "开关拨回");
+    t.eq([asked, await wlShown(page), wlBack(t), await page.locator("#toasts .k-toast").count()], [["set true"], OFF, [false, []], 0], "只发了一个请求，后端没有变，没有报错提示");
   },
 
   "状态变化刷新名单时不冲掉输入框已打内容和焦点，且各列操作互不锁死（二.14）": async t => {

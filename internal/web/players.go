@@ -30,3 +30,8 @@ func (s *Server) handlePlayerAction(w http.ResponseWriter, r *http.Request) {
 	}
 	s.do(w, r, name, args(map[string]any{"inst": r.PathValue("name"), "player": body.Player}))
 }
+
+// handleSetWhitelist 白名单开关：{"on": true|false}。写 server.properties 和通知服务器进程由后端一次完成。
+func (s *Server) handleSetWhitelist(w http.ResponseWriter, r *http.Request) {
+	s.do(w, r, "instance.whitelist.set", bodyArgs(r, "inst", r.PathValue("name")))
+}

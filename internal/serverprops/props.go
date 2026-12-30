@@ -116,6 +116,18 @@ func (p *Props) Set(key, val string) {
 	p.lines = append(p.lines, propLine{key: key, val: val, isKV: true})
 }
 
+// Delete 去掉 key 这一项，返回有没有去掉。和 Get、Set 一样只处理第一项：
+// 原来没有这一项时 Set 会在末尾添一行，撤销那次 Set 用它。
+func (p *Props) Delete(key string) bool {
+	for i := range p.lines {
+		if p.lines[i].isKV && p.lines[i].key == key {
+			p.lines = append(p.lines[:i], p.lines[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 // RemoveFirstRaw 在首行原文与 marker 完全相同时移除首行，返回是否已移除。
 func (p *Props) RemoveFirstRaw(marker string) bool {
 	if len(p.lines) > 0 && p.lines[0].raw == marker {

@@ -347,6 +347,12 @@ func (c *cat) gameChatOps() {
 				}
 				listed[strings.ToLower(n)] = true
 			}
+			// 写文件和发命令这两步和玩家页的白名单开关（instance.whitelist.set）排队，不交错
+			unlock, err := c.lockWhitelist(ctx, i)
+			if err != nil {
+				return nil, err
+			}
+			defer unlock()
 			// 先改 server.properties 再发 whitelist on：服务器执行 whitelist on 时自己也会写这个文件，先后错开，不会两边同时写
 			err = inst.UpdatePropsContext(ctx, i.PropsPath(), func(props *serverprops.Props) error {
 				props.Set("white-list", "true")

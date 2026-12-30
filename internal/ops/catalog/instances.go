@@ -1071,36 +1071,8 @@ func (c *cat) instanceOps() {
 			if err != nil {
 				return nil, err
 			}
-			if err := checkPropsUpdateGuard(c, caller, i, p.Pairs); err != nil {
+			if err := c.setProps(ctx, caller, i, p.Pairs, nil); err != nil {
 				return nil, err
-			}
-			// 换地图到一半，世界和设置都可能在动。读、改、存的这段时间登记着：换地图也会改这个文件，不能穿插进来
-			release, err := c.Mgr.UseWorldMessage(i, msg.New("start.saving", nil, "保存设置"))
-			if err != nil {
-				return nil, err
-			}
-			defer release()
-			// 读、改、存和别的保存排队：两个窗口同时改，后存的不会把先存的那几项盖回去
-			err = inst.UpdatePropsContext(ctx, i.PropsPath(), func(props *serverprops.Props) error {
-				for _, kv := range p.Pairs {
-					if key, val := cleanProp(kv); key != "" {
-						props.Set(key, val)
-					}
-				}
-				if isLinuxHeadless() && (!caller.Local || caller.Source.AI()) {
-					guardCaller := caller
-					guardCaller.Local = false
-					if gerr := checkServerPropsBytesNonLocal(c, guardCaller, props.Bytes(), true, true); gerr != nil {
-						return gerr
-					}
-				}
-				return nil
-			})
-			if err != nil {
-				if ops.CodeOf(err) != 500 {
-					return nil, err
-				}
-				return nil, ops.Wrap(500, err)
 			}
 			return "ok", nil
 		},
@@ -1353,6 +1325,43 @@ func (c *cat) adoptOps() {
 			return map[string]string{"taskId": id}, nil
 		},
 	})
+}
+
+// setProps 改 server.properties 里的若干项，其余保持原样。instance.props.set 和白名单开关（setWhitelist）共用，
+// 非本机和 AI 写入时的核验因此只有这一处。before 不为 nil 时，在同一次读、改、存里先拿到改之前的内容，用来记下原值。
+func (c *cat) setProps(ctx context.Context, caller ops.Caller, i *inst.Instance, pairs []serverprops.KV, before func(*serverprops.Props)) error {
+	if err := checkPropsUpdateGuard(c, caller, i, pairs); err != nil {
+		return err
+	}
+	// 换地图到一半，世界和设置都可能在动。读、改、存的这段时间登记着：换地图也会改这个文件，不能穿插进来
+	release, err := c.Mgr.UseWorldMessage(i, msg.New("start.saving", nil, "保存设置"))
+	if err != nil {
+		return err
+	}
+	defer release()
+	// 读、改、存和别的保存排队：两个窗口同时改，后存的不会把先存的那几项盖回去
+	err = inst.UpdatePropsContext(ctx, i.PropsPath(), func(props *serverprops.Props) error {
+		if before != nil {
+			before(props)
+		}
+		for _, kv := range pairs {
+			if key, val := cleanProp(kv); key != "" {
+				props.Set(key, val)
+			}
+		}
+		if isLinuxHeadless() && (!caller.Local || caller.Source.AI()) {
+			guardCaller := caller
+			guardCaller.Local = false
+			if gerr := checkServerPropsBytesNonLocal(c, guardCaller, props.Bytes(), true, true); gerr != nil {
+				return gerr
+			}
+		}
+		return nil
+	})
+	if err != nil && ops.CodeOf(err) == 500 {
+		return ops.Wrap(500, err)
+	}
+	return err
 }
 
 // checkPropsUpdateGuard 在 Linux 非本机或 AI 写 server.properties 时拦截转义/畸形键名，

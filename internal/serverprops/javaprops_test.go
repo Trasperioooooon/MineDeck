@@ -140,3 +140,26 @@ func TestPropsFoldsContinuation(t *testing.T) {
 		t.Errorf("值以反斜杠结尾，下一行被接走了：%q", p.bytes())
 	}
 }
+
+// Delete 撤销一次 Set：原来没有的项，Set 添的那一行去掉以后文件和原来一样；有重复键时和 Get、Set 一样只动第一项。
+func TestPropsDelete(t *testing.T) {
+	const text = "# 注释\nmotd=hello\nmax-players=10\n"
+	p := ParseProps([]byte(text))
+	p.Set("white-list", "true")
+	if !p.Delete("white-list") {
+		t.Fatal("刚添的一项应去得掉")
+	}
+	if got := string(p.bytes()); got != text {
+		t.Errorf("去掉以后应和原来一样：%q", got)
+	}
+	if p.Delete("white-list") {
+		t.Error("没有这一项时应返回 false")
+	}
+	p = ParseProps([]byte("white-list=true\nmotd=hello\nwhite-list=false\n"))
+	if !p.Delete("white-list") {
+		t.Fatal("有这一项时应去得掉")
+	}
+	if got := string(p.bytes()); got != "motd=hello\nwhite-list=false\n" {
+		t.Errorf("重复键只去第一项：%q", got)
+	}
+}
