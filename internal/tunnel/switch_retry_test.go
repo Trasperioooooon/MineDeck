@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"minedeck/internal/msg"
 )
 
 // 失败记录可以从卡片重试，但不能绕过切换，和原隧道同时启动。
@@ -123,6 +125,8 @@ func TestSwitchBindsOnlyAfterPreparation(t *testing.T) {
 	}
 	if _, err := m.PrepareSwitch("changed", old, target, 25565, 0, nil); err == nil {
 		t.Fatal("不应接管已改绑的隧道")
+	} else if got := msg.FromError(err); got == nil || got.ID != "detail.address.changed" {
+		t.Errorf("改绑应向网页返回状态变化提示：%#v", got)
 	}
 	if st := NewManager().List()[1]; st.Bound != "" || st.SwitchFrom != "" {
 		t.Fatal("新记录不应变成额外绑定")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"minedeck/internal/frpacct"
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 	"minedeck/internal/tasks"
 	"minedeck/internal/tunnel"
@@ -141,18 +142,7 @@ func (c *cat) startSwitch(caller ops.Caller, p switchArgs) (map[string]any, erro
 		release()
 		return nil, err
 	}
-	first := "创建新隧道"
-	if p.Provider == "custom" {
-		first = "准备自建 frps 隧道"
-	} else if p.ProxyID != "" {
-		first = "导入已有隧道"
-	} else if plan.next != nil {
-		first = "启动隧道"
-	}
-	task, ctx := c.Mgr.Tasks.New(fmt.Sprintf("将「%s」的隧道切换到 %s", p.Inst, voiceProvTitle(p.Provider)), []string{first, "启动并验证连接", "切换并清理旧隧道"})
-	task.SetKind("tunnel-move")
-	task.SetInst(p.Inst)
-	task.EnableCancel()
+	task, ctx := c.newSwitchTask(plan)
 	go func() {
 		defer release()
 		task.StartStep(0)
@@ -165,6 +155,16 @@ func (c *cat) startSwitch(caller ops.Caller, p switchArgs) (map[string]any, erro
 		}
 	}()
 	return map[string]any{"taskId": task.ID()}, nil
+}
+
+func (c *cat) newSwitchTask(plan *switchPlan) (*tasks.Task, context.Context) {
+	first := "createTunnel"
+	if plan.next != nil {
+		first = "startTunnel"
+	} else if plan.ProxyID != "" {
+		first = "importTunnel"
+	}
+	return c.newTunnelMoveTask(plan.old[0], plan.Provider, []string{first, "verifyTunnel", "switchTunnel"})
 }
 
 func (c *cat) switchTarget(ctx context.Context, caller ops.Caller, p *switchPlan) (tunnel.Status, error) {
@@ -220,19 +220,23 @@ func (c *cat) switchGame(ctx context.Context, caller ops.Caller, t *tasks.Task, 
 		t.AddWarning(tasks.Warning{Kind: "switch-cleanup", Title: "新隧道已启用，但原隧道清理未完成", Note: fmt.Sprintf("新隧道已接管并在线，原隧道「%s」未能自动停止或清理，请稍后手动处理", name)})
 	}
 	if len(p.old) > 1 && len(pending) == 0 {
-		note := "原自建 frps 的语音隧道已停止并解除绑定，如需语音请在此处重新开启。"
-		if p.Provider == "custom" {
-			note = "原平台语音隧道已停止并解除本机绑定，如需语音请在下方重新开启"
-		}
-		t.AddWarning(tasks.Warning{Kind: "voice-unbound", Title: note})
+		addUnboundVoiceWarning(t, p.Provider)
 	}
 	if p.voice != nil && next.UsesGlobalFrps() && !p.voice.Running && p.voice.RemotePort == next.RemotePort {
 		if err := c.resumeSwitchVoice(ctx, caller, p, t.ID()); err != nil {
-			t.AddWarning(tasks.Warning{Kind: "voice-move-failed", Title: "自建 frps 隧道已启动，但语音隧道未能一起启动", Note: err.Error()})
+			t.AddWarning(tasks.Warning{Kind: "voice-move-failed", TitleMsg: msg.New("detail.address.voiceStartFailed", nil, "自建 frps 隧道已启动，但语音隧道未能一起启动"), Note: err.Error(), NoteMsg: msg.FromError(err)})
 		}
 	}
 	t.Finish(online.PublicAddr)
 	return nil
+}
+
+func addUnboundVoiceWarning(t *tasks.Task, provider string) {
+	note := msg.New("detail.address.customVoiceStopped", nil, "原自建 frps 的语音隧道已停止并解除绑定，如需语音请在此处重新开启。")
+	if provider == "custom" {
+		note = msg.New("detail.address.voiceUnbound", nil, "原平台语音隧道已停止并解除本机绑定，如需语音请在下方重新开启")
+	}
+	t.AddWarning(tasks.Warning{Kind: "voice-unbound", TitleMsg: note})
 }
 
 type switchTrial interface {
@@ -259,6 +263,9 @@ func trySwitch(ctx context.Context, t *tasks.Task, tun moveTunnelStore, id strin
 	}
 	online, err = waitTunnelOnline(ctx, tun, id, timing)
 	if err != nil {
+		if cause := msg.FromError(err); cause != nil {
+			return online, msg.Wrapf(cause, "新隧道未能上线，已保留原隧道：%w", err)
+		}
 		return online, fmt.Errorf("新隧道未能上线，已保留原隧道：%w", err)
 	}
 	if !t.BeginCommit() {

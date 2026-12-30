@@ -217,3 +217,64 @@ func TestSwitchTargetBeforeBinding(t *testing.T) {
 		})
 	}
 }
+
+func TestSwitchTaskMessages(t *testing.T) {
+	_, mgr := newCatalogMgr(t)
+	c := &cat{Env: Env{Mgr: mgr}}
+	for _, tc := range []struct {
+		provider, proxy, target, first, title, warning string
+	}{
+		{"custom", "", "", "detail.move.create", "frps", "detail.address.voiceUnbound"},
+		{"natfrp", "71", "", "detail.move.import", "樱花穿透", "detail.address.customVoiceStopped"},
+		{"openfrp", "", "retry", "detail.address.start", "OpenFrp", "detail.address.customVoiceStopped"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			old := tunnel.Status{Tunnel: tunnel.Tunnel{Bound: "生存服"}}
+			plan := &switchPlan{switchArgs: switchArgs{Inst: old.Bound, Provider: tc.provider, ProxyID: tc.proxy}, old: []tunnel.Status{old}}
+			if tc.target != "" {
+				plan.next = &tunnel.Status{Tunnel: tunnel.Tunnel{ID: tc.target}}
+			}
+			task, _ := c.newSwitchTask(plan)
+			addUnboundVoiceWarning(task, tc.provider)
+			task.Finish("")
+			snap := task.WebSnapshot()
+			if snap.Kind != "tunnel-move" || snap.Inst != old.Bound || snap.TitleMsg == nil || snap.TitleMsg.ID != "detail.move.serverTitle" || snap.Title != "迁移「生存服」的隧道到 "+tc.title {
+				t.Errorf("任务标题和归属：%q %q %q %#v", snap.Kind, snap.Inst, snap.Title, snap.TitleMsg)
+			}
+			for i, id := range []string{tc.first, "detail.move.verify", "detail.move.switch"} {
+				if len(snap.Steps) <= i || snap.Steps[i].NameMsg == nil || snap.Steps[i].NameMsg.ID != id {
+					t.Errorf("第 %d 步应带有 %s", i+1, id)
+				}
+			}
+			if len(snap.Warnings) != 1 || snap.Warnings[0].TitleMsg == nil || snap.Warnings[0].TitleMsg.ID != tc.warning {
+				t.Errorf("语音提示应带有 %s：%+v", tc.warning, snap.Warnings)
+			}
+			if task.Snapshot().TitleMsg != nil {
+				t.Error("普通快照不应携带网页消息")
+			}
+		})
+	}
+}
+
+func TestSwitchConnectionMessages(t *testing.T) {
+	_, mgr := newCatalogMgr(t)
+	for _, tc := range []struct{ outcome, id string }{
+		{"hang", "detail.address.customTimeout"},
+		{"stopped", "detail.address.customInactive"},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			x := &trialTest{fakeMoveEnv: newFakeMoveEnv()}
+			x.tunnels["target"] = tunnel.Status{Tunnel: tunnel.Tunnel{ID: "target", Provider: "custom"}, SwitchTask: "test"}
+			x.startOutcome["target"] = tc.outcome
+			task, ctx := mgr.Tasks.New("test", []string{"prepare", "connect", "commit"})
+			_, err := trySwitch(ctx, task, x.fakeMoveEnv, "target", x, func() error { return nil }, tunnelMoveTiming{pollEvery: time.Millisecond, onlineTimeout: 50 * time.Millisecond})
+			if err == nil || !x.aborted {
+				t.Fatal("试连应失败并回滚")
+			}
+			task.Fail(err)
+			if got := task.WebSnapshot().ErrorMsg; got == nil || got.ID != tc.id {
+				t.Errorf("试连失败应保留 %s，得到 %#v", tc.id, got)
+			}
+		})
+	}
+}

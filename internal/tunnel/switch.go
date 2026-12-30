@@ -1,6 +1,10 @@
 package tunnel
 
-import "errors"
+import (
+	"errors"
+
+	"minedeck/internal/msg"
+)
 
 // Switch 保存试连前的配置和进程。只在管理器锁内比较快照，网络操作不占锁。
 type Switch struct {
@@ -19,7 +23,7 @@ type switchSnapshot struct {
 	run   *runState
 }
 
-var errSwitchChanged = errors.New("切换期间隧道配置或绑定已被修改，已中止切换并保留原隧道，请刷新后重试")
+var errSwitchChanged = msg.With(errors.New("切换期间隧道配置或绑定已被修改，已中止切换并保留原隧道，请刷新后重试"), "detail.address.changed", nil)
 var errSwitchBusy = errors.New("当前隧道或服务器正在切换隧道，请等待完成")
 
 // ErrSwitchPending 只有明确重试切换才能启用目标，防止两条游戏隧道同时启动。
