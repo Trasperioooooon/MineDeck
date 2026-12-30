@@ -124,4 +124,50 @@ module.exports = {
     await page.waitForTimeout(1400);
     t.eq(requests, left, "切页取消待执行的重试");
   },
+
+  // 间隔逐次加倍，恢复以后从 1 秒重新开始。只记录 connect 要等的毫秒数，把实际等待压缩到五十分之一。
+  "日志流连着 502 时间隔逐次加倍、最多 30 秒，恢复后从头开始": async t => {
+    t.allowStatus(502);
+    await t.state({ tunnels: [{ id: "wait", name: "测试", provider: "openfrp", localPort: 25565 }] });
+    const page = await t.open("#/settings/tunnels", { reducedMotion: "reduce" });
+    let bad = true;
+    await page.route("**/api/tunnels/wait/console", r => (bad ? r.fulfill({ status: 502, body: "Bad Gateway" })
+      : r.fulfill({ contentType: "text/event-stream", body: "retry: 50\n\ndata: \"好了\"\n\n" })));
+    await page.evaluate(() => {
+      const native = window.setTimeout;
+      window.waits = [];
+      window.setTimeout = (fn, ms, ...a) => { if (fn?.name === "connect") { waits.push(ms); ms /= 50; } return native(fn, ms, ...a); };
+    });
+    await page.click('.stn-row[data-t="wait"] [data-a="log"]');
+    await page.waitForFunction(() => waits.length >= 7);
+    t.eq(await page.evaluate(() => waits.slice(0, 7)), [1000, 2000, 4000, 8000, 16000, 30000, 30000], "退避间隔");
+    bad = false;
+    await t.until(async () => (await page.textContent(".stn-log")).includes("好了"), "恢复");
+    await page.evaluate(() => { waits.length = 0; });
+    bad = true;
+    await page.waitForFunction(() => waits.length >= 2);
+    t.eq(await page.evaluate(() => waits.slice(0, 2)), [1000, 2000], "恢复以后从头退避");
+  },
+
+  // 重试途中离开了日志页，之后重新登录，不能替已经离开的页面再开一条流。
+  "日志重试途中离开页面，之后重新登录，不再为它建立连接": async t => {
+    t.allowStatus(401, 502);
+    await t.state({ tunnels: [{ id: "wait", name: "测试", provider: "openfrp", localPort: 25565 }] });
+    const page = await t.open("#/settings/tunnels", { reducedMotion: "reduce" });
+    let requests = 0;
+    await page.route("**/api/tunnels/wait/console", r => { requests++; return r.fulfill({ status: 502, body: "Bad Gateway" }); });
+    await page.click('.stn-row[data-t="wait"] [data-a="log"]');
+    await page.waitForSelector(".k-toast-msg");
+    await page.click('.stn-lg [data-a="back"]');
+    await page.waitForSelector(".stn-lg", { state: "detached" });
+    await page.route("**/api/expired", r => r.fulfill({ status: 401, json: { ok: false, error: "需要登录" } }));
+    await page.route("**/api/login", r => r.fulfill({ json: { ok: true, data: {} } }));
+    const left = requests;
+    await page.evaluate(async () => { const { api } = await import("./js/core/api.js"); await api.get("/api/expired").catch(() => {}); });
+    await page.fill('.k-dlg input[type="password"]', "mock");
+    await page.click('.k-dlg [data-key="ok"]');
+    await page.waitForSelector(".k-dlg", { state: "detached" });
+    await page.waitForTimeout(500);
+    t.eq(requests, left, "已经离开的日志页不再连接");
+  },
 };
