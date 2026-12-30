@@ -26,6 +26,9 @@ const EDITABLE = 'input:not([type="checkbox"]):not([type="radio"]):not([type="ra
 
 let tipNode = null;
 let curEl = null;
+let described = null;
+let keyboardInput = false;
+let focusWatch = null;
 let timer = 0;
 let raf = 0;
 let lastHide = -Infinity;
@@ -36,6 +39,7 @@ function ensureTip() {
   if (tipNode && tipNode.isConnected) return tipNode;
   const host = document.getElementById("tips") || document.body;
   tipNode = document.createElement("div");
+  tipNode.id = "md-tip";
   tipNode.className = "k-tip";
   tipNode.setAttribute("role", "tooltip");
   host.appendChild(tipNode);
@@ -105,6 +109,13 @@ export function hideTip() {
   cancelAnimationFrame(raf);
   raf = 0;
   if (tipNode) tipNode.classList.remove("is-on");
+  if (described) {
+    focusWatch.disconnect();
+    const ids = (described.getAttribute("aria-describedby") || "").split(/\s+/).filter(id => id && id !== tipNode.id);
+    if (ids.length) described.setAttribute("aria-describedby", ids.join(" "));
+    else described.removeAttribute("aria-describedby");
+    described = null;
+  }
   if (curEl) lastHide = performance.now();
   curEl = null;
 }
@@ -117,6 +128,18 @@ export function showTip(el, text) {
   hideTip();
   curEl = el;
   place(el, msg);
+  // 键盘聚焦和按回车主动查看禁用原因共用同一份关联。
+  const target = document.activeElement;
+  if (keyboardInput && target && el.contains(target)) {
+    const ids = target.getAttribute("aria-describedby") || "";
+    target.setAttribute("aria-describedby", (ids + " " + tipNode.id).trim());
+    described = target;
+    // WebKit 在节点被移除或禁用时可能不派发 focusout。只在键盘提示显示期间监听。
+    focusWatch ??= new MutationObserver(() => {
+      if (described && (!described.isConnected || described.disabled || described !== document.activeElement)) hideTip();
+    });
+    focusWatch.observe(document, { childList: true, subtree: true, attributeFilter: ["disabled"] });
+  }
 }
 
 /** 更新元素的悬停提示文案；传空串清空。当前正好显示着这一条时同步更新或收起。 */
@@ -136,14 +159,16 @@ export function installTip(root = document) {
   if (installed) return uninstallFn;
   installed = true;
 
+  // 底部胶囊自管提示，步进数字在编辑时不弹。
+  const anchor = target => {
+    const el = target instanceof Element ? target.closest("[data-tip]") : null;
+    return el && !el.closest("#dock") && !el.querySelector(":scope > .k-step-in") ? el : null;
+  };
   const onOver = e => {
     if (e.pointerType === "touch" && env.isNarrow) return; // 手指走下面的长按和点一下
-    const el = e.target instanceof Element ? e.target.closest("[data-tip]") : null;
-    // 忽略底部胶囊自管的项、以及正在就地打字的步进数字
-    if (el && (el.closest("#dock") || el.querySelector(":scope > .k-step-in"))) {
-      hideTip();
-      return;
-    }
+    // 指针移上来的提示不算键盘提示：不关联读屏说明，也不拦 Esc。否则鼠标点进搜索框打过字以后，悬停提示会抢走本该清空搜索框的那一次 Esc
+    keyboardInput = false;
+    const el = anchor(e.target);
     if (el === curEl) return;
     hideTip();
     if (!el || !el.dataset.tip) return;
@@ -159,7 +184,42 @@ export function installTip(root = document) {
     const next = e.relatedTarget instanceof Element ? e.relatedTarget.closest("[data-tip]") : null;
     if (next !== curEl) hideTip();
   };
-  const onKey = e => { if (e.key === "Escape") hideTip(); };
+  // 只有这些键会把焦点移到别的控件上。打字、Alt、Ctrl 等其余按键不算键盘导航：否则只用鼠标的人切走窗口再回来时，
+  // 仍有焦点的控件会弹出提示；在搜索框里打字时提示也一直留着，抢走本该清空搜索框的那一次 Esc。
+  const NAV_KEY = /^(Tab|Arrow|Home$|End$|Page)/;
+  let navigating = false;
+  const onKey = e => {
+    if (e.isComposing) return;
+    // 按键激活控件或打字时收起键盘提示：Enter、空格或 Esc 可能移除控件，或在弹层关闭时把焦点还给触发器。
+    keyboardInput = true;
+    navigating = NAV_KEY.test(e.key);
+    if (e.key === "Escape") {
+      // 菜单也在捕获阶段接 Esc。键盘提示可见时先只收提示，保留下层表单。
+      // 步进框的输入错误也会显示提示，Esc 由输入框自己处理并还原数值。
+      if (described && !described.matches(".k-step-in") && tipNode.classList.contains("is-on")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      hideTip();
+    } else if (!navigating && described) hideTip();
+  };
+  const onDown = () => { navigating = keyboardInput = false; hideTip(); };
+  const onFocus = e => {
+    if (!navigating) return;
+    const target = e.target, el = anchor(target);
+    hideTip();
+    if (!el?.dataset.tip) return;
+    // Tab 和菜单方向键可能先把目标滚入视口，等滚动完成再定位。
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      if (document.activeElement !== target || !el.isConnected || !el.dataset.tip) return;
+      showTip(el);
+    });
+  };
+  const onBlur = e => { if (e.target === described) hideTip(); };
+  const onScroll = () => { if (curEl) hideTip(); };
+  // 窗口失焦后再回来，浏览器会给原来有焦点的控件再派发一次 focusin。那不是键盘导航，不弹提示
+  const onWindowBlur = () => { navigating = false; hideTip(); };
 
   // ---- 窄屏里的手指：长按、点一下 ----
   let press = null; // { el, x, y, shown }：正按着的带说明的东西
@@ -205,24 +265,28 @@ export function installTip(root = document) {
 
   root.addEventListener("pointerover", onOver);
   root.addEventListener("pointerout", onOut);
-  root.addEventListener("pointerdown", hideTip, true);
+  root.addEventListener("pointerdown", onDown, true);
+  root.addEventListener("focusin", onFocus, true);
+  root.addEventListener("focusout", onBlur, true);
   root.addEventListener("pointerdown", onTouchDown, true);
   root.addEventListener("pointermove", onTouchMove, true);
   root.addEventListener("pointerup", onTouchUp, true);
   root.addEventListener("pointercancel", onTouchCancel, true);
   root.addEventListener("click", onClickAfterPress, true);
   root.addEventListener("contextmenu", onContextMenu, true);
-  root.addEventListener("scroll", hideTip, true);
+  root.addEventListener("scroll", onScroll, true);
   root.addEventListener("keydown", onKey, true);
-  addEventListener("blur", hideTip);
+  addEventListener("blur", onWindowBlur);
 
   uninstallFn = () => {
     if (!installed) return;
-    installed = false;
+    installed = keyboardInput = false;
     hideTip();
     root.removeEventListener("pointerover", onOver);
     root.removeEventListener("pointerout", onOut);
-    root.removeEventListener("pointerdown", hideTip, true);
+    root.removeEventListener("pointerdown", onDown, true);
+    root.removeEventListener("focusin", onFocus, true);
+    root.removeEventListener("focusout", onBlur, true);
     root.removeEventListener("pointerdown", onTouchDown, true);
     root.removeEventListener("pointermove", onTouchMove, true);
     root.removeEventListener("pointerup", onTouchUp, true);
@@ -230,9 +294,9 @@ export function installTip(root = document) {
     root.removeEventListener("click", onClickAfterPress, true);
     root.removeEventListener("contextmenu", onContextMenu, true);
     endPress();
-    root.removeEventListener("scroll", hideTip, true);
+    root.removeEventListener("scroll", onScroll, true);
     root.removeEventListener("keydown", onKey, true);
-    removeEventListener("blur", hideTip);
+    removeEventListener("blur", onWindowBlur);
     if (tipNode) { tipNode.remove(); tipNode = null; }
   };
   return uninstallFn;
