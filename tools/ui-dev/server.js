@@ -4917,7 +4917,7 @@ function handler(state, ui, portOf) {
     //     beta.3 P0 用到的字段：startFail（点启动时报这句、记成 lastStartError）、lastStartError、connectPort（代理端没生成配置时 0）、
     //     whitelistOn（玩家名单里的白名单开关，null = server.properties 没写）、adopted + mdFiles（移出列表后会留下的文件）。
     //     响应里的 lastCreate / lastImport / lastPropsPut / commands / lastOpenPath / lastOpenDir 是上一次新建、导入整合包（表单项）、改 server.properties、
-    //     发过的控制台命令、打开的文件夹（openpath）和服务器文件夹（opendir）
+    //     发过的控制台命令、打开的文件夹（openpath）和服务器文件夹（opendir）；whitelistPuts 是白名单开关的每一次请求 { inst, on }
     //     beta.3 详情页用到的字段：javaMissing（配的 Java 找不到了）、worldFrom（现在的世界从哪份备份来；carried 是随交接包带来的）、mods（插件 / 模组文件夹里的，见 modsOf）、
     //     backups（备份清单，见 backupsOf；每项可带 dir、elsewhere，模拟改存放位置以前留在原来文件夹的）、onlineCount。响应里的 lifecycle（停止、重启的请求）、modOps（停用、启用、删除插件或模组的请求）、
     //     lastRestore（还原的请求，含 stopFirst）、lastBackup（立即备份的标签）、modsProjects（带 projects=1 读清单的次数）
@@ -5017,6 +5017,7 @@ function handler(state, ui, portOf) {
       }
       if ("adoptScan" in b) state.adoptScan = b.adoptScan; // 接管：下一次识别返回的结果（null 还原成默认的 NeoForge 整合包）
       if ("commands" in b) state.commands = b.commands || []; // 发过的控制台命令（见 POST …/command），传空数组清掉
+      if ("whitelistPuts" in b) state.whitelistPuts = b.whitelistPuts || []; // 白名单开关的请求（见 PUT …/whitelist），传空数组清掉
       if ("starts" in b) state.starts = b.starts || []; // 点过的启动 { inst, port }（beta.3 R08），传空数组清掉
       if ("instDeleteFail" in b) state.instDeleteFail = b.instDeleteFail || ""; // 删除服务器（DELETE /api/instances/{name}）回 400 和这句话，空串还原
       if ("portBusy" in b) state.portBusy = b.portBusy; // 交接包向导：端口号等于这个值的端口查询按「被占用」回
@@ -6359,6 +6360,25 @@ function handler(state, ui, portOf) {
           const sp = (b.pairs || []).filter(x => x.key === "server-port").pop(); // 改了端口：列表里的 port 跟着变（「改成 N 并启动」）
           if (sp && +sp.value > 0 && i.kind !== "proxy") i.port = +sp.value;
           return ok(res, "ok");
+        }
+        // 白名单开关（同 instance.whitelist.set）：写 server.properties 和通知服务器进程由这一个请求完成。
+        // 进程在（启动中、停止中也算）就把 whitelist on / off 记进 state.commands，回 sent: true；停着的只改文件。
+        // 开启时前面多一条 whitelist reload。
+        // 每次请求记进 state.whitelistPuts
+        if (sub === "whitelist" && !seg[5] && m === "PUT") {
+          const b = await readBody(req);
+          if (typeof b.on !== "boolean") return err(res, 400, "缺少参数 on");
+          (state.whitelistPuts || (state.whitelistPuts = [])).push({ inst: name, on: b.on });
+          i.whitelistOn = b.on;
+          if (i._s4Props) { // 设置页读过 server.properties 的，那一份跟着变；原来没有这一项就添上（同 Props.Set）
+            const cached = i._s4Props.find(x => x.key === "white-list");
+            if (cached) cached.value = String(b.on); else i._s4Props.push({ key: "white-list", value: String(b.on) });
+          }
+          const sent = i.status !== "stopped";
+          // 开启以前先让服务器重读名单（同 whitelistCommands）
+          const cmds = b.on ? ["whitelist reload", "whitelist on"] : ["whitelist off"];
+          if (sent) for (const cmd of cmds) (state.commands || (state.commands = [])).push({ inst: name, cmd });
+          return ok(res, { on: b.on, sent });
         }
         // 控制台命令（同 instance.command）：记下发过的命令（state.commands）
         if (sub === "command" && m === "POST") {

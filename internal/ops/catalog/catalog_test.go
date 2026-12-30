@@ -72,7 +72,7 @@ func TestLevelsFollowDesign(t *testing.T) {
 			// 第三阶段：排错用的读能力
 			"instance.console.tail", "instance.logs.read", "instance.crashes", "instance.diag", "instance.diag.pack", "ui.guide", "instance.mods.list", "instance.config.read", "port.check"},
 		ops.Write: {"instance.create", "instance.start", "instance.settings.set", "instance.props.set", "instance.policies.set",
-			"instance.backup.create", "instance.whitelist.add", "instance.whitelist.remove", "instance.resources.install", "tunnel.start",
+			"instance.backup.create", "instance.whitelist.add", "instance.whitelist.remove", "instance.whitelist.set", "instance.resources.install", "tunnel.start",
 			"instance.java.set", "instance.config.write", "instance.mods.toggle"},
 		ops.Danger: {"instance.stop", "instance.kill", "instance.command", "instance.backup.restore", "instance.players.op",
 			"instance.players.deop", "instance.players.kick", "instance.players.ban", "instance.players.pardon", "tunnel.stop",
@@ -207,8 +207,8 @@ func TestAIToolLists(t *testing.T) {
 	// +2：交接包的读摘要 + 写导出（导入是仅人工）；+8：自选模组 + 购物车的读 4 + 暂存 2 + 写 2；+1：地图导入只有世界状态（读）
 	// +1：远程语音（#48）只有看状态（读），开启和记「不需要」仅人工
 	// +4：等待任务、验收服务器、排错资料包、手动引导；+2：写故障的原因和解决办法、记下 MineDeck 的问题（都是暂存）
-	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+13+11+4+1+6+2+8+1+1+4+2 {
-		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 13 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1 + 远程语音 1 + AI 底座 4 + 故障案例和反馈 2", n)
+	if n := len(reg.Available(ops.Caller{Source: ops.SrcAssistant, Local: true})); n != 24+14+11+4+1+6+2+8+1+1+4+2 {
+		t.Errorf("助手能用 %d 个操作，应为读 24 + 写 14 + 危险 11 + 音乐共享 4 + game.info 1 + AI 伙伴 6 + 交接包 2 + 购物车 8 + 地图 1 + 远程语音 1 + AI 底座 4 + 故障案例和反馈 2", n)
 	}
 	if l := reg.Available(ops.Caller{Source: ops.SrcGameChat, Actor: "Steve"}); len(l) != 1 || l[0].Name != "game.info" {
 		t.Errorf("游戏内 AI 只能调 game.info：%v", l)

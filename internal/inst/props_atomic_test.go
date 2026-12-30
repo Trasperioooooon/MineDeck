@@ -245,3 +245,42 @@ func TestConfigKeyWaitCanCancelAndReclaimsLock(t *testing.T) {
 	next := LockKey(key)
 	next()
 }
+
+// UpdatePropsSavedContext 的 saved：存盘成功以后才调用，这时新内容已经在盘上、文件的锁还没有放开。
+// fn 报错或者存盘失败时不调用：跟着这次保存走的记录（见 ops/catalog 的 rememberProps）不能把没存成的也记上。
+func TestUpdatePropsSavedRunsAfterSaveInsideLock(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "server.properties")
+	if err := os.WriteFile(path, []byte("motd=old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set := func(p *serverprops.Props) error { p.Set("motd", "new"); return nil }
+
+	calls := 0
+	err := UpdatePropsSavedContext(ctx, path, set, func() {
+		calls++
+		if b, _ := os.ReadFile(path); string(b) != "motd=new\n" {
+			t.Errorf("调用 saved 时新内容应已在盘上：%q", b)
+		}
+		short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		if release, err := atomicfile.LockPathContext(short, path); err == nil {
+			release()
+			t.Error("调用 saved 时文件的锁应当还占着")
+		}
+	})
+	if err != nil || calls != 1 {
+		t.Fatalf("存成了应调用一次 saved：%v，调用 %d 次", err, calls)
+	}
+
+	refuse := errors.New("不改")
+	if err := UpdatePropsSavedContext(ctx, path, func(*serverprops.Props) error { return refuse }, func() { calls++ }); !errors.Is(err, refuse) || calls != 1 {
+		t.Errorf("fn 报错时不存、也不调用 saved：%v，调用 %d 次", err, calls)
+	}
+
+	// 存不进去：文件夹不存在
+	missing := filepath.Join(t.TempDir(), "no-such-folder", "server.properties")
+	if err := UpdatePropsSavedContext(ctx, missing, set, func() { calls++ }); err == nil || calls != 1 {
+		t.Errorf("存盘失败时不调用 saved：%v，调用 %d 次", err, calls)
+	}
+}

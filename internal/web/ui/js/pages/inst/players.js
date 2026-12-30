@@ -1,8 +1,8 @@
 // 服务器详情页 · 玩家标签（design-system/redesign/detail-players.js、B4-05 / B4-06）。
-// 四栏并排（在线玩家、管理员 OP、封禁名单、白名单），对接 GET/POST /api/instances/{name}/players、
-// PUT .../properties（white-list）与运行中 POST .../command（whitelist on/off）。
+// 四栏并排（在线玩家、管理员 OP、封禁名单、白名单），对接 GET/POST /api/instances/{name}/players
+// 与 PUT .../whitelist（白名单开关：写 server.properties 和通知服务器进程由后端一次完成）。
 
-import { isLeft } from "../../core/api.js";
+import { api as rawApi, isLeft } from "../../core/api.js";
 import { h } from "../../core/dom.js";
 import { curve, ms, reduced } from "../../core/motion.js";
 import { busyWhile, spinWhile } from "../../kit/busy.js";
@@ -16,6 +16,8 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { inOrder } from "../../lib/in-order.js";
+import { saveQueue } from "../../lib/save-queue.js";
 
 export const styles = ["pages/inst-players.css"];
 
@@ -35,6 +37,36 @@ const hasName = (arr, n) => arr.some(x => same(x, n));
 const nameOf = x => (typeof x === "string" ? x : (x && x.name) || "").trim();
 const nameWhy = v => (!v ? NAME_NEED : NAME_OK.test(v) ? "" : NAME_BAD);
 
+// 白名单开关的保存队列，每台服务器一条，不随页面换掉：保存途中换走标签又换回来，用的还是同一条。
+// 各页一条的话，回来以后再点的那一次可能比先前排着的先到后端，最后生效的就不是最后点的。
+// page 是正显示着的那一页（没有显示时为 null），队列经它重画和重读；order 给名单的读取排先后，见 loadPlayers
+const switches = new Map();
+
+function switchOf(name) {
+  let sw = switches.get(name);
+  if (sw) return sw;
+  const url = `/api/instances/${encodeURIComponent(name)}/whitelist`;
+  sw = { page: null, order: inOrder() };
+  // on 是开没开，set 是 server.properties 写了这一项没有
+  sw.queue = saveQueue({
+    saved: { on: false, set: true },
+    merge: (_, on) => ({ on, set: true }),
+    // 请求不绑定在页面上：点完立即换标签时，排着的那次也要发出去。
+    // 文件和服务器进程由后端在这一个请求里改完，这里不看服务器的状态，也不自己补发或撤销
+    save: async on => {
+      const r = await rawApi.put(url, { on });
+      sw.order.use(sw.order.ask()); // 存完了：此前发出的读取读到的可能是旧值，作废
+      return { on: r && typeof r.on === "boolean" ? r.on : on, set: true };
+    },
+    paint: () => sw.page?.paint(),
+    fail: e => { if (!e || !e.needLogin) toastErr("无法切换白名单开关", e); },
+    // 存成没存成都重读一次：回答丢了的那一次后端可能已经改了，按后端实际的状态显示
+    after: () => sw.page?.reread(),
+  });
+  switches.set(name, sw);
+  return sw;
+}
+
 /** MC 26.3 起服务端未写 white-list 时默认开启白名单，此前默认关闭（匹配 inst.DefaultWhitelistOn）。 */
 function defaultWhitelistOn(mc) {
   const m = String(mc || "").match(/^(\d+)\.(\d+)/);
@@ -48,18 +80,22 @@ export function mount(ctx, shell) {
   const encName = encodeURIComponent(instName);
   let inst = shell.getInst();
 
-  let state = { online: [], ops: [], ban: [], wl: [], wlOn: false, wlSet: true };
+  let state = { online: [], ops: [], ban: [], wl: [] };
   let firstLoaded = false;
   const busyOps = new Set(); // 按操作键防连点（二.14）
-  let wlBusy = false;
-  let wlSaving = false; // 正在保存的白名单开关值，wlBusy 为真时有效
+  // 白名单开关：保存途中再点的排队逐次保存，离开这一页以后照样存完。
+  // 名单随时会重读：保存途中读到的不采用，保存以前发出、存完才回来的也不能把开关改回旧值
+  const wlSwitchState = switchOf(instName);
+  const wlSave = wlSwitchState.queue, wlOrder = wlSwitchState.order;
+  const wlPage = { paint: paintWhitelist, reread: () => { shell.refreshNoWait(); ctx.run(() => loadPlayers({ quiet: true })); } };
+  wlSwitchState.page = wlPage;
   const vscrolls = new Map();
   let grid = null;
   let wlCol = null;
   let wlSwitch = null;
 
   const isRunning = () => !!(inst && inst.status === "running");
-  const wlTipText = () => WL_TIP + (state.wlSet ? "" : "\nserver.properties 尚未写入此项，当前显示服务端默认值");
+  const wlTipText = () => WL_TIP + (wlSave.value.set ? "" : "\nserver.properties 尚未写入此项，当前显示服务端默认值");
 
   function destroyScrolls() {
     for (const s of vscrolls.values()) s.destroy();
@@ -234,36 +270,12 @@ export function mount(ctx, shell) {
     }
   }
 
-  async function toggleWhitelist(nextOn) {
-    // 上一次还没存完：这一次不存。开关自己已经切换了显示，拨回正在保存的那个值，否则界面停在没有保存的状态上。
-    // 不照 state.wlOn 拨：保存途中重读名单可能把它改成保存以前的旧值
-    if (wlBusy) {
-      if (wlSwitch) wlSwitch.setChecked(wlSaving, { silent: true });
-      return;
-    }
-    wlBusy = true;
-    wlSaving = nextOn;
-    const prev = state.wlOn;
-    state.wlOn = nextOn;
-    state.wlSet = true;
-    if (wlCol) wlCol.classList.toggle("is-wl-off", !nextOn);
-    if (wlSwitch) setTip(wlSwitch.el, wlTipText());
-    try {
-      await ctx.api.put(`/api/instances/${encName}/properties`, {
-        pairs: [{ key: "white-list", value: nextOn ? "true" : "false" }],
-      });
-      if (isRunning()) {
-        await ctx.api.post(`/api/instances/${encName}/command`, { cmd: nextOn ? "whitelist on" : "whitelist off" });
-      }
-      shell.refreshNoWait();
-    } catch (e) {
-      if (isLeft(e)) throw e;
-      state.wlOn = prev;
-      if (wlSwitch) wlSwitch.setChecked(prev, { silent: true });
-      if (wlCol) wlCol.classList.toggle("is-wl-off", !prev);
-      toastErr("无法切换白名单开关", e);
-    } finally {
-      wlBusy = false;
+  function paintWhitelist() {
+    const { on } = wlSave.value;
+    if (wlCol) wlCol.classList.toggle("is-wl-off", !on);
+    if (wlSwitch) {
+      wlSwitch.setChecked(on, { silent: true });
+      setTip(wlSwitch.el, wlTipText());
     }
   }
 
@@ -351,7 +363,7 @@ export function mount(ctx, shell) {
         h("div", { class: "pl-none", text: emptyText }),
       );
       const col = h("section", {
-        class: "pl-col" + (k === "wl" && !state.wlOn ? " is-wl-off" : ""),
+        class: "pl-col" + (k === "wl" && !wlSave.value.on ? " is-wl-off" : ""),
         "data-pl-col": k,
       },
         h("div", { class: "pl-hd" }, ...headChildren),
@@ -368,14 +380,14 @@ export function mount(ctx, shell) {
       "aria-label": "刷新玩家列表",
       "data-tip": "刷新",
       html: icon("refresh"),
-      onclick: () => ctx.run(() => spinWhile(rfBtn, loadPlayers)),
+      onclick: () => ctx.run(() => spinWhile(rfBtn, () => loadPlayers())),
     });
 
     wlSwitch = createSwitch({
       label: "白名单",
-      checked: state.wlOn,
+      checked: wlSave.value.on,
       tip: wlTipText(),
-      onChange: on => ctx.run(() => toggleWhitelist(on)),
+      onChange: on => ctx.run(() => wlSave.add(on)),
     });
 
     const onlineCol = makeCol("online", [h("span", { class: "pl-t", text: "在线玩家" }), rfBtn], "暂无玩家在线", false);
@@ -402,34 +414,30 @@ export function mount(ctx, shell) {
       const s = vscrolls.get(k);
       if (s) s.paint();
     }
-    if (wlCol) wlCol.classList.toggle("is-wl-off", !state.wlOn);
-    if (wlSwitch) {
-      wlSwitch.setChecked(state.wlOn, { silent: true });
-      setTip(wlSwitch.el, wlTipText());
-    }
+    paintWhitelist();
   }
 
-  async function loadPlayers() {
+  // quiet：开关存完以后自己重读的那一次，读不到不报错（没存成的已经报过，登录失效的已经弹了登录框）
+  async function loadPlayers({ quiet = false } = {}) {
+    const nth = wlOrder.ask();
     try {
       const data = await ctx.api.get(`/api/instances/${encName}/players`);
       const wlRaw = data ? data.whitelistOn : null;
       const wlSet = typeof wlRaw === "boolean";
-      const wlOn = wlSet ? wlRaw : defaultWhitelistOn(inst && inst.mc);
+      if (wlOrder.use(nth)) wlSave.sync({ on: wlSet ? wlRaw : defaultWhitelistOn(inst && inst.mc), set: wlSet });
       state = {
         online: (Array.isArray(data && data.online) ? data.online : []).map(nameOf).filter(Boolean).sort((a, b) => a.localeCompare(b)),
         ops: (Array.isArray(data && data.ops) ? data.ops : []).map(nameOf).filter(Boolean),
         ban: (Array.isArray(data && data.banned) ? data.banned : []).map(nameOf).filter(Boolean),
         wl: (Array.isArray(data && data.whitelist) ? data.whitelist : []).map(nameOf).filter(Boolean),
-        wlOn,
-        wlSet,
       };
       firstLoaded = true;
       if (grid && grid.isConnected) patchGrid();
       else renderGrid();
     } catch (e) {
-      if (isLeft(e)) return;
+      if (isLeft(e) || quiet) return;
       if (!firstLoaded) {
-        const node = errorState("无法加载玩家名单", e, { onRetry: loadPlayers });
+        const node = errorState("无法加载玩家名单", e, { onRetry: () => loadPlayers() });
         if (node) ctx.el.replaceChildren(node);
       } else {
         toastErr("无法刷新玩家名单", e);
@@ -438,17 +446,18 @@ export function mount(ctx, shell) {
   }
 
   ctx.el.replaceChildren(skeletonRows({ count: 6, widths: [60, 48, 52, 44, 58, 42] }));
-  ctx.run(loadPlayers);
+  ctx.run(() => loadPlayers());
 
   return {
     onInstUpdate(nextInst) {
       const prevStatus = inst ? inst.status : "";
       inst = nextInst;
       if ((inst && inst.status) !== prevStatus && firstLoaded) {
-        ctx.run(loadPlayers);
+        ctx.run(() => loadPlayers());
       }
     },
     destroy() {
+      if (wlSwitchState.page === wlPage) wlSwitchState.page = null;
       destroyScrolls();
     },
   };

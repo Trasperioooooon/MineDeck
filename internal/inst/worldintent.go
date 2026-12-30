@@ -72,6 +72,7 @@ func (w *WorldIntent) Change() error {
 	}
 	w.m.worldHold[name] = w.why
 	w.held = true
+	w.i.worldChanges.Add(1)
 	return nil
 }
 

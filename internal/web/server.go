@@ -135,6 +135,7 @@ func New(mgr *inst.Manager, tun *tunnel.Manager, reg *ops.Registry, asst *assist
 	mux.HandleFunc("DELETE /api/instances/{name}/backups", s.handleDeleteBackup)
 	mux.HandleFunc("GET /api/instances/{name}/players", s.handleGetPlayers)
 	mux.HandleFunc("POST /api/instances/{name}/players", s.handlePlayerAction)
+	mux.HandleFunc("PUT /api/instances/{name}/whitelist", s.handleSetWhitelist)
 	mux.HandleFunc("GET /api/instances/{name}/policies", s.handleGetPolicies)
 	mux.HandleFunc("PUT /api/instances/{name}/policies", s.handleSetPolicies)
 

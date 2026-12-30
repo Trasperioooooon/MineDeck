@@ -305,7 +305,8 @@ func (c *cat) gameChatOps() {
 	c.reg.Register(&ops.Op{
 		Name: "gameai.whitelist", Title: "一键开启白名单", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: localMsg,
 		Desc: "授权玩家让 AI 执行命令时，服务器没开白名单的话用它（§6.5）：先把勾选的人加进白名单，再开白名单，免得把好友关在外面。" +
-			"运行中走控制台命令（whitelist add、whitelist on），发 whitelist on 之前先把 server.properties 的 white-list 改成 true；停着时直接改名单文件和 server.properties。",
+			"运行中走控制台命令（whitelist add，再 whitelist reload、whitelist on），发之前先把 server.properties 的 white-list 改成 true；" +
+			"启动中改名单文件和 server.properties，再发 whitelist reload、whitelist on，服务器在启动完成时执行；停着时直接改名单文件和 server.properties。",
 		Params: withInst(map[string]*ops.Schema{
 			"players": ops.Array("先加进白名单的人", ops.String("玩家名，1–16 位字母、数字、下划线").Len(1, 16)).MaxLen(100),
 		}),
@@ -347,6 +348,12 @@ func (c *cat) gameChatOps() {
 				}
 				listed[strings.ToLower(n)] = true
 			}
+			// 写文件和发命令这两步和玩家页的白名单开关（instance.whitelist.set）排队，不交错
+			unlock, err := c.lockWhitelist(ctx, i)
+			if err != nil {
+				return nil, err
+			}
+			defer unlock()
 			// 先改 server.properties 再发 whitelist on：服务器执行 whitelist on 时自己也会写这个文件，先后错开，不会两边同时写
 			err = inst.UpdatePropsContext(ctx, i.PropsPath(), func(props *serverprops.Props) error {
 				props.Set("white-list", "true")
@@ -355,9 +362,14 @@ func (c *cat) gameChatOps() {
 			if err != nil {
 				return nil, ops.Wrap(500, errors.New("改 server.properties 失败："+err.Error()))
 			}
-			if i.Status() == "running" {
-				if err := c.Mgr.Command(p.Inst, "whitelist on"); err != nil {
-					return nil, err
+			// 启动中也要通知：玩家页的开关在启动中发的命令留到启动完成时执行，这里只写文件的话，
+			// 先前排着的一条 whitelist off 会在启动完成时把刚开的白名单关掉。
+			// 上面不在运行中时加的人只进了名单文件，所以打开以前先让服务器重读名单（见 whitelistCommands）
+			if st := i.Status(); st == "running" || st == "starting" {
+				for _, cmd := range whitelistCommands(true) {
+					if err := c.Mgr.Command(p.Inst, cmd); err != nil {
+						return nil, err
+					}
 				}
 			}
 			return view(caller, p.Inst)

@@ -44,13 +44,75 @@ func TestMain(m *testing.M) {
 
 // fakeServer 假的服务器进程：照 NeoForge 的格式打几行日志；标准输入收到的每一行原样（字节不变）记进 MINEDECK_FAKE_STDIN
 // 指的文件；收到「fake-chat 名字 话」就打印一行这个人的聊天（测试借它在游戏里说话）；「weather clear」回一行执行结果；「stop」退出。
+//
+// MINEDECK_FAKE_STARTING 为 1 时先不打启动完成的那几行，停在「启动中」，标准输入收到 fake-done 才打。
+// MINEDECK_FAKE_DEAF 为 1 时启动完成后关掉标准输入、进程留着：扮演还在运行、命令却写不进去的服务器。
+// MINEDECK_FAKE_REWRITE 为 1 时照真服务器处理白名单开关：一启动就把 server.properties 读进内存；执行 whitelist on / off
+// 而开关确实变了的，按内存里的值改写整份文件，再说一句「Whitelist is now turned on / off」；没变的只说「already」，不改文件。
+// 启动中收到的这两条命令留到启动完成（fake-done）以后再执行。
+// 再加上 MINEDECK_FAKE_EXIT_AFTER_REWRITE=1：改写完、说完那句话立即退出。
 func fakeServer() {
 	logf := func(logger, body string) {
 		fmt.Printf("[20:15:00] [Server thread/INFO] [%s]: %s\n", logger, body)
 	}
-	logf("minecraft/DedicatedServer", `Done (1.000s)! For help, type "help"`)
-	logf("minecraft/PlayerList", "Steve[/127.0.0.1:51234] logged in with entity id 112 at (8.5, 64.0, 8.5)")
-	logf("minecraft/MinecraftServer", "Steve joined the game")
+	ready := func() {
+		logf("minecraft/DedicatedServer", `Done (1.000s)! For help, type "help"`)
+		logf("minecraft/PlayerList", "Steve[/127.0.0.1:51234] logged in with entity id 112 at (8.5, 64.0, 8.5)")
+		logf("minecraft/MinecraftServer", "Steve joined the game")
+	}
+	starting := os.Getenv("MINEDECK_FAKE_STARTING") == "1"
+	rewrite := os.Getenv("MINEDECK_FAKE_REWRITE") == "1"
+	var memory [][2]string // 启动时读到的 server.properties，之后保存的不在里面
+	if rewrite {
+		b, _ := os.ReadFile("server.properties")
+		for _, l := range strings.Split(string(b), "\n") {
+			if k, v, ok := strings.Cut(l, "="); ok && !strings.HasPrefix(l, "#") {
+				memory = append(memory, [2]string{k, v})
+			}
+		}
+		logf("minecraft/DedicatedServer", fakeLoadedLine) // 读完了：这以后保存的项不在它的内存里
+	}
+	whitelist := func(on bool) {
+		word, value, at := "off", "false", -1
+		if on {
+			word, value = "on", "true"
+		}
+		for k := range memory {
+			if memory[k][0] == "white-list" {
+				at = k
+			}
+		}
+		if at >= 0 && memory[at][1] == value || at < 0 && !on {
+			logf("minecraft/MinecraftServer", "Whitelist is already turned "+word)
+			return
+		}
+		if at < 0 {
+			memory = append(memory, [2]string{"white-list", value})
+		} else {
+			memory[at][1] = value
+		}
+		text := fakeRewriteMark + "\n"
+		for _, kv := range memory {
+			text += kv[0] + "=" + kv[1] + "\n"
+		}
+		if err := os.WriteFile("server.properties", []byte(text), 0o644); err != nil {
+			os.Exit(4)
+		}
+		logf("minecraft/MinecraftServer", "Whitelist is now turned "+word)
+		if os.Getenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE") == "1" { // 改写完、说完这句话就退出，像崩溃了一样
+			os.Exit(0)
+		}
+	}
+	var queued []string // 启动中收到、留到启动完成再执行的白名单命令
+	if !starting {
+		ready()
+	}
+	if os.Getenv("MINEDECK_FAKE_DEAF") == "1" {
+		_ = os.Stdin.Close()
+		logf("minecraft/MinecraftServer", fakeDeafLine)
+		time.Sleep(time.Minute)
+		return
+	}
 	f, err := os.OpenFile(os.Getenv("MINEDECK_FAKE_STDIN"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		os.Exit(3)
@@ -69,12 +131,34 @@ func fakeServer() {
 			logf("minecraft/MinecraftServer", "[Not Secure] <"+name+"> "+msg)
 		case s == "weather clear":
 			logf("minecraft/MinecraftServer", "Set the weather to clear")
+		case s == "fake-done" && starting:
+			starting = false
+			ready()
+			for _, cmd := range queued {
+				whitelist(cmd == "whitelist on")
+			}
+			queued = nil
+		case rewrite && (s == "whitelist on" || s == "whitelist off"):
+			if starting {
+				queued = append(queued, s)
+			} else {
+				whitelist(s == "whitelist on")
+			}
 		case s == "stop":
 			logf("minecraft/MinecraftServer", "Stopping server")
 			return
 		}
 	}
 }
+
+// fakeDeafLine 假服务器关掉标准输入以后打的一行，测试等到它再发命令。
+const fakeDeafLine = "fake server closed its stdin"
+
+// fakeLoadedLine 假服务器（MINEDECK_FAKE_REWRITE=1）把 server.properties 读进内存以后打的一行。
+const fakeLoadedLine = "Loading properties"
+
+// fakeRewriteMark 假服务器改写 server.properties 时写在第一行的注释，测试据此确认文件确实被它改写过。
+const fakeRewriteMark = "#rewritten by the fake server"
 
 // ---------- 假的 AI 服务（OpenAI 兼容，流式） ----------
 
@@ -328,7 +412,7 @@ func TestGameChatEndToEnd(t *testing.T) {
 	if rs := h.([]chatai.Record); len(rs) != 1 || rs[0].Reply != "天气已经改成晴天了。" || len(rs[0].Commands) != 1 || rs[0].Commands[0].Output != "Set the weather to clear" {
 		t.Errorf("最近的问答：%+v", rs)
 	}
-	// 服务器运行中一键开启白名单：先 whitelist add 再 whitelist on；server.properties 在发 whitelist on 之前改好
+	// 服务器运行中一键开启白名单：先 whitelist add，再让服务器重读名单、whitelist on；server.properties 在发命令之前改好
 	n := len(e.stdinLines())
 	v, err := e.do(t, localUI, "gameai.whitelist", map[string]any{"inst": "生存服", "players": []string{"Steve", "Alex"}})
 	if err != nil {
@@ -337,8 +421,8 @@ func TestGameChatEndToEnd(t *testing.T) {
 	if !v.(*chatai.View).WhitelistOn {
 		t.Error("应已开启白名单")
 	}
-	waitFor(t, "whitelist on", 10*time.Second, func() bool { return len(e.stdinLines()) >= n+3 })
-	if got := strings.Join(e.stdinLines()[n:], "|"); got != "whitelist add Steve|whitelist add Alex|whitelist on" {
+	waitFor(t, "whitelist on", 10*time.Second, func() bool { return len(e.stdinLines()) >= n+4 })
+	if got := strings.Join(e.stdinLines()[n:], "|"); got != "whitelist add Steve|whitelist add Alex|whitelist reload|whitelist on" {
 		t.Errorf("运行中一键开白名单：%s", got)
 	}
 	if pr, _ := os.ReadFile(filepath.Join(e.dir, "server.properties")); !strings.Contains(string(pr), "white-list=true") {
