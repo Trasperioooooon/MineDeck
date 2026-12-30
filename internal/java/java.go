@@ -280,8 +280,12 @@ func safeJavaZipName(name string) bool {
 // javaZipLess 按文件名里的版本号比新旧（如 17.0.9 < 17.0.14、8u92 < 8u442），避免字母序把 .9 排在 .14 后面。
 // 版本段和构建号分开比：17.0.21.1_2 比 17.0.21_9 新，21.0.5_11 比 21_35 新。只拿数字段一路比会把这两对判反。
 func javaZipLess(a, b string) bool {
-	va, ba := javaZipVersion(a)
-	vb, bb := javaZipVersion(b)
+	return javaVersionLess(a, b, javaZipVersion)
+}
+
+func javaVersionLess(a, b string, parse func(string) ([]int, int)) bool {
+	va, ba := parse(a)
+	vb, bb := parse(b)
 	for i := 0; i < len(va) || i < len(vb); i++ {
 		x, y := 0, 0
 		if i < len(va) {
@@ -451,7 +455,7 @@ func fetchMojang(ctx context.Context, major int, dest string, logf func(string, 
 	for _, entries := range comps {
 		for _, e := range entries {
 			// 同一平台可能同时列出 8u51 和 8u202，按更新号比较。
-			if runtimeMajor(e.Version.Name) == major && e.Manifest.URL != "" && (best == "" || javaZipLess(best, e.Version.Name)) {
+			if runtimeMajor(e.Version.Name) == major && e.Manifest.URL != "" && (best == "" || javaVersionLess(best, e.Version.Name, mojangVersion)) {
 				best, manifestURL = e.Version.Name, e.Manifest.URL
 			}
 		}
@@ -773,14 +777,37 @@ func shouldKeepMojangFile(rel string, wantFiles map[string]bool, keyFn func(stri
 	return false
 }
 
+// mojangVersion 将 1.8.0_202 和 8u202 归到相同的更新号。清单里的 -cacert 后缀
+// 标识证书包，不参与版本段或构建号比较。构建号可写作 8u202b08、8u202-b08 或 21+35。
+func mojangVersion(name string) ([]int, int) {
+	ver, tag, _ := strings.Cut(name, "-")
+	if update, ok := strings.CutPrefix(ver, "1.8.0_"); ok {
+		ver = "8u" + update
+	}
+	ver, build, plus := strings.Cut(ver, "+")
+	if !plus && strings.HasPrefix(ver, "8u") {
+		if b, ok := strings.CutPrefix(tag, "b"); ok && allDigits(b) {
+			build = b
+		} else {
+			ver, build, _ = strings.Cut(ver, "b")
+		}
+	}
+	n, _ := strconv.Atoi(build)
+	return extractNums(ver), n
+}
+
 // runtimeMajor 解析 "8u51-cacert462b08" / "1.8.0_51" / "16.0.1.9.1" / "21.0.3" 形式的主版本号。
 func runtimeMajor(name string) int {
 	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '.' || r == '_' || r == '-' || r == '+' })
 	if len(parts) == 0 {
 		return 0
 	}
-	if update, ok := strings.CutPrefix(parts[0], "8u"); ok && allDigits(update) {
-		return 8
+	if update, ok := strings.CutPrefix(parts[0], "8u"); ok {
+		u, build, hasBuild := strings.Cut(update, "b")
+		if allDigits(u) && (!hasBuild || allDigits(build)) {
+			return 8
+		}
+		return 0
 	}
 	n, err := strconv.Atoi(parts[0])
 	if err != nil {
