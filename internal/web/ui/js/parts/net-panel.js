@@ -19,7 +19,7 @@ import { createSeg } from "../kit/seg.js";
 import { shake } from "../kit/shake.js";
 import { createSlider } from "../kit/slide.js";
 import { errorState, skeletonRows } from "../kit/states.js";
-import { swapBatch, swapItems } from "../kit/swap.js";
+import { swapBatch, swapEl, swapItems } from "../kit/swap.js";
 import { createSwitch } from "../kit/switch.js";
 import { setTip } from "../kit/tip.js";
 import { toastErr } from "../kit/toast.js";
@@ -198,6 +198,7 @@ export function createNetPanel(opts = {}) {
   let lastPubSig = pubSig();
 
   function clearDetailHelpers() {
+    detailRefs.vlan?.scroll.destroy();
     for (const sc of activeScrolls) sc.destroy();
     activeScrolls = [];
     for (const sl of activeSliders) sl.destroy();
@@ -414,7 +415,7 @@ export function createNetPanel(opts = {}) {
 
   // 「直连」那块（只有 Linux 无界面版取到公网地址时才画，草图 detail-net.js 里 VPS 那版，做法说明 12-19 第二、三节）：
   // 头上地球图标加「直连」，没有「在局域网列表中显示」的开关、没有虚拟局域网；地址底下那行警告色的字说去安全组放行端口
-  function buildDirectPane(pub, portUnknown) {
+  function paintDirectPane(pane, pub, portUnknown) {
     const addrText = portUnknown ? `${hostPort(pub.host, "")}:` : hostPort(pub.host, st.port);
     const addrLabel = h("span", { class: "np-lb", text: tr("network.address.public", "公网联机地址") });
     setTip(addrLabel, tr("network.address.publicTip", "玩家在多人游戏中添加服务器时使用此地址"));
@@ -434,7 +435,7 @@ export function createNetPanel(opts = {}) {
     setTip(sgSpan, portUnknown
       ? "在云厂商控制台的「安全组」或「防火墙」中添加入方向规则，放行游戏端口；开启远程语音时另需放行语音的 UDP 端口"
       : tr("network.address.cloudRule", "在云厂商控制台的「安全组」或「防火墙」中添加入方向规则，放行 TCP {port}；开启远程语音时另需放行语音的 UDP 端口", { port: String(st.port) }));
-    return h("div", { class: "np-lanp np-direct" },
+    pane.replaceChildren(
       h("div", { class: "np-lh" },
         h("span", { html: icon("globe") }),
         h("span", { class: "np-lh-title", text: tr("network.address.direct", "直连") }),
@@ -444,10 +445,15 @@ export function createNetPanel(opts = {}) {
     );
   }
 
-  function buildLanSplit() {
+  function paintAddressPane(pane) {
+    detailRefs.vlan?.scroll.destroy();
+    detailRefs.vlan = null;
     const portUnknown = st.proxy && mode === "pick";
     const pub = publicHostInfo();
     lastPubSig = pubSigOf(pub);
+    pane.classList.toggle("np-direct", pub.direct);
+    if (pub.direct) return paintDirectPane(pane, pub, portUnknown || !st.portKnown);
+
     const lanIp = primaryLanIP();
     const lanAddrText = lanIp ? (portUnknown ? `${lanIp}:` : `${lanIp}:${st.port}`) : "";
 
@@ -517,7 +523,6 @@ export function createNetPanel(opts = {}) {
     const vRowsEl = h("div", { class: "np-vrows" }, ...buildVlanRowNodes());
     const vWrap = h("div", { class: "np-vwrap" }, vRowsEl);
     const vScroll = attachVScroll(vWrap);
-    activeScrolls.push(vScroll);
 
     const vNoneEl = h("div", { class: "np-vnone" + (st.vlans.length ? " is-gone" : "") },
       h("span", { html: icon("info") }),
@@ -526,7 +531,8 @@ export function createNetPanel(opts = {}) {
 
     vRefreshBtn.addEventListener("click", () => spinWhile(vRefreshBtn, () => fetchInterfaces(true, true)));
 
-    let lanPane = h("div", { class: "np-lanp" },
+    detailRefs.vlan = { rows: vRowsEl, empty: vNoneEl, scroll: vScroll };
+    pane.replaceChildren(
       lanHead,
       h("div", { class: "np-lbody" },
         lanAddrLabel,
@@ -538,19 +544,28 @@ export function createNetPanel(opts = {}) {
         vNoneEl,
       ),
     );
-    if (pub.direct) {
-      lanPane = buildDirectPane(pub, portUnknown || !st.portKnown);
-    } else if (isHeadless()) {
+    if (isHeadless()) {
       // Linux 无界面版但没取到公网地址：局域网那块照旧画，块底下加一行淡字，「设置 → 内网穿透」能点、跳到那一格（做法说明 12-19 第二节）
       const link = h("button", { type: "button", class: "k-link", text: tr("network.address.settings", "「设置 → 内网穿透」") });
       link.addEventListener("click", () => router.go("/settings/tunnels"));
       const note = trNodes("network.address.cloud", "云服务器可在{link}中填写公网地址", { link });
-      lanPane.appendChild(h("div", { class: "np-pubhint" },
+      pane.appendChild(h("div", { class: "np-pubhint" },
         note.filter(Boolean).map(part => typeof part === "string" ? h("span", { text: part }) : part),
       ));
     }
+  }
 
-    // 右侧：自建 frps
+  // 公网地址或网卡变化只影响左栏。保留右栏的输入节点，以免打断端口编辑。
+  function refreshAddressPane() {
+    const pane = detailRefs.lanPane;
+    if (!pane || detailSwap || effectiveVia() !== "lan") return;
+    swapEl(pane, el => {
+      if (!destroyed && detailRefs.lanPane === el) paintAddressPane(el);
+    }, { dir: 0 });
+  }
+
+  function buildLanSplit() {
+    const portUnknown = st.proxy && mode === "pick";
     const frpsDisabledWhy = (!st.local && mode === "pick")
       ? tr("network.customLocal", "仅可在运行 MineDeck 的本机配置自建 frps")
       : portUnknown
@@ -703,7 +718,9 @@ export function createNetPanel(opts = {}) {
       }
     }
 
-    detailRefs = { vRowsEl, vNoneEl, vScroll, remoteInp, fmsgEl, lanSw, frpsBigAddr };
+    const lanPane = h("div", { class: "np-lanp" });
+    detailRefs = { lanPane, remoteInp, fmsgEl };
+    paintAddressPane(lanPane);
     return h("div", { class: "np-lan-split" }, lanPane, frpsPane);
   }
 
@@ -1497,18 +1514,19 @@ export function createNetPanel(opts = {}) {
       st.vlans = nextVlan;
       if (effectiveVia() === "lan") {
         if (!sameLan) {
-          renderDetail(0, "y");
+          refreshAddressPane();
           return;
         }
-        if (detailRefs.vRowsEl && (!sameVlan || animate)) {
+        const vlan = detailRefs.vlan;
+        if (vlan && (!sameVlan || animate)) {
           // 空提示和内容一起换，不等行的入场动画播完，否则会和新出现的行同时显示
           const update = el => {
             el.replaceChildren(...buildVlanRowNodes());
-            detailRefs.vNoneEl?.classList.toggle("is-gone", st.vlans.length > 0);
+            vlan.empty.classList.toggle("is-gone", st.vlans.length > 0);
           };
-          if (animate) await swapBatch(detailRefs.vRowsEl, update, { dir: 0 });
-          else update(detailRefs.vRowsEl);
-          detailRefs.vScroll?.paint();
+          if (animate) await swapBatch(vlan.rows, update, { dir: 0 });
+          else update(vlan.rows);
+          if (detailRefs.vlan === vlan) vlan.scroll.paint();
         }
       }
     } catch (e) {
@@ -1641,7 +1659,7 @@ export function createNetPanel(opts = {}) {
     if (sig === lastPubSig) return;
     lastPubSig = sig;
     paintViaMeta();
-    if (effectiveVia() === "lan") renderDetail(0, "y");
+    refreshAddressPane();
   }
 
   let offCtx = null;
@@ -1698,7 +1716,7 @@ export function createNetPanel(opts = {}) {
       const k = known !== false;
       if (k === st.portKnown) return;
       st.portKnown = k;
-      if (effectiveVia() === "lan" && publicHostInfo().direct) renderDetail(0, "y");
+      if (publicHostInfo().direct) refreshAddressPane();
     },
     setPort(port) {
       if (destroyed) return;
@@ -1738,7 +1756,7 @@ export function createNetPanel(opts = {}) {
       if (destroyed) return;
       st.lanBroadcast = !!on;
       if (holdReason !== undefined) st.lanBroadcastHold = holdReason || "";
-      if (effectiveVia() === "lan") renderDetail(0, "y");
+      refreshAddressPane();
     },
     setFrps(frpsCfg) {
       if (destroyed) return;

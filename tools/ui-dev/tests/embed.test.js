@@ -375,6 +375,28 @@ module.exports = {
     t.eq([r.isWindow, r.isEmbed, r.keys], [true, false, 3], "顶层带 ?embed=cloud 仍是窗口版，三键照旧");
   },
 
+  "嵌入·更换公网地址或回到入口地址时，编辑中的自建端口不失焦": async t => {
+    await t.state({
+      platform: "linux", headless: true,
+      stage3: { frps: { addr: "frp.example.com", port: 7000, tokenSet: true } },
+    });
+    const { page, frame } = await openFramed(t, "/?embed=cloud&addr=mc.example.com#/inst/" + encodeURIComponent("机械动力整合包") + "/net");
+    await frame.click(".np-frpp .k-sw");
+    const input = await frame.waitForSelector(".np-frps-sec .np-inp");
+    await input.fill("3000");
+    await input.evaluate(el => { el.focus(); el.setSelectionRange(2, 2); });
+    for (const publicHost of ["new.example.com", ""]) {
+      await t.state({ publicHost });
+      await frame.evaluate(async () => (await import("./js/core/data.js")).appInfo.refresh());
+      const addr = (publicHost || "mc.example.com") + ":25566";
+      await t.until(async () => await frame.textContent(".np-direct .np-bigaddr-mono") === addr, "更新左侧直连地址");
+      t.eq(await input.evaluate(el => [document.activeElement === el, el.value, el.selectionStart, el.selectionEnd]),
+        [true, "3000", 2, 2], "编辑节点、焦点和光标保持不变");
+    }
+    await page.keyboard.type("1");
+    t.eq(await input.inputValue(), "30100", "下一次按键仍写入原光标位置");
+  },
+
   "嵌入·带 addr 时联机页取本机给的地址：是「直连」且地址就是它；addr 不合格当没有；刷新后地址栏没了也还在": async t => {
     await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
     const inst = encodeURIComponent("机械动力整合包");
