@@ -4,6 +4,106 @@
 "use strict";
 
 module.exports = {
+  "樱花穿透的去官网复制链接可用键盘聚焦，回车只交给宿主一次": async t => {
+    await t.state({ accounts: { reset: true, natfrp: { state: "none" } } });
+    const page = await t.open("#/settings/tunnels", { host: true });
+    await page.focus('[data-acc="natfrp"] .stn-kin');
+    t.eq(await page.$eval('[data-a="getkey"]', el => getComputedStyle(el).textDecorationLine), "none", "仍仅在悬停时显示下划线");
+    // macOS WebKit 用 Option+Tab 将链接纳入键盘导航。
+    const prev = process.platform === "darwin" && process.env.PW_ENGINE === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab";
+    await page.keyboard.press(prev);
+    t.eq(await page.evaluate(() => document.activeElement.dataset.a), "getkey", "密钥框前一项是官网链接");
+    const href = await page.getAttribute('[data-a="getkey"]', "href");
+    t.ok(href?.startsWith("https://"), "保留官网地址");
+    await page.keyboard.press("Enter");
+    t.eq(await page.evaluate(() => window.__host.filter(x => x.startsWith("hostOpenURL "))), ["hostOpenURL " + href], "没有重复打开");
+  },
+
+  "平台隧道意外退出隐藏旧地址和复制键，正常停止保留上次地址": async t => {
+    const tunnels = ["openfrp", "natfrp"].flatMap(provider => ["failed", "stopped"].map(state => ({
+      id: provider + state, provider, name: provider + state, publicAddr: "old.example:30001",
+      running: false, online: false, localPort: 25565, lastError: state === "failed" ? "frpc 意外退出" : "",
+    })));
+    await t.state({ tunnels });
+    const page = await t.open("#/settings/tunnels");
+    for (const { id, lastError, publicAddr } of tunnels) {
+      const addr = page.locator('.stn-row[data-t="' + id + '"] .stn-ra');
+      t.eq([(await addr.textContent()).includes(publicAddr), await addr.locator(".stn-tag").count(), await addr.locator("button").count()],
+        lastError ? [false, 0, 0] : [true, 1, 1], id);
+    }
+  },
+
+  ...Object.fromEntries(["空", "较短", "中途断线"].map(mode => [
+    "隧道日志回放" + mode + "后，实时输出和再次重连使用正确的滚动位置",
+    async t => {
+      await t.state({ tunnels: [{ id: "log", provider: "openfrp", name: "测试隧道", localPort: 25565 }] });
+      const page = await t.open("#/settings/tunnels");
+      // 保留原生连接，向同一个流补发仿真后端没有的分批回放和实时事件。
+      await page.evaluate(() => {
+        window.EventSource = class extends EventSource {
+          constructor(url) {
+            super(url);
+            if (url.includes("/tunnels/log/console")) window.logStream = this;
+          }
+        };
+        window.pushLines = count => {
+          for (let i = 0; i < count; i++)
+            logStream.dispatchEvent(new MessageEvent("message", { data: JSON.stringify("日志 " + i) }));
+        };
+      });
+      await page.click('.stn-row[data-t="log"] [data-a="log"]');
+      await page.waitForFunction(() => window.logStream && document.querySelector(".stn-log")?.textContent.includes("start proxy success"));
+      const log = page.locator(".stn-log");
+      await log.evaluate((el, mode) => {
+        pushLines(80);
+        el.scrollTop = 90;
+        logStream.dispatchEvent(new Event("open"));
+        if (mode !== "空") pushLines(2);
+        if (mode === "中途断线") {
+          logStream.dispatchEvent(new Event("error"));
+          logStream.dispatchEvent(new Event("open"));
+          pushLines(80);
+        }
+      }, mode);
+      if (mode === "中途断线") {
+        t.eq(await log.evaluate(el => el.scrollTop), 90, "回放中断后仍能回到原来的位置");
+      } else {
+        await page.waitForTimeout(300);
+        await page.evaluate(() => pushLines(80));
+        t.ok(await log.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 2), "后续实时日志自动跟到底部");
+      }
+    },
+  ])),
+
+  "隧道日志重连按整份历史替换，保留相同的行和阅读位置，空历史清屏": async t => {
+    await t.state({ tunnels: [{ id: "log", provider: "openfrp", name: "测试隧道", localPort: 25565 }] });
+    const page = await t.open("#/settings/tunnels");
+    const calls = [];
+    await page.route("**/api/tunnels/log/console", route => { calls.push(route); });
+    const log = page.locator(".stn-log"), rows = log.locator(":scope > div");
+    const send = async lines => {
+      await t.until(() => calls.length, "收到新的日志连接");
+      await calls.shift().fulfill({
+        contentType: "text/event-stream",
+        body: "retry: 100\n\n" + lines.map(s => "data: " + JSON.stringify(s) + "\n\n").join(""),
+      });
+    };
+    await page.click('.stn-row[data-t="log"] [data-a="log"]');
+    const old = Array.from({ length: 80 }, (_, i) => "记录 " + i);
+    await send(old);
+    await t.until(async () => await rows.count() === old.length, "初始历史");
+    await log.evaluate(el => { el.scrollTop = 90; });
+    const next = [...old.slice(1), "重复", "重复", "重连后"];
+    await send(next);
+    await t.until(async () => (await rows.last().textContent()) === "重连后", "第二份历史");
+    t.eq(await rows.allTextContents(), next, "服务端重发的整段历史只有一份");
+    t.eq(await log.evaluate(el => el.scrollTop), 90, "暂停滚动后不跳到底部");
+    await send([]);
+    await t.until(async () => await rows.count() === 0 && await page.isVisible(".stn-le"), "空回放恢复空态");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".stn-log", { state: "detached" });
+  },
+
   "自建 frps 独立服务端的 IPv6 地址使用方括号，连接失败后隐藏旧地址": async t => {
     const custom = { provider: "custom", serverAddr: "2001:db8::1", serverPort: 7000, remotePort: 30001,
       localPort: 25565, running: false, online: false, boundInstance: "", purpose: "game" };
