@@ -52,7 +52,7 @@ const WIN_WORDS = {
   maskUser: "替换 Windows 用户名",
   pathUser: "路径中的 Windows 用户名",
   aiKey: "加密存储于本机，更换电脑或 Windows 用户后需重新填写",
-  tunnelKey: "使用 Windows 加密保存在本机，",
+  tunnelKey() { return tr("network.rememberWindows", "使用 Windows 加密保存在本机，"); },
   frpcGone: "若文件无故消失，多为安全软件误拦截。在「设置 → 存储位置」加入 Windows 安全中心排除项后重新启动隧道，会自动重新下载。",
 };
 const LINUX_WORDS = {
@@ -63,7 +63,7 @@ const LINUX_WORDS = {
   exportDir: "/var/lib/minedeck/exports", // 服务只能写数据目录，例子都放在它下面
   mapDir: "/var/lib/minedeck/imports/SkyCity",
   aiKey: "加密保存，换机器或 secret.key 丢失后需要重填", // 用数据目录里的 secret.key 加密（作者 12-16 定）
-  tunnelKey: "加密保存，换机器或 secret.key 丢失后需要重填；",
+  tunnelKey() { return tr("network.rememberLinux", "加密保存，换机器或 secret.key 丢失后需要重填；"); },
   frpcGone: "若文件无故消失，重新启动隧道时会重新下载。", // 没有安全软件隔离文件这回事（同后端 tunnel.frpcBlockedHintFor）
 };
 const MAC_WORDS = {
@@ -82,7 +82,7 @@ const MAC_WORDS = {
   maskUser: "替换用户名",
   pathUser: "路径中的用户名",
   aiKey: "加密存储于本机，更换电脑或 macOS 用户后需重新填写",
-  tunnelKey: "使用系统钥匙串加密保存在本机，",
+  tunnelKey() { return tr("network.rememberMac", "使用系统钥匙串加密保存在本机，"); },
   frpcGone: LINUX_WORDS.frpcGone,
 };
 
@@ -224,7 +224,8 @@ export function localOnlyHint(raw, hint) {
   if (!env.isEmbed || typeof text !== "string") return hint;
   const display = text
     .replace("仅支持在本机或由远程管理员修改", "仅支持用 SSH 方式连接这台云服务器时修改，或由远程管理员修改")
-    .replace(/仅支持(?:在本机或由远程管理员|在经 SSH 转发打开的管理页里或远程管理员会话下)操作/, "仅支持用 SSH 方式连接这台云服务器时或在远程管理员会话下操作")
+    .replace("仅支持在本机或由远程管理员操作", "仅支持用 SSH 方式连接这台云服务器时操作，或由远程管理员操作")
+    .replace("仅支持在经 SSH 转发打开的管理页里或远程管理员会话下操作", "仅支持用 SSH 方式连接这台云服务器时或在远程管理员会话下操作")
     .replace("仅支持在经 SSH 转发打开的管理页里", "仅支持用 SSH 方式连接这台云服务器时");
   return display === text ? hint : display;
 }
@@ -242,7 +243,7 @@ export function localOnly(action) {
  */
 export function linuxFirewall(port, proto = "tcp") {
   const p = `${port}/${proto}`;
-  return `执行 sudo ufw allow ${p}，或 sudo firewall-cmd --permanent --add-port=${p} && sudo firewall-cmd --reload；云服务器还要在安全组里放行该端口`;
+  return tr("network.firewall", "执行 sudo ufw allow {p}，或 sudo firewall-cmd --permanent --add-port={p} && sudo firewall-cmd --reload；云服务器还要在安全组里放行该端口", { p });
 }
 
 /** ui 根下的东西（img/、fonts/、themes.css）的地址，末尾带斜杠。脚本里拼这几样的地址都走它，不各自数 ../。 */

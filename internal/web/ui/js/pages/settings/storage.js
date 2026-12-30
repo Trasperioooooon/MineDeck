@@ -370,6 +370,7 @@ export function mount(ctx) {
       } else if (rec) { v.line = "当前排除项为旧位置"; v.tip = `此前加入的是以下位置，撤销将移除它们：\n${rec.paths.join("\n")}`; }
       if (res) {
         const result = defender.resultView(res);
+        if (part && res.action === "add" && res.kind === "cancelled") result.line = "未补齐：未通过管理员确认";
         // 补加或撤销失败不改变已有记录。保留已加入和未加入的路径，另附这次操作的详情。
         if (v.tip) result.tip = [v.tip, result.tip].filter(Boolean).join("\n\n");
         Object.assign(v, result);

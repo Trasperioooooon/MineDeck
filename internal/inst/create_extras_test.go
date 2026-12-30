@@ -172,7 +172,7 @@ func TestRunCreateTunnelStepMaybeCreated(t *testing.T) {
 	sn := tk.Snapshot()
 	if len(sn.Warnings) != 1 || sn.Warnings[0].Kind != "tunnel-create" ||
 		sn.Warnings[0].Title != "穿透隧道可能已在平台上建好（请核对已有隧道）" ||
-		sn.Warnings[0].Note != "请求超时。请稍后到「网络与联机」→「已有隧道」刷新确认，没有再重建。" {
+		sn.Warnings[0].Note != "请求超时。请稍后到「联机」→「已有隧道」刷新确认，没有再重建。" {
 		t.Fatalf("平台创建结果不确定时的告警不符：%+v", sn.Warnings)
 	}
 	if !slices.Contains(sn.Log, "⚠ 内网穿透隧道未能完成配置（服务器已正常创建）：创建隧道：等待平台响应：请求超时") {

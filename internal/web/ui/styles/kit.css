@@ -923,6 +923,9 @@ html[data-narrow] .k-raw-text { max-height: 46vh; }
 html[data-narrow] .k-menu { max-width: calc(100vw - var(--sp-16)); }
 html[data-narrow] .k-menu-list { max-height: min(420px, 60vh); }
 html[data-narrow] .k-menu-lbl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 外语的操作名可能比屏幕宽，折行显示全文，这一项跟着增高。选服务器的菜单里是名称，仍排一行。 */
+html[data-narrow]:not(:lang(zh-CN)) .k-menu:not(.k-menu-tall) .k-menu-it { height: auto; min-height: var(--h-btn); padding-block: var(--sp-6); }
+html[data-narrow]:not(:lang(zh-CN)) .k-menu:not(.k-menu-tall) .k-menu-lbl { white-space: normal; overflow-wrap: anywhere; }
 
 /* 两边的圆箭头只在有鼠标时才有用，触屏上直接用手指滑 */
 @media (hover: none) {

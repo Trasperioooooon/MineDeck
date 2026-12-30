@@ -105,6 +105,10 @@ module.exports = {
       await done(page, { action, kind, paths: TARGETS, msg: "未生效", detail: "操作原文" });
       const failed = action === "add" ? "加入失败" : "撤销失败";
       await t.until(async () => (await lineOf(page)).includes(kind === "unapplied" ? failed : "未通过管理员确认"), "本次操作结论");
+      if (kind === "cancelled") {
+        const text = action === "add" ? "未补齐：未通过管理员确认" : "未撤销：未通过管理员确认";
+        t.eq(await lineOf(page), text, "补加取消不表示此前的排除项未加入");
+      }
       const tip = await status.getAttribute("data-tip");
       t.ok(tip?.includes(original), "保留原有的记录时间和分组路径");
       t.eq(tip.includes("操作原文"), kind === "unapplied", "仅在有失败详情时附上");

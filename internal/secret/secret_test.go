@@ -12,6 +12,20 @@ import (
 	"minedeck/internal/errhint/hintcheck"
 )
 
+func TestUnreadableHintReasonMessage(t *testing.T) {
+	want := map[string][2]string{
+		"windows": {"network.failure.savedAccount", "可能换了电脑或系统账户"},
+		"darwin":  {"network.failure.savedKeychain", "可能换了电脑或钥匙串中的主密钥已丢失或变更"},
+	}
+	w, ok := want[runtime.GOOS]
+	if !ok {
+		w = [2]string{"network.failure.savedKeyFile", "可能换了机器或主密钥文件已丢失"}
+	}
+	if m := UnreadableHintReasonMessage(); m.ID != w[0] || m.Text != w[1] || UnreadableHintReason() != w[1] {
+		t.Fatalf("%s %q", m.ID, m.Text)
+	}
+}
+
 func TestKeyFileProblemByPlatform(t *testing.T) {
 	old := KeyDir()
 	dir := t.TempDir()

@@ -17,6 +17,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/errhint"
+	"minedeck/internal/msg"
 )
 
 // ScannedJava 本机已安装（非本工具便携部署）的 Java。
@@ -256,10 +257,10 @@ func Resolve(ctx context.Context, major int, logf func(string, ...any), prog fun
 				chk := checkExe(context.Background(), j.Path, major, false)
 				storeCheck(j.Path, CheckResult{OK: chk.OK, Reason: chk.Reason})
 				if chk.OK {
-					logf("使用本机已安装的 Java %d（%s）: %s", major, j.Version, j.Path)
+					logf("%s", msg.Sprintf("runtime.local", msg.Args{"javaMajor": msg.ID(major), "version": j.Version, "path": j.Path}, "使用本机已安装的 Java %d（%s）: %s", major, j.Version, j.Path))
 					return j.Path, nil
 				}
-				logf("本机已安装的 Java %d（%s）无法正常启动（%s），改用 MineDeck 下载的 Java", major, j.Path, chk.Reason)
+				logf("%s", msg.Sprintf("runtime.localBroken", msg.Args{"javaMajor": msg.ID(major), "path": j.Path, "reason": chk.ReasonArg()}, "本机已安装的 Java %d（%s）无法正常启动（%s），改用 MineDeck 下载的 Java", major, j.Path, chk.Reason))
 			}
 		}
 	}

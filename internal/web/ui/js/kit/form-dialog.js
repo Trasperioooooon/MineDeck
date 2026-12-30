@@ -4,7 +4,7 @@
 // 条件没满足时主键可设中性灰但仍可点，点了照常触发校验并拦下晃动。
 
 import { isLeft } from "../core/api.js";
-import { h } from "../core/dom.js";
+import { esc, h } from "../core/dom.js";
 import { icon } from "../lib/icons.js";
 import { openModal } from "./confirm.js";
 import { setHold } from "./hold.js";
@@ -44,6 +44,7 @@ export function createCheck({ label = "", checked = false, tip = "", onChange = 
  *   content         Node | Node[] | (api) => Node | Node[]（表单内容）
  *   fields          字段控制器数组（createField 实例或 { el, validate(), focus(), shake() }）
  *   okText / okIcon / okTone（默认 danger ? "danger" : "primary"）/ cancelText（默认 "取消"，传 "" 或 null 隐藏取消键）
+ *   busyText        提交期间主键上的字（默认 "提交中…"）
  *   backdropClose   点遮罩是否关闭（默认 false）
  *   escClose        按 Esc 是否关闭（默认有取消键时关，没有取消键时不关）
  *   extraButtons    额外按钮（排在取消与主键之间）
@@ -69,6 +70,7 @@ export function formDialog(opts = {}) {
     okIcon = "",
     okTone = danger ? "danger" : "primary",
     cancelText = "取消",
+    busyText = "提交中…",
     backdropClose = false,
     escClose = !!cancelText,
     extraButtons = [],
@@ -163,7 +165,7 @@ export function formDialog(opts = {}) {
         okBtn.setAttribute("aria-busy", "true");
         okBtn.disabled = true;
         const lbl = okBtn.querySelector(".k-btn-lbl");
-        if (lbl) lbl.innerHTML = `${icon("spinner", "k-spin")}提交中…`;
+        if (lbl) lbl.innerHTML = `${icon("spinner", "k-spin")}${esc(busyText)}`;
       }
       modalApi.setBusy(true);
       busyShown = true;

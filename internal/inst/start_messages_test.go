@@ -47,3 +47,25 @@ func TestWorldOperationMessages(t *testing.T) {
 		t.Fatal("占用释放后残留消息")
 	}
 }
+
+func TestServerActionMessages(t *testing.T) {
+	m, dir := importEnv(t)
+	i := &Instance{Settings: Settings{Name: "demo"}, Dir: dir}
+	m.insts[i.Name] = i
+	check := func(err error, id, text string) {
+		t.Helper()
+		got := msg.FromError(err)
+		if err == nil || err.Error() != text || got == nil || got.Text != text || got.ID != id || got.Args != nil {
+			t.Errorf("错误 %v，消息 %#v，期望 %s %q", err, got, id, text)
+		}
+	}
+	check(m.Stop(i.Name), "start.notRunning", "服务器未在运行")
+	check(m.Kill(i.Name), "start.notRunning", "服务器未在运行")
+	check(m.Command(i.Name, "list"), "start.notRunning", "服务器未在运行")
+	i.state = "running"
+	check(m.Delete(i.Name, false), "card.stopFirst", "请先停止服务器再删除")
+	m.updating.Store(true)
+	check(m.haltErr(), "start.updating", "MineDeck 正在更新，请稍后再操作")
+	m.closing.Store(true)
+	check(m.haltErr(), "start.exiting", "MineDeck 正在退出，请重新打开后再操作")
+}

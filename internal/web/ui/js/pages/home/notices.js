@@ -3,7 +3,7 @@
 // 严格依据 design-system/redesign/home.html（第 792–959 行）与 docs/设计与参考/API.md 独立编写。
 
 import { isLeft } from "../../core/api.js";
-import { esc, h, viewH, viewW, zoomK } from "../../core/dom.js";
+import { esc, h, language, msgText, tr, trNodes, viewH, viewW, zoomK } from "../../core/dom.js";
 import { curve, ms, reduced } from "../../core/motion.js";
 import * as router from "../../core/router.js";
 import { confirm } from "../../kit/confirm.js";
@@ -13,12 +13,14 @@ import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { configBrokenText } from "../../parts/config-broken.js";
 
-const LEFTOVER_TIP = "创建过程中断而残留的文件夹（如程序关闭、崩溃、断电或失败后未清理）。\n已接管或手动放入的文件夹不会列出，也不会自动删除。";
-// 草图第二句「或先将列表中的服务器移出列表……」随方案 1（新界面没有「移出列表」）去掉，只留改名这一个办法（11-30 定）
-const DUP_TIP = '如需同时显示两台服务器，请修改其中一台的名称：打开未列出文件夹中的 instance.json，修改 "name" 后重启 MineDeck。';
 // 这两类告警和「没装上的文件」说的是同一件事（后端 tasks.Summary 的约定由界面并掉）：文件处理完了，任务不再算「含提示」
 const PENDING_WARN_KINDS = new Set(["cf-unresolved", "import-pending"]);
-const END_LABELS = { done: "已完成", cancelled: "已取消", error: "失败" };
+
+function endLabel(status) {
+  if (status === "done") return tr("home.notices.doneLabel", "已完成");
+  if (status === "cancelled") return tr("home.notices.cancelled", "已取消");
+  return tr("home.notices.failedLabel", "失败");
+}
 
 /** 按 GET /api/tasks 摘要字段将后台任务分为三组：进行中、需关注、可折叠的已结束任务。 */
 function partitionTasks(tasks, dismissed) {
@@ -27,14 +29,15 @@ function partitionTasks(tasks, dismissed) {
   const done = [];
   for (const raw of Array.isArray(tasks) ? tasks : []) {
     if (!raw || !raw.id) continue;
-    const title = raw.title || raw.id;
+    const title = msgText(raw.titleMsg, raw.title) || raw.id;
     if (!raw.ended) {
       run.push({
         id: raw.id,
         title,
-        state: raw.cancelling ? "正在取消…" : (raw.label || raw.step || "正在进行"),
+        state: raw.cancelling ? tr("home.notices.cancelling", "正在取消…") :
+          msgText(raw.labelMsg, raw.label) || msgText(raw.stepMsg, raw.step) || tr("home.notices.running", "正在进行"),
         tone: "run",
-        go: "查看进度",
+        go: tr("home.notices.progress", "查看进度"),
         goAccent: false,
         canHide: false,
       });
@@ -50,9 +53,9 @@ function partitionTasks(tasks, dismissed) {
       look.push({
         id: raw.id,
         title,
-        state: `已完成，${pending} 个文件待处理`,
+        state: tr("home.notices.pending", "已完成，{count} 个文件待处理", { count: pending }),
         tone: "warn",
-        go: "前往处理",
+        go: tr("home.notices.review", "前往处理"),
         goAccent: true,
         canHide: false,
       });
@@ -60,9 +63,9 @@ function partitionTasks(tasks, dismissed) {
       look.push({
         id: raw.id,
         title,
-        state: "失败",
+        state: tr("home.notices.failed", "失败"),
         tone: "bad",
-        go: "查看结果",
+        go: tr("home.notices.result", "查看结果"),
         goAccent: false,
         canHide: true,
       });
@@ -70,9 +73,9 @@ function partitionTasks(tasks, dismissed) {
       look.push({
         id: raw.id,
         title,
-        state: "已完成，含提示",
+        state: tr("home.notices.warning", "已完成，含提示"),
         tone: "warn",
-        go: "查看结果",
+        go: tr("home.notices.warningResult", "查看结果"),
         goAccent: false,
         canHide: true,
       });
@@ -82,9 +85,9 @@ function partitionTasks(tasks, dismissed) {
         id: raw.id,
         title,
         status,
-        state: END_LABELS[status],
+        state: endLabel(status),
         tone: "",
-        go: "查看结果",
+        go: tr("home.notices.details", "查看结果"),
         goAccent: false,
         canHide: false,
       });
@@ -98,18 +101,24 @@ function foldLabel(runCount, lookCount, done) {
   for (const task of done) counts[task.status]++;
   const parts = Object.entries(counts)
     .filter(([, n]) => n > 0)
-    .map(([status, n]) => `${n} 个${END_LABELS[status]}`);
-  const lead = runCount + lookCount > 0 ? "另外 " : "";
-  if (parts.length === 1) return `${lead}${parts[0]}的任务`;
-  return `${lead}${done.length} 个已结束的任务（${parts.join("，")}）`;
+    .map(([status, count]) => tr("home.notices.tally", "{count} 个{status}", { count, status: endLabel(status) }));
+  const more = runCount + lookCount > 0;
+  if (parts.length === 1) {
+    return more ? tr("home.notices.moreEnded", "另外 {tally}的任务", { tally: parts[0] })
+      : tr("home.notices.ended", "{tally}的任务", { tally: parts[0] });
+  }
+  const breakdown = language?.formatList(parts, "，") ?? parts.join("，");
+  const count = done.length;
+  return more ? tr("home.notices.moreSummary", "另外 {count} 个已结束的任务（{breakdown}）", { count, breakdown })
+    : tr("home.notices.summary", "{count} 个已结束的任务（{breakdown}）", { count, breakdown });
 }
 
 function buildPillHTML({ run, look, done, leftovers, duplicates, cfg, authAlert, weakPassword }) {
   const need = look.length + leftovers.length + duplicates.length + (cfg ? 1 : 0) + (authAlert ? 1 : 0) + (weakPassword ? 1 : 0);
   const parts = [];
-  if (run.length) parts.push(`<span class="hm-nseg is-run">${icon("spinner")}${run.length} 个任务进行中</span>`);
-  if (need) parts.push(`<span class="hm-nseg is-need">${icon("warn")}${need} 项待处理</span>`);
-  if (!parts.length && done.length) parts.push(`<span class="hm-nseg is-done">${done.length} 个已结束的任务</span>`);
+  if (run.length) parts.push(`<span class="hm-nseg is-run">${icon("spinner")}${esc(tr("home.notices.active", "{count} 个任务进行中", { count: run.length }))}</span>`);
+  if (need) parts.push(`<span class="hm-nseg is-need">${icon("warn")}${esc(tr("home.notices.attention", "{count} 项待处理", { count: need }))}</span>`);
+  if (!parts.length && done.length) parts.push(`<span class="hm-nseg is-done">${esc(tr("home.notices.endedCount", "{count} 个已结束的任务", { count: done.length }))}</span>`);
   return parts.join('<i class="hm-ndiv" aria-hidden="true"></i>') + `<span class="hm-nchev">${icon("chevronDown")}</span>`;
 }
 
@@ -211,8 +220,8 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
           type: "button",
           class: "k-btn-ico",
           "data-hide-task": t.id,
-          "aria-label": "收起此记录",
-          "data-tip": "收起此记录",
+          "aria-label": tr("home.notices.dismiss", "收起此记录"),
+          "data-tip": tr("home.notices.dismissTip", "收起此记录"),
           html: icon("x"),
           onclick: () => handleDismiss(t.id),
         })
@@ -223,8 +232,7 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
         h("div", { class: "hm-nrow-t", "data-tip": t.title, text: t.title }),
         h("div", { class: stateCls, html: `${t.tone ? '<i aria-hidden="true"></i>' : ""}${esc(t.state)}` }),
       ),
-      goBtn,
-      hideBtn,
+      h("div", { class: "hm-task-actions" }, goBtn, hideBtn),
     );
   }
 
@@ -363,27 +371,28 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
   async function handleDiscardLeftover(item) {
     closePanel({ instant: true });
     const bodyFrag = document.createDocumentFragment();
-    bodyFrag.append(
-      document.createTextNode("位于 "),
-      h("span", { class: "k-mono", text: item.root || "" }),
-      document.createTextNode(item.hasWorld ? "。里面的存档文件会一起删掉，" : "。文件夹内的内容会一起删掉，"),
-      h("span", { class: "k-danger-text", text: "无法恢复" }),
+    const root = h("span", { class: "k-mono", text: item.root || "" });
+    const permanent = h("span", { class: "k-danger-text", text: tr("home.notices.permanent", "无法恢复") });
+    const warning = item.hasWorld
+      ? trNodes("home.notices.saves", "位于 {root}。里面的存档文件会一起删掉，{permanent}", { root, permanent })
+      : trNodes("home.notices.content", "位于 {root}。文件夹内的内容会一起删掉，{permanent}", { root, permanent });
+    bodyFrag.append(...warning,
       h("span", {
         class: "hm-tipi",
-        "data-tip": "已建好的服务器和其他文件夹不会受影响。",
-        "aria-label": "已建好的服务器和其他文件夹不会受影响。",
+        "data-tip": tr("home.notices.intact", "已建好的服务器和其他文件夹不会受影响。"),
+        "aria-label": tr("home.notices.intactNote", "已建好的服务器和其他文件夹不会受影响。"),
         html: icon("info"),
       }),
     );
 
     const choice = await ctx.wait(confirm({
-      title: `删除没建完的文件夹「${item.name}」？`,
+      title: tr("home.notices.confirmDelete", "删除没建完的文件夹「{name}」？", { name: item.name }),
       body: bodyFrag,
       icon: "trash",
       danger: true,
       width: 420,
-      okText: "删除文件夹",
-      cancelText: "取消",
+      okText: tr("home.notices.remove", "删除文件夹"),
+      cancelText: tr("home.notices.cancel", "取消"),
     }));
     if (choice !== "ok") return;
 
@@ -391,7 +400,7 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
       await ctx.api.post("/api/creating-leftovers/discard", { id: item.id, confirm: true });
     } catch (e) {
       if (isLeft(e)) throw e;
-      toastErr("无法删除文件夹", e);
+      toastErr(tr("home.notices.cleanupFailed", "无法删除文件夹"), e);
     }
     // 没删成也重取：多半是别处已经删掉了，这一行不该还留着
     if (typeof onRefresh === "function") await onRefresh();
@@ -434,7 +443,7 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
       const cb = data.cfg;
       cols.push(h("div", { class: "hm-ncol hm-ncol-cfg" },
         h("h3", { class: "hm-ncol-h" },
-          document.createTextNode("全局设置"),
+          document.createTextNode(tr("home.config.global", "全局设置")),
           h("span", { class: "hm-ncol-info", "data-tip": cb.tip, "aria-label": cb.tip, html: icon("info") }),
         ),
         h("div", { class: "hm-nrow" },
@@ -446,8 +455,8 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
             type: "button",
             class: "k-btn-ico",
             "data-hide-cfg": "",
-            "aria-label": "收起此提示",
-            "data-tip": "收起此提示",
+            "aria-label": tr("home.config.close", "收起此提示"),
+            "data-tip": tr("home.config.closeTip", "收起此提示"),
             html: icon("x"),
             onclick: () => handleHideCfg(),
           }),
@@ -459,13 +468,13 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
       if (data.authAlert > 0) {
         authRows.push(h("div", { class: "hm-nrow", "data-auth-kind": "alert" },
           h("div", { class: "hm-nrow-m" },
-            h("div", { class: "hm-nrow-t", text: `近期有 ${data.authAlert} 条异常登录安全提醒` }),
-            h("div", { class: "hm-nrow-s is-warn", html: '<i aria-hidden="true"></i>可前往「设置 → 手机远程管理」查看登录记录' }),
+            h("div", { class: "hm-nrow-t", text: tr("home.notices.alerts", "近期有 {count} 条异常登录安全提醒", { count: data.authAlert }) }),
+            h("div", { class: "hm-nrow-s is-warn", html: '<i aria-hidden="true"></i>' }, tr("home.notices.alertBadge", "可前往「设置 → 手机远程管理」查看登录记录")),
           ),
           h("button", {
             type: "button",
             class: "hm-nbtn is-go",
-            text: "查看",
+            text: tr("home.notices.viewAlert", "查看"),
             onclick: () => {
               authHidden = true;
               ctx.api.post("/api/auth/audit/seen", {}).catch(() => {});
@@ -477,8 +486,8 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
             type: "button",
             class: "k-btn-ico",
             "data-hide-auth": "",
-            "aria-label": "标为已读",
-            "data-tip": "标为已读",
+            "aria-label": tr("home.notices.read", "标为已读"),
+            "data-tip": tr("home.notices.readTip", "标为已读"),
             html: icon("x"),
             onclick: () => handleHideAuthRow('data-auth-kind="alert"', "alert"),
           }),
@@ -487,13 +496,13 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
       if (data.weakPassword) {
         authRows.push(h("div", { class: "hm-nrow", "data-auth-kind": "weak" },
           h("div", { class: "hm-nrow-m" },
-            h("div", { class: "hm-nrow-t", text: "当前远程访问密码较弱" }),
-            h("div", { class: "hm-nrow-s is-warn", html: '<i aria-hidden="true"></i>建议前往「设置 → 手机远程管理」修改为 12 位以上强密码' }),
+            h("div", { class: "hm-nrow-t", text: tr("home.notices.weak", "当前远程访问密码较弱") }),
+            h("div", { class: "hm-nrow-s is-warn", html: '<i aria-hidden="true"></i>' }, tr("home.notices.weakBadge", "建议前往「设置 → 手机远程管理」修改为 12 位以上强密码")),
           ),
           h("button", {
             type: "button",
             class: "hm-nbtn is-go",
-            text: "查看",
+            text: tr("home.notices.viewPassword", "查看"),
             onclick: () => {
               closePanel({ instant: true });
               router.go("/settings/remote");
@@ -503,21 +512,21 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
             type: "button",
             class: "k-btn-ico",
             "data-hide-weak": "",
-            "aria-label": "收起此提示",
-            "data-tip": "收起此提示",
+            "aria-label": tr("home.notices.hide", "收起此提示"),
+            "data-tip": tr("home.notices.hideTip", "收起此提示"),
             html: icon("x"),
             onclick: () => handleHideAuthRow('data-auth-kind="weak"', "weak"),
           }),
         ));
       }
       cols.push(h("div", { class: "hm-ncol hm-ncol-auth" },
-        h("h3", { class: "hm-ncol-h", text: "安全提醒" }),
+        h("h3", { class: "hm-ncol-h", text: tr("home.notices.security", "安全提醒") }),
         ...authRows,
       ));
     }
     if (data.run.length || data.look.length || data.done.length) {
       const col = h("div", { class: "hm-ncol hm-ncol-tasks" },
-        h("h3", { class: "hm-ncol-h", text: "后台任务" }),
+        h("h3", { class: "hm-ncol-h", text: tr("home.notices.tasks", "后台任务") }),
         ...data.run.map(t => buildTaskRow(t, false)),
         ...data.look.map(t => buildTaskRow(t, false)),
       );
@@ -531,25 +540,26 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
     }
 
     if (data.leftovers.length) {
+      const tip = tr("home.notices.interrupted", "创建过程中断而残留的文件夹（如程序关闭、崩溃、断电或失败后未清理）。\n已接管或手动放入的文件夹不会列出，也不会自动删除。");
       cols.push(h("div", { class: "hm-ncol hm-ncol-left" },
         h("h3", { class: "hm-ncol-h" },
-          document.createTextNode("未建完的文件夹"),
-          h("span", { class: "hm-ncol-n", text: String(data.leftovers.length) }),
-          h("span", { class: "hm-ncol-info", "data-tip": LEFTOVER_TIP, "aria-label": LEFTOVER_TIP, html: icon("info") }),
+          document.createTextNode(tr("home.notices.unfinished", "未建完的文件夹")),
+          h("span", { class: "hm-ncol-n", text: language?.formatNumber(data.leftovers.length) ?? String(data.leftovers.length) }),
+          h("span", { class: "hm-ncol-info", "data-tip": tip, "aria-label": tip, html: icon("info") }),
         ),
         ...data.leftovers.map(item => h("div", { class: "hm-nrow", "data-leftover-id": item.id },
           h("div", { class: "hm-nrow-m" },
             h("div", { class: "hm-nrow-t is-mono", "data-tip": item.name, text: item.name }),
             h("div", {
               class: "hm-nrow-s",
-              html: `${item.hasWorld ? "含存档文件 · " : ""}<span class="hm-mono">${esc(item.root || "")}</span>`,
+              html: `${item.hasWorld ? esc(tr("home.notices.hasSaves", "含存档文件")) + " · " : ""}<span class="hm-mono">${esc(item.root || "")}</span>`,
             }),
           ),
           h("button", {
             type: "button",
             class: "k-btn-ico hm-ndel",
-            "aria-label": `删除文件夹 ${item.name}`,
-            "data-tip": "删除文件夹",
+            "aria-label": tr("home.notices.delete", "删除文件夹 {name}", { name: item.name }),
+            "data-tip": tr("home.notices.deleteTip", "删除文件夹"),
             html: icon("trash"),
             onclick: () => ctx.run(() => handleDiscardLeftover(item)),
           }),
@@ -558,25 +568,27 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
     }
 
     if (data.duplicates.length) {
+      const tip = tr("home.notices.duplicateTip", "如需同时显示两台服务器，请修改其中一台的名称：打开未列出文件夹中的 instance.json，修改 \"name\" 后重启 MineDeck。");
       cols.push(h("div", { class: "hm-ncol hm-ncol-dups" },
         h("h3", { class: "hm-ncol-h" },
-          document.createTextNode("因重名未列出的文件夹"),
-          h("span", { class: "hm-ncol-n", text: String(data.duplicates.length) }),
-          h("span", { class: "hm-ncol-info", "data-tip": DUP_TIP, "aria-label": DUP_TIP, html: icon("info") }),
+          document.createTextNode(tr("home.notices.duplicates", "因重名未列出的文件夹")),
+          h("span", { class: "hm-ncol-n", text: language?.formatNumber(data.duplicates.length) ?? String(data.duplicates.length) }),
+          h("span", { class: "hm-ncol-info", "data-tip": tip, "aria-label": tip, html: icon("info") }),
         ),
         ...data.duplicates.map(d => h("div", { class: "hm-nrow" },
           h("div", { class: "hm-nrow-m" },
             h("div", { class: "hm-nrow-t is-mono", "data-tip": d.dir, text: d.dir }),
-            h("div", {
-              class: "hm-nrow-s",
-              html: `与「${esc(d.name)}」重名（<span class="hm-mono">${esc(d.keptDir || "")}</span>）`,
-            }),
+            h("div", { class: "hm-nrow-s" }, trNodes("home.notices.duplicate", "与「{name}」重名（{dir}）", {
+              name: d.name, dir: h("span", { class: "hm-mono", text: d.keptDir || "" }),
+            })),
           ),
         )),
       ));
     }
 
+    // 合并名称两侧的相邻文本节点，保留原有的整段文字与等宽文件夹名。
     listEl.replaceChildren(...cols);
+    listEl.querySelector(".hm-ncol-dups")?.normalize();
   }
 
   function openPanel() {
@@ -595,7 +607,7 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
     panel = h("div", {
       class: "hm-npanel" + (reduced() ? "" : " is-enter"),
       role: "dialog",
-      "aria-label": "后台任务与待处理文件夹",
+      "aria-label": tr("home.notices.title", "后台任务与待处理文件夹"),
     }, listEl);
     host.appendChild(panel);
     vscroll = attachVScroll(listEl);
@@ -618,6 +630,7 @@ export function createNotices(ctx, { onRefresh, onToggle = null } = {}) {
     if (pill._html !== html) {
       pill.innerHTML = html;
       pill._html = html;
+      if (panel) placePanel(); // 数量或状态变化时，提示可能从两行变成一行。
     }
   }
 

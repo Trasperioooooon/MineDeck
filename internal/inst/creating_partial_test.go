@@ -6,9 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"minedeck/internal/app"
+	"minedeck/internal/msg"
 )
 
 // 让 RemoveAll 可以删掉记号，却删不完存档。恢复写入权限以后从首页重试。
@@ -91,5 +93,40 @@ func TestRestoreMarkerOnlyOnOriginalUnregisteredDir(t *testing.T) {
 				t.Fatalf("不应补写记号 %v", err)
 			}
 		})
+	}
+}
+
+// 没有创建记号的文件夹只删得掉空的。里面有东西时要说清不是这次建的，别的原因删不掉时不能这样断言。
+func TestDiscardUnmarkedDirReason(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "taken")
+	keep := filepath.Join(dir, "keep.txt")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keep, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := discardCreatingDir(dir, "taken")
+	if m := msg.FromError(err); m == nil || m.ID != "install.cleanup.foreign" || !strings.Contains(err.Error(), "不是这次建的东西") {
+		t.Fatalf("里面有别人的文件：%v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("别人的文件不能动：%v", err)
+	}
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return // 下面靠上级文件夹不可写来造成失败
+	}
+	parent := filepath.Join(t.TempDir(), "locked")
+	empty := filepath.Join(parent, "empty")
+	if err := os.MkdirAll(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
+	err = discardCreatingDir(empty, "empty")
+	if m := msg.FromError(err); m == nil || m.ID != "install.cleanup.unremoved" || strings.Contains(err.Error(), "不是这次建的") {
+		t.Fatalf("没有权限：%v", err)
 	}
 }

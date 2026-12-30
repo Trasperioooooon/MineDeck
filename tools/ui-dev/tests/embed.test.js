@@ -434,6 +434,7 @@ module.exports = {
         return [e.hint || e.message, e.message, e.raw];
       });
     }, inputs);
+    t.eq(errors[3][0], "配置内网穿透隧道仅支持用 SSH 方式连接这台云服务器时操作，或由远程管理员操作", "保留两种操作条件");
     for (const [i, [display, message, raw]] of errors.entries()) {
       t.eq([raw, message], [inputs[i], inputs[i]], "详情和原文保持不变");
       t.ok(display.includes("用 SSH 方式连接这台云服务器时"), "就地错误使用云端表述：" + display);

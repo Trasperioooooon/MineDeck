@@ -16,6 +16,9 @@ import (
 
 // 只解析约定的字面量调用。第三个参数必须直接写出对象的字段，便于比较参数集合。
 var callStart = regexp.MustCompile(`\btr(?:Nodes)?\s*\(`)
+
+// 换了名字、可选调用或经 call、apply 取词时，下面读不到这次调用，漏接会没有提示。
+var hiddenCall = regexp.MustCompile(`\b(?:tr|trNodes|msgText)(?:\s+as\s+\w|\s*\?\.\s*\(|\s*\.\s*(?:call|apply|bind)\s*\()`)
 var sourceArg = regexp.MustCompile(`\$\{[^{}]*\}|\{[\w.]+\}|%[-+#0-9.]*[wsdfvqt]`)
 
 func normalized(s string) string {
@@ -156,6 +159,9 @@ func checkJS(root string) ([]string, []string) {
 			return err
 		}
 		src := string(data)
+		for _, at := range hiddenCall.FindAllStringIndex(src, -1) {
+			issues = append(issues, fmt.Sprintf("%s:%d 取词函数须按原名直接调用 %q", path, 1+strings.Count(src[:at[0]], "\n"), src[at[0]:at[1]]))
+		}
 		for _, at := range callStart.FindAllStringIndex(src, -1) {
 			start := strings.LastIndexByte(src[:at[0]], '\n') + 1
 			before := strings.TrimSpace(src[start:at[0]])

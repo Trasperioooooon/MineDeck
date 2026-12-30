@@ -10,25 +10,14 @@ import (
 // Args 仅包含原文已显示的值。字符串不再解释，数字是数量。
 type Args map[string]any
 
+// Message 的 Text 是中文原文，网页、日志、命令行和 AI 都用这一份。
 type Message struct {
-	original string
-	ID       string `json:"id"`
-	Args     Args   `json:"args,omitempty"`
-	Text     string `json:"-"`
+	ID   string `json:"id"`
+	Args Args   `json:"args,omitempty"`
+	Text string `json:"-"`
 }
 
-// Original 给共用日志回调保留原文，网页采用更正后的 Text。
-func Original(m *Message, text string) *Message {
-	copy := *m
-	copy.original = text
-	return &copy
-}
-func (m *Message) String() string {
-	if m.original != "" {
-		return m.original
-	}
-	return m.Text
-}
+func (m *Message) String() string { return m.Text }
 
 type Bytes struct {
 	Bytes int64 `json:"bytes"`
@@ -69,29 +58,10 @@ func Reword(text string, m *Message) error {
 	return &formatted{message: New(m.ID, m.Args, text), text: text}
 }
 
-// Legacy 只在更正界面原文时用于刚构造的消息。保留操作和日志原来的文字，
-// 不增加错误链层数。
-func Legacy(err error, text string) error {
-	if e, ok := err.(interface{ original(string) }); ok {
-		e.original(text)
-	}
-	return err
-}
-
-// Text 返回界面原文，未接入的错误仍按原样显示。
-func Text(err error) string {
-	if m := FromError(err); m != nil && m.Text != "" {
-		return m.Text
-	}
-	return err.Error()
-}
-
 type formatted struct {
 	message *Message
 	text    string
 }
-
-func (e *formatted) original(text string) { e.text = text }
 
 func (e *formatted) Error() string          { return e.text }
 func (e *formatted) ErrorMessage() *Message { return e.message }
@@ -114,22 +84,7 @@ func (e *multiple) Unwrap() []error { return e.causes }
 // 使 errors.Unwrap 与替换前相同。
 func Errorf(id string, args Args, format string, a ...any) error {
 	err := fmt.Errorf(format, a...)
-	display := err.Error()
-	var web []any
-	for i, v := range a {
-		if cause, ok := v.(error); ok && cause != nil {
-			if m := FromError(cause); m != nil && m.Text != "" && m.Text != cause.Error() {
-				if web == nil {
-					web = append([]any(nil), a...)
-				}
-				web[i] = errors.New(m.Text)
-			}
-		}
-	}
-	if web != nil {
-		display = fmt.Errorf(format, web...).Error()
-	}
-	return formattedError(err, New(id, args, display))
+	return formattedError(err, New(id, args, err.Error()))
 }
 
 // Wrapf 同一句原文需要分别保留单个或多个 %w 时，用同一条消息和各自的错误格式串。
@@ -177,7 +132,7 @@ func Hint(err error, text string) *Message {
 	var h interface{ Hint() string }
 	if text != "" && errors.As(err, &h) {
 		if provider, ok := h.(interface{ HintMessage() *Message }); ok {
-			if m := provider.HintMessage(); m != nil && m.String() == text {
+			if m := provider.HintMessage(); m != nil && m.Text == text {
 				return m
 			}
 		}

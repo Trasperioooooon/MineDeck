@@ -20,6 +20,7 @@ progress.state.idleSeconds,seconds
 progress.state.idleLong,seconds
 progress.state.idleMinutes,minutes
 progress.state.retrying,count
+progress.state.retryingNoHost,count
 progress.state.warnings,count
 progress.log.omitted,count
 home.running,count
@@ -27,11 +28,16 @@ home.online,count
 home.servers,count
 home.notices.tally,count
 home.notices.summary,count
+home.notices.moreSummary,count
 home.notices.active,count
 home.notices.attention,count
 home.notices.endedCount,count
 home.notices.alerts,count
+home.notices.pending,count
 card.seconds,seconds
+card.stopPlayers,count
+card.pending,count
+card.pendingTip,count
 card.online,count
 server.minutes,minutes
 server.totalZero,hours
