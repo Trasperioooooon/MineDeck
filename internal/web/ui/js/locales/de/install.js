@@ -182,6 +182,7 @@ export default {
   "runtime.platform": "Die Java-Downloadliste von Mojang enthält keinen Eintrag für {platform} ({mojangKey})",
   "runtime.unknown": "Mojang bietet keine Laufzeit für Java {javaMajor} an",
   "runtime.official": "Offizielle Mojang-Laufzeit {version} wird verwendet (Dateien werden einzeln heruntergeladen)",
+  "runtime.mojangOldJava8": "Die heruntergeladene offizielle Mojang-Laufzeit ist eine ältere Java-8-Version und wird nicht automatisch aktualisiert.",
   "runtime.duplicate": "Das Mojang-Laufzeitmanifest enthält einen doppelten Pfad: {path}",
   "runtime.caseConflict": "Das Mojang-Laufzeitmanifest enthält einen Pfadkonflikt durch Groß-/Kleinschreibung oder Unicode-Äquivalenz: {path}",
   "runtime.parentLink": "Ein Pfad im Mojang-Laufzeitmanifest verläuft über einen symbolischen Link als übergeordneten Ordner: {path} (übergeordneter Pfad: {parentPath})",

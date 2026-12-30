@@ -182,6 +182,7 @@ export default {
   "runtime.platform": "Mojang의 Java 다운로드 목록에 {platform}({mojangKey}) 플랫폼이 없습니다",
   "runtime.unknown": "Mojang에서 Java {javaMajor} 런타임을 제공하지 않습니다",
   "runtime.official": "Mojang 공식 런타임 {version} 버전을 사용합니다(파일별 다운로드)",
+  "runtime.mojangOldJava8": "다운로드한 Mojang 공식 런타임은 오래된 Java 8 버전이며, 자동으로 업데이트되지 않습니다.",
   "runtime.duplicate": "Mojang 런타임 매니페스트에 중복된 경로가 포함되어 있습니다: {path}",
   "runtime.caseConflict": "Mojang 런타임 매니페스트에 대소문자 또는 Unicode 등가 표기로 인한 경로 충돌이 있습니다: {path}",
   "runtime.parentLink": "Mojang 런타임 매니페스트의 경로가 심볼릭 링크인 상위 폴더를 거칩니다: {path}(상위 경로: {parentPath})",

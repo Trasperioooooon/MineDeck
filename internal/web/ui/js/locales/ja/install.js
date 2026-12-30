@@ -182,6 +182,7 @@ export default {
   "runtime.platform": "Mojang の Java ダウンロード一覧に {platform}（{mojangKey}）はありません",
   "runtime.unknown": "Mojang は Java {javaMajor} ランタイムを提供していません",
   "runtime.official": "Mojang 公式ランタイム {version} を使用します（ファイルごとにダウンロード）",
+  "runtime.mojangOldJava8": "ダウンロードした Mojang 公式ランタイムは古いバージョンの Java 8 であり、自動更新はされません。",
   "runtime.duplicate": "Mojang ランタイムマニフェストに重複するパスが含まれています：{path}",
   "runtime.caseConflict": "Mojang ランタイムマニフェストに大文字・小文字または Unicode の等価な表記によるパス競合があります：{path}",
   "runtime.parentLink": "Mojang ランタイムマニフェストのパスがシンボリックリンクである親フォルダーを経由しています：{path}（親パス：{parentPath}）",

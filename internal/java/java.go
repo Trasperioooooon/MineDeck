@@ -221,6 +221,9 @@ func fetchRuntime(ctx context.Context, major int, dest string, logf func(string,
 	}
 	mojangErr := fetchMojang(ctx, major, dest, logf, prog, onSwitch, urls)
 	if mojangErr == nil {
+		if major == 8 {
+			logf("%s", msg.New("runtime.mojangOldJava8", nil, "本次下载的 Mojang 官方运行时是较旧的 Java 8 版本，后续不会自动更新"))
+		}
 		return nil
 	}
 	failures := joinFailures(

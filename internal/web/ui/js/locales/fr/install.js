@@ -182,6 +182,7 @@ export default {
   "runtime.platform": "La liste de téléchargement Java de Mojang ne contient pas {platform} ({mojangKey})",
   "runtime.unknown": "Mojang ne propose pas de runtime Java {javaMajor}",
   "runtime.official": "Utilisation du runtime officiel Mojang {version} (téléchargement fichier par fichier)",
+  "runtime.mojangOldJava8": "Le runtime officiel Mojang téléchargé est une ancienne version de Java 8 et ne sera pas mis à jour automatiquement.",
   "runtime.duplicate": "Le manifeste du runtime Mojang contient un chemin en double : {path}",
   "runtime.caseConflict": "Le manifeste du runtime Mojang comporte un conflit de chemin lié à la casse ou à l’équivalence Unicode : {path}",
   "runtime.parentLink": "Un chemin du manifeste du runtime Mojang passe par un dossier parent qui est un lien symbolique : {path} (chemin parent : {parentPath})",

@@ -3,9 +3,14 @@ package java
 import (
 	"crypto/sha1"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"minedeck/internal/dl/dltest"
+	"minedeck/internal/tasks"
 )
 
 func TestMojangLegacyRuntimeMajor(t *testing.T) {
@@ -61,16 +66,91 @@ func fetchManifestRuntime(t *testing.T, major int, entries, want string) {
 	sourcesIn(t, "official")
 	n := useMemNet(t)
 	body := []byte("runtime file")
-	n.hosts["java.example"] = &fileSite{files: map[string][]byte{
-		"/all.json":      []byte(fmt.Sprintf(`{"linux":{"jre":[%s]}}`, entries)),
-		"/selected.json": []byte(fmt.Sprintf(`{"files":{"bin/java":{"type":"file","executable":true,"downloads":{"raw":{"url":"https://java.example/java","sha1":"%x","size":%d}}}}}`, sha1.Sum(body), len(body))),
-		"/java":          body,
-	}}
+	n.hosts["java.example"] = mojangRuntimeSite("linux", entries, body)
 	dest := t.TempDir()
 	if err := fetchMojang(t.Context(), major, dest, t.Logf, nil, nil, []string{"https://java.example/all.json"}); err != nil {
 		t.Fatalf("应下载 %s：%v", want, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(dest, "bin", "java")); err != nil || string(b) != string(body) {
 		t.Fatalf("应完整取到 %s：%q %v", want, b, err)
+	}
+}
+
+func mojangRuntimeSite(platform, entries string, body []byte) *fileSite {
+	return &fileSite{files: map[string][]byte{
+		"/all.json":      []byte(fmt.Sprintf(`{%q:{"jre":[%s]}}`, platform, entries)),
+		"/selected.json": []byte(fmt.Sprintf(`{"files":{"bin/%s":{"type":"file","executable":true,"downloads":{"raw":{"url":"https://java.example/java","sha1":"%x","size":%d}}}}}`, javaPlat.exeName(), sha1.Sum(body), len(body))),
+		"/java":          body,
+	}}
+}
+
+func TestEnsureJava8Notice(t *testing.T) {
+	old := mojangRuntimeAll
+	t.Cleanup(func() { mojangRuntimeAll = old })
+	mojangRuntimeAll = "https://java.example/all.json"
+	useAdoptium(t, "https://api.example")
+
+	for _, tc := range []struct {
+		name, os, platform string
+		major              int
+		mojangVersion      string // 空表示 Adoptium 下载成功
+		wantErr            bool
+		wantNotices        int
+	}{
+		{"MojangWindows8", "windows", "windows-x64", 8, "8u51-cacert462b08", false, 1},
+		{"MojangLinux8", "linux", "linux", 8, "8u202", false, 1},
+		{"Adoptium8", "windows", "", 8, "", false, 0},
+		{"Mojang17", "linux", "linux", 17, "17.0.21", false, 0},
+		{"Mojang8DownloadFailed", "linux", "linux", 8, "8u202", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useJavaPlatform(t, tc.os, "amd64")
+			sourcesIn(t, "official")
+			n := useMemNet(t)
+			if tc.mojangVersion == "" {
+				const name = "OpenJDK8U-jre_x64_windows_hotspot_8u442b06.zip"
+				zip, sha := makeJREZipBytes(t, "adoptium")
+				n.hosts["api.example"] = adoptiumAPI(map[string][]adoptiumPkg{"jre": {{name, sha, "https://adoptium.example/" + name}}}, nil)
+				n.hosts["adoptium.example"] = &fileSite{files: map[string][]byte{"/" + name: zip}}
+			} else {
+				n.hosts["api.example"] = http.NotFoundHandler()
+				entry := fmt.Sprintf(`{"version":{"name":%q},"manifest":{"url":"https://java.example/selected.json"}}`, tc.mojangVersion)
+				site := mojangRuntimeSite(tc.platform, entry, []byte("mojang"))
+				if tc.wantErr {
+					dltest.FastRetry(t)
+					delete(site.files, "/java")
+				}
+				n.hosts["java.example"] = site
+			}
+
+			task, _ := tasks.NewManager().New("test", nil)
+			_, err := Ensure(t.Context(), tc.major, task.Logf, nil, nil)
+			s := task.WebSnapshot()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Ensure: %v，日志 %q", err, s.Log)
+			}
+			var notices int
+			official := -1
+			for _, meta := range s.LogMeta {
+				if meta.Msg == nil {
+					continue
+				}
+				switch meta.Msg.ID {
+				case "runtime.official":
+					official = meta.Index
+				case "runtime.mojangOldJava8":
+					notices++
+					if official < 0 || meta.Index <= official || !strings.Contains(s.Log[meta.Index], "较旧") {
+						t.Errorf("版本提示应在 Mojang 版本之后写入：%q", s.Log)
+					}
+				}
+			}
+			if (official >= 0) != (tc.mojangVersion != "") {
+				t.Fatalf("运行时来源不符：%q", s.Log)
+			}
+			if notices != tc.wantNotices || strings.Count(strings.Join(s.Log, "\n"), "较旧") != tc.wantNotices {
+				t.Errorf("版本较旧提示 %d 条，期望 %d 条，日志 %q", notices, tc.wantNotices, s.Log)
+			}
+		})
 	}
 }
