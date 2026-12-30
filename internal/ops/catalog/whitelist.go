@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"minedeck/internal/inst"
 	"minedeck/internal/msg"
@@ -23,7 +24,7 @@ type whitelistArgs struct {
 type whitelistResult struct {
 	On bool `json:"on"` // 写进 server.properties 的值
 	// Sent 命令是否已写进服务器进程的控制台。没有进程时为 false，文件已经写好，下次启动按它生效。
-	// 写进控制台不等于已经执行：启动中的服务器在启动完成时执行，正在停止的可能不再执行。
+	// 写进控制台不等于已经执行：运行中的服务器等过它回话，没等到也照常返回；启动中的在启动完成时执行，正在停止的可能不再执行。
 	Sent bool `json:"sent"`
 }
 
@@ -51,6 +52,40 @@ func whitelistCommands(on bool) []string {
 	return []string{"whitelist off"}
 }
 
+// whitelistAnswerWait 命令写进控制台以后，最多等服务器这么久回话（见 sendWhitelist）。是变量：测试里改。
+var whitelistAnswerWait = 2 * time.Second
+
+// sendWhitelist 把开关改成 on 的命令写进服务器进程的控制台。服务器在运行中的，等它回话以后才返回，最多等 whitelistAnswerWait。
+//
+// 等它回话，是为了不让经 MineDeck 发的两条白名单命令同时排在服务器里。调用的人都是先在 server.properties 的路径锁里
+// 把 white-list 写成新值、再到这里发命令，并且一直拿着白名单的锁。等到回话再放开的话，下一条命令发出以前文件里已经是它的新值：
+// 服务器为上一条改写以后的写回（props_keep.go），要么在那次写文件以前做完，要么读到的就是新值，盖掉服务器随后的改写也不会把
+// white-list 改错。不等的话，两条命令可以都先于服务器执行第一条到达；服务器在两条之间卡得比 propsRestoreDelay 久时，
+// 为第一条做的写回可能撞上它为第二条的改写，把刚写好的 white-list 盖成前一条的值，文件从此与运行中的服务器相反。
+//
+// 启动中不等：命令留到启动完成时执行，可能是几分钟以后；那时排着的几条在同一刻挨着执行。正在停止的也不等，它可能不再回话。
+// 没等到（服务器卡住，或者插件改了这条命令的输出）照常返回：命令已经写进去了。回话只当作「可以不等了」的信号，
+// 聊天里出现同样的句子只会让这里少等一会儿。等到的也可能是更早排着的一条命令的回话（启动中发的，或者上一次没等到的）：
+// 那时这一条还排在它后面，两条要到服务器挨着执行时才分先后。
+func (c *cat) sendWhitelist(i *inst.Instance, on bool) error {
+	answered := c.whitelistAnswer(i.Name) // 发以前先取，见 whitelistAnswer
+	for _, cmd := range whitelistCommands(on) {
+		if err := c.Mgr.Command(i.Name, cmd); err != nil {
+			return err
+		}
+	}
+	if i.Status() != "running" {
+		return nil
+	}
+	wait := time.NewTimer(whitelistAnswerWait)
+	defer wait.Stop()
+	select {
+	case <-answered:
+	case <-wait.C:
+	}
+	return nil
+}
+
 // errKeepProps 交给 inst.UpdatePropsContext 的回调用：这次不改，文件也不必重新存一遍。
 var errKeepProps = errors.New("server.properties 不用改")
 
@@ -59,7 +94,7 @@ var errKeepProps = errors.New("server.properties 不用改")
 // 先写文件再发命令：写完以后才启动的进程读到的是新值；这时已经存在的进程，无论读没读过配置，都会收到命令。
 // 启动中的进程也发：服务器把启动期间收到的控制台命令留到启动完成时执行。
 //
-// 成功表示文件已经写好，并且没有进程，或者命令已经写进它的控制台。
+// 成功表示文件已经写好，并且没有进程，或者命令已经写进它的控制台；服务器在运行中的，还等过它回话（见 sendWhitelist）。
 // 进程在而命令没有写进去时，服务器仍按原来的开关运行，这里把文件改回原值再报错：界面按文件显示，不改回就显示成已经切换。
 func (c *cat) setWhitelist(ctx context.Context, caller ops.Caller, i *inst.Instance, on bool) (whitelistResult, error) {
 	// 等锁时请求断开就放弃，这时什么都还没改
@@ -84,12 +119,7 @@ func (c *cat) setWhitelist(ctx context.Context, caller ops.Caller, i *inst.Insta
 		return whitelistResult{}, err
 	}
 	res := whitelistResult{On: on}
-	var sendErr error
-	for _, cmd := range whitelistCommands(on) {
-		if sendErr = c.Mgr.Command(i.Name, cmd); sendErr != nil {
-			break
-		}
-	}
+	sendErr := c.sendWhitelist(i, on)
 	if sendErr == nil {
 		res.Sent = true
 		return res, nil
@@ -124,7 +154,7 @@ func (c *cat) whitelistOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.whitelist.set", Title: "切换白名单开关", Level: ops.Write,
 		Desc: "开启或关闭实例的白名单。一次完成两处：写 server.properties 的 white-list，并向服务器进程的控制台发 whitelist on 或 whitelist off。" +
-			"结果里 on 是写进文件的值；sent 为 true 表示命令已发给服务器进程（开启时先发一条 whitelist reload；启动中的实例在启动完成时执行），为 false 表示实例没有运行，下次启动生效。" +
+			"结果里 on 是写进文件的值；sent 为 true 表示命令已发给服务器进程（开启时先发一条 whitelist reload；运行中的实例等它回话再返回，最多 2 秒；启动中的实例在启动完成时执行），为 false 表示实例没有运行，下次启动生效。" +
 			"实例在运行而命令没有发出时，文件改回原值并报错。",
 		Params: withInst(map[string]*ops.Schema{"on": ops.Boolean("true 开启，false 关闭")}, "on"),
 		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {

@@ -96,6 +96,33 @@ func (e *wlEnv) start(want string) *inst.Instance {
 	return i
 }
 
+// 命令写进控制台以后，运行中的服务器要等它回话（sendWhitelist）。不带 MINEDECK_FAKE_REWRITE 的假服务器收到白名单命令不说话，
+// 每次都会等满，所以测试里默认只等一小会儿；要靠这一步定先后的用例用 answerWithin 放长。
+func init() { whitelistAnswerWait = 50 * time.Millisecond }
+
+// answerWithin 这条用例里最多等服务器 d 这么久回话。要在启动服务器以前调用，理由同 restoreAfter。
+func answerWithin(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := whitelistAnswerWait
+	whitelistAnswerWait = d
+	t.Cleanup(func() { whitelistAnswerWait = old })
+}
+
+// answers 假服务器到现在对白名单开关的命令回了几次话（变了的和「already」的都算）。
+func (e *wlEnv) answers() int {
+	i, err := e.mgr.Get(wlInst)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, l := range i.Console.Lines() {
+		if whitelistAnswerRe.MatchString(l) {
+			n++
+		}
+	}
+	return n
+}
+
 // waitSent 等假服务器记下 n 条白名单命令（它读到一行才往文件里记一行，比操作返回晚一点）。
 func (e *wlEnv) waitSent(n int) []string {
 	e.t.Helper()
@@ -167,13 +194,18 @@ func TestWhitelistSetRunningWritesFileAndSendsCommand(t *testing.T) {
 func TestWhitelistSetWhileStartingSendsCommand(t *testing.T) {
 	e := newWLEnv(t)
 	t.Setenv("MINEDECK_FAKE_STARTING", "1")
+	answerWithin(t, time.Minute) // 启动中不等回话：等的话这两次操作各要一分钟
 	i := e.start("starting")
+	began := time.Now()
 	if res, err := e.set(localUI, false); err != nil || res != (whitelistResult{On: false, Sent: true}) {
 		t.Fatalf("启动中关：%+v %v", res, err)
 	}
 	res, err := e.set(localUI, true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if d := time.Since(began); d > 30*time.Second {
+		t.Errorf("启动中的命令要到启动完成才执行，不该等它回话：两次操作用了 %v", d)
 	}
 	if on, _ := e.fileOn(); res != (whitelistResult{On: true, Sent: true}) || !on {
 		t.Errorf("启动中开：结果 %+v，文件 %v", res, on)
@@ -188,6 +220,67 @@ func TestWhitelistSetWhileStartingSendsCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "启动完成", 10*time.Second, func() bool { return i.Status() == "running" })
+}
+
+// 运行中：命令写进控制台以后，等服务器回话才返回。接着发的下一条白名单命令因此不会和这一条同时排在服务器里（见 sendWhitelist）。
+// 假服务器收到命令先停 150 毫秒再执行：不等的话，操作返回时它还没有说那句话。
+// 第三次开关没有变，它回的是「already turned off」，同样算回话。
+func TestWhitelistSetWaitsForServerAnswerWhileRunning(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	t.Setenv("MINEDECK_FAKE_WHITELIST_SLOW_MS", "150")
+	answerWithin(t, 20*time.Second)
+	e.start("running")
+	for k, on := range []bool{true, false, false} {
+		res, err := e.set(localUI, on)
+		if err != nil || res != (whitelistResult{On: on, Sent: true}) {
+			t.Fatalf("第 %d 次：%+v %v", k+1, res, err)
+		}
+		if got := e.answers(); got != k+1 {
+			t.Fatalf("第 %d 次操作返回时，服务器应当已经回了 %d 次话，实际 %d 次", k+1, k+1, got)
+		}
+	}
+	if props, _ := e.propsNow(); props["white-list"] != "false" {
+		t.Errorf("最后应是关着：%v", props)
+	}
+}
+
+// 「游戏内 AI」页的一键开启白名单在运行中同样等服务器回话，和开关共用 sendWhitelist。
+func TestGameAIWhitelistWaitsForServerAnswerWhileRunning(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	t.Setenv("MINEDECK_FAKE_WHITELIST_SLOW_MS", "150")
+	answerWithin(t, 20*time.Second)
+	e.start("running")
+	if _, err := e.do(t, localUI, "gameai.whitelist", map[string]any{"inst": wlInst, "players": []string{"Steve"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.answers(); got != 1 {
+		t.Fatalf("一键开启返回时，服务器应当已经回了话，实际 %d 次", got)
+	}
+}
+
+// 服务器不回话（卡住了，或者插件改了这条命令的输出）：等到时限照常返回，文件已经改好，命令已经发出。
+// 这里的假服务器不带 MINEDECK_FAKE_REWRITE，收到白名单命令不说话。
+func TestWhitelistSetGivesUpWaitingWhenServerDoesNotAnswer(t *testing.T) {
+	e := newWLEnv(t)
+	const limit = 300 * time.Millisecond
+	answerWithin(t, limit)
+	e.start("running")
+	began := time.Now()
+	res, err := e.set(localUI, true)
+	if err != nil || res != (whitelistResult{On: true, Sent: true}) {
+		t.Fatalf("没等到回话也应成功：%+v %v", res, err)
+	}
+	if d := time.Since(began); d < limit {
+		t.Errorf("服务器没有回话，应当等满 %v 才返回，只用了 %v", limit, d)
+	}
+	if on, _ := e.fileOn(); !on {
+		t.Error("文件里应是开")
+	}
+	if got := strings.Join(e.waitSent(2), "|"); got != "whitelist reload|whitelist on" {
+		t.Errorf("命令应已发出：%s", got)
+	}
 }
 
 // 进程在、命令却写不进去：服务器还按原来的开关运行，文件改回原值并报错。

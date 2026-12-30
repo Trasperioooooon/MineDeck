@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,7 @@ func TestMain(m *testing.M) {
 // 而开关确实变了的，按内存里的值改写整份文件，再说一句「Whitelist is now turned on / off」；没变的只说「already」，不改文件。
 // 启动中收到的这两条命令留到启动完成（fake-done）以后再执行。
 // 再加上 MINEDECK_FAKE_EXIT_AFTER_REWRITE=1：改写完、说完那句话立即退出。
+// 再加上 MINEDECK_FAKE_WHITELIST_SLOW_MS=毫秒数：运行中收到这两条命令，先停这么久再执行，扮演卡了一下的服务器。
 func fakeServer() {
 	logf := func(logger, body string) {
 		fmt.Printf("[20:15:00] [Server thread/INFO] [%s]: %s\n", logger, body)
@@ -142,6 +144,9 @@ func fakeServer() {
 			if starting {
 				queued = append(queued, s)
 			} else {
+				if ms, _ := strconv.Atoi(os.Getenv("MINEDECK_FAKE_WHITELIST_SLOW_MS")); ms > 0 {
+					time.Sleep(time.Duration(ms) * time.Millisecond)
+				}
 				whitelist(s == "whitelist on")
 			}
 		case s == "stop":
