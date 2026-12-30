@@ -26,6 +26,8 @@ module.exports = {
     await t.state({ stage4: { consoleDisconnect: name, consoleLines: { [name]: [closed, "第二行"] } } });
     await page.waitForSelector(".k-toast-msg");
     const notice = await page.textContent(".k-toast-msg");
+    t.eq(await page.locator(".k-toast.is-err").count(), 1, "连接失败使用警告图标");
+    t.eq(await page.locator(".k-toast button").count(), 0, "没有原始错误可供查看，不提供详情键");
     await t.until(async () => (await rows.allTextContents()).includes("第二行"), "新连接收到回放", 6000);
     await t.until(async () => await rows.first().textContent() === translated, "新连接从第零行开始接收译文");
     await t.state({ stage4: { consolePush: { [name]: closed } } });
