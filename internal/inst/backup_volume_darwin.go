@@ -2,8 +2,14 @@ package inst
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"minedeck/internal/linkmode"
 )
 
 func volumeNames(dir string) (restoreNames, error) {
@@ -35,6 +41,9 @@ func volumeNames(dir string) (restoreNames, error) {
 		if kind != "apfs" {
 			names.probeDir = dir
 		}
+		if kind == "exfat" {
+			names.checkOldWorld = checkExFATWorld
+		}
 		names.fold = sensitive != 1
 		if err != nil || sensitive < 0 {
 			names.probeDir = dir
@@ -45,4 +54,22 @@ func volumeNames(dir string) (restoreNames, error) {
 		}
 		return names, nil
 	}
+}
+
+// Mac 的 exFAT 可能列出分解后的名字，按它能读文件，删除却报不存在。
+// RemoveAll 仍会继续删其他文件。先核对旧世界里所有非 ASCII 目录项，不猜测删除路径。
+func checkExFATWorld(root string) error {
+	return filepath.WalkDir(root, func(p string, entry os.DirEntry, err error) error {
+		if err != nil || isASCII(entry.Name()) || linkmode.IsLink(entry.Type()) {
+			return err
+		}
+		real, err := RealPathStrict(p)
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(filepath.Base(real), entry.Name()) {
+			return fmt.Errorf("%s: %w", entry.Name(), ErrRealPath)
+		}
+		return nil
+	})
 }

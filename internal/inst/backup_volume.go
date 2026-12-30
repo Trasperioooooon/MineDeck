@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"unicode"
 
@@ -22,6 +23,9 @@ type restoreNames struct {
 	probeDir    string            // 需要由目标文件系统确认 Unicode 等价关系时使用
 	worldParts  map[string]string // 世界名中的分量 → 卷上同名的一种写法
 	worldGroups map[string][]string
+
+	// 个别卷列出的名字无法用于删除。还原前也要检查将被清理的旧世界。
+	checkOldWorld func(string) error
 }
 
 var restoreVolumeNames = volumeNames
@@ -147,6 +151,11 @@ func (r restoreNames) candidate(name string) string {
 		}
 	}
 	if r.fold {
+		// U+0345 折叠后变成独立字母，后面的重音符就不能再移到它前面。
+		// 先按规范顺序排列组合符号，折叠后再统一规范形式。
+		if r.normalize {
+			name = norm.NFD.String(name)
+		}
 		name = foldNames.String(name)
 	}
 	if r.normalize {
@@ -214,7 +223,7 @@ func sameVolumeName(dir, a, b string) (same bool, err error) {
 }
 
 func volumeNameExists(root *os.Root, a, b string) (same bool, err error) {
-	if err := root.Mkdir(a, 0700); err != nil {
+	if err := createVolumeProbe(root, a); err != nil {
 		return false, err
 	}
 	defer func() { err = errors.Join(err, root.Remove(a)) }()
@@ -223,4 +232,20 @@ func volumeNameExists(root *os.Root, a, b string) (same bool, err error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func createVolumeProbe(root *os.Root, name string) error {
+	// Mac 在 FAT 上给 ._ 开头的目录另外创建 ._._ 附属文件，删目录时会留下它。
+	// 这类名字用独占的空文件探测，避免把附属文件带入下一次比较。
+	if runtime.GOOS != "darwin" || !strings.HasPrefix(name, "._") {
+		return root.Mkdir(name, 0700)
+	}
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return errors.Join(err, root.Remove(name))
+	}
+	return nil
 }

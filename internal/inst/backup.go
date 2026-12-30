@@ -635,6 +635,13 @@ func (m *Manager) RestoreBackup(name, file string) error {
 	if err := checkEntryPaths(world.entries, i.Dir); err != nil {
 		return err
 	}
+	if names.checkOldWorld != nil {
+		for _, d := range worlds {
+			if err := names.checkOldWorld(filepath.Join(i.Dir, d)); err != nil {
+				return fmt.Errorf("看不了服务器文件夹里的「%s」，没有还原：%w", d, err)
+			}
+		}
+	}
 	if len(worlds) > 0 {
 		if _, err := m.createBackup(name, "还原前自动", filepath.Base(src)); err != nil {
 			return fmt.Errorf("还原前自动备份失败，已中止: %w", err)

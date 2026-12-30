@@ -10,6 +10,8 @@ import (
 func TestRestoreVolumeNameClash(t *testing.T) {
 	for _, tc := range []struct{ a, b string }{
 		{"data/Raids.dat", "data/raids.dat"},
+		{"data/\u1fb4", "data/\u1fb3\u0301"},
+		{"data/\u1fb3\u0301", "data/\u1fb4/item"},
 		{"data/adım", "data/adim"},
 		{"data/ß", "data/ẞ"},
 		{"data/ϴ", "data/θ"},
@@ -41,6 +43,11 @@ func TestRestoreVolumeNameClash(t *testing.T) {
 			file := putBackup(t, map[string]string{"world/level.dat": "backup", "world/" + tc.a: "first", "world/" + tc.b: ""})
 			err = m.RestoreBackup("s", file)
 			if distinct {
+				defer os.Remove(filepath.Join(dir, "world", tc.a))
+				defer os.Remove(filepath.Join(dir, "world", alt))
+				if strings.HasSuffix(tc.b, "/item") {
+					defer os.Remove(filepath.Join(dir, "world", tc.b))
+				}
 				if err != nil || readLevel(t, dir) != "backup" || mustRead(t, filepath.Join(dir, "world", tc.a)) != "first" {
 					t.Fatalf("此卷应能保留两个文件：%v", err)
 				}
@@ -71,6 +78,7 @@ func TestRestoreVolumeRules(t *testing.T) {
 		{"exFAT上级目录", restoreNames{fat: true}, map[string]string{"world_nether/dim:1/data": "file"}, "dim:1"},
 		{"不区分大小写", restoreNames{fold: true}, map[string]string{"world/Map": "a", "world/map": "b"}, "同一个位置"},
 		{"区分大小写的Mac卷", restoreNames{normalize: true}, map[string]string{"world/é": "a", "world/e\u0301": "b"}, "同一个位置"},
+		{"希腊文组合标记顺序", restoreNames{fold: true, normalize: true}, map[string]string{"world/\u1fb4": "a", "world/\u1fb3\u0301": "b"}, "同一个位置"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, dir := tempInstance(t)
@@ -158,6 +166,7 @@ func TestRestoreVolumeNameProbeCleanup(t *testing.T) {
 		same bool
 	}{
 		{"data/点", "data/点", true}, {"data/甲", "data/乙", false}, {"data/甲/地图", "data/乙/地图", false},
+		{"data/._甲", "data/._乙", false},
 	} {
 		r := restoreNames{probeDir: dir}
 		same, err := r.samePath(tc.a, tc.b)

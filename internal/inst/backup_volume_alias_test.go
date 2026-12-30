@@ -14,6 +14,7 @@ import (
 // 但同一目录的不同 Unicode 表示都要带上，包括使用同一别名的下界。
 func TestRestoreWorldDirectoryAliases(t *testing.T) {
 	for _, tc := range []struct{ a, b string }{
+		{"a", "a\u200d"}, {"a\u200d", "a"},
 		{"顔", "顔\u200d"}, {"福", "福"}, {"K", "K"}, {"σ", "ς"}, {"fıle", "file"}, {"café", "cafe\u0301"}, {"é", "É"}, {"µ", "μ"}, {"ß", "ẞ"},
 	} {
 		t.Run(tc.a, func(t *testing.T) {
