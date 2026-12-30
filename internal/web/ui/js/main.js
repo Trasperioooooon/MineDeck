@@ -76,14 +76,14 @@ function refreshShared() {
 function afterLogin() {
   const info = refreshShared();
   // 旧页马上拆，新页等程序信息刷新完再装：平台（Linux 上藏掉选文件夹的键这类）、是不是本机都在里面，不能先照 Windows 画。
-  // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录（平台晚到的，各页订阅 appInfo 自己补上）。
+  // 正在换页时沿用用户选好的目标，装页前同样等待程序信息。
   // 最多等 APP_INFO_WAIT：等着的时候内容区是空的、刷新键也被路由拦着，程序信息迟迟不回（连接挂住）时到点照常装，晚到的同样由各页补上
   router.reload(Promise.race([info.catch(() => {}), new Promise(r => setTimeout(r, APP_INFO_WAIT))]));
 }
 
 configure({
   // 回了 401（局域网里没登录或会话过期）：弹局域网登录框
-  login: () => openLogin({ onSuccess: afterLogin }),
+  login: () => router.pauseStreamRetries(openLogin({ onSuccess: afterLogin })),
   // 在同一个标签页里粘贴了带令牌的地址。没开着登录框就是本来就登录着：页面好好的，不重装，填了一半的（向导）留着
   newToken: () => { if (!finishLogin()) refreshShared(); },
   // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）
@@ -155,6 +155,7 @@ function startApp() {
 
   router.start({
     el: pages,
+    onStreamRetry: () => toast(tr("request.streamRetry", "无法获取实时日志，正在自动重试"), { pinned: true, warn: true }),
     // 阶段 3 到 6 并行开发：各阶段的路由和旧地址只加在自己的分区里（docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节）
     routes: [
       { path: "/", page: () => import("./pages/home/index.js") },
