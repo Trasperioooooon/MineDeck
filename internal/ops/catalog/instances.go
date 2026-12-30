@@ -1352,7 +1352,6 @@ func (c *cat) setProps(ctx context.Context, caller ops.Caller, i *inst.Instance,
 	}
 	defer release()
 	// 读、改、存和别的保存排队：两个窗口同时改，后存的不会把先存的那几项盖回去
-	run := i.LastStart() // 进文件的锁以前取：锁里不再去拿进程的锁
 	err = inst.UpdatePropsSavedContext(ctx, i.PropsPath(), func(props *serverprops.Props) error {
 		if before != nil {
 			before(props)
@@ -1372,8 +1371,9 @@ func (c *cat) setProps(ctx context.Context, caller ops.Caller, i *inst.Instance,
 		return nil
 	}, func() {
 		// 服务器开着时保存的要等重启才生效，记下来：服务器改写这份文件以后靠这份记录写回去（props_keep.go）。
-		// 存成了才记，并且还在文件的锁里
-		c.rememberProps(i.Name, run, pairs)
+		// 存成了才记，并且还在文件的锁里。是哪一次运行也在这时才取：等这把锁可能等很久（补装文件时一直占着），
+		// 这期间服务器启动了的话，这次保存它没有读到，要算在新的这一次运行名下
+		c.rememberProps(i.Name, i.RunID(), pairs)
 	})
 	if err != nil && ops.CodeOf(err) == 500 {
 		return ops.Wrap(500, err)

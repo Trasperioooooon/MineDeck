@@ -3,6 +3,7 @@ package inst
 import (
 	"fmt"
 	"os"
+	"sync/atomic"
 	"time"
 )
 
@@ -12,6 +13,13 @@ func (i *Instance) LastStart() time.Time {
 	defer i.procMu.Unlock()
 	return i.startedAt
 }
+
+// processRuns 给每一次起的服务器进程编号：整个程序运行期间不重复，不同的服务器之间也不重复。
+var processRuns atomic.Uint64
+
+// RunID 最近一次起的服务器进程在本程序里的编号；还没起过为 0。进程退出以后保留，下一次起进程时才换。
+// 用来分辨两件事是不是发生在同一次运行里。和 LastStart 不同，它不取进程的锁，可以在别的锁里读。
+func (i *Instance) RunID() uint64 { return i.runID.Load() }
 
 // PID 服务器进程的编号；没在运行返回 0。
 func (i *Instance) PID() int {

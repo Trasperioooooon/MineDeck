@@ -195,6 +195,7 @@ func (m *Manager) startInstance(i *Instance) error {
 	i.killing = false
 	i.worldLoading = false
 	i.startedAt = time.Now()
+	i.runID.Store(processRuns.Add(1))
 	i.LastStartedAt = i.startedAt
 	if err := m.saveInstance(i); err != nil {
 		i.Console.AppendMessage(msg.Sprintf("start.timestamp", msg.Args{"error": msg.Cause(err)}, "[MineDeck] 没能把启动时间记进 instance.json：%s", err.Error()))

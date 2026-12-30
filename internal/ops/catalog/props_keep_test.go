@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"minedeck/internal/atomicfile"
 	"minedeck/internal/ops"
 	"minedeck/internal/serverprops"
 )
@@ -56,6 +58,21 @@ func (e *wlEnv) waitProps(what string, want ...string) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// switched 假服务器到现在说了几次「白名单开关变了」。
+func (e *wlEnv) switched() int {
+	i, err := e.mgr.Get(wlInst)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, l := range i.Console.Lines() {
+		if whitelistChangedRe.MatchString(l) {
+			n++
+		}
+	}
+	return n
 }
 
 // 服务器说完那句话以后，MineDeck 等一小会儿才写回（propsRestoreDelay）。测试里缩短，免得每条都多等。
@@ -111,6 +128,8 @@ func TestSavedPropsSurviveTwoRewritesInARow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// 先等十条命令都执行完：只看文件的话，中间某一轮关着、又刚好写回过，也会被当成最后的结果
+	waitFor(t, "假服务器执行完十次开关", 10*time.Second, func() bool { return e.switched() >= 10 })
 	e.waitProps("连着开关五轮以后", "white-list", "false", "motd", "new motd")
 	settle()
 	if props, _ := e.propsNow(); props["white-list"] != "false" || props["motd"] != "new motd" {
@@ -124,13 +143,95 @@ func TestSavedPropsAreWrittenBackEvenIfServerExitsRightAfterRewrite(t *testing.T
 	e := newWLEnv(t)
 	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
 	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "1")
+	restoreAfter(t, time.Second) // 写回排在进程退出以后：假服务器说完就退出，用不了这么久
 	i := e.start("running")
 	e.saveProps("max-players", "30")
 	if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": "whitelist on"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "服务器改写以后退出", 10*time.Second, func() bool { return i.Status() == "stopped" })
+	if props, _ := e.propsNow(); props["max-players"] == "30" {
+		t.Log("机器太慢，进程退出以前已经写回，这一遍没有摆出「退出以后才写回」的顺序")
+	}
 	e.waitProps("服务器退出以后", "white-list", "true", "max-players", "30")
+}
+
+// 保存的请求等文件的锁等了很久（补装文件时那把锁一直占着），这期间服务器启动了：这次保存它没有读到，
+// 要算在新的一次运行名下，之后服务器改写时照样写回。
+func TestPropsSavedAfterWaitingForFileLockAcrossStartAreWrittenBack(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	unlock, err := atomicfile.LockPathContext(context.Background(), e.props)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	defer once.Do(unlock)
+	saved := make(chan error, 1)
+	go func() {
+		_, err := e.reg.Do(context.Background(), localUI, "instance.props.set", ops.ArgsOf(map[string]any{
+			"inst": wlInst, "pairs": []map[string]string{{"key": "max-players", "value": "30"}}}))
+		saved <- err
+	}()
+	// 保存登记上「保存设置」以后就去等文件的锁；再留一点时间，让它确实停在那里
+	waitFor(t, "保存登记上", 10*time.Second, func() bool { return e.mgr.WorldUsers(wlInst) != "" })
+	time.Sleep(50 * time.Millisecond)
+
+	i := e.start("running")
+	waitFor(t, "假服务器读完配置", 10*time.Second, func() bool {
+		return strings.Contains(strings.Join(i.Console.Lines(), "\n"), fakeLoadedLine)
+	})
+	select {
+	case err := <-saved:
+		t.Fatalf("测试自己没摆对：文件的锁还占着，保存不该结束：%v", err)
+	default:
+	}
+	once.Do(unlock)
+	if err := <-saved; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": "whitelist on"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitProps("服务器改写以后", "white-list", "true", "max-players", "30")
+}
+
+// 到了时刻却没写成（这里是文件一时读不到）：这一次让出来，下一次启动以前再补，新进程读到的仍是保存过的值。
+func TestFailedWriteBackIsRetriedBeforeNextStart(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "1")
+	restoreAfter(t, 400*time.Millisecond) // 留出进程退出以后把文件挪走的时间
+	command := func(cmd string) {
+		t.Helper()
+		if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": cmd}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	i := e.start("running")
+	e.saveProps("max-players", "30")
+	command("whitelist on")
+	waitFor(t, "服务器改写以后退出", 10*time.Second, func() bool { return i.Status() == "stopped" })
+	away := e.props + ".away"
+	if err := os.Rename(e.props, away); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second) // 定时的那一次这期间到了，读不到文件，没写成
+	if err := os.Rename(away, e.props); err != nil {
+		t.Fatal(err)
+	}
+	if props, rewritten := e.propsNow(); !rewritten || props["max-players"] == "30" {
+		t.Fatalf("测试自己没摆对：这时文件应是服务器改写的那一份，还没有写回（改写过：%v）：%v", rewritten, props)
+	}
+
+	restoreAfter(t, time.Hour) // 下面只看起进程以前补的那一次
+	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "0")
+	e.start("running")
+	if props, _ := e.propsNow(); props["max-players"] != "30" || props["white-list"] != "true" {
+		t.Fatalf("上一次没写成的，起进程以前应当补上：%v", props)
+	}
+	command("whitelist off")
+	e.waitProps("第二次运行里关白名单以后", "white-list", "false", "max-players", "30")
 }
 
 // 服务器说完那句话就退出，写回的时刻还没到又启动了（用户接着点了重启，或者崩溃以后自动重启）：
@@ -322,8 +423,43 @@ func TestOnlyLatestWhitelistLineGetsToWriteBackAndOnlyOnce(t *testing.T) {
 	if c.takeRestore("s", 3) {
 		t.Error("同一次不该轮到两遍：起进程以前补过了，定时的那一次就不再写")
 	}
+	c.untakeRestore("s", 2)
+	if c.takeRestore("s", 3) {
+		t.Error("让出来的不是领走的那一次，不该有变化")
+	}
+	c.untakeRestore("s", 3)
+	if !c.takeRestore("s", 3) {
+		t.Error("没写成、让出来以后，应当能再轮到一次")
+	}
 	if c.takeRestore("other", 0) {
 		t.Error("一次也没说过的服务器没有可写回的")
+	}
+}
+
+// 起进程以前补写回的那一步，要等正在进行的一次写回做完才返回：
+// 否则新进程可能在写回做到一半时起来，读到的还是被改回去的值。
+func TestRestoreBeforeStartWaitsForOneInProgress(t *testing.T) {
+	c := &cat{}
+	c.kept.said = map[string]uint64{"s": 1}
+	c.kept.done = map[string]uint64{"s": 1} // 定时的那一次已经领走，正在写
+	inProgress := &sync.Mutex{}
+	c.kept.work = map[string]*sync.Mutex{"s": inProgress}
+	inProgress.Lock()
+	returned := make(chan struct{})
+	go func() {
+		c.restorePendingProps("s")
+		close(returned)
+	}()
+	select {
+	case <-returned:
+		t.Fatal("写回还在进行，起进程以前的那一步不该先返回")
+	case <-time.After(150 * time.Millisecond):
+	}
+	inProgress.Unlock()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("写回做完以后，起进程以前的那一步应当返回")
 	}
 }
 
