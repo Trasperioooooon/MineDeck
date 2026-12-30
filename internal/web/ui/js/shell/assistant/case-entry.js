@@ -1,5 +1,5 @@
 // 对话末尾的两行入口（design-system/redesign/assistant2.html?st=case、st=bug）：
-//   · 「服务器已恢复运行 · 查看并分享报告」：这个会话关联的那台服务器、这个会话开始以后修好的故障。
+//   · 「服务器故障已解决 · 查看并分享报告」：这个会话关联的那台服务器、这个会话开始以后修好的故障。
 //     别的时候修好的，在控制台横幅和「故障记录」里。
 //   · 「记录了 MineDeck 的一处问题 · 查看并提交」：这个会话里 AI 写的草稿。
 
@@ -58,7 +58,7 @@ export function createCaseEntry(ctx) {
     const since = new Date(s.created).getTime();
     const c = list.find(x => x.state === "fixed" && !x.hidden && !x.submitted && new Date(x.fixedAt).getTime() >= since);
     if (c) {
-      show("case", c.id, { ic: "check", text: "服务器已恢复运行", btn: "查看并分享报告", cls: "", open: () => openCaseShare({ inst: s.inst, id: c.id }) });
+      show("case", c.id, { ic: "check", text: "服务器故障已解决", btn: "查看并分享报告", cls: "", open: () => openCaseShare({ inst: s.inst, id: c.id }) });
       return;
     }
     drop("case");

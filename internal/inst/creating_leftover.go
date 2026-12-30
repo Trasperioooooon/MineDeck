@@ -52,7 +52,10 @@ func markCreated(dir string) error {
 func discardCreatingDir(dir, name string) error {
 	if !creatingMarkerOwned(dir) {
 		if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return msg.Legacy(msg.Errorf("install.cleanup.foreign", msg.Args{"error": msg.Cause(err)}, "未能删除这个文件夹（%w）", err), fmt.Sprintf("文件夹里有不是这次建的东西，没有删（%v）", err))
+			if errors.Is(err, fs.ErrExist) { // 文件夹不是空的：里面确实有东西，写明不是这次建的，免得被当成残留手动删掉
+				return msg.Errorf("install.cleanup.foreign", msg.Args{"error": msg.Cause(err)}, "文件夹里有不是这次建的东西，没有删（%w）", err)
+			}
+			return msg.Errorf("install.cleanup.unremoved", msg.Args{"error": msg.Cause(err)}, "未能删除这个文件夹（%w）", err)
 		}
 		return nil
 	}
@@ -130,7 +133,7 @@ func MkdirCreating(dir, name string) error {
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		if errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("%w：%s", errCreateDirTaken, dir)
+			return msg.Errorf("install.cleanup.occupiedAt", msg.Args{"reason": msg.Cause(errCreateDirTaken), "path": dir}, "%w：%s", errCreateDirTaken, dir)
 		}
 		return withReadOnlyFSSandboxDetail(err)
 	}

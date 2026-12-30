@@ -153,7 +153,7 @@ func (m *Manager) reserveInstanceDir(req *CreateReq) (string, error) {
 	// Mohist/Banner 的 javaagent 自举对非 ASCII 路径不兼容——校验最终路径而非实例名，
 	// 因此中文实例名在纯英文路径下也可正常使用。
 	if (req.Core == mcsrc.CoreMohist || req.Core == mcsrc.CoreBanner) && !isASCII(dir) {
-		return "", fmt.Errorf("Mohist / Taiyitist（原 Banner）与非英文路径不兼容，请把存放文件夹设为纯英文路径（当前将创建于：%s）", dir)
+		return "", msg.Errorf("versions.hybridPath", msg.Args{"path": dir}, "Mohist / Taiyitist（原 Banner）与非英文路径不兼容，请把存放文件夹设为纯英文路径（当前将创建于：%s）", dir)
 	}
 	// 所有校验通过后，原子性登记「创建中」占位。实例要到流水线末尾（Finish）才写入 m.insts，
 	// 期间同名请求（一键部署双击 / 重复 POST）此前都能各自通过校验并建目录，完成时相互覆盖 map
@@ -309,9 +309,9 @@ func writeCreateWhitelist(t *tasks.Task, dir string, on bool) error {
 	if had && !strings.EqualFold(strings.TrimSpace(before), want) {
 		t.Logf("整合包自带的 server.properties 里白名单是「%s」，按导入页上的开关改成了「%s」", onOff(before, false), onOff(want, false))
 	} else if on {
-		t.LogWeb("白名单：开（只有名单里的玩家能进，开服后到「玩家」里加名字）", msg.New("install.allowOnly", nil, "白名单：开（按服务端默认规则，仅名单内的玩家和管理员可进入，正版验证、封禁等其他限制仍按设置生效；可在「玩家」中添加）"))
+		t.LogMessage(msg.New("install.allowOnly", nil, "白名单：开（仅名单内的玩家和管理员可加入，可在「玩家」中添加）"))
 	} else {
-		t.LogWeb("白名单：关（任何知道地址的人都能进）", msg.New("install.allowAll", nil, "白名单：关（按服务端默认规则，不通过白名单限制加入，正版验证、封禁等其他限制仍按设置生效）"))
+		t.LogMessage(msg.New("install.allowAll", nil, "白名单：关（玩家加入时不检查名单）"))
 	}
 	return nil
 }

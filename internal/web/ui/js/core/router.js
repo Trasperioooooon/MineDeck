@@ -87,7 +87,7 @@ function newLife(parent) {
  *   run(fn)         页面里的异步过程都包在里面跑：吞掉 PageLeft，别的错误照常往外报。已经离开了就不跑
  *   wait(promise)   等的不是请求（等确认框、等动效）时包一下，离开了同样抛 PageLeft
  *   poll(fn, ms)    马上跑一轮，每一轮跑完隔 ms 再跑下一轮（不叠着跑）；fn 包在 run 里，出错报出来、下一轮照常
- *   stream(path, onData, { onOpen, onError })  日志流（SSE），每条按 JSON 解开交给 onData(数据, 原事件)；EventSource 自己会重连，
+ *   stream(path, onData, { onOpen, onError, events })  日志流（SSE），默认消息交给 onData(数据, 原事件)，命名事件按 events 的键分发。EventSource 自己会重连，
  *                   每次连上（在第一条到以前）调一次 onOpen
  *   timer(fn, ms)   隔 ms 跑一次 fn（包在 run 里）
  *   on(target, type, fn, opts)  挂在页面外面的事件（window、document、别的元素）
@@ -127,16 +127,20 @@ function makeCtx(life, { el, params, shell }) {
       round();
       return stop;
     },
-    stream(path, onData, { onOpen, onError } = {}) {
+    stream(path, onData, { onOpen, onError, events } = {}) {
       if (life.dead) return () => {};
       let stopped = false;
       const es = new EventSource(streamURL(path));
-      es.onmessage = e => {
+      const receive = handler => e => {
         if (stopped || life.dead) return;
         let d;
         try { d = JSON.parse(e.data); } catch { d = e.data; }
-        try { onData(d, e); } catch (x) { reportError(x); }
+        try { handler(d, e); } catch (x) { reportError(x); }
       };
+      es.onmessage = receive(onData);
+      for (const [name, handler] of Object.entries(events || {})) {
+        es.addEventListener(name, receive(handler), { signal: life.signal });
+      }
       es.onopen = e => {
         if (stopped || life.dead || !onOpen) return;
         try { onOpen(e); } catch (x) { reportError(x); }
@@ -482,7 +486,7 @@ async function visit(w) {
   if (!mod.ok) reportError(mod.e);
   else {
     const styles = loadStyles(mod.v.styles || []);
-    const packs = loadPacks(mod.v.packs);
+    const packs = loadPacks(["shell", ...mod.v.packs || []]); // 外壳的词包首屏没加载上时，换页时再试
     const st = await upTo(packs ? Promise.all([styles, packs]) : styles);
     if (want) return;
     if (!st.ok) reportError(st.e); // 样式表没加载上：报出来，页面照样装

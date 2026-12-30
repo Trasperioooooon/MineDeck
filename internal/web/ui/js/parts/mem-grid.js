@@ -4,7 +4,7 @@
 // - <= 32 GB 画格子（动态挑 0.5 / 1 / 2 / 4 GB 档使格数 <= 40，单格支持按比例分涂）；> 32 GB 画两块圆角矩形；
 // - 既有非 512 MB 整数倍或超上限的值原样显示，不动不算改动；一动则按方向落到 512 MB 档位或落回上限以内。
 
-import { h } from "../core/dom.js";
+import { h, tr, trNodes } from "../core/dom.js";
 import { env } from "../core/env.js";
 import { icon } from "../lib/icons.js";
 import { createStepper } from "../kit/stepper.js";
@@ -16,15 +16,16 @@ export const styles = ["parts/mem-grid.css"];
 const DEFAULT_PRESETS = [2048, 4096, 8192, 16384];
 const PROXY_PRESETS = [512, 1024, 2048];
 const HIGH_MEM_MB = 16384;
-const HIGH_MEM_TIP = "分配超过 16 GB 可能导致 Java 垃圾回收停顿变长，除非大型整合包或大量玩家，一般不需要分这么多";
 
 export function fmtGB(mb) {
   const g = Math.round((mb / 1024) * 10) / 10;
-  return (Number.isInteger(g) ? String(g) : g.toFixed(1)) + " GB";
+  return tr("create.memory.gb", "{value} GB", { value: g });
 }
 
-export function fmtMem(mb) {
-  return mb % 512 ? `${mb} MB` : fmtGB(mb);
+export function fmtMem(mb, editing = false) {
+  // 编辑框不加千位分隔符，避免把 3,000 MB 当成 3 MB。
+  if (mb % 512) return tr("create.memory.mb", "{value} MB", { value: editing ? String(mb) : mb });
+  return fmtGB(mb);
 }
 
 /**
@@ -86,14 +87,14 @@ export function createMemGrid(opts = {}) {
   const legUsedVal = h("b");
   const legFreeVal = h("b");
   const legEl = h("span", { class: "mg-leg" },
-    h("span", { class: "mg-leg-item" }, h("i", { class: "mg-swatch mg-swatch-used" }), "系统已占 ", legUsedVal),
-    h("span", { class: "mg-leg-item" }, h("i", { class: "mg-swatch mg-swatch-alloc" }), "分配"),
-    h("span", { class: "mg-leg-item" }, h("i", { class: "mg-swatch mg-swatch-free" }), "剩余 ", legFreeVal),
+    h("span", { class: "mg-leg-item" }, h("i", { class: "mg-swatch mg-swatch-used" }), trNodes("create.memory.used", "系统已占 {used}", { used: legUsedVal })),
+    h("span", { class: "mg-leg-item" }, h("i", { class: "mg-swatch mg-swatch-alloc" }), tr("create.memory.allocated", "分配")),
+    h("span", { class: "mg-leg-item" }, h("i", { class: "mg-swatch mg-swatch-free" }), trNodes("create.memory.remaining", "剩余 {remaining}", { remaining: legFreeVal })),
   );
 
   const headEl = h("div", { class: "mg-head" },
     h("span", { class: "mg-title" },
-      h("span", { text: opts.label || "内存分配" }),
+      h("span", { text: opts.label || tr("create.memory.label", "内存分配") }),
       opts.showDot ? h("i", { class: "mg-dot", "aria-hidden": "true" }) : null,
     ),
     legEl,
@@ -104,25 +105,27 @@ export function createMemGrid(opts = {}) {
     class: "mg-bar",
     tabindex: "0",
     role: "slider",
-    "aria-label": opts.label || "内存分配",
+    "aria-label": opts.label || tr("create.memory.aria", "内存分配"),
     "aria-valuemin": "512",
   }, cellsWrap);
 
+  const label = opts.label || tr("create.memory.input", "内存分配");
   const stepper = createStepper({
     value: cur,
     min: 512,
     max: effectiveCap(),
     step: 512,
     int: true,
-    label: opts.label || "内存分配",
-    minusTip: "减少 0.5 GB",
-    plusTip: "增加 0.5 GB",
+    label,
+    minusTip: tr("create.memory.decrease", "减少 0.5 GB"),
+    plusTip: tr("create.memory.increase", "增加 0.5 GB"),
     format: v => fmtMem(v),
-    editText: v => (v % 512 ? `${v} MB` : fmtGB(v)),
+    editText: v => fmtMem(v, true),
     parse: raw => parseMemInput(raw, mem.cap >= 512 ? mem.cap : Infinity),
+    // 上限按 MB 写时传字符串，不加千位分隔符：照着提示原样输入要能被解析。
     hint: () => (mem.cap >= 512
-      ? `请输入 0.5～${fmtGB(mem.cap)}（或 512～${mem.cap} MB）之间的数值`
-      : "请输入不小于 0.5 GB（或 512 MB）的数值"),
+      ? tr("create.memory.range", "请输入 0.5～{cap}（或 512～{capMb} MB）之间的数值", { cap: fmtGB(mem.cap), capMb: String(mem.cap) })
+      : tr("create.memory.minimum", "请输入不小于 0.5 GB（或 512 MB）的数值")),
     onChange: next => {
       const prev = cur;
       cur = next;
@@ -130,6 +133,14 @@ export function createMemGrid(opts = {}) {
       if (cur !== prev && typeof opts.onChange === "function") opts.onChange(cur, prev);
     },
   });
+
+  // 通用步进器会在每次更新警告时重置数值键的提示。内存分配在同一处补上本页的操作说明。
+  const valueBtn = stepper.el.querySelector('[role="button"]');
+  valueBtn.setAttribute("aria-label", tr("create.memory.editLabel", "{label}，点击输入数值", { label }));
+  function setMemoryWarning(warning) {
+    stepper.setWarn(!!warning, warning);
+    setTip(valueBtn, [warning, tr("create.memory.editTip", "点击输入数值")].filter(Boolean).join("\n"));
+  }
 
   const stepWrap = h("div", { class: "mg-step-wrap" }, stepper.el);
   const rowEl = h("div", { class: "mg-row" }, barEl, stepWrap);
@@ -180,13 +191,17 @@ export function createMemGrid(opts = {}) {
         ? "建议 1 GB；代理端仅负责转发，内存占用低"
         : (kind === "mod" || MOD_CORES.has(kind))
           ? "建议 4 GB 及以上"
-          : "小型服务器建议 2～4 GB");
+          : tr("create.memory.recommend", "小型服务器建议 2～4 GB"));
     if (mem.unloaded) {
-      return `${mem.loadFailed ? "未能读取系统内存信息" : "正在读取系统内存信息…"}\n${rec}`;
+      const state = mem.loadFailed ? tr("create.memory.unavailable", "未能读取系统内存信息") : tr("create.memory.loading", "正在读取系统内存信息…");
+      return [state, rec].join("\n");
     }
-    const head = `本机 ${fmtGB(mem.total)}${mem.blocks ? "" : ` · 1 格 = ${fmtGB(mem.cell)}`} · 最多可分配 ${fmtGB(mem.cap)}（当前可用内存）`;
-    const note = mem.availUnknown ? "\n未能读取系统可用内存，上限按总内存预留 2 GB 估算" : "";
-    return `${head}${note}\n${rec}`;
+    const total = fmtGB(mem.total), cap = fmtGB(mem.cap);
+    const head = mem.blocks
+      ? tr("create.memory.total", "本机 {total} · 最多可分配 {cap}（当前可用内存）", { total, cap })
+      : tr("create.memory.totalGrid", "本机 {total} · 1 格 = {cell} · 最多可分配 {cap}（当前可用内存）", { total, cell: fmtGB(mem.cell), cap });
+    const note = mem.availUnknown ? tr("create.memory.unknown", "未能读取系统可用内存，上限按总内存预留 2 GB 估算") : "";
+    return [head, note, rec].filter(Boolean).join("\n");
   }
 
   function rebuildTrack() {
@@ -236,7 +251,7 @@ export function createMemGrid(opts = {}) {
         disabled: v > cap,
         "data-val": String(v),
       });
-      if (v > cap) setTip(btn, `超过当前可用上限 ${fmtGB(mem.cap)}`);
+      if (v > cap) setTip(btn, tr("create.memory.exceeds", "超过当前可用上限 {cap}", { cap: fmtGB(mem.cap) }));
       btn.addEventListener("click", () => {
         if (!btn.disabled) applyValue(v);
       });
@@ -297,23 +312,28 @@ export function createMemGrid(opts = {}) {
     const highMem = !overCap && cur > HIGH_MEM_MB;
     const lowCap = !mem.unloaded && mem.cap >= 512 && mem.cap < wantMbOf();
     if (overCap) {
-      stepper.setWarn(true, `当前分配 ${fmtMem(cur)} 超过可用上限 ${fmtGB(mem.cap)}，点减号可回落到上限`);
-      lowEl.innerHTML = `${icon("warn")}<span>超过可用内存</span>`;
-      setTip(lowEl, `当前分配 ${fmtMem(cur)} 超过当前可用上限 ${fmtGB(mem.cap)}（可用内存按 0.5 GB 向下取整）`);
-    } else {
-      if (highMem) stepper.setWarn(true, HIGH_MEM_TIP);
-      else stepper.setWarn(false, "");
-      if (lowCap) {
-        const want = wantMbOf();
-        lowEl.innerHTML = `${icon("warn")}<span>可用内存不足</span>`;
-        setTip(lowEl, opts.settings
-          ? `当前可用内存 ${fmtGB(mem.avail)}，可分配上限 ${fmtGB(mem.cap)}，低于建议的 ${fmtGB(want)}。\n关闭其他程序或服务器后重新打开此页，可重新读取可用内存。`
-          : `当前可用内存 ${fmtGB(mem.avail)}，可分配上限 ${fmtGB(mem.cap)}，低于建议的 ${fmtGB(want)}。\n关闭其他程序或服务器后重新打开向导，可分配更多内存。`);
-      } else {
-        lowEl.replaceChildren();
-        setTip(lowEl, "");
-      }
+      const current = fmtMem(cur), limit = fmtGB(mem.cap);
+      setMemoryWarning(tr("create.memory.aboveLimit", "当前分配 {current} 超过可用上限 {cap}，点减号可回落到上限", { current, cap: limit }));
+      showWarning(tr("create.memory.aboveWarning", "超过可用内存"),
+        tr("create.memory.aboveHelp", "当前分配 {current} 超过当前可用上限 {cap}（可用内存按 0.5 GB 向下取整）", { current, cap: limit }));
+      return;
     }
+    setMemoryWarning(highMem ? tr("create.memory.high", "分配超过 16 GB 可能导致 Java 垃圾回收停顿变长，除非大型整合包或大量玩家，一般不需要分这么多") : "");
+    if (lowCap) {
+      const available = fmtGB(mem.avail), limit = fmtGB(mem.cap), recommended = fmtGB(wantMbOf());
+      showWarning(tr("create.memory.lowWarning", "可用内存不足"), opts.settings
+        ? tr("create.memory.lowSettings", "当前可用内存 {available}，可分配上限 {cap}，低于建议的 {recommended}。\n关闭其他程序或服务器后重新打开此页，可重新读取可用内存。", { available, cap: limit, recommended })
+        : tr("create.memory.lowHelp", "当前可用内存 {available}，可分配上限 {cap}，低于建议的 {recommended}。\n关闭其他程序或服务器后重新打开向导，可分配更多内存。", { available, cap: limit, recommended }));
+    } else {
+      lowEl.replaceChildren();
+      setTip(lowEl, "");
+    }
+  }
+
+  function showWarning(text, tip) {
+    lowEl.innerHTML = icon("warn");
+    lowEl.append(h("span", { text }));
+    setTip(lowEl, tip);
   }
 
   function pointerToMb(clientX) {

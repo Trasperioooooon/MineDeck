@@ -38,9 +38,10 @@ async function openFiles(t, name, o) {
   return page;
 }
 const settle = page => waitForMotion(page, ".fm-col, .fm-acts, .fm-crumb");
-// 打开一行的「···」菜单：先把那一行滚进来（Playwright 自己滚列表时发的 scroll 会把刚打开的菜单收掉）
+// 打开一行的「···」菜单：先把那一行滚进来（Playwright 自己滚列表时发的 scroll 会把刚打开的菜单收掉）。
+// 在页面里一次滚好：scrollIntoViewIfNeeded 要等元素静止，机器忙时列表正好重画，等的那一行已经不在页面上
 async function menuOf(page, name) {
-  await page.locator(row(name)).scrollIntoViewIfNeeded();
+  await page.locator(row(name)).evaluate(el => el.scrollIntoView({ block: "nearest" }));
   await page.evaluate(() => new Promise(requestAnimationFrame));
   await page.hover(row(name));
   await page.click(`${row(name)} .fm-more`);

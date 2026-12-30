@@ -13,10 +13,14 @@ export function askLeave({ count, where = "", over, targetLanguage = "", discard
   const page = where ? `「${where}」的页面` : "当前页面";
   const target = targetLanguage && h("strong", { lang: targetLanguage, text: language.names[targetLanguage] });
   const changed = target && (count > 1 ? tr("lang.changes", "当前页面有 {count} 项修改尚未保存。", { count }) : tr("lang.changed", "当前页面有修改尚未保存。"));
+  // 没有「保存」键时不说保存
+  const defer = target && (discardOnly
+    ? trNodes("lang.deferDiscard", "放弃修改后切换至 {lang}。", { lang: target })
+    : trNodes("lang.defer", "保存或放弃修改后切换至 {lang}。", { lang: target }));
   const p = confirm({
     width: 380,
     title: target ? tr("lang.dirty", "有未保存的修改") : "有未保存的修改",
-    body: target ? [changed, h("p", { class: "lang-defer" }, trNodes("lang.defer", "保存或放弃修改后切换至 {lang}。", { lang: target }))] : count > 1 ? `${page}有 ${count} 项修改尚未保存。` : `${page}有修改尚未保存。`,
+    body: target ? [changed, h("p", { class: "lang-defer" }, defer)] : count > 1 ? `${page}有 ${count} 项修改尚未保存。` : `${page}有修改尚未保存。`,
     buttons: [
       { key: "cancel", label: target ? tr("lang.cancel", "取消") : "取消" },
       { key: "discard", label: target ? tr("lang.discard", "不保存") : "不保存", tone: "soft-danger" },

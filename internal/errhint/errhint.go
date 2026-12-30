@@ -74,44 +74,67 @@ func FromError(err error) string {
 			return s
 		}
 	}
-	if errors.Is(err, context.Canceled) {
-		return ""
+	if m := fallback(err); m != nil {
+		return m.Text
+	}
+	return ""
+}
+
+// MessageFor 返回 FromError 给出的那句提示对应的消息，供界面按语言显示。
+// 提示来自错误链时取它自带的消息，兜底的固定提示各有编号。提示没有消息时返回 nil，界面显示原文。
+func MessageFor(err error, hint string) *msg.Message {
+	if hint == "" {
+		return nil
+	}
+	if m := msg.Hint(err, hint); m != nil {
+		return m
+	}
+	if m := fallback(err); m != nil && m.Text == hint {
+		return m
+	}
+	return nil
+}
+
+// fallback 依据底层标准错误给出兜底提示；认不出或用户取消返回 nil。
+func fallback(err error) *msg.Message {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return nil
 	}
 	if isDiskFull(err) {
-		return "磁盘剩余空间不足，请清理磁盘空间或更换存放位置后再试"
+		return msg.New("request.hint.diskFull", nil, "磁盘剩余空间不足，请清理磁盘空间或更换存放位置后再试")
 	}
 	if isFileBusy(err) {
-		return "文件正被其他程序占用，请先停止服务器或关闭相关程序再试"
+		return msg.New("request.hint.fileBusy", nil, "文件正被其他程序占用，请先停止服务器或关闭相关程序再试")
 	}
 	if isReadOnlyFS(err) {
-		return "目录为只读文件系统，若由服务沙箱限制请按报错详情配置 ReadWritePaths"
+		return msg.New("request.hint.readOnly", nil, "目录为只读文件系统，若由服务沙箱限制请按报错详情配置 ReadWritePaths")
 	}
 	if errors.Is(err, fs.ErrPermission) {
-		return "没有读写权限，请检查文件夹权限或关闭占用它的程序"
+		return msg.New("request.hint.permission", nil, "没有读写权限，请检查文件夹权限或关闭占用它的程序")
 	}
 	if errors.Is(err, zip.ErrFormat) || errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrAlgorithm) ||
 		errors.Is(err, gzip.ErrChecksum) || errors.Is(err, gzip.ErrHeader) {
-		return "压缩包损坏或没有下载完整，请重新下载后再试"
+		return msg.New("request.hint.archive", nil, "压缩包损坏或没有下载完整，请重新下载后再试")
 	}
 	var certErr *tls.CertificateVerificationError
 	var recErr tls.RecordHeaderError
-	msg := err.Error()
-	if errors.As(err, &certErr) || errors.As(err, &recErr) || strings.Contains(msg, "x509: ") || strings.Contains(msg, "tls: ") {
-		return "安全连接握手失败，请检查系统时间、代理或网络环境"
+	text := err.Error()
+	if errors.As(err, &certErr) || errors.As(err, &recErr) || strings.Contains(text, "x509: ") || strings.Contains(text, "tls: ") {
+		return msg.New("request.hint.tls", nil, "安全连接握手失败，请检查系统时间、代理或网络环境")
 	}
 	var ne net.Error
 	if errors.As(err, &ne) && ne != context.DeadlineExceeded && ne.Timeout() && !isListenOpErr(err) && !isLoopbackErr(err) {
-		return "网络请求超时，请检查网络或代理后再试"
+		return msg.New("request.hint.timeout", nil, "网络请求超时，请检查网络或代理后再试")
 	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) && !isLoopbackHost(dnsErr.Name) {
-		return "连不上远端服务器，请检查网络、代理或稍后再试"
+		return msg.New("request.hint.unreachable", nil, "连不上远端服务器，请检查网络、代理或稍后再试")
 	}
 	var opErr *net.OpError
 	if errors.As(err, &opErr) && opErr.Op == "dial" && !isLoopbackAddr(opErr.Addr) && !isLoopbackURL(err) {
-		return "连不上远端服务器，请检查网络、代理或稍后再试"
+		return msg.New("request.hint.unreachable", nil, "连不上远端服务器，请检查网络、代理或稍后再试")
 	}
-	return ""
+	return nil
 }
 
 func isListenOpErr(err error) bool {

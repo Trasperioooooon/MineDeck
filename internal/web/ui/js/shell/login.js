@@ -3,7 +3,7 @@
 // 下面「访问密码」和输入框，输入框下一行淡字说在哪设置；只有「登录」一颗键，Esc、点遮罩都关不掉。
 
 import { getAuthMeta, markLoggedIn, setCSRFToken, setToken, syncAuthMeta } from "../core/api.js";
-import { h, languagePicker, msgText, tr } from "../core/dom.js";
+import { h, language, languagePicker, msgText, tr } from "../core/dom.js";
 import { SHARED } from "../core/env.js";
 import { createField } from "../kit/field.js";
 import { formDialog } from "../kit/form-dialog.js";
@@ -13,7 +13,8 @@ let pending = null;
 let dlg = null; // 开着的那个登录框（formDialog 的 api）
 
 function loginFailure(res, body) {
-  const reason = msgText(body?.hintMsg, body?.hint) || msgText(body?.errorMsg, body?.error);
+  const own = body?.hint && !body.hintMsg ? language?.fixedText(body.errorMsg) : "";
+  const reason = own || msgText(body?.hintMsg, body?.hint) || msgText(body?.errorMsg, body?.error);
   if (reason) return reason;
   if (res.status !== 429) return tr("login.failed", "登录失败（HTTP {status}）", { status: String(res.status) });
   const raw = res.headers?.get("Retry-After");
@@ -63,6 +64,7 @@ export function openLogin({ onSuccess } = {}) {
     content: pwField.el,
     fields: [pwField],
     okText: tr("login.submit", "登录"),
+    busyText: tr("login.submitting", "提交中…"),
     cancelText: "",
     backdropClose: false,
     focusEl: pwField.input,

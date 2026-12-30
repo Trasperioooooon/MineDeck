@@ -81,10 +81,16 @@ async function uploadHalf(t, at, names) {
   await t.until(() => !!t.mock.state.files.uploadGo, "上传停在半路");
   await at.waitForFunction(() => !document.querySelector("#dialogs .k-dlg"));
 }
+// 上传到根文件夹会占用服务器。要在上传期间编辑，选不会占用服务器的 config 文件夹。
+async function openConfig(at) {
+  await at.click('.fm-row[data-n="config"] .fm-nm');
+  await at.waitForSelector('.fm-row[data-n="fml.toml"]');
+  await waitForMotion(at, ".fm-col, .fm-acts, .fm-crumb");
+}
 // 在一页的文件管理里改一个文件、不保存
 const DRAFT = "eula=true\n# 没保存的一行\n";
-async function editDraft(at, text = DRAFT) {
-  await at.click('.fm-row[data-n="eula.txt"] .fm-nm');
+async function editDraft(at, text = DRAFT, name = "eula.txt") {
+  await at.click(`.fm-row[data-n="${name}"] .fm-nm`);
   await at.waitForSelector(".fm-ed .px-ed");
   await at.fill(".px-ed", text);
   await at.waitForSelector(".k-sbar.is-dirty");
@@ -1164,8 +1170,14 @@ module.exports = {
       const at = local ? page : await openRemoteFiles(t, page, "东京 VPS");
       await at.waitForSelector(".fm-list .fm-row[data-n]");
       await waitForMotion(at, ".fm-col");
+      await openConfig(at);
       await uploadHalf(t, at, ["a.txt", "b.txt"]);
-      await editDraft(at);
+      // 让窗口获焦后的列表刷新落在上传期间，避免只覆盖刷新先完成的情况。
+      await Promise.all([
+        page.waitForResponse(r => r.request().frame() === (local ? page.mainFrame() : at) && /\/files\?path=/.test(r.url())),
+        at.evaluate(() => dispatchEvent(new Event("focus"))),
+      ]);
+      await editDraft(at, DRAFT, "fml.toml");
       const leave = () => local ? page.evaluate(() => { location.hash = "#/news"; }) : pickFromMenu(page, "本机");
       await leave();
       await waitBox(t, page, "有未保存的修改");
@@ -1472,8 +1484,9 @@ module.exports = {
     await page.waitForTimeout(400);
     await editDraft(page);
     const frame = await openRemoteFiles(t, page, "东京 VPS");
+    await openConfig(frame);
     await uploadHalf(t, frame, ["a.txt", "b.txt"]);
-    await editDraft(frame);
+    await editDraft(frame, DRAFT, "fml.toml");
     await page.evaluate(() => { window.__same = true; });
     const steps = [["「东京 VPS」的页面有修改尚未保存。", "discard"], ["离开此页将取消尚未传完的文件，已传完的文件会保留。", "leave"], ["当前页面有修改尚未保存。", ""]];
     for (const last of ["cancel", "discard"]) {

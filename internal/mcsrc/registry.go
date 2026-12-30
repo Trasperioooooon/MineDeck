@@ -2,7 +2,6 @@ package mcsrc
 
 import (
 	"context"
-	"fmt"
 
 	"minedeck/internal/msg"
 )
@@ -93,7 +92,7 @@ func GenericArtifact(ctx context.Context, c Core, mc, build string) (Artifact, e
 		return Artifact{}, err
 	}
 	if i.Artifact == nil {
-		return Artifact{}, fmt.Errorf("核心 %s 不走通用下载流程", c)
+		return Artifact{}, msg.Errorf("versions.dedicated", msg.Args{"core": msg.ID(c)}, "核心 %s 不走通用下载流程", c)
 	}
 	return i.Artifact(ctx, mc, build)
 }

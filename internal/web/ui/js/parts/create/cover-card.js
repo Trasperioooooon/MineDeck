@@ -2,7 +2,7 @@
 // 核心色 30% 底 + 16px 淡棋盘格，左边 64×64 头像（默认核心像素图标，可点换图裁成 64×64 PNG），
 // 中间就地编辑的服务器名称与简介，右下角「单击以修改服务器名称/简介」提示。
 
-import { h } from "../../core/dom.js";
+import { h, tr } from "../../core/dom.js";
 import { icon } from "../../lib/icons.js";
 import { CORES, svg as pixelSvg } from "../../lib/pixel16.js";
 import { setTip } from "../../kit/tip.js";
@@ -28,7 +28,7 @@ export function createCoverCard(opts = {}) {
 
   const savEl = h("span", { class: "s3-sav", "data-core": coreAttr(core) });
   const fileInp = editableIcon
-    ? h("input", { type: "file", class: "k-sr", tabindex: "-1", "aria-label": "选择服务器图标" })
+    ? h("input", { type: "file", class: "k-sr", tabindex: "-1", "aria-label": tr("create.cover.chooseIcon", "选择服务器图标") })
     : null;
   const ovEl = editableIcon
     ? h("span", { class: "s3-avov", "aria-hidden": "true", html: icon("camera") })
@@ -37,8 +37,8 @@ export function createCoverCard(opts = {}) {
     ? h("button", {
         type: "button",
         class: "s3-avx",
-        "aria-label": "恢复默认图标",
-        "data-tip": "恢复默认图标",
+        "aria-label": tr("create.cover.reset", "恢复默认图标"),
+        "data-tip": tr("create.cover.resetTip", "恢复默认图标"),
         html: icon("x"),
         hidden: true,
         onclick: e => {
@@ -53,8 +53,8 @@ export function createCoverCard(opts = {}) {
     ? h("button", {
         type: "button",
         class: "s3-avbtn",
-        "aria-label": "更换服务器图标",
-        "data-tip": "更换服务器图标（自动居中裁剪为 64×64 PNG）",
+        "aria-label": tr("create.cover.change", "更换服务器图标"),
+        "data-tip": tr("create.cover.changeTip", "更换服务器图标（自动居中裁剪为 64×64 PNG）"),
         onclick: () => fileInp.click(),
       }, savEl, ovEl, clearBtn)
     : h("div", {
@@ -74,8 +74,8 @@ export function createCoverCard(opts = {}) {
     type: "text",
     class: "s3-ie is-title",
     value: opts.name || "",
-    placeholder: opts.namePlaceholder || "输入服务器名称",
-    "aria-label": "服务器名称",
+    placeholder: opts.namePlaceholder || tr("create.cover.namePlaceholder", "输入服务器名称"),
+    "aria-label": tr("create.cover.name", "服务器名称"),
     autocomplete: "off",
     spellcheck: "false",
     maxlength: "40",
@@ -99,8 +99,8 @@ export function createCoverCard(opts = {}) {
         type: "text",
         class: "s3-ie is-sub",
         value: opts.motd ?? "",
-        placeholder: opts.motdPlaceholder || "输入服务器简介（显示在多人游戏列表）",
-        "aria-label": "服务器简介",
+        placeholder: opts.motdPlaceholder || tr("create.cover.motdPlaceholder", "输入服务器简介（显示在多人游戏列表）"),
+        "aria-label": tr("create.cover.motd", "服务器简介"),
         autocomplete: "off",
         spellcheck: "false",
         maxlength: "120",
@@ -113,7 +113,7 @@ export function createCoverCard(opts = {}) {
   const nameRow = h("div", { class: "s3-name-row" }, nameInput, nameErrEl);
   const textCol = h("div", { class: "s3-idtext" }, nameRow, motdInput);
 
-  const hintText = opts.hint ?? (showMotd ? "单击以修改服务器名称/简介" : "单击以修改服务器名称");
+  const hintText = opts.hint ?? (showMotd ? tr("create.cover.edit", "单击以修改服务器名称/简介") : "单击以修改服务器名称");
   const hintBtn = hintText
     ? h("button", {
         type: "button",

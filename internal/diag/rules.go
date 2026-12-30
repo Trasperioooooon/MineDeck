@@ -846,7 +846,7 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 	if portable && major > 0 {
 		f.JavaBroken = &JavaBroken{Major: major}
 		why := msg.New("diagnostic.java.removed", nil, "文件可能已被杀毒软件删除或磁盘异常")
-		if hostOS == "linux" || (c.web && hostOS == "darwin") {
+		if hostOS == "linux" || hostOS == "darwin" {
 			why = msg.New("diagnostic.java.missing", nil, "文件可能被误删或磁盘异常")
 		}
 		if missingPart != "" {
@@ -868,7 +868,7 @@ func ruleJavaBroken(c *ruleCtx) *Finding {
 			source = msg.New("diagnostic.java.tempSource", nil, "开服验证使用的 Java")
 			fix = msg.New("diagnostic.java.tempSelect", nil, "在「设置 → Java 运行时」中检查 MineDeck 下载的 Java")
 		}
-		if missingPart != "" && (hostOS == "linux" || (c.web && hostOS == "darwin")) {
+		if missingPart != "" && (hostOS == "linux" || hostOS == "darwin") {
 			f.SummaryMsg = msg.Sprintf("diagnostic.java.missingLinux", msg.Args{"javaSource": source, "missingFile": missingPart}, "%s 缺少 %s，文件可能被误删或已损坏", source, missingPart)
 		} else if missingPart != "" {
 			f.SummaryMsg = msg.Sprintf("diagnostic.java.missingOther", msg.Args{"javaSource": source, "missingFile": missingPart}, "%s 缺少 %s，文件可能已被杀毒软件删除或损坏", source, missingPart)
@@ -949,18 +949,13 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 	if at < 0 {
 		return nil
 	}
-	fixes := []*msg.Message{msg.New("diagnostic.reinstall", nil, "重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变")}
-	if c.web {
-		switch c.reinstall {
-		case NoReinstall:
-			fixes = nil
-		case ReplaceFiles:
-			fixes[0] = msg.New("diagnostic.reinstallPlain", nil, "重新安装核心：只重新下载并替换核心文件，存档、模组、插件与配置保持不变")
-		case ReplaceProxy:
-			fixes[0] = msg.New("diagnostic.reinstallProxy", nil, "重新安装核心：只重新下载并替换核心文件，插件与配置保持不变")
-		}
+	var fixes []*msg.Message
+	if !c.in.NoReinstall && !c.in.Temp { // 开服验证的临时服务器验证完就删，没有重装这一说
+		fixes = append(fixes, c.reinstallFix())
 	}
-	if len(fixes) > 0 && hostOS != "linux" { // 不能重装时也不能建议排除后再重装
+	if c.in.NoReinstall && !c.in.Temp {
+		fixes = append(fixes, msg.New("diagnostic.restoreCore", nil, "这台服务器的核心无法自动重新安装，请手动将完整的核心文件放回服务器文件夹"))
+	} else if len(fixes) > 0 && hostOS != "linux" {
 		fixes = append(fixes, msg.New("diagnostic.antivirus", nil, "若文件是被杀毒软件删除的，请先将服务器文件夹加入它的排除项，再重新安装"))
 	}
 	return &Finding{
@@ -971,6 +966,17 @@ func ruleCoreBroken(c *ruleCtx) *Finding {
 		CoreBroken: true,
 		FixesMsg:   fixes,
 	}
+}
+
+// reinstallFix 重新安装核心会做什么，随核心不同：Forge、NeoForge 要再跑一遍安装器，代理端没有存档和模组。
+func (c *ruleCtx) reinstallFix() *msg.Message {
+	switch c.in.Core {
+	case "forge", "neoforge":
+		return msg.New("diagnostic.reinstall", nil, "重新安装核心：只重新下载核心、重新运行安装器，存档、模组与配置保持不变")
+	case "velocity", "waterfall":
+		return msg.New("diagnostic.reinstallProxy", nil, "重新安装核心：只重新下载并替换核心文件，插件与配置保持不变")
+	}
+	return msg.New("diagnostic.reinstallPlain", nil, "重新安装核心：只重新下载并替换核心文件，存档、模组、插件与配置保持不变")
 }
 
 // missingMainClass 找不到的是这台服务器的核心自己的启动类（coreMainClasses）：核心的依赖库缺了或坏了
@@ -1267,9 +1273,9 @@ func ruleMemory(c *ruleCtx) *Finding {
 		f.SummaryMsg = msg.New("diagnostic.memory.reserve", nil, "最大内存设置过高，本机可用内存不足，Java 虚拟机未能启动")
 		if c.in.Temp {
 			f.FixesMsg = []*msg.Message{msg.New("diagnostic.memory.temp", nil, "在「验证设置」中调小内存")}
-		} else if s := c.suggestMB(false); s > 0 && (!c.web || s < c.in.XmxMB) {
+		} else if s := c.suggestMB(false); s > 0 && s < c.in.XmxMB {
 			f.FixesMsg = []*msg.Message{msg.Sprintf("diagnostic.memory.lower", msg.Args{"suggested": s, "current": c.in.XmxMB, "available": c.in.AvailMB}, "将最大内存调低至 %d MB 左右（当前 %d MB，本机可用约 %d MB）", s, c.in.XmxMB, c.in.AvailMB)}
-		} else if !c.web || s == 0 {
+		} else if s == 0 {
 			f.FixesMsg = []*msg.Message{msg.New("diagnostic.memory.lowerHint", nil, "在「设置 → 启动与内存」中调小最大内存，低于本机可用内存 1–2 GB")}
 		}
 		if hostOS == "linux" { // 服务器上一般没有浏览器、游戏客户端

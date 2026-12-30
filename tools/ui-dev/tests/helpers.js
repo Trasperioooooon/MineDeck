@@ -265,7 +265,11 @@ class Case {
   }
 
   async close() {
-    if (this.ctx) await this.ctx.close().catch(() => {});
+    if (this.ctx) {
+      // 用例结束时可能还有请求停在它的拦截函数里，页面一关，读响应就报「已释放」。先解除拦截，此后的报错与用例无关
+      await Promise.all([this.ctx, ...this.ctx.pages()].map(x => x.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {})));
+      await this.ctx.close().catch(() => {});
+    }
     for (const m of [this.mock, ...this.others]) if (m) await m.close().catch(() => {});
   }
 }

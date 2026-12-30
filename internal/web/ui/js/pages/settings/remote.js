@@ -4,7 +4,7 @@
 // 12-16 加：左栏访问密码下面「局域网设备的文件权限」两个开关（PUT /api/files/lan，点了即时生效）。打开「上传、修改和删除文件」时「浏览和下载文件」一起开，
 // 关掉「浏览和下载文件」时另一个一起关，以返回值为准。只能在开服的电脑上拨：在局域网打开时两个开关灰着。
 
-import { hasAuthMeta, isLeft } from "../../core/api.js";
+import { api as rawApi, hasAuthMeta, isLeft } from "../../core/api.js";
 import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env, linuxFirewall } from "../../core/env.js";
@@ -23,6 +23,7 @@ import { toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
 import { inOrder } from "../../lib/in-order.js";
 import { qrSvg } from "../../lib/qrcode.js";
+import { saveQueue } from "../../lib/save-queue.js";
 
 const IP_STORE_KEY = "amh_lan_ip";
 const DUMMY_QR = "MineDeck";
@@ -288,8 +289,42 @@ export function mount(ctx) {
     fwBox,
   );
 
+  // 存完以后重新取程序信息，返回取到的。必须另取一次：保存以前就在路上的那次带回来的是旧值，搭上它，开关会被改回旧的状态。
+  // 取的途中又取了一次的，前一次等后一次、交回它取到的：前一次自己交出来的是共用的那一份，这时可能还没换成新的；
+  // 也不能只等订阅送来，后一次取到的与缓存相同时订阅者收不到通知（core/data.js）
+  let infoLast = null;
+  const refreshInfo = async () => {
+    infoLast = appInfo.refresh(true).catch(() => null);
+    let asked, info;
+    do { asked = infoLast; info = await asked; } while (asked !== infoLast);
+    return info;
+  };
+  const syncFiles = info => files.sync({ read: !!info.config?.lanFilesRead, write: !!info.config?.lanFilesWrite });
+
   // 局域网设备的文件权限：两个开关一行一个（12-16）
-  const files = { read: false, write: false, canManage: true, saving: false };
+  let canManageFiles = true;
+  const files = saveQueue({
+    saved: { read: false, write: false },
+    // 打开「修改」时「浏览」一起开，关掉「浏览」时「修改」一起关（同后端）
+    merge: (now, patch) => ({
+      read: patch.read ?? (patch.write || now.read),
+      write: patch.write ?? (patch.read !== false && now.write),
+    }),
+    // 写请求不绑定在这一页上：操作后立即离开时，排着的也要保存完，否则界面上已经关闭的权限实际仍然开放
+    save: async patch => {
+      const r = await rawApi.put("/api/files/lan", patch);
+      return r && typeof r === "object" ? { read: !!r.read, write: !!r.write } : undefined;
+    },
+    paint: () => { if (alive) paintFiles(); },
+    fail: e => { if (!e || !e.needLogin) toastErr("保存局域网设备的文件权限失败", e); },
+    // 取到的再对一遍，不靠订阅：它与缓存相同时订阅者收不到通知（core/data.js）。连着关了又开、后一次存上了却没收到回答时就是这样
+    after: async () => {
+      const info = await refreshInfo();
+      if (!info) return;
+      syncFiles(info);
+      if (alive) paintFiles();
+    },
+  });
   const swFRead = createSwitch({ label: "浏览和下载文件", tip: TIP_FREAD, onChange: v => ctx.run(() => setFiles({ read: v })) });
   const swFWrite = createSwitch({ label: "上传、修改和删除文件", tip: TIP_FWRITE, onChange: v => ctx.run(() => setFiles({ write: v })) });
   swFRead.el.dataset.srAct = "fread";
@@ -803,35 +838,18 @@ export function mount(ctx) {
 
   // ---- 局域网设备的文件权限 ----
   function paintFiles() {
-    swFRead.setChecked(files.read, { silent: true });
-    swFWrite.setChecked(files.write, { silent: true });
-    const why = files.canManage ? "" : FILES_LOCAL_ONLY;
+    const { read, write } = files.value;
+    swFRead.setChecked(read, { silent: true });
+    swFWrite.setChecked(write, { silent: true });
+    const why = canManageFiles ? "" : FILES_LOCAL_ONLY;
     swFRead.setDisabled(!!why, why);
     swFWrite.setDisabled(!!why, why);
     if (!why) { swFRead.setTip(TIP_FREAD); swFWrite.setTip(TIP_FWRITE); }
   }
   // 拨一个：先照联动的规矩把两个开关拨好（看着即时），再存；存完以返回值为准，没存成拨回去
   async function setFiles(patch) {
-    if (files.saving || !files.canManage) { paintFiles(); return; }
-    const prev = { read: files.read, write: files.write };
-    if ("read" in patch) { files.read = !!patch.read; if (!files.read) files.write = false; }
-    if ("write" in patch) { files.write = !!patch.write; if (files.write) files.read = true; }
-    paintFiles();
-    files.saving = true;
-    try {
-      const r = await ctx.api.put("/api/files/lan", patch);
-      if (!alive) return;
-      if (r && typeof r === "object") { files.read = !!r.read; files.write = !!r.write; }
-      paintFiles();
-      await appInfo.refresh().catch(() => {});
-    } catch (e) {
-      if (!alive) return;
-      Object.assign(files, prev);
-      paintFiles();
-      if (!isLeft(e)) toastErr("保存局域网设备的文件权限失败", e);
-    } finally {
-      files.saving = false;
-    }
+    if (!canManageFiles) { paintFiles(); return; }
+    await files.add(patch);
   }
 
   // ---- 交互：开关 / 保存密码 / 放弃 ----
@@ -890,8 +908,9 @@ export function mount(ctx) {
       body.currentPassword = curInput.value;
     }
     try {
-      await ctx.api.put("/api/config", body);
-      if (!alive) return;
+      // 写请求不绑定在这一页上：保存途中离开的，存完也要刷新共用的程序信息，否则再回来时开关显示的是保存以前的状态
+      await rawApi.put("/api/config", body);
+      if (!alive) { await refreshInfo(); return; }
       if (body.lanPassword) {
         st.set = true;
         clearSavedPw(body.lanPassword);
@@ -910,10 +929,14 @@ export function mount(ctx) {
       st.want = false;
       paintLeft();
       paintRight(true);
-      await appInfo.refresh().catch(() => {});
+      await refreshInfo();
       if (hasAuthMeta()) await loadAuthPanels().catch(() => {});
     } catch (e) {
-      if (!alive) return;
+      if (!alive) {
+        if (!e || !e.needLogin) toastErr("保存手机远程管理设置失败", e);
+        await refreshInfo();
+        return;
+      }
       sw.setChecked(st.on, { silent: true });
       if (!isLeft(e)) {
         if (body.currentPassword && e && (e.status === 403 || e.status === 401)) {
@@ -924,6 +947,8 @@ export function mount(ctx) {
           toastErr("保存手机远程管理设置失败", e);
         }
       }
+      // 回答出错不等于没存上，存上了而回答没有送到的也有：重新取一次，开关照后端现在的值显示
+      await refreshInfo();
     }
   }
 
@@ -960,8 +985,9 @@ export function mount(ctx) {
       body.currentPassword = curInput.value;
     }
     try {
-      await ctx.api.put("/api/config", body);
-      if (!alive) return true;
+      // 同 doToggle：这一次可能连总开关一起打开，保存途中离开的，存完也要刷新共用的程序信息
+      await rawApi.put("/api/config", body);
+      if (!alive) { await refreshInfo(); return true; }
       st.set = true;
       clearSavedPw(v);
       st.weakPassword = false;
@@ -974,11 +1000,15 @@ export function mount(ctx) {
       }
       paintLeft();
       paintRight(true);
-      await appInfo.refresh().catch(() => {});
+      await refreshInfo();
       if (hasAuthMeta()) await loadAuthPanels().catch(() => {});
       return true;
     } catch (e) {
-      if (!alive) return false;
+      if (!alive) {
+        if (!e || !e.needLogin) toastErr("保存访问密码失败", e);
+        await refreshInfo();
+        return false;
+      }
       if (!isLeft(e)) {
         if (body.currentPassword && e && (e.status === 403 || e.status === 401)) {
           showCurBad(e.message || "当前密码错误");
@@ -986,6 +1016,8 @@ export function mount(ctx) {
           showBad("保存失败", (e && e.message) || "保存访问密码失败");
         }
       }
+      // 同 doToggle：这一次可能连总开关一起打开，回答出错时也照后端现在的值显示
+      await refreshInfo();
       return false;
     }
   }
@@ -1044,12 +1076,9 @@ export function mount(ctx) {
     st.keyFileError = String(info.keyFileError || "");
     st.trustedProxies = Array.isArray(info.config && info.config.trustedProxies) ? info.config.trustedProxies : [];
     st.unseenAuthAlerts = Number(info.unseenAuthAlerts) || 0;
-    if (!files.saving) {
-      files.read = !!cfg.lanFilesRead;
-      files.write = !!cfg.lanFilesWrite;
-    }
+    syncFiles(info);
     // 同「局域网可用 AI 助手」：本机能拨；Linux 无界面版上用密码登录的远程管理员也能拨（Windows 上没有远程管理员，等于只看本机）
-    files.canManage = (info.canManage ?? info.local) !== false;
+    canManageFiles = (info.canManage ?? info.local) !== false;
     paintFiles();
 
     const prevIP = st.ips[st.ipIdx] || readSavedIP();
