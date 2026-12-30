@@ -53,6 +53,14 @@ var whitelistChangedRe = regexp.MustCompile(`(?i)whitelist is now turned (?:on|o
 // 是变量：测试里缩短。
 var propsRestoreDelay = 250 * time.Millisecond
 
+// 到了时刻却没写成（文件一时读不到、被别的程序占着落不了盘、一直在变）：隔 propsRestoreRetry 再试，一共试 propsRestoreTries 次。
+// 次数有限，是为了让「还没写回」只存在几秒钟：起进程以前会把还没写回的补上（restorePendingProps），
+// 这个状态留得久了，补的时候可能盖掉服务器停着的这段时间里换地图或者直接改文件留下的值。
+// 间隔是变量：测试里缩短。
+var propsRestoreRetry = time.Second
+
+const propsRestoreTries = 3
+
 // rememberProps 记下名为 name 的服务器刚写进 server.properties 的项。run 是它最近一次起的进程的编号。
 // 在存盘成功以后、文件的锁放开以前调用（inst.UpdatePropsSavedContext 的 saved）：没存成的不记；
 // 写回那一步（restoreKeptProps）也在同一把锁里读这份记录，两边的先后不会错。
@@ -116,9 +124,12 @@ func (c *cat) onServerLine(name, line string) {
 }
 
 // restoreIfDue 第 nth 次「白名单开关变了」是最近的一次、又还没有人写回，就写回。
+func (c *cat) restoreIfDue(name string, nth uint64) { c.restoreAttempt(name, nth, 1) }
+
+// restoreAttempt 是 restoreIfDue 的第 attempt 次尝试。
 // 一台服务器同时只做一个：起进程以前的那一次（restorePendingProps）因此会等定时的那一次做完才返回，
 // 新进程不会在写回做到一半时起来，写回也不会把刚起来的这一次当成自己的那一次运行。
-func (c *cat) restoreIfDue(name string, nth uint64) {
+func (c *cat) restoreAttempt(name string, nth uint64, attempt int) {
 	c.kept.mu.Lock()
 	if c.kept.work == nil {
 		c.kept.work = map[string]*sync.Mutex{}
@@ -134,11 +145,17 @@ func (c *cat) restoreIfDue(name string, nth uint64) {
 	if !c.takeRestore(name, nth) {
 		return
 	}
-	if err := c.restoreNow(name); err != nil {
-		// 没写成的让出来：下一次启动以前再补一次（restorePendingProps），服务器再说一次时也会再写
-		c.untakeRestore(name, nth)
-		log.Printf("server.properties 被服务器改写以后，没能把「%s」这次运行里保存的设置写回去：%v", name, err)
+	err := c.restoreNow(name)
+	if err == nil {
+		return
 	}
+	log.Printf("server.properties 被服务器改写以后，没能把「%s」这次运行里保存的设置写回去（第 %d 次）：%v", name, attempt, err)
+	if attempt >= propsRestoreTries {
+		return // 不再试，也不留着等下一次启动；服务器再说一次时会重新来过
+	}
+	// 让出来，过一会儿再试。这期间服务器要是先启动了，起进程以前的那一步会补上
+	c.untakeRestore(name, nth)
+	time.AfterFunc(propsRestoreRetry, func() { c.restoreAttempt(name, nth, attempt+1) })
 }
 
 // takeRestore 第 nth 次「白名单开关变了」该不该由调用的人去写回：它是最近的一次，并且还没有人写过。
@@ -156,7 +173,7 @@ func (c *cat) takeRestore(name string, nth uint64) bool {
 	return true
 }
 
-// untakeRestore 把 takeRestore 领走的第 nth 次让出来（这一次没写成）。
+// untakeRestore 把 takeRestore 领走的第 nth 次让出来（这一次没写成，还要再试）。
 func (c *cat) untakeRestore(name string, nth uint64) {
 	c.kept.mu.Lock()
 	defer c.kept.mu.Unlock()
@@ -165,7 +182,7 @@ func (c *cat) untakeRestore(name string, nth uint64) {
 	}
 }
 
-// restorePendingProps 起服务器进程以前调用：服务器说过白名单开关变了、写回的时刻还没到或者上一次没写成，这时先补上。
+// restorePendingProps 起服务器进程以前调用：服务器说过白名单开关变了、写回的时刻还没到或者刚才没写成正等着再试，这时先补上。
 // 新进程一启动就读这份文件。等到定下的时刻再写的话，它读到的是被改回去的值，记录也已经随新的一次运行作废。
 func (c *cat) restorePendingProps(name string) {
 	c.kept.mu.Lock()
@@ -193,7 +210,7 @@ func (c *cat) restoreNow(name string) error {
 // 否则下次启动读到的就是被改回去的值，保存过的设置再也回不来。记录按运行区分，进程退出以后、
 // 下一次启动以前（起进程以前的回调也在这以前），进程的编号还是这一次的，记录仍然有效。
 //
-// 返回的错误表示这一次没写成、以后还该再试；正在换地图而放弃的不算（见下）。
+// 返回的错误表示这一次没写成、还该再试；正在换地图而放弃的不算（见下）。
 func (c *cat) restoreKeptProps(ctx context.Context, i *inst.Instance) error {
 	run := i.RunID()
 	if len(c.keptFor(i.Name, run)) == 0 {
@@ -235,9 +252,11 @@ func (c *cat) restoreKeptProps(ctx context.Context, i *inst.Instance) error {
 			return nil
 		}
 		// 写以前再看一眼：读完到现在服务器又改写了一次的，照它新写的那一份重来。
-		// 服务器写这份文件不经过 MineDeck 的锁，这一眼和落盘之间仍有一小段空隙。经 MineDeck 拨开关的不受影响：
-		// 那几处都是先在这把文件锁里把 white-list 写成新值、再发命令，这里要么读到的已经是新值，
-		// 要么在它写以前就落了盘。挡不住的只有不经 MineDeck 的命令（控制台、游戏里的管理员）恰好在这一段执行
+		// 服务器写这份文件不经过 MineDeck 的锁，这一眼和落盘之间仍有一小段空隙（刷盘的几十毫秒）。服务器恰好在这一段
+		// 执行下一条让开关变回去的命令时，它那次改写会被这里盖掉，文件里的 white-list 停在前一条的值。
+		// 运行中经 MineDeck 拨开关碰不上：玩家页的开关和一键开启都是先在这把文件锁里把 white-list 写成新值、再发命令，
+		// 这里要么读到的已经是新值，要么在它写以前就落了盘。碰得上的是服务器里先后执行、又隔了一个 propsRestoreDelay 以上
+		// 的两条命令：控制台或游戏里的管理员发的，或者启动中排着的两条在启动完成时被卡开了
 		if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, was) {
 			continue
 		}

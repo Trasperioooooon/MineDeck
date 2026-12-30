@@ -1,7 +1,10 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -196,42 +199,116 @@ func TestPropsSavedAfterWaitingForFileLockAcrossStartAreWrittenBack(t *testing.T
 	e.waitProps("服务器改写以后", "white-list", "true", "max-players", "30")
 }
 
-// 到了时刻却没写成（这里是文件一时读不到）：这一次让出来，下一次启动以前再补，新进程读到的仍是保存过的值。
-func TestFailedWriteBackIsRetriedBeforeNextStart(t *testing.T) {
+// retryEvery 这条用例里把没写成以后再试的间隔改成 d，规矩同 restoreAfter。
+func retryEvery(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := propsRestoreRetry
+	propsRestoreRetry = d
+	t.Cleanup(func() { propsRestoreRetry = old })
+}
+
+// lockedBuffer 几个协程同时写的缓冲区。
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// failedAttempts 把程序日志接过来，返回「第 n 次写回没成的那一行出现了没有」。
+// 写回是后台做的，没成只记一行日志；用例靠这一行确定某一次确实试过、确实没成，不靠估时间。
+func failedAttempts(t *testing.T) func(n int) bool {
+	t.Helper()
+	buf := &lockedBuffer{}
+	old := log.Writer()
+	log.SetOutput(buf)
+	t.Cleanup(func() { log.SetOutput(old) })
+	return func(n int) bool {
+		return strings.Contains(buf.String(), fmt.Sprintf("「%s」这次运行里保存的设置写回去（第 %d 次）", wlInst, n))
+	}
+}
+
+// moveAwayBeforeWriteBack 等假服务器改写完退出，随即把 server.properties 挪走，返回挪回来的函数。
+// 挪走时已经写回了（机器太慢）的，这一遍摆不出要看的顺序，跳过。
+func (e *wlEnv) moveAwayBeforeWriteBack(i interface{ Status() string }) (back func()) {
+	e.t.Helper()
+	waitFor(e.t, "服务器改写以后退出", 10*time.Second, func() bool { return i.Status() == "stopped" })
+	away := e.props + ".away"
+	if err := os.Rename(e.props, away); err != nil {
+		e.t.Fatal(err)
+	}
+	back = func() {
+		e.t.Helper()
+		if err := os.Rename(away, e.props); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	if b, _ := os.ReadFile(away); serverprops.JavaProps(b)["max-players"] == "30" {
+		back()
+		e.t.Skip("机器太慢：挪走文件以前已经写回，摆不出「没写成」的顺序")
+	}
+	return back
+}
+
+// 到了时刻却没写成（这里是文件一时读不到）：过一会儿再试，文件回来以后写回。
+func TestFailedWriteBackIsRetried(t *testing.T) {
 	e := newWLEnv(t)
 	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
 	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "1")
-	restoreAfter(t, 400*time.Millisecond) // 留出进程退出以后把文件挪走的时间
-	command := func(cmd string) {
-		t.Helper()
-		if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": cmd}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	failed := failedAttempts(t)
+	restoreAfter(t, time.Second) // 留出进程退出以后把文件挪走的时间
+	retryEvery(t, time.Second)   // 留出第一次没成以后把文件挪回来的时间
 	i := e.start("running")
 	e.saveProps("max-players", "30")
-	command("whitelist on")
-	waitFor(t, "服务器改写以后退出", 10*time.Second, func() bool { return i.Status() == "stopped" })
-	away := e.props + ".away"
-	if err := os.Rename(e.props, away); err != nil {
+	if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": "whitelist on"}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(time.Second) // 定时的那一次这期间到了，读不到文件，没写成
-	if err := os.Rename(away, e.props); err != nil {
-		t.Fatal(err)
-	}
-	if props, rewritten := e.propsNow(); !rewritten || props["max-players"] == "30" {
-		t.Fatalf("测试自己没摆对：这时文件应是服务器改写的那一份，还没有写回（改写过：%v）：%v", rewritten, props)
-	}
+	back := e.moveAwayBeforeWriteBack(i)
+	waitFor(t, "第一次写回没成", 10*time.Second, func() bool { return failed(1) })
+	back()
+	e.waitProps("再试的那一次以后", "white-list", "true", "max-players", "30")
+}
 
-	restoreAfter(t, time.Hour) // 下面只看起进程以前补的那一次
+// 试够次数还没写成就不再试，也不留到下一次启动：隔了很久再补的话，
+// 可能盖掉服务器停着的这段时间里换地图或者直接改文件留下的值。
+func TestWriteBackGivesUpAfterBoundedRetries(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "1")
+	failed := failedAttempts(t)
+	restoreAfter(t, time.Second) // 留出进程退出以后把文件挪走的时间
+	retryEvery(t, 50*time.Millisecond)
+	i := e.start("running")
+	e.saveProps("max-players", "30")
+	if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": "whitelist on"}); err != nil {
+		t.Fatal(err)
+	}
+	back := e.moveAwayBeforeWriteBack(i)
+	waitFor(t, "最后一次写回也没成", 10*time.Second, func() bool { return failed(propsRestoreTries) })
+	back()
+	time.Sleep(400 * time.Millisecond) // 还在试的话（间隔 50 毫秒），这期间会写成
+	if props, rewritten := e.propsNow(); !rewritten || props["max-players"] == "30" {
+		t.Fatalf("试够次数以后不该再试（改写过：%v）：%v", rewritten, props)
+	}
+	if failed(propsRestoreTries + 1) {
+		t.Error("不该有超出次数的尝试")
+	}
+	// 也不留到下一次启动
 	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "0")
 	e.start("running")
-	if props, _ := e.propsNow(); props["max-players"] != "30" || props["white-list"] != "true" {
-		t.Fatalf("上一次没写成的，起进程以前应当补上：%v", props)
+	if props, _ := e.propsNow(); props["max-players"] == "30" {
+		t.Errorf("放弃了的不该在起进程以前补上：%v", props)
 	}
-	command("whitelist off")
-	e.waitProps("第二次运行里关白名单以后", "white-list", "false", "max-players", "30")
 }
 
 // 服务器说完那句话就退出，写回的时刻还没到又启动了（用户接着点了重启，或者崩溃以后自动重启）：
