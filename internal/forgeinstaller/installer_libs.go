@@ -160,7 +160,7 @@ func prefetchInstallerLibraries(ctx context.Context, t *tasks.Task, dir, install
 		if st, err := os.Lstat(filepath.Join(dir, "libraries", filepath.FromSlash(l.rel))); err == nil && st.Mode().IsRegular() {
 			continue
 		}
-		if validCachedLibFile(filepath.Join(root, filepath.FromSlash(l.rel)), l.sha1) {
+		if validCachedLibFile(ctx, filepath.Join(root, filepath.FromSlash(l.rel)), l.sha1) {
 			continue
 		}
 		todo = append(todo, l)
