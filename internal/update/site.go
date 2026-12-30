@@ -80,6 +80,9 @@ func looksLikeSHA256(s string) bool {
 //   - checksumMissing：HTTP 404/410 或 200 文本里没有目标文件（明确缺失，绝不降级）；
 //   - checksumUnreachable：网络不可达、超时或 5xx 等（可降级使用官网清单中的 sha256）。
 func fetchChecksumStrict(ctx context.Context, rawURL, filename string) (string, checksumStatus) {
+	// 官网、GitHub 单源和自定义仓库都在拿到版本后另计校验时间。
+	ctx, cancel := context.WithTimeout(ctx, siteChecksumTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", checksumUnreachable
@@ -264,9 +267,7 @@ func checkSite(ctx context.Context, repo, channel, current string) (*Release, bo
 	var ghSum string
 	st := checksumMissing
 	if wantAsset != "" {
-		sumCtx, cancel := context.WithTimeout(ctx, siteChecksumTimeout)
-		ghSum, st = fetchChecksumStrict(sumCtx, ghSumURL, wantAsset)
-		cancel()
+		ghSum, st = fetchChecksumStrict(ctx, ghSumURL, wantAsset)
 	}
 
 	switch st {

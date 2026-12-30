@@ -6,9 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -209,17 +207,28 @@ func check(ctx context.Context, repo, channel, current string) (*Release, bool, 
 		channel = app.UpdateStable
 	}
 	// 用户改过自定义更新仓库时只走 GitHub，不拿官网的官方发布混用。
+	source := app.UpdateSourceGitHub
 	if strings.EqualFold(repo, app.DefaultUpdateRepo) {
-		switch app.UpdateSourceOf() {
-		case app.UpdateSourceSite:
-			return checkSite(ctx, repo, channel, current)
-		case app.UpdateSourceAuto:
-			return checkAutoBoth(ctx, repo, channel, current)
+		source = app.UpdateSourceOf()
+	}
+	var r *Release
+	var has bool
+	var err error
+	switch source {
+	case app.UpdateSourceAuto:
+		return checkAutoBoth(ctx, repo, channel, current)
+	case app.UpdateSourceSite:
+		r, has, err = checkSite(ctx, repo, channel, current)
+	default:
+		r, has, err = githubRelease(ctx, repo, channel, current)
+		if err == nil {
+			r.loadGitHubChecksum(ctx)
 		}
 	}
-	r, has, err := githubRelease(ctx, repo, channel, current)
-	if err == nil {
-		r.loadGitHubChecksum(ctx)
+	// 校验文件自己的等待期限不影响版本结论。但调用方中止时，不能把
+	// 未完成的检查当作成功，清除启动通知或继续下载。
+	if err == nil && ctx.Err() != nil {
+		return nil, false, ctx.Err()
 	}
 	return r, has, err
 }
@@ -247,10 +256,8 @@ func checkAutoBoth(ctx context.Context, repo, channel, current string) (*Release
 	go func() {
 		r, h, e := githubRelease(ghCtx, repo, channel, current)
 		close(ghVersionDone)
-		if e == nil && !noticeOnly(ghCtx) {
-			sumCtx, cancel := context.WithTimeout(ghCtx, siteChecksumTimeout)
-			r.loadGitHubChecksum(sumCtx)
-			cancel()
+		if e == nil {
+			r.loadGitHubChecksum(ghCtx)
 		}
 		ghCh <- res{r, h, e}
 	}()
@@ -414,29 +421,10 @@ func (r *Release) loadGitHubChecksum(ctx context.Context) {
 	if noticeOnly(ctx) || r.AssetURL == "" || r.checksumURL == "" {
 		return
 	}
-	r.SHA256 = fetchChecksum(ctx, r.checksumURL, platformAssetName())
-	if r.SHA256 != "" {
+	if sum, status := fetchChecksumStrict(ctx, r.checksumURL, platformAssetName()); status == checksumOK {
+		r.SHA256 = sum
 		r.SHA256Source = "github"
 	}
-}
-
-// fetchChecksum 直连（绝不经镜像）拉取官方 checksums 资产并取出 filename 的 SHA-256。
-// 校验和必须来自可信源：若走第三方镜像，镜像可同时伪造发布包与其校验和，防护形同虚设。
-func fetchChecksum(ctx context.Context, url, filename string) string {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return ""
-	}
-	resp, err := dl.Client.Do(req)
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return ""
-	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return parseChecksumLine(string(body), filename)
 }
 
 func parseChecksumLine(body, filename string) string {
