@@ -65,7 +65,8 @@ var whitelistAnswerWait = 2 * time.Second
 //
 // 启动中不等：命令留到启动完成时执行，可能是几分钟以后；那时排着的几条在同一刻挨着执行。正在停止的也不等，它可能不再回话。
 // 没等到（服务器卡住，或者插件改了这条命令的输出）照常返回：命令已经写进去了。回话只当作「可以不等了」的信号，
-// 聊天里出现同样的句子只会让这里少等一会儿。
+// 聊天里出现同样的句子只会让这里少等一会儿。等到的也可能是更早排着的一条命令的回话（启动中发的，或者上一次没等到的）：
+// 那时这一条还排在它后面，两条要到服务器挨着执行时才分先后。
 func (c *cat) sendWhitelist(i *inst.Instance, on bool) error {
 	answered := c.whitelistAnswer(i.Name) // 发以前先取，见 whitelistAnswer
 	for _, cmd := range whitelistCommands(on) {
