@@ -82,6 +82,8 @@ export default {
   "welcome.source": "다운로드 소스",
   "welcome.sourceAria": "다운로드 소스",
   "welcome.storage": "서버 저장 폴더",
+  "welcome.config.saved": "{configFile} 파일을 읽을 수 없어 이번 실행은 기본 설정으로 동작합니다. 원래 설정을 {backupFile} 파일로 저장했습니다.",
+  "welcome.config.retained": "{configFile} 파일을 읽을 수 없어 이번 실행은 기본 설정으로 동작합니다. 원래 파일을 별도로 저장하지 못해 다음에 설정을 저장하면 덮어쓰입니다.",
   "welcome.read": "위 이용 약관 및 면책 조항과 Minecraft EULA를 읽고 동의합니다",
   "welcome.openBrowser": "브라우저에서 aka.ms/MinecraftEULA를 엽니다",
   "welcome.readAria": "위 이용 약관 및 면책 조항과 {eula}를 읽고 동의합니다",

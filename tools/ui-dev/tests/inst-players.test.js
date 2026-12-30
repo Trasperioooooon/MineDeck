@@ -84,6 +84,31 @@ module.exports = {
     await t.until(async () => (await page.locator('[data-pl-col="wl"] .pl-row[data-pl-name="OfflineHero"]').count()) === 1, "停服时可直接写白名单");
   },
 
+  "白名单开关：上一次还没存完时再点，这一次不存，开关也不停在没有保存的状态上": async t => {
+    const name = "生存服 · 朋友";
+    await t.state({ stage4: { active: true }, inst: { name, whitelistOn: false } });
+    const page = await t.open(instUrl(name));
+    await page.waitForSelector(".pl");
+    const sw = '[data-pl-col="wl"] .k-sw';
+    const shown = () => page.evaluate(s => [document.querySelector(s).getAttribute("aria-checked") === "true", !document.querySelector('[data-pl-col="wl"]').classList.contains("is-wl-off")], sw);
+    const saved = () => [t.mock.state.instances.find(i => i.name === name).whitelistOn, (t.mock.state.commands || []).map(c => c.cmd)];
+    const puts = [], hold = t.hold();
+    await page.route("**/properties", async route => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      puts.push(route.request().postDataJSON().pairs);
+      await hold.wait;
+      return route.continue();
+    });
+    await page.click(sw);
+    await t.until(() => puts.length === 1, "第一次在存");
+    await page.click(sw);
+    t.eq(await shown(), [true, true], "再点一下：开关和栏体仍是正在保存的状态");
+    hold.open();
+    await t.until(() => saved()[1].length === 1, "第一次存完，命令也发了");
+    await page.waitForTimeout(200); // 等可能多发的请求
+    t.eq([await shown(), saved(), puts], [[true, true], [true, ["whitelist on"]], [[{ key: "white-list", value: "true" }]]], "只存了第一次，界面与后端一致");
+  },
+
   "状态变化刷新名单时不冲掉输入框已打内容和焦点，且各列操作互不锁死（二.14）": async t => {
     await t.state({
       stage4: { active: true },

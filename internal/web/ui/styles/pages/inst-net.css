@@ -376,6 +376,17 @@ html:not([data-narrow]) .nt-frps-extra:has(> :is(.nt-fvoice, .nt-legacy-frps)) .
   color: var(--faint);
   white-space: nowrap;
 }
+/* 独立服务端地址和跟随启动说明需要完整显示。 */
+html:not(:lang(zh)) :is(.nt-legacy-txt, .nt-frps-follow) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html:not(:lang(zh)) .nt-frps-meta { flex-wrap: wrap; }
+html:not(:lang(zh)) .nt-legacy-frps { flex-wrap: wrap; }
+html:not(:lang(zh)) .nt-legacy-txt { flex-basis: 10em; }
+
+/* 外语的「连接失败」等状态较长，右边有语音卡时卡头一行放不下。节点标签换到下一行，不折断隧道名称，也不省略节点名。 */
+html:not(:lang(zh-CN)) .nt-card-title { flex-wrap: wrap; row-gap: var(--sp-4); }
 
 /* 删除隧道弹窗 */
 .nt-del-body {

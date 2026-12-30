@@ -272,6 +272,19 @@
   min-width: 4ch;
   text-align: right;
 }
+/* 外语标签和容量可能占满同一行，允许整项换行，百分数和单位保持完整。 */
+html:not(:lang(zh)) .tk-ph {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--h-pill);
+  row-gap: var(--sp-4);
+}
+html:not(:lang(zh)) .tk-lbl {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html:not(:lang(zh)) .tk-pct { white-space: nowrap; }
+html:not(:lang(zh)) :is(.tk-slow-txt, .tk-wt) { overflow-wrap: anywhere; }
 .tk-xp {
   position: relative;
   height: var(--ico);

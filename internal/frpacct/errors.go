@@ -39,7 +39,6 @@ func messageError(code int, m *msg.Message, cause error) *Error {
 }
 func (e *Error) withHint(m *msg.Message) *Error { e.hint, e.hintMsg = m.Text, m; return e }
 func (e *Error) ErrorMessage() *msg.Message     { return e.message }
-func (e *Error) HintMessage() *msg.Message      { return e.hintMsg }
 func (e *Error) Error() string                  { return e.msg }
 func (e *Error) Unwrap() error                  { return e.cause }
 
@@ -52,6 +51,15 @@ func (e *Error) Hint() string {
 		return errhint.FromError(e.cause)
 	}
 	return ""
+}
+
+// HintMessage 与 Hint 取自同一处。按底层错误补的提示只能从 cause 认：
+// 有的种类（TLS 警报）要看底层原文，而 Error() 已经换成不带底层细节的一句。
+func (e *Error) HintMessage() *msg.Message {
+	if e.hint == "" && e.cause != nil {
+		return errhint.MessageFor(e.cause, errhint.FromError(e.cause))
+	}
+	return e.hintMsg
 }
 
 // ErrorFields 报错响应里多带的一项：有机器认的原因（凭据失效）时带上 reason。
@@ -101,7 +109,7 @@ var (
 	hintMaybeOnPlatform    = hintMaybeOnPlatformMsg.Text
 	hintMaybeDeletedMsg    = msg.New("network.failure.missing", nil, "平台上那条可能已经删了；再点一次删除，平台上没有时只删本机记录")
 	hintMaybeDeleted       = hintMaybeDeletedMsg.Text
-	hintUnreadableMsg      = msg.Sprintf("network.failure.saved", msg.Args{"reason": secret.UnreadableHintReason()}, "保存的凭据解不开，%s，请重新连接", secret.UnreadableHintReason())
+	hintUnreadableMsg      = msg.Sprintf("network.failure.saved", msg.Args{"reason": secret.UnreadableHintReasonMessage()}, "保存的凭据解不开，%s，请重新连接", secret.UnreadableHintReasonMessage())
 	hintUnreadable         = hintUnreadableMsg.Text
 )
 

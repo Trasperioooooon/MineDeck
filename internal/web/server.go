@@ -613,7 +613,7 @@ func writeError(w http.ResponseWriter, code int, err error, messages bool) {
 	if hint := errhint.FromError(err); hint != "" {
 		body["hint"] = hint
 		if messages {
-			if m := msg.Hint(err, hint); m != nil {
+			if m := errhint.MessageFor(err, hint); m != nil {
 				body["hintMsg"] = m
 			}
 		}

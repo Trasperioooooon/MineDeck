@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"minedeck/internal/dl"
+	"minedeck/internal/msg"
 )
 
 // LeavesMC API（Paper v2 风格）：Leaves 是修复原版特性的 Paper 分支，国人维护。
@@ -29,7 +30,7 @@ func LeavesVersions(ctx context.Context) ([]string, error) {
 		Versions []string `json:"versions"`
 	}
 	if err := dl.FetchJSON(ctx, []string{leavesRoot}, &resp); err != nil {
-		return nil, fmt.Errorf("获取 Leaves 版本列表失败: %w", err)
+		return nil, versionListError("Leaves", err)
 	}
 	return orderAndFloor(ctx, resp.Versions)
 }
@@ -40,10 +41,10 @@ func leavesBuildList(ctx context.Context, mc string) ([]leavesBuild, error) {
 	}
 	u := leavesRoot + "/versions/" + url.PathEscape(mc) + "/builds"
 	if err := dl.FetchJSON(ctx, []string{u}, &resp); err != nil {
-		return nil, fmt.Errorf("获取 Leaves 构建列表失败: %w", err)
+		return nil, buildListError("Leaves", err)
 	}
 	if len(resp.Builds) == 0 {
-		return nil, fmt.Errorf("MC %s 暂无 Leaves 构建", mc)
+		return nil, noBuildsError("Leaves", mc)
 	}
 	sort.Slice(resp.Builds, func(a, b int) bool { return resp.Builds[a].Build > resp.Builds[b].Build })
 	return resp.Builds, nil
@@ -82,11 +83,11 @@ func LeavesArtifact(ctx context.Context, mc, build string) (Artifact, error) {
 		}
 	}
 	if chosen == nil {
-		return Artifact{}, fmt.Errorf("未找到 Leaves 构建 #%s", build)
+		return Artifact{}, buildNotFoundError("Leaves", build)
 	}
 	app := chosen.Downloads.Application
 	if app.Name == "" {
-		return Artifact{}, fmt.Errorf("Leaves 构建 #%d 缺少下载信息", chosen.Build)
+		return Artifact{}, msg.Errorf("versions.leavesDownload", msg.Args{"build": msg.ID(chosen.Build)}, "Leaves 构建 #%d 缺少下载信息", chosen.Build)
 	}
 	return Artifact{
 		URLs: []string{fmt.Sprintf("%s/versions/%s/builds/%d/downloads/%s",

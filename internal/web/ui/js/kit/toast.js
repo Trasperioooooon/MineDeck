@@ -37,8 +37,14 @@ const LEGACY_TRACES = [
 const ERR_OFFLINE = /^(?:Failed to fetch|NetworkError when attempting to fetch resource|Load failed)\b/i;
 const LEGACY_FALLBACKS = new Set(["未知错误", "导入失败", "上传失败", "添加失败", "登录失败"]);
 
+// 外语界面里，前端自己生成的原因已经是译文。拉丁字母约为汉字的一半宽，上限取两倍，占的行数才相近。
+// 后端的报错仍以中文原文判断，不受影响。
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const foreign = () => !!language && language.lang !== "zh-CN";
+
 function canSummarize(say, err) {
-  if (!say || [...say].length > ERR_INLINE_MAX || /[\r\n]/.test(say)) return false;
+  const max = foreign() && !CJK.test(say) ? ERR_INLINE_MAX * 2 : ERR_INLINE_MAX;
+  if (!say || [...say].length > max || /[\r\n]/.test(say)) return false;
   if (typeof err?.safeSummary === "boolean") return err.safeSummary;
   return /[\u3400-\u9fff]/.test(say) && !LEGACY_FALLBACKS.has(say) && !LEGACY_TRACES.some(re => re.test(say));
 }
@@ -60,9 +66,10 @@ export function errSummary(what, err) {
     text = tr("toast.offline", "{what}：连不上 MineDeck", { what });
   } else if (canSummarize(say, err)) {
     // 展示资格和原有标点按原文判断，不从译文推断状态。详情与复制仍用 raw。
-    const reason = msgText(hint ? err?.hintMsg : err?.errorMsg, say);
-    if (reason === what || ((!language || language.lang === "zh-CN") && say.startsWith(what))) text = reason;
-    else text = say.includes("：")
+    const own = hint && !err.hintMsg && canSummarize(msg) ? language?.fixedText(err.errorMsg) : "";
+    const reason = own || msgText(hint ? err?.hintMsg : err?.errorMsg, say);
+    if (reason === what || (!foreign() && say.startsWith(what))) text = reason;
+    else text = (own ? msg : say).includes("：")
       ? tr("toast.sentences", "{what}。{reason}", { what, reason })
       : tr("toast.reason", "{what}：{reason}", { what, reason });
   }

@@ -52,6 +52,7 @@ export function mount(ctx, shell) {
   let firstLoaded = false;
   const busyOps = new Set(); // 按操作键防连点（二.14）
   let wlBusy = false;
+  let wlSaving = false; // 正在保存的白名单开关值，wlBusy 为真时有效
   const vscrolls = new Map();
   let grid = null;
   let wlCol = null;
@@ -234,8 +235,14 @@ export function mount(ctx, shell) {
   }
 
   async function toggleWhitelist(nextOn) {
-    if (wlBusy) return;
+    // 上一次还没存完：这一次不存。开关自己已经切换了显示，拨回正在保存的那个值，否则界面停在没有保存的状态上。
+    // 不照 state.wlOn 拨：保存途中重读名单可能把它改成保存以前的旧值
+    if (wlBusy) {
+      if (wlSwitch) wlSwitch.setChecked(wlSaving, { silent: true });
+      return;
+    }
     wlBusy = true;
+    wlSaving = nextOn;
     const prev = state.wlOn;
     state.wlOn = nextOn;
     state.wlSet = true;
