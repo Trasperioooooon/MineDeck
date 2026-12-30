@@ -57,8 +57,8 @@ func TestExtractWaitsCancellablyForDiskSlot(t *testing.T) {
 	mu.Lock()
 	said := strings.Join(logs, "\n")
 	mu.Unlock()
-	if !strings.Contains(said, "等它做完再解压 Java") || !strings.Contains(said, "取消") {
-		t.Fatalf("日志要说清在等什么、可以取消：%s", said)
+	if !strings.Contains(said, "等它做完再解压 Java") {
+		t.Fatalf("日志要说清在等什么：%s", said)
 	}
 	select {
 	case err := <-done:

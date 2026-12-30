@@ -122,7 +122,7 @@ export function resultView(r, tr = sourceText) {
     case "blocked":
       return { warn: true, line: add ? tr("welcome.exclusion.policy", "加入失败：组策略禁止运行 PowerShell") : "撤销失败：组策略禁止运行 PowerShell", tip: withDetail(instructions(add, msg, tr)) };
     case "unavailable":
-      return { warn: true, line: add ? tr("welcome.exclusion.unavailable", "加入失败：Windows 安全中心未运行") : "撤销失败：Windows 安全中心未运行",
+      return { warn: true, line: add ? tr("welcome.exclusion.unavailable", "加入失败：Windows 安全中心未在进行实时防护") : "撤销失败：Windows 安全中心未运行",
         tip: withDetail(add ? tr("welcome.exclusion.otherAv", "{msg}。使用其他杀毒软件时，可在该软件中将上述位置设为信任。", { msg }) : `${msg}。`) };
     case "unapplied":
       return { warn: true, line: add ? tr("welcome.exclusion.ineffective", "加入失败：未生效，可能受单位策略管理") : "撤销失败：仍在排除项中，可能受单位策略管理",

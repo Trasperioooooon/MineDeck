@@ -35,6 +35,7 @@ export default {
   "progress.state.switched": "기존 다운로드 소스가 느려 {host} 소스로 전환했습니다",
   "progress.state.downloadFailed": "다운로드 실패",
   "progress.state.retrying": {"by":"count","other":"{host}: {reason}, {count}회 다시 시도했습니다"},
+  "progress.state.retryingNoHost": {"by":"count","other":"{reason}, {count}회 다시 시도했습니다"},
   "progress.state.network": "멀티플레이로 이동",
   "progress.state.warning": "안내",
   "progress.state.warnings": {"by":"count","other":"안내 {count}건"},

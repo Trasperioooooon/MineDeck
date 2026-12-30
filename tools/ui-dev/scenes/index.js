@@ -37,19 +37,25 @@ async function settle(page) {
   });
 }
 
+// 每个页面实际发出的请求。固定时钟以后 performance 的资源记录是空的，不能用它来比较加载了哪些文件。
+const requested = new WeakMap();
+
 async function openScene(t, scene, { width = 1280, lang, ui } = {}) {
   if (ui) t.mock = await start({ ui });
   await t.state(scene.state || {});
   if (scene.before) await scene.before(t);
+  const urls = [];
   const page = await t.open(scene.hash, {
     viewport: { width, height: width === 768 ? 1024 : 800 }, mobile: width < 1024,
     reducedMotion: "reduce", timezone: "UTC", ...scene.options, lang,
     setup: async ctx => {
       // 固定墙上时钟，保留正常的计时器和动画帧。
       await ctx.clock.setFixedTime(new Date("2026-06-01T12:00:00Z"));
+      ctx.on("request", request => urls.push(request.url()));
       await scene.options?.setup?.(ctx);
     },
   });
+  requested.set(page, urls);
   if (scene.ready) await page.waitForSelector(scene.ready);
   if (scene.act) await scene.act(page, t);
   await settle(page);
@@ -100,8 +106,10 @@ async function snapshot(page, scene = {}) {
   // 读屏名称也可能来自关联的 label、aria-labelledby 或子节点。
   rows.aria = [];
   for (const el of await root.all()) rows.aria.push(...(await el.ariaSnapshot()).split("\n"));
-  rows.files = await page.evaluate(() => performance.getEntriesByType("resource")
-    .map(e => new URL(e.name).pathname).filter(p => /\.(js|mjs|css|woff2|png|svg|jpg)$/.test(p)).sort());
+  // 只看界面自己的静态文件。外部链接和 blob 地址每次不同，不参与比较。
+  const origin = new URL(page.url()).origin + "/";
+  rows.files = [...new Set((requested.get(page) || []).filter(u => u.startsWith(origin))
+    .map(u => new URL(u).pathname).filter(p => /\.(js|mjs|css|woff2|png|svg|jpg)$/.test(p)))].sort();
   if (scene.mask) scene.mask(rows);
   return rows;
 }

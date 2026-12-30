@@ -190,7 +190,8 @@ export function installTip(root = document) {
     navigating = e.key !== "Escape" && e.key !== "Enter" && e.key !== " ";
     if (e.key === "Escape") {
       // 菜单也在捕获阶段接 Esc。键盘提示可见时先只收提示，保留下层表单。
-      if (described && tipNode.classList.contains("is-on")) {
+      // 步进框的输入错误也会显示提示，Esc 由输入框自己处理并还原数值。
+      if (described && !described.matches(".k-step-in") && tipNode.classList.contains("is-on")) {
         e.preventDefault();
         e.stopImmediatePropagation();
       }

@@ -5,7 +5,7 @@
 // 确认以后先过离开前拦（有没保存的修改先存或丢），再 POST /api/instances/{name}/core/reinstall，拿到 taskId 去任务页。
 
 import { isLeft } from "../core/api.js";
-import { h } from "../core/dom.js";
+import { h, tr } from "../core/dom.js";
 import * as router from "../core/router.js";
 import { confirm } from "../kit/confirm.js";
 import { toastErr } from "../kit/toast.js";
@@ -17,7 +17,7 @@ let submitting = false;
 
 /** 「重新安装核心」灰着的原因；空串 = 能点。 */
 export function reinstallWhyOf(inst) {
-  if (!inst || inst.status !== "stopped") return "需先停止服务器";
+  if (!inst || inst.status !== "stopped") return tr("detail.stopBeforeReinstall", "需先停止服务器");
   return String(inst.reinstallWhy || "");
 }
 

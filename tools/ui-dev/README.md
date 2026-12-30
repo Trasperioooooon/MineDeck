@@ -8,7 +8,7 @@
 | `news-mock.js` | 仿真后端里「资讯」的一段，`server.js` 引它 |
 | `tests/run.js` | 界面测试的运行器，用例在 `tests/<页面>.test.js` |
 | `narrow-look.js` | 把各页放到手机（或任意）宽度下量一遍排没排下，顺手截图 |
-| `browser.js` | 起浏览器：Playwright 自带的，没有就用本机的 Google Chrome |
+| `browser.js` | 起浏览器：Playwright 自带的，没有就用本机的 Google Chrome。它起的浏览器只连得到 127.0.0.1，页面要访问的外部地址在用例里用 `route` 托管 |
 
 ## 准备（只需一次）
 
