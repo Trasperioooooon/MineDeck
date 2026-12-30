@@ -1,6 +1,7 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
-    id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
@@ -9,6 +10,16 @@ val platforms = providers.gradleProperty("target-platform").orNull?.split(",")
 val withHost = providers.environmentVariable("MINEDECK_MANAGER_ONLY").orNull != "true" &&
     (platforms == null || "android-arm64" in platforms)
 val runtime = rootProject.file("../.dart_tool/host-runtime")
+
+// 正式签名的密钥和口令不进仓库。环境变量 MINEDECK_ANDROID_KEY_PROPERTIES 指向一份 properties 文件，
+// 没有设时读 android/key.properties（已被忽略）。文件里写 storeFile、storePassword、keyAlias、keyPassword，
+// storeFile 可以写相对这份文件的路径。两处都没有时 release 包不带正式签名。
+val keyEnv = providers.environmentVariable("MINEDECK_ANDROID_KEY_PROPERTIES").orNull
+val keyFile = keyEnv?.let { File(it) } ?: rootProject.file("key.properties")
+// 指了文件却不存在时停下，免得悄悄打出没有正式签名的包。
+if (keyEnv != null && !keyFile.isFile) error("MINEDECK_ANDROID_KEY_PROPERTIES 指向的文件不存在：${keyFile.name}")
+val keyProps = Properties().apply { if (keyFile.isFile) keyFile.inputStream().use { load(it) } }
+fun keyProp(name: String): String = keyProps.getProperty(name) ?: error("${keyFile.name} 缺少 $name")
 
 android {
     namespace = "cn.minedeck.mobile"
@@ -41,6 +52,15 @@ android {
         for (variant in listOf("release", "debug", "profile")) {
             sourceSets.maybeCreate(variant).manifest.srcFile("src/manager/AndroidManifest.xml")
         }
+    }
+    if (keyFile.isFile) {
+        signingConfigs.create("release") {
+            storeFile = keyFile.absoluteFile.parentFile.resolve(keyProp("storeFile"))
+            storePassword = keyProp("storePassword")
+            keyAlias = keyProp("keyAlias")
+            keyPassword = keyProp("keyPassword")
+        }
+        buildTypes.named("release") { signingConfig = signingConfigs.getByName("release") }
     }
     // 仅显式请求的本地预览包使用调试签名和独立应用标识。
     if (providers.environmentVariable("MINEDECK_PREVIEW").orNull == "true") {
