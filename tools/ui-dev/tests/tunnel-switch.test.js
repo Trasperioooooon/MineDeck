@@ -290,6 +290,22 @@ module.exports = {
     const added = () => t.mock.state.tunnels.find(x => x.provider === "openfrp");
     await leaveMidway(t, page, "*/start", () => !!added() && added().boundInstance === name && added().running, "新隧道仍绑定并运行");
   },
+  "局域网设备可从平台切到自建 frps，不能切回平台": async t => {
+    await t.state({ local: false });
+    const page = await openNet(t, [platform("game")]);
+    await page.click('.np-vcard[data-via="lan"]');
+    await page.click(".np-frpp .k-sw");
+    await page.fill(".np-frps-sec input", "30001");
+    const saved = page.waitForResponse("**/api/tunnels/game/switch");
+    await page.click(".np-frps-foot button");
+    t.eq((await saved).status(), 200, "局域网会话应能提交自建隧道切换");
+    const current = () => t.mock.state.tunnels.find(x => x.provider === "custom" && x.boundInstance === name);
+    await t.until(() => current()?.online && !tunnel(t, "game").boundInstance, "自建映射已上线并接管");
+    const denied = await fetch(t.url("/api/tunnels/" + current().id + "/switch"), {
+      method: "POST", body: JSON.stringify({ inst: name, provider: "openfrp", node: 12 }),
+    });
+    t.eq(denied.status, 403, "切到平台仍需账户操作权限");
+  },
   "切换平台失败时，联机页按任务的提示编号显示译文": async t => {
     const page = await openNet(t, [custom("game")], { lang: "en" });
     await page.route("**/api/tasks/task-tunnel-move-*", route => route.fulfill({ json: { ok: true, data: {
