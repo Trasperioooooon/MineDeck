@@ -18,6 +18,11 @@ func TestLegacyForgeGameplay(t *testing.T) {
 		{"1710物品", old + "GameRegistry", "registerItem", "", true},
 		{"1710配方", old + "GameRegistry", "addRecipe", "", true},
 		{"1710实体", old + "EntityRegistry", "registerModEntity", "", true},
+		{"有序配方", old + "GameRegistry", "addShapedRecipe", "", true},
+		{"无序配方", old + "GameRegistry", "addShapelessRecipe", "", true},
+		{"熔炼", fml + "GameRegistry", "addSmelting", "", true},
+		{"全局实体编号", old + "EntityRegistry", "registerGlobalEntityID", "", true},
+		{"生成条件", fml + "EntityRegistry", "addSpawn", "", true},
 		{"18世界生成", fml + "GameRegistry", "registerWorldGenerator", "", true},
 		{"110物品", fml + "GameRegistry", "register", "", true},
 		{"1112注册表", fml + "IForgeRegistry", "register", "", true},
@@ -27,6 +32,8 @@ func TestLegacyForgeGameplay(t *testing.T) {
 		{"1122注册事件", registry, "register", "", true},
 		{"1122批量注册", registry, "registerAll", "", true},
 		{"方块父类", "", "", "net/minecraft/block/Block", true},
+		{"方块容器父类", "", "", "net/minecraft/block/BlockContainer", true},
+		{"世界生成父类", "", "", "net/minecraft/world/gen/feature/WorldGenerator", true},
 		{"物品父类", "", "", "net/minecraft/item/Item", true},
 		{"方块实体父类", "", "", "net/minecraft/tileentity/TileEntity", true},
 		{"旧版药水", "", "", "net/minecraft/potion/Potion", true},
@@ -81,6 +88,14 @@ func TestLegacyForgeSideGuards(t *testing.T) {
 	}
 }
 
+func TestLegacyForgeMixinRegistration(t *testing.T) {
+	checkLegacyContent(t, &classBuilder{
+		major: 52, thisClass: "example/Content",
+		invisAnns: []annSpec{{desc: "Lorg/spongepowered/asm/mixin/Mixin;"}},
+		cpMembers: [][2]string{{"net/minecraftforge/fml/common/registry/GameRegistry", "registerItem"}},
+	}, false)
+}
+
 func TestLegacyForgeRegistryEventAndRecipe(t *testing.T) {
 	checkLegacyContent(t, &classBuilder{major: 52, thisClass: "example/Content", cpClasses: []string{"net/minecraftforge/event/RegistryEvent$Register"}}, true)
 	checkLegacyContent(t, &classBuilder{major: 52, thisClass: "example/Content", interfaces: []string{"net/minecraft/item/crafting/IRecipe"}}, true)
@@ -90,9 +105,9 @@ func checkLegacyContent(t *testing.T, common *classBuilder, keep bool) {
 	t.Helper()
 	dir := t.TempDir()
 	writeTestJar(t, dir, "sample.jar", map[string][]byte{
-		"mcmod.info":            []byte(`[{"modid":"sample","name":"Sample","version":"1"}]`),
-		"example/Content.class": common.build(),
-		"example/Gui.class":     (&classBuilder{thisClass: "example/Gui", major: 52, cpClasses: []string{"net/minecraft/client/Minecraft"}}).build(),
+		"mcmod.info":                []byte(`[{"modid":"sample","name":"Sample","version":"1"}]`),
+		common.thisClass + ".class": common.build(),
+		"example/Gui.class":         (&classBuilder{thisClass: "example/Gui", major: 52, cpClasses: []string{"net/minecraft/client/Minecraft"}}).build(),
 	})
 	report, err := AnalyzeDir(t.Context(), dir, AnalyzeOptions{Loader: "forge", LegacyForge: true})
 	if err != nil || len(report.Mods) != 1 {
@@ -114,6 +129,8 @@ func TestLegacyForgeDamageHandler(t *testing.T) {
 					cpMembers: [][2]string{{prefix + "common/eventhandler/EventBus", "register"}, {"net/minecraftforge/event/entity/living/LivingHurtEvent", method}},
 				}
 				checkLegacyContent(t, content, method != "getSource")
+				content.methodAnns = []annSpec{{desc: "L" + prefix + "relauncher/SideOnly;", enumKV: map[string][2]string{"value": {"L" + prefix + "relauncher/Side;", "CLIENT"}}}}
+				checkLegacyContent(t, content, false)
 			})
 		}
 	}
@@ -283,21 +300,34 @@ func TestLegacyForgeDamageListeners(t *testing.T) {
 	}
 }
 
-// 使用新版入口的 Forge 包也可能含有旧版名字的 Entity。
-// 旧版入口的规则不应把原先保留并提醒的模组改为禁用。
+// 1.16.5 仍使用旧版 Entity 类名。普通实体可以作为服务端内容，客户端特效不能。
 func TestForgeEntityWithModernEntry(t *testing.T) {
 	main := classBuilder{thisClass: "example/Mod",
 		visAnns:   []annSpec{{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"value": "sample"}}},
 		cpMembers: [][2]string{{"net/minecraft/client/Minecraft", "getInstance"}},
 	}
-	jar := writeTestJar(t, t.TempDir(), "sample.jar", map[string][]byte{
-		"META-INF/mods.toml":   []byte("[[mods]]\nmodId=\"sample\"\nversion=\"1\"\n"),
-		"example/Mod.class":    main.build(),
-		"example/Animal.class": (&classBuilder{thisClass: "example/Animal", superClass: "net/minecraft/entity/Entity"}).build(),
-	})
-	m, err := AnalyzeJar(t.Context(), jar, "", nil)
-	if err != nil || m.DefaultDisable() || !m.SidednessRisk || !slices.Contains(m.Signals.GameplayRegs, "extends:Entity") {
-		t.Fatalf("新版 Forge 应保留并提示风险：%v，%v，%v", m.Reasons, m.Signals.GameplayRegs, err)
+	for _, name := range []string{"example/Animal", "example/client/Effect"} {
+		t.Run(name, func(t *testing.T) {
+			jar := writeTestJar(t, t.TempDir(), "sample.jar", map[string][]byte{
+				"META-INF/mods.toml": []byte("[[mods]]\nmodId=\"sample\"\nversion=\"1\"\n"),
+				"example/Mod.class":  main.build(),
+				name + ".class":      (&classBuilder{thisClass: name, superClass: "net/minecraft/entity/Entity"}).build(),
+			})
+			m, err := AnalyzeJar(t.Context(), jar, "", nil)
+			common := name == "example/Animal"
+			if err != nil || m.DefaultDisable() == common || m.SidednessRisk != common || slices.Contains(m.Signals.GameplayRegs, "extends:Entity") != common {
+				t.Fatalf("默认禁用=%v，风险=%v，内容=%v，错误=%v", m.DefaultDisable(), m.SidednessRisk, m.Signals.GameplayRegs, err)
+			}
+		})
+	}
+}
+
+// 只有 mcmod.info、没有可识别的 @Mod 入口时也要区分普通容器和界面占位容器。
+func TestLegacyForgeMcmodInfoHelpers(t *testing.T) {
+	for _, name := range []string{"example/Inventory", "example/gui/Placeholder"} {
+		t.Run(name, func(t *testing.T) {
+			checkLegacyContent(t, &classBuilder{major: 52, thisClass: name, superClass: "net/minecraft/inventory/Container"}, name == "example/Inventory")
+		})
 	}
 }
 
@@ -320,5 +350,107 @@ func TestLegacyForgeModelRegistryEvent(t *testing.T) {
 		if err != nil || m.DefaultDisable() || m.SidednessRisk != renderer {
 			t.Errorf("引用渲染器=%v，风险标记=%v，依据 %v，错误 %v", renderer, m.SidednessRisk, m.Reasons, err)
 		}
+	}
+}
+
+// 旧版入口会在启动事件里比较 Side，也可能只通过代理字段区分两端。
+// 再放两个公共类，避免客户端类占比独立影响这组入口判断。
+func TestLegacyForgeEntryDistGuards(t *testing.T) {
+	for _, prefix := range []string{"cpw/mods/fml/", "net/minecraftforge/fml/"} {
+		for _, tc := range []struct {
+			name, side                 string
+			proxy, register, unguarded bool
+		}{
+			{name: "getSide", side: "CLIENT"},
+			{name: "getEffectiveSide", side: "CLIENT"},
+			{name: "检查服务端", side: "SERVER"},
+			{name: "代理与比较", proxy: true, side: "CLIENT"},
+			{name: "仅代理", proxy: true},
+			{name: "受保护且登记物品", side: "CLIENT", register: true},
+			{name: "无保护", unguarded: true},
+			{name: "同名常量和代理描述符文本", unguarded: true},
+			{name: "无保护且登记物品", unguarded: true, register: true},
+		} {
+			t.Run(prefix+tc.name, func(t *testing.T) {
+				entry := classBuilder{major: 52, thisClass: "example/Main",
+					visAnns:   []annSpec{{desc: "L" + prefix + "common/Mod;", strKV: map[string]string{"modid": "sample"}}},
+					cpMembers: [][2]string{{"net/minecraft/client/Minecraft", "getMinecraft"}},
+				}
+				if tc.side != "" {
+					side := prefix + "relauncher/Side"
+					entry.cpEnumRefs = [][2]string{{side, tc.side}}
+					getter := [2]string{prefix + "common/event/FMLPreInitializationEvent", "getSide"}
+					if tc.name == "getEffectiveSide" {
+						getter = [2]string{prefix + "common/FMLCommonHandler", "getEffectiveSide"}
+					}
+					entry.cpMembers = append(entry.cpMembers, getter)
+				}
+				if tc.name == "同名常量和代理描述符文本" {
+					entry.cpEnumRefs = [][2]string{{"example/Side", "CLIENT"}}
+					entry.cpUtf8s = []string{"L" + prefix + "common/SidedProxy;"}
+				}
+				if tc.proxy {
+					entry.fieldDesc = "Ljava/lang/Object;"
+					entry.fieldAnns = []annSpec{{desc: "L" + prefix + "common/SidedProxy;", strKV: map[string]string{"clientSide": "example.ClientProxy", "serverSide": "example.CommonProxy"}}}
+				}
+				if tc.register {
+					entry.cpMembers = append(entry.cpMembers, [2]string{prefix + "common/registry/GameRegistry", "registerItem"})
+				}
+				jar := writeTestJar(t, t.TempDir(), "sample.jar", map[string][]byte{
+					"example/Main.class":    entry.build(),
+					"example/Command.class": (&classBuilder{major: 52, thisClass: "example/Command"}).build(),
+					"example/Config.class":  (&classBuilder{major: 52, thisClass: "example/Config"}).build(),
+				})
+				m, err := AnalyzeJar(t.Context(), jar, "", nil)
+				if err != nil || m.DefaultDisable() != (tc.unguarded && !tc.register) ||
+					m.SidednessRisk != (tc.unguarded && tc.register) || m.Signals.HasUnguardedModClientRef != tc.unguarded {
+					t.Fatalf("默认禁用=%v，风险=%v，未保护入口=%v，错误=%v", m.DefaultDisable(), m.SidednessRisk, m.Signals.HasUnguardedModClientRef, err)
+				}
+			})
+		}
+	}
+}
+
+func TestLegacyForgeClientField(t *testing.T) {
+	const prefix = "Lnet/minecraftforge/fml/"
+	for _, tc := range []struct {
+		name               string
+		helper             classBuilder
+		protected, disable bool
+	}{
+		{"占位容器", classBuilder{superClass: "net/minecraft/inventory/Container"}, false, true},
+		{"音效登记", classBuilder{
+			cpClasses: []string{"net/minecraftforge/event/RegistryEvent$Register", "net/minecraft/util/SoundEvent"},
+			cpMembers: [][2]string{{"net/minecraftforge/registries/IForgeRegistry", "register"}},
+		}, false, false},
+		{"物品父类", classBuilder{superClass: "net/minecraft/item/Item"}, false, false},
+		{"另有客户端专用方法", classBuilder{superClass: "net/minecraft/item/Item"}, false, false},
+		{"客户端专用字段", classBuilder{superClass: "net/minecraft/inventory/Container"}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := classBuilder{major: 52, thisClass: "example/Main",
+				visAnns:   []annSpec{{desc: prefix + "common/Mod;", strKV: map[string]string{"modid": "sample"}}},
+				fieldDesc: "Lnet/minecraft/client/settings/KeyBinding;",
+			}
+			only := []annSpec{{desc: prefix + "relauncher/SideOnly;", enumKV: map[string][2]string{"value": {prefix + "relauncher/Side;", "CLIENT"}}}}
+			if tc.protected {
+				entry.fieldAnns = only
+			}
+			if tc.name == "另有客户端专用方法" {
+				entry.methodAnns = only
+			}
+			tc.helper.thisClass = "example/Helper"
+			tc.helper.major = 52
+			jar := writeTestJar(t, t.TempDir(), "sample.jar", map[string][]byte{
+				"example/Main.class":   entry.build(),
+				"example/Helper.class": tc.helper.build(),
+				"example/View.class":   (&classBuilder{major: 52, thisClass: "example/View", superClass: "net/minecraft/client/gui/GuiScreen"}).build(),
+			})
+			m, err := AnalyzeJar(t.Context(), jar, "", nil)
+			if err != nil || m.DefaultDisable() != tc.disable || m.SidednessRisk != (!tc.disable && !tc.protected) ||
+				slices.Contains(m.Signals.UnguardedClientRefs, entry.thisClass) == tc.protected || m.Signals.HasUnguardedModClientRef {
+				t.Fatalf("默认禁用=%v，风险=%v，内容=%v，未保护引用=%v，入口调用=%v，错误=%v", m.DefaultDisable(), m.SidednessRisk, m.Signals.GameplayRegs, m.Signals.UnguardedClientRefs, m.Signals.HasUnguardedModClientRef, err)
+			}
+		})
 	}
 }

@@ -26,6 +26,8 @@ type ParsedClass struct {
 	legacyClientSideOnly     bool     // @Mod(clientSideOnly=true) 由 Forge 在专用服务端主动跳过
 	legacySubscriber         bool     // 当前成员有旧版 Forge 的 @SubscribeEvent 注解
 	legacyHandlers           []string // 非客户端专用的旧版事件监听方法的描述符
+	legacySidedProxy         bool     // 字段上的 @SidedProxy，注解类型不一定出现在 CONSTANT_Class 中
+	clientField              bool     // 未标为客户端专用的字段引用了客户端类型
 	sideOnlyClient           bool
 	OnlyInClient             bool
 	EnvironmentClient        bool
@@ -299,10 +301,16 @@ func parseMembers(r *classReader, pc *ParsedClass) error {
 		if err := parseAttributes(r, &member, false); err != nil {
 			return err
 		}
+		if member.legacySidedProxy {
+			pc.legacySidedProxy = true
+		}
 		if member.MemberClientAnnotated {
 			pc.MemberClientAnnotated = true
 		} else if member.legacySubscriber {
 			pc.legacyHandlers = append(pc.legacyHandlers, r.utf8At(descriptor))
+		} else if typ, ok := strings.CutPrefix(r.utf8At(descriptor), "L"); ok && IsHardClientPackage(typ) {
+			// 方法描述符以左括号开头，不会把参数和返回类型当作字段。
+			pc.clientField = true
 		}
 	}
 	return nil
@@ -465,6 +473,8 @@ func readElementValue(r *classReader, depth int) ([]string, error) {
 
 func applyAnnotation(pc *ParsedClass, ann parsedAnnotation, isClass bool) {
 	switch ann.typeDesc {
+	case "Lcpw/mods/fml/common/SidedProxy;", "Lnet/minecraftforge/fml/common/SidedProxy;":
+		pc.legacySidedProxy = !isClass
 	case "Lcpw/mods/fml/common/eventhandler/SubscribeEvent;", "Lnet/minecraftforge/fml/common/eventhandler/SubscribeEvent;":
 		pc.legacySubscriber = !isClass
 	case "Lnet/minecraftforge/fml/relauncher/SideOnly;", "Lcpw/mods/fml/relauncher/SideOnly;":

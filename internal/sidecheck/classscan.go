@@ -79,8 +79,8 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 
 	// 2. Scan .class files safely within bounded memory/file budgets.
 	parsedClasses := map[string]ParsedClass{}
-	legacyBases := map[string]bool{} // 同一父类只要有一个普通子类，就保留它的证据
-	var legacyClientCall bool
+	legacyBases := map[string]struct{}{} // 同一父类只要有一个普通子类，就保留它的证据
+	var legacyClientUse bool
 	var totalClassBytes int64
 	clientRefClasses := map[string]struct{}{}
 	unguardedClient := map[string]struct{}{}
@@ -143,8 +143,8 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 			for _, g := range detectGameplaySignals(pc) {
 				gameplaySet[g] = struct{}{}
 			}
-			if base, ok := legacyVisualSupers[pc.SuperClass]; ok && !pc.HasMixinAnnotation {
-				legacyBases[base] = legacyBases[base] || !legacyClientHelper(pc)
+			if base, ok := legacyVisualSupers[pc.SuperClass]; ok && !pc.HasMixinAnnotation && !legacyClientHelper(pc) {
+				legacyBases[base] = struct{}{}
 			}
 		}
 
@@ -158,11 +158,12 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 		if isClientStripped {
 			isolatedClient[className] = struct{}{}
 		} else if hasHardClientRef {
-			clientEntry := legacyCallsMinecraft(pc)
-			legacyClientCall = legacyClientCall || clientEntry
-			if clientEntry || isHighRiskUnguardedClientClass(className, pc, meta) {
+			clientCall, clientField := legacyEntryClientRefs(pc)
+			legacyClientUse = legacyClientUse || clientCall || clientField
+			if clientCall || clientField || isHighRiskUnguardedClientClass(className, pc, meta) {
 				unguardedClient[className] = struct{}{}
-				if pc.ModAnnotationID != "" || clientEntry {
+				// 字段声明不能证明入口会调用客户端，只用于判断风险和筛选辅助类。
+				if pc.ModAnnotationID != "" || clientCall {
 					sig.HasUnguardedModClientRef = true
 				}
 			} else {
@@ -216,11 +217,10 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 		}
 	}
 
-	// 占位容器和特效实体可能放在普通包里。扫完所有入口才能判断，
-	// 这类父类不能单独推翻入口直接调用客户端的证据。独立的注册仍然生效。
-	legacy := sig.legacyModID != "" || idx.files["mcmod.info"] != nil && idx.files["META-INF/mods.toml"] == nil
-	for base, common := range legacyBases {
-		if !legacy || common && !legacyClientCall {
+	// 多代 Forge 共用这些父类，均需排除界面占位容器和特效实体。
+	// 旧版入口未隔离客户端引用时，普通包里的父类也只能作弱证据。独立的注册仍然生效。
+	if !legacyClientUse {
+		for base := range legacyBases {
 			gameplaySet["extends:"+base] = struct{}{}
 		}
 	}
@@ -530,13 +530,16 @@ func legacyDamageRule(pc *ParsedClass, ref string) string {
 	return ""
 }
 
-// 旧版入口也会引用客户端贴图或配置类型。只认没有侧别保护的客户端实例调用。
-func legacyCallsMinecraft(pc ParsedClass) bool {
-	if pc.legacyModID == "" || pc.MemberClientAnnotated || pc.HasMixinAnnotation || hasDistGuard(pc) {
-		return false
+// 单凭常量池里的贴图或配置类型无法确定风险。字段可以逐个核对注解，
+// 客户端调用无法从常量池定位到具体方法，有客户端专用成员时不据此禁用。
+func legacyEntryClientRefs(pc ParsedClass) (call, field bool) {
+	if pc.legacyModID == "" || pc.HasMixinAnnotation || hasDistGuard(pc) {
+		return false, false
 	}
-	return slices.Contains(pc.MemberRefs, "net/minecraft/client/Minecraft.getMinecraft") ||
-		slices.Contains(pc.MemberRefs, "net/minecraft/client/Minecraft.func_71410_x")
+	call = !pc.MemberClientAnnotated &&
+		(slices.Contains(pc.MemberRefs, "net/minecraft/client/Minecraft.getMinecraft") ||
+			slices.Contains(pc.MemberRefs, "net/minecraft/client/Minecraft.func_71410_x"))
+	return call, pc.clientField
 }
 
 // 客户端界面也会继承 Container 作占位，特效也会继承 Entity。
@@ -873,6 +876,9 @@ func isCommonGameplayClass(pc ParsedClass) bool {
 }
 
 func hasDistGuard(pc ParsedClass) bool {
+	if pc.legacySidedProxy {
+		return true
+	}
 	for _, cr := range pc.ClassRefs {
 		if strings.Contains(cr, "DistExecutor") ||
 			strings.Contains(cr, "FMLEnvironment") ||
@@ -887,6 +893,11 @@ func hasDistGuard(pc ParsedClass) bool {
 		}
 	}
 	for _, mr := range pc.MemberRefs {
+		switch mr {
+		case "cpw/mods/fml/relauncher/Side.CLIENT", "cpw/mods/fml/relauncher/Side.SERVER",
+			"net/minecraftforge/fml/relauncher/Side.CLIENT", "net/minecraftforge/fml/relauncher/Side.SERVER":
+			return true
+		}
 		if mr == "net/minecraft/world/World.isRemote" || mr == "net/minecraft/world/World.field_72995_K" ||
 			strings.Contains(mr, "isClientSide") || strings.Contains(mr, "m_5776_") || strings.Contains(mr, "isClient") {
 			return true

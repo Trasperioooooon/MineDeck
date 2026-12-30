@@ -22,6 +22,9 @@ type classBuilder struct {
 	cpClasses  []string
 	cpMembers  [][2]string // [owner, memberName]
 	cpUtf8s    []string
+	cpEnumRefs [][2]string // [owner, constantName]
+	fieldDesc  string
+	fieldAnns  []annSpec
 	visAnns    []annSpec
 	invisAnns  []annSpec
 	methodAnns []annSpec
@@ -68,13 +71,13 @@ func (cb *classBuilder) build() []byte {
 		classMap[name] = idx
 		return idx
 	}
-	addMember := func(owner, name, desc string) {
+	addMember := func(tag byte, owner, name, desc string) {
 		ci := addClass(owner)
 		ni := addUtf8(name)
 		di := addUtf8(desc)
 		items = append(items, cpItem{tag: 12, i1: ni, i2: di})
 		nt := uint16(len(items) - 1)
-		items = append(items, cpItem{tag: 10, i1: ci, i2: nt})
+		items = append(items, cpItem{tag: tag, i1: ci, i2: nt})
 	}
 
 	major := cb.major
@@ -95,7 +98,10 @@ func (cb *classBuilder) build() []byte {
 		addClass(cr)
 	}
 	for _, mr := range cb.cpMembers {
-		addMember(mr[0], mr[1], "()V")
+		addMember(10, mr[0], mr[1], "()V")
+	}
+	for _, ref := range cb.cpEnumRefs {
+		addMember(9, ref[0], ref[1], "L"+ref[0]+";")
 	}
 	for _, u := range cb.cpUtf8s {
 		addUtf8(u)
@@ -179,16 +185,30 @@ func (cb *classBuilder) build() []byte {
 		})
 	}
 
-	var methodName, methodType uint16
-	var methodAnn rawAttr
-	if len(cb.methodAnns) > 0 {
-		desc := cb.methodDesc
+	// 字段和方法共用 member_info 格式，用真实字段描述符区分代理、客户端字段和方法。
+	member := func(flags uint16, name, desc string, anns []annSpec) []byte {
+		var b bytes.Buffer
 		if desc == "" {
-			desc = "()V"
+			_ = binary.Write(&b, binary.BigEndian, uint16(0))
+			return b.Bytes()
 		}
-		methodName, methodType = addUtf8("draw"), addUtf8(desc)
-		methodAnn = rawAttr{addUtf8("RuntimeVisibleAnnotations"), encodeAnns(cb.methodAnns)}
+		_ = binary.Write(&b, binary.BigEndian, []uint16{1, flags, addUtf8(name), addUtf8(desc)})
+		if len(anns) == 0 {
+			_ = binary.Write(&b, binary.BigEndian, uint16(0))
+		} else {
+			_ = binary.Write(&b, binary.BigEndian, []uint16{1, addUtf8("RuntimeVisibleAnnotations")})
+			data := encodeAnns(anns)
+			_ = binary.Write(&b, binary.BigEndian, uint32(len(data)))
+			b.Write(data)
+		}
+		return b.Bytes()
 	}
+	fields := member(0x0009, "field", cb.fieldDesc, cb.fieldAnns) // public static
+	desc := cb.methodDesc
+	if desc == "" && len(cb.methodAnns) > 0 {
+		desc = "()V"
+	}
+	methods := member(0x0101, "draw", desc, cb.methodAnns) // public native
 
 	var buf bytes.Buffer
 	_ = binary.Write(&buf, binary.BigEndian, uint32(0xCAFEBABE))
@@ -204,7 +224,7 @@ func (cb *classBuilder) build() []byte {
 			buf.WriteString(it.s)
 		case 7:
 			_ = binary.Write(&buf, binary.BigEndian, it.i1)
-		case 3, 10, 12:
+		case 3, 9, 10, 12:
 			_ = binary.Write(&buf, binary.BigEndian, it.i1)
 			_ = binary.Write(&buf, binary.BigEndian, it.i2)
 		}
@@ -216,15 +236,8 @@ func (cb *classBuilder) build() []byte {
 	for _, idx := range ifaceIdxs {
 		_ = binary.Write(&buf, binary.BigEndian, idx)
 	}
-	_ = binary.Write(&buf, binary.BigEndian, uint16(0)) // fields_count
-	if len(cb.methodAnns) == 0 {
-		_ = binary.Write(&buf, binary.BigEndian, uint16(0)) // methods_count
-	} else {
-		// 一个只有运行时注解的 native 方法，无 Code 属性。
-		_ = binary.Write(&buf, binary.BigEndian, []uint16{1, 0x0101, methodName, methodType, 1, methodAnn.nameIdx})
-		_ = binary.Write(&buf, binary.BigEndian, uint32(len(methodAnn.data)))
-		buf.Write(methodAnn.data)
-	}
+	buf.Write(fields)
+	buf.Write(methods)
 	_ = binary.Write(&buf, binary.BigEndian, uint16(len(attrs)))
 	for _, a := range attrs {
 		_ = binary.Write(&buf, binary.BigEndian, a.nameIdx)
