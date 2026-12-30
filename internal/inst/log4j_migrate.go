@@ -11,7 +11,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -253,16 +252,6 @@ func log4jDropNote(ver, when string, batErr error) string {
 	msg := fmt.Sprintf("log4shell 防护：这个服务端自带的 log4j 是 %s，已经修过，用不着 MineDeck 加的日志配置。"+
 		"已经把它的引用从启动参数里摘掉，别的参数没动，配置文件留在服务器文件夹里。%s", ver, when)
 	return msg + runBatNote(batErr)
-}
-
-func runBatNote(err error) string {
-	if err == nil {
-		return ""
-	}
-	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
-		return fmt.Sprintf("。run.sh 没能重写（%v），手动运行它启动时还是旧的，到「设置 → 启动与内存」里保存一次就会重写", err)
-	}
-	return fmt.Sprintf("。run.bat 没能重写（%v），手动双击它启动时还是旧的，到「设置 → 启动与内存」里保存一次就会重写", err)
 }
 
 // MigrateLog4j 程序启动后在后台调一次：把每台服务器的 log4shell 防护整理成现在的做法（换、补、摘、换成自带的，见本文件开头）。

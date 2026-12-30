@@ -2,6 +2,7 @@ package inst
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -68,7 +69,7 @@ func (m *Manager) SwitchBuildAsync(name, build string) (string, error) {
 // switchBuildInstall 换构建里要联网、要跑安装器的几步：核对目标构建、下载，Forge / NeoForge 再在服务器文件夹里原地跑官方安装器
 // （needInstaller）。返回新的启动方式；Forge / NeoForge 返回空串，装出来的启动文件由 runSwitchBuild 按构建号去找。
 // 是变量：测试里换成不联网的假安装器（同 reinstallInstall）。
-var switchBuildInstall = func(ctx context.Context, t *tasks.Task, i *Instance, build string, needInstaller bool) (string, error) {
+var switchBuildInstall = func(ctx context.Context, t *tasks.Task, i *Instance, build string, needInstaller bool, beforeInstaller func() error) (string, error) {
 	// 步骤 0：核对目标构建确属当前核心和 MC 版本
 	t.StartStep(0)
 	builds, err := mcsrc.ListBuilds(ctx, i.Core, i.MC)
@@ -183,6 +184,9 @@ var switchBuildInstall = func(ctx context.Context, t *tasks.Task, i *Instance, b
 				return "", err
 			}
 		}
+		if err := beforeInstaller(); err != nil {
+			return "", err
+		}
 		t.Logf("运行官方安装器（%s）...", installerName)
 		if err := RunInstaller(ctx, t, javaPath, dir, installerName); err != nil {
 			return "", err
@@ -192,7 +196,7 @@ var switchBuildInstall = func(ctx context.Context, t *tasks.Task, i *Instance, b
 	return newTarget, nil
 }
 
-func (m *Manager) runSwitchBuild(parent context.Context, t *tasks.Task, i *Instance, build string, needInstaller bool) error {
+func (m *Manager) runSwitchBuild(parent context.Context, t *tasks.Task, i *Instance, build string, needInstaller bool) (err error) {
 	ctx, cancel := context.WithTimeout(parent, 60*time.Minute)
 	defer cancel()
 
@@ -201,7 +205,21 @@ func (m *Manager) runSwitchBuild(parent context.Context, t *tasks.Task, i *Insta
 	if i.Core == mcsrc.CoreForge { // 老版本 Forge 的构建号可能带分支后缀，AI 助手、直接调接口的不一定写全；界面传来的本来就是全的
 		build = mcsrc.ForgeFullBuild(ctx, i.MC, build)
 	}
-	newTarget, err := switchBuildInstall(ctx, t, i, build, needInstaller)
+	// 构建列表和安装器下载可能耗时很长，等确实要运行安装器时再保存原脚本。
+	var scripts []smallFile
+	beforeInstaller := func() error {
+		var e error
+		scripts, e = readSmallFiles(dir, []string{"run.sh", "run.bat", "user_jvm_args.txt"}, statBuildScript)
+		return e
+	}
+	defer func() {
+		if err != nil && scripts != nil {
+			if restoreErr := restoreBuildScripts(scripts); restoreErr != nil {
+				err = errors.Join(err, fmt.Errorf("安装器生成的启动脚本可能不适用，请通过 MineDeck 启动服务器：%w", restoreErr))
+			}
+		}
+	}()
+	newTarget, err := switchBuildInstall(ctx, t, i, build, needInstaller, beforeInstaller)
 	if err != nil {
 		return err
 	}
@@ -225,17 +243,29 @@ func (m *Manager) runSwitchBuild(parent context.Context, t *tasks.Task, i *Insta
 	// 末尾步骤：更新 instance.json 与 run.bat
 	t.StartStep(finalStep)
 	i.procMu.Lock()
+	oldBuild := i.Build
 	i.Build = build
 	if newTarget != "" {
 		i.LaunchTarget = newTarget
 	}
 	saveErr := m.saveInstance(i)
-	if saveErr == nil {
-		saveErr = writeRunScript(i)
+	if saveErr != nil {
+		i.Build, i.LaunchTarget = oldBuild, oldTarget
+	} else {
+		saveErr = writeBuildScripts(i, scripts)
 	}
 	i.procMu.Unlock()
 	if saveErr != nil {
-		return saveErr
+		warning := ScriptWarning(saveErr)
+		if warning == "" {
+			return saveErr
+		}
+		// instance.json 已生效。旧脚本仍可能指向旧构建，先恢复原文件再提示通过程序启动。
+		if e := restoreBuildScripts(scripts); e != nil {
+			saveErr = errors.Join(saveErr, e)
+		}
+		t.AddWarning(tasks.Warning{Kind: "launch-script", Title: warning, Note: saveErr.Error()})
+		t.Logf("%s", warning)
 	}
 	// Fabric 更换了新的 launcher jar 时顺手清理旧的 launcher jar
 	if i.Core == mcsrc.CoreFabric && oldTarget != newTarget {

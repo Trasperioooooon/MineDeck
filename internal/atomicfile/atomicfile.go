@@ -81,6 +81,14 @@ func writeTemp(dir string, r io.Reader, perm fs.FileMode, check func(string) err
 	if err == nil {
 		err = f.Chmod(perm)
 	}
+	// 要保存为只读的文件关闭后无法再按读写方式打开。用创建时的句柄刷盘，
+	// 不临时放宽原文件或待发布文件的权限。
+	syncBeforeClose := perm.Perm()&0o600 != 0o600
+	if err == nil && syncBeforeClose {
+		if e := f.Sync(); e != nil {
+			err = fmt.Errorf("刷盘临时文件失败：%w", e)
+		}
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -89,6 +97,11 @@ func writeTemp(dir string, r io.Reader, perm fs.FileMode, check func(string) err
 	}
 	if check != nil {
 		if err := check(tmp); err != nil {
+			return "", err
+		}
+	}
+	if !syncBeforeClose {
+		if err := syncTemp(context.Background(), tmp); err != nil {
 			return "", err
 		}
 	}
@@ -108,7 +121,7 @@ func copyChecked(path string, r io.Reader, perm fs.FileMode, check func(string) 
 	if err != nil {
 		return err
 	}
-	return removeTempIfLeft(tmp, replacePrepared(context.Background(), tmp, path, allowReadOnly))
+	return removeTempIfLeft(tmp, replaceSynced(context.Background(), tmp, path, allowReadOnly))
 }
 
 // WriteNew 把 data 写进同一个文件夹的临时文件、刷盘后只在目标不存在时通过 PublishNew 一步发布；
@@ -118,7 +131,7 @@ func WriteNew(path string, data []byte, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	return removeTempIfLeft(tmp, PublishNew(tmp, path))
+	return removeTempIfLeft(tmp, publishSynced(tmp, path))
 }
 
 // Replace 将已写完的同卷临时文件换到 path。失败时 tmp 留给调用方清理，绝不先删原文件。
@@ -130,24 +143,23 @@ func ReplaceContext(ctx context.Context, tmp, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return replacePrepared(ctx, tmp, path, true)
+	if err := syncTemp(ctx, tmp); err != nil {
+		return err
+	}
+	return replaceSynced(ctx, tmp, path, true)
 }
 
 // PublishNew 将已写完的同卷临时文件发布到 path；与 Replace 的唯一区别是只在目标不存在时才放上去，绝不覆盖已有文件。
 // 目标已存在时立即返回满足 errors.Is(err, fs.ErrExist) 的错误且不动目标；失败时 tmp 留给调用方清理。
 // 需要排队的调用方照 Replace 的规矩自行持有 LockPath。
 func PublishNew(tmp, path string) error {
-	f, err := openForSyncCtx(context.Background(), tmp)
-	if err != nil {
+	if err := syncTemp(context.Background(), tmp); err != nil {
 		return err
 	}
-	err = f.Sync()
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err != nil {
-		return fmt.Errorf("刷盘临时文件失败：%w", err)
-	}
+	return publishSynced(tmp, path)
+}
+
+func publishSynced(tmp, path string) error {
 	if Hook != nil {
 		Hook(path)
 	}
@@ -157,7 +169,7 @@ func PublishNew(tmp, path string) error {
 	return nil
 }
 
-func replacePrepared(ctx context.Context, tmp, path string, allowReadOnly bool) error {
+func syncTemp(ctx context.Context, tmp string) error {
 	f, err := openForSyncCtx(ctx, tmp)
 	if err != nil {
 		return err
@@ -169,6 +181,10 @@ func replacePrepared(ctx context.Context, tmp, path string, allowReadOnly bool) 
 	if err != nil {
 		return fmt.Errorf("刷盘临时文件失败：%w", err)
 	}
+	return nil
+}
+
+func replaceSynced(ctx context.Context, tmp, path string, allowReadOnly bool) error {
 	var old fs.FileInfo
 	if allowReadOnly {
 		old, _ = os.Lstat(path)

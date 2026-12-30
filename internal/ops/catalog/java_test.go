@@ -2,8 +2,10 @@ package catalog
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"minedeck/internal/dl"
 	"minedeck/internal/inst"
 	"minedeck/internal/java"
+	"minedeck/internal/launch"
 	"minedeck/internal/mcsrc"
 	"minedeck/internal/ops"
 	"minedeck/internal/tasks"
@@ -160,5 +163,62 @@ func waitJavaTasks(t *testing.T, mgr *inst.Manager) {
 			t.Fatal("换 Java 的任务 5 秒还没结束")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestJavaSavedWithScriptWarning(t *testing.T) {
+	reg, mgr := newCatalogMgr(t)
+	i, err := mgr.Get("生存服")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(i.Dir, launch.ScriptName(runtime.GOOS))
+	if err := os.Mkdir(script, 0700); err != nil {
+		t.Fatal(err)
+	}
+	exe := java.Exe(21)
+	if err := os.MkdirAll(filepath.Dir(exe), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, []byte("jvm"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := reg.Do(t.Context(), ops.Caller{Source: ops.SrcUI, Local: true}, "instance.java.set", ops.ArgsOf(map[string]any{"inst": i.Name, "major": 21, "path": exe}))
+	if err != nil {
+		t.Fatalf("启动脚本写入失败不应报成 Java 保存失败：%v", err)
+	}
+	result := out.(map[string]any)
+	if result["java"] != exe || !strings.Contains(fmt.Sprint(result["note"]), filepath.Base(script)) {
+		t.Fatalf("需要已保存的版本及脚本警告：%+v", result)
+	}
+}
+
+func TestDownloadedJavaSavedWithScriptWarning(t *testing.T) {
+	_, mgr := newCatalogMgr(t)
+	i, err := mgr.Get("生存服")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(i.Dir, launch.ScriptName(runtime.GOOS)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(t.TempDir(), "java")
+	if err := os.WriteFile(exe, []byte("test"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := ensureJava
+	ensureJava = func(context.Context, int, func(string, ...any), dl.Progress, java.SwitchFunc) (string, error) {
+		return exe, nil
+	}
+	t.Cleanup(func() { ensureJava = old })
+	c := cat{Env: Env{Mgr: mgr}}
+	task, ctx := mgr.Tasks.New("java", []string{"下载", "设置"})
+	if err := c.downloadAndSetJava(ctx, task, i.Name, 21); err != nil {
+		t.Fatal(err)
+	}
+	task.Finish("ok")
+	snap := task.Snapshot()
+	if _, path := i.JavaSnapshot(); path != exe || len(snap.Warnings) != 1 || snap.Warnings[0].Kind != "launch-script" {
+		t.Fatalf("已保存的 Java 和脚本警告不符：%+v", snap)
 	}
 }

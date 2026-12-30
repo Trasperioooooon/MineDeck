@@ -24,7 +24,7 @@ import (
 
 // 测试用版本清单（新版本在前），供 mcsrc.NewerOrEqualCached 从磁盘缓存离线读取。
 const testManifest = `{"latest":{"release":"1.20.1","snapshot":"1.20.1"},"versions":[
-{"id":"1.21.1","type":"release"},
+{"id":"1.21.1","type":"release","url":"https://metadata.example/1.21.1.json"},
 {"id":"1.20.1","type":"release"},{"id":"1.19","type":"release"},{"id":"1.18.1","type":"release"},{"id":"1.18","type":"release"},
 {"id":"1.17.1","type":"release"},{"id":"1.17","type":"release"},{"id":"1.16.5","type":"release"},
 {"id":"1.12.2","type":"release"},{"id":"1.12","type":"release"},{"id":"1.11.2","type":"release"},{"id":"1.9","type":"release"},{"id":"1.8.9","type":"release"},
@@ -49,6 +49,9 @@ func quoteRunScriptArg(s string) string {
 }
 
 func TestMain(m *testing.M) {
+	if os.Getenv("MINEDECK_TEST_NEO_INSTALLER") == "1" && len(os.Args) >= 4 && os.Args[1] == "-jar" && os.Args[3] == "--installServer" {
+		os.Exit(runIncompleteInstaller())
+	}
 	if outPath := os.Getenv("MINEDECK_RUNSH_PROBE_OUT"); outPath != "" {
 		cwd, _ := os.Getwd()
 		payload, err := json.Marshal(struct {

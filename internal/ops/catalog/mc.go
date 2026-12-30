@@ -333,10 +333,16 @@ func (c *cat) javaSetOp() {
 				return nil, err
 			}
 			if jp, ok := knownJava(p.Major, p.Path); ok {
+				result := map[string]any{"java": jp}
 				if err := c.setJava(i.Name, p.Major, jp); err != nil {
-					return nil, err
+					note := inst.ScriptWarning(err)
+					if note == "" {
+						return nil, err
+					}
+					result["note"] = note
+					i.Console.Append("[MineDeck] " + note + "（" + err.Error() + "）")
 				}
-				return map[string]any{"java": jp}, nil
+				return result, nil
 			}
 			if p.Path != "" {
 				return nil, ops.Errorf(400, "%s 不是已知的 Java %d（见 java.list）", p.Path, p.Major)
@@ -403,7 +409,12 @@ func (c *cat) downloadAndSetJava(ctx context.Context, t *tasks.Task, name string
 	}
 	t.StartStep(1)
 	if err := c.setJava(name, major, jp); err != nil {
-		return err
+		note := inst.ScriptWarning(err)
+		if note == "" {
+			return err
+		}
+		t.AddWarning(tasks.Warning{Kind: "launch-script", Title: note, Note: err.Error()})
+		t.Logf("%s", note)
 	}
 	t.Logf("已换成 Java %d：%s（下次启动生效）", major, jp)
 	return nil

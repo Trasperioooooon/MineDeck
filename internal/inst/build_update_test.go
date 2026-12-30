@@ -187,11 +187,14 @@ func switchServer(t *testing.T, core mcsrc.Core, mc, build string, produce func(
 		produce = func(build string) map[string]string { return fakeInstallerFiles(core, mc, build) }
 	}
 	orig := switchBuildInstall
-	switchBuildInstall = func(_ context.Context, tk *tasks.Task, inst *Instance, build string, needInstaller bool) (string, error) {
+	switchBuildInstall = func(_ context.Context, tk *tasks.Task, inst *Instance, build string, needInstaller bool, beforeInstaller func() error) (string, error) {
 		tk.StartStep(0)
 		tk.StartStep(1)
 		if needInstaller {
 			tk.StartStep(2)
+			if err := beforeInstaller(); err != nil {
+				return "", err
+			}
 		}
 		return "", putTree(inst.Dir, produce(build))
 	}
