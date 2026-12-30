@@ -384,7 +384,7 @@ func svcConfigPath(dir string, core mcsrc.Core) string {
 }
 
 func readVoiceConfig(dir string, core mcsrc.Core) VoiceConfig {
-	vc := VoiceConfig{Port: 24454, Path: svcConfigRelOf(dir, core)}
+	vc := VoiceConfig{Port: defaultVoicePort, Path: svcConfigRelOf(dir, core)}
 	p, err := bridge.LoadProps(svcConfigPath(dir, core))
 	if err != nil {
 		return vc
