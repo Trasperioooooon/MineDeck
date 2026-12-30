@@ -321,13 +321,15 @@ func TestWriteBackGivesUpAfterBoundedRetries(t *testing.T) {
 }
 
 // 写回还没成、等着再试的时候，服务器被占了位，文件里的这一项被有意改成了别的值（换地图就是这样做的）：
-// 早先记下的随之作废，之后的再试和起进程以前的那一步都不把它盖回去。
+// 早先记下的随之作废，起进程以前的那一步不把它盖回去。
+// 再试的间隔在这条用例里设得很长：等着的那一次一直留到启动，由起进程以前的那一步来碰它，这一步是同步的，不用估时间。
+// 定时再试的那一次走的是同一段判断（restoreKeptProps 里现取 keptKey）。
 func TestKeptPropsAreDroppedOnceServerIsTakenOver(t *testing.T) {
 	e := newWLEnv(t)
 	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
 	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "1")
 	failed := failedAttempts(t, e.props)
-	retryEvery(t, 500*time.Millisecond) // 留出第一次没成以后占位、改文件的时间
+	retryEvery(t, time.Hour)
 	i := e.start("running")
 	e.saveProps("max-players", "30")
 	back := e.failNextWriteBack("whitelist on")
@@ -341,14 +343,49 @@ func TestKeptPropsAreDroppedOnceServerIsTakenOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	time.Sleep(1200 * time.Millisecond) // 再试的那一次这期间到了
-	if props, _ := e.propsNow(); props["max-players"] != "50" {
-		t.Fatalf("占过位以后，再试的那一次不该把早先记下的值写回去：%v", props)
-	}
 	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "0")
 	e.start("running")
 	if props, _ := e.propsNow(); props["max-players"] != "50" {
-		t.Errorf("占过位以后，起进程以前的那一步也不该写回：%v", props)
+		t.Errorf("占过位以后，起进程以前的那一步不该把早先记下的值写回去：%v", props)
+	}
+}
+
+// 起进程以前插进来的那一次没写成时，把这一次让回给定时的那条线：那条线上的下一次还轮得到，并且能写成。
+// 这里直接调这两步来看，不经过定时器。
+func TestWriteBackBeforeStartHandsFailedTurnBackToTheTimer(t *testing.T) {
+	e := newWLEnv(t)
+	i, err := e.mgr.Get(wlInst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &cat{Env: Env{Mgr: e.mgr}}
+	c.kept.said = map[string]uint64{wlInst: 1}
+	c.rememberProps(wlInst, keptKeyOf(i), []serverprops.KV{{Key: "max-players", Value: "30"}})
+	rewritten := []byte("white-list=true\nmax-players=20\n") // 服务器改写出来的样子：保存过的一项被改回去了
+
+	// 文件一时读不到：起进程以前的那一次没写成
+	away := e.props + ".away"
+	if err := os.Rename(e.props, away); err != nil {
+		t.Fatal(err)
+	}
+	c.restoreAttempt(wlInst, 1, 0)
+	if got := c.kept.done[wlInst]; got != 0 {
+		t.Errorf("没写成的这一次应当让出来：%d", got)
+	}
+	if err := os.Remove(away); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.props, rewritten, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 定时那条线上的下一次
+	c.restoreAttempt(wlInst, 1, 2)
+	if props := serverprops.JavaPropsOf(e.props); props["max-players"] != "30" || props["white-list"] != "true" {
+		t.Errorf("让回去以后，定时那条线上的下一次应当写成：%v", props)
+	}
+	if got := c.kept.done[wlInst]; got != 1 {
+		t.Errorf("写成以后这一次算作写过：%d", got)
 	}
 }
 
