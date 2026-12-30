@@ -7,6 +7,7 @@ import (
 
 	"minedeck/internal/dl"
 	"minedeck/internal/errhint"
+	"minedeck/internal/msg"
 )
 
 const (
@@ -25,7 +26,7 @@ func FabricMCVersions(ctx context.Context) ([]string, error) {
 		Stable  bool   `json:"stable"`
 	}
 	if err := dl.FetchJSON(ctx, fabricURLs("/v2/versions/game"), &games); err != nil {
-		return nil, errhint.WrapMessage(fmt.Errorf("获取 Fabric 版本列表失败: %w", err), mcsrcFetchHint())
+		return nil, errhint.WrapMessage(versionListError("Fabric", err), mcsrcFetchHint())
 	}
 	var ids []string
 	for _, g := range games {
@@ -45,10 +46,10 @@ func FabricLoaders(ctx context.Context, mc string) ([]BuildInfo, error) {
 		} `json:"loader"`
 	}
 	if err := dl.FetchJSON(ctx, fabricURLs("/v2/versions/loader/"+url.PathEscape(mc)), &list); err != nil {
-		return nil, errhint.WrapMessage(fmt.Errorf("获取 Fabric Loader 列表失败: %w", err), mcsrcFetchHint())
+		return nil, errhint.WrapMessage(msg.Errorf("versions.fabricLoaders", msg.Args{"error": msg.Cause(err)}, "获取 Fabric Loader 列表失败: %w", err), mcsrcFetchHint())
 	}
 	if len(list) == 0 {
-		return nil, fmt.Errorf("MC %s 暂无 Fabric 支持", mc)
+		return nil, msg.Errorf("versions.fabricUnsupported", msg.Args{"version": msg.ID(mc)}, "MC %s 暂无 Fabric 支持", mc)
 	}
 	out := make([]BuildInfo, 0, len(list))
 	markedRec := false
@@ -69,7 +70,7 @@ func FabricInstallerVersion(ctx context.Context) (string, error) {
 		Stable  bool   `json:"stable"`
 	}
 	if err := dl.FetchJSON(ctx, fabricURLs("/v2/versions/installer"), &list); err != nil {
-		return "", errhint.WrapMessage(fmt.Errorf("获取 Fabric 安装器版本失败: %w", err), mcsrcFetchHint())
+		return "", errhint.WrapMessage(msg.Errorf("versions.fabricInstaller", msg.Args{"error": msg.Cause(err)}, "获取 Fabric 安装器版本失败: %w", err), mcsrcFetchHint())
 	}
 	for _, i := range list {
 		if i.Stable {
@@ -79,7 +80,7 @@ func FabricInstallerVersion(ctx context.Context) (string, error) {
 	if len(list) > 0 {
 		return list[0].Version, nil
 	}
-	return "", fmt.Errorf("Fabric 安装器版本列表为空")
+	return "", msg.Errorf("versions.fabricEmpty", nil, "Fabric 安装器版本列表为空")
 }
 
 // FabricServerArtifact 一体化服务端 launcher jar 的下载描述。

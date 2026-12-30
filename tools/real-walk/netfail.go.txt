@@ -1,0 +1,45 @@
+package main
+
+// 真程序走查用的断网注入。这个文件不参与正常构建：build.js 用 go build -overlay 把它当作
+// cmd/minedeck 里的一个文件编进走查专用的程序（见同目录的 README.md）。
+//
+// 环境变量 MINEDECK_WALK_NETFAIL 取 dns、refused、timeout、x509 之一时，所有经 dl.Client 发出的请求
+// 都以这一类底层错误失败，用来核对断网时界面给出的处理建议。靠真的断网造不出这些错误的电脑不少：
+// 开着虚拟网卡代理时，任何域名都解析得出地址。没有设这个环境变量时，程序的行为与正常构建相同。
+import (
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"syscall"
+
+	"minedeck/internal/dl"
+)
+
+type walkNetFail struct{ kind string }
+
+type walkTimeout struct{}
+
+func (walkTimeout) Error() string   { return "i/o timeout" }
+func (walkTimeout) Timeout() bool   { return true }
+func (walkTimeout) Temporary() bool { return true }
+
+func (f walkNetFail) RoundTrip(r *http.Request) (*http.Response, error) {
+	// 203.0.113.0/24 是留给文档举例的地址段，不会连到任何机器。
+	addr := &net.TCPAddr{IP: net.ParseIP("203.0.113.5"), Port: 443}
+	switch f.kind {
+	case "refused":
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Addr: addr, Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+	case "timeout":
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Addr: addr, Err: walkTimeout{}}
+	case "x509":
+		return nil, errors.New("x509: certificate signed by unknown authority")
+	}
+	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: r.URL.Hostname(), IsNotFound: true}}
+}
+
+func init() {
+	if kind := os.Getenv("MINEDECK_WALK_NETFAIL"); kind != "" {
+		dl.Client.Transport = walkNetFail{kind}
+	}
+}

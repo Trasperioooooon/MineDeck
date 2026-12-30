@@ -82,6 +82,8 @@ export default {
   "welcome.source": "Source de téléchargement",
   "welcome.sourceAria": "Source de téléchargement",
   "welcome.storage": "Dossier des serveurs",
+  "welcome.config.saved": "Impossible de lire {configFile} : les paramètres par défaut sont utilisés pour cette session. Les paramètres d’origine ont été enregistrés sous {backupFile}.",
+  "welcome.config.retained": "Impossible de lire {configFile} : les paramètres par défaut sont utilisés pour cette session. Le fichier d’origine n’a pas pu être copié ; il sera écrasé au prochain enregistrement des paramètres.",
   "welcome.read": "J’ai lu et j’accepte les conditions d’utilisation et la clause de non-responsabilité, ainsi que l’EULA de Minecraft",
   "welcome.openBrowser": "Ouvrir aka.ms/MinecraftEULA dans le navigateur",
   "welcome.readAria": "J’ai lu et j’accepte les conditions d’utilisation et la clause de non-responsabilité, ainsi que l’{eula}",

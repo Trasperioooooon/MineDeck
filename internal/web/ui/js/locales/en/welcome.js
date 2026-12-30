@@ -82,6 +82,8 @@ export default {
   "welcome.source": "Download source",
   "welcome.sourceAria": "Download source",
   "welcome.storage": "Server storage folder",
+  "welcome.config.saved": "Couldn’t read {configFile}; using default settings for this session. The original settings were saved as {backupFile}.",
+  "welcome.config.retained": "Couldn’t read {configFile}; using default settings for this session. The original file couldn’t be backed up and will be overwritten next time you save settings.",
   "welcome.read": "I have read and agree to the User Agreement \u0026 Disclaimer and the Minecraft EULA",
   "welcome.openBrowser": "Open aka.ms/MinecraftEULA in your browser",
   "welcome.readAria": "I have read and agree to the User Agreement \u0026 Disclaimer and the {eula}",

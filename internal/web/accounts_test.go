@@ -31,6 +31,7 @@ const acctKey = "fake-sakura-access-key-web1"
 type acctPlatform struct {
 	mu   sync.Mutex
 	made int
+	fail error // 不为 nil 时每个请求都以它失败，摆出连不上平台的情形
 }
 
 func (p *acctPlatform) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -39,6 +40,9 @@ func (p *acctPlatform) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if r.URL.Host != "api.natfrp.com" {
 		return nil, errors.New("测试里不许联网：" + r.URL.Host)
+	}
+	if p.fail != nil {
+		return nil, p.fail
 	}
 	if r.Header.Get("Authorization") != "Bearer "+acctKey {
 		return reply(500, `{"code":401,"msg":"访问密钥无效"}`)

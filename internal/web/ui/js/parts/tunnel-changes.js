@@ -1,6 +1,7 @@
 // ctx.api 的写请求在离开后仍会送达，但调用处会立即收到 PageLeft。
 // 等写请求确实成功、记下逆操作后再检查页面是否还在。跨自建和平台的切换由独立的后台任务负责。
 import { api, isLeft } from "../core/api.js";
+import { tr } from "../core/dom.js";
 import { toastErr } from "../kit/toast.js";
 
 const path = t => "/api/tunnels/" + encodeURIComponent(t.id);
@@ -25,7 +26,7 @@ async function rollback(undo) {
     } catch (e) {
       // 端口或绑定没能恢复，不能用错误的配置启动。其他隧道照常处理。
       current.delete(t.id);
-      toastErr("操作失败", e);
+      toastErr(tr("request.failed", "操作失败"), e);
     }
   }
 }
@@ -67,7 +68,7 @@ export async function withTunnelChanges(ctx, name, action) {
     },
     async platform(url, body) {
       const { tunnel } = await api.post(url, body);
-      if (!tunnel?.id) throw new Error("隧道不存在");
+      if (!tunnel?.id) throw Object.assign(new Error(tr("detail.address.tunnelMissing", "隧道不存在")), { safeSummary: true });
       // 不记逆操作：平台上已经建好了，解绑以后这一页选不到它，重试只能再建一条。留在卡片上，点「启动隧道」重试。
       return tunnel;
     },
@@ -87,7 +88,7 @@ export async function withTunnelChanges(ctx, name, action) {
       return await action(changes, list);
     } catch (error) {
       try { await rollback(undo); }
-      catch (e) { toastErr("操作失败", e); }
+      catch (e) { toastErr(tr("request.failed", "操作失败"), e); }
       throw error;
     }
   })();
@@ -98,7 +99,7 @@ export async function withTunnelChanges(ctx, name, action) {
   } catch (e) {
     if (isLeft(e)) {
       work.catch(err => {
-        if (!isLeft(err) && !err?.needLogin) toastErr("操作失败", err);
+        if (!isLeft(err) && !err?.needLogin) toastErr(tr("request.failed", "操作失败"), err);
       });
     }
     throw e;

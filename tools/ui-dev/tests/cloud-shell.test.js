@@ -83,8 +83,8 @@ async function uploadHalf(t, at, names) {
 }
 // 在一页的文件管理里改一个文件、不保存
 const DRAFT = "eula=true\n# 没保存的一行\n";
-async function editDraft(at, text = DRAFT) {
-  await at.click('.fm-row[data-n="eula.txt"] .fm-nm');
+async function editDraft(at, text = DRAFT, name = "eula.txt") {
+  await at.click(`.fm-row[data-n="${name}"] .fm-nm`);
   await at.waitForSelector(".fm-ed .px-ed");
   await at.fill(".px-ed", text);
   await at.waitForSelector(".k-sbar.is-dirty");
@@ -1273,8 +1273,13 @@ module.exports = {
     await page.waitForTimeout(400);
     await editDraft(page);
     const frame = await openRemoteFiles(t, page, "东京 VPS");
+    // 往 config 里传：后端只登记、不挡别的修改，上传期间编辑区始终可改。往根文件夹传会占用这台服务器，期间重取列表后编辑区即为只读；
+    // 而框里的窗口首次获得焦点（弹出上传确认单）150 毫秒后会重取一次列表，它与上传请求到达后端的先后不固定
+    await frame.click('.fm-row[data-n="config"] .fm-nm');
+    await frame.waitForSelector('.fm-row[data-n="fml.toml"]');
+    await waitForMotion(frame, ".fm-col, .fm-acts, .fm-crumb");
     await uploadHalf(t, frame, ["a.txt", "b.txt"]);
-    await editDraft(frame);
+    await editDraft(frame, DRAFT, "fml.toml");
     await page.evaluate(() => { window.__same = true; });
     const steps = [["「东京 VPS」的页面有修改尚未保存。", "discard"], ["离开此页将取消尚未传完的文件，已传完的文件会保留。", "leave"], ["当前页面有修改尚未保存。", ""]];
     for (const last of ["cancel", "discard"]) {

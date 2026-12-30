@@ -2,13 +2,13 @@ package mcsrc
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 
 	"minedeck/internal/dl"
+	"minedeck/internal/msg"
 )
 
 // PaperMC 已于 2025 年下线 api.papermc.io v2（HTTP 410），现行为 Fill v3。
@@ -39,7 +39,7 @@ func fillVersions(ctx context.Context, project string, game bool) ([]string, err
 		} `json:"versions"`
 	}
 	if err := dl.FetchJSON(ctx, []string{fillRoot + project + "/versions"}, &resp); err != nil {
-		return nil, fmt.Errorf("获取 %s 版本列表失败: %w", project, err)
+		return nil, versionListError(project, err)
 	}
 	var ids []string
 	for _, v := range resp.Versions {
@@ -78,7 +78,7 @@ func fillBuildList(ctx context.Context, project, mc string) ([]fillBuild, error)
 	var builds []fillBuild
 	u := fillRoot + project + "/versions/" + url.PathEscape(mc) + "/builds"
 	if err := dl.FetchJSON(ctx, []string{u}, &builds); err != nil {
-		return nil, fmt.Errorf("获取 %s 构建列表失败: %w", project, err)
+		return nil, buildListError(project, err)
 	}
 	sort.Slice(builds, func(a, b int) bool { return builds[a].ID > builds[b].ID })
 	return builds, nil
@@ -91,7 +91,7 @@ func fillArtifact(ctx context.Context, project, mc, build string) (Artifact, err
 		var b fillBuild
 		u := fillRoot + project + "/versions/" + url.PathEscape(mc) + "/builds/latest"
 		if err := dl.FetchJSON(ctx, []string{u}, &b); err != nil {
-			return Artifact{}, fmt.Errorf("获取 %s 最新构建失败: %w", project, err)
+			return Artifact{}, latestBuildError(project, err)
 		}
 		chosen = &b
 	} else {
@@ -106,7 +106,7 @@ func fillArtifact(ctx context.Context, project, mc, build string) (Artifact, err
 			}
 		}
 		if chosen == nil {
-			return Artifact{}, fmt.Errorf("未找到 %s 构建 #%s", project, build)
+			return Artifact{}, buildNotFoundError(project, build)
 		}
 	}
 	return fillDownloadArtifact(project, chosen)
@@ -116,7 +116,7 @@ func fillArtifact(ctx context.Context, project, mc, build string) (Artifact, err
 // 不回退到最新构建，也不把文件内容或摘要发送给上游。
 func MatchProxyArtifact(ctx context.Context, core Core, version, sum string) (Artifact, error) {
 	if core != CoreVelocity && core != CoreWaterfall || len(sum) != 64 {
-		return Artifact{}, fmt.Errorf("未记录该服务器的构建号，无法按原样重新安装")
+		return Artifact{}, missingBuildNumberError()
 	}
 	project := string(core)
 	builds, err := fillBuildList(ctx, project, version)
@@ -128,13 +128,13 @@ func MatchProxyArtifact(ctx context.Context, core Core, version, sum string) (Ar
 		b := &builds[i]
 		if b.ID > 0 && strings.EqualFold(b.Downloads["server:default"].Checksums.SHA256, sum) {
 			if match != nil && match.ID != b.ID {
-				return Artifact{}, fmt.Errorf("未记录该服务器的构建号，无法按原样重新安装")
+				return Artifact{}, missingBuildNumberError()
 			}
 			match = b
 		}
 	}
 	if match == nil {
-		return Artifact{}, fmt.Errorf("未找到与启动文件一致的 %s %s 构建，无法按原样重新安装", project, version)
+		return Artifact{}, msg.Errorf("versions.noMatch", msg.Args{"core": msg.ID(project), "version": msg.ID(version)}, "未找到与启动文件一致的 %s %s 构建，无法按原样重新安装", project, version)
 	}
 	return fillDownloadArtifact(project, match)
 }
@@ -142,7 +142,7 @@ func MatchProxyArtifact(ctx context.Context, core Core, version, sum string) (Ar
 func fillDownloadArtifact(project string, chosen *fillBuild) (Artifact, error) {
 	d, ok := chosen.Downloads["server:default"]
 	if !ok || d.URL == "" {
-		return Artifact{}, fmt.Errorf("%s 构建 #%d 缺少服务端下载信息", project, chosen.ID)
+		return Artifact{}, msg.Errorf("versions.missingDownload", msg.Args{"core": msg.ID(project), "build": msg.ID(chosen.ID)}, "%s 构建 #%d 缺少服务端下载信息", project, chosen.ID)
 	}
 	return Artifact{
 		URLs:     []string{d.URL},
