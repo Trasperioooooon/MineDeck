@@ -20,6 +20,13 @@ type smallFile struct {
 	existed bool
 }
 
+// oddFileError 该是小文本文件的位置上是个文件夹，或者大得反常。接管和换构建各自补上后半句。
+type oddFileError struct{ name string }
+
+func (e *oddFileError) Error() string {
+	return fmt.Sprintf("文件夹里的 %s 不是正常的文件（是个文件夹，或者大得反常）", e.name)
+}
+
 // 接管和原地运行安装器都只需保存少量小文本。读不了与原本不存在必须区分，避免恢复时误删。
 func readSmallFiles(dir string, names []string, stat func(string) (fs.FileInfo, error)) ([]smallFile, error) {
 	var saved []smallFile
@@ -34,7 +41,7 @@ func readSmallFiles(dir string, names []string, stat func(string) (fs.FileInfo, 
 			return nil, fmt.Errorf("读不了 %s：%w", name, err)
 		}
 		if info.IsDir() || info.Size() > 4<<20 {
-			return nil, fmt.Errorf("文件夹里的 %s 不是正常的文件（是个文件夹，或者大得反常）", name)
+			return nil, &oddFileError{name}
 		}
 		body, err := os.ReadFile(path)
 		if err != nil {
