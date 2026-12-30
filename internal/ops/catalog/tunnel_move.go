@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"minedeck/internal/frpacct"
+	"minedeck/internal/msg"
 	"minedeck/internal/ops"
 	"minedeck/internal/tasks"
 	"minedeck/internal/tunnel"
@@ -47,6 +48,15 @@ var (
 	tunnelMovingKeys = map[string]bool{}
 )
 
+// 键是步骤编号，顺序由 startTunnelMoveWithCaller 决定。
+var moveStepMessages = map[string]*msg.Message{
+	"createTunnel": msg.New("detail.move.create", nil, "创建新隧道"),
+	"importTunnel": msg.New("detail.move.import", nil, "导入已有隧道"),
+	"verifyTunnel": msg.New("detail.move.verify", nil, "启动并验证连接"),
+	"switchTunnel": msg.New("detail.move.switch", nil, "切换并清理旧隧道"),
+	"moveVoice":    msg.New("detail.move.voice", nil, "迁移语音隧道"),
+}
+
 func normalizeMoveProvider(p string) string {
 	switch strings.ToLower(strings.TrimSpace(p)) {
 	case "openfrp":
@@ -58,11 +68,15 @@ func normalizeMoveProvider(p string) string {
 	}
 }
 
-func moveProviderTitle(p string) string {
+func moveProviderTitle(p string) string { return fmt.Sprint(moveProviderArg(p)) }
+
+// moveProviderArg 樱花穿透在外语界面另有名称，作为嵌套消息传。
+// 首页的任务列表也显示标题，那里只加载 detail 词包，编号要取自这个包。
+func moveProviderArg(p string) any {
 	if p == frpacct.OpenFrp {
 		return "OpenFrp"
 	}
-	return "樱花穿透"
+	return msg.New("detail.address.sakura", nil, "樱花穿透")
 }
 
 func findTunnelStatus(list []tunnel.Status, id string) (tunnel.Status, bool) {
@@ -256,24 +270,27 @@ func (c *cat) startTunnelMoveWithCaller(caller ops.Caller, p tunnelMoveArgs, tun
 		}
 	}
 
-	step0 := "创建新隧道"
+	stepIDs := []string{"createTunnel", "verifyTunnel", "switchTunnel"}
 	if mode == "import" {
-		step0 = "导入已有隧道"
+		stepIDs[0] = "importTunnel"
 	}
-	steps := []string{step0, "启动并验证连接", "切换并清理旧隧道"}
 	if oldVoice != nil {
-		steps = append(steps, "迁移语音隧道")
+		stepIDs = append(stepIDs, "moveVoice")
 	}
-	title := fmt.Sprintf("迁移隧道「%s」到 %s", old.Name, moveProviderTitle(provider))
+	steps := make([]string, 0, len(stepIDs))
+	for _, id := range stepIDs {
+		steps = append(steps, moveStepMessages[id].Text)
+	}
+	target := moveProviderArg(provider)
+	title := msg.Sprintf("detail.move.title", msg.Args{"tunnelName": old.Name, "provider": target}, "迁移隧道「%s」到 %s", old.Name, target)
 	if old.Bound != "" {
-		title = fmt.Sprintf("迁移「%s」的隧道到 %s", old.Bound, moveProviderTitle(provider))
+		title = msg.Sprintf("detail.move.serverTitle", msg.Args{"name": old.Bound, "provider": target}, "迁移「%s」的隧道到 %s", old.Bound, target)
 	}
 
-	t, ctx := c.Mgr.Tasks.New(title, steps)
-	t.SetKind("tunnel-move")
-	if old.Bound != "" {
-		t.SetInst(old.Bound)
-	}
+	t, ctx := c.Mgr.Tasks.NewWithInfo(title.Text, steps, tasks.Info{
+		TitleMsg: title, StepMessages: moveStepMessages,
+		Kind: "tunnel-move", Inst: old.Bound, StepIDs: stepIDs,
+	})
 	t.EnableCancel()
 
 	var checkMainPort, checkVoicePort func(int) error
@@ -492,9 +509,9 @@ func runTunnelMoveTask(ctx context.Context, t *tasks.Task, tun moveTunnelStore, 
 				t.Logf("移除旧隧道本机记录也失败：%v", lerr)
 			}
 			t.AddWarning(tasks.Warning{
-				Kind:  "old-platform-kept",
-				Title: "旧隧道已从本机移除，但未能从原平台删除",
-				Note:  fmt.Sprintf("新隧道已接管并在线；原平台上的旧隧道「%s」请稍后在服务商后台手动清理（原因：%v）", job.old.Name, derr),
+				Kind:     "old-platform-kept",
+				TitleMsg: msg.New("detail.move.platformKept", nil, "旧隧道已从本机移除，但未能从原平台删除"),
+				NoteMsg:  msg.Sprintf("detail.move.platformKeptHelp", msg.Args{"tunnelName": job.old.Name, "error": msg.Cause(derr)}, "新隧道已接管并在线；原平台上的旧隧道「%s」请稍后在服务商后台手动清理（原因：%v）", job.old.Name, derr),
 			})
 		}
 	} else {
@@ -502,9 +519,9 @@ func runTunnelMoveTask(ctx context.Context, t *tasks.Task, tun moveTunnelStore, 
 		if lerr := tun.Delete(job.old.ID); lerr != nil {
 			t.Logf("移除旧隧道本机记录失败：%v", lerr)
 			t.AddWarning(tasks.Warning{
-				Kind:  "old-local-kept",
-				Title: "未能移除旧隧道的本机记录",
-				Note:  fmt.Sprintf("新隧道已接管，请稍后手动删除旧隧道「%s」（%v）", job.old.Name, lerr),
+				Kind:     "old-local-kept",
+				TitleMsg: msg.New("detail.move.localKept", nil, "未能移除旧隧道的本机记录"),
+				NoteMsg:  msg.Sprintf("detail.move.localKeptHelp", msg.Args{"tunnelName": job.old.Name, "error": msg.Cause(lerr)}, "新隧道已接管，请稍后手动删除旧隧道「%s」（%v）", job.old.Name, lerr),
 			})
 		}
 	}
@@ -564,9 +581,9 @@ func moveVoiceTunnel(t *tasks.Task, tun moveTunnelStore, acct movePlatformAcct, 
 	}
 	if err != nil {
 		t.AddWarning(tasks.Warning{
-			Kind:  "voice-move-failed",
-			Title: "游戏隧道已迁移成功，但语音隧道迁移失败",
-			Note:  fmt.Sprintf("原语音隧道「%s」保持不变：%v", ov.Name, err),
+			Kind:     "voice-move-failed",
+			TitleMsg: msg.New("detail.move.voiceFailed", nil, "游戏隧道已迁移成功，但语音隧道迁移失败"),
+			NoteMsg:  voiceKeptMessage(ov.Name, err),
 		})
 		return
 	}
@@ -584,18 +601,18 @@ func moveVoiceTunnel(t *tasks.Task, tun moveTunnelStore, acct movePlatformAcct, 
 	if err := tun.Start(vNewID); err != nil {
 		cleanupVoice()
 		t.AddWarning(tasks.Warning{
-			Kind:  "voice-move-failed",
-			Title: "游戏隧道已迁移成功，但语音隧道启动失败",
-			Note:  fmt.Sprintf("原语音隧道「%s」保持不变：%v", ov.Name, err),
+			Kind:     "voice-move-failed",
+			TitleMsg: msg.New("detail.move.voiceStart", nil, "游戏隧道已迁移成功，但语音隧道启动失败"),
+			NoteMsg:  voiceKeptMessage(ov.Name, err),
 		})
 		return
 	}
 	if _, err := waitTunnelOnline(context.Background(), tun, vNewID, timing); err != nil {
 		cleanupVoice()
 		t.AddWarning(tasks.Warning{
-			Kind:  "voice-move-failed",
-			Title: "游戏隧道已迁移成功，但语音隧道未能上线",
-			Note:  fmt.Sprintf("原语音隧道「%s」保持不变：%v", ov.Name, err),
+			Kind:     "voice-move-failed",
+			TitleMsg: msg.New("detail.move.voiceOffline", nil, "游戏隧道已迁移成功，但语音隧道未能上线"),
+			NoteMsg:  voiceKeptMessage(ov.Name, err),
 		})
 		return
 	}
@@ -610,13 +627,18 @@ func moveVoiceTunnel(t *tasks.Task, tun moveTunnelStore, acct movePlatformAcct, 
 	vAuto := ov.AutoStart
 	if err := tun.BindActive(vNewID, ov.Bound, &vAuto); err != nil {
 		t.AddWarning(tasks.Warning{
-			Kind:  "voice-move-failed",
-			Title: "新语音隧道已上线，但未能绑定到服务器",
-			Note:  err.Error(),
+			Kind:     "voice-move-failed",
+			TitleMsg: msg.New("detail.move.voiceBind", nil, "新语音隧道已上线，但未能绑定到服务器"),
+			Note:     err.Error(),
+			NoteMsg:  msg.FromError(err),
 		})
 		return
 	}
 	t.Logf("语音隧道已同步迁移至 %s", vNewID)
+}
+
+func voiceKeptMessage(name string, err error) *msg.Message {
+	return msg.Sprintf("detail.move.voiceKept", msg.Args{"tunnelName": name, "error": msg.Cause(err)}, "原语音隧道「%s」保持不变：%v", name, err)
 }
 
 func waitTunnelOnline(ctx context.Context, tun moveTunnelStore, id string, timing tunnelMoveTiming) (tunnel.Status, error) {
@@ -627,7 +649,7 @@ func waitTunnelOnline(ctx context.Context, tun moveTunnelStore, id string, timin
 	for {
 		st, ok := findTunnelStatus(tun.List(), id)
 		if !ok {
-			return tunnel.Status{}, errors.New("新隧道记录已消失")
+			return tunnel.Status{}, msg.Errorf("detail.move.gone", nil, "新隧道记录已消失")
 		}
 		if st.Online {
 			return st, nil
@@ -636,13 +658,13 @@ func waitTunnelOnline(ctx context.Context, tun moveTunnelStore, id string, timin
 			if st.LastError != "" {
 				return tunnel.Status{}, errors.New(st.LastError)
 			}
-			return tunnel.Status{}, errors.New("frpc 进程已提前退出")
+			return tunnel.Status{}, msg.Errorf("detail.move.exited", nil, "frpc 进程已提前退出")
 		}
 		select {
 		case <-ctx.Done():
 			return tunnel.Status{}, ctx.Err()
 		case <-deadline.C:
-			return tunnel.Status{}, errors.New("等待新隧道连接超时")
+			return tunnel.Status{}, msg.Errorf("detail.move.timeout", nil, "等待新隧道连接超时")
 		case <-tick.C:
 		}
 	}

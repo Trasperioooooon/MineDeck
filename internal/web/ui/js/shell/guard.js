@@ -7,16 +7,20 @@ import { confirm } from "../kit/confirm.js";
  * 弹出「有未保存的修改」确认框，返回 "cancel" | "discard" | "save"。
  * count：未保存的项数（大于 1 时标明具体项数）。
  * where：修改在哪台云服务器的页面里（shell/cloud.js）。那一页不归这边管，替它存不了，没有「保存」键。
- * over：问着的时候修改自己没有了（里面存好了、框没了）时断开的信号，reason 是 "discard"，框照它自己收掉。
+ * over：修改已保存或框已移除时以 "discard" 放行，上传失败时取消离开。
  */
 export function askLeave({ count, where = "", over, targetLanguage = "", discardOnly = false } = {}) {
   const page = where ? `「${where}」的页面` : "当前页面";
   const target = targetLanguage && h("strong", { lang: targetLanguage, text: language.names[targetLanguage] });
   const changed = target && (count > 1 ? tr("lang.changes", "当前页面有 {count} 项修改尚未保存。", { count }) : tr("lang.changed", "当前页面有修改尚未保存。"));
+  // 没有「保存」键时不说保存
+  const defer = target && (discardOnly
+    ? trNodes("lang.deferDiscard", "放弃修改后切换至 {lang}。", { lang: target })
+    : trNodes("lang.defer", "保存或放弃修改后切换至 {lang}。", { lang: target }));
   const p = confirm({
     width: 380,
     title: target ? tr("lang.dirty", "有未保存的修改") : "有未保存的修改",
-    body: target ? [changed, h("p", { class: "lang-defer" }, trNodes("lang.defer", "保存或放弃修改后切换至 {lang}。", { lang: target }))] : count > 1 ? `${page}有 ${count} 项修改尚未保存。` : `${page}有修改尚未保存。`,
+    body: target ? [changed, h("p", { class: "lang-defer" }, defer)] : count > 1 ? `${page}有 ${count} 项修改尚未保存。` : `${page}有修改尚未保存。`,
     buttons: [
       { key: "cancel", label: target ? tr("lang.cancel", "取消") : "取消" },
       { key: "discard", label: target ? tr("lang.discard", "不保存") : "不保存", tone: "soft-danger" },

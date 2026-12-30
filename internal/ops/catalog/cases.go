@@ -42,20 +42,35 @@ func NewCases(mgr *inst.Manager, tun *tunnel.Manager, red *assistant.Redactor) *
 func caseOptions(mgr *inst.Manager, tun *tunnel.Manager, red *assistant.Redactor) cases.Options {
 	red.SkipIPs = true
 	instances := map[string]time.Time{}
+	folders := map[string]string{}
+	broken := map[string]bool{}
+	for _, item := range mgr.BrokenInstances() {
+		broken[item.ID] = true
+	}
 	for _, i := range mgr.List() {
 		settings := i.SettingsSnapshot()
 		instances[settings.Name] = settings.CreatedAt
+		folders[settings.Name] = i.DirectoryID()
 	}
 	return cases.Options{
 		Instances: instances,
-		Dir:       filepath.Join(app.Base, "data", "cases"),
-		Ready:     app.StorageReady,
-		Redact:    red.Snapshot,
-		Endpoint:  caseEndpoint,
-		Client:    dl.Client,
-		Probe:     func(name string) (cases.Probe, error) { return probeInstance(mgr, tun, name) },
-		Configs:   func(name string) map[string]string { return configStamps(mgr, name) },
-		Common:    func() (cases.Env, cases.Known) { return commonProbe(mgr, tun) },
+		Folders:   folders,
+		Current: func(name string) (cases.InstanceIdentity, bool) {
+			i, err := mgr.Get(name)
+			if err != nil {
+				return cases.InstanceIdentity{}, false
+			}
+			key := i.DirectoryID()
+			return cases.InstanceIdentity{CreatedAt: i.CreatedAt, FolderID: key, Recovered: i.Adopted && broken[key]}, true
+		},
+		Dir:      filepath.Join(app.Base, "data", "cases"),
+		Ready:    app.StorageReady,
+		Redact:   red.Snapshot,
+		Endpoint: caseEndpoint,
+		Client:   dl.Client,
+		Probe:    func(name string) (cases.Probe, error) { return probeInstance(mgr, tun, name) },
+		Configs:  func(name string) map[string]string { return configStamps(mgr, name) },
+		Common:   func() (cases.Env, cases.Known) { return commonProbe(mgr, tun) },
 	}
 }
 
@@ -70,7 +85,7 @@ func probeInstance(mgr *inst.Manager, tun *tunnel.Manager, name string) (cases.P
 	set := i.SettingsSnapshot()
 	xmx, xms, _ := i.MemSnapshot()
 	major, _ := i.JavaSnapshot()
-	p := cases.Probe{CreatedAt: set.CreatedAt, Status: i.Status(), Report: diagnose(i), Lines: current, Events: events, Crash: crashExcerpt(i)}
+	p := cases.Probe{CreatedAt: set.CreatedAt, FolderID: i.DirectoryID(), Status: i.Status(), Report: diagnose(i), Lines: current, Events: events, Crash: crashExcerpt(i)}
 	p.Env = cases.Env{App: app.Version, OS: app.OSVersion(), Core: string(i.Core), Build: set.Build, MC: i.MC, Java: major, XmxMB: xmx, XmsMB: xms,
 		RAMMB: app.TotalRAMMB(), JVM: set.ExtraJVM}
 	if dir := modsDir(i); dir != "" {
@@ -473,7 +488,7 @@ func (c *cat) feedbackOps() {
 		},
 	})
 	c.reg.Register(&ops.Op{
-		Name: "feedback.list", Title: "查看反馈", Level: ops.HumanOnly, NoLog: true, Desc: "反馈 MineDeck 问题的草稿和提交过的，新的在前。",
+		Name: "feedback.list", Title: "查看反馈", Level: ops.HumanOnly, NoLog: true, Desc: "反馈草稿、已提交的反馈，以及原实例不在列表中时仍可撤回的故障报告。新的在前。",
 		Run: func(context.Context, ops.Caller, ops.Args) (any, error) { return c.Cases.Feedback(), nil },
 	})
 	c.reg.Register(&ops.Op{

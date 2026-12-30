@@ -35,6 +35,7 @@ export default {
   "progress.state.switched": "Switched to {host} (previous source was too slow)",
   "progress.state.downloadFailed": "Download failed",
   "progress.state.retrying": {"by":"count","one":"{host}: {reason} (retried {count} time)","other":"{host}: {reason} (retried {count} times)"},
+  "progress.state.retryingNoHost": {"by":"count","one":"{reason} (retried {count} time)","other":"{reason} (retried {count} times)"},
   "progress.state.network": "Open Online tab",
   "progress.state.warning": "Notice",
   "progress.state.warnings": {"by":"count","one":"{count} notice","other":"{count} notices"},

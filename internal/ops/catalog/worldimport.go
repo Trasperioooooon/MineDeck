@@ -12,6 +12,13 @@ import (
 	"minedeck/internal/worldimport"
 )
 
+type worldSessionKey struct{}
+
+// WithWorldSession 将地图上传的清理函数交给登录会话管理器。检测结果只属于上传时的那次登录。
+func WithWorldSession(ctx context.Context, watch func(string, func())) context.Context {
+	return context.WithValue(ctx, worldSessionKey{}, watch)
+}
+
 // worldScanLocalMsgFor 在 Linux 上提示填写路径，桌面版提示选择文件夹。
 func worldScanLocalMsgFor(goos string) string {
 	if goos == "linux" {
@@ -69,7 +76,14 @@ func (c *cat) worldOps() {
 			if _, err := os.Stat(p.File); err != nil {
 				return nil, ops.Errorf(404, "上传的文件不在了，请重新上传")
 			}
-			return w.ScanUploadCtx(ctx, owner(cl), p.File, p.Name)
+			key := owner(cl)
+			scan, err := w.ScanUploadCtx(ctx, key, p.File, p.Name)
+			if err == nil && cl.SessionID != "" {
+				if watch, _ := ctx.Value(worldSessionKey{}).(func(string, func())); watch != nil {
+					watch(cl.SessionID, func() { w.DiscardUploads(key) })
+				}
+			}
+			return scan, err
 		},
 	})
 

@@ -35,6 +35,7 @@ export default {
   "progress.state.switched": "Basculement vers {host} (source précédente trop lente)",
   "progress.state.downloadFailed": "Échec du téléchargement",
   "progress.state.retrying": {"by":"count","many":"{host} : {reason} ({count} nouvelles tentatives)","one":"{host} : {reason} ({count} nouvelle tentative)","other":"{host} : {reason} ({count} nouvelles tentatives)"},
+  "progress.state.retryingNoHost": {"by":"count","many":"{reason} ({count} nouvelles tentatives)","one":"{reason} ({count} nouvelle tentative)","other":"{reason} ({count} nouvelles tentatives)"},
   "progress.state.network": "Ouvrir l’onglet « En ligne »",
   "progress.state.warning": "Remarque",
   "progress.state.warnings": {"by":"count","many":"{count} remarques","one":"{count} remarque","other":"{count} remarques"},

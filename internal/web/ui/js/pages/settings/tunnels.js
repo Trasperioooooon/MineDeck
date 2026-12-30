@@ -22,6 +22,7 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
+import { tunnelAddr } from "../../parts/inst-util.js";
 
 const PLAT = { openfrp: "OpenFrp", natfrp: "樱花穿透", custom: "自建 frps" };
 const PFS = ["openfrp", "natfrp", "custom"];
@@ -137,9 +138,10 @@ function tierTagClass(ov) {
 function displayAddrOf(t) {
   if (t.credBroken) return "";
   if (t.running && !t.online) return ""; // 这次还没连上：上次的地址这时连不进来，不拿它充数
-  if (t.provider === "custom" && !t.online && t.lastError) return "";
+  if (t.provider !== "custom") return tunnelAddr(t);
+  if (!t.online && t.lastError) return "";
   if (t.publicAddr) return t.publicAddr;
-  if (t.provider === "custom" && t.serverAddr && t.remotePort) {
+  if (t.serverAddr && t.remotePort) {
     return hostPort(t.serverAddr, t.remotePort);
   }
   return "";
@@ -1006,10 +1008,9 @@ export function mount(ctx) {
       "data-a": "getkey",
       "data-tip": TIP.getKey,
       text: "去官网复制",
-      onclick: e => {
-        e.preventDefault();
-        host.openURL(links.getKey || FALLBACK_LINKS.natfrp.getKey);
-      },
+      href: host.externalURL(links.getKey || "") || FALLBACK_LINKS.natfrp.getKey,
+      target: "_blank",
+      rel: "noopener noreferrer",
     });
     const cancelRepBtn = rep
       ? h("button", {
@@ -1262,7 +1263,7 @@ export function mount(ctx) {
     const pend = st.runPending.get(t.id) || "";
     const bound = String(eff.boundInstance || "").trim();
     const addr = displayAddrOf(eff);
-    const showLast = !eff.running && !!eff.publicAddr && eff.provider !== "custom";
+    const showLast = !eff.running && !!addr && eff.provider !== "custom";
     const pill = tunState(eff);
     return {
       main: JSON.stringify([eff.name || "", eff.purpose || "", bound, eff.provider || "", eff.nodeName || "", eff.proxyId || "", eff.localPort || 0, !!eff.running, tunErrOf(eff)]),
@@ -1311,7 +1312,7 @@ export function mount(ctx) {
 
     // 中左格：公网地址 + 上次 + 复制
     const addr = displayAddrOf(eff);
-    const showLast = !eff.running && !!eff.publicAddr && eff.provider !== "custom";
+    const showLast = !eff.running && !!addr && eff.provider !== "custom";
     const cellAddr = h("div", { class: "stn-ra" });
     if (!addr) {
       cellAddr.append(h("span", { class: "stn-na", text: "—" }));
@@ -1889,16 +1890,46 @@ export function mount(ctx) {
     logScroll = attachVScroll({ wrap: termWrap, list: lgLogEl });
     backBtn.focus({ preventScroll: true });
 
-    stopLogStream = ctx.stream(`/api/tunnels/${encodeURIComponent(t.id)}/console`, data => {
+    const atBottom = () => lgLogEl.scrollTop + lgLogEl.clientHeight >= lgLogEl.scrollHeight - 6;
+    let restoreTop = null, stopSettle = null;
+    function cancelSettle() {
+      stopSettle?.();
+      stopSettle = null;
+    }
+    // 后端没有回放结束标记。按控制台的间隔判断空回放和短回放，避免后续实时日志跳回旧位置。
+    function waitForReplay() {
+      cancelSettle();
+      if (restoreTop !== null) {
+        stopSettle = ctx.timer(() => { restoreTop = stopSettle = null; }, 100);
+      }
+    }
+    const stop = ctx.stream(`/api/tunnels/${encodeURIComponent(t.id)}/console`, data => {
       if (!lgLogEl || st.lgId !== t.id) return;
       const line = typeof data === "string" ? data : (data && typeof data.line === "string" ? data.line : JSON.stringify(data));
       if (!line) return;
-      const atEnd = lgLogEl.scrollTop + lgLogEl.clientHeight >= lgLogEl.scrollHeight - 6;
+      const atEnd = atBottom();
       lgEmptyEl.hidden = true;
       lgLogEl.append(makeLogLine(line));
-      if (atEnd) lgLogEl.scrollTop = lgLogEl.scrollHeight;
+      if (restoreTop !== null) {
+        // 历史可能分批送达。滚动范围恢复前先跟到底部，用户主动向上滚动时停止恢复。
+        if (atEnd) lgLogEl.scrollTop = restoreTop;
+        if (!atEnd || !atBottom()) restoreTop = null;
+        waitForReplay();
+      } else if (atEnd) lgLogEl.scrollTop = lgLogEl.scrollHeight;
       logScroll.paint();
+    }, {
+      onOpen() {
+        // 每次连接都从头回放。等重连成功再清掉上一份，空回放也要恢复空状态。
+        if (!lgLogEl || st.lgId !== t.id) return;
+        if (!atBottom()) restoreTop = lgLogEl.scrollTop;
+        waitForReplay();
+        lgLogEl.replaceChildren();
+        lgEmptyEl.hidden = false;
+        logScroll.paint();
+      },
+      onError: cancelSettle, // 回放中途再次断开，留到下次连接时继续恢复阅读位置。
     });
+    stopLogStream = () => { cancelSettle(); stop(); };
   }
 
   function closeLog(silent = false) {

@@ -173,7 +173,7 @@ func (m *multiHash) check(r Request) error {
 		return msg.Errorf("download.sha256", msg.Args{"error": msg.Cause(ErrVerify)}, "%w：SHA-256 校验失败", ErrVerify)
 	}
 	if r.MD5 != "" && !eq(m.m5, r.MD5) {
-		return fmt.Errorf("%w：MD5 校验失败", ErrVerify)
+		return msg.Errorf("download.md5", msg.Args{"error": msg.Cause(ErrVerify)}, "%w：MD5 校验失败", ErrVerify)
 	}
 	return nil
 }
@@ -529,7 +529,11 @@ func sanitizeNetErr(err error) error {
 		m := msg.New("download.malformed", nil, "服务器给的跳转地址无效")
 		return &netReasonError{msg: m.Text, err: inner, message: m}
 	}
-	return &netReasonError{msg: text, err: inner}
+	m := msg.FromError(inner) // 停在重定向检查上时，原因是我们自己写的
+	if m != nil && m.Text != text {
+		m = nil
+	}
+	return &netReasonError{msg: text, err: inner, message: m}
 }
 
 // compactReason 一个源的失败原因，压成一行。
@@ -925,7 +929,10 @@ func fetchBytes(ctx context.Context, client *http.Client, urls []string, check f
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			lastErr = fmt.Errorf("%s: %w", shortURL(u), err)
+			// 来源前缀也带消息，内层的原因（解析失败等）才能按语言显示。
+			host, hostArg := displayHost(u)
+			m := msg.Sprintf("download.failure", msg.Args{"host": hostArg, "reason": msg.Cause(err)}, "%s: %s", host, err)
+			lastErr = msg.Wrapf(m, "%s: %w", host, err)
 		}
 	}
 	return nil, lastErr

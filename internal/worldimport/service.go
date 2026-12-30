@@ -188,6 +188,21 @@ func (s *Service) sweep() {
 	}
 }
 
+// DiscardUploads 登录失效时释放这次登录上传的地图。和手动放弃检测一样，已开始的任务仍可用到结束。
+func (s *Service) DiscardUploads(owner string) {
+	s.mu.Lock()
+	var ids []string
+	for id, r := range s.scans {
+		if r.Owner == owner && r.Source.Uploaded && !r.dropped {
+			ids = append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	for _, id := range ids {
+		s.Discard(owner, id)
+	}
+}
+
 // Discard 用户放弃这次检测：删掉结果和上传的文件。
 func (s *Service) Discard(owner, scanID string) {
 	s.mu.Lock()

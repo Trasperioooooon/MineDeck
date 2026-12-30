@@ -9,7 +9,7 @@
 import { configure } from "./core/api.js";
 import { appInfo, servers } from "./core/data.js";
 import { loadPacks, tr, useLanguage } from "./core/dom.js";
-import { env } from "./core/env.js";
+import { env, localOnlyHint } from "./core/env.js";
 import * as host from "./core/host.js";
 import { instant } from "./core/motion.js";
 import * as router from "./core/router.js";
@@ -24,7 +24,7 @@ import { askLeave, askLeaveUpload } from "./shell/guard.js";
 import { finishLogin, openLogin } from "./shell/login.js";
 import { mountScale } from "./shell/scale.js";
 import { mountSplash } from "./shell/splash.js";
-import { mountTitlebar } from "./shell/titlebar.js";
+import { labelTitlebar, mountTitlebar } from "./shell/titlebar.js";
 import { mountWallpaper, reloadWallpaper } from "./shell/wallpaper.js";
 
 if (window.__mdLanguage) {
@@ -44,6 +44,7 @@ function labelShell() {
   document.getElementById("dock").setAttribute("aria-label", tr("shell.mainNav", "主导航"));
   document.getElementById("wnav").setAttribute("aria-label", tr("shell.wizardNav", "向导操作"));
   document.getElementById("splash").setAttribute("aria-label", tr("shell.splash", "MineDeck 正在启动"));
+  labelTitlebar();
 }
 
 const CURRENT_TOS_VERSION = 2;
@@ -75,18 +76,19 @@ function refreshShared() {
 function afterLogin() {
   const info = refreshShared();
   // 旧页马上拆，新页等程序信息刷新完再装：平台（Linux 上藏掉选文件夹的键这类）、是不是本机都在里面，不能先照 Windows 画。
-  // 第一页还没装上时什么都不做：它正在装，装的时候带着刚拿到的登录（平台晚到的，各页订阅 appInfo 自己补上）。
+  // 正在换页时沿用用户选好的目标，装页前同样等待程序信息。
   // 最多等 APP_INFO_WAIT：等着的时候内容区是空的、刷新键也被路由拦着，程序信息迟迟不回（连接挂住）时到点照常装，晚到的同样由各页补上
   router.reload(Promise.race([info.catch(() => {}), new Promise(r => setTimeout(r, APP_INFO_WAIT))]));
 }
 
 configure({
   // 回了 401（局域网里没登录或会话过期）：弹局域网登录框
-  login: () => openLogin({ onSuccess: afterLogin }),
+  login: () => router.pauseStreamRetries(openLogin({ onSuccess: afterLogin })),
   // 在同一个标签页里粘贴了带令牌的地址。没开着登录框就是本来就登录着：页面好好的，不重装，填了一半的（向导）留着
   newToken: () => { if (!finishLogin()) refreshShared(); },
   // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）
   failedAfterLeave: e => { toastErr(tr("request.failed", "操作失败"), e); },
+  localOnlyHint,
 });
 // 窗口版里打开外链失败：经右上角报错提示报出来
 host.onOpenURLFailed(e => { toastErr(tr("request.openLinkFailed", "无法打开链接"), e); });
@@ -97,8 +99,22 @@ host.onDownloadDone(({ folder, error }) => {
 host.handOffLinks();
 host.guardDrops();
 // 关窗口、从托盘退出、按刷新键以前要问的：正看着的云服务器那一页有没保存的修改、在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
-const confirmLeave = async o => await cloud.confirmLeave(o) && router.confirmLeave(o);
-installCloseAsk({ confirmLeave, onStay: () => cloud.stay() });
+let windowAsk = null;
+let uploadFailures = 0;
+async function confirmLeave(options = {}) {
+  const before = uploadFailures;
+  // 两页的上传都要等到整窗离开才中断。询问另一页时上传失败，也要撤销这次关窗或刷新。
+  const watch = {
+    ...options, // 切换语言也走这里，需保留目标语言。
+    onAsk(box) { windowAsk = box; options.onAsk?.(box); },
+  };
+  try {
+    return await cloud.confirmLeave(watch) && await router.confirmLeave(watch) && before === uploadFailures;
+  } finally {
+    windowAsk = null;
+  }
+}
+const closeAsk = installCloseAsk({ confirmLeave, onStay: () => cloud.stay() });
 
 installTip();
 installHold();
@@ -113,11 +129,19 @@ if (env.isWindow) router.loadStyles(["parts/cloud-shell.css"]).catch(reportError
 // 引导页（包括同意协议以后的排除项那一页）还开着时也算没走完：那时主路由还没起，胶囊里的「管理云服务器…」会落空（12-19 Codex 审查）
 // 关窗以前要不要先来问：本机这一页在上传（路由报的）、框里那一页在上传或有没保存的修改（外壳报的），合起来告诉宿主
 const held = { page: false, frame: false };
-const tellHeld = (which, on) => { held[which] = on; host.reportHeld(held.page || held.frame); };
+const tellHeld = (which, on, stay) => {
+  held[which] = on;
+  host.reportHeld(held.page || held.frame, stay);
+  if (stay) {
+    uploadFailures++;
+    windowAsk?.api.close();
+    closeAsk.cancel();
+  }
+};
 const cloud = mountCloudShell({
   pages,
   needsWelcome: () => welcomeActive || needsWelcome(appInfo.value),
-  onHeld: on => tellHeld("frame", on),
+  onHeld: (on, stay) => tellHeld("frame", on, stay),
 });
 mountTitlebar(document.getElementById("titlebar"), {
   // 云服务器那一页有要问的时不在这里问：宿主也知道（tellHeld），关窗的消息一到它就来问，由那一次一起问全。这里先问的话，框还在，宿主来的时候又要问一遍
@@ -154,6 +178,7 @@ function startApp() {
 
   router.start({
     el: pages,
+    onStreamRetry: () => toast(tr("request.streamRetry", "无法获取实时日志，正在自动重试"), { pinned: true, warn: true }),
     // 阶段 3 到 6 并行开发：各阶段的路由和旧地址只加在自己的分区里（docs/计划/2026-11-30-v3.3.0-阶段3到6并行约定.md 第四节）
     routes: [
       { path: "/", page: () => import("./pages/home/index.js") },
@@ -219,11 +244,12 @@ function startApp() {
     shell,
     ask: askLeave,
     askStop: askLeaveUpload,
-    onRunning: on => tellHeld("page", on),
-    // 看着云服务器时整页刷新，框也跟着没了。只有焦点在标题栏、菜单上时按键才到这里，焦点在框里的由里面那一页自己拦
+    onRunning: (on, stay) => tellHeld("page", on, stay),
+    // 看着云服务器时整页刷新，框也跟着没了。两边的刷新键统一在外层询问。
     elsewhere: {
       held: () => cloud.held(),
-      asking: () => cloud.asking(),
+      asking: () => cloud.asking() || closeAsk.asking(),
+      reveal: markWindowDialog,
       confirm: () => confirmLeave({ onAsk: markWindowDialog }).then(ok => { if (!ok) cloud.stay(); return ok; }),
     },
   });

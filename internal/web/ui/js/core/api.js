@@ -67,6 +67,7 @@ const authMeta = {
   https: false,
   listenMode: "",
   headless: false,
+  passwordLogin: undefined,
   remoteAdmin: false,
   canManage: false,
   weakPassword: false,
@@ -95,6 +96,7 @@ export function syncAuthMeta(obj) {
   }
   if ("https" in obj) authMeta.https = !!obj.https;
   if ("listenMode" in obj) authMeta.listenMode = String(obj.listenMode || "");
+  if ("passwordLogin" in obj) authMeta.passwordLogin = typeof obj.passwordLogin === "boolean" ? obj.passwordLogin : undefined;
   if ("headless" in obj) {
     authMeta.headless = !!obj.headless;
     try {
@@ -120,12 +122,14 @@ export function markLoggedIn() {
 
 /**
  * main.js 交进来的回调。
+ *   localOnlyHint(raw, hint) 调整嵌入页 403 的访问方式说明，原文仍在 raw 和 message。
  *   login()                  回了 401（局域网里没登录或会话过期），弹登录框。登录以前发出去的不调，见 markLoggedIn。
  *   newToken()               页面开着的时候从地址里拿到了令牌：照登录成功往下走，登录框开着就关掉。
  *   failedAfterLeave(err)    页面已经离开了、写请求（保存这类）才回来说失败：调用的地方已经拿到「已离开」，用户看不到，
  *                            要在别处报出来（右上角的报错提示）。401 不走这里，走 login。
  */
 export function configure(o = {}) {
+  if (o.localOnlyHint) hooks.localOnlyHint = o.localOnlyHint;
   if (o.login) hooks.login = o.login;
   if (o.newToken) hooks.newToken = o.newToken;
   if (o.failedAfterLeave) hooks.failedAfterLeave = o.failedAfterLeave;
@@ -134,7 +138,7 @@ export function configure(o = {}) {
 /**
  * 请求失败时抛的报错，只有这一种。
  * message 和 raw 是原文（后端的 error，或者浏览器给的那句），一个字不删，进「详情」和「复制报错信息」；
- * hint 是后端另给的一句给人看的话（可能为空）；status 是 HTTP 状态码，请求根本没发出去时是 0（这时 offline 为 true）；
+ * hint 是供显示的提示（可能为空），嵌入页可调整访问方式的说法。status 是 HTTP 状态码，请求根本没发出去时是 0（这时 offline 为 true）；
  * fields 是后端在 ok、error、hint 以外另带的字段（portBusy、alreadyOnPlatform 这类）；needLogin：回的是 401。
  */
 export class ApiError extends Error {
@@ -142,7 +146,7 @@ export class ApiError extends Error {
     super(raw);
     this.name = "ApiError";
     this.raw = raw;
-    this.hint = hint;
+    this.hint = status === 403 && hooks.localOnlyHint ? hooks.localOnlyHint(raw, hint) : hint;
     this.status = status;
     this.fields = fields;
     this.errorMsg = fields?.errorMsg;
@@ -227,10 +231,10 @@ async function readBody(status, json, full, sentAt) {
     bad = e;
   }
   if (status === 401) {
-    // Linux 无界面版的 401 带 headless: true（还没登录拿不到 /api/app），先记下，登录框才说「在服务器终端执行 minedeck passwd」。
+    // 仅在当前页面保留本次回答的密码登录选项，旧后端没有这一项。
     // 认得出是 MineDeck 自己回的 401（ok: false、error 是原文）就照这一次的记，Windows 的不带、记成 false：同一个地址先连过 Linux、
     // 后来换成 Windows 主机时，Linux 那次记下的要清掉。认不出的（前面的反代自己回的）不动
-    if (j && typeof j === "object" && j.ok === false && typeof j.error === "string") syncAuthMeta({ headless: j.headless === true });
+    if (j && typeof j === "object" && j.ok === false && typeof j.error === "string") syncAuthMeta({ headless: j.headless === true, passwordLogin: j.passwordLogin });
     if (sentAt === logins) hooks.login();
     const { ok, error, hint, ...fields } = j && typeof j === "object" ? j : {};
     throw new ApiError({ raw: error || tr("request.loginRequired", "需要登录"), hint: typeof hint === "string" ? hint : "", status, fields, needLogin: true });

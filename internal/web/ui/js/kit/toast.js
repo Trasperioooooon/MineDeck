@@ -37,8 +37,14 @@ const LEGACY_TRACES = [
 const ERR_OFFLINE = /^(?:Failed to fetch|NetworkError when attempting to fetch resource|Load failed)\b/i;
 const LEGACY_FALLBACKS = new Set(["未知错误", "导入失败", "上传失败", "添加失败", "登录失败"]);
 
+// 外语界面里，前端自己生成的原因已经是译文。拉丁字母约为汉字的一半宽，上限取两倍，占的行数才相近。
+// 后端的报错仍以中文原文判断，不受影响。
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const foreign = () => !!language && language.lang !== "zh-CN";
+
 function canSummarize(say, err) {
-  if (!say || [...say].length > ERR_INLINE_MAX || /[\r\n]/.test(say)) return false;
+  const max = foreign() && !CJK.test(say) ? ERR_INLINE_MAX * 2 : ERR_INLINE_MAX;
+  if (!say || [...say].length > max || /[\r\n]/.test(say)) return false;
   if (typeof err?.safeSummary === "boolean") return err.safeSummary;
   return /[\u3400-\u9fff]/.test(say) && !LEGACY_FALLBACKS.has(say) && !LEGACY_TRACES.some(re => re.test(say));
 }
@@ -60,9 +66,10 @@ export function errSummary(what, err) {
     text = tr("toast.offline", "{what}：连不上 MineDeck", { what });
   } else if (canSummarize(say, err)) {
     // 展示资格和原有标点按原文判断，不从译文推断状态。详情与复制仍用 raw。
-    const reason = msgText(hint ? err?.hintMsg : err?.errorMsg, say);
-    if (reason === what || ((!language || language.lang === "zh-CN") && say.startsWith(what))) text = reason;
-    else text = say.includes("：")
+    const own = hint && !err.hintMsg && canSummarize(msg) ? language?.fixedText(err.errorMsg) : "";
+    const reason = own || msgText(hint ? err?.hintMsg : err?.errorMsg, say);
+    if (reason === what || (!foreign() && say.startsWith(what))) text = reason;
+    else text = (own ? msg : say).includes("：")
       ? tr("toast.sentences", "{what}。{reason}", { what, reason })
       : tr("toast.reason", "{what}：{reason}", { what, reason });
   }
@@ -197,6 +204,7 @@ function removeWithFlip(item) {
  * 弹出一条右上角提示。
  * opts：
  *   err       是否为报错提示（true 时带「详情」与关闭键，停留 20 秒）
+ *   warn      没有错误原文的警告，使用警告图标和 alert 角色，不加详情键
  *   raw       报错原文（默认同 msg）
  *   actions   按钮数组 [{ label, aria?, close?, onClick }]
  *   duration  覆盖停留毫秒数（不传按普通 3500 / 报错与带按钮 20000）
@@ -206,6 +214,7 @@ function removeWithFlip(item) {
 export function toast(msg, opts = {}) {
   if (isLeft(msg)) return null;
   const { err = false, raw = undefined, actions = [], duration = 0, pinned = false } = opts;
+  const warn = err || opts.warn;
   const linger = !!(err || actions.length > 0);
   const text = String(msg ?? "");
   const detailText = raw === undefined ? text : String(raw);
@@ -303,11 +312,11 @@ export function toast(msg, opts = {}) {
     : null;
 
   const el = h("div", {
-    class: "k-toast" + (reduced() ? "" : " is-enter") + (err ? " is-err" : ""),
-    role: err ? "alert" : "status",
+    class: "k-toast" + (reduced() ? "" : " is-enter") + (warn ? " is-err" : ""),
+    role: warn ? "alert" : "status",
     "data-tip": err ? tr("toast.inspect", "点击查看详情") : (linger ? undefined : tr("toast.dismiss", "点击关闭")),
   },
-    h("span", { class: "k-toast-ico", html: icon(err ? "warn" : "check") }),
+    h("span", { class: "k-toast-ico", html: icon(warn ? "warn" : "check") }),
     h("span", { class: "k-toast-msg", "data-source": tr("shell.local", "本机："), text }),
     linger
       ? h("button", {

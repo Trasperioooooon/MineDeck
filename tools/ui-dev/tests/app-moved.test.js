@@ -51,8 +51,16 @@ module.exports = {
     await page.fill("#mp-name", orig); // 第二次防抖到了，第一次还没回来
     await t.until(() => puts.length === 2, "改回原样后应补发");
     t.eq(puts[1].body, { name: orig }, "补发的是改回去的名称");
-    release();
-    await t.until(async () => draftOf(t).name === orig, "后端存着的应是改回去的名称");
+    // 后端存着的名称此前一直是原样，单看名称分不出补发的有没有存上，因此同时核对后端记下的序号。
+    // 补发的存上以后再放行第一次，它才是晚到的旧请求；等它的响应回来、页面处理完，再核对结果
+    await t.until(() => t.mock.state.toolbox.draftSeq[puts[1].client]?.name === +puts[1].seq && draftOf(t).name === orig, "后端存着的应是改回去的名称");
+    const [late] = await Promise.all([
+      page.waitForResponse(r => r.request().headers()["x-draft-seq"] === puts[0].seq),
+      release(),
+    ]);
+    t.ok(late.ok(), "放行的第一次应送达后端");
+    await late.finished();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     t.eq(await page.inputValue("#mp-name"), orig, "表单上的名称没被在途的旧响应改回");
     t.eq(draftOf(t).name, orig, "晚到的旧序号请求不能把新值改回");
   },
@@ -119,7 +127,7 @@ module.exports = {
 
   // ===== 隧道行的报错与凭据（旧 L775；另补部分覆盖 L2474 的差口）=====
 
-  "隧道行：凭据解不开时显示原因、不拿上次的公网地址充数且启动键拦下；停着报过错的隧道显示本次错误与上次地址；别的隧道不受影响": async t => {
+  "隧道行：凭据解不开时显示原因、不拿上次的公网地址充数且启动键拦下；连接失败的隧道显示本次错误并隐藏上次地址；别的隧道不受影响": async t => {
     // t1 解绑服务器、停着，好让行尾的启停键出来；credBroken 让它的凭据解不开
     await t.state({ credBroken: "t1", tunnel: { id: "t1", running: false, boundInstance: "" } });
     let page = await t.open("#/settings/tunnels");
@@ -132,7 +140,7 @@ module.exports = {
     const t2 = await rowText("t2");
     t.ok(!t2.includes("凭据无法解密"), "别的隧道不受影响：" + t2);
 
-    // 停着、报过错、又有上次公网地址的平台隧道：错误与「上次」地址都要显示（部分覆盖 L2474 的差口）
+    // 连接失败时仍保留失败原因，不提供上次的地址。正常停止且没有报错的隧道仍有地址。
     await t.state({ credBroken: "", tunnel: { id: "t1", lastError: "login to the server failed: dial tcp: i/o timeout" } });
     page = await t.open("#/settings/tunnels");
     await page.waitForSelector(".stn-row[data-t]");
@@ -140,8 +148,8 @@ module.exports = {
     t.ok(r1.includes("连接失败"), "停着报过错的隧道应显示连接失败胶囊：" + r1);
     const pillTip = await page.locator('.stn-row[data-t="t1"] .stn-pill').getAttribute("data-tip");
     t.ok((pillTip || "").includes("i/o timeout"), "胶囊悬停应带本次错误的原文：" + pillTip);
-    t.ok(r1.includes("cn-sz-bgp-1.openfrp.top:23456") && r1.includes("上次"), "停着时仍显示上次的公网地址并标「上次」：" + r1);
-    t.ok(await page.locator('.stn-row[data-t="t1"] [data-a="copy"]').isVisible(), "上次地址应可复制");
+    t.ok(!r1.includes("openfrp.top") && !r1.includes("上次"), "连接失败时隐藏旧地址和标记：" + r1);
+    t.eq(await page.locator('.stn-row[data-t="t1"] [data-a="copy"]').count(), 0, "不给复制已失效的地址");
   },
 
   // ===== 外观（旧 L492）=====
@@ -220,14 +228,15 @@ module.exports = {
     await t.until(() => sw.isVisible(), "应找到局域网助手开关");
     // 开关先画出来、设置后读回，读回之前是关着的样子
     await t.until(async () => (await sw.getAttribute("aria-checked")) === "true", "初始应是开着的（asst.lan=true）");
+    // puts 在浏览器发出请求时就记录，后端随后才处理：等后端状态变过来再继续，不能紧接着读取
     await sw.click();
     await t.until(() => puts.length === 1, "关掉应即时发请求");
     t.eq(puts[0], { lan: false }, "关掉传 lan: false");
-    t.eq(t.mock.state.asst.lan, false, "后端应记成关着");
+    await t.until(() => t.mock.state.asst.lan === false, "后端应记成关着");
     await sw.click();
     await t.until(() => puts.length === 2, "打开应即时发请求");
     t.eq(puts[1], { lan: true }, "打开传 lan: true");
-    t.eq(t.mock.state.asst.lan, true, "后端应记成开着");
+    await t.until(() => t.mock.state.asst.lan === true, "后端应记成开着");
   },
 
   // ===== 设置 → AI 的 MCP 令牌（部分覆盖 L2226 的差口；迁移到「外部 AI 工具」子页）=====

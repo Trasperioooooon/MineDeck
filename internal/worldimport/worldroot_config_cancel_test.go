@@ -412,3 +412,48 @@ func TestEveryStrictStagingReadFailureStopsBeforeMovingWorlds(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscardUploadsByOwner(t *testing.T) {
+	e := newEnv(t, "")
+	if err := os.MkdirAll(UploadDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(mkZip(t, map[string]string{"world/level.dat": rawNBT(8)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(UploadDir(), "map.upload")
+	if err := os.WriteFile(file, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	scan, err := e.s.ScanUpload(me, file, "map.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := e.s.ScanUpload("other", file, "map.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.s.getScan(me, scan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s.mu.Lock()
+	r.pins++
+	e.s.mu.Unlock()
+	e.s.DiscardUploads(me)
+	if _, err := e.s.getScan(me, scan.ID); err == nil {
+		t.Fatal("失效的检测仍可用")
+	}
+	if _, err := e.s.getScan("other", other.ID); err != nil {
+		t.Fatal("影响了其他登录的扫描结果")
+	}
+	e.s.DiscardUploads("other")
+	if !exists(file) {
+		t.Fatal("任务仍在使用的文件被删除")
+	}
+	e.s.unpin(r)
+	if exists(file) {
+		t.Fatal("任务结束后没有清理")
+	}
+}

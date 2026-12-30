@@ -8,6 +8,9 @@ import { env, SHARED } from "../core/env.js";
 import * as host from "../core/host.js";
 import { icon } from "../lib/icons.js";
 
+/** 窗口三键的读屏名称和悬停提示。引导页换语言不刷新整页，换完由 main.js 再调一次。没有三键时什么都不做。 */
+export let labelTitlebar = () => {};
+
 export function mountTitlebar(bar, { beforeClose, afterLogo } = {}) {
   if (env.isEmbed) {
     // 连高度一起让掉：--h-titlebar 归零，弹窗遮罩、提示这些「从标题栏下面盖起」的层就从框的顶边盖起
@@ -36,15 +39,23 @@ export function mountTitlebar(bar, { beforeClose, afterLogo } = {}) {
   if (!env.isWindow) return;
 
   // 三键不进 Tab 的顺序（同 Windows 程序的标题栏；键盘关窗有 Alt+F4），读屏名称照样有
-  const key = (cls, label, ic, onclick) => h("button", { type: "button", class: "tb-wc " + cls, tabindex: "-1", "aria-label": label, "data-tip": label, html: icon(ic), onclick });
-  const max = key("tb-max", tr("shell.maximize", "最大化"), "winMax", () => { host.winMaxToggle(); });
+  const key = (cls, ic, onclick) => h("button", { type: "button", class: "tb-wc " + cls, tabindex: "-1", html: icon(ic), onclick });
+  const min = key("tb-min", "winMin", () => { host.winMin(); });
+  const max = key("tb-max", "winMax", () => { host.winMaxToggle(); });
+  const close = key("tb-close", "winClose", () => onClose());
   let maximized = false;
+  labelTitlebar = () => {
+    const name = (btn, label, tip = label) => { btn.setAttribute("aria-label", label); btn.dataset.tip = tip; };
+    name(min, tr("shell.minimize", "最小化"));
+    if (maximized) name(max, tr("shell.restore", "还原"));
+    else name(max, tr("shell.maximize", "最大化"), tr("shell.maximizeTip", "最大化"));
+    name(close, tr("shell.close", "关闭"));
+  };
+  labelTitlebar();
   const show = on => {
     if (on === maximized) return;
     maximized = on;
-    const label = on ? tr("shell.restore", "还原") : tr("shell.maximizeTip", "最大化");
-    max.setAttribute("aria-label", label);
-    max.dataset.tip = label;
+    labelTitlebar();
     max.innerHTML = icon(on ? "winRestore" : "winMax");
   };
   // 拖窗口边框时 resize 一秒几十次：同时只问宿主一次，问的期间又变了就问完再补一次，免得晚到的旧结果把图标刷反
@@ -81,10 +92,7 @@ export function mountTitlebar(bar, { beforeClose, afterLogo } = {}) {
   };
   bar.append(
     h("span", { class: "tb-sp" }),
-    h("div", { class: "tb-win" },
-      key("tb-min", tr("shell.minimize", "最小化"), "winMin", () => { host.winMin(); }),
-      max,
-      key("tb-close", tr("shell.close", "关闭"), "winClose", onClose)),
+    h("div", { class: "tb-win" }, min, max, close),
   );
   // 最大化、还原以后（点了键、双击了标题栏、Win+↑ 这类系统操作）窗口大小会变，跟着换图标
   addEventListener("resize", paintMax);

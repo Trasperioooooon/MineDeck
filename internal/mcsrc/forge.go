@@ -12,6 +12,7 @@ import (
 	"minedeck/internal/app"
 	"minedeck/internal/dl"
 	"minedeck/internal/errhint"
+	"minedeck/internal/msg"
 )
 
 const (
@@ -111,7 +112,7 @@ func ForgeMCVersions(ctx context.Context) ([]string, error) {
 	if len(ids) == 0 {
 		promos := forgePromos(ctx)
 		if len(promos) == 0 {
-			return nil, errhint.WrapMessage(fmt.Errorf("无法获取 Forge 支持版本列表（镜像与官方源均失败）"), mcsrcFetchHint())
+			return nil, errhint.WrapMessage(msg.Errorf("versions.forgeVersions", nil, "无法获取 Forge 支持版本列表（镜像与官方源均失败）"), mcsrcFetchHint())
 		}
 		seen := map[string]bool{}
 		for k := range promos {
@@ -147,7 +148,7 @@ func ForgeBuilds(ctx context.Context, mc string) ([]BuildInfo, error) {
 		if err == nil {
 			err = merr
 		}
-		return nil, errhint.WrapMessage(fmt.Errorf("获取 Forge 构建列表失败: %w", err), mcsrcFetchHint())
+		return nil, errhint.WrapMessage(buildListError("Forge", err), mcsrcFetchHint())
 	}
 	// 不靠文件里的先后：各个 Minecraft 版本排法不一样（1.12.2 是旧的在前，1.16.5 不是），按构建号的数字排、新的在前
 	sort.SliceStable(vers, func(a, b int) bool { return forgeBuildNewer(vers[a], vers[b]) })
@@ -177,7 +178,7 @@ func DefaultLoaderBuild(ctx context.Context, core Core, mc string) (id string, r
 	}
 	id, recommended, ok := pickDefaultBuild(builds)
 	if !ok {
-		return "", false, nil, fmt.Errorf("没有查到 Minecraft %s 可用的 %s 构建", mc, core)
+		return "", false, nil, msg.Errorf("versions.noLoader", msg.Args{"version": msg.ID(mc), "core": msg.ID(core)}, "没有查到 Minecraft %s 可用的 %s 构建", mc, core)
 	}
 	return id, recommended, neoPaths, nil
 }
@@ -231,7 +232,7 @@ func cmpDigits(a, b string) int {
 
 func forgeBuildList(ctx context.Context, mc string) ([]forgeBuild, error) {
 	if app.OfficialOnly() {
-		return nil, fmt.Errorf("已配置仅官方源")
+		return nil, msg.Errorf("versions.officialOnly", nil, "已配置仅官方源")
 	}
 	var builds []forgeBuild
 	err := dl.FetchJSON(ctx, []string{forgeBMCL + "/minecraft/" + url.PathEscape(mc)}, &builds)
