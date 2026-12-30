@@ -116,6 +116,7 @@ export default {
   "versions.fabricInstaller": "Version des Fabric-Installers konnte nicht abgerufen werden: {error}",
   "versions.fabricEmpty": "Die Versionsliste des Fabric-Installers ist leer",
   "versions.hybridPath": "Mohist und Taiyitist (ehemals Banner) unterstützen keine Pfade mit Nicht-ASCII-Zeichen. Lege für den Speicherordner einen reinen ASCII-Pfad fest (z. B. Buchstaben A–Z und Ziffern 0–9, ohne Umlaute). Aktueller Zielpfad: {path}",
+  "download.partGone": "Die temporäre Datei ist nach Abschluss des Downloads verschwunden. Sie wurde möglicherweise von einem anderen Programm gelöscht, verschoben oder unter Quarantäne gestellt. Prüfe den Zielordner und versuche es erneut.",
   "download.hash": "Prüfsummenprüfung fehlgeschlagen",
   "download.tooMany": "Zu viele Weiterleitungen",
   "download.redirect": "Download gestoppt: Die Weiterleitungsadresse enthält Zugangsdaten",

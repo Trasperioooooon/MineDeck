@@ -14,6 +14,7 @@ import (
 
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/errhint"
+	"minedeck/internal/msg"
 )
 
 type closeBody struct {
@@ -60,6 +61,18 @@ func TestDownloadedPartDisappears(t *testing.T) {
 			err := Fetch(t.Context(), Request{URLs: []string{"https://one.example/file", "https://two.example/file"}, Dest: dst, SHA256: hex.EncodeToString(sum[:]), Client: hc}, nil)
 			if err == nil || !strings.Contains(errhint.FromError(err), "临时文件") || !errors.Is(err, os.ErrNotExist) || n != 1 {
 				t.Fatalf("应保留系统错误并停止换源，尝试 %d 次，错误 %v", n, err)
+			}
+			if !errors.Is(err, ErrPartGone) {
+				t.Fatal("调用方应能识别临时文件消失")
+			}
+			// 安装任务把下载错误嵌入上层消息，提示则沿错误链单独读取。
+			outer := msg.Errorf("test.install", msg.Args{"error": msg.Cause(err)}, "安装失败：%w", err)
+			cause, _ := msg.FromError(outer).Args["error"].(*msg.Message)
+			hint := errhint.MessageFor(outer, errhint.FromError(outer))
+			for key, m := range map[string]*msg.Message{"errorMsg": cause, "hintMsg": hint} {
+				if m == nil || m.ID != "download.partGone" || m.Text != ErrPartGone.Error() {
+					t.Errorf("%s 应保留 download.partGone，实际 %#v", key, m)
+				}
 			}
 			if data, err := os.ReadFile(dst); err != nil || string(data) != "old" {
 				t.Fatal("原文件不应被替换")

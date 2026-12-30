@@ -116,6 +116,7 @@ export default {
   "versions.fabricInstaller": "Fabric 설치 프로그램 버전을 가져오지 못했습니다: {error}",
   "versions.fabricEmpty": "Fabric 설치 프로그램 버전 목록이 비어 있습니다",
   "versions.hybridPath": "Mohist 및 Taiyitist(구 Banner)는 ASCII 이외의 문자가 포함된 경로와 호환되지 않습니다. 저장 폴더를 영문자·숫자 등 ASCII 문자만 포함된 경로로 변경해 주십시오(현재 생성 경로: {path})",
+  "download.partGone": "다운로드 완료 후 임시 파일이 사라졌습니다. 다른 프로그램에 의해 삭제, 이동 또는 격리되었을 수 있습니다. 대상 폴더를 확인한 뒤 다시 시도하십시오.",
   "download.hash": "해시 검증에 실패했습니다",
   "download.tooMany": "리디렉션 횟수가 너무 많습니다",
   "download.redirect": "리디렉션 주소에 계정 정보가 포함되어 다운로드를 중지했습니다",

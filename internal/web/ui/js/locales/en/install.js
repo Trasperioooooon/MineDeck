@@ -116,6 +116,7 @@ export default {
   "versions.fabricInstaller": "Failed to fetch the Fabric installer version: {error}",
   "versions.fabricEmpty": "Fabric installer version list is empty",
   "versions.hybridPath": "Mohist and Taiyitist (formerly Banner) don’t support non-ASCII paths. Set the storage folder to a path using ASCII characters only (such as A–Z and 0–9). Current target: {path}",
+  "download.partGone": "The temporary file disappeared after the download completed. It may have been deleted, moved, or quarantined by another program. Check the destination folder and try again.",
   "download.hash": "Checksum verification failed",
   "download.tooMany": "Too many redirects",
   "download.redirect": "Download stopped: redirect URL contains credentials",

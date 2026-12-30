@@ -116,6 +116,7 @@ export default {
   "versions.fabricInstaller": "Fabric インストーラーのバージョンを取得できませんでした：{error}",
   "versions.fabricEmpty": "Fabric インストーラーのバージョン一覧が空です",
   "versions.hybridPath": "Mohist および Taiyitist（旧 Banner）は非 ASCII パスに対応していません。保存先フォルダーを半角英数字など ASCII 文字のみのパスに変更してください（現在の作成先：{path}）",
+  "download.partGone": "ダウンロード完了後に一時ファイルが消失しました。別のプログラムによって削除、移動、または隔離された可能性があります。保存先フォルダーを確認してから再試行してください。",
   "download.hash": "ハッシュの検証に失敗しました",
   "download.tooMany": "リダイレクトが多すぎます",
   "download.redirect": "リダイレクト先 URL に認証情報が含まれているため、ダウンロードを停止しました",

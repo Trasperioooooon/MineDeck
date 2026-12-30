@@ -116,6 +116,7 @@ export default {
   "versions.fabricInstaller": "Impossible de récupérer la version de l’installateur Fabric : {error}",
   "versions.fabricEmpty": "La liste des versions de l’installateur Fabric est vide",
   "versions.hybridPath": "Mohist et Taiyitist (ex-Banner) ne sont pas compatibles avec les chemins contenant des caractères non-ASCII. Définissez le dossier de stockage sur un chemin composé uniquement de caractères ASCII (lettres A–Z sans accent, chiffres, etc.). Emplacement prévu : {path}",
+  "download.partGone": "Le fichier temporaire a disparu une fois le téléchargement terminé. Il a peut-être été supprimé, déplacé ou mis en quarantaine par un autre programme. Vérifiez le dossier de destination et réessayez.",
   "download.hash": "Échec de la vérification de la somme de contrôle",
   "download.tooMany": "Trop de redirections",
   "download.redirect": "Téléchargement arrêté : l’adresse de redirection contient des identifiants",

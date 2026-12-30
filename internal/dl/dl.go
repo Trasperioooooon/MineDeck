@@ -42,7 +42,7 @@ func userAgentFor(goos string) string {
 }
 
 // ErrPartGone 文件完整写入后，在重新打开校验或发布之前消失。原因可能是隔离，也可能是被移动或删除。
-var ErrPartGone = errors.New("下载完成后临时文件已消失，可能已被其他程序删除、移动或隔离，请检查目标文件夹后重试")
+var ErrPartGone = msg.Errorf("download.partGone", nil, "下载完成后临时文件已消失，可能已被其他程序删除、移动或隔离，请检查目标文件夹后重试")
 
 func missingPart(part string, err error) error {
 	if !errors.Is(err, os.ErrNotExist) {
@@ -55,7 +55,9 @@ func missingPart(part string, err error) error {
 	if dir, e := os.Stat(filepath.Dir(part)); e != nil || !dir.IsDir() {
 		return err
 	}
-	return errhint.Wrap(fmt.Errorf("%w：%w", ErrPartGone, err), ErrPartGone.Error())
+	// 详情保留系统错误，外层任务和提示只使用同一条可翻译的消息。
+	m := msg.FromError(ErrPartGone)
+	return errhint.WrapMessage(msg.Wrapf(m, "%w：%w", ErrPartGone, err), m)
 }
 
 // ErrVerify 下载的内容没有通过哈希校验。和「下载不下来」不同：地址本身没坏，
