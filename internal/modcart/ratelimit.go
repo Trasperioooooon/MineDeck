@@ -4,23 +4,18 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
 // ---- Modrinth 的限流（#45）----
 //
-// Modrinth 每个 IP 每分钟给 300 个请求，响应头里写着：X-Ratelimit-Limit（300）、X-Ratelimit-Remaining（这一分钟还剩几个）、
-// X-Ratelimit-Reset（还有几秒到下一分钟）。待装清单放到 200 项以后，一次没有缓存的前置检查就要三百多个请求，超过一分钟的额度，
-// 原来撞上 429 等 1.5 秒再试一次就报错，人看到的是「Modrinth 暂时不可用」。现在：
-//   - 每个响应都记下这个主机这一分钟还剩几个、几秒后重置；还剩的不多于 rateReserve 个（同时在路上的请求可能还会用掉几个）时，
-//     新请求等到重置再发；发出去之前先在本地减一，几个并发的请求不会一起冲过线；
-//   - 还是撞上 429 时，按 X-Ratelimit-Reset（没有就看 Retry-After）等到重置再试，最多 rateRetries 次；
-//   - 要等的时间超过调用方给的时限时不干等，直接报告额度和等待时间（rateErr）；
-//   - 要等的时候告诉调用方（WithWaitNotice：安装任务在日志里写一句），界面上的前置检查只是慢一些。
-// 响应头里没有这几项的主机（比如镜像站不给）不排队，撞上 429 时照旧等一会儿再试一次。
+// 官方接口的额度持续恢复。Reset 是恢复全部额度所需的秒数，不必等到全部恢复才发下一条。
+// 只在余量低时按每分钟的限额分散请求。镜像的限流策略未知，仍然按原有固定窗口排队。
+// 真正收到 429 时遵守服务器的等待要求，超过调用方期限则及时返回。
 
-// rateReserve 还剩几个时就停下来等重置：同时在路上的请求最多 workers 个（closure.go），再留一个余量。
+// rateReserve 还剩几个时开始排队：同时在路上的请求最多 workers 个（closure.go），再留一个余量。
 const rateReserve = workers + 2
 
 // rateRetries 撞上 429 以后最多再等几回。
@@ -30,11 +25,14 @@ const rateRetries = 5
 const rateMaxWait = 65 * time.Second
 
 type hostRate struct {
-	known     bool      // 收到过带限流头的响应
-	limit     int       // 当前窗口的请求上限，响应未给出时为 0
-	remaining int       // 这一分钟还剩几个（本地发出去时先减一）
-	resetAt   time.Time // 按发出时刻推算，只用来分辨响应说的是哪个窗口
-	openAt    time.Time // 按收到时刻推算，等到这一刻再发
+	known        bool
+	limit        int
+	remaining    int           // 已扣除本机发出的请求
+	resetAt      time.Time     // 按发出时间估算，用于排除迟到响应
+	openAt       time.Time     // 按收到时间估算的完整恢复时间
+	next         time.Time     // 低余量时，所有调用方共用的下一次发送时间
+	interval     time.Duration // 只在官方接口按速率等待时非零
+	blockedUntil time.Time     // 429 后允许重试的时刻，用来识别此前发出的迟到响应
 }
 
 type rateGate struct {
@@ -62,9 +60,9 @@ func rateErr(d time.Duration, reason string) error {
 	return errorf(502, "%s，这次要查的太多，还要等 %d 秒；稍后再试", reason, int(d.Seconds()+0.999))
 }
 
-// waitUntil 等到 until（限流重置的那一刻），ctx 先到期时不等、直接报 rateErr（取消的原样返回）。
+// waitUntil 等到允许再次查询的时刻，ctx 先到期时不等、直接报 rateErr（取消的原样返回）。
 // 按「等到哪一刻」而不是「等多久」：几个并发的请求一起等同一次重置时，谁先醒都不会把别人的等待拉长。
-func (s *Service) waitUntil(ctx context.Context, until time.Time, limit int) error {
+func (s *Service) waitUntil(ctx context.Context, until time.Time, limit int, pacing bool) error {
 	if ctx.Err() == context.Canceled {
 		return ctx.Err()
 	}
@@ -79,7 +77,10 @@ func (s *Service) waitUntil(ctx context.Context, until time.Time, limit int) err
 	if dl, ok := ctx.Deadline(); ok && until.After(dl) {
 		return rateErr(d, reason)
 	}
-	notifyWait(ctx, d, reason)
+	// 按速率发出的请求相隔约 200 毫秒，逐次提示会淹没安装日志。
+	if !pacing || d >= time.Second {
+		notifyWait(ctx, d, reason)
+	}
 	if err := s.sleepUntil(ctx, until); err != nil {
 		if ctx.Err() == context.Canceled {
 			return ctx.Err()
@@ -89,7 +90,7 @@ func (s *Service) waitUntil(ctx context.Context, until time.Time, limit int) err
 	return nil
 }
 
-// acquire 发请求之前：这个主机这一分钟快用完了就等到重置；能发就在本地先减一。
+// acquire 在锁内扣减额度或预约下一次发送，实际等待不持锁。
 func (s *Service) acquire(ctx context.Context, host string) error {
 	for {
 		g := s.gate
@@ -103,12 +104,25 @@ func (s *Service) acquire(ctx context.Context, host string) error {
 			g.mu.Unlock()
 			return nil
 		}
-		until, limit := h.openAt, h.limit
+		until, limit, pacing := h.openAt, h.limit, h.interval > 0
+		if pacing {
+			if h.next.IsZero() {
+				h.next = now.Add(time.Duration(rateReserve+1-h.remaining) * h.interval)
+			}
+			if !now.Before(h.next) {
+				h.next = now.Add(h.interval)
+				g.mu.Unlock()
+				return nil
+			}
+			if h.next.Before(until) {
+				until = h.next
+			}
+		}
 		if until.Sub(now) > rateMaxWait {
 			until = now.Add(rateMaxWait)
 		}
 		g.mu.Unlock()
-		if err := s.waitUntil(ctx, until, limit); err != nil {
+		if err := s.waitUntil(ctx, until, limit, pacing); err != nil {
 			return err
 		}
 	}
@@ -143,6 +157,11 @@ func (s *Service) observe(host string, hdr http.Header, code int, sentAt time.Ti
 	if err != nil || limit < 0 {
 		limit = 0
 	}
+	official := strings.EqualFold(strings.TrimSuffix(host, ":443"), "api.modrinth.com")
+	var interval time.Duration
+	if official && limit > rateReserve {
+		interval = time.Minute / time.Duration(limit)
+	}
 	g := s.gate
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -155,22 +174,46 @@ func (s *Service) observe(host string, hdr http.Header, code int, sentAt time.Ti
 	resetAt, openAt := sentAt.Add(wait), now.Add(wait)
 	switch {
 	case limited:
-		if wait == 0 {
-			openAt = now.Add(time.Second)
-		}
-		if h.known && h.remaining == 0 && h.openAt.After(openAt) {
-			openAt = h.openAt
-		}
-		h.known, h.limit, h.remaining, h.resetAt, h.openAt = true, limit, 0, resetAt, openAt
-		return openAt.Sub(now)
+		return h.throttle(now, wait, limit, interval, hdr.Get("Retry-After"), official)
+	case now.Before(h.blockedUntil) || official && sentAt.Before(h.blockedUntil):
+		// 重试已经开始时，限流前发出的请求仍有可能刚收到成功响应。
+		return 0
 	case !resetAt.After(now):
 		// 它说的那个窗口按发出时刻算已经结束：不拿它拦后面的请求，真没重置会回 429
 	case !h.known || !now.Before(h.openAt) || resetAt.Sub(h.resetAt) > time.Second:
-		h.known, h.limit, h.remaining, h.resetAt, h.openAt = true, limit, remaining, resetAt, openAt
+		*h = hostRate{known: true, limit: limit, remaining: remaining, resetAt: resetAt, openAt: openAt,
+			interval: interval, blockedUntil: h.blockedUntil}
 	case h.resetAt.Sub(resetAt) > time.Second:
 		// 上一个窗口发出去的，这一个窗口才回来
 	default:
 		h.remaining = min(h.remaining, remaining)
 	}
 	return 0
+}
+
+// 官方接口的 Reset 是全部恢复所需的秒数，截去小数。另留一秒补足舍入误差，
+// 再等出在途请求的余量。明确给出 Retry-After 时优先使用它。其他主机沿用窗口等待。
+func (h *hostRate) throttle(now time.Time, wait time.Duration, limit int, interval time.Duration, retryAfter string, official bool) time.Duration {
+	// Retry-After 只决定首次重试。到时若额度还未完全恢复，其他调用方仍需按间隔发送。
+	until := now.Add(max(time.Second, wait))
+	next := hostRate{known: true, limit: limit, interval: interval, openAt: until}
+	if seconds, err := strconv.Atoi(retryAfter); official && err == nil && seconds >= 0 {
+		until = now.Add(time.Duration(max(1, min(seconds, int(rateMaxWait/time.Second)))) * time.Second)
+	} else if interval > 0 && wait >= time.Minute-time.Second {
+		// 秒数向下取整，59 也可能表示接近完整的一分钟。
+		partial := wait + time.Second - time.Minute + time.Duration(rateReserve+1)*interval
+		until = now.Add(max(time.Second, partial))
+	} else if !official && h.remaining == 0 && h.openAt.After(until) {
+		until = h.openAt
+	}
+	if h.blockedUntil.After(until) {
+		until = h.blockedUntil
+	}
+	if next.openAt.Before(until) {
+		next.openAt = until
+	}
+	next.resetAt = next.openAt
+	next.next, next.blockedUntil = until, until
+	*h = next
+	return until.Sub(now)
 }

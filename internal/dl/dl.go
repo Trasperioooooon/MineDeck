@@ -26,6 +26,7 @@ import (
 
 	"minedeck/internal/atomicfile"
 	"minedeck/internal/diskguard"
+	"minedeck/internal/errhint"
 	"minedeck/internal/msg"
 )
 
@@ -38,6 +39,25 @@ func userAgentFor(goos string) string {
 		name = goos
 	}
 	return "MineDeck/1.0 (Minecraft server setup tool; " + name + ")"
+}
+
+// ErrPartGone 文件完整写入后，在重新打开校验或发布之前消失。原因可能是隔离，也可能是被移动或删除。
+var ErrPartGone = msg.Errorf("download.partGone", nil, "下载完成后临时文件已消失，可能已被其他程序删除、移动或隔离，请检查目标文件夹后重试")
+
+func missingPart(part string, err error) error {
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// 目标目录本身消失或不可访问时，仍报原始文件系统错误。
+	if _, e := os.Lstat(part); !errors.Is(e, os.ErrNotExist) {
+		return err
+	}
+	if dir, e := os.Stat(filepath.Dir(part)); e != nil || !dir.IsDir() {
+		return err
+	}
+	// 详情保留系统错误，外层任务和提示只使用同一条可翻译的消息。
+	m := msg.FromError(ErrPartGone)
+	return errhint.WrapMessage(msg.Wrapf(m, "%w：%w", ErrPartGone, err), m)
 }
 
 // ErrVerify 下载的内容没有通过哈希校验。和「下载不下来」不同：地址本身没坏，
@@ -306,6 +326,9 @@ func Fetch(ctx context.Context, r Request, prog Progress) error {
 			}
 			if ctx.Err() != nil {
 				return ctxFail(ctx, tried)
+			}
+			if errors.Is(err, ErrPartGone) {
+				return err
 			}
 			tried = append(tried, err)
 			failed[u] = true
@@ -847,6 +870,10 @@ func fetchOne(ctx context.Context, rawURL string, r Request, client *http.Client
 		}
 		if r.hasHash() {
 			if verr := verifyPartFile(part, r); verr != nil {
+				if err := missingPart(part, verr); errors.Is(err, ErrPartGone) {
+					_ = os.Remove(metaPath)
+					return err
+				}
 				_ = os.Remove(part)
 				_ = os.Remove(metaPath)
 				if resumed && attempt == 0 {
@@ -857,7 +884,7 @@ func fetchOne(ctx context.Context, rawURL string, r Request, client *http.Client
 			}
 		}
 		_ = os.Remove(metaPath)
-		return atomicfile.ReplaceContext(ctx, part, r.Dest)
+		return missingPart(part, atomicfile.ReplaceContext(ctx, part, r.Dest))
 	}
 	return msg.Errorf("download.unfinished", nil, "下载未完成")
 }

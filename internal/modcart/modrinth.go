@@ -218,7 +218,7 @@ func timedSources[T any](ctx context.Context, delay time.Duration, out *T, query
 	return officialErr
 }
 
-// doJSON 发一个请求、解开回复。按限流头排队（见 ratelimit.go）：撞上带着重置时间的 429 等到重置再试（最多 rateRetries 次）；
+// doJSON 发一个请求、解开回复。按限流头排队（见 ratelimit.go）：收到带限流头的 429 等额度恢复再试（最多 rateRetries 次）；
 // 网络错误、5xx、没说等多久的 429 等 retryWait 再试一次。
 func (s *Service) doJSON(ctx context.Context, method, u string, body []byte, out any) error {
 	host := ""
@@ -241,7 +241,7 @@ func (s *Service) doJSON(ctx context.Context, method, u string, body []byte, out
 		case code == http.StatusNotFound:
 			return errorf(404, "Modrinth 上没有这个（HTTP 404）")
 		case code == http.StatusTooManyRequests && wait > 0 && rateWaits < rateRetries:
-			rateWaits++ // 等到重置（acquire 里等）再试，不算一次「重试」
+			rateWaits++ // 等额度恢复（acquire 里等）再试，不算一次「重试」
 			continue
 		case code == http.StatusTooManyRequests || code >= 500:
 			last = errorf(502, "Modrinth 暂时不可用（HTTP %d），稍后再试", code)

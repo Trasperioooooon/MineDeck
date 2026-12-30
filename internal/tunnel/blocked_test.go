@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"minedeck/internal/dl"
 	"minedeck/internal/procutil"
 )
 
@@ -30,6 +31,7 @@ func TestFrpcBlockedHint(t *testing.T) {
 		{"下载时压缩包被拦下", fmt.Errorf("下载 OpenFrp frpc 失败: %w", fmt.Errorf("多次尝试后仍下载失败: %w",
 			&os.LinkError{Op: "rename", Old: "openfrp-frpc.zip.part", New: "openfrp-frpc.zip", Err: errVirusInfected})), "frpc 被杀毒软件拦截"},
 		{"解压后不见了", fmt.Errorf("解压出来的 frpc.exe：%w", errFrpcGone), "frpc 文件已消失，可能已被杀毒软件删除"},
+		{"下载后临时文件消失", frpcFetchFailed("下载", dl.ErrPartGone, "手动放入"), blockedHeadGone},
 		{"单纯的文件不存在不算", &os.PathError{Op: "open", Path: exe, Err: fs.ErrNotExist}, ""},
 		{"别的错误不算", errors.New("dial tcp: i/o timeout"), ""},
 	}
