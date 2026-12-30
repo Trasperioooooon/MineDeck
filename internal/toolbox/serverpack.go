@@ -41,6 +41,7 @@ import (
 	"minedeck/internal/serverprops"
 	"minedeck/internal/sidecheck"
 	"minedeck/internal/tasks"
+	"minedeck/internal/tmpsweep"
 	"minedeck/internal/winname"
 	"minedeck/internal/zipguard"
 )
@@ -1285,6 +1286,9 @@ func (s *Service) ServerPackDownload(id string) (string, string, time.Time, erro
 	return p, ss.Build.FileName, ss.Build.At, nil
 }
 
+// 自选保存位置不登记到启动扫描范围。再次保存时也避开本次运行中可能仍在复制的文件。
+var copySessionStart = time.Now()
+
 // SaveServerPack 把生成的压缩包复制进本机的文件夹，或者解开成一个文件夹放进去（只限本机，由操作层查）。
 // 文件夹形式把生成好的压缩包解进一个同名文件夹（路径照样查一遍）。目标里已经有同名的文件或文件夹时不覆盖。
 // 写之前查保存文件夹所在盘的余量（产物常有 1.5–3 GB）。
@@ -1304,7 +1308,14 @@ func (s *Service) SaveServerPack(ctx context.Context, req SPSaveReq) (string, er
 		return "", ErrBadRequest("指定的保存文件夹不存在")
 	}
 	src := filepath.Join(s.spWork(), ss.ID, spZipName)
-	const where = "保存文件夹所在的磁盘"
+	checkDest := func(size int64, what string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// 上次复制中断遗留的压缩包会占用这次保存所需的空间。
+		tmpsweep.ServerPackCopies(filepath.Clean(dest), time.Hour, copySessionStart)
+		return s.spCheckDisk(dest, spNeedFree(size), what, "保存文件夹所在的磁盘")
+	}
 	switch req.Form {
 	case "", "zip":
 		target := filepath.Join(dest, ss.Build.FileName)
@@ -1314,7 +1325,7 @@ func (s *Service) SaveServerPack(ctx context.Context, req SPSaveReq) (string, er
 		if _, err := os.Lstat(target); err == nil {
 			return "", spExists(ss.Build.FileName)
 		}
-		if err := s.spCheckDisk(dest, spNeedFree(ss.Build.Size), "服务端包", where); err != nil {
+		if err := checkDest(ss.Build.Size, "服务端包"); err != nil {
 			return "", err
 		}
 		return target, copyNewFile(ctx, src, target)
@@ -1336,7 +1347,7 @@ func (s *Service) SaveServerPack(ctx context.Context, req SPSaveReq) (string, er
 		for _, f := range zr.File {
 			size += int64(f.UncompressedSize64)
 		}
-		if err := s.spCheckDisk(dest, spNeedFree(size), "解开的服务端包", where); err != nil {
+		if err := checkDest(size, "解开的服务端包"); err != nil {
 			return "", err
 		}
 		if err := os.Mkdir(target, 0o755); err != nil {
