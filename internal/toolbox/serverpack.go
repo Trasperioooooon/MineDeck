@@ -1313,7 +1313,7 @@ func (s *Service) SaveServerPack(ctx context.Context, req SPSaveReq) (string, er
 			return err
 		}
 		// 上次复制中断遗留的压缩包会占用这次保存所需的空间。
-		tmpsweep.ServerPackCopies(filepath.Clean(dest), max(time.Hour, time.Since(copySessionStart)))
+		tmpsweep.ServerPackCopies(filepath.Clean(dest), time.Hour, copySessionStart)
 		return s.spCheckDisk(dest, spNeedFree(size), what, "保存文件夹所在的磁盘")
 	}
 	switch req.Form {

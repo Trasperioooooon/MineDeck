@@ -992,10 +992,29 @@ func testServerPackCopyCleanup(t *testing.T, form string) {
 		t.Fatal(snap.Err)
 	}
 	dir := t.TempDir()
-	old := time.Now().Add(-2 * time.Hour)
+	// 让本次启动落在两小时前。即使文件系统只保留到秒，也不能清掉
+	// 与启动同刻或稍后才开始的复制。第二次另存时这份文件仍在写入。
+	before := copySessionStart
+	copySessionStart = time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	t.Cleanup(func() { copySessionStart = before })
+	old := copySessionStart.Add(-time.Hour)
+	activePath := filepath.Join(dir, ".minedeck-copy-121.tmp")
+	if err := os.WriteFile(activePath, []byte("first"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stamp := copySessionStart.Add(5 * time.Minute)
+	if err := os.Chtimes(activePath, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	active, err := os.OpenFile(activePath, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.Close()
+	boundary := ".minedeck-copy-129.tmp"
 	stale := ".minedeck-copy-123.tmp"
 	fresh := ".minedeck-copy-125.tmp"
-	keep := []string{fresh, ".minedeck-copy-009.tmp", ".minedeck-write-127.tmp", ".minedeck-copy-128.copy", "server.zip", "child/.minedeck-copy-124.tmp"}
+	keep := []string{boundary, fresh, ".minedeck-copy-009.tmp", ".minedeck-write-127.tmp", ".minedeck-copy-128.copy", "server.zip", "child/.minedeck-copy-124.tmp"}
 	for _, name := range append(slices.Clone(keep), stale) {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
@@ -1005,7 +1024,11 @@ func testServerPackCopyCleanup(t *testing.T, form string) {
 			t.Fatal(err)
 		}
 		if name != fresh {
-			if err := os.Chtimes(p, old, old); err != nil {
+			modified := old
+			if name == boundary {
+				modified = copySessionStart
+			}
+			if err := os.Chtimes(p, modified, modified); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1025,6 +1048,12 @@ func testServerPackCopyCleanup(t *testing.T, form string) {
 	}
 	if _, err := s.SaveServerPack(t.Context(), SPSaveReq{Session: id, DestDir: dir, Form: form}); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := active.WriteString("second"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(activePath); err != nil || string(got) != "firstsecond" {
+		t.Errorf("不应移除仍在写入的副本：%q %v", got, err)
 	}
 	for _, name := range keep {
 		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != "test" {

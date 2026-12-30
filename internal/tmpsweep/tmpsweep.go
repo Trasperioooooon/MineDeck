@@ -157,12 +157,21 @@ func plainDir(p string) bool {
 func Dir(dir string, minAge time.Duration) Result { return dirMatch(dir, minAge, IsOurs) }
 
 // ServerPackCopies 只清用户本次选择的保存文件夹，不进入子目录，也不清其他种类的临时文件。
-func ServerPackCopies(dir string, minAge time.Duration) Result {
-	return dirMatch(dir, minAge, func(name string) bool { return matchTempDigits(name, ".minedeck-copy-", ".tmp") })
+// 文件时间只记录墙钟。部分系统休眠期间单调时钟暂停，墙钟也可能被校准。
+// 同时满足最短保留时长、单调时钟和墙钟的启动界限，才能清理。
+func ServerPackCopies(dir string, minAge time.Duration, started time.Time) Result {
+	now := time.Now()
+	age := max(minAge, now.Sub(started), now.Sub(started.Round(0)))
+	return dirMatchBefore(dir, now.Add(-age), func(name string) bool { return matchTempDigits(name, ".minedeck-copy-", ".tmp") })
 }
 
 // dirMatch 同 Dir，名字用 match 认。
 func dirMatch(dir string, minAge time.Duration, match func(string) bool) Result {
+	return dirMatchBefore(dir, time.Now().Add(-minAge), match)
+}
+
+// 扫描前固定截止时间，避免逐个算文件年龄时把截止时间推到启动之后。
+func dirMatchBefore(dir string, before time.Time, match func(string) bool) Result {
 	var res Result
 	if !plainDir(dir) {
 		return res
@@ -172,7 +181,7 @@ func dirMatch(dir string, minAge time.Duration, match func(string) bool) Result 
 		return res
 	}
 	for _, e := range ents {
-		res.add(removeMatch(dir, e, minAge, match))
+		res.add(removeMatch(dir, e, before, match))
 	}
 	return res
 }
@@ -316,16 +325,16 @@ func backupSubName(name string) (string, bool) {
 }
 
 func remove(dir string, e fs.DirEntry, minAge time.Duration) Result {
-	return removeMatch(dir, e, minAge, IsOurs)
+	return removeMatch(dir, e, time.Now().Add(-minAge), IsOurs)
 }
 
-func removeMatch(dir string, e fs.DirEntry, minAge time.Duration, match func(string) bool) Result {
+func removeMatch(dir string, e fs.DirEntry, before time.Time, match func(string) bool) Result {
 	if !e.Type().IsRegular() || !match(e.Name()) {
 		return Result{}
 	}
 	p := filepath.Join(dir, e.Name())
 	st, err := os.Lstat(p) // 再看一眼：列目录到现在之间可能变了
-	if err != nil || !st.Mode().IsRegular() || time.Since(st.ModTime()) < minAge {
+	if err != nil || !st.Mode().IsRegular() || !st.ModTime().Before(before) {
 		return Result{}
 	}
 	if os.Remove(p) != nil {

@@ -926,11 +926,11 @@ func TestServerPackCopiesSkipLinks(t *testing.T) {
 		if err := os.Symlink(old, link); err != nil {
 			t.Fatal(err)
 		}
-		if got := ServerPackCopies(dir, 0); got.Files != 0 || !exists(link) {
+		if got := ServerPackCopies(dir, 0, time.Now()); got.Files != 0 || !exists(link) {
 			t.Fatal("不应删除同名的链接")
 		}
 	}
-	if got := ServerPackCopies(linked, time.Hour); got.Files != 0 || !exists(old) {
+	if got := ServerPackCopies(linked, time.Hour, time.Now()); got.Files != 0 || !exists(old) {
 		t.Fatal("不能进入链接的目录")
 	}
 }
