@@ -3,7 +3,7 @@
 
 const jvmUrl = name => `#/inst/${encodeURIComponent(name)}/settings/jvm`;
 
-async function taskScriptWarning(t, kind) {
+async function taskScriptWarning(t, kind, withArgs = false) {
   await t.state({ stage4: { active: true } });
   const page = await t.open(jvmUrl("机械动力整合包"));
   const note = "未能写入启动脚本 run.sh，请先通过 MineDeck 启动服务器，暂勿直接运行该脚本";
@@ -15,6 +15,18 @@ async function taskScriptWarning(t, kind) {
   await page.route("**/api/tasks/" + task, route => route.fulfill({ json: {
     ok: true, data: { ended: true, warnings: [{ kind: "launch-script", title: note }] },
   } }));
+  const argsNote = "原参数提示";
+  if (withArgs) {
+    await page.route("**/api/instances/*/settings", async route => {
+      if (route.request().method() !== "PUT") return route.continue();
+      const response = await route.fetch();
+      const body = await response.json();
+      body.data.note = argsNote + "\n" + note;
+      await route.fulfill({ response, json: body });
+    });
+    await page.fill(".st-jadd input", "-XX:+UseStringDeduplication");
+    await page.press(".st-jadd input", "Enter");
+  }
   if (kind === "java") {
     await page.click(".st-java");
     await page.click('.st-jit[data-jkey="portable:21"]');
@@ -24,12 +36,16 @@ async function taskScriptWarning(t, kind) {
   }
   await page.click(".k-sbar-save");
   await t.until(async () => !(await page.locator(".st-jv .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "完成后不再保留为草稿");
-  t.ok((await page.textContent("#toasts")).includes(note), "任务结束后显示启动脚本警告");
+  const messages = await page.textContent("#toasts");
+  t.eq(messages.split(note).length - 1, 1, "同一脚本警告只显示一次");
+  if (withArgs) t.ok(messages.includes(argsNote), "不同的参数提示也应保留");
 }
 
 module.exports = {
   "下载 Java 的后台任务完成时显示脚本警告": t => taskScriptWarning(t, "java"),
   "更换构建的后台任务完成时显示脚本警告": t => taskScriptWarning(t, "build"),
+  "参数提示与脚本警告合并返回时，下载 Java 后不重复警告": t => taskScriptWarning(t, "java", true),
+  "参数提示与脚本警告合并返回时，换构建后不重复警告": t => taskScriptWarning(t, "build", true),
   "同时保存内存和 Java，脚本写入警告不阻断保存且只显示一次": async t => {
     await t.state({ stage4: { active: true } });
     const page = await t.open(jvmUrl("机械动力整合包"));

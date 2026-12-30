@@ -1144,9 +1144,15 @@ export async function mount(ctx, shell) {
     // 同次保存的内存、Java 和构建可能遇到同一份只读脚本。
     const shown = new Set();
     const showNote = note => {
-      if (!note || shown.has(note)) return;
-      shown.add(note);
-      toast(note);
+      // 参数提示和脚本警告可能合在一条响应里。只去掉已显示的行，保留其余提示的顺序。
+      if (typeof note !== "string") return;
+      const fresh = [];
+      for (const line of note.split(/\r?\n/)) {
+        if (!line || shown.has(line)) continue;
+        shown.add(line);
+        fresh.push(line);
+      }
+      if (fresh.length) toast(fresh.join("\n"));
     };
     let curStepName = "";
     try {
