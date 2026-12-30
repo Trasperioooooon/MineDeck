@@ -339,9 +339,15 @@ func (c *cat) gameChatOps() {
 			for _, e := range pl.Whitelist {
 				listed[strings.ToLower(e.Name)] = true
 			}
+			// 加人以前记下状态：不在运行中时 PlayerAction 只改名单文件，查正版 UUID 又可能要等十几秒，
+			// 等加完再看状态，启动中加的人会被当成是用命令加的
+			addedToFiles := false
 			for _, n := range p.Players {
 				if listed[strings.ToLower(n)] {
 					continue
+				}
+				if i.Status() != "running" {
+					addedToFiles = true
 				}
 				if err := c.Mgr.PlayerAction(p.Inst, "whitelist-add", n); err != nil {
 					return nil, fmt.Errorf("把 %s 加进白名单失败：%w", n, err)
@@ -362,16 +368,11 @@ func (c *cat) gameChatOps() {
 			if err != nil {
 				return nil, ops.Wrap(500, errors.New("改 server.properties 失败："+err.Error()))
 			}
-			switch i.Status() {
-			case "running":
-				if err := c.Mgr.Command(p.Inst, "whitelist on"); err != nil {
-					return nil, err
-				}
-			case "starting":
-				// 启动中也要通知：玩家页的开关在启动中发的命令留到启动完成时执行，这里只写文件的话，
-				// 先前排着的一条 whitelist off 会在启动完成时把刚开的白名单关掉。
-				// 上面加人在启动中只改了名单文件，服务器可能已经读过名单，所以先让它重读，再打开，免得把刚加的人挡在外面
-				for _, cmd := range []string{"whitelist reload", "whitelist on"} {
+			// 启动中也要通知：玩家页的开关在启动中发的命令留到启动完成时执行，这里只写文件的话，
+			// 先前排着的一条 whitelist off 会在启动完成时把刚开的白名单关掉。
+			// 上面有人只加进了名单文件时，先让服务器重读名单再打开，免得把刚加的人挡在外面
+			if st := i.Status(); st == "running" || st == "starting" {
+				for _, cmd := range whitelistCommands(true, addedToFiles || st == "starting") {
 					if err := c.Mgr.Command(p.Inst, cmd); err != nil {
 						return nil, err
 					}

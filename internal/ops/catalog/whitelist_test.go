@@ -164,10 +164,14 @@ func TestWhitelistSetRunningWritesFileAndSendsCommand(t *testing.T) {
 }
 
 // 启动中：进程已经在收命令，而配置可能已经读过，只写文件这一次运行就不生效。照发。
+// 开启以前先让服务器重读名单：启动中加减名单只改了名单文件，服务器可能已经读过，直接打开会按旧名单拦人。
 func TestWhitelistSetWhileStartingSendsCommand(t *testing.T) {
 	e := newWLEnv(t)
 	t.Setenv("MINEDECK_FAKE_STARTING", "1")
 	i := e.start("starting")
+	if res, err := e.set(localUI, false); err != nil || res != (whitelistResult{On: false, Sent: true}) {
+		t.Fatalf("启动中关：%+v %v", res, err)
+	}
 	res, err := e.set(localUI, true)
 	if err != nil {
 		t.Fatal(err)
@@ -175,8 +179,8 @@ func TestWhitelistSetWhileStartingSendsCommand(t *testing.T) {
 	if on, _ := e.fileOn(); res != (whitelistResult{On: true, Sent: true}) || !on {
 		t.Errorf("启动中开：结果 %+v，文件 %v", res, on)
 	}
-	if got := strings.Join(e.waitSent(1), "|"); got != "whitelist on" {
-		t.Errorf("启动中服务器应收到命令：%s", got)
+	if got := strings.Join(e.waitSent(3), "|"); got != "whitelist off|whitelist reload|whitelist on" {
+		t.Errorf("启动中服务器应依次收到关、重读名单、开：%s", got)
 	}
 	if st := i.Status(); st != "starting" {
 		t.Fatalf("测试自己没摆对：发命令时应当还在启动中，现在是 %s", st)
@@ -273,6 +277,41 @@ func TestWhitelistSetSerializesAndFinishesAfterCancel(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("放开文件的锁以后操作没有做完")
+	}
+}
+
+// 设置页保存 server.properties 时带着 white-list 的，和开关排在同一把锁后面：
+// 开关写完文件、命令没发成要把文件改回原值，中间插进来的保存会被盖掉。不带这一项的保存不受影响。
+func TestPropsSetWithWhitelistQueuesWithSwitch(t *testing.T) {
+	e := newWLEnv(t)
+	bg := context.Background()
+	unlock, err := inst.LockKeyContext(bg, "whitelist|"+wlInst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(ctx context.Context, key, value string) error {
+		_, err := e.reg.Do(ctx, localUI, "instance.props.set", ops.ArgsOf(map[string]any{"inst": wlInst, "pairs": []map[string]string{{"key": key, "value": value}}}))
+		return err
+	}
+	if err := save(bg, "motd", "别的项照常保存"); err != nil {
+		unlock()
+		t.Fatalf("不带 white-list 的保存不该等开关的锁：%v", err)
+	}
+	short, cancel := context.WithTimeout(bg, 200*time.Millisecond)
+	err = save(short, "white-list", "true")
+	cancel()
+	unlock()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("带着 white-list 的保存应当等开关的锁：%v", err)
+	}
+	if _, set := e.fileOn(); set {
+		t.Error("没等到锁的保存不该写文件")
+	}
+	if err := save(bg, "white-list", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := e.fileOn(); !on {
+		t.Error("放开以后照常保存")
 	}
 }
 

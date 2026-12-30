@@ -29,6 +29,7 @@ type whitelistResult struct {
 
 // lockWhitelist 这台服务器的白名单开关同时只让一个操作改。写文件和发命令是两步，不排队时两个操作可能交错：
 // 甲写开、乙写关、乙发 off、甲发 on，结果文件是关、服务器是开。
+// 改 white-list 的三处都先拿它：这里的开关、「游戏内 AI」页的一键开启、instance.props.set 带着这一项时。
 func (c *cat) lockWhitelist(ctx context.Context, i *inst.Instance) (func(), error) {
 	return inst.LockKeyContext(ctx, "whitelist|"+i.Name)
 }
@@ -39,12 +40,21 @@ func isNotRunning(err error) bool {
 	return m != nil && m.ID == "start.notRunning"
 }
 
-func whitelistCommand(on bool) string {
-	if on {
-		return "whitelist on"
+// whitelistCommands 把开关改成 on 要往控制台写的命令。addedToFiles：服务器进程在、名单却可能只改了文件
+// （inst.PlayerAction 只在运行中发命令，启动中加减名单只改名单文件，而服务器可能已经读过名单）。
+// 这时打开以前先让服务器重读名单，否则它会按旧名单放行和拦人。
+func whitelistCommands(on, addedToFiles bool) []string {
+	switch {
+	case !on:
+		return []string{"whitelist off"}
+	case addedToFiles:
+		return []string{"whitelist reload", "whitelist on"}
 	}
-	return "whitelist off"
+	return []string{"whitelist on"}
 }
+
+// errKeepProps 交给 inst.UpdatePropsContext 的回调用：这次不改，文件也不必重新存一遍。
+var errKeepProps = errors.New("server.properties 不用改")
 
 // setWhitelist 把白名单开关改成 on：先写 server.properties，再把命令写进服务器进程的控制台。
 //
@@ -76,7 +86,12 @@ func (c *cat) setWhitelist(ctx context.Context, caller ops.Caller, i *inst.Insta
 		return whitelistResult{}, err
 	}
 	res := whitelistResult{On: on}
-	sendErr := c.Mgr.Command(i.Name, whitelistCommand(on))
+	var sendErr error
+	for _, cmd := range whitelistCommands(on, i.Status() == "starting") {
+		if sendErr = c.Mgr.Command(i.Name, cmd); sendErr != nil {
+			break
+		}
+	}
 	if sendErr == nil {
 		res.Sent = true
 		return res, nil
@@ -85,9 +100,10 @@ func (c *cat) setWhitelist(ctx context.Context, caller ops.Caller, i *inst.Insta
 		return res, nil
 	}
 	restore := inst.UpdatePropsContext(ctx, i.PropsPath(), func(p *serverprops.Props) error {
-		// 这一项已经不是这次写的值：别处在这期间改过，那是更新的决定，不去盖它
+		// 这一项已经不是这次写的值：有人直接改过文件，那是更新的决定，不去盖它。
+		//（经 MineDeck 改这一项的都排在同一把锁后面，走不到这里。）
 		if cur, ok := p.Get("white-list"); !ok || cur != onOffProp(on) {
-			return nil
+			return errKeepProps
 		}
 		if had {
 			p.Set("white-list", old)
@@ -96,6 +112,9 @@ func (c *cat) setWhitelist(ctx context.Context, caller ops.Caller, i *inst.Insta
 		}
 		return nil
 	})
+	if errors.Is(restore, errKeepProps) {
+		restore = nil
+	}
 	if restore != nil {
 		// 两处都失败：文件里已经是新值。两条原因一并交回，调用方重新读取后按文件显示
 		return whitelistResult{}, errors.Join(sendErr, restore)
@@ -107,7 +126,7 @@ func (c *cat) whitelistOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.whitelist.set", Title: "切换白名单开关", Level: ops.Write,
 		Desc: "开启或关闭实例的白名单。一次完成两处：写 server.properties 的 white-list，并向服务器进程的控制台发 whitelist on 或 whitelist off。" +
-			"结果里 on 是写进文件的值；sent 为 true 表示命令已发给服务器进程（启动中的实例在启动完成时执行），为 false 表示实例没有运行，下次启动生效。" +
+			"结果里 on 是写进文件的值；sent 为 true 表示命令已发给服务器进程（启动中的实例在启动完成时执行，开启时先发一条 whitelist reload），为 false 表示实例没有运行，下次启动生效。" +
 			"实例在运行而命令没有发出时，文件改回原值并报错。",
 		Params: withInst(map[string]*ops.Schema{"on": ops.Boolean("true 开启，false 关闭")}, "on"),
 		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {

@@ -1071,6 +1071,18 @@ func (c *cat) instanceOps() {
 			if err != nil {
 				return nil, err
 			}
+			// 带着 white-list 时和白名单开关排队：开关写完文件、命令没发成要把文件改回原值，
+			// 中间插进来的这一次保存会被它盖掉
+			for _, kv := range p.Pairs {
+				if key, _ := cleanProp(kv); key == "white-list" {
+					unlock, err := c.lockWhitelist(ctx, i)
+					if err != nil {
+						return nil, err
+					}
+					defer unlock()
+					break
+				}
+			}
 			if err := c.setProps(ctx, caller, i, p.Pairs, nil); err != nil {
 				return nil, err
 			}

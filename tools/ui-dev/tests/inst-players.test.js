@@ -92,7 +92,7 @@ module.exports = {
   },
 
   "白名单开关：只发一个请求，写文件和通知服务器由后端完成；启动中的同样发命令，停着的不发；离线服可编辑名单": async t => {
-    for (const [status, cmds] of [["running", ["whitelist on"]], ["starting", ["whitelist on"]], ["stopped", []]]) {
+    for (const [status, cmds] of [["running", ["whitelist on"]], ["starting", ["whitelist reload", "whitelist on"]], ["stopped", []]]) {
       const { page, asked } = await openWhitelist(t, status);
       t.eq(await wlShown(page), OFF, `${status}：初始关闭，栏体变淡`);
       await answered(page, "/players", () => page.click(WL));

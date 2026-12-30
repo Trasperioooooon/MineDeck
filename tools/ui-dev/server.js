@@ -6363,16 +6363,21 @@ function handler(state, ui, portOf) {
         }
         // 白名单开关（同 instance.whitelist.set）：写 server.properties 和通知服务器进程由这一个请求完成。
         // 进程在（启动中、停止中也算）就把 whitelist on / off 记进 state.commands，回 sent: true；停着的只改文件。
+        // 启动中开启时前面多一条 whitelist reload。
         // 每次请求记进 state.whitelistPuts
         if (sub === "whitelist" && !seg[5] && m === "PUT") {
           const b = await readBody(req);
           if (typeof b.on !== "boolean") return err(res, 400, "缺少参数 on");
           (state.whitelistPuts || (state.whitelistPuts = [])).push({ inst: name, on: b.on });
           i.whitelistOn = b.on;
-          const cached = (i._s4Props || []).find(x => x.key === "white-list"); // 设置页读过 server.properties 的，那一份跟着变
-          if (cached) cached.value = String(b.on);
+          if (i._s4Props) { // 设置页读过 server.properties 的，那一份跟着变；原来没有这一项就添上（同 Props.Set）
+            const cached = i._s4Props.find(x => x.key === "white-list");
+            if (cached) cached.value = String(b.on); else i._s4Props.push({ key: "white-list", value: String(b.on) });
+          }
           const sent = i.status !== "stopped";
-          if (sent) (state.commands || (state.commands = [])).push({ inst: name, cmd: b.on ? "whitelist on" : "whitelist off" });
+          // 启动中开启的先让服务器重读名单（同 whitelistCommands）
+          const cmds = !b.on ? ["whitelist off"] : i.status === "starting" ? ["whitelist reload", "whitelist on"] : ["whitelist on"];
+          if (sent) for (const cmd of cmds) (state.commands || (state.commands = [])).push({ inst: name, cmd });
           return ok(res, { on: b.on, sent });
         }
         // 控制台命令（同 instance.command）：记下发过的命令（state.commands）
