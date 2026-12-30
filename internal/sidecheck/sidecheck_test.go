@@ -25,15 +25,17 @@ type classBuilder struct {
 	visAnns    []annSpec
 	invisAnns  []annSpec
 	methodAnns []annSpec
+	methodDesc string
 }
 
 type annSpec struct {
-	desc   string
-	enumKV map[string][2]string // key -> [enumTypeDesc, constName]
-	strKV  map[string]string
-	boolKV map[string]bool
-	clsArr map[string][]string // key -> []classDesc
-	strArr map[string][]string // key -> []string
+	desc    string
+	enumKV  map[string][2]string // key -> [enumTypeDesc, constName]
+	enumArr map[string][][2]string
+	strKV   map[string]string
+	boolKV  map[string]bool
+	clsArr  map[string][]string // key -> []classDesc
+	strArr  map[string][]string // key -> []string
 }
 
 func (cb *classBuilder) build() []byte {
@@ -104,13 +106,23 @@ func (cb *classBuilder) build() []byte {
 		_ = binary.Write(&ab, binary.BigEndian, uint16(len(anns)))
 		for _, a := range anns {
 			_ = binary.Write(&ab, binary.BigEndian, addUtf8(a.desc))
-			pairCount := len(a.enumKV) + len(a.strKV) + len(a.boolKV) + len(a.clsArr) + len(a.strArr)
+			pairCount := len(a.enumKV) + len(a.enumArr) + len(a.strKV) + len(a.boolKV) + len(a.clsArr) + len(a.strArr)
 			_ = binary.Write(&ab, binary.BigEndian, uint16(pairCount))
 			for k, ev := range a.enumKV {
 				_ = binary.Write(&ab, binary.BigEndian, addUtf8(k))
 				ab.WriteByte('e')
 				_ = binary.Write(&ab, binary.BigEndian, addUtf8(ev[0]))
 				_ = binary.Write(&ab, binary.BigEndian, addUtf8(ev[1]))
+			}
+			for k, entries := range a.enumArr {
+				_ = binary.Write(&ab, binary.BigEndian, addUtf8(k))
+				ab.WriteByte('[')
+				_ = binary.Write(&ab, binary.BigEndian, uint16(len(entries)))
+				for _, ev := range entries {
+					ab.WriteByte('e')
+					_ = binary.Write(&ab, binary.BigEndian, addUtf8(ev[0]))
+					_ = binary.Write(&ab, binary.BigEndian, addUtf8(ev[1]))
+				}
 			}
 			for k, sv := range a.strKV {
 				_ = binary.Write(&ab, binary.BigEndian, addUtf8(k))
@@ -170,7 +182,11 @@ func (cb *classBuilder) build() []byte {
 	var methodName, methodType uint16
 	var methodAnn rawAttr
 	if len(cb.methodAnns) > 0 {
-		methodName, methodType = addUtf8("draw"), addUtf8("()V")
+		desc := cb.methodDesc
+		if desc == "" {
+			desc = "()V"
+		}
+		methodName, methodType = addUtf8("draw"), addUtf8(desc)
 		methodAnn = rawAttr{addUtf8("RuntimeVisibleAnnotations"), encodeAnns(cb.methodAnns)}
 	}
 

@@ -1,6 +1,7 @@
 package sidecheck
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -122,6 +123,182 @@ func TestLegacyForgeDamageHandler(t *testing.T) {
 // 旧版父类只能作为内容证据，不能仅凭它扩大需要警告的范围。
 func TestLegacyForgeGameplayWithoutNewWarnings(t *testing.T) {
 	checkLegacyContent(t, &classBuilder{major: 52, thisClass: "example/Content", superClass: "net/minecraft/block/Block", cpClasses: []string{"net/minecraft/client/renderer/texture/IIconRegister"}}, true)
+}
+
+// 入口与辅助类分开。另加两个引用客户端的类，保证缺少游戏内容时会按占比默认禁用。
+func legacySplitMod(t *testing.T, prefix string, helper classBuilder, registered bool) ModReport {
+	t.Helper()
+	entry := classBuilder{major: 52, thisClass: "example/Main", visAnns: []annSpec{{
+		desc: "L" + prefix + "common/Mod;", strKV: map[string]string{"modid": "sample"},
+	}}}
+	if registered {
+		entry.cpMembers = [][2]string{{prefix + "common/registry/EntityRegistry", "registerModEntity"}}
+	}
+	dir := t.TempDir()
+	helper.major = 52
+	writeTestJar(t, dir, "sample.jar", map[string][]byte{
+		"mcmod.info":                []byte(`[{"modid":"sample","version":"1"}]`),
+		"example/Main.class":        entry.build(),
+		helper.thisClass + ".class": helper.build(),
+		"example/Gui.class":         (&classBuilder{major: 52, thisClass: "example/Gui", superClass: "net/minecraft/client/gui/inventory/GuiContainer", cpClasses: []string{helper.thisClass}}).build(),
+		"example/Keys.class":        (&classBuilder{major: 52, thisClass: "example/Keys", cpClasses: []string{"net/minecraft/client/Minecraft"}}).build(),
+	})
+	r, err := AnalyzeDir(t.Context(), dir, AnalyzeOptions{Loader: "forge", LegacyForge: true})
+	if err != nil || len(r.Mods) != 1 || len(r.Warnings) != 0 {
+		t.Fatalf("分类结果或告警异常：%+v %v", r, err)
+	}
+	return r.Mods[0]
+}
+
+func TestLegacyForgeClientHelpers(t *testing.T) {
+	const entity = "net/minecraft/entity/Entity"
+	const container = "net/minecraft/inventory/Container"
+	for _, tc := range []struct {
+		name, super              string
+		direct, registered, keep bool
+	}{
+		{"example/client/Placeholder", container, false, false, false},
+		{"example/client/Effect", entity, true, false, false},
+		{"example/Effect", entity, true, false, false},
+		{"example/gui/Placeholder", container, false, false, false},
+		{"example/client/Effect", entity, true, true, true},
+		{"example/Animal", entity, false, false, true},
+		{"example/Inventory", container, false, false, true},
+		{"example/container/ContainerEnderItemStorage", container, false, false, true},
+		{"example/EntityPenguin", entity, false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			helper := classBuilder{thisClass: tc.name, superClass: tc.super}
+			if tc.direct {
+				helper.cpClasses = []string{"net/minecraft/client/Minecraft"}
+			}
+			m := legacySplitMod(t, "cpw/mods/fml/", helper, tc.registered)
+			if m.DefaultDisable() == tc.keep || m.SidednessRisk || (len(m.Signals.GameplayRegs) > 0) != tc.keep ||
+				tc.registered && !slices.Contains(m.Signals.GameplayRegs, "Forge/NeoForgeRegistries") {
+				t.Fatalf("应保留=%v，分类=%v，依据=%v，游戏内容=%v", tc.keep, m.Group(), m.Reasons, m.Signals.GameplayRegs)
+			}
+		})
+	}
+}
+
+// 占位容器可能没有 client 包名，配置类还会稀释客户端类占比。
+// 只有入口直接调用客户端时才排除这样的弱证据。另有注册时仍保留并提示风险。
+func TestLegacyForgeClientEntryWithContainer(t *testing.T) {
+	const prefix = "Lcpw/mods/fml/"
+	for _, tc := range []struct {
+		name, getter      string
+		protect, register bool
+	}{
+		{"普通包名", "getMinecraft", false, false},
+		{"混淆方法", "func_71410_x", false, false},
+		{"入口有保护", "getMinecraft", true, false},
+		{"同时注册物品", "getMinecraft", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := classBuilder{major: 52, thisClass: "example/Main",
+				visAnns:   []annSpec{{desc: prefix + "common/Mod;", strKV: map[string]string{"modid": "sample"}}},
+				cpMembers: [][2]string{{"net/minecraft/client/Minecraft", tc.getter}},
+			}
+			if tc.protect {
+				entry.methodAnns = []annSpec{{desc: prefix + "relauncher/SideOnly;", enumKV: map[string][2]string{"value": {prefix + "relauncher/Side;", "CLIENT"}}}}
+			}
+			if tc.register {
+				entry.cpMembers = append(entry.cpMembers, [2]string{"cpw/mods/fml/common/registry/GameRegistry", "registerItem"})
+			}
+			files := map[string][]byte{
+				"mcmod.info":                []byte(`[{"modid":"sample","version":"1"}]`),
+				"example/Main.class":        entry.build(),
+				"example/Placeholder.class": (&classBuilder{major: 52, thisClass: "example/Placeholder", superClass: "net/minecraft/inventory/Container"}).build(),
+				"example/View.class":        (&classBuilder{major: 52, thisClass: "example/View", superClass: "net/minecraft/client/gui/inventory/GuiContainer", cpClasses: []string{"example/Placeholder"}}).build(),
+			}
+			for _, name := range []string{"example/Options", "example/Storage"} {
+				files[name+".class"] = (&classBuilder{major: 52, thisClass: name}).build()
+			}
+			jar := writeTestJar(t, t.TempDir(), "sample.jar", files)
+			m, err := AnalyzeJar(t.Context(), jar, "", nil)
+			if err != nil || m.DefaultDisable() != (!tc.protect && !tc.register) || m.SidednessRisk != tc.register ||
+				tc.protect && !slices.Contains(m.Signals.GameplayRegs, "extends:Container") {
+				t.Fatalf("默认禁用=%v，风险=%v，内容=%v，错误=%v", m.DefaultDisable(), m.SidednessRisk, m.Signals.GameplayRegs, err)
+			}
+		})
+	}
+}
+
+func TestLegacyForgeDamageListeners(t *testing.T) {
+	const fml = "net/minecraftforge/fml/"
+	const cpw = "cpw/mods/fml/"
+	for _, tc := range []struct {
+		prefix, event, method, scope string
+		keep                         bool
+	}{
+		{cpw, "LivingHurtEvent", "setCanceled", "独立监听器", true},
+		{cpw, "LivingAttackEvent", "setCanceled", "独立监听器", true},
+		{fml, "LivingHurtEvent", "setAmount", "独立监听器", true},
+		{fml, "LivingDamageEvent", "setAmount", "自动订阅", true},
+		{fml, "LivingDamageEvent", "setCanceled", "独立监听器", true},
+		{fml, "LivingAttackEvent", "setCanceled", "双端订阅", true},
+		{fml, "LivingDamageEvent", "getAmount", "自动订阅", false},
+		{fml, "LivingAttackEvent", "setCanceled", "客户端订阅", false},
+		{cpw, "LivingHurtEvent", "setCanceled", "客户端方法", false},
+		{fml, "LivingDamageEvent", "setAmount", "客户端类", false},
+		{fml, "LivingAttackEvent", "setCanceled", "混入类", false},
+		{fml, "LivingAttackEvent", "setCanceled", "不相关的监听器", false},
+		{fml, "LivingDamageEvent", "setAmount", "新版事件总线", false},
+	} {
+		t.Run(tc.scope+"/"+tc.event+"/"+tc.method, func(t *testing.T) {
+			sub := annSpec{desc: "L" + tc.prefix + "common/Mod$EventBusSubscriber;"}
+			side := "L" + tc.prefix + "relauncher/Side;"
+			only := annSpec{desc: "L" + tc.prefix + "relauncher/SideOnly;", enumKV: map[string][2]string{"value": {side, "CLIENT"}}}
+			owner := "net/minecraftforge/event/entity/living/" + tc.event
+			handler := classBuilder{
+				thisClass:  "example/Damage",
+				cpMembers:  [][2]string{{owner, tc.method}},
+				methodDesc: "(L" + owner + ";)V",
+				methodAnns: []annSpec{{desc: "L" + tc.prefix + "common/eventhandler/SubscribeEvent;"}},
+			}
+			switch tc.scope {
+			case "不相关的监听器":
+				handler.methodDesc = "(Lnet/minecraftforge/fml/common/gameevent/TickEvent$ClientTickEvent;)V"
+			case "新版事件总线":
+				handler.methodAnns[0].desc = "Lnet/minecraftforge/eventbus/api/SubscribeEvent;"
+			case "客户端类":
+				handler.visAnns = []annSpec{only}
+			case "客户端方法":
+				handler.methodAnns = append(handler.methodAnns, only)
+			case "混入类":
+				handler.invisAnns = []annSpec{{desc: "Lorg/spongepowered/asm/mixin/Mixin;"}}
+			case "客户端订阅", "双端订阅", "自动订阅":
+				if tc.scope == "客户端订阅" {
+					sub.enumArr = map[string][][2]string{"value": {{side, "CLIENT"}}}
+				} else if tc.scope == "双端订阅" {
+					sub.enumArr = map[string][][2]string{"value": {{side, "CLIENT"}, {side, "SERVER"}}}
+				}
+				handler.visAnns = []annSpec{sub}
+			}
+			m := legacySplitMod(t, tc.prefix, handler, false)
+			if m.DefaultDisable() == tc.keep || m.SidednessRisk || slices.Contains(m.Signals.GameplayRegs, tc.event) != tc.keep || tc.keep && m.Group() != GroupServer {
+				t.Fatalf("应保留=%v，分类=%v，依据=%v，游戏内容=%v", tc.keep, m.Group(), m.Reasons, m.Signals.GameplayRegs)
+			}
+		})
+	}
+}
+
+// 使用新版入口的 Forge 包也可能含有旧版名字的 Entity。
+// 旧版入口的规则不应把原先保留并提醒的模组改为禁用。
+func TestForgeEntityWithModernEntry(t *testing.T) {
+	main := classBuilder{thisClass: "example/Mod",
+		visAnns:   []annSpec{{desc: "Lnet/minecraftforge/fml/common/Mod;", strKV: map[string]string{"value": "sample"}}},
+		cpMembers: [][2]string{{"net/minecraft/client/Minecraft", "getInstance"}},
+	}
+	jar := writeTestJar(t, t.TempDir(), "sample.jar", map[string][]byte{
+		"META-INF/mods.toml":   []byte("[[mods]]\nmodId=\"sample\"\nversion=\"1\"\n"),
+		"example/Mod.class":    main.build(),
+		"example/Animal.class": (&classBuilder{thisClass: "example/Animal", superClass: "net/minecraft/entity/Entity"}).build(),
+	})
+	m, err := AnalyzeJar(t.Context(), jar, "", nil)
+	if err != nil || m.DefaultDisable() || !m.SidednessRisk || !slices.Contains(m.Signals.GameplayRegs, "extends:Entity") {
+		t.Fatalf("新版 Forge 应保留并提示风险：%v，%v，%v", m.Reasons, m.Signals.GameplayRegs, err)
+	}
 }
 
 // Forge 通用包里也有 ModelRegistryEvent。仅声明这个参数和实际引用渲染器要分开判定。

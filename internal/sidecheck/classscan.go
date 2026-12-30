@@ -2,6 +2,7 @@ package sidecheck
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -78,6 +79,8 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 
 	// 2. Scan .class files safely within bounded memory/file budgets.
 	parsedClasses := map[string]ParsedClass{}
+	legacyBases := map[string]bool{} // 同一父类只要有一个普通子类，就保留它的证据
+	var legacyClientCall bool
 	var totalClassBytes int64
 	clientRefClasses := map[string]struct{}{}
 	unguardedClient := map[string]struct{}{}
@@ -140,6 +143,9 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 			for _, g := range detectGameplaySignals(pc) {
 				gameplaySet[g] = struct{}{}
 			}
+			if base, ok := legacyVisualSupers[pc.SuperClass]; ok && !pc.HasMixinAnnotation {
+				legacyBases[base] = legacyBases[base] || !legacyClientHelper(pc)
+			}
 		}
 
 		// Detect client-side class references & isolation status.
@@ -152,9 +158,11 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 		if isClientStripped {
 			isolatedClient[className] = struct{}{}
 		} else if hasHardClientRef {
-			if isHighRiskUnguardedClientClass(className, pc, meta) {
+			clientEntry := legacyCallsMinecraft(pc)
+			legacyClientCall = legacyClientCall || clientEntry
+			if clientEntry || isHighRiskUnguardedClientClass(className, pc, meta) {
 				unguardedClient[className] = struct{}{}
-				if pc.ModAnnotationID != "" {
+				if pc.ModAnnotationID != "" || clientEntry {
 					sig.HasUnguardedModClientRef = true
 				}
 			} else {
@@ -205,6 +213,15 @@ func scanJarSignals(idx jarFileIndex, meta ModMetadata) ScanSignals {
 			} else {
 				isolatedClient[clsName] = struct{}{}
 			}
+		}
+	}
+
+	// 占位容器和特效实体可能放在普通包里。扫完所有入口才能判断，
+	// 这类父类不能单独推翻入口直接调用客户端的证据。独立的注册仍然生效。
+	legacy := sig.legacyModID != "" || idx.files["mcmod.info"] != nil && idx.files["META-INF/mods.toml"] == nil
+	for base, common := range legacyBases {
+		if !legacy || common && !legacyClientCall {
+			gameplaySet["extends:"+base] = struct{}{}
 		}
 	}
 
@@ -480,13 +497,8 @@ func detectGameplaySignals(pc ParsedClass) []string {
 		if !pc.HasMixinAnnotation && isForgeRegistration(mr) {
 			add("Forge/NeoForgeRegistries")
 		}
-		// 旧版模组也可能只修改受伤规则。只认入口类里真正改变伤害结算的调用，不认读取事件。
-		if pc.legacyModID != "" && !pc.HasMixinAnnotation {
-			switch mr {
-			case "net/minecraftforge/event/entity/living/LivingHurtEvent.setCanceled",
-				"net/minecraftforge/event/entity/living/LivingHurtEvent.setAmount":
-				add("LivingHurtEvent")
-			}
+		if !pc.HasMixinAnnotation && (pc.legacyModID != "" || len(pc.legacyHandlers) > 0) {
+			add(legacyDamageRule(&pc, mr))
 		}
 	}
 	for _, tgt := range pc.MixinTargets {
@@ -497,6 +509,43 @@ func detectGameplaySignals(pc ParsedClass) []string {
 		}
 	}
 	return out
+}
+
+// 旧版模组也可能只修改伤害结算。入口以外的类要有对应事件的通用监听方法，
+// 仅订阅其他事件、读取伤害数值，或在客户端专用的方法里处理事件都不算。
+func legacyDamageRule(pc *ParsedClass, ref string) string {
+	const living = "net/minecraftforge/event/entity/living/"
+	event, ok := strings.CutPrefix(ref, living)
+	if !ok {
+		return ""
+	}
+	switch event {
+	case "LivingAttackEvent.setCanceled", "LivingHurtEvent.setCanceled", "LivingHurtEvent.setAmount",
+		"LivingDamageEvent.setCanceled", "LivingDamageEvent.setAmount":
+		name, _, _ := strings.Cut(event, ".")
+		if pc.legacyModID != "" && !pc.MemberClientAnnotated || slices.Contains(pc.legacyHandlers, "(L"+living+name+";)V") {
+			return name
+		}
+	}
+	return ""
+}
+
+// 旧版入口也会引用客户端贴图或配置类型。只认没有侧别保护的客户端实例调用。
+func legacyCallsMinecraft(pc ParsedClass) bool {
+	if pc.legacyModID == "" || pc.MemberClientAnnotated || pc.HasMixinAnnotation || hasDistGuard(pc) {
+		return false
+	}
+	return slices.Contains(pc.MemberRefs, "net/minecraft/client/Minecraft.getMinecraft") ||
+		slices.Contains(pc.MemberRefs, "net/minecraft/client/Minecraft.func_71410_x")
+}
+
+// 客户端界面也会继承 Container 作占位，特效也会继承 Entity。
+func legacyClientHelper(pc ParsedClass) bool {
+	// 仅按包名分段判断。ContainerEnderItemStorage 也含有 render 字样。
+	if isClientOnlyPackage(pc.ThisClass) || strings.Contains(pc.ThisClass, "/gui/") {
+		return true
+	}
+	return slices.Contains(pc.ClassRefs, "net/minecraft/client/Minecraft") && !pc.MemberClientAnnotated && !hasDistGuard(pc)
 }
 
 // Modrinth、CurseForge 上正式发布的 Fabric 模组（Loom remapJar 构建），class 里原版的类和方法是 Intermediary 名。
@@ -512,6 +561,12 @@ var (
 		"net/minecraft/class_2378.method_47984": true,
 		"net/minecraft/class_2378.method_47985": true,
 	}
+	legacyVisualSupers = map[string]string{
+		"net/minecraft/entity/Entity":           "Entity",
+		"net/minecraft/entity/EntityLiving":     "EntityLiving",
+		"net/minecraft/entity/EntityLivingBase": "EntityLivingBase",
+		"net/minecraft/inventory/Container":     "Container",
+	}
 	// 老版方块和物品常直接引用客户端贴图类。旧版父类只用于识别游戏内容，
 	// 不据此认定它们会在专用服务端加载这些客户端类。
 	legacyGameplaySupers = map[string]string{
@@ -520,10 +575,6 @@ var (
 		"net/minecraft/item/Item":                        "Item",
 		"net/minecraft/item/ItemBlock":                   "ItemBlock",
 		"net/minecraft/tileentity/TileEntity":            "TileEntity",
-		"net/minecraft/entity/Entity":                    "Entity",
-		"net/minecraft/entity/EntityLiving":              "EntityLiving",
-		"net/minecraft/entity/EntityLivingBase":          "EntityLivingBase",
-		"net/minecraft/inventory/Container":              "Container",
 		"net/minecraft/potion/Potion":                    "Potion",
 		"net/minecraft/enchantment/Enchantment":          "Enchantment",
 		"net/minecraft/world/gen/feature/WorldGenerator": "WorldGenerator",
