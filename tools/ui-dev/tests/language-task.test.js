@@ -236,11 +236,19 @@ module.exports = {
       t.eq(await checkLanguage(page, download, "ja"), [], "日文下载步骤");
       t.ok((await page.textContent(".tk-step.is-running")).includes("ダウンロード"), "步骤使用真实词包");
       const step = page.locator(".tk-step.is-running");
-      t.ok(await step.evaluate(el => el.offsetHeight > parseFloat(getComputedStyle(el).minHeight)), "下载步骤增高");
+      // 各系统的日文字体宽度不同，Windows 的 Yu Gothic UI 一行就能放下原文，因此把文字重复一遍再核对折行。
+      t.ok(await step.evaluate(el => {
+        const label = el.lastElementChild;
+        label.textContent += label.textContent;
+        return el.offsetHeight > parseFloat(getComputedStyle(el).minHeight) &&
+          el.scrollHeight <= el.clientHeight && label.scrollWidth <= label.clientWidth;
+      }), "步骤文字折行时随内容增高，不裁切");
       t.eq(await page.locator(".tk-steps").evaluate(el => el.offsetWidth), 220, "步骤栏保留原宽度");
     });
     const [long] = scenes("^task/long$");
     await visit(t.browser, long, { width: 320 }, async page => {
+      // 悬停全文由 ResizeObserver 在布局以后写入，等它写完再核对。
+      await page.waitForFunction(() => document.querySelector(".tk-cn")?.dataset.tip);
       t.ok(await page.locator(".tk-cn").evaluate(el => el.clientHeight === parseFloat(getComputedStyle(el).lineHeight) * 2 &&
         el.dataset.tip === el.textContent), "最多两行，提示保留完整名称");
     });
