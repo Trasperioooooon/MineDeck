@@ -117,10 +117,15 @@ func TestSavedPropsSurviveWhitelistRewriteWhileRunning(t *testing.T) {
 	}
 }
 
-// 连着开、关：服务器连着改写两次。等它两次都写完再写回，最后文件里的开关是它第二次写的值，保存过的项也在。
+// 连着开、关：服务器连着改写两次。最后文件里的开关是它第二次写的值，保存过的项也在。
+//
+// 每次操作等服务器回话以后才返回（sendWhitelist），所以下一条命令发出以前，文件里已经是它的新值。
+// 原来不等：两条命令可以都先于服务器执行第一条到达，服务器执行两条之间隔得比 propsRestoreDelay 久时，为第一条做的写回
+// 撞上它为第二条的改写，文件里的 white-list 停在第一条的值。这条用例在 Windows 的 CI 上因此失败过。
 func TestSavedPropsSurviveTwoRewritesInARow(t *testing.T) {
 	e := newWLEnv(t)
 	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	answerWithin(t, 20*time.Second)
 	e.start("running")
 	e.saveProps("motd", "new motd")
 	for round := 0; round < 5; round++ {

@@ -51,14 +51,19 @@ type keptProps struct {
 type propsKeeper struct {
 	mu     sync.Mutex
 	byInst map[string]*keptProps
-	said   map[string]uint64      // 各台服务器说过几次「白名单开关变了」，用来只在最后一次以后写回
-	done   map[string]uint64      // 其中第几次已经轮到写回。比 said 小，说明最近的一次还没写
-	work   map[string]*sync.Mutex // 每台服务器一把：写回同时只做一个（见 restoreIfDue）
+	said   map[string]uint64        // 各台服务器说过几次「白名单开关变了」，用来只在最后一次以后写回
+	done   map[string]uint64        // 其中第几次已经轮到写回。比 said 小，说明最近的一次还没写
+	work   map[string]*sync.Mutex   // 每台服务器一把：写回同时只做一个（见 restoreIfDue）
+	heard  map[string]chan struct{} // 各台服务器下一次对白名单开关的命令回话时关掉的信号，见 whitelistAnswer
 }
 
 // whitelistChangedRe 服务器说白名单开关变了的那一行。1.13 起是「Whitelist is now turned on / off」，
 // 更早是「Turned on / off the whitelist」。「already turned on」不在内：那时开关没有变，服务器也不改写文件。
 var whitelistChangedRe = regexp.MustCompile(`(?i)whitelist is now turned (?:on|off)|turned (?:on|off) the whitelist`)
+
+// whitelistAnswerRe 服务器对 whitelist on / off 的回话：开关变了的那一句，或者没有变时的「already turned on / off」。
+// 只用来知道这条命令它已经执行完（见 sendWhitelist），不据此改任何东西。
+var whitelistAnswerRe = regexp.MustCompile(`(?i)whitelist is (?:now|already) turned (?:on|off)|turned (?:on|off) the whitelist`)
 
 // propsRestoreDelay 服务器说白名单开关变了以后，等这么久没有再说才写回。两条命令挨着执行时（连点开、关），
 // 服务器会连着改写两次：第一句话刚出来就动手的话，读到的可能是第一次改写的那一份，写回去就把第二次改写的 white-list 盖成了旧值。
@@ -119,10 +124,42 @@ func (c *cat) keptFor(name string, key keptKey) map[string]string {
 	return out
 }
 
-// onServerLine 服务器每输出一行调用一次（在读输出的协程里，要快）：认出白名单开关变了，就定一个稍后的时刻去写回。
+// whitelistAnswer 名为 name 的服务器下一次对白名单开关的命令回话时关掉的信号。要在发命令以前取：回话可能比发命令的那一步返回得还早。
+func (c *cat) whitelistAnswer(name string) <-chan struct{} {
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	if c.kept.heard == nil {
+		c.kept.heard = map[string]chan struct{}{}
+	}
+	ch := c.kept.heard[name]
+	if ch == nil {
+		ch = make(chan struct{})
+		c.kept.heard[name] = ch
+	}
+	return ch
+}
+
+// heardWhitelistAnswer 服务器回话了：放行正在等的人。之后再来等的拿到一个新的信号。
+func (c *cat) heardWhitelistAnswer(name string) {
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	if ch := c.kept.heard[name]; ch != nil {
+		close(ch)
+		delete(c.kept.heard, name)
+	}
+}
+
+// onServerLine 服务器每输出一行调用一次（在读输出的协程里，要快）：认出服务器对白名单开关的命令回了话，放行等着的操作；
+// 认出白名单开关变了，就定一个稍后的时刻去写回。
 func (c *cat) onServerLine(name, line string) {
 	// 绝大多数行和白名单无关，先用便宜的办法筛掉
-	if !strings.Contains(line, "hitelist") || !whitelistChangedRe.MatchString(line) {
+	if !strings.Contains(line, "hitelist") {
+		return
+	}
+	if whitelistAnswerRe.MatchString(line) {
+		c.heardWhitelistAnswer(name)
+	}
+	if !whitelistChangedRe.MatchString(line) {
 		return
 	}
 	c.kept.mu.Lock()
@@ -272,8 +309,9 @@ func (c *cat) restoreKeptProps(ctx context.Context, i *inst.Instance) error {
 		// 服务器写这份文件不经过 MineDeck 的锁，这一眼和落盘之间仍有一小段空隙（刷盘的几十毫秒）。服务器恰好在这一段
 		// 执行下一条让开关变回去的命令时，它那次改写会被这里盖掉，文件里的 white-list 停在前一条的值。
 		// 运行中经 MineDeck 拨开关碰不上：玩家页的开关和一键开启都是先在这把文件锁里把 white-list 写成新值、再发命令，
-		// 这里要么读到的已经是新值，要么在它写以前就落了盘。碰得上的是服务器里先后执行、又隔了一个 propsRestoreDelay 以上
-		// 的两条命令：控制台或游戏里的管理员发的，或者启动中排着的两条在启动完成时被卡开了
+		// 并且等服务器回话以后才发下一条（sendWhitelist），这里要么读到的已经是新值，要么在它写以前就落了盘。
+		// 碰得上的是服务器里先后执行、又隔了一个 propsRestoreDelay 以上的两条命令：控制台或游戏里的管理员发的，
+		// 服务器迟迟不回话、等到时限以后接着拨的，或者启动中排着的两条在启动完成时被卡开了
 		if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, was) {
 			continue
 		}

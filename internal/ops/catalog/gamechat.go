@@ -366,10 +366,8 @@ func (c *cat) gameChatOps() {
 			// 先前排着的一条 whitelist off 会在启动完成时把刚开的白名单关掉。
 			// 上面不在运行中时加的人只进了名单文件，所以打开以前先让服务器重读名单（见 whitelistCommands）
 			if st := i.Status(); st == "running" || st == "starting" {
-				for _, cmd := range whitelistCommands(true) {
-					if err := c.Mgr.Command(p.Inst, cmd); err != nil {
-						return nil, err
-					}
+				if err := c.sendWhitelist(i, true); err != nil {
+					return nil, err
 				}
 			}
 			return view(caller, p.Inst)
