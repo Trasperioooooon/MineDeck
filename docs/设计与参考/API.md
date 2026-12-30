@@ -78,7 +78,7 @@ data: {"index":0,"msg":{"id":"start.closed"}}
 | POST | `/api/shutdown` | 优雅退出（自动停服）。非本机调用须传入 `{"currentPassword": "..."}`（Windows / macOS 局域网会话或 Linux **远程管理员**均可用，且受单会话连续 5 次输错 `currentPassword` 强制吊销保护） |
 | GET | `/api/update/status` | 查询两步更新的下载进度（操作 `app.update.status`）：`{phase: idle\|downloading\|ready\|error, tag?, notes?, prerelease?, channel?, done?, total?, error?, errHint?, source?}`。仅人工，不记操作记录 |
 | POST | `/api/update/download` | 启动两步更新的后台下载（操作 `app.update.download`）：按 `updateSource` 查最新可用版本并在后台下载校验到新可执行文件，返回 `DownloadState`。仅人工 |
-| POST | `/api/update/check` · `/api/update/apply` | 检查 / 安装更新，支持官网（`minedeck.cn/data/latest.json`、`dl.minedeck.cn`）与 GitHub 双源及 `updateSource`（`auto` 并发双查取较新版本 / `site` 仅官网 / `github` 仅 GitHub；自定义 `updateRepo` 始终只走 GitHub）。校验和优先直连 GitHub `SHA256SUMS`（404 或与官网不一致均拒绝；GitHub 不可达时回退使用官网 `latest.json` 的 `sha256`）。`check` 查到新版本时更新内存里的 `startupUpdate`；`apply` 优先安装已通过 `POST /api/update/download` 下载校验好的新版本（并二次校验 SHA-256），未预下载时兼容一步式直接下载，支持可选 body `{"stopRunning":true}` 在更新前优雅停止运行中的服务器。其余渠道与 SemVer 规则不变。Linux `systemd` 下自更新以退出码 `42` 退出以便立即拉起新进程 |
+| POST | `/api/update/check` · `/api/update/apply` | 检查 / 安装更新，支持官网（`minedeck.cn/data/latest.json`、`dl.minedeck.cn`）与 GitHub 双源及 `updateSource`（`auto` 并发双查取较新版本 / `site` 仅官网 / `github` 仅 GitHub；自定义 `updateRepo` 始终只走 GitHub）。`auto` 模式下，`check` 只收到官网答复且未发现新版时返回 HTTP 502，保留已有的 `startupUpdate`。校验和优先直连 GitHub `SHA256SUMS`（404 或与官网不一致均拒绝；GitHub 不可达时回退使用官网 `latest.json` 的 `sha256`）。`check` 查到新版本时更新内存里的 `startupUpdate`；`apply` 优先安装已通过 `POST /api/update/download` 下载校验好的新版本（并二次校验 SHA-256），未预下载时兼容一步式直接下载，支持可选 body `{"stopRunning":true}` 在更新前优雅停止运行中的服务器。其余渠道与 SemVer 规则不变。Linux `systemd` 下自更新以退出码 `42` 退出以便立即拉起新进程 |
 
 ### 认证、会话与安全审计
 | 方法 | 路径 | 说明 |

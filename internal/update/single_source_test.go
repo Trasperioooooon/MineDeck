@@ -16,14 +16,17 @@ import (
 	"minedeck/internal/dl"
 )
 
+func githubReleaseWithChecksum(r *http.Request, tag string) (*http.Response, error) {
+	return noticeResponse(r, fmt.Sprintf(`{"tag_name":%q,"assets":[{"name":%q,"browser_download_url":"https://file.example/package"},{"name":"SHA256SUMS","browser_download_url":"https://sums.example/selected"}]}`, tag, platformAssetName()))
+}
+
 // 版本清单立即返回，只让请求校验文件的步骤等待。
 func stalledChecksum(t *testing.T, tag string, onChecksum func()) {
 	t.Helper()
-	asset := platformAssetName()
 	dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
 		switch r.URL.Host {
 		case "api.example":
-			return noticeResponse(r, fmt.Sprintf(`{"tag_name":%q,"assets":[{"name":%q,"browser_download_url":"https://file.example/package"},{"name":"SHA256SUMS","browser_download_url":"https://sums.example/selected"}]}`, tag, asset))
+			return githubReleaseWithChecksum(r, tag)
 		case "site.example":
 			return noticeResponse(r, noticeSiteDoc(tag, strings.Repeat("b", 64)))
 		case "sums.example":
@@ -47,15 +50,71 @@ func TestSingleSourceChecksumTimeout(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fetched := false
 				stalledChecksum(t, "v98.1.0", func() { fetched = true })
-				ctx, cancel := context.WithTimeout(t.Context(), 5*siteChecksumTimeout)
+				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 				defer cancel()
 				start := time.Now()
 				r, has, err := Check(ctx, tc.repo)
-				if !fetched || err != nil || !has || r == nil || r.Tag != "v98.1.0" || time.Since(start) != siteChecksumTimeout || ctx.Err() != nil {
+				if !fetched || err != nil || !has || r == nil || r.Tag != "v98.1.0" || time.Since(start) != 20*time.Second || ctx.Err() != nil {
 					t.Fatalf("校验文件应有单独的等待期限，版本结论应保留：耗时 %v，%+v %v %v", time.Since(start), r, has, err)
 				}
 				if err := validateReleaseForDownload(r); err == nil || !strings.Contains(err.Error(), "SHA256SUMS") || r.SHA256 != "" {
 					t.Fatalf("缺少校验值不能下载：%+v，%v", r, err)
+				}
+			})
+		})
+	}
+}
+
+// 校验文件要等 8 秒。只有 GitHub 可用时应等到，有官网结果时仍用原来的 6 秒上限。
+func TestSlowGitHubChecksumBySource(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, repo string
+		siteOK             bool
+		siteDelay          time.Duration
+	}{
+		{"仅GitHub", app.UpdateSourceGitHub, app.DefaultUpdateRepo, false, 0},
+		{"自定义仓库", app.UpdateSourceAuto, "example/custom", false, 0},
+		{"官网不可达", app.UpdateSourceAuto, app.DefaultUpdateRepo, false, 0},
+		{"官网较晚失败", app.UpdateSourceAuto, app.DefaultUpdateRepo, false, 3 * time.Second},
+		{"官网较晚答复", app.UpdateSourceAuto, app.DefaultUpdateRepo, true, 3 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupNotice(t, tc.source)
+			currentVersion = "98.0.0"
+			synctest.Test(t, func(t *testing.T) {
+				asset, sum := platformAssetName(), strings.Repeat("b", 64)
+				dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+					switch {
+					case r.URL.Host == "site.example":
+						time.Sleep(tc.siteDelay)
+						if !tc.siteOK {
+							return nil, errors.New("官网不可达")
+						}
+						return noticeResponse(r, noticeSiteDoc("v98.0.0", sum))
+					case r.URL.Host == "api.example":
+						return githubReleaseWithChecksum(r, "v98.1.0")
+					case r.URL.Path == "/selected":
+						select {
+						case <-r.Context().Done():
+							return nil, r.Context().Err()
+						case <-time.After(8 * time.Second):
+						}
+					}
+					return noticeResponse(r, sum+"  "+asset)
+				})}
+				start := time.Now()
+				rel, has, err := Check(t.Context(), tc.repo)
+				elapsed := time.Since(start)
+				if err != nil || !has || rel == nil || rel.Tag != "v98.1.0" {
+					t.Fatalf("应选用 GitHub 新版本：%+v %v %v", rel, has, err)
+				}
+				err = validateReleaseForDownload(rel)
+				if tc.siteOK {
+					if elapsed != 6*time.Second || err == nil || rel.SHA256 != "" {
+						t.Fatalf("双源应在 6 秒后拒绝缺少校验值的下载：耗时 %v，%v", elapsed, err)
+					}
+				} else if elapsed != 8*time.Second || err != nil || rel.SHA256 != sum || rel.SHA256Source != "github" {
+					t.Fatalf("单源应等到第 8 秒并允许下载：耗时 %v，%v", elapsed, err)
 				}
 			})
 		})
