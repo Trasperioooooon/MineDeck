@@ -51,6 +51,7 @@ export default {
   "request.unknown": "Unknown error",
   "request.styleFailed": "Couldn’t load stylesheet: {url}",
   "request.failed": "Action failed",
+  "request.streamRetry": "Can’t receive live logs. Retrying automatically.",
   "request.openLinkFailed": "Couldn’t open link",
   "request.server.unknownHost": "Hostname “{host}” is not in the allowed hosts list. Run minedeck config --add-allowed-host {trimmedHost} on the server to add it, then try again.",
   "request.server.unknownHostPage": "Access denied - Hostname not allowed\nHostname not in the allowed hosts list\nYou are accessing MineDeck via the hostname “{host}”, which is not currently allowed.\nRun this command on the server to add it to the allowed hosts list, then try again:\nminedeck config --add-allowed-host {trimmedHost}",

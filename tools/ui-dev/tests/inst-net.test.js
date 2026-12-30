@@ -1023,7 +1023,15 @@ module.exports = {
     // 自建 frps 开起来、公网端口框里打字并聚焦
     await page.click(".np-frpp .k-sw");
     await page.fill(".np-frps-sec .np-inp", "30000");
-    await page.focus(".np-frps-sec .np-inp");
+    const field = await page.waitForSelector(".np-frps-sec .np-inp");
+    await field.evaluate(el => { el.focus(); el.setSelectionRange(1, 4, "backward"); });
+    const checkPort = async () => {
+      const result = await field.evaluate(el => [
+        el === document.querySelector(".np-frps-sec .np-inp"), document.activeElement === el,
+        el.value, el.selectionStart, el.selectionEnd, el.selectionDirection,
+      ]);
+      t.eq(result, [true, true, "30000", 1, 4, "backward"], "保留输入节点、焦点、草稿和选区");
+    };
 
     // appInfo 变了但变的是公网地址无关的项（Webhook 地址）：面板不该整块重建
     await t.state({ webhookUrl: "https://hooks.example.com/x" });
@@ -1045,6 +1053,21 @@ module.exports = {
     await t.until(async () => (await page.locator(".np-direct").count()) === 1, "设了公网地址后应换成「直连」");
     t.eq(await page.textContent(".np-direct .np-bigaddr-mono"), "mc.example.com:25566", "地址跟着换");
     t.eq(await page.textContent('.np-vcard[data-via="lan"] .np-vcard-name'), "直连 / 自建 frps", "卡片名字跟着换");
+    await checkPort();
+    const [first, second] = t.mock.state.stage3.lanIps;
+    await t.state({ publicHost: "", stage3: { lanIps: [second, first] } });
+    await page.evaluate(async () => (await import("./js/core/data.js")).appInfo.refresh());
+    await page.waitForSelector(".np-lan-split .np-vlan");
+    t.eq(await page.textContent(".np-lanp:not(.np-frpp) .np-bigaddr-mono"), second + ":25566", "切回局域网时直接使用最新地址");
+    t.eq(await page.locator(".np-direct").count(), 0, "清空地址后恢复局域网");
+    await checkPort();
+
+    // 直连切回局域网后网卡也可能变化。新列表继续响应更新，右栏仍不动。
+    await t.state({ stage3: { lanIps: [first], vlans: [{ name: "测试网络", ip: second }] } });
+    await page.evaluate(() => dispatchEvent(new Event("focus")));
+    await t.until(async () => await page.textContent(".np-vlan .np-netrow-name") === "测试网络", "网卡变化后恢复虚拟局域网列表");
+    t.eq(await page.textContent(".np-lanp:not(.np-frpp) .np-bigaddr-mono"), first + ":25566", "使用新的局域网地址");
+    await checkPort();
   },
 
   "联机页·公网地址从哪来（publicHostInfo）：设置里填的优先，Windows 一律不直连，没填时回环地址不算": async t => {
