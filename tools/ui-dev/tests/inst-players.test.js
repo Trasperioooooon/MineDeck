@@ -135,7 +135,7 @@ module.exports = {
 
   "白名单开关：保存途中重读名单、保存以前发出的读取存完才回来，都不把开关改回旧值": async t => {
     const { page, asked } = await openWhitelist(t);
-    const hold = t.hold(), late = t.hold();
+    const hold = t.hold();
     await holdSave(page, () => hold.wait);
     await page.click(WL);
     await t.until(() => asked.length === 1, "保存发出去了");
@@ -144,21 +144,26 @@ module.exports = {
     await answered(page, "/players", hold.open);
     t.eq([await wlShown(page), wlBack(t)], [ON, [true, ["whitelist on"]]], "存完、自己重读以后一致");
 
+    // 每次读取都先向后端取到结果再扣着，由用例决定哪一次先交给页面
     await page.waitForSelector(".pl-rf:not([aria-busy])");
-    let stale = null, got = false;
+    const reads = [];
     await page.route("**/players", async route => {
-      if (stale) return route.continue();
-      const response = await (stale = route.fetch());
-      got = true;
-      await late.wait;
+      const gate = t.hold(), read = { got: false, open: gate.open };
+      reads.push(read);
+      const response = await route.fetch();
+      read.got = true;
+      await gate.wait;
       return route.fulfill({ response });
     });
     await page.click(".pl-rf");
-    await t.until(() => got, "读取已经取到旧值，先扣着");
-    await answered(page, "/players", () => page.click(WL));
+    await t.until(() => reads.length === 1 && reads[0].got, "保存以前发出的读取已经取到旧值，先扣着");
+    await page.click(WL);
+    await t.until(() => reads.length === 2 && reads[1].got, "关掉存完了，存完以后的那次重读也扣着");
     t.eq([await wlShown(page), wlBack(t)[0]], [OFF, false], "这期间关掉了");
-    await answered(page, "/players", late.open);
-    t.eq(await wlShown(page), OFF, "旧的读取晚到，开关不动");
+    await answered(page, "/players", reads[0].open);
+    t.eq(await wlShown(page), OFF, "保存以前发出的读取先回来：读到的是旧值，开关不动");
+    await answered(page, "/players", reads[1].open);
+    t.eq(await wlShown(page), OFF, "存完以后的重读回来，仍是关");
   },
 
   "白名单开关：保存途中换走标签又换回来，存完以后显示的是存上的状态": async t => {

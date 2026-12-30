@@ -700,25 +700,28 @@ module.exports = {
   },
 
   "玩家：停服切白名单只写配置不发命令，运行中关闭同步发 whitelist off，MC 26.3 未写该项时默认开": async t => {
+    // 开关只发 PUT …/whitelist 这一个请求，写配置和通知服务器由后端完成（同 instance.whitelist.set）
+    const wlOf = name => t.mock.state.instances.find(i => i.name === name).whitelistOn;
     await t.state({
       stage4: { active: true },
       inst: { name: PACK, status: "stopped", whitelistOn: false },
       commands: [],
+      whitelistPuts: [],
     });
     const pStop = await t.open(instUrl(PACK, "players"));
     await pStop.waitForSelector('[data-pl-col="wl"] .k-sw');
     await pStop.click('[data-pl-col="wl"] .k-sw');
-    await t.until(() => t.mock.state.lastPropsPut && t.mock.state.lastPropsPut.inst === PACK, "停服切白名单写 server.properties");
-    t.eq(t.mock.state.lastPropsPut.pairs, [{ key: "white-list", value: "true" }], "写入 white-list=true");
-    t.eq(t.mock.state.commands || [], [], "停服切白名单不发 /command");
+    await t.until(() => (t.mock.state.whitelistPuts || []).length === 1, "停服切白名单发出开关请求");
+    t.eq([t.mock.state.whitelistPuts, wlOf(PACK)], [[{ inst: PACK, on: true }], true], "请求开启，配置里写成开");
+    t.eq(t.mock.state.commands || [], [], "停着的服务器收不到命令");
 
-    // 运行中关闭白名单：写 white-list=false 并发送 whitelist off
-    await t.state({ inst: { name: SURV, status: "running", whitelistOn: true }, commands: [] });
+    // 运行中关闭白名单：配置写成关，服务器收到 whitelist off
+    await t.state({ inst: { name: SURV, status: "running", whitelistOn: true }, commands: [], whitelistPuts: [] });
     const pRun = await t.open(instUrl(SURV, "players"));
     await pRun.waitForSelector('[data-pl-col="wl"] .k-sw');
     await pRun.click('[data-pl-col="wl"] .k-sw');
-    await t.until(() => (t.mock.state.commands || []).some(c => c.cmd === "whitelist off"), "运行中关闭白名单发 whitelist off");
-    t.eq(t.mock.state.lastPropsPut.pairs, [{ key: "white-list", value: "false" }], "同步写入 white-list=false");
+    await t.until(() => (t.mock.state.commands || []).some(c => c.cmd === "whitelist off"), "运行中关闭白名单，服务器收到 whitelist off");
+    t.eq([t.mock.state.whitelistPuts, wlOf(SURV)], [[{ inst: SURV, on: false }], false], "请求关闭，配置里写成关");
 
     // whitelistOn 为 null 且 MC 26.3：按服务端默认值显示开启
     await t.state({ inst: { name: PACK, whitelistOn: null, mc: "26.3" } });
