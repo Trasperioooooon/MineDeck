@@ -542,4 +542,24 @@ module.exports = {
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => location.hash.endsWith("/net"));
   },
+
+  // 现有「隧道日志回放中途断线后…」在同一个任务里先后派发 error 和 open，100 毫秒的收尾计时器来不及到点，
+  // 去掉 onError: cancelSettle 也能通过。真实的重连至少隔 3 秒，所以断开和重连之间要隔开。
+  "隧道日志回放中途断线，隔一会儿才重连，仍回到原来的阅读位置": async t => {
+    await t.state({ tunnels: [{ id: "log", provider: "openfrp", name: "测试隧道", localPort: 25565 }] });
+    const page = await t.open("#/settings/tunnels");
+    await page.evaluate(() => {
+      window.EventSource = class extends EventSource {
+        constructor(url) { super(url); if (url.includes("/tunnels/log/console")) window.logStream = this; }
+      };
+      window.pushLines = n => { for (let i = 0; i < n; i++) logStream.dispatchEvent(new MessageEvent("message", { data: JSON.stringify("日志 " + i) })); };
+    });
+    await page.click('.stn-row[data-t="log"] [data-a="log"]');
+    await page.waitForFunction(() => window.logStream && document.querySelector(".stn-log")?.textContent.includes("start proxy success"));
+    const log = page.locator(".stn-log");
+    await log.evaluate(el => { pushLines(80); el.scrollTop = 90; logStream.dispatchEvent(new Event("open")); pushLines(2); logStream.dispatchEvent(new Event("error")); });
+    await page.waitForTimeout(300);
+    await log.evaluate(() => { logStream.dispatchEvent(new Event("open")); pushLines(80); });
+    t.eq(await log.evaluate(el => el.scrollTop), 90, "回放中断、隔一会儿重连后仍能回到原来的位置");
+  },
 };
