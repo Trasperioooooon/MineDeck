@@ -11,6 +11,7 @@
 import { bindApi, isLeft, streamURL, untilLeft } from "./api.js";
 import { delegate, loadPacks, tr } from "./dom.js";
 import { env } from "./env.js";
+import { requestWindowRefresh } from "./host.js";
 import { play } from "./motion.js";
 
 // 调页面给的函数（同步、异步都行）：「已离开」以外的错报出来
@@ -282,8 +283,9 @@ function runningChanged(stay) {
   const on = !!cur && runningOf(cur.life).length > 0;
   if (on !== running) {
     running = on;
-    if (opts.onRunning) call(() => opts.onRunning(on));
+    if (opts.onRunning) call(() => opts.onRunning(on, stay));
   }
+  if (stay && leaving?.whole) leaving.failed.abort("cancel");
   if (stopAsk && !runningOf(stopAsk.life).length) stopAsk.over.abort(stay ? "stay" : "leave");
 }
 
@@ -315,10 +317,15 @@ async function ask(life, turn) {
   let choice = "";
   if (dirty.length) {
     const count = dirty.reduce((s, [, n]) => s + n, 0);
-    try { choice = await ansOf(turn, opts.ask(turn.targetLanguage ? { count, targetLanguage: turn.targetLanguage } : { count })); } catch (e) { reportError(e); return false; }
+    // 只收起编辑区时上传会继续。整页离开时，上传失败也要撤销尚未答复的修改确认。
+    try {
+      choice = await ansOf(turn, opts.ask({ count, targetLanguage: turn.targetLanguage, over: turn.failed.signal }));
+    } catch (e) { reportError(e); return false; }
+    if (turn.failed.signal.aborted) return false;
     if (choice !== "discard" && choice !== "save") return false;
   }
   if (!within && !(await askStop(life, turn))) return false;
+  if (turn.failed.signal.aborted) return false;
   for (const [g, , l] of dirty) {
     if (l.dead || !l.guards.has(g) || dirtyNow(g) <= 0) continue;
     if (choice === "discard") {
@@ -329,7 +336,7 @@ async function ask(life, turn) {
       for (let n = 0; ; n++) {
         let ok;
         try { ok = await (g.save && g.save()); } catch (e) { reportError(e); ok = false; }
-        if (ok === false) return false;
+        if (ok === false || turn.failed.signal.aborted) return false;
         if (l.dead || !l.guards.has(g) || dirtyNow(g) <= 0) break;
         if (n >= 2) return false;
       }
@@ -350,14 +357,17 @@ async function ask(life, turn) {
 function mayLeave(life, { within = false, onAsk = null, targetLanguage = "" } = {}) {
   if (leaving) {
     const turn = leaving;
+    if (!within) turn.whole = true;
     if (onAsk) {
       turn.watch.add(onAsk);
       if (turn.box) onAsk(turn.box);
     }
     return turn.within && !within ? turn.p.then(ok => ok && mayLeave(life, { within, onAsk })) : turn.p;
   }
-  const turn = leaving = { p: null, within, targetLanguage, box: null, watch: new Set(onAsk ? [onAsk] : []) };
-  turn.p = ask(life, turn).finally(() => { leaving = null; });
+  // within 记录首次请求的范围。后来的整页离开也要受本次上传结果约束，包括等待保存期间。
+  const turn = leaving = { p: null, within, whole: !within, targetLanguage, box: null,
+    failed: new AbortController(), watch: new Set(onAsk ? [onAsk] : []) };
+  turn.p = ask(life, turn).then(ok => ok && !turn.failed.signal.aborted).finally(() => { leaving = null; });
   return turn.p;
 }
 
@@ -590,22 +600,35 @@ export function watchRefresh() {
   // 关窗口在窗口版里由宿主先问页面（共用件那一批接，用 confirmLeave），局域网的浏览器里靠 beforeunload 兜底
   addEventListener("keydown", e => {
     if (!(e.key === "F5" || ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R"))) || e.altKey) return;
-    const far = opts && opts.elsewhere;
-    const held = !!leaving || busy || !!(far && far.asking());
-    if (!held && !(far && far.held()) && !(cur && heldUp(cur.life))) {
-      // 没什么要问的。浏览器里照常由浏览器刷新。窗口版里宿主关掉了浏览器自带的功能键（cmd/minedeck/webviewstatusbar_windows.go 的
-      // AreBrowserAcceleratorKeysEnabled），按了不会自己刷新，由这里刷；按键一并拦下，哪怕宿主那一项没关成也只刷这一次。连发不重复刷
-      if (env.isWindow) {
-        e.preventDefault();
-        if (!e.repeat) location.reload();
-      }
-      return;
-    }
+    // 浏览器里没有离开确认时仍交给浏览器刷新。嵌入页的按键到不了外层窗口。
+    if (!env.isWindow && !env.isEmbed && !refreshBlocked() && !needsConfirm()) return;
     e.preventDefault();
     e.stopPropagation();
-    if (held || e.repeat) return;
-    (far ? far.confirm() : confirmLeave()).then(ok => { if (ok) { bypass = true; location.reload(); } });
+    if (e.repeat) return;
+    if (env.isEmbed && (!e.isTrusted || requestWindowRefresh(!!refreshBlocked()))) return;
+    refresh();
   }, true);
+}
+
+const refreshBlocked = () => leaving || busy || opts?.elsewhere?.asking();
+const needsConfirm = () => opts?.elsewhere?.held() || (cur && heldUp(cur.life));
+
+/** 外层的按键和当前云服务器框转来的刷新共用确认流程。 */
+export function refresh(revealOnly = false) {
+  const far = opts?.elsewhere;
+  if (revealOnly || refreshBlocked()) {
+    // 只显示原先被推迟的离开确认，沿用它原来的目的地，不追加刷新。
+    if (leaving?.box && far?.reveal && !far.asking()) {
+      leaving.watch.add(far.reveal);
+      far.reveal(leaving.box);
+    }
+    return;
+  }
+  if (!needsConfirm()) {
+    if (env.isWindow || env.isEmbed) location.reload();
+    return;
+  }
+  (far ? far.confirm() : confirmLeave()).then(ok => { if (ok) { bypass = true; location.reload(); } });
 }
 
 /**
@@ -619,7 +642,7 @@ export function watchRefresh() {
  *   ask       有没保存的修改时问用户：ask({ count }) → Promise<"cancel" | "discard" | "save">
  *   askStop   有离开就会中断的事时问用户：askStop({ over }) → Promise<"leave" | "stay">。over 是信号：问着的时候那件事自己结束了就断开，
  *             reason 是该怎么收场（"leave" | "stay"），框照它自己收掉
- *   onRunning 现在这一页离开就会中断的事从没有变成有、从有变回没有时各调一次：onRunning(有没有)。窗口版据此告诉宿主（main.js）
+ *   onRunning(on, stay) 上传开始或结束时通知宿主，失败结束时 stay 为真。
  *   elsewhere 本页以外、整页刷新也会中断的事（看着云服务器时，框里那一页正在上传）：{ held(), asking(), confirm() }。换页不碰它，只有刷新键看：
  *             held() 有没有，asking() 它的框是不是正开着；confirm() 把那边的和本页的都问一遍，返回 Promise<能不能刷新>，
  *             只有本页有事时也由它问（框要不要显示在云服务器界面上面，只有外壳知道）

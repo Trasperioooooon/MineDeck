@@ -91,7 +91,7 @@ const addrOf = s => {
 
 /**
  * o：pages 本机页面的容器；needsWelcome() 本机还没走完首次引导；
- * onHeld(有没有) 框里那一页有没有离开以前要问的（正在上传、没保存的修改），变了就调。
+ * onHeld(on, stay) 报告框内有无上传或未保存的修改。已答复离开后上传失败，以 stay 撤销整窗离开。
  */
 export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   let barEl = null;
@@ -119,6 +119,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   let frameUnsaved = 0;      // 框里那一页说它有几项没保存的修改
   let asked = null;          // 正在问能不能离开框里那一页：{ p, watch, box: 正开着的框, recheck }，见 askFrame
   let passed = false;        // 这一次关窗、刷新里已经答过离开框里那一页
+  let revoked = false;       // 这个框已经凭上传失败撤销过一次离开。去留不能由远端的页面决定：同一个框只认一次，之后只是不自动放行，确认框留着由用户选
   let goSeq = 0;             // 用户要去别处的序号（问着时又选了别的，最后一次算数）
 
   const serverOf = id => servers.find(s => s.id === id) || null;
@@ -382,6 +383,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     try { iframe.src = "about:blank"; } catch { /* 忽略 */ }
     iframe.remove();
     iframe = null;
+    revoked = false;
     frameStamp = null;
   }
 
@@ -391,14 +393,19 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   // 框由这边弹，不请里面那一页弹、也不等它答：那是远端服务器的界面，可信程度比本机的低，它不答复的话，这边就切不走、关不掉窗口了。
   // 所以没保存的修改也没法在这里替它存，框上只有「取消」和「不保存」。
   const frameBusy = () => frameHeld || frameUnsaved > 0;
-  function frameSays({ held = frameHeld, unsaved = frameUnsaved }) {
+  function frameSays({ held = frameHeld, unsaved = frameUnsaved, failed = false }) {
     const before = frameBusy();
     frameHeld = held;
     frameUnsaved = unsaved;
     const now = frameBusy();
-    if (!now) passed = false;
-    if (asked && asked.box) asked.recheck();
-    if (onHeld && now !== before) onHeld(now);
+    // 框里已选离开时，外层可能还在询问本机的修改。只有这次已确认的上传能撤销那次询问。
+    // 撤销离开每个框只认一次：里面那一页反复报「失败、又在传」时，用户再选一次离开一定走得掉、关得掉窗口。
+    const veto = failed && !revoked && (passed || !!(asked && asked.box));
+    const stay = veto && passed;
+    if (veto) revoked = true;
+    if (!now || stay) passed = false;
+    if (asked && asked.box) asked.recheck(failed, veto);
+    if (onHeld && (now !== before || stay)) onHeld(now, stay);
   }
   const held = () => frameBusy() && !passed;
 
@@ -426,7 +433,12 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
       if (!still()) return true;
       const over = new AbortController();
       const box = turn.box = open(over.signal);
-      turn.recheck = () => { if (!still()) over.abort(leave); }; // 问着的时候存好了、传完了、框没了：没有什么要留的了，收框放行
+      turn.recheck = (failed, veto) => {
+        // 问修改或问上传期间上传失败：这个框头一次这样报时留在原处，之后只是不自动放行，确认框留着由用户选。
+        // 传完、存好或框已移除才自动放行。
+        if (failed) { if (veto) over.abort(leave === "discard" ? "cancel" : "stay"); }
+        else if (!still()) over.abort(leave);
+      };
       markWindowDialog(box); // 不标的话会被当成本机的对话框，看着云服务器时藏起来（deferDialog）
       for (const f of turn.watch) f(box);
       try { return (await box) === leave; } finally { turn.box = null; }
@@ -670,11 +682,23 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
     if (!iframe || e.source !== iframe.contentWindow) return;
     const d = e.data;
     if (!d || typeof d !== "object") return;
+    if (d.type === "minedeck:refresh") {
+      // 只接受当前获得焦点的框发来的请求，外层仍自行判断是否允许刷新。不另外要求「用户操作期间」：浏览器自己的快捷键不算用户操作，
+      // 宿主关掉快捷键以后 F5、Ctrl+R 算不算没有定论，要求它的话按键可能没有反应。同一个框发 minedeck:leave 本来也不需要。
+      if (!env.isWindow || document.activeElement !== iframe) return;
+      router.refresh(d.revealOnly === true);
+      return;
+    }
     if (d.type === "minedeck:leave") {
       openLocal().catch(reportError);
       return;
     }
-    if (d.type === "minedeck:held") { frameSays({ held: d.on === true }); return; }
+    if (d.type === "minedeck:held") {
+      if (d.refresh === true) e.source.postMessage({ type: "minedeck:refresh-ready" }, e.origin);
+      // 旧版只报告上传结束，无法区分成功和失败。先留在原页，再次离开时已没有上传。
+      frameSays({ held: d.on === true, failed: frameHeld && d.on === false && d.failed !== false });
+      return;
+    }
     if (d.type === "minedeck:unsaved") { frameSays({ unsaved: Number.isInteger(d.count) && d.count > 0 ? d.count : 0 }); return; }
     if (d.type !== "minedeck:open-url") return;
     let u = null;

@@ -143,13 +143,24 @@ module.exports = {
     t.ok(worst < 400, `最久的一次隔了 ${worst} 毫秒`);
   },
 
+  "嵌入·旧外层未声明支持刷新时，框内刷新键仍询问本页修改": async t => {
+    const { page, frame } = await openFramed(t, "/?embed=cloud#/inst/" + encodeURIComponent("机械动力整合包") + "/files");
+    await frame.click('.fm-row[data-n="eula.txt"] .fm-nm');
+    await frame.fill(".px-ed", "eula=true\n# 修改\n");
+    await frame.focus(".px-ed");
+    await page.keyboard.press("F5");
+    await t.until(async () => await frame.locator('.k-dlg [data-key="cancel"]').count() === 1, "在框内询问");
+    await frame.click('.k-dlg [data-key="cancel"]');
+    t.ok((await frame.inputValue(".px-ed")).includes("修改"), "取消仍保留草稿");
+  },
+
   "嵌入·有没有在上传只报给外层（有、没有各一次，不带别的），框里自己不为外层弹框，外层发来的消息不理": async t => {
     const NAME = "机械动力整合包";
     const { page, frame } = await openFramed(t, `/?embed=cloud#/inst/${encodeURIComponent(NAME)}/files`);
     await frame.waitForSelector(".fm-list .fm-row[data-n]", { timeout: 8000 });
     const said = () => page.evaluate(() => window.__heldMsgs.splice(0));
     const saw = async (want, msg) => { await t.until(() => page.evaluate(() => window.__heldMsgs.length > 0), msg); t.eq(await said(), want, msg); };
-    await saw([{ type: "minedeck:held", on: false }], "一加载先说没有");
+    await saw([{ type: "minedeck:held", on: false, refresh: true }], "一加载先说没有，并声明可以转发刷新键");
     await page.waitForTimeout(400);
     for (const end of ["传完", "取消"]) {
       await t.state({ files: { uploadHold: 1 } });
@@ -162,7 +173,7 @@ module.exports = {
       t.eq([await said(), await page.evaluate(() => window.__msgs), await frame.evaluate(() => document.querySelectorAll("#dialogs .k-dlg").length)], [[], [], 0], "外层发什么都不理、不答、不弹框");
       if (end === "传完") await t.state({ files: { uploadHold: 0 } });
       else await frame.click('.fm-foot [aria-label="取消上传"]');
-      await saw([{ type: "minedeck:held", on: false }], `${end}：说没有了`);
+      await saw([{ type: "minedeck:held", on: false, failed: false }], `${end}：说没有了`);
       await frame.waitForFunction(() => !(document.querySelector('.fm-acts [aria-label="上传…"]') || {}).dataset?.hold);
       await page.waitForTimeout(400);
     }

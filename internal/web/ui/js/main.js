@@ -99,8 +99,22 @@ host.onDownloadDone(({ folder, error }) => {
 host.handOffLinks();
 host.guardDrops();
 // 关窗口、从托盘退出、按刷新键以前要问的：正看着的云服务器那一页有没保存的修改、在上传时先问它，答了离开再问本机这一页。一次一个框，哪个选了留下都不往下走
-const confirmLeave = async o => await cloud.confirmLeave(o) && router.confirmLeave(o);
-installCloseAsk({ confirmLeave, onStay: () => cloud.stay() });
+let windowAsk = null;
+let uploadFailures = 0;
+async function confirmLeave(options = {}) {
+  const before = uploadFailures;
+  // 两页的上传都要等到整窗离开才中断。询问另一页时上传失败，也要撤销这次关窗或刷新。
+  const watch = {
+    ...options, // 切换语言也走这里，需保留目标语言。
+    onAsk(box) { windowAsk = box; options.onAsk?.(box); },
+  };
+  try {
+    return await cloud.confirmLeave(watch) && await router.confirmLeave(watch) && before === uploadFailures;
+  } finally {
+    windowAsk = null;
+  }
+}
+const closeAsk = installCloseAsk({ confirmLeave, onStay: () => cloud.stay() });
 
 installTip();
 installHold();
@@ -115,11 +129,19 @@ if (env.isWindow) router.loadStyles(["parts/cloud-shell.css"]).catch(reportError
 // 引导页（包括同意协议以后的排除项那一页）还开着时也算没走完：那时主路由还没起，胶囊里的「管理云服务器…」会落空（12-19 Codex 审查）
 // 关窗以前要不要先来问：本机这一页在上传（路由报的）、框里那一页在上传或有没保存的修改（外壳报的），合起来告诉宿主
 const held = { page: false, frame: false };
-const tellHeld = (which, on) => { held[which] = on; host.reportHeld(held.page || held.frame); };
+const tellHeld = (which, on, stay) => {
+  held[which] = on;
+  host.reportHeld(held.page || held.frame, stay);
+  if (stay) {
+    uploadFailures++;
+    windowAsk?.api.close();
+    closeAsk.cancel();
+  }
+};
 const cloud = mountCloudShell({
   pages,
   needsWelcome: () => welcomeActive || needsWelcome(appInfo.value),
-  onHeld: on => tellHeld("frame", on),
+  onHeld: (on, stay) => tellHeld("frame", on, stay),
 });
 mountTitlebar(document.getElementById("titlebar"), {
   // 云服务器那一页有要问的时不在这里问：宿主也知道（tellHeld），关窗的消息一到它就来问，由那一次一起问全。这里先问的话，框还在，宿主来的时候又要问一遍
@@ -222,11 +244,12 @@ function startApp() {
     shell,
     ask: askLeave,
     askStop: askLeaveUpload,
-    onRunning: on => tellHeld("page", on),
-    // 看着云服务器时整页刷新，框也跟着没了。只有焦点在标题栏、菜单上时按键才到这里，焦点在框里的由里面那一页自己拦
+    onRunning: (on, stay) => tellHeld("page", on, stay),
+    // 看着云服务器时整页刷新，框也跟着没了。两边的刷新键统一在外层询问。
     elsewhere: {
       held: () => cloud.held(),
-      asking: () => cloud.asking(),
+      asking: () => cloud.asking() || closeAsk.asking(),
+      reveal: markWindowDialog,
       confirm: () => confirmLeave({ onAsk: markWindowDialog }).then(ok => { if (!ok) cloud.stay(); return ok; }),
     },
   });

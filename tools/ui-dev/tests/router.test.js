@@ -719,6 +719,44 @@ module.exports = {
     t.eq([await page.evaluate(() => { window.T.answer = "cancel"; return window.T.confirmLeave(); }), await told()], [false, []], "没保存的修改不报");
   },
 
+  "等待异步保存时上传失败，保存完成后也不离开": async t => {
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => {
+      const a = T.pages.a;
+      a.run();
+      a.dirty = 1;
+      a.holdSave = new Promise(r => { T.finish = r; });
+      T.answer = "save";
+      T.result = T.confirmLeave();
+    });
+    await page.waitForFunction(() => T.stopAsks === 1);
+    await page.evaluate(() => T.answerStop("leave"));
+    await page.waitForFunction(() => T.pages.a.saved === 1);
+    t.eq(await page.evaluate(() => {
+      T.pages.a.off({ stay: true });
+      T.finish();
+      return T.result;
+    }), false, "上传失败撤销本次离开");
+    t.eq(await page.evaluate(() => T.confirmLeave()), true, "后续离开不受影响");
+  },
+
+  "收起编辑区的确认期间又要离开，上传失败不再放行": async t => {
+    const page = await harness(t, "#/a");
+    const result = await page.evaluate(async () => {
+      const a = T.pages.a;
+      a.run();
+      a.dirty = 1;
+      T.answer = "discard";
+      T.askWait = new Promise(r => { T.finish = r; });
+      const inside = T.confirmLeave({ within: true });
+      const outside = T.confirmLeave();
+      a.off({ stay: true });
+      T.finish();
+      return [await inside, await outside, a.dirty, a.discarded];
+    });
+    t.eq(result, [false, false, 1, 0], "撤销整次询问，保留修改");
+  },
+
   "只收起页里的一块（within）：只问没保存的修改；这时又真要离开的，等它答完接着问离开就会中断的事": async t => {
     const page = await harness(t, "#/a");
     await page.evaluate(() => {
