@@ -75,6 +75,10 @@ flutter analyze
 flutter test
 ```
 
+`pubspec.lock` 记录的下载地址是国内镜像 `https://pub.flutter-io.cn`，与环境变量 `PUB_HOSTED_URL` 一致时才会生效，否则 `flutter pub get` 会重新选择版本并改写锁定文件。使用官方源时，先把其中的地址换成 `https://pub.dev`，再运行 `flutter pub get --enforce-lockfile`，改动不提交。
+
+[Mobile 工作流](../.github/workflows/mobile.yml)在 PR 和 `main` 上运行静态检查、用例和生成文件核对，不编译 Android 和 iOS 应用。
+
 ### Android
 
 管理端最低 API 24，当前目标 API 36。需要 Android SDK、JDK 17、Flutter 指定的 NDK，以及下节列出的运行时构建条件。调试使用 `flutter run`。本地优化预览包使用独立的 `cn.minedeck.mobile.preview` 标识和 Android 调试签名。PowerShell 中可执行以下命令。
@@ -120,7 +124,7 @@ java -cp build/world-tests cn.minedeck.mobile.WorldArchiveTest
 
 - `lib/src/kit/` 是界面底座，包含配色、字阶、圆角、图标、按钮、面板、弹层、整页骨架和转场。`lib/src/screens/` 是各个页面，`lib/src/connect/` 是添加和重新登录开服机的流程，`lib/src/parts.dart` 是与服务器有关的公用部件。`fleet.dart` 按开服机隔离连接、轮询、未发送的命令和日志订阅，`log.dart` 管理日志的重订与显示。
 - 界面文字只在 `docs/多语言/手机端文案.csv` 修改，再运行 `python tool/gen_words.py`。它生成 `lib/l10n/`、安卓通知文字和 iOS 权限说明，`flutter pub get` 时再生成 Dart 代码。
-- 配色、图标和字体来自程序界面，那边改动后运行 `python tool/gen_look.py`，需要 `fonttools` 和 `brotli`。两个脚本加 `--check` 只核对是否一致。
+- 配色、图标和字体来自程序界面，那边改动后运行 `python tool/gen_look.py`，需要的 `fonttools` 和 `brotli` 版本见 `tools/fonts/requirements.txt`。两个脚本加 `--check` 只核对是否一致。
 - `hook/build.dart` 在 Flutter 构建期调用 Go 编译 `native/`。Android 使用 NDK 生成动态库，iOS 由当前 SDK 将静态归档链接到 Flutter 打包的动态库。`lib/src/bridge.dart` 在工作 isolate 调用有限的操作集合。`internal/mobile` 复用 `internal/cloudrelay` 和 `internal/cloudssh`，手机不运行网页中转服务。
 - 在完整仓库根目录运行 `go test -v ./internal/mobile ./internal/cloudrelay ./internal/cloudssh ./internal/cloudconn` 和 `go test -v ./internal/web -run '^TestMobile'`。可单独运行 `go test -v -tags mobilefixture ./internal/web -run '^TestMobileSlowBackup$'` 验证延迟超过 30 秒的备份。
 - 应用图标、主题图标和通知图标由 `python tool/gen_icons.py` 生成，需要 Pillow，画法取自 `tools/mac-icon/draw.py`。核心头像、字标和启动图更新时，先在 `tools/ui-dev/` 安装已有测试依赖，再在仓库根目录运行 `node mobile/tool/export_assets.mjs`。生成的资源已随工程提供，日常构建不需要重新生成。

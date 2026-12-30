@@ -1,0 +1,75 @@
+name: Mobile
+
+on:
+  pull_request:
+    paths:
+      - "mobile/**"
+      - "docs/多语言/手机端文案.csv"
+      - ".github/workflows/mobile.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - "docs/多语言/手机端文案.csv"
+      - ".github/workflows/mobile.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # 只跑不需要设备和签名的检查。Android 和 iOS 的编译要 NDK、Xcode 和内置的 Java 运行时，不在这里。
+  # 手机端调用的 Go 代码由 test.yml 检查。
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash # 写明才带 pipefail，管道前面的命令失败时这一步才会失败
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 安装 Flutter
+        env:
+          # 两个值一起改。标签可以被移动，按提交号核对取到的是不是同一份。
+          FLUTTER_VERSION: 3.41.4
+          FLUTTER_COMMIT: ff37bef603469fb030f2b72995ab929ccfc227f0
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" -c advice.detachedHead=false https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          actual=$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)
+          if [[ "$actual" != "$FLUTTER_COMMIT" ]]; then
+            echo "Flutter $FLUTTER_VERSION 应为 $FLUTTER_COMMIT，实际为 $actual" >&2
+            exit 1
+          fi
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: 取依赖
+        run: |
+          # 锁定文件里记的是国内镜像的地址，换成官方源再取，版本和摘要仍按锁定文件核对。
+          sed -i 's#https://pub.flutter-io.cn#https://pub.dev#' pubspec.lock
+          flutter pub get --enforce-lockfile
+      - name: 核对生成的文字
+        run: python3 tool/gen_words.py --check
+      - name: 核对生成的配色、图标和字体
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet --disable-pip-version-check -r ../tools/fonts/requirements.txt
+          "$RUNNER_TEMP/python/bin/python" tool/gen_look.py --check
+      - name: flutter analyze
+        run: flutter analyze
+      - name: flutter test
+        run: flutter test
+      # Windows 上没有权限创建符号链接，那一项会跳过，在这里才真的跑到。
+      - name: 存档打包的用例
+        run: |
+          javac -encoding UTF-8 --release 17 -d "$RUNNER_TEMP/world-tests" android/app/src/main/java/cn/minedeck/mobile/WorldArchive.java tool/tests/WorldArchiveTest.java
+          java -cp "$RUNNER_TEMP/world-tests" cn.minedeck.mobile.WorldArchiveTest | tee "$RUNNER_TEMP/world-tests.log"
+          if grep -q SKIP "$RUNNER_TEMP/world-tests.log"; then
+            echo "有用例被跳过" >&2
+            exit 1
+          fi
