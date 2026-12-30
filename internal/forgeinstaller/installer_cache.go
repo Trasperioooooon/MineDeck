@@ -16,7 +16,10 @@ import (
 	"time"
 
 	"minedeck/internal/app"
+	"minedeck/internal/linkmode"
 	"minedeck/internal/tasks"
+	"minedeck/internal/winname"
+	"minedeck/internal/zipguard"
 )
 
 // VanillaRelPath 从 Forge 安装器 jar 内的 install_profile.json 读取原版服务端预放置路径（serverJarPath），
@@ -96,9 +99,8 @@ func legacyInstaller(installerPath string) bool {
 }
 
 type installerLibSpec struct {
-	rel        string   // slash-separated relative path under libraries/
-	sha1       string   // lowercase hex sha1; empty if installer manifest omitted it
-	alternates []string // 旧版安装清单同一依赖可以有多个合法校验值
+	rel       string   // libraries 下以斜杠分隔的相对路径
+	checksums []string // 清单允许的 SHA-1。未提供时，复用前检查整个 jar。
 }
 
 // parseInstallerLibraries 解析 Forge/NeoForge 安装器 jar 内的 install_profile.json 与 version.json，
@@ -114,14 +116,19 @@ func parseInstallerLibraries(installerPath string, reinstall bool) []installerLi
 	defer zr.Close()
 
 	byRel := map[string]installerLibSpec{}
+	invalid := map[string]bool{}
 	add := func(rawPath, sha string) {
 		rel := cleanLibRel(rawPath)
 		if rel == "" {
 			return
 		}
 		sha = strings.ToLower(strings.TrimSpace(sha))
-		if prev, ok := byRel[rel]; !ok || (prev.sha1 == "" && sha != "") {
-			byRel[rel] = installerLibSpec{rel: rel, sha1: sha}
+		if prev, ok := byRel[rel]; !ok || (len(prev.checksums) == 0 && sha != "") {
+			sp := installerLibSpec{rel: rel}
+			if sha != "" {
+				sp.checksums = []string{sha}
+			}
+			byRel[rel] = sp
 		}
 	}
 
@@ -166,9 +173,17 @@ func parseInstallerLibraries(installerPath string, reinstall bool) []installerLi
 				if !lib.Server {
 					continue
 				}
-				if sp, ok := legacyLibrary(lib.Name, lib.Checksums); ok {
-					byRel[sp.rel] = sp
+				sp, ok := legacyLibrary(lib.Name, lib.Checksums)
+				if sp.rel == "" {
+					continue
 				}
+				// 重复坐标不能用后面的空列表覆盖已有校验值，也不能绕过损坏的记录。
+				if !ok {
+					invalid[sp.rel] = true
+					continue
+				}
+				sp.checksums = append(byRel[sp.rel].checksums, sp.checksums...)
+				byRel[sp.rel] = sp
 			}
 		}
 		for _, lib := range mf.Libraries {
@@ -186,7 +201,9 @@ func parseInstallerLibraries(installerPath string, reinstall bool) []installerLi
 	}
 	out := make([]installerLibSpec, 0, len(byRel))
 	for _, sp := range byRel {
-		out = append(out, sp)
+		if !invalid[sp.rel] {
+			out = append(out, sp)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].rel < out[j].rel })
 	return out
@@ -196,8 +213,8 @@ func legacyLibrary(name string, checksums []string) (installerLibSpec, bool) {
 	if strings.ContainsAny(name, `/\`) {
 		return installerLibSpec{}, false
 	}
-	p := cleanLibRel(mavenCoordToRelPath(name))
-	if p == "" {
+	p := mavenCoordToRelPath(name)
+	if !winname.PathOK(p) {
 		return installerLibSpec{}, false
 	}
 	sp := installerLibSpec{rel: p}
@@ -206,14 +223,10 @@ func legacyLibrary(name string, checksums []string) (installerLibSpec, bool) {
 		if !isSHA1Hex(sum) {
 			continue
 		}
-		if sp.sha1 == "" {
-			sp.sha1 = sum
-		} else {
-			sp.alternates = append(sp.alternates, sum)
-		}
+		sp.checksums = append(sp.checksums, sum)
 	}
 	// 清单给了校验值但都不能用时，不能退回只看 jar 能否打开。
-	return sp, len(checksums) == 0 || sp.sha1 != ""
+	return sp, len(checksums) == 0 || len(sp.checksums) > 0
 }
 
 func cleanLibRel(raw string) string {
@@ -279,24 +292,62 @@ func fileSHA1Hex(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func validCachedLibFile(path, wantSHA1 string, alternates ...string) bool {
+func validCachedLibFile(ctx context.Context, path string, checksums ...string) bool {
 	st, err := os.Lstat(path)
 	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 {
 		return false
 	}
-	if wantSHA1 != "" {
+	if len(checksums) != 0 {
 		got, err := fileSHA1Hex(path)
-		return err == nil && (strings.EqualFold(got, wantSHA1) || slices.Contains(alternates, got))
+		return err == nil && slices.ContainsFunc(checksums, func(sum string) bool { return strings.EqualFold(sum, got) })
 	}
-	if strings.EqualFold(filepath.Ext(path), ".jar") {
-		zr, err := zip.OpenReader(path)
+	return strings.EqualFold(filepath.Ext(path), ".jar") && readableLibraryJar(ctx, path)
+}
+
+// 旧版安装器会直接沿用已存在的无校验值依赖。只读 ZIP 文件目录无法识别空包和
+// 压缩数据损坏的条目，必须读到每个条目的结尾，才能让 archive/zip 核对 CRC。
+func readableLibraryJar(ctx context.Context, path string) bool {
+	zr, err := zipguard.OpenContext(ctx, path, zipguard.Default)
+	if err != nil {
+		return false
+	}
+	defer zr.Close()
+	// 仅限制复用检查的解压量。无法在上限内核实的文件交由安装器重新下载。
+	const limit = 256 << 20
+	var total int64
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if ctx.Err() != nil || f.UncompressedSize64 > uint64(limit-total) {
+			return false
+		}
+		r, err := f.Open()
 		if err != nil {
 			return false
 		}
-		_ = zr.Close()
-		return true
+		n, err := io.Copy(io.Discard, io.LimitReader(r, limit-total+1))
+		if closeErr := r.Close(); err != nil || closeErr != nil || n > limit-total {
+			return false
+		}
+		total += n
 	}
-	return false
+	return total > 0
+}
+
+// 重装时只复用这台服务器自己的文件。检查末级文件之前先检查沿途目录，
+// 遇到符号链接或 Windows 目录联接，就跳过这项依赖。
+func plainLibraryParents(root, rel string) bool {
+	for {
+		if !linkmode.IsPlainDir(root) {
+			return false
+		}
+		part, rest, ok := strings.Cut(rel, "/")
+		if !ok {
+			return true
+		}
+		root, rel = filepath.Join(root, part), rest
+	}
 }
 
 // skipSharedLibCache 跳过原版服务端与安装器产物：原版服务端单独缓存在 cache/vanilla/，
@@ -347,7 +398,7 @@ func copyListedLibraries(ctx context.Context, srcRoot, dir, installerPath string
 			continue
 		}
 		src := filepath.Join(srcRoot, filepath.FromSlash(sp.rel))
-		if !validCachedLibFile(src, sp.sha1, sp.alternates...) {
+		if !plainLibraryParents(srcRoot, sp.rel) || !validCachedLibFile(ctx, src, sp.checksums...) {
 			continue
 		}
 		if err := copyFileContext(ctx, src, dst); err == nil {
@@ -374,11 +425,11 @@ func harvestInstalledLibraries(dir, installerPath string) int {
 			continue
 		}
 		src := filepath.Join(dir, "libraries", filepath.FromSlash(sp.rel))
-		if !validCachedLibFile(src, sp.sha1) {
+		if !plainLibraryParents(filepath.Join(dir, "libraries"), sp.rel) || !validCachedLibFile(context.Background(), src, sp.checksums...) {
 			continue
 		}
 		dst := filepath.Join(root, filepath.FromSlash(sp.rel))
-		if validCachedLibFile(dst, sp.sha1) {
+		if validCachedLibFile(context.Background(), dst, sp.checksums...) {
 			continue
 		}
 		if err := copyFileAtomic(src, dst); err == nil {
