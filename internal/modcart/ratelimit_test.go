@@ -2,6 +2,7 @@ package modcart
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"minedeck/internal/dl"
 )
 
 func TestRateResetAfterSlowRequest(t *testing.T) {
@@ -305,4 +308,81 @@ func TestOfficialLowQuotaSharesSchedule(t *testing.T) {
 			t.Errorf("300 次/分钟时 %d 次并发查询应按恢复速度发送，实际用时 %v", 5*workers, elapsed)
 		}
 	})
+}
+
+// 429 上的 Reset 是恢复全部额度的时长，截去小数后可能只剩 59 秒。
+// 下一次请求能在调用方的期限内发出时，不应直接报告等待超时。
+func TestOfficial429RoundedResetWithinDeadline(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		old := dl.Client
+		defer func() { dl.Client = old }()
+		var requests int
+		dl.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			requests++
+			status := http.StatusOK
+			h := make(http.Header)
+			if requests == 1 {
+				status = http.StatusTooManyRequests
+				h = http.Header{"X-Ratelimit-Limit": {"300"}, "X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"59"}}
+			}
+			return &http.Response{StatusCode: status, Header: h, Request: r, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		})}
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		start := time.Now()
+		err := New(dir, "").doJSON(ctx, http.MethodGet, "https://api.modrinth.com/v2/version/test", nil, &struct{}{})
+		if elapsed := time.Since(start); err != nil || requests != 2 || elapsed < time.Second || elapsed > 4*time.Second {
+			t.Fatalf("59 秒的完整恢复时间不应阻止部分恢复后的重试：请求 %d 次，耗时 %v，错误 %v", requests, elapsed, err)
+		}
+	})
+}
+
+// 等到 Retry-After 时只放行第一项。其余请求共享同一个恢复速度。
+func TestOfficialRetryAfterStaggersWaiters(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		const host = "api.modrinth.com"
+		s := New(dir, "")
+		start := time.Now()
+		h := http.Header{"X-Ratelimit-Limit": {"300"}, "X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {"60"}, "Retry-After": {"4"}}
+		s.observe(host, h, http.StatusTooManyRequests, start)
+		sent := make(chan time.Duration, workers)
+		for range workers {
+			go func() {
+				if err := s.acquire(t.Context(), host); err != nil {
+					t.Error(err)
+				}
+				sent <- time.Since(start)
+			}()
+		}
+		for i := range workers {
+			if elapsed, want := <-sent, 4*time.Second+time.Duration(i)*200*time.Millisecond; elapsed != want {
+				t.Errorf("请求 %d 于 %v 发出，应为 %v", i+1, elapsed, want)
+			}
+		}
+	})
+}
+
+func TestOfficialRetryAfterIgnoresLateSuccess(t *testing.T) {
+	const host = "api.modrinth.com"
+	// 短窗口还可以分辨迟到的成功响应：按其旧头部计算的恢复时间可能更晚。
+	for _, reset := range []string{"6", "60"} {
+		t.Run(reset, func(t *testing.T) {
+			clock := newFakeClock()
+			s := New(t.TempDir(), "")
+			useClock(s, clock)
+			start := clock.now()
+			h := http.Header{"X-Ratelimit-Limit": {"300"}, "X-Ratelimit-Remaining": {"0"}, "X-Ratelimit-Reset": {reset}, "Retry-After": {"4"}}
+			s.observe(host, h, http.StatusTooManyRequests, start)
+			if err := s.acquire(t.Context(), host); err != nil {
+				t.Fatal(err)
+			}
+			old := http.Header{"X-Ratelimit-Limit": {"300"}, "X-Ratelimit-Remaining": {"20"}, "X-Ratelimit-Reset": {"56"}}
+			s.observe(host, old, http.StatusOK, start.Add(-time.Millisecond))
+			if err := s.acquire(t.Context(), host); err != nil || clock.now().Sub(start) != 4200*time.Millisecond {
+				t.Fatalf("迟到响应不应放开等待中的请求：%v，%v", clock.now().Sub(start), err)
+			}
+		})
+	}
 }

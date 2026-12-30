@@ -32,7 +32,7 @@ type hostRate struct {
 	openAt       time.Time     // 按收到时间估算的完整恢复时间
 	next         time.Time     // 低余量时，所有调用方共用的下一次发送时间
 	interval     time.Duration // 只在官方接口按速率等待时非零
-	blockedUntil time.Time     // 429 指定的等待时间不能被迟到的成功响应缩短
+	blockedUntil time.Time     // 429 后允许重试的时刻，用来识别此前发出的迟到响应
 }
 
 type rateGate struct {
@@ -175,13 +175,14 @@ func (s *Service) observe(host string, hdr http.Header, code int, sentAt time.Ti
 	switch {
 	case limited:
 		return h.throttle(now, wait, limit, interval, hdr.Get("Retry-After"), official)
-	case now.Before(h.blockedUntil):
+	case now.Before(h.blockedUntil) || official && sentAt.Before(h.blockedUntil):
+		// 重试已经开始时，限流前发出的请求仍有可能刚收到成功响应。
 		return 0
 	case !resetAt.After(now):
 		// 它说的那个窗口按发出时刻算已经结束：不拿它拦后面的请求，真没重置会回 429
 	case !h.known || !now.Before(h.openAt) || resetAt.Sub(h.resetAt) > time.Second:
-		*h = hostRate{known: true, limit: limit, remaining: remaining, resetAt: resetAt, openAt: openAt}
-		h.interval = interval
+		*h = hostRate{known: true, limit: limit, remaining: remaining, resetAt: resetAt, openAt: openAt,
+			interval: interval, blockedUntil: h.blockedUntil}
 	case h.resetAt.Sub(resetAt) > time.Second:
 		// 上一个窗口发出去的，这一个窗口才回来
 	default:
@@ -193,14 +194,15 @@ func (s *Service) observe(host string, hdr http.Header, code int, sentAt time.Ti
 // 官方接口的 Reset 是全部恢复所需的秒数，截去小数。另留一秒补足舍入误差，
 // 再等出在途请求的余量。明确给出 Retry-After 时优先使用它。其他主机沿用窗口等待。
 func (h *hostRate) throttle(now time.Time, wait time.Duration, limit int, interval time.Duration, retryAfter string, official bool) time.Duration {
-	next := hostRate{known: true, limit: limit}
+	// Retry-After 只决定首次重试。到时若额度还未完全恢复，其他调用方仍需按间隔发送。
 	until := now.Add(max(time.Second, wait))
+	next := hostRate{known: true, limit: limit, interval: interval, openAt: until}
 	if seconds, err := strconv.Atoi(retryAfter); official && err == nil && seconds >= 0 {
 		until = now.Add(time.Duration(max(1, min(seconds, int(rateMaxWait/time.Second)))) * time.Second)
-	} else if interval > 0 && wait >= time.Minute {
-		next.interval = interval
-		next.openAt = until
-		until = until.Add(-time.Minute + time.Second + time.Duration(rateReserve+1)*interval)
+	} else if interval > 0 && wait >= time.Minute-time.Second {
+		// 秒数向下取整，59 也可能表示接近完整的一分钟。
+		partial := wait + time.Second - time.Minute + time.Duration(rateReserve+1)*interval
+		until = now.Add(max(time.Second, partial))
 	} else if !official && h.remaining == 0 && h.openAt.After(until) {
 		until = h.openAt
 	}
