@@ -50,6 +50,7 @@ func TestMain(m *testing.M) {
 // MINEDECK_FAKE_REWRITE 为 1 时照真服务器处理白名单开关：一启动就把 server.properties 读进内存；执行 whitelist on / off
 // 而开关确实变了的，按内存里的值改写整份文件，再说一句「Whitelist is now turned on / off」；没变的只说「already」，不改文件。
 // 启动中收到的这两条命令留到启动完成（fake-done）以后再执行。
+// 再加上 MINEDECK_FAKE_EXIT_AFTER_REWRITE=1：改写完、说完那句话立即退出。
 func fakeServer() {
 	logf := func(logger, body string) {
 		fmt.Printf("[20:15:00] [Server thread/INFO] [%s]: %s\n", logger, body)
@@ -98,6 +99,9 @@ func fakeServer() {
 			os.Exit(4)
 		}
 		logf("minecraft/MinecraftServer", "Whitelist is now turned "+word)
+		if os.Getenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE") == "1" { // 改写完、说完这句话就退出，像崩溃了一样
+			os.Exit(0)
+		}
 	}
 	var queued []string // 启动中收到、留到启动完成再执行的白名单命令
 	if !starting {

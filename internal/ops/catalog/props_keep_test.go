@@ -58,7 +58,10 @@ func (e *wlEnv) waitProps(what string, want ...string) {
 	}
 }
 
-// settle 再等一会儿：写回是服务器说完那句话以后另起协程做的，多写的那一次如果有，这时也该写完了。
+// 服务器说完那句话以后，MineDeck 等一小会儿才写回（propsRestoreDelay）。测试里缩短，免得每条都多等。
+func init() { propsRestoreDelay = 30 * time.Millisecond }
+
+// settle 再等一会儿：写回是服务器说完那句话、过了 propsRestoreDelay 以后做的，多写的那一次如果有，这时也该写完了。
 func settle() { time.Sleep(300 * time.Millisecond) }
 
 // 运行中：设置页保存了简介和人数（等重启生效），再拨白名单开关。服务器按内存里的旧值改写文件，这两项应当被写回去。
@@ -83,6 +86,42 @@ func TestSavedPropsSurviveWhitelistRewriteWhileRunning(t *testing.T) {
 	if props, _ := e.propsNow(); props["online-mode"] != "false" || props["white-list"] != "false" {
 		t.Errorf("没保存过的项照服务器写的，白名单照服务器现在的状态：%v", props)
 	}
+}
+
+// 连着开、关：服务器连着改写两次。等它两次都写完再写回，最后文件里的开关是它第二次写的值，保存过的项也在。
+func TestSavedPropsSurviveTwoRewritesInARow(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	e.start("running")
+	e.saveProps("motd", "new motd")
+	for round := 0; round < 5; round++ {
+		if _, err := e.set(localUI, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.set(localUI, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.waitProps("连着开关五轮以后", "white-list", "false", "motd", "new motd")
+	settle()
+	if props, _ := e.propsNow(); props["white-list"] != "false" || props["motd"] != "new motd" {
+		t.Errorf("最后应是关着，保存的简介还在：%v", props)
+	}
+}
+
+// 服务器改写完文件、说完那句话就退出（崩溃，或者用户接着点了停止、重启）：保存过的设置照样写回，
+// 否则下次启动读到的是被改回去的值，再也回不来。
+func TestSavedPropsAreWrittenBackEvenIfServerExitsRightAfterRewrite(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "1")
+	i := e.start("running")
+	e.saveProps("max-players", "30")
+	if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": "whitelist on"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "服务器改写以后退出", 10*time.Second, func() bool { return i.Status() == "stopped" })
+	e.waitProps("服务器退出以后", "white-list", "true", "max-players", "30")
 }
 
 // 启动中：拨开关的命令留到启动完成时执行。启动期间保存的设置，无论在拨开关之前还是之后，启动完成以后都还在。

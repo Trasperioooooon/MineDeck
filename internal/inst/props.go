@@ -69,6 +69,13 @@ func UpdateProps(path string, fn func(p *serverprops.Props) error) error {
 }
 
 func UpdatePropsContext(ctx context.Context, path string, fn func(p *serverprops.Props) error) error {
+	return UpdatePropsSavedContext(ctx, path, fn, nil)
+}
+
+// UpdatePropsSavedContext 同 UpdatePropsContext；存盘成功以后、放开文件的锁以前调用 saved（可以为 nil）。
+// 要和这次保存一起生效的记录放在 saved 里：没存成就不会记，下一个拿到锁的人看到的文件和记录也对得上。
+// 放在 fn 里记的话，存盘失败以后要另外撤销，而那时锁已经放开，撤销可能落在别人的保存之后。
+func UpdatePropsSavedContext(ctx context.Context, path string, fn func(p *serverprops.Props) error, saved func()) error {
 	release, err := atomicfile.LockPathContext(ctx, path)
 	if err != nil {
 		return err
@@ -81,5 +88,11 @@ func UpdatePropsContext(ctx context.Context, path string, fn func(p *serverprops
 	if err := fn(p); err != nil {
 		return err
 	}
-	return p.Save(path)
+	if err := p.Save(path); err != nil {
+		return err
+	}
+	if saved != nil {
+		saved()
+	}
+	return nil
 }
