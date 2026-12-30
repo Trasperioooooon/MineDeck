@@ -139,6 +139,7 @@ function authFailure(error, fallback) {
 export function createNetPanel(opts = {}) {
   const api = opts.ctx?.api || rawApi;
   const mode = opts.mode === "manage" ? "manage" : "pick";
+  const frpsConfig = cfg => cfg?.addr ? { addr: cfg.addr, port: Number(cfg.port) || 7000, tokenSet: !!cfg.tokenSet } : null;
   let destroyed = false;
 
   const st = {
@@ -151,7 +152,7 @@ export function createNetPanel(opts = {}) {
     local: opts.local !== false,
     lanIps: Array.isArray(opts.lanIps) ? opts.lanIps.slice() : [],
     vlans: Array.isArray(opts.vlans) ? opts.vlans.slice() : [],
-    frps: opts.frps && opts.frps.addr ? { addr: opts.frps.addr, port: Number(opts.frps.port) || 7000, tokenSet: !!opts.frps.tokenSet } : null,
+    frps: frpsConfig(opts.frps),
     lanBroadcast: opts.lanBroadcast !== false,
     lanBroadcastHold: opts.lanBroadcastHold || "",
     frpsOn: !!opts.frpsOn,
@@ -194,8 +195,7 @@ export function createNetPanel(opts = {}) {
 
   // 公网地址有关的签名（做法说明 12-19 第二节）：appInfo 变了以后靠它认出左边那块要不要换（直连 ↔ 局域网）、卡片上的名字要不要换
   const pubSigOf = pub => JSON.stringify([pub, isHeadless()]);
-  const pubSig = () => pubSigOf(publicHostInfo());
-  let lastPubSig = pubSig();
+  let lastPubSig = pubSigOf(publicHostInfo());
 
   function clearDetailHelpers() {
     detailRefs.vlan?.scroll.destroy();
@@ -1655,9 +1655,17 @@ export function createNetPanel(opts = {}) {
   // 签名没变（还都是局域网或还都是直连）就什么都不动，免得整块重建让输入框失焦
   function syncPublicHost() {
     if (destroyed) return;
-    const sig = pubSig();
+    const pub = publicHostInfo();
+    const sig = pubSigOf(pub);
     if (sig === lastPubSig) return;
     lastPubSig = sig;
+    // 直连期间不轮询网卡。恢复局域网时使用此次程序信息中的地址，忽略切换前发出的网卡请求。
+    ifOrder.use(ifOrder.ask());
+    if (!pub.direct) {
+      const info = appInfo.value;
+      if (Array.isArray(info?.lanIps)) st.lanIps = info.lanIps.slice();
+      if (Array.isArray(info?.vlans)) st.vlans = info.vlans.slice();
+    }
     paintViaMeta();
     refreshAddressPane();
   }
@@ -1754,13 +1762,19 @@ export function createNetPanel(opts = {}) {
     },
     setLanBroadcast(on, holdReason) {
       if (destroyed) return;
+      const hold = holdReason === undefined ? st.lanBroadcastHold : holdReason || "";
+      if (st.lanBroadcast === !!on && st.lanBroadcastHold === hold) return;
       st.lanBroadcast = !!on;
-      if (holdReason !== undefined) st.lanBroadcastHold = holdReason || "";
-      refreshAddressPane();
+      st.lanBroadcastHold = hold;
+      if (!publicHostInfo().direct) refreshAddressPane();
     },
     setFrps(frpsCfg) {
       if (destroyed) return;
-      st.frps = frpsCfg && frpsCfg.addr ? { addr: frpsCfg.addr, port: Number(frpsCfg.port) || 7000, tokenSet: !!frpsCfg.tokenSet } : null;
+      const next = frpsConfig(frpsCfg);
+      // 向导每次收到程序信息都传入全局设置。详情页还要同步独立隧道的实际服务端。
+      if (mode === "pick" && next?.addr === st.frps?.addr && next?.port === st.frps?.port &&
+          next?.tokenSet === st.frps?.tokenSet) return;
+      st.frps = next;
       if (effectiveVia() === "lan") renderDetail(0, "y");
       emitChange();
     },

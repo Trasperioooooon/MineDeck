@@ -1054,18 +1054,19 @@ module.exports = {
     t.eq(await page.textContent(".np-direct .np-bigaddr-mono"), "mc.example.com:25566", "地址跟着换");
     t.eq(await page.textContent('.np-vcard[data-via="lan"] .np-vcard-name'), "直连 / 自建 frps", "卡片名字跟着换");
     await checkPort();
-    await t.state({ publicHost: "" });
+    const [first, second] = t.mock.state.stage3.lanIps;
+    await t.state({ publicHost: "", stage3: { lanIps: [second, first] } });
     await page.evaluate(async () => (await import("./js/core/data.js")).appInfo.refresh());
     await page.waitForSelector(".np-lan-split .np-vlan");
+    t.eq(await page.textContent(".np-lanp:not(.np-frpp) .np-bigaddr-mono"), second + ":25566", "切回局域网时直接使用最新地址");
     t.eq(await page.locator(".np-direct").count(), 0, "清空地址后恢复局域网");
     await checkPort();
 
     // 直连切回局域网后网卡也可能变化。新列表继续响应更新，右栏仍不动。
-    const [first, second] = t.mock.state.stage3.lanIps;
-    await t.state({ stage3: { lanIps: [second], vlans: [{ name: "测试网络", ip: first }] } });
+    await t.state({ stage3: { lanIps: [first], vlans: [{ name: "测试网络", ip: second }] } });
     await page.evaluate(() => dispatchEvent(new Event("focus")));
     await t.until(async () => await page.textContent(".np-vlan .np-netrow-name") === "测试网络", "网卡变化后恢复虚拟局域网列表");
-    t.eq(await page.textContent(".np-lanp:not(.np-frpp) .np-bigaddr-mono"), second + ":25566", "使用新的局域网地址");
+    t.eq(await page.textContent(".np-lanp:not(.np-frpp) .np-bigaddr-mono"), first + ":25566", "使用新的局域网地址");
     await checkPort();
   },
 
