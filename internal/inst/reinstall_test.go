@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"minedeck/internal/atomicfile"
 	"minedeck/internal/dl"
 	"minedeck/internal/java"
 	"minedeck/internal/launch"
@@ -933,6 +934,14 @@ func TestReinstallRaisesProxyJava(t *testing.T) {
 				}
 				return staged, err
 			})()
+			var writes atomic.Int32
+			original := atomicfile.Hook
+			atomicfile.Hook = func(path string) {
+				if path == filepath.Join(i.Dir, launch.ScriptName(runtime.GOOS)) {
+					writes.Add(1)
+				}
+			}
+			t.Cleanup(func() { atomicfile.Hook = original })
 			id, err := m.ReinstallCoreAsync(i.Name)
 			if err != nil {
 				t.Fatal(err)
@@ -940,6 +949,9 @@ func TestReinstallRaisesProxyJava(t *testing.T) {
 			snap := waitReinstall(t, m, id)
 			if snap.Err != "" {
 				t.Fatalf("应成功：%s", snap.Err)
+			}
+			if n := writes.Load(); n != 1 {
+				t.Errorf("应按最终 Java 只写一次启动脚本，实际 %d 次", n)
 			}
 			wantPath := oldJava
 			if c.want == 25 {
@@ -1092,5 +1104,23 @@ func TestReinstallKeepsWorldFrom(t *testing.T) {
 	waitReinstall(t, m, id)
 	if i.WorldFromSnapshot() == nil {
 		t.Error("重新安装核心不该清掉 WorldFrom")
+	}
+}
+
+func TestReinstallScriptWarning(t *testing.T) {
+	script := launch.ScriptName(runtime.GOOS)
+	m, i := reinstallManager(t, Settings{Name: "原服", Core: mcsrc.CorePaper, MC: "1.20.1", Build: "196", LaunchTarget: "jar:server.jar"},
+		map[string]string{"server.jar": "before", script + "/marker": "unchanged"})
+	defer stubReinstallInstall(fakeInstall(map[string]string{"server.jar": "zip:META-INF/MANIFEST.MF=Main-Class: io.papermc.paperclip.Main\r\n"}, "jar:server.jar", nil, nil))()
+	id, err := m.ReinstallCoreAsync(i.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := waitReinstall(t, m, id)
+	if snap.Err != "" || len(snap.Warnings) != 1 || snap.Warnings[0].Kind != "launch-script" || !strings.Contains(snap.Warnings[0].Title, script) {
+		t.Fatalf("应已完成重装并单独提示脚本失败：%v %+v", snap.Err, snap.Warnings)
+	}
+	if mustRead(t, filepath.Join(i.Dir, script, "marker")) != "unchanged" || !strings.Contains(zipEntry(t, filepath.Join(i.Dir, "server.jar"), "META-INF/MANIFEST.MF"), "paperclip") {
+		t.Fatal("应替换核心并保留占用脚本名的文件夹")
 	}
 }

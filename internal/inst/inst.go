@@ -972,7 +972,15 @@ func (m *Manager) UpdateSettingsWithResultRestrictedWithJavaAgent(name string, x
 		return SettingsSaveResult{}, err
 	}
 	if err := writeRunScript(i); err != nil {
-		return SettingsSaveResult{}, withReadOnlyFSSandboxDetail(err)
+		// 设置已生效。继续保存同页的 Java 和构建，并保留原有的启动参数提示。
+		warning := ScriptWarning(err)
+		if warning == "" {
+			return SettingsSaveResult{}, withReadOnlyFSSandboxDetail(err)
+		}
+		res.Note = strings.TrimSpace(res.Note + "\n" + warning)
+		if i.Console != nil {
+			i.Console.Append("[MineDeck] " + warning + "（" + err.Error() + "）")
+		}
 	}
 	return res, nil
 }

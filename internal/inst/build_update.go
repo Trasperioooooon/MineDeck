@@ -252,7 +252,7 @@ func (m *Manager) runSwitchBuild(parent context.Context, t *tasks.Task, i *Insta
 	if saveErr != nil {
 		i.Build, i.LaunchTarget = oldBuild, oldTarget
 	} else {
-		saveErr = writeRunScript(i)
+		saveErr = writeBuildScripts(i, scripts)
 	}
 	i.procMu.Unlock()
 	if saveErr != nil {

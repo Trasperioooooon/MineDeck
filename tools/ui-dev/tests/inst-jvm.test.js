@@ -3,7 +3,57 @@
 
 const jvmUrl = name => `#/inst/${encodeURIComponent(name)}/settings/jvm`;
 
+async function taskScriptWarning(t, kind) {
+  await t.state({ stage4: { active: true } });
+  const page = await t.open(jvmUrl("机械动力整合包"));
+  const note = "未能写入启动脚本 run.sh，请先通过 MineDeck 启动服务器，暂勿直接运行该脚本";
+  const task = "test-warning-" + kind;
+  await page.route("**/api/instances/*/" + kind, async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ok: true, data: { taskId: task } } });
+  });
+  await page.route("**/api/tasks/" + task, route => route.fulfill({ json: {
+    ok: true, data: { ended: true, warnings: [{ kind: "launch-script", title: note }] },
+  } }));
+  if (kind === "java") {
+    await page.click(".st-java");
+    await page.click('.st-jit[data-jkey="portable:21"]');
+  } else {
+    await page.click(".st-build");
+    await page.click('.k-menu .k-menu-it:has-text("231")');
+  }
+  await page.click(".k-sbar-save");
+  await t.until(async () => !(await page.locator(".st-jv .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "完成后不再保留为草稿");
+  t.ok((await page.textContent("#toasts")).includes(note), "任务结束后显示启动脚本警告");
+}
+
 module.exports = {
+  "下载 Java 的后台任务完成时显示脚本警告": t => taskScriptWarning(t, "java"),
+  "更换构建的后台任务完成时显示脚本警告": t => taskScriptWarning(t, "build"),
+  "同时保存内存和 Java，脚本写入警告不阻断保存且只显示一次": async t => {
+    await t.state({ stage4: { active: true } });
+    const page = await t.open(jvmUrl("机械动力整合包"));
+    const writes = [];
+    for (const endpoint of ["settings", "java"]) {
+      await page.route("**/api/instances/*/" + endpoint, async route => {
+        if (route.request().method() !== "PUT") return route.continue();
+        const response = await route.fetch();
+        const body = await response.json();
+        writes.push(endpoint);
+        body.data = { ...body.data, note: "未能写入启动脚本 run.sh，请先通过 MineDeck 启动服务器" };
+        await route.fulfill({ response, json: body });
+      });
+    }
+    await page.click('.mg-pre button:has-text("2 GB")');
+    await page.click(".st-java");
+    await page.click('.st-jit[data-jkey="portable:21"]');
+    await page.click(".k-sbar-save");
+    await t.until(async () => !(await page.locator(".st-jv .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "两项均已保存");
+    t.eq(writes, ["settings", "java"], "脚本警告不阻断后续的 Java 设置");
+    t.eq(await page.locator('.k-toast-msg:has-text("未能写入启动脚本")').count(), 1, "相同脚本警告只显示一次");
+    t.eq(t.mock.state.lastJava.major, 21, "新 Java 已保存");
+  },
+
   "Java 已保存但启动脚本写入失败时提示并接受新设置": async t => {
     await t.state({ stage4: { active: true } });
     const page = await t.open(jvmUrl("机械动力整合包"));

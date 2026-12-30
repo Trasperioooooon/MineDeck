@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"minedeck/internal/atomicfile"
+	"minedeck/internal/launch"
 )
 
 type smallFile struct {
@@ -31,7 +33,10 @@ func readSmallFiles(dir string, names []string, stat func(string) (fs.FileInfo, 
 		if err != nil {
 			return nil, fmt.Errorf("读不了 %s：%w", name, err)
 		}
-		if !info.Mode().IsRegular() || info.Size() > 4<<20 {
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%s 不是普通文件", name)
+		}
+		if info.Size() > 4<<20 {
 			return nil, fmt.Errorf("文件夹里的 %s 不是正常的文件（是个文件夹，或者大得反常）", name)
 		}
 		body, err := os.ReadFile(path)
@@ -45,6 +50,28 @@ func readSmallFiles(dir string, names []string, stat func(string) (fs.FileInfo, 
 		saved = append(saved, smallFile{path, body, perm, true})
 	}
 	return saved, nil
+}
+
+// 安装器有可能重建只读文件。判断用户是否保护了脚本时使用运行安装器前的权限。
+// 当前脚本未能更新时，调用方统一恢复这一组文件并提醒用户从程序启动。
+func writeBuildScripts(i *Instance, scripts []smallFile) error {
+	for _, s := range scripts {
+		if s.existed && s.perm&0o222 == 0 && filepath.Base(s.path) == launch.ScriptName(runtime.GOOS) {
+			return &scriptWriteError{&os.PathError{Op: "open", Path: s.path, Err: fs.ErrPermission}}
+		}
+	}
+	if err := writeRunScript(i); err != nil {
+		return err
+	}
+	// 安装器还可能写出另一平台的脚本，生成脚本时也会写参数文件。
+	for _, s := range scripts {
+		if s.existed && s.perm&0o222 == 0 {
+			if err := s.restoreScript(); err != nil {
+				return &scriptWriteError{err}
+			}
+		}
+	}
+	return nil
 }
 
 func restoreBuildScripts(scripts []smallFile) error {

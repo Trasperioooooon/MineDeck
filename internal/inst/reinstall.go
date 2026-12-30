@@ -264,21 +264,23 @@ func (m *Manager) runReinstall(parent context.Context, t *tasks.Task, i *Instanc
 	mine := false
 	i.CoreForeign = &mine // 现在的核心是 MineDeck 装的了
 	saveErr := m.saveInstance(i)
-	if saveErr == nil {
-		saveErr = writeRunScript(i)
-	}
+	args := strings.HasPrefix(i.LaunchTarget, "args:")
 	i.procMu.Unlock()
 	discard()
 	if saveErr != nil {
+		return fmt.Errorf("核心文件已经换好，但没能写入启动设置（%w）", saveErr)
+	}
+	// 新 Java 存上时已经按新路径生成了脚本。没有切换或没存上时再按最终配置写一次。
+	if !m.raiseProxyJava(t, i, staged) {
+		i.procMu.Lock()
+		saveErr = writeRunScript(i)
+		i.procMu.Unlock()
 		if warning := ScriptWarning(saveErr); warning != "" {
 			t.AddWarning(tasks.Warning{Kind: "launch-script", Title: warning, Note: saveErr.Error()})
 			t.Logf("%s", warning)
-		} else {
-			return fmt.Errorf("核心文件已经换好，但没能写入启动设置（%w）", saveErr)
 		}
 	}
-	m.raiseProxyJava(t, i, staged)
-	if saveErr == nil && strings.HasPrefix(i.LaunchTarget, "args:") { // Forge / NeoForge 1.17 起：user_jvm_args.txt 也跟着重新生成（同草图，别的核心不说这一句）
+	if saveErr == nil && args { // Forge / NeoForge 1.17 起：user_jvm_args.txt 也跟着重新生成（同草图，别的核心不说这一句）
 		t.Logf("已按这台服务器的设置重新生成 %s、user_jvm_args.txt", launch.ScriptName(runtime.GOOS))
 	}
 	t.Logf("核心已重新安装 ✔ %s均未改动，下次启动生效", keptLabel(s.Core))
@@ -359,10 +361,11 @@ func ReinstallJava(s Settings) (from, to int) {
 // raiseProxyJava 代理端原来的 Java 不够时（见 reinstallProxyJava），核心换好以后把 Java 换成流水线准备好的 staged 那个：
 // 以前的 MineDeck 给 Velocity 4.0 起的版本配了 Java 21，起不来。够用的、别的核心都不动。
 // 没换成只记日志，不算重装失败：核心已经换好了，Java 可以到设置里换。
-func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
+// 返回是否已经保存了新 Java 并尝试生成脚本。
+func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) bool {
 	oldMajor, oldPath := i.JavaSnapshot()
 	if mcsrc.KindOf(i.Core) != mcsrc.KindProxy || staged.JavaPath == "" || staged.JavaPath == oldPath { // 路径没变 = 流水线认为够用
-		return
+		return false
 	}
 	need := mcsrc.ProxyNeedJavaCached(i.Core, i.MC) // 刚问过，问到的已经记下了
 	have, _ := proxyJavaChange(i.Core, need, oldMajor, oldPath)
@@ -388,12 +391,14 @@ func (m *Manager) raiseProxyJava(t *tasks.Task, i *Instance, staged *Instance) {
 	case err == nil:
 		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d", need, have, staged.JavaMajor)
 	case saved:
+		t.AddWarning(tasks.Warning{Kind: "launch-script", Title: ScriptWarning(err), Note: err.Error()})
 		t.Logf("这个版本需要 Java %d 或更高，已从 Java %d 换成 Java %d，在 MineDeck 中启动时生效；但没能更新 %s（%v），请先通过 MineDeck 启动服务器，暂勿直接运行该脚本",
 			need, have, staged.JavaMajor, launch.ScriptName(runtime.GOOS), err)
 	default:
 		t.Logf("核心已经换好，但没能把 Java %d 换成 Java %d（%v），设置里仍是原来的。这个版本需要 Java %d 或更高，请在「设置 → 启动与内存」中更换以后再启动",
 			have, staged.JavaMajor, err, need)
 	}
+	return saved
 }
 
 // keptLabel 重装时没动的是哪几样（同界面确认框里那句）：代理端没有存档，原版没有插件、模组。

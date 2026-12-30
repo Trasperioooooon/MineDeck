@@ -340,6 +340,9 @@ func TestRaiseProxyJavaWriteFails(t *testing.T) {
 				JavaMajor: 21, JavaPath: oldJava, LaunchTarget: "jar:server.jar"}, map[string]string{c.block + "/x": "占着"})
 			tk, _ := m.Tasks.New("重装", ReinstallSteps)
 			m.raiseProxyJava(tk, i, staged)
+			if warnings := tk.Snapshot().Warnings; c.want == 25 && (len(warnings) != 1 || warnings[0].Kind != "launch-script") {
+				t.Errorf("代理 Java 已保存应登记脚本警告：%+v", warnings)
+			}
 			wantPath := oldJava
 			if c.want == 25 {
 				wantPath = staged.JavaPath
