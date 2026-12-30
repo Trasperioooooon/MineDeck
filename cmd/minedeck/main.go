@@ -274,10 +274,12 @@ func main() {
 	asst := catalog.NewAssistant(reg, aiSvc, tok)
 	mcpSvc := catalog.NewMCP(reg, tok, aiSvc, appLinks())
 	handler := web.New(mgr, tun, reg, asst, web.WithMCP(mcpSvc))
+	var uploads web.UploadGroup
 
 	go func() {
 		srv := &http.Server{
 			Handler:           handler,
+			BaseContext:       uploads.BaseContext,
 			ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout:       120 * time.Second,
 		}
@@ -296,6 +298,7 @@ func main() {
 		go func() {
 			localSrv := &http.Server{
 				Handler:           handler,
+				BaseContext:       uploads.BaseContext,
 				ReadHeaderTimeout: 10 * time.Second,
 				IdleTimeout:       120 * time.Second,
 				ConnContext: func(ctx context.Context, _ net.Conn) context.Context {
@@ -369,6 +372,12 @@ func main() {
 		log.Println("正在停止所有运行中的服务器与隧道...")
 		// 先删掉 MCP 的运行时文件：stdio 桥马上知道 MineDeck 关了
 		mcpSvc.Stop()
+		// 先取消上传，给各自的处理函数时间关闭并清理临时文件。磁盘卡住时仍要继续停服。
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := uploads.Shutdown(ctx); err != nil {
+			log.Printf("等待上传清理超时: %v", err)
+		}
+		cancel()
 		env.Cloud.Close()
 		accounts.Close()
 		musicshare.ShutdownAll("MineDeck 已退出") // 音乐共享（第五阶段）：先停广播（给桥接模组发 END、停采集），再关服

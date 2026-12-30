@@ -99,7 +99,7 @@ export function mount(ctx) {
     },
     discard: () => { s.discarded++; s.dirty = 0; },
   });
-  return { unmount() { s.unmounted = true; } };
+  return { unmount() { s.unmounted = true; s.onUnmount?.(); } };
 }`;
 
 // B：页里有一个回 A 的链接（测键盘换页），也挂 guard（测后退取消保住历史）
@@ -155,6 +155,50 @@ const at = page => page.evaluate(() => [location.hash, document.querySelector("#
 const pageA = page => page.evaluate(() => window.T.pages.a);
 
 module.exports = {
+  ...Object.fromEntries(["待换页", "淡出中", "保留草稿"].map(when => [
+    "程序信息在" + when + "开始等待，下一页沿用同一等待条件",
+    async t => {
+      const page = await harness(t, "#/a");
+      await page.evaluate(when => {
+        const login = () => T.reload(new Promise(r => { T.done = r; }));
+        if (when === "待换页") T.go("/c/1");
+        if (when === "保留草稿") { T.pages.a.dirty = 1; T.answer = "discard"; }
+        if (when === "淡出中") T.pages.a.onUnmount = login;
+        else login();
+        T.go("/b");
+      }, when);
+      await page.waitForFunction(() => T.pages.a.unmounted && !document.querySelector(".pg[inert]"));
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      t.eq(await page.evaluate(() => !!T.pages.b), false, "程序信息返回前目标页还未挂载");
+      await page.evaluate(() => T.done());
+      await page.waitForFunction(() => T.current()?.path === "/b");
+      t.eq(await at(page), ["#/b", "B1"], "只装最后一页");
+    },
+  ])),
+
+  "登录时已经发起换页，不用旧页重装覆盖目标": async t => {
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => { T.go("/b"); T.reload(Promise.resolve()); });
+    await page.waitForFunction(() => T.pages.b || T.pages.a.id === 2);
+    t.eq(await at(page), ["#/b", "B1"], "仍去请求的页面");
+  },
+
+  "登录后等待程序信息时连续换页，只有最后一页在等待结束后挂载": async t => {
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => {
+      T.reload(new Promise(resolve => { T.ready = resolve; }));
+      T.go("/c/1");
+      T.go("/b");
+    });
+    await page.waitForFunction(() => T.pages.a.unmounted && !document.querySelector(".pg[inert]"));
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    t.eq(await page.evaluate(() => [T.current(), !!T.pages.b, !!T.pages.c]), [null, false, false], "程序信息未返回，不提前挂载");
+    await page.evaluate(() => T.ready());
+    await page.waitForFunction(() => T.current()?.path === "/b");
+    t.eq(await at(page), ["#/b", "B1"], "最后要去的页只装一次");
+    t.eq(await page.evaluate(() => !!T.pages.c), false, "中间的页面没有挂载");
+  },
+
   "离开以后：读、写、等待抛「已离开」，读断网、写不断网且真的写到后端；离开后失败的写走回调；ctx.run 只吞「已离开」": async t => {
     t.allowErrors = true; // 下面刻意发一个回 400 的 PUT 测 failedAfterLeave，浏览器会在控制台记一条 HTTP 400；末尾仍断言没有别的报错
     await t.startMock();
@@ -673,6 +717,44 @@ module.exports = {
     // 没保存的修改不算
     await page.evaluate(() => { window.T.pages.b.dirty = 1; });
     t.eq([await page.evaluate(() => { window.T.answer = "cancel"; return window.T.confirmLeave(); }), await told()], [false, []], "没保存的修改不报");
+  },
+
+  "等待异步保存时上传失败，保存完成后也不离开": async t => {
+    const page = await harness(t, "#/a");
+    await page.evaluate(() => {
+      const a = T.pages.a;
+      a.run();
+      a.dirty = 1;
+      a.holdSave = new Promise(r => { T.finish = r; });
+      T.answer = "save";
+      T.result = T.confirmLeave();
+    });
+    await page.waitForFunction(() => T.stopAsks === 1);
+    await page.evaluate(() => T.answerStop("leave"));
+    await page.waitForFunction(() => T.pages.a.saved === 1);
+    t.eq(await page.evaluate(() => {
+      T.pages.a.off({ stay: true });
+      T.finish();
+      return T.result;
+    }), false, "上传失败撤销本次离开");
+    t.eq(await page.evaluate(() => T.confirmLeave()), true, "后续离开不受影响");
+  },
+
+  "收起编辑区的确认期间又要离开，上传失败不再放行": async t => {
+    const page = await harness(t, "#/a");
+    const result = await page.evaluate(async () => {
+      const a = T.pages.a;
+      a.run();
+      a.dirty = 1;
+      T.answer = "discard";
+      T.askWait = new Promise(r => { T.finish = r; });
+      const inside = T.confirmLeave({ within: true });
+      const outside = T.confirmLeave();
+      a.off({ stay: true });
+      T.finish();
+      return [await inside, await outside, a.dirty, a.discarded];
+    });
+    t.eq(result, [false, false, 1, 0], "撤销整次询问，保留修改");
   },
 
   "只收起页里的一块（within）：只问没保存的修改；这时又真要离开的，等它答完接着问离开就会中断的事": async t => {

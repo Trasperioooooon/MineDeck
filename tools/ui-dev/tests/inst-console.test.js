@@ -114,6 +114,32 @@ module.exports = {
     await t.until(async () => (await suggestions.allTextContents()).join() === "Bob", "输入不变也刷新为当前的在线名单");
   },
 
+  // ctx.stream 不再调 onError 时，重连后的回放会被当成实时日志，早已离开的玩家进命令补全。
+  // 现有的「同步断线期间进退服的玩家」没有等首轮回放收尾就断线，replayDone 本来就是 false，去掉 onError 也能通过。
+  "控制台重连：首轮回放已经收尾以后断线，回放里的旧玩家仍不进补全": async t => {
+    const name = "生存服 · 朋友", url = "#/inst/" + encodeURIComponent(name) + "/console";
+    const players = online => ({ [name]: { online, whitelist: [], ops: [], banned: [] } });
+    await t.state({ stage4: { active: true, consoleLines: { [name]: ["启动完成"] }, players: players(["Steve"]) } });
+    const page = await t.open(url);
+    await page.waitForSelector(".in-out .in-ln");
+    await page.fill(".in-cin input", "op ");
+    const names = async () => (await page.locator(".in-sg .in-si").allTextContents()).sort().join();
+    await t.until(async () => await names() === "Steve", "首次名单");
+    // 实时进服的名字只有在回放收尾以后才会进补全，以此确认已经收尾。两行之间隔开 200 毫秒：每来一行，收尾都重新计时
+    let n = 0;
+    await t.until(async () => {
+      await t.state({ stage4: { consolePush: { [name]: `[09:00:00 INFO]: Live${n++} joined the game` } } });
+      await page.waitForTimeout(200);
+      return (await names()).includes("Live");
+    }, "回放已经收尾");
+    await t.state({ stage4: { consoleDisconnect: name, players: players(["Bob"]),
+      consoleLines: { [name]: ["[08:00:00 INFO]: OldGhost joined the game", "[09:02:00 INFO]: Bob joined the game"] } } });
+    await t.until(async () => (await page.textContent(".in-out")).includes("OldGhost"), "已重连");
+    await t.until(async () => (await names()).includes("Bob"), "名单已刷新");
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    t.eq(await names(), "Bob", "回放里的旧玩家不进补全");
+  },
+
   "控制台重连：在线名单晚到不覆盖新日志和下一次重连": async t => {
     const name = "生存服 · 朋友";
     const state = (line, online) => ({ stage4: {
@@ -1194,6 +1220,19 @@ module.exports = {
     );
     t.ok(!(await lanBtn.evaluate(el => el.classList.contains("is-busy"))), "灰着时点击不应进入下载中状态");
     t.eq(await lanPage.locator(".in-dg").count(), 1, "灰着时点击后横幅应保持显示");
+  },
+  "控制台的过滤框：输入法组字时按 Esc 不清空，上屏以后按一次才清空": async t => {
+    await t.state({ stage4: { active: true } });
+    const page = await t.open(instUrl("生存服 · 朋友", "console"));
+    const qIn = page.locator(".in-cs .k-field-in");
+    await qIn.fill("玩家");
+    // 组字期间的按键带着 isComposing；有的浏览器在头尾两个按键上只有 keyCode 229。这时的 Esc 是取消候选字
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      await qIn.evaluate((el, o) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...o })), init);
+      t.eq(await qIn.inputValue(), "玩家", `组字时的 Esc 留给输入法（${Object.keys(init)[0]}）`);
+    }
+    await qIn.press("Escape");
+    t.eq(await qIn.inputValue(), "", "没有组字时按一次 Esc 清空");
   },
 };
 

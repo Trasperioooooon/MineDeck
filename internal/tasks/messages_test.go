@@ -3,6 +3,8 @@ package tasks
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -58,5 +60,25 @@ func TestWebMessageCleared(t *testing.T) {
 	task.Fail(errors.New("失败"))
 	if task.WebSnapshot().ErrorMsg != nil {
 		t.Fatal("使用了未知消息")
+	}
+}
+
+// 断网时的提示由 errhint 补上，任务页同样要取得到它的消息，重启后恢复的任务也一样。
+func TestFallbackHintMessage(t *testing.T) {
+	dir := t.TempDir()
+	task, _ := NewManagerAt(dir).New("标题", []string{"下载"})
+	task.SetRetry(RetrySpec{Op: "instance.create", Persist: true})
+	task.Fail(fmt.Errorf("下载失败：%w", &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("203.0.113.5"), Port: 443}, Err: errors.New("connection refused")}))
+	for _, tk := range []*Task{task, NewManagerAt(dir).Get(task.ID())} {
+		if tk == nil {
+			t.Fatal("未恢复任务")
+		}
+		sn := tk.WebSnapshot()
+		if sn.ErrHint != "连不上远端服务器，请检查网络、代理或稍后再试" || sn.ErrHintMsg == nil || sn.ErrHintMsg.ID != "request.hint.unreachable" {
+			t.Errorf("提示 %q，消息 %#v", sn.ErrHint, sn.ErrHintMsg)
+		}
+		if b, _ := json.Marshal(tk.Snapshot()); strings.Contains(string(b), "Msg") || !strings.Contains(string(b), sn.ErrHint) {
+			t.Errorf("普通快照只应有原文：%s", b)
+		}
 	}
 }

@@ -27,7 +27,7 @@ import (
 // 里面还有 server.properties、名单、模组和配置。还原只换世界：先在这里认出包里哪个文件夹是世界，算出它的文件换到
 // 现在的世界名下面以后各落到哪，别的文件一概不解。
 //
-// 这里只读不写。认不出世界、包里有不该有的路径时报错，调用方这时还什么都没动。
+// 不改已有世界和备份。少数卷的名称比较在独占的临时空目录内完成。
 // internal/worldimport 有一套更细的识别，它依赖本包，这里用不了。
 
 // worldRestore 一份备份里要还原的世界。
@@ -40,8 +40,8 @@ type worldRestore struct {
 
 // planWorldRestore 认出包里的世界，列出还原时要解的东西。level 是现在的世界名（见 LevelNameStrict）。
 // 世界名和打包时不一样的，照现在的放：server.properties 不改，服务器开起来读的就是还原出来的这一份。
-func planWorldRestore(files []*zip.File, level string) (*worldRestore, error) {
-	p, err := readBackupPack(files)
+func planWorldRestore(files []*zip.File, level string, names restoreNames) (*worldRestore, error) {
+	p, err := readBackupPack(files, names)
 	if err != nil {
 		return nil, err
 	}
@@ -59,9 +59,10 @@ type packEntry struct {
 	dir  bool
 }
 
-// backupPack 一个包里的条目，和认世界要看的几样东西。文件夹都用 winname.Fold 的写法当键，"" 是包的最外层：
+// backupPack 一个包里的条目，和认世界要看的几样东西。文件夹用 worldKey 生成的比较键，"" 是包的最外层：
 // Windows 和 Mac 默认的磁盘不分大小写，包里的 World 和现在的 world 是同一个文件夹。
 type backupPack struct {
+	names  restoreNames
 	ents   []packEntry
 	levels map[string]string    // 直接装着 level.dat 的文件夹 → 包里的写法
 	props  map[string]*zip.File // 直接装着 server.properties 的文件夹 → 那个文件
@@ -69,8 +70,8 @@ type backupPack struct {
 	chunks map[string]bool      // 有区块文件的世界文件夹（见 chunkWorld）
 }
 
-func readBackupPack(files []*zip.File) (*backupPack, error) {
-	p := &backupPack{levels: map[string]string{}, props: map[string]*zip.File{}, eula: map[string]bool{}, chunks: map[string]bool{}}
+func readBackupPack(files []*zip.File, names restoreNames) (*backupPack, error) {
+	p := &backupPack{names: names, levels: map[string]string{}, props: map[string]*zip.File{}, eula: map[string]bool{}, chunks: map[string]bool{}}
 	for _, f := range files {
 		name, dir, err := packPath(f)
 		if err != nil {
@@ -80,11 +81,20 @@ func readBackupPack(files []*zip.File) (*backupPack, error) {
 			continue
 		}
 		p.ents = append(p.ents, packEntry{f: f, path: name, dir: dir})
-		if dir || zipguard.MacMetadata(name, dir) {
+		if zipguard.MacMetadata(name, dir) {
 			continue
 		}
 		folder := packDir(name)
-		key := winname.Fold(folder)
+		if dir {
+			folder = name
+		}
+		if err := p.names.indexWorldName(folder); err != nil {
+			return nil, err
+		}
+		if dir {
+			continue
+		}
+		key := p.names.worldKey(folder)
 		switch base := winname.Fold(path.Base(name)); base {
 		case "LEVEL.DAT":
 			if strings.Contains("/"+key+"/", "/.MINEDECK/") {
@@ -187,12 +197,16 @@ func (p *backupPack) pickWorld(level string) (string, error) {
 		names = []string{packed, level}
 	}
 	for _, name := range names {
+		if err := p.names.indexWorldName(name); err != nil {
+			return "", err
+		}
+		key := p.names.worldKey(name)
 		for _, w := range slices.Concat(worlds, dims) {
-			if winname.Fold(w) == winname.Fold(name) {
+			if p.names.worldKey(w) == key {
 				return w, nil
 			}
 		}
-		if !p.isWorld(winname.Fold(name)) {
+		if !p.isWorld(key) {
 			continue // 不在包里，看下一个名字
 		}
 		// 在包里，却没有列成候选：没有 level.dat，或者是别的世界的下界、末地，或者套在别的世界里面。
@@ -205,7 +219,7 @@ func (p *backupPack) pickWorld(level string) (string, error) {
 	// 只凭「包里唯一的世界」推断时，排除插件保存的地图模板。
 	// 上面已经按明确的世界名匹配过，也保留了只有区块时的多候选保护。
 	inPlugins := func(folder string) bool {
-		return strings.Contains("/"+winname.Fold(folder), "/PLUGINS/")
+		return strings.Contains("/"+p.names.worldKey(folder), "/PLUGINS/")
 	}
 	worlds = slices.DeleteFunc(worlds, inPlugins)
 	dims = slices.DeleteFunc(dims, inPlugins)
@@ -239,7 +253,7 @@ func (p *backupPack) packedLevel() (string, bool) {
 	if p.props[root] == nil {
 		root = p.onlyTop()
 	}
-	f := p.props[winname.Fold(root)]
+	f := p.props[p.names.worldKey(root)]
 	if f == nil {
 		return "", false
 	}
@@ -262,7 +276,7 @@ func (p *backupPack) onlyTop() string {
 			continue
 		}
 		top, _, _ := strings.Cut(e.path, "/")
-		if only != "" && winname.Fold(top) != winname.Fold(only) {
+		if only != "" && p.names.worldKey(top) != p.names.worldKey(only) {
 			return ""
 		}
 		only = top
@@ -328,17 +342,17 @@ func (p *backupPack) insideWorld(k string) bool {
 func (p *backupPack) take(from, level string) (*worldRestore, error) {
 	into := map[string]string{} // 世界的三个文件夹：包里的 → 现在的
 	for _, s := range worldSuffixes {
-		into[winname.Fold(from+s)] = level + s
+		into[p.names.worldKey(from+s)] = level + s
 	}
 	r := &worldRestore{from: from}
-	files := 0                                          // 主世界里的
-	depth := strings.Count(winname.Fold(from), "/") + 1 // 世界名里的反斜杠也算分隔符，和 into 的写法一致
+	files := 0                                              // 主世界里的
+	depth := strings.Count(p.names.worldKey(from), "/") + 1 // 世界名里的反斜杠也算分隔符，和 into 的写法一致
 	for _, e := range p.ents {
 		// 按段数切，不按字节数切：换大小写会改变个别字符的字节长度
 		segs := strings.SplitN(e.path, "/", depth+1)
 		folder := ""
 		if len(segs) > depth || len(segs) == depth && e.dir {
-			folder = into[winname.Fold(strings.Join(segs[:depth], "/"))]
+			folder = into[p.names.worldKey(strings.Join(segs[:depth], "/"))]
 		}
 		if folder == "" {
 			if !e.dir {
@@ -365,38 +379,75 @@ func (p *backupPack) take(from, level string) (*worldRestore, error) {
 	if files == 0 {
 		return nil, fmt.Errorf("备份里的世界「%s」是空的，没有还原", from)
 	}
-	if err := checkClash(r.entries); err != nil {
+	if err := checkClash(r.entries, p.names); err != nil {
 		return nil, err
 	}
 	return r, nil
 }
 
+// 旧压缩工具的 ASCII 回退名可能相同，Unicode Path 扩展却指定不同落点。
+// 只有原名和解码后的名称都相同，才按同一份文件重复打包处理。nil 表示目录。
+func sameBackupSource(a, b *zip.File) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Name == b.Name && zipguard.Name(a) == zipguard.Name(b)
+}
+
 // checkClash 换名以后有没有撞在一起的：包里两个不同的文件落到同一个位置，解的时候后一个会悄悄盖掉前一个；
 // 同一个位置既是文件又是文件夹，要到删了旧世界以后才解不出来。Linux 上 World 和 world 可以是两个文件夹，合到一起就会这样。
 // 写法一模一样出现两次的，是同一个文件打了两遍，照旧以后一个为准。
-func checkClash(ents []restoreEntry) error {
-	taken := map[string]string{} // 落点 → 哪个文件要放在这里；要建文件夹的是空串
-	clash := func(name string) error {
-		return fmt.Errorf("备份里有不同的内容会还原到同一个位置（%s），没有还原", name)
+func checkClash(ents []restoreEntry, names restoreNames) error {
+	type destination struct {
+		name   string
+		source *zip.File
+	}
+	seenDirs := map[string]bool{}
+	taken := map[string][]destination{}
+	// source 为 nil 表示需要一个目录。旧版文件系统上，候选键相同的多个名称仍可能分别保存。
+	record := func(name string, source *zip.File) (bool, error) {
+		if source == nil {
+			if seenDirs[name] {
+				return true, nil
+			}
+			seenDirs[name] = true
+		}
+		key := names.candidate(name)
+		for _, prev := range taken[key] {
+			same, err := names.samePath(name, prev.name)
+			if err != nil {
+				return false, fmt.Errorf("检查备份落点失败: %s（%w）", name, err)
+			}
+			if !same {
+				continue
+			}
+			if !sameBackupSource(source, prev.source) {
+				return false, fmt.Errorf("备份里有不同的内容会还原到同一个位置（%s），没有还原", name)
+			}
+			return true, nil
+		}
+		taken[key] = append(taken[key], destination{name, source})
+		return false, nil
 	}
 	for _, e := range ents {
+		if err := names.checkName(e.name); err != nil {
+			return err
+		}
 		dir := e.name
 		if !e.dir {
-			dir = packDir(e.name)
-			if prev, ok := taken[e.name]; ok && prev != e.f.Name {
-				return clash(e.name)
+			if _, err := record(e.name, e.f); err != nil {
+				return err
 			}
-			taken[e.name] = e.f.Name
+			dir = packDir(dir)
 		}
 		for ; dir != ""; dir = packDir(dir) {
-			prev, ok := taken[dir]
-			if prev != "" {
-				return clash(dir)
+			seen, err := record(dir, nil)
+			if err != nil {
+				return err
 			}
-			if ok {
-				break // 上面几级已经记过
+			if seen {
+				break
 			}
-			taken[dir] = ""
 		}
 	}
 	return nil

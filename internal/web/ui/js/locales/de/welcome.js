@@ -82,6 +82,8 @@ export default {
   "welcome.source": "Downloadquelle",
   "welcome.sourceAria": "Downloadquelle",
   "welcome.storage": "Speicherordner für Server",
+  "welcome.config.saved": "{configFile} konnte nicht gelesen werden – diese Sitzung läuft mit Standardeinstellungen. Die ursprünglichen Einstellungen wurden als {backupFile} gespeichert.",
+  "welcome.config.retained": "{configFile} konnte nicht gelesen werden – diese Sitzung läuft mit Standardeinstellungen. Die ursprüngliche Datei konnte nicht gesichert werden und wird beim nächsten Speichern der Einstellungen überschrieben.",
   "welcome.read": "Ich habe die Nutzungsvereinbarung mit Haftungsausschluss und die Minecraft-EULA gelesen und stimme zu",
   "welcome.openBrowser": "aka.ms/MinecraftEULA im Browser öffnen",
   "welcome.readAria": "Ich habe die Nutzungsvereinbarung mit Haftungsausschluss und die {eula} gelesen und stimme zu",

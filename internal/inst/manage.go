@@ -64,11 +64,21 @@ func (m *Manager) SetJava(name string, major int, path string) error {
 	defer release()
 	i.procMu.Lock()
 	defer i.procMu.Unlock()
-	i.JavaMajor, i.JavaPath = major, path
-	if err := m.saveInstance(i); err != nil {
+	if err := m.saveJavaLocked(i, major, path); err != nil {
 		return err
 	}
 	return writeRunScript(i)
+}
+
+// 调用方持有 procMu。启动脚本在设置保存后单独生成，生成失败不撤销已经落盘的设置。
+func (m *Manager) saveJavaLocked(i *Instance, major int, path string) error {
+	oldMajor, oldPath := i.JavaMajor, i.JavaPath
+	i.JavaMajor, i.JavaPath = major, path
+	if err := m.saveInstance(i); err != nil {
+		i.JavaMajor, i.JavaPath = oldMajor, oldPath
+		return err
+	}
+	return nil
 }
 
 // Restart 重启：先保存世界并停止（最多等 40 秒），停下来之后再启动。

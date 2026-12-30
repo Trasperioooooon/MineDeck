@@ -365,7 +365,7 @@
 .in-addr:has(.is-ipv6) { min-height: var(--h-btn); height: auto; min-width: 0; }
 .in-addr-go:has(.is-ipv6) { min-height: var(--h-chip); height: auto; min-width: 0; }
 .in-addr-v.is-ipv6 { min-width: 0; white-space: normal; }
-.in-addr-v.is-ipv6 > span { white-space: nowrap; }
+.in-addr-v > span { white-space: nowrap; }
 .in-addr.is-off .in-addr-v { color: var(--faint); }
 .in-addr .k-btn-ico {
   border-radius: var(--r-pill);
@@ -387,6 +387,7 @@
   font-size: var(--fs-text);
   line-height: var(--lh-text);
 }
+.in-ntc-acts { display: contents; }
 .in-ntc > .ico { width: var(--ico); height: var(--ico); color: var(--warning-text); flex: none; }
 .in-ntc-t {
   min-width: 0;
@@ -473,6 +474,23 @@
   gap: var(--sp-4);
   flex: none;
 }
+/* 外语下长操作名可能挤掉整段说明。空间不足时，三个动作一起移到说明下方。 */
+html:not(:lang(zh)) .in-ntp-row { flex-wrap: wrap; }
+html:not(:lang(zh)) .in-ntp-txt { flex-basis: 12em; }
+html:not(:lang(zh)) .in-ntp-acts {
+  margin-inline-start: auto;
+  max-width: 100%;
+}
+html:not(:lang(zh)) .in-ntp-acts .k-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: var(--h-chip);
+  height: auto;
+  padding-block: var(--sp-6);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-narrow]:not(:lang(zh)) .in-ntp-acts .k-btn-ico::before { inset-inline: -2px; }
 
 /* ================= 下半部：左侧 200 导航 + 右侧内容面板 ================= */
 .in-body {
@@ -652,6 +670,17 @@
   width: 196px;
   flex: none;
 }
+html:not(:lang(zh)) .in-cpop {
+  width: max-content;
+  min-width: 296px;
+  max-width: calc(100vw - var(--sp-16));
+}
+html:not(:lang(zh)) .in-cpop-r {
+  height: auto;
+  min-height: var(--h-field);
+  gap: var(--sp-8);
+  overflow-wrap: anywhere;
+}
 
 /* 双主题恒深终端 */
 .in-term {
@@ -820,6 +849,28 @@
 }
 .in-dgx:hover { background: var(--term-field-hov); color: var(--term-fg); }
 .in-dgx .ico { width: 14px; height: 14px; }
+
+/* 译文比一行长时保留标题和操作全文。展开后正文已列出摘要，无须再占用标题行。 */
+html:not(:lang(zh)) .in-dgh {
+  height: auto;
+  min-height: var(--h-nav);
+  flex-wrap: wrap;
+  padding-block: var(--sp-8);
+}
+html:not(:lang(zh)) .in-dgt {
+  flex-basis: 16em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html:not(:lang(zh)) .in-dg.is-open .in-dgt span { display: none; }
+html:not(:lang(zh)) :is(.in-dgm, .in-dga) {
+  height: auto;
+  min-height: var(--h-chip);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html:not(:lang(zh)) :is(.in-dgf, .in-nomatch) { overflow-wrap: anywhere; }
 
 .in-dgc {
   display: grid;
@@ -1112,8 +1163,14 @@ html[data-narrow] .in-acts > .in-addr { flex: 1 1 100%; min-width: 0; }
 html[data-narrow] .in-addr .k-btn-ico::before { left: -2px; right: -6px; }
 html[data-narrow] .in-addr-go { flex: 1; min-width: 0; }
 html[data-narrow] .in-addr-v { overflow: hidden; text-overflow: ellipsis; }
+html[data-narrow]:not(:lang(zh)) .in-addr { height: auto; min-height: var(--h-btn); }
+html[data-narrow]:not(:lang(zh)) .in-addr-go { height: auto; min-height: var(--h-chip); }
+html[data-narrow]:not(:lang(zh)) .in-addr-v:not(.is-ipv6) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 html[data-narrow] .in-ntc { flex: 1 1 100%; height: auto; min-height: var(--h-btn); }
-html[data-narrow] .in-ntc > .k-btn {
+html[data-narrow] .in-ntc-acts > .k-btn {
   min-width: 0;
   height: auto;
   min-height: var(--h-chip);
@@ -1121,6 +1178,25 @@ html[data-narrow] .in-ntc > .k-btn {
   overflow-wrap: anywhere;
 }
 html[data-narrow] .in-ntc-t { flex: 1; min-width: 30px; text-align: left; line-height: var(--h-btn); }
+
+/* 长操作名会把上次启动失败的摘要挤到只剩一两个字。操作作为一组折到下一行。 */
+html[data-narrow]:not(:lang(zh)) .in-ntc {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-block: var(--sp-3);
+  border-radius: var(--r-bar);
+}
+html[data-narrow]:not(:lang(zh)) .in-ntc-t {
+  flex-basis: 11em;
+  line-height: var(--h-chip);
+}
+html[data-narrow]:not(:lang(zh)) .in-ntc-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  max-width: 100%;
+  margin-inline-start: auto;
+}
 
 html[data-narrow] .in-body { display: block; }
 html[data-narrow] .in-tab { padding: 0 var(--sp-12); gap: var(--sp-6); }
@@ -1155,6 +1231,12 @@ html[data-narrow] .in-cin input { height: 100%; }
 html[data-narrow] .in-dgh { flex-wrap: wrap; height: auto; padding: var(--sp-8); }
 html[data-narrow] .in-dgt { flex: 1 1 calc(100% - 90px); white-space: normal; }
 html[data-narrow] .in-dgb-list { max-height: 40vh; padding: 0 var(--sp-12) var(--sp-10); }
+/* 多行诊断仍需为控制台留出阅读空间。日志本身只在终端内滚动。 */
+html[data-narrow]:not(:lang(zh)) .in-term:has(.in-dg) { min-height: min-content; }
+html[data-narrow]:not(:lang(zh)) .in-term:has(.in-dg) .in-olw {
+  contain: size;
+  min-height: calc(var(--lh-text) * 5);
+}
 html[data-narrow] .in-sg { right: 8px; min-width: 0; bottom: calc(var(--h-field) + var(--sp-14)); }
 html[data-narrow] .in-si { height: var(--h-field); }
 html[data-narrow] .in-cin { padding-right: var(--sp-4); }
@@ -1168,3 +1250,4 @@ html[data-narrow] .in-pend-sub { flex-wrap: wrap; }
 /* 工具栏折行后相邻按键仍保留独立的点击区。 */
 html[data-narrow] .in-ctb .k-btn-ico::before { inset: -2px; }
 html[data-narrow] .in-ctb .k-sw::before { inset: -2px; }
+html[data-narrow]:not(:lang(zh)) .in-cpop .k-step .k-btn-ico::before { inset-inline: -2px; }

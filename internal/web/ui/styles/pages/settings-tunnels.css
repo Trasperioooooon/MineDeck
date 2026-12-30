@@ -322,6 +322,7 @@
 }
 .stn-lk {
   flex: none;
+  text-decoration: none;
   color: var(--accent-text);
   cursor: pointer;
   white-space: nowrap;
@@ -836,6 +837,8 @@ html[data-narrow] .stn-ph { flex: none; }
 html[data-narrow] .stn-abd > .stn-acts { margin-top: var(--sp-8); }
 html[data-narrow] .stn-frpc { margin-top: var(--sp-8); }
 html[data-narrow] .stn-lbr { height: auto; min-height: 18px; flex-wrap: wrap; row-gap: var(--sp-2); }
+/* 扩大官网链接的触控区域，保持标签行和文字位置不变。 */
+html[data-narrow] .stn-lk { padding: var(--sp-6) 0; margin: calc(0px - var(--sp-6)) 0; }
 html[data-narrow] .stn-pub-row { flex-wrap: wrap; row-gap: var(--sp-8); }
 html[data-narrow] .stn-pub-row .stn-iw { flex: 1 1 160px; max-width: none; }
 html[data-narrow] .stn-tl { flex: none; padding-left: var(--sp-12); padding-right: var(--sp-12); }

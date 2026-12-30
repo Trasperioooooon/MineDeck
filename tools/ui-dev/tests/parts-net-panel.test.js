@@ -1,6 +1,8 @@
 // C8 跨页部件测试：parts/net-panel.js（局域网/虚拟局域网/自建 frps、OpenFrp 授权与节点面板、樱花密钥与公开招人、代理端与局域网只读态）
 "use strict";
 
+const { scenes, openScene } = require("../scenes");
+
 const HARNESS = `<!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark" data-theme-pref="dark" data-scheme="craft" data-accent="auto">
 <head><meta charset="utf-8"><title>net-panel 夹具</title>
@@ -82,6 +84,62 @@ async function openHarness(t, { theme = "dark", host = true, query = "" } = {}) 
 }
 
 module.exports = {
+  "向导更新公网地址时保留自建端口输入，实际更换 frps 后更新服务端": async t => {
+    const [frps] = scenes("^network/frps$");
+    const page = await openScene(t, { ...frps, state: { ...frps.state, platform: "linux", headless: true } }, { lang: "en" });
+    const input = await page.waitForSelector(".np-frps-sec input");
+    await input.evaluate(el => { el.focus(); el.setSelectionRange(1, 3); });
+    const refresh = () => page.evaluate(async () => { await (await import("./js/core/data.js")).appInfo.refresh(); });
+    await t.state({ publicHost: "mc.example.invalid" });
+    await refresh();
+    await page.waitForSelector(".np-direct");
+    t.eq(await input.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd, el.value]),
+      [true, 1, 3, "45454"], "配置未变时保留输入和选区");
+    await t.state({ stage3: { frps: { addr: "other.example.invalid", port: 7001, tokenSet: true } } });
+    await refresh();
+    await t.until(async () => await page.textContent(".np-frpp .np-bigaddr-mono") === "other.example.invalid:45454", "实际换地址仍生效");
+  },
+
+  "恢复局域网后，进入直连以前发出的网卡请求不能覆盖最新地址": async t => {
+    const page = await openScene(t, scenes("^network/linux$")[0]);
+    const [first, second] = t.mock.state.stage3.lanIps;
+    const hold = t.hold();
+    let original;
+    await page.route("**/api/net/interfaces", async route => {
+      original = route.request();
+      await hold.wait;
+      await route.fulfill({ json: { ok: true, data: { lanIps: [first], vlans: [] } } });
+    }, { times: 1 });
+    await page.evaluate(() => dispatchEvent(new Event("focus")));
+    await t.until(() => original, "已发起网卡检测");
+    const refresh = () => page.evaluate(async () => { await (await import("./js/core/data.js")).appInfo.refresh(); });
+    await t.state({ publicHost: "mc.example.invalid" });
+    await refresh();
+    await page.waitForSelector(".np-direct");
+    await t.state({ publicHost: "", stage3: { lanIps: [second] } });
+    await refresh();
+    await page.waitForSelector(".np-vlan");
+    const response = page.waitForResponse(r => r.request() === original);
+    hold.open();
+    await (await response).finished();
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    t.eq(await page.textContent(".np-lanp:not(.np-frpp) .np-bigaddr-mono"), second + ":25565", "不再使用旧网卡的结果");
+  },
+
+  "广播开关状态回写时保留焦点和虚拟局域网列表": async t => {
+    const page = await openHarness(t);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const button = await page.waitForSelector(".np-lanp:not(.np-frpp) .k-sw");
+    await button.focus();
+    await page.keyboard.press("Space");
+    const state = await button.evaluate(el => {
+      const list = document.querySelector(".np-vwrap");
+      NP.panel.setLanBroadcast(false, "");
+      return [el === document.activeElement, list === document.querySelector(".np-vwrap"), el.getAttribute("aria-checked")];
+    });
+    t.eq(state, [true, true, "false"], "回写同一状态不重建开关和列表");
+  },
+
   "虚拟局域网、节点与已有隧道列表随刷新和搜索更新细条及两端淡出": async t => {
     const vlans = Array.from({ length: 16 }, (_, i) => ({ name: "VLAN " + i, ip: "vlan-" + i }));
     const nodes = Array.from({ length: 24 }, (_, i) => ({ id: 100 + i, name: "节点 " + i, region: 1, udp: i === 0 }));

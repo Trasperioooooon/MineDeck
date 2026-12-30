@@ -143,13 +143,24 @@ module.exports = {
     t.ok(worst < 400, `最久的一次隔了 ${worst} 毫秒`);
   },
 
+  "嵌入·旧外层未声明支持刷新时，框内刷新键仍询问本页修改": async t => {
+    const { page, frame } = await openFramed(t, "/?embed=cloud#/inst/" + encodeURIComponent("机械动力整合包") + "/files");
+    await frame.click('.fm-row[data-n="eula.txt"] .fm-nm');
+    await frame.fill(".px-ed", "eula=true\n# 修改\n");
+    await frame.focus(".px-ed");
+    await page.keyboard.press("F5");
+    await t.until(async () => await frame.locator('.k-dlg [data-key="cancel"]').count() === 1, "在框内询问");
+    await frame.click('.k-dlg [data-key="cancel"]');
+    t.ok((await frame.inputValue(".px-ed")).includes("修改"), "取消仍保留草稿");
+  },
+
   "嵌入·有没有在上传只报给外层（有、没有各一次，不带别的），框里自己不为外层弹框，外层发来的消息不理": async t => {
     const NAME = "机械动力整合包";
     const { page, frame } = await openFramed(t, `/?embed=cloud#/inst/${encodeURIComponent(NAME)}/files`);
     await frame.waitForSelector(".fm-list .fm-row[data-n]", { timeout: 8000 });
     const said = () => page.evaluate(() => window.__heldMsgs.splice(0));
     const saw = async (want, msg) => { await t.until(() => page.evaluate(() => window.__heldMsgs.length > 0), msg); t.eq(await said(), want, msg); };
-    await saw([{ type: "minedeck:held", on: false }], "一加载先说没有");
+    await saw([{ type: "minedeck:held", on: false, refresh: true }], "一加载先说没有，并声明可以转发刷新键");
     await page.waitForTimeout(400);
     for (const end of ["传完", "取消"]) {
       await t.state({ files: { uploadHold: 1 } });
@@ -162,7 +173,7 @@ module.exports = {
       t.eq([await said(), await page.evaluate(() => window.__msgs), await frame.evaluate(() => document.querySelectorAll("#dialogs .k-dlg").length)], [[], [], 0], "外层发什么都不理、不答、不弹框");
       if (end === "传完") await t.state({ files: { uploadHold: 0 } });
       else await frame.click('.fm-foot [aria-label="取消上传"]');
-      await saw([{ type: "minedeck:held", on: false }], `${end}：说没有了`);
+      await saw([{ type: "minedeck:held", on: false, failed: false }], `${end}：说没有了`);
       await frame.waitForFunction(() => !(document.querySelector('.fm-acts [aria-label="上传…"]') || {}).dataset?.hold);
       await page.waitForTimeout(400);
     }
@@ -375,6 +386,28 @@ module.exports = {
     t.eq([r.isWindow, r.isEmbed, r.keys], [true, false, 3], "顶层带 ?embed=cloud 仍是窗口版，三键照旧");
   },
 
+  "嵌入·更换公网地址或回到入口地址时，编辑中的自建端口不失焦": async t => {
+    await t.state({
+      platform: "linux", headless: true,
+      stage3: { frps: { addr: "frp.example.com", port: 7000, tokenSet: true } },
+    });
+    const { page, frame } = await openFramed(t, "/?embed=cloud&addr=mc.example.com#/inst/" + encodeURIComponent("机械动力整合包") + "/net");
+    await frame.click(".np-frpp .k-sw");
+    const input = await frame.waitForSelector(".np-frps-sec .np-inp");
+    await input.fill("3000");
+    await input.evaluate(el => { el.focus(); el.setSelectionRange(2, 2); });
+    for (const publicHost of ["new.example.com", ""]) {
+      await t.state({ publicHost });
+      await frame.evaluate(async () => (await import("./js/core/data.js")).appInfo.refresh());
+      const addr = (publicHost || "mc.example.com") + ":25566";
+      await t.until(async () => await frame.textContent(".np-direct .np-bigaddr-mono") === addr, "更新左侧直连地址");
+      t.eq(await input.evaluate(el => [document.activeElement === el, el.value, el.selectionStart, el.selectionEnd]),
+        [true, "3000", 2, 2], "编辑节点、焦点和光标保持不变");
+    }
+    await page.keyboard.type("1");
+    t.eq(await input.inputValue(), "30100", "下一次按键仍写入原光标位置");
+  },
+
   "嵌入·带 addr 时联机页取本机给的地址：是「直连」且地址就是它；addr 不合格当没有；刷新后地址栏没了也还在": async t => {
     await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
     const inst = encodeURIComponent("机械动力整合包");
@@ -415,6 +448,64 @@ module.exports = {
       t.eq(await w.frame.textContent('.np-vcard[data-via="lan"] .np-vcard-name'), "局域网 / 自建 frps", "卡片名字照旧");
       t.eq(await w.frame.locator(".np-pubhint").count(), 1, "没取到地址时照旧局域网那块加淡字");
     }
+  },
+
+  "嵌入·权限报错就地显示时也使用云端说法，原文仍可用于详情": async t => {
+    await t.state({ platform: "linux", headless: true });
+    const { frame } = await openFramed(t, "/?embed=cloud#/");
+    await ready(frame);
+    const inputs = [
+      "AI 设置仅支持在经 SSH 转发打开的管理页里修改（含 Key 和接口地址）",
+      "保存到本机文件夹仅支持在经 SSH 转发打开的管理页里操作（远程管理时请直接下载）",
+      "公网地址设置仅支持在本机或由远程管理员修改",
+      "配置内网穿透隧道仅支持在本机或由远程管理员操作",
+    ];
+    const errors = await frame.evaluate(async texts => {
+      const { ApiError } = await import("./js/core/api.js");
+      return texts.map(raw => {
+        const e = new ApiError({ raw, status: 403 });
+        return [e.hint || e.message, e.message, e.raw];
+      });
+    }, inputs);
+    t.eq(errors[3][0], "配置内网穿透隧道仅支持用 SSH 方式连接这台云服务器时操作，或由远程管理员操作", "保留两种操作条件");
+    for (const [i, [display, message, raw]] of errors.entries()) {
+      t.eq([raw, message], [inputs[i], inputs[i]], "详情和原文保持不变");
+      t.ok(display.includes("用 SSH 方式连接这台云服务器时"), "就地错误使用云端表述：" + display);
+      t.eq(display.includes("远程管理员"), inputs[i].includes("远程管理员"), "保留管理员条件");
+    }
+  },
+
+  "嵌入·仅本机的 403 在摘要和表单中沿用云服务器说法，详情保留原文": async t => {
+    await t.state({ platform: "linux", headless: true });
+    const raw = "存放文件夹仅支持在经 SSH 转发打开的管理页里修改";
+    const display = "存放文件夹仅支持用 SSH 方式连接这台云服务器时修改";
+    const check = at => at.evaluate(async raw => {
+      const { ApiError } = await import("./js/core/api.js");
+      const { errSummary } = await import("./js/kit/toast.js");
+      const { formDialog } = await import("./js/kit/form-dialog.js");
+      const err = new ApiError({ status: 403, raw });
+      formDialog({ title: "提交", onSubmit() { throw err; }, onErrorDetail: s => { window.detail = s; } });
+      return [
+        errSummary("修改失败", err),
+        errSummary("修改失败", new ApiError({ status: 403, raw, fields: { safeSummary: false } })),
+        errSummary("修改失败", new ApiError({ status: 500, raw })),
+        errSummary("修改失败", new ApiError({ status: 403, raw, hint: "更换背景图仅支持在经 SSH 转发打开的管理页里或远程管理员会话下操作" })),
+      ];
+    }, raw);
+    const { frame } = await openFramed(t, "/?embed=cloud#/");
+    await ready(frame);
+    const result = await check(frame);
+    await frame.click('.k-dlg [data-key="ok"]');
+    await frame.click(".k-dlg-err button");
+    t.eq([await frame.textContent(".k-dlg-err span"), await frame.evaluate(() => window.detail)], [display, raw], "表单提示与详情");
+    t.eq(result, [
+      { text: "修改失败：" + display, raw }, { text: "修改失败", raw },
+      { text: "修改失败：" + raw, raw },
+      { text: "修改失败：更换背景图仅支持用 SSH 方式连接这台云服务器时或在远程管理员会话下操作", raw },
+    ], "摘要保留权限条件和原文，尊重摘要标志和状态码");
+    const page = await t.open("#/", { query: "?embed=cloud" });
+    await ready(page);
+    t.eq((await check(page))[0], { text: "修改失败：" + raw, raw }, "顶层浏览器保持原文");
   },
 
   "嵌入·Linux 上「仅本机」的说法换成「用 SSH 方式连接这台云服务器」（localOnly 只改说法）": async t => {
