@@ -9,7 +9,8 @@ const WL = '[data-pl-col="wl"] .k-sw';
 const ON = [true, false], OFF = [false, true];
 const wlShown = page => page.evaluate(s => [document.querySelector(s).getAttribute("aria-checked") === "true", document.querySelector('[data-pl-col="wl"]').classList.contains("is-wl-off")], WL);
 const wlInst = t => t.mock.state.instances.find(i => i.name === RUN);
-const wlBack = t => [wlInst(t).whitelistOn, t.mock.state.commands.map(c => c.cmd)];
+// 开启时后端在 whitelist on 前面先发一条 whitelist reload，这里不列：它是后端的做法，在 Go 的用例里查
+const wlBack = t => [wlInst(t).whitelistOn, t.mock.state.commands.map(c => c.cmd).filter(c => c !== "whitelist reload")];
 const errToasts = page => page.locator("#toasts .k-toast.is-err .k-toast-msg").allTextContents();
 const holdSave = (page, wait) => page.route("**/whitelist", async route => { await wait(); return route.continue(); });
 const goTab = async (page, tab, seen) => { await page.click(`.in-snav .in-tab[data-tab="${tab}"]`); await page.waitForSelector(seen); };
@@ -92,11 +93,11 @@ module.exports = {
   },
 
   "白名单开关：只发一个请求，写文件和通知服务器由后端完成；启动中的同样发命令，停着的不发；离线服可编辑名单": async t => {
-    for (const [status, cmds] of [["running", ["whitelist on"]], ["starting", ["whitelist reload", "whitelist on"]], ["stopped", []]]) {
+    for (const [status, cmds] of [["running", ["whitelist reload", "whitelist on"]], ["starting", ["whitelist reload", "whitelist on"]], ["stopped", []]]) {
       const { page, asked } = await openWhitelist(t, status);
       t.eq(await wlShown(page), OFF, `${status}：初始关闭，栏体变淡`);
       await answered(page, "/players", () => page.click(WL));
-      t.eq([asked, t.mock.state.whitelistPuts, wlBack(t), await wlShown(page)], [["set true"], [{ inst: RUN, on: true }], [true, cmds], ON],
+      t.eq([asked, t.mock.state.whitelistPuts, [wlInst(t).whitelistOn, t.mock.state.commands.map(c => c.cmd)], await wlShown(page)], [["set true"], [{ inst: RUN, on: true }], [true, cmds], ON],
         `${status}：页面只发新接口这一个请求，不再自己写文件、发命令`);
     }
 

@@ -137,7 +137,7 @@ func TestWhitelistSetStoppedWritesFileOnly(t *testing.T) {
 	}
 }
 
-// 运行中：文件和服务器一起改，开和关都发命令，控制台里有回显。
+// 运行中：文件和服务器一起改，开和关都发命令，控制台里有回显。开启以前先让服务器重读名单。
 func TestWhitelistSetRunningWritesFileAndSendsCommand(t *testing.T) {
 	e := newWLEnv(t)
 	i := e.start("running")
@@ -155,7 +155,7 @@ func TestWhitelistSetRunningWritesFileAndSendsCommand(t *testing.T) {
 	if on, set := e.fileOn(); res != (whitelistResult{On: false, Sent: true}) || on || !set {
 		t.Errorf("关：结果 %+v，文件 %v %v", res, on, set)
 	}
-	if got := strings.Join(e.waitSent(2), "|"); got != "whitelist on|whitelist off" {
+	if got := strings.Join(e.waitSent(3), "|"); got != "whitelist reload|whitelist on|whitelist off" {
 		t.Errorf("服务器收到的命令：%s", got)
 	}
 	if con := strings.Join(i.Console.Lines(), "\n"); !strings.Contains(con, "> whitelist on") || !strings.Contains(con, "> whitelist off") {
@@ -163,8 +163,7 @@ func TestWhitelistSetRunningWritesFileAndSendsCommand(t *testing.T) {
 	}
 }
 
-// 启动中：进程已经在收命令，而配置可能已经读过，只写文件这一次运行就不生效。照发。
-// 开启以前先让服务器重读名单：启动中加减名单只改了名单文件，服务器可能已经读过，直接打开会按旧名单拦人。
+// 启动中：进程已经在收命令，而配置可能已经读过，只写文件这一次运行就不生效。照发，命令和运行中一样。
 func TestWhitelistSetWhileStartingSendsCommand(t *testing.T) {
 	e := newWLEnv(t)
 	t.Setenv("MINEDECK_FAKE_STARTING", "1")
@@ -336,10 +335,19 @@ func TestWhitelistSetConcurrentEndsConsistent(t *testing.T) {
 	for err := range errs {
 		t.Errorf("并发开关：%v", err)
 	}
-	got := e.waitSent(n)
+	// 开启的每次两条（先重读名单），关闭的一条
+	want := n/2*2 + n/2
+	got := e.waitSent(want)
 	on, _ := e.fileOn()
-	if last := got[len(got)-1]; len(got) != n || (last == "whitelist on") != on {
-		t.Errorf("文件里是 %v，服务器收到的最后一条是 %q（共 %d 条）", on, last, len(got))
+	if last := got[len(got)-1]; len(got) != want || (last == "whitelist on") != on {
+		t.Errorf("文件里是 %v，服务器收到的最后一条是 %q（共 %d 条，应为 %d 条）", on, last, len(got), want)
+	}
+	// 重读名单和开启是同一次操作发的，中间不夹别的操作的命令
+	for k, line := range got {
+		if line == "whitelist reload" && (k+1 >= len(got) || got[k+1] != "whitelist on") {
+			t.Errorf("第 %d 条 whitelist reload 后面应紧跟 whitelist on：%v", k, got)
+			break
+		}
 	}
 }
 

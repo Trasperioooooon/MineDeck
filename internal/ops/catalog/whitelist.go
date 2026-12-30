@@ -40,17 +40,15 @@ func isNotRunning(err error) bool {
 	return m != nil && m.ID == "start.notRunning"
 }
 
-// whitelistCommands 把开关改成 on 要往控制台写的命令。addedToFiles：服务器进程在、名单却可能只改了文件
-// （inst.PlayerAction 只在运行中发命令，启动中加减名单只改名单文件，而服务器可能已经读过名单）。
-// 这时打开以前先让服务器重读名单，否则它会按旧名单放行和拦人。
-func whitelistCommands(on, addedToFiles bool) []string {
-	switch {
-	case !on:
-		return []string{"whitelist off"}
-	case addedToFiles:
+// whitelistCommands 把开关改成 on 要往控制台写的命令。
+// 开启以前先让服务器重读名单：启动中加减名单只改名单文件（inst.PlayerAction 只在运行中发命令），
+// 服务器内存里的名单可能还是旧的，直接打开会按旧名单放行和拦人。不看这时是不是启动中：
+// 按状态决定的话，请求跨过启动完成的那一刻、或者启动中改了名单到运行以后才打开，都会漏掉。
+func whitelistCommands(on bool) []string {
+	if on {
 		return []string{"whitelist reload", "whitelist on"}
 	}
-	return []string{"whitelist on"}
+	return []string{"whitelist off"}
 }
 
 // errKeepProps 交给 inst.UpdatePropsContext 的回调用：这次不改，文件也不必重新存一遍。
@@ -87,7 +85,7 @@ func (c *cat) setWhitelist(ctx context.Context, caller ops.Caller, i *inst.Insta
 	}
 	res := whitelistResult{On: on}
 	var sendErr error
-	for _, cmd := range whitelistCommands(on, i.Status() == "starting") {
+	for _, cmd := range whitelistCommands(on) {
 		if sendErr = c.Mgr.Command(i.Name, cmd); sendErr != nil {
 			break
 		}
@@ -126,7 +124,7 @@ func (c *cat) whitelistOps() {
 	c.reg.Register(&ops.Op{
 		Name: "instance.whitelist.set", Title: "切换白名单开关", Level: ops.Write,
 		Desc: "开启或关闭实例的白名单。一次完成两处：写 server.properties 的 white-list，并向服务器进程的控制台发 whitelist on 或 whitelist off。" +
-			"结果里 on 是写进文件的值；sent 为 true 表示命令已发给服务器进程（启动中的实例在启动完成时执行，开启时先发一条 whitelist reload），为 false 表示实例没有运行，下次启动生效。" +
+			"结果里 on 是写进文件的值；sent 为 true 表示命令已发给服务器进程（开启时先发一条 whitelist reload；启动中的实例在启动完成时执行），为 false 表示实例没有运行，下次启动生效。" +
 			"实例在运行而命令没有发出时，文件改回原值并报错。",
 		Params: withInst(map[string]*ops.Schema{"on": ops.Boolean("true 开启，false 关闭")}, "on"),
 		Preview: func(_ context.Context, caller ops.Caller, a ops.Args) (*ops.Plan, error) {

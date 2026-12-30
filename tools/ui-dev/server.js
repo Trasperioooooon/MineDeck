@@ -6363,7 +6363,7 @@ function handler(state, ui, portOf) {
         }
         // 白名单开关（同 instance.whitelist.set）：写 server.properties 和通知服务器进程由这一个请求完成。
         // 进程在（启动中、停止中也算）就把 whitelist on / off 记进 state.commands，回 sent: true；停着的只改文件。
-        // 启动中开启时前面多一条 whitelist reload。
+        // 开启时前面多一条 whitelist reload。
         // 每次请求记进 state.whitelistPuts
         if (sub === "whitelist" && !seg[5] && m === "PUT") {
           const b = await readBody(req);
@@ -6375,8 +6375,8 @@ function handler(state, ui, portOf) {
             if (cached) cached.value = String(b.on); else i._s4Props.push({ key: "white-list", value: String(b.on) });
           }
           const sent = i.status !== "stopped";
-          // 启动中开启的先让服务器重读名单（同 whitelistCommands）
-          const cmds = !b.on ? ["whitelist off"] : i.status === "starting" ? ["whitelist reload", "whitelist on"] : ["whitelist on"];
+          // 开启以前先让服务器重读名单（同 whitelistCommands）
+          const cmds = b.on ? ["whitelist reload", "whitelist on"] : ["whitelist off"];
           if (sent) for (const cmd of cmds) (state.commands || (state.commands = [])).push({ inst: name, cmd });
           return ok(res, { on: b.on, sent });
         }
