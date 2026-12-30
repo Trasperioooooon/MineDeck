@@ -173,7 +173,7 @@ func (m *Manager) bound(instance string) []string {
 	defer m.mu.Unlock()
 	var ids []string
 	for _, t := range m.tunnels {
-		if t.Bound == instance && t.AutoStart {
+		if t.Bound == instance && t.AutoStart && t.SwitchFrom == "" {
 			ids = append(ids, t.ID)
 		}
 	}

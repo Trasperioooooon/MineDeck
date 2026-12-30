@@ -5885,6 +5885,7 @@ function handler(state, ui, portOf) {
           t.running = false; delete t.online; clearTimeout(tunnelTimers.get(t));
           return ok(res, "ok");
         }
+        if (t.switchFrom || t.switchTask) return err(res, 409, "隧道状态已改变，请重试");
         if (t.running) return err(res, 400, "隧道已在运行");
         if (t.startError) { t.lastError = "启动失败：" + t.startError; return err(res, 400, t.startError); }
         t.running = true; t.lastError = ""; t.online = false; // 上次的 publicAddr 留着（同真后端），这次还没连上
@@ -7557,6 +7558,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     const t = state.tunnels.find(x => x.id === seg[3]);
     if (!t) { err(res, 404, "隧道不存在：" + seg[3]); return true; }
     const b = await readBody(req);
+    if (t.switchTask || (t.switchFrom && b?.autoStart)) { err(res, 409, "隧道状态已改变，请重试"); return true; }
     t.autoStart = !!(b && b.autoStart);
     ok(res, { id: t.id, autoStart: t.autoStart });
     return true;
@@ -7569,6 +7571,7 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     const old = state.tunnels.find(x => x.id === seg[3]);
     if (!old || !old.boundInstance || old.boundInstance !== b.inst) { err(res, 409, "隧道状态已改变，请重试"); return true; }
     const taskId = require("./tunnel-switch.js").startSwitch(state, old, b, sfFrpsPublicAddr);
+    if (!taskId) { err(res, 409, "隧道状态已改变，请重试"); return true; }
     ok(res, { taskId });
     return true;
   }

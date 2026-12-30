@@ -15,7 +15,9 @@ func switchFixture(t *testing.T) (*Manager, *Switch) {
 		{Name: "voice", Provider: "custom", Purpose: PurposeVoice, Proto: "udp", LocalPort: 24454, RemotePort: 30001, AutoStart: true},
 		openfrpTunnel("target"),
 	} {
-		item.Bound = "s"
+		if item.Provider == "custom" {
+			item.Bound = "s"
+		}
 		if _, err := m.Add(item); err != nil {
 			t.Fatal(err)
 		}
@@ -24,7 +26,7 @@ func switchFixture(t *testing.T) (*Manager, *Switch) {
 		m.running[tun.ID] = &runState{cmd: &exec.Cmd{}, online: true}
 	}
 	list := m.List()
-	x, err := m.PrepareSwitch("test", list[:2], list[2], 25565, 0)
+	x, err := m.PrepareSwitch("test", list[:2], list[2], 25565, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +103,7 @@ func TestSwitchRetryAfterReload(t *testing.T) {
 	if len(list) != 3 || list[2].SwitchFrom != list[0].ID || list[2].SwitchTask != "" {
 		t.Fatalf("重试关系没有保留：%+v", list)
 	}
-	if _, err := m.PrepareSwitch("test", list[:2], list[2], 25565, 0); err != nil {
+	if _, err := m.PrepareSwitch("test", list[:2], list[2], 25565, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -122,7 +124,7 @@ func TestSwitchAbortCustomTrial(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := m.List()
-	x, err := m.PrepareSwitch("test", list[:1], list[1], 25565, 30003)
+	x, err := m.PrepareSwitch("test", list[:1], list[1], 25565, 30003, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +181,7 @@ func TestSwitchFollowStop(t *testing.T) {
 				}
 			}
 			list := m.List()
-			x, err := m.PrepareSwitch("test", list[1:], list[0], 25565, 30002)
+			x, err := m.PrepareSwitch("test", list[1:], list[0], 25565, 30002, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -118,7 +118,83 @@ async function leaveMidway(t, page, slow, done, why) {
   t.ok(done(), why + "，之后也没有被撤回");
 }
 
+// 从自建切向平台失败并重新打开页面。平台记录还在，当前游戏隧道仍是自建的那条。
+async function pendingPlatform(t) {
+  await t.state({ accounts: { natfrp: { state: "connected" } } });
+  const pending = { ...platform("game"), nodeId: 12, running: false, online: false, autoStart: false, switchFrom: "custom-game", lastError: "试连失败" };
+  const page = await openNet(t, [custom("game"), custom("voice"), pending]);
+  await page.waitForSelector(".nt-card .nt-card-foot");
+  return page;
+}
+
+async function replacePending(t, samePlatform) {
+  const page = await pendingPlatform(t);
+  if (samePlatform) {
+    await page.click('.nt-card-acts button:has-text("更换节点")');
+    await page.click('.np-nd[data-node="17"]');
+  } else {
+    await page.click('.np-vcard[data-via="natfrp"]');
+    await page.click('.np-nd[data-node="5"]');
+  }
+  const request = page.waitForRequest(r => r.method() === "POST" && /\/(move|switch)$/.test(new URL(r.url()).pathname));
+  await page.click(".nt-act-btn");
+  const sent = await request;
+  t.eq(new URL(sent.url()).pathname, "/api/tunnels/custom-game/switch", "从仍在用的自建隧道切换");
+  t.eq(sent.postDataJSON().replaceId, "game", "明确替换上一次失败的记录");
+  await t.until(() => closed(t) && !tunnel(t, "custom-game").boundInstance, "新节点上线后停掉原游戏和语音隧道");
+  const active = t.mock.state.tunnels.filter(x => x.boundInstance === name && x.running && x.purpose !== "voice");
+  t.ok(active.length === 1 && active[0].online && active[0].provider === (samePlatform ? "openfrp" : "natfrp"), "只启用本次选择的目标");
+  t.ok(!tunnel(t, "game").boundInstance && !tunnel(t, "game").switchFrom, "上次尝试的本机记录已解绑");
+  t.eq(t.mock.state.accounts.lastDelete, null, "不删除平台记录");
+}
+
 module.exports = {
+  "平台试连失败后改选节点仍通过原自建隧道切换": t => replacePending(t, true),
+  "平台试连失败后改用另一平台仍通过原自建隧道切换": t => replacePending(t, false),
+  "平台试连失败后不能直接开启跟随，仍能保存原自建端口": async t => {
+    const page = await pendingPlatform(t);
+    const sw = page.locator(".nt-card:not(.nt-voice-card) .nt-card-foot .k-sw");
+    const disabled = await sw.getAttribute("aria-disabled");
+    await page.click('.np-vcard[data-via="lan"]');
+    await page.locator('.np-frpp input[aria-label="公网端口"]').first().fill("30077");
+    await page.click(".np-frps-foot button");
+    await t.until(() => !!t.mock.state.stage4.lastSwitch || tunnel(t, "custom-game").remotePort === 30077, "提交端口修改");
+    t.ok(!t.mock.state.stage4.lastSwitch, "没有把未接管的目标当作原隧道");
+    t.eq(disabled, "true", "待重试的记录不能开启跟随");
+    await t.until(() => original(tunnel(t, "custom-game")) && original(tunnel(t, "custom-voice")) &&
+      tunnel(t, "custom-voice").remotePort === 30077, "原自建游戏和关联语音都能修改");
+  },
+  "平台隧道创建期间离开再返回仍需等待当前任务": async t => {
+    const page = await openNet(t, [custom("game")]);
+    let release;
+    t.mock.state.stage4.switchPrepare = new Promise(resolve => { release = resolve; });
+    try {
+      await page.click('.np-vcard[data-via="openfrp"]');
+      await page.click('.np-nd[data-node="12"]');
+      await page.click(".nt-act-btn");
+      await t.until(() => !!t.mock.state.stage4.lastSwitch, "已提交切换");
+      await leave(page);
+      await comeBack(page);
+      t.eq(t.mock.state.tunnels.length, 1, "平台还没返回，没有试连目标");
+      t.ok(await page.locator(".np-frps-foot button").isDisabled(), "准备期间不能再改原隧道");
+    } finally {
+      release();
+    }
+    await t.until(() => !tunnel(t, "custom-game").boundInstance, "切换完成");
+    await t.until(async () => !(await page.locator(".np-frps-foot button").isDisabled()), "完成后解除忙碌状态");
+  },
+  "切回自建时仅恢复同端口的全局语音": async t => {
+    const page = await openNet(t, [platform("game"), { ...custom("game"), running: false, online: false, autoStart: false },
+      { ...custom("voice"), running: false, online: false, autoStart: false }]);
+    await page.click('.np-vcard[data-via="lan"]');
+    await page.click(".np-frpp .k-sw");
+    await page.fill(".np-frps-sec input", "30077");
+    await page.click(".np-frps-foot button");
+    await t.until(() => tunnel(t, "custom-game").online && !tunnel(t, "game").boundInstance, "游戏已切换");
+    const voice = tunnel(t, "custom-voice");
+    t.ok(original(voice) && voice.remotePort === 30077, "关联语音随游戏改端口并恢复启动");
+  },
+
   "试连过程中在另一窗口改绑，原页面不能停止或改回新绑定": async t => {
     const page = await openTrial(t, 1200);
     await page.click(".np-frps-foot button");

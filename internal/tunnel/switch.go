@@ -22,6 +22,30 @@ type switchSnapshot struct {
 var errSwitchChanged = errors.New("切换期间隧道配置或绑定已被修改，已中止切换并保留原隧道，请刷新后重试")
 var errSwitchBusy = errors.New("当前隧道或服务器正在切换隧道，请等待完成")
 
+// ErrSwitchPending 只有明确重试切换才能启用目标，防止两条游戏隧道同时启动。
+var ErrSwitchPending = errors.New("该隧道上次切换未完成，请在服务器的「联机」页重试切换")
+
+// clearStaleSwitches 在读入和保存时统一清除失效的重试来源。仅在列表中隐藏会导致
+// 试连时配置快照永远不同，原隧道重新绑定后还会错误恢复上次的重试关系。
+func (m *Manager) clearStaleSwitches() map[*Tunnel]string {
+	var removed map[*Tunnel]string
+	for _, t := range m.tunnels {
+		if t.SwitchFrom == "" {
+			continue
+		}
+		old := m.get(t.SwitchFrom)
+		if old != nil && old.Provider == "custom" && !old.IsVoice() && t.Provider != "custom" && !t.IsVoice() && t.Bound != "" && t.Bound == old.Bound {
+			continue
+		}
+		if removed == nil {
+			removed = make(map[*Tunnel]string)
+		}
+		removed[t] = t.SwitchFrom
+		t.SwitchFrom = ""
+	}
+	return removed
+}
+
 // 匹配列表返回的配置。公网地址会在连接后刷新，凭据不出管理器。
 func matchesSwitch(t *Tunnel, expected Status) bool {
 	if t == nil {
@@ -35,43 +59,58 @@ func matchesSwitch(t *Tunnel, expected Status) bool {
 	return sameConfig(now, expected.Tunnel)
 }
 
-// 调用方持有 m.mu。未运行的记录在试连期间也不能进入启动准备阶段。
+// 原进程可能在等平台或试连期间退出。只拒绝另一轮启动、试连或替代进程。
 func (m *Manager) switchRunMatches(id string, run *runState) bool {
-	if run == nil {
-		return m.busyLocked(id) == nil
-	}
-	return m.running[id] == run && !run.stopped && m.trials[id] == nil
+	current := m.running[id]
+	return m.starting[id] == nil && m.trials[id] == nil && (current == nil || current == run)
 }
 
-// PrepareSwitch 为自建和平台之间的切换保留试连目标。old 第一项是原游戏隧道，其余为随它解绑的语音隧道。
-// 目标已绑定到同一实例，准备失败或试连失败均不删除，可从联机页重试。
-func (m *Manager) PrepareSwitch(taskID string, old []Status, next Status, localPort, remotePort int) (*Switch, error) {
+// PrepareSwitch 为试连保留目标。old 的第一项是原游戏隧道，其余是随它解绑的语音隧道。
+// 新建、导入的目标先不绑定，核对后才将绑定和重试关系一同保存。改选目标时仅解绑
+// 上次失败的记录，不删除本机或平台上的隧道。
+func (m *Manager) PrepareSwitch(taskID string, old []Status, next Status, localPort, remotePort int, replace *Status) (*Switch, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.retryLoad(); err != nil {
 		return nil, err
 	}
 	t := m.get(next.ID)
-	if len(old) == 0 || !matchesSwitch(t, next) || t.IsVoice() || t.Bound == "" || m.busyLocked(next.ID) != nil {
+	if len(old) == 0 || old[0].Bound == "" || old[0].SwitchFrom != "" || !matchesSwitch(t, next) || t.IsVoice() || m.busyLocked(next.ID) != nil {
+		return nil, errSwitchChanged
+	}
+	game := old[0]
+	if (game.Provider == "custom") == (t.Provider == "custom") ||
+		t.Bound != "" && (t.Bound != game.Bound || t.Provider != "custom" && t.SwitchFrom != game.ID) {
 		return nil, errSwitchChanged
 	}
 	x := &Switch{taskID: taskID, m: m, target: t, before: *t}
 	for i, st := range old {
 		prev := m.get(st.ID)
 		rs := m.running[st.ID]
-		if !matchesSwitch(prev, st) || prev.Bound != t.Bound || prev.IsVoice() != (i > 0) || prev.ID == t.ID {
-			return nil, errSwitchChanged
-		}
-		if st.Running != (rs != nil) || !m.switchRunMatches(st.ID, rs) {
+		if !matchesSwitch(prev, st) || prev.Bound != game.Bound || prev.IsVoice() != (i > 0) || prev.ID == t.ID ||
+			(!st.Running && rs != nil) || !m.switchRunMatches(st.ID, rs) {
 			return nil, errSwitchChanged
 		}
 		x.old = append(x.old, switchSnapshot{prev, *prev, rs})
 	}
-	if (old[0].Provider == "custom") == (next.Provider == "custom") {
-		return nil, errSwitchChanged
+	var prior *Tunnel
+	if replace != nil {
+		prior = m.get(replace.ID)
+		if !matchesSwitch(prior, *replace) || prior == t || prior.SwitchFrom != game.ID || prior.Bound != game.Bound || m.busyLocked(prior.ID) != nil {
+			return nil, errSwitchChanged
+		}
 	}
-	// 平台隧道失败后在卡片上重试，来源随绑定落盘，刷新网页后仍能完成原切换。
-	prepared := *t
+	for _, other := range m.tunnels {
+		if other.Bound == game.Bound && !other.IsVoice() && other.ID != game.ID && other != t && other != prior {
+			return nil, errSwitchChanged
+		}
+	}
+	// 试连失败后保留本次目标及其重试关系。已有的自建隧道仍恢复原端口。
+	x.before.Bound = game.Bound
+	if t.Provider != "custom" {
+		x.before.SwitchFrom = game.ID
+	}
+	prepared := x.before
 	prepared.AutoStart = false
 	if t.Provider == "custom" {
 		prepared.LocalPort, prepared.RemotePort = localPort, remotePort
@@ -81,11 +120,8 @@ func (m *Manager) PrepareSwitch(taskID string, old []Status, next Status, localP
 		if err := checkGuardPort(&prepared, m.guardPort); err != nil {
 			return nil, err
 		}
-	} else {
-		prepared.SwitchFrom = old[0].ID
-		x.before.SwitchFrom = old[0].ID
 	}
-	return x.reserveLocked(prepared)
+	return x.reserveLocked(prepared, prior)
 }
 
 // ResumeSwitchVoice 在游戏隧道切换成功后联动原来共用端口的自建语音隧道。
@@ -104,7 +140,7 @@ func (m *Manager) ResumeSwitchVoice(taskID string, st Status, remotePort int) er
 		return err
 	}
 	x := &Switch{m: m, taskID: taskID, target: t, before: *t}
-	_, err := x.reserveLocked(prepared)
+	_, err := x.reserveLocked(prepared, nil)
 	m.mu.Unlock()
 	if err != nil {
 		return err
@@ -118,13 +154,21 @@ func (m *Manager) ResumeSwitchVoice(taskID string, st Status, remotePort int) er
 	return nil
 }
 
-func (x *Switch) reserveLocked(prepared Tunnel) (*Switch, error) {
+func (x *Switch) reserveLocked(prepared Tunnel, prior *Tunnel) (*Switch, error) {
 	m, t := x.m, x.target
-	if prepared != *t {
+	if prepared != *t || prior != nil {
+		var restore Tunnel
+		if prior != nil {
+			restore = *prior
+			prior.Bound, prior.SwitchFrom, prior.AutoStart = "", "", false
+		}
 		prev := *t
 		*t = prepared
 		if err := m.save(); err != nil {
 			*t = prev
+			if prior != nil {
+				*prior = restore
+			}
 			return nil, err
 		}
 	}
@@ -157,17 +201,17 @@ func (x *Switch) Commit() error {
 		m.mu.Unlock()
 		return err
 	}
+	var stops []switchSnapshot
 	for _, o := range x.old {
-		if o.run != nil {
+		if o.run != nil && m.running[o.saved.ID] == o.run && !o.run.stopped {
 			o.run.stopped = true
+			stops = append(stops, o)
 		}
 	}
 	delete(m.trials, x.before.ID)
 	m.mu.Unlock()
-	for _, o := range x.old {
-		if o.run != nil {
-			m.terminateRun(o.saved.ID, o.run)
-		}
+	for _, o := range stops {
+		m.terminateRun(o.saved.ID, o.run)
 	}
 	return nil
 }

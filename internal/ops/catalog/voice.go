@@ -80,7 +80,7 @@ func voiceTunnelsOf(list []tunnel.Status, inst string) (game, voice *tunnel.Stat
 	var voices []*tunnel.Status
 	for i := range list {
 		st := &list[i]
-		if st.Bound != inst {
+		if st.Bound != inst || st.SwitchFrom != "" || st.SwitchTask != "" {
 			continue
 		}
 		if st.IsVoice() {

@@ -16,6 +16,7 @@ type switchArgs struct {
 	Inst       string `json:"inst"`
 	Provider   string `json:"provider"`
 	TargetID   string `json:"targetId"`
+	ReplaceID  string `json:"replaceId"`
 	Node       int    `json:"node"`
 	ProxyID    string `json:"proxyId"`
 	PublicGame bool   `json:"publicGame"`
@@ -31,6 +32,7 @@ func (c *cat) registerTunnelSwitchOp() {
 			"inst":       ops.String("原绑定实例名").Len(1, 100),
 			"provider":   ops.String("目标服务商").OneOf("custom", "openfrp", "natfrp"),
 			"targetId":   ops.String("重试时使用的目标隧道编号").Len(0, 64),
+			"replaceId":  ops.String("改选节点或平台时，之前未接管的目标隧道编号").Len(0, 64),
 			"node":       ops.Integer("新建隧道的节点编号").Range(0, 1<<31-1),
 			"proxyId":    ops.String("从平台导入的隧道编号").Len(0, 20),
 			"publicGame": ops.Boolean("樱花穿透公开招人"),
@@ -48,17 +50,18 @@ func (c *cat) registerTunnelSwitchOp() {
 
 type switchPlan struct {
 	switchArgs
-	old   []tunnel.Status
-	next  *tunnel.Status
-	voice *tunnel.Status
-	port  int
+	old     []tunnel.Status
+	next    *tunnel.Status
+	replace *tunnel.Status
+	voice   *tunnel.Status
+	port    int
 }
 
 func planSwitch(list []tunnel.Status, p switchArgs) (*switchPlan, error) {
 	changed := ops.Errorf(409, "无法确定原隧道的绑定关系，已拒绝切换，请刷新后重试")
 	old, ok := findTunnelStatus(list, p.ID)
 	toCustom := p.Provider == "custom"
-	if !ok || old.Bound != p.Inst || p.Inst == "" || old.IsVoice() || toCustom == (old.Provider == "custom") {
+	if !ok || old.Bound != p.Inst || p.Inst == "" || old.IsVoice() || old.SwitchFrom != "" || old.SwitchTask != "" || toCustom == (old.Provider == "custom") {
 		return nil, changed
 	}
 	plan := &switchPlan{switchArgs: p, old: []tunnel.Status{old}}
@@ -67,6 +70,11 @@ func planSwitch(list []tunnel.Status, p switchArgs) (*switchPlan, error) {
 			continue
 		}
 		if !st.IsVoice() {
+			// 切换失败后可以另选节点。只有页面明确指定的那次失败才可被替换。
+			if !toCustom && st.ID == p.ReplaceID && st.SwitchFrom == old.ID && !st.Running && st.SwitchTask == "" {
+				plan.replace = &st
+				continue
+			}
 			// 只复用页面明确选中的记录，不能根据旧页面重复创建或替换另一窗口的新绑定。
 			if st.ID != p.TargetID || st.Provider != p.Provider || plan.next != nil || st.Running || st.SwitchTask != "" {
 				return nil, changed
@@ -86,6 +94,9 @@ func planSwitch(list []tunnel.Status, p switchArgs) (*switchPlan, error) {
 		} else if toCustom && st.UsesGlobalFrps() && plan.voice == nil {
 			plan.voice = &st
 		}
+	}
+	if p.ReplaceID != "" && (plan.replace == nil || p.TargetID != "") {
+		return nil, changed
 	}
 	if plan.next != nil && (p.Node != 0 || p.ProxyID != "") {
 		return nil, changed
@@ -161,7 +172,7 @@ func (c *cat) switchTarget(ctx context.Context, caller ops.Caller, p *switchPlan
 		return *p.next, nil
 	}
 	if p.Provider == "custom" {
-		added, err := c.Tun.Add(tunnel.Tunnel{Provider: "custom", Name: freeTunnelName(p.Inst, "-frps", c.Tun.List()), Bound: p.Inst, LocalPort: p.port, RemotePort: p.RemotePort, Purpose: tunnel.PurposeGame, Proto: "tcp"})
+		added, err := c.Tun.Add(tunnel.Tunnel{Provider: "custom", Name: freeTunnelName(p.Inst, "-frps", c.Tun.List()), LocalPort: p.port, RemotePort: p.RemotePort, Purpose: tunnel.PurposeGame, Proto: "tcp"})
 		if err != nil {
 			return tunnel.Status{}, err
 		}
@@ -172,9 +183,9 @@ func (c *cat) switchTarget(ctx context.Context, caller ops.Caller, p *switchPlan
 		check = c.nonLocalPortChecker(tunnel.PurposeGame)
 	}
 	if p.ProxyID != "" {
-		return c.Accounts.ImportTunnel(ctx, frpacct.ImportRequest{Provider: p.Provider, ProxyID: p.ProxyID, LocalPort: p.port, Purpose: tunnel.PurposeGame, Bound: p.Inst, NonLocal: !caller.Local, CheckAllowedPort: check})
+		return c.Accounts.ImportTunnel(ctx, frpacct.ImportRequest{Provider: p.Provider, ProxyID: p.ProxyID, LocalPort: p.port, Purpose: tunnel.PurposeGame, NonLocal: !caller.Local, CheckAllowedPort: check})
 	}
-	return c.Accounts.CreateTunnel(ctx, frpacct.CreateRequest{Provider: p.Provider, Node: p.Node, LocalPort: p.port, Purpose: tunnel.PurposeGame, Bound: p.Inst, NameHint: p.Inst, PublicGame: p.PublicGame, NonLocal: !caller.Local, CheckAllowedPort: check})
+	return c.Accounts.CreateTunnel(ctx, frpacct.CreateRequest{Provider: p.Provider, Node: p.Node, LocalPort: p.port, Purpose: tunnel.PurposeGame, NameHint: p.Inst, PublicGame: p.PublicGame, NonLocal: !caller.Local, CheckAllowedPort: check})
 }
 
 func (c *cat) switchGame(ctx context.Context, caller ops.Caller, t *tasks.Task, p *switchPlan) error {
@@ -182,10 +193,15 @@ func (c *cat) switchGame(ctx context.Context, caller ops.Caller, t *tasks.Task, 
 	if err != nil {
 		return fmt.Errorf("准备新隧道失败，已保留原隧道：%w", err)
 	}
-	trial, err := c.Tun.PrepareSwitch(t.ID(), p.old, next, p.port, p.RemotePort)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// 平台答复可能晚于改绑或停服。新记录必须和本次重试关系一起绑定。
+	trial, err := c.Tun.PrepareSwitch(t.ID(), p.old, next, p.port, p.RemotePort, p.replace)
 	if err != nil {
 		return err
 	}
+	next.Bound = p.Inst
 	check := func() error {
 		if err := ctx.Err(); err != nil {
 			return err

@@ -436,13 +436,16 @@ export async function mount(ctx, shell) {
     return old.length;
   }
 
+  function platformTarget(prov, snap) {
+    return !snap.swapMode && snap.tab === "use"
+      ? { provider: prov, proxyId: String(snap.selectedTunnel) }
+      : { provider: prov, node: Number(snap.selectedNode), ...(prov === "natfrp" && snap.publicGame ? { publicGame: true } : {}) };
+  }
+
   async function enablePlatform(changes, list, prov, snap, port) {
     const { custom } = boundTunnelsOf(list, inst.name);
     if (custom) {
-      const target = snap.tab === "use"
-        ? { provider: prov, proxyId: String(snap.selectedTunnel) }
-        : { provider: prov, node: Number(snap.selectedNode), ...(prov === "natfrp" && snap.publicGame ? { publicGame: true } : {}) };
-      await switchTunnel(custom.id, target);
+      await switchTunnel(custom.id, platformTarget(prov, snap));
       return;
     }
     const hit = snap.tab === "use" && (snap.tunnels || []).find(t => String(t.proxyId) === String(snap.selectedTunnel));
@@ -510,6 +513,14 @@ export async function mount(ctx, shell) {
 
     let moved = false;
     try {
+      // 试连失败的记录只供重试。改选节点或平台仍从正在使用的自建隧道切换。
+      if (curGame?.switchFrom) {
+        await switchTunnel(curGame.switchFrom, { ...platformTarget(prov, snap), replaceId: curGame.id }, onMoveStep);
+        if (snap.swapMode) panel.setSwapMode(false);
+        await syncAll();
+        return;
+      }
+
       if (snap.swapMode && curGame && curProv === prov) {
         // C9：同平台换节点（新节点建好并连稳后再停删旧节点，有语音隧道时一并随迁）
         const res = await ctx.api.post(`/api/tunnels/${encodeURIComponent(curGame.id)}/move`, {
@@ -735,7 +746,7 @@ export async function mount(ctx, shell) {
       if (cv) await syncVoiceHost(cv, false);
       return {};
     }
-    if (game) {
+    if (game && !game.switchFrom) {
       await switchTunnel(game.id, { provider: "custom", remotePort: rPort, ...(custom ? { targetId: custom.id } : {}) });
       return;
     }
@@ -824,7 +835,7 @@ export async function mount(ctx, shell) {
       prov, canManage, acctState, hasSVC, voicePortFound && rawVoicePort === -1, effectiveVoicePort(),
       !!(voiceView && voiceView.capable), (voiceView && voiceView.block) || "", voiceRun ? voiceRun.phase : "",
       !!moveWarnText, moveWarnText,
-      g ? [g.id, g.nodeId, g.nodeName, g.name, g.platformName] : null,
+      g ? [g.id, g.nodeId, g.nodeName, g.name, g.platformName, g.switchFrom] : null,
       v ? [v.id, v.nodeId, v.nodeName, v.name, v.platformName] : null,
     ]);
   }
@@ -854,6 +865,7 @@ export async function mount(ctx, shell) {
       h("span", { class: "k-btn-lbl", html: icon(t.running ? "stop" : "play") }, t.running ? "停止隧道" : "启动隧道"),
     );
     refs.autoSw.setChecked(!!t.autoStart, { silent: true });
+    refs.autoSw.setDisabled(busyOp || !!t.switchTask || !!t.switchFrom);
   }
 
   function patchBoundCardInPlace() {
@@ -903,7 +915,7 @@ export async function mount(ctx, shell) {
       class: "k-btn k-btn-sm",
       disabled: busyOp,
       text: "更换节点",
-      "data-tip": "更换到其他节点：将在新节点创建隧道并连接，完成后删除平台上的原隧道",
+      "data-tip": game.switchFrom ? undefined : "更换到其他节点：将在新节点创建隧道并连接，完成后删除平台上的原隧道",
       onclick: () => panel.setSwapMode(true, Number(gRef.curTun.nodeId) || 0),
     });
     if (!canManage) setHold(swapBtn, localOnly("swapNode"));
@@ -1058,7 +1070,7 @@ export async function mount(ctx, shell) {
             onclick: () => ctx.run(startVoiceRun),
           }, h("span", { class: "k-btn-lbl", html: sm ? "" : icon("plus") }, label));
           if (why) setHold(b, why);
-          else if (busyOp) setIdle(b, true, tip);
+          else if (busyOp || game.switchFrom) setIdle(b, true, tip);
           return b;
         };
         let body;
@@ -1337,8 +1349,8 @@ export async function mount(ctx, shell) {
           : "";
         if (snap.swapMode) {
           label = "确认更换";
-          tip = "将在新节点创建隧道并连接，完成后删除平台上的原隧道；公网联机地址将会变化";
-        } else if (otherPlat) {
+          if (!game?.switchFrom) tip = "将在新节点创建隧道并连接，完成后删除平台上的原隧道；公网联机地址将会变化";
+        } else if (otherPlat && !game.switchFrom) {
           label = `切换至${platIn(prov, " ", "")}`;
           const oldVoiceNote = !newTab && voice && normProv(voice.provider) !== prov ? "及伴随语音隧道" : "";
           tip = `${newTab ? "创建" : "绑定"}后将停止并解绑当前${platIn(game.provider)}${oldVoiceNote ? "游戏隧道" + oldVoiceNote : "隧道"}，但保留平台上的原隧道`;
@@ -1386,29 +1398,31 @@ export async function mount(ctx, shell) {
     root.replaceChildren(panel.el);
   }
 
-  // 上次离开时没做完的修改还在后台继续：做完以前这一页按正在处理显示，不接受新的修改
-  const unfinished = pendingTunnelChanges(inst.name);
-  if (unfinished) {
-    busyOp = true;
-    ctx.run(async () => {
-      await ctx.wait(unfinished);
-      busyOp = false;
-      await syncAll();
-      syncFrpsFoot();
-    });
+  // 平台还在创建或导入时，列表里没有试连目标。重新挂载也要等同一台服务器的切换任务结束。
+  async function runningMove() {
+    if (!canManage || !tunnels.some(t => t.boundInstance === inst.name && t.purpose !== "voice")) return;
+    try {
+      const list = await ctx.api.get("/api/tasks");
+      return (list || []).find(t => !t.ended && t.kind === "tunnel-move" && t.inst === inst.name)?.id;
+    } catch (e) {
+      if (isLeft(e)) throw e;
+    }
   }
 
+  const unfinished = pendingTunnelChanges(inst.name);
   await refreshTunnelsAndApp();
   if (tunnelsErr) {
     renderTunnelsError(tunnelsErr);
   } else {
     const trial = tunnels.find(t => t.boundInstance === inst.name && t.switchTask);
-    if (trial && !unfinished) {
+    const taskId = trial?.switchTask || await runningMove();
+    if (unfinished || taskId) {
       busyOp = true;
-      frpsConnecting = trial.provider === "custom";
+      frpsConnecting = trial?.provider === "custom";
       ctx.run(async () => {
         try {
-          handleMoveWarnings(await pollMoveTask(trial.switchTask), []);
+          if (unfinished) await ctx.wait(unfinished);
+          if (taskId) handleMoveWarnings(await pollMoveTask(taskId), []);
         } catch (e) {
           if (!isLeft(e)) toastErr("操作失败", e);
         } finally {

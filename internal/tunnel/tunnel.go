@@ -176,11 +176,6 @@ func (m *Manager) List() []Status {
 		if trial := m.trials[t.ID]; trial != nil {
 			st.SwitchTask = trial.taskID
 		}
-		if st.SwitchFrom != "" {
-			if old := m.get(st.SwitchFrom); old == nil || old.Bound != st.Bound || old.Bound == "" || old.Provider != "custom" || old.IsVoice() {
-				st.SwitchFrom = ""
-			}
-		}
 		st.FrpcBlocked = isFrpcBlockedMsg(st.LastError)
 		st.Credential = "" // 凭据绝不下发（前端无需回显）
 		if st.Purpose == "" {

@@ -192,6 +192,10 @@ func (m *Manager) BindActive(id, bound string, autoStart *bool) error {
 		m.mu.Unlock()
 		return errSwitchBusy
 	}
+	if t.SwitchFrom != "" && t.Bound == bound && autoStart != nil && *autoStart {
+		m.mu.Unlock()
+		return ErrSwitchPending
+	}
 	prev := *t
 	if t.Bound != bound {
 		t.SwitchFrom = ""
@@ -231,6 +235,10 @@ func (m *Manager) SetAutoStart(id string, autoStart bool) error {
 	if m.trials[id] != nil {
 		m.mu.Unlock()
 		return errSwitchBusy
+	}
+	if t.SwitchFrom != "" && autoStart {
+		m.mu.Unlock()
+		return ErrSwitchPending
 	}
 	prevAuto := t.AutoStart
 	t.AutoStart = autoStart
@@ -292,6 +300,9 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 	t.SwitchFrom = ""
 	if t.Bound == old.Bound && t.Provider == old.Provider && t.ProxyID == old.ProxyID && !t.IsVoice() {
 		t.SwitchFrom = old.SwitchFrom
+		if t.SwitchFrom != "" && t.AutoStart {
+			return ErrSwitchPending
+		}
 	}
 	fixed := false // 换掉了存着的凭据：解不开的标记要清掉。等写进磁盘以后再清，写不进去时这条隧道仍是解不开的那份凭据
 	if t.UsesGlobalFrps() {

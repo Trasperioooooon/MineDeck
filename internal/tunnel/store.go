@@ -143,6 +143,7 @@ func (m *Manager) load() {
 	if len(renamed) > 0 {
 		m.renum = m.newPendingRenumber(raw, seqRead, renamed, migrated, sealFailed)
 	}
+	m.clearStaleSwitches()
 	m.writeBackLoaded(migrated)
 }
 
@@ -325,7 +326,13 @@ func saveCause(err error) error {
 // 写进去了，程序日志和操作记录补一条（启动时那条记的是没写进去）。
 func (m *Manager) save() error {
 	p := m.renum
+	removed := m.clearStaleSwitches()
 	backup, err := m.write()
+	if err != nil {
+		for t, id := range removed {
+			t.SwitchFrom = id
+		}
+	}
 	if err == nil && p != nil {
 		m.noteRenumberSaved(p, backup)
 	}

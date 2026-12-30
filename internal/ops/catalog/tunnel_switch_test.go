@@ -2,10 +2,12 @@ package catalog
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"minedeck/internal/frpacct"
 	"minedeck/internal/ops"
 	"minedeck/internal/tunnel"
 )
@@ -129,5 +131,89 @@ func TestSwitchEndpointRejectsStaleAndOverlappingRequests(t *testing.T) {
 	defer release()
 	if _, err := reg.Do(t.Context(), ui, "tunnel.switch", args); ops.CodeOf(err) != 409 || !strings.Contains(err.Error(), "等待完成") {
 		t.Fatalf("同一实例操作应互斥：%v", err)
+	}
+}
+
+func TestPendingSwitchCannotMoveSeparately(t *testing.T) {
+	_, mgr := newCatalogMgr(t)
+	c := &cat{Env: Env{Mgr: mgr, Port: 27333}}
+	env := newFakeMoveEnv()
+	env.tunnels["pending"] = tunnel.Status{Tunnel: tunnel.Tunnel{ID: "pending", Provider: "openfrp", Bound: "生存服", SwitchFrom: "custom", Purpose: tunnel.PurposeGame, ProxyID: "102"}}
+	env.tunnels["custom"] = tunnel.Status{Tunnel: tunnel.Tunnel{ID: "custom", Provider: "custom", Bound: "生存服", Purpose: tunnel.PurposeGame}, Running: true}
+	if task, err := c.startTunnelMove(tunnelMoveArgs{ID: "pending", Provider: "openfrp", Node: 32}, env, env, tunnelMoveTiming{pollEvery: time.Millisecond, onlineTimeout: time.Second, stopTimeout: time.Second}); ops.CodeOf(err) != 409 {
+		if task != nil {
+			waitTaskEnded(t, mgr.Tasks, task["taskId"].(string))
+		}
+		t.Errorf("待重试记录不能作为已接管平台隧道单独迁移：%v", err)
+	}
+}
+
+func TestSwitchSelectsNewNodeAfterFailure(t *testing.T) {
+	original := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "original", Bound: "s", Provider: "custom", Purpose: tunnel.PurposeGame}}
+	pending := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "pending", Bound: "s", Provider: "openfrp", SwitchFrom: original.ID, Purpose: tunnel.PurposeGame}}
+	list := []tunnel.Status{pending, original}
+	p := switchArgs{ID: original.ID, Inst: "s", Node: 5, Provider: "natfrp", ReplaceID: pending.ID}
+	plan, err := planSwitch(list, p)
+	if err != nil || plan.replace == nil || plan.replace.ID != pending.ID || plan.next != nil || len(plan.old) != 1 || plan.old[0].ID != original.ID {
+		t.Fatal("应从原自建隧道发起改选", err)
+	}
+	if game, _, _ := voiceTunnelsOf(list, "s"); game == nil || game.ID != original.ID {
+		t.Fatal("待重试的隧道不能成为新语音的目标")
+	}
+	p.ReplaceID = "other"
+	if _, err := planSwitch(list, p); ops.CodeOf(err) != 409 {
+		t.Fatal("拒绝替换其他目标", err)
+	}
+	p.ReplaceID = pending.ID
+	list[0].Running = true
+	if _, err := planSwitch(list, p); ops.CodeOf(err) != 409 {
+		t.Fatal("运行中的目标不能被替换", err)
+	}
+}
+
+func TestSwitchTargetBeforeBinding(t *testing.T) {
+	for _, mode := range []string{"新建", "导入"} {
+		t.Run(mode, func(t *testing.T) {
+			_, mgr := newCatalogMgr(t)
+			tun := tunnel.NewManager()
+			original, err := tun.Add(tunnel.Tunnel{Provider: "custom", Name: "original", Bound: "生存服", LocalPort: 25565, RemotePort: 31000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			plat := &fakeSecNatFrp{tunnels: []map[string]any{{"id": 700002, "name": "existing", "type": "tcp", "node": 5, "local_ip": "localhost", "local_port": 25565, "remote": "42000"}}}
+			account := frpacct.New(frpacct.Options{Keys: &acctKeys{m: map[string]string{}}, Tun: tun, HTTP: &http.Client{Transport: plat}, WebPort: 27333})
+			t.Cleanup(account.Close)
+			c := &cat{Env: Env{Mgr: mgr, Tun: tun, Accounts: account, Port: 27333}}
+			caller := ops.Caller{Source: ops.SrcUI, Local: true}
+			reg := New(c.Env)
+			if _, err := reg.Do(t.Context(), caller, "account.natfrp.connect", ops.ArgsOf(map[string]string{"accessKey": acctFakeKey})); err != nil {
+				t.Fatal(err)
+			}
+			p := switchArgs{ID: original.ID, Inst: "生存服", Provider: "natfrp", Node: 5}
+			if mode == "导入" {
+				p.Node = 0
+				p.ProxyID = "700002"
+			}
+			plan, err := planSwitch(tun.List(), p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan.port = 25565
+			// 平台调用完成，尚未核对原隧道的这一刻，磁盘中的新记录不可作为普通绑定直接启动。
+			next, err := c.switchTarget(t.Context(), caller, plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := tun.BindActive(original.ID, "other", nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tun.PrepareSwitch("late", plan.old, next, plan.port, 0, nil); err == nil {
+				t.Fatal("不应覆盖另一窗口的改绑")
+			}
+			saved, ok := findTunnelStatus(tunnel.NewManager().List(), next.ID)
+			if !ok || saved.Bound != "" || saved.SwitchFrom != "" || saved.AutoStart {
+				t.Fatalf("应保留未绑定记录：%+v", saved)
+			}
+		})
 	}
 }

@@ -188,6 +188,9 @@ func (c *cat) startTunnelMoveWithCaller(caller ops.Caller, p tunnelMoveArgs, tun
 	if !ok {
 		return nil, ops.Errorf(404, "隧道不存在：%s", p.ID)
 	}
+	if old.SwitchFrom != "" {
+		return nil, ops.Wrap(409, tunnel.ErrSwitchPending)
+	}
 	if acct.PlatformStatus(provider).State != "connected" {
 		return nil, ops.Errorf(409, "%s 账户未连接，请先连接账户", moveProviderTitle(provider))
 	}

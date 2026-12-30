@@ -36,6 +36,13 @@ func (m *Manager) start(id, why string, event *followEvent, trial *Switch) error
 		return errSwitchBusy
 	}
 	t := m.get(id)
+	if t != nil && t.SwitchFrom != "" && trial == nil {
+		m.mu.Unlock()
+		if event != nil {
+			return errSkipStart
+		}
+		return ErrSwitchPending
+	}
 	busy := m.running[id] != nil || m.starting[id] != nil
 	if event != nil && (busy || m.followEvents[event.instance] != event || t == nil || !t.AutoStart || t.Bound != event.instance) {
 		m.mu.Unlock()
