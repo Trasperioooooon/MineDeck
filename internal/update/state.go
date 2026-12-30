@@ -103,9 +103,6 @@ func stagedDownloadPath() string {
 // StartDownload 发起后台下载新版本（两步更新的第一步）：下载期间持续更新 Done/Total，
 // 下载校验通过后进入 ready 状态，由 ApplyReady 触发换血重启。重复调用在下载中直接返回当前进度。
 func StartDownload(ctx context.Context, repo string) (DownloadState, error) {
-	if err := ensureSelfUpdateSupported(); err != nil {
-		return Status(), err
-	}
 	dlMu.Lock()
 	if dlState.Phase == "downloading" {
 		snap := dlState
@@ -114,6 +111,10 @@ func StartDownload(ctx context.Context, repo string) (DownloadState, error) {
 	}
 	dlMu.Unlock()
 
+	// 只读安装无法在网页应用更新，应在下载前提示，避免留下不能安装的暂存包。
+	if err := CheckInstallLocation(); err != nil {
+		return Status(), err
+	}
 	rel, has, err := Check(ctx, repo)
 	if err != nil {
 		return Status(), err

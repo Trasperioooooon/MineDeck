@@ -25,6 +25,9 @@ import (
 	"golang.org/x/sys/unix"
 
 	"minedeck/internal/app"
+	"minedeck/internal/dl"
+	"minedeck/internal/errhint"
+	"minedeck/internal/errhint/hintcheck"
 )
 
 const (
@@ -443,7 +446,7 @@ func TestLinuxSelfUpdateTwoStepStartDownloadAndApplyReady(t *testing.T) {
 		t.Fatalf("篡改被拒后退出码应保持为 0，实际 %d", ExitCode())
 	}
 
-	// 验证两步下载后若目标程序在只读目录，ApplyReady 报错、清暂存包且记录 error/errHint。
+	// 验证下载完成后目标程序目录变为只读时，ApplyReady 报错、清暂存包且记录 error/errHint。
 	if os.Geteuid() != 0 {
 		ResetDownload()
 		roDir := filepath.Join(t.TempDir(), "ro-twostep")
@@ -455,10 +458,6 @@ func TestLinuxSelfUpdateTwoStepStartDownloadAndApplyReady(t *testing.T) {
 		if err := os.WriteFile(roBin, origRO, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Chmod(roDir, 0o555); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(roDir, 0o755) })
 		currentExePath = func() (string, error) { return roBin, nil }
 
 		if _, err := StartDownload(context.Background(), app.DefaultUpdateRepo); err != nil {
@@ -473,8 +472,12 @@ func TestLinuxSelfUpdateTwoStepStartDownloadAndApplyReady(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		if st2.Phase != "ready" {
-			t.Fatalf("只读目录前置下载应进入 ready 状态: %+v", st2)
+			t.Fatalf("目录变为只读前下载应进入 ready 状态: %+v", st2)
 		}
+		if err := os.Chmod(roDir, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(roDir, 0o755) })
 		err = ApplyReady(context.Background(), app.DefaultUpdateRepo)
 		if err == nil || !strings.Contains(err.Error(), "只读目录") {
 			t.Fatalf("只读目录 ApplyReady 应干净报错，实际：%v", err)
@@ -1129,5 +1132,46 @@ func TestSystemdEnvWarningAndRestartLog(t *testing.T) {
 	}
 	if ExitCode() != 42 || !strings.Contains(buf.String(), "42") || !strings.Contains(buf.String(), "RestartForceExitStatus=42") {
 		t.Fatalf("systemd 重启日志或退出码不对: code=%d log=%q", ExitCode(), buf.String())
+	}
+}
+
+func TestReadOnlyUpgradeHint(t *testing.T) {
+	err := readOnlyDirUpdateErr("readonly")
+	if problem := hintcheck.CheckUIHint(errhint.FromError(err)); problem != nil {
+		t.Fatal(problem)
+	}
+	for _, message := range []string{err.Error(), errhint.FromError(err)} {
+		if !strings.Contains(message, "--readonly-bin") || !strings.Contains(message, "保持只读") || !strings.Contains(message, "安装脚本") {
+			t.Errorf("应说明如何保持只读安装：%s", message)
+		}
+	}
+}
+
+func TestReadOnlyInstallationStopsBeforeDownload(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 用户不受普通目录 0555 权限位限制")
+	}
+	setupNotice(t, app.UpdateSourceAuto)
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "minedeck")
+	if err := os.WriteFile(exe, validFakeELF("previous", 64), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	currentExePath = func() (string, error) { return exe, nil }
+	var hits atomic.Int32
+	dl.Client = &http.Client{Transport: noticeTransport(func(r *http.Request) (*http.Response, error) {
+		hits.Add(1)
+		return nil, fmt.Errorf("不应在只读安装中下载")
+	})}
+	st, err := StartDownload(t.Context(), app.DefaultUpdateRepo)
+	if err == nil || !strings.Contains(errhint.FromError(err), "--readonly-bin") || hits.Load() != 0 || st.Phase != "idle" || ExitCode() != 0 {
+		t.Fatalf("只读安装应在联网前提示升级方法：%+v %v 请求数 %d", st, err, hits.Load())
+	}
+	if _, err := os.Stat(stagedDownloadPath()); !os.IsNotExist(err) {
+		t.Errorf("不应生成下载包：%v", err)
 	}
 }

@@ -73,6 +73,12 @@ func TestStartDownloadLogsStagedPackage(t *testing.T) {
 		t.Skip("仅 Windows、Linux 支持程序内更新")
 	}
 	setupNotice(t, app.UpdateSourceSite)
+	// 下载前会探测程序目录的写权限，测试只在临时目录内执行。
+	exe := filepath.Join(t.TempDir(), "minedeck")
+	if err := os.WriteFile(exe, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	currentExePath = func() (string, error) { return exe, nil }
 	currentVersion = "3.2.9"
 	minUpdateExeSize = 1
 	data := []byte("verified staged package")
