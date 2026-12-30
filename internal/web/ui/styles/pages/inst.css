@@ -1230,10 +1230,13 @@ html[data-kb] .in-term { height: max(200px, 100dvh - var(--h-titlebar) - var(--k
 html[data-narrow] .in-cin input { height: 100%; }
 html[data-narrow] .in-dgh { flex-wrap: wrap; height: auto; padding: var(--sp-8); }
 html[data-narrow] .in-dgt { flex: 1 1 calc(100% - 90px); white-space: normal; }
+/* 展开后摘要已在详情里，窄屏多行摘要用 opacity:0 仍占位，图标和标题会错开 */
+html[data-narrow] .in-dg.is-open .in-dgt span { display: none; }
 html[data-narrow] .in-dgb-list { max-height: 40vh; padding: 0 var(--sp-12) var(--sp-10); }
 /* 多行诊断仍需为控制台留出阅读空间。日志本身只在终端内滚动。 */
-html[data-narrow]:not(:lang(zh)) .in-term:has(.in-dg) { min-height: min-content; }
-html[data-narrow]:not(:lang(zh)) .in-term:has(.in-dg) .in-olw {
+/* 有诊断横幅时放开终端固定高度，避免展开后横幅和命令行被挤出黑框 */
+html[data-narrow] .in-term:has(.in-dg) { min-height: min-content; height: auto; }
+html[data-narrow] .in-term:has(.in-dg) .in-olw {
   contain: size;
   min-height: calc(var(--lh-text) * 5);
 }
