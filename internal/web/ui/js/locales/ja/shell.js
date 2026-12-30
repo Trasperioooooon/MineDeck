@@ -140,7 +140,7 @@ export default {
   "clipboard.copyTip": "コピー",
   "clipboard.mac": "⌘C",
   "clipboard.other": "Ctrl+C",
-  "login.terminalHint": "サーバーのターミナルで minedeck passwd を実行すると、パスワードを設定またはリセットできます。",
+  "login.terminalHint": "サーバーのターミナルで sudo minedeck passwd を実行すると、パスワードを設定またはリセットできます。",
   "login.hostHint": "ホスト側の「設定 → リモート管理」で設定できます。",
   "login.password": "アクセスパスワード",
   "login.placeholder": "パスワードを入力してください",

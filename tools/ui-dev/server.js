@@ -5235,6 +5235,11 @@ function handler(state, ui, portOf) {
       res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
       return res.end(fs.readFileSync(fp));
     }
+    const localOnlyLogin = () => configuredListenModeOf(state) === "local" && !state.trustedProxies?.length;
+    const loginOptions = () => state.headless ? {
+      headless: true,
+      passwordLogin: !!state.lanPassword && !localOnlyLogin(),
+    } : {};
     const insts = () => state.empty ? [] : state.instances;
     const dp = decodeURIComponent(p);
     const seg = p.split("/").map(decodeURIComponent); // ["", "api", "instances", name, sub...]
@@ -5242,7 +5247,7 @@ function handler(state, ui, portOf) {
     try {
       // PR #43 鉴权边界：/api/* 和 /bg/* 一律拒绝 URL ?token= 查询参数（早于 holdRules，避免被挂起或刷出 200 头）
       if ((p.startsWith("/api/") || p.startsWith("/bg/")) && u.searchParams.has("token")) {
-        return err(res, 401, "?token= 查询参数认证已废除，请改用 X-Token 请求头或登录会话", undefined, state.headless ? { headless: true } : undefined);
+        return err(res, 401, "?token= 查询参数认证已废除，请改用 X-Token 请求头或登录会话", undefined, loginOptions());
       }
       const cookies = {};
       for (const part of String(req.headers.cookie || "").split(";")) {
@@ -5306,21 +5311,19 @@ function handler(state, ui, portOf) {
       if (p === "/api/auth/probe" && m === "GET") {
         const needLogin = Boolean(state.requireLogin && !hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie));
         const https = Boolean(state.https);
-        // 同真后端：Linux 无界面版在 data 里带 headless: true（顶层没有），Windows 不带
-        const hl = state.headless ? { headless: true } : {};
-        return okTop(res, { needLogin, https }, { needLogin, https, ...hl });
+        return okTop(res, { needLogin, https }, { needLogin, https, ...loginOptions() });
       }
       if (p === "/api/login" && m === "POST") {
         const b = await readBody(req);
         const nowIso = new Date().toISOString();
         // 同真后端 errPasswordLoginOff：Linux 无界面版仅限本机访问（没接反代）、或者没设密码时，密码登录直接回 403
-        if (state.headless && configuredListenModeOf(state) === "local" && !(state.trustedProxies || []).length) {
+        if (state.headless && localOnlyLogin()) {
           return err(res, 403, "当前仅限本机访问，不能用密码登录。请在服务器终端执行 sudo minedeck url，打开输出的地址", undefined, { errorMsg: { id: "login.server.localOnly" } });
         }
         if (state.headless && !state.lanPassword) return err(res, 403, "尚未设置访问密码，请在服务器终端执行 sudo minedeck passwd 设置", undefined, { errorMsg: { id: "login.server.unset" } });
         if (b.password !== state.lanPassword) {
           state.authAudit = [{ id: ++state.auditSeq, event: "login_failed", ts: nowIso, ip: "192.168.1.42", device: "浏览器设备", detail: "访问密码校验未通过" }, ...(state.authAudit || [])];
-          return err(res, 401, "密码错误", undefined, { errorMsg: { id: "login.server.incorrect" }, ...(state.headless ? { headless: true } : {}) });
+          return err(res, 401, "密码错误", undefined, { errorMsg: { id: "login.server.incorrect" }, ...loginOptions() });
         }
         // 重新输过密码就是另一个会话：地图的检测结果和计划只认原来那次登录（同真后端 worldOwner），此后都找不到了
         if (state.world) Object.assign(state.world, { scans: {}, plans: {} });
@@ -5342,7 +5345,7 @@ function handler(state, ui, portOf) {
       if (state.requireLogin) {
         if (!hasTokenAuth && !activeSess && !(isMediaOrDl && hasMediaCookie)) {
           // 同真后端 writeErr：Linux 无界面版的 401 都带 headless: true（上面的 ?token=、密码错误也是），Windows 不带
-          return err(res, 401, "需要登录", undefined, { errorMsg: { id: "request.server.sessionExpired" }, ...(state.headless ? { headless: true } : {}) });
+          return err(res, 401, "需要登录", undefined, { errorMsg: { id: "request.server.sessionExpired" }, ...loginOptions() });
         }
       }
       // 会话认证下的非幂等写请求强制校验 X-CSRF-Token（持有 X-Token 的本机宿主除外）
