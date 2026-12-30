@@ -798,6 +798,11 @@ func backupAdoptedScripts(t *tasks.Task, inst *Instance) error {
 func snapshotFiles(dir string, names []string) (restore func(), err error) {
 	snaps, err := readSmallFiles(dir, names, os.Stat)
 	if err != nil {
+		var odd *oddFileError
+		if errors.As(err, &odd) {
+			// 接管的报错都写明这一次没有接管，文件夹里的东西没有动
+			return nil, fmt.Errorf("%w，没有接管", err)
+		}
 		return nil, err
 	}
 	return func() {

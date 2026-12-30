@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -82,5 +83,29 @@ func TestRestoreBuildScriptRejectsLink(t *testing.T) {
 	}
 	if _, err := os.Lstat(path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// 接管遇到不是正常文件的启动脚本时，报错要写明没有接管；换构建共用同一段读取，不带这半句。
+func TestAdoptSnapshotRefusalSaysNotAdopted(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		make func(path string) error
+	}{
+		{"文件夹", func(path string) error { return os.Mkdir(path, 0o755) }},
+		{"超过 4 MB", func(path string) error { return os.WriteFile(path, make([]byte, 4<<20+1), 0o644) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := tc.make(filepath.Join(dir, "run.sh")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := snapshotFiles(dir, []string{"run.sh"}); err == nil || !strings.Contains(err.Error(), "不是正常的文件") || !strings.HasSuffix(err.Error(), "，没有接管") {
+				t.Fatalf("接管应拒绝并写明没有接管：%v", err)
+			}
+			if _, err := readSmallFiles(dir, []string{"run.sh"}, statBuildScript); err == nil || strings.Contains(err.Error(), "没有接管") {
+				t.Fatalf("换构建不应提到接管：%v", err)
+			}
+		})
 	}
 }
