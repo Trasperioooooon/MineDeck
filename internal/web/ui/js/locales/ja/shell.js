@@ -51,6 +51,7 @@ export default {
   "request.unknown": "不明なエラー",
   "request.styleFailed": "スタイルシートを読み込めませんでした：{url}",
   "request.failed": "操作に失敗しました",
+  "request.streamRetry": "リアルタイムログを取得できません。自動で再試行しています。",
   "request.openLinkFailed": "リンクを開けませんでした",
   "request.server.unknownHost": "ホスト名「{host}」は許可されたホスト一覧にありません。サーバーで minedeck config --add-allowed-host {trimmedHost} を実行して登録し、再試行してください。",
   "request.server.unknownHostPage": "アクセス不可 - 未登録のホスト名\nホスト名が許可されたホスト一覧にありません\n現在、ホスト名「{host}」で MineDeck にアクセスしていますが、このホスト名は許可されていません。\nサーバーで次のコマンドを実行して許可されたホスト一覧に追加し、再試行してください：\nminedeck config --add-allowed-host {trimmedHost}",

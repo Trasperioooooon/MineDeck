@@ -51,6 +51,7 @@ export default {
   "request.unknown": "알 수 없는 오류",
   "request.styleFailed": "스타일시트를 불러올 수 없습니다: {url}",
   "request.failed": "작업에 실패했습니다",
+  "request.streamRetry": "실시간 로그를 가져올 수 없습니다. 자동으로 다시 시도하고 있습니다.",
   "request.openLinkFailed": "링크를 열 수 없습니다",
   "request.server.unknownHost": "‘{host}’ 호스트 이름은 허용된 호스트 목록에 없습니다. 서버에서 minedeck config --add-allowed-host {trimmedHost} 명령으로 등록한 뒤 다시 시도하십시오.",
   "request.server.unknownHostPage": "접속 불가 - 등록되지 않은 호스트 이름\n허용된 호스트 목록에 없는 호스트 이름입니다\n현재 ‘{host}’ 호스트 이름으로 MineDeck에 접속 중이며, 이 이름은 허용되지 않았습니다.\n서버에서 다음 명령을 실행해 허용된 호스트 목록에 추가한 뒤 다시 시도하십시오:\nminedeck config --add-allowed-host {trimmedHost}",

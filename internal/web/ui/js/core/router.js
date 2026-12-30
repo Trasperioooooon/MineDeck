@@ -46,6 +46,22 @@ export function loadStyles(list = []) {
   }));
 }
 
+// EventSource 不暴露响应状态。只有普通请求确认需要登录后，才暂停已经关闭的流的重试。
+const retrying = new Set();
+let pendingLogin = null;
+
+export function pauseStreamRetries(login) {
+  if (pendingLogin === login) return;
+  pendingLogin = login;
+  for (const notify of retrying) notify();
+  const resume = () => {
+    if (pendingLogin !== login) return;
+    pendingLogin = null;
+    for (const notify of retrying) notify();
+  };
+  login.then(resume, resume);
+}
+
 // ---------- 生命周期 ----------
 // 一页一个 life；ctx.child() 在它下面再开小的。end() 以后：没回来的请求和等待抛「已离开」，轮询、日志流、定时器、事件、订阅全部收掉，
 // 登记的离开前拦也一起拿掉。结束一个 life 先结束它下面的。外面已经结束了再开的，一开出来就是结束的。
@@ -87,7 +103,8 @@ function newLife(parent) {
  *   run(fn)         页面里的异步过程都包在里面跑：吞掉 PageLeft，别的错误照常往外报。已经离开了就不跑
  *   wait(promise)   等的不是请求（等确认框、等动效）时包一下，离开了同样抛 PageLeft
  *   poll(fn, ms)    马上跑一轮，每一轮跑完隔 ms 再跑下一轮（不叠着跑）；fn 包在 run 里，出错报出来、下一轮照常
- *   stream(path, onData, { onOpen, onError, events })  日志流（SSE），默认消息交给 onData(数据, 原事件)，命名事件按 events 的键分发。EventSource 自己会重连，
+ *   stream(path, onData, { onOpen, onError, events })  日志流（SSE），默认消息交给 onData，命名事件按 events 分发。
+ *                   普通断线由浏览器重连，关闭后由路由重试。
  *                   每次连上（在第一条到以前）调一次 onOpen
  *   timer(fn, ms)   隔 ms 跑一次 fn（包在 run 里）
  *   on(target, type, fn, opts)  挂在页面外面的事件（window、document、别的元素）
@@ -129,27 +146,63 @@ function makeCtx(life, { el, params, shell }) {
     },
     stream(path, onData, { onOpen, onError, events } = {}) {
       if (life.dead) return () => {};
-      let stopped = false;
-      const es = new EventSource(streamURL(path));
+      let es, retry = 0, delay = 1000, notice = null;
       const receive = handler => e => {
-        if (stopped || life.dead) return;
-        let d;
-        try { d = JSON.parse(e.data); } catch { d = e.data; }
-        try { handler(d, e); } catch (x) { reportError(x); }
+        let data;
+        try { data = JSON.parse(e.data); } catch { data = e.data; }
+        call(() => handler(data, e));
       };
-      es.onmessage = receive(onData);
-      for (const [name, handler] of Object.entries(events || {})) {
-        es.addEventListener(name, receive(handler), { signal: life.signal });
+      // 一页可能重建多次连接。监听随各自的连接移除，不能等到退出页面才清理。
+      const named = Object.entries(events || {}).map(([name, handler]) => [name, receive(handler)]);
+      function clearNotice() {
+        notice?.dismiss();
+        notice = null;
       }
-      es.onopen = e => {
-        if (stopped || life.dead || !onOpen) return;
-        try { onOpen(e); } catch (x) { reportError(x); }
-      };
-      es.onerror = e => {
-        if (stopped || life.dead || !onError) return;
-        try { onError(e, es); } catch (x) { reportError(x); }
-      };
-      const stop = own(() => { stopped = true; es.onopen = es.onmessage = es.onerror = null; es.close(); life.cleanups.delete(stop); });
+      function loginChanged() {
+        clearTimeout(retry);
+        clearNotice();
+        if (!pendingLogin) {
+          delay = 1000;
+          connect();
+        }
+      }
+      function connect() {
+        retrying.delete(loginChanged);
+        es = new EventSource(streamURL(path));
+        es.onmessage = receive(onData);
+        for (const [name, handler] of named) es.addEventListener(name, handler);
+        es.onopen = e => {
+          delay = 1000;
+          clearNotice();
+          if (onOpen) call(() => onOpen(e));
+        };
+        es.onerror = e => {
+          // 普通断线由浏览器重连。代理返回 502 等响应时流会彻底关闭，需另建连接。
+          if (es.readyState === EventSource.CLOSED) {
+            closeStream();
+            retrying.add(loginChanged);
+            if (!pendingLogin) {
+              retry = setTimeout(connect, delay);
+              delay = Math.min(delay * 2, 30000);
+              notice ??= opts.onStreamRetry?.();
+            }
+          }
+          if (onError) call(() => onError(e, es));
+        };
+      }
+      function closeStream() {
+        for (const [name, handler] of named) es.removeEventListener(name, handler);
+        es.onopen = es.onmessage = es.onerror = null;
+        es.close();
+      }
+      connect();
+      const stop = own(() => {
+        retrying.delete(loginChanged);
+        clearTimeout(retry);
+        closeStream();
+        clearNotice();
+        life.cleanups.delete(stop);
+      });
       return stop;
     },
     timer(fn, ms) {
@@ -411,12 +464,13 @@ function restore() {
 // 换页的请求排着一个一个办，最后一个说了算：问离开的时候、新页的脚本或样式表还在加载时、旧页还在淡出时
 // 又来了新的，这一次就不落地了（地址也不写），原页留着交给下一轮，直接去最后要去的那一页。问了以后选的是留下，排着的一起作废。
 
-let want = null; // 最近一次要去的 { path, how: "push" | "replace" | "url" | "reload", after }（after 只有 reload 带，见 reload）
+let want = null; // 最近一次要去的 { path, how: "push" | "replace" | "url" | "reload" }
+let loginInfo = null; // 登录后刷新程序信息。跨换页请求共用，等待上限由 main.js 决定。
 let busy = false;
 let wake = null; // 等加载、等淡出时，来了新的就叫醒
 
-function request(path, how, after) {
-  want = { path, how, after };
+function request(path, how) {
+  want = { path, how };
   if (wake) { const w = wake; wake = null; w(); }
   if (!busy) pump();
 }
@@ -458,6 +512,8 @@ async function visit(w) {
 
   // 同一页，只是参数变了（或者再点一次），页面给了 update：只换里面那一块
   if (!reloading && cur && cur.route === target.route && cur.inst && typeof cur.inst.update === "function") {
+    while (loginInfo && !want) await upTo(loginInfo);
+    if (want) return;
     land(w, target);
     const c = cur;
     c.path = target.path;
@@ -479,9 +535,7 @@ async function visit(w) {
     const fade = play(old.el, [{ opacity: 1 }, { opacity: 0 }], { dur: "--dur-page-out", ease: "--ease-in", fill: "forwards" }).then(() => old.el.remove());
     carry.fade = Promise.all([carry.fade, fade]);
   }
-  // 重装时带着 after 的：页面脚本和它都落定了再装（after 失败不算失败，照样装）
-  const after = reloading && w.after ? Promise.resolve(w.after).catch(() => {}) : null;
-  const mod = await upTo(after ? Promise.all([load(target.route), after]).then(([m]) => m) : load(target.route));
+  const mod = await upTo(load(target.route));
   if (want) return; // 又要去别处了：这一页不装，样式表也不插
   if (!mod.ok) reportError(mod.e);
   else {
@@ -492,6 +546,8 @@ async function visit(w) {
     if (!st.ok) reportError(st.e); // 样式表没加载上：报出来，页面照样装
   }
   await upTo(carry.fade);
+  // 淡出或加载脚本期间也可能刚完成登录。
+  while (loginInfo && !want) await upTo(loginInfo);
   if (want) return;
   land(w, target);
   mountPage(target, mod.ok ? mod.v : null);
@@ -579,6 +635,7 @@ export function refresh(revealOnly = false) {
  * 启动路由，main.js 调一次。o：
  *   el        页面容器（每装一页在里面放一个 .pg）
  *   routes    [{ path: "/inst/:name/:tab", page: () => import("../pages/inst/index.js") }]，参数段写 :名字，可省的写 :名字?
+ *   onStreamRetry 日志流关闭后开始重试时显示提示，返回带 dismiss() 的对象，重连或离开时收起。
  *   aliases   旧地址对照表 [{ from: "/instances", to: "/" }]，from 的写法同 routes，to 是地址或 (params) => 地址；转的时候不留历史
  *   fallback  哪条都不认的地址去哪
  *   shell     交给每一页的 ctx.shell
@@ -648,8 +705,13 @@ export function confirmLeave(o) {
  * 新页一装上就照着对的平台、对的本机与否画。
  */
 export function reload(after) {
-  if (!cur || keepOnReload(cur.life)) return;
-  request(cur.path, "reload", after);
+  if (after) {
+    const info = loginInfo = Promise.resolve(after).catch(() => {});
+    info.then(() => { if (loginInfo === info) loginInfo = null; });
+  }
+  // 保留草稿、换页途中没有当前页时也要记住等待条件。登录刷新不能覆盖用户已经选好的目标。
+  if (!cur || keepOnReload(cur.life) || (after && busy)) return;
+  request(cur.path, "reload");
 }
 
 /**

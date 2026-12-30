@@ -56,6 +56,22 @@ module.exports = {
     await t.until(() => empty.evaluate(() => location.hash === "#/new"), "点加号去新建");
   },
 
+  "窄屏·320 宽的资讯页六项胶囊留出文字边距，触控区域至少 44": async t => {
+    for (const theme of ["light", "dark"]) {
+      const page = await openNarrow(t, "#/news", { viewport: SMALL, theme });
+      await page.evaluate(() => document.fonts.ready);
+      const items = await page.$$eval("#dock .dock-item:not([hidden])", els => els.map(el => {
+        const r = el.getBoundingClientRect(), label = el.querySelector(".dock-tip").getBoundingClientRect();
+        return { w: r.width, h: r.height, left: label.left, right: label.right };
+      }));
+      t.eq(items.length, 6, "六个入口");
+      const gap = (await box(page, "#dock")).r - items[5].right;
+      t.ok(gap >= 4, "新建服务器离右侧边缘至少 4 像素，实际 " + gap);
+      t.ok(items[5].left - items[4].right >= 4, "与 AI 助手有间距");
+      t.ok(items.every(i => i.w >= 44 && i.h >= 44), "保留各项的触控尺寸");
+    }
+  },
+
   "窄屏·底部胶囊：六项铺开、图标下面有字，点得到，页面底部的东西不会被它永远盖住": async t => {
     const page = await openNarrow(t, "#/");
     const items = await page.$$eval("#dock .dock-item:not([hidden])", els => els.map(el => {

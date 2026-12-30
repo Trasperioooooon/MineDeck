@@ -400,6 +400,8 @@ html[data-narrow] .dock-ai,
 html[data-narrow] .dock-ai:hover { background: none; box-shadow: none; color: var(--muted); }
 html[data-narrow] .dock-ai .dock-ic { color: inherit; }
 html[data-narrow] .dock-ai.on { color: var(--accent-text); background: var(--accent-subtle); }
+/* 六项均分时，最窄的屏幕上也为「新建服务器」留出整行文字的宽度。 */
+html[data-narrow]:lang(zh-CN) .dock-new { min-width: max-content; }
 html[data-narrow] .dock-new,
 html[data-narrow] .dock-new:hover { color: var(--accent-text); background: none; }
 html[data-narrow] .dock-new.on { background: var(--accent-subtle); }

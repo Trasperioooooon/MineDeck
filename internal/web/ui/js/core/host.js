@@ -232,7 +232,7 @@ export function onDownloadDone(fn) {
 }
 
 // 交给宿主的是浏览器整理过的绝对地址；不是别的网站的 http / https 地址时给空串
-const externalURL = href => {
+export const externalURL = href => {
   let u;
   try { u = new URL(href, location.href); } catch { return ""; }
   return (u.protocol === "http:" || u.protocol === "https:") && u.origin !== location.origin ? u.href : "";
