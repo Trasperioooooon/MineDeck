@@ -38,14 +38,18 @@ func (s *Service) Submit(ctx context.Context, id string, omit []string, want str
 		return ErrEmpty
 	}
 	token, first := "", false
-	done, err := s.begin(id, func(c *Case) {
+	done, err := s.begin(id, false, func(c *Case) error {
 		if first = c.Token == ""; first {
 			b := make([]byte, 16)
 			_, _ = rand.Read(b)
 			c.Token = hex.EncodeToString(b)
-			s.keepLocked(c)
+			if err := s.saveLocked(c); err != nil {
+				c.Token = ""
+				return err
+			}
 		}
 		token = c.Token
+		return nil
 	})
 	if err != nil {
 		return err
@@ -58,17 +62,17 @@ func (s *Service) Submit(ctx context.Context, id string, omit []string, want str
 	}
 	if maybe, err := s.call(ctx, http.MethodPost, "", body); err != nil {
 		if first && !maybe { // 肯定没存进去，凭证作废。说不准的留着：得让人能撤回
-			_ = s.edit(id, func(c *Case) { c.Token = "" })
+			_ = s.updateSubmission(id, func(c *Case) { c.Token = "" })
 		}
 		return err
 	}
-	return s.edit(id, func(c *Case) { c.SubmittedAt = s.o.Now() })
+	return s.updateSubmission(id, func(c *Case) { c.SubmittedAt = s.o.Now() })
 }
 
 // Withdraw 撤回提交过的。凭证用过就换：再提交是新的一份。
 func (s *Service) Withdraw(ctx context.Context, id string) error {
 	token := ""
-	done, err := s.begin(id, func(c *Case) { token = c.Token })
+	done, err := s.begin(id, true, func(c *Case) error { token = c.Token; return nil })
 	if err != nil {
 		return err
 	}
@@ -78,27 +82,59 @@ func (s *Service) Withdraw(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	return s.edit(id, func(c *Case) { c.Token, c.SubmittedAt = "", time.Time{} })
+	return s.updateSubmission(id, func(c *Case) { c.Token, c.SubmittedAt = "", time.Time{} })
 }
 
 // begin 占住一条，提交、撤回、删除不交错。做完调返回的函数放开。
-func (s *Service) begin(id string, fn func(*Case)) (done func(), err error) {
+func (s *Service) begin(id string, withdraw bool, fn func(*Case) error) (done func(), err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c := s.findLocked(id)
+	var c *Case
+	if withdraw {
+		c = s.submittedLocked(id)
+	} else {
+		c = s.findLocked(id)
+	}
 	if c == nil {
 		return nil, ErrNoCase
 	}
 	if s.sending[id] {
 		return nil, ErrBusy
 	}
+	if err := fn(c); err != nil {
+		return nil, err
+	}
 	s.sending[id] = true
-	fn(c)
 	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		delete(s.sending, id)
 	}, nil
+}
+
+// 请求在途时原服务器也可能被删除。只更新当前记录的提交状态，不能把已清理的正文写回去。
+func (s *Service) updateSubmission(id string, fn func(*Case)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.submittedLocked(id)
+	if c == nil {
+		return ErrNoCase
+	}
+	if s.parked[id] == nil {
+		fn(c)
+		s.keepLocked(c)
+		return nil
+	}
+	next := *c
+	fn(&next)
+	if !next.sent() && next.ReceiptTitle != "" {
+		return s.dropLocked(c)
+	}
+	if err := s.saveLocked(&next); err != nil {
+		return err
+	}
+	*c = next
+	return nil
 }
 
 // sent 提交过，或者发出去以后没等到回应、说不准到没到：都要能撤回，也不能当没提交过的删掉。
