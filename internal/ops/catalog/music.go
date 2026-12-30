@@ -69,6 +69,13 @@ type voiceHostArgs struct {
 	FromTunnel bool   `json:"fromTunnel"`
 }
 
+func voiceHostMode(fromTunnel bool) string {
+	if fromTunnel {
+		return "跟随语音隧道"
+	}
+	return "手动填写"
+}
+
 // orEmpty 预览里把空串写成「（空）」。
 func orEmpty(s string) string {
 	if s == "" {
@@ -321,6 +328,15 @@ func (c *cat) musicOps() {
 				return nil, err
 			}
 			plan := &ops.Plan{Pre: map[string]string{"SVC 的配置文件": sum, "服务器状态": i.Status(), "要写的地址": ch.After}}
+			const owner = "voice_host 维护方式"
+			before := voiceHostMode(ch.ManagedBefore)
+			plan.Pre[owner] = before
+			if !ch.Changed && ch.ManagedBefore != p.FromTunnel {
+				after := voiceHostMode(p.FromTunnel)
+				plan.Summary = fmt.Sprintf("「%s」的 voice_host 不变，维护方式改为「%s」", p.Inst, after)
+				plan.Changes = []ops.Change{{What: owner, Before: before, After: after}}
+				return plan, nil
+			}
 			if !ch.Changed {
 				plan.Summary = fmt.Sprintf("「%s」的 voice_host 已经是「%s」，不用改", p.Inst, orEmpty(ch.After))
 				return plan, nil

@@ -109,6 +109,7 @@ type Service struct {
 	set      settings
 	svcCache map[string]svcEntry
 	svcMu    sync.Mutex // 同一时间只装一次 SVC（下载落在同一个临时文件）
+	voiceMu  sync.Mutex // 串行处理预写、手动保存和隧道同步，防止用过期的归属覆盖手填地址
 }
 
 // settings 存在 data/music/settings.json 的设置（排除名单在实例的 voicebridge.properties 里，不在这里）。

@@ -247,6 +247,8 @@ func (s *Service) PrewriteVoiceConfig(name string, port int, host string) error 
 	if err := ValidVoiceHost(host); err != nil {
 		return &Error{Code: 400, Err: err}
 	}
+	s.voiceMu.Lock()
+	defer s.voiceMu.Unlock()
 	path := svcConfigPath(info.Dir, info.Core)
 	if _, err := os.Lstat(path); err == nil {
 		return nil
@@ -259,13 +261,14 @@ func (s *Service) PrewriteVoiceConfig(name string, port int, host string) error 
 	p := bridge.NewProps(false)
 	p.Set("port", strconv.Itoa(port))
 	p.Set("voice_host", host)
-	if err := bridge.WriteFileAtomic(path, p.Bytes()); err != nil {
-		return errorf(500, "写 Simple Voice Chat 的配置失败：%v", err)
+	if err := s.saveVoiceHost(name, host, func() error {
+		if err := bridge.WriteFileAtomic(path, p.Bytes()); err != nil {
+			return errorf(500, "写 Simple Voice Chat 的配置失败：%v", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	s.mu.Lock()
-	s.instSet(name).VoiceHostWritten = host
-	_ = s.saveSettingsLocked()
-	s.mu.Unlock()
 	s.log(name, "已为 Simple Voice Chat 预先写好配置：语音端口 %d%s（第一次启动时它会补上其余各项）", port,
 		map[bool]string{true: "，voice_host=" + host, false: ""}[host != ""])
 	return nil

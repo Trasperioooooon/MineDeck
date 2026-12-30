@@ -284,3 +284,47 @@ func TestMusicVoiceHostProposal(t *testing.T) {
 		t.Fatalf("没变时的预览：%+v", p.Plan)
 	}
 }
+
+func TestVoiceHostProposalShowsManagementChange(t *testing.T) {
+	const addr = "voice.example.com:24454"
+	v := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "voice", Provider: "custom", Purpose: tunnel.PurposeVoice, Bound: "生存服", PublicAddr: addr}, Running: true}
+	c, _ := voiceCat(t, newFakeVoiceEnv(v))
+	if err := c.Music.PrewriteVoiceConfig("生存服", 24454, addr); err != nil {
+		t.Fatal(err)
+	}
+	reg := New(c.Env)
+	ai := ops.Caller{Source: ops.SrcAssistant, Actor: "本机", Session: "s1", Local: true}
+	ui := ops.Caller{Source: ops.SrcUI, Actor: "本机", Local: true}
+	propose := func(args ops.Args) *ops.Proposal {
+		t.Helper()
+		res, err := reg.Do(t.Context(), ai, "music.voicehost.set", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := res.(*ops.Proposal)
+		if len(p.Plan.Changes) != 1 || strings.Contains(p.Plan.Summary, "不用改") {
+			t.Fatalf("相同地址的维护方式变更必须显示在提案中：%+v", p.Plan)
+		}
+		return p
+	}
+	manual := ops.Args(`{"inst":"生存服","value":"voice.example.com:24454"}`)
+	auto := ops.Args(`{"inst":"生存服","fromTunnel":true}`)
+	p := propose(manual)
+	if _, err := reg.Do(t.Context(), ui, "music.voicehost.set", manual); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Confirm(t.Context(), ui, p.ID, false); ops.CodeOf(err) != 409 {
+		t.Errorf("手动保存后旧提案应失效：%v", err)
+	}
+	q := propose(auto)
+	a, b := p.Plan.Changes[0], q.Plan.Changes[0]
+	if a.What == "" || a.What != b.What || a.Before == a.After || a.Before != b.After || a.After != b.Before {
+		t.Fatalf("双向变更未准确展示：%+v %+v", a, b)
+	}
+	if _, err := reg.Confirm(t.Context(), ui, q.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Music.Voice("生存服"); err != nil || !got.Remote.Managed || got.Config.VoiceHost != addr {
+		t.Fatalf("确认后应跟随隧道：%+v %v", got, err)
+	}
+}

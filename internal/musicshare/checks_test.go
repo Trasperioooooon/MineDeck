@@ -483,3 +483,160 @@ func TestVoicePlayersFromConsole(t *testing.T) {
 		t.Fatalf("停服后：%+v", st.Players)
 	}
 }
+
+func TestMatchingManualVoiceHostIsNotManaged(t *testing.T) {
+	for _, source := range []string{"配置文件", "手动填写", "改为手动但地址不变"} {
+		t.Run(source, func(t *testing.T) {
+			e := newEnv(t)
+			const addr = "voice.example.com:24454"
+			voice := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "voice", Provider: "custom", Bound: instName, Purpose: tunnel.PurposeVoice, PublicAddr: addr}, Running: true}
+			e.tun.set(voice)
+			cfg := filepath.Join(e.dir, filepath.FromSlash(svcConfigRel))
+			initial := ""
+			if source == "配置文件" {
+				initial = addr
+			}
+			if err := bridge.WriteFileAtomic(cfg, []byte("port=24454\nvoice_host="+initial+"\n")); err != nil {
+				t.Fatal(err)
+			}
+			if source == "改为手动但地址不变" {
+				if _, err := e.s.SetVoiceHost(instName, "", true); err != nil || !e.status().Remote.Managed {
+					t.Fatal("选择隧道地址后应由程序管理", err)
+				}
+			}
+			if source != "配置文件" {
+				if _, err := e.s.SetVoiceHost(instName, addr, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if e.status().Remote.Managed {
+				t.Error("手动填写不能按地址相等推断归属")
+			}
+			e.s.BeforeStart(instName)
+			if e.status().Remote.Managed {
+				t.Error("开服同步不应接管已有值")
+			}
+			// 关闭隧道时程序可能已经重启，应以重新载入的归属为准。
+			e.s = e.newService()
+			if e.status().Remote.Managed {
+				t.Error("重启程序后手填地址不应恢复为自动维护")
+			}
+			e.inst.setStatus(instName, "running")
+			up := events.Event{Type: "tunnel.up", Data: map[string]any{"id": voice.ID}}
+			e.s.HandleEvent(up)
+			if v, err := e.s.Voice(instName); err != nil || v.Remote.Managed || v.Remote.State != "same" {
+				t.Fatalf("隧道上线后不能接管手填值：%+v %v", v, err)
+			}
+			voice.PublicAddr = "changed.example.com:30001"
+			e.tun.set(voice)
+			e.s.HandleEvent(up)
+			if result, err := e.s.ApplyVoiceHost(instName); err != nil || !result.Kept || result.Current != addr {
+				t.Errorf("重新开启远程语音时应保留手填值：%+v %v", result, err)
+			}
+			voice.PublicAddr = addr
+			voice.Running = false
+			e.tun.set(voice)
+			if v, err := e.s.Voice(instName); err != nil || v.Remote.Managed || v.Remote.State != "idle" || v.Config.VoiceHost != addr {
+				t.Errorf("停用隧道后手填地址应保留，隧道不可用：%+v %v", v, err)
+			}
+			e.inst.setStatus(instName, "stopped")
+			e.s.BeforeStart(instName)
+			if st := e.status(); st.Remote.Managed || st.Voice.VoiceHost != addr {
+				t.Errorf("停用后应保留手填地址：%+v", st.Voice)
+			}
+		})
+	}
+}
+
+func TestVoiceHostOwnershipSaveFailure(t *testing.T) {
+	const addr = "voice.example.com:24454"
+	for _, value := range []string{addr, "other.example.com:24455"} {
+		t.Run(value, func(t *testing.T) {
+			e := newEnv(t)
+			e.tun.set(tunnel.Status{Tunnel: tunnel.Tunnel{ID: "voice", Provider: "custom", Bound: instName, Purpose: tunnel.PurposeVoice, PublicAddr: addr}, Running: true})
+			cfg := filepath.Join(e.dir, filepath.FromSlash(svcConfigRel))
+			original := []byte("port=24454\r\nvoice_host=" + addr)
+			if err := bridge.WriteFileAtomic(cfg, original); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.s.SetVoiceHost(instName, "", true); err != nil {
+				t.Fatal(err)
+			}
+			settings := e.s.settingsPath()
+			restore := blockVoiceWrite(t, settings)
+			if _, err := e.s.SetVoiceHost(instName, value, false); codeOf(err) != 500 {
+				t.Errorf("归属保存失败应返回错误：%v", err)
+			}
+			if v, err := e.s.Voice(instName); err != nil || !v.Remote.Managed {
+				t.Errorf("失败后应保留原归属：%+v %v", v, err)
+			}
+			if b, err := os.ReadFile(cfg); err != nil || string(b) != string(original) {
+				t.Errorf("失败不能改动原配置：%q %v", b, err)
+			}
+			restore()
+			if _, err := e.s.SetVoiceHost(instName, value, false); err != nil {
+				t.Fatal(err)
+			}
+			e.s = e.newService()
+			if v, err := e.s.Voice(instName); err != nil || v.Remote.Managed || v.Config.VoiceHost != value {
+				t.Errorf("重试后手填地址应持久保留：%+v %v", v, err)
+			}
+		})
+	}
+}
+
+func TestVoiceHostSyncWriteFailure(t *testing.T) {
+	for _, step := range []string{"保存归属", "备份配置"} {
+		t.Run(step, func(t *testing.T) {
+			e := newEnv(t)
+			const addr = "voice.example.com:24454"
+			cfg := filepath.Join(e.dir, filepath.FromSlash(svcConfigRel))
+			if err := bridge.WriteFileAtomic(cfg, []byte("voice_host=\n")); err != nil {
+				t.Fatal(err)
+			}
+			voice := tunnel.Status{Tunnel: tunnel.Tunnel{ID: "voice", Provider: "custom", Bound: instName, Purpose: tunnel.PurposeVoice, PublicAddr: addr}, Running: true}
+			e.tun.set(voice)
+			e.s.BeforeStart(instName)
+			if !e.status().Remote.Managed {
+				t.Fatal("初次同步未登记自动维护")
+			}
+			voice.Running = false
+			e.tun.set(voice)
+			target := cfg + ".bak"
+			if step == "保存归属" {
+				target = e.s.settingsPath()
+			}
+			restore := blockVoiceWrite(t, target)
+			e.s.BeforeStart(instName)
+			if v, err := e.s.Voice(instName); err != nil || !v.Remote.Managed || v.Config.VoiceHost != addr {
+				t.Errorf("清空失败应保留旧地址和归属：%+v %v", v, err)
+			}
+			restore()
+			e.s = e.newService()
+			e.s.BeforeStart(instName)
+			if v, err := e.s.Voice(instName); err != nil || v.Remote.Managed || v.Config.VoiceHost != "" {
+				t.Errorf("重启后应能重试清空：%+v %v", v, err)
+			}
+		})
+	}
+}
+
+// 用同名目录让原子替换失败。恢复后可重启服务，验证磁盘上的归属和重试。
+func blockVoiceWrite(t *testing.T, path string) func() {
+	t.Helper()
+	if err := os.Rename(path, path+".prev"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".prev", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
