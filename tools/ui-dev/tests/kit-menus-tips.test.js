@@ -92,6 +92,16 @@ async function openHarness(t, { theme = "dark" } = {}) {
 // macOS WebKit 用 Option+Tab 将按钮纳入键盘导航。
 const tabKey = process.platform === "darwin" && process.env.PW_ENGINE === "webkit" ? "Alt+Tab" : "Tab";
 const afterTipFrames = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
+const tipShown = (t, page, text) => t.until(async () => (await page.locator(".k-tip.is-on").allTextContents())[0] === text, `显示提示「${text}」`);
+// 在第一个带提示的键前面放一个搜索框：自己带提示，按 Esc 清空（同设置页、控制台的搜索框）
+const addSearch = page => page.evaluate(() => {
+  const inp = document.createElement("input");
+  inp.id = "tip-search";
+  inp.dataset.tip = "Esc 清空";
+  inp.style.cssText = "position:absolute;left:300px;top:120px;width:180px;height:32px";
+  inp.addEventListener("keydown", e => { if (e.key === "Escape") inp.value = ""; });
+  document.querySelector("#tip-mid").before(inp);
+});
 
 module.exports = {
   "菜单与下拉：尺寸圆角、禁用项悬停在菜单旁、键盘上下回车与弹窗之上叠层": async t => {
@@ -205,34 +215,113 @@ module.exports = {
     t.eq(await tip.count(), 0, "鼠标点击不因聚焦重新显示");
   },
 
-  "键盘提示：在输入框里打字就收起，按一次 Esc 交给输入框自己处理；悬停的提示不拦 Esc": async t => {
+  "键盘提示：在输入框里打字就收起，按一次 Esc 交给输入框自己处理": async t => {
     const page = await openHarness(t);
     const tip = page.locator(".k-tip.is-on");
-    await page.evaluate(() => {
-      const inp = document.createElement("input");
-      inp.id = "tip-search";
-      inp.dataset.tip = "Esc 清空";
-      inp.style.cssText = "position:absolute;left:300px;top:120px;width:180px;height:32px";
-      inp.addEventListener("keydown", e => { if (e.key === "Escape") inp.value = ""; });
-      document.querySelector("#tip-mid").before(inp);
-    });
+    await addSearch(page);
     await page.keyboard.press(tabKey);
-    await t.until(async () => (await tip.allTextContents())[0] === "Esc 清空", "Tab 走到输入框时显示说明");
+    await tipShown(t, page, "Esc 清空");
     await page.keyboard.type("abc");
     await afterTipFrames(page);
     t.eq([await tip.count(), await page.inputValue("#tip-search")], [0, "abc"], "打字时收起提示");
     await page.keyboard.press("Escape");
     t.eq(await page.inputValue("#tip-search"), "", "一次 Esc 就清空");
+  },
 
-    // 鼠标点进去打字，再把鼠标移开又移回来：悬停的提示照常显示，但不算键盘提示
-    await page.click("#tip-search");
-    await page.keyboard.type("x");
-    await page.mouse.move(5, 300);
-    await page.hover("#tip-search");
-    await t.until(async () => (await tip.allTextContents())[0] === "Esc 清空", "悬停照常显示");
-    t.eq(await page.getAttribute("#tip-search", "aria-describedby"), null, "悬停的提示不关联读屏说明");
+  "键盘提示：走回已有文字的输入框时照常显示，一次 Esc 收起提示并清空": async t => {
+    const page = await openHarness(t);
+    const tip = page.locator(".k-tip.is-on");
+    await addSearch(page);
+    await page.keyboard.press(tabKey);
+    await page.keyboard.type("rcon");
+    await page.keyboard.press(tabKey);
+    await tipShown(t, page, "普通悬停提示");
+    await page.keyboard.press("Shift+" + tabKey);
+    await tipShown(t, page, "Esc 清空");
     await page.keyboard.press("Escape");
-    t.eq([await tip.count(), await page.inputValue("#tip-search")], [0, ""], "一次 Esc 收起提示并清空");
+    t.eq([await tip.count(), await page.inputValue("#tip-search")], [0, ""], "提示收起，文字同时清空");
+  },
+
+  "键盘提示：输入法组字、没有按键的输入（粘贴、语音）也收起提示，上屏以后一次 Esc 交给输入框": async t => {
+    const page = await openHarness(t);
+    const tip = page.locator(".k-tip.is-on");
+    const look = async () => [await tip.count(), await page.getAttribute("#tip-search", "aria-describedby"), await page.inputValue("#tip-search")];
+    await addSearch(page);
+    await page.keyboard.press(tabKey);
+    await tipShown(t, page, "Esc 清空");
+    // 组字期间的按键带着 isComposing，不算打字：一开始组字就收起，不等上屏
+    await page.evaluate(() => {
+      const el = document.querySelector("#tip-search");
+      el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "s", keyCode: 229, isComposing: true, bubbles: true }));
+    });
+    t.eq(await look(), [0, null, ""], "开始组字就收起");
+    await page.evaluate(() => {
+      const el = document.querySelector("#tip-search");
+      el.value = "视距";
+      el.dispatchEvent(new InputEvent("input", { data: "视距", isComposing: true, bubbles: true }));
+      el.dispatchEvent(new CompositionEvent("compositionend", { data: "视距", bubbles: true }));
+    });
+    await page.keyboard.press("Escape");
+    t.eq(await look(), [0, null, ""], "上屏以后一次 Esc 就清空");
+
+    // 只有 input、没有按键也没有组字
+    await page.keyboard.press(tabKey);
+    await page.keyboard.press("Shift+" + tabKey);
+    await tipShown(t, page, "Esc 清空");
+    await page.keyboard.insertText("rcon");
+    t.eq(await look(), [0, null, "rcon"], "没有按键的输入也收起");
+    await page.keyboard.press("Escape");
+    t.eq(await look(), [0, null, ""], "一次 Esc 就清空");
+
+    // 有的浏览器在组字的头一个或最后一个按键上不带 isComposing，只有 keyCode 229：选字用的方向键不算键盘导航
+    await page.evaluate(() => {
+      const el = document.querySelector("#tip-search");
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", keyCode: 229, bubbles: true }));
+      el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    await afterTipFrames(page);
+    t.eq(await tip.count(), 0, "选字以后焦点没动，不弹提示");
+  },
+
+  "键盘提示：焦点移动引起滚动、静止的指针下面换了内容时，照样关联读屏说明，打字和激活以后收起": async t => {
+    const page = await openHarness(t);
+    const tip = page.locator(".k-tip.is-on");
+    await addSearch(page);
+    // 指针下面换了内容，浏览器会派发 pointerover，可能赶在提示显示以前。滚动以后隔多久派发，各浏览器不一样，这里在焦点移动时直接派发
+    await page.evaluate(() => {
+      const mid = document.querySelector("#tip-mid");
+      mid.onclick = () => mid.remove();
+      document.addEventListener("focusin", () => {
+        document.querySelector("#playground").dispatchEvent(new PointerEvent("pointerover", { pointerType: "mouse", bubbles: true }));
+      });
+    });
+    for (const [sel, text, what, act] of [
+      ["#tip-search", "Esc 清空", "打字", () => page.keyboard.type("a")],
+      ["#tip-mid", "普通悬停提示", "激活以后键自己移除", () => page.keyboard.press("Enter")],
+    ]) {
+      await page.keyboard.press(tabKey);
+      await tipShown(t, page, text);
+      t.eq(await page.getAttribute(sel, "aria-describedby"), await tip.getAttribute("id"), `「${text}」关联读屏说明`);
+      await act();
+      await afterTipFrames(page);
+      t.eq(await tip.count(), 0, `${what}：收起提示`);
+    }
+  },
+
+  "悬停提示：用过键盘以后再悬停，也不算键盘提示，不关联读屏说明，一次 Esc 照样关掉弹窗": async t => {
+    const page = await openHarness(t);
+    const tip = page.locator(".k-tip.is-on");
+    const cancel = '.k-dlg [data-key="cancel"]';
+    await page.evaluate(() => {
+      window.K.confirm({ title: "弹窗", buttons: [{ key: "cancel", label: "取消", tip: "放弃改动" }, { key: "ok", label: "好" }], focus: "cancel" });
+    });
+    await page.keyboard.press("Shift"); // 焦点就在「取消」上，用过键盘，焦点没有移动
+    await page.hover(cancel);
+    await tipShown(t, page, "放弃改动");
+    t.eq(await page.getAttribute(cancel, "aria-describedby"), null, "不关联读屏说明");
+    await page.keyboard.press("Escape");
+    t.eq([await tip.count(), await page.locator(".k-mask:not(.is-leave)").count()], [0, 0], "一次 Esc 收起提示并关掉弹窗");
   },
 
   "键盘提示：窗口失焦再回来、按过 Alt 这类键以后，仍有焦点的控件不弹提示": async t => {
@@ -260,6 +349,21 @@ module.exports = {
     t.eq(await tip.count(), 0, "切走再回来不重新弹");
     await page.keyboard.press(tabKey);
     await t.until(async () => await tip.count() === 1, "再按 Tab 照常显示");
+
+    // 窗口失焦会清掉导航状态，上面量不出 Alt 本身算不算导航键：不经过失焦，只派发 focusin 再量一遍
+    const refocus = () => page.evaluate(() => document.activeElement.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+    await page.click("#tip-mid");
+    await page.mouse.move(5, 300);
+    await page.focus("#tip-mid"); // WebKit 里点一下按钮不给焦点
+    for (const key of ["Alt", "Control", "Meta", "Shift"]) {
+      await page.keyboard.press(key);
+      await refocus();
+      await afterTipFrames(page);
+      t.eq(await tip.count(), 0, `${key} 不算导航键`);
+    }
+    await page.keyboard.press("Home");
+    await refocus();
+    await t.until(async () => await tip.count() === 1, "Home 算导航键，同样派发就显示");
   },
 
   "键盘提示：Esc 只收起提示，再按一次才关菜单": async t => {

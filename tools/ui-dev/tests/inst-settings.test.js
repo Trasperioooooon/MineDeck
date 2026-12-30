@@ -196,4 +196,20 @@ module.exports = {
       t.eq(t.errors, [], `${tail}：存好以后马上离开，页面上没有报错`);
     }
   },
+  "常用设置、全部配置的搜索框：输入法组字时按 Esc 不清空，上屏以后按一次才清空": async t => {
+    await t.state({ stage4: { active: true } });
+    for (const [tail, sel, ready] of [["settings/common", ".st-search .k-field-in", ".st-cm .st-box"], ["settings/raw", ".rw-search .k-field-in", ".rw-row"]]) {
+      const page = await t.open(instUrl("生存服 · 朋友", tail));
+      await page.waitForSelector(ready);
+      const qIn = page.locator(sel);
+      await qIn.fill("视距");
+      // 组字期间的按键带着 isComposing；有的浏览器在头尾两个按键上只有 keyCode 229。这时的 Esc 是取消候选字
+      for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+        await qIn.evaluate((el, o) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...o })), init);
+        t.eq(await qIn.inputValue(), "视距", `${tail}：组字时的 Esc 留给输入法（${Object.keys(init)[0]}）`);
+      }
+      await qIn.press("Escape");
+      t.eq(await qIn.inputValue(), "", `${tail}：没有组字时按一次 Esc 清空`);
+    }
+  },
 };

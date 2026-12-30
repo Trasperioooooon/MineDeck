@@ -364,6 +364,7 @@ export function mount(ctx, shell) {
     searchField.el.classList.add("rw-search");
     setTip(searchField.el, "键名或中文名，如 rcon、视距；Esc 清空");
     searchField.input.addEventListener("keydown", e => {
+      if (e.isComposing || e.keyCode === 229) return; // 输入法正在组字：Esc 是取消候选字，不是清空搜索框
       if (e.key === "Escape" && searchField.value) {
         e.preventDefault();
         e.stopPropagation();

@@ -166,8 +166,6 @@ export function installTip(root = document) {
   };
   const onOver = e => {
     if (e.pointerType === "touch" && env.isNarrow) return; // 手指走下面的长按和点一下
-    // 指针移上来的提示不算键盘提示：不关联读屏说明，也不拦 Esc。否则鼠标点进搜索框打过字以后，悬停提示会抢走本该清空搜索框的那一次 Esc
-    keyboardInput = false;
     const el = anchor(e.target);
     if (el === curEl) return;
     hideTip();
@@ -189,20 +187,22 @@ export function installTip(root = document) {
   const NAV_KEY = /^(Tab|Arrow|Home$|End$|Page)/;
   let navigating = false;
   const onKey = e => {
-    if (e.isComposing) return;
+    if (e.isComposing || e.keyCode === 229) return; // 输入法正在组字：选字的方向键不算键盘导航，提示由下面的 onText 收
     // 按键激活控件或打字时收起键盘提示：Enter、空格或 Esc 可能移除控件，或在弹层关闭时把焦点还给触发器。
     keyboardInput = true;
     navigating = NAV_KEY.test(e.key);
     if (e.key === "Escape") {
       // 菜单也在捕获阶段接 Esc。键盘提示可见时先只收提示，保留下层表单。
-      // 步进框的输入错误也会显示提示，Esc 由输入框自己处理并还原数值。
-      if (described && !described.matches(".k-step-in") && tipNode.classList.contains("is-on")) {
+      // 能打字的地方不拦：搜索框的清空、步进框的还原数值由输入框自己处理，按一次就要生效。
+      if (described && !described.matches(EDITABLE) && tipNode.classList.contains("is-on")) {
         e.preventDefault();
         e.stopImmediatePropagation();
       }
       hideTip();
     } else if (!navigating && described) hideTip();
   };
+  // 输入法组字时的按键不进 onKey，粘贴、语音输入可能没有按键：这个控件里一有文字输入就收起键盘提示
+  const onText = e => { if (e.target === described) hideTip(); };
   const onDown = () => { navigating = keyboardInput = false; hideTip(); };
   const onFocus = e => {
     if (!navigating) return;
@@ -276,6 +276,8 @@ export function installTip(root = document) {
   root.addEventListener("contextmenu", onContextMenu, true);
   root.addEventListener("scroll", onScroll, true);
   root.addEventListener("keydown", onKey, true);
+  root.addEventListener("compositionstart", onText, true);
+  root.addEventListener("input", onText, true);
   addEventListener("blur", onWindowBlur);
 
   uninstallFn = () => {
@@ -296,6 +298,8 @@ export function installTip(root = document) {
     endPress();
     root.removeEventListener("scroll", onScroll, true);
     root.removeEventListener("keydown", onKey, true);
+    root.removeEventListener("compositionstart", onText, true);
+    root.removeEventListener("input", onText, true);
     removeEventListener("blur", onWindowBlur);
     if (tipNode) { tipNode.remove(); tipNode = null; }
   };
