@@ -1,0 +1,241 @@
+package catalog
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"minedeck/internal/ops"
+	"minedeck/internal/serverprops"
+)
+
+// 服务器执行 whitelist on / off 时按内存里的值改写整份 server.properties，
+// 这一次运行里保存、等重启生效的项被改回。MineDeck 记着这些项，服务器改写完再写回去。
+// 假服务器在 MINEDECK_FAKE_REWRITE=1 时照这样改写（见 gamechat_test.go 的 fakeServer）。
+
+// saveProps 像设置页那样保存几项 server.properties。
+func (e *wlEnv) saveProps(kv ...string) {
+	e.t.Helper()
+	var pairs []map[string]string
+	for k := 0; k+1 < len(kv); k += 2 {
+		pairs = append(pairs, map[string]string{"key": kv[k], "value": kv[k+1]})
+	}
+	if _, err := e.reg.Do(context.Background(), localUI, "instance.props.set", ops.ArgsOf(map[string]any{"inst": wlInst, "pairs": pairs})); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// propsNow 文件现在的样子：按服务端的读法取到的各项，以及假服务器改写过没有。
+func (e *wlEnv) propsNow() (props map[string]string, rewritten bool) {
+	b, _ := os.ReadFile(e.props)
+	return serverprops.JavaProps(b), strings.HasPrefix(string(b), fakeRewriteMark)
+}
+
+// waitProps 等文件被假服务器改写过，并且各项是 want 给的值。
+func (e *wlEnv) waitProps(what string, want ...string) {
+	e.t.Helper()
+	ok := func() bool {
+		props, rewritten := e.propsNow()
+		for k := 0; k+1 < len(want); k += 2 {
+			if props[want[k]] != want[k+1] {
+				return false
+			}
+		}
+		return rewritten
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			props, rewritten := e.propsNow()
+			if i, err := e.mgr.Get(wlInst); err == nil {
+				e.t.Logf("服务器状态 %s，控制台：\n%s\n收到的标准输入：%v", i.Status(), strings.Join(i.Console.Lines(), "\n"), e.stdinLines())
+			}
+			e.t.Fatalf("%s：等了 10 秒，文件里是 %v（服务器改写过：%v），应有 %v", what, props, rewritten, want)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// settle 再等一会儿：写回是服务器说完那句话以后另起协程做的，多写的那一次如果有，这时也该写完了。
+func settle() { time.Sleep(300 * time.Millisecond) }
+
+// 运行中：设置页保存了简介和人数（等重启生效），再拨白名单开关。服务器按内存里的旧值改写文件，这两项应当被写回去。
+// 控制台直接执行 whitelist off 的同样。
+func TestSavedPropsSurviveWhitelistRewriteWhileRunning(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	e.start("running")
+	e.saveProps("motd", "new motd", "max-players", "30")
+	if _, err := e.set(localUI, true); err != nil {
+		t.Fatal(err)
+	}
+	e.waitProps("拨开关以后", "white-list", "true", "motd", "new motd", "max-players", "30")
+
+	// 再保存一项，这次由控制台执行命令触发改写
+	e.saveProps("view-distance", "6")
+	if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": "whitelist off"}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitProps("控制台执行命令以后", "white-list", "false", "motd", "new motd", "max-players", "30", "view-distance", "6")
+	settle()
+	if props, _ := e.propsNow(); props["online-mode"] != "false" || props["white-list"] != "false" {
+		t.Errorf("没保存过的项照服务器写的，白名单照服务器现在的状态：%v", props)
+	}
+}
+
+// 启动中：拨开关的命令留到启动完成时执行。启动期间保存的设置，无论在拨开关之前还是之后，启动完成以后都还在。
+func TestSavedPropsSurviveWhitelistRewriteQueuedWhileStarting(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_STARTING", "1")
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	i := e.start("starting")
+	// 等服务器把配置读进内存：这以前保存的它会读到，命令执行时就没有可改写的了
+	waitFor(t, "假服务器读完配置", 10*time.Second, func() bool {
+		return strings.Contains(strings.Join(i.Console.Lines(), "\n"), fakeLoadedLine)
+	})
+	e.saveProps("motd", "saved before the switch")
+	if _, err := e.set(localUI, true); err != nil {
+		t.Fatal(err)
+	}
+	e.saveProps("max-players", "30")
+	if _, rewritten := e.propsNow(); rewritten || i.Status() != "starting" {
+		t.Fatalf("测试自己没摆对：启动完成以前服务器不该执行命令（改写过：%v，状态 %s）", rewritten, i.Status())
+	}
+	if err := e.mgr.Command(wlInst, "fake-done"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitProps("启动完成以后", "white-list", "true", "motd", "saved before the switch", "max-players", "30")
+}
+
+// 上一次运行里保存的项已经随重启生效，不再写回：重启以后文件被直接改过的，以服务器这一次读到的为准。
+// 「换了一次运行就作废」在写回和记下两处各判一次，分两次重启各看一处。
+func TestSavedPropsFromEarlierRunAreNotWrittenBack(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	command := func(cmd string) {
+		t.Helper()
+		if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": cmd}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 停服，再把文件里的一项直接改掉（不经 MineDeck）
+	stopAndEdit := func(from, to string) {
+		t.Helper()
+		i, _ := e.mgr.Get(wlInst)
+		if err := e.mgr.Stop(wlInst); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "服务器停下", 10*time.Second, func() bool { return i.Status() == "stopped" })
+		b, _ := os.ReadFile(e.props)
+		if !strings.Contains(string(b), from) {
+			t.Fatalf("测试自己没摆对：停服以后文件里应有 %q：\n%s", from, b)
+		}
+		if err := os.WriteFile(e.props, []byte(strings.Replace(string(b), from, to, 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	e.start("running")
+	e.saveProps("motd", "saved in the first run")
+	stopAndEdit("motd=saved in the first run", "motd=edited by hand")
+
+	// 第二次运行里还没有保存过任何项：开白名单，上一次记的不该写回来
+	e.start("running")
+	command("whitelist on")
+	e.waitProps("第二次运行里开白名单以后", "white-list", "true", "motd", "edited by hand")
+	settle()
+	if props, _ := e.propsNow(); props["motd"] != "edited by hand" {
+		t.Errorf("上一次运行里保存的值不该写回来：%v", props)
+	}
+	e.saveProps("max-players", "30")
+	stopAndEdit("max-players=30", "max-players=25")
+
+	// 第三次运行里先保存一项，再关白名单：这一次保存的写回，上一次保存的那一项仍是服务器读到的值
+	e.start("running")
+	e.saveProps("view-distance", "6")
+	command("whitelist off")
+	e.waitProps("第三次运行里保存以后关白名单", "white-list", "false", "view-distance", "6", "max-players", "25", "motd", "edited by hand")
+	settle()
+	if props, _ := e.propsNow(); props["view-distance"] != "6" || props["max-players"] != "25" {
+		t.Errorf("这一次保存的应写回，上一次保存的不该：%v", props)
+	}
+}
+
+// 设置页保存的 white-list 不在记录里：这一项以服务器改写的为准，写回去的话文件就和运行中的服务器相反了。
+// 用控制台的命令来开和关：这时 MineDeck 自己不写这一项，文件里是什么全看服务器怎么改写、MineDeck 怎么写回。
+func TestSavedWhitelistValueIsNotWrittenBack(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	e.start("running")
+	e.saveProps("white-list", "true", "motd", "new motd")
+	command := func(cmd string) {
+		t.Helper()
+		if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": cmd}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command("whitelist on")
+	e.waitProps("开启以后", "white-list", "true", "motd", "new motd")
+	command("whitelist off")
+	e.waitProps("关闭以后", "white-list", "false", "motd", "new motd")
+	settle()
+	if props, _ := e.propsNow(); props["white-list"] != "false" || props["motd"] != "new motd" {
+		t.Errorf("白名单应是服务器现在的状态，别的项照保存的：%v", props)
+	}
+}
+
+// 没有要写回的项时，拨开关以后不多写一次文件：停着时保存的不记，下次启动服务器自己就读到了。
+func TestNothingIsWrittenBackWhenNothingWasSavedWhileRunning(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	e.saveProps("motd", "saved while stopped")
+	e.start("running")
+	if _, err := e.set(localUI, true); err != nil {
+		t.Fatal(err)
+	}
+	e.waitProps("拨开关以后", "white-list", "true", "motd", "saved while stopped")
+	settle()
+	b, _ := os.ReadFile(e.props)
+	st, _ := os.Stat(e.props)
+	settle()
+	again, _ := os.ReadFile(e.props)
+	if st2, _ := os.Stat(e.props); string(again) != string(b) || !st2.ModTime().Equal(st.ModTime()) {
+		t.Errorf("没有要写回的项，文件不该再被写一次：\n%s\n%s", b, again)
+	}
+	// 服务器写的那一份原样留着：第一行是它的标记，后面是它内存里的各项
+	if !strings.HasPrefix(string(b), fakeRewriteMark+"\nmotd=saved while stopped\n") {
+		t.Errorf("文件应当就是服务器改写的那一份：\n%s", b)
+	}
+}
+
+// 认服务器说白名单开关变了的那一行：各版本、各核心的写法，以及不该认的几种。
+func TestWhitelistChangedLine(t *testing.T) {
+	yes := []string{
+		`[20:30:42] [Server thread/INFO]: System chat: Whitelist is now turned on`,
+		`[20:30:50] [Server thread/INFO]: System chat: Whitelist is now turned off`,
+		`[20:39:25] [Server thread/INFO]: Whitelist is now turned on`,
+		`[30Dec2026 20:38:10.754] [Server thread/INFO] [net.minecraft.server.MinecraftServer/]: Whitelist is now turned on`,
+		`[12:00:01] [Server thread/INFO]: [Steve: Whitelist is now turned off]`,
+		`[12:00:01] [Server thread/INFO]: Turned on the whitelist`,
+		`[12:00:01] [Server thread/INFO]: [Steve: Turned off the whitelist]`,
+	}
+	no := []string{
+		`[20:30:42] [Server thread/INFO]: System chat: Whitelist is already turned on`,
+		`[20:30:42] [Server thread/INFO]: Reloaded the whitelist`,
+		`[20:30:42] [Server thread/INFO]: There are 2 whitelisted player(s): Steve, Alex`,
+		`[20:30:42] [Server thread/INFO]: Added Steve to the whitelist`,
+		`[20:30:42] [Server thread/INFO]: Done (1.0s)! For help, type "help"`,
+	}
+	for _, l := range yes {
+		if !whitelistChangedRe.MatchString(l) {
+			t.Errorf("应当认出来：%s", l)
+		}
+	}
+	for _, l := range no {
+		if whitelistChangedRe.MatchString(l) {
+			t.Errorf("不该认：%s", l)
+		}
+	}
+}

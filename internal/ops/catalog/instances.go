@@ -1352,6 +1352,7 @@ func (c *cat) setProps(ctx context.Context, caller ops.Caller, i *inst.Instance,
 	}
 	defer release()
 	// 读、改、存和别的保存排队：两个窗口同时改，后存的不会把先存的那几项盖回去
+	forget := func() {}
 	err = inst.UpdatePropsContext(ctx, i.PropsPath(), func(props *serverprops.Props) error {
 		if before != nil {
 			before(props)
@@ -1368,10 +1369,15 @@ func (c *cat) setProps(ctx context.Context, caller ops.Caller, i *inst.Instance,
 				return gerr
 			}
 		}
+		// 服务器开着时保存的要等重启才生效，记下来：服务器改写这份文件以后靠这份记录写回去（props_keep.go）
+		forget = c.rememberProps(i, pairs)
 		return nil
 	})
-	if err != nil && ops.CodeOf(err) == 500 {
-		return ops.Wrap(500, err)
+	if err != nil {
+		forget() // 没存成的不算保存过
+		if ops.CodeOf(err) == 500 {
+			return ops.Wrap(500, err)
+		}
 	}
 	return err
 }

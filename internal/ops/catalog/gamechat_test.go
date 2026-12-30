@@ -47,6 +47,9 @@ func TestMain(m *testing.M) {
 //
 // MINEDECK_FAKE_STARTING 为 1 时先不打启动完成的那几行，停在「启动中」，标准输入收到 fake-done 才打。
 // MINEDECK_FAKE_DEAF 为 1 时启动完成后关掉标准输入、进程留着：扮演还在运行、命令却写不进去的服务器。
+// MINEDECK_FAKE_REWRITE 为 1 时照真服务器处理白名单开关：一启动就把 server.properties 读进内存；执行 whitelist on / off
+// 而开关确实变了的，按内存里的值改写整份文件，再说一句「Whitelist is now turned on / off」；没变的只说「already」，不改文件。
+// 启动中收到的这两条命令留到启动完成（fake-done）以后再执行。
 func fakeServer() {
 	logf := func(logger, body string) {
 		fmt.Printf("[20:15:00] [Server thread/INFO] [%s]: %s\n", logger, body)
@@ -57,6 +60,46 @@ func fakeServer() {
 		logf("minecraft/MinecraftServer", "Steve joined the game")
 	}
 	starting := os.Getenv("MINEDECK_FAKE_STARTING") == "1"
+	rewrite := os.Getenv("MINEDECK_FAKE_REWRITE") == "1"
+	var memory [][2]string // 启动时读到的 server.properties，之后保存的不在里面
+	if rewrite {
+		b, _ := os.ReadFile("server.properties")
+		for _, l := range strings.Split(string(b), "\n") {
+			if k, v, ok := strings.Cut(l, "="); ok && !strings.HasPrefix(l, "#") {
+				memory = append(memory, [2]string{k, v})
+			}
+		}
+		logf("minecraft/DedicatedServer", fakeLoadedLine) // 读完了：这以后保存的项不在它的内存里
+	}
+	whitelist := func(on bool) {
+		word, value, at := "off", "false", -1
+		if on {
+			word, value = "on", "true"
+		}
+		for k := range memory {
+			if memory[k][0] == "white-list" {
+				at = k
+			}
+		}
+		if at >= 0 && memory[at][1] == value || at < 0 && !on {
+			logf("minecraft/MinecraftServer", "Whitelist is already turned "+word)
+			return
+		}
+		if at < 0 {
+			memory = append(memory, [2]string{"white-list", value})
+		} else {
+			memory[at][1] = value
+		}
+		text := fakeRewriteMark + "\n"
+		for _, kv := range memory {
+			text += kv[0] + "=" + kv[1] + "\n"
+		}
+		if err := os.WriteFile("server.properties", []byte(text), 0o644); err != nil {
+			os.Exit(4)
+		}
+		logf("minecraft/MinecraftServer", "Whitelist is now turned "+word)
+	}
+	var queued []string // 启动中收到、留到启动完成再执行的白名单命令
 	if !starting {
 		ready()
 	}
@@ -87,6 +130,16 @@ func fakeServer() {
 		case s == "fake-done" && starting:
 			starting = false
 			ready()
+			for _, cmd := range queued {
+				whitelist(cmd == "whitelist on")
+			}
+			queued = nil
+		case rewrite && (s == "whitelist on" || s == "whitelist off"):
+			if starting {
+				queued = append(queued, s)
+			} else {
+				whitelist(s == "whitelist on")
+			}
 		case s == "stop":
 			logf("minecraft/MinecraftServer", "Stopping server")
 			return
@@ -96,6 +149,12 @@ func fakeServer() {
 
 // fakeDeafLine 假服务器关掉标准输入以后打的一行，测试等到它再发命令。
 const fakeDeafLine = "fake server closed its stdin"
+
+// fakeLoadedLine 假服务器（MINEDECK_FAKE_REWRITE=1）把 server.properties 读进内存以后打的一行。
+const fakeLoadedLine = "Loading properties"
+
+// fakeRewriteMark 假服务器改写 server.properties 时写在第一行的注释，测试据此确认文件确实被它改写过。
+const fakeRewriteMark = "#rewritten by the fake server"
 
 // ---------- 假的 AI 服务（OpenAI 兼容，流式） ----------
 

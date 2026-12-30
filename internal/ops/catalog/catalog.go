@@ -92,6 +92,7 @@ type cat struct {
 	Env
 	reg       *ops.Registry
 	mcdrCache *mcdr.Cache
+	kept      propsKeeper // 各台服务器这一次运行里保存过的 server.properties 项，见 props_keep.go
 }
 
 // New 建好注册表并登记全部操作；操作记录写在 <程序目录>/logs/ops/。
@@ -166,6 +167,17 @@ func New(env Env) *ops.Registry {
 	}
 	env.InitCloud()
 	c := &cat{Env: env, reg: reg, mcdrCache: mcdr.NewCache()}
+	if env.Mgr != nil {
+		// 服务器每输出一行：游戏内 AI 认聊天（NewGameChat 登记过，这里接着用它）；
+		// 白名单开关变了的那一行出现时，把被服务器改写掉的设置写回去（props_keep.go）。回调只有一个位置，合在一起登记
+		chat := env.GameChat
+		env.Mgr.SetLineHook(func(name, line string) {
+			if chat != nil {
+				chat.OnLine(name, line)
+			}
+			c.onServerLine(name, line)
+		})
+	}
 	c.appOps()
 	c.instanceOps()
 	c.transferOps() // 实例交接包（.mdpack）
