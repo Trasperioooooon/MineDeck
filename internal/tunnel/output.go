@@ -227,15 +227,14 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 			m.setPublicAddrForRun(t, net.JoinHostPort(host, strconv.Itoa(t.RemotePort)), rs)
 			return
 		}
-		if strings.Contains(low, "try to connect to server") || strings.Contains(low, "proxy added") ||
-			strings.Contains(low, "connect to server error") || strings.Contains(low, "login to server failed") ||
-			strings.Contains(low, "start error") {
+		summary, disconnected := customFrpcFailure(low)
+		if disconnected || strings.Contains(low, "try to connect to server") || strings.Contains(low, "proxy added") {
 			// 重连可能一次就登录成功，但端口已经被占用。连接本机游戏失败则不影响映射状态。
 			m.mu.Lock()
 			rs.online = false
 			m.mu.Unlock()
 		}
-		m.captureFrpcError(t.ID, line, low, mask)
+		m.captureFrpcError(t.ID, line, low, summary, mask)
 		return
 	}
 	success := strings.Contains(low, "start proxy success") ||
@@ -276,15 +275,28 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 	if success {
 		m.setLastErr(t.ID, "")
 	} else {
-		m.captureFrpcError(t.ID, line, low, mask)
+		m.captureFrpcError(t.ID, line, low, "", mask)
 	}
 }
 
-func (m *Manager) captureFrpcError(id, line, low string, mask func(string) string) {
+// 只给标准 frpc 能识别的错误加结论。连不上本机服务和连不上 frps 的处理方式不同。
+func customFrpcFailure(low string) (summary string, disconnected bool) {
+	switch {
+	case strings.Contains(low, "connect to server error"), strings.Contains(low, "login to server failed"), strings.Contains(low, "login to the server failed"):
+		return "连接或登录自建 frps 失败：", true
+	case strings.Contains(low, "start error"):
+		return "自建 frps 映射启动失败：", true
+	case strings.Contains(low, "connect to local service"):
+		return "自建 frps 映射无法连接本机：", false
+	}
+	return "", false
+}
+
+func (m *Manager) captureFrpcError(id, line, low, summary string, mask func(string) string) {
 	if strings.Contains(low, "error") || strings.Contains(low, "fail") || strings.Contains(line, "失败") ||
 		strings.Contains(low, "shutdown") || strings.Contains(low, "rejected") || strings.Contains(low, "invalid") ||
 		strings.Contains(line, "错误") {
-		m.setLastErr(id, mask(frpcReason(line)))
+		m.setLastErr(id, mask(summary+frpcReason(line)))
 	}
 }
 
