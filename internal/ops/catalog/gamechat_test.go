@@ -29,6 +29,11 @@ import (
 // 不连外网（dltest.NoInternet）：跟随启动的樱花隧道没有 frpc 时会去查樱花的下载信息、下载 frpc，测试里这一步要马上失败，
 // 不能真的连出去、下一个真的 frpc 来运行。
 func TestMain(m *testing.M) {
+	if out := os.Getenv("MINEDECK_SWITCH_FRPC"); out != "" {
+		fmt.Println(out)
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
 	if os.Getenv("MINEDECK_FAKE_SERVER") == "1" {
 		fakeServer()
 		os.Exit(0)

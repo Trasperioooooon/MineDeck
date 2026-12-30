@@ -400,6 +400,19 @@ type moveJob struct {
 	checkVoicePort func(int) error
 }
 
+// 只删除本次任务创建的平台隧道。导入的隧道和自建 frps 只清理本机记录。
+func deleteMoveTarget(tun moveTunnelStore, acct movePlatformAcct, id string, created bool) error {
+	if !created {
+		return tun.Delete(id)
+	}
+	_, err := acct.DeleteWithPlatform(context.Background(), id)
+	if err != nil {
+		// 平台清理失败时仍尝试移除本机记录，任务必须报告清理失败。
+		_ = tun.Delete(id)
+	}
+	return err
+}
+
 func runTunnelMoveTask(ctx context.Context, t *tasks.Task, tun moveTunnelStore, acct movePlatformAcct, timing tunnelMoveTiming, job moveJob) {
 	if timing.pollEvery <= 0 {
 		timing.pollEvery = defaultMoveTiming.pollEvery
@@ -454,16 +467,7 @@ func runTunnelMoveTask(ctx context.Context, t *tasks.Task, tun moveTunnelStore, 
 	rollbackNew := func(reason string) error {
 		t.Logf("正在回滚并清理新隧道 %s（原因：%s）…", newID, reason)
 		stopAndWaitTunnel(tun, newID, timing)
-		var cerr error
-		if job.mode == "create" {
-			_, cerr = acct.DeleteWithPlatform(context.Background(), newID)
-			if cerr != nil {
-				// 平台清理失败时尝试删除本机记录并告知用户
-				_ = tun.Delete(newID)
-			}
-		} else {
-			cerr = tun.Delete(newID)
-		}
+		cerr := deleteMoveTarget(tun, acct, newID, job.mode == "create")
 		if cerr != nil {
 			t.Logf("清理新隧道失败：%v", cerr)
 			t.MarkCleanupFailed()

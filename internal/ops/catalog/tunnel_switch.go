@@ -26,7 +26,7 @@ type switchArgs struct {
 
 func (c *cat) registerTunnelSwitchOp() {
 	c.reg.Register(&ops.Op{
-		Name: "tunnel.switch", Title: "切换游戏隧道", Level: ops.HumanOnly, LocalOnly: true, AllowRemoteAdmin: true, LocalMsg: accountLocalMsg,
+		Name: "tunnel.switch", Title: "切换游戏隧道", Level: ops.HumanOnly,
 		Desc: "在自建 frps 和平台之间切换。新映射上线后才停止并解绑原隧道，不删除平台记录。返回后台任务编号 taskId。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"id":         ops.String("原游戏隧道编号").Len(1, 64),
@@ -119,6 +119,10 @@ func planSwitch(list []tunnel.Status, p switchArgs) (*switchPlan, error) {
 }
 
 func (c *cat) startSwitch(caller ops.Caller, p switchArgs) (map[string]any, error) {
+	// 只有切到平台才需要操作平台账户。局域网会话可以像手动增改一样切到自建 frps。
+	if p.Provider != "custom" && !caller.Local && !caller.RemoteAdmin {
+		return nil, ops.Errorf(403, "%s", accountLocalMsg)
+	}
 	if c.Tun == nil || c.Mgr == nil || c.Accounts == nil {
 		return nil, ops.Errorf(500, "隧道或实例服务尚未就绪")
 	}
@@ -134,7 +138,14 @@ func (c *cat) startSwitch(caller ops.Caller, p switchArgs) (map[string]any, erro
 		plan.port, err = c.resolveMovePort(caller.Local, plan.old[0], tunnel.PurposeGame, 0)
 	}
 	if err == nil && !caller.Local {
-		if e := c.checkNonLocalAllowedTunnelPort(plan.port, tunnel.PurposeGame); e != nil {
+		if p.Provider == "custom" {
+			// 与手动增改相同，复用记录时在改写端口前核对原有地址。
+			ip := ""
+			if plan.next != nil {
+				ip = plan.next.LocalIP
+			}
+			err = checkNonLocalTunnelTarget(c, caller, p.Provider, "", ip, plan.port, tunnel.PurposeGame, false)
+		} else if e := c.checkNonLocalAllowedTunnelPort(plan.port, tunnel.PurposeGame); e != nil {
 			err = ops.Wrap(403, e)
 		}
 	}
@@ -146,13 +157,7 @@ func (c *cat) startSwitch(caller ops.Caller, p switchArgs) (map[string]any, erro
 	go func() {
 		defer release()
 		task.StartStep(0)
-		if err := c.switchGame(ctx, caller, task, plan); err != nil {
-			if task.Cancelled() && !task.Snapshot().CleanupFailed {
-				task.EndCancelled(errors.New("已取消切换，原隧道保持不变"))
-			} else {
-				task.Fail(err)
-			}
-		}
+		c.runSwitch(ctx, caller, task, plan)
 	}()
 	return map[string]any{"taskId": task.ID()}, nil
 }
@@ -188,11 +193,38 @@ func (c *cat) switchTarget(ctx context.Context, caller ops.Caller, p *switchPlan
 	return c.Accounts.CreateTunnel(ctx, frpacct.CreateRequest{Provider: p.Provider, Node: p.Node, LocalPort: p.port, Purpose: tunnel.PurposeGame, NameHint: p.Inst, PublicGame: p.PublicGame, NonLocal: !caller.Local, CheckAllowedPort: check})
 }
 
-func (c *cat) switchGame(ctx context.Context, caller ops.Caller, t *tasks.Task, p *switchPlan) error {
+func (c *cat) runSwitch(ctx context.Context, caller ops.Caller, t *tasks.Task, p *switchPlan) {
 	next, err := c.switchTarget(ctx, caller, p)
 	if err != nil {
-		return fmt.Errorf("准备新隧道失败，已保留原隧道：%w", err)
+		err = fmt.Errorf("准备新隧道失败，已保留原隧道：%w", err)
+	} else {
+		err = c.switchGame(ctx, caller, t, p, next)
 	}
+	if err == nil {
+		return
+	}
+	// 失败和取消可能同时发生。先关闭取消入口，再决定是否保留本次目标供重试。
+	if !t.BeginCommit() {
+		var pending *frpacct.OnPlatformError
+		if errors.As(err, &pending) {
+			// 平台可能已创建，但本机没有可安全删除的记录。
+			t.MarkCleanupFailed()
+		} else if p.next == nil && next.ID != "" && !t.Snapshot().CleanupFailed {
+			created := p.Provider != "custom" && p.ProxyID == ""
+			if cleanup := deleteMoveTarget(c.Tun, c.Accounts, next.ID, created); cleanup != nil {
+				t.MarkCleanupFailed()
+				err = errors.Join(err, cleanup)
+			}
+		}
+		if !t.Snapshot().CleanupFailed {
+			t.EndCancelled(errors.New("已取消切换，原隧道保持不变"))
+			return
+		}
+	}
+	t.Fail(err)
+}
+
+func (c *cat) switchGame(ctx context.Context, caller ops.Caller, t *tasks.Task, p *switchPlan, next tunnel.Status) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

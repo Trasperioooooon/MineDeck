@@ -44,7 +44,7 @@ func TestRemoteAdminAllowlistMatrix(t *testing.T) {
 		"account.overview", "account.nodes", "account.tunnels",
 		"account.openfrp.authorize", "account.openfrp.cancel", "account.natfrp.connect",
 		"account.disconnect", "account.tunnel.create", "account.tunnel.import", "account.tunnel.delete",
-		"tunnel.move", "tunnel.switch",
+		"tunnel.move",
 		"instance.import", "instance.import.scan", "instance.import.convert", "instance.import.discard", "instance.import.create",
 		"instance.import.pending", "instance.import.pending.resolve",
 		"toolbox.serverpack.import", "toolbox.serverpack.trust",
@@ -509,9 +509,11 @@ func newTestMgrOnly(t *testing.T) *inst.Manager {
 }
 
 type fakeSecNatFrp struct {
-	mu      sync.Mutex
-	tunnels []map[string]any
-	nextID  int
+	afterCreate              func()
+	failDelete, deleteCalled bool
+	mu                       sync.Mutex
+	tunnels                  []map[string]any
+	nextID                   int
 }
 
 func (f *fakeSecNatFrp) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -536,6 +538,23 @@ func (f *fakeSecNatFrp) RoundTrip(r *http.Request) (*http.Response, error) {
 		return reply(200, map[string]any{
 			"5": map[string]any{"name": "node5", "host": "sk-5.natfrp.cloud", "vip": 0, "flag": 4 | 8 | 32},
 		})
+	case "/tunnel/delete":
+		f.deleteCalled = true
+		var in struct {
+			IDs string `json:"ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			return nil, err
+		}
+		if !f.failDelete {
+			for i, t := range f.tunnels {
+				if fmt.Sprint(t["id"]) == in.IDs {
+					f.tunnels = slices.Delete(f.tunnels, i, i+1)
+					return reply(200, map[string]any{"deleted": []any{t["id"]}})
+				}
+			}
+		}
+		return reply(200, map[string]any{"deleted": []int{}})
 	case "/tunnels":
 		if r.Method == http.MethodGet {
 			return reply(200, f.tunnels)
@@ -548,6 +567,9 @@ func (f *fakeSecNatFrp) RoundTrip(r *http.Request) (*http.Response, error) {
 			"id": id, "name": in["name"], "type": in["type"], "node": in["node"],
 			"local_ip": in["local_ip"], "local_port": in["local_port"], "remote": "41001", "status": 0,
 		})
+		if f.afterCreate != nil {
+			f.afterCreate()
+		}
 		return reply(201, map[string]any{"id": id, "name": in["name"], "remote": "41001"})
 	default:
 		return nil, errors.New("未预期的路径：" + r.URL.Path)

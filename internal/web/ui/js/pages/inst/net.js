@@ -254,7 +254,10 @@ export async function mount(ctx, shell) {
         if (runningStep) onStep(msgText(runningStep.nameMsg, runningStep.name));
       }
       if (snap && snap.ended) {
-        if (snap.error) throw new ApiError({ raw: snap.error, fields: { errorMsg: snap.errorMsg } });
+        if (snap.error) throw new ApiError({
+          raw: snap.error, hint: snap.errHint,
+          fields: { errorMsg: snap.errorMsg, hintMsg: snap.errHintMsg },
+        });
         return snap;
       }
       await ctx.wait(new Promise(r => setTimeout(r, 350)));
@@ -485,7 +488,7 @@ export async function mount(ctx, shell) {
   // ---- 新建 / 绑定已有 / 换节点 / 换平台主操作 ----
   async function runPlatformPrimaryAction(prov, snap) {
     if (busyOp) return;
-    const { game: curGame, voice: curVoice } = boundTunnelsOf(tunnels, inst.name);
+    const { game: curGame, voice: curVoice, custom } = boundTunnelsOf(tunnels, inst.name);
     const curProv = curGame ? normProv(curGame.provider) : "";
     const port = gamePortOf();
 
@@ -582,7 +585,8 @@ export async function mount(ctx, shell) {
       if (!isLeft(e)) {
         const prefix = moved ? tr("detail.address.movedIncomplete", "已启用新隧道，但停止或解绑旧隧道失败")
           : snap.swapMode ? tr("detail.address.swapFailed", "更换节点失败（原隧道保持不变）")
-          : (curGame && curProv !== prov ? tr("detail.address.switchFailed", "切换平台失败（原隧道保持不变）") : tr("request.failed", "操作失败"));
+          : custom || (curGame && curProv !== prov) ? tr("detail.address.switchFailed", "切换平台失败（原隧道保持不变）")
+          : tr("request.failed", "操作失败");
         toastErr(prefix, e);
         await syncAll().catch(err => { if (isLeft(err)) throw err; });
       }

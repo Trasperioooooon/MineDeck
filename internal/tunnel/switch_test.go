@@ -1,7 +1,9 @@
 package tunnel
 
 import (
+	"errors"
 	"os/exec"
+	"sync"
 	"testing"
 	"time"
 )
@@ -34,7 +36,7 @@ func switchFixture(t *testing.T) (*Manager, *Switch) {
 }
 
 func TestSwitchKeepsOldUntilOnlineAndSaved(t *testing.T) {
-	for _, mode := range []string{"未上线", "保存失败", "语音改绑", "进程更换", "连接断开", "成功"} {
+	for _, mode := range []string{"未上线", "保存失败", "语音改绑", "原隧道配置改变", "连接断开", "成功"} {
 		t.Run(mode, func(t *testing.T) {
 			m, x := switchFixture(t)
 			id := x.before.ID
@@ -55,8 +57,8 @@ func TestSwitchKeepsOldUntilOnlineAndSaved(t *testing.T) {
 				if err := m.BindActive(st[1].ID, "other", nil); err != nil {
 					t.Fatal(err)
 				}
-			case "进程更换":
-				m.running[st[0].ID] = &runState{cmd: &exec.Cmd{}, online: true}
+			case "原隧道配置改变":
+				m.get(st[0].ID).RemotePort++
 			case "连接断开":
 				x.run.online = false
 			}
@@ -216,5 +218,94 @@ func TestSwitchFollowStop(t *testing.T) {
 				t.Fatalf("停服应撤回试连并保留原绑定 %+v", after)
 			}
 		})
+	}
+}
+
+// 等待平台答复和试连期间，原来停着的服务器都可能开服，原隧道随之启动。
+func TestSwitchSourceStartsDuringSwitch(t *testing.T) {
+	for _, phase := range []string{"创建中", "试连中", "原进程重启", "另一次试连"} {
+		t.Run(phase, func(t *testing.T) {
+			tempBase(t)
+			m := NewManager()
+			old, err := m.Add(Tunnel{Name: "game", Provider: "custom", Bound: "s", LocalPort: 25565, RemotePort: 30001, AutoStart: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.Add(openfrpTunnel("next")); err != nil {
+				t.Fatal(err)
+			}
+			first := &runState{cmd: &exec.Cmd{}, online: true}
+			if phase == "原进程重启" {
+				m.running[old.ID] = first
+			}
+			list := m.List()
+			current := &runState{cmd: &exec.Cmd{}, online: true}
+			if phase == "创建中" {
+				m.running[old.ID] = current
+			}
+			x, err := m.PrepareSwitch("switch", list[:1], list[1], 25565, 0, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.running[old.ID] = current
+			if phase == "另一次试连" {
+				m.trials[old.ID] = &Switch{}
+			}
+			x.run = &runState{cmd: &exec.Cmd{}, online: true}
+			m.running[x.before.ID] = x.run
+			err = x.Commit()
+			if phase == "另一次试连" {
+				if err == nil || current.stopped || m.get(old.ID).Bound != "s" {
+					t.Error("不能接管另一任务的试连")
+				}
+				return
+			}
+			if err != nil || !current.stopped || first.stopped || m.get(old.ID).Bound != "" || m.get(x.before.ID).Bound != "s" {
+				t.Fatalf("应停止当前进程并完成切换：%v，已停止=%v", err, current.stopped)
+			}
+		})
+	}
+}
+
+func TestSwitchSourceStartsWhilePreparingFrpc(t *testing.T) {
+	tempBase(t)
+	useSelfAsFrpc(t, lineConnected)
+	m := NewManager()
+	old, err := m.Add(Tunnel{Name: "game", Provider: "custom", ServerAddr: "frp.example.com", ServerPort: 7000, Bound: "s", LocalPort: 25565, RemotePort: 30001, AutoStart: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Add(openfrpTunnel("next")); err != nil {
+		t.Fatal(err)
+	}
+	list := m.List()
+	x, err := m.PrepareSwitch("test", list[:1], list[1], 25565, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.run = &runState{cmd: &exec.Cmd{}, online: true}
+	m.running[x.before.ID] = x.run
+	startFrpc = func(*exec.Cmd) error { return errors.New("原隧道已经解绑，不应创建进程") }
+	event := m.newFollowEvent("s", nil)
+	frpcLocks["custom"].Lock()
+	release := sync.OnceFunc(frpcLocks["custom"].Unlock)
+	defer release()
+	done := make(chan error, 1)
+	go func() { done <- m.start(old.ID, "", event, nil) }()
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		m.mu.Lock()
+		starting := m.starting[old.ID] != nil
+		m.mu.Unlock()
+		if starting {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("未进入准备阶段")
+		}
+	}
+	err = x.Commit()
+	release()
+	if got := <-done; err != nil || got != errSkipStart {
+		t.Errorf("提交=%v，原隧道跟随启动=%v", err, got)
 	}
 }

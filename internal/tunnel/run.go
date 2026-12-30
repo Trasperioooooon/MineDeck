@@ -144,7 +144,12 @@ func (m *Manager) start(id, why string, event *followEvent, trial *Switch) error
 	// 下载期间已经停服的，连进程都不创建。创建进程期间再停服的，在登记前收回。
 	m.mu.Lock()
 	stop := m.cancelStartLocked(pending, t)
+	// 准备期间可能已由另一条隧道接管。跟随启动在创建进程前再检查一次绑定。
+	detached := event != nil && (!t.AutoStart || t.Bound != event.instance)
 	m.mu.Unlock()
+	if detached {
+		return errSkipStart
+	}
 	if stop != nil {
 		m.noteFollowStop(id, stop.instance)
 		return errStartStopped

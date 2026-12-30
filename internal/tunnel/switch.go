@@ -63,12 +63,6 @@ func matchesSwitch(t *Tunnel, expected Status) bool {
 	return sameConfig(now, expected.Tunnel)
 }
 
-// 原进程可能在等平台或试连期间退出。只拒绝另一轮启动、试连或替代进程。
-func (m *Manager) switchRunMatches(id string, run *runState) bool {
-	current := m.running[id]
-	return m.starting[id] == nil && m.trials[id] == nil && (current == nil || current == run)
-}
-
 // PrepareSwitch 为试连保留目标。old 的第一项是原游戏隧道，其余是随它解绑的语音隧道。
 // 新建、导入的目标先不绑定，核对后才将绑定和重试关系一同保存。改选目标时仅解绑
 // 上次失败的记录，不删除本机或平台上的隧道。
@@ -90,12 +84,11 @@ func (m *Manager) PrepareSwitch(taskID string, old []Status, next Status, localP
 	x := &Switch{taskID: taskID, m: m, target: t, before: *t}
 	for i, st := range old {
 		prev := m.get(st.ID)
-		rs := m.running[st.ID]
 		if !matchesSwitch(prev, st) || prev.Bound != game.Bound || prev.IsVoice() != (i > 0) || prev.ID == t.ID ||
-			(!st.Running && rs != nil) || !m.switchRunMatches(st.ID, rs) {
+			m.trials[st.ID] != nil {
 			return nil, errSwitchChanged
 		}
-		x.old = append(x.old, switchSnapshot{prev, *prev, rs})
+		x.old = append(x.old, switchSnapshot{t: prev, saved: *prev})
 	}
 	var prior *Tunnel
 	if replace != nil {
@@ -206,10 +199,14 @@ func (x *Switch) Commit() error {
 		return err
 	}
 	var stops []switchSnapshot
-	for _, o := range x.old {
-		if o.run != nil && m.running[o.saved.ID] == o.run && !o.run.stopped {
+	// 等待平台或试连时服务器可能刚刚启动。绑定和配置已在锁内核对，
+	// 只停止这次提交时的进程，放锁后不再按编号查找并停止。
+	for i := range x.old {
+		o := &x.old[i]
+		o.run = m.running[o.saved.ID]
+		if o.run != nil && !o.run.stopped {
 			o.run.stopped = true
-			stops = append(stops, o)
+			stops = append(stops, *o)
 		}
 	}
 	delete(m.trials, x.before.ID)
@@ -252,7 +249,7 @@ func (x *Switch) commitLocked() error {
 		}
 	}
 	for _, o := range x.old {
-		if m.get(o.saved.ID) != o.t || !sameConfig(*o.t, o.saved) || !m.switchRunMatches(o.saved.ID, o.run) {
+		if m.get(o.saved.ID) != o.t || !sameConfig(*o.t, o.saved) || m.trials[o.saved.ID] != nil {
 			return errSwitchChanged
 		}
 	}

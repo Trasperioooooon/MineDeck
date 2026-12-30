@@ -15,5 +15,5 @@ func init() {
 			"tunnel.move", "tunnel.switch",
 		},
 	})
-	stageLocalOnly = append(stageLocalOnly, "instance.backup.saveas", "tunnel.move", "tunnel.switch")
+	stageLocalOnly = append(stageLocalOnly, "instance.backup.saveas", "tunnel.move")
 }

@@ -15,13 +15,13 @@ const tunnel = (t, id) => t.mock.state.tunnels.find(x => x.id === id);
 const original = x => x.boundInstance === name && x.running && x.autoStart;
 const closed = t => ["custom-game", "custom-voice"].every(id => !tunnel(t, id).running && !tunnel(t, id).autoStart);
 
-async function openNet(t, tunnels) {
+async function openNet(t, tunnels, options) {
   await t.state({
     accounts: { openfrp: { state: "connected" } },
     stage3: { frps: { addr: "frp.example.com", port: 7000 } },
     tunnels,
   });
-  return t.open("#/inst/" + encodeURIComponent(name) + "/net");
+  return t.open("#/inst/" + encodeURIComponent(name) + "/net", options);
 }
 
 async function openTrial(t, addrDelay) {
@@ -290,9 +290,28 @@ module.exports = {
     const added = () => t.mock.state.tunnels.find(x => x.provider === "openfrp");
     await leaveMidway(t, page, "*/start", () => !!added() && added().boundInstance === name && added().running, "新隧道仍绑定并运行");
   },
+  "切换平台失败时，联机页按任务的提示编号显示译文": async t => {
+    const page = await openNet(t, [custom("game")], { lang: "en" });
+    await page.route("**/api/tasks/task-tunnel-move-*", route => route.fulfill({ json: { ok: true, data: {
+      ended: true, error: "HTTP 503", errHint: "隧道状态已改变，请重试", errHintMsg: { id: "detail.address.changed" },
+    } } }));
+    await page.click('.np-vcard[data-via="openfrp"]');
+    await page.click('.np-nd[data-node="12"]');
+    await page.click(".nt-act-btn");
+    await page.locator(".k-toast").filter({ hasText: "Couldn’t switch platforms" }).filter({ hasText: "Tunnel status changed. Try again." }).waitFor();
+  },
   "从自建 frps 切换到平台，启动失败时原隧道不动，在卡片上重试成功后再换下来，不再多建": async t => {
     const page = await openNet(t, [custom("game"), custom("voice")]);
     t.mock.state.stage4.switchFailure = "start";
+    await page.route("**/api/tasks/task-tunnel-move-*", async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      if (json.data?.error) Object.assign(json.data, {
+        error: "新隧道启动失败，已保留原隧道：frpc HTTP 503",
+        errHint: "请检查网络，下次启动隧道会自动再试下载",
+      });
+      await route.fulfill({ response, json });
+    });
     await page.click('.np-vcard[data-via="openfrp"]');
     await page.click('.np-nd[data-node="12"]');
     await t.until(async () => (await page.locator(".nt-act-btn").getAttribute("aria-disabled")) !== "true", "可新建");
@@ -300,6 +319,7 @@ module.exports = {
     await t.until(() => !!t.mock.state.stage4.lastSwitch, "已提交后台切换任务");
     const added = () => t.mock.state.tunnels.filter(x => x.provider === "openfrp");
     await t.until(() => !!added()[0]?.lastError && !added()[0].switchTask, "说明是启动没成");
+    await page.locator(".k-toast").filter({ hasText: "切换平台失败（原隧道保持不变）：请检查网络，下次启动隧道会自动再试下载" }).waitFor();
     t.ok(added().length === 1 && added()[0].boundInstance === name && !added()[0].running, "新隧道仍绑着这台服务器");
     t.ok(["custom-game", "custom-voice"].every(id => original(tunnel(t, id))), "自建游戏和语音仍可用");
     t.eq(t.mock.state.accounts.lastDelete, null, "没有删除平台记录");
