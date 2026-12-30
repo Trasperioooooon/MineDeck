@@ -417,6 +417,64 @@ module.exports = {
     }
   },
 
+  "嵌入·权限报错就地显示时也使用云端说法，原文仍可用于详情": async t => {
+    await t.state({ platform: "linux", headless: true });
+    const { frame } = await openFramed(t, "/?embed=cloud#/");
+    await ready(frame);
+    const inputs = [
+      "AI 设置仅支持在经 SSH 转发打开的管理页里修改（含 Key 和接口地址）",
+      "保存到本机文件夹仅支持在经 SSH 转发打开的管理页里操作（远程管理时请直接下载）",
+      "公网地址设置仅支持在本机或由远程管理员修改",
+      "配置内网穿透隧道仅支持在本机或由远程管理员操作",
+    ];
+    const errors = await frame.evaluate(async texts => {
+      const { ApiError } = await import("./js/core/api.js");
+      return texts.map(raw => {
+        const e = new ApiError({ raw, status: 403 });
+        return [e.hint || e.message, e.message, e.raw];
+      });
+    }, inputs);
+    t.eq(errors[3][0], "配置内网穿透隧道仅支持用 SSH 方式连接这台云服务器时操作，或由远程管理员操作", "保留两种操作条件");
+    for (const [i, [display, message, raw]] of errors.entries()) {
+      t.eq([raw, message], [inputs[i], inputs[i]], "详情和原文保持不变");
+      t.ok(display.includes("用 SSH 方式连接这台云服务器时"), "就地错误使用云端表述：" + display);
+      t.eq(display.includes("远程管理员"), inputs[i].includes("远程管理员"), "保留管理员条件");
+    }
+  },
+
+  "嵌入·仅本机的 403 在摘要和表单中沿用云服务器说法，详情保留原文": async t => {
+    await t.state({ platform: "linux", headless: true });
+    const raw = "存放文件夹仅支持在经 SSH 转发打开的管理页里修改";
+    const display = "存放文件夹仅支持用 SSH 方式连接这台云服务器时修改";
+    const check = at => at.evaluate(async raw => {
+      const { ApiError } = await import("./js/core/api.js");
+      const { errSummary } = await import("./js/kit/toast.js");
+      const { formDialog } = await import("./js/kit/form-dialog.js");
+      const err = new ApiError({ status: 403, raw });
+      formDialog({ title: "提交", onSubmit() { throw err; }, onErrorDetail: s => { window.detail = s; } });
+      return [
+        errSummary("修改失败", err),
+        errSummary("修改失败", new ApiError({ status: 403, raw, fields: { safeSummary: false } })),
+        errSummary("修改失败", new ApiError({ status: 500, raw })),
+        errSummary("修改失败", new ApiError({ status: 403, raw, hint: "更换背景图仅支持在经 SSH 转发打开的管理页里或远程管理员会话下操作" })),
+      ];
+    }, raw);
+    const { frame } = await openFramed(t, "/?embed=cloud#/");
+    await ready(frame);
+    const result = await check(frame);
+    await frame.click('.k-dlg [data-key="ok"]');
+    await frame.click(".k-dlg-err button");
+    t.eq([await frame.textContent(".k-dlg-err span"), await frame.evaluate(() => window.detail)], [display, raw], "表单提示与详情");
+    t.eq(result, [
+      { text: "修改失败：" + display, raw }, { text: "修改失败", raw },
+      { text: "修改失败：" + raw, raw },
+      { text: "修改失败：更换背景图仅支持用 SSH 方式连接这台云服务器时或在远程管理员会话下操作", raw },
+    ], "摘要保留权限条件和原文，尊重摘要标志和状态码");
+    const page = await t.open("#/", { query: "?embed=cloud" });
+    await ready(page);
+    t.eq((await check(page))[0], { text: "修改失败：" + raw, raw }, "顶层浏览器保持原文");
+  },
+
   "嵌入·Linux 上「仅本机」的说法换成「用 SSH 方式连接这台云服务器」（localOnly 只改说法）": async t => {
     await t.state({ platform: "linux", headless: true, base: "/var/lib/minedeck" });
     const { frame } = await openFramed(t, "/?embed=cloud#/");

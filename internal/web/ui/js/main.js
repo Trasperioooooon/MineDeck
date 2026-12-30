@@ -9,7 +9,7 @@
 import { configure } from "./core/api.js";
 import { appInfo, servers } from "./core/data.js";
 import { loadPacks, tr, useLanguage } from "./core/dom.js";
-import { env } from "./core/env.js";
+import { env, localOnlyHint } from "./core/env.js";
 import * as host from "./core/host.js";
 import { instant } from "./core/motion.js";
 import * as router from "./core/router.js";
@@ -88,6 +88,7 @@ configure({
   newToken: () => { if (!finishLogin()) refreshShared(); },
   // 页面已经离开、保存这类写请求才回来说失败：经右上角报错提示报出来（收到 PageLeft 一律不出声）
   failedAfterLeave: e => { toastErr(tr("request.failed", "操作失败"), e); },
+  localOnlyHint,
 });
 // 窗口版里打开外链失败：经右上角报错提示报出来
 host.onOpenURLFailed(e => { toastErr(tr("request.openLinkFailed", "无法打开链接"), e); });
