@@ -67,7 +67,7 @@ SSH 凭据可以登录整台主机，手机未设锁屏密码时不要保存。�
 
 ## 构建
 
-保留仓库层级。`mobile/` 与 `go.mod`、`go.sum`、`internal/` 共同组成构建输入。使用 Flutter 3.41 或更高版本、Dart 3.11 或更高版本、与根模块兼容的 Go 工具链。在构建进程的 `PATH` 中提供 `go`。下列 Flutter 命令都在 `mobile/` 下执行。
+保留仓库层级。`mobile/` 与 `go.mod`、`go.sum`、`internal/` 共同组成构建输入。使用 Flutter 3.50 或更高版本（Android 工程固定为 Gradle 9.5.0、AGP 9.3.1、Kotlin 2.4.20，更早的 Flutter 构建不了）、与根模块兼容的 Go 工具链。`pubspec.lock` 里的地址是镜像 `pub.flutter-io.cn`，取依赖时设 `PUB_HOSTED_URL=https://pub.flutter-io.cn`，免得改写整份锁定文件。在构建进程的 `PATH` 中提供 `go`。下列 Flutter 命令都在 `mobile/` 下执行。
 
 ```sh
 flutter pub get
@@ -88,11 +88,23 @@ try {
 }
 ```
 
-预览包路径为 `build/app/outputs/flutter-apk/app-release.apk`。普通发布构建没有在仓库配置签名。调试、集成测试和优化构建之间切换时，保留 Flutter 默认的依赖处理，以便重新生成对应模式的插件清单。
+预览包路径为 `build/app/outputs/flutter-apk/app-release.apk`。macOS 和 Linux 上把开关写在命令前面：`MINEDECK_PREVIEW=true flutter build apk --release --target-platform android-arm64`。
+
+### Android 正式签名与测试版
+
+发布密钥和口令不放进仓库。打正式签名的包时，把环境变量 `MINEDECK_ANDROID_KEY_PROPERTIES` 指向一份 properties 文件，或者把这份文件放在 `android/key.properties`（已被忽略）。文件里写四项：`storeFile`（可以写相对这份文件的路径）、`storePassword`、`keyAlias`、`keyPassword`。两处都没有时，release 包没有签名，装不上；环境变量指向的文件不存在时构建会报错停下；设了 `MINEDECK_PREVIEW=true` 时仍用调试签名和预览标识。
+
+```sh
+MINEDECK_ANDROID_KEY_PROPERTIES=<仓库外的文件夹>/key.properties flutter build apk --release --target-platform android-arm64
+```
+
+打出来以后用 Android SDK 的 `apksigner verify --print-certs` 核对证书。应用标识 `cn.minedeck.mobile` 和发布密钥在发出去以后实际上不能再改：换了密钥，已经安装的应用就收不到更新。
+
+**安卓应用目前只发测试版。** 发布说明、下载页和其他对外的说明提到安卓应用时，都要写明「仅为测试版，不代表最终产品」。调试、集成测试和优化构建之间切换时，保留 Flutter 默认的依赖处理，以便重新生成对应模式的插件清单。
 
 ### Android 运行时与纯管理构建
 
-包含 `android-arm64` 的构建默认准备 Android OpenJDK 21。构建电脑需安装 Python 3.12、JDK 17（`javac` 和 `jar` 可在 PATH 调用）及 Android NDK 28.2.13676358。Gradle 在 `preBuild` 时调用[准备脚本](tool/prepare_runtime.py)，下载固定版本的[第三方 JRE](https://github.com/Project-crafting/openjdk-android-hostcraft/releases/tag/openjdk-2026.11.01-0456)，核对固定 SHA-256。可通过环境变量 `PYTHON` 指定解释器。运行时来源与 OpenJDK、NDK 声明打包至 `assets/host/`。Minecraft 服务端不随 APK 分发。
+包含 `android-arm64` 的构建默认准备 Android OpenJDK 21。构建电脑需安装 Python 3.12 或更新的版本（3.14 实测可用）、JDK 17 或 21（`javac` 和 `jar` 可在 PATH 调用）及 Android NDK 28.2.13676358。Gradle 在 `preBuild` 时调用[准备脚本](tool/prepare_runtime.py)，下载固定版本的[第三方 JRE](https://github.com/Project-crafting/openjdk-android-hostcraft/releases/tag/openjdk-2026.11.01-0456)，核对固定 SHA-256。可通过环境变量 `PYTHON` 指定解释器。运行时来源与 OpenJDK、NDK 声明打包至 `assets/host/`。Minecraft 服务端不随 APK 分发。
 
 离线构建可先在 `mobile/` 执行 `python tool/prepare_runtime.py --archive <jre-21-aarch64.tar.xz>`。使用 `ANDROID_HOME` 查找 NDK，也可传 `--ndk`。生成物在 `.dart_tool/host-runtime/`，清理 Flutter 缓存后需要重新准备。仅构建 ARM64 时将预览命令的目标设为 `--target-platform android-arm64`。
 
