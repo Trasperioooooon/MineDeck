@@ -20,7 +20,7 @@ draft: false
 - **现成服务端压缩包（`.zip`）** 可包含已安装的服务端核心，也可以只带启动脚本并写明加载器与版本，详见 [导入现成服务端压缩包的边界](#serverpack)。支持外层包装文件夹，自动忽略 `__MACOSX` 等系统文件。
 
 > [!WARNING]
-> CurseForge 整合包可能包含小地图、光影菜单等**仅客户端模组**。直接导入时不会预先禁用这些模组。对于 Forge、NeoForge 或 Fabric 整合包，可在 **「整合包概览」** 点击 **「检查客户端模组」**，先确认分类。若启动失败，按 [报错横幅](../troubleshooting/error-banner-index.md#client-only) 提示定位文件，停服后在 **「模组」** 标签点击 **「停用」**。大型整合包优先选用作者提供的 **Server Pack**。
+> CurseForge 整合包可能包含小地图、光影菜单等**仅客户端模组**。直接导入时不会预先禁用这些模组。对于 Forge、NeoForge 或 Fabric 整合包，可在 **「整合包概览」** 点击 **「检查客户端模组」**，先确认分类。若启动失败，按 [报错横幅](../troubleshooting/error-banner-index.md#client-only) 提示定位文件，停服后先更换该模组的版本；确认它只用于客户端以后，再在 **「模组」** 标签点击 **「停用」**。大型整合包优先选用作者提供的 **Server Pack**。
 
 ## 导入流程与 CurseForge API Key {#import-flow}
 

@@ -20,7 +20,7 @@ Open **「新建服务器」** (New Server) in the bottom navigation and choose 
 - **Ready-made server packs (`.zip`)** can include an installed server core or just launch scripts with a declared loader and version. See [Ready-Made Server Pack Boundaries](#serverpack). MineDeck supports outer wrapper folders and ignores system files such as `__MACOSX`.
 
 > [!WARNING]
-> **Client-only mods** in CurseForge packs can include minimaps and shader menus. A direct import leaves them enabled. For Forge, NeoForge, or Fabric packs, click **「检查客户端模组」** (Check Client Mods) in **「整合包概览」** (Modpack Overview) to review the classifications first. If startup fails, use the [error banner](../troubleshooting/error-banner-index.md#client-only) to identify the file, stop the server, and click **「停用」** (Disable) on the **「模组」** (Mods) tab. For large packs, use the author’s **Server Pack** if available.
+> **Client-only mods** in CurseForge packs can include minimaps and shader menus. A direct import leaves them enabled. For Forge, NeoForge, or Fabric packs, click **「检查客户端模组」** (Check Client Mods) in **「整合包概览」** (Modpack Overview) to review the classifications first. If startup fails, use the [error banner](../troubleshooting/error-banner-index.md#client-only) to identify the file, stop the server, and try another version of that mod first. Click **「停用」** (Disable) on the **「模组」** (Mods) tab only after confirming it is client-only. For large packs, use the author’s **Server Pack** if available.
 
 ## Import Flow and CurseForge API Key {#import-flow}
 

@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["报错横幅", "控制台", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "端口被占", "缺少前置模组", "Java 版本不对", "JVM 参数不被支持"]
-updated: 2026-12-25
+updated: 2026-12-30
 aliases: []
 draft: false
 ---
@@ -25,7 +25,7 @@ draft: false
 | 横幅标题 | 日志常见英文关键词 | 处理入口 |
 | --- | --- | --- |
 | 缺少前置模组 | `MISSING` / `Missing or unsupported mandatory dependencies` | 详情页 **「模组」** 的 **「添加」** 按模组 ID 搜索，加入 **「待装清单」** |
-| 客户端模组放进了服务端 | `Attempted to load class ... for invalid dist DEDICATED_SERVER` / `invalid side SERVER` | 详情页 **「模组」** → **「停用」** |
+| 模组在服务端用到了客户端的类 | `Attempted to load class ... for invalid dist DEDICATED_SERVER` / `invalid side SERVER` | 先更新该模组或退回之前可用的版本；确认只用于客户端时，在 **「模组」** 中 **「停用」** |
 | 装错加载器 | `is a Fabric mod` / `Bukkit` / `Could not load '.jar'` / `plugin.yml` | 更换为对应加载器与游戏版本的文件 |
 | 重复模组 | `Found duplicate mods` / `present in multiple files` | 保留最新版，旧版 **「停用」** 或 **「删除」** |
 | 模组之间声明不兼容 | `Incompatibilities between mods` / `is incompatible with` | 二选一停用其中一个 |
@@ -50,11 +50,14 @@ draft: false
   3. 搜索不到时页面会写明原因：仅客户端使用（服务器无需安装，提示缺少它的模组多半也仅客户端使用）、没有当前服务器对应的加载器或 Minecraft 版本，或 Modrinth 上没有收录（到 CurseForge、SpigotMC 等网站下载 `.jar` 后拖入待装清单）。版本不符时更换为满足要求范围的版本。
   4. 服务端新增模组与前置后，好友客户端通常也需要同步补装。
 
-## 2. 客户端模组放进了服务端 {#client-only}
+## 2. 模组在服务端用到了客户端的类 {#client-only}
 
-- **原文线索**：`Attempted to load class ... for invalid dist DEDICATED_SERVER`，旧版 Forge（如 `1.12.2`）也会报 `Attempted to load class ... for invalid side SERVER`。若此类模组导致启动失败，横幅会在定位到对应的 `.jar` 时列出文件名。
-- **原因**：服务端 `mods` 文件夹中混入了仅客户端运行的模组（如小地图、界面美化、光影菜单或音效增强；AI 伙伴所需前置 `PlayerEngine` 的无害探测提示会被 MineDeck 自动放行）。若旧版 Forge 需要加载的模组主类标有 `@SideOnly(CLIENT)`，MineDeck 在转换客户端整包时会默认禁用该模组。
-- **处理方法**：停服后进入 **「模组」** 标签点击 **「停用」**（或在 `mods` 文件夹改名为 `.jar.disabled`）；玩家客户端保留该模组。
+- **原文线索**：`Attempted to load class ... for invalid dist DEDICATED_SERVER`，旧版 Forge（如 `1.12.2`）也会报 `Attempted to load class ... for invalid side SERVER`。Fabric 模组在入口加载客户端类而导致启动失败时，也归入此类。能定位到对应的 `.jar` 时，横幅会列出文件名。v3.5.2 及更早版本的横幅标题为「客户端模组放进了服务端」。
+- **原因**：模组加载了只有客户端才有的类。可能是两端都需要的模组在当前版本存在缺陷或版本不匹配，也可能是 `mods` 文件夹中混入了仅客户端运行的模组（如小地图、界面美化或光影菜单）。仅凭这条报错无法区分两者（AI 伙伴所需前置 `PlayerEngine` 的无害探测提示会被 MineDeck 自动放行）。若旧版 Forge 需要加载的模组主类标有 `@SideOnly(CLIENT)`，MineDeck 在转换客户端整包时会默认禁用该模组。
+- **处理方法**：
+  1. 停服后，将该模组更换为能在服务端运行的版本：更新到适合当前核心与游戏版本的新版，或退回之前可用的版本。
+  2. 在模组的发布页确认它只用于客户端以后，再进入 **「模组」** 标签点击 **「停用」**（或在 `mods` 文件夹改名为 `.jar.disabled`）；玩家客户端保留该模组。
+  3. 带方块、物品或作为其他模组前置的模组不要直接停用，否则世界中对应的内容会丢失。停用前先备份。
 
 ## 3. 装错加载器 {#wrong-loader}
 

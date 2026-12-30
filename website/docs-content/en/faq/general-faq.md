@@ -47,7 +47,7 @@ Two common causes prevent friends on the same LAN from joining a new server:
 
 ## Diagnosing Startup Failures with the Error Banner {#crash}
 
-Open the **「控制台」** (Console) tab and check the top **error banner** first. MineDeck includes offline diagnostic rules for 13 categories of startup and connection problems, detecting missing prerequisites, client-only mods in server `mods/`, wrong loaders, duplicate or incompatible mods, Mixin errors, busy ports, OOM, watchdog hangs, EULA prompts, client mod mismatches, and broken config/TOML files—see [Console Error Banner Index](../troubleshooting/error-banner-index.md). If an AI provider is configured, click **「让 AI 分析」** (Ask AI to Analyze) to review the data and confirm sending it, or open **「AI 助手」** (AI Assistant).
+Open the **「控制台」** (Console) tab and check the top **error banner** first. MineDeck includes offline diagnostic rules for 13 categories of startup and connection problems, detecting missing prerequisites, mods that use client classes on the server, wrong loaders, duplicate or incompatible mods, Mixin errors, busy ports, OOM, watchdog hangs, EULA prompts, client mod mismatches, and broken config/TOML files—see [Console Error Banner Index](../troubleshooting/error-banner-index.md). If an AI provider is configured, click **「让 AI 分析」** (Ask AI to Analyze) to review the data and confirm sending it, or open **「AI 助手」** (AI Assistant).
 
 ## AI Feature Billing and Confirmation Safeguards {#ai}
 

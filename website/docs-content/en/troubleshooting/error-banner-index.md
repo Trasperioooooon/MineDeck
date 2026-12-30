@@ -6,7 +6,7 @@ since: v3.0.0
 beta: false
 featured: true
 tags: ["Error Banner", "Console", "MissingDeps", "DEDICATED_SERVER", "BindException", "UnsupportedClassVersionError", "OutOfMemoryError", "MixinApplyError", "ParsingException", "EULA", "Port Busy", "Missing Prerequisites", "Wrong Java", "JVM Option"]
-updated: 2026-12-25
+updated: 2026-12-30
 aliases: []
 draft: false
 ---
@@ -25,7 +25,7 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
 | Banner title | Common English log keywords | Action entry |
 | --- | --- | --- |
 | 缺少前置模组 (Missing Prerequisite Mods) | `MISSING` / `Missing or unsupported mandatory dependencies` | Search the mod ID under **「添加」** (Add) in the server's **「模组」** (Mods) tab and add it to **「待装清单」** (Install List) |
-| 客户端模组放进了服务端 (Client-Only Mod on Server) | `Attempted to load class ... for invalid dist DEDICATED_SERVER` / `invalid side SERVER` | Server **「模组」** → **「停用」** (Disable) |
+| 模组在服务端用到了客户端的类 (Mod Uses Client Classes on the Server) | `Attempted to load class ... for invalid dist DEDICATED_SERVER` / `invalid side SERVER` | Update the mod or return to a version that worked. Use **「模组」** → **「停用」** (Disable) only after confirming it is client-only |
 | 装错加载器 (Wrong Loader) | `is a Fabric mod` / `Bukkit` / `Could not load '.jar'` / `plugin.yml` | Replace with matching loader and game version |
 | 重复模组 (Duplicate Mods) | `Found duplicate mods` / `present in multiple files` | Keep newest version; **「停用」** or **「删除」** older copy |
 | 模组之间声明不兼容 (Incompatible Mods) | `Incompatibilities between mods` / `is incompatible with` | Disable one conflicting mod |
@@ -50,11 +50,14 @@ When a server fails to launch, crashes, or kicks a player due to mismatched mods
   3. When nothing suitable is found, the page states the reason: the mod is client-only (not needed on the server, and the mod asking for it is usually client-only too), it has no build for this loader or Minecraft version, or it is not on Modrinth (download the `.jar` from CurseForge, SpigotMC, or similar and drag it into the install list). Replace mismatched versions with builds in the required range.
   4. Share newly installed server mods and prerequisites with joining friends too.
 
-## 2. Client-Only Mod on Server (`客户端模组放进了服务端`) {#client-only}
+## 2. Mod Uses Client Classes on the Server (`模组在服务端用到了客户端的类`) {#client-only}
 
-- **Clue**: `Attempted to load class ... for invalid dist DEDICATED_SERVER` or, on older Forge versions such as `1.12.2`, `Attempted to load class ... for invalid side SERVER`. If the mod prevents startup, the banner shows the `.jar` filename when MineDeck can identify it.
-- **Cause**: Client-only mods (minimaps, HUD, shaders, audio enhancers) were dropped into server `mods/` (MineDeck automatically ignores the harmless `PlayerEngine` server probe notice used by AI Companions). When converting a full client, MineDeck disables mods by default if older Forge must load a main class marked `@SideOnly(CLIENT)`.
-- **Fix**: Stop the server, open **「模组」** (Mods), and click **「停用」** (Disable, renames to `.jar.disabled`); players keep the mod on their clients.
+- **Clue**: `Attempted to load class ... for invalid dist DEDICATED_SERVER` or, on older Forge versions such as `1.12.2`, `Attempted to load class ... for invalid side SERVER`. Fabric mods whose entrypoints load client classes and stop startup are reported here too. The banner shows the `.jar` filename when MineDeck can identify it. In v3.5.2 and earlier, the banner title is `客户端模组放进了服务端` (Client-Only Mod on Server).
+- **Cause**: A mod loaded a class that exists only on the client. It may be a mod needed on both sides whose current version is faulty or mismatched, or a client-only mod (minimap, HUD, shader menu) dropped into server `mods/`. The error alone cannot tell the two apart (MineDeck automatically ignores the harmless `PlayerEngine` server probe notice used by AI Companions). When converting a full client, MineDeck disables mods by default if older Forge must load a main class marked `@SideOnly(CLIENT)`.
+- **Fix**:
+  1. Stop the server and switch to a version of the mod that runs on servers: update it to a build for your core and Minecraft version, or return to one that worked.
+  2. Once the mod’s download page confirms it is client-only, open **「模组」** (Mods) and click **「停用」** (Disable, renames to `.jar.disabled`). Players keep the mod on their clients.
+  3. Do not simply disable mods that add blocks or items, or that other mods depend on: the matching content in your world will be lost. Back up before disabling.
 
 ## 3. Wrong Loader (`装错加载器`) {#wrong-loader}
 
