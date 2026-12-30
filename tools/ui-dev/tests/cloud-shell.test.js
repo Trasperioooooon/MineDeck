@@ -114,6 +114,26 @@ const hostClose = (page, o) => page.evaluate(({ running = 0, quit = false }) => 
   if (window.__held[window.__held.length - 1] || (running > 0 && !quit)) window.__mdCloseAsk({ tray: true, running, quit });
   else window.__host.push("宿主直接退出");
 }, o);
+// 一种离开的办法最多试 times 次，返回第几次走成的，都没成是 0。
+// 像人一样：看到确认框以后过 300 毫秒才点「离开」，里面那一页在这段时间里报的失败来得及先到。
+// 一次没成（框被撤销收起了）就等框收干净再试下一次
+async function leaveWithin(t, page, times, start, done) {
+  const pressLeave = () => page.evaluate(() => document.querySelector('#dialogs .k-mask:not(.is-leave):not(.cs-deferred) [data-key="leave"]')?.click());
+  for (let n = 1; n <= times; n++) {
+    await start();
+    for (const t0 = Date.now(); Date.now() - t0 < 1500;) {
+      if (await done()) return n;
+      if (await boxOf(page)) {
+        await page.waitForTimeout(300);
+        await pressLeave(); // 框已经被收掉时，这一下什么都点不到
+      }
+      await page.waitForTimeout(25);
+    }
+    if (await done()) return n;
+    await waitBox(t, page, "");
+  }
+  return 0;
+}
 // 标题栏的 × 接到上面那一套：hostWinClose 投一条关窗消息，宿主随后处理
 const wireClose = (page, running) => page.evaluate(n => {
   window.hostWinClose = () => { window.__host.push("hostWinClose"); setTimeout(() => {
@@ -1060,7 +1080,7 @@ module.exports = {
       await entry().evaluate(kind => {
         window.__got = 0;
         addEventListener("message", () => { window.__got++; });
-        const say = on => parent.postMessage({ type: "minedeck:held", on, failed: false }, "*");
+        const say = on => parent.postMessage({ type: "minedeck:held", on }, "*");
         if (kind) say(true);
         if (kind === "一直报有") setInterval(() => say(true), 10);
         if (kind === "忽有忽无") { let on = true; setInterval(() => say(on = !on), 40); }
@@ -1103,12 +1123,37 @@ module.exports = {
       await page.waitForTimeout(150);
       t.eq([await pillName(page), await boxOf(page), await heldNow(page)], ["本机", "", false], `${how}：回到本机，没有别的框，告诉宿主没有了`);
     }
-    // 忽有忽无：报没有的那一下框就收掉、照用户要去的地方走
+    // 忽有忽无（旧版本不说结果，分不出传完还是失败）：头一次报没有时可能把人留下，之后不再替用户拿主意，再选一次离开一定切得走
     await page.evaluate(() => { window.__held.length = 0; });
     await enter("忽有忽无");
-    await pickFromMenu(page, "本机");
-    await t.until(() => overlayHidden(page), "忽有忽无：切得走", 3000);
+    const n = await leaveWithin(t, page, 2, () => pickFromMenu(page, "本机"), () => overlayHidden(page));
+    t.ok(n > 0, `忽有忽无：最多两次就切得走（第 ${n} 次）`);
     await waitBox(t, page, "");
+  },
+
+  "云服务器外壳：框里的页面反复报上传失败、马上又说在传，只撤销一次离开，再选一次一定切得走、关得掉、退得出": async t => {
+    const entry = page => page.frames().find(f => f !== page.mainFrame() && f.url().includes("/__test/cloud-entry"));
+    for (const way of ["切回本机", "关窗口", "从托盘退出"]) {
+      const page = await openWithPill(t);
+      await pickFromMenu(page, "东京 VPS");
+      await page.waitForSelector(".cs-iframe");
+      await t.until(() => !!entry(page), "里面的测试页出现");
+      await entry(page).waitForSelector("#cs-open-url");
+      // 远端的页面可信程度比本机的低：它一直这样报，也不能把用户困在这一页
+      await entry(page).evaluate(() => {
+        const say = m => parent.postMessage({ type: "minedeck:held", ...m }, "*");
+        say({ on: true });
+        setInterval(() => { say({ on: false, failed: true }); say({ on: true }); }, 100);
+      });
+      await t.until(() => page.evaluate(() => window.__held.includes(true)), "报到了宿主那边");
+      const quit = way === "从托盘退出";
+      const n = way === "切回本机"
+        ? await leaveWithin(t, page, 2, () => pickFromMenu(page, "本机"), () => overlayHidden(page))
+        : await leaveWithin(t, page, 2, () => hostClose(page, { running: 0, quit }),
+          async () => (await page.evaluate(() => window.__host)).some(x => x === "hostWinQuit" || x === "宿主直接退出"));
+      t.ok(n > 0, `${way}：最多两次就走得掉（第 ${n} 次）`);
+      await page.close();
+    }
   },
 
   ...Object.fromEntries(["本机", "云服务器"].map(where => [
