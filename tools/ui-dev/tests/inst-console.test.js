@@ -1221,6 +1221,19 @@ module.exports = {
     t.ok(!(await lanBtn.evaluate(el => el.classList.contains("is-busy"))), "灰着时点击不应进入下载中状态");
     t.eq(await lanPage.locator(".in-dg").count(), 1, "灰着时点击后横幅应保持显示");
   },
+  "控制台的过滤框：输入法组字时按 Esc 不清空，上屏以后按一次才清空": async t => {
+    await t.state({ stage4: { active: true } });
+    const page = await t.open(instUrl("生存服 · 朋友", "console"));
+    const qIn = page.locator(".in-cs .k-field-in");
+    await qIn.fill("玩家");
+    // 组字期间的按键带着 isComposing；有的浏览器在头尾两个按键上只有 keyCode 229。这时的 Esc 是取消候选字
+    for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+      await qIn.evaluate((el, o) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...o })), init);
+      t.eq(await qIn.inputValue(), "玩家", `组字时的 Esc 留给输入法（${Object.keys(init)[0]}）`);
+    }
+    await qIn.press("Escape");
+    t.eq(await qIn.inputValue(), "", "没有组字时按一次 Esc 清空");
+  },
 };
 
 // ---- 重新安装核心（B5-34）用例共用 ----

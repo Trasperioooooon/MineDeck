@@ -114,23 +114,30 @@ const hostClose = (page, o) => page.evaluate(({ running = 0, quit = false }) => 
   if (window.__held[window.__held.length - 1] || (running > 0 && !quit)) window.__mdCloseAsk({ tray: true, running, quit });
   else window.__host.push("宿主直接退出");
 }, o);
+// 切到东京，框里是仿真后端的测试页：它自己什么都不报，由用例替它发消息。返回那个 frame
+async function openEntry(t, page) {
+  await pickFromMenu(page, "东京 VPS");
+  let frame = null;
+  await t.until(() => !!(frame = page.frames().find(f => f !== page.mainFrame() && f.url().includes("/__test/cloud-entry"))), "里面的测试页出现");
+  await frame.waitForSelector("#cs-open-url");
+  return frame;
+}
+// 替框里那一页给外层发一条消息，字段同 core/host.js 的 reportHeld、watchUnsaved
+const postFromFrame = (frame, type, o) => frame.evaluate(m => parent.postMessage(m, "*"), { type: "minedeck:" + type, ...o });
+// 像人一样停一下再动手。按页面自己的时钟等：机器忙的时候，框里在这以前发出的消息也已经处理完
+const pause = (page, ms = 300) => page.evaluate(n => new Promise(r => setTimeout(r, n)), ms);
 // 一种离开的办法最多试 times 次，返回第几次走成的，都没成是 0。
-// 像人一样：看到确认框以后过 300 毫秒才点「离开」，里面那一页在这段时间里报的失败来得及先到。
-// 一次没成（框被撤销收起了）就等框收干净再试下一次
-async function leaveWithin(t, page, times, start, done) {
-  const pressLeave = () => page.evaluate(() => document.querySelector('#dialogs .k-mask:not(.is-leave):not(.cs-deferred) [data-key="leave"]')?.click());
+// 像人一样：看到确认框以后停 300 毫秒才点，里面那一页在这段时间里报的失败来得及先到。答了「离开」还要问服务器停不停的，同样停一下再点「停止服务器并退出」。
+// 框没了、人还在原处，就是这一次被撤销了，接着试下一次
+async function leaveWithin(page, times, start, done) {
+  const press = () => page.evaluate(() => document.querySelector('#dialogs .k-mask:not(.is-leave):not(.cs-deferred) :is([data-key="leave"], [data-key="quit"])')?.click());
   for (let n = 1; n <= times; n++) {
     await start();
-    for (const t0 = Date.now(); Date.now() - t0 < 1500;) {
-      if (await done()) return n;
-      if (await boxOf(page)) {
-        await page.waitForTimeout(300);
-        await pressLeave(); // 框已经被收掉时，这一下什么都点不到
-      }
-      await page.waitForTimeout(25);
+    for (const t0 = Date.now(); await boxOf(page) && Date.now() - t0 < 5000;) {
+      await pause(page);
+      await press(); // 框已经被收掉时，这一下什么都点不到
     }
     if (await done()) return n;
-    await waitBox(t, page, "");
   }
   return 0;
 }
@@ -1126,34 +1133,96 @@ module.exports = {
     // 忽有忽无（旧版本不说结果，分不出传完还是失败）：头一次报没有时可能把人留下，之后不再替用户拿主意，再选一次离开一定切得走
     await page.evaluate(() => { window.__held.length = 0; });
     await enter("忽有忽无");
-    const n = await leaveWithin(t, page, 2, () => pickFromMenu(page, "本机"), () => overlayHidden(page));
+    const n = await leaveWithin(page, 2, () => pickFromMenu(page, "本机"), () => overlayHidden(page));
     t.ok(n > 0, `忽有忽无：最多两次就切得走（第 ${n} 次）`);
     await waitBox(t, page, "");
   },
 
   "云服务器外壳：框里的页面反复报上传失败、马上又说在传，只撤销一次离开，再选一次一定切得走、关得掉、退得出": async t => {
-    const entry = page => page.frames().find(f => f !== page.mainFrame() && f.url().includes("/__test/cloud-entry"));
-    for (const way of ["切回本机", "关窗口", "从托盘退出"]) {
+    // 有服务器在运行时，答了「离开」还要问停服，那时框里照样在报
+    for (const [way, how] of [["切回本机"], ["关窗口", { running: 0 }], ["有服务器在运行时关窗口", { running: 1 }], ["从托盘退出", { quit: true }]]) {
       const page = await openWithPill(t);
-      await pickFromMenu(page, "东京 VPS");
-      await page.waitForSelector(".cs-iframe");
-      await t.until(() => !!entry(page), "里面的测试页出现");
-      await entry(page).waitForSelector("#cs-open-url");
-      // 远端的页面可信程度比本机的低：它一直这样报，也不能把用户困在这一页
-      await entry(page).evaluate(() => {
+      const frame = await openEntry(t, page);
+      // 远端的页面可信程度比本机的低：它一直这样报，也不能把用户困在这一页。
+      // 只在外层开着确认框时报：平时也报的话，选离开的那一刻可能正好轮到「没在传」，不问就走了，量不到撤销
+      await frame.evaluate(() => {
         const say = m => parent.postMessage({ type: "minedeck:held", ...m }, "*");
         say({ on: true });
-        setInterval(() => { say({ on: false, failed: true }); say({ on: true }); }, 100);
+        setInterval(() => {
+          if (!parent.document.querySelector("#dialogs .k-mask:not(.is-leave)")) return;
+          say({ on: false, failed: true });
+          say({ on: true });
+        }, 100);
       });
-      await t.until(() => page.evaluate(() => window.__held.includes(true)), "报到了宿主那边");
-      const quit = way === "从托盘退出";
-      const n = way === "切回本机"
-        ? await leaveWithin(t, page, 2, () => pickFromMenu(page, "本机"), () => overlayHidden(page))
-        : await leaveWithin(t, page, 2, () => hostClose(page, { running: 0, quit }),
-          async () => (await page.evaluate(() => window.__host)).some(x => x === "hostWinQuit" || x === "宿主直接退出"));
-      t.ok(n > 0, `${way}：最多两次就走得掉（第 ${n} 次）`);
+      await t.until(() => heldNow(page), "报到了宿主那边");
+      const n = await leaveWithin(page, 2, () => how ? hostClose(page, how) : pickFromMenu(page, "本机"),
+        () => how ? page.evaluate(() => window.__host.some(x => x === "hostWinQuit" || x === "宿主直接退出")) : overlayHidden(page));
+      t.eq(n, 2, `${way}：头一次被撤销，第二次走得掉`);
       await page.close();
     }
+  },
+
+  "云服务器外壳：已经撤销过一次离开，上传确认框开着时又报失败：框里接着发消息、用户又选了别处都不收确认框，点了「离开」才走；框没了才自己收掉": async t => {
+    t.allowStatus(404); // 最后切回本机时照例告诉后端离开那一台，它已经被删了
+    const page = await openWithPill(t);
+    const look = async () => [await pillName(page), await boxOf(page), await page.locator("#dialogs .k-mask:not(.is-leave)").count()];
+    const lost = { on: false, failed: true }, mute = { on: false }; // 说了没传成的；旧版本不说结果的
+    // 头一次撤销这次离开，第二次确认框留着
+    const failTwice = async end => {
+      const frame = await openEntry(t, page);
+      for (const [what, want] of [["头一次：撤销这次离开", ["东京 VPS", "", 0]], ["第二次：确认框留着", ["东京 VPS", "文件正在上传", 1]]]) {
+        await postFromFrame(frame, "held", { on: true });
+        await t.until(() => heldNow(page), "在传");
+        await pickFromMenu(page, "本机");
+        await waitBox(t, page, "文件正在上传");
+        await postFromFrame(frame, "held", end);
+        await pause(page);
+        t.eq(await look(), want, what);
+      }
+      return frame;
+    };
+    for (const [what, end, next, to] of [
+      ["同步没保存的项数", lost, frame => postFromFrame(frame, "unsaved", { count: 0 }), "本机"],
+      ["又报一次没在传", mute, frame => postFromFrame(frame, "held", mute), "本机"],
+      ["用户又选了另一台", lost, () => pickFromMenu(page, "杭州 VPS"), "杭州 VPS"],
+    ]) {
+      await next(await failTwice(end));
+      await pause(page);
+      t.eq(await look(), ["东京 VPS", "文件正在上传", 1], `${what}：还是那一个确认框，没有离开`);
+      await pressBox(page, "leave");
+      await t.until(async () => (await pillName(page)) === to, `${what}：点了离开才走`);
+    }
+    await failTwice(lost);
+    await t.state({ cloudServers: SERVERS.filter(s => s.id !== TOKYO) });
+    await page.evaluate(async () => { const { appInfo } = await import("./js/core/data.js"); appInfo.set({ ...appInfo.value, touched: 1 }); }); // 程序信息变了，列表跟着重取
+    await t.until(() => overlayHidden(page), "这台被删了：回到本机");
+    await waitBox(t, page, "");
+  },
+
+  "云服务器外壳：已经撤销过一次离开，问没保存的修改时上传又失败：选了「不保存」仍接着问上传；留下以后再离开，不再提上一次的失败": async t => {
+    const page = await openWithPill(t);
+    const frame = await openEntry(t, page);
+    const look = async () => [await pillName(page), await boxOf(page)];
+    const leave = async () => { await pickFromMenu(page, "本机"); await waitBox(t, page, "有未保存的修改"); };
+    await postFromFrame(frame, "unsaved", { count: 1 });
+    for (const [what, want] of [["头一次报失败：撤销这次离开", ["东京 VPS", ""]], ["第二次报失败：确认框留着", ["东京 VPS", "有未保存的修改"]]]) {
+      await postFromFrame(frame, "held", { on: true });
+      await pause(page);
+      await leave();
+      await postFromFrame(frame, "held", { on: false, failed: true });
+      await pause(page);
+      t.eq(await look(), want, what);
+    }
+    await pressBox(page, "discard");
+    await waitBox(t, page, "文件正在上传");
+    await pause(page);
+    t.eq(await look(), ["东京 VPS", "文件正在上传"], "接着问上传，没有直接离开");
+    await pressBox(page, "stay");
+    await waitBox(t, page, "");
+    t.eq(await pillName(page), "东京 VPS", "留在原处");
+    await leave();
+    await pressBox(page, "discard");
+    await t.until(() => overlayHidden(page), "已经没有在传的：只问没保存的修改就切走");
   },
 
   ...Object.fromEntries(["本机", "云服务器"].map(where => [
@@ -1402,6 +1471,28 @@ module.exports = {
         t.eq([await page.evaluate(() => !!window.__same), await pillName(page)], [false, "本机"], "整窗刷新回到本机");
       }
     }
+  },
+
+  "云服务器外壳：框里发来的刷新请求不要求在用户操作期间，几秒没有操作以后照样由外层处理": async t => {
+    const page = await openWithPill(t, "#/", FAR_TOKEN);
+    const far = await t.startAnother();
+    const frame = await openRemoteFiles(t, page, "东京 VPS", far);
+    await editDraft(frame); // 焦点留在框里的编辑框
+    // 请求到达外层的那一刻，记下浏览器是否还把它算在「用户操作期间」
+    await page.evaluate(() => addEventListener("message", e => {
+      if (e.data && e.data.type === "minedeck:refresh") window.__actAtRefresh = navigator.userActivation ? navigator.userActivation.isActive : null;
+    }));
+    // 浏览器只在操作后的几秒内算「用户操作期间」，测试工具执行脚本也会算一次操作：
+    // 让框里的页面自己过 6 秒再发请求，这期间测试不碰页面
+    await frame.evaluate(() => { setTimeout(() => parent.postMessage({ type: "minedeck:refresh" }, "*"), 6000); });
+    await new Promise(r => setTimeout(r, 6600));
+    const act = await page.evaluate(() => window.__actAtRefresh);
+    if (process.env.PW_ENGINE !== "webkit") t.eq(act, false, "请求到达时已经不在用户操作期间");
+    await waitBox(t, page, "有未保存的修改");
+    t.eq(await boxOf(frame), "", "只在外层询问");
+    await pressBox(page, "cancel");
+    await waitBox(t, page, "");
+    t.eq(await frame.inputValue(".px-ed"), DRAFT, "取消保留修改");
   },
 
   "云服务器外壳：里面正在上传时在外层按刷新键先问：继续上传不刷新，离开才刷新；里面没在传的照常刷新": async t => {

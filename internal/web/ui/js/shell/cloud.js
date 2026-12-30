@@ -117,7 +117,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
   let dialogWatch = null;    // 看着云服务器时盯着本机新弹的对话框
   let frameHeld = false;     // 框里那一页说它有离开就会中断的事（正在上传）
   let frameUnsaved = 0;      // 框里那一页说它有几项没保存的修改
-  let asked = null;          // 正在问能不能离开框里那一页：{ p, watch, box: 正开着的框, recheck }，见 askFrame
+  let asked = null;          // 正在问能不能离开框里那一页：{ p, watch, box: 正开着的框, recheck, failed: 问着时上传失败、又没有撤销离开 }，见 askFrame
   let passed = false;        // 这一次关窗、刷新里已经答过离开框里那一页
   let revoked = false;       // 这个框已经凭上传失败撤销过一次离开。去留不能由远端的页面决定：同一个框只认一次，之后只是不自动放行，确认框留着由用户选
   let goSeq = 0;             // 用户要去别处的序号（问着时又选了别的，最后一次算数）
@@ -377,6 +377,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
 
   // 收起框：先清掉 src 再移除，免得后台还在跑
   function removeFrame() {
+    if (asked) asked.failed = false; // 框没了，失败过的上传不用再等用户答，下一行照常放行
     frameSays({ held: false, unsaved: 0 }); // 里面的跟着没了；问着的时候框没了（自动重连换了新的框、这台被删了）也在这里放行
     if (frameEl) frameEl.hidden = true;
     if (!iframe) return;
@@ -414,9 +415,10 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
    * 同时只问一次，正问着时再来的拿到同一个结果。答了离开也不去动里面，框拿掉它们就没了。onAsk 同 router.confirmLeave。
    */
   function askFrame({ onAsk } = {}) {
-    if (!held()) return Promise.resolve(true);
+    // 正问着的一律等那一次答完：问的时候上传失败、已经没有在传的了，也不能越过还开着的确认框
+    if (!asked && !held()) return Promise.resolve(true);
     if (!asked) {
-      const turn = asked = { p: null, watch: new Set(), box: null, recheck: null };
+      const turn = asked = { p: null, watch: new Set(), box: null, recheck: null, failed: false };
       turn.p = askInTurn(turn).finally(() => { asked = null; });
     }
     if (onAsk) {
@@ -435,8 +437,10 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
       const box = turn.box = open(over.signal);
       turn.recheck = (failed, veto) => {
         // 问修改或问上传期间上传失败：这个框头一次这样报时留在原处，之后只是不自动放行，确认框留着由用户选。
+        // 失败和传完都会让 frameHeld 变假，失败另记在 turn.failed 上：这一轮里框再发什么都不当作传完，还没问到的上传照样问。
         // 传完、存好或框已移除才自动放行。
-        if (failed) { if (veto) over.abort(leave === "discard" ? "cancel" : "stay"); }
+        if (failed && veto) over.abort(leave === "discard" ? "cancel" : "stay");
+        else if (failed) turn.failed = true;
         else if (!still()) over.abort(leave);
       };
       markWindowDialog(box); // 不标的话会被当成本机的对话框，看着云服务器时藏起来（deferDialog）
@@ -444,7 +448,7 @@ export function mountCloudShell({ pages, needsWelcome, onHeld } = {}) {
       try { return (await box) === leave; } finally { turn.box = null; }
     };
     return await one(() => frameUnsaved > 0, over => askLeave({ count: frameUnsaved, where: s ? s.name : "云服务器", over }), "discard")
-      && one(() => frameHeld, over => askLeaveUpload({ over }), "leave");
+      && one(() => frameHeld || turn.failed, over => askLeaveUpload({ over }), "leave");
   }
 
   // 用户要离开框里那一页（切回本机、换一台、去设置）：问过、能走才去。问着的时候又选了别的，答了离开就去最后选的那一个，答了留下都作废
