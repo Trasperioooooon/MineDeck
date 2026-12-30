@@ -33,10 +33,7 @@ func readSmallFiles(dir string, names []string, stat func(string) (fs.FileInfo, 
 		if err != nil {
 			return nil, fmt.Errorf("读不了 %s：%w", name, err)
 		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s 不是普通文件", name)
-		}
-		if info.Size() > 4<<20 {
+		if info.IsDir() || info.Size() > 4<<20 {
 			return nil, fmt.Errorf("文件夹里的 %s 不是正常的文件（是个文件夹，或者大得反常）", name)
 		}
 		body, err := os.ReadFile(path)
@@ -50,6 +47,29 @@ func readSmallFiles(dir string, names []string, stat func(string) (fs.FileInfo, 
 		saved = append(saved, smallFile{path, body, perm, true})
 	}
 	return saved, nil
+}
+
+// 换构建的快照和恢复使用相同的检查，避免向链接目标写入。
+func statBuildScript(path string) (fs.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	return checkBuildScript(path, info, os.Stat)
+}
+
+func checkBuildScript(path string, info fs.FileInfo, stat func(string) (fs.FileInfo, error)) (fs.FileInfo, error) {
+	if info.Mode().IsRegular() {
+		return info, nil
+	}
+	// Windows 上云同步文件和目录联接都可能只带 ModeIrregular。跟随联接后才看得出是文件夹。
+	// 复查失败也要拒绝，否则失效的联接会被当成原先不存在的脚本。
+	if info.Mode().Type() == fs.ModeIrregular {
+		if followed, err := stat(path); err == nil && !followed.IsDir() {
+			return followed, nil
+		}
+	}
+	return nil, fmt.Errorf("%s 不是普通文件", filepath.Base(path))
 }
 
 // 安装器有可能重建只读文件。判断用户是否保护了脚本时使用运行安装器前的权限。
@@ -86,7 +106,7 @@ func restoreBuildScripts(scripts []smallFile) error {
 
 // 只恢复安装器可能写过的普通文件。不递归删除同名文件夹，也不向链接目标写入。
 func (s smallFile) restoreScript() error {
-	info, err := os.Lstat(s.path)
+	info, err := statBuildScript(s.path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if !s.existed {
@@ -94,8 +114,6 @@ func (s smallFile) restoreScript() error {
 		}
 	case err != nil:
 		return err
-	case !info.Mode().IsRegular():
-		return fmt.Errorf("%s 不是普通文件", filepath.Base(s.path))
 	case !s.existed:
 		return os.Remove(s.path)
 	case info.Size() == int64(len(s.data)) && info.Mode().Perm() == s.perm:

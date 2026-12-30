@@ -831,13 +831,14 @@ func (m *Manager) unmarkPacking(name string) {
 	delete(m.packing, name)
 }
 
-// SettingsSaveResult 保存或预览运行参数的结果：给出补齐 log4shell 防护后的实际参数、完整启动参数，以及有非官方同名日志配置时的说明（A28，A25 保存参数校验）。
+// SettingsSaveResult 给出保存或预览后的实际参数和提示。脚本警告单列，Note 保留完整内容供旧界面显示。
 type SettingsSaveResult struct {
-	XmxMB      int      `json:"xmxMb"`
-	XmsMB      int      `json:"xmsMb"`
-	ExtraJVM   []string `json:"extraJvm"`
-	LaunchArgs []string `json:"launchArgs"`
-	Note       string   `json:"note,omitempty"`
+	XmxMB         int      `json:"xmxMb"`
+	XmsMB         int      `json:"xmsMb"`
+	ExtraJVM      []string `json:"extraJvm"`
+	LaunchArgs    []string `json:"launchArgs"`
+	Note          string   `json:"note,omitempty"`
+	ScriptWarning string   `json:"scriptWarning,omitempty"`
 }
 
 // computeSettingsUpdate 按同一套规则校验并算出更新后的运行参数（PreviewSettings 与 UpdateSettingsWithResult 共用，A28）。
@@ -977,6 +978,7 @@ func (m *Manager) UpdateSettingsWithResultRestrictedWithJavaAgent(name string, x
 		if warning == "" {
 			return SettingsSaveResult{}, withReadOnlyFSSandboxDetail(err)
 		}
+		res.ScriptWarning = warning
 		res.Note = strings.TrimSpace(res.Note + "\n" + warning)
 		if i.Console != nil {
 			i.Console.Append("[MineDeck] " + warning + "（" + err.Error() + "）")

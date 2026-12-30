@@ -3,6 +3,14 @@
 
 const jvmUrl = name => `#/inst/${encodeURIComponent(name)}/settings/jvm`;
 
+async function checkScriptAlert(t, page) {
+  const warning = page.locator('.k-toast:has-text("未能写入启动脚本")');
+  t.eq(await warning.count(), 1, "脚本警告只显示一次");
+  t.eq(await warning.getAttribute("role"), "alert", "脚本失败应发出警告");
+  t.ok(await warning.evaluate(el => el.classList.contains("is-err")), "脚本失败不用成功图标");
+  t.eq(await warning.locator("button").count(), 0, "警告不带详情键");
+}
+
 async function taskScriptWarning(t, kind, withArgs = false) {
   await t.state({ stage4: { active: true } });
   const page = await t.open(jvmUrl("机械动力整合包"));
@@ -22,6 +30,7 @@ async function taskScriptWarning(t, kind, withArgs = false) {
       const response = await route.fetch();
       const body = await response.json();
       body.data.note = argsNote + "\n" + note;
+      body.data.scriptWarning = note;
       await route.fulfill({ response, json: body });
     });
     await page.fill(".st-jadd input", "-XX:+UseStringDeduplication");
@@ -38,7 +47,11 @@ async function taskScriptWarning(t, kind, withArgs = false) {
   await t.until(async () => !(await page.locator(".st-jv .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "完成后不再保留为草稿");
   const messages = await page.textContent("#toasts");
   t.eq(messages.split(note).length - 1, 1, "同一脚本警告只显示一次");
-  if (withArgs) t.ok(messages.includes(argsNote), "不同的参数提示也应保留");
+  await checkScriptAlert(t, page);
+  if (withArgs) {
+    t.ok(messages.includes(argsNote), "不同的参数提示也应保留");
+    t.eq(await page.locator('.k-toast[role="status"]').filter({ hasText: argsNote }).count(), 1, "参数说明使用普通提示");
+  }
 }
 
 module.exports = {
@@ -57,6 +70,7 @@ module.exports = {
         const body = await response.json();
         writes.push(endpoint);
         body.data = { ...body.data, note: "未能写入启动脚本 run.sh，请先通过 MineDeck 启动服务器" };
+        if (endpoint === "settings") body.data.scriptWarning = body.data.note;
         await route.fulfill({ response, json: body });
       });
     }
@@ -67,6 +81,7 @@ module.exports = {
     await t.until(async () => !(await page.locator(".st-jv .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "两项均已保存");
     t.eq(writes, ["settings", "java"], "脚本警告不阻断后续的 Java 设置");
     t.eq(await page.locator('.k-toast-msg:has-text("未能写入启动脚本")').count(), 1, "相同脚本警告只显示一次");
+    await checkScriptAlert(t, page);
     t.eq(t.mock.state.lastJava.major, 21, "新 Java 已保存");
   },
 
@@ -84,6 +99,7 @@ module.exports = {
     await page.click(".k-sbar-save");
     await t.until(async () => (await page.textContent("body")).includes("未能写入启动脚本"), "应显示脚本警告");
     await t.until(async () => !(await page.locator(".st-jv .k-sbar").evaluate(el => el.classList.contains("is-dirty"))), "已生效的配置不应保留为草稿");
+    await checkScriptAlert(t, page);
     t.ok((await page.textContent(".st-java")).includes("21"), "应显示已保存的版本");
   },
 

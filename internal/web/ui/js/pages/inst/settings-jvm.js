@@ -1143,16 +1143,10 @@ export async function mount(ctx, shell) {
     const savedNames = [];
     // 同次保存的内存、Java 和构建可能遇到同一份只读脚本。
     const shown = new Set();
-    const showNote = note => {
-      // 参数提示和脚本警告可能合在一条响应里。只去掉已显示的行，保留其余提示的顺序。
-      if (typeof note !== "string") return;
-      const fresh = [];
-      for (const line of note.split(/\r?\n/)) {
-        if (!line || shown.has(line)) continue;
-        shown.add(line);
-        fresh.push(line);
-      }
-      if (fresh.length) toast(fresh.join("\n"));
+    const showScriptWarning = warning => {
+      if (typeof warning !== "string" || !warning || shown.has(warning)) return;
+      shown.add(warning);
+      toast(warning, { warn: true });
     };
     let curStepName = "";
     try {
@@ -1167,7 +1161,12 @@ export async function mount(ctx, shell) {
         if (res && typeof res === "object") {
           if (Number(res.xmxMb) > 0) base.xmx = Number(res.xmxMb);
           if ("extraJvm" in res) base.args = Array.isArray(res.extraJvm) ? res.extraJvm : []; // 一条都没有时后端回的是 null
-          showNote(res.note);
+          // note 为旧界面保留完整提示。单独显示脚本警告，其余参数说明沿用普通提示。
+          if (typeof res.note === "string") {
+            const note = res.note.split(/\r?\n/).filter(line => line && line !== res.scriptWarning).join("\n");
+            if (note) toast(note);
+          }
+          showScriptWarning(res.scriptWarning);
         }
         if (cur.xmx === want.xmx) cur.xmx = base.xmx;
         if (argsEqual(curArgs(), want.args) && !argsEqual(want.args, base.args)) {
@@ -1189,13 +1188,13 @@ export async function mount(ctx, shell) {
           const payload = { major: sel.major };
           if (sel.path && !sel.download) payload.path = sel.path;
           const res = await ctx.api.put(`/api/instances/${encName}/java`, payload);
-          showNote(res?.note);
+          showScriptWarning(res?.note);
           if (res && res.taskId) {
             javaBusyPhase = "dl";
             javaBusyMajor = sel.major;
             paintJava();
             try {
-              showNote(scriptWarning(await pollTask(res.taskId)));
+              showScriptWarning(scriptWarning(await pollTask(res.taskId)));
             } finally {
               javaBusyPhase = "";
               javaBusyMajor = 0;
@@ -1215,7 +1214,7 @@ export async function mount(ctx, shell) {
       if (f.build) {
         curStepName = "核心构建";
         const res = await ctx.api.put(`/api/instances/${encName}/build`, { build: want.build });
-        if (res && res.taskId) showNote(scriptWarning(await pollTask(res.taskId)));
+        if (res && res.taskId) showScriptWarning(scriptWarning(await pollTask(res.taskId)));
         base.build = want.build;
         paintBuild();
         savedNames.push("核心构建");

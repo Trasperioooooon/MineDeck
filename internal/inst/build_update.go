@@ -209,7 +209,7 @@ func (m *Manager) runSwitchBuild(parent context.Context, t *tasks.Task, i *Insta
 	var scripts []smallFile
 	beforeInstaller := func() error {
 		var e error
-		scripts, e = readSmallFiles(dir, []string{"run.sh", "run.bat", "user_jvm_args.txt"}, os.Lstat)
+		scripts, e = readSmallFiles(dir, []string{"run.sh", "run.bat", "user_jvm_args.txt"}, statBuildScript)
 		return e
 	}
 	defer func() {
