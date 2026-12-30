@@ -22,14 +22,18 @@ type ParsedClass struct {
 	MemberRefs               []string // Owner + "." + Name from Fieldref/Methodref/InterfaceMethodref
 	Utf8Refs                 []string // Descriptor/class-like Utf8 strings
 	ModAnnotationID          string
-	legacyModID              string // 旧版 Forge 的 @Mod 用 modid，不参与新版入口引用的推断
-	legacyClientSideOnly     bool   // @Mod(clientSideOnly=true) 由 Forge 在专用服务端主动跳过
+	legacyModID              string   // 旧版 Forge 的 @Mod 用 modid，不参与新版入口引用的推断
+	legacyClientSideOnly     bool     // @Mod(clientSideOnly=true) 由 Forge 在专用服务端主动跳过
+	legacySubscriber         bool     // 当前成员有旧版 Forge 的 @SubscribeEvent 注解
+	legacyHandlers           []string // 非客户端专用的旧版事件监听方法的描述符
+	legacySidedProxy         bool     // 字段上的 @SidedProxy，注解类型不一定出现在 CONSTANT_Class 中
+	clientField              bool     // 未标为客户端专用的字段引用了客户端类型
 	sideOnlyClient           bool
 	OnlyInClient             bool
 	EnvironmentClient        bool
 	EventBusSubscriberClient bool
 	EventBusSubscriberCommon bool
-	MemberClientAnnotated    bool // At least one method/field has @OnlyIn(Dist.CLIENT) or @Environment(EnvType.CLIENT)
+	MemberClientAnnotated    bool // 至少一个方法或字段只在客户端加载
 	HasMixinAnnotation       bool
 	MixinTargets             []string // Internal class names targeted by @Mixin
 	HasJeiPlugin             bool
@@ -266,11 +270,11 @@ func ParseClass(data []byte) (ParsedClass, error) {
 	}
 
 	// Parse field annotations (best-effort; stop gracefully if truncated).
-	if err := parseMembers(&r, &pc, false); err != nil {
+	if err := parseMembers(&r, &pc); err != nil {
 		return pc, nil
 	}
 	// Parse method annotations.
-	if err := parseMembers(&r, &pc, false); err != nil {
+	if err := parseMembers(&r, &pc); err != nil {
 		return pc, nil
 	}
 	// Parse class-level attributes (RuntimeVisibleAnnotations / RuntimeInvisibleAnnotations).
@@ -278,17 +282,35 @@ func ParseClass(data []byte) (ParsedClass, error) {
 	return pc, nil
 }
 
-func parseMembers(r *classReader, pc *ParsedClass, isClass bool) error {
+func parseMembers(r *classReader, pc *ParsedClass) error {
 	count, err := r.u2()
 	if err != nil {
 		return err
 	}
 	for i := 0; i < int(count); i++ {
-		if err := r.skip(6); err != nil { // access_flags(2) + name_index(2) + descriptor_index(2)
+		if err := r.skip(4); err != nil { // access_flags(2) + name_index(2)
 			return err
 		}
-		if err := parseAttributes(r, pc, isClass); err != nil {
+		descriptor, err := r.u2()
+		if err != nil {
 			return err
+		}
+		// 同类里可以同时有通用监听器和只在客户端加载的渲染方法。
+		// 合并同一成员的可见、不可见注解后再判断，避免受注解顺序影响。
+		var member ParsedClass
+		if err := parseAttributes(r, &member, false); err != nil {
+			return err
+		}
+		if member.legacySidedProxy {
+			pc.legacySidedProxy = true
+		}
+		if member.MemberClientAnnotated {
+			pc.MemberClientAnnotated = true
+		} else if member.legacySubscriber {
+			pc.legacyHandlers = append(pc.legacyHandlers, r.utf8At(descriptor))
+		} else if typ, ok := strings.CutPrefix(r.utf8At(descriptor), "L"); ok && IsHardClientPackage(typ) {
+			// 方法描述符以左括号开头，不会把参数和返回类型当作字段。
+			pc.clientField = true
 		}
 	}
 	return nil
@@ -451,10 +473,18 @@ func readElementValue(r *classReader, depth int) ([]string, error) {
 
 func applyAnnotation(pc *ParsedClass, ann parsedAnnotation, isClass bool) {
 	switch ann.typeDesc {
+	case "Lcpw/mods/fml/common/SidedProxy;", "Lnet/minecraftforge/fml/common/SidedProxy;":
+		pc.legacySidedProxy = !isClass
+	case "Lcpw/mods/fml/common/eventhandler/SubscribeEvent;", "Lnet/minecraftforge/fml/common/eventhandler/SubscribeEvent;":
+		pc.legacySubscriber = !isClass
 	case "Lnet/minecraftforge/fml/relauncher/SideOnly;", "Lcpw/mods/fml/relauncher/SideOnly;":
 		side := strings.TrimSuffix(ann.typeDesc, "Only;") + ";.CLIENT"
-		if isClass && slices.Contains(ann.values["value"], side) {
-			pc.sideOnlyClient = true
+		if slices.Contains(ann.values["value"], side) {
+			if isClass {
+				pc.sideOnlyClient = true
+			} else {
+				pc.MemberClientAnnotated = true
+			}
 		}
 	case "Lnet/minecraftforge/api/distmarker/OnlyIn;", "Lnet/neoforged/api/distmarker/OnlyIn;":
 		for _, v := range ann.values["value"] {
@@ -484,7 +514,7 @@ func applyAnnotation(pc *ParsedClass, ann parsedAnnotation, isClass bool) {
 				if strings.HasSuffix(v, ".CLIENT") {
 					hasClient = true
 				}
-				if strings.HasSuffix(v, ".DEDICATED_SERVER") {
+				if strings.HasSuffix(v, ".DEDICATED_SERVER") || v == "Lnet/minecraftforge/fml/relauncher/Side;.SERVER" {
 					hasServer = true
 				}
 			}
