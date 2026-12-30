@@ -38,7 +38,7 @@ commit、push、合并 PR 由主会话自行决定，被派来的 worker 不做�
 
 ## 代码在哪
 
-每个包的职责见[代码地图](docs/设计与参考/代码地图.md)，各平台的构建、CI 和实测情况见[平台状态](docs/设计与参考/平台状态.md)，文档怎么找见 [docs/README.md](docs/README.md)。
+每个包的职责见[代码地图](docs/设计与参考/代码地图.md)，各平台的构建、CI 和实测情况见[平台状态](docs/设计与参考/平台状态.md)，文档怎么找见 [docs/README.md](docs/README.md)。新增、删除或拆分包时，同步改下面的分组表和代码地图，再照代码地图第五节核对。
 
 | 位置 | 内容 |
 |---|---|
@@ -66,7 +66,7 @@ commit、push、合并 PR 由主会话自行决定，被派来的 worker 不做�
 
 ### 按平台找代码
 
-- 平台相关的实现按文件名后缀分开：`_windows.go`、`_darwin.go`、`_linux.go`、`_unix.go`（非 Windows），其余平台的替身是 `_other.go`。集中在 `cmd/minedeck/` 和上表「系统集成」一组，各后缀分布在哪些包见代码地图第三节。
+- 平台相关的实现按文件名后缀分开：`_windows.go`、`_darwin.go`、`_linux.go`、`_unix.go`（非 Windows），其余平台的实现是 `_other.go`。`cmd/minedeck/` 里最多，其余分散在 `internal/` 的二十多个包里，各后缀分布在哪些包见代码地图第三节。
 - Mac 原生代码（Objective-C 的 `.m`、`.h` 文件）在 `internal/machost/`（窗口宿主）和 `internal/music/`（声音采集）。
 - 手机端：`mobile/` 是 Flutter 工程，`mobile/lib/` 是界面，`mobile/android/`、`mobile/ios/` 是原生工程，`mobile/native/` 是 Go 的 FFI 入口；`internal/mobile/` 是它调用的 Go 部分。
 
