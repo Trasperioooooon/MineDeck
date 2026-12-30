@@ -140,6 +140,8 @@ type Instance struct {
 	userStop  bool   // 本次退出是否用户主动触发（区分崩溃）
 	startedAt time.Time
 	runID     atomic.Uint64 // 最近一次起的进程的编号，见 RunID；不取 procMu 就能读
+	// worldChanges 被占过几次位（换地图、换回、还原备份、换构建、重新安装……），见 WorldChanges
+	worldChanges atomic.Uint64
 	// worldLoading 这次启动已经开始加载存档（控制台出现了 Preparing level 那一行），见 StartStep；每次 Start 清掉
 	worldLoading    bool
 	crashCount      int

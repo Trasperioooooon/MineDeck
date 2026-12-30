@@ -1373,7 +1373,7 @@ func (c *cat) setProps(ctx context.Context, caller ops.Caller, i *inst.Instance,
 		// 服务器开着时保存的要等重启才生效，记下来：服务器改写这份文件以后靠这份记录写回去（props_keep.go）。
 		// 存成了才记，并且还在文件的锁里。是哪一次运行也在这时才取：等这把锁可能等很久（补装文件时一直占着），
 		// 这期间服务器启动了的话，这次保存它没有读到，要算在新的这一次运行名下
-		c.rememberProps(i.Name, i.RunID(), pairs)
+		c.rememberProps(i.Name, keptKeyOf(i), pairs)
 	})
 	if err != nil && ops.CodeOf(err) == 500 {
 		return ops.Wrap(500, err)

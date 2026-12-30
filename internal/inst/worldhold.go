@@ -146,6 +146,7 @@ func (m *Manager) beginWorldChangeInstance(i *Instance, why string, recovery boo
 		m.worldHold = map[string]string{}
 	}
 	m.worldHold[name] = why
+	i.worldChanges.Add(1)
 	var once sync.Once
 	return func() {
 		once.Do(func() {

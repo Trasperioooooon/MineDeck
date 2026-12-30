@@ -27,11 +27,23 @@ import (
 // 写回的时刻还没到进程就退出了，照样写回；连下一次启动都赶在前面的，起进程以前补上（restorePendingProps）。
 // 两种情形下，新进程读到的都是保存过的值。
 //
+// 记录只在同一次运行里、并且服务器没有被占过位时作数（keptKey）：换了一次运行，记下的已经随重启生效；
+// 换地图、换回、还原备份这些事会占位，换地图还会有意改掉 server.properties 里的几项，之后再拿早先记下的值去盖是错的。
+//
 // 不经 MineDeck 改的（直接编辑文件）不在记录里，保不住。
+
+// keptKey 一份记录是为哪一段时间记的。两项有一项变了，记录作废。
+type keptKey struct {
+	run   uint64 // 哪一次运行（inst.Instance.RunID）
+	world uint64 // 服务器被占过几次位（inst.Instance.WorldChanges）
+}
+
+// keptKeyOf 这台服务器现在处在哪一段时间。两项都不取锁，可以在文件的锁里读。
+func keptKeyOf(i *inst.Instance) keptKey { return keptKey{run: i.RunID(), world: i.WorldChanges()} }
 
 // keptProps 一台服务器这一次运行开始以来保存过的项：进程在的时候保存的，和它退出以后、下一次启动以前保存的。
 type keptProps struct {
-	run   uint64 // 哪一次运行（inst.Instance.RunID）。换了一次运行，上一次记的已经随重启生效，作废
+	key   keptKey
 	pairs map[string]string
 }
 
@@ -61,23 +73,23 @@ var propsRestoreRetry = time.Second
 
 const propsRestoreTries = 3
 
-// rememberProps 记下名为 name 的服务器刚写进 server.properties 的项。run 是它最近一次起的进程的编号。
+// rememberProps 记下名为 name 的服务器刚写进 server.properties 的项。key 是它现在处在哪一段时间（keptKeyOf）。
 // 在存盘成功以后、文件的锁放开以前调用（inst.UpdatePropsSavedContext 的 saved）：没存成的不记；
 // 写回那一步（restoreKeptProps）也在同一把锁里读这份记录，两边的先后不会错。
-// run 也要在这时取，不能在等锁以前取：等锁期间服务器可能已经启动。
+// key 也要在这时取，不能在等锁以前取：等锁期间服务器可能已经启动。
 //
 // 服务器停着时保存的也记，记在刚结束的那一次运行名下：服务器说完那句话就退出时，写回在退出以后才做，
 // 这中间保存的值比记录里原有的新，写回时要以它为准。下一次启动以后，这份记录随之作废。
 // white-list 不记：这一项以服务器改写的为准，把设置页早先保存的值写回去，文件就和运行中的服务器不一致了。
-func (c *cat) rememberProps(name string, run uint64, pairs []serverprops.KV) {
+func (c *cat) rememberProps(name string, key keptKey, pairs []serverprops.KV) {
 	c.kept.mu.Lock()
 	defer c.kept.mu.Unlock()
 	if c.kept.byInst == nil {
 		c.kept.byInst = map[string]*keptProps{}
 	}
 	k := c.kept.byInst[name]
-	if k == nil || k.run != run {
-		k = &keptProps{run: run, pairs: map[string]string{}}
+	if k == nil || k.key != key {
+		k = &keptProps{key: key, pairs: map[string]string{}}
 		c.kept.byInst[name] = k
 	}
 	for _, kv := range pairs {
@@ -87,15 +99,16 @@ func (c *cat) rememberProps(name string, run uint64, pairs []serverprops.KV) {
 	}
 }
 
-// keptFor 为这一次运行（进程的编号是 run）记下的项的副本；记的是别的一次运行，返回 nil 并丢掉旧记录。
-func (c *cat) keptFor(name string, run uint64) map[string]string {
+// keptFor 为 key 这一段时间记下的项的副本；记的是别的一段时间（换过一次运行，或者占过位），返回 nil 并丢掉旧记录。
+// key 要是调用时现取的（keptKeyOf）：拿早先取的来问，会把这期间新建的记录当成旧的丢掉。
+func (c *cat) keptFor(name string, key keptKey) map[string]string {
 	c.kept.mu.Lock()
 	defer c.kept.mu.Unlock()
 	k := c.kept.byInst[name]
 	if k == nil {
 		return nil
 	}
-	if k.run != run {
+	if k.key != key {
 		delete(c.kept.byInst, name)
 		return nil
 	}
@@ -126,9 +139,9 @@ func (c *cat) onServerLine(name, line string) {
 // restoreIfDue 第 nth 次「白名单开关变了」是最近的一次、又还没有人写回，就写回。
 func (c *cat) restoreIfDue(name string, nth uint64) { c.restoreAttempt(name, nth, 1) }
 
-// restoreAttempt 是 restoreIfDue 的第 attempt 次尝试。
-// 一台服务器同时只做一个：起进程以前的那一次（restorePendingProps）因此会等定时的那一次做完才返回，
-// 新进程不会在写回做到一半时起来，写回也不会把刚起来的这一次当成自己的那一次运行。
+// restoreAttempt 是定时那一条线上的第 attempt 次尝试；attempt 为 0 是起进程以前插进来的那一次（restorePendingProps），
+// 它不计次数，没写成也不另外定时再试：原来那条线上的下一次还在。
+// 一台服务器同时只做一个：起进程以前的那一次因此会等定时的那一次做完才返回，新进程不会在写回做到一半时起来。
 func (c *cat) restoreAttempt(name string, nth uint64, attempt int) {
 	c.kept.mu.Lock()
 	if c.kept.work == nil {
@@ -147,6 +160,11 @@ func (c *cat) restoreAttempt(name string, nth uint64, attempt int) {
 	}
 	err := c.restoreNow(name)
 	if err == nil {
+		return
+	}
+	if attempt == 0 {
+		log.Printf("server.properties 被服务器改写以后，没能把「%s」这次运行里保存的设置写回去（起进程以前的那一次）：%v", name, err)
+		c.untakeRestore(name, nth) // 让回给定时的那条线
 		return
 	}
 	log.Printf("server.properties 被服务器改写以后，没能把「%s」这次运行里保存的设置写回去（第 %d 次）：%v", name, attempt, err)
@@ -189,7 +207,7 @@ func (c *cat) restorePendingProps(name string) {
 	nth := c.kept.said[name]
 	c.kept.mu.Unlock()
 	if nth > 0 { // 它一次也没说过，就没有可补的
-		c.restoreIfDue(name, nth)
+		c.restoreAttempt(name, nth, 0)
 	}
 }
 
@@ -212,8 +230,7 @@ func (c *cat) restoreNow(name string) error {
 //
 // 返回的错误表示这一次没写成、还该再试；正在换地图而放弃的不算（见下）。
 func (c *cat) restoreKeptProps(ctx context.Context, i *inst.Instance) error {
-	run := i.RunID()
-	if len(c.keptFor(i.Name, run)) == 0 {
+	if len(c.keptFor(i.Name, keptKeyOf(i))) == 0 {
 		return nil
 	}
 	// 和别的保存一样登记着。正在换地图、或者这台服务器已经被删掉重建时登记不上，就不写，以后也不补：
@@ -235,8 +252,8 @@ func (c *cat) restoreKeptProps(ctx context.Context, i *inst.Instance) error {
 			return err
 		}
 		p := serverprops.ParseProps(was)
-		// 在文件的锁里取记录：等锁的时候可能又保存过
-		pairs := c.keptFor(i.Name, run)
+		// 在文件的锁里取记录，连同它对应的那一段时间：等锁的时候可能又保存过，也可能已经换了一次运行或者占过位
+		pairs := c.keptFor(i.Name, keptKeyOf(i))
 		// 服务器改写出来的文件里一定有 white-list。没有的话，读到的不是它写完的那一份，不往里写
 		if _, ok := p.Get("white-list"); !ok || len(pairs) == 0 {
 			return nil
