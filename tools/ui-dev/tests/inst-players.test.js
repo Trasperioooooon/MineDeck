@@ -166,19 +166,23 @@ module.exports = {
     t.eq(await wlShown(page), OFF, "存完以后的重读回来，仍是关");
   },
 
-  "白名单开关：保存途中换走标签又换回来，存完以后显示的是存上的状态": async t => {
+  "白名单开关：保存途中换走标签又换回来，显示的仍是正在保存的值；这时再点，接在先前排着的后面存": async t => {
     const { page, asked, done } = await openWhitelist(t);
     const hold = t.hold();
     await holdSave(page, () => hold.wait);
     await page.click(WL);
     await t.until(() => asked.length === 1, "保存发出去了");
+    await page.click(WL);
     await goTab(page, "console", ".in-out");
     await goTab(page, "players", WL);
-    t.eq(await wlShown(page), OFF, "又打开的这一页读到的是保存以前的值");
+    t.eq([await wlShown(page), wlBack(t)[0]], [OFF, false], "后端读到的还是保存以前的值；页面按先前点的两次显示，是关");
+    await page.click(WL);
+    t.eq([await wlShown(page), asked], [ON, ["set true"]], "回来以后再点的立即显示，不抢在先前排着的前面发");
     hold.open();
-    await t.until(() => done.length === 1, "存完");
-    await t.until(async () => (await wlShown(page))[0], "重读以后显示开着");
-    t.eq([await wlShown(page), wlBack(t)], [ON, [true, ["whitelist on"]]], "界面与后端一致");
+    await t.until(() => done.length === 3, () => `三次都存完：${done}`);
+    t.eq([done, wlBack(t)], [["set true", "set false", "set true"], [true, ["whitelist on", "whitelist off", "whitelist on"]]], "按点的先后存完，最后生效的是最后点的");
+    await answered(page, "/players", () => page.click(".pl-rf"));
+    t.eq(await wlShown(page), ON, "界面与后端一致");
   },
 
   "白名单开关：没存成的拨回去并报错；回答丢了、后端其实已经改了的，重读以后按后端显示": async t => {

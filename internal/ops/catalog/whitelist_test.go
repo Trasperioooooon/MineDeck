@@ -256,15 +256,8 @@ func TestWhitelistSetSerializesAndFinishesAfterCancel(t *testing.T) {
 		res, err := e.setCtx(ctx, localUI, true)
 		done <- out{res, err}
 	}()
-	waitFor(t, "操作拿到白名单的锁", 5*time.Second, func() bool {
-		probe, stop := context.WithTimeout(bg, 20*time.Millisecond)
-		defer stop()
-		release, err := inst.LockKeyContext(probe, "whitelist|"+wlInst)
-		if err == nil {
-			release()
-		}
-		return err != nil
-	})
+	// 操作拿到白名单的锁以后才登记「保存设置」：看到登记，它就已经越过了还会响应取消的那一步
+	waitFor(t, "操作拿到白名单的锁并登记", 5*time.Second, func() bool { return e.mgr.WorldUsers(wlInst) != "" })
 	cancel()
 	select {
 	case o := <-done:
@@ -341,6 +334,33 @@ func TestGameAIWhitelistQueuesWithSwitch(t *testing.T) {
 	}
 }
 
+// 启动中：玩家页先关白名单，命令留到启动完成时执行；这时在「游戏内 AI」页一键开启，
+// 也要把命令排在后面，否则启动完成时先前那条 whitelist off 会把刚开的关掉。
+// 这时加的人只进了名单文件，所以先让服务器重读名单再打开。
+func TestGameAIWhitelistWhileStartingReloadsThenEnables(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_STARTING", "1")
+	i := e.start("starting")
+	if _, err := e.set(localUI, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.do(t, localUI, "gameai.whitelist", map[string]any{"inst": wlInst, "players": []string{"Alex"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(e.waitSent(3), "|"); got != "whitelist off|whitelist reload|whitelist on" {
+		t.Errorf("启动中服务器依次收到：%s", got)
+	}
+	if on, _ := e.fileOn(); !on {
+		t.Error("文件里应是开")
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.dir, "whitelist.json")); !strings.Contains(string(b), `"Alex"`) {
+		t.Errorf("启动中加的人写进名单文件：%s", b)
+	}
+	if st := i.Status(); st != "starting" {
+		t.Fatalf("测试自己没摆对：这时应当还在启动中，现在是 %s", st)
+	}
+}
+
 // 谁能调：局域网设备和本机一样直接执行；AI 只能提出，人确认以后才改；游戏内不能调。
 // 换地图占着位时拒绝，文件不动。
 func TestWhitelistSetPermissions(t *testing.T) {
@@ -383,6 +403,24 @@ func TestWhitelistSetPermissions(t *testing.T) {
 		t.Errorf("提案：等级 %v，改动 %+v", p.Level, p.Plan.Changes)
 	}
 	unchanged("AI 提出、还没确认")
+	// 预览以后有人把开关拨过：卡片上的改前改后已经不对，旧提案作废，不执行
+	if _, err := e.set(localUI, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.reg.Confirm(ctx, localUI, p.ID, false); ops.CodeOf(err) != 409 {
+		t.Errorf("开关在预览以后变了，提案应作废：%v", err)
+	}
+	if on, set := e.fileOn(); on || !set {
+		t.Errorf("作废的提案不该改文件：%v %v", on, set)
+	}
+	v, err = e.reg.Do(ctx, ai, "instance.whitelist.set", ops.ArgsOf(map[string]any{"inst": wlInst, "on": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = v.(*ops.Proposal)
+	if len(p.Plan.Changes) != 1 || p.Plan.Changes[0] != (ops.Change{What: "white-list", Before: "false", After: "true"}) {
+		t.Errorf("重新提出的提案：%+v", p.Plan.Changes)
+	}
 	res, err := e.reg.Confirm(ctx, localUI, p.ID, false)
 	if err != nil {
 		t.Fatal(err)

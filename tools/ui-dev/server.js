@@ -6369,6 +6369,8 @@ function handler(state, ui, portOf) {
           if (typeof b.on !== "boolean") return err(res, 400, "缺少参数 on");
           (state.whitelistPuts || (state.whitelistPuts = [])).push({ inst: name, on: b.on });
           i.whitelistOn = b.on;
+          const cached = (i._s4Props || []).find(x => x.key === "white-list"); // 设置页读过 server.properties 的，那一份跟着变
+          if (cached) cached.value = String(b.on);
           const sent = i.status !== "stopped";
           if (sent) (state.commands || (state.commands = [])).push({ inst: name, cmd: b.on ? "whitelist on" : "whitelist off" });
           return ok(res, { on: b.on, sent });

@@ -37,9 +37,35 @@ const hasName = (arr, n) => arr.some(x => same(x, n));
 const nameOf = x => (typeof x === "string" ? x : (x && x.name) || "").trim();
 const nameWhy = v => (!v ? NAME_NEED : NAME_OK.test(v) ? "" : NAME_BAD);
 
-// 正显示着的玩家页：服务器名 → 重读名单。白名单开关存完以后由它重读一次：保存途中换走标签又换回来时，
-// 显示着的已经是另外打开的一页，它进来时读到的可能是保存以前的值
-const openPages = new Map();
+// 白名单开关的保存队列，每台服务器一条，不随页面换掉：保存途中换走标签又换回来，用的还是同一条。
+// 各页一条的话，回来以后再点的那一次可能比先前排着的先到后端，最后生效的就不是最后点的。
+// page 是正显示着的那一页（没有显示时为 null），队列经它重画和重读；order 给名单的读取排先后，见 loadPlayers
+const switches = new Map();
+
+function switchOf(name) {
+  let sw = switches.get(name);
+  if (sw) return sw;
+  const url = `/api/instances/${encodeURIComponent(name)}/whitelist`;
+  sw = { page: null, order: inOrder() };
+  // on 是开没开，set 是 server.properties 写了这一项没有
+  sw.queue = saveQueue({
+    saved: { on: false, set: true },
+    merge: (_, on) => ({ on, set: true }),
+    // 请求不绑定在页面上：点完立即换标签时，排着的那次也要发出去。
+    // 文件和服务器进程由后端在这一个请求里改完，这里不看服务器的状态，也不自己补发或撤销
+    save: async on => {
+      const r = await rawApi.put(url, { on });
+      sw.order.use(sw.order.ask()); // 存完了：此前发出的读取读到的可能是旧值，作废
+      return { on: r && typeof r.on === "boolean" ? r.on : on, set: true };
+    },
+    paint: () => sw.page?.paint(),
+    fail: e => { if (!e || !e.needLogin) toastErr("无法切换白名单开关", e); },
+    // 存成没存成都重读一次：回答丢了的那一次后端可能已经改了，按后端实际的状态显示
+    after: () => sw.page?.reread(),
+  });
+  switches.set(name, sw);
+  return sw;
+}
 
 /** MC 26.3 起服务端未写 white-list 时默认开启白名单，此前默认关闭（匹配 inst.DefaultWhitelistOn）。 */
 function defaultWhitelistOn(mc) {
@@ -57,17 +83,12 @@ export function mount(ctx, shell) {
   let state = { online: [], ops: [], ban: [], wl: [] };
   let firstLoaded = false;
   const busyOps = new Set(); // 按操作键防连点（二.14）
-  // 白名单开关：on 是开没开，set 是 server.properties 写了这一项没有。保存途中再点的排队逐次保存，离开这一页以后照样存完
-  const wlSave = saveQueue({
-    saved: { on: false, set: true },
-    merge: (_, on) => ({ on, set: true }),
-    save: saveWhitelist,
-    paint: paintWhitelist,
-    fail: e => { if (!e || !e.needLogin) toastErr("无法切换白名单开关", e); },
-    // 存成没存成都重读一次：回答丢了的那一次后端可能已经改了，按后端实际的状态显示
-    after: () => { shell.refreshNoWait(); openPages.get(instName)?.(); },
-  });
-  const wlOrder = inOrder(); // 名单随时会重读：保存以前发出的读取，存完才回来的不能把开关改回旧值
+  // 白名单开关：保存途中再点的排队逐次保存，离开这一页以后照样存完。
+  // 名单随时会重读：保存途中读到的不采用，保存以前发出、存完才回来的也不能把开关改回旧值
+  const wlSwitchState = switchOf(instName);
+  const wlSave = wlSwitchState.queue, wlOrder = wlSwitchState.order;
+  const wlPage = { paint: paintWhitelist, reread: () => { shell.refreshNoWait(); ctx.run(() => loadPlayers({ quiet: true })); } };
+  wlSwitchState.page = wlPage;
   const vscrolls = new Map();
   let grid = null;
   let wlCol = null;
@@ -249,14 +270,6 @@ export function mount(ctx, shell) {
     }
   }
 
-  // 存一次白名单开关。请求不绑定在这一页上：点完立即换标签时，排着的那次也要发出去。
-  // 文件和服务器进程由后端在这一个请求里改完，这里不看服务器的状态，也不自己补发或撤销
-  async function saveWhitelist(on) {
-    const r = await rawApi.put(`/api/instances/${encName}/whitelist`, { on });
-    wlOrder.use(wlOrder.ask());
-    return { on: r && typeof r.on === "boolean" ? r.on : on, set: true };
-  }
-
   function paintWhitelist() {
     const { on } = wlSave.value;
     if (wlCol) wlCol.classList.toggle("is-wl-off", !on);
@@ -434,8 +447,6 @@ export function mount(ctx, shell) {
 
   ctx.el.replaceChildren(skeletonRows({ count: 6, widths: [60, 48, 52, 44, 58, 42] }));
   ctx.run(() => loadPlayers());
-  const reread = () => { ctx.run(() => loadPlayers({ quiet: true })); };
-  openPages.set(instName, reread);
 
   return {
     onInstUpdate(nextInst) {
@@ -446,7 +457,7 @@ export function mount(ctx, shell) {
       }
     },
     destroy() {
-      if (openPages.get(instName) === reread) openPages.delete(instName);
+      if (wlSwitchState.page === wlPage) wlSwitchState.page = null;
       destroyScrolls();
     },
   };

@@ -85,6 +85,10 @@ func (c *cat) setWhitelist(ctx context.Context, caller ops.Caller, i *inst.Insta
 		return res, nil
 	}
 	restore := inst.UpdatePropsContext(ctx, i.PropsPath(), func(p *serverprops.Props) error {
+		// 这一项已经不是这次写的值：别处在这期间改过，那是更新的决定，不去盖它
+		if cur, ok := p.Get("white-list"); !ok || cur != onOffProp(on) {
+			return nil
+		}
 		if had {
 			p.Set("white-list", old)
 		} else {
@@ -127,8 +131,11 @@ func (c *cat) whitelistOps() {
 			if p.On {
 				summary = "开启「%s」的白名单"
 			}
+			old, ok := props.Get("white-list")
+			// 预览以后开关被别处改过的，旧提案作废：卡片上写的改前改后已经不对了
+			pre["white-list"] = old
 			plan := &ops.Plan{Summary: fmt.Sprintf(summary, p.Inst), Pre: pre}
-			if old, ok := props.Get("white-list"); !ok || old != onOffProp(p.On) {
+			if !ok || old != onOffProp(p.On) {
 				plan.Changes = []ops.Change{{What: "white-list", Before: old, After: onOffProp(p.On)}}
 			}
 			return plan, nil
