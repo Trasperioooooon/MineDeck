@@ -80,7 +80,7 @@ func voiceTunnelsOf(list []tunnel.Status, inst string) (game, voice *tunnel.Stat
 	var voices []*tunnel.Status
 	for i := range list {
 		st := &list[i]
-		if st.Bound != inst {
+		if st.Bound != inst || st.SwitchFrom != "" || st.SwitchTask != "" {
 			continue
 		}
 		if st.IsVoice() {
@@ -447,13 +447,17 @@ func orNode(name string, id int) string {
 
 // voiceTunnelName 自建 frps 语音隧道的名字：游戏隧道的名字加「-voice」（最多 30 个字，撞名时加 -2、-3……）。
 func voiceTunnelName(game string, list []tunnel.Status) string {
+	return freeTunnelName(game, "-voice", list)
+}
+
+func freeTunnelName(game, ending string, list []tunnel.Status) string {
 	taken := map[string]bool{}
 	for _, st := range list {
-		taken[st.Name] = true
+		taken[strings.ToLower(st.Name)] = true
 	}
 	base := []rune(strings.TrimSpace(game))
 	for n := 1; ; n++ {
-		suffix := "-voice"
+		suffix := ending
 		if n > 1 {
 			suffix += "-" + strconv.Itoa(n)
 		}
@@ -462,7 +466,7 @@ func voiceTunnelName(game string, list []tunnel.Status) string {
 		if len(b) > room {
 			b = b[:room]
 		}
-		if name := string(b) + suffix; !taken[name] {
+		if name := string(b) + suffix; !taken[strings.ToLower(name)] {
 			return name
 		}
 	}

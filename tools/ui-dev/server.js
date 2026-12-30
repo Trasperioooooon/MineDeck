@@ -4782,9 +4782,9 @@ const tunnelTimers = new WeakMap(); // 隧道 → 「过一会儿拿到公网地
 //   新界面不能去读真后端从来不给的字段
 // - credential 总在、值是空串（同 Manager.List：键不是 omitempty，只清掉值）；id、provider、name、autoStart、running 也总在
 // - TUNNEL_OMITEMPTY 这几项是 omitempty：空串、0、false 的时候不带这个键；purpose 空时按游戏算（同 Manager.List）
-const TUNNEL_KEYS = ["id", "provider", "name", "credential", "proxyId", "serverAddr", "serverPort", "remotePort", "localPort", "boundInstance", "autoStart",
+const TUNNEL_KEYS = ["switchFrom", "switchTask", "id", "provider", "name", "credential", "proxyId", "serverAddr", "serverPort", "remotePort", "localPort", "boundInstance", "autoStart",
   "publicAddr", "purpose", "proto", "platformName", "nodeId", "nodeName", "running", "lastError", "credBroken", "online", "hasCredential", "serverFromSettings"];
-const TUNNEL_OMITEMPTY = ["proxyId", "serverAddr", "serverPort", "remotePort", "localPort", "boundInstance", "publicAddr", "purpose", "proto",
+const TUNNEL_OMITEMPTY = ["switchFrom", "switchTask", "proxyId", "serverAddr", "serverPort", "remotePort", "localPort", "boundInstance", "publicAddr", "purpose", "proto",
   "platformName", "nodeId", "nodeName", "lastError", "credBroken", "online", "hasCredential"];
 // frpcBlocked 同 tunnel.isFrpcBlockedMsg：失败原因里有 frpcBlockedHint 那两句开头之一（frpc 被杀毒软件拦下、或者不见了），omitempty
 const FRPC_BLOCKED_HEADS = ["frpc 被杀毒软件拦截", "frpc 文件已消失，可能已被杀毒软件删除", "frpc 文件已消失（可能被其他程序删除）"];
@@ -6049,6 +6049,7 @@ function handler(state, ui, portOf) {
           t.running = false; delete t.online; clearTimeout(tunnelTimers.get(t));
           return ok(res, "ok");
         }
+        if (t.switchFrom || t.switchTask) return err(res, 409, "隧道状态已改变，请重试");
         if (t.running) return err(res, 400, "隧道已在运行");
         if (t.startError) { t.lastError = "启动失败：" + t.startError; return err(res, 400, t.startError); }
         t.running = true; t.lastError = ""; t.online = false; // 上次的 publicAddr 留着（同真后端），这次还没连上
@@ -7758,11 +7759,23 @@ async function stage4Handler(state, req, res, p, m, seg, u) {
     const t = state.tunnels.find(x => x.id === seg[3]);
     if (!t) { err(res, 404, "隧道不存在：" + seg[3]); return true; }
     const b = await readBody(req);
+    if (t.switchTask || (t.switchFrom && b?.autoStart)) { err(res, 409, "隧道状态已改变，请重试"); return true; }
     t.autoStart = !!(b && b.autoStart);
     ok(res, { id: t.id, autoStart: t.autoStart });
     return true;
   }
 
+  if (seg[2] === "tunnels" && seg[3] && seg[4] === "switch" && m === "POST") {
+    const b = await readBody(req);
+    if (b?.provider !== "custom" && !authOf(state, req).canManage) { err(res, 403, "穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作"); return true; }
+    if (loadFail(state, res, 503)) return true;
+    const old = state.tunnels.find(x => x.id === seg[3]);
+    if (!old || !old.boundInstance || old.boundInstance !== b.inst) { err(res, 409, "隧道状态已改变，请重试"); return true; }
+    const taskId = require("./tunnel-switch.js").startSwitch(state, old, b, sfFrpsPublicAddr);
+    if (!taskId) { err(res, 409, "隧道状态已改变，请重试"); return true; }
+    ok(res, { taskId });
+    return true;
+  }
   // 1. 隧道原子迁移 C9（POST /api/tunnels/{id}/move）
   if (seg[2] === "tunnels" && seg[3] && seg[4] === "move" && m === "POST") {
     if (!authOf(state, req).canManage) { err(res, 403, "穿透平台账户的连接、节点和平台上的隧道只能在运行 MineDeck 的电脑上操作"); return true; }

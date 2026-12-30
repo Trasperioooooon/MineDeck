@@ -48,8 +48,9 @@ var (
 	tunnelMovingKeys = map[string]bool{}
 )
 
-// 键是步骤编号，顺序由 startTunnelMoveWithCaller 决定。
+// 平台迁移和自建 frps 切换共用任务步骤。
 var moveStepMessages = map[string]*msg.Message{
+	"startTunnel":  msg.New("detail.address.start", nil, "启动隧道"),
 	"createTunnel": msg.New("detail.move.create", nil, "创建新隧道"),
 	"importTunnel": msg.New("detail.move.import", nil, "导入已有隧道"),
 	"verifyTunnel": msg.New("detail.move.verify", nil, "启动并验证连接"),
@@ -70,9 +71,31 @@ func normalizeMoveProvider(p string) string {
 
 func moveProviderTitle(p string) string { return fmt.Sprint(moveProviderArg(p)) }
 
+func (c *cat) newTunnelMoveTask(old tunnel.Status, provider string, stepIDs []string) (*tasks.Task, context.Context) {
+	steps := make([]string, 0, len(stepIDs))
+	for _, id := range stepIDs {
+		steps = append(steps, moveStepMessages[id].Text)
+	}
+	target := moveProviderArg(provider)
+	title := msg.Sprintf("detail.move.title", msg.Args{"tunnelName": old.Name, "provider": target}, "迁移隧道「%s」到 %s", old.Name, target)
+	if old.Bound != "" {
+		title = msg.Sprintf("detail.move.serverTitle", msg.Args{"name": old.Bound, "provider": target}, "迁移「%s」的隧道到 %s", old.Bound, target)
+	}
+
+	t, ctx := c.Mgr.Tasks.NewWithInfo(title.Text, steps, tasks.Info{
+		TitleMsg: title, StepMessages: moveStepMessages,
+		Kind: "tunnel-move", Inst: old.Bound, StepIDs: stepIDs,
+	})
+	t.EnableCancel()
+	return t, ctx
+}
+
 // moveProviderArg 樱花穿透在外语界面另有名称，作为嵌套消息传。
 // 首页的任务列表也显示标题，那里只加载 detail 词包，编号要取自这个包。
 func moveProviderArg(p string) any {
+	if p == "custom" {
+		return "frps"
+	}
 	if p == frpacct.OpenFrp {
 		return "OpenFrp"
 	}
@@ -202,6 +225,9 @@ func (c *cat) startTunnelMoveWithCaller(caller ops.Caller, p tunnelMoveArgs, tun
 	if !ok {
 		return nil, ops.Errorf(404, "隧道不存在：%s", p.ID)
 	}
+	if old.SwitchFrom != "" {
+		return nil, ops.Wrap(409, tunnel.ErrSwitchPending)
+	}
 	if acct.PlatformStatus(provider).State != "connected" {
 		return nil, ops.Errorf(409, "%s 账户未连接，请先连接账户", moveProviderTitle(provider))
 	}
@@ -225,7 +251,7 @@ func (c *cat) startTunnelMoveWithCaller(caller ops.Caller, p tunnelMoveArgs, tun
 	var voicePort int
 	if p.MoveVoice && purpose == tunnel.PurposeGame && old.Bound != "" && (p.VoiceNode > 0 || strings.TrimSpace(p.VoiceProxyID) != "") {
 		for _, st := range list {
-			if st.ID != old.ID && st.Bound == old.Bound && st.Purpose == tunnel.PurposeVoice {
+			if st.ID != old.ID && st.Bound == old.Bound && st.Purpose == tunnel.PurposeVoice && st.Provider == old.Provider {
 				cp := st
 				oldVoice = &cp
 				break
@@ -277,21 +303,7 @@ func (c *cat) startTunnelMoveWithCaller(caller ops.Caller, p tunnelMoveArgs, tun
 	if oldVoice != nil {
 		stepIDs = append(stepIDs, "moveVoice")
 	}
-	steps := make([]string, 0, len(stepIDs))
-	for _, id := range stepIDs {
-		steps = append(steps, moveStepMessages[id].Text)
-	}
-	target := moveProviderArg(provider)
-	title := msg.Sprintf("detail.move.title", msg.Args{"tunnelName": old.Name, "provider": target}, "迁移隧道「%s」到 %s", old.Name, target)
-	if old.Bound != "" {
-		title = msg.Sprintf("detail.move.serverTitle", msg.Args{"name": old.Bound, "provider": target}, "迁移「%s」的隧道到 %s", old.Bound, target)
-	}
-
-	t, ctx := c.Mgr.Tasks.NewWithInfo(title.Text, steps, tasks.Info{
-		TitleMsg: title, StepMessages: moveStepMessages,
-		Kind: "tunnel-move", Inst: old.Bound, StepIDs: stepIDs,
-	})
-	t.EnableCancel()
+	t, ctx := c.newTunnelMoveTask(old, provider, stepIDs)
 
 	var checkMainPort, checkVoicePort func(int) error
 	if !caller.Local {
@@ -388,6 +400,19 @@ type moveJob struct {
 	checkVoicePort func(int) error
 }
 
+// 只删除本次任务创建的平台隧道。导入的隧道和自建 frps 只清理本机记录。
+func deleteMoveTarget(tun moveTunnelStore, acct movePlatformAcct, id string, created bool) error {
+	if !created {
+		return tun.Delete(id)
+	}
+	_, err := acct.DeleteWithPlatform(context.Background(), id)
+	if err != nil {
+		// 平台清理失败时仍尝试移除本机记录，任务必须报告清理失败。
+		_ = tun.Delete(id)
+	}
+	return err
+}
+
 func runTunnelMoveTask(ctx context.Context, t *tasks.Task, tun moveTunnelStore, acct movePlatformAcct, timing tunnelMoveTiming, job moveJob) {
 	if timing.pollEvery <= 0 {
 		timing.pollEvery = defaultMoveTiming.pollEvery
@@ -442,16 +467,7 @@ func runTunnelMoveTask(ctx context.Context, t *tasks.Task, tun moveTunnelStore, 
 	rollbackNew := func(reason string) error {
 		t.Logf("正在回滚并清理新隧道 %s（原因：%s）…", newID, reason)
 		stopAndWaitTunnel(tun, newID, timing)
-		var cerr error
-		if job.mode == "create" {
-			_, cerr = acct.DeleteWithPlatform(context.Background(), newID)
-			if cerr != nil {
-				// 平台清理失败时尝试删除本机记录并告知用户
-				_ = tun.Delete(newID)
-			}
-		} else {
-			cerr = tun.Delete(newID)
-		}
+		cerr := deleteMoveTarget(tun, acct, newID, job.mode == "create")
 		if cerr != nil {
 			t.Logf("清理新隧道失败：%v", cerr)
 			t.MarkCleanupFailed()
@@ -651,12 +667,18 @@ func waitTunnelOnline(ctx context.Context, tun moveTunnelStore, id string, timin
 		if !ok {
 			return tunnel.Status{}, msg.Errorf("detail.move.gone", nil, "新隧道记录已消失")
 		}
-		if st.Online {
+		if st.Running && st.Online {
 			return st, nil
 		}
-		if !st.Running && tun.CheckDelete(id) == nil {
+		if st.SwitchTask != "" && st.LastError != "" {
+			return tunnel.Status{}, errors.New(st.LastError)
+		}
+		if !st.Running && (st.SwitchTask != "" || tun.CheckDelete(id) == nil) {
 			if st.LastError != "" {
 				return tunnel.Status{}, errors.New(st.LastError)
+			}
+			if st.Provider == "custom" && st.SwitchTask != "" {
+				return tunnel.Status{}, msg.Errorf("detail.address.customInactive", nil, "自建 frps 隧道未运行")
 			}
 			return tunnel.Status{}, msg.Errorf("detail.move.exited", nil, "frpc 进程已提前退出")
 		}
@@ -664,6 +686,9 @@ func waitTunnelOnline(ctx context.Context, tun moveTunnelStore, id string, timin
 		case <-ctx.Done():
 			return tunnel.Status{}, ctx.Err()
 		case <-deadline.C:
+			if st.Provider == "custom" && st.SwitchTask != "" {
+				return tunnel.Status{}, msg.Errorf("detail.address.customTimeout", nil, "等待自建 frps 连接超时")
+			}
 			return tunnel.Status{}, msg.Errorf("detail.move.timeout", nil, "等待新隧道连接超时")
 		case <-tick.C:
 		}

@@ -116,7 +116,7 @@ func TestStartDropsFrpcWhenConfigChanged(t *testing.T) {
 			t.Fatalf("%s：启动应报配置变了：%v", c.name, err)
 		}
 		m.mu.Lock()
-		rs, starting := m.running[tun.ID], m.starting[tun.ID]
+		rs, starting := m.running[tun.ID], m.starting[tun.ID] != nil
 		m.mu.Unlock()
 		if rs != nil || starting {
 			t.Fatalf("%s：不该登记成运行中，也不该留着「正在启动」：running=%v starting=%v", c.name, rs != nil, starting)

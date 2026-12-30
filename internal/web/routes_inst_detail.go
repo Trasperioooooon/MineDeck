@@ -9,6 +9,9 @@ func (s *Server) stage4Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/instances/{name}/backups/download", s.handleBackupDownload)
 	mux.HandleFunc("POST /api/instances/{name}/backups/save-as", s.handleBackupSaveAs)
 	mux.HandleFunc("GET /api/instances/{name}/console/text", s.handleConsoleText)
+	mux.HandleFunc("POST /api/tunnels/{id}/switch", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "tunnel.switch", bodyArgs(r, "id", r.PathValue("id")))
+	})
 	mux.HandleFunc("POST /api/tunnels/{id}/move", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "tunnel.move", bodyArgs(r, "id", r.PathValue("id")))
 	})

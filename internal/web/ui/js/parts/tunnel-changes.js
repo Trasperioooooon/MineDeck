@@ -1,5 +1,5 @@
 // ctx.api 的写请求在离开后仍会送达，但调用处会立即收到 PageLeft。
-// 等写请求确实成功、记下逆操作后再检查页面是否还在。读取、等待映射仍由页面负责。
+// 等写请求确实成功、记下逆操作后再检查页面是否还在。跨自建和平台的切换由独立的后台任务负责。
 import { api, isLeft } from "../core/api.js";
 import { tr } from "../core/dom.js";
 import { toastErr } from "../kit/toast.js";
@@ -44,10 +44,6 @@ export async function withTunnelChanges(ctx, name, action) {
     undo.push({ t, restore });
   };
   const changes = {
-    current(t, list) {
-      const now = list.find(x => x.id === t.id);
-      return unchanged(t, now) && !!now.running === !!t.running;
-    },
     async start(t) {
       if (t.running) return;
       await api.post(path(t) + "/start");
