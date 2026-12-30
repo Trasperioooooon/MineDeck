@@ -64,6 +64,15 @@ func init() { propsRestoreDelay = 30 * time.Millisecond }
 // settle 再等一会儿：写回是服务器说完那句话、过了 propsRestoreDelay 以后做的，多写的那一次如果有，这时也该写完了。
 func settle() { time.Sleep(300 * time.Millisecond) }
 
+// restoreAfter 这条用例里把写回的时刻改成服务器说完那句话 d 以后。要在启动服务器以前调用：
+// 改回原值排在停掉服务器之后（Cleanup 后登记的先执行），读这个值的协程那时已经结束。
+func restoreAfter(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := propsRestoreDelay
+	propsRestoreDelay = d
+	t.Cleanup(func() { propsRestoreDelay = old })
+}
+
 // 运行中：设置页保存了简介和人数（等重启生效），再拨白名单开关。服务器按内存里的旧值改写文件，这两项应当被写回去。
 // 控制台直接执行 whitelist off 的同样。
 func TestSavedPropsSurviveWhitelistRewriteWhileRunning(t *testing.T) {
@@ -122,6 +131,55 @@ func TestSavedPropsAreWrittenBackEvenIfServerExitsRightAfterRewrite(t *testing.T
 	}
 	waitFor(t, "服务器改写以后退出", 10*time.Second, func() bool { return i.Status() == "stopped" })
 	e.waitProps("服务器退出以后", "white-list", "true", "max-players", "30")
+}
+
+// 服务器说完那句话就退出，写回的时刻还没到又启动了（用户接着点了重启，或者崩溃以后自动重启）：
+// 起新进程以前先把没写回的补上，新进程读到的是保存过的值。
+func TestSavedPropsAreWrittenBackBeforeNextStartIfStillPending(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "1")
+	restoreAfter(t, time.Hour) // 定时的那一次在这条用例里等不到：只看起进程以前补的那一次
+	command := func(cmd string) {
+		t.Helper()
+		if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": cmd}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	i := e.start("running")
+	e.saveProps("max-players", "30")
+	command("whitelist on")
+	waitFor(t, "服务器改写以后退出", 10*time.Second, func() bool { return i.Status() == "stopped" })
+	if props, rewritten := e.propsNow(); !rewritten || props["max-players"] == "30" {
+		t.Fatalf("测试自己没摆对：这时文件应是服务器改写的那一份，还没有写回（改写过：%v）：%v", rewritten, props)
+	}
+
+	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "0")
+	e.start("running")
+	if props, _ := e.propsNow(); props["max-players"] != "30" || props["white-list"] != "true" {
+		t.Fatalf("起进程以前应已写回，白名单照服务器改写的：%v", props)
+	}
+	// 新进程读到的是写回以后的值：它再改写一次，这一项仍是保存的值。上一次运行的记录这时已经作废，不是谁又替它写回的
+	command("whitelist off")
+	e.waitProps("第二次运行里关白名单以后", "white-list", "false", "max-players", "30")
+}
+
+// 服务器说完那句话就退出，写回的时刻还没到，用户又保存了同一项（这时服务器停着）：
+// 晚到的那一次写回以后保存的为准，不把它盖回早先保存的值；别的项照常写回。
+func TestLateWriteBackKeepsValueSavedAfterServerExited(t *testing.T) {
+	e := newWLEnv(t)
+	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+	t.Setenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE", "1")
+	restoreAfter(t, 1500*time.Millisecond) // 留出退出以后再保存一次的时间
+	i := e.start("running")
+	e.saveProps("max-players", "30", "motd", "new motd")
+	if _, err := e.do(t, localUI, "instance.command", map[string]any{"inst": wlInst, "cmd": "whitelist on"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "服务器改写以后退出", 10*time.Second, func() bool { return i.Status() == "stopped" })
+	e.saveProps("max-players", "40")
+	// 简介要等晚到的那一次写回才回来；那时人数应当还是后保存的 40
+	e.waitProps("晚到的写回以后", "white-list", "true", "motd", "new motd", "max-players", "40")
 }
 
 // 启动中：拨开关的命令留到启动完成时执行。启动期间保存的设置，无论在拨开关之前还是之后，启动完成以后都还在。
@@ -225,7 +283,8 @@ func TestSavedWhitelistValueIsNotWrittenBack(t *testing.T) {
 	}
 }
 
-// 没有要写回的项时，拨开关以后不多写一次文件：停着时保存的不记，下次启动服务器自己就读到了。
+// 没有要写回的项时，拨开关以后不多写一次文件：停着时保存的，服务器启动时自己读到了，
+// 记在上一次运行名下的那份记录启动以后就作废。
 func TestNothingIsWrittenBackWhenNothingWasSavedWhileRunning(t *testing.T) {
 	e := newWLEnv(t)
 	t.Setenv("MINEDECK_FAKE_REWRITE", "1")
@@ -246,6 +305,25 @@ func TestNothingIsWrittenBackWhenNothingWasSavedWhileRunning(t *testing.T) {
 	// 服务器写的那一份原样留着：第一行是它的标记，后面是它内存里的各项
 	if !strings.HasPrefix(string(b), fakeRewriteMark+"\nmotd=saved while stopped\n") {
 		t.Errorf("文件应当就是服务器改写的那一份：\n%s", b)
+	}
+}
+
+// 服务器连着说了几次白名单开关变了：只有最近的一次轮到写回，并且只轮到一次。
+// 前面几次各自到了时刻也不写：那时读到的可能是它两次改写之间的那一份。
+func TestOnlyLatestWhitelistLineGetsToWriteBackAndOnlyOnce(t *testing.T) {
+	c := &cat{}
+	c.kept.said = map[string]uint64{"s": 3}
+	if c.takeRestore("s", 1) || c.takeRestore("s", 2) {
+		t.Error("后面又说过了，前面的几次不该轮到")
+	}
+	if !c.takeRestore("s", 3) {
+		t.Error("最近的一次应当轮到")
+	}
+	if c.takeRestore("s", 3) {
+		t.Error("同一次不该轮到两遍：起进程以前补过了，定时的那一次就不再写")
+	}
+	if c.takeRestore("other", 0) {
+		t.Error("一次也没说过的服务器没有可写回的")
 	}
 }
 

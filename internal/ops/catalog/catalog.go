@@ -126,10 +126,13 @@ func New(env Env) *ops.Registry {
 	if env.Cases == nil && env.Mgr != nil {
 		env.Cases = NewCases(env.Mgr, env.Tun, NewRedactor(env.Token, env.AI))
 	}
-	if env.Mgr != nil { // 开服前：故障案例比对停服期间改过的配置，音乐共享写好桥接模组的配置和 voice_host，AI 伙伴补好伙伴模组的端口和令牌
+	// 开服前：故障案例比对停服期间改过的配置，音乐共享写好桥接模组的配置和 voice_host，AI 伙伴补好伙伴模组的端口和令牌。
+	// 回调只有一个位置，下面建好 c 以后和「补上没写回的设置」合在一起登记
+	beforeStart := func(string) {}
+	if env.Mgr != nil {
 		music, comp := env.Music, env.Companion
 		cs := env.Cases
-		env.Mgr.SetStartHook(func(name string) {
+		beforeStart = func(name string) {
 			if cs != nil {
 				cs.BeforeStart(name)
 			}
@@ -139,7 +142,7 @@ func New(env Env) *ops.Registry {
 			if comp != nil {
 				comp.BeforeStart(name)
 			}
-		})
+		}
 	}
 	if env.GameChat == nil && env.Mgr != nil { // 游戏内 AI（第四阶段）
 		var comps chatai.Companions
@@ -168,6 +171,11 @@ func New(env Env) *ops.Registry {
 	env.InitCloud()
 	c := &cat{Env: env, reg: reg, mcdrCache: mcdr.NewCache()}
 	if env.Mgr != nil {
+		// 起服务器进程以前：先把服务器改写掉、还没来得及写回的设置补上（新进程一启动就读这份文件），再做上面那几件事
+		env.Mgr.SetStartHook(func(name string) {
+			c.restorePendingProps(name)
+			beforeStart(name)
+		})
 		// 服务器每输出一行：游戏内 AI 认聊天（NewGameChat 登记过，这里接着用它）；
 		// 白名单开关变了的那一行出现时，把被服务器改写掉的设置写回去（props_keep.go）。回调只有一个位置，合在一起登记
 		chat := env.GameChat
