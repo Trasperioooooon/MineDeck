@@ -435,7 +435,7 @@ func (c *ruleCtx) clientOnlyFinding(cls string, idx []int, mods, files []string)
 	who := cmp.Or(strings.Join(uniq(names), "、"), "某个模组")
 	// 日志只能说明服务端加载到了客户端类。两端都需要的模组也可能出现这种错误，
 	// 直接禁用可能使已有世界中的方块和物品消失。
-	f.Summary = fmt.Sprintf("%s 启动时用到了客户端才有的类 %s，服务端无法加载", who, strings.ReplaceAll(cls, "/", "."))
+	f.Summary = fmt.Sprintf("%s 用到了客户端才有的类 %s，服务端无法加载", who, strings.ReplaceAll(cls, "/", "."))
 	f.Fixes = []string{"更换为能在服务端运行的版本：更新该模组，或退回之前可用的版本",
 		"确认它只用于客户端时，从服务端禁用即可。带方块、物品或作为其他模组前置的不要直接禁用，世界里对应的内容会丢失"}
 	if len(f.Files) == 0 || (c.in.Core == "fabric" && unresolved) {
