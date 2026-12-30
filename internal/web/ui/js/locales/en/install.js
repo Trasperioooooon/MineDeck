@@ -181,6 +181,7 @@ export default {
   "runtime.platform": "Mojang’s Java download list doesn’t include {platform} ({mojangKey})",
   "runtime.unknown": "Mojang doesn’t provide a Java {javaMajor} runtime",
   "runtime.official": "Using the official Mojang runtime {version} (downloading files individually)",
+  "runtime.mojangOldJava8": "The downloaded official Mojang runtime is an older Java 8 version and will not update automatically.",
   "runtime.duplicate": "The Mojang runtime manifest contains a duplicate path: {path}",
   "runtime.caseConflict": "The Mojang runtime manifest contains a path conflict in letter case or Unicode equivalence: {path}",
   "runtime.parentLink": "A path in the Mojang runtime manifest has a symbolic link as a parent folder: {path} (parent: {parentPath})",
