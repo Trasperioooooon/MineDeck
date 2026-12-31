@@ -2,7 +2,8 @@
 // 胶囊：52 高、离底 18、半透明外壳内边距 5、每项 40 的圆只放图标、间距 4、字在胶囊上方悬停提示里；
 // 顺序主页、工具箱、资讯、设置、AI 助手、新建（固定最右、唯一实心强调色）。
 // 进向导、导入时页面经 ctx.shell 让胶囊沉下去，左下「上一步」、正中步骤小点、右下「下一步 / 创建服务器」浮上来；
-// 换字和换步的宽度按整像素补间（MASTER 第 5 节）。页面离开时（.pg 被路由标上 inert 或移出 DOM）外壳自动复原。
+// 换字和换步的宽度按整像素补间（MASTER 第 5 节）。页面离开时（.pg 被路由标上 inert 或移出 DOM）外壳自动复原：
+// 向导底栏马上收起，胶囊等新页装上、确认它不是向导以后才浮回来。
 
 import { appInfo } from "../core/data.js";
 import { esc, h, tr } from "../core/dom.js";
@@ -175,6 +176,7 @@ export function mountDock({ dock, wnav, pages }) {
   let hideTimer = 0;
   let nextTok = 0;
   let ownerPage = null; // 让胶囊沉下去的那个 .pg，它一离开就自动复原
+  let risePending = false; // ownerPage 已经离开、新页还没装上：胶囊先沉着
 
   const backBtn = h("button", {
     type: "button",
@@ -206,6 +208,7 @@ export function mountDock({ dock, wnav, pages }) {
 
   function sinkDock() {
     ownerPage = activePage();
+    risePending = false;
     dock.classList.add("dock-sunk");
     dock.inert = true;
   }
@@ -213,6 +216,7 @@ export function mountDock({ dock, wnav, pages }) {
   function riseDock() {
     dock.classList.remove("dock-sunk");
     dock.inert = false;
+    risePending = false;
     if (!wizardOn) ownerPage = null;
   }
 
@@ -391,7 +395,8 @@ export function mountDock({ dock, wnav, pages }) {
     });
   }
 
-  function clearWizard() {
+  // 只收起向导底栏，胶囊的沉浮由调用的地方决定
+  function hideWizard() {
     const wasOn = wizardOn;
     wizardOn = false;
     state = freshWizard();
@@ -417,6 +422,10 @@ export function mountDock({ dock, wnav, pages }) {
     } else {
       wnav.hidden = true;
     }
+  }
+
+  function clearWizard() {
+    hideWizard();
     riseDock();
   }
 
@@ -472,9 +481,13 @@ export function mountDock({ dock, wnav, pages }) {
   if (pages) {
     const mo = new MutationObserver(() => {
       if (ownerPage && (!ownerPage.isConnected || ownerPage.inert)) {
-        if (wizardOn) clearWizard();
-        else riseDock();
+        if (wizardOn) hideWizard();
+        ownerPage = null;
+        risePending = true;
       }
+      // 旧页淡出、新页加载期间不知道下一页是不是向导。这时浮起胶囊，向导之间切换时它会闪现，而且点得到。
+      // 向导页在 mount 里同步调 setWizard，路由装完新页才轮到这里：还在等的，就是新页没有让胶囊沉下去。
+      if (risePending && activePage()) riseDock();
       syncActive();
     });
     mo.observe(pages, { childList: true, subtree: true, attributes: true, attributeFilter: ["inert"] });
