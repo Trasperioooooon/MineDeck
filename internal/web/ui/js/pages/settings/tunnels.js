@@ -22,7 +22,6 @@ import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
 import { icon } from "../../lib/icons.js";
-import { tunnelAddr } from "../../parts/inst-util.js";
 
 const PLAT = { openfrp: "OpenFrp", natfrp: "樱花穿透", custom: "自建 frps" };
 const PFS = ["openfrp", "natfrp", "custom"];
@@ -137,11 +136,9 @@ function tierTagClass(ov) {
 
 function displayAddrOf(t) {
   if (t.credBroken) return "";
-  if (t.running && !t.online) return ""; // 这次还没连上：上次的地址这时连不进来，不拿它充数
-  if (t.provider !== "custom") return tunnelAddr(t);
-  if (!t.online && t.lastError) return "";
-  if (t.publicAddr) return t.publicAddr;
-  if (t.serverAddr && t.remotePort) {
+  if (!t.online && (t.running || t.lastError)) return ""; // 这次没连上：存着的地址连不进来，不拿它充数
+  if (t.publicAddr) return t.publicAddr; // 停着的平台隧道由「上次」标签注明不是当前地址
+  if (t.provider === "custom" && t.serverAddr && t.remotePort) {
     return hostPort(t.serverAddr, t.remotePort);
   }
   return "";
