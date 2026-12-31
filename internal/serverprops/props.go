@@ -179,13 +179,20 @@ func (p *Props) bytes() []byte {
 }
 
 // writeFileAtomic 把 data 写成 path：写好、刷盘、一步改名盖掉原文件，任何时刻 path 上都是完整的一份。
-// 做法和它管不了的事见 atomicfile.Write。
+// 做法和它管不了的事见 atomicfile.Write 和 atomicfile.WriteInUse。
 //
 // 这个函数以前是「写临时文件、删掉原文件、再改名」：删和改名之间程序退出或者断电，server.properties 就没了，
 // 服务器下次按默认设置启动，level-name 是自定义的服务器会另生成一张叫 world 的新地图（2026-11-14 Codex 合并复审第 4 条）。
+//
+// 服务器运行时也要存得进去：Paper、Purpur、Folia 执行白名单命令、改写这份文件以后不关句柄，一直占到停服
+// （1.21.4 至 26.3 实测如此；26.4.1 从启动时就占着）。Windows 上普通的改名换不掉打开着的文件，保存就报拒绝访问。
+// 它们每次写都按路径重新打开，换掉以后照样写到新的这一份上，所以用 WriteInUse。
 func writeFileAtomic(path string, data []byte) error {
-	return atomicfile.Write(path, data, 0o644)
+	return atomicfile.WriteInUse(path, data, 0o644)
 }
+
+// WriteFile 把 data 整份写成 server.properties（path），规矩同 Props.Save。给直接编辑文件内容的地方用。
+func WriteFile(path string, data []byte) error { return writeFileAtomic(path, data) }
 
 func escapeUnicode(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")

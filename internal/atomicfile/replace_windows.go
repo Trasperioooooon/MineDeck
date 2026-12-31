@@ -191,6 +191,29 @@ func replace(tmp, path string, old fs.FileInfo) error {
 }
 
 func replaceCtx(ctx context.Context, tmp, path string, old fs.FileInfo) error {
+	return replaceWith(ctx, tmp, path, old, move)
+}
+
+// replaceInUseCtx 见 WriteInUse。
+func replaceInUseCtx(ctx context.Context, tmp, path string, old fs.FileInfo) error {
+	return replaceWith(ctx, tmp, path, old, func(tmp, path string) error { return moveInUse(tmp, path, old) })
+}
+
+// moveInUse 先照常改名；目标被打开着、换不掉时，改用 POSIX 规矩的扩展改名再试一次：
+// MoveFileEx 遇到打开着的目标一律拒绝访问，扩展改名只要求对方打开时允许删除。
+// 不带「忽略只读」，目标只读的照旧拒绝。换不成的（对方不许删，或者文件系统不支持）交回 MoveFileEx 的错误，由调用方照常重试。
+func moveInUse(tmp, path string, old fs.FileInfo) error {
+	err := move(tmp, path)
+	if err == nil || !retryable(err, path, old) {
+		return err
+	}
+	if moved, e := renameEx(tmp, path, windows.FILE_RENAME_REPLACE_IF_EXISTS|windows.FILE_RENAME_POSIX_SEMANTICS); moved {
+		return e
+	}
+	return err
+}
+
+func replaceWith(ctx context.Context, tmp, path string, old fs.FileInfo, move func(tmp, path string) error) error {
 	err := move(tmp, path)
 	retries := 0
 	for err != nil && retries < len(retryDelays) && retryable(err, path, old) {
@@ -254,31 +277,15 @@ func retryableNew(err error, path string) bool {
 // replaceReadOnly 用忽略只读属性的扩展改名替换原只读文件；若目标或临时文件被短暂占用（拒绝访问或共享冲突），
 // 按同一张 retryDelays 间隔表重试，每次重试前都重新核对目标仍是原来的同一份文件，非占用错误照旧立即返回。
 func replaceReadOnly(ctx context.Context, tmp, path string, old fs.FileInfo, moveErr error) error {
-	from, e := windows.UTF16PtrFromString(longPath(tmp))
-	if e != nil {
-		return e
-	}
-	buf, e := renameInfoBuffer(path)
-	if e != nil {
-		return e
-	}
 	retries := 0
 	for {
 		current, e := os.Lstat(path)
 		if e != nil || !os.SameFile(old, current) {
 			return fmt.Errorf("只读目标已改变，没有覆盖：%w", moveErr)
 		}
-		h, e := windows.CreateFile(from, windows.DELETE|windows.SYNCHRONIZE,
-			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
-			windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
-		if e == nil {
-			e = windows.SetFileInformationByHandle(h, windows.FileRenameInfoEx, &buf[0], uint32(len(buf)))
-			if e == nil {
-				verr := verifyRenamed(h, path)
-				windows.CloseHandle(h)
-				return verr
-			}
-			windows.CloseHandle(h)
+		moved, e := renameEx(tmp, path, windows.FILE_RENAME_REPLACE_IF_EXISTS|windows.FILE_RENAME_POSIX_SEMANTICS|windows.FILE_RENAME_IGNORE_READONLY_ATTRIBUTE)
+		if moved {
+			return e
 		}
 		if retries >= len(retryDelays) || !isBusyErr(e) {
 			if retries > 0 {
@@ -296,11 +303,35 @@ func replaceReadOnly(ctx context.Context, tmp, path string, old fs.FileInfo, mov
 	}
 }
 
-// renameInfoBuffer 扩展改名（FileRenameInfoEx）要的参数：替换已有的、按 POSIX 规矩、忽略只读属性，新名字是 path。
+// renameEx 用扩展改名（FileRenameInfoEx）把 tmp 换到 path 上，flags 是 FILE_RENAME_ 开头的那几个。
+// moved 表示系统报告改名成功：这时 tmp 已经不在原处，不能再试，err 是核对落点的结果（见 verifyRenamed）。
+func renameEx(tmp, path string, flags uint32) (moved bool, err error) {
+	from, err := windows.UTF16PtrFromString(longPath(tmp))
+	if err != nil {
+		return false, err
+	}
+	buf, err := renameInfoBuffer(path, flags)
+	if err != nil {
+		return false, err
+	}
+	h, err := windows.CreateFile(from, windows.DELETE|windows.SYNCHRONIZE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return false, err
+	}
+	defer windows.CloseHandle(h)
+	if err := windows.SetFileInformationByHandle(h, windows.FileRenameInfoEx, &buf[0], uint32(len(buf))); err != nil {
+		return false, err
+	}
+	return true, verifyRenamed(h, path)
+}
+
+// renameInfoBuffer 扩展改名要的参数，新名字是 path。
 // 名字后面要留一个结尾的空字符（make 出来就是 0）：系统换算这个路径时按以空字符结尾的字符串读，不只看 NameBytes。
 // 以前没留，名字后面紧挨着的内存不是 0 时就读进一串乱码，新文件被改名成「server.properties」加乱码，
 // 原文件没动，却报成功（2026-11-16 查清；完整跑一个包、内存里有旧数据时才容易碰上，单跑一条用例几百遍都碰不上）。
-func renameInfoBuffer(path string) ([]byte, error) {
+func renameInfoBuffer(path string, flags uint32) ([]byte, error) {
 	name, err := windows.UTF16FromString(longPath(path))
 	if err != nil {
 		return nil, err
@@ -310,7 +341,7 @@ func renameInfoBuffer(path string) ([]byte, error) {
 	offset := int(unsafe.Offsetof(header.Name))
 	buf := make([]byte, offset+(len(name)+1)*2)
 	info := (*renameInfo)(unsafe.Pointer(&buf[0]))
-	info.Flags = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS | windows.FILE_RENAME_IGNORE_READONLY_ATTRIBUTE
+	info.Flags = flags
 	info.NameBytes = uint32(len(name) * 2)
 	copy(unsafe.Slice((*uint16)(unsafe.Pointer(&buf[offset])), len(name)), name)
 	return buf, nil
