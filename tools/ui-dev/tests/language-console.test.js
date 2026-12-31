@@ -282,6 +282,60 @@ module.exports = {
     }
   },
 
+  "窄屏中文展开诊断时摘要不占位，图标与标题对齐且横幅留在终端内": async t => {
+    const [scene] = scenes("^console/details$");
+    const long = "oculus-1.20.1-1.7.0.jar 只能装在客户端（小地图、界面美化、光影一类），服务端加载它时用到了客户端才有的类 net.minecraft.client.renderer.ShaderInstance";
+    const state = {
+      ...scene.state,
+      local: false,
+      stage4: {
+        ...(scene.state.stage4 || {}),
+        active: true,
+        diag: {
+          Demo: {
+            crashed: true,
+            lines: 6,
+            findings: [{
+              rule: "client-only",
+              severity: "error",
+              title: "客户端模组放进了服务端",
+              summary: long,
+              fixes: ["把这个模组从服务端禁用（mods 文件夹里改名成 .jar.disabled），客户端照常装着就行"],
+            }],
+          },
+        },
+      },
+    };
+    await visit(t.browser, { ...scene, state, act: null }, { width: 390, height: 844 }, async page => {
+      await page.click(".in-dgm");
+      await t.until(async () => page.locator(".in-dg.is-open").count().then(n => n > 0), "展开诊断");
+      const layout = await page.evaluate(() => {
+        const banner = document.querySelector(".in-dg");
+        const head = banner.querySelector(".in-dgh");
+        const icon = banner.querySelector(".in-dgi");
+        const title = banner.querySelector(".in-dgt b");
+        const span = banner.querySelector(".in-dgt span");
+        const term = document.querySelector(".in-term");
+        const br = banner.getBoundingClientRect();
+        const tr = term.getBoundingClientRect();
+        const ir = icon.getBoundingClientRect();
+        const tt = title.getBoundingClientRect();
+        return {
+          spanDisplay: getComputedStyle(span).display,
+          headHeight: Math.round(head.getBoundingClientRect().height),
+          iconMid: (ir.top + ir.bottom) / 2,
+          titleMid: (tt.top + tt.bottom) / 2,
+          bannerBottom: br.bottom,
+          termBottom: tr.bottom,
+        };
+      });
+      t.eq(layout.spanDisplay, "none", "展开后窄屏摘要不再占位 " + JSON.stringify(layout));
+      t.ok(Math.abs(layout.iconMid - layout.titleMid) <= 2, "图标和标题垂直对齐 " + JSON.stringify(layout));
+      t.ok(layout.bannerBottom <= layout.termBottom + 1, "横幅底边不超出终端 " + JSON.stringify(layout));
+      t.ok(layout.headHeight <= 96, "标题栏保持紧凑（窄屏可折行） " + layout.headHeight);
+    });
+  },
+
   "启动前检查 Java 没通过时，页头和控制台都显示原因的译文，前端自己追加的日志不占 SSE 序号": async t => {
     const [s] = scenes("^console/java$");
     const reason = "运行 java -version 未输出可识别的版本号", reasonMsg = { id: "start.java.exec" };
