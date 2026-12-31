@@ -1,5 +1,5 @@
 // 底部导航胶囊（js/shell/dock.js）与向导底栏（ctx.shell）：
-// 尺寸与位置、随地址高亮与回到起点、悬停提示、AI 助手显隐与回调、进向导胶囊沉浮、整像素变宽、灰着仍可点、离开自动复原。
+// 尺寸与位置、随地址高亮与回到起点、悬停提示、AI 助手显隐与回调、进向导胶囊沉浮、整像素变宽、灰着仍可点、离开自动复原、向导之间切换时胶囊一直沉着。
 "use strict";
 
 const ready = page => page.waitForSelector("#pages > .pg", { state: "attached" });
@@ -46,6 +46,7 @@ router.start({
     { path: "/toolbox/:tool?", page: () => import("./dock-fx/toolbox.js") },
     { path: "/settings/:cat?", page: () => import("./dock-fx/settings.js") },
     { path: "/new", page: () => import("./dock-fx/wizard.js") },
+    { path: "/import/:kind", page: () => import("./dock-fx/import.js") },
   ],
   aliases: [],
   fallback: "/",
@@ -103,6 +104,52 @@ async function dockHarness(t, hash = "#/", o = {}) {
   });
   await page.waitForFunction(() => window.T && window.T.current());
   return page;
+}
+
+// 记下胶囊每一次露出来：没有 dock-sunk 就看得见、点得到，没有 inert 就聚焦得到。
+// 监听属性变化，不逐帧采样：换页途中只露出一两帧的，机器忙的时候也不会漏。
+const watchDock = page => page.evaluate(() => {
+  const dock = document.getElementById("dock");
+  window.__risen = [];
+  const look = () => {
+    const now = { sunk: dock.classList.contains("dock-sunk"), inert: dock.inert };
+    if (!now.sunk || !now.inert) window.__risen.push(now);
+  };
+  new MutationObserver(look).observe(dock, { attributes: true, attributeFilter: ["class", "inert"] });
+  look();
+});
+const risen = page => page.evaluate(() => window.__risen.splice(0));
+
+const dockBack = page => page.evaluate(() => {
+  const dock = document.getElementById("dock"), wnav = document.getElementById("wnav");
+  return !dock.classList.contains("dock-sunk") && !dock.inert && wnav.inert &&
+    dock.querySelector('[data-dock="home"]').classList.contains("on");
+});
+
+// 用真的新建页和导入页，从选核心页进出四个导入入口，最后退出向导
+async function wizardRoundTrips(t, reducedMotion) {
+  const page = await t.open("#/new", { reducedMotion });
+  // 地址在新页装上时才写，向导底栏由新页调出来：两样都到了才算换完
+  const arrived = hash => page.waitForFunction(want => {
+    const wnav = document.getElementById("wnav");
+    return location.hash === want && !!document.querySelector("#pages > .pg:not([inert])") &&
+      !wnav.inert && !wnav.classList.contains("wnav-hidden");
+  }, hash);
+  await arrived("#/new");
+  await watchDock(page);
+  t.eq(await risen(page), [], "选核心页上胶囊应沉着");
+  for (const kind of ["modpack", "map", "transfer", "adopt"]) {
+    const hash = "#/import/" + kind;
+    await page.click(`.s3-alt-link[href="${hash}"]`);
+    await arrived(hash);
+    t.eq(await risen(page), [], "选核心页 → " + hash + " 途中胶囊不应露出来");
+    await page.click("#wnav .wbtn-back");
+    await arrived("#/new");
+    t.eq(await risen(page), [], hash + " → 选核心页途中胶囊不应露出来");
+  }
+  await page.click("#wnav .wbtn-back");
+  await page.waitForFunction(() => location.hash === "#/");
+  await t.until(() => dockBack(page), "退出向导回到首页后胶囊应浮回来");
 }
 
 module.exports = {
@@ -433,5 +480,27 @@ module.exports = {
       return !dock.classList.contains("dock-sunk") && !dock.inert && wnav.classList.contains("wnav-hidden") && wnav.inert;
     }), "离开向导页后外壳应自动复原");
     await t.until(() => page.$eval("#wnav", el => el.hidden), "向导底栏收起后隐藏");
+  },
+
+  "新建向导和四个导入入口来回切换：换页途中胶囊一直沉着，退出向导才浮回来（默认动效）": t => wizardRoundTrips(t, "no-preference"),
+
+  "新建向导和四个导入入口来回切换：换页途中胶囊一直沉着，退出向导才浮回来（减少动态）": t => wizardRoundTrips(t, "reduce"),
+
+  "离开向导后新页还在加载：胶囊先沉着，半路改去首页时随首页浮回来": async t => {
+    const hold = t.hold();
+    const page = await dockHarness(t, "#/new", {
+      setup: ctx => ctx.route("**/dock-fx/import.js", async r => {
+        await hold.wait;
+        await r.fulfill({ contentType: "text/javascript; charset=utf-8", body: FX_WIZARD });
+      }),
+    });
+    await watchDock(page);
+    await page.evaluate(() => window.T.go("/import/modpack"));
+    await page.waitForFunction(() => !document.querySelector("#pages > .pg")); // 旧页淡出完拿掉了，新页的脚本还扣着
+    t.eq(await risen(page), [], "新页加载期间胶囊不应露出来");
+    t.eq(await page.$eval("#wnav", el => el.inert), true, "旧页的向导底栏应马上收起");
+    await page.evaluate(() => window.T.go("/"));
+    await t.until(() => dockBack(page), "改去首页后胶囊应浮回来");
+    hold.open();
   },
 };
