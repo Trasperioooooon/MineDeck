@@ -605,7 +605,7 @@ func (c *cat) fileOps() {
 						return nil, err
 					}
 				}
-				if err := writeAtomic(abs, data); err != nil {
+				if err := writeAtomic(i, abs, data); err != nil {
 					return nil, ops.Wrap(500, err)
 				}
 				if p.Mode == "undo" {
@@ -1171,9 +1171,9 @@ func (f textFormat) encode(s string) ([]byte, error) {
 var cfgPlannedHook func()
 
 // writeAtomic 先写临时文件再改名，写到一半断电不会留下半个配置文件；临时文件名每次不同，两个同时写不会混在一起。
-// server.properties 照它自己的写法：运行中的服务器可能一直开着这份文件（见 serverprops.WriteFile）。
-func writeAtomic(path string, b []byte) error {
-	if strings.EqualFold(filepath.Base(path), "server.properties") {
+// 服务器自己的 server.properties 照它的写法：运行中的服务器可能一直开着这份文件（见 serverprops.WriteFile）。
+func writeAtomic(i *inst.Instance, path string, b []byte) error {
+	if sameFileAs(path, i.PropsPath()) {
 		return serverprops.WriteFile(path, b)
 	}
 	return atomicfile.Write(path, b, 0o644)

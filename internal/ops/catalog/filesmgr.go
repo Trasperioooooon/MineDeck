@@ -533,7 +533,7 @@ func (c *cat) filesMgrOps() {
 				if err != nil {
 					return nil, ops.Errorf(500, "备份原文件失败，没有修改：%v", err)
 				}
-				if err := writeAtomic(t.Abs, data); err != nil {
+				if err := writeAtomic(i, t.Abs, data); err != nil {
 					return nil, ops.Wrap(500, err)
 				}
 				return map[string]any{"path": t.Rel, "hash": configHash(f.decode(data), true, caller.Local), "hasBackup": true,
@@ -591,7 +591,7 @@ func (c *cat) filesMgrOps() {
 				if err != nil {
 					return nil, ops.Errorf(500, "留存当前内容失败，没有恢复：%v", err)
 				}
-				if err := writeAtomic(t.Abs, b); err != nil {
+				if err := writeAtomic(i, t.Abs, b); err != nil {
 					return nil, ops.Wrap(500, err)
 				}
 				_ = os.Remove(bk)

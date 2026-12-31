@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/windows"
+
+	"minedeck/internal/inst"
 )
 
 // fakeHold 假服务器按 Paper 的样子占着文件：写权限，允许别人读、写、删除，不关，直到进程退出。
@@ -28,8 +30,12 @@ func openLikePaper(path string) (windows.Handle, error) {
 // 换掉别的程序正开着写的文件，它之后写的东西就丢了。
 func TestWriteAtomicReplacesOnlyHeldServerProperties(t *testing.T) {
 	dir := t.TempDir()
-	for name, want := range map[string]string{"server.properties": "new", "plugin.yml": "old"} {
-		p := filepath.Join(dir, name)
+	i := &inst.Instance{Dir: dir}
+	if err := os.MkdirAll(filepath.Join(dir, "plugins", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"server.properties": "new", "plugin.yml": "old", "plugins/x/server.properties": "old"} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.WriteFile(p, []byte("old"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +43,7 @@ func TestWriteAtomicReplacesOnlyHeldServerProperties(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = writeAtomic(p, []byte("new"))
+		err = writeAtomic(i, p, []byte("new"))
 		windows.CloseHandle(h)
 		if (err == nil) != (want == "new") {
 			t.Errorf("%s：%v", name, err)

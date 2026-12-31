@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"minedeck/internal/inst"
@@ -69,6 +70,9 @@ var whitelistAnswerWait = 2 * time.Second
 // 那时这一条还排在它后面，两条要到服务器挨着执行时才分先后。
 func (c *cat) sendWhitelist(i *inst.Instance, on bool) error {
 	answered := c.whitelistAnswer(i.Name) // 发以前先取，见 whitelistAnswer
+	if i.Status() == "starting" {
+		c.noteQueuedWhitelist(i.Name, i.RunID())
+	}
 	for _, cmd := range whitelistCommands(on) {
 		if err := c.Mgr.Command(i.Name, cmd); err != nil {
 			return err
@@ -84,6 +88,51 @@ func (c *cat) sendWhitelist(i *inst.Instance, on bool) error {
 	case <-wait.C:
 	}
 	return nil
+}
+
+// noteQueuedWhitelist 记下：名为 name 的服务器在 run 这一次启动中收到了开关的命令。要在发命令以前记。
+func (c *cat) noteQueuedWhitelist(name string, run uint64) {
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	if c.kept.queued == nil {
+		c.kept.queued = map[string]uint64{}
+	}
+	c.kept.queued[name] = run
+}
+
+// takeQueuedWhitelist 取走上面记下的那一次；没有记过、或者已经取走过，ok 为 false。
+func (c *cat) takeQueuedWhitelist(name string) (run uint64, ok bool) {
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	run, ok = c.kept.queued[name]
+	delete(c.kept.queued, name)
+	return run, ok
+}
+
+// resendWhitelist 启动中发的开关命令没有执行成，照文件里现在的值补发一次。
+//
+// Paper 和 Folia 有些版本（实测 1.21.11、26.1.2、26.3 如此，1.21.4、1.21.10、26.4.1 不会）在世界加载以前收到的控制台命令，等启动完成执行时一律抛空指针异常：
+// 「Command exception: /whitelist on」。这时文件已经是新值，服务器却还按启动时读到的运行。启动完成以后再发的不受影响。
+//
+// 每次启动只补一次：几条排着的命令各报一次异常，补的是最后的结果，只认第一次；补发的在运行中，不会再记下来。
+// 和别的开关操作排队，拿到锁以后重新读文件：这期间又拨过的，按新的值发。
+func (c *cat) resendWhitelist(name string, run uint64) {
+	i, err := c.Mgr.Get(name)
+	if err != nil {
+		return
+	}
+	unlock, err := c.lockWhitelist(context.Background(), i)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	value, set := serverprops.JavaPropsOf(i.PropsPath())["white-list"]
+	if !set || i.RunID() != run || i.Status() != "running" {
+		return
+	}
+	if err := c.sendWhitelist(i, value == "true"); err != nil {
+		log.Printf("「%s」启动中收到的白名单开关没有执行成，补发也失败：%v", name, err)
+	}
 }
 
 // errKeepProps 交给 inst.UpdatePropsContext 的回调用：这次不改，文件也不必重新存一遍。

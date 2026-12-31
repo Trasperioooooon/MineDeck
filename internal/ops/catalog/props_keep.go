@@ -55,6 +55,7 @@ type propsKeeper struct {
 	done   map[string]uint64        // 其中第几次已经轮到写回。比 said 小，说明最近的一次还没写
 	work   map[string]*sync.Mutex   // 每台服务器一把：写回同时只做一个（见 restoreIfDue）
 	heard  map[string]chan struct{} // 各台服务器下一次对白名单开关的命令回话时关掉的信号，见 whitelistAnswer
+	queued map[string]uint64        // 各台服务器在哪一次启动中（inst.Instance.RunID）收到过开关的命令、还没回话，见 resendWhitelist
 }
 
 // whitelistChangedRe 服务器说白名单开关变了的那一行。1.13 起是「Whitelist is now turned on / off」，
@@ -72,6 +73,9 @@ var whitelistChangedRe = regexp.MustCompile(`(?i)whitelist is now turned (?:on|o
 // 「白名单原已开启 / 原已关闭」「白名單已經（原本已）啟用 / 關閉」。
 var whitelistAnswerRe = regexp.MustCompile(whitelistChangedRe.String() + `|whitelist is already turned (?:on|off)` +
 	`|白名单原已(?:开启|关闭)|白名單(?:已經|原本已)(?:啟用|關閉)`)
+
+// whitelistCrashedRe 服务器执行 whitelist on / off 时自己出了异常、没有执行的那一行，见 resendWhitelist。
+var whitelistCrashedRe = regexp.MustCompile(`\]: Command exception: /whitelist (?:on|off)\s*$`)
 
 // propsRestoreDelay 服务器说白名单开关变了以后，等这么久没有再说才写回。两条命令挨着执行时（连点开、关），
 // 服务器会连着改写两次：第一句话刚出来就动手的话，读到的可能是第一次改写的那一份，写回去就把第二次改写的 white-list 盖成了旧值。
@@ -158,13 +162,20 @@ func (c *cat) heardWhitelistAnswer(name string) {
 }
 
 // onServerLine 服务器每输出一行调用一次（在读输出的协程里，要快）：认出服务器对白名单开关的命令回了话，放行等着的操作；
-// 认出白名单开关变了，就定一个稍后的时刻去写回。
+// 认出白名单开关变了，就定一个稍后的时刻去写回；认出启动中发的命令没有执行成，就补发一次。
 func (c *cat) onServerLine(name, line string) {
 	// 绝大多数行和白名单无关，先用便宜的办法筛掉
 	if !strings.Contains(line, "hitelist") && !strings.Contains(line, "白名单") && !strings.Contains(line, "白名單") {
 		return
 	}
+	if whitelistCrashedRe.MatchString(line) {
+		if run, ok := c.takeQueuedWhitelist(name); ok {
+			go c.resendWhitelist(name, run) // 要排队、写控制台，不在读输出的协程里做
+		}
+		return
+	}
 	if whitelistAnswerRe.MatchString(line) {
+		c.takeQueuedWhitelist(name) // 执行了，不用再补
 		c.heardWhitelistAnswer(name)
 	}
 	if !whitelistChangedRe.MatchString(line) {

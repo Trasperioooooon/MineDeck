@@ -222,6 +222,42 @@ func TestWhitelistSetWhileStartingSendsCommand(t *testing.T) {
 	waitFor(t, "启动完成", 10*time.Second, func() bool { return i.Status() == "running" })
 }
 
+// Paper 有些版本执行启动中排着的命令时抛异常、不执行。启动完成以后照最后拨的值补发一次，只补一次；
+// 期间保存过的设置照样写回。没有报异常的不补发。
+func TestWhitelistQueuedWhileStartingIsResentWhenServerCrashesOnIt(t *testing.T) {
+	for _, crash := range []string{"1", "0"} {
+		t.Run("crash="+crash, func(t *testing.T) {
+			e := newWLEnv(t)
+			t.Setenv("MINEDECK_FAKE_STARTING", "1")
+			t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+			t.Setenv("MINEDECK_FAKE_QUEUED_CRASH", crash)
+			answerWithin(t, 20*time.Second)
+			i := e.start("starting")
+			waitFor(t, "假服务器读完配置", 10*time.Second, func() bool {
+				return strings.Contains(strings.Join(i.Console.Lines(), "\n"), fakeLoadedLine)
+			})
+			for _, on := range []bool{true, false, true} {
+				if _, err := e.set(localUI, on); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.saveProps("motd", "new motd")
+			if err := e.mgr.Command(wlInst, "fake-done"); err != nil {
+				t.Fatal(err)
+			}
+			e.waitProps("启动完成以后", "white-list", "true", "motd", "new motd")
+			settle()
+			want := "whitelist reload|whitelist on|whitelist off|whitelist reload|whitelist on"
+			if crash == "1" {
+				want += "|whitelist reload|whitelist on"
+			}
+			if got := strings.Join(e.sent(), "|"); got != want {
+				t.Errorf("服务器收到的命令：%s\n应当是：%s", got, want)
+			}
+		})
+	}
+}
+
 // 运行中：命令写进控制台以后，等服务器回话才返回。接着发的下一条白名单命令因此不会和这一条同时排在服务器里（见 sendWhitelist）。
 // 假服务器收到命令先停 150 毫秒再执行：不等的话，操作返回时它还没有说那句话。
 // 第三次开关没有变，它回的是「already turned off」，同样算回话。

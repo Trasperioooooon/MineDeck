@@ -150,6 +150,10 @@ func fakeServer() {
 			starting = false
 			ready()
 			for _, cmd := range queued {
+				if os.Getenv("MINEDECK_FAKE_QUEUED_CRASH") == "1" { // 像 Paper 26.3：启动中排着的命令一执行就抛异常
+					fmt.Printf("[20:15:00] [Server thread/ERROR]: Command exception: /%s\njava.lang.NullPointerException: Cannot invoke \"getGameRules()\"\n", cmd)
+					continue
+				}
 				whitelist(cmd == "whitelist on")
 			}
 			queued = nil
