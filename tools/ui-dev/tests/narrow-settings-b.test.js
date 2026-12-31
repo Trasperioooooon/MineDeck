@@ -70,7 +70,14 @@ module.exports = {
     await page.waitForSelector(".aic-dlg .aic-r-mono");
     t.eq(await audit(page, { root: ".aic-dlg" }), [], "选模型一步");
 
+    let release = null;
+    await page.route("**/api/ai/test", async route => { await new Promise(ok => { release = ok; }); await route.continue(); });
     await page.tap('.aic-dlg .aic-r-mono:has-text("deepseek-flash")');
+    await t.until(() => !!release, "开始测试");
+    t.ok((await page.locator(".aic-dlg .aic-r-mono.on").innerText()).includes("正在测试"), "点选的那一行写着正在测试");
+    await page.evaluate(() => { document.querySelector(".aic-dlg .k-dlg-extra").inert = false; }); // 锁着的内容 audit 不量，放开再量
+    t.eq(await audit(page, { root: ".aic-dlg" }), [], "测试途中");
+    release();
     await t.until(async () => (await page.locator(".sap-row").count()) === 1, "窄屏上也能走完连接");
     t.eq(await audit(page, { root: ".sap" }), [], "连完以后整页");
   },

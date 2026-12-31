@@ -436,6 +436,74 @@ func TestServiceTestConnection(t *testing.T) {
 	})
 }
 
+// 服务商一直不回话、时限到了：给界面的那一句是中文，不是裸的 context deadline exceeded；人自己取消的不说成超时。
+func TestTimeoutHint(t *testing.T) {
+	const events = "text/event-stream"
+	half := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"连接\"}}]}\n\n"
+	ping := `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_p","type":"function","function":{"name":"minedeck_ping","arguments":"{\"ok\":true}"}}]}}]}` + "\n\n" +
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+	// 假服务交出 first（空的就连响应头也不给），之后一直挂着；full 是第一轮完整交出、第二轮才挂着
+	setup := func(t *testing.T, first string, full bool) (*Service, string) {
+		stop := make(chan struct{})
+		f := newFake(t, func(n int, _ recorded, w http.ResponseWriter) {
+			if n == 0 && first != "" {
+				w.Header().Set("Content-Type", events)
+				_, _ = w.Write([]byte(first))
+				w.(http.Flusher).Flush()
+				if full {
+					return
+				}
+			}
+			<-stop
+		})
+		t.Cleanup(func() { close(stop) }) // 先于假服务关闭，不然它等着这些请求结束
+		s := NewService(Options{Dir: t.TempDir(), Keys: &memKeys{m: map[string]string{}}, HTTP: f.srv.Client()})
+		if err := saveActiveProfile(s, ProfilePatch{Preset: strp(CustomID), BaseURL: strp(f.srv.URL), Model: strp("slow"), Key: strp("sk-1")}); err != nil {
+			t.Fatal(err)
+		}
+		return s, f.srv.URL
+	}
+	for _, tc := range []struct {
+		name, first string
+		full        bool
+		hint        string
+	}{
+		{"没有响应", "", false, "等待响应超时"},
+		{"回到一半停住", half, false, "等待响应超时"},
+		{"第二轮没有响应", ping, true, "工具结果交回之后失败：等待响应超时"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := setup(t, tc.first, tc.full)
+			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond) // 先于 TestProfile 自己的时限到，走的是同一条路
+			defer cancel()
+			r, err := s.Test(ctx)
+			if err != nil || r.OK || r.Hint != tc.hint || r.Error == "" {
+				t.Fatalf("%v %+v", err, r)
+			}
+			if c := s.View().Profiles[0].ToolCapability; c != "" {
+				t.Errorf("超时不该记下能力：%q", c)
+			}
+		})
+	}
+	t.Run("人取消的不算超时", func(t *testing.T) {
+		s, _ := setup(t, "", false)
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(100*time.Millisecond, cancel)
+		if r, err := s.Test(ctx); err != nil || r.OK || r.Hint != "" {
+			t.Fatalf("%v %+v", err, r)
+		}
+	})
+	t.Run("模型列表", func(t *testing.T) {
+		s, url := setup(t, "", false)
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		_, err := s.Models(ctx, ModelsRequest{Preset: CustomID, BaseURL: url, Key: "sk-1"})
+		if err == nil || err.Error() != "连不上服务商：等待响应超时" || HintOf(err) == "" {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
 // 记账和额度：按功能、按天记；额度用完这项功能暂停到第二天；本月合计；重启后还在。
 // 费用：自填单价优先（可以是人民币），公开价格兜底，查不到的只记 token。
 func TestLedgerQuotaAndCost(t *testing.T) {
