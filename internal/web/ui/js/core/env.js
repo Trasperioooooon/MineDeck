@@ -26,8 +26,8 @@ export const env = {
 };
 
 /**
- * 「云服务器」这一类东西只在本机的 Windows 窗口里出现（标题栏胶囊 shell/cloud.js、新建向导第一步的入口共用这一个判断；
- * 设置页分类的可见性在 pages/settings/index.js 里另有一份一样的写法）：程序信息到了、是窗口版、是本机、
+ * 「云服务器」这一类东西只在本机的 Windows 窗口里出现（标题栏胶囊 shell/cloud.js、新建向导第一步的入口、
+ * 设置页的分类和引导卡都用这一个判断，后两处经 page-access.js）：程序信息到了、是窗口版、是本机、
  * 不是 Linux、不是无界面版、平台是 Windows（或还没报平台）。
  */
 export function cloudEligible() {

@@ -7,6 +7,7 @@ import { appInfo } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
+import { settingsSecVisible } from "../../core/page-access.js";
 import * as router from "../../core/router.js";
 import { createSlider } from "../../kit/slide.js";
 import { icon } from "../../lib/icons.js";
@@ -32,16 +33,16 @@ const SECS = [
   },
   { id: "remote", label: "手机远程管理", ic: "phone", load: () => import("./remote.js") },
   // 云服务器只在本机的 Windows 窗口里出现：非窗口版（含本机普通浏览器 / Mac 版）、非 Windows、Linux 无界面版、
-  // 局域网设备打开都不出现，直接输入 #/settings/cloud 也回到第一类（后端四个接口同样仅本机、Linux 无界面版上不可用）
-  { id: "cloud", label: "云服务器", ic: "cloud", load: () => import("./cloud.js"),
-    vis: () => env.isWindow && env.isLocal && !env.isLinux && !appInfo.value?.headless && (!appInfo.value?.platform || appInfo.value.platform === "windows") },
+  // 局域网设备打开都不出现，直接输入 #/settings/cloud 也回到第一类（后端四个接口同样仅本机、Linux 无界面版上不可用）。
+  // 判断在 core/page-access.js，AI 助手的引导卡也看它
+  { id: "cloud", label: "云服务器", ic: "cloud", load: () => import("./cloud.js") },
   { id: "appearance", label: "外观", ic: "palette", load: () => import("./appearance.js") },
   { id: "about", label: "关于与其他", ic: "info", load: () => import("./about.js") },
 ];
 
 const SEC_ALIAS = { startup: "about", notify: "about", downloads: "download" };
 
-const secVisible = s => typeof s.vis !== "function" || s.vis();
+const secVisible = s => settingsSecVisible(s.id);
 
 function resolveSec(raw) {
   const id = Object.hasOwn(SEC_ALIAS, raw) ? SEC_ALIAS[raw] : raw;

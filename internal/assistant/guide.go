@@ -3,11 +3,13 @@ package assistant
 import (
 	"context"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
 
 	"minedeck/internal/ai"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/ops"
 )
 
@@ -38,17 +40,19 @@ type Guide struct {
 }
 
 // GuideOp 只核对页面和实例，不能执行页面上的操作。MCP 只转告文字，不生成等待状态。
-func GuideOp(exists func(string) bool) *ops.Op {
+// coreOf 按名称查实例的核心，没有这个实例时第二个值为 false。
+func GuideOp(coreOf func(string) (mcsrc.Core, bool)) *ops.Op {
 	return &ops.Op{
 		Name: "ui.guide", Title: "引导用户手动操作", Level: ops.Read,
 		Desc: "需要用户亲自处理时，选择页面并用一两句话说明步骤。只提供导航，不执行操作，也不代表确认或同意条款。" +
+			"页面因系统和实例的核心而异，当前没有的页面会返回原因，此时向用户说明限制，不要改指无关的页面。" +
 			"用户表示已完成后须用只读操作核对，无法核对时应明确说明。",
 		Params: ops.Object(map[string]*ops.Schema{
 			"target":      ops.String("页面编号，不接受网址或路径").OneOf(slices.Sorted(maps.Keys(guidePages))...),
 			"inst":        ops.String("仅 instance 开头的页面必填：已有服务器名称").Len(1, 100),
 			"instruction": ops.String("请用户手动完成的步骤，不含网址、路径或密钥").Len(1, 200),
 		}, "target", "instruction"),
-		Run: func(_ context.Context, _ ops.Caller, a ops.Args) (any, error) {
+		Run: func(_ context.Context, c ops.Caller, a ops.Args) (any, error) {
 			var fields map[string]string
 			if err := a.Bind(&fields); err != nil {
 				return nil, ops.Errorf(400, "引导参数应为文本")
@@ -63,13 +67,21 @@ func GuideOp(exists func(string) bool) *ops.Op {
 			if g.Label == "" {
 				return nil, ops.Errorf(400, "不支持该引导页面")
 			}
+			var core mcsrc.Core
 			if strings.HasPrefix(g.Target, "instance.") {
-				if !validGuideName(g.Inst) || exists == nil || !exists(g.Inst) {
+				found := false
+				if coreOf != nil && validGuideName(g.Inst) {
+					core, found = coreOf(g.Inst)
+				}
+				if !found {
 					return nil, ops.Errorf(400, "请选择已有的服务器")
 				}
 				g.Label = "服务器「" + g.Inst + "」 → " + g.Label
 			} else if g.Inst != "" {
 				return nil, ops.Errorf(400, "此页面不接受服务器名称")
+			}
+			if why := guideBlocked(g.Target, core, runtime.GOOS, c); why != "" {
+				return nil, ops.Errorf(400, "无法前往该页面：%s", why)
 			}
 			if g.Instruction == "" || strings.IndexFunc(g.Instruction, unicode.IsControl) >= 0 ||
 				strings.ContainsAny(g.Instruction, `/\`) || strings.Contains(strings.ToLower(g.Instruction), "javascript:") {

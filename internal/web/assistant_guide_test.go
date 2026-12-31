@@ -40,3 +40,23 @@ func TestAssistantGuideDecisions(t *testing.T) {
 		}
 	}
 }
+
+// 引导按真实服务器的核心核对页面：「生存服」是原版，没有模组和代理配置页，不出卡，原因交回模型。
+func TestAssistantGuideMissingPage(t *testing.T) {
+	e := newFullEnv(t)
+	llm := e.useFakeLLM(t)
+	for target, why := range map[string]string{
+		"instance.addons":         "原版服务器不能安装模组或插件",
+		"instance.settings.proxy": "仅代理端提供「代理配置」",
+	} {
+		sid := e.newSession(t, "")
+		n := len(llm.requests())
+		llm.queue(llmTool("g", "ui_guide", `{"target":"`+target+`","inst":"生存服","instruction":"请按页面提示操作。"}`), llmText("说明限制"))
+		e.call(t, "POST", "/api/assistant/sessions/"+sid+"/messages", `{"text":"怎么设置"}`, 200)
+		v := e.settle(t, sid)
+		requests := llm.requests()
+		if v.Waiting || lastText(v) != "说明限制" || len(requests) != n+2 || !strings.Contains(requests[n+1], why) {
+			t.Fatalf("%s：不应等待用户处理，模型应收到「%s」", target, why)
+		}
+	}
+}

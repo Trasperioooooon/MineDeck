@@ -2,10 +2,12 @@ package assistant
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/ops"
 )
 
@@ -14,12 +16,23 @@ var guideCall = call{"guide", "ui_guide", `{"target":"instance.world.map","inst"
 func TestGuideTargetAllowlist(t *testing.T) {
 	reg := ops.NewRegistry(nil)
 	// 即使存在性检查放行，也不能把名字当作地址。
-	reg.Register(GuideOp(func(name string) bool { return name != "不存在" }))
+	reg.Register(GuideOp(func(name string) (mcsrc.Core, bool) {
+		if name == "代理" {
+			return mcsrc.CoreVelocity, true
+		}
+		return mcsrc.CoreNeoForge, name != "不存在"
+	}))
 	c := ops.Caller{Source: ops.SrcAssistant, Local: true}
 	for target, label := range guidePages {
 		args := map[string]string{"target": target, "instruction": "请核对设置。"}
 		if strings.HasPrefix(target, "instance.") {
 			args["inst"] = "生存服"
+		}
+		if target == "instance.settings.proxy" {
+			args["inst"] = "代理"
+		}
+		if guideBlocked(target, mcsrc.CoreNeoForge, runtime.GOOS, c) != "" && args["inst"] != "代理" {
+			continue // 这个系统上没有的页面，见 guide_access_test.go
 		}
 		out, err := reg.Do(t.Context(), c, "ui.guide", ops.ArgsOf(args))
 		if err != nil || !strings.Contains(out.(*Guide).Label, label) {
