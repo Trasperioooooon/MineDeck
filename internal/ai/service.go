@@ -983,6 +983,13 @@ func (s *Service) TestProfile(ctx context.Context, id string) (*TestResult, erro
 		} else if tools == "no" {
 			tr.Tools, tr.ToolCapability = "no", ToolsNone
 		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
+			// 这次测试的时限到了：原文只有「context deadline exceeded」（读到一半断的是「context canceled」），界面正文要一句中文结论
+			tr.Hint = "等待响应超时"
+			if r2 != nil {
+				tr.Hint = r2.Hint() + "：" + tr.Hint
+			}
+		}
 		if errors.As(err, &ae) && ae.Status == 401 && warn != "" {
 			// Key 前缀和地址对不上：这比「Key 不对」更说到点子上。界面正文只接 60 字以内的一句，
 			// 长的那段说明（warn）另外显示在这一行下面

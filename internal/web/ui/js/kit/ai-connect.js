@@ -3,6 +3,7 @@
 //   选服务商 → 填 API Key（点「连接」时 POST /api/ai/models 验证 Key 并取模型列表）→ 选模型
 //   （PUT /api/ai/profiles 不带 activate → POST /api/ai/test {id} → 通过后 POST /api/ai/profiles/{id}/use；
 //   从 ⋯ 菜单改一家没在用的，不调 use）。
+// 测试最长要等一两分钟：点选的那一行写着「正在测试…」，返回键可用，点了取消测试、回到填 Key 那一步（配置已经存下，再试还是同一份）。
 // 测试没通过留在弹窗里就地报错，能改 Key 再试（带上刚存好的 id，不会再建一份）；通过才启用，不会顶掉正在用的那一家。
 // 样式在 styles/kit.css 的 .aic-* 一段。弹窗建在共用 openModal 上，分段、输入框、滚动条、提示都用 kit 的。
 
@@ -171,6 +172,8 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
   let stepNow = "pick";
   let reqSeq = 0;
   let busy = false;
+  let testAbort = null; // 测试请求在途时是它的 AbortController，其余时候是 null
+  let markTesting = () => {}; // 选模型一步给的：在点选的那一行写上「正在测试…」
   let vscroll = null;
   let stepSegs = [];
   let stepFields = [];
@@ -251,7 +254,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
   function setBusy(on) {
     busy = !!on;
     dlgApi.setBusy(busy);
-    // 请求期间锁住内容区与返回键，防止在途修改或重复点选；关闭键留在头部外侧照常可用
+    // 请求期间锁住内容区与返回键，防止在途修改或重复点选；关闭键留在头部外侧照常可用。测试那一段返回键另外放开，见 testSaved
     dlgApi.extra.inert = busy;
     backBtn.disabled = busy;
     goBtn.disabled = busy;
@@ -582,6 +585,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
     });
     searchField = built.searchField ? trackField(built.searchField) : null;
     manualField = built.manualField ? trackField(built.manualField) : null;
+    markTesting = built.markTesting;
     setBody(built.contentEl);
     focusCurrent();
   }
@@ -589,6 +593,25 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
   // =========================================================================
   // 存 → 测 → 启用（含更换模型失败回滚与 409 重读重置）
   // =========================================================================
+  // 测试刚存下的这一家。只有这一段能用返回键取消：保存途中取消的话还不知道新建出来的 id，再试会多建一份
+  async function testSaved() {
+    const ac = testAbort = new AbortController();
+    backBtn.disabled = false;
+    try {
+      return await api.post("/api/ai/test", { id: profileId }, { signal: ac.signal });
+    } finally {
+      if (testAbort === ac) { testAbort = null; backBtn.disabled = busy; }
+    }
+  }
+
+  function cancelTest() {
+    const ac = testAbort;
+    testAbort = null;
+    reqSeq++; // finish 里等着的那一次作废，不再报错
+    ac.abort(); // 后端随连接断开停止请求服务商
+    setBusy(false);
+  }
+
   async function rollbackModel(prevModel) {
     if (!profileId) return;
     try {
@@ -649,6 +672,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
     const url = effectiveUrl();
     let putDone = false;
     setBusy(true);
+    markTesting(modelId);
     try {
       const body = { model: modelId };
       if (profileId) { body.id = profileId; if (rev) body.rev = rev; }
@@ -673,7 +697,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
       rev = (profile && profile.rev) || rev;
       lastUrl = (profile && profile.baseUrl) || lastUrl;
       if (!profileId) throw new Error("保存成功，但返回的设置里找不到这一家");
-      const t = await api.post("/api/ai/test", { id: profileId });
+      const t = await testSaved();
       if (!alive() || seq !== reqSeq) return;
       if (!t || t.ok === false) {
         const testErr = { text: (t && (t.hint || t.error)) || "连接测试失败", raw: (t && (t.error || t.hint)) || "连接测试失败" };
@@ -749,6 +773,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
   }
 
   function onBack() {
+    if (testAbort) cancelTest();
     if (busy) return;
     if (stepNow === "model" && cameFromKey) { renderKey(); return; }
     if (stepNow === "key" && canBackToPick) { renderPick(); return; }

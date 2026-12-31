@@ -511,8 +511,13 @@ func readAll(r io.Reader) ([]byte, error) {
 func (c *Client) ListModels(ctx context.Context) ([]Model, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	list := c.openaiModels
 	if c.cfg.Protocol == Anthropic {
-		return c.claudeModels(ctx)
+		list = c.claudeModels
 	}
-	return c.openaiModels(ctx)
+	ms, err := list(ctx)
+	if err != nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil, &NetError{Err: errors.New("等待响应超时")} // 不把「context deadline exceeded」交给界面
+	}
+	return ms, err
 }
