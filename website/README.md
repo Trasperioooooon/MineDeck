@@ -243,6 +243,7 @@ dist/
 
 ### 镜像文件同步
 
+- 安卓安装包（`.apk`、`.aab`）是测试版，只在 GitHub 发布页提供。抓取时就从 `releases.cache.json` 里去掉，页面不列，镜像也不同步。
 - 页面只生成镜像链接，不同步文件。每次发版把 `MineDeck.exe`、伙伴模组 jar、`SHA256SUMS` 按模板路径放上去，并核对 SHA-256（页面和 `releases.json` 里有）。
 - exe 建议 `Content-Disposition: attachment`，同一 tag 的文件可长缓存。
 - 下载域名单独走 CDN 时注意流量费用，可开 Referer 防盗链（允许 minedeck.cn 和空 Referer）。

@@ -18,6 +18,12 @@ function client() {
   };
 }
 
+/**
+ * 官网要用的附件：去掉安卓安装包。它是测试版，只在 GitHub 发布页提供，官网不列，下载镜像也不放。
+ * 在抓取时去掉：版本页的文件表和发布脚本的镜像同步读的是同一份 releases.cache.json，在这里去掉两边都不会处理它。
+ */
+export const siteAssets = (assets) => (assets || []).filter((a) => !/\.(apk|aab)$/i.test(a.name));
+
 async function releases(gh, repo) {
   const all = [];
   for (let page = 1; page < 20; page++) {
@@ -28,7 +34,7 @@ async function releases(gh, repo) {
   // 只留构建用得到的字段
   return all.map((r) => ({
     tag_name: r.tag_name, name: r.name, draft: r.draft, prerelease: r.prerelease, published_at: r.published_at, html_url: r.html_url, body: r.body,
-    assets: (r.assets || []).map((a) => ({ name: a.name, size: a.size, digest: a.digest || null, browser_download_url: a.browser_download_url })),
+    assets: siteAssets(r.assets).map((a) => ({ name: a.name, size: a.size, digest: a.digest || null, browser_download_url: a.browser_download_url })),
   }));
 }
 
