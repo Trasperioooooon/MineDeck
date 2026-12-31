@@ -8,6 +8,7 @@ import { createCopyButton, copyText } from "../../kit/copy.js";
 import { icon } from "../../lib/icons.js";
 import { parts as mdParts } from "../../lib/md.js";
 import { fileTip, fmtSize, MAX_FILE_CHARS, midName } from "./attachments.js";
+import { entryMissing, stepsText } from "./guide-steps.js";
 
 /** 渲染一张附件卡片（发送前或已发出的）。 */
 export function renderFileCard(f, { sent = false, onRemove = null, onClick = null } = {}) {
@@ -405,6 +406,7 @@ const guidePages = new Set([
 ]);
 
 function guideHref({ target, inst }) {
+  if (target === "home") return inst ? "" : "#/";
   if (!guidePages.has(target)) return "";
   if (!target.startsWith("instance.")) return inst ? "" : "#/" + target.replaceAll(".", "/");
   if (typeof inst !== "string" || !inst || inst.trim() !== inst || inst === "." || inst === ".." || /[\\/:#?%\p{Cc}]/u.test(inst)) return "";
@@ -414,7 +416,9 @@ function guideHref({ target, inst }) {
 /** 引导卡留在对话里（它不是确认，用户要边看边做） */
 function renderGuideCard(t, sessionId, onDecideGuide) {
   const p = t.proposal;
-  const g = p.guide || {};
+  // 核对过的入口在这个窗口里没有时，不给「前往」和「已完成」，步骤换成原因
+  const missing = entryMissing(p.guide?.entry);
+  const g = { ...p.guide, ...(missing ? { target: "" } : null) };
   const pending = t.status === "pending" && !p.outcome;
   const card = h("div", { class: "as-cd" + (pending ? " is-pending" : ""), "data-pid": p.id },
     h("div", { class: "as-cdh" },
@@ -422,7 +426,7 @@ function renderGuideCard(t, sessionId, onDecideGuide) {
       h("span", { class: "as-cdt", text: "需要手动操作" }),
     ),
     h("div", { class: "as-cds", text: g.label || "页面不可用" }),
-    h("div", { class: "as-cds", text: g.instruction || "" }),
+    h("div", { class: "as-cds", text: missing || stepsText(g) }),
   );
   if (!pending) {
     const text = t.status === "done" ? "已反馈完成，尚未核实" : t.status === "skipped" ? "已跳过" : "引导已取消";
