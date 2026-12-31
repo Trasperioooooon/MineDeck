@@ -2514,6 +2514,7 @@ function cpMockState(state, b) {
 // /__mock/state 的 modCart 开关：{ reset: true 清空草稿车与各实例的车（连本地文件）,
 //   searchFail / addFail / localFail / depsFail: 报错文案（搜索和热门清单 / 加 Modrinth 项目 / 从电脑添加 / 检查前置）,
 //   searchDelay: 搜索和热门清单晚多少毫秒才回（看慢的时候挡不挡别的操作）, noDeps: true 依赖检查返回全空,
+//   mcOnly: { 项目 ID: [游戏版本] } 只在这几个游戏版本有文件的项目，依赖检查时别的版本挑不出文件（搜索结果不受影响）,
 //   loadFail: "locked" | "corrupt" cart.json 在却没读出来（被占着 / 内容坏了，说法见 MODCART_LOAD_FAIL）,
 //   addSkip: { 项目 ID: 原因 } 加入时才查出来不合适的（同后端 AddFor 的 skipped；全都不合适就整次报错）,
 //   localUploadFail: "unknown-disk" 从电脑添加时查不到接收上传文件所在磁盘的剩余空间（回 503，不改清单）,
@@ -2560,7 +2561,7 @@ const modCartItem = (id, pickedCore = "", pickedMc = "") => {
     ...(pickedCore ? { pickedCore } : {}), ...(pickedMc ? { pickedMc } : {}), addedAt: new Date().toISOString() };
 };
 function newModCartState() {
-  return { draft: [], insts: {}, localDraft: [], localInsts: {}, draftInst: "", searchFail: "", addFail: "", addSkip: {}, localFail: "", localUploadFail: "", depsFail: "", depsDelay: 0, searchDelay: 0, noDeps: false,
+  return { draft: [], insts: {}, localDraft: [], localInsts: {}, draftInst: "", searchFail: "", addFail: "", addSkip: {}, localFail: "", localUploadFail: "", depsFail: "", depsDelay: 0, searchDelay: 0, noDeps: false, mcOnly: {},
     loadFail: "", forgetFail: "", queries: 0, depsQueries: 0, lastInstall: null, searches: [], pendingRemovals: [] };
 }
 /* 删服务器时清掉这台的清单（Modrinth 项目、本地文件）和指向它的记号（同 modcart.ForgetInstance，B08）。
@@ -2617,8 +2618,9 @@ const loaderFamilyOf = c => (c === "fabric" || c === "banner") ? "fabric"
   : (c === "forge" || c === "mohist") ? "forge"
   : (c === "paper" || c === "purpur" || c === "leaves" || c === "folia") ? "bukkit" : (c || "");
 /* 依赖检查：JEI 缺必装前置 Architectury API，可选候选 Cloth Config API，都进车之后就不再列（noDeps 时一律返回全空）。
-   includeDraft=true 且给了实例名时把草稿车也并进来；核心生态对不上的项目放进 unresolved。 */
-function modcartDeps(state, inst, core, includeDraft = false) {
+   includeDraft=true 且给了实例名时把草稿车也并进来；核心生态对不上、这个游戏版本没有文件（mcOnly）的放进 unresolved，
+   车里的项目和前置都会放进去（同后端 modcart.ClosureWith）。 */
+function modcartDeps(state, inst, core, includeDraft = false, mc = "") {
   let cartItems = [...modcartBucket(state, inst)], locals = [...modcartLocals(state, inst)];
   if (includeDraft && inst && inst !== TOOLBOX_CART) {
     for (const it of state.modcart.draft) if (!cartItems.some(x => x.projectId === it.projectId)) cartItems.push(it);
@@ -2628,15 +2630,24 @@ function modcartDeps(state, inst, core, includeDraft = false) {
   const empty = { files: [], missing: [], optional: [], conflicts: [], localHits: [], unresolved: [], local: [], manual: [] };
   if (state.modcart.noDeps) return empty;
   const wantKind = c ? modcartType(state, c) : "";
+  const ver = state.instances.find(x => x.name === inst)?.mc || mc;
+  const noFile = id => {
+    const only = state.modcart.mcOnly[id];
+    return only && !only.includes(ver) ? `没有 ${c} ${ver} 能用的版本` : "";
+  };
   const compatItems = [], unresolved = [];
   for (const it of cartItems) {
     const coreConflict = c && ((it.kind && wantKind && it.kind !== wantKind) || (it.pickedCore && loaderFamilyOf(it.pickedCore) !== loaderFamilyOf(c)));
-    if (coreConflict) unresolved.push({ projectId: it.projectId, title: it.title, reason: `没有支持 ${c} 的版本` });
+    const reason = coreConflict ? `没有支持 ${c} 的版本` : noFile(it.projectId);
+    if (reason) unresolved.push({ projectId: it.projectId, title: it.title, reason });
     else compatItems.push(it);
   }
   const ids = new Set(compatItems.map(x => x.projectId));
   const miss = id => !ids.has(id);
-  const missing = miss("architectury") && ids.has("jei")
+  const needArch = ids.has("jei") && !cartItems.some(x => x.projectId === "architectury");
+  const noArch = needArch ? noFile("architectury") : "";
+  if (noArch) unresolved.push({ projectId: "architectury", title: "Architectury API", reason: "JEI 需要它，但" + noArch });
+  const missing = needArch && !noArch
     ? [{ project: { projectId: "architectury", title: "Architectury API", versionNumber: "9.2.14", fileName: "architectury-9.2.14-forge.jar", size: 580602, license: "LGPL-3.0" }, dependencyOf: "JEI" }]
     : [];
   const files = [
@@ -2862,7 +2873,7 @@ async function modcartHandler(state, req, res, p, m, u) {
     if (mc.depsDelay) await new Promise(r => setTimeout(r, mc.depsDelay));
     if (mc.depsFail) return err(res, 502, mc.depsFail);
     const incDraft = q.get("includeDraft") === "true" || q.get("includeDraft") === "1";
-    return ok(res, modcartDeps(state, qCart, q.get("core"), incDraft));
+    return ok(res, modcartDeps(state, qCart, q.get("core"), incDraft, q.get("mc") || ""));
   }
   return ok(res, {});
 }
