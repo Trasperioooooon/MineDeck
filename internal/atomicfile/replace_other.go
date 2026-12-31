@@ -38,6 +38,11 @@ func replaceCtx(_ context.Context, tmp, path string, old fs.FileInfo) error {
 	return replace(tmp, path, old)
 }
 
+// replaceInUseCtx 见 WriteInUse。这里的改名不看目标有没有被打开，和 replaceCtx 一样。
+func replaceInUseCtx(ctx context.Context, tmp, path string, old fs.FileInfo) error {
+	return replaceCtx(ctx, tmp, path, old)
+}
+
 // publishNew 非 Windows 下用 O_EXCL 空文件占住不存在的目标名再改名换上：POSIX 上改名覆盖打开着的文件不会失败，
 // 不用 os.Link 是因为 exFAT 等移动盘不支持硬链接（Mac 用户的服务器可能放在外置盘上）。
 func publishNew(tmp, path string) error {

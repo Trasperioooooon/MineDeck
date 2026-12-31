@@ -782,7 +782,8 @@ func TestVerifyRenamedCatchesWrongPlace(t *testing.T) {
 func TestRenameInfoBufferNameIsNulTerminated(t *testing.T) {
 	// 带中文和表情（UTF-16 里占两个单元）的路径也要对：NameBytes 按 UTF-16 算，不按 UTF-8 字节算（Codex 复审）
 	for _, path := range []string{filepath.Join(t.TempDir(), "server.properties"), filepath.Join(t.TempDir(), "服务器😀", "server.properties")} {
-		buf, err := renameInfoBuffer(path)
+		const flags = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
+		buf, err := renameInfoBuffer(path, flags)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -797,7 +798,7 @@ func TestRenameInfoBufferNameIsNulTerminated(t *testing.T) {
 		if want := (len(u16) - 1) * 2; n != want {
 			t.Fatalf("%s：NameBytes = %d，应为 %d（不含结尾的空字符）", path, n, want)
 		}
-		if info.Root != 0 || info.Flags != windows.FILE_RENAME_REPLACE_IF_EXISTS|windows.FILE_RENAME_POSIX_SEMANTICS|windows.FILE_RENAME_IGNORE_READONLY_ATTRIBUTE {
+		if info.Root != 0 || info.Flags != flags {
 			t.Fatalf("Root = %v，Flags = %#x", info.Root, info.Flags)
 		}
 		if len(buf) < offset+n+2 || buf[offset+n] != 0 || buf[offset+n+1] != 0 {

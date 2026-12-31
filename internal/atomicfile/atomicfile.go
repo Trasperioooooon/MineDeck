@@ -33,6 +33,17 @@ func Write(path string, data []byte, perm fs.FileMode) error {
 	return copyChecked(path, bytes.NewReader(data), perm, nil, nil, true)
 }
 
+// WriteInUse 同 Write，另外换得掉一直被别的程序打开着的目标，前提是那个程序打开时允许别人删除它。
+// 对方手里的句柄此后指着旧的那一份，它再往里写的东西不会进新文件，所以只给「对方每次都按路径重新打开」的文件用，
+// 不能用在日志、数据库这类一直开着写的文件上。只在 Windows 上和 Write 不同：别的系统改名本来就不看目标有没有被打开。
+func WriteInUse(path string, data []byte, perm fs.FileMode) error {
+	tmp, err := writeTemp(filepath.Dir(path), bytes.NewReader(data), perm, nil, nil)
+	if err != nil {
+		return err
+	}
+	return removeTempIfLeft(tmp, replaceSyncedWith(context.Background(), tmp, path, true, replaceInUseCtx))
+}
+
 // WriteChecked 检查已经写好的临时文件，通过后才替换原文件。
 func WriteChecked(path string, data []byte, perm fs.FileMode, check func(string) error) error {
 	return copyChecked(path, bytes.NewReader(data), perm, check, nil, false)
@@ -185,6 +196,10 @@ func syncTemp(ctx context.Context, tmp string) error {
 }
 
 func replaceSynced(ctx context.Context, tmp, path string, allowReadOnly bool) error {
+	return replaceSyncedWith(ctx, tmp, path, allowReadOnly, replaceCtx)
+}
+
+func replaceSyncedWith(ctx context.Context, tmp, path string, allowReadOnly bool, replace func(ctx context.Context, tmp, path string, old fs.FileInfo) error) error {
 	var old fs.FileInfo
 	if allowReadOnly {
 		old, _ = os.Lstat(path)
@@ -195,7 +210,7 @@ func replaceSynced(ctx context.Context, tmp, path string, allowReadOnly bool) er
 	if Hook != nil {
 		Hook(path)
 	}
-	if err := replaceCtx(ctx, tmp, path, old); err != nil {
+	if err := replace(ctx, tmp, path, old); err != nil {
 		return fmt.Errorf("替换文件失败：%w", err)
 	}
 	return nil

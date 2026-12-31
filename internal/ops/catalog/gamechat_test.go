@@ -64,7 +64,9 @@ func fakeServer() {
 	}
 	starting := os.Getenv("MINEDECK_FAKE_STARTING") == "1"
 	rewrite := os.Getenv("MINEDECK_FAKE_REWRITE") == "1"
-	var memory [][2]string // 启动时读到的 server.properties，之后保存的不在里面
+	hold := os.Getenv("MINEDECK_FAKE_HOLD") == "1" // 改写完不关句柄，像 Paper
+	zh := os.Getenv("MINEDECK_FAKE_ZH") == "1"     // 用中文回话，像中文系统上的 Mohist
+	var memory [][2]string                         // 启动时读到的 server.properties，之后保存的不在里面
 	if rewrite {
 		b, _ := os.ReadFile("server.properties")
 		for _, l := range strings.Split(string(b), "\n") {
@@ -75,9 +77,9 @@ func fakeServer() {
 		logf("minecraft/DedicatedServer", fakeLoadedLine) // 读完了：这以后保存的项不在它的内存里
 	}
 	whitelist := func(on bool) {
-		word, value, at := "off", "false", -1
+		word, zhWord, value, at := "off", "关闭", "false", -1
 		if on {
-			word, value = "on", "true"
+			word, zhWord, value = "on", "开启", "true"
 		}
 		for k := range memory {
 			if memory[k][0] == "white-list" {
@@ -85,7 +87,11 @@ func fakeServer() {
 			}
 		}
 		if at >= 0 && memory[at][1] == value || at < 0 && !on {
-			logf("minecraft/MinecraftServer", "Whitelist is already turned "+word)
+			if zh {
+				logf("minecraft/MinecraftServer", "白名单原已"+zhWord)
+			} else {
+				logf("minecraft/MinecraftServer", "Whitelist is already turned "+word)
+			}
 			return
 		}
 		if at < 0 {
@@ -100,7 +106,14 @@ func fakeServer() {
 		if err := os.WriteFile("server.properties", []byte(text), 0o644); err != nil {
 			os.Exit(4)
 		}
-		logf("minecraft/MinecraftServer", "Whitelist is now turned "+word)
+		if hold {
+			fakeHold("server.properties")
+		}
+		if zh {
+			logf("minecraft/MinecraftServer", "白名单已"+zhWord)
+		} else {
+			logf("minecraft/MinecraftServer", "Whitelist is now turned "+word)
+		}
 		if os.Getenv("MINEDECK_FAKE_EXIT_AFTER_REWRITE") == "1" { // 改写完、说完这句话就退出，像崩溃了一样
 			os.Exit(0)
 		}

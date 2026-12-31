@@ -117,6 +117,32 @@ func TestSavedPropsSurviveWhitelistRewriteWhileRunning(t *testing.T) {
 	}
 }
 
+// 两类真服务器的样子：Paper、Purpur、Folia 改写完不关句柄，一直占着文件；Mohist 在中文系统上用中文回话。
+// 写回、再拨开关都要照常。原来前者在 Windows 上写不进去，后者认不出来、不写回。
+func TestSavedPropsSurviveOnServersThatHoldTheFileOrSpeakChinese(t *testing.T) {
+	for _, env := range []string{"MINEDECK_FAKE_HOLD", "MINEDECK_FAKE_ZH"} {
+		t.Run(env, func(t *testing.T) {
+			e := newWLEnv(t)
+			t.Setenv("MINEDECK_FAKE_REWRITE", "1")
+			t.Setenv(env, "1")
+			answerWithin(t, 20*time.Second)
+			e.start("running")
+			e.saveProps("motd", "new motd", "max-players", "30")
+			for round, on := range []bool{true, false, true} {
+				began := time.Now()
+				if _, err := e.set(localUI, on); err != nil {
+					t.Fatalf("第 %d 次拨开关：%v", round+1, err)
+				}
+				if d := time.Since(began); d > 10*time.Second {
+					t.Errorf("第 %d 次没认出回话，等满了时限：%v", round+1, d)
+				}
+				e.waitProps(fmt.Sprintf("第 %d 次拨开关以后", round+1), "white-list", onOffProp(on), "motd", "new motd", "max-players", "30")
+				settle()
+			}
+		})
+	}
+}
+
 // 连着开、关：服务器连着改写两次。最后文件里的开关是它第二次写的值，保存过的项也在。
 //
 // 每次操作等服务器回话以后才返回（sendWhitelist），所以下一条命令发出以前，文件里已经是它的新值。
@@ -638,22 +664,34 @@ func TestWhitelistChangedLine(t *testing.T) {
 		`[12:00:01] [Server thread/INFO]: [Steve: Whitelist is now turned off]`,
 		`[12:00:01] [Server thread/INFO]: Turned on the whitelist`,
 		`[12:00:01] [Server thread/INFO]: [Steve: Turned off the whitelist]`,
+		// 游戏的官方中文译文（Mohist 照它说）：简体、繁体、香港，1.13 起和更早
+		`[13:16:51 INFO]: 白名单已开启`, `[13:16:51 INFO]: [Steve: 白名单已关闭]`, `[13:16:51 INFO]: 白名单验证已启用`, `[13:16:51 INFO]: 白名单验证已关闭`,
+		`[13:16:51 INFO]: 已啟用白名單`, `[13:16:51 INFO]: 已關閉白名單`, `[13:16:51 INFO]: 啟用白名單`, `[13:16:51 INFO]: 開啟白名單`, `[13:16:51 INFO]: 關閉白名單`,
+		`[13:16:51 INFO]: 白名單已啟用`, `[13:16:51 INFO]: 白名單已關閉`,
+	}
+	already := []string{
+		`[20:30:42] [Server thread/INFO]: System chat: Whitelist is already turned on`,
+		`[13:16:51 INFO]: 白名单原已开启`, `[13:16:51 INFO]: 白名单原已关闭`, `[13:16:51 INFO]: 白名單已經啟用`, `[13:16:51 INFO]: 白名單已經關閉`,
+		`[13:16:51 INFO]: 白名單原本已啟用`, `[13:16:51 INFO]: 白名單原本已關閉`,
 	}
 	no := []string{
-		`[20:30:42] [Server thread/INFO]: System chat: Whitelist is already turned on`,
 		`[20:30:42] [Server thread/INFO]: Reloaded the whitelist`,
+		`[13:16:51 INFO]: 已重新读取白名单`, `[13:16:51 INFO]: 白名单中共有2名玩家：Steve354, Alex354`, `[13:16:51 INFO]: 已將 Steve 加入白名單`,
 		`[20:30:42] [Server thread/INFO]: There are 2 whitelisted player(s): Steve, Alex`,
 		`[20:30:42] [Server thread/INFO]: Added Steve to the whitelist`,
 		`[20:30:42] [Server thread/INFO]: Done (1.0s)! For help, type "help"`,
 	}
-	for _, l := range yes {
-		if !whitelistChangedRe.MatchString(l) {
-			t.Errorf("应当认出来：%s", l)
+	check := func(lines []string, changed, answered bool) {
+		for _, l := range lines {
+			if got := whitelistChangedRe.MatchString(l); got != changed {
+				t.Errorf("开关变了没有：认成 %v：%s", got, l)
+			}
+			if got := whitelistAnswerRe.MatchString(l); got != answered {
+				t.Errorf("回话了没有：认成 %v：%s", got, l)
+			}
 		}
 	}
-	for _, l := range no {
-		if whitelistChangedRe.MatchString(l) {
-			t.Errorf("不该认：%s", l)
-		}
-	}
+	check(yes, true, true)
+	check(already, false, true)
+	check(no, false, false)
 }
