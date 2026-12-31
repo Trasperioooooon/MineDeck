@@ -169,7 +169,11 @@ module.exports = {
 
     // 建好并启动后切到已绑定卡片视图
     await page.waitForSelector(".nt-bound .nt-card");
-    t.ok((await page.textContent(".nt-card .nt-addr-val")).includes("openfrp"), "已绑定卡片显示公网地址");
+    const addr = () => page.textContent(".nt-card .nt-addr-val");
+    t.eq(await addr(), "启动后显示公网地址", "刚建好、还在连接：先不给平台分好的地址");
+    await t.until(() => t.mock.state.tunnels[0].running, "建好以后接着启动");
+    await t.state({ tunnel: { id: t.mock.state.tunnels[0].id, online: true } });
+    await t.until(async () => (await addr()).includes("openfrp"), "连上以后已绑定卡片显示公网地址", 6000);
 
     // 运行中直接拨动「跟随服务器启动」（走 PUT /api/tunnels/{id}/autostart）
     const autoBtn = page.locator('.nt-card:not(.nt-voice-card) .nt-card-foot .k-sw');
