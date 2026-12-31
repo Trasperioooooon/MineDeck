@@ -78,6 +78,7 @@ module.exports = {
     await page.evaluate(() => { document.querySelector(".aic-dlg .k-dlg-extra").inert = false; }); // 锁着的内容 audit 不量，放开再量
     t.eq(await audit(page, { root: ".aic-dlg" }), [], "测试途中");
     release();
+    await page.waitForSelector(".aic-dlg", { state: "detached" }); // 保存以后外层列表就有这一行，弹窗要等测试通过才关
     await t.until(async () => (await page.locator(".sap-row").count()) === 1, "窄屏上也能走完连接");
     t.eq(await audit(page, { root: ".sap" }), [], "连完以后整页");
   },
