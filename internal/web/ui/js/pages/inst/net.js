@@ -23,6 +23,7 @@ import * as defender from "../../parts/defender.js";
 import { tunnelAddr } from "../../parts/inst-util.js";
 import { createNetPanel, styles as netPanelStyles } from "../../parts/net-panel.js";
 import { pendingTunnelChanges, withTunnelChanges } from "../../parts/tunnel-changes.js";
+import { requestLog } from "../../parts/tunnel-log.js";
 import { createVoiceSteps, failWhat, runVoiceSetup, STEP_DOING, styles as voiceStyles, voiceErrEl } from "../../parts/voice-setup.js";
 
 export const styles = [...netPanelStyles, ...voiceStyles, "pages/inst-net.css"];
@@ -952,6 +953,11 @@ export async function mount(ctx, shell) {
         const curG = latest.game || gRef.curTun;
         const curV = latest.voice && normProv(latest.voice.provider) === prov ? latest.voice : null;
         openMenu(moreBtn, [
+          {
+            label: tr("detail.address.log", "查看日志"),
+            icon: "doc",
+            onSelect: () => { requestLog(curG.id); router.go("/settings/tunnels"); },
+          },
           {
             label: tr("detail.address.providerConsole", "在{provider}控制台打开", { provider: platIn(prov) }),
             icon: "share",

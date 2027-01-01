@@ -1,6 +1,6 @@
 // 全局设置 -> 内网穿透（按官方公开文档独立重写，MASTER 第 4.2、6、9、12 节；B5-01 ~ B5-05）。
 // 上栏：OpenFrp、樱花穿透（natfrp）、自建 frps 三块平台账户卡 + OpenFrp OPENAPI 显眼注明条；
-// 下栏：全部隧道总览（平台筛选片、已绑定跳联机页、未绑定可启停 / 看日志 / 就地改名 / 绑定到服务器 / 删除）。
+// 下栏：全部隧道总览（平台筛选片、已绑定跳联机页、未绑定可启停 / 就地改名 / 绑定到服务器 / 删除，两种都能看日志）。
 
 import { api as rawApi, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
@@ -21,6 +21,7 @@ import { removeRow, swapBatch } from "../../kit/swap.js";
 import { createSwitch } from "../../kit/switch.js";
 import { setTip } from "../../kit/tip.js";
 import { toast, toastErr } from "../../kit/toast.js";
+import { takeLog } from "../../parts/tunnel-log.js";
 import { icon } from "../../lib/icons.js";
 import { tunnelAddr } from "../../parts/inst-util.js";
 
@@ -234,6 +235,7 @@ export function mount(ctx) {
   let saveFrpsPromise = null;
   let tunReqSeq = 0;
   let tunApplied = 0;
+  let wantLog = takeLog(); // 联机页点「查看日志」过来的：列表读到以后打开这条的日志
   let listMode = "";
   let lastErrKey = "";
 
@@ -1340,10 +1342,19 @@ export function mount(ctx) {
     // 中右格：状态胶囊
     const cellState = h("div", { class: "stn-rs" }, makePill(tunState(eff)));
 
-    // 右格：已绑定 -> 箭头；未绑定 -> 启停 / 日志 / 绑定到 / 删除
+    // 右格：已绑定 -> 日志 / 箭头；未绑定 -> 启停 / 日志 / 绑定到 / 删除
     const cellAct = h("div", { class: "stn-rx" });
+    const logBtn = h("button", {
+      type: "button",
+      class: "k-btn-ico",
+      "data-a": "log",
+      "aria-label": `查看隧道 ${eff.name} 的日志`,
+      "data-tip": "日志",
+      html: icon("doc"),
+      onclick: () => openLog(t),
+    });
     if (bound) {
-      cellAct.append(makeIcon("chevronRight", "stn-go"));
+      cellAct.append(logBtn, makeIcon("chevronRight", "stn-go"));
     } else {
       const runBtn = h("button", {
         type: "button",
@@ -1357,16 +1368,6 @@ export function mount(ctx) {
       });
       if (eff.credBroken) setHold(runBtn, TIP.noRun);
       else if (pend) setIdle(runBtn, true, pend === "stop" ? "正在停止…" : "正在启动…");
-
-      const logBtn = h("button", {
-        type: "button",
-        class: "k-btn-ico",
-        "data-a": "log",
-        "aria-label": `查看隧道 ${eff.name} 的日志`,
-        "data-tip": "日志",
-        html: icon("doc"),
-        onclick: () => openLog(t),
-      });
 
       const bindBtn = h("button", {
         type: "button",
@@ -1414,7 +1415,7 @@ export function mount(ctx) {
         goInst();
       });
       row.addEventListener("keydown", e => {
-        if (e.target !== row) return; // 行里的「复制」键按回车、空格是复制，不是进联机页
+        if (e.target !== row) return; // 行里的「复制」「日志」键按回车、空格是它们自己的动作，不是进联机页
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           goInst();
@@ -1978,6 +1979,11 @@ export function mount(ctx) {
       st.tunsErr = null;
       if (!st.tuns.length) st.pf = "";
       paintTunnels(false);
+      if (wantLog) {
+        const hit = st.tuns.find(t => t.id === wantLog);
+        wantLog = "";
+        if (hit) openLog(hit);
+      }
       scheduleTunPoll();
     } catch (e) {
       if (isLeft(e) || my < tunApplied) return;

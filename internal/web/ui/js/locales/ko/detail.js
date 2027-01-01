@@ -152,6 +152,7 @@ export default {
   "detail.address.account": "먼저 설정 → 터널링에서 {provider} 계정을 연결해야 합니다",
   "detail.address.more": "터널 작업 더 보기",
   "detail.address.moreTip": "더 보기",
+  "detail.address.log": "로그 보기",
   "detail.address.providerConsole": "{provider} 콘솔에서 열기",
   "detail.address.delete": "터널 삭제…",
   "detail.address.follow": "서버와 함께 시작",
