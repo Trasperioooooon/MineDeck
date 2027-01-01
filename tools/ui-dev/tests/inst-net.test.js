@@ -204,6 +204,33 @@ module.exports = {
     await t.until(() => !t.mock.state.tunnels.some(x => x.boundInstance === "生存服 · 朋友"), "确认后删除本地与平台隧道");
   },
 
+  "联机页隧道卡片「···」里的「查看日志」打开「设置 → 内网穿透」里这条隧道的日志，只打开一次": async t => {
+    const base = { provider: "natfrp", localPort: 25565, publicAddr: "", running: false, online: false };
+    await t.state({
+      accounts: { natfrp: { state: "connected" } },
+      tunnels: [
+        { ...base, id: "other", name: "别的隧道", boundInstance: "" },
+        { ...base, id: "mine", name: "这条隧道", boundInstance: "生存服 · 朋友", purpose: "game", lastError: "登录樱花穿透节点失败：login to server failed: server said 原因" },
+      ],
+    });
+    const page = await t.open(netUrl("生存服 · 朋友"));
+    await page.waitForSelector(".nt-bound .nt-card");
+    await page.click('.nt-card-acts button[aria-label="更多隧道操作"]');
+    await page.click('#menus .k-menu-it:has-text("查看日志")');
+    await page.waitForSelector('.stn-lg[data-lg="mine"]');
+    t.eq(await page.evaluate(() => location.hash), "#/settings/tunnels", "日志在设置页里");
+    await page.waitForFunction(() => document.querySelector(".stn-log")?.textContent.includes("start proxy success"));
+    await page.click('.stn-lg [data-a="back"]');
+    await page.waitForSelector(".stn-lg", { state: "detached" });
+
+    // 再从别处回到这一页，不再自己打开
+    await page.evaluate(() => { location.hash = "#/settings/java"; });
+    await page.waitForSelector(".stn", { state: "detached" });
+    await page.evaluate(() => { location.hash = "#/settings/tunnels"; });
+    await page.waitForSelector('.stn-row[data-t="mine"]');
+    t.eq(await page.locator(".stn-lg").count(), 0, "自己进来时停在列表");
+  },
+
   "C9 更换节点失败保留原隧道不动": async t => {
     await t.state({
       accounts: { openfrp: { state: "connected" } },

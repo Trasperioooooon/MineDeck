@@ -543,6 +543,29 @@ module.exports = {
     await page.waitForFunction(() => location.hash.endsWith("/net"));
   },
 
+  "已绑定的隧道也能看日志：点「日志」和键盘回车都打开日志，不跳联机页，关掉以后焦点回到原处": async t => {
+    const base = { provider: "natfrp", localPort: 25565, publicAddr: "", online: false, lastError: "登录樱花穿透节点失败：login to server failed: server said 原因" };
+    await t.state({ tunnels: [
+      { ...base, id: "exited", name: "已退出", boundInstance: "生存服 · 朋友", running: false },
+      { ...base, id: "retrying", name: "重试中", boundInstance: "机械动力整合包", running: true },
+      { ...base, id: "voice", name: "语音", boundInstance: "生存服 · 朋友", purpose: "voice", running: false, lastError: "" },
+    ] });
+    const page = await t.open("#/settings/tunnels");
+    await page.waitForSelector('.stn-row[data-t="voice"]');
+    for (const id of ["exited", "retrying", "voice"]) {
+      const btn = page.locator(`.stn-row.is-go[data-t="${id}"] [data-a="log"]`);
+      if (id === "retrying") { await btn.focus(); await page.keyboard.press("Enter"); } else await btn.click();
+      await page.waitForSelector(`.stn-lg[data-lg="${id}"]`);
+      await page.waitForFunction(() => document.querySelector(".stn-log")?.textContent.includes("start proxy success"));
+      t.eq(await page.evaluate(() => location.hash), "#/settings/tunnels", "看日志不离开这一页");
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".stn-lg", { state: "detached" });
+      t.eq(await page.evaluate(() => [document.activeElement.dataset.a, document.activeElement.closest(".stn-row")?.dataset.t]), ["log", id], "焦点回到这一行的「日志」");
+    }
+    await page.click('.stn-row[data-t="exited"] .stn-rm');
+    await page.waitForFunction(() => location.hash.endsWith("/net"));
+  },
+
   // 现有「隧道日志回放中途断线后…」在同一个任务里先后派发 error 和 open，100 毫秒的收尾计时器来不及到点，
   // 去掉 onError: cancelSettle 也能通过。真实的重连至少隔 3 秒，所以断开和重连之间要隔开。
   "隧道日志回放中途断线，隔一会儿才重连，仍回到原来的阅读位置": async t => {
