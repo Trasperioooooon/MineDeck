@@ -4,7 +4,8 @@
 //   （PUT /api/ai/profiles 不带 activate → POST /api/ai/test {id} → 通过后 POST /api/ai/profiles/{id}/use；
 //   从 ⋯ 菜单改一家没在用的，不调 use）。
 // 测试最长要等一两分钟：点选的那一行写着「正在测试…」，返回键可用，点了取消测试、回到填 Key 那一步（配置已经存下，再试还是同一份）。
-// 测试没通过留在弹窗里就地报错，能改 Key 再试（带上刚存好的 id，不会再建一份）；通过才启用，不会顶掉正在用的那一家。
+// 测试没通过留在弹窗里就地报错，写明配置已经存下、有没有启用，给「重试」；也能改 Key 再试（带上刚存好的 id，不会再建一份）。
+// 通过才启用，不会顶掉正在用的那一家。
 // 样式在 styles/kit.css 的 .aic-* 一段。弹窗建在共用 openModal 上，分段、输入框、滚动条、提示都用 kit 的。
 
 import { isLeft } from "../core/api.js";
@@ -160,6 +161,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
 
   // 从 ⋯ 菜单来改一家没在用的，改完不替换正在用的那一家；从「连接服务商」来的，连上就启用
   const activeId = (settings && settings.active) || "";
+  let activeNow = activeId; // 最近一次读到的使用中那一家
   let useAfter = !profile || !activeId || activeId === profile.id;
   let directModel = step === "model" && !!profile; // 打开方式就是「更换模型」：直接到选模型那一步
   let cameFromKey = false; // 选模型这步是不是从填 Key 那步走过来的
@@ -173,7 +175,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
   let reqSeq = 0;
   let busy = false;
   let testAbort = null; // 测试请求在途时是它的 AbortController，其余时候是 null
-  let markTesting = () => {}; // 选模型一步给的：在点选的那一行写上「正在测试…」
+  let markTesting = markGo; // 写出正在测试哪个模型：选模型一步写在点选的那一行，没有列表可写时写在主键上
   let vscroll = null;
   let stepSegs = [];
   let stepFields = [];
@@ -181,6 +183,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
   let manualField = null;
   let keyFocusEl = null;
   let keySubmit = null;
+  let keyValid = null;
   let errRaw = "";
 
   const alive = () => myOpen === openSeq && !dlgApi.closed;
@@ -263,6 +266,14 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
     if (!busy) focusCurrent();
   }
 
+  // 主键换成转圈的「正在测试 <模型>…」。测完由 setBusy(false) 换回原来的字
+  function markGo(modelId) {
+    goBtn.querySelector(".k-btn-lbl").replaceChildren(
+      iconEl("spinner", "k-spin"),
+      h("span", { class: "aic-go-tx", text: `正在测试 ${modelId}…` }),
+    );
+  }
+
   function setHead(nodes, { back = false } = {}) {
     dlgApi.setTitle(h("span", { class: "aic-title" }, back ? backBtn : null, nodes), false);
   }
@@ -274,16 +285,20 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
     vscroll.paint();
   }
 
-  function errBlock(text, raw) {
+  // saved：配置已经存下、没有连上的那个模型名。给了就多写一行存没存、用没用，并给「重试」
+  function errBlock({ text, raw, saved = "" }) {
     errRaw = raw || text || "";
-    return h("div", { class: "aic-err", role: "alert" },
-      iconEl("warn"),
-      h("span", { class: "aic-err-tx", text: text || "连接失败" }),
-      h("button", {
-        type: "button", class: "k-btn k-btn-sm k-btn-ghost aic-err-copy", text: "复制报错信息",
-        onclick: () => { errDetail(errRaw); },
-      }),
-    );
+    const msg = h("span", { class: "aic-err-tx", text: text || "连接失败" });
+    const copy = h("button", {
+      type: "button", class: "k-btn k-btn-sm aic-err-copy" + (saved ? "" : " k-btn-ghost"), text: "复制报错信息",
+      onclick: () => { errDetail(errRaw); },
+    });
+    if (!saved) return h("div", { class: "aic-err", role: "alert" }, iconEl("warn"), msg, copy);
+    msg.append(h("span", { class: "aic-err-st", text: activeNow === profileId ? "配置已保存，使用中" : "配置已保存，尚未启用" }));
+    const retry = h("button", { type: "button", class: "k-btn k-btn-sm aic-err-retry", onclick: () => retryTest(saved) },
+      iconEl("refresh"), "重试");
+    return h("div", { class: "aic-err aic-err-saved", role: "alert" }, iconEl("warn"), msg,
+      h("div", { class: "aic-err-acts" }, retry, copy));
   }
   const errTextOf = e => (e && (e.hint || e.message)) || "连接失败";
   const errRawOf = e => (e && (e.raw || e.message)) || String(e || "");
@@ -318,7 +333,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
       );
     });
     const list = h("div", { class: "aic-list" }, rows);
-    setBody(error ? h("div", { class: "aic-form" }, list, errBlock(error.text, error.raw)) : list);
+    setBody(error ? h("div", { class: "aic-form" }, list, errBlock(error)) : list);
     focusCurrent();
   }
 
@@ -459,6 +474,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
     return [advBtn, advBody];
   }
 
+  // 填 Key 一步的检查，不通过就地标出来、返回 null
   function validateKeyForm(p, cu, refs) {
     const url = effectiveUrl();
     if (cu && !url) {
@@ -528,9 +544,11 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
     }
   }
 
-  function renderKey({ error = null } = {}) {
+  // testing：点了「重试」，报错收起，左上角给出返回键用来取消
+  function renderKey({ error = null, testing = false } = {}) {
     clearStepControls();
     stepNow = "key";
+    markTesting = markGo;
     searchField = null;
     manualField = null;
     const p = preset;
@@ -541,7 +559,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
     setHead([
       providerLogo(p.id, "s"),
       h("span", { class: "aic-title-tx", text: `连接 ${cu ? "自定义接口" : shortName()}` }),
-    ], { back: canBackToPick });
+    ], { back: canBackToPick || testing });
 
     const refs = { urlField: null, keyField: null, protoSeg: null, syncEp: () => {} };
     const nodes = [...buildUrlProto(p, cu, refs)];
@@ -550,12 +568,13 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
     if (refs.keyField) nodes.push(refs.keyField.el);
     if (epNode) nodes.push(epNode);
     nodes.push(...buildAdvanced(p, cu, two, refs));
-    if (error) nodes.push(errBlock(error.text, error.raw));
+    if (error) nodes.push(errBlock(error));
 
     keyFocusEl = (cu && !draft.url && refs.urlField) || refs.keyField || refs.urlField;
     keySubmit = () => submitKeyForm(p, cu, refs);
+    keyValid = () => !!validateKeyForm(p, cu, refs);
     setBody(h("div", { class: "aic-form" }, nodes));
-    focusCurrent();
+    if (!testing) focusCurrent();
   }
 
   // =========================================================================
@@ -578,14 +597,14 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
       curModel: cur,
       preset,
       msg: modelsMsg,
-      errNode: error ? errBlock(error.text, error.raw) : null,
+      errNode: error ? errBlock(error) : null,
       onPick: m => finish(m),
       onManualEnter: () => onGo(),
       onPaint: () => { if (vscroll) vscroll.paint(); },
     });
     searchField = built.searchField ? trackField(built.searchField) : null;
     manualField = built.manualField ? trackField(built.manualField) : null;
-    markTesting = built.markTesting;
+    markTesting = built.markTesting || markGo;
     setBody(built.contentEl);
     focusCurrent();
   }
@@ -609,7 +628,21 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
     testAbort = null;
     reqSeq++; // finish 里等着的那一次作废，不再报错
     ac.abort(); // 后端随连接断开停止请求服务商
+    renderKey();
     setBusy(false);
+  }
+
+  // 已经存下、测试或启用没有成功：回到填 Key 一步，写明存没存、用没用，给「重试」
+  function renderSaved(error, modelId) {
+    cameFromKey = true;
+    renderKey({ error: { ...error, saved: modelId } });
+  }
+
+  // 「重试」：照表单里现在填的再存、再测同一个模型，不用重新取列表。改的还是刚才存下的那一份
+  function retryTest(modelId) {
+    if (busy || !keyValid()) return;
+    renderKey({ testing: true });
+    finish(modelId);
   }
 
   async function rollbackModel(prevModel) {
@@ -706,8 +739,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
           if (!alive() || seq !== reqSeq) return;
           renderModel({ error: testErr });
         } else {
-          cameFromKey = true;
-          renderKey({ error: testErr });
+          renderSaved(testErr, modelId);
         }
         return;
       }
@@ -730,7 +762,8 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
       }
       if (e && e.status === 409) { await handleConflict(e, seq); return; }
       const errObj = { text: errTextOf(e), raw: errRawOf(e) };
-      if (stepNow === "model") renderModel({ error: errObj });
+      if (putDone && profileId && !directModel) renderSaved(errObj, modelId); // 测试或启用的请求本身没有成功
+      else if (stepNow === "model") renderModel({ error: errObj });
       else renderKey({ error: errObj });
     } finally {
       if (alive() && seq === reqSeq) setBusy(false);
@@ -751,6 +784,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
     if (!view || typeof view !== "object") return;
     if (Array.isArray(view.presets) && view.presets.length) presets = view.presets;
     if (Array.isArray(view.profiles)) profiles = view.profiles;
+    if (typeof view.active === "string") activeNow = view.active;
   }
 
   // =========================================================================
@@ -773,7 +807,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
   }
 
   function onBack() {
-    if (testAbort) cancelTest();
+    if (testAbort) { cancelTest(); return; }
     if (busy) return;
     if (stepNow === "model" && cameFromKey) { renderKey(); return; }
     if (stepNow === "key" && canBackToPick) { renderPick(); return; }

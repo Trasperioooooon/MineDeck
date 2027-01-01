@@ -851,6 +851,11 @@
 .aic-err > .ico { width: 15px; height: 15px; flex: none; }
 .aic-err-tx { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .aic-err-copy { flex: none; }
+/* 配置已经存下、测试没有通过：报错下面多一行存没存、用没用，键另起一行 */
+.aic-err-saved { flex-wrap: wrap; align-items: flex-start; row-gap: var(--sp-10); padding: var(--sp-10) var(--sp-12); }
+.aic-err-saved > .ico { height: var(--lh-text); } /* 图标在框里居中，和第一行字对齐 */
+.aic-err-st { display: block; margin-top: var(--sp-2); font-size: var(--fs-small); line-height: var(--lh-small); color: var(--text); }
+.aic-err-acts { display: flex; flex-wrap: wrap; gap: var(--sp-8); flex: 1 0 100%; }
 
 /* 接入点：一颗颗胶囊 */
 .aic-ep { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
@@ -877,6 +882,8 @@
 
 /* 底部主键：整宽 */
 .aic-go { width: 100%; }
+.aic-go .k-btn-lbl { min-width: 0; }
+.aic-go-tx { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* ================= 窄屏（html[data-narrow]，见 js/shell/scale.js） ================= */
 /* 尺寸和字号由 tokens.css 换档，这里只写排法不一样的。 */

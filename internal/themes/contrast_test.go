@@ -368,6 +368,7 @@ func nextChecks() []check {
 		check{fg: "--text", bg: "--hover-act", base: "--bg", min: 4.5},             // 透明底按钮按下（页面底上）
 		check{fg: "--danger-text", bg: "--hover-act", base: "--overlay", min: 4.5}, // 菜单危险项按下
 		check{fg: "--danger-text", bg: "--danger-subtle-hov", base: "--surface", min: 4.5},
+		check{fg: "--text", bg: "--danger-subtle", base: "--overlay", min: 4.5}, // 弹窗里的报错块：配置存没存、用没用那一行
 		// 阶段 2 第三批：首页
 		check{fg: "--text", bg: "--tile-bg", base: "--bg", min: 4.5},          // 「其他」小块：正文
 		check{fg: "--muted", bg: "--tile-bg", base: "--bg", min: 4.5},         // 「其他」小块：次要字

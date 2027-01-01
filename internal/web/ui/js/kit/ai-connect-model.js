@@ -45,6 +45,7 @@ function priceText(m, preset) {
  *   onPaint()           列表重画后同步滚动条
  * 返回 { contentEl, searchField, manualField, markTesting(modelId) }。
  * markTesting 在点选以后调：选中底移到那一行，单价换成转圈的「正在测试…」。测试结束时这一步整个重画或弹窗关闭，不用再撤掉。
+ * 没有列表时不给 markTesting，进度由调用方写在主键上。
  */
 export function buildModelStep({
   models = [],
@@ -140,5 +141,5 @@ export function buildModelStep({
   manualField.input.setAttribute("aria-label", "模型名");
   nodes.push(manualField.el); // 标签已经说明没有列表，后端的 msg 说的是同一件事，不再写
   if (errNode) nodes.push(errNode);
-  return { contentEl: h("div", { class: "aic-form" }, nodes), searchField, manualField, markTesting: () => {} }; // 没有列表：「完成」键上写着进度
+  return { contentEl: h("div", { class: "aic-form" }, nodes), searchField, manualField };
 }
