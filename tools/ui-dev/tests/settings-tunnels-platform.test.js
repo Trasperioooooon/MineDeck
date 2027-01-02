@@ -591,4 +591,85 @@ module.exports = {
       t.eq([t.mock.state.tunnels.length, t.mock.state.accounts.natfrp.tunnels.length], [0, 1], `${what}：什么都没动`);
     }
   },
+
+  "换了账户，概览和隧道只回来一样：原来账户的另一样先撤下，不和新账户的放在一起": async t => {
+    for (const late of ["tunnels", "overview"]) {
+      await t.state({ accounts: both([], [plat("700001", "a_one", 25567)]), tunnels: [local("m", "799999", { provider: "natfrp" })] });
+      await t.state({ accounts: { natfrp: { account: "A", overview: { name: "account_a" } } } });
+      const hold = t.hold();
+      let slow = false;
+      const page = await t.open("#/settings/tunnels", { setup: ctx => ctx.route(`**/api/accounts/natfrp/${late}*`, async r => { if (slow) await hold.wait; await r.continue().catch(() => {}); }) });
+      const card = () => page.textContent('[data-acc="natfrp"]');
+      await same(t, page, ["隧道 m", "a_one"], "账户 A 的");
+      await t.until(async () => (await card()).includes("account_a") && (await pill(page, "m")) === "平台上未找到", "卡片和标记");
+      await t.state({ accounts: { natfrp: { account: "B", overview: { name: "account_b" }, tunnels: [plat("700009", "b_one", 25567), plat("799999", "m", 25565)] } } });
+      slow = true;
+      await page.click('[aria-label="刷新樱花穿透账户和隧道"]');
+      if (late === "tunnels") {
+        await t.until(async () => (await card()).includes("account_b"), "概览先回来");
+        t.eq([await names(page), await pill(page, "m")], [["隧道 m"], "已停止"], "账户 A 的隧道和标记先撤下");
+      } else {
+        await same(t, page, ["隧道 m", "b_one"], "隧道先回来");
+        t.ok(!(await card()).includes("account_a"), "账户 A 的名字先撤下：" + (await card()));
+      }
+      hold.open();
+      await same(t, page, ["隧道 m", "b_one"], `${late} 晚到：都是账户 B 的`);
+      await t.until(async () => (await card()).includes("account_b") && (await pill(page, "m")) === "已停止", "卡片和标记也是账户 B 的");
+    }
+  },
+
+  "同一轮的概览和隧道分属两个账户：不拼在一起，重新取一遍": async t => {
+    await t.state({ accounts: both([], [plat("700001", "a_one", 25567)]), tunnels: [] });
+    await t.state({ accounts: { natfrp: { account: "A", overview: { name: "account_a" } } } });
+    const swapped = t.hold(), got = {};
+    const page = await t.open("#/settings/tunnels", { setup: async ctx => {
+      // 概览在更换以前就取好了，隧道在更换以后才到后端
+      await ctx.route("**/api/accounts/natfrp/overview*", async r => {
+        if (got.overview) return r.continue();
+        const res = await r.fetch();
+        got.overview = true;
+        await swapped.wait;
+        await r.fulfill({ response: res });
+      });
+      await ctx.route("**/api/accounts/natfrp/tunnels*", async r => {
+        if (!got.tunnels) { got.tunnels = true; await swapped.wait; }
+        await r.continue();
+      });
+    } });
+    await t.until(() => got.overview && got.tunnels, "两样都发出去了");
+    await t.state({ accounts: { natfrp: { account: "B", overview: { name: "account_b" }, tunnels: [plat("700009", "b_one", 25567)] } } });
+    swapped.open();
+    await same(t, page, ["b_one"], "账户 B 的隧道");
+    await t.until(async () => (await page.textContent('[data-acc="natfrp"]')).includes("account_b"), async () => "卡片也是账户 B 的：" + (await page.textContent('[data-acc="natfrp"]')));
+    t.ok(!(await page.textContent('[data-acc="natfrp"]')).includes("account_a"), "不留着账户 A");
+  },
+
+  "删掉、绑上以后，之前发出的那次本机列表才回来：不把旧的带回来": async t => {
+    for (const what of ["del", "bind"]) {
+      await t.state({ accounts: both([plat("203150", "one", 25567)]), tunnels: [local("a", "203150"), local("b", "1", { running: true })] }); // b 在连接中：每秒取一次
+      const late = t.hold(), next = t.hold();
+      let armed = false, asked = 0;
+      const page = await t.open("#/settings/tunnels", { setup: ctx => ctx.route("**/api/tunnels", async r => {
+        if (!armed || r.request().method() !== "GET") return r.continue();
+        if (asked++) { await next.wait; return r.continue().catch(() => {}); } // 写完以后重新取的：压住，旧的先到
+        const res = await r.fetch();
+        await late.wait;
+        await r.fulfill({ response: res }).catch(() => {});
+      }) });
+      await same(t, page, ["隧道 a", "隧道 b"], "列出来");
+      armed = true;
+      await t.until(() => asked === 1, "一次轮询发出去了");
+      await page.click(`${L("a")} [data-a="${what}"]`);
+      if (what === "del") await ok(page);
+      else await page.click(`.k-menu-it:has-text("${SNAP}")`);
+      const want = what === "del" ? ["隧道 b"] : [SNAP, "隧道 b"]; // 绑上以后行名是服务器的名字
+      await same(t, page, want, `${what}：做完了`);
+      late.open();
+      await page.waitForTimeout(300);
+      t.eq(await names(page), want, `${what}：旧的晚到了不算`);
+      next.open();
+      await page.waitForTimeout(150);
+      await same(t, page, want, `${what}：重新取到的也一样`);
+    }
+  },
 };
