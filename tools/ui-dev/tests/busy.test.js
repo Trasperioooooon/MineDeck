@@ -35,8 +35,8 @@ const KEYS = {
     hash: "#/import/map", sel: '[aria-label="重新扫描启动器存档"]', re: /\/api\/world\/launchers$/,
     before: page => page.click('button:has-text("从启动器中查找")'),
   },
-  "内网穿透 · OpenFrp 概览": { hash: "#/settings/tunnels", state: CONNECTED, sel: '[aria-label="刷新OpenFrp账户概览"]', re: /\/openfrp\/overview\?refresh=1/ },
-  "内网穿透 · 樱花穿透概览": { hash: "#/settings/tunnels", state: CONNECTED, sel: '[aria-label="刷新樱花穿透账户概览"]', re: /\/natfrp\/overview\?refresh=1/ },
+  "内网穿透 · OpenFrp 概览": { hash: "#/settings/tunnels", state: CONNECTED, sel: '[aria-label="刷新 OpenFrp 账户和隧道"]', re: /\/openfrp\/overview\?refresh=1/ },
+  "内网穿透 · 樱花穿透概览": { hash: "#/settings/tunnels", state: CONNECTED, sel: '[aria-label="刷新樱花穿透账户和隧道"]', re: /\/natfrp\/overview\?refresh=1/ },
   "Java · 重新检查": { hash: "#/settings/java", sel: '[data-sj-act="check"]', re: /\/api\/javas\/check$/, one: 4 },
   "Java · 重新扫描": { hash: "#/settings/java", sel: '[data-sj-act="scan"]', re: /\/api\/javas\/scan$/ },
   "用量与权限 · 公开价格": {
@@ -418,7 +418,7 @@ module.exports = {
 
   "删除隧道：连平台上的一起删时垃圾桶的位置转着，删完那一行划掉；删着的时候再点不出确认框": async t => {
     await t.state(CONNECTED);
-    await t.state({ tunnel: { id: "t1", boundInstance: "", running: false, autoStart: false } });
+    await t.state({ tunnel: { id: "t1", proxyId: "203117", boundInstance: "", running: false, autoStart: false } });
     let hits = 0;
     const hold = t.hold();
     const page = await t.open("#/settings/tunnels", {

@@ -33,6 +33,7 @@ type CreateRequest struct {
 // ImportRequest 把平台上已经建好的一条隧道导入本机的隧道列表。
 type ImportRequest struct {
 	Provider  string
+	Account   string // 列出这条隧道时的账户标记，空串表示不核对
 	ProxyID   string // 平台上的隧道 ID（见 PlatformTunnels）
 	Purpose   string // game（默认，要 TCP 隧道）或 voice（要 UDP 隧道）
 	Bound     string
@@ -42,7 +43,7 @@ type ImportRequest struct {
 	CheckAllowedPort func(int) error `json:"-"`
 }
 
-// DeleteResult 连平台一起删的结果：deleted 平台上的那条也删了；missing 当前连接的账户下没有这条，只删了本机记录。
+// DeleteResult 中 deleted 表示平台上的隧道已删除，missing 表示当前账户下没有这条隧道。
 type DeleteResult struct {
 	Platform string `json:"platform"`
 }
@@ -151,11 +152,14 @@ func (s *Service) localReady() error {
 	return nil
 }
 
-// beginWrite 拍下凭据，占住这家平台：同一平台同时只许一个新建、导入或连平台一起删在途
+// beginWrite 拍下凭据，占住这家平台：同一平台同时只许一个新建、导入或删除在途
 // （连点不会建出两条，同一条连点两次删除也不会两个都走到平台）。
-func (s *Service) beginWrite(p string) (cred, func(), error) {
+func (s *Service) beginWrite(p, account string) (cred, func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if account != "" && account != s.acct[p].mark {
+		return cred{}, nil, errAccountChanged(p)
+	}
 	if s.busy[p] {
 		return cred{}, nil, messageError(409, msg.Sprintf("network.tunnel.processing", msg.Args{"provider": providerArg(p)}, "正在处理另一条 %s 隧道（新建、导入或删除），请等它完成", platformName(p)), nil)
 	}
@@ -204,7 +208,7 @@ func (s *Service) CreateTunnel(ctx context.Context, r CreateRequest) (tunnel.Sta
 	if err := s.localReady(); err != nil {
 		return tunnel.Status{}, err
 	}
-	c, done, err := s.beginWrite(p)
+	c, done, err := s.beginWrite(p, "")
 	if err != nil {
 		return tunnel.Status{}, err
 	}
@@ -383,7 +387,7 @@ func (s *Service) ImportTunnel(ctx context.Context, r ImportRequest) (tunnel.Sta
 	if err := s.localReady(); err != nil {
 		return tunnel.Status{}, err
 	}
-	c, done, err := s.beginWrite(p)
+	c, done, err := s.beginWrite(p, r.Account)
 	if err != nil {
 		return tunnel.Status{}, err
 	}
@@ -508,7 +512,7 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 		return DeleteResult{}, err
 	}
 	p := st.Provider
-	c, done, err := s.beginWrite(p)
+	c, done, err := s.beginWrite(p, "")
 	if err != nil {
 		return DeleteResult{}, err
 	}
@@ -517,16 +521,9 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 	pid, hasID := tunnel.ParseProxyID(st.ProxyID)
 	onPlatform := false
 	if hasID {
-		ts, err := s.tunnels(ctx, c, 0)
+		onPlatform, err = s.hasPlatformTunnel(ctx, c, pid)
 		if err != nil {
 			return DeleteResult{}, orCanceled(ctx, err, what)
-		}
-		for _, t := range ts {
-			// 按解析出来的数字比：老版本留下的记录可能带前导零或空白，原样比会对不上
-			if tid, ok := tunnel.ParseProxyID(t.ProxyID); ok && tid == pid {
-				onPlatform = true
-				break
-			}
 		}
 	}
 	// 平台列表回来以后、动平台或本机之前再看一次：调用方没取消；账户还是拍下的那个（这期间断开、换了的，
@@ -541,13 +538,7 @@ func (s *Service) DeleteWithPlatform(ctx context.Context, id string) (DeleteResu
 		return DeleteResult{}, err
 	}
 	if onPlatform {
-		wctx := context.WithoutCancel(ctx) // 从这里起向平台发出了删除请求：页面关掉也做完
-		if p == OpenFrp {
-			err = s.ofRemove(wctx, c, int64(pid))
-		} else {
-			err = s.nfDelete(wctx, c, int64(pid))
-		}
-		s.dropCache(p) // 平台上可能已经变了：不管成没成，都重新取
+		err = s.removePlatformTunnel(ctx, c, pid)
 		// 删除的请求发出去了却没有确定的回音：不能当成确定没删
 		if uncertainErr(err) {
 			return DeleteResult{}, newErrHint(504, "没能确认 "+platformName(p)+" 上的这条隧道删掉没有（删除的请求发出去了，没有等到确定的回音）："+

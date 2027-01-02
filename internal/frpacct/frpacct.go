@@ -16,6 +16,7 @@ package frpacct
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"runtime"
@@ -76,6 +77,8 @@ type localTunnels interface {
 	Add(tunnel.Tunnel) (*tunnel.Tunnel, error)
 	Delete(id string) error
 	CheckDelete(id string) error
+	CheckProxyDelete(provider string, id int) error
+	ReserveProxyDelete(provider string, id int) (func(), error)
 }
 
 // Service 两家平台的账户。零值不能用，用 New 建。
@@ -91,7 +94,7 @@ type Service struct {
 	mu     sync.Mutex
 	closed bool
 	acct   map[string]*account // OpenFrp、NatFrp 各一份
-	busy   map[string]bool     // 正在新建或导入的平台：同一平台同时只许一个
+	busy   map[string]bool     // 新建、导入和平台删除共用，每家同时只许一个
 	cache  map[string]*cacheEntry
 	polls  sync.WaitGroup // 在等的授权轮询
 
@@ -109,6 +112,7 @@ type testHooks struct {
 type account struct {
 	lastMsg *msg.Message
 	gen     uint64       // 代际号：连接、断开、更换、取消授权、认定失效时加一
+	mark    string       // 这次连接的不透明标记，只在内存里，续期不换
 	pending *authRequest // OpenFrp 正在等的授权（同一时间最多一个）
 	session string       // 樱花「不记住」的访问密钥：只在内存里
 	reason  string       // 上一次为什么断开或没连上（机器认的短代码，见 Reason*）
@@ -257,6 +261,7 @@ func platformName(p string) string {
 type cred struct {
 	provider string
 	gen      uint64
+	mark     string
 	value    string
 }
 
@@ -301,7 +306,11 @@ func (s *Service) credLocked(p string) (cred, error) {
 	case v == "":
 		return cred{}, messageError(409, msg.Sprintf("network.credentials.missing", msg.Args{"provider": providerArg(p)}, "%s 账户未连接", platformName(p)), nil)
 	}
-	return cred{provider: p, gen: s.acct[p].gen, value: v}, nil
+	a := s.acct[p]
+	if a.mark == "" {
+		a.mark = rand.Text()
+	}
+	return cred{provider: p, gen: a.gen, mark: a.mark, value: v}, nil
 }
 
 // sameAccountLocked 拍下凭据以后账户没变（没断开、没更换、没认定失效）。OpenFrp 续期换了 Authorization 不算换账户。
@@ -325,6 +334,7 @@ func (s *Service) stillLocked(c cred) bool {
 func (s *Service) invalidateAccountLocked(p string) {
 	s.acct[p].changed = true
 	s.acct[p].gen++
+	s.acct[p].mark = ""
 	s.acct[p].seen = nil
 	s.dropCacheLocked(p)
 }

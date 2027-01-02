@@ -1,6 +1,6 @@
 // 全局设置 -> 内网穿透（按官方公开文档独立重写，MASTER 第 4.2、6、9、12 节；B5-01 ~ B5-05）。
 // 上栏：OpenFrp、樱花穿透（natfrp）、自建 frps 三块平台账户卡 + OpenFrp OPENAPI 显眼注明条；
-// 下栏：全部隧道总览（平台筛选片、已绑定跳联机页、未绑定可启停 / 就地改名 / 绑定到服务器 / 删除，两种都能看日志）。
+// 下栏：全部隧道。账户同步、两组列表及其操作分别在 tunnels-platform、tunnels-list、tunnels-actions。
 
 import { api as rawApi, isLeft } from "../../core/api.js";
 import { appInfo, servers } from "../../core/data.js";
@@ -10,25 +10,24 @@ import * as host from "../../core/host.js";
 import { reduced } from "../../core/motion.js";
 import { connectHost, hostPort, isHeadless } from "../../core/public-host.js";
 import * as router from "../../core/router.js";
-import { atLeast } from "../../kit/busy.js";
+import { atLeast, spinWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
 import { copyText } from "../../kit/copy.js";
 import { setHold, setIdle } from "../../kit/hold.js";
 import { closeMenu, openMenu } from "../../kit/menu.js";
 import { attachVScroll } from "../../kit/scroll.js";
 import { shake } from "../../kit/shake.js";
-import { removeRow, swapBatch } from "../../kit/swap.js";
-import { createSwitch } from "../../kit/switch.js";
+import { swapBatch } from "../../kit/swap.js";
 import { setTip } from "../../kit/tip.js";
-import { toast, toastErr } from "../../kit/toast.js";
+import { toastErr } from "../../kit/toast.js";
 import { takeLog } from "../../parts/tunnel-log.js";
 import { icon } from "../../lib/icons.js";
 
-const PLAT = { openfrp: "OpenFrp", natfrp: "樱花穿透", custom: "自建 frps" };
-const PFS = ["openfrp", "natfrp", "custom"];
+import { PLAT, platIn, providers, createPlatforms } from "./tunnels-platform.js";
+import { createTunnelList } from "./tunnels-list.js";
+import { createTunnelActions } from "./tunnels-actions.js";
 
-const platIn = (k, l = " ", r = " ") =>
-  (/^[A-Za-z0-9]/.test(PLAT[k] || "") ? l : "") + (PLAT[k] || k) + (/[A-Za-z0-9]$/.test(PLAT[k] || "") ? r : "");
+const PFS = [...providers, "custom"];
 
 const FALLBACK_LINKS = {
   openfrp: {
@@ -66,10 +65,8 @@ const TIP = {
   ro: "局域网访问时仅可查看连接状态；连接、签到、购买和自建 frps 的设置请在运行 MineDeck 的电脑上操作。",
   last: "隧道当前已停止，此处显示上次运行时获取的地址。樱花穿透与 OpenFrp 的地址通常保持不变，再次启动后将自动刷新。",
   broken: "凭据无法解密，请删除此隧道后在服务器「联机」页中重新配置。\n凭据加密绑定本机与当前系统用户，更换电脑或用户后无法解密。",
-  list: "此处为全部隧道总览，日常管理请前往各服务器的「联机」页；点击已绑定的隧道行可前往对应服务器。",
+  list: "列出 MineDeck 中的隧道，以及已连接平台上的其他隧道。点击已绑定的隧道可前往对应服务器的「联机」页。",
   busyRen: "请先停止隧道，再修改名称",
-  busyBind: "请先停止隧道，再绑定到服务器",
-  busyDel: "请先停止隧道，再删除",
   needKey: "请粘贴访问密钥",
   noRun: "凭据无法解密，无法启动此隧道",
   natfrpTraffic: "樱花穿透官方接口未标明流量数值单位，此处按接口原值显示。",
@@ -110,7 +107,7 @@ function formatNatFrpTraffic(tr) {
   return parts.length ? parts.join(" · ") : "—";
 }
 
-// B5-04 / #10：平台账户卡片的「已用 N / 上限 条」统一使用后端概览返回的 tunnelsOnPlatform
+// 平台列表读到后，tunnelsOnPlatform 按同一账户的列表条数更新。
 function formatTunnelUsage(ov) {
   if (!ov || typeof ov !== "object") return "—";
   const used = typeof ov.tunnelsOnPlatform === "number" ? ov.tunnelsOnPlatform : null;
@@ -136,7 +133,7 @@ function tierTagClass(ov) {
 }
 
 function displayAddrOf(t) {
-  if (t.credBroken) return "";
+  if (t.credBroken || t.missing) return "";
   if (!t.online && (t.running || t.lastError)) return ""; // 这次没连上：存着的地址连不进来，不拿它充数
   if (t.publicAddr) return t.publicAddr; // 停着的平台隧道由「上次」标签注明不是当前地址
   if (t.provider === "custom" && t.serverAddr && t.remotePort) {
@@ -147,6 +144,10 @@ function displayAddrOf(t) {
 
 function tunState(t) {
   if (t.credBroken) return ["is-warn", "凭据无法解密", env.isLinux ? "凭据无法解密，请删除此隧道后在服务器「联机」页中重新配置。\n凭据加密保存，换机器或 secret.key 丢失后无法解密。" : TIP.broken];
+  if (t.missing) {
+    const tip = `当前连接的${platIn(t.provider)}账户下没有这条隧道，可能已在官网删除。如更换过账户，原账户的隧道仍可启动。`;
+    return ["is-warn", "平台上未找到", t.lastError ? tip + "\n" + t.lastError : tip];
+  }
   if (t.running && t.online) return ["is-ok", "运行中", ""];
   if (t.lastError) return ["is-bad", "连接失败", t.lastError]; // 开着的也算：没连上就报错了，frpc 还在重试
   if (t.running) return ["is-warm", "连接中", ""];
@@ -180,7 +181,7 @@ function frpsValidation(hostVal, portVal) {
 export function mount(ctx) {
   const st = {
     local: appInfo.value ? appInfo.value.local !== false : true,
-    canManage: appInfo.value ? (appInfo.value.canManage ?? appInfo.value.local) !== false : true,
+    canManage: Boolean(appInfo.value?.canManage ?? appInfo.value?.local),
     info: appInfo.value || null,
     serversList: Array.isArray(servers.value) ? servers.value : [],
     accounts: {
@@ -222,7 +223,6 @@ export function mount(ctx) {
     lgId: "",
     authStarting: false,
     runPending: new Map(), // id -> "start" | "stop"
-    deleting: new Set(), // 正在删的隧道编号：行随时可能重画，不能只记在那颗键上
   };
 
   let stopAuthPoll = null;
@@ -247,9 +247,6 @@ export function mount(ctx) {
   const pubDirty = () => (st.pub.h.trim() !== st.pub.host ? 1 : 0);
 
   const linksOf = prov => (st.accounts.links && st.accounts.links[prov]) || FALLBACK_LINKS[prov];
-  const cntOf = prov => st.tuns.filter(t => t.provider === prov).length;
-  const visTuns = () => st.tuns.filter(t => !st.pf || t.provider === st.pf);
-
   // ---- DOM 骨架 ----
   const root = h("div", { class: "stn" });
 
@@ -299,6 +296,13 @@ export function mount(ctx) {
 
   const listScroll = attachVScroll({ wrap: listWrap, list: listEl });
   ctx.on(listEl, "scroll", () => closeMenu({ restoreFocus: false }), { passive: true });
+
+  const platform = createPlatforms(ctx, st, {
+    paintCard, paintTunnels, scheduleAuthPoll, fallbackLinks: FALLBACK_LINKS,
+    deleting: t => actions.deleting(t),
+  });
+  const actions = createTunnelActions(ctx, st, platform, onTunnelChange);
+  const list = createTunnelList(ctx, st, platform, actions, listEl, { localRow, paint: paintTunnels, makeIcon });
 
   // ---- 自建 frps 输入节点（持久保留 DOM，避免输入法与光标中断） ----
   const frpsMsgEl = h("span", { class: "stn-fmsg", "data-fmsg": "1" });
@@ -733,14 +737,13 @@ export function mount(ctx) {
       }));
       if (choice !== "ok") return;
       try {
-        await ctx.api.del(`/api/accounts/${prov}`);
-        resetOverview(prov);
+        const status = await ctx.api.del(`/api/accounts/${prov}`);
         if (isNat) {
           st.natfrpForm.replacing = false;
           st.natfrpForm.key = "";
           st.natfrpForm.badMsg = "";
         }
-        await loadAccounts();
+        platform.connection(prov, status);
       } catch (e) {
         toastErr(`断开${platIn(prov, " ", "")}失败`, e);
       }
@@ -767,7 +770,7 @@ export function mount(ctx) {
       ];
     }
     const ovSt = st.ov[prov];
-    if (ovSt.loading && !ovSt.data) {
+    if (ovSt.loading && !ovSt.data && !ovSt.err) {
       return [
         h("div", { class: "stn-ph" },
           h("span", { class: "stn-phs" }, makeIcon("spinner", "k-spin"), "正在获取账户概览…"),
@@ -782,7 +785,7 @@ export function mount(ctx) {
           h("button", {
             type: "button",
             class: "k-btn k-btn-sm",
-            onclick: () => loadOverview(prov, true),
+            onclick: e => spinWhile(e.currentTarget, () => platform.pull(prov, true, true)),
           }, makeIcon("refresh"), "重试"),
         ),
         makeAccountActs(prov),
@@ -810,13 +813,12 @@ export function mount(ctx) {
 
     const refreshBtn = h("button", {
       type: "button",
-      class: "k-btn-ico" + (ovSt.loading ? " is-busy" : ""),
-      "aria-busy": ovSt.loading ? "true" : undefined,
+      class: "k-btn-ico",
       "data-a": "ovrefresh",
-      "aria-label": `刷新${PLAT[prov]}账户概览`,
-      "data-tip": "刷新账户概览",
+      "aria-label": `刷新${platIn(prov)}账户和隧道`,
+      "data-tip": "刷新账户和隧道",
       html: icon("refresh"),
-      onclick: () => { if (!ovSt.loading) loadOverview(prov, true); },
+      onclick: e => spinWhile(e.currentTarget, () => platform.pull(prov, true, true)),
     });
     const replaceBtn = prov === "natfrp"
       ? h("button", {
@@ -837,7 +839,7 @@ export function mount(ctx) {
 
     const who = h("div", { class: "stn-who" },
       h("b", { text: ov.name || "—" }),
-      ov.group ? h("span", { class: `stn-tag ${tierTagClass(ov)}`, text: ov.group }) : null,
+      h("span", { class: `stn-tag ${tierTagClass(ov)}`, text: ov.group || "", hidden: !ov.group }),
       h("span", { class: "stn-sp" }),
       h("span", { class: "stn-who-acts" }, refreshBtn, replaceBtn),
     );
@@ -854,12 +856,13 @@ export function mount(ctx) {
 
     const kvs = h("div", { class: "stn-kvs" },
       prov === "openfrp"
-        ? kvRow("流量", formatOpenFrpTraffic(ov.trafficLeftMiB))
-        : kvRow("流量", formatNatFrpTraffic(ov.traffic), { tip: TIP.natfrpTraffic }),
+        ? kvRow("流量", formatOpenFrpTraffic(ov.trafficLeftMiB), { kv: "traffic" })
+        : kvRow("流量", formatNatFrpTraffic(ov.traffic), { kv: "traffic", tip: TIP.natfrpTraffic }),
       kvRow("隧道", formatTunnelUsage(ov), { kv: "tun" }),
-      prov === "natfrp" && ov.sign ? kvRow("签到", formatNatFrpSign(ov.sign)) : null,
+      prov === "natfrp" ? kvRow("签到", formatNatFrpSign(ov.sign), { kv: "sign" }) : null,
     );
 
+    if (prov === "natfrp" && !ov.sign) kvs.lastElementChild.hidden = true;
     return [who, kvs, makeAccountActs(prov)];
   }
 
@@ -925,10 +928,8 @@ export function mount(ctx) {
     ctx.run(async () => {
       try {
         const res = await ctx.api.post("/api/accounts/openfrp/authorize", {});
-        st.accounts.openfrp = { state: "pending", pendingUntil: res?.expiresAt || "", reason: "", lastError: "" };
-        paintOpenFrpCard();
+        platform.connection("openfrp", { state: "pending", pendingUntil: res?.expiresAt });
         if (res && res.authorizationUrl) host.openURL(res.authorizationUrl);
-        scheduleAuthPoll();
       } catch (e) {
         toastErr("发起 OpenFrp 授权失败", e);
       } finally {
@@ -944,9 +945,7 @@ export function mount(ctx) {
         const res = await ctx.api.post("/api/accounts/openfrp/authorize/cancel", {});
         stopAuthPoll?.();
         stopAuthPoll = null;
-        if (res && res.state) st.accounts.openfrp = res;
-        else st.accounts.openfrp = { state: "none", reason: "", lastError: "" };
-        paintOpenFrpCard();
+        platform.connection("openfrp", res);
       } catch (e) {
         toastErr("取消授权失败", e);
       }
@@ -957,26 +956,7 @@ export function mount(ctx) {
     stopAuthPoll?.();
     stopAuthPoll = null;
     if ((st.accounts.openfrp?.state || "") !== "pending") return;
-    stopAuthPoll = ctx.timer(async () => {
-      stopAuthPoll = null;
-      try {
-        const res = await ctx.api.get("/api/accounts");
-        if (!res) return;
-        st.accounts = {
-          openfrp: res.openfrp || { state: "none" },
-          natfrp: res.natfrp || { state: "none" },
-          links: res.links || FALLBACK_LINKS,
-        };
-        paintOpenFrpCard();
-        if (st.accounts.openfrp.state === "connected") {
-          if (st.canManage) loadOverview("openfrp", true);
-        } else if (st.accounts.openfrp.state === "pending") {
-          scheduleAuthPoll();
-        }
-      } catch (e) {
-        if (!isLeft(e)) scheduleAuthPoll();
-      }
-    }, 800);
+    stopAuthPoll = ctx.timer(() => platform.loadAccounts(["openfrp"], { poll: true }), 800);
   }
 
   // ---- 渲染樱花穿透（natfrp）卡 ----
@@ -1084,13 +1064,12 @@ export function mount(ctx) {
         s.badMsg = "";
         paintNatFrpCard();
         try {
-          await ctx.api.put("/api/accounts/natfrp/key", { accessKey: trimmed, remember: true });
+          const status = await ctx.api.put("/api/accounts/natfrp/key", { accessKey: trimmed, remember: true });
           s.busy = false;
           s.replacing = false;
           s.key = "";
           s.badMsg = "";
-          resetOverview("natfrp"); // 直接换了密钥的：原来那个账户的名称、流量不能留着
-          await loadAccounts();
+          platform.connection("natfrp", status);
         } catch (e) {
           s.busy = false;
           if (!isLeft(e)) {
@@ -1139,71 +1118,44 @@ export function mount(ctx) {
     cardNatFrp.replaceChildren(head, body);
   }
 
-  // ---- 平台账户与概览拉取 ----
-  // 重叠的只认最近一次。断开、换了账户也往前走一格：原来那个账户的晚到了不写进来
-  const ovAsk = { openfrp: 0, natfrp: 0 };
-  function resetOverview(prov) {
-    ovAsk[prov]++;
-    st.ov[prov] = { loading: false, data: null, err: "" };
-  }
-  async function loadOverview(prov, refresh = false) {
-    if (!st.canManage) return;
-    if ((st.accounts[prov]?.state || "") !== "connected") return;
-    const my = ++ovAsk[prov];
-    st.ov[prov].loading = true;
-    st.ov[prov].err = "";
-    if (prov === "openfrp") paintOpenFrpCard();
-    else paintNatFrpCard();
-
-    try {
-      const job = ctx.api.get(`/api/accounts/${prov}/overview${refresh ? "?refresh=1" : ""}`);
-      const data = await ctx.wait(refresh ? atLeast(job) : job); // 整张卡重画，刷新键跟着换掉
-      if (my !== ovAsk[prov]) return;
-      st.ov[prov] = { loading: false, data, err: "" };
-    } catch (e) {
-      if (isLeft(e) || my !== ovAsk[prov]) return;
-      st.ov[prov].loading = false;
-      if (e && e.status === 409 && e.fields && e.fields.reason === "expired") {
-        st.ov[prov].data = null;
-        await loadAccounts();
+  // 同一张已连接的卡片只更新数值，不替换刷新键、购买菜单锚点和正在输入的访问密钥。
+  function paintCard(prov) {
+    const nat = prov === "natfrp";
+    const card = nat ? cardNatFrp : cardOpenFrp;
+    const ov = st.ov[prov].data;
+    if (nat && st.natfrpForm.replacing) {
+      const pill = card.querySelector(".stn-pill");
+      const next = makePill(pillOfAccount(prov));
+      if (pill && !pill.isEqualNode(next)) pill.replaceWith(next);
+      return;
+    }
+    if (!ov || ov.frozen || !platform.connected(prov) || !card.querySelector(".stn-who")) {
+      const acts = card.querySelector(".stn-acts");
+      if (platform.connected(prov) && acts && !acts.querySelector('[aria-disabled="true"]')) {
+        const body = acts.parentElement;
+        const before = [...body.children].filter(el => el !== acts);
+        const after = renderConnectedBody(prov).slice(0, -1);
+        if (before.length === after.length && before.every((el, i) => el.isEqualNode(after[i]))) return;
+        for (const el of before) el.remove();
+        acts.before(...after);
         return;
       }
-      st.ov[prov].err = (e && (e.hint || e.raw)) || "获取失败";
+      if (nat) paintNatFrpCard();
+      else paintOpenFrpCard();
+      return;
     }
-    if (prov === "openfrp") paintOpenFrpCard();
-    else paintNatFrpCard();
-  }
-
-  async function loadAccounts() {
-    try {
-      const res = await ctx.api.get("/api/accounts");
-      if (!res) return;
-      st.acctFirst = false;
-      st.accounts = {
-        openfrp: res.openfrp || { state: "none" },
-        natfrp: res.natfrp || { state: "none" },
-        links: res.links || FALLBACK_LINKS,
-      };
-      paintOpenFrpCard();
-      paintNatFrpCard();
-      if (st.accounts.openfrp.state === "pending") scheduleAuthPoll();
-      if (st.canManage) {
-        if (st.accounts.openfrp.state === "connected" && !st.ov.openfrp.data && !st.ov.openfrp.loading) {
-          loadOverview("openfrp");
-        }
-        if (st.accounts.natfrp.state === "connected" && !st.ov.natfrp.data && !st.ov.natfrp.loading) {
-          loadOverview("natfrp");
-        }
-      }
-    } catch (e) {
-      if (isLeft(e)) return;
-      if (st.acctFirst) {
-        st.acctFirst = false;
-        paintOpenFrpCard();
-        paintNatFrpCard();
-      }
-      toastErr("读取穿透平台账户状态失败", e);
-    }
+    const update = (selector, text) => {
+      const el = card.querySelector(selector);
+      if (el.textContent !== text) el.textContent = text;
+      return el;
+    };
+    update(".stn-who b", ov.name || "—");
+    const tag = update(".stn-who .stn-tag", ov.group || "");
+    tag.className = `stn-tag ${tierTagClass(ov)}`;
+    tag.hidden = !ov.group;
+    update('[data-kv="traffic"]', nat ? formatNatFrpTraffic(ov.traffic) : formatOpenFrpTraffic(ov.trafficLeftMiB));
+    update('[data-kv="tun"]', formatTunnelUsage(ov));
+    if (nat) update('[data-kv="sign"]', formatNatFrpSign(ov.sign)).parentElement.hidden = !ov.sign;
   }
 
   // ---- 全部隧道：筛选片与计数 ----
@@ -1224,15 +1176,19 @@ export function mount(ctx) {
   }
 
   function paintHeaderAndChips(animateHl = true) {
-    const hide = !!st.tunsErr || st.tuns.length === 0;
-    countEl.textContent = hide ? "" : String(st.tuns.length);
+    const all = [...st.tuns, ...platform.others()];
+    if (!all.length) st.pf = "";
+    const hide = !!st.tunsErr || !all.length;
+    const count = hide ? "" : String(all.length);
+    if (countEl.textContent !== count) countEl.textContent = count;
     for (const k of PFS) {
       const { btn, numSpan } = chipBtns.get(k);
       const on = st.pf === k;
       btn.classList.toggle("is-on", on);
       btn.setAttribute("aria-pressed", String(on));
       setTip(btn, on ? "再次点击以显示全部隧道" : `仅显示${platIn(k)}隧道`);
-      numSpan.textContent = String(cntOf(k));
+      const n = String(all.filter(t => t.provider === k).length);
+      if (numSpan.textContent !== n) numSpan.textContent = n;
     }
     const wasHidden = chipsWrap.hidden;
     chipsWrap.hidden = hide;
@@ -1254,7 +1210,7 @@ export function mount(ctx) {
   function effectiveTunnel(t) {
     const pend = st.runPending.get(t.id);
     if (pend === "start") return { ...t, running: true, online: false, lastError: "" };
-    return t;
+    return !t.running && !t.starting && !t.credBroken && platform.missing(t) ? { ...t, missing: true } : t;
   }
 
   function rowSig(t) {
@@ -1265,10 +1221,11 @@ export function mount(ctx) {
     const showLast = !eff.running && !!addr && eff.provider !== "custom";
     const pill = tunState(eff);
     return {
-      main: JSON.stringify([eff.name || "", eff.purpose || "", bound, eff.provider || "", eff.nodeName || "", eff.proxyId || "", eff.localPort || 0, !!eff.running, tunErrOf(eff)]),
+      main: JSON.stringify([eff.name || "", eff.purpose || "", bound, eff.provider || "", eff.nodeName || "", eff.proxyId || "", eff.localPort || 0, !!eff.running]),
+      note: JSON.stringify([!!eff.missing, tunErrOf(eff)]),
       addr: JSON.stringify([addr, showLast]),
       state: JSON.stringify(pill),
-      act: JSON.stringify([bound, !!eff.running, !!eff.credBroken, eff.name || "", pend, st.deleting.has(t.id)]),
+      act: JSON.stringify([bound, !!eff.running, !!eff.credBroken, eff.name || "", pend, actions.deleting(t)]),
     };
   }
 
@@ -1304,9 +1261,11 @@ export function mount(ctx) {
       bound ? null : h("span", { class: "stn-nb", text: "未绑定服务器" }),
     );
     const err = tunErrOf(eff);
-    const r2 = err
-      ? h("div", { class: "stn-r2 is-bad", "data-tip": `${meta}\n${err}`, text: err })
-      : h("div", { class: "stn-r2", text: meta });
+    const r2 = eff.missing
+      ? h("div", { class: "stn-r2 is-warn", "data-tip": tunState(eff)[2], text: "可能已在官网删除，或已更换账户" })
+      : err
+        ? h("div", { class: "stn-r2 is-bad", "data-tip": `${meta}\n${err}`, text: err })
+        : h("div", { class: "stn-r2", text: meta });
     const cellMain = h("div", { class: "stn-rm" }, r1, r2);
 
     // 中左格：公网地址 + 上次 + 复制
@@ -1339,7 +1298,7 @@ export function mount(ctx) {
     // 中右格：状态胶囊
     const cellState = h("div", { class: "stn-rs" }, makePill(tunState(eff)));
 
-    // 右格：已绑定 -> 日志 / 箭头；未绑定 -> 启停 / 日志 / 绑定到 / 删除
+    // 已绑定行保留跳转入口，日志和删除键单独处理点击。
     const cellAct = h("div", { class: "stn-rx" });
     const logBtn = h("button", {
       type: "button",
@@ -1350,8 +1309,9 @@ export function mount(ctx) {
       html: icon("doc"),
       onclick: () => openLog(t),
     });
+    const delBtn = actions.makeButton("del", t);
     if (bound) {
-      cellAct.append(logBtn, makeIcon("chevronRight", "stn-go"));
+      cellAct.append(logBtn, delBtn, makeIcon("chevronRight", "stn-go"));
     } else {
       const runBtn = h("button", {
         type: "button",
@@ -1365,31 +1325,9 @@ export function mount(ctx) {
       });
       if (eff.credBroken) setHold(runBtn, TIP.noRun);
       else if (pend) setIdle(runBtn, true, pend === "stop" ? "正在停止…" : "正在启动…");
+      else if (actions.deleting(t)) setHold(runBtn, "正在删除隧道，请稍候");
 
-      const bindBtn = h("button", {
-        type: "button",
-        class: "k-btn k-btn-sm",
-        "data-a": "bind",
-        "aria-haspopup": "menu",
-        "aria-expanded": "false",
-        text: "绑定到…",
-        onclick: () => openBindMenu(t, bindBtn),
-      });
-      if (isBusy) setHold(bindBtn, TIP.busyBind);
-
-      const deleting = st.deleting.has(t.id);
-      const delBtn = h("button", {
-        type: "button",
-        class: "k-btn-ico",
-        "data-a": "del",
-        "aria-label": `删除隧道 ${eff.name}`,
-        "aria-busy": deleting ? "true" : undefined,
-        "data-tip": isBusy ? TIP.busyDel : "删除",
-        html: icon(deleting ? "spinner" : "trash", deleting ? "k-spin" : ""),
-        onclick: () => deleteTunnel(t),
-      });
-      if (isBusy) setHold(delBtn, TIP.busyDel);
-
+      const bindBtn = actions.makeButton("bind", t);
       cellAct.append(runBtn, logBtn, bindBtn, delBtn);
     }
 
@@ -1419,15 +1357,62 @@ export function mount(ctx) {
         }
       });
     } else if (!isBusy) {
-      nameEl.addEventListener("click", () => startInlineRename(t, row, nameEl, r2, meta));
+      nameEl.addEventListener("click", () => startInlineRename(t, nameEl.closest(".stn-row"), nameEl, r2, meta));
       nameEl.addEventListener("keydown", e => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          startInlineRename(t, row, nameEl, r2, meta);
+          startInlineRename(t, nameEl.closest(".stn-row"), nameEl, r2, meta);
         }
       });
     }
 
+    return row;
+  }
+
+  function localRow(t, row) {
+    if (!row) return makeTunnelRow(t);
+    if (row._editing) return row;
+    const sig = rowSig(t);
+    const changed = Object.keys(sig).filter(k => row._sig[k] !== sig[k]);
+    if (!changed.length) return row;
+    const fresh = makeTunnelRow(t);
+    if (fresh.dataset.href !== row.dataset.href) {
+      row.replaceWith(fresh);
+      return fresh;
+    }
+    // 只有副行变化时保留可聚焦的隧道名称。启停变化时保留日志、绑定和删除键。
+    const focusedAction = row.contains(document.activeElement) && document.activeElement.dataset.a;
+    if (changed.includes("main")) {
+      row._cells.main.replaceWith(fresh._cells.main);
+      row._cells.main = fresh._cells.main;
+    } else if (changed.includes("note")) {
+      const old = row.querySelector(".stn-r2"), next = fresh.querySelector(".stn-r2");
+      old.textContent = next.textContent;
+      old.className = next.className;
+      setTip(old, next.dataset.tip || "");
+    }
+    for (const k of ["state", "addr"]) {
+      if (!changed.includes(k)) continue;
+      row._cells[k].replaceWith(fresh._cells[k]);
+      row._cells[k] = fresh._cells[k];
+    }
+    if (changed.includes("act")) {
+      const run = row.querySelector('[data-a="run"]');
+      if (run) {
+        const next = fresh.querySelector('[data-a="run"]');
+        if (run.hasAttribute("aria-busy") && next.hasAttribute("aria-busy")) {
+          run.setAttribute("aria-label", next.getAttribute("aria-label"));
+        } else {
+          run.replaceWith(next);
+        }
+      }
+      row.querySelector('[data-a="log"]').setAttribute("aria-label", `查看隧道 ${t.name} 的日志`);
+    }
+    row._sig = sig;
+    if (focusedAction && !row.contains(document.activeElement)) {
+      const target = row.querySelector(`[data-a="${CSS.escape(focusedAction)}"]`) || row.querySelector('[data-a="log"]');
+      target?.focus({ preventScroll: true });
+    }
     return row;
   }
 
@@ -1469,88 +1454,12 @@ export function mount(ctx) {
       );
       return;
     }
-    if (!st.tuns.length) {
-      const msg = "暂无隧道";
-      if (!forceRebuild && listMode === "empty" && listEl.firstElementChild?.textContent === msg) return;
-      listMode = "empty";
-      lastErrKey = "";
-      listEl.replaceChildren(h("div", { class: "stn-empty", text: msg }));
-      return;
-    }
-    const items = visTuns();
-    if (!items.length) {
-      const msg = `暂无${platIn(st.pf)}隧道`;
-      if (!forceRebuild && listMode === "filter-empty" && listEl.firstElementChild?.textContent === msg) return;
-      listMode = "filter-empty";
-      lastErrKey = "";
-      listEl.replaceChildren(h("div", { class: "stn-empty", text: msg }));
-      return;
-    }
-
     lastErrKey = "";
-    if (forceRebuild || listMode !== "rows") {
+    if (listMode !== "rows") {
       listMode = "rows";
-      listEl.replaceChildren(...items.map(makeTunnelRow));
-      return;
+      listEl.replaceChildren();
     }
-
-    // 就地按隧道 ID 比对，仅替换发生变化的单元格，不打断正在改名、打开菜单、焦点与悬停
-    const existingMap = new Map();
-    for (const child of [...listEl.children]) {
-      const id = child.dataset && child.dataset.t;
-      if (id) existingMap.set(id, child);
-      else child.remove();
-    }
-    const nextIds = new Set(items.map(t => t.id));
-    for (const [id, row] of existingMap) {
-      if (!nextIds.has(id)) row.remove();
-    }
-
-    const ordered = [];
-    for (const t of items) {
-      const cur = existingMap.get(t.id);
-      if (!cur || !cur._sig || !cur._cells) {
-        const fresh = makeTunnelRow(t);
-        if (cur && cur.isConnected) cur.replaceWith(fresh);
-        ordered.push(fresh);
-        continue;
-      }
-      if (cur._editing) {
-        ordered.push(cur);
-        continue;
-      }
-      const nextSig = rowSig(t);
-      if (cur._sig.main !== nextSig.main) {
-        const fresh = makeTunnelRow(t);
-        cur.replaceWith(fresh);
-        ordered.push(fresh);
-        continue;
-      }
-      const diffKeys = ["addr", "state", "act"].filter(k => cur._sig[k] !== nextSig[k]);
-      if (diffKeys.length > 0) {
-        const fresh = makeTunnelRow(t);
-        for (const k of diffKeys) {
-          cur._cells[k].replaceWith(fresh._cells[k]);
-          cur._cells[k] = fresh._cells[k];
-        }
-        cur._sig = nextSig;
-      }
-      ordered.push(cur);
-    }
-
-    // 仅在顺序变化或有新行时调整节点顺序，且尽量不搬动正在改名的行
-    const curChildren = [...listEl.children];
-    const sameOrder = curChildren.length === ordered.length && ordered.every((el, idx) => curChildren[idx] === el);
-    if (!sameOrder) {
-      for (let i = 0; i < ordered.length; i++) {
-        const want = ordered[i];
-        const at = listEl.children[i] || null;
-        if (at !== want) {
-          if (want._editing && want.isConnected) continue;
-          listEl.insertBefore(want, at);
-        }
-      }
-    }
+    list.render(forceRebuild);
   }
 
   function paintTunnels(animateHl = true) {
@@ -1562,7 +1471,7 @@ export function mount(ctx) {
 
   // ---- 就地改名（B5-03） ----
   function startInlineRename(t, row, nameEl, r2, metaText) {
-    if (row._editing || t.running || t.boundInstance) return;
+    if (!row || row._editing || t.running || t.boundInstance || actions.deleting(t)) return;
     row._editing = true;
     row.classList.add("is-ed");
     const inp = h("input", {
@@ -1578,10 +1487,12 @@ export function mount(ctx) {
     inp.select();
 
     let done = false;
+    const note = r2.textContent || metaText;
+    const noteClass = r2.className;
     const clearErr = () => {
       row.classList.remove("is-bad");
-      r2.classList.remove("is-bad");
-      r2.textContent = metaText;
+      r2.className = noteClass;
+      r2.textContent = note;
     };
     const restoreRow = () => {
       done = true;
@@ -1614,7 +1525,7 @@ export function mount(ctx) {
           return false;
         }
         row.classList.add("is-bad");
-        r2.classList.add("is-bad");
+        r2.className = "stn-r2 is-bad";
         r2.textContent = why;
         shake(inp);
         inp.focus();
@@ -1624,6 +1535,8 @@ export function mount(ctx) {
       inp.disabled = true;
       try {
         await ctx.api.put(`/api/tunnels/${encodeURIComponent(t.id)}`, { name: v });
+        tunApplied = ++tunReqSeq;
+        scheduleTunPoll();
         t.name = v;
         const latest = st.tuns.find(x => x.id === t.id);
         if (latest) latest.name = v;
@@ -1637,7 +1550,7 @@ export function mount(ctx) {
         if (!isLeft(e)) {
           const msg = (e && e.raw) || "修改名称失败";
           row.classList.add("is-bad");
-          r2.classList.add("is-bad");
+          r2.className = "stn-r2 is-bad";
           r2.textContent = msg;
           shake(inp);
           inp.focus();
@@ -1675,129 +1588,33 @@ export function mount(ctx) {
     });
   }
 
-  // ---- 绑定到服务器（B5-01，带 20s 撤销提示） ----
-  function openBindMenu(t, anchor) {
-    const cur = st.tuns.find(x => x.id === t.id) || t;
-    if (cur.running) return;
-    const list = st.serversList || [];
-    const items = [{ header: "绑定到" }];
-    if (!list.length) {
-      items.push({ label: "暂无服务器", disabled: true });
-    } else {
-      const kind = cur.purpose === "voice" ? "voice" : "game";
-      for (const s of list) {
-        const taken = st.tuns.find(x => x.id !== cur.id && x.boundInstance === s.name && (x.purpose || "game") === kind);
-        const reason = taken
-          ? `该服务器已绑定${kind === "voice" ? "语音" : "游戏"}隧道（每台服务器最多绑定游戏、语音隧道各一条）`
-          : "";
-        items.push({
-          label: s.name,
-          sub: s.port ? String(s.port) : "",
-          mono: false,
-          disabled: !!reason,
-          reason,
-          onSelect: () => bindTunnelTo(cur, s.name),
-        });
+  function onTunnelChange(change) {
+    if (change) {
+      const { t, local, removed, error } = change;
+      if (error) {
+        platform.failed(t, error);
+      } else {
+        // 写完成前发出的本机列表不能把旧绑定或已删除的行带回来。
+        tunApplied = ++tunReqSeq;
+        if (!local || !t.id) list.leave(t);
+        if (local) {
+          const index = st.tuns.findIndex(x => x.id === local.id);
+          if (index < 0) st.tuns.push(local);
+          else st.tuns[index] = local;
+        } else if (t.id) {
+          st.tuns = st.tuns.filter(x => x.id !== t.id);
+        }
+        platform.changed(t, removed);
       }
+      loadTunnels();
     }
-    openMenu(anchor, items, { align: "right", minWidth: 208 });
-  }
-
-  function bindTunnelTo(t, serverName) {
-    ctx.run(async () => {
-      try {
-        await ctx.api.put(`/api/tunnels/${encodeURIComponent(t.id)}`, {
-          boundInstance: serverName,
-          autoStart: false,
-        });
-        await loadTunnels();
-        const outer = ctx.outer || ctx;
-        toast(`已绑定到「${serverName}」`, {
-          actions: [{
-            label: "撤销",
-            aria: `撤销将「${t.name}」绑定到「${serverName}」`,
-            close: true,
-            onClick: () => {
-              outer.run(async () => {
-                try {
-                  await outer.api.put(`/api/tunnels/${encodeURIComponent(t.id)}`, {
-                    boundInstance: "",
-                    autoStart: false,
-                  });
-                  ctx.run(() => loadTunnels());
-                } catch (e) {
-                  toastErr("撤销绑定失败", e);
-                }
-              });
-            },
-          }],
-        });
-      } catch (e) {
-        toastErr("绑定隧道失败", e);
-      }
-    });
-  }
-
-  // ---- 删除隧道（B5-05） ----
-  function deleteTunnel(t) {
-    const cur = st.tuns.find(x => x.id === t.id) || t;
-    if (cur.running || st.deleting.has(t.id)) return;
-    t = cur;
-    const onPlat = t.provider === "openfrp" || t.provider === "natfrp";
-    const provConnected = onPlat && (st.accounts[t.provider]?.state === "connected");
-    const canDelPlatform = provConnected && st.canManage;
-    const kindLbl = t.purpose === "voice" ? "语音" : "游戏";
-
-    let sw = null;
-    let body = "";
-    if (canDelPlatform) {
-      sw = createSwitch({
-        label: `同时删除${platIn(t.provider)}上的这条隧道`,
-        checked: true,
-        tip: `关闭时仅删除 MineDeck 中的本地配置，${platIn(t.provider, "")}上的隧道将保留，之后可在服务器「联机」页的「已有隧道」中重新选用。`,
-      });
-    } else if (onPlat && !provConnected) {
-      body = `${platIn(t.provider, "", " ")}账户未连接，此次删除仅移除本地的隧道记录；平台上的这条隧道需登录官网自行删除。`;
-    } else if (onPlat && !st.canManage) {
-      body = `局域网访问时仅移除本地的隧道记录；${platIn(t.provider, "", " ")}上的这条隧道需在本机或登录官网自行删除。`;
-    }
-
-    ctx.run(async () => {
-      const choice = await ctx.wait(confirm({
-        title: `删除${kindLbl}隧道「${t.name}」？`,
-        body,
-        extra: sw ? sw.el : null,
-        okText: "删除隧道",
-        danger: true,
-        icon: "trash",
-      }));
-      if (choice !== "ok") return;
-
-      const withPlatform = !!(sw && sw.checked);
-      const url = withPlatform
-        ? `/api/tunnels/${encodeURIComponent(t.id)}/with-platform`
-        : `/api/tunnels/${encodeURIComponent(t.id)}`;
-      st.deleting.add(t.id);
-      paintTunnels(false);
-      try {
-        await ctx.api.del(url); // 连平台上的一起删要等平台回话，垃圾桶的位置转着
-        const rowEl = [...listEl.children].find(r => r.dataset.t === t.id);
-        if (rowEl) await removeRow(rowEl);
-        await loadTunnels();
-        if (withPlatform && st.canManage) loadOverview(t.provider, true);
-      } catch (e) {
-        toastErr("删除隧道失败", e);
-      } finally {
-        st.deleting.delete(t.id);
-        paintTunnels(false);
-      }
-    });
+    paintTunnels(false);
   }
 
   // ---- 启停隧道 ----
   function toggleRunTunnel(t) {
     const cur = st.tuns.find(x => x.id === t.id) || t;
-    if (cur.credBroken || st.runPending.has(cur.id)) return;
+    if (cur.credBroken || st.runPending.has(cur.id) || actions.deleting(cur)) return;
     const act = cur.running ? "stop" : "start";
     st.runPending.set(cur.id, act);
     paintTunnels(false);
@@ -1831,8 +1648,16 @@ export function mount(ctx) {
     if (!t || !lgEl) return;
     const eff = effectiveTunnel(t);
     const pend = st.runPending.get(t.id) || "";
-    lgPillBox.replaceChildren(makePill(tunState(eff)));
+    const pill = tunState(eff);
+    const state = JSON.stringify(pill);
+    if (lgPillBox._sig !== state) {
+      lgPillBox._sig = state;
+      lgPillBox.replaceChildren(makePill(pill));
+    }
     const isBusy = !!eff.running;
+    const act = JSON.stringify([pend, isBusy, !!eff.credBroken, actions.deleting(t)]);
+    if (lgRunBox._sig === act) return;
+    lgRunBox._sig = act;
     const runBtn = h("button", {
       type: "button",
       class: "k-btn k-btn-sm" + (pend ? " is-busy" : ""),
@@ -1842,7 +1667,10 @@ export function mount(ctx) {
     }, makeIcon(pend ? "spinner" : (isBusy ? "stop" : "play"), pend ? "k-spin" : ""), pend ? (pend === "stop" ? "正在停止…" : "正在启动…") : (isBusy ? "停止隧道" : "启动隧道"));
     if (eff.credBroken && !isBusy) setHold(runBtn, TIP.noRun);
     else if (pend) setIdle(runBtn, true, pend === "stop" ? "正在停止…" : "正在启动…");
+    else if (actions.deleting(t)) setHold(runBtn, "正在删除隧道，请稍候");
+    const focused = lgRunBox.contains(document.activeElement);
     lgRunBox.replaceChildren(runBtn);
+    if (focused) runBtn.focus({ preventScroll: true });
   }
 
   function openLog(t) {
@@ -1971,10 +1799,14 @@ export function mount(ctx) {
       const list = await ctx.api.get("/api/tunnels");
       if (my < tunApplied) return;
       tunApplied = my;
-      st.tuns = Array.isArray(list) ? list : [];
+      const fresh = Array.isArray(list) ? list : [];
+      // 后端可能已删掉一条而写请求仍在等回音，保留原行和忙碌反馈到该次删除结束。
+      for (const [i, t] of st.tuns.entries()) {
+        if (actions.deleting(t) && !fresh.some(x => x.id === t.id)) fresh.splice(i, 0, t);
+      }
+      st.tuns = fresh;
       st.tunsLoading = false;
       st.tunsErr = null;
-      if (!st.tuns.length) st.pf = "";
       paintTunnels(false);
       if (wantLog) {
         const hit = st.tuns.find(t => t.id === wantLog);
@@ -2035,6 +1867,7 @@ export function mount(ctx) {
     }
     syncPubCell();
     paintPub();
+    if (prevManage !== st.canManage) platform.permissions();
     if (prevLocal !== st.local || prevManage !== st.canManage) {
       paintOpenFrpCard();
       paintNatFrpCard();
@@ -2047,6 +1880,7 @@ export function mount(ctx) {
   ctx.sub(appInfo, syncAppInfo);
   ctx.sub(servers, list => {
     st.serversList = Array.isArray(list) ? list : [];
+    actions.updateMenu();
   });
 
   // 首屏初始化
@@ -2061,7 +1895,7 @@ export function mount(ctx) {
     await Promise.allSettled([
       appInfo.load().then(syncAppInfo),
       servers.load().then(list => { st.serversList = Array.isArray(list) ? list : []; }),
-      loadAccounts(),
+      platform.loadAccounts(),
       loadTunnels(),
     ]);
   });

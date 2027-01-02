@@ -38,7 +38,7 @@ func TestOverviewOnlyShownFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(keysOf(t, o), ","); got != "group,name,provider,tier,trafficLeftMiB,tunnelLimit,tunnelsLocal,tunnelsOnPlatform" {
+	if got := strings.Join(keysOf(t, o), ","); got != "account,group,name,provider,tier,trafficLeftMiB,tunnelLimit,tunnelsLocal,tunnelsOnPlatform" {
 		t.Fatalf("OpenFrp 概览的字段：%s", got)
 	}
 	// 20480 总流量 − 1600 已用（照 api.markdown 的解释，见 openfrpUsage）；上限 10；本机 0 条，平台上 2 条
@@ -50,7 +50,7 @@ func TestOverviewOnlyShownFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(keysOf(t, n), ","); got != "group,name,provider,sign,traffic,tunnelLimit,tunnelsLocal,tunnelsOnPlatform" {
+	if got := strings.Join(keysOf(t, n), ","); got != "account,group,name,provider,sign,traffic,tunnelLimit,tunnelsLocal,tunnelsOnPlatform" {
 		t.Fatalf("樱花概览的字段：%s", got)
 	}
 	if n.Group != "普通用户" || n.TunnelLimit != 2 || n.Traffic.Left != 5046586572 || !n.Sign.Enabled || n.Sign.Signed || n.Sign.Days != 12 || *n.TunnelsOnPlatform != 1 {

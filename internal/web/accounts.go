@@ -34,6 +34,11 @@ func (s *Server) accountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/accounts/{provider}/tunnels/import", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "account.tunnel.import", bodyArgs(r, "provider", r.PathValue("provider")))
 	})
+	mux.HandleFunc("DELETE /api/accounts/{provider}/tunnels/{proxyId}", func(w http.ResponseWriter, r *http.Request) {
+		s.do(w, r, "account.tunnel.remote.delete", args(map[string]any{
+			"provider": r.PathValue("provider"), "proxyId": r.PathValue("proxyId"), "account": r.URL.Query().Get("account"),
+		}))
+	})
 	mux.HandleFunc("DELETE /api/tunnels/{id}/with-platform", func(w http.ResponseWriter, r *http.Request) {
 		s.do(w, r, "account.tunnel.delete", args(map[string]any{"id": r.PathValue("id")}))
 	})

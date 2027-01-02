@@ -234,8 +234,16 @@ function skBar() {
         + multi({ sec: "remote", lan: "live", weak: "1" }, "弱密码", weak);
     }
   }
+  if (sec === "tunnels") { // 2027-01-02：全部隧道和平台同步的三处
+    const acc = q0.get("acc") || "", sy = q0.get("sync") || "", tn = q0.get("tun") || "", ro = q0.get("ro") === "1", base = { sec: "tunnels" };
+    const list = (v, label, tip) => multi({ ...base, tun: v.tun || null, sync: v.sync || null }, label, tn === (v.tun || "") && sy === (v.sync || ""), tip);
+    extra = `<b>账户</b>` + multi({ ...base, acc: "both", ro: null }, "两家", acc === "both" && !ro) + multi({ ...base, acc: null, ro: null }, "只连 OpenFrp", !acc && !ro)
+      + multi({ ...base, acc: "none", ro: null }, "都没连", acc === "none" && !ro) + multi({ ...base, ro: "1" }, "局域网访问", ro)
+      + `<i></i><b>隧道</b>` + list({}, "三处都有") + list({ tun: "none" }, "刚连上", "本机一条都没有") + list({ sync: "load" }, "正在读取") + list({ sync: "err" }, "读取失败")
+      + list({ sync: "types" }, "用不了的", "HTTP、被封禁、UDP") + list({ tun: "voice" }, "带语音") + list({ tun: "many" }, "很多") + list({ tun: "none", sync: "none" }, "都没有");
+  }
   $("#sk").innerHTML = `<b>草图</b><b>主题</b>${link("theme", null, "深", th === "dark")}${link("theme", "light", "浅", th === "light")}<i></i>`
-    + (sec === "ai" && AI2 ? "" : `<b>更新</b>${link("update", null, "没有", !UPDATE)}${link("update", "1", "有新版本", UPDATE)}<i></i>`
+    + ((sec === "ai" && AI2) || sec === "tunnels" ? "" : `<b>更新</b>${link("update", null, "没有", !UPDATE)}${link("update", "1", "有新版本", UPDATE)}<i></i>`
     + `<b>平台</b>${link("host", null, "桌面", host !== "linux")}${link("host", "linux", "Linux 无界面", host === "linux")}<i></i>`
     + `<b>身份</b>${link("local", null, "本机", !remote)}${link("local", "0", "远程", remote)}`)
     + (sec === "ai" && AI2 ? AI2_SK(sub, link, q0).replace("<i></i>", "") : extra || `<i></i><span title="分类在左边（同详情页）；切到「手机远程管理」「关于与其他」可切换无界面模式与各连接安全状态">各分类草图</span>`);
