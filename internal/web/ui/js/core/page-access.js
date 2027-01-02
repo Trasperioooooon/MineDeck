@@ -41,7 +41,7 @@ export function guideBlocked(target, name) {
   if (target === "settings.cloud") return settingsSecVisible("cloud") ? "" : "云服务器仅在本机的 Windows 窗口中提供";
   if (!target.startsWith("instance.") || !Array.isArray(servers.value)) return "";
   const inst = servers.value.find(s => s.name === name);
-  if (!inst) return "服务器不存在，可能已改名或删除";
+  if (!inst) return "服务器不存在，可能已删除";
   const page = target.slice("instance.".length).replaceAll(".", "/");
   if (instPages(inst).includes(page)) return "";
   if (page === "settings/proxy") return "仅代理端提供「代理配置」";
