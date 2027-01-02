@@ -486,6 +486,25 @@ module.exports = {
 
   "新建向导和四个导入入口来回切换：换页途中胶囊一直沉着，退出向导才浮回来（减少动态）": t => wizardRoundTrips(t, "reduce"),
 
+  "识别客户端文件夹的请求还没回来就离开导入页：迟到的收尾不能再让胶囊沉下去，首页的导航要能点": async t => {
+    const hold = t.hold();
+    for (const reducedMotion of ["no-preference", "reduce"]) {
+      const page = await t.open("#/", { reducedMotion });
+      await page.route("**/api/pickdir", r => r.fulfill({ json: { ok: true, data: { path: "D:\\Games\\.minecraft\\versions\\Pack" } } }));
+      await page.route("**/api/toolbox/serverpack/analyze", async r => { await hold.wait; await r.abort().catch(() => {}); });
+      await ready(page);
+      await page.evaluate(() => { location.hash = "#/import/modpack"; });
+      const sent = page.waitForRequest("**/api/toolbox/serverpack/analyze");
+      await page.click('#pages button:has-text("选择游戏文件夹")');
+      await sent;
+      await page.evaluate(() => { location.hash = "#/"; });
+      await t.until(() => dockBack(page), `${reducedMotion}：回到首页后胶囊应浮回来，向导底栏应收起`);
+      await page.click('[data-dock="toolbox"]');
+      await page.waitForFunction(() => location.hash === "#/toolbox");
+    }
+    hold.open();
+  },
+
   "离开向导后新页还在加载：胶囊先沉着，半路改去首页时随首页浮回来": async t => {
     const hold = t.hold();
     const page = await dockHarness(t, "#/new", {
