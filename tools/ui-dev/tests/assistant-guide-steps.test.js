@@ -76,20 +76,33 @@ module.exports = {
     }
   },
 
-  "隧道日志：清单里的说明和「全部隧道」一致，未绑定的有「日志」，已绑定的没有、点这一行到服务器的联机页": async t => {
+  "隧道日志：已绑定和未绑定的隧道在「全部隧道」里都有「日志」，联机页的菜单里也能打开，和清单里的说明一致": async t => {
     const page = await open(t);
     const { steps, limits } = entry("tunnel.log");
-    for (const word of ["全部隧道", "日志", "联机"]) t.ok(steps.includes(`「${word}」`), `步骤里应写「${word}」`);
+    for (const word of ["全部隧道", "日志"]) t.ok(steps.includes(`「${word}」`), `步骤里应写「${word}」`);
+    for (const word of ["已绑定和未绑定服务器的隧道都有「日志」按钮", "「联机」页", "「查看日志」"]) t.ok(limits.includes(word), `说明里应写明：${word}`);
     const card = await show(t, byEntry("tunnel.log"));
     await card.getByText("前往", { exact: true }).click();
     await t.until(async () => (await hash(page)) === "#/settings/tunnels" && await page.locator(".stn-row").count() === 2, "应到「设置 → 内网穿透」");
     t.eq(await page.locator(".stn-tt").innerText(), "全部隧道", "这一栏的标题");
-    const free = page.locator('.stn-row[data-t="t2"]'), bound = page.locator('.stn-row[data-t="t1"]');
-    t.eq(await free.locator('[data-a="log"]').getAttribute("data-tip"), "日志", "未绑定的有「日志」");
-    // 已绑定的隧道有了日志入口以后，这条会失败：把 guide_entries.json 的 steps、limits 一起改掉
-    t.eq(await bound.locator('[data-a="log"]').count(), 0, "已绑定的没有「日志」");
-    t.ok(limits.includes("已绑定服务器的隧道没有「日志」按钮"), "清单照实写明");
-    await bound.click({ position: { x: 20, y: 10 } });
-    await t.until(async () => (await hash(page)) === "#/inst/生存服 · 朋友/net" && await page.locator('.in-tab.is-on[data-tab="net"]').innerText() === "联机", "点这一行到「联机」页");
+    await t.until(() => page.locator(".as-dw").isHidden(), "去设置页时抽屉收起，不盖住行尾的按钮");
+
+    // 照步骤做：找到这条隧道，点这一行的「日志」
+    const log = page.locator(".stn-lg");
+    for (const [id, what] of [["t2", "未绑定"], ["t1", "已绑定"]]) {
+      const btn = page.locator(`.stn-row[data-t="${id}"] [data-a="log"]`);
+      t.eq(await btn.getAttribute("data-tip"), "日志", `${what}的有「日志」`);
+      await btn.click();
+      await t.until(async () => await log.count() === 1 && await log.getAttribute("data-lg") === id, `${what}的应打开自己的日志`);
+      await log.locator('[data-a="back"]').click();
+      await t.until(async () => await log.count() === 0, "日志应收起");
+    }
+
+    // 说明里的另一个入口：联机页隧道卡片的「···」
+    await page.evaluate(() => { location.hash = "#/inst/" + encodeURIComponent("生存服 · 朋友") + "/net"; });
+    t.eq(await page.locator('.in-tab[data-tab="net"]').innerText(), "联机", "这一页的名称");
+    await page.click('.nt-card-acts button[aria-label="更多隧道操作"]');
+    await page.click('#menus .k-menu-it:has-text("查看日志")');
+    await t.until(async () => await log.count() === 1 && await log.getAttribute("data-lg") === "t1", "菜单应打开同一条隧道的日志");
   },
 };

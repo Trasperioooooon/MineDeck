@@ -45,7 +45,7 @@ func lookup(t *testing.T, q string, c ops.Caller) (lookupResult, string) {
 func TestLookup(t *testing.T) {
 	for q, want := range map[string][]string{
 		"首页飘雪如何关闭？":             {"window.snow", "标题栏右侧的雪花键", "「设置 → 外观」里没有飘雪开关", "浏览器和手机不下雪"},
-		"能查看已绑定樱花隧道启动失败的完整日志吗？": {"tunnel.log", "已绑定服务器的隧道没有「日志」按钮", "不要推测", `"tool":"tunnel_list"`},
+		"能查看已绑定樱花隧道启动失败的完整日志吗？": {"tunnel.log", "已绑定和未绑定服务器的隧道都有「日志」按钮", "不另存文件", "AI 助手读不到日志内容", `"tool":"tunnel_list"`},
 		"frpc 日志在哪":             {"tunnel.log"},
 	} {
 		r, text := lookup(t, q, local)
@@ -130,7 +130,7 @@ func TestGuideEntryCard(t *testing.T) {
 	f.ai.queue(
 		toolReply("", call{"g1", "ui_guide", `{"target":"settings.tunnels","instruction":"请点隧道里的详情查看日志。"}`}),
 		toolReply("", call{"g2", "ui_guide", `{"target":"tunnel.log","instruction":"请点隧道里的详情查看日志。"}`}),
-		textReply("完整日志看不到"),
+		textReply("请按卡片查看日志"),
 	)
 	if err := f.as.Send(local, id, "能看隧道的完整日志吗", false); err != nil {
 		t.Fatal(err)
