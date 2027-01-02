@@ -46,6 +46,18 @@
 //       运行中、连接中的隧道不能改名、绑定、删除（程序后端就拦：edit.go「请先停止隧道再修改」「请先停止隧道再删除」），这三样灰着、悬停说原因。
 //       绑定以后只换那一行（名字、下面那行字、最右边），右上角一条提示带「撤销」；删除是那一行往右划 32 像素淡掉再收起。开停只换变了的那几样
 //       （状态胶囊、「上次」那颗、开停的图标、灰不灰），不整格重画。
+//   2027-01-02 加的三处（作者指出：点刷新看不到平台上的隧道；官网删掉以后这里没有反应；设置页里找不到删除。**等作者点头，程序还没有**）：
+//     一、平台上有、MineDeck 里还没用的隧道，列在下面单独一组（小标题带条数）。一行：名字和 TCP / UDP 标签、平台 · 节点 · 隧道 ID、本地端口，
+//         最右边「绑定到…」和删除。绑定以后这一行收起，在上面那组里出现，和别的隧道一样；不提「导入」这一步。本地端口对不上的服务器灰着，悬停说原因
+//         （同联机页「已有隧道」的规矩）。删除是从平台上删，确认框里写明。条数、筛选片都算上它们，和账户卡上的「已用 N 条」就对得上了。
+//         什么时候取：进这一页、账户刚连上、切回窗口（在官网改完回来）自动取；账户名那一行右边的刷新键马上取，连同流量、条数。
+//         自己点的刷新没取到，右上角报「无法刷新 X 上的隧道」，列表留着上次的；自动取的没取到不说。
+//         取了超过 0.6 秒还没回来才出小标题和转圈；一条隧道都没有时在空白处写一句。某一家读不出来时只多一行，带「重试」，不影响别的。
+//     二、平台上查不到的：状态胶囊换成提醒色，第二行写最可能的原因，悬停说全；公网地址不再给。只标出来，不自动删：换过账户的，
+//         原来那个账户的隧道在新账户下同样查不到，却还能用。正在运行、连接中的不标。账户没连着、平台没读出来时不知道，也不标。
+//     三、绑定了服务器的行，「›」左边加删除。确认框同联机页：绑着游戏隧道、同一平台上还有语音隧道的，两条一起删（只剩语音隧道的话联机页不显示它）；
+//         运行中的灰着，悬停说原因（同这一页没绑定的行）。平台上查不到的只删本机记录，不出「同时删除」的开关。
+//     关掉「同时删除」只删本机记录时，那一行挪到下面一组，看得出平台上还留着。
 // 数据都是假的：Paper 那台（生存服 · 朋友）有一条 OpenFrp 的游戏隧道（mc_survival，#2 香港-2，frp-hk.openfrp.net:31234，同详情页页头）；
 // 语音隧道还没建（和联机页对齐：那页演示的就是「新建语音隧道」，主会话 11-27 改）；另有两条没绑定的老隧道：樱花的「我的隧道」（隧道 778899，同第一稿）、
 // OpenFrp 的 old_server（联机页「已有隧道」里那条，#29 香港-4，上次出了错）。账户照向导和联机页：OpenFrp 已连接（steve · VIP），樱花没连。
@@ -60,6 +72,9 @@
 //   &tun=none    一条隧道都没有；&tun=many 多塞十二条没绑定的（OpenFrp 6、自建 frps 5、樱花 1，两家都不超上限），看栏里滚；
 //                &tun=lost「我的隧道」的凭据解不开；&tun=err tunnels.json 读不出来（「重试」一下就读出来了）
 //   樱花的用量只在账户连着时看得到：&acc=both
+//   2027-01-02 加的：&sync=load 平台上的还在读；&sync=err 樱花读不出来（点「重试」读出来）；&sync=types 多几条用不了的（HTTP、被封禁）和一条 UDP；
+//     &sync=none 平台上没有别的；&tun=voice 生存服停着、带一条语音隧道（看两条一起删的确认框）；&tun=none 本机一条都没有（刚连上账户就是这样）。
+//     第一次点 OpenFrp 的刷新会多出一条，演示刚在官网建好。顶上的切换条里都有
 (() => {
   window.SETTINGS_SECS = window.SETTINGS_SECS || {};
   const EASE_IN = "cubic-bezier(.4, 0, 1, 1)", EASE_OUT = "cubic-bezier(.2, .7, .2, 1)", SLIDE = "cubic-bezier(.3, .7, .2, 1)";
@@ -91,7 +106,7 @@
     ro: "局域网访问时仅可查看连接状态；连接、签到、购买和自建 frps 的设置请在运行 MineDeck 的电脑上操作。",
     last: "隧道当前已停止，此处显示上次运行时获取的地址。樱花穿透与 OpenFrp 的地址通常保持不变，再次启动后将自动刷新。",
     broken: "凭据无法解密，请删除此隧道后在服务器「联机」页中重新配置。\n凭据加密绑定本机与当前 Windows 用户，更换电脑或用户后无法解密。",
-    list: "此处为全部隧道总览，日常管理请前往各服务器的「联机」页；点击已绑定的隧道行可前往对应服务器。",
+    list: "列出 MineDeck 中的隧道，以及已连接平台上的其他隧道。点击已绑定的隧道可前往对应服务器的「联机」页。",
     // 运行中、连接中被拦下的三样（程序后端的原话是「请先停止隧道再修改」「请先停止隧道再删除」）。
     // 11-29 作者定：条件没满足的键灰着也能点，点了拦一下（规范第九节）：这三样标 data-hold，点了弹出原因（kit.js 第 9 条，没有能当场改的）
     busyRen: "请先停止隧道，再修改名称", busyBind: "请先停止隧道，再绑定到服务器", busyDel: "请先停止隧道，再删除",
@@ -104,6 +119,22 @@
       + "3. 将该文件放入 D:\\MineDeck\\runtimes\\frpc\\natfrp，命名为 frpc.exe 或 frpc_windows_amd64.exe。\n"
       + "4. 返回服务器「联机」页启动隧道。若文件无故消失，多为杀毒软件误删，可在 Windows 安全中心的「保护历史记录」中恢复。\n"
       + "OpenFrp 与自建 frps 所需的 frpc 由 MineDeck 自动下载，无需手动配置。",
+  };
+  // 2027-01-02 新加的字（Gemini Neon 写，主会话核对过）
+  const W = {
+    g2: "平台上的其他隧道",
+    g2Tip: "已在平台上创建，尚未在 MineDeck 中使用。绑定到服务器后即可启动。",
+    load: "正在读取平台上的隧道…",
+    err: k => `无法读取${platIn(k)}上的隧道`,
+    gone: "平台上未找到",
+    goneLine: "可能已在官网删除，或已更换账户",
+    goneTip: k => `当前连接的${platIn(k)}账户下没有这条隧道，可能已在官网删除。如更换过账户，原账户的隧道仍可启动。`,
+    refresh: "刷新账户和隧道",
+    port: (sp, tp) => `服务器端口为 ${sp}，与隧道的本地端口 ${tp} 不一致；请先在平台将本地端口改为 ${sp}`,
+    delOut: (k, n) => `删除${platIn(k)}上的隧道「${n}」？`,
+    delOutBody: "此隧道将从平台删除，且无法恢复。如有其他设备或官方客户端正在使用，连接将会断开。",
+    delGone: k => `当前连接的${platIn(k)}账户下没有这条隧道，此次删除仅移除本地记录。`,
+    keepTip: k => `关闭时仅移除本地记录，${platIn(k, "")}上的隧道将保留，并列入「平台上的其他隧道」。`,
   };
   // 购买：两家都只给官网页面
   const BUY = {
@@ -155,8 +186,9 @@
     const live = !!(paper && paper.running);
     const tuns = [
       { id: "t1", name: "mc_survival", plat: "openfrp", node: "#2 香港-2", kind: "game", server: "paper", addr: (paper && paper.tunnel) || "frp-hk.openfrp.net:31234", on: live },
-      { id: "t3", name: "我的隧道", plat: "sakura", pid: "778899", kind: "game", server: "", addr: "sk-7.natfrp.cloud:41522", last: true, on: false, broken: tun === "lost" },
-      { id: "t4", name: "old_server", plat: "openfrp", pid: "204518", node: "#29 香港-4", kind: "game", server: "", addr: "frp-hk.openfrp.net:30512", last: true, on: false,
+      { id: "t6", name: "mc_25566_r8wq", plat: "openfrp", pid: "203042", node: "#29 香港-4", kind: "game", server: "forge", addr: "frp-hk.openfrp.net:30877", last: true, on: false, gone: true, lp: 25566 },
+      { id: "t3", name: "我的隧道", plat: "sakura", pid: "778899", kind: "game", server: "", addr: "sk-7.natfrp.cloud:41522", last: true, on: false, broken: tun === "lost", lp: 25567 },
+      { id: "t4", name: "old_server", plat: "openfrp", pid: "204518", node: "#29 香港-4", kind: "game", server: "", addr: "frp-hk.openfrp.net:30512", last: true, on: false, lp: 25567,
         err: "frpc 报错：proxy name [old_server] is already in use（该隧道已在其他电脑上连接）" },
     ];
     if (tun === "many") { // OpenFrp 6、自建 frps 5、樱花 1：加上前面那三条，OpenFrp 8 / 10、樱花 2 / 2，都不超上限
@@ -168,7 +200,20 @@
           last: p !== "custom", on: false });
       }
     }
+    if (tun === "voice") { // 生存服停着，游戏、语音各一条
+      Object.assign(tuns[0], { on: false, last: true });
+      tuns.splice(1, 0, { id: "t2", name: "mc_voice_24454", plat: "openfrp", node: "#2 香港-2", kind: "voice", server: "paper", addr: "frp-hk.openfrp.net:31240", last: true, on: false });
+    }
     tuns.forEach(t => { if (t.plat !== "custom") t.pname = t.name; }); // 平台上的名字（frpc 日志里打的是它）
+    // 2027-01-02：平台上有、MineDeck 里还没用的（假的）；sync 是两家各自读到哪一步
+    const sy = q.get("sync") || "", outs = sy === "none" ? [] : [
+      { id: "p1", name: "mc_25567_k3fd", plat: "openfrp", pid: "203117", node: "#2 香港-2", proto: "tcp", lp: 25567 },
+      { id: "p2", name: "lobby_old", plat: "sakura", pid: "700135", node: "浙江移动PLUS1", proto: "tcp", lp: 25577 },
+    ].filter(o => o.plat !== "sakura" || (tun !== "many" && sy !== "types")); // 樱花上限 2 条，演示的数别超
+    if (sy === "types") outs.push(
+      { id: "p5", name: "voice_24454", plat: "openfrp", pid: "203150", node: "#2 香港-2", proto: "udp", lp: 24454 },
+      { id: "p6", name: "my_blog", plat: "openfrp", pid: "198806", node: "#12 宿迁电信", proto: "http", lp: 8080 },
+      { id: "p7", name: "old_test", plat: "sakura", pid: "700002", node: "江苏多线", proto: "tcp", lp: 25566, ban: "违反服务条款" });
     D = {
       ro: q.get("ro") === "1",
       openfrp: { st: acc === "none" || acc === "lost" ? "off" : "on", lost: acc === "lost", t: 0 },
@@ -179,6 +224,10 @@
       pf: "",   // 筛的哪一家（"" 是全部）
       lg: "",   // 正在看哪条隧道的日志
       logs: {}, // 每条隧道攒下的 frpc 输出（这次打开 MineDeck 以来的，同程序）
+      outs,     // 平台上有、这里还没用的
+      sync: { openfrp: sy === "load" ? "load" : "ok", sakura: sy === "load" ? "load" : sy === "err" ? "err" : "ok" }, // ok 读到了 | load 在读 | err 没读出来
+      spin: {}, // 正在刷新的那几家
+      fresh: false, // 演示「刚在官网建好」的那条出过没有
     };
     Object.assign(D.frps, { h: D.frps.host, p: D.frps.port, tk: "", saving: false, msg: "", bad: "" });
     // old_server 上午跑过一次、连不上（和它「连接失败」的报错对得上）；别的这次还没跑过，日志是空的
@@ -186,7 +235,14 @@
     if (D.tuns.includes(t4)) D.logs.t4 = runLines(t4, true).map(l => logLine(t4, new Date(at + l[0]), l));
     return D;
   }
-  const cnt = k => data().tuns.filter(t => t.plat === k).length;
+  const SYNC = ["openfrp", "sakura"];
+  const canSync = k => SYNC.includes(k) && accOn(k) && !data().ro; // 局域网里打开时读不到平台上的，列表同原来
+  const synced = k => canSync(k) && data().sync[k] === "ok";
+  const isGone = t => !!t.gone && synced(t.plat) && !busy(t); // 平台上查不到的
+  const outsOf = k => (synced(k) ? data().outs.filter(o => o.plat === k) : []);
+  const cnt = k => data().tuns.filter(t => t.plat === k).length + outsOf(k).length;
+  const onPlatform = k => data().tuns.filter(t => t.plat === k && !t.gone).length + data().outs.filter(o => o.plat === k).length; // 账户卡上的「已用 N 条」
+  const total = () => data().tuns.length + SYNC.reduce((n, k) => n + outsOf(k).length, 0);
   const vis = () => data().tuns.filter(t => !data().pf || t.plat === data().pf); // 筛过以后看得见的
   const busy = t => !!(t.on || t.wait);
   // 平台账户连着没有（删除隧道时要看）：没连、授权中、凭据读不出来都算没连
@@ -210,7 +266,7 @@
     return d.sakura.st === "on" ? ["ok", "已连接", ""] : ["off", "未连接", ""];
   }
   const pillHTML = ([c, t, tip]) => `<span class="stn-pill ${c}" data-pill${tip ? ` title="${esc(tip)}"` : ""}><i></i>${esc(t)}</span>`;
-  const tunTxt = k => `已用 ${cnt(k)} / ${ACC[k].limit} 条`;
+  const tunTxt = k => `已用 ${onPlatform(k)} / ${ACC[k].limit} 条`;
   const roAttr = () => (data().ro ? ` aria-disabled="true" title="${esc(TIP.ro)}"` : "");
   function accHead(k) {
     const name = { openfrp: "OpenFrp", sakura: "樱花穿透", frps: "自建 frps" }[k];
@@ -231,6 +287,7 @@
     if (d.ro) return ROLINE + actsHTML(k);
     const kv = (key, v, attr = "") => `<div class="stn-kv"><span class="k">${key}</span><span class="v"${attr}>${esc(v)}</span></div>`;
     const who = `<div class="stn-who"><b>${esc(a.name)}</b><span class="stn-tag ${tagCls[a.tier] || "plain"}">${esc(a.group)}</span><span class="stn-sp"></span>`
+      + `<button type="button" class="stn-ib${d.spin[k] ? " busy" : ""}" data-a="ovr" title="${esc(W.refresh)}" aria-label="${esc(`刷新${platIn(k)}账户和隧道`)}"><i data-ic="refresh"></i></button>`
       + (k === "sakura" ? `<button type="button" class="stn-ib" data-a="replace" title="更换访问密钥" aria-label="更换樱花穿透访问密钥"><i data-ic="key"></i></button>` : "") + `</div>`;
     const rows = kv("流量", a.traffic) + kv("隧道", tunTxt(k), ` data-kv="tun"`) + (k === "sakura" ? kv("签到", a.sign) : "");
     return who + `<div class="stn-kvs">${rows}</div>` + actsHTML(k);
@@ -293,6 +350,7 @@
     if (t.broken) return ["warn", "凭据无法解密", TIP.broken];
     if (t.on) return ["ok", "运行中", ""];
     if (t.wait) return ["warm", "连接中", ""];
+    if (isGone(t)) return ["warn", W.gone, W.goneTip(t.plat)];
     if (t.err) return ["bad", "连接失败", t.err];
     return ["off", "已停止", ""];
   }
@@ -306,22 +364,27 @@
   const runIb = t => `<button type="button" class="stn-ib" data-a="run" data-run="${busy(t) ? "stop" : "play"}" title="${esc(runTip(t))}"${t.broken ? ` aria-disabled="true"` : ""}`
     + ` aria-label="${esc(`${busy(t) ? "停止" : "启动"}隧道 ${t.name}`)}"><i data-ic="${busy(t) ? "stop" : "play"}"></i></button>`;
   const nameAttrs = t => (busy(t) ? ` aria-disabled="true" data-hold="${esc(TIP.busyRen)}" title="${esc(TIP.busyRen)}"` : ` data-a="ren" role="button" tabindex="0" title="单击以修改隧道名称"`);
+  // 删游戏隧道时一起删的：同一台服务器、同一平台上的语音隧道（同联机页）
+  const mate = t => (t.server && t.kind === "game" && t.plat !== "custom" && data().tuns.find(x => x !== t && x.server === t.server && x.plat === t.plat && x.kind === "voice")) || null;
   // 一行分四格：字、地址、状态、最右边；只换变了的那几格
   function cells(t) {
-    const s = t.server && srv(t.server), [c, st, tip] = tunState(t), b = busy(t);
+    const s = t.server && srv(t.server), [c, st, tip] = tunState(t), b = busy(t), gone = isGone(t);
     const meta = [PLAT[t.plat], t.node, s ? t.name : t.pid ? "隧道 " + t.pid : t.lp ? "本地端口 " + t.lp : ""].filter(Boolean).join(" · ");
     const m = `<div class="stn-r1">` + (s ? `<span class="stn-rn">${esc(s.name)}</span>` : `<span class="stn-rn"${nameAttrs(t)}>${esc(t.name)}</span>`)
       + `<span class="stn-tag plain">${t.kind === "voice" ? "语音" : "游戏"}</span>`
-      + (s ? "" : `<span class="stn-nb">未绑定服务器</span>`) + `</div><div class="stn-r2">${esc(meta)}</div>`;
-    const a = t.broken || !t.addr ? `<span class="stn-na">—</span>`
+      + (s ? "" : `<span class="stn-nb">未绑定服务器</span>`) + `</div>`
+      + (gone ? `<div class="stn-r2 warn" title="${esc(`${meta}\n${W.goneTip(t.plat)}`)}">${W.goneLine}</div>` : `<div class="stn-r2">${esc(meta)}</div>`);
+    const a = t.broken || gone || !t.addr ? `<span class="stn-na">—</span>`
       : `<span class="stn-ad"${t.last && !t.on ? ` title="${esc(TIP.last)}"` : ""}>${esc(t.addr)}</span>` + (t.last && !t.on ? `<span class="stn-tag plain" title="${esc(TIP.last)}">上次</span>` : "")
         + `<button type="button" class="stn-ib" data-a="copy" data-copy="${esc(t.addr)}" title="复制" aria-label="复制 ${esc(t.addr)}"><i data-ic="copy"></i></button>`;
     const p = pillHTML([c, st, tip]);
     const lg = `<button type="button" class="stn-ib" data-a="log" title="日志" aria-label="${esc(`查看隧道 ${t.name} 的日志`)}"><i data-ic="doc"></i></button>`;
-    const x = s ? lg + `<i data-ic="chevronRight" class="stn-go"></i>`
+    const nodel = b || !!(mate(t) && busy(mate(t))); // 一起删的语音隧道在运行时也先停
+    const del = `<button type="button" class="stn-ib" data-a="del" title="${esc(nodel ? TIP.busyDel : "删除")}"${nodel ? ` aria-disabled="true" data-hold="${esc(TIP.busyDel)}"` : ""} aria-label="${esc(`删除隧道 ${t.name}`)}"><i data-ic="trash"></i></button>`;
+    const x = s ? lg + del + `<i data-ic="chevronRight" class="stn-go"></i>`
       : runIb(t) + lg
         + `<button type="button" class="stn-bb" data-a="bind" aria-haspopup="menu"${b ? ` aria-disabled="true" data-hold="${esc(TIP.busyBind)}" title="${esc(TIP.busyBind)}"` : ""}>绑定到…</button>`
-        + `<button type="button" class="stn-ib" data-a="del" title="${esc(b ? TIP.busyDel : "删除")}"${b ? ` aria-disabled="true" data-hold="${esc(TIP.busyDel)}"` : ""} aria-label="${esc(`删除隧道 ${t.name}`)}"><i data-ic="trash"></i></button>`;
+        + del;
     return { m, a, p, x };
   }
   function rowAttrs(t) {
@@ -337,14 +400,102 @@
     const d = data();
     if (d.loadErr) return `<div class="stn-err"><span class="stn-ei"><i data-ic="warn"></i></span><span class="stn-et" title="${esc(TIP.loadErr)}">无法读取隧道列表</span>`
       + `<button type="button" class="stn-bb" data-a="retry"${d.retrying ? ` aria-disabled="true"` : ""}><i data-ic="${d.retrying ? "spinner" : "refresh"}"${d.retrying ? ` class="stn-spin"` : ""}></i>重试</button></div>`;
-    if (!d.tuns.length) return `<div class="stn-empty">暂无隧道</div>`;
-    const v = vis();
-    if (!v.length) return `<div class="stn-empty">暂无${platIn(d.pf)}隧道</div>`; // 筛的那一家一条都没有（同上面一句的写法）
-    return v.map(rowHTML).join("");
+    const v = vis(), g = g2HTML();
+    return v.map(rowHTML).join("") + (v.length || g ? "" : emptyHTML()) + (g ? `<div class="stn-g2">${g}</div>` : "");
   }
-  const countTxt = () => (data().loadErr || !data().tuns.length ? "" : String(data().tuns.length));
+  // 看得见的一条都没有：还在读平台上的，就写在读；筛着的那一家一条都没有，写那一家
+  const emptyHTML = () => `<div class="stn-empty">${waiting().length ? `<i data-ic="spinner" class="stn-spin"></i>${W.load}` : data().pf && total() ? `暂无${platIn(data().pf)}隧道` : "暂无隧道"}</div>`;
+
+  // =====================================================================================================
+  // 平台上的其他隧道（2027-01-02）：列表下半部分单独一组
+  // =====================================================================================================
+  const seen = k => !data().pf || data().pf === k; // 筛着别的一家时不出
+  const visOuts = () => data().outs.filter(o => synced(o.plat) && seen(o.plat));
+  const waiting = () => SYNC.filter(k => canSync(k) && data().sync[k] === "load" && seen(k));
+  const failed = () => SYNC.filter(k => canSync(k) && data().sync[k] === "err" && seen(k));
+  // 用不了的：被平台封禁、不是 TCP 也不是 UDP（说法同联机页「已有隧道」）。「绑定到…」灰着，还能删
+  const outBad = o => (o.ban ? `这条隧道已被平台封禁：${o.ban}` : o.proto !== "tcp" && o.proto !== "udp" ? `此为 ${o.proto.toUpperCase()} 隧道，游戏联机需使用 TCP 隧道` : "");
+  function outHTML(o) {
+    const bad = outBad(o), meta = [PLAT[o.plat], o.node, "隧道 " + o.pid].filter(Boolean).join(" · ");
+    return `<div class="stn-row" data-k="o:${o.id}" data-o="${o.id}"><div class="stn-rm"><div class="stn-r1"><span class="stn-rn" title="${esc(W.g2Tip)}">${esc(o.name)}</span><span class="stn-tag plain">${o.proto.toUpperCase()}</span></div>`
+      + (o.ban ? `<div class="stn-r2 bad" title="${esc(`${meta}\n${bad}`)}">${esc(bad)}</div>` : `<div class="stn-r2">${esc(meta)}</div>`) + `</div>`
+      + `<div class="stn-ra"><span class="stn-op">本地端口 ${o.lp}</span></div><div class="stn-rs"></div><div class="stn-rx">`
+      + `<button type="button" class="stn-bb" data-a="obind" aria-haspopup="menu"${bad ? ` aria-disabled="true" data-hold="${esc(bad)}" title="${esc(bad)}"` : ""}>绑定到…</button>`
+      + `<button type="button" class="stn-ib" data-a="odel" title="删除" aria-label="${esc(`删除${platIn(o.plat)}上的隧道 ${o.name}`)}"><i data-ic="trash"></i></button></div></div>`;
+  }
+  // 小标题：还在读时后面是转圈，读完是条数
+  const g2Head = () => `<span class="stn-gt" title="${esc(W.g2Tip)}">${W.g2}</span>` + (waiting().length ? `<i data-ic="spinner" class="stn-spin"></i>` : `<span class="stn-tc">${visOuts().length}</span>`);
+  const errHTML = k => `<div class="stn-ge" data-k="e:${k}"><i data-ic="warn"></i><span title="${esc(`连不上${platIn(k, " ", "")}，请检查网络后重试`)}">${esc(W.err(k))}</span>`
+    + `<button type="button" class="stn-bb" data-a="oretry" data-p="${k}"${data().spin[k] ? ` aria-disabled="true"` : ""}><i data-ic="refresh"${data().spin[k] ? ` class="stn-spin"` : ""}></i>重试</button></div>`;
+  function g2HTML() {
+    const o = visOuts(), w = waiting(), f = failed(), head = vis().length && (o.length || w.length); // 上面一条都没有时不出小标题：「其他」无从说起，条数也和「全部隧道」重复
+    return (head ? `<div class="stn-gh" data-k="h">${g2Head()}</div>` : "") + o.map(outHTML).join("") + f.map(errHTML).join("");
+  }
+  const FROM = { opacity: 0, transform: "translateY(5px)" }, TO = { opacity: 1, transform: "none" };
+  const rise = (els, d = 0) => els.forEach((x, i) => x.animate([FROM, TO], { duration: 220, delay: d + i * 22, easing: EASE_OUT, fill: "backwards" }));
+  const slideOff = (el, done) => { // 往右划 32 像素淡掉，再收起（同 dropRow）
+    el.style.pointerEvents = "none"; el.dataset.k = ""; el.removeAttribute("data-o"); el.removeAttribute("data-t");
+    el.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(32px)" }], { duration: 180, easing: EASE_IN, fill: "forwards" }).onfinish = () => {
+      const h = el.offsetHeight, mt = parseFloat(getComputedStyle(el).marginTop) || 0;
+      el.style.overflow = "hidden";
+      el.animate([{ height: h + "px", marginTop: mt + "px" }, { height: "0px", marginTop: "0px" }], { duration: 180, easing: SLIDE, fill: "forwards" }).onfinish = () => { el.remove(); done && done(); repaintBar(); };
+    };
+  };
+  // 下面那组照数据对一遍：没有了的划掉，新来的从下面淡进来，小标题的条数跟着换；上面的行不动
+  function paintOuts() {
+    const l = root()?.querySelector(".stn-list"); if (!l || data().loadErr) return;
+    const box = document.createElement("div"); box.innerHTML = g2HTML(); C.KIT.hydrate(box);
+    let g = l.querySelector(".stn-g2");
+    if (!g && box.children.length) { g = Object.assign(document.createElement("div"), { className: "stn-g2" }); l.appendChild(g); }
+    const fresh = [], tidy = () => { if (!g.children.length) g.remove(); }; // 空了连分隔线一起收掉
+    if (g) {
+      const want = [...box.children], have = new Map([...g.children].filter(x => x.dataset.k).map(x => [x.dataset.k, x])), keep = new Set(want.map(x => x.dataset.k));
+      for (const [k, el] of have) if (!keep.has(k)) { if (k === "h") el.remove(); else slideOff(el, tidy); }
+      let at = null; // 从后往前放，位置对得上的不搬
+      for (const w of want.reverse()) {
+        const cur = have.get(w.dataset.k);
+        if (cur) { if (w.dataset.k[0] !== "o" && cur.innerHTML !== w.innerHTML) cur.innerHTML = w.innerHTML; at = cur; }
+        else { g.insertBefore(w, at || null); at = w; fresh.unshift(w); }
+      }
+      tidy();
+    }
+    paintEmpty(); rise(fresh); repaintBar();
+  }
+  // 「暂无隧道」那句出不出
+  function paintEmpty() {
+    const l = root()?.querySelector(".stn-list"); if (!l || data().loadErr) return;
+    const need = !vis().length && !g2HTML(), cur = l.querySelector(".stn-empty"), html = need ? emptyHTML() : "";
+    if (cur && cur._h === html) return;
+    cur?.remove(); if (!need) return;
+    l.insertAdjacentHTML("afterbegin", html); const el = l.firstElementChild; C.KIT.hydrate(el); el._h = html; rise([el]);
+  }
+  // 平台上的那一批变了（读到了、刷新了、账户连上或断开）：下面一组、上面各行标没标「查不到」、条数、筛选片、账户卡一起对一遍
+  function syncPaint() {
+    paintOuts(); data().tuns.forEach(t => { if (t.gone) paintRow(t); });
+    paintCount(); paintChips(); SYNC.forEach(paintKvTun);
+  }
+  // 向平台取一次：点刷新、重试、账户刚连上都走这里。草图里等 0.9 秒
+  function pull(k) {
+    const d = data(); if (!canSync(k) || d.spin[k]) return;
+    d.spin[k] = true; paintSpin(k); paintOuts();
+    setTimeout(() => {
+      d.spin[k] = false; d.sync[k] = "ok";
+      if (k === "openfrp" && !d.fresh && d.outs.length) { // 演示：刚在官网建好的一条
+        d.fresh = true; d.outs.splice(1, 0, { id: "p4", name: "mc_25567_new", plat: "openfrp", pid: "203206", node: "#29 香港-4", proto: "tcp", lp: 25567 });
+      }
+      paintSpin(k); syncPaint();
+    }, 900);
+  }
+  // 刷新键转着：停的时候把那一圈转完（规范第五节）
+  function paintSpin(k) {
+    const b = block(k)?.querySelector('[data-a="ovr"]'); if (!b) return;
+    if (data().spin[k]) { b.classList.add("busy"); return; }
+    const ic = b.querySelector(".ico"); if (!ic) return;
+    ic.addEventListener("animationiteration", () => { if (!data().spin[k]) b.classList.remove("busy"); }, { once: true });
+  }
+  const countTxt = () => (data().loadErr || !total() ? "" : String(total()));
   // 平台筛选片：点一家只看那一家，再点同一家回到全部（作者 11-29 定）；一条都没有、读不出来时不出
-  const chipsHidden = () => data().loadErr || !data().tuns.length;
+  const chipsHidden = () => data().loadErr || !total();
   const pfTip = k => (data().pf === k ? "再次点击以显示全部隧道" : `仅显示${platIn(k)}隧道`);
   const chipsHTML = () => `<div class="stn-fs" role="group" aria-label="按平台筛选"${chipsHidden() ? " hidden" : ""}><i class="stn-fhl"></i>`
     + PFS.map(k => `<button type="button" class="stn-f${data().pf === k ? " on" : ""}" data-a="pf" data-pf="${k}" aria-pressed="${data().pf === k}" title="${esc(pfTip(k))}">`
@@ -513,7 +664,7 @@
   function dropRow(t) {
     const d = data(), i = d.tuns.indexOf(t); if (i < 0) return;
     d.tuns.splice(i, 1); (t._tm || []).forEach(clearTimeout); delete d.logs[t.id];
-    if (!d.tuns.length) d.pf = ""; // 一条都不剩：筛选片收起，回到全部
+    if (!total()) d.pf = ""; // 一条都不剩：筛选片收起，回到全部
     const el = root()?.querySelector(`.stn-row[data-t="${t.id}"]`);
     paintCount(); paintChips(); paintKvTun("openfrp"); paintKvTun("sakura");
     if (!el) return;
@@ -522,11 +673,7 @@
       const h = el.offsetHeight, mt = parseFloat(getComputedStyle(el).marginTop) || 0;
       el.style.overflow = "hidden";
       el.animate([{ height: h + "px", marginTop: mt + "px" }, { height: "0px", marginTop: "0px" }], { duration: 180, easing: SLIDE, fill: "forwards" }).onfinish = () => {
-        const list = el.parentElement; el.remove();
-        if (list && !vis().length && !data().loadErr) { // 看得见的一条都不剩：「暂无隧道」或筛着的那家「暂无 X 隧道」
-          list.innerHTML = listHTML();
-          list.firstElementChild?.animate([{ opacity: 0, transform: "translateY(5px)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: EASE_OUT });
-        }
+        el.remove(); paintEmpty(); // 看得见的一条都不剩：「暂无隧道」或筛着的那家「暂无 X 隧道」
         repaintBar();
       };
     };
@@ -579,7 +726,7 @@
       if (l._tok !== tok || !l.isConnected) return;
       l.scrollTop = 0; l.innerHTML = listHTML(); C.KIT.hydrate(l); stamp(l); a.cancel();
       const lb = l.getBoundingClientRect();
-      [...l.children].filter(c => c.getBoundingClientRect().top < lb.bottom).forEach((c, i) =>
+      [...l.querySelectorAll(":scope > :not(.stn-g2), .stn-g2 > *")].filter(c => c.getBoundingClientRect().top < lb.bottom).forEach((c, i) =>
         c.animate([{ opacity: 0, transform: `translateX(${5 * dir}px)` }, { opacity: 1, transform: "none" }], { duration: 220, delay: i * 22, easing: EASE_OUT, fill: "backwards" }));
       repaintBar();
     };
@@ -738,7 +885,8 @@
     const items = (C.servers || []).map(s => {
       const taken = data().tuns.find(x => x !== t && x.server === s.id && x.kind === t.kind);
       const why = taken ? `该服务器已绑定${t.kind === "voice" ? "语音" : "游戏"}隧道（每台服务器最多绑定游戏、语音隧道各一条）`
-        : t.kind === "voice" && !s.voice ? "该服务器未安装 Simple Voice Chat" : "";
+        : t.kind === "voice" && !s.voice ? "该服务器未安装 Simple Voice Chat"
+        : t.kind === "game" && t.lp && t.plat !== "custom" && s.port !== t.lp ? W.port(s.port, t.lp) : ""; // 2027-01-02：本地端口从平台的列表里知道了，对不上的先拦下
       return `<div class="stn-it" role="menuitem" data-sid="${esc(s.id)}"${why ? ` aria-disabled="true" title="${esc(why)}"` : ""}>`
         + `<span class="stn-in">${esc(s.name)}</span><span class="stn-ip">${s.port}</span></div>`;
     }).join("");
@@ -846,7 +994,7 @@
       case "auth": { // 草图：不真打开浏览器，等 2.6 秒算授权好了
         const o = d.openfrp; o.st = "wait"; paintPill("openfrp"); paintPh();
         clearTimeout(o.t);
-        o.t = setTimeout(() => { if (o.st !== "wait") return; o.st = "on"; o.lost = false; paintAcc("openfrp"); }, 2600);
+        o.t = setTimeout(() => { if (o.st !== "wait") return; o.st = "on"; o.lost = false; d.sync.openfrp = "load"; paintAcc("openfrp"); pull("openfrp"); }, 2600);
         break;
       }
       case "cancelauth": { const o = d.openfrp; clearTimeout(o.t); o.st = "off"; paintPill("openfrp"); paintPh(); break; }
@@ -857,7 +1005,7 @@
         ask({ title: `断开${platIn(k, " ", "")}？`, ok: "断开", icon: "warn",
           body: sk ? "将清除本机保存的樱花穿透访问密钥。已导入 MineDeck 的樱花穿透隧道中仍保存有该密钥，如需彻底清除请删除对应隧道，必要时可前往樱花穿透官网重置访问密钥。"
             : "将清除本机保存的平台凭据，已导入 MineDeck 的隧道不会被删除。",
-          onOk: () => { d[k].st = "off"; if (sk) { d.sakura.replacing = false; d.sakura.key = ""; d.sakura.bad = false; } paintAcc(k); } });
+          onOk: () => { d[k].st = "off"; if (sk) { d.sakura.replacing = false; d.sakura.key = ""; d.sakura.bad = false; } paintAcc(k); syncPaint(); } });
         break;
       }
       case "replace": d.sakura.replacing = true; d.sakura.key = ""; d.sakura.bad = false; paintBody("sakura"); break;
@@ -867,7 +1015,7 @@
         if (!s.key.trim()) { s.bad = true; paintSkForm(); const bk = block("sakura"); shake(bk?.querySelector(".stn-iw")); bk?.querySelector(".stn-kin")?.focus(); return; }
         s.busy = true; s.bad = false; paintSkForm();
         clearTimeout(s.t);
-        s.t = setTimeout(() => { s.busy = false; s.st = "on"; s.replacing = false; s.key = ""; paintAcc("sakura"); }, 1200);
+        s.t = setTimeout(() => { s.busy = false; s.st = "on"; s.replacing = false; s.key = ""; d.sync.sakura = "load"; paintAcc("sakura"); pull("sakura"); }, 1200);
         break;
       }
       case "fsave": saveFrps(); break;
@@ -893,12 +1041,41 @@
       }
       case "del": {
         const t = d.tuns.find(x => x.id === b.closest(".stn-row").dataset.t); if (!t || busy(t)) return;
+        const v = mate(t), gone = isGone(t); // 一起删的语音隧道；平台上查不到的只删本机记录
         // 平台上那条：自建 frps 没有；那家账户连着才出「同时删除」的开关（默认开），没连上（没连、授权中、凭据读不出来）换成一句说明（作者 11-29 定）
         const onPlat = t.plat !== "custom", conn = onPlat && accOn(t.plat);
         ask({ title: `删除${t.kind === "voice" ? "语音" : "游戏"}隧道「${t.name}」？`, ok: "删除隧道",
-          body: onPlat && !conn ? esc(`${platIn(t.plat, "", " ")}账户未连接，此次删除仅移除本地的隧道记录；平台上的这条隧道需登录官网自行删除。`) : "",
-          toggle: conn ? { text: `同时删除${platIn(t.plat)}上的这条隧道`, on: true, tip: `关闭时仅删除 MineDeck 中的本地配置，${platIn(t.plat, "")}上的隧道将保留，之后可在服务器「联机」页的「已有隧道」中重新选用。` } : null,
-          onOk: () => dropRow(t) }); // 已用几条按列表数（作者 11-29 定），删掉就少一条，和开关开没开无关
+          body: [v ? esc(`关联的语音隧道「${v.name}」也将一并删除。`) : "", gone ? esc(W.delGone(t.plat))
+            : onPlat && !conn ? esc(`${platIn(t.plat, "", " ")}账户未连接，此次删除仅移除本地的隧道记录；平台上的这条隧道需登录官网自行删除。`) : ""].filter(Boolean).join("<br>"),
+          toggle: conn && !gone ? { text: `同时删除${platIn(t.plat)}上的这${v ? "两" : ""}条隧道`, on: true, tip: W.keepTip(t.plat) } : null,
+          onOk: both => { // 开关关着：只删本机记录，平台上的留着，挪到下面一组
+            const gos = v ? [t, v] : [t], keep = conn && !gone && !both;
+            gos.forEach(dropRow);
+            if (keep) gos.forEach(x => d.outs.push({ id: "k" + x.id, name: x.pname || x.name, plat: x.plat, pid: x.pid || "203001", node: x.node || "", proto: x.kind === "voice" ? "udp" : "tcp", lp: x.lp || (x.kind === "voice" ? 24454 : srv(x.server)?.port || 25565) }));
+            syncPaint();
+          } });
+        break;
+      }
+      // 2027-01-02：刷新、重试，平台上的其他隧道的绑定和删除
+      case "ovr": pull(k); break;
+      case "oretry": if (!d.spin[b.dataset.p]) pull(b.dataset.p); break;
+      case "obind": {
+        const o = d.outs.find(x => x.id === b.closest(".stn-row").dataset.o); if (!o) return;
+        const t = { id: "n" + o.id, name: o.name, pname: o.name, plat: o.plat, pid: o.pid, node: o.node, kind: o.proto === "udp" ? "voice" : "game", server: "", lp: o.lp, on: false,
+          addr: o.plat === "sakura" ? "frp-way.natfrp.cloud:41808" : "frp-hk.openfrp.net:30960", last: true };
+        openMenu(b, bindMenu(t), it => {
+          const s = srv(it.dataset.sid); if (!s || !d.outs.includes(o)) return;
+          const at = d.outs.indexOf(o);
+          d.outs.splice(at, 1); t.server = s.id; d.tuns.push(t); syncPaint();
+          const l = root()?.querySelector(".stn-list"); // 上面那组的最后多出这一行
+          if (l && seen(t.plat)) { const w = document.createElement("div"); w.innerHTML = rowHTML(t); C.KIT.hydrate(w); const el = w.firstElementChild; l.insertBefore(el, l.querySelector(".stn-g2")); stamp(l); rise([el], 120); repaintBar(); }
+          toast(`已绑定到「${s.name}」`, { label: "撤销", aria: `撤销将「${t.name}」绑定到「${s.name}」`, run: () => { if (!d.tuns.includes(t)) return; d.outs.splice(Math.min(at, d.outs.length), 0, o); dropRow(t); syncPaint(); } });
+        });
+        break;
+      }
+      case "odel": {
+        const o = d.outs.find(x => x.id === b.closest(".stn-row").dataset.o); if (!o) return;
+        ask({ title: W.delOut(o.plat, o.name), body: esc(W.delOutBody), ok: "删除隧道", onOk: () => { d.outs = d.outs.filter(x => x !== o); if (!total()) d.pf = ""; syncPaint(); } });
         break;
       }
       case "run": { const t = tunOf(b); if (t) runTun(t); break; }
