@@ -464,7 +464,11 @@ func TestVoicePlayersFromConsole(t *testing.T) {
 		con.Append(l)
 	}
 	e.inst.setOnline(instName, "Alice", "Bob", "Carl", "Dave", "Host")
-	waitFor(t, "认出听众", 2*time.Second, func() bool { return len(e.status().Players.Voice) == 1 })
+	// 日志逐行处理：只等 Alice 连上就往下看，后面 Carl 版本不合的那一行可能还没处理到
+	waitFor(t, "认出听众", 2*time.Second, func() bool {
+		p := e.status().Players
+		return len(p.Voice) == 1 && len(p.Incompatible) == 1
+	})
 	st := e.status()
 	p := st.Players
 	if !p.Known || !slices.Equal(p.Voice, []string{"Alice"}) || !slices.Equal(p.Excluded, []string{"Host"}) ||
