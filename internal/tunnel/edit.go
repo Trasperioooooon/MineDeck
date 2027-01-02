@@ -1,10 +1,12 @@
 package tunnel
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"minedeck/internal/events"
@@ -35,6 +37,9 @@ func (m *Manager) Add(t Tunnel) (*Tunnel, error) {
 		return nil, err
 	}
 	if err := checkGuardPort(&t, m.guardPort); err != nil {
+		return nil, err
+	}
+	if err := m.checkProxyWriteLocked(t); err != nil {
 		return nil, err
 	}
 	if err := m.checkDupNameLocked(t.Name, ""); err != nil {
@@ -292,6 +297,9 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 	if err := checkProxyID(&t, old); err != nil {
 		return err
 	}
+	if err := m.checkProxyWriteLocked(t); err != nil {
+		return err
+	}
 	// 平台上的名字、节点跟着平台隧道编号走：换了服务商或编号，记着的那几项就不是这条的了
 	if t.Provider != old.Provider || t.ProxyID != old.ProxyID {
 		t.PlatformName, t.NodeID, t.NodeName = "", 0, ""
@@ -348,6 +356,62 @@ func (m *Manager) replaceLocked(id string, t Tunnel, sealed string, opt UpdateOp
 		delete(m.broken, id)
 	}
 	return nil
+}
+
+type proxyRef struct {
+	provider string
+	id       int
+}
+
+var errProxyDeleting = errors.New("这条隧道正在从平台删除，请稍后再试")
+
+func (m *Manager) checkProxyWriteLocked(t Tunnel) error {
+	if id, ok := ParseProxyID(t.ProxyID); ok && m.deleting[proxyRef{t.Provider, id}] {
+		return errProxyDeleting
+	}
+	return nil
+}
+
+func (m *Manager) checkProxyDeleteLocked(ref proxyRef) error {
+	if err := m.retryLoad(); err != nil {
+		return err
+	}
+	for _, t := range m.tunnels {
+		if id, ok := ParseProxyID(t.ProxyID); ok && t.Provider == ref.provider && id == ref.id {
+			return fmt.Errorf("这条隧道正在 MineDeck 中使用（「%s」），请刷新后在「全部隧道」中删除", t.Name)
+		}
+	}
+	if m.deleting[ref] {
+		return errProxyDeleting
+	}
+	return nil
+}
+
+// CheckProxyDelete 在查询平台前拒绝本机仍在使用的隧道。
+func (m *Manager) CheckProxyDelete(provider string, id int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.checkProxyDeleteLocked(proxyRef{provider, id})
+}
+
+// ReserveProxyDelete 在同一次加锁中复查并占用编号。调用方等平台回复期间不持有管理器的锁，
+// 其他编号仍可编辑。无论删除是否成功，调用方都须调用返回的函数释放编号。
+func (m *Manager) ReserveProxyDelete(provider string, id int) (func(), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ref := proxyRef{provider, id}
+	if err := m.checkProxyDeleteLocked(ref); err != nil {
+		return nil, err
+	}
+	if m.deleting == nil {
+		m.deleting = make(map[proxyRef]bool)
+	}
+	m.deleting[ref] = true
+	return sync.OnceFunc(func() {
+		m.mu.Lock()
+		delete(m.deleting, ref)
+		m.mu.Unlock()
+	}), nil
 }
 
 func (m *Manager) Delete(id string) error {

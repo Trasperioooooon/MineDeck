@@ -98,6 +98,7 @@ type Manager struct {
 	// guardPort MineDeck 自己的网页端口（0 表示不查）：自定义 frps 的隧道不许指向它，见 SetGuardPort
 	guardPort int
 	trials    map[string]*Switch // 试连期间禁止修改或删除目标配置
+	deleting  map[proxyRef]bool  // 正在从平台删除，暂时禁止写入该编号
 	// loadErr tunnels.json 在、却没读成（见 LoadError）。不为空时列表是空的，一律不许保存；
 	// 有人要列表、要保存、要启动时再读一次（retryLoad），读成了就清掉
 	loadErr *LoadError

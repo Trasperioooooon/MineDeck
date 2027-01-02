@@ -98,11 +98,8 @@ func (c *cat) accountOps() {
 			if err != nil {
 				return nil, err
 			}
-			ts, err := acc.PlatformTunnels(ctx, p.Provider, p.Refresh)
-			if err != nil {
-				return nil, wrap(err)
-			}
-			return map[string]any{"provider": p.Provider, "tunnels": ts}, nil
+			list, err := acc.PlatformList(ctx, p.Provider, p.Refresh)
+			return list, wrap(err)
 		},
 	})
 
@@ -200,11 +197,14 @@ func (c *cat) accountOps() {
 			return map[string]any{"tunnel": st}, nil
 		},
 	})
+	proxyID := ops.String("平台上的隧道 ID（见 account.tunnels）").Len(1, 20)
+	account := ops.String("列出隧道时的账户标记，留空不核对")
 	reg(&ops.Op{
 		Name: "account.tunnel.import", Title: "导入穿透平台上已有的隧道",
 		Params: ops.Object(map[string]*ops.Schema{
 			"provider":      provider(),
-			"proxyId":       ops.String("平台上的隧道 ID（见 account.tunnels）").Len(1, 20),
+			"proxyId":       proxyID,
+			"account":       account,
 			"purpose":       purpose,
 			"boundInstance": bound,
 			"localPort":     ops.Integer("服务器的端口：给了就核对平台上这条的本地端口和它一样").Range(0, 65535),
@@ -213,6 +213,7 @@ func (c *cat) accountOps() {
 			p, err := bind[struct {
 				Provider  string `json:"provider"`
 				ProxyID   string `json:"proxyId"`
+				Account   string `json:"account"`
 				Purpose   string `json:"purpose"`
 				Bound     string `json:"boundInstance"`
 				LocalPort int    `json:"localPort"`
@@ -224,12 +225,32 @@ func (c *cat) accountOps() {
 			if !caller.Local {
 				checkPort = c.nonLocalPortChecker(p.Purpose)
 			}
-			st, err := acc.ImportTunnel(ctx, frpacct.ImportRequest{Provider: p.Provider, ProxyID: p.ProxyID, Purpose: p.Purpose,
+			st, err := acc.ImportTunnel(ctx, frpacct.ImportRequest{Provider: p.Provider, ProxyID: p.ProxyID, Account: p.Account, Purpose: p.Purpose,
 				Bound: p.Bound, LocalPort: p.LocalPort, NonLocal: !caller.Local, CheckAllowedPort: checkPort})
 			if err != nil {
 				return nil, wrap(err)
 			}
 			return map[string]any{"tunnel": st}, nil
+		},
+	})
+	reg(&ops.Op{
+		Name: "account.tunnel.remote.delete", Title: "删除平台上未在 MineDeck 中使用的隧道",
+		Params: ops.Object(map[string]*ops.Schema{
+			"provider": provider(),
+			"proxyId":  proxyID,
+			"account":  account,
+		}, "provider", "proxyId"),
+		Run: func(ctx context.Context, _ ops.Caller, a ops.Args) (any, error) {
+			p, err := bind[struct {
+				Provider string `json:"provider"`
+				ProxyID  string `json:"proxyId"`
+				Account  string `json:"account"`
+			}](a)
+			if err != nil {
+				return nil, err
+			}
+			res, err := acc.DeleteOnPlatform(ctx, p.Provider, p.ProxyID, p.Account)
+			return res, wrap(err)
 		},
 	})
 	reg(&ops.Op{

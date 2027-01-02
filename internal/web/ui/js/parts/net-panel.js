@@ -1,6 +1,7 @@
 // 联机方式与穿透节点面板部件（C8：按穿透平台公开接口文档、API.md 与草图独立重写）。
 // 向导第四步、导入的联机一步（mode: "pick"）与详情页「联机」（mode: "manage"）共用。
 
+import { platformTunnelBlock } from "./platform-tunnel.js";
 import { addressText } from "./create/address.js";
 import { api as rawApi, isLeft } from "../core/api.js";
 import { appInfo } from "../core/data.js";
@@ -1069,19 +1070,9 @@ export function createNetPanel(opts = {}) {
     }
     for (const t of list) {
       const proto = String(t.type || "").toLowerCase();
-      let bad = "";
-      if (t.banned) {
-        // 旧响应只有 banned，缺少原因时用通用结论代替，不能再把它当作原因重复显示。
-        const reason = t.bannedReason ?? (t.banned === "已被平台封禁" ? "" : t.banned);
-        bad = reason
-          ? tr("network.nodes.occupied", "这条隧道已被平台封禁：{reason}", { reason: msgText(t.bannedReasonMsg, reason) })
-          : msgText(t.bannedMsg, tr("network.nodes.banned", "这条隧道已被平台封禁"));
-      } else if (proto === "udp") {
-        bad = tr("network.nodes.udp", "此为 UDP 隧道（通常用于语音），游戏联机需使用 TCP 隧道；语音隧道可在创建服务器后于「联机」页添加");
-      } else if (proto !== "tcp") {
-        bad = proto ? tr("network.nodes.protocol", "此为 {protocol} 隧道，游戏联机需使用 TCP 隧道", { protocol: proto.toUpperCase() }) : tr("network.nodes.noProtocol", "游戏联机需使用 TCP 隧道");
-      } else if (t.imported) bad = tr("network.nodes.imported", "此隧道已导入 MineDeck，请勿重复绑定");
-      else if (Number(t.localPort) !== Number(st.port)) {
+      let bad = platformTunnelBlock(t);
+      if (!bad && t.imported) bad = tr("network.nodes.imported", "此隧道已导入 MineDeck，请勿重复绑定");
+      if (!bad && Number(t.localPort) !== Number(st.port)) {
         bad = tr("network.nodes.mismatch", "本地端口为 {tunnelPort}，与当前服务器端口 {serverPort} 不一致；请先在平台将本地端口改为 {serverPort}", {
           tunnelPort: String(t.localPort), serverPort: String(st.port),
         });

@@ -52,6 +52,7 @@ type Frozen struct {
 // Overview 账户概览：只带「设置 → 内网穿透」账户块里显示的几样。邮箱、实名信息这些不透传。
 type Overview struct {
 	Provider       string      `json:"provider"`
+	Account        string      `json:"account"`
 	Name           string      `json:"name"`
 	Group          string      `json:"group"`
 	Tier           string      `json:"tier,omitempty"`           // OpenFrp：vip、svip
@@ -357,7 +358,7 @@ func (s *Service) Overview(ctx context.Context, p string, refresh bool) (*Overvi
 	if err := s.settle(c); err != nil {
 		return nil, err
 	}
-	o := &Overview{Provider: p, Name: u.name, Group: u.group, Tier: u.tier, TunnelLimit: u.tunnelLimit,
+	o := &Overview{Provider: p, Account: c.mark, Name: u.name, Group: u.group, Tier: u.tier, TunnelLimit: u.tunnelLimit,
 		Traffic: u.natTraffic, Sign: u.sign, Frozen: u.frozen}
 	if p == OpenFrp {
 		left := u.trafficLeftMiB
@@ -370,6 +371,9 @@ func (s *Service) Overview(ctx context.Context, p string, refresh bool) (*Overvi
 	if ts, err := s.tunnels(ctx, c, ttlOf(ttlUser, refresh)); err == nil {
 		n := len(ts)
 		o.TunnelsOnPlatform = &n
+	}
+	if err := s.settle(c); err != nil {
+		return nil, err
 	}
 	return o, nil
 }
@@ -418,6 +422,10 @@ func (s *Service) PlatformTunnels(ctx context.Context, p string, refresh bool) (
 	if err != nil {
 		return nil, err
 	}
+	return s.platformTunnels(ctx, c, refresh)
+}
+
+func (s *Service) platformTunnels(ctx context.Context, c cred, refresh bool) ([]PlatformTunnel, error) {
 	ts, err := s.tunnels(ctx, c, ttlOf(ttlTunnels, refresh))
 	if err != nil {
 		return nil, err
@@ -425,12 +433,54 @@ func (s *Service) PlatformTunnels(ctx context.Context, p string, refresh bool) (
 	if err := s.settle(c); err != nil {
 		return nil, err
 	}
-	out := slices.Clone(ts)
-	local, ok := s.importedIDs(p)
+	out := append([]PlatformTunnel{}, ts...)
+	local, ok := s.importedIDs(c.provider)
 	for i := range out {
 		if ok {
 			id := local[out[i].ProxyID]
 			out[i].Imported = &id
+		}
+	}
+	return out, nil
+}
+
+// PlatformList 是当前账户的隧道和该账户下查不到的本机隧道编号。
+type PlatformList struct {
+	Provider string           `json:"provider"`
+	Account  string           `json:"account"`
+	Tunnels  []PlatformTunnel `json:"tunnels"`
+	Missing  []string         `json:"missing"` // 本机列表不可读时为 null
+}
+
+func (s *Service) PlatformList(ctx context.Context, p string, refresh bool) (*PlatformList, error) {
+	c, err := s.beginRead(p)
+	if err != nil {
+		return nil, err
+	}
+	// 只用发起读取前已有的记录判断缺失，避免把途中刚创建或导入的隧道标为未找到。
+	// Imported 仍按读完时的本机列表填写，避免重复导入。
+	var before []tunnel.Status
+	readable := s.tun != nil && s.tun.LoadErr() == nil
+	if readable {
+		before = s.tun.List()
+	}
+	ts, err := s.platformTunnels(ctx, c, refresh)
+	if err != nil {
+		return nil, err
+	}
+	out := &PlatformList{Provider: p, Account: c.mark, Tunnels: ts}
+	if readable {
+		present := make(map[int]bool, len(ts))
+		for _, t := range ts {
+			if id, ok := tunnel.ParseProxyID(t.ProxyID); ok {
+				present[id] = true
+			}
+		}
+		out.Missing = []string{}
+		for _, t := range before {
+			if id, ok := tunnel.ParseProxyID(t.ProxyID); t.Provider == p && ok && !present[id] {
+				out.Missing = append(out.Missing, t.ID)
+			}
 		}
 	}
 	return out, nil

@@ -657,6 +657,9 @@
 .stn-r2.is-bad {
   color: var(--danger-text);
 }
+.stn-r2.is-warn {
+  color: var(--warning-text);
+}
 .stn-nb {
   flex: none;
   font-size: var(--fs-small);
@@ -710,6 +713,58 @@
 }
 .stn-row.is-go:hover .stn-go {
   color: var(--text);
+}
+.stn-gh {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-8);
+  margin-top: var(--sp-8);
+  border-top: 1px solid var(--border);
+  padding: calc(var(--sp-8) - 1px) var(--sp-12) 0;
+  cursor: default;
+}
+.stn-gt {
+  font-size: var(--fs-label);
+  line-height: var(--h-chip);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+}
+.stn-gh .ico,
+.stn-empty .ico {
+  width: 13px;
+  height: 13px;
+  color: var(--faint);
+}
+.stn-op {
+  font-size: var(--fs-label);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.stn-ge {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-8);
+  min-height: var(--h-nav);
+  padding: 0 var(--sp-6) 0 var(--sp-12);
+  font-size: var(--fs-label);
+  color: var(--muted);
+}
+.stn-ge > .ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--danger-text);
+}
+.stn-ge .k-btn {
+  margin-left: auto;
+  flex: none;
+}
+.stn-empty .ico {
+  margin-right: var(--sp-6);
+  vertical-align: -2px;
 }
 .stn-empty {
   padding: var(--sp-56) 0;
@@ -853,6 +908,25 @@ html[data-narrow] .stn-rm { flex: 1 1 calc(100% - 104px); }
 html[data-narrow] .stn-rs { order: 1; width: auto; flex: none; }
 html[data-narrow] .stn-ra { order: 2; width: auto; flex: 1 1 210px; }
 html[data-narrow] .stn-rx { order: 3; width: auto; flex: 0 1 auto; margin-left: auto; }
+/* 未找到时按胶囊的实际宽度给名称留位，提醒文字在下一行使用整行宽度。 */
+html[data-narrow] .stn-rm:has(> .stn-r2.is-warn) { display: contents; }
+html[data-narrow] .stn-rm:has(> .stn-r2.is-warn) .stn-r1 {
+  flex: 1; height: auto; min-height: 24px; flex-wrap: wrap; row-gap: var(--sp-4);
+}
+html[data-narrow] .stn-rm:has(> .stn-r2.is-warn) .stn-rn { max-width: calc(100% - var(--sp-44)); }
+html[data-narrow] .stn-rm:has(> .stn-r2.is-warn) ~ .stn-rs { align-self: flex-start; }
+html[data-narrow] .stn-r2.is-warn {
+  order: 2; flex-basis: 100%; white-space: normal; overflow: visible; text-overflow: clip;
+}
+/* 平台行沿用本机行的左右边距，第二行并排显示本地端口和操作键。 */
+html[data-narrow] .stn-row[data-o] { column-gap: var(--sp-4); }
+html[data-narrow] .stn-row[data-o] .stn-rm { flex-basis: 100%; }
+html[data-narrow] .stn-row[data-o] .stn-rs { display: none; }
+html[data-narrow] .stn-row[data-o] .stn-ra { flex: 1 1 0; }
+html[data-narrow] .stn-row[data-o] .stn-rx { flex: none; }
+html[data-narrow] .stn-row[data-o] .stn-op { font-size: var(--fs-small); }
+html[data-narrow] .stn-row[data-o] [data-a="bind"] { padding-inline: var(--sp-8); }
+html[data-narrow] .stn-ge { padding-inline: var(--sp-2); gap: var(--sp-4); }
 /* 就地改名的名字键只有一行字高：把框本身撑到 30 见方，再用负的外边距收回来，画面不动。它自己要裁字，用 ::before 往外撑的会被一起裁掉，点不到 */
 html[data-narrow] .stn-rn[data-a="ren"] { min-width: 30px; padding: var(--sp-6) var(--sp-8); margin: calc(0px - var(--sp-6)) calc(0px - var(--sp-8)); }
 html[data-narrow] .stn-tl.is-lg > .stn-th,
