@@ -102,7 +102,7 @@ module.exports = {
   "从平台删除：确认框写明不能恢复、默认落在取消；删着时转圈、再点不重复；删完划掉，本机的不动": async t => {
     await t.state({ accounts: both([plat("203117", "mine", 25565), plat("203150", "free_one", 25567)]), tunnels: [local("a", "203117")] });
     const hold = t.hold();
-    const page = await t.open("#/settings/tunnels", { setup: ctx => ctx.route("**/api/accounts/openfrp/tunnels/203150", async r => { await hold.wait; await r.continue(); }) });
+    const page = await t.open("#/settings/tunnels", { setup: ctx => ctx.route("**/api/accounts/openfrp/tunnels/203150*", async r => { await hold.wait; await r.continue(); }) });
     const del = `${O("openfrp:203150")} [data-a="del"]`;
     await page.click(del);
     await page.waitForSelector("#dialogs .k-dlg");
