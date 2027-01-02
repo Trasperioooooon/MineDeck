@@ -22,8 +22,8 @@ const KEY = "amh_snow";
 const pref = () => { try { return localStorage.getItem(KEY) || ""; } catch { return ""; } };
 const save = v => { try { if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch { /* 存不了就只管这一次 */ } };
 
-// 宿主给的这个值对本机算不算数：两个半球都下的日子不用问半球，也就不加载那张表
-async function inSeason() {
+/** 宿主给的这个值对本机算不算数：两个半球都下的日子不用问半球，也就不加载那张表。引导卡也看它（assistant/guide-steps.js） */
+export async function inSeason() {
   const v = host.season();
   if (v !== "snow-north" && v !== "snow-south") return v === "snow";
   const { isSouthern } = await import("../lib/hemisphere.js");

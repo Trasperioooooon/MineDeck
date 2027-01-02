@@ -230,6 +230,7 @@ func (c *cat) troubleshootOps() {
 			return map[string]any{"status": i.Status(), "findings": rep.Findings, "crashed": rep.Crashed, "exit": rep.Exit, "lines": rep.Lines}, nil
 		},
 	})
+	c.reg.Register(assistant.LookupOp())
 }
 
 // diagnose 对实例最近一次启动以来的控制台跑一遍本地规则。

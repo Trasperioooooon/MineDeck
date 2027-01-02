@@ -147,6 +147,9 @@ func (s *Service) callTool(ctx context.Context, id identity, ver string, params 
 	}
 	if g, ok := out.(*assistant.Guide); ok {
 		text := "请转告用户：前往「" + s.redact.Text(g.Label) + "」。\n" + s.redact.Text(g.Instruction)
+		if g.Entry == "" {
+			text += "\n（以上步骤是你写的，MineDeck 没有核对其中的按钮和入口。）"
+		}
 		return toolResult(ver, assistant.FormatResult(s.redact, text), false), nil
 	}
 	return toolResult(ver, assistant.FormatResult(s.redact, out), false), nil

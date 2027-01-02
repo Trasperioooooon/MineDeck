@@ -34,6 +34,7 @@ var guidePages = map[string]string{
 
 type Guide struct {
 	Target      string `json:"target"`
+	Entry       string `json:"entry,omitempty"` // 核对过的入口编号。有它时步骤由程序给出，没有时是模型写的
 	Inst        string `json:"inst,omitempty"`
 	Label       string `json:"label"`
 	Instruction string `json:"instruction"`
@@ -48,9 +49,9 @@ func GuideOp(coreOf func(string) (mcsrc.Core, bool)) *ops.Op {
 			"页面因系统和实例的核心而异，当前没有的页面会返回原因，此时向用户说明限制，不要改指无关的页面。" +
 			"用户表示已完成后须用只读操作核对，无法核对时应明确说明。",
 		Params: ops.Object(map[string]*ops.Schema{
-			"target":      ops.String("页面编号，不接受网址或路径").OneOf(slices.Sorted(maps.Keys(guidePages))...),
+			"target":      ops.String("页面编号，或 ui_lookup 给出的入口编号。不接受网址或路径").OneOf(append(slices.Sorted(maps.Keys(guidePages)), entryIDs()...)...),
 			"inst":        ops.String("仅 instance 开头的页面必填：已有服务器名称").Len(1, 100),
-			"instruction": ops.String("请用户手动完成的步骤，不含网址、路径或密钥").Len(1, 200),
+			"instruction": ops.String("请用户手动完成的步骤，不含网址、路径或密钥，不写没有核对过的按钮。target 是入口编号时步骤由程序给出，这里的不显示").Len(1, 200),
 		}, "target", "instruction"),
 		Run: func(_ context.Context, c ops.Caller, a ops.Args) (any, error) {
 			var fields map[string]string
@@ -63,6 +64,9 @@ func GuideOp(coreOf func(string) (mcsrc.Core, bool)) *ops.Op {
 				}
 			}
 			g := &Guide{Target: fields["target"], Inst: fields["inst"], Instruction: strings.TrimSpace(fields["instruction"])}
+			if e := findEntry(g.Target); e != nil {
+				return e.guide(c)
+			}
 			g.Label = guidePages[g.Target]
 			if g.Label == "" {
 				return nil, ops.Errorf(400, "不支持该引导页面")
@@ -86,6 +90,9 @@ func GuideOp(coreOf func(string) (mcsrc.Core, bool)) *ops.Op {
 			if g.Instruction == "" || strings.IndexFunc(g.Instruction, unicode.IsControl) >= 0 ||
 				strings.ContainsAny(g.Instruction, `/\`) || strings.Contains(strings.ToLower(g.Instruction), "javascript:") {
 				return nil, ops.Errorf(400, "请用简短的纯文字说明步骤，不要提供网址或路径")
+			}
+			if err := checkGuideText(guidePages[g.Target], g.Instruction); err != nil {
+				return nil, err
 			}
 			return g, nil
 		},
