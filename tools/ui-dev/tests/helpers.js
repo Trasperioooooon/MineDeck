@@ -249,6 +249,8 @@ class Case {
       const deg = () => { const m = new DOMMatrixReadOnly(getComputedStyle(el).transform); return Math.atan2(m.b, m.a) * 180 / Math.PI; };
       const frame = () => new Promise(requestAnimationFrame);
       await frame();
+      // 动画刚加上时还在排队，机器忙起来可能排上百毫秒，这段时间量到的都是 0：等它真正开始再量。停着的没有动画，不用等
+      await Promise.all(el.getAnimations().map(x => x.ready.catch(() => {})));
       const a = deg(), from = document.timeline.currentTime;
       do await frame(); while (document.timeline.currentTime - from < 100);
       return Math.round(Math.abs(((deg() - a + 540) % 360) - 180));
