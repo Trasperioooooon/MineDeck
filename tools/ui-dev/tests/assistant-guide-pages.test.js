@@ -109,6 +109,24 @@ module.exports = {
     await lands(t, fresh, `#/inst/${made.name}/addons`, '.in-tab.is-on[data-tab="addons"]', "刚建好的服务器");
   },
 
+  "窄屏上抽屉铺满整屏：点「前往」时目标已经没有了，抽屉不收起、原因看得见；能去的收起抽屉并换页": async t => {
+    const page = await open(t, "#/", { viewport: { width: 390, height: 800 } });
+    const drawer = page.locator(".as-dw");
+    const [gone] = await show(t, [["instance.addons", FORGE]]);
+    await t.until(() => link(gone).isVisible(), "生成时能前往");
+    const inst = t.mock.state.instances.find(i => i.name === FORGE), core = inst.core;
+    inst.core = "vanilla";
+    await link(gone).click();
+    await blocked(t, gone, "原版服务器不能安装模组或插件", "核心换成原版");
+    t.ok(await gone.getByText("原版服务器不能安装模组或插件").isVisible(), "原因留在眼前");
+    t.eq([await drawer.isVisible(), await hash(page)], [true, "#/"], "抽屉还开着，没有换页");
+
+    inst.core = core;
+    const [card] = await show(t, [["instance.addons", FORGE]]);
+    await lands(t, card, `#/inst/${FORGE}/addons`, ".pg:not([inert])", "窄屏的模组页");
+    await t.until(() => drawer.isHidden(), "换页以后抽屉收起");
+  },
+
   "引导卡给不给「前往」和服务器页左侧实际有的标签一致：所有核心、所有页面对照 guide-pages.json": async t => {
     const page = await open(t);
     const base = t.mock.state.instances[0], proxies = ["velocity", "waterfall"];

@@ -6,7 +6,6 @@
 import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
 import { guideBlocked } from "../../core/page-access.js";
-import { go } from "../../core/router.js";
 import { createCopyButton, copyText } from "../../kit/copy.js";
 import { icon } from "../../lib/icons.js";
 import { parts as mdParts } from "../../lib/md.js";
@@ -436,13 +435,18 @@ function renderGuideCard(t, sessionId, onDecideGuide) {
   // 目标页可能在这个客户端、这台服务器上没有：显示时和点击时各判断一次。卡片会留很久，服务器、核心和权限都可能变过。
   // 页面自己遇到没有的标签会转到别处，所以不能先跳过去再说
   const why = h("div", { class: "as-out", role: "status", hidden: true });
+  let passed = false; // 核对过，放行接着的这一次点击
   const link = href ? h("a", {
     class: "k-btn", href, text: "前往",
     onclick: async e => {
-      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; // 另开一页的，由浏览器处理
+      if (passed || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; // 核对过的照普通链接走；另开一页的，由浏览器处理
       e.preventDefault();
+      e.stopPropagation(); // 抽屉一见链接被点就可能收起（shell/assistant.js），打不开时原因要留在眼前
       await recheck();
-      if (card.isConnected && !link.hidden) go(href);
+      if (!card.isConnected || link.hidden) return;
+      passed = true;
+      link.click();
+      passed = false;
     },
   }) : null;
   const check = () => {
