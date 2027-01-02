@@ -81,6 +81,8 @@ type runState struct {
 	// 只在读输出的那个 goroutine 里写）。
 	openfrpOutdated bool
 	openfrpNoConfig bool
+	// loginFail 刚报的登录失败，后续说明还可能在下一行（见 loginerr.go；只在读输出的那个 goroutine 里用）
+	loginFail *loginFailure
 }
 
 type Manager struct {

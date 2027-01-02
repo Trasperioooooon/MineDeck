@@ -203,15 +203,18 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 	// OpenFrp 把旧客户端标成不受支持以后，远程配置是空的，frpc 直接退出。这两句都不含「失败」「error」，
 	// 不在这里记下来的话，退出时只能猜成凭据或隧道 ID 填错。
 	if t.Provider == "openfrp" {
-		if strings.Contains(line, "版本不受支持") || strings.Contains(line, "发现新版本") {
+		if isOpenfrpOutdated(line) {
 			rs.openfrpOutdated = true
 		}
-		if strings.Contains(line, "未能获取到任何可用配置") {
+		if isOpenfrpNoConfig(line) {
 			rs.openfrpNoConfig = true
 		}
 	}
+	if m.continueLoginFailure(t, rs, line, low, mask) {
+		return
+	}
 	// 樱花 frpc 首次运行的服务条款确认
-	if strings.Contains(line, "同意") && (strings.Contains(low, "y/n") || strings.Contains(line, "请输入")) {
+	if isTermsPrompt(line, low) {
 		rs.stdin.WriteString("y\n")
 		rs.stdin.Flush()
 		return
@@ -234,12 +237,15 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 			rs.online = false
 			m.mu.Unlock()
 		}
-		m.captureFrpcError(t.ID, line, low, summary, mask)
+		m.captureFrpcError(t, rs, line, low, summary, mask)
 		return
 	}
-	success := strings.Contains(low, "start proxy success") ||
-		strings.Contains(line, "启动成功") || strings.Contains(line, "映射启动成功") ||
-		strings.Contains(line, "创建成功") || strings.Contains(low, "proxy added")
+	// 登录失败的说明里常带节点地址，又有「连接」字样，不能往下当成公网地址，更不能算连上了
+	if isLoginFailure(line, low) {
+		m.captureFrpcError(t, rs, line, low, platformLoginSummary(t.Provider, low), mask)
+		return
+	}
+	success := isFrpcSuccess(line, low)
 	// 同一行可能先出现源码位置、再出现真正的地址；只认过滤后的候选，不要第一处。
 	addrs := usablePublicAddrs(line, mask)
 	if success {
@@ -275,8 +281,27 @@ func (m *Manager) handleLineMasked(t *Tunnel, rs *runState, line string, mask fu
 	if success {
 		m.setLastErr(t.ID, "")
 	} else {
-		m.captureFrpcError(t.ID, line, low, "", mask)
+		m.captureFrpcError(t, rs, line, low, "", mask)
 	}
+}
+
+func isTermsPrompt(line, low string) bool {
+	return strings.Contains(line, "同意") && (strings.Contains(low, "y/n") || strings.Contains(line, "请输入"))
+}
+
+func isOpenfrpOutdated(line string) bool {
+	return strings.Contains(line, "版本不受支持") || strings.Contains(line, "发现新版本")
+}
+
+func isOpenfrpNoConfig(line string) bool {
+	return strings.Contains(line, "未能获取到任何可用配置")
+}
+
+// isFrpcSuccess 平台的 frpc 说隧道起来了。
+func isFrpcSuccess(line, low string) bool {
+	return strings.Contains(low, "start proxy success") ||
+		strings.Contains(line, "启动成功") || strings.Contains(line, "映射启动成功") ||
+		strings.Contains(line, "创建成功") || strings.Contains(low, "proxy added")
 }
 
 // 只给标准 frpc 能识别的错误加结论。连不上本机服务和连不上 frps 的处理方式不同。
@@ -292,11 +317,15 @@ func customFrpcFailure(low string) (summary string, disconnected bool) {
 	return "", false
 }
 
-func (m *Manager) captureFrpcError(id, line, low, summary string, mask func(string) string) {
+func (m *Manager) captureFrpcError(t *Tunnel, rs *runState, line, low, summary string, mask func(string) string) {
+	if isLoginFailure(line, low) {
+		m.beginLoginFailure(t, rs, line, summary, mask)
+		return
+	}
 	if strings.Contains(low, "error") || strings.Contains(low, "fail") || strings.Contains(line, "失败") ||
 		strings.Contains(low, "shutdown") || strings.Contains(low, "rejected") || strings.Contains(low, "invalid") ||
 		strings.Contains(line, "错误") {
-		m.setLastErr(id, mask(summary+frpcReason(line)))
+		m.setLastErr(t.ID, mask(summary+frpcReason(line)))
 	}
 }
 

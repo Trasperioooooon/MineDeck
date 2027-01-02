@@ -152,6 +152,7 @@ export default {
   "detail.address.account": "Connect your {provider} account in Settings → Tunneling first",
   "detail.address.more": "More tunnel actions",
   "detail.address.moreTip": "More",
+  "detail.address.log": "View log",
   "detail.address.providerConsole": "Open in {provider} console",
   "detail.address.delete": "Delete tunnel…",
   "detail.address.follow": "Start with server",

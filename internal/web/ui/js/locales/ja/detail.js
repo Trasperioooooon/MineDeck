@@ -152,6 +152,7 @@ export default {
   "detail.address.account": "先に「設定 → トンネリング」で {provider} アカウントを接続してください",
   "detail.address.more": "その他のトンネル操作",
   "detail.address.moreTip": "その他",
+  "detail.address.log": "ログを表示",
   "detail.address.providerConsole": "{provider} コンソールで開く",
   "detail.address.delete": "トンネルを削除…",
   "detail.address.follow": "サーバーと連動して起動",

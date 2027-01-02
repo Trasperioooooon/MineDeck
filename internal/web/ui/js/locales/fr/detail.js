@@ -152,6 +152,7 @@ export default {
   "detail.address.account": "Connectez d’abord votre compte {provider} dans « Paramètres → Tunnel réseau »",
   "detail.address.more": "Autres actions du tunnel",
   "detail.address.moreTip": "Autres actions",
+  "detail.address.log": "Afficher le journal",
   "detail.address.providerConsole": "Ouvrir dans la console {provider}",
   "detail.address.delete": "Supprimer le tunnel…",
   "detail.address.follow": "Démarrer avec le serveur",
