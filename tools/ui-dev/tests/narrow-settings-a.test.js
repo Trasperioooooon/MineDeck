@@ -43,14 +43,14 @@ module.exports = {
     // 交互放在最紧的 320 宽上走一遍
     const page = await openNarrow(t, "#/settings/tunnels", { viewport: { width: 320, height: 640 }, local: true, state: CONNECTED });
     await page.waitForSelector(".stn-row");
-    await t.until(() => page.evaluate(() => document.querySelectorAll(".stn-row").length === 5), "五条隧道都渲染出来");
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".stn-row[data-t]").length === 5 && document.querySelectorAll(".stn-row[data-o]").length === 2), "本机五条、平台上的其他隧道两条都渲染出来");
 
     // 筛选片：点「樱花穿透」只剩两条，横条里的片点得到；再点回来
     await page.tap('.stn-f[data-pf="natfrp"]');
-    await t.until(() => page.evaluate(() => document.querySelectorAll(".stn-row").length === 2), "筛樱花只剩 2 条");
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".stn-row").length === 2), "筛樱花只剩 2 条，平台上的都已经在用");
     t.eq(await audit(page, { root: ".stn-tl" }), [], "筛选以后隧道面板");
     await page.tap('.stn-f[data-pf="natfrp"]');
-    await t.until(() => page.evaluate(() => document.querySelectorAll(".stn-row").length === 5), "再点回到全部");
+    await t.until(() => page.evaluate(() => document.querySelectorAll(".stn-row").length === 7), "再点回到全部");
 
     // 绑定菜单打得开（未绑定且已停止的隧道 t2）
     await page.tap('.stn-row[data-t="t2"] [data-a="bind"]');
@@ -83,7 +83,7 @@ module.exports = {
     t.eq(await audit(page, { root: ".stn-tl" }), [], "日志打开时");
     await page.tap('.stn-lg [data-a="back"]');
     await t.until(() => page.evaluate(() => !document.querySelector(".stn-lg")), "返回后日志收起、列表回来");
-    t.eq(await page.evaluate(() => document.querySelectorAll(".stn-row").length), 5, "回来以后五条还在");
+    t.eq(await page.evaluate(() => document.querySelectorAll(".stn-row").length), 7, "回来以后还都在");
   },
 
   "窄屏·内网穿透：列表读错时排得下，清掉故障再点重试能回来": async t => {

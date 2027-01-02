@@ -90,7 +90,7 @@ func TestAccountOpsHumanAndLocalOnly(t *testing.T) {
 	reg, _ := newAccountCatalog(t)
 	ctx := context.Background()
 	names := []string{"account.status", "account.overview", "account.nodes", "account.tunnels", "account.openfrp.authorize", "account.openfrp.cancel",
-		"account.natfrp.connect", "account.disconnect", "account.tunnel.create", "account.tunnel.import", "account.tunnel.delete"}
+		"account.natfrp.connect", "account.disconnect", "account.tunnel.create", "account.tunnel.import", "account.tunnel.delete", "account.tunnel.remote.delete"}
 	args := ops.Args(`{"provider":"natfrp","accessKey":"` + acctFakeKey + `","node":1,"localPort":25565,"proxyId":"1","id":"tun1"}`)
 	for _, src := range []ops.Source{ops.SrcAssistant, ops.SrcMCP, ops.SrcGameChat, ops.SrcCompanion} {
 		c := ops.Caller{Source: src, Actor: "AI", Local: true}

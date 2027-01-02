@@ -148,6 +148,7 @@ func TestAccountRoutesLocalOnly(t *testing.T) {
 		{"DELETE", "/api/accounts/natfrp", "", 200},
 		{"POST", "/api/accounts/natfrp/tunnels", `{"accessKey":"` + acctKey + `"}`, 400},
 		{"POST", "/api/accounts/natfrp/tunnels/import", `{"accessKey":"` + acctKey + `"}`, 400},
+		{"DELETE", "/api/accounts/natfrp/tunnels/778899", "", 409},
 		{"DELETE", "/api/tunnels/tun1/with-platform", "", 404},
 	} {
 		e.call(t, c.method, c.path, c.body, 401, fromLAN, noToken)

@@ -47,12 +47,12 @@ const clickOnArrival = (page, first, url, then, read = "") => page.evaluate(([a,
 // 删除平台隧道的时候正在刷新概览，删完又取一次：两次重叠，按 order 的先后回来，最后写的都该是删完以后的条数
 const overviewRace = order => async t => {
   await t.state(CONNECTED);
-  await t.state({ tunnel: { id: "t1", boundInstance: "", running: false, autoStart: false } });
+  await t.state({ tunnel: { id: "t1", proxyId: "203117", boundInstance: "", running: false, autoStart: false } });
   const hold = holdOf(/\/openfrp\/overview\?refresh=1/);
   const page = await t.open("#/settings/tunnels", { host: true, setup: hold.setup });
   const used = async () => (await page.textContent('[data-acc="openfrp"]')).match(/已用\s*(\d+)/)?.[1];
   await t.until(used, "概览先画出来");
-  await page.click('[aria-label="刷新OpenFrp账户概览"]');
+  await page.click('[aria-label="刷新 OpenFrp 账户和隧道"]');
   await t.until(() => hold.held.length === 1, "在刷新概览");
   await page.click('.stn-row[data-t="t1"] [data-a="del"]');
   await page.click('#dialogs [data-key="ok"]');
@@ -203,7 +203,7 @@ module.exports = {
 
   "删除隧道：平台没回话时筛一下再回来，垃圾桶的位置接着转，再点不出确认框、不重复删": async t => {
     await t.state(CONNECTED);
-    await t.state({ tunnel: { id: "t1", boundInstance: "", running: false, autoStart: false } });
+    await t.state({ tunnel: { id: "t1", proxyId: "203117", boundInstance: "", running: false, autoStart: false } });
     const hold = holdOf(/\/with-platform$/, "DELETE");
     const page = await t.open("#/settings/tunnels", { host: true, setup: hold.setup });
     const del = '.stn-row[data-t="t1"] [data-a="del"]', chip = '.stn-f[data-pf="openfrp"]';
@@ -248,7 +248,7 @@ module.exports = {
     const hold = holdOf(/\/natfrp\/overview\?refresh=1/);
     const page = await t.open("#/settings/tunnels", { host: true, setup: hold.setup });
     const card = '[data-acc="natfrp"]';
-    await page.click('[aria-label="刷新樱花穿透账户概览"]');
+    await page.click('[aria-label="刷新樱花穿透账户和隧道"]');
     await t.until(() => hold.held.length === 1, "发出刷新");
     await page.click(`${card} [data-a="disc"]`);
     await page.click('.k-dlg [data-key="ok"]');
