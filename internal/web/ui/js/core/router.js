@@ -97,7 +97,7 @@ function newLife(parent) {
  * 交给页面的 ctx。页面里所有会「晚到」的事情都经它办，页面不自己留 setInterval 和全局监听：
  *   el              这一页（或这一块）的容器
  *   params          地址里拆出来的参数（update 以后读到的是新的，子块里也一样）
- *   shell           页面能对外壳做的几件事（main.js 交进来，底部胶囊那一批补上）
+ *   shell           页面能对外壳做的几件事（main.js 交进来，底部胶囊那一批补上）。离开以后是 undefined，用的时候写 ctx.shell?.
  *   api             get(path, opts) / post(path, body, opts) / put(path, body, opts) / del(path, opts) / upload(path, FormData, opts)，
  *                   同 core/api.js 的 bindApi：离开以后没回来的在调用的地方抛 PageLeft；读和上传连网络一起断，写的不断、只是结果不要了
  *   run(fn)         页面里的异步过程都包在里面跑：吞掉 PageLeft，别的错误照常往外报。已经离开了就不跑
@@ -123,7 +123,8 @@ function makeCtx(life, { el, params, shell }) {
   const ctx = {
     el,
     get params() { return params(); },
-    shell,
+    // 离开以后取不到。请求收尾的代码这时还会跑（finally 里刷新向导按钮这一类），再让胶囊沉下去，就没有人让它浮回来了
+    get shell() { return life.dead ? undefined : shell; },
     api: bindApi(life.signal),
     run(fn) {
       if (life.dead) return Promise.resolve();
