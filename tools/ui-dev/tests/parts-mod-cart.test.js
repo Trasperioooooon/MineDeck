@@ -576,10 +576,10 @@ module.exports = {
     t.eq(await look(), left, "重新核对以后不变");
   },
 
-  "没有可用版本的项目：「全部安装」只计能装的，工具箱的说明写导出时跳过（#278）": async t => {
+  "没有可用版本的项目：「全部安装」只计能装的，工具箱的说明都写导出时跳过、不说安装（#278）": async t => {
     const SURV = "生存服 · 朋友";
     const item = (projectId, title, kind) => ({ projectId, slug: projectId, title, kind });
-    await t.state({ modCart: { reset: true, mcOnly: { vault: ["1.20.4"], create: ["1.20.4"] }, insts: {
+    await t.state({ modCart: { reset: true, mcOnly: { vault: ["1.20.4"], create: ["1.20.4"], architectury: ["1.20.4"] }, insts: {
       [SURV]: [item("luckperms", "LuckPerms", "plugin"), item("vault", "Vault", "plugin")],
       "<toolbox>": [item("create", "Create", "mod")],
     } } });
@@ -592,6 +592,14 @@ module.exports = {
     const box = await openHarness(t, { query: "?mode=toolbox&core=fabric&mc=1.21.4" });
     await box.waitForSelector('.mc-crow[data-rk="mr:create"] .mc-ftag-warn');
     t.eq(await text(box, ".mc-cnote"), "1 项无可用版本，导出时将跳过", "工具箱是导出，不说安装");
+    for (const [what, list, want] of [
+      ["两样都有", [item("create", "Create", "mod"), item("jei", "JEI", "mod")], "1 项无可用版本、1 项前置未找到，导出时将跳过"],
+      ["只缺前置", [item("jei", "JEI", "mod")], "1 项前置未找到，导出时将跳过"],
+    ]) {
+      await t.state({ modCart: { insts: { "<toolbox>": list } } });
+      await box.evaluate(() => window.MC.cart.reload());
+      await t.until(async () => (await text(box, ".mc-cnote")) === want, async () => `${what}：应写「${want}」，现在是「${await text(box, ".mc-cnote")}」`);
+    }
   },
 
   "从电脑一次拖进很多个、清单满了：剩下的不再上传，只出一条说明（#45）": async t => {

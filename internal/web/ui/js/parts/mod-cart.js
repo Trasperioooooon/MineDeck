@@ -874,13 +874,10 @@ export function createModCart(opts = {}) {
       noteEl.classList.add("is-warn");
       noteEl.innerHTML = `${icon("warn")}<span>存在 ${conflicts} 处冲突，安装前请确认</span>`;
     } else if (unavailable > 0 || missing > 0) {
-      const parts = [];
-      if (unavailable) {
-        parts.push(mode === "toolbox"
-          ? `${unavailable} 项无可用版本，导出时将跳过`
-          : `可安装 ${totalCount - unavailable} 项，${unavailable} 项无可用版本`);
-      }
-      if (missing) parts.push(`${missing} 项前置未找到，安装时将跳过`);
+      const lost = `${unavailable} 项无可用版本`, lack = `${missing} 项前置未找到`;
+      const parts = mode === "toolbox" // 工具箱只导出，没有安装这一步
+        ? [[unavailable && lost, missing && lack].filter(Boolean).join("、") + "，导出时将跳过"]
+        : [unavailable && `可安装 ${totalCount - unavailable} 项，${lost}`, missing && `${lack}，安装时将跳过`].filter(Boolean);
       noteEl.classList.add("is-warn");
       noteEl.innerHTML = `${icon("warn")}<span>${parts.join("；")}</span>`;
     } else if (clientNeed > 0) {
