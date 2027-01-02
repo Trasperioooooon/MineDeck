@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"minedeck/internal/ai"
+	"minedeck/internal/mcsrc"
 	"minedeck/internal/ops"
 )
 
@@ -282,7 +283,8 @@ func (f *fixture) lastArgs(name string) string {
 
 func (f *fixture) register() {
 	inst := ops.Object(map[string]*ops.Schema{"inst": ops.String("实例名称")}, "inst")
-	f.reg.Register(GuideOp(func(name string) bool { return name == "生存服" }))
+	cores := map[string]mcsrc.Core{"生存服": mcsrc.CorePaper, "原版服": mcsrc.CoreVanilla}
+	f.reg.Register(GuideOp(func(name string) (mcsrc.Core, bool) { core, ok := cores[name]; return core, ok }))
 	ok := func(v any) func(context.Context, ops.Caller, ops.Args) (any, error) {
 		return func(context.Context, ops.Caller, ops.Args) (any, error) { return v, nil }
 	}

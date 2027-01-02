@@ -7,6 +7,7 @@ import { appInfo, servers } from "../../core/data.js";
 import { esc, h, language, msgText, tr, viewW, zoomK } from "../../core/dom.js";
 import { env } from "../../core/env.js";
 import { ms, reduced } from "../../core/motion.js";
+import { instPages } from "../../core/page-access.js";
 import * as router from "../../core/router.js";
 import { busyWhile } from "../../kit/busy.js";
 import { confirm } from "../../kit/confirm.js";
@@ -47,45 +48,39 @@ import { mountConsole } from "./console.js";
 export const packs = ["home", "detail", "install", "network", "create"];
 export const styles = ["pages/inst.css", ...caseStyles, ...voiceStyles];
 
-const COMPANION_CORES = new Set(["forge", "neoforge"]);
-const MUSIC_CORES = new Set(["forge", "neoforge", "mohist"]);
-
-/** 根据核心与类型计算左侧可用标签及子页列表（detail.html tabsOf）。 */
+/** 这台服务器左侧的标签及子页（detail.html tabsOf）。有哪些页由 core/page-access.js 定，这里只管名称、图标和次序。 */
 export function tabsOf(inst) {
-  const proxy = inst.kind === "proxy";
   const core = inst.core || "";
   const plug = PLUGIN_CORES.has(core);
   const hybrid = HYBRID_CORES.has(core);
-  const list = [{ id: "console", label: tr("detail.nav.console", "控制台"), ic: "console" }];
-  if (!proxy) list.push({ id: "players", label: tr("detail.nav.players", "玩家"), ic: "player" });
-  list.push({ id: "net", label: tr("detail.nav.network", "联机"), ic: "globe" });
-  if (!proxy) {
-    list.push({ id: "world", label: tr("detail.nav.worlds", "世界与备份"), ic: "map", subs: [["backups", tr("detail.nav.backups", "备份")], ["map", tr("detail.nav.map", "换地图")]] });
-  }
-  if (core !== "vanilla") {
-    list.push({
+  const pages = new Set(instPages(inst));
+  return [
+    { id: "console", label: tr("detail.nav.console", "控制台"), ic: "console" },
+    { id: "players", label: tr("detail.nav.players", "玩家"), ic: "player" },
+    { id: "net", label: tr("detail.nav.network", "联机"), ic: "globe" },
+    { id: "world", label: tr("detail.nav.worlds", "世界与备份"), ic: "map", subs: [["backups", tr("detail.nav.backups", "备份")], ["map", tr("detail.nav.map", "换地图")]] },
+    {
       id: "addons",
       label: hybrid ? tr("detail.nav.hybrid", "插件和模组") : plug ? tr("card.plugins", "插件") : tr("card.mods", "模组"),
       ic: plug ? "plug" : "package",
-    });
-  }
-  list.push({ id: "tasks", label: tr("detail.nav.schedules", "定时任务"), ic: "clock" });
-  list.push({ id: "files", label: tr("detail.nav.files", "文件"), ic: "folder" });
-  list.push({
-    id: "settings",
-    label: tr("detail.nav.settings", "设置"),
-    ic: "gear",
-    subs: proxy
-      ? [["jvm", tr("detail.nav.jvm", "启动与内存")], ["proxy", tr("detail.nav.proxy", "代理配置")]]
-      : [["common", tr("detail.nav.common", "常用")], ["jvm", tr("detail.nav.jvm", "启动与内存")], ["raw", tr("detail.nav.raw", "全部配置")]],
-  });
-  const ext = [];
-  if (!proxy) ext.push(["gameai", tr("detail.nav.gameAi", "游戏内 AI")]);
-  if (COMPANION_CORES.has(core)) ext.push(["companion", tr("detail.nav.companion", "AI 伙伴")]);
-  // 旧后端没有采集能力字段，沿用原先的入口范围。
-  if (MUSIC_CORES.has(core) && !env.isLinux && (appInfo.value?.musicCapture ?? !env.isMac)) ext.push(["music", tr("detail.nav.music", "音乐共享")]);
-  if (ext.length) list.push({ id: "ext", label: tr("detail.nav.extensions", "扩展"), ic: "sparkle", subs: ext });
-  return list;
+    },
+    { id: "tasks", label: tr("detail.nav.schedules", "定时任务"), ic: "clock" },
+    { id: "files", label: tr("detail.nav.files", "文件"), ic: "folder" },
+    {
+      id: "settings",
+      label: tr("detail.nav.settings", "设置"),
+      ic: "gear",
+      subs: [["common", tr("detail.nav.common", "常用")], ["jvm", tr("detail.nav.jvm", "启动与内存")], ["proxy", tr("detail.nav.proxy", "代理配置")], ["raw", tr("detail.nav.raw", "全部配置")]],
+    },
+    {
+      id: "ext",
+      label: tr("detail.nav.extensions", "扩展"),
+      ic: "sparkle",
+      subs: [["gameai", tr("detail.nav.gameAi", "游戏内 AI")], ["companion", tr("detail.nav.companion", "AI 伙伴")], ["music", tr("detail.nav.music", "音乐共享")]],
+    },
+  ]
+    .map(t => (t.subs ? { ...t, subs: t.subs.filter(([sub]) => pages.has(`${t.id}/${sub}`)) } : t))
+    .filter(t => (t.subs ? t.subs.length > 0 : pages.has(t.id)));
 }
 
 function resolveTab(tabs, reqTab, reqSub) {

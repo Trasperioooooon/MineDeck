@@ -30,12 +30,15 @@ import (
 // troubleshootOps 排错用的读操作（设计文档 §5.2、§5.3）：控制台、日志文件、崩溃报告、本地规则排错。
 func (c *cat) troubleshootOps() {
 	c.reg.Register(assistant.DiagnosticPackOp(c.reg, NewRedactor(c.Token, c.AI)))
-	c.reg.Register(assistant.GuideOp(func(name string) bool {
+	c.reg.Register(assistant.GuideOp(func(name string) (mcsrc.Core, bool) {
 		if c.Mgr == nil {
-			return false
+			return "", false
 		}
-		_, err := c.Mgr.Get(name)
-		return err == nil
+		i, err := c.Mgr.Get(name)
+		if err != nil {
+			return "", false
+		}
+		return i.Core, true
 	}))
 	c.reg.Register(&ops.Op{
 		Name: "instance.console.tail", Title: "查看控制台输出", Level: ops.Read,

@@ -1,0 +1,18 @@
+{
+  "note": "各核心的服务器没有哪些页面（写成 AI 引导的目标编号），按 Windows、能采集声音的情形列。internal/assistant/guide_access_test.go 和 tools/ui-dev/tests/assistant-guide-pages.test.js 都照它核对：前者管后端接不接受引导，后者管界面有没有这一页、引导卡给不给「前往」。",
+  "missing": {
+    "vanilla": ["instance.addons", "instance.settings.proxy", "instance.ext.companion", "instance.ext.music"],
+    "paper": ["instance.settings.proxy", "instance.ext.companion", "instance.ext.music"],
+    "purpur": ["instance.settings.proxy", "instance.ext.companion", "instance.ext.music"],
+    "leaves": ["instance.settings.proxy", "instance.ext.companion", "instance.ext.music"],
+    "folia": ["instance.settings.proxy", "instance.ext.companion", "instance.ext.music"],
+    "fabric": ["instance.settings.proxy", "instance.ext.companion", "instance.ext.music"],
+    "banner": ["instance.settings.proxy", "instance.ext.companion", "instance.ext.music"],
+    "other": ["instance.settings.proxy", "instance.ext.companion", "instance.ext.music"],
+    "mohist": ["instance.settings.proxy", "instance.ext.companion"],
+    "forge": ["instance.settings.proxy"],
+    "neoforge": ["instance.settings.proxy"],
+    "velocity": ["instance.players", "instance.world.backups", "instance.world.map", "instance.settings.common", "instance.settings.raw", "instance.ext.gameai", "instance.ext.companion", "instance.ext.music"],
+    "waterfall": ["instance.players", "instance.world.backups", "instance.world.map", "instance.settings.common", "instance.settings.raw", "instance.ext.gameai", "instance.ext.companion", "instance.ext.music"]
+  }
+}

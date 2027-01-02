@@ -3,7 +3,9 @@
 // 第二稿的变化：每条回答下面的用量行删掉（用量收进顶栏圆环）；等确认的提案不在对话里画卡片、
 // 进底部确认框（dock.js）；连续的已完成 R 级查询合成一行「已查看 N 项」；S/W/D 各占一行写结局。
 
+import { appInfo, servers } from "../../core/data.js";
 import { h } from "../../core/dom.js";
+import { guideBlocked } from "../../core/page-access.js";
 import { createCopyButton, copyText } from "../../kit/copy.js";
 import { icon } from "../../lib/icons.js";
 import { parts as mdParts } from "../../lib/md.js";
@@ -430,6 +432,31 @@ function renderGuideCard(t, sessionId, onDecideGuide) {
     return card;
   }
   const href = guideHref(g);
+  // 目标页可能在这个客户端、这台服务器上没有：显示时和点击时各判断一次。卡片会留很久，服务器、核心和权限都可能变过。
+  // 页面自己遇到没有的标签会转到别处，所以不能先跳过去再说
+  const why = h("div", { class: "as-out", role: "status", hidden: true });
+  let passed = false; // 核对过，放行接着的这一次点击
+  const link = href ? h("a", {
+    class: "k-btn", href, text: "前往",
+    onclick: async e => {
+      if (passed || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; // 核对过的照普通链接走；另开一页的，由浏览器处理
+      e.preventDefault();
+      e.stopPropagation(); // 抽屉一见链接被点就可能收起（shell/assistant.js），打不开时原因要留在眼前
+      await recheck();
+      if (!card.isConnected || link.hidden) return;
+      passed = true;
+      link.click();
+      passed = false;
+    },
+  }) : null;
+  const check = () => {
+    const text = href ? guideBlocked(g.target, g.inst) : "";
+    why.textContent = text;
+    why.hidden = !text;
+    if (link) link.hidden = done.hidden = !!text;
+    return !text;
+  };
+  const recheck = () => Promise.allSettled([appInfo.refresh(), servers.refresh()]).then(check);
   const skip = h("button", { type: "button", class: "k-btn k-btn-ghost", text: "跳过" });
   const done = h("button", { type: "button", class: "k-btn k-btn-pri", text: "已完成" });
   const decide = async decision => {
@@ -443,9 +470,11 @@ function renderGuideCard(t, sessionId, onDecideGuide) {
   };
   skip.onclick = () => decide("skip");
   done.onclick = () => decide("done");
-  card.appendChild(h("div", { class: "as-cf" },
-    h("div", { class: "as-acts as-rf" }, skip, href ? h("a", { class: "k-btn", href, text: "前往" }) : null, href ? done : null),
+  card.append(why, h("div", { class: "as-cf" },
+    h("div", { class: "as-acts as-rf" }, skip, link, href ? done : null),
   ));
+  // 共用数据可能还没跟上（没取过，或者服务器刚建好）：取一次新的再定
+  if (!check() || (g.inst && !servers.value)) recheck();
   return card;
 }
 
