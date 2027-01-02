@@ -12,6 +12,7 @@ import { platformTunnelBlock } from "../../parts/platform-tunnel.js";
 import { platIn, providers, proxyKey } from "./tunnels-platform.js";
 
 const pending = new Map();
+const platformWrites = new Map();
 const listeners = new Set();
 const changes = {
   subscribe(fn) {
@@ -28,6 +29,7 @@ const path = t => "/api/tunnels/" + encodeURIComponent(t.id);
 const kind = t => t.purpose === "voice" ? "voice" : "game";
 const label = t => kind(t) === "voice" ? "语音" : "游戏";
 const busyBind = "正在绑定另一条隧道，请稍候";
+const changedDelete = "隧道或账户状态已变更，本次未删除，请刷新后查看";
 
 function occupy(group, job) {
   if (group.some(t => pending.has(key(t)))) return null;
@@ -39,6 +41,28 @@ function occupy(group, job) {
     }
     publish();
   };
+}
+
+// 确认时就占用整组隧道，平台写入按确认顺序执行。队列和占用都不随页面卸载。
+function submit(group, job, remote, work) {
+  const release = occupy(group, job);
+  if (!release) return;
+  const p = group[0].provider;
+  const previous = remote && platformWrites.get(p);
+  const run = async () => {
+    try {
+      await work(!!previous);
+    } finally {
+      release();
+    }
+  };
+  if (!remote) return run();
+  // 上一组失败只中止那一组，下一组仍然执行。
+  const done = (previous || Promise.resolve()).then(run, run);
+  platformWrites.set(p, done);
+  return done.finally(() => {
+    if (platformWrites.get(p) === done) platformWrites.delete(p);
+  });
 }
 
 async function undoBinding(t, imported) {
@@ -67,9 +91,21 @@ async function undoBinding(t, imported) {
 
 const keyOfTarget = t => `${proxyKey(t)}:${kind(t)}`;
 
-async function bind(t, server) {
-  const release = occupy([t], { action: "bind", server: server.name, kind: kind(t) });
-  if (!release) return;
+function targetReason(t, server, tunnels, port) {
+  if (!server) return "服务器不存在";
+  if (tunnels.some(x => x.boundInstance === server.name && kind(x) === kind(t))) {
+    return `该服务器已绑定${label(t)}隧道（每台服务器最多绑定游戏、语音隧道各一条）`;
+  }
+  for (const [id, job] of pending) {
+    if (id !== key(t) && job.server === server.name && job.kind === kind(t)) return busyBind;
+  }
+  if (kind(t) === "game" && port && server.port && Number(port) !== Number(server.port)) {
+    return `服务器端口为 ${server.port}，与隧道的本地端口 ${port} 不一致；请先在平台将本地端口改为 ${server.port}`;
+  }
+  return "";
+}
+
+async function bind(t, server, waited) {
   try {
     const boundInstance = server.name;
     let local;
@@ -78,6 +114,12 @@ async function bind(t, server) {
       await api.put(path(t), fields);
       local = { ...t, ...fields };
     } else {
+      // 平台编号、账户和端口由导入接口再核对。排队期间服务器也可能已改端口或绑定了别的隧道。
+      if (waited) {
+        const [servers, tunnels] = await Promise.all([api.get("/api/instances"), api.get("/api/tunnels")]);
+        const why = targetReason(t, (servers || []).find(s => s.name === boundInstance), tunnels || [], t.localPort);
+        if (why) throw new Error(why);
+      }
       const res = await api.post(`/api/accounts/${t.provider}/tunnels/import`, {
         account: t.account, proxyId: t.proxyId, purpose: kind(t), boundInstance,
         localPort: kind(t) === "voice" ? 0 : Number(server.port) || 0,
@@ -94,17 +136,42 @@ async function bind(t, server) {
   } catch (e) {
     toastErr("绑定隧道失败", e);
     publish({ t, error: e });
-  } finally {
-    release();
   }
 }
 
-async function remove(plan) {
-  const release = occupy(plan.map(x => x.t), { action: "del" });
-  if (!release) return;
-  try {
-    for (const { t, url, remote } of plan) {
+function groupFor(t, tunnels) {
+  if (!t) return [];
+  if (!t.id || !t.boundInstance || kind(t) === "voice") return [t];
+  const voice = tunnels.find(x => x.provider === t.provider && x.boundInstance === t.boundInstance && kind(x) === "voice");
+  return voice ? [voice, t] : [t];
+}
+
+function sameGroup(group, latest) {
+  return latest.length === group.length && latest.every((x, i) => x.id === group[i].id &&
+    x.boundInstance === group[i].boundInstance && keyOfTarget(x) === keyOfTarget(group[i]));
+}
+
+// 连平台一起删的接口只收本机编号。轮到这一组时，不能把换过的账户或改绑的隧道当作确认时的目标。
+async function checkDeleteGroup(group) {
+  const t = group[group.length - 1];
+  const [tunnels, list] = await Promise.all([
+    api.get("/api/tunnels"),
+    t.account ? api.get(`/api/accounts/${t.provider}/tunnels?refresh=1`) : null,
+  ]);
+  const latest = groupFor((tunnels || []).find(x => x.id === t.id), tunnels);
+  if (!sameGroup(group, latest) || (t.account && list?.account !== t.account)) throw new Error(changedDelete);
+  if (latest.some(x => x.running || x.starting)) throw new Error("请先停止隧道，再删除");
+}
+
+function remove(plan) {
+  const group = plan.map(x => x.t);
+  const onPlatform = plan.some(x => x.remote);
+  return submit(group, { action: "del" }, onPlatform, async waited => {
+    for (const [i, { t, url, remote }] of plan.entries()) {
       try {
+        // 只删平台的请求自带确认时的账户标记，后端会重新核对本机引用和账户。
+        if (waited && t.id && i === 0) await checkDeleteGroup(group);
+        if (i > 0 && remote) await checkDeleteGroup([t]);
         await api.del(url);
       } catch (e) {
         toastErr("删除隧道失败", e);
@@ -114,9 +181,7 @@ async function remove(plan) {
       // 每一步确认后立即收起该行。下一条失败时，前面的结果仍然有效。
       publish({ t, local: null, removed: remote });
     }
-  } finally {
-    release();
-  }
+  });
 }
 
 export function createTunnelActions(ctx, st, platform, onChange) {
@@ -130,15 +195,9 @@ export function createTunnelActions(ctx, st, platform, onChange) {
     return row;
   }
 
-  function groupFor(t) {
-    if (!t.id || !t.boundInstance || kind(t) === "voice") return [t];
-    const voice = st.tuns.find(x => x.provider === t.provider && x.boundInstance === t.boundInstance && kind(x) === "voice");
-    return voice ? [voice, t] : [t];
-  }
-
   const running = t => t.running || t.starting || st.runPending.has(t.id);
   function deleteReason(t) {
-    const group = groupFor(t);
+    const group = groupFor(t, st.tuns);
     if (group.some(running)) return "请先停止隧道，再删除";
     if (group.length > 1 && pending.get(key(group[0]))?.action === "del") return "正在删除关联的语音隧道，请稍候";
     if (group.some(x => pending.has(key(x)))) return "正在处理该隧道，请稍候";
@@ -155,20 +214,7 @@ export function createTunnelActions(ctx, st, platform, onChange) {
   }
 
   function serverReason(t, server) {
-    const reason = bindReason(t);
-    if (reason) return reason;
-    if (!server) return "服务器不存在";
-    if (st.tuns.some(x => x.boundInstance === server.name && kind(x) === kind(t))) {
-      return `该服务器已绑定${label(t)}隧道（每台服务器最多绑定游戏、语音隧道各一条）`;
-    }
-    for (const job of pending.values()) {
-      if (job.server === server.name && job.kind === kind(t)) return busyBind;
-    }
-    const port = platform.lookup(t)?.localPort;
-    if (kind(t) === "game" && port && server.port && Number(port) !== Number(server.port)) {
-      return `服务器端口为 ${server.port}，与隧道的本地端口 ${port} 不一致；请先在平台将本地端口改为 ${server.port}`;
-    }
-    return "";
+    return bindReason(t) || targetReason(t, server, st.tuns, platform.lookup(t)?.localPort);
   }
 
   function openBind(t, anchor) {
@@ -183,8 +229,11 @@ export function createTunnelActions(ctx, st, platform, onChange) {
       onSelect: () => {
         const item = current(t), target = server(name);
         const why = serverReason(item, target);
-        if (why) showTip(anchor, why);
-        else bind(item, target);
+        if (why) return showTip(anchor, why);
+        // 后续刷新不能替换确认时的账户标记、平台编号和目标端口。
+        const selected = { ...item }, destination = { name, port: target.port };
+        const job = { action: "bind", server: name, kind: kind(selected) };
+        submit([selected], job, !selected.id, waited => bind(selected, destination, waited));
       },
     }));
     if (!items.length) items.push({ label: "暂无服务器", disabled: true });
@@ -209,10 +258,10 @@ export function createTunnelActions(ctx, st, platform, onChange) {
       if (choice !== "ok") return;
       // 确认框打开后账户可能已换过，始终带列出这一行时的标记。
       const url = `/api/accounts/${p}/tunnels/${encodeURIComponent(t.proxyId)}?account=${encodeURIComponent(t.account)}`;
-      return remove([{ t, url, remote: true }]);
+      return remove([{ t: { ...t }, url, remote: true }]);
     }
 
-    const group = groupFor(t);
+    const group = groupFor(t, st.tuns);
     const voice = group.length > 1 ? group[0] : null;
     const account = platform.by[p]?.account;
     let sw = null;
@@ -236,11 +285,9 @@ export function createTunnelActions(ctx, st, platform, onChange) {
       okText: "删除隧道", danger: true, icon: "trash",
     }));
     if (choice !== "ok") return;
-    const now = current(t), latest = now ? groupFor(now) : [];
-    if (latest.length !== group.length || latest.some((x, i) => x.id !== group[i].id ||
-        x.boundInstance !== group[i].boundInstance || keyOfTarget(x) !== keyOfTarget(group[i])) ||
-        (sw?.checked && account && account !== platform.by[p]?.account)) {
-      toastErr("删除隧道失败", "隧道或账户状态已变更，本次未删除，请刷新后查看");
+    const now = current(t), latest = groupFor(now, st.tuns);
+    if (!sameGroup(group, latest) || (sw?.checked && account && account !== platform.by[p]?.account)) {
+      toastErr("删除隧道失败", changedDelete);
       return;
     }
     const why = deleteReason(now);
@@ -251,7 +298,7 @@ export function createTunnelActions(ctx, st, platform, onChange) {
     const both = sw?.checked && platform.connected(p) && !platform.missing(now);
     return remove(latest.map((x, i) => {
       const remote = both && !missing[i] && !platform.missing(x);
-      // 本机删除接口使用本机编号。保留发出时的标记，仅用于核对返回时正在显示的列表。
+      // 固定确认时的账户标记，排队期间切换账户也不能替换。
       return { t: { ...x, account: platform.by[p]?.account }, url: path(x) + (remote ? "/with-platform" : ""), remote };
     }));
   }

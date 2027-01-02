@@ -44,26 +44,27 @@ const clickOnArrival = (page, first, url, then, read = "") => page.evaluate(([a,
   look();
 }), [first, url, then, read]);
 
-// 删除平台隧道的时候正在刷新概览，删完又取一次：两次重叠，按 order 的先后回来，最后写的都该是删完以后的条数
+// 删除平台隧道的时候正在刷新概览，删完又取一次：两次重叠，按 order 的先后回来，最后写的都该是删完以后的那一份。
+// 条数以平台隧道列表为准，看不出用的是哪一份概览，所以用剩余流量来区分
 const overviewRace = order => async t => {
   await t.state(CONNECTED);
   await t.state({ tunnel: { id: "t1", proxyId: "203117", boundInstance: "", running: false, autoStart: false } });
   const hold = holdOf(/\/openfrp\/overview\?refresh=1/);
   const page = await t.open("#/settings/tunnels", { host: true, setup: hold.setup });
-  const used = async () => (await page.textContent('[data-acc="openfrp"]')).match(/已用\s*(\d+)/)?.[1];
-  await t.until(used, "概览先画出来");
+  const left = async () => (await page.textContent('[data-acc="openfrp"]')).match(/剩余\s*([\d.]+)/)?.[1];
+  await t.until(left, "概览先画出来");
   await page.click('[aria-label="刷新 OpenFrp 账户和隧道"]');
   await t.until(() => hold.held.length === 1, "在刷新概览");
   await page.click('.stn-row[data-t="t1"] [data-a="del"]');
   await page.click('#dialogs [data-key="ok"]');
   await t.until(() => hold.held.length === 2, "删完又取一次概览");
-  for (const k of order) { await hold.held[k].go(d => { d.tunnelsOnPlatform = k ? 3 : 4; }); await page.waitForTimeout(700); } // 删之前 4 条，删完 3 条
-  t.eq(await used(), "3", "写的是删完以后的条数");
+  for (const k of order) { await hold.held[k].go(d => { d.trafficLeftMiB = (k ? 3 : 4) * 1024; }); await page.waitForTimeout(700); } // 删之前剩 4 GiB，删完剩 3 GiB
+  t.eq(Number(await left()), 3, "写的是删完以后的概览");
 };
 
 module.exports = {
-  "删除平台隧道时正在刷新概览：删之前取的先回来，最后写的是删完以后的条数": overviewRace([0, 1]),
-  "删除平台隧道时正在刷新概览：删之前取的后回来，不盖掉删完以后的条数": overviewRace([1, 0]),
+  "删除平台隧道时正在刷新概览：删之前取的先回来，最后写的是删完以后的": overviewRace([0, 1]),
+  "删除平台隧道时正在刷新概览：删之前取的后回来，不盖掉删完以后的": overviewRace([1, 0]),
 
   "音乐共享：刷新时原来选中的程序已经关掉，画面还亮着它就点「开始广播」，播的不会是别的程序": async t => {
     await t.state({ inst: { name: PACK, status: "running" }, music: { reset: true, inst: { [PACK]: { bridge: "main" } } } });

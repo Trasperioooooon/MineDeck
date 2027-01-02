@@ -926,7 +926,7 @@ html[data-narrow] .stn-row[data-o] .stn-ra { flex: 1 1 0; }
 html[data-narrow] .stn-row[data-o] .stn-rx { flex: none; }
 html[data-narrow] .stn-row[data-o] .stn-op { font-size: var(--fs-small); }
 html[data-narrow] .stn-row[data-o] [data-a="bind"] { padding-inline: var(--sp-8); }
-html[data-narrow] .stn-ge { padding-inline: var(--sp-2); gap: var(--sp-4); }
+html[data-narrow] .stn-ge { gap: var(--sp-4); }
 /* 就地改名的名字键只有一行字高：把框本身撑到 30 见方，再用负的外边距收回来，画面不动。它自己要裁字，用 ::before 往外撑的会被一起裁掉，点不到 */
 html[data-narrow] .stn-rn[data-a="ren"] { min-width: 30px; padding: var(--sp-6) var(--sp-8); margin: calc(0px - var(--sp-6)) calc(0px - var(--sp-8)); }
 html[data-narrow] .stn-tl.is-lg > .stn-th,

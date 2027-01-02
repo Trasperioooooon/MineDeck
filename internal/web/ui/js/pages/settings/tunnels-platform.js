@@ -93,13 +93,17 @@ export function createPlatforms(ctx, st, { paintCard, paintTunnels, scheduleAuth
     }));
   }
 
-  // 状态接口可能也会失败。先撤下已失效的账户及其列表，状态读不出来时在列表中保留重试入口。
-  function recoverAccount(p, expired, reportStatus) {
-    reset(p);
-    if (expired) st.accounts[p] = { state: "none", reason: "expired" };
-    else st.ov[p].loading = true;
-    paintCard(p);
-    paintTunnels(false);
+  function recoverAccount(p, { expired, changed, reportStatus }) {
+    // 409 也可能是隧道已在本机使用。先作废在途的读，只有凭据失效或标记不同才撤下原账户数据。
+    if (expired || changed) {
+      reset(p);
+      if (expired) st.accounts[p] = { state: "none", reason: "expired" };
+      else st.ov[p].loading = true;
+      paintCard(p);
+      paintTunnels(false);
+    } else {
+      by[p].read++;
+    }
     return loadAccounts([p], { refresh: true, recover: true, reportStatus });
   }
 
@@ -128,7 +132,7 @@ export function createPlatforms(ctx, st, { paintCard, paintTunnels, scheduleAuth
         data = await ctx.api.get(url(part));
       } catch (e) {
         if (!current() || isLeft(e)) return e;
-        if (e.status === 409 && retry) return recoverAccount(p, e.fields?.reason === "expired", reportStatus);
+        if (e.status === 409 && retry) return recoverAccount(p, { expired: e.fields?.reason === "expired", reportStatus });
         if (e.status === 409 && e.fields?.reason === "expired") {
           reset(p);
           st.accounts[p] = { state: "none", reason: "expired" };
@@ -153,7 +157,7 @@ export function createPlatforms(ctx, st, { paintCard, paintTunnels, scheduleAuth
       if (!current()) return;
       // 同一轮的两次请求也可能横跨一次换号，不能把两个账户拼在一起。
       if (mark && data.account && mark !== data.account) {
-        if (retry) return recoverAccount(p, false, reportStatus);
+        if (retry) return recoverAccount(p, { changed: true, reportStatus });
         slot.read++;
         slot.slow = false;
         slot.error = "读取期间账户已断开连接或更换，请重试";
@@ -185,7 +189,8 @@ export function createPlatforms(ctx, st, { paintCard, paintTunnels, scheduleAuth
           slot.missing = new Set(data.missing || []);
           if (st.ov[p].data) st.ov[p].data.tunnelsOnPlatform = slot.rows.length;
         } else {
-          if (data.tunnelsOnPlatform == null && slot.rows) data.tunnelsOnPlatform = slot.rows.length;
+          // 概览使用的缓存时间较长，不能覆盖同一账户已经取到的列表条数。
+          if (slot.rows) data.tunnelsOnPlatform = slot.rows.length;
           st.ov[p] = { loading: false, data, err: "" };
         }
       }
@@ -223,7 +228,10 @@ export function createPlatforms(ctx, st, { paintCard, paintTunnels, scheduleAuth
   function failed(t, e) {
     const p = t.provider;
     if (!connected(p)) return;
-    if (e.status === 409) return recoverAccount(p, e.fields?.reason === "expired" && (!t.account || by[p].account === t.account));
+    if (e.status === 409) {
+      const expired = e.fields?.reason === "expired" && (!t.account || by[p].account === t.account);
+      return recoverAccount(p, { expired });
+    }
     return pull(p, true);
   }
 

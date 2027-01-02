@@ -672,4 +672,69 @@ module.exports = {
       await same(t, page, want, `${what}：重新取到的也一样`);
     }
   },
+
+  "概览里的条数和列表对不上（两样的缓存时限不同）：卡片上的「已用」以列表为准，谁先回来都一样": async t => {
+    for (const late of ["tunnels", "overview"]) {
+      await t.state({ accounts: both([plat("203150", "one", 25567), plat("203151", "two", 25567)]), tunnels: [] });
+      const hold = t.hold();
+      const page = await t.open("#/settings/tunnels", { setup: async ctx => {
+        await ctx.route("**/api/accounts/openfrp/overview*", async r => { // 后端给概览算条数用的是早一点的列表
+          const res = await r.fetch(), body = await res.json();
+          body.data.tunnelsOnPlatform = 1;
+          if (late === "overview") await hold.wait;
+          await r.fulfill({ response: res, json: body }).catch(() => {});
+        });
+        if (late === "tunnels") await ctx.route("**/api/accounts/openfrp/tunnels*", async r => { await hold.wait; await r.continue().catch(() => {}); });
+      } });
+      if (late === "tunnels") await t.until(async () => (await used(page)) === "已用 1 / 5 条", "列表没到以前照概览的写");
+      else await same(t, page, ["one", "two"], "列表先到");
+      hold.open();
+      await same(t, page, ["one", "two"], `${late} 晚到：列表`);
+      await t.until(async () => (await used(page)) === "已用 2 / 5 条", async () => `${late} 晚到：以列表为准，是 ${await used(page)}`);
+    }
+  },
+
+  "同一家平台上接着删下一条：排着队删，不报「正在处理另一条」；另一家不用等": async t => {
+    await t.state({ accounts: both([plat("203150", "one", 25567), plat("203151", "two", 25567), plat("203152", "three", 25567)], [plat("700001", "nf", 25577)]), tunnels: [local("a", "203152")] });
+    const hold = t.hold();
+    const page = await t.open("#/settings/tunnels", { setup: ctx => ctx.route("**/api/accounts/openfrp/tunnels/203150*", async r => { await hold.wait; await r.continue(); }) });
+    const sent = [];
+    page.on("request", r => { if (r.method() === "DELETE") sent.push(new URL(r.url()).pathname.replace("/api/", "")); });
+    const del = async sel => { await page.click(`${sel} [data-a="del"]`); await ok(page); await noDialog(page); };
+    await del(O("openfrp:203150"));
+    await t.until(() => sent.length === 1, "第一条发出去了");
+    await del(O("openfrp:203151"));
+    await del(L("a")); // 连平台一起删的也要排
+    await page.waitForTimeout(200);
+    t.eq(sent, ["accounts/openfrp/tunnels/203150"], "前一条没回来，后面的先不发");
+    t.eq([await page.locator(`${O("openfrp:203151")} [data-a="del"][aria-busy="true"]`).count(), await page.locator(`${L("a")} [data-a="del"][aria-busy="true"]`).count()], [1, 1], "排着队的也转着");
+    await del(O("natfrp:700001"));
+    await t.until(() => sent.includes("accounts/natfrp/tunnels/700001"), "另一家不用等");
+    hold.open();
+    await t.until(async () => (await page.textContent(".stn-list")) === "暂无隧道", async () => "都删掉了：" + (await page.textContent(".stn-list")));
+    t.eq(sent.filter(x => x.includes("openfrp") || x.startsWith("tunnels/")), ["accounts/openfrp/tunnels/203150", "accounts/openfrp/tunnels/203151", "tunnels/a/with-platform"], "按确认的先后");
+    t.eq(await page.locator("#toasts .k-toast").count(), 0, "没有报错");
+    t.eq([t.mock.state.tunnels.length, t.mock.state.accounts.openfrp.tunnels.length, t.mock.state.accounts.natfrp.tunnels.length], [0, 0, 0], "平台上和本机都没有了");
+  },
+
+  "删除被拒、账户没有变：重新取的时候卡片和列表留着，不先清空": async t => {
+    t.allowStatus(409);
+    await t.state({ accounts: both([plat("203150", "one", 25567), plat("203151", "two", 25567)]), tunnels: [] });
+    const hold = t.hold();
+    let refused = false;
+    const page = await t.open("#/settings/tunnels", { setup: async ctx => {
+      await ctx.route("**/api/accounts/openfrp/tunnels/203150*", r => { refused = true; return r.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ ok: false, error: "这条隧道正在 MineDeck 中使用（「刚导入的」），请刷新后在「全部隧道」中删除" }) }); });
+      await ctx.route(/\/api\/accounts(\/openfrp\/(overview|tunnels))?(\?|$)/, async r => { if (refused) await hold.wait; await r.continue().catch(() => {}); });
+    } });
+    await same(t, page, ["one", "two"], "列出来");
+    await t.until(async () => (await used(page)) === "已用 2 / 5 条", "卡片也取到了");
+    await page.click(`${O("openfrp:203150")} [data-a="del"]`);
+    await ok(page);
+    await t.until(async () => (await page.textContent("#toasts")).includes("正在 MineDeck 中使用"), "说明原因");
+    await page.waitForTimeout(150);
+    t.eq([await names(page), await used(page)], [["one", "two"], "已用 2 / 5 条"], "还在重新取：原来的留着");
+    hold.open();
+    await page.waitForTimeout(250);
+    t.eq([await names(page), await used(page)], [["one", "two"], "已用 2 / 5 条"], "取回来以后");
+  },
 };

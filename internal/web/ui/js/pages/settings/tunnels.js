@@ -107,7 +107,7 @@ function formatNatFrpTraffic(tr) {
   return parts.length ? parts.join(" · ") : "—";
 }
 
-// B5-04 / #10：平台账户卡片的「已用 N / 上限 条」统一使用后端概览返回的 tunnelsOnPlatform
+// 平台列表读到后，tunnelsOnPlatform 按同一账户的列表条数更新。
 function formatTunnelUsage(ov) {
   if (!ov || typeof ov !== "object") return "—";
   const used = typeof ov.tunnelsOnPlatform === "number" ? ov.tunnelsOnPlatform : null;
