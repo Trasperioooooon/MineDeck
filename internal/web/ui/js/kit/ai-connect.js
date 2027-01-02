@@ -294,7 +294,7 @@ export function openAiConnect({ api, settings, id = "", step = "", onChange = nu
       onclick: () => { errDetail(errRaw); },
     });
     if (!saved) return h("div", { class: "aic-err", role: "alert" }, iconEl("warn"), msg, copy);
-    msg.append(h("span", { class: "aic-err-st", text: activeNow === profileId ? "配置已保存，使用中" : "配置已保存，尚未启用" }));
+    msg.append(h("span", { class: "aic-err-st", text: activeNow === profileId ? "配置已保存，仍在使用中" : "配置已保存，尚未启用" }));
     const retry = h("button", { type: "button", class: "k-btn k-btn-sm aic-err-retry", onclick: () => retryTest(saved) },
       iconEl("refresh"), "重试");
     return h("div", { class: "aic-err aic-err-saved", role: "alert" }, iconEl("warn"), msg,

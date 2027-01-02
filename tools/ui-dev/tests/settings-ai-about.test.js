@@ -1157,7 +1157,7 @@ module.exports = {
     await submitKey(t, page, "sk-deepseek-2");
     await page.click('.aic-dlg .aic-r-mono:has-text("slow-model")');
     await page.waitForSelector(".aic-err");
-    t.eq(await look(), failed("等待响应超时", "配置已保存，使用中", null), "改使用中的那一家");
+    t.eq(await look(), failed("等待响应超时", "配置已保存，仍在使用中", null), "改使用中的那一家");
     t.eq((await aiState(t)).active, "a", "说的和实际一致：还在用");
     await retrying("slow-model"); // 这一步平时没有返回键，重试途中给出来用来取消
     await cancelTest(page);
