@@ -410,14 +410,18 @@ module.exports = {
       "复制局域网联机地址 10.0.0.5:25566", "应尊重 amh_lan_ip 偏好");
   },
 
-  "隧道这次没连上：首页卡片和详情页页头不再给上次的公网地址、换成局域网地址；正在连的和连上的给公网地址": async t => {
+  "隧道连上以前和掉线以后：首页卡片和详情页页头给局域网地址，连上以后随轮询换成公网地址": async t => {
     const NAME = "生存服 · 朋友", PUB = "cn-sz-bgp-1.openfrp.top:23456", LAN = "192.168.1.23:25565";
     const FAIL = { id: "t1", running: true, online: false, lastError: "login to server failed: i/o timeout" }; // 没连上，frpc 还在重试
     const copy = `.hm-lc[data-inst="${NAME}"] .hm-act-copy`;
+    await t.state({ tunnel: { id: "t1", running: true, online: false, lastError: "" } });
     let page = await t.open("#/", { setup: ctx => ctx.clock.install() });
     await waitReady(page);
     const tip = () => page.getAttribute(copy, "data-tip");
-    t.eq(await tip(), `复制公网联机地址 ${PUB}`, "正在连、还没报错：地址是平台分好的，照旧给");
+    t.eq(await tip(), `复制局域网联机地址 ${LAN}`, "正在连、还没报错：平台分好的地址这时连不进来");
+    await t.state({ tunnel: { id: "t1", online: true } });
+    await nextHomePoll(page);
+    await t.until(async () => (await tip()) === `复制公网联机地址 ${PUB}`, "连上以后给公网地址", 6000);
     await t.state({ tunnel: FAIL });
     await nextHomePoll(page);
     await t.until(async () => (await tip()) === `复制局域网联机地址 ${LAN}`, async () => "没连上：首页卡片应换成局域网地址，现在是：" + await tip(), 6000);
@@ -435,16 +439,17 @@ module.exports = {
     await t.until(async () => (await head())[0] === PUB, "连上以后页头换回公网地址", 6000);
   },
 
-  "隧道停着：frpc 意外退出、带着报错的，首页卡片、详情页页头和联机页都不给上次的公网地址；正常停下的三处照旧给，正在连和连上的不变": async t => {
+  "公网地址只在隧道连上时给：停着、正在连、没连上时，首页卡片和详情页页头给局域网地址，联机页不显示也不能复制，设置页停着的注明「上次」": async t => {
     const NAME = "生存服 · 朋友", PUB = "cn-sz-bgp-1.openfrp.top:23456", LAN = "192.168.1.23:25565";
     const EXIT = "frpc 意外退出（退出码 1），检查凭据和隧道 ID，或者点「日志」看 frpc 的输出";
-    for (const [what, tunnel, pub, state] of [
-      ["意外退出", { running: false, lastError: EXIT }, false, "连接失败"],
-      ["没启动起来", { running: false, lastError: "启动失败：没有找到 frpc" }, false, "连接失败"],
-      ["正常停下", { running: false, lastError: "" }, true, "已停止"],
-      ["正在连", { running: true, online: false, lastError: "" }, true, "连接中"],
-      ["连上了", { running: true, online: true, lastError: "" }, true, "运行中"],
-      ["连着、记过本机没开的错", { running: true, online: true, lastError: "[mc] connect to local service [127.0.0.1:25565] error: refused" }, true, "运行中"],
+    // settings：设置页那一行的地址、「上次」标签和复制键
+    for (const [what, tunnel, pub, state, settings] of [
+      ["意外退出", { running: false, lastError: EXIT }, false, "连接失败", ["—", false, false]],
+      ["没启动起来", { running: false, lastError: "启动失败：没有找到 frpc" }, false, "连接失败", ["—", false, false]],
+      ["停着", { running: false, lastError: "" }, false, "已停止", [PUB, true, true]],
+      ["正在连", { running: true, online: false, lastError: "" }, false, "连接中", ["—", false, false]],
+      ["连上了", { running: true, online: true, lastError: "" }, true, "运行中", [PUB, false, true]],
+      ["连着、记过本机没开的错", { running: true, online: true, lastError: "[mc] connect to local service [127.0.0.1:25565] error: refused" }, true, "运行中", [PUB, false, true]],
     ]) {
       await t.state({ tunnel: { id: "t1", ...tunnel } });
       const home = await t.open("#/");
@@ -458,10 +463,16 @@ module.exports = {
         const card = document.querySelector(".nt-bound .nt-card"), bar = card.querySelector(".nt-err-bar");
         return [card.querySelector(".nt-addr-val").textContent, !!card.querySelector(".nt-copy-slot .k-btn-ico"), card.querySelector(".nt-st").textContent, bar.hidden ? "" : bar.querySelector(".nt-err-txt").textContent];
       }), [pub ? PUB : "启动后显示公网地址", pub, state, tunnel.lastError], `${what}：联机页的地址、复制键、状态和红条`);
+      const list = await t.open("#/settings/tunnels");
+      await list.waitForSelector('.stn-row[data-t="t1"] .stn-ra');
+      t.eq(await list.evaluate(() => {
+        const cell = document.querySelector('.stn-row[data-t="t1"] .stn-ra');
+        return [cell.querySelector(".stn-ad, .stn-na").textContent, !!cell.querySelector(".stn-tag"), !!cell.querySelector('[data-a="copy"]')];
+      }), settings, `${what}：设置页的地址、「上次」和复制键`);
     }
   },
 
-  "自建 frps 开始重连或失败时隐藏旧地址，正常停服仍保留上次的地址": async t => {
+  "自建 frps 停着、重连或失败时不给旧地址，连上以后才给公网地址": async t => {
     const name = "生存服 · 朋友", pub = "[2001:db8::1]:30001", lan = "192.168.1.23:25565";
     const tun = { id: "self", provider: "custom", boundInstance: name, purpose: "game", localPort: 25565,
       remotePort: 30001, running: false, online: false, autoStart: true, publicAddr: pub };
@@ -469,7 +480,9 @@ module.exports = {
     const page = await t.open("#/");
     await waitReady(page);
     const copy = page.locator(`.hm-lc[data-inst="${name}"] .hm-act-copy`);
-    t.eq(await copy.getAttribute("data-tip"), `复制公网联机地址 ${pub}`, "正常停止保留上次的公网地址");
+    t.eq(await copy.getAttribute("data-tip"), `复制局域网联机地址 ${lan}`, "停着时不复制上次的公网地址");
+    await t.state({ tunnel: { id: tun.id, running: true, online: true } });
+    await t.until(async () => (await copy.getAttribute("data-tip")) === `复制公网联机地址 ${pub}`, "连上以后复制公网地址", 6000);
     await t.state({ tunnel: { id: tun.id, running: true, online: false } });
     await t.until(async () => (await copy.getAttribute("data-tip")) === `复制局域网联机地址 ${lan}`, "重连期间不复制上次的公网地址", 6000);
     await t.state({ tunnel: { id: tun.id, running: false, lastError: "start error: port unavailable" } });
