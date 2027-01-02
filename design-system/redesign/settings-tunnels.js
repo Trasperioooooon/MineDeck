@@ -27,7 +27,8 @@
 //     下面一行一条，44 高、圆角 10，在栏里自己滚（细滚动条）。每行从左到右：
 //       两行字（上：服务器名和「游戏 / 语音」标签；没绑定的是隧道名和「没绑定服务器」；下：平台 · 节点 · 隧道名或隧道 ID）、
 //       公网地址（等宽，停着的标「上次」，带复制）、状态胶囊（运行中 / 连接中 / 已停止 / 连接失败 / 凭据解不开）、最右边：
-//       绑定了服务器的是一个「›」，整行点了跳到那台服务器的「联机」（detail.html?kind=…&tab=net），不加下面这几样。
+//       绑定了服务器的是日志（图标按钮，同下面那颗）和一个「›」，整行点了跳到那台服务器的「联机」（detail.html?kind=…&tab=net），不加下面别的几样。
+//         日志是作者 2027-01-01 定的（issue #281）：没连上的原因只看卡片上一句不够；联机页「···」里的「查看日志」也跳到这里、打开同一份。
 //       没绑定的（作者 11-29 定：这里要还能启动、看日志、改名）依次是：
 //         启动 / 停止（28 见方图标按钮）：状态胶囊跟着换，连接中 → 运行中（同联机页的 connectTun，1.5 秒）；old_server 每次都连不上
 //           （frpc 报 proxy name already in use），停在「连接失败」，悬停是报错原文，演示失败的样子。凭据解不开的灰着。
@@ -316,8 +317,9 @@
       : `<span class="stn-ad"${t.last && !t.on ? ` title="${esc(TIP.last)}"` : ""}>${esc(t.addr)}</span>` + (t.last && !t.on ? `<span class="stn-tag plain" title="${esc(TIP.last)}">上次</span>` : "")
         + `<button type="button" class="stn-ib" data-a="copy" data-copy="${esc(t.addr)}" title="复制" aria-label="复制 ${esc(t.addr)}"><i data-ic="copy"></i></button>`;
     const p = pillHTML([c, st, tip]);
-    const x = s ? `<i data-ic="chevronRight" class="stn-go"></i>`
-      : runIb(t) + `<button type="button" class="stn-ib" data-a="log" title="日志" aria-label="${esc(`查看隧道 ${t.name} 的日志`)}"><i data-ic="doc"></i></button>`
+    const lg = `<button type="button" class="stn-ib" data-a="log" title="日志" aria-label="${esc(`查看隧道 ${t.name} 的日志`)}"><i data-ic="doc"></i></button>`;
+    const x = s ? lg + `<i data-ic="chevronRight" class="stn-go"></i>`
+      : runIb(t) + lg
         + `<button type="button" class="stn-bb" data-a="bind" aria-haspopup="menu"${b ? ` aria-disabled="true" data-hold="${esc(TIP.busyBind)}" title="${esc(TIP.busyBind)}"` : ""}>绑定到…</button>`
         + `<button type="button" class="stn-ib" data-a="del" title="${esc(b ? TIP.busyDel : "删除")}"${b ? ` aria-disabled="true" data-hold="${esc(TIP.busyDel)}"` : ""} aria-label="${esc(`删除隧道 ${t.name}`)}"><i data-ic="trash"></i></button>`;
     return { m, a, p, x };

@@ -20,6 +20,8 @@ export const styles = ["parts/mod-cart.css"];
 
 const PAGE_SIZE = 20;
 const CAP = 100;
+// 核对前置的结果。后端的 unresolved 有两种：清单里挑了、所选核心和版本却没有文件的，放 unavailable；找不到的前置，放 unresolved
+const emptyDeps = () => ({ files: [], missing: [], optional: [], conflicts: [], unavailable: [], unresolved: [] });
 const sharedHitMeta = new Map(); // projectId -> { client_side, server_side, description, icon_url }
 
 const MOD_CATS = [
@@ -157,7 +159,7 @@ export function createModCart(opts = {}) {
     searchSeq: 0,
     depsSeq: 0,
     cart: { count: 0, total: 0, items: [], local: [], draftInst: "" },
-    deps: { files: [], missing: [], optional: [], conflicts: [], unresolved: [] },
+    deps: emptyDeps(),
     hitMeta: sharedHitMeta, // projectId -> { client_side, server_side, description, icon_url }
   };
 
@@ -227,12 +229,27 @@ export function createModCart(opts = {}) {
     if (typeof opts.onChange === "function") opts.onChange(getSummary());
   }
 
+  const pickedIds = () => new Set((st.cart.items || []).map(x => x.projectId));
+
+  // 清单里现有的项目中没有可用版本的：项目 ID → 后端给的原因
+  function unavailableItems() {
+    const picked = pickedIds();
+    return new Map(st.deps.unavailable.filter(u => picked.has(u.projectId)).map(u => [u.projectId, u.reason || "未找到可用版本"]));
+  }
+
+  // 找不到的前置。刚把其中一项加进清单、还没重新核对时，它已经有自己的一行
+  function missingDeps() {
+    const picked = pickedIds();
+    return st.deps.unresolved.filter(u => !picked.has(u.projectId));
+  }
+
   function getSummary() {
     const depsCount = (st.deps.files || []).filter(f => f.fromDep).length;
     return {
       count: st.cart.count || 0,
       localCount: (st.cart.local || []).length,
       total: st.cart.total || 0,
+      installable: (st.cart.items || []).length + (st.cart.local || []).length - unavailableItems().size, // 不含自动补的前置
       depsCount,
       items: (st.cart.items || []).slice(),
       local: (st.cart.local || []).slice(),
@@ -637,18 +654,30 @@ export function createModCart(opts = {}) {
   }
 
   // ---- 待装清单与前置依赖 ----
+  // 行里的标记和说明。核对前置以后同一行会变（没有可用版本、又能装了），新画的行和已有的行都走这里
+  function paintRowState(row, entry) {
+    const nameEl = row.querySelector(".mc-crow-name"), whyEl = row.querySelector(".mc-crow-why");
+    let tagEl = nameEl.querySelector(".mc-ftag");
+    if (!entry.badge) tagEl?.remove();
+    else {
+      if (!tagEl) nameEl.appendChild(tagEl = h("span"));
+      tagEl.className = "mc-ftag" + (entry.warn ? " mc-ftag-warn" : "");
+      tagEl.textContent = entry.badge;
+    }
+    whyEl.classList.toggle("is-warn", !!entry.warn);
+    whyEl.textContent = entry.why || "";
+    if ((whyEl.dataset.tip || "") !== (entry.whyTip || "")) setTip(whyEl, entry.whyTip);
+  }
+
   function makeCartRow(entry) {
     const row = h("div", { class: "mc-crow", "data-rk": entry.key },
       makeTile(entry.title, entry.tileKey, entry.icon),
       h("div", { class: "mc-info" },
-        h("div", { class: "mc-crow-name" },
-          h("span", { text: entry.title }),
-          entry.badge ? h("span", { class: "mc-ftag" + (entry.warn ? " mc-ftag-warn" : ""), text: entry.badge }) : null,
-        ),
-        h("div", { class: "mc-crow-why" + (entry.warn ? " is-warn" : ""), text: entry.why || "" }),
+        h("div", { class: "mc-crow-name" }, h("span", { text: entry.title })),
+        h("div", { class: "mc-crow-why" }),
       ),
     );
-    if (entry.whyTip) setTip(row.querySelector(".mc-crow-why"), entry.whyTip);
+    paintRowState(row, entry);
     if (entry.onRemove) {
       const rmBtn = h("button", {
         type: "button",
@@ -682,9 +711,11 @@ export function createModCart(opts = {}) {
   function buildDesiredRows() {
     const n = noun();
     const rows = [];
-    const directIds = new Set((st.cart.items || []).map(x => x.projectId));
+    const directIds = pickedIds();
+    const unavailable = unavailableItems();
 
     for (const it of st.cart.items || []) {
+      const lost = unavailable.get(it.projectId);
       const meta = st.hitMeta.get(it.projectId);
       const cs = meta?.client_side || it.clientSide || "";
       const ss = meta?.server_side || it.serverSide || "";
@@ -697,7 +728,7 @@ export function createModCart(opts = {}) {
         title: it.title || it.slug || it.projectId,
         tileKey: it.slug || it.projectId,
         icon: it.icon || meta?.icon_url || "",
-        why,
+        ...(lost ? { badge: "无可用版本", warn: true, why: lost, whyTip: lost } : { why }),
         onRemove: rowEl => removeProject(it.projectId, rowEl),
       });
     }
@@ -728,7 +759,7 @@ export function createModCart(opts = {}) {
       });
     }
 
-    for (const u of st.deps.unresolved || []) {
+    for (const u of missingDeps()) {
       rows.push({
         key: "unr:" + u.projectId,
         title: u.title || u.projectId,
@@ -782,11 +813,7 @@ export function createModCart(opts = {}) {
     for (const entry of desired) {
       const prev = cartListEl.querySelector(`.mc-crow[data-rk="${CSS.escape(entry.key)}"]:not(.is-out)`);
       if (prev) {
-        const whyEl = prev.querySelector(".mc-crow-why");
-        if (whyEl && whyEl.textContent !== (entry.why || "")) {
-          whyEl.textContent = entry.why || "";
-          if (entry.whyTip) setTip(whyEl, entry.whyTip);
-        }
+        paintRowState(prev, entry);
         continue;
       }
       const row = makeCartRow(entry);
@@ -833,7 +860,8 @@ export function createModCart(opts = {}) {
     if (max > 0 && cartTitleEl.dataset.tip !== limitTip) setTip(cartTitleEl, limitTip);
 
     const conflicts = (st.deps.conflicts || []).length;
-    const unresolved = (st.deps.unresolved || []).length;
+    const unavailable = unavailableItems().size;
+    const missing = missingDeps().length;
     let clientNeed = 0;
     for (const it of st.cart.items || []) {
       const m = st.hitMeta.get(it.projectId);
@@ -845,9 +873,13 @@ export function createModCart(opts = {}) {
     if (conflicts > 0) {
       noteEl.classList.add("is-warn");
       noteEl.innerHTML = `${icon("warn")}<span>存在 ${conflicts} 处冲突，安装前请确认</span>`;
-    } else if (unresolved > 0) {
+    } else if (unavailable > 0 || missing > 0) {
+      const lost = `${unavailable} 项无可用版本`, lack = `${missing} 项前置未找到`;
+      const parts = mode === "toolbox" // 工具箱只导出，没有安装这一步
+        ? [[unavailable && lost, missing && lack].filter(Boolean).join("、") + "，导出时将跳过"]
+        : [unavailable && `可安装 ${totalCount - unavailable} 项，${lost}`, missing && `${lack}，安装时将跳过`].filter(Boolean);
       noteEl.classList.add("is-warn");
-      noteEl.innerHTML = `${icon("warn")}<span>${unresolved} 项前置未找到，安装时将跳过</span>`;
+      noteEl.innerHTML = `${icon("warn")}<span>${parts.join("；")}</span>`;
     } else if (clientNeed > 0) {
       noteEl.innerHTML = `${icon("info")}<span>其中 ${clientNeed} 项需客户端同步安装</span>`;
     } else {
@@ -855,9 +887,9 @@ export function createModCart(opts = {}) {
     }
 
     if (installBtn) {
-      const n = (st.cart.items || []).length + (st.cart.local || []).length;
-      installBtn.textContent = n ? `全部安装 · ${n}` : "全部安装";
-      setHold(installBtn, n ? "" : `待装清单为空，请先添加${noun()}`, { passive: false });
+      const { installable, items, local } = getSummary();
+      installBtn.textContent = installable ? `全部安装 · ${installable}` : "全部安装";
+      setHold(installBtn, items.length + local.length ? "" : `待装清单为空，请先添加${noun()}`, { passive: false });
     }
 
     paintCardStates();
@@ -869,7 +901,7 @@ export function createModCart(opts = {}) {
     const seq = ++st.depsSeq;
     const hasAny = (st.cart.items || []).length > 0 || (st.cart.local || []).length > 0;
     if (!hasAny) {
-      st.deps = { files: [], missing: [], optional: [], conflicts: [], unresolved: [] };
+      st.deps = emptyDeps();
       paintCart(false);
       return;
     }
@@ -877,12 +909,15 @@ export function createModCart(opts = {}) {
       const qs = queryParams();
       const res = await api.get(`/api/modcart/deps?${qs}`);
       if (destroyed || seq !== st.depsSeq) return;
+      const picked = pickedIds();
+      const unresolved = Array.isArray(res?.unresolved) ? res.unresolved : [];
       st.deps = {
         files: Array.isArray(res?.files) ? res.files : [],
         missing: Array.isArray(res?.missing) ? res.missing : [],
         optional: Array.isArray(res?.optional) ? res.optional : [],
         conflicts: Array.isArray(res?.conflicts) ? res.conflicts : [],
-        unresolved: Array.isArray(res?.unresolved) ? res.unresolved : [],
+        unavailable: unresolved.filter(u => picked.has(u.projectId)),
+        unresolved: unresolved.filter(u => !picked.has(u.projectId)),
       };
       paintCart(false);
     } catch (e) {
@@ -1006,7 +1041,7 @@ export function createModCart(opts = {}) {
       const res = await api.post("/api/modcart/clear", bodyTarget());
       if (destroyed) return;
       cartChanged(res || { count: 0, total: 0, items: [], local: [] });
-      st.deps = { files: [], missing: [], optional: [], conflicts: [], unresolved: [] };
+      st.deps = emptyDeps();
       paintCart(true);
     } catch (e) {
       if (!isLeft(e) && !destroyed) toastErr("清空待装清单失败", e);

@@ -473,8 +473,8 @@ export async function mount(ctx, shell) {
       installing = false;
       if (installBtn && installBtn.isConnected) {
         installBtn.disabled = false;
-        const s = modCart ? modCart.getSummary() : { total: 0 };
-        installBtn.textContent = s.total > 0 ? `全部安装 · ${s.total}` : "全部安装";
+        const s = modCart ? modCart.getSummary() : { installable: 0 };
+        installBtn.textContent = s.installable > 0 ? `全部安装 · ${s.installable}` : "全部安装";
       }
     }
   }

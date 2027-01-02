@@ -156,18 +156,16 @@ export function formatRelativeTime(iso) {
   return tr("server.yearsAgo", "{years} 年前", { years: Math.floor(days / 365) });
 }
 
-/** 连接失败或意外退出时隐藏旧地址，正常停止时保留。平台预分配的地址可以先显示，
-    自建隧道每次连接都要等 frps 确认端口映射。 */
+/** 隧道现在能用的公网地址，这次运行还没连上时是空串。publicAddr 有值不代表连得进来：
+    它跨次保存，导入平台上已有的隧道时也会先填上平台预分配的地址。 */
 export function tunnelAddr(t) {
-  if (!t.online && (t.lastError || (t.provider === "custom" && t.running))) return "";
-  return t.publicAddr || "";
+  return t.running && t.online ? t.publicAddr || "" : "";
 }
 
 export function getAddrInfo(inst, tunnels, lanIP) {
-  const gameTunnels = (Array.isArray(tunnels) ? tunnels : []).filter(
+  const hit = (Array.isArray(tunnels) ? tunnels : []).find(
     t => t && t.boundInstance === inst.name && (!t.purpose || t.purpose === "game") && tunnelAddr(t),
   );
-  const hit = gameTunnels.find(t => t.online) || gameTunnels.find(t => t.running) || gameTunnels[0];
   if (hit) {
     const addr = tunnelAddr(hit);
     return {

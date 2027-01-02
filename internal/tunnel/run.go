@@ -227,7 +227,7 @@ func (m *Manager) start(id, why string, event *followEvent, trial *Switch) error
 				exitLine = m.noteExitLocked(id, rs, gone, exitMsg)
 			} else if rs.online {
 				// 连着的时候停的（人停、跟着服务器停）：记着的是连上以后某一刻的错，多半是有人连进来时本机的游戏没开，不是隧道坏了。
-				// 停下以后还留着，界面会当成连接失败，连上次的公网地址也不给。没连上就停的不清：那是没连上的原因，绑着服务器的隧道只有卡片上看得到它
+				// 停下以后还留着，界面会当成连接失败，连上次的公网地址也不给。没连上就停的不清：那是没连上的原因，卡片上要看得到它
 				delete(m.lastErr, id)
 			}
 		}

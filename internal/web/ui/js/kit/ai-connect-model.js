@@ -43,6 +43,9 @@ function priceText(m, preset) {
  *   onPick(modelId)     点选模型或回车确认手填模型时调用
  *   onManualEnter()     空列表手填输入框回车时调用
  *   onPaint()           列表重画后同步滚动条
+ * 返回 { contentEl, searchField, manualField, markTesting(modelId) }。
+ * markTesting 在点选以后调：选中底移到那一行，单价换成转圈的「正在测试…」。测试结束时这一步整个重画或弹窗关闭，不用再撤掉。
+ * 没有列表时不给 markTesting，进度由调用方写在主键上。
  */
 export function buildModelStep({
   models = [],
@@ -61,11 +64,13 @@ export function buildModelStep({
 
   if (models.length) {
     const list = h("div", { class: "aic-list" });
+    const rowOf = new Map(); // 模型名 → 眼下列表里的那一行
     const typed = () => (searchField ? searchField.value.trim() : "");
     const matches = () => models.filter(m => String(m.id).toLowerCase().includes(typed().toLowerCase()));
     const paint = () => {
       const raw = typed();
-      const rows = matches()
+      const shown = matches();
+      const rows = shown
         .map(m => h("button", {
           type: "button",
           class: "aic-r aic-r-mono" + (m.id === curModel ? " on" : ""),
@@ -84,6 +89,8 @@ export function buildModelStep({
         }, h("span", { class: "nm", text: `使用 ${raw}` })));
       }
       list.replaceChildren(...rows);
+      rowOf.clear();
+      rows.forEach((r, i) => rowOf.set(i < shown.length ? shown[i].id : raw, r));
       if (typeof onPaint === "function") onPaint();
     };
 
@@ -111,7 +118,15 @@ export function buildModelStep({
     if (errNode) nodes.push(errNode);
     const contentEl = h("div", { class: "aic-form" }, nodes);
     paint();
-    return { contentEl, searchField, manualField };
+    const markTesting = id => {
+      const row = rowOf.get(id);
+      if (!row) return;
+      for (const r of rowOf.values()) r.classList.toggle("on", r === row);
+      row.querySelector(".pr")?.remove();
+      row.append(h("span", { class: "nt" }, h("span", { html: icon("spinner", "k-spin") }).firstElementChild, h("span", { text: "正在测试…" })));
+      row.scrollIntoView({ block: "nearest" }); // 在搜索框里回车选中的那一行可能在看不见的地方
+    };
+    return { contentEl, searchField, manualField, markTesting };
   }
 
   // 服务商没有返回模型列表：一个输入框手填

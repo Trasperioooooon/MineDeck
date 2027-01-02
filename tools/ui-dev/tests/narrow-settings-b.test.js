@@ -70,7 +70,30 @@ module.exports = {
     await page.waitForSelector(".aic-dlg .aic-r-mono");
     t.eq(await audit(page, { root: ".aic-dlg" }), [], "选模型一步");
 
+    // 第一次测试扣住，量完放回一个超时；点「重试」再扣住一次，量完放行
+    let release = null;
+    const held = async route => { await new Promise(ok => { release = ok; }); release = null; return route; };
+    const unlock = () => page.evaluate(() => { document.querySelector(".aic-dlg .k-dlg-extra").inert = false; }); // 锁着的内容 audit 不量，放开再量
+    await page.route("**/api/ai/test", async route => (await held(route)).fulfill({ json: { ok: true, data: { ok: false, hint: "等待响应超时", error: "context deadline exceeded" } } }), { times: 1 });
     await page.tap('.aic-dlg .aic-r-mono:has-text("deepseek-flash")');
+    await t.until(() => !!release, "开始测试");
+    t.ok((await page.locator(".aic-dlg .aic-r-mono.on").innerText()).includes("正在测试"), "点选的那一行写着正在测试");
+    await unlock();
+    t.eq(await audit(page, { root: ".aic-dlg" }), [], "测试途中");
+    release();
+
+    await page.waitForSelector(".aic-err-retry");
+    t.eq(await audit(page, { root: ".aic-dlg" }), [], "测试没有通过，写着配置存没存、用没用");
+    const box = await page.locator(".aic-err-retry").boundingBox();
+    t.ok(box && box.y >= 0 && box.y + box.height <= 640, "「重试」不用滚就看得见：" + JSON.stringify(box));
+    await page.route("**/api/ai/test", async route => (await held(route)).continue(), { times: 1 });
+    await page.tap(".aic-err-retry");
+    await t.until(() => !!release, "重试再测一次");
+    t.eq(await page.locator(".aic-go").innerText(), "正在测试 deepseek-flash…", "主键上写着正在测试哪一个");
+    await unlock();
+    t.eq(await audit(page, { root: ".aic-dlg" }), [], "重试途中");
+    release();
+    await page.waitForSelector(".aic-dlg", { state: "detached" }); // 保存以后外层列表就有这一行，弹窗要等测试通过才关
     await t.until(async () => (await page.locator(".sap-row").count()) === 1, "窄屏上也能走完连接");
     t.eq(await audit(page, { root: ".sap" }), [], "连完以后整页");
   },

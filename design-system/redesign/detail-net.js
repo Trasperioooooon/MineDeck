@@ -571,13 +571,14 @@ function confirmDelete(which) {
   });
 }
 function closeMask() { if (!mask) return; const m = mask; mask = null; m.classList.remove("enter"); m.classList.add("leave"); setTimeout(() => m.remove(), 140); }
-// 「···」：在平台上打开、删除（同外壳的菜单样子）
+// 「···」：查看日志（只有游戏隧道那张，跳到「设置 → 内网穿透」打开这条的日志，作者 2027-01-01 定）、在平台上打开、删除（同外壳的菜单样子）
 let menu = null;
 function toggleMenu(btn) {
   if (menu) return closeMenu();
   const which = btn.closest(".tunp").dataset.tun, t = which === "voice" ? net().voice : net().game;
   menu = Object.assign(document.createElement("div"), { className: "dm enter" }); menu.setAttribute("role", "menu");
-  menu.innerHTML = `<div class="it" role="menuitem"><i data-ic="share"></i>在${platIn(t.plat)}控制台打开</div><div class="sep"></div>`
+  menu.innerHTML = (which === "game" ? `<div class="it" role="menuitem"><i data-ic="doc"></i>查看日志</div>` : "")
+    + `<div class="it" role="menuitem"><i data-ic="share"></i>在${platIn(t.plat)}控制台打开</div><div class="sep"></div>`
     + `<div class="it dgr" role="menuitem" data-del="${which}"><i data-ic="trash"></i>删除隧道…</div>`;
   document.body.appendChild(menu); C.KIT.hydrate(menu);
   const r = btn.getBoundingClientRect();
@@ -589,7 +590,7 @@ function closeMenu() { if (!menu) return; const m = menu; menu = null; m._a.clas
 document.addEventListener("click", e => {
   if (menu && !e.target.closest(".dm")) { if (!e.target.closest("[data-act=tmenu]")) closeMenu(); }
   const del = e.target.closest(".dm [data-del]"); if (del && menu) { const w = del.dataset.del; closeMenu(); confirmDelete(w); return; }
-  if (menu && e.target.closest(".dm .it")) { closeMenu(); return; } // 「在平台上打开」：草图里只收起菜单
+  if (menu && e.target.closest(".dm .it")) { closeMenu(); return; } // 「查看日志」「在平台上打开」：草图里只收起菜单
   const root = e.target.closest(".netv"); if (!root || !C || C.tab !== "net") return;
   const N = net(), k = N.via;
   const via = e.target.closest("[data-via]"); if (via) { pickVia(via.dataset.via); return; }

@@ -492,6 +492,46 @@ module.exports = {
     await t.until(() => !!t.mock.state.modcart.lastInstall && t.mock.state.modcart.lastInstall.inst === "回退待装服", "#5 返回修改再提交后 B3-20 应继续安装待装清单");
   },
 
+  "选好模组再退回去换游戏版本：新版本没有文件的模组在原行标出，不重复、不算缺前置；换回来前置恢复（#278）": async t => {
+    await t.state({ modCart: { reset: true, mcOnly: { jei: ["1.20.4"] } } });
+    const page = await t.open("#/new", { reducedMotion: "reduce" });
+    const pickVersion = async mc => {
+      await page.click(`.s3-vrow[data-ver="${mc}"]`);
+      await page.waitForSelector(`.s3-vrow.is-on[data-ver="${mc}"]`);
+      await page.click("#wnav .wbtn-next");
+    };
+    const goBack = async () => {
+      await page.click("#wnav .wbtn-back");
+      await page.waitForSelector(".s3-vrow.is-on");
+    };
+    const look = () => page.evaluate(() => ({
+      rows: [...document.querySelectorAll(".mc-crow:not(.is-out)")].map(r => [r.dataset.rk, r.querySelector(".mc-ftag")?.textContent || ""]),
+      count: document.querySelector(".mc-cnt").textContent,
+      note: document.querySelector(".mc-cnote").textContent,
+    }));
+    const fits = { rows: [["mr:jei", ""], ["dep:architectury", "前置"]], count: " · 2", note: "" };
+
+    await page.waitForSelector(".s3-vrow.is-on");
+    await page.click('.s3-play[data-play="mod"]');
+    await page.click('[data-core-pick="neoforge"]');
+    await page.waitForSelector(".s3-vrow.is-on");
+    await pickVersion("1.20.4");
+    await page.click('.mc-card[data-pid="jei"]');
+    await page.waitForSelector('.mc-crow[data-rk="dep:architectury"]');
+    t.eq(await look(), fits, "1.20.4：主模组和自动前置各一行");
+
+    await goBack();
+    await pickVersion("1.21.1");
+    await t.until(async () => (await look()).note !== "", "按 1.21.1 核对完");
+    t.eq(await look(), { rows: [["mr:jei", "无可用版本"]], count: " · 1", note: "可安装 0 项，1 项无可用版本" }, "1.21.1：只有原来那一行，写明装不了");
+    t.eq(await page.textContent('.mc-crow[data-rk="mr:jei"] .mc-crow-why'), "没有 neoforge 1.21.1 能用的版本", "原因写在原行");
+
+    await goBack();
+    await pickVersion("1.20.4");
+    await page.waitForSelector('.mc-crow[data-rk="dep:architectury"]');
+    t.eq(await look(), fits, "换回 1.20.4：标记去掉，前置恢复");
+  },
+
   "二次复审补强：纯英文 serversRoot + 中文名对 Mohist/Banner 不误报，以及 /api/memcap 失败弹错不画假格子": async t => {
     t.allowErrors = true;
 

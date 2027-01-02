@@ -29,6 +29,14 @@ async function pickModel(t, page, modelId) {
   await page.waitForSelector(".aic-dlg", { state: "detached" });
 }
 
+// 测试途中点返回，等浏览器真的断开那次请求
+async function cancelTest(page) {
+  await Promise.all([
+    page.waitForEvent("requestfailed", r => r.url().endsWith("/api/ai/test")),
+    page.click(".aic-dlg .aic-back"),
+  ]);
+}
+
 // 仿真后端里现在的 AI 状态（含 Key，只在用例里看）
 async function aiState(t) {
   const r = await fetch(t.url("/__mock/state"), { method: "POST", body: "{}" });
@@ -992,6 +1000,170 @@ module.exports = {
     }
   },
 
+  "连接弹窗：点选模型后那一行写着正在测试，返回键能取消，再试还是同一份": async t => {
+    await t.state({ ai: { reset: true } });
+    const page = await t.open("#/settings/ai");
+    await page.waitForSelector(".sap-empty");
+    await page.route("**/api/ai/models", route => route.fulfill({
+      json: { ok: true, data: { models: Array.from({ length: 30 }, (_, i) => ({ id: "relay-" + (i + 1) })), source: "live" } },
+    }));
+    const row = id => page.locator(".aic-dlg .aic-r-mono", { has: page.getByText(id, { exact: true }) });
+    const look = () => page.evaluate(() => {
+      const rows = [...document.querySelectorAll(".aic-dlg .aic-r-mono")];
+      const names = list => list.map(r => r.querySelector(".nm").textContent);
+      return {
+        testing: names(rows.filter(r => r.textContent.includes("正在测试"))),
+        on: names(rows.filter(r => r.classList.contains("on"))),
+        spin: rows.filter(r => r.querySelector(".k-spin")).length,
+        back: !document.querySelector(".aic-dlg .aic-back").disabled,
+        close: !document.querySelector('.aic-dlg .k-dlg-head-act button[aria-label="关闭"]').disabled,
+      };
+    });
+    await openConnect(t, page, "自定义接口");
+    await page.fill('.aic-dlg input[aria-label="接口地址"]', "https://relay.example.com/v1");
+    await submitKey(t, page, "sk-relay-1");
+
+    // 保存和测试各扣一次：保存途中不能取消（还不知道新建出来的 id），测试途中可以
+    let heldPut = null, heldTest = null;
+    await page.route("**/api/ai/profiles", route => {
+      if (heldPut || route.request().method() !== "PUT") return route.continue();
+      heldPut = route;
+    });
+    await page.route("**/api/ai/test", route => {
+      if (heldTest) return route.continue();
+      heldTest = route;
+    });
+    // 在搜索框里打全名回车：选中的那一行也写着正在测试
+    await page.fill('.aic-dlg input[aria-label="搜索模型"]', "relay-2");
+    await page.keyboard.press("Enter");
+    await t.until(() => !!heldPut, "应先保存");
+    t.eq(await look(), { testing: ["relay-2"], on: ["relay-2"], spin: 1, back: false, close: true }, "点选以后马上写出正在测试哪一个，保存途中返回键锁着");
+    await heldPut.continue();
+    await t.until(() => !!heldTest, "保存以后开始测试");
+    await t.until(async () => (await look()).back, "测试途中返回键可用");
+    t.eq((await look()).testing, ["relay-2"], "测试途中一直写着");
+    t.ok(await row("relay-2").evaluate(el => {
+      const r = el.getBoundingClientRect(), box = el.closest(".k-scroll").getBoundingClientRect();
+      return r.height > 0 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+    }), "写着进度的那一行看得见");
+
+    // 返回：取消测试，回到填 Key 那一步，不报错、不启用，填过的还在
+    await cancelTest(page);
+    await page.waitForSelector('.aic-dlg input[aria-label="接口地址"]');
+    t.eq(await page.inputValue('.aic-dlg input[aria-label="接口地址"]'), "https://relay.example.com/v1", "地址还在");
+    t.eq(await page.locator(".aic-err").count(), 0, "自己取消的不报错");
+    t.eq(await page.locator(".aic-go").innerText(), "连接", "主键的字复原");
+    t.ok(await page.locator(".aic-go").isEnabled(), "主键可点");
+    t.eq((await aiState(t)).active, "", "取消以后不启用");
+
+    // 再试：更新刚才那一份，不多建
+    await submitKey(t, page);
+    t.eq((await look()).testing, [], "重新选模型时没有残留");
+    await row("relay-1").click();
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+    const s = await aiState(t);
+    t.eq(s.profiles.map(p => p.model), ["relay-1"], "取消以后再试不该多建一份");
+    t.eq(s.active, s.profiles[0].id, "这一次通过了就启用");
+  },
+
+  "连接弹窗：测试没有通过时写明配置存没存、用没用，重试不用重选模型，途中能取消，改的还是同一份": async t => {
+    t.allowStatus(500);
+    await t.state({ ai: { reset: true } });
+    const page = await t.open("#/settings/ai");
+    await page.waitForSelector(".sap-empty");
+    let lists = 0, puts = 0, held = null, mode = "timeout";
+    await page.route("**/api/ai/models", route => {
+      lists++;
+      return route.fulfill({ json: { ok: true, data: { models: [{ id: "slow-model" }, { id: "fast-model" }], source: "live" } } });
+    });
+    await page.route("**/api/ai/profiles", route => {
+      if (route.request().method() === "PUT") puts++;
+      return route.continue();
+    });
+    await page.route("**/api/ai/test", route => {
+      if (mode === "timeout") return route.fulfill({ json: { ok: true, data: { ok: false, hint: "等待响应超时", error: "context deadline exceeded" } } });
+      if (mode === "hold") { held = route; return; }
+      if (mode === "500") return route.fulfill({ status: 500, json: { ok: false, error: "写盘失败" } });
+      return route.continue();
+    });
+    // 报错块里的几样：结论、存没存用没用的一行、两颗键
+    const look = () => page.evaluate(() => {
+      const q = s => document.querySelector(".aic-dlg " + s);
+      return {
+        err: q(".aic-err-tx")?.firstChild.textContent ?? null,
+        st: q(".aic-err-st")?.textContent ?? null,
+        acts: [...document.querySelectorAll(".aic-dlg .aic-err button")].map(b => b.textContent),
+        go: q(".aic-go").textContent,
+        spin: !!q(".aic-go .k-spin"),
+        back: q(".aic-back") ? !q(".aic-back").disabled : null,
+      };
+    });
+    const failed = (err, st, back) => ({ err, st, acts: ["重试", "复制报错信息"], go: "连接", spin: false, back });
+    const retrying = async model => {
+      held = null;
+      mode = "hold";
+      await page.click(".aic-err-retry");
+      await t.until(() => !!held, "重试应再测一次");
+      await t.until(async () => (await look()).back === true, "重试途中返回键可用");
+      t.eq(await look(), { err: null, st: null, acts: [], go: `正在测试 ${model}…`, spin: true, back: true }, "重试途中收起报错，主键上写着正在测试哪一个");
+    };
+
+    // 1. 新建的一家超时：存下了，没有启用
+    await openConnect(t, page, "自定义接口");
+    await page.fill('.aic-dlg input[aria-label="接口地址"]', "https://relay.example.com/v1");
+    await submitKey(t, page, "sk-relay-1");
+    await page.click('.aic-dlg .aic-r-mono:has-text("slow-model")');
+    await page.waitForSelector(".aic-err");
+    t.eq(await look(), failed("等待响应超时", "配置已保存，尚未启用", true), "超时以后写明存没存、用没用，给重试");
+    let s = await aiState(t);
+    t.eq([s.profiles.length, s.active], [1, ""], "说的和实际一致：存了一份，没有启用");
+
+    // 表单填得不对就地标出来，不发请求
+    await page.fill('.aic-dlg input[aria-label="接口地址"]', "relay.example.com");
+    await page.click(".aic-err-retry");
+    t.ok((await page.locator(".aic-dlg .k-field.is-bad").innerText()).includes("http://"), "重试也先检查表单");
+    t.eq(puts, 1, "没通过检查不保存");
+    await page.fill('.aic-dlg input[aria-label="接口地址"]', "https://relay.example.com/v1");
+
+    // 重试途中取消：停在填 Key 一步，不退回选服务商，填过的还在
+    await retrying("slow-model");
+    await cancelTest(page);
+    await t.until(async () => (await look()).go === "连接", "取消以后主键的字复原");
+    t.eq(await page.inputValue('.aic-dlg input[aria-label="接口地址"]'), "https://relay.example.com/v1", "取消以后停在填 Key 一步");
+    t.eq((await look()).err, null, "自己取消的不报错");
+    t.eq(lists, 1, "重试不重新取模型列表");
+
+    // 测试的请求本身没有成功，也停在这里；改了 Key 再重试，带上新填的，通过以后启用
+    mode = "500";
+    await submitKey(t, page);
+    await page.click('.aic-dlg .aic-r-mono:has-text("fast-model")');
+    await page.waitForSelector(".aic-err");
+    t.eq((await look()).st, "配置已保存，尚未启用", "请求出错时同样写明");
+    await page.fill('.aic-dlg input[aria-label="API Key"]', "sk-relay-2");
+    mode = "pass";
+    await page.click(".aic-err-retry");
+    await page.waitForSelector(".aic-dlg", { state: "detached" });
+    s = await aiState(t);
+    t.eq(s.profiles.map(p => [p.model, p.key]), [["fast-model", "sk-relay-2"]], "重试几次都是同一份，改过的 Key 一起存下");
+    t.eq(s.active, s.profiles[0].id, "重试通过以后启用");
+
+    // 2. 改的是使用中的那一家：已经存下，也还在用，不能写成尚未启用
+    await t.state({ ai: { reset: true, profiles: [DEEPSEEK], active: "a" } });
+    await page.reload();
+    await page.click('.sap-row[data-id="a"] .sap-more');
+    await page.click('.k-menu .k-menu-it:has-text("更换 API Key")');
+    await page.waitForSelector('.aic-dlg input[aria-label="API Key"]');
+    mode = "timeout";
+    await submitKey(t, page, "sk-deepseek-2");
+    await page.click('.aic-dlg .aic-r-mono:has-text("slow-model")');
+    await page.waitForSelector(".aic-err");
+    t.eq(await look(), failed("等待响应超时", "配置已保存，仍在使用中", null), "改使用中的那一家");
+    t.eq((await aiState(t)).active, "a", "说的和实际一致：还在用");
+    await retrying("slow-model"); // 这一步平时没有返回键，重试途中给出来用来取消
+    await cancelTest(page);
+    await t.until(async () => (await look()).back === null, "取消以后返回键收起");
+  },
+
   "连接弹窗：更换模型测试失败留在选模型并改回原模型，自定义协议与高级选项不丢失": async t => {
     const CUSTOM_CLAUDE = {
       id: "c1", preset: "custom", protocol: "anthropic", auth: "api-key", echo: "on",
@@ -1016,6 +1188,7 @@ module.exports = {
     await t.until(() => page.locator(".aic-err .aic-err-tx").innerText().then(x => x.includes("模型不存在")), "应就地显示测试失败提示");
     t.eq(await page.locator('.aic-dlg input[aria-label="API Key"]').count(), 0, "更换模型失败应留在选模型一步，不跳到填 Key");
     t.eq(await page.locator(".aic-dlg .aic-r-mono").count(), 3, "模型列表仍留着可重选");
+    t.eq(await page.locator(".aic-err-st, .aic-err-retry").count(), 0, "模型已经改回，不说配置已保存");
     let st = await aiState(t);
     t.eq([st.active, st.profiles[0].model], ["c1", "claude-opus-5-5"], "测试失败后模型应已改回原值，正在用的服务商不停摆");
 

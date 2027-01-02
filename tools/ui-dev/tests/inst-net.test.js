@@ -169,7 +169,11 @@ module.exports = {
 
     // 建好并启动后切到已绑定卡片视图
     await page.waitForSelector(".nt-bound .nt-card");
-    t.ok((await page.textContent(".nt-card .nt-addr-val")).includes("openfrp"), "已绑定卡片显示公网地址");
+    const addr = () => page.textContent(".nt-card .nt-addr-val");
+    t.eq(await addr(), "启动后显示公网地址", "刚建好、还在连接：先不给平台分好的地址");
+    await t.until(() => t.mock.state.tunnels[0].running, "建好以后接着启动");
+    await t.state({ tunnel: { id: t.mock.state.tunnels[0].id, online: true } });
+    await t.until(async () => (await addr()).includes("openfrp"), "连上以后已绑定卡片显示公网地址", 6000);
 
     // 运行中直接拨动「跟随服务器启动」（走 PUT /api/tunnels/{id}/autostart）
     const autoBtn = page.locator('.nt-card:not(.nt-voice-card) .nt-card-foot .k-sw');
@@ -202,6 +206,33 @@ module.exports = {
     t.eq(await withPlatSw.getAttribute("aria-checked"), "true", "连平台一起删开关默认开");
     await page.click('#dialogs [data-key="ok"]');
     await t.until(() => !t.mock.state.tunnels.some(x => x.boundInstance === "生存服 · 朋友"), "确认后删除本地与平台隧道");
+  },
+
+  "联机页隧道卡片「···」里的「查看日志」打开「设置 → 内网穿透」里这条隧道的日志，只打开一次": async t => {
+    const base = { provider: "natfrp", localPort: 25565, publicAddr: "", running: false, online: false };
+    await t.state({
+      accounts: { natfrp: { state: "connected" } },
+      tunnels: [
+        { ...base, id: "other", name: "别的隧道", boundInstance: "" },
+        { ...base, id: "mine", name: "这条隧道", boundInstance: "生存服 · 朋友", purpose: "game", lastError: "登录樱花穿透节点失败：login to server failed: server said 原因" },
+      ],
+    });
+    const page = await t.open(netUrl("生存服 · 朋友"));
+    await page.waitForSelector(".nt-bound .nt-card");
+    await page.click('.nt-card-acts button[aria-label="更多隧道操作"]');
+    await page.click('#menus .k-menu-it:has-text("查看日志")');
+    await page.waitForSelector('.stn-lg[data-lg="mine"]');
+    t.eq(await page.evaluate(() => location.hash), "#/settings/tunnels", "日志在设置页里");
+    await page.waitForFunction(() => document.querySelector(".stn-log")?.textContent.includes("start proxy success"));
+    await page.click('.stn-lg [data-a="back"]');
+    await page.waitForSelector(".stn-lg", { state: "detached" });
+
+    // 再从别处回到这一页，不再自己打开
+    await page.evaluate(() => { location.hash = "#/settings/java"; });
+    await page.waitForSelector(".stn", { state: "detached" });
+    await page.evaluate(() => { location.hash = "#/settings/tunnels"; });
+    await page.waitForSelector('.stn-row[data-t="mine"]');
+    t.eq(await page.locator(".stn-lg").count(), 0, "自己进来时停在列表");
   },
 
   "C9 更换节点失败保留原隧道不动": async t => {
@@ -542,14 +573,14 @@ module.exports = {
     await t.until(async () => (await page.textContent('.np-vcard[data-via="lan"] .np-vcard-meta')).includes("同一 Wi-Fi"), "局域网卡片同步恢复普通提示");
   },
 
-  "点「停止隧道」：连着时停的变「已停止」、报错收掉、地址还在；没连上就停的原因还留着、不给上次的地址": async t => {
+  "点「停止隧道」：连着时停的变「已停止」、报错收掉；没连上就停的原因还留着；两种都不再给公网地址": async t => {
     const PUB = "cn-sz-bgp-1.openfrp.top:23456";
     const card = page => page.evaluate(() => {
       const c = document.querySelector(".nt-bound .nt-card"), bar = c.querySelector(".nt-err-bar");
       return [c.querySelector(".nt-st").textContent, bar.hidden ? "" : bar.querySelector(".nt-err-txt").textContent, c.querySelector(".nt-addr-val").textContent];
     });
     for (const [what, online, err, before, after] of [
-      ["连着", true, "[mc] connect to local service [127.0.0.1:25565] error: refused", ["运行中", PUB], ["已停止", "", PUB]],
+      ["连着", true, "[mc] connect to local service [127.0.0.1:25565] error: refused", ["运行中", PUB], ["已停止", "", "启动后显示公网地址"]],
       ["没连上", false, "login to server failed: i/o timeout", ["连接失败", "启动后显示公网地址"], ["连接失败", "login to server failed: i/o timeout", "启动后显示公网地址"]],
     ]) {
       await t.state({ tunnelsReset: true, tunnel: { id: "t1", running: true, online, lastError: err } });
@@ -560,6 +591,32 @@ module.exports = {
       await page.waitForSelector('.nt-bound .nt-card .k-btn:has-text("启动隧道")');
       t.eq(await card(page), after, `${what}：停以后`);
     }
+  },
+
+  "导入樱花穿透已有的隧道、不启动：页头给局域网地址，联机页不显示平台预分配的地址；启动后连接中不变，连上才给公网地址": async t => {
+    const NAME = "生存服 · 朋友", PUB = "frp-node5.natfrp.cloud:40001", LAN = "192.168.1.23:25565", WAIT = "启动后显示公网地址";
+    await t.state({ tunnels: [], accounts: { natfrp: { state: "connected" } } });
+    // 只导入、不启动：界面上「使用此隧道」导入以后接着就启动，这里直接调导入接口
+    const got = await fetch(t.url("/api/accounts/natfrp/tunnels/import"), { method: "POST",
+      body: JSON.stringify({ proxyId: "700001", purpose: "game", boundInstance: NAME, localPort: 25565 }) }).then(r => r.json());
+    t.ok(got.ok, "导入成功：" + JSON.stringify(got));
+    const tun = t.mock.state.tunnels[0];
+    t.eq([tun.publicAddr, !!tun.running, !!tun.online, tun.autoStart], [PUB, false, false, false], "导入时就有平台预分配的地址，隧道没有启动");
+    const page = await t.open(netUrl(NAME));
+    await page.waitForSelector(".nt-bound .nt-card");
+    const view = () => page.evaluate(() => {
+      const card = document.querySelector(".nt-bound .nt-card");
+      return [document.querySelector(".in-addr-v").textContent, document.querySelector(".in-addr .k-btn-ico").getAttribute("aria-label"),
+        card.querySelector(".nt-st").textContent, card.querySelector(".nt-addr-val").textContent, !!card.querySelector(".nt-copy-slot .k-btn-ico")];
+    });
+    const becomes = (want, what) => t.until(async () => JSON.stringify(await view()) === JSON.stringify(want), async () => what + "，现在是：" + JSON.stringify(await view()), 6000);
+    t.eq(await view(), [LAN, "复制局域网联机地址", "已停止", WAIT, false], "导入以后没有启动");
+    await page.click('.nt-bound .nt-card .k-btn:has-text("启动隧道")');
+    await becomes([LAN, "复制局域网联机地址", "连接中", WAIT, false], "连接中：两处都不给公网地址");
+    await t.state({ tunnel: { id: tun.id, online: true } });
+    await becomes([PUB, "复制公网联机地址", "运行中", PUB, true], "连上以后两处都给公网地址");
+    await page.click('.nt-bound .nt-card .k-btn:has-text("停止隧道")');
+    await becomes([LAN, "复制局域网联机地址", "已停止", WAIT, false], "停止以后两处都收起公网地址");
   },
 
   "自建 frps 连不上、原因很长：「保存」照旧在面板里，截掉的原因悬停看全文；有语音那一行、有老服务端提示、两样都没有时都一样": async t => {

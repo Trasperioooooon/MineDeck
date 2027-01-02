@@ -534,6 +534,74 @@ module.exports = {
     t.ok((await add(["create"])).hint.includes("待装清单已满"), "真正满了照旧说明");
   },
 
+  "所选版本没有文件的项目只占一行、写明原因并能移除，和缺前置分开计数；重新核对后能装的恢复原样（#278）": async t => {
+    const mod = (projectId, title) => ({ projectId, slug: projectId, title, kind: "mod", pickedCore: "fabric", pickedMc: "1.20.4" });
+    await t.state({ modCart: { reset: true, draft: [mod("jei", "JEI"), mod("create", "Create")], mcOnly: { create: ["1.20.4"], architectury: ["1.20.4"] } } });
+    const page = await openHarness(t, { query: "?mode=draft&core=fabric&mc=1.21.4" });
+    const look = () => page.evaluate(() => ({
+      rows: [...document.querySelectorAll(".mc-crow:not(.is-out)")].map(r => [r.dataset.rk, r.querySelector(".mc-ftag")?.textContent || ""]),
+      count: document.querySelector(".mc-cnt").textContent,
+      note: document.querySelector(".mc-cnote").textContent,
+    }));
+    const why = '.mc-crow[data-rk="mr:create"] .mc-crow-why';
+    await page.waitForSelector('.mc-crow[data-rk="unr:architectury"]');
+    t.eq(await look(), {
+      rows: [["mr:jei", ""], ["mr:create", "无可用版本"], ["unr:architectury", "未找到"]],
+      count: " · 2",
+      note: "可安装 1 项，1 项无可用版本；1 项前置未找到，安装时将跳过",
+    }, "手选的在原行标出，不另列一行，也不算进前置");
+    t.eq(await page.$eval(why, el => [el.textContent, el.dataset.tip, el.classList.contains("is-warn")]),
+      ["没有 fabric 1.21.4 能用的版本", "没有 fabric 1.21.4 能用的版本", true], "原行写明原因，悬停看得到全文");
+
+    // 有了合适的文件以后重新核对：同一行去掉标记和原因
+    await t.state({ modCart: { mcOnly: {} } });
+    await page.evaluate(() => window.MC.cart.reload());
+    await page.waitForSelector('.mc-crow[data-rk="dep:architectury"]');
+    t.eq((await look()).rows, [["mr:jei", ""], ["mr:create", ""], ["dep:architectury", "前置"]], "标记去掉，前置补上");
+    t.eq(await page.$eval(why, el => [el.textContent.includes("能用的版本"), el.dataset.tip || "", el.classList.contains("is-warn")]), [false, "", false], "原因和悬停一起去掉");
+
+    // 没有合适文件的照样能移除
+    await t.state({ modCart: { mcOnly: { create: ["1.20.4"], architectury: ["1.20.4"] } } });
+    await page.evaluate(() => window.MC.cart.reload());
+    await page.waitForSelector('.mc-crow[data-rk="mr:create"] .mc-ftag-warn');
+    await t.state({ modCart: { depsDelay: 800 } }); // 移除以后还没重新核对时，也不能把它改说成缺前置
+    const left = { rows: [["mr:jei", ""], ["unr:architectury", "未找到"]], count: " · 1", note: "1 项前置未找到，安装时将跳过" };
+    const checks = t.mock.state.modcart.depsQueries;
+    await page.hover('.mc-crow[data-rk="mr:create"]');
+    await page.click('.mc-crow[data-rk="mr:create"] .mc-unpick');
+    await t.until(async () => (await look()).count === " · 1", "清单里移除了");
+    t.eq(await look(), left, "移除以后只剩缺前置的说明");
+    await t.until(() => t.mock.state.modcart.depsQueries > checks, "移除以后重新核对");
+    await page.waitForTimeout(1000);
+    t.eq(await look(), left, "重新核对以后不变");
+  },
+
+  "没有可用版本的项目：「全部安装」只计能装的，工具箱的说明都写导出时跳过、不说安装（#278）": async t => {
+    const SURV = "生存服 · 朋友";
+    const item = (projectId, title, kind) => ({ projectId, slug: projectId, title, kind });
+    await t.state({ modCart: { reset: true, mcOnly: { vault: ["1.20.4"], create: ["1.20.4"], architectury: ["1.20.4"] }, insts: {
+      [SURV]: [item("luckperms", "LuckPerms", "plugin"), item("vault", "Vault", "plugin")],
+      "<toolbox>": [item("create", "Create", "mod")],
+    } } });
+    const page = await openHarness(t, { query: `?mode=instance&core=paper&mc=1.21.4&inst=${encodeURIComponent(SURV)}` });
+    const text = (p, sel) => p.textContent(sel);
+    await page.waitForSelector('.mc-crow[data-rk="mr:vault"] .mc-ftag-warn');
+    t.eq([await text(page, ".mc-install-btn"), await text(page, ".mc-cnote")], ["全部安装 · 1", "可安装 1 项，1 项无可用版本"], "按钮和说明的数字一致");
+    t.eq(await page.evaluate(() => [window.MC.cart.getSummary().total, window.MC.cart.getSummary().installable]), [2, 1], "摘要里两个数分开给");
+
+    const box = await openHarness(t, { query: "?mode=toolbox&core=fabric&mc=1.21.4" });
+    await box.waitForSelector('.mc-crow[data-rk="mr:create"] .mc-ftag-warn');
+    t.eq(await text(box, ".mc-cnote"), "1 项无可用版本，导出时将跳过", "工具箱是导出，不说安装");
+    for (const [what, list, want] of [
+      ["两样都有", [item("create", "Create", "mod"), item("jei", "JEI", "mod")], "1 项无可用版本、1 项前置未找到，导出时将跳过"],
+      ["只缺前置", [item("jei", "JEI", "mod")], "1 项前置未找到，导出时将跳过"],
+    ]) {
+      await t.state({ modCart: { insts: { "<toolbox>": list } } });
+      await box.evaluate(() => window.MC.cart.reload());
+      await t.until(async () => (await text(box, ".mc-cnote")) === want, async () => `${what}：应写「${want}」，现在是「${await text(box, ".mc-cnote")}」`);
+    }
+  },
+
   "从电脑一次拖进很多个、清单满了：剩下的不再上传，只出一条说明（#45）": async t => {
     const at = new Date().toISOString();
     const draft = Array.from({ length: 199 }, (_, i) => ({ projectId: `full${i}`, slug: `full-${i}`, title: `Full ${i}`, icon: "", kind: "mod", license: "MIT", addedAt: at }));

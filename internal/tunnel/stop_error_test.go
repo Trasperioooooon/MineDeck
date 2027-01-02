@@ -75,7 +75,7 @@ func TestStopWhileConnectedClearsLastError(t *testing.T) {
 	}
 }
 
-// 没连上就停的：没连上的原因留着。绑着服务器的隧道在界面上没有日志入口，清掉就没有地方看了。
+// 没连上就停的：没连上的原因留着，卡片上要看得到。
 func TestStopBeforeConnectedKeepsLastError(t *testing.T) {
 	for name, c := range map[string]struct {
 		lines []string
